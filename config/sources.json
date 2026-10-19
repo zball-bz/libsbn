@@ -105,6 +105,126 @@
     "-Wno-unused-function",
     "-Wno-unneeded-internal-declaration"
    ]
+  },
+  {
+   "path": "src/plan/ntt48/root_bank.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "extra_flags": [
+    "-fconstexpr-steps=100000000"
+   ]
+  },
+  {
+   "path": "src/plan/ntt48/np4.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "extra_flags": [
+    "-O2",
+    "-Wno-unused-function",
+    "-Wno-unused-parameter",
+    "-Wno-unused-variable",
+    "-Wno-vla-cxx-extension",
+    "-Wno-deprecated-anon-enum-enum-conversion",
+    "-Wno-constant-logical-operand"
+   ]
+  },
+  {
+   "path": "src/plan/ntt48/np5.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "extra_flags": [
+    "-O2",
+    "-Wno-unused-function",
+    "-Wno-unused-parameter",
+    "-Wno-unused-variable",
+    "-Wno-vla-cxx-extension",
+    "-Wno-deprecated-anon-enum-enum-conversion",
+    "-Wno-constant-logical-operand"
+   ]
+  },
+  {
+   "path": "src/plan/ntt48/np6.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "extra_flags": [
+    "-O2",
+    "-Wno-unused-function",
+    "-Wno-unused-parameter",
+    "-Wno-unused-variable",
+    "-Wno-vla-cxx-extension",
+    "-Wno-deprecated-anon-enum-enum-conversion",
+    "-Wno-constant-logical-operand"
+   ]
+  },
+  {
+   "path": "src/plan/ntt48/np7.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "extra_flags": [
+    "-O2",
+    "-Wno-unused-function",
+    "-Wno-unused-parameter",
+    "-Wno-unused-variable",
+    "-Wno-vla-cxx-extension",
+    "-Wno-deprecated-anon-enum-enum-conversion",
+    "-Wno-constant-logical-operand"
+   ]
+  },
+  {
+   "path": "src/plan/ntt48/np8.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "extra_flags": [
+    "-O2",
+    "-Wno-unused-function",
+    "-Wno-unused-parameter",
+    "-Wno-unused-variable",
+    "-Wno-vla-cxx-extension",
+    "-Wno-deprecated-anon-enum-enum-conversion",
+    "-Wno-constant-logical-operand"
+   ]
+  },
+  {
+   "path": "src/plan/ntt48/np9.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "extra_flags": [
+    "-O2",
+    "-Wno-unused-function",
+    "-Wno-unused-parameter",
+    "-Wno-unused-variable",
+    "-Wno-vla-cxx-extension",
+    "-Wno-deprecated-anon-enum-enum-conversion",
+    "-Wno-constant-logical-operand"
+   ]
+  },
+  {
+   "path": "src/plan/ntt48/np10.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "extra_flags": [
+    "-O2",
+    "-Wno-unused-function",
+    "-Wno-unused-parameter",
+    "-Wno-unused-variable",
+    "-Wno-vla-cxx-extension",
+    "-Wno-deprecated-anon-enum-enum-conversion",
+    "-Wno-constant-logical-operand"
+   ]
+  },
+  {
+   "path": "src/plan/ntt48.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan"
   }
  ],
  "generators": [

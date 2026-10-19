@@ -104,6 +104,18 @@
    "support": [
     "oracle"
    ]
+  },
+  {
+   "name": "ntt48_gate",
+   "sources": [
+    {
+     "path": "tests/gate/ntt48_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
   }
  ]
 }

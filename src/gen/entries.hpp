@@ -49,6 +49,9 @@ struct entry {
 };
 
 inline constexpr limit limit_length_type = {1, "length_type", 4611686018427387904ull, "Lengths are size_t, and the imported word kernels take a signed long count; a product's need an+bn must not overflow either, so each operand is below 2^62 limbs."};
+inline constexpr limit limit_ntt48_root_order = {101, "ntt48_root_order", 1099511627776ull, "A transform of 8*C*M2 trunk slots needs a root of order 2^(lgC+lgM2+1) in every field; the primes a*2^36+1 have 2-adicity 36, so lgC+lgM2+1 <= 36. The query reports this limit when no prime count can place the product (the bound on operand limbs depends on the trunk width; 2^40 is a size type bound for the spec)."};
+inline constexpr limit limit_ntt48_crt = {102, "ntt48_crt", 1099511627776ull, "Each output coefficient is a sum of at most min(nat, nyt) products of two T-bit trunks and must stay below the product of the primes: m*(2^T-1)^2 < prod p (geom.hpp plan_T_ok, exact integer test)."};
+inline constexpr limit limit_ntt48_threads = {103, "ntt48_threads", 2ull, "The pilot runs one worker; a request for zero threads is refused."};
 
 inline constexpr entry add_n = {"add_n", "sbn4::core::add_n", tier::S, {{"n", 0ull, 4611686018427387903ull}}, 1, 0ull, 64ull, stack_formula::none, scratch_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}, {"b", perm::keep}}, 3, "r==a,r==b", true, guarantee::provable, "docs/proofs/exact-integer.md#linear"};
 inline constexpr entry sub_n = {"sub_n", "sbn4::core::sub_n", tier::S, {{"n", 0ull, 4611686018427387903ull}}, 1, 0ull, 64ull, stack_formula::none, scratch_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}, {"b", perm::keep}}, 3, "r==a,r==b", true, guarantee::provable, "docs/proofs/exact-integer.md#linear"};
@@ -60,7 +63,8 @@ inline constexpr entry mul_basecase = {"mul_basecase", "sbn4::core::mul_basecase
 inline constexpr entry sqr_basecase = {"sqr_basecase", "sbn4::core::sqr_basecase", tier::S, {{"n", 1ull, 4611686018427387903ull}}, 1, 0ull, 256ull, stack_formula::none, scratch_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}}, 2, "", false, guarantee::provable, "docs/proofs/exact-integer.md#schoolbook"};
 inline constexpr entry mul_u52 = {"mul_u52", "sbn4::core::mul_u52", tier::S, {{"an", 1ull, 2048ull}, {"bn", 1ull, 2048ull}}, 2, 0ull, 16384ull, stack_formula::u52_scratch, scratch_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}, {"b", perm::keep}}, 3, "", false, guarantee::provable, "docs/proofs/exact-integer.md#toom"};
 inline constexpr entry mul_pq16 = {"mul_pq16", "sbn4::core::mul_pq16", tier::M, {{"an", 1ull, 49151ull}, {"bn", 1ull, 49151ull}}, 2, 49152ull, 32768ull, stack_formula::none, scratch_formula::pq16_scratch, {{"r", perm::overwrite}, {"a", perm::keep}, {"b", perm::keep}, {"scratch", perm::overwrite}}, 4, "", false, guarantee::worst_case_empirical, "docs/proofs/pq16-envelope.md"};
+inline constexpr entry mul_ntt48 = {"mul_ntt48", "sbn4::plan::ntt48_execute", tier::L, {{"an", 1ull, 1099511627775ull}, {"bn", 1ull, 1099511627775ull}}, 2, 0ull, 131072ull, stack_formula::none, scratch_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}, {"b", perm::keep}, {"work", perm::overwrite}}, 4, "", false, guarantee::provable, "docs/proofs/exact-integer.md#ntt"};
 
-inline constexpr const entry *all[] = {&add_n, &sub_n, &mul_1, &addmul_1, &submul_1, &addmul_2, &mul_basecase, &sqr_basecase, &mul_u52, &mul_pq16};
+inline constexpr const entry *all[] = {&add_n, &sub_n, &mul_1, &addmul_1, &submul_1, &addmul_2, &mul_basecase, &sqr_basecase, &mul_u52, &mul_pq16, &mul_ntt48};
 
 }  // namespace sbn4::spec

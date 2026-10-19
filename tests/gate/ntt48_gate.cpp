@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// L-tier NTT48 (contracts 02, 03, 05): products correct against the independent oracle across
+// Flat and Bailey shapes and squares; the quote is complete (tables and workspace exactly as
+// quoted, each ending at a guard page); prepare and execute allocate nothing; the query is pure
+// (byte-identical plans, also from another thread); the budget ladder returns the first
+// candidate that fits, or insufficient with the smallest need; impossible sizes return
+// unsupported instead of aborting; execute's stack stays within the declared bound.
+#include "plan/ntt48.hpp"
+#include "support/gate.hpp"
+#include "support/guard.hpp"
+#include "support/oracle.hpp"
+#include <cstring>
+#include <thread>
+#include <vector>
+
+namespace {
+
+using sbn4::core::limb;
+gate::rng R(0x5eed0048);
+uint64_t prime_state = 48;
+
+void fill(limb *p, size_t n, unsigned pattern) {
+    for (size_t i = 0; i < n; ++i) p[i] = pattern % 3 == 0 ? R() : pattern % 3 == 1 ? ~limb(0) : (R() | (limb(1) << 63));
+    if (n) p[n - 1] |= limb(1) << 63;
+}
+
+// A span of `bytes` (a multiple of the page size and of `align`) starting at an `align`
+// boundary and ending at a PROT_NONE page; the bytes before it in its first page are unused.
+struct aligned_span {
+    uint8_t *map = nullptr, *data = nullptr;
+    size_t map_bytes = 0, bytes = 0;
+    aligned_span(size_t n, size_t align) : bytes(n) {
+        const size_t page = gate::page_bytes();
+        map_bytes = n + align + page;
+        map = static_cast<uint8_t *>(mmap(nullptr, map_bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+        if (map == MAP_FAILED) abort();
+        data = reinterpret_cast<uint8_t *>((uintptr_t(map) + align - 1) & ~uintptr_t(align - 1));
+        mprotect(data + n, page, PROT_NONE);
+    }
+    ~aligned_span() { munmap(map, map_bytes); }
+};
+
+bool product(size_t an, size_t bn, bool square, unsigned pattern, size_t *stack = nullptr) {
+    sbn4::plan::ntt48_plan p;
+    const sbn4::status s = sbn4::plan::ntt48_query(an, bn, square, {}, p);
+    CHECK_MSG(s.ok(), "query %zu x %zu", an, bn);
+    if (!s.ok()) return false;
+    // Purity: the same query again, and from another thread, gives the same bytes.
+    sbn4::plan::ntt48_plan again, other;
+    sbn4::plan::ntt48_query(an, bn, square, {}, again);
+    std::thread t([&] { sbn4::plan::ntt48_query(an, bn, square, {}, other); });
+    t.join();
+    CHECK(!std::memcmp(&p, &again, sizeof p) && !std::memcmp(&p, &other, sizeof p));
+    if (square) bn = an;
+    std::vector<limb> a(an), b(square ? 0 : bn);
+    fill(a.data(), an, pattern);
+    if (!square) fill(b.data(), bn, pattern + 1);
+    const std::vector<limb> keep_a = a, keep_b = b;
+    // Tables exactly as quoted and the workspace rounded to its alignment, each ending at a
+    // guard page: a write past the quote faults.
+    const size_t page = gate::page_bytes();
+    const size_t align = p.work_alignment > page ? p.work_alignment : page;
+    const size_t work = (p.work_bytes + align - 1) / align * align;
+    gate::guarded<uint8_t> tables(p.table_bytes);
+    aligned_span workspace(work, align);
+    CHECK((uintptr_t(tables.data()) & 63) == 0);
+    void *wbase = workspace.data;
+    sbn4::frame tf(tables.data(), p.table_bytes);
+    allocation_watch_start();
+    const void *handle = sbn4::plan::ntt48_prepare(p, tf);
+    CHECK(allocation_watch_stop() == 0);
+    CHECK(tf.used() <= p.table_bytes);
+    std::vector<limb> r_store(an + bn + 8);
+    limb *r = r_store.data();
+    while (uintptr_t(r) & 63) ++r;   // the L tier writes a 64-byte aligned output
+    if (stack) {
+        const size_t base = gate::on_guarded_stack(1 << 20, [] {});
+        *stack = gate::on_guarded_stack(1 << 20, [&] { sbn4::plan::ntt48_execute(p, handle, r, a.data(), b.data(), wbase); }) - base;
+    } else {
+        allocation_watch_start();
+        sbn4::plan::ntt48_execute(p, handle, r, a.data(), square ? nullptr : b.data(), wbase);
+        CHECK(allocation_watch_stop() == 0);
+    }
+    const limb *bp = square ? a.data() : b.data();
+    const bool ok = oracle::product_matches(a.data(), an, bp, bn, r, an + bn, 2, prime_state);
+    CHECK_MSG(ok, "%s %zu x %zu pattern %u: np %u T %u flat %u fused %u C 2^%u M2 2^%u streamed %u borrow %u",
+              square ? "sqr" : "mul", an, bn, pattern, p.np, p.trunk_bits, p.flat, p.fused, p.column_log, p.row_log,
+              p.streamed, p.borrow_output);
+    CHECK(a == keep_a && b == keep_b && tables.intact());
+    return ok;
+}
+
+void ladder() {
+    const size_t n = 100000;
+    sbn4::plan::ntt48_plan best, p;
+    CHECK(sbn4::plan::ntt48_query(n, n, false, {}, best).ok() && best.ladder_step == 0);
+    const uint64_t need = best.work_bytes + best.table_bytes;
+    sbn4::plan::ntt48_limits l;
+    l.memory_bytes = need;
+    CHECK(sbn4::plan::ntt48_query(n, n, false, l, p).ok() && !std::memcmp(&p, &best, sizeof p));
+    // Too little for every candidate: insufficient, reporting the smallest need of the ladder.
+    l.memory_bytes = 4096;
+    const sbn4::status s = sbn4::plan::ntt48_query(n, n, false, l, p);
+    CHECK(s.c == sbn4::code::insufficient && s.about == sbn4::subject::memory_bytes && s.limit == 4096);
+    CHECK(s.needed > 4096 && s.needed <= need);
+    l.memory_bytes = s.needed;
+    CHECK(sbn4::plan::ntt48_query(n, n, false, l, p).ok() && p.work_bytes + p.table_bytes <= s.needed);
+    // A size no prime count can transform: unsupported with a limit id, no abort.
+    const sbn4::status u = sbn4::plan::ntt48_query(size_t(1) << 45, size_t(1) << 45, false, {}, p);
+    CHECK(u.c == sbn4::code::unsupported && u.about == sbn4::subject::size_limit);
+    std::printf("ntt48_gate: ladder at %zu limbs: first quote %.1f MiB, smallest %.1f MiB; 2^45 limbs: unsupported (limit %u)\n", n,
+                double(need) / 1048576, double(s.needed) / 1048576, u.value);
+}
+
+}  // namespace
+
+int main() {
+    const double t0 = gate::seconds();
+    size_t ran = 0;
+    // Flat (each operand <= 2^19 limbs) and Bailey (above), balanced, 2:1, unbalanced, squares.
+    for (size_t n : {16384, 24577, 40000, 65536, 100003, 262144, 524288, 524289, 700001})
+        for (unsigned shape = 0; shape < 3; ++shape) {
+            const size_t an = n, bn = shape == 0 ? n : shape == 1 ? n / 2 + 1 : 2000;
+            ran += product(an, bn, false, unsigned(n + shape));
+            if (shape == 0) ran += product(an, an, true, unsigned(n));
+        }
+    ladder();
+    if (!gate::asan)
+        for (size_t n : {16384, 65536, 300000, 700001}) {
+            size_t stack = 0;
+            product(n, n, false, 0, &stack);
+            sbn4::plan::ntt48_plan p;
+            sbn4::plan::ntt48_query(n, n, false, {}, p);
+            CHECK_MSG(stack <= p.stack_bytes, "execute stack %zu > declared %llu at %zu limbs", stack,
+                      (unsigned long long)p.stack_bytes, n);
+            std::printf("ntt48_gate: execute stack at %zu limbs %zu B (declared %llu; flat %u fused %u)\n", n, stack,
+                        (unsigned long long)p.stack_bytes, p.flat, p.fused);
+        }
+    std::printf("ntt48_gate: %zu products in %.2f s\n", ran, gate::seconds() - t0);
+    return gate::finish("ntt48_gate");
+}

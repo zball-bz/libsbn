@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// L-tier NTT48 products (contracts 02, 03, 05): the IFMA number-theoretic transform over
+// 4..10 primes a*2^36+1 < 2^48, ported from libsbn v3 (linear MUL and SQR, one worker in the
+// pilot; Flat and Bailey layouts, fused or separate inverse). The query is pure, returns a
+// typed plan value and an exact resource quote, and is the only step that can fail.
+#pragma once
+#include "common/frame.hpp"
+#include "common/status.hpp"
+#include "core/word.hpp"
+
+namespace sbn4::plan {
+
+// The caller's limits (contract 02). memory_bytes = 0: no limit.
+struct ntt48_limits {
+    uint64_t memory_bytes = 0;
+    unsigned threads = 1;
+};
+
+// The plan value (contract 05: typed, fixed size, at most 128 bytes, every byte defined).
+// It pins the arithmetic geometry (primes, trunk bits, columns, rows) and carries the quote;
+// prepare and execute rebuild the full transform geometry from it by the same pure rules.
+struct ntt48_plan {
+    uint64_t an, bn;                 // operand limbs (bn == an for a square)
+    uint64_t table_bytes;            // tables (prepare), 64-byte aligned
+    uint64_t work_bytes;             // workspace (execute), work_alignment aligned
+    uint64_t work_alignment;
+    uint64_t stack_bytes;            // machine stack of execute
+    uint16_t trunk_bits;
+    uint8_t np, square, flat, fused, column_log, row_log;
+    uint8_t codec_mode, crt_mode, borrow_output, streamed, ladder_step;
+    uint8_t reserved[11];
+};
+static_assert(sizeof(ntt48_plan) <= 128);
+
+// Limit ids reported with subject::size_limit (spec/entries.json, "limits").
+enum : uint32_t {
+    ntt48_limit_root_order = 101,    // the transform needs a root of order > 2^36
+    ntt48_limit_crt = 102,           // no trunk width fits the CRT capacity of 10 primes
+    ntt48_limit_threads = 103,       // the pilot runs one worker
+};
+
+// ok with a plan; unsupported (subject::size_limit, value = limit id); insufficient
+// (subject::memory_bytes, needed = the smallest quote of the budget ladder, limit = the
+// caller's). Pure: no allocation, no hidden state.
+status ntt48_query(size_t an, size_t bn, bool square, const ntt48_limits &, ntt48_plan &) noexcept;
+
+// Builds the plan's tables in `tables` (plan.table_bytes bytes); returns their handle.
+const void *ntt48_prepare(const ntt48_plan &, frame &tables) noexcept;
+
+// r[0 .. an+bn) = a * b (b ignored for a square). r is 64-byte aligned and disjoint from a,
+// b and the workspace; work holds plan.work_bytes bytes at plan.work_alignment. No failure.
+void ntt48_execute(const ntt48_plan &, const void *tables, core::limb *r, const core::limb *a,
+                   const core::limb *b, void *work) noexcept;
+
+}  // namespace sbn4::plan

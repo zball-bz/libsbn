@@ -8,6 +8,27 @@
    "value": "2^62",
    "kind": "mathematical",
    "derivation": "Lengths are size_t, and the imported word kernels take a signed long count; a product's need an+bn must not overflow either, so each operand is below 2^62 limbs."
+  },
+  {
+   "id": 101,
+   "name": "ntt48_root_order",
+   "value": "2^40",
+   "kind": "mathematical",
+   "derivation": "A transform of 8*C*M2 trunk slots needs a root of order 2^(lgC+lgM2+1) in every field; the primes a*2^36+1 have 2-adicity 36, so lgC+lgM2+1 <= 36. The query reports this limit when no prime count can place the product (the bound on operand limbs depends on the trunk width; 2^40 is a size type bound for the spec)."
+  },
+  {
+   "id": 102,
+   "name": "ntt48_crt",
+   "value": "2^40",
+   "kind": "mathematical",
+   "derivation": "Each output coefficient is a sum of at most min(nat, nyt) products of two T-bit trunks and must stay below the product of the primes: m*(2^T-1)^2 < prod p (geom.hpp plan_T_ok, exact integer test)."
+  },
+  {
+   "id": 103,
+   "name": "ntt48_threads",
+   "value": "2",
+   "kind": "scope",
+   "derivation": "The pilot runs one worker; a request for zero threads is refused."
   }
  ],
  "entries": [
@@ -263,6 +284,38 @@
    "guarantee": "worst_case_empirical",
    "worst_case": "docs/proofs/pq16-envelope.md",
    "total_max": 49152
+  },
+  {
+   "name": "mul_ntt48",
+   "tier": "L",
+   "function": "sbn4::plan::ntt48_execute",
+   "sizes": {
+    "an": [
+     1,
+     "ntt48_root_order"
+    ],
+    "bn": [
+     1,
+     "ntt48_root_order"
+    ]
+   },
+   "stack_bytes": {
+    "const": 131072
+   },
+   "scratch": {
+    "formula": "none"
+   },
+   "tables": "ntt48_prepare: per-plan roots, factors, Garner and emit tables; build-time root bank",
+   "params": {
+    "r": "overwrite",
+    "a": "keep",
+    "b": "keep",
+    "work": "overwrite"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/exact-integer.md#ntt"
   }
  ]
 }

@@ -1,0 +1,432 @@
+/* SPDX-License-Identifier: LGPL-3.0-or-later
+ * One NTT48 prime-count instance (np4.cpp .. np10.cpp set CR_NP and SBN4_P48_NS). The v4 driver
+ * over the v3 kernels: query (geometry, sizes), prepare (tables) and execute (one worker).
+ * Its structure follows v3 src/backend/ntt_p48/instance.hpp (query_impl, initialize_workspace,
+ * owned_table_bytes, worker_bytes) and product_recipes.hpp (product_action) and flat_execute.hpp,
+ * restricted to linear MUL and SQR without cached spectra, rings or windows. */
+#include "plan/ntt48.hpp"
+#include "plan/ntt48/engine.hpp"
+#include "plan/ntt48/flat.hpp"
+#include <algorithm>
+#include <cstring>
+#include <new>
+#include <numeric>
+
+namespace sbn4::ntt48::SBN4_P48_NS {
+
+using plan::ntt48_plan;
+using plan::ntt48_limit_crt;
+using plan::ntt48_limit_root_order;
+
+namespace {
+
+constexpr unsigned PN = NP;
+constexpr size_t huge_alignment = size_t(2) << 20;
+// Minimal rows owning complete 64-byte lines in each blocked plane.
+constexpr unsigned stream_row_grain = 64 / std::gcd(64u, unsigned(TB) * unsigned(SLOT));
+static_assert((stream_row_grain * unsigned(TB) * unsigned(SLOT)) % 64 == 0);
+
+size_t up(size_t n, size_t a) { return (n + a - 1) / a * a; }
+
+// Byte layout accumulator (v3 Sizer), with overflow detection.
+struct sizer {
+    size_t at = 0;
+    bool ok = true;
+    void take(size_t bytes, size_t alignment = 64) {
+        if (!ok) return;
+        const size_t pos = up(at, alignment);
+        if (pos < at || pos + bytes < pos) { ok = false; return; }
+        at = pos + bytes;
+    }
+    void words(size_t n, size_t width = 8) {
+        if (n && width > SIZE_MAX / n) { ok = false; return; }
+        take(n * width);
+    }
+    void line_assembler(size_t n) { take(64 * n + 64); words(n); take(n + 64); }
+};
+
+XposeCtx transpose_shape(const Plan &g, size_t limbs) {
+    XposeCtx x{};
+    x.an = limbs; x.T = size_t(g.T); x.C = g.C;
+    x.natv = ((limbs * 64 + size_t(g.T) - 1) / size_t(g.T) + 7) / 8;
+    x.xs = g.T > 88 ? size_t(g.T) : (size_t(g.T) + 15) & ~size_t(7);
+    x.xtc = 32; x.tr = g.C < 64 ? g.C : 64;
+    x.ncv = (x.natv + g.C - 1) / g.C;
+    if (x.ncv > g.M2) x.ncv = g.M2;
+    x.xrs = padded_row_stride(x.ncv * x.xs, 2);
+    return x;
+}
+
+// v3 worker_bytes for LEAF 8 linear products (no MAC2).
+size_t worker_bytes(const Plan &g, bool fused, const XposeCtx &x, unsigned codec_mode, bool streamed) {
+    size_t largest = 0;
+    auto finish = [&](const sizer &s) { SBN4_INVARIANT(s.ok, "ntt48 scratch sizer"); largest = std::max(largest, s.at); };
+    {
+        sizer s;
+        if (streamed) s.take(stream_row_grain * x.xrs + 4096);
+        const size_t run = up((streamed ? stream_row_grain : x.tr) * x.T + 16, 64), output = up(x.xtc * x.xs, 64);
+        s.take(run * x.xtc);
+        s.take(output + 64);
+        finish(s);
+    }
+    {
+        sizer s;
+        if (streamed) s.take(stream_row_grain * x.xrs + 4096);
+        const size_t gb = ((32 + 8 * size_t(g.T) + 63) >> 6) + 2 + (g.T > 192 ? 16 : 8);
+        const size_t pcs = ((size_t(g.T) + 47) / 48) * 8;
+        s.words(g.M2 * (codec_mode == 3 && pcs > gb ? pcs : gb) + 16);
+        s.words(g.M2, 64);
+        for (unsigned q = 0; q < PN; ++q) s.line_assembler(g.nblk);
+        finish(s);
+    }
+    {
+        sizer s;
+        if (fused) s.line_assembler(g.nrows);
+        s.words(2 * (g.C + 8), 64); s.words(2 * (g.C + 8), 64);
+        s.take(g.nrows * TB * SLOT + 128);
+        s.words(4 * g.C);
+        finish(s);
+    }
+    {
+        sizer s;
+        s.words(2 * (g.C + 8), 64); s.words(4 * g.C); s.words(4 * g.C);
+        finish(s);
+    }
+    if (fused) {
+        sizer s;
+        for (unsigned q = 0; q < PN; ++q) s.words(g.M2 + 16, 64);
+        for (int k = 0; k < g.WD; ++k) s.words(g.lbv + 8);
+        s.words(g.lbv + 8); s.words(g.lbv + 8); s.take(g.lbv + 64); s.line_assembler(g.lbv);
+        finish(s);
+    } else {
+        sizer row;
+        row.words(g.M2 * IROW_W, 64); row.line_assembler(g.nblk);
+        finish(row);
+        sizer emit;
+        emit.words(PN * (OCH / 8 + 3), 64);
+        finish(emit);
+    }
+    return up(largest, 64);
+}
+
+size_t flat_transform_bytes(const Plan &g, bool square) {
+    const unsigned buffers = (flat_packa_active(g) && !square) ? 1 : square ? 1 : 2;
+    return buffers * (g.M2 + 16) * 64;
+}
+
+// The tables of one plan: everything prepare builds, in one 64-byte aligned block.
+struct Tables {
+    Primes *primes;
+    FlatConstants *flat;
+    Garner garner;
+    EmitTabs emit;
+    uint64_t scale_a[PN];
+    uint64_t k[2][PN], kr[2][PN];
+    bool scaled;
+};
+
+size_t table_bytes(const Plan &g, bool flat) {
+    sizer t;
+    t.take(sizeof(Tables), 64);
+    t.take(sizeof(Primes));
+    const size_t entries = plan_tower_entries(g), levels = flat ? 0 : size_t(g.lgC) + 1;
+    if (!published_tower(size_t(clog2(entries))))
+        for (unsigned q = 0; q < PN; ++q) { t.take(tower_bytes(size_t(clog2(entries)))); t.take(tower_zero_slots * 8); }
+    if (!flat && !published_factors(g.M2, levels - 1))
+        for (unsigned q = 0; q < PN; ++q)
+            for (int d = 0; d < 2; ++d) t.take(levels * g.M2 * 8 + 64);
+    if (flat) t.take(sizeof(FlatConstants));
+    return t.ok ? up(t.at, 64) : 0;
+}
+
+// The full geometry from the plan's pins (the same pure rules as the query).
+bool geometry(const ntt48_plan &p, Plan &g) {
+    const size_t bn = p.square ? p.an : p.bn;
+    if (p.flat) return plan_flat(g, ARM_LIN, p.an, bn, p.trunk_bits);
+    const int outer = p.column_log + p.row_log;
+    if (!plan_make(g, ARM_LIN, p.an, bn, p.trunk_bits, 8, outer, p.row_log, 8, 0, 0, 0, 1, 0)) return false;
+    return g.lgC == p.column_log && g.M2 == (size_t(1) << p.row_log);
+}
+
+struct layout {
+    size_t plane_pitch, pool, transpose, tail, journal, spill, per_worker, prime_batch;
+    size_t pool_at, transpose_at, tail_at, journal_at, spill_at, worker_at, total, alignment;
+};
+
+layout work_layout(const ntt48_plan &p, const Plan &g) {
+    layout l{};
+    l.prime_batch = 1;
+    const XposeCtx xa = transpose_shape(g, g.an), xb = transpose_shape(g, g.yn);
+    const XposeCtx &xl = xa.xrs >= xb.xrs ? xa : xb;
+    l.transpose = (p.flat || p.borrow_output || p.streamed) ? 0 : g.C * std::max(xa.xrs, xb.xrs) + 4096;
+    const size_t row_bytes = g.C * padded_row_stride(g.lbw * SLOT, 1) + 4096;
+    const size_t need = p.fused && row_bytes > g.plane_bytes ? row_bytes : g.plane_bytes;
+    l.alignment = p.flat ? 64 : need >= huge_alignment ? huge_alignment : 4096;
+    l.plane_pitch = up(need + 128, 64);
+    if (!p.flat && !(l.plane_pitch & 64)) l.plane_pitch += 64;
+    const size_t slots = p.flat ? PN : PN * (p.square ? 1 : 2) + (p.fused ? l.prime_batch : 0);
+    l.pool = l.plane_pitch * slots;
+    if (p.flat) l.per_worker = up(std::max(flat_transform_bytes(g, p.square), size_t(PN) * (OCH / 8 + 3) * 64), 64);
+    else l.per_worker = worker_bytes(g, p.fused, xl, p.codec_mode, p.streamed);
+    l.tail = ((g.nl - g.outcap) + 16) * 8;
+    l.journal = p.fused ? g.lbv + 64 : 0;
+    l.spill = p.fused ? 0 : ((g.ntp + OCH - 1) / OCH) * 64;
+    sizer w;
+    w.take(l.pool, l.alignment); l.pool_at = w.at - l.pool;
+    w.take(l.transpose); l.transpose_at = w.at - l.transpose;
+    w.take(l.tail); l.tail_at = w.at - l.tail;
+    w.take(l.journal); l.journal_at = w.at - l.journal;
+    w.take(l.spill); l.spill_at = w.at - l.spill;
+    w.take(l.per_worker); l.worker_at = w.at - l.per_worker;
+    l.total = w.ok ? up(w.at, 64) : 0;
+    return l;
+}
+
+// One worker: STATIC runs the whole range once, DYNAMIC runs it chunk by chunk (as v3's team
+// loop does at width one), each call inside a scope of the worker frame.
+template <class F> void run(uint64_t lo, uint64_t hi, uint64_t grain, bool dynamic, F fn, void *ctx, frame &f) {
+    if (lo >= hi) return;
+    if (!dynamic) {
+        frame_scope s(f);
+        fn(ctx, lo, hi, 0, &f);
+        return;
+    }
+    for (uint64_t a = lo; a < hi; a += grain) {
+        frame_scope s(f);
+        fn(ctx, a, std::min(hi, a + grain), 0, &f);
+    }
+}
+
+struct StreamRows {
+    Ctx context;
+    XposeCtx shape;
+};
+void stream_rows(void *ptr, uint64_t lo, uint64_t hi, int w, frame *ws) {
+    auto call = *static_cast<StreamRows *>(ptr);
+    auto &c = call.context;
+    auto &x = call.shape;
+    x.tr = stream_row_grain;
+    x.cached_store = true;
+    x.xp = static_cast<uint8_t *>(ws->take(stream_row_grain * x.xrs + 4096));
+    c.xp = x.xp; c.xrs = x.xrs; c.xs = x.xs; c.a = x.a; c.an = x.an; c.natv = x.natv;
+    SBN4_INVARIANT(lo % stream_row_grain == 0 && hi % stream_row_grain == 0, "streamed E1 whole-line row unit");
+    for (size_t row = lo; row < hi; row += stream_row_grain) {
+        frame_scope mark(*ws);
+        x.row0 = row;
+        c.xp_row0 = row;
+        {
+            frame_scope transpose(*ws);
+            xpose_fn(&x, row / stream_row_grain, row / stream_row_grain + 1, w, ws);
+        }
+        rows_fn<8, 0>(&c, row, row + stream_row_grain, w, ws);
+    }
+}
+
+}  // namespace
+
+// ---- query --------------------------------------------------------------------------------
+// Fills the geometry pins and the quote of `p` for this prime count; false if the size is
+// beyond a mathematical limit of this instance (*limit says which).
+bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit) {
+    std::memset(&p, 0, sizeof p);
+    if (square) bn = an;
+    p.an = an; p.bn = bn; p.np = uint8_t(PN); p.square = square;
+    p.flat = std::max(an, bn) <= (size_t(1) << 19);
+    const int T = plan_T_auto(an, bn);
+    if (!plan_T_ok(T, (an * 64 + size_t(T) - 1) / size_t(T), (bn * 64 + size_t(T) - 1) / size_t(T))) { *limit = ntt48_limit_crt; return false; }
+    Plan g{};
+    if (p.flat) {
+        if (!plan_flat(g, ARM_LIN, an, bn, T)) { p.flat = 0; }
+    }
+    if (!p.flat && !plan_make(g, ARM_LIN, an, bn, T, 8, 0, 0, 8, 0, 0, 0, 0, 0)) { *limit = ntt48_limit_root_order; return false; }
+    p.trunk_bits = uint16_t(g.T);
+    p.column_log = uint8_t(g.lgC);
+    p.row_log = uint8_t(clog2(g.M2));
+    const unsigned root_order = unsigned(g.lgC) + unsigned(clog2(g.M2)) + 1;
+    if (root_order > ROOT_LOG) { *limit = ntt48_limit_root_order; return false; }
+    p.codec_mode = p.flat ? 1 : (g.T > 88 && g.M2 <= 2048 ? 3 : 1);
+    p.crt_mode = PN == 4 ? 1 : 2;
+    p.fused = !p.flat && g.M2 <= 8192 && g.C >= fuse_row_grain(g.T);
+    if (!p.flat) {
+        // Borrow the output span for the transposed operand when it fits (v3 borrow_output=1);
+        // otherwise stream rows when that needs less memory (v3's exact storage inequality).
+        const XposeCtx xa = transpose_shape(g, g.an), xb = transpose_shape(g, g.yn);
+        const size_t transpose = g.C * std::max(xa.xrs, xb.xrs) + 4096;
+        if (transpose <= g.outcap * 8) p.borrow_output = 1;
+        else {
+            const XposeCtx &xl = xa.xrs >= xb.xrs ? xa : xb;
+            const size_t local = worker_bytes(g, p.fused, xl, p.codec_mode, true);
+            if (local < worker_bytes(g, p.fused, xl, p.codec_mode, false) + transpose) p.streamed = 1;
+        }
+    }
+    const layout l = work_layout(p, g);
+    p.work_bytes = l.total;
+    p.work_alignment = l.alignment;
+    p.table_bytes = table_bytes(g, p.flat);
+    // Measured by ntt48_gate on a guarded stack: Flat 105,632 B at every size (fixed local
+    // buffers), Bailey about 22 KB; declared with margin, inside the 512 KiB chain budget.
+    p.stack_bytes = p.flat ? 128 * 1024 : 64 * 1024;
+    if (!p.work_bytes || !p.table_bytes) { *limit = ntt48_limit_root_order; return false; }
+    return true;
+}
+
+// The analytic score of the rule (contract 05): transform volume, primes times live slots.
+double volume(const ntt48_plan &p) {
+    Plan g{};
+    if (!geometry(p, g)) return 1e300;
+    return double(PN) * 8.0 * double(g.C) * double(g.lbv);
+}
+
+// ---- prepare ------------------------------------------------------------------------------
+const void *prepare(const ntt48_plan &p, frame &storage) {
+    Plan g{};
+    SBN4_INVARIANT(geometry(p, g), "ntt48 plan geometry replay");
+    auto *t = ::new (storage.take(sizeof(Tables), 64)) Tables{};
+    t->primes = ::new (storage.take(sizeof(Primes))) Primes{};
+    t->primes->init(storage, size_t(clog2(plan_tower_entries(g))));
+    if (!p.flat) t->primes->factors_for(storage, g.M2, size_t(g.lgC));
+    for (unsigned k = 0; k < PN; ++k)
+        t->scale_a[k] = fold_scale_on(g) ? mulm(plane_scale(g, PR[k]), p.crt_mode == 2 ? cofactor_inverse(int(k)) : 1, PR[k]) : 1;
+    // Per-term tile scales (v3 query_impl): 1 for products; for squares the normalization.
+    for (unsigned term = 0; term < 2; ++term)
+        for (unsigned k = 0; k < PN; ++k) {
+            const uint64_t alpha = t->scale_a[k];
+            const uint64_t divisor = p.square ? mulm(alpha, alpha, PR[k]) : alpha;
+            uint64_t v;
+            if (divisor == t->scale_a[k]) v = 1;
+            else if (p.square) {
+                const auto &s = fixed_setup.prime[k];
+                const uint64_t normalization = g.C * g.rowscale * (g.Lg > 1 ? 8 : 1);
+                v = fold_scale_on(g) ? mulm(mulm(normalization, s.r52_inverse, PR[k]), p.crt_mode == 2 ? s.cofactor : 1, PR[k]) : 1;
+            } else v = mulm(t->scale_a[k], invm(divisor, PR[k]), PR[k]);
+            t->k[term][k] = v;
+            t->kr[term][k] = uint64_t((u128(v) << 52) / PR[k]);
+            t->scaled |= v != 1;
+        }
+    if (p.flat) {
+        t->flat = ::new (storage.take(sizeof(FlatConstants))) FlatConstants{};
+        dec_init(t->flat->a, nullptr, g, *t->primes, t->scale_a);
+        dec_init(t->flat->b, nullptr, g, *t->primes);
+    }
+    t->garner.init(*t->primes, g, p.crt_mode);
+    EmitCtx ec{};
+    ec.G = &t->garner;
+    emit_tabs_init(t->emit, ec, *t->primes, g);
+    return t;
+}
+
+// ---- execute ------------------------------------------------------------------------------
+void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core::limb *a, const core::limb *b, void *work) {
+    Plan g{};
+    SBN4_INVARIANT(geometry(p, g), "ntt48 plan geometry replay");
+    const auto &t = *static_cast<const Tables *>(tables);
+    const layout l = work_layout(p, g);
+    auto *base = static_cast<uint8_t *>(work);
+    uint8_t *pool = base + l.pool_at;
+    auto *tail = reinterpret_cast<uint64_t *>(base + l.tail_at);
+    uint8_t *journal = l.journal ? base + l.journal_at : nullptr;
+    auto *spill = l.spill ? reinterpret_cast<uint64_t (*)[8]>(base + l.spill_at) : nullptr;
+    frame worker(base + l.worker_at, l.per_worker);
+    std::memset(tail, 0, l.tail);
+    if (journal) std::memset(journal, 0, l.journal);
+    uint8_t *a_planes[PN], *b_planes[PN], *spares[PN]{};
+    const size_t bn = p.square ? p.an : p.bn;
+    const core::limb *y = p.square ? a : b;
+
+    if (p.flat) {
+        for (unsigned k = 0; k < PN; ++k) b_planes[k] = pool + k * l.plane_pitch;
+        FlatCtx c{};
+        c.pl = &g; c.primes = t.primes; c.constants = t.flat;
+        c.a[0] = a; c.an[0] = p.an; c.b[0] = y; c.bn[0] = bn;
+        for (unsigned term = 0; term < 2; ++term) { c.k[term] = t.k[term]; c.rec[term] = t.kr[term]; }
+        for (unsigned k = 0; k < PN; ++k) c.output[k] = b_planes[k];
+        auto fn = p.square ? (t.scaled ? flat_product_fn<1, true> : flat_product_fn<1, false>)
+                           : (t.scaled ? flat_product_fn<0, true> : flat_product_fn<0, false>);
+        run(0, PN, 1, false, fn, &c, worker);
+        EmitCtx e{};
+        e.pl = &g; e.PS = t.primes; e.G = &t.garner; e.rp = r; e.tail = tail; e.spill = spill;
+        e.nch = int((g.ntp + OCH - 1) / OCH); e.EK = &t.emit.EK; e.RG = &t.emit.RG; e.reversed = 0; e.vlim = g.Zw;
+        for (unsigned k = 0; k < PN; ++k) e.plane[k] = b_planes[k];
+        EmitMap map;
+        e.map = &map;
+        const int tasks = emit_tasks(map, g, e.nch, 0);
+        auto emit = [](void *ctx, uint64_t lo, uint64_t hi, int w, frame *f) {
+            for (uint64_t i = lo; i < hi; ++i) { frame_scope m(*f); emit_fn<8>(ctx, int(i), w, f); }
+        };
+        run(0, uint64_t(tasks), 1, false, emit, &e, worker);
+        emit_join(e);
+        return;
+    }
+
+    for (unsigned k = 0; k < PN; ++k) {
+        a_planes[k] = pool + k * l.plane_pitch;
+        b_planes[k] = p.square ? a_planes[k] : pool + (PN + k) * l.plane_pitch;
+    }
+    const unsigned slot0 = PN * (p.square ? 1 : 2);
+    if (p.fused)
+        for (unsigned k = 0; k < l.prime_batch; ++k) spares[k] = pool + (slot0 + k) * l.plane_pitch;
+    CcxGate gates[4]{};
+    Ctx c{};
+    c.fused_start_skew_us = p.an <= (size_t(1) << 22) && bn <= (size_t(1) << 22) ? 0 : 40;
+    c.codec_mode = p.codec_mode; c.pl = &g; c.PS = t.primes; c.gates = gates; c.smalltw = 1;
+    c.hbs = g.bstride; c.obs = g.bstride_o; c.rpf = 4; c.ipf = 2; c.tpf = 2;
+    c.nts = g.plane_bytes >= (size_t(1) << 20); c.prm = p.fused; c.rms = padded_row_stride(g.lbw * SLOT, 1);
+    for (unsigned term = 0; term < 2; ++term) { c.leaf_k[term] = t.k[term]; c.leaf_rec[term] = t.kr[term]; }
+
+    // Forward rows of each operand (v3 product_rows / forward_rows at one worker).
+    uint8_t *transpose = p.borrow_output ? reinterpret_cast<uint8_t *>(r) : base + l.transpose_at;
+    auto rows = [&](const core::limb *src, size_t limbs, uint8_t *const *dest, const uint64_t *scale) {
+        for (unsigned k = 0; k < PN; ++k) c.fp[k] = dest[k];
+        c.dsc = scale; c.reversed = 0; c.Zv = g.Zv;
+        XposeCtx x = transpose_shape(g, limbs);
+        x.a = src;
+        if (p.streamed) {
+            StreamRows call{c, x};
+            run(0, x.C, stream_row_grain, false, stream_rows, &call, worker);
+        } else {
+            x.xp = transpose;
+            run(0, x.C / x.tr, 1, false, xpose_fn, &x, worker);
+            c.a = src; c.an = x.an; c.natv = x.natv; c.xp = x.xp; c.xrs = x.xrs; c.xs = x.xs; c.xp_row0 = 0;
+            run(0, x.C, UR, false, rows_fn<8, 0>, &c, worker);
+        }
+        c.xp = nullptr;
+    };
+    rows(a, p.an, a_planes, t.scale_a);
+    if (!p.square) rows(y, bn, b_planes, nullptr);
+    for (unsigned k = 0; k < PN; ++k) { c.hp[k] = a_planes[k]; c.fp[k] = b_planes[k]; c.op[k] = nullptr; }
+    auto tile = p.square ? (t.scaled ? block_fn4<8, 0, 0, 1, true> : block_fn4<8, 0, 0, 1, false>)
+                         : (t.scaled ? block_fn4<8, 0, 0, 0, true> : block_fn4<8, 0, 0, 0, false>);
+    if (p.fused) {
+        uint8_t *spare[PN]{};
+        for (unsigned k = 0; k < l.prime_batch; ++k) spare[k] = spares[k];
+        const size_t nbi = (g.nblk + 7) & ~size_t(7);
+        for (unsigned first = 0; first < PN; first += unsigned(l.prime_batch)) {
+            const unsigned count = first + l.prime_batch <= PN ? unsigned(l.prime_batch) : PN - first;
+            for (unsigned k = 0; k < count; ++k) c.op[first + k] = spare[k];
+            run(first * nbi, (first + count) * nbi, 8, true, tile, &c, worker);
+            for (unsigned k = 0; k < count; ++k) spare[k] = b_planes[first + k];
+        }
+        FuseCtx f{};
+        f.c = &c; f.EK = &t.emit.EK; f.rp = r; f.tail = tail; f.nts = g.outcap * 8 >= (size_t(1) << 20);
+        f.W = 1; f.prefix = 0; f.jrn = journal;
+        run(0, 1, 1, false, irowemit_fn<8>, &f, worker);
+        fuse_join(f, g);
+    } else {
+        run(0, PN * g.nblk, 8, true, tile, &c, worker);
+        run(0, PN * (g.nrows / IROW_G), 1, false, irow_fn<ARM_LIN>, &c, worker);
+        EmitCtx ec{};
+        ec.pl = &g; ec.PS = t.primes; ec.G = &t.garner; ec.rp = r; ec.tail = tail; ec.spill = spill;
+        ec.nch = int((g.ntp + OCH - 1) / OCH); ec.EK = &t.emit.EK; ec.RG = &t.emit.RG; ec.reversed = 0; ec.vlim = g.Zw;
+        for (unsigned k = 0; k < PN; ++k) ec.plane[k] = c.fp[k];
+        EmitMap map;
+        ec.map = &map;
+        const int tasks = emit_tasks(map, g, ec.nch, 0);
+        auto emit = [](void *ctx, uint64_t lo, uint64_t hi, int w, frame *f) {
+            for (uint64_t i = lo; i < hi; ++i) { frame_scope m(*f); emit_fn<8>(ctx, int(i), w, f); }
+        };
+        run(0, uint64_t(tasks), 1, true, emit, &ec, worker);
+        emit_join(ec);
+    }
+}
+
+}  // namespace sbn4::ntt48::SBN4_P48_NS

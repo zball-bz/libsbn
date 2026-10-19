@@ -1,0 +1,187 @@
+{
+ "schema": 1,
+ "note": "NTT48 kernels ported from libsbn v3 (LIN products). Prime family changed to a*2^36+1 in arith.hpp/root_bank.hpp (see the entries).",
+ "ports": [
+  {
+   "output": "src/plan/ntt48/arith.hpp",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/backend/ntt_p48/arith.hpp",
+   "v3_sha256": "b875bf38fcfc8cab5edc71a366b16d517bac5949496f6ceba7b61cf52a56ec47",
+   "changes": [
+    "namespace -> sbn4::ntt48",
+    "include paths",
+    "require/fatal/assert -> SBN4_REQUIRE / SBN4_INVARIANT",
+    "Frame -> sbn4::frame",
+    "prime family a*2^36+1 (ROOT_LOG = 36 replaces the 2^32 root order)"
+   ]
+  },
+  {
+   "output": "src/plan/ntt48/build_contract.hpp",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/backend/ntt_p48/build_contract.hpp",
+   "v3_sha256": "ee00fbc47aace056f7ea70bfd4bf4908dc706cb397322392872693578fc12eb5",
+   "changes": [
+    "namespace -> sbn4::ntt48",
+    "include paths",
+    "require/fatal/assert -> SBN4_REQUIRE / SBN4_INVARIANT",
+    "Frame -> sbn4::frame"
+   ]
+  },
+  {
+   "output": "src/plan/ntt48/codec.hpp",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/backend/ntt_p48/codec.hpp",
+   "v3_sha256": "f60ae8c302eed1b3613a715ebb7a469b44da7d72f5f94c677278b11aab914555",
+   "changes": [
+    "namespace -> sbn4::ntt48",
+    "include paths",
+    "require/fatal/assert -> SBN4_REQUIRE / SBN4_INVARIANT",
+    "Frame -> sbn4::frame"
+   ]
+  },
+  {
+   "output": "src/plan/ntt48/col.hpp",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/backend/ntt_p48/col.hpp",
+   "v3_sha256": "069848797157c9e2b51a2dafb5c7fcfbf0d99a2c0c66144b111603c086180829",
+   "changes": [
+    "namespace -> sbn4::ntt48",
+    "include paths",
+    "require/fatal/assert -> SBN4_REQUIRE / SBN4_INVARIANT",
+    "Frame -> sbn4::frame"
+   ]
+  },
+  {
+   "output": "src/plan/ntt48/emit.hpp",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/backend/ntt_p48/emit.hpp",
+   "v3_sha256": "6874f4de60c858fa8d4bcbae1f6ba467cb90869674b88910d0a5db797e3033e0",
+   "changes": [
+    "namespace -> sbn4::ntt48",
+    "include paths",
+    "require/fatal/assert -> SBN4_REQUIRE / SBN4_INVARIANT",
+    "Frame -> sbn4::frame"
+   ]
+  },
+  {
+   "output": "src/plan/ntt48/engine.hpp",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/backend/ntt_p48/engine.hpp",
+   "v3_sha256": "007ac479846db3f968b0ae7cb10fc799ae5ca6e828da1aa9b08e3d810b33a40e",
+   "changes": [
+    "namespace -> sbn4::ntt48",
+    "include paths",
+    "require/fatal/assert -> SBN4_REQUIRE / SBN4_INVARIANT",
+    "Frame -> sbn4::frame"
+   ]
+  },
+  {
+   "output": "src/plan/ntt48/flat.hpp",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/backend/ntt_p48/flat.hpp",
+   "v3_sha256": "2061ecb9e98e0f18a5aa7d66e0a427abc5e4993c5574cc837ab741863efe4874",
+   "changes": [
+    "namespace -> sbn4::ntt48",
+    "include paths",
+    "require/fatal/assert -> SBN4_REQUIRE / SBN4_INVARIANT",
+    "Frame -> sbn4::frame"
+   ]
+  },
+  {
+   "output": "src/plan/ntt48/fuse.hpp",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/backend/ntt_p48/fuse.hpp",
+   "v3_sha256": "045afb00e5e5059d3315839a46345a395f66dfa7a295750a6ed0fd3102683fd6",
+   "changes": [
+    "namespace -> sbn4::ntt48",
+    "include paths",
+    "require/fatal/assert -> SBN4_REQUIRE / SBN4_INVARIANT",
+    "Frame -> sbn4::frame"
+   ]
+  },
+  {
+   "output": "src/plan/ntt48/geom.hpp",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/backend/ntt_p48/geom.hpp",
+   "v3_sha256": "2b8213e76dfa889510a0e1820bdedc5ba9b8775f09975244eb542714661feab7",
+   "changes": [
+    "namespace -> sbn4::ntt48",
+    "include paths",
+    "require/fatal/assert -> SBN4_REQUIRE / SBN4_INVARIANT",
+    "Frame -> sbn4::frame"
+   ]
+  },
+  {
+   "output": "src/plan/ntt48/geometry_policy.hpp",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/backend/ntt_p48/geometry_policy.hpp",
+   "v3_sha256": "4efe8d1434cda8880063d23f71c9e67642aeb73bb8b2507b5b82911af1326190",
+   "changes": [
+    "namespace -> sbn4::ntt48",
+    "include paths",
+    "require/fatal/assert -> SBN4_REQUIRE / SBN4_INVARIANT",
+    "Frame -> sbn4::frame"
+   ]
+  },
+  {
+   "output": "src/plan/ntt48/root_bank.hpp",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/backend/ntt_p48/root_bank.hpp",
+   "v3_sha256": "400f5c33c7d4936934bb0ecb9550d59e1af52dcd92ed8343c468429b3289c799",
+   "changes": [
+    "namespace -> sbn4::ntt48",
+    "include paths",
+    "require/fatal/assert -> SBN4_REQUIRE / SBN4_INVARIANT",
+    "Frame -> sbn4::frame",
+    "prime family a*2^36+1 (ROOT_LOG = 36 replaces the 2^32 root order)"
+   ]
+  },
+  {
+   "output": "src/plan/ntt48/root_bank.cpp",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/backend/ntt_p48/root_bank.cpp",
+   "v3_sha256": "4e0066b5a610f9f183a89445a3c3b67ced6adca775c6960efa0ba8e1eadcd148",
+   "changes": [
+    "namespace -> sbn4::ntt48",
+    "include paths",
+    "require/fatal/assert -> SBN4_REQUIRE / SBN4_INVARIANT",
+    "Frame -> sbn4::frame",
+    "prime family a*2^36+1 (ROOT_LOG = 36 replaces the 2^32 root order)"
+   ]
+  },
+  {
+   "output": "src/plan/ntt48/rows.hpp",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/backend/ntt_p48/rows.hpp",
+   "v3_sha256": "dbbebb71fbb565f5fa1f1b54fbe32cff9102b5b49468d376020a26035269f014",
+   "changes": [
+    "namespace -> sbn4::ntt48",
+    "include paths",
+    "require/fatal/assert -> SBN4_REQUIRE / SBN4_INVARIANT",
+    "Frame -> sbn4::frame",
+    "prime family a*2^36+1 (ROOT_LOG = 36 replaces the 2^32 root order)"
+   ]
+  },
+  {
+   "output": "src/plan/ntt48/tables.hpp",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/backend/ntt_p48/tables.hpp",
+   "v3_sha256": "773ab2c81cf53d1c555efccd8101b800fcdb2700305172110b64f748a1707ae6",
+   "changes": [
+    "namespace -> sbn4::ntt48",
+    "include paths",
+    "require/fatal/assert -> SBN4_REQUIRE / SBN4_INVARIANT",
+    "Frame -> sbn4::frame",
+    "prime family a*2^36+1 (ROOT_LOG = 36 replaces the 2^32 root order)"
+   ]
+  },
+  {
+   "output": "src/plan/ntt48/tile.hpp",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/backend/ntt_p48/tile.hpp",
+   "v3_sha256": "06f6d467cb7711d10b2547bf4560af12a042ef0a5878e77822ff459ddc16ca83",
+   "changes": [
+    "namespace -> sbn4::ntt48",
+    "include paths",
+    "require/fatal/assert -> SBN4_REQUIRE / SBN4_INVARIANT",
+    "Frame -> sbn4::frame"
+   ]
+  },
+  {
+   "output": "src/plan/ntt48/coefficient_bound.hpp",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/common/coefficient_bound.hpp",
+   "v3_sha256": "44228d1e41a9336a73f34e18d722cb43e11536e97ef3cbb5f29a2b5c8aacf19d",
+   "changes": [
+    "namespace -> sbn4::ntt48",
+    "include paths",
+    "require/fatal/assert -> SBN4_REQUIRE / SBN4_INVARIANT",
+    "Frame -> sbn4::frame"
+   ]
+  }
+ ]
+}
