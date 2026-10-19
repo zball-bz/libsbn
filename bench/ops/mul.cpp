@@ -4,6 +4,7 @@
 // library call, including whatever routing or planning that implementation does.
 // The reference output comes from GMP's mpn_mul / mpn_sqr, outside the timed window.
 #include "../perf/perf.hpp"
+#include "core/u52.hpp"
 #include "core/word.hpp"
 #include <gmp.h>
 
@@ -15,17 +16,30 @@ struct ProductValue {
     ProductValue(size_t an, size_t bn) : a(an * 8), b(bn * 8), out((an + bn) * 8), gold((an + bn) * 8) {}
 };
 
-enum class Impl { basecase };
+enum class Impl { basecase, u52, v3_u52 };
+
+}  // namespace perf
+extern "C" size_t v3_u52_scratch_bytes(size_t an, size_t bn);
+extern "C" void v3_u52_multiply(uint64_t *out, const uint64_t *a, size_t an, const uint64_t *b, size_t bn,
+                                void *scratch, size_t bytes);
+namespace perf {
 
 struct Product : Case {
     size_t an, bn;
     bool square;
     std::vector<ProductValue> values;
+    Buffer v3_scratch;   // the v3 arm's caller-owned scratch, sized once outside timing
 
     template <Impl I> void one(ProductValue &v) {
         if constexpr (I == Impl::basecase) {
             if (square) sbn4::core::sqr_basecase(v.out.words(), v.a.words(), an);
             else sbn4::core::mul_basecase(v.out.words(), v.a.words(), an, v.b.words(), bn);
+        } else if constexpr (I == Impl::u52) {
+            if (square) sbn4::core::sqr_u52(v.out.words(), v.a.words(), an);
+            else sbn4::core::mul_u52(v.out.words(), v.a.words(), an, v.b.words(), bn);
+        } else if constexpr (I == Impl::v3_u52) {
+            v3_u52_multiply(v.out.words(), v.a.words(), an, square ? v.a.words() : v.b.words(), bn, v3_scratch.data,
+                            v3_scratch.bytes);
         }
     }
     template <Impl I> static void batch(void *p, size_t calls) {
@@ -45,6 +59,24 @@ struct Product : Case {
                 j.batch = batch<Impl::basecase>;
                 a.recipe = 0;
                 a.geometry = "{\"tier\":\"S\",\"kernel\":\"basecase\"}";
+            } else if (sel.name == "v4.u52") {
+                j.batch = batch<Impl::u52>;
+                a.recipe = 1;
+                a.geometry = "{\"tier\":\"S\",\"kernel\":\"u52\"}";
+                if (an > sbn4::core::u52_max_limbs || bn > sbn4::core::u52_max_limbs) {
+                    a.status = "unsupported";
+                    a.reason = "beyond the u52 S-tier range";
+                }
+            } else if (sel.name == "v3.u52") {
+                j.batch = batch<Impl::v3_u52>;
+                a.recipe = 101;
+                a.geometry = "{\"tier\":\"reference\",\"kernel\":\"v3 u52::multiply\"}";
+                if (an > sbn4::core::u52_max_limbs || bn > sbn4::core::u52_max_limbs) {
+                    a.status = "unsupported";
+                    a.reason = "the v3 reference arm covers the v4 u52 range only";
+                } else {
+                    a.storage = v3_u52_scratch_bytes(an, bn);
+                }
             } else {
                 a.status = "unsupported";
                 a.reason = "unknown v4 product implementation";
@@ -58,7 +90,7 @@ struct Product : Case {
                 a.reason = "positive product dimensions required";
             }
             if (a.status == "ok") {
-                a.storage = 0;                                   // S tier: no caller scratch
+                if (sel.name != "v3.u52") a.storage = 0;          // S tier: no caller scratch
                 a.output = r.inputs * (an + bn) * 8;
                 a.values = r.inputs * (an + bn) * 16;
             }
@@ -66,6 +98,8 @@ struct Product : Case {
         }
     }
     void initialize() override {
+        for (const auto &j : jobs)
+            if (j.selection.name == "v3.u52" && j.admission.status == "ok") v3_scratch.reset(j.admission.storage);
         values.reserve(request.inputs);
         Rng rng{(request.seed ^ (an * 0x1234567 + bn)) | 1};
         for (unsigned j = 0; j < request.inputs; ++j) {
@@ -110,7 +144,7 @@ std::unique_ptr<Case> make_case(const Request &r) {
 
 const char *registry() {
     return "{\"adapter\":\"product-v4\",\"operations\":[\"mul\",\"sqr\"],\"protocols\":[\"fresh_operation\"],"
-           "\"implementations\":[\"v4.basecase\"]}";
+           "\"implementations\":[\"v4.basecase\",\"v4.u52\",\"v3.u52\"]}";
 }
 
 }  // namespace perf

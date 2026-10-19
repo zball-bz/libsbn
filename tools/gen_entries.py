@@ -19,6 +19,7 @@ OUT = ROOT / 'src/gen/entries.hpp'
 PERM = {'keep': 'keep', 'consume': 'consume', 'overwrite': 'overwrite'}
 TIER = {'S', 'M', 'L'}
 GUARANTEE = {'provable', 'worst_case_empirical'}
+FORMULA = {'none': 'none', 'u52_scratch': 'u52_scratch'}
 
 
 def value(expr):
@@ -41,13 +42,16 @@ def render(spec):
            '#pragma once', '#include <cstdint>', '', 'namespace sbn4::spec {', '',
            'enum class tier : uint8_t { S, M, L };',
            'enum class guarantee : uint8_t { provable, worst_case_empirical };',
-           'enum class perm : uint8_t { keep, consume, overwrite };', '',
+           'enum class perm : uint8_t { keep, consume, overwrite };',
+           '// A size-dependent part of the stack bound, added to stack_const (see the entry header).',
+           'enum class stack_formula : uint8_t { none, u52_scratch };', '',
            'struct limit {', '    unsigned id;', '    const char *name;',
            '    uint64_t bound;  // sizes are below this', '    const char *derivation;', '};', '',
            'struct size_range {', '    const char *name;', '    uint64_t min, max;  // inclusive', '};', '',
            'struct param {', '    const char *name;', '    perm p;', '};', '',
            'struct entry {', '    const char *name;', '    const char *function;', '    tier t;',
            '    size_range sizes[3];', '    unsigned size_count;', '    uint64_t stack_const;',
+           '    stack_formula stack_size;',
            '    param params[6];', '    unsigned param_count;', '    const char *in_place;',
            '    bool chunkable;', '    guarantee g;', '    const char *evidence;', '};', '']
     for l in spec['limits']:
@@ -71,6 +75,7 @@ def render(spec):
         names.append(name)
         out.append(f'inline constexpr entry {name} = {{"{name}", "{e["function"]}", tier::{e["tier"]}, '
                    f'{{{", ".join(sizes)}}}, {len(sizes)}, {int(e["stack_bytes"]["const"])}ull, '
+                   f'stack_formula::{FORMULA[e["stack_bytes"].get("formula", "none")]}, '
                    f'{{{", ".join(params)}}}, {len(params)}, "{",".join(e["in_place"])}", '
                    f'{"true" if e["chunkable"] else "false"}, guarantee::{e["guarantee"]}, "{evidence}"}};')
     out += ['', f'inline constexpr const entry *all[] = {{{", ".join("&" + n for n in names)}}};', '',

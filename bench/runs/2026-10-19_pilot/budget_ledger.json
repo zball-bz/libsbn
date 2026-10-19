@@ -18,6 +18,18 @@
     "spec": "mul-v4-basecase-1019",
     "spent_s": 0.65,
     "t": 1792388818.940652
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-u52-1019",
+    "spent_s": 3.58,
+    "t": 1792389151.779881
+   },
+   {
+    "done": true,
+    "spec": "mul-v3-u52kernel-1019",
+    "spent_s": 3.59,
+    "t": 1792389260.7991707
    }
   ],
   "total_s": 120.0

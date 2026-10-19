@@ -1,0 +1,94 @@
+{
+ "schema": 1,
+ "note": "u52 product headers ported from libsbn v3 (themselves imported from the earlier libsbn, see each file header).",
+ "ports": [
+  {
+   "output": "src/core/u52/lane.hpp",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/backend/u52/lane.hpp",
+   "v3_sha256": "0ed2bb2e352541b6dc36fee7fee3ad4693c9cc4bf562d82c041f25ff12086c51",
+   "changes": [
+    "namespace sbn::v3::u52 -> sbn4::core::u52",
+    "include paths",
+    "require -> SBN4_REQUIRE",
+    "assert -> SBN4_REQUIRE (checked builds)"
+   ]
+  },
+  {
+   "output": "src/core/u52/canon.hpp",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/backend/u52/canon.hpp",
+   "v3_sha256": "1d4f82288a5508bb3fbe601452ac19bf1ffca7227ebd43f558985b6ec3b669fb",
+   "changes": [
+    "namespace sbn::v3::u52 -> sbn4::core::u52",
+    "include paths",
+    "require -> SBN4_REQUIRE",
+    "assert -> SBN4_REQUIRE (checked builds)"
+   ]
+  },
+  {
+   "output": "src/core/u52/addsub_nc.inc",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/backend/u52/addsub_nc.inc",
+   "v3_sha256": "f56cdd099800f34f151a0c8a15949931baed76dbd2b1ce6769fb8ed66760ceff",
+   "changes": [
+    "namespace sbn::v3::u52 -> sbn4::core::u52",
+    "include paths",
+    "require -> SBN4_REQUIRE",
+    "assert -> SBN4_REQUIRE (checked builds)"
+   ]
+  },
+  {
+   "output": "src/core/u52/interp.hpp",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/backend/u52/interp.hpp",
+   "v3_sha256": "777a4341cd4dc0f3e844de2b14cce926b5f4b6d6cb7b4c912628c23359d38e15",
+   "changes": [
+    "namespace sbn::v3::u52 -> sbn4::core::u52",
+    "include paths",
+    "require -> SBN4_REQUIRE",
+    "assert -> SBN4_REQUIRE (checked builds)"
+   ]
+  },
+  {
+   "output": "src/core/u52/mul_small.hpp",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/backend/u52/mul_small.hpp",
+   "v3_sha256": "da741d6e405f4ac875f4defce712106c577d19f0ece9e4b4909d6d635eeceda1",
+   "changes": [
+    "namespace sbn::v3::u52 -> sbn4::core::u52",
+    "include paths",
+    "require -> SBN4_REQUIRE",
+    "assert -> SBN4_REQUIRE (checked builds)"
+   ]
+  },
+  {
+   "output": "src/core/u52/mul.hpp",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/backend/u52/mul.hpp",
+   "v3_sha256": "40d4d677680c13b19520ffc77dfa9ba94efb6f16e075e27a5b38d520522a4099",
+   "changes": [
+    "namespace sbn::v3::u52 -> sbn4::core::u52",
+    "include paths",
+    "require -> SBN4_REQUIRE",
+    "assert -> SBN4_REQUIRE (checked builds)"
+   ]
+  },
+  {
+   "output": "src/core/u52/cvt.hpp",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/backend/u52/cvt.hpp",
+   "v3_sha256": "c23b1f868ea065253950256c2ccee334adf27a030c29838b70a8a31614b45c91",
+   "changes": [
+    "namespace sbn::v3::u52 -> sbn4::core::u52",
+    "include paths",
+    "require -> SBN4_REQUIRE",
+    "assert -> SBN4_REQUIRE (checked builds)"
+   ]
+  },
+  {
+   "output": "src/core/u52/mparam.hpp",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/backend/u52/mparam.hpp",
+   "v3_sha256": "2868030dbe69229f37be21222dc6241b8f2ed7eb6617e532e3c4b6d17e6e5b35",
+   "changes": [
+    "namespace sbn::v3::u52 -> sbn4::core::u52",
+    "include paths",
+    "require -> SBN4_REQUIRE",
+    "assert -> SBN4_REQUIRE (checked builds)"
+   ]
+  }
+ ]
+}

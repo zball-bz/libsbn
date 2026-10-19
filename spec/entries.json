@@ -1,42 +1,235 @@
 {
-  "schema": 1,
-  "note": "Bounds as data (contract 03): the one source for each entry's range, stack bound, permissions, chunkability and correctness guarantee. tools/gen_entries.py turns it into src/gen/entries.hpp; gates read that header.",
-  "limits": [
-    {"id": 1, "name": "length_type", "value": "2^62", "kind": "mathematical",
-     "derivation": "Lengths are size_t, and the imported word kernels take a signed long count; a product's need an+bn must not overflow either, so each operand is below 2^62 limbs."}
-  ],
-  "entries": [
-    {"name": "add_n", "tier": "S", "function": "sbn4::core::add_n",
-     "sizes": {"n": [0, "length_type"]}, "stack_bytes": {"const": 64},
-     "params": {"r": "overwrite", "a": "keep", "b": "keep"}, "in_place": ["r==a", "r==b"],
-     "chunkable": true, "guarantee": "provable", "proof": "docs/proofs/exact-integer.md#linear"},
-    {"name": "sub_n", "tier": "S", "function": "sbn4::core::sub_n",
-     "sizes": {"n": [0, "length_type"]}, "stack_bytes": {"const": 64},
-     "params": {"r": "overwrite", "a": "keep", "b": "keep"}, "in_place": ["r==a", "r==b"],
-     "chunkable": true, "guarantee": "provable", "proof": "docs/proofs/exact-integer.md#linear"},
-    {"name": "mul_1", "tier": "S", "function": "sbn4::core::mul_1",
-     "sizes": {"n": [0, "length_type"]}, "stack_bytes": {"const": 64},
-     "params": {"r": "overwrite", "a": "keep"}, "in_place": ["r==a"],
-     "chunkable": true, "guarantee": "provable", "proof": "docs/proofs/exact-integer.md#linear"},
-    {"name": "addmul_1", "tier": "S", "function": "sbn4::core::addmul_1",
-     "sizes": {"n": [0, "length_type"]}, "stack_bytes": {"const": 64},
-     "params": {"r": "overwrite", "a": "keep"}, "in_place": [],
-     "chunkable": true, "guarantee": "provable", "proof": "docs/proofs/exact-integer.md#linear"},
-    {"name": "submul_1", "tier": "S", "function": "sbn4::core::submul_1",
-     "sizes": {"n": [0, "length_type"]}, "stack_bytes": {"const": 64},
-     "params": {"r": "overwrite", "a": "keep"}, "in_place": [],
-     "chunkable": true, "guarantee": "provable", "proof": "docs/proofs/exact-integer.md#linear"},
-    {"name": "addmul_2", "tier": "S", "function": "sbn4::core::addmul_2",
-     "sizes": {"n": [2, "length_type"]}, "stack_bytes": {"const": 64},
-     "params": {"r": "overwrite", "a": "keep", "b": "keep"}, "in_place": [],
-     "chunkable": false, "guarantee": "provable", "proof": "docs/proofs/exact-integer.md#linear"},
-    {"name": "mul_basecase", "tier": "S", "function": "sbn4::core::mul_basecase",
-     "sizes": {"an": [1, "length_type"], "bn": [1, "length_type"]}, "stack_bytes": {"const": 256},
-     "params": {"r": "overwrite", "a": "keep", "b": "keep"}, "in_place": [],
-     "chunkable": false, "guarantee": "provable", "proof": "docs/proofs/exact-integer.md#schoolbook"},
-    {"name": "sqr_basecase", "tier": "S", "function": "sbn4::core::sqr_basecase",
-     "sizes": {"n": [1, "length_type"]}, "stack_bytes": {"const": 256},
-     "params": {"r": "overwrite", "a": "keep"}, "in_place": [],
-     "chunkable": false, "guarantee": "provable", "proof": "docs/proofs/exact-integer.md#schoolbook"}
-  ]
+ "schema": 1,
+ "note": "Bounds as data (contract 03): the one source for each entry's range, stack bound, permissions, chunkability and correctness guarantee. tools/gen_entries.py turns it into src/gen/entries.hpp; gates read that header.",
+ "limits": [
+  {
+   "id": 1,
+   "name": "length_type",
+   "value": "2^62",
+   "kind": "mathematical",
+   "derivation": "Lengths are size_t, and the imported word kernels take a signed long count; a product's need an+bn must not overflow either, so each operand is below 2^62 limbs."
+  }
+ ],
+ "entries": [
+  {
+   "name": "add_n",
+   "tier": "S",
+   "function": "sbn4::core::add_n",
+   "sizes": {
+    "n": [
+     0,
+     "length_type"
+    ]
+   },
+   "stack_bytes": {
+    "const": 64
+   },
+   "params": {
+    "r": "overwrite",
+    "a": "keep",
+    "b": "keep"
+   },
+   "in_place": [
+    "r==a",
+    "r==b"
+   ],
+   "chunkable": true,
+   "guarantee": "provable",
+   "proof": "docs/proofs/exact-integer.md#linear"
+  },
+  {
+   "name": "sub_n",
+   "tier": "S",
+   "function": "sbn4::core::sub_n",
+   "sizes": {
+    "n": [
+     0,
+     "length_type"
+    ]
+   },
+   "stack_bytes": {
+    "const": 64
+   },
+   "params": {
+    "r": "overwrite",
+    "a": "keep",
+    "b": "keep"
+   },
+   "in_place": [
+    "r==a",
+    "r==b"
+   ],
+   "chunkable": true,
+   "guarantee": "provable",
+   "proof": "docs/proofs/exact-integer.md#linear"
+  },
+  {
+   "name": "mul_1",
+   "tier": "S",
+   "function": "sbn4::core::mul_1",
+   "sizes": {
+    "n": [
+     0,
+     "length_type"
+    ]
+   },
+   "stack_bytes": {
+    "const": 64
+   },
+   "params": {
+    "r": "overwrite",
+    "a": "keep"
+   },
+   "in_place": [
+    "r==a"
+   ],
+   "chunkable": true,
+   "guarantee": "provable",
+   "proof": "docs/proofs/exact-integer.md#linear"
+  },
+  {
+   "name": "addmul_1",
+   "tier": "S",
+   "function": "sbn4::core::addmul_1",
+   "sizes": {
+    "n": [
+     0,
+     "length_type"
+    ]
+   },
+   "stack_bytes": {
+    "const": 64
+   },
+   "params": {
+    "r": "overwrite",
+    "a": "keep"
+   },
+   "in_place": [],
+   "chunkable": true,
+   "guarantee": "provable",
+   "proof": "docs/proofs/exact-integer.md#linear"
+  },
+  {
+   "name": "submul_1",
+   "tier": "S",
+   "function": "sbn4::core::submul_1",
+   "sizes": {
+    "n": [
+     0,
+     "length_type"
+    ]
+   },
+   "stack_bytes": {
+    "const": 64
+   },
+   "params": {
+    "r": "overwrite",
+    "a": "keep"
+   },
+   "in_place": [],
+   "chunkable": true,
+   "guarantee": "provable",
+   "proof": "docs/proofs/exact-integer.md#linear"
+  },
+  {
+   "name": "addmul_2",
+   "tier": "S",
+   "function": "sbn4::core::addmul_2",
+   "sizes": {
+    "n": [
+     2,
+     "length_type"
+    ]
+   },
+   "stack_bytes": {
+    "const": 64
+   },
+   "params": {
+    "r": "overwrite",
+    "a": "keep",
+    "b": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/exact-integer.md#linear"
+  },
+  {
+   "name": "mul_basecase",
+   "tier": "S",
+   "function": "sbn4::core::mul_basecase",
+   "sizes": {
+    "an": [
+     1,
+     "length_type"
+    ],
+    "bn": [
+     1,
+     "length_type"
+    ]
+   },
+   "stack_bytes": {
+    "const": 256
+   },
+   "params": {
+    "r": "overwrite",
+    "a": "keep",
+    "b": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/exact-integer.md#schoolbook"
+  },
+  {
+   "name": "sqr_basecase",
+   "tier": "S",
+   "function": "sbn4::core::sqr_basecase",
+   "sizes": {
+    "n": [
+     1,
+     "length_type"
+    ]
+   },
+   "stack_bytes": {
+    "const": 256
+   },
+   "params": {
+    "r": "overwrite",
+    "a": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/exact-integer.md#schoolbook"
+  },
+  {
+   "name": "mul_u52",
+   "tier": "S",
+   "function": "sbn4::core::mul_u52",
+   "sizes": {
+    "an": [
+     1,
+     2048
+    ],
+    "bn": [
+     1,
+     2048
+    ]
+   },
+   "stack_bytes": {
+    "const": 16384,
+    "formula": "u52_scratch"
+   },
+   "params": {
+    "r": "overwrite",
+    "a": "keep",
+    "b": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/exact-integer.md#toom"
+  }
+ ]
 }

@@ -81,6 +81,8 @@ class Builder:
         elif language == 'asm':
             f = ['-g', '-Isrc', '-Wa,--noexecstack', *self.cfg['groups'][group]['flags']]
         f += VARIANTS[self.variant] + list(extra)
+        if '--no-v4-src' in f:   # a foreign-tree source: its own include roots only
+            f = [x for x in f if x not in ('-Isrc', '--no-v4-src')]
         return f
 
     def compile(self, src, language, group, prefix='', extra=()):
@@ -192,16 +194,26 @@ def bench(b, archive, only):
     for d in spec['drivers']:
         if only and d['name'] not in only:
             continue
-        objs = b.compile_all([(p, 'cxx', d['group'], 'bench/', ('-Ibench',)) for p in d['sources']])
+        items = []
+        for src in d['sources']:
+            if isinstance(src, str):
+                items.append((src, 'cxx', d['group'], 'bench/', ('-Ibench',)))
+            else:   # own include roots instead of src/ (the v3 reference arm)
+                items.append((src['path'], 'cxx', d['group'], 'bench/',
+                              ('--no-v4-src',) + tuple('-I' + i for i in src['includes'])))
+        objs = b.compile_all(items)
         exe = b.out / 'bench' / d['name']
         exe.parent.mkdir(parents=True, exist_ok=True)
         wrap = [f'-Wl,--wrap={w}' for w in WRAPPED] if d.get('wrap_allocations') else []
-        subprocess.run([b.tools['cxx'], '-fuse-ld=lld', *wrap, *map(str, objs), str(archive), '-pthread', '-lm',
+        extra = d.get('link_archives', [])
+        subprocess.run([b.tools['cxx'], '-fuse-ld=lld', *wrap, *map(str, objs), str(archive), *extra, '-pthread', '-lm',
                         *d.get('link_flags', []), '-o', str(exe)], check=True)
         subprocess.run(['llvm-strip', str(exe)], check=True)
         ident = {'name': d['name'], 'stripped_sha256': sha256(exe), 'library_sha256': sha256(archive),
                  'library': str(archive.relative_to(ROOT)), 'variant': b.variant, 'compiler': b.versions,
-                 'sources': {p: sha256(ROOT / p) for p in d['sources']}}
+                 'sources': {(p if isinstance(p, str) else p['path']): sha256(ROOT / (p if isinstance(p, str) else p['path']))
+                             for p in d['sources']},
+                 'link_archives': {p: sha256(p) for p in extra}}
         Path(str(exe) + '.json').write_text(json.dumps(ident, indent=1) + '\n')
         print(f'driver {exe.relative_to(ROOT)} code {ident["library_sha256"][:16]}')
 

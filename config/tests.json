@@ -55,6 +55,18 @@
     "allocation_watch",
     "oracle"
    ]
+  },
+  {
+   "name": "u52_gate",
+   "sources": [
+    {
+     "path": "tests/gate/u52_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
   }
  ]
 }

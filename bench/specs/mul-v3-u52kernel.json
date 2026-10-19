@@ -1,0 +1,11 @@
+{"name": "mul-v3-u52kernel-1019",
+ "operations": ["mul", "sqr"],
+ "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_mul_v4",
+ "impls": {"v3.u52": {"lib": "libsbn/diag", "ver": "v3.u52kernel-1018", "code": "f7e6f24b6f442a15",
+                      "desc": "libsbn v3 HEAD (4892c04 tree, archive f7e6f24b) internal u52::multiply with a caller scratch span, called from the v4 pilot driver: the kernel-parity reference for v4 mul_u52",
+                      "min": 1, "max": 2048, "arena": false, "model": [[1, 2e-8], [256, 1.5e-6], [2048, 4e-5]]}},
+ "modes": [{"mode": "fresh", "protocol": "fresh_operation", "workers": 1, "cpuset": "w1"}],
+ "grid": {"min": 1, "max": 2048, "octave_steps": 16},
+ "repeats": 3, "harness": "perfrun-v2", "gate": [70, 58], "seed": 20261017,
+ "budget_s": 90, "method_key": "mul-v4-pilot", "method_budget_s": 120,
+ "tags": ["v4-pilot"]}

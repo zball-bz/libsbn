@@ -1,9 +1,29 @@
 {
-  "schema": 1,
-  "note": "bh perfrun-v2 drivers. Built on demand by tools/build.py bench; benchmarks never keep the binaries (move them aside after the run). GMP links here only as the output oracle, outside the timed window.",
-  "drivers": [
-    {"name": "perf_mul_v4", "group": "native",
-     "sources": ["bench/perf/harness.cpp", "bench/ops/mul.cpp", "tests/support/allocation_watch.cpp"],
-     "wrap_allocations": true, "link_flags": ["-lgmp"]}
-  ]
+ "schema": 1,
+ "note": "bh perfrun-v2 drivers. Built on demand by tools/build.py bench; benchmarks never keep the binaries (move them aside after the run). GMP links here only as the output oracle, outside the timed window. A source given as an object compiles with its own include roots instead of src/ (the v3 reference arm); link_archives are linked after libsbn4.a and recorded with their sha256.",
+ "drivers": [
+  {
+   "name": "perf_mul_v4",
+   "group": "native",
+   "sources": [
+    "bench/perf/harness.cpp",
+    "bench/ops/mul.cpp",
+    "tests/support/allocation_watch.cpp",
+    {
+     "path": "bench/ops/v3_u52_shim.cpp",
+     "includes": [
+      "/home/dev/bigint/libsbn_v3/src",
+      "/home/dev/bigint/libsbn_v3/include"
+     ]
+    }
+   ],
+   "wrap_allocations": true,
+   "link_flags": [
+    "-lgmp"
+   ],
+   "link_archives": [
+    "/home/dev/bigint/libsbn_v3/build/native/libsbn_v3.a"
+   ]
+  }
+ ]
 }

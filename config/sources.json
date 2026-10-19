@@ -79,6 +79,12 @@
    "language": "cxx",
    "group": "native",
    "layer": "core"
+  },
+  {
+   "path": "src/core/u52.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "core"
   }
  ],
  "generators": [
