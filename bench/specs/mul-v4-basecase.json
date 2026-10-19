@@ -1,0 +1,11 @@
+{"name": "mul-v4-basecase-1019",
+ "operations": ["mul", "sqr"],
+ "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_mul_v4",
+ "impls": {"v4.basecase": {"lib": "libsbn/diag", "ver": "v4-1019", "code": "d85eb2a52ea442b3",
+                           "desc": "libsbn v4 pilot step 2: S-tier scalar schoolbook (mul_basecase / sqr_basecase), direct core call, no routing",
+                           "max": 64, "arena": false, "model": [[1, 3e-9], [16, 4e-8], [64, 6e-7]]}},
+ "modes": [{"mode": "fresh", "protocol": "fresh_operation", "workers": 1, "cpuset": "w1"}],
+ "grid": {"min": 1, "max": 64, "octave_steps": 16},
+ "repeats": 3, "harness": "perfrun-v2", "gate": [70, 58], "seed": 20261017,
+ "budget_s": 60, "method_key": "mul-v4-pilot", "method_budget_s": 120,
+ "tags": ["v4-pilot"]}

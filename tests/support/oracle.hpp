@@ -13,6 +13,14 @@
 
 namespace oracle {
 
+// Linear references. add/sub: r = a ± b ± c, returns the carry or borrow (0 or 1).
+uint64_t add_n(uint64_t *r, const uint64_t *a, const uint64_t *b, size_t n, uint64_t c);
+uint64_t sub_n(uint64_t *r, const uint64_t *a, const uint64_t *b, size_t n, uint64_t c);
+// r = r0 + a*b + c (add) with r0 = r, or r = a*b + c when accumulate is false; returns the
+// high limb. sub: r = r - a*b - c, returns the borrow limb.
+uint64_t mul_1(uint64_t *r, const uint64_t *a, size_t n, uint64_t b, uint64_t c, bool accumulate);
+uint64_t submul_1(uint64_t *r, const uint64_t *a, size_t n, uint64_t b, uint64_t c);
+
 // r[0 .. an+bn) = a * b. r must not overlap a or b.
 void mul(uint64_t *r, const uint64_t *a, size_t an, const uint64_t *b, size_t bn);
 

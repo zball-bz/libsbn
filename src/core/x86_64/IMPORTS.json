@@ -1,0 +1,78 @@
+{
+ "schema": 1,
+ "tool": "tools/import_gmp_asm.py",
+ "imports": [
+  {
+   "output": "src/core/x86_64/add_n.s",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/core/x86_64/add_n.s",
+   "v3_sha256": "5e52a299db25da20c502305e3b69603e9eb102213ce222c168ccc980796c79e7",
+   "gmp_donor": "GNU MP 6.3.0 mpn/x86_64/aors_n.asm",
+   "gmp_donor_sha256": "0d9ddcccdb17aa2b461ec6515934c3c4023f76031c81333550cb48d82719a125",
+   "changes": [
+    "upstream notice restored",
+    "symbol prefix sbn3i_ -> sbn4_",
+    "leading blank lines removed"
+   ]
+  },
+  {
+   "output": "src/core/x86_64/sub_n.s",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/core/x86_64/sub_n.s",
+   "v3_sha256": "59c09a636677079dcf446a4d8a768279fc9842f1c410aaee0d415ed7181635e2",
+   "gmp_donor": "GNU MP 6.3.0 mpn/x86_64/aors_n.asm",
+   "gmp_donor_sha256": "0d9ddcccdb17aa2b461ec6515934c3c4023f76031c81333550cb48d82719a125",
+   "changes": [
+    "upstream notice restored",
+    "symbol prefix sbn3i_ -> sbn4_",
+    "leading blank lines removed"
+   ]
+  },
+  {
+   "output": "src/core/x86_64/mul_1.s",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/core/x86_64/mul_1.s",
+   "v3_sha256": "93d0e1e25dc6d4c79b741c7073bc7ba1f556818ab73f4facdc9e61a4408c0d2c",
+   "gmp_donor": "GNU MP 6.3.0 mpn/x86_64/zen/mul_1.asm",
+   "gmp_donor_sha256": "ca34f121823f340744b05b1db43c2db62fdcf64c66f3a4c8973e801f3b60d7a2",
+   "changes": [
+    "upstream notice restored",
+    "symbol prefix sbn3i_ -> sbn4_",
+    "leading blank lines removed"
+   ]
+  },
+  {
+   "output": "src/core/x86_64/addmul_1.s",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/core/x86_64/addmul_1.s",
+   "v3_sha256": "8cd5c047cc77a3e10f8e63f58b04d987f61d1cb14d014cdc64a5e39dbd313d71",
+   "gmp_donor": "GNU MP 6.3.0 mpn/x86_64/zen/aorsmul_1.asm",
+   "gmp_donor_sha256": "feb79019205aa48c70e61a08ebfa162b45f8e6864aab2dfa4b59e0cee88a4102",
+   "changes": [
+    "upstream notice restored",
+    "symbol prefix sbn3i_ -> sbn4_",
+    "leading blank lines removed"
+   ]
+  },
+  {
+   "output": "src/core/x86_64/submul_1.s",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/core/x86_64/submul_1.s",
+   "v3_sha256": "2f5787ae86c044c021337d2c949a31c3ee8b1ac09e62b692d6cba24fc47162e0",
+   "gmp_donor": "GNU MP 6.3.0 mpn/x86_64/zen/aorsmul_1.asm",
+   "gmp_donor_sha256": "feb79019205aa48c70e61a08ebfa162b45f8e6864aab2dfa4b59e0cee88a4102",
+   "changes": [
+    "upstream notice restored",
+    "symbol prefix sbn3i_ -> sbn4_",
+    "leading blank lines removed"
+   ]
+  },
+  {
+   "output": "src/core/x86_64/addmul_2.s",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/core/x86_64/addmul_2.s",
+   "v3_sha256": "2ae9ed68073ef60dbc996dcea8d3d77402687df06715693e77cad1eaf8f61abb",
+   "gmp_donor": "GNU MP 6.3.0 mpn/x86_64/coreihwl/addmul_2.asm",
+   "gmp_donor_sha256": "cfea67299053de3a3c68ad7c9ac4b05502b15a5a91e028b2a005effefbf6ecdf",
+   "changes": [
+    "upstream notice restored",
+    "symbol prefix sbn3i_ -> sbn4_",
+    "leading blank lines removed"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,25 @@
+{
+ "mul-v4-pilot": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-basecase-1019",
+    "spent_s": 18.22,
+    "t": 1792388727.431844
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-basecase-1019",
+    "spent_s": 18.42,
+    "t": 1792388767.7962844
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-basecase-1019",
+    "spent_s": 0.65,
+    "t": 1792388818.940652
+   }
+  ],
+  "total_s": 120.0
+ }
+}

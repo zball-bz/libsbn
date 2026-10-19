@@ -78,6 +78,8 @@ class Builder:
         f = list(self.cfg['common_flags']) + list(self.cfg['groups'][group]['flags'])
         if language == 'cxx':
             f += self.cfg['cxx_flags']
+        elif language == 'asm':
+            f = ['-g', '-Isrc', '-Wa,--noexecstack', *self.cfg['groups'][group]['flags']]
         f += VARIANTS[self.variant] + list(extra)
         return f
 
@@ -86,7 +88,10 @@ class Builder:
         obj.parent.mkdir(parents=True, exist_ok=True)
         dep, rec = Path(str(obj) + '.d'), Path(str(obj) + '.json')
         exe = self.tools['cxx' if language == 'cxx' else 'cc']
+        dep.unlink(missing_ok=True)
         cmd = [exe, *self.flags(group, language, extra), '-MD', '-MF', str(dep), '-c', src, '-o', str(obj)]
+        if language == 'asm':
+            cmd = [c for c in cmd if c not in ('-MD', '-MF', str(dep))]
         old = json.loads(rec.read_text()) if rec.exists() else {}
         fresh = (obj.exists() and old.get('command') == cmd and old.get('object_sha256') == sha256(obj)
                  and old.get('dependencies') and all(Path(p).is_file() and sha256(p) == h
@@ -95,7 +100,7 @@ class Builder:
             print(shlex.join(cmd), flush=True)
             if subprocess.run(cmd, cwd=ROOT).returncode:
                 raise SystemExit(f'compile failed: {src}')
-            body = dep.read_text().replace('\\\n', ' ').split(':', 1)[1]
+            body = dep.read_text().replace('\\\n', ' ').split(':', 1)[1] if dep.exists() else ''
             files = sorted({str((ROOT / p).resolve()) for p in [src, *shlex.split(body)]})
             old = {'command': cmd, 'dependencies': {p: sha256(p) for p in files}, 'object_sha256': sha256(obj)}
             rec.write_text(json.dumps(old, indent=1) + '\n')
@@ -120,7 +125,11 @@ class Builder:
             raise SystemExit('contract 01: core, planned and common objects must not use thread-local storage')
 
     def library(self):
-        entries = json.loads((ROOT / 'config/sources.json').read_text())['entries']
+        manifest = json.loads((ROOT / 'config/sources.json').read_text())
+        for gen in manifest.get('generators', []):   # contract 03: products match their generators
+            if subprocess.run([sys.executable, '-B', gen, '--check'], cwd=ROOT).returncode:
+                raise SystemExit(f'stale generated code: {gen}')
+        entries = manifest['entries']
         objs = self.compile_all([(e['path'], e['language'], e['group']) for e in entries])
         self.check_tls([o for o, e in zip(objs, entries) if e['layer'] in NO_TLS_LAYERS])
         archive = self.out / 'libsbn4.a'
@@ -178,9 +187,28 @@ class Builder:
             raise SystemExit(f'failed gates: {failed}')
 
 
+def bench(b, archive, only):
+    spec = json.loads((ROOT / 'config/bench.json').read_text())
+    for d in spec['drivers']:
+        if only and d['name'] not in only:
+            continue
+        objs = b.compile_all([(p, 'cxx', d['group'], 'bench/', ('-Ibench',)) for p in d['sources']])
+        exe = b.out / 'bench' / d['name']
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        wrap = [f'-Wl,--wrap={w}' for w in WRAPPED] if d.get('wrap_allocations') else []
+        subprocess.run([b.tools['cxx'], '-fuse-ld=lld', *wrap, *map(str, objs), str(archive), '-pthread', '-lm',
+                        *d.get('link_flags', []), '-o', str(exe)], check=True)
+        subprocess.run(['llvm-strip', str(exe)], check=True)
+        ident = {'name': d['name'], 'stripped_sha256': sha256(exe), 'library_sha256': sha256(archive),
+                 'library': str(archive.relative_to(ROOT)), 'variant': b.variant, 'compiler': b.versions,
+                 'sources': {p: sha256(ROOT / p) for p in d['sources']}}
+        Path(str(exe) + '.json').write_text(json.dumps(ident, indent=1) + '\n')
+        print(f'driver {exe.relative_to(ROOT)} code {ident["library_sha256"][:16]}')
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('target', choices=['lib', 'check'])
+    ap.add_argument('target', choices=['lib', 'check', 'bench'])
     ap.add_argument('--variant', choices=sorted(VARIANTS), default='native')
     ap.add_argument('--only', action='append')
     ap.add_argument('--lock-timeout', type=float, default=900)
@@ -192,6 +220,8 @@ def main():
     archive = b.library()
     if args.target == 'check':
         b.gates(archive, args.only)
+    elif args.target == 'bench':
+        bench(b, archive, args.only)
     del held
 
 

@@ -7,6 +7,44 @@ namespace oracle {
 
 using u128 = unsigned __int128;
 
+uint64_t add_n(uint64_t *r, const uint64_t *a, const uint64_t *b, size_t n, uint64_t c) {
+    for (size_t i = 0; i < n; ++i) {
+        const u128 t = u128(a[i]) + b[i] + c;
+        r[i] = uint64_t(t);
+        c = uint64_t(t >> 64);
+    }
+    return c;
+}
+
+uint64_t sub_n(uint64_t *r, const uint64_t *a, const uint64_t *b, size_t n, uint64_t c) {
+    for (size_t i = 0; i < n; ++i) {
+        const u128 t = u128(a[i]) - b[i] - c;
+        r[i] = uint64_t(t);
+        c = uint64_t(t >> 64) ? 1 : 0;
+    }
+    return c;
+}
+
+uint64_t mul_1(uint64_t *r, const uint64_t *a, size_t n, uint64_t b, uint64_t c, bool accumulate) {
+    for (size_t i = 0; i < n; ++i) {
+        const u128 t = u128(a[i]) * b + c + (accumulate ? r[i] : 0);
+        r[i] = uint64_t(t);
+        c = uint64_t(t >> 64);
+    }
+    return c;
+}
+
+uint64_t submul_1(uint64_t *r, const uint64_t *a, size_t n, uint64_t b, uint64_t c) {
+    // Subtract the product limb by limb: borrow = high(a_i*b + c + borrow-in) + (r_i < low).
+    for (size_t i = 0; i < n; ++i) {
+        const u128 t = u128(a[i]) * b + c;
+        const uint64_t lo = uint64_t(t);
+        c = uint64_t(t >> 64) + (r[i] < lo);
+        r[i] -= lo;
+    }
+    return c;
+}
+
 void mul(uint64_t *r, const uint64_t *a, size_t an, const uint64_t *b, size_t bn) {
     std::memset(r, 0, (an + bn) * sizeof(uint64_t));
     for (size_t i = 0; i < an; ++i) {

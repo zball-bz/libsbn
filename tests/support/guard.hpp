@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstring>
 #include <pthread.h>
+#include <type_traits>
 #include <signal.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
@@ -58,18 +59,25 @@ struct stack_job {
     void (*call)(void *);
     void *arg;
     uint8_t *low;
-    uint8_t *entry_sp;
+    size_t peak;
 };
 inline constexpr uint8_t stack_fill = 0x5a;
 
 [[gnu::noinline]] inline void *stack_entry(void *p) {
     auto *job = static_cast<stack_job *>(p);
-    uint8_t here;
-    job->entry_sp = &here;
-    // Paint everything below this frame so the deepest write can be found afterwards.
-    volatile uint8_t *q = job->low;
-    while (q < &here - 256) *q++ = stack_fill;
+    // Paint everything below the current stack pointer (this function makes calls, so it
+    // keeps nothing in the red zone) with rep stosb, which uses no stack itself; the
+    // deepest write of the call below is then the lowest byte that lost the paint.
+    uint8_t *sp;
+    __asm__ volatile("mov %%rsp, %0" : "=r"(sp));
+    uint8_t *dst = job->low;
+    size_t n = size_t(sp - 8 - dst);
+    __asm__ volatile("rep stosb" : "+D"(dst), "+c"(n) : "a"(stack_fill) : "memory");
     job->call(job->arg);
+    // Scan before returning: the thread exit path in glibc runs below this frame too.
+    const uint8_t *q = job->low;
+    while (q < sp && *q == stack_fill) ++q;
+    job->peak = size_t(sp - q);
     return nullptr;
 }
 }  // namespace detail
@@ -86,11 +94,12 @@ template <class F> size_t on_guarded_stack(size_t bound, F &&fn) {
         mmap(nullptr, total, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0));
     if (map == MAP_FAILED) return SIZE_MAX;
     mprotect(map, page, PROT_NONE);
+    using fn_type = std::remove_reference_t<F>;
     struct holder {
-        F *f;
+        fn_type *f;
         static void call(void *p) { (*static_cast<holder *>(p)->f)(); }
     } h{&fn};
-    detail::stack_job job{&holder::call, &h, map + page, nullptr};
+    detail::stack_job job{&holder::call, &h, map + page, SIZE_MAX};
     pthread_attr_t attr;
     pthread_attr_init(&attr);
     pthread_attr_setstack(&attr, map + page, usable);
@@ -98,9 +107,7 @@ template <class F> size_t on_guarded_stack(size_t bound, F &&fn) {
     size_t peak = SIZE_MAX;
     if (pthread_create(&t, &attr, detail::stack_entry, &job) == 0) {
         pthread_join(t, nullptr);
-        const uint8_t *q = map + page;
-        while (q < job.entry_sp && *q == detail::stack_fill) ++q;
-        peak = size_t(job.entry_sp - q);
+        peak = job.peak;
     }
     pthread_attr_destroy(&attr);
     munmap(map, total);

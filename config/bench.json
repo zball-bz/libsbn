@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "note": "bh perfrun-v2 drivers. Built on demand by tools/build.py bench; benchmarks never keep the binaries (move them aside after the run). GMP links here only as the output oracle, outside the timed window.",
+  "drivers": [
+    {"name": "perf_mul_v4", "group": "native",
+     "sources": ["bench/perf/harness.cpp", "bench/ops/mul.cpp", "tests/support/allocation_watch.cpp"],
+     "wrap_allocations": true, "link_flags": ["-lgmp"]}
+  ]
+}

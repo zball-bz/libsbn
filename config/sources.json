@@ -1,9 +1,89 @@
 {
-  "schema": 1,
-  "note": "Every library translation unit, explicitly. layer: common/core/plan objects must carry no thread-local state (contract 01); cpu is the explicit CPU check (contract 03), built for baseline x86-64; region is the memory region (allocation-needs §8).",
-  "entries": [
-    {"path": "src/common/check.cpp", "language": "cxx", "group": "native", "layer": "common"},
-    {"path": "src/cpu/cpu.cpp", "language": "cxx", "group": "baseline", "layer": "cpu"},
-    {"path": "src/region/region.cpp", "language": "cxx", "group": "native", "layer": "region"}
-  ]
+ "schema": 1,
+ "note": "Every library translation unit, explicitly. layer: common/core/plan objects must carry no thread-local state (contract 01); cpu is the explicit CPU check (contract 03), built for baseline x86-64; region is the memory region (allocation-needs \u00a78).",
+ "entries": [
+  {
+   "path": "src/common/check.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "common"
+  },
+  {
+   "path": "src/cpu/cpu.cpp",
+   "language": "cxx",
+   "group": "baseline",
+   "layer": "cpu"
+  },
+  {
+   "path": "src/region/region.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "region"
+  },
+  {
+   "path": "src/core/x86_64/add_n.s",
+   "language": "asm",
+   "group": "native",
+   "layer": "core"
+  },
+  {
+   "path": "src/core/x86_64/sub_n.s",
+   "language": "asm",
+   "group": "native",
+   "layer": "core"
+  },
+  {
+   "path": "src/core/x86_64/mul_1.s",
+   "language": "asm",
+   "group": "native",
+   "layer": "core"
+  },
+  {
+   "path": "src/core/x86_64/addmul_1.s",
+   "language": "asm",
+   "group": "native",
+   "layer": "core"
+  },
+  {
+   "path": "src/core/x86_64/submul_1.s",
+   "language": "asm",
+   "group": "native",
+   "layer": "core"
+  },
+  {
+   "path": "src/core/x86_64/addmul_2.s",
+   "language": "asm",
+   "group": "native",
+   "layer": "core"
+  },
+  {
+   "path": "src/core/x86_64/mul_basecase_le6.S",
+   "language": "asm",
+   "group": "native",
+   "layer": "core"
+  },
+  {
+   "path": "src/core/x86_64/mul_basecase_le16.S",
+   "language": "asm",
+   "group": "native",
+   "layer": "core"
+  },
+  {
+   "path": "src/core/x86_64/sqr_basecase_fixed.S",
+   "language": "asm",
+   "group": "native",
+   "layer": "core"
+  },
+  {
+   "path": "src/core/basecase.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "core"
+  }
+ ],
+ "generators": [
+  "tools/import_gmp_asm.py",
+  "tools/generate_mul_basecase.py",
+  "tools/gen_entries.py"
+ ]
 }
