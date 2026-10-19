@@ -13,10 +13,9 @@ mul_tier route_mul(size_t an, size_t bn, bool square) noexcept {
     if (an < bn) { const size_t t = an; an = bn; bn = t; }
     // Balanced thresholds apply by the longer side; a short side up to 32 limbs stays on the
     // linear schoolbook rows whatever the long side (unbalanced shapes are not yet measured).
-    const size_t base = square ? gen::route_sqr_basecase_max : gen::route_mul_basecase_max;
-    const size_t u52 = square ? gen::route_sqr_u52_max : gen::route_mul_u52_max;
-    if (an <= base || bn <= 2 || (bn <= 32 && an > core::u52_max_limbs)) return mul_tier::basecase;
-    if (an <= u52 && an <= core::u52_max_limbs) return mul_tier::u52;
+    mul_tier t;
+    if (route_mul_s(an, bn, square, t)) return t;
+    if (bn <= 32 && an > core::u52_max_limbs) return mul_tier::basecase;
     if (an + bn <= gen::route_pq16_total_max && an + bn >= 256) return mul_tier::pq16;
     if (an <= core::u52_max_limbs) return mul_tier::u52;   // PQ16 opens at an+bn = 256
     return mul_tier::ntt48;
@@ -49,6 +48,19 @@ status run_ntt48(frame &stack, core::limb *r, const core::limb *a, size_t an, co
 static_assert(gen::route_mul_basecase_max >= 8 && gen::route_sqr_basecase_max >= 8,
               "plan::mul's inline path sends shapes up to 8 x 8 to the basecase");
 static_assert(gen::route_sqr_basecase_max <= 12, "the fixed square kernels end at 12 limbs (core::sqr_basecase)");
+
+void mul_s(core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn) noexcept {
+    const bool square = a == b && an == bn;
+    if (an < bn) {
+        std::swap(a, b);
+        std::swap(an, bn);
+    }
+    mul_tier t = mul_tier::u52;
+    route_mul_s(an, bn, square, t);   // always true here (both sides within the u52 threshold)
+    if (t == mul_tier::u52) return core::mul_u52(r, a, an, b, bn);
+    if (square) return core::sqr_basecase(r, a, an);
+    return core::mul_basecase(r, a, an, b, bn);
+}
 
 status mul_routed(frame &stack, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn) noexcept {
     const bool square = a == b && an == bn;

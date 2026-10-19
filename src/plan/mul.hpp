@@ -6,7 +6,9 @@
 #pragma once
 #include "common/frame.hpp"
 #include "common/status.hpp"
+#include "core/u52.hpp"
 #include "core/word.hpp"
+#include "gen/route_mul.hpp"
 #include <utility>
 
 namespace sbn4::plan {
@@ -16,11 +18,35 @@ enum class mul_tier : uint8_t { basecase = 0, u52 = 1, pq16 = 2, ntt48 = 3 };
 // a*b with an >= 1, bn >= 1; square: b == a, bn == an.
 mul_tier route_mul(size_t an, size_t bn, bool square) noexcept;
 
+// The S tier of the route for an >= bn: true with t = basecase or u52 for the shapes whose longer
+// side is within the u52 threshold (no frame, no tables), false for every other shape (route_mul
+// decides those). route_mul starts with it, so the inline path below cannot disagree.
+static_assert(gen::route_mul_u52_max <= core::u52_max_limbs && gen::route_sqr_u52_max <= core::u52_max_limbs);
+constexpr bool route_mul_s(size_t an, size_t bn, bool square, mul_tier &t) noexcept {
+    if (an <= (square ? gen::route_sqr_basecase_max : gen::route_mul_basecase_max) || bn <= 2) {
+        t = mul_tier::basecase;
+        return true;
+    }
+    if (an <= (square ? gen::route_sqr_u52_max : gen::route_mul_u52_max)) {
+        t = mul_tier::u52;
+        return true;
+    }
+    return false;
+}
+
 // r[0 .. an+bn) = a * b (a square when b == a and bn == an). r must not overlap a or b. All
 // scratch, tables and workspace come from `stack` (rewound before return). Fails only in the
 // L tier's query: insufficient when the frame has too little room (needed = the smallest quote),
 // unsupported beyond a mathematical limit; r is then untouched.
 status mul_routed(frame &stack, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn) noexcept;
+
+// The S tier above the inline shapes, both sides within the u52 threshold of products (every
+// such shape is S tier, squares too): route_mul_s picks basecase or u52 and the kernel is a
+// tail call. No frame, every argument in a register: mul_routed's frame (it also holds the M
+// and L tiers) cost 2-5 ns a call (bench/runs/2026-10-19_step1/callcost).
+static_assert(gen::route_mul_u52_max <= gen::route_sqr_u52_max);
+void mul_s(core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn) noexcept;
+
 inline status mul(frame &stack, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn) noexcept {
     // The smallest S-tier shapes take one table jump inline (the route sends them to the
     // basecase anyway: the static_assert in mul.cpp ties this to the measured thresholds).
@@ -34,6 +60,10 @@ inline status mul(frame &stack, core::limb *r, const core::limb *a, size_t an, c
             std::swap(an, bn);
         }
         core::mul_small[core::small_index(an, bn)](r, a, b, bn);
+        return ok_status();
+    }
+    if (an <= gen::route_mul_u52_max && bn <= gen::route_mul_u52_max) {
+        mul_s(r, a, an, b, bn);
         return ok_status();
     }
     return mul_routed(stack, r, a, an, b, bn);
