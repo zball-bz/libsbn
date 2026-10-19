@@ -1,0 +1,44 @@
+{
+ "_note": "bh optimization session recipe for the call path of the v4 multiplication service (plan::mul), hot, every n in 1..64: mul (n x n), sqr and mulr (the mean over the unbalanced shapes n x k / k x n, k < n, each timed on its own; the shape is read per call, so the inline route is paid per call). Gate as bench/recipes/mul.json.",
+ "scope": {
+  "v4": {
+   "root": "/home/dev/bigint/libsbn_v4",
+   "paths": [
+    "src",
+    "tools",
+    "config",
+    "spec",
+    "bench"
+   ]
+  }
+ },
+ "build": "python3 -B /home/dev/bigint/libsbn_v4/tools/build.py ndjson --locks-held --out {out} >&2",
+ "bins": [
+  "mulbench"
+ ],
+ "gate": "{out}/mulbench check 600 && python3 -B /home/dev/bigint/libsbn_v4/tools/build.py check --locks-held --only word_gate --only u52_gate --only mul_gate >&2",
+ "args": [
+  "small",
+  "64"
+ ],
+ "format": "ndjson",
+ "procs": 4,
+ "bands": [
+  [
+   1,
+   8
+  ],
+  [
+   9,
+   16
+  ],
+  [
+   17,
+   32
+  ],
+  [
+   33,
+   64
+  ]
+ ]
+}
