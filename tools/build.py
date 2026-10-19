@@ -221,16 +221,32 @@ def bench(b, archive, only):
         print(f'driver {exe.relative_to(ROOT)} code {ident["library_sha256"][:16]}')
 
 
+def ndjson(b, archive, out):
+    spec = json.loads((ROOT / 'config/bench.json').read_text())
+    out = Path(out).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    for d in spec.get('ndjson', []):
+        objs = b.compile_all([(p, 'cxx', d['group'], 'bench/', ('-Ibench',)) for p in d['sources']])
+        exe = out / d['name']
+        subprocess.run([b.tools['cxx'], '-fuse-ld=lld', *map(str, objs), str(archive), '-pthread', '-lm', '-o', str(exe)],
+                       check=True)
+        subprocess.run(['llvm-strip', str(exe)], check=True)
+        print(f'ndjson timer {exe} (library {sha256(archive)[:16]})')
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('target', choices=['lib', 'check', 'bench'])
+    ap.add_argument('target', choices=['lib', 'check', 'bench', 'ndjson'])
+    ap.add_argument('--out', help='ndjson: directory for the timers')
     ap.add_argument('--variant', choices=sorted(VARIANTS), default='native')
     ap.add_argument('--only', action='append')
     ap.add_argument('--lock-timeout', type=float, default=900)
     ap.add_argument('--build-only', action='store_true', help='check: build the gates without running them')
+    ap.add_argument('--locks-held', action='store_true',
+                    help='the caller (bh try) already holds both benchmark locks, in order')
     args = ap.parse_args()
     cfg = json.loads((ROOT / 'config/toolchain.json').read_text())
-    held = take_locks(cfg['locks']['order'], args.lock_timeout)
+    held = [] if args.locks_held else take_locks(cfg['locks']['order'], args.lock_timeout)
     os.sched_setaffinity(0, set(cfg['build_cpus']))
     b = Builder(args.variant)
     archive = b.library()
@@ -238,6 +254,10 @@ def main():
         b.gates(archive, args.only, args.build_only)
     elif args.target == 'bench':
         bench(b, archive, args.only)
+    elif args.target == 'ndjson':
+        if not args.out:
+            raise SystemExit('ndjson needs --out')
+        ndjson(b, archive, args.out)
     del held
 
 

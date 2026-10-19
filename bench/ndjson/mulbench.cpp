@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// NDJSON timer of the v4 multiplication service for bh (optimization sessions: bh try ABBA).
+//   mulbench run [max]   series mul (n x n) and sqr, n on the 1/16-octave grid 1..max (default 512)
+//   mulbench check [max] every n in 1..max: service output against the schoolbook reference
+// Mode hot: calls on 16 operand sets in turn; per n a 0.4 ms warm-up, then 7 samples of about
+// 50 us; ns = median ns per call, reps = the samples. Only libsbn4.a is linked.
+#include "plan/mul.hpp"
+#include "region/region.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <set>
+#include <vector>
+
+namespace {
+
+using sbn4::core::limb;
+
+double now_ns() {
+    timespec t;
+    clock_gettime(CLOCK_MONOTONIC_RAW, &t);
+    return 1e9 * double(t.tv_sec) + double(t.tv_nsec);
+}
+
+uint64_t state = 0x9e3779b97f4a7c15ull;
+uint64_t next() {
+    state ^= state << 13;
+    state ^= state >> 7;
+    state ^= state << 17;
+    return state;
+}
+
+std::vector<size_t> grid(size_t max) {
+    std::set<size_t> g;
+    for (unsigned j = 0; j <= 16 * 40; ++j) {
+        const size_t n = size_t(std::llround(std::exp2(j / 16.0)));
+        if (n > max) break;
+        g.insert(n);
+    }
+    g.insert(max);
+    return {g.begin(), g.end()};
+}
+
+struct operands {
+    std::vector<limb> a, b, r;
+    size_t n;
+    explicit operands(size_t n_) : a(16 * n_), b(16 * n_), r(16 * 2 * n_ + 8), n(n_) {
+        for (auto &x : a) x = next();
+        for (auto &x : b) x = next();
+        for (unsigned i = 0; i < 16; ++i) {
+            a[i * n + n - 1] |= limb(1) << 63;
+            b[i * n + n - 1] |= limb(1) << 63;
+        }
+    }
+};
+
+sbn4::region reg;
+
+template <bool Square> void calls(operands &o, size_t count) {
+    const size_t n = o.n;
+    for (size_t c = 0; c < count; ++c) {
+        const unsigned i = unsigned(c & 15);
+        const limb *a = o.a.data() + i * n;
+        sbn4::plan::mul(reg.stack(), o.r.data() + i * 2 * n, a, n, Square ? a : o.b.data() + i * n, n);
+    }
+}
+
+template <bool Square> void point(size_t n) {
+    operands o(n);
+    double t0 = now_ns();
+    size_t warm = 0;
+    while (now_ns() - t0 < 4e5) { calls<Square>(o, 16); warm += 16; }
+    // Calls per sample for about 50 us.
+    const double per = (now_ns() - t0) / double(warm);
+    const size_t k = std::max<size_t>(16, size_t(5e4 / std::max(per, 1.0)) / 16 * 16);
+    double reps[7];
+    for (double &r : reps) {
+        const double s = now_ns();
+        calls<Square>(o, k);
+        r = (now_ns() - s) / double(k);
+    }
+    double sorted[7];
+    std::copy(reps, reps + 7, sorted);
+    std::sort(sorted, sorted + 7);
+    const char *op = Square ? "sqr" : "mul";
+    std::printf("{\"t\":\"m\",\"s\":\"%s\",\"mode\":\"hot\",\"a\":{\"op\":\"%s\",\"lib\":\"libsbn\",\"ver\":\"%s\"},\"x\":[%zu],"
+                "\"ns\":%.4f,\"clk\":\"wall\",\"k\":%zu,\"reps\":[",
+                op, op, op, n, sorted[3], k);
+    for (int i = 0; i < 7; ++i) std::printf("%s%.4f", i ? "," : "", reps[i]);
+    std::printf("]}\n");
+}
+
+bool check(size_t max) {
+    bool ok = true;
+    for (size_t n = 1; n <= max && ok; ++n)
+        for (int sq = 0; sq < 2 && ok; ++sq) {
+            operands o(n);
+            const limb *a = o.a.data(), *b = sq ? a : o.b.data();
+            std::vector<limb> ref(2 * n, 0);
+            for (size_t i = 0; i < n; ++i) {
+                unsigned __int128 c = 0;
+                for (size_t j = 0; j < n; ++j) {
+                    c += (unsigned __int128)a[i] * b[j] + ref[i + j];
+                    ref[i + j] = limb(c);
+                    c >>= 64;
+                }
+                ref[i + n] = limb(c);
+            }
+            sbn4::plan::mul(reg.stack(), o.r.data(), a, n, b, n);
+            if (std::memcmp(ref.data(), o.r.data(), 2 * n * 8)) {
+                std::fprintf(stderr, "mulbench check: %s %zu wrong\n", sq ? "sqr" : "mul", n);
+                ok = false;
+            }
+        }
+    return ok;
+}
+
+}  // namespace
+
+int main(int argc, char **argv) {
+    sbn4::region_options opt;
+    opt.bytes = uint64_t(1) << 30;
+    if (!reg.create(opt).ok()) return 2;
+    const size_t max = argc >= 3 ? size_t(std::strtoull(argv[2], nullptr, 10)) : 512;
+    if (argc >= 2 && !std::strcmp(argv[1], "check")) {
+        const bool ok = check(max);
+        std::printf("mulbench check 1..%zu: %s\n", max, ok ? "ok" : "FAILED");
+        return ok ? 0 : 1;
+    }
+    std::printf("{\"t\":\"run\",\"bench\":\"v4mul\",\"harness\":\"v4-mulbench-1\",\"dims\":[\"n\"],"
+                "\"units\":{\"ns/limb\":\"ns/n\"},\"modes\":{\"hot\":\"plan::mul on 16 operand sets in turn, "
+                "median of 7 samples of about 50 us, ns per call\"}}\n");
+    for (size_t n : grid(max)) {
+        point<false>(n);
+        point<true>(n);
+    }
+    std::printf("{\"t\":\"end\"}\n");
+    return 0;
+}

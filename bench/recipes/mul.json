@@ -1,0 +1,11 @@
+{
+ "_note": "bh optimization session recipe for the v4 multiplication service (plan::mul), mul and sqr, hot, 1..512 limbs. bh try holds both benchmark locks (host.json lock + extra_locks: u52 then LM) around build and gate, so tools/build.py runs with --locks-held. Gate: mulbench check (every n to 600 against schoolbook) plus the word, u52 and mul gates.",
+ "scope": {"v4": {"root": "/home/dev/bigint/libsbn_v4", "paths": ["src", "tools", "config", "spec", "bench"]}},
+ "build": "python3 -B /home/dev/bigint/libsbn_v4/tools/build.py ndjson --locks-held --out {out} >&2",
+ "bins": ["mulbench"],
+ "gate": "{out}/mulbench check 600 && python3 -B /home/dev/bigint/libsbn_v4/tools/build.py check --locks-held --only word_gate --only u52_gate --only mul_gate >&2",
+ "args": ["run", "512"],
+ "format": "ndjson",
+ "procs": 4,
+ "bands": [[1, 4], [5, 8], [9, 16], [17, 64], [65, 245], [246, 512]]
+}
