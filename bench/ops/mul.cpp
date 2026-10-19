@@ -6,7 +6,9 @@
 #include "../perf/perf.hpp"
 #include "core/pq16.hpp"
 #include "core/u52.hpp"
+#include "plan/mul.hpp"
 #include "plan/ntt48.hpp"
+#include "region/region.hpp"
 #include "plan/pq16_rule.hpp"
 #include "core/word.hpp"
 #include <gmp.h>
@@ -22,7 +24,7 @@ struct ProductValue {
     ProductValue(size_t an, size_t bn) : a(an * 8), b(bn * 8), out((an + bn) * 8), gold((an + bn) * 8) {}
 };
 
-enum class Impl { basecase, u52, v3_u52, pq16, v3_pq16, ntt48, ntt48_prepared };
+enum class Impl { basecase, u52, v3_u52, pq16, v3_pq16, ntt48, ntt48_prepared, service };
 
 }  // namespace perf
 extern "C" size_t v3_u52_scratch_bytes(size_t an, size_t bn);
@@ -61,6 +63,7 @@ struct Product : Case {
     candidate candidates[16]{};
     unsigned candidate_count = 0;
     size_t ntt_work_bytes = 0, ntt_table_bytes = 0, ntt_alignment = 4096;
+    sbn4::region reg;   // the service's memory region, created outside timing
     ~Product() override { std::free(ntt_work); }
 
     template <Impl I> void one(ProductValue &v) {
@@ -76,6 +79,9 @@ struct Product : Case {
             const size_t bytes = sbn4::core::pq16_scratch_bytes(s, an, bn);
             sbn4::core::mul_pq16(v.out.words(), v.a.words(), an, square ? v.a.words() : v.b.words(), bn, *tables,
                                  pq16_scratch.data, bytes);
+        } else if constexpr (I == Impl::service) {
+            // The pilot's user-facing call: route, then the tier, all temporaries on the value stack.
+            sbn4::plan::mul(reg.stack(), v.out.words(), v.a.words(), an, square ? v.a.words() : v.b.words(), bn);
         } else if constexpr (I == Impl::ntt48) {
             // The L-tier fresh call: query, prepare the plan's tables, execute.
             sbn4::plan::ntt48_plan p;
@@ -152,6 +158,11 @@ struct Product : Case {
                 } else {
                     a.storage = v3 ? v3_pq16_scratch_bytes(shape_fields, an, bn) : sbn4::core::pq16_scratch_bytes(shape, an, bn);
                 }
+            } else if (sel.name == "v4.service") {
+                j.batch = batch<Impl::service>;
+                a.recipe = 9;
+                a.geometry = "{\"route\":" + std::to_string(unsigned(sbn4::plan::route_mul(an, bn, square))) + "}";
+                a.storage = 0;   // the region's value stack (reserved address space)
             } else if (sel.name == "v4.ntt48" || sel.name == "v4.ntt48p") {
                 j.batch = sel.name == "v4.ntt48" ? batch<Impl::ntt48> : batch<Impl::ntt48_prepared>;
                 const sbn4::status st = sbn4::plan::ntt48_query(an, bn, square, {}, ntt);
@@ -225,6 +236,11 @@ struct Product : Case {
         for (const auto &j : jobs) {
             if (j.admission.status != "ok") continue;
             if (j.selection.name == "v3.u52") v3_scratch.reset(j.admission.storage);
+            if (j.selection.name == "v4.service") {
+                sbn4::region_options o;
+                o.bytes = uint64_t(4) << 30;   // address space; pages commit on first use (warm-up)
+                if (!reg.create(o).ok()) fail("v4 region");
+            }
             if (j.selection.name == "v4.pq16") {
                 const size_t tb = sbn4::core::pq16_table_bytes(shape) + 4096;
                 pq16_tables.reset(tb);

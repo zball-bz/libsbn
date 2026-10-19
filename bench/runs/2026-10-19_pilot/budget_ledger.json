@@ -83,5 +83,16 @@
    }
   ],
   "total_s": 120.0
+ },
+ "mul-v4-service": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-service-1019",
+    "spent_s": 12.62,
+    "t": 1792392412.698068
+   }
+  ],
+  "total_s": 120.0
  }
 }

@@ -1,0 +1,11 @@
+{"name": "mul-v4-service-1019",
+ "operations": ["mul", "sqr"],
+ "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_mul_v4",
+ "impls": {"v4.service": {"lib": "libsbn", "ver": "v4-1019h", "code": "97540986cd9ca05d",
+                          "desc": "libsbn v4 pilot step 6: plan::mul, the routed user-facing call (basecase / u52 / PQ16 / NTT48 by measured thresholds), all temporaries on the region's value stack, PQ16 and NTT48 tables prepared per call, one worker",
+                          "min": 1, "max": 149263, "arena": false, "model": [[1, 1e-8], [64, 3e-7], [2048, 4e-5], [24576, 1.4e-3], [149263, 1.2e-2]]}},
+ "modes": [{"mode": "fresh", "protocol": "fresh_operation", "workers": 1, "cpuset": "w1"}],
+ "grid": {"min": 1, "max": 149263, "octave_steps": 16},
+ "repeats": 3, "harness": "perfrun-v2", "gate": [70, 58], "seed": 20261017,
+ "budget_s": 120, "method_key": "mul-v4-service", "method_budget_s": 120,
+ "tags": ["v4-pilot"]}
