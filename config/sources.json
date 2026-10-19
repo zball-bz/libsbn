@@ -225,12 +225,20 @@
    "language": "cxx",
    "group": "native",
    "layer": "plan"
+  },
+  {
+   "path": "src/plan/mul.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan"
   }
  ],
  "generators": [
   "tools/import_gmp_asm.py",
   "tools/generate_mul_basecase.py",
   "tools/gen_entries.py",
-  "tools/gen_pq16_envelope.py"
+  "tools/gen_pq16_envelope.py",
+  "tools/gen_ntt48_rule.py",
+  "tools/gen_route.py"
  ]
 }

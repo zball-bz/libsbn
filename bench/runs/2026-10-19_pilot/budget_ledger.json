@@ -1,4 +1,26 @@
 {
+ "mul-v4-ntt48-rule": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-candidates-1019",
+    "spent_s": 85.76,
+    "t": 1792391787.7470286
+   }
+  ],
+  "total_s": 120.0
+ },
+ "mul-v4-ntt48-rule-2": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-candidates-1019b",
+    "spent_s": 54.54,
+    "t": 1792391928.977048
+   }
+  ],
+  "total_s": 120.0
+ },
  "mul-v4-pilot": {
   "runs": [
    {
@@ -30,6 +52,17 @@
     "spec": "mul-v3-u52kernel-1019",
     "spent_s": 3.59,
     "t": 1792389260.7991707
+   }
+  ],
+  "total_s": 120.0
+ },
+ "mul-v4-pilot-ntt48": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-1019",
+    "spent_s": 7.65,
+    "t": 1792391638.3483074
    }
   ],
   "total_s": 120.0

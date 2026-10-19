@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // NTT48 query, prepare and execute over the prime-count instances.
 //
-// Rule (contract 05): the candidates are the instances with 4..8 primes (v3's one-worker set);
-// each gives its geometry by the v3 rules (widest legal trunk, Flat up to 2^19 limbs per
-// operand, Bailey above). They are ranked by transform volume, primes times live slots, an
-// analytic score; ties go to fewer primes. Budget ladder (contract 02): the ranked candidates
-// in order, the first whose quote fits the memory limit; none fits: insufficient with the
-// smallest quote of them.
+// Rule (contract 05): inside the measured range of an+bn, the threshold table measured on bh
+// (src/gen/ntt48_rule.hpp: the fastest of primes 4..8 x Flat/Bailey per 1/16 octave) names the
+// first candidate. The others follow by transform volume, primes times live slots, an analytic
+// score with ties to fewer primes; outside the measured range that ranking alone decides. Each
+// candidate's geometry comes from the v3 rules (widest legal trunk; Flat up to 2^19 limbs per
+// operand, Bailey above, unless the table names the layout). Budget ladder (contract 02): the
+// ranked candidates in order, the first whose quote fits the memory limit; none fits:
+// insufficient with the smallest quote of them.
 #include "plan/ntt48.hpp"
+#include "gen/ntt48_rule.hpp"
 #include "plan/ntt48/instances.hpp"
 
 namespace sbn4::plan {
@@ -15,7 +18,7 @@ namespace sbn4::plan {
 namespace {
 
 struct instance {
-    bool (*query)(size_t, size_t, bool, ntt48_plan &, uint32_t *);
+    bool (*query)(size_t, size_t, bool, ntt48_plan &, uint32_t *, int);
     double (*volume)(const ntt48_plan &);
     const void *(*prepare)(const ntt48_plan &, frame &);
     void (*execute)(const ntt48_plan &, const void *, core::limb *, const core::limb *, const core::limb *, void *);
@@ -36,13 +39,29 @@ status ntt48_query(size_t an, size_t bn, bool square, const ntt48_limits &limits
         s.value = ntt48_limit_threads;
         return s;
     }
-    ntt48_plan ranked[5];
-    double score[5];
+    ntt48_plan ranked[6];
+    double score[6];
     unsigned count = 0;
     uint32_t limit = 0;
+    // The measured winner first, if this total is inside the table.
+    const uint64_t total = an + (square ? an : bn);
+    if (total >= gen::ntt48_rule[0].first_total && total <= gen::ntt48_rule_last_total) {
+        unsigned lo = 0, hi = gen::ntt48_rule_runs - 1;   // last run starting at or below total
+        while (lo < hi) {
+            const unsigned mid = (lo + hi + 1) / 2;
+            if (gen::ntt48_rule[mid].first_total <= total) lo = mid;
+            else hi = mid - 1;
+        }
+        const auto &w = gen::ntt48_rule[lo];
+        if (of(w.np).query(an, bn, square, ranked[0], &limit, w.flat ? 1 : 0)) {
+            score[0] = -1;
+            count = 1;
+        }
+    }
     for (unsigned np = 4; np <= 8; ++np) {
         ntt48_plan p;
-        if (!of(np).query(an, bn, square, p, &limit)) continue;
+        if (!of(np).query(an, bn, square, p, &limit, -1)) continue;
+        if (count && score[0] < 0 && p.np == ranked[0].np && p.flat == ranked[0].flat) continue;
         const double v = of(np).volume(p);
         unsigned at = count++;
         while (at && score[at - 1] > v) { ranked[at] = ranked[at - 1]; score[at] = score[at - 1]; --at; }
@@ -72,6 +91,18 @@ status ntt48_query(size_t an, size_t bn, bool square, const ntt48_limits &limits
     s.needed = smallest;
     s.limit = limits.memory_bytes;
     return s;
+}
+
+status ntt48_query_candidate(size_t an, size_t bn, bool square, unsigned np, bool flat, ntt48_plan &out) noexcept {
+    uint32_t limit = 0;
+    if (np < 4 || np > 10 || !of(np).query(an, bn, square, out, &limit, flat ? 1 : 0)) {
+        status s;
+        s.c = code::unsupported;
+        s.about = subject::size_limit;
+        s.value = limit;
+        return s;
+    }
+    return ok_status();
 }
 
 const void *ntt48_prepare(const ntt48_plan &p, frame &tables) noexcept { return of(p.np).prepare(p, tables); }

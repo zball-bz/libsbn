@@ -227,16 +227,21 @@ void stream_rows(void *ptr, uint64_t lo, uint64_t hi, int w, frame *ws) {
 // ---- query --------------------------------------------------------------------------------
 // Fills the geometry pins and the quote of `p` for this prime count; false if the size is
 // beyond a mathematical limit of this instance (*limit says which).
-bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit) {
+// forced: -1 the rule's default (Flat while each operand is at most 2^19 limbs), 0 Bailey,
+// 1 Flat (offline candidate measurement, contract 05).
+bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, int forced) {
     std::memset(&p, 0, sizeof p);
     if (square) bn = an;
     p.an = an; p.bn = bn; p.np = uint8_t(PN); p.square = square;
-    p.flat = std::max(an, bn) <= (size_t(1) << 19);
+    p.flat = forced < 0 ? std::max(an, bn) <= (size_t(1) << 19) : forced == 1;
     const int T = plan_T_auto(an, bn);
     if (!plan_T_ok(T, (an * 64 + size_t(T) - 1) / size_t(T), (bn * 64 + size_t(T) - 1) / size_t(T))) { *limit = ntt48_limit_crt; return false; }
     Plan g{};
     if (p.flat) {
-        if (!plan_flat(g, ARM_LIN, an, bn, T)) { p.flat = 0; }
+        if (!plan_flat(g, ARM_LIN, an, bn, T)) {
+            if (forced == 1) { *limit = ntt48_limit_root_order; return false; }
+            p.flat = 0;
+        }
     }
     if (!p.flat && !plan_make(g, ARM_LIN, an, bn, T, 8, 0, 0, 8, 0, 0, 0, 0, 0)) { *limit = ntt48_limit_root_order; return false; }
     p.trunk_bits = uint16_t(g.T);

@@ -6,10 +6,12 @@
 #include "../perf/perf.hpp"
 #include "core/pq16.hpp"
 #include "core/u52.hpp"
+#include "plan/ntt48.hpp"
 #include "plan/pq16_rule.hpp"
 #include "core/word.hpp"
 #include <gmp.h>
 #include <algorithm>
+#include <cstdlib>
 #include <string>
 
 namespace perf {
@@ -20,7 +22,7 @@ struct ProductValue {
     ProductValue(size_t an, size_t bn) : a(an * 8), b(bn * 8), out((an + bn) * 8), gold((an + bn) * 8) {}
 };
 
-enum class Impl { basecase, u52, v3_u52, pq16, v3_pq16 };
+enum class Impl { basecase, u52, v3_u52, pq16, v3_pq16, ntt48, ntt48_prepared };
 
 }  // namespace perf
 extern "C" size_t v3_u52_scratch_bytes(size_t an, size_t bn);
@@ -45,6 +47,21 @@ struct Product : Case {
     Buffer pq16_tables, pq16_scratch, v3_pq16_tables, v3_pq16_scratch;
     const sbn4::core::pq16::Tables *tables = nullptr;
     const void *v3_tables = nullptr;
+    // NTT48: workspace and tables sized by the quote; the prepared arm builds tables once.
+    sbn4::plan::ntt48_plan ntt{};
+    void *ntt_work = nullptr;
+    Buffer ntt_tables;
+    const void *ntt_handle = nullptr;
+    // Each forced candidate keeps its own plan; the workspace and tables are sized for the
+    // largest quote among the case's NTT48 jobs.
+    struct candidate {
+        Product *self;
+        sbn4::plan::ntt48_plan plan;
+    };
+    candidate candidates[16]{};
+    unsigned candidate_count = 0;
+    size_t ntt_work_bytes = 0, ntt_table_bytes = 0, ntt_alignment = 4096;
+    ~Product() override { std::free(ntt_work); }
 
     template <Impl I> void one(ProductValue &v) {
         if constexpr (I == Impl::basecase) {
@@ -59,6 +76,17 @@ struct Product : Case {
             const size_t bytes = sbn4::core::pq16_scratch_bytes(s, an, bn);
             sbn4::core::mul_pq16(v.out.words(), v.a.words(), an, square ? v.a.words() : v.b.words(), bn, *tables,
                                  pq16_scratch.data, bytes);
+        } else if constexpr (I == Impl::ntt48) {
+            // The L-tier fresh call: query, prepare the plan's tables, execute.
+            sbn4::plan::ntt48_plan p;
+            sbn4::plan::ntt48_query(an, bn, square, {}, p);
+            sbn4::frame f(ntt_tables.data, ntt_tables.bytes);
+            const void *h = sbn4::plan::ntt48_prepare(p, f);
+            sbn4::plan::ntt48_execute(p, h, v.out.words(), v.a.words(), square ? nullptr : v.b.words(), ntt_work);
+        } else if constexpr (I == Impl::ntt48_prepared) {
+            sbn4::plan::ntt48_plan p;
+            sbn4::plan::ntt48_query(an, bn, square, {}, p);
+            sbn4::plan::ntt48_execute(p, ntt_handle, v.out.words(), v.a.words(), square ? nullptr : v.b.words(), ntt_work);
         } else if constexpr (I == Impl::v3_pq16) {
             v3_pq16_multiply(v.out.words(), v.a.words(), an, square ? v.a.words() : v.b.words(), bn, v3_tables,
                              v3_pq16_scratch.data, v3_pq16_scratch.bytes);
@@ -66,6 +94,19 @@ struct Product : Case {
             v3_u52_multiply(v.out.words(), v.a.words(), an, square ? v.a.words() : v.b.words(), bn, v3_scratch.data,
                             v3_scratch.bytes);
         }
+    }
+    // One forced rule candidate, timed as a fresh call would run it: query the same candidate,
+    // prepare its tables, execute (offline rule measurement, contract 05).
+    void candidate_call(const candidate &c, ProductValue &v) {
+        sbn4::plan::ntt48_plan p;
+        sbn4::plan::ntt48_query_candidate(an, bn, square, c.plan.np, c.plan.flat, p);
+        sbn4::frame f(ntt_tables.data, ntt_tables.bytes);
+        const void *h = sbn4::plan::ntt48_prepare(p, f);
+        sbn4::plan::ntt48_execute(p, h, v.out.words(), v.a.words(), square ? nullptr : v.b.words(), ntt_work);
+    }
+    static void candidate_batch(void *p, size_t calls) {
+        auto &c = *static_cast<candidate *>(p);
+        for (size_t i = 0; i < calls; ++i) c.self->candidate_call(c, c.self->values[i & (c.self->request.inputs - 1)]);
     }
     template <Impl I> static void batch(void *p, size_t calls) {
         auto &c = *static_cast<Product *>(p);
@@ -111,6 +152,45 @@ struct Product : Case {
                 } else {
                     a.storage = v3 ? v3_pq16_scratch_bytes(shape_fields, an, bn) : sbn4::core::pq16_scratch_bytes(shape, an, bn);
                 }
+            } else if (sel.name == "v4.ntt48" || sel.name == "v4.ntt48p") {
+                j.batch = sel.name == "v4.ntt48" ? batch<Impl::ntt48> : batch<Impl::ntt48_prepared>;
+                const sbn4::status st = sbn4::plan::ntt48_query(an, bn, square, {}, ntt);
+                if (!st.ok()) {
+                    a.status = "unsupported";
+                    a.reason = "ntt48 query refused";
+                } else {
+                    ntt_work_bytes = std::max<size_t>(ntt_work_bytes, ntt.work_bytes);
+                    ntt_table_bytes = std::max<size_t>(ntt_table_bytes, ntt.table_bytes);
+                    ntt_alignment = std::max<size_t>(ntt_alignment, ntt.work_alignment);
+                    a.recipe = 3;
+                    a.storage = ntt.work_bytes + ntt.table_bytes;
+                    a.geometry = "{\"tier\":\"L\",\"kernel\":\"ntt48\",\"np\":" + std::to_string(ntt.np) +
+                                 ",\"T\":" + std::to_string(ntt.trunk_bits) + ",\"flat\":" + std::to_string(ntt.flat) +
+                                 ",\"fused\":" + std::to_string(ntt.fused) + ",\"C\":" + std::to_string(1u << ntt.column_log) +
+                                 ",\"M2\":" + std::to_string(1u << ntt.row_log) + ",\"table_bytes\":" +
+                                 std::to_string(ntt.table_bytes) + ",\"work_bytes\":" + std::to_string(ntt.work_bytes) + "}";
+                }
+            } else if (sel.name.rfind("v4.ntt48.np", 0) == 0) {
+                // v4.ntt48.np<k>.flat | v4.ntt48.np<k>.bailey
+                const unsigned np = unsigned(std::atoi(sel.name.c_str() + 11));
+                const bool flat = sel.name.find(".flat") != std::string::npos;
+                auto &c = candidates[candidate_count++];
+                c.self = this;
+                j.batch = candidate_batch;
+                j.context = &c;
+                if (!sbn4::plan::ntt48_query_candidate(an, bn, square, np, flat, c.plan).ok()) {
+                    a.status = "unsupported";
+                    a.reason = "candidate geometry not available at this size";
+                } else {
+                    a.recipe = 4;
+                    a.storage = c.plan.work_bytes + c.plan.table_bytes;
+                    ntt_work_bytes = std::max<size_t>(ntt_work_bytes, c.plan.work_bytes);
+                    ntt_table_bytes = std::max<size_t>(ntt_table_bytes, c.plan.table_bytes);
+                    ntt_alignment = std::max<size_t>(ntt_alignment, c.plan.work_alignment);
+                    a.geometry = "{\"tier\":\"L\",\"np\":" + std::to_string(c.plan.np) + ",\"T\":" + std::to_string(c.plan.trunk_bits) +
+                                 ",\"flat\":" + std::to_string(c.plan.flat) + ",\"fused\":" + std::to_string(c.plan.fused) +
+                                 ",\"C\":" + std::to_string(1u << c.plan.column_log) + ",\"M2\":" + std::to_string(1u << c.plan.row_log) + "}";
+                }
             } else if (sel.name == "v3.u52") {
                 j.batch = batch<Impl::v3_u52>;
                 a.recipe = 101;
@@ -151,6 +231,15 @@ struct Product : Case {
                 sbn4::frame f(pq16_tables.data, tb);
                 tables = sbn4::core::pq16_prepare(f, shape);
                 pq16_scratch.reset(j.admission.storage);
+            }
+            if ((j.selection.name.rfind("v4.ntt48", 0) == 0) && !ntt_work) {
+                ntt_work = std::aligned_alloc(ntt_alignment, (ntt_work_bytes + ntt_alignment - 1) / ntt_alignment * ntt_alignment);
+                std::memset(ntt_work, 0, ntt_work_bytes);
+                ntt_tables.reset(ntt_table_bytes);
+                if (j.selection.name == "v4.ntt48p" || j.selection.name == "v4.ntt48") {
+                    sbn4::frame f(ntt_tables.data, ntt_tables.bytes);
+                    ntt_handle = sbn4::plan::ntt48_prepare(ntt, f);
+                }
             }
             if (j.selection.name == "v3.pq16") {
                 const size_t tb = v3_pq16_table_bytes(shape_fields);
@@ -203,7 +292,7 @@ std::unique_ptr<Case> make_case(const Request &r) {
 
 const char *registry() {
     return "{\"adapter\":\"product-v4\",\"operations\":[\"mul\",\"sqr\"],\"protocols\":[\"fresh_operation\"],"
-           "\"implementations\":[\"v4.basecase\",\"v4.u52\",\"v3.u52\",\"v4.pq16\",\"v3.pq16\"]}";
+           "\"implementations\":[\"v4.basecase\",\"v4.u52\",\"v3.u52\",\"v4.pq16\",\"v3.pq16\",\"v4.ntt48\",\"v4.ntt48p\"]}";
 }
 
 }  // namespace perf

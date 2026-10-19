@@ -1,0 +1,267 @@
+{
+ "name": "mul-v4-ntt48-candidates-1019b",
+ "operations": [
+  "mul"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_mul_v4",
+ "impls": {
+  "v4.ntt48.np4.flat": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1019g.np4.flat",
+   "code": "557f775547a9bf52",
+   "desc": "offline rule candidate (contract 05): NTT48 forced to 4 primes, flat layout; fresh call = query + prepare + execute",
+   "min": 16384,
+   "max": 524288,
+   "arena": false,
+   "model": [
+    [
+     16384,
+     0.001
+    ],
+    [
+     131072,
+     0.01
+    ],
+    [
+     524288,
+     0.05
+    ]
+   ]
+  },
+  "v4.ntt48.np4.bailey": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1019g.np4.bailey",
+   "code": "557f775547a9bf52",
+   "desc": "offline rule candidate (contract 05): NTT48 forced to 4 primes, bailey layout; fresh call = query + prepare + execute",
+   "min": 16384,
+   "max": 524288,
+   "arena": false,
+   "model": [
+    [
+     16384,
+     0.001
+    ],
+    [
+     131072,
+     0.01
+    ],
+    [
+     524288,
+     0.05
+    ]
+   ]
+  },
+  "v4.ntt48.np5.flat": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1019g.np5.flat",
+   "code": "557f775547a9bf52",
+   "desc": "offline rule candidate (contract 05): NTT48 forced to 5 primes, flat layout; fresh call = query + prepare + execute",
+   "min": 16384,
+   "max": 524288,
+   "arena": false,
+   "model": [
+    [
+     16384,
+     0.001
+    ],
+    [
+     131072,
+     0.01
+    ],
+    [
+     524288,
+     0.05
+    ]
+   ]
+  },
+  "v4.ntt48.np5.bailey": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1019g.np5.bailey",
+   "code": "557f775547a9bf52",
+   "desc": "offline rule candidate (contract 05): NTT48 forced to 5 primes, bailey layout; fresh call = query + prepare + execute",
+   "min": 16384,
+   "max": 524288,
+   "arena": false,
+   "model": [
+    [
+     16384,
+     0.001
+    ],
+    [
+     131072,
+     0.01
+    ],
+    [
+     524288,
+     0.05
+    ]
+   ]
+  },
+  "v4.ntt48.np6.flat": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1019g.np6.flat",
+   "code": "557f775547a9bf52",
+   "desc": "offline rule candidate (contract 05): NTT48 forced to 6 primes, flat layout; fresh call = query + prepare + execute",
+   "min": 16384,
+   "max": 524288,
+   "arena": false,
+   "model": [
+    [
+     16384,
+     0.001
+    ],
+    [
+     131072,
+     0.01
+    ],
+    [
+     524288,
+     0.05
+    ]
+   ]
+  },
+  "v4.ntt48.np6.bailey": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1019g.np6.bailey",
+   "code": "557f775547a9bf52",
+   "desc": "offline rule candidate (contract 05): NTT48 forced to 6 primes, bailey layout; fresh call = query + prepare + execute",
+   "min": 16384,
+   "max": 524288,
+   "arena": false,
+   "model": [
+    [
+     16384,
+     0.001
+    ],
+    [
+     131072,
+     0.01
+    ],
+    [
+     524288,
+     0.05
+    ]
+   ]
+  },
+  "v4.ntt48.np7.flat": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1019g.np7.flat",
+   "code": "557f775547a9bf52",
+   "desc": "offline rule candidate (contract 05): NTT48 forced to 7 primes, flat layout; fresh call = query + prepare + execute",
+   "min": 16384,
+   "max": 524288,
+   "arena": false,
+   "model": [
+    [
+     16384,
+     0.001
+    ],
+    [
+     131072,
+     0.01
+    ],
+    [
+     524288,
+     0.05
+    ]
+   ]
+  },
+  "v4.ntt48.np7.bailey": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1019g.np7.bailey",
+   "code": "557f775547a9bf52",
+   "desc": "offline rule candidate (contract 05): NTT48 forced to 7 primes, bailey layout; fresh call = query + prepare + execute",
+   "min": 16384,
+   "max": 524288,
+   "arena": false,
+   "model": [
+    [
+     16384,
+     0.001
+    ],
+    [
+     131072,
+     0.01
+    ],
+    [
+     524288,
+     0.05
+    ]
+   ]
+  },
+  "v4.ntt48.np8.flat": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1019g.np8.flat",
+   "code": "557f775547a9bf52",
+   "desc": "offline rule candidate (contract 05): NTT48 forced to 8 primes, flat layout; fresh call = query + prepare + execute",
+   "min": 16384,
+   "max": 524288,
+   "arena": false,
+   "model": [
+    [
+     16384,
+     0.001
+    ],
+    [
+     131072,
+     0.01
+    ],
+    [
+     524288,
+     0.05
+    ]
+   ]
+  },
+  "v4.ntt48.np8.bailey": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1019g.np8.bailey",
+   "code": "557f775547a9bf52",
+   "desc": "offline rule candidate (contract 05): NTT48 forced to 8 primes, bailey layout; fresh call = query + prepare + execute",
+   "min": 16384,
+   "max": 524288,
+   "arena": false,
+   "model": [
+    [
+     16384,
+     0.001
+    ],
+    [
+     131072,
+     0.01
+    ],
+    [
+     524288,
+     0.05
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1"
+  }
+ ],
+ "grid": {
+  "min": 16384,
+  "max": 524288,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "gate": [
+  70,
+  58
+ ],
+ "seed": 20261017,
+ "budget_s": 120,
+ "method_key": "mul-v4-ntt48-rule-2",
+ "method_budget_s": 120,
+ "tags": [
+  "v4-pilot",
+  "rule-candidates"
+ ],
+ "note": "The first candidate run (9a3c6bf3, method key mul-v4-ntt48-rule) is invalid: a driver bug timed one candidate under all ten labels."
+}

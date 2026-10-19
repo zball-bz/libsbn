@@ -116,6 +116,18 @@
     "allocation_watch",
     "oracle"
    ]
+  },
+  {
+   "name": "mul_gate",
+   "sources": [
+    {
+     "path": "tests/gate/mul_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
   }
  ]
 }

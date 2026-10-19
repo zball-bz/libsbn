@@ -5,7 +5,7 @@
 
 #define SBN4_NTT48_DECLARE(N)                                                                    \
     namespace sbn4::ntt48::p48_np##N {                                                           \
-    bool query(size_t an, size_t bn, bool square, plan::ntt48_plan &p, uint32_t *limit);         \
+    bool query(size_t an, size_t bn, bool square, plan::ntt48_plan &p, uint32_t *limit, int layout);         \
     double volume(const plan::ntt48_plan &p);                                                    \
     const void *prepare(const plan::ntt48_plan &p, frame &storage);                              \
     void execute(const plan::ntt48_plan &p, const void *tables, core::limb *r, const core::limb *a, \

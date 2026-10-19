@@ -44,6 +44,10 @@ enum : uint32_t {
 // caller's). Pure: no allocation, no hidden state.
 status ntt48_query(size_t an, size_t bn, bool square, const ntt48_limits &, ntt48_plan &) noexcept;
 
+// One candidate of the rule, forced (offline measurement only, contract 05): np primes, Flat
+// or Bailey. The plan is otherwise built exactly as the query builds its candidates.
+status ntt48_query_candidate(size_t an, size_t bn, bool square, unsigned np, bool flat, ntt48_plan &) noexcept;
+
 // Builds the plan's tables in `tables` (plan.table_bytes bytes); returns their handle.
 const void *ntt48_prepare(const ntt48_plan &, frame &tables) noexcept;
 
