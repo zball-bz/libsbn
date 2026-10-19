@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "note": "Gates: each runs in at most budget_seconds (default 5). GMP is never linked into a gate.",
+  "support": {
+    "allocation_watch": {"group": "native", "sources": ["tests/support/allocation_watch.cpp"]},
+    "oracle": {"group": "reference", "sources": ["tests/support/oracle.cpp"]}
+  },
+  "tests": [
+    {"name": "support_gate", "sources": [{"path": "tests/gate/support_gate.cpp"}],
+     "support": ["allocation_watch", "oracle"]},
+    {"name": "cpu_gate", "sources": [{"path": "tests/gate/cpu_gate.cpp"}]},
+    {"name": "region_gate", "sources": [{"path": "tests/gate/region_gate.cpp"}]}
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "note": "Every library translation unit, explicitly. layer: common/core/plan objects must carry no thread-local state (contract 01); cpu is the explicit CPU check (contract 03), built for baseline x86-64; region is the memory region (allocation-needs §8).",
+  "entries": [
+    {"path": "src/common/check.cpp", "language": "cxx", "group": "native", "layer": "common"},
+    {"path": "src/cpu/cpu.cpp", "language": "cxx", "group": "baseline", "layer": "cpu"},
+    {"path": "src/region/region.cpp", "language": "cxx", "group": "native", "layer": "region"}
+  ]
+}
