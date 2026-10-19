@@ -95,6 +95,7 @@
     {
      "path": "tests/gate/pq16_envelope.cpp",
      "extra_flags": [
+      "-O3",
       "-Wno-unused-function",
       "-Wno-unneeded-internal-declaration"
      ]

@@ -1,0 +1,82 @@
+{
+ "name": "mul-v4-pq16-O3-1019",
+ "operations": [
+  "mul",
+  "sqr"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_mul_v4",
+ "impls": {
+  "v4.pq16": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1019d",
+   "code": "4c047152e8468598",
+   "desc": "libsbn v4 pilot step 4: M-tier PQ16 (mul_pq16, -O3 as v3), shape by the O(1) threshold rule each call, tables prepared once outside timing, caller scratch; admitted shapes only (re-measured envelope)",
+   "min": 128,
+   "max": 24576,
+   "arena": false,
+   "model": [
+    [
+     128,
+     2e-06
+    ],
+    [
+     1024,
+     1.5e-05
+    ],
+    [
+     24576,
+     0.00045
+    ]
+   ]
+  },
+  "v3.pq16": {
+   "lib": "libsbn/diag",
+   "ver": "v3.pq16kernel-1018",
+   "code": "f7e6f24b6f442a15",
+   "desc": "libsbn v3 HEAD (archive f7e6f24b) internal pq16::multiply on the same shape as v4.pq16, tables prepared once, caller scratch: the kernel-parity reference",
+   "min": 128,
+   "max": 24576,
+   "arena": false,
+   "model": [
+    [
+     128,
+     2e-06
+    ],
+    [
+     1024,
+     1.5e-05
+    ],
+    [
+     24576,
+     0.00045
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1"
+  }
+ ],
+ "grid": {
+  "min": 128,
+  "max": 24576,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "gate": [
+  70,
+  58
+ ],
+ "seed": 20261017,
+ "budget_s": 90,
+ "method_key": "mul-v4-pilot-pq16",
+ "method_budget_s": 120,
+ "tags": [
+  "v4-pilot"
+ ]
+}

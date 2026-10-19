@@ -15,6 +15,13 @@
       "/home/dev/bigint/libsbn_v3/src",
       "/home/dev/bigint/libsbn_v3/include"
      ]
+    },
+    {
+     "path": "bench/ops/v3_pq16_shim.cpp",
+     "includes": [
+      "/home/dev/bigint/libsbn_v3/src",
+      "/home/dev/bigint/libsbn_v3/include"
+     ]
     }
    ],
    "wrap_allocations": true,

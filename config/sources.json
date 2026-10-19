@@ -101,6 +101,7 @@
    "group": "native",
    "layer": "core",
    "extra_flags": [
+    "-O3",
     "-Wno-unused-function",
     "-Wno-unneeded-internal-declaration"
    ]

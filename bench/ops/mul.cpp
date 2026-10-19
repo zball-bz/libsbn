@@ -4,9 +4,13 @@
 // library call, including whatever routing or planning that implementation does.
 // The reference output comes from GMP's mpn_mul / mpn_sqr, outside the timed window.
 #include "../perf/perf.hpp"
+#include "core/pq16.hpp"
 #include "core/u52.hpp"
+#include "plan/pq16_rule.hpp"
 #include "core/word.hpp"
 #include <gmp.h>
+#include <algorithm>
+#include <string>
 
 namespace perf {
 
@@ -16,12 +20,17 @@ struct ProductValue {
     ProductValue(size_t an, size_t bn) : a(an * 8), b(bn * 8), out((an + bn) * 8), gold((an + bn) * 8) {}
 };
 
-enum class Impl { basecase, u52, v3_u52 };
+enum class Impl { basecase, u52, v3_u52, pq16, v3_pq16 };
 
 }  // namespace perf
 extern "C" size_t v3_u52_scratch_bytes(size_t an, size_t bn);
 extern "C" void v3_u52_multiply(uint64_t *out, const uint64_t *a, size_t an, const uint64_t *b, size_t bn,
                                 void *scratch, size_t bytes);
+extern "C" size_t v3_pq16_table_bytes(const unsigned *f);
+extern "C" size_t v3_pq16_scratch_bytes(const unsigned *f, size_t an, size_t bn);
+extern "C" const void *v3_pq16_prepare(const unsigned *f, void *tables, size_t bytes);
+extern "C" void v3_pq16_multiply(uint64_t *r, const uint64_t *a, size_t an, const uint64_t *b, size_t bn, const void *t,
+                                 void *scratch, size_t bytes);
 namespace perf {
 
 struct Product : Case {
@@ -29,6 +38,13 @@ struct Product : Case {
     bool square;
     std::vector<ProductValue> values;
     Buffer v3_scratch;   // the v3 arm's caller-owned scratch, sized once outside timing
+    // PQ16: the rule's shape for this case, its tables prepared once outside timing (in a
+    // region they live in the tables segment), and the caller scratch.
+    sbn4::core::pq16_shape shape{};
+    unsigned shape_fields[7]{};
+    Buffer pq16_tables, pq16_scratch, v3_pq16_tables, v3_pq16_scratch;
+    const sbn4::core::pq16::Tables *tables = nullptr;
+    const void *v3_tables = nullptr;
 
     template <Impl I> void one(ProductValue &v) {
         if constexpr (I == Impl::basecase) {
@@ -37,6 +53,15 @@ struct Product : Case {
         } else if constexpr (I == Impl::u52) {
             if (square) sbn4::core::sqr_u52(v.out.words(), v.a.words(), an);
             else sbn4::core::mul_u52(v.out.words(), v.a.words(), an, v.b.words(), bn);
+        } else if constexpr (I == Impl::pq16) {
+            // The M-tier fresh call: the O(1) rule, the closed-form scratch, the product.
+            const sbn4::core::pq16_shape s = sbn4::plan::pq16_rule_shape(an, bn);
+            const size_t bytes = sbn4::core::pq16_scratch_bytes(s, an, bn);
+            sbn4::core::mul_pq16(v.out.words(), v.a.words(), an, square ? v.a.words() : v.b.words(), bn, *tables,
+                                 pq16_scratch.data, bytes);
+        } else if constexpr (I == Impl::v3_pq16) {
+            v3_pq16_multiply(v.out.words(), v.a.words(), an, square ? v.a.words() : v.b.words(), bn, v3_tables,
+                             v3_pq16_scratch.data, v3_pq16_scratch.bytes);
         } else if constexpr (I == Impl::v3_u52) {
             v3_u52_multiply(v.out.words(), v.a.words(), an, square ? v.a.words() : v.b.words(), bn, v3_scratch.data,
                             v3_scratch.bytes);
@@ -67,6 +92,25 @@ struct Product : Case {
                     a.status = "unsupported";
                     a.reason = "beyond the u52 S-tier range";
                 }
+            } else if (sel.name == "v4.pq16" || sel.name == "v3.pq16") {
+                const bool v3 = sel.name == "v3.pq16";
+                j.batch = v3 ? batch<Impl::v3_pq16> : batch<Impl::pq16>;
+                shape = sbn4::plan::pq16_rule_shape(an, bn);
+                const unsigned f[7] = {shape.nfull, shape.branch, shape.radix, shape.centered, unsigned(shape.recipe),
+                                       shape.bits, shape.balanced};
+                std::copy(f, f + 7, shape_fields);
+                a.recipe = v3 ? 102 : 2;
+                a.geometry = "{\"tier\":\"M\",\"kernel\":\"pq16\",\"N\":" + std::to_string(shape.nfull) +
+                             ",\"radix\":" + std::to_string(shape.radix) + ",\"bits\":" + std::to_string(shape.bits) +
+                             ",\"recipe\":" + std::to_string(unsigned(shape.recipe)) + ",\"balanced\":" +
+                             std::to_string(int(shape.balanced)) + ",\"table_bytes\":" +
+                             std::to_string(sbn4::core::pq16_table_bytes(shape)) + "}";
+                if (an + bn > 49152 || !sbn4::core::pq16_supported(shape, an, bn)) {
+                    a.status = "unsupported";
+                    a.reason = "outside the PQ16 M band (an+bn <= 49152, admitted shapes)";
+                } else {
+                    a.storage = v3 ? v3_pq16_scratch_bytes(shape_fields, an, bn) : sbn4::core::pq16_scratch_bytes(shape, an, bn);
+                }
             } else if (sel.name == "v3.u52") {
                 j.batch = batch<Impl::v3_u52>;
                 a.recipe = 101;
@@ -90,7 +134,7 @@ struct Product : Case {
                 a.reason = "positive product dimensions required";
             }
             if (a.status == "ok") {
-                if (sel.name != "v3.u52") a.storage = 0;          // S tier: no caller scratch
+                if (sel.name == "v4.basecase" || sel.name == "v4.u52") a.storage = 0;   // S tier: no caller scratch
                 a.output = r.inputs * (an + bn) * 8;
                 a.values = r.inputs * (an + bn) * 16;
             }
@@ -98,8 +142,23 @@ struct Product : Case {
         }
     }
     void initialize() override {
-        for (const auto &j : jobs)
-            if (j.selection.name == "v3.u52" && j.admission.status == "ok") v3_scratch.reset(j.admission.storage);
+        for (const auto &j : jobs) {
+            if (j.admission.status != "ok") continue;
+            if (j.selection.name == "v3.u52") v3_scratch.reset(j.admission.storage);
+            if (j.selection.name == "v4.pq16") {
+                const size_t tb = sbn4::core::pq16_table_bytes(shape) + 4096;
+                pq16_tables.reset(tb);
+                sbn4::frame f(pq16_tables.data, tb);
+                tables = sbn4::core::pq16_prepare(f, shape);
+                pq16_scratch.reset(j.admission.storage);
+            }
+            if (j.selection.name == "v3.pq16") {
+                const size_t tb = v3_pq16_table_bytes(shape_fields);
+                v3_pq16_tables.reset(tb);
+                v3_tables = v3_pq16_prepare(shape_fields, v3_pq16_tables.data, tb);
+                v3_pq16_scratch.reset(j.admission.storage);
+            }
+        }
         values.reserve(request.inputs);
         Rng rng{(request.seed ^ (an * 0x1234567 + bn)) | 1};
         for (unsigned j = 0; j < request.inputs; ++j) {
@@ -144,7 +203,7 @@ std::unique_ptr<Case> make_case(const Request &r) {
 
 const char *registry() {
     return "{\"adapter\":\"product-v4\",\"operations\":[\"mul\",\"sqr\"],\"protocols\":[\"fresh_operation\"],"
-           "\"implementations\":[\"v4.basecase\",\"v4.u52\",\"v3.u52\"]}";
+           "\"implementations\":[\"v4.basecase\",\"v4.u52\",\"v3.u52\",\"v4.pq16\",\"v3.pq16\"]}";
 }
 
 }  // namespace perf
