@@ -19,6 +19,16 @@ mul_tier route_mul(size_t an, size_t bn, bool square) noexcept;
 // scratch, tables and workspace come from `stack` (rewound before return). Fails only in the
 // L tier's query: insufficient when the frame has too little room (needed = the smallest quote),
 // unsupported beyond a mathematical limit; r is then untouched.
-status mul(frame &stack, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn) noexcept;
+status mul_routed(frame &stack, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn) noexcept;
+inline status mul(frame &stack, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn) noexcept {
+    // The smallest S-tier shapes take one table jump inline (the route sends them to the
+    // basecase anyway: the static_assert in mul.cpp ties this to the measured thresholds).
+    if (an <= 8 && bn <= 8) {
+        if (a == b && an == bn) core::sqr_fixed[an - 1](r, a);
+        else core::mul_fixed[(an - 1) * 8 + (bn - 1)](r, a, b);
+        return ok_status();
+    }
+    return mul_routed(stack, r, a, an, b, bn);
+}
 
 }  // namespace sbn4::plan

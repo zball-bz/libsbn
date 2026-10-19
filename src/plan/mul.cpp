@@ -46,7 +46,10 @@ status run_ntt48(frame &stack, core::limb *r, const core::limb *a, size_t an, co
 
 }  // namespace
 
-status mul(frame &stack, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn) noexcept {
+static_assert(gen::route_mul_basecase_max >= 8 && gen::route_sqr_basecase_max >= 8,
+              "plan::mul's inline path sends shapes up to 8 x 8 to the basecase");
+
+status mul_routed(frame &stack, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn) noexcept {
     const bool square = a == b && an == bn;
     switch (route_mul(an, bn, square)) {
     case mul_tier::basecase:

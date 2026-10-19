@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // NDJSON timer of the v4 multiplication service for bh (optimization sessions: bh try ABBA).
-//   mulbench run [max]   series mul (n x n) and sqr, n on the 1/16-octave grid 1..max (default 512)
-//   mulbench check [max] every n in 1..max: service output against the schoolbook reference
+//   mulbench run [max]          series mul (n x n) and sqr through plan::mul, n on the 1/16-octave
+//                               grid 1..max (default 512)
+//   mulbench u52 [min] [max]    series mul and sqr through core::mul_u52 directly (the Karatsuba /
+//                               Toom band of the S tier), grid min..max (default 92..2048)
+//   mulbench check [max]        every n in 1..max: service output against the schoolbook reference
 // Mode hot: calls on 16 operand sets in turn; per n a 0.4 ms warm-up, then 7 samples of about
 // 50 us; ns = median ns per call, reps = the samples. Only libsbn4.a is linked.
+#include "core/u52.hpp"
 #include "plan/mul.hpp"
 #include "region/region.hpp"
 #include <algorithm>
@@ -33,13 +37,14 @@ uint64_t next() {
     return state;
 }
 
-std::vector<size_t> grid(size_t max) {
+std::vector<size_t> grid(size_t min, size_t max) {
     std::set<size_t> g;
     for (unsigned j = 0; j <= 16 * 40; ++j) {
         const size_t n = size_t(std::llround(std::exp2(j / 16.0)));
         if (n > max) break;
-        g.insert(n);
+        if (n >= min) g.insert(n);
     }
+    g.insert(min);
     g.insert(max);
     return {g.begin(), g.end()};
 }
@@ -59,12 +64,15 @@ struct operands {
 
 sbn4::region reg;
 
+bool kernel = false;   // u52 mode: core::mul_u52 instead of plan::mul
+
 template <bool Square> void calls(operands &o, size_t count) {
     const size_t n = o.n;
     for (size_t c = 0; c < count; ++c) {
         const unsigned i = unsigned(c & 15);
         const limb *a = o.a.data() + i * n;
-        sbn4::plan::mul(reg.stack(), o.r.data() + i * 2 * n, a, n, Square ? a : o.b.data() + i * n, n);
+        if (kernel) sbn4::core::mul_u52(o.r.data() + i * 2 * n, a, n, Square ? a : o.b.data() + i * n, n);
+        else sbn4::plan::mul(reg.stack(), o.r.data() + i * 2 * n, a, n, Square ? a : o.b.data() + i * n, n);
     }
 }
 
@@ -124,16 +132,22 @@ int main(int argc, char **argv) {
     sbn4::region_options opt;
     opt.bytes = uint64_t(1) << 30;
     if (!reg.create(opt).ok()) return 2;
-    const size_t max = argc >= 3 ? size_t(std::strtoull(argv[2], nullptr, 10)) : 512;
+    kernel = argc >= 2 && !std::strcmp(argv[1], "u52");
+    size_t min = 1, max = argc >= 3 ? size_t(std::strtoull(argv[2], nullptr, 10)) : 512;
+    if (kernel) {
+        min = argc >= 3 ? size_t(std::strtoull(argv[2], nullptr, 10)) : 92;
+        max = argc >= 4 ? size_t(std::strtoull(argv[3], nullptr, 10)) : 2048;
+        if (min < 1 || max > sbn4::core::u52_max_limbs || min > max) return 2;
+    }
     if (argc >= 2 && !std::strcmp(argv[1], "check")) {
         const bool ok = check(max);
         std::printf("mulbench check 1..%zu: %s\n", max, ok ? "ok" : "FAILED");
         return ok ? 0 : 1;
     }
     std::printf("{\"t\":\"run\",\"bench\":\"v4mul\",\"harness\":\"v4-mulbench-1\",\"dims\":[\"n\"],"
-                "\"units\":{\"ns/limb\":\"ns/n\"},\"modes\":{\"hot\":\"plan::mul on 16 operand sets in turn, "
-                "median of 7 samples of about 50 us, ns per call\"}}\n");
-    for (size_t n : grid(max)) {
+                "\"units\":{\"ns/limb\":\"ns/n\"},\"modes\":{\"hot\":\"%s on 16 operand sets in turn, "
+                "median of 7 samples of about 50 us, ns per call\"}}\n", kernel ? "core::mul_u52" : "plan::mul");
+    for (size_t n : grid(min, max)) {
         point<false>(n);
         point<true>(n);
     }

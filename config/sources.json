@@ -239,6 +239,7 @@
   "tools/gen_entries.py",
   "tools/gen_pq16_envelope.py",
   "tools/gen_ntt48_rule.py",
-  "tools/gen_route.py"
+  "tools/gen_route.py",
+  "tools/generate_full_fixed.py"
  ]
 }

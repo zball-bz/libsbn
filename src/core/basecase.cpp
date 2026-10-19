@@ -4,7 +4,10 @@
 // adapted from libsbn's scalar.h, itself a port of GNU MP's generic mul_basecase; its
 // notice is kept in src/core/scalar-donor-notice.txt.
 #include "core/word.hpp"
+#include "core/x86_64/gen/mulfull.hpp"
+#include <array>
 #include <cstring>
+#include <utility>
 
 extern "C" {
 void sbn4_sqr_basecase_2(uint64_t *, const uint64_t *);
@@ -52,6 +55,16 @@ void mul2_stream(limb *r, const limb *a, size_t n, const limb *b) noexcept {
     r[n + 1] = limb(last >> 64);
 }
 
+// Products of at most 8 x 8 limbs: v3's L0 register-column kernels (generated,
+// src/core/x86_64/gen/mulfull.hpp), one out-of-line instance per shape, by a table on (an, bn).
+// mulspeed SMALL (2026-10-18): 14.8 / 23.7 / 47.3 / 77.5 cycles at n = 3 / 4 / 6 / 8 against
+// 22.2 / 33.7 / 60.7 / 97.1 for the memory-row kernels.
+template <int na, int nb> void fixed_mul(limb *r, const limb *a, const limb *b) { l0::mul<na, nb>(r, a, b); }
+template <int n> void fixed_sqr(limb *r, const limb *a) { l0::sqr<n>(r, a); }
+template <int... I> constexpr auto fixed_table(std::integer_sequence<int, I...>) {
+    return std::array<mul_fixed_fn, sizeof...(I)>{fixed_mul<I / 8 + 1, I % 8 + 1>...};
+}
+
 using sqr_fn = void (*)(uint64_t *, const uint64_t *);
 constexpr sqr_fn sqr_kernels[13] = {
     sbn4_sqr_basecase_2,  sbn4_sqr_basecase_3,  sbn4_sqr_basecase_4,  sbn4_sqr_basecase_5,
@@ -61,6 +74,10 @@ constexpr sqr_fn sqr_kernels[13] = {
 
 }  // namespace
 
+constinit const std::array<mul_fixed_fn, 64> mul_fixed = fixed_table(std::make_integer_sequence<int, 64>{});
+constinit const std::array<sqr_fixed_fn, 8> sqr_fixed = {fixed_sqr<1>, fixed_sqr<2>, fixed_sqr<3>, fixed_sqr<4>,
+                                                         fixed_sqr<5>, fixed_sqr<6>, fixed_sqr<7>, fixed_sqr<8>};
+
 void mul_basecase(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noexcept {
     SBN4_REQUIRE(an >= 1 && bn >= 1, "mul_basecase lengths >= 1");
     if (an == 1 && bn == 1) {
@@ -69,8 +86,8 @@ void mul_basecase(limb *r, const limb *a, size_t an, const limb *b, size_t bn) n
         r[1] = limb(p >> 64);
         return;
     }
-    if (an <= 6 && bn <= 6) {
-        sbn4_mul_basecase_le6(r, a, an, b, bn);
+    if (an <= 8 && bn <= 8) {
+        mul_fixed[(an - 1) * 8 + (bn - 1)](r, a, b);
         return;
     }
     if (an <= 16 && bn <= 16) {

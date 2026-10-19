@@ -7,6 +7,7 @@
 // call on [0, n) equals the calls on [0, k) and [k, n) chained through the carry.
 #pragma once
 #include "common/check.hpp"
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -91,6 +92,14 @@ inline limb addmul_2(limb *r, const limb *a, size_t n, const limb *b) noexcept {
 
 // Output capacity of a product (contract 01: O(1), inline).
 constexpr size_t mul_need(size_t an, size_t bn) noexcept { return an + bn; }
+
+// The products and squares of at most 8 limbs (L0 register-column kernels): r = a * b for
+// 1 <= an, bn <= 8 at mul_fixed[(an - 1) * 8 + (bn - 1)]; r = a^2 for 1 <= n <= 8 at
+// sqr_fixed[n - 1]. r must not overlap a or b; a may equal b.
+using mul_fixed_fn = void (*)(limb *, const limb *, const limb *);
+using sqr_fixed_fn = void (*)(limb *, const limb *);
+extern const std::array<mul_fixed_fn, 64> mul_fixed;
+extern const std::array<sqr_fixed_fn, 8> sqr_fixed;
 
 // r[0 .. an+bn) = a * b for an, bn >= 1, any order. r must not overlap a or b.
 void mul_basecase(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noexcept;
