@@ -1,0 +1,25 @@
+{
+ "mul-v4-service": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-service-1019i",
+    "spent_s": 1.41,
+    "t": 1792398468.9504561
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-service-1019i",
+    "spent_s": 3.43,
+    "t": 1792398554.2030756
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-service-1019j",
+    "spent_s": 3.39,
+    "t": 1792398698.4197671
+   }
+  ],
+  "total_s": 120.0
+ }
+}
