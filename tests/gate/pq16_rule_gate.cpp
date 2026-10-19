@@ -16,9 +16,9 @@ namespace {
 
 using sbn4::core::pq16_family;
 using sbn4::plan::size_class;
-// The M-tier band of an+bn. Above 2^17 the classic plan's centered peak guard starts to
-// refuse balanced products, and the route hands over to NTT48 long before that.
-constexpr uint64_t lo_total = 256, hi_total = 131072;
+// The M-tier band of an+bn: from the u52 hand-over to the largest total with an admitted
+// shape for every split (classic M3 98304 covers totals to 49152; M1 131072 measured 0.3125).
+constexpr uint64_t lo_total = 256, hi_total = 49152;
 
 // Runs of totals with the same winning family, walking every total of the band with the
 // balanced split (the search depends on an+bn through the digit counts, nearly only).

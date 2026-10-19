@@ -109,6 +109,7 @@
  "generators": [
   "tools/import_gmp_asm.py",
   "tools/generate_mul_basecase.py",
-  "tools/gen_entries.py"
+  "tools/gen_entries.py",
+  "tools/gen_pq16_envelope.py"
  ]
 }

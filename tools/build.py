@@ -161,8 +161,8 @@ class Builder:
         support = spec['support']
         failed = []
         for t in tests:
-            items = [(s['path'], s.get('language', 'cxx'), s.get('group', 'native'), 'tests/', ('-Itests',))
-                     for s in t['sources']]
+            items = [(s['path'], s.get('language', 'cxx'), s.get('group', 'native'), 'tests/',
+                      ('-Itests', *s.get('extra_flags', []))) for s in t['sources']]
             for name in t.get('support', []):
                 items += [(p, 'cxx', support[name]['group'], 'tests/', ('-Itests',))
                           for p in support[name]['sources']]

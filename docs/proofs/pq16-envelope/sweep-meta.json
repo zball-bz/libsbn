@@ -1,0 +1,32 @@
+{
+ "schema": 1,
+ "date": "2026-10-19",
+ "tool": "tests/gate/pq16_envelope.cpp --sweep (4 shards: shapes 0-80, 81-160, 161-240, 241-321)",
+ "build": "tools/build.py check --only pq16_envelope --build-only (native variant, clang 21.1.8)",
+ "host": "Zen 5 Strix Halo (dev-nucboxevox2), CPUs 2-5",
+ "git_commit_of_tree": "4d880b5bd28bc193a5f000b1f1cbfd821a4b3c70",
+ "note": "The swept sources are those of this commit plus the then uncommitted envelope tool, oracle convolution and placeholder header; their hashes are below.",
+ "sources_sha256": {
+  "src/core/pq16.cpp": "d4c3c5235941af2551242a3ded61ee1590913f267100164ab63faf935f3647c3",
+  "src/core/pq16.hpp": "44783a002f8ac0d640d350ccce20da140958a2a94cf3c2d164628e13195a02d0",
+  "src/core/pq16/PORTS.json": "a1142065ed1ca8bf020b126aa14b09c4f9ad0367420c3155ef58ea6fb3de6ab5",
+  "src/core/pq16/cost_model.hpp": "c9cf69f051d329fcf91babc081cef3bf00db611fd4744fc5eda84a741cef581d",
+  "src/core/pq16/ct.hpp": "df42b8f14423431688889df9cc1429ae712a56377c4c81af82bb34d118415f33",
+  "src/core/pq16/engine.hpp": "dd39c5d611dbc4b21c062f551d68afb332021a31630196449d11a2e5a6794f5f",
+  "src/core/pq16/kernels.hpp": "0704dbefc9daa1b1a10fb3a6d72fab22048eb8b5efaae475e838b0fda78666b2",
+  "src/core/pq16/numeric_domain.hpp": "535560380a74283ee37d48f19b94b5062836dce4b3feda75e6215b0b1e766ca1",
+  "src/core/pq16/rac.hpp": "be8020bc9c80fe7b251f3c4abbfee115c16cadaa5d102919d0bdce071f8bed7f",
+  "src/core/pq16/rac_wide.hpp": "67297fb3f2b1f58c65f2cf4d0191899f063703d2324a76d0e9b99cc572adf3a1",
+  "src/core/pq16/root_bank.cpp": "bfc61c1c7b5a0d0c9a0af8e591751633b752f0b3f8dc62a3c35e99eb2ddf262a",
+  "src/core/pq16/root_bank.hpp": "5cd56da6c4f5dd78c237478545bcbaab1679a0e2afc2daeca479ba23ec8e8b7b",
+  "src/core/pq16/roots.hpp": "d1b8b92a8aa6a6b27310c59bcb5a06ed74132798938f36a06019d6f2ecb88e80",
+  "src/core/pq16/variable.hpp": "cc0cf653602a6c4b330b2c9781d9023080dcd3ac415b70b3f6eea68b65b6a70e",
+  "src/core/u52/lane.hpp": "c003a4047960cdf7007acbc3a410fea22f5f29e889cb0ce7176142fd1c71d53a",
+  "tests/gate/pq16_envelope.cpp": "6c5c238909065b5c9a0b771acd224ede038af61ee55eccfad1356c531411cb5d",
+  "tests/support/oracle.cpp": "e862e9349161a95afd08950d40e425017e6643ac2583f4b1c0f6208bb318e813",
+  "tests/support/oracle.hpp": "8771437fdb4ba402c601309e0d440c8317316ac9102fd01ea74b45fcc1fd2ae4"
+ },
+ "runs": 17748,
+ "shapes_with_runs": 320,
+ "rule": "admitted iff every run has max_error < 0.25, equal product, no missing/extra coefficient, no error >= 0.5"
+}

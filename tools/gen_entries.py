@@ -53,7 +53,8 @@ def render(spec):
            'struct size_range {', '    const char *name;', '    uint64_t min, max;  // inclusive', '};', '',
            'struct param {', '    const char *name;', '    perm p;', '};', '',
            'struct entry {', '    const char *name;', '    const char *function;', '    tier t;',
-           '    size_range sizes[3];', '    unsigned size_count;', '    uint64_t stack_const;',
+           '    size_range sizes[3];', '    unsigned size_count;',
+           '    uint64_t total_max;  // bound on the sum of the sizes (0: none)', '    uint64_t stack_const;',
            '    stack_formula stack_size;',
            '    scratch_formula scratch;',
            '    param params[6];', '    unsigned param_count;', '    const char *in_place;',
@@ -78,7 +79,7 @@ def render(spec):
         name = ident(e['name'])
         names.append(name)
         out.append(f'inline constexpr entry {name} = {{"{name}", "{e["function"]}", tier::{e["tier"]}, '
-                   f'{{{", ".join(sizes)}}}, {len(sizes)}, {int(e["stack_bytes"]["const"])}ull, '
+                   f'{{{", ".join(sizes)}}}, {len(sizes)}, {int(e.get("total_max", 0))}ull, {int(e["stack_bytes"]["const"])}ull, '
                    f'stack_formula::{FORMULA[e["stack_bytes"].get("formula", "none")]}, '
                    f'scratch_formula::{SCRATCH[e.get("scratch", {}).get("formula", "none")]}, '
                    f'{{{", ".join(params)}}}, {len(params)}, "{",".join(e["in_place"])}", '

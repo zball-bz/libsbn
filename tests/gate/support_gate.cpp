@@ -69,6 +69,18 @@ void oracle_self() {
     CHECK(sq[0] == 1 && sq[1] == ~uint64_t(1));
     const uint64_t p = oracle::random_prime61(state);
     CHECK(p >> 60 == 1);
+    // The exact convolution against a direct sum, with signs and near-bound magnitudes.
+    for (size_t na : {1, 2, 7, 64, 300})
+        for (size_t nb : {1, 5, 64, 129}) {
+            std::vector<int64_t> x(na), y(nb), z(na + nb - 1), w(na + nb - 1, 0);
+            for (auto &v : x) v = int64_t(r() % (1u << 21)) - (1 << 20);
+            for (auto &v : y) v = int64_t(r() % (1u << 21)) - (1 << 20);
+            if (na == 300) for (auto &v : x) v = (1 << 20);
+            oracle::convolve(x.data(), na, y.data(), nb, z.data());
+            for (size_t i = 0; i < na; ++i)
+                for (size_t j = 0; j < nb; ++j) w[i + j] += x[i] * y[j];
+            CHECK(z == w);
+        }
 }
 
 }  // namespace

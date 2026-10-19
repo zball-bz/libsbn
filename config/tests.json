@@ -88,6 +88,21 @@
     }
    ],
    "support": []
+  },
+  {
+   "name": "pq16_envelope",
+   "sources": [
+    {
+     "path": "tests/gate/pq16_envelope.cpp",
+     "extra_flags": [
+      "-Wno-unused-function",
+      "-Wno-unneeded-internal-declaration"
+     ]
+    }
+   ],
+   "support": [
+    "oracle"
+   ]
   }
  ]
 }

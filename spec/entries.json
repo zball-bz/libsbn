@@ -238,11 +238,11 @@
    "sizes": {
     "an": [
      1,
-     65536
+     49151
     ],
     "bn": [
      1,
-     65536
+     49151
     ]
    },
    "stack_bytes": {
@@ -261,7 +261,8 @@
    "in_place": [],
    "chunkable": false,
    "guarantee": "worst_case_empirical",
-   "worst_case": "docs/proofs/pq16-envelope.md"
+   "worst_case": "docs/proofs/pq16-envelope.md",
+   "total_max": 49152
   }
  ]
 }

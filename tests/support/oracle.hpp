@@ -35,4 +35,10 @@ uint64_t mod_words(const uint64_t *a, size_t n, uint64_t p);
 bool product_matches(const uint64_t *a, size_t an, const uint64_t *b, size_t bn, const uint64_t *r,
                      size_t rn, unsigned primes, uint64_t &state);
 
+// Exact convolution of signed integer sequences: out[k] = sum_i a[i] * b[k-i] for
+// k < na + nb - 1, by a number-theoretic transform modulo the prime 29*2^57+1. Exact
+// whenever every |out[k]| < 2^60; callers check their own bound (FFT coefficient tests
+// have |out[k]| < 2^58). Independent of the library: plain scalar code.
+void convolve(const int64_t *a, size_t na, const int64_t *b, size_t nb, int64_t *out);
+
 }  // namespace oracle

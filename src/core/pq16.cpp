@@ -12,6 +12,7 @@
 #include <initializer_list>
 #include <new>
 #include "core/u52/lane.hpp"
+#include "gen/pq16_envelope.hpp"
 
 namespace sbn4::core::pq16 {
 using namespace sbn4::core::u52;
@@ -180,6 +181,30 @@ bool supported(Shape s,size_t an,size_t bn,unsigned workers) noexcept {
     if(!s.centered&&s.radix==7&&s.nfull>PQ16_PFA7_MAX_N)return false;
     return !(s.centered&&s.radix==1&&s.nfull==PQ16_MAX_N_C&&4*std::min(an,bn)>3*(s.nfull/4));
 }
+// ---- v4: the measured envelope (contract 03: worst-case empirical) ----
+// A shape runs only if the sweep admitted it (src/gen/pq16_envelope.hpp, sorted by
+// (N, radix, recipe, bits, balanced)); v3's caps alone are not evidence.
+static bool admitted(Shape s) noexcept {
+    auto less = [](const gen::pq16_admitted &a, const Shape &b) {
+        if (a.nfull != b.nfull) return a.nfull < b.nfull;
+        if (a.radix != b.radix) return a.radix < b.radix;
+        if (a.recipe != uint8_t(b.recipe)) return a.recipe < uint8_t(b.recipe);
+        if (a.bits != b.bits) return a.bits < b.bits;
+        return a.balanced < b.balanced;
+    };
+    if (s.centered) return false;
+    unsigned lo = 0, hi = gen::pq16_envelope_count;
+    while (lo < hi) {
+        const unsigned mid = (lo + hi) / 2;
+        if (less(gen::pq16_envelope_worst[mid], s)) lo = mid + 1;
+        else hi = mid;
+    }
+    if (lo == gen::pq16_envelope_count) return false;
+    const auto &a = gen::pq16_envelope_worst[lo];
+    return a.nfull == s.nfull && a.radix == s.radix && a.recipe == uint8_t(s.recipe) && a.bits == s.bits &&
+           a.balanced == s.balanced;
+}
+
 // ---- v4: shape families (contract 05: a rule picks a family, the family picks N) ----
 // A family is one of the candidate constructions of select() above: the classic 16-bit
 // plan, or (bits, radix, variant). shape_of rebuilds the smallest shape of that family for
@@ -228,7 +253,7 @@ static Family search_family(size_t an, size_t bn, bool square) noexcept {
     if (!old.nfull || an + bn < 256 || an + bn > 262144) return classic;
     if (an + bn > 16384) {
         Family best = classic;
-        double lowest = price(old);
+        double lowest = admitted(old) ? price(old) : INFINITY;
         const size_t need = ((64 * an + 15) / 16 + (64 * bn + 15) / 16) / 2;
         const auto input = variable_input(an, bn, 16);
         for (unsigned m : {3u, 5u, 7u}) {
@@ -238,7 +263,7 @@ static Family search_family(size_t an, size_t bn, bool square) noexcept {
             for (uint8_t v : {v_large_ct, v_large_rac}) {
                 const Family f{false, 16, uint8_t(m), v};
                 const Shape s = shape_of(f, an, bn);
-                if (!variable_supported(s, input)) continue;
+                if (!variable_supported(s, input) || !admitted(s)) continue;
                 const double c = price(s);
                 if (c < lowest) { lowest = c; best = f; }
             }
@@ -253,6 +278,7 @@ static Family search_family(size_t an, size_t bn, bool square) noexcept {
     auto consider = [&](Family f, const VariableInput *input) {
         const Shape s = shape_of(f, an, bn);
         if (s.nfull > 32768 || (s.bits > 16 && !(input ? variable_supported(s, *input) : variable_supported(s, an, bn)))) return;
+        if (!admitted(s) || !supported(s, an, bn, 1)) return;
         const double c = price(s);
         families[count] = f;
         candidates[count] = s;
@@ -301,7 +327,7 @@ static Family search_family(size_t an, size_t bn, bool square) noexcept {
 
 namespace sbn4::core {
 
-bool pq16_supported(pq16_shape s, size_t an, size_t bn) noexcept { return pq16::supported(s, an, bn, 1); }
+bool pq16_supported(pq16_shape s, size_t an, size_t bn) noexcept { return pq16::supported(s, an, bn, 1) && pq16::admitted(s); }
 
 size_t pq16_table_bytes(pq16_shape s) noexcept { return pq16::table_bytes(s); }
 
