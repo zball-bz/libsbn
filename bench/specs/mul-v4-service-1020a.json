@@ -1,0 +1,67 @@
+{
+ "name": "mul-v4-service-1020a",
+ "operations": [
+  "mul",
+  "sqr"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_mul_v4",
+ "impls": {
+  "v4.service": {
+   "lib": "libsbn",
+   "ver": "v4-1020a",
+   "code": "eba693a58f4b0763",
+   "desc": "libsbn v4 after step 1e: the S-tier call path without mul_routed's frame (abd91d3: a frameless plan::mul_s tail-calls the kernel when both sides are <= 245 limbs) and the squares 2..12 (d8b29d3: GMP's 2, 3 cases, all-register 4, 5, one shared register-column kernel 6..12; 11.1 KB -> 4.9 KB); measured where that code runs (1..64), above it the code is v4-1019j's",
+   "min": 1,
+   "max": 64,
+   "arena": false,
+   "model": [
+    [
+     1,
+     1e-08
+    ],
+    [
+     64,
+     3e-07
+    ],
+    [
+     2048,
+     4e-05
+    ],
+    [
+     24576,
+     0.0014
+    ],
+    [
+     149263,
+     0.012
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1"
+  }
+ ],
+ "grid": {
+  "min": 1,
+  "max": 64,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "gate": [
+  70,
+  58
+ ],
+ "seed": 20261017,
+ "budget_s": 120,
+ "method_key": "mul-v4-service",
+ "method_budget_s": 120,
+ "tags": [
+  "v4-step1"
+ ]
+}

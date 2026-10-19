@@ -42,7 +42,7 @@ kernels replaced, one kernel per n 0-4 % faster at 6..12 limbs for about 6 KB mo
 
 src/core/x86_64/sqr_2_3.s: sbn4_sqr_2, sbn4_sqr_3(rp, ap), the un = 2, 3 cases of GNU MP 6.3.0
 mpn/x86_64/coreibwl/sqr_basecase.asm (GMP's notice in the file): the cross products by one add/adc
-chain, then doubling (ADCX) and squares (ADOX); 4-6 % ahead of the all-register form there, 0.83-0.85x
+chain, then doubling (ADCX) and squares (ADOX); 3-6 % ahead of the all-register form there, 0.83-0.85x
 the L0 squares. The route sends squares from 13 limbs to u52 (route_sqr_basecase_max = 12).
 """
 import argparse

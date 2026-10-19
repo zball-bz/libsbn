@@ -24,6 +24,12 @@
     "spec": "mul-v4-service-1019k",
     "spent_s": 0.83,
     "t": 1792405132.7551472
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-service-1020a",
+    "spent_s": 0.9,
+    "t": 1792415827.5263324
    }
   ],
   "total_s": 120.0

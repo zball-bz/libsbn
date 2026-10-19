@@ -75,13 +75,32 @@ u52 内核本身（会话 mul-v4_kara，`core::mul_u52`，对 df9221b；trial 1.
 
 剩下的 17.8 KB 里，平方占 11.3 KB：L0 平方 2..8 3.9 KB，asm 平方 9..12 7.4 KB，都是按 n 完全展开的。如果平方也改成按行循环，大约还能再省 8 KB。代价需要测；GMP 的 sqr_basecase 是 3.2 KB，在 12 limb 比我们慢约 10%。
 
+## 1f：平方（所有者："平方"）
+
+探针、数据和分析在 `sqrloop/`。
+
+- 平方的循环版在 4..8 比 GMP 慢 8–11 %，比旧的展开核慢 24–34 %，所以平方保留展开。
+- 展开改成寄存器列。6..12 做成一个共享核，每个 n 只剩入口和第 0 行，比每个 n 一份只慢 0–4 %。
+- 采用的组合（d8b29d3）：
+  - 2、3：GMP 的专门分支；
+  - 4、5：全寄存器；
+  - 6..12：共享核。
+- 平方代码从 11.1 KB 降到 4.9 KB，库 .text 少 6528 B。
+
+| | 2–3 | 4–5 | 6–8 | 9–12 |
+|---|---|---|---|---|
+| 经 plan::mul，hot，ABBA，新 ÷ 旧 | 0.85 | 0.89 | 0.96 | 0.92 |
+| fresh 服务测量 v4-1020a ÷ GMP | 1.02 | 0.87 | 0.90 | 0.83 |
+
+v4-1020a 含 abd91d3 的接口修正。
+
 ## 留到第 2 步
 
 - u52 ↔ PQ16 的路由阈值：F1 只把乘法的交叉点从 245 移到约 267（平方不变），而 PQ16 的形状台阶（318→332 ×1.30）决定了这一段；PQ16 优化以后两层一起重测、重新生成 `src/gen/route_mul.hpp`。
 
 ## 记录
 
-- 规格：`bench/specs/mul-v4-service-1019k.json`（51ac7d8，1e），`bench/specs/mul-v4-service-1019i.json`（168a024，未对齐；平方 9–12 limb fresh 比 v4-1019h 慢 8 %，两次测量 575d3737、b1f882d9 都如此，由此找到对齐问题），`bench/specs/mul-v4-service-1019j.json`（f4d491a）。
+- 规格：`bench/specs/mul-v4-service-1020a.json`（d8b29d3，1f，含 abd91d3），`bench/specs/mul-v4-service-1019k.json`（51ac7d8，1e），`bench/specs/mul-v4-service-1019i.json`（168a024，未对齐；平方 9–12 limb fresh 比 v4-1019h 慢 8 %，两次测量 575d3737、b1f882d9 都如此，由此找到对齐问题），`bench/specs/mul-v4-service-1019j.json`（f4d491a）。
 - 驱动 `build/native/bench/perf_mul_v4`（不保留），身份：library_sha256 前 16 位 = 规格的 code。
 - 预算账本 `budget_ledger.json`。
-- bh 会话导出（代码、trial、运行；`bh session import` 可恢复）：`sessions/mul-v4_small.bhs.tar.xz`（L0、内联、对齐，hot 1..512），`sessions/mul-v4_kara.bhs.tar.xz`（Karatsuba/Toom 段 92..2048），`sessions/mul-v4_leaf.bhs.tar.xz`（9..96 的边界，F4c），`sessions/mul-v4_size.bhs.tar.xz`（1e，代码大小）。
+- bh 会话导出（代码、trial、运行；`bh session import` 可恢复）：`sessions/mul-v4_small.bhs.tar.xz`（L0、内联、对齐，hot 1..512），`sessions/mul-v4_kara.bhs.tar.xz`（Karatsuba/Toom 段 92..2048），`sessions/mul-v4_leaf.bhs.tar.xz`（9..96 的边界，F4c），`sessions/mul-v4_size.bhs.tar.xz`（1e，代码大小），`sessions/mul-v4_call.bhs.tar.xz`（接口开销，abd91d3），`sessions/sqr-v4_loop.bhs.tar.xz`（1f，平方）。
