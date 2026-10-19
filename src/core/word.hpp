@@ -99,8 +99,8 @@ constexpr size_t mul_need(size_t an, size_t bn) noexcept { return an + bn; }
 // The products and squares of at most 8 limbs: r = a * b for 8 >= an >= bn >= 1 at
 // mul_small[small_index(an, bn)](r, a, b, bn) (the longer operand first; the slots bn > an are
 // empty): an <= 4 one L0 register-column kernel per shape (bn ignored), 5..8 one row kernel per
-// an looped over bn; r = a^2 for 1 <= n <= 8 at sqr_fixed[n - 1] (L0 square kernels). r must
-// not overlap a or b; a may equal b.
+// an looped over bn; r = a^2 for 1 <= n <= 8 at sqr_fixed[n - 1] (the square kernels of
+// sqr_basecase). r must not overlap a or b; a may equal b.
 using mul_small_fn = void (*)(limb *, const limb *, const limb *, size_t);
 using sqr_fixed_fn = void (*)(limb *, const limb *);
 constexpr size_t small_index(size_t an, size_t bn) noexcept { return (an - 1) * 8 + bn - 1; }

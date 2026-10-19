@@ -214,6 +214,8 @@ int main() {
     for (size_t an = 1; an <= 40; ++an)
         for (size_t bn = 1; bn <= 40; ++bn)
             for (unsigned p = 0; p < 3; ++p) products(an, bn, p + 3 * (an + bn));
+    for (size_t n = 1; n <= 16; ++n)                // the squares under every fill pattern
+        for (unsigned p = 0; p < 24; ++p) products(n, n, p);
     for (unsigned i = 0; i < 200; ++i) {
         const size_t an = 1 + R.below(600), bn = 1 + R.below(600);
         products(an, bn, i);

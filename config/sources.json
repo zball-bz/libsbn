@@ -69,7 +69,13 @@
    "layer": "core"
   },
   {
-   "path": "src/core/x86_64/sqr_basecase_fixed.S",
+   "path": "src/core/x86_64/sqr_small.S",
+   "language": "asm",
+   "group": "native",
+   "layer": "core"
+  },
+  {
+   "path": "src/core/x86_64/sqr_2_3.s",
    "language": "asm",
    "group": "native",
    "layer": "core"

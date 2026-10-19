@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LGPL-3.0-or-later
 # Ported from libsbn v3 tools/generate_full_fixed.py; only the namespace changed (to sbn4::core::l0).
-"""Generate the L0 inline full products and squares of at most 8 u64 limbs (MULX/ADCX/ADOX, BMI2 and ADX
-at run time): the exact product of an na-limb and an nb-limb number into na+nb limbs, and the exact
-square of n limbs into 2n limbs, for the S segment (fma's exact product, exact x exact short products).
+"""Generate the L0 inline full products of at most 8 u64 limbs (MULX/ADCX/ADOX, BMI2 and ADX at run
+time): the exact product of an na-limb and an nb-limb number into na+nb limbs, for the S segment
+(fma's exact product, exact x exact short products).
 
 src/core/x86_64/gen/mulfull.hpp, namespace sbn4::core::l0, inlinable (L0):
   mul_asm<na, 1>    na = 2..8 (one row): GNU extended asm, rows by b. Row j:
@@ -14,19 +14,17 @@ src/core/x86_64/gen/mulfull.hpp, namespace sbn4::core::l0, inlinable (L0):
   mul_reg<na, nb>   2 <= nb <= na <= 8: the same rows with the row's columns in registers (POOL, at most BUDGET besides
     rdx): the lowest column is final after the row's first product and is stored, its register reused;
     na = 8 keeps the row's top column in r (read back by the next row's last product).
-  sqr_asm<n>        n = 2..8: the cross triangle sum_{i<j} a_i a_j by the same rows (row i =
-    a_i * a[i+1..n-1] at columns 2i+1..i+n-1), then one pass r = 2*cross + diag(a_i^2) with ADCX
-    doubling each column with its carry (t + t + CF) and ADOX adding the square limbs; no operand
-    is doubled (the structure of sqr_basecase_fixed.S, generate_mul_basecase.py).
   mul_u128<na, nb>, sqr_u128<n>   any sizes, portable C++ (not generated text), r restrict: column sums of the
     products' 64-bit halves in a u128 (at most 2*min(na, nb) terms < 2^64 per column); squares add
     the doubled cross column to the diagonal. The portable reference and the independent check.
-  mul<na, nb>, sqr<n>   the defaults: either operand order (na < nb swaps); 1 x 1 and the square of 1
-    limb u128, one row (nb = 1) mul_asm, nb >= 2 mul_reg, squares sqr_asm. Measured in the calling
+  mul<na, nb>       the default: either operand order (na < nb swaps); 1 x 1 u128, one row (nb = 1)
+    mul_asm, nb >= 2 mul_reg. Measured in the calling
     context (write + inline call + read back, both producer models; build/u52probe/l0full_2026-10-09):
     mul_reg wins from nb = 2 (8 x 8 0.92x of the memory rows, 1.17 c per limb product, p8), the memory
     row wins by 1-2 cycles at nb = 1, u128 is slower from 3 limbs and ties at 2. The memory rows for
     nb >= 2 are not kept (no shape where they win in both producer models).
+  (v4 2026-10-20 dropped v3's L0 squares sqr_asm<2..8>, memory-column rows and a doubling pass: the
+  core squares are src/core/x86_64/sqr_2_3.s and sqr_small.S, tools/generate_mul_basecase.py.)
 Aliasing: r must not overlap a or b; a may equal b.
 """
 import argparse
@@ -63,36 +61,6 @@ def mul_rows(e, na, nb):
         if na > 1 or j: e('adcxq', R('rax'), h)
         e('movq', h, R('r8'))
     e('movq', R('r8'), M('r', 8 * (na + nb - 1)))
-
-
-def sqr_rows(e, n):
-    H = (R('r9'), R('r10'))
-    for i in range(n - 1):                           # cross row i: columns 2i+1 .. i+n-1
-        e('movq', M('a', 8 * i), R('rdx'))
-        e('xorl', R('r11d'), R('r11d'))
-        js = list(range(i + 1, n))
-        for t, j in enumerate(js):
-            p = i + j
-            e('mulxq', M('a', 8 * j), R('rax'), H[t & 1])
-            if t: e('adcxq', H[(t - 1) & 1], R('rax'))
-            if i: e('adoxq', R('r8') if t == len(js) - 1 else M('r', 8 * p), R('rax'))
-            e('movq', R('rax'), M('r', 8 * p))
-        h = H[(len(js) - 1) & 1]
-        if i: e('adoxq', R('r11'), h)
-        e('adcxq', R('r11'), h)
-        e('movq', h, R('r8'))
-    e('movq', R('r8'), M('r', 8 * (2 * n - 2)))
-    e('xorl', R('r11d'), R('r11d'))                  # r = 2*cross + diag
-    for i in range(n):
-        e('movq', M('a', 8 * i), R('rdx'))
-        e('mulxq', R('rdx'), R('rax'), R('rcx'))
-        for k, s in ((2 * i, R('rax')), (2 * i + 1, R('rcx'))):
-            if k == 0: e('xorl', R('r9d'), R('r9d'))
-            elif k == 2 * n - 1: e('movl', '$0', R('r9d'))   # keeps CF/OF
-            else: e('movq', M('r', 8 * k), R('r9'))
-            e('adcxq', R('r9'), R('r9'))
-            e('adoxq', s, R('r9'))
-            e('movq', R('r9'), M('r', 8 * k))
 
 
 def asm_fn(name, tmpl, sig, lines, outs, ins, clob):
@@ -165,13 +133,6 @@ def mul_asm(na, nb):
                   '"rax", "rdx", "r8", "r9", "r10", "cc"')
 
 
-def sqr_asm(n):
-    e = Emit(); sqr_rows(e, n)
-    return asm_fn('sqr_asm', f'{n}', '(uint64_t *r, const uint64_t *a)', e.lines,
-                  f'"=m"(*(uint64_t (*)[{2 * n}])r)', f'[r] "r"(r), [a] "r"(a), "m"(*(const uint64_t (*)[{n}])a)',
-                  '"rax", "rcx", "rdx", "r8", "r9", "r10", "r11", "cc"')
-
-
 PORTABLE = '''// Portable column sums (any sizes): the reference and the u128 defaults. r is restrict (the contract:
 // r does not overlap the inputs), so products and input loads may be reused across the stores to r;
 // a and b may still be equal.
@@ -213,27 +174,22 @@ template<int n> inline __attribute__((always_inline)) void sqr_u128(uint64_t *__
 
 def header():
     out = ['// Generated by tools/generate_full_fixed.py; do not edit. L0 inline full products of at most 8',
-           '// limbs: r[0..na+nb) = A*B and r[0..2n) = A^2 exactly (variants and defaults: see the generator).',
+           '// limbs: r[0..na+nb) = A*B exactly, and the portable squares (variants and defaults: see the generator).',
            '// r must not overlap a or b; a may equal b. The asm variants need BMI2 and ADX.',
            '#pragma once', '#include <stdint.h>', 'namespace sbn4::core::l0 {',
            'template<int na, int nb> void mul_asm(uint64_t *, const uint64_t *, const uint64_t *);',
            'template<int na, int nb> void mul_reg(uint64_t *, const uint64_t *, const uint64_t *);',
-           'template<int n> void sqr_asm(uint64_t *, const uint64_t *);', PORTABLE]
+           PORTABLE]
     for na in range(1, N + 1):
         for nb in range(1, na + 1):
             if (na, nb) == (1, 1): continue
             out.append(mul_asm(na, nb) if nb == 1 else mul_reg(na, nb))
-    for n in range(2, N + 1): out.append(sqr_asm(n))
     out += ['template<int na, int nb> inline __attribute__((always_inline)) void mul(uint64_t *r, const uint64_t *a, const uint64_t *b) {',
             f'    static_assert(na >= 1 && nb >= 1 && na <= {N} && nb <= {N});',
             '    if constexpr (na < nb) mul<nb, na>(r, b, a);',
             '    else if constexpr (na == 1) mul_u128<1, 1>(r, a, b);',
             '    else if constexpr (nb == 1) mul_asm<na, 1>(r, a, b);',
-            '    else mul_reg<na, nb>(r, a, b);', '}',
-            'template<int n> inline __attribute__((always_inline)) void sqr(uint64_t *r, const uint64_t *a) {',
-            f'    static_assert(n >= 1 && n <= {N});',
-            '    if constexpr (n == 1) sqr_u128<1>(r, a);',
-            '    else sqr_asm<n>(r, a);', '}', '} // namespace sbn4::core::l0']
+            '    else mul_reg<na, nb>(r, a, b);', '}', '} // namespace sbn4::core::l0']
     return '\n'.join(out) + '\n'
 
 
@@ -244,7 +200,7 @@ def main():
     text = header()
     if args.check:
         if not HPP.exists() or HPP.read_text() != text: raise SystemExit(f'{HPP.relative_to(ROOT)} is stale')
-        print(f'OK: L0 inline full products and squares, n <= {N}')
+        print(f'OK: L0 inline full products, n <= {N}')
     else:
         HPP.write_text(text)
 

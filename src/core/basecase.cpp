@@ -10,10 +10,17 @@
 #include <utility>
 
 extern "C" {
-void sbn4_sqr_basecase_9(uint64_t *, const uint64_t *);
-void sbn4_sqr_basecase_10(uint64_t *, const uint64_t *);
-void sbn4_sqr_basecase_11(uint64_t *, const uint64_t *);
-void sbn4_sqr_basecase_12(uint64_t *, const uint64_t *);
+void sbn4_sqr_2(uint64_t *, const uint64_t *);
+void sbn4_sqr_3(uint64_t *, const uint64_t *);
+void sbn4_sqr_4(uint64_t *, const uint64_t *);
+void sbn4_sqr_5(uint64_t *, const uint64_t *);
+void sbn4_sqr_6(uint64_t *, const uint64_t *);
+void sbn4_sqr_7(uint64_t *, const uint64_t *);
+void sbn4_sqr_8(uint64_t *, const uint64_t *);
+void sbn4_sqr_9(uint64_t *, const uint64_t *);
+void sbn4_sqr_10(uint64_t *, const uint64_t *);
+void sbn4_sqr_11(uint64_t *, const uint64_t *);
+void sbn4_sqr_12(uint64_t *, const uint64_t *);
 }
 
 namespace sbn4::core {
@@ -64,20 +71,21 @@ template <int... I> constexpr auto small_table(std::integer_sequence<int, I...>)
     return std::array<mul_small_fn, sizeof...(I)>{small_entry<I>()...};
 }
 
-// Squares of at most 8 limbs: v3's L0 square kernels (src/core/x86_64/gen/mulfull.hpp).
-template <int n> void fixed_sqr(limb *r, const limb *a) { l0::sqr<n>(r, a); }
-
-// Squares of 9..12 limbs (generated, the L0 square structure; 2..8 are the L0 squares). The
-// route sends squares from 13 limbs to u52; longer ones here take the product kernels.
+// Squares of 1..12 limbs: 1 by one 128-bit product; 2, 3 GNU MP's small cases
+// (src/core/x86_64/sqr_2_3.s); 4..12 register-column cross rows, then one doubling pass
+// (src/core/x86_64/sqr_small.S, generated; 6..12 one shared kernel). bh session sqr-v4_loop
+// (2026-10-20, through plan::mul): 0.85 / 0.89 / 0.96 / 0.92x at 2..3 / 4..5 / 6..8 / 9..12 limbs
+// of v3's L0 and memory-column squares they replace, 11.1 KB -> 4.9 KB. The route sends squares
+// from 13 limbs to u52; longer ones here take the product kernels.
+void sqr_1(limb *r, const limb *a) { l0::sqr_u128<1>(r, a); }
 using sqr_fn = void (*)(uint64_t *, const uint64_t *);
-constexpr sqr_fn sqr_kernels[4] = {sbn4_sqr_basecase_9, sbn4_sqr_basecase_10, sbn4_sqr_basecase_11,
-                                   sbn4_sqr_basecase_12};
+constexpr sqr_fn sqr_kernels[4] = {sbn4_sqr_9, sbn4_sqr_10, sbn4_sqr_11, sbn4_sqr_12};
 
 }  // namespace
 
 constinit const std::array<mul_small_fn, 64> mul_small = small_table(std::make_integer_sequence<int, 64>{});
-constinit const std::array<sqr_fixed_fn, 8> sqr_fixed = {fixed_sqr<1>, fixed_sqr<2>, fixed_sqr<3>, fixed_sqr<4>,
-                                                         fixed_sqr<5>, fixed_sqr<6>, fixed_sqr<7>, fixed_sqr<8>};
+constinit const std::array<sqr_fixed_fn, 8> sqr_fixed = {sqr_1,      sbn4_sqr_2, sbn4_sqr_3, sbn4_sqr_4,
+                                                         sbn4_sqr_5, sbn4_sqr_6, sbn4_sqr_7, sbn4_sqr_8};
 
 void mul_basecase(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noexcept {
     SBN4_REQUIRE(an >= 1 && bn >= 1, "mul_basecase lengths >= 1");
