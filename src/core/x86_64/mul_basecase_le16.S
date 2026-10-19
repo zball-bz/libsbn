@@ -2,7 +2,7 @@
  * 1 <= an,bn <= 16, rp has an+bn writable limbs disjoint from ap and bp.
  * The structure of mul_basecase_le6.S at N = 16; see the generator. */
     .text
-    .p2align 5
+    .p2align 6
     .globl sbn4_mul_basecase_le16
     .type sbn4_mul_basecase_le16, @function
 sbn4_mul_basecase_le16:

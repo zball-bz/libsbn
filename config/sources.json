@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "note": "Every library translation unit, explicitly. layer: common/core/plan objects must carry no thread-local state (contract 01); cpu is the explicit CPU check (contract 03), built for baseline x86-64; region is the memory region (allocation-needs \u00a78).",
+ "note": "Every library translation unit, explicitly. layer: common/core/plan objects must carry no thread-local state (contract 01); cpu is the explicit CPU check (contract 03), built for baseline x86-64; region is the memory region (allocation-needs §8).",
  "entries": [
   {
    "path": "src/common/check.cpp",
@@ -78,13 +78,19 @@
    "path": "src/core/basecase.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "extra_flags": [
+    "-falign-functions=64"
+   ]
   },
   {
    "path": "src/core/u52.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "extra_flags": [
+    "-falign-functions=64"
+   ]
   },
   {
    "path": "src/core/pq16/root_bank.cpp",
@@ -230,7 +236,10 @@
    "path": "src/plan/mul.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "extra_flags": [
+    "-falign-functions=64"
+   ]
   }
  ],
  "generators": [
