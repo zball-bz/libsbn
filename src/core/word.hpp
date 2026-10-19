@@ -21,8 +21,11 @@ uint64_t sbn4_addmul_1(uint64_t *, const uint64_t *, long, uint64_t);
 uint64_t sbn4_submul_1(uint64_t *, const uint64_t *, long, uint64_t);
 uint64_t sbn4_addmul_2(uint64_t *, const uint64_t *, long, const uint64_t *);
 // libsbn's own fixed kernels (v3 ports).
-void sbn4_mul_basecase_le6(uint64_t *, const uint64_t *, uint64_t, const uint64_t *, uint64_t);
 void sbn4_mul_basecase_le16(uint64_t *, const uint64_t *, uint64_t, const uint64_t *, uint64_t);
+void sbn4_mul_rows_5(uint64_t *, const uint64_t *, const uint64_t *, uint64_t);
+void sbn4_mul_rows_6(uint64_t *, const uint64_t *, const uint64_t *, uint64_t);
+void sbn4_mul_rows_7(uint64_t *, const uint64_t *, const uint64_t *, uint64_t);
+void sbn4_mul_rows_8(uint64_t *, const uint64_t *, const uint64_t *, uint64_t);
 }
 
 namespace sbn4::core {
@@ -93,12 +96,15 @@ inline limb addmul_2(limb *r, const limb *a, size_t n, const limb *b) noexcept {
 // Output capacity of a product (contract 01: O(1), inline).
 constexpr size_t mul_need(size_t an, size_t bn) noexcept { return an + bn; }
 
-// The products and squares of at most 8 limbs (L0 register-column kernels): r = a * b for
-// 1 <= an, bn <= 8 at mul_fixed[(an - 1) * 8 + (bn - 1)]; r = a^2 for 1 <= n <= 8 at
-// sqr_fixed[n - 1]. r must not overlap a or b; a may equal b.
-using mul_fixed_fn = void (*)(limb *, const limb *, const limb *);
+// The products and squares of at most 8 limbs: r = a * b for 8 >= an >= bn >= 1 at
+// mul_small[small_index(an, bn)](r, a, b, bn) (the longer operand first; the slots bn > an are
+// empty): an <= 4 one L0 register-column kernel per shape (bn ignored), 5..8 one row kernel per
+// an looped over bn; r = a^2 for 1 <= n <= 8 at sqr_fixed[n - 1] (L0 square kernels). r must
+// not overlap a or b; a may equal b.
+using mul_small_fn = void (*)(limb *, const limb *, const limb *, size_t);
 using sqr_fixed_fn = void (*)(limb *, const limb *);
-extern const std::array<mul_fixed_fn, 64> mul_fixed;
+constexpr size_t small_index(size_t an, size_t bn) noexcept { return (an - 1) * 8 + bn - 1; }
+extern const std::array<mul_small_fn, 64> mul_small;
 extern const std::array<sqr_fixed_fn, 8> sqr_fixed;
 
 // r[0 .. an+bn) = a * b for an, bn >= 1, any order. r must not overlap a or b.

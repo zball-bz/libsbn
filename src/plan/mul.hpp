@@ -7,6 +7,7 @@
 #include "common/frame.hpp"
 #include "common/status.hpp"
 #include "core/word.hpp"
+#include <utility>
 
 namespace sbn4::plan {
 
@@ -24,8 +25,15 @@ inline status mul(frame &stack, core::limb *r, const core::limb *a, size_t an, c
     // The smallest S-tier shapes take one table jump inline (the route sends them to the
     // basecase anyway: the static_assert in mul.cpp ties this to the measured thresholds).
     if (an <= 8 && bn <= 8) {
-        if (a == b && an == bn) core::sqr_fixed[an - 1](r, a);
-        else core::mul_fixed[(an - 1) * 8 + (bn - 1)](r, a, b);
+        if (a == b && an == bn) {
+            core::sqr_fixed[an - 1](r, a);
+            return ok_status();
+        }
+        if (an < bn) {
+            std::swap(a, b);
+            std::swap(an, bn);
+        }
+        core::mul_small[core::small_index(an, bn)](r, a, b, bn);
         return ok_status();
     }
     return mul_routed(stack, r, a, an, b, bn);

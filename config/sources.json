@@ -57,13 +57,13 @@
    "layer": "core"
   },
   {
-   "path": "src/core/x86_64/mul_basecase_le6.S",
+   "path": "src/core/x86_64/mul_basecase_le16.S",
    "language": "asm",
    "group": "native",
    "layer": "core"
   },
   {
-   "path": "src/core/x86_64/mul_basecase_le16.S",
+   "path": "src/core/x86_64/mul_rows.S",
    "language": "asm",
    "group": "native",
    "layer": "core"

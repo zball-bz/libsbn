@@ -10,19 +10,10 @@
 #include <utility>
 
 extern "C" {
-void sbn4_sqr_basecase_2(uint64_t *, const uint64_t *);
-void sbn4_sqr_basecase_3(uint64_t *, const uint64_t *);
-void sbn4_sqr_basecase_4(uint64_t *, const uint64_t *);
-void sbn4_sqr_basecase_5(uint64_t *, const uint64_t *);
-void sbn4_sqr_basecase_6(uint64_t *, const uint64_t *);
-void sbn4_sqr_basecase_7(uint64_t *, const uint64_t *);
-void sbn4_sqr_basecase_8(uint64_t *, const uint64_t *);
 void sbn4_sqr_basecase_9(uint64_t *, const uint64_t *);
 void sbn4_sqr_basecase_10(uint64_t *, const uint64_t *);
 void sbn4_sqr_basecase_11(uint64_t *, const uint64_t *);
 void sbn4_sqr_basecase_12(uint64_t *, const uint64_t *);
-void sbn4_sqr_basecase_13(uint64_t *, const uint64_t *);
-void sbn4_sqr_basecase_14(uint64_t *, const uint64_t *);
 }
 
 namespace sbn4::core {
@@ -55,26 +46,36 @@ void mul2_stream(limb *r, const limb *a, size_t n, const limb *b) noexcept {
     r[n + 1] = limb(last >> 64);
 }
 
-// Products of at most 8 x 8 limbs: v3's L0 register-column kernels (generated,
-// src/core/x86_64/gen/mulfull.hpp), one out-of-line instance per shape, by a table on (an, bn).
-// mulspeed SMALL (2026-10-18): 14.8 / 23.7 / 47.3 / 77.5 cycles at n = 3 / 4 / 6 / 8 against
-// 22.2 / 33.7 / 60.7 / 97.1 for the memory-row kernels.
-template <int na, int nb> void fixed_mul(limb *r, const limb *a, const limb *b) { l0::mul<na, nb>(r, a, b); }
-template <int n> void fixed_sqr(limb *r, const limb *a) { l0::sqr<n>(r, a); }
-template <int... I> constexpr auto fixed_table(std::integer_sequence<int, I...>) {
-    return std::array<mul_fixed_fn, sizeof...(I)>{fixed_mul<I / 8 + 1, I % 8 + 1>...};
+// Products of at most 8 x 8 limbs: an <= 4 v3's L0 register-column kernels (generated,
+// src/core/x86_64/gen/mulfull.hpp), one out-of-line instance per shape an >= bn; an = 5..8 one
+// row kernel per an looped over bn (src/core/x86_64/mul_rows.S, the same rows with a loop).
+// mulspeed SMALL (2026-10-18): 14.8 / 23.7 cycles at n = 3 / 4 against 22.2 / 33.7 for the
+// memory-row kernels; bh session mul-v4_size: the looped rows cost 10-15 % at an <= 4 and
+// 3-7 % at 5..8 against one L0 instance per shape (36 instances, 17 KB).
+template <int na, int nb> void fixed_mul(limb *r, const limb *a, const limb *b, size_t) { l0::mul<na, nb>(r, a, b); }
+constexpr mul_small_fn rows_kernels[4] = {sbn4_mul_rows_5, sbn4_mul_rows_6, sbn4_mul_rows_7, sbn4_mul_rows_8};
+template <int I> constexpr mul_small_fn small_entry() {
+    constexpr int an = I / 8 + 1, bn = I % 8 + 1;
+    if constexpr (bn > an) return nullptr;
+    else if constexpr (an <= 4) return fixed_mul<an, bn>;
+    else return rows_kernels[an - 5];
+}
+template <int... I> constexpr auto small_table(std::integer_sequence<int, I...>) {
+    return std::array<mul_small_fn, sizeof...(I)>{small_entry<I>()...};
 }
 
+// Squares of at most 8 limbs: v3's L0 square kernels (src/core/x86_64/gen/mulfull.hpp).
+template <int n> void fixed_sqr(limb *r, const limb *a) { l0::sqr<n>(r, a); }
+
+// Squares of 9..12 limbs (generated, the L0 square structure; 2..8 are the L0 squares). The
+// route sends squares from 13 limbs to u52; longer ones here take the product kernels.
 using sqr_fn = void (*)(uint64_t *, const uint64_t *);
-constexpr sqr_fn sqr_kernels[13] = {
-    sbn4_sqr_basecase_2,  sbn4_sqr_basecase_3,  sbn4_sqr_basecase_4,  sbn4_sqr_basecase_5,
-    sbn4_sqr_basecase_6,  sbn4_sqr_basecase_7,  sbn4_sqr_basecase_8,  sbn4_sqr_basecase_9,
-    sbn4_sqr_basecase_10, sbn4_sqr_basecase_11, sbn4_sqr_basecase_12, sbn4_sqr_basecase_13,
-    sbn4_sqr_basecase_14};
+constexpr sqr_fn sqr_kernels[4] = {sbn4_sqr_basecase_9, sbn4_sqr_basecase_10, sbn4_sqr_basecase_11,
+                                   sbn4_sqr_basecase_12};
 
 }  // namespace
 
-constinit const std::array<mul_fixed_fn, 64> mul_fixed = fixed_table(std::make_integer_sequence<int, 64>{});
+constinit const std::array<mul_small_fn, 64> mul_small = small_table(std::make_integer_sequence<int, 64>{});
 constinit const std::array<sqr_fixed_fn, 8> sqr_fixed = {fixed_sqr<1>, fixed_sqr<2>, fixed_sqr<3>, fixed_sqr<4>,
                                                          fixed_sqr<5>, fixed_sqr<6>, fixed_sqr<7>, fixed_sqr<8>};
 
@@ -87,7 +88,11 @@ void mul_basecase(limb *r, const limb *a, size_t an, const limb *b, size_t bn) n
         return;
     }
     if (an <= 8 && bn <= 8) {
-        mul_fixed[(an - 1) * 8 + (bn - 1)](r, a, b);
+        if (an < bn) {
+            std::swap(a, b);
+            std::swap(an, bn);
+        }
+        mul_small[small_index(an, bn)](r, a, b, bn);
         return;
     }
     if (an <= 16 && bn <= 16) {
@@ -123,14 +128,12 @@ void mul_basecase(limb *r, const limb *a, size_t an, const limb *b, size_t bn) n
 
 void sqr_basecase(limb *r, const limb *a, size_t n) noexcept {
     SBN4_REQUIRE(n >= 1, "sqr_basecase length >= 1");
-    if (n == 1) {
-        const u128 p = u128(a[0]) * a[0];
-        r[0] = limb(p);
-        r[1] = limb(p >> 64);
+    if (n <= 8) {
+        sqr_fixed[n - 1](r, a);
         return;
     }
-    if (n <= 14) {
-        sqr_kernels[n - 2](r, a);
+    if (n <= 12) {
+        sqr_kernels[n - 9](r, a);
         return;
     }
     mul_basecase(r, a, n, a, n);

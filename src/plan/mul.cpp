@@ -48,6 +48,7 @@ status run_ntt48(frame &stack, core::limb *r, const core::limb *a, size_t an, co
 
 static_assert(gen::route_mul_basecase_max >= 8 && gen::route_sqr_basecase_max >= 8,
               "plan::mul's inline path sends shapes up to 8 x 8 to the basecase");
+static_assert(gen::route_sqr_basecase_max <= 12, "the fixed square kernels end at 12 limbs (core::sqr_basecase)");
 
 status mul_routed(frame &stack, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn) noexcept {
     const bool square = a == b && an == bn;
