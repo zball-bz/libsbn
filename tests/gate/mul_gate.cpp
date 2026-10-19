@@ -71,6 +71,9 @@ int main() {
         product(n, n, false, unsigned(n));
         product(n, n, true, unsigned(n));
     }
+    // Every small shape, both operand orders (the inline path and the basecase kernels).
+    for (size_t an = 1; an <= 24; ++an)
+        for (size_t bn = 1; bn <= 24; ++bn) product(an, bn, false, unsigned(an * 31 + bn));
     // Unbalanced: long times short across the short-side rules.
     for (size_t bn : {1, 2, 3, 31, 32, 33, 200, 3000})
         for (size_t an : {2049, 5000, 30000, 120000}) product(an, bn, false, unsigned(an + bn));

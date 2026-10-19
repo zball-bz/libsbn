@@ -4,6 +4,9 @@
 //                               grid 1..max (default 512)
 //   mulbench u52 [min] [max]    series mul and sqr through core::mul_u52 directly (the Karatsuba /
 //                               Toom band of the S tier), grid min..max (default 92..2048)
+//   mulbench small [max]        every n in 1..max (default 24): mul (n x n), sqr, and mulr = the mean
+//                               over k = 1..n-1 of the shapes n x k (k odd) and k x n (k even), each
+//                               shape timed on its own (the basecase kernels' unbalanced shapes)
 //   mulbench check [max]        every n in 1..max: service output against the schoolbook reference
 // Mode hot: calls on 16 operand sets in turn; per n a 0.4 ms warm-up, then 7 samples of about
 // 50 us; ns = median ns per call, reps = the samples. Only libsbn4.a is linked.
@@ -76,29 +79,61 @@ template <bool Square> void calls(operands &o, size_t count) {
     }
 }
 
-template <bool Square> void point(size_t n) {
-    operands o(n);
+// 7 samples of `run(count)` (count calls on the 16 operand sets in turn) after a warm-up of warm_ns:
+// reps = ns per call; returns the calls per sample (about sample_ns each).
+template <class F> size_t time7(F &&run, double warm_ns, double sample_ns, double reps[7]) {
     double t0 = now_ns();
     size_t warm = 0;
-    while (now_ns() - t0 < 4e5) { calls<Square>(o, 16); warm += 16; }
-    // Calls per sample for about 50 us.
+    while (now_ns() - t0 < warm_ns) { run(16); warm += 16; }
     const double per = (now_ns() - t0) / double(warm);
-    const size_t k = std::max<size_t>(16, size_t(5e4 / std::max(per, 1.0)) / 16 * 16);
-    double reps[7];
-    for (double &r : reps) {
+    const size_t k = std::max<size_t>(16, size_t(sample_ns / std::max(per, 1.0)) / 16 * 16);
+    for (int i = 0; i < 7; ++i) {
         const double s = now_ns();
-        calls<Square>(o, k);
-        r = (now_ns() - s) / double(k);
+        run(k);
+        reps[i] = (now_ns() - s) / double(k);
     }
+    return k;
+}
+
+void emit(const char *op, size_t n, size_t k, const double reps[7]) {
     double sorted[7];
     std::copy(reps, reps + 7, sorted);
     std::sort(sorted, sorted + 7);
-    const char *op = Square ? "sqr" : "mul";
     std::printf("{\"t\":\"m\",\"s\":\"%s\",\"mode\":\"hot\",\"a\":{\"op\":\"%s\",\"lib\":\"libsbn\",\"ver\":\"%s\"},\"x\":[%zu],"
                 "\"ns\":%.4f,\"clk\":\"wall\",\"k\":%zu,\"reps\":[",
                 op, op, op, n, sorted[3], k);
     for (int i = 0; i < 7; ++i) std::printf("%s%.4f", i ? "," : "", reps[i]);
     std::printf("]}\n");
+}
+
+template <bool Square> void point(size_t n) {
+    operands o(n);
+    // Calls per sample for about 50 us.
+    double reps[7];
+    const size_t k = time7([&](size_t c) { calls<Square>(o, c); }, 4e5, 5e4, reps);
+    emit(Square ? "sqr" : "mul", n, k, reps);
+}
+
+// mulr at n >= 2: each shape n x k (k odd) or k x n (k even), k = 1..n-1, timed on its own; per
+// sample the mean over the shapes.
+void point_rect(size_t n) {
+    operands o(n);
+    double mean[7] = {};
+    size_t calls_per = 0;
+    for (size_t k = 1; k < n; ++k) {
+        const size_t an = k & 1 ? n : k, bn = k & 1 ? k : n;
+        double reps[7];
+        calls_per += time7(
+            [&](size_t count) {
+                for (size_t c = 0; c < count; ++c) {
+                    const unsigned i = unsigned(c & 15);
+                    sbn4::plan::mul(reg.stack(), o.r.data() + i * 2 * n, o.a.data() + i * n, an, o.b.data() + i * n, bn);
+                }
+            },
+            1e5, 2e4, reps);
+        for (int i = 0; i < 7; ++i) mean[i] += reps[i] / double(n - 1);
+    }
+    emit("mulr", n, calls_per, mean);
 }
 
 bool check(size_t max) {
@@ -144,9 +179,20 @@ int main(int argc, char **argv) {
         std::printf("mulbench check 1..%zu: %s\n", max, ok ? "ok" : "FAILED");
         return ok ? 0 : 1;
     }
+    const bool small = argc >= 2 && !std::strcmp(argv[1], "small");
+    if (small) max = argc >= 3 ? size_t(std::strtoull(argv[2], nullptr, 10)) : 24;
     std::printf("{\"t\":\"run\",\"bench\":\"v4mul\",\"harness\":\"v4-mulbench-1\",\"dims\":[\"n\"],"
                 "\"units\":{\"ns/limb\":\"ns/n\"},\"modes\":{\"hot\":\"%s on 16 operand sets in turn, "
                 "median of 7 samples of about 50 us, ns per call\"}}\n", kernel ? "core::mul_u52" : "plan::mul");
+    if (small) {
+        for (size_t n = 1; n <= max; ++n) {
+            point<false>(n);
+            point<true>(n);
+            if (n >= 2) point_rect(n);
+        }
+        std::printf("{\"t\":\"end\"}\n");
+        return 0;
+    }
     for (size_t n : grid(min, max)) {
         point<false>(n);
         point<true>(n);
