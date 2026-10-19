@@ -20,6 +20,7 @@ PERM = {'keep': 'keep', 'consume': 'consume', 'overwrite': 'overwrite'}
 TIER = {'S', 'M', 'L'}
 GUARANTEE = {'provable', 'worst_case_empirical'}
 FORMULA = {'none': 'none', 'u52_scratch': 'u52_scratch'}
+SCRATCH = {'none': 'none', 'pq16_scratch': 'pq16_scratch'}
 
 
 def value(expr):
@@ -44,7 +45,9 @@ def render(spec):
            'enum class guarantee : uint8_t { provable, worst_case_empirical };',
            'enum class perm : uint8_t { keep, consume, overwrite };',
            '// A size-dependent part of the stack bound, added to stack_const (see the entry header).',
-           'enum class stack_formula : uint8_t { none, u52_scratch };', '',
+           'enum class stack_formula : uint8_t { none, u52_scratch };',
+           '// The M tier\'s caller scratch as a closed form (none for S entries).',
+           'enum class scratch_formula : uint8_t { none, pq16_scratch };', '',
            'struct limit {', '    unsigned id;', '    const char *name;',
            '    uint64_t bound;  // sizes are below this', '    const char *derivation;', '};', '',
            'struct size_range {', '    const char *name;', '    uint64_t min, max;  // inclusive', '};', '',
@@ -52,6 +55,7 @@ def render(spec):
            'struct entry {', '    const char *name;', '    const char *function;', '    tier t;',
            '    size_range sizes[3];', '    unsigned size_count;', '    uint64_t stack_const;',
            '    stack_formula stack_size;',
+           '    scratch_formula scratch;',
            '    param params[6];', '    unsigned param_count;', '    const char *in_place;',
            '    bool chunkable;', '    guarantee g;', '    const char *evidence;', '};', '']
     for l in spec['limits']:
@@ -76,6 +80,7 @@ def render(spec):
         out.append(f'inline constexpr entry {name} = {{"{name}", "{e["function"]}", tier::{e["tier"]}, '
                    f'{{{", ".join(sizes)}}}, {len(sizes)}, {int(e["stack_bytes"]["const"])}ull, '
                    f'stack_formula::{FORMULA[e["stack_bytes"].get("formula", "none")]}, '
+                   f'scratch_formula::{SCRATCH[e.get("scratch", {}).get("formula", "none")]}, '
                    f'{{{", ".join(params)}}}, {len(params)}, "{",".join(e["in_place"])}", '
                    f'{"true" if e["chunkable"] else "false"}, guarantee::{e["guarantee"]}, "{evidence}"}};')
     out += ['', f'inline constexpr const entry *all[] = {{{", ".join("&" + n for n in names)}}};', '',

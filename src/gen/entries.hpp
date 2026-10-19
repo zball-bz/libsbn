@@ -10,6 +10,8 @@ enum class guarantee : uint8_t { provable, worst_case_empirical };
 enum class perm : uint8_t { keep, consume, overwrite };
 // A size-dependent part of the stack bound, added to stack_const (see the entry header).
 enum class stack_formula : uint8_t { none, u52_scratch };
+// The M tier's caller scratch as a closed form (none for S entries).
+enum class scratch_formula : uint8_t { none, pq16_scratch };
 
 struct limit {
     unsigned id;
@@ -36,6 +38,7 @@ struct entry {
     unsigned size_count;
     uint64_t stack_const;
     stack_formula stack_size;
+    scratch_formula scratch;
     param params[6];
     unsigned param_count;
     const char *in_place;
@@ -46,16 +49,17 @@ struct entry {
 
 inline constexpr limit limit_length_type = {1, "length_type", 4611686018427387904ull, "Lengths are size_t, and the imported word kernels take a signed long count; a product's need an+bn must not overflow either, so each operand is below 2^62 limbs."};
 
-inline constexpr entry add_n = {"add_n", "sbn4::core::add_n", tier::S, {{"n", 0ull, 4611686018427387903ull}}, 1, 64ull, stack_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}, {"b", perm::keep}}, 3, "r==a,r==b", true, guarantee::provable, "docs/proofs/exact-integer.md#linear"};
-inline constexpr entry sub_n = {"sub_n", "sbn4::core::sub_n", tier::S, {{"n", 0ull, 4611686018427387903ull}}, 1, 64ull, stack_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}, {"b", perm::keep}}, 3, "r==a,r==b", true, guarantee::provable, "docs/proofs/exact-integer.md#linear"};
-inline constexpr entry mul_1 = {"mul_1", "sbn4::core::mul_1", tier::S, {{"n", 0ull, 4611686018427387903ull}}, 1, 64ull, stack_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}}, 2, "r==a", true, guarantee::provable, "docs/proofs/exact-integer.md#linear"};
-inline constexpr entry addmul_1 = {"addmul_1", "sbn4::core::addmul_1", tier::S, {{"n", 0ull, 4611686018427387903ull}}, 1, 64ull, stack_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}}, 2, "", true, guarantee::provable, "docs/proofs/exact-integer.md#linear"};
-inline constexpr entry submul_1 = {"submul_1", "sbn4::core::submul_1", tier::S, {{"n", 0ull, 4611686018427387903ull}}, 1, 64ull, stack_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}}, 2, "", true, guarantee::provable, "docs/proofs/exact-integer.md#linear"};
-inline constexpr entry addmul_2 = {"addmul_2", "sbn4::core::addmul_2", tier::S, {{"n", 2ull, 4611686018427387903ull}}, 1, 64ull, stack_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}, {"b", perm::keep}}, 3, "", false, guarantee::provable, "docs/proofs/exact-integer.md#linear"};
-inline constexpr entry mul_basecase = {"mul_basecase", "sbn4::core::mul_basecase", tier::S, {{"an", 1ull, 4611686018427387903ull}, {"bn", 1ull, 4611686018427387903ull}}, 2, 256ull, stack_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}, {"b", perm::keep}}, 3, "", false, guarantee::provable, "docs/proofs/exact-integer.md#schoolbook"};
-inline constexpr entry sqr_basecase = {"sqr_basecase", "sbn4::core::sqr_basecase", tier::S, {{"n", 1ull, 4611686018427387903ull}}, 1, 256ull, stack_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}}, 2, "", false, guarantee::provable, "docs/proofs/exact-integer.md#schoolbook"};
-inline constexpr entry mul_u52 = {"mul_u52", "sbn4::core::mul_u52", tier::S, {{"an", 1ull, 2048ull}, {"bn", 1ull, 2048ull}}, 2, 16384ull, stack_formula::u52_scratch, {{"r", perm::overwrite}, {"a", perm::keep}, {"b", perm::keep}}, 3, "", false, guarantee::provable, "docs/proofs/exact-integer.md#toom"};
+inline constexpr entry add_n = {"add_n", "sbn4::core::add_n", tier::S, {{"n", 0ull, 4611686018427387903ull}}, 1, 64ull, stack_formula::none, scratch_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}, {"b", perm::keep}}, 3, "r==a,r==b", true, guarantee::provable, "docs/proofs/exact-integer.md#linear"};
+inline constexpr entry sub_n = {"sub_n", "sbn4::core::sub_n", tier::S, {{"n", 0ull, 4611686018427387903ull}}, 1, 64ull, stack_formula::none, scratch_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}, {"b", perm::keep}}, 3, "r==a,r==b", true, guarantee::provable, "docs/proofs/exact-integer.md#linear"};
+inline constexpr entry mul_1 = {"mul_1", "sbn4::core::mul_1", tier::S, {{"n", 0ull, 4611686018427387903ull}}, 1, 64ull, stack_formula::none, scratch_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}}, 2, "r==a", true, guarantee::provable, "docs/proofs/exact-integer.md#linear"};
+inline constexpr entry addmul_1 = {"addmul_1", "sbn4::core::addmul_1", tier::S, {{"n", 0ull, 4611686018427387903ull}}, 1, 64ull, stack_formula::none, scratch_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}}, 2, "", true, guarantee::provable, "docs/proofs/exact-integer.md#linear"};
+inline constexpr entry submul_1 = {"submul_1", "sbn4::core::submul_1", tier::S, {{"n", 0ull, 4611686018427387903ull}}, 1, 64ull, stack_formula::none, scratch_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}}, 2, "", true, guarantee::provable, "docs/proofs/exact-integer.md#linear"};
+inline constexpr entry addmul_2 = {"addmul_2", "sbn4::core::addmul_2", tier::S, {{"n", 2ull, 4611686018427387903ull}}, 1, 64ull, stack_formula::none, scratch_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}, {"b", perm::keep}}, 3, "", false, guarantee::provable, "docs/proofs/exact-integer.md#linear"};
+inline constexpr entry mul_basecase = {"mul_basecase", "sbn4::core::mul_basecase", tier::S, {{"an", 1ull, 4611686018427387903ull}, {"bn", 1ull, 4611686018427387903ull}}, 2, 256ull, stack_formula::none, scratch_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}, {"b", perm::keep}}, 3, "", false, guarantee::provable, "docs/proofs/exact-integer.md#schoolbook"};
+inline constexpr entry sqr_basecase = {"sqr_basecase", "sbn4::core::sqr_basecase", tier::S, {{"n", 1ull, 4611686018427387903ull}}, 1, 256ull, stack_formula::none, scratch_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}}, 2, "", false, guarantee::provable, "docs/proofs/exact-integer.md#schoolbook"};
+inline constexpr entry mul_u52 = {"mul_u52", "sbn4::core::mul_u52", tier::S, {{"an", 1ull, 2048ull}, {"bn", 1ull, 2048ull}}, 2, 16384ull, stack_formula::u52_scratch, scratch_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}, {"b", perm::keep}}, 3, "", false, guarantee::provable, "docs/proofs/exact-integer.md#toom"};
+inline constexpr entry mul_pq16 = {"mul_pq16", "sbn4::core::mul_pq16", tier::M, {{"an", 1ull, 65536ull}, {"bn", 1ull, 65536ull}}, 2, 32768ull, stack_formula::none, scratch_formula::pq16_scratch, {{"r", perm::overwrite}, {"a", perm::keep}, {"b", perm::keep}, {"scratch", perm::overwrite}}, 4, "", false, guarantee::worst_case_empirical, "docs/proofs/pq16-envelope.md"};
 
-inline constexpr const entry *all[] = {&add_n, &sub_n, &mul_1, &addmul_1, &submul_1, &addmul_2, &mul_basecase, &sqr_basecase, &mul_u52};
+inline constexpr const entry *all[] = {&add_n, &sub_n, &mul_1, &addmul_1, &submul_1, &addmul_2, &mul_basecase, &sqr_basecase, &mul_u52, &mul_pq16};
 
 }  // namespace sbn4::spec

@@ -132,7 +132,8 @@ class Builder:
             if subprocess.run([sys.executable, '-B', gen, '--check'], cwd=ROOT).returncode:
                 raise SystemExit(f'stale generated code: {gen}')
         entries = manifest['entries']
-        objs = self.compile_all([(e['path'], e['language'], e['group']) for e in entries])
+        objs = self.compile_all([(e['path'], e['language'], e['group'], '', tuple(e.get('extra_flags', [])))
+                                 for e in entries])
         self.check_tls([o for o, e in zip(objs, entries) if e['layer'] in NO_TLS_LAYERS])
         archive = self.out / 'libsbn4.a'
         members = self.out / 'archive-members.json'
@@ -149,7 +150,7 @@ class Builder:
         print(f'archive {archive.relative_to(ROOT)} sha256 {receipt["archive_sha256"][:16]}')
         return archive
 
-    def gates(self, archive, only):
+    def gates(self, archive, only, build_only=False):
         spec = json.loads((ROOT / 'config/tests.json').read_text())
         tests = spec['tests']
         if only:
@@ -173,6 +174,8 @@ class Builder:
             if 'allocation_watch' in t.get('support', []):
                 link[2:2] = [f'-Wl,--wrap={w}' for w in WRAPPED]
             subprocess.run(link, check=True)
+            if build_only:
+                continue
             budget = t.get('budget_seconds', 5)
             start = time.monotonic()
             try:
@@ -224,6 +227,7 @@ def main():
     ap.add_argument('--variant', choices=sorted(VARIANTS), default='native')
     ap.add_argument('--only', action='append')
     ap.add_argument('--lock-timeout', type=float, default=900)
+    ap.add_argument('--build-only', action='store_true', help='check: build the gates without running them')
     args = ap.parse_args()
     cfg = json.loads((ROOT / 'config/toolchain.json').read_text())
     held = take_locks(cfg['locks']['order'], args.lock_timeout)
@@ -231,7 +235,7 @@ def main():
     b = Builder(args.variant)
     archive = b.library()
     if args.target == 'check':
-        b.gates(archive, args.only)
+        b.gates(archive, args.only, args.build_only)
     elif args.target == 'bench':
         bench(b, archive, args.only)
     del held

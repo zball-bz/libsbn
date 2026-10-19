@@ -17,7 +17,8 @@ namespace sbn4::detail {
 #define SBN4_REQUIRE(cond, what) \
     ((cond) ? (void)0 : ::sbn4::detail::fail("precondition", (what), __FILE__, __LINE__))
 #else
-#define SBN4_REQUIRE(cond, what) ((void)0)
+// Unevaluated, so variables used only by checks do not trip -Wunused warnings.
+#define SBN4_REQUIRE(cond, what) ((void)sizeof((cond) ? 1 : 0))
 #endif
 
 #define SBN4_INVARIANT(cond, what) \

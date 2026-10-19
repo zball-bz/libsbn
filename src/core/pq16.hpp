@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// M-tier PQ16 products (contract 03): the double-precision complex FFT with 16..20-bit
+// digits, ported from libsbn v3 (linear products, one worker). The caller supplies the
+// scratch, sized by pq16_scratch_bytes (closed form), and the shape's tables, prepared
+// once into the tables segment by pq16_prepare. Nothing allocates; nothing fails.
+// Correctness: worst-case empirical (contract 03), evidence in docs/proofs/pq16-envelope.md.
+#pragma once
+#include "common/frame.hpp"
+#include "core/pq16/kernels.hpp"
+#include "core/word.hpp"
+
+namespace sbn4::core {
+
+namespace pq16 {
+// v3's fitted cost model (offline use: rule generation and its report).
+double native_cost_of(Shape, size_t an, size_t bn) noexcept;
+}
+
+using pq16_shape = pq16::Shape;
+using pq16_family = pq16::Family;
+
+// True if the shape runs a linear an x bn product within its numerical envelope.
+bool pq16_supported(pq16_shape, size_t an, size_t bn) noexcept;
+
+// Bytes pq16_prepare takes from the tables frame for this shape (beyond the published,
+// build-time root bank in .rodata).
+size_t pq16_table_bytes(pq16_shape) noexcept;
+
+// Builds the shape's tables in `tables` (the region's tables segment); immutable after.
+const pq16::Tables *pq16_prepare(frame &tables, pq16_shape) noexcept;
+
+// Caller scratch for one product: O(1) closed form, 64-byte aligned.
+size_t pq16_scratch_bytes(pq16_shape, size_t an, size_t bn) noexcept;
+
+// r[0 .. an+bn) = a * b; pq16_supported(shape, an, bn); r disjoint from a and b; a == b
+// with an == bn is a square. scratch holds pq16_scratch_bytes bytes.
+void mul_pq16(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &, void *scratch,
+              size_t scratch_bytes) noexcept;
+
+// v3's candidate search over digit widths, radices and recipes (about 64 shapes priced by
+// its fitted cost model). Offline only (contract 05): it feeds the generated rule table
+// and the bh comparison, never the runtime path.
+pq16_shape pq16_search(size_t an, size_t bn, bool square) noexcept;
+
+// The same search, reporting the winner's family (offline: the rule generator and its check).
+pq16_family pq16_search_family(size_t an, size_t bn, bool square) noexcept;
+
+// The smallest shape of a family for this size, O(1): what a rule does at run time.
+pq16_shape pq16_shape_of(pq16_family, size_t an, size_t bn) noexcept;
+
+}  // namespace sbn4::core

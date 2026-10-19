@@ -85,6 +85,25 @@
    "language": "cxx",
    "group": "native",
    "layer": "core"
+  },
+  {
+   "path": "src/core/pq16/root_bank.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "core",
+   "extra_flags": [
+    "-fconstexpr-steps=32000000"
+   ]
+  },
+  {
+   "path": "src/core/pq16.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "core",
+   "extra_flags": [
+    "-Wno-unused-function",
+    "-Wno-unneeded-internal-declaration"
+   ]
   }
  ],
  "generators": [

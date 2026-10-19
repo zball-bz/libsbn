@@ -230,6 +230,38 @@
    "chunkable": false,
    "guarantee": "provable",
    "proof": "docs/proofs/exact-integer.md#toom"
+  },
+  {
+   "name": "mul_pq16",
+   "tier": "M",
+   "function": "sbn4::core::mul_pq16",
+   "sizes": {
+    "an": [
+     1,
+     65536
+    ],
+    "bn": [
+     1,
+     65536
+    ]
+   },
+   "stack_bytes": {
+    "const": 32768
+   },
+   "scratch": {
+    "formula": "pq16_scratch"
+   },
+   "tables": "pq16 shape tables (pq16_prepare) + the build-time root bank",
+   "params": {
+    "r": "overwrite",
+    "a": "keep",
+    "b": "keep",
+    "scratch": "overwrite"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "worst_case": "docs/proofs/pq16-envelope.md"
   }
  ]
 }

@@ -67,6 +67,27 @@
     "allocation_watch",
     "oracle"
    ]
+  },
+  {
+   "name": "pq16_gate",
+   "sources": [
+    {
+     "path": "tests/gate/pq16_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "pq16_rule_gate",
+   "sources": [
+    {
+     "path": "tests/gate/pq16_rule_gate.cpp"
+    }
+   ],
+   "support": []
   }
  ]
 }

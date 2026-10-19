@@ -1,0 +1,329 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// The PQ16 linear product at one worker, ported from libsbn v3
+// src/instances/x86v4ifma/pq16.cpp (query, select, table_bytes, scratch_bytes, prepare,
+// multiply, supported) and src/backend/pq16/island.hpp. The team adapter runs serially:
+// the M tier is single-threaded in the pilot, and every parallel path in the engine is
+// guarded by a team pointer that this entry never passes.
+#include "core/pq16.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <immintrin.h>
+#include <initializer_list>
+#include <new>
+#include "core/u52/lane.hpp"
+
+namespace sbn4::core::pq16 {
+using namespace sbn4::core::u52;
+using scratch = ::sbn4::frame;
+struct sbn_team {};
+constexpr int SBN_FOR_STATIC = 0;
+using RangeFn = void (*)(void *, uint64_t, uint64_t, int, scratch *);
+using TaskFn = void (*)(void *, int, int, scratch *);
+[[maybe_unused]] static void sbn_parallel_for(sbn_team *, int, uint64_t lo, uint64_t hi, uint64_t, int, RangeFn fn, void *arg) {
+    fn(arg, lo, hi, 0, nullptr);
+}
+[[maybe_unused]] static void sbn_run_tasks(sbn_team *, int, int n, TaskFn fn, void *arg) {
+    for (int j = 0; j < n; ++j) fn(arg, j, 0, nullptr);
+}
+}  // namespace sbn4::core::pq16
+#define SCRATCH(s) ::sbn4::frame_scope pq16_mark(*(s))
+#define SALLOC(s, T, n) (s)->template take<T>(n)
+#include "core/pq16/engine.hpp"
+#include "core/pq16/ct.hpp"
+#include "core/pq16/rac.hpp"
+#include "core/pq16/variable.hpp"
+#include "core/pq16/rac_wide.hpp"
+#include "core/pq16/cost_model.hpp"
+#include "core/pq16/numeric_domain.hpp"
+#undef SCRATCH
+#undef SALLOC
+
+namespace sbn4::core::pq16 {
+struct Tables {pq16_plan plan{};Shape shape{};const CtTables *ct=nullptr;const RacTables *rac=nullptr;};
+Shape query(size_t an,size_t bn,unsigned minimum_pow2=128) noexcept {
+    
+    if(an>(1u<<20)||bn>(1u<<20)||(minimum_pow2!=128&&minimum_pow2!=256&&minimum_pow2!=512))return {};int c=0;const auto s=pq16_lin_choose(an,bn,&c,minimum_pow2);return {s.nfull,s.branch,s.M,bool(c)};
+}
+size_t table_bytes(Shape s) noexcept {
+    if(!s.nfull)return 0;const auto shape=pq16_shape_of(s.branch);size_t bytes=((sizeof(Tables)+127)&~size_t(127))+127;
+    // tw22[lg n] + the classic r8 stages + whatever the odd-radix branch plan adds (each (kind, length) once)
+    auto stage_bytes=[](uint32_t n,bool radix8){return root_bank::has_stage(unsigned(__builtin_ctz(n)),pq16_twc(n),radix8)?size_t(0):size_t(n)*(pq16_twc(n)?4:8);};
+    uint64_t seen22=1ull<<__builtin_ctz(s.branch),seen8=0;
+    if(s.branch>root_bank::pq_branch)bytes+=4*s.branch;
+    bytes+=stage_bytes(s.branch,false);
+    for(unsigned i=0;i<shape.cnt;++i){seen8|=1ull<<__builtin_ctz(shape.len[i]);bytes+=stage_bytes(shape.len[i],true);}
+    const auto odd=pq16_odd_plan_of(s.branch);
+    if(s.radix!=1)for(unsigned i=0;i<odd.cnt;++i){const unsigned lg=__builtin_ctz(odd.len[i]);uint64_t &seen=odd.radix[i]==8?seen8:seen22;
+        if(!(seen>>lg&1)){seen|=1ull<<lg;bytes+=stage_bytes(odd.len[i],odd.radix[i]==8);}}
+    return bytes+(s.recipe==Recipe::CooleyTukeyPQ?ct_table_bytes(s):s.recipe==Recipe::RightAngle?rac_table_bytes(s):0);
+}
+size_t scratch_bytes(Shape s,size_t an,size_t bn,unsigned workers,bool square) noexcept {
+    if(!s.nfull)return 0;
+    const bool one=square && (!s.centered || s.radix==1);
+    return (one?16ul:32ul)*s.nfull+1024+(s.balanced?8*(s.recipe==Recipe::RightAngle?vx_rac_tail_limbs(s):vx_tail_limbs(s))+128:0)+(s.centered?
+        (pq16_direct_input(workers)?0:(square?4ul:8ul)*s.nfull)+
+        (pq16_direct_output(workers)?0:8*(an+bn)):0);
+}
+Shape select(size_t an,size_t bn,unsigned workers,unsigned bits,size_t budget,bool square,double preparation) noexcept {
+    auto price=[&](Shape s){const double run=native_cost(s,an,bn);
+        return preparation ? run+preparation*double(table_bytes(s)) : run;};
+    Shape old=execution_shape(query(an,bn),workers);
+    if(!old.nfull|| (bits&&(bits<16||bits>20)))return {};
+    if(workers!=1||an+bn<256||an+bn>262144){if(bits&&bits!=16)return {};return old;}
+    if(an+bn>16384){ // large band (2026-09-09): the classic 16-bit plan against 16-bit balanced CT/PQ and right-angle shapes,
+        // which only pay off where the classic codec would be centered (N > 2^17: -12..-29 % measured at M5 163840, M3 196608,
+        // M7 229376); below that the balanced kernels are 5-11 % slower than PFA/PQ at equal shapes.
+        if(bits&&bits!=16)return {};
+        Shape best=old;double lowest=price(old);
+        const size_t need=((64*an+15)/16+(64*bn+15)/16)/2;
+        const auto input=variable_input(an,bn,16);
+        for(unsigned m:{3u,5u,7u}){unsigned n=256;while(size_t(m)*n<need)n*=2;
+            if(size_t(m)*n<=131072||size_t(m)*n>524288)continue;
+            for(Recipe r:{Recipe::CooleyTukeyPQ,Recipe::RightAngle}){if(m==1&&r==Recipe::RightAngle)continue;
+                Shape s{m*n,n,m,false,r,16,true};unsigned nb=n;while(!variable_supported(s,input)&&size_t(m)*nb<2*need){nb*=2;s=Shape{m*nb,nb,m,false,r,16,true};}
+                if(!variable_supported(s,input)||(budget&&scratch_bytes(s,an,bn,workers,square)>budget))continue;
+                const double c=price(s);if(c<lowest){lowest=c;best=s;}}}
+        return best;
+    }
+    Shape candidates[64]{};double costs[64]{};unsigned count=0;double lowest=INFINITY; // up to 4 bits x (1 + 3x4) recipes
+    auto consider=[&](Shape s,const VariableInput *input=nullptr){
+        if(s.nfull>32768||(s.bits>16&&!(input?variable_supported(s,*input):variable_supported(s,an,bn)))||(budget&&scratch_bytes(s,an,bn,workers,square)>budget))return;
+        const double c=price(s);candidates[count]=s;costs[count++]=c;if(c<lowest)lowest=c;
+    };
+    if(!bits||bits==16)consider(old);
+    for(unsigned b=bits?bits:16;b<=(bits?bits:20);++b){
+        const auto input=variable_input(an,bn,b);
+        const size_t need=(input.unsigned_required+1)/2;
+        for(unsigned m:{1u,3u,5u,7u}){unsigned n=m==1?512:m==3?256:b==16?128:64;while(size_t(m)*n<need)n*=2;   // branch >= 64 for M5/M7 (2026-09-09: 20b M5 320 / M7 448 in the small band)
+            // The larger wide-M7 tower did not beat the 16-bit alternative
+            // in its local confirmation; explicit bit queries retain it.
+            if(!bits&&b>16&&m==7&&n>2048)continue;
+            Shape s{m*n,n,m,false,b==16&&m==1?Recipe::PfaPQ:Recipe::CooleyTukeyPQ,b};
+            if(b==16&&m!=1){
+                // 16-bit odd radix: the right-angle band follows execution_shape; beyond it CT/PQ and PFA/PQ compete as before.
+                const Shape e=execution_shape(s,1);
+                if(e.recipe==Recipe::RightAngle)consider(e);else{consider(s);s.recipe=Recipe::PfaPQ;consider(s);}
+            }else{
+                consider(s,&input);if(b>16&&m!=1){s.recipe=Recipe::RightAngle;consider(s,&input);}
+                if(b>16){ // balanced digits: same geometry unless the carry digits need the next size; CT/PQ and right-angle, each within its own envelope
+                    unsigned nb=n;while(!variable_supported(Shape{m*nb,nb,m,false,Recipe::CooleyTukeyPQ,b,true},input)&&size_t(m)*nb<2*need)nb*=2;
+                    Shape t{m*nb,nb,m,false,Recipe::CooleyTukeyPQ,b,true};consider(t,&input);if(m!=1){t.recipe=Recipe::RightAngle;consider(t,&input);}
+                }
+            }
+        }
+    }
+    // Near ties do not justify a much larger root table and setup cost.
+    Shape best{};size_t bytes=SIZE_MAX;double best_cost=INFINITY;
+    for(unsigned j=0;j<count;++j)if(costs[j]<best_cost){best=candidates[j];best_cost=costs[j];bytes=table_bytes(best);}
+    const size_t worthwhile=bytes-bytes/8;
+    for(unsigned j=0;j<count;++j)if(costs[j]<=1.01*lowest){const size_t tb=table_bytes(candidates[j]);
+        if(tb<=worthwhile&&tb<bytes){best=candidates[j];bytes=tb;}}
+    return best;
+}
+Tables *prepare(frame &frame,Shape s) noexcept {
+    SBN4_REQUIRE(s.nfull, "pq16 supported shape");auto *p=new(frame.take(sizeof(Tables),128)) Tables{};p->shape=s;p->plan.builder=&frame;pq16_plan_ensure(&p->plan,s.branch,s.radix!=1);
+    if(s.recipe==Recipe::CooleyTukeyPQ)p->ct=ct_prepare(frame,p->plan,s);
+    else if(s.recipe==Recipe::RightAngle)p->rac=rac_prepare(frame,p->plan,s);
+    return p;
+}
+template<unsigned B,bool S>static bool multiply_variable(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const CtTables &t,frame &f,const double *cached=nullptr,bool square=false){
+    switch(t.shape.radix){case 1:return vx_multiply<1,B,S>(r,a,an,b,bn,t,f,cached,square);case 3:return vx_multiply<3,B,S>(r,a,an,b,bn,t,f,cached,square);case 5:return vx_multiply<5,B,S>(r,a,an,b,bn,t,f,cached,square);case 7:return vx_multiply<7,B,S>(r,a,an,b,bn,t,f,cached,square);}return false;
+}
+template<unsigned B,bool S>static bool multiply_variable_rac(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const RacTables &t,frame &f,const double *cached=nullptr,bool square=false){
+    switch(t.shape.radix){case 3:return vx_rac_multiply<3,B,S>(r,a,an,b,bn,t,f,cached,square);case 5:return vx_rac_multiply<5,B,S>(r,a,an,b,bn,t,f,cached,square);case 7:return vx_rac_multiply<7,B,S>(r,a,an,b,bn,t,f,cached,square);}return false;
+}
+// wide codec dispatch: bits 17..20 unsigned or balanced, 16-bit balanced (large band); 21-bit measured out of the envelope (2026-09-09)
+static bool multiply_wide(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const Tables &t,frame &f,const double *cached=nullptr,bool square=false){
+    const bool s=t.shape.balanced;
+    if(t.rac)switch(t.shape.bits){
+        case 16:return s&&multiply_variable_rac<16,true>(r,a,an,b,bn,*t.rac,f,cached,square);
+        case 17:return s?multiply_variable_rac<17,true>(r,a,an,b,bn,*t.rac,f,cached,square):multiply_variable_rac<17,false>(r,a,an,b,bn,*t.rac,f,cached,square);
+        case 18:return s?multiply_variable_rac<18,true>(r,a,an,b,bn,*t.rac,f,cached,square):multiply_variable_rac<18,false>(r,a,an,b,bn,*t.rac,f,cached,square);
+        case 19:return s?multiply_variable_rac<19,true>(r,a,an,b,bn,*t.rac,f,cached,square):multiply_variable_rac<19,false>(r,a,an,b,bn,*t.rac,f,cached,square);
+        case 20:return s?multiply_variable_rac<20,true>(r,a,an,b,bn,*t.rac,f,cached,square):multiply_variable_rac<20,false>(r,a,an,b,bn,*t.rac,f,cached,square);}
+    else switch(t.shape.bits){
+        case 16:return s&&multiply_variable<16,true>(r,a,an,b,bn,*t.ct,f,cached,square);
+        case 17:return s?multiply_variable<17,true>(r,a,an,b,bn,*t.ct,f,cached,square):multiply_variable<17,false>(r,a,an,b,bn,*t.ct,f,cached,square);
+        case 18:return s?multiply_variable<18,true>(r,a,an,b,bn,*t.ct,f,cached,square):multiply_variable<18,false>(r,a,an,b,bn,*t.ct,f,cached,square);
+        case 19:return s?multiply_variable<19,true>(r,a,an,b,bn,*t.ct,f,cached,square):multiply_variable<19,false>(r,a,an,b,bn,*t.ct,f,cached,square);
+        case 20:return s?multiply_variable<20,true>(r,a,an,b,bn,*t.ct,f,cached,square):multiply_variable<20,false>(r,a,an,b,bn,*t.ct,f,cached,square);}
+    return false;
+}
+void multiply(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const Tables &tables,frame &space) noexcept {
+    // The emit step checks that every coefficient rounds unambiguously; a failure means
+    // the shape left its numerical envelope, a library defect (contract 02: abort).
+    if(tables.rac){
+        bool ok=false;
+        if(tables.shape.bits>16||tables.shape.balanced){SBN4_INVARIANT(multiply_wide(r,a,an,b,bn,tables,space), "RAC wide numerical emit invariant");return;}
+        switch(tables.shape.radix){case 3:ok=rac_multiply<3>(r,a,an,b,bn,*tables.rac,space);break;case 5:ok=rac_multiply<5>(r,a,an,b,bn,*tables.rac,space);break;case 7:ok=rac_multiply<7>(r,a,an,b,bn,*tables.rac,space);break;}
+        SBN4_INVARIANT(ok, "RAC numerical emit invariant");return;
+    }
+    if(tables.ct){
+        bool ok=false;
+        if(tables.shape.bits>16||tables.shape.balanced){SBN4_INVARIANT(multiply_wide(r,a,an,b,bn,tables,space), "variable FFT numerical emit invariant");return;}
+        switch(tables.shape.radix){case 3:ok=ct_multiply<3>(r,a,an,b,bn,*tables.ct,space);break;case 5:ok=ct_multiply<5>(r,a,an,b,bn,*tables.ct,space);break;case 7:ok=ct_multiply<7>(r,a,an,b,bn,*tables.ct,space);break;}
+        SBN4_INVARIANT(ok, "CT numerical emit invariant");return;
+    }
+    int ok=pq16_mul_core(r,a,an,b,bn,&space,nullptr,1,const_cast<pq16_plan *>(&tables.plan),{tables.shape.nfull,tables.shape.branch,tables.shape.radix},tables.shape.centered);
+    SBN4_INVARIANT(ok, "pq16 numerical emit/shape invariant");
+}
+bool supported(Shape s,size_t an,size_t bn,unsigned workers) noexcept {
+    if(!an||!bn||an>(1u<<20)||bn>(1u<<20)||!workers||workers>32||!s.branch||(s.branch&(s.branch-1))||
+       s.nfull!=s.branch*s.radix||(s.radix!=1&&s.radix!=3&&s.radix!=5&&s.radix!=7))return false;
+    if(s.recipe!=Recipe::PfaPQ && workers!=1)return false;
+    if(s.balanced||s.bits>16)return variable_supported(s,an,bn);
+    if(s.bits!=16||s.branch<128||2*(an+bn)>s.nfull)return false;
+    if(s.recipe==Recipe::RightAngle)return !s.centered&&s.radix!=1&&s.nfull<=20480;
+    if(s.recipe==Recipe::CooleyTukeyPQ)return !s.centered&&s.radix!=1&&s.nfull<=32768;
+    if(unsigned(s.recipe)>2||s.nfull>(s.centered?PQ16_MAX_N_C:PQ16_MAX_N))return false;
+    if(!s.centered&&s.radix==7&&s.nfull>PQ16_PFA7_MAX_N)return false;
+    return !(s.centered&&s.radix==1&&s.nfull==PQ16_MAX_N_C&&4*std::min(an,bn)>3*(s.nfull/4));
+}
+// ---- v4: shape families (contract 05: a rule picks a family, the family picks N) ----
+// A family is one of the candidate constructions of select() above: the classic 16-bit
+// plan, or (bits, radix, variant). shape_of rebuilds the smallest shape of that family for
+// a size exactly as select() builds its candidates, without pricing anything.
+enum : uint8_t { v_base = 0, v_rac16 = 1, v_pfa16 = 2, v_rac_wide = 3, v_bal_ct = 4, v_bal_rac = 5, v_large_ct = 6,
+                 v_large_rac = 7 };
+static Shape shape_of(Family f, size_t an, size_t bn) noexcept {
+    if (f.classic) return execution_shape(query(an, bn), 1);
+    const unsigned b = f.bits, m = f.radix;
+    if (f.variant == v_large_ct || f.variant == v_large_rac) {
+        const Recipe r = f.variant == v_large_ct ? Recipe::CooleyTukeyPQ : Recipe::RightAngle;
+        const size_t need = ((64 * an + 15) / 16 + (64 * bn + 15) / 16) / 2;
+        const auto input = variable_input(an, bn, 16);
+        unsigned n = 256;
+        while (size_t(m) * n < need) n *= 2;
+        Shape s{m * n, n, m, false, r, 16, true};
+        unsigned nb = n;
+        while (!variable_supported(s, input) && size_t(m) * nb < 2 * need) { nb *= 2; s = Shape{m * nb, nb, m, false, r, 16, true}; }
+        return s;
+    }
+    const auto input = variable_input(an, bn, b);
+    const size_t need = (input.unsigned_required + 1) / 2;
+    unsigned n = m == 1 ? 512 : m == 3 ? 256 : b == 16 ? 128 : 64;
+    while (size_t(m) * n < need) n *= 2;
+    Shape s{m * n, n, m, false, b == 16 && m == 1 ? Recipe::PfaPQ : Recipe::CooleyTukeyPQ, b};
+    switch (f.variant) {
+    case v_base: return s;
+    case v_rac16: return execution_shape(s, 1);
+    case v_pfa16: s.recipe = Recipe::PfaPQ; return s;
+    case v_rac_wide: s.recipe = Recipe::RightAngle; return s;
+    default: {
+        const Recipe r = f.variant == v_bal_ct ? Recipe::CooleyTukeyPQ : Recipe::RightAngle;
+        unsigned nb = n;
+        while (!variable_supported(Shape{m * nb, nb, m, false, Recipe::CooleyTukeyPQ, b, true}, input) && size_t(m) * nb < 2 * need)
+            nb *= 2;
+        return Shape{m * nb, nb, m, false, r, b, true};
+    }
+    }
+}
+// select() with the winner's family recorded (W1, no bit restriction, no budget).
+static Family search_family(size_t an, size_t bn, bool square) noexcept {
+    const unsigned workers = 1;
+    auto price = [&](Shape s) { return native_cost(s, an, bn); };
+    const Family classic{true, 16, 0, 0};
+    const Shape old = execution_shape(query(an, bn), workers);
+    if (!old.nfull || an + bn < 256 || an + bn > 262144) return classic;
+    if (an + bn > 16384) {
+        Family best = classic;
+        double lowest = price(old);
+        const size_t need = ((64 * an + 15) / 16 + (64 * bn + 15) / 16) / 2;
+        const auto input = variable_input(an, bn, 16);
+        for (unsigned m : {3u, 5u, 7u}) {
+            unsigned n = 256;
+            while (size_t(m) * n < need) n *= 2;
+            if (size_t(m) * n <= 131072 || size_t(m) * n > 524288) continue;
+            for (uint8_t v : {v_large_ct, v_large_rac}) {
+                const Family f{false, 16, uint8_t(m), v};
+                const Shape s = shape_of(f, an, bn);
+                if (!variable_supported(s, input)) continue;
+                const double c = price(s);
+                if (c < lowest) { lowest = c; best = f; }
+            }
+        }
+        return best;
+    }
+    Family families[64]{};
+    Shape candidates[64]{};
+    double costs[64]{};
+    unsigned count = 0;
+    double lowest = INFINITY;
+    auto consider = [&](Family f, const VariableInput *input) {
+        const Shape s = shape_of(f, an, bn);
+        if (s.nfull > 32768 || (s.bits > 16 && !(input ? variable_supported(s, *input) : variable_supported(s, an, bn)))) return;
+        const double c = price(s);
+        families[count] = f;
+        candidates[count] = s;
+        costs[count++] = c;
+        if (c < lowest) lowest = c;
+    };
+    consider(classic, nullptr);
+    for (unsigned b = 16; b <= 20; ++b) {
+        const auto input = variable_input(an, bn, b);
+        const size_t need = (input.unsigned_required + 1) / 2;
+        for (unsigned m : {1u, 3u, 5u, 7u}) {
+            unsigned n = m == 1 ? 512 : m == 3 ? 256 : b == 16 ? 128 : 64;
+            while (size_t(m) * n < need) n *= 2;
+            if (b > 16 && m == 7 && n > 2048) continue;
+            const uint8_t bb = uint8_t(b), mm = uint8_t(m);
+            if (b == 16 && m != 1) {
+                const Shape e = shape_of(Family{false, bb, mm, v_rac16}, an, bn);
+                if (e.recipe == Recipe::RightAngle) consider(Family{false, bb, mm, v_rac16}, nullptr);
+                else { consider(Family{false, bb, mm, v_base}, nullptr); consider(Family{false, bb, mm, v_pfa16}, nullptr); }
+            } else {
+                consider(Family{false, bb, mm, v_base}, &input);
+                if (b > 16 && m != 1) consider(Family{false, bb, mm, v_rac_wide}, &input);
+                if (b > 16) {
+                    consider(Family{false, bb, mm, v_bal_ct}, &input);
+                    if (m != 1) consider(Family{false, bb, mm, v_bal_rac}, &input);
+                }
+            }
+        }
+    }
+    // Near ties do not justify a much larger root table and setup cost (as select()).
+    unsigned best = 0;
+    size_t bytes = SIZE_MAX;
+    double best_cost = INFINITY;
+    for (unsigned j = 0; j < count; ++j)
+        if (costs[j] < best_cost) { best = j; best_cost = costs[j]; bytes = table_bytes(candidates[j]); }
+    const size_t worthwhile = bytes - bytes / 8;
+    for (unsigned j = 0; j < count; ++j)
+        if (costs[j] <= 1.01 * lowest) {
+            const size_t tb = table_bytes(candidates[j]);
+            if (tb <= worthwhile && tb < bytes) { best = j; bytes = tb; }
+        }
+    (void)square;
+    return families[best];
+}
+}  // namespace sbn4::core::pq16
+
+namespace sbn4::core {
+
+bool pq16_supported(pq16_shape s, size_t an, size_t bn) noexcept { return pq16::supported(s, an, bn, 1); }
+
+size_t pq16_table_bytes(pq16_shape s) noexcept { return pq16::table_bytes(s); }
+
+const pq16::Tables *pq16_prepare(frame &tables, pq16_shape s) noexcept { return pq16::prepare(tables, s); }
+
+size_t pq16_scratch_bytes(pq16_shape s, size_t an, size_t bn) noexcept {
+    // v3's bound plus 64 bytes so the first allocation can be aligned to 64.
+    return pq16::scratch_bytes(s, an, bn, 1, false) + 64;
+}
+
+void mul_pq16(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &t, void *scratch,
+              size_t scratch_bytes) noexcept {
+    frame space(scratch, scratch_bytes);
+    pq16::multiply(r, a, an, b, bn, t, space);
+}
+
+pq16_shape pq16_search(size_t an, size_t bn, bool square) noexcept { return pq16::select(an, bn, 1, 0, 0, square, 0); }
+
+pq16_family pq16_search_family(size_t an, size_t bn, bool square) noexcept { return pq16::search_family(an, bn, square); }
+
+pq16_shape pq16_shape_of(pq16_family f, size_t an, size_t bn) noexcept { return pq16::shape_of(f, an, bn); }
+
+double pq16::native_cost_of(Shape s, size_t an, size_t bn) noexcept { return native_cost(s, an, bn); }
+
+}  // namespace sbn4::core
