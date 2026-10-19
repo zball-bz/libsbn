@@ -93,9 +93,9 @@ int main() {
         for (size_t bn = 1; bn <= an; ++bn) product(an, bn, unsigned(an * 131 + bn), false);
     for (size_t n = 1; n <= 300; ++n) product(n, n, unsigned(n), true);
     const double t1 = gate::seconds();
-    // Boundaries: the Karatsuba threshold (112 digits ~ 91 limbs), Toom33 (704 digits ~ 572
-    // limbs), the strip ratio A >= 3B and >= 2.5B, and the range end.
-    for (size_t n : {91, 92, 93, 571, 572, 573, 574, 1024, 2047, 2048}) {
+    // Boundaries: the Karatsuba threshold (112 digits ~ 91 limbs), Toom33 (896 digits = 728
+    // limbs; 704 ~ 572 before 2026-10-19), the strip ratio A >= 3B and >= 2.5B, and the range end.
+    for (size_t n : {91, 92, 93, 571, 572, 573, 574, 727, 728, 729, 730, 1024, 2047, 2048}) {
         product(n, n, unsigned(n), false);
         product(n, n, unsigned(n) + 1, true);
         product(n, n / 3, unsigned(n) + 2, false);

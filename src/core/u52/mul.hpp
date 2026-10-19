@@ -309,45 +309,114 @@ static inline void u52_sqr_combine_reduce(uint64_t *r, uint64_t s, uint64_t vinf
     }
 }
 
+// v4 (mulspeed F1): Karatsuba product recomposition with a class-1 child, in one pass like
+// u52_sqr_combine_reduce, n1 added (ADD) or subtracted. Instead of a bias that needs a bound on the
+// children's lanes, every term is split exactly into its low 52 bits and its arithmetic high part
+// before summing: a lane's low parts sum to [-2^52, 4*2^52), its high parts to a few thousand, for
+// any int64 child lanes. Each output lane is its low 52 bits plus the carry (high parts plus the
+// low sum's overflow) of the lane below, so the lanes [s, top) leave small and signed (class 1).
+// [0, s) keeps p0's lanes; a region's last carry enters the next region (x at s.., y at 2s.., then
+// the summed lanes above 3s), and the first lane past the summed ones takes the last carry and
+// keeps its high part.
+template<bool ADD>
+static inline void u52_kara_combine_reduce(uint64_t *r, uint64_t s, uint64_t vinf_len, const uint64_t *n1, uint64_t n1_len){
+    const sb_vec M = SB_MASK52(), zero = sb_zero();
+    const int64_t S = (int64_t)s, hi = (int64_t)vinf_len - S, nl = (int64_t)n1_len;
+    uint64_t *q1 = r + s, *q2 = r + 2 * s;
+    const uint64_t *p0lo = r, *pihi = r + 3 * s;
+    using fixed::lanes_below;
+    struct split { sb_vec lo, h; };
+    auto add_term = [&](split &a, sb_vec t) __attribute__((always_inline)) {
+        a.lo = sb_add(a.lo, sb_and(t, M)); a.h = sb_add(a.h, sb_srai(t, 52));
+    };
+    auto n1_term = [&](split &a, sb_vec t) __attribute__((always_inline)) {
+        if constexpr (ADD) { a.lo = sb_add(a.lo, sb_and(t, M)); a.h = sb_add(a.h, sb_srai(t, 52)); }
+        else { a.lo = sb_sub(a.lo, sb_and(t, M)); a.h = sb_sub(a.h, sb_srai(t, 52)); }
+    };
+    auto carry = [&](const split &a) __attribute__((always_inline)) { return sb_add(a.h, sb_srai(a.lo, 52)); };
+    // out = low 52 bits + the carry of the lane below (prev holds the carry vector of the lanes below)
+    auto out = [&](const split &a, sb_vec c, sb_vec prev) __attribute__((always_inline)) {
+        return sb_add(sb_and(a.lo, M), sb_alignr64(c, prev, 7));
+    };
+    auto xs = [&](int64_t k, __mmask8 m) __attribute__((always_inline)) {   // lane s+k
+        split a{zero, zero};
+        add_term(a, sb_load(q1 + k, m)); add_term(a, sb_load(q2 + k, m)); add_term(a, sb_load(p0lo + k, m));
+        n1_term(a, sb_load(n1 + k, m & lanes_below(nl - k)));
+        return a;
+    };
+    auto ys = [&](int64_t k, __mmask8 m) __attribute__((always_inline)) {   // lane 2s+k
+        split a{zero, zero};
+        add_term(a, sb_load(q1 + k, m)); add_term(a, sb_load(q2 + k, m));
+        add_term(a, sb_load(pihi + k, m & lanes_below(hi - k)));
+        n1_term(a, sb_load(n1 + S + k, m & lanes_below(nl - S - k)));
+        return a;
+    };
+    // carries out of the last x and y lanes, broadcast (lane 7 enters the next region's first lane)
+    const int64_t kl = (S - 1) & ~int64_t(7);
+    const sb_vec at = sb_set1_64((S - 1) & 7);
+    sb_vec hx = zero, hy = sb_perm64(at, carry(xs(kl, lanes_below(S - kl))));
+    const sb_vec hu0 = sb_perm64(at, carry(ys(kl, lanes_below(S - kl))));
+    int64_t full = S < hi ? S : hi;
+    if(nl - S < full) full = nl - S;
+    int64_t k = 0;
+    for(; k + 8 <= full; k += 8){
+        split t{zero, zero};
+        add_term(t, sb_load(q1 + k)); add_term(t, sb_load(q2 + k));
+        split x = t, y = t;
+        add_term(x, sb_load(p0lo + k)); n1_term(x, sb_load(n1 + k));
+        add_term(y, sb_load(pihi + k)); n1_term(y, sb_load(n1 + S + k));
+        const sb_vec cx = carry(x), cy = carry(y);
+        sb_store(q1 + k, out(x, cx, hx));
+        sb_store(q2 + k, out(y, cy, hy));
+        hx = cx; hy = cy;
+    }
+    for(; k < S; k += 8){
+        const __mmask8 m = lanes_below(S - k);
+        const split x = xs(k, m), y = ys(k, m);
+        const sb_vec cx = carry(x), cy = carry(y);
+        sb_store(q1 + k, out(x, cx, hx), m);
+        sb_store(q2 + k, out(y, cy, hy), m);
+        hx = cx; hy = cy;
+    }
+    // lanes 3s+j: pinf[s+j] + pinf[2s+j] -/+ n1[2s+j], summed for j < J, lane J-1 keeps its high part
+    int64_t J = hi - S > nl - 2 * S ? hi - S : nl - 2 * S;
+    J = J > 0 ? J + 1 : 1;
+    if(J > hi) J = hi;
+    sb_vec hu = hu0;
+    for(int64_t j = 0; j < J; j += 8){
+        const __mmask8 m = lanes_below(J - j);
+        split u{zero, zero};
+        add_term(u, sb_load(pihi + j, m));
+        add_term(u, sb_load(pihi + S + j, m & lanes_below(hi - S - j)));
+        n1_term(u, sb_load(n1 + 2 * S + j, m & lanes_below(nl - 2 * S - j)));
+        const sb_vec cu = carry(u);
+        sb_vec o = out(u, cu, hu);
+        if(j + 8 >= J)                                 // lane J-1 keeps its high part
+            o = sb__fn(mask_add_epi64)(o, (__mmask8)(1u << (J - 1 - j)), o, sb_slli(cu, 52));
+        sb_store(q2 + S + j, o, m);
+        hu = cu;
+    }
+}
+
 // Karatsuba recomposition: r = p0 + (p0 + pinf -/+ n1) B^s + pinf B^2s with p0 = r[0,2s),
 // pinf = r[2s, 2s+vinf), n1 (n1_len digits) added when add, else subtracted. cls is the
-// children's combined class, cls_p0 point_0's. Returns the result's class.
+// children's combined class. Returns the result's class, always 1: class-0 children allow
+// pure nc recomposition (lanes up to 3*L0); a class-1 child (one more nc level would breach
+// the lane budget) takes the reducing pass, which leaves [s, top) small and signed and keeps
+// p0's lanes in [0, s). v4 (mulspeed F1): the reducing pass replaced three add_nc passes and
+// a canonicalizing fold (session mul-v4_kara 1.1: 0.91..0.96 from 182 limbs).
 static inline int u52_kara_recompose(sb_pvec r, uint64_t split_limbs, uint64_t vinf_len, sb_pvec point_n1,
-                                     uint64_t n1_len, bool add, int cls, int cls_p0, uint64_t total){
-    sb_pvec point_0   = r;
-    sb_pvec point_mid = u52_pvec_add(r, split_limbs);
-    sb_pvec point_inf = u52_pvec_add(r, split_limbs * 2);
-    // Alternating contract: fold only when a child is class-1 (its lanes can
-    // reach 3*L0, so one more nc level would breach the budget); class-0
-    // children allow pure nc recomposition, returning class 1. Either way the
-    // fold, when needed, is the final operand application over [split, top)
-    // -- never a standalone pass. Budget: fold internals <= 9*L0, which the
-    // tuner's T22 <= 112 clamp keeps under 2^63.
+                                     uint64_t n1_len, bool add, int cls){
+    uint64_t *rd = (uint64_t *)(void *)r;
+    const uint64_t *n1d = (const uint64_t *)(const void *)point_n1;
     if(!cls){
-        uint64_t *rd = (uint64_t *)(void *)r;
-        const uint64_t *n1d = (const uint64_t *)(const void *)point_n1;
         if(add) u52_kara_combine_nc<true>(rd, split_limbs, vinf_len, n1d, n1_len);
         else    u52_kara_combine_nc<false>(rd, split_limbs, vinf_len, n1d, n1_len);
-        return 1;
+    } else {
+        if(add) u52_kara_combine_reduce<true>(rd, split_limbs, vinf_len, n1d, n1_len);
+        else    u52_kara_combine_reduce<false>(rd, split_limbs, vinf_len, n1d, n1_len);
     }
-    // point_n1 = point_0 + point_inf - mid
-    // which means that mid = point_0 + point_inf - point_n1
-    // note that mid is guaranteed >= 0, so the subtraction doesn't need compare
-    add_nc_52(point_inf, point_mid, point_inf, split_limbs);
-    add_nc_52(point_mid, point_inf, point_0, split_limbs);
-    if(vinf_len > split_limbs){
-        add_nc_52(point_inf, point_inf, u52_pvec_add(point_inf, split_limbs), vinf_len - split_limbs);
-    }
-    if(n1_len && !add)
-        u52_fold_sub_canon(point_mid, (sb_cpvec)point_n1, n1_len, total - split_limbs);
-    else
-        u52_fold_add_canon(point_mid, (sb_cpvec)point_n1, n1_len, total - split_limbs);
-    // The fold canonicalizes [split, top) only; [0, split) keeps point_0's
-    // lanes, so the OUTPUT class is point_0's class. (At >= 3 composite
-    // levels point_0 is class-1: returning 0 here once sent signed lanes
-    // into the positive-chain boundary encode -- caught by the GMP
-    // differential at 532x426 u64 limbs.)
-    return cls_p0;
+    return 1;
 }
 
 static inline int mul_u52_karatsuba(sb_pvec r, sb_cpvec a, sb_cpvec b, uint64_t an, uint64_t bn, scratch *s) {
@@ -385,10 +454,9 @@ static inline int mul_u52_karatsuba(sb_pvec r, sb_cpvec a, sb_cpvec b, uint64_t 
     if(n1_len){
         cls |= mul_u52_dispatch(point_n1, a_n1, b_n1, (uint64_t)sa_len, (uint64_t)sb_len, s);
     }
-    const int cls_p0 = mul_u52_dispatch(point_0, a, b, split_limbs, split_limbs, s);
-    cls |= cls_p0;
+    cls |= mul_u52_dispatch(point_0, a, b, split_limbs, split_limbs, s);
     cls |= mul_u52_dispatch(point_inf, a1, b1, a1_len, b1_len, s);
-    return u52_kara_recompose(r, split_limbs, a1_len + b1_len, point_n1, n1_len, flag, cls, cls_p0, an + bn);
+    return u52_kara_recompose(r, split_limbs, a1_len + b1_len, point_n1, n1_len, flag, cls);
 }
 
 // Squares: same digits and class contract as mul_u52_* on (a, a), from the square entry
@@ -428,15 +496,14 @@ static inline int sqr_u52_karatsuba(sb_pvec r, sb_cpvec a, uint64_t n, scratch *
     const uint64_t n1_len = sa_len ? 2 * (uint64_t)sa_len : 0;
     int cls = 0;
     if(n1_len) cls |= sqr_u52_dispatch(point_n1, a_n1, (uint64_t)sa_len, s);
-    const int cls_p0 = sqr_u52_dispatch(point_0, a, split_limbs, s);
-    cls |= cls_p0;
+    cls |= sqr_u52_dispatch(point_0, a, split_limbs, s);
     cls |= sqr_u52_dispatch(point_inf, a1, a1_len, s);
     if(cls){
         u52_sqr_combine_reduce((uint64_t *)(void *)r, split_limbs, 2 * a1_len,
                                (const uint64_t *)(const void *)point_n1, n1_len);
         return 1;
     }
-    return u52_kara_recompose(r, split_limbs, 2 * a1_len, point_n1, n1_len, false, 0, 0, 2 * n);
+    return u52_kara_recompose(r, split_limbs, 2 * a1_len, point_n1, n1_len, false, 0);
 }
 
 // Karatsuba squares at every recursive size: through the u52 range they beat the
