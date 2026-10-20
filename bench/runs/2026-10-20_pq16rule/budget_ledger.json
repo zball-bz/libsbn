@@ -6,6 +6,30 @@
     "spec": "mul-v4-service-1020b",
     "spent_s": 9.48,
     "t": 1792463297.7069485
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-service-1020c",
+    "spent_s": 7.46,
+    "t": 1792463723.7560692
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-service-1020c",
+    "spent_s": 21.47,
+    "t": 1792463750.0367327
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-service-1020c",
+    "spent_s": 11.47,
+    "t": 1792463775.7615535
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-service-1020c",
+    "spent_s": 11.45,
+    "t": 1792463790.2580369
    }
   ],
   "total_s": 120.0

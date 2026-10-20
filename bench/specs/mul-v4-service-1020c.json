@@ -1,0 +1,67 @@
+{
+ "name": "mul-v4-service-1020c",
+ "operations": [
+  "mul",
+  "sqr"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_mul_v4",
+ "impls": {
+  "v4.service": {
+   "lib": "libsbn",
+   "ver": "v4-1020c",
+   "code": "a52161b349965dfd",
+   "desc": "libsbn v4 step 2a, default tuning table re-measured with warm samples (36d4999; v4-1020b had a table timed cold, which misjudged classic PQ16 at powers of two): above the S tier the route reads the measured tables (u52, a PQ16 shape or NTT48 by an+bn; M tier to total 114687; short sides by measured bounds); dense PQ16 envelope (301 shapes at < 0.25); measured where the route changed (n >= 128)",
+   "min": 128,
+   "max": 131072,
+   "arena": false,
+   "model": [
+    [
+     1,
+     1e-08
+    ],
+    [
+     64,
+     3e-07
+    ],
+    [
+     2048,
+     4e-05
+    ],
+    [
+     24576,
+     0.0014
+    ],
+    [
+     149263,
+     0.012
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1"
+  }
+ ],
+ "grid": {
+  "min": 128,
+  "max": 131072,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "gate": [
+  70,
+  58
+ ],
+ "seed": 20261017,
+ "budget_s": 120,
+ "method_key": "mul-v4-service",
+ "method_budget_s": 120,
+ "tags": [
+  "v4-step2"
+ ]
+}
