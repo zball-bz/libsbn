@@ -25,7 +25,6 @@ static void observe_pairs(size_t limb, const double *o0, const double *o1);
 static void observe_one(size_t k, double x);
 #define PQ16_COEFFICIENT_OBSERVER ::observe_pairs
 #define VX_COEFFICIENT_OBSERVER ::observe_one
-#define RAC_COEFFICIENT_OBSERVER ::observe_one
 #include "core/pq16.cpp"
 #include "gen/pq16_envelope.hpp"
 #include "gen/pq16_fold.hpp"
@@ -218,7 +217,7 @@ run_result run_cyclic(pq16_shape s, size_t an, size_t bn, unsigned pattern) {
     return {worst_error, bad, missing, out_of_range, equal};
 }
 
-const char *recipe_name(Recipe r) { return r == Recipe::PfaPQ ? "pfa" : r == Recipe::CooleyTukeyPQ ? "ct" : "rac"; }
+const char *recipe_name(Recipe r) { return r == Recipe::PfaPQ ? "pfa" : "ct"; }
 
 // The lengths of a shape, each kept only if the shape supports it: per-operand capacity and one
 // and two limbs short, the exact capacity with complete top digits, the unbalanced 2an-1 x 1,
@@ -355,7 +354,7 @@ std::vector<pq16_shape> codec_shapes(size_t n) {
     for (unsigned bits = 16; bits <= 20; ++bits)
         for (bool bal : {false, true})
             for (unsigned m : {1u, 3u, 5u, 7u})
-                for (Recipe r : {Recipe::PfaPQ, Recipe::CooleyTukeyPQ, Recipe::RightAngle})
+                for (Recipe r : {Recipe::PfaPQ, Recipe::CooleyTukeyPQ})
                     for (unsigned b = 64; b <= (1u << 18); b *= 2) {
                         const pq16_shape s{m * b, b, m, false, r, bits, bal};
                         if (sbn4::core::pq16::supported(s, n, n, 1)) { out.push_back(s); break; }

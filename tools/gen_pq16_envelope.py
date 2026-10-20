@@ -29,7 +29,7 @@ SUMMARY = ROOT / 'docs/proofs/pq16-envelope/summary.md'
 CYCLIC = ROOT / 'docs/proofs/pq16-envelope/cyclic.jsonl.gz'
 FOLD_HEADER = ROOT / 'src/gen/pq16_fold.hpp'
 CYCLIC_SUMMARY = ROOT / 'docs/proofs/pq16-envelope/cyclic-summary.md'
-RECIPE = {'pfa': 0, 'ct': 1, 'rac': 2}
+RECIPE = {'pfa': 0, 'ct': 1}   # right-angle ('rac') dropped 2026-10-20: its records stay as history, never admitted
 THRESHOLD = 0.25
 SWEEP_TOP = 50   # the cyclic sweep's last total: 32/64 of a ring past it (tests/gate/pq16_envelope.cpp --cyclic)
 
@@ -42,12 +42,14 @@ def load():
     shapes = {}
     for line in gzip.open(SWEEP, 'rt'):
         r = json.loads(line)
+        if r['recipe'] not in RECIPE:
+            continue
         s = shapes.setdefault(key(r), {'shape': r, 'runs': [], 'skip': r.get('skip')})
         if 'skip' not in r:
             s['runs'].append(r)
     for line in gzip.open(GRID, 'rt'):
         r = json.loads(line)
-        if key(r) in shapes:
+        if r['recipe'] in RECIPE and key(r) in shapes:
             r['an'] = r['bn'] = r['n']
             shapes[key(r)]['runs'].append(r)
     return shapes
@@ -185,7 +187,8 @@ def render_cyclic_summary(ranges):
 
 def render_summary(shapes):
     out = ['# PQ16 包络扫描摘要', '',
-           '由 `tools/gen_pq16_envelope.py` 从 `sweep.jsonl.gz` 和 `grid.jsonl.gz` 生成，不要手改。阈值：最坏系数误差 < 0.25（严格）。', '',
+           '由 `tools/gen_pq16_envelope.py` 从 `sweep.jsonl.gz` 和 `grid.jsonl.gz` 生成，不要手改。阈值：最坏系数误差 < 0.25（严格）。'
+           '直角配方（rac）2026-10-20 移除，记录留在文件里，不再列出。', '',
            '| 配方 | 位数 | 平衡 | 基数 | N | 最坏误差 | 最坏的运行（an × bn，模式） | 结论 |', '|---|---|---|---|---|---|---|---|']
     admitted = rejected = skipped = 0
     for k in sorted(shapes, key=lambda k: (k[2], k[3], k[4], k[1], k[0])):

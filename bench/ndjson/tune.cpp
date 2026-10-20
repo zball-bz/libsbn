@@ -130,7 +130,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc < 3 || std::strcmp(argv[1], "run")) {
-        std::fprintf(stderr, "usage: tune run OUT.bin [rounds=R] [sample=US] [calls=K] [nofold] [mullofull] [norac] | tune show BLOB\n");
+        std::fprintf(stderr, "usage: tune run OUT.bin [rounds=R] [sample=US] [calls=K] [nofold] [mullofull] | tune show BLOB\n");
         return 2;
     }
     sbn4::region reg;
@@ -144,7 +144,6 @@ int main(int argc, char **argv) {
         else if (!std::strncmp(argv[i], "calls=", 6)) o.min_calls = unsigned(std::strtoul(argv[i] + 6, nullptr, 10));
         else if (!std::strcmp(argv[i], "nofold")) o.fold = false;
         else if (!std::strcmp(argv[i], "mullofull")) o.mullo_kernels = false;
-        else if (!std::strcmp(argv[i], "norac")) o.right_angle = false;
         else {
             std::fprintf(stderr, "tune: unknown option %s\n", argv[i]);
             return 2;

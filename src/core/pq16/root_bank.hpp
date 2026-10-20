@@ -98,34 +98,6 @@ constexpr auto make_pq(){
     return out;
 }
 alignas(128) extern const std::array<double,pq_branch/2> pq;
-// Small right-angle transforms need an odd-radix twist in addition to the
-// common power-of-two roots. Publish exactly the W1 execution-shape band.
-template<unsigned M,unsigned Lg>constexpr auto make_rac(){
-    constexpr unsigned n=1u<<Lg,N=M*n;std::array<double,2*N> out{};
-    for(unsigned b=0;b<M;++b)for(unsigned j=0;j<n;++j){
-        const auto w=rational_root(uint64_t(4*b+(M%4)*M)*j,4*uint64_t(N));
-        const size_t at=2*size_t(b)*n+2*(j&~7u)+(j&7u);out[at]=w.re;out[at+8]=w.im;
-    }
-    return out;
-}
-template<unsigned M,unsigned Lg>alignas(128) extern const std::array<double,2*M*(1u<<Lg)> rac;
-#define SBN4_RAC_EXTERN(M,L) extern template const std::array<double,2*M*(1u<<L)> rac<M,L>;
-#define SBN4_RAC_EXTERN_BAND(M) SBN4_RAC_EXTERN(M,6) SBN4_RAC_EXTERN(M,7) SBN4_RAC_EXTERN(M,8) SBN4_RAC_EXTERN(M,9) SBN4_RAC_EXTERN(M,10) SBN4_RAC_EXTERN(M,11)
-SBN4_RAC_EXTERN_BAND(3) SBN4_RAC_EXTERN(3,12)
-SBN4_RAC_EXTERN_BAND(5) SBN4_RAC_EXTERN(5,12)
-SBN4_RAC_EXTERN_BAND(7)
-#undef SBN4_RAC_EXTERN_BAND
-#undef SBN4_RAC_EXTERN
-template<unsigned M>inline const double *rac_twiddle(unsigned n){
-    switch(n){case 64:return rac<M,6>.data();case 128:return rac<M,7>.data();
-    case 256:return rac<M,8>.data();case 512:return rac<M,9>.data();
-    case 1024:return rac<M,10>.data();case 2048:return rac<M,11>.data();
-    case 4096:if constexpr(M!=7)return rac<M,12>.data();else return nullptr;
-    default:return nullptr;}
-}
-inline const double *rac_twiddle(unsigned M,unsigned n){
-    switch(M){case 3:return rac_twiddle<3>(n);case 5:return rac_twiddle<5>(n);case 7:return rac_twiddle<7>(n);default:return nullptr;}
-}
 // The same CT cross-roots serve every supported digit width. Publish the
 // cache-sized band once; larger transforms use the ordinary arena builder.
 template<unsigned M,unsigned Lg>constexpr auto make_ct(){
@@ -179,8 +151,7 @@ inline const double *ct_fine_twiddle(unsigned M,unsigned n){
 }
 inline constexpr size_t ct_fine_bytes=16*(2+4+6)*(8+8+8+16+32);
 // Two stage kinds at 64..131072 plus the prefix-stable PQ table.
-inline constexpr size_t rac_bytes=16*((3+5)*(8192-64)+7*(4096-64));
 inline constexpr size_t ct_bytes=16*(2+4+6)*(8192-128);
 inline constexpr size_t stage_words=((1u<<compact_min_log2)-64)+((2*branch)-(1u<<compact_min_log2))/2;
-inline constexpr size_t bytes=2*stage_words*sizeof(double)+sizeof(Stage<pq_max_log2>)+sizeof(pq)+rac_bytes+ct_bytes+ct_fine_bytes;
+inline constexpr size_t bytes=2*stage_words*sizeof(double)+sizeof(Stage<pq_max_log2>)+sizeof(pq)+ct_bytes+ct_fine_bytes;
 }

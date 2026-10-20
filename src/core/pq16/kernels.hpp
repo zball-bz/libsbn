@@ -5,17 +5,18 @@
 #include <cstddef>
 #include <cstdint>
 namespace sbn4::core::pq16 {
-enum class Recipe : uint8_t {PfaPQ=0,CooleyTukeyPQ=1,RightAngle=2};
+// v4 (2026-10-20): the right-angle recipe (2) was dropped: it saved PQ's Hermitian pairing in the
+// pointwise but paid a twist in the forward and emit, had 1.6x the error on structured inputs (half
+// the admitted range) and lost on powers of two; a table without it cost 0.2 % overall
+// (bench/runs/2026-10-20_racpq).
+enum class Recipe : uint8_t {PfaPQ=0,CooleyTukeyPQ=1};
 // balanced: locally signed digits (wide codec only)
 struct Shape {uint32_t nfull,branch,radix;bool centered;Recipe recipe=Recipe::PfaPQ;unsigned bits=16;bool balanced=false;};
-// Geometry remains separate from the supported execution recipe. 16-bit odd
-// radix at W1 up to N=20480 runs the right-angle recipe (v3 2026-09-08 public
-// scan: -4.1% at those 21 lengths; M3 24576 / M7 28672 stayed 1-3% faster
-// on PFA and keep it). pow2 keeps the fused PQ pipeline, wider teams and the
-// centered band keep PFA. CT/PQ remains the wide-codec recipe.
+// Geometry remains separate from the supported execution recipe (v3's offline choice; the
+// measured tables decide in v4). pow2 keeps the fused PQ pipeline, wider teams and the centered
+// band keep PFA. CT/PQ remains the wide-codec recipe.
 constexpr Shape execution_shape(Shape s,unsigned workers) noexcept {
-    if(workers==1&&!s.centered&&s.bits==16&&s.radix!=1&&s.nfull<=20480)s.recipe=Recipe::RightAngle;
-    else s.recipe=workers==1&&!s.centered&&s.nfull>=2048&&s.nfull<=32768&&
+    s.recipe=workers==1&&!s.centered&&s.nfull>=2048&&s.nfull<=32768&&
         (s.radix==5||(s.radix==7&&s.branch<=2048))?
         Recipe::CooleyTukeyPQ:Recipe::PfaPQ;
     return s;

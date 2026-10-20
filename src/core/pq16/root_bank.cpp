@@ -16,15 +16,6 @@ SBN4_ROOT_STAGE_DEFINE(15) SBN4_ROOT_STAGE_DEFINE(16) SBN4_ROOT_STAGE_DEFINE(17)
 template const Stage<18> stage<18,false>;
 alignas(128) constinit const std::array<double,pq_branch/2> pq=make_pq();
 template<unsigned M,unsigned Lg>
-alignas(128) constinit const std::array<double,2*M*(1u<<Lg)> rac=make_rac<M,Lg>();
-#define SBN4_RAC_DEFINE(M,L) template const std::array<double,2*M*(1u<<L)> rac<M,L>;
-#define SBN4_RAC_DEFINE_BAND(M) SBN4_RAC_DEFINE(M,6) SBN4_RAC_DEFINE(M,7) SBN4_RAC_DEFINE(M,8) SBN4_RAC_DEFINE(M,9) SBN4_RAC_DEFINE(M,10) SBN4_RAC_DEFINE(M,11)
-SBN4_RAC_DEFINE_BAND(3) SBN4_RAC_DEFINE(3,12)
-SBN4_RAC_DEFINE_BAND(5) SBN4_RAC_DEFINE(5,12)
-SBN4_RAC_DEFINE_BAND(7)
-#undef SBN4_RAC_DEFINE_BAND
-#undef SBN4_RAC_DEFINE
-template<unsigned M,unsigned Lg>
 alignas(128) constinit const std::array<double,2*(M-1)*(1u<<Lg)> ct=make_ct<M,Lg>();
 #define SBN4_CT_DEFINE(M,L) template const std::array<double,2*(M-1)*(1u<<L)> ct<M,L>;
 #define SBN4_CT_DEFINE_BAND(M) SBN4_CT_DEFINE(M,7) SBN4_CT_DEFINE(M,8) SBN4_CT_DEFINE(M,9) SBN4_CT_DEFINE(M,10) SBN4_CT_DEFINE(M,11) SBN4_CT_DEFINE(M,12)
@@ -38,5 +29,5 @@ alignas(128) constinit const decltype(make_ct_fine<M,Lg>()) ct_fine=make_ct_fine
 SBN4_CT_FINE_BAND(3) SBN4_CT_FINE_BAND(5) SBN4_CT_FINE_BAND(7)
 #undef SBN4_CT_FINE_BAND
 #undef SBN4_CT_FINE_DEFINE
-static_assert(rac_bytes==1491968&&ct_bytes==1548288&&ct_fine_bytes==13824&&bytes==7771648);
+static_assert(ct_bytes==1548288&&ct_fine_bytes==13824&&bytes==7771648-1491968);   // the right-angle twists (1491968 B) went 2026-10-20
 }

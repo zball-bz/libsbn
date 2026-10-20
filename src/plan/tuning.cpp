@@ -115,7 +115,7 @@ template <class K, class T> bool check_table(const key_table<K, T> &t) {
 
 bool admitted(const tune_entry &e) {
     if (e.radix != 1 && e.radix != 3 && e.radix != 5 && e.radix != 7) return false;
-    if (e.recipe > 2 || (e.bits & 0x7f) < 16 || (e.bits & 0x7f) > 20 || e.nfull % e.radix) return false;
+    if (e.recipe > 1 || (e.bits & 0x7f) < 16 || (e.bits & 0x7f) > 20 || e.nfull % e.radix) return false;
     const uint32_t branch = e.nfull / e.radix;
     return branch && !(branch & (branch - 1));
 }

@@ -76,7 +76,7 @@ std::string family_name(pq16_family f) {
 }
 
 std::string shape_name(pq16_shape s) {
-    const char *r = s.recipe == Recipe::PfaPQ ? "pfa" : s.recipe == Recipe::CooleyTukeyPQ ? "ct" : "rac";
+    const char *r = s.recipe == Recipe::PfaPQ ? "pfa" : "ct";
     char out[64];
     std::snprintf(out, sizeof out, "%s-%u%c-M%u-%u", r, s.bits, s.balanced ? 'b' : 'u', s.radix, s.nfull);
     return out;
@@ -232,7 +232,7 @@ std::vector<pq16_shape> codec_shapes(size_t n) {
     for (unsigned bits = 16; bits <= 20; ++bits)
         for (bool bal : {false, true})
             for (unsigned m : {1u, 3u, 5u, 7u})
-                for (Recipe r : {Recipe::PfaPQ, Recipe::CooleyTukeyPQ, Recipe::RightAngle})
+                for (Recipe r : {Recipe::PfaPQ, Recipe::CooleyTukeyPQ})
                     for (unsigned b = 64; b <= (1u << 18); b *= 2) {
                         const pq16_shape s{m * b, b, m, false, r, bits, bal};
                         if (sbn4::core::pq16_code_supported(s, n, n)) { out.push_back(s); break; }

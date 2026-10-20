@@ -11,12 +11,9 @@ namespace sbn4::core::pq16 {
 // Source and fit receipt: results/variable_fft_2026-09-08/fit.json.
 // constexpr: evaluated at compile time for shapes up to 8192 points (no logarithm), e.g. the query floor table.
 constexpr double native_cost(Shape s,size_t an,size_t bn) noexcept {
-    // Right-angle (2026-09-08): costed as CT/PQ times the measured geomean, 0.955
-    // for 16-bit odd radix (N<=20480) and 0.97 for the wide codec inside its
-    // envelope (results/rac_2026-09-08); refit pending.
     // Wide M7: no gain at branch 512 (939: +1.6%), 1-4% faster from branch 1024 with the
     // odd-radix branch plan (1878/3597/3756, results/wide_kernels_2026-09-08/recheck*).
-    const double rac=s.recipe==Recipe::RightAngle?(s.bits>16?(s.radix==7?(s.branch>=1024?0.985:1.):0.97):0.955):1.;if(s.recipe==Recipe::RightAngle)s.recipe=Recipe::CooleyTukeyPQ;
+    const double rac=1.;   // v4: the right-angle factor (0.955..1) went with the recipe, 2026-10-20
     // Balanced digits (2026-09-08): signed decode adds ~0.05 ns per point and forward (provisional, refit pending).
     const double bal=s.balanced?0.10:0.;
     const double N=s.nfull;const unsigned M=s.radix;const bool ct=s.recipe==Recipe::CooleyTukeyPQ,wide=s.bits>16;

@@ -59,31 +59,9 @@
    ]
   },
   {
-   "output": "src/core/pq16/rac.hpp",
-   "v3_source": "/home/dev/bigint/libsbn_v3/src/backend/pq16/rac.hpp",
-   "v3_sha256": "a576af3f15b49e9c21c2000bb9304aa51fdf793aa64ad90ef86b8bf92d3f0357",
-   "changes": [
-    "namespace sbn::v3::pq16 -> sbn4::core::pq16",
-    "include paths",
-    "require/fatal/assert -> SBN4_REQUIRE (preconditions) / SBN4_INVARIANT (numerical and lifetime invariants)",
-    "Frame/FrameMark -> sbn4::frame/frame_scope"
-   ]
-  },
-  {
    "output": "src/core/pq16/variable.hpp",
    "v3_source": "/home/dev/bigint/libsbn_v3/src/backend/pq16/variable.hpp",
    "v3_sha256": "d0ff0db06e6e5abdd8704a7c4376d396ae7976a67877f40e5f0ea3a7791d4798",
-   "changes": [
-    "namespace sbn::v3::pq16 -> sbn4::core::pq16",
-    "include paths",
-    "require/fatal/assert -> SBN4_REQUIRE (preconditions) / SBN4_INVARIANT (numerical and lifetime invariants)",
-    "Frame/FrameMark -> sbn4::frame/frame_scope"
-   ]
-  },
-  {
-   "output": "src/core/pq16/rac_wide.hpp",
-   "v3_source": "/home/dev/bigint/libsbn_v3/src/backend/pq16/rac_wide.hpp",
-   "v3_sha256": "6ebae0e7ebd6d67048b5770b472d0d392ae2d8e8f9255ab03dc417cb186c6851",
    "changes": [
     "namespace sbn::v3::pq16 -> sbn4::core::pq16",
     "include paths",
