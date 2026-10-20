@@ -124,7 +124,7 @@ template<unsigned M>static inline void ct_pointwise(double *A,double *B,const Ct
             else if(gl&1){pq16_ileaf128_run(L+128*size_t(gl-1),128,pl);pq16_ileaf128_run(R+128*size_t(gr),128,pl);}}
     }
 }
-template<unsigned M,bool Cyclic=false>static inline bool ct_emit(uint64_t *r,size_t size,double *data,const CtTables &t){
+template<unsigned M>static inline bool ct_emit(uint64_t *r,size_t size,double *data,const CtTables &t,bool cyclic){
     const unsigned n=t.shape.branch;q_chain chains[M]{};
     for(unsigned j=0;j<n;j+=16){alignas(64) double stage[M][32];
         for(unsigned u=0;u<2;++u){qcv x[M],y[M];for(unsigned b=0;b<M;++b){
@@ -134,16 +134,18 @@ template<unsigned M,bool Cyclic=false>static inline bool ct_emit(uint64_t *r,siz
             const auto q=q_pack2<true>(q_ld(stage[s]),q_ld(stage[s]+16),off);const auto out=q_chain_step(chains+s,q);
             if(off<size)q_st_tail(r+off,out,int64_t(size-off));}
     }
-    if constexpr(Cyclic)return q_chains_close_cyc(r,size,chains,M,n/2);
+    if(cyclic)return q_chains_close_cyc(r,size,chains,M,n/2);
     else return q_chains_close(r,size,chains,M,n/2);
 }
-template<unsigned M,bool Cyclic=false>static inline bool ct_multiply(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const CtTables &t,frame &f){
+// One instance per radix for the linear product and the ring (cyclic: a run-time flag, see vx_emit);
+// not inlined, so the two callers share it.
+template<unsigned M>[[gnu::noinline]] static bool ct_multiply(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const CtTables &t,frame &f,bool cyclic=false){
     // Recipe query proves non-centered LIN and N<=32768, hence narrow pack.
     const bool square=a==b && an==bn;
     const unsigned n=t.shape.branch,N=t.shape.nfull;frame_scope mark(f);double *A,*B;pq16_spectra(f.take((square?16:32)*size_t(N)+PQ16_SPECTRA_SLACK),N,square,&A,&B);
     if(!square)ct_forward<M>(B,b,bn,t);
     ct_forward<M>(A,a,an,t);ct_pointwise<M>(A,B,t);
     for(unsigned s=0;s<M;++s)pq16_odd_inv(A+2*size_t(s)*n,n,t.core);
-    return ct_emit<M,Cyclic>(r,Cyclic?N/2:an+bn,A,t);
+    return ct_emit<M>(r,cyclic?N/2:an+bn,A,t,cyclic);
 }
 }

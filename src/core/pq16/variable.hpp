@@ -251,12 +251,15 @@ template<unsigned B,bool S>struct vx_fronts {
         else return q_chains_close(target.r,int64_t(target.size),ch,fronts,limbs_front)!=0;
     }
 };
-template<unsigned M,unsigned B,bool S=false,bool Cyclic=false>static inline bool vx_emit(uint64_t *r,size_t size,double *data,const CtTables &t,uint64_t *tail,unsigned coefficient_terms=0){
+// cyclic: emit the ring (no front bias injection, cyclic close). A run-time flag: it changes only
+// the set-up and the close, so the ring shares the linear product's code (v4 2026-10-20; as a
+// template flag it duplicated every wide emit, ~300 KB).
+template<unsigned M,unsigned B,bool S=false>static inline bool vx_emit(uint64_t *r,size_t size,double *data,const CtTables &t,uint64_t *tail,unsigned coefficient_terms,bool cyclic){
     const unsigned n=t.shape.branch,fronts=M==1?4:M,len=M==1?n/4:n;const auto *pl=t.core;q_chain chains[fronts]{};
     const size_t limbs_front=size_t(len)*B/32;
     // Cyclic support can exceed half the period. Bound the coefficient by
     // its actual shorter digit support, including the appended carry digit.
-    vx_fronts<B,S> fr(r,size,tail,fronts,limbs_front,coefficient_terms?coefficient_terms:t.shape.nfull);if constexpr(!Cyclic)fr.init(chains[0]);
+    vx_fronts<B,S> fr(r,size,tail,fronts,limbs_front,coefficient_terms?coefficient_terms:t.shape.nfull);if(!cyclic)fr.init(chains[0]);
     const bool compact=pq16_twc(n);const double *tw=pl->tw22[__builtin_ctz(n)];
     for(unsigned j=0;j<len;j+=32){qcv v[fronts][4];
         if constexpr(M==1){for(unsigned u=0;u<4;u+=2){qcv w1,w2,w3,w4;pq16_tw22_get(tw,compact,&w1,&w2,&w3,&w4);tw+=pq16_tw_step(compact);
@@ -271,20 +274,20 @@ template<unsigned M,unsigned B,bool S=false,bool Cyclic=false>static inline bool
     // In a complete cyclic period the signed-digit bias sums to
     // m*(2^(64*size)-1), hence is already zero modulo the ring. Do not
     // inject the linear recipe's compensating m at front 0.
-    if constexpr(Cyclic)return q_chains_close_cyc(r,int64_t(size),chains,fronts,limbs_front)!=0;
-    else return fr.close(chains,fronts,limbs_front);
+    if(cyclic)return q_chains_close_cyc(r,int64_t(size),chains,fronts,limbs_front)!=0;
+    return fr.close(chains,fronts,limbs_front);
 }
 // tail staging limbs of the signed emit: one front, one 64-digit block, the next front's 16-limb spill window
 static inline size_t vx_tail_limbs(Shape s){return (size_t(s.radix==1?s.branch/4:s.branch)*s.bits)/32+s.bits+24;}
-template<unsigned M,unsigned B,bool S=false,bool Cyclic=false>static inline bool vx_multiply(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const CtTables &t,frame &f){
+template<unsigned M,unsigned B,bool S=false>static inline bool vx_multiply(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const CtTables &t,frame &f,bool cyclic=false){
     const bool square=a==b && an==bn;
     const unsigned n=t.shape.branch,N=t.shape.nfull;frame_scope mark(f);double *A,*D;pq16_spectra(f.take((square?16:32)*size_t(N)+PQ16_SPECTRA_SLACK),N,square,&A,&D);
-    uint64_t *tail=nullptr;if constexpr(S&&!Cyclic)tail=f.template take<uint64_t>(vx_tail_limbs(t.shape));
+    uint64_t *tail=nullptr;if(S&&!cyclic)tail=f.template take<uint64_t>(vx_tail_limbs(t.shape));
     if(!square)vx_forward<M,B,S>(D,b,bn,t);
     vx_forward<M,B,S>(A,a,an,t);
     ct_pointwise<M>(A,D,t);
     for(unsigned s=0;s<M;++s){double *p=A+2*size_t(s)*n;if constexpr(M!=1)pq16_odd_inv(p,n,t.core);else pq16_inv_r8_only(p,n,t.core);}
-    return vx_emit<M,B,S,Cyclic>(r,Cyclic?size_t(N)*B/32:an+bn,A,t,tail,
-        Cyclic?unsigned(std::max<size_t>(N,64*std::min(an,bn)/B+1)):N);
+    return vx_emit<M,B,S>(r,cyclic?size_t(N)*B/32:an+bn,A,t,tail,
+        cyclic?unsigned(std::max<size_t>(N,64*std::min(an,bn)/B+1)):N,cyclic);
 }
 }

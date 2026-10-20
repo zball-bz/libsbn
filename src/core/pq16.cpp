@@ -123,18 +123,21 @@ Tables *prepare(frame &frame,Shape s) noexcept {
     if(s.recipe==Recipe::CooleyTukeyPQ)p->ct=ct_prepare(frame,p->plan,s);
     return p;
 }
-template<unsigned B,bool S>static bool multiply_variable(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const CtTables &t,frame &f){
-    switch(t.shape.radix){case 1:return vx_multiply<1,B,S>(r,a,an,b,bn,t,f);case 3:return vx_multiply<3,B,S>(r,a,an,b,bn,t,f);case 5:return vx_multiply<5,B,S>(r,a,an,b,bn,t,f);case 7:return vx_multiply<7,B,S>(r,a,an,b,bn,t,f);}return false;
+// The wide codecs' linear product and ring (cyclic) share one instance per (bits, sign): not
+// inlined into either caller.
+template<unsigned B,bool S>[[gnu::noinline]] static bool multiply_variable(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const CtTables &t,frame &f,bool cyclic){
+    switch(t.shape.radix){case 1:return vx_multiply<1,B,S>(r,a,an,b,bn,t,f,cyclic);case 3:return vx_multiply<3,B,S>(r,a,an,b,bn,t,f,cyclic);
+        case 5:return vx_multiply<5,B,S>(r,a,an,b,bn,t,f,cyclic);case 7:return vx_multiply<7,B,S>(r,a,an,b,bn,t,f,cyclic);}return false;
 }
 // wide codec dispatch: bits 17..20 unsigned or balanced, 16-bit balanced (large band); 21-bit measured out of the envelope (2026-09-09)
 static bool multiply_wide(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const Tables &t,frame &f){
     const bool s=t.shape.balanced;
     switch(t.shape.bits){
-        case 16:return s&&multiply_variable<16,true>(r,a,an,b,bn,*t.ct,f);
-        case 17:return s?multiply_variable<17,true>(r,a,an,b,bn,*t.ct,f):multiply_variable<17,false>(r,a,an,b,bn,*t.ct,f);
-        case 18:return s?multiply_variable<18,true>(r,a,an,b,bn,*t.ct,f):multiply_variable<18,false>(r,a,an,b,bn,*t.ct,f);
-        case 19:return s?multiply_variable<19,true>(r,a,an,b,bn,*t.ct,f):multiply_variable<19,false>(r,a,an,b,bn,*t.ct,f);
-        case 20:return s?multiply_variable<20,true>(r,a,an,b,bn,*t.ct,f):multiply_variable<20,false>(r,a,an,b,bn,*t.ct,f);}
+        case 16:return s&&multiply_variable<16,true>(r,a,an,b,bn,*t.ct,f,false);
+        case 17:return s?multiply_variable<17,true>(r,a,an,b,bn,*t.ct,f,false):multiply_variable<17,false>(r,a,an,b,bn,*t.ct,f,false);
+        case 18:return s?multiply_variable<18,true>(r,a,an,b,bn,*t.ct,f,false):multiply_variable<18,false>(r,a,an,b,bn,*t.ct,f,false);
+        case 19:return s?multiply_variable<19,true>(r,a,an,b,bn,*t.ct,f,false):multiply_variable<19,false>(r,a,an,b,bn,*t.ct,f,false);
+        case 20:return s?multiply_variable<20,true>(r,a,an,b,bn,*t.ct,f,false):multiply_variable<20,false>(r,a,an,b,bn,*t.ct,f,false);}
     return false;
 }
 void multiply(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const Tables &tables,frame &space) noexcept {
@@ -189,19 +192,14 @@ size_t cyclic_scratch_bytes(Shape s) noexcept {
     return 32ul*s.nfull+1024+PQ16_SPECTRA_SLACK;
 }
 template<unsigned B,bool S>static bool cyclic_wide(uint64_t *out,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const Tables &t,frame &f){
-    switch(t.shape.radix){
-        case 1:return vx_multiply<1,B,S,true>(out,a,an,b,bn,*t.ct,f);
-        case 3:return vx_multiply<3,B,S,true>(out,a,an,b,bn,*t.ct,f);
-        case 5:return vx_multiply<5,B,S,true>(out,a,an,b,bn,*t.ct,f);
-        case 7:return vx_multiply<7,B,S,true>(out,a,an,b,bn,*t.ct,f);
-    }return false;
+    return multiply_variable<B,S>(out,a,an,b,bn,*t.ct,f,true);
 }
 void cyclic_multiply(uint64_t *out,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const Tables &t,frame &f) noexcept {
     const auto s=t.shape;const size_t r=cyclic_period(s);const bool square=a==b&&an==bn;bool ok=false;
     if(s.bits==16&&!s.balanced&&s.recipe==Recipe::CooleyTukeyPQ){
-        switch(s.radix){case 3:ok=ct_multiply<3,true>(out,a,an,b,bn,*t.ct,f);break;
-            case 5:ok=ct_multiply<5,true>(out,a,an,b,bn,*t.ct,f);break;
-            case 7:ok=ct_multiply<7,true>(out,a,an,b,bn,*t.ct,f);break;}
+        switch(s.radix){case 3:ok=ct_multiply<3>(out,a,an,b,bn,*t.ct,f,true);break;
+            case 5:ok=ct_multiply<5>(out,a,an,b,bn,*t.ct,f,true);break;
+            case 7:ok=ct_multiply<7>(out,a,an,b,bn,*t.ct,f,true);break;}
     }else if(s.bits>16||s.balanced){
 #define WIDE_CYCLE(B) case B:ok=s.balanced?cyclic_wide<B,true>(out,a,an,b,bn,t,f):cyclic_wide<B,false>(out,a,an,b,bn,t,f);break
         // 16-bit digits reach this branch only balanced (an unsigned 16-bit ring is the classic or CT path above)
