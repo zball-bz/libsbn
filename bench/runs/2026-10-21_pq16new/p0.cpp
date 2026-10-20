@@ -8,8 +8,9 @@
 //      w_N^(c*k1). Decode (4 limbs -> 8 points) in front.
 //   2. rows, per row pair (s, s') holding k1 and R - k1: the current engine's row kernels
 //      (r22 + r8 stages + leaves, pi layout), the PQ pointwise across the pair, the inverse rows.
-//   3. columns: inverse diagonal, DIT FFT of length R, rounding into an int64 coefficient array.
-//   4. carry pass (P0a: separate; the fused emit with a carry table is P1).
+//   3. columns: inverse diagonal, DIT FFT of length R, the emit (one carry chain per row, the
+//      current engine's q_pack2 / q_chain_step), 16 columns per pass.
+//   4. close the row chains (q_chains_close with R fronts).
 //
 // Ideas from the research in ./research (four-step: Bailey 1990; padding: gwnum / Mlucas / duck.ac
 // 1004; row-pair real-data unpacking: duck.ac 1004). No third-party code.
@@ -53,10 +54,12 @@ struct Engine {
     std::vector<uint32_t> colL;         // radix-8 stage lengths, descending
     unsigned tail;                      // 0, 2 or 4: the last (twiddle-free) radix-2/4 stage
     AlignedDoubles lv;                  // per storage row s: w_N^(l*k1), l = 0..7, as a tile [re | im]
-    std::vector<double> coarse, fine;   // w_N^e = coarse[e >> fb] * fine[e & (2^fb - 1)]
-    unsigned fb;
     std::vector<double> rho;            // per storage row s: w_N^k1 (re, im)
     AlignedDoubles wc;                  // per storage tile v of a row: w_C^k2 at each lane, a tile
+    AlignedDoubles Dt;                  // per pass p, storage row s, tile t: w_N^(8 (2p + t) k1) (re, im)
+    mutable std::vector<q_chain> ch;    // one carry chain per row
+    mutable double worst = 0;
+    bool prefetch = !std::getenv("P0_PF") || std::atoi(std::getenv("P0_PF"));
     pq16_plan pl{};
     std::vector<unsigned char> plan_mem;
     sbn4::frame *plan_frame = nullptr;
@@ -89,11 +92,13 @@ struct Engine {
             for (unsigned l = 0; l < 8; ++l) pq16_root(&lv[16 * s + l], &lv[16 * s + 8 + l], uint64_t(l) * k1, N);
             pq16_root(&rho[2 * s], &rho[2 * s + 1], k1, N);
         }
-        fb = (lgN + 1) / 2;
-        fine.resize(2u << fb);
-        coarse.resize(2 * (size_t(N) >> fb));
-        for (uint32_t e = 0; e < (1u << fb); ++e) pq16_root(&fine[2 * e], &fine[2 * e + 1], e, N);
-        for (uint32_t e = 0; e < (N >> fb); ++e) pq16_root(&coarse[2 * e], &coarse[2 * e + 1], uint64_t(e) << fb, N);
+        Dt.resize(size_t(R) * (C / 8) * 2);
+        for (uint32_t p = 0; p < C / 16; ++p)
+            for (uint32_t s = 0; s < R; ++s)
+                for (unsigned t = 0; t < 2; ++t)
+                    pq16_root(&Dt[4 * (size_t(p) * R + s) + 2 * t], &Dt[4 * (size_t(p) * R + s) + 2 * t + 1],
+                              uint64_t(8) * (2 * p + t) * brev(s, lgR), N);
+        ch.resize(R);
         // the row pointwise root w_C^k2 by storage position: tile v = 8g + q, lane t holds the
         // canonical bit-reversed position 64g + 8t + q (pi layout of the leaves)
         wc.resize(size_t(C) * 2);
@@ -112,133 +117,167 @@ struct Engine {
     ~Engine() { delete plan_frame; }
     size_t bytes() const { return size_t(R) * rs * 8 + 4096; }
 
-    // anchor w_N^e as a scalar pair
-    void anchor(uint64_t e, double &re, double &im) const {
-        e &= N - 1;
-        const double *a = &coarse[2 * (e >> fb)], *b = &fine[2 * (e & ((1u << fb) - 1))];
-        re = a[0] * b[0] - a[1] * b[1];
-        im = a[0] * b[1] + a[1] * b[0];
-    }
-
     // ---------------- columns ----------------
-    [[gnu::noinline]] void decode(double *X, const uint64_t *a, size_t an, uint32_t cb) const {
+    // A pass covers the tile pair (2p, 2p+1), columns 16p .. 16p+15. The decode is fused into the
+    // first stage, the diagonal w_N^(c k1) = Dt (scalar anchor w_N^(8 cb k1)) x lv[s] (tile
+    // w_N^(l k1)) into the last forward / first inverse stage, the emit into the inverse pass.
+    qcv decode_tile(const uint64_t *a, size_t an, uint32_t r, uint32_t cb) const {
         // row r, tile cb: points n = C r + 8 cb + l, i.e. limbs (C r + 8 cb) / 2 .. + 4
-        for (uint32_t r = 0; r < R; ++r) {
-            const size_t first = (size_t(C) * r + 8 * cb) / 2;
-            double *p = X + r * rs + 16 * cb;
-            if (first >= an) { q_st(p, qcv{ _mm512_setzero_pd(), _mm512_setzero_pd() }); continue; }
-            const size_t avail = an - first;
-            const __m256i raw = avail >= 4 ? _mm256_loadu_si256((const __m256i *)(a + first))
-                                           : _mm256_maskz_loadu_epi64(__mmask8((1u << avail) - 1), a + first);
-            const __m512i w = _mm512_cvtepu32_epi64(raw);
-            const __m512i re = _mm512_and_si512(w, _mm512_set1_epi64(0xffff)), im = _mm512_srli_epi64(w, 16);
-            q_st(p, qcv{ _mm512_cvtepu64_pd(re), _mm512_cvtepu64_pd(im) });
-        }
+        const size_t first = (size_t(C) * r + 8 * cb) / 2;
+        if (first >= an) return qcv{ _mm512_setzero_pd(), _mm512_setzero_pd() };
+        const size_t avail = an - first;
+        const __m256i raw = avail >= 4 ? _mm256_loadu_si256((const __m256i *)(a + first))
+                                       : _mm256_maskz_loadu_epi64(__mmask8((1u << avail) - 1), a + first);
+        const __m512i w = _mm512_cvtepu32_epi64(raw);
+        return qcv{ _mm512_cvtepu64_pd(_mm512_and_si512(w, _mm512_set1_epi64(0xffff))),
+                    _mm512_cvtepu64_pd(_mm512_srli_epi64(w, 16)) };
     }
-    [[gnu::noinline]] void col_fwd(double *X, uint32_t cb) const {
-        double *base = X + 16 * cb;
-        for (size_t st = 0; st < colL.size(); ++st) {
-            const uint32_t L = colL[st], q = L / 8;
-            const double *T = &colw[colw_at[st]];
-            for (uint32_t b = 0; b < R; b += L)
-                for (uint32_t j = 0; j < q; ++j) {
-                    double *p0 = base + (b + j) * rs;
+    qcv diag(uint32_t p, uint32_t s, unsigned t) const {
+        return q_mul(q_ld(&lv[16 * s]), bcast(&Dt[4 * (size_t(p) * R + s) + 2 * t]));
+    }
+    // DFT8 of (v0, v1, v2, v3, 0, 0, 0, 0): q_dft8 with the first level's zero operands removed
+    static void dft8_half(qcv v[8]) {
+        const sb_dvec c = sb_set1_d(PQ16_C8);
+        const qcv e0 = v[0], o0 = v[0], e1 = v[1], d1 = v[1], e2 = v[2], e3 = v[3], d3 = v[3];
+        const qcv o2 = { sb_sub(sb_dzero(), v[2].im), v[2].re };
+        sb_dvec u1r = sb_sub(d1.re, d1.im), u1i = sb_add(d1.re, d1.im);
+        sb_dvec a3 = sb_add(d3.re, d3.im), b3 = sb_sub(d3.re, d3.im);
+        qcv s1 = { sb_sub(u1r, a3), sb_add(u1i, b3) };
+        qcv t1 = { sb_sub(b3, u1i), sb_add(u1r, a3) };
+        qcv ee0 = q_add(e0, e2), eo0 = q_sub(e0, e2);
+        qcv ee1 = q_add(e1, e3);
+        qcv eo1 = { sb_sub(e3.im, e1.im), sb_sub(e1.re, e3.re) };
+        qcv oe0 = q_add(o0, o2), oo0 = q_sub(o0, o2);
+        v[0] = q_add(ee0, ee1); v[1] = q_sub(ee0, ee1);
+        v[2] = q_add(eo0, eo1); v[3] = q_sub(eo0, eo1);
+        v[4] = qcv{ fmadd(c, s1.re, oe0.re), fmadd(c, s1.im, oe0.im) };
+        v[5] = qcv{ fnmadd(c, s1.re, oe0.re), fnmadd(c, s1.im, oe0.im) };
+        v[6] = qcv{ fmadd(c, t1.re, oo0.re), fmadd(c, t1.im, oo0.im) };
+        v[7] = qcv{ fnmadd(c, t1.re, oo0.re), fnmadd(c, t1.im, oo0.im) };
+    }
+    // forward radix-8 DIF stage of length L over the pass; ld(row, t) / st(row, t, v)
+    template<bool Half, class LD, class ST>
+    [[gnu::always_inline]] void r8_fwd(size_t st_i, LD &&ld, ST &&st) const {
+        const uint32_t L = colL[st_i], q = L / 8;
+        const double *T = &colw[colw_at[st_i]];
+        for (uint32_t b = 0; b < R; b += L)
+            for (uint32_t j = 0; j < q; ++j)
+                for (unsigned t = 0; t < 2; ++t) {
                     qcv x[8];
-                    for (int m = 0; m < 8; ++m) x[m] = q_ld(p0 + m * q * rs);
-                    q_dft8(x);
+                    for (int m = 0; m < (Half ? 4 : 8); ++m) x[m] = ld(b + j + m * q, t);
+                    if constexpr (Half) dft8_half(x); else q_dft8(x);
                     if (j)
-                        for (int s = 1; s < 8; ++s) x[s] = q_mul(x[s], bcast(T + 14 * j + 2 * (s - 1)));
-                    for (int m = 0; m < 8; ++m) q_st(p0 + m * q * rs, x[m]);
+                        for (int k = 1; k < 8; ++k) x[k] = q_mul(x[k], bcast(T + 14 * j + 2 * (k - 1)));
+                    for (int m = 0; m < 8; ++m) st(b + j + m * q, t, x[m]);
                 }
-        }
-        if (tail == 2)
-            for (uint32_t b = 0; b < R; b += 2) {
-                double *p0 = base + b * rs, *p1 = p0 + rs;
-                qcv x0 = q_ld(p0), x1 = q_ld(p1);
-                q_st(p0, q_add(x0, x1)); q_st(p1, q_sub(x0, x1));
-            }
-        else if (tail == 4)
-            for (uint32_t b = 0; b < R; b += 4) {
-                double *p = base + b * rs;
-                qcv x0 = q_ld(p), x1 = q_ld(p + rs), x2 = q_ld(p + 2 * rs), x3 = q_ld(p + 3 * rs);
-                qcv a = q_add(x0, x2), bb = q_sub(x0, x2), c = q_add(x1, x3), d = q_sub(x1, x3);
-                q_st(p, q_add(a, c)); q_st(p + rs, q_sub(a, c));
-                q_st(p + 2 * rs, qcv{ _mm512_sub_pd(bb.re, d.im), _mm512_add_pd(bb.im, d.re) });
-                q_st(p + 3 * rs, qcv{ _mm512_add_pd(bb.re, d.im), _mm512_sub_pd(bb.im, d.re) });
-            }
-        // diagonal: storage row s holds k1 = brev(s); lanes are columns c = 8 cb + l
-        for (uint32_t s = 0; s < R; ++s) {
-            const uint32_t k1 = brev(s, lgR);
-            if (!k1) continue;
-            double ar, ai;
-            anchor(uint64_t(k1) * 8 * cb, ar, ai);
-            const qcv t = q_mul(q_ld(&lv[16 * s]), qcv{ _mm512_set1_pd(ar), _mm512_set1_pd(ai) });
-            double *p = base + s * rs;
-            q_st(p, q_mul(q_ld(p), t));
-        }
     }
-    [[gnu::noinline]] void col_inv(double *X, uint32_t cb) const {
-        double *base = X + 16 * cb;
-        for (uint32_t s = 0; s < R; ++s) {
-            const uint32_t k1 = brev(s, lgR);
-            if (!k1) continue;
-            double ar, ai;
-            anchor(uint64_t(k1) * 8 * cb, ar, ai);
-            const qcv t = q_mul(q_ld(&lv[16 * s]), qcv{ _mm512_set1_pd(ar), _mm512_set1_pd(ai) });
-            double *p = base + s * rs;
-            q_st(p, q_mulc(q_ld(p), t));
-        }
-        if (tail == 2)
-            for (uint32_t b = 0; b < R; b += 2) {
-                double *p0 = base + b * rs, *p1 = p0 + rs;
-                qcv x0 = q_ld(p0), x1 = q_ld(p1);
-                q_st(p0, q_add(x0, x1)); q_st(p1, q_sub(x0, x1));
-            }
-        else if (tail == 4)
-            for (uint32_t b = 0; b < R; b += 4) {
-                double *p = base + b * rs;
-                qcv v0 = q_ld(p), v1 = q_ld(p + rs), v2 = q_ld(p + 2 * rs), v3 = q_ld(p + 3 * rs);
-                qcv a = q_add(v0, v1), bb = q_sub(v0, v1), c = q_add(v2, v3), d = q_sub(v2, v3);
-                q_st(p, q_add(a, c)); q_st(p + 2 * rs, q_sub(a, c));
-                q_st(p + rs, qcv{ _mm512_add_pd(bb.re, d.im), _mm512_sub_pd(bb.im, d.re) });
-                q_st(p + 3 * rs, qcv{ _mm512_sub_pd(bb.re, d.im), _mm512_add_pd(bb.im, d.re) });
-            }
-        for (size_t st = colL.size(); st-- > 0;) {
-            const uint32_t L = colL[st], q = L / 8;
-            const double *T = &colw[colw_at[st]];
-            for (uint32_t b = 0; b < R; b += L)
-                for (uint32_t j = 0; j < q; ++j) {
-                    double *p0 = base + (b + j) * rs;
+    template<class LD, class ST>
+    [[gnu::always_inline]] void r8_inv(size_t st_i, LD &&ld, ST &&st) const {
+        const uint32_t L = colL[st_i], q = L / 8;
+        const double *T = &colw[colw_at[st_i]];
+        for (uint32_t b = 0; b < R; b += L)
+            for (uint32_t j = 0; j < q; ++j)
+                for (unsigned t = 0; t < 2; ++t) {
                     qcv x[8];
-                    for (int m = 0; m < 8; ++m) x[m] = q_ld(p0 + m * q * rs);
+                    for (int m = 0; m < 8; ++m) x[m] = ld(b + j + m * q, t);
                     if (j)
-                        for (int s = 1; s < 8; ++s) x[s] = q_mulc(x[s], bcast(T + 14 * j + 2 * (s - 1)));
+                        for (int k = 1; k < 8; ++k) x[k] = q_mulc(x[k], bcast(T + 14 * j + 2 * (k - 1)));
                     q_idft8(x);
-                    for (int m = 0; m < 8; ++m) q_st(p0 + m * q * rs, x[m]);
+                    for (int m = 0; m < 8; ++m) st(b + j + m * q, t, x[m]);
                 }
-        }
     }
-    // rounding into the coefficient array (P0a); returns the largest distance to an integer
-    [[gnu::noinline]] double round_out(const double *X, uint32_t cb, int64_t *coef, size_t ncoef) const {
-        __m512d worst = _mm512_setzero_pd();
-        const __m512d absmask = _mm512_castsi512_pd(_mm512_set1_epi64(0x7fffffffffffffffll));
-        for (uint32_t r = 0; r < R; ++r) {
-            const size_t n0 = size_t(C) * r + 8 * cb;
-            if (2 * n0 >= ncoef) break;
-            const qcv z = q_ld(X + r * rs + 16 * cb);
-            const __m512d rr = _mm512_roundscale_pd(z.re, 0), ri = _mm512_roundscale_pd(z.im, 0);
-            worst = _mm512_max_pd(worst, _mm512_and_pd(_mm512_sub_pd(z.re, rr), absmask));
-            worst = _mm512_max_pd(worst, _mm512_and_pd(_mm512_sub_pd(z.im, ri), absmask));
-            alignas(64) int64_t e[8], o[8];
-            _mm512_store_si512(e, _mm512_cvtpd_epi64(rr));
-            _mm512_store_si512(o, _mm512_cvtpd_epi64(ri));
-            for (int l = 0; l < 8; ++l) {
-                const size_t k = 2 * (n0 + l);
-                if (k < ncoef) coef[k] = e[l];
-                if (k + 1 < ncoef) coef[k + 1] = o[l];
+    template<class LD, class ST>
+    [[gnu::always_inline]] void tail_fwd(LD &&ld, ST &&st) const {
+        for (uint32_t b = 0; b < R; b += tail)
+            for (unsigned t = 0; t < 2; ++t) {
+                if (tail == 2) {
+                    const qcv x0 = ld(b, t), x1 = ld(b + 1, t);
+                    st(b, t, q_add(x0, x1)); st(b + 1, t, q_sub(x0, x1));
+                } else {
+                    const qcv x0 = ld(b, t), x1 = ld(b + 1, t), x2 = ld(b + 2, t), x3 = ld(b + 3, t);
+                    const qcv a = q_add(x0, x2), bb = q_sub(x0, x2), c = q_add(x1, x3), d = q_sub(x1, x3);
+                    st(b, t, q_add(a, c)); st(b + 1, t, q_sub(a, c));
+                    st(b + 2, t, qcv{ _mm512_sub_pd(bb.re, d.im), _mm512_add_pd(bb.im, d.re) });
+                    st(b + 3, t, qcv{ _mm512_add_pd(bb.re, d.im), _mm512_sub_pd(bb.im, d.re) });
+                }
             }
+    }
+    template<class LD, class ST>
+    [[gnu::always_inline]] void tail_inv(LD &&ld, ST &&st) const {
+        for (uint32_t b = 0; b < R; b += tail)
+            for (unsigned t = 0; t < 2; ++t) {
+                if (tail == 2) {
+                    const qcv x0 = ld(b, t), x1 = ld(b + 1, t);
+                    st(b, t, q_add(x0, x1)); st(b + 1, t, q_sub(x0, x1));
+                } else {
+                    const qcv v0 = ld(b, t), v1 = ld(b + 1, t), v2 = ld(b + 2, t), v3 = ld(b + 3, t);
+                    const qcv a = q_add(v0, v1), bb = q_sub(v0, v1), c = q_add(v2, v3), d = q_sub(v2, v3);
+                    st(b, t, q_add(a, c)); st(b + 2, t, q_sub(a, c));
+                    st(b + 1, t, qcv{ _mm512_add_pd(bb.re, d.im), _mm512_sub_pd(bb.im, d.re) });
+                    st(b + 3, t, qcv{ _mm512_sub_pd(bb.re, d.im), _mm512_add_pd(bb.im, d.re) });
+                }
+            }
+    }
+    template<bool Half, bool Prefetch = true> [[gnu::noinline]] void col_fwd(double *X, const uint64_t *a, size_t an, uint32_t p) const {
+        double *base = X + 32 * size_t(p);
+        auto mem_ld = [&](uint32_t r, unsigned t) { return q_ld(base + r * rs + 16 * t); };
+        auto mem_st = [&](uint32_t r, unsigned t, qcv v) { q_st(base + r * rs + 16 * t, v); };
+        const bool pf = p + 1 < C / 16;
+        auto dec_ld = [&](uint32_t r, unsigned t) {
+            if (t == 0 && pf && Prefetch) {
+                // the next pass's lines of this row (written) and its limbs (read)
+                const double *q = base + r * rs + 32;
+                for (int l = 0; l < 4; ++l) __builtin_prefetch(q + 8 * l, 1, 3);
+                const size_t nx = (size_t(C) * r + 16 * (p + 1)) / 2;
+                if (nx < an) __builtin_prefetch(a + nx, 0, 3);
+            }
+            return decode_tile(a, an, r, 2 * p + t);
+        };
+        auto diag_st = [&](uint32_t s, unsigned t, qcv v) { q_st(base + s * rs + 16 * t, q_mul(v, diag(p, s, t))); };
+        const size_t n8 = colL.size();
+        if (!n8) { tail_fwd(dec_ld, diag_st); return; }
+        if (n8 == 1 && !tail) { r8_fwd<Half>(0, dec_ld, diag_st); return; }
+        r8_fwd<Half>(0, dec_ld, mem_st);
+        for (size_t i = 1; i < n8; ++i) {
+            if (i + 1 == n8 && !tail) r8_fwd<false>(i, mem_ld, diag_st);
+            else r8_fwd<false>(i, mem_ld, mem_st);
         }
-        return _mm512_reduce_max_pd(worst);
+        if (tail) tail_fwd(mem_ld, diag_st);
+    }
+    // inverse pass with the emit: rows r of the pair -> 8 limbs at r C/2 + 8p, one carry chain per row
+    template<bool Fits, bool Measure, bool Prefetch = true>
+    [[gnu::noinline]] void col_inv(double *X, uint32_t p, uint64_t *rp, int64_t rl, q_chain *ch) const {
+        double *base = X + 32 * size_t(p);
+        auto mem_ld = [&](uint32_t r, unsigned t) { return q_ld(base + r * rs + 16 * t); };
+        auto mem_st = [&](uint32_t r, unsigned t, qcv v) { q_st(base + r * rs + 16 * t, v); };
+        const bool pf = p + 1 < C / 16;
+        auto diag_ld = [&](uint32_t s, unsigned t) {
+            if (t == 0 && pf && Prefetch) {
+                const double *q = base + s * rs + 32;
+                for (int l = 0; l < 4; ++l) __builtin_prefetch(q + 8 * l, 1, 3);
+            }
+            return q_mulc(q_ld(base + s * rs + 16 * t), diag(p, s, t));
+        };
+        const size_t n8 = colL.size();
+        if (tail) { tail_inv(diag_ld, mem_st); for (size_t i = n8; i-- > 0;) r8_inv(i, mem_ld, mem_st); }
+        else {
+            r8_inv(n8 - 1, diag_ld, mem_st);
+            for (size_t i = n8 - 1; i-- > 0;) r8_inv(i, mem_ld, mem_st);
+        }
+        __m512d w = _mm512_setzero_pd();
+        for (uint32_t r = 0; r < R; ++r) {
+            const int64_t off = int64_t(r) * (C / 2) + 8 * int64_t(p);
+            if (off >= rl) break;
+            const qcv t0 = mem_ld(r, 0), t1 = mem_ld(r, 1);
+            if constexpr (Measure) {
+                const __m512d am = _mm512_castsi512_pd(_mm512_set1_epi64(0x7fffffffffffffffll));
+                for (const __m512d z : { t0.re, t0.im, t1.re, t1.im })
+                    w = _mm512_max_pd(w, _mm512_and_pd(_mm512_sub_pd(z, _mm512_roundscale_pd(z, 0)), am));
+            }
+            const auto out = q_chain_step(&ch[r], q_pack2<Fits>(t0, t1));
+            q_st_tail(rp + off, out, rl - off);
+        }
+        if constexpr (Measure) worst = std::max(worst, _mm512_reduce_max_pd(w));
     }
 
     // ---------------- rows ----------------
@@ -284,32 +323,35 @@ struct Engine {
         }
     }
 
-    // the product: r = a * b (an + bn limbs), X/Y scratch planes; returns the max rounding distance
+    // the product: r = a * b (an + bn limbs), X/Y scratch planes; with Measure the max rounding distance
+    template<bool Measure = false>
     double multiply(uint64_t *r, const uint64_t *a, size_t an, const uint64_t *b, size_t bn, double *X, double *Y,
-                    int64_t *coef, double *phase) const {
+                    double *phase) const {
         const bool sq = a == b && an == bn;
+        const uint32_t P = C / 16, half_rows = R / 2;
+        const auto used = [&](size_t n) { return (n + C / 2 - 1) / (C / 2); };   // rows holding operand limbs
         double t0 = now_ns();
-        for (uint32_t cb = 0; cb < C / 8; ++cb) { decode(X, a, an, cb); col_fwd(X, cb); }
-        if (!sq) for (uint32_t cb = 0; cb < C / 8; ++cb) { decode(Y, b, bn, cb); col_fwd(Y, cb); }
+        const auto fwd = [&](double *Z, const uint64_t *z, size_t zn) {
+            const bool half = used(zn) <= half_rows && colL.size();
+            for (uint32_t p = 0; p < P; ++p)
+                if (half) prefetch ? col_fwd<true, true>(Z, z, zn, p) : col_fwd<true, false>(Z, z, zn, p);
+                else prefetch ? col_fwd<false, true>(Z, z, zn, p) : col_fwd<false, false>(Z, z, zn, p);
+        };
+        fwd(X, a, an);
+        if (!sq) fwd(Y, b, bn);
         double t1 = now_ns();
         if (sq) rows<true>(X, X); else rows<false>(X, Y);
         double t2 = now_ns();
-        const size_t ncoef = 4 * (an + bn);
-        double worst = 0;
-        for (uint32_t cb = 0; cb < C / 8; ++cb) { col_inv(X, cb); worst = std::max(worst, round_out(X, cb, coef, ncoef)); }
+        const int64_t rl = int64_t(an + bn);
+        for (uint32_t i = 0; i < R; ++i) { ch[i].prev_hi = sb_zero(); ch[i].cin = 0; }
+        worst = 0;
+        for (uint32_t p = 0; p < P; ++p)
+            if (N <= 65536) prefetch ? col_inv<true, Measure, true>(X, p, r, rl, ch.data()) : col_inv<true, Measure, false>(X, p, r, rl, ch.data());
+            else prefetch ? col_inv<false, Measure, true>(X, p, r, rl, ch.data()) : col_inv<false, Measure, false>(X, p, r, rl, ch.data());
         double t3 = now_ns();
-        // carry pass: base-2^16 coefficients -> limbs
-        int64_t carry = 0;
-        for (size_t k = 0; k < an + bn; ++k) {
-            uint64_t limb = 0;
-            for (unsigned d = 0; d < 4; ++d) {
-                const __int128 t = __int128(coef[4 * k + d]) + carry;
-                limb |= uint64_t(uint16_t(t)) << (16 * d);
-                carry = int64_t(t >> 16);
-            }
-            r[k] = limb;
-        }
+        const int ok = q_chains_close(r, rl, ch.data(), R, C / 2);
         double t4 = now_ns();
+        if (!ok) std::fprintf(stderr, "carry past the product\n");
         if (phase) { phase[0] += t1 - t0; phase[1] += t2 - t1; phase[2] += t3 - t2; phase[3] += t4 - t3; }
         return worst;
     }
@@ -339,7 +381,6 @@ int main(int argc, char **argv) {
         Engine E(N, C, pad);
         const size_t an = N / 4;   // capacity: 2(an + bn) points = N
         std::vector<uint64_t> a(an), b(an), r(2 * an), g(2 * an);
-        std::vector<int64_t> coef(4 * 2 * an);
         double *X = alloc_doubles(E.bytes() / 8), *Y = alloc_doubles(E.bytes() / 8);
         for (int pat = 0; pat < 4; ++pat) {
             for (size_t i = 0; i < an; ++i) {
@@ -348,7 +389,7 @@ int main(int argc, char **argv) {
             }
             for (int sq = 0; sq < 2; ++sq) {
                 const uint64_t *bp = sq ? a.data() : b.data();
-                const double worst = E.multiply(r.data(), a.data(), an, bp, an, X, Y, coef.data(), nullptr);
+                const double worst = E.multiply<true>(r.data(), a.data(), an, bp, an, X, Y, nullptr);
                 if (sq) mpn_sqr(g.data(), a.data(), an); else mpn_mul(g.data(), a.data(), an, bp, an);
                 const bool ok = !std::memcmp(r.data(), g.data(), 16 * an);
                 std::printf("N=%u R=%u C=%u pad=%u pattern=%d %s: %s, max error %.6g\n", N, E.R, C, pad, pat,
@@ -365,7 +406,6 @@ int main(int argc, char **argv) {
     std::vector<uint64_t> a(an), b(an), r(2 * an), g(2 * an);
     for (auto &x : a) x = rnd();
     for (auto &x : b) x = rnd();
-    std::vector<int64_t> coef(8 * an);
     double *X = alloc_doubles(E.bytes() / 8), *Y = alloc_doubles(E.bytes() / 8);
     // the current engine on the same transform: pfa-16u-M1-N
     sbn4::core::pq16_shape s{N, N, 1, false, Recipe::PfaPQ, 16, false};
@@ -373,26 +413,28 @@ int main(int argc, char **argv) {
     void *tmem = std::aligned_alloc(4096, (tb + 4095) / 4096 * 4096), *smem = std::aligned_alloc(4096, (sb + 4095) / 4096 * 4096);
     sbn4::frame tf(tmem, tb);
     const auto *T = sbn4::core::pq16_prepare(tf, s);
+    const char *only_op = std::getenv("P0_OP");
     for (int sq = 0; sq < 2; ++sq) {
+        if (only_op && std::strcmp(only_op, sq ? "sqr" : "mul")) continue;
         const uint64_t *bp = sq ? a.data() : b.data();
         double tn = 1e300, to = 1e300, ph[4] = {0, 0, 0, 0};
-        long calls_n = 0;
+        long calls_n = 0, calls_o = 0;
         const char *only = std::getenv("P0_ONLY");
         const bool run_new = !only || !std::strcmp(only, "new"), run_cur = !only || !std::strcmp(only, "cur");
         for (int round = 0; round < 10; ++round) {
             double t0 = now_ns(); long k = 0;
-            if (run_new) do { E.multiply(r.data(), a.data(), an, bp, an, X, Y, coef.data(), ph); ++k; } while (now_ns() - t0 < seconds * 1e8);
+            if (run_new) do { E.multiply(r.data(), a.data(), an, bp, an, X, Y, ph); ++k; } while (now_ns() - t0 < seconds * 1e8);
             tn = std::min(tn, (now_ns() - t0) / std::max(k, 1l)); calls_n += k;
             t0 = now_ns(); k = 0;
             if (run_cur) do { sbn4::core::mul_pq16(g.data(), a.data(), an, bp, an, *T, smem, sb); ++k; } while (now_ns() - t0 < seconds * 1e8);
-            to = std::min(to, (now_ns() - t0) / std::max(k, 1l));
+            to = std::min(to, (now_ns() - t0) / std::max(k, 1l)); calls_o += k;
         }
         if (sq) mpn_sqr(g.data(), a.data(), an); else mpn_mul(g.data(), a.data(), an, bp, an);
         const bool ok = !std::memcmp(r.data(), g.data(), 16 * an);
         std::printf("%s an=%zu N=%u R=%u C=%u pad=%u: new %.0f ns, current %.0f ns, new/current %.3f %s | phases: "
-                    "columns fwd %.0f, rows %.0f, columns inv %.0f, carry %.0f ns\n",
+                    "columns fwd %.0f, rows %.0f, columns inv %.0f, close %.0f ns | calls %ld\n",
                     sq ? "sqr" : "mul", an, N, E.R, C, pad, tn, to, tn / to, ok ? "" : "WRONG", ph[0] / calls_n,
-                    ph[1] / calls_n, ph[2] / calls_n, ph[3] / calls_n);
+                    ph[1] / calls_n, ph[2] / calls_n, ph[3] / calls_n, run_new ? calls_n : calls_o);
     }
     return 0;
 }
