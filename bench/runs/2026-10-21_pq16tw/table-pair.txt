@@ -1,0 +1,29 @@
+alt/default over 6 processes; A/A 2 processes
+mul: alt/default 0.999 (A/A 0.999); default/base 0.965, alt/base 0.964
+     128-263    alt/default 0.999 (A/A 0.997)   default/base 1.000  alt/base 0.999
+     264-512    alt/default 0.999 (A/A 1.002)   default/base 0.947  alt/base 0.947
+     513-1024   alt/default 0.998 (A/A 0.997)   default/base 0.946  alt/base 0.944
+    1025-2048   alt/default 0.995 (A/A 0.997)   default/base 0.959  alt/base 0.954
+    2049-4096   alt/default 1.000 (A/A 1.001)   default/base 0.968  alt/base 0.969
+    4097-8192   alt/default 0.998 (A/A 0.998)   default/base 0.953  alt/base 0.951
+    8193-16384  alt/default 0.999 (A/A 0.999)   default/base 0.973  alt/base 0.973
+   16385-32768  alt/default 1.001 (A/A 0.998)   default/base 0.955  alt/base 0.956
+   32769-74368  alt/default 1.002 (A/A 0.998)   default/base 0.956  alt/base 0.958
+   74369-131072 alt/default 1.002 (A/A 1.003)   default/base 0.995  alt/base 0.997
+  alt slower > 3 %: 
+  alt faster > 3 %: 
+  alt/base > 1.03: 8933:1.146(default 1.144) 1878:1.076(default 1.078) 140:1.057(default 1.053) 9329:1.056(default 1.059) 1961:1.039(default 1.039)
+sqr: alt/default 0.999 (A/A 1.000); default/base 0.972, alt/base 0.971
+     128-263    alt/default 0.999 (A/A 1.002)   default/base 0.997  alt/base 0.996
+     264-512    alt/default 0.995 (A/A 0.998)   default/base 0.975  alt/base 0.969
+     513-1024   alt/default 0.999 (A/A 1.000)   default/base 0.959  alt/base 0.958
+    1025-2048   alt/default 0.999 (A/A 0.996)   default/base 0.962  alt/base 0.961
+    2049-4096   alt/default 1.001 (A/A 1.000)   default/base 0.966  alt/base 0.967
+    4097-8192   alt/default 0.994 (A/A 0.998)   default/base 0.958  alt/base 0.952
+    8193-16384  alt/default 1.000 (A/A 0.999)   default/base 0.966  alt/base 0.966
+   16385-32768  alt/default 1.000 (A/A 1.002)   default/base 0.972  alt/base 0.972
+   32769-74368  alt/default 1.000 (A/A 0.999)   default/base 0.972  alt/base 0.971
+   74369-131072 alt/default 1.001 (A/A 1.002)   default/base 0.998  alt/base 0.999
+  alt slower > 3 %: 
+  alt faster > 3 %: 512:0.958
+  alt/base > 1.03: 8933:1.113(default 1.115) 1878:1.058(default 1.058) 1961:1.033(default 1.030)
