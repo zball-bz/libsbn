@@ -84,6 +84,8 @@ namespace sbn4::core::pq16 {
 #define store_dvec(p, v) sb__fn(store_pd)((void *)(p), (v))
 #define fmadd(a, b, c)   sb__fn(fmadd_pd)((a), (b), (c))
 #define fmsub(a, b, c)   sb__fn(fmsub_pd)((a), (b), (c))
+#define fnmadd(a, b, c)  sb__fn(fnmadd_pd)((a), (b), (c))   /* -(a*b) + c */
+#define fnmsub(a, b, c)  sb__fn(fnmsub_pd)((a), (b), (c))   /* -(a*b) - c */
 #define permd(idx, a)    sb__fn(permutexvar_pd)((idx), (a))
 
 // ------------------------------------------------------------------
@@ -116,12 +118,24 @@ static inline qcv q_mulc(qcv a, qcv w){           // a * conj(w)
               fmsub(a.im, w.re, sb_mul(a.re, w.im)) };
     return r;
 }
-static inline qcv q_j(qcv a){                     // +i * a
-    qcv r = { sb_sub(sb_dzero(), a.im), a.re };
+// The +-i factors are folded into the neighbouring products and sums instead of a
+// separate 0 - x (which the compiler must keep for the sign of zero): the same
+// roundings as the unfolded forms, so every nonzero value is bit-identical; only
+// the sign of an exact zero can differ, which no later operation or the final
+// rounding can see.
+static inline qcv q_mulj(qcv a, qcv w){           // a * (i w)
+    qcv r = { fnmsub(a.re, w.im, sb_mul(a.im, w.re)),
+              fmsub(a.re, w.re, sb_mul(a.im, w.im)) };
     return r;
 }
-static inline qcv q_mj(qcv a){                    // -i * a
-    qcv r = { a.im, sb_sub(sb_dzero(), a.re) };
+static inline qcv q_mulcj(qcv a, qcv w){          // a * conj(i w)
+    qcv r = { fmsub(a.im, w.re, sb_mul(a.re, w.im)),
+              fnmsub(a.im, w.im, sb_mul(a.re, w.re)) };
+    return r;
+}
+static inline qcv q_mjmulc(qcv a, qcv w){         // (-i a) * conj(w)
+    qcv r = { fnmadd(a.re, w.im, sb_mul(a.im, w.re)),
+              fnmsub(a.re, w.re, sb_mul(a.im, w.im)) };
     return r;
 }
 static inline qcv q_rev(qcv a){                   // lane reverse
@@ -138,20 +152,10 @@ static inline qcv q_rot81(qcv a){
     qcv r = { sb_mul(c, sb_sub(a.re, a.im)), sb_mul(c, sb_add(a.re, a.im)) };
     return r;
 }
-static inline qcv q_rot83(qcv a){
-    const sb_dvec c = sb_set1_d(PQ16_C8);
-    qcv r = { sb_sub(sb_dzero(), sb_mul(c, sb_add(a.re, a.im))), sb_mul(c, sb_sub(a.re, a.im)) };
-    return r;
-}
-// conjugate rotations for the inverse
+// conjugate rotation for the inverse (t = 3 and the +-i ones are folded into q_dft8 / q_idft8)
 static inline qcv q_irot81(qcv a){
     const sb_dvec c = sb_set1_d(PQ16_C8);
     qcv r = { sb_mul(c, sb_add(a.re, a.im)), sb_mul(c, sb_sub(a.im, a.re)) };
-    return r;
-}
-static inline qcv q_irot83(qcv a){
-    const sb_dvec c = sb_set1_d(PQ16_C8);
-    qcv r = { sb_mul(c, sb_sub(a.im, a.re)), sb_sub(sb_dzero(), sb_mul(c, sb_add(a.re, a.im))) };
     return r;
 }
 
@@ -164,7 +168,7 @@ static inline qcv q_irot83(qcv a){
 // ------------------------------------------------------------------
 static inline void q_bf4(qcv v[4], qcv w1, qcv w2){
     qcv b0 = q_add(v[0], v[2]), b2 = q_mul(q_sub(v[0], v[2]), w1);
-    qcv b1 = q_add(v[1], v[3]), b3 = q_mul(q_sub(v[1], v[3]), q_j(w1));
+    qcv b1 = q_add(v[1], v[3]), b3 = q_mulj(q_sub(v[1], v[3]), w1);
     v[0] = q_add(b0, b1); v[1] = q_mul(q_sub(b0, b1), w2);
     v[2] = q_add(b2, b3); v[3] = q_mul(q_sub(b2, b3), w2);
 }
@@ -175,7 +179,7 @@ static inline void q_ibf4(qcv v[4], qcv w1, qcv w2){
     qcv b2 = q_add(v[2], s), b3 = q_sub(v[2], s);
     s = q_mulc(b2, w1);
     v[0] = q_add(b0, s); v[2] = q_sub(b0, s);
-    s = q_mulc(b3, q_j(w1));
+    s = q_mulcj(b3, w1);
     v[1] = q_add(b1, s); v[3] = q_sub(b1, s);
 }
 
@@ -187,8 +191,8 @@ static inline void q_bf8(qcv v[8], qcv W1, qcv W1o, qcv W2, qcv W4){
     e[2] = q_add(v[2], v[6]); e[3] = q_add(v[3], v[7]);
     o[0] = q_mul(q_sub(v[0], v[4]), W1);
     o[1] = q_mul(q_sub(v[1], v[5]), W1o);
-    o[2] = q_j(q_mul(q_sub(v[2], v[6]), W1));
-    o[3] = q_j(q_mul(q_sub(v[3], v[7]), W1o));
+    o[2] = q_mulj(q_sub(v[2], v[6]), W1);
+    o[3] = q_mulj(q_sub(v[3], v[7]), W1o);
     q_bf4(e, W2, W4);
     q_bf4(o, W2, W4);
     for(int i = 0; i < 4; ++i){ v[i] = e[i]; v[4 + i] = o[i]; }
@@ -198,8 +202,8 @@ static inline void q_ibf8(qcv v[8], qcv W1, qcv W1o, qcv W2, qcv W4){
     q_ibf4(v + 4, W2, W4);
     qcv o0 = q_mulc(v[4], W1);
     qcv o1 = q_mulc(v[5], W1o);
-    qcv o2 = q_mulc(q_mj(v[6]), W1);
-    qcv o3 = q_mulc(q_mj(v[7]), W1o);
+    qcv o2 = q_mjmulc(v[6], W1);
+    qcv o3 = q_mjmulc(v[7], W1o);
     qcv e0 = v[0], e1 = v[1], e2 = v[2], e3 = v[3];
     v[0] = q_add(e0, o0); v[4] = q_sub(e0, o0);
     v[1] = q_add(e1, o1); v[5] = q_sub(e1, o1);
@@ -250,15 +254,21 @@ static inline void q_tr8cv(qcv v[8]){
 // in sequential = bit-reversed slot order). Unscaled inverse.
 // ------------------------------------------------------------------
 static inline void q_dft8(qcv v[8]){
+    const sb_dvec c = sb_set1_d(PQ16_C8);
     qcv e0 = q_add(v[0], v[4]), o0 = q_sub(v[0], v[4]);
     qcv e1 = q_add(v[1], v[5]), o1 = q_rot81(q_sub(v[1], v[5]));
-    qcv e2 = q_add(v[2], v[6]), o2 = q_j(q_sub(v[2], v[6]));
-    qcv e3 = q_add(v[3], v[7]), o3 = q_rot83(q_sub(v[3], v[7]));
+    qcv e2 = q_add(v[2], v[6]);
+    qcv o2 = { sb_sub(v[6].im, v[2].im), sb_sub(v[2].re, v[6].re) };   // i (v2 - v6)
+    qcv e3 = q_add(v[3], v[7]), d3 = q_sub(v[3], v[7]);
+    sb_dvec r3 = sb_mul(c, sb_add(d3.re, d3.im));                      // e^{3 pi i/4} d3 = (-r3, i3)
+    sb_dvec i3 = sb_mul(c, sb_sub(d3.re, d3.im));
 
     qcv ee0 = q_add(e0, e2), eo0 = q_sub(e0, e2);
-    qcv ee1 = q_add(e1, e3), eo1 = q_j(q_sub(e1, e3));
+    qcv ee1 = q_add(e1, e3);
+    qcv eo1 = { sb_sub(e3.im, e1.im), sb_sub(e1.re, e3.re) };          // i (e1 - e3)
     qcv oe0 = q_add(o0, o2), oo0 = q_sub(o0, o2);
-    qcv oe1 = q_add(o1, o3), oo1 = q_j(q_sub(o1, o3));
+    qcv oe1 = { sb_sub(o1.re, r3), sb_add(o1.im, i3) };                // o1 + o3
+    qcv oo1 = { sb_sub(i3, o1.im), sb_add(o1.re, r3) };                // i (o1 - o3)
 
     v[0] = q_add(ee0, ee1); v[1] = q_sub(ee0, ee1);
     v[2] = q_add(eo0, eo1); v[3] = q_sub(eo0, eo1);
@@ -272,17 +282,22 @@ static inline void q_idft8(qcv v[8]){
     qcv oo0 = q_add(v[6], v[7]), oo1 = q_sub(v[6], v[7]);
 
     qcv e0 = q_add(ee0, eo0), e2 = q_sub(ee0, eo0);
-    qcv t  = q_mj(eo1);
-    qcv e1 = q_add(ee1, t),   e3 = q_sub(ee1, t);
+    qcv e1 = { sb_add(ee1.re, eo1.im), sb_sub(ee1.im, eo1.re) };       // ee1 - i eo1
+    qcv e3 = { sb_sub(ee1.re, eo1.im), sb_add(ee1.im, eo1.re) };       // ee1 + i eo1
     qcv o0 = q_add(oe0, oo0), o2 = q_sub(oe0, oo0);
-    t      = q_mj(oo1);
-    qcv o1 = q_add(oe1, t),   o3 = q_sub(oe1, t);
+    qcv o1 = { sb_add(oe1.re, oo1.im), sb_sub(oe1.im, oo1.re) };
+    qcv o3 = { sb_sub(oe1.re, oo1.im), sb_add(oe1.im, oo1.re) };
 
-    o1 = q_irot81(o1); o2 = q_mj(o2); o3 = q_irot83(o3);
+    const sb_dvec c = sb_set1_d(PQ16_C8);
+    o1 = q_irot81(o1);
+    sb_dvec p3 = sb_mul(c, sb_sub(o3.im, o3.re));                      // e^{-3 pi i/4} o3 = (p3, -q3)
+    sb_dvec q3 = sb_mul(c, sb_add(o3.re, o3.im));
     v[0] = q_add(e0, o0); v[4] = q_sub(e0, o0);
     v[1] = q_add(e1, o1); v[5] = q_sub(e1, o1);
-    v[2] = q_add(e2, o2); v[6] = q_sub(e2, o2);
-    v[3] = q_add(e3, o3); v[7] = q_sub(e3, o3);
+    v[2] = qcv{ sb_add(e2.re, o2.im), sb_sub(e2.im, o2.re) };        // e2 - i o2
+    v[6] = qcv{ sb_sub(e2.re, o2.im), sb_add(e2.im, o2.re) };        // e2 + i o2
+    v[3] = qcv{ sb_add(e3.re, p3), sb_sub(e3.im, q3) };
+    v[7] = qcv{ sb_sub(e3.re, p3), sb_add(e3.im, q3) };
 }
 
 // ------------------------------------------------------------------
