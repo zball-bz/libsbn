@@ -48,7 +48,13 @@ template<unsigned B,unsigned U,bool S>static inline qcv vx_decode(const uint64_t
     const auto raw=q_raw8(a+pos,count-pos);
     if constexpr(!S)return {vx_dec<B,U,0>(raw),vx_dec<B,U,1>(raw)};
     else{
-        const auto e=vx_sext<B,U,0>(raw),o=vx_sext<B,U,1>(raw);
+        __m256i e,o;
+        if constexpr(B==16){
+            // K4 (2026-10-20): 16-bit digits are the halves of the group's 8 dwords, so the
+            // sign extension needs no byte gather (same values as vx_sext<16,U,*>)
+            const __m256i x=_mm512_castsi512_si256(raw);
+            e=_mm256_srai_epi32(_mm256_slli_epi32(x,16),16);o=_mm256_srai_epi32(x,16);
+        }else{e=vx_sext<B,U,0>(raw);o=vx_sext<B,U,1>(raw);}
         const auto te=_mm256_srli_epi32(e,31),to=_mm256_srli_epi32(o,31);
         const auto prev=_mm256_insert_epi32(_mm256_setzero_si256(),int(vx_tprev<B,U>(a,count,first,wrapped)),7);
         return {_mm512_cvtepi32_pd(_mm256_add_epi32(e,_mm256_alignr_epi32(to,prev,7))),_mm512_cvtepi32_pd(_mm256_add_epi32(o,te))};
@@ -81,6 +87,11 @@ template<unsigned B>static inline sb_vec vx_pair(qcv x,q_chain &c,sb_vec rc){
     sum=sb_add(sum,sb_set1_64(1),sb_k8(cy),sum);c.prev_hi=out;c.cin=(cn>>8)&1;return sb_and(sum,mask);
 }
 template<unsigned B,unsigned W>static inline sb_vec vx_pair_words(sb_vec a,sb_vec b){
+    if constexpr(B==16){
+        // K4 (2026-10-20): 32-bit slots below 2^32, so limb k is the low dwords of lanes 2k
+        // and 2k+1 of a:b -- one dword permute (the general form's x | y<<32 | z<<64)
+        return _mm512_permutex2var_epi32(a,_mm512_setr_epi32(0,2,4,6,8,10,12,14,16,18,20,22,24,26,28,30),b);
+    }
     constexpr unsigned S=2*B,base=64*W/S;
     alignas(64) static constexpr auto map=[] {struct X {uint64_t g[8],right[8],left1[8],left2[8];} x{};
         for(unsigned k=0;k<8;++k){const unsigned bit=64*(W+k),s=bit%S;x.g[k]=bit/S-base;x.right[k]=s;x.left1[k]=S-s;x.left2[k]=2*S-s;}return x;}();
@@ -158,12 +169,28 @@ template<unsigned M,unsigned B,bool S=false>static inline void vx_forward(double
         // The signed carry remains in the middle stripe, whose spare half
         // is at least 64 complex positions. Skip only additions to known zero;
         // preserve the original products and FMA association.
+        // M >= 5 decodes one group at a time (K4, 2026-10-20): decoding all four groups of every
+        // stripe first keeps 4 x M complex vectors live (56 zmm at M = 7) and spills; M = 3
+        // (24 zmm) keeps the batched decode.
+        auto group=[&]<unsigned U,bool Half>(unsigned j){
+            constexpr unsigned active=Half?(M+1)/2:M;qcv v[active],y[M];
+            for(unsigned s=0;s<active;++s)v[s]=vx_decode<B,U,S>(a,count,(size_t(s)*n+j)*B/32,wrapped);
+            q_pfa_bfly<Half>(v,y,M,1);
+            for(unsigned b=0;b<M;++b){if(b)y[b]=q_mul(y[b],ct_cross_root(t,b,j+8*U));q_st(data+2*size_t(b)*n+2*j+16*U,y[b]);}
+        };
         auto input=[&]<bool Half>(){
-            constexpr unsigned active=Half?(M+1)/2:M;
-            for(unsigned j=0;j<n;j+=32){qcv v[4][active],y[M];
-                for(unsigned s=0;s<active;++s){size_t first=(size_t(s)*n+j)*B/32;
-                    v[0][s]=vx_decode<B,0,S>(a,count,first,wrapped);v[1][s]=vx_decode<B,1,S>(a,count,first,wrapped);v[2][s]=vx_decode<B,2,S>(a,count,first,wrapped);v[3][s]=vx_decode<B,3,S>(a,count,first,wrapped);}
-                for(unsigned u=0;u<4;++u){q_pfa_bfly<Half>(v[u],y,M,1);for(unsigned b=0;b<M;++b){if(b)y[b]=q_mul(y[b],ct_cross_root(t,b,j+8*u));q_st(data+2*size_t(b)*n+2*j+16*u,y[b]);}}
+            if constexpr(M>=5){
+                for(unsigned j=0;j<n;j+=32){
+                    group.template operator()<0,Half>(j);group.template operator()<1,Half>(j);
+                    group.template operator()<2,Half>(j);group.template operator()<3,Half>(j);
+                }
+            }else{
+                constexpr unsigned active=Half?(M+1)/2:M;
+                for(unsigned j=0;j<n;j+=32){qcv v[4][active],y[M];
+                    for(unsigned s=0;s<active;++s){size_t first=(size_t(s)*n+j)*B/32;
+                        v[0][s]=vx_decode<B,0,S>(a,count,first,wrapped);v[1][s]=vx_decode<B,1,S>(a,count,first,wrapped);v[2][s]=vx_decode<B,2,S>(a,count,first,wrapped);v[3][s]=vx_decode<B,3,S>(a,count,first,wrapped);}
+                    for(unsigned u=0;u<4;++u){q_pfa_bfly<Half>(v[u],y,M,1);for(unsigned b=0;b<M;++b){if(b)y[b]=q_mul(y[b],ct_cross_root(t,b,j+8*u));q_st(data+2*size_t(b)*n+2*j+16*u,y[b]);}}
+                }
             }
         };
         if(count<=cyclic_period(t.shape)/2)input.template operator()<true>();
