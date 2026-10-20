@@ -78,9 +78,10 @@ void one(size_t an, size_t bn, size_t c, unsigned pattern, bool negacyclic, bool
         } else sbn4::plan::fold_bnp1(out.data(), rr.data(), top, c, lo.data(), k);
     } else {
         std::vector<limb> rr = mod_bnm1(p, c, ones);
-        if (in_place) {
+        if (in_place) {   // odd patterns: lo already in the high limbs (mul_folded's layout)
             std::copy(rr.begin(), rr.end(), out.begin());
-            sbn4::plan::fold_bnm1(out.data(), out.data(), c, lo.data(), k);
+            if (pattern & 1) std::copy(lo.begin(), lo.end(), out.begin() + c);
+            sbn4::plan::fold_bnm1(out.data(), out.data(), c, pattern & 1 ? out.data() + c : lo.data(), k);
         } else sbn4::plan::fold_bnm1(out.data(), rr.data(), c, lo.data(), k);
     }
     CHECK_MSG(out == p, "%s %zu x %zu ring %zu (k %zu) pattern %u%s", negacyclic ? "bnp1" : "bnm1", an, bn, c, k, pattern,
@@ -116,7 +117,11 @@ void direct(size_t c, size_t k, unsigned rcase, unsigned qcase, bool negacyclic)
         std::vector<limb> rr(r0);
         if (zero_as_ones) std::fill(rr.begin(), rr.end(), ~limb(0));
         if (negacyclic) sbn4::plan::fold_bnp1(out.data(), rr.data(), top, c, lo.data(), k);
-        else sbn4::plan::fold_bnm1(out.data(), rr.data(), c, lo.data(), k);
+        else if (qcase & 1) {   // in place with lo in the high limbs
+            std::copy(rr.begin(), rr.end(), out.begin());
+            std::copy(lo.begin(), lo.end(), out.begin() + c);
+            sbn4::plan::fold_bnm1(out.data(), out.data(), c, out.data() + c, k);
+        } else sbn4::plan::fold_bnm1(out.data(), rr.data(), c, lo.data(), k);
         CHECK_MSG(out == p, "%s direct ring %zu k %zu residue case %u quotient case %u%s", negacyclic ? "bnp1" : "bnm1", c, k,
                   rcase, qcase, zero_as_ones ? " (zero as all ones)" : "");
     }

@@ -4,6 +4,7 @@
 #include "plan/mul.hpp"
 #include <algorithm>
 #include <cstring>
+#include <immintrin.h>
 
 namespace sbn4::plan {
 
@@ -18,12 +19,19 @@ void fold_bnm1(limb *r, const limb *R, size_t c, const limb *lo, size_t k) noexc
         R = r;
     }
     // P = R - Q + Q 2^(64c) with Q = (R - lo) mod 2^(64k) (P = R + Q (2^(64c) - 1), Q < 2^(64k)).
+    // The low k limbs of R - Q are lo itself, less a borrow b = [R_low < lo] into limb k: one
+    // pass writes Q above and lo below (lo may already sit in the place of Q, owner 2026-10-20).
     limb *q = r + c;
-    core::sub_n(q, R, lo, k);
-    limb borrow = core::sub_n(r, R, q, k);
+    unsigned char b = 0;
+    for (size_t i = 0; i < k; ++i) {
+        const limb l = lo[i];
+        unsigned long long d;
+        b = _subborrow_u64(b, R[i], l, &d);
+        q[i] = d;
+        r[i] = l;
+    }
     if (r != R) std::memcpy(r + k, R + k, (c - k) * sizeof(limb));
-    borrow = core::sub_1(r + k, c - k, borrow);
-    if (borrow) core::sub_1(q, k, 1);   // R < Q: the low part wrapped by 2^(64c), one fewer above
+    if (core::sub_1(r + k, c - k, b)) core::sub_1(q, k, 1);   // R < Q: the low part wrapped by 2^(64c), one fewer above
 }
 
 void fold_bnp1(limb *r, const limb *R, limb top, size_t c, const limb *lo, size_t k) noexcept {
@@ -42,9 +50,8 @@ status mul_folded(frame &stack, limb *r, const limb *a, size_t an, const limb *b
     const size_t c = core::pq16_ring_limbs(shape), t = an + bn, k = t > c ? t - c : 0;
     SBN4_REQUIRE(an >= bn && k < c && k < an, "fold geometry");
     frame_scope scope(stack);
-    limb *lo = k ? stack.take<limb>(k) : nullptr;
-    if (k) {   // first, so its temporaries are gone before the ring product's
-        const status s = mullo(stack, lo, a, an, b, bn, k, tu);
+    if (k) {   // first, into the high limbs the ring product leaves free; its temporaries are gone before the ring product's
+        const status s = mullo(stack, r + c, a, an, b, bn, k, tu);
         if (!s.ok()) return s;
     }
     const limb *x = a;
@@ -67,7 +74,7 @@ status mul_folded(frame &stack, limb *r, const limb *a, size_t an, const limb *b
         if (R != r) std::memcpy(r, R, t * sizeof(limb));   // the high ring limbs are zero
         return ok_status();
     }
-    fold_bnm1(r, r, c, lo, k);
+    fold_bnm1(r, r, c, r + c, k);
     return ok_status();
 }
 

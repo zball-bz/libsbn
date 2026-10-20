@@ -81,11 +81,9 @@ status call(frame &stack, const buffers &io, const item &it) {
         return ok_status();
     case tune_kind::fold:
         return mul_folded(stack, io.r, a, it.an, b, it.bn, it.shape);
-    case tune_kind::mullo: {   // C(k): the low k limbs, then the assembly in place on a 2k-limb ring
-        frame_scope scope(stack);
-        limb *lo = stack.take<limb>(it.an);
-        const status s = mullo(stack, lo, a, it.an, b, it.bn, it.an);
-        if (s.ok()) fold_bnm1(io.r, io.r, 2 * it.an, lo, it.an);
+    case tune_kind::mullo: {   // C(k): the low k limbs above a 2k-limb ring, then the assembly in place
+        const status s = mullo(stack, io.r + 2 * it.an, a, it.an, b, it.bn, it.an);
+        if (s.ok()) fold_bnm1(io.r, io.r, 2 * it.an, io.r + 2 * it.an, it.an);
         return s;
     }
     }
