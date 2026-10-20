@@ -124,4 +124,4 @@ v4-1020p（规格 `bench/specs/mul-v4-service-1020p.json`），bh 运行 c388440
 | M3 | 0.980 | 0.991 |
 | M1 | 0.995 | 0.996 |
 
-对照点本身是 1.010 和 1.000。bh 留档：v4-1020q（规格 `bench/specs/mul-v4-service-1020q.json`，运行 31d0784f，CPU 12，hygiene ok）。
+对照点本身是 1.010 和 1.000。bh 留档：v4-1020q（规格 `bench/specs/mul-v4-service-1020q.json`，运行 2d553950，CPU 12，hygiene ok；第一次运行 31d0784f 开始时 CPU 12 上有别的进程占 9%，已标为 invalid）。
