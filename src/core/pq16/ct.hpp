@@ -108,7 +108,7 @@ template<unsigned M>static inline void ct_forward(double *data,const uint64_t *a
     for(unsigned j=0;j<n;j+=16){
         qcv x0[M],x1[M],y[M];
         for(unsigned s=0;s<M;++s){const size_t first=(size_t(s)*n+j)/2;
-            const auto raw=first<count?q_raw8(a+first,int64_t(count-first)):sb_zero();q_dec2(x0+s,x1+s,raw,pl->dec_idx);}
+            const auto raw=first<count?q_raw8(a+first,int64_t(count-first)):sb_zero();q_dec2(x0+s,x1+s,raw,pq16_dec_idx());}
         for(unsigned u=0;u<2;++u){q_pfa_bfly(u?x1:x0,y,M,1);
             for(unsigned b=0;b<M;++b){if(b)y[b]=q_mul(y[b],ct_cross_root(t,b,j+8*u));q_st(data+2*size_t(b)*n+2*j+16*u,y[b]);}}
     }

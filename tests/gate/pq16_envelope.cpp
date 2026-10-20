@@ -392,6 +392,30 @@ static void observe_pairs(size_t limb, const double *o0, const double *o1) {
 }
 static void observe_one(size_t k, double x) { record(k, x); }
 
+// The constant-initialized leaf and head roots equal what v3 built per plan with pq16_root at
+// run time (hardware extended precision); the head roots for every branch.
+static void check_fixed() {
+    using namespace sbn4::core::pq16;
+    pq16_consts r{};
+    pq16_twcv(r.l32w, 0, 1, 32);
+    pq16_twcv(r.l32w + 16, 0, 2, 32);
+    pq16_twcv(r.l64w, 0, 1, 64);
+    pq16_twcv8(r.l64w + 16, 0, 1, 64);
+    pq16_twcv(r.l64w + 32, 0, 2, 64);
+    pq16_twcv(r.l64w + 48, 0, 4, 64);
+    for (unsigned t = 0; t < 4; ++t) {
+        pq16_twcv(r.l128w + 32 * t, 8 * t, 1, 128);
+        pq16_twcv(r.l128w + 32 * t + 16, 8 * t, 2, 128);
+    }
+    CHECK(!std::memcmp(r.l32w, pq16_fixed.l32w, sizeof r.l32w));
+    CHECK(!std::memcmp(r.l64w, pq16_fixed.l64w, sizeof r.l64w));
+    CHECK(!std::memcmp(r.l128w, pq16_fixed.l128w, sizeof r.l128w));
+    for (unsigned lg = 6; lg <= 19; ++lg) {
+        for (uint32_t p = 0; p < 8; ++p) pq16_root(r.gh0 + p, r.gh0 + 8 + p, pq16_bitrev(p >> 2, lg - 2), uint64_t(1) << lg);
+        CHECK_MSG(!std::memcmp(r.gh0, pq16_fixed.gh0, sizeof r.gh0), "head roots differ at branch 2^%u", lg);
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc >= 2 && !std::strcmp(argv[1], "--shapes")) {
         size_t i = 0;
@@ -411,6 +435,7 @@ int main(int argc, char **argv) {
                      argc >= 4 ? std::strtoull(argv[3], nullptr, 10) : SIZE_MAX);
     // Gate: each admitted shape on its recorded worst pattern and length, plus all-max at capacity.
     const double t0 = gate::seconds();
+    check_fixed();
     size_t runs = 0;
     for (unsigned i = 0; i < sbn4::gen::pq16_envelope_count; ++i) {
         const auto &w = sbn4::gen::pq16_envelope_worst[i];

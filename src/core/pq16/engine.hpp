@@ -312,6 +312,46 @@ static inline pq16_shape pq16_shape_of(uint32_t n){
     return s;
 }
 
+// Leaf, head, PFA lane-fixup and decode constants. None depends on the
+// transform size, so one constant-initialized copy serves every plan
+// (v4 2026-10-20: v3 rebuilt them per plan, ~230 extended-precision roots,
+// ~180 ns of the ~230 ns preparation of every product). root_bank::root
+// composes the same seeds with the same final rounding as pq16_root;
+// pq16_envelope compares every entry with pq16_root.
+struct pq16_consts {
+    alignas(64) double l32w[2 * 16];   // w1, w2 at len 32
+    alignas(64) double l64w[4 * 16];   // W1, W1*w8, W2, W4 at len 64
+    alignas(64) double l128w[8 * 16];  // {W1, W2} at len 128, t = 0..3
+    alignas(64) double gh0[16];        // head g-values g(p>>2), p = 0..7: the
+                                       // root bitrev(p>>2, lg-2) of 2^lg is 1
+                                       // or e^{i pi/4} for every branch
+    alignas(64) double wt5[5 * 16];    // PFA lane fixup w_5^{b*(l%5)}
+    alignas(64) double wt7[7 * 16];    // PFA lane fixup w_7^{b*(l%7)}
+    alignas(64) uint8_t dec[4][64];    // u16 digit decode shuffles
+};
+constexpr pq16_consts pq16_make_consts(){
+    pq16_consts c{};
+    // 8 lanes [re x8 | im x8]: root((j + l) * scale + shift) of 2^lg
+    auto cv=[](double *d,uint64_t j,uint64_t scale,unsigned lg,uint64_t shift=0){
+        for(unsigned l=0;l<8;++l){const auto w=root_bank::root((j+l)*scale+shift,lg);d[l]=w.re;d[8+l]=w.im;}};
+    cv(c.l32w,0,1,5);cv(c.l32w+16,0,2,5);
+    cv(c.l64w,0,1,6);cv(c.l64w+16,0,1,6,8);cv(c.l64w+32,0,2,6);cv(c.l64w+48,0,4,6);
+    for(unsigned t=0;t<4;++t){cv(c.l128w+32*t,8*t,1,7);cv(c.l128w+32*t+16,8*t,2,7);}
+    for(unsigned p=0;p<8;++p){const auto w=root_bank::root(p>>2,3);c.gh0[p]=w.re;c.gh0[8+p]=w.im;}
+    // PFA lane-twiddle fixups: wtM[b] lane l = e^{-2*pi*i*b*(l%M)/M}
+    for(unsigned b=0;b<5;++b)for(unsigned l=0;l<8;++l){c.wt5[16*b+l]=PQ16_W5_RE[b*l%5];c.wt5[16*b+8+l]=PQ16_W5_IM[b*l%5];}
+    for(unsigned b=0;b<7;++b)for(unsigned l=0;l<8;++l){c.wt7[16*b+l]=PQ16_W7_RE[b*l%7];c.wt7[16*b+8+l]=PQ16_W7_IM[b*l%7];}
+    // digit decode: parity x tile -> 8 dword slots of (2-byte digit, 2 zero)
+    for(unsigned v=0;v<4;++v){
+        for(unsigned i=0;i<64;++i)c.dec[v][i]=0x40;   // zero source
+        for(unsigned l=0;l<8;++l){const unsigned digit=(v>>1)*16+2*l+(v&1);
+            c.dec[v][4*l]=uint8_t(2*digit);c.dec[v][4*l+1]=uint8_t(2*digit+1);}
+    }
+    return c;
+}
+inline constexpr pq16_consts pq16_fixed=pq16_make_consts();
+static inline const sb_vec *pq16_dec_idx(){return reinterpret_cast<const sb_vec *>(pq16_fixed.dec);}
+
 // Twiddle tables are shared across transform sizes and grown once:
 //  - tw22[lg]: len-2^lg r22 unroll-2 table (input + final-emit stage of a
 //    size-2^lg transform). Depends on len only.
@@ -326,15 +366,6 @@ typedef struct {
     const double *tw8[PQ16_MAX_LG];
     const double *pq;            // compact PQ g-table: per 8-tile group,
                                  // 32 doubles [re x16 | im x16]
-    // leaf constants (transform-size independent)
-    alignas(64) double l32w[2 * 16];   // w1, w2 at len 32
-    alignas(64) double l64w[4 * 16];   // W1, W1*w8, W2, W4 at len 64
-    alignas(64) double l128w[8 * 16];  // {W1, W2} at len 128, t = 0..3
-    alignas(64) double gh0[16];        // head g-values: g(p>>2), p = 0..7
-    alignas(64) double wt5[5 * 16];    // PFA lane fixup w_5^{b*(l%5)}
-    alignas(64) double wt7[7 * 16];    // PFA lane fixup w_7^{b*(l%7)}
-    sb_vec dec_idx[4];             // u16 digit decode shuffles
-    int  leaf_init;
     uint32_t ready_mask;           // bit lg set == ensure(2^lg) fully done
                                    // (shared-plan fast path, acquire/release)
 } pq16_plan;
@@ -344,10 +375,8 @@ static inline void *pq16_alloc(pq16_plan *pl,size_t bytes){
     return pl->builder->take(bytes,128);
 }
 
-/* pre-ensure cap for the pi-ordered g-table (NORMATIVE, 03-amendments
- * A4 note): built ONCE at the band cap on first use, so pq/gh0 never
- * regrow -- the free()+rebuild use-after-free class is gone by
- * construction. v4: only the bound the root seed grid must serve. */
+/* the largest branch the root seed grid must serve (v3 built its shared
+ * PQ g-table once at this cap; v4 plans are per call, see plan_ensure) */
 #ifndef PQ16_PLAN_CAP_BRANCH
 #define PQ16_PLAN_CAP_BRANCH (1u << 19)
 #endif
@@ -401,45 +430,6 @@ static inline void pq16_twcv8(double *dst, uint64_t j, uint64_t scale, uint64_t 
     }
 }
 
-static inline void pq16_leaf_init(pq16_plan *pl){
-    if(pl->leaf_init) return;
-    pq16_twcv (pl->l32w + 0,  0, 1, 32);
-    pq16_twcv (pl->l32w + 16, 0, 2, 32);
-    pq16_twcv (pl->l64w + 0,  0, 1, 64);
-    pq16_twcv8(pl->l64w + 16, 0, 1, 64);
-    pq16_twcv (pl->l64w + 32, 0, 2, 64);
-    pq16_twcv (pl->l64w + 48, 0, 4, 64);
-    for(int t = 0; t < 4; ++t){
-        pq16_twcv(pl->l128w + 32 * t,      (uint64_t)(8 * t), 1, 128);
-        pq16_twcv(pl->l128w + 32 * t + 16, (uint64_t)(8 * t), 2, 128);
-    }
-    // PFA lane-twiddle fixups: wtM[b] lane l = e^{-2*pi*i*b*(l%M)/M}
-    for(int b = 0; b < 5; ++b)
-        for(int l = 0; l < 8; ++l){
-            const unsigned k=(b*l)%5;
-            pl->wt5[16*b+l]=PQ16_W5_RE[k];pl->wt5[16*b+8+l]=PQ16_W5_IM[k];
-        }
-    for(int b = 0; b < 7; ++b)
-        for(int l = 0; l < 8; ++l){
-            const unsigned k=(b*l)%7;
-            pl->wt7[16*b+l]=PQ16_W7_RE[k];pl->wt7[16*b+8+l]=PQ16_W7_IM[k];
-        }
-    // digit decode: parity x tile -> 8 dword slots of (2-byte digit, 2 zero)
-    for(int v = 0; v < 4; ++v){
-        int parity = v & 1, tile = v >> 1;
-        char idx[64];
-        for(int l = 0; l < 8; ++l){
-            int digit = tile * 16 + 2 * l + parity;
-            idx[l * 4 + 0] = (char)(digit * 2);
-            idx[l * 4 + 1] = (char)(digit * 2 + 1);
-            idx[l * 4 + 2] = (char)0x40;          // zero source
-            idx[l * 4 + 3] = (char)0x40;
-        }
-        for(int i = 32; i < 64; ++i) idx[i] = (char)0x40;
-        memcpy(&pl->dec_idx[v], idx, 64);
-    }
-    pl->leaf_init = 1;
-}
 
 // Tables for stage lengths >= 2^PQ16_TWC_MIN_LG are stored COMPACT (2x
 // smaller); the missing entries use one square / one double-constant rot8.
@@ -532,16 +522,13 @@ static inline void pq16_tw8_get(const double *twp, int twc,
     *W4  = q_mul(*W2, *W2);
 }
 
-// grow every table the pow2 branch size needs (PFA shares them: the
-// branch transform is plain pow2; the PQ table is keyed by branch too).
-//
-// SHARED-PLAN growth discipline (05-parallel par.2.2): the unlocked
-// fast path is an acquire read of ready_mask (bit lg == ensure(2^lg)
-// fully published); all building happens under the process plan mutex.
-// The PQ g-table is built ONCE at PQ16_PLAN_CAP_BRANCH -- entries are
-// keyed by the width-independent fraction bitrev(k,b)/2^b, so the cap
-// build serves every smaller branch as a prefix (gh0 identically), and
-// the table never regrows: no reader can ever see a moved/freed table.
+// every table the pow2 branch size needs (PFA shares them: the branch
+// transform is plain pow2; the PQ table is keyed by branch too). Stages
+// the root bank holds are pointers into it; longer ones are built into
+// the caller's tables frame (pl->builder), and the plan is immutable
+// afterwards. The PQ g-table is prefix-stable (entries are keyed by the
+// width-independent fraction bitrev(k,b)/2^b), so the bank's table
+// serves every smaller branch.
 #define PQ16_ODD_PLAN 1   /* odd-radix branches run pq16_odd_fwd / pq16_odd_inv (probe bridges key on this) */
 typedef struct {
     uint32_t leaf, cnt;
@@ -551,7 +538,7 @@ typedef struct {
 static inline pq16_odd_plan pq16_odd_plan_of(uint32_t n);
 static inline void pq16_plan_ensure(pq16_plan *pl,uint32_t branch,int odd_plan){ // odd_plan: also the odd-radix branch plan tables
     SBN4_INVARIANT(pl->builder && !pl->ready_mask, "pq16 immutable table build");
-    const unsigned lgc=(unsigned)__builtin_ctz(branch);pq16_leaf_init(pl);
+    const unsigned lgc=(unsigned)__builtin_ctz(branch);
     if(branch<=root_bank::pq_branch)pl->pq=root_bank::pq.data();
     else{
         auto *pq=(double *)pq16_alloc(pl,(size_t)branch*4);
@@ -560,7 +547,6 @@ static inline void pq16_plan_ensure(pq16_plan *pl,uint32_t branch,int odd_plan){
             pq16_root(pq+32*g+k,pq+32*g+16+k,pq16_bitrev(g*16+k,lgc-2),branch);
         pl->pq=pq;
     }
-    for(uint32_t p=0;p<8;++p)pq16_root(pl->gh0+p,pl->gh0+8+p,pq16_bitrev(p>>2,lgc-2),branch);
     pl->pq_n=branch;pq16_build_tw22(pl,lgc);pq16_shape shape=pq16_shape_of(branch);
     for(uint32_t i=0;i<shape.cnt;++i)pq16_build_tw8(pl,(unsigned)__builtin_ctz(shape.len[i]));
     if(odd_plan){const pq16_odd_plan odd=pq16_odd_plan_of(branch); // odd-radix branch plan tables (pow2 shapes skip them)
@@ -656,7 +642,7 @@ static void pq16_input_rng(double *data, const uint64_t *src, int64_t cnt,
     const int twc = pq16_twc(n);
     const double *twp = pl->tw22[__builtin_ctz(n)]
                         + (size_t)i0 * pq16_tw_step(twc);
-    const sb_vec *IDX = pl->dec_idx;
+    const sb_vec *IDX = pq16_dec_idx();
     for(uint32_t i = i0; i < i1; ++i){
         qcv a[4], b[4];
         for(int q = 0; q < 4; ++q){
@@ -874,7 +860,7 @@ static inline qcv q_lane_merge(const qcv *y, uint32_t M, uint32_t ph,
 __attribute__((always_inline))
 static inline void q_pfa_input_merge(double *data, const uint64_t *src,
                                      int64_t cnt, uint32_t n, uint32_t M,
-                                     const pq16_plan *pl){
+                                     const pq16_plan *){
     uint8_t km[8]; q_kmasks(km, M);
     const uint64_t *s[7]; double *p[7]; uint32_t r[7]; int64_t rm[7];
     for(uint32_t b = 0; b < M; ++b){
@@ -883,7 +869,7 @@ static inline void q_pfa_input_merge(double *data, const uint64_t *src,
         p[b]  = data + 2u * (size_t)n * b;
         r[b]  = (uint32_t)(((uint64_t)b * n) % M);
     }
-    const sb_vec *IDX = pl->dec_idx;
+    const sb_vec *IDX = pq16_dec_idx();
     for(uint32_t i = 0; i < n / 16u; ++i){
         qcv t0[7], t1[7];
         for(uint32_t b = 0; b < M; ++b){
@@ -923,7 +909,7 @@ static inline void q_pfa_input_merge(double *data, const uint64_t *src,
 __attribute__((always_inline))
 static inline void q_pfa_input_tw(double *data, const uint64_t *src,
                                   int64_t cnt, uint32_t n, uint32_t M,
-                                  const double *wt, const pq16_plan *pl){
+                                  const double *wt, const pq16_plan *){
     const uint64_t *sp[7]; double *p[7]; int64_t rm[7];
     for(uint32_t b = 0; b < M; ++b){
         uint32_t rho = (uint32_t)(((uint64_t)b * n) % M);
@@ -931,7 +917,7 @@ static inline void q_pfa_input_tw(double *data, const uint64_t *src,
         rm[rho] = cnt - (int64_t)b * (int64_t)(n / 2u);
         p[b] = data + 2u * (size_t)n * b;
     }
-    const sb_vec *IDX = pl->dec_idx;
+    const sb_vec *IDX = pq16_dec_idx();
     const uint32_t sh8 = 8u % M, sh16 = 16u % M;
     for(uint32_t i = 0; i < n / 16u; ++i){
         qcv t0[7], t1[7], x[7], y[7];
@@ -968,8 +954,8 @@ static inline void q_pfa_input(double *data, const uint64_t *src, int64_t cnt,
                                uint32_t n, uint32_t M, const pq16_plan *pl){
     switch(M){
     case 3:  q_pfa_input_merge(data, src, cnt, n, 3u, pl); break;
-    case 5:  q_pfa_input_tw(data, src, cnt, n, 5u, pl->wt5, pl); break;
-    default: q_pfa_input_tw(data, src, cnt, n, 7u, pl->wt7, pl); break;
+    case 5:  q_pfa_input_tw(data, src, cnt, n, 5u, pq16_fixed.wt5, pl); break;
+    default: q_pfa_input_tw(data, src, cnt, n, 7u, pq16_fixed.wt7, pl); break;
     }
 }
 
@@ -1051,9 +1037,9 @@ static inline void pq16_ir8_stage(double *data, uint32_t n, uint32_t len,
 // leaves. Output: stored tile slot q lane t = canonical-BR t*8+q (pi
 // layout, no transpose-back -- the pointwise + inverse leaves consume it)
 // ------------------------------------------------------------------
-static inline void q_l64const(qcv lw[4], const pq16_plan *pl){
-    lw[0] = q_ld(pl->l64w);      lw[1] = q_ld(pl->l64w + 16);
-    lw[2] = q_ld(pl->l64w + 32); lw[3] = q_ld(pl->l64w + 48);
+static inline void q_l64const(qcv lw[4], const pq16_plan *){
+    lw[0] = q_ld(pq16_fixed.l64w);      lw[1] = q_ld(pq16_fixed.l64w + 16);
+    lw[2] = q_ld(pq16_fixed.l64w + 32); lw[3] = q_ld(pq16_fixed.l64w + 48);
 }
 
 // 64-point body: 8 tiles, across-r8 + transpose + DFT8
@@ -1109,13 +1095,13 @@ static inline void pq16_ileaf32x2_one(double *p, qcv W1, qcv W2){
     q_ibf4(v + 4, W1, W2);
     for(int i = 0; i < 8; ++i) q_st(p + 16 * i, v[i]);
 }
-static inline void pq16_leaf32x2_run(double *d, uint32_t span, const pq16_plan *pl){
-    qcv W1 = q_ld(pl->l32w), W2 = q_ld(pl->l32w + 16);
+static inline void pq16_leaf32x2_run(double *d, uint32_t span, const pq16_plan *){
+    qcv W1 = q_ld(pq16_fixed.l32w), W2 = q_ld(pq16_fixed.l32w + 16);
     for(uint32_t g = 0; g < span / 64u; ++g)
         pq16_leaf32x2_one(d + 128u * (size_t)g, W1, W2);
 }
-static inline void pq16_ileaf32x2_run(double *d, uint32_t span, const pq16_plan *pl){
-    qcv W1 = q_ld(pl->l32w), W2 = q_ld(pl->l32w + 16);
+static inline void pq16_ileaf32x2_run(double *d, uint32_t span, const pq16_plan *){
+    qcv W1 = q_ld(pq16_fixed.l32w), W2 = q_ld(pq16_fixed.l32w + 16);
     for(uint32_t g = 0; g < span / 64u; ++g)
         pq16_ileaf32x2_one(d + 128u * (size_t)g, W1, W2);
 }
@@ -1123,15 +1109,15 @@ static inline void pq16_ileaf32x2_run(double *d, uint32_t span, const pq16_plan 
 // 128-point leaf: across-r22 at len 128 (2 levels, streaming over 4-tile
 // groups) + two 32x2 batches (5 levels each). Two register-clean L1
 // passes; the r2 + two-64-body form needed three and spilled.
-static inline void pq16_leaf128_run(double *d, uint32_t span, const pq16_plan *pl){
-    qcv W1_32 = q_ld(pl->l32w), W2_32 = q_ld(pl->l32w + 16);
+static inline void pq16_leaf128_run(double *d, uint32_t span, const pq16_plan *){
+    qcv W1_32 = q_ld(pq16_fixed.l32w), W2_32 = q_ld(pq16_fixed.l32w + 16);
     for(uint32_t g = 0; g < span / 128u; ++g){
         double *p = d + 256u * (size_t)g;
         for(int t = 0; t < 4; ++t){
             qcv v[4] = { q_ld(p + 16 * t),       q_ld(p + 16 * (t + 4)),
                          q_ld(p + 16 * (t + 8)), q_ld(p + 16 * (t + 12)) };
-            qcv W1 = q_ld(pl->l128w + 32 * t);
-            qcv W2 = q_ld(pl->l128w + 32 * t + 16);
+            qcv W1 = q_ld(pq16_fixed.l128w + 32 * t);
+            qcv W2 = q_ld(pq16_fixed.l128w + 32 * t + 16);
             q_bf4(v, W1, W2);
             q_st(p + 16 * t,        v[0]);
             q_st(p + 16 * (t + 4),  v[1]);
@@ -1142,8 +1128,8 @@ static inline void pq16_leaf128_run(double *d, uint32_t span, const pq16_plan *p
         pq16_leaf32x2_one(p + 128, W1_32, W2_32);
     }
 }
-static inline void pq16_ileaf128_run(double *d, uint32_t span, const pq16_plan *pl){
-    qcv W1_32 = q_ld(pl->l32w), W2_32 = q_ld(pl->l32w + 16);
+static inline void pq16_ileaf128_run(double *d, uint32_t span, const pq16_plan *){
+    qcv W1_32 = q_ld(pq16_fixed.l32w), W2_32 = q_ld(pq16_fixed.l32w + 16);
     for(uint32_t g = 0; g < span / 128u; ++g){
         double *p = d + 256u * (size_t)g;
         pq16_ileaf32x2_one(p,       W1_32, W2_32);
@@ -1151,8 +1137,8 @@ static inline void pq16_ileaf128_run(double *d, uint32_t span, const pq16_plan *
         for(int t = 0; t < 4; ++t){
             qcv v[4] = { q_ld(p + 16 * t),       q_ld(p + 16 * (t + 4)),
                          q_ld(p + 16 * (t + 8)), q_ld(p + 16 * (t + 12)) };
-            qcv W1 = q_ld(pl->l128w + 32 * t);
-            qcv W2 = q_ld(pl->l128w + 32 * t + 16);
+            qcv W1 = q_ld(pq16_fixed.l128w + 32 * t);
+            qcv W2 = q_ld(pq16_fixed.l128w + 32 * t + 16);
             q_ibf4(v, W1, W2);
             q_st(p + 16 * t,        v[0]);
             q_st(p + 16 * (t + 4),  v[1]);
@@ -1593,8 +1579,8 @@ static inline q_gsel q_pq_gsel_rot(const double *gblk, double w3r, double w3i){
 // head twiddle for canonical positions 0..7 (lane p), from the gh0
 // g-values rotated by w3; the per-lane 1 +- g pattern (case = p & 3) is
 // applied with constant blend/sign masks
-static inline qcv q_pq_head_w(const pq16_plan *pl, double w3r, double w3i){
-    sb_dvec gr = load_dvec(pl->gh0), gi = load_dvec(pl->gh0 + 8);
+static inline qcv q_pq_head_w(const pq16_plan *, double w3r, double w3i){
+    sb_dvec gr = load_dvec(pq16_fixed.gh0), gi = load_dvec(pq16_fixed.gh0 + 8);
     const sb_dvec vr = sb_set1_d(w3r), vi = sb_set1_d(w3i);
     sb_dvec gr2 = fmsub(gr, vr, sb_mul(gi, vi));
     sb_dvec gi2 = fmadd(gr, vi, sb_mul(gi, vr));
@@ -2145,12 +2131,12 @@ static inline int q_pfa_emit_tw(uint64_t *rp, int64_t rl, double *data,
 }
 template<bool PairFits64=false>
 static inline int pq16_pfa_emit(uint64_t *rp, int64_t rl, double *data,
-                                uint32_t n, uint32_t M, const pq16_plan *pl,
+                                uint32_t n, uint32_t M, const pq16_plan *,
                                 int cyc){
     switch(M){
     case 3:  return q_pfa_emit_merge<PairFits64>(rp, rl, data, n, 3u, cyc);
-    case 5:  return q_pfa_emit_tw<PairFits64>(rp, rl, data, n, 5u, pl->wt5, cyc);
-    default: return q_pfa_emit_tw<PairFits64>(rp, rl, data, n, 7u, pl->wt7, cyc);
+    case 5:  return q_pfa_emit_tw<PairFits64>(rp, rl, data, n, 5u, pq16_fixed.wt5, cyc);
+    default: return q_pfa_emit_tw<PairFits64>(rp, rl, data, n, 7u, pq16_fixed.wt7, cyc);
     }
 }
 
