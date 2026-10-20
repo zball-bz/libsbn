@@ -1,0 +1,15 @@
+4d880b5 Pilot step 4 (part 1): M-tier PQ16 port and its shape rule
+1e353a9 Pilot step 4 (part 2): PQ16 envelope re-measured with v4 kernels
+3ca9972 Pilot step 4 (part 3): PQ16 at -O3 and its bh comparison
+2fce6d2 PQ16 step 2 data: candidate timings, codec curves, a denser envelope sweep
+ed0bdc6 PQ16 envelope: dense lengths and the codec grid as evidence, 301 admitted at < 0.2
+6f88086 Port the PQ16 minus ring and measure its fold envelope
+e371088 Fix the fold endpoints the 1/48-octave sweep showed
+0b7f6e4 Drop the right-angle recipe (K0, step 1)
+b91e06a Drop the unreachable centered codec (K0, step 2)
+2670c46 Drop the cached-spectrum, prefix and tail modes (K0, step 3)
+494a056 Constant leaf, head and decode tables (K1)
+dee75f5 Pin the page offsets of PQ16 tables and spectra (K8a)
+b970f5d Balanced 16-bit wide codec: shift decode, dword pack, per-group input (K4)
+a78dbc5 Balanced 16-bit emit in the classic packed layouts (K4b)
+28ba455 Withdraw K4's per-group odd-radix input
