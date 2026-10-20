@@ -41,6 +41,31 @@ size_t pq16_scratch_bytes(pq16_shape, size_t an, size_t bn) noexcept;
 void mul_pq16(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &, void *scratch,
               size_t scratch_bytes) noexcept;
 
+// The minus ring of a shape (folding, plan/fold.hpp): products mod 2^(64 r) - 1, r =
+// nfull * bits / 32 limbs (2 nfull digits; the linear capacity in digits). PFA (16-bit
+// unsigned) and CT (16-bit unsigned or balanced, 17..20-bit) shapes; right-angle shapes are
+// negacyclic and have no minus ring.
+constexpr size_t pq16_ring_limbs(pq16_shape s) noexcept { return size_t(s.nfull) * s.bits / 32; }
+
+// True if the code runs the cyclic an x bn product on the shape (both operands at most a ring;
+// v3's transform caps), admitted or not. The measured fold envelope decides what runs; this
+// only bounds what the sweep may try.
+bool pq16_cyclic_code_supported(pq16_shape, size_t an, size_t bn) noexcept;
+
+// The totals an + bn of the products the shape's minus ring runs by folding (plan/fold.hpp):
+// false if none, else every total in [lo, hi], each split evenly or with the longer operand
+// reduced to the ring (measured: src/gen/pq16_fold.hpp, docs/proofs/pq16-envelope.md section 7).
+bool pq16_fold_range(pq16_shape, uint64_t &lo, uint64_t &hi) noexcept;
+
+// Caller scratch for one cyclic product of the shape, 64-byte aligned.
+size_t pq16_cyclic_scratch_bytes(pq16_shape) noexcept;
+
+// r[0 .. ring) = a * b mod (2^(64 ring) - 1), canonical (zero as zero, never all ones);
+// pq16_cyclic_code_supported(shape, an, bn) within its envelope; r disjoint from a and b; a == b
+// with an == bn is a square. The shape's tables are those of pq16_prepare.
+void mul_pq16_cyclic(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &, void *scratch,
+                     size_t scratch_bytes) noexcept;
+
 // v3's candidate search over digit widths, radices and recipes (about 64 shapes priced by
 // its fitted cost model). Offline only (contract 05): it feeds the generated rule table
 // and the bh comparison, never the runtime path.

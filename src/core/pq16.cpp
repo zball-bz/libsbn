@@ -13,6 +13,7 @@
 #include <new>
 #include "core/u52/lane.hpp"
 #include "gen/pq16_envelope.hpp"
+#include "gen/pq16_fold.hpp"
 
 namespace sbn4::core::pq16 {
 using namespace sbn4::core::u52;
@@ -181,6 +182,70 @@ bool supported(Shape s,size_t an,size_t bn,unsigned workers) noexcept {
     if(!s.centered&&s.radix==7&&s.nfull>PQ16_PFA7_MAX_N)return false;
     return !(s.centered&&s.radix==1&&s.nfull==PQ16_MAX_N_C&&4*std::min(an,bn)>3*(s.nfull/4));
 }
+// ---- v4: the minus ring (folding, plan/fold.hpp), from v3 src/instances/x86v4ifma/pq16.cpp
+// (wide_cyclic_cap, cyclic_supported, cyclic_wide, cyclic_multiply; one worker, no cached
+// spectrum, no prefix or tail mode). The same prepared tables serve the linear product.
+static unsigned wide_cyclic_cap(Shape s) noexcept {
+    if(s.balanced)return cyclic_balanced_cap(s.bits,s.radix);
+    return s.bits==17?32768:s.bits==18?(s.radix==5?5120:8192):s.bits==19?2048:s.bits==20&&s.radix==1?512:0;
+}
+// v4 (2026-10-20): v3 also bounded the shorter operand (below 9/16 of the ring, 10/16 for balanced
+// 16-bit, half for large PFA), a numerical margin, not a code limit: the emit sizes its bias by the
+// actual shorter support and every coefficient stays below 2^51 at full support under these caps.
+// Here both operands may fill the ring; the measured fold envelope bounds what runs.
+bool cyclic_supported(Shape s,size_t an,size_t bn) noexcept {
+    if(s.bits>16||s.balanced){const size_t r=cyclic_period(s);
+        return s.bits>=16&&s.bits<=20&&!s.centered&&s.recipe==Recipe::CooleyTukeyPQ&&s.branch>=128&&!(s.branch&(s.branch-1))&&
+            (s.radix==1||s.radix==3||s.radix==5||s.radix==7)&&s.nfull==s.radix*s.branch&&
+            s.nfull<=wide_cyclic_cap(s)&&an&&bn&&std::max(an,bn)<=r;
+    }
+    if(s.bits!=16||s.centered||s.balanced||s.branch<128||(s.branch&(s.branch-1))||
+       (s.radix!=1&&s.radix!=3&&s.radix!=5&&s.radix!=7)||s.nfull!=s.radix*s.branch||!an||!bn)return false;
+    if(s.recipe==Recipe::CooleyTukeyPQ)
+        return s.radix!=1&&s.nfull<=ct16_cyclic_points&&std::max(an,bn)<=s.nfull/2;
+    if(s.recipe!=Recipe::PfaPQ)return false;
+    const size_t cap=s.radix==7?PQ16_PFA7_MAX_N/2:PQ16_MAX_N/2,ring=s.nfull/2;
+    return s.nfull<=cap && std::max(an,bn)<=ring;
+}
+size_t cyclic_scratch_bytes(Shape s) noexcept {
+    // Two spectra (one for a square) and alignment; the wide emit takes no tail in cyclic mode.
+    return 32ul*s.nfull+1024;
+}
+template<unsigned B,bool S>static bool cyclic_wide(uint64_t *out,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,bool square,const Tables &t,frame &f){
+    switch(t.shape.radix){
+        case 1:return vx_multiply<1,B,S,true>(out,a,an,b,bn,*t.ct,f,nullptr,square);
+        case 3:return vx_multiply<3,B,S,true>(out,a,an,b,bn,*t.ct,f,nullptr,square);
+        case 5:return vx_multiply<5,B,S,true>(out,a,an,b,bn,*t.ct,f,nullptr,square);
+        case 7:return vx_multiply<7,B,S,true>(out,a,an,b,bn,*t.ct,f,nullptr,square);
+    }return false;
+}
+void cyclic_multiply(uint64_t *out,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const Tables &t,frame &f) noexcept {
+    const auto s=t.shape;const size_t r=cyclic_period(s);const bool square=a==b&&an==bn;bool ok=false;
+    if(s.bits==16&&!s.balanced&&s.recipe==Recipe::CooleyTukeyPQ){
+        switch(s.radix){case 3:ok=ct_multiply<3,true>(out,a,an,b,bn,*t.ct,f,nullptr,square);break;
+            case 5:ok=ct_multiply<5,true>(out,a,an,b,bn,*t.ct,f,nullptr,square);break;
+            case 7:ok=ct_multiply<7,true>(out,a,an,b,bn,*t.ct,f,nullptr,square);break;}
+    }else if(s.bits>16||s.balanced){
+#define WIDE_CYCLE(B) case B:ok=s.balanced?cyclic_wide<B,true>(out,a,an,b,bn,square,t,f):cyclic_wide<B,false>(out,a,an,b,bn,square,t,f);break
+        switch(s.bits){WIDE_CYCLE(16);WIDE_CYCLE(17);WIDE_CYCLE(18);WIDE_CYCLE(19);WIDE_CYCLE(20);}
+#undef WIDE_CYCLE
+    }else{
+        frame_scope mark(f);const uint32_t n=s.branch,M=s.radix;
+        double *work=reinterpret_cast<double *>((uintptr_t(f.take<double>((square?2:4)*size_t(s.nfull)+48))+127)&~uintptr_t(127));
+        double *other=square?work:work+2*size_t(s.nfull)+32;
+        auto forward=[&](double *d,const uint64_t *x,size_t xn){
+            if(M==1){pq16_input_stage_w(d,x,int64_t(xn),n,&t.plan,0,nullptr,1);pq16_fwd_core_w(d,n,&t.plan,nullptr,1);}
+            else pq16_pfa_fwd_w(d,x,int64_t(xn),n,M,&t.plan,0,nullptr,1);};
+        if(!square)forward(other,b,bn);
+        forward(work,a,an);
+        q_cctx unused{};
+        ok=pq16_conv_emit_w(out,int64_t(r),work,other,n,M,s.nfull,0,1,&unused,nullptr,const_cast<pq16_plan *>(&t.plan),nullptr,1);
+    }
+    SBN4_INVARIANT(ok, "pq16 cyclic numerical emit invariant");
+    uint64_t all=UINT64_MAX;for(size_t j=0;j<r;++j)all&=out[j];
+    if(all==UINT64_MAX)memset(out,0,8*r);
+}
+
 // ---- v4: the measured envelope (contract 03: worst-case empirical) ----
 // A shape runs only if the sweep admitted it (src/gen/pq16_envelope.hpp, sorted by
 // (N, radix, recipe, bits, balanced)); v3's caps alone are not evidence.
@@ -203,6 +268,28 @@ static bool admitted(Shape s) noexcept {
     const auto &a = gen::pq16_envelope_worst[lo];
     return a.nfull == s.nfull && a.radix == s.radix && a.recipe == uint8_t(s.recipe) && a.bits == s.bits &&
            a.balanced == s.balanced;
+}
+
+// The fold range of a shape's minus ring (src/gen/pq16_fold.hpp, same order), or null.
+static const gen::pq16_fold_admitted *fold_admitted(Shape s) noexcept {
+    auto less = [](const gen::pq16_fold_admitted &a, const Shape &b) {
+        if (a.nfull != b.nfull) return a.nfull < b.nfull;
+        if (a.radix != b.radix) return a.radix < b.radix;
+        if (a.recipe != uint8_t(b.recipe)) return a.recipe < uint8_t(b.recipe);
+        if (a.bits != b.bits) return a.bits < b.bits;
+        return a.balanced < b.balanced;
+    };
+    if (s.centered) return nullptr;
+    unsigned lo = 0, hi = gen::pq16_fold_count;
+    while (lo < hi) {
+        const unsigned mid = (lo + hi) / 2;
+        if (less(gen::pq16_fold_worst[mid], s)) lo = mid + 1;
+        else hi = mid;
+    }
+    if (lo == gen::pq16_fold_count) return nullptr;
+    const auto &a = gen::pq16_fold_worst[lo];
+    return a.nfull == s.nfull && a.radix == s.radix && a.recipe == uint8_t(s.recipe) && a.bits == s.bits &&
+           a.balanced == s.balanced && a.branch == s.branch ? &a : nullptr;
 }
 
 // ---- v4: shape families (contract 05: a rule picks a family, the family picks N) ----
@@ -352,5 +439,23 @@ pq16_family pq16_search_family(size_t an, size_t bn, bool square) noexcept { ret
 pq16_shape pq16_shape_of(pq16_family f, size_t an, size_t bn) noexcept { return pq16::shape_of(f, an, bn); }
 
 double pq16::native_cost_of(Shape s, size_t an, size_t bn) noexcept { return native_cost(s, an, bn); }
+
+bool pq16_cyclic_code_supported(pq16_shape s, size_t an, size_t bn) noexcept { return pq16::cyclic_supported(s, an, bn); }
+
+bool pq16_fold_range(pq16_shape s, uint64_t &lo, uint64_t &hi) noexcept {
+    const auto *f = pq16::fold_admitted(s);
+    if (!f) return false;
+    lo = f->lo;
+    hi = f->hi;
+    return true;
+}
+
+size_t pq16_cyclic_scratch_bytes(pq16_shape s) noexcept { return pq16::cyclic_scratch_bytes(s) + 64; }
+
+void mul_pq16_cyclic(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &t, void *scratch,
+                     size_t scratch_bytes) noexcept {
+    frame space(scratch, scratch_bytes);
+    pq16::cyclic_multiply(r, a, an, b, bn, t, space);
+}
 
 }  // namespace sbn4::core

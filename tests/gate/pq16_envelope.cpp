@@ -11,8 +11,14 @@
 //                                       (indices first..last), per digit width 16..20, unsigned and
 //                                       balanced, radix and recipe the smallest shape the code supports
 //                                       (admitted or not; bench/ndjson/pq16shape.cpp codec mode times them)
+//   pq16_envelope --cyclic [first last] the minus ring (folding) of every admitted shape that has
+//                                       one (indices into src/gen/pq16_envelope.hpp): totals from
+//                                       2/64 below the ring to 16/64 above it in steps of 1/64 ring,
+//                                       split evenly and as (ring, rest); stops after the first total
+//                                       with a failing run. One JSON line per run.
 //   pq16_envelope                       gate: the admitted shapes (src/gen/pq16_envelope.hpp)
-//                                       on their worst recorded patterns, within 5 s
+//                                       on their worst recorded patterns, then the fold ranges
+//                                       (src/gen/pq16_fold.hpp) on theirs, within 5 s
 // Admission rule: worst error < 0.25 over every run of the shape (v3's rule, applied strictly).
 #include <cstddef>
 static void observe_pairs(size_t limb, const double *o0, const double *o1);
@@ -22,6 +28,7 @@ static void observe_one(size_t k, double x);
 #define RAC_COEFFICIENT_OBSERVER ::observe_one
 #include "core/pq16.cpp"
 #include "gen/pq16_envelope.hpp"
+#include "gen/pq16_fold.hpp"
 #include "support/gate.hpp"
 #include "support/oracle.hpp"
 #include <cmath>
@@ -144,6 +151,73 @@ run_result run(pq16_shape s, size_t an, size_t bn, unsigned pattern) {
     return {worst_error, bad, missing, out_of_range, equal};
 }
 
+// The ring value of signed digit coefficients at weight 2^(B k), mod 2^(64 r) - 1, canonical.
+std::vector<uint64_t> ring_value(const std::vector<int64_t> &c, unsigned B, size_t r) {
+    std::vector<__int128> acc(r, 0);
+    for (size_t k = 0; k < c.size(); ++k) {
+        const size_t bit = k * B;
+        acc[bit / 64] += __int128(c[k]) << (bit % 64);   // |c| < 2^58: below 2^125 summed
+    }
+    std::vector<uint64_t> v(r);
+    __int128 carry = 0;
+    for (size_t i = 0; i < r; ++i) {
+        const __int128 x = acc[i] + carry;
+        v[i] = uint64_t(x);
+        carry = x >> 64;
+    }
+    while (carry)   // 2^(64r) = 1 in the ring
+        for (size_t i = 0; i < r && carry; ++i) {
+            const __int128 x = __int128(v[i]) + carry;
+            v[i] = uint64_t(x);
+            carry = x >> 64;
+        }
+    bool all = true;
+    for (uint64_t x : v) all &= x == UINT64_MAX;
+    if (all) std::fill(v.begin(), v.end(), 0);
+    return v;
+}
+
+// The limb sum mod 2^64 - 1 (which divides every ring modulus 2^(64r) - 1): a check that does
+// not depend on the codec's digits.
+uint64_t mod_ones(const uint64_t *a, size_t n) {
+    unsigned __int128 s = 0;
+    for (size_t i = 0; i < n; ++i) s += a[i];
+    while (s >> 64) s = (s & UINT64_MAX) + (s >> 64);
+    return uint64_t(s) == UINT64_MAX ? 0 : uint64_t(s);
+}
+
+run_result run_cyclic(pq16_shape s, size_t an, size_t bn, unsigned pattern) {
+    const size_t r = sbn4::core::pq16_ring_limbs(s), D = 2 * size_t(s.nfull);
+    std::vector<uint64_t> a(an), b(bn), out(r);
+    fill(a.data(), an, pattern, s.bits);
+    fill(b.data(), bn, pattern, s.bits);
+    auto da = digits(a.data(), an, s.bits, s.balanced), db = digits(b.data(), bn, s.bits, s.balanced);
+    for (auto *d : {&da, &db}) {   // a full-ring balanced operand's carry digit sits at D: x^D = 1
+        for (size_t k = D; k < d->size(); ++k) (*d)[k % D] += (*d)[k];
+        if (d->size() > D) d->resize(D);
+    }
+    std::vector<int64_t> conv(da.size() + db.size() - 1);
+    oracle::convolve(da.data(), da.size(), db.data(), db.size(), conv.data());
+    exact.assign(D, 0);
+    for (size_t k = 0; k < conv.size(); ++k) exact[k % D] += conv[k];
+    seen.assign(exact.size(), 0);
+    worst_error = 0;
+    bad = out_of_range = 0;
+    const size_t tb = sbn4::core::pq16_table_bytes(s) + 4096, sb = sbn4::core::pq16_cyclic_scratch_bytes(s);
+    void *tmem = std::aligned_alloc(4096, (tb + 4095) / 4096 * 4096), *smem = std::aligned_alloc(4096, (sb + 4095) / 4096 * 4096);
+    sbn4::frame tf(tmem, tb);
+    const auto *t = sbn4::core::pq16_prepare(tf, s);
+    sbn4::core::mul_pq16_cyclic(out.data(), a.data(), an, b.data(), bn, *t, smem, sb);
+    std::free(tmem);
+    std::free(smem);
+    size_t missing = 0;
+    for (auto v : seen) missing += v != 1;
+    const unsigned __int128 ab = (unsigned __int128)mod_ones(a.data(), an) * mod_ones(b.data(), bn);
+    const uint64_t want = mod_ones(reinterpret_cast<const uint64_t *>(&ab), 2);
+    const bool equal = ring_value(exact, s.bits, r) == out && mod_ones(out.data(), r) == want;
+    return {worst_error, bad, missing, out_of_range, equal};
+}
+
 const char *recipe_name(Recipe r) { return r == Recipe::PfaPQ ? "pfa" : r == Recipe::CooleyTukeyPQ ? "ct" : "rac"; }
 
 // The lengths of a shape, each kept only if the shape supports it: per-operand capacity and one
@@ -236,6 +310,45 @@ int sweep(size_t first, size_t last) {
     return 0;
 }
 
+// The fold lengths of a shape's minus ring: totals ring + j ring / 64, j = -2 .. 16, split evenly
+// (the largest coefficients and norms) and as (ring, rest) (an operand reduced mod the ring).
+std::vector<std::pair<size_t, size_t>> cyclic_lengths(pq16_shape s, size_t total) {
+    std::vector<std::pair<size_t, size_t>> out;
+    const size_t r = sbn4::core::pq16_ring_limbs(s);
+    auto add = [&](size_t an, size_t bn) {
+        if (an && bn && sbn4::core::pq16_cyclic_code_supported(s, an, bn)) out.push_back({an, bn});
+    };
+    add(total - total / 2, total / 2);
+    if (total > r) add(r, total - r);
+    return out;
+}
+
+int cyclic(size_t first, size_t last) {
+    for (size_t i = first; i < sbn4::gen::pq16_envelope_count && i <= last; ++i) {
+        const auto &w = sbn4::gen::pq16_envelope_worst[i];
+        const pq16_shape s{w.nfull, w.branch, w.radix, false, Recipe(w.recipe), w.bits, w.balanced};
+        if (!sbn4::core::pq16_cyclic_code_supported(s, 1, 1)) continue;
+        const size_t r = sbn4::core::pq16_ring_limbs(s);
+        for (int j = -2; j <= 16; ++j) {
+            const size_t total = size_t(int64_t(r) + j * int64_t(r) / 64);
+            bool failed = false;
+            for (const auto &[an, bn] : cyclic_lengths(s, total))
+                for (unsigned p = 0; p < 12; ++p) {
+                    const run_result x = run_cyclic(s, an, bn, p);
+                    failed |= !(x.worst < 0.25 && x.equal && !x.missing && !x.extra && !x.bad);
+                    std::printf("{\"shape\":%zu,", i);
+                    print_shape(s);
+                    std::printf(",\"ring\":%zu,\"total\":%zu,\"an\":%zu,\"bn\":%zu,\"pattern\":%u,\"max_error\":%.17g,"
+                                "\"bad\":%zu,\"missing\":%zu,\"extra\":%zu,\"equal\":%s}\n",
+                                r, total, an, bn, p, x.worst, x.bad, x.missing, x.extra, x.equal ? "true" : "false");
+                    std::fflush(stdout);
+                }
+            if (failed) break;
+        }
+    }
+    return 0;
+}
+
 // The codec curves' shapes (bench/ndjson/pq16shape.cpp codec_shapes(), the same enumeration).
 std::vector<pq16_shape> codec_shapes(size_t n) {
     std::vector<pq16_shape> out;
@@ -292,6 +405,8 @@ int main(int argc, char **argv) {
     }
     if (argc >= 2 && !std::strcmp(argv[1], "--grid"))
         return grid(argc >= 3 ? std::strtoull(argv[2], nullptr, 10) : 0, argc >= 4 ? std::strtoull(argv[3], nullptr, 10) : SIZE_MAX);
+    if (argc >= 2 && !std::strcmp(argv[1], "--cyclic"))
+        return cyclic(argc >= 3 ? std::strtoull(argv[2], nullptr, 10) : 0, argc >= 4 ? std::strtoull(argv[3], nullptr, 10) : SIZE_MAX);
     if (argc >= 2 && !std::strcmp(argv[1], "--sweep"))
         return sweep(argc >= 3 ? std::strtoull(argv[2], nullptr, 10) : 0,
                      argc >= 4 ? std::strtoull(argv[3], nullptr, 10) : SIZE_MAX);
@@ -312,7 +427,18 @@ int main(int argc, char **argv) {
                   w.max_error);
         if (gate::seconds() - t0 > 4.0) break;
     }
-    std::printf("pq16_envelope: %zu of %u admitted shapes re-run in %.2f s\n", runs, sbn4::gen::pq16_envelope_count,
-                gate::seconds() - t0);
+    size_t folds = 0;
+    for (unsigned i = 0; i < sbn4::gen::pq16_fold_count && gate::seconds() - t0 <= 4.0; ++i) {
+        const auto &w = sbn4::gen::pq16_fold_worst[i];
+        pq16_shape s{w.nfull, w.branch, w.radix, false, Recipe(w.recipe), w.bits, w.balanced};
+        const run_result r = run_cyclic(s, w.an, w.bn, w.pattern);
+        ++folds;
+        CHECK_MSG(r.worst < 0.25 && r.equal && !r.missing && !r.extra && !r.bad && std::fabs(r.worst - w.max_error) <= 1e-9 * std::max(1.0, w.max_error),
+                  "minus ring N=%u M=%u bits=%u recipe=%u balanced=%d at %llu x %llu pattern %u: error %.17g (recorded %.17g)",
+                  w.nfull, w.radix, w.bits, w.recipe, int(w.balanced), (unsigned long long)w.an, (unsigned long long)w.bn,
+                  w.pattern, r.worst, w.max_error);
+    }
+    std::printf("pq16_envelope: %zu of %u admitted shapes and %zu of %u fold ranges re-run in %.2f s\n", runs,
+                sbn4::gen::pq16_envelope_count, folds, sbn4::gen::pq16_fold_count, gate::seconds() - t0);
     return gate::finish("pq16_envelope");
 }
