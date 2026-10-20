@@ -1,0 +1,300 @@
+diff --git a/src/core/pq16/engine.hpp b/src/core/pq16/engine.hpp
+index 5446fcc..df41c46 100644
+--- a/src/core/pq16/engine.hpp
++++ b/src/core/pq16/engine.hpp
+@@ -2105,164 +2105,103 @@ static inline int q_chains_close_cyc(uint64_t *rp, int64_t rl,
+     return 1;
+ }
+ 
+-// final inverse r22 at len n FUSED with the u16 emit: 4 quarter-fronts,
+-// each with its own carry chain. cyc: close the carry
+-// chains cyclically (mod 2^(64 rl) - 1) instead of demanding vanish.
+-template<bool PairFits64=false>
+-static inline int pq16_inv_final_emit(uint64_t *rp, int64_t rl, double *data,
+-                                      uint32_t n, const pq16_plan *pl,
+-                                      int cyc){
+-    const size_t limbs_q = n / 8u;                   // limbs per quarter
+-    q_chain ch[4];
+-    int64_t rem[4];
+-    for(int f = 0; f < 4; ++f){
+-        ch[f].prev_hi = sb_zero(); ch[f].cin = 0;
+-        rem[f] = rl - (int64_t)((size_t)f * limbs_q);
+-    }
+-    // named per-front state: a front-indexed o[4][2] defeats SROA here
+-    // (clang keeps it in memory, ~20 spills in the hot loop)
+-    double *p0 = data;
+-    double *p1 = data + 2u * (size_t)(n / 4u);
+-    double *p2 = data + 4u * (size_t)(n / 4u);
+-    double *p3 = data + 6u * (size_t)(n / 4u);
+-    size_t off0 = 0;
+-    size_t off1 = 1u * limbs_q;
+-    size_t off2 = 2u * limbs_q;
+-    size_t off3 = 3u * limbs_q;
+-    const double *twp = pl->tw22[__builtin_ctz(n)];
+-    const int twc = pq16_twc(n);
+-    for(uint32_t t = 0; t < n / 64u; ++t){
+-        qcv o0[2], o1[2], o2[2], o3[2];
+-        qcv w1a, w2a, w1b, w2b;
+-        pq16_tw22_get(twp, twc, &w1a, &w2a, &w1b, &w2b);
+-        twp += pq16_tw_step(twc);
+-        for(int u = 0; u < 2; ++u){
+-            qcv v[4] = { q_ld(p0 + 16 * u), q_ld(p1 + 16 * u),
+-                         q_ld(p2 + 16 * u), q_ld(p3 + 16 * u) };
+-            q_ibf4(v, u ? w1b : w1a, u ? w2b : w2a);
+-            o0[u] = v[0]; o1[u] = v[1]; o2[u] = v[2]; o3[u] = v[3];
+-        }
+-        p0 += 32; p1 += 32; p2 += 32; p3 += 32;
+-        q_lohi q;
+-        q = q_pack2<PairFits64>(o0[0], o0[1],off0);
+-        {const auto out=q_chain_step(&ch[0],q);if(rem[0]>0)q_st_tail(rp+off0,out,rem[0]);}
+-        q = q_pack2<PairFits64>(o1[0], o1[1],off1);
+-        {const auto out=q_chain_step(&ch[1],q);if(rem[1]>0)q_st_tail(rp+off1,out,rem[1]);}
+-        q = q_pack2<PairFits64>(o2[0], o2[1],off2);
+-        {const auto out=q_chain_step(&ch[2],q);if(rem[2]>0)q_st_tail(rp+off2,out,rem[2]);}
+-        q = q_pack2<PairFits64>(o3[0], o3[1],off3);
+-        {const auto out=q_chain_step(&ch[3],q);if(rem[3]>0)q_st_tail(rp+off3,out,rem[3]);}
+-        off0 += 8; off1 += 8; off2 += 8; off3 += 8;
+-        rem[0] -= 8; rem[1] -= 8; rem[2] -= 8; rem[3] -= 8;
+-    }
+-    return cyc ? q_chains_close_cyc(rp, rl, ch, 4, limbs_q) : q_chains_close(rp, rl, ch, 4, limbs_q);
+-}
+-
+ // ------------------------------------------------------------------
+-// PFA inverse output, fused with the emit -- M branch
+-// streams, inverse radix-M per tile, lane-shuffle into M natural-order
+-// region fronts (region b = natural complex [b*n, (b+1)*n)), one carry
+-// chain each. Region b's tile at step t takes butterfly output
+-// y[(b*n + 8t) mod M] lane-shifted by the residue masks.
++// 16-bit output. PFA: M branch streams, inverse radix-M per tile,
++// lane-shuffle into M natural-order region fronts (region b = natural
++// complex [b*n, (b+1)*n)), one carry chain each. Region b's tile t takes
++// butterfly output y[(b*n + 8t) mod M] lane-shifted by the residue masks.
+ // ------------------------------------------------------------------
+-// merge form (M = 3). Both sub-tiles of all fronts cannot stay in
+-// registers; the shuffled outputs stage through an L1 buffer.
+-template<bool PairFits64=false>
+-__attribute__((always_inline))
+-static inline int q_pfa_emit_merge(uint64_t *rp, int64_t rl, double *data,
+-                                   uint32_t n, uint32_t M, int cyc){
+-    uint8_t km[8]; q_kmasks(km, M);
+-    const double *br[7]; size_t offsets[7]; uint32_t phi[7];
+-    int64_t rme[7];
+-    q_chain ch[7];
+-    const size_t limbs_b = (size_t)n / 2u;
+-    for(uint32_t b = 0; b < M; ++b){
+-        br[b]  = data + 2u * (size_t)n * b;
+-        offsets[b] = (size_t)b * limbs_b;
+-        rme[b] = rl - (int64_t)((size_t)b * limbs_b);
+-        phi[b] = (uint32_t)(((uint64_t)b * n) % M);
+-        ch[b].prev_hi = sb_zero(); ch[b].cin = 0;
+-    }
+-    alignas(64) double stage[7 * 2 * 16];
+-    for(uint32_t t = 0; t < n / 8u; t += 2){
+-        for(int u = 0; u < 2; ++u){
+-            qcv x[7], y[7];
+-            for(uint32_t b = 0; b < M; ++b){
+-                x[b] = q_ld(br[b]);
+-                br[b] += 16;
+-            }
+-            q_pfa_bfly(x, y, M, 1);
+-            for(uint32_t b = 0; b < M; ++b){
+-                uint32_t ph = (phi[b] + (uint32_t)(8 * u)) % M;
+-                q_st(stage + 32u * b + 16u * (uint32_t)u, q_lane_merge(y, M, ph, km));
+-            }
+-        }
+-        for(uint32_t b = 0; b < M; ++b){
+-            const q_lohi q=q_pack2<PairFits64>(q_ld(stage+32u*b),q_ld(stage+32u*b+16u),offsets[b]);
+-            const auto out=q_chain_step(&ch[b],q);if(rme[b]>0)q_st_tail(rp+offsets[b],out,rme[b]);
+-            offsets[b] += 8; rme[b] -= 8;
+-            phi[b] = (phi[b] + 16u) % M;
++// The 16-bit output pass split by concern (2026-10-21, as the wide codec's vx_emit): the last
++// stage writes 64-point segments of every front into an L1 stage, out of line and once (the
++// inverse r22 for M = 1, the PFA merge for M = 3, the twiddle-fixup form for M = 5, 7); the pack
++// (q_pack2<PairFits64> + chain) reads them. Before, each PairFits64 instance carried its own copy
++// of every stage loop, in pq16_conv_emit and again in pq16_conv_emit_w. Same operations per value.
++constexpr unsigned pq16_emit_seg = 64;   // points per front segment (8 tiles), the stage holds 7 fronts
++[[gnu::noinline]] static void pq16_ir22_seg(qcv *stage, const double *data, unsigned j0, unsigned points,
++                                            unsigned n, const pq16_plan &pl){
++    const unsigned len = n / 4; const bool compact = pq16_twc(n);
++    const double *tw = pl.tw22[__builtin_ctz(n)] + (j0 / 16) * pq16_tw_step(compact);
++    for(unsigned q = 0; q < points; q += 16){
++        qcv w1, w2, w3, w4; pq16_tw22_get(tw, compact, &w1, &w2, &w3, &w4); tw += pq16_tw_step(compact);
++        for(unsigned h = 0; h < 2; ++h){
++            qcv x[4];
++            for(unsigned s = 0; s < 4; ++s) x[s] = q_ld(data + 2 * size_t(s) * len + 2 * (j0 + q) + 16 * h);
++            q_ibf4(x, h ? w3 : w1, h ? w4 : w2);
++            for(unsigned s = 0; s < 4; ++s) stage[s * (pq16_emit_seg / 8) + q / 8 + h] = x[s];
+         }
+     }
+-    return cyc ? q_chains_close_cyc(rp, rl, ch, M, limbs_b) : q_chains_close(rp, rl, ch, M, limbs_b);
+ }
+-// twiddle-fixup form (M = 5, 7): pre-rotate by conj(w^{b l}), inverse-DFT
+-// over relabeled branches; the region output is then a pure index relabel
+-// (rg[phi] rotates by 16 mod M, all vector slots stay constant).
+-template<bool PairFits64=false>
+-__attribute__((always_inline))
+-static inline int q_pfa_emit_tw(uint64_t *rp, int64_t rl, double *data,
+-                                uint32_t n, uint32_t M, const double *wt,
+-                                int cyc){
+-    const double *br[7]; size_t offsets[7];
+-    int64_t rme[7];
+-    q_chain ch[7];
+-    const size_t limbs_b = (size_t)n / 2u;
+-    for(uint32_t b = 0; b < M; ++b){
+-        br[b]  = data + 2u * (size_t)n * b;
+-        offsets[b] = (size_t)b * limbs_b;
+-        rme[b] = rl - (int64_t)((size_t)b * limbs_b);
+-        ch[b].prev_hi = sb_zero(); ch[b].cin = 0;
+-    }
+-    uint32_t rg[7];
+-    for(uint32_t b = 0; b < M; ++b)
+-        rg[(uint32_t)(((uint64_t)b * n) % M)] = b;
+-    const uint32_t sh8 = 8u % M, sh16 = 16u % M;
+-    alignas(64) double stage[7 * 2 * 16];
+-    for(uint32_t t = 0; t < n / 8u; t += 2){
+-        for(int u = 0; u < 2; ++u){
+-            qcv x[7], y[7];
+-            for(uint32_t b = 0; b < M; ++b){
+-                qcv w = q_ld(wt + 16u * b);
+-                x[b] = q_mulc(q_ld(br[b]), w);
+-                br[b] += 16;
+-            }
+-            q_pfa_bfly(x, y, M, 1);
+-            for(uint32_t j = 0; j < M; ++j){
+-                uint32_t slot = u ? rg[(j + M - sh8) % M] : rg[j];
+-                q_st(stage + 32u * slot + 16u * (uint32_t)u, y[j]);
+-            }
+-        }
++// region b's tile tau = the merge of the butterfly outputs at phase (b n + 8 tau) mod M. M is a
++// template parameter (the butterfly and the per-branch arrays stay in registers) and the phases
++// step by 8 mod M per tile (no division in the loop).
++template<uint32_t M>
++[[gnu::noinline]] static void q_pfa_merge_seg(qcv *stage, const double *data, uint32_t n, uint32_t t0, uint32_t tiles){
++    uint8_t km[8]; q_kmasks(km, M);
++    uint32_t ph[M];
++    for(uint32_t b = 0; b < M; ++b) ph[b] = (uint32_t)(((uint64_t)b * n + 8ull * t0) % M);
++    for(uint32_t u = 0; u < tiles; ++u){
++        const size_t tau = t0 + u;
++        qcv x[M], y[M];
++        for(uint32_t b = 0; b < M; ++b) x[b] = q_ld(data + 2u * (size_t)n * b + 16u * tau);
++        q_pfa_bfly(x, y, M, 1);
+         for(uint32_t b = 0; b < M; ++b){
+-            const q_lohi q=q_pack2<PairFits64>(q_ld(stage+32u*b),q_ld(stage+32u*b+16u),offsets[b]);
+-            const auto out=q_chain_step(&ch[b],q);if(rme[b]>0)q_st_tail(rp+offsets[b],out,rme[b]);
+-            offsets[b] += 8; rme[b] -= 8;
++            stage[b * (pq16_emit_seg / 8) + u] = q_lane_merge(y, M, ph[b], km);
++            ph[b] += 8u % M; if(ph[b] >= M) ph[b] -= M;
+         }
+-        uint32_t tmp[7];
+-        for(uint32_t j = 0; j < M; ++j) tmp[(j + sh16) % M] = rg[j];
+-        for(uint32_t j = 0; j < M; ++j) rg[j] = tmp[j];
+     }
+-    return cyc ? q_chains_close_cyc(rp, rl, ch, M, limbs_b) : q_chains_close(rp, rl, ch, M, limbs_b);
+ }
+-template<bool PairFits64=false>
+-static inline int pq16_pfa_emit(uint64_t *rp, int64_t rl, double *data,
+-                                uint32_t n, uint32_t M, const pq16_plan *,
+-                                int cyc){
+-    switch(M){
+-    case 3:  return q_pfa_emit_merge<PairFits64>(rp, rl, data, n, 3u, cyc);
+-    case 5:  return q_pfa_emit_tw<PairFits64>(rp, rl, data, n, 5u, pq16_fixed.wt5, cyc);
+-    default: return q_pfa_emit_tw<PairFits64>(rp, rl, data, n, 7u, pq16_fixed.wt7, cyc);
++// output j of tile tau goes to the region b with b n = j - 8 tau (mod M)
++template<uint32_t M>
++[[gnu::noinline]] static void q_pfa_tw_seg(qcv *stage, const double *data, uint32_t n, const double *wt,
++                                           uint32_t t0, uint32_t tiles){
++    uint32_t rg[M];
++    for(uint32_t b = 0; b < M; ++b) rg[(uint32_t)(((uint64_t)b * n) % M)] = b;
++    uint32_t sh = (uint32_t)((8ull * t0) % M);
++    for(uint32_t u = 0; u < tiles; ++u){
++        const size_t tau = t0 + u;
++        qcv x[M], y[M];
++        for(uint32_t b = 0; b < M; ++b) x[b] = q_mulc(q_ld(data + 2u * (size_t)n * b + 16u * tau), q_ld(wt + 16u * b));
++        q_pfa_bfly(x, y, M, 1);
++        for(uint32_t j = 0; j < M; ++j){
++            uint32_t k = j + M - sh; if(k >= M) k -= M;
++            stage[rg[k] * (pq16_emit_seg / 8) + u] = y[j];
++        }
++        sh += 8u % M; if(sh >= M) sh -= M;
++    }
++}
++// pack one front's stage segment: pairs of tiles -> 8 limbs at off, one chain step each
++template<bool PairFits64>
++static inline void pq16_pack16_seg(uint64_t *rp, int64_t rl, const qcv *in, q_chain &chain, size_t off,
++                                   uint32_t tiles){
++    q_chain c = chain;
++    for(uint32_t k = 0; k < tiles; k += 2, off += 8){
++        const auto out = q_chain_step(&c, q_pack2<PairFits64>(in[k], in[k + 1], off));
++        if(rl - (int64_t)off > 0) q_st_tail(rp + off, out, rl - (int64_t)off);
++    }
++    chain = c;
++}
++// the 16-bit emit: M = 1 (4 quarter fronts after the inverse r22) or PFA M = 3, 5, 7 (M region
++// fronts); narrow selects the PairFits64 pack. cyc: close the chains cyclically.
++[[gnu::noinline]] static int pq16_emit16(uint64_t *rp, int64_t rl, double *data, uint32_t n, uint32_t M,
++                                         const pq16_plan *pl, int cyc, bool narrow){
++    const uint32_t fronts = M == 1 ? 4u : M, len = M == 1 ? n / 4u : n;
++    const size_t limbs_front = (size_t)len / 2u;
++    q_chain ch[7];
++    for(uint32_t f = 0; f < fronts; ++f){ ch[f].prev_hi = sb_zero(); ch[f].cin = 0; }
++    alignas(64) qcv stage[7 * pq16_emit_seg / 8];
++    for(uint32_t j0 = 0; j0 < len; j0 += pq16_emit_seg){
++        const uint32_t pts = std::min(pq16_emit_seg, len - j0), t0 = j0 / 8u, tiles = pts / 8u;
++        if(M == 1) pq16_ir22_seg(stage, data, j0, pts, n, *pl);
++        else if(M == 3) q_pfa_merge_seg<3>(stage, data, n, t0, tiles);
++        else if(M == 5) q_pfa_tw_seg<5>(stage, data, n, pq16_fixed.wt5, t0, tiles);
++        else q_pfa_tw_seg<7>(stage, data, n, pq16_fixed.wt7, t0, tiles);
++        for(uint32_t f = 0; f < fronts; ++f){
++            const size_t off = (size_t)f * limbs_front + j0 / 2u;
++            if(narrow) pq16_pack16_seg<true>(rp, rl, stage + f * (pq16_emit_seg / 8), ch[f], off, tiles);
++            else pq16_pack16_seg<false>(rp, rl, stage + f * (pq16_emit_seg / 8), ch[f], off, tiles);
++        }
+     }
++    return cyc ? q_chains_close_cyc(rp, rl, ch, fronts, limbs_front) : q_chains_close(rp, rl, ch, fronts, limbs_front);
+ }
+ 
+ // ------------------------------------------------------------------
+@@ -2340,9 +2279,7 @@ static inline int pq16_conv_emit(uint64_t *rp, int64_t rl, double *A,
+         pq16_pointwise_ileaves(A, (double *)B, n, 1.0 / (double)n,
+                                pq16_shape_of(n).leaf, pl);
+         pq16_inv_r8_only(A, n, pl);
+-        if(narrow)
+-            return pq16_inv_final_emit<true>(rp,rl,A,n,pl,cyc);
+-        return pq16_inv_final_emit(rp, rl, A, n, pl, cyc);
++        return pq16_emit16(rp, rl, A, n, 1u, pl, cyc, narrow);
+     }
+     const double sc_d = 1.0 / (double)nfull;
+     const double *wrt = M == 3 ? PQ16_W3_RE : M == 5 ? PQ16_W5_RE : PQ16_W7_RE;
+@@ -2359,9 +2296,7 @@ static inline int pq16_conv_emit(uint64_t *rp, int64_t rl, double *A,
+     }
+     for(uint32_t b = 0; b < M; ++b)
+         pq16_odd_inv(A + 2u * (size_t)n * b, n, pl);
+-    if(narrow)
+-        return pq16_pfa_emit<true>(rp,rl,A,n,M,pl,cyc);
+-    return pq16_pfa_emit(rp, rl, A, n, M, pl, cyc);
++    return pq16_emit16(rp, rl, A, n, M, pl, cyc, narrow);
+ }
+ 
+ /* G5-P4: conv_emit with wide inverse legs -- pointwise and the emits
+@@ -2389,9 +2324,7 @@ static inline int pq16_conv_emit_w(uint64_t *rp, int64_t rl, double *A,
+         pq16_pointwise_ileaves_w(A, (double *)B, n, 1.0 / (double)n,
+                                  pq16_shape_of(n).leaf, pl, t, nthr);
+         pq16_inv_r8_only_w(A, n, pl, t, nthr);
+-        if(narrow)
+-            return pq16_inv_final_emit<true>(rp,rl,A,n,pl,cyc);
+-        return pq16_inv_final_emit(rp, rl, A, n, pl, cyc);
++        return pq16_emit16(rp, rl, A, n, 1u, pl, cyc, narrow);
+     }
+     const double sc_d = 1.0 / (double)nfull;
+     const double *wrt = M == 3 ? PQ16_W3_RE : M == 5 ? PQ16_W5_RE : PQ16_W7_RE;
+@@ -2428,9 +2361,7 @@ static inline int pq16_conv_emit_w(uint64_t *rp, int64_t rl, double *A,
+                           pq16_pfa_r22_taskfn, &c);
+         }
+     }
+-    if(narrow)
+-        return pq16_pfa_emit<true>(rp,rl,A,n,M,pl,cyc);
+-    return pq16_pfa_emit(rp, rl, A, n, M, pl, cyc);
++    return pq16_emit16(rp, rl, A, n, M, pl, cyc, narrow);
+ }
+ 
+ /* G5-P4 core: t/nthr fan the input + forward + inverse legs out; the

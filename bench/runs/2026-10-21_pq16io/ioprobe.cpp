@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // One PQ16 shape through the library entry (mul_pq16), for code-variant comparisons: build it
 // against two source trees (-I<tree>/src) and alternate the binaries, or run it under perf.
-// usage: ioprobe N M BITS BALANCED an [seconds] [sqr]     (recipe: CT for M > 1 or BITS > 16 or BALANCED)
+// usage: ioprobe N M BITS BALANCED an [seconds] [sqr]     (recipe: CT for M > 1 or BITS > 16 or BALANCED;
+//        IOPROBE_PFA=1: the classic PFA for 16-bit M > 1)
 #include "core/pq16.cpp"
 #include <algorithm>
 #include <cstdio>
@@ -27,7 +28,8 @@ int main(int argc, char **argv) {
     const bool bal = std::atoi(argv[4]) != 0, sq = argc > 7 && !std::strcmp(argv[7], "sqr");
     const size_t an = std::strtoull(argv[5], nullptr, 10);
     const double seconds = argc > 6 ? std::atof(argv[6]) : 1.0;
-    const auto recipe = (M > 1 || bits > 16 || bal) ? sbn4::core::pq16::Recipe::CooleyTukeyPQ : sbn4::core::pq16::Recipe::PfaPQ;
+    const bool pfa = std::getenv("IOPROBE_PFA") && std::atoi(std::getenv("IOPROBE_PFA"));   // the classic PFA recipe for M > 1
+    const auto recipe = (!pfa && (M > 1 || bits > 16 || bal)) ? sbn4::core::pq16::Recipe::CooleyTukeyPQ : sbn4::core::pq16::Recipe::PfaPQ;
     const sbn4::core::pq16_shape s{ N, N / M, M, false, recipe, bits, bal };
     if (!sbn4::core::pq16::supported(s, an, an, 1)) { std::fprintf(stderr, "unsupported shape\n"); return 1; }
     const size_t tb = sbn4::core::pq16_table_bytes(s) + 4096, sb = sbn4::core::pq16_scratch_bytes(s, an, an);
