@@ -152,13 +152,6 @@ static inline qcv q_rot81(qcv a){
     qcv r = { sb_mul(c, sb_sub(a.re, a.im)), sb_mul(c, sb_add(a.re, a.im)) };
     return r;
 }
-// conjugate rotation for the inverse (t = 3 and the +-i ones are folded into q_dft8 / q_idft8)
-static inline qcv q_irot81(qcv a){
-    const sb_dvec c = sb_set1_d(PQ16_C8);
-    qcv r = { sb_mul(c, sb_add(a.re, a.im)), sb_mul(c, sb_sub(a.im, a.re)) };
-    return r;
-}
-
 // ------------------------------------------------------------------
 // radix-2^2 quad butterflies -- THE shared primitive: the fused input,
 // in-memory r22 passes, r8 stages, all leaves and the fused emit are
@@ -181,6 +174,25 @@ static inline void q_ibf4(qcv v[4], qcv w1, qcv w2){
     v[0] = q_add(b0, s); v[2] = q_sub(b0, s);
     s = q_mulcj(b3, w1);
     v[1] = q_add(b1, s); v[3] = q_sub(b1, s);
+}
+
+// radix-4 forms of the same two levels: the 4-point DFT (bit-reversed slot order), then
+// the roots of slots 1..3 (w^2, w^1, w^3) -- three products per quad instead of four.
+static inline void q_bf4r(qcv v[4], qcv w1, qcv w2, qcv w3){
+    qcv a = q_add(v[0], v[2]), b = q_sub(v[0], v[2]);
+    qcv c = q_add(v[1], v[3]), d = q_sub(v[1], v[3]);
+    v[0] = q_add(a, c);
+    v[1] = q_mul(q_sub(a, c), w2);
+    v[2] = q_mul(qcv{ sb_sub(b.re, d.im), sb_add(b.im, d.re) }, w1);   // b + i d
+    v[3] = q_mul(qcv{ sb_add(b.re, d.im), sb_sub(b.im, d.re) }, w3);   // b - i d
+}
+static inline void q_ibf4r(qcv v[4], qcv w1, qcv w2, qcv w3){
+    qcv y2 = q_mulc(v[1], w2), y1 = q_mulc(v[2], w1), y3 = q_mulc(v[3], w3);
+    qcv a = q_add(v[0], y2), b = q_sub(v[0], y2);
+    qcv c = q_add(y1, y3), d = q_sub(y1, y3);
+    v[0] = q_add(a, c); v[2] = q_sub(a, c);
+    v[1] = qcv{ sb_add(b.re, d.im), sb_sub(b.im, d.re) };              // b - i d
+    v[3] = qcv{ sb_sub(b.re, d.im), sb_add(b.im, d.re) };              // b + i d
 }
 
 // radix-2^3 on 8 tiles: level-1 split (W1/W1o rotations) + two quads.
@@ -254,26 +266,31 @@ static inline void q_tr8cv(qcv v[8]){
 // in sequential = bit-reversed slot order). Unscaled inverse.
 // ------------------------------------------------------------------
 static inline void q_dft8(qcv v[8]){
+    // The e^{pi i/4} factor c of the odd-index rotations is applied once, by the FMAs of the
+    // last level: o1 + o3 = c (u1 + u3), i (o1 - o3) = c i (u1 - u3) with u1 = (1 + i) d1,
+    // u3 = (-1 + i) d3.
     const sb_dvec c = sb_set1_d(PQ16_C8);
     qcv e0 = q_add(v[0], v[4]), o0 = q_sub(v[0], v[4]);
-    qcv e1 = q_add(v[1], v[5]), o1 = q_rot81(q_sub(v[1], v[5]));
+    qcv e1 = q_add(v[1], v[5]), d1 = q_sub(v[1], v[5]);
     qcv e2 = q_add(v[2], v[6]);
     qcv o2 = { sb_sub(v[6].im, v[2].im), sb_sub(v[2].re, v[6].re) };   // i (v2 - v6)
     qcv e3 = q_add(v[3], v[7]), d3 = q_sub(v[3], v[7]);
-    sb_dvec r3 = sb_mul(c, sb_add(d3.re, d3.im));                      // e^{3 pi i/4} d3 = (-r3, i3)
-    sb_dvec i3 = sb_mul(c, sb_sub(d3.re, d3.im));
+    sb_dvec u1r = sb_sub(d1.re, d1.im), u1i = sb_add(d1.re, d1.im);    // u1
+    sb_dvec a3 = sb_add(d3.re, d3.im), b3 = sb_sub(d3.re, d3.im);      // u3 = (-a3, b3)
+    qcv s1 = { sb_sub(u1r, a3), sb_add(u1i, b3) };                     // u1 + u3
+    qcv t1 = { sb_sub(b3, u1i), sb_add(u1r, a3) };                     // i (u1 - u3)
 
     qcv ee0 = q_add(e0, e2), eo0 = q_sub(e0, e2);
     qcv ee1 = q_add(e1, e3);
     qcv eo1 = { sb_sub(e3.im, e1.im), sb_sub(e1.re, e3.re) };          // i (e1 - e3)
     qcv oe0 = q_add(o0, o2), oo0 = q_sub(o0, o2);
-    qcv oe1 = { sb_sub(o1.re, r3), sb_add(o1.im, i3) };                // o1 + o3
-    qcv oo1 = { sb_sub(i3, o1.im), sb_add(o1.re, r3) };                // i (o1 - o3)
 
     v[0] = q_add(ee0, ee1); v[1] = q_sub(ee0, ee1);
     v[2] = q_add(eo0, eo1); v[3] = q_sub(eo0, eo1);
-    v[4] = q_add(oe0, oe1); v[5] = q_sub(oe0, oe1);
-    v[6] = q_add(oo0, oo1); v[7] = q_sub(oo0, oo1);
+    v[4] = qcv{ fmadd(c, s1.re, oe0.re), fmadd(c, s1.im, oe0.im) };
+    v[5] = qcv{ fnmadd(c, s1.re, oe0.re), fnmadd(c, s1.im, oe0.im) };
+    v[6] = qcv{ fmadd(c, t1.re, oo0.re), fmadd(c, t1.im, oo0.im) };
+    v[7] = qcv{ fnmadd(c, t1.re, oo0.re), fnmadd(c, t1.im, oo0.im) };
 }
 static inline void q_idft8(qcv v[8]){
     qcv ee0 = q_add(v[0], v[1]), ee1 = q_sub(v[0], v[1]);
@@ -288,16 +305,17 @@ static inline void q_idft8(qcv v[8]){
     qcv o1 = { sb_add(oe1.re, oo1.im), sb_sub(oe1.im, oo1.re) };
     qcv o3 = { sb_sub(oe1.re, oo1.im), sb_add(oe1.im, oo1.re) };
 
+    // e^{-pi i/4} o1 = c g1 and e^{-3 pi i/4} o3 = c (p3, -q3), applied by the last level's FMAs
     const sb_dvec c = sb_set1_d(PQ16_C8);
-    o1 = q_irot81(o1);
-    sb_dvec p3 = sb_mul(c, sb_sub(o3.im, o3.re));                      // e^{-3 pi i/4} o3 = (p3, -q3)
-    sb_dvec q3 = sb_mul(c, sb_add(o3.re, o3.im));
+    sb_dvec g1r = sb_add(o1.re, o1.im), g1i = sb_sub(o1.im, o1.re);
+    sb_dvec p3 = sb_sub(o3.im, o3.re), q3 = sb_add(o3.re, o3.im);
     v[0] = q_add(e0, o0); v[4] = q_sub(e0, o0);
-    v[1] = q_add(e1, o1); v[5] = q_sub(e1, o1);
+    v[1] = qcv{ fmadd(c, g1r, e1.re), fmadd(c, g1i, e1.im) };
+    v[5] = qcv{ fnmadd(c, g1r, e1.re), fnmadd(c, g1i, e1.im) };
     v[2] = qcv{ sb_add(e2.re, o2.im), sb_sub(e2.im, o2.re) };        // e2 - i o2
     v[6] = qcv{ sb_sub(e2.re, o2.im), sb_add(e2.im, o2.re) };        // e2 + i o2
-    v[3] = qcv{ sb_add(e3.re, p3), sb_sub(e3.im, q3) };
-    v[7] = qcv{ sb_sub(e3.re, p3), sb_add(e3.im, q3) };
+    v[3] = qcv{ fmadd(c, p3, e3.re), fnmadd(c, q3, e3.im) };
+    v[7] = qcv{ fnmadd(c, p3, e3.re), fmadd(c, q3, e3.im) };
 }
 
 // ------------------------------------------------------------------
@@ -334,9 +352,9 @@ static inline pq16_shape pq16_shape_of(uint32_t n){
 // composes the same seeds with the same final rounding as pq16_root;
 // pq16_envelope compares every entry with pq16_root.
 struct pq16_consts {
-    alignas(64) double l32w[2 * 16];   // w1, w2 at len 32
-    alignas(64) double l64w[4 * 16];   // W1, W1*w8, W2, W4 at len 64
-    alignas(64) double l128w[8 * 16];  // {W1, W2} at len 128, t = 0..3
+    alignas(64) double l32w[3 * 16];   // w1, w2, w3 at len 32
+    alignas(64) double l64t[7 * 16];   // radix-8 output roots at len 64: slot s = 1..7, lane l = w^(l*bitrev3(s))
+    alignas(64) double l128w[12 * 16]; // {W1, W2, W3} at len 128, t = 0..3
     alignas(64) double gh0[16];        // head g-values g(p>>2), p = 0..7: the
                                        // root bitrev(p>>2, lg-2) of 2^lg is 1
                                        // or e^{i pi/4} for every branch
@@ -349,9 +367,9 @@ constexpr pq16_consts pq16_make_consts(){
     // 8 lanes [re x8 | im x8]: root((j + l) * scale + shift) of 2^lg
     auto cv=[](double *d,uint64_t j,uint64_t scale,unsigned lg,uint64_t shift=0){
         for(unsigned l=0;l<8;++l){const auto w=root_bank::root((j+l)*scale+shift,lg);d[l]=w.re;d[8+l]=w.im;}};
-    cv(c.l32w,0,1,5);cv(c.l32w+16,0,2,5);
-    cv(c.l64w,0,1,6);cv(c.l64w+16,0,1,6,8);cv(c.l64w+32,0,2,6);cv(c.l64w+48,0,4,6);
-    for(unsigned t=0;t<4;++t){cv(c.l128w+32*t,8*t,1,7);cv(c.l128w+32*t+16,8*t,2,7);}
+    cv(c.l32w,0,1,5);cv(c.l32w+16,0,2,5);cv(c.l32w+32,0,3,5);
+    for(unsigned s=1;s<8;++s)cv(c.l64t+16*(s-1),0,((s&1)<<2)|(s&2)|(s>>2),6);
+    for(unsigned t=0;t<4;++t){cv(c.l128w+48*t,8*t,1,7);cv(c.l128w+48*t+16,8*t,2,7);cv(c.l128w+48*t+32,8*t,3,7);}
     for(unsigned p=0;p<8;++p){const auto w=root_bank::root(p>>2,3);c.gh0[p]=w.re;c.gh0[8+p]=w.im;}
     // PFA lane-twiddle fixups: wtM[b] lane l = e^{-2*pi*i*b*(l%M)/M}
     for(unsigned b=0;b<5;++b)for(unsigned l=0;l<8;++l){c.wt5[16*b+l]=PQ16_W5_RE[b*l%5];c.wt5[16*b+8+l]=PQ16_W5_IM[b*l%5];}
@@ -1072,109 +1090,112 @@ static inline void pq16_ir8_stage(double *data, uint32_t n, uint32_t len,
 // leaves. Output: stored tile slot q lane t = canonical-BR t*8+q (pi
 // layout, no transpose-back -- the pointwise + inverse leaves consume it)
 // ------------------------------------------------------------------
-static inline void q_l64const(qcv lw[4], const pq16_plan *){
-    lw[0] = q_ld(pq16_fixed.l64w);      lw[1] = q_ld(pq16_fixed.l64w + 16);
-    lw[2] = q_ld(pq16_fixed.l64w + 32); lw[3] = q_ld(pq16_fixed.l64w + 48);
+static inline void q_l64const(qcv lt[7], const pq16_plan *){
+    for(int s = 0; s < 7; ++s) lt[s] = q_ld(pq16_fixed.l64t + 16 * s);
 }
 
-// 64-point body: 8 tiles, across-r8 + transpose + DFT8
-static inline void q_body64(qcv v[8], const qcv lw[4]){
-    q_bf8(v, lw[0], lw[1], lw[2], lw[3]);
+// 64-point body: 8 tiles, across radix-8 (8-point DFT, then the 7 output roots) + transpose + DFT8
+static inline void q_body64(qcv v[8], const qcv lt[7]){
+    q_dft8(v);
+    for(int s = 1; s < 8; ++s) v[s] = q_mul(v[s], lt[s - 1]);
     q_tr8cv(v);
     q_dft8(v);
 }
-static inline void q_ibody64(qcv v[8], const qcv lw[4]){
+static inline void q_ibody64(qcv v[8], const qcv lt[7]){
     q_idft8(v);
     q_tr8cv(v);
-    q_ibf8(v, lw[0], lw[1], lw[2], lw[3]);
+    for(int s = 1; s < 8; ++s) v[s] = q_mulc(v[s], lt[s - 1]);
+    q_idft8(v);
 }
 
 static inline void pq16_leaf64_run(double *d, uint32_t span, const pq16_plan *pl){
-    qcv lw[4]; q_l64const(lw, pl);
+    qcv lt[7]; q_l64const(lt, pl);
     for(uint32_t g = 0; g < span / 64u; ++g){
         double *p = d + 128u * (size_t)g;
         qcv v[8];
         for(int i = 0; i < 8; ++i) v[i] = q_ld(p + 16 * i);
-        q_body64(v, lw);
+        q_body64(v, lt);
         for(int i = 0; i < 8; ++i) q_st(p + 16 * i, v[i]);
     }
 }
 static inline void pq16_ileaf64_run(double *d, uint32_t span, const pq16_plan *pl){
-    qcv lw[4]; q_l64const(lw, pl);
+    qcv lt[7]; q_l64const(lt, pl);
     for(uint32_t g = 0; g < span / 64u; ++g){
         double *p = d + 128u * (size_t)g;
         qcv v[8];
         for(int i = 0; i < 8; ++i) v[i] = q_ld(p + 16 * i);
-        q_ibody64(v, lw);
+        q_ibody64(v, lt);
         for(int i = 0; i < 8; ++i) q_st(p + 16 * i, v[i]);
     }
 }
 
 // two 32-point blocks batched (8 tiles): per-block across-r22, combined
 // transpose + DFT8. Lanes 0..3 = block A sub-blocks, 4..7 = block B.
-static inline void pq16_leaf32x2_one(double *p, qcv W1, qcv W2){
+static inline void pq16_leaf32x2_one(double *p, qcv W1, qcv W2, qcv W3){
     qcv v[8];
     for(int i = 0; i < 8; ++i) v[i] = q_ld(p + 16 * i);
-    q_bf4(v, W1, W2);
-    q_bf4(v + 4, W1, W2);
+    q_bf4r(v, W1, W2, W3);
+    q_bf4r(v + 4, W1, W2, W3);
     q_tr8cv(v);
     q_dft8(v);
     for(int i = 0; i < 8; ++i) q_st(p + 16 * i, v[i]);
 }
-static inline void pq16_ileaf32x2_one(double *p, qcv W1, qcv W2){
+static inline void pq16_ileaf32x2_one(double *p, qcv W1, qcv W2, qcv W3){
     qcv v[8];
     for(int i = 0; i < 8; ++i) v[i] = q_ld(p + 16 * i);
     q_idft8(v);
     q_tr8cv(v);
-    q_ibf4(v, W1, W2);
-    q_ibf4(v + 4, W1, W2);
+    q_ibf4r(v, W1, W2, W3);
+    q_ibf4r(v + 4, W1, W2, W3);
     for(int i = 0; i < 8; ++i) q_st(p + 16 * i, v[i]);
 }
 static inline void pq16_leaf32x2_run(double *d, uint32_t span, const pq16_plan *){
-    qcv W1 = q_ld(pq16_fixed.l32w), W2 = q_ld(pq16_fixed.l32w + 16);
+    qcv W1 = q_ld(pq16_fixed.l32w), W2 = q_ld(pq16_fixed.l32w + 16), W3 = q_ld(pq16_fixed.l32w + 32);
     for(uint32_t g = 0; g < span / 64u; ++g)
-        pq16_leaf32x2_one(d + 128u * (size_t)g, W1, W2);
+        pq16_leaf32x2_one(d + 128u * (size_t)g, W1, W2, W3);
 }
 static inline void pq16_ileaf32x2_run(double *d, uint32_t span, const pq16_plan *){
-    qcv W1 = q_ld(pq16_fixed.l32w), W2 = q_ld(pq16_fixed.l32w + 16);
+    qcv W1 = q_ld(pq16_fixed.l32w), W2 = q_ld(pq16_fixed.l32w + 16), W3 = q_ld(pq16_fixed.l32w + 32);
     for(uint32_t g = 0; g < span / 64u; ++g)
-        pq16_ileaf32x2_one(d + 128u * (size_t)g, W1, W2);
+        pq16_ileaf32x2_one(d + 128u * (size_t)g, W1, W2, W3);
 }
 
 // 128-point leaf: across-r22 at len 128 (2 levels, streaming over 4-tile
 // groups) + two 32x2 batches (5 levels each). Two register-clean L1
 // passes; the r2 + two-64-body form needed three and spilled.
 static inline void pq16_leaf128_run(double *d, uint32_t span, const pq16_plan *){
-    qcv W1_32 = q_ld(pq16_fixed.l32w), W2_32 = q_ld(pq16_fixed.l32w + 16);
+    qcv W1_32 = q_ld(pq16_fixed.l32w), W2_32 = q_ld(pq16_fixed.l32w + 16), W3_32 = q_ld(pq16_fixed.l32w + 32);
     for(uint32_t g = 0; g < span / 128u; ++g){
         double *p = d + 256u * (size_t)g;
         for(int t = 0; t < 4; ++t){
             qcv v[4] = { q_ld(p + 16 * t),       q_ld(p + 16 * (t + 4)),
                          q_ld(p + 16 * (t + 8)), q_ld(p + 16 * (t + 12)) };
-            qcv W1 = q_ld(pq16_fixed.l128w + 32 * t);
-            qcv W2 = q_ld(pq16_fixed.l128w + 32 * t + 16);
-            q_bf4(v, W1, W2);
+            qcv W1 = q_ld(pq16_fixed.l128w + 48 * t);
+            qcv W2 = q_ld(pq16_fixed.l128w + 48 * t + 16);
+            qcv W3 = q_ld(pq16_fixed.l128w + 48 * t + 32);
+            q_bf4r(v, W1, W2, W3);
             q_st(p + 16 * t,        v[0]);
             q_st(p + 16 * (t + 4),  v[1]);
             q_st(p + 16 * (t + 8),  v[2]);
             q_st(p + 16 * (t + 12), v[3]);
         }
-        pq16_leaf32x2_one(p,       W1_32, W2_32);
-        pq16_leaf32x2_one(p + 128, W1_32, W2_32);
+        pq16_leaf32x2_one(p,       W1_32, W2_32, W3_32);
+        pq16_leaf32x2_one(p + 128, W1_32, W2_32, W3_32);
     }
 }
 static inline void pq16_ileaf128_run(double *d, uint32_t span, const pq16_plan *){
-    qcv W1_32 = q_ld(pq16_fixed.l32w), W2_32 = q_ld(pq16_fixed.l32w + 16);
+    qcv W1_32 = q_ld(pq16_fixed.l32w), W2_32 = q_ld(pq16_fixed.l32w + 16), W3_32 = q_ld(pq16_fixed.l32w + 32);
     for(uint32_t g = 0; g < span / 128u; ++g){
         double *p = d + 256u * (size_t)g;
-        pq16_ileaf32x2_one(p,       W1_32, W2_32);
-        pq16_ileaf32x2_one(p + 128, W1_32, W2_32);
+        pq16_ileaf32x2_one(p,       W1_32, W2_32, W3_32);
+        pq16_ileaf32x2_one(p + 128, W1_32, W2_32, W3_32);
         for(int t = 0; t < 4; ++t){
             qcv v[4] = { q_ld(p + 16 * t),       q_ld(p + 16 * (t + 4)),
                          q_ld(p + 16 * (t + 8)), q_ld(p + 16 * (t + 12)) };
-            qcv W1 = q_ld(pq16_fixed.l128w + 32 * t);
-            qcv W2 = q_ld(pq16_fixed.l128w + 32 * t + 16);
-            q_ibf4(v, W1, W2);
+            qcv W1 = q_ld(pq16_fixed.l128w + 48 * t);
+            qcv W2 = q_ld(pq16_fixed.l128w + 48 * t + 16);
+            qcv W3 = q_ld(pq16_fixed.l128w + 48 * t + 32);
+            q_ibf4r(v, W1, W2, W3);
             q_st(p + 16 * t,        v[0]);
             q_st(p + 16 * (t + 4),  v[1]);
             q_st(p + 16 * (t + 8),  v[2]);

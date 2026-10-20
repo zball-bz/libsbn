@@ -16,6 +16,9 @@
 //                                       2/64 below the ring to 32/64 above it in steps of 1/64 ring,
 //                                       split evenly and as (ring, rest); stops after the first total
 //                                       with a failing run. One JSON line per run.
+//   pq16_envelope --worst               every admitted shape and fold range on its recorded worst run:
+//                                       one JSON line each with the recorded and the current error
+//                                       (a quick look at a kernel change before the full sweeps)
 //   pq16_envelope                       gate: the admitted shapes (src/gen/pq16_envelope.hpp)
 //                                       on their worst recorded patterns, then the fold ranges
 //                                       (src/gen/pq16_fold.hpp) on theirs, within 5 s
@@ -399,16 +402,15 @@ static void check_fixed() {
     pq16_consts r{};
     pq16_twcv(r.l32w, 0, 1, 32);
     pq16_twcv(r.l32w + 16, 0, 2, 32);
-    pq16_twcv(r.l64w, 0, 1, 64);
-    pq16_twcv8(r.l64w + 16, 0, 1, 64);
-    pq16_twcv(r.l64w + 32, 0, 2, 64);
-    pq16_twcv(r.l64w + 48, 0, 4, 64);
+    pq16_twcv(r.l32w + 32, 0, 3, 32);
+    for (unsigned s = 1; s < 8; ++s) pq16_twcv(r.l64t + 16 * (s - 1), 0, ((s & 1) << 2) | (s & 2) | (s >> 2), 64);
     for (unsigned t = 0; t < 4; ++t) {
-        pq16_twcv(r.l128w + 32 * t, 8 * t, 1, 128);
-        pq16_twcv(r.l128w + 32 * t + 16, 8 * t, 2, 128);
+        pq16_twcv(r.l128w + 48 * t, 8 * t, 1, 128);
+        pq16_twcv(r.l128w + 48 * t + 16, 8 * t, 2, 128);
+        pq16_twcv(r.l128w + 48 * t + 32, 8 * t, 3, 128);
     }
     CHECK(!std::memcmp(r.l32w, pq16_fixed.l32w, sizeof r.l32w));
-    CHECK(!std::memcmp(r.l64w, pq16_fixed.l64w, sizeof r.l64w));
+    CHECK(!std::memcmp(r.l64t, pq16_fixed.l64t, sizeof r.l64t));
     CHECK(!std::memcmp(r.l128w, pq16_fixed.l128w, sizeof r.l128w));
     for (unsigned lg = 6; lg <= 19; ++lg) {
         for (uint32_t p = 0; p < 8; ++p) pq16_root(r.gh0 + p, r.gh0 + 8 + p, pq16_bitrev(p >> 2, lg - 2), uint64_t(1) << lg);
@@ -433,6 +435,29 @@ int main(int argc, char **argv) {
     if (argc >= 2 && !std::strcmp(argv[1], "--sweep"))
         return sweep(argc >= 3 ? std::strtoull(argv[2], nullptr, 10) : 0,
                      argc >= 4 ? std::strtoull(argv[3], nullptr, 10) : SIZE_MAX);
+    if (argc >= 2 && !std::strcmp(argv[1], "--worst")) {
+        for (unsigned i = 0; i < sbn4::gen::pq16_envelope_count; ++i) {
+            const auto &w = sbn4::gen::pq16_envelope_worst[i];
+            pq16_shape s{w.nfull, w.branch, w.radix, false, Recipe(w.recipe), w.bits, w.balanced};
+            const run_result r = run(s, w.an, w.bn, w.pattern);
+            std::printf("{\"kind\":\"linear\",\"N\":%u,\"M\":%u,\"recipe\":%u,\"bits\":%u,\"balanced\":%s,\"an\":%llu,"
+                        "\"bn\":%llu,\"pattern\":%u,\"recorded\":%.17g,\"now\":%.17g,\"ok\":%s}\n",
+                        w.nfull, w.radix, w.recipe, w.bits, w.balanced ? "true" : "false", (unsigned long long)w.an,
+                        (unsigned long long)w.bn, w.pattern, w.max_error, r.worst,
+                        r.equal && !r.missing && !r.extra && !r.bad ? "true" : "false");
+        }
+        for (unsigned i = 0; i < sbn4::gen::pq16_fold_count; ++i) {
+            const auto &w = sbn4::gen::pq16_fold_worst[i];
+            pq16_shape s{w.nfull, w.branch, w.radix, false, Recipe(w.recipe), w.bits, w.balanced};
+            const run_result r = run_cyclic(s, w.an, w.bn, w.pattern);
+            std::printf("{\"kind\":\"fold\",\"N\":%u,\"M\":%u,\"recipe\":%u,\"bits\":%u,\"balanced\":%s,\"an\":%llu,"
+                        "\"bn\":%llu,\"pattern\":%u,\"recorded\":%.17g,\"now\":%.17g,\"ok\":%s}\n",
+                        w.nfull, w.radix, w.recipe, w.bits, w.balanced ? "true" : "false", (unsigned long long)w.an,
+                        (unsigned long long)w.bn, w.pattern, w.max_error, r.worst,
+                        r.equal && !r.missing && !r.extra && !r.bad ? "true" : "false");
+        }
+        return 0;
+    }
     // Gate: each admitted shape on its recorded worst pattern and length, plus all-max at capacity.
     const double t0 = gate::seconds();
     check_fixed();
