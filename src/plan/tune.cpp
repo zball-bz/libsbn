@@ -605,7 +605,7 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
             const auto &w = gen::pq16_envelope_worst[i];
             const core::pq16_shape sh{w.nfull, w.branch, w.radix, false, core::pq16::Recipe(w.recipe), w.bits, w.balanced};
             const uint64_t c = capacity(sh, sq);
-            if (c) add(sq, tune_kind::pq16, c - c / 2, c / 2, sh);
+            if (c && (o.right_angle || sh.recipe != core::pq16::Recipe::RightAngle)) add(sq, tune_kind::pq16, c - c / 2, c / 2, sh);
         }
         for (unsigned i = 0; i < gen::pq16_envelope_count && o.fold; ++i) {
             const auto &w = gen::pq16_envelope_worst[i];

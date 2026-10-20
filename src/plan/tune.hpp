@@ -55,6 +55,7 @@ struct tune_options {
     double tolerance = 0.015;   // a choice stays while within this fraction of the fastest
     bool fold = true;           // false: no fold candidates (a same-vocabulary reference table)
     bool mullo_kernels = true;  // false: short products by the full product only (a reference table)
+    bool right_angle = true;    // false: no right-angle shapes (a reference table)
 };
 
 enum class tune_kind : uint8_t { pq16 = 0, u52 = 1, ntt48 = 2, small = 3, fold = 4, mullo = 5 };

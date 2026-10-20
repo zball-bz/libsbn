@@ -1,0 +1,13 @@
+{
+ "mul-v4-service": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-service-1020k-norac",
+    "spent_s": 18.65,
+    "t": 1792479092.0739446
+   }
+  ],
+  "total_s": 120.0
+ }
+}
