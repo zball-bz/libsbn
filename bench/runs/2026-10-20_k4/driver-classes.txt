@@ -1,0 +1,26 @@
+k4n / k4o: 10 rounds
+mul changed 43 pts, unchanged 102 pts
+   per round changed/unchanged: 0.981/1.005 0.997/1.003 0.977/0.995 0.987/1.019 1.005/1.032 1.001/1.017 0.969/0.987 0.977/0.995 0.986/1.004 0.967/0.987
+   median over rounds: changed 0.984, unchanged 1.004, changed relative to unchanged 0.982
+      ct-16b-M1      6 pts: rel. to unchanged, median over rounds 0.971
+      ct-16b-M3      8 pts: rel. to unchanged, median over rounds 0.966
+      ct-16b-M5      7 pts: rel. to unchanged, median over rounds 0.962
+      ct-16b-M7      9 pts: rel. to unchanged, median over rounds 0.991
+      ct-17u-M5      1 pts: rel. to unchanged, median over rounds 1.012
+      ct-18b-M5      5 pts: rel. to unchanged, median over rounds 1.006
+      ct-18b-M7      1 pts: rel. to unchanged, median over rounds 0.993
+      ct-19b-M5      3 pts: rel. to unchanged, median over rounds 1.004
+      ct-20b-M5      3 pts: rel. to unchanged, median over rounds 0.989
+sqr changed 45 pts, unchanged 100 pts
+   per round changed/unchanged: 1.002/1.003 0.968/0.991 0.990/1.010 0.987/0.989 0.975/0.987 0.993/1.023 1.010/1.022 0.985/0.991 0.979/0.987 0.988/1.002
+   median over rounds: changed 0.987, unchanged 0.997, changed relative to unchanged 0.988
+      ct-16b-M1      6 pts: rel. to unchanged, median over rounds 0.977
+      ct-16b-M3      8 pts: rel. to unchanged, median over rounds 0.986
+      ct-16b-M5      7 pts: rel. to unchanged, median over rounds 0.990
+      ct-16b-M7      9 pts: rel. to unchanged, median over rounds 0.994
+      ct-17u-M5      4 pts: rel. to unchanged, median over rounds 1.001
+      ct-17u-M7      1 pts: rel. to unchanged, median over rounds 0.984
+      ct-18b-M5      4 pts: rel. to unchanged, median over rounds 0.995
+      ct-18b-M7      1 pts: rel. to unchanged, median over rounds 0.988
+      ct-19b-M5      4 pts: rel. to unchanged, median over rounds 0.977
+      ct-20b-M5      1 pts: rel. to unchanged, median over rounds 0.981
