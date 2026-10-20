@@ -214,28 +214,14 @@ template<unsigned M,unsigned B,bool S=false>static inline void vx_forward(double
         // The signed carry remains in the middle stripe, whose spare half
         // is at least 64 complex positions. Skip only additions to known zero;
         // preserve the original products and FMA association.
-        // M >= 5 decodes one group at a time (K4, 2026-10-20): decoding all four groups of every
-        // stripe first keeps 4 x M complex vectors live (56 zmm at M = 7) and spills; M = 3
-        // (24 zmm) keeps the batched decode.
-        auto group=[&]<unsigned U,bool Half>(unsigned j){
-            constexpr unsigned active=Half?(M+1)/2:M;qcv v[active],y[M];
-            for(unsigned s=0;s<active;++s)v[s]=vx_decode<B,U,S>(a,count,(size_t(s)*n+j)*B/32,wrapped);
-            q_pfa_bfly<Half>(v,y,M,1);
-            for(unsigned b=0;b<M;++b){if(b)y[b]=q_mul(y[b],ct_cross_root(t,b,j+8*U));q_st(data+2*size_t(b)*n+2*j+16*U,y[b]);}
-        };
+        // (K4 tried decoding one group at a time for M >= 5 against the spills of the batch: no
+        // measurable gain in the production drivers, 265 KB of code; withdrawn 2026-10-20.)
         auto input=[&]<bool Half>(){
-            if constexpr(M>=5){
-                for(unsigned j=0;j<n;j+=32){
-                    group.template operator()<0,Half>(j);group.template operator()<1,Half>(j);
-                    group.template operator()<2,Half>(j);group.template operator()<3,Half>(j);
-                }
-            }else{
-                constexpr unsigned active=Half?(M+1)/2:M;
-                for(unsigned j=0;j<n;j+=32){qcv v[4][active],y[M];
-                    for(unsigned s=0;s<active;++s){size_t first=(size_t(s)*n+j)*B/32;
-                        v[0][s]=vx_decode<B,0,S>(a,count,first,wrapped);v[1][s]=vx_decode<B,1,S>(a,count,first,wrapped);v[2][s]=vx_decode<B,2,S>(a,count,first,wrapped);v[3][s]=vx_decode<B,3,S>(a,count,first,wrapped);}
-                    for(unsigned u=0;u<4;++u){q_pfa_bfly<Half>(v[u],y,M,1);for(unsigned b=0;b<M;++b){if(b)y[b]=q_mul(y[b],ct_cross_root(t,b,j+8*u));q_st(data+2*size_t(b)*n+2*j+16*u,y[b]);}}
-                }
+            constexpr unsigned active=Half?(M+1)/2:M;
+            for(unsigned j=0;j<n;j+=32){qcv v[4][active],y[M];
+                for(unsigned s=0;s<active;++s){size_t first=(size_t(s)*n+j)*B/32;
+                    v[0][s]=vx_decode<B,0,S>(a,count,first,wrapped);v[1][s]=vx_decode<B,1,S>(a,count,first,wrapped);v[2][s]=vx_decode<B,2,S>(a,count,first,wrapped);v[3][s]=vx_decode<B,3,S>(a,count,first,wrapped);}
+                for(unsigned u=0;u<4;++u){q_pfa_bfly<Half>(v[u],y,M,1);for(unsigned b=0;b<M;++b){if(b)y[b]=q_mul(y[b],ct_cross_root(t,b,j+8*u));q_st(data+2*size_t(b)*n+2*j+16*u,y[b]);}}
             }
         };
         if(count<=cyclic_period(t.shape)/2)input.template operator()<true>();
