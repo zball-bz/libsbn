@@ -204,7 +204,8 @@ void cyclic_multiply(uint64_t *out,const uint64_t *a,size_t an,const uint64_t *b
             case 7:ok=ct_multiply<7,true>(out,a,an,b,bn,*t.ct,f);break;}
     }else if(s.bits>16||s.balanced){
 #define WIDE_CYCLE(B) case B:ok=s.balanced?cyclic_wide<B,true>(out,a,an,b,bn,t,f):cyclic_wide<B,false>(out,a,an,b,bn,t,f);break
-        switch(s.bits){WIDE_CYCLE(16);WIDE_CYCLE(17);WIDE_CYCLE(18);WIDE_CYCLE(19);WIDE_CYCLE(20);}
+        // 16-bit digits reach this branch only balanced (an unsigned 16-bit ring is the classic or CT path above)
+        switch(s.bits){case 16:ok=cyclic_wide<16,true>(out,a,an,b,bn,t,f);break;WIDE_CYCLE(17);WIDE_CYCLE(18);WIDE_CYCLE(19);WIDE_CYCLE(20);}
 #undef WIDE_CYCLE
     }else{
         frame_scope mark(f);const uint32_t n=s.branch,M=s.radix;
