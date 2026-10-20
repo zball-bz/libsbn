@@ -1,0 +1,69 @@
+{
+ "name": "mul-v4-service-1020n-abba",
+ "operations": [
+  "mul",
+  "sqr"
+ ],
+ "driver": "/tmp/claude-1000/-home-dev-bigint-libsbn-v3-u52/fb056836-322c-4d49-ad98-05a81dc42c9b/scratchpad/pmu/drv_n/perf_mul_v4",
+ "impls": {
+  "v4.service": {
+   "lib": "libsbn",
+   "ver": "v4-1020n",
+   "code": "2f29ee7dc5e15123",
+   "desc": "libsbn v4 K1 (constant PQ16 leaf/head/decode tables, per-call preparation 230 -> 25-35 ns) with default tables retuned on it (bench/rules/tuning-2026-10-20g.bin, bh 2f809cf6): u52 -> PQ16 at total 478 (was 554)",
+   "min": 128,
+   "max": 131072,
+   "arena": false,
+   "model": [
+    [
+     1,
+     1e-08
+    ],
+    [
+     64,
+     3e-07
+    ],
+    [
+     2048,
+     4e-05
+    ],
+    [
+     24576,
+     0.0014
+    ],
+    [
+     149263,
+     0.012
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1"
+  }
+ ],
+ "grid": {
+  "min": 128,
+  "max": 131072,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "gate": [
+  70,
+  58
+ ],
+ "seed": 20261017,
+ "budget_s": 120,
+ "method_key": "mul-v4-service",
+ "method_budget_s": 120,
+ "tags": [
+  "v4-step2",
+  "pq16-kernel",
+  "k8a"
+ ]
+}
