@@ -47,6 +47,13 @@
    "sources": [
     "bench/ndjson/pq16shape.cpp"
    ]
+  },
+  {
+   "name": "tune",
+   "group": "native",
+   "sources": [
+    "bench/ndjson/tune.cpp"
+   ]
   }
  ]
 }

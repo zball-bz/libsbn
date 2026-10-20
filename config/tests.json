@@ -81,10 +81,10 @@
    ]
   },
   {
-   "name": "pq16_rule_gate",
+   "name": "tuning_gate",
    "sources": [
     {
-     "path": "tests/gate/pq16_rule_gate.cpp"
+     "path": "tests/gate/tuning_gate.cpp"
     }
    ],
    "support": []

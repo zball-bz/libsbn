@@ -5,6 +5,7 @@
 // the L tier gives insufficient with the needed bytes and leaves r untouched; the route covers
 // every size with no gap (contract 03 coverage) and is O(1) pure.
 #include "core/u52.hpp"
+#include "core/pq16.hpp"
 #include "gen/route_mul.hpp"
 #include "plan/mul.hpp"
 #include "region/region.hpp"
@@ -60,8 +61,7 @@ int main() {
     const size_t edges[] = {1, 2, 3, sbn4::gen::route_mul_basecase_max, sbn4::gen::route_mul_basecase_max + 1,
                             sbn4::gen::route_sqr_basecase_max, sbn4::gen::route_sqr_basecase_max + 1,
                             sbn4::gen::route_mul_u52_max, sbn4::gen::route_mul_u52_max + 1,
-                            sbn4::gen::route_sqr_u52_max, sbn4::gen::route_sqr_u52_max + 1, 2048, 2049,
-                            sbn4::gen::route_pq16_total_max / 2, sbn4::gen::route_pq16_total_max / 2 + 1};
+                            sbn4::gen::route_sqr_u52_max, sbn4::gen::route_sqr_u52_max + 1, 2048, 2049};
     for (size_t n : edges) {
         product(n, n, false, unsigned(n));
         product(n, n, true, unsigned(n) + 1);
@@ -77,6 +77,14 @@ int main() {
     // Unbalanced: long times short across the short-side rules.
     for (size_t bn : {1, 2, 3, 31, 32, 33, 200, 3000})
         for (size_t an : {2049, 5000, 30000, 120000}) product(an, bn, false, unsigned(an + bn));
+    // Both sides of every tier change of the default tables' mul and sqr intervals (balanced).
+    for (const auto *r : {&sbn4::plan::default_tuning().mul, &sbn4::plan::default_tuning().sqr})
+        for (uint32_t i = 0; i + 1 < r->count; ++i)
+            if (r->entry[i].tier != r->entry[i + 1].tier)
+                for (uint64_t total : {r->last[i], r->last[i] + 1}) {
+                    product(total / 2, total - total / 2, false, unsigned(total));
+                    product(total / 2, total / 2, true, unsigned(total) + 1);
+                }
     for (unsigned i = 0; i < 40; ++i) {
         const size_t an = 1 + R.below(300000), bn = 1 + R.below(an);
         product(an, bn, false, i);
@@ -94,9 +102,10 @@ int main() {
     // Coverage: every shape routes to a tier whose entry accepts it (contract 03).
     for (size_t an = 1; an <= 70000; an += 1 + an / 64)
         for (size_t bn = 1; bn <= an; bn += 1 + bn / 8) {
-            const auto t = sbn4::plan::route_mul(an, bn, false);
+            sbn4::core::pq16_shape s{};
+            const auto t = sbn4::plan::route_mul(an, bn, false, sbn4::plan::default_tuning(), &s);
             if (t == sbn4::plan::mul_tier::u52) CHECK(an <= sbn4::core::u52_max_limbs && bn <= sbn4::core::u52_max_limbs);
-            if (t == sbn4::plan::mul_tier::pq16) CHECK(an + bn <= sbn4::gen::route_pq16_total_max);
+            if (t == sbn4::plan::mul_tier::pq16) CHECK_MSG(sbn4::core::pq16_supported(s, an, bn), "%zu x %zu", an, bn);
         }
     std::printf("mul_gate: %.2f s\n", gate::seconds() - t0);
     return gate::finish("mul_gate");

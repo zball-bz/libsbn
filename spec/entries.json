@@ -259,11 +259,11 @@
    "sizes": {
     "an": [
      1,
-     32767
+     114686
     ],
     "bn": [
      1,
-     32767
+     114686
     ]
    },
    "stack_bytes": {
@@ -283,7 +283,7 @@
    "chunkable": false,
    "guarantee": "worst_case_empirical",
    "worst_case": "docs/proofs/pq16-envelope.md",
-   "total_max": 32768
+   "total_max": 114687
   },
   {
    "name": "mul_ntt48",

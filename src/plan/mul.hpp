@@ -1,22 +1,28 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The multiplication route (contract 05) and the pilot's service entry. The route is a pure O(1)
-// function of the shape: generated thresholds (src/gen/route_mul.hpp, measured on bh) pick the
-// S, M or L entry. The service runs the chosen entry with every temporary taken from a value
-// stack frame and released before it returns.
+// function of the shape and a tuning table: the S tier by generated thresholds
+// (src/gen/route_mul.hpp, measured on bh), everything above by the measured tables of
+// plan/tuning.hpp (an+bn picks u52, a PQ16 shape or NTT48; a short side goes back to the small
+// dispatch). The service runs the chosen entry with every temporary taken from a value stack
+// frame and released before it returns.
 #pragma once
 #include "common/frame.hpp"
 #include "common/status.hpp"
+#include "core/pq16.hpp"
 #include "core/u52.hpp"
 #include "core/word.hpp"
 #include "gen/route_mul.hpp"
+#include "plan/tuning.hpp"
 #include <utility>
 
 namespace sbn4::plan {
 
 enum class mul_tier : uint8_t { basecase = 0, u52 = 1, pq16 = 2, ntt48 = 3 };
 
-// a*b with an >= 1, bn >= 1; square: b == a, bn == an.
-mul_tier route_mul(size_t an, size_t bn, bool square) noexcept;
+// a*b with an >= 1, bn >= 1; square: b == a, bn == an. For the PQ16 tier, *shape (when given)
+// receives the table's shape.
+mul_tier route_mul(size_t an, size_t bn, bool square, const tuning &tu = default_tuning(),
+                   core::pq16_shape *shape = nullptr) noexcept;
 
 // The S tier of the route for an >= bn: true with t = basecase or u52 for the shapes whose longer
 // side is within the u52 threshold (no frame, no tables), false for every other shape (route_mul
@@ -38,7 +44,12 @@ constexpr bool route_mul_s(size_t an, size_t bn, bool square, mul_tier &t) noexc
 // scratch, tables and workspace come from `stack` (rewound before return). Fails only in the
 // L tier's query: insufficient when the frame has too little room (needed = the smallest quote),
 // unsupported beyond a mathematical limit; r is then untouched.
-status mul_routed(frame &stack, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn) noexcept;
+status mul_routed(frame &stack, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
+                  const tuning &tu = default_tuning()) noexcept;
+
+// The L tier alone (NTT48: query, prepare, execute within `stack`); the tuner times it.
+status mul_ntt48(frame &stack, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
+                 bool square) noexcept;
 
 // The S tier above the inline shapes, both sides within the u52 threshold of products (every
 // such shape is S tier, squares too): route_mul_s picks basecase or u52 and the kernel is a
@@ -47,7 +58,8 @@ status mul_routed(frame &stack, core::limb *r, const core::limb *a, size_t an, c
 static_assert(gen::route_mul_u52_max <= gen::route_sqr_u52_max);
 void mul_s(core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn) noexcept;
 
-inline status mul(frame &stack, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn) noexcept {
+inline status mul(frame &stack, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
+                  const tuning &tu = default_tuning()) noexcept {
     // The smallest S-tier shapes take one table jump inline (the route sends them to the
     // basecase anyway: the static_assert in mul.cpp ties this to the measured thresholds).
     if (an <= 8 && bn <= 8) {
@@ -66,7 +78,7 @@ inline status mul(frame &stack, core::limb *r, const core::limb *a, size_t an, c
         mul_s(r, a, an, b, bn);
         return ok_status();
     }
-    return mul_routed(stack, r, a, an, b, bn);
+    return mul_routed(stack, r, a, an, b, bn, tu);
 }
 
 }  // namespace sbn4::plan

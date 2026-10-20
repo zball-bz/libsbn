@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// The tuner (contract 05; owner 2026-10-20): measures the route's candidates on this machine and
+// writes a tuning blob (plan/tuning.hpp) that tuning_install / tuning_load put in place of the
+// default, without a rebuild. It is a measurement, not a query: it reads the clock.
+//
+// What it measures, per route (mul: an = total - total/2, bn = total/2; sqr: n x n):
+//   - every admitted PQ16 shape at its capacity, the largest total every split of which it runs;
+//     its time is taken as constant at every total below (within 2 %, 8 % at most, measured
+//     2026-10-20), so the PQ16 cost is a step function of the total;
+//   - u52 and NTT48 on the 1/16-octave grid of totals near their hand-overs (linear between
+//     grid points, made non-decreasing);
+//   - mul only: the small dispatch (u52, or the basecase above the u52 range) for a short side
+//     b on a fixed grid against a longer side a at the first length of each quarter octave.
+// Every item is timed in turn: calibrated to sample_ns per sample (at least one call), then
+// `rounds` rounds over all items in rotated order; the median per call counts.
+//
+// The intervals: from total 256, keep the choice that is fastest now, or within `tolerance` of
+// the fastest, for as long as it stays so; at each switch take the candidate that stays so
+// longest. This gives the fewest intervals with every total within `tolerance` of the fastest:
+// differences inside the noise do not split intervals. Above the last PQ16 capacity, NTT48.
+// The short-side bound of each quarter class: the longest b on the grid up to which the small
+// dispatch is never slower than the table's choice at a + b.
+#pragma once
+#include "common/frame.hpp"
+#include "common/status.hpp"
+#include "core/pq16.hpp"
+#include "plan/tuning.hpp"
+
+namespace sbn4::plan {
+
+struct tune_options {
+    double sample_ns = 2e4;     // each sample: calls for about this long, at least one
+    unsigned rounds = 7;        // samples per item (at most 15)
+    double tolerance = 0.015;   // a choice stays while within this fraction of the fastest
+};
+
+enum class tune_kind : uint8_t { pq16 = 0, u52 = 1, ntt48 = 2, small = 3 };
+
+struct tune_sample {
+    bool square;
+    tune_kind kind;
+    uint64_t an, bn;
+    core::pq16_shape shape;   // pq16 only
+    double ns;                // median ns per call
+    const double *reps;       // the samples, ns per call
+    unsigned nreps;
+};
+
+using tune_report = void (*)(void *ctx, const tune_sample &);
+
+// The bytes of stack `tune` needs beyond the kernels' own workspace (operands, records, tables).
+size_t tune_stack_bytes() noexcept;
+
+// Measures and writes the blob to out (bytes: its size; insufficient when cap is too small or
+// the stack frame is). Everything comes from `stack`, rewound before return. report, when given,
+// sees every item's samples (bh and logs).
+status tune(frame &stack, const tune_options &, const char *machine, void *out, size_t cap, size_t &bytes,
+            tune_report report = nullptr, void *ctx = nullptr) noexcept;
+
+}  // namespace sbn4::plan

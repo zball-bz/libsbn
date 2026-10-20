@@ -1,0 +1,354 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+#include "plan/tune.hpp"
+#include "core/u52.hpp"
+#include "core/word.hpp"
+#include "gen/pq16_envelope.hpp"
+#include "plan/mul.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <ctime>
+
+namespace sbn4::plan {
+
+namespace {
+
+using core::limb;
+
+constexpr uint64_t first_total = 256;
+constexpr uint64_t u52_grid_hi = 2048;   // u52 never wins above (hand-over measured near 500-900)
+constexpr uint64_t ntt_grid_lo = 8192, ntt_grid_hi = 131072;
+constexpr uint64_t short_a_lo = 128, short_a_hi = 131072;
+constexpr uint32_t short_b[] = {1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256};
+constexpr size_t n_short_b = sizeof short_b / sizeof short_b[0];
+constexpr size_t max_items = 2048, max_rounds = 15, max_intervals = 4096;
+constexpr uint64_t operand_limbs = ntt_grid_hi + 512;
+constexpr uint64_t inf = UINT64_MAX;
+
+double now_ns() {
+    timespec t;
+    clock_gettime(CLOCK_MONOTONIC_RAW, &t);
+    return 1e9 * double(t.tv_sec) + double(t.tv_nsec);
+}
+
+struct item {
+    bool square;
+    tune_kind kind;
+    uint64_t an, bn;
+    core::pq16_shape shape;
+    size_t k;
+    double reps[max_rounds];
+    double ns;
+};
+
+struct buffers {
+    limb *a, *b, *r;
+};
+
+// The 1/16-octave grid of totals from lo: round(lo 2^(j/16)) up to hi.
+template <class F> void grid(uint64_t lo, uint64_t hi, F &&f) {
+    uint64_t prev = 0;
+    for (unsigned j = 0;; ++j) {
+        const uint64_t t = uint64_t(std::llround(double(lo) * std::exp2(j / 16.0)));
+        if (t > hi) break;
+        if (t != prev) f(t);
+        prev = t;
+    }
+}
+
+status call(frame &stack, const buffers &io, const item &it) {
+    const limb *a = io.a, *b = it.square ? io.a : io.b;
+    switch (it.kind) {
+    case tune_kind::pq16: {
+        frame_scope scope(stack);
+        const size_t tb = core::pq16_table_bytes(it.shape);
+        frame tables(stack.take(tb, 128), tb);
+        const auto *t = core::pq16_prepare(tables, it.shape);
+        const size_t sb = core::pq16_scratch_bytes(it.shape, it.an, it.bn);
+        core::mul_pq16(io.r, a, it.an, b, it.bn, *t, stack.take(sb, 64), sb);
+        return ok_status();
+    }
+    case tune_kind::u52:
+        core::mul_u52(io.r, a, it.an, b, it.bn);
+        return ok_status();
+    case tune_kind::ntt48:
+        return mul_ntt48(stack, io.r, a, it.an, b, it.bn, it.square);
+    case tune_kind::small:
+        if (it.an <= core::u52_max_limbs) core::mul_u52(io.r, a, it.an, b, it.bn);
+        else core::mul_basecase(io.r, a, it.an, b, it.bn);
+        return ok_status();
+    }
+    return ok_status();
+}
+
+// The largest total every split of which the shape runs (mul), or the largest 2n it runs as
+// n x n (sqr); 0 below the first total.
+uint64_t capacity(core::pq16_shape s, bool square) {
+    const uint64_t upper = uint64_t(s.nfull) * s.bits / 32 + 2;
+    if (square) {
+        uint64_t n = upper / 2;
+        while (2 * n >= first_total && !core::pq16_supported(s, n, n)) --n;
+        return 2 * n >= first_total ? 2 * n : 0;
+    }
+    uint64_t t = upper;
+    while (t >= first_total && !tune_pq16_covers(s, t)) --t;
+    return t >= first_total ? t : 0;
+}
+
+tune_entry entry_of(core::pq16_shape s) {
+    return {s.nfull, uint8_t(tune_tier::pq16), uint8_t(s.radix), uint8_t(s.recipe), uint8_t(s.bits | (s.balanced ? 0x80 : 0))};
+}
+
+// A measured cost curve: linear between grid totals, non-decreasing; valid on [lo, hi] (NTT48:
+// above its last point, proportional to the total).
+struct curve {
+    const item *const *pts = nullptr;
+    size_t n = 0;
+    double *ns = nullptr;   // running maximum of the medians
+    uint64_t lo = 0, hi = 0;
+    bool open_top = false;
+
+    bool valid(uint64_t t) const { return n && t >= lo && (open_top || t <= hi); }
+    double at(uint64_t t) const {
+        const uint64_t last = pts[n - 1]->an + pts[n - 1]->bn;
+        if (t >= last) return ns[n - 1] * double(t) / double(last);
+        size_t i = 1;
+        while (pts[i]->an + pts[i]->bn < t) ++i;
+        const uint64_t t0 = pts[i - 1]->an + pts[i - 1]->bn, t1 = pts[i]->an + pts[i]->bn;
+        return ns[i - 1] + (ns[i] - ns[i - 1]) * double(t - t0) / double(t1 - t0);
+    }
+};
+
+struct interval {
+    uint64_t last;
+    tune_entry e;
+    double pq_ns;   // pq16: the shape's time
+};
+
+struct built {
+    tune_route r;
+    interval *iv;
+    size_t niv;
+};
+
+// One route from the measured items: the tolerance intervals, the index, the short-side bounds.
+status build(frame &stack, const tune_options &o, bool square, item *items, size_t n_items, built &out) {
+    // Candidates.
+    const item **u52p = stack.take<const item *>(n_items), **nttp = stack.take<const item *>(n_items);
+    size_t nu = 0, nn = 0, nsh = 0;
+    struct shape_c {
+        uint64_t cap;
+        double ns;
+        tune_entry e;
+    };
+    shape_c *sh = stack.take<shape_c>(n_items);
+    for (size_t i = 0; i < n_items; ++i) {
+        const item &it = items[i];
+        if (it.square != square) continue;
+        if (it.kind == tune_kind::u52) u52p[nu++] = &it;
+        else if (it.kind == tune_kind::ntt48) nttp[nn++] = &it;
+        else if (it.kind == tune_kind::pq16) sh[nsh++] = {it.an + it.bn, it.ns, entry_of(it.shape)};
+    }
+    if (!nu || !nn || !nsh) {
+        status s;
+        s.c = code::unsupported;
+        return s;
+    }
+    curve cu, cn;
+    for (curve *c : {&cu, &cn}) {
+        const bool u = c == &cu;
+        c->pts = u ? u52p : nttp;
+        c->n = u ? nu : nn;
+        c->ns = stack.take<double>(c->n);
+        double m = 0;
+        for (size_t i = 0; i < c->n; ++i) c->ns[i] = m = std::max(m, c->pts[i]->ns);
+        c->lo = c->pts[0]->an + c->pts[0]->bn;
+        c->hi = u ? std::min<uint64_t>(c->pts[c->n - 1]->an + c->pts[c->n - 1]->bn, core::u52_max_limbs + 1)
+                  : c->pts[c->n - 1]->an + c->pts[c->n - 1]->bn;
+        c->open_top = !u;
+    }
+    std::sort(sh, sh + nsh, [](const shape_c &x, const shape_c &y) { return x.cap < y.cap; });
+    const uint64_t t_hi = sh[nsh - 1].cap;
+    double *sufmin = stack.take<double>(nsh + 1);
+    sufmin[nsh] = INFINITY;
+    for (size_t i = nsh; i-- > 0;) sufmin[i] = std::min(sufmin[i + 1], sh[i].ns);
+    const size_t nt = size_t(t_hi - first_total + 1);
+    double *best = stack.take<double>(nt);
+    size_t first_ok = 0;
+    for (uint64_t t = first_total; t <= t_hi; ++t) {
+        while (sh[first_ok].cap < t) ++first_ok;
+        double b = sufmin[first_ok];
+        if (cu.valid(t)) b = std::min(b, cu.at(t));
+        if (cn.valid(t)) b = std::min(b, cn.at(t));
+        best[t - first_total] = t > first_total ? std::max(b, best[t - first_total - 1]) : b;
+    }
+    const double tol = 1 + o.tolerance;
+    interval *iv = stack.take<interval>(max_intervals);
+    size_t niv = 0;
+    for (uint64_t t0 = first_total; t0 <= t_hi && niv + 1 < max_intervals;) {
+        const double b0 = best[t0 - first_total];
+        uint64_t reach = 0;
+        double at0 = INFINITY;
+        interval pick{};
+        for (size_t i = 0; i < nsh; ++i)
+            if (sh[i].cap >= t0 && sh[i].ns <= tol * b0 && (sh[i].cap > reach || (sh[i].cap == reach && sh[i].ns < at0))) {
+                reach = sh[i].cap;
+                at0 = sh[i].ns;
+                pick = {0, sh[i].e, sh[i].ns};
+            }
+        for (const curve *c : {&cu, &cn}) {
+            if (!c->valid(t0) || c->at(t0) > tol * b0) continue;
+            uint64_t t = t0;
+            while (t + 1 <= t_hi && c->valid(t + 1) && c->at(t + 1) <= tol * best[t + 1 - first_total]) ++t;
+            const uint64_t r = c == &cn && t == t_hi ? inf : t;
+            if (r > reach || (r == reach && c->at(t0) < at0)) {
+                reach = r;
+                at0 = c->at(t0);
+                pick = {0, {0, uint8_t(c == &cu ? tune_tier::u52 : tune_tier::ntt48), 0, 0, 0}, 0};
+            }
+        }
+        if (reach < t0) {   // the fastest candidate always qualifies; this cannot happen
+            status s;
+            s.c = code::unsupported;
+            return s;
+        }
+        pick.last = reach == inf ? inf : std::min(reach, t_hi);
+        if (niv && iv[niv - 1].e.tier == pick.e.tier && iv[niv - 1].e.nfull == pick.e.nfull &&
+            iv[niv - 1].e.radix == pick.e.radix && iv[niv - 1].e.recipe == pick.e.recipe && iv[niv - 1].e.bits == pick.e.bits)
+            iv[niv - 1].last = pick.last;
+        else iv[niv++] = pick;
+        if (pick.last == inf) break;
+        t0 = pick.last + 1;
+    }
+    if (iv[niv - 1].last != inf) {
+        if (iv[niv - 1].e.tier == uint8_t(tune_tier::ntt48)) iv[niv - 1].last = inf;
+        else iv[niv++] = {inf, {0, uint8_t(tune_tier::ntt48), 0, 0, 0}, 0};
+    }
+    // Arrays and the index.
+    uint64_t *last = stack.take<uint64_t>(niv);
+    tune_entry *ent = stack.take<tune_entry>(niv);
+    for (size_t i = 0; i < niv; ++i) last[i] = iv[i].last, ent[i] = iv[i].e;
+    const unsigned c_lo = tune_class(first_total);
+    const unsigned c_hi = niv > 1 ? tune_class(last[niv - 2]) : c_lo;
+    const uint32_t n_class = c_hi - c_lo + 1;
+    uint16_t *index = stack.take<uint16_t>(n_class);
+    for (uint32_t c = 0; c < n_class; ++c) {
+        uint16_t j = 0;
+        while (last[j] < tune_class_first(c_lo + c)) ++j;
+        index[c] = j;
+    }
+    // Short-side bounds (mul): per quarter class, the longest grid b with the small dispatch never
+    // slower than the table's choice at a + b.
+    const unsigned q_lo = tune_quarter(short_a_lo), q_hi = square ? q_lo : tune_quarter(short_a_hi);
+    uint32_t *short_max = stack.take<uint32_t>(q_hi - q_lo + 1);
+    for (unsigned q = q_lo; q <= q_hi; ++q) {
+        uint32_t keep = 0;
+        if (!square) {
+            const uint64_t a = tune_quarter_first(q);
+            for (size_t j = 0; j < n_short_b && short_b[j] < a; ++j) {
+                const uint64_t b = short_b[j], t = a + b;
+                const item *sm = nullptr;
+                for (size_t i = 0; i < n_items && !sm; ++i)
+                    if (items[i].kind == tune_kind::small && items[i].an == a && items[i].bn == b) sm = &items[i];
+                bool wins = t < first_total;
+                if (!wins && sm) {
+                    size_t k = 0;
+                    while (last[k] < t) ++k;
+                    const tune_tier tier = tune_tier(ent[k].tier);
+                    if (tier == tune_tier::small || (tier == tune_tier::u52 && a <= core::u52_max_limbs)) wins = true;
+                    else {
+                        const double table = tier == tune_tier::pq16 ? iv[k].pq_ns : tier == tune_tier::u52 ? cu.at(t) : cn.at(t);
+                        wins = sm->ns <= table;
+                    }
+                }
+                if (!wins) break;
+                keep = uint32_t(b);
+            }
+        }
+        short_max[q - q_lo] = keep;
+    }
+    out.r = {uint32_t(first_total), uint32_t(niv), c_lo, n_class, q_lo, q_hi - q_lo + 1, last, ent, index, short_max};
+    out.iv = iv;
+    out.niv = niv;
+    return ok_status();
+}
+
+}  // namespace
+
+size_t tune_stack_bytes() noexcept {
+    return 3 * (operand_limbs * 8 + 64) + max_items * (sizeof(item) + 64) + 8 * (size_t(1) << 20);
+}
+
+status tune(frame &stack, const tune_options &o, const char *machine, void *out, size_t cap, size_t &bytes,
+            tune_report report, void *ctx) noexcept {
+    frame_scope scope(stack);
+    const unsigned rounds = std::min<unsigned>(std::max(o.rounds, 1u), max_rounds);
+    buffers io{stack.take<limb>(operand_limbs), stack.take<limb>(operand_limbs), stack.take<limb>(2 * operand_limbs)};
+    uint64_t x = 0x9e3779b97f4a7c15ull;
+    for (uint64_t i = 0; i < operand_limbs; ++i) {
+        x ^= x << 13, x ^= x >> 7, x ^= x << 17;
+        io.a[i] = x;
+        x ^= x << 13, x ^= x >> 7, x ^= x << 17;
+        io.b[i] = x;
+    }
+    item *items = stack.take<item>(max_items);
+    size_t n = 0;
+    auto add = [&](bool sq, tune_kind k, uint64_t an, uint64_t bn, core::pq16_shape s) {
+        if (sq) an = bn = (an + bn) / 2;   // squares: n x n
+        if (n < max_items) items[n++] = {sq, k, an, bn, s, 1, {}, 0};
+    };
+    for (int sq = 0; sq < 2; ++sq) {
+        for (unsigned i = 0; i < gen::pq16_envelope_count; ++i) {
+            const auto &w = gen::pq16_envelope_worst[i];
+            const core::pq16_shape s{w.nfull, w.branch, w.radix, false, core::pq16::Recipe(w.recipe), w.bits, w.balanced};
+            const uint64_t c = capacity(s, sq);
+            if (c) add(sq, tune_kind::pq16, c - c / 2, c / 2, s);
+        }
+        grid(first_total, u52_grid_hi, [&](uint64_t t) { add(sq, tune_kind::u52, t - t / 2, t / 2, {}); });
+        grid(ntt_grid_lo, ntt_grid_hi, [&](uint64_t t) { add(sq, tune_kind::ntt48, t - t / 2, t / 2, {}); });
+    }
+    for (unsigned q = tune_quarter(short_a_lo); q <= tune_quarter(short_a_hi); ++q) {
+        const uint64_t a = tune_quarter_first(q);
+        for (size_t j = 0; j < n_short_b && short_b[j] < a; ++j)
+            if (a + short_b[j] >= first_total) add(false, tune_kind::small, a, short_b[j], {});
+    }
+    // Calibrate (one warm call, one timed call), then the rounds over every item in turn.
+    for (size_t i = 0; i < n; ++i) {
+        const status s = call(stack, io, items[i]);
+        if (!s.ok()) return s;
+        const double t0 = now_ns();
+        call(stack, io, items[i]);
+        items[i].k = std::max<size_t>(1, size_t(o.sample_ns / std::max(now_ns() - t0, 1.0)));
+    }
+    for (unsigned r = 0; r < rounds; ++r)
+        for (size_t j = 0; j < n; ++j) {
+            item &it = items[(j + size_t(r) * 997) % n];
+            const double t0 = now_ns();
+            for (size_t c = 0; c < it.k; ++c) call(stack, io, it);
+            it.reps[r] = (now_ns() - t0) / double(it.k);
+        }
+    for (size_t i = 0; i < n; ++i) {
+        double s[max_rounds];
+        std::copy(items[i].reps, items[i].reps + rounds, s);
+        std::sort(s, s + rounds);
+        items[i].ns = s[rounds / 2];
+        if (report) report(ctx, {items[i].square, items[i].kind, items[i].an, items[i].bn, items[i].shape, items[i].ns, items[i].reps, rounds});
+    }
+    built m, q;
+    status s = build(stack, o, false, items, n, m);
+    if (s.ok()) s = build(stack, o, true, items, n, q);
+    if (!s.ok()) return s;
+    const tuning t{tuning_vocabulary(), m.r, q.r};
+    bytes = tuning_serialize(t, machine, out, cap);
+    if (bytes > cap) {
+        status r;
+        r.c = code::insufficient;
+        r.about = subject::memory_bytes;
+        r.needed = bytes;
+        r.limit = cap;
+        return r;
+    }
+    return ok_status();
+}
+
+}  // namespace sbn4::plan
