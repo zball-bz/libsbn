@@ -6,25 +6,12 @@
 #include "core/pq16/roots.hpp"
 #include "core/pq16/root_bank.hpp"
 namespace sbn4::core::pq16 {
-#ifndef PQ16_CENTER_DIRECT
-#define PQ16_CENTER_DIRECT 3
-#endif
 #ifndef PQ16_PFA_PARALLEL
 #define PQ16_PFA_PARALLEL 0
 #endif
 #ifndef PQ16_PFA_FINE
 #define PQ16_PFA_FINE 0
 #endif
-// 0: staged; 1: direct input; 2: direct input/output; 3: direct at W <= 2.
-// The wider teams retain staging: it improves their PFA gather locality.
-static_assert(PQ16_CENTER_DIRECT >= 0 && PQ16_CENTER_DIRECT <= 3);
-static constexpr bool pq16_direct_input(unsigned workers){
-    return PQ16_CENTER_DIRECT == 3 ? workers <= 2 : PQ16_CENTER_DIRECT != 0;
-}
-static constexpr bool pq16_direct_output(unsigned workers){
-    return PQ16_CENTER_DIRECT >= 2 && pq16_direct_input(workers);
-}
-
 // pq16.h - AVX-512 PQ FFT bigint multiply (clean rewrite of fft16.h).
 // u64-limb I/O, u16-digit internals. Public entry:
 //   pq16_mul_r(rp, ap, an, bp, bn, scratch*)  /  pq16_mul(...) [thread scratch]
@@ -62,8 +49,8 @@ static constexpr bool pq16_direct_output(unsigned workers){
 //          >= 2^PQ16_TWC_MIN_LG store COMPACT tables (2x smaller; squares
 //          derived in-kernel by short-depth reconstruction) -- a few cmuls per group against
 //          megabytes of table stream at the DRAM-bound sizes. (A 4x scheme
-//          deriving W4 = (W1^2)^2 at ~3 ulp fails the adversarial probe at
-//          the centered cap by one rounding flip -- do not revisit blindly.)
+//          deriving W4 = (W1^2)^2 at ~3 ulp failed v3's adversarial probe
+//          at the 2^19 cap by one rounding flip -- do not revisit blindly.)
 // blocking r8 stages run through a recursive 3-tier ladder (~L3/L2/L1):
 //          stages longer than the tier run as full-span sweeps, everything
 //          below recurses per chunk, so each chunk finishes its remaining
@@ -81,24 +68,10 @@ static constexpr bool pq16_direct_output(unsigned workers){
 //          in an L1 buffer (the register-resident variant spills at M=7).
 //          Losing variants removed: radix-3x2 fused input/emit (-6..9%),
 //          register-rotating emit (spills), see fft16.h history.
-// centered transforms above 2^17 complex run on centered digits d - 2^15
-//          (4x precision headroom, probed to 2^19 complex = 131072x131072
-//          limbs with all-max and sparse adversarial operands). Centering is
-//          a 1-op XOR with 0x8000 folded into a staging copy; the decode
-//          sign-extends via a byte-shuffle + arithmetic shift. The signed
-//          coefficient c^ is corrected as c = c^ + (S<<15) - (C<<30) with S
-//          a running digit-window sum (segmented: rising/middle/falling
-//          windows need half the loads and a closed-form C) and C the window
-//          overlap length. The centered band emits FLAT: one natural-order
-//          pass (mem_ir22 / pfa_natural) then a single sequential emit
-//          stream + one carry chain -- the fused 4-front emit's ~25 streams
-//          go latency-bound right where the band begins. Operand + result
-//          staging double as layout normalizers: reading caller buffers
-//          in-place in this BW-bound band cost up to 2x depending on
-//          allocation layout. PFA-7's direct-form butterfly fails first
-//          UNcentered (7*2^14 all-max); centered headroom re-admits it.
-// gates    pow2/PFA-3/5 hold to 2^17 uncentered; PFA-7 capped at 2^16
-//          uncentered; everything to 2^19 centered. All empirical.
+// gates    pow2/PFA-3/5 hold to 2^17; PFA-7 capped at 2^16. All empirical;
+//          v4 admits only the shapes the measured envelope records
+//          (docs/proofs/pq16-envelope.md). (v3's centered codec for
+//          2^17 < N <= 2^19 was removed in v4 2026-10-20: no admitted shape.)
 
 
 
@@ -319,9 +292,6 @@ static inline void q_idft8(qcv v[8]){
 // ------------------------------------------------------------------
 #define PQ16_MAX_R8 4
 #define PQ16_MAX_LG 21
-#ifndef PQ16_FORCE_CENTERED
-#define PQ16_FORCE_CENTERED 0   // test hook: centered codec at every size
-#endif
 
 // per-transform stage shape, derived from lg(n) alone
 typedef struct {
@@ -364,7 +334,6 @@ typedef struct {
     alignas(64) double wt5[5 * 16];    // PFA lane fixup w_5^{b*(l%5)}
     alignas(64) double wt7[7 * 16];    // PFA lane fixup w_7^{b*(l%7)}
     sb_vec dec_idx[4];             // u16 digit decode shuffles
-    sb_vec dec_idxc[4];            // centered: digit bytes at dword 2-3
     int  leaf_init;
     uint32_t ready_mask;           // bit lg set == ensure(2^lg) fully done
                                    // (shared-plan fast path, acquire/release)
@@ -378,7 +347,7 @@ static inline void *pq16_alloc(pq16_plan *pl,size_t bytes){
 /* pre-ensure cap for the pi-ordered g-table (NORMATIVE, 03-amendments
  * A4 note): built ONCE at the band cap on first use, so pq/gh0 never
  * regrow -- the free()+rebuild use-after-free class is gone by
- * construction. Must equal PQ16_MAX_N_C (guarded where it's defined). */
+ * construction. v4: only the bound the root seed grid must serve. */
 #ifndef PQ16_PLAN_CAP_BRANCH
 #define PQ16_PLAN_CAP_BRANCH (1u << 19)
 #endif
@@ -468,15 +437,6 @@ static inline void pq16_leaf_init(pq16_plan *pl){
         }
         for(int i = 32; i < 64; ++i) idx[i] = (char)0x40;
         memcpy(&pl->dec_idx[v], idx, 64);
-        // centered: digit bytes at dword bytes 2-3 (sign-extend via srai)
-        char idc[64];
-        for(int i = 0; i < 64; ++i) idc[i] = (char)0x40;
-        for(int l = 0; l < 8; ++l){
-            int digit = (v >> 1) * 16 + 2 * l + (v & 1);
-            idc[l * 4 + 2] = (char)(digit * 2);
-            idc[l * 4 + 3] = (char)(digit * 2 + 1);
-        }
-        memcpy(&pl->dec_idxc[v], idc, 64);
     }
     pl->leaf_init = 1;
 }
@@ -485,8 +445,7 @@ static inline void pq16_leaf_init(pq16_plan *pl){
 // smaller); the missing entries use one square / one double-constant rot8.
 // This is NOT a <=1-component-ulp bound: seed error is propagated and
 // arithmetic adds rounding. See docs/twiddle-accuracy-probe-2026-09-07.md.
-// The affected lengths sit inside the
-// centered band's 4x precision headroom (adversarially re-probed).
+// The measured envelope covers every admitted shape that uses them.
 #ifndef PQ16_TWC_MIN_LG
 #define PQ16_TWC_MIN_LG 16
 #endif
@@ -643,51 +602,33 @@ static inline void q_st_tail(uint64_t *p, sb_vec v, int64_t rem){
     alignas(64) uint64_t tmp[8]; sb_store(tmp, v);
     for(int64_t i = 0; i < rem; ++i) p[i] = tmp[i];
 }
-static inline sb_vec q_raw8_center(const uint64_t *p,int64_t rem,int cen){
-    if(rem<=0)return sb_zero();
-    sb_vec raw=q_raw8(p,rem);
-    if constexpr(PQ16_CENTER_DIRECT)if(cen==2){const __mmask8 valid=rem>=8?0xff:__mmask8(0xffu>>(8-rem));
-        raw=_mm512_mask_xor_epi64(raw,valid,raw,_mm512_set1_epi64(0x8000800080008000ull));}
-    return raw;
-}
 static inline __mmask8 q_st_mask(int64_t rem){
     return sb_k8(rem >= 8 ? 0xFF : (rem <= 0 ? 0 : (0xFFu >> (8 - rem))));
 }
 
-// 8 digits of one zmm -> 8 doubles. Uncentered: digit at dword bytes 0-1,
-// zero-extended. Centered: PRE-XORED digit at dword bytes 2-3; the
-// arithmetic shift sign-extends, giving d - 2^15 in [-2^15, 2^15).
+// 8 digits of one zmm -> 8 doubles: digit at dword bytes 0-1, zero-extended.
 static inline sb_dvec q_dec1(sb_vec raw, sb_vec idx){
     sb_vec d = sb__fn(permutex2var_epi8)(raw, idx, sb_zero());
     return sb__fn(cvtepu32_pd)(sb__fn(castsi512_si256)(d));
 }
-static inline sb_dvec q_dec1c(sb_vec raw, sb_vec idx){
-    sb_vec d = sb__fn(permutex2var_epi8)(raw, idx, sb_zero());
-    return sb__fn(cvtepi32_pd)(sb__fn(castsi512_si256)(sb__fn(srai_epi32)(d, 16)));
-}
 // decode one zmm of limbs (16 complex) into 2 tiles
-static inline void q_dec2(qcv *t0, qcv *t1, sb_vec raw, const sb_vec *IDX, int cen){
-    if(cen){
-        t0->re = q_dec1c(raw, IDX[0]); t0->im = q_dec1c(raw, IDX[1]);
-        t1->re = q_dec1c(raw, IDX[2]); t1->im = q_dec1c(raw, IDX[3]);
-    }else{
-        t0->re = q_dec1(raw, IDX[0]); t0->im = q_dec1(raw, IDX[1]);
-        t1->re = q_dec1(raw, IDX[2]); t1->im = q_dec1(raw, IDX[3]);
-    }
+static inline void q_dec2(qcv *t0, qcv *t1, sb_vec raw, const sb_vec *IDX){
+    t0->re = q_dec1(raw, IDX[0]); t0->im = q_dec1(raw, IDX[1]);
+    t1->re = q_dec1(raw, IDX[2]); t1->im = q_dec1(raw, IDX[3]);
 }
 
 // ------------------------------------------------------------------
 // forward input stage: fused u16-decode + r22 unroll-2 at len n
 // ------------------------------------------------------------------
 static void pq16_input_rng(double *data, const uint64_t *src, int64_t cnt,
-                           uint32_t n, const pq16_plan *pl, int cen,
+                           uint32_t n, const pq16_plan *pl,
                            uint32_t i0, uint32_t i1);
 /* serial = the range form over [0, l/16) (audit stage 7: the two bodies
  * were verbatim clones; the range form with i0 = 0 folds the offsets) */
 static inline void pq16_input_stage(double *data, const uint64_t *src,
                                     int64_t cnt, uint32_t n,
-                                    const pq16_plan *pl, int cen){
-    pq16_input_rng(data, src, cnt, n, pl, cen, 0, (n / 4u) / 16u);
+                                    const pq16_plan *pl){
+    pq16_input_rng(data, src, cnt, n, pl, 0, (n / 4u) / 16u);
 }
 
 /* G5-P4: input over iteration range [i0, i1) -- all four quarter
@@ -699,10 +640,9 @@ typedef struct {
     int64_t cnt;
     uint32_t n;
     const pq16_plan *pl;
-    int cen;
 } pq16_in_fctx;
 static void pq16_input_rng(double *data, const uint64_t *src, int64_t cnt,
-                           uint32_t n, const pq16_plan *pl, int cen,
+                           uint32_t n, const pq16_plan *pl,
                            uint32_t i0, uint32_t i1){
     const uint32_t l = n / 4u;
     double *p[4];
@@ -716,11 +656,11 @@ static void pq16_input_rng(double *data, const uint64_t *src, int64_t cnt,
     const int twc = pq16_twc(n);
     const double *twp = pl->tw22[__builtin_ctz(n)]
                         + (size_t)i0 * pq16_tw_step(twc);
-    const sb_vec *IDX = cen ? pl->dec_idxc : pl->dec_idx;
+    const sb_vec *IDX = pl->dec_idx;
     for(uint32_t i = i0; i < i1; ++i){
         qcv a[4], b[4];
         for(int q = 0; q < 4; ++q){
-            q_dec2(&a[q], &b[q], q_raw8_center(s[q], r[q],cen), IDX, cen);
+            q_dec2(&a[q], &b[q], q_raw8(s[q], r[q]), IDX);
             s[q] += 8; r[q] -= 8;
         }
         qcv w1a, w2a, w1b, w2b;
@@ -739,26 +679,25 @@ static void pq16_input_forfn(void *c_, uint64_t lo, uint64_t hi, int w,
                              scratch *ws){
     pq16_in_fctx *c = (pq16_in_fctx *)c_;
     (void)w; (void)ws;
-    pq16_input_rng(c->data, c->src, c->cnt, c->n, c->pl, c->cen,
+    pq16_input_rng(c->data, c->src, c->cnt, c->n, c->pl,
                    (uint32_t)lo, (uint32_t)hi);
 }
 static inline void pq16_input_stage_w(double *data, const uint64_t *src,
                                       int64_t cnt, uint32_t n,
-                                      const pq16_plan *pl, int cen,
+                                      const pq16_plan *pl,
                                       sbn_team *t, int nthr){
     const uint32_t iters = (n / 4u) / 16u;
     if(t && nthr > 1 && iters >= 128){
-        pq16_in_fctx c = { data, src, cnt, n, pl, cen };
+        pq16_in_fctx c = { data, src, cnt, n, pl };
         sbn_parallel_for(t, nthr, 0, iters, 16, SBN_FOR_STATIC,
                          pq16_input_forfn, &c);
     }else{
-        pq16_input_rng(data, src, cnt, n, pl, cen, 0, iters);
+        pq16_input_rng(data, src, cnt, n, pl, 0, iters);
     }
 }
 
 // ------------------------------------------------------------------
-// in-memory r22 unroll-2 stage at len n (PFA branch first stage / the
-// centered band's separated final inverse)
+// in-memory r22 unroll-2 stage at len n (PFA branch first stage)
 // ------------------------------------------------------------------
 static inline void pq16_mem_r22(double *data, uint32_t n, const double *tw){
     const uint32_t l = n / 4u;
@@ -786,11 +725,6 @@ static inline void pq16_mem_ir22(double *data, uint32_t n, const double *tw){
 
 /* G5-P4: mem_ir22 over iteration range [i0, i1) -- the four quarter
  * streams and the twiddle pointer advance linearly with i */
-typedef struct {
-    double *data;
-    const double *tw;
-    uint32_t n;
-} pq16_ir22_fctx;
 static void pq16_mem_ir22_rng(double *data, uint32_t n, const double *tw,
                               uint32_t i0, uint32_t i1){
     const uint32_t l = n / 4u;
@@ -810,23 +744,6 @@ static void pq16_mem_ir22_rng(double *data, uint32_t n, const double *tw,
             for(int s = 0; s < 4; ++s) q_st(p[s] + 16 * u, v[s]);
         }
         for(int s = 0; s < 4; ++s) p[s] += 32;
-    }
-}
-static void pq16_ir22_forfn(void *c_, uint64_t lo, uint64_t hi, int w,
-                            scratch *ws){
-    pq16_ir22_fctx *c = (pq16_ir22_fctx *)c_;
-    (void)w; (void)ws;
-    pq16_mem_ir22_rng(c->data, c->n, c->tw, (uint32_t)lo, (uint32_t)hi);
-}
-static inline void pq16_mem_ir22_w(double *data, uint32_t n,
-                                   const double *tw, sbn_team *t, int nthr){
-    const uint32_t iters = (n / 4u) / 16u;
-    if(t && nthr > 1 && iters >= 128){
-        pq16_ir22_fctx c = { data, tw, n };
-        sbn_parallel_for(t, nthr, 0, iters, 16, SBN_FOR_STATIC,
-                         pq16_ir22_forfn, &c);
-    }else{
-        pq16_mem_ir22_rng(data, n, tw, 0, iters);
     }
 }
 
@@ -884,7 +801,7 @@ template<bool Half=false>static inline void q_pfa5(const qcv *x, qcv *y, int inv
 }
 
 // radix-7 direct form (chained FMAs; this is the precision-critical one:
-// it fails first uncentered, see the PQ16_PFA7_MAX_N gate)
+// it fails first, see the PQ16_PFA7_MAX_N gate)
 template<bool Half=false>static inline void q_pfa7(const qcv *x, qcv *y, int inv){
     const sb_dvec C1 = sb_set1_d(PQ16_W7_RE[1]);
     const sb_dvec C2 = sb_set1_d(PQ16_W7_RE[2]);
@@ -957,7 +874,7 @@ static inline qcv q_lane_merge(const qcv *y, uint32_t M, uint32_t ph,
 __attribute__((always_inline))
 static inline void q_pfa_input_merge(double *data, const uint64_t *src,
                                      int64_t cnt, uint32_t n, uint32_t M,
-                                     const pq16_plan *pl, int cen){
+                                     const pq16_plan *pl){
     uint8_t km[8]; q_kmasks(km, M);
     const uint64_t *s[7]; double *p[7]; uint32_t r[7]; int64_t rm[7];
     for(uint32_t b = 0; b < M; ++b){
@@ -966,11 +883,11 @@ static inline void q_pfa_input_merge(double *data, const uint64_t *src,
         p[b]  = data + 2u * (size_t)n * b;
         r[b]  = (uint32_t)(((uint64_t)b * n) % M);
     }
-    const sb_vec *IDX = cen ? pl->dec_idxc : pl->dec_idx;
+    const sb_vec *IDX = pl->dec_idx;
     for(uint32_t i = 0; i < n / 16u; ++i){
         qcv t0[7], t1[7];
         for(uint32_t b = 0; b < M; ++b){
-            q_dec2(&t0[b], &t1[b], q_raw8_center(s[b], rm[b],cen), IDX, cen);
+            q_dec2(&t0[b], &t1[b], q_raw8(s[b], rm[b]), IDX);
             s[b] += 8;
             rm[b] -= 8;
         }
@@ -1006,8 +923,7 @@ static inline void q_pfa_input_merge(double *data, const uint64_t *src,
 __attribute__((always_inline))
 static inline void q_pfa_input_tw(double *data, const uint64_t *src,
                                   int64_t cnt, uint32_t n, uint32_t M,
-                                  const double *wt, const pq16_plan *pl,
-                                  int cen){
+                                  const double *wt, const pq16_plan *pl){
     const uint64_t *sp[7]; double *p[7]; int64_t rm[7];
     for(uint32_t b = 0; b < M; ++b){
         uint32_t rho = (uint32_t)(((uint64_t)b * n) % M);
@@ -1015,12 +931,12 @@ static inline void q_pfa_input_tw(double *data, const uint64_t *src,
         rm[rho] = cnt - (int64_t)b * (int64_t)(n / 2u);
         p[b] = data + 2u * (size_t)n * b;
     }
-    const sb_vec *IDX = cen ? pl->dec_idxc : pl->dec_idx;
+    const sb_vec *IDX = pl->dec_idx;
     const uint32_t sh8 = 8u % M, sh16 = 16u % M;
     for(uint32_t i = 0; i < n / 16u; ++i){
         qcv t0[7], t1[7], x[7], y[7];
         for(uint32_t rho = 0; rho < M; ++rho){
-            q_dec2(&t0[rho], &t1[rho], q_raw8_center(sp[rho], rm[rho],cen), IDX, cen);
+            q_dec2(&t0[rho], &t1[rho], q_raw8(sp[rho], rm[rho]), IDX);
             sp[rho] += 8;
             rm[rho] -= 8;
         }
@@ -1049,12 +965,11 @@ static inline void q_pfa_input_tw(double *data, const uint64_t *src,
 // residue arithmetic strength-reduces). Merge vs tw split is end-to-end
 // measured (bench/pfa_io_bench + full-mul A/B).
 static inline void q_pfa_input(double *data, const uint64_t *src, int64_t cnt,
-                               uint32_t n, uint32_t M, const pq16_plan *pl,
-                               int cen){
+                               uint32_t n, uint32_t M, const pq16_plan *pl){
     switch(M){
-    case 3:  q_pfa_input_merge(data, src, cnt, n, 3u, pl, cen); break;
-    case 5:  q_pfa_input_tw(data, src, cnt, n, 5u, pl->wt5, pl, cen); break;
-    default: q_pfa_input_tw(data, src, cnt, n, 7u, pl->wt7, pl, cen); break;
+    case 3:  q_pfa_input_merge(data, src, cnt, n, 3u, pl); break;
+    case 5:  q_pfa_input_tw(data, src, cnt, n, 5u, pl->wt5, pl); break;
+    default: q_pfa_input_tw(data, src, cnt, n, 7u, pl->wt7, pl); break;
     }
 }
 
@@ -1500,16 +1415,10 @@ static void pq16_inv_r8_only_w(double *data, uint32_t n, const pq16_plan *pl,
         pq16_sweep_w(data, n, sh.len[ss],
                      pl->tw8[__builtin_ctz(sh.len[ss])], 1, t, nthr);
 }
-static inline void pq16_fwd(double *data, const uint64_t *src, int64_t cnt,
-                            uint32_t n, const pq16_plan *pl, int cen){
-    pq16_input_stage(data, src, cnt, n, pl, cen);
-    pq16_fwd_core(data, n, pl);
-}
 // PFA forward: radix-M input, then mem_r22 + core per branch
 static inline void pq16_pfa_fwd(double *data, const uint64_t *src, int64_t cnt,
-                                uint32_t n, uint32_t M, const pq16_plan *pl,
-                                int cen){
-    q_pfa_input(data, src, cnt, n, M, pl, cen);
+                                uint32_t n, uint32_t M, const pq16_plan *pl){
+    q_pfa_input(data, src, cnt, n, M, pl);
     for(uint32_t b = 0; b < M; ++b)
         pq16_odd_fwd(data + 2u * (size_t)n * b, n, pl);
 }
@@ -1578,9 +1487,9 @@ static void pq16_pfa_chunk_taskfn(void *c_, int i, int w, scratch *ws){
 }
 static inline void pq16_pfa_fwd_w(double *data, const uint64_t *src,
                                   int64_t cnt, uint32_t n, uint32_t M,
-                                  const pq16_plan *pl, int cen,
+                                  const pq16_plan *pl,
                                   sbn_team *t, int nthr){
-    q_pfa_input(data, src, cnt, n, M, pl, cen);
+    q_pfa_input(data, src, cnt, n, M, pl);
     const unsigned ct = t && nthr > 1 ? pq16_pfa_tier(n,M,nthr) : 3;
     if(ct == 3){
         if(t && nthr > 1){       /* branch tasks only (small branches) */
@@ -1972,11 +1881,6 @@ static inline sb_vec q_mround(sb_dvec x){
     x = sb__fn(max_pd)(x, sb_dzero());
     return sb_sub(sb_as_ivec(sb_add(x, sb_as_dvec(bias))), bias);
 }
-// signed magic-bias round (no clip): |x| < 2^51
-static inline sb_vec q_mround_s(sb_dvec x){
-    const sb_vec bias = sb_set1_64(0x4338000000000000LL);
-    return sb_sub(sb_as_ivec(sb_add(x, sb_as_dvec(bias))), bias);
-}
 typedef struct { sb_vec lo, hi; } q_lohi;
 // 2 tiles of (re, im) integer coefficient pairs -> 8 packed u64 limbs.
 // Wide split: each digit may carry up to 64 bits (lo + hi parts), so the
@@ -2099,7 +2003,7 @@ static inline int q_chains_close_cyc(uint64_t *rp, int64_t rl,
 }
 
 // final inverse r22 at len n FUSED with the u16 emit: 4 quarter-fronts,
-// each with its own carry chain (uncentered band). cyc: close the carry
+// each with its own carry chain. cyc: close the carry
 // chains cyclically (mod 2^(64 rl) - 1) instead of demanding vanish.
 template<bool PairFits64=false>
 static inline int pq16_inv_final_emit(uint64_t *rp, int64_t rl, double *data,
@@ -2153,227 +2057,7 @@ static inline int pq16_inv_final_emit(uint64_t *rp, int64_t rl, double *data,
 }
 
 // ------------------------------------------------------------------
-// centered codec corrections. Digits are centered in a staging copy or
-// during bounded input loading: (i16)(d ^ 0x8000) = d - 2^15. Recover the
-// signed coefficients via  c_k = c^_k + (S_k << 15) - (C_k << 30)  with S
-// the running window digit sum and C the closed-form window overlap.
-// ------------------------------------------------------------------
-typedef struct {
-    const uint16_t *a; const uint16_t *b;
-    int64_t na, nb;              // digit counts (4 * limbs)
-    int xored;                   // streams are xor-centered: un-xor on load
-} q_cctx;
-
-// 16 digits at offset k (may be negative / past the end): fault-suppressed
-// masked load, invalid lanes zero
-static inline sb_vec q_dig16(const uint16_t *d, int64_t ndig, int64_t k, int xored){
-    uint32_t lo = k < 0 ? (uint32_t)(-k > 16 ? 16 : -k) : 0;
-    int64_t rem = ndig - k;
-    uint32_t hi = rem >= 16 ? 0u : (rem <= 0 ? 16u : (uint32_t)(16 - rem));
-    __mmask16 m = sb_k16((0xFFFFu << lo) & (0xFFFFu >> hi));
-    if(!m)return sb_zero();
-    __m256i v = _mm256_maskz_loadu_epi16(m, d + k);
-    if(xored)
-        v = _mm256_maskz_mov_epi16(m,
-            _mm256_xor_si256(v, _mm256_set1_epi16((short)0x8000)));
-    return sb__fn(cvtepu16_epi32)(v);
-}
-static inline sb_vec q_prefix16_i32(sb_vec x){
-    const sb_vec z = sb_zero();
-    x = sb__fn(add_epi32)(x, sb__fn(alignr_epi32)(x, z, 15));
-    x = sb__fn(add_epi32)(x, sb__fn(alignr_epi32)(x, z, 14));
-    x = sb__fn(add_epi32)(x, sb__fn(alignr_epi32)(x, z, 12));
-    x = sb__fn(add_epi32)(x, sb__fn(alignr_epi32)(x, z, 8));
-    return x;
-}
-// shared tail: dS prefix-sum -> even/odd S lanes -> corrections with the
-// given even/odd C vectors. Updates *S past the 16-digit window.
-static inline void q_corr_tail(sb_vec *ce, sb_vec *co, sb_vec dS, int64_t *S,
-                               sb_vec Ce, sb_vec Co){
-    sb_vec pS = q_prefix16_i32(dS);
-    const sb_vec IE = sb_setr_32(0, 2, 4, 6, 8, 10, 12, 14, 0, 0, 0, 0, 0, 0, 0, 0);
-    const sb_vec IO = sb_setr_32(1, 3, 5, 7, 9, 11, 13, 15, 0, 0, 0, 0, 0, 0, 0, 0);
-    sb_vec base = sb_set1_64(*S);
-    sb_vec Se = sb_add(base, sb__fn(cvtepi32_epi64)(
-        sb__fn(castsi512_si256)(sb_perm32(IE, pS))));
-    sb_vec So = sb_add(base, sb__fn(cvtepi32_epi64)(
-        sb__fn(castsi512_si256)(sb_perm32(IO, pS))));
-    __m128i top = sb__fn(extracti32x4_epi32)(pS, 3);
-    *S += (int32_t)_mm_extract_epi32(top, 3);
-    *ce = sb_sub(sb_slli(Se, 15), sb_slli(Ce, 30));
-    *co = sb_sub(sb_slli(So, 15), sb_slli(Co, 30));
-}
-// generic window (handles segment-straddling and out-of-range windows):
-// dS = a_fwd + b_fwd - a_lag - b_lag, C(j) = min(j+1, na) - clamp(j+1-nb)
-static inline void q_corr_generic(sb_vec *ce, sb_vec *co, const q_cctx *cx,
-                                  int64_t k, int64_t *S){
-    sb_vec af = q_dig16(cx->a, cx->na, k, cx->xored);
-    sb_vec bf = q_dig16(cx->b, cx->nb, k, cx->xored);
-    sb_vec al = q_dig16(cx->a, cx->na, k - cx->nb, cx->xored);
-    sb_vec bl = q_dig16(cx->b, cx->nb, k - cx->na, cx->xored);
-    sb_vec dS = sb__fn(sub_epi32)(sb__fn(add_epi32)(af, bf),
-                                sb__fn(add_epi32)(al, bl));
-    const sb_vec lane2 = sb_setr_64(1, 3, 5, 7, 9, 11, 13, 15);
-    sb_vec j1e = sb_add(sb_set1_64(k), lane2);               // j+1, even digits
-    sb_vec j1o = sb_add(j1e, sb_set1_64(1));
-    sb_vec nav = sb_set1_64(cx->na), nbv = sb_set1_64(cx->nb);
-    sb_vec z = sb_zero();
-    sb_vec Ce = sb_sub(sb__fn(min_epi64)(j1e, nav),
-        sb__fn(min_epi64)(sb__fn(max_epi64)(sb_sub(j1e, nbv), z), nav));
-    sb_vec Co = sb_sub(sb__fn(min_epi64)(j1o, nav),
-        sb__fn(min_epi64)(sb__fn(max_epi64)(sb_sub(j1o, nbv), z), nav));
-    q_corr_tail(ce, co, dS, S, Ce, Co);
-}
-// segmented windows: a 16-digit window entirely inside one validity
-// segment needs half the digit loads and a linear C.
-//   S1 [0, lo):        dS = a_f + b_f          C = k+1        (rising)
-//   S2 [lo, hi):       dS = f_fwd - f_lag      C = lo         (constant;
-//                      f = the LONGER operand -- note an < bn is legal)
-//   S3 [hi, na+nb):    dS = -(a_lag + b_lag)   C = na+nb-1-k  (falling)
-// with lo = min(na, nb), hi = max(na, nb).
-static inline void q_corr_seg(sb_vec *ce, sb_vec *co, const q_cctx *cx,
-                              int64_t k, int64_t *S, int seg){
-    const __m256i X = _mm256_set1_epi16((short)0x8000);
-    sb_vec dS;
-    if(seg == 1){
-        __m256i a = _mm256_loadu_si256((const __m256i *)(cx->a + k));
-        __m256i b = _mm256_loadu_si256((const __m256i *)(cx->b + k));
-        if(cx->xored){ a = _mm256_xor_si256(a, X); b = _mm256_xor_si256(b, X); }
-        dS = sb__fn(add_epi32)(sb__fn(cvtepu16_epi32)(a), sb__fn(cvtepu16_epi32)(b));
-    }else if(seg == 2){
-        const uint16_t *f; const uint16_t *l2;
-        if(cx->na >= cx->nb){ f = cx->a + k; l2 = cx->a + k - cx->nb; }
-        else                { f = cx->b + k; l2 = cx->b + k - cx->na; }
-        __m256i a = _mm256_loadu_si256((const __m256i *)f);
-        __m256i l = _mm256_loadu_si256((const __m256i *)l2);
-        if(cx->xored){ a = _mm256_xor_si256(a, X); l = _mm256_xor_si256(l, X); }
-        dS = sb__fn(sub_epi32)(sb__fn(cvtepu16_epi32)(a), sb__fn(cvtepu16_epi32)(l));
-    }else{
-        __m256i l = _mm256_loadu_si256((const __m256i *)(cx->a + k - cx->nb));
-        __m256i m = _mm256_loadu_si256((const __m256i *)(cx->b + k - cx->na));
-        if(cx->xored){ l = _mm256_xor_si256(l, X); m = _mm256_xor_si256(m, X); }
-        dS = sb__fn(sub_epi32)(sb_zero(),
-            sb__fn(add_epi32)(sb__fn(cvtepu16_epi32)(l), sb__fn(cvtepu16_epi32)(m)));
-    }
-    sb_vec Ce, Co;
-    const sb_vec lane2 = sb_setr_64(0, 2, 4, 6, 8, 10, 12, 14);
-    if(seg == 1){
-        sb_vec je = sb_add(sb_set1_64(k + 1), lane2);
-        Ce = je; Co = sb_add(je, sb_set1_64(1));
-    }else if(seg == 2){
-        Ce = Co = sb_set1_64(cx->na <= cx->nb ? cx->na : cx->nb);
-    }else{
-        sb_vec je = sb_sub(sb_set1_64(cx->na + cx->nb - 1 - k), lane2);
-        Ce = je; Co = sb_sub(je, sb_set1_64(1));
-    }
-    q_corr_tail(ce, co, dS, S, Ce, Co);
-}
-static inline void q_corr_auto(sb_vec *ce, sb_vec *co, const q_cctx *cx,
-                               int64_t k, int64_t *S){
-    int64_t k2 = k + 16;
-    int64_t lo = cx->nb <= cx->na ? cx->nb : cx->na;
-    int64_t hi = cx->nb <= cx->na ? cx->na : cx->nb;
-    if(k2 <= lo)                              q_corr_seg(ce, co, cx, k, S, 1);
-    else if(k >= lo && k2 <= hi)              q_corr_seg(ce, co, cx, k, S, 2);
-    else if(k >= hi && k2 <= cx->na + cx->nb) q_corr_seg(ce, co, cx, k, S, 3);
-    else                                      q_corr_generic(ce, co, cx, k, S);
-}
-// sum of digits j with 0 <= j < min(t, ndig) (front checkpoint helper)
-static inline int64_t q_digsum(const uint16_t *d, int64_t ndig, int64_t t,
-                               int xored){
-    if(t > ndig) t = ndig;
-    if(t <= 0) return 0;
-    const __m256i X = _mm256_set1_epi16((short)0x8000);
-    int64_t s = 0, i = 0;
-    sb_vec acc = sb_zero();
-    for(; i + 32 <= t; i += 32){
-        __m256i a = _mm256_loadu_si256((const __m256i *)(d + i));
-        __m256i b = _mm256_loadu_si256((const __m256i *)(d + i + 16));
-        if(xored){ a = _mm256_xor_si256(a, X); b = _mm256_xor_si256(b, X); }
-        acc = sb__fn(add_epi32)(acc, sb__fn(add_epi32)(
-            sb__fn(cvtepu16_epi32)(a), sb__fn(cvtepu16_epi32)(b)));
-        if((i & 8191) == 8160){ s += sb__fn(reduce_add_epi32)(acc); acc = sb_zero(); }
-    }
-    s += sb__fn(reduce_add_epi32)(acc);
-    for(; i < t; ++i) s += (uint16_t)(xored ? d[i] ^ 0x8000 : d[i]);
-    return s;
-}
-static inline int64_t q_sbase(const q_cctx *cx, int64_t k0){
-    int x = cx->xored;
-    return q_digsum(cx->a, cx->na, k0, x) - q_digsum(cx->a, cx->na, k0 - cx->nb, x)
-         + q_digsum(cx->b, cx->nb, k0, x) - q_digsum(cx->b, cx->nb, k0 - cx->na, x);
-}
-
-// flat centered emit: data is already fully inverse-transformed into
-// natural order (the final r22 / PFA butterfly ran as a separate mem
-// pass). One sequential spectrum stream + the correction digit streams +
-// one write stream + a single carry chain: prefetch-friendly where the
-// fused emit's ~25 concurrent streams go latency-bound (this whole band
-// is DRAM-bound).
-// cycd = 0: linear (early stop at na+nb digits, trailing carry must
-// vanish). cycd = D > 0: CYCLIC over D digits (wrap/middle-product use,
-// value mod 2^(16 D) - 1): wrapped coefficients c_e + c_{e+D} need the
-// SUM of both diagonals' centering corrections, so a SECOND correction
-// stream runs at kd + D over the wrapped prefix (primed via q_digsum
-// checkpoints: S_{D-1} = the a/b window sums at digit D-1); the trailing
-// carry re-enters at limb 0.
-static inline int pq16_emit_c_flat(uint64_t *rp, int64_t rl, const double *data,
-                                   uint32_t n, const q_cctx *cx,
-                                   int64_t cycd){
-    q_chain ch; ch.prev_hi = sb_zero(); ch.cin = 0;
-    int64_t S = 0, kd = 0, rem = rl;
-    // coefficients beyond na+nb digits are exactly zero: stop there
-    // (cyclic: every position of the D-digit array is live)
-    const uint32_t tend = (uint32_t)(((uint64_t)(cx->na + cx->nb) + 31) / 32);
-    const uint32_t tlim = cycd ? n / 16u
-                        : (tend < n / 16u ? tend : n / 16u);
-    int64_t S2 = 0;
-    if(cycd){
-        int64_t ta = cycd - cx->nb, tb = cycd - cx->na;
-        S2 = q_digsum(cx->a, cx->na, cycd, cx->xored)
-           - q_digsum(cx->a, cx->na, ta, cx->xored)
-           + q_digsum(cx->b, cx->nb, cycd, cx->xored)
-           - q_digsum(cx->b, cx->nb, tb, cx->xored);
-    }
-    uint64_t *rp0 = rp;
-    for(uint32_t t = 0; t < tlim; ++t){
-        qcv o0 = q_ld(data + 32u * (size_t)t);
-        qcv o1 = q_ld(data + 32u * (size_t)t + 16u);
-        sb_vec e0, c0, e1, c1;
-        q_corr_auto(&e0, &c0, cx, kd, &S);
-        q_corr_auto(&e1, &c1, cx, kd + 16, &S);
-        if(cycd && kd + cycd < cx->na + cx->nb){
-            sb_vec e2, c2, e3, c3;
-            q_corr_auto(&e2, &c2, cx, kd + cycd, &S2);
-            q_corr_auto(&e3, &c3, cx, kd + 16 + cycd, &S2);
-            e0 = sb_add(e0, e2); c0 = sb_add(c0, c2);
-            e1 = sb_add(e1, e3); c1 = sb_add(c1, c3);
-        }
-        kd += 32;
-        q_lohi q = q_pack2i(sb_add(q_mround_s(o0.re), e0),
-                            sb_add(q_mround_s(o0.im), c0),
-                            sb_add(q_mround_s(o1.re), e1),
-                            sb_add(q_mround_s(o1.im), c1));
-        q_st_tail(rp, q_chain_step(&ch, q), rem);
-        rp += 8; rem -= 8;
-    }
-    uint64_t hi7;
-    memcpy(&hi7, (const char *)&ch.prev_hi + 56, 8);
-    if(!cycd)
-        return hi7 + ch.cin == 0;
-    {   /* trailing carry re-enters at limb 0 (mod 2^(64 rl) - 1) */
-        unsigned __int128 c = (unsigned __int128)hi7 + ch.cin;
-        uint64_t *q = rp0, *qe = rp0 + rl;
-        while(c){
-            while(c && q < qe){ c += *q; *q++ = (uint64_t)c; c >>= 64; }
-            q = rp0;
-        }
-    }
-    return 1;
-}
-
-// ------------------------------------------------------------------
-// PFA inverse output. Uncentered: fused with the emit -- M branch
+// PFA inverse output, fused with the emit -- M branch
 // streams, inverse radix-M per tile, lane-shuffle into M natural-order
 // region fronts (region b = natural complex [b*n, (b+1)*n)), one carry
 // chain each. Region b's tile at step t takes butterfly output
@@ -2481,78 +2165,6 @@ static inline int pq16_pfa_emit(uint64_t *rp, int64_t rl, double *data,
     }
 }
 
-// PFA inverse butterfly to natural order, no pack (centered band: the
-// corrections then run in the prefetch-friendly flat emit). dst must not
-// alias data -- the spare spectrum buffer serves.
-static inline void q_pfa_natural_rng(double *dst, const double *data,
-                                     uint32_t n, uint32_t M,
-                                     uint32_t t0, uint32_t t1);
-__attribute__((always_inline))
-static inline void q_pfa_natural_impl(double *dst, const double *data,
-                                      uint32_t n, uint32_t M){
-    q_pfa_natural_rng(dst, data, n, M, 0, n / 8u);
-}
-static inline void pq16_pfa_natural(double *dst, const double *data,
-                                    uint32_t n, uint32_t M){
-    switch(M){
-    case 3:  q_pfa_natural_impl(dst, data, n, 3u); break;
-    case 5:  q_pfa_natural_impl(dst, data, n, 5u); break;
-    default: q_pfa_natural_impl(dst, data, n, 7u); break;
-    }
-}
-
-/* G5-P4: pfa_natural over t-range [t0, t1): stream pointers advance 16
- * doubles per t and phi rotates (+8) mod M -- both closed-form at t0 */
-__attribute__((always_inline))
-static inline void q_pfa_natural_rng(double *dst, const double *data,
-                                     uint32_t n, uint32_t M,
-                                     uint32_t t0, uint32_t t1){
-    uint8_t km[8]; q_kmasks(km, M);
-    const double *br[7]; double *w[7]; uint32_t phi[7];
-    for(uint32_t b = 0; b < M; ++b){
-        br[b]  = data + 2u * (size_t)n * b + 16u * (size_t)t0;
-        w[b]   = dst + 2u * (size_t)n * b + 16u * (size_t)t0;
-        phi[b] = (uint32_t)(((uint64_t)b * n + 8u * (uint64_t)t0) % M);
-    }
-    for(uint32_t t = t0; t < t1; ++t){
-        qcv x[7], y[7];
-        for(uint32_t b = 0; b < M; ++b){
-            x[b] = q_ld(br[b]);
-            br[b] += 16;
-        }
-        q_pfa_bfly(x, y, M, 1);
-        for(uint32_t b = 0; b < M; ++b){
-            q_st(w[b], q_lane_merge(y, M, phi[b], km));
-            w[b] += 16;
-            phi[b] = (phi[b] + 8u) % M;
-        }
-    }
-}
-typedef struct {
-    double *dst;
-    const double *data;
-    uint32_t n, M;
-} pq16_nat_fctx;
-static void pq16_nat_forfn(void *c_, uint64_t lo, uint64_t hi, int w,
-                           scratch *ws){
-    pq16_nat_fctx *c = (pq16_nat_fctx *)c_;
-    (void)w; (void)ws;
-    q_pfa_natural_rng(c->dst, c->data, c->n, c->M, (uint32_t)lo,
-                      (uint32_t)hi);
-}
-static inline void pq16_pfa_natural_w(double *dst, const double *data,
-                                      uint32_t n, uint32_t M,
-                                      sbn_team *t, int nthr){
-    const uint32_t iters = n / 8u;
-    if(t && nthr > 1 && iters >= 128){
-        pq16_nat_fctx c = { dst, data, n, M };
-        sbn_parallel_for(t, nthr, 0, iters, 16, SBN_FOR_STATIC,
-                         pq16_nat_forfn, &c);
-    }else{
-        q_pfa_natural_rng(dst, data, n, M, 0, iters);
-    }
-}
-
 // ------------------------------------------------------------------
 // size chooser + public entry
 // ------------------------------------------------------------------
@@ -2567,25 +2179,18 @@ static inline void pq16_pfa_natural_w(double *dst, const double *data,
 #define PQ16_PFA7_MIN_BRANCH 128u
 #endif
 // largest supported transform (complex points); probed empirically with
-// adversarial operands: pow2 and PFA-3/5 hold to 2^17 uncentered, the
+// adversarial operands: pow2 and PFA-3/5 hold to 2^17, the
 // direct-form radix-7 butterfly's longer FMA chains break first at
-// N = 7*2^14, so PFA-7 is precision-capped at 2^16 uncentered. The
-// centered band's headroom admits everything to 2^19.
+// N = 7*2^14, so PFA-7 is precision-capped at 2^16.
 #ifndef PQ16_MAX_N
 #define PQ16_MAX_N (1u << 17)
 #endif
 #ifndef PQ16_PFA7_MAX_N
 #define PQ16_PFA7_MAX_N (1u << 16)
 #endif
-#ifndef PQ16_MAX_N_C
-#define PQ16_MAX_N_C (1u << 19)
-#endif
-#if PQ16_PLAN_CAP_BRANCH != PQ16_MAX_N_C
-#error "PQ16_PLAN_CAP_BRANCH must track PQ16_MAX_N_C (shared-plan pre-ensure)"
-#endif
 typedef struct { uint32_t nfull, branch, M; } pq16_size;
 
-static inline pq16_size pq16_choose(uint32_t need, uint32_t maxn, int cen, uint32_t minimum_pow2=512){
+static inline pq16_size pq16_choose(uint32_t need, uint32_t maxn, uint32_t minimum_pow2=512){
     uint32_t p2 = minimum_pow2;
     while(p2 < need) p2 <<= 1;
     pq16_size best = { p2, p2, 1 };
@@ -2595,7 +2200,7 @@ static inline pq16_size pq16_choose(uint32_t need, uint32_t maxn, int cen, uint3
         uint32_t br = M == 3 ? 256u : 128u;
         while(M * br < need) br <<= 1;
         if(M == 7u && br < PQ16_PFA7_MIN_BRANCH) continue;
-        if(M == 7u && !cen && M * br > PQ16_PFA7_MAX_N) continue;
+        if(M == 7u && M * br > PQ16_PFA7_MAX_N) continue;
         if(M * br < best.nfull && M * br <= maxn){
             best.nfull = M * br; best.branch = br; best.M = M;
         }
@@ -2607,65 +2212,34 @@ static inline pq16_size pq16_choose(uint32_t need, uint32_t maxn, int cen, uint3
 // size is outside the supported band. rp must not overlap the inputs.
 // Workspace comes from sc; the twiddle tables persist thread-locally.
 // Linear-product geometry choice INCLUDING the band/precision guards;
-// nfull == 0 means out of band (caller falls back). Single source for
-// pq16_mul_r, the band tests, and the interface negotiate.
-//
-// Top-grid peak guard (2026-07-08 probe): at the ONE pure-radix-2 top
-// centered point nfull = 2^19 (M = 1, deepest chain), saturated products
-// with peak coefficient fill 4*min(an,bn) above ~0.88*nfull round a
-// single coefficient wrong (1-ulp digit-slot errors, bit-identical in
-// fft16 -- a legacy envelope gap; the historical adversarial suite hit
-// only the exact cap point 131072^2, whose particular rounding happens
-// to land: probes show BOTH balanced and unbalanced shapes fail in the
-// (~0.88, 1] fill range, e.g. 124416^2, 130560^2, 131072x131071).
-// Every PFA point is clean at full saturated fill. Guard at 3/4 fill
-// (2x margin below observed onset). Proper fix = emit-correction /
-// error-analysis work item (ROADMAP R0.1 note).
-static inline pq16_size pq16_lin_choose(uint64_t an, uint64_t bn, int *cen_out, uint32_t minimum_pow2=512){
+// nfull == 0 means out of band (caller falls back).
+static inline pq16_size pq16_lin_choose(uint64_t an, uint64_t bn, uint32_t minimum_pow2=512){
     pq16_size z = { 0, 0, 0 };
     if(!an || !bn) return z;
     const uint64_t need = 2u * (an + bn);                 // complex points
-    const int cen = PQ16_FORCE_CENTERED || need > PQ16_MAX_N;
-    const uint32_t maxn = cen ? PQ16_MAX_N_C : PQ16_MAX_N;
-    if(cen_out) *cen_out = cen;
-    if(need > maxn) return z;                             // precision cap
-    pq16_size fs = pq16_choose((uint32_t)need, maxn, cen, minimum_pow2);
-    if(cen && fs.M == 1u && fs.nfull == PQ16_MAX_N_C &&
-       4u * (an < bn ? an : bn) > 3u * (uint64_t)(fs.nfull / 4u))
-        return z;                                         // top-grid guard
-    return fs;
+    if(need > PQ16_MAX_N) return z;                       // precision cap
+    return pq16_choose((uint32_t)need, PQ16_MAX_N, minimum_pow2);
 }
 
 // The ONE pointwise -> inverse -> emit tail shared by every pipeline user
 // (pq16_mul_r, pq16_mulmid_r, the ring product, the interface apply --
 // historically FOUR hand-expanded copies; A12b collapse). A is CONSUMED
 // (the product lands in it); B is preserved. cyc = emit the full ring
-// (cyclic digit length 2*nfull), else the linear value. nat = spare
-// spectrum for the centered PFA natural-order pass (callers whose B is
-// disposable pass B itself; callers preserving B pass fresh scratch;
-// unused when !cen || M == 1). Emits rl limbs DIRECTLY into rp (the
-// centered emit may spill a few limbs of pad past rl -- callers without
-// pad stage through scratch). Returns 1, or 0 on the emit's
-// carry-past-rl safety net.
+// (cyclic digit length 2*nfull), else the linear value. Emits rl limbs
+// DIRECTLY into rp. Returns 1, or 0 on the emit's carry-past-rl safety net.
 static inline int pq16_conv_emit(uint64_t *rp, int64_t rl, double *A,
                                  const double *B, uint32_t n, uint32_t M,
-                                 uint32_t nfull, int cen, int cyc,
-                                 q_cctx *cx, double *nat, pq16_plan *pl){
+                                 uint32_t nfull, int cyc, pq16_plan *pl){
     // v4 (2026-10-20): cyc == 3 is the ring (cyc == 1) with the narrow pair pack: the caller
     // proves every coefficient a sum of at most 2^16 digit products (the shorter operand at most
     // 2^16 digits; a wrapped coefficient has no more terms than that), which is all the narrow
     // pack needs (q_pack2<true>); the linear product proves it by nfull <= 2^16.
     const bool narrow = (!cyc && nfull<=(1u<<16)) || cyc==3;
     if(cyc==3) cyc=1;
-    const int64_t cycd = cyc==1 ? 2 * (int64_t)nfull : 0;
     if(M == 1u){
         pq16_pointwise_ileaves(A, (double *)B, n, 1.0 / (double)n,
                                pq16_shape_of(n).leaf, pl);
         pq16_inv_r8_only(A, n, pl);
-        if(cen){
-            pq16_mem_ir22(A, n, pl->tw22[__builtin_ctz(n)]);
-            return pq16_emit_c_flat(rp, rl, A, n, cx, cycd);
-        }
         if(narrow)
             return pq16_inv_final_emit<true>(rp,rl,A,n,pl,cyc);
         return pq16_inv_final_emit(rp, rl, A, n, pl, cyc);
@@ -2685,10 +2259,6 @@ static inline int pq16_conv_emit(uint64_t *rp, int64_t rl, double *A,
     }
     for(uint32_t b = 0; b < M; ++b)
         pq16_odd_inv(A + 2u * (size_t)n * b, n, pl);
-    if(cen){
-        pq16_pfa_natural(nat, A, n, M);
-        return pq16_emit_c_flat(rp, rl, nat, (uint32_t)(M * n), cx, cycd);
-    }
     if(narrow)
         return pq16_pfa_emit<true>(rp,rl,A,n,M,pl,cyc);
     return pq16_pfa_emit(rp, rl, A, n, M, pl, cyc);
@@ -2709,22 +2279,17 @@ static void pq16_pair_task(void *arg,int pair,int,scratch *){
 }
 static inline int pq16_conv_emit_w(uint64_t *rp, int64_t rl, double *A,
                                    const double *B, uint32_t n, uint32_t M,
-                                   uint32_t nfull, int cen, int cyc,
-                                   q_cctx *cx, double *nat, pq16_plan *pl,
+                                   uint32_t nfull, int cyc, pq16_plan *pl,
                                    sbn_team *t, int nthr){
     if(!t || nthr <= 1)
-        return pq16_conv_emit(rp, rl, A, B, n, M, nfull, cen, cyc, cx,
-                              nat, pl);
-    const int64_t cycd = cyc==1 ? 2 * (int64_t)nfull : 0;
+        return pq16_conv_emit(rp, rl, A, B, n, M, nfull, cyc, pl);
+    const bool narrow = (!cyc && nfull<=(1u<<16)) || cyc==3;   // as pq16_conv_emit
+    if(cyc==3) cyc=1;
     if(M == 1u){
         pq16_pointwise_ileaves_w(A, (double *)B, n, 1.0 / (double)n,
                                  pq16_shape_of(n).leaf, pl, t, nthr);
         pq16_inv_r8_only_w(A, n, pl, t, nthr);
-        if(cen){
-            pq16_mem_ir22_w(A, n, pl->tw22[__builtin_ctz(n)], t, nthr);
-            return pq16_emit_c_flat(rp, rl, A, n, cx, cycd);
-        }
-        if(!cyc && nfull<=(1u<<16))
+        if(narrow)
             return pq16_inv_final_emit<true>(rp,rl,A,n,pl,cyc);
         return pq16_inv_final_emit(rp, rl, A, n, pl, cyc);
     }
@@ -2763,25 +2328,20 @@ static inline int pq16_conv_emit_w(uint64_t *rp, int64_t rl, double *A,
                           pq16_pfa_r22_taskfn, &c);
         }
     }
-    if(cen){
-        pq16_pfa_natural_w(nat, A, n, M, t, nthr);
-        return pq16_emit_c_flat(rp, rl, nat, (uint32_t)(M * n), cx, cycd);
-    }
-    if(!cyc && nfull<=(1u<<16))
+    if(narrow)
         return pq16_pfa_emit<true>(rp,rl,A,n,M,pl,cyc);
     return pq16_pfa_emit(rp, rl, A, n, M, pl, cyc);
 }
 
 /* G5-P4 core: t/nthr fan the input + forward + inverse legs out; the
- * staging copies, pointwise, and emits stay serial. */
+ * pointwise and emits stay serial. */
 static inline int pq16_mul_core(uint64_t *rp,
                                 const uint64_t *ap, ptrdiff_t an,
                                 const uint64_t *bp, ptrdiff_t bn,
-                                scratch *sc, sbn_team *t, int nthr, pq16_plan *pl, pq16_size fs, int cen){
+                                scratch *sc, sbn_team *t, int nthr, pq16_plan *pl, pq16_size fs){
     if(an <= 0 || bn <= 0) return 0;
     if(!fs.nfull) return 0;
     SBN4_REQUIRE(2u*(uint64_t(an)+uint64_t(bn))<=fs.nfull, "pq16 planned length");
-    SBN4_INVARIANT(!cen || fs.M!=1 || fs.nfull!=PQ16_MAX_N_C || 4u*uint64_t(an<bn?an:bn)<=3u*(fs.nfull/4u), "pq16 peak coefficient guard");
     const uint32_t n = fs.branch, M = fs.M, nfull = fs.nfull;
 
     SBN4_REQUIRE(pl->ready_mask==(1u<<__builtin_ctz(n)) && pl->pq_n>=n, "pq16 prepared basis");
@@ -2792,72 +2352,24 @@ static inline int pq16_mul_core(uint64_t *rp,
     // 128B-aligned while staggering it off an exact power-of-two stride
     // from da
     const bool square=ap==bp && an==bn;
-    // Centered PFA still needs a disjoint natural-order inverse destination.
-    const bool one_spectrum=square && (!cen || M==1);
-    double *daw = SALLOC(sc, double, (one_spectrum?2:4) * (size_t)nfull + 48);
+    double *daw = SALLOC(sc, double, (square?2:4) * (size_t)nfull + 48);
     double *da = (double *)(((uintptr_t)daw + 127) & ~(uintptr_t)127);
-    double *spare=one_spectrum?nullptr:da+2*(size_t)nfull+32;
-    double *db=square?da:spare;
-
+    double *db=square?da:da+2*(size_t)nfull+32;
     const int64_t rl = (int64_t)(an + bn);
-    q_cctx cx = { (const uint16_t *)ap, (const uint16_t *)bp,
-                  4 * (int64_t)an, 4 * (int64_t)bn, 0 };
-    const uint64_t *sa = ap, *sb = bp;
-    int64_t ca_cnt = an, cb_cnt = bn;
-    uint64_t *cr = NULL;
-    int decode_cen=cen;
-    if(cen){
-        if(pq16_direct_input(nthr)){
-            // XOR at the bounded load produces exactly the same signed
-            // digits as the old staging copy. Invalid lanes remain zero.
-            decode_cen=2;
-            if(pq16_direct_output(nthr))cr=rp;
-            else cr=SALLOC(sc,uint64_t,(size_t)rl+8);
-        }else{
-        // staging: centering XOR rides the copy; the copies also normalize
-        // the memory layout (reading caller buffers in-place in this
-        // BW-bound band costs up to 2x depending on allocation layout)
-        const uint64_t XC = 0x8000800080008000ull;
-        uint64_t *ca = SALLOC(sc, uint64_t, (size_t)nfull / 2u + 8);
-        uint64_t *cb = square?ca:SALLOC(sc, uint64_t, (size_t)nfull / 2u + 8);
-        cr = SALLOC(sc, uint64_t, (size_t)rl + 8);
-        for(int64_t i = 0; i < an; ++i) ca[i] = ap[i] ^ XC;
-        memset(ca + an, 0, ((size_t)(nfull / 2u) - (size_t)an) * 8);
-        if(!square){for(int64_t i = 0; i < bn; ++i) cb[i] = bp[i] ^ XC;
-            memset(cb + bn, 0, ((size_t)(nfull / 2u) - (size_t)bn) * 8);}
-        cx.a = (const uint16_t *)ca;
-        cx.b = (const uint16_t *)cb;
-        cx.xored = 1;
-        sa = ca; sb = cb;
-        ca_cnt = cb_cnt = (int64_t)(nfull / 2u);
-        }
-    }
-
     // B first so A's spectrum is the cache-hot one when the pointwise
     // consumes and overwrites it; inverse leaves are fused into the
     // pointwise pass. Pointwise -> inverse -> emit = pq16_conv_emit (the
-    // shared pipeline tail); db doubles as the centered PFA natural
-    // buffer (disposable after the pointwise).
+    // shared pipeline tail).
     if(M == 1){
-        if(!square){pq16_input_stage_w(db, sb, cb_cnt, n, pl, decode_cen, t, nthr);
+        if(!square){pq16_input_stage_w(db, bp, bn, n, pl, t, nthr);
             pq16_fwd_core_w(db, n, pl, t, nthr);}
-        pq16_input_stage_w(da, sa, ca_cnt, n, pl, decode_cen, t, nthr);
+        pq16_input_stage_w(da, ap, an, n, pl, t, nthr);
         pq16_fwd_core_w(da, n, pl, t, nthr);
     }else{
-        if(!square)pq16_pfa_fwd_w(db, sb, cb_cnt, n, M, pl, decode_cen, t, nthr);
-        pq16_pfa_fwd_w(da, sa, ca_cnt, n, M, pl, decode_cen, t, nthr);
+        if(!square)pq16_pfa_fwd_w(db, bp, bn, n, M, pl, t, nthr);
+        pq16_pfa_fwd_w(da, ap, an, n, M, pl, t, nthr);
     }
-    if(cen){
-        if(!pq16_conv_emit_w(cr, rl, da, db, n, M, nfull, 1, 0, &cx, spare, pl,
-                             t, nthr))
-            return 0;
-        if(!pq16_direct_output(nthr))memcpy(rp,cr,(size_t)rl*8);
-    }else{
-        if(!pq16_conv_emit_w(rp, rl, da, db, n, M, nfull, 0, 0, &cx, db, pl,
-                             t, nthr))
-            return 0;
-    }
-    return 1;
+    return pq16_conv_emit_w(rp, rl, da, db, n, M, nfull, 0, pl, t, nthr);
 }
 
 

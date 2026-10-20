@@ -43,7 +43,7 @@ namespace sbn4::core::pq16 {
 struct Tables {pq16_plan plan{};Shape shape{};const CtTables *ct=nullptr;};
 Shape query(size_t an,size_t bn,unsigned minimum_pow2=128) noexcept {
     
-    if(an>(1u<<20)||bn>(1u<<20)||(minimum_pow2!=128&&minimum_pow2!=256&&minimum_pow2!=512))return {};int c=0;const auto s=pq16_lin_choose(an,bn,&c,minimum_pow2);return {s.nfull,s.branch,s.M,bool(c)};
+    if(an>(1u<<20)||bn>(1u<<20)||(minimum_pow2!=128&&minimum_pow2!=256&&minimum_pow2!=512))return {};const auto s=pq16_lin_choose(an,bn,minimum_pow2);return {s.nfull,s.branch,s.M,false};
 }
 size_t table_bytes(Shape s) noexcept {
     if(!s.nfull)return 0;const auto shape=pq16_shape_of(s.branch);size_t bytes=((sizeof(Tables)+127)&~size_t(127))+127;
@@ -60,10 +60,8 @@ size_t table_bytes(Shape s) noexcept {
 }
 size_t scratch_bytes(Shape s,size_t an,size_t bn,unsigned workers,bool square) noexcept {
     if(!s.nfull)return 0;
-    const bool one=square && (!s.centered || s.radix==1);
-    return (one?16ul:32ul)*s.nfull+1024+(s.balanced?8*vx_tail_limbs(s)+128:0)+(s.centered?
-        (pq16_direct_input(workers)?0:(square?4ul:8ul)*s.nfull)+
-        (pq16_direct_output(workers)?0:8*(an+bn)):0);
+    (void)an;(void)bn;(void)workers;
+    return (square?16ul:32ul)*s.nfull+1024+(s.balanced?8*vx_tail_limbs(s)+128:0);
 }
 Shape select(size_t an,size_t bn,unsigned workers,unsigned bits,size_t budget,bool square,double preparation) noexcept {
     auto price=[&](Shape s){const double run=native_cost(s,an,bn);
@@ -148,7 +146,7 @@ void multiply(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t b
         switch(tables.shape.radix){case 3:ok=ct_multiply<3>(r,a,an,b,bn,*tables.ct,space);break;case 5:ok=ct_multiply<5>(r,a,an,b,bn,*tables.ct,space);break;case 7:ok=ct_multiply<7>(r,a,an,b,bn,*tables.ct,space);break;}
         SBN4_INVARIANT(ok, "CT numerical emit invariant");return;
     }
-    int ok=pq16_mul_core(r,a,an,b,bn,&space,nullptr,1,const_cast<pq16_plan *>(&tables.plan),{tables.shape.nfull,tables.shape.branch,tables.shape.radix},tables.shape.centered);
+    int ok=pq16_mul_core(r,a,an,b,bn,&space,nullptr,1,const_cast<pq16_plan *>(&tables.plan),{tables.shape.nfull,tables.shape.branch,tables.shape.radix});
     SBN4_INVARIANT(ok, "pq16 numerical emit/shape invariant");
 }
 bool supported(Shape s,size_t an,size_t bn,unsigned workers) noexcept {
@@ -156,11 +154,10 @@ bool supported(Shape s,size_t an,size_t bn,unsigned workers) noexcept {
        s.nfull!=s.branch*s.radix||(s.radix!=1&&s.radix!=3&&s.radix!=5&&s.radix!=7))return false;
     if(s.recipe!=Recipe::PfaPQ && workers!=1)return false;
     if(s.balanced||s.bits>16)return variable_supported(s,an,bn);
-    if(s.bits!=16||s.branch<128||2*(an+bn)>s.nfull)return false;
-    if(s.recipe==Recipe::CooleyTukeyPQ)return !s.centered&&s.radix!=1&&s.nfull<=32768;
-    if(unsigned(s.recipe)>2||s.nfull>(s.centered?PQ16_MAX_N_C:PQ16_MAX_N))return false;
-    if(!s.centered&&s.radix==7&&s.nfull>PQ16_PFA7_MAX_N)return false;
-    return !(s.centered&&s.radix==1&&s.nfull==PQ16_MAX_N_C&&4*std::min(an,bn)>3*(s.nfull/4));
+    if(s.centered||s.bits!=16||s.branch<128||2*(an+bn)>s.nfull)return false;
+    if(s.recipe==Recipe::CooleyTukeyPQ)return s.radix!=1&&s.nfull<=32768;
+    if(s.recipe!=Recipe::PfaPQ||s.nfull>PQ16_MAX_N)return false;
+    return s.radix!=7||s.nfull<=PQ16_PFA7_MAX_N;
 }
 // ---- v4: the minus ring (folding, plan/fold.hpp), from v3 src/instances/x86v4ifma/pq16.cpp
 // (wide_cyclic_cap, cyclic_supported, cyclic_wide, cyclic_multiply; one worker, no cached
@@ -214,13 +211,12 @@ void cyclic_multiply(uint64_t *out,const uint64_t *a,size_t an,const uint64_t *b
         double *work=reinterpret_cast<double *>((uintptr_t(f.take<double>((square?2:4)*size_t(s.nfull)+48))+127)&~uintptr_t(127));
         double *other=square?work:work+2*size_t(s.nfull)+32;
         auto forward=[&](double *d,const uint64_t *x,size_t xn){
-            if(M==1){pq16_input_stage_w(d,x,int64_t(xn),n,&t.plan,0,nullptr,1);pq16_fwd_core_w(d,n,&t.plan,nullptr,1);}
-            else pq16_pfa_fwd_w(d,x,int64_t(xn),n,M,&t.plan,0,nullptr,1);};
+            if(M==1){pq16_input_stage_w(d,x,int64_t(xn),n,&t.plan,nullptr,1);pq16_fwd_core_w(d,n,&t.plan,nullptr,1);}
+            else pq16_pfa_fwd_w(d,x,int64_t(xn),n,M,&t.plan,nullptr,1);};
         if(!square)forward(other,b,bn);
         forward(work,a,an);
-        q_cctx unused{};
         const int cyc=4*std::min(an,bn)<=(size_t(1)<<16)?3:1;   // the narrow pack where every coefficient has at most 2^16 terms
-        ok=pq16_conv_emit_w(out,int64_t(r),work,other,n,M,s.nfull,0,cyc,&unused,nullptr,const_cast<pq16_plan *>(&t.plan),nullptr,1);
+        ok=pq16_conv_emit_w(out,int64_t(r),work,other,n,M,s.nfull,cyc,const_cast<pq16_plan *>(&t.plan),nullptr,1);
     }
     SBN4_INVARIANT(ok, "pq16 cyclic numerical emit invariant");
     uint64_t all=UINT64_MAX;for(size_t j=0;j<r;++j)all&=out[j];
