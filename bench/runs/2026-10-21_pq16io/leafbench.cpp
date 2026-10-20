@@ -6,6 +6,8 @@
 //   f0 library forward      f1 two leaves interleaved      f2 roots as memory operands
 //   f3 f1 + f2              i0 library inverse              i1 two inverse leaves interleaved
 //   i3 i1 + roots as memory operands
+//   g0/gi0 library 32x2 forward/inverse, g1/gi1 two batches interleaved
+//   h0/hi0 library 128 forward/inverse,  h1/hi1 its two 32x2 batches interleaved
 #include "core/pq16.cpp"
 #include <cstdio>
 #include <cstdlib>
@@ -69,13 +71,51 @@ template<bool Mem> [[gnu::noinline]] void inv2(double *d, uint32_t span) {
         for (int i = 0; i < 8; ++i) { q_st(p + 16 * i, v[i]); q_st(q + 16 * i, w[i]); }
     }
 }
+// 32x2 leaves (8 tiles per pair of 32-point blocks): two batches interleaved
+template<bool Inv> [[gnu::always_inline]] inline void l32x2_two(double *p, double *q, qcv W1, qcv W2, qcv W3) {
+    qcv v[8], w[8];
+    for (int i = 0; i < 8; ++i) { v[i] = q_ld(p + 16 * i); w[i] = q_ld(q + 16 * i); }
+    if constexpr (!Inv) {
+        q_bf4r(v, W1, W2, W3); q_bf4r(w, W1, W2, W3); q_bf4r(v + 4, W1, W2, W3); q_bf4r(w + 4, W1, W2, W3);
+        q_tr8cv(v); q_tr8cv(w); q_dft8(v); q_dft8(w);
+    } else {
+        q_idft8(v); q_idft8(w); q_tr8cv(v); q_tr8cv(w);
+        q_ibf4r(v, W1, W2, W3); q_ibf4r(w, W1, W2, W3); q_ibf4r(v + 4, W1, W2, W3); q_ibf4r(w + 4, W1, W2, W3);
+    }
+    for (int i = 0; i < 8; ++i) { q_st(p + 16 * i, v[i]); q_st(q + 16 * i, w[i]); }
+}
+template<bool Inv> [[gnu::noinline]] void l32x2_pairs(double *d, uint32_t span) {
+    const qcv W1 = q_ld(pq16_fixed.l32w), W2 = q_ld(pq16_fixed.l32w + 16), W3 = q_ld(pq16_fixed.l32w + 32);
+    for (uint32_t g = 0; g < span / 64u; g += 2) l32x2_two<Inv>(d + 128u * size_t(g), d + 128u * size_t(g + 1), W1, W2, W3);
+}
+// 128-point leaf: the r22 part unchanged, its two 32x2 batches interleaved
+template<bool Inv> [[gnu::noinline]] void l128_two(double *d, uint32_t span) {
+    const qcv W1_32 = q_ld(pq16_fixed.l32w), W2_32 = q_ld(pq16_fixed.l32w + 16), W3_32 = q_ld(pq16_fixed.l32w + 32);
+    for (uint32_t g = 0; g < span / 128u; ++g) {
+        double *p = d + 256u * size_t(g);
+        if constexpr (Inv) l32x2_two<true>(p, p + 128, W1_32, W2_32, W3_32);
+        for (int t = 0; t < 4; ++t) {
+            qcv v[4] = { q_ld(p + 16 * t), q_ld(p + 16 * (t + 4)), q_ld(p + 16 * (t + 8)), q_ld(p + 16 * (t + 12)) };
+            const qcv W1 = q_ld(pq16_fixed.l128w + 48 * t), W2 = q_ld(pq16_fixed.l128w + 48 * t + 16), W3 = q_ld(pq16_fixed.l128w + 48 * t + 32);
+            if constexpr (Inv) q_ibf4r(v, W1, W2, W3); else q_bf4r(v, W1, W2, W3);
+            q_st(p + 16 * t, v[0]); q_st(p + 16 * (t + 4), v[1]); q_st(p + 16 * (t + 8), v[2]); q_st(p + 16 * (t + 12), v[3]);
+        }
+        if constexpr (!Inv) l32x2_two<false>(p, p + 128, W1_32, W2_32, W3_32);
+    }
+}
 using Fn = void (*)(double *, uint32_t);
 void lib_f(double *d, uint32_t span) { pq16_leaf64_run(d, span, nullptr); }
 void lib_i(double *d, uint32_t span) { pq16_ileaf64_run(d, span, nullptr); }
+void lib_g(double *d, uint32_t span) { pq16_leaf32x2_run(d, span, nullptr); }
+void lib_gi(double *d, uint32_t span) { pq16_ileaf32x2_run(d, span, nullptr); }
+void lib_h(double *d, uint32_t span) { pq16_leaf128_run(d, span, nullptr); }
+void lib_hi(double *d, uint32_t span) { pq16_ileaf128_run(d, span, nullptr); }
 struct Variant { const char *name; Fn fn; Fn ref; };
 const Variant variants[] = {
     { "f0", lib_f, lib_f }, { "f1", fwd2<false>, lib_f }, { "f2", fwd1<true>, lib_f }, { "f3", fwd2<true>, lib_f },
     { "i0", lib_i, lib_i }, { "i1", inv2<false>, lib_i }, { "i3", inv2<true>, lib_i },
+    { "g0", lib_g, lib_g }, { "g1", l32x2_pairs<false>, lib_g }, { "gi0", lib_gi, lib_gi }, { "gi1", l32x2_pairs<true>, lib_gi },
+    { "h0", lib_h, lib_h }, { "h1", l128_two<false>, lib_h }, { "hi0", lib_hi, lib_hi }, { "hi1", l128_two<true>, lib_hi },
 };
 }  // namespace
 

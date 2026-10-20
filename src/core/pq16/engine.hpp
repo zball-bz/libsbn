@@ -1108,26 +1108,44 @@ static inline void q_ibody64(qcv v[8], const qcv lt[7]){
     q_idft8(v);
 }
 
-static inline void pq16_leaf64_run(double *d, uint32_t span, const pq16_plan *pl){
-    qcv lt[7]; q_l64const(lt, pl);
-    for(uint32_t g = 0; g < span / 64u; ++g){
-        double *p = d + 128u * (size_t)g;
-        qcv v[8];
-        for(int i = 0; i < 8; ++i) v[i] = q_ld(p + 16 * i);
-        q_body64(v, lt);
-        for(int i = 0; i < 8; ++i) q_st(p + 16 * i, v[i]);
+// Two leaves interleaved (2026-10-21): one leaf is a chain of dependent levels whose ops do not
+// fill the FP scheduler's window (IPC ~2.9); two independent leaves in one body reach IPC
+// ~3.7 at the cost of some spills: 79.6 -> 70.5 cycles per leaf forward, 79.7 -> 67.5
+// inverse (bench/runs/2026-10-21_pq16io/leafbench.cpp). The operations per leaf are unchanged.
+template<bool Inv>
+static inline void q_leaf64_two(double *p, double *q, const qcv lt[7]){
+    qcv v[8], w[8];
+    for(int i = 0; i < 8; ++i){ v[i] = q_ld(p + 16 * i); w[i] = q_ld(q + 16 * i); }
+    if constexpr(!Inv){
+        q_dft8(v); q_dft8(w);
+        for(int s = 1; s < 8; ++s){ v[s] = q_mul(v[s], lt[s - 1]); w[s] = q_mul(w[s], lt[s - 1]); }
+        q_tr8cv(v); q_tr8cv(w);
+        q_dft8(v); q_dft8(w);
+    }else{
+        q_idft8(v); q_idft8(w);
+        q_tr8cv(v); q_tr8cv(w);
+        for(int s = 1; s < 8; ++s){ v[s] = q_mulc(v[s], lt[s - 1]); w[s] = q_mulc(w[s], lt[s - 1]); }
+        q_idft8(v); q_idft8(w);
     }
+    for(int i = 0; i < 8; ++i){ q_st(p + 16 * i, v[i]); q_st(q + 16 * i, w[i]); }
 }
-static inline void pq16_ileaf64_run(double *d, uint32_t span, const pq16_plan *pl){
+template<bool Inv>
+static inline void q_leaf64_one(double *p, const qcv lt[7]){
+    qcv v[8];
+    for(int i = 0; i < 8; ++i) v[i] = q_ld(p + 16 * i);
+    if constexpr(!Inv) q_body64(v, lt); else q_ibody64(v, lt);
+    for(int i = 0; i < 8; ++i) q_st(p + 16 * i, v[i]);
+}
+template<bool Inv>
+static inline void pq16_leaf64_pairs(double *d, uint32_t span, const pq16_plan *pl){
     qcv lt[7]; q_l64const(lt, pl);
-    for(uint32_t g = 0; g < span / 64u; ++g){
-        double *p = d + 128u * (size_t)g;
-        qcv v[8];
-        for(int i = 0; i < 8; ++i) v[i] = q_ld(p + 16 * i);
-        q_ibody64(v, lt);
-        for(int i = 0; i < 8; ++i) q_st(p + 16 * i, v[i]);
-    }
+    const uint32_t cnt = span / 64u;
+    uint32_t g = 0;
+    for(; g + 2 <= cnt; g += 2) q_leaf64_two<Inv>(d + 128u * (size_t)g, d + 128u * (size_t)(g + 1), lt);
+    if(g < cnt) q_leaf64_one<Inv>(d + 128u * (size_t)g, lt);
 }
+static inline void pq16_leaf64_run(double *d, uint32_t span, const pq16_plan *pl){ pq16_leaf64_pairs<false>(d, span, pl); }
+static inline void pq16_ileaf64_run(double *d, uint32_t span, const pq16_plan *pl){ pq16_leaf64_pairs<true>(d, span, pl); }
 
 // two 32-point blocks batched (8 tiles): per-block across-r22, combined
 // transpose + DFT8. Lanes 0..3 = block A sub-blocks, 4..7 = block B.
@@ -1149,16 +1167,40 @@ static inline void pq16_ileaf32x2_one(double *p, qcv W1, qcv W2, qcv W3){
     q_ibf4r(v + 4, W1, W2, W3);
     for(int i = 0; i < 8; ++i) q_st(p + 16 * i, v[i]);
 }
-static inline void pq16_leaf32x2_run(double *d, uint32_t span, const pq16_plan *){
-    qcv W1 = q_ld(pq16_fixed.l32w), W2 = q_ld(pq16_fixed.l32w + 16), W3 = q_ld(pq16_fixed.l32w + 32);
-    for(uint32_t g = 0; g < span / 64u; ++g)
-        pq16_leaf32x2_one(d + 128u * (size_t)g, W1, W2, W3);
+// two 32x2 batches interleaved (as q_leaf64_two): 68.5 -> 58.7 cycles per 64 points forward,
+// 70.0 -> 57.9 inverse. Only where the inputs were stored long before (the leaf runs after the
+// r8 stages): right after their stores (the 128 leaf's r22 part, the pointwise's groups) the
+// second leaf's early loads conflict with those stores (resyncs, store-to-load interlocks) and
+// the pair is 5-19 % slower than two leaves in sequence; one pointwise between the stores and the
+// pair is not enough either (leaf 64 shapes +3-5 %).
+template<bool Inv>
+static inline void q_leaf32x2_two(double *p, double *q, qcv W1, qcv W2, qcv W3){
+    qcv v[8], w[8];
+    for(int i = 0; i < 8; ++i){ v[i] = q_ld(p + 16 * i); w[i] = q_ld(q + 16 * i); }
+    if constexpr(!Inv){
+        q_bf4r(v, W1, W2, W3); q_bf4r(w, W1, W2, W3); q_bf4r(v + 4, W1, W2, W3); q_bf4r(w + 4, W1, W2, W3);
+        q_tr8cv(v); q_tr8cv(w);
+        q_dft8(v); q_dft8(w);
+    }else{
+        q_idft8(v); q_idft8(w);
+        q_tr8cv(v); q_tr8cv(w);
+        q_ibf4r(v, W1, W2, W3); q_ibf4r(w, W1, W2, W3); q_ibf4r(v + 4, W1, W2, W3); q_ibf4r(w + 4, W1, W2, W3);
+    }
+    for(int i = 0; i < 8; ++i){ q_st(p + 16 * i, v[i]); q_st(q + 16 * i, w[i]); }
 }
-static inline void pq16_ileaf32x2_run(double *d, uint32_t span, const pq16_plan *){
-    qcv W1 = q_ld(pq16_fixed.l32w), W2 = q_ld(pq16_fixed.l32w + 16), W3 = q_ld(pq16_fixed.l32w + 32);
-    for(uint32_t g = 0; g < span / 64u; ++g)
-        pq16_ileaf32x2_one(d + 128u * (size_t)g, W1, W2, W3);
+template<bool Inv>
+static inline void pq16_leaf32x2_pairs(double *d, uint32_t span){
+    const qcv W1 = q_ld(pq16_fixed.l32w), W2 = q_ld(pq16_fixed.l32w + 16), W3 = q_ld(pq16_fixed.l32w + 32);
+    const uint32_t cnt = span / 64u;
+    uint32_t g = 0;
+    for(; g + 2 <= cnt; g += 2) q_leaf32x2_two<Inv>(d + 128u * (size_t)g, d + 128u * (size_t)(g + 1), W1, W2, W3);
+    if(g < cnt){
+        if constexpr(Inv) pq16_ileaf32x2_one(d + 128u * (size_t)g, W1, W2, W3);
+        else pq16_leaf32x2_one(d + 128u * (size_t)g, W1, W2, W3);
+    }
 }
+static inline void pq16_leaf32x2_run(double *d, uint32_t span, const pq16_plan *){ pq16_leaf32x2_pairs<false>(d, span); }
+static inline void pq16_ileaf32x2_run(double *d, uint32_t span, const pq16_plan *){ pq16_leaf32x2_pairs<true>(d, span); }
 
 // 128-point leaf: across-r22 at len 128 (2 levels, streaming over 4-tile
 // groups) + two 32x2 batches (5 levels each). Two register-clean L1
