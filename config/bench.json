@@ -40,6 +40,13 @@
    "sources": [
     "bench/ndjson/mulbench.cpp"
    ]
+  },
+  {
+   "name": "pq16shape",
+   "group": "native",
+   "sources": [
+    "bench/ndjson/pq16shape.cpp"
+   ]
   }
  ]
 }
