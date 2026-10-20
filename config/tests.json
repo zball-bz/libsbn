@@ -128,6 +128,17 @@
     "allocation_watch",
     "oracle"
    ]
+  },
+  {
+   "name": "fold_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fold_gate.cpp"
+    }
+   ],
+   "support": [
+    "oracle"
+   ]
   }
  ]
 }

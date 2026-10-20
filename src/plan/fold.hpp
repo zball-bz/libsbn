@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Folding (wrap-around; owner 2026-10-20): a product P = a*b of t = an + bn limbs from a ring
+// product of c < t limbs and the low k = t - c limbs of P, a short product (mullo). The ring
+// product is P mod (2^(64c) - 1) (a cyclic transform) or P mod (2^(64c) + 1) (a negacyclic one,
+// right-angle); together with P mod 2^(64k) it fixes P by the Chinese remainder theorem: the
+// moduli are coprime and their product exceeds P when k is below the longer operand (bnm1: then
+// P < (2^(64c) - 1) 2^(64k); bnp1: always). The assembly is O(k), plus a borrow or carry that
+// rarely runs further. This lets one transform shape serve totals above its linear capacity.
+#pragma once
+#include "common/frame.hpp"
+#include "common/status.hpp"
+#include "core/word.hpp"
+#include "plan/tuning.hpp"
+
+namespace sbn4::plan {
+
+// R = P mod (2^(64c) - 1), c limbs, either representative of zero allowed (all ones too);
+// lo = P mod 2^(64k), 1 <= k < c, k below the longer operand of P. Writes P to r[0 .. c + k).
+// r may equal R; lo must not overlap r.
+void fold_bnm1(core::limb *r, const core::limb *R, size_t c, const core::limb *lo, size_t k) noexcept;
+
+// R + top 2^(64c) = P mod (2^(64c) + 1), R c limbs, top 0 or 1 (and R = 0 when top = 1);
+// lo = P mod 2^(64k), 1 <= k < c. Writes P to r[0 .. c + k). r may equal R; lo must not overlap r.
+void fold_bnp1(core::limb *r, const core::limb *R, core::limb top, size_t c, const core::limb *lo, size_t k) noexcept;
+
+// r[0 .. k) = (a * b) mod 2^(64k) for a of an limbs, b of bn limbs (only the low k limbs of each
+// matter). First version: the routed full product of the low parts, low half kept (contract 05
+// will route it on its own table once it has kernels of its own). Fails only as plan::mul does.
+status mullo(frame &stack, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn, size_t k,
+             const tuning &tu = default_tuning()) noexcept;
+
+}  // namespace sbn4::plan

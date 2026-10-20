@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Folding (plan/fold.hpp): P = a*b rebuilt from P mod (2^(64c) - 1) or P mod (2^(64c) + 1) and the
+// low k = an + bn - c limbs, against the schoolbook oracle: random, all-ones and sparse operands,
+// k from 1 to a quarter of c and beyond, in place and not, both representatives of zero for the
+// cyclic residue; P built directly at the residue edges (below the quotient, the largest, 2^(64c)
+// for the negacyclic one); and mullo against the oracle's low
+// half for every k to 300 and some larger, unbalanced and short operands.
+#include "plan/fold.hpp"
+#include "region/region.hpp"
+#include "support/gate.hpp"
+#include "support/oracle.hpp"
+#include <algorithm>
+#include <cstring>
+#include <vector>
+
+namespace {
+
+using sbn4::core::limb;
+gate::rng R(0xf01d0001);
+sbn4::region reg;
+
+void fill(std::vector<limb> &v, unsigned pattern) {
+    for (auto &x : v) x = pattern % 3 == 0 ? R() : pattern % 3 == 1 ? ~limb(0) : (R.below(16) ? 0 : R());
+    if (!v.empty() && !v.back()) v.back() = 1;
+}
+
+// P mod (2^(64c) - 1) as c limbs (zero as all ones when ones is set and P is a multiple).
+std::vector<limb> mod_bnm1(const std::vector<limb> &p, size_t c, bool ones) {
+    std::vector<limb> r(p.begin(), p.begin() + c);
+    limb carry = 0;
+    for (size_t at = c; at < p.size(); at += c) {   // add every c-limb chunk above, end-around
+        const size_t n = std::min(c, p.size() - at);
+        carry += sbn4::core::add_n(r.data(), r.data(), p.data() + at, n);
+        carry = sbn4::core::add_1(r.data() + n, c - n, carry);
+    }
+    while (carry) carry = sbn4::core::add_1(r.data(), c, carry);
+    const bool all = std::all_of(r.begin(), r.end(), [](limb x) { return x == ~limb(0); });
+    const bool zero = std::all_of(r.begin(), r.end(), [](limb x) { return x == 0; });
+    if (all && !ones) std::fill(r.begin(), r.end(), 0);
+    if (zero && ones) std::fill(r.begin(), r.end(), ~limb(0));
+    return r;
+}
+
+// P mod (2^(64c) + 1) as c limbs and a top bit (p has at most 2c limbs here).
+std::vector<limb> mod_bnp1(const std::vector<limb> &p, size_t c, limb &top) {
+    std::vector<limb> lo(p.begin(), p.begin() + c), hi(c, 0);
+    std::copy(p.begin() + c, p.end(), hi.begin());
+    std::vector<limb> r(c);
+    const limb b = sbn4::core::sub_n(r.data(), lo.data(), hi.data(), c);
+    top = 0;
+    if (b) {   // lo < hi: add 2^(64c) + 1
+        const limb cy = sbn4::core::add_1(r.data(), c, 1);
+        top = cy;   // r wrapped to 0: the residue is 2^(64c)
+    }
+    return r;
+}
+
+void one(size_t an, size_t bn, size_t c, unsigned pattern, bool negacyclic, bool in_place, bool ones) {
+    std::vector<limb> a(an), b(bn), p(an + bn);
+    fill(a, pattern);
+    fill(b, pattern + 1);
+    if (pattern == 7) std::fill(a.begin(), a.end(), ~limb(0));   // a = 2^(64an) - 1
+    oracle::mul(p.data(), a.data(), an, b.data(), bn);
+    const size_t k = an + bn - c;
+    std::vector<limb> lo(k), out(an + bn, 0x5a5a);
+    CHECK(sbn4::plan::mullo(reg.stack(), lo.data(), a.data(), an, b.data(), bn, k).ok());
+    CHECK_MSG(!std::memcmp(lo.data(), p.data(), k * 8), "mullo %zu x %zu low %zu", an, bn, k);
+    if (negacyclic) {
+        limb top = 0;
+        std::vector<limb> rr = mod_bnp1(p, c, top);
+        if (in_place) {
+            std::copy(rr.begin(), rr.end(), out.begin());
+            sbn4::plan::fold_bnp1(out.data(), out.data(), top, c, lo.data(), k);
+        } else sbn4::plan::fold_bnp1(out.data(), rr.data(), top, c, lo.data(), k);
+    } else {
+        std::vector<limb> rr = mod_bnm1(p, c, ones);
+        if (in_place) {
+            std::copy(rr.begin(), rr.end(), out.begin());
+            sbn4::plan::fold_bnm1(out.data(), out.data(), c, lo.data(), k);
+        } else sbn4::plan::fold_bnm1(out.data(), rr.data(), c, lo.data(), k);
+    }
+    CHECK_MSG(out == p, "%s %zu x %zu ring %zu (k %zu) pattern %u%s", negacyclic ? "bnp1" : "bnm1", an, bn, c, k, pattern,
+              in_place ? " in place" : "");
+}
+
+// P built directly as R0 + Q (2^(64c) -+ 1), Q < 2^(64k): the residue R0 chosen at the edges a
+// product rarely reaches (zero, one, just below Q so the low part wraps, the largest, 2^(64c) for
+// bnp1), Q zero, one, random or all ones.
+void direct(size_t c, size_t k, unsigned rcase, unsigned qcase, bool negacyclic) {
+    std::vector<limb> q(k), r0(c, 0), p(c + k, 0);
+    for (auto &x : q) x = qcase == 0 ? 0 : qcase == 1 ? 0 : qcase == 2 ? R() : ~limb(0);
+    if (qcase == 1) q[0] = 1;
+    limb top = 0;
+    switch (rcase) {
+    case 0: break;   // zero
+    case 1: r0[0] = 1; break;
+    case 2: if (qcase >= 2) { std::copy(q.begin(), q.end(), r0.begin()); sbn4::core::sub_1(r0.data(), c, 1); } break;   // R0 = Q - 1 < Q
+    case 3: for (auto &x : r0) x = ~limb(0); if (!negacyclic) r0[0] -= 1; break;   // 2^(64c) - 2 or - 1
+    case 4: if (negacyclic) top = 1; break;   // 2^(64c)
+    default: for (auto &x : r0) x = R();
+    }
+    std::copy(r0.begin(), r0.end(), p.begin());
+    std::copy(q.begin(), q.end(), p.begin() + c);
+    if (negacyclic) {
+        if (sbn4::core::add_1(p.data() + c, k, top)) return;
+        if (sbn4::core::add_1(p.data() + k, c, sbn4::core::add_n(p.data(), p.data(), q.data(), k))) return;   // P too long
+    } else {
+        sbn4::core::sub_1(p.data() + k, c, sbn4::core::sub_n(p.data(), p.data(), q.data(), k));
+    }
+    std::vector<limb> lo(p.begin(), p.begin() + k), out(c + k, 0x5a5a);
+    for (int zero_as_ones = 0; zero_as_ones < (rcase == 0 && !negacyclic ? 2 : 1); ++zero_as_ones) {
+        std::vector<limb> rr(r0);
+        if (zero_as_ones) std::fill(rr.begin(), rr.end(), ~limb(0));
+        if (negacyclic) sbn4::plan::fold_bnp1(out.data(), rr.data(), top, c, lo.data(), k);
+        else sbn4::plan::fold_bnm1(out.data(), rr.data(), c, lo.data(), k);
+        CHECK_MSG(out == p, "%s direct ring %zu k %zu residue case %u quotient case %u%s", negacyclic ? "bnp1" : "bnm1", c, k,
+                  rcase, qcase, zero_as_ones ? " (zero as all ones)" : "");
+    }
+}
+
+}  // namespace
+
+int main() {
+    const double t0 = gate::seconds();
+    sbn4::region_options o;
+    o.bytes = uint64_t(1) << 30;
+    CHECK(reg.create(o).ok());
+    for (size_t c : {2, 3, 8, 37, 128, 1000, 4096}) {
+        for (size_t k : {size_t(1), size_t(2), c / 8 + 1, c / 4 + 1, c / 2})
+            for (unsigned pattern = 0; pattern < 8; ++pattern) {
+                if (k >= c || k < 1) continue;
+                const size_t t = c + k;
+                const size_t an = pattern & 1 ? t - t / 2 : t - std::min(t - 1, k + 1), bn = t - an;
+                if (!bn || std::max(an, bn) <= k) continue;   // the contract: k below the longer operand
+                for (int neg = 0; neg < 2; ++neg) one(an, bn, c, pattern, neg, pattern & 2, pattern & 4);
+            }
+    }
+    // A multiple of 2^(64c) - 1: P = (2^(64c) - 1) b, residue zero in both representations.
+    for (size_t c : {5, 64})
+        for (bool ones : {false, true}) one(c, 3, c + 2, 7, false, false, ones), one(c, 3, c + 2, 7, false, true, ones);
+    for (size_t c : {2, 9, 300})
+        for (size_t k : {size_t(1), c / 2, c - 1})
+            for (unsigned rc = 0; rc < 6; ++rc)
+                for (unsigned qc = 0; qc < 4; ++qc)
+                    for (int neg = 0; neg < 2; ++neg) direct(c, k, rc, qc, neg);
+    // mullo against the oracle: every k to 300, larger, unbalanced and short operands.
+    for (size_t k = 1; k <= 300; ++k) {
+        std::vector<limb> a(k), b(k), p(2 * k), lo(k);
+        fill(a, unsigned(k));
+        fill(b, unsigned(k) + 1);
+        oracle::mul(p.data(), a.data(), k, b.data(), k);
+        CHECK(sbn4::plan::mullo(reg.stack(), lo.data(), a.data(), k, b.data(), k, k).ok());
+        CHECK_MSG(!std::memcmp(lo.data(), p.data(), k * 8), "mullo %zu", k);
+    }
+    for (size_t k : {1000, 3000, 9000}) {
+        std::vector<limb> a(k + 5), b(k / 3), p(k + 5 + k / 3), lo(k);
+        fill(a, unsigned(k));
+        fill(b, unsigned(k) + 2);
+        oracle::mul(p.data(), a.data(), a.size(), b.data(), b.size());
+        CHECK(sbn4::plan::mullo(reg.stack(), lo.data(), a.data(), a.size(), b.data(), b.size(), k).ok());
+        CHECK_MSG(!std::memcmp(lo.data(), p.data(), k * 8), "mullo unbalanced %zu", k);
+    }
+    std::printf("fold_gate: %.2f s\n", gate::seconds() - t0);
+    return gate::finish("fold_gate");
+}
