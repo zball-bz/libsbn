@@ -62,14 +62,14 @@ void show_route(const char *name, const sbn4::plan::tune_route &r) {
         char what[64];
         if (tune_tier(e.tier) == tune_tier::pq16) shape_name(what, sizeof what, sbn4::plan::tune_shape(e));
         else std::snprintf(what, sizeof what, "%s", tune_tier(e.tier) == tune_tier::u52 ? "u52" : tune_tier(e.tier) == tune_tier::ntt48 ? "ntt48" : "small");
-        if (t.key[i] == UINT64_MAX) std::printf("  %8llu ..          %s\n", (unsigned long long)lo, what);
+        if (t.key[i] == UINT32_MAX) std::printf("  %8llu ..          %s\n", (unsigned long long)lo, what);
         else std::printf("  %8llu .. %8llu %s\n", (unsigned long long)lo, (unsigned long long)t.key[i], what);
         lo = t.key[i] + 1;
     }
     const auto &s = r.short_side;
     std::printf("  short side (longer side .. bound):");
     for (uint32_t i = 0; i < s.count; ++i) {
-        if (s.key[i] == UINT64_MAX) std::printf(" ..: %u", s.data[i]);
+        if (s.key[i] == UINT32_MAX) std::printf(" ..: %u", s.data[i]);
         else std::printf(" ..%llu: %u", (unsigned long long)s.key[i], s.data[i]);
     }
     std::printf("\n");

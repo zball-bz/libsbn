@@ -18,42 +18,62 @@
 
 namespace sbn4::plan {
 
-// key_table<T>: intervals of 64-bit keys (owner's design, 2026-10-20). Interval i ends at key[i]
-// (inclusive; ascending; the last key is UINT64_MAX) and carries data[i]. The index has 8
-// classes per octave, linear in the mantissa (key_class); prefix[c] is the number of keys below
-// class offset + c, and no class holds more than 8 keys, so the 8 keys from prefix[c] hold every
-// bound a query in that class can pass: one vector compare counts them, then one data load.
-// 7 padding keys (UINT64_MAX) follow the last, so the 8-key load never leaves the array.
+// key_table<K, T>: intervals of keys (owner's design, 2026-10-20). Interval i ends at key[i]
+// (inclusive; ascending; the last key is the key type's maximum, the open end) and carries
+// data[i]. The index has 8 classes per octave, linear in the mantissa (key_class); prefix[c] is
+// the number of keys below class offset + c, so a query starts at the first key of its class.
 // In a blob and in memory the table is one block: an 8-byte header, prefix[len] (padded to 8
-// bytes), key[count + 7], data[count] (padded to 8 bytes).
+// bytes), key[count + pad] (padded), data[count] (padded); the pad keys repeat the maximum.
+//   K = uint32_t (the route): scalar groups of three compares, looping while a whole group is
+//     below the key (the dense index makes one group the rule; no limit per class needed);
+//     keys above 2^32 - 1 clamp to it, the open end. 2 pad keys.
+//   K = uint64_t (kept for larger paths): one AVX-512 compare of the 8 keys at the prefix; needs
+//     at most 8 keys in a class. 7 pad keys.
 constexpr unsigned key_class(uint64_t k) noexcept {   // k >= 8
     const unsigned e = 63 - unsigned(__builtin_clzll(k));
     return 8 * e + unsigned((k >> (e - 3)) & 7);
 }
 constexpr uint64_t key_class_first(unsigned c) noexcept { return uint64_t(8 + c % 8) << (c / 8 - 3); }
-inline constexpr unsigned key_window = 8;
 
-template <class T> struct key_table {
+template <class K> inline constexpr unsigned key_pad = sizeof(K) == 4 ? 2 : 7;
+template <class K> inline constexpr unsigned key_window = sizeof(K) == 4 ? 0 : 8;   // 0: no limit
+
+template <class K, class T> struct key_table {
     uint16_t offset;   // the class of prefix[0]; keys below its first value are not allowed
     uint16_t len;      // classes in the index
     uint16_t count;    // keys = data entries
-    uint16_t size;     // sizeof(T), checked on load
+    uint8_t key_bytes, data_bytes;   // sizeof(K), sizeof(T), checked on load
     const uint16_t *prefix;
-    const uint64_t *key;
+    const K *key;
     const T *data;
 };
 
-template <class T> inline const T &query(const key_table<T> &t, uint64_t k) noexcept {
-    unsigned c = k < 8 ? 0 : key_class(k);
-    c = c < t.offset ? 0 : c - t.offset >= t.len ? t.len - 1u : c - t.offset;
-    const unsigned p = t.prefix[c];
+inline unsigned key_index(unsigned offset, unsigned len, uint64_t k) noexcept {
+    const unsigned c = k < 8 ? 0 : key_class(k);
+    return c < offset ? 0 : c - offset >= len ? len - 1u : c - offset;
+}
+
+template <class T> inline const T &query(const key_table<uint32_t, T> &t, uint64_t k64) noexcept {
+    const uint32_t k = k64 > UINT32_MAX ? UINT32_MAX : uint32_t(k64);
+    const uint32_t *q = t.key;
+    uint32_t i = t.prefix[key_index(t.offset, t.len, k64)];
+    for (;;) {
+        const uint32_t n = uint32_t(q[i] < k) + uint32_t(q[i + 1] < k) + uint32_t(q[i + 2] < k);
+        i += n;
+        if (n < 3) return t.data[i];
+    }
+}
+
+template <class T> inline const T &query(const key_table<uint64_t, T> &t, uint64_t k) noexcept {
+    const unsigned p = t.prefix[key_index(t.offset, t.len, k)];
     const __m512i keys = _mm512_loadu_si512(t.key + p);
     const unsigned n = unsigned(__builtin_popcount(_mm512_cmplt_epu64_mask(keys, _mm512_set1_epi64(int64_t(k)))));
     return t.data[p + n];
 }
 
 // The reference: the first interval whose bound reaches k (gates).
-template <class T> inline const T &query_scalar(const key_table<T> &t, uint64_t k) noexcept {
+template <class K, class T> inline const T &query_scalar(const key_table<K, T> &t, uint64_t k64) noexcept {
+    const K k = k64 > K(~K(0)) ? K(~K(0)) : K(k64);
     uint32_t i = 0;
     while (t.key[i] < k) ++i;
     return t.data[i];
@@ -75,9 +95,9 @@ constexpr core::pq16_shape tune_shape(const tune_entry &e) noexcept {
 
 struct tune_route {
     uint32_t first_total;                // totals below go to the small dispatch
-    key_table<tune_entry> total;         // by an+bn
-    key_table<uint32_t> short_side;      // by the longer side: the longest shorter side that
-                                         // still goes to the small dispatch
+    key_table<uint32_t, tune_entry> total;      // by an+bn
+    key_table<uint32_t, uint32_t> short_side;   // by the longer side: the longest shorter side
+                                                // that still goes to the small dispatch
 };
 
 struct tuning {
@@ -99,8 +119,8 @@ uint64_t tuning_vocabulary() noexcept;
 // it also runs every total from 256 up to this one.
 bool tune_pq16_covers(core::pq16_shape s, uint64_t total) noexcept;
 
-// Checks a tuning blob (8-byte aligned: format, checksum, vocabulary, every table's keys, index
-// and window bound, every entry able to run its interval) and gives the bytes tuning_install
+// Checks a tuning blob (8-byte aligned: format, checksum, vocabulary, every table's keys and
+// index, every entry able to run its interval) and gives the bytes tuning_install
 // takes from the tables frame. integrity: malformed or damaged; unsupported: another build's
 // vocabulary.
 status tuning_check(const void *blob, size_t n, size_t &table_bytes) noexcept;

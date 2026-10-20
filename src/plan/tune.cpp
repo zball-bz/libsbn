@@ -127,15 +127,18 @@ unsigned quarter(uint64_t a) {
 }
 uint64_t quarter_first(unsigned q) { return uint64_t(4 + q % 4) << (q / 4 - 2); }
 
-// A key table over intervals ending at keys[0..count) (the last UINT64_MAX), in `stack`.
-template <class T> key_table<T> make_table(frame &stack, unsigned offset, const uint64_t *keys, const T *data, size_t count) {
-    const unsigned top = count > 1 ? key_class(keys[count - 2]) : offset;
-    key_table<T> t{uint16_t(offset), uint16_t(top - offset + 1), uint16_t(count), uint16_t(sizeof(T)), nullptr, nullptr, nullptr};
+// A key table over intervals ending at ends[0..count) (the last inf: the open end), in `stack`.
+template <class K, class T> key_table<K, T> make_table(frame &stack, unsigned offset, const uint64_t *ends, const T *data,
+                                                       size_t count) {
+    constexpr K top = K(~K(0));
+    const unsigned last = count > 1 ? key_class(ends[count - 2]) : offset;
+    key_table<K, T> t{uint16_t(offset), uint16_t(last - offset + 1), uint16_t(count), uint8_t(sizeof(K)), uint8_t(sizeof(T)),
+                      nullptr, nullptr, nullptr};
     uint16_t *prefix = stack.take<uint16_t>(t.len);
-    uint64_t *key = stack.take<uint64_t>(count + key_window - 1);
+    K *key = stack.take<K>(count + key_pad<K>);
     T *d = stack.take<T>(count);
-    for (size_t i = 0; i < count; ++i) key[i] = keys[i], d[i] = data[i];
-    for (size_t i = count; i < count + key_window - 1; ++i) key[i] = UINT64_MAX;
+    for (size_t i = 0; i < count; ++i) key[i] = ends[i] == UINT64_MAX ? top : K(ends[i]), d[i] = data[i];
+    for (size_t i = count; i < count + key_pad<K>; ++i) key[i] = top;
     for (unsigned c = 0; c < t.len; ++c) {
         uint16_t j = 0;
         while (key[j] < key_class_first(offset + c)) ++j;
@@ -252,31 +255,11 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
         if (iv[niv - 1].e.tier == uint8_t(tune_tier::ntt48)) iv[niv - 1].last = inf;
         else iv[niv++] = {inf, {0, uint8_t(tune_tier::ntt48), 0, 0, 0}, 0};
     }
-    // At most key_window bounds in a class of the index: drop the shortest interval of a crowded
-    // class (the next one takes its totals; every entry also runs every smaller total).
-    for (bool crowded = true; crowded;) {
-        crowded = false;
-        for (size_t i = 0; i + 1 < niv && !crowded;) {   // finite bounds only (the last is inf)
-            size_t j = i + 1;                             // [i, j): the bounds in i's class
-            while (j + 1 < niv && key_class(iv[j].last) == key_class(iv[i].last)) ++j;
-            if (j - i <= key_window) {
-                i = j;
-                continue;
-            }
-            size_t drop = i;
-            auto length = [&](size_t k) { return iv[k].last - (k ? iv[k - 1].last : first_total - 1); };
-            for (size_t k = i; k < j; ++k)
-                if (length(k) < length(drop)) drop = k;
-            for (size_t k = drop; k + 1 < niv; ++k) iv[k] = iv[k + 1];
-            --niv;
-            crowded = true;
-        }
-    }
     uint64_t *last = stack.take<uint64_t>(niv);
     tune_entry *ent = stack.take<tune_entry>(niv);
     for (size_t i = 0; i < niv; ++i) last[i] = iv[i].last, ent[i] = iv[i].e;
     out.r.first_total = uint32_t(first_total);
-    out.r.total = make_table(stack, key_class(first_total), last, ent, niv);
+    out.r.total = make_table<uint32_t>(stack, key_class(first_total), last, ent, niv);
     // Short-side bounds (mul): per quarter octave of the longer side, the longest grid b with the
     // small dispatch never slower than the table's choice at a + b; as a key table over a.
     const unsigned q_lo = quarter(short_a_lo), q_hi = square ? q_lo : quarter(short_a_hi);
@@ -311,7 +294,7 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
         if (ns_runs && sval[ns_runs - 1] == keep) skey[ns_runs - 1] = end;
         else skey[ns_runs] = end, sval[ns_runs++] = keep;
     }
-    out.r.short_side = make_table(stack, key_class(short_a_lo), skey, sval, ns_runs);
+    out.r.short_side = make_table<uint32_t>(stack, key_class(short_a_lo), skey, sval, ns_runs);
     out.iv = iv;
     out.niv = niv;
     return ok_status();

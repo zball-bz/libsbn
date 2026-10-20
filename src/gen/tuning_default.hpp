@@ -18,18 +18,15 @@ inline constexpr uint16_t tuning_mul_total_prefix[] = {
     46, 47, 47, 48, 48, 49, 49, 50, 50, 51, 52, 52, 53, 53, 54, 54,
     55, 55, 56, 56, 57, 57,
 };
-inline constexpr uint64_t tuning_mul_total_key[] = {
-    531ull, 532ull, 608ull, 639ull, 640ull, 658ull,
-    760ull, 799ull, 816ull, 912ull, 959ull, 1024ull,
-    1152ull, 1215ull, 1280ull, 1440ull, 1519ull, 1536ull,
-    1728ull, 1823ull, 2048ull, 2304ull, 2431ull, 2560ull,
-    2720ull, 2879ull, 3072ull, 3264ull, 3647ull, 4096ull,
-    4352ull, 4607ull, 5120ull, 5440ull, 5759ull, 6144ull,
-    6911ull, 7168ull, 8192ull, 8704ull, 9215ull, 10240ull,
-    10880ull, 12288ull, 13055ull, 14336ull, 16384ull, 20480ull,
-    24576ull, 28672ull, 32768ull, 40959ull, 49151ull, 57343ull,
-    65535ull, 81919ull, 98303ull, 114687ull, UINT64_MAX, UINT64_MAX,
-    UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX,
+inline constexpr uint32_t tuning_mul_total_key[] = {
+    531u, 532u, 608u, 639u, 640u, 658u, 760u, 799u,
+    816u, 912u, 959u, 1024u, 1152u, 1215u, 1280u, 1440u,
+    1519u, 1536u, 1728u, 1823u, 2048u, 2304u, 2431u, 2560u,
+    2720u, 2879u, 3072u, 3264u, 3647u, 4096u, 4352u, 4607u,
+    5120u, 5440u, 5759u, 6144u, 6911u, 7168u, 8192u, 8704u,
+    9215u, 10240u, 10880u, 12288u, 13055u, 14336u, 16384u, 20480u,
+    24576u, 28672u, 32768u, 40959u, 49151u, 57343u, 65535u, 81919u,
+    98303u, 114687u, UINT32_MAX, UINT32_MAX, UINT32_MAX,
 };
 // {nfull, tier (0 small, 1 u52, 2 pq16, 3 ntt48), radix, recipe, bits | 0x80 balanced}
 inline constexpr plan::tune_entry tuning_mul_total_data[] = {
@@ -57,11 +54,9 @@ inline constexpr uint16_t tuning_mul_short_prefix[] = {
     8, 8, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
     10, 10, 11, 11, 11, 11, 11, 11,
 };
-inline constexpr uint64_t tuning_mul_short_key[] = {
-    159ull, 223ull, 383ull, 447ull, 511ull, 2559ull,
-    3583ull, 4095ull, 10239ull, 32767ull, 40959ull, 65535ull,
-    UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX,
-    UINT64_MAX, UINT64_MAX,
+inline constexpr uint32_t tuning_mul_short_key[] = {
+    159u, 223u, 383u, 447u, 511u, 2559u, 3583u, 4095u,
+    10239u, 32767u, 40959u, 65535u, UINT32_MAX, UINT32_MAX, UINT32_MAX,
 };
 inline constexpr uint32_t tuning_mul_short_data[] = {
     96, 128, 192, 128, 96, 64, 12, 8, 12, 16, 24, 16, 24,
@@ -75,18 +70,15 @@ inline constexpr uint16_t tuning_sqr_total_prefix[] = {
     46, 47, 47, 48, 48, 49, 49, 50, 50, 51, 52, 52, 53, 53, 54, 54,
     55, 55, 56, 56, 57, 57,
 };
-inline constexpr uint64_t tuning_sqr_total_key[] = {
-    755ull, 798ull, 843ull, 912ull, 958ull, 1024ull,
-    1064ull, 1152ull, 1214ull, 1280ull, 1440ull, 1518ull,
-    1536ull, 1728ull, 1822ull, 2048ull, 2176ull, 2304ull,
-    2430ull, 2560ull, 2720ull, 2878ull, 3072ull, 3264ull,
-    3456ull, 3646ull, 4096ull, 4352ull, 4606ull, 5120ull,
-    5440ull, 5758ull, 6144ull, 6528ull, 6910ull, 7168ull,
-    7616ull, 8062ull, 8192ull, 8704ull, 9214ull, 10240ull,
-    10880ull, 12288ull, 13054ull, 14336ull, 16384ull, 20480ull,
-    24576ull, 28672ull, 32768ull, 40958ull, 49150ull, 57342ull,
-    65534ull, 81918ull, 98302ull, 114686ull, UINT64_MAX, UINT64_MAX,
-    UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX,
+inline constexpr uint32_t tuning_sqr_total_key[] = {
+    755u, 798u, 843u, 912u, 958u, 1024u, 1064u, 1152u,
+    1214u, 1280u, 1440u, 1518u, 1536u, 1728u, 1822u, 2048u,
+    2176u, 2304u, 2430u, 2560u, 2720u, 2878u, 3072u, 3264u,
+    3456u, 3646u, 4096u, 4352u, 4606u, 5120u, 5440u, 5758u,
+    6144u, 6528u, 6910u, 7168u, 7616u, 8062u, 8192u, 8704u,
+    9214u, 10240u, 10880u, 12288u, 13054u, 14336u, 16384u, 20480u,
+    24576u, 28672u, 32768u, 40958u, 49150u, 57342u, 65534u, 81918u,
+    98302u, 114686u, UINT32_MAX, UINT32_MAX, UINT32_MAX,
 };
 // {nfull, tier (0 small, 1 u52, 2 pq16, 3 ntt48), radix, recipe, bits | 0x80 balanced}
 inline constexpr plan::tune_entry tuning_sqr_total_data[] = {
@@ -110,9 +102,8 @@ inline constexpr uint16_t tuning_sqr_short_head[3] = {56, 1, 1};   // offset, cl
 inline constexpr uint16_t tuning_sqr_short_prefix[] = {
     0,
 };
-inline constexpr uint64_t tuning_sqr_short_key[] = {
-    UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX,
-    UINT64_MAX, UINT64_MAX,
+inline constexpr uint32_t tuning_sqr_short_key[] = {
+    UINT32_MAX, UINT32_MAX, UINT32_MAX,
 };
 inline constexpr uint32_t tuning_sqr_short_data[] = {
     0,

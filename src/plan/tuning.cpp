@@ -12,12 +12,12 @@ namespace sbn4::plan {
 
 namespace {
 
-// Blob layout (little-endian, version 2): a 128-byte header; per route (mul, sqr) an 8-byte record
+// Blob layout (little-endian, version 3): a 128-byte header; per route (mul, sqr) an 8-byte record
 // (first_total, reserved), then its two key tables (by total, short side), each one block as in
-// tuning.hpp: the 8-byte header {offset, len, count, size}, prefix[len] padded to 8 bytes,
-// key[count + 7], data[count] padded to 8 bytes.
+// tuning.hpp: the 8-byte header {offset, len, count, key bytes, data bytes}, prefix[len], key[count
+// + pad], data[count], each padded to 8 bytes. Route tables have u32 keys.
 constexpr char magic[8] = {'S', 'B', 'N', '4', 'T', 'U', 'N', 'E'};
-constexpr uint32_t version = 2;
+constexpr uint32_t version = 3;
 constexpr size_t header_bytes = 128, max_blob = size_t(1) << 20;
 constexpr uint32_t max_count = 16384, max_classes = 1024, first_total_min = 256;
 
@@ -32,8 +32,8 @@ static_assert(sizeof(header) == header_bytes);
 
 constexpr size_t pad8(size_t n) { return (n + 7) & ~size_t(7); }
 
-template <class T> size_t block_bytes(const key_table<T> &t) {
-    return 8 + pad8(2 * size_t(t.len)) + 8 * (size_t(t.count) + key_window - 1) + pad8(sizeof(T) * size_t(t.count));
+template <class K, class T> size_t block_bytes(const key_table<K, T> &t) {
+    return 8 + pad8(2 * size_t(t.len)) + pad8(sizeof(K) * (size_t(t.count) + key_pad<K>)) + pad8(sizeof(T) * size_t(t.count));
 }
 
 // FNV-1a 64 over the blob with the checksum field as zero.
@@ -53,41 +53,46 @@ status bad(code c) {
 }
 
 // Reads one key table block at p[at..n) into t (pointers into p); false when it does not fit.
-template <class T> bool read_block(const uint8_t *p, size_t n, size_t &at, key_table<T> &t) {
+template <class K, class T> bool read_block(const uint8_t *p, size_t n, size_t &at, key_table<K, T> &t) {
     if (n - at < 8) return false;
     std::memcpy(&t, p + at, 8);
-    if (t.size != sizeof(T) || !t.len || !t.count || t.len > max_classes || t.count > max_count) return false;
+    if (t.key_bytes != sizeof(K) || t.data_bytes != sizeof(T) || !t.len || !t.count || t.len > max_classes ||
+        t.count > max_count)
+        return false;
     if (block_bytes(t) > n - at) return false;
     at += 8;
     t.prefix = reinterpret_cast<const uint16_t *>(p + at);
     at += pad8(2 * size_t(t.len));
-    t.key = reinterpret_cast<const uint64_t *>(p + at);
-    at += 8 * (size_t(t.count) + key_window - 1);
+    t.key = reinterpret_cast<const K *>(p + at);
+    at += pad8(sizeof(K) * (size_t(t.count) + key_pad<K>));
     t.data = reinterpret_cast<const T *>(p + at);
     at += pad8(sizeof(T) * size_t(t.count));
     return true;
 }
 
-template <class T> size_t write_block(uint8_t *p, size_t at, const key_table<T> &t) {
-    const uint16_t h[4] = {t.offset, t.len, t.count, uint16_t(sizeof(T))};
-    std::memcpy(p + at, h, 8);
+template <class K, class T> size_t write_block(uint8_t *p, size_t at, const key_table<K, T> &t) {
+    const uint16_t h[3] = {t.offset, t.len, t.count};
+    std::memcpy(p + at, h, 6);
+    p[at + 6] = uint8_t(sizeof(K));
+    p[at + 7] = uint8_t(sizeof(T));
     at += 8;
     std::memcpy(p + at, t.prefix, 2 * size_t(t.len));
     at += pad8(2 * size_t(t.len));
-    std::memcpy(p + at, t.key, 8 * (size_t(t.count) + key_window - 1));
-    at += 8 * (size_t(t.count) + key_window - 1);
+    std::memcpy(p + at, t.key, sizeof(K) * (size_t(t.count) + key_pad<K>));
+    at += pad8(sizeof(K) * (size_t(t.count) + key_pad<K>));
     std::memcpy(p + at, t.data, sizeof(T) * size_t(t.count));
     return at + pad8(sizeof(T) * size_t(t.count));
 }
 
-// The key table invariants: ascending keys ending in UINT64_MAX, the padding, no key below the
-// first class, prefix[c] = the keys below class c, at most 8 keys in a class (the last class
-// holds every remaining finite key).
-template <class T> bool check_table(const key_table<T> &t) {
+// The key table invariants: ascending keys ending in the maximum, the pad keys, no key below the
+// first class, prefix[c] = the keys below class c, and for a vector table at most key_window keys
+// in a class (the last class holding every remaining finite key).
+template <class K, class T> bool check_table(const key_table<K, T> &t) {
+    constexpr K top = K(~K(0));
     if (t.offset < 24) return false;   // key_class needs keys >= 8
-    if (t.key[t.count - 1] != UINT64_MAX) return false;
-    for (uint32_t i = 0; i < key_window - 1; ++i)
-        if (t.key[t.count + i] != UINT64_MAX) return false;
+    if (t.key[t.count - 1] != top) return false;
+    for (uint32_t i = 0; i < key_pad<K>; ++i)
+        if (t.key[t.count + i] != top) return false;
     for (uint32_t i = 1; i < t.count; ++i)
         if (t.key[i] <= t.key[i - 1]) return false;
     if (t.key[0] < key_class_first(t.offset)) return false;
@@ -96,10 +101,11 @@ template <class T> bool check_table(const key_table<T> &t) {
         uint32_t below = 0;
         while (t.key[below] < first) ++below;
         if (t.prefix[c] != below) return false;
+        if (!key_window<K>) continue;
         uint32_t inside = 0;
         const uint64_t next = c + 1 < t.len ? key_class_first(t.offset + c + 1) : UINT64_MAX;
         while (below + inside < t.count - 1u && t.key[below + inside] < next) ++inside;
-        if (inside > key_window) return false;
+        if (inside > key_window<K>) return false;
     }
     return true;
 }
@@ -118,14 +124,15 @@ bool check_route(const tune_route &r, bool square) {
     for (uint32_t i = 0; i < t.count; ++i) {
         const tune_entry &e = t.data[i];
         const uint64_t top = t.key[i];
+        const bool open = t.key[i] == UINT32_MAX;
         switch (tune_tier(e.tier)) {
         case tune_tier::small:
             break;
         case tune_tier::u52:   // every split of every total of the interval within the u52 range
-            if (top == UINT64_MAX || top > core::u52_max_limbs + 1) return false;
+            if (open || top > core::u52_max_limbs + 1) return false;
             break;
         case tune_tier::pq16:
-            if (top == UINT64_MAX || !admitted(e)) return false;
+            if (open || !admitted(e)) return false;
             if (square ? !core::pq16_supported(tune_shape(e), top / 2, top / 2) : !tune_pq16_covers(tune_shape(e), top))
                 return false;
             break;
@@ -158,14 +165,14 @@ bool views(const uint8_t *p, size_t n, header &h, tune_route r[2]) {
 constexpr tuning default_tables = {
     gen::tuning_vocabulary,
     {gen::tuning_mul_first_total,
-     {gen::tuning_mul_total_head[0], gen::tuning_mul_total_head[1], gen::tuning_mul_total_head[2], sizeof(tune_entry),
+     {gen::tuning_mul_total_head[0], gen::tuning_mul_total_head[1], gen::tuning_mul_total_head[2], 4, sizeof(tune_entry),
       gen::tuning_mul_total_prefix, gen::tuning_mul_total_key, gen::tuning_mul_total_data},
-     {gen::tuning_mul_short_head[0], gen::tuning_mul_short_head[1], gen::tuning_mul_short_head[2], sizeof(uint32_t),
+     {gen::tuning_mul_short_head[0], gen::tuning_mul_short_head[1], gen::tuning_mul_short_head[2], 4, 4,
       gen::tuning_mul_short_prefix, gen::tuning_mul_short_key, gen::tuning_mul_short_data}},
     {gen::tuning_sqr_first_total,
-     {gen::tuning_sqr_total_head[0], gen::tuning_sqr_total_head[1], gen::tuning_sqr_total_head[2], sizeof(tune_entry),
+     {gen::tuning_sqr_total_head[0], gen::tuning_sqr_total_head[1], gen::tuning_sqr_total_head[2], 4, sizeof(tune_entry),
       gen::tuning_sqr_total_prefix, gen::tuning_sqr_total_key, gen::tuning_sqr_total_data},
-     {gen::tuning_sqr_short_head[0], gen::tuning_sqr_short_head[1], gen::tuning_sqr_short_head[2], sizeof(uint32_t),
+     {gen::tuning_sqr_short_head[0], gen::tuning_sqr_short_head[1], gen::tuning_sqr_short_head[2], 4, 4,
       gen::tuning_sqr_short_prefix, gen::tuning_sqr_short_key, gen::tuning_sqr_short_data}},
 };
 

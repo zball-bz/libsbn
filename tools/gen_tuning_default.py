@@ -15,9 +15,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'src/gen/tuning_default.hpp'
 RULES = ROOT / 'bench/rules'
-MAGIC, VERSION, HEADER, WINDOW = b'SBN4TUNE', 2, 128, 8
+MAGIC, VERSION, HEADER = b'SBN4TUNE', 3, 128
+PAD = {4: 2, 8: 7}
 TIERS = ('small', 'u52', 'pq16', 'ntt48')
-MAX = 2 ** 64 - 1
+MAX = {4: 2 ** 32 - 1, 8: 2 ** 64 - 1}
 
 
 def fnv(data):
@@ -32,18 +33,18 @@ def pad8(n):
 
 
 def read_block(blob, at, entry):
-    offset, length, count, size = struct.unpack_from('<4H', blob, at)
+    offset, length, count, kb, db = struct.unpack_from('<3HBB', blob, at)
     at += 8
     prefix = struct.unpack_from(f'<{length}H', blob, at)
     at += pad8(2 * length)
-    key = struct.unpack_from(f'<{count + WINDOW - 1}Q', blob, at)
-    at += 8 * (count + WINDOW - 1)
+    key = struct.unpack_from(f'<{count + PAD[kb]}{"I" if kb == 4 else "Q"}', blob, at)
+    at += pad8(kb * (count + PAD[kb]))
     if entry:
         data = [struct.unpack_from('<IBBBB', blob, at + 8 * i) for i in range(count)]
     else:
         data = list(struct.unpack_from(f'<{count}I', blob, at))
-    at += pad8(size * count)
-    return {'head': (offset, length, count), 'prefix': prefix, 'key': key, 'data': data}, at
+    at += pad8(db * count)
+    return {'head': (offset, length, count), 'kb': kb, 'prefix': prefix, 'key': key, 'data': data}, at
 
 
 def parse(blob):
@@ -75,13 +76,14 @@ def array(kind, name, values, per_line):
     return lines + ['};']
 
 
-def keys(values):
-    return [('UINT64_MAX' if v == MAX else f'{v}ull') for v in values]
+def keys(values, kb):
+    return [('UINT32_MAX' if v == MAX[4] else f'{v}u') for v in values] if kb == 4 else \
+           [('UINT64_MAX' if v == MAX[8] else f'{v}ull') for v in values]
 
 
 PLACEHOLDER = {'first': 256,
-               'total': {'head': (64, 1, 1), 'prefix': (0,), 'key': (MAX,) * WINDOW, 'data': [(0, 3, 0, 0, 0)]},
-               'short': {'head': (56, 1, 1), 'prefix': (0,), 'key': (MAX,) * WINDOW, 'data': [0]}}
+               'total': {'head': (64, 1, 1), 'kb': 4, 'prefix': (0,), 'key': (MAX[4],) * 3, 'data': [(0, 3, 0, 0, 0)]},
+               'short': {'head': (56, 1, 1), 'kb': 4, 'prefix': (0,), 'key': (MAX[4],) * 3, 'data': [0]}}
 
 
 def render(path):
@@ -104,7 +106,9 @@ def render(path):
             lines.append(f'inline constexpr uint16_t tuning_{name}_{tab}_head[3] = {{{", ".join(map(str, b["head"]))}}};   '
                          '// offset, classes, keys')
             lines += array('uint16_t', f'tuning_{name}_{tab}_prefix', list(b['prefix']), 16)
-            lines += array('uint64_t', f'tuning_{name}_{tab}_key', keys(b['key']), 6)
+            if b['kb'] != 4:
+                sys.exit('tuning blob: route tables have u32 keys')
+            lines += array('uint32_t', f'tuning_{name}_{tab}_key', keys(b['key'], 4), 8)
             if tab == 'total':
                 lines.append(f'// {{nfull, tier ({", ".join(f"{i} {t}" for i, t in enumerate(TIERS))}), radix, recipe, '
                              'bits | 0x80 balanced}')

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The measured tuning tables (contract 05, plan/tuning.hpp): the default was measured by this
 // build's vocabulary (else re-run the tuner); it equals the committed blob it was generated
-// from; a blob round-trips through serialize, check and install; the key tables' vector query
-// equals the scalar reference at every total to 2^18 and at sampled totals to 2^40 (and every
-// longer side for the short bounds); damaged, foreign, truncated, misaligned blobs and a
-// too-small tables frame are refused.
+// from; a blob round-trips through serialize, check and install; the route's u32 key tables
+// (groups of three) equal the linear reference at every total to 2^18 and at sampled totals to
+// 2^40, and so does the u64 vector query on the same intervals (kept for larger paths); damaged,
+// foreign, truncated, misaligned blobs and a too-small tables frame are refused.
 #include "core/u52.hpp"
 #include "gen/tuning_default.hpp"
 #include "plan/mul.hpp"
@@ -20,7 +20,8 @@ using sbn4::plan::tune_route;
 
 bool same(const tune_entry &x, const tune_entry &y) { return !std::memcmp(&x, &y, sizeof x); }
 
-template <class T, class Eq> bool agree(const sbn4::plan::key_table<T> &d, const sbn4::plan::key_table<T> &x, uint64_t k, Eq eq) {
+template <class K, class T, class Eq>
+bool agree(const sbn4::plan::key_table<K, T> &d, const sbn4::plan::key_table<K, T> &x, uint64_t k, Eq eq) {
     const T &v = sbn4::plan::query(d, k);
     return eq(v, sbn4::plan::query_scalar(d, k)) && eq(v, sbn4::plan::query(x, k));
 }
@@ -35,11 +36,24 @@ void check_route(const char *name, const tune_route &d, const tune_route &x) {
             CHECK_MSG(false, "%s query at %llu", name, (unsigned long long)t);
             return;
         }
-    for (uint64_t t = (uint64_t(1) << 18); t < (uint64_t(1) << 40); t += 1 + t / 61)
+    for (uint64_t t = (uint64_t(1) << 18); t < (uint64_t(1) << 62); t += 1 + t / 61)
         if (!agree(d.total, x.total, t, eq_e) || !agree(d.short_side, x.short_side, t, eq_u)) {
             CHECK_MSG(false, "%s query at %llu", name, (unsigned long long)t);
             return;
         }
+}
+
+// The u64 vector query on the same intervals: keys widened, 7 pad keys, the same index.
+bool vector_agrees(const sbn4::plan::key_table<uint32_t, tune_entry> &d) {
+    std::vector<uint64_t> key;
+    for (uint32_t i = 0; i < d.count; ++i) key.push_back(d.key[i] == UINT32_MAX ? UINT64_MAX : d.key[i]);
+    key.resize(d.count + sbn4::plan::key_pad<uint64_t>, UINT64_MAX);
+    const sbn4::plan::key_table<uint64_t, tune_entry> w{d.offset, d.len, d.count, 8, 8, d.prefix, key.data(), d.data};
+    for (uint64_t t = 8; t <= (uint64_t(1) << 18); ++t)
+        if (!same(sbn4::plan::query(w, t), sbn4::plan::query(d, t))) return false;
+    for (uint64_t t = (uint64_t(1) << 18); t < (uint64_t(1) << 62); t += 1 + t / 61)
+        if (!same(sbn4::plan::query(w, t), sbn4::plan::query(d, t))) return false;
+    return true;
 }
 
 }  // namespace
@@ -50,6 +64,7 @@ int main() {
     CHECK_MSG(def.vocabulary == sbn4::plan::tuning_vocabulary(),
               "default tuning measured with another vocabulary (%016llx, build %016llx): re-run the tuner",
               (unsigned long long)def.vocabulary, (unsigned long long)sbn4::plan::tuning_vocabulary());
+    CHECK_MSG(vector_agrees(def.mul.total) && vector_agrees(def.sqr.total), "u64 vector query differs");
     // Round trip: serialize, check, install; the lookups agree everywhere.
     const size_t n = sbn4::plan::tuning_serialize(def, "tuning_gate", nullptr, 0);
     std::vector<uint64_t> blob((n + 7) / 8), mem(1 << 16);   // 512 KiB of tables frame
