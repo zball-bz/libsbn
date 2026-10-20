@@ -1972,14 +1972,6 @@ static inline int q_chains_close(uint64_t *rp, int64_t rl, const q_chain *ch,
     }
     return 1;
 }
-// Exact low prefix of a non-wrapping integer product: only carries into
-// the requested prefix matter. Carries beyond it are deliberately discarded.
-static inline int q_chains_close_prefix(uint64_t *r,int64_t size,const q_chain *ch,uint32_t fronts,size_t stride){
-    for(uint32_t f=0;f<fronts;++f){size_t at=size_t(f+1)*stride;if(at>=size_t(size))break;
-        uint64_t hi;memcpy(&hi,(const char *)&ch[f].prev_hi+56,8);unsigned __int128 carry=(unsigned __int128)hi+ch[f].cin;
-        while(carry&&at<size_t(size)){carry+=r[at];r[at++]=uint64_t(carry);carry>>=64;}
-    }return 1;
-}
 // cyclic close (wrap / middle-product use, rl == nf*limbs_front): any
 // carry surviving past rl re-enters at limb 0 -- the emitted array is
 // then the product mod 2^(64*rl) - 1. Terminates in <= 2 sweeps (a full
@@ -2041,19 +2033,18 @@ static inline int pq16_inv_final_emit(uint64_t *rp, int64_t rl, double *data,
         }
         p0 += 32; p1 += 32; p2 += 32; p3 += 32;
         q_lohi q;
-        if(cyc!=2||rem[0]>0){q = q_pack2<PairFits64>(o0[0], o0[1],off0);
-            const auto out=q_chain_step(&ch[0],q);if(rem[0]>0)q_st_tail(rp+off0,out,rem[0]);}
-        if(cyc!=2||rem[1]>0){q = q_pack2<PairFits64>(o1[0], o1[1],off1);
-            const auto out=q_chain_step(&ch[1],q);if(rem[1]>0)q_st_tail(rp+off1,out,rem[1]);}
-        if(cyc!=2||rem[2]>0){q = q_pack2<PairFits64>(o2[0], o2[1],off2);
-            const auto out=q_chain_step(&ch[2],q);if(rem[2]>0)q_st_tail(rp+off2,out,rem[2]);}
-        if(cyc!=2||rem[3]>0){q = q_pack2<PairFits64>(o3[0], o3[1],off3);
-            const auto out=q_chain_step(&ch[3],q);if(rem[3]>0)q_st_tail(rp+off3,out,rem[3]);}
+        q = q_pack2<PairFits64>(o0[0], o0[1],off0);
+        {const auto out=q_chain_step(&ch[0],q);if(rem[0]>0)q_st_tail(rp+off0,out,rem[0]);}
+        q = q_pack2<PairFits64>(o1[0], o1[1],off1);
+        {const auto out=q_chain_step(&ch[1],q);if(rem[1]>0)q_st_tail(rp+off1,out,rem[1]);}
+        q = q_pack2<PairFits64>(o2[0], o2[1],off2);
+        {const auto out=q_chain_step(&ch[2],q);if(rem[2]>0)q_st_tail(rp+off2,out,rem[2]);}
+        q = q_pack2<PairFits64>(o3[0], o3[1],off3);
+        {const auto out=q_chain_step(&ch[3],q);if(rem[3]>0)q_st_tail(rp+off3,out,rem[3]);}
         off0 += 8; off1 += 8; off2 += 8; off3 += 8;
         rem[0] -= 8; rem[1] -= 8; rem[2] -= 8; rem[3] -= 8;
     }
-    return cyc==2 ? q_chains_close_prefix(rp,rl,ch,4,limbs_q) : cyc ? q_chains_close_cyc(rp, rl, ch, 4, limbs_q)
-               : q_chains_close(rp, rl, ch, 4, limbs_q);
+    return cyc ? q_chains_close_cyc(rp, rl, ch, 4, limbs_q) : q_chains_close(rp, rl, ch, 4, limbs_q);
 }
 
 // ------------------------------------------------------------------
@@ -2096,14 +2087,13 @@ static inline int q_pfa_emit_merge(uint64_t *rp, int64_t rl, double *data,
             }
         }
         for(uint32_t b = 0; b < M; ++b){
-            if(cyc!=2||rme[b]>0){q_lohi q=q_pack2<PairFits64>(q_ld(stage+32u*b),q_ld(stage+32u*b+16u),offsets[b]);
-                const auto out=q_chain_step(&ch[b],q);if(rme[b]>0)q_st_tail(rp+offsets[b],out,rme[b]);}
+            const q_lohi q=q_pack2<PairFits64>(q_ld(stage+32u*b),q_ld(stage+32u*b+16u),offsets[b]);
+            const auto out=q_chain_step(&ch[b],q);if(rme[b]>0)q_st_tail(rp+offsets[b],out,rme[b]);
             offsets[b] += 8; rme[b] -= 8;
             phi[b] = (phi[b] + 16u) % M;
         }
     }
-    return cyc==2 ? q_chains_close_prefix(rp,rl,ch,M,limbs_b) : cyc ? q_chains_close_cyc(rp, rl, ch, M, limbs_b)
-               : q_chains_close(rp, rl, ch, M, limbs_b);
+    return cyc ? q_chains_close_cyc(rp, rl, ch, M, limbs_b) : q_chains_close(rp, rl, ch, M, limbs_b);
 }
 // twiddle-fixup form (M = 5, 7): pre-rotate by conj(w^{b l}), inverse-DFT
 // over relabeled branches; the region output is then a pure index relabel
@@ -2143,16 +2133,15 @@ static inline int q_pfa_emit_tw(uint64_t *rp, int64_t rl, double *data,
             }
         }
         for(uint32_t b = 0; b < M; ++b){
-            if(cyc!=2||rme[b]>0){q_lohi q=q_pack2<PairFits64>(q_ld(stage+32u*b),q_ld(stage+32u*b+16u),offsets[b]);
-                const auto out=q_chain_step(&ch[b],q);if(rme[b]>0)q_st_tail(rp+offsets[b],out,rme[b]);}
+            const q_lohi q=q_pack2<PairFits64>(q_ld(stage+32u*b),q_ld(stage+32u*b+16u),offsets[b]);
+            const auto out=q_chain_step(&ch[b],q);if(rme[b]>0)q_st_tail(rp+offsets[b],out,rme[b]);
             offsets[b] += 8; rme[b] -= 8;
         }
         uint32_t tmp[7];
         for(uint32_t j = 0; j < M; ++j) tmp[(j + sh16) % M] = rg[j];
         for(uint32_t j = 0; j < M; ++j) rg[j] = tmp[j];
     }
-    return cyc==2 ? q_chains_close_prefix(rp,rl,ch,M,limbs_b) : cyc ? q_chains_close_cyc(rp, rl, ch, M, limbs_b)
-               : q_chains_close(rp, rl, ch, M, limbs_b);
+    return cyc ? q_chains_close_cyc(rp, rl, ch, M, limbs_b) : q_chains_close(rp, rl, ch, M, limbs_b);
 }
 template<bool PairFits64=false>
 static inline int pq16_pfa_emit(uint64_t *rp, int64_t rl, double *data,

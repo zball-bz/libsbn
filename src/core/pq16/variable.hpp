@@ -192,52 +192,37 @@ template<unsigned B,bool S>struct vx_fronts {
         else return q_chains_close(target.r,int64_t(target.size),ch,fronts,limbs_front)!=0;
     }
 };
-template<unsigned M,unsigned B,bool S=false,bool Cyclic=false,bool Prefix=false,bool Tail=false>static inline bool vx_emit(uint64_t *r,size_t size,double *data,const CtTables &t,uint64_t *tail,unsigned coefficient_terms=0,size_t origin=0){
-    static_assert(!Tail||(Cyclic&&!Prefix&&B>16));
+template<unsigned M,unsigned B,bool S=false,bool Cyclic=false>static inline bool vx_emit(uint64_t *r,size_t size,double *data,const CtTables &t,uint64_t *tail,unsigned coefficient_terms=0){
     const unsigned n=t.shape.branch,fronts=M==1?4:M,len=M==1?n/4:n;const auto *pl=t.core;q_chain chains[fronts]{};
     const size_t limbs_front=size_t(len)*B/32;
     // Cyclic support can exceed half the period. Bound the coefficient by
     // its actual shorter digit support, including the appended carry digit.
-    vx_fronts<B,S> fr(r,size,tail,fronts,limbs_front,coefficient_terms?coefficient_terms:t.shape.nfull);if constexpr(!Cyclic||Prefix)fr.init(chains[0]);
+    vx_fronts<B,S> fr(r,size,tail,fronts,limbs_front,coefficient_terms?coefficient_terms:t.shape.nfull);if constexpr(!Cyclic)fr.init(chains[0]);
     const bool compact=pq16_twc(n);const double *tw=pl->tw22[__builtin_ctz(n)];
     for(unsigned j=0;j<len;j+=32){qcv v[fronts][4];
         if constexpr(M==1){for(unsigned u=0;u<4;u+=2){qcv w1,w2,w3,w4;pq16_tw22_get(tw,compact,&w1,&w2,&w3,&w4);tw+=pq16_tw_step(compact);
             for(unsigned q=0;q<2;++q){qcv x[4];for(unsigned s=0;s<4;++s)x[s]=q_ld(data+2*size_t(s)*len+2*j+16*(u+q));q_ibf4(x,q?w3:w1,q?w4:w2);for(unsigned s=0;s<4;++s)v[s][u+q]=x[s];}}}
         else{for(unsigned u=0;u<4;++u){qcv x[M],y[M];for(unsigned b=0;b<M;++b){x[b]=q_ld(data+2*size_t(b)*n+2*j+16*u);if(b)x[b]=q_mulc(x[b],ct_cross_root(t,b,j+8*u));}q_pfa_bfly(x,y,M,0);for(unsigned s=0;s<M;++s)v[s][u]=y[s];}}
         for(unsigned s=0;s<fronts;++s){const size_t off=(size_t(s)*len+j)*B/32;
-            if constexpr(Tail)if(off+B<=origin)continue;
-            if(!Prefix||off<size)vx_emit64<B>(fr.target,off,v[s],chains[s],fr.rc(s));}
-    }
-    if constexpr(Tail){
-        // The first retained B-word block starts with zero carry. The missing
-        // pair carry is below 2^36 in this coefficient domain. Complete all
-        // subsequent front joins, but drop the final cyclic carry into word 0.
-        // For origin>0 the latter changes the high window by at most one.
-        for(unsigned s=unsigned(origin/limbs_front);s+1<fronts;++s){
-            uint64_t high;memcpy(&high,reinterpret_cast<const char*>(&chains[s].prev_hi)+56,8);
-            unsigned __int128 carry=(unsigned __int128)high+chains[s].cin;
-            for(size_t j=size_t(s+1)*limbs_front;carry&&j<size;++j){carry+=r[j];r[j]=uint64_t(carry);carry>>=64;}
-        }
-        return true;
+            vx_emit64<B>(fr.target,off,v[s],chains[s],fr.rc(s));}
     }
     // In a complete cyclic period the signed-digit bias sums to
     // m*(2^(64*size)-1), hence is already zero modulo the ring. Do not
     // inject the linear recipe's compensating m at front 0.
-    if constexpr(Prefix)return q_chains_close_prefix(r,int64_t(size),chains,fronts,limbs_front)!=0;
-    else if constexpr(Cyclic)return q_chains_close_cyc(r,int64_t(size),chains,fronts,limbs_front)!=0;
+    if constexpr(Cyclic)return q_chains_close_cyc(r,int64_t(size),chains,fronts,limbs_front)!=0;
     else return fr.close(chains,fronts,limbs_front);
 }
 // tail staging limbs of the signed emit: one front, one 64-digit block, the next front's 16-limb spill window
 static inline size_t vx_tail_limbs(Shape s){return (size_t(s.radix==1?s.branch/4:s.branch)*s.bits)/32+s.bits+24;}
-template<unsigned M,unsigned B,bool S=false,bool Cyclic=false,bool Prefix=false,bool Tail=false>static inline bool vx_multiply(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const CtTables &t,frame &f,const double *cached=nullptr,bool cached_square=false,size_t prefix=0,size_t origin=0){
-    const bool square=Cyclic?cached_square:cached?cached_square:a==b && an==bn;
-    const unsigned n=t.shape.branch,N=t.shape.nfull;frame_scope mark(f);double *A=f.template take<double>((cached||square?2:4)*size_t(N)+48),*D=cached?const_cast<double *>(cached):square?A:A+2*size_t(N)+32;
-    uint64_t *tail=nullptr;if constexpr(S&&!Cyclic&&!Prefix)tail=f.template take<uint64_t>(vx_tail_limbs(t.shape));
-    if(cached){if(square){if constexpr(!Cyclic)memcpy(A,cached,2*size_t(N)*8);}else vx_forward<M,B,S>(A,b,bn,t);}
-    else{if(!square)vx_forward<M,B,S>(D,b,bn,t);vx_forward<M,B,S>(A,a,an,t);}
-    if constexpr(Cyclic){if(cached&&square)ct_pointwise<M,true>(A,D,t);else ct_pointwise<M>(A,D,t);}else ct_pointwise<M>(A,D,t);
+template<unsigned M,unsigned B,bool S=false,bool Cyclic=false>static inline bool vx_multiply(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const CtTables &t,frame &f){
+    const bool square=a==b && an==bn;
+    const unsigned n=t.shape.branch,N=t.shape.nfull;frame_scope mark(f);double *A=f.template take<double>((square?2:4)*size_t(N)+48),*D=square?A:A+2*size_t(N)+32;
+    uint64_t *tail=nullptr;if constexpr(S&&!Cyclic)tail=f.template take<uint64_t>(vx_tail_limbs(t.shape));
+    if(!square)vx_forward<M,B,S>(D,b,bn,t);
+    vx_forward<M,B,S>(A,a,an,t);
+    ct_pointwise<M>(A,D,t);
     for(unsigned s=0;s<M;++s){double *p=A+2*size_t(s)*n;if constexpr(M!=1)pq16_odd_inv(p,n,t.core);else pq16_inv_r8_only(p,n,t.core);}
-    return vx_emit<M,B,S,Cyclic,Prefix,Tail>(r,Prefix?prefix:Cyclic?size_t(N)*B/32:an+bn,A,t,tail,
-        Cyclic?unsigned(std::max<size_t>(N,64*std::min(an,bn)/B+1)):N,origin);
+    return vx_emit<M,B,S,Cyclic>(r,Cyclic?size_t(N)*B/32:an+bn,A,t,tail,
+        Cyclic?unsigned(std::max<size_t>(N,64*std::min(an,bn)/B+1)):N);
 }
 }

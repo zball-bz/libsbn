@@ -114,56 +114,36 @@ template<unsigned M>static inline void ct_forward(double *data,const uint64_t *a
     }
     for(unsigned b=0;b<M;++b)pq16_odd_fwd(data+2*size_t(b)*n,n,pl);
 }
-// Preserve a cached spectrum while retiring its group copy immediately
-// into pointwise + inverse leaf work; no complete read/write copy pass.
-static inline void ct_square_first_branch(double *out,double *saved,unsigned n,double scale,unsigned leaf,const pq16_plan *pl){
-    const auto sc=sb_set1_d(scale),qsc=sb_set1_d(.25*scale);
-    memcpy(out,saved,256*sizeof(double));q_pw_head(out,saved,pl,sc,qsc);q_pw_groups(out,saved,1,1,pl,sc,qsc);
-    if(leaf==128)pq16_ileaf128_run(out,128,pl);else{q_ileaf_group(out,0,leaf,pl);q_ileaf_group(out,1,leaf,pl);}
-    for(unsigned base=128;base<n;base*=2){const unsigned g0=base/64;
-        for(unsigned gl=g0;gl<g0+base/128;++gl){const unsigned gr=3*g0-1-gl;
-            memcpy(out+128*size_t(gl),saved+128*size_t(gl),128*sizeof(double));
-            memcpy(out+128*size_t(gr),saved+128*size_t(gr),128*sizeof(double));
-            q_pw_groups(out,saved,gl,gr,pl,sc,qsc);
-            if(leaf!=128){q_ileaf_group(out,gl,leaf,pl);q_ileaf_group(out,gr,leaf,pl);}
-            else if(base==128)pq16_ileaf128_run(out+256*size_t(gl>>1),128,pl);
-            else if(gl&1){pq16_ileaf128_run(out+256*size_t((gl-1)>>1),128,pl);pq16_ileaf128_run(out+256*size_t(gr>>1),128,pl);}
-        }
-    }
-}
-template<unsigned M,bool CopySquare=false>static inline void ct_pointwise(double *A,double *B,const CtTables &t){
+template<unsigned M>static inline void ct_pointwise(double *A,double *B,const CtTables &t){
     const unsigned n=t.shape.branch,N=t.shape.nfull,leaf=M==1?pq16_shape_of(n).leaf:pq16_odd_leaf(n);const auto *pl=t.core;
-    if constexpr(CopySquare)ct_square_first_branch(A,B,n,1./N,leaf,pl);else pq16_pointwise_ileaves(A,B,n,1./N,leaf,pl);const auto sc=sb_set1_d(1./N),qsc=sb_set1_d(.25/N);
+    pq16_pointwise_ileaves(A,B,n,1./N,leaf,pl);const auto sc=sb_set1_d(1./N),qsc=sb_set1_d(.25/N);
     for(unsigned b=1;b<=M/2;++b){auto *L=A+2*size_t(b)*n,*R=A+2*size_t(M-b)*n,*x=B+2*size_t(b)*n,*y=B+2*size_t(M-b)*n;
         for(unsigned gl=0;gl<n/64;++gl){unsigned gr=n/64-1-gl;
-            if constexpr(CopySquare){memcpy(L+128*size_t(gl),x+128*size_t(gl),128*sizeof(double));memcpy(R+128*size_t(gr),y+128*size_t(gr),128*sizeof(double));}
             q_pw_groups_cross(L,R,x,y,gl,gr,pl,t.phase_re[b],t.phase_im[b],sc,qsc);
             if(leaf!=128){q_ileaf_group(L,gl,leaf,pl);q_ileaf_group(R,gr,leaf,pl);}
             else if(gl&1){pq16_ileaf128_run(L+128*size_t(gl-1),128,pl);pq16_ileaf128_run(R+128*size_t(gr),128,pl);}}
     }
 }
-template<unsigned M,bool Cyclic=false,bool Prefix=false>static inline bool ct_emit(uint64_t *r,size_t size,double *data,const CtTables &t){
+template<unsigned M,bool Cyclic=false>static inline bool ct_emit(uint64_t *r,size_t size,double *data,const CtTables &t){
     const unsigned n=t.shape.branch;q_chain chains[M]{};
     for(unsigned j=0;j<n;j+=16){alignas(64) double stage[M][32];
         for(unsigned u=0;u<2;++u){qcv x[M],y[M];for(unsigned b=0;b<M;++b){
             x[b]=q_ld(data+2*size_t(b)*n+2*j+16*u);if(b)x[b]=q_mulc(x[b],ct_cross_root(t,b,j+8*u));}
             q_pfa_bfly(x,y,M,0);for(unsigned s=0;s<M;++s)q_st(stage[s]+16*u,y[s]);}
         for(unsigned s=0;s<M;++s){const size_t off=(size_t(s)*n+j)/2;
-            if constexpr(Prefix)if(off>=size)continue;
             const auto q=q_pack2<true>(q_ld(stage[s]),q_ld(stage[s]+16),off);const auto out=q_chain_step(chains+s,q);
             if(off<size)q_st_tail(r+off,out,int64_t(size-off));}
     }
-    if constexpr(Prefix)return q_chains_close_prefix(r,size,chains,M,n/2);
-    else if constexpr(Cyclic)return q_chains_close_cyc(r,size,chains,M,n/2);
+    if constexpr(Cyclic)return q_chains_close_cyc(r,size,chains,M,n/2);
     else return q_chains_close(r,size,chains,M,n/2);
 }
-template<unsigned M,bool Cyclic=false,bool Prefix=false>static inline bool ct_multiply(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const CtTables &t,frame &f,const double *cached=nullptr,bool cached_square=false,size_t prefix=0){
+template<unsigned M,bool Cyclic=false>static inline bool ct_multiply(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const CtTables &t,frame &f){
     // Recipe query proves non-centered LIN and N<=32768, hence narrow pack.
-    const bool square=Cyclic?cached_square:cached?cached_square:a==b && an==bn;
-    const unsigned n=t.shape.branch,N=t.shape.nfull;frame_scope mark(f);double *A=f.template take<double>((cached||square?2:4)*size_t(N)+48),*B=cached?const_cast<double *>(cached):square?A:A+2*size_t(N)+32;
-    if(cached){if(square)memcpy(A,cached,2*size_t(N)*8);else ct_forward<M>(A,b,bn,t);}
-    else{if(!square)ct_forward<M>(B,b,bn,t);ct_forward<M>(A,a,an,t);}ct_pointwise<M>(A,B,t);
+    const bool square=a==b && an==bn;
+    const unsigned n=t.shape.branch,N=t.shape.nfull;frame_scope mark(f);double *A=f.template take<double>((square?2:4)*size_t(N)+48),*B=square?A:A+2*size_t(N)+32;
+    if(!square)ct_forward<M>(B,b,bn,t);
+    ct_forward<M>(A,a,an,t);ct_pointwise<M>(A,B,t);
     for(unsigned s=0;s<M;++s)pq16_odd_inv(A+2*size_t(s)*n,n,t.core);
-    return ct_emit<M,Cyclic,Prefix>(r,Prefix?prefix:Cyclic?N/2:an+bn,A,t);
+    return ct_emit<M,Cyclic>(r,Cyclic?N/2:an+bn,A,t);
 }
 }
