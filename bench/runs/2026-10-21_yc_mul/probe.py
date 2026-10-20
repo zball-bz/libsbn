@@ -72,8 +72,9 @@ def build():
     return so
 
 
-def one(so, outdir, op, n, starts, rows):
-    d = os.path.join(outdir, '%s-%d' % (op, n))
+def launch(so, d, op, n, perf_args=('-e', 'cycles:u', '-F', '4999')):
+    """Run the helper in a fresh y-cruncher process with `perf record PERF_ARGS -p pid` around its loop.
+    Returns (perf.data path, the helper's records)."""
     os.makedirs(d, exist_ok=False)
     go = os.path.join(d, 'go')
     os.makedirs(os.path.join(d, 'yc'))  # y-cruncher's -o directory must exist
@@ -86,8 +87,8 @@ def one(so, outdir, op, n, starts, rows):
         subprocess.run(cmd, env=env, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=60)
     pid = json.load(open(os.path.join(d, 'pid.json')))['pid']
     data = os.path.join(d, 'perf.data')
-    perf = subprocess.Popen(['taskset', '-c', '2', 'perf', 'record', '-q', '-e', 'cycles:u', '-F', '4999', '-p', str(pid),
-                             '-o', data], stdout=subprocess.DEVNULL, stderr=open(os.path.join(d, 'perf.log'), 'w'))
+    perf = subprocess.Popen(['taskset', '-c', '2', 'perf', 'record', '-q', *perf_args, '-p', str(pid), '-o', data],
+                            stdout=subprocess.DEVNULL, stderr=open(os.path.join(d, 'perf.log'), 'w'))
     time.sleep(0.5)
     open(go, 'w').close()
     pidfd = os.pidfd_open(pid)
@@ -95,6 +96,11 @@ def one(so, outdir, op, n, starts, rows):
     select.select([pidfd], [], [], SECONDS + 30)
     os.close(pidfd)
     perf.wait(timeout=30)
+    return data, [json.loads(l) for l in open(os.path.join(d, 'probe.jsonl'))]
+
+
+def one(so, outdir, op, n, starts, rows):
+    data, probe = launch(so, os.path.join(outdir, '%s-%d' % (op, n)), op, n)
     script = subprocess.run(['perf', 'script', '-i', data, '-F', 'ip,dso'], capture_output=True, text=True, check=True)
     cats, funcs, total = collections.Counter(), collections.Counter(), 0
     for line in script.stdout.splitlines():
@@ -110,7 +116,6 @@ def one(so, outdir, op, n, starts, rows):
         i = bisect.bisect_right(starts, ip) - 1
         if i >= 0 and rows[i][0] <= ip < rows[i][0] + rows[i][1]:
             funcs['%#x+%d' % rows[i]] += 1
-    probe = [json.loads(l) for l in open(os.path.join(d, 'probe.jsonl'))]
     loop = next(r for r in probe if r['kind'] == 'loop')
     return {'op': op, 'n': n, 'ns_per_call': loop['ns_per_call'], 'calls': loop['calls'], 'samples': total,
             'categories': {k: round(v / total, 4) for k, v in cats.most_common()},
