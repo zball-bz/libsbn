@@ -21,6 +21,7 @@ constexpr uint64_t ntt_grid_lo = 8192, ntt_grid_hi = 131072;
 constexpr uint64_t short_a_lo = 128, short_a_hi = 131072;
 constexpr uint32_t short_b[] = {1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256};
 constexpr size_t n_short_b = sizeof short_b / sizeof short_b[0];
+constexpr uint32_t short_b_basecase_max = 64;   // above the u52 range (measured bounds 8-24)
 constexpr size_t max_items = 2048, max_rounds = 15, max_intervals = 4096;
 constexpr uint64_t operand_limbs = ntt_grid_hi + 512;
 constexpr uint64_t inf = UINT64_MAX;
@@ -309,8 +310,9 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
     }
     for (unsigned q = tune_quarter(short_a_lo); q <= tune_quarter(short_a_hi); ++q) {
         const uint64_t a = tune_quarter_first(q);
-        for (size_t j = 0; j < n_short_b && short_b[j] < a; ++j)
-            if (a + short_b[j] >= first_total) add(false, tune_kind::small, a, short_b[j], {});
+        for (size_t j = 0; j < n_short_b && short_b[j] < a; ++j)   // the basecase rows lose long before b = 64
+            if (a + short_b[j] >= first_total && (a <= core::u52_max_limbs || short_b[j] <= short_b_basecase_max))
+                add(false, tune_kind::small, a, short_b[j], {});
     }
     // Calibrate (one warm call, one timed call), then the rounds over every item in turn.
     for (size_t i = 0; i < n; ++i) {
@@ -323,6 +325,7 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
     for (unsigned r = 0; r < rounds; ++r)
         for (size_t j = 0; j < n; ++j) {
             item &it = items[(j + size_t(r) * 997) % n];
+            call(stack, io, it);   // warm: the samples see the caches a repeated call sees (bh fresh)
             const double t0 = now_ns();
             for (size_t c = 0; c < it.k; ++c) call(stack, io, it);
             it.reps[r] = (now_ns() - t0) / double(it.k);

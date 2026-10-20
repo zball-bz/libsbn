@@ -33,7 +33,7 @@
 10 种编码（16–20 位 × 无符号/平衡）；n×n 乘法，n 是 128..57344 的 1/16 倍频程格点。每种编码在每个格点上，按基数 1/3/5/7 和配方 pfa/ct/rac 各取代码支持的最小形状，准入与否都算。
 
 - **计时**：pq16shape 的 codec 模式。为此新增了只供离线用的 `pq16_code_supported`，库代码因此变成 2c7f0f345fe9cbcf，PQ16 内核不变。bh 运行 87126347，hygiene ok。
-- **误差**：`tests/gate/pq16_envelope --grid`，取 12 种对抗模式的最坏值。57,456 次运行，乘积全部正确。原始记录在 `codec_grid.jsonl.gz`。
+- **误差**：`tests/gate/pq16_envelope --grid`，取 12 种对抗模式的最坏值。57,456 次运行，乘积全部正确。原始记录现在在 `docs/proofs/pq16-envelope/grid.jsonl.gz`（准入的证据）。
 - **页面**：[PQ16 编码曲线](https://claude.ai/artifact/Xkiv2BQocGwv2EH4nFPLeR)，上面有时间、误差、单个编码的形状明细和包络复核表。
 
 **发现：误差在容量处并不最大**
@@ -49,7 +49,7 @@
 
 `tests/gate/pq16_envelope.cpp` 的 `lengths()` 增加了一类长度：每个形状容量上半段（它是同基数最小形状的那一段）上，1/32 倍频程格点的每个均分总长度。
 
-扫描共 133,140 次运行，在 CPU 2–5 上用 86 秒，乘积全部正确。原始记录在 `sweep_dense.jsonl.gz`，形状族的长度段在 `segments_1020.jsonl`。
+扫描共 133,140 次运行，在 CPU 2–5 上用 86 秒，乘积全部正确。原始记录现在是 `docs/proofs/pq16-envelope/sweep.jsonl.gz`，形状族的长度段在 `segments_1020.jsonl`。
 
 - **重新拒掉 6 个形状**，都是在较短长度上正好到 0.25：
   - ct-17u-M3-24576、ct-18u-M5-5120、ct-18u-M7-7168；

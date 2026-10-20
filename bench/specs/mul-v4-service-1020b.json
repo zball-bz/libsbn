@@ -1,0 +1,67 @@
+{
+ "name": "mul-v4-service-1020b",
+ "operations": [
+  "mul",
+  "sqr"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_mul_v4",
+ "impls": {
+  "v4.service": {
+   "lib": "libsbn",
+   "ver": "v4-1020b",
+   "code": "650b0b3eff7d046e",
+   "desc": "libsbn v4 step 2a: above the S tier the route reads the measured tuning tables (a30b852: an+bn picks u52, a PQ16 shape or NTT48 from intervals measured by plan::tune, default blob bench/rules/tuning-2026-10-20.bin; the M tier reaches total 114687 with the admitted balanced 16-bit shapes; short sides by measured bounds) and the dense PQ16 envelope (ed0bdc6, 301 shapes at < 0.25); measured where the route changed (n >= 128)",
+   "min": 128,
+   "max": 131072,
+   "arena": false,
+   "model": [
+    [
+     1,
+     1e-08
+    ],
+    [
+     64,
+     3e-07
+    ],
+    [
+     2048,
+     4e-05
+    ],
+    [
+     24576,
+     0.0014
+    ],
+    [
+     149263,
+     0.012
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1"
+  }
+ ],
+ "grid": {
+  "min": 128,
+  "max": 131072,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "gate": [
+  70,
+  58
+ ],
+ "seed": 20261017,
+ "budget_s": 120,
+ "method_key": "mul-v4-service",
+ "method_budget_s": 120,
+ "tags": [
+  "v4-step2"
+ ]
+}

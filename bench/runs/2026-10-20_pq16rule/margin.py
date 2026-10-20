@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Service time of the measured PQ16 rule under three admission sets, from one set of timings
-(bench/rules/pq16-shapes-2026-10-20.json): the current envelope (capacity lengths, < 0.25), the
-dense sweep (sweep_dense.jsonl.gz: also every 1/32-octave balanced total over the upper half of each
+(pq16-shapes-2026-10-20.json): the current envelope (capacity lengths, < 0.25), the
+dense sweep (docs/proofs/pq16-envelope/sweep.jsonl.gz: also every 1/32-octave balanced total over the upper half of each
 shape's capacity) at < 0.25, and at < 0.125. Family runs: segments_1020.jsonl (pq16shape segments,
 current admission; the stricter sets drop rejected shapes from them). Above each band end the
 service runs NTT48. Prints margin.txt."""
@@ -9,14 +9,14 @@ import collections, gzip, json, math, sys
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-sys.path.insert(0, str(ROOT / 'tools'))
-import gen_pq16_rule as G
+sys.path.insert(0, str(HERE))
+import measured_rule as G
 
-data = json.loads((ROOT / 'bench/rules/pq16-shapes-2026-10-20.json').read_text())
+data = json.loads((HERE / 'pq16-shapes-2026-10-20.json').read_text())
 fam = lambda s: (True, 16, 0, 0) if s == 'classic' else (False, *map(int, s.split('.')))
 segs = [(fam(r['family']), r['lo'], r['hi'], r['shape']) for r in map(json.loads, open(HERE / 'segments_1020.jsonl'))]
 worst, bad = collections.defaultdict(float), set()
-for line in gzip.open(HERE / 'sweep_dense.jsonl.gz', 'rt'):
+for line in gzip.open(ROOT / 'docs/proofs/pq16-envelope/sweep.jsonl.gz', 'rt'):
     r = json.loads(line)
     name = f"{r['recipe']}-{r['bits']}{'b' if r['balanced'] else 'u'}-M{r['M']}-{r['N']}"
     worst[name] = max(worst[name], r['max_error'])

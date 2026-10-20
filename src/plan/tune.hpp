@@ -10,9 +10,12 @@
 //   - u52 and NTT48 on the 1/16-octave grid of totals near their hand-overs (linear between
 //     grid points, made non-decreasing);
 //   - mul only: the small dispatch (u52, or the basecase above the u52 range) for a short side
-//     b on a fixed grid against a longer side a at the first length of each quarter octave.
+//     b on a fixed grid (up to 256, or 64 for the basecase) against a longer side a at the first
+//     length of each quarter octave.
 // Every item is timed in turn: calibrated to sample_ns per sample (at least one call), then
-// `rounds` rounds over all items in rotated order; the median per call counts.
+// `rounds` rounds over all items in rotated order, each sample after one untimed call (the items
+// in between evict the caches; a cold single call misjudged classic PQ16 by up to 15 %, while
+// bh's fresh calls repeat warm); the median per call counts.
 //
 // The intervals: from total 256, keep the choice that is fastest now, or within `tolerance` of
 // the fastest, for as long as it stays so; at each switch take the candidate that stays so
@@ -30,7 +33,7 @@ namespace sbn4::plan {
 
 struct tune_options {
     double sample_ns = 2e4;     // each sample: calls for about this long, at least one
-    unsigned rounds = 7;        // samples per item (at most 15)
+    unsigned rounds = 5;        // samples per item (at most 15)
     double tolerance = 0.015;   // a choice stays while within this fraction of the fastest
 };
 

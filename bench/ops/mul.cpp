@@ -9,7 +9,6 @@
 #include "plan/mul.hpp"
 #include "plan/ntt48.hpp"
 #include "region/region.hpp"
-#include "plan/pq16_rule.hpp"
 #include "core/word.hpp"
 #include <gmp.h>
 #include <algorithm>
@@ -74,8 +73,9 @@ struct Product : Case {
             if (square) sbn4::core::sqr_u52(v.out.words(), v.a.words(), an);
             else sbn4::core::mul_u52(v.out.words(), v.a.words(), an, v.b.words(), bn);
         } else if constexpr (I == Impl::pq16) {
-            // The M-tier fresh call: the O(1) rule, the closed-form scratch, the product.
-            const sbn4::core::pq16_shape s = sbn4::plan::pq16_rule_shape(an, bn);
+            // The M-tier fresh call: the O(1) table lookup, the closed-form scratch, the product.
+            sbn4::core::pq16_shape s{};
+            sbn4::plan::route_mul(an, bn, square, sbn4::plan::default_tuning(), &s);
             const size_t bytes = sbn4::core::pq16_scratch_bytes(s, an, bn);
             sbn4::core::mul_pq16(v.out.words(), v.a.words(), an, square ? v.a.words() : v.b.words(), bn, *tables,
                                  pq16_scratch.data, bytes);
@@ -142,7 +142,8 @@ struct Product : Case {
             } else if (sel.name == "v4.pq16" || sel.name == "v3.pq16") {
                 const bool v3 = sel.name == "v3.pq16";
                 j.batch = v3 ? batch<Impl::v3_pq16> : batch<Impl::pq16>;
-                shape = sbn4::plan::pq16_rule_shape(an, bn);
+                const bool in_m = sbn4::plan::route_mul(an, bn, square, sbn4::plan::default_tuning(), &shape) ==
+                                  sbn4::plan::mul_tier::pq16;
                 const unsigned f[7] = {shape.nfull, shape.branch, shape.radix, shape.centered, unsigned(shape.recipe),
                                        shape.bits, shape.balanced};
                 std::copy(f, f + 7, shape_fields);
@@ -152,9 +153,9 @@ struct Product : Case {
                              ",\"recipe\":" + std::to_string(unsigned(shape.recipe)) + ",\"balanced\":" +
                              std::to_string(int(shape.balanced)) + ",\"table_bytes\":" +
                              std::to_string(sbn4::core::pq16_table_bytes(shape)) + "}";
-                if (an + bn > 49152 || !sbn4::core::pq16_supported(shape, an, bn)) {
+                if (!in_m || !sbn4::core::pq16_supported(shape, an, bn)) {
                     a.status = "unsupported";
-                    a.reason = "outside the PQ16 M band (an+bn <= 49152, admitted shapes)";
+                    a.reason = "the route does not choose PQ16 here (default tuning tables)";
                 } else {
                     a.storage = v3 ? v3_pq16_scratch_bytes(shape_fields, an, bn) : sbn4::core::pq16_scratch_bytes(shape, an, bn);
                 }
