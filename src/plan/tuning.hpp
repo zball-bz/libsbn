@@ -79,7 +79,9 @@ template <class K, class T> inline const T &query_scalar(const key_table<K, T> &
     return t.data[i];
 }
 
-enum class tune_tier : uint8_t { small = 0, u52 = 1, pq16 = 2, ntt48 = 3 };
+// pq16_fold: the shape's minus ring plus mullo, folded (plan/fold.hpp), for totals in the shape's
+// measured fold range (core::pq16_fold_range), past its linear capacity.
+enum class tune_tier : uint8_t { small = 0, u52 = 1, pq16 = 2, ntt48 = 3, pq16_fold = 4 };
 
 // One interval's choice: the tier and, for PQ16, the shape (branch = nfull / radix).
 struct tune_entry {

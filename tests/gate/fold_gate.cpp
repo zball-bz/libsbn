@@ -4,7 +4,11 @@
 // k from 1 to a quarter of c and beyond, in place and not, both representatives of zero for the
 // cyclic residue; P built directly at the residue edges (below the quotient, the largest, 2^(64c)
 // for the negacyclic one); and mullo against the oracle's low
-// half for every k to 300 and some larger, unbalanced and short operands.
+// half for every k to 300 and some larger, unbalanced and short operands; mul_folded on every
+// 9th shape of the fold table and the largest, at its range ends, the ring and past it, split
+// evenly, with the longer operand past the ring, and squares.
+#include "core/pq16.hpp"
+#include "gen/pq16_fold.hpp"
 #include "plan/fold.hpp"
 #include "region/region.hpp"
 #include "support/gate.hpp"
@@ -118,6 +122,28 @@ void direct(size_t c, size_t k, unsigned rcase, unsigned qcase, bool negacyclic)
     }
 }
 
+uint64_t prime_state = 9;
+
+void folded(sbn4::core::pq16_shape s, size_t an, size_t bn, bool square, unsigned pattern) {
+    if (square) bn = an;
+    std::vector<limb> a(an), b(square ? 0 : bn), r(an + bn + 1);
+    fill(a, pattern);
+    if (!square) fill(b, pattern + 1);
+    const limb *bp = square ? a.data() : b.data();
+    r[an + bn] = 0x1234;
+    const size_t used = reg.stack().used();
+    CHECK(sbn4::plan::mul_folded(reg.stack(), r.data(), a.data(), an, bp, bn, s).ok());
+    CHECK(reg.stack().used() == used);
+    bool ok;
+    if (an * bn <= 400 * 400) {
+        std::vector<limb> ref(an + bn);
+        oracle::mul(ref.data(), a.data(), an, bp, bn);
+        ok = !std::memcmp(ref.data(), r.data(), (an + bn) * 8);
+    } else ok = oracle::product_matches(a.data(), an, bp, bn, r.data(), an + bn, 2, prime_state);
+    CHECK_MSG(ok && r[an + bn] == 0x1234, "mul_folded %s-%u%c-M%u-%u %zu x %zu%s", s.recipe == sbn4::core::pq16::Recipe::PfaPQ ? "pfa" : "ct",
+              s.bits, s.balanced ? 'b' : 'u', s.radix, s.nfull, an, bn, square ? " (square)" : "");
+}
+
 }  // namespace
 
 int main() {
@@ -159,6 +185,19 @@ int main() {
         oracle::mul(p.data(), a.data(), a.size(), b.data(), b.size());
         CHECK(sbn4::plan::mullo(reg.stack(), lo.data(), a.data(), a.size(), b.data(), b.size(), k).ok());
         CHECK_MSG(!std::memcmp(lo.data(), p.data(), k * 8), "mullo unbalanced %zu", k);
+    }
+    for (unsigned i = 0; i < sbn4::gen::pq16_fold_count; ++i) {
+        if (i % 9 && i + 1 != sbn4::gen::pq16_fold_count) continue;
+        const auto &w = sbn4::gen::pq16_fold_worst[i];
+        const sbn4::core::pq16_shape s{w.nfull, w.branch, w.radix, false, sbn4::core::pq16::Recipe(w.recipe), w.bits, w.balanced};
+        const size_t c = w.ring;
+        for (size_t t : {size_t(w.lo), c - 1, c, c + 1, c + (w.hi > c ? (w.hi - c) / 2 : 0), size_t(w.hi)}) {
+            if (t < w.lo || t > w.hi) continue;
+            folded(s, t - t / 2, t / 2, false, unsigned(t));
+            if (t > c + 5) folded(s, t - 5, 5, false, unsigned(t) + 1);
+            if (t > c + 1) folded(s, c + 1, t - c - 1, false, unsigned(t) + 2);
+            if (t % 2 == 0) folded(s, t / 2, t / 2, true, unsigned(t) + 3);
+        }
     }
     std::printf("fold_gate: %.2f s\n", gate::seconds() - t0);
     return gate::finish("fold_gate");

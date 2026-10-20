@@ -17,7 +17,7 @@ OUT = ROOT / 'src/gen/tuning_default.hpp'
 RULES = ROOT / 'bench/rules'
 MAGIC, VERSION, HEADER = b'SBN4TUNE', 3, 128
 PAD = {4: 2, 8: 7}
-TIERS = ('small', 'u52', 'pq16', 'ntt48')
+TIERS = ('small', 'u52', 'pq16', 'ntt48', 'pq16_fold')
 MAX = {4: 2 ** 32 - 1, 8: 2 ** 64 - 1}
 
 

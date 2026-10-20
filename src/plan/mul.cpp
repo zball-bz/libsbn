@@ -3,6 +3,7 @@
 #include "core/pq16.hpp"
 #include "core/u52.hpp"
 #include "gen/route_mul.hpp"
+#include "plan/fold.hpp"
 #include "plan/ntt48.hpp"
 #include <cstring>
 #include <utility>
@@ -32,6 +33,9 @@ mul_tier route_mul(size_t an, size_t bn, bool square, const tuning &tu, core::pq
     case tune_tier::pq16:
         if (shape) *shape = tune_shape(e);
         return mul_tier::pq16;
+    case tune_tier::pq16_fold:
+        if (shape) *shape = tune_shape(e);
+        return mul_tier::pq16_fold;
     case tune_tier::ntt48:
         break;
     }
@@ -101,6 +105,11 @@ status mul_routed(frame &stack, core::limb *r, const core::limb *a, size_t an, c
         const size_t sb = core::pq16_scratch_bytes(s, an, bn);
         core::mul_pq16(r, a, an, b, bn, *t, stack.take(sb, 64), sb);
         return ok_status();
+    }
+    case mul_tier::pq16_fold: {
+        uint64_t lo = 0, hi = 0;
+        if (!core::pq16_fold_range(s, lo, hi) || an + bn < lo || an + bn > hi) return mul_ntt48(stack, r, a, an, b, bn, square);
+        return mul_folded(stack, r, a, an, b, bn, s, tu);
     }
     case mul_tier::ntt48:
         return mul_ntt48(stack, r, a, an, b, bn, square);

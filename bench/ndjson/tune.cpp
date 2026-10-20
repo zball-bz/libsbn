@@ -27,9 +27,15 @@ void shape_name(char *out, size_t n, sbn4::core::pq16_shape s) {
 void report(void *, const sbn4::plan::tune_sample &x) {
     using sbn4::plan::tune_kind;
     char ver[64];
-    const char *op = x.kind == tune_kind::small ? "tune-short" : x.square ? "tune-sqr" : "tune-mul";
-    if (x.kind == tune_kind::pq16) shape_name(ver, sizeof ver, x.shape);
-    else std::snprintf(ver, sizeof ver, "%s", x.kind == tune_kind::u52 ? "u52" : x.kind == tune_kind::ntt48 ? "ntt48" : "small");
+    const char *op = x.kind == tune_kind::small ? "tune-short"
+                     : x.kind == tune_kind::mullo ? (x.square ? "tune-sqrlo" : "tune-mullo")
+                     : x.square ? "tune-sqr" : "tune-mul";
+    if (x.kind == tune_kind::pq16 || x.kind == tune_kind::fold) {
+        shape_name(ver, sizeof ver, x.shape);
+        if (x.kind == tune_kind::fold) std::strncat(ver, "-ring", sizeof ver - std::strlen(ver) - 1);
+    } else
+        std::snprintf(ver, sizeof ver, "%s",
+                      x.kind == tune_kind::u52 ? "u52" : x.kind == tune_kind::ntt48 ? "ntt48" : x.kind == tune_kind::mullo ? "fold-c" : "small");
     std::printf("{\"t\":\"m\",\"s\":\"%s.%s\",\"mode\":\"hot\",\"a\":{\"op\":\"%s\",\"lib\":\"libsbn/diag\",\"ver\":\"%s\"},"
                 "\"x\":[%llu,%llu],\"ns\":%.4f,\"clk\":\"wall\",\"reps\":[",
                 op, ver, op, ver, (unsigned long long)x.an, (unsigned long long)x.bn, x.ns);
@@ -61,6 +67,11 @@ void show_route(const char *name, const sbn4::plan::tune_route &r) {
         const auto &e = t.data[i];
         char what[64];
         if (tune_tier(e.tier) == tune_tier::pq16) shape_name(what, sizeof what, sbn4::plan::tune_shape(e));
+        else if (tune_tier(e.tier) == tune_tier::pq16_fold) {
+            char sh[48];
+            shape_name(sh, sizeof sh, sbn4::plan::tune_shape(e));
+            std::snprintf(what, sizeof what, "fold %s (ring %zu)", sh, sbn4::core::pq16_ring_limbs(sbn4::plan::tune_shape(e)));
+        }
         else std::snprintf(what, sizeof what, "%s", tune_tier(e.tier) == tune_tier::u52 ? "u52" : tune_tier(e.tier) == tune_tier::ntt48 ? "ntt48" : "small");
         if (t.key[i] == UINT32_MAX) std::printf("  %8llu ..          %s\n", (unsigned long long)lo, what);
         else std::printf("  %8llu .. %8llu %s\n", (unsigned long long)lo, (unsigned long long)t.key[i], what);
@@ -106,10 +117,11 @@ int main(int argc, char **argv) {
     if (!reg.create(opt).ok()) return 2;
     sbn4::plan::tune_options o;
     if (argc >= 4) o.rounds = unsigned(std::strtoul(argv[3], nullptr, 10));
-    std::printf("{\"t\":\"run\",\"bench\":\"tune\",\"harness\":\"v4-tune-1\",\"dims\":[\"an\",\"bn\"],\"units\":{},"
+    std::printf("{\"t\":\"run\",\"bench\":\"tune\",\"harness\":\"v4-tune-2\",\"dims\":[\"an\",\"bn\"],\"units\":{},"
                 "\"modes\":{\"hot\":\"plan::tune items in turn: PQ16 shapes at capacity (tables prepared then mul_pq16), "
-                "u52 and NTT48 on the 1/16-octave grid, the small dispatch for short sides; %u rounds of about 20 us; "
-                "median ns per call\"}}\n", o.rounds);
+                "fold shapes at their ring (mul_folded, k = 0) and the fold correction C(k) (mullo k x k plus the assembly) "
+                "on the 1/16-octave grid of k, u52 and NTT48 on the 1/16-octave grid, the small dispatch for short sides; "
+                "%u rounds of about 20 us; median ns per call\"}}\n", o.rounds);
     std::vector<uint64_t> out(1 << 16);
     size_t bytes = 0;
     const std::string m = machine();

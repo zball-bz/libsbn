@@ -23,6 +23,14 @@ void fold_bnm1(core::limb *r, const core::limb *R, size_t c, const core::limb *l
 // lo = P mod 2^(64k), 1 <= k < c. Writes P to r[0 .. c + k). r may equal R; lo must not overlap r.
 void fold_bnp1(core::limb *r, const core::limb *R, core::limb top, size_t c, const core::limb *lo, size_t k) noexcept;
 
+// r[0 .. an+bn) = a * b through the minus ring of `shape` (an >= bn): the cyclic product of a
+// (reduced mod 2^(64 ring) - 1 when longer than the ring) and b, plus mullo of the low k = an +
+// bn - ring limbs when the product is longer than the ring, folded. The shape's fold range
+// (core::pq16_fold_range) must contain an + bn. Tables, scratch and the low part come from
+// `stack` (rewound before return). Fails only as mullo does.
+status mul_folded(frame &stack, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
+                  core::pq16_shape shape, const tuning &tu = default_tuning()) noexcept;
+
 // r[0 .. k) = (a * b) mod 2^(64k) for a of an limbs, b of bn limbs (only the low k limbs of each
 // matter). First version: the routed full product of the low parts, low half kept (contract 05
 // will route it on its own table once it has kernels of its own). Fails only as plan::mul does.

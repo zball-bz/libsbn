@@ -17,10 +17,10 @@
 
 namespace sbn4::plan {
 
-enum class mul_tier : uint8_t { basecase = 0, u52 = 1, pq16 = 2, ntt48 = 3 };
+enum class mul_tier : uint8_t { basecase = 0, u52 = 1, pq16 = 2, ntt48 = 3, pq16_fold = 4 };
 
-// a*b with an >= 1, bn >= 1; square: b == a, bn == an. For the PQ16 tier, *shape (when given)
-// receives the table's shape.
+// a*b with an >= 1, bn >= 1; square: b == a, bn == an. For the PQ16 tiers (linear or folded),
+// *shape (when given) receives the table's shape.
 mul_tier route_mul(size_t an, size_t bn, bool square, const tuning &tu = default_tuning(),
                    core::pq16_shape *shape = nullptr) noexcept;
 

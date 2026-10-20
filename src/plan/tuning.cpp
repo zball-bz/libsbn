@@ -2,6 +2,7 @@
 #include "plan/tuning.hpp"
 #include "core/u52.hpp"
 #include "gen/pq16_envelope.hpp"
+#include "gen/pq16_fold.hpp"
 #include "gen/tuning_default.hpp"
 #include <cstring>
 #include <fcntl.h>
@@ -123,7 +124,7 @@ bool check_route(const tune_route &r, bool square) {
     const auto &t = r.total;
     for (uint32_t i = 0; i < t.count; ++i) {
         const tune_entry &e = t.data[i];
-        const uint64_t top = t.key[i];
+        const uint64_t top = t.key[i], first = i ? uint64_t(t.key[i - 1]) + 1 : r.first_total;
         const bool open = t.key[i] == UINT32_MAX;
         switch (tune_tier(e.tier)) {
         case tune_tier::small:
@@ -138,6 +139,11 @@ bool check_route(const tune_route &r, bool square) {
             break;
         case tune_tier::ntt48:
             break;
+        case tune_tier::pq16_fold: {   // the interval within the fold range: every split runs (fold.hpp)
+            uint64_t lo = 0, hi = 0;
+            if (open || !admitted(e) || !core::pq16_fold_range(tune_shape(e), lo, hi) || first < lo || top > hi) return false;
+            break;
+        }
         default:
             return false;
         }
@@ -185,12 +191,18 @@ uint64_t tuning_vocabulary() noexcept {
     auto mix = [&](uint64_t x) {
         for (int i = 0; i < 8; ++i) h = (h ^ ((x >> (8 * i)) & 0xff)) * 0x100000001b3ull;
     };
-    mix(1);   // the vocabulary's own schema (the blob format has its own version)
+    mix(2);   // the vocabulary's own schema (the blob format has its own version); 2: fold ranges
     mix(core::u52_max_limbs);
     for (unsigned i = 0; i < gen::pq16_envelope_count; ++i) {
         const auto &a = gen::pq16_envelope_worst[i];
         mix(a.nfull);
         mix(uint64_t(a.radix) | uint64_t(a.recipe) << 8 | uint64_t(a.bits) << 16 | uint64_t(a.balanced) << 24);
+    }
+    for (unsigned i = 0; i < gen::pq16_fold_count; ++i) {
+        const auto &a = gen::pq16_fold_worst[i];
+        mix(a.nfull);
+        mix(uint64_t(a.radix) | uint64_t(a.recipe) << 8 | uint64_t(a.bits) << 16 | uint64_t(a.balanced) << 24);
+        mix(uint64_t(a.lo) | uint64_t(a.hi) << 32);
     }
     return h;
 }

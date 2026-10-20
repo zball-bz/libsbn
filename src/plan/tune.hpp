@@ -9,6 +9,11 @@
 //     2026-10-20), so the PQ16 cost is a step function of the total;
 //   - u52 and NTT48 on the 1/16-octave grid of totals near their hand-overs (linear between
 //     grid points, made non-decreasing);
+//   - every PQ16 shape with a fold range (core::pq16_fold_range) at its ring (k = 0: the cyclic
+//     product alone), and the fold correction C(k), mullo of k x k plus the assembly, on the
+//     1/16-octave grid of k up to the largest fold reach (linear between grid points, made
+//     non-decreasing): owner 2026-10-20, C(k) does not depend on the transform, so the folded
+//     cost of a shape at total t is its ring time plus C(t - ring) (the fold candidates);
 //   - mul only: the small dispatch (u52, or the basecase above the u52 range) for a short side
 //     b on a fixed grid (up to 256, or 64 for the basecase) against a longer side a at the first
 //     length of each quarter octave.
@@ -37,13 +42,13 @@ struct tune_options {
     double tolerance = 0.015;   // a choice stays while within this fraction of the fastest
 };
 
-enum class tune_kind : uint8_t { pq16 = 0, u52 = 1, ntt48 = 2, small = 3 };
+enum class tune_kind : uint8_t { pq16 = 0, u52 = 1, ntt48 = 2, small = 3, fold = 4, mullo = 5 };
 
 struct tune_sample {
     bool square;
     tune_kind kind;
     uint64_t an, bn;
-    core::pq16_shape shape;   // pq16 only
+    core::pq16_shape shape;   // pq16 and fold (mullo: an = bn = k)
     double ns;                // median ns per call
     const double *reps;       // the samples, ns per call
     unsigned nreps;

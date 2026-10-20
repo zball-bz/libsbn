@@ -106,6 +106,10 @@ int main() {
             const auto t = sbn4::plan::route_mul(an, bn, false, sbn4::plan::default_tuning(), &s);
             if (t == sbn4::plan::mul_tier::u52) CHECK(an <= sbn4::core::u52_max_limbs && bn <= sbn4::core::u52_max_limbs);
             if (t == sbn4::plan::mul_tier::pq16) CHECK_MSG(sbn4::core::pq16_supported(s, an, bn), "%zu x %zu", an, bn);
+            if (t == sbn4::plan::mul_tier::pq16_fold) {
+                uint64_t lo = 0, hi = 0;
+                CHECK_MSG(sbn4::core::pq16_fold_range(s, lo, hi) && an + bn >= lo && an + bn <= hi, "fold %zu x %zu", an, bn);
+            }
         }
     std::printf("mul_gate: %.2f s\n", gate::seconds() - t0);
     return gate::finish("mul_gate");

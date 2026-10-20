@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include "plan/fold.hpp"
+#include "common/check.hpp"
 #include "plan/mul.hpp"
 #include <algorithm>
 #include <cstring>
@@ -33,6 +34,41 @@ void fold_bnp1(limb *r, const limb *R, limb top, size_t c, const limb *lo, size_
     if (r != R) std::memcpy(r + k, R + k, (c - k) * sizeof(limb));
     carry = core::add_1(r + k, c - k, carry);
     core::add_1(q, k, carry + top);
+}
+
+status mul_folded(frame &stack, limb *r, const limb *a, size_t an, const limb *b, size_t bn, core::pq16_shape shape,
+                  const tuning &tu) noexcept {
+    const bool square = a == b && an == bn;
+    const size_t c = core::pq16_ring_limbs(shape), t = an + bn, k = t > c ? t - c : 0;
+    SBN4_REQUIRE(an >= bn && k < c && k < an, "fold geometry");
+    frame_scope scope(stack);
+    limb *lo = k ? stack.take<limb>(k) : nullptr;
+    if (k) {   // first, so its temporaries are gone before the ring product's
+        const status s = mullo(stack, lo, a, an, b, bn, k, tu);
+        if (!s.ok()) return s;
+    }
+    const limb *x = a;
+    size_t xn = an;
+    if (an > c) {   // a mod 2^(64c) - 1 (an - c < c: the product is at most 5/4 of the ring)
+        limb *w = stack.take<limb>(c);
+        limb carry = core::add_n(w, a, a + c, an - c);
+        std::memcpy(w + (an - c), a + (an - c), (c - (an - c)) * sizeof(limb));
+        carry = core::add_1(w + (an - c), c - (an - c), carry);
+        while (carry) carry = core::add_1(w, c, carry);
+        x = w;
+        xn = c;
+    }
+    const size_t tb = core::pq16_table_bytes(shape), sb = core::pq16_cyclic_scratch_bytes(shape);
+    frame tables(stack.take(tb, 128), tb);
+    const auto *pt = core::pq16_prepare(tables, shape);
+    limb *R = t >= c ? r : stack.take<limb>(c);
+    core::mul_pq16_cyclic(R, x, xn, square ? x : b, square ? xn : bn, *pt, stack.take(sb, 64), sb);
+    if (!k) {
+        if (R != r) std::memcpy(r, R, t * sizeof(limb));   // the high ring limbs are zero
+        return ok_status();
+    }
+    fold_bnm1(r, r, c, lo, k);
+    return ok_status();
 }
 
 status mullo(frame &stack, limb *r, const limb *a, size_t an, const limb *b, size_t bn, size_t k, const tuning &tu) noexcept {
