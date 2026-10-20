@@ -1,0 +1,56 @@
+{
+ "adapter": "yc_mul",
+ "transport": "yc-gdb",
+ "executable": "perf_yc_mul.so",
+ "binary_sha256": "d25649adeebefb2f100ebc2af426c1be4a135e5cca4adc2adca6e20dcb09cfa1",
+ "external": {
+  "binary": "/home/dev/Downloads/y-cruncher v0.8.7.9547-dynamic/Binaries/24-ZN5 ~ Komari",
+  "sha256": "828c5e5ac08b610eeb5f2aeaa9b939b96d2e44f2681a79f5bec7495cf28fbb23"
+ },
+ "launcher_sha256": "744e104bbd634060845978637755c300b9a0275b71b680af74fa7ff51d6e740f",
+ "gdb_sha256": "c6980e18df9e3db04ac433cd7a7e7ff0ce81f4faf31a85262cfe898ac433234d",
+ "library_sha256": null,
+ "built_from": {
+  "source": {
+   "path": "bench/runs/2026-10-21_yc_mul/yc_mul.cpp",
+   "sha256": "16330e3ece19be875e67381e025fc66fbda1cda268a8224d94bc649c9fe2a9b7"
+  },
+  "objects": {
+   "/home/dev/bigint/libsbn_v3-u52/experiments/results/libsbn_bench_2026-10-17/build/int/harness/harness_gate_pic.o": "66a597e1d868dbc3771fe02a1a60906009b0932cfebb7651925880e031f63a07",
+   "/home/dev/bigint/libsbn_v3-u52/experiments/results/libsbn_bench_2026-10-17/build/int/harness/allocation_watch_pic.o": "fb996d69d937d56eb5e7509efce97af9d758f385f78e083dbdaff55bc261700f"
+  },
+  "perf_hpp": {
+   "path": "/home/dev/bigint/libsbn_v3/experiments/bench/common/perf.hpp",
+   "sha256": "89fb2ec35a4a139a64182003f7131ff5d4b31bdbbf38488a171671ba1c66b737"
+  },
+  "compile": [
+   "clang++",
+   "-O2",
+   "-g",
+   "-Wall",
+   "-Wextra",
+   "-Werror",
+   "-I/home/dev/bigint/libsbn_v3/include",
+   "-march=x86-64-v3",
+   "-madx",
+   "-fPIC",
+   "-std=c++20",
+   "-fno-exceptions",
+   "-fno-rtti",
+   "-I/home/dev/bigint/libsbn_v3/experiments/bench/common"
+  ],
+  "built_at": "2026-10-21 00:15:18",
+  "how": "bench/runs/2026-10-21_yc_mul/build.py: adapter compiled with the perf_yc_divrem.so flags, linked with the 2026-10-17 perfrun-v2 harness objects (relink_gate.py yc_cmd)"
+ },
+ "harness_source": {
+  "path": "/home/dev/bigint/libsbn_v3-u52/experiments/results/libsbn_bench_2026-10-17/build/int/harness/harness_gate.cpp",
+  "sha256": "7ba1b60c6163e1a8fe8c2c76c273397d7d03cfdf0b9f9c40f4d90cac68935423",
+  "orig": {
+   "path": "/home/dev/bigint/libsbn_v3/experiments/bench/common/harness.cpp",
+   "sha256": "1cbfd9e3a430d8ddfdea9647aa0459e7125e6e1732d37748ab14eb5ac123b320"
+  },
+  "gate": "per sample: Tctl > SBN_PERF_GATE_TEMP (70) -> wait to SBN_PERF_GATE_COOL (58)"
+ },
+ "v2": true,
+ "note": "unstripped helper .so (gdb needs its debug types for yc_root_recipe); launcher/gdb script copied unchanged from the 2026-10-17 yc_divrem driver"
+}
