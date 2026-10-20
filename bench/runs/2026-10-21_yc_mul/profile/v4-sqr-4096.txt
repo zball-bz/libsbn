@@ -1,0 +1,13 @@
+{"kind":"loop","op":"sqr","n":4096,"calls":70720,"ns_per_call":28280.7}
+    17.47%  [.] sbn4::core::pq16::q_ileaf_group(double*, unsigned int, unsigned int, sbn4::core::pq16::pq16_plan const*)
+    16.26%  [.] sbn4::core::pq16::pq16_leaf_run(double*, unsigned int, unsigned int, sbn4::core::pq16::pq16_plan const*)
+    15.75%  [.] sbn4::core::pq16::pq16_inv_rec(double*, unsigned int, sbn4::core::pq16::pq16_shape const*, unsigned int, unsigned int, sbn4::core::pq16::pq16_plan const*)
+    15.20%  [.] sbn4::core::pq16::pq16_fwd_rec(double*, unsigned int, sbn4::core::pq16::pq16_shape const*, unsigned int, unsigned int, sbn4::core::pq16::pq16_plan const*)
+    14.73%  [.] sbn4::core::pq16::pq16_conv_emit(unsigned long*, long, double*, double const*, unsigned int, unsigned int, unsigned int, int, sbn4::core::pq16::pq16_plan*)
+    11.65%  [.] sbn4::core::pq16::pq16_pointwise_ileaves(double*, double*, unsigned int, double, unsigned int, sbn4::core::pq16::pq16_plan const*)
+     8.53%  [.] sbn4::core::pq16::pq16_input_stage_w(double*, unsigned long const*, long, unsigned int, sbn4::core::pq16::pq16_plan const*, sbn4::core::pq16::sbn_team*, int)
+     0.10%  [.] sbn4::core::pq16::pq16_build_tw22(sbn4::core::pq16::pq16_plan*, unsigned int)
+     0.06%  [.] sbn4::plan::route_mul(unsigned long, unsigned long, bool, sbn4::plan::tuning const&, sbn4::core::pq16::Shape*)
+     0.05%  [.] sbn4::core::pq16::prepare(sbn4::frame&, sbn4::core::pq16::Shape)
+     0.04%  [.] sbn4::plan::mul_routed(sbn4::frame&, unsigned long*, unsigned long const*, unsigned long, unsigned long const*, unsigned long, sbn4::plan::tuning const&)
+     0.03%  [.] sbn4::core::pq16::table_bytes(sbn4::core::pq16::Shape)

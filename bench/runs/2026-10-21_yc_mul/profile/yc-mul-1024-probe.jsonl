@@ -1,0 +1,8 @@
+{"kind":"ctx","workers":1}
+{"kind":"list","max_words":50,"object":"0x129a410","vtable":"0x110e9a8","plan":"0xad0810","square":"0xad0860","multiply":"0xad08c0"}
+{"kind":"list","max_words":15232,"object":"0x129a590","vtable":"0x1088c00","plan":"0x55d9f0","square":"0x55e260","multiply":"0x55e570"}
+{"kind":"list","max_words":3092376453120,"object":"0x129a5b8","vtable":"0x11446a8","plan":"0xb304f0","square":"0x55e260","multiply":"0x55e570"}
+{"kind":"list","max_words":11258999068426240,"object":"0x129a618","vtable":"0x10fad38","plan":"0x786fd0","square":"0x55e260","multiply":"0x55e570"}
+{"kind":"plan","words":2048,"object":"0x129a590","plan":["0x108a250","0x1","0x20000","0x10480","0x2200","0xd00000001","0x10","0x1298138","0x1298458","0x40000000a","0x11","0x80","0x82","0","0","0"]}
+{"kind":"loop","op":"mul","n":1024,"calls":209472,"ns_per_call":9548.4,"pool_bytes":172032}
+{"kind":"end","status":"done"}

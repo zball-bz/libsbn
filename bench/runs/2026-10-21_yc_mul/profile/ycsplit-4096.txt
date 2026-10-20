@@ -1,0 +1,12 @@
+mul n=4096: 42787 ns/call, 10018 samples (19 outside the function table)
+  butterflies         67.9%    29073 ns   0x60c2d0+3186 8.3%, 0x610d50+1770 7.5%, 0x60b6b0+3102 6.6%, 0x57ecd0+2646 5.9%
+  first stage (int)   14.7%     6300 ns   0x610620+1840 14.7%
+  output conversion   11.0%     4707 ns   0x5d42d0+5072 11.0%
+  integer only         5.2%     2221 ns   0x5d40a0+546 3.5%, 0x105a0c0+4295 1.6%, 0x5d3270+373 0.0%
+  scalar / other       0.9%      406 ns   0x5cdf70+1385 0.5%, 0x730020+272 0.1%, 0x41ac10+71 0.1%, 0x5cca60+701 0.1%
+sqr n=4096: 26174 ns/call, 10020 samples (20 outside the function table)
+  butterflies         70.5%    18458 ns   0x602fa0+3120 12.1%, 0x602450+2896 10.7%, 0x57ecd0+2646 8.9%, 0x610d50+1770 8.3%
+  output conversion   16.6%     4352 ns   0x5d42d0+5072 16.6%
+  first stage (int)    8.8%     2307 ns   0x610620+1840 8.8%
+  integer only         3.0%      778 ns   0x5d40a0+546 1.8%, 0x105a0c0+4295 1.1%, 0x5d3270+373 0.0%
+  scalar / other       0.9%      227 ns   0x5cd560+1181 0.5%, 0x5d3410+13 0.1%, 0x72fbb0+150 0.1%, 0x5d3450+751 0.0%

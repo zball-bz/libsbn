@@ -1,0 +1,38 @@
+[
+{
+"kind": "list",
+"max_words": 50,
+"object": "0x129a410",
+"vtable": "0x110e9a8",
+"plan": "0xad0810",
+"square": "0xad0860",
+"multiply": "0xad08c0"
+},
+{
+"kind": "list",
+"max_words": 15232,
+"object": "0x129a590",
+"vtable": "0x1088c00",
+"plan": "0x55d9f0",
+"square": "0x55e260",
+"multiply": "0x55e570"
+},
+{
+"kind": "list",
+"max_words": 3092376453120,
+"object": "0x129a5b8",
+"vtable": "0x11446a8",
+"plan": "0xb304f0",
+"square": "0x55e260",
+"multiply": "0x55e570"
+},
+{
+"kind": "list",
+"max_words": 11258999068426240,
+"object": "0x129a618",
+"vtable": "0x10fad38",
+"plan": "0x786fd0",
+"square": "0x55e260",
+"multiply": "0x55e570"
+}
+]
