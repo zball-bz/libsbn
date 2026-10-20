@@ -13,3 +13,4 @@ dee75f5 Pin the page offsets of PQ16 tables and spectra (K8a)
 b970f5d Balanced 16-bit wide codec: shift decode, dword pack, per-group input (K4)
 a78dbc5 Balanced 16-bit emit in the classic packed layouts (K4b)
 28ba455 Withdraw K4's per-group odd-radix input
+ae350fe Drop the unreachable unsigned 16-bit wide ring
