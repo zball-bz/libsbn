@@ -22,6 +22,10 @@ using pq16_family = pq16::Family;
 // True if the shape runs a linear an x bn product within its numerical envelope.
 bool pq16_supported(pq16_shape, size_t an, size_t bn) noexcept;
 
+// True if the code runs the shape for an x bn at all, admitted or not. Offline only: envelope
+// and codec studies (bench/ndjson/pq16shape.cpp), never the runtime path.
+bool pq16_code_supported(pq16_shape, size_t an, size_t bn) noexcept;
+
 // Bytes pq16_prepare takes from the tables frame for this shape (beyond the published,
 // build-time root bank in .rodata).
 size_t pq16_table_bytes(pq16_shape) noexcept;

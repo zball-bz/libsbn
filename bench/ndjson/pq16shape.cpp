@@ -7,6 +7,9 @@
 //   pq16shape run <lo> <hi>    time the measured totals in [lo, hi]
 //   pq16shape segments [max]   per family, the runs of totals with the same shape (no timing)
 //   pq16shape totals [max]     the measured totals (no timing)
+//   pq16shape codec <lo> <hi>  the codec curves: mul n x n for n on the 1/16-octave grid 128..57344
+//                              within [lo, hi]; per digit width 16..20, unsigned and balanced, per radix
+//                              and recipe the smallest shape the code supports (admitted or not)
 // Measured totals: the 1/16-octave grid from 256, and both ends of every family's run of one
 // shape (so the rule's interpolation has a measured point at each end of every run).
 // Mode hot: per total and op, every candidate is checked against the first candidate's output,
@@ -222,6 +225,70 @@ bool point(uint64_t total, bool square) {
     return true;
 }
 
+// Per digit width and codec, radix and recipe: the smallest shape the code supports for n x n
+// (tests/gate/pq16_envelope.cpp codec_shapes(), the same enumeration).
+std::vector<pq16_shape> codec_shapes(size_t n) {
+    std::vector<pq16_shape> out;
+    for (unsigned bits = 16; bits <= 20; ++bits)
+        for (bool bal : {false, true})
+            for (unsigned m : {1u, 3u, 5u, 7u})
+                for (Recipe r : {Recipe::PfaPQ, Recipe::CooleyTukeyPQ, Recipe::RightAngle})
+                    for (unsigned b = 64; b <= (1u << 18); b *= 2) {
+                        const pq16_shape s{m * b, b, m, false, r, bits, bal};
+                        if (sbn4::core::pq16_code_supported(s, n, n)) { out.push_back(s); break; }
+                    }
+    return out;
+}
+
+std::vector<size_t> codec_grid() {
+    std::set<size_t> g;
+    for (unsigned j = 0;; ++j) {
+        const size_t n = size_t(std::llround(128 * std::exp2(j / 16.0)));
+        if (n > default_max / 2) break;
+        g.insert(n);
+    }
+    g.insert(default_max / 2);
+    return {g.begin(), g.end()};
+}
+
+bool codec_point(size_t n) {
+    std::vector<candidate> cs;
+    for (const auto &s : codec_shapes(n)) cs.emplace_back(shape_name(s), candidate::pq16, s);
+    if (cs.empty()) return true;
+    for (size_t i = 0; i < cs.size(); ++i) {
+        std::fill(R, R + 2 * n, limb(0x5555));
+        call(cs[i], n, n, false);
+        if (i == 0) R0.assign(R, R + 2 * n);
+        else if (std::memcmp(R0.data(), R, 2 * n * 8)) {
+            std::fprintf(stderr, "pq16shape codec: %s differs from %s at n %zu\n", cs[i].name.c_str(), cs[0].name.c_str(), n);
+            return false;
+        }
+    }
+    for (auto &c : cs) {
+        const double t0 = now_ns();
+        call(c, n, n, false);
+        c.k = std::max<size_t>(1, size_t(2e4 / std::max(now_ns() - t0, 1.0)));
+    }
+    for (int round = 0; round < 7; ++round)
+        for (size_t j = 0; j < cs.size(); ++j) {
+            auto &c = cs[(j + size_t(round) * 5) % cs.size()];
+            const double s = now_ns();
+            for (size_t i = 0; i < c.k; ++i) call(c, n, n, false);
+            c.reps.push_back((now_ns() - s) / double(c.k));
+        }
+    for (auto &c : cs) {
+        std::vector<double> s = c.reps;
+        std::sort(s.begin(), s.end());
+        std::printf("{\"t\":\"m\",\"s\":\"pq16codec.%s\",\"mode\":\"hot\",\"a\":{\"op\":\"pq16codec\",\"lib\":\"libsbn/diag\","
+                    "\"ver\":\"%s\"},\"x\":[%zu],\"ns\":%.4f,\"clk\":\"wall\",\"k\":%zu,\"reps\":[",
+                    c.name.c_str(), c.name.c_str(), n, s[3], c.k);
+        for (size_t i = 0; i < c.reps.size(); ++i) std::printf("%s%.4f", i ? "," : "", c.reps[i]);
+        std::printf("]}\n");
+    }
+    std::fflush(stdout);
+    return true;
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -232,8 +299,9 @@ int main(int argc, char **argv) {
         else for (uint64_t t : totals(max)) std::printf("%llu\n", (unsigned long long)t);
         return 0;
     }
-    if (std::strcmp(mode, "run") || argc < 4) {
-        std::fprintf(stderr, "usage: pq16shape run <lo> <hi> | segments [max] | totals [max]\n");
+    const bool codec = !std::strcmp(mode, "codec");
+    if ((std::strcmp(mode, "run") && !codec) || argc < 4) {
+        std::fprintf(stderr, "usage: pq16shape run <lo> <hi> | codec <lo> <hi> | segments [max] | totals [max]\n");
         return 2;
     }
     const uint64_t lo = std::strtoull(argv[2], nullptr, 10), hi = std::strtoull(argv[3], nullptr, 10);
@@ -246,6 +314,15 @@ int main(int argc, char **argv) {
     B = static_cast<limb *>(std::aligned_alloc(64, words * 8));
     R = static_cast<limb *>(std::aligned_alloc(64, 2 * words * 8));
     for (size_t i = 0; i < words; ++i) A[i] = next(), B[i] = next();
+    if (codec) {
+        std::printf("{\"t\":\"run\",\"bench\":\"pq16codec\",\"harness\":\"v4-pq16codec-1\",\"dims\":[\"n\"],\"units\":{},"
+                    "\"modes\":{\"hot\":\"mul n x n, tables prepared then mul_pq16 per call, one operand set; per n every "
+                    "codec shape in 7 rotated rounds of about 20 us; median ns per call\"}}\n");
+        for (size_t n : codec_grid())
+            if (n >= lo && n <= hi && !codec_point(n)) return 1;
+        std::printf("{\"t\":\"end\"}\n");
+        return 0;
+    }
     std::printf("{\"t\":\"run\",\"bench\":\"pq16shape\",\"harness\":\"v4-pq16shape-1\",\"dims\":[\"total\"],\"units\":{},"
                 "\"modes\":{\"hot\":\"tables prepared then mul_pq16 per call (NTT48: query, prepare, execute), one "
                 "operand set; per total every candidate in 7 rotated rounds of about 20 us; median ns per call\"}}\n");

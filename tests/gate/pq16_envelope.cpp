@@ -7,6 +7,10 @@
 //
 //   pq16_envelope --sweep [first last]  every candidate shape; one JSON line per run
 //   pq16_envelope --shapes              the candidate shapes, one per line
+//   pq16_envelope --grid [first last]   the codec curves: n x n on the 1/16-octave grid 128..57344
+//                                       (indices first..last), per digit width 16..20, unsigned and
+//                                       balanced, radix and recipe the smallest shape the code supports
+//                                       (admitted or not; bench/ndjson/pq16shape.cpp codec mode times them)
 //   pq16_envelope                       gate: the admitted shapes (src/gen/pq16_envelope.hpp)
 //                                       on their worst recorded patterns, within 5 s
 // Admission rule: worst error < 0.25 over every run of the shape (v3's rule, applied strictly).
@@ -142,9 +146,12 @@ run_result run(pq16_shape s, size_t an, size_t bn, unsigned pattern) {
 
 const char *recipe_name(Recipe r) { return r == Recipe::PfaPQ ? "pfa" : r == Recipe::CooleyTukeyPQ ? "ct" : "rac"; }
 
-// The lengths that load a shape to its capacity (where the error is largest), each kept only
-// if the shape supports it: per-operand capacity and one and two limbs short, the exact
-// capacity with complete top digits, and the unbalanced 2an-1 x 1.
+// The lengths of a shape, each kept only if the shape supports it: per-operand capacity and one
+// and two limbs short, the exact capacity with complete top digits, the unbalanced 2an-1 x 1,
+// and (2026-10-20) every balanced total on the 1/32-octave grid over the upper half of the
+// capacity, the range where the shape is the smallest of its radix. The error is not largest at
+// capacity: the codec curves (--grid) found 84 admitted shapes with a larger error at a shorter
+// length, three of them at 0.25.
 std::vector<std::pair<size_t, size_t>> lengths(pq16_shape s) {
     std::vector<std::pair<size_t, size_t>> out;
     const size_t N = s.nfull, B = s.bits;
@@ -164,6 +171,10 @@ std::vector<std::pair<size_t, size_t>> lengths(pq16_shape s) {
     }
     add(2 * cap - 1, 1);
     add(2 * cap - 3, 1);
+    for (unsigned j = 0; j <= 32; ++j) {
+        const size_t total = size_t(std::llround(double(cap) * std::exp2(j / 32.0)));
+        add(total - total / 2, total / 2);
+    }
     std::sort(out.begin(), out.end());
     out.erase(std::unique(out.begin(), out.end()), out.end());
     return out;
@@ -225,6 +236,41 @@ int sweep(size_t first, size_t last) {
     return 0;
 }
 
+// The codec curves' shapes (bench/ndjson/pq16shape.cpp codec_shapes(), the same enumeration).
+std::vector<pq16_shape> codec_shapes(size_t n) {
+    std::vector<pq16_shape> out;
+    for (unsigned bits = 16; bits <= 20; ++bits)
+        for (bool bal : {false, true})
+            for (unsigned m : {1u, 3u, 5u, 7u})
+                for (Recipe r : {Recipe::PfaPQ, Recipe::CooleyTukeyPQ, Recipe::RightAngle})
+                    for (unsigned b = 64; b <= (1u << 18); b *= 2) {
+                        const pq16_shape s{m * b, b, m, false, r, bits, bal};
+                        if (sbn4::core::pq16::supported(s, n, n, 1)) { out.push_back(s); break; }
+                    }
+    return out;
+}
+
+int grid(size_t first, size_t last) {
+    std::vector<size_t> g;
+    for (unsigned j = 0;; ++j) {
+        const size_t n = size_t(std::llround(128 * std::exp2(j / 16.0)));
+        if (n > 57344) break;
+        if (g.empty() || g.back() != n) g.push_back(n);
+    }
+    if (g.back() != 57344) g.push_back(57344);
+    for (size_t i = first; i < g.size() && i <= last; ++i)
+        for (const auto &s : codec_shapes(g[i]))
+            for (unsigned p = 0; p < 12; ++p) {
+                const run_result r = run(s, g[i], g[i], p);
+                std::printf("{\"n\":%zu,", g[i]);
+                print_shape(s);
+                std::printf(",\"pattern\":%u,\"max_error\":%.17g,\"bad\":%zu,\"missing\":%zu,\"extra\":%zu,\"equal\":%s}\n", p,
+                            r.worst, r.bad, r.missing, r.extra, r.equal ? "true" : "false");
+                std::fflush(stdout);
+            }
+    return 0;
+}
+
 }  // namespace
 
 static void observe_pairs(size_t limb, const double *o0, const double *o1) {
@@ -244,6 +290,8 @@ int main(int argc, char **argv) {
         }
         return 0;
     }
+    if (argc >= 2 && !std::strcmp(argv[1], "--grid"))
+        return grid(argc >= 3 ? std::strtoull(argv[2], nullptr, 10) : 0, argc >= 4 ? std::strtoull(argv[3], nullptr, 10) : SIZE_MAX);
     if (argc >= 2 && !std::strcmp(argv[1], "--sweep"))
         return sweep(argc >= 3 ? std::strtoull(argv[2], nullptr, 10) : 0,
                      argc >= 4 ? std::strtoull(argv[3], nullptr, 10) : SIZE_MAX);

@@ -1,0 +1,42 @@
+current: 308 shapes, 79 runs, band end 114687, rule against the fastest family per total: geomean 1.0002, worst 1.019
+dense<0.25: 302 shapes, 82 runs, band end 114687, rule against the fastest family per total: geomean 1.0002, worst 1.019
+dense<0.125: 254 shapes, 83 runs, band end 65535, rule against the fastest family per total: geomean 1.0003, worst 1.019
+== dense<0.25 / service now
+   256-1023 mul: geomean 0.980, range 0.925-1.008
+   256-1023 sqr: geomean 0.991, range 0.930-1.021
+   1024-4095 mul: geomean 0.987, range 0.930-1.207
+   1024-4095 sqr: geomean 0.998, range 0.943-1.136
+   4096-16383 mul: geomean 0.995, range 0.952-1.108
+   4096-16383 sqr: geomean 0.997, range 0.964-1.082
+   16384-49152 mul: geomean 1.041, range 1.000-1.282
+   16384-49152 sqr: geomean 1.034, range 1.000-1.280
+   49153-65535 mul: geomean 0.727, range 0.678-0.810
+   49153-65535 sqr: geomean 0.652, range 0.594-0.738
+   65536-114687 mul: geomean 0.762, range 0.677-0.857
+   65536-114687 sqr: geomean 0.677, range 0.605-0.769
+== dense<0.125 / service now
+   256-1023 mul: geomean 1.009, range 0.943-1.222
+   256-1023 sqr: geomean 1.017, range 0.946-1.185
+   1024-4095 mul: geomean 1.006, range 0.930-1.207
+   1024-4095 sqr: geomean 1.009, range 0.981-1.168
+   4096-16383 mul: geomean 1.004, range 0.952-1.246
+   4096-16383 sqr: geomean 1.003, range 0.964-1.196
+   16384-49152 mul: geomean 1.076, range 1.000-1.487
+   16384-49152 sqr: geomean 1.076, range 1.000-1.461
+   49153-65535 mul: geomean 0.727, range 0.678-0.810
+   49153-65535 sqr: geomean 0.652, range 0.594-0.738
+   65536-114687 mul: geomean 1.000, range 1.000-1.000
+   65536-114687 sqr: geomean 1.000, range 1.000-1.000
+== dense<0.125 / dense<0.25
+   256-1023 mul: geomean 1.029, range 0.977-1.222
+   256-1023 sqr: geomean 1.026, range 0.980-1.185
+   1024-4095 mul: geomean 1.019, range 0.998-1.185
+   1024-4095 sqr: geomean 1.011, range 0.990-1.168
+   4096-16383 mul: geomean 1.008, range 0.987-1.246
+   4096-16383 sqr: geomean 1.007, range 0.990-1.196
+   16384-49152 mul: geomean 1.033, range 1.000-1.487
+   16384-49152 sqr: geomean 1.040, range 1.000-1.461
+   49153-65535 mul: geomean 1.000, range 1.000-1.000
+   49153-65535 sqr: geomean 1.000, range 1.000-1.000
+   65536-114687 mul: geomean 1.312, range 1.167-1.478
+   65536-114687 sqr: geomean 1.476, range 1.301-1.654

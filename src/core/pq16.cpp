@@ -328,6 +328,7 @@ static Family search_family(size_t an, size_t bn, bool square) noexcept {
 namespace sbn4::core {
 
 bool pq16_supported(pq16_shape s, size_t an, size_t bn) noexcept { return pq16::supported(s, an, bn, 1) && pq16::admitted(s); }
+bool pq16_code_supported(pq16_shape s, size_t an, size_t bn) noexcept { return pq16::supported(s, an, bn, 1); }
 
 size_t pq16_table_bytes(pq16_shape s) noexcept { return pq16::table_bytes(s); }
 
