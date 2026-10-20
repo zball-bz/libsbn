@@ -45,6 +45,7 @@ struct item {
     double reps[max_rounds];
     double ns;
     mullo_entry lo;   // mullo: the method at the top (an = bn = k)
+    uint8_t role;     // fold: 0 just past the ring, 1 the in-place probe an eighth of a ring past it
 };
 
 struct buffers {
@@ -172,7 +173,8 @@ struct interval {
     uint64_t last;
     tune_entry e;
     double pq_ns;    // pq16: the shape's time; pq16_fold: its ring time
-    uint64_t ring;   // pq16_fold: the ring (the cost at t adds C(t - ring))
+    uint64_t ring;   // pq16_fold: the ring (the cost at t adds C(t - ring) and pen past it)
+    double pen;
 };
 
 struct built {
@@ -278,6 +280,7 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
         uint64_t lo, hi, ring;
         double ns;
         tune_entry e;
+        double pen;   // the in-place excess past the ring over ring time + C(k), from the probe
     };
     fold_c *fc = stack.take<fold_c>(n_items);
     size_t nfc = 0;
@@ -287,8 +290,8 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
         if (it.kind == tune_kind::u52) u52p[nu++] = &it;
         else if (it.kind == tune_kind::ntt48) nttp[nn++] = &it;
         else if (it.kind == tune_kind::pq16) sh[nsh++] = {it.an + it.bn, it.ns, entry_of(it.shape)};
-        else if (it.kind == tune_kind::fold) {
-            fold_c f{0, 0, core::pq16_ring_limbs(it.shape), it.ns, entry_of(it.shape, tune_tier::pq16_fold)};
+        else if (it.kind == tune_kind::fold && !it.role) {
+            fold_c f{0, 0, core::pq16_ring_limbs(it.shape), it.ns, entry_of(it.shape, tune_tier::pq16_fold), 0};
             fold_range(it.shape, f.lo, f.hi);
             if (f.lo <= f.hi) fc[nfc++] = f;
         }
@@ -306,7 +309,20 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
         const uint64_t t = square ? 2 * ((std::clamp(fc[i].ring + 2, fc[i].lo, fc[i].hi)) / 2) : std::clamp(fc[i].ring + 2, fc[i].lo, fc[i].hi);
         fc[i].ns -= ck[std::min(fold_k(fc[i], t), kmax)];
     }
-    auto fold_cost = [&](const fold_c &f, uint64_t t) { return f.ns + ck[fold_k(f, t)]; };
+    // The in-place excess: a folded product past the ring costs more than ring time + C(k) measured
+    // apart (mullo's work right before the ring's transform, 2026-10-20: 180 ns of 2.4 us at ring
+    // 456), so each shape's probe sets a constant added past the ring (never below zero).
+    for (size_t i = 0; i < n_items; ++i) {
+        const item &it = items[i];
+        if (it.kind != tune_kind::fold || !it.role || it.square != square) continue;
+        const tune_entry e = entry_of(it.shape, tune_tier::pq16_fold);
+        for (size_t j = 0; j < nfc; ++j)
+            if (!std::memcmp(&fc[j].e, &e, sizeof e)) {
+                const uint64_t k = std::min(fold_k(fc[j], it.an + it.bn), kmax);
+                fc[j].pen = std::max(0.0, it.ns - fc[j].ns - ck[k]);
+            }
+    }
+    auto fold_cost = [&](const fold_c &f, uint64_t t) { return f.ns + ck[fold_k(f, t)] + (t > f.ring ? f.pen : 0.0); };
     if (!nu || !nn || !nsh) {
         status s;
         s.c = code::unsupported;
@@ -315,11 +331,23 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
     curve cu, cn;
     for (curve *c : {&cu, &cn}) {
         const bool u = c == &cu;
-        c->pts = u ? u52p : nttp;
-        c->n = u ? nu : nn;
-        c->ns = stack.take<double>(c->n);
+        // Points of one total are averaged: u52 products take two splits of each total (its time
+        // moves 5-7 % between neighbouring shapes, 2026-10-20: 267 x 267 2023 ns, 268 x 267 2174 ns).
+        const item *const *src = u ? u52p : nttp;
+        const size_t ns = u ? nu : nn;
+        const item **pts = stack.take<const item *>(ns);
+        c->ns = stack.take<double>(ns);
+        c->n = 0;
         double m = 0;
-        for (size_t i = 0; i < c->n; ++i) c->ns[i] = m = std::max(m, c->pts[i]->ns);
+        for (size_t i = 0; i < ns;) {
+            size_t j = i;
+            double sum = 0;
+            while (j < ns && src[j]->an + src[j]->bn == src[i]->an + src[i]->bn) sum += src[j++]->ns;
+            pts[c->n] = src[i];
+            c->ns[c->n++] = m = std::max(m, sum / double(j - i));
+            i = j;
+        }
+        c->pts = pts;
         c->lo = c->pts[0]->an + c->pts[0]->bn;
         c->hi = u ? std::min<uint64_t>(c->pts[c->n - 1]->an + c->pts[c->n - 1]->bn, core::u52_max_limbs + 1)
                   : c->pts[c->n - 1]->an + c->pts[c->n - 1]->bn;
@@ -369,7 +397,7 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
             if (sh[i].cap >= t0 && sh[i].ns <= tol * b0 && (sh[i].cap > reach || (sh[i].cap == reach && sh[i].ns < at0))) {
                 reach = sh[i].cap;
                 at0 = sh[i].ns;
-                pick = {0, sh[i].e, sh[i].ns, 0};
+                pick = {0, sh[i].e, sh[i].ns, 0, 0};
             }
         for (size_t i = 0; i < nfc; ++i) {
             const fold_c &f = fc[i];
@@ -379,7 +407,7 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
             if (t > reach || (t == reach && fold_cost(f, t0) < at0)) {
                 reach = t;
                 at0 = fold_cost(f, t0);
-                pick = {0, f.e, f.ns, f.ring};
+                pick = {0, f.e, f.ns, f.ring, f.pen};
             }
         }
         for (const curve *c : {&cu, &cn}) {
@@ -390,7 +418,7 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
             if (r > reach || (r == reach && c->at(t0) < at0)) {
                 reach = r;
                 at0 = c->at(t0);
-                pick = {0, {0, uint8_t(c == &cu ? tune_tier::u52 : tune_tier::ntt48), 0, 0, 0}, 0, 0};
+                pick = {0, {0, uint8_t(c == &cu ? tune_tier::u52 : tune_tier::ntt48), 0, 0, 0}, 0, 0, 0};
             }
         }
         if (reach < t0) {   // the fastest candidate always qualifies; this cannot happen
@@ -408,7 +436,7 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
     }
     if (iv[niv - 1].last != inf) {
         if (iv[niv - 1].e.tier == uint8_t(tune_tier::ntt48)) iv[niv - 1].last = inf;
-        else iv[niv++] = {inf, {0, uint8_t(tune_tier::ntt48), 0, 0, 0}, 0, 0};
+        else iv[niv++] = {inf, {0, uint8_t(tune_tier::ntt48), 0, 0, 0}, 0, 0, 0};
     }
     uint64_t *last = stack.take<uint64_t>(niv);
     tune_entry *ent = stack.take<tune_entry>(niv);
@@ -438,7 +466,8 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
                     if (tier == tune_tier::small || (tier == tune_tier::u52 && a <= core::u52_max_limbs)) wins = true;
                     else {
                         const double table = tier == tune_tier::pq16        ? iv[k].pq_ns
-                                             : tier == tune_tier::pq16_fold ? iv[k].pq_ns + ck[t > iv[k].ring ? t - iv[k].ring : 0]
+                                             : tier == tune_tier::pq16_fold ? iv[k].pq_ns + ck[t > iv[k].ring ? t - iv[k].ring : 0] +
+                                                                                  (t > iv[k].ring ? iv[k].pen : 0.0)
                                              : tier == tune_tier::u52       ? cu.at(t)
                                                                             : cn.at(t);
                         wins = sm->ns <= table;
@@ -480,10 +509,10 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
     size_t n = 0;
     auto add = [&](bool sq, tune_kind k, uint64_t an, uint64_t bn, core::pq16_shape s) {
         if (sq) an = bn = (an + bn) / 2;   // squares: n x n
-        if (n < max_items) items[n++] = {sq, k, an, bn, s, 1, {}, 0, {}};
+        if (n < max_items) items[n++] = {sq, k, an, bn, s, 1, {}, 0, {}, 0};
     };
     auto add_lo = [&](bool sq, uint64_t k, mullo_method m, uint8_t beta) {
-        if (n < max_items) items[n++] = {sq, tune_kind::mullo, k, k, {}, 1, {}, 0, {uint8_t(m), beta, {0, 0}}};
+        if (n < max_items) items[n++] = {sq, tune_kind::mullo, k, k, {}, 1, {}, 0, {uint8_t(m), beta, {0, 0}}, 0};
     };
     // The largest fold reach: the short products needed.
     uint64_t kmax = 0;
@@ -544,7 +573,7 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
             std::sort(s, s + rounds);
             items[i].ns = s[rounds / 2];
             if (report) report(ctx, {items[i].square, items[i].kind, items[i].an, items[i].bn, items[i].shape, items[i].ns,
-                                     items[i].reps, rounds, items[i].lo});
+                                     items[i].reps, rounds, items[i].lo, items[i].role});
         }
         return ok_status();
     };
@@ -589,8 +618,16 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
             // 2026-10-20), a cost no folded product has.
             const uint64_t ring = core::pq16_ring_limbs(sh), t = std::clamp(ring + 2, lo, hi);
             add(sq, tune_kind::fold, t - t / 2, t / 2, sh);
+            const uint64_t p = std::min(hi, ring + std::max<uint64_t>(ring / 8, 4));   // the in-place probe
+            if (p > t + 2) {
+                add(sq, tune_kind::fold, p - p / 2, p / 2, sh);
+                items[n - 1].role = 1;
+            }
         }
-        grid(first_total, u52_grid_hi, [&](uint64_t t) { add(sq, tune_kind::u52, t - t / 2, t / 2, {}); });
+        grid(first_total, u52_grid_hi, [&](uint64_t t) {
+            add(sq, tune_kind::u52, t - t / 2, t / 2, {});
+            if (!sq) add(sq, tune_kind::u52, t - t / 2 + 1, t / 2 - 1, {});   // the neighbouring split, averaged
+        });
         grid(ntt_grid_lo, ntt_grid_hi, [&](uint64_t t) { add(sq, tune_kind::ntt48, t - t / 2, t / 2, {}); });
     }
     for (unsigned q = quarter(short_a_lo); q <= quarter(short_a_hi); ++q) {

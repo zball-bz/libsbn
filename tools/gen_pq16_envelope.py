@@ -31,6 +31,7 @@ FOLD_HEADER = ROOT / 'src/gen/pq16_fold.hpp'
 CYCLIC_SUMMARY = ROOT / 'docs/proofs/pq16-envelope/cyclic-summary.md'
 RECIPE = {'pfa': 0, 'ct': 1, 'rac': 2}
 THRESHOLD = 0.25
+SWEEP_TOP = 50   # the cyclic sweep's last total: 32/64 of a ring past it (tests/gate/pq16_envelope.cpp --cyclic)
 
 
 def key(r):
@@ -178,7 +179,7 @@ def render_cyclic_summary(ranges):
         out.append(f'| {r["recipe"]} | {r["bits"]} | {"是" if r["balanced"] else "否"} | {r["M"]} | {r["N"]} | {ring} | '
                    f'{lo}..{hi} | {hi / ring - 1:+.1%} | {w["max_error"]:.4g}（{w["an"]} × {w["bn"]}，{w["pattern"]}） | {fl} |')
     n = sum(1 for x in ranges if x[3] is not None)
-    out[2:2] = [f'{len(ranges)} 个有减环的准入形状：{n} 个有折回范围，其中 {full} 个直到扫描上限（+25%）都没有失败。', '']
+    out[2:2] = [f'{len(ranges)} 个有减环的准入形状：{n} 个有折回范围，其中 {full} 个直到扫描上限（+{SWEEP_TOP}%）都没有失败。', '']
     return '\n'.join(out) + '\n'
 
 

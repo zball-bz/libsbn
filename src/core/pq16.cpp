@@ -239,7 +239,8 @@ void cyclic_multiply(uint64_t *out,const uint64_t *a,size_t an,const uint64_t *b
         if(!square)forward(other,b,bn);
         forward(work,a,an);
         q_cctx unused{};
-        ok=pq16_conv_emit_w(out,int64_t(r),work,other,n,M,s.nfull,0,1,&unused,nullptr,const_cast<pq16_plan *>(&t.plan),nullptr,1);
+        const int cyc=4*std::min(an,bn)<=(size_t(1)<<16)?3:1;   // the narrow pack where every coefficient has at most 2^16 terms
+        ok=pq16_conv_emit_w(out,int64_t(r),work,other,n,M,s.nfull,0,cyc,&unused,nullptr,const_cast<pq16_plan *>(&t.plan),nullptr,1);
     }
     SBN4_INVARIANT(ok, "pq16 cyclic numerical emit invariant");
     uint64_t all=UINT64_MAX;for(size_t j=0;j<r;++j)all&=out[j];

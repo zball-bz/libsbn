@@ -2651,6 +2651,12 @@ static inline int pq16_conv_emit(uint64_t *rp, int64_t rl, double *A,
                                  const double *B, uint32_t n, uint32_t M,
                                  uint32_t nfull, int cen, int cyc,
                                  q_cctx *cx, double *nat, pq16_plan *pl){
+    // v4 (2026-10-20): cyc == 3 is the ring (cyc == 1) with the narrow pair pack: the caller
+    // proves every coefficient a sum of at most 2^16 digit products (the shorter operand at most
+    // 2^16 digits; a wrapped coefficient has no more terms than that), which is all the narrow
+    // pack needs (q_pack2<true>); the linear product proves it by nfull <= 2^16.
+    const bool narrow = (!cyc && nfull<=(1u<<16)) || cyc==3;
+    if(cyc==3) cyc=1;
     const int64_t cycd = cyc==1 ? 2 * (int64_t)nfull : 0;
     if(M == 1u){
         pq16_pointwise_ileaves(A, (double *)B, n, 1.0 / (double)n,
@@ -2660,7 +2666,7 @@ static inline int pq16_conv_emit(uint64_t *rp, int64_t rl, double *A,
             pq16_mem_ir22(A, n, pl->tw22[__builtin_ctz(n)]);
             return pq16_emit_c_flat(rp, rl, A, n, cx, cycd);
         }
-        if(!cyc && nfull<=(1u<<16))
+        if(narrow)
             return pq16_inv_final_emit<true>(rp,rl,A,n,pl,cyc);
         return pq16_inv_final_emit(rp, rl, A, n, pl, cyc);
     }
@@ -2683,7 +2689,7 @@ static inline int pq16_conv_emit(uint64_t *rp, int64_t rl, double *A,
         pq16_pfa_natural(nat, A, n, M);
         return pq16_emit_c_flat(rp, rl, nat, (uint32_t)(M * n), cx, cycd);
     }
-    if(!cyc && nfull<=(1u<<16))
+    if(narrow)
         return pq16_pfa_emit<true>(rp,rl,A,n,M,pl,cyc);
     return pq16_pfa_emit(rp, rl, A, n, M, pl, cyc);
 }

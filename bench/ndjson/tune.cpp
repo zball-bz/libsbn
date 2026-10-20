@@ -33,7 +33,7 @@ void report(void *, const sbn4::plan::tune_sample &x) {
                      : x.square ? "tune-sqr" : "tune-mul";
     if (x.kind == tune_kind::pq16 || x.kind == tune_kind::fold) {
         shape_name(ver, sizeof ver, x.shape);
-        if (x.kind == tune_kind::fold) std::strncat(ver, "-ring", sizeof ver - std::strlen(ver) - 1);
+        if (x.kind == tune_kind::fold) std::strncat(ver, x.role ? "-probe" : "-ring", sizeof ver - std::strlen(ver) - 1);
     } else if (x.kind == tune_kind::mullo) {
         const auto m = sbn4::plan::mullo_method(x.lo.method);
         if (m == sbn4::plan::mullo_method::mulders) std::snprintf(ver, sizeof ver, "mulders-%u", unsigned(x.lo.beta));

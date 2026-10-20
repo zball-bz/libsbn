@@ -13,7 +13,7 @@
 //                                       (admitted or not; bench/ndjson/pq16shape.cpp codec mode times them)
 //   pq16_envelope --cyclic [first last] the minus ring (folding) of every admitted shape that has
 //                                       one (indices into src/gen/pq16_envelope.hpp): totals from
-//                                       2/64 below the ring to 16/64 above it in steps of 1/64 ring,
+//                                       2/64 below the ring to 32/64 above it in steps of 1/64 ring,
 //                                       split evenly and as (ring, rest); stops after the first total
 //                                       with a failing run. One JSON line per run.
 //   pq16_envelope                       gate: the admitted shapes (src/gen/pq16_envelope.hpp)
@@ -329,7 +329,7 @@ int cyclic(size_t first, size_t last) {
         const pq16_shape s{w.nfull, w.branch, w.radix, false, Recipe(w.recipe), w.bits, w.balanced};
         if (!sbn4::core::pq16_cyclic_code_supported(s, 1, 1)) continue;
         const size_t r = sbn4::core::pq16_ring_limbs(s);
-        for (int j = -2; j <= 16; ++j) {
+        for (int j = -2; j <= 32; ++j) {
             const size_t total = size_t(int64_t(r) + j * int64_t(r) / 64);
             bool failed = false;
             for (const auto &[an, bn] : cyclic_lengths(s, total))

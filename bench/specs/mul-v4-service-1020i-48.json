@@ -1,0 +1,99 @@
+{
+ "name": "mul-v4-service-1020i-48",
+ "operations": [
+  "mul",
+  "sqr"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_mul_v4",
+ "impls": {
+  "v4.service": {
+   "lib": "libsbn",
+   "ver": "v4-1020i",
+   "code": "9dcb01aec16b56d6",
+   "desc": "libsbn v4 step 2b, fold endpoints fixed (owner 2026-10-20): fold ranges swept to +50 % (179 of 193 shapes; the largest ring to +29.7 %, total 148736), the cyclic PFA emit with the narrow pair pack where the shorter operand has at most 2^16 digits (cyclic/linear 1.06 -> 1.02-1.04), the tuner adds each shape's in-place fold excess (a probe an eighth of a ring past it); default tables bh 43c0ac87",
+   "min": 128,
+   "max": 131072,
+   "arena": false,
+   "model": [
+    [
+     1,
+     1e-08
+    ],
+    [
+     64,
+     3e-07
+    ],
+    [
+     2048,
+     4e-05
+    ],
+    [
+     24576,
+     0.0014
+    ],
+    [
+     149263,
+     0.012
+    ]
+   ]
+  },
+  "v4.service.alt": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1020i-nofold",
+   "code": "9dcb01aec16b56d6",
+   "desc": "v4-1020i with a reference table tuned the same way without fold candidates (bench/runs/2026-10-20_foldfix/tuning-nofold-2026-10-20c.bin, bh 87306b48, through SBN4_ALT_TUNING): same-run A/B of folding on the 1/48-octave grid",
+   "min": 128,
+   "max": 131072,
+   "arena": false,
+   "model": [
+    [
+     1,
+     1e-08
+    ],
+    [
+     64,
+     3e-07
+    ],
+    [
+     2048,
+     4e-05
+    ],
+    [
+     24576,
+     0.0014
+    ],
+    [
+     149263,
+     0.012
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1"
+  }
+ ],
+ "grid": {
+  "min": 128,
+  "max": 131072,
+  "octave_steps": 48
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "gate": [
+  70,
+  58
+ ],
+ "seed": 20261017,
+ "budget_s": 120,
+ "method_key": "mul-v4-service",
+ "method_budget_s": 120,
+ "tags": [
+  "v4-step2",
+  "foldfix"
+ ]
+}
