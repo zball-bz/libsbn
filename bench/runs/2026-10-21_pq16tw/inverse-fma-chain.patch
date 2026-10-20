@@ -1,0 +1,59 @@
+diff --git a/src/core/pq16/engine.hpp b/src/core/pq16/engine.hpp
+index adbe633..3ecba57 100644
+--- a/src/core/pq16/engine.hpp
++++ b/src/core/pq16/engine.hpp
+@@ -165,15 +165,26 @@ static inline void q_bf4(qcv v[4], qcv w1, qcv w2){
+     v[0] = q_add(b0, b1); v[1] = q_mul(q_sub(b0, b1), w2);
+     v[2] = q_add(b2, b3); v[3] = q_mul(q_sub(b2, b3), w2);
+ }
++// x +- conj(w) y (q_cbf) and x +- (-i) conj(w) y (q_cbfj) as FMA chains: no separate product,
++// two roundings per component instead of three
++static inline void q_cbf(qcv x, qcv y, qcv w, qcv *p, qcv *m){
++    p->re = fmadd(y.re, w.re, fmadd(y.im, w.im, x.re));
++    p->im = fmadd(y.im, w.re, fnmadd(y.re, w.im, x.im));
++    m->re = fnmadd(y.re, w.re, fnmadd(y.im, w.im, x.re));
++    m->im = fnmadd(y.im, w.re, fmadd(y.re, w.im, x.im));
++}
++static inline void q_cbfj(qcv x, qcv y, qcv w, qcv *p, qcv *m){
++    p->re = fmadd(y.im, w.re, fnmadd(y.re, w.im, x.re));
++    p->im = fnmadd(y.re, w.re, fnmadd(y.im, w.im, x.im));
++    m->re = fnmadd(y.im, w.re, fmadd(y.re, w.im, x.re));
++    m->im = fmadd(y.re, w.re, fmadd(y.im, w.im, x.im));
++}
+ static inline void q_ibf4(qcv v[4], qcv w1, qcv w2){
+-    qcv s  = q_mulc(v[1], w2);
+-    qcv b0 = q_add(v[0], s), b1 = q_sub(v[0], s);
+-    s      = q_mulc(v[3], w2);
+-    qcv b2 = q_add(v[2], s), b3 = q_sub(v[2], s);
+-    s = q_mulc(b2, w1);
+-    v[0] = q_add(b0, s); v[2] = q_sub(b0, s);
+-    s = q_mulcj(b3, w1);
+-    v[1] = q_add(b1, s); v[3] = q_sub(b1, s);
++    qcv b0, b1, b2, b3;
++    q_cbf(v[0], v[1], w2, &b0, &b1);
++    q_cbf(v[2], v[3], w2, &b2, &b3);
++    q_cbf(b0, b2, w1, &v[0], &v[2]);
++    q_cbfj(b1, b3, w1, &v[1], &v[3]);
+ }
+ 
+ // radix-4 forms of the same two levels: the 4-point DFT (bit-reversed slot order), then
+@@ -212,15 +223,11 @@ static inline void q_bf8(qcv v[8], qcv W1, qcv W1o, qcv W2, qcv W4){
+ static inline void q_ibf8(qcv v[8], qcv W1, qcv W1o, qcv W2, qcv W4){
+     q_ibf4(v, W2, W4);
+     q_ibf4(v + 4, W2, W4);
+-    qcv o0 = q_mulc(v[4], W1);
+-    qcv o1 = q_mulc(v[5], W1o);
+-    qcv o2 = q_mjmulc(v[6], W1);
+-    qcv o3 = q_mjmulc(v[7], W1o);
+     qcv e0 = v[0], e1 = v[1], e2 = v[2], e3 = v[3];
+-    v[0] = q_add(e0, o0); v[4] = q_sub(e0, o0);
+-    v[1] = q_add(e1, o1); v[5] = q_sub(e1, o1);
+-    v[2] = q_add(e2, o2); v[6] = q_sub(e2, o2);
+-    v[3] = q_add(e3, o3); v[7] = q_sub(e3, o3);
++    q_cbf(e0, v[4], W1, &v[0], &v[4]);
++    q_cbf(e1, v[5], W1o, &v[1], &v[5]);
++    q_cbfj(e2, v[6], W1, &v[2], &v[6]);
++    q_cbfj(e3, v[7], W1o, &v[3], &v[7]);
+ }
+ 
+ // ------------------------------------------------------------------

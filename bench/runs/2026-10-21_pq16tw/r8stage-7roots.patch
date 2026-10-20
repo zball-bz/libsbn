@@ -1,0 +1,298 @@
+diff --git a/src/core/pq16.cpp b/src/core/pq16.cpp
+index ff98598..8dd7834 100644
+--- a/src/core/pq16.cpp
++++ b/src/core/pq16.cpp
+@@ -48,7 +48,7 @@ Shape query(size_t an,size_t bn,unsigned minimum_pow2=128) noexcept {
+ size_t table_bytes(Shape s) noexcept {
+     if(!s.nfull)return 0;const auto shape=pq16_shape_of(s.branch);size_t bytes=((sizeof(Tables)+127)&~size_t(127))+127;
+     // tw22[lg n] + the classic r8 stages + whatever the odd-radix branch plan adds (each (kind, length) once)
+-    auto stage_bytes=[](uint32_t n,bool radix8){return root_bank::has_stage(unsigned(__builtin_ctz(n)),pq16_twc(n),radix8)?size_t(0):size_t(n)*(pq16_twc(n)?4:8)+PQ16_TABLE_SLACK;};
++    auto stage_bytes=[](uint32_t n,bool radix8){return root_bank::has_stage(unsigned(__builtin_ctz(n)),pq16_twc(n),radix8)?size_t(0):size_t(n)*(pq16_twc(n)?4:radix8?14:8)+PQ16_TABLE_SLACK;};
+     uint64_t seen22=1ull<<__builtin_ctz(s.branch),seen8=0;
+     if(s.branch>root_bank::pq_branch)bytes+=4*s.branch+PQ16_TABLE_SLACK;
+     bytes+=stage_bytes(s.branch,false);
+diff --git a/src/core/pq16/engine.hpp b/src/core/pq16/engine.hpp
+index adbe633..a86aea1 100644
+--- a/src/core/pq16/engine.hpp
++++ b/src/core/pq16/engine.hpp
+@@ -32,7 +32,8 @@ namespace sbn4::core::pq16 {
+ //          Forward is DIF, root e^{+2*pi*i/N}, natural in / bit-reversed out.
+ // stages   fwd: fused u16-decode + radix-2^2 unroll-2 at len N (operands are
+ //          read straight from the caller's buffers with fault-suppressed
+-//          masked tails -- no zero-padded copy) -> radix-2^3 passes -> leaf.
++//          masked tails -- no zero-padded copy) -> radix-8 passes (8-point
++//          DFT + 7 output roots per group, v4 2026-10-21) -> leaf.
+ //          leaf 32x2/64/128 by lg(n) parity: across-stage + 8x8 transpose +
+ //          lane-parallel DFT8. Leaves skip the transpose-back ("pi layout"):
+ //          stored tile q lane t = canonical-BR position t*8+q; the pointwise
+@@ -146,12 +147,6 @@ static inline qcv q_rev(qcv a){                   // lane reverse
+ 
+ #define PQ16_C8 0x1.6a09e667f3bcdp-1  /* correctly rounded cos(pi/4) */
+ 
+-// rot8[t](a) = a * e^{+2*pi*i*t/8}, t = 1, 3 (t = 0 id, t = 2 = q_j)
+-static inline qcv q_rot81(qcv a){
+-    const sb_dvec c = sb_set1_d(PQ16_C8);
+-    qcv r = { sb_mul(c, sb_sub(a.re, a.im)), sb_mul(c, sb_add(a.re, a.im)) };
+-    return r;
+-}
+ // ------------------------------------------------------------------
+ // radix-2^2 quad butterflies -- THE shared primitive: the fused input,
+ // in-memory r22 passes, r8 stages, all leaves and the fused emit are
+@@ -195,32 +190,25 @@ static inline void q_ibf4r(qcv v[4], qcv w1, qcv w2, qcv w3){
+     v[3] = qcv{ sb_sub(b.re, d.im), sb_add(b.im, d.re) };              // b + i d
+ }
+ 
+-// radix-2^3 on 8 tiles: level-1 split (W1/W1o rotations) + two quads.
+-// Outputs: v[0..3] = even half, v[4..7] = odd half (DIF slot order).
+-static inline void q_bf8(qcv v[8], qcv W1, qcv W1o, qcv W2, qcv W4){
+-    qcv e[4], o[4];
+-    e[0] = q_add(v[0], v[4]); e[1] = q_add(v[1], v[5]);
+-    e[2] = q_add(v[2], v[6]); e[3] = q_add(v[3], v[7]);
+-    o[0] = q_mul(q_sub(v[0], v[4]), W1);
+-    o[1] = q_mul(q_sub(v[1], v[5]), W1o);
+-    o[2] = q_mulj(q_sub(v[2], v[6]), W1);
+-    o[3] = q_mulj(q_sub(v[3], v[7]), W1o);
+-    q_bf4(e, W2, W4);
+-    q_bf4(o, W2, W4);
+-    for(int i = 0; i < 4; ++i){ v[i] = e[i]; v[4 + i] = o[i]; }
+-}
+-static inline void q_ibf8(qcv v[8], qcv W1, qcv W1o, qcv W2, qcv W4){
+-    q_ibf4(v, W2, W4);
+-    q_ibf4(v + 4, W2, W4);
+-    qcv o0 = q_mulc(v[4], W1);
+-    qcv o1 = q_mulc(v[5], W1o);
+-    qcv o2 = q_mjmulc(v[6], W1);
+-    qcv o3 = q_mjmulc(v[7], W1o);
+-    qcv e0 = v[0], e1 = v[1], e2 = v[2], e3 = v[3];
+-    v[0] = q_add(e0, o0); v[4] = q_sub(e0, o0);
+-    v[1] = q_add(e1, o1); v[5] = q_sub(e1, o1);
+-    v[2] = q_add(e2, o2); v[6] = q_sub(e2, o2);
+-    v[3] = q_add(e3, o3); v[7] = q_sub(e3, o3);
++// radix-8 forms: the 8-point DFT (bit-reversed slot order) and the seven output roots T,
++// 7 products instead of q_bf8's 12 (slot s of q_bf8 carries w^(j*bitrev3(s)))
++static inline void q_dft8(qcv v[8]);
++static inline void q_idft8(qcv v[8]);
++static inline void pq16_tw8_get(const double *twp, int twc, qcv T[7]);
++static inline void q_bf8r(qcv v[8], const qcv T[7]){
++    q_dft8(v);
++    for(int s = 1; s < 8; ++s) v[s] = q_mul(v[s], T[s - 1]);
++}
++// the forward stage form: the roots are read at their product, after the DFT (loaded up
++// front, seven roots and eight tiles do not fit the register file: 56 spills per call site)
++static inline void q_bf8r_tw(qcv v[8], const double *twp, int twc){
++    if(twc){ qcv T[7]; pq16_tw8_get(twp, twc, T); q_bf8r(v, T); return; }
++    q_dft8(v);
++    for(int s = 1; s < 8; ++s) v[s] = q_mul(v[s], q_ld(twp + 16 * (s - 1)));
++}
++static inline void q_ibf8r(qcv v[8], const qcv T[7]){
++    for(int s = 1; s < 8; ++s) v[s] = q_mulc(v[s], T[s - 1]);
++    q_idft8(v);
+ }
+ 
+ // ------------------------------------------------------------------
+@@ -518,8 +506,8 @@ static inline void pq16_build_tw22(pq16_plan *pl, unsigned lg){
+     }
+     pl->tw22[lg] = tab;
+ }
+-// len-2^lg r8 stage table: per iter {W1, W1*w8, W2, W4}, or compact
+-// {W1, W2} (W1o = rot8(W1), W4 = W2^2 derived)
++// len-2^lg radix-8 stage table: per 8-lane group the seven output roots (slot s = 1..7:
++// w^(j*bitrev3(s)), the root bank's layout), or compact {W1, W2} (the rest derived)
+ static inline void pq16_build_tw8(pq16_plan *pl, unsigned lg){
+     if(pl->tw8[lg]) return;
+     if((pl->tw8[lg]=root_bank::twiddle<true>(lg,lg>=PQ16_TWC_MIN_LG)))return;
+@@ -533,20 +521,16 @@ static inline void pq16_build_tw8(pq16_plan *pl, unsigned lg){
+         pl->tw8[lg] = tab;
+         return;
+     }
+-    double *tab = (double *)pq16_alloc(pl,(size_t)len * 8);
+-    for(uint32_t i = 0; i < len / 64u; ++i){
+-        double  *d = tab + 64u * i;
+-        uint64_t j = 8u * i;
+-        pq16_twcv (d + 0,  j, 1, len);
+-        pq16_twcv8(d + 16, j, 1, len);
+-        pq16_twcv (d + 32, j, 2, len);
+-        pq16_twcv (d + 48, j, 4, len);
+-    }
++    double *tab = (double *)pq16_alloc(pl,(size_t)len * 14);
++    for(uint32_t i = 0; i < len / 64u; ++i)
++        for(unsigned s = 1; s < 8; ++s)
++            pq16_twcv(tab + 112u * i + 16u * (s - 1), 8u * i, ((s & 1) << 2) | (s & 2) | (s >> 2), len);
+     pl->tw8[lg] = tab;
+ }
+-// stage-length predicate + per-iter table stride
++// stage-length predicate + per-iter table stride (r22; radix-8)
+ static inline int    pq16_twc(uint32_t len){ return (unsigned)__builtin_ctz(len) >= PQ16_TWC_MIN_LG; }
+ static inline size_t pq16_tw_step(int twc){ return twc ? 32 : 64; }
++static inline size_t pq16_tw8_step(int twc){ return twc ? 32 : 112; }
+ 
+ // the 4 r22 twiddles for one unroll-2 iter
+ static inline void pq16_tw22_get(const double *twp, int twc,
+@@ -561,18 +545,16 @@ static inline void pq16_tw22_get(const double *twp, int twc,
+     *w2a = q_mul(*w1a, *w1a);
+     *w2b = q_mul(*w1b, *w1b);
+ }
+-// the 4 r8-stage twiddles
+-static inline void pq16_tw8_get(const double *twp, int twc,
+-                                qcv *W1, qcv *W1o, qcv *W2, qcv *W4){
++// the 7 radix-8 output roots of one group, in slot order (powers 4, 2, 6, 1, 5, 3, 7)
++static inline void pq16_tw8_get(const double *twp, int twc, qcv T[7]){
+     if(!twc){
+-        *W1 = q_ld(twp);      *W1o = q_ld(twp + 16);
+-        *W2 = q_ld(twp + 32); *W4  = q_ld(twp + 48);
++        for(int s = 0; s < 7; ++s) T[s] = q_ld(twp + 16 * s);
+         return;
+     }
+-    *W1 = q_ld(twp);
+-    *W2 = q_ld(twp + 16);
+-    *W1o = q_rot81(*W1);
+-    *W4  = q_mul(*W2, *W2);
++    qcv w1 = q_ld(twp), w2 = q_ld(twp + 16);
++    qcv w4 = q_mul(w2, w2), w3 = q_mul(w1, w2);
++    T[0] = w4; T[1] = w2; T[2] = q_mul(w2, w4); T[3] = w1;
++    T[4] = q_mul(w1, w4); T[5] = w3; T[6] = q_mul(w3, w4);
+ }
+ 
+ // every table the pow2 branch size needs (PFA shares them: the branch
+@@ -1025,7 +1007,7 @@ static void pq16_r8_stage_rng(double *data, uint32_t len, const double *tw,
+     const size_t st = 2u * (size_t)(len / 8u);
+     const int twc = pq16_twc(len);
+     const size_t gpb = (size_t)(len / 64u);
+-    const size_t tws = pq16_tw_step(twc);
++    const size_t tws = pq16_tw8_step(twc);
+     for(size_t k = k0; k < k1; ++k){
+         const size_t b = k / gpb;
+         const uint32_t t = (uint32_t)(k % gpb);
+@@ -1035,10 +1017,8 @@ static void pq16_r8_stage_rng(double *data, uint32_t len, const double *tw,
+         const double *twp = tw + (size_t)t * tws;
+         qcv v[8];
+         for(int i = 0; i < 8; ++i) v[i] = q_ld(p[i]);
+-        qcv W1, W1o, W2, W4;
+-        pq16_tw8_get(twp, twc, &W1, &W1o, &W2, &W4);
+-        if(inv) q_ibf8(v, W1, W1o, W2, W4);
+-        else    q_bf8(v, W1, W1o, W2, W4);
++        if(inv){ qcv T[7]; pq16_tw8_get(twp, twc, T); q_ibf8r(v, T); }
++        else   q_bf8r_tw(v, twp, twc);
+         for(int i = 0; i < 8; ++i) q_st(p[i], v[i]);
+     }
+ }
+@@ -1056,10 +1036,8 @@ static inline void pq16_r8_stage(double *data, uint32_t n, uint32_t len,
+         for(uint32_t t = 0; t < len / 64u; ++t){
+             qcv v[8];
+             for(int i = 0; i < 8; ++i) v[i] = q_ld(p[i]);
+-            qcv W1, W1o, W2, W4;
+-            pq16_tw8_get(twp, twc, &W1, &W1o, &W2, &W4);
+-            twp += pq16_tw_step(twc);
+-            q_bf8(v, W1, W1o, W2, W4);
++            q_bf8r_tw(v, twp, twc);
++            twp += pq16_tw8_step(twc);
+             for(int i = 0; i < 8; ++i){ q_st(p[i], v[i]); p[i] += 16; }
+         }
+     }
+@@ -1077,10 +1055,10 @@ static inline void pq16_ir8_stage(double *data, uint32_t n, uint32_t len,
+         for(uint32_t t = 0; t < len / 64u; ++t){
+             qcv v[8];
+             for(int i = 0; i < 8; ++i) v[i] = q_ld(p[i]);
+-            qcv W1, W1o, W2, W4;
+-            pq16_tw8_get(twp, twc, &W1, &W1o, &W2, &W4);
+-            twp += pq16_tw_step(twc);
+-            q_ibf8(v, W1, W1o, W2, W4);
++            qcv T[7];
++            pq16_tw8_get(twp, twc, T);
++            twp += pq16_tw8_step(twc);
++            q_ibf8r(v, T);
+             for(int i = 0; i < 8; ++i){ q_st(p[i], v[i]); p[i] += 16; }
+         }
+     }
+diff --git a/src/core/pq16/root_bank.cpp b/src/core/pq16/root_bank.cpp
+index 954170c..a7070f6 100644
+--- a/src/core/pq16/root_bank.cpp
++++ b/src/core/pq16/root_bank.cpp
+@@ -4,16 +4,16 @@
+ #include "core/pq16/root_bank.hpp"
+ namespace sbn4::core::pq16::root_bank {
+ template<unsigned Lg,bool Radix8>
+-alignas(4096) constinit const Stage<Lg> stage=make_stage<Lg,Radix8>();
++alignas(4096) constinit const Stage<Lg,Radix8> stage=make_stage<Lg,Radix8>();
+ #define SBN4_ROOT_STAGE_DEFINE(LG) \
+-    template const Stage<LG> stage<LG,false>; \
+-    template const Stage<LG> stage<LG,true>;
++    template const Stage<LG,false> stage<LG,false>; \
++    template const Stage<LG,true> stage<LG,true>;
+ SBN4_ROOT_STAGE_DEFINE(6) SBN4_ROOT_STAGE_DEFINE(7) SBN4_ROOT_STAGE_DEFINE(8)
+ SBN4_ROOT_STAGE_DEFINE(9) SBN4_ROOT_STAGE_DEFINE(10) SBN4_ROOT_STAGE_DEFINE(11)
+ SBN4_ROOT_STAGE_DEFINE(12) SBN4_ROOT_STAGE_DEFINE(13) SBN4_ROOT_STAGE_DEFINE(14)
+ SBN4_ROOT_STAGE_DEFINE(15) SBN4_ROOT_STAGE_DEFINE(16) SBN4_ROOT_STAGE_DEFINE(17)
+ #undef SBN4_ROOT_STAGE_DEFINE
+-template const Stage<18> stage<18,false>;
++template const Stage<18,false> stage<18,false>;
+ alignas(4096) constinit const std::array<double,pq_branch/2> pq=make_pq();
+ template<unsigned M,unsigned Lg>
+ alignas(4096) constinit const std::array<double,2*(M-1)*(1u<<Lg)> ct=make_ct<M,Lg>();
+@@ -29,5 +29,6 @@ alignas(4096) constinit const decltype(make_ct_fine<M,Lg>()) ct_fine=make_ct_fin
+ SBN4_CT_FINE_BAND(3) SBN4_CT_FINE_BAND(5) SBN4_CT_FINE_BAND(7)
+ #undef SBN4_CT_FINE_BAND
+ #undef SBN4_CT_FINE_DEFINE
+-static_assert(ct_bytes==1548288&&ct_fine_bytes==13824&&bytes==7771648-1491968);   // the right-angle twists (1491968 B) went 2026-10-20
++static_assert(ct_bytes==1548288&&ct_fine_bytes==13824&&bytes==7771648-1491968+392832);   // the right-angle twists (1491968 B) went 2026-10-20;
++// the radix-8 stages' seven output roots per group added 392832 B (2026-10-21)
+ }
+diff --git a/src/core/pq16/root_bank.hpp b/src/core/pq16/root_bank.hpp
+index f133e3c..c50f80f 100644
+--- a/src/core/pq16/root_bank.hpp
++++ b/src/core/pq16/root_bank.hpp
+@@ -46,12 +46,21 @@ constexpr Root root(uint64_t k,unsigned lg){
+ constexpr uint32_t reverse(uint32_t k,unsigned bits){
+     uint32_t r=0;for(unsigned j=0;j<bits;++j){r=(r<<1)|(k&1);k>>=1;}return r;
+ }
+-template<unsigned Lg>using Stage=std::array<double,(1u<<Lg)/(Lg>=compact_min_log2?2:1)>;
++// Radix-8 stages below the compact length hold the seven output roots of each 8-lane group
++// (slot s = 1..7, lane l: w^((j + l) * bitrev3(s)), 112 doubles per group); compact ones keep {W1, W2}.
++template<unsigned Lg,bool Radix8>using Stage=std::array<double,(Radix8&&Lg<compact_min_log2)?7u*(1u<<Lg)/4u:(1u<<Lg)/(Lg>=compact_min_log2?2:1)>;
+ constexpr bool has_stage(unsigned lg,bool compact,bool radix8=false){
+     return lg>=6&&(lg<=max_log2||(!radix8&&lg==pq_max_log2))&&compact==(lg>=compact_min_log2);
+ }
+ template<unsigned Lg,bool Radix8>constexpr auto make_stage(){
+-    constexpr unsigned n=1u<<Lg;constexpr bool compact=Lg>=compact_min_log2;Stage<Lg> out{};
++    constexpr unsigned n=1u<<Lg;constexpr bool compact=Lg>=compact_min_log2;Stage<Lg,Radix8> out{};
++    if constexpr(Radix8&&!compact){
++        for(unsigned group=0;group<n/64;++group)for(unsigned s=1;s<8;++s)for(unsigned lane=0;lane<8;++lane){
++            const unsigned m=((s&1)<<2)|(s&2)|(s>>2);const Root w=root((group*8+lane)*m,Lg);
++            const size_t at=112*size_t(group)+16*(s-1)+lane;out[at]=w.re;out[at+8]=w.im;
++        }
++        return out;
++    }
+     for(unsigned group=0;group<n/64;++group){
+         const unsigned j=group*(Radix8?8:16);
+         for(unsigned block=0;block<(compact?2:4);++block)for(unsigned lane=0;lane<8;++lane){
+@@ -68,16 +77,16 @@ template<unsigned Lg,bool Radix8>constexpr auto make_stage(){
+ // repeat a megabyte of constexpr evaluation in every translation unit.
+ // Page aligned (v4 2026-10-20): the spectra sit at a fixed page offset away
+ // from the tables' (pq16_spectra), see the 4K aliasing note there.
+-template<unsigned Lg,bool Radix8>alignas(4096) extern const Stage<Lg> stage;
++template<unsigned Lg,bool Radix8>alignas(4096) extern const Stage<Lg,Radix8> stage;
+ #define SBN4_ROOT_STAGE_EXTERN(LG) \
+-    extern template const Stage<LG> stage<LG,false>; \
+-    extern template const Stage<LG> stage<LG,true>;
++    extern template const Stage<LG,false> stage<LG,false>; \
++    extern template const Stage<LG,true> stage<LG,true>;
+ SBN4_ROOT_STAGE_EXTERN(6) SBN4_ROOT_STAGE_EXTERN(7) SBN4_ROOT_STAGE_EXTERN(8)
+ SBN4_ROOT_STAGE_EXTERN(9) SBN4_ROOT_STAGE_EXTERN(10) SBN4_ROOT_STAGE_EXTERN(11)
+ SBN4_ROOT_STAGE_EXTERN(12) SBN4_ROOT_STAGE_EXTERN(13) SBN4_ROOT_STAGE_EXTERN(14)
+ SBN4_ROOT_STAGE_EXTERN(15) SBN4_ROOT_STAGE_EXTERN(16) SBN4_ROOT_STAGE_EXTERN(17)
+ #undef SBN4_ROOT_STAGE_EXTERN
+-extern template const Stage<18> stage<18,false>;
++extern template const Stage<18,false> stage<18,false>;
+ template<bool Radix8>inline const double *twiddle(unsigned lg,bool compact){
+     if(!has_stage(lg,compact,Radix8))return nullptr;
+     switch(lg){
+@@ -154,6 +163,7 @@ inline const double *ct_fine_twiddle(unsigned M,unsigned n){
+ inline constexpr size_t ct_fine_bytes=16*(2+4+6)*(8+8+8+16+32);
+ // Two stage kinds at 64..131072 plus the prefix-stable PQ table.
+ inline constexpr size_t ct_bytes=16*(2+4+6)*(8192-128);
+-inline constexpr size_t stage_words=((1u<<compact_min_log2)-64)+((2*branch)-(1u<<compact_min_log2))/2;
+-inline constexpr size_t bytes=2*stage_words*sizeof(double)+sizeof(Stage<pq_max_log2>)+sizeof(pq)+ct_bytes+ct_fine_bytes;
++inline constexpr size_t stage_words=((1u<<compact_min_log2)-64)+((2*branch)-(1u<<compact_min_log2))/2;   // r22, lg 6..17
++inline constexpr size_t radix8_words=stage_words+3*((1u<<compact_min_log2)-64)/4;                          // radix-8, lg 6..17
++inline constexpr size_t bytes=(stage_words+radix8_words)*sizeof(double)+sizeof(Stage<pq_max_log2,false>)+sizeof(pq)+ct_bytes+ct_fine_bytes;
+ }

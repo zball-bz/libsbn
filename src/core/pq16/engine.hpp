@@ -1583,6 +1583,21 @@ static inline void q_pq_pair(qcv *outl, qcv *outr, qcv x, qcv xn, qcv y, qcv yn,
     outr->re = fmsub(pqr.re, sc, qcr);
     outr->im = fmadd(pqr.im, sc, qci);
 }
+// the same for a square (y = x): the same operations, without the second operand's loads,
+// lane reversals and difference
+static inline void q_pq_pair_sq(qcv *outl, qcv *outr, qcv x, qcv xn, qcv w, sb_dvec sc, sb_dvec qsc){
+    qcv pql = q_mul(x, x);
+    qcv pqr = q_mul(xn, xn);
+    qcv dp = { sb_sub(x.re, xn.re), sb_add(x.im, xn.im) };
+    qcv t = q_mul(dp, dp);
+    qcv c = q_mul(t, w);
+    sb_dvec qcr = sb_mul(qsc, c.re);
+    sb_dvec qci = sb_mul(qsc, c.im);
+    outl->re = fmsub(pql.re, sc, qcr);
+    outl->im = fmsub(pql.im, sc, qci);
+    outr->re = fmsub(pqr.re, sc, qcr);
+    outr->im = fmadd(pqr.im, sc, qci);
+}
 // single-sided 8-lane PQ eval: each lane uses its own twiddle
 static inline qcv q_pq_eval(qcv x, qcv xn, qcv y, qcv yn, qcv w,
                             sb_dvec sc, sb_dvec qsc){
@@ -1664,19 +1679,19 @@ static inline qcv q_perm8(qcv a, sb_vec P8){
 // Lanes 1..7 are the conjugate-mirror pairing of bases 8/16/32, which in
 // stored coords is slot-reverse (q <-> 7-q) with the SAME part8 pattern as
 // a lane map -- four masked pq_pair calls.
-static inline void q_pw_head(double *A, double *B, const pq16_plan *pl,
-                             sb_dvec sc, sb_dvec qsc){
+template<bool Sq>static inline void q_pw_head(double *A, double *B, const pq16_plan *pl,
+                                            sb_dvec sc, sb_dvec qsc){
     const sb_vec P8 = PQ16_P8();
     const __m256i COL = PQ16_COL();
 
     qcv x, y;
     x.re = sb__fn(i32gather_pd)(COL, A, 8);
     x.im = sb__fn(i32gather_pd)(COL, A + 8, 8);
-    y.re = sb__fn(i32gather_pd)(COL, B, 8);
-    y.im = sb__fn(i32gather_pd)(COL, B + 8, 8);
+    if constexpr(Sq) y = x;
+    else{ y.re = sb__fn(i32gather_pd)(COL, B, 8); y.im = sb__fn(i32gather_pd)(COL, B + 8, 8); }
     qcv w  = q_pq_head_w(pl, 1.0, 0.0);
     qcv xn = q_perm8(x, P8);
-    qcv yn = q_perm8(y, P8);
+    qcv yn = Sq ? xn : q_perm8(y, P8);
     qcv z = q_pq_eval(x, xn, y, yn, w, sc, qsc);
     sb__fn(i32scatter_pd)(A, COL, z.re, 8);
     sb__fn(i32scatter_pd)(A + 8, COL, z.im, 8);
@@ -1686,11 +1701,10 @@ static inline void q_pw_head(double *A, double *B, const pq16_plan *pl,
         size_t vl = q, vr = 7u - q;
         qcv xq  = q_ld(A + 16u * vl);
         qcv xnq = q_perm8(q_ld(A + 16u * vr), P8);
-        qcv yq  = q_ld(B + 16u * vl);
-        qcv ynq = q_perm8(q_ld(B + 16u * vr), P8);
         qcv wq  = q_pq_w(&gs, q);
         qcv outl, outr;
-        q_pq_pair(&outl, &outr, xq, xnq, yq, ynq, wq, sc, qsc);
+        if constexpr(Sq) q_pq_pair_sq(&outl, &outr, xq, xnq, wq, sc, qsc);
+        else q_pq_pair(&outl, &outr, xq, xnq, q_ld(B + 16u * vl), q_perm8(q_ld(B + 16u * vr), P8), wq, sc, qsc);
         sb__fn(mask_store_pd)(A + 16u * vl,     sb_k8(0xFE), outl.re);
         sb__fn(mask_store_pd)(A + 16u * vl + 8, sb_k8(0xFE), outl.im);
         outr = q_perm8(outr, P8);
@@ -1701,19 +1715,18 @@ static inline void q_pw_head(double *A, double *B, const pq16_plan *pl,
 
 // pointwise one group pair: stored vec (gl, q) <-> rev(vec (gr, 7-q)).
 // gl == gr handles the in-group mirror (base 64): q = 0..3 only.
-static inline void q_pw_groups(double *A, double *B, uint32_t gl, uint32_t gr,
-                               const pq16_plan *pl, sb_dvec sc, sb_dvec qsc){
+template<bool Sq>static inline void q_pw_groups(double *A, double *B, uint32_t gl, uint32_t gr,
+                                              const pq16_plan *pl, sb_dvec sc, sb_dvec qsc){
     uint32_t qe = gl == gr ? 4u : 8u;
     q_gsel gs = q_pq_gsel(pl->pq + 32u * (size_t)gl);
     for(uint32_t q = 0; q < qe; ++q){
         size_t vl = (size_t)gl * 8u + q, vr = (size_t)gr * 8u + 7u - q;
         qcv x  = q_ld(A + 16u * vl);
         qcv xn = q_rev(q_ld(A + 16u * vr));
-        qcv y  = q_ld(B + 16u * vl);
-        qcv yn = q_rev(q_ld(B + 16u * vr));
         qcv w  = q_pq_w(&gs, q);
         qcv outl, outr;
-        q_pq_pair(&outl, &outr, x, xn, y, yn, w, sc, qsc);
+        if constexpr(Sq) q_pq_pair_sq(&outl, &outr, x, xn, w, sc, qsc);
+        else q_pq_pair(&outl, &outr, x, xn, q_ld(B + 16u * vl), q_rev(q_ld(B + 16u * vr)), w, sc, qsc);
         q_st(A + 16u * vl, outl);
         q_st(A + 16u * vr, q_rev(outr));
     }
@@ -1734,13 +1747,13 @@ static inline void q_ileaf_group(double *A, uint32_t g, uint32_t leaf,
  * octave walk AND pq16_pw_forfn; one range core serves both). gl, gr
  * mirror-pair inside octave `base`; leaf128's (even, odd) coupling is
  * the caller's grain contract. */
-static inline void pq16_pw_rng(double *A, double *B, const pq16_plan *pl,
+template<bool Sq>static inline void pq16_pw_rng(double *A, double *B, const pq16_plan *pl,
                                sb_dvec sc, sb_dvec qsc, uint32_t leaf,
                                uint32_t base, uint32_t gl0, uint32_t gl1){
     const uint32_t g0 = base / 64u;
     for(uint32_t gl = gl0; gl < gl1; ++gl){
         uint32_t gr = 3u * g0 - 1u - gl;
-        q_pw_groups(A, B, gl, gr, pl, sc, qsc);
+        q_pw_groups<Sq>(A, B, gl, gr, pl, sc, qsc);
         if(leaf != 128u){
             q_ileaf_group(A, gl, leaf, pl);
             q_ileaf_group(A, gr, leaf, pl);
@@ -1754,20 +1767,27 @@ static inline void pq16_pw_rng(double *A, double *B, const pq16_plan *pl,
         }
     }
 }
-static inline void pq16_pointwise_ileaves(double *A, double *B, uint32_t n,
-                                          double sc_d, uint32_t leaf,
-                                          const pq16_plan *pl){
+// Sq: the square (B == A), see q_pq_pair_sq
+template<bool Sq>static inline void pq16_pointwise_ileaves_t(double *A, double *B, uint32_t n,
+                                                           double sc_d, uint32_t leaf,
+                                                           const pq16_plan *pl){
     const sb_dvec sc = sb_set1_d(sc_d), qsc = sb_set1_d(0.25 * sc_d);
 
-    q_pw_head(A, B, pl, sc, qsc);            // group 0
-    q_pw_groups(A, B, 1, 1, pl, sc, qsc);    // base 64: in-group mirror
+    q_pw_head<Sq>(A, B, pl, sc, qsc);            // group 0
+    q_pw_groups<Sq>(A, B, 1, 1, pl, sc, qsc);    // base 64: in-group mirror
     if(leaf == 128u) pq16_ileaf128_run(A, 128u, pl);
     else { q_ileaf_group(A, 0, leaf, pl); q_ileaf_group(A, 1, leaf, pl); }
 
     for(uint32_t base = 128; base < n; base <<= 1){
         const uint32_t g0 = base / 64u;
-        pq16_pw_rng(A, B, pl, sc, qsc, leaf, base, g0, g0 + base / 128u);
+        pq16_pw_rng<Sq>(A, B, pl, sc, qsc, leaf, base, g0, g0 + base / 128u);
     }
+}
+static inline void pq16_pointwise_ileaves(double *A, double *B, uint32_t n,
+                                          double sc_d, uint32_t leaf,
+                                          const pq16_plan *pl){
+    if(A == B) pq16_pointwise_ileaves_t<true>(A, B, n, sc_d, leaf, pl);
+    else       pq16_pointwise_ileaves_t<false>(A, B, n, sc_d, leaf, pl);
 }
 
 /* G5-P4: the octave inner loop as a gl-range (mirror pairs colocate by
@@ -1785,8 +1805,8 @@ static void pq16_pw_forfn(void *c_, uint64_t lo, uint64_t hi, int w,
     pq16_pw_fctx *c = (pq16_pw_fctx *)c_;
     (void)w; (void)ws;
     const sb_dvec sc = sb_set1_d(c->sc_d), qsc = sb_set1_d(0.25 * c->sc_d);
-    pq16_pw_rng(c->A, c->B, c->pl, sc, qsc, c->leaf, c->base,
-                (uint32_t)lo, (uint32_t)hi);
+    if(c->A == c->B) pq16_pw_rng<true>(c->A, c->B, c->pl, sc, qsc, c->leaf, c->base, (uint32_t)lo, (uint32_t)hi);
+    else             pq16_pw_rng<false>(c->A, c->B, c->pl, sc, qsc, c->leaf, c->base, (uint32_t)lo, (uint32_t)hi);
 }
 static inline void pq16_pointwise_ileaves_w(double *A, double *B, uint32_t n,
                                             double sc_d, uint32_t leaf,
@@ -1797,8 +1817,8 @@ static inline void pq16_pointwise_ileaves_w(double *A, double *B, uint32_t n,
         return;
     }
     const sb_dvec sc = sb_set1_d(sc_d), qsc = sb_set1_d(0.25 * sc_d);
-    q_pw_head(A, B, pl, sc, qsc);
-    q_pw_groups(A, B, 1, 1, pl, sc, qsc);
+    if(A == B){ q_pw_head<true>(A, B, pl, sc, qsc); q_pw_groups<true>(A, B, 1, 1, pl, sc, qsc); }
+    else      { q_pw_head<false>(A, B, pl, sc, qsc); q_pw_groups<false>(A, B, 1, 1, pl, sc, qsc); }
     if(leaf == 128u) pq16_ileaf128_run(A, 128u, pl);
     else { q_ileaf_group(A, 0, leaf, pl); q_ileaf_group(A, 1, leaf, pl); }
     pq16_pw_fctx c = { A, B, pl, sc_d, leaf, 0, n };
@@ -1820,20 +1840,23 @@ static inline void pq16_pointwise_ileaves_w(double *A, double *B, uint32_t n,
 // pairing is distinct: the full group/slot range is iterated and both
 // heads are evaluated single-sidedly.
 // ------------------------------------------------------------------
-static inline void q_pw_head_cross(double *L, double *R, double *oL, double *oR,
-                                   const pq16_plan *pl, double w3r, double w3i,
-                                   sb_dvec sc, sb_dvec qsc){
+template<bool Sq>static inline void q_pw_head_cross(double *L, double *R, double *oL, double *oR,
+                                                  const pq16_plan *pl, double w3r, double w3i,
+                                                  sb_dvec sc, sb_dvec qsc){
     const sb_vec P8 = PQ16_P8();
     const __m256i COL = PQ16_COL();
 
     // lane 0: positions 0..7 of both branches, partner = part8 of the other
     qcv xl, yl, xr, yr;
     xl.re = sb__fn(i32gather_pd)(COL, L, 8);  xl.im = sb__fn(i32gather_pd)(COL, L + 8, 8);
-    yl.re = sb__fn(i32gather_pd)(COL, oL, 8); yl.im = sb__fn(i32gather_pd)(COL, oL + 8, 8);
     xr.re = sb__fn(i32gather_pd)(COL, R, 8);  xr.im = sb__fn(i32gather_pd)(COL, R + 8, 8);
-    yr.re = sb__fn(i32gather_pd)(COL, oR, 8); yr.im = sb__fn(i32gather_pd)(COL, oR + 8, 8);
-    qcv xrp = q_perm8(xr, P8), yrp = q_perm8(yr, P8);
-    qcv xlp = q_perm8(xl, P8), ylp = q_perm8(yl, P8);
+    if constexpr(Sq){ yl = xl; yr = xr; }
+    else{
+        yl.re = sb__fn(i32gather_pd)(COL, oL, 8); yl.im = sb__fn(i32gather_pd)(COL, oL + 8, 8);
+        yr.re = sb__fn(i32gather_pd)(COL, oR, 8); yr.im = sb__fn(i32gather_pd)(COL, oR + 8, 8);
+    }
+    qcv xrp = q_perm8(xr, P8), yrp = Sq ? xrp : q_perm8(yr, P8);
+    qcv xlp = q_perm8(xl, P8), ylp = Sq ? xlp : q_perm8(yl, P8);
     qcv wl = q_pq_head_w(pl, w3r, w3i);
     qcv wr = q_pq_head_w(pl, w3r, -w3i);
     qcv zl = q_pq_eval(xl, xrp, yl, yrp, wl, sc, qsc);
@@ -1849,11 +1872,10 @@ static inline void q_pw_head_cross(double *L, double *R, double *oL, double *oR,
         size_t vl = q, vr = 7u - q;
         qcv x  = q_ld(L + 16u * vl);
         qcv xn = q_perm8(q_ld(R + 16u * vr), P8);
-        qcv y  = q_ld(oL + 16u * vl);
-        qcv yn = q_perm8(q_ld(oR + 16u * vr), P8);
         qcv w = q_pq_w(&gs, q);
         qcv outl, outr;
-        q_pq_pair(&outl, &outr, x, xn, y, yn, w, sc, qsc);
+        if constexpr(Sq) q_pq_pair_sq(&outl, &outr, x, xn, w, sc, qsc);
+        else q_pq_pair(&outl, &outr, x, xn, q_ld(oL + 16u * vl), q_perm8(q_ld(oR + 16u * vr), P8), w, sc, qsc);
         sb__fn(mask_store_pd)(L + 16u * vl,     sb_k8(0xFE), outl.re);
         sb__fn(mask_store_pd)(L + 16u * vl + 8, sb_k8(0xFE), outl.im);
         outr = q_perm8(outr, P8);
@@ -1862,35 +1884,34 @@ static inline void q_pw_head_cross(double *L, double *R, double *oL, double *oR,
     }
 }
 
-static inline void q_pw_groups_cross(double *L, double *R, double *oL, double *oR,
-                                     uint32_t gl, uint32_t gr, const pq16_plan *pl,
-                                     double w3r, double w3i, sb_dvec sc, sb_dvec qsc){
+template<bool Sq>static inline void q_pw_groups_cross(double *L, double *R, double *oL, double *oR,
+                                                    uint32_t gl, uint32_t gr, const pq16_plan *pl,
+                                                    double w3r, double w3i, sb_dvec sc, sb_dvec qsc){
     q_gsel gs = q_pq_gsel_rot(pl->pq + 32u * (size_t)gl, w3r, w3i);
     for(uint32_t q = 0; q < 8; ++q){
         size_t vl = (size_t)gl * 8u + q, vr = (size_t)gr * 8u + 7u - q;
         qcv x  = q_ld(L + 16u * vl);
         qcv xn = q_rev(q_ld(R + 16u * vr));
-        qcv y  = q_ld(oL + 16u * vl);
-        qcv yn = q_rev(q_ld(oR + 16u * vr));
         qcv w  = q_pq_w(&gs, q);
         qcv outl, outr;
-        q_pq_pair(&outl, &outr, x, xn, y, yn, w, sc, qsc);
+        if constexpr(Sq) q_pq_pair_sq(&outl, &outr, x, xn, w, sc, qsc);
+        else q_pq_pair(&outl, &outr, x, xn, q_ld(oL + 16u * vl), q_rev(q_ld(oR + 16u * vr)), w, sc, qsc);
         q_st(L + 16u * vl, outl);
         q_st(R + 16u * vr, q_rev(outr));
     }
 }
 
 // fused cross pointwise + inverse leaves on both branches
-static inline void pq16_pointwise_cross_ileaves(double *L, double *R,
-                                                double *oL, double *oR,
-                                                uint32_t n, double sc_d,
-                                                double w3r, double w3i,
-                                                uint32_t leaf,
-                                                const pq16_plan *pl){
+template<bool Sq>static inline void pq16_pointwise_cross_ileaves_t(double *L, double *R,
+                                                                 double *oL, double *oR,
+                                                                 uint32_t n, double sc_d,
+                                                                 double w3r, double w3i,
+                                                                 uint32_t leaf,
+                                                                 const pq16_plan *pl){
     const sb_dvec sc = sb_set1_d(sc_d), qsc = sb_set1_d(0.25 * sc_d);
 
-    q_pw_head_cross(L, R, oL, oR, pl, w3r, w3i, sc, qsc);          // group 0
-    q_pw_groups_cross(L, R, oL, oR, 1, 1, pl, w3r, w3i, sc, qsc);  // base 64
+    q_pw_head_cross<Sq>(L, R, oL, oR, pl, w3r, w3i, sc, qsc);          // group 0
+    q_pw_groups_cross<Sq>(L, R, oL, oR, 1, 1, pl, w3r, w3i, sc, qsc);  // base 64
     if(leaf == 128u){
         pq16_ileaf128_run(L, 128u, pl);
         pq16_ileaf128_run(R, 128u, pl);
@@ -1902,7 +1923,7 @@ static inline void pq16_pointwise_cross_ileaves(double *L, double *R,
         uint32_t g0 = base / 64u;
         for(uint32_t gl = g0; gl < 2u * g0; ++gl){       // full range
             uint32_t gr = 3u * g0 - 1u - gl;
-            q_pw_groups_cross(L, R, oL, oR, gl, gr, pl, w3r, w3i, sc, qsc);
+            q_pw_groups_cross<Sq>(L, R, oL, oR, gl, gr, pl, w3r, w3i, sc, qsc);
             if(leaf != 128u){
                 q_ileaf_group(L, gl, leaf, pl);
                 q_ileaf_group(R, gr, leaf, pl);
@@ -1912,6 +1933,12 @@ static inline void pq16_pointwise_cross_ileaves(double *L, double *R,
             }
         }
     }
+}
+static inline void pq16_pointwise_cross_ileaves(double *L, double *R, double *oL, double *oR, uint32_t n,
+                                                double sc_d, double w3r, double w3i, uint32_t leaf,
+                                                const pq16_plan *pl){
+    if(oL == L && oR == R) pq16_pointwise_cross_ileaves_t<true>(L, R, oL, oR, n, sc_d, w3r, w3i, leaf, pl);
+    else                   pq16_pointwise_cross_ileaves_t<false>(L, R, oL, oR, n, sc_d, w3r, w3i, leaf, pl);
 }
 
 // ------------------------------------------------------------------

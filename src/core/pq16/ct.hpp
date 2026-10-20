@@ -119,7 +119,8 @@ template<unsigned M>static inline void ct_pointwise(double *A,double *B,const Ct
     pq16_pointwise_ileaves(A,B,n,1./N,leaf,pl);const auto sc=sb_set1_d(1./N),qsc=sb_set1_d(.25/N);
     for(unsigned b=1;b<=M/2;++b){auto *L=A+2*size_t(b)*n,*R=A+2*size_t(M-b)*n,*x=B+2*size_t(b)*n,*y=B+2*size_t(M-b)*n;
         for(unsigned gl=0;gl<n/64;++gl){unsigned gr=n/64-1-gl;
-            q_pw_groups_cross(L,R,x,y,gl,gr,pl,t.phase_re[b],t.phase_im[b],sc,qsc);
+            if(A==B)q_pw_groups_cross<true>(L,R,x,y,gl,gr,pl,t.phase_re[b],t.phase_im[b],sc,qsc);
+            else q_pw_groups_cross<false>(L,R,x,y,gl,gr,pl,t.phase_re[b],t.phase_im[b],sc,qsc);
             if(leaf!=128){q_ileaf_group(L,gl,leaf,pl);q_ileaf_group(R,gr,leaf,pl);}
             else if(gl&1){pq16_ileaf128_run(L+128*size_t(gl-1),128,pl);pq16_ileaf128_run(R+128*size_t(gr),128,pl);}}
     }
