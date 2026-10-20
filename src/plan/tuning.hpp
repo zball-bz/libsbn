@@ -102,12 +102,28 @@ struct tune_route {
                                                 // that still goes to the small dispatch
 };
 
+// The short-product route (plan/fold.hpp mullo; owner 2026-10-20: optimized like the product):
+// by k, the method of a k x k low product. full: the routed product, its low half kept; u52: the
+// u52 low-half kernel (core::mullo_u52, k <= u52_max_limbs); mulders: a full p x p product, p =
+// ceil(beta k / 100), plus the cross terms of k - p limbs by this same table (one, twice, for a
+// square).
+enum class mullo_method : uint8_t { full = 0, u52 = 1, mulders = 2 };
+struct mullo_entry {
+    uint8_t method, beta, reserved[2];   // beta: percent, 50..95 (Mulders only)
+};
+static_assert(sizeof(mullo_entry) == 4);
+using mullo_table = key_table<uint32_t, mullo_entry>;
+
 struct tuning {
     uint64_t vocabulary;   // tuning_vocabulary() of the build that measured it
     tune_route mul, sqr;
+    mullo_table mullo, sqrlo;   // keys from 8 (k below 8 takes the first interval)
 };
 
 inline const tune_entry &tune_lookup(const tune_route &r, uint64_t total) noexcept { return query(r.total, total); }
+inline const mullo_entry &tune_mullo(const tuning &t, bool square, uint64_t k) noexcept {
+    return query(square ? t.sqrlo : t.mullo, k);
+}
 inline uint32_t tune_short(const tune_route &r, uint64_t longer) noexcept { return query(r.short_side, longer); }
 
 // The library's default tables: the reference machine's measurement (src/gen/tuning_default.hpp).
@@ -122,7 +138,7 @@ uint64_t tuning_vocabulary() noexcept;
 bool tune_pq16_covers(core::pq16_shape s, uint64_t total) noexcept;
 
 // Checks a tuning blob (8-byte aligned: format, checksum, vocabulary, every table's keys and
-// index, every entry able to run its interval) and gives the bytes tuning_install
+// index, every entry able to run its interval, the u52 low kernel only within its range) and gives the bytes tuning_install
 // takes from the tables frame. integrity: malformed or damaged; unsupported: another build's
 // vocabulary.
 status tuning_check(const void *blob, size_t n, size_t &table_bytes) noexcept;

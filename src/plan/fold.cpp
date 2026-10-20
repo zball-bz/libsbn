@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include "plan/fold.hpp"
 #include "common/check.hpp"
+#include "core/u52.hpp"
 #include "plan/mul.hpp"
 #include <algorithm>
 #include <cstring>
@@ -78,7 +79,44 @@ status mul_folded(frame &stack, limb *r, const limb *a, size_t an, const limb *b
     return ok_status();
 }
 
+status mullo_by(frame &stack, limb *r, const limb *a, const limb *b, size_t k, mullo_entry e, const tuning &tu) noexcept {
+    const bool square = a == b;
+    switch (mullo_method(e.method)) {
+    case mullo_method::u52:
+        if (k > core::u52_max_limbs) break;
+        core::mullo_u52(r, a, b, k);
+        return ok_status();
+    case mullo_method::mulders: {
+        if (k < 2) break;
+        // low(a b) = low(a0 b0) + low(a1 b0 + a0 b1, q) B^p, a0 b0 a p x p product (2p >= k limbs).
+        const size_t p = std::min(k - 1, (k * e.beta + 99) / 100), q = k - p;
+        frame_scope scope(stack);
+        limb *t = stack.take<limb>(2 * p);
+        status s = mul(stack, t, a, p, b, p, tu);
+        if (!s.ok()) return s;
+        std::memcpy(r, t, k * sizeof(limb));
+        limb *u = stack.take<limb>(q);
+        if (!(s = mullo_by(stack, u, a + p, b, q, tune_mullo(tu, false, q), tu)).ok()) return s;
+        core::add_n(r + p, r + p, u, q);
+        if (square) core::add_n(r + p, r + p, u, q);   // the cross term twice
+        else {
+            if (!(s = mullo_by(stack, u, a, b + p, q, tune_mullo(tu, false, q), tu)).ok()) return s;
+            core::add_n(r + p, r + p, u, q);
+        }
+        return ok_status();
+    }
+    default: break;
+    }
+    frame_scope scope(stack);   // full: the routed product, its low half kept
+    limb *t = stack.take<limb>(2 * k);
+    const status s = mul(stack, t, a, k, b, k, tu);
+    if (!s.ok()) return s;
+    std::memcpy(r, t, k * sizeof(limb));
+    return ok_status();
+}
+
 status mullo(frame &stack, limb *r, const limb *a, size_t an, const limb *b, size_t bn, size_t k, const tuning &tu) noexcept {
+    if (an >= k && bn >= k) return mullo_by(stack, r, a, b, k, tune_mullo(tu, a == b, k), tu);
     an = std::min(an, k);
     bn = std::min(bn, k);
     while (an && !a[an - 1]) --an;

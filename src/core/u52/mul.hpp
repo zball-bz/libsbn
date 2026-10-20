@@ -93,8 +93,12 @@ inline sb_cpvec u52_cpvec_add(sb_cpvec p, uint64_t limbs) {
     if constexpr (SPLIT) for(int k_ = 1; k_ < 9; ++k_){ n[k_] = sb_add(n[k_], h[k_]); h[k_] = sb_zero(); } \
 }
 
+// v4 (2026-10-20, mullo): stop = the number of low output vectors wanted; an output vector is
+// final once its iteration is harvested (later iterations only reach higher vectors), so the
+// loop ends there and the tail is skipped: a low half costs about half the block pairs.
 template<bool SPLIT>
-__attribute__((noinline)) static void mul_u52_blocks(sb_pvec r, sb_cpvec a, sb_cpvec b, uint64_t an, uint64_t bn){
+__attribute__((noinline)) static void mul_u52_blocks(sb_pvec r, sb_cpvec a, sb_cpvec b, uint64_t an, uint64_t bn,
+                                                     uint64_t stop = ~0ull){
     sb_vec n[9], m[9], h[9], bx, ax;
     sb_cpvec bp, ap;
     n[0]=sb_zero(); n[1]=sb_zero(); n[2]=sb_zero(); n[3]=sb_zero(); n[4]=sb_zero();
@@ -145,6 +149,7 @@ __attribute__((noinline)) static void mul_u52_blocks(sb_pvec r, sb_cpvec a, sb_c
         if(i) harvest else harvest_z;
         sb_store(r, n[0]); ++r;
         n[0] = sb_zero();
+        if(i + 1 == stop) return;
     }
     merge_split;
     const uint64_t an_tail = an, bn_tail = bn;

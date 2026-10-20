@@ -23,7 +23,10 @@ constexpr uint64_t short_a_lo = 128, short_a_hi = 131072;
 constexpr uint32_t short_b[] = {1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256};
 constexpr size_t n_short_b = sizeof short_b / sizeof short_b[0];
 constexpr uint32_t short_b_basecase_max = 64;   // above the u52 range (measured bounds 8-24)
-constexpr size_t max_items = 4096, max_rounds = 15, max_intervals = 4096;
+constexpr size_t max_items = 8192, max_rounds = 15, max_intervals = 4096;
+constexpr uint64_t mullo_u52_hi = 2048;                  // the u52 low kernel (quadratic) loses well before
+constexpr uint64_t mulders_lo = 32, mulders_hi = 4096;   // Mulders measured 0.69..0.95 of full within
+constexpr uint8_t mulders_beta[] = {60, 70, 80, 90};
 constexpr uint64_t operand_limbs = ntt_grid_hi + 512;
 constexpr uint64_t inf = UINT64_MAX;
 
@@ -41,6 +44,7 @@ struct item {
     size_t k;
     double reps[max_rounds];
     double ns;
+    mullo_entry lo;   // mullo: the method at the top (an = bn = k)
 };
 
 struct buffers {
@@ -58,7 +62,7 @@ template <class F> void grid(uint64_t lo, uint64_t hi, F &&f) {
     }
 }
 
-status call(frame &stack, const buffers &io, const item &it) {
+status call(frame &stack, const buffers &io, const item &it, const tuning &tu) {
     const limb *a = io.a, *b = it.square ? io.a : io.b;
     switch (it.kind) {
     case tune_kind::pq16: {
@@ -81,8 +85,8 @@ status call(frame &stack, const buffers &io, const item &it) {
         return ok_status();
     case tune_kind::fold:
         return mul_folded(stack, io.r, a, it.an, b, it.bn, it.shape);
-    case tune_kind::mullo: {   // C(k): the low k limbs above a 2k-limb ring, then the assembly in place
-        const status s = mullo(stack, io.r + 2 * it.an, a, it.an, b, it.bn, it.an);
+    case tune_kind::mullo: {   // C(k) by one method: the low k limbs above a 2k-limb ring, then the assembly in place
+        const status s = mullo_by(stack, io.r + 2 * it.an, a, b, it.an, it.lo, tu);
         if (s.ok()) fold_bnm1(io.r, io.r, 2 * it.an, io.r + 2 * it.an, it.an);
         return s;
     }
@@ -178,7 +182,89 @@ struct built {
 };
 
 // One route from the measured items: the tolerance intervals, the index, the short-side bounds.
-status build(frame &stack, const tune_options &o, bool square, item *items, size_t n_items, built &out) {
+// The short-product table of one route from the mullo items: each method a curve over k (linear
+// between its grid points, non-decreasing, valid on its measured range; full also above), the
+// tolerance intervals from k = 8 (smaller k take the first interval) to kmax, then the full product;
+// and ck[0 .. kmax], the fastest method's cost (made non-decreasing): the fold correction C(k).
+status build_mullo(frame &stack, const tune_options &o, bool square, const item *items, size_t n_items, uint64_t kmax,
+                   mullo_table &out, double *ck) {
+    struct cand {
+        mullo_entry e;
+        double *cost;   // [0, kmax], INFINITY where not measured
+    };
+    cand *cs = stack.take<cand>(8);
+    size_t nc = 0;
+    const item **pts = stack.take<const item *>(n_items);
+    for (size_t i = 0; i < n_items; ++i) {
+        const item &it = items[i];
+        if (it.kind != tune_kind::mullo || it.square != square) continue;
+        size_t c = 0;
+        while (c < nc && (cs[c].e.method != it.lo.method || cs[c].e.beta != it.lo.beta)) ++c;
+        if (c == nc && nc < 8) cs[nc++] = {it.lo, nullptr};
+    }
+    for (size_t c = 0; c < nc; ++c) {
+        size_t np = 0;
+        for (size_t i = 0; i < n_items; ++i)
+            if (items[i].kind == tune_kind::mullo && items[i].square == square && items[i].lo.method == cs[c].e.method &&
+                items[i].lo.beta == cs[c].e.beta)
+                pts[np++] = &items[i];
+        std::sort(pts, pts + np, [](const item *x, const item *y) { return x->an < y->an; });
+        double *v = cs[c].cost = stack.take<double>(kmax + 1);
+        double m = 0;
+        for (uint64_t k = 0, j = 0; k <= kmax; ++k) {
+            v[k] = INFINITY;
+            if (!np || k < pts[0]->an) continue;
+            while (j + 1 < np && pts[j + 1]->an <= k) ++j;
+            double y = pts[j]->ns;
+            if (pts[j]->an < k) {
+                if (j + 1 < np) y += (pts[j + 1]->ns - y) * double(k - pts[j]->an) / double(pts[j + 1]->an - pts[j]->an);
+                else if (mullo_method(cs[c].e.method) == mullo_method::full) y *= double(k) / double(pts[j]->an);
+                else continue;
+            }
+            v[k] = m = std::max(m, y);
+        }
+    }
+    // full covers every k from 1: the fastest is always finite.
+    double *best = stack.take<double>(kmax + 1);
+    for (uint64_t k = 0; k <= kmax; ++k) {
+        best[k] = INFINITY;
+        for (size_t c = 0; c < nc; ++c) best[k] = std::min(best[k], cs[c].cost[k]);
+        if (!std::isfinite(best[k])) best[k] = k ? best[k - 1] : 0;
+        ck[k] = k ? std::max(best[k], ck[k - 1]) : 0;
+    }
+    ck[0] = 0;
+    const double tol = 1 + o.tolerance;
+    uint64_t *ends = stack.take<uint64_t>(kmax + 2);
+    mullo_entry *ent = stack.take<mullo_entry>(kmax + 2);
+    size_t nv = 0;
+    for (uint64_t k0 = std::min<uint64_t>(8, kmax); k0 <= kmax && kmax;) {
+        uint64_t reach = 0;
+        double at0 = INFINITY;
+        mullo_entry pick{};
+        for (size_t c = 0; c < nc; ++c) {
+            const double *v = cs[c].cost;
+            if (!(v[k0] <= tol * best[k0])) continue;
+            uint64_t t = k0;
+            while (t + 1 <= kmax && v[t + 1] <= tol * best[t + 1]) ++t;
+            if (t > reach || (t == reach && v[k0] < at0)) reach = t, at0 = v[k0], pick = cs[c].e;
+        }
+        if (!reach) {   // cannot happen: the fastest qualifies
+            status s;
+            s.c = code::unsupported;
+            return s;
+        }
+        if (nv && ent[nv - 1].method == pick.method && ent[nv - 1].beta == pick.beta) ends[nv - 1] = reach;
+        else ends[nv] = reach, ent[nv++] = pick;
+        k0 = reach + 1;
+    }
+    if (nv && mullo_method(ent[nv - 1].method) == mullo_method::full) ends[nv - 1] = inf;
+    else ends[nv] = inf, ent[nv++] = mullo_entry{uint8_t(mullo_method::full), 0, {0, 0}};
+    out = make_table<uint32_t>(stack, key_class(8), ends, ent, nv);
+    return ok_status();
+}
+
+status build(frame &stack, const tune_options &o, bool square, item *items, size_t n_items, const double *ck,
+             uint64_t kmax, built &out) {
     // Candidates.
     const item **u52p = stack.take<const item *>(n_items), **nttp = stack.take<const item *>(n_items);
     size_t nu = 0, nn = 0, nsh = 0;
@@ -194,15 +280,13 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
         tune_entry e;
     };
     fold_c *fc = stack.take<fold_c>(n_items);
-    const item **mlp = stack.take<const item *>(n_items);
-    size_t nfc = 0, nml = 0;
+    size_t nfc = 0;
     for (size_t i = 0; i < n_items; ++i) {
         const item &it = items[i];
         if (it.square != square) continue;
         if (it.kind == tune_kind::u52) u52p[nu++] = &it;
         else if (it.kind == tune_kind::ntt48) nttp[nn++] = &it;
         else if (it.kind == tune_kind::pq16) sh[nsh++] = {it.an + it.bn, it.ns, entry_of(it.shape)};
-        else if (it.kind == tune_kind::mullo) mlp[nml++] = &it;
         else if (it.kind == tune_kind::fold) {
             fold_c f{0, 0, core::pq16_ring_limbs(it.shape), it.ns, entry_of(it.shape, tune_tier::pq16_fold)};
             fold_range(it.shape, f.lo, f.hi);
@@ -210,20 +294,12 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
         }
     }
     auto fold_k = [](const fold_c &f, uint64_t t) { return t > f.ring ? t - f.ring : 0; };
-    // C(k) for every k up to the largest reach: linear between the grid's k, non-decreasing.
-    uint64_t kmax = 0;
-    for (size_t i = 0; i < nfc; ++i) kmax = std::max(kmax, fc[i].hi > fc[i].ring ? fc[i].hi - fc[i].ring : 0);
-    if (nfc && !nml) nfc = 0;
-    std::sort(mlp, mlp + nml, [](const item *x, const item *y) { return x->an < y->an; });
-    double *ck = stack.take<double>(kmax + 1);
-    ck[0] = 0;
-    for (uint64_t k = 1, j = 0; k <= kmax && nml; ++k) {
-        while (j + 1 < nml && mlp[j + 1]->an <= k) ++j;
-        double v = mlp[j]->ns;
-        if (mlp[j]->an < k && j + 1 < nml)
-            v += (mlp[j + 1]->ns - v) * double(k - mlp[j]->an) / double(mlp[j + 1]->an - mlp[j]->an);
-        else if (mlp[j]->an < k) v *= double(k) / double(mlp[j]->an);
-        ck[k] = std::max(v, ck[k - 1]);
+    // C(k) (ck, from build_mullo) covers every k up to the largest reach.
+    {
+        size_t m = 0;
+        for (size_t i = 0; i < nfc; ++i)
+            if (!fc[i].hi || fc[i].hi - std::min(fc[i].hi, fc[i].ring) <= kmax) fc[m++] = fc[i];
+        nfc = ck ? m : 0;
     }
     // The ring time: the folded product measured just past the ring, less C there.
     for (size_t i = 0; i < nfc; ++i) {
@@ -385,7 +461,7 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
 }  // namespace
 
 size_t tune_stack_bytes() noexcept {
-    return 3 * (operand_limbs * 8 + 64) + max_items * (sizeof(item) + 64) + 8 * (size_t(1) << 20);
+    return 3 * (operand_limbs * 8 + 64) + max_items * (sizeof(item) + 64) + 24 * (size_t(1) << 20);
 }
 
 status tune(frame &stack, const tune_options &o, const char *machine, void *out, size_t cap, size_t &bytes,
@@ -404,41 +480,19 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
     size_t n = 0;
     auto add = [&](bool sq, tune_kind k, uint64_t an, uint64_t bn, core::pq16_shape s) {
         if (sq) an = bn = (an + bn) / 2;   // squares: n x n
-        if (n < max_items) items[n++] = {sq, k, an, bn, s, 1, {}, 0};
+        if (n < max_items) items[n++] = {sq, k, an, bn, s, 1, {}, 0, {}};
     };
-    for (int sq = 0; sq < 2; ++sq) {
-        for (unsigned i = 0; i < gen::pq16_envelope_count; ++i) {
-            const auto &w = gen::pq16_envelope_worst[i];
-            const core::pq16_shape s{w.nfull, w.branch, w.radix, false, core::pq16::Recipe(w.recipe), w.bits, w.balanced};
-            const uint64_t c = capacity(s, sq);
-            if (c) add(sq, tune_kind::pq16, c - c / 2, c / 2, s);
-        }
-        uint64_t kmax = 0;
-        for (unsigned i = 0; i < gen::pq16_envelope_count && o.fold; ++i) {
-            const auto &w = gen::pq16_envelope_worst[i];
-            const core::pq16_shape s{w.nfull, w.branch, w.radix, false, core::pq16::Recipe(w.recipe), w.bits, w.balanced};
-            uint64_t lo, hi;
-            fold_range(s, lo, hi);
-            if (lo > hi) continue;
-            // Just past the ring (k = 2): at k <= 0 each operand is at most half the ring, and
-            // the odd-radix forward skips the zero stripes of such inputs (2 % faster, measured
-            // 2026-10-20), a cost no folded product has.
-            const uint64_t ring = core::pq16_ring_limbs(s), t = std::clamp(ring + 2, lo, hi);
-            add(sq, tune_kind::fold, t - t / 2, t / 2, s);
-            if (hi > ring) kmax = std::max(kmax, hi - ring);
-        }
-        if (kmax) grid(1, kmax, [&](uint64_t k) {
-            if (n < max_items) items[n++] = {bool(sq), tune_kind::mullo, k, k, {}, 1, {}, 0};
-        });
-        if (kmax && items[n - 1].an < kmax && n < max_items) items[n++] = {bool(sq), tune_kind::mullo, kmax, kmax, {}, 1, {}, 0};
-        grid(first_total, u52_grid_hi, [&](uint64_t t) { add(sq, tune_kind::u52, t - t / 2, t / 2, {}); });
-        grid(ntt_grid_lo, ntt_grid_hi, [&](uint64_t t) { add(sq, tune_kind::ntt48, t - t / 2, t / 2, {}); });
-    }
-    for (unsigned q = quarter(short_a_lo); q <= quarter(short_a_hi); ++q) {
-        const uint64_t a = quarter_first(q);
-        for (size_t j = 0; j < n_short_b && short_b[j] < a; ++j)   // the basecase rows lose long before b = 64
-            if (a + short_b[j] >= first_total && (a <= core::u52_max_limbs || short_b[j] <= short_b_basecase_max))
-                add(false, tune_kind::small, a, short_b[j], {});
+    auto add_lo = [&](bool sq, uint64_t k, mullo_method m, uint8_t beta) {
+        if (n < max_items) items[n++] = {sq, tune_kind::mullo, k, k, {}, 1, {}, 0, {uint8_t(m), beta, {0, 0}}};
+    };
+    // The largest fold reach: the short products needed.
+    uint64_t kmax = 0;
+    for (unsigned i = 0; i < gen::pq16_envelope_count && o.fold; ++i) {
+        const auto &w = gen::pq16_envelope_worst[i];
+        const core::pq16_shape s{w.nfull, w.branch, w.radix, false, core::pq16::Recipe(w.recipe), w.bits, w.balanced};
+        uint64_t lo, hi;
+        fold_range(s, lo, hi);
+        if (lo <= hi && hi > core::pq16_ring_limbs(s)) kmax = std::max(kmax, hi - core::pq16_ring_limbs(s));
     }
     // Groups of like work, by size within each. What ran before changes the core's state for
     // longer than a call: a PQ16 product after u52 (IFMA) work runs 11 % slower for over 0.6 ms,
@@ -456,44 +510,105 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
         }
         return 5;
     };
-    std::stable_sort(items, items + n, [&](const item &x, const item &y) {
-        const int gx = group(x), gy = group(y);
-        return gx != gy ? gx < gy : x.an + x.bn < y.an + y.bn;
-    });
-    // Calibrate (one warm call, one timed call), then the rounds over every group in turn.
-    for (size_t i = 0; i < n; ++i) {
-        const status s = call(stack, io, items[i]);
-        if (!s.ok()) return s;
-        const double t0 = now_ns();
-        call(stack, io, items[i]);
-        items[i].k = std::max<size_t>(std::max(o.min_calls, 1u), size_t(o.sample_ns / std::max(now_ns() - t0, 1.0)));
-    }
-    for (unsigned r = 0; r < rounds; ++r)
-        for (size_t g0 = 0; g0 < n;) {
-            size_t g1 = g0;
-            while (g1 < n && group(items[g1]) == group(items[g0])) ++g1;
-            for (const double t0 = now_ns(); now_ns() - t0 < 1e6;) call(stack, io, items[g0]);   // settle
-            for (size_t j = 0; j < g1 - g0; ++j) {
-                item &it = items[g0 + (j + size_t(r) * 997) % (g1 - g0)];
-                call(stack, io, it);   // warm: the samples see the caches a repeated call sees (bh fresh)
-                const double t0 = now_ns();
-                for (size_t c = 0; c < it.k; ++c) call(stack, io, it);
-                it.reps[r] = (now_ns() - t0) / double(it.k);
-            }
-            g0 = g1;
+    // Calibrate (one warm call, one timed call), then the rounds over every group in turn; the
+    // median per call counts.
+    auto measure = [&](size_t first, size_t last, const tuning &tu) -> status {
+        std::stable_sort(items + first, items + last, [&](const item &x, const item &y) {
+            const int gx = group(x), gy = group(y);
+            return gx != gy ? gx < gy : x.an + x.bn < y.an + y.bn;
+        });
+        for (size_t i = first; i < last; ++i) {
+            const status s = call(stack, io, items[i], tu);
+            if (!s.ok()) return s;
+            const double t0 = now_ns();
+            call(stack, io, items[i], tu);
+            items[i].k = std::max<size_t>(std::max(o.min_calls, 1u), size_t(o.sample_ns / std::max(now_ns() - t0, 1.0)));
         }
-    for (size_t i = 0; i < n; ++i) {
-        double s[max_rounds];
-        std::copy(items[i].reps, items[i].reps + rounds, s);
-        std::sort(s, s + rounds);
-        items[i].ns = s[rounds / 2];
-        if (report) report(ctx, {items[i].square, items[i].kind, items[i].an, items[i].bn, items[i].shape, items[i].ns, items[i].reps, rounds});
+        for (unsigned r = 0; r < rounds; ++r)
+            for (size_t g0 = first; g0 < last;) {
+                size_t g1 = g0;
+                while (g1 < last && group(items[g1]) == group(items[g0])) ++g1;
+                for (const double t0 = now_ns(); now_ns() - t0 < 1e6;) call(stack, io, items[g0], tu);   // settle
+                for (size_t j = 0; j < g1 - g0; ++j) {
+                    item &it = items[g0 + (j + size_t(r) * 997) % (g1 - g0)];
+                    call(stack, io, it, tu);   // warm: the samples see the caches a repeated call sees (bh fresh)
+                    const double t0 = now_ns();
+                    for (size_t c = 0; c < it.k; ++c) call(stack, io, it, tu);
+                    it.reps[r] = (now_ns() - t0) / double(it.k);
+                }
+                g0 = g1;
+            }
+        for (size_t i = first; i < last; ++i) {
+            double s[max_rounds];
+            std::copy(items[i].reps, items[i].reps + rounds, s);
+            std::sort(s, s + rounds);
+            items[i].ns = s[rounds / 2];
+            if (report) report(ctx, {items[i].square, items[i].kind, items[i].an, items[i].bn, items[i].shape, items[i].ns,
+                                     items[i].reps, rounds, items[i].lo});
+        }
+        return ok_status();
+    };
+    // Stage 1: the short products' base methods (the full product; the u52 low kernel).
+    const tuning &def = default_tuning();
+    for (int sq = 0; sq < 2 && kmax; ++sq) {
+        grid(1, kmax, [&](uint64_t k) { add_lo(sq, k, mullo_method::full, 0); });
+        if (items[n - 1].an < kmax) add_lo(sq, kmax, mullo_method::full, 0);
+        if (o.mullo_kernels) grid(1, std::min(kmax, mullo_u52_hi), [&](uint64_t k) { add_lo(sq, k, mullo_method::u52, 0); });
     }
-    built m, q;
-    status s = build(stack, o, false, items, n, m);
-    if (s.ok()) s = build(stack, o, true, items, n, q);
+    const size_t stage1 = n;
+    status s = measure(0, stage1, def);
     if (!s.ok()) return s;
-    const tuning t{tuning_vocabulary(), m.r, q.r};
+    // Stage 2: Mulders, its cross terms by the base methods' tables (what stage 1 gives).
+    mullo_table base[2];
+    double *ck[2] = {stack.take<double>(kmax + 1), stack.take<double>(kmax + 1)};
+    for (int sq = 0; sq < 2 && kmax; ++sq)
+        if (!(s = build_mullo(stack, o, sq, items, stage1, kmax, base[sq], ck[sq])).ok()) return s;
+    tuning provisional = def;
+    if (kmax) provisional.mullo = base[0], provisional.sqrlo = base[1];
+    for (int sq = 0; sq < 2 && kmax && o.mullo_kernels; ++sq)
+        for (uint8_t beta : mulders_beta)
+            grid(mulders_lo, std::min(kmax, mulders_hi), [&](uint64_t k) { add_lo(sq, k, mullo_method::mulders, beta); });
+    const size_t stage2 = n;
+    if (!(s = measure(stage1, stage2, provisional)).ok()) return s;
+    // Stage 3: the products.
+    for (int sq = 0; sq < 2; ++sq) {
+        for (unsigned i = 0; i < gen::pq16_envelope_count; ++i) {
+            const auto &w = gen::pq16_envelope_worst[i];
+            const core::pq16_shape sh{w.nfull, w.branch, w.radix, false, core::pq16::Recipe(w.recipe), w.bits, w.balanced};
+            const uint64_t c = capacity(sh, sq);
+            if (c) add(sq, tune_kind::pq16, c - c / 2, c / 2, sh);
+        }
+        for (unsigned i = 0; i < gen::pq16_envelope_count && o.fold; ++i) {
+            const auto &w = gen::pq16_envelope_worst[i];
+            const core::pq16_shape sh{w.nfull, w.branch, w.radix, false, core::pq16::Recipe(w.recipe), w.bits, w.balanced};
+            uint64_t lo, hi;
+            fold_range(sh, lo, hi);
+            if (lo > hi) continue;
+            // Just past the ring (k = 2): at k <= 0 each operand is at most half the ring, and
+            // the odd-radix forward skips the zero stripes of such inputs (2 % faster, measured
+            // 2026-10-20), a cost no folded product has.
+            const uint64_t ring = core::pq16_ring_limbs(sh), t = std::clamp(ring + 2, lo, hi);
+            add(sq, tune_kind::fold, t - t / 2, t / 2, sh);
+        }
+        grid(first_total, u52_grid_hi, [&](uint64_t t) { add(sq, tune_kind::u52, t - t / 2, t / 2, {}); });
+        grid(ntt_grid_lo, ntt_grid_hi, [&](uint64_t t) { add(sq, tune_kind::ntt48, t - t / 2, t / 2, {}); });
+    }
+    for (unsigned q = quarter(short_a_lo); q <= quarter(short_a_hi); ++q) {
+        const uint64_t a = quarter_first(q);
+        for (size_t j = 0; j < n_short_b && short_b[j] < a; ++j)   // the basecase rows lose long before b = 64
+            if (a + short_b[j] >= first_total && (a <= core::u52_max_limbs || short_b[j] <= short_b_basecase_max))
+                add(false, tune_kind::small, a, short_b[j], {});
+    }
+    if (!(s = measure(stage2, n, def)).ok()) return s;
+    // The tables.
+    mullo_table lo[2] = {def.mullo, def.sqrlo};
+    for (int sq = 0; sq < 2 && kmax; ++sq)
+        if (!(s = build_mullo(stack, o, sq, items, stage2, kmax, lo[sq], ck[sq])).ok()) return s;
+    built m, q;
+    s = build(stack, o, false, items, n, kmax ? ck[0] : nullptr, kmax, m);
+    if (s.ok()) s = build(stack, o, true, items, n, kmax ? ck[1] : nullptr, kmax, q);
+    if (!s.ok()) return s;
+    const tuning t{tuning_vocabulary(), m.r, q.r, lo[0], lo[1]};
     bytes = tuning_serialize(t, machine, out, cap);
     if (bytes > cap) {
         status r;

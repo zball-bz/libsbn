@@ -174,15 +174,32 @@ int main() {
             for (unsigned rc = 0; rc < 6; ++rc)
                 for (unsigned qc = 0; qc < 4; ++qc)
                     for (int neg = 0; neg < 2; ++neg) direct(c, k, rc, qc, neg);
-    // mullo against the oracle: every k to 300, larger, unbalanced and short operands.
-    for (size_t k = 1; k <= 300; ++k) {
-        std::vector<limb> a(k), b(k), p(2 * k), lo(k);
+    // mullo against the oracle: every k to 300 and a sparser grid to 4096 by the default table,
+    // products and squares; every method forced at the top (Mulders at several beta, its cross
+    // terms by the default table) at the edges of its recursion; unbalanced and short operands.
+    auto low_check = [&](size_t k, bool square, const sbn4::plan::mullo_entry *e) {
+        std::vector<limb> a(k), b(k), p(2 * k), lo(k + 1);
         fill(a, unsigned(k));
         fill(b, unsigned(k) + 1);
-        oracle::mul(p.data(), a.data(), k, b.data(), k);
-        CHECK(sbn4::plan::mullo(reg.stack(), lo.data(), a.data(), k, b.data(), k, k).ok());
-        CHECK_MSG(!std::memcmp(lo.data(), p.data(), k * 8), "mullo %zu", k);
-    }
+        const limb *bp = square ? a.data() : b.data();
+        oracle::mul(p.data(), a.data(), k, bp, k);
+        lo[k] = 0x4444;
+        const size_t used = reg.stack().used();
+        CHECK(e ? sbn4::plan::mullo_by(reg.stack(), lo.data(), a.data(), bp, k, *e, sbn4::plan::default_tuning()).ok()
+                : sbn4::plan::mullo(reg.stack(), lo.data(), a.data(), k, bp, k, k).ok());
+        CHECK(reg.stack().used() == used);
+        CHECK_MSG(!std::memcmp(lo.data(), p.data(), k * 8) && lo[k] == 0x4444, "mullo %zu%s method %d beta %d", k,
+                  square ? " square" : "", e ? int(e->method) : -1, e ? int(e->beta) : -1);
+    };
+    for (size_t k = 1; k <= 300; ++k) low_check(k, false, nullptr), low_check(k, true, nullptr);
+    for (size_t k = 301; k <= 4096; k += 1 + k / 5) low_check(k, false, nullptr), low_check(k, true, nullptr);
+    using sbn4::plan::mullo_method;
+    const sbn4::plan::mullo_entry forced[] = {{uint8_t(mullo_method::full), 0, {0, 0}},   {uint8_t(mullo_method::u52), 0, {0, 0}},
+                                              {uint8_t(mullo_method::mulders), 50, {0, 0}}, {uint8_t(mullo_method::mulders), 60, {0, 0}},
+                                              {uint8_t(mullo_method::mulders), 75, {0, 0}}, {uint8_t(mullo_method::mulders), 90, {0, 0}},
+                                              {uint8_t(mullo_method::mulders), 95, {0, 0}}};
+    for (const auto &e : forced)
+        for (size_t k : {1, 2, 3, 7, 8, 9, 20, 31, 64, 100, 257, 600, 1500, 2048}) low_check(k, false, &e), low_check(k, true, &e);
     for (size_t k : {1000, 3000, 9000}) {
         std::vector<limb> a(k + 5), b(k / 3), p(k + 5 + k / 3), lo(k);
         fill(a, unsigned(k));

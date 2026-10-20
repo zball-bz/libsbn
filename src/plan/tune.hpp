@@ -9,11 +9,15 @@
 //     2026-10-20), so the PQ16 cost is a step function of the total;
 //   - u52 and NTT48 on the 1/16-octave grid of totals near their hand-overs (linear between
 //     grid points, made non-decreasing);
+//   - first, the short products (owner 2026-10-20: optimized like the product, their own table):
+//     mullo of k x k plus the fold assembly on the 1/16-octave grid of k up to the largest fold
+//     reach, by each method: the full product and the u52 low kernel (to 2048), then Mulders with
+//     beta 60..90 % (32..4096) whose cross terms use the table of the first two; the fastest gives
+//     the fold correction C(k) (linear between grid points, non-decreasing), and the methods the
+//     short-product table (tolerance intervals from k = 8);
 //   - every PQ16 shape with a fold range (core::pq16_fold_range) just past its ring (k = 2; its
-//     ring time is that less C(2)), and the fold correction C(k), mullo of k x k plus the assembly, on the
-//     1/16-octave grid of k up to the largest fold reach (linear between grid points, made
-//     non-decreasing): owner 2026-10-20, C(k) does not depend on the transform, so the folded
-//     cost of a shape at total t is its ring time plus C(t - ring) (the fold candidates);
+//     ring time is that less C(2)): owner 2026-10-20, C(k) does not depend on the transform, so the
+//     folded cost of a shape at total t is its ring time plus C(t - ring) (the fold candidates);
 //   - mul only: the small dispatch (u52, or the basecase above the u52 range) for a short side
 //     b on a fixed grid (up to 256, or 64 for the basecase) against a longer side a at the first
 //     length of each quarter octave.
@@ -47,6 +51,7 @@ struct tune_options {
     unsigned rounds = 5;        // samples per item (at most 15)
     double tolerance = 0.015;   // a choice stays while within this fraction of the fastest
     bool fold = true;           // false: no fold candidates (a same-vocabulary reference table)
+    bool mullo_kernels = true;  // false: short products by the full product only (a reference table)
 };
 
 enum class tune_kind : uint8_t { pq16 = 0, u52 = 1, ntt48 = 2, small = 3, fold = 4, mullo = 5 };
@@ -59,6 +64,7 @@ struct tune_sample {
     double ns;                // median ns per call
     const double *reps;       // the samples, ns per call
     unsigned nreps;
+    mullo_entry lo;           // mullo: the method timed
 };
 
 using tune_report = void (*)(void *ctx, const tune_sample &);

@@ -253,6 +253,30 @@
    "proof": "docs/proofs/exact-integer.md#toom"
   },
   {
+   "name": "mullo_u52",
+   "tier": "S",
+   "function": "sbn4::core::mullo_u52",
+   "sizes": {
+    "n": [
+     1,
+     2048
+    ]
+   },
+   "stack_bytes": {
+    "const": 16384,
+    "formula": "u52_scratch"
+   },
+   "params": {
+    "r": "overwrite",
+    "a": "keep",
+    "b": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/exact-integer.md#low"
+  },
+  {
    "name": "mul_pq16",
    "tier": "M",
    "function": "sbn4::core::mul_pq16",

@@ -85,6 +85,21 @@ void stack_and_allocation() {
     CHECK(stack_bound(sbn4::core::u52_max_limbs, sbn4::core::u52_max_limbs) <= 384 * 1024);
 }
 
+// mullo_u52: the low n limbs against the reference, operands with n limbs (and leading zero
+// limbs, which shorten the digit counts), squares, guarded output.
+void low(size_t n, unsigned pattern, bool square, size_t zeros) {
+    vec a(n), b(n), full(2 * n), r(n + 2);
+    fill(a.data(), n, pattern);
+    fill(b.data(), n, pattern + 1);
+    for (size_t i = 0; i < zeros && i < n; ++i) a[n - 1 - i] = 0;
+    const limb *bp = square ? a.data() : b.data();
+    oracle::mul(full.data(), a.data(), n, bp, n);
+    r[n] = r[n + 1] = 0x7777;
+    sbn4::core::mullo_u52(r.data() + 0, a.data(), bp, n);
+    CHECK_MSG(!std::memcmp(r.data(), full.data(), n * 8) && r[n] == 0x7777, "mullo_u52 n %zu pattern %u%s zeros %zu", n,
+              pattern, square ? " square" : "", zeros);
+}
+
 }  // namespace
 
 int main() {
@@ -109,5 +124,11 @@ int main() {
     const double t2 = gate::seconds();
     stack_and_allocation();
     std::printf("u52_gate: exhaustive %.2f s, random %.2f s, stack %.2f s\n", t1 - t0, t2 - t1, gate::seconds() - t2);
+    for (size_t n = 1; n <= 160; ++n) {
+        low(n, unsigned(n), false, 0);
+        low(n, unsigned(n) + 1, true, 0);
+        low(n, unsigned(n) + 2, false, n / 3);
+    }
+    for (size_t n : {200, 255, 256, 300, 512, 727, 1000, 2048}) low(n, unsigned(n), false, 0), low(n, unsigned(n), true, 0);
     return gate::finish("u52_gate");
 }

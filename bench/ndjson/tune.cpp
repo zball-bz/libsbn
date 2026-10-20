@@ -34,9 +34,12 @@ void report(void *, const sbn4::plan::tune_sample &x) {
     if (x.kind == tune_kind::pq16 || x.kind == tune_kind::fold) {
         shape_name(ver, sizeof ver, x.shape);
         if (x.kind == tune_kind::fold) std::strncat(ver, "-ring", sizeof ver - std::strlen(ver) - 1);
+    } else if (x.kind == tune_kind::mullo) {
+        const auto m = sbn4::plan::mullo_method(x.lo.method);
+        if (m == sbn4::plan::mullo_method::mulders) std::snprintf(ver, sizeof ver, "mulders-%u", unsigned(x.lo.beta));
+        else std::snprintf(ver, sizeof ver, "%s", m == sbn4::plan::mullo_method::u52 ? "u52-low" : "full");
     } else
-        std::snprintf(ver, sizeof ver, "%s",
-                      x.kind == tune_kind::u52 ? "u52" : x.kind == tune_kind::ntt48 ? "ntt48" : x.kind == tune_kind::mullo ? "fold-c" : "small");
+        std::snprintf(ver, sizeof ver, "%s", x.kind == tune_kind::u52 ? "u52" : x.kind == tune_kind::ntt48 ? "ntt48" : "small");
     std::printf("{\"t\":\"m\",\"s\":\"%s.%s\",\"mode\":\"hot\",\"a\":{\"op\":\"%s\",\"lib\":\"libsbn/diag\",\"ver\":\"%s\"},"
                 "\"x\":[%llu,%llu],\"ns\":%.4f,\"clk\":\"wall\",\"reps\":[",
                 op, ver, op, ver, (unsigned long long)x.an, (unsigned long long)x.bn, x.ns);
@@ -87,6 +90,22 @@ void show_route(const char *name, const sbn4::plan::tune_route &r) {
     std::printf("\n");
 }
 
+void show_mullo(const char *name, const sbn4::plan::mullo_table &t) {
+    std::printf("%s: %u intervals by k:", name, unsigned(t.count));
+    uint64_t lo = 1;
+    for (uint32_t i = 0; i < t.count; ++i) {
+        const auto &e = t.data[i];
+        const auto m = sbn4::plan::mullo_method(e.method);
+        char what[32];
+        if (m == sbn4::plan::mullo_method::mulders) std::snprintf(what, sizeof what, "mulders %u%%", unsigned(e.beta));
+        else std::snprintf(what, sizeof what, "%s", m == sbn4::plan::mullo_method::u52 ? "u52 low" : "full");
+        if (t.key[i] == UINT32_MAX) std::printf(" %llu..: %s", (unsigned long long)lo, what);
+        else std::printf(" %llu..%u: %s;", (unsigned long long)lo, t.key[i], what);
+        lo = uint64_t(t.key[i]) + 1;
+    }
+    std::printf("\n");
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -106,10 +125,12 @@ int main(int argc, char **argv) {
         }
         show_route("mul", t->mul);
         show_route("sqr", t->sqr);
+        show_mullo("mullo", t->mullo);
+        show_mullo("sqrlo", t->sqrlo);
         return 0;
     }
     if (argc < 3 || std::strcmp(argv[1], "run")) {
-        std::fprintf(stderr, "usage: tune run OUT.bin [rounds=R] [sample=US] [calls=K] [nofold] | tune show BLOB\n");
+        std::fprintf(stderr, "usage: tune run OUT.bin [rounds=R] [sample=US] [calls=K] [nofold] [mullofull] | tune show BLOB\n");
         return 2;
     }
     sbn4::region reg;
@@ -122,12 +143,13 @@ int main(int argc, char **argv) {
         else if (!std::strncmp(argv[i], "sample=", 7)) o.sample_ns = 1e3 * std::strtod(argv[i] + 7, nullptr);
         else if (!std::strncmp(argv[i], "calls=", 6)) o.min_calls = unsigned(std::strtoul(argv[i] + 6, nullptr, 10));
         else if (!std::strcmp(argv[i], "nofold")) o.fold = false;
+        else if (!std::strcmp(argv[i], "mullofull")) o.mullo_kernels = false;
         else {
             std::fprintf(stderr, "tune: unknown option %s\n", argv[i]);
             return 2;
         }
     }
-    std::printf("{\"t\":\"run\",\"bench\":\"tune\",\"harness\":\"v4-tune-2\",\"dims\":[\"an\",\"bn\"],\"units\":{},"
+    std::printf("{\"t\":\"run\",\"bench\":\"tune\",\"harness\":\"v4-tune-3\",\"dims\":[\"an\",\"bn\"],\"units\":{},"
                 "\"modes\":{\"hot\":\"plan::tune items in turn: PQ16 shapes at capacity (tables prepared then mul_pq16), "
                 "fold shapes at their ring (mul_folded, k = 0) and the fold correction C(k) (mullo k x k plus the assembly) "
                 "on the 1/16-octave grid of k, u52 and NTT48 on the 1/16-octave grid, the small dispatch for short sides; "

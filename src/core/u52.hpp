@@ -26,6 +26,13 @@ constexpr size_t u52_scratch_bytes(size_t an, size_t bn) noexcept {
 // a == b with an == bn takes the square kernels.
 void mul_u52(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noexcept;
 
+// r[0 .. n) = a * b mod 2^(64 n) (the low half; n limbs of each operand are read);
+// 1 <= n <= u52_max_limbs; r disjoint from a and b; a == b squares. Scratch on the machine
+// stack, at most u52_scratch_bytes(n, n). Above the basecase's square shapes (24 digits) the
+// block-diagonal kernel stops at the last output vector the low half needs: about half the
+// IFMA work of the product. Quadratic: the mullo route picks it only where it pays.
+void mullo_u52(limb *r, const limb *a, const limb *b, size_t n) noexcept;
+
 // r[0 .. 2n) = a^2; 1 <= n <= u52_max_limbs; r disjoint from a.
 inline void sqr_u52(limb *r, const limb *a, size_t n) noexcept { mul_u52(r, a, n, a, n); }
 

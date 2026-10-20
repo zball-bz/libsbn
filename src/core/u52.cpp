@@ -55,6 +55,42 @@ void multiply_buffers(uint64_t *out, const uint64_t *a, size_t an, const uint64_
 
 }  // namespace
 
+void mullo_u52(limb *r, const limb *a, const limb *b, size_t n) noexcept {
+    SBN4_REQUIRE(n >= 1 && n <= u52_max_limbs, "mullo_u52 range");
+    const size_t bytes = u52_scratch_bytes(n, n);
+    frame space(__builtin_alloca_with_align(bytes, 512), bytes);
+    const size_t v = u52_vec_count((n * 16 + 12) / 13) + 1;
+    auto *ax = space.take<sb_vec>(v), *bx = space.take<sb_vec>(v), *px = space.take<sb_vec>(2 * v);
+    const bool square = a == b;
+    const size_t na = u52_from_u64(ax, a, n), nb = square ? na : u52_from_u64(bx, b, n);
+    if (square) bx = ax;
+    ax[v - 1] = bx[v - 1] = sb_zero();
+    if (!na || !nb) {
+        std::memset(r, 0, n * 8);
+        return;
+    }
+    size_t x = na, y = nb;
+    if (x < y) {
+        std::swap(ax, bx);
+        std::swap(x, y);
+    }
+    const size_t want = (8 * n + 51) / 52;   // the vectors the n-limb encode reads
+    size_t written;
+    int cls = 0;
+    if (y > 8 && !fixed::rows_shape(x, y) && x + y > 8 * want) {
+        if (y >= 56) mul_u52_blocks<true>(px, ax, bx, x, y, want);
+        else mul_u52_blocks<false>(px, ax, bx, x, y, want);
+        written = 8 * want;
+    } else {
+        cls = mul_u52_dispatch(px, ax, bx, x, y, &space);
+        written = x + y;
+    }
+    auto *digits = reinterpret_cast<uint64_t *>(px);
+    for (size_t j = written; j < 8 * want; ++j) digits[j] = 0;
+    if (cls) u64_from_u52_canonneg(r, px, n);
+    else u64_from_u52_canon(r, px, n);
+}
+
 void mul_u52(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noexcept {
     SBN4_REQUIRE(an >= 1 && bn >= 1 && an <= u52_max_limbs && bn <= u52_max_limbs, "mul_u52 range");
     const size_t bytes = u52_scratch_bytes(an, bn);

@@ -33,9 +33,15 @@ status mul_folded(frame &stack, core::limb *r, const core::limb *a, size_t an, c
                   core::pq16_shape shape, const tuning &tu = default_tuning()) noexcept;
 
 // r[0 .. k) = (a * b) mod 2^(64k) for a of an limbs, b of bn limbs (only the low k limbs of each
-// matter). First version: the routed full product of the low parts, low half kept (contract 05
-// will route it on its own table once it has kernels of its own). Fails only as plan::mul does.
+// matter); a == b with an == bn squares. With both operands at least k limbs the short-product
+// table of tu picks the method (tuning.hpp mullo_entry); a shorter operand takes the routed full
+// product of the parts. r disjoint from a and b. Fails only as plan::mul does.
 status mullo(frame &stack, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn, size_t k,
              const tuning &tu = default_tuning()) noexcept;
+
+// The k x k low product by the method e at the top (its cross terms, for Mulders, by the table of
+// tu): what the tuner times. a and b have k limbs; b == a squares.
+status mullo_by(frame &stack, core::limb *r, const core::limb *a, const core::limb *b, size_t k, mullo_entry e,
+                const tuning &tu) noexcept;
 
 }  // namespace sbn4::plan
