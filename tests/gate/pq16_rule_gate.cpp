@@ -17,8 +17,9 @@ namespace {
 using sbn4::core::pq16_family;
 using sbn4::plan::size_class;
 // The M-tier band of an+bn: from the u52 hand-over to the largest total with an admitted
-// shape for every split (classic M3 98304 covers totals to 49152; M1 131072 measured 0.3125).
-constexpr uint64_t lo_total = 256, hi_total = 49152;
+// shape for every split (classic M1 65536 covers totals to 32768; the dense sweep of 2026-10-20
+// rejected classic M3 98304 and M5 81920, M1 131072 measured 0.375).
+constexpr uint64_t lo_total = 256, hi_total = 32768;
 
 // Runs of totals with the same winning family, walking every total of the band with the
 // balanced split (the search depends on an+bn through the digit counts, nearly only).

@@ -11,6 +11,6 @@ inline constexpr size_t route_mul_basecase_max = 8;   // then u52
 inline constexpr size_t route_mul_u52_max = 245;   // then PQ16 (balanced n)
 inline constexpr size_t route_sqr_basecase_max = 12;   // then u52
 inline constexpr size_t route_sqr_u52_max = 347;   // then PQ16 (balanced n)
-inline constexpr size_t route_pq16_total_max = 49152;   // then NTT48 (an+bn)
+inline constexpr size_t route_pq16_total_max = 32768;   // then NTT48 (an+bn)
 
 }  // namespace sbn4::gen

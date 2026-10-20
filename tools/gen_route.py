@@ -5,7 +5,8 @@
 Input: bench/rules/route-mul-*.json (the newest), fresh-call times of each v4 tier entry at
 balanced sizes n, measured on bh. A threshold is the stable crossover: the smallest measured n
 from which the next tier is faster at every larger point measured for both. The PQ16 band's
-upper end is not measured here: it is the envelope's (an+bn <= 49152, docs/proofs/pq16-envelope.md).
+upper end is not measured here: it is the envelope's (an+bn <= 32768 since the 2026-10-20 dense sweep
+rejected classic M3 98304 and M5 81920; docs/proofs/pq16-envelope.md).
 --check: fail if the header is stale.
 """
 import argparse
@@ -15,7 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'src/gen/route_mul.hpp'
-PQ16_TOTAL_MAX = 49152
+PQ16_TOTAL_MAX = 32768
 
 
 def stable_crossover(lower, upper):
