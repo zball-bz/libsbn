@@ -1,0 +1,37 @@
+rrt / rbase: 20 rounds
+mul changed 103 pts, unchanged 43 pts
+   per round changed/unchanged: 0.996/0.980 0.997/0.997 1.031/1.016 0.986/0.962 0.998/1.003 1.000/1.004 0.998/0.994 1.007/1.004 0.989/0.980 1.006/0.991 0.991/1.016 1.001/1.016 1.012/0.996 0.990/0.994 1.010/1.007 1.007/1.003 0.989/0.968 0.986/0.971 1.002/1.007 0.997/0.988
+   median over rounds: changed 0.998, unchanged 0.997, changed relative to unchanged 1.004
+      ct-16b        11 pts: rel. to unchanged, median over rounds 0.997
+      ct-17u         1 pts: rel. to unchanged, median over rounds 1.013
+      ct-18b         6 pts: rel. to unchanged, median over rounds 1.007
+      ct-18u         6 pts: rel. to unchanged, median over rounds 1.003
+      ct-19b         5 pts: rel. to unchanged, median over rounds 1.006
+      ct-19u         2 pts: rel. to unchanged, median over rounds 0.998
+      fold ct-16b   19 pts: rel. to unchanged, median over rounds 1.000
+      fold ct-16u    2 pts: rel. to unchanged, median over rounds 1.001
+      fold ct-17b    4 pts: rel. to unchanged, median over rounds 1.000
+      fold ct-17u    1 pts: rel. to unchanged, median over rounds 1.005
+      fold ct-18b   12 pts: rel. to unchanged, median over rounds 1.007
+      fold ct-19b   18 pts: rel. to unchanged, median over rounds 1.012
+      fold ct-19u   11 pts: rel. to unchanged, median over rounds 1.019
+      fold ct-20b    5 pts: rel. to unchanged, median over rounds 1.003
+sqr changed 99 pts, unchanged 46 pts
+   per round changed/unchanged: 0.988/0.964 1.001/0.997 1.002/0.986 0.999/0.982 0.997/0.971 1.044/1.018 1.019/1.013 0.997/1.020 0.981/0.984 0.981/0.986 1.009/0.998 1.006/1.010 1.023/1.019 1.015/1.005 1.020/0.996 0.999/0.980 0.986/0.974 1.026/0.985 1.008/1.001 0.999/0.990
+   median over rounds: changed 1.001, unchanged 0.993, changed relative to unchanged 1.010
+      ct-16b        11 pts: rel. to unchanged, median over rounds 1.014
+      ct-16u         1 pts: rel. to unchanged, median over rounds 1.016
+      ct-17u         4 pts: rel. to unchanged, median over rounds 1.013
+      ct-18b         5 pts: rel. to unchanged, median over rounds 1.011
+      ct-18u         5 pts: rel. to unchanged, median over rounds 1.010
+      ct-19b         6 pts: rel. to unchanged, median over rounds 1.004
+      ct-19u         3 pts: rel. to unchanged, median over rounds 1.023
+      ct-20b         3 pts: rel. to unchanged, median over rounds 1.029
+      fold ct-16b   19 pts: rel. to unchanged, median over rounds 1.015
+      fold ct-16u    3 pts: rel. to unchanged, median over rounds 1.011
+      fold ct-17b    4 pts: rel. to unchanged, median over rounds 1.003
+      fold ct-17u    3 pts: rel. to unchanged, median over rounds 1.015
+      fold ct-18b   10 pts: rel. to unchanged, median over rounds 1.011
+      fold ct-19b   15 pts: rel. to unchanged, median over rounds 1.008
+      fold ct-19u    2 pts: rel. to unchanged, median over rounds 1.056
+      fold ct-20b    5 pts: rel. to unchanged, median over rounds 1.002

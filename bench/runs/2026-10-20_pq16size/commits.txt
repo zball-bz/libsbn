@@ -14,3 +14,4 @@ b970f5d Balanced 16-bit wide codec: shift decode, dword pack, per-group input (K
 a78dbc5 Balanced 16-bit emit in the classic packed layouts (K4b)
 28ba455 Withdraw K4's per-group odd-radix input
 ae350fe Drop the unreachable unsigned 16-bit wide ring
+17033f4 The PQ16 ring as a run-time flag
