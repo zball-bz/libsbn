@@ -18,6 +18,12 @@
     "spec": "mul-v4-service-1020q",
     "spent_s": 8.03,
     "t": 1792496554.4567144
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-service-1020r",
+    "spent_s": 7.9,
+    "t": 1792497980.452303
    }
   ],
   "total_s": 120.0
