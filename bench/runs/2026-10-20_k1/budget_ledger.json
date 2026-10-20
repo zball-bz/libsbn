@@ -1,0 +1,49 @@
+{
+ "mul-v4-service": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-service-1020l",
+    "spent_s": 10.05,
+    "t": 1792482450.3950129
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-service-1020m",
+    "spent_s": 17.98,
+    "t": 1792482464.3867946
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-service-1020m",
+    "spent_s": 10.1,
+    "t": 1792482512.7927985
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-service-1020l",
+    "spent_s": 22.0,
+    "t": 1792482523.4087217
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-service-1020m-p6",
+    "spent_s": 0.74,
+    "t": 1792482601.0472887
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-service-1020m-tab",
+    "spent_s": 18.77,
+    "t": 1792482655.4421735
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-service-1020n",
+    "spent_s": 11.99,
+    "t": 1792482761.5629728
+   }
+  ],
+  "total_s": 120.0
+ }
+}
