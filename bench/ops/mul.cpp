@@ -13,6 +13,8 @@
 #include <gmp.h>
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
+#include <vector>
 #include <string>
 
 namespace perf {
@@ -23,7 +25,22 @@ struct ProductValue {
     ProductValue(size_t an, size_t bn) : a(an * 8), b(bn * 8), out((an + bn) * 8), gold((an + bn) * 8) {}
 };
 
-enum class Impl { basecase, u52, v3_u52, pq16, v3_pq16, ntt48, ntt48_prepared, service };
+enum class Impl { basecase, u52, v3_u52, pq16, v3_pq16, ntt48, ntt48_prepared, service, service_alt };
+
+// v4.service.alt: the service with another tuning table, for same-run comparisons of two tables
+// on one archive: the blob at $SBN4_ALT_TUNING (tune run ... [nofold]), loaded once; null when the
+// variable is unset or the blob is refused.
+inline const sbn4::plan::tuning *alt_tuning() {
+    static std::vector<uint64_t> mem(1 << 16), scratch(1 << 17);
+    static const sbn4::plan::tuning *t = [] {
+        const char *p = std::getenv("SBN4_ALT_TUNING");
+        const sbn4::plan::tuning *out = nullptr;
+        if (!p) return out;
+        sbn4::frame tables(mem.data(), mem.size() * 8), s(scratch.data(), scratch.size() * 8);
+        return sbn4::plan::tuning_load(tables, s, p, out).ok() ? out : nullptr;
+    }();
+    return t;
+}
 
 }  // namespace perf
 extern "C" size_t v3_u52_scratch_bytes(size_t an, size_t bn);
@@ -82,6 +99,8 @@ struct Product : Case {
         } else if constexpr (I == Impl::service) {
             // The pilot's user-facing call: route, then the tier, all temporaries on the value stack.
             sbn4::plan::mul(reg.stack(), v.out.words(), v.a.words(), an, square ? v.a.words() : v.b.words(), bn);
+        } else if constexpr (I == Impl::service_alt) {
+            sbn4::plan::mul(reg.stack(), v.out.words(), v.a.words(), an, square ? v.a.words() : v.b.words(), bn, *alt_tuning());
         } else if constexpr (I == Impl::ntt48) {
             // The L-tier fresh call: query, prepare the plan's tables, execute.
             sbn4::plan::ntt48_plan p;
@@ -164,6 +183,19 @@ struct Product : Case {
                 a.recipe = 9;
                 a.geometry = "{\"route\":" + std::to_string(unsigned(sbn4::plan::route_mul(an, bn, square))) + "}";
                 a.storage = 0;   // the region's value stack (reserved address space)
+            } else if (sel.name == "v4.service.alt") {
+                j.batch = batch<Impl::service_alt>;
+                a.recipe = 10;
+                a.storage = 0;
+                if (!alt_tuning()) {
+                    a.status = "unsupported";
+                    a.reason = "SBN4_ALT_TUNING unset or its blob refused";
+                } else {
+                    const char *p = std::getenv("SBN4_ALT_TUNING");
+                    const char *base = std::strrchr(p, '/');
+                    a.geometry = "{\"route\":" + std::to_string(unsigned(sbn4::plan::route_mul(an, bn, square, *alt_tuning()))) +
+                                 ",\"tables\":\"" + std::string(base ? base + 1 : p) + "\"}";
+                }
             } else if (sel.name == "v4.ntt48" || sel.name == "v4.ntt48p") {
                 j.batch = sel.name == "v4.ntt48" ? batch<Impl::ntt48> : batch<Impl::ntt48_prepared>;
                 const sbn4::status st = sbn4::plan::ntt48_query(an, bn, square, {}, ntt);
@@ -237,7 +269,7 @@ struct Product : Case {
         for (const auto &j : jobs) {
             if (j.admission.status != "ok") continue;
             if (j.selection.name == "v3.u52") v3_scratch.reset(j.admission.storage);
-            if (j.selection.name == "v4.service") {
+            if ((j.selection.name == "v4.service" || j.selection.name == "v4.service.alt") && !reg.stack().bytes()) {
                 sbn4::region_options o;
                 o.bytes = uint64_t(4) << 30;   // address space; pages commit on first use (warm-up)
                 if (!reg.create(o).ok()) fail("v4 region");

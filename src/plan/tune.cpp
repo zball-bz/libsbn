@@ -211,6 +211,7 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
             if (f.lo <= f.hi) fc[nfc++] = f;
         }
     }
+    auto fold_k = [](const fold_c &f, uint64_t t) { return t > f.ring ? t - f.ring : 0; };
     // C(k) for every k up to the largest reach: linear between the grid's k, non-decreasing.
     uint64_t kmax = 0;
     for (size_t i = 0; i < nfc; ++i) kmax = std::max(kmax, fc[i].hi > fc[i].ring ? fc[i].hi - fc[i].ring : 0);
@@ -226,7 +227,12 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
         else if (mlp[j]->an < k) v *= double(k) / double(mlp[j]->an);
         ck[k] = std::max(v, ck[k - 1]);
     }
-    auto fold_cost = [&](const fold_c &f, uint64_t t) { return f.ns + ck[t > f.ring ? t - f.ring : 0]; };
+    // The ring time: the folded product measured just past the ring, less C there.
+    for (size_t i = 0; i < nfc; ++i) {
+        const uint64_t t = square ? 2 * ((std::clamp(fc[i].ring + 2, fc[i].lo, fc[i].hi)) / 2) : std::clamp(fc[i].ring + 2, fc[i].lo, fc[i].hi);
+        fc[i].ns -= ck[std::min(fold_k(fc[i], t), kmax)];
+    }
+    auto fold_cost = [&](const fold_c &f, uint64_t t) { return f.ns + ck[fold_k(f, t)]; };
     if (!nu || !nn || !nsh) {
         status s;
         s.c = code::unsupported;
@@ -244,6 +250,17 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
         c->hi = u ? std::min<uint64_t>(c->pts[c->n - 1]->an + c->pts[c->n - 1]->bn, core::u52_max_limbs + 1)
                   : c->pts[c->n - 1]->an + c->pts[c->n - 1]->bn;
         c->open_top = !u;
+    }
+    for (size_t i = 0; i < nfc; ++i)   // past the shape's own linear capacity
+        for (size_t j = 0; j < nsh; ++j)
+            if (sh[j].e.nfull == fc[i].e.nfull && sh[j].e.radix == fc[i].e.radix && sh[j].e.recipe == fc[i].e.recipe &&
+                sh[j].e.bits == fc[i].e.bits)
+                fc[i].lo = std::max(fc[i].lo, sh[j].cap + 1);
+    {
+        size_t m = 0;
+        for (size_t i = 0; i < nfc; ++i)
+            if (fc[i].lo <= fc[i].hi) fc[m++] = fc[i];
+        nfc = m;
     }
     std::sort(sh, sh + nsh, [](const shape_c &x, const shape_c &y) { return x.cap < y.cap; });
     uint64_t t_hi = sh[nsh - 1].cap;
@@ -263,8 +280,9 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
     }
     for (size_t i = 0; i < nfc; ++i)
         for (uint64_t t = fc[i].lo; t <= fc[i].hi; ++t) best[t - first_total] = std::min(best[t - first_total], fold_cost(fc[i], t));
-    for (uint64_t t = first_total + 1; t <= t_hi; ++t)
-        best[t - first_total] = std::max(best[t - first_total], best[t - first_total - 1]);
+    // best is the fastest at each total, not made non-decreasing: a fold candidate starts at its
+    // range's lower end and can undercut what was fastest just below; a running maximum there
+    // would loosen the tolerance for everything after.
     const double tol = 1 + o.tolerance;
     interval *iv = stack.take<interval>(max_intervals);
     size_t niv = 0;
@@ -398,13 +416,16 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
             if (c) add(sq, tune_kind::pq16, c - c / 2, c / 2, s);
         }
         uint64_t kmax = 0;
-        for (unsigned i = 0; i < gen::pq16_envelope_count; ++i) {
+        for (unsigned i = 0; i < gen::pq16_envelope_count && o.fold; ++i) {
             const auto &w = gen::pq16_envelope_worst[i];
             const core::pq16_shape s{w.nfull, w.branch, w.radix, false, core::pq16::Recipe(w.recipe), w.bits, w.balanced};
             uint64_t lo, hi;
             fold_range(s, lo, hi);
             if (lo > hi) continue;
-            const uint64_t ring = core::pq16_ring_limbs(s), t = std::clamp(ring, lo, hi);
+            // Just past the ring (k = 2): at k <= 0 each operand is at most half the ring, and
+            // the odd-radix forward skips the zero stripes of such inputs (2 % faster, measured
+            // 2026-10-20), a cost no folded product has.
+            const uint64_t ring = core::pq16_ring_limbs(s), t = std::clamp(ring + 2, lo, hi);
             add(sq, tune_kind::fold, t - t / 2, t / 2, s);
             if (hi > ring) kmax = std::max(kmax, hi - ring);
         }
@@ -421,21 +442,47 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
             if (a + short_b[j] >= first_total && (a <= core::u52_max_limbs || short_b[j] <= short_b_basecase_max))
                 add(false, tune_kind::small, a, short_b[j], {});
     }
-    // Calibrate (one warm call, one timed call), then the rounds over every item in turn.
+    // Groups of like work, by size within each. What ran before changes the core's state for
+    // longer than a call: a PQ16 product after u52 (IFMA) work runs 11 % slower for over 0.6 ms,
+    // after the scalar basecase 8 %, after NTT48 2 % (2026-10-20), while bh's fresh calls repeat
+    // one product. So each group is timed after the same kind of work: a settling run of its
+    // first item (about 1 ms), then its items in turn, rotated by round.
+    auto group = [](const item &it) {
+        switch (it.kind) {
+        case tune_kind::u52: return 0;
+        case tune_kind::small: return it.an <= core::u52_max_limbs ? 0 : 1;
+        case tune_kind::pq16:
+        case tune_kind::fold: return 2;
+        case tune_kind::mullo: return 3;
+        case tune_kind::ntt48: return 4;
+        }
+        return 5;
+    };
+    std::stable_sort(items, items + n, [&](const item &x, const item &y) {
+        const int gx = group(x), gy = group(y);
+        return gx != gy ? gx < gy : x.an + x.bn < y.an + y.bn;
+    });
+    // Calibrate (one warm call, one timed call), then the rounds over every group in turn.
     for (size_t i = 0; i < n; ++i) {
         const status s = call(stack, io, items[i]);
         if (!s.ok()) return s;
         const double t0 = now_ns();
         call(stack, io, items[i]);
-        items[i].k = std::max<size_t>(1, size_t(o.sample_ns / std::max(now_ns() - t0, 1.0)));
+        items[i].k = std::max<size_t>(std::max(o.min_calls, 1u), size_t(o.sample_ns / std::max(now_ns() - t0, 1.0)));
     }
     for (unsigned r = 0; r < rounds; ++r)
-        for (size_t j = 0; j < n; ++j) {
-            item &it = items[(j + size_t(r) * 997) % n];
-            call(stack, io, it);   // warm: the samples see the caches a repeated call sees (bh fresh)
-            const double t0 = now_ns();
-            for (size_t c = 0; c < it.k; ++c) call(stack, io, it);
-            it.reps[r] = (now_ns() - t0) / double(it.k);
+        for (size_t g0 = 0; g0 < n;) {
+            size_t g1 = g0;
+            while (g1 < n && group(items[g1]) == group(items[g0])) ++g1;
+            for (const double t0 = now_ns(); now_ns() - t0 < 1e6;) call(stack, io, items[g0]);   // settle
+            for (size_t j = 0; j < g1 - g0; ++j) {
+                item &it = items[g0 + (j + size_t(r) * 997) % (g1 - g0)];
+                call(stack, io, it);   // warm: the samples see the caches a repeated call sees (bh fresh)
+                const double t0 = now_ns();
+                for (size_t c = 0; c < it.k; ++c) call(stack, io, it);
+                it.reps[r] = (now_ns() - t0) / double(it.k);
+            }
+            g0 = g1;
         }
     for (size_t i = 0; i < n; ++i) {
         double s[max_rounds];

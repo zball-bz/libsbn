@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The tuner as a program (plan/tune.hpp): measures this machine and writes a tuning blob that
 // tuning_load installs; prints every measured item as NDJSON for bh.
-//   tune run OUT.bin [rounds]   measure (about 3-5 s on one core), write the blob
+//   tune run OUT.bin [rounds=R] [sample=US] [nofold]   measure (about 2-3 s on one core), write the
+//                               blob; nofold: no fold candidates (a reference table, same vocabulary)
 //   tune show BLOB              the intervals and short-side bounds of a blob, as text
 // The library's default tables are such a blob from the reference machine, timed under bh
 // (bench/rules/tuning-<date>.bin, tools/gen_tuning_default.py).
@@ -108,7 +109,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc < 3 || std::strcmp(argv[1], "run")) {
-        std::fprintf(stderr, "usage: tune run OUT.bin [rounds] | tune show BLOB\n");
+        std::fprintf(stderr, "usage: tune run OUT.bin [rounds=R] [sample=US] [calls=K] [nofold] | tune show BLOB\n");
         return 2;
     }
     sbn4::region reg;
@@ -116,12 +117,21 @@ int main(int argc, char **argv) {
     opt.bytes = uint64_t(4) << 30;   // address space; pages commit on demand
     if (!reg.create(opt).ok()) return 2;
     sbn4::plan::tune_options o;
-    if (argc >= 4) o.rounds = unsigned(std::strtoul(argv[3], nullptr, 10));
+    for (int i = 3; i < argc; ++i) {   // rounds=R, sample=US, nofold
+        if (!std::strncmp(argv[i], "rounds=", 7)) o.rounds = unsigned(std::strtoul(argv[i] + 7, nullptr, 10));
+        else if (!std::strncmp(argv[i], "sample=", 7)) o.sample_ns = 1e3 * std::strtod(argv[i] + 7, nullptr);
+        else if (!std::strncmp(argv[i], "calls=", 6)) o.min_calls = unsigned(std::strtoul(argv[i] + 6, nullptr, 10));
+        else if (!std::strcmp(argv[i], "nofold")) o.fold = false;
+        else {
+            std::fprintf(stderr, "tune: unknown option %s\n", argv[i]);
+            return 2;
+        }
+    }
     std::printf("{\"t\":\"run\",\"bench\":\"tune\",\"harness\":\"v4-tune-2\",\"dims\":[\"an\",\"bn\"],\"units\":{},"
                 "\"modes\":{\"hot\":\"plan::tune items in turn: PQ16 shapes at capacity (tables prepared then mul_pq16), "
                 "fold shapes at their ring (mul_folded, k = 0) and the fold correction C(k) (mullo k x k plus the assembly) "
                 "on the 1/16-octave grid of k, u52 and NTT48 on the 1/16-octave grid, the small dispatch for short sides; "
-                "%u rounds of about 20 us; median ns per call\"}}\n", o.rounds);
+                "%u rounds of about %.0f us; median ns per call\"}}\n", o.rounds, o.sample_ns / 1e3);
     std::vector<uint64_t> out(1 << 16);
     size_t bytes = 0;
     const std::string m = machine();

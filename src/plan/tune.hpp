@@ -9,19 +9,24 @@
 //     2026-10-20), so the PQ16 cost is a step function of the total;
 //   - u52 and NTT48 on the 1/16-octave grid of totals near their hand-overs (linear between
 //     grid points, made non-decreasing);
-//   - every PQ16 shape with a fold range (core::pq16_fold_range) at its ring (k = 0: the cyclic
-//     product alone), and the fold correction C(k), mullo of k x k plus the assembly, on the
+//   - every PQ16 shape with a fold range (core::pq16_fold_range) just past its ring (k = 2; its
+//     ring time is that less C(2)), and the fold correction C(k), mullo of k x k plus the assembly, on the
 //     1/16-octave grid of k up to the largest fold reach (linear between grid points, made
 //     non-decreasing): owner 2026-10-20, C(k) does not depend on the transform, so the folded
 //     cost of a shape at total t is its ring time plus C(t - ring) (the fold candidates);
 //   - mul only: the small dispatch (u52, or the basecase above the u52 range) for a short side
 //     b on a fixed grid (up to 256, or 64 for the basecase) against a longer side a at the first
 //     length of each quarter octave.
-// Every item is timed in turn: calibrated to sample_ns per sample (at least one call), then
-// `rounds` rounds over all items in rotated order, each sample after one untimed call (the items
-// in between evict the caches; a cold single call misjudged classic PQ16 by up to 15 %, while
-// bh's fresh calls repeat warm); the median per call counts.
+// Every item is timed in turn: calibrated to sample_ns per sample (at least min_calls calls), then
+// `rounds` rounds, each over groups of like work (u52, basecase, PQ16 linear and folded, mullo,
+// NTT48; by size within a group) after a settling run, the items of a group in rotated order,
+// each sample after one untimed call (the items in between evict the caches; a cold single call
+// misjudged classic PQ16 by up to 15 %, while bh's fresh calls repeat warm; and the preceding
+// kind of work shifts PQ16 times by up to 11 %); the median per call counts.
 //
+// A shape's fold candidate starts past the shape's own linear capacity: within it the linear
+// product of the same transform is never slower (no wrap; the fold also copies the product out
+// of a ring-sized temporary there).
 // The intervals: from total 256, keep the choice that is fastest now, or within `tolerance` of
 // the fastest, for as long as it stays so; at each switch take the candidate that stays so
 // longest. This gives the fewest intervals with every total within `tolerance` of the fastest:
@@ -37,9 +42,11 @@
 namespace sbn4::plan {
 
 struct tune_options {
-    double sample_ns = 2e4;     // each sample: calls for about this long, at least one
+    double sample_ns = 2e4;     // each sample: calls for about this long, at least min_calls
+    unsigned min_calls = 1;     // calls per sample at least (single calls of large items scatter 5-10 %)
     unsigned rounds = 5;        // samples per item (at most 15)
     double tolerance = 0.015;   // a choice stays while within this fraction of the fastest
+    bool fold = true;           // false: no fold candidates (a same-vocabulary reference table)
 };
 
 enum class tune_kind : uint8_t { pq16 = 0, u52 = 1, ntt48 = 2, small = 3, fold = 4, mullo = 5 };
