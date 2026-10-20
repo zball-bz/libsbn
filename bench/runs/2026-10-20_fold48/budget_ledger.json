@@ -1,0 +1,31 @@
+{
+ "mul-v4-service": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-service-1020h-48",
+    "spent_s": 52.64,
+    "t": 1792473913.7844446
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-service-1020h-48-fold",
+    "spent_s": 24.59,
+    "t": 1792474154.9283717
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-service-1020h-48-nofold",
+    "spent_s": 34.69,
+    "t": 1792474182.459062
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-service-1020h-48-nofold-p10",
+    "spent_s": 0.94,
+    "t": 1792474239.422604
+   }
+  ],
+  "total_s": 120.0
+ }
+}

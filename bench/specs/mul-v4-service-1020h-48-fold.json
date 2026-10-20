@@ -1,0 +1,68 @@
+{
+ "name": "mul-v4-service-1020h-48-fold",
+ "operations": [
+  "mul",
+  "sqr"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_mul_v4",
+ "impls": {
+  "v4.service": {
+   "lib": "libsbn",
+   "ver": "v4-1020h",
+   "code": "7614b8a688df0445",
+   "desc": "libsbn v4 step 2b, folding with optimized short products (owner 2026-10-20): mullo by its own measured table: the u52 low-half kernel (block diagonal stopped at the last output vector), Mulders (beta 60..90 %), the full product; fold correction C(k) the fastest method; tuning blob format 4; default tables bh c14b2b9e",
+   "min": 128,
+   "max": 131072,
+   "arena": false,
+   "model": [
+    [
+     1,
+     1e-08
+    ],
+    [
+     64,
+     3e-07
+    ],
+    [
+     2048,
+     4e-05
+    ],
+    [
+     24576,
+     0.0014
+    ],
+    [
+     149263,
+     0.012
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1"
+  }
+ ],
+ "grid": {
+  "min": 128,
+  "max": 131072,
+  "octave_steps": 48
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "gate": [
+  70,
+  58
+ ],
+ "seed": 20261017,
+ "budget_s": 120,
+ "method_key": "mul-v4-service",
+ "method_budget_s": 120,
+ "tags": [
+  "v4-step2",
+  "fold48"
+ ]
+}
