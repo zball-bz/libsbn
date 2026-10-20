@@ -1,0 +1,58 @@
+brb / bring: 20 rounds
+mul changed 71 pts, unchanged 75 pts
+   per round changed/unchanged: 1.077/1.001 1.052/0.999 1.058/0.996 1.047/1.017 1.013/0.982 1.065/1.000 1.077/1.002 1.046/1.008 1.024/1.007 1.050/0.997 1.028/1.014 1.051/0.993 1.043/0.980 1.077/0.998 1.075/0.999 1.071/0.984 1.074/1.021 1.068/0.993 1.036/1.009 1.049/0.991
+   median over rounds: changed 1.052, unchanged 0.999, changed relative to unchanged 1.059
+      ct-17u-M5      1 pts: rel. to unchanged, median over rounds 1.025
+      ct-18b-M1      2 pts: rel. to unchanged, median over rounds 1.086
+      ct-18b-M3      2 pts: rel. to unchanged, median over rounds 1.076
+      ct-18b-M5      1 pts: rel. to unchanged, median over rounds 1.049
+      ct-18b-M7      1 pts: rel. to unchanged, median over rounds 1.043
+      ct-18u-M1      3 pts: rel. to unchanged, median over rounds 1.026
+      ct-18u-M3      3 pts: rel. to unchanged, median over rounds 1.022
+      ct-19b-M1      2 pts: rel. to unchanged, median over rounds 1.090
+      ct-19b-M3      2 pts: rel. to unchanged, median over rounds 1.079
+      ct-19b-M5      1 pts: rel. to unchanged, median over rounds 1.051
+      ct-19u-M1      2 pts: rel. to unchanged, median over rounds 1.021
+      fold ct-17b-M1   4 pts: rel. to unchanged, median over rounds 1.010
+      fold ct-17u-M1   1 pts: rel. to unchanged, median over rounds 1.022
+      fold ct-18b-M1   6 pts: rel. to unchanged, median over rounds 1.079
+      fold ct-18b-M3   2 pts: rel. to unchanged, median over rounds 1.079
+      fold ct-18b-M5   4 pts: rel. to unchanged, median over rounds 1.040
+      fold ct-19b-M1   9 pts: rel. to unchanged, median over rounds 1.084
+      fold ct-19b-M3   7 pts: rel. to unchanged, median over rounds 1.091
+      fold ct-19b-M5   2 pts: rel. to unchanged, median over rounds 1.060
+      fold ct-19u-M1   4 pts: rel. to unchanged, median over rounds 1.026
+      fold ct-19u-M3   7 pts: rel. to unchanged, median over rounds 1.017
+      fold ct-20b-M1   2 pts: rel. to unchanged, median over rounds 1.064
+      fold ct-20b-M5   3 pts: rel. to unchanged, median over rounds 1.055
+sqr changed 65 pts, unchanged 80 pts
+   per round changed/unchanged: 1.017/0.990 1.008/0.985 1.024/0.989 1.040/0.977 1.006/1.016 1.023/1.016 1.040/0.995 1.024/1.019 1.002/0.981 1.063/1.027 1.030/1.007 1.052/0.986 1.070/1.016 0.995/0.970 1.051/0.996 0.996/0.987 1.026/0.994 1.004/0.990 1.050/1.006 1.039/0.996
+   median over rounds: changed 1.025, unchanged 0.994, changed relative to unchanged 1.030
+      ct-17u-M1      1 pts: rel. to unchanged, median over rounds 1.005
+      ct-17u-M5      2 pts: rel. to unchanged, median over rounds 1.011
+      ct-17u-M7      1 pts: rel. to unchanged, median over rounds 1.013
+      ct-18b-M1      1 pts: rel. to unchanged, median over rounds 1.055
+      ct-18b-M3      2 pts: rel. to unchanged, median over rounds 1.053
+      ct-18b-M5      1 pts: rel. to unchanged, median over rounds 1.023
+      ct-18b-M7      1 pts: rel. to unchanged, median over rounds 1.024
+      ct-18u-M1      3 pts: rel. to unchanged, median over rounds 1.003
+      ct-18u-M3      2 pts: rel. to unchanged, median over rounds 1.009
+      ct-19b-M1      2 pts: rel. to unchanged, median over rounds 1.048
+      ct-19b-M3      2 pts: rel. to unchanged, median over rounds 1.048
+      ct-19b-M5      2 pts: rel. to unchanged, median over rounds 1.028
+      ct-19u-M1      1 pts: rel. to unchanged, median over rounds 1.003
+      ct-19u-M3      2 pts: rel. to unchanged, median over rounds 1.012
+      ct-20b-M1      1 pts: rel. to unchanged, median over rounds 1.001
+      ct-20b-M3      1 pts: rel. to unchanged, median over rounds 1.039
+      ct-20b-M5      1 pts: rel. to unchanged, median over rounds 1.014
+      fold ct-17b-M1   4 pts: rel. to unchanged, median over rounds 1.038
+      fold ct-17u-M1   1 pts: rel. to unchanged, median over rounds 1.008
+      fold ct-17u-M5   2 pts: rel. to unchanged, median over rounds 1.013
+      fold ct-18b-M1   6 pts: rel. to unchanged, median over rounds 1.055
+      fold ct-18b-M3   1 pts: rel. to unchanged, median over rounds 1.054
+      fold ct-18b-M5   3 pts: rel. to unchanged, median over rounds 1.021
+      fold ct-19b-M1   8 pts: rel. to unchanged, median over rounds 1.047
+      fold ct-19b-M3   5 pts: rel. to unchanged, median over rounds 1.054
+      fold ct-19b-M5   2 pts: rel. to unchanged, median over rounds 1.020
+      fold ct-19u-M3   2 pts: rel. to unchanged, median over rounds 1.010
+      fold ct-20b-M1   5 pts: rel. to unchanged, median over rounds 1.016

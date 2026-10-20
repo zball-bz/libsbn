@@ -1,0 +1,303 @@
+diff --git a/src/core/pq16.cpp b/src/core/pq16.cpp
+index ff98598..56d6133 100644
+--- a/src/core/pq16.cpp
++++ b/src/core/pq16.cpp
+@@ -134,10 +134,8 @@ static bool multiply_wide(uint64_t *r,const uint64_t *a,size_t an,const uint64_t
+     const bool s=t.shape.balanced;
+     switch(t.shape.bits){
+         case 16:return s&&multiply_variable<16,true>(r,a,an,b,bn,*t.ct,f,false);
+-        case 17:return s?multiply_variable<17,true>(r,a,an,b,bn,*t.ct,f,false):multiply_variable<17,false>(r,a,an,b,bn,*t.ct,f,false);
+-        case 18:return s?multiply_variable<18,true>(r,a,an,b,bn,*t.ct,f,false):multiply_variable<18,false>(r,a,an,b,bn,*t.ct,f,false);
+-        case 19:return s?multiply_variable<19,true>(r,a,an,b,bn,*t.ct,f,false):multiply_variable<19,false>(r,a,an,b,bn,*t.ct,f,false);
+-        case 20:return s?multiply_variable<20,true>(r,a,an,b,bn,*t.ct,f,false):multiply_variable<20,false>(r,a,an,b,bn,*t.ct,f,false);}
++        // 17..20 bits: one instance per sign, the width read from the shape (vx_tables)
++        case 17:case 18:case 19:case 20:return s?multiply_variable<0,true>(r,a,an,b,bn,*t.ct,f,false):multiply_variable<0,false>(r,a,an,b,bn,*t.ct,f,false);}
+     return false;
+ }
+ void multiply(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const Tables &tables,frame &space) noexcept {
+@@ -201,9 +199,9 @@ void cyclic_multiply(uint64_t *out,const uint64_t *a,size_t an,const uint64_t *b
+             case 5:ok=ct_multiply<5>(out,a,an,b,bn,*t.ct,f,true);break;
+             case 7:ok=ct_multiply<7>(out,a,an,b,bn,*t.ct,f,true);break;}
+     }else if(s.bits>16||s.balanced){
+-#define WIDE_CYCLE(B) case B:ok=s.balanced?cyclic_wide<B,true>(out,a,an,b,bn,t,f):cyclic_wide<B,false>(out,a,an,b,bn,t,f);break
++#define WIDE_CYCLE(B) case B:ok=s.balanced?cyclic_wide<0,true>(out,a,an,b,bn,t,f):cyclic_wide<0,false>(out,a,an,b,bn,t,f);break
+         // 16-bit digits reach this branch only balanced (an unsigned 16-bit ring is the classic or CT path above)
+-        switch(s.bits){case 16:ok=cyclic_wide<16,true>(out,a,an,b,bn,t,f);break;WIDE_CYCLE(17);WIDE_CYCLE(18);WIDE_CYCLE(19);WIDE_CYCLE(20);}
++        switch(s.bits){case 16:ok=cyclic_wide<16,true>(out,a,an,b,bn,t,f);break;case 17:case 18:case 19:WIDE_CYCLE(20);}
+ #undef WIDE_CYCLE
+     }else{
+         frame_scope mark(f);const uint32_t n=s.branch,M=s.radix;
+diff --git a/src/core/pq16/variable.hpp b/src/core/pq16/variable.hpp
+index f29aaeb..3c12a36 100644
+--- a/src/core/pq16/variable.hpp
++++ b/src/core/pq16/variable.hpp
+@@ -14,49 +14,68 @@
+ // that front are staged in a small tail so the fronts' carries can be
+ // resolved exactly and checked (vx_close_signed).
+ namespace sbn4::core::pq16 {
+-template<unsigned B,unsigned U,unsigned Odd>static inline __m256i vx_gather(sb_vec raw){ // 8 digits 2k+Odd of group U, unaligned inside u32 lanes
+-    alignas(64) static constexpr auto index=[] {struct X {unsigned char v[64]{};} x{};
+-        for(unsigned k=0;k<8;++k)for(unsigned q=0;q<4;++q)x.v[4*k+q]=((16*U*B)%64+(2*k+Odd)*B)/8+q;return x;}();
+-    return _mm512_castsi512_si256(_mm512_permutexvar_epi8(_mm512_load_si512(&index),raw));
++// One instance serves every width (v4 2026-10-20): BT is the digit width when it is fixed at
++// compile time (16, the balanced large band and its special paths) or 0, when B comes at run time
++// (17..20, and 21 for the envelope probes). The width-dependent constants -- byte gathers, digit
++// shifts, the pair-word maps -- are loaded from one table either way.
++struct vx_tables {
++    unsigned char gather[6][4][2][64];   // [B-16][U][Odd]: 8 digits 2k+Odd of group U, unaligned inside u32 lanes
++    unsigned dshift[6][2][8],sshift[6][2][8];
++    struct words {uint64_t g[8],right[8],left1[8],left2[8];} words[6][3];   // [B-16][W/8]
++    uint64_t align[9][8];                 // valignq by a run-time count as a two-source permute
++};
++constexpr vx_tables vx_make_tables(){
++    vx_tables x{};
++    for(unsigned B=16;B<=21;++B){
++        for(unsigned U=0;U<4;++U)for(unsigned Odd=0;Odd<2;++Odd)for(unsigned k=0;k<8;++k)for(unsigned q=0;q<4;++q)
++            x.gather[B-16][U][Odd][4*k+q]=(unsigned char)(((16*U*B)%64+(2*k+Odd)*B)/8+q);
++        for(unsigned Odd=0;Odd<2;++Odd)for(unsigned k=0;k<8;++k){x.dshift[B-16][Odd][k]=((2*k+Odd)*B)%8;x.sshift[B-16][Odd][k]=32-B-((2*k+Odd)*B)%8;}
++        for(unsigned w=0;w<3;++w){const unsigned W=8*w,S=2*B,base=64*W/S;
++            for(unsigned k=0;k<8;++k){const unsigned bit=64*(W+k),s=bit%S;auto &m=x.words[B-16][w];m.g[k]=bit/S-base;m.right[k]=s;m.left1[k]=S-s;m.left2[k]=2*S-s;}}
++    }
++    for(unsigned c=0;c<=8;++c)for(unsigned i=0;i<8;++i)x.align[c][i]=i+c;
++    return x;
++}
++alignas(64) inline constexpr vx_tables vx_tab=vx_make_tables();
++template<unsigned U,unsigned Odd>static inline __m256i vx_gather(sb_vec raw,unsigned B){
++    return _mm512_castsi512_si256(_mm512_permutexvar_epi8(_mm512_loadu_si512(vx_tab.gather[B-16][U][Odd]),raw));
+ }
+-template<unsigned B,unsigned U,unsigned Odd>static inline sb_dvec vx_dec(sb_vec raw){
+-    alignas(32) static constexpr auto shift=[] {struct X {unsigned v[8]{};} x{};
+-        for(unsigned k=0;k<8;++k)x.v[k]=((2*k+Odd)*B)%8;return x;}();
+-    auto v=vx_gather<B,U,Odd>(raw);
+-    v=_mm256_and_si256(_mm256_srlv_epi32(v,_mm256_load_si256((const __m256i *)&shift)),_mm256_set1_epi32((1u<<B)-1));
++template<unsigned U,unsigned Odd>static inline sb_dvec vx_dec(sb_vec raw,unsigned B){
++    auto v=vx_gather<U,Odd>(raw,B);
++    v=_mm256_and_si256(_mm256_srlv_epi32(v,_mm256_loadu_si256((const __m256i *)vx_tab.dshift[B-16][Odd])),_mm256_set1_epi32(int((1u<<B)-1)));
+     return _mm512_cvtepu32_pd(v);
+ }
+ // sign-extended digit d - (t<<B) as i32 lanes: shift the digit's top bit to bit 31, then arithmetic shift back
+-template<unsigned B,unsigned U,unsigned Odd>static inline __m256i vx_sext(sb_vec raw){
+-    alignas(32) static constexpr auto shift=[] {struct X {unsigned v[8]{};} x{};
+-        for(unsigned k=0;k<8;++k)x.v[k]=32-B-((2*k+Odd)*B)%8;return x;}();
+-    return _mm256_srai_epi32(_mm256_sllv_epi32(vx_gather<B,U,Odd>(raw),_mm256_load_si256((const __m256i *)&shift)),32-B);
++template<unsigned U,unsigned Odd>static inline __m256i vx_sext(sb_vec raw,unsigned B){
++    // per-lane shift counts (vpsravd): a count register (vpsrad by xmm) cost ~15 % of the balanced decode
++    return _mm256_srav_epi32(_mm256_sllv_epi32(vx_gather<U,Odd>(raw,B),_mm256_loadu_si256((const __m256i *)vx_tab.sshift[B-16][Odd])),_mm256_set1_epi32(int(32-B)));
+ }
+ // top bit of the digit preceding group U (bit 64*first+16*U*B-1 of the operand), 0 before the operand start
+-template<unsigned B,unsigned U>static inline uint32_t vx_tprev(const uint64_t *a,size_t count,size_t first,uint32_t wrapped=0){
++template<unsigned U>static inline uint32_t vx_tprev(const uint64_t *a,size_t count,size_t first,unsigned B,uint32_t wrapped=0){
+     const int64_t bit=int64_t(64*first)+int64_t(16*U*B)-1;if(bit<0)return wrapped;
+     const size_t limb=size_t(bit)/64;return limb<count?uint32_t((a[limb]>>(bit%64))&1):0u;
+ }
+-template<unsigned B,unsigned U,bool S>static inline qcv vx_decode(const uint64_t *a,size_t count,size_t first,uint32_t wrapped=0){
++template<unsigned BT,unsigned U,bool S>static inline qcv vx_decode(const uint64_t *a,size_t count,size_t first,unsigned bits,uint32_t wrapped=0){
++    const unsigned B=BT?BT:bits;
+     const size_t pos=first+(16*U*B)/64;
+     // A short operand leaves whole decode groups empty. Avoid permuting and
+     // converting those zeros; the signed codec can still append one carry.
+     if(pos>=count){
+-        if constexpr(S)return {_mm512_maskz_mov_pd(__mmask8(vx_tprev<B,U>(a,count,first,wrapped)),_mm512_set1_pd(1.)),_mm512_setzero_pd()};
++        if constexpr(S)return {_mm512_maskz_mov_pd(__mmask8(vx_tprev<U>(a,count,first,B,wrapped)),_mm512_set1_pd(1.)),_mm512_setzero_pd()};
+         else return {_mm512_setzero_pd(),_mm512_setzero_pd()};
+     }
+     const auto raw=q_raw8(a+pos,count-pos);
+-    if constexpr(!S)return {vx_dec<B,U,0>(raw),vx_dec<B,U,1>(raw)};
++    if constexpr(!S)return {vx_dec<U,0>(raw,B),vx_dec<U,1>(raw,B)};
+     else{
+         __m256i e,o;
+-        if constexpr(B==16){
++        if constexpr(BT==16){
+             // K4 (2026-10-20): 16-bit digits are the halves of the group's 8 dwords, so the
+-            // sign extension needs no byte gather (same values as vx_sext<16,U,*>)
++            // sign extension needs no byte gather (same values as vx_sext<U,*>)
+             const __m256i x=_mm512_castsi512_si256(raw);
+             e=_mm256_srai_epi32(_mm256_slli_epi32(x,16),16);o=_mm256_srai_epi32(x,16);
+-        }else{e=vx_sext<B,U,0>(raw);o=vx_sext<B,U,1>(raw);}
++        }else{e=vx_sext<U,0>(raw,B);o=vx_sext<U,1>(raw,B);}
+         const auto te=_mm256_srli_epi32(e,31),to=_mm256_srli_epi32(o,31);
+-        const auto prev=_mm256_insert_epi32(_mm256_setzero_si256(),int(vx_tprev<B,U>(a,count,first,wrapped)),7);
++        const auto prev=_mm256_insert_epi32(_mm256_setzero_si256(),int(vx_tprev<U>(a,count,first,B,wrapped)),7);
+         return {_mm512_cvtepi32_pd(_mm256_add_epi32(e,_mm256_alignr_epi32(to,prev,7))),_mm512_cvtepi32_pd(_mm256_add_epi32(o,te))};
+     }
+ }
+@@ -64,14 +83,15 @@ template<unsigned B,unsigned U,bool S>static inline qcv vx_decode(const uint64_t
+ // pair's temporary sum fits one u64. Rounded coefficients below 2^51 give
+ // outgoing carry <2^(2B)+2^(2B), hence a one-bit generate/propagate chain is
+ // sufficient. rc = 0x4338000000000000 - K is the biased round constant.
+-template<unsigned B>static inline sb_vec vx_pair(qcv x,q_chain &c,sb_vec rc){
+-    static_assert(B>=16&&B<=21);   // 16 balanced for the large band (2026-09-09), 21 only for the envelope probes
++template<unsigned BT>static inline sb_vec vx_pair(qcv x,q_chain &c,sb_vec rc,unsigned bits){
++    const unsigned B=BT?BT:bits;   // 16 balanced for the large band (2026-09-09), 21 only for the envelope probes
+     const sb_dvec magic=sb_as_dvec(sb_set1_64(0x4338000000000000LL));
+     const auto even=sb_sub(sb_as_ivec(sb_add(x.re,magic)),rc),odd=sb_sub(sb_as_ivec(sb_add(x.im,magic)),rc),mask=sb_set1_64((1ull<<(2*B))-1);
+-    const auto raw=sb_add(even,sb_slli(sb_and(odd,sb_set1_64((1u<<B)-1)),B));
+-    const auto out=sb_add(sb_srli(odd,B),sb_srli(raw,2*B));
++    const auto vB=sb_set1_64(B),v2B=sb_set1_64(2*B);   // per-lane counts, as in vx_sext
++    const auto raw=sb_add(even,_mm512_sllv_epi64(sb_and(odd,sb_set1_64((1u<<B)-1)),vB));
++    const auto out=sb_add(_mm512_srlv_epi64(odd,vB),_mm512_srlv_epi64(raw,v2B));
+     auto sum=sb_add(sb_and(raw,mask),sb_alignr64(out,c.prev_hi,7));
+-    if constexpr(B==16){
++    if constexpr(BT==16){
+         // 32-bit slots: biased coefficients up to 2^51 make the incoming carry up to 2^35, so a lane can overflow its slot
+         // twice, including sum==2*radix-1 when a preceding lane supplies one.
+         // The one-bit ripple then loses a carry; resolve these rare steps,
+@@ -86,18 +106,16 @@ template<unsigned B>static inline sb_vec vx_pair(qcv x,q_chain &c,sb_vec rc){
+     const unsigned g=unsigned(sb_ltu(mask,sum)),pr=unsigned(sb_eq(sum,mask)),cn=pr+((g<<1)|c.cin),cy=cn^pr;
+     sum=sb_add(sum,sb_set1_64(1),sb_k8(cy),sum);c.prev_hi=out;c.cin=(cn>>8)&1;return sb_and(sum,mask);
+ }
+-template<unsigned B,unsigned W>static inline sb_vec vx_pair_words(sb_vec a,sb_vec b){
+-    if constexpr(B==16){
++template<unsigned BT,unsigned W>static inline sb_vec vx_pair_words(sb_vec a,sb_vec b,unsigned bits){
++    if constexpr(BT==16){
+         // K4 (2026-10-20): 32-bit slots below 2^32, so limb k is the low dwords of lanes 2k
+         // and 2k+1 of a:b -- one dword permute (the general form's x | y<<32 | z<<64)
+         return _mm512_permutex2var_epi32(a,_mm512_setr_epi32(0,2,4,6,8,10,12,14,16,18,20,22,24,26,28,30),b);
+     }
+-    constexpr unsigned S=2*B,base=64*W/S;
+-    alignas(64) static constexpr auto map=[] {struct X {uint64_t g[8],right[8],left1[8],left2[8];} x{};
+-        for(unsigned k=0;k<8;++k){const unsigned bit=64*(W+k),s=bit%S;x.g[k]=bit/S-base;x.right[k]=s;x.left1[k]=S-s;x.left2[k]=2*S-s;}return x;}();
+-    const auto g=_mm512_load_si512(map.g);
++    const auto &map=vx_tab.words[(BT?BT:bits)-16][W/8];
++    const auto g=_mm512_loadu_si512(map.g);
+     const auto x=_mm512_permutex2var_epi64(a,g,b),y=_mm512_permutex2var_epi64(a,sb_add(g,sb_set1_64(1)),b),z=_mm512_permutex2var_epi64(a,sb_add(g,sb_set1_64(2)),b);
+-    return sb_or(sb_or(_mm512_srlv_epi64(x,_mm512_load_si512(map.right)),_mm512_sllv_epi64(y,_mm512_load_si512(map.left1))),_mm512_sllv_epi64(z,_mm512_load_si512(map.left2)));
++    return sb_or(sb_or(_mm512_srlv_epi64(x,_mm512_loadu_si512(map.right)),_mm512_sllv_epi64(y,_mm512_loadu_si512(map.left1))),_mm512_sllv_epi64(z,_mm512_loadu_si512(map.left2)));
+ }
+ // Emit target: the product r[0,size); signed codec adds the tail staging of
+ // the last reaching front, limbs [tail_base,tail_end) (tail_base<size<=tail_end).
+@@ -106,17 +124,22 @@ static inline void vx_store(const vx_target &t,size_t off,unsigned len,sb_vec v)
+     if(off<t.size)q_st_tail(t.r+off,v,int64_t(std::min<size_t>(t.size-off,len)));
+     if(t.tail&&off+len>t.size&&off>=t.tail_base&&off<t.tail_end)sb_store(t.tail+(off-t.tail_base),v,q_st_mask(std::min<size_t>(t.tail_end-off,len)));
+ }
+-template<unsigned B>[[gnu::always_inline]] static inline void vx_emit64(const vx_target &t,size_t off,const qcv *v,q_chain &chain,sb_vec rc){
++// valignq by a run-time lane count (the wide widths' block boundaries)
++static inline sb_vec vx_alignr(sb_vec hi,sb_vec lo,unsigned c){return _mm512_permutex2var_epi64(lo,_mm512_loadu_si512(vx_tab.align[c]),hi);}
++template<unsigned BT>[[gnu::always_inline]] static inline void vx_emit64(const vx_target &t,size_t off,const qcv *v,q_chain &chain,sb_vec rc,unsigned bits){
++    const unsigned B=BT?BT:bits;
+ #ifdef VX_COEFFICIENT_OBSERVER
+     for(unsigned q=0;q<4;++q){alignas(64) double tmp[16];q_st(tmp,v[q]);for(unsigned k=0;k<8;++k){VX_COEFFICIENT_OBSERVER((off/B)*64+16*q+2*k,tmp[k]);VX_COEFFICIENT_OBSERVER((off/B)*64+16*q+2*k+1,tmp[k+8]);}}
+ #endif
+-    const auto a=vx_pair<B>(v[0],chain,rc),b=vx_pair<B>(v[1],chain,rc),c=vx_pair<B>(v[2],chain,rc),d=vx_pair<B>(v[3],chain,rc);
+-    static_assert(B>=16,"the 8-limb stores take two 8-slot vectors: 16 slots must cover 512 bits");
+-    constexpr unsigned mid=512/(2*B)-8,last=1024/(2*B)-24;   // B = 16: mid = 8 means "the next vector" (valignq keeps only three immediate bits)
+-    vx_store(t,off,8,vx_pair_words<B,0>(a,b));
+-    if constexpr(mid==8)vx_store(t,off+8,8,vx_pair_words<B,8>(c,d));
+-    else vx_store(t,off+8,8,vx_pair_words<B,8>(sb_alignr64(c,b,mid),sb_alignr64(d,c,mid)));
+-    if constexpr(B>16)vx_store(t,off+16,B-16,vx_pair_words<B,16>(sb_alignr64(sb_zero(),d,last),sb_zero()));
++    const auto a=vx_pair<BT>(v[0],chain,rc,B),b=vx_pair<BT>(v[1],chain,rc,B),c=vx_pair<BT>(v[2],chain,rc,B),d=vx_pair<BT>(v[3],chain,rc,B);
++    // the 8-limb stores take two 8-slot vectors: 16 slots must cover 512 bits (B >= 16)
++    vx_store(t,off,8,vx_pair_words<BT,0>(a,b,B));
++    if constexpr(BT==16)vx_store(t,off+8,8,vx_pair_words<BT,8>(c,d,B));   // mid = 8: the next vector
++    else{
++        const unsigned mid=512/(2*B)-8,last=1024/(2*B)-24;
++        vx_store(t,off+8,8,vx_pair_words<BT,8>(vx_alignr(c,b,mid),vx_alignr(d,c,mid),B));
++        vx_store(t,off+16,B-16,vx_pair_words<BT,16>(vx_alignr(sb_zero(),d,last),sb_zero(),B));
++    }
+ }
+ // K4b (2026-10-20): the balanced 16-bit emit in the classic narrow layout. Every biased
+ // coefficient lies in [0, 2K]; while 2K (2^16 + 1) < 2^64 a digit pair e + o 2^16 is exact in a
+@@ -195,20 +218,21 @@ static inline bool vx_close_signed(const vx_target &t,q_chain *ch,unsigned front
+     for(unsigned f=F+2;f<fronts;++f)if(trailing(f))return false;
+     return true;
+ }
+-template<unsigned B,unsigned U,bool S>static inline void vx_input_pair(double *data,const uint64_t *a,size_t count,unsigned n,unsigned j,const pq16_plan &pl,uint32_t wrapped=0){
++template<unsigned BT,unsigned U,bool S>static inline void vx_input_pair(double *data,const uint64_t *a,size_t count,unsigned n,unsigned j,const pq16_plan &pl,unsigned B,uint32_t wrapped=0){
+     const unsigned l=n/4;const bool compact=pq16_twc(n);qcv x[4],y[4];
+-    for(unsigned s=0;s<4;++s){const size_t first=(size_t(s)*l+j)*B/32;x[s]=vx_decode<B,U,S>(a,count,first,wrapped);y[s]=vx_decode<B,U+1,S>(a,count,first,wrapped);}
++    // unrolled in full: with a run-time width the compiler otherwise keeps x and y in memory
++    _Pragma("clang loop unroll(full)")for(unsigned s=0;s<4;++s){const size_t first=(size_t(s)*l+j)*B/32;x[s]=vx_decode<BT,U,S>(a,count,first,B,wrapped);y[s]=vx_decode<BT,U+1,S>(a,count,first,B,wrapped);}
+     qcv w1,w2,w3,w4;const auto *tw=pl.tw22[__builtin_ctz(n)]+((j/16)+U/2)*pq16_tw_step(compact);
+     pq16_tw22_get(tw,compact,&w1,&w2,&w3,&w4);q_bf4(x,w1,w2);q_bf4(y,w3,w4);
+     for(unsigned s=0;s<4;++s){auto *p=data+2*size_t(s)*l+2*j+16*U;q_st(p,x[s]);q_st(p+16,y[s]);}
+ }
+-template<unsigned M,unsigned B,bool S=false>static inline void vx_forward(double *data,const uint64_t *a,size_t count,const CtTables &t){
+-    const unsigned n=t.shape.branch;const auto *pl=t.core;
++template<unsigned M,unsigned BT,bool S=false>static inline void vx_forward(double *data,const uint64_t *a,size_t count,const CtTables &t){
++    const unsigned n=t.shape.branch,B=BT?BT:t.shape.bits;const auto *pl=t.core;
+     // At exactly one period, the appended balanced carry is congruent to
+     // a low digit. This full operand cannot occur in a legal linear product.
+     const uint32_t wrapped=S&&count==cyclic_period(t.shape)?uint32_t(a[count-1]>>63):0;
+     if constexpr(M==1){
+-        for(unsigned j=0;j<n/4;j+=32){vx_input_pair<B,0,S>(data,a,count,n,j,*pl,wrapped);vx_input_pair<B,2,S>(data,a,count,n,j,*pl,wrapped);}
++        for(unsigned j=0;j<n/4;j+=32){vx_input_pair<BT,0,S>(data,a,count,n,j,*pl,B,wrapped);vx_input_pair<BT,2,S>(data,a,count,n,j,*pl,B,wrapped);}
+     }else{
+         // A half-period input leaves the highest floor(M/2) stripes zero.
+         // The signed carry remains in the middle stripe, whose spare half
+@@ -219,8 +243,8 @@ template<unsigned M,unsigned B,bool S=false>static inline void vx_forward(double
+         auto input=[&]<bool Half>(){
+             constexpr unsigned active=Half?(M+1)/2:M;
+             for(unsigned j=0;j<n;j+=32){qcv v[4][active],y[M];
+-                for(unsigned s=0;s<active;++s){size_t first=(size_t(s)*n+j)*B/32;
+-                    v[0][s]=vx_decode<B,0,S>(a,count,first,wrapped);v[1][s]=vx_decode<B,1,S>(a,count,first,wrapped);v[2][s]=vx_decode<B,2,S>(a,count,first,wrapped);v[3][s]=vx_decode<B,3,S>(a,count,first,wrapped);}
++                _Pragma("clang loop unroll(full)")for(unsigned s=0;s<active;++s){size_t first=(size_t(s)*n+j)*B/32;
++                    v[0][s]=vx_decode<BT,0,S>(a,count,first,B,wrapped);v[1][s]=vx_decode<BT,1,S>(a,count,first,B,wrapped);v[2][s]=vx_decode<BT,2,S>(a,count,first,B,wrapped);v[3][s]=vx_decode<BT,3,S>(a,count,first,B,wrapped);}
+                 for(unsigned u=0;u<4;++u){q_pfa_bfly<Half>(v[u],y,M,1);for(unsigned b=0;b<M;++b){if(b)y[b]=q_mul(y[b],ct_cross_root(t,b,j+8*u));q_st(data+2*size_t(b)*n+2*j+16*u,y[b]);}}
+             }
+         };
+@@ -232,13 +256,13 @@ template<unsigned M,unsigned B,bool S=false>static inline void vx_forward(double
+ }
+ // Front bookkeeping shared by the CT/PQ and right-angle wide emits: per-front
+ // round constants, the injected bias and the tail window of front F.
+-template<unsigned B,bool S>struct vx_fronts {
++template<unsigned BT,bool S>struct vx_fronts {
+     vx_target target;sb_vec rc_biased,rc_plain;unsigned F=0;uint64_t m=0;bool narrow=false,wide=false;sb_dvec mk{};
+-    vx_fronts(uint64_t *r,size_t size,uint64_t *tail,unsigned fronts,size_t limbs_front,unsigned coefficient_terms){
++    vx_fronts(uint64_t *r,size_t size,uint64_t *tail,unsigned fronts,size_t limbs_front,unsigned coefficient_terms,unsigned B){
+         target={r,size,nullptr,0,0};rc_plain=sb_set1_64(0x4338000000000000LL);rc_biased=rc_plain;
+         if constexpr(S){
+             m=vx_bias_m(B,coefficient_terms);rc_biased=sb_sub(rc_plain,sb_set1_64(uint64_t(m*((1ull<<B)-1))));
+-            if constexpr(B==16){const uint64_t K=m*((1ull<<16)-1);narrow=vx_narrow16(K);wide=!narrow&&vx_wide16(K);mk=sb_set1_d(0x1.8p52+double(K));}
++            if constexpr(BT==16){const uint64_t K=m*((1ull<<16)-1);narrow=vx_narrow16(K);wide=!narrow&&vx_wide16(K);mk=sb_set1_d(0x1.8p52+double(K));}
+             F=unsigned((size-1)/limbs_front);if(F>=fronts)F=fronts-1;
+             const size_t front_start=size_t(F)*limbs_front,base=front_start+B*((size-1-front_start)/B);
+             target.tail=tail;target.tail_base=base;target.tail_end=size_t(F+1)*limbs_front+(F+1<fronts?16:0);   // + the spill window of front F+1
+@@ -254,22 +278,22 @@ template<unsigned B,bool S>struct vx_fronts {
+ // cyclic: emit the ring (no front bias injection, cyclic close). A run-time flag: it changes only
+ // the set-up and the close, so the ring shares the linear product's code (v4 2026-10-20; as a
+ // template flag it duplicated every wide emit, ~300 KB).
+-template<unsigned M,unsigned B,bool S=false>static inline bool vx_emit(uint64_t *r,size_t size,double *data,const CtTables &t,uint64_t *tail,unsigned coefficient_terms,bool cyclic){
+-    const unsigned n=t.shape.branch,fronts=M==1?4:M,len=M==1?n/4:n;const auto *pl=t.core;q_chain chains[fronts]{};
++template<unsigned M,unsigned BT,bool S=false>static inline bool vx_emit(uint64_t *r,size_t size,double *data,const CtTables &t,uint64_t *tail,unsigned coefficient_terms,bool cyclic){
++    const unsigned n=t.shape.branch,fronts=M==1?4:M,len=M==1?n/4:n,B=BT?BT:t.shape.bits;const auto *pl=t.core;q_chain chains[fronts]{};
+     const size_t limbs_front=size_t(len)*B/32;
+     // Cyclic support can exceed half the period. Bound the coefficient by
+     // its actual shorter digit support, including the appended carry digit.
+-    vx_fronts<B,S> fr(r,size,tail,fronts,limbs_front,coefficient_terms?coefficient_terms:t.shape.nfull);if(!cyclic)fr.init(chains[0]);
++    vx_fronts<BT,S> fr(r,size,tail,fronts,limbs_front,coefficient_terms?coefficient_terms:t.shape.nfull,B);if(!cyclic)fr.init(chains[0]);
+     const bool compact=pq16_twc(n);const double *tw=pl->tw22[__builtin_ctz(n)];
+     for(unsigned j=0;j<len;j+=32){qcv v[fronts][4];
+         if constexpr(M==1){for(unsigned u=0;u<4;u+=2){qcv w1,w2,w3,w4;pq16_tw22_get(tw,compact,&w1,&w2,&w3,&w4);tw+=pq16_tw_step(compact);
+             for(unsigned q=0;q<2;++q){qcv x[4];for(unsigned s=0;s<4;++s)x[s]=q_ld(data+2*size_t(s)*len+2*j+16*(u+q));q_ibf4(x,q?w3:w1,q?w4:w2);for(unsigned s=0;s<4;++s)v[s][u+q]=x[s];}}}
+         else{for(unsigned u=0;u<4;++u){qcv x[M],y[M];for(unsigned b=0;b<M;++b){x[b]=q_ld(data+2*size_t(b)*n+2*j+16*u);if(b)x[b]=q_mulc(x[b],ct_cross_root(t,b,j+8*u));}q_pfa_bfly(x,y,M,0);for(unsigned s=0;s<M;++s)v[s][u]=y[s];}}
+         for(unsigned s=0;s<fronts;++s){const size_t off=(size_t(s)*len+j)*B/32;
+-            if constexpr(B==16&&S){if(s<=fr.F){
++            if constexpr(BT==16&&S){if(s<=fr.F){
+                 if(fr.narrow){vx_emit64n(fr.target,off,v[s],chains[s],fr.mk);continue;}
+                 if(fr.wide){vx_emit64w(fr.target,off,v[s],chains[s],fr.mk);continue;}}}
+-            vx_emit64<B>(fr.target,off,v[s],chains[s],fr.rc(s));}
++            vx_emit64<BT>(fr.target,off,v[s],chains[s],fr.rc(s),B);}
+     }
+     // In a complete cyclic period the signed-digit bias sums to
+     // m*(2^(64*size)-1), hence is already zero modulo the ring. Do not
+@@ -279,15 +303,15 @@ template<unsigned M,unsigned B,bool S=false>static inline bool vx_emit(uint64_t
+ }
+ // tail staging limbs of the signed emit: one front, one 64-digit block, the next front's 16-limb spill window
+ static inline size_t vx_tail_limbs(Shape s){return (size_t(s.radix==1?s.branch/4:s.branch)*s.bits)/32+s.bits+24;}
+-template<unsigned M,unsigned B,bool S=false>static inline bool vx_multiply(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const CtTables &t,frame &f,bool cyclic=false){
++template<unsigned M,unsigned BT,bool S=false>static inline bool vx_multiply(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const CtTables &t,frame &f,bool cyclic=false){
+     const bool square=a==b && an==bn;
+-    const unsigned n=t.shape.branch,N=t.shape.nfull;frame_scope mark(f);double *A,*D;pq16_spectra(f.take((square?16:32)*size_t(N)+PQ16_SPECTRA_SLACK),N,square,&A,&D);
++    const unsigned n=t.shape.branch,N=t.shape.nfull,B=BT?BT:t.shape.bits;frame_scope mark(f);double *A,*D;pq16_spectra(f.take((square?16:32)*size_t(N)+PQ16_SPECTRA_SLACK),N,square,&A,&D);
+     uint64_t *tail=nullptr;if(S&&!cyclic)tail=f.template take<uint64_t>(vx_tail_limbs(t.shape));
+-    if(!square)vx_forward<M,B,S>(D,b,bn,t);
+-    vx_forward<M,B,S>(A,a,an,t);
++    if(!square)vx_forward<M,BT,S>(D,b,bn,t);
++    vx_forward<M,BT,S>(A,a,an,t);
+     ct_pointwise<M>(A,D,t);
+     for(unsigned s=0;s<M;++s){double *p=A+2*size_t(s)*n;if constexpr(M!=1)pq16_odd_inv(p,n,t.core);else pq16_inv_r8_only(p,n,t.core);}
+-    return vx_emit<M,B,S>(r,cyclic?size_t(N)*B/32:an+bn,A,t,tail,
++    return vx_emit<M,BT,S>(r,cyclic?size_t(N)*B/32:an+bn,A,t,tail,
+         cyclic?unsigned(std::max<size_t>(N,64*std::min(an,bn)/B+1)):N,cyclic);
+ }
+ }
