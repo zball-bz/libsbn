@@ -202,7 +202,7 @@ template<unsigned B,unsigned U,bool S>static inline void vx_input_pair(double *d
     pq16_tw22_get(tw,compact,&w1,&w2,&w3,&w4);q_bf4(x,w1,w2);q_bf4(y,w3,w4);
     for(unsigned s=0;s<4;++s){auto *p=data+2*size_t(s)*l+2*j+16*U;q_st(p,x[s]);q_st(p+16,y[s]);}
 }
-template<unsigned M,unsigned B,bool S=false>static inline void vx_forward(double *data,const uint64_t *a,size_t count,const CtTables &t){
+template<unsigned M,unsigned B,bool S=false>[[gnu::noinline]] static void vx_forward(double *data,const uint64_t *a,size_t count,const CtTables &t){
     const unsigned n=t.shape.branch;const auto *pl=t.core;
     // At exactly one period, the appended balanced carry is congruent to
     // a low digit. This full operand cannot occur in a legal linear product.
@@ -254,22 +254,53 @@ template<unsigned B,bool S>struct vx_fronts {
 // cyclic: emit the ring (no front bias injection, cyclic close). A run-time flag: it changes only
 // the set-up and the close, so the ring shares the linear product's code (v4 2026-10-20; as a
 // template flag it duplicated every wide emit, ~300 KB).
-template<unsigned M,unsigned B,bool S=false>static inline bool vx_emit(uint64_t *r,size_t size,double *data,const CtTables &t,uint64_t *tail,unsigned coefficient_terms,bool cyclic){
-    const unsigned n=t.shape.branch,fronts=M==1?4:M,len=M==1?n/4:n;const auto *pl=t.core;q_chain chains[fronts]{};
+// The output pass is split by concern (2026-10-21): the last transform stage (the inverse r22 for
+// M = 1, fronts = quarters; the inverse radix-M with the conjugate cross roots, fronts = residues)
+// writes an L1 stage, the codec (digit width B, sign S) packs each front's segment from it. The
+// instances are (B,S) + M instead of (B,S) x M (-280 KB) at the same speed; the operations per
+// value are unchanged. The stage functions stay out of line, or each (B,S) driver copies them.
+// (The input pass stays fused: split the same way it costs ~12 instructions per tile in an
+// instruction-bound pass, +4-8 % per product.)
+constexpr unsigned vx_seg=64;    // points per front segment, 8 tiles (128: +1 %, 32: +1-2 % on the M = 3/5 shapes); the stage holds up to 7 fronts
+[[gnu::noinline]] static void vx_r22_out(qcv *stage,const double *data,unsigned j0,unsigned points,unsigned n,const pq16_plan &pl){
+    const unsigned len=n/4;const bool compact=pq16_twc(n);const double *tw=pl.tw22[__builtin_ctz(n)]+(j0/16)*pq16_tw_step(compact);
+    for(unsigned q=0;q<points;q+=16){qcv w1,w2,w3,w4;pq16_tw22_get(tw,compact,&w1,&w2,&w3,&w4);tw+=pq16_tw_step(compact);
+        for(unsigned h=0;h<2;++h){qcv x[4];for(unsigned s=0;s<4;++s)x[s]=q_ld(data+2*size_t(s)*len+2*(j0+q)+16*h);
+            q_ibf4(x,h?w3:w1,h?w4:w2);for(unsigned s=0;s<4;++s)stage[s*(vx_seg/8)+q/8+h]=x[s];}}
+}
+template<unsigned M>[[gnu::noinline]] static void vx_radix_out(qcv *stage,const double *data,unsigned j0,unsigned points,const CtTables &t){
+    const unsigned n=t.shape.branch;
+    for(unsigned u=0;u<points/8;++u){qcv x[M],y[M];const unsigned j=j0+8*u;
+        for(unsigned b=0;b<M;++b){x[b]=q_ld(data+2*size_t(b)*n+2*j);if(b)x[b]=q_mulc(x[b],ct_cross_root(t,b,j));}
+        q_pfa_bfly(x,y,M,0);for(unsigned s=0;s<M;++s)stage[s*(vx_seg/8)+u]=y[s];}
+}
+// pack front s, points [pos, pos+points) of the front (pos: front start + j0), from its stage stripe
+// (the chain and the target are copied to locals: the limb stores may alias them, __m512i being
+// may_alias, which would reload them after every store)
+template<unsigned B,bool S>static inline void vx_pack_seg(const vx_fronts<B,S> &fr,q_chain &chain,unsigned s,const qcv *in,size_t pos,unsigned points){
+    q_chain c=chain;const vx_target tg=fr.target;
+    if constexpr(B==16&&S){if(s<=fr.F&&(fr.narrow||fr.wide)){const sb_dvec mk=fr.mk;
+        if(fr.narrow)for(unsigned g=0;g<points;g+=32)vx_emit64n(tg,(pos+g)*B/32,in+g/8,c,mk);
+        else for(unsigned g=0;g<points;g+=32)vx_emit64w(tg,(pos+g)*B/32,in+g/8,c,mk);
+        chain=c;return;}}
+    const sb_vec rc=fr.rc(s);
+    for(unsigned g=0;g<points;g+=32)vx_emit64<B>(tg,(pos+g)*B/32,in+g/8,c,rc);
+    chain=c;
+}
+// cyclic: emit the ring (no front bias injection, cyclic close). A run-time flag: it changes only
+// the set-up and the close, so the ring shares the linear product's code (v4 2026-10-20; as a
+// template flag it duplicated every wide emit, ~300 KB).
+template<unsigned B,bool S>static inline bool vx_emit(uint64_t *r,size_t size,double *data,const CtTables &t,uint64_t *tail,unsigned coefficient_terms,bool cyclic){
+    const unsigned M=t.shape.radix,n=t.shape.branch,fronts=M==1?4:M,len=M==1?n/4:n;const auto *pl=t.core;q_chain chains[7]{};
     const size_t limbs_front=size_t(len)*B/32;
     // Cyclic support can exceed half the period. Bound the coefficient by
     // its actual shorter digit support, including the appended carry digit.
     vx_fronts<B,S> fr(r,size,tail,fronts,limbs_front,coefficient_terms?coefficient_terms:t.shape.nfull);if(!cyclic)fr.init(chains[0]);
-    const bool compact=pq16_twc(n);const double *tw=pl->tw22[__builtin_ctz(n)];
-    for(unsigned j=0;j<len;j+=32){qcv v[fronts][4];
-        if constexpr(M==1){for(unsigned u=0;u<4;u+=2){qcv w1,w2,w3,w4;pq16_tw22_get(tw,compact,&w1,&w2,&w3,&w4);tw+=pq16_tw_step(compact);
-            for(unsigned q=0;q<2;++q){qcv x[4];for(unsigned s=0;s<4;++s)x[s]=q_ld(data+2*size_t(s)*len+2*j+16*(u+q));q_ibf4(x,q?w3:w1,q?w4:w2);for(unsigned s=0;s<4;++s)v[s][u+q]=x[s];}}}
-        else{for(unsigned u=0;u<4;++u){qcv x[M],y[M];for(unsigned b=0;b<M;++b){x[b]=q_ld(data+2*size_t(b)*n+2*j+16*u);if(b)x[b]=q_mulc(x[b],ct_cross_root(t,b,j+8*u));}q_pfa_bfly(x,y,M,0);for(unsigned s=0;s<M;++s)v[s][u]=y[s];}}
-        for(unsigned s=0;s<fronts;++s){const size_t off=(size_t(s)*len+j)*B/32;
-            if constexpr(B==16&&S){if(s<=fr.F){
-                if(fr.narrow){vx_emit64n(fr.target,off,v[s],chains[s],fr.mk);continue;}
-                if(fr.wide){vx_emit64w(fr.target,off,v[s],chains[s],fr.mk);continue;}}}
-            vx_emit64<B>(fr.target,off,v[s],chains[s],fr.rc(s));}
+    alignas(64) qcv stage[7*vx_seg/8];
+    for(unsigned j0=0;j0<len;j0+=vx_seg){const unsigned pts=std::min(vx_seg,len-j0);
+        switch(M){case 1:vx_r22_out(stage,data,j0,pts,n,*pl);break;case 3:vx_radix_out<3>(stage,data,j0,pts,t);break;
+            case 5:vx_radix_out<5>(stage,data,j0,pts,t);break;default:vx_radix_out<7>(stage,data,j0,pts,t);break;}
+        for(unsigned s=0;s<fronts;++s)vx_pack_seg<B,S>(fr,chains[s],s,stage+s*(vx_seg/8),size_t(s)*len+j0,pts);
     }
     // In a complete cyclic period the signed-digit bias sums to
     // m*(2^(64*size)-1), hence is already zero modulo the ring. Do not
@@ -279,15 +310,18 @@ template<unsigned M,unsigned B,bool S=false>static inline bool vx_emit(uint64_t 
 }
 // tail staging limbs of the signed emit: one front, one 64-digit block, the next front's 16-limb spill window
 static inline size_t vx_tail_limbs(Shape s){return (size_t(s.radix==1?s.branch/4:s.branch)*s.bits)/32+s.bits+24;}
-template<unsigned M,unsigned B,bool S=false>static inline bool vx_multiply(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const CtTables &t,frame &f,bool cyclic=false){
+template<unsigned B,bool S>static inline bool vx_multiply(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const CtTables &t,frame &f,bool cyclic=false){
     const bool square=a==b && an==bn;
-    const unsigned n=t.shape.branch,N=t.shape.nfull;frame_scope mark(f);double *A,*D;pq16_spectra(f.take((square?16:32)*size_t(N)+PQ16_SPECTRA_SLACK),N,square,&A,&D);
+    const unsigned n=t.shape.branch,N=t.shape.nfull,M=t.shape.radix;frame_scope mark(f);double *A,*D;pq16_spectra(f.take((square?16:32)*size_t(N)+PQ16_SPECTRA_SLACK),N,square,&A,&D);
     uint64_t *tail=nullptr;if(S&&!cyclic)tail=f.template take<uint64_t>(vx_tail_limbs(t.shape));
-    if(!square)vx_forward<M,B,S>(D,b,bn,t);
-    vx_forward<M,B,S>(A,a,an,t);
-    ct_pointwise<M>(A,D,t);
-    for(unsigned s=0;s<M;++s){double *p=A+2*size_t(s)*n;if constexpr(M!=1)pq16_odd_inv(p,n,t.core);else pq16_inv_r8_only(p,n,t.core);}
-    return vx_emit<M,B,S>(r,cyclic?size_t(N)*B/32:an+bn,A,t,tail,
+    const auto forward=[&](double *X,const uint64_t *x,size_t xn){
+        switch(M){case 1:vx_forward<1,B,S>(X,x,xn,t);break;case 3:vx_forward<3,B,S>(X,x,xn,t);break;
+            case 5:vx_forward<5,B,S>(X,x,xn,t);break;default:vx_forward<7,B,S>(X,x,xn,t);break;}};
+    if(!square)forward(D,b,bn);
+    forward(A,a,an);
+    switch(M){case 1:ct_pointwise<1>(A,D,t);break;case 3:ct_pointwise<3>(A,D,t);break;case 5:ct_pointwise<5>(A,D,t);break;default:ct_pointwise<7>(A,D,t);break;}
+    for(unsigned s=0;s<M;++s){double *p=A+2*size_t(s)*n;if(M!=1)pq16_odd_inv(p,n,t.core);else pq16_inv_r8_only(p,n,t.core);}
+    return vx_emit<B,S>(r,cyclic?size_t(N)*B/32:an+bn,A,t,tail,
         cyclic?unsigned(std::max<size_t>(N,64*std::min(an,bn)/B+1)):N,cyclic);
 }
 }

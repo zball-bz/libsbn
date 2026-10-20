@@ -126,8 +126,8 @@ Tables *prepare(frame &frame,Shape s) noexcept {
 // The wide codecs' linear product and ring (cyclic) share one instance per (bits, sign): not
 // inlined into either caller.
 template<unsigned B,bool S>[[gnu::noinline]] static bool multiply_variable(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const CtTables &t,frame &f,bool cyclic){
-    switch(t.shape.radix){case 1:return vx_multiply<1,B,S>(r,a,an,b,bn,t,f,cyclic);case 3:return vx_multiply<3,B,S>(r,a,an,b,bn,t,f,cyclic);
-        case 5:return vx_multiply<5,B,S>(r,a,an,b,bn,t,f,cyclic);case 7:return vx_multiply<7,B,S>(r,a,an,b,bn,t,f,cyclic);}return false;
+    const unsigned M=t.shape.radix;if(M!=1&&M!=3&&M!=5&&M!=7)return false;
+    return vx_multiply<B,S>(r,a,an,b,bn,t,f,cyclic);
 }
 // wide codec dispatch: bits 17..20 unsigned or balanced, 16-bit balanced (large band); 21-bit measured out of the envelope (2026-09-09)
 static bool multiply_wide(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const Tables &t,frame &f){
