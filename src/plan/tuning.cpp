@@ -12,13 +12,14 @@ namespace sbn4::plan {
 
 namespace {
 
-// Blob layout (little-endian, version 1): a 128-byte header, one 32-byte record per route
-// (mul, sqr), then per route: last[count] (u64), entry[count] (8 B), index[class_count] (u16)
-// and short_max[short_count] (u32), each array padded to 8 bytes.
+// Blob layout (little-endian, version 2): a 128-byte header; per route (mul, sqr) an 8-byte record
+// (first_total, reserved), then its two key tables (by total, short side), each one block as in
+// tuning.hpp: the 8-byte header {offset, len, count, size}, prefix[len] padded to 8 bytes,
+// key[count + 7], data[count] padded to 8 bytes.
 constexpr char magic[8] = {'S', 'B', 'N', '4', 'T', 'U', 'N', 'E'};
-constexpr uint32_t version = 1;
-constexpr size_t header_bytes = 128, route_bytes = 32, max_blob = size_t(1) << 20;
-constexpr uint32_t max_count = 65536, max_classes = 4096, max_short = 1024, first_total_min = 256;
+constexpr uint32_t version = 2;
+constexpr size_t header_bytes = 128, max_blob = size_t(1) << 20;
+constexpr uint32_t max_count = 16384, max_classes = 1024, first_total_min = 256;
 
 struct header {
     char magic[8];
@@ -29,16 +30,10 @@ struct header {
 };
 static_assert(sizeof(header) == header_bytes);
 
-struct route_record {
-    uint32_t first_total, count, class_lo, class_count, short_lo, short_count, reserved[2];
-};
-static_assert(sizeof(route_record) == route_bytes);
-
 constexpr size_t pad8(size_t n) { return (n + 7) & ~size_t(7); }
 
-size_t arrays_bytes(const route_record &r) {
-    return pad8(8 * size_t(r.count)) + pad8(8 * size_t(r.count)) + pad8(2 * size_t(r.class_count)) +
-           pad8(4 * size_t(r.short_count));
+template <class T> size_t block_bytes(const key_table<T> &t) {
+    return 8 + pad8(2 * size_t(t.len)) + 8 * (size_t(t.count) + key_window - 1) + pad8(sizeof(T) * size_t(t.count));
 }
 
 // FNV-1a 64 over the blob with the checksum field as zero.
@@ -57,6 +52,58 @@ status bad(code c) {
     return s;
 }
 
+// Reads one key table block at p[at..n) into t (pointers into p); false when it does not fit.
+template <class T> bool read_block(const uint8_t *p, size_t n, size_t &at, key_table<T> &t) {
+    if (n - at < 8) return false;
+    std::memcpy(&t, p + at, 8);
+    if (t.size != sizeof(T) || !t.len || !t.count || t.len > max_classes || t.count > max_count) return false;
+    if (block_bytes(t) > n - at) return false;
+    at += 8;
+    t.prefix = reinterpret_cast<const uint16_t *>(p + at);
+    at += pad8(2 * size_t(t.len));
+    t.key = reinterpret_cast<const uint64_t *>(p + at);
+    at += 8 * (size_t(t.count) + key_window - 1);
+    t.data = reinterpret_cast<const T *>(p + at);
+    at += pad8(sizeof(T) * size_t(t.count));
+    return true;
+}
+
+template <class T> size_t write_block(uint8_t *p, size_t at, const key_table<T> &t) {
+    const uint16_t h[4] = {t.offset, t.len, t.count, uint16_t(sizeof(T))};
+    std::memcpy(p + at, h, 8);
+    at += 8;
+    std::memcpy(p + at, t.prefix, 2 * size_t(t.len));
+    at += pad8(2 * size_t(t.len));
+    std::memcpy(p + at, t.key, 8 * (size_t(t.count) + key_window - 1));
+    at += 8 * (size_t(t.count) + key_window - 1);
+    std::memcpy(p + at, t.data, sizeof(T) * size_t(t.count));
+    return at + pad8(sizeof(T) * size_t(t.count));
+}
+
+// The key table invariants: ascending keys ending in UINT64_MAX, the padding, no key below the
+// first class, prefix[c] = the keys below class c, at most 8 keys in a class (the last class
+// holds every remaining finite key).
+template <class T> bool check_table(const key_table<T> &t) {
+    if (t.offset < 24) return false;   // key_class needs keys >= 8
+    if (t.key[t.count - 1] != UINT64_MAX) return false;
+    for (uint32_t i = 0; i < key_window - 1; ++i)
+        if (t.key[t.count + i] != UINT64_MAX) return false;
+    for (uint32_t i = 1; i < t.count; ++i)
+        if (t.key[i] <= t.key[i - 1]) return false;
+    if (t.key[0] < key_class_first(t.offset)) return false;
+    for (uint32_t c = 0; c < t.len; ++c) {
+        const uint64_t first = key_class_first(t.offset + c);
+        uint32_t below = 0;
+        while (t.key[below] < first) ++below;
+        if (t.prefix[c] != below) return false;
+        uint32_t inside = 0;
+        const uint64_t next = c + 1 < t.len ? key_class_first(t.offset + c + 1) : UINT64_MAX;
+        while (below + inside < t.count - 1u && t.key[below + inside] < next) ++inside;
+        if (inside > key_window) return false;
+    }
+    return true;
+}
+
 bool admitted(const tune_entry &e) {
     if (e.radix != 1 && e.radix != 3 && e.radix != 5 && e.radix != 7) return false;
     if (e.recipe > 2 || (e.bits & 0x7f) < 16 || (e.bits & 0x7f) > 20 || e.nfull % e.radix) return false;
@@ -64,35 +111,13 @@ bool admitted(const tune_entry &e) {
     return branch && !(branch & (branch - 1));
 }
 
-// One route's arrays, read from the blob (pointers into it).
-struct route_view {
-    route_record rec;
-    const uint64_t *last;
-    const tune_entry *entry;
-    const uint16_t *index;
-    const uint32_t *short_max;
-};
-
-bool check_route(const route_view &v, bool square) {
-    const route_record &r = v.rec;
-    if (r.first_total < first_total_min || r.class_lo != tune_class(r.first_total)) return false;
-    if (!r.count || r.count > max_count || !r.class_count || r.class_count > max_classes || !r.short_count ||
-        r.short_count > max_short || r.short_lo < tune_quarter(4))
-        return false;
-    if (v.last[r.count - 1] != UINT64_MAX || v.last[0] < r.first_total) return false;
-    for (uint32_t i = 1; i < r.count; ++i)
-        if (v.last[i] <= v.last[i - 1]) return false;
-    // The classes cover every finite bound, so a lookup walks at most within one class.
-    if (r.count > 1 && tune_class(v.last[r.count - 2]) >= r.class_lo + r.class_count) return false;
-    for (uint32_t c = 0; c < r.class_count; ++c) {
-        const uint64_t first = tune_class_first(r.class_lo + c);
-        uint32_t j = 0;
-        while (v.last[j] < first) ++j;
-        if (v.index[c] != j) return false;
-    }
-    for (uint32_t i = 0; i < r.count; ++i) {
-        const tune_entry &e = v.entry[i];
-        const uint64_t top = v.last[i];
+bool check_route(const tune_route &r, bool square) {
+    if (r.first_total < first_total_min || r.total.offset != key_class(r.first_total)) return false;
+    if (!check_table(r.total) || !check_table(r.short_side)) return false;
+    const auto &t = r.total;
+    for (uint32_t i = 0; i < t.count; ++i) {
+        const tune_entry &e = t.data[i];
+        const uint64_t top = t.key[i];
         switch (tune_tier(e.tier)) {
         case tune_tier::small:
             break;
@@ -113,52 +138,35 @@ bool check_route(const route_view &v, bool square) {
     return true;
 }
 
-// Splits a checked-size blob into its header and route views; false when the sizes disagree.
-bool views(const uint8_t *p, size_t n, header &h, route_view v[2]) {
-    if (n < header_bytes + 2 * route_bytes || n > max_blob) return false;
+// Splits a blob into its header and route views (pointers into it); false when malformed.
+bool views(const uint8_t *p, size_t n, header &h, tune_route r[2]) {
+    if (n < header_bytes || n > max_blob) return false;
     std::memcpy(&h, p, header_bytes);
     if (std::memcmp(h.magic, magic, 8) || h.version != version || h.bytes != n || h.routes != 2) return false;
-    size_t at = header_bytes + 2 * route_bytes;
+    size_t at = header_bytes;
     for (int k = 0; k < 2; ++k) {
-        std::memcpy(&v[k].rec, p + header_bytes + k * route_bytes, route_bytes);
-        const route_record &r = v[k].rec;
-        if (r.count > max_count || r.class_count > max_classes || r.short_count > max_short) return false;
-        if (arrays_bytes(r) > n - at) return false;
-        v[k].last = reinterpret_cast<const uint64_t *>(p + at);
-        at += pad8(8 * size_t(r.count));
-        v[k].entry = reinterpret_cast<const tune_entry *>(p + at);
-        at += pad8(8 * size_t(r.count));
-        v[k].index = reinterpret_cast<const uint16_t *>(p + at);
-        at += pad8(2 * size_t(r.class_count));
-        v[k].short_max = reinterpret_cast<const uint32_t *>(p + at);
-        at += pad8(4 * size_t(r.short_count));
+        if (n - at < 8) return false;
+        uint32_t rec[2];
+        std::memcpy(rec, p + at, 8);
+        at += 8;
+        r[k].first_total = rec[0];
+        if (!read_block(p, n, at, r[k].total) || !read_block(p, n, at, r[k].short_side)) return false;
     }
     return at == n;
 }
 
-size_t install_bytes(const route_view v[2]) {
-    size_t n = sizeof(tuning) + 64;
-    for (int k = 0; k < 2; ++k) n += arrays_bytes(v[k].rec) + 4 * 64;
-    return n;
-}
-
-template <class T> const T *copy(frame &f, const T *src, size_t count) {
-    T *d = static_cast<T *>(f.take(count * sizeof(T) + 1, 64));
-    std::memcpy(d, src, count * sizeof(T));
-    return d;
-}
-
-constexpr tune_route route_of(const uint32_t (&r)[6], const uint64_t *last, const tune_entry *entry,
-                              const uint16_t *index, const uint32_t *short_max) {
-    return {r[0], r[1], r[2], r[3], r[4], r[5], last, entry, index, short_max};
-}
-
 constexpr tuning default_tables = {
     gen::tuning_vocabulary,
-    route_of(gen::tuning_mul_route, gen::tuning_mul_last, gen::tuning_mul_entry, gen::tuning_mul_index,
-             gen::tuning_mul_short),
-    route_of(gen::tuning_sqr_route, gen::tuning_sqr_last, gen::tuning_sqr_entry, gen::tuning_sqr_index,
-             gen::tuning_sqr_short),
+    {gen::tuning_mul_first_total,
+     {gen::tuning_mul_total_head[0], gen::tuning_mul_total_head[1], gen::tuning_mul_total_head[2], sizeof(tune_entry),
+      gen::tuning_mul_total_prefix, gen::tuning_mul_total_key, gen::tuning_mul_total_data},
+     {gen::tuning_mul_short_head[0], gen::tuning_mul_short_head[1], gen::tuning_mul_short_head[2], sizeof(uint32_t),
+      gen::tuning_mul_short_prefix, gen::tuning_mul_short_key, gen::tuning_mul_short_data}},
+    {gen::tuning_sqr_first_total,
+     {gen::tuning_sqr_total_head[0], gen::tuning_sqr_total_head[1], gen::tuning_sqr_total_head[2], sizeof(tune_entry),
+      gen::tuning_sqr_total_prefix, gen::tuning_sqr_total_key, gen::tuning_sqr_total_data},
+     {gen::tuning_sqr_short_head[0], gen::tuning_sqr_short_head[1], gen::tuning_sqr_short_head[2], sizeof(uint32_t),
+      gen::tuning_sqr_short_prefix, gen::tuning_sqr_short_key, gen::tuning_sqr_short_data}},
 };
 
 }  // namespace
@@ -170,7 +178,7 @@ uint64_t tuning_vocabulary() noexcept {
     auto mix = [&](uint64_t x) {
         for (int i = 0; i < 8; ++i) h = (h ^ ((x >> (8 * i)) & 0xff)) * 0x100000001b3ull;
     };
-    mix(version);
+    mix(1);   // the vocabulary's own schema (the blob format has its own version)
     mix(core::u52_max_limbs);
     for (unsigned i = 0; i < gen::pq16_envelope_count; ++i) {
         const auto &a = gen::pq16_envelope_worst[i];
@@ -192,11 +200,11 @@ bool tune_pq16_covers(core::pq16_shape s, uint64_t total) noexcept {
 status tuning_check(const void *blob, size_t n, size_t &table_bytes) noexcept {
     const uint8_t *p = static_cast<const uint8_t *>(blob);
     header h;
-    route_view v[2];
-    if (!p || (uintptr_t(p) & 7) || !views(p, n, h, v) || checksum(p, n) != h.checksum) return bad(code::integrity);
+    tune_route r[2];
+    if (!p || (uintptr_t(p) & 7) || !views(p, n, h, r) || checksum(p, n) != h.checksum) return bad(code::integrity);
     if (h.vocabulary != tuning_vocabulary()) return bad(code::unsupported);
-    if (!check_route(v[0], false) || !check_route(v[1], true)) return bad(code::integrity);
-    table_bytes = install_bytes(v);
+    if (!check_route(r[0], false) || !check_route(r[1], true)) return bad(code::integrity);
+    table_bytes = sizeof(tuning) + 64 + n + 64;
     return ok_status();
 }
 
@@ -211,18 +219,13 @@ status tuning_install(frame &tables, const void *blob, size_t n, const tuning *&
         r.limit = tables.room(64);
         return r;
     }
-    header h;
-    route_view v[2];
-    views(static_cast<const uint8_t *>(blob), n, h, v);
     tuning *t = static_cast<tuning *>(tables.take(sizeof(tuning), 64));
-    tune_route *rs[2] = {&t->mul, &t->sqr};
-    t->vocabulary = h.vocabulary;
-    for (int k = 0; k < 2; ++k) {
-        const route_record &r = v[k].rec;
-        *rs[k] = {r.first_total, r.count, r.class_lo, r.class_count, r.short_lo, r.short_count,
-                  copy(tables, v[k].last, r.count), copy(tables, v[k].entry, r.count),
-                  copy(tables, v[k].index, r.class_count), copy(tables, v[k].short_max, r.short_count)};
-    }
+    uint8_t *copy = static_cast<uint8_t *>(tables.take(n, 64));
+    std::memcpy(copy, blob, n);
+    header h;
+    tune_route r[2];
+    views(copy, n, h, r);
+    *t = {h.vocabulary, r[0], r[1]};
     out = t;
     return ok_status();
 }
@@ -259,13 +262,8 @@ status tuning_load(frame &tables, frame &scratch, const char *path, const tuning
 
 size_t tuning_serialize(const tuning &t, const char *machine, void *out, size_t cap) noexcept {
     const tune_route *rs[2] = {&t.mul, &t.sqr};
-    route_record rec[2] = {};
-    size_t n = header_bytes + 2 * route_bytes;
-    for (int k = 0; k < 2; ++k) {
-        rec[k] = {rs[k]->first_total, rs[k]->count, rs[k]->class_lo, rs[k]->class_count, rs[k]->short_lo,
-                  rs[k]->short_count, {0, 0}};
-        n += arrays_bytes(rec[k]);
-    }
+    size_t n = header_bytes;
+    for (int k = 0; k < 2; ++k) n += 8 + block_bytes(rs[k]->total) + block_bytes(rs[k]->short_side);
     if (!out || cap < n) return n;
     uint8_t *p = static_cast<uint8_t *>(out);
     std::memset(p, 0, n);
@@ -277,17 +275,12 @@ size_t tuning_serialize(const tuning &t, const char *machine, void *out, size_t 
     if (machine) std::strncpy(h.machine, machine, sizeof h.machine - 1);
     h.routes = 2;
     std::memcpy(p, &h, header_bytes);
-    size_t at = header_bytes + 2 * route_bytes;
+    size_t at = header_bytes;
     for (int k = 0; k < 2; ++k) {
-        std::memcpy(p + header_bytes + k * route_bytes, &rec[k], route_bytes);
-        std::memcpy(p + at, rs[k]->last, 8 * size_t(rec[k].count));
-        at += pad8(8 * size_t(rec[k].count));
-        std::memcpy(p + at, rs[k]->entry, 8 * size_t(rec[k].count));
-        at += pad8(8 * size_t(rec[k].count));
-        std::memcpy(p + at, rs[k]->index, 2 * size_t(rec[k].class_count));
-        at += pad8(2 * size_t(rec[k].class_count));
-        std::memcpy(p + at, rs[k]->short_max, 4 * size_t(rec[k].short_count));
-        at += pad8(4 * size_t(rec[k].short_count));
+        const uint32_t rec[2] = {rs[k]->first_total, 0};
+        std::memcpy(p + at, rec, 8);
+        at = write_block(p, at + 8, rs[k]->total);
+        at = write_block(p, at, rs[k]->short_side);
     }
     const uint64_t c = checksum(p, n);
     std::memcpy(p + offsetof(header, checksum), &c, 8);

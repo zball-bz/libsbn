@@ -79,9 +79,9 @@ int main() {
         for (size_t an : {2049, 5000, 30000, 120000}) product(an, bn, false, unsigned(an + bn));
     // Both sides of every tier change of the default tables' mul and sqr intervals (balanced).
     for (const auto *r : {&sbn4::plan::default_tuning().mul, &sbn4::plan::default_tuning().sqr})
-        for (uint32_t i = 0; i + 1 < r->count; ++i)
-            if (r->entry[i].tier != r->entry[i + 1].tier)
-                for (uint64_t total : {r->last[i], r->last[i] + 1}) {
+        for (uint32_t i = 0; i + 1 < r->total.count; ++i)
+            if (r->total.data[i].tier != r->total.data[i + 1].tier)
+                for (uint64_t total : {r->total.key[i], r->total.key[i] + 1}) {
                     product(total / 2, total - total / 2, false, unsigned(total));
                     product(total / 2, total / 2, true, unsigned(total) + 1);
                 }

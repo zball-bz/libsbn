@@ -54,20 +54,24 @@ std::string machine() {
 
 void show_route(const char *name, const sbn4::plan::tune_route &r) {
     using sbn4::plan::tune_tier;
-    std::printf("%s: from total %u, %u intervals, %u index classes\n", name, r.first_total, r.count, r.class_count);
+    const auto &t = r.total;
+    std::printf("%s: from total %u, %u intervals, %u index classes\n", name, r.first_total, unsigned(t.count), unsigned(t.len));
     uint64_t lo = r.first_total;
-    for (uint32_t i = 0; i < r.count; ++i) {
-        const auto &e = r.entry[i];
+    for (uint32_t i = 0; i < t.count; ++i) {
+        const auto &e = t.data[i];
         char what[64];
         if (tune_tier(e.tier) == tune_tier::pq16) shape_name(what, sizeof what, sbn4::plan::tune_shape(e));
         else std::snprintf(what, sizeof what, "%s", tune_tier(e.tier) == tune_tier::u52 ? "u52" : tune_tier(e.tier) == tune_tier::ntt48 ? "ntt48" : "small");
-        if (r.last[i] == UINT64_MAX) std::printf("  %8llu ..          %s\n", (unsigned long long)lo, what);
-        else std::printf("  %8llu .. %8llu %s\n", (unsigned long long)lo, (unsigned long long)r.last[i], what);
-        lo = r.last[i] + 1;
+        if (t.key[i] == UINT64_MAX) std::printf("  %8llu ..          %s\n", (unsigned long long)lo, what);
+        else std::printf("  %8llu .. %8llu %s\n", (unsigned long long)lo, (unsigned long long)t.key[i], what);
+        lo = t.key[i] + 1;
     }
-    std::printf("  short side, per quarter octave of the longer side from %llu:",
-                (unsigned long long)sbn4::plan::tune_quarter_first(r.short_lo));
-    for (uint32_t i = 0; i < r.short_count; ++i) std::printf(" %u", r.short_max[i]);
+    const auto &s = r.short_side;
+    std::printf("  short side (longer side .. bound):");
+    for (uint32_t i = 0; i < s.count; ++i) {
+        if (s.key[i] == UINT64_MAX) std::printf(" ..: %u", s.data[i]);
+        else std::printf(" ..%llu: %u", (unsigned long long)s.key[i], s.data[i]);
+    }
     std::printf("\n");
 }
 

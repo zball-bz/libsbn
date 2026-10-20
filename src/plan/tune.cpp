@@ -120,6 +120,33 @@ struct curve {
     }
 };
 
+// 4 classes per octave of the longer side (a >= 4), for the short-side measurements.
+unsigned quarter(uint64_t a) {
+    const unsigned e = 63 - unsigned(__builtin_clzll(a));
+    return 4 * e + unsigned((a >> (e - 2)) & 3);
+}
+uint64_t quarter_first(unsigned q) { return uint64_t(4 + q % 4) << (q / 4 - 2); }
+
+// A key table over intervals ending at keys[0..count) (the last UINT64_MAX), in `stack`.
+template <class T> key_table<T> make_table(frame &stack, unsigned offset, const uint64_t *keys, const T *data, size_t count) {
+    const unsigned top = count > 1 ? key_class(keys[count - 2]) : offset;
+    key_table<T> t{uint16_t(offset), uint16_t(top - offset + 1), uint16_t(count), uint16_t(sizeof(T)), nullptr, nullptr, nullptr};
+    uint16_t *prefix = stack.take<uint16_t>(t.len);
+    uint64_t *key = stack.take<uint64_t>(count + key_window - 1);
+    T *d = stack.take<T>(count);
+    for (size_t i = 0; i < count; ++i) key[i] = keys[i], d[i] = data[i];
+    for (size_t i = count; i < count + key_window - 1; ++i) key[i] = UINT64_MAX;
+    for (unsigned c = 0; c < t.len; ++c) {
+        uint16_t j = 0;
+        while (key[j] < key_class_first(offset + c)) ++j;
+        prefix[c] = j;
+    }
+    t.prefix = prefix;
+    t.key = key;
+    t.data = d;
+    return t;
+}
+
 struct interval {
     uint64_t last;
     tune_entry e;
@@ -225,27 +252,41 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
         if (iv[niv - 1].e.tier == uint8_t(tune_tier::ntt48)) iv[niv - 1].last = inf;
         else iv[niv++] = {inf, {0, uint8_t(tune_tier::ntt48), 0, 0, 0}, 0};
     }
-    // Arrays and the index.
+    // At most key_window bounds in a class of the index: drop the shortest interval of a crowded
+    // class (the next one takes its totals; every entry also runs every smaller total).
+    for (bool crowded = true; crowded;) {
+        crowded = false;
+        for (size_t i = 0; i + 1 < niv && !crowded;) {   // finite bounds only (the last is inf)
+            size_t j = i + 1;                             // [i, j): the bounds in i's class
+            while (j + 1 < niv && key_class(iv[j].last) == key_class(iv[i].last)) ++j;
+            if (j - i <= key_window) {
+                i = j;
+                continue;
+            }
+            size_t drop = i;
+            auto length = [&](size_t k) { return iv[k].last - (k ? iv[k - 1].last : first_total - 1); };
+            for (size_t k = i; k < j; ++k)
+                if (length(k) < length(drop)) drop = k;
+            for (size_t k = drop; k + 1 < niv; ++k) iv[k] = iv[k + 1];
+            --niv;
+            crowded = true;
+        }
+    }
     uint64_t *last = stack.take<uint64_t>(niv);
     tune_entry *ent = stack.take<tune_entry>(niv);
     for (size_t i = 0; i < niv; ++i) last[i] = iv[i].last, ent[i] = iv[i].e;
-    const unsigned c_lo = tune_class(first_total);
-    const unsigned c_hi = niv > 1 ? tune_class(last[niv - 2]) : c_lo;
-    const uint32_t n_class = c_hi - c_lo + 1;
-    uint16_t *index = stack.take<uint16_t>(n_class);
-    for (uint32_t c = 0; c < n_class; ++c) {
-        uint16_t j = 0;
-        while (last[j] < tune_class_first(c_lo + c)) ++j;
-        index[c] = j;
-    }
-    // Short-side bounds (mul): per quarter class, the longest grid b with the small dispatch never
-    // slower than the table's choice at a + b.
-    const unsigned q_lo = tune_quarter(short_a_lo), q_hi = square ? q_lo : tune_quarter(short_a_hi);
-    uint32_t *short_max = stack.take<uint32_t>(q_hi - q_lo + 1);
+    out.r.first_total = uint32_t(first_total);
+    out.r.total = make_table(stack, key_class(first_total), last, ent, niv);
+    // Short-side bounds (mul): per quarter octave of the longer side, the longest grid b with the
+    // small dispatch never slower than the table's choice at a + b; as a key table over a.
+    const unsigned q_lo = quarter(short_a_lo), q_hi = square ? q_lo : quarter(short_a_hi);
+    uint64_t *skey = stack.take<uint64_t>(q_hi - q_lo + 1);
+    uint32_t *sval = stack.take<uint32_t>(q_hi - q_lo + 1);
+    size_t ns_runs = 0;
     for (unsigned q = q_lo; q <= q_hi; ++q) {
         uint32_t keep = 0;
         if (!square) {
-            const uint64_t a = tune_quarter_first(q);
+            const uint64_t a = quarter_first(q);
             for (size_t j = 0; j < n_short_b && short_b[j] < a; ++j) {
                 const uint64_t b = short_b[j], t = a + b;
                 const item *sm = nullptr;
@@ -266,9 +307,11 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
                 keep = uint32_t(b);
             }
         }
-        short_max[q - q_lo] = keep;
+        const uint64_t end = q == q_hi ? inf : quarter_first(q + 1) - 1;
+        if (ns_runs && sval[ns_runs - 1] == keep) skey[ns_runs - 1] = end;
+        else skey[ns_runs] = end, sval[ns_runs++] = keep;
     }
-    out.r = {uint32_t(first_total), uint32_t(niv), c_lo, n_class, q_lo, q_hi - q_lo + 1, last, ent, index, short_max};
+    out.r.short_side = make_table(stack, key_class(short_a_lo), skey, sval, ns_runs);
     out.iv = iv;
     out.niv = niv;
     return ok_status();
@@ -308,8 +351,8 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
         grid(first_total, u52_grid_hi, [&](uint64_t t) { add(sq, tune_kind::u52, t - t / 2, t / 2, {}); });
         grid(ntt_grid_lo, ntt_grid_hi, [&](uint64_t t) { add(sq, tune_kind::ntt48, t - t / 2, t / 2, {}); });
     }
-    for (unsigned q = tune_quarter(short_a_lo); q <= tune_quarter(short_a_hi); ++q) {
-        const uint64_t a = tune_quarter_first(q);
+    for (unsigned q = quarter(short_a_lo); q <= quarter(short_a_hi); ++q) {
+        const uint64_t a = quarter_first(q);
         for (size_t j = 0; j < n_short_b && short_b[j] < a; ++j)   // the basecase rows lose long before b = 64
             if (a + short_b[j] >= first_total && (a <= core::u52_max_limbs || short_b[j] <= short_b_basecase_max))
                 add(false, tune_kind::small, a, short_b[j], {});
