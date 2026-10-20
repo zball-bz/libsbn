@@ -216,7 +216,7 @@ template<unsigned M,unsigned B,bool S=false,bool Cyclic=false>static inline bool
 static inline size_t vx_tail_limbs(Shape s){return (size_t(s.radix==1?s.branch/4:s.branch)*s.bits)/32+s.bits+24;}
 template<unsigned M,unsigned B,bool S=false,bool Cyclic=false>static inline bool vx_multiply(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const CtTables &t,frame &f){
     const bool square=a==b && an==bn;
-    const unsigned n=t.shape.branch,N=t.shape.nfull;frame_scope mark(f);double *A=f.template take<double>((square?2:4)*size_t(N)+48),*D=square?A:A+2*size_t(N)+32;
+    const unsigned n=t.shape.branch,N=t.shape.nfull;frame_scope mark(f);double *A,*D;pq16_spectra(f.take((square?16:32)*size_t(N)+PQ16_SPECTRA_SLACK),N,square,&A,&D);
     uint64_t *tail=nullptr;if constexpr(S&&!Cyclic)tail=f.template take<uint64_t>(vx_tail_limbs(t.shape));
     if(!square)vx_forward<M,B,S>(D,b,bn,t);
     vx_forward<M,B,S>(A,a,an,t);

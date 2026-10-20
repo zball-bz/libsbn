@@ -370,9 +370,29 @@ typedef struct {
                                    // (shared-plan fast path, acquire/release)
 } pq16_plan;
 
+// Built tables are page aligned like the root bank's (pq16_spectra); table_bytes
+// counts PQ16_TABLE_SLACK per allocation.
+#define PQ16_TABLE_SLACK 4096u
 static inline void *pq16_alloc(pq16_plan *pl,size_t bytes){
     SBN4_INVARIANT(pl->builder, "pq16 table construction only");
-    return pl->builder->take(bytes,128);
+    return pl->builder->take(bytes,PQ16_TABLE_SLACK);
+}
+
+// Spectrum placement (v4 2026-10-20). Twiddle tables are page aligned; a loop
+// whose twiddle loads march in step with spectrum stores at equal page-multiple
+// strides (vx_forward's cross roots, the leaves) makes each load wait on a
+// store whenever both sit at nearly the same page offset (4K aliasing): up to
+// 7 % per shape, set by wherever the caller's scratch happened to land. The
+// first spectrum therefore starts at page offset 2048 and the second 256 bytes
+// further into its own page (the old 32-double stagger between the two).
+// Needs (square ? 16 : 32) * nfull + PQ16_SPECTRA_SLACK bytes from base.
+#define PQ16_SPECTRA_SLACK 8448u
+static inline double *pq16_page_at(uintptr_t p, uintptr_t offset){
+    return (double *)(((p + 4095 - offset) & ~(uintptr_t)4095) + offset);   // first address >= p at that page offset
+}
+static inline void pq16_spectra(void *base, uint32_t nfull, bool square, double **a, double **b){
+    *a = pq16_page_at((uintptr_t)base, 2048);
+    *b = square ? *a : pq16_page_at((uintptr_t)(*a + 2 * (size_t)nfull), 2048 + 256);
 }
 
 /* the largest branch the root seed grid must serve (v3 built its shared
@@ -2322,14 +2342,9 @@ static inline int pq16_mul_core(uint64_t *rp,
     SBN4_REQUIRE(pl->ready_mask==(1u<<__builtin_ctz(n)) && pl->pq_n>=n, "pq16 prepared basis");
 
     SCRATCH(sc);
-    // both spectra in one allocation, manually 128B-aligned (one full
-    // tile; the stack tier guarantees only 64); the +32 doubles keep db
-    // 128B-aligned while staggering it off an exact power-of-two stride
-    // from da
     const bool square=ap==bp && an==bn;
-    double *daw = SALLOC(sc, double, (square?2:4) * (size_t)nfull + 48);
-    double *da = (double *)(((uintptr_t)daw + 127) & ~(uintptr_t)127);
-    double *db=square?da:da+2*(size_t)nfull+32;
+    double *da, *db;
+    pq16_spectra(SALLOC(sc, uint8_t, (square?16:32) * (size_t)nfull + PQ16_SPECTRA_SLACK), nfull, square, &da, &db);
     const int64_t rl = (int64_t)(an + bn);
     // B first so A's spectrum is the cache-hot one when the pointwise
     // consumes and overwrites it; inverse leaves are fused into the

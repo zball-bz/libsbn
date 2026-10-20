@@ -66,7 +66,9 @@ template<unsigned Lg,bool Radix8>constexpr auto make_stage(){
 }
 // Instantiate data once in root_bank.cpp. Including an ISA kernel does not
 // repeat a megabyte of constexpr evaluation in every translation unit.
-template<unsigned Lg,bool Radix8>alignas(128) extern const Stage<Lg> stage;
+// Page aligned (v4 2026-10-20): the spectra sit at a fixed page offset away
+// from the tables' (pq16_spectra), see the 4K aliasing note there.
+template<unsigned Lg,bool Radix8>alignas(4096) extern const Stage<Lg> stage;
 #define SBN4_ROOT_STAGE_EXTERN(LG) \
     extern template const Stage<LG> stage<LG,false>; \
     extern template const Stage<LG> stage<LG,true>;
@@ -97,7 +99,7 @@ constexpr auto make_pq(){
     }
     return out;
 }
-alignas(128) extern const std::array<double,pq_branch/2> pq;
+alignas(4096) extern const std::array<double,pq_branch/2> pq;
 // The same CT cross-roots serve every supported digit width. Publish the
 // cache-sized band once; larger transforms use the ordinary arena builder.
 template<unsigned M,unsigned Lg>constexpr auto make_ct(){
@@ -108,7 +110,7 @@ template<unsigned M,unsigned Lg>constexpr auto make_ct(){
     }
     return out;
 }
-template<unsigned M,unsigned Lg>alignas(128) extern const std::array<double,2*(M-1)*(1u<<Lg)> ct;
+template<unsigned M,unsigned Lg>alignas(4096) extern const std::array<double,2*(M-1)*(1u<<Lg)> ct;
 #define SBN4_CT_EXTERN(M,L) extern template const std::array<double,2*(M-1)*(1u<<L)> ct<M,L>;
 #define SBN4_CT_EXTERN_BAND(M) SBN4_CT_EXTERN(M,7) SBN4_CT_EXTERN(M,8) SBN4_CT_EXTERN(M,9) SBN4_CT_EXTERN(M,10) SBN4_CT_EXTERN(M,11) SBN4_CT_EXTERN(M,12)
 SBN4_CT_EXTERN_BAND(3) SBN4_CT_EXTERN_BAND(5) SBN4_CT_EXTERN_BAND(7)
@@ -135,7 +137,7 @@ template<unsigned M,unsigned Lg>constexpr auto make_ct_fine(){
         const size_t at=2*size_t(b-1)*stride+2*(j&~7u)+(j&7u);out[at]=w.re;out[at+8]=w.im;}
     return out;
 }
-template<unsigned M,unsigned Lg>alignas(128) extern const decltype(make_ct_fine<M,Lg>()) ct_fine;
+template<unsigned M,unsigned Lg>alignas(4096) extern const decltype(make_ct_fine<M,Lg>()) ct_fine;
 #define SBN4_CT_FINE_EXTERN(M,L) extern template const decltype(make_ct_fine<M,L>()) ct_fine<M,L>;
 #define SBN4_CT_FINE_BAND(M) SBN4_CT_FINE_EXTERN(M,13) SBN4_CT_FINE_EXTERN(M,14) SBN4_CT_FINE_EXTERN(M,15) SBN4_CT_FINE_EXTERN(M,16) SBN4_CT_FINE_EXTERN(M,17)
 SBN4_CT_FINE_BAND(3) SBN4_CT_FINE_BAND(5) SBN4_CT_FINE_BAND(7)

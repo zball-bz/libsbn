@@ -4,7 +4,7 @@
 #include "core/pq16/root_bank.hpp"
 namespace sbn4::core::pq16::root_bank {
 template<unsigned Lg,bool Radix8>
-alignas(128) constinit const Stage<Lg> stage=make_stage<Lg,Radix8>();
+alignas(4096) constinit const Stage<Lg> stage=make_stage<Lg,Radix8>();
 #define SBN4_ROOT_STAGE_DEFINE(LG) \
     template const Stage<LG> stage<LG,false>; \
     template const Stage<LG> stage<LG,true>;
@@ -14,16 +14,16 @@ SBN4_ROOT_STAGE_DEFINE(12) SBN4_ROOT_STAGE_DEFINE(13) SBN4_ROOT_STAGE_DEFINE(14)
 SBN4_ROOT_STAGE_DEFINE(15) SBN4_ROOT_STAGE_DEFINE(16) SBN4_ROOT_STAGE_DEFINE(17)
 #undef SBN4_ROOT_STAGE_DEFINE
 template const Stage<18> stage<18,false>;
-alignas(128) constinit const std::array<double,pq_branch/2> pq=make_pq();
+alignas(4096) constinit const std::array<double,pq_branch/2> pq=make_pq();
 template<unsigned M,unsigned Lg>
-alignas(128) constinit const std::array<double,2*(M-1)*(1u<<Lg)> ct=make_ct<M,Lg>();
+alignas(4096) constinit const std::array<double,2*(M-1)*(1u<<Lg)> ct=make_ct<M,Lg>();
 #define SBN4_CT_DEFINE(M,L) template const std::array<double,2*(M-1)*(1u<<L)> ct<M,L>;
 #define SBN4_CT_DEFINE_BAND(M) SBN4_CT_DEFINE(M,7) SBN4_CT_DEFINE(M,8) SBN4_CT_DEFINE(M,9) SBN4_CT_DEFINE(M,10) SBN4_CT_DEFINE(M,11) SBN4_CT_DEFINE(M,12)
 SBN4_CT_DEFINE_BAND(3) SBN4_CT_DEFINE_BAND(5) SBN4_CT_DEFINE_BAND(7)
 #undef SBN4_CT_DEFINE_BAND
 #undef SBN4_CT_DEFINE
 template<unsigned M,unsigned Lg>
-alignas(128) constinit const decltype(make_ct_fine<M,Lg>()) ct_fine=make_ct_fine<M,Lg>();
+alignas(4096) constinit const decltype(make_ct_fine<M,Lg>()) ct_fine=make_ct_fine<M,Lg>();
 #define SBN4_CT_FINE_DEFINE(M,L) template const decltype(make_ct_fine<M,L>()) ct_fine<M,L>;
 #define SBN4_CT_FINE_BAND(M) SBN4_CT_FINE_DEFINE(M,13) SBN4_CT_FINE_DEFINE(M,14) SBN4_CT_FINE_DEFINE(M,15) SBN4_CT_FINE_DEFINE(M,16) SBN4_CT_FINE_DEFINE(M,17)
 SBN4_CT_FINE_BAND(3) SBN4_CT_FINE_BAND(5) SBN4_CT_FINE_BAND(7)

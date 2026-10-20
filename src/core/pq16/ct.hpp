@@ -15,7 +15,7 @@ static inline bool ct_factored(Shape s){return s.radix!=1&&s.branch>ct_coarse_br
 static inline size_t ct_table_bytes(Shape s){
     if(s.radix==1||root_bank::ct_twiddle(s.radix,s.branch)||root_bank::ct_fine_twiddle(s.radix,s.branch))return sizeof(CtTables)+256;
     const size_t words=ct_factored(s)?size_t(s.radix-1)*std::max(8u,s.branch/ct_coarse_branch):size_t(s.nfull-s.branch);
-    return sizeof(CtTables)+256+16*words;
+    return sizeof(CtTables)+256+PQ16_TABLE_SLACK+16*words;
 }
 static inline void ct_root_ratio(long double &c,long double &s,uint64_t k,uint64_t n){
     k%=n;const uint64_t quadrant=k/(n/4);k%=n/4;bool reflect=k>n/8;if(reflect)k=n/4-k;
@@ -48,7 +48,7 @@ static inline CtTables *ct_prepare(frame &f,const pq16_plan &core,Shape s){
             for(unsigned b=1;b<s.radix;++b){p->phase_re[b]=p->tw[2*size_t(b-1)*stride+1];p->phase_im[b]=p->tw[2*size_t(b-1)*stride+9];}
             return p;
         }
-        auto *fine=static_cast<double *>(f.take(16*size_t(s.radix-1)*stride,128));p->tw=fine;
+        auto *fine=static_cast<double *>(f.take(16*size_t(s.radix-1)*stride,PQ16_TABLE_SLACK));p->tw=fine;
         for(unsigned b=1;b<s.radix;++b){
             for(unsigned j=0;j<stride;++j){long double re,im;ct_root_ratio(re,im,uint64_t(b)*(j%factor),s.nfull);
                 const size_t at=2*size_t(b-1)*stride+2*(j&~7u)+(j&7u);fine[at]=double(re);fine[at+8]=double(im);}
@@ -56,7 +56,7 @@ static inline CtTables *ct_prepare(frame &f,const pq16_plan &core,Shape s){
         }
         return p;
     }
-    auto *tw=static_cast<double *>(f.take(16*size_t(s.nfull-s.branch),128));p->tw=tw;
+    auto *tw=static_cast<double *>(f.take(16*size_t(s.nfull-s.branch),PQ16_TABLE_SLACK));p->tw=tw;
     long double step_re[8],step_im[8];step_re[0]=1;step_im[0]=0;
     for(unsigned k=1;k<8;++k)ct_root_ratio(step_re[k],step_im[k],k,s.nfull);
     for(unsigned b=1;b<s.radix;++b){p->phase_re[b]=(double)step_re[b];p->phase_im[b]=(double)step_im[b];}
@@ -140,7 +140,7 @@ template<unsigned M,bool Cyclic=false>static inline bool ct_emit(uint64_t *r,siz
 template<unsigned M,bool Cyclic=false>static inline bool ct_multiply(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const CtTables &t,frame &f){
     // Recipe query proves non-centered LIN and N<=32768, hence narrow pack.
     const bool square=a==b && an==bn;
-    const unsigned n=t.shape.branch,N=t.shape.nfull;frame_scope mark(f);double *A=f.template take<double>((square?2:4)*size_t(N)+48),*B=square?A:A+2*size_t(N)+32;
+    const unsigned n=t.shape.branch,N=t.shape.nfull;frame_scope mark(f);double *A,*B;pq16_spectra(f.take((square?16:32)*size_t(N)+PQ16_SPECTRA_SLACK),N,square,&A,&B);
     if(!square)ct_forward<M>(B,b,bn,t);
     ct_forward<M>(A,a,an,t);ct_pointwise<M>(A,B,t);
     for(unsigned s=0;s<M;++s)pq16_odd_inv(A+2*size_t(s)*n,n,t.core);

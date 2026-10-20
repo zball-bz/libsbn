@@ -48,9 +48,9 @@ Shape query(size_t an,size_t bn,unsigned minimum_pow2=128) noexcept {
 size_t table_bytes(Shape s) noexcept {
     if(!s.nfull)return 0;const auto shape=pq16_shape_of(s.branch);size_t bytes=((sizeof(Tables)+127)&~size_t(127))+127;
     // tw22[lg n] + the classic r8 stages + whatever the odd-radix branch plan adds (each (kind, length) once)
-    auto stage_bytes=[](uint32_t n,bool radix8){return root_bank::has_stage(unsigned(__builtin_ctz(n)),pq16_twc(n),radix8)?size_t(0):size_t(n)*(pq16_twc(n)?4:8);};
+    auto stage_bytes=[](uint32_t n,bool radix8){return root_bank::has_stage(unsigned(__builtin_ctz(n)),pq16_twc(n),radix8)?size_t(0):size_t(n)*(pq16_twc(n)?4:8)+PQ16_TABLE_SLACK;};
     uint64_t seen22=1ull<<__builtin_ctz(s.branch),seen8=0;
-    if(s.branch>root_bank::pq_branch)bytes+=4*s.branch;
+    if(s.branch>root_bank::pq_branch)bytes+=4*s.branch+PQ16_TABLE_SLACK;
     bytes+=stage_bytes(s.branch,false);
     for(unsigned i=0;i<shape.cnt;++i){seen8|=1ull<<__builtin_ctz(shape.len[i]);bytes+=stage_bytes(shape.len[i],true);}
     const auto odd=pq16_odd_plan_of(s.branch);
@@ -61,7 +61,7 @@ size_t table_bytes(Shape s) noexcept {
 size_t scratch_bytes(Shape s,size_t an,size_t bn,unsigned workers,bool square) noexcept {
     if(!s.nfull)return 0;
     (void)an;(void)bn;(void)workers;
-    return (square?16ul:32ul)*s.nfull+1024+(s.balanced?8*vx_tail_limbs(s)+128:0);
+    return (square?16ul:32ul)*s.nfull+1024+PQ16_SPECTRA_SLACK+(s.balanced?8*vx_tail_limbs(s)+128:0);
 }
 Shape select(size_t an,size_t bn,unsigned workers,unsigned bits,size_t budget,bool square,double preparation) noexcept {
     auto price=[&](Shape s){const double run=native_cost(s,an,bn);
@@ -186,7 +186,7 @@ bool cyclic_supported(Shape s,size_t an,size_t bn) noexcept {
 }
 size_t cyclic_scratch_bytes(Shape s) noexcept {
     // Two spectra (one for a square) and alignment; the wide emit takes no tail in cyclic mode.
-    return 32ul*s.nfull+1024;
+    return 32ul*s.nfull+1024+PQ16_SPECTRA_SLACK;
 }
 template<unsigned B,bool S>static bool cyclic_wide(uint64_t *out,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const Tables &t,frame &f){
     switch(t.shape.radix){
@@ -208,8 +208,7 @@ void cyclic_multiply(uint64_t *out,const uint64_t *a,size_t an,const uint64_t *b
 #undef WIDE_CYCLE
     }else{
         frame_scope mark(f);const uint32_t n=s.branch,M=s.radix;
-        double *work=reinterpret_cast<double *>((uintptr_t(f.take<double>((square?2:4)*size_t(s.nfull)+48))+127)&~uintptr_t(127));
-        double *other=square?work:work+2*size_t(s.nfull)+32;
+        double *work,*other;pq16_spectra(f.take((square?16:32)*size_t(s.nfull)+PQ16_SPECTRA_SLACK),s.nfull,square,&work,&other);
         auto forward=[&](double *d,const uint64_t *x,size_t xn){
             if(M==1){pq16_input_stage_w(d,x,int64_t(xn),n,&t.plan,nullptr,1);pq16_fwd_core_w(d,n,&t.plan,nullptr,1);}
             else pq16_pfa_fwd_w(d,x,int64_t(xn),n,M,&t.plan,nullptr,1);};
