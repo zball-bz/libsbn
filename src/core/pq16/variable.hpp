@@ -118,6 +118,51 @@ template<unsigned B>[[gnu::always_inline]] static inline void vx_emit64(const vx
     else vx_store(t,off+8,8,vx_pair_words<B,8>(sb_alignr64(c,b,mid),sb_alignr64(d,c,mid)));
     if constexpr(B>16)vx_store(t,off+16,B-16,vx_pair_words<B,16>(sb_alignr64(sb_zero(),d,last),sb_zero()));
 }
+// K4b (2026-10-20): the balanced 16-bit emit in the classic narrow layout. Every biased
+// coefficient lies in [0, 2K]; while 2K (2^16 + 1) < 2^64 a digit pair e + o 2^16 is exact in a
+// u64, so two pairs make a 64-bit limb plus a small high part (q_pack2<true>'s layout) and one
+// chain step resolves 8 limbs (32 digits), where the pair slots resolve 8 slots per 16 digits.
+// The bias rides in the rounding constant: bits(x + magic + K) = Off + round(x) + K with
+// Off = 0x4338 << 48, which vanishes under << 16, so one Off comes off per pair. (round(x) + K
+// and round(x + K) differ only at exact half-integers, which the envelope's < 0.25 excludes.)
+static inline bool vx_narrow16(uint64_t K){return K<(1ull<<63)/((1ull<<16)+1);}
+[[gnu::always_inline]] static inline void vx_emit64n(const vx_target &t,size_t off,const qcv *v,q_chain &chain,sb_dvec mk){
+#ifdef VX_COEFFICIENT_OBSERVER
+    for(unsigned q=0;q<4;++q){alignas(64) double tmp[16];q_st(tmp,v[q]);for(unsigned k=0;k<8;++k){VX_COEFFICIENT_OBSERVER((off/16)*64+16*q+2*k,tmp[k]);VX_COEFFICIENT_OBSERVER((off/16)*64+16*q+2*k+1,tmp[k+8]);}}
+#endif
+    const sb_vec Off=sb_set1_64(0x4338000000000000LL),IE=sb_setr_64(0,2,4,6,8,10,12,14),IO=sb_setr_64(1,3,5,7,9,11,13,15);
+    for(unsigned h=0;h<2;++h){
+        const qcv t0=v[2*h],t1=v[2*h+1];
+        const sb_vec ul0=sb_sub(sb_add(sb_as_ivec(sb_add(t0.re,mk)),sb_slli(sb_as_ivec(sb_add(t0.im,mk)),16)),Off);
+        const sb_vec ul1=sb_sub(sb_add(sb_as_ivec(sb_add(t1.re,mk)),sb_slli(sb_as_ivec(sb_add(t1.im,mk)),16)),Off);
+        const sb_vec elo=sb__fn(permutex2var_epi64)(ul0,IE,ul1),olo=sb__fn(permutex2var_epi64)(ul0,IO,ul1);
+        q_lohi q;q.lo=sb_add(elo,sb_slli(olo,32));q.hi=sb_add(sb_srli(olo,32),sb_maskz(sb_ltu(q.lo,elo),sb_set1_64(1)));
+        vx_store(t,off+8*h,8,q_chain_step(&chain,q));
+    }
+}
+// Larger biases (2K (2^16 + 1) >= 2^64, nfull from 2^17) take the classic wide layout
+// (q_pack2i<false>): the pair keeps its bits above 2^64 as a small high part, o >> 48 plus the
+// low add's carry (below 9 for 2K < 2^51, the magic constant's own limit), which joins the
+// limb's high part.
+static inline bool vx_wide16(uint64_t K){return K<(1ull<<50);}
+[[gnu::always_inline]] static inline void vx_emit64w(const vx_target &t,size_t off,const qcv *v,q_chain &chain,sb_dvec mk){
+#ifdef VX_COEFFICIENT_OBSERVER
+    for(unsigned q=0;q<4;++q){alignas(64) double tmp[16];q_st(tmp,v[q]);for(unsigned k=0;k<8;++k){VX_COEFFICIENT_OBSERVER((off/16)*64+16*q+2*k,tmp[k]);VX_COEFFICIENT_OBSERVER((off/16)*64+16*q+2*k+1,tmp[k+8]);}}
+#endif
+    const sb_vec Off=sb_set1_64(0x4338000000000000LL),top=sb_set1_64(0x4338),one=sb_set1_64(1);
+    const sb_vec IE=sb_setr_64(0,2,4,6,8,10,12,14),IO=sb_setr_64(1,3,5,7,9,11,13,15);
+    for(unsigned h=0;h<2;++h){
+        sb_vec ul[2],uh[2];
+        for(unsigned k=0;k<2;++k){const qcv x=v[2*h+k];
+            const sb_vec re=sb_as_ivec(sb_add(x.re,mk)),im=sb_as_ivec(sb_add(x.im,mk)),e=sb_sub(re,Off);   // e, Off + o
+            ul[k]=sb_add(e,sb_slli(im,16));uh[k]=sb_add(sb_sub(sb_srli(im,48),top),sb_maskz(sb_ltu(ul[k],e),one));}
+        const sb_vec elo=sb__fn(permutex2var_epi64)(ul[0],IE,ul[1]),olo=sb__fn(permutex2var_epi64)(ul[0],IO,ul[1]);
+        const sb_vec ehi=sb__fn(permutex2var_epi64)(uh[0],IE,uh[1]),ohi=sb__fn(permutex2var_epi64)(uh[0],IO,uh[1]);
+        q_lohi q;q.lo=sb_add(elo,sb_slli(olo,32));
+        q.hi=sb_add(sb_add(ehi,sb_srli(olo,32)),sb_add(sb_slli(ohi,32),sb_maskz(sb_ltu(q.lo,elo),one)));
+        vx_store(t,off+8*h,8,q_chain_step(&chain,q));
+    }
+}
 // Signed codec: bias m for a shape (K = m(2^B-1) > max |coefficient| + 1/2 for |digit| <= 2^(B-1), min digits <= N)
 static inline uint64_t vx_bias_m(unsigned bits,unsigned nfull){
     const unsigned __int128 c=((unsigned __int128)nfull<<(2*bits-2))+2;return uint64_t((c+((1ull<<bits)-2))/((1ull<<bits)-1));
@@ -202,11 +247,12 @@ template<unsigned M,unsigned B,bool S=false>static inline void vx_forward(double
 // Front bookkeeping shared by the CT/PQ and right-angle wide emits: per-front
 // round constants, the injected bias and the tail window of front F.
 template<unsigned B,bool S>struct vx_fronts {
-    vx_target target;sb_vec rc_biased,rc_plain;unsigned F=0;uint64_t m=0;
+    vx_target target;sb_vec rc_biased,rc_plain;unsigned F=0;uint64_t m=0;bool narrow=false,wide=false;sb_dvec mk{};
     vx_fronts(uint64_t *r,size_t size,uint64_t *tail,unsigned fronts,size_t limbs_front,unsigned coefficient_terms){
         target={r,size,nullptr,0,0};rc_plain=sb_set1_64(0x4338000000000000LL);rc_biased=rc_plain;
         if constexpr(S){
             m=vx_bias_m(B,coefficient_terms);rc_biased=sb_sub(rc_plain,sb_set1_64(uint64_t(m*((1ull<<B)-1))));
+            if constexpr(B==16){const uint64_t K=m*((1ull<<16)-1);narrow=vx_narrow16(K);wide=!narrow&&vx_wide16(K);mk=sb_set1_d(0x1.8p52+double(K));}
             F=unsigned((size-1)/limbs_front);if(F>=fronts)F=fronts-1;
             const size_t front_start=size_t(F)*limbs_front,base=front_start+B*((size-1-front_start)/B);
             target.tail=tail;target.tail_base=base;target.tail_end=size_t(F+1)*limbs_front+(F+1<fronts?16:0);   // + the spill window of front F+1
@@ -231,6 +277,9 @@ template<unsigned M,unsigned B,bool S=false,bool Cyclic=false>static inline bool
             for(unsigned q=0;q<2;++q){qcv x[4];for(unsigned s=0;s<4;++s)x[s]=q_ld(data+2*size_t(s)*len+2*j+16*(u+q));q_ibf4(x,q?w3:w1,q?w4:w2);for(unsigned s=0;s<4;++s)v[s][u+q]=x[s];}}}
         else{for(unsigned u=0;u<4;++u){qcv x[M],y[M];for(unsigned b=0;b<M;++b){x[b]=q_ld(data+2*size_t(b)*n+2*j+16*u);if(b)x[b]=q_mulc(x[b],ct_cross_root(t,b,j+8*u));}q_pfa_bfly(x,y,M,0);for(unsigned s=0;s<M;++s)v[s][u]=y[s];}}
         for(unsigned s=0;s<fronts;++s){const size_t off=(size_t(s)*len+j)*B/32;
+            if constexpr(B==16&&S){if(s<=fr.F){
+                if(fr.narrow){vx_emit64n(fr.target,off,v[s],chains[s],fr.mk);continue;}
+                if(fr.wide){vx_emit64w(fr.target,off,v[s],chains[s],fr.mk);continue;}}}
             vx_emit64<B>(fr.target,off,v[s],chains[s],fr.rc(s));}
     }
     // In a complete cyclic period the signed-digit bias sums to
