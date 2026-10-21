@@ -2,7 +2,8 @@
 // Phase profile of PQ16 products on a team: link with a pq16.cpp object built with -DSBN4_MT_PROFILE (before
 // libsbn4.a). Per width, the median over 200 products of each rank's phase times (rdtsc stamps of mt.hpp).
 //
-//   [MT_MODE=1|2|3] mtprof CPUS N [sqr]      (MT_MODE forces quarters, shared or rows where they apply)
+//   [MT_MODE=1|2|3] [MT_STAGED=1|2] mtprof CPUS N [sqr]   (MT_MODE forces quarters, shared or rows where they apply;
+//   MT_STAGED rows in place or staged)
 #include "core/pq16.hpp"
 #include "team/team.hpp"
 #include <algorithm>
@@ -18,6 +19,7 @@
 extern "C" {
 uint64_t sbn4_mt_stamp[64][16];
 int sbn4_mt_mode;
+int sbn4_mt_staged;
 }
 using sbn4::core::limb;
 using sbn4::core::pq16_shape;
@@ -67,6 +69,7 @@ int main(int argc, char **argv) {
     const unsigned N = unsigned(atoi(argv[2]));
     const bool square = argc > 3;
     if (const char *m = std::getenv("MT_MODE")) sbn4_mt_mode = atoi(m);
+    if (const char *m = std::getenv("MT_STAGED")) sbn4_mt_staged = atoi(m);  // rows: 1 in place, 2 staged
     cpu_set_t self;
     CPU_ZERO(&self);
     CPU_SET(cpus[0], &self);
@@ -112,9 +115,9 @@ int main(int argc, char **argv) {
                     work[k][ph].push_back(span(2 * ph, 12 + ph));
                     wait[k][ph].push_back(span(12 + ph, 2 * ph + 1));
                 }
-                emit[k].push_back(st[7] ? span(7, 9) : span(5, 9));
+                emit[k].push_back(st[7] ? span(7, 9) : span(5, 9));  // rows: the repairs
                 fork[k].push_back(double(int64_t(st[0] - t0)) / f);  // team_run called -> the rank starts
-                join[k].push_back(double(int64_t(t1 - st[9])) / f);  // the rank done -> team_run returned
+                join[k].push_back(double(int64_t(t1 - st[9])) / f);  // the rank done -> returned (rank 0: + the emit)
                 input[k].push_back(span(0, 10));
                 ist[k].push_back(span(6, 11));
             }
@@ -131,7 +134,7 @@ int main(int argc, char **argv) {
             for (int ph = 0; ph < 4; ++ph)
                 if (med(work[k][ph]) > 0 || med(wait[k][ph]) > 0)
                     std::printf(" %s %.2f/%.2f", names[ph], med(work[k][ph]) / 1e3, med(wait[k][ph]) / 1e3);
-            std::printf(" emit %.2f join %.2f", med(emit[k]) / 1e3, med(join[k]) / 1e3);
+            std::printf(" tail %.2f join %.2f", med(emit[k]) / 1e3, med(join[k]) / 1e3);
             if (med(input[k]) > 0) std::printf(" | input %.2f", med(input[k]) / 1e3);
             if (med(ist[k]) > 0) std::printf(" istage0 %.2f", med(ist[k]) / 1e3);
             std::printf(" us\n");

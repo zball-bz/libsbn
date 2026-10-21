@@ -86,9 +86,9 @@ void product(pq16_shape s, const sbn4::core::pq16::Tables *t, size_t an, size_t 
                       want, s.nfull, s.bits, int(s.balanced), an, bn, square ? " sqr" : "", bad);
         }
         {   // with the team quote, rows wherever its geometry allows it (n % 1024 w == 0) from n 32768 (width 2) or
-            // 16384 (4, 8)
+            // 8192 (4, 8)
             ++modes[dflt & 3];
-            const bool rows = s.nfull % (1024 * w) == 0 && s.nfull >= (w == 2 ? 32768u : 16384u);
+            const bool rows = s.nfull % (1024 * w) == 0 && s.nfull >= (w == 2 ? 32768u : 8192u);
             CHECK_MSG(rows == (dflt == 3), "w%u N=%u bits=%u: split mode %u\n", w, s.nfull, s.bits, dflt);
         }
         if (w <= 8 && teams[w]) {

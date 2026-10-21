@@ -16,6 +16,7 @@
 extern "C" {
 uint64_t sbn4_mt_stamp[64][16];
 int sbn4_mt_mode;
+int sbn4_mt_staged;
 }
 namespace sbn4::core {
 bool pq16_phase_bench(const limb *a, size_t an, const pq16::Tables &t, void *scratch, size_t scratch_bytes, team *tm,

@@ -86,3 +86,36 @@ destination lines (2.17 us; 75.8 us); the inverse runs copied in one piece befor
 14.0 / 76.5 us). The remaining gap at small n (1.6 us against 0.64 at the serial per-item rate) is the short runs:
 8 tiles = 1 KiB per (quarter, eighth) at n 16384 W8, too short for the hardware prefetchers that carry the serial
 pass.
+
+## Chunked rows, staging only for short runs, parallel repairs
+
+Two more changes, then the staging rule:
+
+- Every rank works through its runs in chunks of 8 tiles: input then stage 0 per chunk; inverse stage 0 then the r22
+  output + pack per chunk. With the staging block (short runs) or in place in the spectra (long runs).
+- P1b repairs in parallel: after the phase-3 barrier every rank chains the transfers of all 32T segments (a compact
+  8 KiB array, no 80-byte summaries) and repairs its own segments; rank 0 keeps each front's outgoing carry and the
+  caller closes the fronts after the region. Rank 0's serial tail at W8 fell from ~1.0-1.25 us to 0.45-0.56 us of
+  repairs on every rank + 0.12-0.17 us of closure.
+
+`mtmul/sweep-staged.sh` (raw `mtmul/sweep-staged-1.txt`, two passes): staged / in place by run length L tiles
+(min over passes): L 4-8 0.77-0.81, L 16 0.93-0.99, L 32 1.04-1.05, L 64 1.05-1.09, L 128-256 1.03-1.07 (mul and sqr,
+widths 2-8). Rule: staged iff L <= 16. Rows from n 8192 at widths 4 and 8 (n 4096: shared 6.1 us vs rows 6.5 at
+W4; W8 has no rows split there), from 32768 at width 2.
+
+Final sweep (`mtmul/sweep-modes-2.txt`), us; rows is the default for every W4/W8 entry and W2 from 32768:
+
+| N | op | W1 | W2 quarters | W2 rows | W4 rows | W8 rows | W8 speedup |
+|---|---|---|---|---|---|---|---|
+| 8192 | mul | 19.7 | 13.7 | 15.0 | 10.9 | 8.7 | 2.26x |
+| 8192 | sqr | 14.3 | 10.3 | 11.1 | 8.2 | 6.7 | 2.13x |
+| 16384 | mul | 41.9 | 26.9 | 26.7 | 17.5 | 13.5 | 3.10x |
+| 16384 | sqr | 29.6 | 20.7 | 19.6 | 12.9 | 10.0 | 2.96x |
+| 32768 | mul | 97.0 | 56.2 | 54.0 | 30.3 | 21.6 | 4.49x |
+| 32768 | sqr | 62.2 | 41.2 | 37.6 | 21.8 | 15.7 | 3.96x |
+| 65536 | mul | 198.7 | 118.5 | 111.6 | 59.6 | 37.7 | 5.27x |
+| 65536 | sqr | 140.0 | 84.7 | 79.1 | 42.8 | 27.0 | 5.19x |
+| 131072 | mul | 421.3 | 244.9 | 229.5 | 120.4 | 68.9 | 6.11x |
+| 131072 | sqr | 300.4 | 179.0 | 163.2 | 87.0 | 50.0 | 6.01x |
+
+(16384 W2: rows 26.7 vs quarters 26.9, a tie; the rule keeps quarters below 32768.)
