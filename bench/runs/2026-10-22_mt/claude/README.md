@@ -245,3 +245,27 @@ Diagnostic W8 (f27dc22): fold band 25268-71468 4.2-4.6x (M1 driver composition 1
 The classic engine still carries v3's `_w` team paths (sbn_parallel_for / sbn_run_tasks, stubbed serial in v4):
 per-stage fork/join, serial input for PFA, serial final inverse stage + emit, 4-8 chunk tasks at n 16384. Not wired:
 at W8 it would cap near 3x and the CT substitutes already reach that.
+
+## After Codex M2: small sub-products, cheaper substitutes, the repair walk back, the tail check
+
+Codex M2 (f27dc22): cap 8 continuous T8 everywhere; 71468 limbs 4.27x, 0.46x the M1 driver composition; small folds
+4-8 % behind the composition (mullo k ~ 460-530 limbs: their products of ~1000 on the team, one more region).
+Then (diagnostics in `plan/results.txt`):
+- below an + bn = 1536 a product stays on the caller (2543 limbs W8 16.0 -> 13.4 us; 3072 loses at 9329 and 71468);
+- pq16_team_shape prices every splitting wide-codec CT family by native_cost (powers of two no longer double the
+  shape: 2048 -> N8192 b17u) and only the families that can split at that size (0.6-1.0 -> 0.12-0.29 us a call);
+  width 2 takes a substitute within 1.3x of the W1 shape's modelled cost (1.25-1.56x where it applies);
+- the repair's walk back (b69b5b3 / mt 7527b9c): past the product the balanced codec's segments are all ones, every
+  transfer has a threshold and each rank walked to the run's start from each of its segments, quadratic in a front's
+  segments (256 at W8 radix 3-7): mtprof MT_RADIX=3 MT_AN=8500 N 49152 repairs 10.6-11.2 us a rank. The walk now stops
+  at the rank's previous segment, whose carry it knows: M3 N49152 W8 by operand length 37.6-50.4 -> 38.8-42.7 us;
+- the close's scan of front F past the product (up to a front of limbs, serial, lines the ranks just wrote) moved into
+  each rank's repair (11e338a; the close rescans when a carry reaches the tail or a rank saw a nonzero limb): M3 8500
+  42.9 -> 41.3 us.
+
+Small sizes: mtprof MT_BITS=17 MT_UNSIGNED=1 MT_AN=2048 N 8192 (the 2048-limb substitute) W8 8.4 us against 19.6
+serial; each phase takes ~2.2 us a rank at W4 and W8 alike (input + stage 0 per rank: W2 2.1-2.4, W4 2.4-3.0, W8
+2.0-2.5 us; one rank's share at W8 is ~0.6 us of compute). Each phase hands the spectra (256 KB) to other ranks, about
+3600 lines at W8, ~100 GB/s against the ~215 GB/s CCD handoff measured at night: the exchange, not the team runtime
+(region + 3 barriers ~0.7 us), bounds the small sizes. Row slabs + gather and prefetching were measured at night and
+rejected.

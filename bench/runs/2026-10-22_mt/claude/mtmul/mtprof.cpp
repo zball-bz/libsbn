@@ -4,7 +4,8 @@
 //
 //   [MT_MODE=1|2|3] [MT_STAGED=1|2] [MT_RADIX=M] [MT_AN=n] mtprof CPUS N [sqr]   (MT_MODE forces quarters, shared or
 //   rows where they apply; MT_STAGED rows in place or staged; MT_RADIX: the ct-16b-M shape of N points, branch N / M;
-//   MT_AN: operands of n limbs instead of the largest)
+//   MT_AN: operands of n limbs instead of the largest; MT_BITS=17..20 [MT_UNSIGNED=1]: that codec instead of 16-bit
+//   balanced)
 #include "core/pq16.hpp"
 #include "team/team.hpp"
 #include <algorithm>
@@ -85,7 +86,9 @@ int main(int argc, char **argv) {
     sbn4::team *tm = nullptr;
     if (!sbn4::team_prepare(&tm, o, store.data(), store.size()).ok()) return 2;
     const unsigned M = std::getenv("MT_RADIX") ? unsigned(atoi(std::getenv("MT_RADIX"))) : 1;
-    const pq16_shape s{N, N / M, M, false, sbn4::core::pq16::Recipe::CooleyTukeyPQ, 16, true};
+    const unsigned bits = std::getenv("MT_BITS") ? unsigned(atoi(std::getenv("MT_BITS"))) : 16;
+    const bool balanced = !std::getenv("MT_UNSIGNED");
+    const pq16_shape s{N, N / M, M, false, sbn4::core::pq16::Recipe::CooleyTukeyPQ, bits, balanced};
     const size_t n = std::getenv("MT_AN") ? size_t(atol(std::getenv("MT_AN"))) : largest(s);  // MT_AN: equal operands
     void *tbase = std::aligned_alloc(4096, (sbn4::core::pq16_table_bytes(s) + (1 << 16) + 4095) / 4096 * 4096);
     sbn4::frame tf(tbase, sbn4::core::pq16_table_bytes(s) + (1 << 16));
