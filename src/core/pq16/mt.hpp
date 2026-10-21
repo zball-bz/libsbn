@@ -73,7 +73,8 @@ inline constexpr size_t mt_rows_bytes(unsigned N, unsigned n, unsigned T) {
     return 8 * size_t(T) * (mt_logical_limbs(N, T) + mt_stage_doubles(N / n)) +
            size_t(T) * mt_rank_segments(N, n) *
                (sizeof(segcarry::segment) + sizeof(segcarry::transfer) + sizeof(q_chain)) +
-           3 * 4096;
+           4 * 4096;  // the alignment of the two page-aligned and three line-aligned takes (< 2 pages + 192 bytes), and
+                      // a page vx_mt_setup does not require (the serial quote's own slack may fall short of it)
 }
 
 template <unsigned B, bool S> struct vx_mt {
