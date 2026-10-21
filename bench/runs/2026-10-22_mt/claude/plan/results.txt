@@ -318,3 +318,46 @@ mul n  71468 tier 4 N  229376 r7 b16: W1   1342095 ns, W2    842259 ns, speedup 
 # the caller's serial scan in the close (kept when a carry reaches them or a rank finds a nonzero); before / after:
 M3 N49152 W8 6200 / 8500 / 9742 / 12287: 41.8 / 42.9 / 41.5 / 39.0 us -> 41.5 / 41.3 / 40.4 / 39.4
 M1 N32768 W8 4100 / 8191: 25.5 / 23.2 -> 24.5 / 23.4; M7 N229376 30000 / 57343: 158.1 / 169.4 -> 162.8 / 162.5 (+-4 %)
+
+# Codex M3's cross-run candidate at 32768 limbs (plan8 and driver8 4-7 % slower than in M2, W1 not): N131072 M1 16-bit
+# balanced, the linear product and the minus ring at W8 (8-15), prepared tables, three pq16.cpp objects interleaved
+# three rounds: A current (b69b5b3 + 11e338a), B the repair walk back of before b69b5b3 (11e338a kept), C f27dc22's
+# mt.hpp + variable.hpp (M2's engine). A = C within noise; B's serial product (which never runs the repair) is 2-3 %
+# slower too: that binary's layout, not the change. Not reproduced as an engine regression.
+clock pin 4.55 GHz on cpus 8-15,24-31
+A
+M1 N131072 an  32767: serial   441504 ns  W8    69401 ns  ring W8    71421 ns
+M1 N131072 an  32768: serial   443215 ns  W8    70380 ns  ring W8    73310 ns
+M1 N131072 an  30000: serial   445565 ns  W8    71421 ns  ring W8    74191 ns
+B
+M1 N131072 an  32767: serial   453255 ns  W8    70980 ns  ring W8    74551 ns
+M1 N131072 an  32768: serial   457155 ns  W8    72320 ns  ring W8    77141 ns
+M1 N131072 an  30000: serial   456325 ns  W8    73321 ns  ring W8    77080 ns
+C
+M1 N131072 an  32767: serial   441375 ns  W8    69211 ns  ring W8    72261 ns
+M1 N131072 an  32768: serial   441225 ns  W8    70661 ns  ring W8    73701 ns
+M1 N131072 an  30000: serial   443285 ns  W8    73561 ns  ring W8    74941 ns
+A
+M1 N131072 an  32767: serial   439135 ns  W8    69180 ns  ring W8    72671 ns
+M1 N131072 an  32768: serial   443884 ns  W8    70701 ns  ring W8    73911 ns
+M1 N131072 an  30000: serial   442465 ns  W8    72201 ns  ring W8    74981 ns
+B
+M1 N131072 an  32767: serial   451525 ns  W8    71511 ns  ring W8    75561 ns
+M1 N131072 an  32768: serial   452354 ns  W8    72521 ns  ring W8    76651 ns
+M1 N131072 an  30000: serial   453645 ns  W8    73711 ns  ring W8    77881 ns
+C
+M1 N131072 an  32767: serial   455135 ns  W8    69480 ns  ring W8    72120 ns
+M1 N131072 an  32768: serial   458525 ns  W8    71071 ns  ring W8    73871 ns
+M1 N131072 an  30000: serial   459065 ns  W8    74151 ns  ring W8    75061 ns
+A
+M1 N131072 an  32767: serial   443645 ns  W8    70270 ns  ring W8    73001 ns
+M1 N131072 an  32768: serial   442345 ns  W8    70870 ns  ring W8    74520 ns
+M1 N131072 an  30000: serial   447075 ns  W8    72121 ns  ring W8    75551 ns
+B
+M1 N131072 an  32767: serial   449445 ns  W8    72651 ns  ring W8    75671 ns
+M1 N131072 an  32768: serial   449035 ns  W8    72611 ns  ring W8    77671 ns
+M1 N131072 an  30000: serial   450605 ns  W8    73571 ns  ring W8    78131 ns
+C
+M1 N131072 an  32767: serial   442925 ns  W8    70581 ns  ring W8    72961 ns
+M1 N131072 an  32768: serial   443805 ns  W8    70831 ns  ring W8    74691 ns
+M1 N131072 an  30000: serial   446725 ns  W8    74411 ns  ring W8    76431 ns
