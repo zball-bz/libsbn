@@ -1,0 +1,102 @@
+# mtprobe results, 2026-10-22 02:1x-02:4x, pinrun.py (both locks, freq_pin 4.55 GHz on the set + siblings, Tctl <= 50 C)
+# binary: clang++ -O2 -std=c++20 -march=x86-64-v4 -mtune=znver5 -pthread mtprobe.cpp (not kept)
+
+## pingpong (one cache line there and back, spinning without pause)
+pingpong 12 13: 111.4 ns per round trip (best of 4 x 100000)
+pingpong 2 3: 95.9 ns per round trip (best of 4 x 100000)
+pingpong 3 12: 416.6 ns per round trip (best of 4 x 100000)
+pingpong 12 3: 418.4 ns per round trip (best of 4 x 100000)
+pingpong 12 28: 47.8 ns per round trip (best of 4 x 100000)
+pingpong 8 15: 115.7 ns per round trip (best of 4 x 100000)
+
+## forkjoin (controller = first CPU; zero work; best of 4 x 25000 episodes; barrier: 100000 rounds)
+[12,13] forkjoin flags   k=2 : 115.0 ns per episode
+[12,13] forkjoin counter k=2 : 107.8 ns per episode
+[12,13] barrier  sense   k=2 : 59.9 ns per round
+[12-15] forkjoin flags   k=4 : 151.0 ns per episode
+[12-15] forkjoin counter k=4 : 164.6 ns per episode
+[12-15] barrier  sense   k=4 : 117.8 ns per round
+[12-15,8-11] forkjoin flags   k=8 : 199.4 ns per episode
+[12-15,8-11] forkjoin counter k=8 : 288.9 ns per episode
+[12-15,8-11] barrier  sense   k=8 : 249.1 ns per round
+[12-15,8-11,0-7] forkjoin flags   k=16 : 874.4 ns per episode
+[12-15,8-11,0-7] forkjoin counter k=16 : 881.0 ns per episode
+[12-15,8-11,0-7] barrier  sense   k=16 : 604.0 ns per round
+[2,3] forkjoin flags   k=2 : 105.2 ns per episode
+[2,3] forkjoin counter k=2 : 94.6 ns per episode
+[2,3] barrier  sense   k=2 : 61.6 ns per round
+[2-5] forkjoin flags   k=4 : 143.7 ns per episode
+[2-5] forkjoin counter k=4 : 162.1 ns per episode
+[2-5] barrier  sense   k=4 : 116.0 ns per round
+[0-7] forkjoin flags   k=8 : 191.2 ns per episode
+[0-7] forkjoin counter k=8 : 271.7 ns per episode
+[0-7] barrier  sense   k=8 : 251.8 ns per round
+
+## wake (worker parked on a futex; the waker sleeps GAP, stamps rdtsc, sets the word, FUTEX_WAKE; cpuidle: POLL C1 C2 C3, exit 0/1/18/350 us)
+wake 12 -> 13 gap 2000 us: running after median 11981 ns, p10 11401, p90 33222 (n 400); waker's wake call median 710 ns
+wake 12 -> 13 gap 100 us: running after median 2510 ns, p10 2070, p90 3290 (n 400); waker's wake call median 400 ns
+wake 12 -> 13 gap 20 us: running after median 2030 ns, p10 1990, p90 2450 (n 400); waker's wake call median 400 ns
+wake 2 -> 3 gap 2000 us: running after median 13781 ns, p10 12631, p90 35572 (n 400); waker's wake call median 520 ns
+wake 2 -> 3 gap 100 us: running after median 3100 ns, p10 2390, p90 3930 (n 400); waker's wake call median 510 ns
+wake 3 -> 12 gap 2000 us: running after median 13451 ns, p10 6520, p90 52902 (n 400); waker's wake call median 1040 ns
+wake 3 -> 12 gap 100 us: running after median 3800 ns, p10 3280, p90 4640 (n 400); waker's wake call median 1020 ns
+
+## bw (each thread streams its own buffer, 2 MiB aligned + MADV_HUGEPAGE, AVX-512 loads / stores)
+# single core: CPU 12, then CPU 3 (read only)
+bw read  k= 1      256 KiB each:   197.7 GB/s total,  197.7 GB/s per thread
+bw write k= 1      256 KiB each:   201.2 GB/s total,  201.2 GB/s per thread
+bw read  k= 1     4096 KiB each:   137.2 GB/s total,  137.2 GB/s per thread
+bw write k= 1     4096 KiB each:   130.0 GB/s total,  130.0 GB/s per thread
+bw read  k= 1    65536 KiB each:    60.2 GB/s total,   60.2 GB/s per thread
+bw write k= 1    65536 KiB each:    40.5 GB/s total,   40.5 GB/s per thread
+bw read  k= 1   524288 KiB each:    39.8 GB/s total,   39.8 GB/s per thread
+bw write k= 1   524288 KiB each:    33.6 GB/s total,   33.6 GB/s per thread
+bw read  k= 1      256 KiB each:   215.2 GB/s total,  215.2 GB/s per thread
+bw read  k= 1     4096 KiB each:   145.1 GB/s total,  145.1 GB/s per thread
+bw read  k= 1    65536 KiB each:    60.6 GB/s total,   60.6 GB/s per thread
+bw read  k= 1   524288 KiB each:    41.1 GB/s total,   41.1 GB/s per thread
+[12,13] bw read  k= 2     2048 KiB each:   271.3 GB/s total,  135.7 GB/s per thread
+[12,13] bw write k= 2     2048 KiB each:   255.2 GB/s total,  127.6 GB/s per thread
+[12,13] bw read  k= 2    65536 KiB each:    65.6 GB/s total,   32.8 GB/s per thread
+[12,13] bw write k= 2    65536 KiB each:    46.5 GB/s total,   23.2 GB/s per thread
+[12-15] bw read  k= 4     2048 KiB each:   559.1 GB/s total,  139.8 GB/s per thread
+[12-15] bw write k= 4     2048 KiB each:   501.4 GB/s total,  125.4 GB/s per thread
+[12-15] bw read  k= 4    65536 KiB each:    59.8 GB/s total,   14.9 GB/s per thread
+[12-15] bw write k= 4    65536 KiB each:    48.0 GB/s total,   12.0 GB/s per thread
+[12-15,8-11] bw read  k= 8     2048 KiB each:   958.7 GB/s total,  119.8 GB/s per thread
+[12-15,8-11] bw write k= 8     2048 KiB each:   946.9 GB/s total,  118.4 GB/s per thread
+[12-15,8-11] bw read  k= 8    65536 KiB each:    57.8 GB/s total,    7.2 GB/s per thread
+[12-15,8-11] bw write k= 8    65536 KiB each:    51.9 GB/s total,    6.5 GB/s per thread
+[12-15,8-11,0-7] bw read  k=16     2048 KiB each:  1881.7 GB/s total,  117.6 GB/s per thread
+[12-15,8-11,0-7] bw write k=16     2048 KiB each:  1828.1 GB/s total,  114.3 GB/s per thread
+[12-15,8-11,0-7] bw read  k=16    65536 KiB each:   113.6 GB/s total,    7.1 GB/s per thread
+[12-15,8-11,0-7] bw write k=16    65536 KiB each:    92.4 GB/s total,    5.8 GB/s per thread
+
+## handoff (producer writes BYTES, then the consumer reads them; median of the consumer's read time)
+# the first run of this table deadlocked in a race of the old one-line protocol (fixed: request and response lines)
+handoff 12 -> 13      128 KiB: consumer reads   94.3 GB/s (median of 2047)
+handoff  3 -> 12      128 KiB: consumer reads   40.5 GB/s (median of 2047)
+handoff 28 -> 12      128 KiB: consumer reads  174.8 GB/s (median of 2047)
+handoff 12 -> 12      128 KiB: consumer reads  201.6 GB/s (median of 2047)
+handoff 12 -> 13      512 KiB: consumer reads  101.8 GB/s (median of 511)
+handoff  3 -> 12      512 KiB: consumer reads   42.8 GB/s (median of 511)
+handoff 28 -> 12      512 KiB: consumer reads  178.3 GB/s (median of 511)
+handoff 12 -> 12      512 KiB: consumer reads  202.4 GB/s (median of 511)
+handoff 12 -> 13     2048 KiB: consumer reads  126.6 GB/s (median of 127)
+handoff  3 -> 12     2048 KiB: consumer reads   44.7 GB/s (median of 127)
+handoff 28 -> 12     2048 KiB: consumer reads  120.8 GB/s (median of 127)
+handoff 12 -> 12     2048 KiB: consumer reads  134.0 GB/s (median of 127)
+handoff 12 -> 13     8192 KiB: consumer reads  126.6 GB/s (median of 31)
+handoff  3 -> 12     8192 KiB: consumer reads   45.9 GB/s (median of 31)
+handoff 28 -> 12     8192 KiB: consumer reads  119.3 GB/s (median of 31)
+handoff 12 -> 12     8192 KiB: consumer reads  129.2 GB/s (median of 31)
+
+## handoffs (k pairs at once; consumers start together after the last producer)
+[CCD0->CCD1] handoff group k=8      256 KiB each: read phase 42.1 GB/s total (median of 63; readers start together after the last writer)
+[CCD1 4->4] handoff group k=4      256 KiB each: read phase 214.4 GB/s total (median of 127; readers start together after the last writer)
+[CCD0->CCD1 4] handoff group k=4      256 KiB each: read phase 41.3 GB/s total (median of 127; readers start together after the last writer)
+[CCD0->CCD1 2] handoff group k=2      256 KiB each: read phase 40.5 GB/s total (median of 255; readers start together after the last writer)
+[CCD0->CCD1] handoff group k=8     1024 KiB each: read phase 42.4 GB/s total (median of 15; readers start together after the last writer)
+[CCD1 4->4] handoff group k=4     1024 KiB each: read phase 229.3 GB/s total (median of 31; readers start together after the last writer)
+[CCD0->CCD1 4] handoff group k=4     1024 KiB each: read phase 42.6 GB/s total (median of 31; readers start together after the last writer)
+[CCD0->CCD1 2] handoff group k=2     1024 KiB each: read phase 42.0 GB/s total (median of 63; readers start together after the last writer)
