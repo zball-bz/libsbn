@@ -206,3 +206,10 @@ radix-M output + pack 64.8 us (the serial product: whole inverse 49.9 us, emit 6
 the two strided levels. Fusing the inverse radix-4 level into the output (per eighth and 4 tiles: every branch's four
 quarters through the iterations into an L1 block, then the radix-M output of the 4 quarters) cut those levels to
 22.2 us but raised the output to 95.4 us; W8 83 -> 89.9 us (M7 114688), 113 -> 116.9 us (M3 196608). Reverted.
+
+## Full-width check
+
+The gate's teams stop at its 4 CPUs (W2, W4). `verify/mtverify.cpp` runs every split shape (radix 1 N 4096-131072,
+radix 3/5/7 classic; mul, sqr, an unequal pair, the minus ring; random and all-ones operands) at W2, W4 and W8 on
+CCD1 against mul_pq16 / mul_pq16_cyclic (library 709f270, archive 4057e6bce9690100): 351 team products and 234 team
+rings, 0 mismatches (`pinrun.py --cpus 12,13,14,15,8,9,10,11 -- mtverify 12,13,14,15,8,9,10,11 3`).
