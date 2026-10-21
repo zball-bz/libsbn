@@ -2,7 +2,7 @@
 // Phase profile of PQ16 products on a team: link with a pq16.cpp object built with -DSBN4_MT_PROFILE (before
 // libsbn4.a). Per width, the median over 200 products of each rank's phase times (rdtsc stamps of mt.hpp).
 //
-//   mtprof CPUS N [sqr]
+//   [MT_MODE=1|2|3] mtprof CPUS N [sqr]      (MT_MODE forces quarters, shared or rows where they apply)
 #include "core/pq16.hpp"
 #include "team/team.hpp"
 #include <algorithm>
@@ -66,6 +66,7 @@ int main(int argc, char **argv) {
     const std::vector<int> cpus = cpulist(argv[1]);
     const unsigned N = unsigned(atoi(argv[2]));
     const bool square = argc > 3;
+    if (const char *m = std::getenv("MT_MODE")) sbn4_mt_mode = atoi(m);
     cpu_set_t self;
     CPU_ZERO(&self);
     CPU_SET(cpus[0], &self);
@@ -87,10 +88,11 @@ int main(int argc, char **argv) {
     const limb *bp = square ? a.data() : b.data();
     std::vector<uint8_t> scratch(sbn4::core::pq16_team_scratch_bytes(s, n, n, 8));
     // stamps (mt.hpp): 2k at the start of phase k, 2k + 1 after its barrier (k = 0..3), 9 after the emit, 10 after the
-    // input (rows); a skipped phase leaves 2k + 1 at zero
-    const char *names[] = {"in+st0", "stage0", "units", "istage0", "emit"};
+    // input (rows), 11 after the inverse stage 0 (rows: the emit part follows in phase 3); a skipped phase leaves 2k + 1
+    // at zero
+    const char *names[] = {"in+st0", "stage0", "units", "istage0", "part+bar", "emit"};
     for (unsigned w = 1; w <= o.width; w *= 2) {
-        std::vector<std::vector<std::vector<double>>> d(w, std::vector<std::vector<double>>(6));
+        std::vector<std::vector<std::vector<double>>> d(w, std::vector<std::vector<double>>(7));
         std::vector<double> whole;
         for (int i = 0; i < 230; ++i) {
             for (auto &row : sbn4_mt_stamp)
@@ -106,9 +108,10 @@ int main(int argc, char **argv) {
                 d[k][0].push_back(span(0, 1));
                 d[k][1].push_back(span(2, 3));
                 d[k][2].push_back(span(4, 5));
-                d[k][3].push_back(span(6, 7));
-                d[k][4].push_back(st[7] ? span(7, 9) : span(5, 9));
-                d[k][5].push_back(span(0, 10));
+                d[k][3].push_back(st[11] ? span(6, 11) : span(6, 7));
+                d[k][4].push_back(st[11] ? span(11, 7) : 0.0);
+                d[k][5].push_back(st[7] ? span(7, 9) : span(5, 9));
+                d[k][6].push_back(span(0, 10));
             }
         }
         if (whole.empty()) continue;
@@ -120,8 +123,8 @@ int main(int argc, char **argv) {
                     square ? "sqr" : "mul", n, w, med(whole) / 1e3);
         for (unsigned k = 0; k < w; ++k) {
             std::printf("  rank %u:", k);
-            for (int ph = 0; ph < 5; ++ph) std::printf(" %s %.2f", names[ph], med(d[k][ph]) / 1e3);
-            if (med(d[k][5]) > 0) std::printf(" | input alone %.2f", med(d[k][5]) / 1e3);
+            for (int ph = 0; ph < 6; ++ph) std::printf(" %s %.2f", names[ph], med(d[k][ph]) / 1e3);
+            if (med(d[k][6]) > 0) std::printf(" | input alone %.2f", med(d[k][6]) / 1e3);
             std::printf(" us\n");
         }
     }

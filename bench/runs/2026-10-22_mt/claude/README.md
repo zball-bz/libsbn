@@ -1,0 +1,64 @@
+# MT round 2026-10-22: Claude's measurements
+
+All timings: prepared tables, same-shape repeats, `mtprof` (median of 200 products after 30 warm-ups) under
+`probe/pinrun.py` (both benchmark locks, bh freq_pin 4.55 GHz on the set + SMT siblings, PM QoS awake latency,
+Tctl <= 50 C at the start). CPU set 12,13,14,15,8,9,10,11 (CCD1; rank 0 = CPU 12 = the caller). Shape ct-16b-M1
+(16-bit balanced, radix 1), largest equal operands of the shape. These are diagnostics, not the fresh-call protocol:
+acceptance needs full fresh calls (AGENTS.md) and is pending (bench/ops driver with team support).
+
+## P1b: parallel emit (rows mode) and the in-place rows split
+
+Library state: branch mt after bf4262a, archive sha256 6696786e4bea5b24 (mode rule of the commit not yet applied;
+the modes below are forced by `MT_MODE`, profile build `-DSBN4_MT_PROFILE`).
+
+`mtmul/sweep-modes.sh` (raw output `mtmul/sweep-modes-1.txt`, table by `mtmul/sweep-modes.py`), times in us:
+
+| N | op | W1 | W2 quarters | W2 shared | W2 rows | W4 shared | W4 rows | W8 shared | W8 rows | rows W8 speedup |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 8192 | mul | 19.4 | 13.4 | 13.5 | 16.4 | 11.1 | 13.0 | 10.9 | 11.2 | 1.73x |
+| 8192 | sqr | 14.1 | 10.1 | 10.4 | 11.8 | 9.1 | 9.3 | 9.0 | 8.6 | 1.64x |
+| 16384 | mul | 40.7 | 27.4 | 26.9 | 28.4 | 20.8 | 19.6 | 19.5 | 17.3 | 2.35x |
+| 16384 | sqr | 28.7 | 20.5 | 21.7 | 20.8 | 18.0 | 14.8 | 17.1 | 12.9 | 2.22x |
+| 32768 | mul | 97.0 | 55.9 | 57.2 | 53.7 | 40.2 | 33.6 | 34.8 | 25.4 | 3.82x |
+| 32768 | sqr | 62.4 | 41.6 | 41.7 | 37.0 | 32.1 | 24.3 | 29.2 | 18.9 | 3.30x |
+| 65536 | mul | 196.8 | 119.3 | 161.6 | 105.4 | 77.6 | 61.7 | 64.9 | 42.8 | 4.60x |
+| 65536 | sqr | 143.0 | 83.0 | 83.3 | 73.4 | 66.1 | 42.9 | 52.0 | 29.4 | 4.86x |
+| 131072 | mul | 422.0 | 245.1 | 246.9 | 227.6 | 161.7 | 124.1 | 125.3 | 76.4 | 5.52x |
+| 131072 | sqr | 300.2 | 182.0 | 190.4 | 164.7 | 127.4 | 87.0 | 103.7 | 52.9 | 5.67x |
+
+Before P1b (serial emit on rank 0; shared the best mode): W8 mul 2.11x at 16384, 3.39x at 65536, 3.30x at 131072.
+
+Default mode rule from this table (mt.hpp vx_mt_plan): rows from n 32768 at width 2 and from 16384 at widths 4, 8
+(where n % 1024 T == 0); below, quarters at width 2 and shared at 4, 8.
+
+### Row buffers vs in place
+
+The first rows form (c25599e) kept each rank's runs in a private slab (input + stage 0 and the inverse stage 0 there,
+the units gathering their sub-blocks from the slabs). With the parallel emit, three variants of the slabs were timed
+in one build (profile-only switches, removed again), W8 mul, us:
+
+| N | slabs both ways | inverse in place | forward in place | both in place (kept) |
+|---|---|---|---|---|
+| 32768 | 30.5 | 28.8 | 25.1 | 25.3 |
+| 131072 | 98.5 | 92.8 | 79.0 | 77.2 |
+
+(16384: 16.9 / 17.1 / 16.2 / 17.8, within run-to-run noise.) Both in place is the committed form: no slabs (scratch =
+the emit's logical limbs only), no gather copy.
+
+### Where the time goes (W8, rows, phases incl. their barrier, rank 0)
+
+| N | in+st0 | units | istage0 | emit part + barrier | close (rank 0) | whole | W1 phases (in, st0, units, ist0, emit) |
+|---|---|---|---|---|---|---|---|
+| 8192 | 4.22 | 2.51 | 1.55 | 1.78 | 1.05 | 11.3 | 2.8, 2.3, 10.2, 1.2, 2.7 |
+| 131072 | 18.6 | 37.5 | 10.1 | 8.9 | 1.25 | 76.6 | 48.1, 48.6, 242, 25.4, 56.2 |
+
+At 131072 the exchange is the cost: istage0 reads 7/8 of its columns from the unit owners' L2s (10.1 us for 256 KiB,
+~25 GB/s per core), the units read 7/8 of their sub-blocks from the column owners. probe/results.txt: 4 concurrent
+in-CCD handoffs read 214 GB/s in total; 4 MiB (forward) + 2 MiB (inverse) of spectra at ~215 GB/s is ~24 us, about
+what the W8 product spends above W1/8 (76.6 vs 52.7). Overlapping the exchange with compute is the next lever at large
+N; at small N the fixed costs (barriers, the serial close, short runs) dominate.
+
+Rejected on the way (no gain within noise, removed): `prefetchw` of each unit's sub-blocks before its forward
+transform, `prefetchw` one chunk ahead in the inverse stage 0 (both 0.99-1.03x), and earlier `prefetchw` of the slabs
+before the input. A second inverse stage 0 reading the now-local lines (writing a cold private copy, so an upper bound)
+took 6.2 us at 131072 vs 11.1 for the first: at least ~5 us of that phase is the exchange.

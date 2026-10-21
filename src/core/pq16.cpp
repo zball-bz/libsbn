@@ -468,16 +468,17 @@ size_t pq16_team_scratch_bytes(pq16_shape s, size_t an, size_t bn, unsigned widt
 
 size_t pq16_mt_check_bytes(pq16_shape s, size_t an, size_t bn) noexcept {
     return pq16_scratch_bytes(s, an, bn) + pq16_team_scratch_bytes(s, an, bn, 8) + pq16::mt_rows_bytes(s.branch, 2) +
-           8 * (an + bn) + 16 * size_t(s.nfull) + 1024;
+           8 * (an + bn) + 1024;
 }
 
 unsigned pq16_mt_check(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &t,
-                       void *scratch, size_t scratch_bytes, unsigned width) noexcept {
+                       void *scratch, size_t scratch_bytes, unsigned width, unsigned mode) noexcept {
     if (!team_split(t)) return 16;
     frame space(scratch, scratch_bytes);
     bool ran = false;
     unsigned bad = 16;
-#define PQ16_VX_CHECK(B, S) ((bad = pq16::vx_mt_check<B, S>(r, a, an, b, bn, *t.ct, space, width)), true)
+#define PQ16_VX_CHECK(B, S) \
+    ((bad = pq16::vx_mt_check<B, S>(r, a, an, b, bn, *t.ct, space, width, pq16::mt_mode(mode & 3))), true)
     PQ16_VX_DISPATCH(PQ16_VX_CHECK)
 #undef PQ16_VX_CHECK
     return ran ? bad : 16;
