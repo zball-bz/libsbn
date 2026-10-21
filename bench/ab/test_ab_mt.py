@@ -354,6 +354,51 @@ class HarnessTests(unittest.TestCase):
             else:
                 self.assertEqual(receipt['output_validation'], {'samples': 3})
 
+    def test_process_plan_has_independent_env_snapshots_and_whole_batch_status(self):
+        req = self.write_request(2)
+        req.write_text(req.read_text().replace('v4.service:0,1,2',
+            'v4.service:0,1,2;v4.service.team.w2:0,1,2'))
+        plan_file = self.root / 'process-plan.json'
+        plan_file.write_text(json.dumps({'schema': 1, 'processes': [
+            {'name': mode, 'command': ['/never-executed', '--run', str(req), '4'],
+             'requests': str(req), 'multi_impl': True, 'env': {'SBN_PERF_IDLE_MODE': mode}}
+            for mode in ('continuous', 'park')]}))
+        for fail_second in (False, True):
+            out = self.root / ('plan-failed' if fail_second else 'plan-ok')
+            calls = []
+            class FakeSession:
+                def __init__(self, *_):
+                    self.pin = types.SimpleNamespace(info=lambda: {'cpus': '12,13'}, label=lambda: 'mock')
+                    self.info = {}
+                def __enter__(self):
+                    return self
+                def __exit__(self, *_):
+                    return False
+                def run_process(self, command, env, stdout, stderr, receipt, telemetry):
+                    mode = env['SBN_PERF_IDLE_MODE']; calls.append(mode)
+                    assert Path(command[command.index('--run') + 1]) == (out / (mode + '.requests.tsv')).resolve()
+                    rows = complete_records(CASE_ID, 100, (0, 1, 2))
+                    other = complete_records(CASE_ID, 90, (0, 1, 2))
+                    for row in other:
+                        row['implementation'] = 'v4.service.team.w2'
+                    Path(stdout).write_text(record_text(rows + other))
+                    result = {'valid': not (fail_second and mode == 'park'), 'rc': 0, 'reasons': [], 'cpus': [12, 13]}
+                    Path(receipt).write_text(json.dumps(result))
+                    return result
+            with self.plan_topology(), self.fake_runtime_modules(FakeSession), \
+                 mock.patch.object(ab, 'load_bh_config', return_value=self.config()), \
+                 mock.patch.object(ab, 'locks', return_value=[]):
+                code, _, _ = self.cli('pinned', '--cpus', '12,13', '--driver-cpus-env',
+                                      '--process-plan', str(plan_file), '--out', str(out))
+            self.assertEqual(calls, ['continuous', 'park'])
+            self.assertEqual(code, 2 if fail_second else 0)
+            self.assertEqual(json.loads((out / 'run.json').read_text())['status'], 'failed' if fail_second else 'complete')
+            self.assertTrue((out / 'continuous.requests.tsv').exists())
+            self.assertTrue((out / 'park.requests.tsv').exists())
+            first = json.loads((out / 'continuous.json').read_text())
+            self.assertEqual(first['process_environment'], {'SBN_PERF_IDLE_MODE': 'continuous'})
+            self.assertEqual(first['output_validation']['samples'], 6)
+
     def write_arms(self):
         arms = self.root / 'arms'
         for arm in ('a', 'b'):

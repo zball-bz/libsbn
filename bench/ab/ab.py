@@ -210,10 +210,10 @@ def load_bh_config():
     return runner.load_config()  # create=False: --plan must not write host configuration
 
 
-def validate_requests(path, workers):
+def validate_requests(path, workers, allow_multiple=False):
     """Do not relabel W1 requests as MT or rewrite case identities behind the caller's back."""
     from mt_records import parse_requests
-    return len(parse_requests(path, workers))
+    return len(parse_requests(path, workers, allow_multiple=allow_multiple))
 
 
 def build_plan(args, cfg):
@@ -274,11 +274,18 @@ def build_plan(args, cfg):
             blockers.append(str(exc))
     else:
         points = None
-        if getattr(args, 'requests', None):
+        if hasattr(args, 'cmd') and isinstance(args.cmd, list):
+            from mt_process_plan import process_specs
+            specs = process_specs(args)
+        else:
+            specs = []
+        if any(spec['requests'] for spec in specs):
             try:
-                points = validate_requests(args.requests, len(worker_cpus))
+                points = sum(validate_requests(spec['requests'], len(worker_cpus), spec['multi_impl'])
+                             for spec in specs if spec['requests'])
             except (OSError, ValueError) as exc:
                 blockers.append(str(exc))
+        plan['pinned_processes'] = specs
     plan.update(schema=1, mode='cpu_set' if group else 'single',
                 metric='wall_ns' if group else 'legacy_cycles_below_norm_max',
                 housekeeping=hk, launcher_affinity=sorted(allowed), driver_env=env,
@@ -297,7 +304,8 @@ def build_plan(args, cfg):
                 worker_cpus=worker_cpus, request_workers=len(worker_cpus),
                 launch_cpu_list=','.join(map(str, worker_cpus)),
                 measurement_role='serial_driver_smoke' if serial_driver else 'cpu_set',
-                pending_checks=['SMT siblings idle before and throughout every process',
+                smt_policy='bh_whole_process_gt10',
+                pending_checks=['SMT whole-process busy <= 10% per sibling; under-5-tick windows flagged',
                                 'topology unchanged, readable telemetry, requested frequency applied',
                                 'Tctl at or below the cooling limit before every process'],
                 side_effects='none in --plan: no locks, frequency/fan writes, linking, subprocess or result directory')
@@ -310,8 +318,11 @@ def show_plan(args):
         plan['arms'] = [str(ARMS / args.a), str(ARMS / args.b)]
         plan['request_file'] = str(request_file(args.set))
     else:
-        cmd = args.cmd[1:] if args.cmd[:1] == ['--'] else args.cmd
-        plan['command'] = ['taskset', '-c', plan.get('launch_cpu_list', plan['cpu_list']), *cmd]
+        if getattr(args, 'process_plan', None):
+            plan['process_plan_file'] = str(Path(args.process_plan).resolve())
+        else:
+            cmd = args.cmd[1:] if args.cmd[:1] == ['--'] else args.cmd
+            plan['command'] = ['taskset', '-c', plan.get('launch_cpu_list', plan['cpu_list']), *cmd]
     print(json.dumps(plan, indent=2))
 
 
@@ -422,28 +433,41 @@ def run_cpu_set(args):
 def pinned_cpu_set(args):
     plan, cfg = cpu_set_plan(args)
     from mt_session import MultiSession
+    from mt_process_plan import process_specs
+    from mt_records import parse_requests, validate_output
     from bh import freqpin, runner
-    cmd = args.cmd[1:] if args.cmd[:1] == ['--'] else args.cmd
-    if not cmd:
+    specs = plan.get('pinned_processes') or process_specs(args)
+    if not specs or any(not spec['command'] for spec in specs):
         raise ValueError('ab.py pinned --cpus LIST --driver-cpus-env -- CMD ...')
-    expected = None
-    if getattr(args, 'requests', None):
-        from mt_records import parse_requests, validate_output
-        expected = parse_requests(args.requests, plan['request_workers'])
-        if '--run' not in cmd or cmd.index('--run') + 1 >= len(cmd) or \
-                Path(cmd[cmd.index('--run') + 1]).resolve() != Path(args.requests).resolve():
+    for spec in specs:
+        cmd, request = spec['command'], spec['requests']
+        if request and ('--run' not in cmd or cmd.index('--run') + 1 >= len(cmd) or
+                        Path(cmd[cmd.index('--run') + 1]).resolve() != Path(request).resolve()):
             raise ValueError('--requests must name the same file as the driver --run argument')
     out = Path(args.out) if args.out else ARMS / 'runs' / f'pinned-mt-{time.strftime("%m%d-%H%M%S")}'
     out.mkdir(parents=True, exist_ok=False)
-    repeats = getattr(args, 'repeat', 1)
-    prefixes = ['process'] if repeats == 1 else [f'process_{i:02d}' for i in range(1, repeats + 1)]
+    prefixes = [spec['name'] for spec in specs]
     metadata = dict(plan, status='running', processes=[prefix + '.json' for prefix in prefixes])
-    if expected is not None:
-        shutil.copy2(args.requests, out / 'requests.tsv')
-        snapshot = (out / 'requests.tsv').resolve()
-        expected = parse_requests(snapshot, plan['request_workers'])
-        cmd[cmd.index('--run') + 1] = str(snapshot)
-        metadata['request_file'] = str(snapshot)
+    jobs = []
+    snapshots = {}
+    metadata['request_files'] = {}
+    for spec in specs:
+        cmd, request, expected = list(spec['command']), spec['requests'], None
+        if request:
+            source = str(Path(request).resolve())
+            snapshot_key = spec['name'] if getattr(args, 'process_plan', None) else source
+            if snapshot_key not in snapshots:
+                name = spec['name'] + '.requests.tsv' if getattr(args, 'process_plan', None) else 'requests.tsv'
+                snapshot = (out / name).resolve()
+                shutil.copy2(source, snapshot)
+                snapshots[snapshot_key] = snapshot
+            snapshot = snapshots[snapshot_key]
+            expected = parse_requests(snapshot, plan['request_workers'], allow_multiple=spec['multi_impl'])
+            cmd[cmd.index('--run') + 1] = str(snapshot)
+            metadata['request_files'][spec['name']] = str(snapshot)
+            if not getattr(args, 'process_plan', None):
+                metadata['request_file'] = str(snapshot)
+        jobs.append((spec, cmd, expected))
     (out / 'run.json').write_text(json.dumps(metadata, indent=2) + '\n')
     held = []
     session = None
@@ -454,11 +478,14 @@ def pinned_cpu_set(args):
             clock = dict(session.pin.info(), label=session.pin.label(), timing_cpus=plan['cpus'], metric='wall_ns')
             (out / 'clock.json').write_text(json.dumps(clock) + '\n')
             print(f'clock {clock["label"]} on cpus {clock["cpus"]}; receipt {out}', file=sys.stderr, flush=True)
-            for prefix in prefixes:
+            for spec, cmd, expected in jobs:
+                prefix = spec['name']
                 output = out / (prefix + '.out') if expected is not None else None
-                result = session.run_process(cmd, group_env(plan), output,
+                env = dict(group_env(plan), **spec['env'])
+                result = session.run_process(cmd, env, output,
                                              subprocess.STDOUT if expected is not None else None,
                                              out / (prefix + '.json'), out / (prefix + '.tele'))
+                result['process_environment'] = spec['env']
                 if not result.get('valid'):
                     raise RuntimeError(f'invalid CPU-set process; see {out / (prefix + ".json")}')
                 if expected is not None:
@@ -801,6 +828,8 @@ def main():
     p.add_argument('--strict-l3-idle', action='store_true', help='reject any observed L3 peer activity (default: record and flag)')
     p.add_argument('--serial-driver', action='store_true', help='explicit diagnostic: launch one worker on the first selected CPU; no MT claim')
     p.add_argument('--requests', help='validate this perf_mul_v4 request file and all driver records; run an immutable snapshot')
+    p.add_argument('--multi-impl', action='store_true', help='pinned --requests: explicitly allow same-case implementation pairing')
+    p.add_argument('--process-plan', help='schema-1 JSON list of independent command/request/env items sharing one Pin session')
     p.add_argument('--repeat', type=int, default=1, help='CPU-set command repetitions within one 5-second timing batch')
     p.add_argument('--out', help='CPU-set telemetry/receipts directory (legacy single-CPU mode is unchanged)')
     p.add_argument('--cool', type=float, default=50)

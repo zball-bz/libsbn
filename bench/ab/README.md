@@ -33,7 +33,7 @@ python3 -B bench/ab/ab.py run base new --cpus 12,13 --driver-cpus-env --set mt.t
 `--plan`只读sysfs／配置／请求，不拿锁、锁频、链接或启动命令，也不创建结果目录。
 它核对online、package/die/core、SMT兄弟和L3共享域；同核的两个SMT线程会被拒绝。
 L3域作为CCD参考，原样记录die，跨L3允许但明确标识。`ready`只是静态条件通过，
-运行前仍须检查锁、温度、遥测和兄弟空闲。
+运行前仍须检查锁、温度、遥测和CPU活动。
 
 M0组模式还要求host配置`awake_latency_us: 100`和`awake_settle_s: 1.5`。
 在Pin写入前核对它的目标恰为sysfs已验证的完整L3域，写后和每进程前后读回全部CPU的QoS；
@@ -45,9 +45,16 @@ M0组模式还要求host配置`awake_latency_us: 100`和`awake_settle_s: 1.5`。
 现有`req_all.tsv`仍是W1，原串行驱动也不会因此自动成为team实现。
 
 组模式用bh `freqpin.Pin`锁定所有所选核及SMT兄弟，housekeeping排除这些CPU。
-每个进程按默认50℃冷却；检查失败即停止。SMT兄弟在启动前及运行中必须没有观测到busy tick，
-缺计数、遥测故障、拓扑／频率条件变化均保存无效回执并终止。
-这不是OS独占预留；tick统计分辨率内的干扰无法被证明不存在。
+每个进程按默认50℃冷却；检查失败即停止。2026-10-22用户更新SMT门禁为bh口径：
+仅在完整子进程窗口内，任一兄弟CPU的busy比例大于10%时作废；不平均兄弟，也不按100ms子窗作废。
+比例按bh保留一位小数，累计不足5 ticks记为`null`并标记`smt_under_5_ticks`，不能当作安静证明。
+每核原始busy/total ticks仍保留；`zero_busy_ticks`和`smt_nonzero_busy_ticks`只描述观测质量。
+为准确复用bh的百分比计算，另存`bh_busy_ticks/bh_total_ticks`（bh将guest字段也计入总和）；
+原始质量ticks保持user到steal的主计数，不重复计guest。通常guest为0时两种总数相同。
+W>1在启动前采所选计时CPU的200ms，任一CPU busy>50%只加flag，未另设SMT预检拒绝。
+短窗只保留证据，进程退出由pidfd唤醒后冻结统计终点；不可用时记录保守poll fallback。
+缺计数／计数回退、遥测故障、拓扑／频率条件变化仍保存无效回执并终止。
+这不是OS独占预留；tick统计分辨率内的干扰无法被证明不存在。此前M0及6b pilot的零busy门禁记录保持原样。
 housekeeping优先放在所选L3域之外；同时记录所有在线L3邻核的busy/total ticks，不隐藏housekeeping。
 默认邻核忙会标记`l3_neighbours_busy`，不冒充安静缓存条件；`--strict-l3-idle`可要求所有邻核零busy。
 
@@ -78,6 +85,41 @@ python3 -B bench/ab/ab.py pinned --cpus 13,12 --serial-driver --repeat 2 \
 输出写到结果目录，验证成功或失败均持久化。`--repeat`在同一5秒总预算内重复，不延长预算。
 正式`run --cpus`仍严格要求请求workers等于CPU数，不接受这个诊断例外。
 M0实机记录见 [M0](../runs/2026-10-22_mt/codex/M0/README.md)。
+
+M1的同进程多实现配对需显式加`pinned --multi-impl --requests ...`，否则仍拒绝同case的多实现请求。
+需要在同一锁频会话中比较连续与稀疏调用时，可用`--process-plan plan.json`：
+
+```json
+{
+  "schema": 1,
+  "processes": [
+    {
+      "name": "continuous",
+      "command": ["/绝对路径/perf_mul_v4", "--run", "continuous.tsv", "4.5"],
+      "requests": "continuous.tsv",
+      "multi_impl": true,
+      "env": {"SBN_PERF_IDLE_MODE": "continuous"}
+    },
+    {
+      "name": "park",
+      "command": ["/绝对路径/perf_mul_v4", "--run", "park.tsv", "4.5"],
+      "requests": "park.tsv",
+      "multi_impl": true,
+      "env": {"SBN_PERF_IDLE_MODE": "park"}
+    }
+  ]
+}
+```
+
+例如`pinned --cpus 12,13 --driver-cpus-env --process-plan plan.json --out DIR`。
+请求的相对路径以JSON所在目录为基准；命令是argv数组，不经过shell。
+每个进程有独立不可变请求快照、输出、遥测和回执，启动前各自冷却；全部子进程共用5秒预算。
+`env`只允许上述空闲策略，不能覆盖CPU协议；此模式不与命令行命令、`--requests`、`--repeat`或`--serial-driver`混用。
+完整会话通过才可将两种条件作为一对使用，不从失败会话取其中一个进程补齐比较。
+
+进程终点优先由pidfd唤醒监测器并立即冻结SMT/L3计数，避免将退出后的轮询等待计入检测窗口。
+不支持pidfd时保留保守轮询并记录原因；运行中的零busy要求和失败清理条件不变。
+驱动的fresh-call、实际宽度和park协议定义见[M1驱动说明](../runs/2026-10-22_mt/codex/M1/DRIVER.md)。
 
 **能分辨多大的差别**（5 轮，A/A 实测）：
 - 整个点集：配对时标准误约 ±0.4%，不配对时 ±0.7–1.5%。

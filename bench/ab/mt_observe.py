@@ -63,4 +63,4 @@ def neighbour_activity(delta, housekeeping):
             'housekeeping_overlap': [cpu for cpu in delta['cpus'] if cpu in housekeeping],
             'all_idle': delta['all_idle'],
             'scope': 'online L3 peers outside the selected CPU set; includes SMT siblings and housekeeping',
-            'policy': 'record and flag; SMT siblings separately require zero busy ticks'}
+            'policy': 'record and flag; SMT siblings separately use bh whole-process >10% rejection and raw zero-busy quality flags'}

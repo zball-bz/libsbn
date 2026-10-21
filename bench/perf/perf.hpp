@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+namespace sbn4 { class team; }
 namespace perf {
 using U=uint64_t;
 enum class Mode {Fresh,Reuse,Cold};
@@ -32,6 +33,9 @@ struct Request {
 U now();
 void controller_affinity(); // capture the allowed mask once, then pin the driver
 int controller_cpu(); // research-only W1 override; default CPU 0
+sbn4::team *process_team(); // prepared once per driver process, outside operation timing
+unsigned process_team_width();
+size_t process_team_storage_bytes(); // the resident quote, including worker stacks
 std::string registry_with_features();
 std::string quote(const std::string&);
 [[noreturn]] void fail(const char*,size_t=0,size_t=0);
