@@ -2,8 +2,9 @@
 // Phase profile of PQ16 products on a team: link with a pq16.cpp object built with -DSBN4_MT_PROFILE (before
 // libsbn4.a). Per width, the median over 200 products of each rank's phase times (rdtsc stamps of mt.hpp).
 //
-//   [MT_MODE=1|2|3] [MT_STAGED=1|2] [MT_RADIX=M] mtprof CPUS N [sqr]   (MT_MODE forces quarters, shared or rows
-//   where they apply; MT_STAGED rows in place or staged; MT_RADIX: the ct-16b-M shape of N points, branch N / M)
+//   [MT_MODE=1|2|3] [MT_STAGED=1|2] [MT_RADIX=M] [MT_AN=n] mtprof CPUS N [sqr]   (MT_MODE forces quarters, shared or
+//   rows where they apply; MT_STAGED rows in place or staged; MT_RADIX: the ct-16b-M shape of N points, branch N / M;
+//   MT_AN: operands of n limbs instead of the largest)
 #include "core/pq16.hpp"
 #include "team/team.hpp"
 #include <algorithm>
@@ -85,7 +86,7 @@ int main(int argc, char **argv) {
     if (!sbn4::team_prepare(&tm, o, store.data(), store.size()).ok()) return 2;
     const unsigned M = std::getenv("MT_RADIX") ? unsigned(atoi(std::getenv("MT_RADIX"))) : 1;
     const pq16_shape s{N, N / M, M, false, sbn4::core::pq16::Recipe::CooleyTukeyPQ, 16, true};
-    const size_t n = largest(s);
+    const size_t n = std::getenv("MT_AN") ? size_t(atol(std::getenv("MT_AN"))) : largest(s);  // MT_AN: equal operands
     void *tbase = std::aligned_alloc(4096, (sbn4::core::pq16_table_bytes(s) + (1 << 16) + 4095) / 4096 * 4096);
     sbn4::frame tf(tbase, sbn4::core::pq16_table_bytes(s) + (1 << 16));
     const auto *t = sbn4::core::pq16_prepare(tf, s);

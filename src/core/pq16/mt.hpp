@@ -499,7 +499,10 @@ template <unsigned M, unsigned B, bool S> static void vx_mt_rows_forward_m(vx_mt
 // outgoing carry. In a front the segments run in position order (run, rank). A segment whose high words are not all
 // ones passes a constant carry (its transfer has no threshold), so the carry into a segment is found from the nearest
 // such predecessor (almost always the one before it) forward: a rank reads about one other rank's transfer per
-// segment, not all of them (reading all, every rank, cost 1.4-3 us at width 8 for radix 3-7).
+// segment, not all of them (reading all, every rank, cost 1.4-3 us at width 8 for radix 3-7). The walk back also stops
+// at the rank's previous segment, whose carry it knows: past the product the balanced codec's segments are all ones
+// until the carry clears them, and walking to the run's start from each of them cost up to 11 us a product (radix 3,
+// 8500 of 12287 limbs: 256 segments a front at width 8).
 template <unsigned B, bool S> static void vx_mt_rows_repair(vx_mt<B, S> &c, unsigned rank, unsigned T) {
     const auto g = vx_mt_fronts(c);
     const vx_fronts<B, S> fr(c.r, g.size, c.tail, c.F, g.limbs_front, g.terms);
@@ -509,11 +512,14 @@ template <unsigned B, bool S> static void vx_mt_rows_repair(vx_mt<B, S> &c, unsi
         auto at = [&](unsigned idx) -> const segcarry::transfer & {
             return c.tr[size_t(idx % T) * per_rank + f * c.R + idx / T];
         };
+        unsigned known = 0;  // the carry into position `known` of the front's order (rising with idx)
+        segcarry::wide known_cy = initial;
         auto incoming = [&](unsigned idx) {  // the carry into position idx of the front's order
             unsigned k = idx;
-            while (k > 0 && at(k - 1).threshold != segcarry::never) --k;
-            segcarry::wide cy = k == 0 ? initial : at(k - 1).base;
+            while (k > known && at(k - 1).threshold != segcarry::never) --k;
+            segcarry::wide cy = k == known ? known_cy : at(k - 1).base;
             for (; k < idx; ++k) cy = segcarry::apply(at(k), cy);
+            known = idx, known_cy = cy;
             return cy;
         };
         for (unsigned run = 0; run < c.R; ++run) {
