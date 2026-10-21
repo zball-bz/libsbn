@@ -46,6 +46,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools'))
+import layout  # noqa: E402  the function orders, shared with tools/build.py
 HERE = Path(__file__).resolve().parent
 ARMS = ROOT / 'build/ab'
 DRIVER = 'perf_mul_v4'
@@ -125,10 +127,7 @@ def arm(args):
                 shutil.copy2(a, dst / f'extra{i}.a')
             extra.append(f'extra{i}.a')
         (dst / 'routes.txt').write_text(routes)
-        syms = set()
-        for f in [dst / 'libsbn4.a'] + [dst / 'obj' / o for o in objs]:
-            nm = subprocess.run(['llvm-nm', '--defined-only', '-P', str(f)], capture_output=True, text=True, check=True).stdout
-            syms.update(p[0] for p in (l.split() for l in nm.splitlines()) if len(p) >= 2 and p[1] in 'TtWw')
+        syms = layout.function_symbols([dst / 'libsbn4.a'] + [dst / 'obj' / o for o in objs])
         (dst / 'symbols.txt').write_text(''.join(x + '\n' for x in sorted(syms)))
         rev = subprocess.run(['git', '-C', str(tree), 'rev-parse', '--short', 'HEAD'], capture_output=True,
                              text=True).stdout.strip()
@@ -147,20 +146,18 @@ def arm(args):
             sh(['git', '-C', str(ROOT), 'worktree', 'remove', '--force', str(wt)])
 
 
-def link(armdir, layout, exe):
-    """layout: an ordering file (paired) or an int seed for lld --shuffle-sections (unpaired)"""
+def link(armdir, order, exe):
+    """order: an ordering file (paired) or an int seed for lld --shuffle-sections (unpaired)"""
     a = json.loads((armdir / 'arm.json').read_text())
     wrap = [f'-Wl,--wrap={w}' for w in WRAPPED] if a['wrap'] else []
-    lay = [f'-Wl,--shuffle-sections=.text*={layout}'] if isinstance(layout, int) else \
-          [f'-Wl,--symbol-ordering-file={layout}', '-Wl,--no-warn-symbol-ordering']
+    lay = [f'-Wl,--shuffle-sections=.text*={order}'] if isinstance(order, int) else \
+          [f'-Wl,--symbol-ordering-file={order}', *layout.LINK_FLAGS]
     sh(['clang++', '-fuse-ld=lld', *wrap, *[str(armdir / 'obj' / o) for o in a['objects']], str(armdir / 'libsbn4.a'),
         *[str(armdir / e) for e in a['extra_archives']], '-pthread', '-lm', *a['link_flags'], *lay, '-o', str(exe)])
 
 
 def ordering(seed, names, path):
-    import hashlib
-    key = lambda n: hashlib.blake2b(f'{seed}:{n}'.encode(), digest_size=8).digest()
-    path.write_text(''.join(n + '\n' for n in sorted(names, key=key)))
+    layout.write_order(seed, names, path)
 
 
 # ---------------------------------------------------------------- run

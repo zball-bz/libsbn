@@ -219,6 +219,20 @@ def bench(b, archive, only):
                  'link_archives': {p: sha256(p) for p in extra}}
         Path(str(exe) + '.json').write_text(json.dumps(ident, indent=1) + '\n')
         print(f'driver {exe.relative_to(ROOT)} code {ident["library_sha256"][:16]}')
+        if d.get('layouts'):   # <exe>.L1 .. .LN: the same code in N function orders (tools/layout.py; bh perfrun layouts)
+            import layout
+            names = layout.function_symbols([archive, *objs])
+            for k in range(1, int(d['layouts']) + 1):
+                v, order = Path(f'{exe}.L{k}'), Path(f'{exe}.L{k}.order')
+                layout.write_order(k, names, order)
+                subprocess.run([b.tools['cxx'], '-fuse-ld=lld', *wrap, *map(str, objs), str(archive), *extra, '-pthread',
+                                '-lm', *d.get('link_flags', []), f'-Wl,--symbol-ordering-file={order}', *layout.LINK_FLAGS,
+                                '-o', str(v)], check=True)
+                subprocess.run(['llvm-strip', str(v)], check=True)
+                Path(str(v) + '.json').write_text(json.dumps(dict(ident, stripped_sha256=sha256(v), layout_seed=k,
+                                                                  layout_order_sha256=sha256(order)), indent=1) + '\n')
+                order.unlink()
+            print(f'layouts {exe.relative_to(ROOT)}.L1 .. .L{d["layouts"]}')
 
 
 def ndjson(b, archive, out):

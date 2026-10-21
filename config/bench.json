@@ -25,6 +25,7 @@
     }
    ],
    "wrap_allocations": true,
+   "layouts": 8,
    "link_flags": [
     "-lgmp"
    ],
