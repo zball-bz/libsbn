@@ -19,6 +19,7 @@ deleted after their process. --unpaired: an independent lld --shuffle-sections s
                                both benchmark locks; then the report
   ab.py report DIR [--band 0.02] [--points]
                                B / A per route family (rounds paired) and per size band; --points: per point too
+  ab.py pinned [--cpu 3] -- CMD   one probe command under run's conditions (locks, pinned clock, cool start)
   ab.py strat ARM              rewrite bench/ab/req_all.tsv from the newest mul-v4-service spec and
                                bench/ab/req_strat.tsv (a few points per route family) from ARM's routes
 
@@ -252,6 +253,30 @@ def run(args):
                               points=args.points))
 
 
+def pinned(args):
+    """one probe command under the timing conditions of run: both locks, the pinned clock, Tctl <= --cool"""
+    cmd = args.cmd[1:] if args.cmd[:1] == ['--'] else args.cmd
+    if not cmd:
+        sys.exit('ab.py pinned [--cpu 3] [--cool 50] -- CMD ...')
+    sys.path.insert(0, '/home/dev/bigint/bh')
+    from bh import freqpin, runner as bhrunner
+    pc = bhrunner.load_config().get('freq_pin')
+    pin = freqpin.Pin(pc, [args.cpu]) if pc and not args.no_pin else None
+    held = locks()
+    try:
+        if pin:
+            pin.apply()
+            print(f'clock {pin.label()} on cpus {pin.info()["cpus"]}', file=sys.stderr, flush=True)
+        cool(args.cool)
+        rc = subprocess.run(['taskset', '-c', str(args.cpu), *cmd]).returncode
+    finally:
+        if pin:
+            pin.restore()
+        for f in held:
+            f.close()
+    sys.exit(rc)
+
+
 # ---------------------------------------------------------------- report
 def parse_routes(path):
     routes = {'mul': [], 'sqr': []}
@@ -443,6 +468,12 @@ def main():
     p.add_argument('--points', action='store_true', help='B / A per point as well (with both arms\' routes)')
     p.add_argument('--norm-max', type=int, default=32768, help='compare cycles up to this an; 0: time everywhere')
     p.set_defaults(fn=report)
+    p = sub.add_parser('pinned', help='run one probe command pinned under both locks')
+    p.add_argument('--cpu', type=int, default=3)
+    p.add_argument('--cool', type=float, default=50)
+    p.add_argument('--no-pin', action='store_true')
+    p.add_argument('cmd', nargs=argparse.REMAINDER)
+    p.set_defaults(fn=pinned)
     p = sub.add_parser('strat')
     p.add_argument('arm')
     p.set_defaults(fn=strat)

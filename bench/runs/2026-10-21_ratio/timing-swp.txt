@@ -1,0 +1,19 @@
+clock pin 4.55 GHz on cpus 3,19
+lib  len   512 span   2048     265.6 ns/pass    8.30 ns/group    37.4 cycles/group @4.50
+swp  len   512 span   2048     286.2 ns/pass    8.95 ns/group    40.3 cycles/group @4.50
+flib len   512 span   2048     222.8 ns/pass    6.96 ns/group    31.3 cycles/group @4.50
+flib len  4096 span  16384    2806.6 ns/pass   10.96 ns/group    49.3 cycles/group @4.50
+swp  len  4096 span  16384    3855.6 ns/pass   15.06 ns/group    67.8 cycles/group @4.50
+lib  len  4096 span  16384    2788.8 ns/pass   10.89 ns/group    49.0 cycles/group @4.50
+lib  len   512 span   2048     266.2 ns/pass    8.32 ns/group    37.4 cycles/group @4.50
+swp  len   512 span   2048     285.9 ns/pass    8.94 ns/group    40.2 cycles/group @4.50
+flib len   512 span   2048     227.5 ns/pass    7.11 ns/group    32.0 cycles/group @4.50
+flib len  4096 span  16384    2798.4 ns/pass   10.93 ns/group    49.2 cycles/group @4.50
+swp  len  4096 span  16384    2945.3 ns/pass   11.51 ns/group    51.8 cycles/group @4.50
+lib  len  4096 span  16384    2790.6 ns/pass   10.90 ns/group    49.1 cycles/group @4.50
+lib  len   512 span   2048     265.9 ns/pass    8.31 ns/group    37.4 cycles/group @4.50
+swp  len   512 span   2048     289.4 ns/pass    9.04 ns/group    40.7 cycles/group @4.50
+flib len   512 span   2048     222.2 ns/pass    6.94 ns/group    31.2 cycles/group @4.50
+flib len  4096 span  16384    2802.8 ns/pass   10.95 ns/group    49.3 cycles/group @4.50
+swp  len  4096 span  16384    2954.7 ns/pass   11.54 ns/group    51.9 cycles/group @4.50
+lib  len  4096 span  16384    2786.2 ns/pass   10.88 ns/group    49.0 cycles/group @4.50

@@ -16,6 +16,7 @@
     python3 -B bench/ab/ab.py run base new --set strat   # 分层 142 点，约 36 秒，用于快速检查
     python3 -B bench/ab/ab.py report build/ab/runs/<目录> [--quiet] [--points]   # --points：逐点的 B/A 和两臂路由
     python3 -B bench/ab/ab.py run base new --set <点集.tsv> --points             # 自定点集（格式同 req_all.tsv）
+    python3 -B bench/ab/ab.py pinned -- <命令> ...         # 一个探针命令，按 run 的条件：两把锁、锁频、冷却后开始，CPU 3
     python3 -B bench/ab/ab.py strat <arm>                # 调优表变了以后重新生成两个点集
 
 arm 和每次运行的原始输出都放在 `build/ab/`，不入库。驱动二进制不保留。

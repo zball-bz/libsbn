@@ -1,0 +1,34 @@
+clock pin 4.55 GHz on cpus 3,19
+== lib
+lib  len   512 span   2048     265.9 ns/pass    8.31 ns/group    37.4 cycles/group @4.50
+  cycles                                                                          6731361536
+  instructions                                                                   25787411574
+  de_no_dispatch_per_slot.backend_stalls                                         24906412186
+  de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall                  2647839813
+  de_dispatch_stall_cycle_dynamic_tokens_part1.store_queue_rsrc_stall              162583729
+  de_dispatch_stall_cycle_dynamic_tokens_part1.load_queue_rsrc_stall                  181226
+  de_dispatch_stall_cycle_dynamic_tokens_part2.retq                                  1087160
+  de_dispatch_stall_cycle_dynamic_tokens_part2.al_tokens                              857731
+  de_dispatch_stall_cycle_dynamic_tokens_part2.ag_tokens                             1209526
+== 1
+1    len   512 span   2048     257.2 ns/pass    8.04 ns/group    36.2 cycles/group @4.50
+  cycles                                                                          6728200744
+  instructions                                                                   26915976407
+  de_no_dispatch_per_slot.backend_stalls                                         23501919349
+  de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall                  2458023941
+  de_dispatch_stall_cycle_dynamic_tokens_part1.store_queue_rsrc_stall              149536933
+  de_dispatch_stall_cycle_dynamic_tokens_part1.load_queue_rsrc_stall                   86593
+  de_dispatch_stall_cycle_dynamic_tokens_part2.retq                                  7180956
+  de_dispatch_stall_cycle_dynamic_tokens_part2.al_tokens                             1024444
+  de_dispatch_stall_cycle_dynamic_tokens_part2.ag_tokens                            16549840
+== 7
+7    len   512 span   2048     338.1 ns/pass   10.57 ns/group    47.5 cycles/group @4.50
+  cycles                                                                          6755857044
+  instructions                                                                   21782645533
+  de_no_dispatch_per_slot.backend_stalls                                         29593841346
+  de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall                   865693177
+  de_dispatch_stall_cycle_dynamic_tokens_part1.store_queue_rsrc_stall              232665776
+  de_dispatch_stall_cycle_dynamic_tokens_part1.load_queue_rsrc_stall                   48076
+  de_dispatch_stall_cycle_dynamic_tokens_part2.retq                               2931119807
+  de_dispatch_stall_cycle_dynamic_tokens_part2.al_tokens                              907515
+  de_dispatch_stall_cycle_dynamic_tokens_part2.ag_tokens                             2072197
