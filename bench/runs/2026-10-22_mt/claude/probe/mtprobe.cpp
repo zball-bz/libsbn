@@ -7,6 +7,7 @@
 //   mtprobe wake A B GAP_US          worker on B parks on a futex; A wakes it after GAP_US idle: wake -> running
 //   mtprobe mwake A B GAP_US         the same with the worker waiting in MONITORX/MWAITX on the flag line
 //   mtprobe idle CPUS spin|mwaitx|park SECONDS   idle workers (power is sampled outside)
+//   mtprobe burn CPUS SECONDS        AVX-512 FMA load on every CPU (run under perf stat for the delivered clock)
 //   mtprobe bw CPUS BYTES read|write every CPU streams its own BYTES buffer; aggregate GB/s
 //   mtprobe handoff P C BYTES        P writes BYTES, then C reads them: C's read GB/s (data dirty in P's caches)
 //   mtprobe handoffs PCPUS CCPUS BYTES   the same for k pairs at once: aggregate read GB/s
@@ -304,6 +305,30 @@ void wake(int a, int b, int gap_us) {
     printf("idle %s on %zu cpus for %.1f s\n", how, cpus.size(), seconds);
 }
 
+std::atomic<u64> sink{0};
+
+// AVX-512 FMA load on every CPU of the set for SECONDS (8 independent chains per thread); run under perf stat
+// -e cycles,task-clock for the delivered clock.
+void burn(const std::vector<int> &cpus, double seconds) {
+    std::atomic<int> stop{0};
+    std::vector<std::thread> th;
+    for (int c : cpus)
+        th.emplace_back([&, c] {
+            pin(c);
+            __m512d a[8], m = _mm512_set1_pd(0.999999), k = _mm512_set1_pd(1e-7);
+            for (int i = 0; i < 8; ++i) a[i] = _mm512_set1_pd(1.0 + i);
+            while (!stop.load(rlx))
+                for (int r = 0; r < 4096; ++r)
+                    for (int i = 0; i < 8; ++i) a[i] = _mm512_fmadd_pd(a[i], m, k);
+            double s = 0;
+            for (int i = 0; i < 8; ++i) s += _mm512_reduce_add_pd(a[i]);
+            sink.fetch_add(u64(s), rlx);
+        });
+    usleep(unsigned(seconds * 1e6));
+    stop.store(1);
+    for (auto &t : th) t.join();
+}
+
 char *buffer(size_t bytes) {
     size_t sz = (bytes + (2u << 20) - 1) & ~size_t((2u << 20) - 1);
     char *p = static_cast<char *>(aligned_alloc(2u << 20, sz));
@@ -332,8 +357,6 @@ void write_pass(char *p, size_t bytes, u64 v) {
         _mm512_store_si512(p + i + 192, x);
     }
 }
-
-std::atomic<u64> sink{0};
 
 void bw(const std::vector<int> &cpus, size_t bytes, bool write) {
     const int k = int(cpus.size());
@@ -471,6 +494,8 @@ int main(int argc, char **argv) {
         mwake(atoi(argv[2]), atoi(argv[3]), atoi(argv[4]));
     else if (argc >= 5 && !strcmp(argv[1], "idle"))
         idle(cpulist(argv[2]), argv[3], atof(argv[4]));
+    else if (argc >= 4 && !strcmp(argv[1], "burn"))
+        burn(cpulist(argv[2]), atof(argv[3]));
     else if (argc >= 5 && !strcmp(argv[1], "bw"))
         bw(cpulist(argv[2]), size_t(atof(argv[3])), !strcmp(argv[4], "write"));
     else if (argc >= 5 && !strcmp(argv[1], "handoffs"))

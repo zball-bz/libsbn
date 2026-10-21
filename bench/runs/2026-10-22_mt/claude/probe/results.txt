@@ -115,3 +115,24 @@ mwaitx 9-15    PPT median 21.0 W (min 19.1, max 22.0), Tctl after 44.0 C
 park 9-15      PPT median 18.0 W (min 18.0, max 18.1), Tctl after 42.4 C
 spin 9-15      PPT median 53.1 W (min 36.0, max 56.0), Tctl after 69.2 C
 mwaitx 9-15    PPT median 21.1 W (min 20.0, max 22.0), Tctl after 44.2 C
+
+## burn (AVX-512 FMA, 8 independent chains per thread, 1.5 s, under perf stat -e cycles,task-clock; GHz = cycles / task-clock
+## summed over the threads; pinrun.py pins the set + siblings at 4.55 GHz; fans level 2)
+w1 CPU 12                    4.432 GHz
+w1 CPU 3                     4.492 GHz
+w2 12,13 (CCD1)              4.446 GHz
+w2 2,3 (CCD0)                4.480 GHz
+w4 12-15 (CCD1)              4.404 GHz
+w4 2-5 (CCD0)                4.484 GHz
+w8 8-15 (CCD1)               4.318 GHz
+w8 0-7 (CCD0)                4.507 GHz
+w16                          4.388 GHz
+# repeats
+w8 8-15 (CCD1) #1            4.347 GHz
+w8 0-7 (CCD0) #1             4.504 GHz
+w4 12-15 (CCD1) #1           4.409 GHz
+w4 2-5 (CCD0) #1             4.487 GHz
+w8 8-15 (CCD1) #2            4.321 GHz
+w8 0-7 (CCD0) #2             4.506 GHz
+w4 12-15 (CCD1) #2           4.400 GHz
+w4 2-5 (CCD0) #2             4.486 GHz
