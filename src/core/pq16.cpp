@@ -129,7 +129,9 @@ template<unsigned B,bool S>[[gnu::noinline]] static bool multiply_variable(uint6
     const unsigned M=t.shape.radix;if(M!=1&&M!=3&&M!=5&&M!=7)return false;
     return vx_multiply<B,S>(r,a,an,b,bn,t,f,cyclic);
 }
-// wide codec dispatch: bits 17..20 unsigned or balanced, 16-bit balanced (large band); 21-bit measured out of the envelope (2026-09-09)
+// wide codec dispatch: bits 17..19 unsigned or balanced, 20-bit balanced, 16-bit balanced (large band); 21-bit measured out
+// of the envelope (2026-09-09). 20-bit unsigned has no admitted shape (v3 allowed M1 512, which the envelope sweep does not
+// admit), so it is not instantiated (2026-10-21: -62 KB).
 static bool multiply_wide(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const Tables &t,frame &f){
     const bool s=t.shape.balanced;
     switch(t.shape.bits){
@@ -137,7 +139,7 @@ static bool multiply_wide(uint64_t *r,const uint64_t *a,size_t an,const uint64_t
         case 17:return s?multiply_variable<17,true>(r,a,an,b,bn,*t.ct,f,false):multiply_variable<17,false>(r,a,an,b,bn,*t.ct,f,false);
         case 18:return s?multiply_variable<18,true>(r,a,an,b,bn,*t.ct,f,false):multiply_variable<18,false>(r,a,an,b,bn,*t.ct,f,false);
         case 19:return s?multiply_variable<19,true>(r,a,an,b,bn,*t.ct,f,false):multiply_variable<19,false>(r,a,an,b,bn,*t.ct,f,false);
-        case 20:return s?multiply_variable<20,true>(r,a,an,b,bn,*t.ct,f,false):multiply_variable<20,false>(r,a,an,b,bn,*t.ct,f,false);}
+        case 20:return s&&multiply_variable<20,true>(r,a,an,b,bn,*t.ct,f,false);}
     return false;
 }
 void multiply(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const Tables &tables,frame &space) noexcept {
@@ -167,7 +169,7 @@ bool supported(Shape s,size_t an,size_t bn,unsigned workers) noexcept {
 // spectrum, no prefix or tail mode). The same prepared tables serve the linear product.
 static unsigned wide_cyclic_cap(Shape s) noexcept {
     if(s.balanced)return cyclic_balanced_cap(s.bits,s.radix);
-    return s.bits==17?32768:s.bits==18?(s.radix==5?5120:8192):s.bits==19?2048:s.bits==20&&s.radix==1?512:0;
+    return s.bits==17?32768:s.bits==18?(s.radix==5?5120:8192):s.bits==19?2048:0;   // 20-bit unsigned: none (multiply_wide)
 }
 // v4 (2026-10-20): v3 also bounded the shorter operand (below 9/16 of the ring, 10/16 for balanced
 // 16-bit, half for large PFA), a numerical margin, not a code limit: the emit sizes its bias by the
@@ -203,7 +205,8 @@ void cyclic_multiply(uint64_t *out,const uint64_t *a,size_t an,const uint64_t *b
     }else if(s.bits>16||s.balanced){
 #define WIDE_CYCLE(B) case B:ok=s.balanced?cyclic_wide<B,true>(out,a,an,b,bn,t,f):cyclic_wide<B,false>(out,a,an,b,bn,t,f);break
         // 16-bit digits reach this branch only balanced (an unsigned 16-bit ring is the classic or CT path above)
-        switch(s.bits){case 16:ok=cyclic_wide<16,true>(out,a,an,b,bn,t,f);break;WIDE_CYCLE(17);WIDE_CYCLE(18);WIDE_CYCLE(19);WIDE_CYCLE(20);}
+        switch(s.bits){case 16:ok=cyclic_wide<16,true>(out,a,an,b,bn,t,f);break;WIDE_CYCLE(17);WIDE_CYCLE(18);WIDE_CYCLE(19);
+            case 20:ok=s.balanced&&cyclic_wide<20,true>(out,a,an,b,bn,t,f);break;}
 #undef WIDE_CYCLE
     }else{
         frame_scope mark(f);const uint32_t n=s.branch,M=s.radix;
