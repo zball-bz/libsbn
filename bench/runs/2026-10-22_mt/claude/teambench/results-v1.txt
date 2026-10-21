@@ -1,0 +1,18 @@
+# teambench v1 (2026-10-22 ~05:30): the join polls every worker's ack line together (team::wait_all) instead of one
+# by one; a fourth barrier kind "flat" (every rank stores its own arrive line and polls all of them) was tried and
+# removed. pinrun.py on 12,13,14,15,8,9,10,11 (both locks, 4.55 GHz, awake latency); two passes.
+hot empty region  w= 2: median 124 ns, min 119 ns (20 x 1000)   | pass 2: 104 / 103
+hot empty region  w= 4: median 141 ns, min 139 ns (20 x 1000)   | pass 2: 148 / 145
+hot empty region  w= 8: median 215 ns, min 210 ns (20 x 1000)   | pass 2: 219 / 216   (v0: 228 / 224)
+barrier central       w= 2: median 36 ns  | 36
+barrier central       w= 4: median 97 ns  | 107
+barrier central       w= 8: median 173 ns | 183
+barrier gather        w= 2: median 96 ns  | 95
+barrier gather        w= 4: median 141 ns | 139
+barrier gather        w= 8: median 199 ns | 200
+barrier dissemination w= 2: median 53 ns  | 53
+barrier dissemination w= 4: median 117 ns | 120
+barrier dissemination w= 8: median 186 ns | 186
+barrier flat          w= 2: median 41 ns  | 41
+barrier flat          w= 4: median 122 ns | 122
+barrier flat          w= 8: median 387 ns | 390   (rejected)

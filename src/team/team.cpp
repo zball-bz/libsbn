@@ -133,7 +133,7 @@ void team::run(unsigned w, team_fn fn, void *ctx) noexcept {
     rank[0].epoch = e;
     rank[0].index = 0;
     fn(ctx, 0, w);
-    for (unsigned r = 1; r < w; ++r) wait_at_least(ack[r].v, e);
+    wait_all(ack, 1, w, e);
 }
 
 size_t team_storage_bytes(const team_options &o) noexcept {

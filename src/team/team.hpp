@@ -131,6 +131,23 @@ public:
         }
     }
 
+    // Wait until flags[lo .. hi) all reach v, polling them together (independent loads: one poll costs about one line
+    // transfer however many there are; the join of a region). The same backoff as wait_at_least. (A barrier where
+    // every rank polls every rank's line this way costs 387 ns at width 8 against 173-183 for central: eight readers
+    // of eight lines; teambench results-v1.txt.)
+    static void wait_all(const detail::team_flag *flags, unsigned lo, unsigned hi, uint64_t v) noexcept {
+        for (unsigned i = 0;; ++i) {
+            uint64_t least = ~uint64_t(0);
+            for (unsigned q = lo; q < hi; ++q) {
+                const uint64_t x = flags[q].v.load(std::memory_order_acquire);
+                least = x < least ? x : least;
+            }
+            if (least >= v) return;
+            if (i >= 4096) _mm_pause();
+            if (i >= (1u << 20)) yield();
+        }
+    }
+
     // Spin (pause after the first 4096 polls); past ~2^20 polls (around a millisecond) yield the CPU each poll, so a
     // rank that shares its CPU with another (a caller off cpus[0], an oversubscribed machine) still gets to run.
     static void wait_at_least(const std::atomic<uint64_t> &x, uint64_t v) noexcept {
