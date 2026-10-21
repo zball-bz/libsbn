@@ -11,6 +11,8 @@
 //   mtprobe burn-int|burn-ymm CPUS SECONDS   the same with integer multiply-adds or 256-bit FMA
 //   mtprobe bw CPUS BYTES read|write every CPU streams its own BYTES buffer; aggregate GB/s
 //   mtprobe handoff P C BYTES        P writes BYTES, then C reads them: C's read GB/s (data dirty in P's caches)
+//   mtprobe interleave CPUS CHUNK TOTAL   threads rewrite chunks dealt round robin (or contiguous shares)
+//   mtprobe handoffm P C BYTES       read / overwrite in place / copy into its own buffer, after P wrote it
 //   mtprobe handoffs PCPUS CCPUS BYTES   the same for k pairs at once: aggregate read GB/s
 #include <immintrin.h>
 #include <linux/futex.h>
@@ -431,6 +433,76 @@ void bw(const std::vector<int> &cpus, size_t bytes, bool write) {
            bytes >> 10, double(bytes) * passes * k / worst, double(bytes) * passes / worst);
 }
 
+// The consumer's three ways of taking over data the producer just wrote: read it, overwrite it in place (RFO of
+// lines modified in the producer's cache), or read it and write a copy into its own buffer (lines it owns).
+void handoff_modes(int prod, int cons, size_t bytes) {
+    char *p = buffer(bytes), *own = buffer(bytes);
+    const int n = std::max(8, int((size_t(128) << 20) / bytes));
+    Line req, resp;
+    std::vector<double> t[3];
+    std::thread tp([&] {
+        pin(prod);
+        for (int i = 0; i < 3 * n; ++i) {
+            while (req.v.load(acq) != u64(i + 1)) {
+            }
+            write_pass(p, bytes, i);
+            resp.v.store(i + 1, rel);
+        }
+    });
+    pin(cons);
+    for (int i = 0; i < 3 * n; ++i) {
+        req.v.store(i + 1, rel);
+        while (resp.v.load(acq) != u64(i + 1)) {
+        }
+        const int mode = i % 3;
+        double t0 = now_ns();
+        if (mode == 0) sink.fetch_add(read_pass(p, bytes), rlx);
+        else if (mode == 1) write_pass(p, bytes, i);
+        else {
+            for (size_t k = 0; k < bytes; k += 64) _mm512_store_si512(own + k, _mm512_load_si512(p + k));
+        }
+        t[mode].push_back(now_ns() - t0);
+    }
+    tp.join();
+    const char *names[] = {"read", "overwrite in place", "copy to own buffer"};
+    for (int m = 0; m < 3; ++m) {
+        std::sort(t[m].begin() + 1, t[m].end());
+        printf("handoff %2d -> %2d %8zu KiB %-20s %6.1f GB/s (median of %d)\n", prod, cons, bytes >> 10, names[m],
+               double(bytes) / t[m][1 + (t[m].size() - 1) / 2], n - 1);
+    }
+    free(p);
+    free(own);
+}
+
+// k threads rewrite their share of one buffer of TOTAL bytes 200 times: chunks of CHUNK bytes dealt round robin
+// (rank r writes chunks r, r + k, ...), or one contiguous block each (CHUNK = TOTAL / k). Per-thread write rate.
+void interleave(const std::vector<int> &cpus, size_t chunk, size_t total) {
+    const int k = int(cpus.size());
+    char *p = buffer(total);
+    std::atomic<int> ready{0}, go{0};
+    std::vector<double> t(k);
+    std::vector<std::thread> th;
+    for (int w = 0; w < k; ++w)
+        th.emplace_back([&, w] {
+            pin(cpus[w]);
+            ready.fetch_add(1);
+            while (!go.load(acq)) {
+            }
+            double t0 = now_ns();
+            for (int rep = 0; rep < 200; ++rep)
+                for (size_t c = size_t(w) * chunk; c < total; c += size_t(k) * chunk) write_pass(p + c, chunk, rep);
+            t[w] = now_ns() - t0;
+        });
+    while (ready.load(acq) != k) {
+    }
+    go.store(1, rel);
+    for (auto &x : th) x.join();
+    const double worst = *std::max_element(t.begin(), t.end());
+    printf("interleave k=%d chunk %6zu B of %zu KiB: %.1f GB/s per thread (slowest)\n", k, chunk, total >> 10,
+           double(total / k) * 200 / worst);
+    free(p);
+}
+
 void handoff(int prod, int cons, size_t bytes) {
     char *p = buffer(bytes);
     const int n = std::max(8, int((size_t(256) << 20) / bytes));
@@ -537,6 +609,10 @@ int main(int argc, char **argv) {
         burn(cpulist(argv[2]), atof(argv[3]));
     else if (argc >= 5 && !strcmp(argv[1], "bw"))
         bw(cpulist(argv[2]), size_t(atof(argv[3])), !strcmp(argv[4], "write"));
+    else if (argc >= 5 && !strcmp(argv[1], "interleave"))
+        interleave(cpulist(argv[2]), size_t(atof(argv[3])), size_t(atof(argv[4])));
+    else if (argc >= 5 && !strcmp(argv[1], "handoffm"))
+        handoff_modes(atoi(argv[2]), atoi(argv[3]), size_t(atof(argv[4])));
     else if (argc >= 5 && !strcmp(argv[1], "handoffs"))
         handoff_group(cpulist(argv[2]), cpulist(argv[3]), size_t(atof(argv[4])));
     else if (argc >= 5 && !strcmp(argv[1], "handoff"))

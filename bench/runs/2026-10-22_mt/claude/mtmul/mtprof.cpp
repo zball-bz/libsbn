@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Phase profile of PQ16 products on a team: link with a pq16.cpp object built with -DSBN4_MT_PROFILE (before
+// libsbn4.a). Per width, the median over 200 products of each rank's phase times (rdtsc stamps of mt.hpp).
+//
+//   mtprof CPUS N [sqr]
+#include "core/pq16.hpp"
+#include "team/team.hpp"
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <sched.h>
+#include <string>
+#include <unistd.h>
+#include <vector>
+#include <x86intrin.h>
+
+extern "C" {
+uint64_t sbn4_mt_stamp[64][16];
+int sbn4_mt_mode;
+}
+using sbn4::core::limb;
+using sbn4::core::pq16_shape;
+
+namespace {
+
+std::vector<int> cpulist(const char *s) {
+    std::vector<int> out;
+    std::string str(s);
+    size_t i = 0;
+    while (i < str.size()) {
+        size_t j = str.find(',', i);
+        std::string part = str.substr(i, j == std::string::npos ? std::string::npos : j - i);
+        size_t d = part.find('-');
+        int lo = atoi(part.c_str()), hi = d == std::string::npos ? lo : atoi(part.c_str() + d + 1);
+        for (int c = lo; c <= hi; ++c) out.push_back(c);
+        if (j == std::string::npos) break;
+        i = j + 1;
+    }
+    return out;
+}
+
+double calibrate() {
+    timespec a, b;
+    clock_gettime(CLOCK_MONOTONIC_RAW, &a);
+    const uint64_t c0 = __rdtsc();
+    usleep(20000);
+    clock_gettime(CLOCK_MONOTONIC_RAW, &b);
+    return double(__rdtsc() - c0) / double((b.tv_sec - a.tv_sec) * 1000000000ll + (b.tv_nsec - a.tv_nsec));
+}
+
+size_t largest(pq16_shape s) {
+    size_t lo = 0, hi = s.nfull;
+    while (lo < hi) {
+        const size_t mid = (lo + hi + 1) / 2;
+        if (sbn4::core::pq16_supported(s, mid, mid)) lo = mid;
+        else hi = mid - 1;
+    }
+    return lo;
+}
+
+}  // namespace
+
+int main(int argc, char **argv) {
+    if (argc < 3) return 2;
+    const std::vector<int> cpus = cpulist(argv[1]);
+    const unsigned N = unsigned(atoi(argv[2]));
+    const bool square = argc > 3;
+    cpu_set_t self;
+    CPU_ZERO(&self);
+    CPU_SET(cpus[0], &self);
+    sched_setaffinity(0, sizeof self, &self);
+    const double f = calibrate();
+    sbn4::team_options o;
+    o.cpus = cpus.data();
+    o.width = unsigned(cpus.size());
+    std::vector<uint8_t> store(sbn4::team_storage_bytes(o));
+    sbn4::team *tm = nullptr;
+    if (!sbn4::team_prepare(&tm, o, store.data(), store.size()).ok()) return 2;
+    const pq16_shape s{N, N, 1, false, sbn4::core::pq16::Recipe::CooleyTukeyPQ, 16, true};
+    const size_t n = largest(s);
+    void *tbase = std::aligned_alloc(4096, (sbn4::core::pq16_table_bytes(s) + (1 << 16) + 4095) / 4096 * 4096);
+    sbn4::frame tf(tbase, sbn4::core::pq16_table_bytes(s) + (1 << 16));
+    const auto *t = sbn4::core::pq16_prepare(tf, s);
+    std::vector<limb> a(n), b(n), r(2 * n);
+    for (size_t i = 0; i < n; ++i) a[i] = 0x9e3779b97f4a7c15ull * (i + 1), b[i] = 0xbf58476d1ce4e5b9ull * (i + 3);
+    const limb *bp = square ? a.data() : b.data();
+    std::vector<uint8_t> scratch(sbn4::core::pq16_team_scratch_bytes(s, n, n, 8));
+    // stamps (mt.hpp): 2k at the start of phase k, 2k + 1 after its barrier (k = 0..3), 9 after the emit, 10 after the
+    // input (rows); a skipped phase leaves 2k + 1 at zero
+    const char *names[] = {"in+st0", "stage0", "units", "istage0", "emit"};
+    for (unsigned w = 1; w <= o.width; w *= 2) {
+        std::vector<std::vector<std::vector<double>>> d(w, std::vector<std::vector<double>>(6));
+        std::vector<double> whole;
+        for (int i = 0; i < 230; ++i) {
+            for (auto &row : sbn4_mt_stamp)
+                for (auto &x : row) x = 0;
+            const uint64_t t0 = __rdtsc();
+            if (!sbn4::core::mul_pq16_team(r.data(), a.data(), n, bp, n, *t, scratch.data(), scratch.size(), tm, w)) break;
+            const uint64_t t1 = __rdtsc();
+            if (i < 30) continue;
+            whole.push_back(double(t1 - t0) / f);
+            for (unsigned k = 0; k < w; ++k) {
+                const uint64_t *st = sbn4_mt_stamp[k];
+                auto span = [&](int x0, int x1) { return st[x0] && st[x1] ? double(st[x1] - st[x0]) / f : 0.0; };
+                d[k][0].push_back(span(0, 1));
+                d[k][1].push_back(span(2, 3));
+                d[k][2].push_back(span(4, 5));
+                d[k][3].push_back(span(6, 7));
+                d[k][4].push_back(st[7] ? span(7, 9) : span(5, 9));
+                d[k][5].push_back(span(0, 10));
+            }
+        }
+        if (whole.empty()) continue;
+        auto med = [](std::vector<double> v) {
+            std::sort(v.begin(), v.end());
+            return v[v.size() / 2];
+        };
+        std::printf("N %u %s n %zu W%u: whole %.1f us (median of 200; phases include their barrier wait)\n", N,
+                    square ? "sqr" : "mul", n, w, med(whole) / 1e3);
+        for (unsigned k = 0; k < w; ++k) {
+            std::printf("  rank %u:", k);
+            for (int ph = 0; ph < 5; ++ph) std::printf(" %s %.2f", names[ph], med(d[k][ph]) / 1e3);
+            if (med(d[k][5]) > 0) std::printf(" | input alone %.2f", med(d[k][5]) / 1e3);
+            std::printf(" us\n");
+        }
+    }
+    sbn4::team_destroy(tm);
+    std::free(tbase);
+    return 0;
+}

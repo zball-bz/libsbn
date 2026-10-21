@@ -446,7 +446,11 @@ static bool team_split(const pq16::Tables &t) noexcept {
 
 bool mul_pq16_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &t, void *scratch,
                    size_t scratch_bytes, team *tm, unsigned width) noexcept {
+#ifdef SBN4_MT_PROFILE
+    if (width < 1 || !team_split(t)) return false;
+#else
     if (width < 2 || !team_split(t)) return false;
+#endif
     frame space(scratch, scratch_bytes);
     bool ran = false, ok = false;
 #define PQ16_VX_TEAM(B, S) pq16::vx_multiply_team<B, S>(r, a, an, b, bn, *t.ct, space, false, tm, width, ok)
@@ -456,8 +460,15 @@ bool mul_pq16_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn, 
     return ran;
 }
 
+size_t pq16_team_scratch_bytes(pq16_shape s, size_t an, size_t bn, unsigned width) noexcept {
+    const size_t serial = pq16_scratch_bytes(s, an, bn);
+    if (width < 2 || s.radix != 1 || !(s.bits > 16 || s.balanced) || s.recipe != pq16::Recipe::CooleyTukeyPQ) return serial;
+    return serial + pq16::mt_rows_bytes(s.branch, width);
+}
+
 size_t pq16_mt_check_bytes(pq16_shape s, size_t an, size_t bn) noexcept {
-    return 2 * pq16_scratch_bytes(s, an, bn) + 8 * (an + bn) + 32 * size_t(s.nfull) + 1024;
+    return pq16_scratch_bytes(s, an, bn) + pq16_team_scratch_bytes(s, an, bn, 8) + pq16::mt_rows_bytes(s.branch, 2) +
+           8 * (an + bn) + 16 * size_t(s.nfull) + 1024;
 }
 
 unsigned pq16_mt_check(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &t,
@@ -471,6 +482,28 @@ unsigned pq16_mt_check(limb *r, const limb *a, size_t an, const limb *b, size_t 
 #undef PQ16_VX_CHECK
     return ran ? bad : 16;
 }
+unsigned pq16_team_mode(const pq16::Tables &t, size_t an, size_t bn, void *scratch, size_t scratch_bytes,
+                        unsigned width) noexcept {
+    if (!team_split(t)) return 0;
+    bool ran = false;
+    unsigned mode = 0;
+#define PQ16_VX_MODE(B, S) ((mode = unsigned(pq16::vx_mt_mode_for<B, S>(*t.ct, an, bn, scratch, scratch_bytes, width))), true)
+    PQ16_VX_DISPATCH(PQ16_VX_MODE)
+#undef PQ16_VX_MODE
+    return ran ? mode : 0;
+}
+#ifdef SBN4_MT_PROFILE
+bool pq16_phase_bench(const limb *a, size_t an, const pq16::Tables &t, void *scratch, size_t scratch_bytes, team *tm,
+                      unsigned width, unsigned reps, unsigned phase) noexcept {
+    if (!team_split(t)) return false;
+    frame space(scratch, scratch_bytes);
+    bool ran = false;
+#define PQ16_VX_PH(B, S) pq16::vx_mt_phase_bench<B, S>(a, an, *t.ct, space, tm, width, reps, phase)
+    PQ16_VX_DISPATCH(PQ16_VX_PH)
+#undef PQ16_VX_PH
+    return ran;
+}
+#endif
 #undef PQ16_VX_DISPATCH
 
 }  // namespace sbn4::core

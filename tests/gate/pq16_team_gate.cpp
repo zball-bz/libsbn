@@ -54,7 +54,7 @@ size_t largest(pq16_shape s) {
     return lo;
 }
 
-unsigned checked_products = 0, team_products = 0, no_split = 0;
+unsigned checked_products = 0, team_products = 0, no_split = 0, modes[4] = {};
 
 void product(pq16_shape s, const sbn4::core::pq16::Tables *t, size_t an, size_t bn, bool square, unsigned pattern) {
     if (square) bn = an;
@@ -64,8 +64,8 @@ void product(pq16_shape s, const sbn4::core::pq16::Tables *t, size_t an, size_t 
     if (!square) fill(b.data(), bn, pattern + 1);
     const limb *bp = square ? a.data() : b.data();
     vec ref(an + bn), got(an + bn);
-    std::vector<uint8_t> scratch(sbn4::core::pq16_scratch_bytes(s, an, bn));
-    sbn4::core::mul_pq16(ref.data(), a.data(), an, bp, bn, *t, scratch.data(), scratch.size());
+    std::vector<uint8_t> scratch(sbn4::core::pq16_team_scratch_bytes(s, an, bn, 8));
+    sbn4::core::mul_pq16(ref.data(), a.data(), an, bp, bn, *t, scratch.data(), sbn4::core::pq16_scratch_bytes(s, an, bn));
     std::vector<uint8_t> big(sbn4::core::pq16_mt_check_bytes(s, an, bn));
     for (unsigned w : {2u, 4u, 8u}) {
         const unsigned bad = sbn4::core::pq16_mt_check(got.data(), a.data(), an, bp, bn, *t, big.data(), big.size(), w);
@@ -76,9 +76,17 @@ void product(pq16_shape s, const sbn4::core::pq16::Tables *t, size_t an, size_t 
         ++checked_products;
         CHECK_MSG(bad == 0 && got == ref, "check w%u N=%u bits=%u bal=%d %zu x %zu%s: mismatch mask %u\n", w, s.nfull,
                   s.bits, int(s.balanced), an, bn, square ? " sqr" : "", bad);
+        {   // with the team quote, the rows split wherever its geometry allows it (n % 1024 w == 0)
+            const unsigned mode = sbn4::core::pq16_team_mode(*t, an, bn, scratch.data(),
+                                                            sbn4::core::pq16_team_scratch_bytes(s, an, bn, w), w);
+            ++modes[mode & 3];
+            if (s.nfull % (1024 * w) == 0 && s.nfull >= 2048 * (w > 2 ? 1u : 1u) && mode != 3 && mode != 0)
+                CHECK_MSG(mode == 3, "w%u N=%u bits=%u: split mode %u, rows expected\n", w, s.nfull, s.bits, mode);
+        }
         if (w <= 8 && teams[w]) {
             vec r(an + bn, 0x5a5a5a5a5a5a5a5aull);
-            if (sbn4::core::mul_pq16_team(r.data(), a.data(), an, bp, bn, *t, scratch.data(), scratch.size(), teams[w], w)) {
+            if (sbn4::core::mul_pq16_team(r.data(), a.data(), an, bp, bn, *t, scratch.data(),
+                                          sbn4::core::pq16_team_scratch_bytes(s, an, bn, w), teams[w], w)) {
                 ++team_products;
                 CHECK_MSG(r == ref, "team w%u N=%u bits=%u bal=%d %zu x %zu%s differs from mul_pq16\n", w, s.nfull, s.bits,
                           int(s.balanced), an, bn, square ? " sqr" : "");
@@ -128,7 +136,8 @@ int main() {
     for (auto *t : teams) sbn4::team_destroy(t);
     CHECK(shapes >= 20);
     std::printf("pq16_team_gate: %u shapes, %u split products checked phase by phase, %u team products, %u without a "
-                "split, %.2f s\n",
-                shapes, checked_products, team_products, no_split, gate::seconds() - t0);
+                "split; team modes: quarters %u, shared %u, rows %u; %.2f s\n",
+                shapes, checked_products, team_products, no_split, modes[1], modes[2], modes[3], gate::seconds() - t0);
+    CHECK(modes[3] > 0);
     return gate::finish("pq16_team_gate");
 }

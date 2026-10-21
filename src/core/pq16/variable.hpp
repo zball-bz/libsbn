@@ -205,13 +205,18 @@ static inline bool vx_close_signed(const vx_target &t,q_chain *ch,unsigned front
     for(unsigned f=F+2;f<fronts;++f)if(trailing(f))return false;
     return true;
 }
-// groups U and U + 1 (U = 0 or 2) of the 64-digit blocks at position j of the four quarters
-template<unsigned B,bool S>static inline void vx_input_pair(double *data,const uint64_t *a,size_t count,const uint64_t *tail,unsigned n,unsigned j,unsigned U,const pq16_plan &pl,uint32_t wrapped=0){
+// groups U and U + 1 (U = 0 or 2) of the 64-digit blocks at position j of the four quarters; dst[s] is where the
+// tile of point j of quarter s goes (the team's row buffers, core/pq16/mt.hpp, put the quarters elsewhere)
+template<unsigned B,bool S>static inline void vx_input_pair_to(double *const dst[4],const uint64_t *a,size_t count,const uint64_t *tail,unsigned n,unsigned j,unsigned U,const pq16_plan &pl,uint32_t wrapped=0){
     const unsigned l=n/4;const bool compact=pq16_twc(n);qcv x[4],y[4];
     for(unsigned s=0;s<4;++s){const size_t bp=(size_t(s)*l+j)*B/4+2*U*B;x[s]=vx_decode<B,S>(a,count,bp,tail,wrapped);y[s]=vx_decode<B,S>(a,count,bp+2*B,tail,wrapped);}
     qcv w1,w2,w3,w4;const auto *tw=pl.tw22[__builtin_ctz(n)]+((j/16)+U/2)*pq16_tw_step(compact);
     pq16_tw22_get(tw,compact,&w1,&w2,&w3,&w4);q_bf4(x,w1,w2);q_bf4(y,w3,w4);
-    for(unsigned s=0;s<4;++s){auto *p=data+2*size_t(s)*l+2*j+16*U;q_st(p,x[s]);q_st(p+16,y[s]);}
+    for(unsigned s=0;s<4;++s){auto *p=dst[s]+16*U;q_st(p,x[s]);q_st(p+16,y[s]);}
+}
+template<unsigned B,bool S>static inline void vx_input_pair(double *data,const uint64_t *a,size_t count,const uint64_t *tail,unsigned n,unsigned j,unsigned U,const pq16_plan &pl,uint32_t wrapped=0){
+    const unsigned l=n/4;double *const dst[4]={data+2*size_t(j),data+2*(size_t(l)+j),data+2*(2*size_t(l)+j),data+2*(3*size_t(l)+j)};
+    vx_input_pair_to<B,S>(dst,a,count,tail,n,j,U,pl,wrapped);
 }
 template<unsigned M,unsigned B,bool S=false>[[gnu::noinline]] static void vx_forward(double *data,const uint64_t *a,size_t count,const CtTables &t){
     const unsigned n=t.shape.branch;const auto *pl=t.core;
@@ -273,11 +278,16 @@ template<unsigned B,bool S>struct vx_fronts {
 // (The input pass stays fused: split the same way it costs ~12 instructions per tile in an
 // instruction-bound pass, +4-8 % per product.)
 constexpr unsigned vx_seg=64;    // points per front segment, 8 tiles (128: +1 %, 32: +1-2 % on the M = 3/5 shapes); the stage holds up to 7 fronts
-[[gnu::noinline]] static void vx_r22_out(qcv *stage,const double *data,unsigned j0,unsigned points,unsigned n,const pq16_plan &pl){
-    const unsigned len=n/4;const bool compact=pq16_twc(n);const double *tw=pl.tw22[__builtin_ctz(n)]+(j0/16)*pq16_tw_step(compact);
+// qp[s]: the tile of point j0 of quarter s (contiguous for the segment's points)
+static inline void vx_r22_out_at(qcv *stage,const double *const qp[4],unsigned j0,unsigned points,unsigned n,const pq16_plan &pl){
+    const bool compact=pq16_twc(n);const double *tw=pl.tw22[__builtin_ctz(n)]+(j0/16)*pq16_tw_step(compact);
     for(unsigned q=0;q<points;q+=16){qcv w1,w2,w3,w4;pq16_tw22_get(tw,compact,&w1,&w2,&w3,&w4);tw+=pq16_tw_step(compact);
-        for(unsigned h=0;h<2;++h){qcv x[4];for(unsigned s=0;s<4;++s)x[s]=q_ld(data+2*size_t(s)*len+2*(j0+q)+16*h);
+        for(unsigned h=0;h<2;++h){qcv x[4];for(unsigned s=0;s<4;++s)x[s]=q_ld(qp[s]+2*q+16*h);
             q_ibf4(x,h?w3:w1,h?w4:w2);for(unsigned s=0;s<4;++s)stage[s*(vx_seg/8)+q/8+h]=x[s];}}
+}
+[[gnu::noinline]] static void vx_r22_out(qcv *stage,const double *data,unsigned j0,unsigned points,unsigned n,const pq16_plan &pl){
+    const unsigned len=n/4;const double *const qp[4]={data+2*size_t(j0),data+2*(size_t(len)+j0),data+2*(2*size_t(len)+j0),data+2*(3*size_t(len)+j0)};
+    vx_r22_out_at(stage,qp,j0,points,n,pl);
 }
 template<unsigned M>[[gnu::noinline]] static void vx_radix_out(qcv *stage,const double *data,unsigned j0,unsigned points,const CtTables &t){
     const unsigned n=t.shape.branch;
