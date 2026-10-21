@@ -139,6 +139,14 @@
    "support": [
     "oracle"
    ]
+  },
+  {
+   "name": "team_gate",
+   "sources": [
+    {
+     "path": "tests/gate/team_gate.cpp"
+    }
+   ]
   }
  ]
 }

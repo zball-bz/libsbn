@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 """Explicit-manifest builder for libsbn v4 (Clang only; never discovers sources by glob).
 
-  python3 -B tools/build.py lib   [--variant native|checked|asan]
+  python3 -B tools/build.py lib   [--variant native|checked|asan|tsan]
   python3 -B tools/build.py check [--variant ...] [--only NAME ...]
 
 It takes the two v3 benchmark locks (L52, then LM) so a compile never overlaps bh
@@ -29,7 +29,8 @@ WRAPPED = ['malloc', 'calloc', 'realloc', 'free', 'aligned_alloc', 'posix_memali
 TLS_RELOCATIONS = ('TPOFF', 'TLSGD', 'TLSLD', 'DTPOFF', 'TLSDESC', 'DTPMOD')
 NO_TLS_LAYERS = {'common', 'core', 'plan'}
 VARIANTS = {'native': [], 'checked': ['-DSBN4_CHECKED=1'],
-            'asan': ['-DSBN4_CHECKED=1', '-fsanitize=address', '-fno-omit-frame-pointer']}
+            'asan': ['-DSBN4_CHECKED=1', '-fsanitize=address', '-fno-omit-frame-pointer'],
+            'tsan': ['-DSBN4_CHECKED=1', '-fsanitize=thread', '-fno-omit-frame-pointer']}
 
 
 def sha256(path):
