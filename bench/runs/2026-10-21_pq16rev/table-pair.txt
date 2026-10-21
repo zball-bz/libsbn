@@ -1,0 +1,27 @@
+alt/default over 6 processes; A/A 2 processes
+mul: alt/default 0.996 (A/A 0.999)
+     128-263    alt/default 0.997 (A/A 0.999)
+     264-512    alt/default 1.000 (A/A 1.001)
+     513-1024   alt/default 0.998 (A/A 0.996)
+    1025-2048   alt/default 0.996 (A/A 0.997)
+    2049-4096   alt/default 0.996 (A/A 1.002)
+    4097-8192   alt/default 0.997 (A/A 0.995)
+    8193-16384  alt/default 0.981 (A/A 0.995)
+   16385-32768  alt/default 0.996 (A/A 1.003)
+   32769-74368  alt/default 0.996 (A/A 1.000)
+   74369-131072 alt/default 1.002 (A/A 1.001)
+  alt slower > 3 %: 1512:1.056
+  alt faster > 3 %: 8933:0.846 9329:0.899 21247:0.940 13193:0.954 2048:0.958
+sqr: alt/default 0.996 (A/A 0.999)
+     128-263    alt/default 0.997 (A/A 1.000)
+     264-512    alt/default 0.999 (A/A 0.998)
+     513-1024   alt/default 0.996 (A/A 0.997)
+    1025-2048   alt/default 1.000 (A/A 0.998)
+    2049-4096   alt/default 1.003 (A/A 1.001)
+    4097-8192   alt/default 0.991 (A/A 0.994)
+    8193-16384  alt/default 0.984 (A/A 1.000)
+   16385-32768  alt/default 0.992 (A/A 1.002)
+   32769-74368  alt/default 0.998 (A/A 0.996)
+   74369-131072 alt/default 1.001 (A/A 1.011)
+  alt slower > 3 %: 490:1.042 1512:1.040 2896:1.035
+  alt faster > 3 %: 8933:0.853 9329:0.922 21247:0.927 412:0.956 5793:0.959 8555:0.966 4277:0.968
