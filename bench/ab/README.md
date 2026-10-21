@@ -21,6 +21,40 @@
 
 arm 和每次运行的原始输出都放在 `build/ab/`，不入库。驱动二进制不保留。
 
+## 显式 CPU 组（多核工具）
+
+旧的 `--cpu 3` 和默认单核输出保持原样；新模式使用 `--cpus`，列表顺序也是驱动的worker顺序。
+
+```sh
+python3 -B bench/ab/ab.py pinned --cpus 12-15 --plan
+python3 -B bench/ab/ab.py run base new --cpus 12,13 --driver-cpus-env --set mt.tsv --plan
+```
+
+`--plan`只读sysfs／配置／请求，不拿锁、锁频、链接或启动命令，也不创建结果目录。
+它核对online、package/die/core、SMT兄弟和L3共享域；同核的两个SMT线程会被拒绝。
+L3域作为CCD参考，原样记录die，跨L3允许但明确标识。`ready`只是静态条件通过，
+运行前仍须检查锁、温度、遥测和兄弟空闲。
+
+后续执行时，去掉`--plan`。多核驱动／探针必须已支持bh的`driver_cpus_env`协议，
+用`--driver-cpus-env`声明；环境传递`SBN_PERF_CPU`（首CPU）、`SBN_PERF_CPUS`（有序列表），
+以及`BH_CPUS/BH_THREADS`。请求的workers必须与CPU数一致，工具不改case ID或自动扩展W1请求。
+现有`req_all.tsv`仍是W1，原串行驱动也不会因此自动成为team实现。
+
+组模式用bh `freqpin.Pin`锁定所有所选核及SMT兄弟，housekeeping排除这些CPU。
+每个进程按默认50℃冷却；检查失败即停止。SMT兄弟在启动前及运行中必须没有观测到busy tick，
+缺计数、遥测故障、拓扑／频率条件变化均保存无效回执并终止。
+这不是OS独占预留；tick统计分辨率内的干扰无法被证明不存在。
+
+进程通过`taskset`绑定完整CPU组；报告只比较墙钟`ns_per_call`，`perf`聚合cycles只作诊断。
+原始Tctl、package PPT和每CPU频率写入`.tele`，条件／空闲检查／清理结果写入`.process.json`。
+Tctl/PPT是共享封装传感器，不伪装成每核温度／功耗。`run.json`明确记录`wall_ns`；
+报告拒绝失败、缺轮次、漏例、拒绝准入及未验证样本，不会只取幸存样本交集。
+
+组模式默认总预算120秒（`--max-seconds`可缩短），超时结束子进程组并恢复频率／亲和性、释放锁；
+选择能在该预算内完成的小点集。`pinned --cpus ... --out DIR -- CMD`也保存遥测与回执，
+stdout/stderr保持透传；旧单CPU `pinned`不增加这些文件。显式`--cpus 12`可作同协议的W1墙钟基线。
+说明与不计时自测见 [HARNESS-MT.md](../runs/2026-10-21_pq16redesign/codex/HARNESS-MT.md)。
+
 **能分辨多大的差别**（5 轮，A/A 实测）：
 - 整个点集：配对时标准误约 ±0.4%，不配对时 ±0.7–1.5%。
 - 单个路由类：即使两边二进制完全相同，每个进程的数据位置（物理页、ASLR）仍会让它快慢 2–3%。所以 5 轮只能分辨约 3% 的差别。

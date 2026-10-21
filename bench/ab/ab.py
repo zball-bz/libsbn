@@ -20,6 +20,9 @@ deleted after their process. --unpaired: an independent lld --shuffle-sections s
   ab.py report DIR [--band 0.02] [--points]
                                B / A per route family (rounds paired) and per size band; --points: per point too
   ab.py pinned [--cpu 3] -- CMD   one probe command under run's conditions (locks, pinned clock, cool start)
+  ab.py pinned --cpus 12-15 --plan   read-only topology / launch plan (no locks, pin, link or child)
+  ab.py run A B --cpus 12,13 --driver-cpus-env --set MT.tsv
+                               physical-core CPU set; SBN_PERF_CPUS-aware driver, wall ns/call only
   ab.py strat ARM              rewrite bench/ab/req_all.tsv from the newest mul-v4-service spec and
                                bench/ab/req_strat.tsv (a few points per route family) from ARM's routes
 
@@ -57,6 +60,7 @@ import tempfile
 import time
 from pathlib import Path
 
+sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
 import layout  # noqa: E402  the function orders, shared with tools/build.py
@@ -77,14 +81,19 @@ def sh(cmd, **kw):
 def locks():
     cfg = json.loads((ROOT / 'config/toolchain.json').read_text())
     held = []
-    for p in cfg['locks']['order']:
-        f = open(p, 'a')
-        try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            print(f'waiting for {p}', flush=True)
-            fcntl.flock(f, fcntl.LOCK_EX)
-        held.append(f)
+    try:
+        for p in cfg['locks']['order']:
+            f = open(p, 'a')
+            held.append(f)
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                print(f'waiting for {p}', flush=True)
+                fcntl.flock(f, fcntl.LOCK_EX)
+    except BaseException:
+        for f in held:
+            f.close()
+        raise
     return held
 
 
@@ -182,7 +191,7 @@ def link(armdir, order, exe):
     wrap = [f'-Wl,--wrap={w}' for w in WRAPPED] if a['wrap'] else []
     lay = [f'-Wl,--shuffle-sections=.text*={order}'] if isinstance(order, int) else \
           [f'-Wl,--symbol-ordering-file={order}', *layout.LINK_FLAGS]
-    sh(['clang++', '-fuse-ld=lld', *wrap, *[str(armdir / 'obj' / o) for o in a['objects']], str(armdir / 'libsbn4.a'),
+    sh(['taskset', '-c', '2-5', 'clang++', '-fuse-ld=lld', *wrap, *[str(armdir / 'obj' / o) for o in a['objects']], str(armdir / 'libsbn4.a'),
         *[str(armdir / e) for e in a['extra_archives']], '-pthread', '-lm', *a['link_flags'], *lay, '-o', str(exe)])
 
 
@@ -195,7 +204,227 @@ def request_file(s):
     return HERE / f'req_{s}.tsv' if s in ('strat', 'all') else Path(s)
 
 
+def load_bh_config():
+    sys.path.insert(0, '/home/dev/bigint/bh')
+    from bh import runner
+    return runner.load_config()  # create=False: --plan must not write host configuration
+
+
+def validate_requests(path, workers):
+    """Do not relabel W1 requests as MT or rewrite case identities behind the caller's back."""
+    from mt_records import parse_requests
+    return len(parse_requests(path, workers))
+
+
+def build_plan(args, cfg):
+    """Read sysfs and configuration only. Dynamic idle/cooling checks happen under the locks later."""
+    import mt_topology
+    group = getattr(args, 'cpus', None) is not None
+    cpus = mt_topology.parse_cpu_list(args.cpus) if group else [args.cpu]
+    plan = mt_topology.topology(cpus)
+    excluded = set(plan['all_siblings']) | set(cpus)
+    allowed = set(os.sched_getaffinity(0))
+    hk = [c for c in cfg.get('mt_housekeeping', []) if c in allowed and c not in excluded]
+    if not hk:
+        hk = sorted(allowed - excluded)
+    env = {'SBN_PERF_CPU': str(cpus[0])}
+    if group:
+        env.update(SBN_PERF_CPUS=plan['cpu_list'], BH_CPUS=plan['cpu_list'], BH_THREADS=str(len(cpus)))
+    pin = cfg.get('freq_pin') or {}
+    blockers = []
+    if group:
+        if not hk:
+            blockers.append('no housekeeping CPU outside the selected cores and their SMT siblings')
+        if getattr(args, 'no_pin', False) or not pin:
+            blockers.append('CPU-set execution requires bh freq_pin configuration; --no-pin is single-CPU only')
+        if len(cpus) > 1 and not getattr(args, 'driver_cpus_env', False):
+            blockers.append('declare --driver-cpus-env only for a driver/probe that honours SBN_PERF_CPUS')
+        if not math.isfinite(args.cool) or args.cool <= 0:
+            blockers.append('CPU-set execution requires a positive pre-process cooling limit')
+        khz = pin.get('mt_khz' if len(cpus) > 1 else 'w1_khz')
+        if not isinstance(khz, (int, float)) or not math.isfinite(khz) or khz <= 0:
+            blockers.append('freq_pin must specify a positive clock for this CPU set')
+        if not cfg.get('sensor') or not cfg.get('power_sensor'):
+            blockers.append('CPU-set execution requires configured Tctl and package-power sensors')
+        if not 0 < getattr(args, 'max_seconds', 120) <= 120:
+            blockers.append('--max-seconds must be positive and at most 120 in CPU-set mode')
+        if hasattr(args, 'rounds') and args.rounds <= 0:
+            blockers.append('CPU-set A/B requires at least one round')
+        outside = sorted(set(cpus) - allowed)
+        if outside:
+            blockers.append(f'timing CPUs {outside} are outside the launcher affinity; widen it for execution')
+    if hasattr(args, 'a'):
+        try:
+            points = validate_requests(request_file(args.set), len(cpus)) if group else None
+        except (OSError, ValueError) as exc:
+            points = None
+            blockers.append(str(exc))
+    else:
+        points = None
+    plan.update(schema=1, mode='cpu_set' if group else 'single',
+                metric='wall_ns' if group else 'legacy_cycles_below_norm_max',
+                housekeeping=hk, launcher_affinity=sorted(allowed), driver_env=env,
+                driver_cpus_env=bool(getattr(args, 'driver_cpus_env', False)),
+                cool_limit=args.cool, cool_timeout_s=60,
+                telemetry_hz=cfg.get('telemetry_hz', 5),
+                frequency_pin={'config': pin, 'requested_khz': pin.get('mt_khz' if len(cpus) > 1 else 'w1_khz'),
+                               'cpus': plan['all_siblings']},
+                sensors={'temperature': cfg.get('sensor'), 'power': cfg.get('power_sensor'),
+                         'scope': 'Tctl and PPT are package sensors; frequency is sampled per selected CPU'},
+                request_count=points, blockers=blockers, ready=not blockers,
+                max_seconds=getattr(args, 'max_seconds', 120),
+                pending_checks=['SMT siblings idle before and throughout every process',
+                                'topology unchanged, readable telemetry, requested frequency applied',
+                                'Tctl at or below the cooling limit before every process'],
+                side_effects='none in --plan: no locks, frequency/fan writes, linking, subprocess or result directory')
+    return plan
+
+
+def show_plan(args):
+    plan = build_plan(args, load_bh_config())
+    if hasattr(args, 'a'):
+        plan['arms'] = [str(ARMS / args.a), str(ARMS / args.b)]
+        plan['request_file'] = str(request_file(args.set))
+    else:
+        cmd = args.cmd[1:] if args.cmd[:1] == ['--'] else args.cmd
+        plan['command'] = ['taskset', '-c', plan['cpu_list'], *cmd]
+    print(json.dumps(plan, indent=2))
+
+
+def cpu_set_plan(args):
+    cfg = load_bh_config()
+    plan = build_plan(args, cfg)
+    if plan['blockers']:
+        raise ValueError('; '.join(plan['blockers']))
+    return plan, cfg
+
+
+def group_env(plan):
+    # A stale BH_CPUSET name or a caller's W1 setting must not describe the new set.
+    env = {k: v for k, v in os.environ.items()
+           if k not in ('SBN_PERF_CPU', 'SBN_PERF_CPUS', 'BH_CPUS', 'BH_THREADS', 'BH_CPUSET', 'BH_TELE')}
+    return dict(env, **plan['driver_env'])
+
+
+def run_cpu_set(args):
+    plan, cfg = cpu_set_plan(args)
+    from mt_session import MultiSession
+    from mt_records import parse_requests, validate_output, validate_run
+    from bh import freqpin, runner
+    A, B = ARMS / args.a, ARMS / args.b
+    for d in (A, B):
+        if not (d / 'arm.json').exists():
+            raise ValueError(f'no arm {d} (ab.py arm NAME)')
+    req = request_file(args.set)
+    out = Path(args.out) if args.out else ARMS / 'runs' / f'{args.a}-vs-{args.b}-mt-{time.strftime("%m%d-%H%M%S")}'
+    out.mkdir(parents=True, exist_ok=False)
+    shutil.copy2(req, out / 'requests.tsv')
+    req = (out / 'requests.tsv').resolve()
+    plan['request_count'] = validate_requests(req, len(plan['cpus']))
+    expected = parse_requests(req, len(plan['cpus']))
+    for name, d in (('a', A), ('b', B)):
+        shutil.copy2(d / 'arm.json', out / f'arm-{name}.json')
+        shutil.copy2(d / 'routes.txt', out / f'routes-{name}.txt')
+    metadata = dict(plan, status='running', rounds=args.rounds, processes=[])
+    def save():
+        (out / 'run.json').write_text(json.dumps(metadata, indent=2) + '\n')
+    save()
+    seeds = []
+    held = []
+    try:
+        held = locks()
+        with MultiSession(plan, cfg, runner, freqpin, cool) as session:
+            clock = dict(session.pin.info(), label=session.pin.label(), timing_cpus=plan['cpus'], metric='wall_ns')
+            (out / 'clock.json').write_text(json.dumps(clock) + '\n')
+            print(f'clock {clock["label"]} on cpus {clock["cpus"]}; timing {plan["cpu_list"]}, wall ns/call', flush=True)
+            names = set((A / 'symbols.txt').read_text().split()) | set((B / 'symbols.txt').read_text().split())
+            rng, t0 = random.SystemRandom(), time.monotonic()
+            # Transient executables stay in this worktree, including when TMPDIR is unset.
+            tmp_root = ROOT / 'build/tmp'
+            tmp_root.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix='ab-mt-', dir=tmp_root) as tmp:
+                for r in range(1, args.rounds + 1):
+                    seed = rng.randrange(1, 2 ** 31)
+                    order = Path(tmp) / f'order{r}.txt'
+                    if not args.unpaired:
+                        ordering(seed, names, order)
+                    for name, d in ((('a', A), ('b', B)) if r % 2 else (('b', B), ('a', A))):
+                        if args.unpaired:
+                            seed = rng.randrange(1, 2 ** 31)
+                        exe = Path(tmp) / f'{name}{r}'
+                        link(d, seed if args.unpaired else order, exe)
+                        prefix = f'{name}_{r:02d}'
+                        metadata['processes'].append(prefix + '.process.json')
+                        seeds.append({'arm': name, 'round': r, 'seed': seed, 'paired': not args.unpaired,
+                                      'cool_wait_s': None})
+                        save()
+                        cmd = ['perf', 'stat', '-x,', '-e', 'cycles,task-clock', '-o', str(out / (prefix + '.perf')),
+                               str(exe), '--run', str(req), '600']
+                        # perf's aggregate cycles remain diagnostics, never the MT denominator.
+                        result = session.run_process(cmd, group_env(plan), out / (prefix + '.out'), subprocess.STDOUT,
+                                                     out / (prefix + '.process.json'), out / (prefix + '.tele'))
+                        exe.unlink()
+                        seeds[-1]['cool_wait_s'] = result.get('cool_wait_s')
+                        save()
+                        if not result.get('valid'):
+                            raise RuntimeError(f'{prefix}: invalid CPU-set process; see its receipt')
+                        try:
+                            result['output_validation'] = validate_output(out / (prefix + '.out'), expected)
+                        except ValueError as exc:
+                            # MultiSession persists this same receipt again during cleanup.
+                            result['valid'] = False
+                            result.setdefault('reasons', []).append(f'driver records: {exc}')
+                            raise
+                    print(f'round {r}/{args.rounds} done ({time.monotonic() - t0:.0f} s)', flush=True)
+        metadata['status'] = 'complete'
+        metadata['output_validation'] = validate_run(out, metadata)
+    except BaseException as exc:
+        metadata.update(status='failed', error=f'{type(exc).__name__}: {exc}')
+        raise
+    finally:
+        for f in held:
+            f.close()
+        (out / 'seeds.json').write_text(json.dumps(seeds, indent=1) + '\n')
+        save()
+    print(f'raw output: {out}')
+    report(argparse.Namespace(dir=str(out), band=args.band, quiet=args.quiet, norm_max=0, points=args.points))
+
+
+def pinned_cpu_set(args):
+    plan, cfg = cpu_set_plan(args)
+    from mt_session import MultiSession
+    from bh import freqpin, runner
+    cmd = args.cmd[1:] if args.cmd[:1] == ['--'] else args.cmd
+    if not cmd:
+        raise ValueError('ab.py pinned --cpus LIST --driver-cpus-env -- CMD ...')
+    out = Path(args.out) if args.out else ARMS / 'runs' / f'pinned-mt-{time.strftime("%m%d-%H%M%S")}'
+    out.mkdir(parents=True, exist_ok=False)
+    metadata = dict(plan, status='running', processes=['process.json'])
+    held = []
+    try:
+        held = locks()
+        with MultiSession(plan, cfg, runner, freqpin, cool) as session:
+            clock = dict(session.pin.info(), label=session.pin.label(), timing_cpus=plan['cpus'], metric='wall_ns')
+            (out / 'clock.json').write_text(json.dumps(clock) + '\n')
+            print(f'clock {clock["label"]} on cpus {clock["cpus"]}; receipt {out}', file=sys.stderr, flush=True)
+            result = session.run_process(cmd, group_env(plan), None, None, out / 'process.json', out / 'process.tele')
+            if not result.get('valid'):
+                raise RuntimeError(f'invalid CPU-set process; see {out / "process.json"}')
+        metadata['status'] = 'complete'
+    except BaseException as exc:
+        metadata.update(status='failed', error=f'{type(exc).__name__}: {exc}')
+        raise
+    finally:
+        for f in held:
+            f.close()
+        (out / 'run.json').write_text(json.dumps(metadata, indent=2) + '\n')
+
+
 def run(args):
+    if getattr(args, 'plan', False):
+        return show_plan(args)
+    if getattr(args, 'cpus', None) is not None:
+        return run_cpu_set(args)
     A, B = ARMS / args.a, ARMS / args.b
     for d in (A, B):
         if not (d / 'arm.json').exists():
@@ -243,10 +472,12 @@ def run(args):
                                   'cool_wait_s': round(waited, 2)})
                 print(f'round {r}/{args.rounds} done ({time.monotonic() - t0:.0f} s)', flush=True)
     finally:
-        if pin:
-            pin.restore()
-        for f in held:
-            f.close()
+        try:
+            if pin:
+                pin.restore()
+        finally:
+            for f in held:
+                f.close()
     (out / 'seeds.json').write_text(json.dumps(seeds, indent=1) + '\n')
     print(f'raw output: {out}')
     report(argparse.Namespace(dir=str(out), band=args.band, quiet=args.quiet, norm_max=args.norm_max,
@@ -255,6 +486,10 @@ def run(args):
 
 def pinned(args):
     """one probe command under the timing conditions of run: both locks, the pinned clock, Tctl <= --cool"""
+    if getattr(args, 'plan', False):
+        return show_plan(args)
+    if getattr(args, 'cpus', None) is not None:
+        return pinned_cpu_set(args)
     cmd = args.cmd[1:] if args.cmd[:1] == ['--'] else args.cmd
     if not cmd:
         sys.exit('ab.py pinned [--cpu 3] [--cool 50] -- CMD ...')
@@ -270,10 +505,12 @@ def pinned(args):
         cool(args.cool)
         rc = subprocess.run(['taskset', '-c', str(args.cpu), *cmd]).returncode
     finally:
-        if pin:
-            pin.restore()
-        for f in held:
-            f.close()
+        try:
+            if pin:
+                pin.restore()
+        finally:
+            for f in held:
+                f.close()
     sys.exit(rc)
 
 
@@ -281,7 +518,7 @@ def pinned(args):
 def parse_routes(path):
     routes = {'mul': [], 'sqr': []}
     op = None
-    for line in open(path):
+    for line in Path(path).read_text().splitlines():
         m = re.match(r'(mul|sqr):', line)
         if m:
             op = m.group(1)
@@ -307,7 +544,7 @@ def family(route):
 
 def load(f):
     d = {}
-    for line in open(f):
+    for line in Path(f).read_text().splitlines():
         try:
             r = json.loads(line)
         except ValueError:
@@ -321,7 +558,7 @@ def ghz(f):
     """mean frequency of the process while it ran (perf stat cycles / task-clock), or None"""
     try:
         v = {}
-        for line in open(f):
+        for line in Path(f).read_text().splitlines():
             p = line.strip().split(',')
             if len(p) > 2:
                 try:
@@ -339,8 +576,19 @@ def gmean(xs):
 
 def report(args):
     d = Path(args.dir)
+    metadata_path = d / 'run.json'
+    metadata = json.loads(metadata_path.read_text()) if metadata_path.exists() else None
+    clock_info = json.loads((d / 'clock.json').read_text()) if (d / 'clock.json').exists() else {}
+    group = bool(metadata and metadata.get('mode') == 'cpu_set')
+    if clock_info.get('metric') == 'wall_ns' and not group:
+        raise ValueError('CPU-set clock receipt requires run.json; refusing legacy cycle normalization')
+    if group:
+        if metadata.get('metric') != 'wall_ns' or metadata.get('status') != 'complete' or not metadata.get('cpus'):
+            raise ValueError('CPU-set report requires a complete wall_ns run with a CPU set')
+        from mt_records import validate_run
+        validate_run(d, metadata)
     cases = {}
-    for line in open(d / 'requests.tsv'):
+    for line in (d / 'requests.tsv').read_text().splitlines():
         p = line.split()
         cases[p[0]] = (p[1], int(p[2]), int(p[3]))
     ra, rb = parse_routes(d / 'routes-a.txt'), parse_routes(d / 'routes-b.txt')
@@ -350,7 +598,7 @@ def report(args):
     n = min(len(A), len(B))
     GA = [ghz(f.with_suffix('.perf')) for f in sorted(d.glob('a_*.out'), key=key)][:n]
     GB = [ghz(f.with_suffix('.perf')) for f in sorted(d.glob('b_*.out'), key=key)][:n]
-    freq = all(GA) and all(GB) and args.norm_max > 0
+    freq = not group and all(GA) and all(GB) and args.norm_max > 0
 
     def ratio(r, c):   # B / A in round r: cycles up to norm_max limbs per operand, else time
         x = B[r][c] / A[r][c]
@@ -363,6 +611,9 @@ def report(args):
           f'band {args.band:.1%}')
     print(f'  a: rev {arms[0]["rev"]} library {arms[0]["library_sha256"][:16]}; '
           f'b: rev {arms[1]["rev"]} library {arms[1]["library_sha256"][:16]}')
+    if group:
+        print(f'  timing CPUs {",".join(map(str, metadata["cpus"]))}: wall ns/call; '
+              'aggregate perf cycles are diagnostic only')
     if freq:
         print(f'  process GHz a {" ".join(f"{x:.3f}" for x in GA)}; b {" ".join(f"{x:.3f}" for x in GB)}; '
               f'n <= {args.norm_max} compared in cycles, above in time')
@@ -453,7 +704,12 @@ def main():
     p.add_argument('--set', default='all')
     p.add_argument('--unpaired', action='store_true')
     p.add_argument('--out')
-    p.add_argument('--cpu', type=int, default=3)
+    cpu = p.add_mutually_exclusive_group()
+    cpu.add_argument('--cpu', type=int, default=3)
+    cpu.add_argument('--cpus', help='ordered physical-core CPU list/ranges, e.g. 12,13 or 12-15; wall time mode')
+    p.add_argument('--driver-cpus-env', action='store_true', help='driver honours SBN_PERF_CPUS (required for >1 CPU)')
+    p.add_argument('--plan', action='store_true', help='read-only topology/launch plan; no locks, pin, linking or process')
+    p.add_argument('--max-seconds', type=float, default=120, help='CPU-set session time budget, at most 120 seconds')
     p.add_argument('--band', type=float, default=0.03)
     p.add_argument('--quiet', action='store_true', help='report: only the flagged families')
     p.add_argument('--points', action='store_true', help='report: B / A per point as well')
@@ -469,7 +725,13 @@ def main():
     p.add_argument('--norm-max', type=int, default=32768, help='compare cycles up to this an; 0: time everywhere')
     p.set_defaults(fn=report)
     p = sub.add_parser('pinned', help='run one probe command pinned under both locks')
-    p.add_argument('--cpu', type=int, default=3)
+    cpu = p.add_mutually_exclusive_group()
+    cpu.add_argument('--cpu', type=int, default=3)
+    cpu.add_argument('--cpus', help='ordered physical-core CPU list/ranges; wall time mode')
+    p.add_argument('--driver-cpus-env', action='store_true', help='probe honours SBN_PERF_CPUS (required for >1 CPU)')
+    p.add_argument('--plan', action='store_true', help='read-only topology/launch plan; command may be omitted')
+    p.add_argument('--max-seconds', type=float, default=120, help='CPU-set session time budget, at most 120 seconds')
+    p.add_argument('--out', help='CPU-set telemetry/receipts directory (legacy single-CPU mode is unchanged)')
     p.add_argument('--cool', type=float, default=50)
     p.add_argument('--no-pin', action='store_true')
     p.add_argument('cmd', nargs=argparse.REMAINDER)
@@ -478,7 +740,13 @@ def main():
     p.add_argument('arm')
     p.set_defaults(fn=strat)
     args = ap.parse_args()
-    args.fn(args)
+    if getattr(args, 'cpus', None) is not None or getattr(args, 'plan', False):
+        try:
+            args.fn(args)
+        except (OSError, ValueError, RuntimeError) as exc:
+            ap.error(str(exc))
+    else:
+        args.fn(args)
 
 
 if __name__ == '__main__':
