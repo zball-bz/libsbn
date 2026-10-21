@@ -1,0 +1,172 @@
+=== mul-v4-service-1021f
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun mul-v4-service-1021f-cpu3: W1 (w1): modes fresh, 446 cases, x (1,)..(131072,), estimated timed work 4.1 s
+method budget mul-v4-service: 0 s of 120 s used by earlier specs; this spec may use 120 s (spec 120 s)
+clock pinned at pin 4.55 GHz (cpus 3,19): harness perfrun-v3
+run 48e2cc2a-14e3-4d34-a4a7-e9d85b38fbe0: W1 on cpu 3; files /home/dev/.local/share/bh/runs/48e2cc2a-14e3-4d34-a4a7-e9d85b38fbe0
+view http://dev-nucboxevox2:8711/#run=48e2cc2a-14e3-4d34-a4a7-e9d85b38fbe0
+query: 446 cases, 446 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/21 exit 0 wall 0.55 s (est 0.6, calib 1.00) T 40.25 -> 59.375 C wait 0 s points 64 timed 64
+bh: cooling, 59.5 C > 58
+p2/21 exit 0 wall 0.57 s (est 0.6, calib 1.00) T 45.75 -> 62.75 C wait 2 s points 64 timed 64
+bh: cooling, 62.8 C > 58
+p3/21 exit 0 wall 0.57 s (est 0.6, calib 1.00) T 47.0 -> 63.5 C wait 2 s points 64 timed 64
+bh: cooling, 63.5 C > 58
+p4/21 exit 0 wall 0.58 s (est 0.6, calib 1.00) T 46.75 -> 63.25 C wait 2 s points 64 timed 64
+bh: cooling, 63.2 C > 58
+p5/21 exit 0 wall 0.59 s (est 0.6, calib 1.00) T 46.875 -> 63.5 C wait 2 s points 64 timed 64
+bh: cooling, 63.5 C > 58
+p6/21 exit 0 wall 0.57 s (est 0.6, calib 1.00) T 46.75 -> 63.125 C wait 2 s points 63 timed 63
+bh: cooling, 63.1 C > 58
+p7/21 exit 0 wall 0.54 s (est 0.5, calib 1.00) T 46.875 -> 62.875 C wait 2 s points 63 timed 63
+bh: cooling, 62.9 C > 58
+p8/21 exit 0 wall 0.55 s (est 0.6, calib 1.00) T 46.5 -> 62.75 C wait 2 s points 64 timed 64
+bh: cooling, 62.8 C > 58
+p9/21 exit 0 wall 0.56 s (est 0.6, calib 1.00) T 46.5 -> 62.875 C wait 2 s points 64 timed 64
+bh: cooling, 62.9 C > 58
+p10/21 exit 0 wall 0.57 s (est 0.6, calib 1.00) T 46.125 -> 62.625 C wait 2 s points 64 timed 64
+bh: cooling, 62.8 C > 58
+p11/21 exit 0 wall 0.58 s (est 0.6, calib 1.00) T 46.125 -> 62.75 C wait 2 s points 64 timed 64
+bh: cooling, 62.8 C > 58
+p12/21 exit 0 wall 0.59 s (est 0.6, calib 1.00) T 46.375 -> 63.125 C wait 2 s points 64 timed 64
+bh: cooling, 63.1 C > 58
+p13/21 exit 0 wall 0.57 s (est 0.6, calib 1.00) T 46.25 -> 62.625 C wait 2 s points 63 timed 63
+bh: cooling, 62.6 C > 58
+p14/21 exit 0 wall 0.54 s (est 0.5, calib 1.00) T 45.875 -> 62.125 C wait 2 s points 63 timed 63
+bh: cooling, 62.1 C > 58
+p15/21 exit 0 wall 0.55 s (est 0.6, calib 1.00) T 45.875 -> 62.125 C wait 2 s points 64 timed 64
+bh: cooling, 62.1 C > 58
+p16/21 exit 0 wall 0.57 s (est 0.6, calib 1.00) T 45.75 -> 62.375 C wait 2 s points 64 timed 64
+bh: cooling, 62.4 C > 58
+p17/21 exit 0 wall 0.57 s (est 0.6, calib 1.00) T 45.875 -> 62.375 C wait 2 s points 64 timed 64
+bh: cooling, 62.4 C > 58
+p18/21 exit 0 wall 0.58 s (est 0.6, calib 1.00) T 45.625 -> 62.125 C wait 2 s points 64 timed 64
+bh: cooling, 62.1 C > 58
+p19/21 exit 0 wall 0.59 s (est 0.6, calib 1.00) T 45.875 -> 62.75 C wait 2 s points 64 timed 64
+bh: cooling, 62.8 C > 58
+p20/21 exit 0 wall 0.56 s (est 0.6, calib 1.00) T 45.875 -> 62.25 C wait 2 s points 63 timed 63
+bh: cooling, 62.2 C > 58
+p21/21 exit 0 wall 0.55 s (est 0.5, calib 1.00) T 46.0 -> 61.875 C wait 2 s points 63 timed 63
+p0 final: 0 skip records (+0 not run); 22 process files uploaded
+run 48e2cc2a-14e3-4d34-a4a7-e9d85b38fbe0 done in 52.8 s; view http://dev-nucboxevox2:8711/#run=48e2cc2a-14e3-4d34-a4a7-e9d85b38fbe0
+=== mul-v4-service-1021g
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun mul-v4-service-1021g-cpu3: W1 (w1): modes fresh, 446 cases, x (1,)..(131072,), estimated timed work 4.1 s
+method budget mul-v4-service: 53 s of 120 s used by earlier specs; this spec may use 67 s (spec 120 s)
+clock pinned at pin 4.55 GHz (cpus 3,19): harness perfrun-v3
+run 5f1f2953-c6f6-47b6-b4ef-7aed681b3f5e: W1 on cpu 3; files /home/dev/.local/share/bh/runs/5f1f2953-c6f6-47b6-b4ef-7aed681b3f5e
+view http://dev-nucboxevox2:8711/#run=5f1f2953-c6f6-47b6-b4ef-7aed681b3f5e
+query: 446 cases, 446 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+bh: cooling, 67.9 C > 58
+p1/21 exit 0 wall 0.55 s (est 0.6, calib 1.00) T 51.75 -> 65.625 C wait 10 s points 64 timed 64
+bh: cooling, 65.6 C > 58
+p2/21 exit 0 wall 0.56 s (est 0.6, calib 1.00) T 47.25 -> 63.0 C wait 2 s points 64 timed 64
+bh: cooling, 63.0 C > 58
+p3/21 exit 0 wall 0.57 s (est 0.6, calib 1.00) T 46.25 -> 62.375 C wait 2 s points 64 timed 64
+bh: cooling, 62.4 C > 58
+p4/21 exit 0 wall 0.57 s (est 0.6, calib 1.00) T 45.75 -> 62.25 C wait 2 s points 64 timed 64
+bh: cooling, 62.2 C > 58
+p5/21 exit 0 wall 0.59 s (est 0.6, calib 1.00) T 45.875 -> 62.75 C wait 2 s points 64 timed 64
+bh: cooling, 62.8 C > 58
+p6/21 exit 0 wall 0.57 s (est 0.6, calib 1.00) T 45.875 -> 62.375 C wait 2 s points 63 timed 63
+bh: cooling, 62.5 C > 58
+p7/21 exit 0 wall 0.54 s (est 0.5, calib 1.00) T 45.625 -> 61.625 C wait 2 s points 63 timed 63
+bh: cooling, 61.6 C > 58
+p8/21 exit 0 wall 0.55 s (est 0.6, calib 1.00) T 46.0 -> 62.125 C wait 2 s points 64 timed 64
+bh: cooling, 62.1 C > 58
+p9/21 exit 0 wall 0.56 s (est 0.6, calib 1.00) T 47.0 -> 62.875 C wait 2 s points 64 timed 64
+bh: cooling, 62.9 C > 58
+p10/21 exit 0 wall 0.57 s (est 0.6, calib 1.00) T 46.0 -> 62.5 C wait 2 s points 64 timed 64
+bh: cooling, 62.5 C > 58
+p11/21 exit 0 wall 0.58 s (est 0.6, calib 1.00) T 45.625 -> 62.25 C wait 2 s points 64 timed 64
+bh: cooling, 62.2 C > 58
+p12/21 exit 0 wall 0.59 s (est 0.6, calib 1.00) T 45.625 -> 62.5 C wait 2 s points 64 timed 64
+bh: cooling, 62.5 C > 58
+p13/21 exit 0 wall 0.57 s (est 0.6, calib 1.00) T 45.5 -> 62.0 C wait 2 s points 63 timed 63
+bh: cooling, 61.9 C > 58
+p14/21 exit 0 wall 0.54 s (est 0.5, calib 1.00) T 45.75 -> 61.625 C wait 2 s points 63 timed 63
+bh: cooling, 61.6 C > 58
+p15/21 exit 0 wall 0.55 s (est 0.6, calib 1.00) T 45.625 -> 62.125 C wait 2 s points 64 timed 64
+bh: cooling, 62.2 C > 58
+p16/21 exit 0 wall 0.56 s (est 0.6, calib 1.00) T 45.875 -> 62.125 C wait 2 s points 64 timed 64
+bh: cooling, 62.1 C > 58
+p17/21 exit 0 wall 0.57 s (est 0.6, calib 1.00) T 45.25 -> 61.875 C wait 2 s points 64 timed 64
+bh: cooling, 61.9 C > 58
+p18/21 exit 0 wall 0.58 s (est 0.6, calib 1.00) T 45.375 -> 62.0 C wait 2 s points 64 timed 64
+bh: cooling, 62.1 C > 58
+p19/21 exit 0 wall 0.59 s (est 0.6, calib 1.00) T 45.5 -> 62.375 C wait 2 s points 64 timed 64
+bh: cooling, 62.2 C > 58
+p20/21 exit 0 wall 0.57 s (est 0.6, calib 1.00) T 45.5 -> 62.0 C wait 2 s points 63 timed 63
+bh: cooling, 62.0 C > 58
+p21/21 exit 0 wall 0.54 s (est 0.5, calib 1.00) T 45.625 -> 61.375 C wait 2 s points 63 timed 63
+p0 final: 0 skip records (+0 not run); 22 process files uploaded
+run 5f1f2953-c6f6-47b6-b4ef-7aed681b3f5e done in 62.8 s; view http://dev-nucboxevox2:8711/#run=5f1f2953-c6f6-47b6-b4ef-7aed681b3f5e
+=== mul-gmp
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun mul-gmp-cpu3: W1 (w1): modes fresh, 223 cases, x (1,)..(131072,), estimated timed work 2.9 s
+method budget gmp:mul: 0 s of 30 s used by earlier specs; this spec may use 21 s (spec 21 s)
+clock pinned at pin 4.55 GHz (cpus 3,19): harness perfrun-v3
+run bc43736e-ad10-4f15-809c-757f6da27dd2: W1 on cpu 3; files /home/dev/.local/share/bh/runs/bc43736e-ad10-4f15-809c-757f6da27dd2
+view http://dev-nucboxevox2:8711/#run=bc43736e-ad10-4f15-809c-757f6da27dd2
+query: 223 cases, 223 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+bh: cooling, 67.4 C > 58
+p1/1 exit 0 wall 7.58 s (est 2.9, calib 2.30) T 50.875 -> 66.125 C wait 10 s points 223 timed 223
+p0 final: 0 skip records (+0 not run); 2 process files uploaded
+run bc43736e-ad10-4f15-809c-757f6da27dd2 done in 18.2 s; view http://dev-nucboxevox2:8711/#run=bc43736e-ad10-4f15-809c-757f6da27dd2
+=== sqr-gmp
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun sqr-gmp-cpu3: W1 (w1): modes fresh, 223 cases, x (1,)..(131072,), estimated timed work 2.5 s
+method budget gmp:sqr: 0 s of 30 s used by earlier specs; this spec may use 30 s (spec 30 s)
+clock pinned at pin 4.55 GHz (cpus 3,19): harness perfrun-v3
+run 89f1fdd3-7909-455c-8087-e257162abd2d: W1 on cpu 3; files /home/dev/.local/share/bh/runs/89f1fdd3-7909-455c-8087-e257162abd2d
+view http://dev-nucboxevox2:8711/#run=89f1fdd3-7909-455c-8087-e257162abd2d
+query: 223 cases, 223 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+bh: cooling, 67.4 C > 58
+p1/1 exit 0 wall 5.76 s (est 2.5, calib 2.15) T 53.5 -> 60.25 C wait 10 s points 223 timed 223
+p0 final: 0 skip records (+0 not run); 2 process files uploaded
+run 89f1fdd3-7909-455c-8087-e257162abd2d done in 16.4 s; view http://dev-nucboxevox2:8711/#run=89f1fdd3-7909-455c-8087-e257162abd2d
+=== mul-flint
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun mul-flint-cpu3: W1 (w1): modes fresh, 207 cases, x (1,)..(65536,), estimated timed work 1.5 s
+method budget flint:mul: 0 s of 30 s used by earlier specs; this spec may use 21 s (spec 21 s)
+clock pinned at pin 4.55 GHz (cpus 3,19): harness perfrun-v3
+run 38482978-82d1-4c40-8d0d-b97fea7eee72: W1 on cpu 3; files /home/dev/.local/share/bh/runs/38482978-82d1-4c40-8d0d-b97fea7eee72
+view http://dev-nucboxevox2:8711/#run=38482978-82d1-4c40-8d0d-b97fea7eee72
+query: 207 cases, 207 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+bh: cooling, 67.8 C > 58
+p1/1 exit 0 wall 1.83 s (est 1.5, calib 1.53) T 52.0 -> 68.75 C wait 10 s points 207 timed 207
+p0 final: 0 skip records (+0 not run); 2 process files uploaded
+run 38482978-82d1-4c40-8d0d-b97fea7eee72 done in 12.4 s; view http://dev-nucboxevox2:8711/#run=38482978-82d1-4c40-8d0d-b97fea7eee72
+=== sqr-flint
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun sqr-flint-cpu3: W1 (w1): modes fresh, 223 cases, x (1,)..(131072,), estimated timed work 2.0 s
+method budget flint:sqr: 0 s of 30 s used by earlier specs; this spec may use 30 s (spec 30 s)
+clock pinned at pin 4.55 GHz (cpus 3,19): harness perfrun-v3
+run d89c9d86-c940-4d8c-bc10-ad2e4d838dc5: W1 on cpu 3; files /home/dev/.local/share/bh/runs/d89c9d86-c940-4d8c-bc10-ad2e4d838dc5
+view http://dev-nucboxevox2:8711/#run=d89c9d86-c940-4d8c-bc10-ad2e4d838dc5
+query: 223 cases, 223 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+bh: cooling, 70.1 C > 58
+p1/1 exit 0 wall 3.20 s (est 2.0, calib 1.79) T 53.5 -> 57.875 C wait 10 s points 223 timed 223
+p0 final: 0 skip records (+0 not run); 2 process files uploaded
+run d89c9d86-c940-4d8c-bc10-ad2e4d838dc5 done in 13.9 s; view http://dev-nucboxevox2:8711/#run=d89c9d86-c940-4d8c-bc10-ad2e4d838dc5
+=== mul-yc-1021
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun mul-yc-1021-cpu3: W1 (w1): modes fresh, 446 cases, x (1,)..(131072,), estimated timed work 3.5 s
+method budget mul-yc: 0 s of 120 s used by earlier specs; this spec may use 120 s (spec 120 s)
+clock pinned at pin 4.55 GHz (cpus 3,19): harness perfrun-v3
+run 4f149fb0-a199-4c08-a9dd-4efd4a4d07be: W1 on cpu 3; files /home/dev/.local/share/bh/runs/4f149fb0-a199-4c08-a9dd-4efd4a4d07be
+view http://dev-nucboxevox2:8711/#run=4f149fb0-a199-4c08-a9dd-4efd4a4d07be
+query: 446 cases, 446 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+bh: cooling, 69.6 C > 58
+p1/2 exit 0 wall 7.41 s (est 2.8, calib 2.35) T 48.25 -> 66.25 C wait 10 s points 400 timed 400
+bh: cooling, 66.2 C > 58
+p2/2 exit 0 wall 1.22 s (est 0.7, calib 1.70) T 47.375 -> 65.375 C wait 2 s points 46 timed 46
+p0 final: 0 skip records (+0 not run); 3 process files uploaded
+run 4f149fb0-a199-4c08-a9dd-4efd4a4d07be done in 21.8 s; view http://dev-nucboxevox2:8711/#run=4f149fb0-a199-4c08-a9dd-4efd4a4d07be

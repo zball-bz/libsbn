@@ -1,0 +1,68 @@
+{
+ "name": "mul-v4-service-1021g-cpu3",
+ "operations": [
+  "mul",
+  "sqr"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4/bench/runs/2026-10-22_cpu3/drv-g/perf_mul_v4",
+ "impls": {
+  "v4.service": {
+   "lib": "libsbn",
+   "ver": "v4-1021g",
+   "code": "c1dbb817371fa249",
+   "desc": "libsbn v4 PQ16 2026-10-21 (branch pq16-io 213e0ef): v4-1021f + default tuning table 2026-10-21d, hand-edited from 21c after same-process table A/B (bench/runs/2026-10-21_routes): fold ct-16b-M7-57344 extended to total 29100 limbs (mul) / 29600 (sqr), mul fold ct-16b-M3-98304 to 57500; everything else as 21c",
+   "min": 1,
+   "max": 131072,
+   "arena": false,
+   "model": [
+    [
+     1,
+     1e-08
+    ],
+    [
+     64,
+     3e-07
+    ],
+    [
+     2048,
+     4e-05
+    ],
+    [
+     24576,
+     0.0014
+    ],
+    [
+     149263,
+     0.012
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1"
+  }
+ ],
+ "grid": {
+  "min": 1,
+  "max": 131072,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "gate": [
+  70,
+  58
+ ],
+ "seed": 20261017,
+ "budget_s": 120,
+ "method_key": "mul-v4-service",
+ "method_budget_s": 120,
+ "tags": [
+  "cpu3-1022"
+ ],
+ "layouts": 8
+}

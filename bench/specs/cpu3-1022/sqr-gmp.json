@@ -1,0 +1,120 @@
+{
+ "repeats": 3,
+ "target_ns": 1000000,
+ "warm_ns": 2000000,
+ "large_s": 0.02,
+ "proc_s": 10,
+ "proc_cases": 400,
+ "ram_budget": 34359738368,
+ "seed": 20261017,
+ "harness": "perfrun-v2",
+ "gate": [
+  70,
+  58
+ ],
+ "tags": [
+  "cpu3-1022"
+ ],
+ "calib": 2.2,
+ "cool_s": 4.0,
+ "cool_mt_s": 5.0,
+ "query_s": 1.0,
+ "name": "sqr-gmp-cpu3",
+ "operations": [
+  "sqr"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v3-u52/experiments/results/libsbn_bench_2026-10-17/build/int/drivers/perf_flint_product_gmpzen3",
+ "impls": {
+  "gmp.mpn": {
+   "lib": "gmp/mpn",
+   "ver": "6.3.0-zen3",
+   "code": "ea7e418c6060daf8",
+   "arena": false,
+   "model": [
+    [
+     1,
+     1.0499999999999998e-08
+    ],
+    [
+     16,
+     8.399999999999998e-08
+    ],
+    [
+     64,
+     7e-07
+    ],
+    [
+     256,
+     5.6e-06
+    ],
+    [
+     1024,
+     4.2e-05
+    ],
+    [
+     4096,
+     0.00028
+    ],
+    [
+     65536,
+     0.005494999999999999
+    ],
+    [
+     1048576,
+     0.19809999999999997
+    ]
+   ],
+   "max": 131072
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1"
+  }
+ ],
+ "grid": {
+  "min": 1,
+  "max": 131072,
+  "octave_steps": 16
+ },
+ "budget_s": 30.0,
+ "oracle_model": [
+  [
+   1,
+   1.5e-08
+  ],
+  [
+   16,
+   1.2e-07
+  ],
+  [
+   64,
+   1e-06
+  ],
+  [
+   256,
+   8e-06
+  ],
+  [
+   1024,
+   6e-05
+  ],
+  [
+   4096,
+   0.0004
+  ],
+  [
+   65536,
+   0.00785
+  ],
+  [
+   1048576,
+   0.283
+  ]
+ ],
+ "method_key": "gmp:sqr",
+ "method_budget_s": 30
+}

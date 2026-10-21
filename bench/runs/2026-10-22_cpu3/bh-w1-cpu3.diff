@@ -1,0 +1,99 @@
+--- /tmp/claude-1000/-home-dev-bigint-libsbn-v3-u52/fb056836-322c-4d49-ad98-05a81dc42c9b/scratchpad/bh-backup/host.json.20261022-014030	2026-10-21 13:55:30.321815982 +1100
++++ /home/dev/.config/bh/host.json	2026-10-22 01:40:38.866445271 +1100
+@@ -1,13 +1,12 @@
+ {
+  "timing_cpus": [
+-  12
++  3
+  ],
+  "idle_siblings": [
+-  28
++  19
+  ],
+  "housekeeping_cpus": [
+   2,
+-  3,
+   4,
+   5
+  ],
+@@ -26,7 +25,7 @@
+   "/home/dev/bigint/libsbn_v3/build/benchmark.lock"
+  ],
+  "cpu_sets": {
+-  "w1": "12",
++  "w1": "3",
+   "w2": "12,13",
+   "w4": "12-15",
+   "w8": "12-15,8-11",
+@@ -48,6 +47,6 @@
+   "free_min_khz": 2000000,
+   "free_max_khz": 5187500,
+   "fans": "/sys/class/ec_su_axb35",
+-  "note": "2026-10-21 owner: records at a pinned clock (amd-pstate passive, cpufreq-perms.service). CPU 12 is on the slower CCD (single-core limit ~4.62 GHz for the drivers, CCD0 ~5.1): one clock 4.55 GHz (delivered ~4.50) for W1 and MT, fans at level 2 (~2550 rpm). Measurements: libsbn_v4 bench/runs/2026-10-21_fan"
++  "note": "2026-10-21 owner: records at a pinned clock (amd-pstate passive, cpufreq-perms.service): one clock 4.55 GHz for W1 and MT, fans at level 2 (~2550 rpm). Measurements: libsbn_v4 bench/runs/2026-10-21_fan. 2026-10-22 owner: W1 moved from CPU 12 (slower CCD1, near its single-core limit: delivered 4.41-4.45 GHz varying with the neighbours and the boot, 2-4 % more cycles per call) to CPU 3 (CCD0, no device interrupts, ab.py's CPU: delivered 4.480-4.486 GHz in both boots, idle or busy neighbours). Measurements: libsbn_v4 bench/runs/2026-10-22_bh1021g"
+  }
+ }
+--- /tmp/claude-1000/-home-dev-bigint-libsbn-v3-u52/fb056836-322c-4d49-ad98-05a81dc42c9b/scratchpad/bh-backup/runner.py.20261022-014540	2026-10-21 13:51:46.647460919 +1100
++++ bh/runner.py	2026-10-22 01:46:06.067473715 +1100
+@@ -65,6 +65,8 @@
+ CPU = '/sys/devices/system/cpu'
+ FOREIGN_PCT = 2.0  # foreign CPU time on the set + siblings, % of the set's capacity, flagged above this
+ PRE_BUSY_PCT = 50.0  # a set CPU this busy in the 200 ms before a W > 1 process is flagged
++PIN_FLOOR = 0.97  # a pinned process whose mean telemetry clock is below this fraction of the pin is flagged (2026-10-22:
++# CPU 3 delivers 0.980-0.991 of 4.55 GHz per process; CPU 12 drifted to 0.92-0.98 after a reboot, records 3-4 % slow)
+ VMSTAT = ('thp_fault_alloc', 'thp_fault_fallback', 'thp_collapse_alloc', 'thp_split_page', 'compact_stall',
+           'compact_fail', 'compact_success', 'pgmajfault', 'pswpin', 'pswpout')
+ ENV_KEYS = ('BH_THREADS', 'BH_CPUS', 'BH_CPUSET', 'BH_TEMP_PATH', 'BH_COOL_LIMIT', 'BH_GATE_TEMP', 'BH_COOL_TIMEOUT',
+@@ -562,6 +564,15 @@
+         return out
+ 
+ 
++def clock_flag(tele, khz):
++    """The hygiene flag of a pinned process whose mean clock (telemetry summary) stays below PIN_FLOOR of the pin, else
++    None: the owner wants records at one delivered clock, and the pin alone does not guarantee it."""
++    g = (tele or {}).get('ghz_mean')
++    if not khz or g is None or g >= khz / 1e6 * PIN_FLOOR:
++        return None
++    return 'mean clock %.3f GHz < %.0f%% of the pinned %.2f GHz' % (g, PIN_FLOOR * 100, khz / 1e6)
++
++
+ def attach_tele(recs, tele):
+     """Telemetry facts (TELE_FACTS) on every m record that names its windows: t0_ns/t1_ns (CLOCK_MONOTONIC) or
+     t0_raw_ns/t1_raw_ns (CLOCK_MONOTONIC_RAW); the run record's decl `facts` gets their descriptions (kind num).
+@@ -756,6 +767,10 @@
+         if mem['ram_budget'] and (rss or 0) * 1024 > mem['ram_budget']:
+             flags.append('peak RSS %s > RAM budget %s' % (fmt_size(rss * 1024), fmt_size(mem['ram_budget'])))
+         mem['avail_kb_after'] = hostinfo.meminfo().get('MemAvailable')
++        tele = self.tele.summary() if self.tele else None
++        slow = clock_flag(tele, self.pin.khz if self.pin else None)
++        if slow:
++            flags.append(slow)
+         return {'cpus': self.cpus, 'cpuset': self.name, 'threads': self.threads, 'housekeeping': self.hk,
+                 'temp_before': t_before, 'temp_after': t_after, 'temp_cooled': t_cool, 'limit': self.limit,
+                 'temp_warn': self.cfg.get('temp_warn'), 'cooled': self.sensor is not None and do_cool,
+@@ -771,7 +786,7 @@
+                         'top': sorted(dq.items(), key=lambda t: -t[1])[:5]},
+                 'vmstat': {k: v - v0[k] for k, v in v1.items() if k in v0 and v != v0[k]}, 'mem': mem,
+                 'gate': {'temp': self.gate, 'limit': self.limit} if self.gate else None,
+-                'tele': self.tele.summary() if self.tele else None, 'flags': flags}
++                'tele': tele, 'flags': flags}
+ 
+     def body(self, run, proc, bench, t0, info, env, recs, tags=(), status='running', t1=None):
+         """One upload chunk (NDJSON text): the hdr envelope of process `proc` followed by its records."""
+--- /tmp/claude-1000/-home-dev-bigint-libsbn-v3-u52/fb056836-322c-4d49-ad98-05a81dc42c9b/scratchpad/bh-backup/test_runner.py.20261022-014540	2026-10-21 13:52:48.028139503 +1100
++++ tests/test_runner.py	2026-10-22 01:45:55.982904329 +1100
+@@ -169,6 +169,14 @@
+         self.assertEqual(runner.foreign(c0, c1, [1], 1.2, 0.0, 1.0, 1, hz=100), (0.0, 0.0))
+         self.assertEqual(runner.busy_pct(c0, c1), {1: 100.0, 2: 50.0, 3: 0.0})
+ 
++    def test_clock_flag(self):
++        self.assertIsNone(runner.clock_flag({'ghz_mean': 4.46}, 4550000))  # CPU 3: 0.980 of the pin
++        self.assertEqual(runner.clock_flag({'ghz_mean': 4.247}, 4550000),
++                         'mean clock 4.247 GHz < 97% of the pinned 4.55 GHz')  # CPU 12 after the 10-21 reboot
++        self.assertIsNone(runner.clock_flag({'ghz_mean': 4.0}, None))  # not pinned
++        self.assertIsNone(runner.clock_flag({'n': 0}, 4550000))  # no clock samples
++        self.assertIsNone(runner.clock_flag(None, 4550000))  # no telemetry
++
+ 
+ class TestTelemetry(unittest.TestCase):
+     def test_window_and_attach(self):
