@@ -40,7 +40,7 @@ struct team_options {
     size_t stack_bytes = 256u << 10;
     uint32_t spin_ns = 2000;      // idle worker: poll this long ...
     uint32_t park_us = 50000;     // ... then MWAITX (pause without it) for this long, then park (0: never park)
-    team_barrier_kind barrier = team_barrier_kind::gather;
+    team_barrier_kind barrier = team_barrier_kind::central;  // teambench v0: the steadiest at w2-w8 (36-47, 98-113, 177-180 ns)
 };
 
 class team;
@@ -80,7 +80,7 @@ inline constexpr unsigned team_rounds = 6;  // dissemination rounds for 64 ranks
 class team {
 public:
     unsigned width = 0;
-    team_barrier_kind barrier_kind = team_barrier_kind::gather;
+    team_barrier_kind barrier_kind = team_barrier_kind::central;
     uint64_t spin_ticks = 0, park_ticks = 0;
     bool mwaitx = false;
     uint64_t epoch = 0;  // the controller's region counter
