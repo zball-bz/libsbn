@@ -13,8 +13,11 @@
 //  - every line has one writer: rank r's mailbox (the controller writes it, r reads it), r's ack and barrier lines
 //    (r writes them); a dispatch is width-1 stores, a join width-1 loads, nobody shares a written line;
 //  - an idle worker spins for spin_ns, then waits in MWAITX on its mailbox line (woken by the controller's store,
-//    no system call), then after park_us of idle parks on a futex; the controller makes the futex call only when
-//    a worker has parked (one counter read per region);
+//    no system call), then after park_us of idle parks on the team's futex word with its rank's bit; the controller
+//    reads the parked ranks' mask once per region and makes one futex call (a bitset wake) only when a rank of the
+//    region is among them (ranks beyond the width stay parked: no call for them);
+//  - team_wake starts that wake ahead of a region (an operation calls it before its planning and tables, so parked
+//    workers come up while the caller works); a no-op when none of the ranks is parked;
 //  - barrier ids are (region epoch << 16) + index, monotonic across regions, so no barrier state is reset.
 #pragma once
 #include "common/status.hpp"
@@ -38,8 +41,8 @@ struct team_options {
                                   // team does not pin it; a caller sharing a worker's CPU makes every wait a yield)
     unsigned width = 1;           // 1 .. team_max_width
     size_t stack_bytes = 256u << 10;
-    uint32_t spin_ns = 50000;     // idle worker: poll this long (a region after the caller computed 5-20 us: 290 ns at
-                                  // width 8 with 50 us, 440 ns with 2 us; teambench results-v2.txt) ...
+    uint32_t spin_ns = 50000;     // idle worker: poll this long (a region after the caller computed 5-20 us: 200 ns at
+                                  // width 8 with 50 us, 450 ns with 2 us; teambench results-v3.txt) ...
     uint32_t park_us = 50000;     // ... then MWAITX (pause without it) for this long, then park (0: never park)
     team_barrier_kind barrier = team_barrier_kind::central;  // teambench v0: the steadiest at w2-w8 (36-47, 98-113,
                                                               // 177-180 ns)
@@ -64,7 +67,6 @@ struct alignas(64) team_mailbox {  // written by the controller only
     void *ctx = nullptr;
     uint32_t width = 0;
     uint32_t mxcsr = 0;
-    std::atomic<uint32_t> futex{0};  // low 32 bits of epoch, for the parked wait
 };
 struct alignas(64) team_flag {      // written by one rank only
     std::atomic<uint64_t> v{0};
@@ -81,14 +83,20 @@ inline constexpr unsigned team_rounds = 6;  // dissemination rounds for 64 ranks
 
 class team {
 public:
+    // Read by every rank (the waits and barriers) and written only when a worker parks or is woken from it.
     unsigned width = 0;
     team_barrier_kind barrier_kind = team_barrier_kind::central;
-    uint64_t spin_ticks = 0, park_ticks = 0;
     bool mwaitx = false;
-    uint64_t epoch = 0;  // the controller's region counter
+    std::atomic<uint32_t> park_word{0};           // the parked workers' futex word (the controller bumps it to wake)
+    uint64_t spin_ticks = 0, park_ticks = 0;
+    std::atomic<uint64_t> parked{0};              // bit r: worker r parked (it sets and clears its bit)
     void *stacks = nullptr;
     size_t stack_bytes = 0;
-    alignas(64) std::atomic<uint32_t> parked{0};  // workers parked on their futex (written when parking only)
+    // The controller's region counter, on a line of its own: on the line above it cost an empty region w8 ~95 ns
+    // (the workers' waits reread that line after each write). The flags below keep their offsets: one more line ahead
+    // of them moved central_arrive's 128-byte pair and the central barrier w8 went 180 -> 240 ns (teambench
+    // results-v3.txt).
+    alignas(64) uint64_t epoch = 0;
     alignas(64) detail::team_flag central_arrive;
     detail::team_mailbox mail[team_max_width];
     detail::team_flag ack[team_max_width];        // worker r: the last region epoch it finished
@@ -99,6 +107,8 @@ public:
     uint64_t threads[team_max_width] = {};        // pthread_t of each worker
 
     void run(unsigned w, team_fn fn, void *ctx) noexcept;
+    // Wakes the parked ones among ranks 1 .. w-1 (one system call when there are any).
+    void wake(unsigned w) noexcept;
 
     // The barrier of the current region (rank r of the region's width).
     void sync(unsigned r) noexcept {
@@ -177,6 +187,12 @@ inline void team_run(team *t, unsigned width, team_fn fn, void *ctx) noexcept {
 }
 inline void team_barrier(team *t, unsigned rank) noexcept {
     if (t) t->sync(rank);
+}
+// A hint that a region of this width follows soon: parked workers among its ranks start waking now (a futex wake
+// takes ~5.5 us at width 8 after the worker's CPU has idled), so the caller's work until the region hides it. No
+// effect on a spinning or MWAITX worker, nor on correctness: team_run wakes whoever is still parked.
+inline void team_wake(team *t, unsigned width) noexcept {
+    if (t && width > 1 && t->parked.load(std::memory_order_relaxed)) t->wake(width);
 }
 
 }  // namespace sbn4

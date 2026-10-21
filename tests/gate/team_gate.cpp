@@ -116,7 +116,8 @@ void mxcsr(const std::vector<int> &cpus) {
 std::atomic<uint64_t> park_count{0};
 void park_body(void *, unsigned, unsigned) { park_count.fetch_add(1, std::memory_order_relaxed); }
 
-// Short spin and park times so the workers cross spin -> MWAITX -> park between regions.
+// Short spin and park times so the workers cross spin -> MWAITX -> park between regions; regions of random width
+// (ranks beyond it stay parked) and random early wakes (team_wake) of another width between them.
 void park(const std::vector<int> &cpus) {
     team_options o;
     o.cpus = cpus.data();
@@ -127,14 +128,20 @@ void park(const std::vector<int> &cpus) {
     if (!h.t) return;
     gate::rng g(7);
     const unsigned n = 600;
+    uint64_t want = 0;
     for (unsigned i = 0; i < n; ++i) {
-        const unsigned gap = unsigned(g.below(4));
+        const unsigned gap = unsigned(g.below(4)), w = 1 + unsigned(g.below(o.width));
         if (gap == 1) usleep(10);
         if (gap == 2) usleep(40);
         if (gap == 3) usleep(300);
-        team_run(h.t, o.width, park_body, nullptr);
+        if (g.below(3) == 0) {
+            team_wake(h.t, 1 + unsigned(g.below(o.width)));
+            if (g.below(2)) usleep(unsigned(g.below(60)));
+        }
+        team_run(h.t, w, park_body, nullptr);
+        want += w;
     }
-    CHECK(park_count.load() == uint64_t(n) * o.width);
+    CHECK(park_count.load() == want);
 }
 
 void failures(const std::vector<int> &cpus) {

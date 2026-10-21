@@ -25,9 +25,15 @@ size_t stack_size(const team_options &o) {
     return round_up(o.stack_bytes < (64u << 10) ? (64u << 10) : o.stack_bytes, page);
 }
 
-long futex(std::atomic<uint32_t> *word, int op, uint32_t value) {
-    return syscall(SYS_futex, reinterpret_cast<uint32_t *>(word), op, value, nullptr, nullptr, 0);
+// The parked workers share one futex word; each waits with its rank's bit (r mod 32), so one bitset wake reaches
+// exactly the ranks of a region (two ranks 32 apart share a bit: the other one wakes, finds no region, waits again).
+void futex_wait(std::atomic<uint32_t> *word, uint32_t value, uint32_t bits) {
+    syscall(SYS_futex, reinterpret_cast<uint32_t *>(word), FUTEX_WAIT_BITSET_PRIVATE, value, nullptr, nullptr, bits);
 }
+void futex_wake(std::atomic<uint32_t> *word, uint32_t bits) {
+    syscall(SYS_futex, reinterpret_cast<uint32_t *>(word), FUTEX_WAKE_BITSET_PRIVATE, 0x7fffffff, nullptr, nullptr, bits);
+}
+uint32_t rank_bits(uint64_t ranks) { return uint32_t(ranks) | uint32_t(ranks >> 32); }
 
 bool has_mwaitx() {
     unsigned a, b, c, d;
@@ -47,8 +53,10 @@ double tsc_per_ns() {
 }
 
 // An idle worker's wait for its next region: spin, then MWAITX on the mailbox line (pause loops without it), then
-// park on the mailbox futex. The parked handshake: the worker raises `parked` (a full barrier) before rereading the
-// epoch; the controller stores the epoch, fences, then reads `parked` (team::run), so one of them sees the other.
+// park on the team's futex word. The parked handshake: the worker sets its bit of `parked` (a full barrier), reads
+// the word, then rereads the epoch; the controller stores the epoch, fences, then reads `parked` (team::run), so one
+// of them sees the other; a wake bumps the word before the call, so a worker that read the old word and has not
+// slept yet returns at once.
 [[gnu::target("mwaitx")]] uint64_t wait_region(team &t, unsigned r, uint64_t seen) {
     detail::team_mailbox &m = t.mail[r];
     uint64_t e = m.epoch.load(std::memory_order_acquire);
@@ -69,10 +77,11 @@ double tsc_per_ns() {
         }
         if ((e = m.epoch.load(std::memory_order_acquire)) != seen) return e;
         if (t.park_ticks && __rdtsc() - idle0 > t.park_ticks) {
-            t.parked.fetch_add(1, std::memory_order_seq_cst);
-            if (m.epoch.load(std::memory_order_seq_cst) == seen)
-                futex(&m.futex, FUTEX_WAIT_PRIVATE, uint32_t(seen));
-            t.parked.fetch_sub(1, std::memory_order_relaxed);
+            const uint64_t bit = uint64_t(1) << r;
+            t.parked.fetch_or(bit, std::memory_order_seq_cst);
+            const uint32_t word = t.park_word.load(std::memory_order_seq_cst);
+            if (m.epoch.load(std::memory_order_seq_cst) == seen) futex_wait(&t.park_word, word, rank_bits(bit));
+            t.parked.fetch_and(~bit, std::memory_order_relaxed);
             if ((e = m.epoch.load(std::memory_order_acquire)) != seen) return e;
             idle0 = __rdtsc();
         }
@@ -99,17 +108,23 @@ void *worker_main(void *arg) {
 }
 
 void stop(team *t, unsigned created) {
-    for (unsigned r = 1; r <= created; ++r) {
-        t->mail[r].futex.store(uint32_t(stop_epoch), std::memory_order_relaxed);
-        t->mail[r].epoch.store(stop_epoch, std::memory_order_seq_cst);
-        futex(&t->mail[r].futex, FUTEX_WAKE_PRIVATE, 1);
-    }
+    for (unsigned r = 1; r <= created; ++r) t->mail[r].epoch.store(stop_epoch, std::memory_order_seq_cst);
+    t->park_word.store(t->park_word.load(std::memory_order_relaxed) + 1, std::memory_order_seq_cst);
+    futex_wake(&t->park_word, ~uint32_t(0));
     for (unsigned r = 1; r <= created; ++r) pthread_join(pthread_t(t->threads[r]), nullptr);
 }
 
 }  // namespace
 
 void team::yield() noexcept { sched_yield(); }
+
+void team::wake(unsigned w) noexcept {
+    const uint64_t ranks = (w >= 64 ? ~uint64_t(0) : (uint64_t(1) << w) - 1) & ~uint64_t(1);
+    const uint64_t asleep = parked.load(std::memory_order_relaxed) & ranks;
+    if (!asleep) return;
+    park_word.store(park_word.load(std::memory_order_relaxed) + 1, std::memory_order_seq_cst);
+    futex_wake(&park_word, rank_bits(asleep));
+}
 
 void team::run(unsigned w, team_fn fn, void *ctx) noexcept {
     SBN4_REQUIRE(w >= 1 && w <= width, "team region width within the team");
@@ -121,13 +136,11 @@ void team::run(unsigned w, team_fn fn, void *ctx) noexcept {
         m.ctx = ctx;
         m.width = w;
         m.mxcsr = csr;
-        m.futex.store(uint32_t(e), std::memory_order_relaxed);
         m.epoch.store(e, std::memory_order_release);
     }
     if (park_ticks) {
         std::atomic_thread_fence(std::memory_order_seq_cst);
-        if (parked.load(std::memory_order_relaxed))
-            for (unsigned r = 1; r < w; ++r) futex(&mail[r].futex, FUTEX_WAKE_PRIVATE, 1);
+        if (parked.load(std::memory_order_relaxed)) wake(w);
     }
     mail[0].width = w;
     rank[0].epoch = e;

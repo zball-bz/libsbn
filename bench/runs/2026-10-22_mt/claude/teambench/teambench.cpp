@@ -3,7 +3,11 @@
 // region after an idle gap (spinning, MWAITX, parked): time from the dispatch to the last rank's entry, and the whole
 // region. Every rank pins itself; the main thread pins to cpus[0]. Link with build/native/libsbn4.a.
 //
-//   teambench CPUS [hot|barrier|wake]
+//   teambench CPUS [hot|barrier|wake|park]
+//
+// park (v3, the parked-wake rework): regions after the workers parked: the whole width, half the width with the
+// other half parked (every region, back to back after 5 us of caller work), and with team_wake 2-20 us of caller work
+// ahead of the region (built with -DHAVE_TEAM_WAKE; the old runtime has no such call).
 #include "team/team.hpp"
 #include <algorithm>
 #include <atomic>
@@ -166,6 +170,63 @@ void wake(const std::vector<int> &cpus) {
     }
 }
 
+void busy_us(double us) {
+    const uint64_t g0 = __rdtsc();
+    while (double(__rdtsc() - g0) < 1000.0 * us * tsc_ns) _mm_pause();
+}
+
+void park(const std::vector<int> &cpus) {
+    const unsigned w = unsigned(cpus.size());
+    struct cfg {
+        const char *name;
+        unsigned width;
+        double ahead_us;  // team_wake this long before the region (< 0: no team_wake)
+    } cs[] = {{"parked, full width", w, -1},
+#ifdef HAVE_TEAM_WAKE
+              {"parked, team_wake 2 us ahead", w, 2},
+              {"parked, team_wake 5 us ahead", w, 5},
+              {"parked, team_wake 10 us ahead", w, 10},
+              {"parked, team_wake 20 us ahead", w, 20},
+#endif
+              {"parked, half width", w / 2, -1}};
+    for (auto &c : cs) {
+        made m(cpus, team_barrier_kind::central, 2000, 1000);
+        std::vector<double> last, whole;
+        for (int i = 0; i < 105; ++i) {
+            usleep(5000);
+            if (c.ahead_us >= 0) {
+#ifdef HAVE_TEAM_WAKE
+                team_wake(m.t, c.width);
+#endif
+                busy_us(c.ahead_us);
+            }
+            const uint64_t t0 = __rdtsc();
+            team_run(m.t, c.width, stamp_body, nullptr);
+            const uint64_t t1 = __rdtsc();
+            uint64_t mx = 0;
+            for (unsigned r = 1; r < c.width; ++r) mx = std::max(mx, entry[r]);
+            if (i < 5) continue;
+            last.push_back(double(mx - t0) / tsc_ns);
+            whole.push_back(double(t1 - t0) / tsc_ns);
+        }
+        std::printf("park w=%2u %-30s last rank enters: median %6.0f ns, p90 %6.0f; region median %6.0f ns, p90 %6.0f (n 100)\n",
+                    c.width, c.name, median(last), pct(last, 0.9), median(whole), pct(whole, 0.9));
+    }
+    // half width back to back (5 us of caller work between regions) while the other half stays parked
+    made m(cpus, team_barrier_kind::central, 2000, 1000);
+    usleep(5000);
+    std::vector<double> whole;
+    for (int i = 0; i < 2005; ++i) {
+        busy_us(5);
+        const uint64_t t0 = __rdtsc();
+        team_run(m.t, w / 2, empty_body, nullptr);
+        const uint64_t t1 = __rdtsc();
+        if (i >= 5) whole.push_back(double(t1 - t0) / tsc_ns);
+    }
+    std::printf("park w=%2u %-30s region median %6.0f ns, p90 %6.0f (n 2000; ranks %u-%u parked)\n", w / 2,
+                "half width busy 5 us, rest parked", median(whole), pct(whole, 0.9), w / 2, w - 1);
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -182,5 +243,6 @@ int main(int argc, char **argv) {
     if (!std::strcmp(argv[2], "hot")) hot(cpus);
     else if (!std::strcmp(argv[2], "barrier")) barrier(cpus);
     else if (!std::strcmp(argv[2], "wake")) wake(cpus);
+    else if (!std::strcmp(argv[2], "park")) park(cpus);
     return 0;
 }
