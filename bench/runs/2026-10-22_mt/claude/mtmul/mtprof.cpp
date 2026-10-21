@@ -87,12 +87,15 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < n; ++i) a[i] = 0x9e3779b97f4a7c15ull * (i + 1), b[i] = 0xbf58476d1ce4e5b9ull * (i + 3);
     const limb *bp = square ? a.data() : b.data();
     std::vector<uint8_t> scratch(sbn4::core::pq16_team_scratch_bytes(s, n, n, 8));
-    // stamps (mt.hpp): 2k at the start of phase k, 2k + 1 after its barrier (k = 0..3), 9 after the emit, 10 after the
-    // input (rows), 11 after the inverse stage 0 (rows: the emit part follows in phase 3); a skipped phase leaves 2k + 1
-    // at zero
-    const char *names[] = {"in+st0", "stage0", "units", "istage0", "part+bar", "emit"};
+    // stamps (mt.hpp): 2k at the start of phase k, 12 + k at its end, 2k + 1 after its barrier (k = 0..3), 9 after the
+    // emit, 10 after the input (rows), 11 after the inverse stage 0 (rows: the emit part follows in phase 3); a skipped
+    // phase leaves its stamps at zero
+    const char *names[] = {"in+st0", "stage0", "units", "ph3"};
     for (unsigned w = 1; w <= o.width; w *= 2) {
-        std::vector<std::vector<std::vector<double>>> d(w, std::vector<std::vector<double>>(7));
+        // per rank: work of each phase (start -> end) and its barrier wait (end -> after the barrier)
+        std::vector<std::vector<std::vector<double>>> work(w, std::vector<std::vector<double>>(4)),
+            wait(w, std::vector<std::vector<double>>(4));
+        std::vector<std::vector<double>> emit(w), input(w), ist(w), fork(w), join(w);
         std::vector<double> whole;
         for (int i = 0; i < 230; ++i) {
             for (auto &row : sbn4_mt_stamp)
@@ -105,13 +108,15 @@ int main(int argc, char **argv) {
             for (unsigned k = 0; k < w; ++k) {
                 const uint64_t *st = sbn4_mt_stamp[k];
                 auto span = [&](int x0, int x1) { return st[x0] && st[x1] ? double(st[x1] - st[x0]) / f : 0.0; };
-                d[k][0].push_back(span(0, 1));
-                d[k][1].push_back(span(2, 3));
-                d[k][2].push_back(span(4, 5));
-                d[k][3].push_back(st[11] ? span(6, 11) : span(6, 7));
-                d[k][4].push_back(st[11] ? span(11, 7) : 0.0);
-                d[k][5].push_back(st[7] ? span(7, 9) : span(5, 9));
-                d[k][6].push_back(span(0, 10));
+                for (int ph = 0; ph < 4; ++ph) {
+                    work[k][ph].push_back(span(2 * ph, 12 + ph));
+                    wait[k][ph].push_back(span(12 + ph, 2 * ph + 1));
+                }
+                emit[k].push_back(st[7] ? span(7, 9) : span(5, 9));
+                fork[k].push_back(double(int64_t(st[0] - t0)) / f);  // team_run called -> the rank starts
+                join[k].push_back(double(int64_t(t1 - st[9])) / f);  // the rank done -> team_run returned
+                input[k].push_back(span(0, 10));
+                ist[k].push_back(span(6, 11));
             }
         }
         if (whole.empty()) continue;
@@ -119,12 +124,16 @@ int main(int argc, char **argv) {
             std::sort(v.begin(), v.end());
             return v[v.size() / 2];
         };
-        std::printf("N %u %s n %zu W%u: whole %.1f us (median of 200; phases include their barrier wait)\n", N,
+        std::printf("N %u %s n %zu W%u: whole %.1f us (median of 200; per phase: work/barrier wait)\n", N,
                     square ? "sqr" : "mul", n, w, med(whole) / 1e3);
         for (unsigned k = 0; k < w; ++k) {
-            std::printf("  rank %u:", k);
-            for (int ph = 0; ph < 6; ++ph) std::printf(" %s %.2f", names[ph], med(d[k][ph]) / 1e3);
-            if (med(d[k][6]) > 0) std::printf(" | input alone %.2f", med(d[k][6]) / 1e3);
+            std::printf("  rank %u: fork %.2f", k, med(fork[k]) / 1e3);
+            for (int ph = 0; ph < 4; ++ph)
+                if (med(work[k][ph]) > 0 || med(wait[k][ph]) > 0)
+                    std::printf(" %s %.2f/%.2f", names[ph], med(work[k][ph]) / 1e3, med(wait[k][ph]) / 1e3);
+            std::printf(" emit %.2f join %.2f", med(emit[k]) / 1e3, med(join[k]) / 1e3);
+            if (med(input[k]) > 0) std::printf(" | input %.2f", med(input[k]) / 1e3);
+            if (med(ist[k]) > 0) std::printf(" istage0 %.2f", med(ist[k]) / 1e3);
             std::printf(" us\n");
         }
     }

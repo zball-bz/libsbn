@@ -62,3 +62,27 @@ Rejected on the way (no gain within noise, removed): `prefetchw` of each unit's 
 transform, `prefetchw` one chunk ahead in the inverse stage 0 (both 0.99-1.03x), and earlier `prefetchw` of the slabs
 before the input. A second inverse stage 0 reading the now-local lines (writing a cold private copy, so an upper bound)
 took 6.2 us at 131072 vs 11.1 for the first: at least ~5 us of that phase is the exchange.
+
+## Staged rows (L1 set conflicts)
+
+PMU counts of the rows input + stage 0 repeated alone (inbench, n 16384, W8, one operand): IPC 1.35 per rank against
+7.0 for the serial input, ~1100 L1 demand misses per rank and repetition for 512 lines of data. A rank's runs sit at
+power-of-two strides (eighths 8 KiB apart, quarters 64 KiB): all of them fall into 16 of the 64 L1 sets. Fix: each
+rank goes through its runs in chunks of C = 8 tiles; the input of a chunk is decoded into a compact 32 KiB staging
+block, stage 0 reads it there and writes the spectra; after the units the inverse stage 0 of a chunk writes the
+staging block and the r22 output + pack read it from there (the spectra keep no inverse stage-0 result; the gate's
+phase check recomputes it into a copy).
+
+| | in place | staged |
+|---|---|---|
+| phase 0 alone, n 16384 W8, one operand | 2.88 us | 1.54-1.64 us |
+| phase 0 alone, n 131072 W8, one operand | 9.96 us | 7.95 us |
+| product n 16384 W8 mul (W1 40.7) | 17.6 us | 13.6 us (2.99x) |
+| product n 131072 W8 mul (W1 ~422) | 76.5 us | 72.9-73.3 us |
+
+Rejected variants on top of staging (profile switches, removed): stage 0 in the staging block then each (quarter,
+eighth) run copied out in one piece (phase alone 2.17 us, product 131072 85.9 us); `prefetchw` of the next item's
+destination lines (2.17 us; 75.8 us); the inverse runs copied in one piece before an in-place inverse stage 0 (product
+14.0 / 76.5 us). The remaining gap at small n (1.6 us against 0.64 at the serial per-item rate) is the short runs:
+8 tiles = 1 KiB per (quarter, eighth) at n 16384 W8, too short for the hardware prefetchers that carry the serial
+pass.

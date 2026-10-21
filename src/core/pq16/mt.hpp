@@ -14,13 +14,16 @@
 //
 // Modes (vx_mt_plan):
 //  - rows (the default where the geometry allows): the stage-0 items t of a quarter are split over the ranks in
-//    runs [t0, t1) of L = Q / T tiles, the same runs in every (quarter, eighth). Rank r decodes its runs of the
-//    input, runs stage 0 on them, and after the units the inverse stage 0 and its part of the emit on the same runs,
-//    all in place in the spectra: only the units and the two barriers around them exchange data. The emit is parallel
-//    (P1b): each (front, eighth) run is packed from a zero carry chain into rank-own logical limbs and summarized
-//    (segcarry.hpp); after a barrier rank 0 chains the summaries, repairs the few limbs a carry reaches, and closes
-//    the fronts. (Row buffers per rank, the first form of this mode, cost a gather copy in the units and stores
-//    into lines other cores had read: 1.0-1.3x slower at width 4-8, N 32768-131072; claude/README.md.)
+//    runs [t0, t1) of L = Q / T tiles, the same runs in every (quarter, eighth). Rank r works through its runs in
+//    chunks of C tiles: it decodes the input of a chunk into a compact staging block (every (quarter, eighth)), runs
+//    stage 0 from there into the spectra; after the units, it runs the inverse stage 0 of a chunk from the spectra
+//    into the staging block and packs the chunk's output from there. The runs of one rank sit at power-of-two strides
+//    in the spectra (eighths n/32 points apart), so in place they all fall into a few L1 sets (IPC 1.35 against 7
+//    serial, ~2 L1 misses per line of data at width 8, n 16384); the staging block keeps the reuse in L1. Only the
+//    units exchange data. The emit is parallel (P1b): each (front, eighth) run is packed from a zero carry chain into
+//    rank-own logical limbs and summarized (segcarry.hpp); after a barrier rank 0 chains the summaries, repairs the
+//    few limbs a carry reaches, and closes the fronts. (Row buffers per rank, the first form of this mode, cost a
+//    gather copy in the units and stores into lines other cores had read; claude/README.md.)
 //  - quarters (width 2 only): the units are the quarters {Q0, Q1} (head) and {Q2, Q3}; no stage-0 split.
 //  - shared (fallback for small branches): the stage-0 split in place in the spectrum.
 // Phases: input (+ stage 0) | stage 0 (shared) | units | inverse stage 0 (+ the emit part) | emit (rank 0).
@@ -51,10 +54,13 @@ struct mt_unit {
     uint32_t head_groups;     // head unit: the groups [0, head_groups) it covers
 };
 
-// Logical limbs of the parallel emit: n B / 32 limbs in all (B <= 20), one page-aligned share per rank; and the
-// scratch bytes of rows mode.
+// Rows mode: the logical limbs of the parallel emit (n B / 32 limbs in all, B <= 20, one page-aligned share per rank),
+// each rank's staging tiles (C = 8 tiles of every (quarter, eighth), 32 KiB), and their scratch bytes.
 inline constexpr size_t mt_logical_limbs(unsigned n, unsigned T) { return (size_t(n) * 20 / 32 / T + 511) / 512 * 512; }
-inline constexpr size_t mt_rows_bytes(unsigned n, unsigned T) { return 8 * size_t(T) * mt_logical_limbs(n, T) + 4096; }
+inline constexpr size_t mt_stage_doubles = 32 * 8 * 16;
+inline constexpr size_t mt_rows_bytes(unsigned n, unsigned T) {
+    return 8 * size_t(T) * (mt_logical_limbs(n, T) + mt_stage_doubles) + 2 * 4096;
+}
 
 template <unsigned B, bool S> struct vx_mt {
     const CtTables *t = nullptr;
@@ -78,6 +84,8 @@ template <unsigned B, bool S> struct vx_mt {
     // summaries per front, repairs, and closes the fronts as vx_emit does.
     uint64_t *logical = nullptr;            // rank r's 32 segments at + r * logical_rank
     size_t logical_rank = 0;
+    double *staging = nullptr;              // rank r's staging tiles at + r * mt_stage_doubles
+    unsigned C = 0;                         // tiles per chunk (8, or 4 when L is not a multiple of 8)
     segcarry::segment segs[8][32];          // [rank][f * 8 + e]
     q_chain last[4];                        // front f's chain after its last segment (rank T - 1, eighth 7)
 };
@@ -144,38 +152,44 @@ template <unsigned B, bool S> static double *vx_mt_col(const vx_mt<B, S> &c, dou
                                                        unsigned t) {
     return X + 2 * (size_t(q) * (c.n / 4) + size_t(e) * (c.n / 32)) + 16 * size_t(t);
 }
+// Rank `rank`'s staging tile k of (quarter q, eighth e) in its current chunk.
+template <unsigned B, bool S> static double *vx_mt_stg(const vx_mt<B, S> &c, unsigned rank, unsigned q, unsigned e,
+                                                       unsigned k) {
+    return c.staging + size_t(rank) * mt_stage_doubles + 16 * ((size_t(q) * 8 + e) * c.C + k);
+}
 template <unsigned B, bool S> static void vx_mt_rows_input_stage0(vx_mt<B, S> &c, unsigned rank, unsigned) {
-    const unsigned eighth = c.n / 32, t0 = c.L * rank, t1 = t0 + c.L;
-    for (unsigned e = 0; e < 8; ++e)
-        for (unsigned j = e * eighth + 8 * t0; j < e * eighth + 8 * t1; j += 32) {
-            const unsigned t = (j - e * eighth) / 8;
-            if (!c.square) {
-                double *const dst[4] = {vx_mt_col(c, c.D, 0, e, t), vx_mt_col(c, c.D, 1, e, t),
-                                        vx_mt_col(c, c.D, 2, e, t), vx_mt_col(c, c.D, 3, e, t)};
-                vx_input_pair_to<B, S>(dst, c.b, c.bn, c.tail_b, c.n, j, 0, *c.pl, c.wrap_b);
-                vx_input_pair_to<B, S>(dst, c.b, c.bn, c.tail_b, c.n, j, 2, *c.pl, c.wrap_b);
-            }
-            double *const dst[4] = {vx_mt_col(c, c.A, 0, e, t), vx_mt_col(c, c.A, 1, e, t), vx_mt_col(c, c.A, 2, e, t),
-                                    vx_mt_col(c, c.A, 3, e, t)};
-            vx_input_pair_to<B, S>(dst, c.a, c.an, c.tail_a, c.n, j, 0, *c.pl, c.wrap_a);
-            vx_input_pair_to<B, S>(dst, c.a, c.an, c.tail_a, c.n, j, 2, *c.pl, c.wrap_a);
-        }
-    MT_STAMP(rank, 10);
+    const unsigned eighth = c.n / 32, t0 = c.L * rank, t1 = t0 + c.L, C = c.C;
     const uint32_t len = c.sh.len[0];
     const double *tw = c.pl->tw8[__builtin_ctz(len)];
     const int twc = pq16_twc(len);
     const size_t tws = pq16_tw_step(twc);
     for (int x = c.square ? 1 : 0; x < 2; ++x) {
         double *X = x ? c.A : c.D;
-        for (unsigned q = 0; q < 4; ++q)
-            for (unsigned t = t0; t < t1; ++t) {
-                double *p[8];
-                for (unsigned e = 0; e < 8; ++e) p[e] = vx_mt_col(c, X, q, e, t);
-                vx_mt_r8_item(p, p, tw + t * tws, twc, 0);
-            }
+        const uint64_t *in = x ? c.a : c.b, *tail = x ? c.tail_a : c.tail_b;
+        const size_t count = x ? c.an : c.bn;
+        const uint32_t wrap = x ? c.wrap_a : c.wrap_b;
+        for (unsigned tc = t0; tc < t1; tc += C) {
+            for (unsigned e = 0; e < 8; ++e)
+                for (unsigned k = 0; k < C; k += 4) {
+                    const unsigned j = e * eighth + 8 * (tc + k);
+                    double *const dst[4] = {vx_mt_stg(c, rank, 0, e, k), vx_mt_stg(c, rank, 1, e, k),
+                                            vx_mt_stg(c, rank, 2, e, k), vx_mt_stg(c, rank, 3, e, k)};
+                    vx_input_pair_to<B, S>(dst, in, count, tail, c.n, j, 0, *c.pl, wrap);
+                    vx_input_pair_to<B, S>(dst, in, count, tail, c.n, j, 2, *c.pl, wrap);
+                }
+            for (unsigned q = 0; q < 4; ++q)
+                for (unsigned k = 0; k < C; ++k) {
+                    const double *pi[8];
+                    double *po[8];
+                    for (unsigned e = 0; e < 8; ++e) pi[e] = vx_mt_stg(c, rank, q, e, k), po[e] = vx_mt_col(c, X, q, e, tc + k);
+                    vx_mt_r8_item(pi, po, tw + (tc + k) * tws, twc, 0);
+                }
+        }
     }
 }
-template <unsigned B, bool S> static void vx_mt_rows_istage0(vx_mt<B, S> &c, unsigned rank, unsigned) {
+// The inverse stage 0 of rank `rank`'s runs into the spectrum layout at `to` (the gate's phase-by-phase check; the
+// product runs it chunk by chunk into the staging block, vx_mt_rows_inverse_emit).
+template <unsigned B, bool S> static void vx_mt_rows_istage0_to(vx_mt<B, S> &c, unsigned rank, double *to) {
     const unsigned t0 = c.L * rank, t1 = t0 + c.L;
     const uint32_t len = c.sh.len[0];
     const double *tw = c.pl->tw8[__builtin_ctz(len)];
@@ -183,9 +197,10 @@ template <unsigned B, bool S> static void vx_mt_rows_istage0(vx_mt<B, S> &c, uns
     const size_t tws = pq16_tw_step(twc);
     for (unsigned q = 0; q < 4; ++q)
         for (unsigned t = t0; t < t1; ++t) {
-            double *p[8];
-            for (unsigned e = 0; e < 8; ++e) p[e] = vx_mt_col(c, c.A, q, e, t);
-            vx_mt_r8_item(p, p, tw + t * tws, twc, 1);
+            const double *pi[8];
+            double *po[8];
+            for (unsigned e = 0; e < 8; ++e) pi[e] = vx_mt_col(c, c.A, q, e, t), po[e] = vx_mt_col(c, to, q, e, t);
+            vx_mt_r8_item(pi, po, tw + t * tws, twc, 1);
         }
 }
 // The front geometry of the emit (vx_emit's, M = 1).
@@ -209,37 +224,51 @@ static inline void vx_mt_put(const vx_target &t, size_t pos, uint64_t v) {
     if (pos < t.size) t.r[pos] = v;
     else if (t.tail && pos >= t.tail_base && pos < t.tail_end) t.tail[pos - t.tail_base] = v;
 }
-// Rank `rank`'s part of the emit: its runs of every eighth, the four fronts at once (the r22 output stage), each
-// (front, eighth) a segment packed from a zero chain into the rank's logical limbs, summarized, and stored.
-template <unsigned B, bool S> static void vx_mt_rows_emit_part(vx_mt<B, S> &c, unsigned rank, unsigned T) {
+// Rank `rank`'s inverse stage 0 and its part of the emit, chunk by chunk: the chunk's inverse stage 0 from the
+// spectrum into the staging block, then for every eighth the r22 output stage of the four quarters and the pack of
+// the four fronts. Each (front, eighth) run is one segment, packed from a zero chain into the rank's logical limbs,
+// then summarized and stored.
+template <unsigned B, bool S> static void vx_mt_rows_inverse_emit(vx_mt<B, S> &c, unsigned rank, unsigned T) {
     const auto g = vx_mt_fronts(c);
     vx_fronts<B, S> fr(c.r, g.size, c.tail, 4, g.limbs_front, g.terms);
-    const unsigned eighth = c.n / 32, t0 = c.L * rank, run = 8 * c.L, seg = std::min(vx_seg, run);
-    const size_t seg_limbs = size_t(run) * B / 32;
+    const unsigned eighth = c.n / 32, t0 = c.L * rank, t1 = t0 + c.L, C = c.C;
+    const size_t seg_limbs = size_t(8 * c.L) * B / 32;
     uint64_t *lg = c.logical + size_t(rank) * c.logical_rank;
+    const uint32_t len = c.sh.len[0];
+    const double *tw = c.pl->tw8[__builtin_ctz(len)];
+    const int twc = pq16_twc(len);
+    const size_t tws = pq16_tw_step(twc);
     alignas(64) qcv stage[7 * vx_seg / 8];
-    for (unsigned e = 0; e < 8; ++e) {
-        const unsigned j_run = e * eighth + 8 * t0;
-        q_chain ch[4]{};
-        vx_fronts<B, S> zf[4] = {fr, fr, fr, fr};
-        for (unsigned f = 0; f < 4; ++f) zf[f].target = {lg + size_t(f * 8 + e) * seg_limbs, seg_limbs, nullptr, 0, 0};
-        for (unsigned j0 = j_run; j0 < j_run + run; j0 += seg) {
-            const unsigned tt = (j0 - e * eighth) / 8;
-            const double *const qp[4] = {vx_mt_col(c, c.A, 0, e, tt), vx_mt_col(c, c.A, 1, e, tt),
-                                         vx_mt_col(c, c.A, 2, e, tt), vx_mt_col(c, c.A, 3, e, tt)};
-            vx_r22_out_at(stage, qp, j0, seg, c.n, *c.pl);
-            for (unsigned f = 0; f < 4; ++f) vx_pack_seg<B, S>(zf[f], ch[f], f, stage + f * (vx_seg / 8), j0 - j_run, seg);
+    q_chain ch[4][8]{};
+    vx_fronts<B, S> zf = fr;
+    for (unsigned tc = t0; tc < t1; tc += C) {
+        for (unsigned q = 0; q < 4; ++q)
+            for (unsigned k = 0; k < C; ++k) {
+                const double *pi[8];
+                double *po[8];
+                for (unsigned e = 0; e < 8; ++e) pi[e] = vx_mt_col(c, c.A, q, e, tc + k), po[e] = vx_mt_stg(c, rank, q, e, k);
+                vx_mt_r8_item(pi, po, tw + (tc + k) * tws, twc, 1);
+            }
+        for (unsigned e = 0; e < 8; ++e) {
+            const double *const qp[4] = {vx_mt_stg(c, rank, 0, e, 0), vx_mt_stg(c, rank, 1, e, 0),
+                                         vx_mt_stg(c, rank, 2, e, 0), vx_mt_stg(c, rank, 3, e, 0)};
+            vx_r22_out_at(stage, qp, e * eighth + 8 * tc, 8 * C, c.n, *c.pl);
+            for (unsigned f = 0; f < 4; ++f) {
+                zf.target = {lg + size_t(f * 8 + e) * seg_limbs, seg_limbs, nullptr, 0, 0};
+                vx_pack_seg<B, S>(zf, ch[f][e], f, stage + f * (vx_seg / 8), 8 * (tc - t0), 8 * C);
+            }
         }
+    }
+    for (unsigned e = 0; e < 8; ++e)
         for (unsigned f = 0; f < 4; ++f) {
             const uint64_t *p = lg + size_t(f * 8 + e) * seg_limbs;
-            c.segs[rank][f * 8 + e] = segcarry::summarize(p, seg_limbs, vx_mt_trailing(ch[f]));
-            const size_t start = f * g.limbs_front + size_t(j_run) * B / 32;
+            c.segs[rank][f * 8 + e] = segcarry::summarize(p, seg_limbs, vx_mt_trailing(ch[f][e]));
+            const size_t start = f * g.limbs_front + size_t(e * eighth + 8 * t0) * B / 32;
             const size_t direct = start < g.size ? std::min(seg_limbs, g.size - start) : 0;
             std::memcpy(c.r + start, p, 8 * direct);
             for (size_t i = direct; i < seg_limbs; ++i) vx_mt_put(fr.target, start + i, p[i]);
-            if (rank == T - 1 && e == 7) c.last[f] = ch[f];
+            if (rank == T - 1 && e == 7) c.last[f] = ch[f][e];
         }
-    }
 }
 // Rank 0 after every part: the incoming carry of each segment (front by front, in position order), the repairs,
 // and the original front closure.
@@ -366,11 +395,8 @@ template <unsigned B, bool S> static void vx_mt_phase(vx_mt<B, S> &c, unsigned p
         vx_mt_units(c, rank, T);
         return;
     case 3:
-        if (c.mode == mt_mode::rows) {
-            vx_mt_rows_istage0(c, rank, T);
-            MT_STAMP(rank, 11);
-            vx_mt_rows_emit_part(c, rank, T);
-        } else if (c.mode == mt_mode::shared) vx_mt_stage0(c, rank, T, 1);
+        if (c.mode == mt_mode::rows) vx_mt_rows_inverse_emit(c, rank, T);
+        else if (c.mode == mt_mode::shared) vx_mt_stage0(c, rank, T, 1);
         return;
     }
 }
@@ -380,13 +406,14 @@ template <unsigned B, bool S> static bool vx_mt_has_phase(const vx_mt<B, S> &c, 
 }
 
 // The region: every rank runs the phases with a barrier after each; rank 0 emits.
-// Stamps: 2k at the start of phase k, 2k + 1 after its barrier (k = 0..3), 9 after the emit, 10 input done (rows).
+// Stamps: 2k at the start of phase k, 12 + k at its end, 2k + 1 after its barrier (k = 0..3), 9 after the emit.
 template <unsigned B, bool S> static void vx_mt_region(void *p, unsigned rank, unsigned T) {
     auto &c = *static_cast<vx_mt<B, S> *>(p);
     for (unsigned ph = 0; ph < 4; ++ph) {
         MT_STAMP(rank, 2 * ph);
         if (!vx_mt_has_phase(c, ph)) continue;
         vx_mt_phase(c, ph, rank, T);
+        MT_STAMP(rank, 12 + ph);
         team_barrier(c.tm, rank);
         MT_STAMP(rank, 2 * ph + 1);
     }
@@ -422,11 +449,13 @@ template <unsigned B, bool S> static bool vx_mt_setup(vx_mt<B, S> &c, uint64_t *
                                                      bool cyclic, unsigned T, mt_mode want = mt_mode::none) {
     if (t.shape.radix != 1) return false;
     vx_mt_alloc(c, r, a, an, b, bn, t, f, cyclic);
-    const bool rows_room = T > 1 && f.room(4096) >= 8 * size_t(T) * mt_logical_limbs(c.n, T);
+    const bool rows_room = T > 1 && f.room(4096) >= mt_rows_bytes(c.n, T) - 4096;  // two page alignments, one spare
     if (vx_mt_plan(c, T, rows_room, want) == mt_mode::none) return false;
     if (c.mode == mt_mode::rows) {
         c.logical_rank = mt_logical_limbs(c.n, T);
         c.logical = static_cast<uint64_t *>(f.take(8 * c.logical_rank * T, 4096));
+        c.staging = static_cast<double *>(f.take(8 * mt_stage_doubles * T, 4096));
+        c.C = c.L % 8 == 0 ? 8 : 4;
     }
     return true;
 }
@@ -506,8 +535,13 @@ template <unsigned B, bool S> static unsigned vx_mt_check(uint64_t *r, const uin
     if (std::memcmp(c.A, s.A, 8 * spec)) bad |= 2;
     pq16_inv_r8_only(s.A, n, t.core);
     for (unsigned u = 0; u < c.units; ++u) vx_mt_inverse_unit(c, c.unit[u]);
+    if (c.mode == mt_mode::rows) {  // the product keeps the inverse stage 0 in its staging blocks: redo it into a copy
+        double *back = f.template take<double>(spec);
+        for (unsigned k = 0; k < T; ++k) vx_mt_rows_istage0_to(c, k, back);
+        if (std::memcmp(back, s.A, 8 * spec)) bad |= 4;
+    }
     for (unsigned k = T; k-- > 0;) vx_mt_phase(c, 3, k, T);  // ranks in reverse: the emit parts are independent
-    if (std::memcmp(c.A, s.A, 8 * spec)) bad |= 4;
+    if (c.mode != mt_mode::rows && std::memcmp(c.A, s.A, 8 * spec)) bad |= 4;
     s.ok = vx_emit<B, S>(s.r, an + bn, s.A, t, s.tail, N, false);
     vx_mt_emit(c, T);
     if (!s.ok || !c.ok || std::memcmp(r, r0, 8 * (an + bn))) bad |= 8;
