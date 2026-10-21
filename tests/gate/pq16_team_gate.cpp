@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// PQ16 products on a team (core/pq16/mt.hpp, bench/runs/2026-10-22_mt/PLAN.md P1-0 / P1a). For every admitted
-// wide-codec CT shape with radix 1 (16-bit balanced, 17..19 unsigned and balanced, 20 balanced) from N 1024 to 131072:
+// PQ16 products on a team (core/pq16/mt.hpp, bench/runs/2026-10-22_mt/PLAN.md P1-0 / P1a / P2). For every admitted
+// wide-codec CT shape with radix 1 (16-bit balanced, 17..19 unsigned and balanced, 20 balanced) from N 1024 to 131072,
+// and radix 3, 5, 7 with branches of 16384 and 32768 (radix 3 also 65536; 16-bit balanced, the only codec admitted
+// there):
 // the width 2, 4 and 8 splits executed serially, in every mode that applies, agree with the serial path's spectra
 // after the forward transforms, the pointwise product and the inverse, and in the product (pq16_mt_check); on a real
 // team of the gate's CPUs the product (the default mode) is byte-identical to mul_pq16; a shape or width without a
@@ -55,7 +57,7 @@ size_t largest(pq16_shape s) {
     return lo;
 }
 
-unsigned checked_products = 0, team_products = 0, no_split = 0, modes[4] = {};
+unsigned checked_products = 0, team_products = 0, no_split = 0, modes[4] = {}, odd_shapes = 0;
 
 void product(pq16_shape s, const sbn4::core::pq16::Tables *t, size_t an, size_t bn, bool square, unsigned pattern) {
     if (square) bn = an;
@@ -76,7 +78,7 @@ void product(pq16_shape s, const sbn4::core::pq16::Tables *t, size_t an, size_t 
             ++no_split;
             continue;
         }
-        for (unsigned want = 1; want <= 3; ++want) {
+        for (unsigned want = s.radix == 1 ? 1 : 3; want <= 3; ++want) {  // radix 3, 5, 7: rows only
             got.assign(an + bn, 0);
             const unsigned bad =
                 sbn4::core::pq16_mt_check(got.data(), a.data(), an, bp, bn, *t, big.data(), big.size(), w, want);
@@ -86,9 +88,9 @@ void product(pq16_shape s, const sbn4::core::pq16::Tables *t, size_t an, size_t 
                       want, s.nfull, s.bits, int(s.balanced), an, bn, square ? " sqr" : "", bad);
         }
         {   // with the team quote, rows wherever its geometry allows it (n % 1024 w == 0) from n 32768 (width 2) or
-            // 8192 (4, 8)
+            // 8192 (4, 8); radix 3, 5, 7 always (the branches here are >= 16384)
             ++modes[dflt & 3];
-            const bool rows = s.nfull % (1024 * w) == 0 && s.nfull >= (w == 2 ? 32768u : 8192u);
+            const bool rows = s.branch % (1024 * w) == 0 && (s.radix > 1 || s.nfull >= (w == 2 ? 32768u : 8192u));
             CHECK_MSG(rows == (dflt == 3), "w%u N=%u bits=%u: split mode %u\n", w, s.nfull, s.bits, dflt);
         }
         if (w <= 8 && teams[w]) {
@@ -141,11 +143,25 @@ int main() {
             product(s, t, m, m / 3 + 1, false, 1);
             product(s, t, m / 2 + 7, m / 2 - 5, false, 0);
         }
+    for (unsigned M : {3u, 5u, 7u})
+        for (unsigned n : {16384u, 32768u, 65536u}) {
+            if (n == 65536 && M != 3) continue;
+            const pq16_shape s{M * n, n, M, false, sbn4::core::pq16::Recipe::CooleyTukeyPQ, 16, true};
+            const size_t m = largest(s);
+            if (!m) continue;
+            ++shapes, ++odd_shapes;
+            tables_segment ts(sbn4::core::pq16_table_bytes(s) + (1 << 16));
+            const auto *t = sbn4::core::pq16_prepare(ts.f, s);
+            product(s, t, m, m, false, 0);
+            product(s, t, m, m, true, 1);
+            product(s, t, m / 2 + 7, m / 2 - 5, false, 0);
+        }
     for (auto *t : teams) sbn4::team_destroy(t);
-    CHECK(shapes >= 20);
-    std::printf("pq16_team_gate: %u shapes, %u split products checked phase by phase (every mode), %u team products, %u "
-                "without a split; team modes: quarters %u, shared %u, rows %u; %.2f s\n",
-                shapes, checked_products, team_products, no_split, modes[1], modes[2], modes[3], gate::seconds() - t0);
+    CHECK(shapes >= 20 && odd_shapes == 7);
+    std::printf("pq16_team_gate: %u shapes (%u of radix 3, 5, 7), %u split products checked phase by phase (every "
+                "mode), %u team products, %u without a split; team modes: quarters %u, shared %u, rows %u; %.2f s\n",
+                shapes, odd_shapes, checked_products, team_products, no_split, modes[1], modes[2], modes[3],
+                gate::seconds() - t0);
     CHECK(modes[3] > 0);
     return gate::finish("pq16_team_gate");
 }

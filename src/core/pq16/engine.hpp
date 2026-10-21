@@ -740,12 +740,14 @@ static inline void pq16_input_stage_w(double *data, const uint64_t *src,
 // ------------------------------------------------------------------
 // in-memory r22 unroll-2 stage at len n (PFA branch first stage)
 // ------------------------------------------------------------------
-static inline void pq16_mem_r22(double *data, uint32_t n, const double *tw){
+/* mem_r22 over iteration range [i0, i1) (the team split, core/pq16/mt.hpp) */
+static inline void pq16_mem_r22_rng(double *data, uint32_t n, const double *tw, uint32_t i0, uint32_t i1){
     const uint32_t l = n / 4u;
     double *p[4];
-    for(int s = 0; s < 4; ++s) p[s] = data + 2u * (size_t)l * (uint32_t)s;
+    for(int s = 0; s < 4; ++s) p[s] = data + 2u * (size_t)l * (uint32_t)s + 32u * (size_t)i0;
     const int twc = pq16_twc(n);
-    for(uint32_t i = 0; i < l / 16u; ++i){
+    tw += (size_t)i0 * pq16_tw_step(twc);
+    for(uint32_t i = i0; i < i1; ++i){
         qcv w1a, w2a, w1b, w2b;
         pq16_tw22_get(tw, twc, &w1a, &w2a, &w1b, &w2b);
         tw += pq16_tw_step(twc);
@@ -757,6 +759,9 @@ static inline void pq16_mem_r22(double *data, uint32_t n, const double *tw){
         }
         for(int s = 0; s < 4; ++s) p[s] += 32;
     }
+}
+static inline void pq16_mem_r22(double *data, uint32_t n, const double *tw){
+    pq16_mem_r22_rng(data, n, tw, 0, (n / 4u) / 16u);
 }
 static void pq16_mem_ir22_rng(double *data, uint32_t n, const double *tw,
                               uint32_t i0, uint32_t i1);

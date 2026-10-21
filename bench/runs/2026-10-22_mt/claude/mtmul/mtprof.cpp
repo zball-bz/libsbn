@@ -2,8 +2,8 @@
 // Phase profile of PQ16 products on a team: link with a pq16.cpp object built with -DSBN4_MT_PROFILE (before
 // libsbn4.a). Per width, the median over 200 products of each rank's phase times (rdtsc stamps of mt.hpp).
 //
-//   [MT_MODE=1|2|3] [MT_STAGED=1|2] mtprof CPUS N [sqr]   (MT_MODE forces quarters, shared or rows where they apply;
-//   MT_STAGED rows in place or staged)
+//   [MT_MODE=1|2|3] [MT_STAGED=1|2] [MT_RADIX=M] mtprof CPUS N [sqr]   (MT_MODE forces quarters, shared or rows
+//   where they apply; MT_STAGED rows in place or staged; MT_RADIX: the ct-16b-M shape of N points, branch N / M)
 #include "core/pq16.hpp"
 #include "team/team.hpp"
 #include <algorithm>
@@ -81,7 +81,8 @@ int main(int argc, char **argv) {
     std::vector<uint8_t> store(sbn4::team_storage_bytes(o));
     sbn4::team *tm = nullptr;
     if (!sbn4::team_prepare(&tm, o, store.data(), store.size()).ok()) return 2;
-    const pq16_shape s{N, N, 1, false, sbn4::core::pq16::Recipe::CooleyTukeyPQ, 16, true};
+    const unsigned M = std::getenv("MT_RADIX") ? unsigned(atoi(std::getenv("MT_RADIX"))) : 1;
+    const pq16_shape s{N, N / M, M, false, sbn4::core::pq16::Recipe::CooleyTukeyPQ, 16, true};
     const size_t n = largest(s);
     void *tbase = std::aligned_alloc(4096, (sbn4::core::pq16_table_bytes(s) + (1 << 16) + 4095) / 4096 * 4096);
     sbn4::frame tf(tbase, sbn4::core::pq16_table_bytes(s) + (1 << 16));
@@ -104,7 +105,10 @@ int main(int argc, char **argv) {
             for (auto &row : sbn4_mt_stamp)
                 for (auto &x : row) x = 0;
             const uint64_t t0 = __rdtsc();
-            if (!sbn4::core::mul_pq16_team(r.data(), a.data(), n, bp, n, *t, scratch.data(), scratch.size(), tm, w)) break;
+            if (!sbn4::core::mul_pq16_team(r.data(), a.data(), n, bp, n, *t, scratch.data(), scratch.size(), tm, w)) {
+                if (w != 1) break;  // no W1 split for this shape: the serial product (whole time only)
+                sbn4::core::mul_pq16(r.data(), a.data(), n, bp, n, *t, scratch.data(), scratch.size());
+            }
             const uint64_t t1 = __rdtsc();
             if (i < 30) continue;
             whole.push_back(double(t1 - t0) / f);

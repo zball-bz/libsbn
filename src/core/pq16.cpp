@@ -431,7 +431,8 @@ void mul_pq16_cyclic(limb *r, const limb *a, size_t an, const limb *b, size_t bn
 }
 
 // ---- v4: products on a team (bench/runs/2026-10-22_mt/PLAN.md P1a; core/pq16/mt.hpp) ----
-// The wide-codec CT shapes with radix 1 (vx_multiply); every other shape has no split yet.
+// The wide-codec CT shapes (vx_multiply; radix 3, 5, 7 where the branch plan is the classic one); every other shape
+// has no split yet.
 #define PQ16_VX_DISPATCH(CALL)                                                                               \
     switch (t.shape.bits) {                                                                                  \
     case 16: if (t.shape.balanced) ran = CALL(16, true); break;                                              \
@@ -441,7 +442,7 @@ void mul_pq16_cyclic(limb *r, const limb *a, size_t an, const limb *b, size_t bn
     case 20: if (t.shape.balanced) ran = CALL(20, true); break;                                              \
     }
 static bool team_split(const pq16::Tables &t) noexcept {
-    return t.ct && (t.shape.bits > 16 || t.shape.balanced) && t.shape.radix == 1;
+    return t.ct && (t.shape.bits > 16 || t.shape.balanced);
 }
 
 bool mul_pq16_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &t, void *scratch,
@@ -462,12 +463,12 @@ bool mul_pq16_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn, 
 
 size_t pq16_team_scratch_bytes(pq16_shape s, size_t an, size_t bn, unsigned width) noexcept {
     const size_t serial = pq16_scratch_bytes(s, an, bn);
-    if (width < 2 || s.radix != 1 || !(s.bits > 16 || s.balanced) || s.recipe != pq16::Recipe::CooleyTukeyPQ) return serial;
-    return serial + pq16::mt_rows_bytes(s.branch, width);
+    if (width < 2 || !(s.bits > 16 || s.balanced) || s.recipe != pq16::Recipe::CooleyTukeyPQ) return serial;
+    return serial + pq16::mt_rows_bytes(s.nfull, s.branch, width);
 }
 
 size_t pq16_mt_check_bytes(pq16_shape s, size_t an, size_t bn) noexcept {
-    return pq16_scratch_bytes(s, an, bn) + pq16_team_scratch_bytes(s, an, bn, 8) + pq16::mt_rows_bytes(s.branch, 2) +
+    return pq16_scratch_bytes(s, an, bn) + pq16_team_scratch_bytes(s, an, bn, 8) + pq16::mt_rows_bytes(s.nfull, s.branch, 2) +
            8 * (an + bn) + 16 * size_t(s.nfull) + 1024;
 }
 

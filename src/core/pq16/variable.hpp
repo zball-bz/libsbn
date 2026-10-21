@@ -218,6 +218,13 @@ template<unsigned B,bool S>static inline void vx_input_pair(double *data,const u
     const unsigned l=n/4;double *const dst[4]={data+2*size_t(j),data+2*(size_t(l)+j),data+2*(2*size_t(l)+j),data+2*(3*size_t(l)+j)};
     vx_input_pair_to<B,S>(dst,a,count,tail,n,j,U,pl,wrapped);
 }
+// One group of the radix-M input (M > 1): the 8 points at j of every active stripe, the PFA butterfly, the cross
+// roots, the 8 points at j of every branch (vx_forward; the team split, core/pq16/mt.hpp, runs its own groups)
+template<unsigned M,unsigned B,bool S,bool Half>static inline void vx_input_m(double *data,const uint64_t *a,size_t count,const uint64_t *tail,uint32_t wrapped,unsigned j,const CtTables &t){
+    const unsigned n=t.shape.branch;constexpr unsigned active=Half?(M+1)/2:M;qcv v[active],y[M];
+    for(unsigned s=0;s<active;++s)v[s]=vx_decode<B,S>(a,count,(size_t(s)*n+j)*B/4,tail,wrapped);
+    q_pfa_bfly<Half>(v,y,M,1);for(unsigned b=0;b<M;++b){if(b)y[b]=q_mul(y[b],ct_cross_root(t,b,j));q_st(data+2*size_t(b)*n+2*j,y[b]);}
+}
 template<unsigned M,unsigned B,bool S=false>[[gnu::noinline]] static void vx_forward(double *data,const uint64_t *a,size_t count,const CtTables &t){
     const unsigned n=t.shape.branch;const auto *pl=t.core;
     // At exactly one period, the appended balanced carry is congruent to
@@ -233,13 +240,7 @@ template<unsigned M,unsigned B,bool S=false>[[gnu::noinline]] static void vx_for
         // preserve the original products and FMA association.
         // One group (8 points of every stripe) at a time: with the byte-origin decode the four groups
         // share one body (2026-10-21; K4's earlier one-group form, per-group templates, cost 265 KB).
-        auto input=[&]<bool Half>(){
-            constexpr unsigned active=Half?(M+1)/2:M;
-            for(unsigned j=0;j<n;j+=8){qcv v[active],y[M];
-                for(unsigned s=0;s<active;++s)v[s]=vx_decode<B,S>(a,count,(size_t(s)*n+j)*B/4,tail,wrapped);
-                q_pfa_bfly<Half>(v,y,M,1);for(unsigned b=0;b<M;++b){if(b)y[b]=q_mul(y[b],ct_cross_root(t,b,j));q_st(data+2*size_t(b)*n+2*j,y[b]);}
-            }
-        };
+        auto input=[&]<bool Half>(){for(unsigned j=0;j<n;j+=8)vx_input_m<M,B,S,Half>(data,a,count,tail,wrapped,j,t);};
         if(count<=cyclic_period(t.shape)/2)input.template operator()<true>();
         else input.template operator()<false>();
         for(unsigned s=0;s<M;++s)pq16_odd_fwd(data+2*size_t(s)*n,n,pl);

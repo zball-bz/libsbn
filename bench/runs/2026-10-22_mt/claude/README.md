@@ -119,3 +119,30 @@ Final sweep (`mtmul/sweep-modes-2.txt`), us; rows is the default for every W4/W8
 | 131072 | sqr | 300.4 | 179.0 | 163.2 | 87.0 | 50.0 | 6.01x |
 
 (16384 W2: rows 26.7 vs quarters 26.9, a tie; the rule keeps quarters below 32768.)
+
+## P2, first step: vx radix 3, 5, 7 (classic branch plan, lg n >= 14)
+
+The radix-M input is a PFA butterfly at each point j into M branches; each branch then runs the radix-4 level (its
+own pass, `pq16_mem_r22_rng`, new in engine.hpp: `pq16_mem_r22` is that range over all iterations) and stage 0.
+Rows mode generalizes: a rank owns the same tile runs in every (branch, quarter, eighth); per chunk it decodes the
+input groups of its runs (`vx_input_m`, factored out of `vx_forward`), runs the radix-4 level and stage 0 of every
+branch; units are branch 0's 16 mirror units plus 32 cross units {(b, k), (M - b, 31 - k)} per branch pair (the cross
+pointwise pairs group gl with n/64 - 1 - gl); the inverse runs stage 0 and the radix-4 level per chunk in place, then
+the radix-M output and the pack of M fronts, 32 runs each. Segment summaries, transfers and chains moved into the
+frame (32 M per rank). Only 16-bit balanced is admitted at these shapes (7 shapes N 49152-229376); all are in
+pq16_team_gate (phase by phase, team products byte-identical; native, checked, asan, tsan).
+
+`mtmul/sweep-radix.sh` (raw `mtmul/sweep-radix-1.txt`), W1 = the serial mul_pq16, us:
+
+| M | N | op | limbs | W1 | W2 | W4 | W8 | W8 speedup |
+|---|---|---|---|---|---|---|---|---|
+| 3 | 49152 | mul | 12287 | 159.4 | 95.9 | 58.7 | 53.9 | 2.96x |
+| 3 | 98304 | mul | 24575 | 333.3 | 189.4 | 102.8 | 67.8 | 4.92x |
+| 3 | 196608 | mul | 49151 | 708.7 | 386.2 | 202.9 | 114.8 | 6.17x |
+| 5 | 81920 | mul | 20479 | 270.4 | 159.8 | 99.3 | 90.7 | 2.98x |
+| 5 | 163840 | mul | 40959 | 592.4 | 328.5 | 172.9 | 110.5 | 5.36x |
+| 7 | 114688 | mul | 28671 | 391.6 | 230.6 | 137.5 | 110.5 | 3.54x |
+| 7 | 229376 | mul | 57343 | 827.8 | 463.4 | 244.0 | 151.1 | 5.48x |
+
+(sqr: 2.85x, 4.78x, 5.96x, 3.18x, 5.04x, 3.37x, 5.12x.) Branches of 16384 at W8 have runs of L = 8 tiles, in place:
+the short-run L1 conflict that staging fixed for M = 1.
