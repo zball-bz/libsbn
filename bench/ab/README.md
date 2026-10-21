@@ -14,7 +14,8 @@
     python3 -B bench/ab/ab.py arm new
     python3 -B bench/ab/ab.py run base new               # 全集 322 点，5 轮，约 80 秒
     python3 -B bench/ab/ab.py run base new --set strat   # 分层 142 点，约 36 秒，用于快速检查
-    python3 -B bench/ab/ab.py report build/ab/runs/<目录> [--quiet]
+    python3 -B bench/ab/ab.py report build/ab/runs/<目录> [--quiet] [--points]   # --points：逐点的 B/A 和两臂路由
+    python3 -B bench/ab/ab.py run base new --set <点集.tsv> --points             # 自定点集（格式同 req_all.tsv）
     python3 -B bench/ab/ab.py strat <arm>                # 调优表变了以后重新生成两个点集
 
 arm 和每次运行的原始输出都放在 `build/ab/`，不入库。驱动二进制不保留。

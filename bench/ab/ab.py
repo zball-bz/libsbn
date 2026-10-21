@@ -17,8 +17,8 @@ deleted after their process. --unpaired: an independent lld --shuffle-sections s
   ab.py run A B [--rounds 5] [--set all|strat|FILE] [--out DIR] [--cpu 3] [--unpaired]
                                alternate the arms (A B, B A, ...), one fresh layout per round, under
                                both benchmark locks; then the report
-  ab.py report DIR [--band 0.02]
-                               B / A per route family (rounds paired) and per size band
+  ab.py report DIR [--band 0.02] [--points]
+                               B / A per route family (rounds paired) and per size band; --points: per point too
   ab.py strat ARM              rewrite bench/ab/req_all.tsv from the newest mul-v4-service spec and
                                bench/ab/req_strat.tsv (a few points per route family) from ARM's routes
 
@@ -248,7 +248,8 @@ def run(args):
             f.close()
     (out / 'seeds.json').write_text(json.dumps(seeds, indent=1) + '\n')
     print(f'raw output: {out}')
-    report(argparse.Namespace(dir=str(out), band=args.band, quiet=args.quiet, norm_max=args.norm_max))
+    report(argparse.Namespace(dir=str(out), band=args.band, quiet=args.quiet, norm_max=args.norm_max,
+                              points=args.points))
 
 
 # ---------------------------------------------------------------- report
@@ -370,6 +371,17 @@ def report(args):
                  for cs in [[c for c in allc if lo <= cases[c][1] <= hi]] if cs]
         print(f'  all {band_stat(allc)}')
         print('  ' + '  '.join(bands))
+        if args.points:   # per point: the routes of both arms, B / A per round
+            print(f'  {"n":>6s}  {"route a -> b":34s}  {"b/a":>6s}  {"rounds":>13s}  {"t":>5s}')
+            for c in sorted(allc, key=lambda c: cases[c][1:]):
+                per = [ratio(r, c) for r in range(n)]
+                lg = [math.log(x) for x in per]
+                t = statistics.mean(lg) / (statistics.stdev(lg) / math.sqrt(n)) if n > 1 and statistics.stdev(lg) > 0 else 0.0
+                _, an, bn = cases[c]
+                ro, rn = route_of(ra, op, an + bn), route_of(rb, op, an + bn)
+                r = ro if ro == rn else f'{ro} -> {rn}'
+                print(f'  {an if an == bn else f"{an}x{bn}":>6}  {r:34s}  {statistics.median(per):6.3f}  '
+                      f'{min(per):6.3f}..{max(per):5.3f}  {t:5.1f}')
     if moved:
         print(f'routes that differ between the arms ({len(moved)}): ' + '; '.join(moved[:12]) + (' ...' if len(moved) > 12 else ''))
 
@@ -419,6 +431,7 @@ def main():
     p.add_argument('--cpu', type=int, default=3)
     p.add_argument('--band', type=float, default=0.03)
     p.add_argument('--quiet', action='store_true', help='report: only the flagged families')
+    p.add_argument('--points', action='store_true', help='report: B / A per point as well')
     p.add_argument('--cool', type=float, default=50, help='start every process at Tctl <= this (C); 0: no wait')
     p.add_argument('--norm-max', type=int, default=32768, help='compare cycles up to this an; 0: time everywhere')
     p.add_argument('--no-pin', action='store_true', help='leave the clock free (diagnostics)')
@@ -427,6 +440,7 @@ def main():
     p.add_argument('dir')
     p.add_argument('--band', type=float, default=0.03)
     p.add_argument('--quiet', action='store_true', help='only the flagged families')
+    p.add_argument('--points', action='store_true', help='B / A per point as well (with both arms\' routes)')
     p.add_argument('--norm-max', type=int, default=32768, help='compare cycles up to this an; 0: time everywhere')
     p.set_defaults(fn=report)
     p = sub.add_parser('strat')
