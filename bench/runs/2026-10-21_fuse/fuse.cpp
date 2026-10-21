@@ -123,6 +123,52 @@ __attribute__((noinline)) void chunks_r8(double *data, uint32_t N, const pq16_pl
         pq16_leaf_run(d, 2048, 32, pl);
     }
 }
+// Owner's suggestion (2026-10-21): the fused pass with PAD bytes between the rows it writes. After the
+// five fused levels every block is one row of E = N/32 points, and the remaining stages (the second r8
+// stage has len E) and the leaves work inside a row: row g lives at data + g (2E + PAD/8) doubles, so the
+// 32 rows of a group pair land in 32 different cache sets instead of one.
+__attribute__((noinline)) void fused_pad(double *data, const uint64_t *src, int64_t cnt, uint32_t N, const pq16_plan *pl,
+                                         size_t pad) {
+    const uint32_t l = N / 4u, E = l / 8u;
+    const size_t row = 2u * size_t(E) + pad / 8u;   // doubles per padded row
+    const int twc22 = pq16_twc(N), twc8 = pq16_twc(l);
+    const double *tw22 = pl->tw22[__builtin_ctz(N)], *tw8 = pl->tw8[__builtin_ctz(l)];
+    const size_t s22 = pq16_tw_step(twc22), s8 = pq16_tw_step(twc8);
+    const sb_vec *IDX = pq16_dec_idx();
+    alignas(64) qcv stage[4][8][2];
+    for (uint32_t t = 0; t < l / 64u; t += 2) {
+        for (uint32_t k = 0; k < 8; ++k) {
+            const uint32_t j = 8u * t + k * E;
+            qcv a[4], b[4];
+            for (uint32_t q = 0; q < 4; ++q) {
+                const size_t off = size_t(q) * (l / 2u) + j / 2u;
+                q_dec2(&a[q], &b[q], q_raw8(src + off, cnt - int64_t(off)), IDX);
+            }
+            qcv w1a, w2a, w1b, w2b;
+            pq16_tw22_get(tw22 + size_t(j / 16u) * s22, twc22, &w1a, &w2a, &w1b, &w2b);
+            q_bf4(a, w1a, w2a);
+            q_bf4(b, w1b, w2b);
+            for (uint32_t q = 0; q < 4; ++q) { stage[q][k][0] = a[q]; stage[q][k][1] = b[q]; }
+        }
+        for (uint32_t h = 0; h < 2; ++h) {
+            qcv W1, W1o, W2, W4;
+            pq16_tw8_get(tw8 + size_t(t + h) * s8, twc8, &W1, &W1o, &W2, &W4);
+            for (uint32_t q = 0; q < 4; ++q) {
+                qcv v[8];
+                for (uint32_t k = 0; k < 8; ++k) v[k] = stage[q][k][h];
+                q_bf8(v, W1, W1o, W2, W4);
+                double *p = data + size_t(8u * q) * row + 16u * (t + h);
+                for (uint32_t k = 0; k < 8; ++k) q_st(p + size_t(k) * row, v[k]);
+            }
+        }
+    }
+}
+// the rest of the forward, row by row (stage 1 has len E; its span is one row)
+__attribute__((noinline)) void rows_rest(double *data, uint32_t N, const pq16_shape *sh, const pq16_plan *pl, size_t pad) {
+    const uint32_t E = N / 32u;
+    const size_t row = 2u * size_t(E) + pad / 8u;
+    for (uint32_t g = 0; g < 32; ++g) pq16_fwd_rec(data + g * row, E, sh, 1, 0, pl);
+}
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -146,7 +192,7 @@ int main(int argc, char **argv) {
     uint64_t x = 0x9e3779b97f4a7c15ull;
     for (auto &v : src) { x ^= x << 13; x ^= x >> 7; x ^= x << 17; v = x; }
     // the spectra on transparent huge pages, as the library's region gives them (region.cpp)
-    const size_t huge = size_t(2) << 20, bytes = (32 * size_t(n) + 16384 + huge - 1) / huge * huge;
+    const size_t huge = size_t(2) << 20, bytes = (32 * size_t(n) + 65536 + huge - 1) / huge * huge;
     char *raw = static_cast<char *>(mmap(nullptr, bytes + huge, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
     void *mem = reinterpret_cast<void *>((uintptr_t(raw) + huge - 1) & ~uintptr_t(huge - 1));
     if (!std::getenv("FUSE_SMALL_PAGES")) madvise(mem, bytes, MADV_HUGEPAGE);
@@ -161,6 +207,18 @@ int main(int argc, char **argv) {
     const auto f8 = [&](double *d) { input_r8(d, src.data(), cnt, n, &pl); chunks_r4(d, n, &pl); };
     const auto f8in = [&](double *d) { input_r8(d, src.data(), cnt, n, &pl); };
     const auto f88 = [&](double *d) { input_r8(d, src.data(), cnt, n, &pl); chunks_r8(d, n, &pl); };
+    const size_t PAD = std::getenv("FUSE_PAD") ? size_t(std::atol(std::getenv("FUSE_PAD"))) : 64;
+    const auto fpad = [&](double *d) { fused_pad(d, src.data(), cnt, n, &pl, PAD); };
+    const auto fpadfwd = [&](double *d) { fused_pad(d, src.data(), cnt, n, &pl, PAD); rows_rest(d, n, &sh, &pl, PAD); };
+    if (var == "checkpad") {
+        // un-pad B's rows into C, compare with the library's whole forward
+        std::vector<double> C(2 * size_t(n));
+        fwd(A); fpadfwd(B);
+        const size_t row = 2u * size_t(n / 32u) + PAD / 8u;
+        for (uint32_t g = 0; g < 32; ++g) std::memcpy(C.data() + 2u * size_t(g) * (n / 32u), B + g * row, 16 * size_t(n / 32u));
+        std::printf("N=%u pad %zu: padded fused forward identical: %s\n", n, PAD, std::memcmp(A, C.data(), 16 * size_t(n)) ? "NO" : "yes");
+        return 0;
+    }
     if (var == "check8") {
         fwd(A); f8(B);
         double m = 0, e = 0;
@@ -192,6 +250,10 @@ int main(int argc, char **argv) {
             else if (var == "f8") f8(A);
             else if (var == "f8in") f8in(A);
             else if (var == "f88") f88(A);
+            else if (var == "fpad") fpad(A);
+            else if (var == "rest") pq16_fwd_rec(A, n, &sh, 1, 0, &pl);
+            else if (var == "prest") rows_rest(A, n, &sh, &pl, PAD);
+            else if (var == "fpadfwd") fpadfwd(A);
             else if (var == "in") pq16_input_stage(A, src.data(), cnt, n, &pl);
             else if (var == "p1") fin8p(A, 1);
             else if (var == "p2") fin8p(A, 2);
