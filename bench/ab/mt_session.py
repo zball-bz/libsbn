@@ -22,6 +22,7 @@ import signal
 import subprocess
 import threading
 import time
+from mt_observe import busy_frequency, l3_cpus, neighbour_activity
 
 
 class SessionError(RuntimeError):
@@ -92,6 +93,7 @@ class MultiSession:
         self.all_siblings = list(self.plan['all_siblings'])
         self.housekeeping = list(self.plan['housekeeping'])
         self.cpu_list = ','.join(str(c) for c in self.cpus)
+        self.launch_cpu_list = self.plan.get('launch_cpu_list', self.cpu_list)
         for label, cpus in (('selected', self.cpus), ('siblings', self.siblings),
                             ('all_siblings', self.all_siblings), ('housekeeping', self.housekeeping)):
             if len(cpus) != len(set(cpus)) or any(type(c) is not int or c < 0 for c in cpus):
@@ -115,7 +117,22 @@ class MultiSession:
             raise SessionError('multi-CPU timing requires configured freq_pin')
         if not self.cfg.get('sensor') or not self.cfg.get('power_sensor'):
             raise SessionError('configured Tctl and package power sensors are required')
+        self.conditions = bool(self.plan.get('m0_conditions', False))
+        self.awake_cpus = l3_cpus(self.plan) if self.conditions else []
+        self.neighbours = [c for c in self.awake_cpus if c in self.plan['online_cpus'] and c not in self.cpus]
+        self.timing_limit = _number(self.plan.get('max_timing_seconds', 5), 'timing batch limit', True)
+        if self.timing_limit > 5:
+            raise SessionError('timing batch limit may not exceed 5 seconds')
+        self._timed_s = 0.0
+        if self.conditions:
+            if self.cfg['freq_pin'].get('awake_latency_us') != 100:
+                raise SessionError('M0 requires PM QoS resume latency 100 us')
+            if self.cfg['freq_pin'].get('awake_settle_s') != 1.5:
+                raise SessionError('M0 requires explicit awake_settle_s = 1.5')
         self.topology = importlib.import_module('mt_topology')
+        launch_cpus = self.topology.parse_cpu_list(self.launch_cpu_list) if hasattr(self.topology, 'parse_cpu_list') else self.cpus
+        if not set(launch_cpus) <= set(self.cpus):
+            raise SessionError('launch CPUs must be a subset of the selected timing CPUs')
         self.pin = None
         self.tele = None
         self._child = None
@@ -172,6 +189,14 @@ class MultiSession:
     def _temperature(self):
         return _number(self.runner.read_temp(self._sensor), 'Tctl')
 
+    def _qos(self, expected=None):
+        root = Path(self.cfg['freq_pin'].get('sysfs', '/sys')) / 'devices/system/cpu'
+        values = {str(cpu): _read_int(root / ('cpu%d/power/pm_qos_resume_latency_us' % cpu))
+                  for cpu in self.awake_cpus}
+        if expected is not None and any(value != expected for value in values.values()):
+            raise SessionError('PM QoS readback does not match %d us on the complete L3 domain' % expected)
+        return values
+
     def _power_conditions(self):
         path = Path(self.runner.real(self._power))
         prefix = path.name.removesuffix('_input')
@@ -225,10 +250,23 @@ class MultiSession:
             self._temperature()
             _number(_read_int(self.runner.real(self._power)) / 1e6, 'package power')
             self.info['frequency_limits_before_pin'] = self._limits()
+            if self.conditions:
+                self.info['qos_before_pin'] = self._qos()
             self.pin = self.freqpin.Pin(self.cfg['freq_pin'], self.cpus)
+            if self.conditions:
+                if (sorted(getattr(self.pin, 'awake_cpus', [])) != self.awake_cpus or
+                        getattr(self.pin, 'awake_us', None) != 100):
+                    raise SessionError('Pin PM QoS targets do not cover exactly the validated L3 domains')
+                self.info['awake_settle_requested_s'] = 1.5
             self.info['pin_attempted'] = True
             self._remaining('pin setup')
+            pin_started = time.monotonic()
             self.pin.apply()
+            self.info['pin_apply_elapsed_s'] = time.monotonic() - pin_started
+            if self.conditions:
+                self.info['qos_after_pin'] = self._qos(100)
+                if self.info['pin_apply_elapsed_s'] < 1.499:
+                    raise SessionError('Pin did not provide the required 1.5 s settle interval')
             self.info['pin'] = self.pin.info()
             self.info['frequency_limits_after_pin'] = self._limits(require_pin=True)
             self.info['fans'] = self._fans()
@@ -260,6 +298,11 @@ class MultiSession:
             # remaining member of the original group before returning.
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(child.pid, signal.SIGKILL)
+            deadline = time.monotonic() + 0.5
+            while self._group_exists(child.pid):
+                if time.monotonic() >= deadline:
+                    raise SessionError('child process group survived SIGKILL cleanup')
+                time.sleep(0.01)
 
     @staticmethod
     def _group_exists(pid):
@@ -282,7 +325,8 @@ class MultiSession:
                     self._stop_child()
                 except Exception as exc:
                     errors.append('child cleanup: %s' % exc)
-                self._child = None
+                else:
+                    self._child = None
             if self.tele is not None:
                 try:
                     self.tele.stop()
@@ -299,8 +343,19 @@ class MultiSession:
                     errors.append('pin restore: %s' % exc)
                 try:
                     cleanup['frequency_limits_after_restore'] = self._limits()
+                    free = self.cfg['freq_pin']
+                    expected = {'min_khz': int(free.get('free_min_khz', 2000000)),
+                                'max_khz': int(free.get('free_max_khz', 5187500))}
+                    if any(value != expected for value in cleanup['frequency_limits_after_restore'].values()):
+                        errors.append('frequency restore readback differs from configured free limits')
                 except Exception as exc:
                     cleanup['frequency_limits_after_restore'] = {'unavailable': str(exc)}
+                    errors.append('frequency restore readback: %s' % exc)
+                if self.conditions:
+                    try:
+                        cleanup['qos_after_restore'] = self._qos(0)
+                    except Exception as exc:
+                        errors.append('PM QoS restore readback: %s' % exc)
             if self._affinity is not None:
                 try:
                     os.sched_setaffinity(0, self._affinity)
@@ -400,6 +455,8 @@ class MultiSession:
                    'idle_siblings': self.siblings, 'all_siblings': self.all_siblings,
                    'housekeeping': self.housekeeping, 'threads': len(self.cpus),
                    'metric': self.plan.get('metric', 'wall_ns'), 'mode': self.plan.get('mode', 'cpu_set'),
+                   'worker_cpus': self.plan.get('worker_cpus', self.cpus),
+                   'measurement_role': self.plan.get('measurement_role', 'cpu_set'),
                    'driver_env': dict(self.plan.get('driver_env', {})), 'telemetry_hz': self.hz,
                    'pin': self.info.get('pin'), 'frequency_limits_before_pin': self.info.get('frequency_limits_before_pin'),
                    'cool_limit_c': self.limit, 'cool_timeout_s': self.cool_timeout,
@@ -414,6 +471,8 @@ class MultiSession:
         self._current_receipt = receipt
         failure = None
         process_idle = last_idle = None
+        neighbour_before = None
+        perf_path = None
         checked_samples = 0
         start_ns = finish_ns = None
         self.tele = None
@@ -424,6 +483,18 @@ class MultiSession:
             if not command or any(not isinstance(x, (str, os.PathLike)) for x in command):
                 raise SessionError('command must be a nonempty argument list')
             child_env = dict(env)
+            if self.conditions:
+                command = list(map(str, command))
+                if command[:2] == ['perf', 'stat'] and '-o' in command:
+                    perf_path = Path(command[command.index('-o') + 1])
+                else:
+                    perf_path = receipt_path.with_suffix('.perf')
+                    command = ['perf', 'stat', '-x,', '-e', 'cycles,task-clock', '-o', str(perf_path), '--', *command]
+                child_env['LC_ALL'] = 'C'
+                receipt['perf_command'] = command
+                receipt['qos_before'] = self._qos(100)
+                receipt['awake_settle_requested_s'] = self.info['awake_settle_requested_s']
+                receipt['pin_apply_elapsed_s'] = self.info['pin_apply_elapsed_s']
             receipt['topology_before'] = self.topology.verify_topology(self.plan)
             receipt['frequency_limits_before'] = self._limits(require_pin=True)
             receipt['power_conditions_before'] = self._power_conditions()
@@ -460,12 +531,18 @@ class MultiSession:
             samples = self._telemetry_check(checked_samples)
             checked_samples = len(samples)
             receipt['frequency_limits_at_launch'] = self._limits(require_pin=True)
-            argv = ['taskset', '-c', self.cpu_list, *map(str, command)]
+            if self.conditions:
+                receipt['qos_at_launch'] = self._qos(100)
+                neighbour_before = self.topology.idle_snapshot(self.neighbours)
+            argv = ['taskset', '-c', self.launch_cpu_list, *map(str, command)]
             receipt['launched_command'] = argv
             self._remaining('child launch')
             with contextlib.ExitStack() as files:
                 out, err = self._stream(stdout, files), self._stream(stderr, files)
                 start_ns = time.monotonic_ns()
+                timing_deadline = time.monotonic() + self.timing_limit - self._timed_s
+                if timing_deadline <= time.monotonic():
+                    raise SessionError('timing batch budget exhausted before child launch')
                 self._launching = True
                 try:
                     self._child = subprocess.Popen(argv, env=child_env, stdout=out, stderr=err,
@@ -477,7 +554,10 @@ class MultiSession:
                     raise SessionInterrupted(self._received_signal)
                 self.tele.watch(self._child.pid)
                 while self._child.poll() is None:
-                    time.sleep(min(self.POLL_S, self._remaining('child process')))
+                    remaining_timing = timing_deadline - time.monotonic()
+                    if remaining_timing <= 0:
+                        raise SessionError('timing batch %.3fs deadline exceeded' % self.timing_limit)
+                    time.sleep(min(self.POLL_S, self._remaining('child process'), remaining_timing))
                     self._remaining('child process')
                     current_idle = self.topology.idle_snapshot(self.siblings)
                     delta = self.topology.idle_delta(last_idle, current_idle)
@@ -486,6 +566,8 @@ class MultiSession:
                     last_idle = current_idle
                     self.topology.verify_topology(self.plan)
                     self._limits(require_pin=True)
+                    if self.conditions:
+                        self._qos(100)
                     samples = self._telemetry_check(checked_samples)
                     checked_samples = len(samples)
                 receipt['rc'] = receipt['returncode'] = self._child.wait()
@@ -511,16 +593,35 @@ class MultiSession:
                         receipt['reasons'].append('process group cleanup failed: %s' % exc)
                         if failure is None:
                             failure = SessionError(str(exc))
-                    self._child = None
+                    else:
+                        self._child = None
                 if start_ns is not None and finish_ns is None:
                     finish_ns = time.monotonic_ns()
-                if process_idle is not None:
+                if process_idle is not None and start_ns is not None:
                     try:
                         final_idle = self.topology.idle_snapshot(self.siblings)
                         receipt['sibling_monitor']['whole_process'] = self.topology.idle_delta(process_idle, final_idle)
                         self._idle(process_idle, final_idle)
                     except Exception as exc:
                         receipt['reasons'].append('final idle monitor: %s' % exc)
+                        if failure is None:
+                            failure = exc
+                if neighbour_before is not None:
+                    try:
+                        delta = self.topology.idle_delta(neighbour_before, self.topology.idle_snapshot(self.neighbours))
+                        receipt['l3_neighbours'] = neighbour_activity(delta, self.housekeeping)
+                        receipt['hygiene_flags'] = [] if delta['all_idle'] else ['l3_neighbours_busy']
+                        if self.plan.get('strict_l3_idle') and not delta['all_idle']:
+                            raise SessionError('L3 neighbour activity violates strict idle policy')
+                    except Exception as exc:
+                        receipt['reasons'].append('L3 neighbour monitor: %s' % exc)
+                        if failure is None:
+                            failure = exc
+                if perf_path is not None and receipt['rc'] == 0:
+                    try:
+                        receipt['busy_frequency'] = busy_frequency(perf_path)
+                    except Exception as exc:
+                        receipt['reasons'].append('busy-frequency counters: %s' % exc)
                         if failure is None:
                             failure = exc
                 if self.tele is not None:
@@ -545,6 +646,8 @@ class MultiSession:
                 try:
                     receipt['temperature_after_c'] = self._temperature()
                     receipt['frequency_limits_after'] = self._limits(require_pin=True)
+                    if self.conditions:
+                        receipt['qos_after'] = self._qos(100)
                     receipt['power_conditions_after'] = self._power_conditions()
                     receipt['fans_after'] = self._fans()
                     receipt['topology_after'] = self.topology.verify_topology(self.plan)
@@ -558,6 +661,12 @@ class MultiSession:
                 receipt['time_end'] = time.time()
                 receipt['monotonic_start_ns'], receipt['monotonic_end_ns'] = start_ns, finish_ns
                 receipt['wall_s'] = (finish_ns - start_ns) / 1e9 if start_ns is not None and finish_ns is not None else None
+                if receipt['wall_s'] is not None:
+                    self._timed_s += receipt['wall_s']
+                receipt['timing_batch_used_s'] = self._timed_s
+                receipt['timing_batch_limit_s'] = self.timing_limit
+                if self._timed_s > self.timing_limit:
+                    receipt['reasons'].append('timing batch budget exceeded')
                 receipt['signal'] = self._received_signal
                 receipt['valid'] = failure is None and receipt['rc'] == 0 and not receipt['reasons']
                 if failure is not None:

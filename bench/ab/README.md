@@ -35,6 +35,10 @@ python3 -B bench/ab/ab.py run base new --cpus 12,13 --driver-cpus-env --set mt.t
 L3域作为CCD参考，原样记录die，跨L3允许但明确标识。`ready`只是静态条件通过，
 运行前仍须检查锁、温度、遥测和兄弟空闲。
 
+M0组模式还要求host配置`awake_latency_us: 100`和`awake_settle_s: 1.5`。
+在Pin写入前核对它的目标恰为sysfs已验证的完整L3域，写后和每进程前后读回全部CPU的QoS；
+退出读回QoS恢复为0及配置的free频率。记录Pin耗时和settle请求，不把1.5秒会话准备算入ns/调用。
+
 后续执行时，去掉`--plan`。多核驱动／探针必须已支持bh的`driver_cpus_env`协议，
 用`--driver-cpus-env`声明；环境传递`SBN_PERF_CPU`（首CPU）、`SBN_PERF_CPUS`（有序列表），
 以及`BH_CPUS/BH_THREADS`。请求的workers必须与CPU数一致，工具不改case ID或自动扩展W1请求。
@@ -44,16 +48,36 @@ L3域作为CCD参考，原样记录die，跨L3允许但明确标识。`ready`只
 每个进程按默认50℃冷却；检查失败即停止。SMT兄弟在启动前及运行中必须没有观测到busy tick，
 缺计数、遥测故障、拓扑／频率条件变化均保存无效回执并终止。
 这不是OS独占预留；tick统计分辨率内的干扰无法被证明不存在。
+housekeeping优先放在所选L3域之外；同时记录所有在线L3邻核的busy/total ticks，不隐藏housekeeping。
+默认邻核忙会标记`l3_neighbours_busy`，不冒充安静缓存条件；`--strict-l3-idle`可要求所有邻核零busy。
 
 进程通过`taskset`绑定完整CPU组；报告只比较墙钟`ns_per_call`，`perf`聚合cycles只作诊断。
 原始Tctl、package PPT和每CPU频率写入`.tele`，条件／空闲检查／清理结果写入`.process.json`。
 Tctl/PPT是共享封装传感器，不伪装成每核温度／功耗。`run.json`明确记录`wall_ns`；
 报告拒绝失败、缺轮次、漏例、拒绝准入及未验证样本，不会只取幸存样本交集。
+每份`busy_frequency`来自子进程及继承线程的perf cycles/task-clock，排除harness首尾空闲时间；
+它包含已调度的运行时等待，不代表每核或纯算术时钟，也不参与墙钟归一化。原始perf文件保留。
+请求回执还核对每个sample的controller CPU等于有序列表的首CPU。
 
-组模式默认总预算120秒（`--max-seconds`可缩短），超时结束子进程组并恢复频率／亲和性、释放锁；
-选择能在该预算内完成的小点集。`pinned --cpus ... --out DIR -- CMD`也保存遥测与回执，
+组模式默认会话总预算120秒（`--max-seconds`可缩短），其中所有子进程的计时预算合计最多5秒
+（`--max-timing-seconds`可缩短），setup/settle和冷却另计。超时结束整个子进程组，确认组消失；
+失败时由外层再次尝试清理并保存失败证据，然后恢复频率／QoS／亲和性、释放锁。
+将请求和布局轮分成小批，批间放锁。`pinned --cpus ... --out DIR -- CMD`也保存遥测与回执，
 stdout/stderr保持透传；旧单CPU `pinned`不增加这些文件。显式`--cpus 12`可作同协议的W1墙钟基线。
 说明与不计时自测见 [HARNESS-MT.md](../runs/2026-10-21_pq16redesign/codex/HARNESS-MT.md)。
+
+仅验收工具时可显式使用已有W1驱动，不宣称MT：
+
+```sh
+python3 -B bench/ab/ab.py pinned --cpus 13,12 --serial-driver --repeat 2 \
+  --requests smoke.tsv --out build/ab/smoke -- DRIVER --run smoke.tsv 4
+```
+
+`--serial-driver`只启动首CPU上的一个worker，记录CPU组容量和实际worker的区别。
+`--requests`检查workers、复制不可变请求快照，并严格核对query/result/check/sample/end全覆盖；
+输出写到结果目录，验证成功或失败均持久化。`--repeat`在同一5秒总预算内重复，不延长预算。
+正式`run --cpus`仍严格要求请求workers等于CPU数，不接受这个诊断例外。
+M0实机记录见 [M0](../runs/2026-10-22_mt/codex/M0/README.md)。
 
 **能分辨多大的差别**（5 轮，A/A 实测）：
 - 整个点集：配对时标准误约 ±0.4%，不配对时 ±0.7–1.5%。

@@ -1,0 +1,152 @@
+{
+  "both_locks_reacquired": true,
+  "cases": {
+    "exit7": {
+      "directory": "exit7-final",
+      "pid": 116702,
+      "rc": 7,
+      "signal": null,
+      "live_process_group_members": [],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "8": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "9": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "24": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "25": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 1.8615508250004495
+      }
+    },
+    "timeout": {
+      "directory": "timeout-verified",
+      "pid": 115238,
+      "rc": -15,
+      "signal": null,
+      "live_process_group_members": [],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "2": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "3": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "18": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "19": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "0": 0,
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "7": 0,
+          "16": 0,
+          "17": 0,
+          "18": 0,
+          "19": 0,
+          "20": 0,
+          "21": 0,
+          "22": 0,
+          "23": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.163135577000503
+      }
+    },
+    "sigint": {
+      "directory": "sigint-verified",
+      "pid": 115252,
+      "rc": -15,
+      "signal": 2,
+      "live_process_group_members": [],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "2": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "3": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "18": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "19": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "0": 0,
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "7": 0,
+          "16": 0,
+          "17": 0,
+          "18": 0,
+          "19": 0,
+          "20": 0,
+          "21": 0,
+          "22": 0,
+          "23": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 1.830748036998557
+      }
+    }
+  }
+}

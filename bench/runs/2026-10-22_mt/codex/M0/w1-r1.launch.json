@@ -1,0 +1,30 @@
+{
+  "command": [
+    "taskset",
+    "-c",
+    "0-31",
+    "/usr/bin/python3",
+    "-B",
+    "/home/dev/bigint/libsbn_v4-codex/bench/ab/ab.py",
+    "pinned",
+    "--cpus",
+    "3",
+    "--serial-driver",
+    "--max-seconds",
+    "30",
+    "--max-timing-seconds",
+    "4",
+    "--repeat",
+    "2",
+    "--out",
+    "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/w1-r1",
+    "--requests",
+    "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/requests.tsv",
+    "--",
+    "/home/dev/bigint/libsbn_v4-codex/build/tmp/m0_perf_mul_v4",
+    "--run",
+    "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/requests.tsv",
+    "4"
+  ],
+  "returncode": 2
+}

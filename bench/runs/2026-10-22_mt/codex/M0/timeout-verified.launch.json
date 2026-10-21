@@ -1,0 +1,30 @@
+{
+  "command": [
+    "taskset",
+    "-c",
+    "0-31",
+    "/usr/bin/python3",
+    "-B",
+    "/home/dev/bigint/libsbn_v4-codex/bench/ab/ab.py",
+    "pinned",
+    "--cpus",
+    "2,3",
+    "--serial-driver",
+    "--cool",
+    "48",
+    "--max-seconds",
+    "30",
+    "--max-timing-seconds",
+    "0.4",
+    "--repeat",
+    "1",
+    "--out",
+    "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/timeout-verified",
+    "--",
+    "/usr/bin/python3",
+    "-B",
+    "-c",
+    "import subprocess,time; subprocess.Popen([\"sleep\",\"30\"]); time.sleep(30)"
+  ],
+  "returncode": 2
+}

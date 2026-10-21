@@ -39,7 +39,8 @@ def complete_records(cid, ns, reps=(0,)):
     for rep in reps:
         rows += [dict(common, kind='result', rep=rep),
                  dict(common, kind='output_check', rep=rep, oracle='gmp', output_fingerprint='0000000000000000'),
-                 dict(common, kind='sample', rep=rep, status='ok', verified=True, ns_per_call=ns)]
+                 dict(common, kind='sample', rep=rep, status='ok', verified=True, ns_per_call=ns,
+                      cpu_before=12, cpu_after=12)]
     return rows
 
 
@@ -115,7 +116,8 @@ class HarnessTests(unittest.TestCase):
         return argparse.Namespace(**values)
 
     def config(self):
-        return {'mt_housekeeping': [0, 1], 'freq_pin': {'w1_khz': 4550000, 'mt_khz': 4500000},
+        return {'mt_housekeeping': [0, 1], 'freq_pin': {'w1_khz': 4550000, 'mt_khz': 4500000,
+                                                     'awake_latency_us': 100, 'awake_settle_s': 1.5},
                 'telemetry_hz': 5, 'sensor': '/mock/Tctl', 'power_sensor': '/mock/PPT'}
 
     @staticmethod
@@ -228,6 +230,25 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(plan['metric'], 'legacy_cycles_below_norm_max')
         self.assertEqual(plan['driver_env'], {'SBN_PERF_CPU': '3'})
 
+    def test_serial_driver_smoke_is_explicit_and_preserves_first_cpu(self):
+        with self.no_launch(), self.plan_topology():
+            plan = ab.build_plan(self.plan_args(cpus='13,12', serial_driver=True, driver_cpus_env=False), self.config())
+        self.assertTrue(plan['ready'])
+        self.assertEqual(plan['cpus'], [13, 12])
+        self.assertEqual(plan['worker_cpus'], [13])
+        self.assertEqual(plan['launch_cpu_list'], '13')
+        self.assertEqual(plan['driver_env']['BH_THREADS'], '1')
+        self.assertEqual(plan['measurement_role'], 'serial_driver_smoke')
+
+    def test_m0_plan_rejects_missing_qos_or_long_timing_budget(self):
+        cfg = self.config()
+        del cfg['freq_pin']['awake_settle_s']
+        with self.no_launch(), self.plan_topology():
+            plan = ab.build_plan(self.plan_args(max_timing_seconds=6), cfg)
+        self.assertFalse(plan['ready'])
+        self.assertIn('PM QoS', ' '.join(plan['blockers']))
+        self.assertIn('max-timing-seconds', ' '.join(plan['blockers']))
+
     def test_actual_plan_reports_ack_worker_and_affinity_blockers(self):
         req = self.write_request(1)
         before = req.read_bytes()
@@ -294,6 +315,44 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(env['KEEP_ME'], 'yes')
         self.assertNotIn('BH_CPUSET', env)
         self.assertNotIn('BH_TELE', env)
+
+    def test_pinned_request_validation_is_persisted_before_session_exit(self):
+        import mt_records
+        request = self.write_request(1)
+        for invalid in (False, True):
+            out = self.root / ('invalid-receipt' if invalid else 'valid-receipt')
+            class FakeSession:
+                def __init__(self, *_):
+                    self.pin = types.SimpleNamespace(info=lambda: {'cpus': '12,13'}, label=lambda: 'mock')
+                    self.info = {}
+                def __enter__(self):
+                    return self
+                def __exit__(self, *_):
+                    # Unlike the real session, this fake does not persist on
+                    # exit. The CLI must already have written validation.
+                    return False
+                def run_process(self, command, env, stdout, stderr, receipt, telemetry):
+                    self_command = command[command.index('--run') + 1]
+                    assert Path(self_command) == (out / 'requests.tsv').resolve()
+                    assert env['SBN_PERF_CPU'] == '12' and env['BH_THREADS'] == '1'
+                    return {'valid': True, 'rc': 0, 'reasons': [], 'cpus': [12, 13]}
+            with self.plan_topology(), self.fake_runtime_modules(FakeSession), \
+                 mock.patch.object(ab, 'load_bh_config', return_value=self.config()), \
+                 mock.patch.object(ab, 'locks', return_value=[]), \
+                 mock.patch.object(mt_records, 'validate_output', return_value={'samples': 3},
+                                   side_effect=ValueError('bad records') if invalid else None):
+                code, _, _ = self.cli('pinned', '--cpus', '12,13', '--serial-driver',
+                                      '--requests', str(request), '--out', str(out),
+                                      '--', '/never-executed', '--run', str(request), '4')
+            receipt = json.loads((out / 'process.json').read_text())
+            run = json.loads((out / 'run.json').read_text())
+            self.assertEqual(code, 2 if invalid else 0)
+            self.assertEqual(receipt['valid'], not invalid)
+            self.assertEqual(run['status'], 'failed' if invalid else 'complete')
+            if invalid:
+                self.assertIn('bad records', ' '.join(receipt['reasons']))
+            else:
+                self.assertEqual(receipt['output_validation'], {'samples': 3})
 
     def write_arms(self):
         arms = self.root / 'arms'

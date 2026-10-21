@@ -1,0 +1,30 @@
+{
+  "command": [
+    "taskset",
+    "-c",
+    "0-31",
+    "/usr/bin/python3",
+    "-B",
+    "/home/dev/bigint/libsbn_v4-codex/bench/ab/ab.py",
+    "pinned",
+    "--cpus",
+    "12,13",
+    "--serial-driver",
+    "--cool",
+    "48",
+    "--max-seconds",
+    "30",
+    "--max-timing-seconds",
+    "4",
+    "--repeat",
+    "1",
+    "--out",
+    "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/exit7",
+    "--",
+    "/usr/bin/python3",
+    "-B",
+    "-c",
+    "raise SystemExit(7)"
+  ],
+  "returncode": 2
+}

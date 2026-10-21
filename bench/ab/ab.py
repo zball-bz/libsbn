@@ -222,14 +222,21 @@ def build_plan(args, cfg):
     group = getattr(args, 'cpus', None) is not None
     cpus = mt_topology.parse_cpu_list(args.cpus) if group else [args.cpu]
     plan = mt_topology.topology(cpus)
+    serial_driver = bool(getattr(args, 'serial_driver', False))
+    worker_cpus = cpus[:1] if serial_driver else cpus
     excluded = set(plan['all_siblings']) | set(cpus)
     allowed = set(os.sched_getaffinity(0))
     hk = [c for c in cfg.get('mt_housekeeping', []) if c in allowed and c not in excluded]
+    l3_set = {c for domain in plan.get('l3_domains', []) for c in domain['cpus']}
+    outside_l3 = sorted(allowed - excluded - l3_set)
+    if l3_set and outside_l3:
+        hk = [c for c in hk if c not in l3_set] or outside_l3[:1]
     if not hk:
         hk = sorted(allowed - excluded)
     env = {'SBN_PERF_CPU': str(cpus[0])}
     if group:
-        env.update(SBN_PERF_CPUS=plan['cpu_list'], BH_CPUS=plan['cpu_list'], BH_THREADS=str(len(cpus)))
+        env.update(SBN_PERF_CPUS=','.join(map(str, worker_cpus)), BH_CPUS=','.join(map(str, worker_cpus)),
+                   BH_THREADS=str(len(worker_cpus)))
     pin = cfg.get('freq_pin') or {}
     blockers = []
     if group:
@@ -237,7 +244,7 @@ def build_plan(args, cfg):
             blockers.append('no housekeeping CPU outside the selected cores and their SMT siblings')
         if getattr(args, 'no_pin', False) or not pin:
             blockers.append('CPU-set execution requires bh freq_pin configuration; --no-pin is single-CPU only')
-        if len(cpus) > 1 and not getattr(args, 'driver_cpus_env', False):
+        if len(cpus) > 1 and not serial_driver and not getattr(args, 'driver_cpus_env', False):
             blockers.append('declare --driver-cpus-env only for a driver/probe that honours SBN_PERF_CPUS')
         if not math.isfinite(args.cool) or args.cool <= 0:
             blockers.append('CPU-set execution requires a positive pre-process cooling limit')
@@ -246,10 +253,16 @@ def build_plan(args, cfg):
             blockers.append('freq_pin must specify a positive clock for this CPU set')
         if not cfg.get('sensor') or not cfg.get('power_sensor'):
             blockers.append('CPU-set execution requires configured Tctl and package-power sensors')
+        if pin.get('awake_latency_us') != 100 or pin.get('awake_settle_s') != 1.5:
+            blockers.append('CPU-set execution requires PM QoS 100 us and explicit awake_settle_s 1.5')
+        if not 0 < getattr(args, 'max_timing_seconds', 5) <= 5:
+            blockers.append('--max-timing-seconds must be positive and at most 5')
         if not 0 < getattr(args, 'max_seconds', 120) <= 120:
             blockers.append('--max-seconds must be positive and at most 120 in CPU-set mode')
         if hasattr(args, 'rounds') and args.rounds <= 0:
             blockers.append('CPU-set A/B requires at least one round')
+        if getattr(args, 'repeat', 1) <= 0:
+            blockers.append('--repeat must be positive')
         outside = sorted(set(cpus) - allowed)
         if outside:
             blockers.append(f'timing CPUs {outside} are outside the launcher affinity; widen it for execution')
@@ -261,6 +274,11 @@ def build_plan(args, cfg):
             blockers.append(str(exc))
     else:
         points = None
+        if getattr(args, 'requests', None):
+            try:
+                points = validate_requests(args.requests, len(worker_cpus))
+            except (OSError, ValueError) as exc:
+                blockers.append(str(exc))
     plan.update(schema=1, mode='cpu_set' if group else 'single',
                 metric='wall_ns' if group else 'legacy_cycles_below_norm_max',
                 housekeeping=hk, launcher_affinity=sorted(allowed), driver_env=env,
@@ -273,6 +291,12 @@ def build_plan(args, cfg):
                          'scope': 'Tctl and PPT are package sensors; frequency is sampled per selected CPU'},
                 request_count=points, blockers=blockers, ready=not blockers,
                 max_seconds=getattr(args, 'max_seconds', 120),
+                max_timing_seconds=getattr(args, 'max_timing_seconds', 5),
+                m0_conditions=group, strict_l3_idle=bool(getattr(args, 'strict_l3_idle', False)),
+                l3_neighbour_policy='reject' if getattr(args, 'strict_l3_idle', False) else 'record_and_flag',
+                worker_cpus=worker_cpus, request_workers=len(worker_cpus),
+                launch_cpu_list=','.join(map(str, worker_cpus)),
+                measurement_role='serial_driver_smoke' if serial_driver else 'cpu_set',
                 pending_checks=['SMT siblings idle before and throughout every process',
                                 'topology unchanged, readable telemetry, requested frequency applied',
                                 'Tctl at or below the cooling limit before every process'],
@@ -287,7 +311,7 @@ def show_plan(args):
         plan['request_file'] = str(request_file(args.set))
     else:
         cmd = args.cmd[1:] if args.cmd[:1] == ['--'] else args.cmd
-        plan['command'] = ['taskset', '-c', plan['cpu_list'], *cmd]
+        plan['command'] = ['taskset', '-c', plan.get('launch_cpu_list', plan['cpu_list']), *cmd]
     print(json.dumps(plan, indent=2))
 
 
@@ -331,9 +355,11 @@ def run_cpu_set(args):
     save()
     seeds = []
     held = []
+    session = None
     try:
         held = locks()
-        with MultiSession(plan, cfg, runner, freqpin, cool) as session:
+        session = MultiSession(plan, cfg, runner, freqpin, cool)
+        with session:
             clock = dict(session.pin.info(), label=session.pin.label(), timing_cpus=plan['cpus'], metric='wall_ns')
             (out / 'clock.json').write_text(json.dumps(clock) + '\n')
             print(f'clock {clock["label"]} on cpus {clock["cpus"]}; timing {plan["cpu_list"]}, wall ns/call', flush=True)
@@ -369,7 +395,8 @@ def run_cpu_set(args):
                         if not result.get('valid'):
                             raise RuntimeError(f'{prefix}: invalid CPU-set process; see its receipt')
                         try:
-                            result['output_validation'] = validate_output(out / (prefix + '.out'), expected)
+                            result['output_validation'] = validate_output(out / (prefix + '.out'), expected,
+                                                                          controller_cpu=plan['cpus'][0])
                         except ValueError as exc:
                             # MultiSession persists this same receipt again during cleanup.
                             result['valid'] = False
@@ -384,6 +411,8 @@ def run_cpu_set(args):
     finally:
         for f in held:
             f.close()
+        if session is not None:
+            metadata['session'] = getattr(session, 'info', {})
         (out / 'seeds.json').write_text(json.dumps(seeds, indent=1) + '\n')
         save()
     print(f'raw output: {out}')
@@ -397,19 +426,52 @@ def pinned_cpu_set(args):
     cmd = args.cmd[1:] if args.cmd[:1] == ['--'] else args.cmd
     if not cmd:
         raise ValueError('ab.py pinned --cpus LIST --driver-cpus-env -- CMD ...')
+    expected = None
+    if getattr(args, 'requests', None):
+        from mt_records import parse_requests, validate_output
+        expected = parse_requests(args.requests, plan['request_workers'])
+        if '--run' not in cmd or cmd.index('--run') + 1 >= len(cmd) or \
+                Path(cmd[cmd.index('--run') + 1]).resolve() != Path(args.requests).resolve():
+            raise ValueError('--requests must name the same file as the driver --run argument')
     out = Path(args.out) if args.out else ARMS / 'runs' / f'pinned-mt-{time.strftime("%m%d-%H%M%S")}'
     out.mkdir(parents=True, exist_ok=False)
-    metadata = dict(plan, status='running', processes=['process.json'])
+    repeats = getattr(args, 'repeat', 1)
+    prefixes = ['process'] if repeats == 1 else [f'process_{i:02d}' for i in range(1, repeats + 1)]
+    metadata = dict(plan, status='running', processes=[prefix + '.json' for prefix in prefixes])
+    if expected is not None:
+        shutil.copy2(args.requests, out / 'requests.tsv')
+        snapshot = (out / 'requests.tsv').resolve()
+        expected = parse_requests(snapshot, plan['request_workers'])
+        cmd[cmd.index('--run') + 1] = str(snapshot)
+        metadata['request_file'] = str(snapshot)
+    (out / 'run.json').write_text(json.dumps(metadata, indent=2) + '\n')
     held = []
+    session = None
     try:
         held = locks()
-        with MultiSession(plan, cfg, runner, freqpin, cool) as session:
+        session = MultiSession(plan, cfg, runner, freqpin, cool)
+        with session:
             clock = dict(session.pin.info(), label=session.pin.label(), timing_cpus=plan['cpus'], metric='wall_ns')
             (out / 'clock.json').write_text(json.dumps(clock) + '\n')
             print(f'clock {clock["label"]} on cpus {clock["cpus"]}; receipt {out}', file=sys.stderr, flush=True)
-            result = session.run_process(cmd, group_env(plan), None, None, out / 'process.json', out / 'process.tele')
-            if not result.get('valid'):
-                raise RuntimeError(f'invalid CPU-set process; see {out / "process.json"}')
+            for prefix in prefixes:
+                output = out / (prefix + '.out') if expected is not None else None
+                result = session.run_process(cmd, group_env(plan), output,
+                                             subprocess.STDOUT if expected is not None else None,
+                                             out / (prefix + '.json'), out / (prefix + '.tele'))
+                if not result.get('valid'):
+                    raise RuntimeError(f'invalid CPU-set process; see {out / (prefix + ".json")}')
+                if expected is not None:
+                    try:
+                        result['output_validation'] = validate_output(output, expected, controller_cpu=plan['cpus'][0])
+                    except ValueError as exc:
+                        result['valid'] = False
+                        result.setdefault('reasons', []).append(f'driver records: {exc}')
+                        raise
+                    finally:
+                        # MultiSession also persists this same object after
+                        # restoring the session, including its cleanup receipt.
+                        (out / (prefix + '.json')).write_text(json.dumps(result, indent=2) + '\n')
         metadata['status'] = 'complete'
     except BaseException as exc:
         metadata.update(status='failed', error=f'{type(exc).__name__}: {exc}')
@@ -417,6 +479,8 @@ def pinned_cpu_set(args):
     finally:
         for f in held:
             f.close()
+        if session is not None:
+            metadata['session'] = getattr(session, 'info', {})
         (out / 'run.json').write_text(json.dumps(metadata, indent=2) + '\n')
 
 
@@ -710,6 +774,8 @@ def main():
     p.add_argument('--driver-cpus-env', action='store_true', help='driver honours SBN_PERF_CPUS (required for >1 CPU)')
     p.add_argument('--plan', action='store_true', help='read-only topology/launch plan; no locks, pin, linking or process')
     p.add_argument('--max-seconds', type=float, default=120, help='CPU-set session time budget, at most 120 seconds')
+    p.add_argument('--max-timing-seconds', type=float, default=5, help='total child-process time in one CPU-set session, at most 5 seconds')
+    p.add_argument('--strict-l3-idle', action='store_true', help='reject any observed L3 peer activity (default: record and flag)')
     p.add_argument('--band', type=float, default=0.03)
     p.add_argument('--quiet', action='store_true', help='report: only the flagged families')
     p.add_argument('--points', action='store_true', help='report: B / A per point as well')
@@ -731,6 +797,11 @@ def main():
     p.add_argument('--driver-cpus-env', action='store_true', help='probe honours SBN_PERF_CPUS (required for >1 CPU)')
     p.add_argument('--plan', action='store_true', help='read-only topology/launch plan; command may be omitted')
     p.add_argument('--max-seconds', type=float, default=120, help='CPU-set session time budget, at most 120 seconds')
+    p.add_argument('--max-timing-seconds', type=float, default=5, help='child timing budget, at most 5 seconds; setup/settle is separate')
+    p.add_argument('--strict-l3-idle', action='store_true', help='reject any observed L3 peer activity (default: record and flag)')
+    p.add_argument('--serial-driver', action='store_true', help='explicit diagnostic: launch one worker on the first selected CPU; no MT claim')
+    p.add_argument('--requests', help='validate this perf_mul_v4 request file and all driver records; run an immutable snapshot')
+    p.add_argument('--repeat', type=int, default=1, help='CPU-set command repetitions within one 5-second timing batch')
     p.add_argument('--out', help='CPU-set telemetry/receipts directory (legacy single-CPU mode is unchanged)')
     p.add_argument('--cool', type=float, default=50)
     p.add_argument('--no-pin', action='store_true')

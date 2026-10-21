@@ -1,0 +1,22 @@
+clock pin 4.55 GHz on cpus 2-3,18-19; receipt /home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/sigint-verified
+Traceback (most recent call last):
+  File "/home/dev/bigint/libsbn_v4-codex/bench/ab/ab.py", line 824, in <module>
+    main()
+    ~~~~^^
+  File "/home/dev/bigint/libsbn_v4-codex/bench/ab/ab.py", line 816, in main
+    args.fn(args)
+    ~~~~~~~^^^^^^
+  File "/home/dev/bigint/libsbn_v4-codex/bench/ab/ab.py", line 556, in pinned
+    return pinned_cpu_set(args)
+  File "/home/dev/bigint/libsbn_v4-codex/bench/ab/ab.py", line 459, in pinned_cpu_set
+    result = session.run_process(cmd, group_env(plan), output,
+                                 subprocess.STDOUT if expected is not None else None,
+                                 out / (prefix + '.json'), out / (prefix + '.tele'))
+  File "/home/dev/bigint/libsbn_v4-codex/bench/ab/mt_session.py", line 684, in run_process
+    raise failure
+  File "/home/dev/bigint/libsbn_v4-codex/bench/ab/mt_session.py", line 560, in run_process
+    time.sleep(min(self.POLL_S, self._remaining('child process'), remaining_timing))
+    ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/dev/bigint/libsbn_v4-codex/bench/ab/mt_session.py", line 166, in _signal
+    raise SessionInterrupted(signum)
+mt_session.SessionInterrupted: multi-CPU session interrupted by signal 2

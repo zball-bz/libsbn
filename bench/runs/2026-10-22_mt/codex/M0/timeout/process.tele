@@ -1,0 +1,6 @@
+{"t": "tele", "hz": 5.0, "cpus": [12, 13], "cols": ["mono_ns", "raw_ns", "tctl", "ppt", "ghz12", "ghz13"], "files": ["/sys/class/hwmon/hwmon3/temp1_input", "/sys/class/hwmon/hwmon5/power1_input", "/sys/devices/system/cpu/cpu12/cpufreq/cpuinfo_avg_freq", "/sys/devices/system/cpu/cpu13/cpufreq/cpuinfo_avg_freq"]}
+[29225303652453, 29227039972459, 40.875, 13.092, 4.55, 4.55]
+[29225504118126, 29227240447899, 40.375, 13.061, 4.55, 4.55]
+[29225704078135, 29227440415464, 40.0, 13.072, 4.354164, 4.55]
+[29225903755843, 29227640101876, 39.75, 14.046, 4.55, 2.520397]
+[29225922932048, 29227659278128, 39.75, 14.052, 3.226419, 3.364829]

@@ -92,7 +92,7 @@ def _json(text, label):
         raise ValueError(f'{label}: invalid JSON: {exc}') from exc
 
 
-def validate_output(path, requests):
+def validate_output(path, requests, controller_cpu=None):
     """Require a successful query and result/check/verified sample for every pair."""
     path = Path(path)
     _require(isinstance(requests, dict) and requests, 'nonempty parsed requests are required')
@@ -133,6 +133,10 @@ def validate_output(path, requests):
                          f'{label}: sample is not ok and independently verified')
                 _require(type(ns) in (int, float) and math.isfinite(ns) and ns > 0,
                          f'{label}: ns_per_call must be finite and positive, not bool')
+                if controller_cpu is not None:
+                    _require(type(row.get('cpu_before')) is int and type(row.get('cpu_after')) is int and
+                             row['cpu_before'] == controller_cpu and row['cpu_after'] == controller_cpu,
+                             f'{label}: controller CPU does not match the ordered CPU list')
             elif kind == 'output_check':
                 _require(row.get('oracle') == entry['oracle'], f'{label}: output oracle mismatch')
                 _require(isinstance(row.get('output_fingerprint'), str) and row['output_fingerprint'],
@@ -193,7 +197,7 @@ whatever samples happened to survive an incomplete run.
                      f'{path}: missing perf-output command mapping')
             _require(Path(command[command.index('-o') + 1]).name == prefix + '.perf',
                      f'{path}: command belongs to a different round')
-        summaries[prefix] = validate_output(directory / (prefix + '.out'), requests)
+        summaries[prefix] = validate_output(directory / (prefix + '.out'), requests, controller_cpu=cpus[0])
     samples = sum(summary['samples'] for summary in summaries.values())
     return {'cases': len(requests), 'rounds': rounds, 'processes': len(prefixes), 'samples': samples,
             'samples_per_process': sum(len(entry['reps']) for entry in requests.values()),

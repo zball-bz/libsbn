@@ -26,7 +26,8 @@ def records(cid=CID, reps=(0, 2)):
     for rep in reps:
         result += [dict(common, kind='result', rep=rep),
                    dict(common, kind='output_check', rep=rep, oracle='gmp', output_fingerprint='0000000000000000'),
-                   dict(common, kind='sample', rep=rep, status='ok', verified=True, ns_per_call=123.5)]
+                   dict(common, kind='sample', rep=rep, status='ok', verified=True, ns_per_call=123.5,
+                        cpu_before=12, cpu_after=12)]
     return result + [{'kind': 'end', 'status': 'done'}]
 
 
@@ -55,6 +56,15 @@ class RecordTests(unittest.TestCase):
         self.assertEqual(result['samples'], 2)
         self.assertEqual(result['queries'], 1)
         self.assertEqual(self.request.read_bytes(), before)
+
+    def test_ordered_controller_cpu_must_match_every_sample(self):
+        rows = records()
+        for row in rows:
+            if row['kind'] == 'sample':
+                row.update(cpu_before=13, cpu_after=13)
+        mt_records.validate_output(self.write_output(rows), self.schema, controller_cpu=13)
+        with self.assertRaisesRegex(ValueError, 'controller CPU'):
+            mt_records.validate_output(self.output, self.schema, controller_cpu=12)
 
     def test_request_rejects_duplicate_ids_reps_or_multiple_implementations(self):
         invalid = [request_line() * 2, request_line(selection='v4.service:0,0'),
@@ -179,6 +189,11 @@ class RecordTests(unittest.TestCase):
         for metadata in variants:
             with self.subTest(metadata=metadata), self.assertRaises(ValueError):
                 mt_records.validate_run(self.root, metadata)
+
+    def test_reversed_cpu_order_rejects_the_wrong_controller_in_samples(self):
+        metadata = self.make_run([13, 12])
+        with self.assertRaisesRegex(ValueError, 'controller CPU'):
+            mt_records.validate_run(self.root, metadata)
 
     def test_run_missing_output_or_receipt_and_extra_round_are_rejected(self):
         metadata = self.make_run()

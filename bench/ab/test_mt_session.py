@@ -15,7 +15,7 @@ from unittest.mock import patch
 import mt_session as session_module
 
 
-def exercise(kind):
+def exercise(kind, m0=False):
     m = session_module
     state = SimpleNamespace(now=10.0, affinity=set(range(8)), pinned=False,
                             restores=0, child=None, telemetry=None, busy=0,
@@ -42,9 +42,13 @@ def exercise(kind):
     class Pin:
         def __init__(self, _conf, _cpus):
             self.applied = False
+            self.awake_us = 100
+            self.awake_cpus = [2, 3, 4, 5, 6] if kind == 'qos_coverage' else [2, 3, 4, 5, 6, 7]
 
         def apply(self):
             self.applied = state.pinned = True
+            if m0 and kind != 'settle_missing':
+                state.now += 1.5
             if kind == 'partial_pin':
                 raise RuntimeError('partial pin failure')
 
@@ -103,7 +107,7 @@ def exercise(kind):
 
         def poll(self):
             self.polls += 1
-            if kind == 'signal' and self.polls == 1:
+            if kind in ('signal', 'stop_once', 'group_survives') and self.polls == 1:
                 state.session._signal(signal.SIGTERM, None)
             if kind == 'zero_ticks' or (kind != 'timeout' and self.polls >= 3):
                 if self.returncode is None:
@@ -133,6 +137,10 @@ def exercise(kind):
 
     def read_int(path):
         name = str(path)
+        if 'pm_qos_resume_latency_us' in name:
+            if kind == 'qos_restore' and state.restores:
+                return 100
+            return 99 if kind == 'qos_readback' and state.pinned else 100 if state.pinned else 0
         if 'scaling_min_freq' in name:
             return 4550000 if state.pinned else 2000000
         if 'scaling_max_freq' in name:
@@ -143,6 +151,8 @@ def exercise(kind):
 
     def killpg(pid, sig):
         state.kills.append((pid, sig))
+        if kind == 'stop_once' and sig == signal.SIGTERM and sum(s == signal.SIGTERM for _, s in state.kills) == 1:
+            raise OSError('injected first cleanup failure')
         if sig == 0:
             if not state.group_exists:
                 raise ProcessLookupError(pid)
@@ -151,7 +161,7 @@ def exercise(kind):
             raise ProcessLookupError(pid)
         if state.child.returncode is None:
             state.child.returncode = -int(sig)
-        if kind != 'wrapper_leak' or sig == signal.SIGKILL:
+        if kind != 'group_survives' and (kind != 'wrapper_leak' or sig == signal.SIGKILL):
             state.group_exists = False
 
     def cool(_limit, timeout_s):
@@ -168,6 +178,10 @@ def exercise(kind):
             'cool_limit': 50, 'max_seconds': 0.5 if kind == 'timeout' else 120}
     cfg = {'freq_pin': {'mt_khz': 4550000, 'w1_khz': 4550000},
            'sensor': 'k10temp/Tctl', 'power_sensor': 'amdgpu/PPT', 'telemetry_hz': 5}
+    if m0:
+        plan.update(m0_conditions=True, online_cpus=list(range(8)),
+                    l3_domains=[{'cpus': [2, 3, 4, 5, 6, 7]}])
+        cfg['freq_pin'].update(awake_latency_us=100, awake_settle_s=1.5)
     mocks = [
         patch.object(m.importlib, 'import_module', return_value=Topology()),
         patch.object(m.os, 'sched_getaffinity', side_effect=lambda pid: set(state.affinity) if pid == 0 else {0, 1}),
@@ -181,6 +195,8 @@ def exercise(kind):
         patch.object(m.time, 'time', side_effect=lambda: state.now + 1000),
         patch.object(m.time, 'sleep', side_effect=sleep),
         patch.object(m, '_read_int', side_effect=read_int),
+        patch.object(m, 'busy_frequency', side_effect=ValueError('missing perf') if kind == 'perf_missing' else None,
+                     return_value={'ghz': 4.5, 'scope': 'scheduled process'}),
         patch.object(m, '_atomic_json', side_effect=lambda p, r: state.writes.update({str(p): copy.deepcopy(r)})),
         patch.object(m.Path, 'mkdir'),
         patch.object(m.Path, 'is_file', return_value=kind != 'raw_missing'),
@@ -277,6 +293,21 @@ class MultiSessionTests(unittest.TestCase):
         state = self.invalid('wrapper_leak', child=True)
         self.assertIn('process group still has members', str(state.failure))
 
+    def test_failed_child_cleanup_is_retried_by_outer_close(self):
+        state = exercise('stop_once')
+        self.assert_restored(state)
+        self.assertFalse(state.group_exists)
+        self.assertIsNone(state.session._child)
+        self.assertGreaterEqual(sum(sig == signal.SIGTERM for _, sig in state.kills), 2)
+        self.assertFalse(state.writes['/virtual/receipt.json']['valid'])
+
+    def test_surviving_group_keeps_handle_and_fails_cleanup(self):
+        state = exercise('group_survives')
+        self.assert_restored(state)
+        self.assertIsNotNone(state.session._child)
+        self.assertTrue(state.writes['/virtual/receipt.json']['session_cleanup']['errors'])
+        self.assertFalse(state.writes['/virtual/receipt.json']['valid'])
+
     def test_zero_total_ticks_is_not_certified_idle(self):
         state = self.invalid('zero_ticks')
         self.assertIn('no observed ticks', str(state.failure))
@@ -287,6 +318,34 @@ class MultiSessionTests(unittest.TestCase):
     def test_restore_failure_invalidates_completed_receipt(self):
         state = self.invalid('restore_error')
         self.assertIn('restore', str(state.failure))
+
+    def test_m0_qos_and_neighbour_receipts(self):
+        state = exercise('ok', m0=True)
+        self.assert_restored(state)
+        self.assertIsNone(state.failure)
+        receipt = state.writes['/virtual/receipt.json']
+        self.assertEqual(set(receipt['qos_at_launch']), {'2', '3', '4', '5', '6', '7'})
+        self.assertEqual(set(receipt['qos_at_launch'].values()), {100})
+        self.assertEqual(set(receipt['session_cleanup']['qos_after_restore'].values()), {0})
+        self.assertGreaterEqual(receipt['pin_apply_elapsed_s'], 1.5)
+        self.assertEqual(receipt['l3_neighbours']['cpus'], [3, 5, 6, 7])
+        self.assertEqual(receipt['busy_frequency']['ghz'], 4.5)
+
+    def test_m0_rejects_qos_coverage_readback_and_missing_settle(self):
+        for kind in ('qos_coverage', 'qos_readback', 'settle_missing'):
+            with self.subTest(kind=kind):
+                state = exercise(kind, m0=True)
+                self.assert_restored(state)
+                self.assertIsNotNone(state.failure)
+                self.assertFalse(state.launches)
+
+    def test_m0_rejects_missing_perf_or_restore_readback(self):
+        for kind in ('perf_missing', 'qos_restore'):
+            with self.subTest(kind=kind):
+                state = exercise(kind, m0=True)
+                self.assert_restored(state)
+                self.assertIsNotNone(state.failure)
+                self.assertFalse(state.writes['/virtual/receipt.json']['valid'])
 
 
 if __name__ == '__main__':
