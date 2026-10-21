@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// PQ16 products on a team (bench/runs/2026-10-22_mt/PLAN.md P1-0 / P1a): the serial floating-point graph cut into
+// PQ16 products on a team (bench/runs/2026-10-22_mt/PLAN.md P1-0 .. P2): the serial floating-point graph cut into
 // phases separated by team barriers. Only the order of independent butterflies and where tiles are stored change,
 // so the spectra and the product are bit-identical to the serial path (pq16_mt_check compares them phase by phase).
 //
@@ -30,7 +30,9 @@
 //    other cores had read; claude/README.md.)
 //  - quarters (M = 1, width 2 only): the units are the quarters {Q0, Q1} (head) and {Q2, Q3}; no stage-0 split.
 //  - shared (M = 1, fallback for small branches): the stage-0 split in place in the spectrum.
-// Phases: input (+ stage 0) | stage 0 (shared) | units | inverse stage 0 (+ the emit part) | emit (rank 0).
+// Phases: input (+ stage 0) | stage 0 (shared) | units | inverse stage 0 (+ the emit part) | the repairs (rows); then
+// the caller's emit after the region (rows: the front closure; else the serial emit). The linear product and the minus
+// ring (cyclic) share the split.
 #pragma once
 #include "core/pq16/segcarry.hpp"
 #include "team/team.hpp"
@@ -69,7 +71,8 @@ inline constexpr size_t mt_stage_doubles(unsigned M) { return M == 1 ? 32 * 8 * 
 inline constexpr size_t mt_rank_segments(unsigned N, unsigned n) { return 32 * size_t(N / n); }
 inline constexpr size_t mt_rows_bytes(unsigned N, unsigned n, unsigned T) {
     return 8 * size_t(T) * (mt_logical_limbs(N, T) + mt_stage_doubles(N / n)) +
-           size_t(T) * mt_rank_segments(N, n) * (sizeof(segcarry::segment) + sizeof(segcarry::transfer) + sizeof(q_chain)) +
+           size_t(T) * mt_rank_segments(N, n) *
+               (sizeof(segcarry::segment) + sizeof(segcarry::transfer) + sizeof(q_chain)) +
            3 * 4096;
 }
 
@@ -96,10 +99,10 @@ template <unsigned B, bool S> struct vx_mt {
     // chains the transfers of all segments and repairs its own; after the region the caller closes the fronts as
     // vx_emit does.
     unsigned F = 4, R = 8;                  // fronts, runs (segments) per front and rank
-    uint64_t *logical = nullptr;            // rank r's F R segments at + r * logical_rank
+    uint64_t *logical = nullptr;            // rank r's segments that reach past the product, at + r * logical_rank
     size_t logical_rank = 0;
-    double *staging = nullptr;              // rank r's staging tiles at + r * mt_stage_doubles; null: in place
-    unsigned C = 0;                         // tiles per chunk (8, or 4 when L is not a multiple of 8)
+    double *staging = nullptr;              // rank r's staging tiles at + r * mt_stage_doubles(M); null: in place
+    unsigned C = 0;                         // tiles per chunk (8; 4 when L is not a multiple of 8 or M > 1 staged)
     segcarry::segment *segs = nullptr;      // [rank F R + f R + run]
     segcarry::transfer *tr = nullptr;       // their transfers alone, read by every rank
     q_chain *chains = nullptr;              // the runs' chains while a rank packs them
@@ -416,7 +419,8 @@ template <unsigned B, bool S> static void vx_mt_rows_inverse_m_in(vx_mt<B, S> &c
                 for (unsigned e = 0; e < 8; ++e) p[e] = vx_mt_col(c, X, q, e, t);
                 vx_mt_r8_item(p, p, tw8 + t * tws, twc, 1);
             }
-        for (unsigned e = 0; e < 8; ++e) pq16_mem_ir22_rng(X, n, tw22, (e * eighth + 8 * t0) / 16, (e * eighth + 8 * t1) / 16);
+        for (unsigned e = 0; e < 8; ++e)
+            pq16_mem_ir22_rng(X, n, tw22, (e * eighth + 8 * t0) / 16, (e * eighth + 8 * t1) / 16);
     }
 }
 // M > 1: rank `rank`'s input groups, radix-4 level and stage 0 of every branch, chunk by chunk (in place, or through
@@ -565,7 +569,8 @@ template <bool Sq> static void vx_mt_pointwise_unit(double *A, double *Bs, const
 }
 // The cross pointwise of a unit {(b, k), (M - b, 31 - k)} (ct_pointwise's loop over its groups).
 template <bool Sq> static void vx_mt_pointwise_cross(double *A, double *Bs, const mt_unit &u, unsigned n,
-                                                     const CtTables &t, double sc_d, uint32_t leaf, const pq16_plan *pl) {
+                                                     const CtTables &t, double sc_d, uint32_t leaf,
+                                                     const pq16_plan *pl) {
     const unsigned b = u.pair, M = t.shape.radix;
     double *L = A + 2 * size_t(b) * n, *R = A + 2 * size_t(M - b) * n, *x = Bs + 2 * size_t(b) * n,
            *y = Bs + 2 * size_t(M - b) * n;
@@ -736,7 +741,8 @@ template <unsigned B, bool S> static void vx_mt_rep_region(void *p, unsigned ran
     MT_STAMP(rank, 1);
 }
 template <unsigned B, bool S> static bool vx_mt_phase_bench(const uint64_t *a, size_t an, const CtTables &t, frame &f,
-                                                           ::sbn4::team *tm, unsigned T, unsigned reps, unsigned phase) {
+                                                           ::sbn4::team *tm, unsigned T, unsigned reps,
+                                                           unsigned phase) {
     frame_scope mark(f);
     vx_mt<B, S> c;
     if (!vx_mt_setup(c, nullptr, a, an, a, an, t, f, false, T)) return false;

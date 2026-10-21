@@ -58,7 +58,8 @@ size_t largest(pq16_shape s) {
     return lo;
 }
 
-unsigned checked_products = 0, team_products = 0, no_split = 0, modes[4] = {}, odd_shapes = 0, rings = 0, team_rings = 0;
+unsigned checked_products = 0, team_products = 0, no_split = 0, modes[4] = {}, odd_shapes = 0, rings = 0,
+         team_rings = 0;
 
 // The minus ring of the shape on the team (an, bn within a ring).
 void ring(pq16_shape s, const sbn4::core::pq16::Tables *t, size_t an, size_t bn, bool square, unsigned pattern) {
@@ -76,7 +77,8 @@ void ring(pq16_shape s, const sbn4::core::pq16::Tables *t, size_t an, size_t bn,
     std::vector<uint8_t> big(sbn4::core::pq16_mt_check_bytes(s, an, bn));
     for (unsigned w : {2u, 4u, 8u}) {
         got.assign(limbs, 0);
-        const unsigned bad = sbn4::core::pq16_mt_check(got.data(), a.data(), an, bp, bn, *t, big.data(), big.size(), w, 0, true);
+        const unsigned bad =
+            sbn4::core::pq16_mt_check(got.data(), a.data(), an, bp, bn, *t, big.data(), big.size(), w, 0, true);
         if (bad == 16) continue;
         ++rings;
         bool ones = true;
@@ -112,7 +114,8 @@ void product(pq16_shape s, const sbn4::core::pq16::Tables *t, size_t an, size_t 
     const limb *bp = square ? a.data() : b.data();
     vec ref(an + bn), got(an + bn);
     std::vector<uint8_t> scratch(sbn4::core::pq16_team_scratch_bytes(s, an, bn, 8));
-    sbn4::core::mul_pq16(ref.data(), a.data(), an, bp, bn, *t, scratch.data(), sbn4::core::pq16_scratch_bytes(s, an, bn));
+    sbn4::core::mul_pq16(ref.data(), a.data(), an, bp, bn, *t, scratch.data(),
+                         sbn4::core::pq16_scratch_bytes(s, an, bn));
     std::vector<uint8_t> big(sbn4::core::pq16_mt_check_bytes(s, an, bn));
     for (unsigned w : {2u, 4u, 8u}) {
         const unsigned dflt = sbn4::core::pq16_team_mode(*t, an, bn, scratch.data(),
@@ -128,8 +131,8 @@ void product(pq16_shape s, const sbn4::core::pq16::Tables *t, size_t an, size_t 
                 sbn4::core::pq16_mt_check(got.data(), a.data(), an, bp, bn, *t, big.data(), big.size(), w, want);
             CHECK(bad != 16);
             ++checked_products;
-            CHECK_MSG(bad == 0 && got == ref, "check w%u mode %u N=%u bits=%u bal=%d %zu x %zu%s: mismatch mask %u\n", w,
-                      want, s.nfull, s.bits, int(s.balanced), an, bn, square ? " sqr" : "", bad);
+            CHECK_MSG(bad == 0 && got == ref, "check w%u mode %u N=%u bits=%u bal=%d %zu x %zu%s: mismatch mask %u\n",
+                      w, want, s.nfull, s.bits, int(s.balanced), an, bn, square ? " sqr" : "", bad);
         }
         {   // with the team quote, rows wherever its geometry allows it (n % 1024 w == 0) from n 32768 (width 2) or
             // 8192 (4, 8); radix 3, 5, 7 always (the branches here are >= 16384)
@@ -142,8 +145,8 @@ void product(pq16_shape s, const sbn4::core::pq16::Tables *t, size_t an, size_t 
             if (sbn4::core::mul_pq16_team(r.data(), a.data(), an, bp, bn, *t, scratch.data(),
                                           sbn4::core::pq16_team_scratch_bytes(s, an, bn, w), teams[w], w)) {
                 ++team_products;
-                CHECK_MSG(r == ref, "team w%u N=%u bits=%u bal=%d %zu x %zu%s differs from mul_pq16\n", w, s.nfull, s.bits,
-                          int(s.balanced), an, bn, square ? " sqr" : "");
+                CHECK_MSG(r == ref, "team w%u N=%u bits=%u bal=%d %zu x %zu%s differs from mul_pq16\n", w, s.nfull,
+                          s.bits, int(s.balanced), an, bn, square ? " sqr" : "");
             } else {
                 CHECK(r == vec(an + bn, 0x5a5a5a5a5a5a5a5aull));  // nothing written
             }

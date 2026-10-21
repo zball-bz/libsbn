@@ -191,7 +191,8 @@ void team_destroy(team *t) noexcept {
     for (unsigned r = 1; r < t->width; ++r) {
         const uint64_t *g = reinterpret_cast<const uint64_t *>(static_cast<uint8_t *>(t->stacks) +
                                                                size_t(r - 1) * t->stack_bytes);
-        for (unsigned i = 0; i < guard_words; ++i) SBN4_REQUIRE(g[i] == guard_word, "team worker stack within its bytes");
+        for (unsigned i = 0; i < guard_words; ++i)
+            SBN4_REQUIRE(g[i] == guard_word, "team worker stack within its bytes");
     }
     t->~team();
 }
