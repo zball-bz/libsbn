@@ -45,6 +45,7 @@ extern "C" {
 extern uint64_t sbn4_mt_stamp[64][16];
 extern int sbn4_mt_mode;  // 0 automatic, else force a mode (1 quarters, 2 shared, 3 rows) where it applies
 extern int sbn4_mt_staged;  // rows: 0 automatic, 1 in place, 2 staged
+extern int sbn4_mt_chunk;   // rows in place: tiles per chunk (0 automatic)
 }
 #define MT_STAMP(rank, k) (sbn4_mt_stamp[rank][k] = __rdtsc())
 #else
@@ -102,7 +103,7 @@ template <unsigned B, bool S> struct vx_mt {
     uint64_t *logical = nullptr;            // rank r's segments that reach past the product, at + r * logical_rank
     size_t logical_rank = 0;
     double *staging = nullptr;              // rank r's staging tiles at + r * mt_stage_doubles(M); null: in place
-    unsigned C = 0;                         // tiles per chunk (8; 4 when L is not a multiple of 8 or M > 1 staged)
+    unsigned C = 0;                         // tiles per chunk (vx_mt_setup)
     segcarry::segment *segs = nullptr;      // [rank F R + f R + run]
     segcarry::transfer *tr = nullptr;       // their transfers alone, read by every rank
     q_chain *chains = nullptr;              // the runs' chains while a rank packs them
@@ -132,7 +133,12 @@ template <unsigned B, bool S> static mt_mode vx_mt_plan_m(vx_mt<B, S> &c, unsign
     c.op = pq16_odd_plan_of(n);
     const bool classic = c.op.cnt >= 3 && c.op.radix[0] == 4 && c.op.radix[1] == 8 && c.op.len[1] == n / 4 &&
                          c.op.len[2] == n / 32 && c.op.leaf == c.sh.leaf;
-    const bool rows = (T == 2 || T == 4 || T == 8) && classic && rows_room && n % (1024 * T) == 0 &&
+#ifdef SBN4_MT_PROFILE
+    const bool width = T == 1 || T == 2 || T == 4 || T == 8;  // the rows phases on one rank (profiling only)
+#else
+    const bool width = T == 2 || T == 4 || T == 8;
+#endif
+    const bool rows = width && classic && (rows_room || T == 1) && n % (1024 * T) == 0 &&
                       n / 32 >= (c.op.leaf == 128 ? 128u : 64u);
     c.mode = rows ? mt_mode::rows : mt_mode::none;
     if (rows) vx_mt_units_d1(c, T);
@@ -334,14 +340,17 @@ template <unsigned B, bool S> static void vx_mt_rows_inverse_emit(vx_mt<B, S> &c
                     pi[e] = vx_mt_col(c, c.A, q, e, tc + k), po[e] = vx_mt_stg(c, rank, c.A, q, e, tc, k);
                 vx_mt_r8_item(pi, po, tw + (tc + k) * tws, twc, 1);
             }
-        for (unsigned e = 0; e < 8; ++e) {
-            const double *const qp[4] = {vx_mt_stg(c, rank, c.A, 0, e, tc, 0), vx_mt_stg(c, rank, c.A, 1, e, tc, 0),
-                                         vx_mt_stg(c, rank, c.A, 2, e, tc, 0), vx_mt_stg(c, rank, c.A, 3, e, tc, 0)};
-            vx_r22_out_at(stage, qp, e * eighth + 8 * tc, 8 * C, c.n, *c.pl);
-            for (unsigned f = 0; f < 4; ++f) {
-                zf.target = {vx_mt_seg_target(c, rank, f, e, g.limbs_front, g.size), seg_limbs, nullptr, 0, 0};
-                vx_pack_seg<B, S>(zf, ch[f * 8 + e], f, stage + f * (vx_seg / 8), 8 * (tc - t0), 8 * C);
-            }
+        for (unsigned e = 0; e < 8; ++e)
+            for (unsigned k0 = 0; k0 < C; k0 += vx_seg / 8) {  // the stage holds vx_seg points of each front
+                const unsigned kn = std::min(C - k0, vx_seg / 8);
+                const double *const qp[4] = {
+                    vx_mt_stg(c, rank, c.A, 0, e, tc, k0), vx_mt_stg(c, rank, c.A, 1, e, tc, k0),
+                    vx_mt_stg(c, rank, c.A, 2, e, tc, k0), vx_mt_stg(c, rank, c.A, 3, e, tc, k0)};
+                vx_r22_out_at(stage, qp, e * eighth + 8 * (tc + k0), 8 * kn, c.n, *c.pl);
+                for (unsigned f = 0; f < 4; ++f) {
+                    zf.target = {vx_mt_seg_target(c, rank, f, e, g.limbs_front, g.size), seg_limbs, nullptr, 0, 0};
+                    vx_pack_seg<B, S>(zf, ch[f * 8 + e], f, stage + f * (vx_seg / 8), 8 * (tc + k0 - t0), 8 * kn);
+                }
         }
     }
     vx_mt_rows_store(c, rank, T, fr);
@@ -390,16 +399,17 @@ template <unsigned M, unsigned B, bool S> static void vx_mt_rows_inverse_emit_m(
                 }
             }
         }
-        for (unsigned run = 0; run < 32; ++run) {
-            const unsigned j0 = unsigned(vx_mt_run_point(c, run)) + 8 * tc;
-            const double *bp[M];
-            for (unsigned b = 0; b < M; ++b)
-                bp[b] = c.staging ? vx_mt_stg_m(c, rank, b, run, 0) : c.A + 2 * (size_t(b) * n + j0);
-            vx_radix_out_at<M>(stage, bp, j0, 8 * C, *c.t);
-            for (unsigned f = 0; f < M; ++f) {
-                zf.target = {vx_mt_seg_target(c, rank, f, run, g.limbs_front, g.size), seg_limbs, nullptr, 0, 0};
-                vx_pack_seg<B, S>(zf, ch[f * 32 + run], f, stage + f * (vx_seg / 8), 8 * (tc - t0), 8 * C);
-            }
+        for (unsigned run = 0; run < 32; ++run)
+            for (unsigned k0 = 0; k0 < C; k0 += vx_seg / 8) {  // the stage holds vx_seg points of each front
+                const unsigned kn = std::min(C - k0, vx_seg / 8), j0 = unsigned(vx_mt_run_point(c, run)) + 8 * (tc + k0);
+                const double *bp[M];
+                for (unsigned b = 0; b < M; ++b)
+                    bp[b] = c.staging ? vx_mt_stg_m(c, rank, b, run, k0) : c.A + 2 * (size_t(b) * n + j0);
+                vx_radix_out_at<M>(stage, bp, j0, 8 * kn, *c.t);
+                for (unsigned f = 0; f < M; ++f) {
+                    zf.target = {vx_mt_seg_target(c, rank, f, run, g.limbs_front, g.size), seg_limbs, nullptr, 0, 0};
+                    vx_pack_seg<B, S>(zf, ch[f * 32 + run], f, stage + f * (vx_seg / 8), 8 * (tc + k0 - t0), 8 * kn);
+                }
         }
     }
     vx_mt_rows_store(c, rank, T, fr);
@@ -732,7 +742,12 @@ template <unsigned B, bool S> static bool vx_mt_setup(vx_mt<B, S> &c, uint64_t *
 #ifdef SBN4_MT_PROFILE
         if (sbn4_mt_staged) staged = sbn4_mt_staged == 2;
 #endif
-        c.C = M > 1 && staged ? 4 : c.L % 8 == 0 ? 8 : 4;
+        // chunks: M = 1 in place streams longer ones (L 256 / 128 / 64 at C 32 / 32 / 16: 0.96 / 0.96 / 0.99 of C 8);
+        // radix 3-7 stay at 8 (16-32 lose up to 1.2x at width 8: claude/mtmul/sweep-chunk-1.txt)
+        c.C = staged ? (M > 1 ? 4 : c.L % 8 == 0 ? 8 : 4) : M == 1 && c.L >= 128 ? 32 : M == 1 && c.L >= 64 ? 16 : 8;
+#ifdef SBN4_MT_PROFILE
+        if (sbn4_mt_chunk && !staged && c.L % unsigned(sbn4_mt_chunk) == 0) c.C = unsigned(sbn4_mt_chunk);
+#endif
         if (staged) c.staging = static_cast<double *>(f.take(8 * mt_stage_doubles(M) * T, 4096));
     }
     return true;

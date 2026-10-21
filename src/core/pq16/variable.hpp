@@ -13,6 +13,9 @@
 // (K sum over P slots = m(2^(BP)-1)). The slots beyond the stored product of
 // that front are staged in a small tail so the fronts' carries can be
 // resolved exactly and checked (vx_close_signed).
+#ifdef SBN4_MT_PROFILE
+extern "C" uint64_t sbn4_mt_stamp[64][16];  // profiling stamps (core/pq16/mt.hpp, bench/runs/2026-10-22_mt mtprof)
+#endif
 namespace sbn4::core::pq16 {
 // Byte-origin decode (2026-10-21, after Codex's redesign survey, bench/runs/2026-10-21_iosize): a group of 16
 // B-bit digits is 2B bytes, so every group starts on a byte. Its 64-byte window is loaded from that byte (bp), and
@@ -348,11 +351,18 @@ template<unsigned B,bool S>static inline bool vx_multiply(uint64_t *r,const uint
     const auto forward=[&](double *X,const uint64_t *x,size_t xn){
         switch(M){case 1:vx_forward<1,B,S>(X,x,xn,t);break;case 3:vx_forward<3,B,S>(X,x,xn,t);break;
             case 5:vx_forward<5,B,S>(X,x,xn,t);break;default:vx_forward<7,B,S>(X,x,xn,t);break;}};
-    if(!square)forward(D,b,bn);
-    forward(A,a,an);
+#ifdef SBN4_MT_PROFILE
+#define VX_STAMP(k) (::sbn4_mt_stamp[63][k]=__rdtsc())   // the serial path's phases (bench/runs/2026-10-22_mt mtprof)
+#else
+#define VX_STAMP(k) ((void)0)
+#endif
+    VX_STAMP(0);if(!square)forward(D,b,bn);
+    forward(A,a,an);VX_STAMP(1);
     switch(M){case 1:ct_pointwise<1>(A,D,t);break;case 3:ct_pointwise<3>(A,D,t);break;case 5:ct_pointwise<5>(A,D,t);break;default:ct_pointwise<7>(A,D,t);break;}
-    for(unsigned s=0;s<M;++s){double *p=A+2*size_t(s)*n;if(M!=1)pq16_odd_inv(p,n,t.core);else pq16_inv_r8_only(p,n,t.core);}
-    return vx_emit<B,S>(r,cyclic?size_t(N)*B/32:an+bn,A,t,tail,
+    VX_STAMP(2);for(unsigned s=0;s<M;++s){double *p=A+2*size_t(s)*n;if(M!=1)pq16_odd_inv(p,n,t.core);else pq16_inv_r8_only(p,n,t.core);}
+    VX_STAMP(3);const bool ok=vx_emit<B,S>(r,cyclic?size_t(N)*B/32:an+bn,A,t,tail,
         cyclic?unsigned(std::max<size_t>(N,64*std::min(an,bn)/B+1)):N,cyclic);
+    VX_STAMP(4);return ok;
+#undef VX_STAMP
 }
 }

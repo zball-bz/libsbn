@@ -179,3 +179,22 @@ a segment comes from its nearest such predecessor (nearly always the one before 
 before -> after: M1 8192 0.37 -> 0.15 us, 32768 0.45 -> 0.15, M3 196608 1.40 -> 0.41, M7 114688 2.9 -> 0.8; whole
 products 8192 8.2 -> 7.9 us (2.47x of W1), M7 114688 87.4 -> 82.9 us. (A predicted branch past constant transfers in
 the old full chain changed nothing: the reads were the cost, not the dependency.)
+
+## Chunk length, and the serial baseline in the profiles
+
+`mtmul/sweep-chunk.sh` (raw `sweep-chunk-1.txt`): in-place chunks of 16-32 tiles help M = 1 with long runs (L 256 /
+128 at C 32: W2 227.9 -> 218.0 us, W4 120.0 -> 115.2 at N 131072; L 64 best at C 16) and hurt radix 3-7 at width 8 (M5
+163840 C 16: 108.4 -> 128.7 us; M7 229376: 151.9 -> 177.2): their chunk spans M branches. Rule: M = 1 in place C = 32
+from L 128, 16 at L 64, else 8; radix 3-7 C = 8 (staged 4). C = 4 for radix 3-7 in place: same at W8, +8-9 % on one
+rank.
+
+mtprof now prints the serial product's phases (profile-only stamps in vx_multiply) and runs radix 3-7 rows on one
+rank too. One-rank rows against the serial product: M7 114688 450 vs 402 us, M3 49152 179 vs 158 us (M1 131072: 425
+vs 412): beside the pointwise (same) the rows path spends ~14 % more for radix 3-7, mostly in phase 3 (inverse
+stage 0 + radix-4 level + output per chunk against the serial per-branch passes).
+
+Final radix 3-7 table against the serial product (`sweep-radix-4.txt`, table by `sweep-radix.py`), W8: M3 49152 4.40x
+(mul) / 4.22x (sqr), 98304 5.04 / 4.78, 196608 6.28 / 6.1 (sqr re-timed three times: 82.3-82.6 us; the sweep's 104.3
+was a one-off), M5 81920 4.50 / 4.53, 163840 5.43 / 5.39, M7 114688 4.84 / 4.84, 229376 5.55 / 5.09. M1
+(`sweep-modes-4.txt`, W1 = the one-rank phases, within ~3 % of the serial product): 8192 2.48x / 2.37x, 16384 3.11 /
+2.98, 32768 4.75 / 4.24, 65536 5.40 / 5.41, 131072 6.36 / 6.18.

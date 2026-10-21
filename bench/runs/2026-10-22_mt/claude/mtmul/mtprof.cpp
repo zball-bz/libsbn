@@ -20,6 +20,7 @@ extern "C" {
 uint64_t sbn4_mt_stamp[64][16];
 int sbn4_mt_mode;
 int sbn4_mt_staged;
+int sbn4_mt_chunk;
 }
 using sbn4::core::limb;
 using sbn4::core::pq16_shape;
@@ -70,6 +71,7 @@ int main(int argc, char **argv) {
     const bool square = argc > 3;
     if (const char *m = std::getenv("MT_MODE")) sbn4_mt_mode = atoi(m);
     if (const char *m = std::getenv("MT_STAGED")) sbn4_mt_staged = atoi(m);  // rows: 1 in place, 2 staged
+    if (const char *m = std::getenv("MT_CHUNK")) sbn4_mt_chunk = atoi(m);    // rows in place: tiles per chunk
     cpu_set_t self;
     CPU_ZERO(&self);
     CPU_SET(cpus[0], &self);
@@ -95,6 +97,25 @@ int main(int argc, char **argv) {
     // emit, 10 after the input (rows), 11 after the inverse stage 0 (rows: the emit part follows in phase 3); a skipped
     // phase leaves its stamps at zero
     const char *names[] = {"in+st0", "stage0", "units", "ph3"};
+    {   // the serial product's phases (variable.hpp's profile stamps, row 63)
+        std::vector<double> fw, pw, inv, em, all;
+        for (int i = 0; i < 230; ++i) {
+            for (auto &x : sbn4_mt_stamp[63]) x = 0;
+            sbn4::core::mul_pq16(r.data(), a.data(), n, bp, n, *t, scratch.data(), scratch.size());
+            const uint64_t *st = sbn4_mt_stamp[63];
+            if (i < 30 || !st[4]) continue;
+            fw.push_back((st[1] - st[0]) / f), pw.push_back((st[2] - st[1]) / f), inv.push_back((st[3] - st[2]) / f);
+            em.push_back((st[4] - st[3]) / f), all.push_back((st[4] - st[0]) / f);
+        }
+        auto med = [](std::vector<double> v) {
+            std::sort(v.begin(), v.end());
+            return v.empty() ? 0.0 : v[v.size() / 2];
+        };
+        if (!all.empty())
+            std::printf("N %u %s n %zu serial: %.1f us: forward %.2f pointwise %.2f inverse %.2f emit %.2f\n", N,
+                        square ? "sqr" : "mul", n, med(all) / 1e3, med(fw) / 1e3, med(pw) / 1e3, med(inv) / 1e3,
+                        med(em) / 1e3);
+    }
     for (unsigned w = 1; w <= o.width; w *= 2) {
         // per rank: work of each phase (start -> end) and its barrier wait (end -> after the barrier)
         std::vector<std::vector<std::vector<double>>> work(w, std::vector<std::vector<double>>(4)),
