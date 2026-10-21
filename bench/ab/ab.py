@@ -22,6 +22,13 @@ deleted after their process. --unpaired: an independent lld --shuffle-sections s
   ab.py strat ARM              rewrite bench/ab/req_all.tsv from the newest mul-v4-service spec and
                                bench/ab/req_strat.tsv (a few points per route family) from ARM's routes
 
+Frequency (2026-10-21, bench/runs/2026-10-21_layout): single-core boost moves 1.5-2 % between processes
+(temperature: back-to-back processes settle near 70 C, about 1.5 % slower than a cold start; and boost
+itself). Every process therefore starts at <= --cool C (Tctl, k10temp; about 1-2 s of waiting) and runs
+under perf stat (cycles, task-clock): for points up to --norm-max limbs per operand the ratios compare
+cycles (time x the process's mean frequency), which halves the process noise there; above it the code is
+memory-bound and does not follow the core clock, so those compare time.
+
 Noise (2026-10-21, A/A runs in bench/runs/2026-10-21_layout): unpaired random layouts move the whole
 set +-3-4 % per process; with paired layouts (identical binaries) a route family still moves +-2-3 %
 per process (data placement, physical pages). Five rounds therefore resolve about 1 % on the whole set
@@ -146,6 +153,24 @@ def arm(args):
             sh(['git', '-C', str(ROOT), 'worktree', 'remove', '--force', str(wt)])
 
 
+def tctl_path():
+    for h in Path('/sys/class/hwmon').iterdir():
+        try:
+            if (h / 'name').read_text().strip() == 'k10temp':
+                return h / 'temp1_input'
+        except OSError:
+            pass
+    return None
+
+
+def cool(limit_c, timeout_s=60):
+    """wait until Tctl <= limit_c (the hot spot drops in 1-2 s once the core idles); returns the wait"""
+    t, p = time.monotonic(), tctl_path()
+    while p and limit_c and int(p.read_text()) > 1000 * limit_c and time.monotonic() - t < timeout_s:
+        time.sleep(0.25)
+    return time.monotonic() - t
+
+
 def link(armdir, order, exe):
     """order: an ordering file (paired) or an int seed for lld --shuffle-sections (unpaired)"""
     a = json.loads((armdir / 'arm.json').read_text())
@@ -194,19 +219,22 @@ def run(args):
                         seed = rng.randrange(1, 2 ** 31)
                     exe = Path(tmp) / f'{name}{r}'
                     link(d, seed if args.unpaired else order, exe)
+                    waited = cool(args.cool)
                     with open(out / f'{name}_{r:02d}.out', 'w') as f:
                         env = dict(os.environ, SBN_PERF_CPU=str(args.cpu))
-                        subprocess.run(['taskset', '-c', str(args.cpu), str(exe), '--run', str(req), '600'],
-                                       stdout=f, stderr=subprocess.STDOUT, env=env, check=True)
+                        subprocess.run(['perf', 'stat', '-x,', '-e', 'cycles,task-clock', '-o',
+                                        str(out / f'{name}_{r:02d}.perf'), 'taskset', '-c', str(args.cpu), str(exe),
+                                        '--run', str(req), '600'], stdout=f, stderr=subprocess.STDOUT, env=env, check=True)
                     exe.unlink()
-                    seeds.append({'arm': name, 'round': r, 'seed': seed, 'paired': not args.unpaired})
+                    seeds.append({'arm': name, 'round': r, 'seed': seed, 'paired': not args.unpaired,
+                                  'cool_wait_s': round(waited, 2)})
                 print(f'round {r}/{args.rounds} done ({time.monotonic() - t0:.0f} s)', flush=True)
     finally:
         for f in held:
             f.close()
     (out / 'seeds.json').write_text(json.dumps(seeds, indent=1) + '\n')
     print(f'raw output: {out}')
-    report(argparse.Namespace(dir=str(out), band=args.band, quiet=args.quiet))
+    report(argparse.Namespace(dir=str(out), band=args.band, quiet=args.quiet, norm_max=args.norm_max))
 
 
 # ---------------------------------------------------------------- report
@@ -249,6 +277,22 @@ def load(f):
     return {k: statistics.median(v) for k, v in d.items()}
 
 
+def ghz(f):
+    """mean frequency of the process while it ran (perf stat cycles / task-clock), or None"""
+    try:
+        v = {}
+        for line in open(f):
+            p = line.strip().split(',')
+            if len(p) > 2:
+                try:
+                    v[p[2].split(':')[0]] = float(p[0])
+                except ValueError:
+                    pass
+        return v['cycles'] / (v['task-clock'] * 1e6)
+    except (OSError, KeyError, ZeroDivisionError):
+        return None
+
+
 def gmean(xs):
     return math.exp(sum(map(math.log, xs)) / len(xs)) if xs else float('nan')
 
@@ -264,12 +308,22 @@ def report(args):
     A = [load(f) for f in sorted(d.glob('a_*.out'), key=key)]
     B = [load(f) for f in sorted(d.glob('b_*.out'), key=key)]
     n = min(len(A), len(B))
+    GA = [ghz(f.with_suffix('.perf')) for f in sorted(d.glob('a_*.out'), key=key)][:n]
+    GB = [ghz(f.with_suffix('.perf')) for f in sorted(d.glob('b_*.out'), key=key)][:n]
+    freq = all(GA) and all(GB) and args.norm_max > 0
+
+    def ratio(r, c):   # B / A in round r: cycles up to norm_max limbs per operand, else time
+        x = B[r][c] / A[r][c]
+        return x * GB[r] / GA[r] if freq and cases[c][1] <= args.norm_max else x
     arms = [json.loads((d / f'arm-{x}.json').read_text()) for x in 'ab']
     seeds = json.loads((d / 'seeds.json').read_text()) if (d / 'seeds.json').exists() else []
     paired = 'paired' if seeds and seeds[0].get('paired') else 'unpaired'
     print(f'{arms[1]["name"]} / {arms[0]["name"]}: {n} rounds, one random layout per round ({paired}); band {args.band:.1%}')
     print(f'  a: rev {arms[0]["rev"]} library {arms[0]["library_sha256"][:16]}; '
           f'b: rev {arms[1]["rev"]} library {arms[1]["library_sha256"][:16]}')
+    if freq:
+        print(f'  process GHz a {" ".join(f"{x:.3f}" for x in GA)}; b {" ".join(f"{x:.3f}" for x in GB)}; '
+              f'n <= {args.norm_max} compared in cycles, above in time')
     moved = []
     for op in ('mul', 'sqr'):
         fams = {}
@@ -283,7 +337,7 @@ def report(args):
         print(f'{op}:')
         print(f'  {"route family (of a)":22s} {"pts":>3s}  {"b/a":>6s}  {"rounds":>13s}  {"t":>5s}  verdict')
         for f, cs in sorted(fams.items(), key=lambda x: min(cases[c][1] for c in x[1])):
-            per = [gmean([B[r][c] / A[r][c] for c in cs]) for r in range(n)]
+            per = [gmean([ratio(r, c) for c in cs]) for r in range(n)]
             med = statistics.median(per)
             lg = [math.log(x) for x in per]
             t = statistics.mean(lg) / (statistics.stdev(lg) / math.sqrt(n)) if n > 1 and statistics.stdev(lg) > 0 else 0.0
@@ -293,7 +347,7 @@ def report(args):
         allc = [c for cs in fams.values() for c in cs]
 
         def band_stat(cs):   # median over rounds of the per-round geomean, and its standard error
-            per = [gmean([B[r][c] / A[r][c] for c in cs]) for r in range(n)]
+            per = [gmean([ratio(r, c) for c in cs]) for r in range(n)]
             se = statistics.stdev([math.log(x) for x in per]) / math.sqrt(n) if n > 1 else float('nan')
             return f'{statistics.median(per):.3f}+-{se:.3f}'
         bands = [f'{lo}-{hi} {band_stat(cs)}' for lo, hi in BANDS
@@ -349,11 +403,14 @@ def main():
     p.add_argument('--cpu', type=int, default=3)
     p.add_argument('--band', type=float, default=0.03)
     p.add_argument('--quiet', action='store_true', help='report: only the flagged families')
+    p.add_argument('--cool', type=float, default=50, help='start every process at Tctl <= this (C); 0: no wait')
+    p.add_argument('--norm-max', type=int, default=32768, help='compare cycles up to this an; 0: time everywhere')
     p.set_defaults(fn=run)
     p = sub.add_parser('report')
     p.add_argument('dir')
     p.add_argument('--band', type=float, default=0.03)
     p.add_argument('--quiet', action='store_true', help='only the flagged families')
+    p.add_argument('--norm-max', type=int, default=32768, help='compare cycles up to this an; 0: time everywhere')
     p.set_defaults(fn=report)
     p = sub.add_parser('strat')
     p.add_argument('arm')
