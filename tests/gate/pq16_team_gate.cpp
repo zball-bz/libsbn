@@ -88,8 +88,13 @@ void ring(pq16_shape s, const sbn4::core::pq16::Tables *t, size_t an, size_t bn,
                   s.nfull, s.radix, s.bits, int(s.balanced), an, bn, square ? " sqr" : "", bad);
         if (!teams[w]) continue;
         vec r(limbs, 0x5a5a5a5a5a5a5a5aull);
-        if (sbn4::core::mul_pq16_cyclic_team(r.data(), a.data(), an, bp, bn, *t, scratch.data(),
-                                             sbn4::core::pq16_cyclic_team_scratch_bytes(s, w), teams[w], w)) {
+        const unsigned mode = sbn4::core::pq16_team_mode(*t, an, bn, scratch.data(),
+                                                         sbn4::core::pq16_cyclic_team_scratch_bytes(s, w), w, true);
+        const bool ran = sbn4::core::mul_pq16_cyclic_team(r.data(), a.data(), an, bp, bn, *t, scratch.data(),
+                                                          sbn4::core::pq16_cyclic_team_scratch_bytes(s, w), teams[w], w);
+        CHECK_MSG(ran == (mode != 0), "ring w%u N=%u M=%u bits=%u: mode %u, team ring %d\n", w, s.nfull, s.radix, s.bits,
+                  mode, int(ran));
+        if (ran) {
             ++team_rings;
             CHECK_MSG(r == ref, "ring team w%u N=%u M=%u bits=%u %zu x %zu differs from mul_pq16_cyclic\n", w, s.nfull,
                       s.radix, s.bits, an, bn);
@@ -148,6 +153,7 @@ void product(pq16_shape s, const sbn4::core::pq16::Tables *t, size_t an, size_t 
                 CHECK_MSG(r == ref, "team w%u N=%u bits=%u bal=%d %zu x %zu%s differs from mul_pq16\n", w, s.nfull,
                           s.bits, int(s.balanced), an, bn, square ? " sqr" : "");
             } else {
+                CHECK_MSG(false, "team w%u N=%u bits=%u: mode %u but no team product\n", w, s.nfull, s.bits, dflt);
                 CHECK(r == vec(an + bn, 0x5a5a5a5a5a5a5a5aull));  // nothing written
             }
         }

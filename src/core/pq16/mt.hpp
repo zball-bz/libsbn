@@ -38,7 +38,6 @@
 #include "team/team.hpp"
 #include <algorithm>
 #include <cstring>
-#include <vector>
 
 #ifdef SBN4_MT_PROFILE
 extern "C" {
@@ -776,14 +775,23 @@ template <unsigned B, bool S> static bool vx_mt_phase_bench(const uint64_t *a, s
 }
 #endif
 
-// Test only: the mode a team product of width T takes with `bytes` of scratch (none: no split).
-template <unsigned B, bool S> static mt_mode vx_mt_mode_for(const CtTables &t, size_t an, size_t bn, void *scratch,
-                                                           size_t bytes, unsigned T) {
+// The mode a team product (two operands) or ring of width T takes with `bytes` of scratch (none: no split): the frame
+// takes of vx_mt_alloc and vx_mt_setup's plan, without the operands.
+template <unsigned B, bool S> static mt_mode vx_mt_mode_for(const CtTables &t, void *scratch, size_t bytes, unsigned T,
+                                                           bool cyclic) {
+    const unsigned M = t.shape.radix, N = t.shape.nfull;
+    if (M != 1 && M != 3 && M != 5 && M != 7) return mt_mode::none;
     frame f(scratch, bytes);
     vx_mt<B, S> c;
-    std::vector<uint64_t> a(an), b(bn);
-    if (!vx_mt_setup(c, nullptr, a.data(), an, b.data(), bn, t, f, false, T)) return mt_mode::none;
-    return c.mode;
+    c.t = &t;
+    c.pl = t.core;
+    c.n = t.shape.branch;
+    c.M = M;
+    c.cyclic = cyclic;
+    f.take(32 * size_t(N) + PQ16_SPECTRA_SLACK);
+    if (S && !cyclic) f.template take<uint64_t>(vx_tail_limbs(t.shape));
+    const bool rows_room = T > 1 && f.room(4096) >= mt_rows_bytes(N, c.n, T) - 4096;
+    return vx_mt_plan(c, T, rows_room);
 }
 
 // The product on a team of width T (2, 4, 8): false if this shape or width has no split (the caller then runs the

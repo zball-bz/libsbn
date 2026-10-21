@@ -506,12 +506,13 @@ unsigned pq16_mt_check(limb *r, const limb *a, size_t an, const limb *b, size_t 
 #undef PQ16_VX_CHECK
     return ran ? bad : 16;
 }
-unsigned pq16_team_mode(const pq16::Tables &t, size_t an, size_t bn, void *scratch, size_t scratch_bytes,
-                        unsigned width) noexcept {
+unsigned pq16_team_mode(const pq16::Tables &t, size_t, size_t, void *scratch, size_t scratch_bytes, unsigned width,
+                        bool cyclic) noexcept {
     if (!team_split(t)) return 0;
     bool ran = false;
     unsigned mode = 0;
-#define PQ16_VX_MODE(B, S) ((mode = unsigned(pq16::vx_mt_mode_for<B, S>(*t.ct, an, bn, scratch, scratch_bytes, width))), true)
+#define PQ16_VX_MODE(B, S) \
+    ((mode = unsigned(pq16::vx_mt_mode_for<B, S>(*t.ct, scratch, scratch_bytes, width, cyclic))), true)
     PQ16_VX_DISPATCH(PQ16_VX_MODE)
 #undef PQ16_VX_MODE
     return ran ? mode : 0;

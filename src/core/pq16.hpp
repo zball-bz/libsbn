@@ -92,10 +92,12 @@ bool mul_pq16_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn, 
 // all agree; bits 1, 2, 4, 8 name the mismatching stages, 16 no split. r receives the product (cyclic: the ring's,
 // before mul_pq16_cyclic's canonical zero). `mode` (as pq16_team_mode's) is taken where it applies, 0 the default.
 size_t pq16_mt_check_bytes(pq16_shape, size_t an, size_t bn) noexcept;
-// Test only: the split a team product of `width` takes with `scratch_bytes` of scratch: 0 none, 1 quarters, 2 shared
-// (the stage-0 split interleaved), 3 rows (runs of every sub-block, the parallel emit; core/pq16/mt.hpp).
+// The split a team product (cyclic: the minus ring) of `width` takes with `scratch_bytes` of scratch: 0 none, 1
+// quarters, 2 shared (the stage-0 split interleaved), 3 rows (runs of every sub-block, the parallel emit;
+// core/pq16/mt.hpp). The mode depends on the shape, the width and the scratch only (an, bn are not read; the quote
+// of two operands). No allocation; the scratch is used as the product's frame would be, not read.
 unsigned pq16_team_mode(const pq16::Tables &, size_t an, size_t bn, void *scratch, size_t scratch_bytes,
-                        unsigned width) noexcept;
+                        unsigned width, bool cyclic = false) noexcept;
 unsigned pq16_mt_check(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &, void *scratch,
                        size_t scratch_bytes, unsigned width, unsigned mode = 0, bool cyclic = false) noexcept;
 // The minus ring (mul_pq16_cyclic's product) on a team, for the wide-codec CT shapes the team splits; false, with
