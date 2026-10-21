@@ -1,0 +1,20 @@
+--- a/host.json
++++ b/host.json
+@@ -40,5 +40,14 @@
+  "telemetry_hz": 5,
+  "gate_temp": 70,
+  "mem_budget_cap": "32G",
+- "mem_reserve": "16G"
+-}
+\ No newline at end of file
++ "mem_reserve": "16G",
++ "freq_pin": {
++  "w1_khz": 4550000,
++  "mt_khz": 4550000,
++  "fan_level": 2,
++  "free_min_khz": 2000000,
++  "free_max_khz": 5187500,
++  "fans": "/sys/class/ec_su_axb35",
++  "note": "2026-10-21 owner: records at a pinned clock (amd-pstate passive, cpufreq-perms.service). CPU 12 is on the slower CCD (single-core limit ~4.62 GHz for the drivers, CCD0 ~5.1): one clock 4.55 GHz (delivered ~4.50) for W1 and MT, fans at level 2 (~2550 rpm). Measurements: libsbn_v4 bench/runs/2026-10-21_fan"
++ }
++}

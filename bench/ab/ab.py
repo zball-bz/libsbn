@@ -29,6 +29,10 @@ under perf stat (cycles, task-clock): for points up to --norm-max limbs per oper
 cycles (time x the process's mean frequency), which halves the process noise there; above it the code is
 memory-bound and does not follow the core clock, so those compare time.
 
+Clock (2026-10-21, owner): the timing CPU and its SMT sibling run pinned at bh's host.json freq_pin clock
+(bh/freqpin.py: amd-pstate passive, min = max; fans held), restored afterwards; --no-pin opts out. With a pinned
+clock the cycle comparison above changes nothing but stays as a check.
+
 Noise (2026-10-21, A/A runs in bench/runs/2026-10-21_layout): unpaired random layouts move the whole
 set +-3-4 % per process; with paired layouts (identical binaries) a route family still moves +-2-3 %
 per process (data placement, physical pages). Five rounds therefore resolve about 1 % on the whole set
@@ -204,10 +208,18 @@ def run(args):
         shutil.copy2(d / 'routes.txt', out / f'routes-{name}.txt')
     rng = random.SystemRandom()
     seeds = []
+    sys.path.insert(0, '/home/dev/bigint/bh')
+    from bh import freqpin, runner as bhrunner
+    pc = bhrunner.load_config().get('freq_pin')
+    pin = freqpin.Pin(pc, [args.cpu]) if pc and not args.no_pin else None
     names = set((A / 'symbols.txt').read_text().split()) | set((B / 'symbols.txt').read_text().split())
     held = locks()
     t0 = time.monotonic()
     try:
+        if pin:
+            pin.apply()
+            (out / 'clock.json').write_text(json.dumps(dict(pin.info(), label=pin.label())) + '\n')
+            print(f'clock {pin.label()} on cpus {pin.info()["cpus"]}', flush=True)
         with tempfile.TemporaryDirectory(prefix='ab-drv-') as tmp:
             for r in range(1, args.rounds + 1):
                 seed = rng.randrange(1, 2 ** 31)
@@ -230,6 +242,8 @@ def run(args):
                                   'cool_wait_s': round(waited, 2)})
                 print(f'round {r}/{args.rounds} done ({time.monotonic() - t0:.0f} s)', flush=True)
     finally:
+        if pin:
+            pin.restore()
         for f in held:
             f.close()
     (out / 'seeds.json').write_text(json.dumps(seeds, indent=1) + '\n')
@@ -318,7 +332,9 @@ def report(args):
     arms = [json.loads((d / f'arm-{x}.json').read_text()) for x in 'ab']
     seeds = json.loads((d / 'seeds.json').read_text()) if (d / 'seeds.json').exists() else []
     paired = 'paired' if seeds and seeds[0].get('paired') else 'unpaired'
-    print(f'{arms[1]["name"]} / {arms[0]["name"]}: {n} rounds, one random layout per round ({paired}); band {args.band:.1%}')
+    clock = json.loads((d / 'clock.json').read_text())['label'] if (d / 'clock.json').exists() else 'clock free'
+    print(f'{arms[1]["name"]} / {arms[0]["name"]}: {n} rounds, one random layout per round ({paired}), {clock}; '
+          f'band {args.band:.1%}')
     print(f'  a: rev {arms[0]["rev"]} library {arms[0]["library_sha256"][:16]}; '
           f'b: rev {arms[1]["rev"]} library {arms[1]["library_sha256"][:16]}')
     if freq:
@@ -405,6 +421,7 @@ def main():
     p.add_argument('--quiet', action='store_true', help='report: only the flagged families')
     p.add_argument('--cool', type=float, default=50, help='start every process at Tctl <= this (C); 0: no wait')
     p.add_argument('--norm-max', type=int, default=32768, help='compare cycles up to this an; 0: time everywhere')
+    p.add_argument('--no-pin', action='store_true', help='leave the clock free (diagnostics)')
     p.set_defaults(fn=run)
     p = sub.add_parser('report')
     p.add_argument('dir')
