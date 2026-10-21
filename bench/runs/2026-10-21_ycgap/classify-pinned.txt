@@ -1,0 +1,566 @@
+mul: 223 points
+        1  v4          2.4 ns  yc          5.9 ns  ratio 0.411  S tier (basecase/u52)
+        2  v4          3.3 ns  yc          7.6 ns  ratio 0.437  S tier (basecase/u52)
+        3  v4          4.9 ns  yc         10.1 ns  ratio 0.484  S tier (basecase/u52)
+        4  v4          7.2 ns  yc         11.8 ns  ratio 0.611  S tier (basecase/u52)
+        5  v4         10.5 ns  yc         16.5 ns  ratio 0.639  S tier (basecase/u52)
+        6  v4         13.2 ns  yc         21.8 ns  ratio 0.605  S tier (basecase/u52)
+        7  v4         16.9 ns  yc         28.6 ns  ratio 0.590  S tier (basecase/u52)
+        8  v4         20.7 ns  yc         27.4 ns  ratio 0.756  S tier (basecase/u52)
+        9  v4         30.5 ns  yc         34.5 ns  ratio 0.884  S tier (basecase/u52)
+       10  v4         34.1 ns  yc         49.7 ns  ratio 0.686  S tier (basecase/u52)
+       11  v4         35.5 ns  yc         59.6 ns  ratio 0.596  S tier (basecase/u52)
+       12  v4         36.2 ns  yc         59.4 ns  ratio 0.609  S tier (basecase/u52)
+       13  v4         36.5 ns  yc         69.1 ns  ratio 0.528  S tier (basecase/u52)
+       14  v4         44.1 ns  yc         80.8 ns  ratio 0.546  S tier (basecase/u52)
+       15  v4         43.3 ns  yc         93.2 ns  ratio 0.464  S tier (basecase/u52)
+       16  v4         44.3 ns  yc         94.3 ns  ratio 0.469  S tier (basecase/u52)
+       17  v4         47.6 ns  yc        108.1 ns  ratio 0.440  S tier (basecase/u52)
+       18  v4         50.0 ns  yc        123.9 ns  ratio 0.404  S tier (basecase/u52)
+       19  v4         51.5 ns  yc        139.0 ns  ratio 0.370  S tier (basecase/u52)
+       20  v4         60.2 ns  yc        141.0 ns  ratio 0.427  S tier (basecase/u52)
+       21  v4         59.8 ns  yc        156.8 ns  ratio 0.381  S tier (basecase/u52)
+       22  v4         61.2 ns  yc        174.5 ns  ratio 0.351  S tier (basecase/u52)
+       23  v4         66.4 ns  yc        190.4 ns  ratio 0.349  S tier (basecase/u52)
+       24  v4         67.9 ns  yc        188.4 ns  ratio 0.361  S tier (basecase/u52)
+       25  v4         70.7 ns  yc        210.1 ns  ratio 0.336  S tier (basecase/u52)
+       26  v4         71.9 ns  yc        248.6 ns  ratio 0.289  S tier (basecase/u52)
+       27  v4         79.5 ns  yc        249.9 ns  ratio 0.318  S tier (basecase/u52)
+       28  v4         80.2 ns  yc        251.8 ns  ratio 0.319  S tier (basecase/u52)
+       29  v4         81.1 ns  yc        255.0 ns  ratio 0.318  S tier (basecase/u52)
+       31  v4         91.6 ns  yc        252.3 ns  ratio 0.363  S tier (basecase/u52)
+       32  v4         93.2 ns  yc        249.9 ns  ratio 0.373  S tier (basecase/u52)
+       33  v4        100.0 ns  yc        278.6 ns  ratio 0.359  S tier (basecase/u52)
+       35  v4        107.5 ns  yc        276.5 ns  ratio 0.389  S tier (basecase/u52)
+       36  v4        112.9 ns  yc        277.3 ns  ratio 0.407  S tier (basecase/u52)
+       38  v4        118.6 ns  yc        280.0 ns  ratio 0.424  S tier (basecase/u52)
+       40  v4        131.2 ns  yc        275.2 ns  ratio 0.477  S tier (basecase/u52)
+       41  v4        133.9 ns  yc        381.8 ns  ratio 0.351  S tier (basecase/u52)
+       43  v4        142.5 ns  yc        382.7 ns  ratio 0.372  S tier (basecase/u52)
+       45  v4        146.6 ns  yc        380.8 ns  ratio 0.385  S tier (basecase/u52)
+       47  v4        156.9 ns  yc        381.5 ns  ratio 0.411  S tier (basecase/u52)
+       49  v4        176.5 ns  yc        393.3 ns  ratio 0.449  S tier (basecase/u52)
+       52  v4        178.9 ns  yc        393.0 ns  ratio 0.455  S tier (basecase/u52)
+       54  v4        202.3 ns  yc        393.2 ns  ratio 0.514  S tier (basecase/u52)
+       56  v4        213.9 ns  yc        391.5 ns  ratio 0.546  S tier (basecase/u52)
+       59  v4        237.3 ns  yc        393.1 ns  ratio 0.604  S tier (basecase/u52)
+       61  v4        238.5 ns  yc        493.1 ns  ratio 0.484  S tier (basecase/u52)
+       64  v4        264.7 ns  yc        491.7 ns  ratio 0.538  S tier (basecase/u52)
+       67  v4        286.2 ns  yc        493.7 ns  ratio 0.580  S tier (basecase/u52)
+       70  v4        308.0 ns  yc        493.5 ns  ratio 0.624  S tier (basecase/u52)
+       73  v4        327.8 ns  yc        521.7 ns  ratio 0.628  S tier (basecase/u52)
+       76  v4        351.5 ns  yc        520.0 ns  ratio 0.676  S tier (basecase/u52)
+       79  v4        377.3 ns  yc        519.8 ns  ratio 0.726  S tier (basecase/u52)
+       83  v4        410.2 ns  yc        695.9 ns  ratio 0.590  S tier (basecase/u52)
+       87  v4        437.0 ns  yc        694.8 ns  ratio 0.629  S tier (basecase/u52)
+       91  v4        421.9 ns  yc        694.7 ns  ratio 0.607  S tier (basecase/u52)
+       95  v4        470.4 ns  yc        694.2 ns  ratio 0.678  S tier (basecase/u52)
+       99  v4        497.3 ns  yc        693.1 ns  ratio 0.717  S tier (basecase/u52)
+      103  v4        524.7 ns  yc        866.7 ns  ratio 0.605  S tier (basecase/u52)
+      108  v4        574.0 ns  yc        872.0 ns  ratio 0.658  S tier (basecase/u52)
+      112  v4        616.2 ns  yc        870.0 ns  ratio 0.708  S tier (basecase/u52)
+      117  v4        638.7 ns  yc        872.0 ns  ratio 0.732  S tier (basecase/u52)
+      123  v4        708.3 ns  yc        972.6 ns  ratio 0.728  S tier (basecase/u52)
+      128  v4        763.6 ns  yc        973.0 ns  ratio 0.785  u52
+      134  v4        817.9 ns  yc        976.8 ns  ratio 0.837  u52
+      140  v4        858.4 ns  yc        977.5 ns  ratio 0.878  u52
+      146  v4        926.2 ns  yc       1080.2 ns  ratio 0.857  u52
+      152  v4        993.2 ns  yc       1058.5 ns  ratio 0.938  u52
+      159  v4       1078.0 ns  yc       1112.0 ns  ratio 0.969  u52
+      166  v4       1173.2 ns  yc       1467.3 ns  ratio 0.800  u52
+      173  v4       1265.6 ns  yc       1456.2 ns  ratio 0.869  u52
+      181  v4       1284.0 ns  yc       1495.3 ns  ratio 0.859  u52
+      189  v4       1371.7 ns  yc       1494.9 ns  ratio 0.918  u52
+      197  v4       1476.7 ns  yc       1491.6 ns  ratio 0.990  u52
+      206  v4       1560.9 ns  yc       1674.2 ns  ratio 0.932  u52
+      215  v4       1693.6 ns  yc       1678.1 ns  ratio 1.009  u52
+      225  v4       1820.1 ns  yc       1718.1 ns  ratio 1.059  u52
+      235  v4       1909.1 ns  yc       1714.9 ns  ratio 1.113  ct-20b-M3-768
+      245  v4       2066.0 ns  yc       2106.2 ns  ratio 0.981  fold ct-19u-M3-768 (ring 456)
+      256  v4       2100.5 ns  yc       2289.9 ns  ratio 0.917  fold ct-19u-M3-768 (ring 456)
+      267  v4       2192.0 ns  yc       2493.1 ns  ratio 0.879  fold ct-19u-M3-768 (ring 456)
+      279  v4       2305.4 ns  yc       2501.0 ns  ratio 0.922  fold pfa-16u-M1-1024 (ring 512)
+      292  v4       2292.8 ns  yc       2499.5 ns  ratio 0.917  ct-19u-M1-1024
+      304  v4       2320.8 ns  yc       2450.8 ns  ratio 0.947  ct-19u-M1-1024
+      318  v4       2433.4 ns  yc       2826.3 ns  ratio 0.861  fold ct-19u-M1-1024 (ring 608)
+      332  v4       2513.7 ns  yc       2971.6 ns  ratio 0.846  fold ct-19u-M1-1024 (ring 608)
+      347  v4       2647.0 ns  yc       2973.9 ns  ratio 0.890  fold ct-19u-M1-1024 (ring 608)
+      362  v4       2792.7 ns  yc       3029.2 ns  ratio 0.922  fold ct-19u-M1-1024 (ring 608)
+      378  v4       2950.3 ns  yc       3028.8 ns  ratio 0.974  fold ct-20b-M1-1024 (ring 640)
+      395  v4       3219.1 ns  yc       3655.4 ns  ratio 0.881  fold ct-20b-M1-1024 (ring 640)
+      412  v4       3474.8 ns  yc       3741.9 ns  ratio 0.929  fold ct-19u-M5-1280 (ring 760)
+      431  v4       3683.6 ns  yc       3732.9 ns  ratio 0.987  ct-18u-M3-1536
+      450  v4       3702.0 ns  yc       3739.1 ns  ratio 0.990  ct-19u-M3-1536
+      470  v4       3937.0 ns  yc       4257.7 ns  ratio 0.925  ct-20b-M3-1536
+      490  v4       3976.5 ns  yc       4345.6 ns  ratio 0.915  fold ct-19u-M3-1536 (ring 912)
+      512  v4       4202.3 ns  yc       4353.3 ns  ratio 0.965  fold ct-19u-M3-1536 (ring 912)
+      535  v4       4743.9 ns  yc       5307.9 ns  ratio 0.894  ct-18u-M1-2048
+      558  v4       4780.9 ns  yc       5284.8 ns  ratio 0.905  ct-18u-M1-2048
+      583  v4       4788.8 ns  yc       5392.9 ns  ratio 0.888  ct-19b-M1-2048
+      609  v4       4779.2 ns  yc       5881.1 ns  ratio 0.813  fold ct-19b-M1-2048 (ring 1216)
+      636  v4       4979.4 ns  yc       5893.4 ns  ratio 0.845  fold ct-19b-M1-2048 (ring 1216)
+      664  v4       5263.5 ns  yc       6177.1 ns  ratio 0.852  fold ct-19b-M1-2048 (ring 1216)
+      693  v4       5706.1 ns  yc       6272.7 ns  ratio 0.910  fold ct-19b-M1-2048 (ring 1216)
+      724  v4       6321.4 ns  yc       6285.6 ns  ratio 1.006  fold ct-19b-M1-2048 (ring 1216)
+      756  v4       6523.1 ns  yc       6290.7 ns  ratio 1.037  ct-19b-M5-2560
+      790  v4       7153.3 ns  yc       7905.3 ns  ratio 0.905  fold ct-16u-M3-3072 (ring 1536)
+      825  v4       7463.0 ns  yc       7977.5 ns  ratio 0.936  fold ct-16u-M3-3072 (ring 1536)
+      861  v4       7684.7 ns  yc       8018.9 ns  ratio 0.958  ct-18u-M3-3072
+      899  v4       7923.1 ns  yc       9241.3 ns  ratio 0.857  fold ct-18u-M3-3072 (ring 1728)
+      939  v4       8177.4 ns  yc       9199.5 ns  ratio 0.889  fold ct-19b-M3-3072 (ring 1824)
+      981  v4       8658.1 ns  yc       9317.0 ns  ratio 0.929  fold ct-19b-M3-3072 (ring 1824)
+     1024  v4       9270.5 ns  yc      10508.0 ns  ratio 0.882  pfa-16u-M1-4096
+     1069  v4       9660.6 ns  yc      11700.9 ns  ratio 0.826  fold pfa-16u-M1-4096 (ring 2048)
+     1117  v4       9527.3 ns  yc      11503.1 ns  ratio 0.828  ct-18u-M1-4096
+     1166  v4       9821.4 ns  yc      12750.9 ns  ratio 0.770  fold ct-18u-M1-4096 (ring 2304)
+     1218  v4       9962.3 ns  yc      12788.5 ns  ratio 0.779  fold ct-19b-M1-4096 (ring 2432)
+     1272  v4      10440.6 ns  yc      12839.5 ns  ratio 0.813  fold ct-19b-M1-4096 (ring 2432)
+     1328  v4      11350.1 ns  yc      13251.9 ns  ratio 0.856  fold ct-19b-M1-4096 (ring 2432)
+     1387  v4      12695.2 ns  yc      13774.0 ns  ratio 0.922  ct-18u-M5-5120
+     1448  v4      13563.7 ns  yc      14577.9 ns  ratio 0.930  fold ct-18u-M5-5120 (ring 2880)
+     1512  v4      14126.1 ns  yc      14633.7 ns  ratio 0.965  fold ct-18u-M5-5120 (ring 2880)
+     1579  v4      14739.9 ns  yc      15570.5 ns  ratio 0.947  fold ct-16u-M3-6144 (ring 3072)
+     1649  v4      15738.8 ns  yc      15715.8 ns  ratio 1.001  ct-18u-M3-6144
+     1722  v4      15711.2 ns  yc      15721.2 ns  ratio 0.999  ct-18u-M3-6144
+     1798  v4      16251.1 ns  yc      19889.0 ns  ratio 0.817  ct-19b-M3-6144
+     1878  v4      18147.7 ns  yc      19951.3 ns  ratio 0.910  fold ct-18u-M3-6144 (ring 3456)
+     1961  v4      19412.3 ns  yc      20157.9 ns  ratio 0.963  pfa-16u-M1-8192
+     2048  v4      19341.7 ns  yc      20090.6 ns  ratio 0.963  pfa-16u-M1-8192
+     2139  v4      19868.8 ns  yc      22825.7 ns  ratio 0.870  ct-17u-M1-8192
+     2233  v4      20127.3 ns  yc      22563.1 ns  ratio 0.892  fold ct-17u-M1-8192 (ring 4352)
+     2332  v4      21337.7 ns  yc      24841.5 ns  ratio 0.859  fold ct-18b-M1-8192 (ring 4608)
+     2435  v4      22923.2 ns  yc      24999.2 ns  ratio 0.917  fold ct-18b-M1-8192 (ring 4608)
+     2543  v4      24840.0 ns  yc      25195.0 ns  ratio 0.986  fold ct-18b-M1-8192 (ring 4608)
+     2656  v4      26504.7 ns  yc      26245.5 ns  ratio 1.010  ct-17u-M5-10240
+     2774  v4      28190.8 ns  yc      29153.6 ns  ratio 0.967  fold ct-17u-M5-10240 (ring 5440)
+     2896  v4      28700.5 ns  yc      29231.1 ns  ratio 0.982  fold ct-18b-M5-10240 (ring 5760)
+     3025  v4      29985.0 ns  yc      29470.8 ns  ratio 1.017  ct-16u-M3-12288
+     3158  v4      32069.7 ns  yc      30712.8 ns  ratio 1.044  fold ct-16u-M3-12288 (ring 6144)
+     3298  v4      34562.8 ns  yc      31069.1 ns  ratio 1.112  ct-18b-M3-12288
+     3444  v4      34655.3 ns  yc      31165.6 ns  ratio 1.112  ct-18b-M3-12288
+     3597  v4      37197.5 ns  yc      40385.4 ns  ratio 0.921  fold ct-18b-M3-12288 (ring 6912)
+     3756  v4      40058.3 ns  yc      40522.5 ns  ratio 0.989  fold ct-18b-M3-12288 (ring 6912)
+     3922  v4      40300.8 ns  yc      46910.8 ns  ratio 0.859  pfa-16u-M1-16384
+     4096  v4      40471.6 ns  yc      46203.7 ns  ratio 0.876  pfa-16u-M1-16384
+     4277  v4      41178.3 ns  yc      50445.3 ns  ratio 0.816  ct-17u-M1-16384
+     4467  v4      47105.4 ns  yc      55395.2 ns  ratio 0.850  ct-18b-M1-16384
+     4664  v4      44967.6 ns  yc      55614.7 ns  ratio 0.809  fold ct-18b-M1-16384 (ring 9216)
+     4871  v4      49636.3 ns  yc      55666.5 ns  ratio 0.892  fold ct-18b-M1-16384 (ring 9216)
+     5087  v4      53992.8 ns  yc      54694.6 ns  ratio 0.987  fold ct-18b-M1-16384 (ring 9216)
+     5312  v4      60861.9 ns  yc      58861.7 ns  ratio 1.034  fold pfa-16u-M5-20480 (ring 10240)
+     5547  v4      65301.9 ns  yc      72309.2 ns  ratio 0.903  fold pfa-16u-M5-20480 (ring 10240)
+     5793  v4      72153.8 ns  yc      72528.4 ns  ratio 0.995  pfa-16u-M3-24576
+     6049  v4      71951.5 ns  yc      72761.5 ns  ratio 0.989  pfa-16u-M3-24576
+     6317  v4      75434.9 ns  yc      77445.8 ns  ratio 0.974  fold pfa-16u-M3-24576 (ring 12288)
+     6597  v4      80805.5 ns  yc      81830.8 ns  ratio 0.987  fold pfa-16u-M3-24576 (ring 12288)
+     6889  v4      86172.7 ns  yc      82190.8 ns  ratio 1.048  fold pfa-16u-M3-24576 (ring 12288)
+     7194  v4      85477.3 ns  yc      87036.4 ns  ratio 0.982  fold pfa-16u-M7-28672 (ring 14336)
+     7512  v4      90522.9 ns  yc      87659.1 ns  ratio 1.033  fold pfa-16u-M7-28672 (ring 14336)
+     7845  v4      96457.0 ns  yc     150088.3 ns  ratio 0.643  fold pfa-16u-M7-28672 (ring 14336)
+     8192  v4      95254.0 ns  yc     150908.3 ns  ratio 0.631  pfa-16u-M1-32768
+     8555  v4     101344.3 ns  yc     164676.0 ns  ratio 0.615  fold ct-17b-M1-32768 (ring 17408)
+     8933  v4     103601.1 ns  yc     164359.8 ns  ratio 0.630  fold ct-17b-M1-32768 (ring 17408)
+     9329  v4     110325.4 ns  yc     182632.0 ns  ratio 0.604  fold ct-17b-M1-32768 (ring 17408)
+     9742  v4     125872.5 ns  yc     181529.8 ns  ratio 0.693  pfa-16u-M5-40960
+    10173  v4     125777.0 ns  yc     194196.0 ns  ratio 0.648  pfa-16u-M5-40960
+    10624  v4     130132.7 ns  yc     193486.0 ns  ratio 0.673  fold pfa-16u-M5-40960 (ring 20480)
+    11094  v4     140237.1 ns  yc     213555.0 ns  ratio 0.657  fold pfa-16u-M5-40960 (ring 20480)
+    11585  v4     153821.7 ns  yc     226982.2 ns  ratio 0.678  pfa-16u-M3-49152
+    12098  v4     155876.7 ns  yc     228522.2 ns  ratio 0.682  pfa-16u-M3-49152
+    12634  v4     161199.8 ns  yc     242067.5 ns  ratio 0.666  fold pfa-16u-M3-49152 (ring 24576)
+    13193  v4     173523.8 ns  yc     241195.0 ns  ratio 0.719  fold pfa-16u-M3-49152 (ring 24576)
+    13777  v4     181418.0 ns  yc     242007.2 ns  ratio 0.750  pfa-16u-M7-57344
+    14387  v4     190372.0 ns  yc     274026.7 ns  ratio 0.695  pfa-16u-M1-65536
+    15024  v4     189436.0 ns  yc     277790.0 ns  ratio 0.682  pfa-16u-M1-65536
+    15689  v4     191048.0 ns  yc     299236.7 ns  ratio 0.638  pfa-16u-M1-65536
+    16384  v4     190159.8 ns  yc     313146.3 ns  ratio 0.607  pfa-16u-M1-65536
+    17109  v4     209452.2 ns  yc     329053.0 ns  ratio 0.637  fold ct-16b-M1-65536 (ring 32768)
+    17867  v4     230584.8 ns  yc     340290.0 ns  ratio 0.678  fold ct-16b-M1-65536 (ring 32768)
+    18658  v4     244064.8 ns  yc     367594.5 ns  ratio 0.664  fold ct-16b-M1-65536 (ring 32768)
+    19484  v4     268423.3 ns  yc     375629.5 ns  ratio 0.715  fold ct-16b-M1-65536 (ring 32768)
+    20347  v4     279133.0 ns  yc     402770.0 ns  ratio 0.693  ct-16b-M5-81920
+    21247  v4     300753.3 ns  yc     404714.5 ns  ratio 0.743  fold ct-16b-M5-81920 (ring 40960)
+    22188  v4     325320.0 ns  yc     443594.5 ns  ratio 0.733  pfa-16u-M3-98304
+    23170  v4     326090.0 ns  yc     461215.0 ns  ratio 0.707  pfa-16u-M3-98304
+    24196  v4     326750.0 ns  yc     462705.0 ns  ratio 0.706  pfa-16u-M3-98304
+    25268  v4     358460.0 ns  yc     525170.0 ns  ratio 0.683  fold ct-16b-M3-98304 (ring 49152)
+    26386  v4     384055.0 ns  yc     497955.0 ns  ratio 0.771  fold ct-16b-M3-98304 (ring 49152)
+    27554  v4     426229.5 ns  yc     494435.0 ns  ratio 0.862  ct-16b-M1-131072
+    28774  v4     422840.0 ns  yc     600200.0 ns  ratio 0.704  ct-16b-M1-131072
+    30048  v4     422115.0 ns  yc     580760.0 ns  ratio 0.727  ct-16b-M1-131072
+    31379  v4     422385.0 ns  yc     677090.0 ns  ratio 0.624  ct-16b-M1-131072
+    32768  v4     422595.0 ns  yc     653830.0 ns  ratio 0.646  fold ct-16b-M1-131072 (ring 65536)
+    34219  v4     461924.5 ns  yc     736760.0 ns  ratio 0.627  fold ct-16b-M1-131072 (ring 65536)
+    35734  v4     501840.0 ns  yc     710220.0 ns  ratio 0.707  fold ct-16b-M1-131072 (ring 65536)
+    37316  v4     543540.0 ns  yc     723170.0 ns  ratio 0.752  fold ct-16b-M1-131072 (ring 65536)
+    38968  v4     577540.0 ns  yc     732250.0 ns  ratio 0.789  ct-16b-M5-163840
+    40693  v4     573490.0 ns  yc     790400.0 ns  ratio 0.726  ct-16b-M5-163840
+    42495  v4     621929.0 ns  yc     792880.0 ns  ratio 0.784  fold ct-16b-M5-163840 (ring 81920)
+    44376  v4     674040.0 ns  yc     862810.0 ns  ratio 0.781  fold ct-16b-M5-163840 (ring 81920)
+    46341  v4     692150.0 ns  yc     965810.0 ns  ratio 0.717  ct-16b-M3-196608
+    48393  v4     689629.0 ns  yc     979979.0 ns  ratio 0.704  ct-16b-M3-196608
+    50535  v4     755100.0 ns  yc    1104860.0 ns  ratio 0.683  fold ct-16b-M3-196608 (ring 98304)
+    52773  v4     812570.0 ns  yc    1180180.0 ns  ratio 0.689  fold ct-16b-M3-196608 (ring 98304)
+    55109  v4     825309.0 ns  yc    1192339.0 ns  ratio 0.692  ct-16b-M7-229376
+    57549  v4     843440.0 ns  yc    1303880.0 ns  ratio 0.647  fold ct-16b-M7-229376 (ring 114688)
+    60097  v4     906360.0 ns  yc    1394849.0 ns  ratio 0.650  fold ct-16b-M7-229376 (ring 114688)
+    62757  v4     982240.0 ns  yc    1731139.0 ns  ratio 0.567  fold ct-16b-M7-229376 (ring 114688)
+    65536  v4    1039030.0 ns  yc    1716000.0 ns  ratio 0.605  fold ct-16b-M7-229376 (ring 114688)
+    68438  v4    1176490.0 ns  yc    1884900.0 ns  ratio 0.624  fold ct-16b-M7-229376 (ring 114688)
+    71468  v4    1281329.0 ns  yc    1969810.0 ns  ratio 0.650  fold ct-16b-M7-229376 (ring 114688)
+    74632  v4    1716750.0 ns  yc    2196309.0 ns  ratio 0.782  ntt48
+    77936  v4    1775959.0 ns  yc    2392399.0 ns  ratio 0.742  ntt48
+    81386  v4    1822769.0 ns  yc    2531189.0 ns  ratio 0.720  ntt48
+    84990  v4    1891179.0 ns  yc    2552519.0 ns  ratio 0.741  ntt48
+    88752  v4    2031789.0 ns  yc    2384119.0 ns  ratio 0.852  ntt48
+    92682  v4    2084199.0 ns  yc    3095469.0 ns  ratio 0.673  ntt48
+    96785  v4    2206829.0 ns  yc    3124909.0 ns  ratio 0.706  ntt48
+   101070  v4    2334219.0 ns  yc    2834059.0 ns  ratio 0.824  ntt48
+   105545  v4    2497559.0 ns  yc    2950918.0 ns  ratio 0.846  ntt48
+   110218  v4    2613349.0 ns  yc    3058719.0 ns  ratio 0.854  ntt48
+   115098  v4    2705329.0 ns  yc    3188979.0 ns  ratio 0.848  ntt48
+   120194  v4    2797048.0 ns  yc    3402799.0 ns  ratio 0.822  ntt48
+   125515  v4    3037279.0 ns  yc    3604159.0 ns  ratio 0.843  ntt48
+   131072  v4    2968979.0 ns  yc    3902248.0 ns  ratio 0.761  ntt48
+mul by v4 route class (geomean v4/yc, points, min..max):
+  S tier (basecase/u52)    0.494   62  0.289..0.884
+  PQ16 16u                 0.769   21  0.607..1.017
+  PQ16 fold 16b            0.679   21  0.567..0.784
+  PQ16 fold 16u            0.871   18  0.643..1.048
+  u52                      0.904   14  0.785..1.059
+  ntt48                    0.784   14  0.673..0.854
+  PQ16 fold 19u            0.910   10  0.846..0.981
+  PQ16 fold 19b            0.867   10  0.779..1.006
+  PQ16 16b                 0.721   10  0.624..0.862
+  PQ16 fold 18b            0.925    9  0.809..0.989
+  PQ16 18u                 0.935    8  0.828..1.001
+  PQ16 fold 18u            0.884    5  0.770..0.965
+  PQ16 19u                 0.951    3  0.917..0.990
+  PQ16 19b                 0.910    3  0.817..1.037
+  PQ16 17u                 0.895    3  0.816..1.010
+  PQ16 18b                 1.017    3  0.850..1.112
+  PQ16 fold 17b            0.617    3  0.604..0.630
+  PQ16 20b                 1.015    2  0.925..1.113
+  PQ16 fold 20b            0.926    2  0.881..0.974
+  PQ16 fold 17u            0.929    2  0.892..0.967
+mul by v4 route class in 129..8192:
+  PQ16 fold 16u            0.935   14  0.643..1.048
+  u52                      0.914   13  0.800..1.059
+  PQ16 fold 19u            0.910   10  0.846..0.981
+  PQ16 fold 19b            0.867   10  0.779..1.006
+  PQ16 16u                 0.900    9  0.631..1.017
+  PQ16 fold 18b            0.925    9  0.809..0.989
+  PQ16 18u                 0.935    8  0.828..1.001
+  PQ16 fold 18u            0.884    5  0.770..0.965
+  PQ16 19u                 0.951    3  0.917..0.990
+  PQ16 19b                 0.910    3  0.817..1.037
+  PQ16 17u                 0.895    3  0.816..1.010
+  PQ16 18b                 1.017    3  0.850..1.112
+  PQ16 20b                 1.015    2  0.925..1.113
+  PQ16 fold 20b            0.926    2  0.881..0.974
+  PQ16 fold 17u            0.929    2  0.892..0.967
+mul worst point: 235 ratio 1.113
+mul by band:
+       1..8      0.556    8  0.411..0.756  worse than yc at 0
+       9..32     0.425   23  0.289..0.884  worse than yc at 0
+      33..128    0.542   32  0.351..0.785  worse than yc at 0
+     129..512    0.925   32  0.800..1.113  worse than yc at 3
+     513..2048   0.897   32  0.770..1.037  worse than yc at 3
+    2049..8192   0.930   32  0.631..1.112  worse than yc at 8
+    8193..32768  0.683   32  0.604..0.862  worse than yc at 0
+   32769..131072 0.727   32  0.567..0.854  worse than yc at 0
+sqr: 223 points
+        1  v4          2.4 ns  yc          3.1 ns  ratio 0.790  S tier (basecase/u52)
+        2  v4          2.9 ns  yc          5.4 ns  ratio 0.535  S tier (basecase/u52)
+        3  v4          3.8 ns  yc          7.6 ns  ratio 0.501  S tier (basecase/u52)
+        4  v4          5.6 ns  yc          8.9 ns  ratio 0.624  S tier (basecase/u52)
+        5  v4          7.3 ns  yc         13.1 ns  ratio 0.556  S tier (basecase/u52)
+        6  v4          9.4 ns  yc         18.0 ns  ratio 0.522  S tier (basecase/u52)
+        7  v4         11.4 ns  yc         24.6 ns  ratio 0.464  S tier (basecase/u52)
+        8  v4         13.8 ns  yc         23.8 ns  ratio 0.578  S tier (basecase/u52)
+        9  v4         16.1 ns  yc         30.6 ns  ratio 0.527  S tier (basecase/u52)
+       10  v4         18.3 ns  yc         40.6 ns  ratio 0.451  S tier (basecase/u52)
+       11  v4         21.3 ns  yc         50.0 ns  ratio 0.427  S tier (basecase/u52)
+       12  v4         24.2 ns  yc         49.7 ns  ratio 0.486  S tier (basecase/u52)
+       13  v4         28.7 ns  yc         59.3 ns  ratio 0.484  S tier (basecase/u52)
+       14  v4         32.4 ns  yc         70.8 ns  ratio 0.458  S tier (basecase/u52)
+       15  v4         31.8 ns  yc         83.0 ns  ratio 0.384  S tier (basecase/u52)
+       16  v4         32.4 ns  yc         83.8 ns  ratio 0.387  S tier (basecase/u52)
+       17  v4         35.0 ns  yc         96.3 ns  ratio 0.364  S tier (basecase/u52)
+       18  v4         36.6 ns  yc        111.0 ns  ratio 0.329  S tier (basecase/u52)
+       19  v4         36.9 ns  yc        126.0 ns  ratio 0.293  S tier (basecase/u52)
+       20  v4         40.3 ns  yc        127.2 ns  ratio 0.317  S tier (basecase/u52)
+       21  v4         41.0 ns  yc        142.9 ns  ratio 0.287  S tier (basecase/u52)
+       22  v4         42.9 ns  yc        160.1 ns  ratio 0.268  S tier (basecase/u52)
+       23  v4         46.2 ns  yc        171.5 ns  ratio 0.269  S tier (basecase/u52)
+       24  v4         47.9 ns  yc        176.4 ns  ratio 0.271  S tier (basecase/u52)
+       25  v4         49.0 ns  yc        194.7 ns  ratio 0.252  S tier (basecase/u52)
+       26  v4         48.6 ns  yc        173.8 ns  ratio 0.280  S tier (basecase/u52)
+       27  v4         54.3 ns  yc        174.6 ns  ratio 0.311  S tier (basecase/u52)
+       28  v4         54.4 ns  yc        172.9 ns  ratio 0.315  S tier (basecase/u52)
+       29  v4         55.9 ns  yc        172.7 ns  ratio 0.324  S tier (basecase/u52)
+       31  v4         62.1 ns  yc        172.6 ns  ratio 0.360  S tier (basecase/u52)
+       32  v4         62.8 ns  yc        170.8 ns  ratio 0.368  S tier (basecase/u52)
+       33  v4         69.7 ns  yc        187.5 ns  ratio 0.372  S tier (basecase/u52)
+       35  v4         72.1 ns  yc        187.3 ns  ratio 0.385  S tier (basecase/u52)
+       36  v4         83.2 ns  yc        187.8 ns  ratio 0.443  S tier (basecase/u52)
+       38  v4         87.3 ns  yc        187.5 ns  ratio 0.466  S tier (basecase/u52)
+       40  v4         96.4 ns  yc        185.5 ns  ratio 0.520  S tier (basecase/u52)
+       41  v4         98.1 ns  yc        258.0 ns  ratio 0.380  S tier (basecase/u52)
+       43  v4        105.0 ns  yc        259.7 ns  ratio 0.404  S tier (basecase/u52)
+       45  v4        109.2 ns  yc        258.6 ns  ratio 0.422  S tier (basecase/u52)
+       47  v4        116.5 ns  yc        258.5 ns  ratio 0.451  S tier (basecase/u52)
+       49  v4        126.2 ns  yc        264.5 ns  ratio 0.477  S tier (basecase/u52)
+       52  v4        130.9 ns  yc        265.2 ns  ratio 0.494  S tier (basecase/u52)
+       54  v4        142.2 ns  yc        264.6 ns  ratio 0.538  S tier (basecase/u52)
+       56  v4        149.8 ns  yc        265.1 ns  ratio 0.565  S tier (basecase/u52)
+       59  v4        161.9 ns  yc        265.2 ns  ratio 0.611  S tier (basecase/u52)
+       61  v4        168.9 ns  yc        340.2 ns  ratio 0.496  S tier (basecase/u52)
+       64  v4        179.5 ns  yc        338.7 ns  ratio 0.530  S tier (basecase/u52)
+       67  v4        192.0 ns  yc        339.4 ns  ratio 0.566  S tier (basecase/u52)
+       70  v4        206.2 ns  yc        339.9 ns  ratio 0.607  S tier (basecase/u52)
+       73  v4        220.6 ns  yc        351.3 ns  ratio 0.628  S tier (basecase/u52)
+       76  v4        234.4 ns  yc        356.0 ns  ratio 0.658  S tier (basecase/u52)
+       79  v4        253.8 ns  yc        351.4 ns  ratio 0.722  S tier (basecase/u52)
+       83  v4        271.1 ns  yc        462.8 ns  ratio 0.586  S tier (basecase/u52)
+       87  v4        289.1 ns  yc        479.5 ns  ratio 0.603  S tier (basecase/u52)
+       91  v4        320.2 ns  yc        464.7 ns  ratio 0.689  S tier (basecase/u52)
+       95  v4        335.8 ns  yc        463.2 ns  ratio 0.725  S tier (basecase/u52)
+       99  v4        363.9 ns  yc        463.9 ns  ratio 0.785  S tier (basecase/u52)
+      103  v4        382.2 ns  yc        577.3 ns  ratio 0.662  S tier (basecase/u52)
+      108  v4        394.7 ns  yc        576.4 ns  ratio 0.685  S tier (basecase/u52)
+      112  v4        430.8 ns  yc        577.0 ns  ratio 0.747  S tier (basecase/u52)
+      117  v4        434.7 ns  yc        578.5 ns  ratio 0.751  S tier (basecase/u52)
+      123  v4        477.5 ns  yc        653.9 ns  ratio 0.730  S tier (basecase/u52)
+      128  v4        523.6 ns  yc        655.7 ns  ratio 0.799  u52
+      134  v4        543.5 ns  yc        655.2 ns  ratio 0.830  u52
+      140  v4        603.7 ns  yc        659.1 ns  ratio 0.916  u52
+      146  v4        617.8 ns  yc        680.9 ns  ratio 0.907  u52
+      152  v4        678.5 ns  yc        658.6 ns  ratio 1.030  u52
+      159  v4        704.1 ns  yc        720.7 ns  ratio 0.977  u52
+      166  v4        783.5 ns  yc        965.8 ns  ratio 0.811  u52
+      173  v4        816.2 ns  yc        965.7 ns  ratio 0.845  u52
+      181  v4        913.3 ns  yc        988.2 ns  ratio 0.924  u52
+      189  v4        974.4 ns  yc        986.8 ns  ratio 0.987  u52
+      197  v4       1024.3 ns  yc        982.5 ns  ratio 1.043  u52
+      206  v4       1087.8 ns  yc       1109.0 ns  ratio 0.981  u52
+      215  v4       1160.0 ns  yc       1119.5 ns  ratio 1.036  u52
+      225  v4       1245.2 ns  yc       1144.5 ns  ratio 1.088  u52
+      235  v4       1275.0 ns  yc       1139.8 ns  ratio 1.119  u52
+      245  v4       1428.9 ns  yc       1397.7 ns  ratio 1.022  u52
+      256  v4       1485.1 ns  yc       1489.8 ns  ratio 0.997  u52
+      267  v4       1605.5 ns  yc       1552.4 ns  ratio 1.034  u52
+      279  v4       1678.2 ns  yc       1551.0 ns  ratio 1.082  u52
+      292  v4       1806.4 ns  yc       1609.5 ns  ratio 1.122  ct-19u-M1-1024
+      304  v4       1985.7 ns  yc       1555.2 ns  ratio 1.277  ct-19u-M1-1024
+      318  v4       2081.8 ns  yc       1920.9 ns  ratio 1.084  fold ct-19u-M1-1024 (ring 608)
+      332  v4       2227.3 ns  yc       1990.9 ns  ratio 1.119  fold ct-19u-M1-1024 (ring 608)
+      347  v4       2441.6 ns  yc       1994.2 ns  ratio 1.224  fold ct-19u-M1-1024 (ring 608)
+      362  v4       2293.4 ns  yc       2036.1 ns  ratio 1.126  fold ct-19u-M1-1024 (ring 608)
+      378  v4       2424.9 ns  yc       2039.7 ns  ratio 1.189  fold ct-19u-M1-1024 (ring 608)
+      395  v4       2451.5 ns  yc       2424.2 ns  ratio 1.011  ct-20b-M5-1280
+      412  v4       2658.9 ns  yc       2422.7 ns  ratio 1.098  fold ct-19u-M5-1280 (ring 760)
+      431  v4       2741.5 ns  yc       2421.6 ns  ratio 1.132  ct-19u-M3-1536
+      450  v4       2770.7 ns  yc       2491.6 ns  ratio 1.112  ct-19u-M3-1536
+      470  v4       3008.6 ns  yc       2893.5 ns  ratio 1.040  ct-20b-M3-1536
+      490  v4       3166.0 ns  yc       2985.4 ns  ratio 1.060  fold ct-19u-M3-1536 (ring 912)
+      512  v4       3240.2 ns  yc       2976.1 ns  ratio 1.089  pfa-16u-M1-2048
+      535  v4       3446.3 ns  yc       3573.2 ns  ratio 0.964  fold pfa-16u-M1-2048 (ring 1024)
+      558  v4       3511.9 ns  yc       3563.1 ns  ratio 0.986  ct-18u-M1-2048
+      583  v4       3479.3 ns  yc       3647.3 ns  ratio 0.954  ct-19b-M1-2048
+      609  v4       3586.9 ns  yc       4001.3 ns  ratio 0.896  fold ct-19b-M1-2048 (ring 1216)
+      636  v4       3794.9 ns  yc       4018.5 ns  ratio 0.944  fold ct-19b-M1-2048 (ring 1216)
+      664  v4       4130.6 ns  yc       4193.0 ns  ratio 0.985  fold ct-19b-M1-2048 (ring 1216)
+      693  v4       4475.8 ns  yc       4250.5 ns  ratio 1.053  fold ct-19b-M1-2048 (ring 1216)
+      724  v4       4858.0 ns  yc       4246.9 ns  ratio 1.144  fold ct-19b-M1-2048 (ring 1216)
+      756  v4       5047.1 ns  yc       4251.5 ns  ratio 1.187  ct-16u-M3-3072
+      790  v4       5263.8 ns  yc       5303.9 ns  ratio 0.992  fold ct-16u-M3-3072 (ring 1536)
+      825  v4       5599.7 ns  yc       5360.2 ns  ratio 1.045  fold ct-16u-M3-3072 (ring 1536)
+      861  v4       5645.5 ns  yc       5378.0 ns  ratio 1.050  ct-18u-M3-3072
+      899  v4       6008.4 ns  yc       6295.3 ns  ratio 0.954  fold ct-18u-M3-3072 (ring 1728)
+      939  v4       6155.1 ns  yc       6337.1 ns  ratio 0.971  fold ct-19b-M3-3072 (ring 1824)
+      981  v4       6593.6 ns  yc       6376.5 ns  ratio 1.034  fold ct-19b-M3-3072 (ring 1824)
+     1024  v4       6747.0 ns  yc       7046.2 ns  ratio 0.958  pfa-16u-M1-4096
+     1069  v4       7219.4 ns  yc       7811.9 ns  ratio 0.924  fold pfa-16u-M1-4096 (ring 2048)
+     1117  v4       7181.1 ns  yc       7762.3 ns  ratio 0.925  ct-18u-M1-4096
+     1166  v4       7447.4 ns  yc       8571.0 ns  ratio 0.869  ct-19b-M1-4096
+     1218  v4       7466.8 ns  yc       8642.1 ns  ratio 0.864  fold ct-19b-M1-4096 (ring 2432)
+     1272  v4       7957.6 ns  yc       8660.2 ns  ratio 0.919  fold ct-19b-M1-4096 (ring 2432)
+     1328  v4       8564.1 ns  yc       9095.5 ns  ratio 0.942  fold ct-19b-M1-4096 (ring 2432)
+     1387  v4       9449.7 ns  yc       9303.6 ns  ratio 1.016  fold ct-19b-M1-4096 (ring 2432)
+     1448  v4      10071.0 ns  yc       9816.9 ns  ratio 1.026  fold ct-18u-M5-5120 (ring 2880)
+     1512  v4      10351.2 ns  yc       9910.3 ns  ratio 1.044  ct-16u-M3-6144
+     1579  v4      10912.8 ns  yc      10563.6 ns  ratio 1.033  fold ct-16u-M3-6144 (ring 3072)
+     1649  v4      11509.4 ns  yc      10680.4 ns  ratio 1.078  fold ct-16u-M3-6144 (ring 3072)
+     1722  v4      11520.8 ns  yc      10705.6 ns  ratio 1.076  ct-18u-M3-6144
+     1798  v4      11930.6 ns  yc      13530.9 ns  ratio 0.882  ct-19b-M3-6144
+     1878  v4      13442.4 ns  yc      13539.6 ns  ratio 0.993  fold ct-18u-M3-6144 (ring 3456)
+     1961  v4      14122.5 ns  yc      13757.0 ns  ratio 1.027  pfa-16u-M1-8192
+     2048  v4      14107.8 ns  yc      14004.3 ns  ratio 1.007  pfa-16u-M1-8192
+     2139  v4      15020.9 ns  yc      15637.7 ns  ratio 0.961  fold pfa-16u-M1-8192 (ring 4096)
+     2233  v4      15547.7 ns  yc      15808.3 ns  ratio 0.984  fold ct-17u-M1-8192 (ring 4352)
+     2332  v4      15679.4 ns  yc      17060.7 ns  ratio 0.919  fold ct-18b-M1-8192 (ring 4608)
+     2435  v4      16828.3 ns  yc      17135.7 ns  ratio 0.982  fold ct-18b-M1-8192 (ring 4608)
+     2543  v4      19465.4 ns  yc      17253.7 ns  ratio 1.128  ct-16u-M5-10240
+     2656  v4      20328.3 ns  yc      17968.0 ns  ratio 1.131  fold ct-16u-M5-10240 (ring 5120)
+     2774  v4      20728.5 ns  yc      20324.8 ns  ratio 1.020  fold ct-17u-M5-10240 (ring 5440)
+     2896  v4      21540.6 ns  yc      20275.0 ns  ratio 1.062  ct-16u-M3-12288
+     3025  v4      21508.5 ns  yc      20588.1 ns  ratio 1.045  ct-16u-M3-12288
+     3158  v4      22559.5 ns  yc      21235.8 ns  ratio 1.062  fold ct-16u-M3-12288 (ring 6144)
+     3298  v4      24573.0 ns  yc      21421.0 ns  ratio 1.147  fold ct-16u-M3-12288 (ring 6144)
+     3444  v4      24500.2 ns  yc      21606.7 ns  ratio 1.134  ct-18b-M3-12288
+     3597  v4      26337.5 ns  yc      25774.2 ns  ratio 1.022  fold ct-18b-M3-12288 (ring 6912)
+     3756  v4      28485.0 ns  yc      26007.7 ns  ratio 1.095  fold ct-16u-M7-14336 (ring 7168)
+     3922  v4      29007.5 ns  yc      28438.3 ns  ratio 1.020  pfa-16u-M1-16384
+     4096  v4      28820.3 ns  yc      28767.2 ns  ratio 1.002  pfa-16u-M1-16384
+     4277  v4      30306.9 ns  yc      31629.0 ns  ratio 0.958  ct-17u-M1-16384
+     4467  v4      31801.0 ns  yc      35490.0 ns  ratio 0.896  fold ct-17u-M1-16384 (ring 8704)
+     4664  v4      32036.7 ns  yc      35582.2 ns  ratio 0.900  fold ct-18b-M1-16384 (ring 9216)
+     4871  v4      34943.8 ns  yc      35831.2 ns  ratio 0.975  fold ct-18b-M1-16384 (ring 9216)
+     5087  v4      38201.2 ns  yc      36081.1 ns  ratio 1.059  fold ct-18b-M1-16384 (ring 9216)
+     5312  v4      41234.7 ns  yc      37090.3 ns  ratio 1.112  ct-17u-M5-20480
+     5547  v4      45231.9 ns  yc      46607.0 ns  ratio 0.970  fold pfa-16u-M5-20480 (ring 10240)
+     5793  v4      46371.0 ns  yc      46655.5 ns  ratio 0.994  pfa-16u-M3-24576
+     6049  v4      46497.6 ns  yc      46969.9 ns  ratio 0.990  pfa-16u-M3-24576
+     6317  v4      48679.0 ns  yc      48274.0 ns  ratio 1.008  fold pfa-16u-M3-24576 (ring 12288)
+     6597  v4      53373.8 ns  yc      54422.7 ns  ratio 0.981  fold pfa-16u-M3-24576 (ring 12288)
+     6889  v4      55702.3 ns  yc      55111.1 ns  ratio 1.011  pfa-16u-M7-28672
+     7194  v4      56011.8 ns  yc      58041.8 ns  ratio 0.965  fold pfa-16u-M7-28672 (ring 14336)
+     7512  v4      60588.8 ns  yc      58416.5 ns  ratio 1.037  fold pfa-16u-M7-28672 (ring 14336)
+     7845  v4      60462.6 ns  yc     114446.2 ns  ratio 0.528  pfa-16u-M1-32768
+     8192  v4      60197.3 ns  yc     112759.9 ns  ratio 0.534  pfa-16u-M1-32768
+     8555  v4      67211.4 ns  yc     124827.1 ns  ratio 0.538  fold pfa-16u-M1-32768 (ring 16384)
+     8933  v4      70706.2 ns  yc     122962.9 ns  ratio 0.575  fold ct-17b-M1-32768 (ring 17408)
+     9329  v4      75757.7 ns  yc     135697.0 ns  ratio 0.558  fold ct-17b-M1-32768 (ring 17408)
+     9742  v4      82670.0 ns  yc     136951.4 ns  ratio 0.604  pfa-16u-M5-40960
+    10173  v4      82011.8 ns  yc     147076.7 ns  ratio 0.558  pfa-16u-M5-40960
+    10624  v4      89259.9 ns  yc     147428.2 ns  ratio 0.605  fold pfa-16u-M5-40960 (ring 20480)
+    11094  v4      96237.9 ns  yc     161488.2 ns  ratio 0.596  fold pfa-16u-M5-40960 (ring 20480)
+    11585  v4     102730.0 ns  yc     170455.8 ns  ratio 0.603  pfa-16u-M3-49152
+    12098  v4     103202.2 ns  yc     172876.0 ns  ratio 0.597  pfa-16u-M3-49152
+    12634  v4     110845.0 ns  yc     183753.8 ns  ratio 0.603  fold pfa-16u-M3-49152 (ring 24576)
+    13193  v4     119774.9 ns  yc     179650.0 ns  ratio 0.667  fold pfa-16u-M3-49152 (ring 24576)
+    13777  v4     127519.9 ns  yc     179861.8 ns  ratio 0.709  pfa-16u-M7-57344
+    14387  v4     141978.2 ns  yc     206522.5 ns  ratio 0.687  pfa-16u-M1-65536
+    15024  v4     142158.3 ns  yc     210402.2 ns  ratio 0.676  pfa-16u-M1-65536
+    15689  v4     141414.3 ns  yc     232422.2 ns  ratio 0.608  pfa-16u-M1-65536
+    16384  v4     141791.3 ns  yc     235270.0 ns  ratio 0.603  pfa-16u-M1-65536
+    17109  v4     159384.8 ns  yc     255663.3 ns  ratio 0.623  fold ct-16b-M1-65536 (ring 32768)
+    17867  v4     173204.0 ns  yc     253576.3 ns  ratio 0.683  fold ct-16b-M1-65536 (ring 32768)
+    18658  v4     183491.8 ns  yc     280390.0 ns  ratio 0.654  fold ct-16b-M1-65536 (ring 32768)
+    19484  v4     199530.0 ns  yc     290796.7 ns  ratio 0.686  fold ct-16b-M1-65536 (ring 32768)
+    20347  v4     200722.5 ns  yc     312690.0 ns  ratio 0.642  ct-16b-M5-81920
+    21247  v4     208677.2 ns  yc     315693.3 ns  ratio 0.661  fold ct-16b-M5-81920 (ring 40960)
+    22188  v4     225670.0 ns  yc     343774.5 ns  ratio 0.656  fold ct-16b-M5-81920 (ring 40960)
+    23170  v4     225165.0 ns  yc     356299.5 ns  ratio 0.632  pfa-16u-M3-98304
+    24196  v4     225495.0 ns  yc     355085.0 ns  ratio 0.635  pfa-16u-M3-98304
+    25268  v4     247910.0 ns  yc     401300.0 ns  ratio 0.618  fold ct-16b-M3-98304 (ring 49152)
+    26386  v4     268503.3 ns  yc     381680.0 ns  ratio 0.703  fold ct-16b-M3-98304 (ring 49152)
+    27554  v4     274836.7 ns  yc     381685.0 ns  ratio 0.720  ct-16b-M7-114688
+    28774  v4     285106.7 ns  yc     462224.5 ns  ratio 0.617  fold ct-16b-M7-114688 (ring 57344)
+    30048  v4     297843.0 ns  yc     447685.0 ns  ratio 0.665  ct-16b-M1-131072
+    31379  v4     298553.3 ns  yc     507790.0 ns  ratio 0.588  ct-16b-M1-131072
+    32768  v4     300586.3 ns  yc     501500.0 ns  ratio 0.599  fold ct-16b-M1-131072 (ring 65536)
+    34219  v4     322090.0 ns  yc     560900.0 ns  ratio 0.574  fold ct-16b-M1-131072 (ring 65536)
+    35734  v4     350165.0 ns  yc     542840.0 ns  ratio 0.645  fold ct-16b-M1-131072 (ring 65536)
+    37316  v4     378280.0 ns  yc     545990.0 ns  ratio 0.693  fold ct-16b-M1-131072 (ring 65536)
+    38968  v4     397780.0 ns  yc     553220.0 ns  ratio 0.719  ct-16b-M5-163840
+    40693  v4     394239.5 ns  yc     599349.0 ns  ratio 0.658  ct-16b-M5-163840
+    42495  v4     427660.0 ns  yc     596640.0 ns  ratio 0.717  fold ct-16b-M5-163840 (ring 81920)
+    44376  v4     460650.0 ns  yc     653950.0 ns  ratio 0.704  fold ct-16b-M5-163840 (ring 81920)
+    46341  v4     498390.0 ns  yc     735190.0 ns  ratio 0.678  fold ct-16b-M5-163840 (ring 81920)
+    48393  v4     494605.0 ns  yc     743439.0 ns  ratio 0.665  ct-16b-M3-196608
+    50535  v4     529040.0 ns  yc     828210.0 ns  ratio 0.639  fold ct-16b-M3-196608 (ring 98304)
+    52773  v4     570500.0 ns  yc     877620.0 ns  ratio 0.650  fold ct-16b-M3-196608 (ring 98304)
+    55109  v4     560870.0 ns  yc     886790.0 ns  ratio 0.632  ct-16b-M7-229376
+    57549  v4     580300.0 ns  yc     968779.0 ns  ratio 0.599  fold ct-16b-M7-229376 (ring 114688)
+    60097  v4     624680.0 ns  yc    1030219.0 ns  ratio 0.606  fold ct-16b-M7-229376 (ring 114688)
+    62757  v4     673530.0 ns  yc    1259879.0 ns  ratio 0.535  fold ct-16b-M7-229376 (ring 114688)
+    65536  v4     716149.0 ns  yc    1247060.0 ns  ratio 0.574  fold ct-16b-M7-229376 (ring 114688)
+    68438  v4     810760.0 ns  yc    1357939.0 ns  ratio 0.597  fold ct-16b-M7-229376 (ring 114688)
+    71468  v4     868420.0 ns  yc    1471629.0 ns  ratio 0.590  fold ct-16b-M7-229376 (ring 114688)
+    74632  v4    1341779.0 ns  yc    1626339.0 ns  ratio 0.825  ntt48
+    77936  v4    1383460.0 ns  yc    1744530.0 ns  ratio 0.793  ntt48
+    81386  v4    1420860.0 ns  yc    1850859.0 ns  ratio 0.768  ntt48
+    84990  v4    1490180.0 ns  yc    1870989.0 ns  ratio 0.796  ntt48
+    88752  v4    1583400.0 ns  yc    1759790.0 ns  ratio 0.900  ntt48
+    92682  v4    1629030.0 ns  yc    2010129.0 ns  ratio 0.810  ntt48
+    96785  v4    1736559.0 ns  yc    2040919.0 ns  ratio 0.851  ntt48
+   101070  v4    1835229.0 ns  yc    2103580.0 ns  ratio 0.872  ntt48
+   105545  v4    1918729.0 ns  yc    2165549.0 ns  ratio 0.886  ntt48
+   110218  v4    2036479.0 ns  yc    2249409.0 ns  ratio 0.905  ntt48
+   115098  v4    2102749.0 ns  yc    2367319.0 ns  ratio 0.888  ntt48
+   120194  v4    2174710.0 ns  yc    2501828.0 ns  ratio 0.869  ntt48
+   125515  v4    2487459.0 ns  yc    2616949.0 ns  ratio 0.951  ntt48
+   131072  v4    2402699.0 ns  yc    2817799.0 ns  ratio 0.853  ntt48
+sqr by v4 route class (geomean v4/yc, points, min..max):
+  S tier (basecase/u52)    0.469   62  0.252..0.790
+  PQ16 16u                 0.805   27  0.528..1.187
+  PQ16 fold 16b            0.636   24  0.535..0.717
+  PQ16 fold 16u            0.901   21  0.538..1.147
+  u52                      0.965   19  0.799..1.119
+  ntt48                    0.853   14  0.768..0.951
+  PQ16 fold 19b            0.976   11  0.864..1.144
+  PQ16 16b                 0.660    8  0.588..0.720
+  PQ16 fold 19u            1.127    7  1.060..1.224
+  PQ16 fold 18b            0.975    6  0.900..1.059
+  PQ16 19u                 1.159    4  1.112..1.277
+  PQ16 18u                 1.007    4  0.925..1.076
+  PQ16 19b                 0.901    3  0.869..0.954
+  PQ16 fold 18u            0.991    3  0.954..1.026
+  PQ16 fold 17u            0.965    3  0.896..1.020
+  PQ16 20b                 1.025    2  1.011..1.040
+  PQ16 17u                 1.032    2  0.958..1.112
+  PQ16 fold 17b            0.567    2  0.558..0.575
+  PQ16 18b                 1.134    1  1.134..1.134
+sqr by v4 route class in 129..8192:
+  u52                      0.975   18  0.811..1.119
+  PQ16 16u                 0.955   16  0.528..1.187
+  PQ16 fold 16u            1.023   16  0.924..1.147
+  PQ16 fold 19b            0.976   11  0.864..1.144
+  PQ16 fold 19u            1.127    7  1.060..1.224
+  PQ16 fold 18b            0.975    6  0.900..1.059
+  PQ16 19u                 1.159    4  1.112..1.277
+  PQ16 18u                 1.007    4  0.925..1.076
+  PQ16 19b                 0.901    3  0.869..0.954
+  PQ16 fold 18u            0.991    3  0.954..1.026
+  PQ16 fold 17u            0.965    3  0.896..1.020
+  PQ16 20b                 1.025    2  1.011..1.040
+  PQ16 17u                 1.032    2  0.958..1.112
+  PQ16 18b                 1.134    1  1.134..1.134
+sqr worst point: 304 ratio 1.277
+sqr by band:
+       1..8      0.564    8  0.464..0.790  worse than yc at 0
+       9..32     0.349   23  0.252..0.527  worse than yc at 0
+      33..128    0.564   32  0.372..0.799  worse than yc at 0
+     129..512    1.035   32  0.811..1.277  worse than yc at 22
+     513..2048   0.989   32  0.864..1.187  worse than yc at 14
+    2049..8192   0.976   32  0.528..1.147  worse than yc at 17
+    8193..32768  0.629   32  0.538..0.720  worse than yc at 0
+   32769..131072 0.723   32  0.535..0.951  worse than yc at 0
+sqr/mul per band (geomean): v4, yc
+       1..128    0.702  0.738
+     129..512    0.737  0.659
+     513..2048   0.747  0.678
+    2049..8192   0.700  0.667
+    8193..32768  0.700  0.761
+   32769..131072 0.732  0.736
+sqr/mul in 129..8192 by v4 sqr route class: v4, yc, points
+  u52                      0.688  0.653  18
+  PQ16 16u                 0.707  0.678  16
+  PQ16 fold 16u            0.712  0.669  16
+  PQ16 fold 19b            0.761  0.680  11
+  PQ16 fold 19u            0.837  0.671  7
+  PQ16 fold 18b            0.717  0.659  6
+  PQ16 19u                 0.783  0.648  4
+  PQ16 18u                 0.739  0.675  4
+  PQ16 19b                 0.740  0.676  3
+  PQ16 fold 18u            0.747  0.678  3
+  PQ16 fold 17u            0.727  0.679  3
+  PQ16 20b                 0.763  0.671  2
+  PQ16 17u                 0.706  0.629  2
+  PQ16 18b                 0.707  0.693  1
+mul yc steps: 79->83 x1.27, 99->103 x1.20, 159->166 x1.26, 235->245 x1.18, 378->395 x1.15, 512->535 x1.17, 756->790 x1.20, 1722->1798 x1.21, 3444->3597 x1.24, 5312->5547 x1.18, 7512->7845 x1.64, 27554->28774 x1.16, 60097->62757 x1.19, 88752->92682 x1.24
+mul libsbn steps: 71468->74632 x1.28
+sqr yc steps: 79->83 x1.25, 99->103 x1.20, 159->166 x1.28, 235->245 x1.18, 304->318 x1.18, 378->395 x1.14, 512->535 x1.15, 756->790 x1.19, 861->899 x1.12, 1722->1798 x1.21, 3444->3597 x1.14, 5312->5547 x1.20, 7512->7845 x1.88, 27554->28774 x1.16, 60097->62757 x1.17
+sqr libsbn steps: 71468->74632 x1.48
