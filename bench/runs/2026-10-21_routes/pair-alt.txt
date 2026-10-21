@@ -1,0 +1,62 @@
+alt/default, median over 10 processes (t: log ratios over processes); A/A from ../../../build/ab/runs/routes-1021-aa
+mul
+  n   1328  t   2656      11.2 us  alt/def 0.999  t   -1.2  A/A 0.999  corr 1.000  fold ct-19b-M1-4096
+  n   1381  t   2762      12.6 us  alt/def 0.994  t   -1.8  A/A 1.001  corr 0.993  ct-18u-M5-5120 -> fold ct-19b-M1-4096
+  n   1387  t   2774      12.5 us  alt/def 0.991  t   -2.6  A/A 1.000  corr 0.991  ct-18u-M5-5120 -> fold ct-19b-M1-4096
+  n   1420  t   2840      12.6 us  alt/def 1.018  t    3.6  A/A 1.000  corr 1.018  ct-18u-M5-5120 -> fold ct-19b-M1-4096
+  n   1448  t   2896      13.1 us  alt/def 1.026  t   -0.4  A/A 0.999  corr 1.027  fold ct-18u-M5-5120 -> fold ct-19b-M1-4096
+  n   1480  t   2960      13.3 us  alt/def 1.053  t    6.7  A/A 1.000  corr 1.054  fold ct-18u-M5-5120 -> fold ct-19b-M1-4096
+  n   1512  t   3024      13.6 us  alt/def 1.093  t   12.6  A/A 1.000  corr 1.093  fold ct-18u-M5-5120 -> fold ct-19b-M1-4096
+  n   1540  t   3080      14.1 us  alt/def 1.075  t   13.5  A/A 1.001  corr 1.074  fold ct-16u-M3-6144 -> fold ct-19b-M1-4096
+  n   1557  t   3114      14.2 us  alt/def 1.076  t   16.6  A/A 1.000  corr 1.076  fold ct-16u-M3-6144 -> fold ct-19b-M1-4096
+  n   1579  t   3158      14.3 us  alt/def 1.001  t    0.6  A/A 1.001  corr 1.000  fold ct-16u-M3-6144
+  n  13777  t  27554     173.9 us  alt/def 0.997  t   -2.1  A/A 0.997  corr 1.000  pfa-16u-M7-57344
+  n  14337  t  28674     192.5 us  alt/def 0.969  t   -6.0  A/A 1.000  corr 0.968  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  14387  t  28774     192.4 us  alt/def 0.973  t   -4.8  A/A 0.999  corr 0.974  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  14700  t  29400     192.7 us  alt/def 1.003  t   -0.3  A/A 1.000  corr 1.003  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  15024  t  30048     192.1 us  alt/def 1.030  t    5.2  A/A 1.001  corr 1.029  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  15350  t  30700     192.7 us  alt/def 1.071  t   10.6  A/A 1.000  corr 1.071  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  15689  t  31378     192.6 us  alt/def 1.116  t   18.9  A/A 0.999  corr 1.118  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  16000  t  32000     192.9 us  alt/def 1.149  t   22.6  A/A 1.001  corr 1.148  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  16384  t  32768     192.5 us  alt/def 1.195  t   28.3  A/A 1.000  corr 1.195  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  26386  t  52772     380.6 us  alt/def 0.999  t   -1.1  A/A 0.997  corr 1.002  fold ct-16b-M3-98304
+  n  27436  t  54872     451.0 us  alt/def 0.916  t  -13.6  A/A 0.997  corr 0.918  ct-16b-M1-131072 -> fold ct-16b-M3-98304
+  n  27554  t  55108     451.8 us  alt/def 0.914  t  -25.8  A/A 0.999  corr 0.915  ct-16b-M1-131072 -> fold ct-16b-M3-98304
+  n  28100  t  56200     452.6 us  alt/def 0.938  t  -16.5  A/A 1.005  corr 0.933  ct-16b-M1-131072 -> fold ct-16b-M3-98304
+  n  28774  t  57548     451.6 us  alt/def 0.972  t   -5.5  A/A 1.007  corr 0.965  ct-16b-M1-131072 -> fold ct-16b-M3-98304
+  n  29400  t  58800     450.0 us  alt/def 1.025  t    4.8  A/A 1.005  corr 1.020  ct-16b-M1-131072 -> fold ct-16b-M3-98304
+  n  30048  t  60096     453.7 us  alt/def 1.076  t   26.3  A/A 1.002  corr 1.074  ct-16b-M1-131072 -> fold ct-16b-M3-98304
+  n  30700  t  61400     454.4 us  alt/def 1.103  t   25.3  A/A 1.004  corr 1.099  ct-16b-M1-131072 -> fold ct-16b-M3-98304
+  n  31379  t  62758     457.7 us  alt/def 1.153  t   46.6  A/A 1.000  corr 1.153  ct-16b-M1-131072 -> fold ct-16b-M3-98304
+  n  32000  t  64000     455.9 us  alt/def 1.206  t   51.0  A/A 0.998  corr 1.208  ct-16b-M1-131072 -> fold ct-16b-M3-98304
+  n  32767  t  65534     455.2 us  alt/def 1.279  t   72.3  A/A 1.001  corr 1.278  ct-16b-M1-131072 -> fold ct-16b-M3-98304
+sqr
+  n   1328  t   2656       8.1 us  alt/def 1.000  t    0.6  A/A 1.000  corr 1.001  fold ct-19b-M1-4096
+  n   1395  t   2790       9.2 us  alt/def 0.988  t   -3.6  A/A 1.000  corr 0.988  ct-18u-M5-5120 -> fold ct-19b-M1-4096
+  n   1420  t   2840       9.2 us  alt/def 1.034  t    8.5  A/A 0.999  corr 1.035  ct-18u-M5-5120 -> fold ct-19b-M1-4096
+  n   1448  t   2896       9.5 us  alt/def 1.045  t    7.6  A/A 0.999  corr 1.046  fold ct-18u-M5-5120 -> fold ct-19b-M1-4096
+  n   1480  t   2960       9.8 us  alt/def 1.046  t    7.8  A/A 0.999  corr 1.048  fold ct-18u-M5-5120 -> fold ct-19b-M1-4096
+  n   1512  t   3024       9.9 us  alt/def 1.074  t   12.2  A/A 1.001  corr 1.072  ct-16u-M3-6144 -> fold ct-19b-M1-4096
+  n   1540  t   3080      10.0 us  alt/def 1.104  t   23.9  A/A 1.001  corr 1.103  fold ct-16u-M3-6144 -> fold ct-19b-M1-4096
+  n   1557  t   3114      10.1 us  alt/def 1.102  t   22.1  A/A 1.001  corr 1.101  fold ct-16u-M3-6144 -> fold ct-19b-M1-4096
+  n   1579  t   3158      10.4 us  alt/def 1.000  t   -0.0  A/A 1.001  corr 0.999  fold ct-16u-M3-6144
+  n  13777  t  27554     122.9 us  alt/def 0.999  t   -0.1  A/A 1.001  corr 0.998  pfa-16u-M7-57344
+  n  14337  t  28674     140.0 us  alt/def 0.961  t  -10.0  A/A 0.999  corr 0.962  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  14387  t  28774     139.9 us  alt/def 0.961  t   -9.6  A/A 0.999  corr 0.963  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  14700  t  29400     139.9 us  alt/def 0.999  t   -1.0  A/A 0.998  corr 1.002  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  15024  t  30048     139.9 us  alt/def 1.024  t    4.6  A/A 1.003  corr 1.021  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  15350  t  30700     141.6 us  alt/def 1.065  t   14.1  A/A 0.999  corr 1.066  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  15689  t  31378     142.9 us  alt/def 1.104  t   17.5  A/A 0.998  corr 1.106  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  16000  t  32000     142.2 us  alt/def 1.154  t   27.0  A/A 1.000  corr 1.154  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  16384  t  32768     142.4 us  alt/def 1.181  t   44.7  A/A 1.001  corr 1.180  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  26386  t  52772     264.2 us  alt/def 0.998  t   -0.4  A/A 1.000  corr 0.999  fold ct-16b-M3-98304
+  n  27359  t  54718     281.5 us  alt/def 1.009  t    2.3  A/A 1.000  corr 1.010  ct-16b-M7-114688 -> fold ct-16b-M3-98304
+  n  27554  t  55108     281.3 us  alt/def 1.010  t    2.3  A/A 1.002  corr 1.008  ct-16b-M7-114688 -> fold ct-16b-M3-98304
+  n  28100  t  56200     282.0 us  alt/def 1.039  t   13.7  A/A 0.996  corr 1.043  ct-16b-M7-114688 -> fold ct-16b-M3-98304
+  n  28774  t  57548     286.9 us  alt/def 1.053  t   24.7  A/A 1.001  corr 1.052  fold ct-16b-M7-114688 -> fold ct-16b-M3-98304
+  n  29400  t  58800     315.0 us  alt/def 1.022  t    4.9  A/A 1.002  corr 1.020  ct-16b-M1-131072 -> fold ct-16b-M3-98304
+  n  30048  t  60096     317.4 us  alt/def 1.057  t   16.8  A/A 0.995  corr 1.063  ct-16b-M1-131072 -> fold ct-16b-M3-98304
+  n  30700  t  61400     316.9 us  alt/def 1.086  t   15.2  A/A 1.001  corr 1.084  ct-16b-M1-131072 -> fold ct-16b-M3-98304
+  n  31379  t  62758     319.6 us  alt/def 1.144  t   30.4  A/A 1.001  corr 1.143  ct-16b-M1-131072 -> fold ct-16b-M3-98304
+  n  32000  t  64000     318.8 us  alt/def 1.199  t   36.5  A/A 1.001  corr 1.198  ct-16b-M1-131072 -> fold ct-16b-M3-98304
+  n  32767  t  65534     316.7 us  alt/def 1.273  t   48.5  A/A 1.003  corr 1.268  ct-16b-M1-131072 -> fold ct-16b-M3-98304
