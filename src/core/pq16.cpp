@@ -479,14 +479,28 @@ bool pq16_team_splits(pq16_shape s, unsigned width) noexcept {
 }
 
 pq16_shape pq16_team_shape(size_t an, size_t bn, unsigned width) noexcept {
+    // The wide-codec CT families of the W1 search (16-bit balanced; 17-19 unsigned and balanced; 20 balanced) at radix
+    // 1, 3, 5, 7: per family the smallest shape that holds the product, its branch doubled (twice at most) to a split;
+    // the cheapest by the W1 cost model.
+    using pq16::Family;
     pq16_shape best{};
-    for (unsigned m : {1u, 3u, 5u, 7u}) {   // per radix the smallest branch that holds the product, doubled to a split
-        pq16_shape s = pq16::shape_of(pq16::Family{false, 16, uint8_t(m), pq16::v_large_ct}, an, bn);
-        for (; s.nfull && (!best.nfull || s.nfull < best.nfull); s = {2 * s.nfull, 2 * s.branch, m, false, s.recipe, 16, true})
-            if (pq16_supported(s, an, bn) && pq16_team_splits(s, width)) {
-                best = s;
-                break;
-            }
+    double lowest = INFINITY;
+    auto consider = [&](Family f) {
+        pq16_shape s = pq16::shape_of(f, an, bn);
+        for (int k = 0; s.nfull && k < 3; ++k, s = {2 * s.nfull, 2 * s.branch, s.radix, false, s.recipe, s.bits, s.balanced}) {
+            if (!pq16_supported(s, an, bn) || !pq16_team_splits(s, width)) continue;
+            const double c = pq16::native_cost(s, an, bn);
+            if (c < lowest) lowest = c, best = s;
+            return;
+        }
+    };
+    for (uint8_t m : {1, 3, 5, 7}) {
+        consider(Family{false, 16, m, pq16::v_large_ct});
+        for (uint8_t b : {17, 18, 19}) {
+            consider(Family{false, b, m, pq16::v_base});
+            consider(Family{false, b, m, pq16::v_bal_ct});
+        }
+        consider(Family{false, 20, m, pq16::v_bal_ct});
     }
     return best;
 }
