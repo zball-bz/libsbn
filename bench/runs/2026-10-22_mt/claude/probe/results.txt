@@ -136,3 +136,132 @@ w8 8-15 (CCD1) #2            4.321 GHz
 w8 0-7 (CCD0) #2             4.506 GHz
 w4 12-15 (CCD1) #2           4.400 GHz
 w4 2-5 (CCD0) #2             4.486 GHz
+
+## CCD clock investigation (owner: why do the CCDs differ?) -- pinrun.py --khz overrides the pin; perf stat -I for traces
+# single-core request sweep, AVX-512 burn 1 s
+set 3      request 3500 MHz delivered 3.447 GHz ratio 0.9847
+set 12     request 3500 MHz delivered 3.489 GHz ratio 0.9967
+set 3      request 4000 MHz delivered 3.952 GHz ratio 0.9880
+set 12     request 4000 MHz delivered 3.991 GHz ratio 0.9978
+set 3      request 4250 MHz delivered 4.183 GHz ratio 0.9843
+set 12     request 4250 MHz delivered 4.233 GHz ratio 0.9961
+set 3      request 4400 MHz delivered 4.341 GHz ratio 0.9865
+set 12     request 4400 MHz delivered 4.331 GHz ratio 0.9844
+set 3      request 4500 MHz delivered 4.423 GHz ratio 0.9828
+set 12     request 4500 MHz delivered 4.381 GHz ratio 0.9735
+set 3      request 4550 MHz delivered 4.497 GHz ratio 0.9883
+set 12     request 4550 MHz delivered 4.384 GHz ratio 0.9634
+set 3      request 4600 MHz delivered 4.571 GHz ratio 0.9936
+set 12     request 4600 MHz delivered 4.388 GHz ratio 0.9538
+set 3      request 4700 MHz delivered 4.652 GHz ratio 0.9897
+set 12     request 4700 MHz delivered 4.370 GHz ratio 0.9299
+set 3      request 4800 MHz delivered 4.738 GHz ratio 0.9870
+set 12     request 4800 MHz delivered 4.421 GHz ratio 0.9211
+set 3      request 5000 MHz delivered 4.919 GHz ratio 0.9838
+set 12     request 5000 MHz delivered 4.389 GHz ratio 0.8777
+set 3      request 5187 MHz delivered 5.074 GHz ratio 0.9781
+set 12     request 5187 MHz delivered 4.386 GHz ratio 0.8456
+# load type, request 4550 / 5187 (free)
+burn-int  set 12    request 4550 MHz delivered 4.421 GHz
+burn-int  set 3     request 4550 MHz delivered 4.485 GHz
+burn-int  set 12    request 5187 MHz delivered 4.436 GHz
+burn-int  set 3     request 5187 MHz delivered 5.105 GHz
+burn-ymm  set 12    request 4550 MHz delivered 4.404 GHz
+burn-ymm  set 3     request 4550 MHz delivered 4.483 GHz
+burn-ymm  set 12    request 5187 MHz delivered 4.419 GHz
+burn-ymm  set 3     request 5187 MHz delivered 5.105 GHz
+burn      set 12    request 4550 MHz delivered 4.394 GHz
+burn      set 3     request 4550 MHz delivered 4.506 GHz
+burn      set 12    request 5187 MHz delivered 4.390 GHz
+burn      set 3     request 5187 MHz delivered 5.086 GHz
+# each core alone, free, integer load (first pass, in order 0..15)
+cpu  0 highest_perf 211 free max (integer load) 5.139 GHz
+cpu  1 highest_perf 206 free max (integer load) 5.124 GHz
+cpu  2 highest_perf 221 free max (integer load) 5.127 GHz
+cpu  3 highest_perf 216 free max (integer load) 5.111 GHz
+cpu  4 highest_perf 231 free max (integer load) 5.132 GHz
+cpu  5 highest_perf 236 free max (integer load) 5.122 GHz
+cpu  6 highest_perf 236 free max (integer load) 5.129 GHz
+cpu  7 highest_perf 226 free max (integer load) 5.120 GHz
+cpu  8 highest_perf 186 free max (integer load) 4.441 GHz
+cpu  9 highest_perf 166 free max (integer load) 4.436 GHz
+cpu 10 highest_perf 176 free max (integer load) 4.582 GHz
+cpu 11 highest_perf 196 free max (integer load) 4.424 GHz
+cpu 12 highest_perf 171 free max (integer load) 4.423 GHz
+cpu 13 highest_perf 181 free max (integer load) 4.567 GHz
+cpu 14 highest_perf 201 free max (integer load) 4.940 GHz
+cpu 15 highest_perf 191 free max (integer load) 5.027 GHz
+# EC power modes (balanced -> performance -> quiet -> balanced)
+mode balanced    cpu  9 free max 4.430 GHz
+mode balanced    cpu 12 free max 4.807 GHz
+mode balanced    cpu 14 free max 5.008 GHz
+mode balanced    cpu  3 free max 5.120 GHz
+mode performance cpu  9 free max 4.434 GHz
+mode performance cpu 12 free max 4.839 GHz
+mode performance cpu 14 free max 5.033 GHz
+mode performance cpu  3 free max 5.119 GHz
+mode quiet       cpu  9 free max 4.427 GHz
+mode quiet       cpu 12 free max 4.837 GHz
+mode quiet       cpu 14 free max 5.033 GHz
+mode quiet       cpu  3 free max 5.121 GHz
+mode balanced    cpu  9 free max 4.444 GHz
+mode balanced    cpu 12 free max 4.846 GHz
+mode balanced    cpu 14 free max 4.909 GHz
+mode balanced    cpu  3 free max 5.122 GHz
+# CCD1 cores repeated 4 times (free, integer load, 1 s)
+round 1 cpu  8 free max 4.476 GHz (Tctl at start 37.0)
+round 1 cpu  9 free max 4.870 GHz (Tctl at start 45.1)
+round 1 cpu 10 free max 4.968 GHz (Tctl at start 44.5)
+round 1 cpu 11 free max 4.965 GHz (Tctl at start 49.2)
+round 1 cpu 12 free max 5.030 GHz (Tctl at start 47.0)
+round 1 cpu 13 free max 4.963 GHz (Tctl at start 48.9)
+round 1 cpu 14 free max 5.009 GHz (Tctl at start 46.9)
+round 1 cpu 15 free max 5.036 GHz (Tctl at start 45.9)
+round 2 cpu  8 free max 5.028 GHz (Tctl at start 45.1)
+round 2 cpu  9 free max 4.739 GHz (Tctl at start 49.5)
+round 2 cpu 10 free max 4.879 GHz (Tctl at start 47.1)
+round 2 cpu 11 free max 4.423 GHz (Tctl at start 48.9)
+round 2 cpu 12 free max 4.599 GHz (Tctl at start 45.9)
+round 2 cpu 13 free max 4.962 GHz (Tctl at start 47.6)
+round 2 cpu 14 free max 4.912 GHz (Tctl at start 46.1)
+round 2 cpu 15 free max 5.039 GHz (Tctl at start 45.0)
+round 3 cpu  8 free max 5.027 GHz (Tctl at start 44.8)
+round 3 cpu  9 free max 5.028 GHz (Tctl at start 49.0)
+round 3 cpu 10 free max 5.012 GHz (Tctl at start 47.1)
+round 3 cpu 11 free max 4.522 GHz (Tctl at start 49.4)
+round 3 cpu 12 free max 4.736 GHz (Tctl at start 46.4)
+round 3 cpu 13 free max 4.794 GHz (Tctl at start 48.1)
+round 3 cpu 14 free max 5.024 GHz (Tctl at start 45.9)
+round 3 cpu 15 free max 5.037 GHz (Tctl at start 44.5)
+round 4 cpu  8 free max 5.025 GHz (Tctl at start 44.4)
+round 4 cpu  9 free max 5.032 GHz (Tctl at start 49.1)
+round 4 cpu 10 free max 5.011 GHz (Tctl at start 47.1)
+round 4 cpu 11 free max 4.427 GHz (Tctl at start 49.1)
+round 4 cpu 12 free max 4.850 GHz (Tctl at start 46.2)
+round 4 cpu 13 free max 5.032 GHz (Tctl at start 48.5)
+round 4 cpu 14 free max 5.033 GHz (Tctl at start 46.4)
+round 4 cpu 15 free max 5.037 GHz (Tctl at start 45.1)
+# 20 ms traces, free, integer load 3 s (trace-*.txt are perf stat -I output; first value = first 20 ms)
+cpu 12 run a: 4.25 -> 5.04 GHz in ~2.2 s, linear ~0.36 GHz/s, then flat 5.03-5.04
+cpu  9 run b: 4.55 -> 5.04 in ~1.7 s, then flat
+cpu 12 run c: 4.63 -> 5.04 in ~1.5 s, then flat
+cpu 11 run d: 4.82 -> 5.04 in ~0.9 s, then flat
+# start clocks (trace.py: first / 0.1 s / 0.5 s / last 20 ms interval of a 1 s run)
+cpu 3 from idle, free              first 5.09, at 0.1 s 5.14, 0.5 s 5.13, last 5.12 GHz (49 x 20 ms)
+cpu 3 from idle, pin 4.55          first 4.51, at 0.1 s 4.50, 0.5 s 4.50, last 4.50 GHz (50 x 20 ms)
+cpu 12 from idle, pin 4.55         first 4.21, at 0.1 s 4.24, 0.5 s 4.42, last 4.55 GHz (50 x 20 ms)
+cpu 12 warm 3 s, idle 0.1 s, free  first 4.19, at 0.1 s 4.24, 0.5 s 4.42, last 4.62 GHz (50 x 20 ms)
+cpu 12 warm 3 s, idle 0.5 s, free  first 4.23, at 0.1 s 4.25, 0.5 s 4.43, last 4.63 GHz (50 x 20 ms)
+cpu 12 warm 3 s, idle 2 s, free    first 4.20, at 0.1 s 4.24, 0.5 s 4.43, last 4.62 GHz (50 x 20 ms)
+cpu 12 warm 3 s, idle 5 s, free    first 4.20, at 0.1 s 4.25, 0.5 s 4.43, last 4.63 GHz (50 x 20 ms)
+cpu 12 while cpu 15 busy 3 s, free first 5.03, at 0.1 s 5.03, 0.5 s 5.02, last 5.03 GHz (50 x 20 ms)
+cpu 12 pin 4.55, cpu 15 idle mwaitx first 4.53, at 0.1 s 4.53, 0.5 s 4.49, last 4.48 GHz (50 x 20 ms)
+cpu 12 pin 4.55, cpu 15 idle park  first 4.31, at 0.1 s 4.34, 0.5 s 4.51, last 4.56 GHz (50 x 20 ms)
+cpu 12 pin 4.55, cpu 15 idle spin  first 4.51, at 0.1 s 4.50, 0.5 s 4.47, last 4.48 GHz (50 x 20 ms)
+# 100 ms traces, AVX-512 burn 3 s, pin 4.55
+AVX-512 8-15 pin 4.55, 100 ms: 4.15 4.18 4.21 4.25 4.29 4.33 4.36 4.40 4.44 4.48 4.52 4.55 4.57 4.57 4.57 4.57 4.56 4.56 4.55 4.54 4.53 4.52 4.52 4.51 4.51 4.51 4.51 4.51 4.51 4.51
+AVX-512 0-7 pin 4.55, 100 ms:  4.51 4.50 4.51 4.50 4.50 4.50 4.50 4.50 4.50 4.50 4.50 4.50 4.51 4.51 4.51 4.51 4.51 4.51 4.51 4.51 4.51 4.51 4.51 4.51 4.51 4.51 4.51 4.51 4.51 4.51
+AVX-512 12-15 pin 4.55, 100 ms: 4.23 4.27 4.31 4.34 4.38 4.42 4.45 4.48 4.52 4.56 4.55 4.55 4.55 4.55 4.54 4.54 4.55 4.54 4.54 4.53 4.52 4.52 4.50 4.50 4.49 4.49 4.49 4.50 4.50 4.50
+AVX-512 8-14 + 15 mwaitx:      4.54 4.55 4.55 4.54 4.54 4.54 4.53 4.53 4.52 4.52 4.50 4.50 4.48 4.48 4.47 4.47 4.47 4.47 4.47 4.47 4.47 4.48 4.48 4.49 4.49 4.48 4.48 4.49 4.47 4.48
+# cpuidle (both CCDs): POLL 0/0, C1 1/2, C2 18/36, C3 350/700 us (latency/residency); state*/disable and
+# /dev/cpu_dma_latency are root-only

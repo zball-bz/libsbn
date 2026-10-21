@@ -19,11 +19,15 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--cpus', required=True)
     ap.add_argument('--cool', type=float, default=50)
+    ap.add_argument('--khz', type=int, help='pin this clock instead of host.json w1_khz / mt_khz')
     ap.add_argument('cmd', nargs=argparse.REMAINDER)
     a = ap.parse_args()
     cmd = a.cmd[1:] if a.cmd[:1] == ['--'] else a.cmd
     cpus = hostinfo.cpulist(a.cpus)
-    pin = freqpin.Pin(runner.load_config()['freq_pin'], cpus)
+    conf = dict(runner.load_config()['freq_pin'])
+    if a.khz:
+        conf['w1_khz'] = conf['mt_khz'] = a.khz
+    pin = freqpin.Pin(conf, cpus)
     held = ab.locks()
     try:
         pin.apply()
