@@ -1,0 +1,54 @@
+{
+ "run1": {
+  "mul-v4-service": {
+   "runs": [
+    {
+     "done": true,
+     "spec": "mul-v4-service-1021f-pin",
+     "spent_s": 32.47,
+     "t": 1792592291.979716
+    }
+   ],
+   "total_s": 120.0
+  }
+ },
+ "run2": {
+  "mul-v4-service": {
+   "runs": [
+    {
+     "done": true,
+     "spec": "mul-v4-service-1021g-pin",
+     "spent_s": 32.47,
+     "t": 1792592324.6442466
+    }
+   ],
+   "total_s": 120.0
+  }
+ },
+ "run3": {
+  "mul-v4-service": {
+   "runs": [
+    {
+     "done": true,
+     "spec": "mul-v4-service-1021f-pin",
+     "spent_s": 32.5,
+     "t": 1792592357.3065567
+    }
+   ],
+   "total_s": 120.0
+  }
+ },
+ "run4": {
+  "mul-v4-service": {
+   "runs": [
+    {
+     "done": true,
+     "spec": "mul-v4-service-1021g-pin",
+     "spent_s": 30.46,
+     "t": 1792592389.9791188
+    }
+   ],
+   "total_s": 120.0
+  }
+ }
+}

@@ -1,0 +1,41 @@
+bh: local home /tmp/claude-1000/-home-dev-bigint-libsbn-v3-u52/fb056836-322c-4d49-ad98-05a81dc42c9b/scratchpad/g-drift/home
+bh perfrun mul-v4-service-1021f-pin: W1 (w1): modes fresh, 446 cases, x (1,)..(131072,), estimated timed work 4.1 s
+method budget mul-v4-service: 0 s of 120 s used by earlier specs; this spec may use 120 s (spec 120 s)
+clock pinned at pin 4.55 GHz (cpus 12,28): harness perfrun-v3
+run db25ca94-126f-48bd-99ad-6c9c14f92570: W1 on cpu 12; files /tmp/claude-1000/-home-dev-bigint-libsbn-v3-u52/fb056836-322c-4d49-ad98-05a81dc42c9b/scratchpad/g-drift/home/runs/db25ca94-126f-48bd-99ad-6c9c14f92570
+view http://dev-nucboxevox2:8711/#run=db25ca94-126f-48bd-99ad-6c9c14f92570
+query: 446 cases, 446 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/21 exit 0 wall 0.56 s (est 0.6, calib 1.00) T 41.0 -> 51.625 C wait 0 s points 64 timed 64
+p2/21 exit 0 wall 0.56 s (est 0.6, calib 1.00) T 51.625 -> 59.125 C wait 0 s points 64 timed 64
+bh: cooling, 59.0 C > 58
+p3/21 exit 0 wall 0.58 s (est 0.6, calib 1.00) T 45.5 -> 54.375 C wait 2 s points 64 timed 64
+p4/21 exit 0 wall 0.58 s (est 0.6, calib 1.00) T 54.25 -> 60.25 C wait 0 s points 64 timed 64
+bh: cooling, 60.2 C > 58
+p5/21 exit 0 wall 0.60 s (est 0.6, calib 1.00) T 45.5 -> 54.75 C wait 2 s points 64 timed 64
+p6/21 exit 0 wall 0.56 s (est 0.6, calib 1.00) T 54.75 -> 61.125 C wait 0 s points 63 timed 63
+bh: cooling, 61.1 C > 58
+p7/21 exit 0 wall 0.55 s (est 0.5, calib 1.00) T 45.75 -> 54.25 C wait 2 s points 63 timed 63
+p8/21 exit 0 wall 0.55 s (est 0.6, calib 1.00) T 54.25 -> 60.5 C wait 0 s points 64 timed 64
+bh: cooling, 60.5 C > 58
+p9/21 exit 0 wall 0.57 s (est 0.6, calib 1.00) T 45.375 -> 54.125 C wait 2 s points 64 timed 64
+p10/21 exit 0 wall 0.57 s (est 0.6, calib 1.00) T 54.125 -> 60.375 C wait 0 s points 64 timed 64
+bh: cooling, 60.4 C > 58
+p11/21 exit 0 wall 0.59 s (est 0.6, calib 1.00) T 45.375 -> 54.25 C wait 2 s points 64 timed 64
+p12/21 exit 0 wall 0.59 s (est 0.6, calib 1.00) T 54.25 -> 60.5 C wait 0 s points 64 timed 64
+bh: cooling, 60.5 C > 58
+p13/21 exit 0 wall 0.59 s (est 0.6, calib 1.00) T 45.125 -> 54.125 C wait 2 s points 63 timed 63
+p14/21 exit 0 wall 0.54 s (est 0.5, calib 1.00) T 54.0 -> 60.125 C wait 0 s points 63 timed 63
+bh: cooling, 60.0 C > 58
+p15/21 exit 0 wall 0.56 s (est 0.6, calib 1.00) T 45.0 -> 53.75 C wait 2 s points 64 timed 64
+p16/21 exit 0 wall 0.56 s (est 0.6, calib 1.00) T 53.75 -> 60.125 C wait 0 s points 64 timed 64
+bh: cooling, 60.1 C > 58
+p17/21 exit 0 wall 0.58 s (est 0.6, calib 1.00) T 45.0 -> 53.75 C wait 2 s points 64 timed 64
+p18/21 exit 0 wall 0.57 s (est 0.6, calib 1.00) T 53.75 -> 60.125 C wait 0 s points 64 timed 64
+bh: cooling, 60.1 C > 58
+p19/21 exit 0 wall 0.60 s (est 0.6, calib 1.00) T 44.875 -> 53.875 C wait 2 s points 64 timed 64
+p20/21 exit 0 wall 0.57 s (est 0.6, calib 1.00) T 53.875 -> 60.125 C wait 0 s points 63 timed 63
+bh: cooling, 60.1 C > 58
+p21/21 exit 0 wall 0.55 s (est 0.5, calib 1.00) T 45.25 -> 53.625 C wait 2 s points 63 timed 63
+p0 final: 0 skip records (+0 not run); 22 process files uploaded
+run db25ca94-126f-48bd-99ad-6c9c14f92570 done in 32.5 s; view http://dev-nucboxevox2:8711/#run=db25ca94-126f-48bd-99ad-6c9c14f92570
