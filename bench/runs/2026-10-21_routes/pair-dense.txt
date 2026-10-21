@@ -1,0 +1,27 @@
+alt/default, median over 10 processes (t: log ratios over processes)
+mul
+  n  14337  t  28674     191.6 us  alt/def 0.978  t   -3.8  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  14450  t  28900     191.7 us  alt/def 0.981  t   -2.8  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  14550  t  29100     191.4 us  alt/def 0.995  t   -0.7  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  14650  t  29300     191.4 us  alt/def 1.004  t    0.7  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  14750  t  29500     191.5 us  alt/def 1.014  t    2.4  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  14850  t  29700     191.7 us  alt/def 1.030  t    4.4  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  14950  t  29900     191.9 us  alt/def 1.036  t    5.4  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  15024  t  30048     191.5 us  alt/def 1.038  t    6.6  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  28100  t  56200     436.0 us  alt/def 0.963  t   -6.9  ct-16b-M1-131072 -> fold ct-16b-M3-98304
+  n  28300  t  56600     437.1 us  alt/def 0.971  t   -5.3  ct-16b-M1-131072 -> fold ct-16b-M3-98304
+  n  28500  t  57000     438.7 us  alt/def 0.985  t   -3.0  ct-16b-M1-131072 -> fold ct-16b-M3-98304
+  n  28700  t  57400     436.6 us  alt/def 0.991  t   -2.1  ct-16b-M1-131072 -> fold ct-16b-M3-98304
+  n  28900  t  57800     437.0 us  alt/def 1.009  t    1.0  ct-16b-M1-131072 -> fold ct-16b-M3-98304
+  n  29100  t  58200     439.2 us  alt/def 1.009  t    2.4  ct-16b-M1-131072 -> fold ct-16b-M3-98304
+  n  29300  t  58600     437.7 us  alt/def 1.035  t    7.3  ct-16b-M1-131072 -> fold ct-16b-M3-98304
+sqr
+  n  14337  t  28674     140.5 us  alt/def 0.955  t   -5.6  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  14450  t  28900     140.5 us  alt/def 0.955  t   -6.8  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  14550  t  29100     141.5 us  alt/def 0.965  t   -4.3  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  14650  t  29300     141.5 us  alt/def 0.979  t   -2.4  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  14750  t  29500     141.4 us  alt/def 0.991  t   -0.5  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  14850  t  29700     142.0 us  alt/def 1.001  t    0.6  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  14950  t  29900     141.6 us  alt/def 1.012  t    1.7  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  15024  t  30048     141.5 us  alt/def 1.018  t    2.7  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
+  n  15150  t  30300     141.4 us  alt/def 1.043  t    5.8  pfa-16u-M1-65536 -> fold ct-16b-M7-57344
