@@ -1,0 +1,220 @@
+--- /tmp/claude-1000/-home-dev-bigint-libsbn-v3-u52/fb056836-322c-4d49-ad98-05a81dc42c9b/scratchpad/bh-backup/perfrun.py.20261021-182630	2026-10-21 18:26:30.404379925 +1100
++++ bh/perfrun.py	2026-10-21 18:35:44.840089349 +1100
+@@ -16,8 +16,14 @@
+ `bh perfrun SPEC --plan` prints the grid, the estimated cost per implementation and per process, and writes nothing.
+ 
+ Spec (JSON): name, operations [perf operation], bh_op (optional: the bh method name, e.g. mul_2d), driver (path; identity <driver>.json beside it, or launcher for YC),
+-layouts (optional N: link-layout variants <driver>.L1 .. .LN of the same code, each with its own identity file; timing
+-process i runs variant (i - 1) mod N + 1, so the processes see N code layouts instead of one; the query runs the driver),
++layouts (optional N: link-layout variants <driver>.L1 .. .LN of the same code, each with its own identity file; the
++query runs the driver), point_procs (timing processes per point, default 3 with >= 3 layouts, else 1; at most N): the
++timing processes run in point_procs passes over every point (the same chunks each pass), and chunk j of pass p runs
++variant (j + p + r) mod N + 1 with r a rotation drawn per run (env layout_rotation): a point is timed under point_procs
++different layouts in every record and under other layouts in the next record, and its value is the median over its
++processes (2026-10-21, libsbn_v4 bench/runs/2026-10-21_bh1021ef: with one process per point, and every point always in
++the same process / layout, runs of identical code drifted 5-9 % per band and a code-size change moved every point's
++layout bias),
+ facts_tool (optional path), driver_cpus_env (the driver honours SBN_PERF_CPUS: MT variants built with
+ build/int/mt/session_cpus.cpp), impls {impl: {lib, ver, code, desc, arena, arena_mt, max, min, model: [[n, s/call]...]}},
+ modes [{mode, protocol, workers, cpuset, impls?}], grid {min, max, octave_steps} (or explicit points), x2 (optional: {kind: ratio, values:
+@@ -260,8 +266,29 @@
+         cost += spec.get('case_overhead_s', 0.0005)
+         return line, cost, req
+ 
++    def point_procs(self):
++        """Timing processes per point: spec point_procs, default 3 with >= 3 layout variants, else 1."""
++        n = int(self.spec.get('layouts') or 0)
++        k = int(self.spec.get('point_procs', 3 if n >= 3 else 1))
++        if k < 1:
++            raise ValueError('point_procs must be >= 1')
++        if n and k > n:
++            raise ValueError('point_procs %d > layouts %d: a point would run one layout twice' % (k, n))
++        return k
++
+     def chunks(self, run, admitted):
+-        """Timing processes: admitted case ids in grid order, cut at proc_s estimated seconds or proc_cases cases."""
++        """Timing processes: admitted case ids in grid order, cut at proc_s estimated seconds or proc_cases cases;
++        the chunks repeat point_procs times (passes over every point). With point_procs > 1 the points are dealt round
++        robin over the same number of chunks instead, so every process spans the whole grid: a process that runs a few
++        per cent off (it happens, 2026-10-21_bh1021ef) moves one point in K of each band, not one band."""
++        base = self.base_chunks(run, admitted)
++        k = self.point_procs()
++        if k > 1 and len(base) > 1:
++            ids = [c for ch in base for c in ch]
++            base = [ids[j::len(base)] for j in range(len(base))]
++        return base * k
++
++    def base_chunks(self, run, admitted):
+         out, cur, acc = [], [], 0.0
+         lim, nmax = self.spec.get('proc_s', 20), self.spec.get('proc_cases', 64)
+         for cid in run['order']:
+@@ -288,6 +315,11 @@
+         return lines
+ 
+ 
++def unrun_keys(chunk, ok_impls, timed):
++    """{(case id, impl)} of a chunk that no earlier process of the run has timed or recorded as not run"""
++    return {(c, im) for c in chunk for im in ok_impls[c]} - timed
++
++
+ def request_line(spec, run, cid, impls):
+     """The request line of a case with only these implementations (the rest were refused before the run)."""
+     r = run['reqs'][cid]
+@@ -544,7 +576,11 @@
+     os.makedirs(out)
+     uuids.append(u)
+     t_run = time.time()
++    npass = plan.point_procs()
++    nlay = len(ident['layouts']) if ident.get('layouts') else 0
++    rot = int(u.replace('-', '')[:8], 16) % nlay if nlay else 0  # this run's layout rotation
+     env = s.env(name=spec['name'], cmd=['bh', 'perfrun', os.path.abspath(a.spec)], format='perf',
++                point_procs=npass, **({'layout_rotation': rot} if nlay else {}),
+                 harness=harness, bench='perf', driver=ident,
+                 spec={k: v for k, v in spec.items() if k != 'impls'},
+                 impls={k: {x: y for x, y in v.items() if x != 'model'} for k, v in spec['impls'].items()},
+@@ -627,6 +663,8 @@
+ 
+     print('p0 query: %d skip records%s' % (len(qrecs), send(0, qinfo, qrecs, 'running')), flush=True)
+     chunks = plan.chunks(run, admitted)
++    nper = len(chunks) // npass if chunks else 1  # chunks per pass
++    done = set()  # (case id, impl) timed (or recorded as not run) in this run: later passes add no skip records for them
+     fatal = False
+     overhead = float(spec.get('proc_overhead_s', PROC_OVERHEAD_S))  # YC: gdb launch per process
+     try:
+@@ -638,10 +676,13 @@
+                 why = 'driver failed earlier in this run' if fatal else \
+                     'method budget %.0f s reached (%.0f s spent, next process ~%.0f s incl. cooling)' % (
+                         budget, spent, need)
+-                keys = {(c, im) for c in chunk for im in ok_impls[c]}
+-                later += cperf.points({c: run['cases'][c] for c in chunk}, [
++                keys = unrun_keys(chunk, ok_impls, done)
++                if not keys:
++                    continue
++                later += cperf.points({c: run['cases'][c] for c in chunk if any(k[0] == c for k in keys)}, [
+                     r for r in qrows if r.get('kind') == 'query' and (r['case_id'], r['implementation']) in keys],
+                     impls, admission={k: 'not run: ' + why for k in sorted(keys)}, tool_facts=facts, arena=arena)
++                done |= keys  # one skip record per point, not one per pass
+                 continue
+             os.makedirs(os.path.join(out, 'p%d' % i))
+             tsv = os.path.join(out, 'p%d' % i, 'requests.tsv')
+@@ -655,11 +696,13 @@
+                 penv['SBN_PERF_CPU'] = str(s.cpus[0]) if s.threads == 1 else '0'
+             # the driver's own deadline: never past the budget (the cut points become 'not run' skip records)
+             seconds = max(5.0, min(4 * calib * est + 10, budget - spent - cool_est))
+-            lay = ident['layouts'][(i - 1) % len(ident['layouts'])] if ident.get('layouts') else None
++            npas, j = divmod(i - 1, nper)  # pass, chunk within the pass
++            lay = ident['layouts'][(j + npas + rot) % nlay] if nlay else None
+             info = s.run_proc(driver_cmd(spec, '--run', tsv, seconds, lay and lay['path']),
+                               os.path.join(out, 'p%d.out' % i), os.path.join(out, 'p%d.err' % i), env=penv,
+                               tele_path=os.path.join(out, 'p%d.tele' % i))
+             info.update(layout=os.path.basename(lay['path']).rsplit('.', 1)[-1] if lay else 'perf', est_s=round(est, 3),
++                        **({'pass': npas + 1} if npass > 1 else {}),
+                         cases=len(chunk), calib=round(calib, 3), deadline_s=round(seconds, 1),
+                         stderr=runner.head_tail(os.path.join(out, 'p%d.err' % i)))
+             if lay:
+@@ -676,7 +719,9 @@
+                                 end_reason='driver exit %d%s' % (info['exit'], ', end %s' % end if end else ''))
+             cost_share(recs, info, rows)
+             for r in recs:
+-                r.pop('_cid', None)
++                cid = r.pop('_cid', None)
++                if cid is not None and 'ns' in r:
++                    done.add((cid, r.get('s')))
+             recs.append(cperf.end_record(rows, {'est_s': round(est, 3)}))
+             if info['exit'] not in (0, 75):
+                 fatal = True
+--- /tmp/claude-1000/-home-dev-bigint-libsbn-v3-u52/fb056836-322c-4d49-ad98-05a81dc42c9b/scratchpad/bh-backup/test_perfrun.py.20261021-182630	2026-10-21 18:26:30.405155520 +1100
++++ tests/test_perfrun.py	2026-10-21 18:36:21.194925636 +1100
+@@ -363,8 +363,9 @@
+         self.assertEqual(st['decl']['dims'], ['n'])
+ 
+     def test_layout_variants(self):
+-        """spec layouts N: timing process i runs <driver>.L((i-1) mod N + 1), recorded as layout / seed; a variant
+-        whose binary changed after its identity file, or that links another library, stops the run."""
++        """spec layouts N (< 3: one process per point): chunk j runs <driver>.L((j + r) mod N + 1), r the run's
++        rotation, recorded as layout / seed; a variant whose binary changed after its identity file, or that links
++        another library, stops the run."""
+         ident = {'library_sha256': 'ab' * 32}
+         with open(self.driver + '.json', 'w') as f:
+             json.dump(dict(ident, stripped_sha256=runner.sha256(self.driver)), f)
+@@ -381,13 +382,78 @@
+         for i in (1, 2, 3):
+             with open(os.path.join(out, 'p%d.ndjson' % i)) as f:
+                 infos.append(json.loads(f.readline())['info'])
+-        self.assertEqual([(x['layout'], x['seed']) for x in infos], [('L1', 11), ('L2', 12), ('L1', 11)])
+-        self.assertEqual(len(self.st.run(uuids[0])['env']['driver']['layouts']), 2)
++        env = self.st.run(uuids[0])['env']
++        r = env['layout_rotation']
++        self.assertIn(r, (0, 1))
++        self.assertEqual(env['point_procs'], 1)
++        self.assertEqual([(x['layout'], x['seed']) for x in infos],
++                         [('L%d' % ((j + r) % 2 + 1), 10 + (j + r) % 2 + 1) for j in range(3)])
++        self.assertEqual(len(env['driver']['layouts']), 2)
+         with open(self.driver + '.L2.json', 'w') as f:
+             json.dump(dict(ident, library_sha256='cd' * 32, stripped_sha256=runner.sha256(self.driver + '.L2')), f)
+         with self.assertRaises(ValueError):
+             self.go(self.args(path), self.cfg, lambda body: self.st.ingest(body), self.home)
+ 
++    def test_point_procs(self):
++        """layouts >= 3: every point is timed in point_procs (default 3) processes, one per pass, each under another
++        layout; the store keeps one value per process; point_procs above the variant count is refused."""
++        ident = {'library_sha256': 'ab' * 32}
++        with open(self.driver + '.json', 'w') as f:
++            json.dump(dict(ident, stripped_sha256=runner.sha256(self.driver)), f)
++        for k in (1, 2, 3, 4):
++            v = '%s.L%d' % (self.driver, k)
++            shutil.copy2(self.driver, v)
++            with open(v + '.json', 'w') as f:
++                json.dump(dict(ident, stripped_sha256=runner.sha256(v), layout_seed=k), f)
++        path, _ = spec(self.tmp, self.driver, grid={'min': 1, 'max': 1000, 'points': [1, 4, 256]}, proc_cases=1, layouts=4)
++        uuids, kept = self.go(self.args(path), self.cfg, lambda body: self.st.ingest(body), self.home)
++        self.assertEqual(kept, [])
++        env = self.st.run(uuids[0])['env']
++        self.assertEqual(env['point_procs'], 3)
++        out = os.path.join(self.tmp, 'out', uuids[0])
++        lay = {}  # x -> layouts of its processes
++        for i in range(1, 10):
++            with open(os.path.join(out, 'p%d.ndjson' % i)) as f:
++                lines = [json.loads(line) for line in f]
++            info = lines[0]['info']
++            self.assertEqual(info['pass'], (i - 1) // 3 + 1)
++            for rec in lines:
++                if rec.get('t') == 'm' and 'ns' in rec:
++                    lay.setdefault(rec['x'][0], []).append(info['layout'])
++        self.assertEqual(sorted(lay), [1, 4, 256])
++        for x, ls in lay.items():
++            self.assertEqual(len(ls), 3)
++            self.assertEqual(len(set(ls)), 3, 'point %s timed twice under one layout: %s' % (x, ls))
++        r = env['layout_rotation']
++        self.assertEqual(lay[1], ['L%d' % ((p + r) % 4 + 1) for p in range(3)])
++        procs = self.st.q('SELECT x1, COUNT(DISTINCT proc) FROM point WHERE ns IS NOT NULL GROUP BY x1')
++        self.assertEqual(sorted((int(x), n) for x, n in procs), [(1, 3), (4, 3), (256, 3)])
++        path5, _ = spec(self.tmp, self.driver, grid={'min': 1, 'max': 1000, 'points': [1]}, layouts=4, point_procs=5)
++        with self.assertRaises(ValueError):
++            self.go(self.args(path5), self.cfg, lambda body: self.st.ingest(body), self.home)
++
++    def test_chunks_interleave(self):
++        """point_procs > 1: the same number of chunks, points dealt round robin in grid order, repeated per pass;
++        point_procs 1 keeps the contiguous chunks"""
++        _, s = spec(self.tmp, self.driver, grid={'min': 1, 'max': 1000, 'points': [1, 2, 4, 8, 16]}, proc_cases=2,
++                    proc_s=100, layouts=3)
++        plan = perfrun.Plan(s)
++        run = plan.runs[0]
++        x = {cid: run['cases'][cid]['bh']['x'][0] for cid in run['order']}
++        ch = plan.chunks(run, set(run['order']))
++        self.assertEqual([[x[c] for c in c_] for c_ in ch], [[1, 8], [2, 16], [4]] * 3)
++        s1 = dict(s, layouts=None)
++        plan1 = perfrun.Plan(s1)
++        r1 = plan1.runs[0]
++        x1 = {cid: r1['cases'][cid]['bh']['x'][0] for cid in r1['order']}
++        self.assertEqual([[x1[c] for c in c_] for c_ in plan1.chunks(r1, set(r1['order']))], [[1, 2], [4, 8], [16]])
++
++    def test_unrun_keys(self):
++        """a budget stop in a later pass records only the points no earlier process timed"""
++        ok = {'a': ['i1', 'i2'], 'b': ['i1']}
++        self.assertEqual(perfrun.unrun_keys(['a', 'b'], ok, {('a', 'i1')}), {('a', 'i2'), ('b', 'i1')})
++        self.assertEqual(perfrun.unrun_keys(['a'], ok, {('a', 'i1'), ('a', 'i2')}), set())
++
+     def test_memlock_and_budget(self):
+         path, s = spec(self.tmp, self.driver, grid={'min': 1, 'max': 64, 'octave_steps': 1})
+         cfg = dict(self.cfg)
