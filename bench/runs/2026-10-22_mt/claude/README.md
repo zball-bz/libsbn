@@ -170,3 +170,12 @@ single passes. Kept: less memory traffic, same code paths otherwise.
 Fixed costs at small n (N 8192 W8, 8.6 us; W1 19.5 = ideal 2.4): fork 0.2, per phase work 2.0-2.2 us against 0.5-1.3
 ideal (32 segments of 32 points per rank in phase 3; 1 KiB runs in phase 0), barrier waits ~1.2, repairs 0.45, join
 0.15.
+
+## Repairs read one transfer per segment
+
+Every rank used to chain the transfers of all F R T segments (radix 7 at W8: 1792 x 32 B = 57 KiB read from the
+other ranks, by every rank). A segment whose high words are not all ones passes a constant carry, so the carry into
+a segment comes from its nearest such predecessor (nearly always the one before it) forward. Tail (repairs) at W8,
+before -> after: M1 8192 0.37 -> 0.15 us, 32768 0.45 -> 0.15, M3 196608 1.40 -> 0.41, M7 114688 2.9 -> 0.8; whole
+products 8192 8.2 -> 7.9 us (2.47x of W1), M7 114688 87.4 -> 82.9 us. (A predicted branch past constant transfers in
+the old full chain changed nothing: the reads were the cost, not the dependency.)

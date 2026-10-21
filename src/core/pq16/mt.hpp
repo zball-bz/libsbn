@@ -474,26 +474,36 @@ template <unsigned M, unsigned B, bool S> static void vx_mt_rows_forward_m(vx_mt
         }
     }
 }
-// Every rank after all parts: the incoming carry of each segment (front by front, in position order, from the
-// transfers alone) and the repairs of its own segments; rank 0 keeps each front's outgoing carry.
+// Every rank after all parts: the incoming carry of each of its segments and their repairs; rank 0 also each front's
+// outgoing carry. In a front the segments run in position order (run, rank). A segment whose high words are not all
+// ones passes a constant carry (its transfer has no threshold), so the carry into a segment is found from the nearest
+// such predecessor (almost always the one before it) forward: a rank reads about one other rank's transfer per
+// segment, not all of them (reading all, every rank, cost 1.4-3 us at width 8 for radix 3-7).
 template <unsigned B, bool S> static void vx_mt_rows_repair(vx_mt<B, S> &c, unsigned rank, unsigned T) {
     const auto g = vx_mt_fronts(c);
     const vx_fronts<B, S> fr(c.r, g.size, c.tail, c.F, g.limbs_front, g.terms);
     const size_t seg_limbs = size_t(8 * c.L) * B / 32, per_rank = size_t(c.F) * c.R;
     for (unsigned f = 0; f < c.F; ++f) {
-        segcarry::wide cy = S && !c.cyclic && f == 0 ? segcarry::wide(fr.m) : 0;
-        for (unsigned run = 0; run < c.R; ++run)
-            for (unsigned rk = 0; rk < T; ++rk) {
-                const size_t i = rk * per_rank + f * c.R + run;
-                if (rk == rank && cy) {
-                    const size_t start = f * g.limbs_front + (vx_mt_run_point(c, run) + 8 * size_t(c.L) * rk) * B / 32;
-                    segcarry::repair(c.segs[i], cy, [&](size_t k, uint64_t v) noexcept {
-                        if (k < seg_limbs) vx_mt_put(fr.target, start + k, v);
-                    });
-                }
-                cy = segcarry::apply(c.tr[i], cy);
-            }
-        if (rank == 0) c.out[f] = cy;
+        const segcarry::wide initial = S && !c.cyclic && f == 0 ? segcarry::wide(fr.m) : 0;
+        auto at = [&](unsigned idx) -> const segcarry::transfer & {
+            return c.tr[size_t(idx % T) * per_rank + f * c.R + idx / T];
+        };
+        auto incoming = [&](unsigned idx) {  // the carry into position idx of the front's order
+            unsigned k = idx;
+            while (k > 0 && at(k - 1).threshold != segcarry::never) --k;
+            segcarry::wide cy = k == 0 ? initial : at(k - 1).base;
+            for (; k < idx; ++k) cy = segcarry::apply(at(k), cy);
+            return cy;
+        };
+        for (unsigned run = 0; run < c.R; ++run) {
+            const segcarry::wide cy = incoming(run * T + rank);
+            if (!cy) continue;
+            const size_t start = f * g.limbs_front + (vx_mt_run_point(c, run) + 8 * size_t(c.L) * rank) * B / 32;
+            segcarry::repair(c.segs[rank * per_rank + f * c.R + run], cy, [&](size_t k, uint64_t v) noexcept {
+                if (k < seg_limbs) vx_mt_put(fr.target, start + k, v);
+            });
+        }
+        if (rank == 0) c.out[f] = incoming(c.R * T);
     }
 }
 // After the region: the original front closure, each front's last chain bridged to its outgoing carry.
