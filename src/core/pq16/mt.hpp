@@ -386,15 +386,14 @@ template <unsigned M, unsigned B, bool S> static void vx_mt_rows_inverse_emit_m(
                     }
                     vx_mt_r8_item(pi, po, tw8 + (tc + k) * tws, twc, 1);
                 }
-            for (unsigned e = 0; e < 8; ++e) {
+            for (unsigned e = 0; e < 8; ++e) {  // the radix-4 level, one iteration (16 points of a quarter) at a time
                 const uint32_t i0 = (e * eighth + 8 * tc) / 16;
-                if (!c.staging) {
-                    pq16_mem_ir22_rng(X, n, tw22, i0, i0 + C / 2);
-                    continue;
-                }
                 for (unsigned k = 0; k < C; k += 2) {
-                    double *const p[4] = {vx_mt_stg_m(c, rank, b, e, k), vx_mt_stg_m(c, rank, b, 8 + e, k),
-                                          vx_mt_stg_m(c, rank, b, 16 + e, k), vx_mt_stg_m(c, rank, b, 24 + e, k)};
+                    double *const p[4] = {
+                        c.staging ? vx_mt_stg_m(c, rank, b, e, k) : vx_mt_col(c, X, 0, e, tc + k),
+                        c.staging ? vx_mt_stg_m(c, rank, b, 8 + e, k) : vx_mt_col(c, X, 1, e, tc + k),
+                        c.staging ? vx_mt_stg_m(c, rank, b, 16 + e, k) : vx_mt_col(c, X, 2, e, tc + k),
+                        c.staging ? vx_mt_stg_m(c, rank, b, 24 + e, k) : vx_mt_col(c, X, 3, e, tc + k)};
                     pq16_r22_item(p, tw22 + (i0 + k / 2) * tws22, twc22, 1);
                 }
             }
@@ -458,15 +457,14 @@ template <unsigned M, unsigned B, bool S> static void vx_mt_rows_forward_m(vx_mt
                 }
             for (unsigned b = 0; b < M; ++b) {
                 double *Y = X + 2 * size_t(b) * n;
-                for (unsigned e = 0; e < 8; ++e) {
+                for (unsigned e = 0; e < 8; ++e) {  // the radix-4 level, one iteration at a time
                     const uint32_t i0 = (e * eighth + 8 * tc) / 16;
-                    if (!c.staging) {
-                        pq16_mem_r22_rng(Y, n, tw22, i0, i0 + C / 2);
-                        continue;
-                    }
                     for (unsigned k = 0; k < C; k += 2) {
-                        double *const p[4] = {vx_mt_stg_m(c, rank, b, e, k), vx_mt_stg_m(c, rank, b, 8 + e, k),
-                                              vx_mt_stg_m(c, rank, b, 16 + e, k), vx_mt_stg_m(c, rank, b, 24 + e, k)};
+                        double *const p[4] = {
+                            c.staging ? vx_mt_stg_m(c, rank, b, e, k) : vx_mt_col(c, Y, 0, e, tc + k),
+                            c.staging ? vx_mt_stg_m(c, rank, b, 8 + e, k) : vx_mt_col(c, Y, 1, e, tc + k),
+                            c.staging ? vx_mt_stg_m(c, rank, b, 16 + e, k) : vx_mt_col(c, Y, 2, e, tc + k),
+                            c.staging ? vx_mt_stg_m(c, rank, b, 24 + e, k) : vx_mt_col(c, Y, 3, e, tc + k)};
                         pq16_r22_item(p, tw22 + (i0 + k / 2) * tws22, twc22, 0);
                     }
                 }
