@@ -79,3 +79,237 @@ mul n  62757 tier 4 N  229376 r7 b16: W1   1027911 ns, W8    237923 ns, speedup 
 mul n  65536 tier 4 N  229376 r7 b16: W1   1099112 ns, W8    261623 ns, speedup 4.20x
 mul n  68438 tier 4 N  229376 r7 b16: W1   1235854 ns, W8    281763 ns, speedup 4.39x
 mul n  71468 tier 4 N  229376 r7 b16: W1   1344755 ns, W8    311613 ns, speedup 4.32x
+
+# v3 (after Codex M2): team_min_total variants (mul.cpp built with -DSBN4_TEAM_MIN_TOTAL=0/1536/3072, two rounds), W8
+clock pin 4.55 GHz on cpus 8-15,24-31
+min 0
+mul n   2048 tier 2 N    8192 r1 b16u: W1     21941 ns, W8     10230 ns, speedup 2.14x
+mul n   2543 tier 4 N    8192 r1 b18: W1     27660 ns, W8     15860 ns, speedup 1.74x
+mul n   4096 tier 2 N   16384 r1 b16u: W1     45330 ns, W8     16900 ns, speedup 2.68x
+mul n   4871 tier 4 N   16384 r1 b18: W1     55400 ns, W8     22780 ns, speedup 2.43x
+mul n   8192 tier 2 N   32768 r1 b16u: W1    105671 ns, W8     27810 ns, speedup 3.80x
+mul n   8933 tier 4 N   32768 r1 b17: W1    121431 ns, W8     33500 ns, speedup 3.62x
+mul n   9329 tier 4 N   32768 r1 b17: W1    132342 ns, W8     35860 ns, speedup 3.69x
+mul n  16384 tier 2 N   65536 r1 b16u: W1    243592 ns, W8     62741 ns, speedup 3.88x
+mul n  19484 tier 4 N   65536 r1 b16: W1    291983 ns, W8     78940 ns, speedup 3.70x
+mul n  37316 tier 4 N  131072 r1 b16: W1    592606 ns, W8    132571 ns, speedup 4.47x
+mul n  71468 tier 4 N  229376 r7 b16: W1   1350735 ns, W8    301774 ns, speedup 4.48x
+min 1536
+mul n   2048 tier 2 N    8192 r1 b16u: W1     20850 ns, W8     10400 ns, speedup 2.00x
+mul n   2543 tier 4 N    8192 r1 b18: W1     27160 ns, W8     13440 ns, speedup 2.02x
+mul n   4096 tier 2 N   16384 r1 b16u: W1     43401 ns, W8     17480 ns, speedup 2.48x
+mul n   4871 tier 4 N   16384 r1 b18: W1     53201 ns, W8     21290 ns, speedup 2.50x
+mul n   8192 tier 2 N   32768 r1 b16u: W1    100641 ns, W8     26880 ns, speedup 3.74x
+mul n   8933 tier 4 N   32768 r1 b17: W1    117982 ns, W8     30090 ns, speedup 3.92x
+mul n   9329 tier 4 N   32768 r1 b17: W1    126542 ns, W8     34781 ns, speedup 3.64x
+mul n  16384 tier 2 N   65536 r1 b16u: W1    222872 ns, W8     64731 ns, speedup 3.44x
+mul n  19484 tier 4 N   65536 r1 b16: W1    294623 ns, W8     79880 ns, speedup 3.69x
+mul n  37316 tier 4 N  131072 r1 b16: W1    593117 ns, W8    141492 ns, speedup 4.19x
+mul n  71468 tier 4 N  229376 r7 b16: W1   1342724 ns, W8    303514 ns, speedup 4.42x
+min 3072
+mul n   2048 tier 2 N    8192 r1 b16u: W1     20870 ns, W8     10360 ns, speedup 2.01x
+mul n   2543 tier 4 N    8192 r1 b18: W1     27290 ns, W8     13410 ns, speedup 2.04x
+mul n   4096 tier 2 N   16384 r1 b16u: W1     43820 ns, W8     17450 ns, speedup 2.51x
+mul n   4871 tier 4 N   16384 r1 b18: W1     52760 ns, W8     21040 ns, speedup 2.51x
+mul n   8192 tier 2 N   32768 r1 b16u: W1    101011 ns, W8     26650 ns, speedup 3.79x
+mul n   8933 tier 4 N   32768 r1 b17: W1    116982 ns, W8     30240 ns, speedup 3.87x
+mul n   9329 tier 4 N   32768 r1 b17: W1    128911 ns, W8     37641 ns, speedup 3.42x
+mul n  16384 tier 2 N   65536 r1 b16u: W1    231742 ns, W8     62951 ns, speedup 3.68x
+mul n  19484 tier 4 N   65536 r1 b16: W1    316313 ns, W8     78451 ns, speedup 4.03x
+mul n  37316 tier 4 N  131072 r1 b16: W1    585426 ns, W8    140932 ns, speedup 4.15x
+mul n  71468 tier 4 N  229376 r7 b16: W1   1347885 ns, W8    332484 ns, speedup 4.05x
+min 0
+mul n   2048 tier 2 N    8192 r1 b16u: W1     20771 ns, W8     10440 ns, speedup 1.99x
+mul n   2543 tier 4 N    8192 r1 b18: W1     27020 ns, W8     16210 ns, speedup 1.67x
+mul n   4096 tier 2 N   16384 r1 b16u: W1     43461 ns, W8     17580 ns, speedup 2.47x
+mul n   4871 tier 4 N   16384 r1 b18: W1     53191 ns, W8     23170 ns, speedup 2.30x
+mul n   8192 tier 2 N   32768 r1 b16u: W1     96231 ns, W8     26290 ns, speedup 3.66x
+mul n   8933 tier 4 N   32768 r1 b17: W1    112001 ns, W8     32331 ns, speedup 3.46x
+mul n   9329 tier 4 N   32768 r1 b17: W1    130721 ns, W8     34841 ns, speedup 3.75x
+mul n  16384 tier 2 N   65536 r1 b16u: W1    218103 ns, W8     64361 ns, speedup 3.39x
+mul n  19484 tier 4 N   65536 r1 b16: W1    293303 ns, W8     79161 ns, speedup 3.71x
+mul n  37316 tier 4 N  131072 r1 b16: W1    586787 ns, W8    140002 ns, speedup 4.19x
+mul n  71468 tier 4 N  229376 r7 b16: W1   1355965 ns, W8    320643 ns, speedup 4.23x
+min 1536
+mul n   2048 tier 2 N    8192 r1 b16u: W1     20970 ns, W8     10480 ns, speedup 2.00x
+mul n   2543 tier 4 N    8192 r1 b18: W1     27231 ns, W8     13440 ns, speedup 2.03x
+mul n   4096 tier 2 N   16384 r1 b16u: W1     43610 ns, W8     17360 ns, speedup 2.51x
+mul n   4871 tier 4 N   16384 r1 b18: W1     53231 ns, W8     21340 ns, speedup 2.49x
+mul n   8192 tier 2 N   32768 r1 b16u: W1    101091 ns, W8     26500 ns, speedup 3.81x
+mul n   8933 tier 4 N   32768 r1 b17: W1    117511 ns, W8     30111 ns, speedup 3.90x
+mul n   9329 tier 4 N   32768 r1 b17: W1    130252 ns, W8     34541 ns, speedup 3.77x
+mul n  16384 tier 2 N   65536 r1 b16u: W1    225663 ns, W8     63751 ns, speedup 3.54x
+mul n  19484 tier 4 N   65536 r1 b16: W1    296664 ns, W8     79201 ns, speedup 3.75x
+mul n  37316 tier 4 N  131072 r1 b16: W1    588777 ns, W8    141322 ns, speedup 4.17x
+mul n  71468 tier 4 N  229376 r7 b16: W1   1348065 ns, W8    317194 ns, speedup 4.25x
+min 3072
+mul n   2048 tier 2 N    8192 r1 b16u: W1     20780 ns, W8     10460 ns, speedup 1.99x
+mul n   2543 tier 4 N    8192 r1 b18: W1     27310 ns, W8     13350 ns, speedup 2.05x
+mul n   4096 tier 2 N   16384 r1 b16u: W1     43710 ns, W8     17551 ns, speedup 2.49x
+mul n   4871 tier 4 N   16384 r1 b18: W1     53060 ns, W8     21000 ns, speedup 2.53x
+mul n   8192 tier 2 N   32768 r1 b16u: W1    100431 ns, W8     26700 ns, speedup 3.76x
+mul n   8933 tier 4 N   32768 r1 b17: W1    116821 ns, W8     29891 ns, speedup 3.91x
+mul n   9329 tier 4 N   32768 r1 b17: W1    125641 ns, W8     37510 ns, speedup 3.35x
+mul n  16384 tier 2 N   65536 r1 b16u: W1    230693 ns, W8     63531 ns, speedup 3.63x
+mul n  19484 tier 4 N   65536 r1 b16: W1    318473 ns, W8     78101 ns, speedup 4.08x
+mul n  37316 tier 4 N  131072 r1 b16: W1    594997 ns, W8    144302 ns, speedup 4.12x
+mul n  71468 tier 4 N  229376 r7 b16: W1   1352345 ns, W8    330974 ns, speedup 4.09x
+
+# W2 (12,13): substitution at width 2 off / on (cost ratio <= 1.3), two rounds
+clock pin 4.55 GHz on cpus 12-13,28-29
+w2sub 0
+mul n   2048 tier 2 N    8192 r1 b16u: W1     18581 ns, W2     18600 ns, speedup 1.00x
+mul n   3025 tier 2 N   12288 r3 b16u: W1     30550 ns, W2     30500 ns, speedup 1.00x
+mul n   4096 tier 2 N   16384 r1 b16u: W1     39690 ns, W2     39501 ns, speedup 1.00x
+mul n   6889 tier 4 N   24576 r3 b16u: W1     81391 ns, W2     81031 ns, speedup 1.00x
+mul n   8192 tier 2 N   32768 r1 b16u: W1     94462 ns, W2     94451 ns, speedup 1.00x
+mul n   9742 tier 2 N   40960 r5 b16u: W1    117091 ns, W2    117141 ns, speedup 1.00x
+mul n  13777 tier 2 N   57344 r7 b16u: W1    170622 ns, W2    171032 ns, speedup 1.00x
+mul n  16384 tier 2 N   65536 r1 b16u: W1    191423 ns, W2    191552 ns, speedup 1.00x
+mul n  22188 tier 2 N   98304 r3 b16u: W1    328294 ns, W2    328704 ns, speedup 1.00x
+w2sub 1
+mul n   2048 tier 2 N    8192 r1 b16u: W1     19270 ns, W2     15460 ns, speedup 1.25x
+mul n   3025 tier 2 N   12288 r3 b16u: W1     30071 ns, W2     31100 ns, speedup 0.97x
+mul n   4096 tier 2 N   16384 r1 b16u: W1     40521 ns, W2     31110 ns, speedup 1.30x
+mul n   6889 tier 4 N   24576 r3 b16u: W1     80150 ns, W2     80681 ns, speedup 0.99x
+mul n   8192 tier 2 N   32768 r1 b16u: W1     91621 ns, W2     61761 ns, speedup 1.48x
+mul n   9742 tier 2 N   40960 r5 b16u: W1    122531 ns, W2    105211 ns, speedup 1.16x
+mul n  13777 tier 2 N   57344 r7 b16u: W1    181932 ns, W2    122002 ns, speedup 1.49x
+mul n  16384 tier 2 N   65536 r1 b16u: W1    190043 ns, W2    190582 ns, speedup 1.00x
+mul n  22188 tier 2 N   98304 r3 b16u: W1    335994 ns, W2    212072 ns, speedup 1.58x
+w2sub 0
+mul n   2048 tier 2 N    8192 r1 b16u: W1     19340 ns, W2     19370 ns, speedup 1.00x
+mul n   3025 tier 2 N   12288 r3 b16u: W1     29830 ns, W2     29500 ns, speedup 1.01x
+mul n   4096 tier 2 N   16384 r1 b16u: W1     40421 ns, W2     40020 ns, speedup 1.01x
+mul n   6889 tier 4 N   24576 r3 b16u: W1     81101 ns, W2     80831 ns, speedup 1.00x
+mul n   8192 tier 2 N   32768 r1 b16u: W1     94801 ns, W2     94701 ns, speedup 1.00x
+mul n   9742 tier 2 N   40960 r5 b16u: W1    117722 ns, W2    117251 ns, speedup 1.00x
+mul n  13777 tier 2 N   57344 r7 b16u: W1    170802 ns, W2    171892 ns, speedup 0.99x
+mul n  16384 tier 2 N   65536 r1 b16u: W1    195622 ns, W2    195562 ns, speedup 1.00x
+mul n  22188 tier 2 N   98304 r3 b16u: W1    327364 ns, W2    327993 ns, speedup 1.00x
+w2sub 1
+mul n   2048 tier 2 N    8192 r1 b16u: W1     19380 ns, W2     15350 ns, speedup 1.26x
+mul n   3025 tier 2 N   12288 r3 b16u: W1     29290 ns, W2     30330 ns, speedup 0.97x
+mul n   4096 tier 2 N   16384 r1 b16u: W1     40580 ns, W2     31120 ns, speedup 1.30x
+mul n   6889 tier 4 N   24576 r3 b16u: W1     79940 ns, W2     80111 ns, speedup 1.00x
+mul n   8192 tier 2 N   32768 r1 b16u: W1     90811 ns, W2     61691 ns, speedup 1.47x
+mul n   9742 tier 2 N   40960 r5 b16u: W1    121991 ns, W2    104581 ns, speedup 1.17x
+mul n  13777 tier 2 N   57344 r7 b16u: W1    180032 ns, W2    122061 ns, speedup 1.47x
+mul n  16384 tier 2 N   65536 r1 b16u: W1    190832 ns, W2    191232 ns, speedup 1.00x
+mul n  22188 tier 2 N   98304 r3 b16u: W1    333134 ns, W2    217012 ns, speedup 1.54x
+
+# pq16_team_shape cost per call (taskset 12): every codec at every radix 0.6-1.0 us; radix 3-7 16-bit only 0.3-0.54 us;
+# + by size (an+bn <= 16384: radix 1 codecs; above: 16-bit radix 1/3/5/7) 0.12-0.29 us; picks unchanged
+
+# M3 N49152 (16-bit balanced CT) by operand length, prepared tables, serial vs W8 (8-15): the repair's walk back
+# before:
+M3 N49152 an   6200: serial   164912 ns  W8    42550 ns
+M3 N49152 an   7500: serial   165262 ns  W8    38711 ns
+M3 N49152 an   8500: serial   166382 ns  W8    50441 ns
+M3 N49152 an   9742: serial   166012 ns  W8    44201 ns
+M3 N49152 an  10500: serial   165322 ns  W8    40841 ns
+M3 N49152 an  11585: serial   165222 ns  W8    38130 ns
+M3 N49152 an  12287: serial   165222 ns  W8    37641 ns
+# mtprof MT_RADIX=3 MT_AN=8500 N 49152 W8: repairs ("tail") 10.6-11.2 us a rank (12287: 0.4), close 1.8 us
+# after (walk back stops at the rank's previous segment):
+M3 N49152 an   6200: serial   167442 ns  W8    41081 ns
+M3 N49152 an   7500: serial   165392 ns  W8    40260 ns
+M3 N49152 an   8500: serial   166272 ns  W8    42691 ns
+M3 N49152 an   9742: serial   166082 ns  W8    41701 ns
+M3 N49152 an  10500: serial   165402 ns  W8    40740 ns
+M3 N49152 an  11585: serial   164922 ns  W8    39001 ns
+M3 N49152 an  12287: serial   164762 ns  W8    38840 ns
+M7 N229376 an 30000 / 40000 / 50000 / 57343: W8 159.1 / 152.8 / 159.1 / 154.1 us; M1 N32768 4100 / 6000 / 8191: 25.2 / 23.7 / 23.4
+
+# final quarter-octave sweep (library before the repair fix: threshold 1536, W2 rule, pruned picks), W8 mul+sqr, W4, W2 mul
+clock pin 4.55 GHz on cpus 8-15,24-31
+mul n   2048 tier 2 N    8192 r1 b16u: W1     20840 ns, W8      9520 ns, speedup 2.19x
+mul n   2435 tier 4 N    8192 r1 b18: W1     24671 ns, W8     11210 ns, speedup 2.20x
+mul n   2896 tier 4 N   10240 r5 b18: W1     31061 ns, W8     15310 ns, speedup 2.03x
+mul n   3444 tier 2 N   12288 r3 b18: W1     38610 ns, W8     16001 ns, speedup 2.41x
+mul n   4096 tier 2 N   16384 r1 b16u: W1     43511 ns, W8     16460 ns, speedup 2.64x
+mul n   4871 tier 4 N   16384 r1 b18: W1     53090 ns, W8     20931 ns, speedup 2.54x
+mul n   5793 tier 2 N   24576 r3 b16u: W1     73521 ns, W8     26351 ns, speedup 2.79x
+mul n   6889 tier 4 N   24576 r3 b16u: W1     88271 ns, W8     26900 ns, speedup 3.28x
+mul n   8192 tier 2 N   32768 r1 b16u: W1     96021 ns, W8     24871 ns, speedup 3.86x
+mul n   9742 tier 2 N   40960 r5 b16u: W1    125722 ns, W8     46130 ns, speedup 2.73x
+mul n  11585 tier 2 N   49152 r3 b16u: W1    161462 ns, W8     40741 ns, speedup 3.96x
+mul n  13777 tier 2 N   57344 r7 b16u: W1    183752 ns, W8     52060 ns, speedup 3.53x
+mul n  16384 tier 2 N   65536 r1 b16u: W1    214983 ns, W8     63111 ns, speedup 3.41x
+mul n  19484 tier 4 N   65536 r1 b16: W1    292273 ns, W8     78141 ns, speedup 3.74x
+mul n  23170 tier 2 N   98304 r3 b16u: W1    346054 ns, W8     83781 ns, speedup 4.13x
+mul n  27554 tier 4 N   98304 r3 b16: W1    433114 ns, W8    110392 ns, speedup 3.92x
+mul n  32768 tier 4 N  131072 r1 b16: W1    470776 ns, W8    103021 ns, speedup 4.57x
+mul n  38968 tier 2 N  163840 r5 b16: W1    613697 ns, W8    137162 ns, speedup 4.47x
+mul n  46341 tier 2 N  196608 r3 b16: W1    748328 ns, W8    165752 ns, speedup 4.51x
+mul n  55109 tier 2 N  229376 r7 b16: W1    878880 ns, W8    193493 ns, speedup 4.54x
+mul n  65536 tier 4 N  229376 r7 b16: W1   1101683 ns, W8    251763 ns, speedup 4.38x
+mul n  71468 tier 4 N  229376 r7 b16: W1   1344025 ns, W8    303393 ns, speedup 4.43x
+sqr n   2048 tier 2 N    8192 r1 b16u: W1     15460 ns, W8      7310 ns, speedup 2.11x
+sqr n   2435 tier 4 N    8192 r1 b18: W1     18740 ns, W8      8350 ns, speedup 2.24x
+sqr n   2896 tier 2 N   12288 r3 b16u: W1     24070 ns, W8     11250 ns, speedup 2.14x
+sqr n   3444 tier 2 N   12288 r3 b18: W1     28230 ns, W8     11850 ns, speedup 2.38x
+sqr n   4096 tier 2 N   16384 r1 b16u: W1     32360 ns, W8     11880 ns, speedup 2.72x
+sqr n   4871 tier 4 N   16384 r1 b18: W1     39650 ns, W8     15250 ns, speedup 2.60x
+sqr n   5793 tier 2 N   24576 r3 b16u: W1     51350 ns, W8     18890 ns, speedup 2.72x
+sqr n   6889 tier 2 N   28672 r7 b16u: W1     61010 ns, W8     20110 ns, speedup 3.03x
+sqr n   8192 tier 2 N   32768 r1 b16u: W1     69421 ns, W8     19621 ns, speedup 3.54x
+sqr n   9742 tier 2 N   40960 r5 b16u: W1     96451 ns, W8     36900 ns, speedup 2.61x
+sqr n  11585 tier 2 N   49152 r3 b16u: W1    116531 ns, W8     31030 ns, speedup 3.76x
+sqr n  13777 tier 2 N   57344 r7 b16u: W1    132332 ns, W8     42010 ns, speedup 3.15x
+sqr n  16384 tier 2 N   65536 r1 b16u: W1    148312 ns, W8     49231 ns, speedup 3.01x
+sqr n  19484 tier 4 N   65536 r1 b16: W1    207332 ns, W8     60901 ns, speedup 3.40x
+sqr n  23170 tier 2 N   98304 r3 b16u: W1    240563 ns, W8     67351 ns, speedup 3.57x
+sqr n  27554 tier 2 N  114688 r7 b16: W1    293413 ns, W8     66430 ns, speedup 4.42x
+sqr n  32768 tier 4 N  131072 r1 b16: W1    332093 ns, W8     72311 ns, speedup 4.59x
+sqr n  38968 tier 2 N  163840 r5 b16: W1    428535 ns, W8    101901 ns, speedup 4.21x
+sqr n  46341 tier 4 N  163840 r5 b16: W1    537046 ns, W8    136062 ns, speedup 3.95x
+sqr n  55109 tier 2 N  229376 r7 b16: W1    620937 ns, W8    150022 ns, speedup 4.14x
+sqr n  65536 tier 4 N  229376 r7 b16: W1    777498 ns, W8    202462 ns, speedup 3.84x
+sqr n  71468 tier 4 N  229376 r7 b16: W1    928640 ns, W8    209502 ns, speedup 4.43x
+clock pin 4.55 GHz on cpus 12-15,28-31
+mul n   2048 tier 2 N    8192 r1 b16u: W1     21150 ns, W4     12090 ns, speedup 1.75x
+mul n   2435 tier 4 N    8192 r1 b18: W1     25060 ns, W4     14100 ns, speedup 1.78x
+mul n   2896 tier 4 N   10240 r5 b18: W1     31390 ns, W4     19501 ns, speedup 1.61x
+mul n   3444 tier 2 N   12288 r3 b18: W1     39561 ns, W4     20310 ns, speedup 1.95x
+mul n   4096 tier 2 N   16384 r1 b16u: W1     44740 ns, W4     20860 ns, speedup 2.14x
+mul n   4871 tier 4 N   16384 r1 b18: W1     54261 ns, W4     26670 ns, speedup 2.03x
+mul n   5793 tier 2 N   24576 r3 b16u: W1     72031 ns, W4     38871 ns, speedup 1.85x
+mul n   6889 tier 4 N   24576 r3 b16u: W1     85781 ns, W4     39080 ns, speedup 2.20x
+mul n   8192 tier 2 N   32768 r1 b16u: W1     94191 ns, W4     39011 ns, speedup 2.41x
+mul n   9742 tier 2 N   40960 r5 b16u: W1    123012 ns, W4     69211 ns, speedup 1.78x
+mul n  11585 tier 2 N   49152 r3 b16u: W1    155542 ns, W4     65861 ns, speedup 2.36x
+mul n  13777 tier 2 N   57344 r7 b16u: W1    190282 ns, W4     74791 ns, speedup 2.54x
+mul n  16384 tier 2 N   65536 r1 b16u: W1    232463 ns, W4    107032 ns, speedup 2.17x
+mul n  19484 tier 4 N   65536 r1 b16: W1    313163 ns, W4    115751 ns, speedup 2.71x
+mul n  23170 tier 2 N   98304 r3 b16u: W1    344684 ns, W4    120852 ns, speedup 2.85x
+mul n  27554 tier 4 N   98304 r3 b16: W1    435175 ns, W4    159062 ns, speedup 2.74x
+mul n  32768 tier 4 N  131072 r1 b16: W1    470996 ns, W4    139891 ns, speedup 3.37x
+mul n  38968 tier 2 N  163840 r5 b16: W1    607636 ns, W4    193802 ns, speedup 3.14x
+mul n  46341 tier 2 N  196608 r3 b16: W1    745219 ns, W4    240962 ns, speedup 3.09x
+mul n  55109 tier 2 N  229376 r7 b16: W1    862230 ns, W4    274923 ns, speedup 3.14x
+mul n  65536 tier 4 N  229376 r7 b16: W1   1083211 ns, W4    396614 ns, speedup 2.73x
+mul n  71468 tier 4 N  229376 r7 b16: W1   1338685 ns, W4    460115 ns, speedup 2.91x
+clock pin 4.55 GHz on cpus 12-13,28-29
+mul n   2048 tier 2 N    8192 r1 b16u: W1     19451 ns, W2     14891 ns, speedup 1.31x
+mul n   2435 tier 4 N    8192 r1 b18: W1     23540 ns, W2     16521 ns, speedup 1.42x
+mul n   2896 tier 4 N   10240 r5 b18: W1     30381 ns, W2     30340 ns, speedup 1.00x
+mul n   3444 tier 2 N   12288 r3 b18: W1     36760 ns, W2     28570 ns, speedup 1.29x
+mul n   4096 tier 2 N   16384 r1 b16u: W1     40440 ns, W2     30540 ns, speedup 1.32x
+mul n   4871 tier 4 N   16384 r1 b18: W1     49941 ns, W2     37631 ns, speedup 1.33x
+mul n   5793 tier 2 N   24576 r3 b16u: W1     65401 ns, W2     65851 ns, speedup 0.99x
+mul n   6889 tier 4 N   24576 r3 b16u: W1     80231 ns, W2     80710 ns, speedup 0.99x
+mul n   8192 tier 2 N   32768 r1 b16u: W1     90211 ns, W2     61731 ns, speedup 1.46x
+mul n   9742 tier 2 N   40960 r5 b16u: W1    121502 ns, W2    107791 ns, speedup 1.13x
+mul n  11585 tier 2 N   49152 r3 b16u: W1    150291 ns, W2    101881 ns, speedup 1.48x
+mul n  13777 tier 2 N   57344 r7 b16u: W1    179862 ns, W2    124221 ns, speedup 1.45x
+mul n  16384 tier 2 N   65536 r1 b16u: W1    189652 ns, W2    189492 ns, speedup 1.00x
+mul n  19484 tier 4 N   65536 r1 b16: W1    281923 ns, W2    190042 ns, speedup 1.48x
+mul n  23170 tier 2 N   98304 r3 b16u: W1    332944 ns, W2    215462 ns, speedup 1.55x
+mul n  27554 tier 4 N   98304 r3 b16: W1    430795 ns, W2    287273 ns, speedup 1.50x
+mul n  32768 tier 4 N  131072 r1 b16: W1    472196 ns, W2    251252 ns, speedup 1.88x
+mul n  38968 tier 2 N  163840 r5 b16: W1    605057 ns, W2    357764 ns, speedup 1.69x
+mul n  46341 tier 2 N  196608 r3 b16: W1    757278 ns, W2    451375 ns, speedup 1.68x
+mul n  55109 tier 2 N  229376 r7 b16: W1    866740 ns, W2    506925 ns, speedup 1.71x
+mul n  65536 tier 4 N  229376 r7 b16: W1   1089112 ns, W2    729058 ns, speedup 1.49x
+mul n  71468 tier 4 N  229376 r7 b16: W1   1342095 ns, W2    842259 ns, speedup 1.59x

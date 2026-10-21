@@ -101,20 +101,31 @@ void mul_pq16_linear(frame &stack, core::limb *r, const core::limb *a, size_t an
         core::mul_pq16(r, a, an, b, bn, *t, w, sb);
 }
 
-// A team route whose W1 shape has no split takes the smallest 16-bit balanced CT shape that holds the product and
-// splits (core::pq16_team_shape), from width 4: Codex M1 (bench/runs/2026-10-22_mt/codex/M1/RESULTS.md) measured such
-// substitutes ahead of the W1 route at width 4 and 8 everywhere from 2048 limbs, behind it at width 2 next to the
-// powers of two.
-bool team_substitute(size_t an, size_t bn, core::pq16_shape s, team_use tm, core::pq16_shape &u) noexcept {
-    if (tm.width < 4 || core::pq16_team_splits(s, tm.width)) return false;
+// A team route whose W1 shape has no split takes the cheapest wide-codec CT shape that holds the product and splits
+// (core::pq16_team_shape). Codex M1 (bench/runs/2026-10-22_mt/codex/M1/RESULTS.md) measured 16-bit balanced CT
+// substitutes ahead of the W1 route at width 4 and 8 everywhere from 2048 limbs; at width 2 (1.6-1.75x on a split)
+// behind it next to the powers of two, where those cost ~2x the W1 shape: width 2 takes a substitute of a linear
+// route only within 1.3x of the W1 shape's modelled cost (with the cheaper picks of pq16_team_shape, W2 2048 / 4096 /
+// 8192 / 13777 / 22188 limbs: 1.25 / 1.30 / 1.48 / 1.48 / 1.56x against 1.00 without; claude/plan/results.txt). The
+// pick costs 0.1-0.3 us a call (an offline table, P3, would make it O(1)).
+bool team_substitute(size_t an, size_t bn, core::pq16_shape s, bool linear, team_use tm, core::pq16_shape &u) noexcept {
+    if (tm.width < 2 || (tm.width < 4 && !linear) || core::pq16_team_splits(s, tm.width)) return false;
     u = core::pq16_team_shape(an, bn, tm.width);
-    return u.nfull != 0;
+    if (!u.nfull) return false;
+    return tm.width >= 4 || core::pq16::native_cost_of(u, an, bn) <= 1.3 * core::pq16::native_cost_of(s, an, bn);
 }
+
+// Below this total (an + bn limbs) a product stays on the caller even with a team: a fold's short mullo (k ~ 460-530
+// limbs: its products of ~1000) cost 4-8 % on the team at width 8 (Codex M2, codex/M2/README.md: one more region per
+// call); 1536 removes that (2543 limbs: 16.0 -> 13.4 us), 3072 loses where the mullo's products are 1250 x 1250
+// (9329 limbs: 34.7 -> 37.6 us; claude/plan/results.txt).
+constexpr size_t team_min_total = 1536;
 
 }  // namespace
 
 status mul_routed(frame &stack, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
                   const tuning &tu, team_use tm) noexcept {
+    if (an + bn < team_min_total) tm = {};
     const bool square = a == b && an == bn;
     if (an < bn) {
         std::swap(a, b);
@@ -131,13 +142,13 @@ status mul_routed(frame &stack, core::limb *r, const core::limb *a, size_t an, c
         return ok_status();
     case mul_tier::pq16: {
         if (!core::pq16_supported(s, an, bn)) return mul_ntt48(stack, r, a, an, b, bn, square);
-        mul_pq16_linear(stack, r, a, an, b, bn, team_substitute(an, bn, s, tm, u) ? u : s, tm);
+        mul_pq16_linear(stack, r, a, an, b, bn, team_substitute(an, bn, s, true, tm, u) ? u : s, tm);
         return ok_status();
     }
     case mul_tier::pq16_fold: {
         uint64_t lo = 0, hi = 0;
         if (!core::pq16_fold_range(s, lo, hi) || an + bn < lo || an + bn > hi) return mul_ntt48(stack, r, a, an, b, bn, square);
-        if (team_substitute(an, bn, s, tm, u)) {
+        if (team_substitute(an, bn, s, false, tm, u)) {
             mul_pq16_linear(stack, r, a, an, b, bn, u, tm);
             return ok_status();
         }

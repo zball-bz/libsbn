@@ -479,9 +479,12 @@ bool pq16_team_splits(pq16_shape s, unsigned width) noexcept {
 }
 
 pq16_shape pq16_team_shape(size_t an, size_t bn, unsigned width) noexcept {
-    // The wide-codec CT families of the W1 search (16-bit balanced; 17-19 unsigned and balanced; 20 balanced) at radix
-    // 1, 3, 5, 7: per family the smallest shape that holds the product, its branch doubled (twice at most) to a split;
-    // the cheapest by the W1 cost model.
+    // The wide-codec CT families of the W1 search that can split. Radix 3, 5, 7 split from branch 16384 (the classic
+    // plan, nfull >= 49152), where only 16-bit balanced digits are admitted, and 17-20-bit digits run to an + bn =
+    // 16384 only: up to that total radix 1 with 16-bit balanced, 17-19 unsigned and balanced, 20 balanced; above it
+    // 16-bit balanced at radix 1, 3, 5, 7. Per family the smallest shape that holds the product, its branch doubled
+    // (twice at most) to a split; the cheapest by the W1 cost model. (Every codec at every radix: 0.6-1 us a call, W2
+    // 3025 limbs +1 us; this set: picks unchanged.)
     using pq16::Family;
     pq16_shape best{};
     double lowest = INFINITY;
@@ -494,14 +497,16 @@ pq16_shape pq16_team_shape(size_t an, size_t bn, unsigned width) noexcept {
             return;
         }
     };
-    for (uint8_t m : {1, 3, 5, 7}) {
-        consider(Family{false, 16, m, pq16::v_large_ct});
-        for (uint8_t b : {17, 18, 19}) {
-            consider(Family{false, b, m, pq16::v_base});
-            consider(Family{false, b, m, pq16::v_bal_ct});
-        }
-        consider(Family{false, 20, m, pq16::v_bal_ct});
+    if (an + bn > 16384) {
+        for (uint8_t m : {1, 3, 5, 7}) consider(Family{false, 16, m, pq16::v_large_ct});
+        return best;
     }
+    consider(Family{false, 16, 1, pq16::v_large_ct});
+    for (uint8_t b : {17, 18, 19}) {
+        consider(Family{false, b, 1, pq16::v_base});
+        consider(Family{false, b, 1, pq16::v_bal_ct});
+    }
+    consider(Family{false, 20, 1, pq16::v_bal_ct});
     return best;
 }
 
