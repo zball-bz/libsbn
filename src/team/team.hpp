@@ -38,7 +38,8 @@ struct team_options {
                                   // team does not pin it; a caller sharing a worker's CPU makes every wait a yield)
     unsigned width = 1;           // 1 .. team_max_width
     size_t stack_bytes = 256u << 10;
-    uint32_t spin_ns = 2000;      // idle worker: poll this long ...
+    uint32_t spin_ns = 50000;     // idle worker: poll this long (a region after the caller computed 5-20 us: 290 ns at
+                                  // width 8 with 50 us, 440 ns with 2 us; teambench results-v2.txt) ...
     uint32_t park_us = 50000;     // ... then MWAITX (pause without it) for this long, then park (0: never park)
     team_barrier_kind barrier = team_barrier_kind::central;  // teambench v0: the steadiest at w2-w8 (36-47, 98-113, 177-180 ns)
 };

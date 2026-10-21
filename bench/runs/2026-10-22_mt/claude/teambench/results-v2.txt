@@ -1,0 +1,17 @@
+# teambench v2 (2026-10-22 ~05:45, library 31e65e3c27f2357d): wake after the controller computes through a gap (busy
+# rdtsc loop) instead of sleeping, at two idle spin lengths; pinrun.py 12,13,14,15,8,9,10,11. Then the default
+# spin_ns became 50 us (was 2 us). Also measured: the gather barrier with rank 0 polling all arrivals together
+# (wait_all): w8 196-212 ns against central 179-193 in the same run, so it was reverted.
+wake w= 8 back to back (spin)      last rank enters: median    150 ns, p90    190; region median    310 ns, p90    360 (n 400)
+wake w= 8 busy 5 us, spin 2 us     last rank enters: median    280 ns, p90    290; region median    440 ns, p90    450 (n 400)
+wake w= 8 busy 5 us, spin 50 us    last rank enters: median    110 ns, p90    190; region median    290 ns, p90    330 (n 400)
+wake w= 8 busy 20 us, spin 2 us    last rank enters: median    290 ns, p90    290; region median    440 ns, p90    450 (n 400)
+wake w= 8 busy 20 us, spin 50 us   last rank enters: median    110 ns, p90    180; region median    290 ns, p90    330 (n 400)
+wake w= 8 busy 100 us, spin 50 us  last rank enters: median    290 ns, p90    300; region median    440 ns, p90    460 (n 400)
+wake w= 8 gap 20 us (MWAITX)       last rank enters: median    360 ns, p90    390; region median    510 ns, p90    530 (n 400)
+wake w= 8 gap 200 us (MWAITX)      last rank enters: median    360 ns, p90    400; region median    490 ns, p90    530 (n 400)
+wake w= 8 gap 2 ms (MWAITX)        last rank enters: median    380 ns, p90    400; region median    530 ns, p90    550 (n 200)
+wake w= 8 gap 5 ms (parked)        last rank enters: median   6880 ns, p90   9850; region median   6930 ns, p90   9900 (n 100)
+barrier central       w= 8: median 193 ns, min 179 ns (20 x 1000)
+barrier gather        w= 8: median 212 ns, min 196 ns (20 x 1000)   (rank 0 polling together; reverted)
+barrier dissemination w= 8: median 184 ns, min 182 ns (20 x 1000)

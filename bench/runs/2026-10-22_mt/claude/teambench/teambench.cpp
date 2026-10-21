@@ -132,17 +132,26 @@ void wake(const std::vector<int> &cpus) {
         const char *name;
         uint32_t spin_ns, park_us, gap_us;
         int n;
-    } cs[] = {{"back to back (spin)", 2000, 50000, 0, 400},
-              {"gap 20 us (MWAITX)", 2000, 50000, 20, 400},
-              {"gap 200 us (MWAITX)", 2000, 50000, 200, 400},
-              {"gap 2 ms (MWAITX)", 2000, 50000, 2000, 200},
-              {"gap 5 ms (parked)", 2000, 1000, 5000, 100}};
+        bool busy;  // the controller computes through the gap (rdtsc loop) instead of sleeping
+    } cs[] = {{"back to back (spin)", 2000, 50000, 0, 400, false},
+              {"busy 5 us, spin 2 us", 2000, 50000, 5, 400, true},
+              {"busy 5 us, spin 50 us", 50000, 50000, 5, 400, true},
+              {"busy 20 us, spin 2 us", 2000, 50000, 20, 400, true},
+              {"busy 20 us, spin 50 us", 50000, 50000, 20, 400, true},
+              {"busy 100 us, spin 50 us", 50000, 50000, 100, 400, true},
+              {"gap 20 us (MWAITX)", 2000, 50000, 20, 400, false},
+              {"gap 200 us (MWAITX)", 2000, 50000, 200, 400, false},
+              {"gap 2 ms (MWAITX)", 2000, 50000, 2000, 200, false},
+              {"gap 5 ms (parked)", 2000, 1000, 5000, 100, false}};
     const unsigned w = unsigned(cpus.size());
     for (auto &c : cs) {
         made m(cpus, team_barrier_kind::gather, c.spin_ns, c.park_us);
         std::vector<double> last, whole;
         for (int i = 0; i < c.n + 5; ++i) {
-            if (c.gap_us) usleep(c.gap_us);
+            if (c.gap_us && c.busy) {
+                const uint64_t g0 = __rdtsc();
+                while (double(__rdtsc() - g0) < 1000.0 * c.gap_us * tsc_ns) _mm_pause();
+            } else if (c.gap_us) usleep(c.gap_us);
             const uint64_t t0 = __rdtsc();
             team_run(m.t, w, stamp_body, nullptr);
             const uint64_t t1 = __rdtsc();
@@ -152,7 +161,7 @@ void wake(const std::vector<int> &cpus) {
             last.push_back(double(mx - t0) / tsc_ns);
             whole.push_back(double(t1 - t0) / tsc_ns);
         }
-        std::printf("wake w=%2u %-22s last rank enters: median %6.0f ns, p90 %6.0f; region median %6.0f ns, p90 %6.0f (n %d)\n",
+        std::printf("wake w=%2u %-24s last rank enters: median %6.0f ns, p90 %6.0f; region median %6.0f ns, p90 %6.0f (n %d)\n",
                     w, c.name, median(last), pct(last, 0.9), median(whole), pct(whole, 0.9), c.n);
     }
 }
