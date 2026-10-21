@@ -612,25 +612,25 @@ static inline void pq16_plan_ensure(pq16_plan *pl,uint32_t branch,int odd_plan){
 // their buffers with fault-suppressed masked tails (no padded copy);
 // rem = valid limbs remaining at p.
 // ------------------------------------------------------------------
-// Tail windows (rem < 8) never address past the operand when that would cross
-// a page: a fault-suppressed masked load that touches an unmapped page costs a
-// microcode assist (~70-140 ns per operand stream measured 2026-09-09 with
-// guard-page buffers, 10-25 % of a 128-limb product). The window is then
-// rebuilt from the one or two 64-byte-aligned blocks that hold its limbs.
-// Mask each aligned load as well: a mapped cache line need not belong entirely
-// to the caller's operand (small heap objects have no readable padding).
-static inline sb_vec q_raw8(const uint64_t *p, int64_t rem){
-    if(rem <= 0) return sb_zero(); // do not send an all-zero masked load to an unreadable page
-    if(rem >= 8) return sb_load(p);
-    const uintptr_t addr = (uintptr_t)p;
-    if(((addr & 4095u) + 64u) <= 4096u) return sb_load(p, 0xFFu >> (8 - rem));   // stays inside its page
-    const uint64_t *block = (const uint64_t *)(addr & ~(uintptr_t)63);
-    const unsigned off = (unsigned)((addr & 63u) >> 3);
-    const unsigned lanes = (0xFFu >> (8 - rem)) << off;
-    const sb_vec lo = sb__fn(maskz_load_epi64)((__mmask8)lanes, (const void *)block);
-    const sb_vec hi = lanes >> 8 ? sb__fn(maskz_load_epi64)((__mmask8)(lanes >> 8), (const void *)(block + 8)) : lo;
-    const sb_vec idx = sb_add(sb_setr_64(0, 1, 2, 3, 4, 5, 6, 7), sb_set1_64(off));
-    return sb__fn(maskz_permutex2var_epi64)((__mmask8)(0xFFu >> (8 - rem)), lo, idx, hi);
+// Tail windows (rem < 8) never address past the operand: a fault-suppressed masked load that
+// touches an unmapped page costs a microcode assist (~70-140 ns per operand stream measured
+// 2026-09-09 with guard-page buffers, 10-25 % of a 128-limb product), and a mapped cache line
+// need not belong entirely to the caller's operand. They read a zero-padded copy (q_tail_init).
+// The operand's last partial window, zero padded: tail[k] = a[count - 8 + k] where that index is in
+// [0, count), else 0, and tail[8 .. 16) = 0. A window a[pos .. pos + 8) with 0 < rem = count - pos < 8
+// is then tail[8 - rem .. 16 - rem): one plain load, no masked or page-crossing load in the decode
+// loops (2026-10-21: the masked, page-checked tail was inlined into every decode loop, 534 copies in
+// the 32 vx_forward instances; moving it out of line as a call cost 4-7 % on the balanced codecs,
+// caller-saved zmm spills, bench/runs/2026-10-21_iosize).
+static inline void q_tail_init(uint64_t tail[16], const uint64_t *a, int64_t count){
+    for(int k = 0; k < 16; ++k){
+        const int64_t i = count - 8 + k;
+        tail[k] = k < 8 && i >= 0 ? a[i] : 0;
+    }
+}
+static inline sb_vec q_raw8(const uint64_t *p, int64_t rem, const uint64_t *tail){
+    if(rem <= 0) return sb_zero(); // a window wholly past the operand
+    return sb_load(rem >= 8 ? p : tail + (8 - rem));
 }
 // tail store of `rem` (< 8) limbs without addressing past them across a page boundary
 static inline void q_st_tail(uint64_t *p, sb_vec v, int64_t rem){
@@ -696,10 +696,12 @@ static void pq16_input_rng(double *data, const uint64_t *src, int64_t cnt,
     const double *twp = pl->tw22[__builtin_ctz(n)]
                         + (size_t)i0 * pq16_tw_step(twc);
     const sb_vec *IDX = pq16_dec_idx();
+    alignas(64) uint64_t tail[16];
+    q_tail_init(tail, src, cnt);
     for(uint32_t i = i0; i < i1; ++i){
         qcv a[4], b[4];
         for(int q = 0; q < 4; ++q){
-            q_dec2(&a[q], &b[q], q_raw8(s[q], r[q]), IDX);
+            q_dec2(&a[q], &b[q], q_raw8(s[q], r[q], tail), IDX);
             s[q] += 8; r[q] -= 8;
         }
         qcv w1a, w2a, w1b, w2b;
@@ -923,10 +925,12 @@ static inline void q_pfa_input_merge(double *data, const uint64_t *src,
         r[b]  = (uint32_t)(((uint64_t)b * n) % M);
     }
     const sb_vec *IDX = pq16_dec_idx();
+    alignas(64) uint64_t tail[16];
+    q_tail_init(tail, src, cnt);
     for(uint32_t i = 0; i < n / 16u; ++i){
         qcv t0[7], t1[7];
         for(uint32_t b = 0; b < M; ++b){
-            q_dec2(&t0[b], &t1[b], q_raw8(s[b], rm[b]), IDX);
+            q_dec2(&t0[b], &t1[b], q_raw8(s[b], rm[b], tail), IDX);
             s[b] += 8;
             rm[b] -= 8;
         }
@@ -971,11 +975,13 @@ static inline void q_pfa_input_tw(double *data, const uint64_t *src,
         p[b] = data + 2u * (size_t)n * b;
     }
     const sb_vec *IDX = pq16_dec_idx();
+    alignas(64) uint64_t tail[16];
+    q_tail_init(tail, src, cnt);
     const uint32_t sh8 = 8u % M, sh16 = 16u % M;
     for(uint32_t i = 0; i < n / 16u; ++i){
         qcv t0[7], t1[7], x[7], y[7];
         for(uint32_t rho = 0; rho < M; ++rho){
-            q_dec2(&t0[rho], &t1[rho], q_raw8(sp[rho], rm[rho]), IDX);
+            q_dec2(&t0[rho], &t1[rho], q_raw8(sp[rho], rm[rho], tail), IDX);
             sp[rho] += 8;
             rm[rho] -= 8;
         }
