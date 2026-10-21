@@ -198,3 +198,11 @@ Final radix 3-7 table against the serial product (`sweep-radix-4.txt`, table by 
 was a one-off), M5 81920 4.50 / 4.53, 163840 5.43 / 5.39, M7 114688 4.84 / 4.84, 229376 5.55 / 5.09. M1
 (`sweep-modes-4.txt`, W1 = the one-rank phases, within ~3 % of the serial product): 8192 2.48x / 2.37x, 16384 3.11 /
 2.98, 32768 4.75 / 4.24, 65536 5.40 / 5.41, 131072 6.36 / 6.18.
+
+## Radix 3-7 phase 3: split and a rejected fusion
+
+Profile-only split of phase 3 (M7 114688, one rank): the inverse stage 0 + radix-4 level of the chunks 40.2 us, the
+radix-M output + pack 64.8 us (the serial product: whole inverse 49.9 us, emit 60.7 us), so the rows overhead sits in
+the two strided levels. Fusing the inverse radix-4 level into the output (per eighth and 4 tiles: every branch's four
+quarters through the iterations into an L1 block, then the radix-M output of the 4 quarters) cut those levels to
+22.2 us but raised the output to 95.4 us; W8 83 -> 89.9 us (M7 114688), 113 -> 116.9 us (M3 196608). Reverted.
