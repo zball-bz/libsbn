@@ -1,0 +1,107 @@
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun mul-v4-mt-1022a: W1 (w1): modes fresh, 446 cases, x (1,)..(131072,), estimated timed work 4.1 s; W8 (w8): modes fresh-w8, 226 cases, x (1024,)..(131072,), estimated timed work 2.9 s; W4 (w4): modes fresh-w4, 226 cases, x (1024,)..(131072,), estimated timed work 2.9 s; W2 (w2): modes fresh-w2, 226 cases, x (1024,)..(131072,), estimated timed work 2.9 s
+method budget mul-v4-service: 0 s of 120 s used by earlier specs; this spec may use 120 s (spec 120 s)
+clock pinned at pin 4.55 GHz (cpus 3,19): harness perfrun-v3
+run 42431a54-26dd-4ecd-9791-5cc92af44c8d: W1 on cpu 3; files /home/dev/.local/share/bh/runs/42431a54-26dd-4ecd-9791-5cc92af44c8d
+view http://dev-nucboxevox2:8711/#run=42431a54-26dd-4ecd-9791-5cc92af44c8d
+query: 446 cases, 446 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/21 exit 0 wall 0.56 s (est 0.6, calib 1.00) T 37.0 -> 57.25 C wait 0 s points 64 timed 64
+p2/21 exit 0 wall 0.56 s (est 0.6, calib 1.00) T 57.25 -> 69.625 C wait 0 s points 64 timed 64
+bh: cooling, 69.5 C > 58
+p3/21 exit 0 wall 0.57 s (est 0.6, calib 1.00) T 47.625 -> 63.5 C wait 2 s points 64 timed 64
+bh: cooling, 63.5 C > 58
+p4/21 exit 0 wall 0.58 s (est 0.6, calib 1.00) T 45.25 -> 62.125 C wait 2 s points 64 timed 64
+bh: cooling, 62.1 C > 58
+p5/21 exit 0 wall 0.59 s (est 0.6, calib 1.00) T 44.75 -> 62.125 C wait 2 s points 64 timed 64
+bh: cooling, 62.1 C > 58
+p6/21 exit 0 wall 0.57 s (est 0.6, calib 1.00) T 45.0 -> 62.125 C wait 2 s points 63 timed 63
+bh: cooling, 62.1 C > 58
+p7/21 exit 0 wall 0.54 s (est 0.5, calib 1.00) T 44.75 -> 61.375 C wait 2 s points 63 timed 63
+bh: cooling, 61.4 C > 58
+p8/21 exit 0 wall 0.55 s (est 0.6, calib 1.00) T 44.375 -> 61.125 C wait 2 s points 64 timed 64
+bh: cooling, 61.1 C > 58
+p9/21 exit 0 wall 0.57 s (est 0.6, calib 1.00) T 44.25 -> 61.375 C wait 2 s points 64 timed 64
+bh: cooling, 61.5 C > 58
+p10/21 exit 0 wall 0.57 s (est 0.6, calib 1.00) T 44.375 -> 61.375 C wait 2 s points 64 timed 64
+bh: cooling, 61.5 C > 58
+p11/21 exit 0 wall 0.58 s (est 0.6, calib 1.00) T 44.375 -> 61.5 C wait 2 s points 64 timed 64
+bh: cooling, 61.5 C > 58
+p12/21 exit 0 wall 0.59 s (est 0.6, calib 1.00) T 44.25 -> 61.625 C wait 2 s points 64 timed 64
+bh: cooling, 61.6 C > 58
+p13/21 exit 0 wall 0.57 s (est 0.6, calib 1.00) T 44.125 -> 61.25 C wait 2 s points 63 timed 63
+bh: cooling, 61.2 C > 58
+p14/21 exit 0 wall 0.54 s (est 0.5, calib 1.00) T 44.125 -> 60.5 C wait 2 s points 63 timed 63
+bh: cooling, 60.6 C > 58
+p15/21 exit 0 wall 0.55 s (est 0.6, calib 1.00) T 43.75 -> 60.625 C wait 2 s points 64 timed 64
+bh: cooling, 60.6 C > 58
+p16/21 exit 0 wall 0.56 s (est 0.6, calib 1.00) T 43.75 -> 60.75 C wait 2 s points 64 timed 64
+bh: cooling, 60.9 C > 58
+p17/21 exit 0 wall 0.57 s (est 0.6, calib 1.00) T 43.875 -> 60.875 C wait 2 s points 64 timed 64
+bh: cooling, 60.9 C > 58
+p18/21 exit 0 wall 0.57 s (est 0.6, calib 1.00) T 44.0 -> 60.875 C wait 2 s points 64 timed 64
+bh: cooling, 60.9 C > 58
+p19/21 exit 0 wall 0.59 s (est 0.6, calib 1.00) T 44.0 -> 61.375 C wait 2 s points 64 timed 64
+bh: cooling, 61.4 C > 58
+p20/21 exit 0 wall 0.57 s (est 0.6, calib 1.00) T 44.0 -> 61.0 C wait 2 s points 63 timed 63
+bh: cooling, 61.1 C > 58
+p21/21 exit 0 wall 0.54 s (est 0.5, calib 1.00) T 43.75 -> 60.25 C wait 2 s points 63 timed 63
+p0 final: 0 skip records (+0 not run); 22 process files uploaded
+run 42431a54-26dd-4ecd-9791-5cc92af44c8d done in 52.3 s; view http://dev-nucboxevox2:8711/#run=42431a54-26dd-4ecd-9791-5cc92af44c8d
+clock pinned at pin 4.55 GHz (cpus 8-15,24-31): harness perfrun-v3
+run 404b41d6-5113-40d3-8ac5-a7b0f5b6a5ed: W8 on cpu 12,13,14,15,8,9,10,11; files /home/dev/.local/share/bh/runs/404b41d6-5113-40d3-8ac5-a7b0f5b6a5ed
+view http://dev-nucboxevox2:8711/#run=404b41d6-5113-40d3-8ac5-a7b0f5b6a5ed
+query: 226 cases, 226 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+bh: cooling, 61.4 C > 58
+p1/12 exit 0 wall 0.73 s (est 0.8, calib 1.00) T 43.0 -> 59.0 C wait 2 s points 57 timed 57
+bh: cooling, 59.2 C > 58
+p2/12 exit 0 wall 0.68 s (est 0.7, calib 1.00) T 45.75 -> 51.5 C wait 8 s points 57 timed 57
+p3/12 exit 0 wall 0.66 s (est 0.7, calib 1.00) T 50.0 -> 54.25 C wait 0 s points 56 timed 56
+p4/12 exit 0 wall 0.69 s (est 0.7, calib 1.00) T 52.5 -> 55.5 C wait 0 s points 56 timed 56
+p5/12 exit 0 wall 0.71 s (est 0.8, calib 1.00) T 53.75 -> 56.375 C wait 0 s points 57 timed 57
+p6/12 exit 0 wall 0.68 s (est 0.7, calib 1.00) T 54.5 -> 57.0 C wait 0 s points 57 timed 57
+p7/12 exit 0 wall 0.65 s (est 0.7, calib 1.00) T 55.0 -> 57.125 C wait 0 s points 56 timed 56
+p8/12 exit 0 wall 0.68 s (est 0.7, calib 1.00) T 55.25 -> 57.25 C wait 0 s points 56 timed 56
+p9/12 exit 0 wall 0.70 s (est 0.8, calib 1.00) T 55.25 -> 57.5 C wait 0 s points 57 timed 57
+p10/12 exit 0 wall 0.68 s (est 0.7, calib 1.00) T 55.375 -> 57.625 C wait 0 s points 57 timed 57
+p11/12 exit 0 wall 0.65 s (est 0.7, calib 1.00) T 55.625 -> 57.75 C wait 0 s points 56 timed 56
+p12/12 exit 0 wall 0.68 s (est 0.7, calib 1.00) T 55.75 -> 57.625 C wait 0 s points 56 timed 56
+p0 final: 0 skip records (+0 not run); 13 process files uploaded
+run 404b41d6-5113-40d3-8ac5-a7b0f5b6a5ed done in 75.3 s; view http://dev-nucboxevox2:8711/#run=404b41d6-5113-40d3-8ac5-a7b0f5b6a5ed
+clock pinned at pin 4.55 GHz (cpus 12-15,28-31): harness perfrun-v3
+run dbfda499-55fb-48b0-b8ec-6d3ab022b5e6: W4 on cpu 12,13,14,15; files /home/dev/.local/share/bh/runs/dbfda499-55fb-48b0-b8ec-6d3ab022b5e6
+view http://dev-nucboxevox2:8711/#run=dbfda499-55fb-48b0-b8ec-6d3ab022b5e6
+query: 226 cases, 226 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+bh: cooling, 61.5 C > 58
+p1/12 exit 0 wall 0.71 s (est 0.8, calib 1.00) T 43.625 -> 53.375 C wait 2 s points 57 timed 57
+p2/12 exit 0 wall 0.67 s (est 0.7, calib 1.00) T 51.75 -> 57.5 C wait 0 s points 57 timed 57
+p3/12 exit 0 wall 0.65 s (est 0.7, calib 1.00) T 55.5 -> 59.375 C wait 0 s points 56 timed 56
+bh: cooling, 59.4 C > 58
+p4/12 exit 0 wall 0.68 s (est 0.7, calib 1.00) T 50.375 -> 56.5 C wait 8 s points 56 timed 56
+p5/12 exit 0 wall 0.71 s (est 0.8, calib 1.00) T 54.625 -> 59.25 C wait 0 s points 57 timed 57
+bh: cooling, 59.2 C > 58
+p6/12 exit 0 wall 0.68 s (est 0.7, calib 1.00) T 42.875 -> 52.75 C wait 2 s points 57 timed 57
+p7/12 exit 0 wall 0.65 s (est 0.7, calib 1.00) T 51.25 -> 57.25 C wait 0 s points 56 timed 56
+p8/12 exit 0 wall 0.68 s (est 0.7, calib 1.00) T 55.25 -> 59.375 C wait 0 s points 56 timed 56
+bh: cooling, 59.2 C > 58
+p9/12 exit 0 wall 0.71 s (est 0.8, calib 1.00) T 42.875 -> 53.125 C wait 2 s points 57 timed 57
+p10/12 exit 0 wall 0.68 s (est 0.7, calib 1.00) T 51.5 -> 57.5 C wait 0 s points 57 timed 57
+p11/12 exit 0 wall 0.66 s (est 0.7, calib 1.00) T 55.5 -> 59.5 C wait 0 s points 56 timed 56
+bh: cooling, 59.5 C > 58
+p12/12 exit 0 wall 0.68 s (est 0.7, calib 1.00) T 43.5 -> 53.125 C wait 2 s points 56 timed 56
+p0 final: 0 skip records (+0 not run); 13 process files uploaded
+run dbfda499-55fb-48b0-b8ec-6d3ab022b5e6 done in 104.1 s; view http://dev-nucboxevox2:8711/#run=dbfda499-55fb-48b0-b8ec-6d3ab022b5e6
+clock pinned at pin 4.55 GHz (cpus 12-13,28-29): harness perfrun-v3
+run 9f56d9c2-fab1-4d73-8cb2-35cc6111953b: W2 on cpu 12,13; files /home/dev/.local/share/bh/runs/9f56d9c2-fab1-4d73-8cb2-35cc6111953b
+view http://dev-nucboxevox2:8711/#run=9f56d9c2-fab1-4d73-8cb2-35cc6111953b
+query: 226 cases, 226 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+bh: cooling, 61.0 C > 58
+p1/12 exit 0 wall 0.72 s (est 0.8, calib 1.00) T 48.875 -> 64.125 C wait 2 s points 57 timed 57
+bh: cooling, 64.2 C > 58
+p2/12 exit 0 wall 0.68 s (est 0.7, calib 1.00) T 45.5 -> 53.875 C wait 8 s points 57 timed 57
+p0 final: 0 skip records (+112 not run); 3 process files uploaded
+run 9f56d9c2-fab1-4d73-8cb2-35cc6111953b done in 118.1 s; view http://dev-nucboxevox2:8711/#run=9f56d9c2-fab1-4d73-8cb2-35cc6111953b
+exit 0
