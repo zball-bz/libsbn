@@ -187,18 +187,22 @@ static inline uint64_t vx_bias_m(unsigned bits,unsigned nfull){
 // which can be the next front). Carries ripple through r then the tail; with S
 // the (tiny, unbiased) value front F+1 holds, front F's carry is exactly m-S,
 // so after rippling it into front F+1's staged limbs those must read m; front
-// F's own limbs past the product must be zero; later fronts silent.
-static inline bool vx_close_signed(const vx_target &t,q_chain *ch,unsigned fronts,size_t limbs_front,unsigned F,uint64_t m){
-    const size_t end_F=size_t(F+1)*limbs_front;const bool next=F+1<fronts;
+// F's own limbs past the product must be zero; later fronts silent. tail_zero: the
+// caller already found front F's limbs past the product zero (the team's ranks, each
+// its own segments; core/pq16/mt.hpp), so they are scanned again only if a carry
+// below reaches them.
+static inline bool vx_close_signed(const vx_target &t,q_chain *ch,unsigned fronts,size_t limbs_front,unsigned F,uint64_t m,bool tail_zero=false){
+    const size_t end_F=size_t(F+1)*limbs_front;const bool next=F+1<fronts;bool touched=false;
     auto trailing=[&](unsigned f){uint64_t hi7;memcpy(&hi7,(const char *)&ch[f].prev_hi+56,8);return (unsigned __int128)hi7+ch[f].cin;};
     auto ripple=[&](unsigned __int128 c,size_t from){   // add c at limb `from`, through r then the staged tail; returns what survives
         uint64_t *q=t.r+from,*qe=t.r+t.size;if(from<t.size){while(c&&q<qe){c+=*q;*q++=uint64_t(c);c>>=64;}from=t.size;}
         if(from<t.tail_base)return c;
         uint64_t *p=t.tail+(from-t.tail_base),*pe=t.tail+(t.tail_end-t.tail_base);
+        touched|=c!=0&&from<end_F;
         while(c&&p<pe){c+=*p;*p++=uint64_t(c);c>>=64;}return c;};
     unsigned __int128 acc=0;   // carries past the end of the last front (all-bias fronts end one short of m and pass 1 on)
     for(unsigned f=0;f<F;++f)acc+=ripple(trailing(f),size_t(f+1)*limbs_front);
-    for(size_t i=t.size;i<end_F;++i)if(t.tail[i-t.tail_base])return false;   // front F past the product: zero
+    if(!tail_zero||touched)for(size_t i=t.size;i<end_F;++i)if(t.tail[i-t.tail_base])return false;   // front F past the product: zero
     if(next){
         if(acc||ripple(trailing(F),end_F))return false;   // nothing may pass the 16-limb spill window
         if(t.tail[end_F-t.tail_base]!=m)return false;
@@ -271,8 +275,8 @@ template<unsigned B,bool S>struct vx_fronts {
     }
     sb_vec rc(unsigned f)const{return S&&f<=F?rc_biased:rc_plain;}
     void init(q_chain &c0)const{if constexpr(S){c0.prev_hi=sb_set1_64(0);uint64_t v=m;memcpy((char *)&c0.prev_hi+56,&v,8);}}
-    bool close(q_chain *ch,unsigned fronts,size_t limbs_front)const{
-        if constexpr(S)return vx_close_signed(target,ch,fronts,limbs_front,F,m);
+    bool close(q_chain *ch,unsigned fronts,size_t limbs_front,bool tail_zero=false)const{
+        if constexpr(S)return vx_close_signed(target,ch,fronts,limbs_front,F,m,tail_zero);
         else return q_chains_close(target.r,int64_t(target.size),ch,fronts,limbs_front)!=0;
     }
 };
