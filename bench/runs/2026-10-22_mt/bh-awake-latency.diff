@@ -1,28 +1,28 @@
 --- /tmp/claude-1000/-home-dev-bigint-libsbn-v3-u52/fb056836-322c-4d49-ad98-05a81dc42c9b/scratchpad/bh-backup/freqpin.py.20261022-031304	2026-10-21 13:57:05.209120251 +1100
-+++ bh/freqpin.py	2026-10-22 03:13:26.762643236 +1100
-@@ -9,7 +9,12 @@
++++ bh/freqpin.py	2026-10-22 03:16:50.394897317 +1100
+@@ -9,7 +9,14 @@
  and both threads of a core (a core follows the higher request of its two threads); the delivered clock is about
  0.99 x the request. `fans` (optional): the EC fans are held at fan_level (0-5) meanwhile. restore() sets the free
  limits and the fans' auto mode again: the configured free values, not the ones found, so a pin left behind by a killed
 -run is cleared too. Group write on the files comes from the host's cpufreq-perms / ec-su-axb35-perms services."""
 +run is cleared too. Group write on the files comes from the host's cpufreq-perms / ec-su-axb35-perms services.
 +
-+`awake_states` (optional, e.g. ["C3"]; 2026-10-22, libsbn_v4 bench/runs/2026-10-22_mt/CCD.md): while pinned, these
-+cpuidle states are disabled on every CPU that shares an L3 with the set (its CCD, SMT siblings included). When all
-+cores of a CCD sit in C3 the whole CCD sleeps, and the next load starts at ~4.2 GHz and ramps ~0.4 GHz/s to the pin;
-+a CCD with one core in C1 does not. restore() enables them again (disable = 0, likewise not the value found)."""
++`awake_latency_us` (optional, e.g. 100; 2026-10-22, libsbn_v4 bench/runs/2026-10-22_mt/CCD.md): while pinned, every
++CPU that shares an L3 with the set (its CCD, SMT siblings included) gets this per-CPU PM QoS resume latency
++(power/pm_qos_resume_latency_us), so the cpuidle governor does not pick deeper states (C3: exit 350 us). When all cores
++of a CCD sit in C3 the whole CCD sleeps, and the next load starts at ~4.2 GHz and ramps ~0.4 GHz/s to the pin; a CCD
++with one core in C1 does not. restore() writes 0 (no constraint, likewise not the value found). The cpuidle
++state*/disable files would be the direct switch, but the kernel requires CAP_SYS_ADMIN for them besides the file mode."""
  import os
  import time
  
-@@ -42,6 +47,23 @@
+@@ -42,6 +49,17 @@
          self.fans = conf.get('fans')
          self.level = conf.get('fan_level')
          self.applied = False
-+        # awake_states: the cpuidle disable files of those states on the set's L3 domains (a missing cache entry: the
-+        # set itself)
-+        self.awake_cpus, self.awake = [], []
-+        states = conf.get('awake_states') or []
-+        if states:
++        # awake_latency_us: the resume latency files of the set's L3 domains (a missing cache entry: the set itself)
++        self.awake_us, self.awake_cpus, self.awake = conf.get('awake_latency_us'), [], []
++        if self.awake_us:
 +            dom = set(self.cpus)
 +            for c in self.cpus:
 +                try:
@@ -30,24 +30,20 @@
 +                except OSError:
 +                    pass
 +            self.awake_cpus = sorted(dom)
-+            for c in self.awake_cpus:
-+                base = '%s/cpu%d/cpuidle' % (self.cpu, c)
-+                for s in sorted(os.listdir(base)):
-+                    if _rd('%s/%s/name' % (base, s)) in states:
-+                        self.awake.append('%s/%s/disable' % (base, s))
++            self.awake = ['%s/cpu%d/power/pm_qos_resume_latency_us' % (self.cpu, c) for c in self.awake_cpus]
  
      def label(self):
          """the measurement condition (a part of bh's condition id): the pinned clock"""
-@@ -68,6 +90,8 @@
+@@ -68,6 +86,8 @@
                  if time.monotonic() - t > 1.0:
                      raise RuntimeError('freq_pin: cpu%d limits read back %s, not %d' % (c, got, self.khz))
                  time.sleep(0.002)
 +        for p in self.awake:
-+            _wr(p, 1)
++            _wr(p, int(self.awake_us))
          if self.fans and self.level is not None:
              for f in ('fan1', 'fan2'):
                  _wr('%s/%s/mode' % (self.fans, f), 'fixed')
-@@ -75,8 +99,11 @@
+@@ -75,8 +95,11 @@
          return self.info()
  
      def info(self):
@@ -56,12 +52,12 @@
 +        i = {'khz': self.khz, 'cpus': hostinfo.fmt(self.cpus), 'fan_level': self.level if self.fans else None,
 +             'mode': 'amd-pstate passive, min = max'}
 +        if self.awake:
-+            i['awake'] = {'states': list(self.conf['awake_states']), 'cpus': hostinfo.fmt(self.awake_cpus)}
++            i['awake'] = {'resume_latency_us': int(self.awake_us), 'cpus': hostinfo.fmt(self.awake_cpus)}
 +        return i
  
      def restore(self):
          if not self.applied:
-@@ -91,6 +118,11 @@
+@@ -91,6 +114,11 @@
                      _wr('%s/%s' % (d, name), v)
                  except RuntimeError as e:
                      errors.append(str(e))
@@ -74,36 +70,33 @@
              for f in ('fan1', 'fan2'):
                  try:
 --- /tmp/claude-1000/-home-dev-bigint-libsbn-v3-u52/fb056836-322c-4d49-ad98-05a81dc42c9b/scratchpad/bh-backup/test_runner.py.20261022-031304	2026-10-22 01:50:56.392076808 +1100
-+++ tests/test_runner.py	2026-10-22 03:13:26.792641948 +1100
-@@ -621,6 +621,33 @@
++++ tests/test_runner.py	2026-10-22 03:16:50.428895857 +1100
+@@ -621,6 +621,30 @@
          m = freqpin.Pin(self.conf, [0, 1])
          self.assertEqual((m.cpus, m.label()), ([0, 1, 4, 5], 'pin 4.55 GHz'))
  
-+    def test_awake_states(self):
-+        """awake_states: the named cpuidle states are disabled on the set's L3 domain while pinned, enabled after."""
++    def test_awake_latency(self):
++        """awake_latency_us: the set's L3 domain gets that resume latency while pinned, 0 (no constraint) after."""
 +        from bh import freqpin
 +        cpu = os.path.join(self.tmp, 'devices/system/cpu')
 +        for c in range(8):  # two L3 domains: cores 0,1 (threads 0,1,4,5) and cores 2,3 (threads 2,3,6,7)
 +            d = os.path.join(cpu, 'cpu%d' % c)
 +            os.makedirs(os.path.join(d, 'cache/index3'))
++            os.makedirs(os.path.join(d, 'power'))
 +            with open(os.path.join(d, 'cache/index3/shared_cpu_list'), 'w') as f:
 +                f.write('0-1,4-5\n' if c % 4 < 2 else '2-3,6-7\n')
-+            for k, name in enumerate(('POLL', 'C1', 'C2', 'C3')):
-+                os.makedirs(os.path.join(d, 'cpuidle/state%d' % k))
-+                for n, v in (('name', name), ('disable', '0')):
-+                    with open(os.path.join(d, 'cpuidle/state%d' % k, n), 'w') as f:
-+                        f.write(v + '\n')
++            with open(os.path.join(d, 'power/pm_qos_resume_latency_us'), 'w') as f:
++                f.write('0\n')
 +
-+        def disabled(c, k):
-+            with open(os.path.join(cpu, 'cpu%d/cpuidle/state%d/disable' % (c, k))) as f:
++        def lat(c):
++            with open(os.path.join(cpu, 'cpu%d/power/pm_qos_resume_latency_us' % c)) as f:
 +                return int(f.read())
-+        p = freqpin.Pin(dict(self.conf, awake_states=['C3']), [1])
++        p = freqpin.Pin(dict(self.conf, awake_latency_us=100), [1])
 +        self.assertEqual((p.cpus, p.awake_cpus, len(p.awake)), ([1, 5], [0, 1, 4, 5], 4))
-+        self.assertEqual(p.apply()['awake'], {'states': ['C3'], 'cpus': '0-1,4-5'})
-+        self.assertEqual([disabled(c, 3) for c in range(8)], [1, 1, 0, 0, 1, 1, 0, 0])
-+        self.assertEqual([disabled(c, 2) for c in range(8)], [0] * 8)  # C2 untouched
++        self.assertEqual(p.apply()['awake'], {'resume_latency_us': 100, 'cpus': '0-1,4-5'})
++        self.assertEqual([lat(c) for c in range(8)], [100, 100, 0, 0, 100, 100, 0, 0])
 +        p.restore()
-+        self.assertEqual([disabled(c, 3) for c in range(8)], [0] * 8)
++        self.assertEqual([lat(c) for c in range(8)], [0] * 8)
 +        self.assertNotIn('awake', freqpin.Pin(self.conf, [1]).info())  # not configured: nothing written
 +
      def test_active_mode_refused(self):
