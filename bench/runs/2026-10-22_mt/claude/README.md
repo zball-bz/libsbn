@@ -213,3 +213,35 @@ The gate's teams stop at its 4 CPUs (W2, W4). `verify/mtverify.cpp` runs every s
 radix 3/5/7 classic; mul, sqr, an unequal pair, the minus ring; random and all-ones operands) at W2, W4 and W8 on
 CCD1 against mul_pq16 / mul_pq16_cyclic (library 709f270, archive 4057e6bce9690100): 351 team products and 234 team
 rings, 0 mismatches (`pinrun.py --cpus 12,13,14,15,8,9,10,11 -- mtverify 12,13,14,15,8,9,10,11 3`).
+
+## Team runtime v3 (mt 7444cf1, `teambench/results-v3.txt`)
+
+Codex M1 found the extra FUTEX_WAKE calls when idle parked ranks exist; looking there turned up a false share. The
+controller's region counter (`team::epoch`) shared its line with spin_ticks / park_ticks / mwaitx / barrier_kind,
+which every waiting worker rereads in its loop and every rank reads in every barrier: each `++epoch` sent the line to
+all of them again. Its own line: empty region w8 215 -> 126 ns (w4 144 -> 96, w2 120 -> 90), a region after 5-20 us
+of caller work 290 -> 200 ns. Placement mattered: a line inserted ahead of the flags moved every flag by 64 bytes and
+the central barrier w8 went 180 -> 240 ns (central_arrive left its 128-byte pair with mail[0] for the parked line);
+epoch at the class end: hot 135-141 ns; kept: parked mask + futex word on the read-mostly first line (written only
+when a worker parks or is woken), epoch on the second line, every flag at its old offset (hot 126, central 184).
+
+Parked workers now wait on one futex word with their rank's bit; a region wakes only its parked ranks with one
+FUTEX_WAKE_BITSET (old: one FUTEX_WAKE per rank whenever any worker was parked). Parked w8: 5.7-6.0 -> 5.4-5.6 us
+(the rest is the CPUs' own wake under QoS 100 us, C2 allowed). `team_wake(t, w)` starts that wake ahead: >= 5 us
+ahead, the region is 460 ns. Half-width regions with the other half parked: 310 vs 330 ns (the old extra calls
+overlapped the workers' own wake in an empty region).
+
+## Plan-layer prototype (branch mt-plan, `plan/results.txt`)
+
+`plan::mul_team` threads `team_use{team, width}` through mul_routed, mul_folded, mullo and mullo_by. First cut
+(f27dc22 before the substitution): the fold band rose only where the mullo's product had a split; `planteam lo` showed
+the mullo's top product routed to PFA / 16-bit unsigned shapes (65536: k 16384 full product on N65536 r1 b16u;
+68438: N98304 r3 b16u), serial at any width. Substitution (from width 4): a route whose W1 shape has no split takes a
+splitting shape. f27dc22 took the smallest 16-bit balanced CT, which doubles the shape at powers of two (only 16u
+holds 2^k limbs); 4548c58 prices every wide-codec CT family (16 bal; 17-19 u and bal; 20 bal; radix 1/3/5/7; branch
+doubled at most twice to a split) by native_cost: 2048 -> N8192 b17u, 4096 -> N16384 b17u, 8192 -> N32768 b17.
+Diagnostic W8 (f27dc22): fold band 25268-71468 4.2-4.6x (M1 driver composition 1.97-3.3x), powers of two 1.5-3.4x.
+
+The classic engine still carries v3's `_w` team paths (sbn_parallel_for / sbn_run_tasks, stubbed serial in v4):
+per-stage fork/join, serial input for PFA, serial final inverse stage + emit, 4-8 chunk tasks at n 16384. Not wired:
+at W8 it would cap near 3x and the CT substitutes already reach that.
