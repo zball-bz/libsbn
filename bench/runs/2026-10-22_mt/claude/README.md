@@ -157,3 +157,16 @@ Final (`mtmul/sweep-radix-2.txt`), W8 speedup over the serial product: M3 N 4915
 4.78 / 4.69, 196608 5.97 / 5.98; M5 81920 4.53 / 4.27, 163840 5.18 / 4.96; M7 114688 4.80 / 4.52, 229376 5.39 / 5.32.
 (M3 49152 W2 read 106.4 us here against 95.8-96.1 in the staged sweep, same code path: run-to-run spread at W2 to be
 checked with ab.py.)
+
+## Segments packed straight into the product
+
+A segment that lies wholly inside the product is packed into it directly (its summary read from there); only the
+segments that reach past the product (the tail window) go through the logical limbs and the store. W8, before ->
+after (`sweep-modes-3.txt`, `sweep-radix-3.txt` against `-2`): M1 mul 8192 8.7 -> 8.6, 16384 13.5 -> 13.3, 32768
+21.6 -> 21.4, 65536 37.7 -> 37.1, 131072 68.9 -> 68.0 us; sqr 6.7 -> 6.5, 10.0, 15.7 -> 15.1, 27.0 -> 26.0, 50.0 ->
+48.8; radix 3/5/7 between -10 % (M3 98304 sqr) and +4 % (M7 229376 sqr), mostly within the +-2-4 % spread of
+single passes. Kept: less memory traffic, same code paths otherwise.
+
+Fixed costs at small n (N 8192 W8, 8.6 us; W1 19.5 = ideal 2.4): fork 0.2, per phase work 2.0-2.2 us against 0.5-1.3
+ideal (32 segments of 32 points per rank in phase 3; 1 KiB runs in phase 0), barrier waits ~1.2, repairs 0.45, join
+0.15.

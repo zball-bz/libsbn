@@ -274,23 +274,34 @@ static inline void vx_mt_put(const vx_target &t, size_t pos, uint64_t v) {
     if (pos < t.size) t.r[pos] = v;
     else if (t.tail && pos >= t.tail_base && pos < t.tail_end) t.tail[pos - t.tail_base] = v;
 }
-// After rank `rank` packed every run: summarize each run (the segment), keep its transfer, store its provisional
-// limbs (the product, the tail window), keep the chain of each front's last run (rank T - 1).
+// Where rank `rank` packs the segment of front f, run `run`: straight into the product when all of it lies there,
+// else into its logical limbs (stored by vx_mt_rows_store).
+template <unsigned B, bool S> static uint64_t *vx_mt_seg_target(const vx_mt<B, S> &c, unsigned rank, unsigned f,
+                                                                unsigned run, size_t limbs_front, size_t size) {
+    const size_t seg_limbs = size_t(8 * c.L) * B / 32;
+    const size_t start = f * limbs_front + (vx_mt_run_point(c, run) + 8 * size_t(c.L) * rank) * B / 32;
+    if (start + seg_limbs <= size) return c.r + start;
+    return c.logical + size_t(rank) * c.logical_rank + (size_t(f) * c.R + run) * seg_limbs;
+}
+// After rank `rank` packed every run: summarize each run (the segment), keep its transfer, store the provisional limbs
+// of a segment packed into its logical limbs (the product, the tail window), keep the chain of each front's last run
+// (rank T - 1).
 template <unsigned B, bool S> static void vx_mt_rows_store(vx_mt<B, S> &c, unsigned rank, unsigned T,
                                                           const vx_fronts<B, S> &fr) {
     const auto g = vx_mt_fronts(c);
     const size_t seg_limbs = size_t(8 * c.L) * B / 32, base = size_t(rank) * c.F * c.R;
-    const uint64_t *lg = c.logical + size_t(rank) * c.logical_rank;
     for (unsigned f = 0; f < c.F; ++f)
         for (unsigned run = 0; run < c.R; ++run) {
             const size_t i = f * c.R + run;
-            const uint64_t *p = lg + i * seg_limbs;
+            const uint64_t *p = vx_mt_seg_target(c, rank, f, run, g.limbs_front, g.size);
             c.segs[base + i] = segcarry::summarize(p, seg_limbs, vx_mt_trailing(c.chains[base + i]));
             c.tr[base + i] = c.segs[base + i].carry;
             const size_t start = f * g.limbs_front + (vx_mt_run_point(c, run) + 8 * size_t(c.L) * rank) * B / 32;
-            const size_t direct = start < g.size ? std::min(seg_limbs, g.size - start) : 0;
-            std::memcpy(c.r + start, p, 8 * direct);
-            for (size_t k = direct; k < seg_limbs; ++k) vx_mt_put(fr.target, start + k, p[k]);
+            if (p != c.r + start) {
+                const size_t direct = start < g.size ? std::min(seg_limbs, g.size - start) : 0;
+                std::memcpy(c.r + start, p, 8 * direct);
+                for (size_t k = direct; k < seg_limbs; ++k) vx_mt_put(fr.target, start + k, p[k]);
+            }
             if (rank == T - 1 && run == c.R - 1) c.last[f] = c.chains[base + i];
         }
 }
@@ -303,7 +314,6 @@ template <unsigned B, bool S> static void vx_mt_rows_inverse_emit(vx_mt<B, S> &c
     vx_fronts<B, S> fr(c.r, g.size, c.tail, 4, g.limbs_front, g.terms);
     const unsigned eighth = c.n / 32, t0 = c.L * rank, t1 = t0 + c.L, C = c.C;
     const size_t seg_limbs = size_t(8 * c.L) * B / 32;
-    uint64_t *lg = c.logical + size_t(rank) * c.logical_rank;
     const uint32_t len = c.sh.len[0];
     const double *tw = c.pl->tw8[__builtin_ctz(len)];
     const int twc = pq16_twc(len);
@@ -326,7 +336,7 @@ template <unsigned B, bool S> static void vx_mt_rows_inverse_emit(vx_mt<B, S> &c
                                          vx_mt_stg(c, rank, c.A, 2, e, tc, 0), vx_mt_stg(c, rank, c.A, 3, e, tc, 0)};
             vx_r22_out_at(stage, qp, e * eighth + 8 * tc, 8 * C, c.n, *c.pl);
             for (unsigned f = 0; f < 4; ++f) {
-                zf.target = {lg + size_t(f * 8 + e) * seg_limbs, seg_limbs, nullptr, 0, 0};
+                zf.target = {vx_mt_seg_target(c, rank, f, e, g.limbs_front, g.size), seg_limbs, nullptr, 0, 0};
                 vx_pack_seg<B, S>(zf, ch[f * 8 + e], f, stage + f * (vx_seg / 8), 8 * (tc - t0), 8 * C);
             }
         }
@@ -341,7 +351,6 @@ template <unsigned M, unsigned B, bool S> static void vx_mt_rows_inverse_emit_m(
     vx_fronts<B, S> fr(c.r, g.size, c.tail, M, g.limbs_front, g.terms);
     const unsigned n = c.n, eighth = n / 32, t0 = c.L * rank, t1 = t0 + c.L, C = c.C;
     const size_t seg_limbs = size_t(8 * c.L) * B / 32;
-    uint64_t *lg = c.logical + size_t(rank) * c.logical_rank;
     const double *tw8 = c.pl->tw8[__builtin_ctz(n / 4)], *tw22 = c.pl->tw22[__builtin_ctz(n)];
     const int twc = pq16_twc(n / 4);
     const size_t tws = pq16_tw_step(twc);
@@ -385,7 +394,7 @@ template <unsigned M, unsigned B, bool S> static void vx_mt_rows_inverse_emit_m(
                 bp[b] = c.staging ? vx_mt_stg_m(c, rank, b, run, 0) : c.A + 2 * (size_t(b) * n + j0);
             vx_radix_out_at<M>(stage, bp, j0, 8 * C, *c.t);
             for (unsigned f = 0; f < M; ++f) {
-                zf.target = {lg + size_t(f * 32 + run) * seg_limbs, seg_limbs, nullptr, 0, 0};
+                zf.target = {vx_mt_seg_target(c, rank, f, run, g.limbs_front, g.size), seg_limbs, nullptr, 0, 0};
                 vx_pack_seg<B, S>(zf, ch[f * 32 + run], f, stage + f * (vx_seg / 8), 8 * (tc - t0), 8 * C);
             }
         }
