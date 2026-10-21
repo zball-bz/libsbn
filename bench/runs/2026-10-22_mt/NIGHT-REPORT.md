@@ -1,5 +1,78 @@
 # 2026-10-22 夜间报告：FFT 段多线程（Claude）
 
+## 早晨更新（07:10 以后，先看这一节）
+
+分支状态：
+- `mt` 到 7444cf1，在夜里的基础上加了 team 运行时的改进；
+- `mt-plan`（f27dc22）是 plan 层 team 原型，**没有并入 `mt`**，接口等你定。
+
+### 1. Codex M1 验收完成（完整 fresh call，ab.py，库 709f270）
+
+完整报告在 Codex 工作树 `libsbn_v4-codex` 的 `codex/M1/README.md` 和 `RESULTS.md`。
+- 规模：190 个用例 × 3 种容量 × 2 种调用条件 × 10 个随机布局，102600 个样本，全部通过 GMP 校验和 heap=0 检查。
+- **连续调用，容量 8**：83 个服务尺寸（2048–71468 limbs）的 MUL/SQR 全部保留 T8，按两组独立布局、≥3% 且 |t|≥2.78 判定。相对同进程 W1 的中位加速：
+  - 2048：1.37x；
+  - 32768：5.06x；
+  - 65536：2.63x；
+  - 71468：1.98x。
+- **park 后调用**（park_us=500，调用间隔 ≥2 ms）：小尺寸吃亏，例如 N4096 W8 只有 0.55x。容量 8 下保守门限是 MUL 从 24196、SQR 从 13777 起用 T8。
+- **两个发现，我都已处理**：
+  - fold 区段的加速随 mullo 变长从约 5x 降到 2x，因为驱动侧组合里 mullo 是串行的。见下面第 3 点。
+  - 容量 8 的 team 跑 T4 region 时，闲置的 parked rank 也会触发 FUTEX_WAKE。见下面第 2 点。
+- 卫生按你规定的 bh 口径判定（SMT 兄弟核 busy 超过 10% 才作废）。正式网格有 12 次拒绝（6 次兄弟核 busy 超过 10%，6 次冷却超时），都已整对重做；零 busy 的比例作为质量标记列在 Codex 的报告里。
+
+### 2. team 运行时（7444cf1，teambench `claude/teambench/results-v3.txt`）
+
+- **伪共享**：控制线程每个 region 都写 `epoch`，而它和 worker 每次等待、每个屏障都要读的 `spin_ticks`/`park_ticks`/`barrier_kind` 在同一个缓存行上。把 epoch 挪到单独一行后，w8 的结果如下：
+  - 空 region：215 → **126 ns**（w4 144 → 96，w2 120 → 90）；
+  - 调用方算 5–20 µs 后再发 region：290 → **200 ns**。
+- **布局陷阱**：新增的那一行如果插在各个 flag 前面，所有 flag 都会后移 64 字节，`central_arrive` 的 128 字节配对行随之改变，central 屏障 w8 从 180 涨到 240 ns。现在的布局让所有 flag 保持原偏移。
+- **park 路径**：
+  - parked 位图加一个共享 futex 字，每个 rank 等待自己的 bit，region 只用一次 FUTEX_WAKE_BITSET 唤醒其中已 park 的 rank。直接唤醒 w8 从 5.7–6.0 降到 5.4–5.6 µs。
+  - 新增 `team_wake(t, w)` 预唤醒：调用方在 region 前 ≥5 µs 调用，w8 全部 park 后的 region 从 5.7 µs 降到 **460 ns**。
+- 门禁：`team_gate` 的 park 测试加了随机宽度和随机预唤醒。team、pq16_team、mul_team 三个门禁在 native、checked、asan、tsan 下都通过，全部 native 门禁也通过。
+
+### 3. plan 层 team 原型（分支 `mt-plan`，f27dc22，未并入）
+
+- 新接口 `plan::mul_team(stack, r, a, an, b, bn, team, width)`。内部把 `team_use` 一路传给 `mul_routed`、`mul_folded`、`mullo`、`mullo_by`，所以线性 PQ16、fold 的环积、mullo 里的 PQ16 乘积都在 team 上跑。进入 PQ16 路线时先调用 team_wake。
+- **形状替换**：W1 路线常把 mullo 里的乘积路由到 PFA 或 16 位 unsigned 形状，这些形状还没有切分。宽度 ≥4 时改用能装下乘积、又能切分的最小 16 位 balanced CT 形状（新增 `core::pq16_team_shape`、`pq16_team_splits`）。Codex 的 M1 数据显示，这类替换在 W4/W8 从 2048 limbs 起都赢，W2 在 2 的幂附近输，所以 W2 不做替换。
+- 门禁：
+  - `mul_team_gate`（新增）：team 乘积与 `plan::mul` 逐字节一致，覆盖 PQ16 和 fold 路线、宽度 2/4，也覆盖 park 后的调用；
+  - `pq16_team_gate`：只看形状的判断与 `pq16_team_mode` 一致。
+- 诊断数（`claude/plan/results.txt`；单进程、W1/W8 交替的 fresh 连续调用，**不是验收**）：
+
+| n limbs | M1 驱动组合 W8（验收数） | `plan::mul_team` W8（诊断） |
+|---|---|---|
+| 2048 | 1.37x | 1.53x |
+| 8192 | 2.42x | 2.55x |
+| 19484 | 2.12x | 3.65x |
+| 37316 | 2.55x | 4.41x |
+| 52773 | 3.34x | 4.54x |
+| 65536 | 2.64x | 4.20x |
+| 71468 | 1.98x | 4.32x |
+
+  - 25268–71468 全段 4.2–4.6x，8555 以上 3.4–4.8x。
+  - 弱点是 2 的幂尺寸（2048 1.53x、4096 1.89x、8192 2.55x、16384 3.38x）。恰好 2^k limbs 时，只有 16 位 unsigned 形状（PFA 或 classic 引擎）装得下，balanced 形状少 1 个 limb，替换后要用大一倍的形状。
+- **Codex M2** 正在用 ab.py 按 M1 协议正式验收 `plan::mul_team`（brief 在 `BRIEF-M2.md`）：
+  - 容量 8 的连续调用和 park 后调用；
+  - 和 M1 驱动组合配对比较；
+  - W1 回归 A/B。
+
+### 4. 需要你决定（更新）
+
+1. **plan 层 team 接口**。`mt-plan` 的做法是：
+   - `team_use{team*, width}` 作为 `plan::mul`、`mul_folded`、`mullo` 的末尾默认参数；
+   - 外加 `plan::mul_team`；
+   - 宽度暂时用调用方给的值。P3 的调优表（每个尺寸选几个 rank）还没做。
+
+   要不要这样加，或者改成别的形式（例如 team 放进 region 或 tuning），由你定。
+2. 2 的幂尺寸要靠切分 16 位 unsigned 形状才能补上。classic 引擎里保留了 v3 的多线程结构（每阶段一次 fork/join，`sbn_parallel_for` 在 v4 里是串行桩），我准备先试着把它接到 v4 的 team 上。
+3. W16（跨 CCD）仍然等你批准。
+
+---
+
+（以下是夜里写的原报告）
+
 分支 `mt`，截至 272d072。下文所有数字都是诊断条件：预备好的表、同一形状重复调用、mtprof、CCD1（12–15, 8–11），锁频 4.55 GHz，PM QoS awake。**这些不是验收数字**：完整 fresh-call 的验收由 Codex 的 M1 在做，见 `codex/M1/`。
 
 ## 结论
