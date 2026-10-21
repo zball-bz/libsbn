@@ -15,7 +15,20 @@
 #include "plan/tuning.hpp"
 #include <utility>
 
+namespace sbn4 {
+class team;
+}
+
 namespace sbn4::plan {
+
+// The ranks the products of one operation may use (prototype, branch mt-plan; the plan layer's team contract is the
+// owner's to decide, bench/runs/2026-10-22_mt/NIGHT-REPORT.md): ranks 0 .. width-1 of t, rank 0 the caller. Every
+// PQ16 product the route reaches (the linear tier, a fold's minus ring, the products inside its mullo) runs on them
+// where the shape has a split (core::mul_pq16_team); everything else stays on the caller. {nullptr, 1}: serial.
+struct team_use {
+    team *t = nullptr;
+    unsigned width = 1;
+};
 
 enum class mul_tier : uint8_t { basecase = 0, u52 = 1, pq16 = 2, ntt48 = 3, pq16_fold = 4 };
 
@@ -44,8 +57,10 @@ constexpr bool route_mul_s(size_t an, size_t bn, bool square, mul_tier &t) noexc
 // scratch, tables and workspace come from `stack` (rewound before return). Fails only in the
 // L tier's query: insufficient when the frame has too little room (needed = the smallest quote),
 // unsupported beyond a mathematical limit; r is then untouched.
+// With a team (tm.width > 1) the frame must also hold the team's scratch (core::pq16_team_scratch_bytes,
+// pq16_cyclic_team_scratch_bytes; with less, the serial quote, the split emits serially).
 status mul_routed(frame &stack, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
-                  const tuning &tu = default_tuning()) noexcept;
+                  const tuning &tu = default_tuning(), team_use tm = {}) noexcept;
 
 // The L tier alone (NTT48: query, prepare, execute within `stack`); the tuner times it.
 status mul_ntt48(frame &stack, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
@@ -59,7 +74,7 @@ static_assert(gen::route_mul_u52_max <= gen::route_sqr_u52_max);
 void mul_s(core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn) noexcept;
 
 inline status mul(frame &stack, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
-                  const tuning &tu = default_tuning()) noexcept {
+                  const tuning &tu = default_tuning(), team_use tm = {}) noexcept {
     // The smallest S-tier shapes take one table jump inline (the route sends them to the
     // basecase anyway: the static_assert in mul.cpp ties this to the measured thresholds).
     if (an <= 8 && bn <= 8) {
@@ -78,7 +93,14 @@ inline status mul(frame &stack, core::limb *r, const core::limb *a, size_t an, c
         mul_s(r, a, an, b, bn);
         return ok_status();
     }
-    return mul_routed(stack, r, a, an, b, bn, tu);
+    return mul_routed(stack, r, a, an, b, bn, tu, tm);
+}
+
+// mul on ranks 0 .. width-1 of t (team_use above); width <= team_width(t), t == nullptr or width 1 is mul. A PQ16
+// route starts the team's wake (team_wake) before its tables, so parked workers come up while the caller prepares.
+inline status mul_team(frame &stack, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
+                       team *t, unsigned width, const tuning &tu = default_tuning()) noexcept {
+    return mul(stack, r, a, an, b, bn, tu, team_use{t, width});
 }
 
 }  // namespace sbn4::plan

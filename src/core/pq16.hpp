@@ -104,6 +104,12 @@ unsigned pq16_mt_check(limb *r, const limb *a, size_t an, const limb *b, size_t 
 // nothing written, otherwise. Scratch: pq16_cyclic_team_scratch_bytes (with less, down to pq16_cyclic_scratch_bytes, a
 // slower split with a serial emit).
 size_t pq16_cyclic_team_scratch_bytes(pq16_shape, unsigned width) noexcept;
+// Whether the shape's products and minus ring split on a team of `width` given the team scratch quote: what
+// pq16_team_mode reports nonzero for, from the shape alone (no tables).
+bool pq16_team_splits(pq16_shape, unsigned width) noexcept;
+// The smallest admitted 16-bit balanced CT shape (radix 1, 3, 5, 7) that holds an x bn linearly and splits on
+// `width` (branch mt-plan: what a team route takes where the W1 route's shape has no split); nfull 0 when none does.
+pq16_shape pq16_team_shape(size_t an, size_t bn, unsigned width) noexcept;
 bool mul_pq16_cyclic_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &,
                           void *scratch, size_t scratch_bytes, team *, unsigned width) noexcept;
 }  // namespace sbn4::core

@@ -176,6 +176,14 @@
      "path": "tests/gate/pq16_team_gate.cpp"
     }
    ]
+  },
+  {
+   "name": "mul_team_gate",
+   "sources": [
+    {
+     "path": "tests/gate/mul_team_gate.cpp"
+    }
+   ]
   }
  ]
 }

@@ -5,6 +5,7 @@
 #include "gen/route_mul.hpp"
 #include "plan/fold.hpp"
 #include "plan/ntt48.hpp"
+#include "team/team.hpp"
 #include <cstring>
 #include <utility>
 
@@ -80,14 +81,46 @@ void mul_s(core::limb *r, const core::limb *a, size_t an, const core::limb *b, s
     return core::mul_basecase(r, a, an, b, bn);
 }
 
+namespace {
+
+// The linear PQ16 product of shape s (supported for an x bn), on the team where it has one.
+void mul_pq16_linear(frame &stack, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
+                     core::pq16_shape s, team_use tm) noexcept {
+    if (tm.width > 1) team_wake(tm.t, tm.width);   // parked workers come up while the tables are made
+    frame_scope scope(stack);
+    const size_t tb = core::pq16_table_bytes(s);
+    frame tables(stack.take(tb, 128), tb);
+    const auto *t = core::pq16_prepare(tables, s);
+    size_t sb = core::pq16_scratch_bytes(s, an, bn);
+    if (tm.width > 1) {   // the team's quote where the frame has it (with less a split still runs, emitting serially)
+        const size_t want = core::pq16_team_scratch_bytes(s, an, bn, tm.width);
+        if (want > sb && stack.room(64) >= want) sb = want;
+    }
+    void *w = stack.take(sb, 64);
+    if (tm.width <= 1 || !core::mul_pq16_team(r, a, an, b, bn, *t, w, sb, tm.t, tm.width))
+        core::mul_pq16(r, a, an, b, bn, *t, w, sb);
+}
+
+// A team route whose W1 shape has no split takes the smallest 16-bit balanced CT shape that holds the product and
+// splits (core::pq16_team_shape), from width 4: Codex M1 (bench/runs/2026-10-22_mt/codex/M1/RESULTS.md) measured such
+// substitutes ahead of the W1 route at width 4 and 8 everywhere from 2048 limbs, behind it at width 2 next to the
+// powers of two.
+bool team_substitute(size_t an, size_t bn, core::pq16_shape s, team_use tm, core::pq16_shape &u) noexcept {
+    if (tm.width < 4 || core::pq16_team_splits(s, tm.width)) return false;
+    u = core::pq16_team_shape(an, bn, tm.width);
+    return u.nfull != 0;
+}
+
+}  // namespace
+
 status mul_routed(frame &stack, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
-                  const tuning &tu) noexcept {
+                  const tuning &tu, team_use tm) noexcept {
     const bool square = a == b && an == bn;
     if (an < bn) {
         std::swap(a, b);
         std::swap(an, bn);
     }
-    core::pq16_shape s{};
+    core::pq16_shape s{}, u{};
     switch (route_mul(an, bn, square, tu, &s)) {
     case mul_tier::basecase:
         if (square) core::sqr_basecase(r, a, an);
@@ -98,18 +131,18 @@ status mul_routed(frame &stack, core::limb *r, const core::limb *a, size_t an, c
         return ok_status();
     case mul_tier::pq16: {
         if (!core::pq16_supported(s, an, bn)) return mul_ntt48(stack, r, a, an, b, bn, square);
-        frame_scope scope(stack);
-        const size_t tb = core::pq16_table_bytes(s);
-        frame tables(stack.take(tb, 128), tb);
-        const auto *t = core::pq16_prepare(tables, s);
-        const size_t sb = core::pq16_scratch_bytes(s, an, bn);
-        core::mul_pq16(r, a, an, b, bn, *t, stack.take(sb, 64), sb);
+        mul_pq16_linear(stack, r, a, an, b, bn, team_substitute(an, bn, s, tm, u) ? u : s, tm);
         return ok_status();
     }
     case mul_tier::pq16_fold: {
         uint64_t lo = 0, hi = 0;
         if (!core::pq16_fold_range(s, lo, hi) || an + bn < lo || an + bn > hi) return mul_ntt48(stack, r, a, an, b, bn, square);
-        return mul_folded(stack, r, a, an, b, bn, s, tu);
+        if (team_substitute(an, bn, s, tm, u)) {
+            mul_pq16_linear(stack, r, a, an, b, bn, u, tm);
+            return ok_status();
+        }
+        if (tm.width > 1) team_wake(tm.t, tm.width);
+        return mul_folded(stack, r, a, an, b, bn, s, tu, tm);
     }
     case mul_tier::ntt48:
         return mul_ntt48(stack, r, a, an, b, bn, square);

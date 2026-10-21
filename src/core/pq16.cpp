@@ -473,6 +473,24 @@ bool mul_pq16_cyclic_team(limb *r, const limb *a, size_t an, const limb *b, size
     return true;
 }
 
+bool pq16_team_splits(pq16_shape s, unsigned width) noexcept {
+    const bool codec = s.bits == 16 ? s.balanced : s.bits >= 17 && s.bits <= 19 ? true : s.bits == 20 && s.balanced;
+    return codec && !s.centered && s.recipe == pq16::Recipe::CooleyTukeyPQ && pq16::vx_mt_splits(s.radix, s.branch, width);
+}
+
+pq16_shape pq16_team_shape(size_t an, size_t bn, unsigned width) noexcept {
+    pq16_shape best{};
+    for (unsigned m : {1u, 3u, 5u, 7u}) {   // per radix the smallest branch that holds the product, doubled to a split
+        pq16_shape s = pq16::shape_of(pq16::Family{false, 16, uint8_t(m), pq16::v_large_ct}, an, bn);
+        for (; s.nfull && (!best.nfull || s.nfull < best.nfull); s = {2 * s.nfull, 2 * s.branch, m, false, s.recipe, 16, true})
+            if (pq16_supported(s, an, bn) && pq16_team_splits(s, width)) {
+                best = s;
+                break;
+            }
+    }
+    return best;
+}
+
 size_t pq16_cyclic_team_scratch_bytes(pq16_shape s, unsigned width) noexcept {
     const size_t serial = pq16_cyclic_scratch_bytes(s);
     if (width < 2 || !(s.bits > 16 || s.balanced) || s.recipe != pq16::Recipe::CooleyTukeyPQ) return serial;

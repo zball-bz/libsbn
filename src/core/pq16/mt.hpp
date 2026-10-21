@@ -128,11 +128,14 @@ template <unsigned B, bool S> static void vx_mt_units_d1(vx_mt<B, S> &c, unsigne
             c.unit[c.units++] = {{32 * b + k, 32 * (c.M - b) + 31 - k}, 0, k * Gs, (k + 1) * Gs, 0, b};
 }
 // M > 1: rows only, where the branch plan is the classic one (its first two levels are the radix-4 pass and stage 0).
+static inline bool vx_mt_classic(const pq16_odd_plan &op, const pq16_shape &sh, unsigned n) {
+    return op.cnt >= 3 && op.radix[0] == 4 && op.radix[1] == 8 && op.len[1] == n / 4 && op.len[2] == n / 32 &&
+           op.leaf == sh.leaf;
+}
 template <unsigned B, bool S> static mt_mode vx_mt_plan_m(vx_mt<B, S> &c, unsigned T, bool rows_room) {
     const unsigned n = c.n;
     c.op = pq16_odd_plan_of(n);
-    const bool classic = c.op.cnt >= 3 && c.op.radix[0] == 4 && c.op.radix[1] == 8 && c.op.len[1] == n / 4 &&
-                         c.op.len[2] == n / 32 && c.op.leaf == c.sh.leaf;
+    const bool classic = vx_mt_classic(c.op, c.sh, n);
 #ifdef SBN4_MT_PROFILE
     const bool width = T == 1 || T == 2 || T == 4 || T == 8;  // the rows phases on one rank (profiling only)
 #else
@@ -143,6 +146,16 @@ template <unsigned B, bool S> static mt_mode vx_mt_plan_m(vx_mt<B, S> &c, unsign
     c.mode = rows ? mt_mode::rows : mt_mode::none;
     if (rows) vx_mt_units_d1(c, T);
     return c.mode;
+}
+// Whether vx_mt_plan below gives a branch n of radix M a split for width T (2, 4, 8) when the frame has the rows'
+// room (pq16_team_scratch_bytes): from the shape alone, for a route that picks shapes for a team.
+static inline bool vx_mt_splits(unsigned M, unsigned n, unsigned T) {
+    if (T != 2 && T != 4 && T != 8) return false;
+    const pq16_shape sh = pq16_shape_of(n);
+    if (M == 1) return (sh.cnt >= 1 && n / 32 >= (sh.leaf == 128 ? 128u : 64u)) || (T == 2 && n >= 512);
+    if (M != 3 && M != 5 && M != 7) return false;
+    const pq16_odd_plan op = pq16_odd_plan_of(n);
+    return vx_mt_classic(op, sh, n) && n % (1024 * T) == 0 && n / 32 >= (op.leaf == 128 ? 128u : 64u);
 }
 // The split for width T of a branch n of radix M (rows_room: the frame has room for the emit's logical limbs; want:
 // a mode to take where it applies, for tests and profiles).

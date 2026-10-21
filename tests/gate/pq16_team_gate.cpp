@@ -90,6 +90,7 @@ void ring(pq16_shape s, const sbn4::core::pq16::Tables *t, size_t an, size_t bn,
         vec r(limbs, 0x5a5a5a5a5a5a5a5aull);
         const unsigned mode = sbn4::core::pq16_team_mode(*t, an, bn, scratch.data(),
                                                          sbn4::core::pq16_cyclic_team_scratch_bytes(s, w), w, true);
+        CHECK(sbn4::core::pq16_team_splits(s, w) == (mode != 0));
         const bool ran = sbn4::core::mul_pq16_cyclic_team(r.data(), a.data(), an, bp, bn, *t, scratch.data(),
                                                           sbn4::core::pq16_cyclic_team_scratch_bytes(s, w), teams[w], w);
         CHECK_MSG(ran == (mode != 0), "ring w%u N=%u M=%u bits=%u: mode %u, team ring %d\n", w, s.nfull, s.radix, s.bits,
@@ -125,6 +126,8 @@ void product(pq16_shape s, const sbn4::core::pq16::Tables *t, size_t an, size_t 
     for (unsigned w : {2u, 4u, 8u}) {
         const unsigned dflt = sbn4::core::pq16_team_mode(*t, an, bn, scratch.data(),
                                                          sbn4::core::pq16_team_scratch_bytes(s, an, bn, w), w);
+        CHECK_MSG(sbn4::core::pq16_team_splits(s, w) == (dflt != 0), "pq16_team_splits w%u N=%u M=%u bits=%u bal=%d: mode %u\n",
+                  w, s.nfull, s.radix, s.bits, int(s.balanced), dflt);
         if (!dflt) {
             CHECK(sbn4::core::pq16_mt_check(got.data(), a.data(), an, bp, bn, *t, big.data(), big.size(), w) == 16);
             ++no_split;
@@ -211,6 +214,28 @@ int main() {
             product(s, t, m / 2 + 7, m / 2 - 5, false, 0);
             rings_of(s, t);
         }
+    // Shapes without a split (PFA, narrow 16-bit CT, radix 3-7 off the classic plan): pq16_team_splits agrees with
+    // pq16_team_mode there too, and every one of the 13 team shapes above is pq16_team_shape's pick for some size.
+    using R = sbn4::core::pq16::Recipe;
+    for (const pq16_shape s : {pq16_shape{8192, 8192, 1, false, R::PfaPQ, 16, false},
+                               pq16_shape{16384, 16384, 1, false, R::CooleyTukeyPQ, 16, false},
+                               pq16_shape{24576, 8192, 3, false, R::CooleyTukeyPQ, 16, true},
+                               pq16_shape{20480, 4096, 5, false, R::CooleyTukeyPQ, 16, true}}) {
+        if (!largest(s)) continue;
+        tables_segment ts(sbn4::core::pq16_table_bytes(s) + (1 << 16));
+        const auto *t = sbn4::core::pq16_prepare(ts.f, s);
+        std::vector<uint8_t> scratch(sbn4::core::pq16_team_scratch_bytes(s, 1000, 1000, 8));
+        for (unsigned w : {2u, 4u, 8u})
+            CHECK(!sbn4::core::pq16_team_splits(s, w) &&
+                  !sbn4::core::pq16_team_mode(*t, 1000, 1000, scratch.data(), scratch.size(), w));
+    }
+    unsigned picks = 0;
+    for (size_t n = 1024, last = 0; n <= 57343; n += n / 64) {
+        const pq16_shape u = sbn4::core::pq16_team_shape(n, n, 8);
+        CHECK(u.nfull && sbn4::core::pq16_supported(u, n, n) && sbn4::core::pq16_team_splits(u, 8));
+        if (u.nfull != last) ++picks, last = u.nfull;
+    }
+    CHECK(picks >= 10);
     for (auto *t : teams) sbn4::team_destroy(t);
     CHECK(shapes >= 20 && odd_shapes == 7 && rings >= 100 && team_rings >= 50);
     std::printf("pq16_team_gate: %u shapes (%u of radix 3, 5, 7), %u split products checked phase by phase (every "

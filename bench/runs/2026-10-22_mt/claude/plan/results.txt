@@ -1,0 +1,81 @@
+# planteam (diagnostic, not acceptance): plan::mul (W1) and plan::mul_team (W8, CPUs 8-15, controller 8) as fresh
+# calls back to back in one process, 4 rotating inputs, W1/W8 alternating per sample, median of 24-200; pinrun.py
+# (both locks, 4.55 GHz, QoS 100 us on CCD1). Each call is the whole route: tables, scratch, execute.
+#
+# v1 (library 3cf3c762ebde1860, branch mt-plan before the substitution): the team runs the PQ16 products the W1 route
+# picks; the fold's mullo products were often PFA or 16-bit unsigned shapes, which have no split (serial).
+clock pin 4.55 GHz on cpus 8-15,24-31
+mul n   2233 tier 4 N    8192 r1 b17u: W1     23390 ns, W8      9670 ns, speedup 2.42x
+mul n   4664 tier 4 N   16384 r1 b18: W1     48971 ns, W8     16820 ns, speedup 2.91x
+mul n   8555 tier 4 N   32768 r1 b17: W1    111372 ns, W8     26720 ns, speedup 4.17x
+mul n   9329 tier 4 N   32768 r1 b17: W1    122782 ns, W8     33471 ns, speedup 3.67x
+mul n  17109 tier 4 N   65536 r1 b16: W1    239153 ns, W8     57041 ns, speedup 4.19x
+mul n  19484 tier 4 N   65536 r1 b16: W1    289303 ns, W8    117101 ns, speedup 2.47x
+mul n  20347 tier 2 N   81920 r5 b16: W1    296324 ns, W8     62351 ns, speedup 4.75x
+mul n  25268 tier 4 N   98304 r3 b16: W1    377344 ns, W8     91041 ns, speedup 4.14x
+mul n  27554 tier 4 N   98304 r3 b16: W1    435015 ns, W8    152042 ns, speedup 2.86x
+mul n  30048 tier 2 N  131072 r1 b16: W1    465035 ns, W8    103742 ns, speedup 4.48x
+mul n  32768 tier 4 N  131072 r1 b16: W1    464635 ns, W8    102701 ns, speedup 4.52x
+mul n  37316 tier 4 N  131072 r1 b16: W1    589616 ns, W8    139092 ns, speedup 4.24x
+mul n  42495 tier 4 N  163840 r5 b16: W1    679807 ns, W8    175831 ns, speedup 3.87x
+mul n  44376 tier 4 N  163840 r5 b16: W1    730588 ns, W8    223203 ns, speedup 3.27x
+mul n  48393 tier 2 N  196608 r3 b16: W1    767509 ns, W8    163241 ns, speedup 4.70x
+mul n  52773 tier 4 N  196608 r3 b16: W1    865860 ns, W8    251933 ns, speedup 3.44x
+mul n  57549 tier 4 N  229376 r7 b16: W1    906890 ns, W8    204783 ns, speedup 4.43x
+mul n  62757 tier 4 N  229376 r7 b16: W1   1040501 ns, W8    334404 ns, speedup 3.11x
+mul n  65536 tier 4 N  229376 r7 b16: W1   1110642 ns, W8    392344 ns, speedup 2.83x
+mul n  68438 tier 4 N  229376 r7 b16: W1   1245913 ns, W8    528806 ns, speedup 2.36x
+mul n  71468 tier 4 N  229376 r7 b16: W1   1358055 ns, W8    377815 ns, speedup 3.59x
+
+# the fold's mullo alone (v1): the top product's route, regions per call
+clock pin 4.55 GHz on cpus 8-15,24-31
+lo n   4664 ring   9216 k    112 method 1 beta 0 p    112 -> tier 1 N       0 r0 b16u recipe 0: W1      380 ns, W8      370 ns (0 regions), 1.03x
+lo n   9329 ring  17408 k   1250 method 0 beta 0 p   1250 -> tier 4 N    4096 r1 b19 recipe 1: W1    11200 ns, W8     7890 ns (1 regions), 1.42x
+lo n  17109 ring  32768 k   1450 method 2 beta 90 p   1305 -> tier 4 N    4096 r1 b19 recipe 1: W1    13080 ns, W8    10000 ns (1 regions), 1.31x
+lo n  19484 ring  32768 k   6200 method 0 beta 0 p   6200 -> tier 4 N   24576 r3 b16u recipe 0: W1    66681 ns, W8    66691 ns (0 regions), 1.00x
+lo n  25268 ring  49152 k   1384 method 2 beta 90 p   1246 -> tier 4 N    4096 r1 b19 recipe 1: W1    12231 ns, W8     9010 ns (1 regions), 1.36x
+lo n  27554 ring  49152 k   5956 method 0 beta 0 p   5956 -> tier 2 N   24576 r3 b16u recipe 0: W1    66501 ns, W8    66580 ns (0 regions), 1.00x
+lo n  42495 ring  81920 k   3070 method 0 beta 0 p   3070 -> tier 2 N   12288 r3 b16u recipe 1: W1    29430 ns, W8    29240 ns (0 regions), 1.01x
+lo n  44376 ring  81920 k   6832 method 0 beta 0 p   6832 -> tier 4 N   24576 r3 b16u recipe 0: W1    78941 ns, W8    77731 ns (1 regions), 1.02x
+lo n  52773 ring  98304 k   7242 method 0 beta 0 p   7242 -> tier 4 N   28672 r7 b16u recipe 0: W1    80771 ns, W8    80911 ns (0 regions), 1.00x
+lo n  57549 ring 114688 k    410 method 2 beta 80 p    328 -> tier 4 N    1024 r1 b19u recipe 1: W1     2920 ns, W8     2960 ns (0 regions), 0.99x
+lo n  62757 ring 114688 k  10826 method 0 beta 0 p  10826 -> tier 4 N   40960 r5 b16u recipe 0: W1   130212 ns, W8   130012 ns (1 regions), 1.00x
+lo n  65536 ring 114688 k  16384 method 0 beta 0 p  16384 -> tier 2 N   65536 r1 b16u recipe 0: W1   191532 ns, W8   191692 ns (0 regions), 1.00x
+lo n  68438 ring 114688 k  22188 method 0 beta 0 p  22188 -> tier 2 N   98304 r3 b16u recipe 0: W1   325394 ns, W8   324614 ns (0 regions), 1.00x
+lo n  71468 ring 114688 k  28248 method 0 beta 0 p  28248 -> tier 4 N   98304 r3 b16 recipe 1: W1   492775 ns, W8   169252 ns (1 regions), 2.91x
+
+# (8555, 32768: the product fits the ring, k = 0; the probe's k underflowed there)
+
+# v2 (library 2cfbd98d8526e886): a team route whose W1 shape has no split takes pq16_team_shape (16-bit balanced CT, radix 1/3/5/7) from width 4
+clock pin 4.55 GHz on cpus 8-15,24-31
+mul n   2048 tier 2 N    8192 r1 b16u: W1     21991 ns, W8     14381 ns, speedup 1.53x
+mul n   2233 tier 4 N    8192 r1 b17u: W1     24031 ns, W8      9550 ns, speedup 2.52x
+mul n   2656 tier 2 N   10240 r5 b17u: W1     31590 ns, W8     15240 ns, speedup 2.07x
+mul n   3025 tier 2 N   12288 r3 b16u: W1     35391 ns, W8     14780 ns, speedup 2.39x
+mul n   4096 tier 2 N   16384 r1 b16u: W1     47190 ns, W8     24960 ns, speedup 1.89x
+mul n   4664 tier 4 N   16384 r1 b18: W1     50951 ns, W8     16570 ns, speedup 3.07x
+mul n   5312 tier 4 N   20480 r5 b16u: W1     66080 ns, W8     27050 ns, speedup 2.44x
+mul n   6889 tier 4 N   24576 r3 b16u: W1     92031 ns, W8     27391 ns, speedup 3.36x
+mul n   8192 tier 2 N   32768 r1 b16u: W1    100311 ns, W8     39300 ns, speedup 2.55x
+mul n   8555 tier 4 N   32768 r1 b17: W1    113501 ns, W8     27281 ns, speedup 4.16x
+mul n   9329 tier 4 N   32768 r1 b17: W1    125301 ns, W8     34310 ns, speedup 3.65x
+mul n  11094 tier 4 N   40960 r5 b16u: W1    154921 ns, W8     41660 ns, speedup 3.72x
+mul n  13193 tier 4 N   49152 r3 b16u: W1    182572 ns, W8     49501 ns, speedup 3.69x
+mul n  16384 tier 2 N   65536 r1 b16u: W1    215142 ns, W8     63581 ns, speedup 3.38x
+mul n  17109 tier 4 N   65536 r1 b16: W1    239693 ns, W8     58330 ns, speedup 4.11x
+mul n  19484 tier 4 N   65536 r1 b16: W1    290514 ns, W8     79521 ns, speedup 3.65x
+mul n  20347 tier 2 N   81920 r5 b16: W1    297903 ns, W8     62831 ns, speedup 4.74x
+mul n  25268 tier 4 N   98304 r3 b16: W1    378264 ns, W8     87201 ns, speedup 4.34x
+mul n  27554 tier 4 N   98304 r3 b16: W1    434985 ns, W8    106811 ns, speedup 4.07x
+mul n  30048 tier 2 N  131072 r1 b16: W1    465875 ns, W8     98831 ns, speedup 4.71x
+mul n  32768 tier 4 N  131072 r1 b16: W1    469175 ns, W8     96871 ns, speedup 4.84x
+mul n  37316 tier 4 N  131072 r1 b16: W1    585547 ns, W8    132802 ns, speedup 4.41x
+mul n  42495 tier 4 N  163840 r5 b16: W1    661447 ns, W8    147072 ns, speedup 4.50x
+mul n  44376 tier 4 N  163840 r5 b16: W1    710298 ns, W8    159642 ns, speedup 4.45x
+mul n  48393 tier 2 N  196608 r3 b16: W1    760419 ns, W8    162742 ns, speedup 4.67x
+mul n  52773 tier 4 N  196608 r3 b16: W1    857839 ns, W8    189132 ns, speedup 4.54x
+mul n  57549 tier 4 N  229376 r7 b16: W1    898410 ns, W8    194892 ns, speedup 4.61x
+mul n  62757 tier 4 N  229376 r7 b16: W1   1027911 ns, W8    237923 ns, speedup 4.32x
+mul n  65536 tier 4 N  229376 r7 b16: W1   1099112 ns, W8    261623 ns, speedup 4.20x
+mul n  68438 tier 4 N  229376 r7 b16: W1   1235854 ns, W8    281763 ns, speedup 4.39x
+mul n  71468 tier 4 N  229376 r7 b16: W1   1344755 ns, W8    311613 ns, speedup 4.32x
