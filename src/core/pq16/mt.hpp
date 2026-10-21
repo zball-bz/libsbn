@@ -109,6 +109,7 @@ template <unsigned B, bool S> struct vx_mt {
     q_chain *chains = nullptr;              // the runs' chains while a rank packs them
     q_chain last[7];                        // front f's chain after its last segment (rank T - 1, the last run)
     segcarry::wide out[7];                  // front f's outgoing carry (rank 0)
+    uint8_t tail_nonzero[8] = {};           // rank r found a nonzero limb of its own past the product in front F
 };
 
 // The d = 1 geometry (stage 0 split, 32 sub-blocks per branch) and its units.
@@ -532,6 +533,17 @@ template <unsigned B, bool S> static void vx_mt_rows_repair(vx_mt<B, S> &c, unsi
         }
         if (rank == 0) c.out[f] = incoming(c.R * T);
     }
+    if constexpr (S) {   // front F's limbs past the product must end zero: each rank checks its own, while they are hot
+        if (c.cyclic || !fr.target.tail) return;
+        const size_t end_F = size_t(fr.F + 1) * g.limbs_front;
+        bool nonzero = false;
+        for (unsigned run = 0; run < c.R; ++run) {
+            const size_t start = fr.F * g.limbs_front + (vx_mt_run_point(c, run) + 8 * size_t(c.L) * rank) * B / 32;
+            for (size_t pos = std::max(start, g.size), hi = std::min(start + seg_limbs, end_F); pos < hi; ++pos)
+                nonzero |= c.tail[pos - fr.target.tail_base] != 0;
+        }
+        c.tail_nonzero[rank] = nonzero;
+    }
 }
 // After the region: the original front closure, each front's last chain bridged to its outgoing carry.
 template <unsigned B, bool S> static bool vx_mt_rows_close(vx_mt<B, S> &c) {
@@ -546,7 +558,9 @@ template <unsigned B, bool S> static bool vx_mt_rows_close(vx_mt<B, S> &c) {
         chains[f].cin = unsigned(c.out[f] - high);
     }
     if (c.cyclic) return q_chains_close_cyc(c.r, int64_t(g.size), chains, c.F, g.limbs_front) != 0;
-    return fr.close(chains, c.F, g.limbs_front);
+    bool tail_zero = true;   // the ranks' checks (vx_mt_rows_repair); a carry that reaches the tail rescans it
+    for (uint8_t x : c.tail_nonzero) tail_zero &= !x;
+    return fr.close(chains, c.F, g.limbs_front, tail_zero);
 }
 
 // ---- shared and quarters modes (the spectra in place) ----

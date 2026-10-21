@@ -313,3 +313,8 @@ mul n  46341 tier 2 N  196608 r3 b16: W1    757278 ns, W2    451375 ns, speedup 
 mul n  55109 tier 2 N  229376 r7 b16: W1    866740 ns, W2    506925 ns, speedup 1.71x
 mul n  65536 tier 4 N  229376 r7 b16: W1   1089112 ns, W2    729058 ns, speedup 1.49x
 mul n  71468 tier 4 N  229376 r7 b16: W1   1342095 ns, W2    842259 ns, speedup 1.59x
+
+# the check that front F's limbs past the product end zero: in each rank's repair (its own segments) instead of
+# the caller's serial scan in the close (kept when a carry reaches them or a rank finds a nonzero); before / after:
+M3 N49152 W8 6200 / 8500 / 9742 / 12287: 41.8 / 42.9 / 41.5 / 39.0 us -> 41.5 / 41.3 / 40.4 / 39.4
+M1 N32768 W8 4100 / 8191: 25.5 / 23.2 -> 24.5 / 23.4; M7 N229376 30000 / 57343: 158.1 / 169.4 -> 162.8 / 162.5 (+-4 %)
