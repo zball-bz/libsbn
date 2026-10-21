@@ -1,0 +1,80 @@
+{
+ "flint:mul": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-flint-pin",
+    "spent_s": 14.43,
+    "t": 1792551683.804448
+   }
+  ],
+  "total_s": 30.0
+ },
+ "flint:sqr": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "sqr-flint-pin",
+    "spent_s": 3.33,
+    "t": 1792551698.4331326
+   },
+   {
+    "done": true,
+    "spec": "sqr-flint-pin",
+    "spent_s": 2.92,
+    "t": 1792551765.8425133
+   }
+  ],
+  "total_s": 30.0
+ },
+ "gmp:mul": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-gmp-pin",
+    "spent_s": 14.53,
+    "t": 1792551655.1298234
+   }
+  ],
+  "total_s": 30.0
+ },
+ "gmp:sqr": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "sqr-gmp-pin",
+    "spent_s": 13.65,
+    "t": 1792551669.9460278
+   }
+  ],
+  "total_s": 30.0
+ },
+ "mul-v4-service": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-service-1021d-pin",
+    "spent_s": 6.63,
+    "t": 1792551647.7365367
+   }
+  ],
+  "total_s": 120.0
+ },
+ "mul-yc": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-yc-1021-pin",
+    "spent_s": 1.52,
+    "t": 1792551702.0997984
+   },
+   {
+    "done": true,
+    "spec": "mul-yc-1021-pin",
+    "spent_s": 7.89,
+    "t": 1792551788.8619208
+   }
+  ],
+  "total_s": 120.0
+ }
+}
