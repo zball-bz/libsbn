@@ -1,0 +1,21 @@
+OK: scalar basecases le16, rows 5..8 and squares 2..12
+OK: 12 entries
+OK: 208 PQ16 shapes
+OK: ntt48 rule
+OK: route thresholds
+OK: L0 inline full products, n <= 8
+OK: default tuning tables
+archive build/native/libsbn4.a sha256 505d3bdba04139a1
+clang++ -O2 -g -Wall -Wextra -Werror -Isrc -ffunction-sections -march=x86-64-v4 -madx -mavx512ifma -mavx512vbmi -mavx512vbmi2 -mavx512vpopcntdq -mpclmul -mvpclmulqdq -mtune=znver5 -std=c++20 -fno-exceptions -fno-rtti -Itests -MD -MF /home/dev/bigint/libsbn_v4-codex/build/native/obj/tests/tests/gate/segcarry.cpp.o.d -c tests/gate/segcarry.cpp -o /home/dev/bigint/libsbn_v4-codex/build/native/obj/tests/tests/gate/segcarry.cpp.o
+segcarry metadata: segment=80 transfer=32 builder=40 align=16
+segcarry: 729346 checks, 0 failures
+gate segcarry_gate: ok (0.00 s of 5 s, exit 0)
+clang++ -O2 -g -Wall -Wextra -Werror -Isrc -ffunction-sections -march=x86-64-v4 -madx -mavx512ifma -mavx512vbmi -mavx512vbmi2 -mavx512vpopcntdq -mpclmul -mvpclmulqdq -mtune=znver5 -std=c++20 -fno-exceptions -fno-rtti -Itests -O3 -Wno-unused-function -Wno-unneeded-internal-declaration -MD -MF /home/dev/bigint/libsbn_v4-codex/build/native/obj/tests/tests/gate/pq16_segcarry.cpp.o.d -c tests/gate/pq16_segcarry.cpp -o /home/dev/bigint/libsbn_v4-codex/build/native/obj/tests/tests/gate/pq16_segcarry.cpp.o
+FAIL tests/gate/pq16_segcarry.cpp:397: r->hi > r->ring
+FAIL tests/gate/pq16_segcarry.cpp:243: cyclic ? cyclic_supported(shape, an, bn) : supported(shape, an, bn, 1)
+FAIL tests/gate/pq16_segcarry.cpp:397: r->hi > r->ring
+FAIL tests/gate/pq16_segcarry.cpp:243: cyclic ? cyclic_supported(shape, an, bn) : supported(shape, an, bn, 1)
+pq16_segcarry: admitted linear_shapes=148 cyclic_shapes=148 products=750 squares=64 wrapped=24 segmented_emits=2322 codec_only=24; B16 narrow/wide/generic/multibit=1/1/1/1; tail next/last=1/1
+pq16_segcarry: 840191 checks, 4 failures
+gate pq16_segcarry: FAIL (0.11 s of 5 s, exit 1)
+failed gates: ['pq16_segcarry']

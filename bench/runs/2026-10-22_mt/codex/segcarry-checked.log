@@ -1,0 +1,18 @@
+waiting for /home/dev/bigint/libsbn_v3-u52/build/benchmark.lock (a timing run or another build holds it)
+OK: scalar basecases le16, rows 5..8 and squares 2..12
+OK: 12 entries
+OK: 208 PQ16 shapes
+OK: ntt48 rule
+OK: route thresholds
+OK: L0 inline full products, n <= 8
+OK: default tuning tables
+archive build/checked/libsbn4.a sha256 7fd46e63fdba7e4c
+clang++ -O2 -g -Wall -Wextra -Werror -Isrc -ffunction-sections -march=x86-64-v4 -madx -mavx512ifma -mavx512vbmi -mavx512vbmi2 -mavx512vpopcntdq -mpclmul -mvpclmulqdq -mtune=znver5 -std=c++20 -fno-exceptions -fno-rtti -DSBN4_CHECKED=1 -Itests -MD -MF /home/dev/bigint/libsbn_v4-codex/build/checked/obj/tests/tests/gate/segcarry.cpp.o.d -c tests/gate/segcarry.cpp -o /home/dev/bigint/libsbn_v4-codex/build/checked/obj/tests/tests/gate/segcarry.cpp.o
+segcarry metadata: segment=80 transfer=32 builder=40 align=16
+segcarry: 729346 checks, 0 failures
+gate segcarry_gate: ok (0.01 s of 5 s, exit 0)
+clang++ -O2 -g -Wall -Wextra -Werror -Isrc -ffunction-sections -march=x86-64-v4 -madx -mavx512ifma -mavx512vbmi -mavx512vbmi2 -mavx512vpopcntdq -mpclmul -mvpclmulqdq -mtune=znver5 -std=c++20 -fno-exceptions -fno-rtti -DSBN4_CHECKED=1 -Itests -O3 -Wno-unused-function -Wno-unneeded-internal-declaration -MD -MF /home/dev/bigint/libsbn_v4-codex/build/checked/obj/tests/tests/gate/pq16_segcarry.cpp.o.d -c tests/gate/pq16_segcarry.cpp -o /home/dev/bigint/libsbn_v4-codex/build/checked/obj/tests/tests/gate/pq16_segcarry.cpp.o
+pq16_segcarry: admitted linear_shapes=148 cyclic_shapes=148 products=748 squares=64 wrapped=22 segmented_emits=2316 codec_only=24; B16 narrow/wide/generic/multibit=1/1/1/1; tail next/last=1/1
+pq16_segcarry: clipped repair stores payload=427105 effective_tail=156902 omitted_logical=160
+pq16_segcarry: 843096 checks, 0 failures
+gate pq16_segcarry: ok (0.11 s of 5 s, exit 0)

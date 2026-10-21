@@ -81,6 +81,27 @@
    ]
   },
   {
+   "name": "segcarry_gate",
+   "sources": [
+    {
+     "path": "tests/gate/segcarry.cpp"
+    }
+   ]
+  },
+  {
+   "name": "pq16_segcarry",
+   "sources": [
+    {
+     "path": "tests/gate/pq16_segcarry.cpp",
+     "extra_flags": [
+      "-O3",
+      "-Wno-unused-function",
+      "-Wno-unneeded-internal-declaration"
+     ]
+    }
+   ]
+  },
+  {
    "name": "tuning_gate",
    "sources": [
     {
