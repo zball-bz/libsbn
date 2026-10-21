@@ -6,7 +6,8 @@
 // the width 2, 4 and 8 splits executed serially, in every mode that applies, agree with the serial path's spectra
 // after the forward transforms, the pointwise product and the inverse, and in the product (pq16_mt_check); on a real
 // team of the gate's CPUs the product (the default mode) is byte-identical to mul_pq16; a shape or width without a
-// split returns false and writes nothing.
+// split returns false and writes nothing. The minus ring (mul_pq16_cyclic) of the same shapes the same way, where the
+// code runs it (pq16_cyclic_code_supported), against mul_pq16_cyclic.
 #include "core/pq16.hpp"
 #include "support/gate.hpp"
 #include "team/team.hpp"
@@ -57,7 +58,50 @@ size_t largest(pq16_shape s) {
     return lo;
 }
 
-unsigned checked_products = 0, team_products = 0, no_split = 0, modes[4] = {}, odd_shapes = 0;
+unsigned checked_products = 0, team_products = 0, no_split = 0, modes[4] = {}, odd_shapes = 0, rings = 0, team_rings = 0;
+
+// The minus ring of the shape on the team (an, bn within a ring).
+void ring(pq16_shape s, const sbn4::core::pq16::Tables *t, size_t an, size_t bn, bool square, unsigned pattern) {
+    if (square) bn = an;
+    if (!sbn4::core::pq16_cyclic_code_supported(s, an, bn)) return;
+    vec a(an), b(square ? 0 : bn);
+    fill(a.data(), an, pattern);
+    if (!square) fill(b.data(), bn, pattern + 1);
+    const limb *bp = square ? a.data() : b.data();
+    const size_t limbs = sbn4::core::pq16_ring_limbs(s);
+    vec ref(limbs), got(limbs);
+    std::vector<uint8_t> scratch(sbn4::core::pq16_cyclic_team_scratch_bytes(s, 8));
+    sbn4::core::mul_pq16_cyclic(ref.data(), a.data(), an, bp, bn, *t, scratch.data(),
+                                sbn4::core::pq16_cyclic_scratch_bytes(s));
+    std::vector<uint8_t> big(sbn4::core::pq16_mt_check_bytes(s, an, bn));
+    for (unsigned w : {2u, 4u, 8u}) {
+        got.assign(limbs, 0);
+        const unsigned bad = sbn4::core::pq16_mt_check(got.data(), a.data(), an, bp, bn, *t, big.data(), big.size(), w, 0, true);
+        if (bad == 16) continue;
+        ++rings;
+        bool ones = true;
+        for (limb x : got) ones = ones && x == ~limb(0);
+        if (ones) got.assign(limbs, 0);
+        CHECK_MSG(bad == 0 && got == ref, "ring check w%u N=%u M=%u bits=%u bal=%d %zu x %zu%s: mismatch mask %u\n", w,
+                  s.nfull, s.radix, s.bits, int(s.balanced), an, bn, square ? " sqr" : "", bad);
+        if (!teams[w]) continue;
+        vec r(limbs, 0x5a5a5a5a5a5a5a5aull);
+        if (sbn4::core::mul_pq16_cyclic_team(r.data(), a.data(), an, bp, bn, *t, scratch.data(),
+                                             sbn4::core::pq16_cyclic_team_scratch_bytes(s, w), teams[w], w)) {
+            ++team_rings;
+            CHECK_MSG(r == ref, "ring team w%u N=%u M=%u bits=%u %zu x %zu differs from mul_pq16_cyclic\n", w, s.nfull,
+                      s.radix, s.bits, an, bn);
+        } else {
+            CHECK(r == vec(limbs, 0x5a5a5a5a5a5a5a5aull));
+        }
+    }
+}
+void rings_of(pq16_shape s, const sbn4::core::pq16::Tables *t) {
+    const size_t limbs = sbn4::core::pq16_ring_limbs(s);
+    ring(s, t, limbs, limbs, false, 0);
+    ring(s, t, limbs, limbs, true, 1);
+    ring(s, t, limbs / 2 + 3, limbs - 5, false, 0);
+}
 
 void product(pq16_shape s, const sbn4::core::pq16::Tables *t, size_t an, size_t bn, bool square, unsigned pattern) {
     if (square) bn = an;
@@ -142,6 +186,7 @@ int main() {
             product(s, t, m, m, true, 1);
             product(s, t, m, m / 3 + 1, false, 1);
             product(s, t, m / 2 + 7, m / 2 - 5, false, 0);
+            rings_of(s, t);
         }
     for (unsigned M : {3u, 5u, 7u})
         for (unsigned n : {16384u, 32768u, 65536u}) {
@@ -155,13 +200,15 @@ int main() {
             product(s, t, m, m, false, 0);
             product(s, t, m, m, true, 1);
             product(s, t, m / 2 + 7, m / 2 - 5, false, 0);
+            rings_of(s, t);
         }
     for (auto *t : teams) sbn4::team_destroy(t);
-    CHECK(shapes >= 20 && odd_shapes == 7);
+    CHECK(shapes >= 20 && odd_shapes == 7 && rings >= 100 && team_rings >= 50);
     std::printf("pq16_team_gate: %u shapes (%u of radix 3, 5, 7), %u split products checked phase by phase (every "
-                "mode), %u team products, %u without a split; team modes: quarters %u, shared %u, rows %u; %.2f s\n",
-                shapes, odd_shapes, checked_products, team_products, no_split, modes[1], modes[2], modes[3],
-                gate::seconds() - t0);
+                "mode), %u team products, %u without a split; team modes: quarters %u, shared %u, rows %u; rings: %u "
+                "checked, %u on a team; %.2f s\n",
+                shapes, odd_shapes, checked_products, team_products, no_split, modes[1], modes[2], modes[3], rings,
+                team_rings, gate::seconds() - t0);
     CHECK(modes[3] > 0);
     return gate::finish("pq16_team_gate");
 }

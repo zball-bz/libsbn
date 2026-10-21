@@ -89,13 +89,19 @@ bool mul_pq16_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn, 
                    size_t scratch_bytes, team *, unsigned width) noexcept;
 // Test only (bench/runs/2026-10-22_mt/PLAN.md P1-0): the width split executed serially rank by rank and compared with
 // mul_pq16's spectra after the forward transforms, the pointwise product and the inverse, and the products. 0 when
-// all agree; bits 1, 2, 4, 8 name the mismatching stages, 16 no split. r receives the product. `mode` (as
-// pq16_team_mode's) is taken where it applies, 0 the default.
+// all agree; bits 1, 2, 4, 8 name the mismatching stages, 16 no split. r receives the product (cyclic: the ring's,
+// before mul_pq16_cyclic's canonical zero). `mode` (as pq16_team_mode's) is taken where it applies, 0 the default.
 size_t pq16_mt_check_bytes(pq16_shape, size_t an, size_t bn) noexcept;
 // Test only: the split a team product of `width` takes with `scratch_bytes` of scratch: 0 none, 1 quarters, 2 shared
 // (the stage-0 split interleaved), 3 rows (runs of every sub-block, the parallel emit; core/pq16/mt.hpp).
 unsigned pq16_team_mode(const pq16::Tables &, size_t an, size_t bn, void *scratch, size_t scratch_bytes,
                         unsigned width) noexcept;
 unsigned pq16_mt_check(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &, void *scratch,
-                       size_t scratch_bytes, unsigned width, unsigned mode = 0) noexcept;
+                       size_t scratch_bytes, unsigned width, unsigned mode = 0, bool cyclic = false) noexcept;
+// The minus ring (mul_pq16_cyclic's product) on a team, for the wide-codec CT shapes the team splits; false, with
+// nothing written, otherwise. Scratch: pq16_cyclic_team_scratch_bytes (with less, down to pq16_cyclic_scratch_bytes, a
+// slower split with a serial emit).
+size_t pq16_cyclic_team_scratch_bytes(pq16_shape, unsigned width) noexcept;
+bool mul_pq16_cyclic_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &,
+                          void *scratch, size_t scratch_bytes, team *, unsigned width) noexcept;
 }  // namespace sbn4::core

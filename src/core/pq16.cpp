@@ -445,8 +445,9 @@ static bool team_split(const pq16::Tables &t) noexcept {
     return t.ct && (t.shape.bits > 16 || t.shape.balanced);
 }
 
-bool mul_pq16_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &t, void *scratch,
-                   size_t scratch_bytes, team *tm, unsigned width) noexcept {
+// The linear product (cyclic false) or the minus ring (true) on the team.
+static bool vx_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &t, void *scratch,
+                    size_t scratch_bytes, team *tm, unsigned width, bool cyclic) noexcept {
 #ifdef SBN4_MT_PROFILE
     if (width < 1 || !team_split(t)) return false;
 #else
@@ -454,13 +455,34 @@ bool mul_pq16_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn, 
 #endif
     frame space(scratch, scratch_bytes);
     bool ran = false, ok = false;
-#define PQ16_VX_TEAM(B, S) pq16::vx_multiply_team<B, S>(r, a, an, b, bn, *t.ct, space, false, tm, width, ok)
+#define PQ16_VX_TEAM(B, S) pq16::vx_multiply_team<B, S>(r, a, an, b, bn, *t.ct, space, cyclic, tm, width, ok)
     PQ16_VX_DISPATCH(PQ16_VX_TEAM)
 #undef PQ16_VX_TEAM
     if (ran) SBN4_INVARIANT(ok, "variable FFT numerical emit invariant (team)");
     return ran;
 }
 
+bool mul_pq16_cyclic_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &t,
+                          void *scratch, size_t scratch_bytes, team *tm, unsigned width) noexcept {
+    if (!(t.shape.bits > 16 || t.shape.balanced)) return false;  // the wide codecs' ring (cyclic_multiply's branch)
+    if (!vx_team(r, a, an, b, bn, t, scratch, scratch_bytes, tm, width, true)) return false;
+    const size_t ring = pq16_ring_limbs(t.shape);
+    uint64_t all = UINT64_MAX;
+    for (size_t j = 0; j < ring; ++j) all &= r[j];
+    if (all == UINT64_MAX) memset(r, 0, 8 * ring);
+    return true;
+}
+
+size_t pq16_cyclic_team_scratch_bytes(pq16_shape s, unsigned width) noexcept {
+    const size_t serial = pq16_cyclic_scratch_bytes(s);
+    if (width < 2 || !(s.bits > 16 || s.balanced) || s.recipe != pq16::Recipe::CooleyTukeyPQ) return serial;
+    return serial + pq16::mt_rows_bytes(s.nfull, s.branch, width);
+}
+
+bool mul_pq16_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &t, void *scratch,
+                   size_t scratch_bytes, team *tm, unsigned width) noexcept {
+    return vx_team(r, a, an, b, bn, t, scratch, scratch_bytes, tm, width, false);
+}
 size_t pq16_team_scratch_bytes(pq16_shape s, size_t an, size_t bn, unsigned width) noexcept {
     const size_t serial = pq16_scratch_bytes(s, an, bn);
     if (width < 2 || !(s.bits > 16 || s.balanced) || s.recipe != pq16::Recipe::CooleyTukeyPQ) return serial;
@@ -469,17 +491,17 @@ size_t pq16_team_scratch_bytes(pq16_shape s, size_t an, size_t bn, unsigned widt
 
 size_t pq16_mt_check_bytes(pq16_shape s, size_t an, size_t bn) noexcept {
     return pq16_scratch_bytes(s, an, bn) + pq16_team_scratch_bytes(s, an, bn, 8) + pq16::mt_rows_bytes(s.nfull, s.branch, 2) +
-           8 * (an + bn) + 16 * size_t(s.nfull) + 1024;
+           8 * std::max(an + bn, pq16_ring_limbs(s)) + 16 * size_t(s.nfull) + 1024;
 }
 
 unsigned pq16_mt_check(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &t,
-                       void *scratch, size_t scratch_bytes, unsigned width, unsigned mode) noexcept {
+                       void *scratch, size_t scratch_bytes, unsigned width, unsigned mode, bool cyclic) noexcept {
     if (!team_split(t)) return 16;
     frame space(scratch, scratch_bytes);
     bool ran = false;
     unsigned bad = 16;
 #define PQ16_VX_CHECK(B, S) \
-    ((bad = pq16::vx_mt_check<B, S>(r, a, an, b, bn, *t.ct, space, width, pq16::mt_mode(mode & 3))), true)
+    ((bad = pq16::vx_mt_check<B, S>(r, a, an, b, bn, *t.ct, space, width, pq16::mt_mode(mode & 3), cyclic)), true)
     PQ16_VX_DISPATCH(PQ16_VX_CHECK)
 #undef PQ16_VX_CHECK
     return ran ? bad : 16;

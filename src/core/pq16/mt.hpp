@@ -768,15 +768,15 @@ template <unsigned B, bool S> static bool vx_multiply_team(uint64_t *r, const ui
 // bit mask of mismatches: 1 forward, 2 pointwise, 4 inverse, 8 product, 16 no split.
 template <unsigned B, bool S> static unsigned vx_mt_check(uint64_t *r, const uint64_t *a, size_t an, const uint64_t *b,
                                                          size_t bn, const CtTables &t, frame &f, unsigned T,
-                                                         mt_mode want) {
+                                                         mt_mode want, bool cyclic) {
     frame_scope mark(f);
     const unsigned M = t.shape.radix, N = t.shape.nfull, n = t.shape.branch;
     if (M != 1 && M != 3 && M != 5 && M != 7) return 16;
-    const size_t spec = 2 * size_t(N);
-    uint64_t *r0 = f.template take<uint64_t>(an + bn);
+    const size_t spec = 2 * size_t(N), size = cyclic ? size_t(N) * B / 32 : an + bn;
+    uint64_t *r0 = f.template take<uint64_t>(size);
     vx_mt<B, S> s, c;
-    vx_mt_alloc(s, r0, a, an, b, bn, t, f, false);
-    if (!vx_mt_setup(c, r, a, an, b, bn, t, f, false, T, want)) return 16;
+    vx_mt_alloc(s, r0, a, an, b, bn, t, f, cyclic);
+    if (!vx_mt_setup(c, r, a, an, b, bn, t, f, cyclic, T, want)) return 16;
     unsigned bad = 0;
     // reference: vx_multiply's steps
     const auto forward = [&](double *X, const uint64_t *x, size_t xn) {
@@ -821,9 +821,10 @@ template <unsigned B, bool S> static unsigned vx_mt_check(uint64_t *r, const uin
     for (unsigned k = T; k-- > 0;) vx_mt_phase(c, 3, k, T);  // ranks in reverse: the emit parts are independent
     for (unsigned k = T; k-- > 0;) vx_mt_phase(c, 4, k, T);
     if (!c.staging && std::memcmp(c.A, s.A, 8 * spec)) bad |= 4;
-    s.ok = vx_emit<B, S>(s.r, an + bn, s.A, t, s.tail, N, false);
+    s.ok = vx_emit<B, S>(s.r, size, s.A, t, s.tail,
+                         cyclic ? unsigned(std::max<size_t>(N, 64 * std::min(an, bn) / B + 1)) : N, cyclic);
     vx_mt_emit(c);
-    if (!s.ok || !c.ok || std::memcmp(r, r0, 8 * (an + bn))) bad |= 8;
+    if (!s.ok || !c.ok || std::memcmp(r, r0, 8 * size)) bad |= 8;
     return bad;
 }
 
