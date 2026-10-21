@@ -5,6 +5,8 @@
 //   mtprobe forkjoin CPUS            team episode: CPUS[0] publishes an epoch, every other CPU answers on its own line
 //                                    (flags) or one shared counter (counter); plus a symmetric sense barrier
 //   mtprobe wake A B GAP_US          worker on B parks on a futex; A wakes it after GAP_US idle: wake -> running
+//   mtprobe mwake A B GAP_US         the same with the worker waiting in MONITORX/MWAITX on the flag line
+//   mtprobe idle CPUS spin|mwaitx|park SECONDS   idle workers (power is sampled outside)
 //   mtprobe bw CPUS BYTES read|write every CPU streams its own BYTES buffer; aggregate GB/s
 //   mtprobe handoff P C BYTES        P writes BYTES, then C reads them: C's read GB/s (data dirty in P's caches)
 //   mtprobe handoffs PCPUS CCPUS BYTES   the same for k pairs at once: aggregate read GB/s
@@ -233,6 +235,75 @@ void wake(int a, int b, int gap_us) {
            a, b, gap_us, lat[n / 2], lat[n / 10], lat[9 * n / 10], n, sys[n / 2]);
 }
 
+// The worker waits on the flag's line with MONITORX/MWAITX (user mode on AMD, C1 hint, timer re-armed every
+// 100k TSC ticks); the waker stores the flag after GAP_US of its own idle sleep.
+[[gnu::target("mwaitx")]] void mwake(int a, int b, int gap_us) {
+    const int n = std::max(20, std::min(400, 1000000 / std::max(gap_us, 1)));
+    Line flag;
+    std::atomic<int> ack{0};
+    std::vector<u64> sent(n), woke(n);
+    std::vector<int> naps(n);
+    std::thread tb([&] {
+        pin(b);
+        for (int i = 0; i < n; ++i) {
+            int k = 0;
+            while (flag.v.load(acq) != u64(i + 1)) {
+                _mm_monitorx(&flag, 0, 0);
+                if (flag.v.load(acq) == u64(i + 1)) break;
+                _mm_mwaitx(2, 0, 100000);
+                ++k;
+            }
+            woke[i] = __rdtsc();
+            naps[i] = k;
+            ack.store(i + 1, rel);
+        }
+    });
+    pin(a);
+    double f = tsc_per_ns();
+    for (int i = 0; i < n; ++i) {
+        usleep(gap_us);
+        sent[i] = __rdtsc();
+        flag.v.store(i + 1, rel);
+        while (ack.load(acq) != i + 1) {
+        }
+    }
+    tb.join();
+    std::vector<double> lat(n);
+    for (int i = 0; i < n; ++i) lat[i] = double(woke[i] - sent[i]) / f;
+    std::sort(lat.begin(), lat.end());
+    std::sort(naps.begin(), naps.end());
+    printf("mwaitx %d -> %d gap %d us: running after median %.0f ns, p10 %.0f, p90 %.0f (n %d); mwaitx calls per wait median %d\n",
+           a, b, gap_us, lat[n / 2], lat[n / 10], lat[9 * n / 10], n, naps[n / 2]);
+}
+
+// Idle workers for SECONDS: spinning on a line, waiting in MWAITX, or parked on a futex (the caller samples power).
+[[gnu::target("mwaitx")]] void idle(const std::vector<int> &cpus, const char *how, double seconds) {
+    Line stop;
+    std::atomic<uint32_t> word{0};
+    std::vector<std::thread> th;
+    for (int c : cpus)
+        th.emplace_back([&, c] {
+            pin(c);
+            if (!strcmp(how, "spin"))
+                while (!stop.v.load(acq)) {
+                }
+            else if (!strcmp(how, "mwaitx"))
+                while (!stop.v.load(acq)) {
+                    _mm_monitorx(&stop, 0, 0);
+                    if (stop.v.load(acq)) break;
+                    _mm_mwaitx(2, 0, 100000);
+                }
+            else
+                while (!word.load(acq)) futex(&word, FUTEX_WAIT_PRIVATE, 0);
+        });
+    usleep(unsigned(seconds * 1e6));
+    stop.v.store(1, rel);
+    word.store(1, rel);
+    futex(&word, FUTEX_WAKE_PRIVATE, INT32_MAX);
+    for (auto &t : th) t.join();
+    printf("idle %s on %zu cpus for %.1f s\n", how, cpus.size(), seconds);
+}
+
 char *buffer(size_t bytes) {
     size_t sz = (bytes + (2u << 20) - 1) & ~size_t((2u << 20) - 1);
     char *p = static_cast<char *>(aligned_alloc(2u << 20, sz));
@@ -396,6 +467,10 @@ int main(int argc, char **argv) {
         forkjoin(cpulist(argv[2]));
     else if (argc >= 5 && !strcmp(argv[1], "wake"))
         wake(atoi(argv[2]), atoi(argv[3]), atoi(argv[4]));
+    else if (argc >= 5 && !strcmp(argv[1], "mwake"))
+        mwake(atoi(argv[2]), atoi(argv[3]), atoi(argv[4]));
+    else if (argc >= 5 && !strcmp(argv[1], "idle"))
+        idle(cpulist(argv[2]), argv[3], atof(argv[4]));
     else if (argc >= 5 && !strcmp(argv[1], "bw"))
         bw(cpulist(argv[2]), size_t(atof(argv[3])), !strcmp(argv[4], "write"));
     else if (argc >= 5 && !strcmp(argv[1], "handoffs"))

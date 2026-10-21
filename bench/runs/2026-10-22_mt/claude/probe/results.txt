@@ -100,3 +100,18 @@ handoff 12 -> 12     8192 KiB: consumer reads  129.2 GB/s (median of 31)
 [CCD1 4->4] handoff group k=4     1024 KiB each: read phase 229.3 GB/s total (median of 31; readers start together after the last writer)
 [CCD0->CCD1 4] handoff group k=4     1024 KiB each: read phase 42.6 GB/s total (median of 31; readers start together after the last writer)
 [CCD0->CCD1 2] handoff group k=2     1024 KiB each: read phase 42.0 GB/s total (median of 63; readers start together after the last writer)
+
+## mwake (worker waits in MONITORX/MWAITX on the flag line, C1 hint, 100k-tick timer re-armed; compiled with -mmwaitx)
+mwaitx 12 -> 13 gap 2000 us: running after median 250 ns, p10 170, p90 290 (n 400); mwaitx calls per wait median 62
+mwaitx 12 -> 13 gap 100 us: running after median 290 ns, p10 290, p90 300 (n 400); mwaitx calls per wait median 5
+mwaitx 2 -> 3 gap 2000 us: running after median 280 ns, p10 210, p90 290 (n 400); mwaitx calls per wait median 62
+mwaitx 3 -> 12 gap 2000 us: running after median 320 ns, p10 240, p90 370 (n 400); mwaitx calls per wait median 62
+
+## idle power (power.sh: 7 idle workers on CPUs 9-15 for 3 s, CCD1 pinned at 4.55 GHz; amdgpu PPT sampled every 0.1 s
+## over the middle 2 s; Tctl at the end)
+park 9-15      PPT median 19.0 W (min 18.0, max 19.0), Tctl after 42.5 C
+spin 9-15      PPT median 54.5 W (min 36.1, max 57.1), Tctl after 68.9 C
+mwaitx 9-15    PPT median 21.0 W (min 19.1, max 22.0), Tctl after 44.0 C
+park 9-15      PPT median 18.0 W (min 18.0, max 18.1), Tctl after 42.4 C
+spin 9-15      PPT median 53.1 W (min 36.0, max 56.0), Tctl after 69.2 C
+mwaitx 9-15    PPT median 21.1 W (min 20.0, max 22.0), Tctl after 44.2 C
