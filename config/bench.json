@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "note": "bh perfrun-v2 drivers. Built on demand by tools/build.py bench; benchmarks never keep the binaries (move them aside after the run). GMP links here only as the output oracle, outside the timed window. A source given as an object compiles with its own include roots instead of src/ (the v3 reference arm); link_archives are linked after libsbn4.a and recorded with their sha256. ndjson: bh run / bh try timers (tools/build.py ndjson --out DIR builds them into DIR; bh try removes DIR).",
+ "note": "bh perfrun-v2 drivers. Built on demand by tools/build.py bench; benchmarks never keep the binaries (move them aside after the run). Outputs are checked by residues, not GMP (owner 2026-10-22). A source given as an object compiles with its own include roots instead of src/ (the v3 reference arm); link_archives are linked after libsbn4.a and recorded with their sha256. ndjson: bh run / bh try timers (tools/build.py ndjson --out DIR builds them into DIR; bh try removes DIR).",
  "drivers": [
   {
    "name": "perf_mul_v4",
@@ -26,9 +26,6 @@
    ],
    "wrap_allocations": true,
    "layouts": 8,
-   "link_flags": [
-    "-lgmp"
-   ],
    "link_archives": [
     "/home/dev/bigint/libsbn_v3/build/native/libsbn_v3.a"
    ]

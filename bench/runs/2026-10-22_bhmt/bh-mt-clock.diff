@@ -1,28 +1,16 @@
 --- bh/runner.py	2026-10-22 10:29:35.690727764 +1100
-+++ /home/dev/bigint/bh/bh/runner.py	2026-10-22 10:31:03.718630061 +1100
-@@ -271,6 +271,21 @@
-     return out
- 
- 
-+def wait_quiet(cpus, limit=25.0, window=0.25, timeout=30.0):
-+    """Wait until every CPU of `cpus` is at most `limit` % busy over one `window` (s), at most `timeout` s; returns
-+    the seconds waited. perfrun calls it with the server CPUs between the runs of a spec: the run before has just
-+    uploaded and the server works on it (drift check, the open pages), which the next run's first process counted as
-+    server_busy (2026-10-22, libsbn_v4 bench/runs/2026-10-22_bhmt: 74 % and 100 % in W8 / W2 right after W1 / W4)."""
-+    t0 = time.monotonic()
-+    while cpus:
-+        c0 = cpu_times(cpus)
-+        time.sleep(window)
-+        b = busy_pct(c0, cpu_times(cpus))
-+        if all(v is None or v <= limit for v in b.values()) or time.monotonic() - t0 >= timeout:
-+            break
-+    return round(time.monotonic() - t0, 2)
-+
-+
- def busy_pct(c0, c1):
-     """{cpu: busy %} between two cpu_times() reads (None under 5 ticks)."""
-     return {c: round(100 * (1 - (c1[c][1] - c0[c][1]) / (c1[c][0] - c0[c][0])), 1)
-@@ -562,10 +577,17 @@
++++ /home/dev/bigint/bh/bh/runner.py	2026-10-22 10:44:03.426977572 +1100
+@@ -67,6 +67,9 @@
+ PRE_BUSY_PCT = 50.0  # a set CPU this busy in the 200 ms before a W > 1 process is flagged
+ L3_BUSY_PCT = 25.0  # another CPU sharing the set's L3 (not a sibling or server CPU) this busy is flagged (2026-10-22:
+ # W1 moved to CPU 3, on CCD0 with the server, the agents' CPUs and the Codex lane)
++PIN_COOL = 95  # a pinned session cools only above this (C), a safety limit below Tjmax 100: owner 2026-10-22, with the
++# clock pinned and checked (clock_flag) there is nothing to wait for (libsbn_v4 bench/runs/2026-10-22_bhmt: 63 % of an
++# MT spec's wall was cooling to 58 C between processes; W1 on CPU 3 back to back went 39 -> 92 C at 4.46-4.50 GHz)
+ PIN_FLOOR = 0.97  # a pinned process whose mean telemetry clock is below this fraction of the pin is flagged (2026-10-22:
+ # CPU 3 delivers 0.980-0.991 of 4.55 GHz per process; CPU 12 drifted to 0.92-0.98 after a reboot, records 3-4 % slow)
+ VMSTAT = ('thp_fault_alloc', 'thp_fault_fallback', 'thp_collapse_alloc', 'thp_split_page', 'compact_stall',
+@@ -562,10 +565,17 @@
                  out.update(ghz_mean=round(statistics.mean(allg), 3), ghz_min=round(min(allg), 3),
                             ghz_cpu={str(c): round(statistics.mean(v), 3) for c, v in g.items() if v})
              # the clock while the process ran: the first sample often holds the policy clock from before the start,
@@ -42,32 +30,117 @@
          if self.error:
              out['error'] = self.error
          return out
+@@ -645,6 +655,11 @@
+         # (bh/freqpin.py); BH_NO_PIN=1 opts out for diagnostics, and such a run's condition then has no clock part
+         self.pin = None if not cfg.get('freq_pin') or os.environ.get('BH_NO_PIN') == '1' else \
+             freqpin.Pin(cfg['freq_pin'], self.cpus)
++        if self.pin:  # the clock judges a pinned process (clock_flag), not its start temperature: no cool-down waits
++            if temp_limit is None:
++                self.limit = max(self.limit, PIN_COOL)
++            if gate_temp is None:
++                self.gate = None
+         allowed = os.sched_getaffinity(0)
+         bad = [c for c in self.cpus if c not in allowed]
+         if bad:
+@@ -790,7 +805,7 @@
+             flags.append(slow)
+         return {'cpus': self.cpus, 'cpuset': self.name, 'threads': self.threads, 'housekeeping': self.hk,
+                 'temp_before': t_before, 'temp_after': t_after, 'temp_cooled': t_cool, 'limit': self.limit,
+-                'temp_warn': self.cfg.get('temp_warn'), 'cooled': self.sensor is not None and do_cool,
++                'temp_warn': None if self.pin else self.cfg.get('temp_warn'), 'cooled': self.sensor is not None and do_cool,
+                 'wait_s': waited, 'exit': rc, 'wall_s': round(wall, 4), 't0': t0,
+                 'sib_busy': {str(c): busy[c] for c in self.sibs if c in busy},
+                 'server_busy': {str(c): busy[c] for c in self.srv if c in busy},
 --- bh/perfrun.py	2026-10-22 10:31:03.709476335 +1100
-+++ /home/dev/bigint/bh/bh/perfrun.py	2026-10-22 10:31:03.718888492 +1100
-@@ -544,7 +544,11 @@
-         except ValueError:  # not the main thread (tests)
-             pass
-     try:
--        for run in plan.runs:
-+        for k, run in enumerate(plan.runs):
-+            if k and not a.quiet:  # the run before uploaded: let the server finish with it (runner.wait_quiet)
-+                waited = runner.wait_quiet(cfg.get('server_cpus') or [])
-+                if waited >= 1:
-+                    print('bh: server busy after the upload, waited %.1f s' % waited, flush=True)
-             w = run['workers']
-             cpus = runner.set_cpus(a.cpus)[:w] if a.cpus else None  # --cpus: the first W of the list per width (N5)
-             if cpus is not None and len(cpus) < w:
---- tests/test_runner.py	2026-10-22 10:29:35.691801000 +1100
-+++ /home/dev/bigint/bh/tests/test_runner.py	2026-10-22 10:31:11.402933192 +1100
-@@ -13,6 +13,7 @@
- import threading
- import time
- import unittest
-+from unittest import mock
- import unittest.mock
- import urllib.request
++++ /home/dev/bigint/bh/bh/perfrun.py	2026-10-22 10:43:57.804576213 +1100
+@@ -41,7 +41,8 @@
+ at W1, cool_mt_s at W>1; then the measured waits) + calib x estimate (calib: wall per estimated second from the dry
+ runs, refined after each process) + overhead must fit, else its points become 'not run: method budget' skip records;
+ the driver's deadline never passes the budget. A signal or error closes the run (status incomplete / failed).
+-gate [temp, cool] (default 70, 58): the harness copy's per-sample gate (SBN_PERF_GATE_TEMP / _COOL; PLAN A7).
++gate [temp, cool] (default 70, 58; at a pinned clock 98, 95, a safety limit only: the clock check judges the process,
++owner 2026-10-22): the harness copy's per-sample gate (SBN_PERF_GATE_TEMP / _COOL; PLAN A7).
+ Clock: with host.json freq_pin the session pins the timing CPUs (bh/freqpin.py) and a perfrun-v2 spec is recorded as
+ perfrun-v3 (v2 at a pinned clock); the run's env carries freq ('pin 5.00 GHz'), part of the measurement condition."""
+ import hashlib
+@@ -60,6 +61,7 @@
+ HARNESS = 'perfrun-v2'  # v2: the harness copy's per-sample gate is 70 C -> wait to 58 C (PLAN A7), not 62 C
+ PINNED = 'perfrun-v3'  # v3: v2 timed at a pinned clock (host.json freq_pin, bh/freqpin.py; 2026-10-21)
+ GATE_TEMP, GATE_COOL = 70, 58  # spec "gate": [temp, cool]; SBN_PERF_GATE_TEMP / SBN_PERF_GATE_COOL for the driver
++PIN_GATE = (98, 95)  # the default gate at a pinned clock: a safety limit only (owner 2026-10-22, runner.PIN_COOL)
+ PROC_OVERHEAD_S = 0.5  # driver start, inputs, oracle setup per process (budget check)
+ L_SESSION = 2 << 20  # the harness adds 2 MiB of slack to session_bound_bytes; the arena locks pages, not that slack
+ DEFAULT_TARGET, DEFAULT_WARM = 1000000, 2000000
+@@ -534,8 +536,9 @@
+         print('method budget %s: %.0f s of %.0f s used by earlier specs; this spec may use %.0f s (spec %.0f s)' % (
+             ledger.key, prior, ledger.total, max(0.0, budget), budget_s), flush=True)
+     calib = float(spec.get('calib', 1.0))  # wall per estimated second (dry runs: ~2.2), refined after each process
+-    gate = spec.get('gate') or [GATE_TEMP, GATE_COOL]
+-    uuids, kept = [], []
++    pinned = bool(cfg.get('freq_pin')) and os.environ.get('BH_NO_PIN') != '1'
++    gate = spec.get('gate') or list(PIN_GATE if pinned else (GATE_TEMP, GATE_COOL))
++    uuids, kept, deferred = [], [], []  # deferred: every run's body files, uploaded after the spec's last run
+     t_start = time.monotonic()
+     old = {}
+     for sig in (signal.SIGTERM, signal.SIGHUP):  # a signal ends the run like ^C: the final p0 is still sent
+@@ -551,12 +554,25 @@
+                 cpus = runner.set_cpus(a.cpus)
+             s = runner.Session(cfg, cpuset=None if cpus else (a.cpuset or run['cpuset']), cpus=cpus,
+                                locks=a.lock or None, no_cool=a.no_cool, telemetry=not a.no_telemetry)
+-            cool_est = 0.0 if a.no_cool else float(spec.get('cool_mt_s' if w > 1 else 'cool_s', 5.0 if w > 1 else 4.0))
++            cool_est = 0.0 if a.no_cool or pinned else float(spec.get('cool_mt_s' if w > 1 else 'cool_s',
++                                                                         5.0 if w > 1 else 4.0))
+             with s:
+                 calib = _one_run(a, spec, plan, run, s, cfg, push, home, ident, budget, t_start, calib, cool_est,
+-                                 gate, uuids, kept, ledger)
++                                 gate, uuids, kept, ledger, deferred)
+     finally:
+         ledger.charge(spec['name'], time.monotonic() - t_start)
++        # Every run's bodies go up after the last run, never between them: an upload makes the server work (ingest, drift
++        # check, every open page reloading its views), which the next run's processes counted as server_busy (2026-10-22,
++        # libsbn_v4 bench/runs/2026-10-22_bhmt: 74-100 % on CPU 6 during W8 / W2 after W1 / W4 had uploaded).
++        if deferred:
++            if a.quiet or kept:  # --quiet, or an earlier campaign upload failed: keep them local too
++                kept.extend(deferred)
++            else:
++                _, failed = runner.upload(push, deferred)
++                kept.extend(failed)
++                print('bh: %d process files of %d run(s) %s' % (len(deferred), len(uuids),
++                                                               'upload failed: kept local' if failed else 'uploaded'),
++                      flush=True)
+         for sig, h in old.items():
+             signal.signal(sig, h)
+     if kept:
+@@ -565,7 +581,7 @@
  
-@@ -196,6 +197,31 @@
+ 
+ def _one_run(a, spec, plan, run, s, cfg, push, home, ident, budget, t_start, calib, cool_est, gate, uuids, kept,
+-             ledger):
++             ledger, deferred):
+     """One bh run (one thread width): query process 0, timing processes, the final p0. Returns the refined calib."""
+     u = str(uuid.uuid4())
+     harness = spec.get('harness', HARNESS)
+@@ -653,13 +669,10 @@
+         return ''
+ 
+     def flush():
+-        """Every process has finished (or the run stopped): the bodies go up together (runner.upload)."""
+-        if a.quiet or kept:  # --quiet, or an earlier run of this campaign could not upload: keep the rest local too
+-            kept.extend(pending)
+-            return ' kept local'
+-        _, failed = runner.upload(push, pending)
+-        kept.extend(failed)
+-        return ' upload failed: kept local' if failed else ' uploaded'
++        """Every process has finished (or the run stopped): the bodies wait for the spec's last run (perfrun uploads
++        them together)."""
++        deferred.extend(p for p in pending if p not in deferred)
++        return ' queued for the upload after the last run'
+ 
+     print('p0 query: %d skip records%s' % (len(qrecs), send(0, qinfo, qrecs, 'running')), flush=True)
+     chunks = plan.chunks(run, admitted)
+--- tests/test_runner.py	2026-10-22 10:29:35.691801000 +1100
++++ /home/dev/bigint/bh/tests/test_runner.py	2026-10-22 10:44:20.567626503 +1100
+@@ -196,6 +196,15 @@
          s = tele.summary()
          self.assertEqual((s['ghz_mean'], s['ghz_busy']), (4.28, 4.478))
          self.assertIsNone(runner.clock_flag(s, 4550000))
@@ -80,22 +153,56 @@
 +        self.assertEqual((s['ghz_busy'], s['ghz_busy_set']), (4.508, 3.463))
 +        self.assertIsNone(runner.clock_flag(s, 4550000))
 +        self.assertIsNotNone(runner.clock_flag({'ghz_busy': s['ghz_busy_set']}, 4550000))  # what the whole set said
-+
-+
-+class TestWaitQuiet(unittest.TestCase):
-+    def test_quiet_and_timeout(self):
-+        calls = []
-+        busy = iter([{6: 90.0, 7: 3.0}, {6: 40.0, 7: None}, {6: 12.0, 7: 0.0}])
-+        with mock.patch.object(runner, 'cpu_times', lambda cpus: {c: (0, 0) for c in cpus}), \
-+                mock.patch.object(runner, 'busy_pct', lambda c0, c1: next(busy)), \
-+                mock.patch.object(runner.time, 'sleep', lambda s: calls.append(s)):
-+            runner.wait_quiet([6, 7], window=0.25)
-+        self.assertEqual(len(calls), 3)  # 90 %, 40 %: wait on; 12 %: quiet
-+        with mock.patch.object(runner, 'cpu_times', lambda cpus: {c: (0, 0) for c in cpus}), \
-+                mock.patch.object(runner, 'busy_pct', lambda c0, c1: {6: 100.0}), \
-+                mock.patch.object(runner.time, 'sleep', lambda s: None):
-+            self.assertGreaterEqual(runner.wait_quiet([6], timeout=0.0), 0.0)  # never quiet: the timeout ends it
-+        self.assertEqual(runner.wait_quiet([]), 0.0)  # no server CPUs
  
  
  class TestTelemetry(unittest.TestCase):
+@@ -337,6 +346,18 @@
+         finally:
+             os.close(fd)
+ 
++    def test_pinned_session_does_not_cool(self):
++        """Owner 2026-10-22: at a pinned clock the clock check judges a process, so the session cools only above the
++        safety limit, has no MT gate and records no start-temperature warning limit."""
++        cfg = dict(self.cfg, temp_limit=58, gate_temp=70, freq_pin={'w1_khz': 4550000, 'mt_khz': 4550000})
++        s = runner.Session(cfg, cpuset='t2')
++        self.assertIsNotNone(s.pin)
++        self.assertEqual((s.limit, s.gate), (runner.PIN_COOL, None))
++        s = runner.Session(cfg, cpuset='t2', temp_limit=50, gate_temp=65)  # explicit limits still hold
++        self.assertEqual((s.limit, s.gate), (50, 65))
++        s = runner.Session(dict(cfg, freq_pin=None), cpuset='t2')  # unpinned: the cool-down as before
++        self.assertEqual((s.limit, s.gate), (58, 70))
++
+     def test_session_api(self):
+         """The perfrun pattern: Session, run_proc, attach_tele, body."""
+         out = os.path.join(self.tmp, 'p0')
+--- tests/test_perfrun.py	2026-10-22 10:31:03.711266297 +1100
++++ /home/dev/bigint/bh/tests/test_perfrun.py	2026-10-22 10:44:37.396059832 +1100
+@@ -362,6 +362,28 @@
+         self.assertEqual(st['env']['threads'], 1)
+         self.assertEqual(st['decl']['dims'], ['n'])
+ 
++    def test_uploads_after_the_last_run(self):
++        """A spec of two runs (W1, W2) uploads nothing between them: every body goes up after the last run, in one
++        request here (2026-10-22: the first run's upload made the server busy during the second run's processes)."""
++        aff = sorted(os.sched_getaffinity(0))
++        if len(aff) < 2:
++            self.skipTest('needs 2 allowed CPUs')
++        cfg = dict(self.cfg, cpu_sets={'w1': str(aff[0]), 'w2': '%d,%d' % (aff[0], aff[1])})
++        path, _ = spec(self.tmp, self.driver, grid={'min': 1, 'max': 1000, 'points': [1, 4]},
++                       modes=[{'mode': 'fresh', 'protocol': 'fresh_operation', 'workers': 1, 'cpuset': 'w1'},
++                              {'mode': 'fresh-w2', 'protocol': 'fresh_operation', 'workers': 2, 'cpuset': 'w2'}])
++        pushed, seen = [], []
++
++        def push(body):
++            pushed.append(body)
++            seen.append(len(os.listdir(os.path.join(self.tmp, 'out'))))  # run directories present at that moment
++            return self.st.ingest(body)
++        uuids, kept = self.go(self.args(path), cfg, push, self.home)
++        self.assertEqual((kept, len(uuids)), ([], 2))
++        self.assertEqual((len(pushed), seen), (1, [2]))  # one request, after both runs existed
++        self.assertTrue(all(u in pushed[0] for u in uuids))
++        self.assertEqual({self.st.run(u)['status'] for u in uuids}, {'done'})
++
+     def test_layout_variants(self):
+         """spec layouts N (< 3: one process per point): chunk j runs <driver>.L((j + r) mod N + 1), r the run's
+         rotation, recorded as layout / seed; a variant whose binary changed after its identity file, or that links

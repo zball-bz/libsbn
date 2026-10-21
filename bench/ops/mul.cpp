@@ -2,7 +2,9 @@
 // libsbn v4 product adapter for the bh perfrun-v2 driver protocol (bench/perf).
 // Operations mul and sqr; protocol fresh_operation: every timed call is one complete
 // library call, including whatever routing or planning that implementation does.
-// The reference output comes from GMP's mpn_mul / mpn_sqr, outside the timed window.
+// The output check (oracle "residue"; owner 2026-10-22: no GMP oracle): the product modulo three primes 2^64 - c
+// (c = 59, 83, 95), from the operands' residues once per input outside the timed window, against the output's
+// residues after every sample. A wrong product passes only if its error is a multiple of all three (~2^192).
 #include "../perf/perf.hpp"
 #include "core/pq16.hpp"
 #include "core/u52.hpp"
@@ -12,7 +14,6 @@
 #include "region/region.hpp"
 #include "core/word.hpp"
 #include "team/team.hpp"
-#include <gmp.h>
 #include <algorithm>
 #include <cerrno>
 #include <climits>
@@ -23,10 +24,38 @@
 
 namespace perf {
 
+constexpr unsigned residue_primes = 3;
+constexpr U residue_c[residue_primes] = {59, 83, 95};  // p = 2^64 - c, primes
+struct Residues {
+    U r[residue_primes] = {};
+    bool operator==(const Residues &o) const { return !std::memcmp(r, o.r, sizeof r); }
+};
+// x mod (2^64 - c) for x < 2^128: 2^64 = c (mod p), so fold the high word down until it is gone.
+static inline U fold_mod(unsigned __int128 x, U c) {
+    while (x >> 64) x = (x >> 64) * c + U(x);
+    const U v = U(x), p = U(0) - c;
+    return v >= p ? v - p : v;
+}
+// The residues of w[0 .. n) (little-endian limbs), Horner from the top limb, the three chains interleaved.
+static Residues residues(const U *w, size_t n) {
+    Residues out;
+    for (size_t i = n; i-- > 0;)
+        for (unsigned k = 0; k < residue_primes; ++k)
+            out.r[k] = fold_mod((unsigned __int128)out.r[k] * residue_c[k] + w[i], residue_c[k]);
+    return out;
+}
+static Residues product_residues(const Residues &a, const Residues &b) {
+    Residues out;
+    for (unsigned k = 0; k < residue_primes; ++k)
+        out.r[k] = U(((unsigned __int128)a.r[k] * b.r[k]) % (U(0) - residue_c[k]));
+    return out;
+}
+
 struct ProductValue {
-    Buffer a, b, out, gold;
+    Buffer a, b, out;
+    Residues want;   // the product's residues
     U ah = 0, bh = 0;
-    ProductValue(size_t an, size_t bn) : a(an * 8), b(bn * 8), out((an + bn) * 8), gold((an + bn) * 8) {}
+    ProductValue(size_t an, size_t bn) : a(an * 8), b(bn * 8), out((an + bn) * 8) {}
 };
 
 enum class Impl { basecase, u52, v3_u52, pq16, v3_pq16, ntt48, ntt48_prepared, service, service_alt };
@@ -739,9 +768,8 @@ struct Product : Case {
                 v.a.words()[an - 1] |= U(1) << 63;
                 v.b.words()[bn - 1] |= U(1) << 63;
             }
-            if (square) mpn_sqr(v.gold.words(), v.a.words(), an);
-            else if (an >= bn) mpn_mul(v.gold.words(), v.a.words(), an, v.b.words(), bn);
-            else mpn_mul(v.gold.words(), v.b.words(), bn, v.a.words(), an);
+            const Residues ra = residues(v.a.words(), an);
+            v.want = product_residues(ra, square ? ra : residues(v.b.words(), bn));
             v.ah = hash(v.a.data, v.a.bytes);
             v.bh = hash(v.b.data, v.b.bytes);
         }
@@ -751,7 +779,7 @@ struct Product : Case {
     }
     bool verify() override {
         for (auto &v : values)
-            if (memcmp(v.out.data, v.gold.data, v.gold.bytes) || hash(v.a.data, v.a.bytes) != v.ah ||
+            if (!(residues(v.out.words(), an + bn) == v.want) || hash(v.a.data, v.a.bytes) != v.ah ||
                 hash(v.b.data, v.b.bytes) != v.bh)
                 return false;
         return true;

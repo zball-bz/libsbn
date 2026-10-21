@@ -38,7 +38,7 @@ def complete_records(cid, ns, reps=(0,)):
     rows = [dict(common, kind='query', status='ok')]
     for rep in reps:
         rows += [dict(common, kind='result', rep=rep),
-                 dict(common, kind='output_check', rep=rep, oracle='gmp', output_fingerprint='0000000000000000'),
+                 dict(common, kind='output_check', rep=rep, oracle='residue', output_fingerprint='0000000000000000'),
                  dict(common, kind='sample', rep=rep, status='ok', verified=True, ns_per_call=ns,
                       cpu_before=12, cpu_after=12)]
     return rows

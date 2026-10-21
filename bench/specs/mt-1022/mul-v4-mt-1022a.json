@@ -43,7 +43,7 @@
    "code": "f9feed4f49e8e3b4",
    "desc": "libsbn v4 2026-10-22 (branch mt a10270a): v4-1021g's W1 route + the PQ16 team split (core/pq16/mt.hpp: rows / quarters / shared, radix 1/3/5/7, parallel emit) and the team runtime (7444cf1). W1 = plan::mul. W2/W4/W8 = v4.service.team.wN, a driver-side composition: the routed PQ16 shape on the team where it splits, a fold as serial mullo + the minus ring on the team, else the smallest admitted ct-16b shape; continuous calls, one persistent team per process (the plan layer has no team yet)",
    "min": 1024,
-   "max": 131072,
+   "max": 71468,
    "arena": false,
    "model": [
     [
@@ -74,7 +74,7 @@
    "code": "f9feed4f49e8e3b4",
    "desc": "libsbn v4 2026-10-22 (branch mt a10270a): v4-1021g's W1 route + the PQ16 team split (core/pq16/mt.hpp: rows / quarters / shared, radix 1/3/5/7, parallel emit) and the team runtime (7444cf1). W1 = plan::mul. W2/W4/W8 = v4.service.team.wN, a driver-side composition: the routed PQ16 shape on the team where it splits, a fold as serial mullo + the minus ring on the team, else the smallest admitted ct-16b shape; continuous calls, one persistent team per process (the plan layer has no team yet)",
    "min": 1024,
-   "max": 131072,
+   "max": 71468,
    "arena": false,
    "model": [
     [
@@ -105,7 +105,7 @@
    "code": "f9feed4f49e8e3b4",
    "desc": "libsbn v4 2026-10-22 (branch mt a10270a): v4-1021g's W1 route + the PQ16 team split (core/pq16/mt.hpp: rows / quarters / shared, radix 1/3/5/7, parallel emit) and the team runtime (7444cf1). W1 = plan::mul. W2/W4/W8 = v4.service.team.wN, a driver-side composition: the routed PQ16 shape on the team where it splits, a fold as serial mullo + the minus ring on the team, else the smallest admitted ct-16b shape; continuous calls, one persistent team per process (the plan layer has no team yet)",
    "min": 1024,
-   "max": 131072,
+   "max": 71468,
    "arena": false,
    "model": [
     [
@@ -177,10 +177,6 @@
  },
  "repeats": 3,
  "harness": "perfrun-v2",
- "gate": [
-  70,
-  58
- ],
  "seed": 20261017,
  "budget_s": 120,
  "method_key": "mul-v4-service",
@@ -188,5 +184,6 @@
  "tags": [
   "mt-1022"
  ],
- "layouts": 8
+ "layouts": 8,
+ "oracle": "residue"
 }

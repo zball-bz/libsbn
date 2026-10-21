@@ -72,8 +72,8 @@ Repetition IDs need not be consecutive; their exact requested set is retained.
             implementations[implementation] = reps
         implementation = next(iter(implementations))
         reps = implementations[implementation]
-        oracle = fields[17] if len(fields) == 18 else 'gmp'
-        _require(oracle in ('gmp', 'internal_consistency'), f'{label}: unsupported mul/sqr oracle')
+        oracle = fields[17] if len(fields) == 18 else 'residue'
+        _require(oracle == 'residue', f'{label}: unsupported mul/sqr oracle (the driver checks by residues)')
         result[cid] = {'implementation': implementation, 'reps': reps, 'workers': workers,
                        'implementations': implementations,
                        'operation': operation, 'an': nums[2], 'bn': nums[3], 'oracle': oracle,

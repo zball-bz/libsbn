@@ -25,7 +25,7 @@ def records(cid=CID, reps=(0, 2)):
     result = [dict(common, kind='query', status='ok')]
     for rep in reps:
         result += [dict(common, kind='result', rep=rep),
-                   dict(common, kind='output_check', rep=rep, oracle='gmp', output_fingerprint='0000000000000000'),
+                   dict(common, kind='output_check', rep=rep, oracle='residue', output_fingerprint='0000000000000000'),
                    dict(common, kind='sample', rep=rep, status='ok', verified=True, ns_per_call=123.5,
                         cpu_before=12, cpu_after=12)]
     return result + [{'kind': 'end', 'status': 'done'}]

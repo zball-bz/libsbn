@@ -23,7 +23,7 @@ struct FloatRequest {
     int64_t exponents[3]{},parameter=0,absolute_exponent=0;
 };
 struct Request {
-    std::string id,operation,data_class,mode,oracle="gmp";
+    std::string id,operation,data_class,mode,oracle="residue";
     size_t n=0,nn=0,digits=0,bits=0,budget=0;
     unsigned base=10,workers=1,inputs=1,reuse=1;
     U seed=1,target_ns=1000000,warm_ns=2000000;
