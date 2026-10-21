@@ -34,6 +34,7 @@ using TaskFn = void (*)(void *, int, int, scratch *);
 #include "core/pq16/engine.hpp"
 #include "core/pq16/ct.hpp"
 #include "core/pq16/variable.hpp"
+#include "core/pq16/mt.hpp"
 #include "core/pq16/cost_model.hpp"
 #include "core/pq16/numeric_domain.hpp"
 #undef SCRATCH
@@ -428,5 +429,48 @@ void mul_pq16_cyclic(limb *r, const limb *a, size_t an, const limb *b, size_t bn
     frame space(scratch, scratch_bytes);
     pq16::cyclic_multiply(r, a, an, b, bn, t, space);
 }
+
+// ---- v4: products on a team (bench/runs/2026-10-22_mt/PLAN.md P1a; core/pq16/mt.hpp) ----
+// The wide-codec CT shapes with radix 1 (vx_multiply); every other shape has no split yet.
+#define PQ16_VX_DISPATCH(CALL)                                                                               \
+    switch (t.shape.bits) {                                                                                  \
+    case 16: if (t.shape.balanced) ran = CALL(16, true); break;                                              \
+    case 17: ran = t.shape.balanced ? CALL(17, true) : CALL(17, false); break;                               \
+    case 18: ran = t.shape.balanced ? CALL(18, true) : CALL(18, false); break;                               \
+    case 19: ran = t.shape.balanced ? CALL(19, true) : CALL(19, false); break;                               \
+    case 20: if (t.shape.balanced) ran = CALL(20, true); break;                                              \
+    }
+static bool team_split(const pq16::Tables &t) noexcept {
+    return t.ct && (t.shape.bits > 16 || t.shape.balanced) && t.shape.radix == 1;
+}
+
+bool mul_pq16_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &t, void *scratch,
+                   size_t scratch_bytes, team *tm, unsigned width) noexcept {
+    if (width < 2 || !team_split(t)) return false;
+    frame space(scratch, scratch_bytes);
+    bool ran = false, ok = false;
+#define PQ16_VX_TEAM(B, S) pq16::vx_multiply_team<B, S>(r, a, an, b, bn, *t.ct, space, false, tm, width, ok)
+    PQ16_VX_DISPATCH(PQ16_VX_TEAM)
+#undef PQ16_VX_TEAM
+    if (ran) SBN4_INVARIANT(ok, "variable FFT numerical emit invariant (team)");
+    return ran;
+}
+
+size_t pq16_mt_check_bytes(pq16_shape s, size_t an, size_t bn) noexcept {
+    return 2 * pq16_scratch_bytes(s, an, bn) + 8 * (an + bn) + 32 * size_t(s.nfull) + 1024;
+}
+
+unsigned pq16_mt_check(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &t,
+                       void *scratch, size_t scratch_bytes, unsigned width) noexcept {
+    if (!team_split(t)) return 16;
+    frame space(scratch, scratch_bytes);
+    bool ran = false;
+    unsigned bad = 16;
+#define PQ16_VX_CHECK(B, S) ((bad = pq16::vx_mt_check<B, S>(r, a, an, b, bn, *t.ct, space, width)), true)
+    PQ16_VX_DISPATCH(PQ16_VX_CHECK)
+#undef PQ16_VX_CHECK
+    return ran ? bad : 16;
+}
+#undef PQ16_VX_DISPATCH
 
 }  // namespace sbn4::core

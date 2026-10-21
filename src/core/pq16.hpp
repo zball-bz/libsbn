@@ -9,6 +9,9 @@
 #include "core/pq16/kernels.hpp"
 #include "core/word.hpp"
 
+namespace sbn4 {
+class team;
+}
 namespace sbn4::core {
 
 namespace pq16 {
@@ -77,4 +80,15 @@ pq16_family pq16_search_family(size_t an, size_t bn, bool square) noexcept;
 // The smallest shape of a family for this size, O(1): what a rule does at run time.
 pq16_shape pq16_shape_of(pq16_family, size_t an, size_t bn) noexcept;
 
+// The product on a team of `width` ranks (2, 4 or 8; rank 0 is the caller, team.hpp): the serial floating-point
+// graph in phases (core/pq16/mt.hpp), bit-identical to mul_pq16, with the same scratch. False, with nothing
+// written, when the shape or width has no split yet (the caller runs mul_pq16).
+bool mul_pq16_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &, void *scratch,
+                   size_t scratch_bytes, team *, unsigned width) noexcept;
+// Test only (bench/runs/2026-10-22_mt/PLAN.md P1-0): the width split executed serially rank by rank and compared with
+// mul_pq16's spectra after the forward transforms, the pointwise product and the inverse, and the products. 0 when
+// all agree; bits 1, 2, 4, 8 name the first mismatching stage, 16 no split. r receives the product.
+size_t pq16_mt_check_bytes(pq16_shape, size_t an, size_t bn) noexcept;
+unsigned pq16_mt_check(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &, void *scratch,
+                       size_t scratch_bytes, unsigned width) noexcept;
 }  // namespace sbn4::core

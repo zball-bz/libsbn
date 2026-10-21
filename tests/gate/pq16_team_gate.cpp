@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// PQ16 products on a team (core/pq16/mt.hpp, bench/runs/2026-10-22_mt/PLAN.md P1-0 / P1a). For every admitted
+// wide-codec CT shape with radix 1 (16-bit balanced, 17..19 unsigned and balanced, 20 balanced) from N 1024 to 131072:
+// the width 2, 4 and 8 splits executed serially agree with the serial path's spectra after the forward transforms,
+// the pointwise product and the inverse, and in the product (pq16_mt_check); on a real team of the gate's CPUs the
+// product is byte-identical to mul_pq16; a shape or width without a split returns false and writes nothing.
+#include "core/pq16.hpp"
+#include "support/gate.hpp"
+#include "team/team.hpp"
+#include <cstdlib>
+#include <cstring>
+#include <sched.h>
+#include <vector>
+
+namespace {
+
+using sbn4::core::limb;
+using sbn4::core::pq16_shape;
+using vec = std::vector<limb>;
+gate::rng R(0x7ea316);
+
+void fill(limb *p, size_t n, unsigned pattern) {
+    for (size_t i = 0; i < n; ++i) p[i] = pattern % 2 ? ~limb(0) : R();
+    if (n) p[n - 1] |= limb(1) << 63;
+}
+
+struct tables_segment {
+    void *base;
+    sbn4::frame f;
+    explicit tables_segment(size_t bytes)
+        : base(std::aligned_alloc(4096, (bytes + 4095) / 4096 * 4096)), f(base, bytes) {}
+    ~tables_segment() { std::free(base); }
+};
+
+std::vector<int> allowed_cpus() {
+    cpu_set_t s;
+    std::vector<int> out;
+    if (sched_getaffinity(0, sizeof s, &s) == 0)
+        for (int c = 0; c < CPU_SETSIZE; ++c)
+            if (CPU_ISSET(c, &s)) out.push_back(c);
+    return out;
+}
+
+sbn4::team *teams[9];  // by width (2, 4 when the gate has the CPUs)
+
+// The largest equal operands the shape admits.
+size_t largest(pq16_shape s) {
+    size_t lo = 0, hi = s.nfull;
+    while (lo < hi) {
+        const size_t mid = (lo + hi + 1) / 2;
+        if (sbn4::core::pq16_supported(s, mid, mid)) lo = mid;
+        else hi = mid - 1;
+    }
+    return lo;
+}
+
+unsigned checked_products = 0, team_products = 0, no_split = 0;
+
+void product(pq16_shape s, const sbn4::core::pq16::Tables *t, size_t an, size_t bn, bool square, unsigned pattern) {
+    if (square) bn = an;
+    if (!sbn4::core::pq16_supported(s, an, bn)) return;
+    vec a(an), b(square ? 0 : bn);
+    fill(a.data(), an, pattern);
+    if (!square) fill(b.data(), bn, pattern + 1);
+    const limb *bp = square ? a.data() : b.data();
+    vec ref(an + bn), got(an + bn);
+    std::vector<uint8_t> scratch(sbn4::core::pq16_scratch_bytes(s, an, bn));
+    sbn4::core::mul_pq16(ref.data(), a.data(), an, bp, bn, *t, scratch.data(), scratch.size());
+    std::vector<uint8_t> big(sbn4::core::pq16_mt_check_bytes(s, an, bn));
+    for (unsigned w : {2u, 4u, 8u}) {
+        const unsigned bad = sbn4::core::pq16_mt_check(got.data(), a.data(), an, bp, bn, *t, big.data(), big.size(), w);
+        if (bad == 16) {
+            ++no_split;
+            continue;
+        }
+        ++checked_products;
+        CHECK_MSG(bad == 0 && got == ref, "check w%u N=%u bits=%u bal=%d %zu x %zu%s: mismatch mask %u\n", w, s.nfull,
+                  s.bits, int(s.balanced), an, bn, square ? " sqr" : "", bad);
+        if (w <= 8 && teams[w]) {
+            vec r(an + bn, 0x5a5a5a5a5a5a5a5aull);
+            if (sbn4::core::mul_pq16_team(r.data(), a.data(), an, bp, bn, *t, scratch.data(), scratch.size(), teams[w], w)) {
+                ++team_products;
+                CHECK_MSG(r == ref, "team w%u N=%u bits=%u bal=%d %zu x %zu%s differs from mul_pq16\n", w, s.nfull, s.bits,
+                          int(s.balanced), an, bn, square ? " sqr" : "");
+            } else {
+                CHECK(r == vec(an + bn, 0x5a5a5a5a5a5a5a5aull));  // nothing written
+            }
+        }
+    }
+}
+
+}  // namespace
+
+int main() {
+    const double t0 = gate::seconds();
+    std::vector<int> cpus = allowed_cpus();
+    if (cpus.size() > 4) cpus.resize(4);
+    cpu_set_t self;
+    CPU_ZERO(&self);
+    CPU_SET(cpus[0], &self);
+    CHECK(sched_setaffinity(0, sizeof self, &self) == 0);
+    std::vector<std::vector<uint8_t>> store;
+    for (unsigned w = 2; w <= cpus.size(); w *= 2) {
+        sbn4::team_options o;
+        o.cpus = cpus.data();
+        o.width = w;
+        store.emplace_back(sbn4::team_storage_bytes(o));
+        CHECK(sbn4::team_prepare(&teams[w], o, store.back().data(), store.back().size()).ok());
+    }
+    unsigned shapes = 0;
+    const struct {
+        unsigned bits;
+        bool bal;
+    } codecs[] = {{16, true}, {17, false}, {17, true}, {18, false}, {18, true}, {19, false}, {19, true}, {20, true}};
+    for (unsigned N = 1024; N <= 131072; N *= 2)
+        for (auto c : codecs) {
+            const pq16_shape s{N, N, 1, false, sbn4::core::pq16::Recipe::CooleyTukeyPQ, c.bits, c.bal};
+            const size_t m = largest(s);
+            if (!m) continue;
+            ++shapes;
+            tables_segment ts(sbn4::core::pq16_table_bytes(s) + (1 << 16));
+            const auto *t = sbn4::core::pq16_prepare(ts.f, s);
+            product(s, t, m, m, false, 0);
+            product(s, t, m, m, true, 1);
+            product(s, t, m, m / 3 + 1, false, 1);
+            product(s, t, m / 2 + 7, m / 2 - 5, false, 0);
+        }
+    for (auto *t : teams) sbn4::team_destroy(t);
+    CHECK(shapes >= 20);
+    std::printf("pq16_team_gate: %u shapes, %u split products checked phase by phase, %u team products, %u without a "
+                "split, %.2f s\n",
+                shapes, checked_products, team_products, no_split, gate::seconds() - t0);
+    return gate::finish("pq16_team_gate");
+}
