@@ -146,3 +146,14 @@ pq16_team_gate (phase by phase, team products byte-identical; native, checked, a
 
 (sqr: 2.85x, 4.78x, 5.96x, 3.18x, 5.04x, 3.37x, 5.12x.) Branches of 16384 at W8 have runs of L = 8 tiles, in place:
 the short-run L1 conflict that staging fixed for M = 1.
+
+### Radix 3, 5, 7 short runs staged
+
+Staging for M > 1 (C = 4 tiles, M x 16 KiB a rank; pointer forms `vx_input_m_to`, `vx_radix_out_at`,
+`pq16_r22_item` with the passes' operations). `mtmul/sweep-radix-staged.sh` (raw `-1.txt`, two passes): staged / in
+place 0.72-0.80 at L 8, 0.99-1.07 at L 16, 1.07-1.17 at L 32-64. Rule: M > 1 staged iff L <= 8.
+
+Final (`mtmul/sweep-radix-2.txt`), W8 speedup over the serial product: M3 N 49152 4.20x (mul) / 4.07x (sqr), 98304
+4.78 / 4.69, 196608 5.97 / 5.98; M5 81920 4.53 / 4.27, 163840 5.18 / 4.96; M7 114688 4.80 / 4.52, 229376 5.39 / 5.32.
+(M3 49152 W2 read 106.4 us here against 95.8-96.1 in the staged sweep, same code path: run-to-run spread at W2 to be
+checked with ab.py.)

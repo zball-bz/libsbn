@@ -220,10 +220,15 @@ template<unsigned B,bool S>static inline void vx_input_pair(double *data,const u
 }
 // One group of the radix-M input (M > 1): the 8 points at j of every active stripe, the PFA butterfly, the cross
 // roots, the 8 points at j of every branch (vx_forward; the team split, core/pq16/mt.hpp, runs its own groups)
-template<unsigned M,unsigned B,bool S,bool Half>static inline void vx_input_m(double *data,const uint64_t *a,size_t count,const uint64_t *tail,uint32_t wrapped,unsigned j,const CtTables &t){
+// (dst[b]: where the 8 points of branch b go)
+template<unsigned M,unsigned B,bool S,bool Half>static inline void vx_input_m_to(double *const dst[M],const uint64_t *a,size_t count,const uint64_t *tail,uint32_t wrapped,unsigned j,const CtTables &t){
     const unsigned n=t.shape.branch;constexpr unsigned active=Half?(M+1)/2:M;qcv v[active],y[M];
     for(unsigned s=0;s<active;++s)v[s]=vx_decode<B,S>(a,count,(size_t(s)*n+j)*B/4,tail,wrapped);
-    q_pfa_bfly<Half>(v,y,M,1);for(unsigned b=0;b<M;++b){if(b)y[b]=q_mul(y[b],ct_cross_root(t,b,j));q_st(data+2*size_t(b)*n+2*j,y[b]);}
+    q_pfa_bfly<Half>(v,y,M,1);for(unsigned b=0;b<M;++b){if(b)y[b]=q_mul(y[b],ct_cross_root(t,b,j));q_st(dst[b],y[b]);}
+}
+template<unsigned M,unsigned B,bool S,bool Half>static inline void vx_input_m(double *data,const uint64_t *a,size_t count,const uint64_t *tail,uint32_t wrapped,unsigned j,const CtTables &t){
+    const unsigned n=t.shape.branch;double *dst[M];for(unsigned b=0;b<M;++b)dst[b]=data+2*size_t(b)*n+2*j;
+    vx_input_m_to<M,B,S,Half>(dst,a,count,tail,wrapped,j,t);
 }
 template<unsigned M,unsigned B,bool S=false>[[gnu::noinline]] static void vx_forward(double *data,const uint64_t *a,size_t count,const CtTables &t){
     const unsigned n=t.shape.branch;const auto *pl=t.core;
@@ -290,11 +295,15 @@ static inline void vx_r22_out_at(qcv *stage,const double *const qp[4],unsigned j
     const unsigned len=n/4;const double *const qp[4]={data+2*size_t(j0),data+2*(size_t(len)+j0),data+2*(2*size_t(len)+j0),data+2*(3*size_t(len)+j0)};
     vx_r22_out_at(stage,qp,j0,points,n,pl);
 }
-template<unsigned M>[[gnu::noinline]] static void vx_radix_out(qcv *stage,const double *data,unsigned j0,unsigned points,const CtTables &t){
-    const unsigned n=t.shape.branch;
+// bp[b]: branch b's tile of point j0 (contiguous for the segment's points)
+template<unsigned M>static inline void vx_radix_out_at(qcv *stage,const double *const bp[M],unsigned j0,unsigned points,const CtTables &t){
     for(unsigned u=0;u<points/8;++u){qcv x[M],y[M];const unsigned j=j0+8*u;
-        for(unsigned b=0;b<M;++b){x[b]=q_ld(data+2*size_t(b)*n+2*j);if(b)x[b]=q_mulc(x[b],ct_cross_root(t,b,j));}
+        for(unsigned b=0;b<M;++b){x[b]=q_ld(bp[b]+16*u);if(b)x[b]=q_mulc(x[b],ct_cross_root(t,b,j));}
         q_pfa_bfly(x,y,M,0);for(unsigned s=0;s<M;++s)stage[s*(vx_seg/8)+u]=y[s];}
+}
+template<unsigned M>[[gnu::noinline]] static void vx_radix_out(qcv *stage,const double *data,unsigned j0,unsigned points,const CtTables &t){
+    const unsigned n=t.shape.branch;const double *bp[M];for(unsigned b=0;b<M;++b)bp[b]=data+2*size_t(b)*n+2*size_t(j0);
+    vx_radix_out_at<M>(stage,bp,j0,points,t);
 }
 // pack front s, points [pos, pos+points) of the front (pos: front start + j0), from its stage stripe
 // (the chain and the target are copied to locals: the limb stores may alias them, __m512i being

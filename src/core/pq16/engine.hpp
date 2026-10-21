@@ -763,6 +763,19 @@ static inline void pq16_mem_r22_rng(double *data, uint32_t n, const double *tw, 
 static inline void pq16_mem_r22(double *data, uint32_t n, const double *tw){
     pq16_mem_r22_rng(data, n, tw, 0, (n / 4u) / 16u);
 }
+/* one iteration of mem_r22 / mem_ir22 (16 points of each quarter) at quarter pointers p[], twiddles at tw (that
+ * iteration's): the team split's staging blocks (core/pq16/mt.hpp); the same operations as the passes */
+static inline void pq16_r22_item(double *const p[4], const double *tw, int twc, int inv){
+    qcv w1a, w2a, w1b, w2b;
+    pq16_tw22_get(tw, twc, &w1a, &w2a, &w1b, &w2b);
+    for(int u = 0; u < 2; ++u){
+        qcv v[4];
+        for(int s = 0; s < 4; ++s) v[s] = q_ld(p[s] + 16 * u);
+        if(inv) q_ibf4(v, u ? w1b : w1a, u ? w2b : w2a);
+        else    q_bf4(v, u ? w1b : w1a, u ? w2b : w2a);
+        for(int s = 0; s < 4; ++s) q_st(p[s] + 16 * u, v[s]);
+    }
+}
 static void pq16_mem_ir22_rng(double *data, uint32_t n, const double *tw,
                               uint32_t i0, uint32_t i1);
 static inline void pq16_mem_ir22(double *data, uint32_t n, const double *tw){
