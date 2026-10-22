@@ -268,9 +268,10 @@ bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, in
     p.work_bytes = l.total;
     p.work_alignment = l.alignment;
     p.table_bytes = table_bytes(g, p.flat);
-    // Measured by ntt48_gate on a guarded stack: Flat 105,632 B at every size (fixed local
-    // buffers), Bailey about 22 KB; declared with margin, inside the 512 KiB chain budget.
-    p.stack_bytes = p.flat ? 128 * 1024 : 64 * 1024;
+    // Measured by ntt48_gate on a guarded stack: Flat 105,632 B (fixed local buffers), 138,864 B with the
+    // vdH truncated inverse (fill above 5/8, recursive); Bailey about 22 KB; declared with margin, inside the
+    // 512 KiB chain budget.
+    p.stack_bytes = p.flat ? 160 * 1024 : 64 * 1024;
     if (!p.work_bytes || !p.table_bytes) { *limit = ntt48_limit_root_order; return false; }
     return true;
 }

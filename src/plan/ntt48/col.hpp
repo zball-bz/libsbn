@@ -263,8 +263,10 @@ void convL(V *y, size_t ystr, const V *a, size_t astr, V Wc, V Wrec, const Prime
         bs[j] = sh2(y[j * ystr], pv.p2);
     }
     for(int j = 1; j < L; ++j) aw[j] = shp(b52(av[j], Wc, Wrec, pv.pn), pv.p);
+#pragma clang loop unroll(full)
     for(int k = 0; k < L; ++k){
         V lo = _mm512_setzero_si512(), hi = lo;
+#pragma clang loop unroll(full)
         for(int i = 0; i < L; ++i){
             V t = (k >= i) ? av[k - i] : aw[k - i + L];
             lo = _mm512_madd52lo_epu64(lo, t, bs[i]);
@@ -321,6 +323,45 @@ void conv8x8(V *y, const V *a, V wr, const PrimeV &pv, V kc={}, V kr={}){
     convL<8,Scaled,CanonicalA>(ya, 1, aa, 1, wc, wr, pv, kc, kr);
     tr8(ya);
     for(int k = 0; k < 8; ++k) y[k] = ya[k];
+}
+/* the leaf square y ← y² in x^8 − W per lane (y == a of conv8x8), in the same transposed form. Symmetric: 36
+ * products instead of 64 (a_i·a_j once with one factor doubled; the wrapped terms i + j >= 8 through W·a_j, j >= 4)
+ * and one transpose pair fewer. Scaled: one factor of every product carries k, as in conv8x8. Products < 2p·p and
+ * at most five per output (conv8x8: eight of p·2p). Same residues, not the same lazy representatives. */
+template<bool Scaled=false>
+__attribute__((always_inline)) inline
+void sq8x8(V *y, V wr, const PrimeV &pv_, V kc={}, V kr={}){
+    const PrimeV pv = pv_regs(pv_);
+    V s[8], a[8], f[8], aw[8];
+    for(int k = 0; k < 8; ++k) s[k] = y[k];
+    tr8(s);
+    const V wc = _mm512_madd52hi_epu64(vset(1), wr, pv.p);
+    for(int j = 0; j < 8; ++j){
+        a[j] = shp(sh2(s[j], pv.p2), pv.p);
+        f[j] = Scaled ? shp(b52(s[j], kc, kr, pv.pn), pv.p) : a[j];     /* the factor that carries k */
+    }
+    for(int j = 4; j < 8; ++j) aw[j] = shp(b52(a[j], wc, wr, pv.pn), pv.p);
+    V f2[8];
+    for(int j = 0; j < 8; ++j) f2[j] = _mm512_add_epi64(f[j], f[j]);
+#pragma clang loop unroll(full)
+    for(int k = 0; k < 8; ++k){
+        V lo = _mm512_setzero_si512(), hi = lo;
+#pragma clang loop unroll(full)
+        for(int i = 0; i < 8; ++i){                             /* fixed bounds: every branch folds after unrolling */
+            const int j = k - i, jw = k + 8 - i;
+            if(j >= i){                                         /* i + j = k */
+                const V g = i == j ? f[i] : f2[i];
+                lo = _mm512_madd52lo_epu64(lo, g, a[j]); hi = _mm512_madd52hi_epu64(hi, g, a[j]);
+            }
+            if(jw < 8 && jw >= i && i > k){                     /* i + j = k + 8: W·a_i·a_j */
+                const V g = i == jw ? f[i] : f2[i];
+                lo = _mm512_madd52lo_epu64(lo, g, aw[jw]); hi = _mm512_madd52hi_epu64(hi, g, aw[jw]);
+            }
+        }
+        s[k] = sh2(redc(lo, hi, pv.J, pv.p, pv.M), pv.p2);
+    }
+    tr8(s);
+    for(int k = 0; k < 8; ++k) y[k] = s[k];
 }
 template<bool Scaled=false>
 __attribute__((always_inline)) inline

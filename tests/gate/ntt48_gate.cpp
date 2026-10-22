@@ -18,6 +18,12 @@ namespace {
 using sbn4::core::limb;
 gate::rng R(0x5eed0048);
 uint64_t prime_state = 48;
+unsigned bailey_np = 0;             // a forced Bailey candidate (squares go through the square tile's leaf)
+
+sbn4::status query(size_t an, size_t bn, bool square, sbn4::plan::ntt48_plan &p) {
+    if (bailey_np) return sbn4::plan::ntt48_query_candidate(an, bn, square, bailey_np, false, p);
+    return sbn4::plan::ntt48_query(an, bn, square, {}, p);
+}
 
 void fill(limb *p, size_t n, unsigned pattern) {
     for (size_t i = 0; i < n; ++i) p[i] = pattern % 3 == 0 ? R() : pattern % 3 == 1 ? ~limb(0) : (R() | (limb(1) << 63));
@@ -42,13 +48,13 @@ struct aligned_span {
 
 bool product(size_t an, size_t bn, bool square, unsigned pattern, size_t *stack = nullptr) {
     sbn4::plan::ntt48_plan p;
-    const sbn4::status s = sbn4::plan::ntt48_query(an, bn, square, {}, p);
+    const sbn4::status s = query(an, bn, square, p);
     CHECK_MSG(s.ok(), "query %zu x %zu", an, bn);
     if (!s.ok()) return false;
     // Purity: the same query again, and from another thread, gives the same bytes.
     sbn4::plan::ntt48_plan again, other;
-    sbn4::plan::ntt48_query(an, bn, square, {}, again);
-    std::thread t([&] { sbn4::plan::ntt48_query(an, bn, square, {}, other); });
+    query(an, bn, square, again);
+    std::thread t([&] { query(an, bn, square, other); });
     t.join();
     CHECK(!std::memcmp(&p, &again, sizeof p) && !std::memcmp(&p, &other, sizeof p));
     if (square) bn = an;
@@ -130,6 +136,13 @@ int main() {
             ran += product(n, n, false, unsigned(n));
             if (n == 1763488 || n == 4016479) ran += product(n, n, true, unsigned(n));
         }
+    // Forced Bailey products and squares (the square tile's symmetric leaf).
+    for (unsigned np : {6u, 8u}) {
+        bailey_np = np;
+        ran += product(300000, 300000, false, 7 + np);
+        ran += product(300000, 300000, true, 9 + np);
+    }
+    bailey_np = 0;
     ladder();
     if (!gate::asan)
         for (size_t n : {16384, 65536, 300000, 700001}) {

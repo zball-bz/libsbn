@@ -100,8 +100,10 @@ inline void flat_forward(V *x,const Plan &g,size_t live,const Prime &p,const Pri
 }
 inline void flat_inverse(V *x,const Plan &g,const Prime &p,const PrimeV &pv){
     if constexpr(!CR_FLAT_TRIM_ZERO)for(size_t v=g.lbv;v<g.M2;++v)x[v]=_mm512_setzero_si512();
+    // The truncated inverse: the radix-2 vdH form above fill 5/8, the blocked one below (A/B 2026-10-23,
+    // bench/runs/2026-10-23_ntt48pfa on branch ntt48-pfa: vdH 0.95-0.98 at fill 0.88-0.96, 1.02-1.05 at 0.52-0.62).
     if(g.full)full<true,true,1>((uint64_t *)x,g.M2,0,p,pv,nullptr);
-    else if constexpr(CR_FLAT_INVERSE==1)itft<0,1,1,true>(x,g.M2,0,g.lbv,p,pv);
+    else if(CR_FLAT_INVERSE==1 || g.lbv*8>g.M2*5)itft<0,1,1,true>(x,g.M2,0,g.lbv,p,pv);
     else itft_blk<true>(x,g.M2,0,g.lbv,p,pv);
 }
 inline void flat_pad_frequency(V *x,const Plan &g){for(size_t v=g.lbv;v<g.lbw;++v)x[v]=_mm512_setzero_si512();}
@@ -228,6 +230,7 @@ void flat_product_fn(void *arg,uint64_t lo,uint64_t hi,int w,frame *space){
             if constexpr(Kind==1)if(cached0)for(unsigned j=0;j<8;++j)y[v+j]=v+j<g.lbv?block[j]:_mm512_setzero_si512();
             const V roots=tower8<false>(p,v);
             if constexpr(Kind==2)conv8x8T<Scaled>(y+v,block,roots,tower8<true>(p,v),pv,kc,kr);
+            else if constexpr(Kind==1){if(block==y+v)sq8x8<Scaled>(y+v,roots,pv,kc,kr);else conv8x8<Scaled>(y+v,block,roots,pv,kc,kr);}
             else conv8x8<Scaled>(y+v,block,roots,pv,kc,kr);
             if constexpr(Kind==3){conv8x8<Scaled>(y1+v,block1,roots,pv,Scaled?vset(c.k[1][q]):V{},Scaled?vset(c.rec[1][q]):V{});
                 for(unsigned j=0;j<8;++j)y[v+j]=_mm512_add_epi64(y[v+j],y1[v+j]);}

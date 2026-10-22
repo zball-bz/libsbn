@@ -138,7 +138,8 @@ template<int MID, int Recipe, bool Scaled>
 struct TileProductLeaf { V *y,*a,*ye,*ae; const uint64_t *r8,*ir8; const PrimeV *pv; V kc,kr,kc1,kr1;
     __attribute__((always_inline)) inline void operator()(size_t o,size_t n) const {
         for(size_t k=o;k<o+n;k+=8){
-            if constexpr(!MID)conv8x8<Scaled>(y+k,a+k,r8+k,*pv,kc,kr);
+            if constexpr(!MID && Recipe==1)sq8x8<Scaled>(y+k,_mm512_loadu_si512(r8+k),*pv,kc,kr);   // square: a == y
+            else if constexpr(!MID)conv8x8<Scaled>(y+k,a+k,r8+k,*pv,kc,kr);
             else conv8x8T<Scaled>(y+k,a+k,r8+k,ir8+k,*pv,kc,kr);
             if constexpr(Recipe==2){
                 conv8x8<Scaled>(ye+k,ae+k,r8+k,*pv,kc1,kr1);
