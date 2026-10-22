@@ -20,6 +20,12 @@
 namespace sbn4::ntt48::SBN4_P48_NS {
 
 enum { OCH = CR_OCH };
+/* Flat planes (C = 1) are linear: the gather prefetches each prime's stream this many bytes ahead. The
+ * hardware prefetcher alone left the 6..10 per-prime runs latency-bound (emit gather ~12 GB/s at 2^20
+ * limbs); A/B (bench/runs/2026-10-22_ntt48): 1 KB 0.97, 4 KB 0.95-0.97, 8 KB 0.94-0.96, 16 KB = 8 KB. */
+#ifndef CR_EMIT_FLAT_PF
+#define CR_EMIT_FLAT_PF 8192
+#endif
 /* radix-2^52 digits of a trunk value (< prod(PR) < 2^(48·NP)) plus one for the MAC's top carries;
  * words per T-bit digit (T ≤ 232) */
 enum { NC = (48 * NP + 51) / 52 + 1, WDMAX = NP<=8?3:4, PD = (48 * NP + 51) / 52, QD = (48 * (NP - 1) + 51) / 52 };
@@ -564,6 +570,7 @@ void emit_chunk_w(const EmitCtx &c, int task, scratch *ws, int wid, int touch, i
                         int ok2; const uint8_t *e2 = plane_at(pl, c.plane[q], v + (size_t)epf, &ok2);
                         if(ok2){ _mm_prefetch((const char *)e2, _MM_HINT_T0); if((((uintptr_t)e2) & 63) + SLOT > 64) _mm_prefetch((const char *)(e2 + 64), _MM_HINT_T0); }
                     }
+                    if(CR_EMIT_FLAT_PF && pl.C == 1) _mm_prefetch((const char *)e + CR_EMIT_FLAT_PF, _MM_HINT_T0);
                     if(ok){
                         /* whole-line pieces: the block's first slot pulls the
                          * whole piece (13 lines, sequential) so the other

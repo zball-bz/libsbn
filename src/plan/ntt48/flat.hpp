@@ -33,10 +33,57 @@ struct FlatCtx {
 #endif
 };
 inline size_t flat_input_vectors(size_t limbs,int T){return ((limbs*64+T-1)/T+7)/8;}
+// The wide codec's decode (Dec::t8) of the vectors whose W 64-byte windows lie inside the operand, NPC pieces each,
+// with every constant in a register: dec1q loops over d.npc and reloads its permutes, masks and multipliers per
+// vector (112 instructions per vector at T = 128, IPC 4, 15 % of a 2^20-limb Flat product). Same arithmetic, so the
+// residues are bit-identical. Returns the vectors decoded, a prefix.
+template<int NPC,int W>
+inline size_t flat_decode_wide(V *dst,const uint64_t *src,size_t limbs,const Dec &d,size_t nv,unsigned q){
+    const size_t step=d.TB8/64,reads=8*W;
+    const size_t main=limbs>=reads?std::min(nv,(limbs-reads)/step+1):0;
+    V ia[NPC],ib[NPC],ic[NPC],cw[NPC];__mmask64 ma[NPC],mb[NPC],mc[NPC];
+    for(int k=0;k<NPC;++k){ia[k]=d.pa_idx[k];ib[k]=d.pb_idx[k];ma[k]=d.pa_msk[k];mb[k]=d.pb_msk[k];cw[k]=d.vCw[k][q];
+#if CR_NP>8
+        ic[k]=d.fourth.index[k];mc[k]=d.fourth.mask[k];
+#else
+        ic[k]=_mm512_setzero_si512();mc[k]=0;
+#endif
+    }
+    const V J=d.vJ[q],P=d.vP[q],M=vset(M52);const bool lazy=d.lazy;
+    for(size_t v=0;v<main;++v){
+        const uint64_t *in=src+v*step;
+        const V L0=_mm512_loadu_si512(in),L1=_mm512_loadu_si512(in+8);
+        const V L2=W>2?_mm512_loadu_si512(in+16):L0,L3=W>3?_mm512_loadu_si512(in+24):L0;
+        V lo=_mm512_setzero_si512(),hi=lo;
+        for(int k=0;k<NPC;++k){
+            V pc=_mm512_maskz_permutex2var_epi8(ma[k],L0,ia[k],L1);
+            if constexpr(W>2)pc=_mm512_or_si512(pc,_mm512_maskz_permutex2var_epi8(mb[k],L1,ib[k],L2));
+            if constexpr(W>3)pc=_mm512_or_si512(pc,_mm512_maskz_permutex2var_epi8(mc[k],L2,ic[k],L3));
+            lo=_mm512_madd52lo_epu64(lo,pc,cw[k]);hi=_mm512_madd52hi_epu64(hi,pc,cw[k]);
+        }
+        const V r=redc(lo,hi,J,P,M);
+        dst[v]=lazy?r:shp(r,P);
+    }
+    return main;
+}
+inline size_t flat_decode_wide(V *dst,const uint64_t *src,size_t limbs,const Dec &d,size_t nv,unsigned q){
+    const int w=d.TB8>8*192?4:d.TB8>8*128?3:2;
+    switch(d.npc*8+w){
+    case 2*8+2:return flat_decode_wide<2,2>(dst,src,limbs,d,nv,q);
+    case 3*8+2:return flat_decode_wide<3,2>(dst,src,limbs,d,nv,q);
+    case 3*8+3:return flat_decode_wide<3,3>(dst,src,limbs,d,nv,q);
+    case 4*8+3:return flat_decode_wide<4,3>(dst,src,limbs,d,nv,q);
+#if CR_NP>8
+    case 5*8+4:return flat_decode_wide<5,4>(dst,src,limbs,d,nv,q);
+#endif
+    default:return 0;
+    }
+}
 inline void flat_decode(V *dst,const uint64_t *src,size_t limbs,const Dec &d,const Plan &g,unsigned q,bool reversed=false){
     const size_t reads=g.T>192?32:g.T>128?24:16,nv=flat_input_vectors(limbs,g.T);
     const V reverse=_mm512_setr_epi64(7,6,5,4,3,2,1,0);
-    for(size_t v=0;v<nv;++v){const size_t sv=reversed?nv-1-v:v,offset=(sv*g.T)/8;alignas(64) uint64_t padded[40];const uint64_t *in;
+    const size_t first=d.t8 && !reversed?flat_decode_wide(dst,src,limbs,d,nv,q):0;
+    for(size_t v=first;v<nv;++v){const size_t sv=reversed?nv-1-v:v,offset=(sv*g.T)/8;alignas(64) uint64_t padded[40];const uint64_t *in;
         if(offset+reads<=limbs)in=src+offset;
         else {memset(padded,0,sizeof padded);if(offset<limbs)memcpy(padded,src+offset,(limbs-offset)*8);in=padded;}
         const V value=dec1q(d,in,q,int((sv*g.T%8)/4));dst[v]=reversed?_mm512_permutexvar_epi64(reverse,value):value;
@@ -58,6 +105,27 @@ inline void flat_inverse(V *x,const Plan &g,const Prime &p,const PrimeV &pv){
     else itft_blk<true>(x,g.M2,0,g.lbv,p,pv);
 }
 inline void flat_pad_frequency(V *x,const Plan &g){for(size_t v=g.lbv;v<g.lbw;++v)x[v]=_mm512_setzero_si512();}
+// A product plane of n slots. When all primes' planes reach flat_stream_plane_bytes the emit reads them back from
+// memory, and a cached slot store first read every line for ownership (30 % of flat_product_fn at 2^20 limbs,
+// IPC < 1): four 48-byte slots then leave as three whole streamed lines. A/B (bench/runs/2026-10-22_ntt48): planes of
+// 13-16 MB and up 0.95-0.97, 11 MB and below +0.5 %. In place (y aliasing the plane) four slots end before y[v + 4].
+inline constexpr size_t flat_stream_plane_bytes=size_t(12)<<20;
+inline void flat_store_plane(uint8_t *out,const V *y,size_t n,const Pk52 &pack,const PrimeV &pv){
+    size_t v=0;
+    if constexpr(SLOT==48)if(!(uintptr_t(out)&63) && size_t(NP)*n*SLOT>=flat_stream_plane_bytes){
+        const V i0=_mm512_setr_epi64(0,1,2,3,4,5,8,9),i1=_mm512_setr_epi64(2,3,4,5,8,9,10,11),
+                i2=_mm512_setr_epi64(4,5,8,9,10,11,12,13);
+        for(;v+4<=n;v+=4){
+            V s[4];for(unsigned j=0;j<4;++j)s[j]=_mm512_permutexvar_epi8(pack.s48,shp(sh2(y[v+j],pv.p2),pv.p));
+            auto *d=reinterpret_cast<__m512i *>(out+v*48);
+            _mm512_stream_si512(d,_mm512_permutex2var_epi64(s[0],i0,s[1]));
+            _mm512_stream_si512(d+1,_mm512_permutex2var_epi64(s[1],i1,s[2]));
+            _mm512_stream_si512(d+2,_mm512_permutex2var_epi64(s[2],i2,s[3]));
+        }
+        _mm_sfence();
+    }
+    for(;v<n;++v)st52(out+v*SLOT,y[v],pack,pv);
+}
 inline void flat_prepare_fn(void *arg,uint64_t lo,uint64_t hi,int w,frame *space){
     auto &c=*static_cast<FlatCtx *>(arg);const auto &g=*c.pl;auto *x=space->template take<V>(g.M2+16);
     for(unsigned q=lo;q<hi;++q){flat_decode(x,c.a[0],c.an[0],c.constants->a,g,q);flat_forward(x,g,flat_input_vectors(c.an[0],g.T),c.primes->P[q],c.primes->V[q]);flat_pad_frequency(x,g);
@@ -108,7 +176,7 @@ void flat_product_packed_a(FlatCtx &c,uint64_t lo,uint64_t hi,int worker,frame *
         for(size_t v=0;v<g.lbw;v+=8){V a[8];for(unsigned j=0;j<8;++j)a[j]=ld52(saved+(v+j)*SLOT,pack);
             conv8x8<Scaled,true>(y+v,a,tower8<false>(p,v),pv,Scaled?vset(c.k[0][q]):V{},Scaled?vset(c.rec[0][q]):V{});}
         FLAT_STAMP(6);flat_inverse(y,g,p,pv);for(size_t v=g.lbv;v<g.lbw;++v)y[v]=_mm512_setzero_si512();FLAT_STAMP(7);
-        for(size_t v=0;v<g.lbw;++v)st52(saved+v*SLOT,y[v],pack,pv);
+        flat_store_plane(saved,y,g.lbw,pack,pv);
         FLAT_STAMP(8);
 #ifdef CR_FLAT_PROFILE
         if(c.phase)for(unsigned k=0;k<8;++k)c.phase[q][k]=stamp[k+1]-stamp[k];
@@ -172,7 +240,7 @@ void flat_product_fn(void *arg,uint64_t lo,uint64_t hi,int w,frame *space){
         FLAT_STAMP(7);
         // Forward compaction is safe when y aliases output: each 48-byte
         // store ends before the next unread 64-byte coefficient vector.
-        for(size_t v=0;v<g.lbw;++v)st52(c.output[q]+v*SLOT,y[v],pack,pv);
+        flat_store_plane(c.output[q],y,g.lbw,pack,pv);
         FLAT_STAMP(8);
 #ifdef CR_FLAT_PROFILE
         if constexpr(Kind==0)if(c.phase&&!cached0)for(unsigned k=0;k<8;++k)c.phase[q][k]=stamp[k+1]-stamp[k];
