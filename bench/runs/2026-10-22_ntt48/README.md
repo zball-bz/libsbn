@@ -172,9 +172,93 @@ y-cruncher 在 680k–775k limb 处时间几乎不随尺寸增长（每 limb 步
 - 变换核和 y-cruncher 做同形状计数；
 - 2^19 以下的规则表用新代码重测。
 
+## 6. 逐 np 曲线，扫描下限降到 2^15.5
+
+主人：
+- "能展示一下每个np的曲线吗？当前分派这种'每个oct都有一个点特别低'的情况看起来内部有些优化可作。"
+- "以及看起来有必要将NTT48的扫描下限降低到50K limb区间"
+
+**测量**（全部用 v4-1022h 的库 `336c13150daf9cc1`；驱动和 `drv/perf_mul_v4-1022h.json` 的 stripped sha 相同）
+
+- **逐 np 候选：** spec `mul-v4-ntt48-np.json`，run cd066e95，747 s。
+  - 版本 `v4-1022h2.np<k>.flat`：素数 4–10，从 46341 测到各自的上限（np4 到 5439339，np5 到 6754886，其余到 2^23）。
+  - 版本 `v4-1022h2.np<k>.bailey`：素数 6–10，从 2840080 开始。
+  - 第 1 个进程以退出码 75（进程时间用完）结束，有 8 个点没计时：710020 的全部 Flat 候选，和 679917 的 np10。runner 的 "0 not run" 没有把它们算进去，`bh need` 才查出缺点。
+  - 这 8 个点由 `mul-v4-ntt48-np-fill.json`（run 90d48e5c）补测。
+- **默认 v4-1022h 在 2^17 以下：** spec `mul-v4-w1-low-h.json`，run 1c4a8a55，乘法和平方，46341–125515。
+- **yc 在 2^17 以下：** spec `mul-yc-w1-low.json`，run ce2af36a，是一次重复测量，已标 `hidden`。
+  - 这一段 CPU 3 的数据 run 4f149fb0（tag cpu3-1022）已经有了，两次一致：乘法 1.0015，平方 1.0128。
+  - 这次重复还造成一个问题。新 run 成了 yc 最新的一次以后，bh 的 latest 视图只用"未标漂移"的旧 run 补点。2^17 以上那段 run a5445adf 因为只有一个重叠点（131072，+4.4%）被标了漂移，于是页面上的 yc 曲线只剩下 ≤ 131072。
+  - 标 `hidden` 以后恢复原状。
+
+**低点的来源。** 每个八度那个特别低的点都在 x = 2^k，那里是 np6、T=128、Flat，2 的幂长度刚好满（填充 1.00）。np6 自己的曲线（ns/limb）：
+
+| x | 左邻（填充 0.96） | 2^k（填充 1.00） | 右邻（填充 0.52） | 低点 | 跳升 |
+|---|---|---|---|---|---|
+| 2^17 | 22.79 | 21.19 | 23.72 | 0.930 | 1.119 |
+| 2^18 | 24.13 | 22.71 | 25.58 | 0.941 | 1.126 |
+| 2^19 | 25.14 | 23.91 | 26.95 | 0.951 | 1.127 |
+| 2^20 | 28.74 | 27.84 | 30.80 | 0.969 | 1.106 |
+| 2^21 | 32.56 | 31.09 | 34.41 | 0.955 | 1.107 |
+
+- 截断变换大体按填充率计费，曲线不是 ×2 的台阶。
+- 但每 limb 比满长度的完整变换（`full`）贵：填充 0.52 时约 +12%，0.71 时约 +7%，0.96 时约 +5%。
+- 其余 np 在填充接近 1 时也各有低点：np5 在 211090/422180/844361，np8 在 177505/355010/1420040，np9 在 808563/1617125。
+- 截断的逆变换 `itft_blk` 每个 8 列跑一个 vdH 列核（代码注释："~2 moths"），再递归剩下的部分块。完整变换没有这些。
+
+把 np6 在 2^k 的点按 log-log 连成趋势线，看截断变换如果和完整变换一样便宜能省多少：
+
+| 八度 | 最好候选 ÷ 趋势 | 默认 ÷ 趋势 | 默认 ÷ 最好候选 |
+|---|---|---|---|
+| 2^17–2^18 | 1.070 | 1.077 | 1.006 |
+| 2^18–2^19 | 1.078 | 1.097 | 1.018 |
+| 2^19–2^20 | 1.063 | 1.086 | 1.022 |
+| 2^20–2^21 | 1.053 | 1.063 | 1.009 |
+| 2^21–2^22 | 1.022 | 1.031 | 1.009 |
+| 2^22–2^23 | 1.029 | 1.026 | 0.997 |
+
+**规则过时。** 2^19 以下的表还是 10-19 用旧代码测的。默认比最好的候选慢的点有：
+- 240387：1.098
+- 679917：1.084
+- 1763488：1.079
+- 370728：1.078
+- 1688722：1.068
+- 547500：1.061
+
+多数是规则选了 np8，现在 np6 或 np7 更快。两次 run 之间同一候选的差别在 ±3% 以内。
+
+**2^17 以下（v4-1022h ÷ yc）**
+
+| 每个操作数的 limb 数 | 乘法 | 平方 |
+|---|---|---|
+| 46341–74631 | 0.671 | 0.659 |
+| 74632–131071 | 0.738 | 0.838 |
+
+- x ≤ 71468 走 PQ16（linear 和 fold 交替）：
+  - 最大的 PQ16 形状（N = 229376）只覆盖到 57343 limb，fold 再延伸到约 71.5K；
+  - 74632 起只剩 NTT48。
+- 换路时每 limb 时间有一个台阶：
+  - 乘法 18.64 → 21.62 ns/limb，×1.16；
+  - 平方 12.72 → 17.34 ns/limb，×1.36。
+- 46K–71K 里 NTT48 最好的候选比 PQ16 慢 12–28%：从 46K 到 100K，NTT48 每 limb 时间几乎不变（约 21 ns），说明固定开销大。所以不能靠把 NTT48 往下延伸来消掉这个台阶。
+
+**链接**
+- 逐 np 曲线，绝对 ns/limb，含默认和 yc：
+  ```
+  http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22mul%3Alibsbn%2Fdiag%3Av4-1022h2.np4.flat%22%7D%2C%7B%22k%22%3A%22mul%3Alibsbn%2Fdiag%3Av4-1022h2.np5.flat%22%7D%2C%7B%22k%22%3A%22mul%3Alibsbn%2Fdiag%3Av4-1022h2.np6.flat%22%7D%2C%7B%22k%22%3A%22mul%3Alibsbn%2Fdiag%3Av4-1022h2.np7.flat%22%7D%2C%7B%22k%22%3A%22mul%3Alibsbn%2Fdiag%3Av4-1022h2.np8.flat%22%7D%2C%7B%22k%22%3A%22mul%3Alibsbn%2Fdiag%3Av4-1022h2.np9.flat%22%7D%2C%7B%22k%22%3A%22mul%3Alibsbn%2Fdiag%3Av4-1022h2.np10.flat%22%7D%2C%7B%22k%22%3A%22mul%3Alibsbn%2Fdiag%3Av4-1022h2.np6.bailey%22%7D%2C%7B%22k%22%3A%22mul%3Alibsbn%2Fdiag%3Av4-1022h2.np7.bailey%22%7D%2C%7B%22k%22%3A%22mul%3Alibsbn%2Fdiag%3Av4-1022h2.np8.bailey%22%7D%2C%7B%22k%22%3A%22mul%3Alibsbn%2Fdiag%3Av4-1022h2.np9.bailey%22%7D%2C%7B%22k%22%3A%22mul%3Alibsbn%2Fdiag%3Av4-1022h2.np10.bailey%22%7D%2C%7B%22k%22%3A%22mul%3Alibsbn%3Av4-1022h%22%7D%2C%7B%22k%22%3A%22mul%3Ayc%3A0.8.7.9547-zn5%22%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22fresh%22%5D%2C%22unit%22%3A%22ns%2Flimb%22%2C%22bands%22%3A%5B%5B46341%2C65535%5D%2C%5B65536%2C131071%5D%2C%5B131072%2C262143%5D%2C%5B262144%2C524287%5D%2C%5B524288%2C1048575%5D%2C%5B1048576%2C2097151%5D%2C%5B2097152%2C4194303%5D%2C%5B4194304%2C8388608%5D%5D%2C%22rel%22%3Afalse%7D
+  ```
+- 逐 np 曲线，相对默认：
+  ```
+  http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22mul%3Alibsbn%3Av4-1022h%22%2C%22hide%22%3Atrue%7D%2C%7B%22k%22%3A%22mul%3Alibsbn%2Fdiag%3Av4-1022h2.np4.flat%22%2C%22vs%22%3A0%7D%2C%7B%22k%22%3A%22mul%3Alibsbn%2Fdiag%3Av4-1022h2.np5.flat%22%2C%22vs%22%3A0%7D%2C%7B%22k%22%3A%22mul%3Alibsbn%2Fdiag%3Av4-1022h2.np6.flat%22%2C%22vs%22%3A0%7D%2C%7B%22k%22%3A%22mul%3Alibsbn%2Fdiag%3Av4-1022h2.np7.flat%22%2C%22vs%22%3A0%7D%2C%7B%22k%22%3A%22mul%3Alibsbn%2Fdiag%3Av4-1022h2.np8.flat%22%2C%22vs%22%3A0%7D%2C%7B%22k%22%3A%22mul%3Alibsbn%2Fdiag%3Av4-1022h2.np9.flat%22%2C%22vs%22%3A0%7D%2C%7B%22k%22%3A%22mul%3Alibsbn%2Fdiag%3Av4-1022h2.np10.flat%22%2C%22vs%22%3A0%7D%2C%7B%22k%22%3A%22mul%3Alibsbn%2Fdiag%3Av4-1022h2.np6.bailey%22%2C%22vs%22%3A0%7D%2C%7B%22k%22%3A%22mul%3Alibsbn%2Fdiag%3Av4-1022h2.np7.bailey%22%2C%22vs%22%3A0%7D%2C%7B%22k%22%3A%22mul%3Alibsbn%2Fdiag%3Av4-1022h2.np8.bailey%22%2C%22vs%22%3A0%7D%2C%7B%22k%22%3A%22mul%3Alibsbn%2Fdiag%3Av4-1022h2.np9.bailey%22%2C%22vs%22%3A0%7D%2C%7B%22k%22%3A%22mul%3Alibsbn%2Fdiag%3Av4-1022h2.np10.bailey%22%2C%22vs%22%3A0%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22fresh%22%5D%2C%22bands%22%3A%5B%5B46341%2C65535%5D%2C%5B65536%2C131071%5D%2C%5B131072%2C262143%5D%2C%5B262144%2C524287%5D%2C%5B524288%2C1048575%5D%2C%5B1048576%2C2097151%5D%2C%5B2097152%2C4194303%5D%2C%5B4194304%2C8388608%5D%5D%2C%22rel%22%3Atrue%7D
+  ```
+
+**陷阱**
+- runner 中途因退出码 75 结束的进程，没计时的点不会进 "not run" 计数：每次都要用 `bh need` 对完整格点查一遍。
+- 给一个竞争库补测旧 x 时，它会变成"最新"。bh 的 latest 视图只用没标漂移的旧 run 补点，一个只凭一个重叠点就被标了漂移的旧 run 会从曲线上整段消失。补测前先用 `need` 确认数据确实缺，或者干脆不补。
+
 ## 文件
 
-- spec：`mul-v4-w1-big.json`、`mul-yc-w1-big.json`、`mul-v4-ntt48-big-candidates.json`、`mul-v4-ntt48-rule-big.json`、`mul-v4-w1-big-f.json`、`mul-v4-w1-big-g.json`、`mul-v4-ntt48-rule-top.json`（g 代码的候选，run 284899bc）、`mul-v4-ntt48-rule-top-h.json`、`mul-v4-w1-big-h.json`。
+- spec：`mul-v4-w1-big.json`、`mul-yc-w1-big.json`、`mul-v4-ntt48-big-candidates.json`、`mul-v4-ntt48-rule-big.json`、`mul-v4-w1-big-f.json`、`mul-v4-w1-big-g.json`、`mul-v4-ntt48-rule-top.json`（g 代码的候选，run 284899bc）、`mul-v4-ntt48-rule-top-h.json`、`mul-v4-w1-big-h.json`；§6：`mul-v4-ntt48-np.json`、`mul-v4-ntt48-np-fill.json`、`mul-v4-w1-low-h.json`、`mul-yc-w1-low.json`。
 - A/B 点集：`ab_*.tsv`；报告：`ab-reports/*.txt`。
 - 方法预算账本：`budget_ledger*.json`。
 - 驱动身份：`drv/perf_mul_v4-1022f.json`、`drv/perf_mul_v4-1022h.json`；v4-1022g 的身份在 run 86304189 的记录里；v4-1022e 的身份在 run 2d135f9a 的记录里（stripped `aea8467d…`）。二进制都不保留。

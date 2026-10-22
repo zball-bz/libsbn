@@ -1,0 +1,19 @@
+{
+ "mul-v4-ntt48-np": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-np-1022h2",
+    "spent_s": 746.76,
+    "t": 1792671816.227642
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-np-fill-1022h2",
+    "spent_s": 4.46,
+    "t": 1792672704.8790066
+   }
+  ],
+  "total_s": 1500.0
+ }
+}

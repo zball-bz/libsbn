@@ -1,0 +1,61 @@
+{
+ "name": "mul-v4-w1-low-1022h",
+ "operations": [
+  "mul",
+  "sqr"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_mul_v4",
+ "impls": {
+  "v4.service": {
+   "lib": "libsbn",
+   "ver": "v4-1022h",
+   "code": "336c13150daf9cc1",
+   "desc": "libsbn v4 2026-10-22 (branch mt-plan cc51a5b): v4-1022g + NTT48 Bailey without store-forwarding stalls in the line assembly (rows pass, block flush), 4-line rolling prefetch, Flat/Bailey switch re-measured (Flat to ~3.85M limbs, Bailey from ~4.78M). W1 = plan::mul",
+   "min": 46341,
+   "max": 125515,
+   "arena": false,
+   "model": [
+    [
+     131072,
+     0.003
+    ],
+    [
+     1048576,
+     0.03
+    ],
+    [
+     8388608,
+     0.3
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1",
+   "impls": [
+    "v4.service"
+   ]
+  }
+ ],
+ "driver_cpus_env": true,
+ "grid": {
+  "min": 46341,
+  "max": 125515,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261017,
+ "budget_s": 120,
+ "method_key": "mul-v4-service",
+ "method_budget_s": 120,
+ "tags": [
+  "ntt48-1022"
+ ],
+ "layouts": 8,
+ "oracle": "residue"
+}
