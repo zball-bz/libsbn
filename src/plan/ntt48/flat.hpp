@@ -280,7 +280,19 @@ void flat_product_packed_a(FlatCtx &c,uint64_t lo,uint64_t hi,int worker,frame *
         FLAT_STAMP(0);
         if(c.decoded)flat_unpack(y,c.output[q],0,na,flat_zero_end(g,na));else flat_decode(y,c.a[0],c.an[0],c.constants->a,g,q);
         FLAT_STAMP(1);flat_forward(y,g,na,p,pv);flat_pad_frequency(y,g);FLAT_STAMP(2);
-        for(size_t v=0;v<g.lbw;++v)st52(saved+v*SLOT,y[v],pack,pv);
+        if(span && SLOT==48){   // four slots as three whole cached lines (the span is 64-byte aligned)
+            const V i0=_mm512_setr_epi64(0,1,2,3,4,5,8,9),i1=_mm512_setr_epi64(2,3,4,5,8,9,10,11),
+                    i2=_mm512_setr_epi64(4,5,8,9,10,11,12,13);
+            size_t v=0;
+            for(;v+4<=g.lbw;v+=4){
+                V s[4];for(unsigned j=0;j<4;++j)s[j]=_mm512_permutexvar_epi8(pack.s48,shp(sh2(y[v+j],pv.p2),pv.p));
+                auto *d=reinterpret_cast<__m512i *>(span+v*48);
+                _mm512_store_si512(d,_mm512_permutex2var_epi64(s[0],i0,s[1]));
+                _mm512_store_si512(d+1,_mm512_permutex2var_epi64(s[1],i1,s[2]));
+                _mm512_store_si512(d+2,_mm512_permutex2var_epi64(s[2],i2,s[3]));
+            }
+            for(;v<g.lbw;++v)st52(span+v*SLOT,y[v],pack,pv);
+        }else for(size_t v=0;v<g.lbw;++v)st52(saved+v*SLOT,y[v],pack,pv);
         FLAT_STAMP(3);
         if(c.decoded)flat_unpack(y,c.output[q],c.bslot,nb,flat_zero_end(g,nb));else flat_decode(y,c.b[0],c.bn[0],c.constants->b,g,q);
         FLAT_STAMP(4);flat_forward(y,g,nb,p,pv);flat_pad_frequency(y,g);FLAT_STAMP(5);

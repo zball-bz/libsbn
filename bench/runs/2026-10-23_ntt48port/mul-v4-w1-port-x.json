@@ -1,0 +1,61 @@
+{
+ "name": "mul-v4-w1-port-1023x",
+ "operations": [
+  "mul",
+  "sqr"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-port/build/native/bench/perf_mul_v4",
+ "impls": {
+  "v4.service": {
+   "lib": "libsbn",
+   "ver": "v4-1023x",
+   "code": "fefa19de25a5b334",
+   "desc": "libsbn v4 2026-10-23 (branch ntt48-port): v4-1023w + packed A spectrum stored as whole cached lines (four 48-byte slots per three lines)",
+   "min": 74632,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     131072,
+     0.012
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     8388608,
+     1.2
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1",
+   "impls": [
+    "v4.service"
+   ]
+  }
+ ],
+ "driver_cpus_env": true,
+ "grid": {
+  "min": 74632,
+  "max": 8388608,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261017,
+ "budget_s": 600,
+ "method_key": "mul-v4-service-port-x",
+ "method_budget_s": 600,
+ "tags": [
+  "ntt48-port"
+ ],
+ "layouts": 8,
+ "oracle": "residue"
+}

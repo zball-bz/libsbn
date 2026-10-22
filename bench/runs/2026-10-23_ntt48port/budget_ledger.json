@@ -32,6 +32,17 @@
   ],
   "total_s": 1200.0
  },
+ "mul-v4-ntt48-flat-port-x": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-flat-1023x",
+    "spent_s": 518.95,
+    "t": 1792698924.420603
+   }
+  ],
+  "total_s": 2400.0
+ },
  "mul-v4-ntt48-fold-port": {
   "runs": [
    {
@@ -155,6 +166,28 @@
     "spec": "mul-v4-w1-port-1023w",
     "spent_s": 257.43,
     "t": 1792697845.7192218
+   }
+  ],
+  "total_s": 600.0
+ },
+ "mul-v4-service-port-x": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-w1-port-1023x",
+    "spent_s": 257.15,
+    "t": 1792698651.8794851
+   }
+  ],
+  "total_s": 600.0
+ },
+ "mul-v4-service-port-y": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-w1-port-1023y",
+    "spent_s": 257.15,
+    "t": 1792699487.114008
    }
   ],
   "total_s": 600.0

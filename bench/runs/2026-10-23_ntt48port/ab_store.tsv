@@ -1,0 +1,16 @@
+7855f3d206b6c871bd160468 mul 100000 100000 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue
+a7a4aca021523f223a9a0604 mul 200000 200000 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue
+b1bd22c672586b7f58d072a9 mul 400000 400000 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue
+173fc60141570e8e05fe2f98 mul 700000 700000 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue
+d30a7e5f3a1f6713c4b06a9a mul 1000000 1000000 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue
+f4863c43de08b00c12107a46 mul 1500000 1500000 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue
+4feaad048c5513f9f257ca41 mul 3000000 3000000 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue
+5a889968a43132a50fbdf995 mul 4500000 4500000 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue
+b4b454192fe6fd4816f6d592 sqr 100000 100000 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue
+f736314db1b04dc16e933493 sqr 200000 200000 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue
+0a61029698e2ecb1ba7e587b sqr 400000 400000 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue
+f93e832df094f1e95ac61e06 sqr 700000 700000 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue
+1f64673cea53d48caee2984d sqr 1000000 1000000 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue
+74add123814244f722bd58c8 sqr 1500000 1500000 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue
+ccdd712490e8ba6bb5603125 sqr 3000000 3000000 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue
+0a28033119331641bbe657ce sqr 4500000 4500000 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue
