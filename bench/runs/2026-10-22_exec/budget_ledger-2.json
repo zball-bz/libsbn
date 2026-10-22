@@ -1,0 +1,13 @@
+{
+ "mul-v4-service": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-mt-1022b",
+    "spent_s": 29.22,
+    "t": 1792641023.5158243
+   }
+  ],
+  "total_s": 120.0
+ }
+}
