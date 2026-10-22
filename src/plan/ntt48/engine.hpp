@@ -166,8 +166,10 @@ inline void rows_pieces_wide(V *pieces,const uint8_t *src,size_t xs,size_t ncv,c
         ic[k]=_mm512_setzero_si512();mc[k]=0;
 #endif
     }
+    constexpr size_t ahead=8;
     for(size_t v=0;v<ncv;++v){
         const uint64_t *in=reinterpret_cast<const uint64_t *>(src+v*xs);
+        if(v+ahead<ncv)for(size_t l=0;l<xs;l+=64)_mm_prefetch(reinterpret_cast<const char *>(src+(v+ahead)*xs+l),_MM_HINT_T0);
         const V L0=_mm512_loadu_si512(in),L1=_mm512_loadu_si512(in+8);
         const V L2=W>2?_mm512_loadu_si512(in+16):L0,L3=W>3?_mm512_loadu_si512(in+24):L0;
         for(int k=0;k<NPC;++k){

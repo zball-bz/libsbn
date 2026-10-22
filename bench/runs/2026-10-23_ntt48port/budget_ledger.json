@@ -141,5 +141,33 @@
    }
   ],
   "total_s": 600.0
+ },
+ "mul-v4-service-port-w": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-w1-port-1023w",
+    "spent_s": 257.46,
+    "t": 1792697405.2563424
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-w1-port-1023w",
+    "spent_s": 257.43,
+    "t": 1792697845.7192218
+   }
+  ],
+  "total_s": 600.0
+ },
+ "sqr-v4-ntt48-cand-port": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-sqr-1023w",
+    "spent_s": 703.99,
+    "t": 1792696651.0989602
+   }
+  ],
+  "total_s": 3000.0
  }
 }
