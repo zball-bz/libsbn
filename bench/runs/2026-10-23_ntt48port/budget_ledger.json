@@ -1,4 +1,15 @@
 {
+ "mul-v4-ntt48-fold-port": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-fold-1023q",
+    "spent_s": 435.1,
+    "t": 1792687064.0636268
+   }
+  ],
+  "total_s": 2400.0
+ },
  "mul-v4-ntt48-np-port": {
   "runs": [
    {
@@ -24,10 +35,21 @@
  "mul-v4-service-port-q": {
   "runs": [
    {
-    "done": false,
+    "done": true,
     "spec": "mul-v4-w1-port-1023q",
-    "spent_s": 8.77,
+    "spent_s": 265.49,
     "t": 1792686798.1097524
+   }
+  ],
+  "total_s": 600.0
+ },
+ "mul-v4-service-port-r": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-w1-port-1023r",
+    "spent_s": 265.34,
+    "t": 1792691066.491318
    }
   ],
   "total_s": 600.0

@@ -9,6 +9,7 @@
 // succeeds.
 #include "core/u52.hpp"
 #include "core/pq16.hpp"
+#include "gen/ntt48_rule.hpp"
 #include "gen/route_mul.hpp"
 #include "plan/mul.hpp"
 #include "region/region.hpp"
@@ -185,6 +186,20 @@ int main() {
             }
     for (const size_t bn : {3ul, 200ul, 3000ul}) quoted(120000, bn, false, unsigned(bn));
     CHECK(folds >= 4);
+    // NTT48 fold-back in the route (the measured fold table): products, squares and the exact quote at its first
+    // totals on the L tier.
+    unsigned routed = 0;
+    for (unsigned i = 0; i < sbn4::gen::ntt48_fold_runs && routed < 3; ++i) {
+        const auto &f = sbn4::gen::ntt48_fold_rule[i];
+        const size_t n = f.first_total / 2;
+        if (!f.np || n > 1300000 || sbn4::plan::route_mul(n, n, false) != sbn4::plan::mul_tier::ntt48) continue;
+        product(n, n, false, unsigned(n));
+        product(n, n, true, unsigned(n + 1));
+        quoted(n, n, false, unsigned(n + 2));
+        quoted(n, n, true, unsigned(n + 3));
+        ++routed;
+    }
+    if (sbn4::gen::ntt48_fold_runs > 1) CHECK(routed >= 2);
     munmap(guard, guard_room + 4096);
     // Coverage: every shape routes to a tier whose entry accepts it (contract 03).
     for (size_t an = 1; an <= 70000; an += 1 + an / 64)
