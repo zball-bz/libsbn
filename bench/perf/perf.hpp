@@ -32,6 +32,8 @@ struct Request {
 };
 U now();
 void controller_affinity(); // capture the allowed mask once, then pin the driver
+void adapter_affinity();    // called after the controller is pinned (weak no-op unless the adapter has threads)
+bool adapter_threads();     // true: the adapter brings its own threads; the harness builds no team (weak false)
 int controller_cpu(); // research-only W1 override; default CPU 0
 sbn4::team *process_team(); // prepared once per driver process, outside operation timing
 unsigned process_team_width();

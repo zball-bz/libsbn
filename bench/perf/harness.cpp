@@ -65,11 +65,12 @@ struct ProcessTeam {
             if (!affinity_known || !CPU_ISSET(cpu,&available_cpus)) fail("team CPU outside driver launch mask");
         options.cpus = cpus.data(); options.width = width;
         options.park_us = sparse ? 500 : 50000;
+        if (adapter_threads()) return;   // the adapter's own threads (y-cruncher's pool) take the CPUs: no team
         bytes = width > 1 ? sbn4::team_storage_bytes(options) : 0;
         if (width > 1 && !bytes) fail("team quote");
     }
     void prepare() {
-        if (capacity <= 1 || value) return;
+        if (capacity <= 1 || value || adapter_threads()) return;
         const U begin=now();
         storage=std::aligned_alloc(4096,up(bytes,4096));
         if (!storage) fail("team resident allocation",bytes);
@@ -302,6 +303,13 @@ void controller_affinity(){
     }
     const int cpu=controller_cpu();cpu_set_t one;CPU_ZERO(&one);CPU_SET(cpu,&one);
     if(!CPU_ISSET(cpu,&available_cpus)||sched_setaffinity(0,sizeof one,&one))fail("pin benchmark CPU");
+    adapter_affinity();
 }
+// Defaults for adapters that run on the harness's threads (bench/ops/mul.cpp); an adapter with threads of its own
+// (y-cruncher's pool, bench/runs/2026-10-22_ycmt) overrides both: it pins them, and the harness builds no team.
+__attribute__((weak)) void adapter_affinity(){}
+__attribute__((weak)) bool adapter_threads(){return false;}
 } // namespace perf
+#ifndef PERF_NO_MAIN   // an adapter loaded into another process (the y-cruncher helper .so) has no main
 int main(int argc,char**argv){return perf::run(argc,argv);}
+#endif
