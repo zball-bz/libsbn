@@ -124,11 +124,11 @@ int main() {
             ran += product(an, bn, false, unsigned(n + shape));
             if (shape == 0) ran += product(an, an, true, unsigned(n));
         }
-    // The rule's first total of Flat with 7, 9 and 10 primes and of Bailey with 6, 8 and 10 (balanced).
+    // The rule's first total of Flat with 7, 9 and 10 primes and of Bailey with 6..10 primes (balanced).
     if (!gate::asan)
-        for (size_t n : {844361, 1095000, 1763488, 4194304, 4380002, 5931642}) {
+        for (size_t n : {1095000, 1143480, 1763488, 4016479, 4776426, 4987896, 5931642, 6194258}) {
             ran += product(n, n, false, unsigned(n));
-            if (n == 1763488 || n == 4194304) ran += product(n, n, true, unsigned(n));
+            if (n == 1763488 || n == 4016479) ran += product(n, n, true, unsigned(n));
         }
     ladder();
     if (!gate::asan)
