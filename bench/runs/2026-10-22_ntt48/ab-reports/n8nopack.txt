@@ -1,0 +1,21 @@
+n8nopack / n8stall: 5 rounds, one random layout per round (paired), pin 4.55 GHz; band 3.0%
+  a: rev f1c587b1 library 8961061fdc089b76; b: rev f1c587b1 library d54a47967e500375
+  process GHz a 4.493 4.492 4.492 4.492 4.492; b 4.493 4.492 4.492 4.492 4.492; n <= 32768 compared in cycles, above in time
+mul:
+  route family (of a)    pts     b/a         rounds      t  verdict
+  ntt48                    3   0.998   0.997..1.005   -0.4  -
+  all 0.998+-0.001
+  
+       n  route a -> b                           b/a         rounds      t
+  4194304  ntt48                                0.998   0.995..1.008    0.1
+  5931642  ntt48                                1.000   0.995..1.000   -1.8
+  8388608  ntt48                                0.998   0.997..1.007    0.1
+sqr:
+  route family (of a)    pts     b/a         rounds      t  verdict
+  ntt48                    3   0.998   0.995..1.001   -2.3  -
+  all 0.998+-0.001
+  
+       n  route a -> b                           b/a         rounds      t
+  4194304  ntt48                                1.000   0.994..1.001   -1.1
+  5931642  ntt48                                0.997   0.994..1.006   -1.0
+  8388608  ntt48                                0.996   0.996..0.999   -4.8

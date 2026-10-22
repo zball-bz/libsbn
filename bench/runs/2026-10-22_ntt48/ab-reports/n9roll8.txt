@@ -1,0 +1,21 @@
+n9roll8 / n9roll4: 5 rounds, one random layout per round (paired), pin 4.55 GHz; band 3.0%
+  a: rev f1c587b1 library cebfcc22c11becc8; b: rev f1c587b1 library 25fa2b54722cd516
+  process GHz a 4.493 4.493 4.493 4.493 4.493; b 4.493 4.493 4.492 4.493 4.493; n <= 32768 compared in cycles, above in time
+mul:
+  route family (of a)    pts     b/a         rounds      t  verdict
+  ntt48                    3   1.002   1.000..1.007    2.3  -
+  all 1.002+-0.001
+  
+       n  route a -> b                           b/a         rounds      t
+  4194304  ntt48                                1.001   0.999..1.008    1.0
+  5931642  ntt48                                1.004   0.997..1.006    1.9
+  8388608  ntt48                                1.003   1.000..1.007    2.7
+sqr:
+  route family (of a)    pts     b/a         rounds      t  verdict
+  ntt48                    3   1.004   1.003..1.006    8.4  -
+  all 1.004+-0.001
+  
+       n  route a -> b                           b/a         rounds      t
+  4194304  ntt48                                1.004   1.000..1.009    2.1
+  5931642  ntt48                                1.006   1.004..1.010    5.3
+  8388608  ntt48                                1.003   1.001..1.005    3.6
