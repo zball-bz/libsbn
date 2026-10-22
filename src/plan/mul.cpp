@@ -115,12 +115,6 @@ bool team_substitute(size_t an, size_t bn, core::pq16_shape s, bool linear, team
     return tm.width >= 4 || core::pq16::native_cost_of(u, an, bn) <= 1.3 * core::pq16::native_cost_of(s, an, bn);
 }
 
-// Below this total (an + bn limbs) a product stays on the caller even with a team: a fold's short mullo (k ~ 460-530
-// limbs: its products of ~1000) cost 4-8 % on the team at width 8 (Codex M2, codex/M2/README.md: one more region per
-// call); 1536 removes that (2543 limbs: 16.0 -> 13.4 us), 3072 loses where the mullo's products are 1250 x 1250
-// (9329 limbs: 34.7 -> 37.6 us; claude/plan/results.txt).
-constexpr size_t team_min_total = 1536;
-
 }  // namespace
 
 status mul_routed(frame &stack, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,

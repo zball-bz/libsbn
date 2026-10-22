@@ -29,6 +29,12 @@ struct team_use {
     team *t = nullptr;
     unsigned width = 1;
 };
+#define SBN4_PLAN_MUL_TEAM 1   // the bench driver's v4.service.plan_team.wN (bench/ops/mul.cpp) builds on this
+// Below this total (an + bn limbs) a product stays on the caller even with a team: a fold's short mullo (k ~ 460-530
+// limbs: its products of ~1000) cost 4-8 % on the team at width 8 (Codex M2, codex/M2/README.md: one more region per
+// call); 1536 removes that (2543 limbs: 16.0 -> 13.4 us), 3072 loses where the mullo's products are 1250 x 1250
+// (9329 limbs: 34.7 -> 37.6 us; claude/plan/results.txt).
+inline constexpr size_t team_min_total = 1536;
 
 enum class mul_tier : uint8_t { basecase = 0, u52 = 1, pq16 = 2, ntt48 = 3, pq16_fold = 4 };
 

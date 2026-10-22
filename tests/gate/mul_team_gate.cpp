@@ -2,12 +2,16 @@
 // The routed product on a team (plan::mul_team, prototype branch mt-plan): for sizes across the PQ16 linear and fold
 // routes (folds with the longest low parts, whose mullo runs PQ16 products itself), balanced, unbalanced and squares,
 // on teams of 2 and 4 of the gate's CPUs (and none), the product is byte-identical to plan::mul's, the word after it
-// untouched and the value stack rewound; then the same with the workers parked between calls.
+// untouched and the value stack rewound; then the same with the workers parked between calls. The fold's assembly on
+// a team (plan::fold_bnm1_team) gives fold_bnm1's limbs: random parts, differences zero across segment boundaries
+// (borrows passing whole segments), an all-ones residue, and a borrow that wraps past the ring.
 #include "core/pq16.hpp"
+#include "plan/fold.hpp"
 #include "plan/mul.hpp"
 #include "region/region.hpp"
 #include "support/gate.hpp"
 #include "team/team.hpp"
+#include <algorithm>
 #include <cstring>
 #include <sched.h>
 #include <unistd.h>
@@ -61,6 +65,37 @@ void product(size_t an, size_t bn, bool square, unsigned pattern) {
 
 }  // namespace
 
+unsigned folds_checked;
+// R (c limbs) and lo (k limbs) laid out as mul_folded leaves them: lo at r + c. kind 0 random; 1 lo equal to R's low
+// part except one limb (long zero runs, a borrow passing segments); 2 R all ones; 3 R's high part zero with R low < lo
+// (the borrow wraps past the ring).
+void fold_case(size_t c, size_t k, unsigned kind) {
+    std::vector<limb> res(c), lo(k);
+    for (auto &x : res) x = R();
+    for (auto &x : lo) x = R();
+    if (kind == 1) {
+        for (size_t i = 0; i < k; ++i) lo[i] = res[i];
+        lo[k / 5] = res[k / 5] + 1;   // res - lo: zeros, then one limb that borrows through every zero limb above it
+    }
+    if (kind == 2) std::fill(res.begin(), res.end(), ~limb(0));
+    if (kind == 3) {
+        std::fill(res.begin() + k, res.end(), 0);
+        res[0] = 0, lo[0] = 1;
+    }
+    std::vector<limb> want(c + k);
+    std::copy(res.begin(), res.end(), want.begin());
+    std::copy(lo.begin(), lo.end(), want.begin() + c);
+    const std::vector<limb> in = want;
+    sbn4::plan::fold_bnm1(want.data(), want.data(), c, want.data() + c, k);
+    for (unsigned w = 2; w <= 4; w *= 2) {
+        if (!teams[w]) continue;
+        std::vector<limb> got = in;
+        sbn4::plan::fold_bnm1_team(got.data(), c, k, sbn4::plan::team_use{teams[w], w});
+        CHECK(got == want);
+        ++folds_checked;
+    }
+}
+
 int main() {
     const double t0 = gate::seconds();
     std::vector<int> cpus = allowed_cpus();
@@ -96,10 +131,13 @@ int main() {
         usleep(2000);
         product(n, n, true, pattern++);
     }
+    for (unsigned kind = 0; kind < 4; ++kind)
+        for (size_t k : {7ul, 4096ul, 28248ul}) fold_case(114688, k, kind);
     for (auto *t : teams)
         if (t) sbn4::team_destroy(t);
     // Every fold here and most linear shapes have a split (wide-codec CT); PFA and narrow codecs run serially.
     CHECK(on_team[2] + on_team[4] > checked / 2);
+    CHECK(folds_checked >= 12);   // 4 kinds x 3 lengths, on a team of 2 at least
     std::printf("mul_team_gate: %u cpus, %u team products byte-identical (routes: pq16 %u, fold %u, others %u; ran regions: "
                 "pq16 %u, fold %u), %.2f s\n",
                 unsigned(cpus.size()), checked, routes[2], routes[4], routes[0] + routes[1] + routes[3], on_team[2],

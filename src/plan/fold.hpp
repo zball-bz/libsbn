@@ -19,6 +19,10 @@ namespace sbn4::plan {
 // lo = P mod 2^(64k), 1 <= k < c, k below the longer operand of P. Writes P to r[0 .. c + k).
 // r may equal R; lo may be r + c (in place), else it must not overlap r. One pass over k limbs.
 void fold_bnm1(core::limb *r, const core::limb *R, size_t c, const core::limb *lo, size_t k) noexcept;
+// fold_bnm1 in place (r == R, lo at r + c) on ranks 0 .. width-1 of a team: each rank one segment of the k-limb borrow
+// chain, borrow-in 0, then the borrows resolved after a barrier (a segment whose difference is all zero passes its
+// borrow-in on); the borrow into r[k .. c) and the rare wrap stay on the caller. The same limbs as fold_bnm1.
+void fold_bnm1_team(core::limb *r, size_t c, size_t k, team_use tm) noexcept;
 
 // R + top 2^(64c) = P mod (2^(64c) + 1), R c limbs, top 0 or 1 (and R = 0 when top = 1);
 // lo = P mod 2^(64k), 1 <= k < c. Writes P to r[0 .. c + k). r may equal R; lo must not overlap r.
