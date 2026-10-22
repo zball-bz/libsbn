@@ -11,10 +11,11 @@
 - FFT 这类内核用 SPMD 区域加屏障，这是现在 `core/pq16/mt.hpp` 的写法。
 - 简单的 O(n) 循环（fold 组装、规约、进位修复）用一个建在 team 上的 `team_for` 小工具。
 - 不引入工作窃取任务池。
+- **子 team 已经实现**（主人 2026-10-22：API 宜早定）：`team_view` 视图加 `team_fork` 二分，可以嵌套，各部分有自己的屏障。见 §8。
 
 **team 交给计划层的方式**
 - 查询拿线程上限，按规则把每个子乘积的宽度写进计划（契约 05 已定）。
-- 执行时显式传一个小的执行上下文 `exec{frame&, team*}`，代替现在的 `frame&`。
+- 执行时显式传一个小的执行上下文 `exec{frame&, team_view}`，代替现在的 `frame&`。
 - 新鲜调用的服务入口把“查询 + 执行”合在一起，接收 `exec` 和线程上限。
 - 核心层和计划层不读线程本地状态。值层（08）如需“当前上下文”，按设计文档用 `constinit thread_local` 裸指针，每个语句最多读一次。
 
@@ -38,8 +39,9 @@
 
 | 项目 | 数值（w8，CCD 内） | 出处 |
 |---|---|---|
-| 空 region（派发 + join） | 126 ns（w4 96，w2 90） | teambench v3 |
-| central 屏障 | 约 180 ns | teambench v1–v3 |
+| 空 region（派发 + join） | 124–132 ns（w4 约 100，w2 约 90） | teambench v3、v4 |
+| central 屏障 | 168–185 ns（w4 约 100） | teambench v1–v4 |
+| fork（w8 对半，两部分都空） | 130–170 ns；一直二分到单个 rank 的整棵树 400–440 ns | teambench v4 |
 | 调用方算了 5–20 µs 后的 region | 200 ns（worker 在自旋） | teambench v3 |
 | worker 在 MWAITX 里时的 region | 约 450 ns | teambench |
 | worker 已 park 时的 region | 5.4–5.6 µs；提前 ≥5 µs 调 `team_wake` 时 460 ns | teambench v3 |
@@ -61,12 +63,12 @@
 | **A. SPMD 区域 + 屏障**（现行 vx rows） | 1 个 region + 每阶段 1 个屏障，约 0.7 µs | W8 2.1x（2048）到 4.1x（8192），M3 验收 | 逐位一致，静态划分 | 每个宽度的 scratch 有闭式公式 | 每种形状要专门写划分 | FFT 内核：PQ16，以后的 NTT48 |
 | **B. 每阶段 fork-join / parallel_for**（v3 `_w`） | 每个阶段一个 region，约 0.15–0.3 µs × 阶段数 | 块太少时分不满 8 个 rank；不并行的部分（输出）成为瓶颈 | 逐位一致 | 可以报价 | 小，写法直接 | O(n) 的辅助循环 |
 | **C. 工作窃取任务池**（Cilk/TBB；y-cruncher 的 push pool） | 每个任务约 µs 级；动态 | y-cruncher 在 16384 以下不拆任务，拆了也不赚 | 结果确定，调度不确定 | 每个任务的 scratch 要么动态分配，要么按最坏情况预留，和确切报价冲突 | 要一套调度器 | 极大的不规则递归（作业层），库内不需要 |
-| **D. 子 team（rank 区间视图）** | 同 A，各子 team 有自己的屏障状态 | 让两个独立子任务同时跑，比如 fold 的环积和 mullo | 逐位一致 | 资源相加，可以报价（契约 05：同时存活的部分相加） | 中：team 要支持 rank 偏移和独立的屏障 | 作业层的并行子树；fold 内部的并发 |
+| **D. 子 team（rank 区间视图）** | 同 A，各子 team 有自己的屏障状态；fork 一次 130–170 ns | 让两个独立子任务同时跑，比如 fold 的环积和 mullo | 逐位一致 | 资源相加，可以报价（契约 05：同时存活的部分相加） | 已实现（§8） | 作业层的并行子树（binary splitting）；fold 内部的并发 |
 
 建议：
 - **A 用于内核**，现在已经实现，而且实测最好；NTT48 的 MT（计划第 4 步）沿用这种写法。
 - **B 作为 A 上的小工具** `team_for(exec, n, grain, fn)`：内部是一个 region，按 grain 静态切分，只用于 O(n) 的辅助循环。它不另起线程，也不另设调度器。第二个问题（wraparound）里会用到它。
-- **D 先不做**：等作业层（07）的并行子树和 fold 内部并发有了实测需求再做。要做的话，team 运行时需要 rank 偏移和按子 team 分开的屏障行，这些改动和现有布局兼容。
+- **D 已经做了**：原先建议推迟到作业层有需求时再做。主人指出 binary splitting 之类的作业会让 0–3、4–7 各跑各的子树，这类 API 早定比晚定好，所以现在就进了 team 运行时，见 §8。A 和 B 都写在视图上，所以子 team 里同样能用。
 - **C 不做**：它和确切报价、无隐藏分配这两条冲突，在我们关心的尺寸上也没有收益。
 
 ## 4. 问题二：team 怎么交给计划层
@@ -74,7 +76,7 @@
 | 方案 | 写法 | 和契约 | 嵌套调用（mullo → mul → PQ16） | 宽度由谁定 | 评价 |
 |---|---|---|---|---|---|
 | **1. 末尾默认参数**（`mt-plan` 的 `team_use{team*, width}`） | `plan::mul(frame&, ..., tu, team_use)` | 不违反，但宽度由调用者给，不是规则定；team scratch 的预留是“有空间就用”，不是确切报价 | 一路往下传 | 调用者 | 原型可以用，定型不合适 |
-| **2. 执行上下文对象** | `exec{frame &stack; team *t;}`，计划层入口收 `exec&`，代替 `frame&` | 符合：资源显式传入，不读隐藏状态 | 天然往下传，子帧和子 team 都从它切出来 | 计划（见方案 3） | 推荐，作为执行时的形参 |
+| **2. 执行上下文对象** | `exec{frame &stack; team_view team;}`，计划层入口收 `exec&`，代替 `frame&` | 符合：资源显式传入，不读隐藏状态 | 天然往下传，子帧和子 team 都从它切出来 | 计划（见方案 3） | 推荐，作为执行时的形参 |
 | **3. 宽度写进计划** | 查询收 `limits{bytes, threads}`，计划里记录每个子乘积的宽度和 team scratch 报价 | 就是契约 05 的条款 | 计划是一棵小树（或 O(1) 规则），执行时按计划取宽度 | 规则加按宽度分档的调优表（P3） | 推荐，作为宽度的来源 |
 | **4. 线程本地的当前 team** | 计划层自己去读 TLS | 违反契约 01，门禁也会拒绝 | 隐式 | 运行时 | 核心层、计划层不可用；值层可以，见下 |
 | **5. team 挂在 region 上** | `region_options.threads`，计划层从 region 取 team | region 本身是用户显式创建的全局对象，可以接受；但计划层入口现在收的是 `frame`，不是 region | 需要把 region 传下去 | 计划 | 可以作为方案 2 的来源：region 拥有 team，`exec` 从 region 构造 |
@@ -107,7 +109,7 @@
 1. 计划层入口改用 `exec&`（代替 `frame&`），team 由 region 拥有。
 2. 查询的 `limits` 里加线程上限，计划记录各子乘积的宽度和 team scratch 报价。这一步要先把 mul 的查询和执行拆开，现在 pilot 的 `plan::mul` 是合在一起的。
 3. `team_for` 小工具加进 team 运行时。
-4. 子 team（方案 D）和作业层并行推迟。
+4. ~~子 team（方案 D）和作业层并行推迟。~~ 主人 2026-10-22 定：子 team 现在就做（§8）；作业层并行等作业层本身。
 
 ## 7. wraparound（fold）的并行开销：实测和处理
 
@@ -126,3 +128,60 @@
   - 门禁里有构造的边界用例，变异测试能抓到错误。
   - 效果：17867 mul −6%、sqr −5%；65536 −2.5%；71468 mul −3.5%、sqr −4.7%。
 - **剩下的**：大尺寸时 mullo 那次乘积（71468 处相当于一次 56k limbs 的乘积）约占整体的三分之一，它在 team 上已经跑到约 4x。要再降，只能改 fold 本身的算法，例如用第二个环做 CRT，这超出了开销处理的范围，需要另行设计。
+
+## 8. 子 team：视图和 fork（已实现，`mt` 分支）
+
+主人（2026-10-22）：“提前留 team 可配置 / team 可 split 还挺重要的。比如之后实现 binary splitting，有可能 0–3 核、4–7 核各自运行各自的任务。这种 API 的确定应该早比晚好。”
+
+**接口**（`src/team/team.hpp`）
+- `team_view{team *t; unsigned base, width;}`：team 的 rank `base .. base+width-1`，由 rank `base` 的线程领导（leader）。`t == nullptr` 表示只有调用者自己。
+- `team_run(view, fn, ctx)`：在视图的各 rank 上跑 `fn(ctx, rank, width)`，rank 从 `base` 起算；里面用 `team_barrier(view, rank)`。
+- `team_fork(view, split, fn, ctx)`：两部分同时跑。`fn(ctx, 0, [0, split))` 在调用者线程上跑，`fn(ctx, 1, [split, width))` 在 rank `base+split` 的线程上跑，各自是自己那部分的 leader；两部分都返回后 `team_fork` 才返回。部分里可以再 fork，也可以 `team_run`。没有 team 或视图只有 1 个 rank 时，两部分在调用者上先后执行，每部分都是只有调用者的视图。
+- `team_wake(view)`：提前唤醒视图里已 park 的 rank。
+- `team_all(t)`、`team_part(view, first, width)` 构造视图；`team_regions(t)`：rank 0 领导过的 region 和 fork 数（诊断用，代替原来直接读 `t->epoch`）。
+- 原来的 `(team*, width)` 重载保留，等于视图 `{t, 0, width}`，现有的 PQ16 内核和 fold 代码不用改。
+
+**规则**
+- leader 只在视图的其他 rank 空闲时发起 region 或 fork（不能在占用这些 rank 的 region 或 fork 部分里面发起）。checked 构建检查两件事：发起者是 rank `base` 的线程；视图里其他 rank 都已确认上一个交给它的 region。
+- 第二部分的 leader 代码跑在那个 worker 的栈上（`team_options::stack_bytes`），所以作业层的报价要把这部分栈算进去（契约 02：查询报工作线程栈）。
+- 两部分同时存活，各自的 frame 和 team scratch 相加（契约 05）。将来的 `exec` 在 fork 时同时切分 team 视图和 frame。
+
+**实现**
+- 每个 rank 有一个槽位，只在它当 leader 时使用：自己的 central 屏障（`arrive[s]`、`release[s]`）。region 计数放在 leader 自己的 rank 行里，因为槽位 s 的 leader 永远是 rank s 的线程。同时运行的部分不共享任何被写的行。
+- region 的令牌是 `(槽位 << 48) + 槽内编号`，在整个 team 里唯一。worker 等自己邮箱里的令牌变化，做完后用同一个令牌确认，所以不管是谁领导都一样。屏障编号是 `(编号 << 16) + 序号`，在槽位内单调，屏障状态不用重置。
+- fork 的第二部分作为“只有 1 个 rank 的 region”交给那个 rank，经一个跳板函数调用 `fn(ctx, 1, 子视图)`。fork 时一次唤醒整个视图里已 park 的 rank。
+- 屏障只保留 central 一种：gather 和 dissemination 每个 rank 一行，在子 team 之间会冲突，实测也不比 central 快（teambench v1、v2），已删除。
+
+**内存布局**：屏障对行的位置很敏感，详见 `bench/runs/2026-10-22_mt/claude/teambench/results-v4.txt`。
+- 第一版把槽位做成 256 字节的结构（arrive、release 在一起）：w8 central 屏障在不同进程间 204–262 ns，旧版稳定在 181–190。
+- 把 arrive 和 release 在 128 字节行对里的上下位置对调：233–237 ns，和 v3 记录里的 239–244 一致。
+- 最终采用的布局：每个热行在 4 KiB 页内的偏移、在行对里的位置都和拆分前相同（槽位 0 的 arrive ≡ 128、release ≡ 192，mail、ack、rank 也照旧）。
+
+**实测**（teambench v4 的最后一轮，CCD1 12–15、8–11，锁频 4.55 GHz；拆分前后的运行时交替跑，各 8 次，代码都按 64 字节对齐编译；取中位数）
+
+| 项目 | 拆分前 | 现在 |
+|---|---|---|
+| 空 region w2 / w4 / w8 | 89 / 100 / 128 ns | 88 / 103 / 132 ns |
+| central 屏障 w2 / w4 / w8 | 36 / 108 / 184 ns | 37 / 106 / 178 ns |
+| caller 算 5–100 µs 后的 region（worker 自旋 2 µs 后进 MWAITX），w8 | 450 ns | 390–410 ns |
+| park 后的 region，提前 ≥10 µs 调 `team_wake` | 460 ns | 470 ns |
+| fork w8 对半，两部分都空 | — | 164 ns |
+| 一直二分到单个 rank 的 fork 树（w8，7 次 fork） | — | 428 ns |
+| w4 空 region：rank 0 领导 / rank 4 领导（在 fork 里） | — | 105 / 106 ns |
+| w4 屏障：只有一半在跑 / 两半同时跑 | — | 108 / 116 ns |
+| w5 屏障，rank 3 领导（奇数槽位） | — | 128 ns |
+
+结论：
+- 整 team 的 region 和屏障和拆分前持平，差别在进程间的波动之内（同一臂各次之间相差 10–40 ns）。
+- 两个子 team 同时跑屏障，只比单独跑多约 8 ns。
+- 一次 fork 的代价和一个空 region 相当。
+- park 后、提前不到 5 µs 调 `team_wake` 的情形由 futex 唤醒决定，两版都在 2–3 µs 之间波动，没有可比的差别。
+
+**门禁**（`tests/gate/team_gate.cpp`）
+- 每个视图 (base, width) 都跑 region：每个阶段看到上一阶段所有 rank 的写入，每个 rank 跑在自己的 CPU 上，视图外的 rank 不参与。
+- 随机拆分点的嵌套 fork 树：每个节点在 fork 前后各跑一个带屏障的 region；两部分互相等待对方开始（最多 1 s），所以串行的 fork 会超时；检查调用次数、最大深度和 `team_regions` 计数。
+- MXCSR 传到 worker 和 fork 的第二部分。
+- park 测试里加入随机的 fork 和随机视图的 `team_wake`。
+- native、checked、asan、tsan 都通过；`pq16_team_gate` 在四种构建下也通过。
+- 两个变异测试都会让门禁失败（超时）：屏障都用 0 号槽位；fork 先跑完第二部分再跑第一部分。
+

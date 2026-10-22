@@ -409,12 +409,12 @@ struct Product : Case {
     void plan_team_call(const PlanCandidate &c, ProductValue &v) {
         auto *tm = process_team();
         if (!tm || sbn4::team_width(tm) < c.width) fail("plan team not prepared for requested width",c.width,sbn4::team_width(tm));
-        const uint64_t before = tm->epoch;
+        const uint64_t before = sbn4::team_regions(tm);
         // Exactly one library fresh operation. Public-route diagnostics below
         // were reconstructed outside timing; they do not drive this execution.
         const auto status = sbn4::plan::mul_team(reg.stack(),v.out.words(),v.a.words(),an,
                                                 square ? v.a.words() : v.b.words(),bn,tm,c.width);
-        const uint64_t after = tm->epoch;
+        const uint64_t after = sbn4::team_regions(tm);
         if (!status.ok()) fail("plan team execution refused",status.needed,status.limit);
         if (after < before) fail("plan team epoch wrapped during one call");
         service_record("library_plan_team",after != before ? "none" : "no_team_regions",c.width);
