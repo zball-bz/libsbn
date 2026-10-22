@@ -104,12 +104,21 @@ static void drflush_step(void *ctx){
                 uint8_t *pa = F.la->addr[F.i];
                 if(pa && dst == pa + pf){                              /* continue the pending line */
                     const size_t room = 64 - pf;
-                    _mm512_mask_storeu_epi8(img + pf, (__mmask64)((1ull << room) - 1), _mm512_loadu_si512(src));
-                    _mm512_stream_si512((__m512i *)pa, _mm512_load_si512(img));
+                    if(pf == 32)                                       /* half lines (96-byte pieces) in registers: */
+                        _mm512_stream_si512((__m512i *)pa, _mm512_inserti64x4(_mm512_castsi256_si512(   /* no masked */
+                            _mm256_load_si256((const __m256i *)img)), _mm256_loadu_si256((const __m256i *)src), 1));
+                    else {                                             /* store reloaded at full width (no forwarding) */
+                        _mm512_mask_storeu_epi8(img + pf, (__mmask64)((1ull << room) - 1), _mm512_loadu_si512(src));
+                        _mm512_stream_si512((__m512i *)pa, _mm512_load_si512(img));
+                    }
                     o = room;
                 }else if(pa || po){ lasm_put(*F.la, F.i, dst, src, n, 1); continue; }   /* generic path */
                 for(; o + 64 <= n; o += 64) _mm512_stream_si512((__m512i *)(dst + o), _mm512_loadu_si512(src + o));
-                if(o < n){ pa = dst + o; pf = n - o; _mm512_mask_storeu_epi8(img, (__mmask64)((1ull << pf) - 1), _mm512_loadu_si512(src + o)); }
+                if(o < n){
+                    pa = dst + o; pf = n - o;
+                    if(pf == 32) _mm256_store_si256((__m256i *)img, _mm256_loadu_si256((const __m256i *)(src + o)));
+                    else _mm512_mask_storeu_epi8(img, (__mmask64)((1ull << pf) - 1), _mm512_loadu_si512(src + o));
+                }
                 else { pa = NULL; pf = 0; }
                 F.la->addr[F.i] = pa; F.la->fill[F.i] = (uint8_t)pf;
             }

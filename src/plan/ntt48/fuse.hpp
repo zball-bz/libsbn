@@ -255,7 +255,7 @@ void irowemit_w(void *f_, uint64_t lo, uint64_t hi, int w, scratch *ws){
          * hook, ~6k hooks) under prime q−1's transform; the last prime's transform pulls the next row's
          * first run. The prefetched run sits beside the 512 KB row in L2 — the whole-row variant
          * (1.36 MB) evicted the row and the sweep's buffers and lost. */
-        constexpr int rolling_prefetch_lines = 1;   /* §26: rolling prefetch = default */
+        constexpr int rolling_prefetch_lines = 4;   /* §26: rolling prefetch = default; 4 lines per hook (was 1): W1 at 2^22-2^23 limbs 0.99, 8 lines = 4 (bench/runs/2026-10-22_ntt48) */
         auto read_run = [&](int q, size_t rr){
             V *x = rb[q];
             const uint8_t *base = c.op[q] + rr * c.rms;

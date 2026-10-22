@@ -20,5 +20,16 @@
    }
   ],
   "total_s": 900.0
+ },
+ "mul-v4-ntt48-rule-top": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-rule-top-1022g",
+    "spent_s": 523.94,
+    "t": 1792660864.9101257
+   }
+  ],
+  "total_s": 900.0
  }
 }
