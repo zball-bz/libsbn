@@ -117,12 +117,18 @@ void ladder() {
 int main() {
     const double t0 = gate::seconds();
     size_t ran = 0;
-    // Flat (each operand <= 2^19 limbs) and Bailey (above), balanced, 2:1, unbalanced, squares.
+    // Balanced, 2:1, unbalanced, squares (the rule names Flat at all of them).
     for (size_t n : {16384, 24577, 40000, 65536, 100003, 262144, 524288, 524289, 700001})
         for (unsigned shape = 0; shape < 3; ++shape) {
             const size_t an = n, bn = shape == 0 ? n : shape == 1 ? n / 2 + 1 : 2000;
             ran += product(an, bn, false, unsigned(n + shape));
             if (shape == 0) ran += product(an, an, true, unsigned(n));
+        }
+    // The rule's first total of Flat with 7, 9 and 10 primes and of Bailey with 6, 8 and 10 (balanced).
+    if (!gate::asan)
+        for (size_t n : {844361, 1095000, 1763488, 4194304, 4380002, 5931642}) {
+            ran += product(n, n, false, unsigned(n));
+            if (n == 1763488 || n == 4194304) ran += product(n, n, true, unsigned(n));
         }
     ladder();
     if (!gate::asan)
