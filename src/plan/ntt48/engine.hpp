@@ -152,6 +152,67 @@ static void xpose_fn(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
     _mm_sfence();
 
 }
+/* The rows pass's prepared decode (transposed operand, wide codec) with every constant in a register, as
+ * flat_decode_wide: dec8_piece and dec8_prepared loop over d.npc and reload their permutes, masks and multipliers
+ * per vector. Same arithmetic, so the residues are bit-identical. rows_pieces returns false when no
+ * specialization fits (the generic loop then runs). */
+template<int NPC,int W>
+inline void rows_pieces_wide(V *pieces,const uint8_t *src,size_t xs,size_t ncv,const Dec &d){
+    V ia[NPC],ib[NPC],ic[NPC];__mmask64 ma[NPC],mb[NPC],mc[NPC];
+    for(int k=0;k<NPC;++k){ia[k]=d.pa_idx[k];ib[k]=d.pb_idx[k];ma[k]=d.pa_msk[k];mb[k]=d.pb_msk[k];
+#if CR_NP>8
+        ic[k]=d.fourth.index[k];mc[k]=d.fourth.mask[k];
+#else
+        ic[k]=_mm512_setzero_si512();mc[k]=0;
+#endif
+    }
+    for(size_t v=0;v<ncv;++v){
+        const uint64_t *in=reinterpret_cast<const uint64_t *>(src+v*xs);
+        const V L0=_mm512_loadu_si512(in),L1=_mm512_loadu_si512(in+8);
+        const V L2=W>2?_mm512_loadu_si512(in+16):L0,L3=W>3?_mm512_loadu_si512(in+24):L0;
+        for(int k=0;k<NPC;++k){
+            V x=_mm512_maskz_permutex2var_epi8(ma[k],L0,ia[k],L1);
+            if constexpr(W>2)x=_mm512_or_si512(x,_mm512_maskz_permutex2var_epi8(mb[k],L1,ib[k],L2));
+            if constexpr(W>3)x=_mm512_or_si512(x,_mm512_maskz_permutex2var_epi8(mc[k],L2,ic[k],L3));
+            pieces[v*NPC+k]=x;
+        }
+    }
+}
+template<int NPC>
+inline void rows_prime_wide(V *row,const V *pieces,size_t ncv,const Dec &d,int q){
+    V cw[NPC];for(int k=0;k<NPC;++k)cw[k]=d.vCw[k][q];
+    const V J=d.vJ[q],P=d.vP[q],M=vset(M52);const bool lazy=d.lazy;
+    for(size_t v=0;v<ncv;++v){
+        V lo=_mm512_setzero_si512(),hi=lo;
+        for(int k=0;k<NPC;++k){lo=_mm512_madd52lo_epu64(lo,pieces[v*NPC+k],cw[k]);hi=_mm512_madd52hi_epu64(hi,pieces[v*NPC+k],cw[k]);}
+        const V r=redc(lo,hi,J,P,M);
+        row[v]=lazy?r:shp(r,P);
+    }
+}
+inline int rows_wide_case(const Dec &d){return d.npc*8+(d.TB8>8*192?4:d.TB8>8*128?3:2);}
+inline bool rows_pieces(V *pieces,const uint8_t *src,size_t xs,size_t ncv,const Dec &d){
+    switch(rows_wide_case(d)){
+    case 2*8+2:rows_pieces_wide<2,2>(pieces,src,xs,ncv,d);return true;
+    case 3*8+2:rows_pieces_wide<3,2>(pieces,src,xs,ncv,d);return true;
+    case 3*8+3:rows_pieces_wide<3,3>(pieces,src,xs,ncv,d);return true;
+    case 4*8+3:rows_pieces_wide<4,3>(pieces,src,xs,ncv,d);return true;
+#if CR_NP>8
+    case 5*8+4:rows_pieces_wide<5,4>(pieces,src,xs,ncv,d);return true;
+#endif
+    default:return false;
+    }
+}
+inline bool rows_prime(V *row,const V *pieces,size_t ncv,const Dec &d,int q){
+    switch(d.npc){
+    case 2:rows_prime_wide<2>(row,pieces,ncv,d,q);return true;
+    case 3:rows_prime_wide<3>(row,pieces,ncv,d,q);return true;
+    case 4:rows_prime_wide<4>(row,pieces,ncv,d,q);return true;
+#if CR_NP>8
+    case 5:rows_prime_wide<5>(row,pieces,ncv,d,q);return true;
+#endif
+    default:return false;
+    }
+}
 template<int L, int MID>
 void rows_fn(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
     (void)w;
@@ -226,7 +287,8 @@ void rows_fn(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
         const size_t ncv = cv;
         const bool prepared=c.codec_mode==3 && xp_on && d.t8;
         V *pieces=reinterpret_cast<V *>(ib);
-        if(prepared)for(size_t v=0;v<ncv;++v){
+        const bool wide=prepared && rows_pieces(pieces,c.xp+(r0-c.xp_row0)*c.xrs,c.xs,ncv,d);
+        if(prepared && !wide)for(size_t v=0;v<ncv;++v){
             const auto *src=reinterpret_cast<const uint64_t *>(c.xp+(r0-c.xp_row0)*c.xrs+v*c.xs);
             const V L0=_mm512_loadu_si512(src),L1=_mm512_loadu_si512(src+8),L2=d.ld3?_mm512_loadu_si512(src+16):L0;
             V L3=L0;
@@ -241,7 +303,8 @@ void rows_fn(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
         for(int q = 0; q < NP; ++q){
             const Prime &P = PS.P[q]; const PrimeV &pv = PS.V[q];
             RP_T(t2);
-            for(size_t v = 0; v < ncv; ++v){
+            const bool wide_prime=Lg==1 && RW==1 && wide && rows_prime(row,pieces,ncv,d,q);   /* v < ncv is never dead */
+            for(size_t v = 0; v < (wide_prime ? 0 : ncv); ++v){
                 const size_t g0 = v * C + r0;
                 const uint64_t *pb = ib + v * GBc;
                 for(size_t rw = 0; rw < RW; ++rw){

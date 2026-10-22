@@ -1,4 +1,15 @@
 {
+ "mul-v4-ntt48-bailey-port-v": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-bailey-1023v",
+    "spent_s": 217.43,
+    "t": 1792695817.8246481
+   }
+  ],
+  "total_s": 1200.0
+ },
  "mul-v4-ntt48-dec-port": {
   "runs": [
    {
@@ -116,6 +127,17 @@
     "spec": "mul-v4-w1-port-1023u",
     "spent_s": 257.71,
     "t": 1792694971.2489972
+   }
+  ],
+  "total_s": 600.0
+ },
+ "mul-v4-service-port-v": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-w1-port-1023v",
+    "spent_s": 256.97,
+    "t": 1792696074.836801
    }
   ],
   "total_s": 600.0

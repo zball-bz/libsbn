@@ -1,0 +1,192 @@
+{
+ "name": "mul-v4-ntt48-bailey-1023v",
+ "operations": [
+  "mul"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-port/build/native/bench/perf_mul_v4",
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1"
+  }
+ ],
+ "grid": {
+  "min": 2840080,
+  "max": 8388608,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "gate": [
+  70,
+  58
+ ],
+ "seed": 20261017,
+ "budget_s": 1200,
+ "method_key": "mul-v4-ntt48-bailey-port-v",
+ "method_budget_s": 1200,
+ "tags": [
+  "ntt48-port",
+  "rule-candidates"
+ ],
+ "note": "Bailey candidates np6..10 from 2840080 after the rows decode specialization (v4-1023v).",
+ "impls": {
+  "v4.ntt48.np6.bailey": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023v.np6.bailey",
+   "code": "a78e7c228ef410b3",
+   "desc": "diagnostic rule candidate: NTT48 forced to 6 primes, bailey layout; fresh call (branch ntt48-port, v4-1023v: rows decode with constants in registers)",
+   "min": 2840080,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     8388608,
+     1.32
+    ]
+   ]
+  },
+  "v4.ntt48.np7.bailey": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023v.np7.bailey",
+   "code": "a78e7c228ef410b3",
+   "desc": "diagnostic rule candidate: NTT48 forced to 7 primes, bailey layout; fresh call (branch ntt48-port, v4-1023v: rows decode with constants in registers)",
+   "min": 2840080,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     8388608,
+     1.32
+    ]
+   ]
+  },
+  "v4.ntt48.np8.bailey": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023v.np8.bailey",
+   "code": "a78e7c228ef410b3",
+   "desc": "diagnostic rule candidate: NTT48 forced to 8 primes, bailey layout; fresh call (branch ntt48-port, v4-1023v: rows decode with constants in registers)",
+   "min": 2840080,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     8388608,
+     1.32
+    ]
+   ]
+  },
+  "v4.ntt48.np9.bailey": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023v.np9.bailey",
+   "code": "a78e7c228ef410b3",
+   "desc": "diagnostic rule candidate: NTT48 forced to 9 primes, bailey layout; fresh call (branch ntt48-port, v4-1023v: rows decode with constants in registers)",
+   "min": 2840080,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     8388608,
+     1.32
+    ]
+   ]
+  },
+  "v4.ntt48.np10.bailey": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023v.np10.bailey",
+   "code": "a78e7c228ef410b3",
+   "desc": "diagnostic rule candidate: NTT48 forced to 10 primes, bailey layout; fresh call (branch ntt48-port, v4-1023v: rows decode with constants in registers)",
+   "min": 2840080,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     8388608,
+     1.32
+    ]
+   ]
+  }
+ }
+}
