@@ -146,13 +146,18 @@ int main() {
         ran += product(300000, 300000, true, 9 + np);
     }
     bailey_np = 0;
-    // Forced Flat with A's spectrum packed (8 and 10 primes) and decoded once for all primes (from 2.8M limbs).
+    // Forced Flat decoded once for all primes with A's spectrum packed (from 2.8M total limbs).
     if (!gate::asan)
         for (unsigned np : {8u, 10u}) {
             flat_np = np;
             ran += product(1500000, 1500000, false, 11 + np);
             ran += product(1500000, 1500000, true, 13 + np);
             ran += product(1500000, 1300001, false, 15 + np);
+        }
+    if (!gate::asan)
+        for (unsigned np : {6u, 7u, 9u}) {   // packed A with decode once from 2.8M (6, 7, 9 primes)
+            flat_np = np;
+            ran += product(1500000, 1400000, false, 17 + np);
         }
     flat_np = 0;
     ladder();

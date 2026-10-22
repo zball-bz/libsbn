@@ -43,6 +43,17 @@
   ],
   "total_s": 2400.0
  },
+ "mul-v4-ntt48-packa-port": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-packa-1023u",
+    "spent_s": 352.49,
+    "t": 1792694370.964536
+   }
+  ],
+  "total_s": 2400.0
+ },
  "mul-v4-service-port": {
   "runs": [
    {
@@ -94,6 +105,17 @@
     "spec": "mul-v4-w1-port-1023t",
     "spent_s": 258.24,
     "t": 1792693790.7377172
+   }
+  ],
+  "total_s": 600.0
+ },
+ "mul-v4-service-port-u": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-w1-port-1023u",
+    "spent_s": 257.71,
+    "t": 1792694971.2489972
    }
   ],
   "total_s": 600.0

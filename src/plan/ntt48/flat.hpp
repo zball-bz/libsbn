@@ -10,11 +10,6 @@
 /* Flat in-cache recipe, over the same x^8 coefficient vectors as the
  * Bailey kernels. Only completed integer-coefficient vectors are packed. */
 namespace sbn4::ntt48::SBN4_P48_NS {
-inline bool flat_packa_active(const Plan &g){
-    if constexpr(CR_FLAT_PACKA==0)return false;
-    if constexpr(CR_FLAT_PACKA==1)return true;
-    return (NP==8 && g.M2>=32768) || (NP==10 && g.M2>=16384);
-}
 // Decode once for all primes (flat_decode_all) when the operands no longer stay in the L3 between primes: one
 // read of each operand, its packed residues written and read back per prime, instead of NP reads. A/B 2026-10-23
 // (bench/runs/2026-10-23_ntt48port, ab_dec): balanced mul 0.90-0.94 and sqr 0.92-0.97 from 1.5M limbs (np6..10,
@@ -25,6 +20,14 @@ inline bool flat_decode_once(const Plan &g){
     if(g.T<=88)return false;
     if constexpr(CR_FLAT_DECODE_ONCE==1)return true;
     return NP>=6 && g.an+g.yn>=flat_decode_once_limbs;
+}
+// A's spectrum packed to 48-byte slots (one transform buffer instead of two): only with the decode-once sizes.
+// A/B 2026-10-23 (ab_packa, ab_packa2) against the v3 rule (8 primes from M2 = 32768, 10 from 16384): 8 and 10
+// primes 0.95-0.99 at 0.3M-1M with two buffers; 6, 7, 9 primes packed 0.97-0.98 at 2M-3M, 1.01-1.05 below 1M.
+inline bool flat_packa_active(const Plan &g){
+    if constexpr(CR_FLAT_PACKA==0)return false;
+    if constexpr(CR_FLAT_PACKA==1)return true;
+    return flat_decode_once(g);
 }
 inline bool flat_spread_active(const Plan &g,unsigned workers){
     return CR_FLAT_PRIME_SPREAD && workers==16 && (NP==8 || NP==10) && g.M2>=16384;
