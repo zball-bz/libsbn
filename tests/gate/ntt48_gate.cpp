@@ -19,9 +19,11 @@ using sbn4::core::limb;
 gate::rng R(0x5eed0048);
 uint64_t prime_state = 48;
 unsigned bailey_np = 0;             // a forced Bailey candidate (squares go through the square tile's leaf)
+unsigned flat_np = 0;               // a forced Flat candidate
 
 sbn4::status query(size_t an, size_t bn, bool square, sbn4::plan::ntt48_plan &p) {
     if (bailey_np) return sbn4::plan::ntt48_query_candidate(an, bn, square, bailey_np, false, p);
+    if (flat_np) return sbn4::plan::ntt48_query_candidate(an, bn, square, flat_np, true, p);
     return sbn4::plan::ntt48_query(an, bn, square, {}, p);
 }
 
@@ -130,19 +132,29 @@ int main() {
             ran += product(an, bn, false, unsigned(n + shape));
             if (shape == 0) ran += product(an, an, true, unsigned(n));
         }
-    // The rule's first total of Flat with 7, 9 and 10 primes and of Bailey with 6..10 primes (balanced).
+    // Rule points of Flat with 6, 7, 9 and 10 primes (decoded once from 2.8M total limbs) and Bailey with 8 and 9
+    // primes (balanced).
     if (!gate::asan)
-        for (size_t n : {1095000, 1143480, 1763488, 4016479, 4776426, 4987896, 5931642, 6194258}) {
+        for (size_t n : {1095000, 1143480, 1763488, 4016479, 5680159, 6194258}) {
             ran += product(n, n, false, unsigned(n));
             if (n == 1763488 || n == 4016479) ran += product(n, n, true, unsigned(n));
         }
     // Forced Bailey products and squares (the square tile's symmetric leaf).
-    for (unsigned np : {6u, 8u}) {
+    for (unsigned np : {6u, 8u, 10u}) {
         bailey_np = np;
         ran += product(300000, 300000, false, 7 + np);
         ran += product(300000, 300000, true, 9 + np);
     }
     bailey_np = 0;
+    // Forced Flat with A's spectrum packed (8 and 10 primes) and decoded once for all primes (from 2.8M limbs).
+    if (!gate::asan)
+        for (unsigned np : {8u, 10u}) {
+            flat_np = np;
+            ran += product(1500000, 1500000, false, 11 + np);
+            ran += product(1500000, 1500000, true, 13 + np);
+            ran += product(1500000, 1300001, false, 15 + np);
+        }
+    flat_np = 0;
     ladder();
     if (!gate::asan)
         for (size_t n : {16384, 65536, 300000, 700001}) {

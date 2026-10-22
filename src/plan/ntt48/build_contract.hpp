@@ -47,6 +47,11 @@
 #ifndef CR_FLAT_PACKA
 #define CR_FLAT_PACKA 2
 #endif
+/* Flat decode once for every prime (flat_decode_all): 0 never, 1 always (T > 88), 2 from 6 primes and
+ * flat_decode_once_limbs operand limbs on. */
+#ifndef CR_FLAT_DECODE_ONCE
+#define CR_FLAT_DECODE_ONCE 2
+#endif
 #ifndef CR_FLAT_TRIM_ZERO
 #define CR_FLAT_TRIM_ZERO 2
 #endif

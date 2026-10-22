@@ -1,4 +1,26 @@
 {
+ "mul-v4-ntt48-dec-port": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-dec-1023s",
+    "spent_s": 636.15,
+    "t": 1792692354.5059445
+   }
+  ],
+  "total_s": 2400.0
+ },
+ "mul-v4-ntt48-dec-port-t": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-dec-1023t",
+    "spent_s": 114.02,
+    "t": 1792693453.6467102
+   }
+  ],
+  "total_s": 1200.0
+ },
  "mul-v4-ntt48-fold-port": {
   "runs": [
    {
@@ -50,6 +72,28 @@
     "spec": "mul-v4-w1-port-1023r",
     "spent_s": 265.34,
     "t": 1792691066.491318
+   }
+  ],
+  "total_s": 600.0
+ },
+ "mul-v4-service-port-s": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-w1-port-1023s",
+    "spent_s": 260.69,
+    "t": 1792693049.0640404
+   }
+  ],
+  "total_s": 600.0
+ },
+ "mul-v4-service-port-t": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-w1-port-1023t",
+    "spent_s": 258.24,
+    "t": 1792693790.7377172
    }
   ],
   "total_s": 600.0
