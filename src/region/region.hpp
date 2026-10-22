@@ -38,6 +38,7 @@ class region {
     bool hugetlb_ = false;
     frame stack_;
     sbn4::team *team_ = nullptr;
+    sbn4::exec exec_{stack_, {}};   // kept, so a call passes a reference (built per call it cost 1-2 ns at 1-8 limbs)
 
 public:
     region() = default;
@@ -53,7 +54,7 @@ public:
     frame &stack() noexcept { return stack_; }
     sbn4::team *team() const noexcept { return team_; }
     // The context of library calls on this region: its value stack and every rank of its team.
-    sbn4::exec exec() noexcept { return {stack_, team_all(team_)}; }
+    const sbn4::exec &exec() const noexcept { return exec_; }
     uint64_t bytes() const noexcept { return bytes_; }
     bool hugetlb() const noexcept { return hugetlb_; }
 };

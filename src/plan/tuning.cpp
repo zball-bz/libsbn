@@ -13,13 +13,16 @@ namespace sbn4::plan {
 
 namespace {
 
-// Blob layout (little-endian, version 4): a 128-byte header; per route (mul, sqr) an 8-byte record
+// Blob layout (little-endian, version 5): a 128-byte header; per route (mul, sqr) an 8-byte record
 // (first_total, reserved), then its two key tables (by total, short side); then the short-product
-// tables (mullo, sqrlo). Each table is one block as in tuning.hpp: the 8-byte header {offset, len,
-// count, key bytes, data bytes}, prefix[len], key[count + pad], data[count], each padded to 8 bytes.
-// All tables have u32 keys. Version 4 (2026-10-20) added the short-product tables.
+// tables (mullo, sqrlo); then the six width slots (mul and sqr at widths 2, 4, 8, in that order),
+// each an 8-byte record (first_total, present) followed, when present, by the route's two tables.
+// Each table is one block as in tuning.hpp: the 8-byte header {offset, len, count, key bytes, data
+// bytes}, prefix[len], key[count + pad], data[count], each padded to 8 bytes. All tables have u32
+// keys. Version 4 (2026-10-20) added the short-product tables, 5 (2026-10-22) the width routes.
 constexpr char magic[8] = {'S', 'B', 'N', '4', 'T', 'U', 'N', 'E'};
-constexpr uint32_t version = 4;
+constexpr uint32_t version = 5;
+constexpr uint32_t width_slots = 6;   // mul_w[0], sqr_w[0], mul_w[1], ...
 constexpr unsigned mullo_offset = 24;   // key_class(8)
 constexpr size_t header_bytes = 128, max_blob = size_t(1) << 20;
 constexpr uint32_t max_count = 16384, max_classes = 1024, first_total_min = 256;
@@ -171,24 +174,41 @@ bool check_mullo(const mullo_table &t) {
     return true;
 }
 
-// Splits a blob into its header and table views (pointers into it); false when malformed.
-bool views(const uint8_t *p, size_t n, header &h, tune_route r[2], mullo_table lo[2]) {
+// Splits a blob into its header and table views (pointers into it); false when malformed. r: mul, sqr, then the width
+// slots (an absent one with total.count 0).
+bool views(const uint8_t *p, size_t n, header &h, tune_route r[2 + width_slots], mullo_table lo[2]) {
     if (n < header_bytes || n > max_blob) return false;
     std::memcpy(&h, p, header_bytes);
-    if (std::memcmp(h.magic, magic, 8) || h.version != version || h.bytes != n || h.routes != 2) return false;
+    const bool v4 = h.version == 4;   // version 4 (no width slots) still reads: every width takes mul / sqr
+    if (std::memcmp(h.magic, magic, 8) || (h.version != version && !v4) || h.bytes != n || h.routes != (v4 ? 2 : 2 + width_slots))
+        return false;
     size_t at = header_bytes;
-    for (int k = 0; k < 2; ++k) {
+    auto route = [&](tune_route &x, bool slot) {
         if (n - at < 8) return false;
         uint32_t rec[2];
         std::memcpy(rec, p + at, 8);
         at += 8;
-        r[k].first_total = rec[0];
-        if (!read_block(p, n, at, r[k].total) || !read_block(p, n, at, r[k].short_side)) return false;
-    }
-    return read_block(p, n, at, lo[0]) && read_block(p, n, at, lo[1]) && at == n;
+        x = {};
+        x.first_total = rec[0];
+        if (slot && rec[1] > 1) return false;
+        if (slot && !rec[1]) return rec[0] == 0;
+        return read_block(p, n, at, x.total) && read_block(p, n, at, x.short_side);
+    };
+    if (!route(r[0], false) || !route(r[1], false)) return false;
+    if (!read_block(p, n, at, lo[0]) || !read_block(p, n, at, lo[1])) return false;
+    for (uint32_t k = 0; k < width_slots; ++k)
+        if (v4) r[2 + k] = {};
+        else if (!route(r[2 + k], true)) return false;
+    return at == n;
 }
 
-constexpr tuning default_tables = {
+// The width slots of a tuning, in blob order.
+const tune_route *slot_of(const tuning &t, uint32_t k) { return k % 2 ? &t.sqr_w[k / 2] : &t.mul_w[k / 2]; }
+tune_route *slot_of(tuning &t, uint32_t k) { return k % 2 ? &t.sqr_w[k / 2] : &t.mul_w[k / 2]; }
+
+}  // namespace
+
+constexpr tuning detail::default_tables = {
     gen::tuning_vocabulary,
     {gen::tuning_mul_first_total,
      {gen::tuning_mul_total_head[0], gen::tuning_mul_total_head[1], gen::tuning_mul_total_head[2], 4, sizeof(tune_entry),
@@ -204,11 +224,9 @@ constexpr tuning default_tables = {
      gen::tuning_mullo_prefix, gen::tuning_mullo_key, gen::tuning_mullo_data},
     {gen::tuning_sqrlo_head[0], gen::tuning_sqrlo_head[1], gen::tuning_sqrlo_head[2], 4, sizeof(mullo_entry),
      gen::tuning_sqrlo_prefix, gen::tuning_sqrlo_key, gen::tuning_sqrlo_data},
+    {gen::tuning_mul_w2, gen::tuning_mul_w4, gen::tuning_mul_w8},
+    {gen::tuning_sqr_w2, gen::tuning_sqr_w4, gen::tuning_sqr_w8},
 };
-
-}  // namespace
-
-const tuning &default_tuning() noexcept { return default_tables; }
 
 uint64_t tuning_vocabulary() noexcept {
     uint64_t h = 0xcbf29ce484222325ull;
@@ -243,12 +261,14 @@ bool tune_pq16_covers(core::pq16_shape s, uint64_t total) noexcept {
 status tuning_check(const void *blob, size_t n, size_t &table_bytes) noexcept {
     const uint8_t *p = static_cast<const uint8_t *>(blob);
     header h;
-    tune_route r[2];
+    tune_route r[2 + width_slots];
     mullo_table lo[2];
     if (!p || (uintptr_t(p) & 7) || !views(p, n, h, r, lo) || checksum(p, n) != h.checksum) return bad(code::integrity);
     if (h.vocabulary != tuning_vocabulary()) return bad(code::unsupported);
     if (!check_route(r[0], false) || !check_route(r[1], true) || !check_mullo(lo[0]) || !check_mullo(lo[1]))
         return bad(code::integrity);
+    for (uint32_t k = 0; k < width_slots; ++k)
+        if (r[2 + k].total.count && !check_route(r[2 + k], k % 2)) return bad(code::integrity);
     table_bytes = sizeof(tuning) + 64 + n + 64;
     return ok_status();
 }
@@ -268,10 +288,11 @@ status tuning_install(frame &tables, const void *blob, size_t n, const tuning *&
     uint8_t *copy = static_cast<uint8_t *>(tables.take(n, 64));
     std::memcpy(copy, blob, n);
     header h;
-    tune_route r[2];
+    tune_route r[2 + width_slots];
     mullo_table lo[2];
     views(copy, n, h, r, lo);
-    *t = {h.vocabulary, r[0], r[1], lo[0], lo[1]};
+    *t = {h.vocabulary, r[0], r[1], lo[0], lo[1], {}, {}};
+    for (uint32_t k = 0; k < width_slots; ++k) *slot_of(*t, k) = r[2 + k];
     out = t;
     return ok_status();
 }
@@ -311,6 +332,10 @@ size_t tuning_serialize(const tuning &t, const char *machine, void *out, size_t 
     size_t n = header_bytes;
     for (int k = 0; k < 2; ++k) n += 8 + block_bytes(rs[k]->total) + block_bytes(rs[k]->short_side);
     n += block_bytes(t.mullo) + block_bytes(t.sqrlo);
+    for (uint32_t k = 0; k < width_slots; ++k) {
+        const tune_route &w = *slot_of(t, k);
+        n += 8 + (w.total.count ? block_bytes(w.total) + block_bytes(w.short_side) : 0);
+    }
     if (!out || cap < n) return n;
     uint8_t *p = static_cast<uint8_t *>(out);
     std::memset(p, 0, n);
@@ -320,7 +345,7 @@ size_t tuning_serialize(const tuning &t, const char *machine, void *out, size_t 
     h.bytes = uint32_t(n);
     h.vocabulary = t.vocabulary;
     if (machine) std::strncpy(h.machine, machine, sizeof h.machine - 1);
-    h.routes = 2;
+    h.routes = 2 + width_slots;
     std::memcpy(p, &h, header_bytes);
     size_t at = header_bytes;
     for (int k = 0; k < 2; ++k) {
@@ -330,7 +355,17 @@ size_t tuning_serialize(const tuning &t, const char *machine, void *out, size_t 
         at = write_block(p, at, rs[k]->short_side);
     }
     at = write_block(p, at, t.mullo);
-    write_block(p, at, t.sqrlo);
+    at = write_block(p, at, t.sqrlo);
+    for (uint32_t k = 0; k < width_slots; ++k) {
+        const tune_route &w = *slot_of(t, k);
+        const uint32_t rec[2] = {w.total.count ? w.first_total : 0, w.total.count ? 1u : 0u};
+        std::memcpy(p + at, rec, 8);
+        at += 8;
+        if (w.total.count) {
+            at = write_block(p, at, w.total);
+            at = write_block(p, at, w.short_side);
+        }
+    }
     const uint64_t c = checksum(p, n);
     std::memcpy(p + offsetof(header, checksum), &c, 8);
     return n;

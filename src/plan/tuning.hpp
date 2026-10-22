@@ -114,11 +114,28 @@ struct mullo_entry {
 static_assert(sizeof(mullo_entry) == 4);
 using mullo_table = key_table<uint32_t, mullo_entry>;
 
+// The team widths with routes of their own (owner 2026-10-22: the multithreaded curve as smooth as the serial one):
+// products on 2, 4 or 8 ranks choose among the shapes measured at that width (split where the shape splits, else
+// serial), the folds whose ring splits, u52 and NTT48, as the serial route does among its own.
+inline constexpr unsigned tune_widths[3] = {2, 4, 8};
+constexpr int tune_width_index(unsigned w) noexcept { return w == 2 ? 0 : w == 4 ? 1 : w == 8 ? 2 : -1; }
 struct tuning {
     uint64_t vocabulary;   // tuning_vocabulary() of the build that measured it
     tune_route mul, sqr;
     mullo_table mullo, sqrlo;   // keys from 8 (k below 8 takes the first interval)
+    // By team width (tune_widths): the routes of products on that many ranks, from their own first total; totals
+    // below it take mul / sqr. total.count 0: none (a blob tuned without a team): mul / sqr serve every width.
+    tune_route mul_w[3], sqr_w[3];
 };
+// The route of a product of `total` limbs on `width` ranks.
+inline const tune_route &tune_route_for(const tuning &t, bool square, unsigned width, uint64_t total) noexcept {
+    const int i = tune_width_index(width);
+    if (i >= 0) {
+        const tune_route &r = square ? t.sqr_w[i] : t.mul_w[i];
+        if (r.total.count && total >= r.first_total) return r;
+    }
+    return square ? t.sqr : t.mul;
+}
 
 inline const tune_entry &tune_lookup(const tune_route &r, uint64_t total) noexcept { return query(r.total, total); }
 inline const mullo_entry &tune_mullo(const tuning &t, bool square, uint64_t k) noexcept {
@@ -126,8 +143,12 @@ inline const mullo_entry &tune_mullo(const tuning &t, bool square, uint64_t k) n
 }
 inline uint32_t tune_short(const tune_route &r, uint64_t longer) noexcept { return query(r.short_side, longer); }
 
-// The library's default tables: the reference machine's measurement (src/gen/tuning_default.hpp).
-const tuning &default_tuning() noexcept;
+// The library's default tables: the reference machine's measurement (src/gen/tuning_default.hpp). Inline: plan::mul
+// takes it as a default argument, and a call per product cost the 1-8 limb products a few per cent.
+namespace detail {
+extern const tuning default_tables;
+}
+inline const tuning &default_tuning() noexcept { return detail::default_tables; }
 
 // A hash of what tables can name: the u52 range and the admitted PQ16 shapes. A blob from a build
 // with another vocabulary is refused (re-run the tuner).

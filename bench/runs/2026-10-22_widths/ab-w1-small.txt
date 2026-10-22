@@ -1,0 +1,24 @@
+clock pin 4.55 GHz on cpus 3,19
+round 1/5 done (5 s)
+round 2/5 done (10 s)
+round 3/5 done (15 s)
+round 4/5 done (20 s)
+round 5/5 done (24 s)
+raw output: build/ab/widths-w1small
+widths / b1022b: 5 rounds, one random layout per round (paired), pin 4.55 GHz; band 3.0%
+  a: rev f58fbab library 65e109a31178cf78; b: rev f58fbab library 1447ffb93ea87eb8
+  process GHz a 4.483 4.483 4.483 4.483 4.483; b 4.481 4.484 4.483 4.483 4.482; n <= 32768 compared in cycles, above in time
+mul:
+  route family (of a)    pts     b/a         rounds      t  verdict
+  ?                       62   0.952   0.903..0.983   -3.3  FASTER
+  u52                     14   0.997   0.995..1.023    0.4  -
+  ct-20b-M3                1   0.983   0.953..1.036   -0.4  -
+  fold ct-19u-M3           2   0.989   0.948..1.045   -0.1  -
+  all 0.962+-0.012
+  128-263 1.000+-0.006
+sqr:
+  route family (of a)    pts     b/a         rounds      t  verdict
+  ?                       62   0.941   0.900..0.942   -8.1  FASTER
+  u52                     17   0.996   0.983..0.999   -2.2  -
+  all 0.950+-0.007
+  128-263 0.996+-0.003

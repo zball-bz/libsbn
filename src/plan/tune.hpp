@@ -23,7 +23,16 @@
 //     right before the ring's transform slows it, up to 8 % at small rings) is added past the ring;
 //   - mul only: the small dispatch (u52, or the basecase above the u52 range) for a short side
 //     b on a fixed grid (up to 256, or 64 for the basecase) against a longer side a at the first
-//     length of each quarter octave.
+//     length of each quarter octave;
+//   - with a team (tune_options::team; owner 2026-10-22: the multithreaded curve as smooth as the
+//     serial one), at each width w of tune_widths within it, on its first w ranks: every admitted
+//     shape that splits at w at its capacity (with the team's scratch), every fold whose ring splits
+//     at w just past its ring and in place (as the serial folds), and the fold correction C_w(k) on
+//     the k grid: mullo by the rule at width w (plan::mullo: the table's method, the team's full
+//     product from 2k = team_min_total) plus the assembly as a fold does it (on the team from
+//     fold_team_low). Twice: first with the serial routes only, then again with the width routes
+//     the first pass gave (the products inside a fold's mullo take their shapes from those; the
+//     report sees these items once per pass).
 // Every item is timed in turn: calibrated to sample_ns per sample (at least min_calls calls), then
 // `rounds` rounds, each over groups of like work (u52, basecase, PQ16 linear and folded, mullo,
 // NTT48; by size within a group) after a settling run, the items of a group in rotated order,
@@ -36,7 +45,9 @@
 // of a ring-sized temporary there).
 // The intervals: from total 256, keep the choice that is fastest now, or within `tolerance` of
 // the fastest, for as long as it stays so; at each switch take the candidate that stays so
-// longest. This gives the fewest intervals with every total within `tolerance` of the fastest:
+// longest. Each width's route does the same from team_min_total (below it products are serial)
+// over: the split shapes and folds at their times at w, every other shape and fold at its serial
+// time (it runs serially there), u52 and NTT48; its short-side bounds are the serial route's. This gives the fewest intervals with every total within `tolerance` of the fastest:
 // differences inside the noise do not split intervals. Above the last PQ16 capacity, NTT48.
 // The short-side bound of each quarter class: the longest b on the grid up to which the small
 // dispatch is never slower than the table's choice at a + b.
@@ -45,6 +56,7 @@
 #include "common/status.hpp"
 #include "core/pq16.hpp"
 #include "plan/tuning.hpp"
+#include "team/team.hpp"
 
 namespace sbn4::plan {
 
@@ -55,6 +67,7 @@ struct tune_options {
     double tolerance = 0.015;   // a choice stays while within this fraction of the fastest
     bool fold = true;           // false: no fold candidates (a same-vocabulary reference table)
     bool mullo_kernels = true;  // false: short products by the full product only (a reference table)
+    team_view team{};           // the widths of tune_widths within it get routes of their own (led by the caller)
 };
 
 enum class tune_kind : uint8_t { pq16 = 0, u52 = 1, ntt48 = 2, small = 3, fold = 4, mullo = 5 };
@@ -67,8 +80,9 @@ struct tune_sample {
     double ns;                // median ns per call
     const double *reps;       // the samples, ns per call
     unsigned nreps;
-    mullo_entry lo;           // mullo: the method timed
+    mullo_entry lo;           // mullo: the method timed (width > 1: the rule's)
     uint8_t role;             // fold: 0 just past the ring, 1 the in-place probe
+    uint8_t width;            // the team ranks it ran on (1: serial)
 };
 
 using tune_report = void (*)(void *ctx, const tune_sample &);

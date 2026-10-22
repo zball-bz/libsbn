@@ -29,7 +29,8 @@ inline constexpr size_t team_min_total = 1536;
 
 // The width rule (contract 05): a product of `total` limbs takes the widest width the PQ16 split has (8, 4, 2) within
 // the cap, none below team_min_total. Above it every width measured faster than the next narrower on the split
-// shapes (bh v4-1022a, Codex M1/M3); tables by width (P3) would refine it.
+// shapes (bh v4-1022a, Codex M1/M3). The route at that width then picks the shape from the width's own measured
+// table (tuning.hpp tune_route_for).
 constexpr unsigned team_width_for(uint64_t total, unsigned threads) noexcept {
     return total < team_min_total || threads < 2 ? 1 : threads >= 8 ? 8 : threads >= 4 ? 4 : 2;
 }
@@ -41,9 +42,10 @@ inline constexpr size_t mul_worker_stack_bytes = core::pq16_team_worker_stack_by
 enum class mul_tier : uint8_t { basecase = 0, u52 = 1, pq16 = 2, ntt48 = 3, pq16_fold = 4 };
 
 // a*b with an >= 1, bn >= 1; square: b == a, bn == an. For the PQ16 tiers (linear or folded),
-// *shape (when given) receives the table's shape.
+// *shape (when given) receives the table's shape. width: the team ranks the product runs on (tune_route_for: the
+// route measured at that width, 1 the serial one).
 mul_tier route_mul(size_t an, size_t bn, bool square, const tuning &tu = default_tuning(),
-                   core::pq16_shape *shape = nullptr) noexcept;
+                   core::pq16_shape *shape = nullptr, unsigned width = 1) noexcept;
 
 // The S tier of the route for an >= bn: true with t = basecase or u52 for the shapes whose longer
 // side is within the u52 threshold (no frame, no tables), false for every other shape (route_mul

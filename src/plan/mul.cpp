@@ -21,12 +21,12 @@ constexpr mul_tier small_tier(size_t an) noexcept { return an <= core::u52_max_l
 
 }  // namespace
 
-mul_tier route_mul(size_t an, size_t bn, bool square, const tuning &tu, core::pq16_shape *shape) noexcept {
+mul_tier route_mul(size_t an, size_t bn, bool square, const tuning &tu, core::pq16_shape *shape, unsigned width) noexcept {
     if (an < bn) std::swap(an, bn);
     mul_tier t;
     if (route_mul_s(an, bn, square, t)) return t;
-    const tune_route &r = square ? tu.sqr : tu.mul;
     const uint64_t total = uint64_t(an) + bn;
+    const tune_route &r = tune_route_for(tu, square, width, total);
     if (total < r.first_total || bn <= tune_short(r, an)) return small_tier(an);
     const tune_entry &e = tune_lookup(r, total);
     switch (tune_tier(e.tier)) {
@@ -95,24 +95,12 @@ ntt48_plan ntt48_inner(size_t an, size_t bn, bool square) noexcept {
 
 // ---- PQ16 and the width rule ----
 
-// A team route whose W1 shape has no split takes the cheapest wide-codec CT shape that holds the product and splits
-// (core::pq16_team_shape). Codex M1 (bench/runs/2026-10-22_mt/codex/M1/RESULTS.md) measured 16-bit balanced CT
-// substitutes ahead of the W1 route at width 4 and 8 everywhere from 2048 limbs; at width 2 (1.6-1.75x on a split)
-// behind it next to the powers of two, where those cost ~2x the W1 shape: width 2 takes a substitute of a linear
-// route only within 1.3x of the W1 shape's modelled cost (with the cheaper picks of pq16_team_shape, W2 2048 / 4096 /
-// 8192 / 13777 / 22188 limbs: 1.25 / 1.30 / 1.48 / 1.48 / 1.56x against 1.00 without; claude/plan/results.txt). The
-// pick costs 0.1-0.3 us a call (an offline table, P3, would make it O(1)).
-bool team_substitute(size_t an, size_t bn, core::pq16_shape s, bool linear, unsigned width,
-                     core::pq16_shape &u) noexcept {
-    if (width < 2 || (width < 4 && !linear) || core::pq16_team_splits(s, width)) return false;
-    u = core::pq16_team_shape(an, bn, width);
-    if (!u.nfull) return false;
-    return width >= 4 || core::pq16::native_cost_of(u, an, bn) <= 1.3 * core::pq16::native_cost_of(s, an, bn);
-}
-
 // A product's route under a rule (an >= bn): the tier, the PQ16 shape it runs and the team width it is given (a
 // linear product: where its shape splits; a fold: the rule's width, which its ring, assembly and mullo use where
-// they can).
+// they can). The shape comes from the route measured at that width (tune_route_for), which priced every shape split
+// where it splits and serial where not, and the folds by their ring's split: no shape substitution at run time (the
+// cost-model substitute of branch mt-plan 6f5c5de, 0.1-0.3 us a call, picked 1.2-1.6x slower shapes next to the
+// powers of two; bench/runs/2026-10-22_exec).
 struct mul_route {
     mul_tier tier;
     core::pq16_shape shape;
@@ -121,16 +109,14 @@ struct mul_route {
 
 mul_route route_rule(size_t an, size_t bn, bool square, const mul_rule &rule) noexcept {
     mul_route out{mul_tier::basecase, {}, 1};
-    out.tier = route_mul(an, bn, square, *rule.tu, &out.shape);
     const unsigned w = team_width_for(uint64_t(an) + bn, rule.threads);
-    core::pq16_shape u{};
+    out.tier = route_mul(an, bn, square, *rule.tu, &out.shape, w);
     switch (out.tier) {
     case mul_tier::pq16:
         if (!core::pq16_supported(out.shape, an, bn)) {
             out.tier = mul_tier::ntt48;
             break;
         }
-        if (w > 1 && team_substitute(an, bn, out.shape, true, w, u)) out.shape = u;
         if (w > 1 && core::pq16_team_splits(out.shape, w)) out.width = w;
         break;
     case mul_tier::pq16_fold: {
@@ -138,10 +124,6 @@ mul_route route_rule(size_t an, size_t bn, bool square, const mul_rule &rule) no
         if (!core::pq16_fold_range(out.shape, lo, hi) || an + bn < lo || an + bn > hi) {
             out.tier = mul_tier::ntt48;
             break;
-        }
-        if (w > 1 && team_substitute(an, bn, out.shape, false, w, u)) {
-            out.tier = mul_tier::pq16;
-            out.shape = u;
         }
         out.width = w;
         break;

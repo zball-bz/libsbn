@@ -70,6 +70,7 @@ status region::create(const region_options &o) noexcept {
     table_bytes_ = tables;
     hugetlb_ = o.hugetlb;
     stack_ = frame(base + tables + team_bytes, total - tables - team_bytes);
+    exec_.team = team_all(team_);
     return ok_status();
 }
 
@@ -77,6 +78,7 @@ void region::destroy() noexcept {
     if (!base_) return;
     team_destroy(team_);
     team_ = nullptr;
+    exec_.team = {};
     // Rewinds poison what they release; clear that before the pages go back.
     SBN4_UNPOISON(stack_.base(), stack_.peak());
     munmap(base_, bytes_);

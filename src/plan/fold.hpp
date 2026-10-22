@@ -25,6 +25,8 @@ void fold_bnm1(core::limb *r, const core::limb *R, size_t c, const core::limb *l
 // all zero passes its borrow-in on); the borrow into r[k .. c) and the rare wrap stay on the caller. The same limbs
 // as fold_bnm1.
 void fold_bnm1_team(core::limb *r, size_t c, size_t k, team_view) noexcept;
+// A fold on a team assembles there from this k on (k 28248: 7.8 us serial at width 8, claude/plan/results.txt).
+inline constexpr size_t fold_team_low = 4096;
 
 // R + top 2^(64c) = P mod (2^(64c) + 1), R c limbs, top 0 or 1 (and R = 0 when top = 1);
 // lo = P mod 2^(64k), 1 <= k < c. Writes P to r[0 .. c + k). r may equal R; lo must not overlap r.

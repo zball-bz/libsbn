@@ -101,8 +101,6 @@ namespace {
 
 // The ranks a fold's parts may take: the rule's width for its total.
 unsigned fold_width(size_t an, size_t bn, const mul_rule &rule) noexcept { return team_width_for(uint64_t(an) + bn, rule.threads); }
-// The assembly on the team from k = 4096 (k 28248: 7.8 us serial at width 8, claude/plan/results.txt).
-constexpr size_t fold_team_low = 4096;
 
 // The ring's scratch: its own, or the team's unless lean.
 size_t ring_scratch(core::pq16_shape shape, unsigned width, bool lean) noexcept {
