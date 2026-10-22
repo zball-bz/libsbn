@@ -93,7 +93,7 @@ template <unsigned B, bool S> struct vx_mt {
     unsigned n = 0, M = 1, d = 0, H = 0, units = 0, Q = 0, L = 0;
     pq16_odd_plan op{};  // M > 1: the branch plan
     mt_unit unit[16 + 3 * 32];
-    ::sbn4::team *tm = nullptr;
+    ::sbn4::team_view tm{};   // the ranks it runs on (width T)
     bool ok = false;
     // rows mode, the parallel emit (P1b): every rank packs its runs (front f, eighth e) into its own logical limbs
     // from a zero chain, summarizes each (segcarry.hpp) and stores the provisional limbs; after a barrier every rank
@@ -718,7 +718,7 @@ template <unsigned B, bool S> static void vx_mt_region(void *p, unsigned rank, u
         if (!vx_mt_has_phase(c, ph)) continue;
         vx_mt_phase(c, ph, rank, T);
         MT_STAMP(rank, 12 + ph);
-        team_barrier(c.tm, rank);
+        ::sbn4::team_barrier(c.tm, rank);
         MT_STAMP(rank, 2 * ph + 1);
     }
     vx_mt_phase(c, 4, rank, T);
@@ -797,14 +797,14 @@ template <unsigned B, bool S> static void vx_mt_rep_region(void *p, unsigned ran
     MT_STAMP(rank, 1);
 }
 template <unsigned B, bool S> static bool vx_mt_phase_bench(const uint64_t *a, size_t an, const CtTables &t, frame &f,
-                                                           ::sbn4::team *tm, unsigned T, unsigned reps,
-                                                           unsigned phase) {
+                                                           ::sbn4::team_view tm, unsigned reps, unsigned phase) {
+    const unsigned T = tm.width;
     frame_scope mark(f);
     vx_mt<B, S> c;
     if (!vx_mt_setup(c, nullptr, a, an, a, an, t, f, false, T)) return false;
     c.tm = tm;
     vx_mt_rep<B, S> x{&c, reps, phase};
-    team_run(tm, T, vx_mt_rep_region<B, S>, &x);
+    ::sbn4::team_run(tm, vx_mt_rep_region<B, S>, &x);
     return true;
 }
 #endif
@@ -828,16 +828,17 @@ template <unsigned B, bool S> static mt_mode vx_mt_mode_for(const CtTables &t, v
     return vx_mt_plan(c, T, rows_room);
 }
 
-// The product on a team of width T (2, 4, 8): false if this shape or width has no split (the caller then runs the
-// serial path).
+// The product on the ranks of tm, a view of width T (2, 4, 8): false if this shape or width has no split (the caller
+// then runs the serial path).
 template <unsigned B, bool S> static bool vx_multiply_team(uint64_t *r, const uint64_t *a, size_t an, const uint64_t *b,
                                                            size_t bn, const CtTables &t, frame &f, bool cyclic,
-                                                           ::sbn4::team *tm, unsigned T, bool &ok) {
+                                                           ::sbn4::team_view tm, bool &ok) {
+    const unsigned T = tm.width;
     frame_scope mark(f);
     vx_mt<B, S> c;
     if (!vx_mt_setup(c, r, a, an, b, bn, t, f, cyclic, T)) return false;
     c.tm = tm;
-    team_run(tm, T, vx_mt_region<B, S>, &c);
+    ::sbn4::team_run(tm, vx_mt_region<B, S>, &c);
     vx_mt_emit(c);
     ok = c.ok;
     return true;

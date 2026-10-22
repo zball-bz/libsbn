@@ -48,20 +48,35 @@ status region::create(const region_options &o) noexcept {
         (void)madvise(p, total, MADV_HUGEPAGE);
     }
     uint8_t *base = static_cast<uint8_t *>(p);
+    const uint64_t team_bytes = o.team.width > 1 ? round_up(team_storage_bytes(o.team), huge_page) : 0;
+    if (o.team.width > 1 && (!team_bytes || total <= tables + team_bytes)) {
+        munmap(p, total);
+        if (!team_bytes) return team_prepare(&team_, o.team, nullptr, 0);   // its own status (unsupported width)
+        return refused(subject::memory_bytes, tables + team_bytes + huge_page);
+    }
     if (o.lock_stack && mlock(base + tables, total - tables) != 0) {
         munmap(p, total);
         return refused(subject::locked_bytes, total - tables);
+    }
+    if (team_bytes) {
+        const status s = team_prepare(&team_, o.team, base + tables, team_bytes);
+        if (!s.ok()) {
+            munmap(p, total);
+            return s;
+        }
     }
     base_ = base;
     bytes_ = total;
     table_bytes_ = tables;
     hugetlb_ = o.hugetlb;
-    stack_ = frame(base + tables, total - tables);
+    stack_ = frame(base + tables + team_bytes, total - tables - team_bytes);
     return ok_status();
 }
 
 void region::destroy() noexcept {
     if (!base_) return;
+    team_destroy(team_);
+    team_ = nullptr;
     // Rewinds poison what they release; clear that before the pages go back.
     SBN4_UNPOISON(stack_.base(), stack_.peak());
     munmap(base_, bytes_);

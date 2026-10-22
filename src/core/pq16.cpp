@@ -447,15 +447,15 @@ static bool team_split(const pq16::Tables &t) noexcept {
 
 // The linear product (cyclic false) or the minus ring (true) on the team.
 static bool vx_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &t, void *scratch,
-                    size_t scratch_bytes, team *tm, unsigned width, bool cyclic) noexcept {
+                    size_t scratch_bytes, team_view tm, bool cyclic) noexcept {
 #ifdef SBN4_MT_PROFILE
-    if (width < 1 || !team_split(t)) return false;
+    if (!tm.t || tm.width < 1 || !team_split(t)) return false;
 #else
-    if (width < 2 || !team_split(t)) return false;
+    if (!tm.t || tm.width < 2 || !team_split(t)) return false;
 #endif
     frame space(scratch, scratch_bytes);
     bool ran = false, ok = false;
-#define PQ16_VX_TEAM(B, S) pq16::vx_multiply_team<B, S>(r, a, an, b, bn, *t.ct, space, cyclic, tm, width, ok)
+#define PQ16_VX_TEAM(B, S) pq16::vx_multiply_team<B, S>(r, a, an, b, bn, *t.ct, space, cyclic, tm, ok)
     PQ16_VX_DISPATCH(PQ16_VX_TEAM)
 #undef PQ16_VX_TEAM
     if (ran) SBN4_INVARIANT(ok, "variable FFT numerical emit invariant (team)");
@@ -463,9 +463,9 @@ static bool vx_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn,
 }
 
 bool mul_pq16_cyclic_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &t,
-                          void *scratch, size_t scratch_bytes, team *tm, unsigned width) noexcept {
+                          void *scratch, size_t scratch_bytes, team_view tm) noexcept {
     if (!(t.shape.bits > 16 || t.shape.balanced)) return false;  // the wide codecs' ring (cyclic_multiply's branch)
-    if (!vx_team(r, a, an, b, bn, t, scratch, scratch_bytes, tm, width, true)) return false;
+    if (!vx_team(r, a, an, b, bn, t, scratch, scratch_bytes, tm, true)) return false;
     const size_t ring = pq16_ring_limbs(t.shape);
     uint64_t all = UINT64_MAX;
     for (size_t j = 0; j < ring; ++j) all &= r[j];
@@ -517,8 +517,8 @@ size_t pq16_cyclic_team_scratch_bytes(pq16_shape s, unsigned width) noexcept {
 }
 
 bool mul_pq16_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &t, void *scratch,
-                   size_t scratch_bytes, team *tm, unsigned width) noexcept {
-    return vx_team(r, a, an, b, bn, t, scratch, scratch_bytes, tm, width, false);
+                   size_t scratch_bytes, team_view tm) noexcept {
+    return vx_team(r, a, an, b, bn, t, scratch, scratch_bytes, tm, false);
 }
 size_t pq16_team_scratch_bytes(pq16_shape s, size_t an, size_t bn, unsigned width) noexcept {
     const size_t serial = pq16_scratch_bytes(s, an, bn);
@@ -560,7 +560,7 @@ bool pq16_phase_bench(const limb *a, size_t an, const pq16::Tables &t, void *scr
     if (!team_split(t)) return false;
     frame space(scratch, scratch_bytes);
     bool ran = false;
-#define PQ16_VX_PH(B, S) pq16::vx_mt_phase_bench<B, S>(a, an, *t.ct, space, tm, width, reps, phase)
+#define PQ16_VX_PH(B, S) pq16::vx_mt_phase_bench<B, S>(a, an, *t.ct, space, team_view{tm, 0, width}, reps, phase)
     PQ16_VX_DISPATCH(PQ16_VX_PH)
 #undef PQ16_VX_PH
     return ran;

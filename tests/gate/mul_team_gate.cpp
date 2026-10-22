@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// The routed product on a team (plan::mul_team, prototype branch mt-plan): for sizes across the PQ16 linear and fold
-// routes (folds with the longest low parts, whose mullo runs PQ16 products itself), balanced, unbalanced and squares,
-// on teams of 2 and 4 of the gate's CPUs (and none), the product is byte-identical to plan::mul's, the word after it
-// untouched and the value stack rewound; then the same with the workers parked between calls. The fold's assembly on
-// a team (plan::fold_bnm1_team) gives fold_bnm1's limbs: random parts, differences zero across segment boundaries
-// (borrows passing whole segments), an all-ones residue, and a borrow that wraps past the ring.
+// The routed product on a team (plan::mul with an exec holding a team view): for sizes across the PQ16 linear and
+// fold routes (folds with the longest low parts, whose mullo runs PQ16 products itself), balanced, unbalanced and
+// squares, on teams of 2 and 4 of the gate's CPUs (and none), the product is byte-identical to the serial one, the
+// word after it untouched and the value stack rewound; then the same with the workers parked between calls. The
+// query with a thread limit (contracts 02, 05): the width it reports bounds the ranks the call ran on, a frame of
+// exactly the quote ending at a PROT_NONE page holds the execution, one byte less takes the next ladder step, and the
+// workers' stacks stay within the quoted stack (painted stacks). exec_fork: two products at once on the two halves
+// of the team of 4, each with its own frame. The fold's assembly on a team (plan::fold_bnm1_team) gives fold_bnm1's
+// limbs: random parts, differences zero across segment boundaries (borrows passing whole segments), an all-ones
+// residue, and a borrow that wraps past the ring.
 #include "core/pq16.hpp"
 #include "plan/fold.hpp"
 #include "plan/mul.hpp"
@@ -12,18 +16,27 @@
 #include "support/gate.hpp"
 #include "team/team.hpp"
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <sched.h>
+#include <sys/mman.h>
 #include <unistd.h>
 #include <vector>
 
 namespace {
 
 using sbn4::core::limb;
+// CHECK's counters are not atomic: a fork part (on a worker) only counts its failures, the caller checks the count.
+std::atomic<unsigned> part_failures{0};
+#define CHECK_IN_PART(c) ((c) ? (void)0 : (void)part_failures.fetch_add(1))
 gate::rng R(0x7ea3a11);
 sbn4::region reg;
 sbn4::team *teams[5];  // by width (2, 4 when the gate has the CPUs)
-unsigned routes[5], checked, on_team[5];
+unsigned routes[5], checked, on_team[5], quotes, leaner, wider;
+uint8_t *guard = nullptr;   // a frame of exactly a quote ends at guard + guard_room, a PROT_NONE page
+constexpr size_t guard_room = size_t(1) << 28;
+
+sbn4::exec on(unsigned w, sbn4::frame &f) { return {f, sbn4::team_view{teams[w], 0, w}}; }
 
 std::vector<int> allowed_cpus() {
     cpu_set_t s;
@@ -49,18 +62,83 @@ void product(size_t an, size_t bn, bool square, unsigned pattern) {
     ++routes[route];
     sbn4::frame &f = reg.stack();
     const size_t used = f.used();
-    CHECK(sbn4::plan::mul(f, want.data(), a.data(), an, bp, bn).ok());
+    CHECK(sbn4::plan::mul(reg.exec(), want.data(), a.data(), an, bp, bn).ok());
     for (unsigned w = 2; w <= 4; w *= 2) {
         if (!teams[w]) continue;
         got[an + bn] = 0x1234;
         const uint64_t regions = sbn4::team_regions(teams[w]);
-        CHECK(sbn4::plan::mul_team(f, got.data(), a.data(), an, bp, bn, teams[w], w).ok());
-        if (sbn4::team_regions(teams[w]) != regions) ++on_team[route];
+        CHECK(sbn4::plan::mul(on(w, f), got.data(), a.data(), an, bp, bn).ok());
+        const bool ran = sbn4::team_regions(teams[w]) != regions;
+        if (ran) ++on_team[route];
+        sbn4::plan::mul_plan p;
+        CHECK(sbn4::plan::mul_query(an, bn, square, {f.room(1), w}, p).ok());
+        CHECK_MSG(p.width <= w && (p.width > 1 || !ran) && (p.width > 1) == (p.worker_stack_bytes > 0),
+                  "width %u %zu x %zu", unsigned(p.width), an, bn);
         CHECK(!std::memcmp(got.data(), want.data(), (an + bn) * sizeof(limb)));
         CHECK(got[an + bn] == 0x1234);
         CHECK(f.used() == used);
         ++checked;
     }
+}
+
+// The quote on a team of w: the execution in exactly the quoted frame (guard page after it) gives the serial product;
+// one byte less takes the next step of the ladder (the serial scratch on the team, then the caller alone).
+void quoted(size_t an, size_t bn, bool square, unsigned w, unsigned pattern) {
+    using namespace sbn4::plan;
+    if (square) bn = an;
+    mul_plan p, q;
+    CHECK(mul_query(an, bn, square, {0, w}, p).ok());
+    CHECK(mul_query(an, bn, square, {0, w}, q).ok() && !std::memcmp(&p, &q, sizeof p));
+    CHECK(p.frame_bytes <= guard_room && p.threads == w);
+    std::vector<limb> a(an), b(square ? 0 : bn), r(an + bn), want(an + bn);
+    fill(a.data(), an, pattern);
+    if (!square) fill(b.data(), bn, pattern + 1);
+    const limb *bp = square ? a.data() : b.data();
+    CHECK(mul(reg.exec(), want.data(), a.data(), an, bp, bn).ok());
+    sbn4::frame f(guard + guard_room - p.frame_bytes, p.frame_bytes);
+    mul_execute(p, on(w, f), r.data(), a.data(), bp);
+    CHECK_MSG(r == want && f.used() == 0, "quoted w%u %zu x %zu (tier %u)", w, an, bn, unsigned(p.tier));
+    if (p.width > 1) ++wider;
+    if (!p.frame_bytes) return;
+    mul_plan s;
+    const sbn4::status st = mul_query(an, bn, square, {p.frame_bytes - 1, w}, s);
+    if (st.ok()) {
+        CHECK(s.frame_bytes < p.frame_bytes && (s.lean || s.threads == 1));
+        if (s.lean) ++leaner;
+        sbn4::frame g(guard + guard_room - s.frame_bytes, s.frame_bytes);
+        std::fill(r.begin(), r.end(), 0);
+        mul_execute(s, on(w, g), r.data(), a.data(), bp);
+        CHECK_MSG(r == want, "ladder w%u %zu x %zu", w, an, bn);
+    } else {
+        CHECK(st.c == sbn4::code::insufficient && st.needed > p.frame_bytes - 1);
+    }
+    ++quotes;
+}
+
+// exec_fork: the team of 4 split in two halves, each part a product on its own two ranks with its own frame.
+struct fork_pair {
+    size_t n;
+    const limb *a[2], *b[2];
+    limb *r[2];
+};
+void fork_products(void *p, unsigned part, const sbn4::exec &e) {
+    const auto &x = *static_cast<fork_pair *>(p);
+    CHECK_IN_PART(sbn4::plan::mul(e, x.r[part], x.a[part], x.n, x.b[part], x.n).ok());
+}
+void forked(size_t n, unsigned pattern) {
+    if (!teams[4]) return;
+    sbn4::plan::mul_plan p;
+    CHECK(sbn4::plan::mul_query(n, n, false, {0, 2}, p).ok());
+    std::vector<limb> a0(n), b0(n), a1(n), b1(n), r0(2 * n), r1(2 * n), w0(2 * n), w1(2 * n);
+    fill(a0.data(), n, pattern), fill(b0.data(), n, pattern + 1), fill(a1.data(), n, pattern + 2), fill(b1.data(), n, pattern + 3);
+    CHECK(sbn4::plan::mul(reg.exec(), w0.data(), a0.data(), n, b0.data(), n).ok());
+    CHECK(sbn4::plan::mul(reg.exec(), w1.data(), a1.data(), n, b1.data(), n).ok());
+    fork_pair x{n, {a0.data(), a1.data()}, {b0.data(), b1.data()}, {r0.data(), r1.data()}};
+    sbn4::frame &f = reg.stack();
+    const size_t used = f.used();
+    const uint64_t regions = sbn4::team_regions(teams[4]);
+    sbn4::exec_fork(on(4, f), 2, p.frame_bytes, p.frame_bytes, fork_products, &x);
+    CHECK(r0 == w0 && r1 == w1 && f.used() == used && sbn4::team_regions(teams[4]) > regions);
 }
 
 }  // namespace
@@ -90,7 +168,7 @@ void fold_case(size_t c, size_t k, unsigned kind) {
     for (unsigned w = 2; w <= 4; w *= 2) {
         if (!teams[w]) continue;
         std::vector<limb> got = in;
-        sbn4::plan::fold_bnm1_team(got.data(), c, k, sbn4::plan::team_use{teams[w], w});
+        sbn4::plan::fold_bnm1_team(got.data(), c, k, sbn4::team_view{teams[w], 0, w});
         CHECK(got == want);
         ++folds_checked;
     }
@@ -112,6 +190,7 @@ int main() {
         o.cpus = cpus.data();
         o.width = w;
         o.park_us = 200;   // parks between the calls of the last pass
+        o.paint_stacks = true;
         store.emplace_back(sbn4::team_storage_bytes(o));
         CHECK(sbn4::team_prepare(&teams[w], o, store.back().data(), store.back().size()).ok());
     }
@@ -133,14 +212,32 @@ int main() {
     }
     for (unsigned kind = 0; kind < 4; ++kind)
         for (size_t k : {7ul, 4096ul, 28248ul}) fold_case(114688, k, kind);
+    guard = static_cast<uint8_t *>(mmap(nullptr, guard_room + 4096, PROT_READ | PROT_WRITE,
+                                        MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
+    CHECK(guard != MAP_FAILED && mprotect(guard + guard_room, 4096, PROT_NONE) == 0);
+    for (unsigned w = 2; w <= 4; w *= 2) {
+        if (!teams[w]) continue;
+        for (size_t n : {1100ul, 2774ul, 8555ul, 19484ul, 37316ul, 71468ul}) {
+            quoted(n, n, false, w, pattern++);
+            quoted(n, n, true, w, pattern++);
+        }
+    }
+    munmap(guard, guard_room + 4096);
+    for (size_t n : {4096ul, 9329ul, 27554ul}) forked(n, pattern += 4);
+    size_t stack_used = 0;   // the workers' stacks after every product above (painted at creation)
+    for (unsigned w = 2; w <= 4; w *= 2)
+        for (unsigned r = 1; teams[w] && r < w; ++r) stack_used = std::max(stack_used, sbn4::team_stack_used(teams[w], r));
+    CHECK_MSG(stack_used > 0 && stack_used <= sbn4::plan::mul_worker_stack_bytes, "worker stack %zu", stack_used);
     for (auto *t : teams)
         if (t) sbn4::team_destroy(t);
     // Every fold here and most linear shapes have a split (wide-codec CT); PFA and narrow codecs run serially.
     CHECK(on_team[2] + on_team[4] > checked / 2);
     CHECK(folds_checked >= 12);   // 4 kinds x 3 lengths, on a team of 2 at least
+    CHECK(wider > quotes / 2 && leaner > 0);
+    CHECK(part_failures.load() == 0);
     std::printf("mul_team_gate: %u cpus, %u team products byte-identical (routes: pq16 %u, fold %u, others %u; ran regions: "
-                "pq16 %u, fold %u), %.2f s\n",
+                "pq16 %u, fold %u); %u quotes (%u on a team, %u lean steps); worker stack %zu of %zu bytes; %.2f s\n",
                 unsigned(cpus.size()), checked, routes[2], routes[4], routes[0] + routes[1] + routes[3], on_team[2],
-                on_team[4], gate::seconds() - t0);
+                on_team[4], quotes, wider, leaner, stack_used, sbn4::plan::mul_worker_stack_bytes, gate::seconds() - t0);
     return gate::finish("mul_team_gate");
 }

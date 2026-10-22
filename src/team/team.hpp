@@ -47,6 +47,7 @@ struct team_options {
     uint32_t spin_ns = 50000;     // idle worker: poll this long (a region after the caller computed 5-20 us: 200 ns at
                                   // width 8 with 50 us, 450 ns with 2 us; teambench results-v3.txt) ...
     uint32_t park_us = 50000;     // ... then MWAITX (pause without it) for this long, then park (0: never park)
+    bool paint_stacks = false;    // fill every worker stack with a pattern first, for team_stack_used (gates)
 };
 
 class team;
@@ -66,6 +67,9 @@ size_t team_storage_bytes(const team_options &o) noexcept;
 status team_prepare(team **out, const team_options &o, void *storage, size_t bytes) noexcept;
 // Stops and joins the workers; in checked builds also verifies every stack's guard words.
 void team_destroy(team *t) noexcept;
+// The bytes of worker r's stack written since team_prepare (its thread descriptor at the top included), for a team
+// prepared with paint_stacks (else 0): what a quote of the workers' stack must cover.
+size_t team_stack_used(const team *t, unsigned r) noexcept;
 
 namespace detail {
 
@@ -93,7 +97,7 @@ class team {
 public:
     // Read by every rank (the waits and barriers) and written only when a worker parks or is woken from it.
     unsigned width = 0;
-    bool mwaitx = false;
+    bool mwaitx = false, painted = false;
     std::atomic<uint32_t> park_word{0};           // the parked workers' futex word (a leader bumps it to wake)
     uint64_t spin_ticks = 0, park_ticks = 0;
     std::atomic<uint64_t> parked{0};              // bit r: worker r parked (it sets and clears its bit)

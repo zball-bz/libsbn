@@ -190,6 +190,8 @@ struct Product : Case {
         bool route_splits = false, substituted = false;
         sbn4::plan::mul_tier selected_route = sbn4::plan::mul_tier::basecase;
         sbn4::core::pq16_shape selected_shape{}, replacement{};
+        unsigned plan_width = 1;
+        uint64_t plan_frame_bytes = 0;
     };
     std::vector<PlanCandidate> plan_candidates;
     struct Attempts {
@@ -231,7 +233,7 @@ struct Product : Case {
         execution.fallback_reason = reason;
     }
     void service_call(ProductValue &v) {
-        const auto status = sbn4::plan::mul(reg.stack(),v.out.words(),v.a.words(),an,
+        const auto status = sbn4::plan::mul(reg.exec(),v.out.words(),v.a.words(),an,
                                            square ? v.a.words() : v.b.words(),bn);
         if (!status.ok()) fail("v4 service execution refused",status.needed,status.limit);
     }
@@ -267,7 +269,7 @@ struct Product : Case {
                 auto *tm = process_team();
                 if (!tm || sbn4::team_width(tm) < width) fail("product team not prepared for requested width",width,sbn4::team_width(tm));
                 ran = sbn4::core::mul_pq16_team(v.out.words(),v.a.words(),an,square ? v.a.words() : v.b.words(),bn,
-                                               *table,scratch,sb,tm,width);
+                                               *table,scratch,sb,sbn4::team_view{tm,0,width});
             }
         }
         if (!ran && serial_on_refusal)
@@ -286,10 +288,7 @@ struct Product : Case {
         sbn4::frame_scope scope(reg.stack());
         // Keep the exact order/lifetimes of plan::mul_folded (fold.cpp:48-78).
         // The low product is serial and its temporary frame ends before the ring.
-        if (low) {
-            const auto status = sbn4::plan::mullo(reg.stack(),out+ring,a,na,b,nb,low);
-            if (!status.ok()) fail("driver fold mullo refused",status.needed,status.limit);
-        }
+        if (low) sbn4::plan::mullo(reg.exec(),out+ring,a,na,b,nb,low);
         const auto *x = a;
         size_t xn = na;
         if (na > ring) {
@@ -321,7 +320,7 @@ struct Product : Case {
         auto *tm = process_team();
         if (!tm || sbn4::team_width(tm) < width) fail("fold team not prepared for requested width",width,sbn4::team_width(tm));
         ran = sbn4::core::mul_pq16_cyclic_team(ring_out,x,xn,square ? x : b,square ? xn : nb,
-                                               *table,scratch,sb,tm,width);
+                                               *table,scratch,sb,sbn4::team_view{tm,0,width});
         if (!ran)
             sbn4::core::mul_pq16_cyclic(ring_out,x,xn,square ? x : b,square ? xn : nb,*table,scratch,sb);
         if (!low) {
@@ -405,15 +404,15 @@ struct Product : Case {
         auto &c = *static_cast<TeamCandidate *>(p);
         for (size_t i = 0; i < calls; ++i) c.self->team_call(c,c.self->next_input());
     }
-#ifdef SBN4_PLAN_MUL_TEAM   // plan::mul_team: the plan-layer team prototype (branch mt-plan's plan/mul.hpp defines it)
+    // plan::mul with the team in its exec (the library's width rule and quote; docs/design/team-api.md §9).
     void plan_team_call(const PlanCandidate &c, ProductValue &v) {
         auto *tm = process_team();
         if (!tm || sbn4::team_width(tm) < c.width) fail("plan team not prepared for requested width",c.width,sbn4::team_width(tm));
         const uint64_t before = sbn4::team_regions(tm);
         // Exactly one library fresh operation. Public-route diagnostics below
         // were reconstructed outside timing; they do not drive this execution.
-        const auto status = sbn4::plan::mul_team(reg.stack(),v.out.words(),v.a.words(),an,
-                                                square ? v.a.words() : v.b.words(),bn,tm,c.width);
+        const auto status = sbn4::plan::mul(sbn4::exec{reg.stack(),sbn4::team_view{tm,0,c.width}},v.out.words(),
+                                            v.a.words(),an,square ? v.a.words() : v.b.words(),bn);
         const uint64_t after = sbn4::team_regions(tm);
         if (!status.ok()) fail("plan team execution refused",status.needed,status.limit);
         if (after < before) fail("plan team epoch wrapped during one call");
@@ -433,7 +432,6 @@ struct Product : Case {
         auto &c = *static_cast<PlanCandidate *>(p);
         for (size_t i = 0; i < calls; ++i) c.self->plan_team_call(c,c.self->next_input());
     }
-#endif
 
     template <Impl I> void one(ProductValue &v) {
         execution.valid = false;
@@ -455,7 +453,7 @@ struct Product : Case {
             service_call(v);
             service_record("service_w1","none");
         } else if constexpr (I == Impl::service_alt) {
-            sbn4::plan::mul(reg.stack(), v.out.words(), v.a.words(), an, square ? v.a.words() : v.b.words(), bn, *alt_tuning());
+            sbn4::plan::mul(reg.exec(), v.out.words(), v.a.words(), an, square ? v.a.words() : v.b.words(), bn, *alt_tuning());
         } else if constexpr (I == Impl::ntt48) {
             // The L-tier fresh call: query, prepare the plan's tables, execute.
             sbn4::plan::ntt48_plan p;
@@ -514,7 +512,6 @@ struct Product : Case {
             j.context = this;
             auto &a = j.admission;
             a.implementation = sel.name;
-#ifdef SBN4_PLAN_MUL_TEAM
             if (sel.name.rfind("v4.service.plan_team.w",0) == 0) {
                 PlanCandidate c;
                 c.self = this;
@@ -523,29 +520,19 @@ struct Product : Case {
                     a.status = "unsupported";
                     a.reason = "plan_team requires width 2/4/8 within request capacity";
                 } else {
-                    c.selected_route = service_actual_route;
-                    c.selected_shape = service_actual_shape;
+                    // The library's own query (outside timing; the timed call queries again): the width its
+                    // rule takes, the route and shape (a team substitute included) and the frame quote.
+                    sbn4::plan::mul_plan p;
+                    const auto qs = sbn4::plan::mul_query(an,bn,square,{0,c.width},p);
+                    if (!qs.ok()) fail("plan team query refused",qs.needed,qs.limit);
+                    c.selected_route = sbn4::plan::mul_tier(p.tier);
+                    c.selected_shape = sbn4::plan::plan_shape(p);
                     c.route_splits = sbn4::core::pq16_team_splits(service_shape,c.width);
-                    const bool pq_route = service_actual_route == sbn4::plan::mul_tier::pq16 ||
-                                          service_actual_route == sbn4::plan::mul_tier::pq16_fold;
-                    // Mirror 2396d5c's top-level team_substitute only for
-                    // diagnostics. Every recursive product applies the total
-                    // gate independently inside the one timed mul_team call.
-                    const bool linear = service_actual_route == sbn4::plan::mul_tier::pq16;
-                    if (an+bn >= 1536 && pq_route && (c.width >= 4 || linear) && !c.route_splits) {
-                        const auto replacement = sbn4::core::pq16_team_shape(an,bn,c.width);
-                        c.substituted = replacement.nfull && (c.width >= 4 ||
-                            sbn4::core::pq16::native_cost_of(replacement,an,bn) <=
-                                1.3 * sbn4::core::pq16::native_cost_of(service_shape,an,bn));
-                        if (c.substituted) {
-                            c.replacement = replacement;
-                            c.selected_route = sbn4::plan::mul_tier::pq16;
-                            c.selected_shape = c.replacement;
-                        }
-                    }
-                    // As for v4.service, the plan uses the external region. No
-                    // complete recursive mul_team workspace quote is public.
-                    a.storage = 0;
+                    c.substituted = c.selected_route == sbn4::plan::mul_tier::pq16 && !same_shape(c.selected_shape,service_shape);
+                    if (c.substituted) c.replacement = c.selected_shape;
+                    c.plan_width = p.width;
+                    c.plan_frame_bytes = p.frame_bytes;
+                    a.storage = 0;   // as for v4.service: the region's value stack
                     a.geometry = "{\"fresh\":true,\"policy\":\"library_plan_mul_team\",\"requested_width\":" +
                                  std::to_string(c.width) + ",\"team_capacity\":" + std::to_string(r.workers) +
                                  ",\"service_route\":" + quote(route_name(service_route)) +
@@ -553,14 +540,15 @@ struct Product : Case {
                                  ",\"route_splits\":" + (c.route_splits ? "true" : "false") +
                                  ",\"replacement_shape\":" + shape_json(c.replacement) +
                                  ",\"substituted\":" + (c.substituted ? "true" : "false") +
-                                 ",\"route_source\":\"public_route_and_team_shape\"}";
+                                 ",\"plan_width\":" + std::to_string(c.plan_width) +
+                                 ",\"plan_frame_bytes\":" + std::to_string(c.plan_frame_bytes) +
+                                 ",\"route_source\":\"mul_query\"}";
                 }
                 a.recipe = 203;
                 plan_candidates.push_back(c);
                 j.context = &plan_candidates.back();
                 j.batch = plan_team_batch;
             } else
-#endif
             if (sel.name.rfind("v4.pq16.m1.N",0) == 0 || sel.name.rfind("v4.service.team.w",0) == 0) {
                 TeamCandidate c;
                 c.self = this;
@@ -843,9 +831,7 @@ const char *registry() {
         for (unsigned n : {4096u,8192u,16384u,32768u,65536u,131072u})
             for (unsigned width : {1u,2u,4u,8u}) out += "," + quote("v4.pq16.m1.N" + std::to_string(n) + ".w" + std::to_string(width));
         for (unsigned width : {2u,4u,8u}) out += "," + quote("v4.service.team.w" + std::to_string(width));
-#ifdef SBN4_PLAN_MUL_TEAM
         for (unsigned width : {2u,4u,8u}) out += "," + quote("v4.service.plan_team.w" + std::to_string(width));
-#endif
         return out + "]}";
     }();
     return value.c_str();

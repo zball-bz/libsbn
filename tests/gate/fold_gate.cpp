@@ -67,7 +67,7 @@ void one(size_t an, size_t bn, size_t c, unsigned pattern, bool negacyclic, bool
     oracle::mul(p.data(), a.data(), an, b.data(), bn);
     const size_t k = an + bn - c;
     std::vector<limb> lo(k), out(an + bn, 0x5a5a);
-    CHECK(sbn4::plan::mullo(reg.stack(), lo.data(), a.data(), an, b.data(), bn, k).ok());
+    sbn4::plan::mullo(reg.exec(), lo.data(), a.data(), an, b.data(), bn, k);
     CHECK_MSG(!std::memcmp(lo.data(), p.data(), k * 8), "mullo %zu x %zu low %zu", an, bn, k);
     if (negacyclic) {
         limb top = 0;
@@ -137,7 +137,7 @@ void folded(sbn4::core::pq16_shape s, size_t an, size_t bn, bool square, unsigne
     const limb *bp = square ? a.data() : b.data();
     r[an + bn] = 0x1234;
     const size_t used = reg.stack().used();
-    CHECK(sbn4::plan::mul_folded(reg.stack(), r.data(), a.data(), an, bp, bn, s).ok());
+    sbn4::plan::mul_folded(reg.exec(), r.data(), a.data(), an, bp, bn, s, {&sbn4::plan::default_tuning(), 1, false});
     CHECK(reg.stack().used() == used);
     bool ok;
     if (an * bn <= 400 * 400) {
@@ -185,8 +185,8 @@ int main() {
         oracle::mul(p.data(), a.data(), k, bp, k);
         lo[k] = 0x4444;
         const size_t used = reg.stack().used();
-        CHECK(e ? sbn4::plan::mullo_by(reg.stack(), lo.data(), a.data(), bp, k, *e, sbn4::plan::default_tuning()).ok()
-                : sbn4::plan::mullo(reg.stack(), lo.data(), a.data(), k, bp, k, k).ok());
+        if (e) sbn4::plan::mullo_by(reg.exec(), lo.data(), a.data(), bp, k, *e, sbn4::plan::default_tuning());
+        else sbn4::plan::mullo(reg.exec(), lo.data(), a.data(), k, bp, k, k);
         CHECK(reg.stack().used() == used);
         CHECK_MSG(!std::memcmp(lo.data(), p.data(), k * 8) && lo[k] == 0x4444, "mullo %zu%s method %d beta %d", k,
                   square ? " square" : "", e ? int(e->method) : -1, e ? int(e->beta) : -1);
@@ -205,7 +205,7 @@ int main() {
         fill(a, unsigned(k));
         fill(b, unsigned(k) + 2);
         oracle::mul(p.data(), a.data(), a.size(), b.data(), b.size());
-        CHECK(sbn4::plan::mullo(reg.stack(), lo.data(), a.data(), a.size(), b.data(), b.size(), k).ok());
+        sbn4::plan::mullo(reg.exec(), lo.data(), a.data(), a.size(), b.data(), b.size(), k);
         CHECK_MSG(!std::memcmp(lo.data(), p.data(), k * 8), "mullo unbalanced %zu", k);
     }
     for (unsigned i = 0; i < sbn4::gen::pq16_fold_count; ++i) {

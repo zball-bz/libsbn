@@ -11,6 +11,7 @@
 #include "common/status.hpp"
 #include "core/word.hpp"
 #include "plan/mul.hpp"
+#include "plan/exec.hpp"
 #include "plan/tuning.hpp"
 
 namespace sbn4::plan {
@@ -19,35 +20,49 @@ namespace sbn4::plan {
 // lo = P mod 2^(64k), 1 <= k < c, k below the longer operand of P. Writes P to r[0 .. c + k).
 // r may equal R; lo may be r + c (in place), else it must not overlap r. One pass over k limbs.
 void fold_bnm1(core::limb *r, const core::limb *R, size_t c, const core::limb *lo, size_t k) noexcept;
-// fold_bnm1 in place (r == R, lo at r + c) on ranks 0 .. width-1 of a team: each rank one segment of the k-limb borrow
-// chain, borrow-in 0, then the borrows resolved after a barrier (a segment whose difference is all zero passes its
-// borrow-in on); the borrow into r[k .. c) and the rare wrap stay on the caller. The same limbs as fold_bnm1.
-void fold_bnm1_team(core::limb *r, size_t c, size_t k, team_use tm) noexcept;
+// fold_bnm1 in place (r == R, lo at r + c) on the ranks of a team view (called by its leader): each rank one segment
+// of the k-limb borrow chain, borrow-in 0, then the borrows resolved after a barrier (a segment whose difference is
+// all zero passes its borrow-in on); the borrow into r[k .. c) and the rare wrap stay on the caller. The same limbs
+// as fold_bnm1.
+void fold_bnm1_team(core::limb *r, size_t c, size_t k, team_view) noexcept;
 
 // R + top 2^(64c) = P mod (2^(64c) + 1), R c limbs, top 0 or 1 (and R = 0 when top = 1);
 // lo = P mod 2^(64k), 1 <= k < c. Writes P to r[0 .. c + k). r may equal R; lo must not overlap r.
 void fold_bnp1(core::limb *r, const core::limb *R, core::limb top, size_t c, const core::limb *lo, size_t k) noexcept;
 
-// r[0 .. an+bn) = a * b through the minus ring of `shape` (an >= bn): mullo of the low k = an +
-// bn - ring limbs into r[ring ..) when the product is longer than the ring, then the cyclic
-// product of a (reduced mod 2^(64 ring) - 1 when longer than the ring) and b into r[0 .. ring),
-// folded in place. The shape's fold range
-// (core::pq16_fold_range) must contain an + bn. Tables, scratch and the low part come from
-// `stack` (rewound before return). Fails only as mullo does. With a team (plan/mul.hpp team_use) the ring and the
-// mullo's PQ16 products run on it.
-status mul_folded(frame &stack, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
-                  core::pq16_shape shape, const tuning &tu = default_tuning(), team_use tm = {}) noexcept;
+// r[0 .. an+bn) = a * b through the minus ring of `shape` (an >= bn; a square when b == a and bn == an): mullo of
+// the low k = an + bn - ring limbs into r[ring ..) when the product is longer than the ring, then the cyclic product
+// of a (reduced mod 2^(64 ring) - 1 when longer than the ring) and b into r[0 .. ring), folded in place. The shape's
+// fold range (core::pq16_fold_range) must contain an + bn. Tables, scratch and the low part come from ex.stack
+// (rewound before return; folded_need quotes them). Under the rule's width (team_width_for of the total) the ring
+// (where its shape splits), the assembly (k >= 4096) and the mullo's products (by their own rule) run on the first
+// ranks of ex.team.
+void mul_folded(const exec &ex, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
+                core::pq16_shape shape, const mul_rule &) noexcept;
+mul_need folded_need(size_t an, size_t bn, bool square, core::pq16_shape shape, const mul_rule &) noexcept;
 
-// r[0 .. k) = (a * b) mod 2^(64k) for a of an limbs, b of bn limbs (only the low k limbs of each
-// matter); a == b with an == bn squares. With both operands at least k limbs the short-product
-// table of tu picks the method (tuning.hpp mullo_entry); a shorter operand takes the routed full
-// product of the parts. r disjoint from a and b. Fails only as plan::mul does.
-status mullo(frame &stack, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn, size_t k,
-             const tuning &tu = default_tuning(), team_use tm = {}) noexcept;
+// r[0 .. k) = (a * b) mod 2^(64k) for a of an limbs, b of bn limbs (only the low k limbs of each matter); square:
+// b == a (their low k limbs the same). With both operands at least k limbs the short-product table of the rule's
+// tuning picks the method (tuning.hpp mullo_entry); a shorter operand takes the routed full product of the parts. r
+// disjoint from a and b. mullo_need quotes it.
+void mullo(const exec &ex, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn, size_t k,
+           bool square, const mul_rule &) noexcept;
+mul_need mullo_need(size_t an, size_t bn, size_t k, bool square, const mul_rule &) noexcept;
+// The same on the caller alone, a square when b == a (gates, the bench driver).
+inline void mullo(const exec &ex, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
+                  size_t k, const tuning &tu = default_tuning()) noexcept {
+    mullo(ex, r, a, an, b, bn, k, a == b, mul_rule{&tu, 1, false});
+}
 
-// The k x k low product by the method e at the top (its cross terms, for Mulders, by the table of
-// tu): what the tuner times. a and b have k limbs; b == a squares.
-status mullo_by(frame &stack, core::limb *r, const core::limb *a, const core::limb *b, size_t k, mullo_entry e,
-                const tuning &tu, team_use tm = {}) noexcept;
+// The k x k low product by the method e at the top (its cross terms, for Mulders, by the table of the rule's tuning):
+// what the tuner times. a and b have k limbs; square: b == a. With a team (rule.threads > 1) a Mulders entry whose
+// full p x p product would be on the team takes the full product instead.
+void mullo_by(const exec &ex, core::limb *r, const core::limb *a, const core::limb *b, size_t k, mullo_entry e,
+              bool square, const mul_rule &) noexcept;
+mul_need mullo_by_need(size_t k, mullo_entry e, bool square, const mul_rule &) noexcept;
+inline void mullo_by(const exec &ex, core::limb *r, const core::limb *a, const core::limb *b, size_t k, mullo_entry e,
+                     const tuning &tu) noexcept {
+    mullo_by(ex, r, a, b, k, e, a == b, mul_rule{&tu, 1, false});
+}
 
 }  // namespace sbn4::plan

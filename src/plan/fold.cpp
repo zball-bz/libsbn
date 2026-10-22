@@ -56,7 +56,7 @@ unsigned char fold_segment(limb *r, limb *q, size_t i0, size_t i1, bool *zero) n
 }
 
 struct fold_job {
-    team *t;
+    team_view v;
     limb *r, *q;
     size_t k;
     unsigned char out[team_max_width];   // per rank: its segment's borrow out with borrow-in 0
@@ -68,7 +68,7 @@ void fold_ranks(void *p, unsigned rank, unsigned width) {
     auto &j = *static_cast<fold_job *>(p);
     const size_t i0 = j.k * rank / width, i1 = j.k * (rank + 1) / width;
     j.out[rank] = fold_segment(j.r, j.q, i0, i1, &j.zero[rank]);
-    team_barrier(j.t, rank);
+    team_barrier(j.v, rank);
     unsigned char b = 0;   // this segment's borrow in: the segments before it, in order
     for (unsigned s = 0; s < rank; ++s) b = j.out[s] | (j.zero[s] & b);
     if (b) core::sub_1(j.q + i0, i1 - i0, 1);
@@ -77,13 +77,13 @@ void fold_ranks(void *p, unsigned rank, unsigned width) {
 
 }  // namespace
 
-void fold_bnm1_team(limb *r, size_t c, size_t k, team_use tm) noexcept {
-    if (tm.width <= 1) return fold_bnm1(r, r, c, r + c, k);
+void fold_bnm1_team(limb *r, size_t c, size_t k, team_view v) noexcept {
+    if (!v.t || v.width <= 1) return fold_bnm1(r, r, c, r + c, k);
     size_t j = 0;
     while (j < c && r[j] == ~limb(0)) ++j;
     if (j == c) std::memset(r, 0, c * sizeof(limb));   // the other representative of zero
-    fold_job job{tm.t, r, r + c, k, {}, {}, 0};
-    team_run(tm.t, tm.width, fold_ranks, &job);
+    fold_job job{v, r, r + c, k, {}, {}, 0};
+    team_run(v, fold_ranks, &job);
     if (core::sub_1(r + k, c - k, job.last)) core::sub_1(r + c, k, 1);
 }
 
@@ -97,110 +97,152 @@ void fold_bnp1(limb *r, const limb *R, limb top, size_t c, const limb *lo, size_
     core::add_1(q, k, carry + top);
 }
 
-status mul_folded(frame &stack, limb *r, const limb *a, size_t an, const limb *b, size_t bn, core::pq16_shape shape,
-                  const tuning &tu, team_use tm) noexcept {
+namespace {
+
+// The ranks a fold's parts may take: the rule's width for its total.
+unsigned fold_width(size_t an, size_t bn, const mul_rule &rule) noexcept { return team_width_for(uint64_t(an) + bn, rule.threads); }
+// The assembly on the team from k = 4096 (k 28248: 7.8 us serial at width 8, claude/plan/results.txt).
+constexpr size_t fold_team_low = 4096;
+
+// The ring's scratch: its own, or the team's unless lean.
+size_t ring_scratch(core::pq16_shape shape, unsigned width, bool lean) noexcept {
+    const size_t sb = core::pq16_cyclic_scratch_bytes(shape);
+    if (width < 2 || lean) return sb;
+    const size_t want = core::pq16_cyclic_team_scratch_bytes(shape, width);
+    return want > sb ? want : sb;
+}
+
+}  // namespace
+
+void mul_folded(const exec &ex, limb *r, const limb *a, size_t an, const limb *b, size_t bn, core::pq16_shape shape,
+                const mul_rule &rule) noexcept {
     const bool square = a == b && an == bn;
     const size_t c = core::pq16_ring_limbs(shape), t = an + bn, k = t > c ? t - c : 0;
     SBN4_REQUIRE(an >= bn && k < c && k < an, "fold geometry");
+    const unsigned w = fold_width(an, bn, rule);
+    const team_view v = team_part(ex.team, 0, w);
+    frame &stack = ex.stack;
     frame_scope scope(stack);
-    if (k) {   // first, into the high limbs the ring product leaves free; its temporaries are gone before the ring product's
-        const status s = mullo(stack, r + c, a, an, b, bn, k, tu, tm);
-        if (!s.ok()) return s;
-    }
+    // first, into the high limbs the ring product leaves free; its temporaries are gone before the ring product's
+    if (k) mullo(ex, r + c, a, an, b, bn, k, square, rule);
     const limb *x = a;
     size_t xn = an;
     if (an > c) {   // a mod 2^(64c) - 1 (an - c < c: the product is at most 5/4 of the ring)
-        limb *w = stack.take<limb>(c);
-        limb carry = core::add_n(w, a, a + c, an - c);
-        std::memcpy(w + (an - c), a + (an - c), (c - (an - c)) * sizeof(limb));
-        carry = core::add_1(w + (an - c), c - (an - c), carry);
-        while (carry) carry = core::add_1(w, c, carry);
-        x = w;
+        limb *wr = stack.take<limb>(c);
+        limb carry = core::add_n(wr, a, a + c, an - c);
+        std::memcpy(wr + (an - c), a + (an - c), (c - (an - c)) * sizeof(limb));
+        carry = core::add_1(wr + (an - c), c - (an - c), carry);
+        while (carry) carry = core::add_1(wr, c, carry);
+        x = wr;
         xn = c;
     }
     const size_t tb = core::pq16_table_bytes(shape);
     frame tables(stack.take(tb, 128), tb);
     const auto *pt = core::pq16_prepare(tables, shape);
     limb *R = t >= c ? r : stack.take<limb>(c);
-    size_t sb = core::pq16_cyclic_scratch_bytes(shape);
-    if (tm.width > 1) {   // the team's quote where the frame has it (with less a split still runs, emitting serially)
-        const size_t want = core::pq16_cyclic_team_scratch_bytes(shape, tm.width);
-        if (want > sb && stack.room(64) >= want) sb = want;
-    }
-    void *w = stack.take(sb, 64);
-    if (tm.width <= 1 || !core::mul_pq16_cyclic_team(R, x, xn, square ? x : b, square ? xn : bn, *pt, w, sb, tm.t, tm.width))
-        core::mul_pq16_cyclic(R, x, xn, square ? x : b, square ? xn : bn, *pt, w, sb);
+    const size_t sb = ring_scratch(shape, w, rule.lean);
+    void *ws = stack.take(sb, 64);
+    if (w <= 1 || !core::mul_pq16_cyclic_team(R, x, xn, square ? x : b, square ? xn : bn, *pt, ws, sb, v))
+        core::mul_pq16_cyclic(R, x, xn, square ? x : b, square ? xn : bn, *pt, ws, sb);
     if (!k) {
         if (R != r) std::memcpy(r, R, t * sizeof(limb));   // the high ring limbs are zero
-        return ok_status();
+        return;
     }
-    // The assembly on the team from k = 4096 (k 28248: 7.8 us serial at width 8, claude/plan/results.txt)
-    if (tm.width > 1 && k >= 4096) fold_bnm1_team(r, c, k, tm);
+    if (w > 1 && k >= fold_team_low) fold_bnm1_team(r, c, k, v);
     else fold_bnm1(r, r, c, r + c, k);
-    return ok_status();
 }
 
-status mullo_by(frame &stack, limb *r, const limb *a, const limb *b, size_t k, mullo_entry e, const tuning &tu,
-                team_use tm) noexcept {
-    const bool square = a == b;
+mul_need folded_need(size_t an, size_t bn, bool square, core::pq16_shape shape, const mul_rule &rule) noexcept {
+    const size_t c = core::pq16_ring_limbs(shape), t = an + bn, k = t > c ? t - c : 0;
+    const unsigned w = fold_width(an, bn, rule);
+    const mul_need low = k ? mullo_need(an, bn, k, square, rule) : mul_need{};
+    const uint64_t ring = (an > c ? take_bytes(c * sizeof(limb)) : 0) + take_bytes(core::pq16_table_bytes(shape), 128) +
+                         (t >= c ? 0 : take_bytes(c * sizeof(limb))) + take_bytes(ring_scratch(shape, w, rule.lean));
+    const unsigned ring_width = w > 1 && core::pq16_team_splits(shape, w) ? w : 1;
+    const unsigned assembly_width = w > 1 && k >= fold_team_low ? w : 1;
+    return max_need(low, {ring, ring_width > assembly_width ? ring_width : assembly_width});
+}
+
+void mullo_by(const exec &ex, limb *r, const limb *a, const limb *b, size_t k, mullo_entry e, bool square,
+              const mul_rule &rule) noexcept {
     // On a team the full product goes there whole, while Mulders' cross terms of k - p limbs run on the caller: at
     // width 8 full was the fastest at every k measured (k 2966: 13.8 us against the table's Mulders 0.90 18.2 us;
     // claude/plan/results.txt), so a team takes the full product wherever that product is on the team.
-    if (tm.width > 1 && 2 * k >= team_min_total && mullo_method(e.method) == mullo_method::mulders)
+    if (rule.threads > 1 && 2 * k >= team_min_total && mullo_method(e.method) == mullo_method::mulders)
         e = mullo_entry{uint8_t(mullo_method::full), 0, {0, 0}};
+    frame &stack = ex.stack;
     switch (mullo_method(e.method)) {
     case mullo_method::u52:
         if (k > core::u52_max_limbs) break;
         core::mullo_u52(r, a, b, k);
-        return ok_status();
+        return;
     case mullo_method::mulders: {
         if (k < 2) break;
         // low(a b) = low(a0 b0) + low(a1 b0 + a0 b1, q) B^p, a0 b0 a p x p product (2p >= k limbs).
         const size_t p = std::min(k - 1, (k * e.beta + 99) / 100), q = k - p;
         frame_scope scope(stack);
         limb *t = stack.take<limb>(2 * p);
-        status s = mul(stack, t, a, p, b, p, tu, tm);
-        if (!s.ok()) return s;
+        mul_by_rule(ex, t, a, p, b, p, square, rule);
         std::memcpy(r, t, k * sizeof(limb));
         limb *u = stack.take<limb>(q);
-        if (!(s = mullo_by(stack, u, a + p, b, q, tune_mullo(tu, false, q), tu, tm)).ok()) return s;
+        const mullo_entry eq = tune_mullo(*rule.tu, false, q);
+        mullo_by(ex, u, a + p, b, q, eq, false, rule);
         core::add_n(r + p, r + p, u, q);
         if (square) core::add_n(r + p, r + p, u, q);   // the cross term twice
         else {
-            if (!(s = mullo_by(stack, u, a, b + p, q, tune_mullo(tu, false, q), tu, tm)).ok()) return s;
+            mullo_by(ex, u, a, b + p, q, eq, false, rule);
             core::add_n(r + p, r + p, u, q);
         }
-        return ok_status();
+        return;
     }
     default: break;
     }
     frame_scope scope(stack);   // full: the routed product, its low half kept
     limb *t = stack.take<limb>(2 * k);
-    const status s = mul(stack, t, a, k, b, k, tu, tm);
-    if (!s.ok()) return s;
+    mul_by_rule(ex, t, a, k, b, k, square, rule);
     std::memcpy(r, t, k * sizeof(limb));
-    return ok_status();
 }
 
-status mullo(frame &stack, limb *r, const limb *a, size_t an, const limb *b, size_t bn, size_t k, const tuning &tu,
-             team_use tm) noexcept {
-    if (an >= k && bn >= k) return mullo_by(stack, r, a, b, k, tune_mullo(tu, a == b, k), tu, tm);
+mul_need mullo_by_need(size_t k, mullo_entry e, bool square, const mul_rule &rule) noexcept {
+    if (rule.threads > 1 && 2 * k >= team_min_total && mullo_method(e.method) == mullo_method::mulders)
+        e = mullo_entry{uint8_t(mullo_method::full), 0, {0, 0}};
+    switch (mullo_method(e.method)) {
+    case mullo_method::u52:
+        if (k > core::u52_max_limbs) break;
+        return {};
+    case mullo_method::mulders: {
+        if (k < 2) break;
+        const size_t p = std::min(k - 1, (k * e.beta + 99) / 100), q = k - p;
+        const uint64_t t = take_bytes(2 * p * sizeof(limb));
+        const mul_need full = mul_need_of(p, p, square, rule), cross = mullo_by_need(q, tune_mullo(*rule.tu, false, q), false, rule);
+        return max_need({t + full.frame, full.width}, {t + take_bytes(q * sizeof(limb)) + cross.frame, cross.width});
+    }
+    default: break;
+    }
+    const mul_need full = mul_need_of(k, k, square, rule);
+    return {take_bytes(2 * k * sizeof(limb)) + full.frame, full.width};
+}
+
+void mullo(const exec &ex, limb *r, const limb *a, size_t an, const limb *b, size_t bn, size_t k, bool square,
+           const mul_rule &rule) noexcept {
+    if (an >= k && bn >= k) return mullo_by(ex, r, a, b, k, tune_mullo(*rule.tu, square, k), square, rule);
+    // The parts' product (only their low k limbs matter; high zero limbs are kept: the plan sees lengths only).
     an = std::min(an, k);
     bn = std::min(bn, k);
-    while (an && !a[an - 1]) --an;
-    while (bn && !b[bn - 1]) --bn;
-    if (!an || !bn) {
-        std::memset(r, 0, k * sizeof(limb));
-        return ok_status();
-    }
-    frame_scope scope(stack);
-    limb *t = stack.take<limb>(an + bn);
-    const status s = mul(stack, t, a, an, b, bn, tu, tm);
-    if (!s.ok()) return s;
+    frame_scope scope(ex.stack);
+    limb *t = ex.stack.take<limb>(an + bn);
+    mul_by_rule(ex, t, a, an, b, bn, square && an == bn, rule);
     const size_t n = std::min(k, an + bn);
     std::memcpy(r, t, n * sizeof(limb));
     if (n < k) std::memset(r + n, 0, (k - n) * sizeof(limb));
-    return ok_status();
+}
+
+mul_need mullo_need(size_t an, size_t bn, size_t k, bool square, const mul_rule &rule) noexcept {
+    if (an >= k && bn >= k) return mullo_by_need(k, tune_mullo(*rule.tu, square, k), square, rule);
+    an = std::min(an, k);
+    bn = std::min(bn, k);
+    const mul_need n = mul_need_of(an, bn, square && an == bn, rule);
+    return {take_bytes((an + bn) * sizeof(limb)) + n.frame, n.width};
 }
 
 }  // namespace sbn4::plan

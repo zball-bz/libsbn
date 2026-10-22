@@ -79,17 +79,18 @@ status call(frame &stack, const buffers &io, const item &it, const tuning &tu) {
         core::mul_u52(io.r, a, it.an, b, it.bn);
         return ok_status();
     case tune_kind::ntt48:
-        return mul_ntt48(stack, io.r, a, it.an, b, it.bn, it.square);
+        return mul_ntt48(exec{stack}, io.r, a, it.an, b, it.bn, it.square);
     case tune_kind::small:
         if (it.an <= core::u52_max_limbs) core::mul_u52(io.r, a, it.an, b, it.bn);
         else core::mul_basecase(io.r, a, it.an, b, it.bn);
         return ok_status();
     case tune_kind::fold:
-        return mul_folded(stack, io.r, a, it.an, b, it.bn, it.shape);
+        mul_folded(exec{stack}, io.r, a, it.an, b, it.bn, it.shape, mul_rule{&default_tuning(), 1, false});
+        return ok_status();
     case tune_kind::mullo: {   // C(k) by one method: the low k limbs above a 2k-limb ring, then the assembly in place
-        const status s = mullo_by(stack, io.r + 2 * it.an, a, b, it.an, it.lo, tu);
-        if (s.ok()) fold_bnm1(io.r, io.r, 2 * it.an, io.r + 2 * it.an, it.an);
-        return s;
+        mullo_by(exec{stack}, io.r + 2 * it.an, a, b, it.an, it.lo, tu);
+        fold_bnm1(io.r, io.r, 2 * it.an, io.r + 2 * it.an, it.an);
+        return ok_status();
     }
     }
     return ok_status();

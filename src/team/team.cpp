@@ -20,6 +20,7 @@ constexpr uint64_t stop_token = ~uint64_t(0);
 constexpr uint64_t id_mask = (uint64_t(1) << 48) - 1;
 constexpr uint64_t guard_word = 0x5b4e3474656d6d21ull;  // the low end of every worker stack
 constexpr unsigned guard_words = 64;
+constexpr uint64_t paint_word = 0x6b63617473344e53ull;  // team_options::paint_stacks
 constexpr size_t page = 4096;
 
 size_t round_up(size_t n, size_t a) { return (n + a - 1) / a * a; }
@@ -237,6 +238,7 @@ status team_prepare(team **out, const team_options &o, void *storage, size_t byt
     t->mwaitx = has_mwaitx();
     t->stack_bytes = stack_size(o);
     t->stacks = base + round_up(sizeof(team), page);
+    t->painted = o.paint_stacks;
     t->threads[0] = uint64_t(pthread_self());
     for (unsigned r = 0; r < o.width; ++r) {
         t->rank[r].owner = t;
@@ -245,6 +247,8 @@ status team_prepare(team **out, const team_options &o, void *storage, size_t byt
     for (unsigned r = 1; r < o.width; ++r) {
         uint8_t *stack = static_cast<uint8_t *>(t->stacks) + size_t(r - 1) * t->stack_bytes;
         for (unsigned i = 0; i < guard_words; ++i) reinterpret_cast<uint64_t *>(stack)[i] = guard_word;
+        if (o.paint_stacks)
+            for (size_t i = guard_words; i < t->stack_bytes / 8; ++i) reinterpret_cast<uint64_t *>(stack)[i] = paint_word;
         pthread_attr_t attr;
         cpu_set_t set;
         CPU_ZERO(&set);
@@ -264,6 +268,15 @@ status team_prepare(team **out, const team_options &o, void *storage, size_t byt
     }
     *out = t;
     return ok_status();
+}
+
+size_t team_stack_used(const team *t, unsigned r) noexcept {
+    if (!t || !t->painted || r < 1 || r >= t->width) return 0;
+    const uint64_t *s = reinterpret_cast<const uint64_t *>(static_cast<const uint8_t *>(t->stacks) +
+                                                           size_t(r - 1) * t->stack_bytes);
+    size_t i = guard_words;
+    while (i < t->stack_bytes / 8 && s[i] == paint_word) ++i;
+    return t->stack_bytes - 8 * i;
 }
 
 void team_destroy(team *t) noexcept {

@@ -3,7 +3,10 @@
 // tier threshold, balanced and unbalanced, squares, up to 300k limbs, against the oracle; the
 // value stack frame is fully rewound after each call; nothing allocates; a frame too small for
 // the L tier gives insufficient with the needed bytes and leaves r untouched; the route covers
-// every size with no gap (contract 03 coverage) and is O(1) pure.
+// every size with no gap (contract 03 coverage) and is O(1) pure. The query (contract 02): on every tier, a frame of
+// exactly the quoted bytes ending at a PROT_NONE page holds the execution; the same query twice gives the same bytes;
+// one byte below the quote either picks a smaller plan within it or is insufficient with a need above it that then
+// succeeds.
 #include "core/u52.hpp"
 #include "core/pq16.hpp"
 #include "gen/route_mul.hpp"
@@ -12,6 +15,7 @@
 #include "support/gate.hpp"
 #include "support/oracle.hpp"
 #include <cstring>
+#include <sys/mman.h>
 #include <vector>
 
 namespace {
@@ -36,7 +40,7 @@ void product(size_t an, size_t bn, bool square, unsigned pattern) {
     sbn4::frame &f = reg.stack();
     const size_t used = f.used();
     allocation_watch_start();
-    const sbn4::status s = sbn4::plan::mul(f, r.data(), a.data(), an, bp, bn);
+    const sbn4::status s = sbn4::plan::mul(reg.exec(), r.data(), a.data(), an, bp, bn);
     CHECK(allocation_watch_stop() == 0);
     CHECK_MSG(s.ok(), "%zu x %zu", an, bn);
     CHECK(f.used() == used);
@@ -48,6 +52,45 @@ void product(size_t an, size_t bn, bool square, unsigned pattern) {
     } else ok = oracle::product_matches(a.data(), an, bp, bn, r.data(), an + bn, 2, prime_state);
     CHECK_MSG(ok && r[an + bn] == 0x1234, "%s %zu x %zu (tier %u)", square ? "sqr" : "mul", an, bn,
               unsigned(sbn4::plan::route_mul(an, bn, square)));
+}
+
+// A frame of exactly the quote, its end on a PROT_NONE page (guard below).
+uint8_t *guard = nullptr;
+constexpr size_t guard_room = size_t(1) << 29;
+double tightest = 1, loosest = 0;
+unsigned quotes = 0;
+
+void quoted(size_t an, size_t bn, bool square, unsigned pattern) {
+    using namespace sbn4::plan;
+    if (square) bn = an;
+    mul_plan p, q;
+    CHECK(mul_query(an, bn, square, {}, p).ok());
+    CHECK(mul_query(an, bn, square, {}, q).ok() && !std::memcmp(&p, &q, sizeof p));
+    CHECK_MSG(p.width == 1 && p.worker_stack_bytes == 0 && p.frame_bytes <= guard_room, "%zu x %zu", an, bn);
+    std::vector<limb> a(an), b(square ? 0 : bn), r(an + bn), want(an + bn);
+    fill(a.data(), an, pattern);
+    if (!square) fill(b.data(), bn, pattern + 1);
+    const limb *bp = square ? a.data() : b.data();
+    CHECK(mul(reg.exec(), want.data(), a.data(), an, bp, bn).ok());
+    sbn4::frame f(guard + guard_room - p.frame_bytes, p.frame_bytes);
+    allocation_watch_start();
+    mul_execute(p, sbn4::exec{f}, r.data(), a.data(), bp);
+    CHECK(allocation_watch_stop() == 0);
+    CHECK_MSG(r == want && f.used() == 0, "quoted %s %zu x %zu (tier %u)", square ? "sqr" : "mul", an, bn, unsigned(p.tier));
+    if (p.frame_bytes) {
+        const double ratio = double(f.peak()) / double(p.frame_bytes);
+        tightest = ratio < tightest ? ratio : tightest;
+        loosest = ratio > loosest ? ratio : loosest;
+        mul_plan s;
+        const sbn4::status st = mul_query(an, bn, square, {p.frame_bytes - 1, 1}, s);
+        if (st.ok()) CHECK(s.frame_bytes < p.frame_bytes);
+        else {
+            CHECK_MSG(st.c == sbn4::code::insufficient && st.about == sbn4::subject::memory_bytes &&
+                          st.needed >= p.frame_bytes && st.limit == p.frame_bytes - 1, "ladder %zu x %zu", an, bn);
+            CHECK(mul_query(an, bn, square, {st.needed, 1}, s).ok() && s.frame_bytes <= st.needed);
+        }
+    }
+    ++quotes;
 }
 
 }  // namespace
@@ -95,10 +138,33 @@ int main() {
         std::vector<limb> a(n, 3), r(2 * n, 7);
         alignas(64) static uint8_t tiny[1 << 20];
         sbn4::frame small(tiny, sizeof tiny);
-        const sbn4::status s = sbn4::plan::mul(small, r.data(), a.data(), n, a.data(), n);
+        const sbn4::status s = sbn4::plan::mul(sbn4::exec{small}, r.data(), a.data(), n, a.data(), n);
         CHECK(s.c == sbn4::code::insufficient && s.about == sbn4::subject::memory_bytes && s.needed > sizeof tiny);
         CHECK(r[0] == 7 && r[2 * n - 1] == 7 && small.used() == 0);
     }
+    // The quote on every tier: S, u52, PQ16 linear and folded (totals of the default table's fold intervals), NTT48;
+    // balanced, unbalanced, squares.
+    guard = static_cast<uint8_t *>(mmap(nullptr, guard_room + 4096, PROT_READ | PROT_WRITE,
+                                        MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
+    CHECK(guard != MAP_FAILED && mprotect(guard + guard_room, 4096, PROT_NONE) == 0);
+    unsigned folds = 0;
+    for (const size_t n : {5ul, 20ul, size_t(sbn4::gen::route_mul_u52_max), 1100ul, 2049ul, 5000ul, 9329ul, 17109ul,
+                           27554ul, 37316ul, 52773ul, 71468ul, 100000ul}) {
+        quoted(n, n, false, unsigned(n));
+        quoted(n, n, true, unsigned(n) + 1);
+        quoted(n + n / 5, n - n / 5, false, unsigned(n) + 2);
+    }
+    for (const auto *r : {&sbn4::plan::default_tuning().mul, &sbn4::plan::default_tuning().sqr})
+        for (uint32_t i = 0; i < r->total.count && folds < 12; ++i)
+            if (sbn4::plan::tune_tier(r->total.data[i].tier) == sbn4::plan::tune_tier::pq16_fold) {
+                const uint64_t total = r->total.key[i];
+                quoted(total / 2, total - total / 2, false, unsigned(total));
+                quoted(total / 2, total / 2, true, unsigned(total) + 1);
+                ++folds;
+            }
+    for (const size_t bn : {3ul, 200ul, 3000ul}) quoted(120000, bn, false, unsigned(bn));
+    CHECK(folds >= 4);
+    munmap(guard, guard_room + 4096);
     // Coverage: every shape routes to a tier whose entry accepts it (contract 03).
     for (size_t an = 1; an <= 70000; an += 1 + an / 64)
         for (size_t bn = 1; bn <= an; bn += 1 + bn / 8) {
@@ -111,6 +177,7 @@ int main() {
                 CHECK_MSG(sbn4::core::pq16_fold_range(s, lo, hi) && an + bn >= lo && an + bn <= hi, "fold %zu x %zu", an, bn);
             }
         }
-    std::printf("mul_gate: %.2f s\n", gate::seconds() - t0);
+    std::printf("mul_gate: %u quotes (peak / quote %.3f .. %.3f), %.2f s\n", quotes, tightest, loosest,
+                gate::seconds() - t0);
     return gate::finish("mul_gate");
 }
