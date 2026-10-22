@@ -53,9 +53,9 @@ void product(size_t an, size_t bn, bool square, unsigned pattern) {
     for (unsigned w = 2; w <= 4; w *= 2) {
         if (!teams[w]) continue;
         got[an + bn] = 0x1234;
-        const uint64_t regions = teams[w]->epoch;
+        const uint64_t regions = sbn4::team_regions(teams[w]);
         CHECK(sbn4::plan::mul_team(f, got.data(), a.data(), an, bp, bn, teams[w], w).ok());
-        if (teams[w]->epoch != regions) ++on_team[route];
+        if (sbn4::team_regions(teams[w]) != regions) ++on_team[route];
         CHECK(!std::memcmp(got.data(), want.data(), (an + bn) * sizeof(limb)));
         CHECK(got[an + bn] == 0x1234);
         CHECK(f.used() == used);
