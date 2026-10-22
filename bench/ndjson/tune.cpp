@@ -5,8 +5,8 @@
 //                               blob; nofold: no fold candidates (a reference table, same vocabulary); cpus: a
 //                               team on these CPUs in rank order (the first the caller's, which the tuner pins), and
 //                               the routes of each width within it (plan/tune.hpp)
-//   tune merge BASE NEW OUT     OUT: BASE with the width routes of NEW (BASE's own dropped); the serial routes and
-//                               the short products stay BASE's
+//   tune merge BASE NEW OUT     OUT: BASE with the width routes and width short-product tables of NEW (BASE's own
+//                               dropped); the serial routes and short products stay BASE's
 //   tune show BLOB              the intervals and short-side bounds of a blob, as text
 // The library's default tables are such a blob from the reference machine, timed under bh
 // (bench/rules/tuning-<date>.bin, tools/gen_tuning_default.py).
@@ -44,9 +44,8 @@ void report(void *, const sbn4::plan::tune_sample &x) {
         if (x.kind == tune_kind::fold) std::strncat(ver, x.role ? "-probe" : "-ring", sizeof ver - std::strlen(ver) - 1);
     } else if (x.kind == tune_kind::mullo) {
         const auto m = sbn4::plan::mullo_method(x.lo.method);
-        if (x.width > 1) std::snprintf(ver, sizeof ver, "rule");
-        else if (m == sbn4::plan::mullo_method::mulders) std::snprintf(ver, sizeof ver, "mulders-%u", unsigned(x.lo.beta));
-        else std::snprintf(ver, sizeof ver, "%s", m == sbn4::plan::mullo_method::u52 ? "u52-low" : "full");
+        if (m == sbn4::plan::mullo_method::mulders) std::snprintf(ver, sizeof ver, "mulders-%u", unsigned(x.lo.beta));
+        else std::snprintf(ver, sizeof ver, "%s", m == sbn4::plan::mullo_method::u52 ? "u52-low" : m == sbn4::plan::mullo_method::rows ? "rows" : "full");
     } else
         std::snprintf(ver, sizeof ver, "%s", x.kind == tune_kind::u52 ? "u52" : x.kind == tune_kind::ntt48 ? "ntt48" : "small");
     std::printf("{\"t\":\"m\",\"s\":\"%s.%s\",\"mode\":\"hot\",\"a\":{\"op\":\"%s\",\"lib\":\"libsbn/diag\",\"ver\":\"%s\"},"
@@ -107,7 +106,7 @@ void show_mullo(const char *name, const sbn4::plan::mullo_table &t) {
         const auto m = sbn4::plan::mullo_method(e.method);
         char what[32];
         if (m == sbn4::plan::mullo_method::mulders) std::snprintf(what, sizeof what, "mulders %u%%", unsigned(e.beta));
-        else std::snprintf(what, sizeof what, "%s", m == sbn4::plan::mullo_method::u52 ? "u52 low" : "full");
+        else std::snprintf(what, sizeof what, "%s", m == sbn4::plan::mullo_method::u52 ? "u52 low" : m == sbn4::plan::mullo_method::rows ? "rows" : "full");
         if (t.key[i] == UINT32_MAX) std::printf(" %llu..: %s", (unsigned long long)lo, what);
         else std::printf(" %llu..%u: %s;", (unsigned long long)lo, t.key[i], what);
         lo = uint64_t(t.key[i]) + 1;
@@ -150,6 +149,15 @@ int main(int argc, char **argv) {
             std::snprintf(name, sizeof name, "sqr w%u", w);
             show_route(name, t->sqr_w[i]);
         }
+        for (unsigned w : sbn4::plan::tune_widths) {
+            const int i = sbn4::plan::tune_width_index(w);
+            char name[16];
+            if (!t->mullo_w[i].count) continue;
+            std::snprintf(name, sizeof name, "mullo w%u", w);
+            show_mullo(name, t->mullo_w[i]);
+            std::snprintf(name, sizeof name, "sqrlo w%u", w);
+            show_mullo(name, t->sqrlo_w[i]);
+        }
         return 0;
     }
     if (argc >= 5 && !std::strcmp(argv[1], "merge")) {
@@ -157,7 +165,8 @@ int main(int argc, char **argv) {
         const sbn4::plan::tuning *base = load(argv[2], b0, tables), *add = load(argv[3], b1, tables);
         if (!base || !add) return 1;
         sbn4::plan::tuning t = *base;
-        for (int i = 0; i < 3; ++i) t.mul_w[i] = add->mul_w[i], t.sqr_w[i] = add->sqr_w[i];
+        for (int i = 0; i < 3; ++i)
+            t.mul_w[i] = add->mul_w[i], t.sqr_w[i] = add->sqr_w[i], t.mullo_w[i] = add->mullo_w[i], t.sqrlo_w[i] = add->sqrlo_w[i];
         const char *label = reinterpret_cast<const char *>(b0.data()) + 32;   // the base's machine label
         std::vector<uint64_t> out(1 << 17);
         const size_t bytes = sbn4::plan::tuning_serialize(t, label, out.data(), out.size() * 8);
@@ -206,7 +215,7 @@ int main(int argc, char **argv) {
     }
     if (!reg.create(opt).ok()) return 2;
     o.team = reg.exec().team;
-    std::printf("{\"t\":\"run\",\"bench\":\"tune\",\"harness\":\"v4-tune-4\",\"dims\":[\"an\",\"bn\"],\"units\":{},"
+    std::printf("{\"t\":\"run\",\"bench\":\"tune\",\"harness\":\"v4-tune-5\",\"dims\":[\"an\",\"bn\"],\"units\":{},"
                 "\"modes\":{\"hot\":\"plan::tune items in turn: PQ16 shapes at capacity (tables prepared then mul_pq16), "
                 "fold shapes at their ring (mul_folded, k = 0) and the fold correction C(k) (mullo k x k plus the assembly) "
                 "on the 1/16-octave grid of k, u52 and NTT48 on the 1/16-octave grid, the small dispatch for short sides; "

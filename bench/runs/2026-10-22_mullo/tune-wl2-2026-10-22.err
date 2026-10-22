@@ -1,0 +1,2 @@
+clock pin 4.55 GHz on cpus 8-15,24-31
+tune: wrote 9488 bytes to bench/runs/2026-10-22_mullo/tune-wl2-2026-10-22.bin

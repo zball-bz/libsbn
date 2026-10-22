@@ -1,0 +1,7 @@
+clock pin 4.55 GHz on cpus 8-15,24-31; timing 12,13,14,15,8,9,10,11, wall ns/call
+round 1/5 done (1 s)
+round 2/5 done (3 s)
+round 3/5 done (4 s)
+round 4/5 done (5 s)
+usage: ab.py [-h] {arm,run,report,pinned,strat} ...
+ab.py: error: final idle monitor: SMT whole-process busy exceeds 10%: CPU 31 10.5%

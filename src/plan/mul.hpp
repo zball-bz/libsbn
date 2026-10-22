@@ -36,7 +36,7 @@ constexpr unsigned team_width_for(uint64_t total, unsigned threads) noexcept {
 }
 
 // The stack every worker of a product's team needs: the PQ16 team kernels' (a fold's assembly, fold_ranks, takes
-// less).
+// less); a short product split in row blocks needs its own (plan/fold.hpp mullo_rows_stack_bytes).
 inline constexpr size_t mul_worker_stack_bytes = core::pq16_team_worker_stack_bytes;
 
 enum class mul_tier : uint8_t { basecase = 0, u52 = 1, pq16 = 2, ntt48 = 3, pq16_fold = 4 };
@@ -162,14 +162,17 @@ struct mul_rule {
     bool lean;
 };
 
-// What a part takes: value-stack bytes (each take at its worst alignment) and the most team ranks at once.
+// What a part takes: value-stack bytes (each take at its worst alignment), the most team ranks at once and the stack
+// each of their workers needs.
 struct mul_need {
     uint64_t frame = 0;
     unsigned width = 1;
+    uint64_t stack = 0;
 };
 constexpr uint64_t take_bytes(uint64_t n, uint64_t alignment = 64) noexcept { return n + alignment - 1; }
 constexpr mul_need max_need(mul_need x, mul_need y) noexcept {
-    return {x.frame > y.frame ? x.frame : y.frame, x.width > y.width ? x.width : y.width};
+    return {x.frame > y.frame ? x.frame : y.frame, x.width > y.width ? x.width : y.width,
+            x.stack > y.stack ? x.stack : y.stack};
 }
 
 // plan::mul's path for a product inside a composite: the inline S tier, mul_s, else the route and width of the rule;

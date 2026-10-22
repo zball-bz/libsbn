@@ -160,7 +160,7 @@ mul_need routed_need(size_t an, size_t bn, bool square, const mul_route &rt, con
     case mul_tier::pq16:
         return {take_bytes(core::pq16_table_bytes(rt.shape), 128) +
                     take_bytes(linear_scratch(rt.shape, an, bn, rt.width, rule.lean)),
-                rt.width};
+                rt.width, rt.width > 1 ? mul_worker_stack_bytes : 0};
     case mul_tier::pq16_fold:
         return folded_need(an, bn, square, rt.shape, rule);
     case mul_tier::ntt48:
@@ -232,7 +232,7 @@ status mul_query(size_t an, size_t bn, bool square, const mul_limits &limits, mu
         p.width = uint8_t(n.width);
         p.threads = uint8_t(rule.threads);
         p.lean = rule.lean;
-        p.worker_stack_bytes = n.width > 1 ? mul_worker_stack_bytes : 0;
+        p.worker_stack_bytes = n.width > 1 ? n.stack : 0;
         if (rt.tier == mul_tier::pq16 || rt.tier == mul_tier::pq16_fold) {
             const core::pq16_shape &s = rt.shape;
             p.nfull = s.nfull;

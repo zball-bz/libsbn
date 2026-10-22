@@ -43,6 +43,15 @@ void mul_folded(const exec &ex, core::limb *r, const core::limb *a, size_t an, c
                 core::pq16_shape shape, const mul_rule &) noexcept;
 mul_need folded_need(size_t an, size_t bn, bool square, core::pq16_shape shape, const mul_rule &) noexcept;
 
+// The k x k low product on the ranks of a team view of width 2, 4 or 8 (called by its leader; owner 2026-10-22: a
+// fold's correction on a team): rank j multiplies the row block a[s_j .. s_{j+1}) by b[0 .. k - s_j) (a full u52
+// product on its own stack, the blocks of equal rectangle work), and after a barrier sums one column slice of r; the
+// caller carries between slices. a == b squares; 1 <= k <= mullo_rows_max; r disjoint from a and b. Scratch from
+// ex.stack: mullo_rows_bytes(k, width). Each worker's stack: mullo_rows_stack_bytes(k).
+size_t mullo_rows_bytes(size_t k, unsigned width) noexcept;
+size_t mullo_rows_stack_bytes(size_t k) noexcept;
+void mullo_rows(const exec &ex, core::limb *r, const core::limb *a, const core::limb *b, size_t k, team_view v) noexcept;
+
 // r[0 .. k) = (a * b) mod 2^(64k) for a of an limbs, b of bn limbs (only the low k limbs of each matter); square:
 // b == a (their low k limbs the same). With both operands at least k limbs the short-product table of the rule's
 // tuning picks the method (tuning.hpp mullo_entry); a shorter operand takes the routed full product of the parts. r

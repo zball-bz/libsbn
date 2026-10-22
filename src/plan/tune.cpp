@@ -23,7 +23,7 @@ constexpr uint64_t short_a_lo = 128, short_a_hi = 131072;
 constexpr uint32_t short_b[] = {1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256};
 constexpr size_t n_short_b = sizeof short_b / sizeof short_b[0];
 constexpr uint32_t short_b_basecase_max = 64;   // above the u52 range (measured bounds 8-24)
-constexpr size_t max_items = 8192, max_rounds = 15, max_intervals = 4096;
+constexpr size_t max_items = 16384, max_rounds = 15, max_intervals = 4096;
 constexpr uint64_t mullo_u52_hi = 2048;                  // the u52 low kernel (quadratic) loses well before
 constexpr uint64_t mulders_lo = 32, mulders_hi = 4096;   // Mulders measured 0.69..0.95 of full within
 constexpr uint8_t mulders_beta[] = {60, 70, 80, 90};
@@ -90,12 +90,12 @@ status call(frame &stack, const buffers &io, const item &it, const tuning &tu, t
         else core::mul_basecase(io.r, a, it.an, b, it.bn);
         return ok_status();
     case tune_kind::fold:
-        mul_folded(exec{stack, v}, io.r, a, it.an, b, it.bn, it.shape, mul_rule{&default_tuning(), it.width, false});
+        mul_folded(exec{stack, v}, io.r, a, it.an, b, it.bn, it.shape, mul_rule{&tu, it.width, false});   // the pass's tables
         return ok_status();
     case tune_kind::mullo: {   // C(k) by one method: the low k limbs above a 2k-limb ring, then the assembly in place
         const size_t k = it.an;
-        if (it.width > 1) {   // C_w(k): what a fold on w ranks does around its ring (mullo by the rule, the assembly)
-            mullo(exec{stack, v}, io.r + 2 * k, a, k, b, k, k, it.square, mul_rule{&tu, it.width, false});
+        if (it.width > 1) {   // C_w(k) by one method on w ranks (rows: split there), the assembly as a fold does it
+            mullo_by(exec{stack, v}, io.r + 2 * k, a, b, k, it.lo, it.square, mul_rule{&tu, it.width, false});
             if (k >= fold_team_low) fold_bnm1_team(io.r, 2 * k, k, v);
             else fold_bnm1(io.r, io.r, 2 * k, io.r + 2 * k, k);
             return ok_status();
@@ -699,23 +699,44 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
                     items[n - 1].width = uint8_t(w);
                 }
             }
-            if (!kmax) continue;
-            grid(1, kmax, [&](uint64_t k) {
-                add_lo(sq, k, mullo_method::full, 0);   // the method is the rule's (call)
+            if (!kmax) continue;   // the short products at w: the full product, u52's low kernel, the row blocks
+            auto add_w = [&](uint64_t k, mullo_method m, uint8_t beta) {
+                add_lo(sq, k, m, beta);
                 items[n - 1].width = uint8_t(w);
-            });
-            if (items[n - 1].an < kmax) {
-                add_lo(sq, kmax, mullo_method::full, 0);
-                items[n - 1].width = uint8_t(w);
+            };
+            grid(1, kmax, [&](uint64_t k) { add_w(k, mullo_method::full, 0); });
+            if (items[n - 1].an < kmax) add_w(kmax, mullo_method::full, 0);
+            if (o.mullo_kernels) {
+                grid(1, std::min(kmax, mullo_u52_hi), [&](uint64_t k) { add_w(k, mullo_method::u52, 0); });
+                grid(1, std::min<uint64_t>(kmax, mullo_rows_max), [&](uint64_t k) { add_w(k, mullo_method::rows, 0); });
             }
         }
     }
-    // Pass 1 with the serial routes only (the build's own width routes, if any, play no part); pass 2 below again with
-    // these items' first width routes: a fold's mullo and its in-place probe run products whose shapes those routes
-    // pick (the serial route's shapes often do not split; with them C_w(k) came out up to 25 % high).
+    // The width items run first with the serial routes and tables only (the build's own width routes and tables, if
+    // any, play no part); Mulders at each width then with that width's provisional short-product table (its cross
+    // terms take their methods from it); and once more all of them below with the first pass's width routes and
+    // tables: a fold's mullo and its in-place probe run products whose shapes those routes pick (the serial route's
+    // shapes often do not split; with them C_w(k) came out up to 25 % high).
     tuning serial_only = def;
-    for (int i = 0; i < 3; ++i) serial_only.mul_w[i] = serial_only.sqr_w[i] = {};
+    for (int i = 0; i < 3; ++i)
+        serial_only.mul_w[i] = serial_only.sqr_w[i] = {}, serial_only.mullo_w[i] = serial_only.sqrlo_w[i] = {};
     if (n > stage3 && !(s = measure(stage3, n, serial_only)).ok()) return s;
+    tuning provisional_w = serial_only;
+    for (unsigned wi = 0; wi < nw && kmax; ++wi)
+        for (int sq = 0; sq < 2; ++sq) {
+            double *scratch_ck = stack.take<double>(kmax + 1);
+            mullo_table &tab = sq ? provisional_w.sqrlo_w[tune_width_index(widths[wi])] : provisional_w.mullo_w[tune_width_index(widths[wi])];
+            if (!(s = build_mullo(stack, o, sq, items, n, kmax, tab, scratch_ck, widths[wi])).ok()) return s;
+        }
+    const size_t stage4a = n;
+    for (unsigned wi = 0; wi < nw && kmax && o.mullo_kernels; ++wi)
+        for (int sq = 0; sq < 2; ++sq)
+            for (uint8_t beta : mulders_beta)
+                grid(mulders_lo, std::min(kmax, mulders_hi), [&](uint64_t k) {
+                    add_lo(sq, k, mullo_method::mulders, beta);
+                    items[n - 1].width = uint8_t(widths[wi]);
+                });
+    if (n > stage4a && !(s = measure(stage4a, n, provisional_w)).ok()) return s;
     // The tables.
     mullo_table lo[2] = {def.mullo, def.sqrlo};
     for (int sq = 0; sq < 2 && kmax; ++sq)
@@ -724,19 +745,22 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
     s = build(stack, o, false, items, n, kmax ? ck[0] : nullptr, kmax, m);
     if (s.ok()) s = build(stack, o, true, items, n, kmax ? ck[1] : nullptr, kmax, q);
     if (!s.ok()) return s;
-    tuning t{tuning_vocabulary(), m.r, q.r, lo[0], lo[1], {}, {}};
+    tuning t{tuning_vocabulary(), m.r, q.r, lo[0], lo[1], {}, {}, {}, {}};
     for (int pass = 0; pass < 2 && nw; ++pass) {
-        if (pass) {   // the width candidates again, their products routed by the first pass's width routes
+        if (pass) {   // the width candidates again, their products routed by the first pass's width routes and tables
             tuning first = serial_only;
-            for (int i = 0; i < 3; ++i) first.mul_w[i] = t.mul_w[i], first.sqr_w[i] = t.sqr_w[i];
+            for (int i = 0; i < 3; ++i)
+                first.mul_w[i] = t.mul_w[i], first.sqr_w[i] = t.sqr_w[i], first.mullo_w[i] = t.mullo_w[i],
+                first.sqrlo_w[i] = t.sqrlo_w[i];
             if (!(s = measure(stage3, n, first)).ok()) return s;
         }
-        for (unsigned wi = 0; wi < nw; ++wi) {   // each width's C_w(k), then its routes
+        for (unsigned wi = 0; wi < nw; ++wi) {   // each width's short-product table and C_w(k), then its routes
+            const int wx = tune_width_index(widths[wi]);
             double *ckw[2] = {nullptr, nullptr};
             for (int sq = 0; sq < 2 && kmax; ++sq) {
-                mullo_table unused;
                 ckw[sq] = stack.take<double>(kmax + 1);
-                if (!(s = build_mullo(stack, o, sq, items, n, kmax, unused, ckw[sq], widths[wi])).ok()) return s;
+                if (!(s = build_mullo(stack, o, sq, items, n, kmax, sq ? t.sqrlo_w[wx] : t.mullo_w[wx], ckw[sq], widths[wi])).ok())
+                    return s;
             }
             built mw, qw;
             s = build(stack, o, false, items, n, kmax ? ck[0] : nullptr, kmax, mw, widths[wi], ckw[0], &m.r);

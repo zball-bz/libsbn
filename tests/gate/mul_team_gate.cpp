@@ -6,7 +6,9 @@
 // query with a thread limit (contracts 02, 05): the width it reports bounds the ranks the call ran on, a frame of
 // exactly the quote ending at a PROT_NONE page holds the execution, one byte less takes the next ladder step, and the
 // workers' stacks stay within the quoted stack (painted stacks). exec_fork: two products at once on the two halves
-// of the team of 4, each with its own frame. The fold's assembly on a team (plan::fold_bnm1_team) gives fold_bnm1's
+// of the team of 4, each with its own frame. mullo_rows (a short product in row blocks on the team) equals the serial
+// low product for random and all-ones operands, products and squares, k from 1 to its maximum, within its frame
+// quote. The fold's assembly on a team (plan::fold_bnm1_team) gives fold_bnm1's
 // limbs: random parts, differences zero across segment boundaries (borrows passing whole segments), an all-ones
 // residue, and a borrow that wraps past the ring.
 #include "core/pq16.hpp"
@@ -113,6 +115,24 @@ void quoted(size_t an, size_t bn, bool square, unsigned w, unsigned pattern) {
         CHECK(st.c == sbn4::code::insufficient && st.needed > p.frame_bytes - 1);
     }
     ++quotes;
+}
+
+unsigned rows_checked;
+void rows_case(size_t k, unsigned w, bool square, bool ones) {
+    std::vector<limb> a(k), b(k), want(k), got(k + 1);
+    for (auto &x : a) x = ones ? ~limb(0) : R();
+    for (auto &x : b) x = ones ? ~limb(0) : R();
+    const limb *bp = square ? a.data() : b.data();
+    sbn4::frame &f = reg.stack();
+    sbn4::plan::mullo(reg.exec(), want.data(), a.data(), k, bp, k, k, square, {&sbn4::plan::default_tuning(), 1, false});
+    got[k] = 0x5555;
+    const size_t used = f.used();
+    sbn4::frame g(f.base() + used, f.bytes() - used);
+    sbn4::plan::mullo_rows(sbn4::exec{g}, got.data(), a.data(), bp, k, sbn4::team_view{teams[w], 0, w});
+    CHECK_MSG(!std::memcmp(got.data(), want.data(), k * sizeof(limb)) && got[k] == 0x5555, "rows k %zu w %u %s%s", k, w,
+              square ? "sqr" : "mul", ones ? " ones" : "");
+    CHECK_MSG(g.peak() <= sbn4::plan::mullo_rows_bytes(k, w) && g.used() == 0, "rows frame k %zu w %u", k, w);
+    ++rows_checked;
 }
 
 // exec_fork: the team of 4 split in two halves, each part a product on its own two ranks with its own frame.
@@ -224,10 +244,17 @@ int main() {
     }
     munmap(guard, guard_room + 4096);
     for (size_t n : {4096ul, 9329ul, 27554ul}) forked(n, pattern += 4);
+    for (unsigned w = 2; w <= 4; w *= 2)
+        for (size_t k : {1ul, 2ul, 3ul, 7ul, 8ul, 9ul, 63ul, 64ul, 65ul, 200ul, 511ul, 777ul, size_t(sbn4::plan::mullo_rows_max)})
+            for (int sq = 0; sq < 2; ++sq)
+                for (int ones = 0; ones < 2; ++ones)
+                    if (teams[w]) rows_case(k, w, sq, ones);
+    CHECK(rows_checked >= 52 || !teams[4]);
     size_t stack_used = 0;   // the workers' stacks after every product above (painted at creation)
     for (unsigned w = 2; w <= 4; w *= 2)
         for (unsigned r = 1; teams[w] && r < w; ++r) stack_used = std::max(stack_used, sbn4::team_stack_used(teams[w], r));
-    CHECK_MSG(stack_used > 0 && stack_used <= sbn4::plan::mul_worker_stack_bytes, "worker stack %zu", stack_used);
+    CHECK_MSG(stack_used > 0 && stack_used <= sbn4::plan::mullo_rows_stack_bytes(sbn4::plan::mullo_rows_max),
+              "worker stack %zu", stack_used);
     for (auto *t : teams)
         if (t) sbn4::team_destroy(t);
     // Every fold here and most linear shapes have a split (wide-codec CT); PFA and narrow codecs run serially.
@@ -236,8 +263,9 @@ int main() {
     CHECK(wider > quotes / 2 && leaner > 0);
     CHECK(part_failures.load() == 0);
     std::printf("mul_team_gate: %u cpus, %u team products byte-identical (routes: pq16 %u, fold %u, others %u; ran regions: "
-                "pq16 %u, fold %u); %u quotes (%u on a team, %u lean steps); worker stack %zu of %zu bytes; %.2f s\n",
+                "pq16 %u, fold %u); %u quotes (%u on a team, %u lean steps); %u row-block low products; worker stack %zu "
+                "bytes; %.2f s\n",
                 unsigned(cpus.size()), checked, routes[2], routes[4], routes[0] + routes[1] + routes[3], on_team[2],
-                on_team[4], quotes, wider, leaner, stack_used, sbn4::plan::mul_worker_stack_bytes, gate::seconds() - t0);
+                on_team[4], quotes, wider, leaner, rows_checked, stack_used, gate::seconds() - t0);
     return gate::finish("mul_team_gate");
 }

@@ -106,8 +106,10 @@ struct tune_route {
 // by k, the method of a k x k low product. full: the routed product, its low half kept; u52: the
 // u52 low-half kernel (core::mullo_u52, k <= u52_max_limbs); mulders: a full p x p product, p =
 // ceil(beta k / 100), plus the cross terms of k - p limbs by this same table (one, twice, for a
-// square).
-enum class mullo_method : uint8_t { full = 0, u52 = 1, mulders = 2 };
+// square); rows (a team width's table only, k <= mullo_rows_max): the row blocks on the team
+// (plan/fold.hpp mullo_rows).
+enum class mullo_method : uint8_t { full = 0, u52 = 1, mulders = 2, rows = 3 };
+inline constexpr size_t mullo_rows_max = 1024;   // the row blocks' u52 products on the workers' stacks
 struct mullo_entry {
     uint8_t method, beta, reserved[2];   // beta: percent, 50..95 (Mulders only)
 };
@@ -126,6 +128,8 @@ struct tuning {
     // By team width (tune_widths): the routes of products on that many ranks, from their own first total; totals
     // below it take mul / sqr. total.count 0: none (a blob tuned without a team): mul / sqr serve every width.
     tune_route mul_w[3], sqr_w[3];
+    // By team width: the short products of a call whose team has that width (count 0: none; mullo / sqrlo serve).
+    mullo_table mullo_w[3], sqrlo_w[3];
 };
 // The route of a product of `total` limbs on `width` ranks.
 inline const tune_route &tune_route_for(const tuning &t, bool square, unsigned width, uint64_t total) noexcept {
@@ -140,6 +144,15 @@ inline const tune_route &tune_route_for(const tuning &t, bool square, unsigned w
 inline const tune_entry &tune_lookup(const tune_route &r, uint64_t total) noexcept { return query(r.total, total); }
 inline const mullo_entry &tune_mullo(const tuning &t, bool square, uint64_t k) noexcept {
     return query(square ? t.sqrlo : t.mullo, k);
+}
+// The short-product table of a call on a team of `width` ranks (1: serial): its own when the blob has one.
+inline const mullo_table &tune_mullo_table(const tuning &t, bool square, unsigned width) noexcept {
+    const int i = tune_width_index(width);
+    if (i >= 0) {
+        const mullo_table &w = square ? t.sqrlo_w[i] : t.mullo_w[i];
+        if (w.count) return w;
+    }
+    return square ? t.sqrlo : t.mullo;
 }
 inline uint32_t tune_short(const tune_route &r, uint64_t longer) noexcept { return query(r.short_side, longer); }
 

@@ -158,18 +158,114 @@ mul_need folded_need(size_t an, size_t bn, bool square, core::pq16_shape shape, 
                          (t >= c ? 0 : take_bytes(c * sizeof(limb))) + take_bytes(ring_scratch(shape, w, rule.lean));
     const unsigned ring_width = w > 1 && core::pq16_team_splits(shape, w) ? w : 1;
     const unsigned assembly_width = w > 1 && k >= fold_team_low ? w : 1;
-    return max_need(low, {ring, ring_width > assembly_width ? ring_width : assembly_width});
+    const unsigned width = ring_width > assembly_width ? ring_width : assembly_width;
+    return max_need(low, {ring, width, width > 1 ? mul_worker_stack_bytes : 0});
 }
+
+namespace {
+
+// The row-block starts of mullo_rows as fractions of k, for 2, 4 and 8 ranks: block j = a[s_j, s_{j+1}) times
+// b[0, k - s_j) as a full product (its upper triangle wasted), every block the same rectangle work: with u = 1 - s,
+// (u_j - u_{j+1}) u_j = c and the last block u^2 = c. Total work 1.53 / 1.28 / 1.16 times the low half's.
+constexpr double rows_start2[2] = {0, 0.381966};
+constexpr double rows_start4[4] = {0, 0.160520, 0.351735, 0.599350};
+constexpr double rows_start8[8] = {0, 0.072200, 0.150019, 0.234962, 0.329337, 0.436992, 0.565233, 0.731299};
+
+// s[0 .. T] for k limbs on T ranks (2, 4 or 8).
+void rows_bounds(size_t k, unsigned T, size_t *s) {
+    const double *f = T == 2 ? rows_start2 : T == 4 ? rows_start4 : rows_start8;
+    for (unsigned j = 0; j < T; ++j) s[j] = size_t(f[j] * double(k) + 0.5);
+    s[T] = k;
+}
+
+struct rows_job {
+    team_view v;
+    limb *r;
+    const limb *a, *b;
+    size_t k;
+    size_t s[team_max_width + 1];
+    limb *p[team_max_width];   // block j's product (L_j + k - s_j limbs)
+    limb cout[team_max_width];   // per column slice: the carries out of its top
+};
+
+void rows_ranks(void *ctx, unsigned rank, unsigned width) {
+    auto &j = *static_cast<rows_job *>(ctx);
+    const size_t s0 = j.s[rank], L = j.s[rank + 1] - s0;
+    if (L) core::mul_u52(j.p[rank], j.b, j.k - s0, j.a + s0, L);
+    team_barrier(j.v, rank);
+    // Column slice [c0, c1) of r: block b's low k - s_b limbs sit at columns [s_b, k).
+    const size_t c0 = j.k * rank / width, c1 = j.k * (rank + 1) / width;
+    limb carry = 0;
+    if (c1 > c0) {
+        std::memset(j.r + c0, 0, (c1 - c0) * sizeof(limb));
+        for (unsigned b = 0; b < width; ++b) {
+            const size_t sb = j.s[b];
+            if (j.s[b + 1] == sb || sb >= c1) continue;
+            const size_t lo = std::max(c0, sb);
+            carry += core::add_n(j.r + lo, j.r + lo, j.p[b] + (lo - sb), c1 - lo);
+        }
+    }
+    j.cout[rank] = carry;
+}
+
+}  // namespace
+
+size_t mullo_rows_bytes(size_t k, unsigned width) noexcept {
+    size_t s[team_max_width + 1], n = 0;
+    rows_bounds(k, width, s);
+    for (unsigned j = 0; j < width; ++j)
+        if (s[j + 1] > s[j]) n += take_bytes((s[j + 1] - s[j] + k - s[j]) * sizeof(limb));
+    return n;
+}
+
+size_t mullo_rows_stack_bytes(size_t k) noexcept { return core::u52_scratch_bytes(k, k) + (size_t(32) << 10); }
+
+void mullo_rows(const exec &ex, limb *r, const limb *a, const limb *b, size_t k, team_view v) noexcept {
+    SBN4_REQUIRE(v.t && (v.width == 2 || v.width == 4 || v.width == 8) && k >= 1 && k <= mullo_rows_max,
+                 "mullo_rows on 2, 4 or 8 ranks within its range");
+    frame_scope scope(ex.stack);
+    rows_job j{v, r, a, b, k, {}, {}, {}};
+    rows_bounds(k, v.width, j.s);
+    for (unsigned t = 0; t < v.width; ++t)
+        if (j.s[t + 1] > j.s[t]) j.p[t] = ex.stack.take<limb>(j.s[t + 1] - j.s[t] + k - j.s[t]);
+    team_run(v, rows_ranks, &j);
+    for (unsigned t = 0; t + 1 < v.width; ++t) {
+        const size_t c = k * (t + 1) / v.width;
+        if (j.cout[t] && c < k) core::add_1(r + c, k - c, j.cout[t]);
+    }
+}
+
+namespace {
+
+// The width a call's short products use their team at: its cap's split width (team_min_total does not apply: the row
+// blocks split low products of a few hundred limbs); their table: that width's when the tuning has one.
+unsigned low_width(const mul_rule &rule) noexcept { return team_width_for(team_min_total, rule.threads); }
+const mullo_table &low_table(const mul_rule &rule, bool square) noexcept {
+    return tune_mullo_table(*rule.tu, square, low_width(rule));
+}
+// On a team with only the serial table, the full product goes there whole while Mulders' cross terms of k - p limbs
+// would run on the caller: at width 8 full was the fastest at k 2966 (13.8 us against the table's Mulders 0.90
+// 18.2 us; claude/plan/results.txt), so it takes the full product wherever that product is on the team. A width's own
+// table (measured: tuner) needs no such rule.
+mullo_entry low_entry(mullo_entry e, size_t k, bool square, const mul_rule &rule) noexcept {
+    const bool own = &low_table(rule, square) != &(square ? rule.tu->sqrlo : rule.tu->mullo);
+    if (!own && rule.threads > 1 && 2 * k >= team_min_total && mullo_method(e.method) == mullo_method::mulders)
+        e = mullo_entry{uint8_t(mullo_method::full), 0, {0, 0}};
+    return e;
+}
+bool rows_runs(size_t k, const mul_rule &rule) noexcept { return low_width(rule) > 1 && k <= mullo_rows_max; }
+
+}  // namespace
 
 void mullo_by(const exec &ex, limb *r, const limb *a, const limb *b, size_t k, mullo_entry e, bool square,
               const mul_rule &rule) noexcept {
-    // On a team the full product goes there whole, while Mulders' cross terms of k - p limbs run on the caller: at
-    // width 8 full was the fastest at every k measured (k 2966: 13.8 us against the table's Mulders 0.90 18.2 us;
-    // claude/plan/results.txt), so a team takes the full product wherever that product is on the team.
-    if (rule.threads > 1 && 2 * k >= team_min_total && mullo_method(e.method) == mullo_method::mulders)
-        e = mullo_entry{uint8_t(mullo_method::full), 0, {0, 0}};
+    e = low_entry(e, k, square, rule);
     frame &stack = ex.stack;
     switch (mullo_method(e.method)) {
+    case mullo_method::rows:
+        if (!rows_runs(k, rule)) break;
+        mullo_rows(ex, r, a, b, k, team_part(ex.team, 0, low_width(rule)));
+        return;
     case mullo_method::u52:
         if (k > core::u52_max_limbs) break;
         core::mullo_u52(r, a, b, k);
@@ -183,7 +279,7 @@ void mullo_by(const exec &ex, limb *r, const limb *a, const limb *b, size_t k, m
         mul_by_rule(ex, t, a, p, b, p, square, rule);
         std::memcpy(r, t, k * sizeof(limb));
         limb *u = stack.take<limb>(q);
-        const mullo_entry eq = tune_mullo(*rule.tu, false, q);
+        const mullo_entry eq = query(low_table(rule, false), q);
         mullo_by(ex, u, a + p, b, q, eq, false, rule);
         core::add_n(r + p, r + p, u, q);
         if (square) core::add_n(r + p, r + p, u, q);   // the cross term twice
@@ -202,9 +298,11 @@ void mullo_by(const exec &ex, limb *r, const limb *a, const limb *b, size_t k, m
 }
 
 mul_need mullo_by_need(size_t k, mullo_entry e, bool square, const mul_rule &rule) noexcept {
-    if (rule.threads > 1 && 2 * k >= team_min_total && mullo_method(e.method) == mullo_method::mulders)
-        e = mullo_entry{uint8_t(mullo_method::full), 0, {0, 0}};
+    e = low_entry(e, k, square, rule);
     switch (mullo_method(e.method)) {
+    case mullo_method::rows:
+        if (!rows_runs(k, rule)) break;
+        return {mullo_rows_bytes(k, low_width(rule)), low_width(rule), mullo_rows_stack_bytes(k)};
     case mullo_method::u52:
         if (k > core::u52_max_limbs) break;
         return {};
@@ -212,18 +310,18 @@ mul_need mullo_by_need(size_t k, mullo_entry e, bool square, const mul_rule &rul
         if (k < 2) break;
         const size_t p = std::min(k - 1, (k * e.beta + 99) / 100), q = k - p;
         const uint64_t t = take_bytes(2 * p * sizeof(limb));
-        const mul_need full = mul_need_of(p, p, square, rule), cross = mullo_by_need(q, tune_mullo(*rule.tu, false, q), false, rule);
-        return max_need({t + full.frame, full.width}, {t + take_bytes(q * sizeof(limb)) + cross.frame, cross.width});
+        const mul_need full = mul_need_of(p, p, square, rule), cross = mullo_by_need(q, query(low_table(rule, false), q), false, rule);
+        return max_need({t + full.frame, full.width, full.stack}, {t + take_bytes(q * sizeof(limb)) + cross.frame, cross.width, cross.stack});
     }
     default: break;
     }
     const mul_need full = mul_need_of(k, k, square, rule);
-    return {take_bytes(2 * k * sizeof(limb)) + full.frame, full.width};
+    return {take_bytes(2 * k * sizeof(limb)) + full.frame, full.width, full.stack};
 }
 
 void mullo(const exec &ex, limb *r, const limb *a, size_t an, const limb *b, size_t bn, size_t k, bool square,
            const mul_rule &rule) noexcept {
-    if (an >= k && bn >= k) return mullo_by(ex, r, a, b, k, tune_mullo(*rule.tu, square, k), square, rule);
+    if (an >= k && bn >= k) return mullo_by(ex, r, a, b, k, query(low_table(rule, square), k), square, rule);
     // The parts' product (only their low k limbs matter; high zero limbs are kept: the plan sees lengths only).
     an = std::min(an, k);
     bn = std::min(bn, k);
@@ -236,11 +334,11 @@ void mullo(const exec &ex, limb *r, const limb *a, size_t an, const limb *b, siz
 }
 
 mul_need mullo_need(size_t an, size_t bn, size_t k, bool square, const mul_rule &rule) noexcept {
-    if (an >= k && bn >= k) return mullo_by_need(k, tune_mullo(*rule.tu, square, k), square, rule);
+    if (an >= k && bn >= k) return mullo_by_need(k, query(low_table(rule, square), k), square, rule);
     an = std::min(an, k);
     bn = std::min(bn, k);
     const mul_need n = mul_need_of(an, bn, square && an == bn, rule);
-    return {take_bytes((an + bn) * sizeof(limb)) + n.frame, n.width};
+    return {take_bytes((an + bn) * sizeof(limb)) + n.frame, n.width, n.stack};
 }
 
 }  // namespace sbn4::plan
