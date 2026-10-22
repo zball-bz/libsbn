@@ -5,8 +5,9 @@
 //                               blob; nofold: no fold candidates (a reference table, same vocabulary); cpus: a
 //                               team on these CPUs in rank order (the first the caller's, which the tuner pins), and
 //                               the routes of each width within it (plan/tune.hpp)
-//   tune merge BASE NEW OUT     OUT: BASE with the width routes and width short-product tables of NEW (BASE's own
-//                               dropped); the serial routes and short products stay BASE's
+//   tune merge BASE NEW OUT [routes|lows]   OUT: BASE with the width routes and width short-product tables of NEW
+//                               (BASE's own dropped; routes / lows: only those of NEW, the others stay BASE's);
+//                               the serial routes and short products stay BASE's
 //   tune show BLOB              the intervals and short-side bounds of a blob, as text
 // The library's default tables are such a blob from the reference machine, timed under bh
 // (bench/rules/tuning-<date>.bin, tools/gen_tuning_default.py).
@@ -165,8 +166,11 @@ int main(int argc, char **argv) {
         const sbn4::plan::tuning *base = load(argv[2], b0, tables), *add = load(argv[3], b1, tables);
         if (!base || !add) return 1;
         sbn4::plan::tuning t = *base;
-        for (int i = 0; i < 3; ++i)
-            t.mul_w[i] = add->mul_w[i], t.sqr_w[i] = add->sqr_w[i], t.mullo_w[i] = add->mullo_w[i], t.sqrlo_w[i] = add->sqrlo_w[i];
+        const bool routes = argc < 6 || !std::strcmp(argv[5], "routes"), lows = argc < 6 || !std::strcmp(argv[5], "lows");
+        for (int i = 0; i < 3; ++i) {
+            if (routes) t.mul_w[i] = add->mul_w[i], t.sqr_w[i] = add->sqr_w[i];
+            if (lows) t.mullo_w[i] = add->mullo_w[i], t.sqrlo_w[i] = add->sqrlo_w[i];
+        }
         const char *label = reinterpret_cast<const char *>(b0.data()) + 32;   // the base's machine label
         std::vector<uint64_t> out(1 << 17);
         const size_t bytes = sbn4::plan::tuning_serialize(t, label, out.data(), out.size() * 8);
