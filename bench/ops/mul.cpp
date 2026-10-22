@@ -175,6 +175,13 @@ struct Product : Case {
     };
     candidate candidates[16]{};
     unsigned candidate_count = 0;
+    // Fold-back candidates (v4.ntt48.fold.np<k>): the NTT48 ring below the total + mullo, on the region's value stack.
+    struct fold_candidate {
+        Product *self;
+        unsigned np;
+    };
+    fold_candidate folds[16]{};
+    unsigned fold_count = 0;
     size_t ntt_work_bytes = 0, ntt_table_bytes = 0, ntt_alignment = 4096;
     sbn4::region reg;   // the service's memory region, created outside timing
     size_t input_cursor = 0;
@@ -482,6 +489,15 @@ struct Product : Case {
         const void *h = sbn4::plan::ntt48_prepare(p, f);
         sbn4::plan::ntt48_execute(p, h, v.out.words(), v.a.words(), square ? nullptr : v.b.words(), ntt_work);
     }
+    void fold_call(const fold_candidate &f, ProductValue &v) {
+        sbn4::plan::mul_ntt48_fold(reg.exec(), v.out.words(), v.a.words(), an, square ? v.a.words() : v.b.words(), bn,
+                                   square, f.np);
+    }
+    static void fold_batch(void *p, size_t calls) {
+        auto &f = *static_cast<fold_candidate *>(p);
+        f.self->execution.valid = false;
+        for (size_t i = 0; i < calls; ++i) f.self->fold_call(f, f.self->next_input());
+    }
     static void candidate_batch(void *p, size_t calls) {
         auto &c = *static_cast<candidate *>(p);
         c.self->execution.valid = false;
@@ -660,6 +676,25 @@ struct Product : Case {
                                  ",\"M2\":" + std::to_string(1u << ntt.row_log) + ",\"table_bytes\":" +
                                  std::to_string(ntt.table_bytes) + ",\"work_bytes\":" + std::to_string(ntt.work_bytes) + "}";
                 }
+            } else if (sel.name.rfind("v4.ntt48.fold.np", 0) == 0) {
+                const unsigned np = unsigned(std::atoi(sel.name.c_str() + 16));
+                if (fold_count == sizeof folds / sizeof folds[0]) fail("too many fold candidates in one request");
+                auto &f = folds[fold_count++];
+                f.self = this;
+                f.np = np;
+                j.batch = fold_batch;
+                j.context = &f;
+                sbn4::plan::ntt48_plan p;
+                if (!sbn4::plan::ntt48_query_fold(an, bn, square, np, p).ok()) {
+                    a.status = "unsupported";
+                    a.reason = "no fold ring below the total";
+                } else {
+                    a.recipe = 5;
+                    a.storage = 0;   // as for v4.service: the region's value stack
+                    a.geometry = "{\"tier\":\"L\",\"fold\":1,\"np\":" + std::to_string(p.np) + ",\"T\":" +
+                                 std::to_string(p.trunk_bits) + ",\"M2\":" + std::to_string(1u << p.row_log) +
+                                 ",\"ring\":" + std::to_string(sbn4::plan::ntt48_ring_limbs(p)) + "}";
+                }
             } else if (sel.name.rfind("v4.ntt48.np", 0) == 0) {
                 // v4.ntt48.np<k>.flat | v4.ntt48.np<k>.bailey
                 const unsigned np = unsigned(std::atoi(sel.name.c_str() + 11));
@@ -717,7 +752,8 @@ struct Product : Case {
             if (j.selection.name == "v3.u52") v3_scratch.reset(j.admission.storage);
             if ((j.selection.name == "v4.service" || j.selection.name == "v4.service.alt" ||
                  j.selection.name.rfind("v4.service.team.w",0) == 0 || j.selection.name.rfind("v4.service.plan_team.w",0) == 0 ||
-                 j.selection.name.rfind("v4.pq16.m1.N",0) == 0) && !reg.stack().bytes()) {
+                 j.selection.name.rfind("v4.pq16.m1.N",0) == 0 || j.selection.name.rfind("v4.ntt48.fold.np",0) == 0) &&
+                !reg.stack().bytes()) {
                 sbn4::region_options o;
                 o.bytes = uint64_t(4) << 30;   // address space; pages commit on first use (warm-up)
                 if (!reg.create(o).ok()) fail("v4 region");

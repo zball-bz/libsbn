@@ -295,6 +295,27 @@ status mul_routed(const exec &e, limb *r, const limb *a, size_t an, const limb *
     return ok_status();
 }
 
+status mul_ntt48_fold(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn, bool square,
+                      unsigned np) noexcept {
+    ntt48_plan p;
+    const status s = ntt48_query_fold(an, bn, square, np, p);
+    if (!s.ok()) return s;
+    const size_t c = ntt48_ring_limbs(p), k = an + bn - c;
+    mullo(e, r + c, a, an, square ? a : b, square ? an : bn, k, square, mul_rule{&default_tuning(), 1, false});
+    {
+        frame_scope scope(e.stack);
+        frame tables(e.stack.take(p.table_bytes, 64), p.table_bytes);
+        const void *h = ntt48_prepare(p, tables);
+        void *work = e.stack.take(p.work_bytes, p.work_alignment < 64 ? 64 : p.work_alignment);
+        limb *out = r;
+        if (uintptr_t(r) & 63) out = e.stack.take<limb>(c);
+        ntt48_execute(p, h, out, a, square ? nullptr : b, work);
+        if (out != r) std::memcpy(r, out, c * sizeof(limb));
+    }
+    fold_bnm1(r, r, c, r + c, k);
+    return ok_status();
+}
+
 status mul_ntt48(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn, bool square) noexcept {
     ntt48_plan p;
     const uint64_t room = e.stack.room(1);

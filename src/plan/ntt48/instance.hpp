@@ -142,6 +142,7 @@ size_t table_bytes(const Plan &g, bool flat) {
 // The full geometry from the plan's pins (the same pure rules as the query).
 bool geometry(const ntt48_plan &p, Plan &g) {
     const size_t bn = p.square ? p.an : p.bn;
+    if (p.flat && p.ring) return plan_flat(g, ARM_CYC, p.an, bn, p.trunk_bits, 0, 0, (size_t(1) << p.row_log) * p.trunk_bits / 8);
     if (p.flat) return plan_flat(g, ARM_LIN, p.an, bn, p.trunk_bits);
     const int outer = p.column_log + p.row_log;
     if (!plan_make(g, ARM_LIN, p.an, bn, p.trunk_bits, 8, outer, p.row_log, 8, 0, 0, 0, 1, 0)) return false;
@@ -228,16 +229,22 @@ void stream_rows(void *ptr, uint64_t lo, uint64_t hi, int w, frame *ws) {
 // Fills the geometry pins and the quote of `p` for this prime count; false if the size is
 // beyond a mathematical limit of this instance (*limit says which).
 // forced: -1 the rule's default (Flat while each operand is at most 2^19 limbs), 0 Bailey,
-// 1 Flat (offline candidate measurement, contract 05).
+// 1 Flat (offline candidate measurement, contract 05); 64 + l: the Flat ring of 2^l slots (fold-back,
+// ntt48_query_fold): P mod (2^(64c) - 1), c = 2^l T / 8 limbs, an, bn <= c, full length.
 bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, int forced) {
     std::memset(&p, 0, sizeof p);
     if (square) bn = an;
     p.an = an; p.bn = bn; p.np = uint8_t(PN); p.square = square;
-    p.flat = forced < 0 ? std::max(an, bn) <= (size_t(1) << 19) : forced == 1;
+    p.flat = forced < 0 ? std::max(an, bn) <= (size_t(1) << 19) : forced == 1 || forced >= 64;
     const int T = plan_T_auto(an, bn);
     if (!plan_T_ok(T, (an * 64 + size_t(T) - 1) / size_t(T), (bn * 64 + size_t(T) - 1) / size_t(T))) { *limit = ntt48_limit_crt; return false; }
     Plan g{};
-    if (p.flat) {
+    if (forced >= 64) {
+        const size_t rn = (size_t(1) << (forced - 64)) * size_t(T) / 8;
+        if (an > rn || bn > rn || !plan_flat(g, ARM_CYC, an, bn, T, 0, 0, rn)) { *limit = ntt48_limit_root_order; return false; }
+        p.ring = 1;
+    }
+    if (p.flat && !p.ring) {
         if (!plan_flat(g, ARM_LIN, an, bn, T)) {
             if (forced == 1) { *limit = ntt48_limit_root_order; return false; }
             p.flat = 0;
@@ -361,6 +368,7 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         };
         run(0, uint64_t(tasks), 1, false, emit, &e, worker);
         emit_join(e);
+        if (g.ring_rn) fold_cyc(r, g.ring_rn, tail, g.nl - g.outcap);   // the ring's carry out of 2^(64c), wrapped
         return;
     }
 

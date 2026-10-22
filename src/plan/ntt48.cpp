@@ -12,6 +12,7 @@
 #include "plan/ntt48.hpp"
 #include "gen/ntt48_rule.hpp"
 #include "plan/ntt48/instances.hpp"
+#include <algorithm>
 
 namespace sbn4::plan {
 
@@ -103,6 +104,31 @@ status ntt48_query_candidate(size_t an, size_t bn, bool square, unsigned np, boo
         return s;
     }
     return ok_status();
+}
+
+status ntt48_query_fold(size_t an, size_t bn, bool square, unsigned np, ntt48_plan &out) noexcept {
+    uint32_t limit = ntt48_limit_root_order;
+    if (np >= 4 && np <= 10) {
+        const size_t t = an + (square ? an : bn), longer = std::max(an, square ? an : bn);
+        for (int l = 26; l >= 4; --l) {
+            ntt48_plan p;
+            if (!of(np).query(an, bn, square, p, &limit, 64 + l)) {
+                // T <= 232 bits: c <= 29 * 2^l; below the longer operand no smaller ring fits either
+                if (limit == ntt48_limit_crt || (size_t(29) << l) < longer) break;
+                continue;   // too large a ring (beyond the Flat length): the next
+            }
+            const size_t c = ntt48_ring_limbs(p);
+            if (c >= t) continue;
+            if (t - c >= longer) break;
+            out = p;
+            return ok_status();
+        }
+    }
+    status s;
+    s.c = code::unsupported;
+    s.about = subject::size_limit;
+    s.value = limit;
+    return s;
 }
 
 const void *ntt48_prepare(const ntt48_plan &p, frame &tables) noexcept { return of(p.np).prepare(p, tables); }

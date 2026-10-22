@@ -28,7 +28,8 @@ struct ntt48_plan {
     uint16_t trunk_bits;
     uint8_t np, square, flat, fused, column_log, row_log;
     uint8_t codec_mode, crt_mode, borrow_output, streamed, ladder_step;
-    uint8_t reserved[11];
+    uint8_t ring;                    // a Flat ring (fold-back): P mod (2^(64c) - 1), c = 2^row_log * trunk_bits / 8 limbs
+    uint8_t reserved[10];
 };
 static_assert(sizeof(ntt48_plan) <= 128);
 
@@ -47,6 +48,12 @@ status ntt48_query(size_t an, size_t bn, bool square, const ntt48_limits &, ntt4
 // One candidate of the rule, forced (offline measurement only, contract 05): np primes, Flat
 // or Bailey. The plan is otherwise built exactly as the query builds its candidates.
 status ntt48_query_candidate(size_t an, size_t bn, bool square, unsigned np, bool flat, ntt48_plan &) noexcept;
+
+// Fold-back (2026-10-23): the Flat ring of np primes just below the total, c = M2 * T / 8 limbs for the largest
+// power-of-two M2 with c < an + bn, an, bn <= c and k = an + bn - c below the longer operand (fold_bnm1's condition):
+// P mod (2^(64c) - 1) at full length. Unsupported when no ring fits. ntt48_ring_limbs(p) is c.
+status ntt48_query_fold(size_t an, size_t bn, bool square, unsigned np, ntt48_plan &) noexcept;
+inline size_t ntt48_ring_limbs(const ntt48_plan &p) noexcept { return (size_t(1) << p.row_log) * p.trunk_bits / 8; }
 
 // Builds the plan's tables in `tables` (plan.table_bytes bytes); returns their handle.
 const void *ntt48_prepare(const ntt48_plan &, frame &tables) noexcept;

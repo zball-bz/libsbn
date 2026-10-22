@@ -54,6 +54,27 @@ void product(size_t an, size_t bn, bool square, unsigned pattern) {
               unsigned(sbn4::plan::route_mul(an, bn, square)));
 }
 
+// Fold-back on the L tier (mul_ntt48_fold): the NTT48 ring just below the total plus the low part, against the
+// oracle; the frame rewinds, nothing allocates, the word after r stays. Returns whether a ring fitted.
+bool folded(size_t an, size_t bn, bool square, unsigned np, unsigned pattern) {
+    if (square) bn = an;
+    std::vector<limb> a(an), b(square ? 0 : bn), r(an + bn + 1);
+    fill(a.data(), an, pattern);
+    if (!square) fill(b.data(), bn, pattern + 1);
+    const limb *bp = square ? a.data() : b.data();
+    r[an + bn] = 0x1234;
+    sbn4::frame &f = reg.stack();
+    const size_t used = f.used();
+    allocation_watch_start();
+    const sbn4::status s = sbn4::plan::mul_ntt48_fold(reg.exec(), r.data(), a.data(), an, bp, bn, square, np);
+    CHECK(allocation_watch_stop() == 0);
+    CHECK(f.used() == used);
+    if (!s.ok()) return false;
+    const bool ok = oracle::product_matches(a.data(), an, bp, bn, r.data(), an + bn, 2, prime_state);
+    CHECK_MSG(ok && r[an + bn] == 0x1234, "fold np %u %s %zu x %zu", np, square ? "sqr" : "mul", an, bn);
+    return true;
+}
+
 // A frame of exactly the quote, its end on a PROT_NONE page (guard below).
 uint8_t *guard = nullptr;
 constexpr size_t guard_room = size_t(1) << 29;
@@ -177,6 +198,17 @@ int main() {
                 CHECK_MSG(sbn4::core::pq16_fold_range(s, lo, hi) && an + bn >= lo && an + bn <= hi, "fold %zu x %zu", an, bn);
             }
         }
+    // Fold-back: every prime count, balanced (ring below 2n), 3:2 and squares.
+    unsigned rings = 0, tried = 0;
+    for (unsigned np = 4; np <= 10; ++np)
+        for (size_t n : {size_t(20011), size_t(150001)}) {
+            tried += 3;
+            rings += folded(n, n, false, np, unsigned(n + np));
+            rings += folded(n, n * 2 / 3, false, np, unsigned(n + np + 1));
+            rings += folded(n, n, true, np, unsigned(n + np + 2));
+        }
+    CHECK_MSG(rings * 2 >= tried, "fold rings %u of %u", rings, tried);
+    std::printf("mul_gate: fold-back %u of %u products had a ring\n", rings, tried);
     std::printf("mul_gate: %u quotes (peak / quote %.3f .. %.3f), %.2f s\n", quotes, tightest, loosest,
                 gate::seconds() - t0);
     return gate::finish("mul_gate");
