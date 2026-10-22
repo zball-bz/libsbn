@@ -1,0 +1,29 @@
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun mul-yc-mt-1022: W8 (w8): modes fresh-w8, 198 cases, x (1024,)..(71468,), estimated timed work 1.4 s; W4 (w4): modes fresh-w4, 198 cases, x (1024,)..(71468,), estimated timed work 1.4 s; W2 (w2): modes fresh-w2, 198 cases, x (1024,)..(71468,), estimated timed work 1.4 s
+method budget mul-yc: 0 s of 120 s used by earlier specs; this spec may use 120 s (spec 120 s)
+clock pinned at pin 4.55 GHz (cpus 8-15,24-31): harness perfrun-v3
+run c08acb42-b4fe-46bc-85a4-38b2e59357fa: W8 on cpu 12,13,14,15,8,9,10,11; files /home/dev/.local/share/bh/runs/c08acb42-b4fe-46bc-85a4-38b2e59357fa
+view http://dev-nucboxevox2:8711/#run=c08acb42-b4fe-46bc-85a4-38b2e59357fa
+query: 198 cases, 198 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/1 exit 0 wall 1.78 s (est 1.4, calib 1.56) T 41.625 -> 44.75 C wait 0 s points 198 timed 198
+p0 final: 0 skip records (+0 not run); 2 process files queued for the upload after the last run
+run c08acb42-b4fe-46bc-85a4-38b2e59357fa done in 4.0 s; view http://dev-nucboxevox2:8711/#run=c08acb42-b4fe-46bc-85a4-38b2e59357fa
+clock pinned at pin 4.55 GHz (cpus 12-15,28-31): harness perfrun-v3
+run e5219b00-80f5-49a7-bd20-c5b7a8a3bef8: W4 on cpu 12,13,14,15; files /home/dev/.local/share/bh/runs/e5219b00-80f5-49a7-bd20-c5b7a8a3bef8
+view http://dev-nucboxevox2:8711/#run=e5219b00-80f5-49a7-bd20-c5b7a8a3bef8
+query: 198 cases, 198 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/1 exit 0 wall 1.80 s (est 1.4, calib 1.25) T 44.375 -> 51.75 C wait 0 s points 198 timed 198
+p0 final: 0 skip records (+0 not run); 2 process files queued for the upload after the last run
+run e5219b00-80f5-49a7-bd20-c5b7a8a3bef8 done in 8.1 s; view http://dev-nucboxevox2:8711/#run=e5219b00-80f5-49a7-bd20-c5b7a8a3bef8
+clock pinned at pin 4.55 GHz (cpus 12-13,28-29): harness perfrun-v3
+run 18a6f05f-872b-41a1-8271-eac43b4121aa: W2 on cpu 12,13; files /home/dev/.local/share/bh/runs/18a6f05f-872b-41a1-8271-eac43b4121aa
+view http://dev-nucboxevox2:8711/#run=18a6f05f-872b-41a1-8271-eac43b4121aa
+query: 198 cases, 198 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/1 exit 0 wall 1.79 s (est 1.4, calib 1.09) T 45.875 -> 53.5 C wait 0 s points 198 timed 198
+p0 final: 0 skip records (+0 not run); 2 process files queued for the upload after the last run
+run 18a6f05f-872b-41a1-8271-eac43b4121aa done in 12.1 s; view http://dev-nucboxevox2:8711/#run=18a6f05f-872b-41a1-8271-eac43b4121aa
+bh: 6 process files of 3 run(s) uploaded
+exit 0

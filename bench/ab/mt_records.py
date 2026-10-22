@@ -27,11 +27,12 @@ def _integer(text, label):
     return int(text)
 
 
-def parse_requests(path, workers):
+def parse_requests(path, workers, allow_multiple=False):
     """Return case_id -> schema; reject rather than rewrite IDs or W1 requests.
 
 The library A/B driver is perf_mul_v4: mul/sqr, its 17 standard TSV fields,
-optionally the oracle field, and exactly one implementation selection per case.
+optionally the oracle field. Multiple implementations require explicit opt-in
+for same-process pairing; the legacy A/B report remains single-implementation.
 Repetition IDs need not be consecutive; their exact requested set is retained.
 """
     path = Path(path)
@@ -57,16 +58,24 @@ Repetition IDs need not be consecutive; their exact requested set is retained.
         _require(nums[9] <= (1 << 64) - 1 and nums[13] <= (1 << 64) - 1,
                  f'{label}: integer field exceeds uint64')
         selection = fields[16]
-        _require(';' not in selection and selection.count(':') == 1,
+        _require(allow_multiple or ';' not in selection,
                  f'{label}: exactly one implementation selection per case is required')
-        implementation, repeat_text = selection.split(':')
-        _require(bool(_IMPLEMENTATION.fullmatch(implementation)), f'{label}: invalid implementation name')
-        reps = tuple(_integer(x, f'{label} repetition') for x in repeat_text.split(','))
-        _require(reps and len(set(reps)) == len(reps) and max(reps) <= 1023,
-                 f'{label}: duplicate or out-of-range repetitions')
-        oracle = fields[17] if len(fields) == 18 else 'gmp'
-        _require(oracle in ('gmp', 'internal_consistency'), f'{label}: unsupported mul/sqr oracle')
+        implementations = {}
+        for item in selection.split(';'):
+            _require(item.count(':') == 1, f'{label}: malformed implementation selection')
+            implementation, repeat_text = item.split(':')
+            _require(bool(_IMPLEMENTATION.fullmatch(implementation)) and implementation not in implementations,
+                     f'{label}: invalid or duplicate implementation name')
+            reps = tuple(_integer(x, f'{label} repetition') for x in repeat_text.split(','))
+            _require(reps and len(set(reps)) == len(reps) and max(reps) <= 1023,
+                     f'{label}: duplicate or out-of-range repetitions')
+            implementations[implementation] = reps
+        implementation = next(iter(implementations))
+        reps = implementations[implementation]
+        oracle = fields[17] if len(fields) == 18 else 'residue'
+        _require(oracle == 'residue', f'{label}: unsupported mul/sqr oracle (the driver checks by residues)')
         result[cid] = {'implementation': implementation, 'reps': reps, 'workers': workers,
+                       'implementations': implementations,
                        'operation': operation, 'an': nums[2], 'bn': nums[3], 'oracle': oracle,
                        'fields': tuple(fields)}
     _require(result, f'{path}: empty request set')
@@ -97,7 +106,11 @@ def validate_output(path, requests, controller_cpu=None):
     path = Path(path)
     _require(isinstance(requests, dict) and requests, 'nonempty parsed requests are required')
     text = path.read_text()
-    expected = {(cid, rep) for cid, entry in requests.items() for rep in entry['reps']}
+    selections = {cid: entry.get('implementations', {entry['implementation']: entry['reps']})
+                  for cid, entry in requests.items()}
+    expected = {(cid, impl, rep) for cid, impls in selections.items()
+                for impl, reps in impls.items() for rep in reps}
+    expected_queries = {(cid, impl) for cid, impls in selections.items() for impl in impls}
     seen = {kind: set() for kind in ('query', 'result', 'output_check', 'sample')}
     ended = False
     for number, line in enumerate(text.splitlines(), 1):
@@ -117,14 +130,17 @@ def validate_output(path, requests, controller_cpu=None):
         cid = row.get('case_id')
         _require(isinstance(cid, str) and cid in requests, f'{label}: extra or unknown case {cid!r}')
         entry = requests[cid]
-        _require(row.get('implementation') == entry['implementation'], f'{label}: implementation mismatch for {cid}')
+        implementation = row.get('implementation')
+        _require(isinstance(implementation, str) and implementation in selections[cid],
+                 f'{label}: implementation mismatch for {cid}')
         if kind == 'query':
             _require(row.get('status') == 'ok', f'{label}: query refused/not ok for {cid}: {row.get("status")}')
-            key = cid
+            key = (cid, implementation)
         else:
             rep = row.get('rep')
-            _require(type(rep) is int and (cid, rep) in expected, f'{label}: unexpected repetition {cid}/{rep!r}')
-            key = (cid, rep)
+            _require(type(rep) is int and (cid, implementation, rep) in expected,
+                     f'{label}: unexpected repetition {cid}/{implementation}/{rep!r}')
+            key = (cid, implementation, rep)
             if 'status' in row:
                 _require(row['status'] == 'ok', f'{label}: failed {kind} status')
             if kind == 'sample':
@@ -144,7 +160,7 @@ def validate_output(path, requests, controller_cpu=None):
         _require(key not in seen[kind], f'{label}: duplicate {kind} for {key}')
         seen[kind].add(key)
     _require(ended, f'{path}: missing final unique end/done')
-    _require(seen['query'] == set(requests), f'{path}: query coverage is incomplete')
+    _require(seen['query'] == expected_queries, f'{path}: query coverage is incomplete')
     for kind in ('result', 'output_check', 'sample'):
         _require(seen[kind] == expected, f'{path}: {kind} coverage is incomplete; expected {len(expected)}, got {len(seen[kind])}')
     return {'cases': len(requests), 'queries': len(seen['query']), 'samples': len(expected),

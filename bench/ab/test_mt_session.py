@@ -13,15 +13,17 @@ import unittest
 from unittest.mock import patch
 
 import mt_session as session_module
+import mt_topology
 
 
-def exercise(kind, m0=False):
+def exercise(kind, m0=False, pidfd=False):
     m = session_module
     state = SimpleNamespace(now=10.0, affinity=set(range(8)), pinned=False,
                             restores=0, child=None, telemetry=None, busy=0,
                             temperature=40.0, writes={}, launches=[], handlers={},
                             kills=[], topology_changed=False, group_exists=False,
-                            cool_timeouts=[], failure=None, result=None)
+                            cool_timeouts=[], failure=None, result=None,
+                            closed_fds=[], terminal_reads=0, select_calls=0)
 
     class Topology:
         def verify_topology(self, plan):
@@ -30,7 +32,16 @@ def exercise(kind, m0=False):
             return {'signature': 'same', 'cpus': list(plan['cpus'])}
 
         def idle_snapshot(self, cpus):
-            return {'cpus': list(cpus), 'tick': round(state.now * 100), 'busy': state.busy}
+            snapshot = {'cpus': list(cpus), 'tick': round(state.now * 100), 'busy': state.busy}
+            snapshot['counters'] = {str(c): [state.busy, 0, 0, snapshot['tick'] - state.busy,
+                                            0, 0, 0, 0, 0, 0] for c in cpus}
+            if state.child and state.child.returncode is not None:
+                state.terminal_reads += 1
+                if kind == 'post_exit_busy' and state.terminal_reads == (2 if m0 else 1):
+                    # Activity starts only after the terminal SMT/L3 reads.
+                    # A second read in finally would incorrectly reject it.
+                    state.busy = 1
+            return snapshot
 
         def idle_delta(self, before, after):
             busy = after['busy'] - before['busy']
@@ -109,7 +120,7 @@ def exercise(kind, m0=False):
             self.polls += 1
             if kind in ('signal', 'stop_once', 'group_survives') and self.polls == 1:
                 state.session._signal(signal.SIGTERM, None)
-            if kind == 'zero_ticks' or (kind != 'timeout' and self.polls >= 3):
+            if kind == 'zero_ticks' or (kind != 'timeout' and self.polls >= (5 if kind == 'burst_diluted' else 3)):
                 if self.returncode is None:
                     self.returncode = 7 if kind == 'nonzero' else 0
                     state.group_exists = kind == 'wrapper_leak'
@@ -124,9 +135,17 @@ def exercise(kind, m0=False):
     def sleep(duration):
         state.now += duration
         if kind == 'pre_busy' and state.child is None:
-            state.busy = 1
+            state.busy = 11
         if state.child and state.child.returncode is None:
-            if kind == 'busy':
+            if kind == 'post_exit_busy' and duration >= 0.05:
+                # A polling waiter sleeps beyond the actual exit and includes
+                # unrelated later work. This remains conservative on fallback.
+                state.child.returncode = 0
+                state.group_exists = False
+                state.busy = 2
+            if kind in ('busy', 'burst_diluted'):
+                state.busy = 2
+            if kind == 'ten_percent':
                 state.busy = 1
             if kind == 'topology':
                 state.topology_changed = True
@@ -134,6 +153,18 @@ def exercise(kind, m0=False):
                 state.telemetry.error = 'sampler failure'
         if state.telemetry and state.telemetry.alive:
             state.telemetry.sample()
+
+    def select_wait(readers, writers, exceptional, timeout):
+        assert readers == [777] and not writers and not exceptional
+        state.select_calls += 1
+        sleep(timeout if kind == 'timeout' else min(timeout, 0.05 if kind == 'pre_exit_busy' else 0.02))
+        if kind in ('pre_exit_busy', 'under5_busy'):
+            state.busy = 1
+        if kind != 'timeout':
+            state.child.returncode = 7 if kind == 'nonzero' else 0
+            state.group_exists = False
+            return readers, [], []
+        return [], [], []
 
     def read_int(path):
         name = str(path)
@@ -187,6 +218,10 @@ def exercise(kind, m0=False):
         patch.object(m.os, 'sched_getaffinity', side_effect=lambda pid: set(state.affinity) if pid == 0 else {0, 1}),
         patch.object(m.os, 'sched_setaffinity', side_effect=lambda _pid, cpus: setattr(state, 'affinity', set(cpus))),
         patch.object(m.os, 'killpg', side_effect=killpg),
+        patch.object(m.os, 'pidfd_open', return_value=777,
+                     side_effect=None if pidfd else OSError('mock kernel has no pidfd'), create=True),
+        patch.object(m.os, 'close', side_effect=lambda fd: state.closed_fds.append(fd)),
+        patch.object(m.select, 'select', side_effect=select_wait),
         patch.object(m.signal, 'getsignal', return_value=signal.SIG_DFL),
         patch.object(m.signal, 'signal', side_effect=lambda sig, h: state.handlers.update({sig: h})),
         patch.object(m.signal, 'pthread_sigmask', return_value=set()),
@@ -262,11 +297,35 @@ class MultiSessionTests(unittest.TestCase):
     def test_missing_cpu_frequency_cannot_launch(self):
         self.assertFalse(self.invalid('missing_frequency').launches)
 
-    def test_busy_precheck_cannot_launch(self):
-        self.assertFalse(self.invalid('pre_busy').launches)
+    def test_selected_precheck_is_a_flag_not_a_sibling_admission_gate(self):
+        state = exercise('pre_busy')
+        self.assertIsNone(state.failure)
+        self.assertTrue(state.launches)
+        self.assertTrue(state.result['valid'])
+        self.assertEqual(state.result['set_busy_pre'], {'2': 55.0, '4': 55.0})
+        self.assertIn('timing_cpu_busy_before_start_gt50pct', state.result['hygiene_flags'])
 
-    def test_busy_sibling_kills_group(self):
-        self.invalid('busy', child=True)
+    def test_busy_sibling_rejects_the_whole_process_after_completion(self):
+        state = self.invalid('busy')
+        self.assertIn('whole-process busy exceeds 10%', str(state.failure))
+        self.assertEqual(state.child.returncode, 0)
+        self.assertFalse(any(sig in (signal.SIGTERM, signal.SIGKILL) for _, sig in state.kills))
+
+    def test_exactly_ten_percent_is_valid_but_not_zero_busy(self):
+        state = exercise('ten_percent')
+        self.assertIsNone(state.failure)
+        self.assertTrue(state.result['valid'])
+        self.assertEqual(state.result['sib_busy'], {'3': 10.0, '5': 10.0})
+        self.assertFalse(state.result['sibling_monitor']['zero_busy_ticks'])
+        self.assertIn('smt_nonzero_busy_ticks', state.result['hygiene_flags'])
+
+    def test_short_poll_burst_does_not_reject_a_ten_percent_whole_process(self):
+        state = exercise('burst_diluted')
+        self.assertIsNone(state.failure)
+        self.assertTrue(state.result['valid'])
+        monitor = state.result['sibling_monitor']
+        self.assertEqual(monitor['intervals'][0]['per_cpu']['3']['busy_pct'], 20.0)
+        self.assertEqual(state.result['sib_busy']['3'], 10.0)
 
     def test_topology_change_kills_group(self):
         self.invalid('topology', child=True)
@@ -308,9 +367,20 @@ class MultiSessionTests(unittest.TestCase):
         self.assertTrue(state.writes['/virtual/receipt.json']['session_cleanup']['errors'])
         self.assertFalse(state.writes['/virtual/receipt.json']['valid'])
 
-    def test_zero_total_ticks_is_not_certified_idle(self):
-        state = self.invalid('zero_ticks')
-        self.assertIn('no observed ticks', str(state.failure))
+    def test_zero_total_ticks_is_flagged_without_claiming_an_idle_proof(self):
+        state = exercise('zero_ticks')
+        self.assertIsNone(state.failure)
+        self.assertTrue(state.result['valid'])
+        self.assertEqual(state.result['sib_busy'], {'3': None, '5': None})
+        self.assertIn('smt_under_5_ticks', state.result['hygiene_flags'])
+
+    def test_under_five_ticks_with_nonzero_busy_is_flagged_not_rejected(self):
+        state = exercise('under5_busy', pidfd=True)
+        self.assertIsNone(state.failure)
+        self.assertTrue(state.result['valid'])
+        self.assertEqual(state.result['sib_busy'], {'3': None, '5': None})
+        self.assertIn('smt_under_5_ticks', state.result['hygiene_flags'])
+        self.assertIn('smt_nonzero_busy_ticks', state.result['hygiene_flags'])
 
     def test_raw_telemetry_must_be_persisted(self):
         self.invalid('raw_missing')
@@ -346,6 +416,83 @@ class MultiSessionTests(unittest.TestCase):
                 self.assert_restored(state)
                 self.assertIsNotNone(state.failure)
                 self.assertFalse(state.writes['/virtual/receipt.json']['valid'])
+
+    def test_pidfd_freezes_smt_and_l3_before_post_exit_activity(self):
+        state = exercise('post_exit_busy', m0=True, pidfd=True)
+        self.assert_restored(state)
+        self.assertIsNone(state.failure)
+        self.assertTrue(state.result['valid'])
+        self.assertEqual(state.closed_fds, [777])
+        self.assertEqual(state.terminal_reads, 2)
+        self.assertEqual(state.busy, 1)  # later activity exists but is outside the process interval
+        self.assertTrue(state.result['sibling_monitor']['whole_process']['all_idle'])
+        self.assertTrue(state.result['l3_neighbours']['all_idle'])
+        self.assertEqual(state.result['exit_monitor']['method'], 'pidfd')
+        self.assertTrue(state.result['exit_monitor']['pidfd_closed'])
+
+    def test_pidfd_still_rejects_activity_in_the_real_last_interval(self):
+        state = exercise('pre_exit_busy', pidfd=True)
+        self.assert_restored(state)
+        self.assertIsNotNone(state.failure)
+        self.assertFalse(state.writes['/virtual/receipt.json']['valid'])
+        self.assertEqual(state.closed_fds, [777])
+        self.assertFalse(state.writes['/virtual/receipt.json']['sibling_monitor']['terminal_interval']['all_idle'])
+
+    def test_poll_fallback_remains_conservative(self):
+        state = exercise('post_exit_busy')
+        self.assert_restored(state)
+        self.assertIsNotNone(state.failure)
+        self.assertEqual(state.closed_fds, [])
+        self.assertEqual(state.writes['/virtual/receipt.json']['exit_monitor']['method'], 'poll_fallback')
+
+    def test_pidfd_closes_on_normal_timeout_and_signal(self):
+        for kind in ('ok', 'timeout', 'signal', 'nonzero'):
+            with self.subTest(kind=kind):
+                state = exercise(kind, pidfd=True)
+                self.assert_restored(state)
+                self.assertEqual(state.closed_fds, [777])
+                self.assertTrue(state.writes['/virtual/receipt.json']['exit_monitor']['pidfd_closed'])
+
+
+class ActivityPolicyTests(unittest.TestCase):
+    @staticmethod
+    def check(rows):
+        session = object.__new__(session_module.MultiSession)
+        session.topology = mt_topology
+        cpus = list(rows)
+        before = {'cpus': cpus, 'counters': {str(cpu): [0] * 10 for cpu in cpus}}
+        after = {'cpus': cpus, 'counters': {str(cpu): [busy, 0, 0, total - busy, 0, 0, 0, 0, guest, 0]
+                                          for cpu, (busy, total, guest) in rows.items()}}
+        delta = session._activity(before, after, cpus)
+        receipt = {'sibling_monitor': {}, 'hygiene_flags': []}
+        return session, delta, receipt
+
+    def test_minimum_resolution_and_strict_rounded_threshold_match_bh(self):
+        for busy, total, expected, rejects in ((1, 4, None, False), (1, 5, 20.0, True),
+                (1, 10, 10.0, False), (251, 2500, 10.0, False), (252, 2500, 10.1, True)):
+            with self.subTest(busy=busy, total=total):
+                session, delta, receipt = self.check({3: (busy, total, 0)})
+                self.assertEqual(delta['per_cpu']['3']['busy_pct'], expected)
+                if rejects:
+                    with self.assertRaises(session_module.SessionError):
+                        session._sibling_result(delta, receipt)
+                else:
+                    session._sibling_result(delta, receipt)
+
+    def test_one_hot_sibling_cannot_be_hidden_by_averaging(self):
+        session, delta, receipt = self.check({3: (11, 100, 0), 5: (0, 100, 0)})
+        with self.assertRaisesRegex(session_module.SessionError, 'CPU 3 11.0%'):
+            session._sibling_result(delta, receipt)
+        self.assertEqual(receipt['sib_busy'], {'3': 11.0, '5': 0.0})
+
+    def test_bh_guest_sum_is_separate_from_primary_raw_quality_ticks(self):
+        session, delta, receipt = self.check({3: (2, 100, 2)})
+        session._sibling_result(delta, receipt)
+        self.assertEqual(delta['per_cpu']['3']['busy_ticks'], 2)
+        self.assertEqual(delta['per_cpu']['3']['total_ticks'], 100)
+        self.assertEqual(delta['per_cpu']['3']['bh_busy_ticks'], 4)
+        self.assertEqual(delta['per_cpu']['3']['bh_total_ticks'], 102)
+        self.assertEqual(receipt['sib_busy']['3'], 3.9)
 
 
 if __name__ == '__main__':

@@ -18,6 +18,7 @@ import json
 import math
 import os
 from pathlib import Path
+import select
 import signal
 import subprocess
 import threading
@@ -75,7 +76,7 @@ def _blocked_signals(signals):
 
 
 class MultiSession:
-    """One externally locked session, with strict sibling-idle observations.
+    """One externally locked session, with bh-compatible sibling observations.
 
     plan carries topology()'s fields plus housekeeping, cool_limit,
     cool_timeout_s and optionally telemetry_hz. runner.Telemetry uses shared
@@ -84,6 +85,8 @@ class MultiSession:
     SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
     PRE_IDLE_S = 0.2
     POLL_S = 0.1
+    SMT_BUSY_PCT = 10.0
+    PRE_BUSY_PCT = 50.0
 
     def __init__(self, plan, cfg, runner, freqpin, cool_fn):
         self.plan, self.cfg = dict(plan), dict(cfg)
@@ -394,21 +397,48 @@ class MultiSession:
                 raise SessionError('session cleanup failed: ' + '; '.join(errors))
         return False
 
-    def _idle(self, before, after, require_observed=True):
+    def _activity(self, before, after, cpus):
+        """Keep primary raw ticks; match bh's all-field sum for busy_pct.
+
+        bh.runner.busy_pct returns None below five total ticks, otherwise a
+        one-decimal percentage. Its cpu_times sums guest fields too, whereas
+        mt_topology's primary totals correctly avoid counting guest twice.
+        Both totals are exposed so the compatibility rule is unambiguous.
+        """
         delta = self.topology.idle_delta(before, after)
         per_cpu = delta['per_cpu']
-        if set(per_cpu) != {str(c) for c in self.siblings}:
-            raise SessionError('idle-sibling monitor returned a missing/unexpected CPU')
+        if set(per_cpu) != {str(c) for c in cpus}:
+            raise SessionError('CPU activity monitor returned a missing/unexpected CPU')
         for cpu, values in per_cpu.items():
             if type(values.get('busy_ticks')) is not int or type(values.get('total_ticks')) is not int:
-                raise SessionError('CPU %s idle-sibling counters are incomplete' % cpu)
-            if values['busy_ticks'] != 0 or values.get('idle') is not True:
-                raise SessionError('idle sibling CPU %s accumulated %s busy ticks' % (cpu, values['busy_ticks']))
-            if require_observed and values['total_ticks'] <= 0:
-                raise SessionError('idle sibling CPU %s had no observed ticks' % cpu)
-        if delta.get('all_idle') is not True:
-            raise SessionError('idle sibling monitor did not certify zero busy ticks')
+                raise SessionError('CPU %s activity counters are incomplete' % cpu)
+            if not 0 <= values['busy_ticks'] <= values['total_ticks']:
+                raise SessionError('CPU %s activity counters regressed or are invalid' % cpu)
+            first, last = before['counters'][cpu], after['counters'][cpu]
+            ticks = [end - start for start, end in zip(first, last)]
+            if len(first) != len(last) or len(ticks) < 8 or any(tick < 0 for tick in ticks):
+                raise SessionError('CPU %s activity counters regressed or are incomplete' % cpu)
+            total = sum(ticks)
+            busy = total - ticks[3] - ticks[4]
+            values.update(bh_busy_ticks=busy, bh_total_ticks=total,
+                          busy_pct=round(100 * (1 - (total - busy) / total), 1) if total >= 5 else None)
+        delta['all_observed'] = all(v['busy_pct'] is not None for v in per_cpu.values())
         return delta
+
+    def _sibling_result(self, delta, receipt):
+        monitor = receipt['sibling_monitor']
+        monitor['zero_busy_ticks'] = all(v['busy_ticks'] == 0 for v in delta['per_cpu'].values())
+        monitor['under_5_ticks'] = not delta['all_observed']
+        receipt['sib_busy'] = {cpu: values['busy_pct'] for cpu, values in delta['per_cpu'].items()}
+        if not monitor['zero_busy_ticks']:
+            receipt['hygiene_flags'].append('smt_nonzero_busy_ticks')
+        if monitor['under_5_ticks']:
+            receipt['hygiene_flags'].append('smt_under_5_ticks')
+        hot = {cpu: pct for cpu, pct in receipt['sib_busy'].items()
+               if pct is not None and pct > self.SMT_BUSY_PCT}
+        if hot:
+            raise SessionError('SMT whole-process busy exceeds 10%: ' + ', '.join(
+                'CPU %s %.1f%%' % (cpu, pct) for cpu, pct in hot.items()))
 
     def _telemetry_check(self, start_index=0, running=True):
         tele = self.tele
@@ -463,8 +493,13 @@ class MultiSession:
                    'temperature_scope': 'shared CPU Tctl, not per-core temperature',
                    'power_scope': 'shared socket/package PPT, not per-core power',
                    'telemetry_raw_path': str(telemetry_path.resolve()), 'telemetry': None,
-                   'sibling_monitor': {'strict_zero_busy_ticks': True, 'pre_seconds': self.PRE_IDLE_S,
+                   'hygiene_flags': [],
+                   'sibling_monitor': {'policy': 'bh_whole_process_gt10', 'strict_zero_busy_ticks': False,
+                                       'reject_above_pct': self.SMT_BUSY_PCT, 'minimum_total_ticks': 5,
+                                       'percentage_accounting': 'bh: sum all proc/stat fields, idle+iowait excluded',
+                                       'zero_busy_accounting': 'primary ticks excluding duplicate guest fields',
                                        'poll_seconds': self.POLL_S, 'intervals': []},
+                   'exit_monitor': {'method': 'poll_fallback', 'pidfd_closed': None},
                    'rc': None, 'returncode': None, 'time_start': time.time(),
                    'session_max_seconds': self.max_seconds, 'session_deadline_monotonic': self._deadline}
         self._records.append((receipt_path, receipt))
@@ -472,10 +507,25 @@ class MultiSession:
         failure = None
         process_idle = last_idle = None
         neighbour_before = None
+        terminal_idle = terminal_neighbours = None
+        pidfd = None
         perf_path = None
         checked_samples = 0
         start_ns = finish_ns = None
         self.tele = None
+
+        def freeze_terminal(reason):
+            nonlocal finish_ns, terminal_idle, terminal_neighbours
+            if finish_ns is not None:
+                return
+            finish_ns = time.monotonic_ns()
+            receipt['exit_monitor']['terminal_reason'] = reason
+            receipt['exit_monitor']['terminal_monotonic_ns'] = finish_ns
+            if process_idle is not None:
+                terminal_idle = self.topology.idle_snapshot(self.siblings)
+            if neighbour_before is not None:
+                terminal_neighbours = self.topology.idle_snapshot(self.neighbours)
+
         try:
             self._remaining('process precheck')
             if receipt_path.resolve() == telemetry_path.resolve():
@@ -516,14 +566,17 @@ class MultiSession:
             checked_samples = len(samples)
             receipt['telemetry_files'] = list(self.tele.files)
             receipt['sample_before'] = samples[-1]
-            pre = self.topology.idle_snapshot(self.siblings)
-            if self._remaining('pre-process idle observation') <= self.PRE_IDLE_S:
-                raise SessionError('insufficient session time for the required pre-process idle window')
-            time.sleep(self.PRE_IDLE_S)
-            process_idle = last_idle = self.topology.idle_snapshot(self.siblings)
-            # Preserve the delta before rejecting it, so busy prechecks have evidence.
-            receipt['sibling_monitor']['pre'] = self.topology.idle_delta(pre, process_idle)
-            self._idle(pre, process_idle)
+            receipt['set_busy_pre'] = None
+            if len(self.cpus) > 1:
+                pre = self.topology.idle_snapshot(self.cpus)
+                if self._remaining('pre-process activity observation') <= self.PRE_IDLE_S:
+                    raise SessionError('insufficient session time for the required pre-process idle window')
+                time.sleep(self.PRE_IDLE_S)
+                selected = self._activity(pre, self.topology.idle_snapshot(self.cpus), self.cpus)
+                receipt['selected_monitor_pre'] = selected
+                receipt['set_busy_pre'] = {cpu: v['busy_pct'] for cpu, v in selected['per_cpu'].items()}
+                if any(pct is not None and pct > self.PRE_BUSY_PCT for pct in receipt['set_busy_pre'].values()):
+                    receipt['hygiene_flags'].append('timing_cpu_busy_before_start_gt50pct')
             receipt['topology_before_launch'] = self.topology.verify_topology(self.plan)
             receipt['temperature_before_c'] = self._temperature()
             if receipt['temperature_before_c'] > self.limit:
@@ -539,6 +592,7 @@ class MultiSession:
             self._remaining('child launch')
             with contextlib.ExitStack() as files:
                 out, err = self._stream(stdout, files), self._stream(stderr, files)
+                process_idle = last_idle = self.topology.idle_snapshot(self.siblings)
                 start_ns = time.monotonic_ns()
                 timing_deadline = time.monotonic() + self.timing_limit - self._timed_s
                 if timing_deadline <= time.monotonic():
@@ -552,17 +606,37 @@ class MultiSession:
                 receipt['pid'] = self._child.pid
                 if self._received_signal is not None:
                     raise SessionInterrupted(self._received_signal)
+                try:
+                    # Capture the fd before unblocking a pending signal, just
+                    # as _launching protects the Popen handle handoff.
+                    with _blocked_signals(self.SIGNALS):
+                        opener = getattr(os, 'pidfd_open', None)
+                        if opener is None:
+                            raise OSError('pidfd_open unavailable')
+                        pidfd = opener(self._child.pid, 0)
+                    receipt['exit_monitor']['method'] = 'pidfd'
+                except OSError as exc:
+                    receipt['exit_monitor']['fallback_reason'] = str(exc)
                 self.tele.watch(self._child.pid)
-                while self._child.poll() is None:
+                while True:
+                    if self._child.poll() is not None:
+                        freeze_terminal('observed_exit')
+                        break
                     remaining_timing = timing_deadline - time.monotonic()
                     if remaining_timing <= 0:
                         raise SessionError('timing batch %.3fs deadline exceeded' % self.timing_limit)
-                    time.sleep(min(self.POLL_S, self._remaining('child process'), remaining_timing))
+                    wait = min(self.POLL_S, self._remaining('child process'), remaining_timing)
+                    if pidfd is not None:
+                        select.select([pidfd], [], [], wait)
+                    else:
+                        time.sleep(wait)  # older/denied kernels retain a conservative polling endpoint
+                    if self._child.poll() is not None:
+                        freeze_terminal('observed_exit')
+                        break
                     self._remaining('child process')
                     current_idle = self.topology.idle_snapshot(self.siblings)
-                    delta = self.topology.idle_delta(last_idle, current_idle)
+                    delta = self._activity(last_idle, current_idle, self.siblings)
                     receipt['sibling_monitor']['intervals'].append(delta)
-                    self._idle(last_idle, current_idle, require_observed=False)
                     last_idle = current_idle
                     self.topology.verify_topology(self.plan)
                     self._limits(require_pin=True)
@@ -571,7 +645,6 @@ class MultiSession:
                     samples = self._telemetry_check(checked_samples)
                     checked_samples = len(samples)
                 receipt['rc'] = receipt['returncode'] = self._child.wait()
-                finish_ns = time.monotonic_ns()
                 if self._group_exists(self._child.pid):
                     raise SessionError('child wrapper exited but its process group still has members')
                 self._child = None
@@ -584,6 +657,15 @@ class MultiSession:
             self._broken = True
         finally:
             with _blocked_signals(self.SIGNALS):
+                if pidfd is not None:
+                    try:
+                        os.close(pidfd)
+                        receipt['exit_monitor']['pidfd_closed'] = True
+                    except OSError as exc:
+                        receipt['reasons'].append('pidfd close: %s' % exc)
+                        if failure is None:
+                            failure = exc
+                    pidfd = None
                 if self._child is not None:
                     try:
                         self._stop_child()
@@ -596,21 +678,32 @@ class MultiSession:
                     else:
                         self._child = None
                 if start_ns is not None and finish_ns is None:
-                    finish_ns = time.monotonic_ns()
+                    try:
+                        freeze_terminal('cleanup')
+                    except Exception as exc:
+                        receipt['reasons'].append('terminal monitor snapshot: %s' % exc)
+                        if failure is None:
+                            failure = exc
                 if process_idle is not None and start_ns is not None:
                     try:
-                        final_idle = self.topology.idle_snapshot(self.siblings)
-                        receipt['sibling_monitor']['whole_process'] = self.topology.idle_delta(process_idle, final_idle)
-                        self._idle(process_idle, final_idle)
+                        if terminal_idle is None:
+                            raise SessionError('missing frozen terminal SMT snapshot')
+                        receipt['sibling_monitor']['terminal_interval'] = self._activity(last_idle, terminal_idle, self.siblings)
+                        delta = self._activity(process_idle, terminal_idle, self.siblings)
+                        receipt['sibling_monitor']['whole_process'] = delta
+                        self._sibling_result(delta, receipt)
                     except Exception as exc:
                         receipt['reasons'].append('final idle monitor: %s' % exc)
                         if failure is None:
                             failure = exc
                 if neighbour_before is not None:
                     try:
-                        delta = self.topology.idle_delta(neighbour_before, self.topology.idle_snapshot(self.neighbours))
+                        if terminal_neighbours is None:
+                            raise SessionError('missing frozen terminal L3 snapshot')
+                        delta = self.topology.idle_delta(neighbour_before, terminal_neighbours)
                         receipt['l3_neighbours'] = neighbour_activity(delta, self.housekeeping)
-                        receipt['hygiene_flags'] = [] if delta['all_idle'] else ['l3_neighbours_busy']
+                        if not delta['all_idle']:
+                            receipt['hygiene_flags'].append('l3_neighbours_busy')
                         if self.plan.get('strict_l3_idle') and not delta['all_idle']:
                             raise SessionError('L3 neighbour activity violates strict idle policy')
                     except Exception as exc:

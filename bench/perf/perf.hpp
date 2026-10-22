@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+namespace sbn4 { class team; }
 namespace perf {
 using U=uint64_t;
 enum class Mode {Fresh,Reuse,Cold};
@@ -22,7 +23,7 @@ struct FloatRequest {
     int64_t exponents[3]{},parameter=0,absolute_exponent=0;
 };
 struct Request {
-    std::string id,operation,data_class,mode,oracle="gmp";
+    std::string id,operation,data_class,mode,oracle="residue";
     size_t n=0,nn=0,digits=0,bits=0,budget=0;
     unsigned base=10,workers=1,inputs=1,reuse=1;
     U seed=1,target_ns=1000000,warm_ns=2000000;
@@ -31,7 +32,12 @@ struct Request {
 };
 U now();
 void controller_affinity(); // capture the allowed mask once, then pin the driver
+void adapter_affinity();    // called after the controller is pinned (weak no-op unless the adapter has threads)
+bool adapter_threads();     // true: the adapter brings its own threads; the harness builds no team (weak false)
 int controller_cpu(); // research-only W1 override; default CPU 0
+sbn4::team *process_team(); // prepared once per driver process, outside operation timing
+unsigned process_team_width();
+size_t process_team_storage_bytes(); // the resident quote, including worker stacks
 std::string registry_with_features();
 std::string quote(const std::string&);
 [[noreturn]] void fail(const char*,size_t=0,size_t=0);
