@@ -32,7 +32,8 @@ extern "C" int sbn4_ntt48_knob[16];   // probe overrides when nonzero: 0 tile gr
                                      // skew us + 1, 3 the rows' log length of team plans, 4 T, 5 ranks
                                      // in the rows and tile phases, 6 rows' plane stores to a dummy, 7 the fused
                                      // output into a cache-resident window, 8 cached plane stores (rows,
-                                     // tile), 9 cached output stores
+                                     // tile), 9 cached output stores, 10 cached rows' stores, 11 NT rows'
+                                     // stores
 namespace {
 #define NTT48_STAMP(w, k) (sbn4_ntt48_trace[w][k] = __rdtsc())
 #define NTT48_STAMP_ADD(w, k, v) (sbn4_ntt48_trace[w][k] += (v))
@@ -552,6 +553,15 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
             s.rows[1].shape.a = y;
             s.operands = 2;
         }
+        // The rows' plane stores on a team (probe, bench/runs/2026-10-24_ntt48mt §6): across two CCDs (more than 8
+        // ranks) always NT (cached lines in the writer's L3 cost the other CCD's tile: 1.1-1.3x; NT at 32768-131072
+        // limbs 0.80-0.87); one full CCD (8 ranks) through the cache up to 2 MiB planes (the tile then reads them
+        // from L3: 240387-440872 limbs 0.85-0.96, NT below 1 MiB 1.16-1.23x); 2 and 4 ranks as one thread (from
+        // 1 MiB; cached above it 1.07-1.18x).
+        {
+            const size_t threshold = width > 8 ? 0 : width > 4 ? size_t(2) << 20 : size_t(1) << 20;
+            s.rows[0].context.nts = s.rows[1].context.nts = g.plane_bytes >= threshold;
+        }
         s.strips = g.C / stream_row_grain;
         for (unsigned k = 0; k < PN; ++k) { c.hp[k] = a_planes[k]; c.fp[k] = b_planes[k]; c.op[k] = nullptr; }
         // The fused pass's product planes: primes 0 and 1 into the spares, prime q into prime q-2's consumed y plane.
@@ -569,6 +579,8 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         if (sbn4_ntt48_knob[2]) c.fused_start_skew_us = unsigned(sbn4_ntt48_knob[2] - 1);
         if (sbn4_ntt48_knob[5]) s.core_ranks = std::min<unsigned>(width, unsigned(sbn4_ntt48_knob[5]));
         if (sbn4_ntt48_knob[8]) c.nts = s.rows[0].context.nts = s.rows[1].context.nts = c.tile_nts = 0;   // cached plane stores
+        if (sbn4_ntt48_knob[10]) s.rows[0].context.nts = s.rows[1].context.nts = 0;   // the rows' stores only
+        if (sbn4_ntt48_knob[11]) s.rows[0].context.nts = s.rows[1].context.nts = 1;   // the rows' stores NT at any size
 #endif
         FuseCtx f{};
         f.c = &c; f.EK = &t.emit.EK; f.rp = r; f.tail = tail; f.nts = g.outcap * 8 >= (size_t(1) << 20);
