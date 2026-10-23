@@ -10,6 +10,17 @@
   ],
   "total_s": 1200.0
  },
+ "mul-v4-ntt48-bailey-port-ad": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-bailey-1023ad",
+    "spent_s": 441.59,
+    "t": 1792724026.1694744
+   }
+  ],
+  "total_s": 1800.0
+ },
  "mul-v4-ntt48-cand-port-ab": {
   "runs": [
    {
