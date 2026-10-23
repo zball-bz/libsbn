@@ -115,7 +115,7 @@ void mul_execute(const mul_plan &, const exec &e, core::limb *r, const core::lim
 status mul_routed(const exec &e, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
                   const tuning &tu = default_tuning()) noexcept;
 
-// The L tier alone (NTT48: query within the frame's room, prepare, execute); the tuner times it.
+// The L tier alone (NTT48: query within the frame's room and the team's width, prepare, execute); the tuner times it.
 // Fold-back on the L tier (2026-10-23, offline candidate): P from the NTT48 ring just below the total
 // (ntt48_query_fold, np primes, full length) and the low k = an + bn - c limbs (mullo), folded in place (fold_bnm1).
 // Scratch from e.stack; r of an + bn limbs, disjoint from a and b; square when b == a.

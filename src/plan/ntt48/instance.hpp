@@ -174,8 +174,11 @@ layout work_layout(const ntt48_plan &p, const Plan &g) {
     l.pool = l.plane_pitch * slots;
     if (p.flat) l.per_worker = up(std::max(flat_transform_bytes(g, p.square), size_t(PN) * (OCH / 8 + 3) * 64), 64);
     else l.per_worker = worker_bytes(g, p.fused, xl, p.codec_mode, p.streamed);
+    // A team plan: one span per rank (page-aligned, so no two ranks share a page) and one journal row per item.
+    const size_t width = p.width > 1 ? p.width : 1;
+    if (width > 1) l.per_worker = up(l.per_worker, 4096);
     l.tail = ((g.nl - g.outcap) + 16) * 8;
-    l.journal = p.fused ? g.lbv + 64 : 0;
+    l.journal = p.fused ? width * g.lbv + 64 : 0;
     l.spill = p.fused ? 0 : ((g.ntp + OCH - 1) / OCH) * 64;
     sizer w;
     w.take(l.pool, l.alignment); l.pool_at = w.at - l.pool;
@@ -183,7 +186,7 @@ layout work_layout(const ntt48_plan &p, const Plan &g) {
     w.take(l.tail); l.tail_at = w.at - l.tail;
     w.take(l.journal); l.journal_at = w.at - l.journal;
     w.take(l.spill); l.spill_at = w.at - l.spill;
-    w.take(l.per_worker); l.worker_at = w.at - l.per_worker;
+    w.take(l.per_worker * width, width > 1 ? 4096 : 64); l.worker_at = w.at - l.per_worker * width;
     l.total = w.ok ? up(w.at, 64) : 0;
     return l;
 }
@@ -228,6 +231,57 @@ void stream_rows(void *ptr, uint64_t lo, uint64_t hi, int w, frame *ws) {
     }
 }
 
+// ---- a Bailey product on a team (p.width > 1) ---------------------------------------------
+// One region, three phases split by work items, a barrier after each (2026-10-24; the decomposition of v3's Bailey MT
+// and of y-cruncher's: an item holds all primes of a strip of rows or one prime's columns; no split by primes alone):
+//  rows   the 16-row strips of a, then of b (stream_rows: transpose and forward rows of every prime), one at a time;
+//  tile   per prime, its chunks of tile_grain blocks claimed as they come, then a barrier (the next prime's products
+//         overwrite this prime's y plane);
+//  fused  one row range per rank (irowemit, v3's items); the caller joins the journaled carries after the region.
+// Team plans are streamed and fused (every automatic Bailey geometry has C >= 256 and M2 <= 8192 up to 2^27 limbs).
+struct alignas(64) TeamCounter { std::atomic<uint64_t> v{0}; };
+
+struct TeamRun {
+    team_view view;
+    uint8_t *spans;
+    size_t span;
+    StreamRows rows[2];
+    unsigned operands;
+    size_t strips;
+    Ctx *c;
+    void (*tile)(void *, uint64_t, uint64_t, int, scratch *);
+    size_t nbi;
+    uint64_t tile_grain;
+    FuseCtx *f;
+    TeamCounter next[PN + 1];
+};
+
+inline uint64_t claim(TeamCounter &n, uint64_t grain) { return n.v.fetch_add(grain, std::memory_order_relaxed); }
+
+void team_rank(void *ptr, unsigned w, unsigned) {
+    TeamRun &s = *static_cast<TeamRun *>(ptr);
+    frame f(s.spans + size_t(w) * s.span, s.span);
+    const uint64_t strips = s.strips * s.operands;
+    for (uint64_t i = claim(s.next[0], 1); i < strips; i = claim(s.next[0], 1)) {
+        frame_scope m(f);
+        const size_t row = (i % s.strips) * stream_row_grain;
+        stream_rows(&s.rows[i / s.strips], row, row + stream_row_grain, int(w), &f);
+    }
+    team_barrier(s.view, w);
+    for (unsigned q = 0; q < PN; ++q) {
+        const uint64_t lo = q * s.nbi, hi = lo + s.nbi;
+        for (uint64_t i = lo + claim(s.next[1 + q], s.tile_grain); i < hi; i = lo + claim(s.next[1 + q], s.tile_grain)) {
+            frame_scope m(f);
+            s.tile(s.c, i, std::min(hi, i + s.tile_grain), int(w), &f);
+        }
+        team_barrier(s.view, w);
+    }
+    if (w < unsigned(s.f->W)) {
+        frame_scope m(f);
+        irowemit_fn<8>(s.f, w, w + 1, int(w), &f);
+    }
+}
+
 }  // namespace
 
 // ---- query --------------------------------------------------------------------------------
@@ -236,7 +290,7 @@ void stream_rows(void *ptr, uint64_t lo, uint64_t hi, int w, frame *ws) {
 // forced: -1 the rule's default (Flat while each operand is at most 2^19 limbs), 0 Bailey,
 // 1 Flat (offline candidate measurement, contract 05); 64 + l: the Flat ring of 2^l slots (fold-back,
 // ntt48_query_fold): P mod (2^(64c) - 1), c = 2^l T / 8 limbs, an, bn <= c, full length.
-bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, int forced) {
+bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, int forced, unsigned width) {
     std::memset(&p, 0, sizeof p);
     if (square) bn = an;
     p.an = an; p.bn = bn; p.np = uint8_t(PN); p.square = square;
@@ -275,6 +329,8 @@ bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, in
             if (transpose <= g.outcap * 8) p.borrow_output = 1;
         }
     }
+    // A team runs streamed fused Bailey plans (row strips, fused row ranges); Flat and the others run on the caller.
+    p.width = !p.flat && p.streamed && p.fused && width > 1 ? uint8_t(std::min(width, plan::ntt48_max_width)) : 1;
     const layout l = work_layout(p, g);
     p.work_bytes = l.total;
     p.work_alignment = l.alignment;
@@ -333,7 +389,8 @@ const void *prepare(const ntt48_plan &p, frame &storage) {
 }
 
 // ---- execute ------------------------------------------------------------------------------
-void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core::limb *a, const core::limb *b, void *work) {
+void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core::limb *a, const core::limb *b, void *work,
+             team_view team) {
     Plan g{};
     SBN4_INVARIANT(geometry(p, g), "ntt48 plan geometry replay");
     const auto &t = *static_cast<const Tables *>(tables);
@@ -397,6 +454,43 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
     c.hbs = g.bstride; c.obs = g.bstride_o; c.rpf = 4; c.ipf = 2; c.tpf = 2;
     c.nts = g.plane_bytes >= (size_t(1) << 20); c.prm = p.fused; c.rms = padded_row_stride(g.lbw * SLOT, 1);
     for (unsigned term = 0; term < 2; ++term) { c.leaf_k[term] = t.k[term]; c.leaf_rec[term] = t.kr[term]; }
+
+    // On a team: the plan's width, or fewer ranks when the view is narrower (the layout serves any count up to it).
+    const unsigned width = std::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1);
+    if (width > 1) {
+        TeamRun s{};
+        s.view = team_part(team, 0, width);
+        s.spans = base + l.worker_at;
+        s.span = l.per_worker;
+        c.dsc = t.scale_a; c.reversed = 0; c.Zv = g.Zv;
+        for (unsigned k = 0; k < PN; ++k) c.fp[k] = a_planes[k];
+        s.rows[0] = StreamRows{c, transpose_shape(g, p.an)};
+        s.rows[0].shape.a = a;
+        s.operands = 1;
+        if (!p.square) {
+            c.dsc = nullptr;
+            for (unsigned k = 0; k < PN; ++k) c.fp[k] = b_planes[k];
+            s.rows[1] = StreamRows{c, transpose_shape(g, bn)};
+            s.rows[1].shape.a = y;
+            s.operands = 2;
+        }
+        s.strips = g.C / stream_row_grain;
+        for (unsigned k = 0; k < PN; ++k) { c.hp[k] = a_planes[k]; c.fp[k] = b_planes[k]; c.op[k] = nullptr; }
+        // The fused pass's product planes: prime 0's into the spare, prime q's into prime q-1's consumed y plane.
+        for (unsigned k = 0; k < PN; ++k) c.op[k] = k ? b_planes[k - 1] : spares[0];
+        s.c = &c;
+        s.tile = p.square ? (t.scaled ? block_fn4<8, 0, 0, 1, true> : block_fn4<8, 0, 0, 1, false>)
+                          : (t.scaled ? block_fn4<8, 0, 0, 0, true> : block_fn4<8, 0, 0, 0, false>);
+        s.nbi = (g.nblk + 7) & ~size_t(7);   // block_fn4's item space per prime with row-major product planes
+        s.tile_grain = 8;
+        FuseCtx f{};
+        f.c = &c; f.EK = &t.emit.EK; f.rp = r; f.tail = tail; f.nts = g.outcap * 8 >= (size_t(1) << 20);
+        f.W = int(width); f.prefix = 0; f.jrn = journal;
+        s.f = &f;
+        team_run(s.view, team_rank, &s);
+        fuse_join(f, g);
+        return;
+    }
 
     // Forward rows of each operand (v3 product_rows / forward_rows at one worker).
     uint8_t *transpose = p.borrow_output ? reinterpret_cast<uint8_t *>(r) : base + l.transpose_at;

@@ -173,6 +173,7 @@ struct Product : Case {
     struct candidate {
         Product *self;
         sbn4::plan::ntt48_plan plan;
+        unsigned width;   // the team ranks of a Bailey candidate (v4.ntt48.np<k>.bailey.w<W>), else 1
     };
     candidate candidates[16]{};
     unsigned candidate_count = 0;
@@ -485,10 +486,15 @@ struct Product : Case {
     // prepare its tables, execute (offline rule measurement, contract 05).
     void candidate_call(const candidate &c, ProductValue &v) {
         sbn4::plan::ntt48_plan p;
-        sbn4::plan::ntt48_query_candidate(an, bn, square, c.plan.np, c.plan.flat, p);
+        sbn4::plan::ntt48_query_candidate(an, bn, square, c.plan.np, c.plan.flat, p, c.width);
+        const sbn4::team_view team{c.width > 1 ? process_team() : nullptr, 0, c.width};
+        if (c.width > 1) {
+            if (!team.t || sbn4::team_width(team.t) < c.width) fail("ntt48 team not prepared for requested width",c.width,sbn4::team_width(team.t));
+            sbn4::team_wake(team);   // as the service: parked workers come up while the tables are made
+        }
         sbn4::frame f(ntt_tables.data, ntt_tables.bytes);
         const void *h = sbn4::plan::ntt48_prepare(p, f);
-        sbn4::plan::ntt48_execute(p, h, v.out.words(), v.a.words(), square ? nullptr : v.b.words(), ntt_work);
+        sbn4::plan::ntt48_execute(p, h, v.out.words(), v.a.words(), square ? nullptr : v.b.words(), ntt_work, team);
     }
     void fold_call(const fold_candidate &f, ProductValue &v) {
         sbn4::plan::mul_ntt48_fold(reg.exec(), v.out.words(), v.a.words(), an, square ? v.a.words() : v.b.words(), bn,
@@ -533,9 +539,10 @@ struct Product : Case {
                 PlanCandidate c;
                 c.self = this;
                 const bool syntax = decimal_unsigned(sel.name.substr(22),c.width);
-                if (!syntax || (c.width != 2 && c.width != 4 && c.width != 8) || c.width > r.workers) {
+                if (!syntax || (c.width != 2 && c.width != 4 && c.width != 8 && c.width != 16 && c.width != 32) ||
+                    c.width > r.workers) {
                     a.status = "unsupported";
-                    a.reason = "plan_team requires width 2/4/8 within request capacity";
+                    a.reason = "plan_team requires width 2/4/8/16/32 within request capacity";
                 } else {
                     // The library's own query (outside timing; the timed call queries again): the width its
                     // rule takes, the route and shape (a team substitute included) and the frame quote.
@@ -697,16 +704,24 @@ struct Product : Case {
                                  ",\"ring\":" + std::to_string(sbn4::plan::ntt48_ring_limbs(p)) + "}";
                 }
             } else if (sel.name.rfind("v4.ntt48.np", 0) == 0) {
-                // v4.ntt48.np<k>.flat | v4.ntt48.np<k>.bailey
+                // v4.ntt48.np<k>.flat | v4.ntt48.np<k>.bailey | v4.ntt48.np<k>.bailey.w<W> (Bailey on W team ranks)
                 const unsigned np = unsigned(std::atoi(sel.name.c_str() + 11));
                 const bool flat = sel.name.find(".flat") != std::string::npos;
+                const size_t wat = sel.name.find(".bailey.w");
+                unsigned width = 1;
+                const bool width_syntax = wat == std::string::npos || decimal_unsigned(sel.name.substr(wat + 9), width);
                 auto &c = candidates[candidate_count++];
                 c.self = this;
+                c.width = width;
                 j.batch = candidate_batch;
                 j.context = &c;
-                if (!sbn4::plan::ntt48_query_candidate(an, bn, square, np, flat, c.plan).ok()) {
+                if (!width_syntax || width < 1 || width > r.workers) {
                     a.status = "unsupported";
-                    a.reason = "candidate geometry not available at this size";
+                    a.reason = "Bailey team width within request capacity";
+                } else if (!sbn4::plan::ntt48_query_candidate(an, bn, square, np, flat, c.plan, width).ok() ||
+                           (width > 1 && c.plan.width != width)) {
+                    a.status = "unsupported";
+                    a.reason = "candidate geometry not available at this size (or not a team plan)";
                 } else {
                     a.recipe = 4;
                     a.storage = c.plan.work_bytes + c.plan.table_bytes;
@@ -715,7 +730,8 @@ struct Product : Case {
                     ntt_alignment = std::max<size_t>(ntt_alignment, c.plan.work_alignment);
                     a.geometry = "{\"tier\":\"L\",\"np\":" + std::to_string(c.plan.np) + ",\"T\":" + std::to_string(c.plan.trunk_bits) +
                                  ",\"flat\":" + std::to_string(c.plan.flat) + ",\"fused\":" + std::to_string(c.plan.fused) +
-                                 ",\"C\":" + std::to_string(1u << c.plan.column_log) + ",\"M2\":" + std::to_string(1u << c.plan.row_log) + "}";
+                                 ",\"C\":" + std::to_string(1u << c.plan.column_log) + ",\"M2\":" + std::to_string(1u << c.plan.row_log) +
+                                 ",\"width\":" + std::to_string(c.plan.width) + "}";
                 }
             } else if (sel.name == "v3.u52") {
                 j.batch = batch<Impl::v3_u52>;

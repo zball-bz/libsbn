@@ -4,12 +4,15 @@
 // quoted, each ending at a guard page); prepare and execute allocate nothing; the query is pure
 // (byte-identical plans, also from another thread); the budget ladder returns the first
 // candidate that fits, or insufficient with the smallest need; impossible sizes return
-// unsupported instead of aborting; execute's stack stays within the declared bound.
+// unsupported instead of aborting; execute's stack stays within the declared bound. Bailey on a team
+// (2026-10-24): products of forced candidates on teams of 2, 3 and 4 ranks, correct and allocation-free; the
+// rule's plans take the thread limit where they are Bailey.
 #include "plan/ntt48.hpp"
 #include "support/gate.hpp"
 #include "support/guard.hpp"
 #include "support/oracle.hpp"
 #include <cstring>
+#include <sched.h>
 #include <thread>
 #include <vector>
 
@@ -20,11 +23,24 @@ gate::rng R(0x5eed0048);
 uint64_t prime_state = 48;
 unsigned bailey_np = 0;             // a forced Bailey candidate (squares go through the square tile's leaf)
 unsigned flat_np = 0;               // a forced Flat candidate
+sbn4::team *team_now = nullptr;     // the team products run on (width_now ranks), or none
+unsigned width_now = 1;
 
 sbn4::status query(size_t an, size_t bn, bool square, sbn4::plan::ntt48_plan &p) {
-    if (bailey_np) return sbn4::plan::ntt48_query_candidate(an, bn, square, bailey_np, false, p);
+    if (bailey_np) return sbn4::plan::ntt48_query_candidate(an, bn, square, bailey_np, false, p, width_now);
     if (flat_np) return sbn4::plan::ntt48_query_candidate(an, bn, square, flat_np, true, p);
-    return sbn4::plan::ntt48_query(an, bn, square, {}, p);
+    sbn4::plan::ntt48_limits l;
+    l.threads = width_now;
+    return sbn4::plan::ntt48_query(an, bn, square, l, p);
+}
+
+std::vector<int> allowed_cpus() {
+    cpu_set_t s;
+    std::vector<int> out;
+    if (sched_getaffinity(0, sizeof s, &s) == 0)
+        for (int c = 0; c < CPU_SETSIZE; ++c)
+            if (CPU_ISSET(c, &s)) out.push_back(c);
+    return out;
 }
 
 void fill(limb *p, size_t n, unsigned pattern) {
@@ -86,14 +102,16 @@ bool product(size_t an, size_t bn, bool square, unsigned pattern, size_t *stack 
         *stack = gate::on_guarded_stack(1 << 20, [&] { sbn4::plan::ntt48_execute(p, handle, r, a.data(), b.data(), wbase); }) - base;
     } else {
         allocation_watch_start();
-        sbn4::plan::ntt48_execute(p, handle, r, a.data(), square ? nullptr : b.data(), wbase);
+        sbn4::plan::ntt48_execute(p, handle, r, a.data(), square ? nullptr : b.data(), wbase,
+                                  sbn4::team_view{team_now, 0, width_now});
         CHECK(allocation_watch_stop() == 0);
     }
     const limb *bp = square ? a.data() : b.data();
     const bool ok = oracle::product_matches(a.data(), an, bp, bn, r, an + bn, 2, prime_state);
-    CHECK_MSG(ok, "%s %zu x %zu pattern %u: np %u T %u flat %u fused %u C 2^%u M2 2^%u streamed %u borrow %u",
+    CHECK_MSG(ok, "%s %zu x %zu pattern %u: np %u T %u flat %u fused %u C 2^%u M2 2^%u streamed %u borrow %u width %u",
               square ? "sqr" : "mul", an, bn, pattern, p.np, p.trunk_bits, p.flat, p.fused, p.column_log, p.row_log,
-              p.streamed, p.borrow_output);
+              p.streamed, p.borrow_output, p.width);
+    CHECK(p.width == (!p.flat && width_now > 1 ? width_now : 1));
     CHECK(a == keep_a && b == keep_b && tables.intact());
     return ok;
 }
@@ -160,6 +178,49 @@ int main() {
             ran += product(1500000, 1400000, false, 17 + np);
         }
     flat_np = 0;
+    // Bailey on teams of 2, 3 and 4 ranks (the CPUs this gate may use): row strips, tile chunks, fused row ranges.
+    {
+        const std::vector<int> cpus = allowed_cpus();
+        cpu_set_t self;
+        CPU_ZERO(&self);
+        CPU_SET(cpus[0], &self);
+        sched_setaffinity(0, sizeof self, &self);
+        unsigned on_team = 0;
+        for (unsigned w = 2; w <= 4 && w <= cpus.size(); ++w) {
+            sbn4::team_options o;
+            o.cpus = cpus.data();
+            o.width = w;
+            std::vector<uint8_t> store(sbn4::team_storage_bytes(o));
+            sbn4::team *t = nullptr;
+            CHECK(sbn4::team_prepare(&t, o, store.data(), store.size()).ok());
+            team_now = t;
+            width_now = w;
+            const uint64_t before = sbn4::team_regions(t);
+            for (unsigned np : {6u, 8u, 10u}) {
+                bailey_np = np;
+                ran += product(300000, 300000, false, 21 + np + w);
+                ran += product(300000, 300000, true, 23 + np + w);
+                ran += product(300000, 120001, false, 25 + np + w);
+                ran += product(40000, 40000, false, 27 + np + w);   // C / 16 row strips fewer than ranks
+            }
+            bailey_np = 0;
+            {   // the rule's first Bailey run (from 2^23 total limbs) takes the thread limit; its Flat below does not
+                sbn4::plan::ntt48_plan p;
+                sbn4::plan::ntt48_limits l;
+                l.threads = w;
+                CHECK(sbn4::plan::ntt48_query(size_t(1) << 22, size_t(1) << 22, false, l, p).ok() && !p.flat && p.width == w);
+                CHECK(sbn4::plan::ntt48_query(1500000, 1500000, false, l, p).ok() && p.flat && p.width == 1);
+            }
+            on_team += unsigned(sbn4::team_regions(t) - before);
+            sbn4::team_destroy(t);
+            team_now = nullptr;
+            width_now = 1;
+        }
+        CPU_ZERO(&self);
+        for (int c : cpus) CPU_SET(c, &self);
+        sched_setaffinity(0, sizeof self, &self);
+        std::printf("ntt48_gate: %u team regions (widths 2..%zu)\n", on_team, cpus.size() < 4 ? cpus.size() : size_t(4));
+    }
     ladder();
     if (!gate::asan)
         for (size_t n : {16384, 65536, 300000, 700001}) {

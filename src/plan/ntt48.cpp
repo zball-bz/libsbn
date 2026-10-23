@@ -19,10 +19,10 @@ namespace sbn4::plan {
 namespace {
 
 struct instance {
-    bool (*query)(size_t, size_t, bool, ntt48_plan &, uint32_t *, int);
+    bool (*query)(size_t, size_t, bool, ntt48_plan &, uint32_t *, int, unsigned);
     double (*volume)(const ntt48_plan &);
     const void *(*prepare)(const ntt48_plan &, frame &);
-    void (*execute)(const ntt48_plan &, const void *, core::limb *, const core::limb *, const core::limb *, void *);
+    void (*execute)(const ntt48_plan &, const void *, core::limb *, const core::limb *, const core::limb *, void *, team_view);
 };
 #define SBN4_NTT48_ENTRY(N) {ntt48::p48_np##N::query, ntt48::p48_np##N::volume, ntt48::p48_np##N::prepare, ntt48::p48_np##N::execute}
 constexpr instance instances[] = {SBN4_NTT48_ENTRY(4), SBN4_NTT48_ENTRY(5), SBN4_NTT48_ENTRY(6), SBN4_NTT48_ENTRY(7),
@@ -54,14 +54,14 @@ status ntt48_query(size_t an, size_t bn, bool square, const ntt48_limits &limits
             else hi = mid - 1;
         }
         const auto &w = gen::ntt48_rule[lo];
-        if (of(w.np).query(an, bn, square, ranked[0], &limit, w.flat ? 1 : 0)) {
+        if (of(w.np).query(an, bn, square, ranked[0], &limit, w.flat ? 1 : 0, limits.threads)) {
             score[0] = -1;
             count = 1;
         }
     }
     for (unsigned np = 4; np <= 8; ++np) {
         ntt48_plan p;
-        if (!of(np).query(an, bn, square, p, &limit, -1)) continue;
+        if (!of(np).query(an, bn, square, p, &limit, -1, limits.threads)) continue;
         if (count && score[0] < 0 && p.np == ranked[0].np && p.flat == ranked[0].flat) continue;
         const double v = of(np).volume(p);
         unsigned at = count++;
@@ -94,9 +94,10 @@ status ntt48_query(size_t an, size_t bn, bool square, const ntt48_limits &limits
     return s;
 }
 
-status ntt48_query_candidate(size_t an, size_t bn, bool square, unsigned np, bool flat, ntt48_plan &out) noexcept {
+status ntt48_query_candidate(size_t an, size_t bn, bool square, unsigned np, bool flat, ntt48_plan &out,
+                             unsigned width) noexcept {
     uint32_t limit = 0;
-    if (np < 4 || np > 10 || !of(np).query(an, bn, square, out, &limit, flat ? 1 : 0)) {
+    if (np < 4 || np > 10 || !of(np).query(an, bn, square, out, &limit, flat ? 1 : 0, width)) {
         status s;
         s.c = code::unsupported;
         s.about = subject::size_limit;
@@ -112,7 +113,7 @@ status ntt48_query_fold(size_t an, size_t bn, bool square, unsigned np, ntt48_pl
         const size_t t = an + (square ? an : bn), longer = std::max(an, square ? an : bn);
         for (int l = 26; l >= 4; --l) {
             ntt48_plan p;
-            if (!of(np).query(an, bn, square, p, &limit, 64 + l)) {
+            if (!of(np).query(an, bn, square, p, &limit, 64 + l, 1)) {
                 // T <= 232 bits: c <= 29 * 2^l; below the longer operand no smaller ring fits either
                 if (limit == ntt48_limit_crt || (size_t(29) << l) < longer) break;
                 continue;   // too large a ring (beyond the Flat length): the next
@@ -134,9 +135,9 @@ status ntt48_query_fold(size_t an, size_t bn, bool square, unsigned np, ntt48_pl
 const void *ntt48_prepare(const ntt48_plan &p, frame &tables) noexcept { return of(p.np).prepare(p, tables); }
 
 void ntt48_execute(const ntt48_plan &p, const void *tables, core::limb *r, const core::limb *a, const core::limb *b,
-                   void *work) noexcept {
+                   void *work, team_view team) noexcept {
     SBN4_REQUIRE((uintptr_t(r) & 63) == 0, "ntt48 output 64-byte aligned");
-    of(p.np).execute(p, tables, r, a, b, work);
+    of(p.np).execute(p, tables, r, a, b, work, team);
 }
 
 }  // namespace sbn4::plan
