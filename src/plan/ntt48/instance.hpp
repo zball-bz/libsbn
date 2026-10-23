@@ -22,9 +22,9 @@ namespace {
 
 constexpr unsigned PN = NP;
 constexpr size_t huge_alignment = size_t(2) << 20;
-// Minimal rows owning complete 64-byte lines in each blocked plane.
-constexpr unsigned stream_row_grain = 64 / std::gcd(64u, unsigned(TB) * unsigned(SLOT));
-static_assert((stream_row_grain * unsigned(TB) * unsigned(SLOT)) % 64 == 0);
+// Row strip for tiled transpose + forward rows: 2 * UR (16) rows own whole UR groups and whole 64B plane lines.
+constexpr unsigned stream_row_grain = 2 * unsigned(UR);
+static_assert(stream_row_grain % unsigned(UR) == 0 && (stream_row_grain * unsigned(TB) * unsigned(SLOT)) % 64 == 0);
 
 size_t up(size_t n, size_t a) { return (n + a - 1) / a * a; }
 
@@ -265,15 +265,14 @@ bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, in
     p.crt_mode = PN == 4 ? 1 : 2;
     p.fused = !p.flat && g.M2 <= 8192 && g.C >= fuse_row_grain(g.T);
     if (!p.flat) {
-        // Borrow the output span for the transposed operand when it fits (v3 borrow_output=1);
-        // otherwise stream rows when that needs less memory (v3's exact storage inequality).
-        const XposeCtx xa = transpose_shape(g, g.an), xb = transpose_shape(g, g.yn);
-        const size_t transpose = g.C * std::max(xa.xrs, xb.xrs) + 4096;
-        if (transpose <= g.outcap * 8) p.borrow_output = 1;
+        // Tile xpose_fn + rows_fn in L2-sized strips of stream_row_grain (16) rows whenever C is a multiple: the
+        // transposed operand no longer makes a DRAM round trip (A/B 2026-10-23, bench/runs/2026-10-23_ntt48audit:
+        // forced Bailey 3M-8.4M mul 0.960, sqr 0.969; strips of 8 and 32 rows the same). Patch by Antigravity.
+        if (g.C % stream_row_grain == 0) p.streamed = 1;
         else {
-            const XposeCtx &xl = xa.xrs >= xb.xrs ? xa : xb;
-            const size_t local = worker_bytes(g, p.fused, xl, p.codec_mode, true);
-            if (local < worker_bytes(g, p.fused, xl, p.codec_mode, false) + transpose) p.streamed = 1;
+            const XposeCtx xa = transpose_shape(g, g.an), xb = transpose_shape(g, g.yn);
+            const size_t transpose = g.C * std::max(xa.xrs, xb.xrs) + 4096;
+            if (transpose <= g.outcap * 8) p.borrow_output = 1;
         }
     }
     const layout l = work_layout(p, g);

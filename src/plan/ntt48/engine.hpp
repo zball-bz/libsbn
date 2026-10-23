@@ -149,7 +149,7 @@ static void xpose_fn(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
             }
         }
     }
-    _mm_sfence();
+    if(!x.cached_store) _mm_sfence();
 
 }
 /* The rows pass's prepared decode (transposed operand, wide codec) with every constant in a register, as
