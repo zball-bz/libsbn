@@ -41,6 +41,7 @@ struct FlatCtx {
     uint8_t *output[NP]{};
     bool output_work=false; // each output plane has an unpacked M2+16 backing span
     bool decoded=false;             // flat_decode_all ran: output[q] holds a's residues at slot 0, b's at bslot
+    bool packa=false;               // A's spectrum packed into its output plane (one transform buffer) at any size
     size_t bslot=0;
     const uint64_t *k[2]{},*rec[2]{};
     PassCounts *counts=nullptr;
@@ -310,7 +311,7 @@ void flat_product_packed_a(FlatCtx &c,uint64_t lo,uint64_t hi,int worker,frame *
 template<unsigned Kind,bool Scaled>
 void flat_product_fn(void *arg,uint64_t lo,uint64_t hi,int w,frame *space){
     auto &c=*static_cast<FlatCtx *>(arg);const auto &g=*c.pl;const bool cached0=c.cached[0][0]!=nullptr;
-    if constexpr(CR_FLAT_PACKA && Kind==0)if(!cached0 && flat_packa_active(g)){flat_product_packed_a<Scaled>(c,lo,hi,w,space);return;}
+    if constexpr(CR_FLAT_PACKA && Kind==0)if(!cached0 && (c.packa || flat_packa_active(g))){flat_product_packed_a<Scaled>(c,lo,hi,w,space);return;}
     V *a=cached0?nullptr:space->template take<V>(g.M2+16);
     V *temporary_y=(Kind==1 && !cached0)?a:c.output_work?nullptr:space->template take<V>(g.M2+16);
     V *a1=nullptr,*y1=nullptr;
