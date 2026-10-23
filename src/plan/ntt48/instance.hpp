@@ -33,7 +33,7 @@ extern "C" int sbn4_ntt48_knob[16];   // probe overrides when nonzero: 0 tile gr
                                      // in the rows and tile phases, 6 rows' plane stores to a dummy, 7 the fused
                                      // output into a cache-resident window, 8 cached plane stores (rows,
                                      // tile), 9 cached output stores, 10 cached rows' stores, 11 NT rows'
-                                     // stores
+                                     // stores, 13 the intra-prime Flat split's R
 namespace {
 #define NTT48_STAMP(w, k) (sbn4_ntt48_trace[w][k] = __rdtsc())
 #define NTT48_STAMP_ADD(w, k, v) (sbn4_ntt48_trace[w][k] += (v))
@@ -177,6 +177,7 @@ bool geometry(const ntt48_plan &p, Plan &g) {
 struct layout {
     size_t plane_pitch, pool, transpose, tail, journal, spill, per_worker, prime_batch;
     size_t pool_at, transpose_at, tail_at, journal_at, spill_at, worker_at, total, alignment;
+    size_t split = 0, split_at = 0;
 };
 
 layout work_layout(const ntt48_plan &p, const Plan &g) {
@@ -200,6 +201,10 @@ layout work_layout(const ntt48_plan &p, const Plan &g) {
     // A team plan: one span per rank (page-aligned, so no two ranks share a page) and one journal row per item.
     const size_t width = p.width > 1 ? p.width : 1;
     if (width > 1) l.per_worker = up(l.per_worker, 4096);
+#ifdef SBN4_NTT48_TEAM_TRACE
+    // Probe: the intra-prime Flat split's shared arrays (A and B, two prime parities).
+    l.split = p.flat && width > 1 ? 4 * (g.M2 + 16) * 64 : 0;
+#endif
     l.tail = ((g.nl - g.outcap) + 16) * 8;
     l.journal = p.fused ? width * (width > 1 ? fuse_items_per_rank_max : 1) * g.lbv + 64 : 0;
     l.spill = p.fused ? 0 : ((g.ntp + OCH - 1) / OCH) * 64;
@@ -210,6 +215,7 @@ layout work_layout(const ntt48_plan &p, const Plan &g) {
     w.take(l.journal); l.journal_at = w.at - l.journal;
     w.take(l.spill); l.spill_at = w.at - l.spill;
     w.take(l.per_worker * width, width > 1 ? 4096 : 64); l.worker_at = w.at - l.per_worker * width;
+    if (l.split) { w.take(l.split, 4096); l.split_at = w.at - l.split; }
     l.total = w.ok ? up(w.at, 64) : 0;
     return l;
 }
@@ -378,6 +384,108 @@ void flat_team_rank(void *ptr, unsigned w, unsigned) {
     NTT48_STAMP(w, 5);
 }
 
+#ifdef SBN4_NTT48_TEAM_TRACE
+// ---- probe (knob 13 = R): Flat split inside each prime across the team (owner 2026-10-24 "Both") ----------------
+// Per prime the four-step of Flat's own transform: node (M2, 0) = R columns of the top log2 R levels (tft_r / itft_r
+// on a gathered column of R vectors: node j's children 2j and 2j+1, twiddle e[j], so the column problem is the top of
+// the global tree) and R sub-blocks, nodes (e, t), e = M2 / R. Truncation at whole sub-blocks: tneed = ceil(lbw / e)
+// (the inverse's zero tail then holds column-wise). Per prime: column pass (A and B decoded per vector, barrier),
+// sub-blocks claimed (forward A, B, leaf products, inverse), barrier, inverse column pass into the plane; arrays
+// double-buffered by prime parity. Then the emit chunks.
+struct FlatSplitRun {
+    team_view view;
+    uint8_t *spans;
+    size_t span;
+    unsigned width;
+    const Plan *g;
+    const Primes *primes;
+    const FlatConstants *fc;
+    const uint64_t *k0, *kr0;
+    bool scaled, square;
+    const core::limb *a, *b;
+    size_t an, bn, nva, nvb;
+    V *X[2][2];
+    uint8_t *plane[PN];
+    size_t R, e, tneed;
+    EmitCtx *em;
+    uint64_t tasks;
+    TeamCounter next[PN + 1];
+};
+inline V split_decode(const Dec &d, const uint64_t *src, size_t limbs, int T, size_t v, unsigned q) {
+    const size_t reads = T > 192 ? 32 : T > 128 ? 24 : 16, offset = (v * size_t(T)) / 8;
+    alignas(64) uint64_t padded[40];
+    const uint64_t *in;
+    if (offset + reads <= limbs) in = src + offset;
+    else {
+        memset(padded, 0, sizeof padded);
+        if (offset < limbs) memcpy(padded, src + offset, (limbs - offset) * 8);
+        in = padded;
+    }
+    return dec1q(d, in, int(q), int((v * size_t(T) % 8) / 4));
+}
+void flat_split_rank(void *ptr, unsigned w, unsigned W) {
+    FlatSplitRun &s = *static_cast<FlatSplitRun *>(ptr);
+    const Plan &g = *s.g;
+    frame f(s.spans + size_t(w) * s.span, s.span);
+    V *col = f.template take<V>(64);
+    const size_t c0 = s.e * w / W, c1 = s.e * (w + 1) / W;
+    const Pk52 pack = pk52_mk();
+    const V zero = _mm512_setzero_si512();
+    for (unsigned q = 0; q < PN; ++q) {
+        const Prime &P = s.primes->P[q];
+        const PrimeV &pv = s.primes->V[q];
+        V *XA = s.X[q & 1][0], *XB = s.square ? XA : s.X[q & 1][1];
+        // column pass: decode the column's R vectors, the top levels, the needed sub-blocks' entries out
+        for (size_t i = c0; i < c1; ++i)
+            for (unsigned op = 0; op < (s.square ? 1u : 2u); ++op) {
+                const core::limb *src = op ? s.b : s.a;
+                const size_t limbs = op ? s.bn : s.an, nv = op ? s.nvb : s.nva;
+                const Dec &d = op ? s.fc->b : s.fc->a;
+                for (size_t t = 0; t < s.R; ++t) {
+                    const size_t v = i + t * s.e;
+                    col[t] = v < nv ? split_decode(d, src, limbs, g.T, v, q) : zero;
+                }
+                tft<0, 1>(col, s.R, 0, s.tneed, P, pv);
+                V *X = op ? XB : XA;
+                for (size_t t = 0; t < s.tneed; ++t) X[t * s.e + i] = col[t];
+            }
+        team_barrier(s.view, w);
+        // sub-blocks: forward, leaf products, inverse
+        const V kc = s.scaled ? vset(s.k0[q]) : V{}, kr = s.scaled ? vset(s.kr0[q]) : V{};
+        for (uint64_t t = claim(s.next[q], 1); t < s.tneed; t = claim(s.next[q], 1)) {
+            V *xa = XA + t * s.e, *xb = XB + t * s.e;
+            full<false, false, 1>((uint64_t *)xa, s.e, t, P, pv, nullptr);
+            if (!s.square) full<false, false, 1>((uint64_t *)xb, s.e, t, P, pv, nullptr);
+            for (size_t v = 0; v < s.e; v += 8) {
+                const size_t gv = t * s.e + v;
+                const V roots = tower8<false>(P, gv);
+                if (s.square) { if (s.scaled) sq8x8<true>(xa + v, roots, pv, kc, kr); else sq8x8<false>(xa + v, roots, pv, kc, kr); }
+                else if (s.scaled) conv8x8<true>(xb + v, xa + v, roots, pv, kc, kr);
+                else conv8x8<false>(xb + v, xa + v, roots, pv, kc, kr);
+            }
+            if (g.full) full<true, true, 1>((uint64_t *)xb, s.e, t, P, pv, nullptr);
+            else cfinv<0, 1, 1>(xb, s.e, t, P, pv.p, pv.p2, pv.pn);
+        }
+        team_barrier(s.view, w);
+        // inverse column pass into the plane
+        for (size_t i = c0; i < c1; ++i) {
+            for (size_t t = 0; t < s.tneed; ++t) col[t] = XB[t * s.e + i];
+            if (g.full) full<true, true, 1>((uint64_t *)col, s.R, 0, P, pv, nullptr);
+            else itft<0, 1, 1, true>(col, s.R, 0, s.tneed, P, pv);
+            for (size_t t = 0; t < s.tneed; ++t) {
+                const size_t v = t * s.e + i;
+                if (v < g.lbw) st52(s.plane[q] + v * SLOT, v < g.lbv ? col[t] : zero, pack, pv);
+            }
+        }
+    }
+    team_barrier(s.view, w);
+    for (uint64_t i = claim(s.next[PN], 1); i < s.tasks; i = claim(s.next[PN], 1)) {
+        frame_scope m(f);
+        emit_fn<8>(s.em, int(i), int(w), &f);
+    }
+}
+#endif
+
 }  // namespace
 
 // ---- query --------------------------------------------------------------------------------
@@ -544,6 +652,29 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
             for (unsigned k = 0; k < PN; ++k) e.plane[k] = b_planes[k];
             EmitMap map;
             e.map = &map;
+#ifdef SBN4_NTT48_TEAM_TRACE
+            if (const unsigned R = unsigned(sbn4_ntt48_knob[13]); R >= 2 && l.split && g.M2 >= 16 * size_t(R)) {
+                FlatSplitRun z{};
+                z.view = team_part(team, 0, fw);
+                z.spans = base + l.worker_at;
+                z.span = l.per_worker;
+                z.width = fw;
+                z.g = &g; z.primes = t.primes; z.fc = t.flat; z.k0 = t.k[0]; z.kr0 = t.kr[0]; z.scaled = t.scaled;
+                z.square = p.square; z.a = a; z.b = y; z.an = p.an; z.bn = bn;
+                z.nva = flat_input_vectors(p.an, g.T); z.nvb = flat_input_vectors(bn, g.T);
+                auto *xs = reinterpret_cast<V *>(base + l.split_at);
+                for (unsigned k = 0; k < 4; ++k) z.X[k >> 1][k & 1] = xs + k * (g.M2 + 16);
+                for (unsigned k = 0; k < PN; ++k) z.plane[k] = b_planes[k];
+                z.R = R; z.e = g.M2 / R; z.tneed = (g.lbw + z.e - 1) / z.e;
+                z.em = &e;
+                z.tasks = uint64_t(emit_tasks(map, g, e.nch, 0));
+                NTT48_STAMP(63, 1);
+                team_run(z.view, flat_split_rank, &z);
+                NTT48_STAMP(63, 2);
+                emit_join(e);
+                return;
+            }
+#endif
             FlatTeamRun s{};
             s.view = team_part(team, 0, fw);
             s.spans = base + l.worker_at;

@@ -157,6 +157,24 @@ int main(int argc, char **argv) {
             imb.push_back(fu);
         }
     }
+    if (getenv("PROBE_CHECK")) {   // the same product serially (width 1, the same layout and primes): bit-identical
+        sbn4::plan::ntt48_plan s1;
+        sbn4::plan::ntt48_query_candidate(n, n, square, np, flat, s1, 1);
+        const size_t span1 = (s1.work_bytes + huge - 1) / huge * huge;
+        void *work1 = std::aligned_alloc(huge, span1);
+        std::memset(work1, 0, s1.work_bytes);
+        void *tables1 = std::aligned_alloc(64, (s1.table_bytes + 63) / 64 * 64);
+        std::vector<limb> r1(2 * n + 8);
+        limb *out1 = r1.data();
+        while (uintptr_t(out1) & 63) ++out1;
+        sbn4::frame f1(tables1, s1.table_bytes);
+        const void *h1 = sbn4::plan::ntt48_prepare(s1, f1);
+        sbn4::plan::ntt48_execute(s1, h1, out1, a.data(), square ? nullptr : b.data(), work1);
+        const bool same = !std::memcmp(out, out1, 2 * n * sizeof(limb));
+        std::printf("check: %s ", same ? "identical" : "DIFFERENT");
+        std::free(work1);
+        std::free(tables1);
+    }
     std::printf("n %zu %s np %u w %u T %u C %u M2 %u k %d,%d,%d: %.3f ms", n, square ? "sqr" : "mul", p.np, p.width,
                 p.trunk_bits, 1u << p.column_log, 1u << p.row_log, sbn4_ntt48_knob[0], sbn4_ntt48_knob[1],
                 sbn4_ntt48_knob[2], median(wall));
