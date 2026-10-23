@@ -83,6 +83,12 @@ static inline void dflush_finish(DFlush &F){ while(F.i < F.n) dflush_step(&F); }
  * dst0 + vr·rms through the per-row line assembler; consecutive blocks of the chunk continue each
  * row's pending line, so with 8-block chunks every row's 768-B run leaves as 12 whole NT lines */
 struct DRFlush { LineAsm *la; uint8_t *dst0; const uint8_t *src; size_t rms, psb, i, n; int nts = 1; };
+/* NT always; probe builds (SBN4_NTT48_TEAM_TRACE) may store through the cache (F.nts = 0) */
+#ifdef SBN4_NTT48_TEAM_TRACE
+#define DR_NTS(F) ((F).nts)
+#else
+#define DR_NTS(F) 1
+#endif
 __attribute__((always_inline)) inline void dr_line(int nts, void *dst, __m512i v){ if(nts) _mm512_stream_si512((__m512i *)dst, v); else _mm512_store_si512((__m512i *)dst, v); }
 /* CR_PRMF=1: the fixed-geometry put. All rows of a block share the same line phase (the run offset
  * blk·psb mod 64 is per block, the row runs are line-aligned), so the pending-line bookkeeping of
@@ -106,15 +112,15 @@ static void drflush_step(void *ctx){
                 if(pa && dst == pa + pf){                              /* continue the pending line */
                     const size_t room = 64 - pf;
                     if(pf == 32)                                       /* half lines (96-byte pieces) in registers: */
-                        dr_line(F.nts, pa, _mm512_inserti64x4(_mm512_castsi256_si512(   /* no masked */
+                        dr_line(DR_NTS(F), pa, _mm512_inserti64x4(_mm512_castsi256_si512(   /* no masked */
                             _mm256_load_si256((const __m256i *)img)), _mm256_loadu_si256((const __m256i *)src), 1));
                     else {                                             /* store reloaded at full width (no forwarding) */
                         _mm512_mask_storeu_epi8(img + pf, (__mmask64)((1ull << room) - 1), _mm512_loadu_si512(src));
-                        dr_line(F.nts, pa, _mm512_load_si512(img));
+                        dr_line(DR_NTS(F), pa, _mm512_load_si512(img));
                     }
                     o = room;
-                }else if(pa || po){ lasm_put(*F.la, F.i, dst, src, n, F.nts); continue; }   /* generic path */
-                for(; o + 64 <= n; o += 64) dr_line(F.nts, dst + o, _mm512_loadu_si512(src + o));
+                }else if(pa || po){ lasm_put(*F.la, F.i, dst, src, n, DR_NTS(F)); continue; }   /* generic path */
+                for(; o + 64 <= n; o += 64) dr_line(DR_NTS(F), dst + o, _mm512_loadu_si512(src + o));
                 if(o < n){
                     pa = dst + o; pf = n - o;
                     if(pf == 32) _mm256_store_si256((__m256i *)img, _mm256_loadu_si256((const __m256i *)(src + o)));
@@ -126,7 +132,7 @@ static void drflush_step(void *ctx){
             return;
         }
     }
-    for(; F.i < e; ++F.i) lasm_put(*F.la, F.i, F.dst0 + F.i * F.rms, F.src + F.i * F.psb, F.psb, F.nts);
+    for(; F.i < e; ++F.i) lasm_put(*F.la, F.i, F.dst0 + F.i * F.rms, F.src + F.i * F.psb, F.psb, DR_NTS(F));
 }
 static inline void drflush_finish(DRFlush &F){ while(F.i < F.n) drflush_step(&F); }
 
