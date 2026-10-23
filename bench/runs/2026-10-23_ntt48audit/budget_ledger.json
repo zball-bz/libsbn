@@ -10,6 +10,17 @@
   ],
   "total_s": 1200.0
  },
+ "mul-v4-ntt48-cand-port-ab": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-cand-1023ab",
+    "spent_s": 2153.46,
+    "t": 1792719528.6959305
+   }
+  ],
+  "total_s": 5400.0
+ },
  "mul-v4-ntt48-flat-port-aa": {
   "runs": [
    {

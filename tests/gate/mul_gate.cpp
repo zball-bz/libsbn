@@ -192,7 +192,7 @@ int main() {
     for (unsigned i = 0; i < sbn4::gen::ntt48_fold_runs && routed < 3; ++i) {
         const auto &f = sbn4::gen::ntt48_fold_rule[i];
         const size_t n = f.first_total / 2;
-        if (!f.np || n > 1300000 || sbn4::plan::route_mul(n, n, false) != sbn4::plan::mul_tier::ntt48) continue;
+        if (!f.np || n > 4000000 || sbn4::plan::route_mul(n, n, false) != sbn4::plan::mul_tier::ntt48) continue;
         product(n, n, false, unsigned(n));
         product(n, n, true, unsigned(n + 1));
         quoted(n, n, false, unsigned(n + 2));

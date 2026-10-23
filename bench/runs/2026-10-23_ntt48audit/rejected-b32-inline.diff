@@ -1,0 +1,46 @@
+diff --git a/src/plan/ntt48/rows.hpp b/src/plan/ntt48/rows.hpp
+index d9e05c13..86a6a8fc 100644
+--- a/src/plan/ntt48/rows.hpp
++++ b/src/plan/ntt48/rows.hpp
+@@ -332,6 +332,41 @@ void b32(uint64_t *B, size_t j, const Prime &P, const PrimeV &pv_, PfCur *pf = N
+     const PrimeV pv = pv_regs(pv_);
+     const TwCur tc = twcur<WI, H>(P, j);
+     const vcc t = twv<WI, H>(tc, 1, 0, pv);
++    if constexpr(W == 1){
++        /* both halves through b16x inline (an out-of-line b16 copies PrimeV to the stack and pays a call and a
++         * vzeroupper per half); the half that meets the level next stays in registers */
++        V x[16];
++        if constexpr(!IS){
++            CR_PF(pf, 2);
++            for(int c = 0; c < 16; ++c){
++                V lo = _mm512_load_si512(B + (size_t)c * 8), hi = _mm512_load_si512(B + (size_t)(c + 16) * 8);
++                bfn_f(lo, hi, t.c, t.rec, pv);
++                _mm512_store_si512(B + (size_t)c * 8, lo);
++                x[c] = hi;
++            }
++            if(fold) b16x<IS, WI, H, true>(x, 2 * j + 1, P, pv); else b16x<IS, WI, H, false>(x, 2 * j + 1, P, pv);
++            for(int c = 0; c < 16; ++c) _mm512_store_si512(B + (size_t)(c + 16) * 8, x[c]);
++            CR_PF(pf, 2);
++            for(int c = 0; c < 16; ++c) x[c] = _mm512_load_si512(B + (size_t)c * 8);
++            if(fold) b16x<IS, WI, H, true>(x, 2 * j, P, pv); else b16x<IS, WI, H, false>(x, 2 * j, P, pv);
++            for(int c = 0; c < 16; ++c) _mm512_store_si512(B + (size_t)c * 8, x[c]);
++        }else{
++            CR_PF(pf, 2);
++            for(int c = 0; c < 16; ++c) x[c] = _mm512_load_si512(B + (size_t)c * 8);
++            b16x<IS, WI, H, true>(x, 2 * j, P, pv);
++            for(int c = 0; c < 16; ++c) _mm512_store_si512(B + (size_t)c * 8, x[c]);
++            CR_PF(pf, 2);
++            for(int c = 0; c < 16; ++c) x[c] = _mm512_load_si512(B + (size_t)(c + 16) * 8);
++            b16x<IS, WI, H, true>(x, 2 * j + 1, P, pv);
++            for(int c = 0; c < 16; ++c){
++                V lo = _mm512_load_si512(B + (size_t)c * 8), hi = x[c];
++                bfn_i(lo, hi, t.c, t.rec, pv.p4, pv); lo = sh4(lo, pv.p4);
++                _mm512_store_si512(B + (size_t)c * 8, lo);
++                _mm512_store_si512(B + (size_t)(c + 16) * 8, hi);
++            }
++        }
++        return;
++    }
+     /* forward: one fold-free level (+2p) then the b16s (which fold if asked); inverse: the b16s
+      * ([0,4p) out) then the level with bias 4p, sums folded back to < 4p */
+ #define CR_B32_LVL do{ for(size_t v = 0; v < 16 * W; ++v){ \

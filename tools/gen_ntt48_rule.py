@@ -17,9 +17,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'src/gen/ntt48_rule.hpp'
-# A fold candidate must beat the fastest linear one by 3 %: at the 18 totals where it won by less, an A/B
-# of the routed product (bench/runs/2026-10-23_ntt48port, ab_fold) found no gain.
-FOLD_MARGIN = 0.97
+# The fastest candidate wins, fold included (no margin). The 3 % margin of 2026-10-23 compensated linear candidates
+# measured on 4K pages against huge-page fold; with both on huge pages the 15 totals it moved A/B'd mul 0.983,
+# sqr 0.982 for the fold (bench/runs/2026-10-23_ntt48audit, ab_fold100).
+FOLD_MARGIN = 1.0
 
 
 def source():
