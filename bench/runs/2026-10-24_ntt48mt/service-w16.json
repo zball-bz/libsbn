@@ -1,5 +1,5 @@
 {
- "name": "mul-v4-service-v4-1024e-w16",
+ "name": "mul-v4-service-v4-1024h-w16",
  "operations": [
   "mul",
   "sqr"
@@ -8,12 +8,12 @@
  "impls": {
   "v4.service.plan_team.w16": {
    "lib": "libsbn",
-   "ver": "v4-1024e",
-   "code": "911f4c4c659d98f2",
-   "desc": "libsbn v4 (branch ntt48-port 6074f2ad): v4-1023ae + NTT48 Bailey on the team (row strips, tile two primes behind, fused row ranges; balanced geometry; team rule per thread class: Bailey np5..10 on up to W ranks or the serial tier). plan::mul with the team in its exec (v4.service.plan_team.wN); one persistent team per process",
+   "ver": "v4-1024h",
+   "code": "1df6234d403197bb",
+   "desc": "libsbn v4 (branch ntt48-port c4eac53c): v4-1023ae + NTT48 on the team: Bailey (row strips, tile two primes behind, fused row ranges, balanced geometry, rows store policy by width) and Flat by whole primes per rank; team rule per thread class over both and the serial tier. plan::mul with the team in its exec (v4.service.plan_team.wN); one persistent team per process",
    "arena": false,
    "min": 16384,
-   "max": 8388608,
+   "max": 1048576,
    "model": [
     [
      1024,
@@ -56,7 +56,7 @@
  "driver_cpus_env": true,
  "grid": {
   "min": 16384,
-  "max": 8388608,
+  "max": 1048576,
   "octave_steps": 16
  },
  "repeats": 3,

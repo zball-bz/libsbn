@@ -41,7 +41,7 @@ for w in widths:
             'impls': impls, 'modes': modes, 'driver_cpus_env': True,
             'grid': {'min': lo, 'max': hi, 'octave_steps': 16},
             'repeats': 3, 'harness': 'perfrun-v2', 'seed': 20261017,
-            'budget_s': 3600, 'method_key': f'mul-v4-ntt48-mtcand-w{w}' + ('' if kind == 'bailey' else '-flat'), 'method_budget_s': 3600,
+            'budget_s': 3600, 'method_key': f'mul-v4-ntt48-mtcand-w{w}' + ('' if kind == 'bailey' else '-flat-' + ver), 'method_budget_s': 3600,
             'tags': ['ntt48-mt', 'rule-candidates'], 'oracle': 'residue', 'point_procs': 3,
             'note': f'NTT48 team-width rule candidates at W{w} (forced {kind} np5..10), library {code}'}
     out = f'{here}/mtcand-w{w}.json' if kind == 'bailey' else f'{here}/mtcand-flat-w{w}.json'

@@ -27,6 +27,17 @@
   ],
   "total_s": 3600.0
  },
+ "mul-v4-ntt48-mtcand-w16-flat-v4-1024j": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-mtcand-v4-1024j-flat-w16",
+    "spent_s": 157.26,
+    "t": 1792785249.1891832
+   }
+  ],
+  "total_s": 3600.0
+ },
  "mul-v4-ntt48-mtcand-w2": {
   "runs": [
    {
@@ -45,6 +56,17 @@
     "spec": "mul-v4-ntt48-mtcand-v4-1024g-flat-w2",
     "spent_s": 90.39,
     "t": 1792784325.7346735
+   }
+  ],
+  "total_s": 3600.0
+ },
+ "mul-v4-ntt48-mtcand-w2-flat-v4-1024j": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-mtcand-v4-1024j-flat-w2",
+    "spent_s": 162.14,
+    "t": 1792785572.6037998
    }
   ],
   "total_s": 3600.0
@@ -88,6 +110,17 @@
   ],
   "total_s": 3600.0
  },
+ "mul-v4-ntt48-mtcand-w4-flat-v4-1024j": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-mtcand-v4-1024j-flat-w4",
+    "spent_s": 165.04,
+    "t": 1792785407.0863378
+   }
+  ],
+  "total_s": 3600.0
+ },
  "mul-v4-ntt48-mtcand-w8": {
   "runs": [
    {
@@ -116,6 +149,17 @@
   ],
   "total_s": 3600.0
  },
+ "mul-v4-ntt48-mtcand-w8-flat-v4-1024j": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-mtcand-v4-1024j-flat-w8",
+    "spent_s": 169.87,
+    "t": 1792785078.8483236
+   }
+  ],
+  "total_s": 3600.0
+ },
  "mul-v4-service-mt-w16": {
   "runs": [
    {
@@ -129,6 +173,29 @@
     "spec": "mul-v4-service-v4-1024e-w16",
     "spent_s": 158.0,
     "t": 1792779642.3793018
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-service-v4-1024h-w16",
+    "spent_s": 25.7,
+    "t": 1792784509.4837725
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-service-v4-1024h-w16",
+    "spent_s": 25.74,
+    "t": 1792784650.3053865
+   }
+  ],
+  "total_s": 1800.0
+ },
+ "mul-v4-service-mt-w2": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-service-v4-1024h-w2",
+    "spent_s": 33.13,
+    "t": 1792784565.3511682
    }
   ],
   "total_s": 1800.0
@@ -157,6 +224,12 @@
     "spec": "mul-v4-service-v4-1024c-w4",
     "spent_s": 177.61,
     "t": 1792776878.1230083
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-service-v4-1024h-w4",
+    "spent_s": 29.11,
+    "t": 1792784535.6887333
    }
   ],
   "total_s": 1800.0
@@ -174,6 +247,18 @@
     "spec": "mul-v4-service-v4-1024e-w8",
     "spent_s": 166.09,
     "t": 1792779800.8839622
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-service-v4-1024h-w8",
+    "spent_s": 26.74,
+    "t": 1792784482.2666512
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-service-v4-1024h-w8",
+    "spent_s": 26.86,
+    "t": 1792784622.8805676
    }
   ],
   "total_s": 1800.0

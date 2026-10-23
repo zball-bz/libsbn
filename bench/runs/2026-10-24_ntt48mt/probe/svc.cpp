@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Service vs forced candidate on one team (2026-10-24): plan::mul with the team in a region's exec, against
 // ntt48_query_candidate + team_wake + prepare + execute on a huge-page buffer (the bench's candidate path), alternating.
-//   svc N WIDTH REPS     (CPUs from SBN_PERF_CPUS)
+//   svc N WIDTH REPS [sqr]   (CPUs from SBN_PERF_CPUS); SVC_ONLY=1: the service alone
 #include "plan/mul.hpp"
 #include "plan/ntt48.hpp"
 #include "region/region.hpp"
@@ -18,6 +18,7 @@ static uint64_t now_ns() { timespec t; clock_gettime(CLOCK_MONOTONIC_RAW, &t); r
 int main(int argc, char **argv) {
     const size_t n = strtoull(argv[1], nullptr, 10);
     const unsigned width = unsigned(atoi(argv[2])), reps = unsigned(atoi(argv[3]));
+    const bool sqr = argc > 4 && !strcmp(argv[4], "sqr"), only = getenv("SVC_ONLY") != nullptr;
     std::vector<int> cpus;
     std::string s = getenv("SBN_PERF_CPUS");
     for (size_t i = 0; i < s.size();) { size_t j = s.find(',', i); cpus.push_back(atoi(s.c_str() + i)); if (j == std::string::npos) break; i = j + 1; }
@@ -44,8 +45,9 @@ int main(int argc, char **argv) {
     std::vector<double> svc, cand;
     for (unsigned k = 0; k < reps + 2; ++k) {
         uint64_t t0 = now_ns();
-        sbn4::plan::mul(sbn4::exec{reg.stack(), v}, r, a.data(), n, b.data(), n);
+        sbn4::plan::mul(sbn4::exec{reg.stack(), v}, r, a.data(), n, sqr ? a.data() : b.data(), n);
         uint64_t t1 = now_ns();
+        if (only) { if (k >= 2) { svc.push_back((t1 - t0) * 1e-3); cand.push_back(1); } continue; }
         sbn4::plan::ntt48_plan q;
         sbn4::plan::ntt48_query_candidate(n, n, false, p.np, false, q, p.width);
         sbn4::team_wake(v);
@@ -56,7 +58,8 @@ int main(int argc, char **argv) {
         if (k >= 2) { svc.push_back((t1 - t0) * 1e-3); cand.push_back((t2 - t1) * 1e-3); }
     }
     std::sort(svc.begin(), svc.end()); std::sort(cand.begin(), cand.end());
-    std::printf("n %zu np %u width %u: service %.1f us, candidate %.1f us (%.3f)\n", n, p.np, p.width, svc[svc.size() / 2],
-                cand[cand.size() / 2], svc[svc.size() / 2] / cand[cand.size() / 2]);
+    if (only) std::printf("n %zu %s width %u: service %.1f us\n", n, sqr ? "sqr" : "mul", width, svc[svc.size() / 2]);
+    else std::printf("n %zu np %u width %u: service %.1f us, candidate %.1f us (%.3f)\n", n, p.np, p.width, svc[svc.size() / 2],
+                     cand[cand.size() / 2], svc[svc.size() / 2] / cand[cand.size() / 2]);
     sbn4::team_destroy(t);
 }

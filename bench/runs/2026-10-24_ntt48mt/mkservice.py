@@ -8,9 +8,10 @@ ver, code, commit, lo, hi = sys.argv[1:6]
 widths = [int(w) for w in sys.argv[6:]] or [2, 4, 8, 16, 32]
 here = '/home/dev/bigint/libsbn_v4-port/bench/runs/2026-10-24_ntt48mt'
 w16 = [[1024, 2e-5], [32768, 1.6e-4], [131072, 5.3e-4], [524288, 1.5e-3], [2097152, 6.2e-3], [8388608, 2.6e-2]]
-desc = (f"libsbn v4 (branch ntt48-port {commit}): v4-1023ae + NTT48 Bailey on the team (row strips, tile two primes '
-        f'behind, fused row ranges; balanced geometry; team rule per thread class: Bailey np5..10 on up to W ranks or '
-        f'the serial tier). plan::mul with the team in its exec (v4.service.plan_team.wN); one persistent team per process')
+desc = (f'libsbn v4 (branch ntt48-port {commit}): v4-1023ae + NTT48 on the team: Bailey (row strips, tile two primes '
+        f'behind, fused row ranges, balanced geometry, rows store policy by width) and Flat by whole primes per rank; '
+        f'team rule per thread class over both and the serial tier. plan::mul with the team in its exec '
+        f'(v4.service.plan_team.wN); one persistent team per process')
 for w in widths:
     f = {2: 7.5, 4: 3.8, 8: 1.9, 16: 1.0, 32: 1.0}[w]
     name = f'v4.service.plan_team.w{w}'
