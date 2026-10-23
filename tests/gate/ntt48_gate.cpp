@@ -5,8 +5,8 @@
 // (byte-identical plans, also from another thread); the budget ladder returns the first
 // candidate that fits, or insufficient with the smallest need; impossible sizes return
 // unsupported instead of aborting; execute's stack stays within the declared bound. Bailey on a team
-// (2026-10-24): products of forced candidates on teams of 2, 3 and 4 ranks, correct and allocation-free; the
-// rule's plans take the thread limit where they are Bailey.
+// (2026-10-24): products of forced candidates on teams of 2, 3, 4 and 12 ranks, correct and allocation-free;
+// with a thread limit the team rule's plans are Bailey on at most that many ranks.
 #include "plan/ntt48.hpp"
 #include "support/gate.hpp"
 #include "support/guard.hpp"
@@ -204,11 +204,17 @@ int main() {
                 ran += product(40000, 40000, false, 27 + np + w);   // C / 16 row strips fewer than ranks
             }
             bailey_np = 0;
-            {   // the rule's first Bailey run (from 2^23 total limbs) takes the thread limit; its Flat below does not
+            {   // the team rule: Bailey on at most the thread limit (measured: Bailey beats the serial tier from 2^16
+                // total limbs at every width); beyond its table the one-thread rule's Bailey takes the limit
                 sbn4::plan::ntt48_plan p;
                 sbn4::plan::ntt48_limits l;
                 l.threads = w;
-                CHECK(sbn4::plan::ntt48_query(size_t(1) << 22, size_t(1) << 22, false, l, p).ok() && !p.flat && p.width == w);
+                for (size_t n : {size_t(40000), size_t(1500000), size_t(1) << 22}) {
+                    CHECK(sbn4::plan::ntt48_query(n, n, false, l, p).ok() && !p.flat && p.width >= 2 && p.width <= w);
+                    CHECK(sbn4::plan::ntt48_query(n, n, true, l, p).ok() && !p.flat && p.width >= 2 && p.width <= w);
+                }
+                CHECK(sbn4::plan::ntt48_query(size_t(1) << 24, size_t(1) << 24, false, l, p).ok() && !p.flat && p.width == w);
+                l.threads = 1;
                 CHECK(sbn4::plan::ntt48_query(1500000, 1500000, false, l, p).ok() && p.flat && p.width == 1);
             }
             on_team += unsigned(sbn4::team_regions(t) - before);

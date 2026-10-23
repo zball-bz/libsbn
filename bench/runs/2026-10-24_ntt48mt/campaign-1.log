@@ -1,0 +1,14 @@
+=== w16 03:39:43
+query: 129 cases, 129 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/3 exit 3 wall 0.01 s (est 2.3, calib 1.00) T 31.125 -> 31.125 C wait 0 s points 384 timed 0; warning: 384 not timed (driver exit 3)
+p0 final: 0 skip records, 774 points not timed (390 driver failed earlier, 384 driver exit 3; bh need lists them); 2 process files queued for the upload after the last run
+run adbab490-3dfe-42c4-b89c-b929c291731d failed in 1.9 s; view http://dev-nucboxevox2:8711/#run=adbab490-3dfe-42c4-b89c-b929c291731d
+bh: 2 process files of 1 run(s) uploaded
+=== w8 03:39:45
+  File "/home/dev/bigint/bh/bh/runner.py", line 377, in spawn
+    _, status, ru = os.wait4(p.pid, 0)
+                    ~~~~~~~~^^^^^^^^^^
+  File "/home/dev/bigint/bh/bh/runner.py", line 351, in _signal
+    raise KeyboardInterrupt('signal %d' % signum)
+KeyboardInterrupt: signal 15

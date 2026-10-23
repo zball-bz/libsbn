@@ -1,0 +1,57 @@
+{
+ "mul-v4-ntt48-mtcand-w16": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-mtcand-v4-1024b-w16",
+    "spent_s": 388.07,
+    "t": 1792773821.6994798
+   }
+  ],
+  "total_s": 3600.0
+ },
+ "mul-v4-ntt48-mtcand-w2": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-mtcand-v4-1024b-w2",
+    "spent_s": 687.46,
+    "t": 1792775498.8170807
+   }
+  ],
+  "total_s": 3600.0
+ },
+ "mul-v4-ntt48-mtcand-w32": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-mtcand-v4-1024b-w32",
+    "spent_s": 393.56,
+    "t": 1792774637.632243
+   }
+  ],
+  "total_s": 3600.0
+ },
+ "mul-v4-ntt48-mtcand-w4": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-mtcand-v4-1024b-w4",
+    "spent_s": 466.45,
+    "t": 1792775031.7676604
+   }
+  ],
+  "total_s": 3600.0
+ },
+ "mul-v4-ntt48-mtcand-w8": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-mtcand-v4-1024b-w8",
+    "spent_s": 426.78,
+    "t": 1792774210.3564773
+   }
+  ],
+  "total_s": 3600.0
+ }
+}

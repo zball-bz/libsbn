@@ -75,6 +75,12 @@
 #ifndef CR_FPACK
 #define CR_FPACK 0
 #endif
+#ifndef CR_ROLL_PF
+#define CR_ROLL_PF 4      /* fused pass: lines prefetched per kernel hook of the next prime's run */
+#endif
+#ifndef CR_STRIP_ROWS
+#define CR_STRIP_ROWS 16  /* streamed rows pass: rows per strip (a multiple of UR, whole plane lines) */
+#endif
 #ifndef CR_GARNER_DOT
 #define CR_GARNER_DOT 0
 #endif
@@ -147,6 +153,12 @@
 #endif
 #if CR_GARNER_DOT != 0
 #error "CR_GARNER_DOT override requires SBN4_EXPERIMENTAL_NATIVE"
+#endif
+#if CR_ROLL_PF != 4
+#error "CR_ROLL_PF override requires SBN4_EXPERIMENTAL_NATIVE"
+#endif
+#if CR_STRIP_ROWS != 16
+#error "CR_STRIP_ROWS override requires SBN4_EXPERIMENTAL_NATIVE"
 #endif
 #if defined(CR_STRIDE_OVERRIDE)
 #error "CR_STRIDE_OVERRIDE override requires SBN4_EXPERIMENTAL_NATIVE"

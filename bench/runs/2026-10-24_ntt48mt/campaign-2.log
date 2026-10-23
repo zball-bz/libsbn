@@ -1,0 +1,31 @@
+=== w16 03:43:41
+p8/9 exit 0 wall 43.83 s (est 5.4, calib 5.00) T 46.5 -> 47.5 C wait 0 s points 258 timed 258
+p9/9 exit 0 wall 45.74 s (est 5.7, calib 5.00) T 46.5 -> 47.5 C wait 0 s points 258 timed 258
+p0 final: 0 skip records, 0 points not timed; 10 process files queued for the upload after the last run
+run 07fee472-9abb-4cd6-a40b-f96a7ceafe9c done in 388.1 s; view http://dev-nucboxevox2:8711/#run=07fee472-9abb-4cd6-a40b-f96a7ceafe9c
+bh: 10 process files of 1 run(s) uploaded
+=== w8 03:50:10
+p8/9 exit 0 wall 47.21 s (est 8.7, calib 5.00) T 50.125 -> 51.75 C wait 0 s points 258 timed 258
+p9/9 exit 0 wall 49.18 s (est 9.1, calib 5.00) T 50.125 -> 51.75 C wait 0 s points 258 timed 258
+p0 final: 0 skip records, 0 points not timed; 10 process files queued for the upload after the last run
+run 68567fb9-8c55-4525-8213-81cddf0b9ef9 done in 426.8 s; view http://dev-nucboxevox2:8711/#run=68567fb9-8c55-4525-8213-81cddf0b9ef9
+bh: 10 process files of 1 run(s) uploaded
+=== w32 03:57:17
+p8/9 exit 0 wall 44.51 s (est 5.4, calib 5.00) T 47.375 -> 48.5 C wait 0 s points 258 timed 258
+p9/9 exit 0 wall 46.50 s (est 5.7, calib 5.00) T 47.375 -> 48.5 C wait 0 s points 258 timed 258
+p0 final: 0 skip records, 0 points not timed; 10 process files queued for the upload after the last run
+run 89cc6ac4-6649-4dd9-8f18-4d75d42c0642 done in 393.6 s; view http://dev-nucboxevox2:8711/#run=89cc6ac4-6649-4dd9-8f18-4d75d42c0642
+bh: 10 process files of 1 run(s) uploaded
+=== w4 04:03:51
+p11/12 exit 0 wall 37.63 s (est 11.7, calib 3.17) T 59.375 -> 62.0 C wait 0 s points 192 timed 192
+p12/12 exit 0 wall 39.27 s (est 12.2, calib 3.17) T 59.25 -> 61.875 C wait 0 s points 192 timed 192
+p0 final: 0 skip records, 0 points not timed; 13 process files queued for the upload after the last run
+run 874b0ff9-2de3-45f6-a2ec-6fbf2d8722dd done in 466.4 s; view http://dev-nucboxevox2:8711/#run=874b0ff9-2de3-45f6-a2ec-6fbf2d8722dd
+bh: 13 process files of 1 run(s) uploaded
+=== w2 04:11:38
+p20/21 exit 0 wall 31.00 s (est 15.9, calib 1.92) T 59.875 -> 62.75 C wait 0 s points 126 timed 126
+p21/21 exit 0 wall 32.43 s (est 16.6, calib 1.92) T 59.75 -> 62.75 C wait 0 s points 126 timed 126
+p0 final: 0 skip records, 0 points not timed; 22 process files queued for the upload after the last run
+run 28683932-d928-4aa5-b171-76a03d5b5102 done in 687.5 s; view http://dev-nucboxevox2:8711/#run=28683932-d928-4aa5-b171-76a03d5b5102
+bh: 22 process files of 1 run(s) uploaded
+done 04:23:06

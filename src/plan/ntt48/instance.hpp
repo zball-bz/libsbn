@@ -24,8 +24,9 @@ constexpr unsigned PN = NP;
 constexpr size_t huge_alignment = size_t(2) << 20;
 // A team plan's journal holds up to this many fused items per rank.
 constexpr size_t fuse_items_per_rank_max = 4;
-// Row strip for tiled transpose + forward rows: 2 * UR (16) rows own whole UR groups and whole 64B plane lines.
-constexpr unsigned stream_row_grain = 2 * unsigned(UR);
+// Row strip for tiled transpose + forward rows: CR_STRIP_ROWS (16 = 2 UR) rows own whole UR groups and whole 64B plane
+// lines.
+constexpr unsigned stream_row_grain = CR_STRIP_ROWS;
 static_assert(stream_row_grain % unsigned(UR) == 0 && (stream_row_grain * unsigned(TB) * unsigned(SLOT)) % 64 == 0);
 
 size_t up(size_t n, size_t a) { return (n + a - 1) / a * a; }
@@ -251,7 +252,8 @@ struct alignas(64) TeamCounter { std::atomic<uint64_t> v{0}; };
 }  // namespace
 extern "C" uint64_t sbn4_ntt48_trace[64][8];
 extern "C" int sbn4_ntt48_knob[8];   // probe overrides when nonzero: 0 tile grain, 1 fused items per rank, 2 start
-                                     // skew us + 1, 3 the rows' log length of team plans, 4 T
+                                     // skew us + 1, 3 the rows' log length of team plans, 4 T, 5 ranks
+                                     // in the rows and tile phases
 namespace {
 #define NTT48_STAMP(w, k) (sbn4_ntt48_trace[w][k] = __rdtsc())
 #define NTT48_STAMP_ADD(w, k, v) (sbn4_ntt48_trace[w][k] += (v))
@@ -272,6 +274,7 @@ struct TeamRun {
     size_t nbi;
     uint64_t tile_grain;
     FuseCtx *f;
+    unsigned core_ranks;      // the ranks that claim row strips and tile chunks (the fused pass takes every rank)
     TeamCounter next[3];      // claims: row strips, tile chunks, fused items
     TeamCounter done[PN];     // tile chunks finished, per prime
 };
@@ -282,8 +285,8 @@ void team_rank(void *ptr, unsigned w, unsigned) {
     TeamRun &s = *static_cast<TeamRun *>(ptr);
     frame f(s.spans + size_t(w) * s.span, s.span);
     NTT48_STAMP(w, 0);
-    const uint64_t strips = s.strips * s.operands;
-    for (uint64_t i = claim(s.next[0], 1); i < strips; i = claim(s.next[0], 1)) {
+    const uint64_t strips = w < s.core_ranks ? s.strips * s.operands : 0;
+    for (uint64_t i = strips ? claim(s.next[0], 1) : 0; i < strips; i = claim(s.next[0], 1)) {
         frame_scope m(f);
         const size_t row = (i % s.strips) * stream_row_grain;
         stream_rows(&s.rows[i / s.strips], row, row + stream_row_grain, int(w), &f);
@@ -294,8 +297,8 @@ void team_rank(void *ptr, unsigned w, unsigned) {
 #ifdef SBN4_NTT48_TEAM_TRACE
     sbn4_ntt48_trace[w][3] = 0;
 #endif
-    const uint64_t chunks = (s.nbi + s.tile_grain - 1) / s.tile_grain, all = PN * chunks;
-    for (uint64_t i = claim(s.next[1], 1); i < all; i = claim(s.next[1], 1)) {
+    const uint64_t chunks = (s.nbi + s.tile_grain - 1) / s.tile_grain, all = w < s.core_ranks ? PN * chunks : 0;
+    for (uint64_t i = all ? claim(s.next[1], 1) : 0; i < all; i = claim(s.next[1], 1)) {
         const unsigned q = unsigned(i / chunks);
         if (q >= 2)   // the backoff of team::wait_at_least (a rank sharing its CPU still lets the others run)
             for (unsigned k = 0; s.done[q - 2].v.load(std::memory_order_acquire) < chunks; ++k) {
@@ -541,11 +544,13 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
                           : (t.scaled ? block_fn4<8, 0, 0, 0, true> : block_fn4<8, 0, 0, 0, false>);
         s.nbi = (g.nblk + 7) & ~size_t(7);   // block_fn4's item space per prime with row-major product planes
         s.tile_grain = 8;
+        s.core_ranks = width;
         unsigned per_rank = 1;
 #ifdef SBN4_NTT48_TEAM_TRACE
         if (sbn4_ntt48_knob[0]) s.tile_grain = unsigned(sbn4_ntt48_knob[0]);
         if (sbn4_ntt48_knob[1]) per_rank = std::min<unsigned>(unsigned(sbn4_ntt48_knob[1]), fuse_items_per_rank_max);
         if (sbn4_ntt48_knob[2]) c.fused_start_skew_us = unsigned(sbn4_ntt48_knob[2] - 1);
+        if (sbn4_ntt48_knob[5]) s.core_ranks = std::min<unsigned>(width, unsigned(sbn4_ntt48_knob[5]));
 #endif
         FuseCtx f{};
         f.c = &c; f.EK = &t.emit.EK; f.rp = r; f.tail = tail; f.nts = g.outcap * 8 >= (size_t(1) << 20);
