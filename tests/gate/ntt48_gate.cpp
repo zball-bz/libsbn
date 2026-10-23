@@ -5,8 +5,8 @@
 // (byte-identical plans, also from another thread); the budget ladder returns the first
 // candidate that fits, or insufficient with the smallest need; impossible sizes return
 // unsupported instead of aborting; execute's stack stays within the declared bound. Bailey on a team
-// (2026-10-24): products of forced candidates on teams of 2, 3, 4 and 12 ranks, correct and allocation-free;
-// with a thread limit the team rule's plans are Bailey on at most that many ranks.
+// (2026-10-24): products of forced Bailey and Flat (whole primes per rank) candidates on teams of 2, 3, 4 and 12
+// ranks, correct and allocation-free; with a thread limit the team rule's plans take at most that many ranks.
 #include "plan/ntt48.hpp"
 #include "support/gate.hpp"
 #include "support/guard.hpp"
@@ -28,7 +28,7 @@ unsigned width_now = 1;
 
 sbn4::status query(size_t an, size_t bn, bool square, sbn4::plan::ntt48_plan &p) {
     if (bailey_np) return sbn4::plan::ntt48_query_candidate(an, bn, square, bailey_np, false, p, width_now);
-    if (flat_np) return sbn4::plan::ntt48_query_candidate(an, bn, square, flat_np, true, p);
+    if (flat_np) return sbn4::plan::ntt48_query_candidate(an, bn, square, flat_np, true, p, width_now);
     sbn4::plan::ntt48_limits l;
     l.threads = width_now;
     return sbn4::plan::ntt48_query(an, bn, square, l, p);
@@ -111,7 +111,7 @@ bool product(size_t an, size_t bn, bool square, unsigned pattern, size_t *stack 
     CHECK_MSG(ok, "%s %zu x %zu pattern %u: np %u T %u flat %u fused %u C 2^%u M2 2^%u streamed %u borrow %u width %u",
               square ? "sqr" : "mul", an, bn, pattern, p.np, p.trunk_bits, p.flat, p.fused, p.column_log, p.row_log,
               p.streamed, p.borrow_output, p.width);
-    CHECK(p.width == (!p.flat && width_now > 1 ? width_now : 1));
+    CHECK(bailey_np || flat_np ? p.width == width_now : p.width >= 1 && p.width <= width_now);
     CHECK(a == keep_a && b == keep_b && tables.intact());
     return ok;
 }
@@ -204,14 +204,21 @@ int main() {
                 ran += product(40000, 40000, false, 27 + np + w);   // C / 16 row strips fewer than ranks
             }
             bailey_np = 0;
-            {   // the team rule: Bailey on at most the thread limit (measured: Bailey beats the serial tier from 2^16
+            for (unsigned np : {5u, 8u}) {   // Flat by whole primes, then the emit chunks
+                flat_np = np;
+                ran += product(100000, 100000, false, 41 + np + w);
+                ran += product(100000, 100000, true, 43 + np + w);
+                ran += product(100000, 30001, false, 45 + np + w);
+            }
+            flat_np = 0;
+            {   // the team rule: a team plan on at most the thread limit (measured: a team beats the serial tier from 2^16
                 // total limbs at every width); beyond its table the one-thread rule's Bailey takes the limit
                 sbn4::plan::ntt48_plan p;
                 sbn4::plan::ntt48_limits l;
                 l.threads = w;
                 for (size_t n : {size_t(40000), size_t(1500000), size_t(1) << 22}) {
-                    CHECK(sbn4::plan::ntt48_query(n, n, false, l, p).ok() && !p.flat && p.width >= 2 && p.width <= w);
-                    CHECK(sbn4::plan::ntt48_query(n, n, true, l, p).ok() && !p.flat && p.width >= 2 && p.width <= w);
+                    CHECK(sbn4::plan::ntt48_query(n, n, false, l, p).ok() && p.width >= 2 && p.width <= w);
+                    CHECK(sbn4::plan::ntt48_query(n, n, true, l, p).ok() && p.width >= 2 && p.width <= w);
                 }
                 CHECK(sbn4::plan::ntt48_query(size_t(1) << 24, size_t(1) << 24, false, l, p).ok() && !p.flat &&
                       p.width >= 2 && p.width <= w);
@@ -243,6 +250,9 @@ int main() {
                 ran += product(32768, 30001, false, 35 + np);
             }
             bailey_np = 0;
+            flat_np = 6;   // more ranks than primes
+            ran += product(32768, 32768, false, 47);
+            flat_np = 0;
             on_team += unsigned(sbn4::team_regions(t) - before);
             sbn4::team_destroy(t);
             team_now = nullptr;

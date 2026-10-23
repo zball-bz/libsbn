@@ -41,9 +41,9 @@ for run in a.runs:
             m = re.match(r'fresh-w(\d+)$', r['mode'])
             w = int(m.group(1)) if m else 1
             s = r['s']
-            mm = re.match(r'v4\.ntt48\.np(\d+)\.bailey\.w(\d+)$', s)
+            mm = re.match(r'v4\.ntt48\.np(\d+)\.(bailey|flat)\.w(\d+)$', s)
             if mm:
-                key = (int(mm.group(2)), f'np{mm.group(1)}')
+                key = (int(mm.group(3)), f'np{mm.group(1)}' + ('f' if mm.group(2) == 'flat' else ''))
             elif s == 'v4.ntt48':
                 key = (1, 'serial')
             else:

@@ -704,12 +704,12 @@ struct Product : Case {
                                  ",\"ring\":" + std::to_string(sbn4::plan::ntt48_ring_limbs(p)) + "}";
                 }
             } else if (sel.name.rfind("v4.ntt48.np", 0) == 0) {
-                // v4.ntt48.np<k>.flat | v4.ntt48.np<k>.bailey | v4.ntt48.np<k>.bailey.w<W> (Bailey on W team ranks)
+                // v4.ntt48.np<k>.flat | v4.ntt48.np<k>.bailey | v4.ntt48.np<k>.{bailey,flat}.w<W> (on W team ranks)
                 const unsigned np = unsigned(std::atoi(sel.name.c_str() + 11));
                 const bool flat = sel.name.find(".flat") != std::string::npos;
-                const size_t wat = sel.name.find(".bailey.w");
+                const size_t wat = sel.name.find(flat ? ".flat.w" : ".bailey.w");
                 unsigned width = 1;
-                const bool width_syntax = wat == std::string::npos || decimal_unsigned(sel.name.substr(wat + 9), width);
+                const bool width_syntax = wat == std::string::npos || decimal_unsigned(sel.name.substr(wat + (flat ? 7 : 9)), width);
                 auto &c = candidates[candidate_count++];
                 c.self = this;
                 c.width = width;

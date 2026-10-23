@@ -9,9 +9,9 @@
 // Flat up to 2^19 limbs per operand, Bailey above, unless the table names the layout). Budget
 // ladder (contract 02): the ranked candidates in order, the first whose quote fits the memory
 // limit; none fits: insufficient with the smallest quote of them. With a thread limit of 2 or more
-// the team rule (src/gen/ntt48_team_rule.hpp: the fastest of Bailey primes 5..10 on 2..32 ranks and
-// the serial tier, per thread class and 1/16 octave) names the first candidate instead; when it
-// names the serial tier the whole ladder is the one-thread one.
+// the team rule (src/gen/ntt48_team_rule.hpp: the fastest of Bailey and Flat by whole primes, primes
+// 5..10 on 2..32 ranks, and the serial tier, per thread class and 1/16 octave) names the first
+// candidate instead; when it names the serial tier the whole ladder is the one-thread one.
 #include "plan/ntt48.hpp"
 #include "gen/ntt48_rule.hpp"
 #include "gen/ntt48_team_rule.hpp"
@@ -69,7 +69,7 @@ status ntt48_query(size_t an, size_t bn, bool square, const ntt48_limits &limits
         }
         if (lo <= hi) {
             const auto &w = gen::ntt48_team_rule[lo];
-            if (w.width >= 2 && of(w.np).query(an, bn, square, ranked[0], &limit, 0, w.width)) {
+            if (w.width >= 2 && of(w.np).query(an, bn, square, ranked[0], &limit, w.flat ? 1 : 0, w.width)) {
                 score[0] = -1;
                 count = 1;
             } else threads = 1;

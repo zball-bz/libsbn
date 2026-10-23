@@ -344,6 +344,40 @@ void team_rank(void *ptr, unsigned w, unsigned) {
     NTT48_STAMP(w, 5);
 }
 
+// ---- a Flat product on a team (p.width > 1) ----------------------------------------------
+// Whole primes per rank, claimed as they come (each rank's transform stays in its own L2: the split costs no exchange;
+// measured 2026-10-24 against Bailey on as many ranks: 0.60-0.86 up to ~150K limbs on 8 ranks, ~300K on 4, ~700K on 2,
+// where each rank's two buffers still fit its share of the L3), a barrier, then the emit chunks; the caller joins the
+// spills. More ranks than primes idle in the first phase (the team rule picks the width).
+struct FlatTeamRun {
+    team_view view;
+    uint8_t *spans;
+    size_t span;
+    FlatCtx *c;
+    void (*product)(void *, uint64_t, uint64_t, int, scratch *);
+    EmitCtx *e;
+    uint64_t tasks;
+    TeamCounter next[2];
+};
+void flat_team_rank(void *ptr, unsigned w, unsigned) {
+    FlatTeamRun &s = *static_cast<FlatTeamRun *>(ptr);
+    frame f(s.spans + size_t(w) * s.span, s.span);
+    NTT48_STAMP(w, 0);
+    for (uint64_t q = claim(s.next[0], 1); q < PN; q = claim(s.next[0], 1)) {
+        frame_scope m(f);
+        s.product(s.c, q, q + 1, int(w), &f);
+    }
+    NTT48_STAMP(w, 1);
+    team_barrier(s.view, w);
+    NTT48_STAMP(w, 2);
+    NTT48_STAMP(w, 4);
+    for (uint64_t i = claim(s.next[1], 1); i < s.tasks; i = claim(s.next[1], 1)) {
+        frame_scope m(f);
+        emit_fn<8>(s.e, int(i), int(w), &f);
+    }
+    NTT48_STAMP(w, 5);
+}
+
 }  // namespace
 
 // ---- query --------------------------------------------------------------------------------
@@ -407,8 +441,9 @@ bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, in
             if (transpose <= g.outcap * 8) p.borrow_output = 1;
         }
     }
-    // A team runs streamed fused Bailey plans (row strips, fused row ranges); Flat and the others run on the caller.
-    p.width = !p.flat && p.streamed && p.fused && width > 1 ? uint8_t(std::min(width, plan::ntt48_max_width)) : 1;
+    // A team runs streamed fused Bailey plans (row strips, fused row ranges) and linear Flat plans (whole primes per
+    // rank, then the emit chunks: the small-size candidate, owner 2026-10-24 "Both"); rings run on the caller.
+    p.width = width > 1 && (p.flat ? !p.ring : p.streamed && p.fused) ? uint8_t(std::min(width, plan::ntt48_max_width)) : 1;
     const layout l = work_layout(p, g);
     p.work_bytes = l.total;
     p.work_alignment = l.alignment;
@@ -502,6 +537,28 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         }
         auto fn = p.square ? (t.scaled ? flat_product_fn<1, true> : flat_product_fn<1, false>)
                            : (t.scaled ? flat_product_fn<0, true> : flat_product_fn<0, false>);
+        if (const unsigned fw = std::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1); fw > 1) {
+            EmitCtx e{};
+            e.pl = &g; e.PS = t.primes; e.G = &t.garner; e.rp = r; e.tail = tail; e.spill = spill;
+            e.nch = int((g.ntp + OCH - 1) / OCH); e.EK = &t.emit.EK; e.RG = &t.emit.RG; e.reversed = 0; e.vlim = g.Zw;
+            for (unsigned k = 0; k < PN; ++k) e.plane[k] = b_planes[k];
+            EmitMap map;
+            e.map = &map;
+            FlatTeamRun s{};
+            s.view = team_part(team, 0, fw);
+            s.spans = base + l.worker_at;
+            s.span = l.per_worker;
+            s.c = &c;
+            s.product = fn;
+            s.e = &e;
+            s.tasks = uint64_t(emit_tasks(map, g, e.nch, 0));
+            NTT48_STAMP(63, 1);
+            team_run(s.view, flat_team_rank, &s);
+            NTT48_STAMP(63, 2);
+            emit_join(e);
+            NTT48_STAMP(63, 3);
+            return;
+        }
         run(0, PN, 1, false, fn, &c, worker);
         EmitCtx e{};
         e.pl = &g; e.PS = t.primes; e.G = &t.garner; e.rp = r; e.tail = tail; e.spill = spill;
