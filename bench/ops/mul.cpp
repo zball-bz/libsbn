@@ -19,6 +19,7 @@
 #include <climits>
 #include <cstdlib>
 #include <cstring>
+#include <sys/mman.h>
 #include <vector>
 #include <string>
 
@@ -766,7 +767,13 @@ struct Product : Case {
                 pq16_scratch.reset(j.admission.storage);
             }
             if ((j.selection.name.rfind("v4.ntt48", 0) == 0) && !ntt_work) {
-                ntt_work = std::aligned_alloc(ntt_alignment, (ntt_work_bytes + ntt_alignment - 1) / ntt_alignment * ntt_alignment);
+                // Huge pages as the service's region has them (2 MiB aligned, MADV_HUGEPAGE): forced candidates
+                // and the routed product must run on the same pages, or the rule compares 4K-page Flat/Bailey
+                // with 2M-page fold and service (bench/runs/2026-10-23_ntt48audit).
+                const size_t huge = std::max<size_t>(ntt_alignment, size_t(2) << 20);
+                const size_t span = (ntt_work_bytes + huge - 1) / huge * huge;
+                ntt_work = std::aligned_alloc(huge, span);
+                if (ntt_work) madvise(ntt_work, span, MADV_HUGEPAGE);
                 std::memset(ntt_work, 0, ntt_work_bytes);
                 ntt_tables.reset(ntt_table_bytes);
                 if (j.selection.name == "v4.ntt48p" || j.selection.name == "v4.ntt48") {

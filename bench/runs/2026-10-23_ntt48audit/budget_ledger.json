@@ -1,0 +1,24 @@
+{
+ "mul-v4-ntt48-bailey-port-aa": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-bailey-1023aa",
+    "spent_s": 155.45,
+    "t": 1792717637.3303387
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "mul-v4-ntt48-flat-port-aa": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-flat-1023aa",
+    "spent_s": 978.98,
+    "t": 1792717822.3231015
+   }
+  ],
+  "total_s": 1800.0
+ }
+}
