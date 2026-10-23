@@ -616,31 +616,41 @@ void emit_chunk_w(const EmitCtx &c, int task, scratch *ws, int wid, int touch, i
         pb2 = d.b2;
     }
     unsigned cA = 0, cout = 0;
-    for(size_t j = j0; j < j1 + 16; j += 8){
-        const size_t s = j / 8;
-        V x[NP];
+    /* the digits of EW vectors first (independent Garner chains in flight, as CR_FWAY in the fused sweep),
+     * then their lag chain in order */
+    constexpr size_t EW = NP >= 5 ? 4 : 2;
+    for(size_t j = j0; j < j1 + 16; ){
+        const size_t left = (j1 + 16 - j + 7) / 8, ng = left < EW ? left : EW;
+        DigW<WD> dg[EW];
         EP_T(e1);
-        for(int q = 0; q < NP; ++q) x[q] = stage[(size_t)q * nsv + (s - s0)];
-        if(nxt){                                       /* whole-line pieces: the next slot's chunk (same rows) — its lines are pulled here, under this chunk's digit work */
-            const size_t vn = pl.voff / 8 + s + pl.C;
-            for(int q = 0; q < NP; ++q){
-                int ok; const uint8_t *en = plane_at(pl, c.plane[q], vn, &ok);
-                if(ok){ _mm_prefetch((const char *)en, _MM_HINT_T0); if((((uintptr_t)en) & 63) + SLOT > 64) _mm_prefetch((const char *)(en + 64), _MM_HINT_T0); }
+        for(size_t g = 0; g < ng; ++g){
+            const size_t s = j / 8 + g;
+            V x[NP];
+            for(int q = 0; q < NP; ++q) x[q] = stage[(size_t)q * nsv + (s - s0)];
+            if(nxt){                                   /* whole-line pieces: the next slot's chunk (same rows) — its lines are pulled here, under this chunk's digit work */
+                const size_t vn = pl.voff / 8 + s + pl.C;
+                for(int q = 0; q < NP; ++q){
+                    int ok; const uint8_t *en = plane_at(pl, c.plane[q], vn, &ok);
+                    if(ok){ _mm_prefetch((const char *)en, _MM_HINT_T0); if((((uintptr_t)en) & 63) + SLOT > 64) _mm_prefetch((const char *)(en + 64), _MM_HINT_T0); }
+                }
             }
+            dg[g] = digits_of<WD>(EK, x);
         }
-        DigW<WD> d = digits_of<WD>(EK, x);
         EP_T(e2);
-        if(j == j1){ cout = cA; cA = 0; }              /* tail: zero carry-in */
-        V w[WD], a1[WD];
-        for(int k = 0; k < WD; ++k){ w[k] = d.b0[k]; a1[k] = _mm512_alignr_epi64(d.b1[k], pb1[k], 7); }
-        const V a2 = _mm512_alignr_epi64(d.b2, pb2, 6);
-        cA = lag_add<WD>(w, a1, a2, cA, EK.LIM, EK.HM, EK.HB);
-        for(int k = 0; k < WD; ++k){ pb1[k] = d.b1[k]; _mm512_storeu_si512(ds[k] + (j - j0), w[k]); }
-        pb2 = d.b2;
+        for(size_t g = 0; g < ng; ++g, j += 8){
+            const DigW<WD> &d = dg[g];
+            if(j == j1){ cout = cA; cA = 0; }          /* tail: zero carry-in */
+            V w[WD], a1[WD];
+            for(int k = 0; k < WD; ++k){ w[k] = d.b0[k]; a1[k] = _mm512_alignr_epi64(d.b1[k], pb1[k], 7); }
+            const V a2 = _mm512_alignr_epi64(d.b2, pb2, 6);
+            cA = lag_add<WD>(w, a1, a2, cA, EK.LIM, EK.HM, EK.HB);
+            for(int k = 0; k < WD; ++k){ pb1[k] = d.b1[k]; _mm512_storeu_si512(ds[k] + (j - j0), w[k]); }
+            pb2 = d.b2;
+        }
         EP_T(e3);
         EP_ADD(dig, e1, e2); EP_ADD(chain, e2, e3);
 #ifdef CR_EMIT_PROF
-        ++g_ep[wid].vec;
+        g_ep[wid].vec += ng;
 #endif
     }
     /* regroup superblocks of OT trunks → OL limbs, straight into the sinks */

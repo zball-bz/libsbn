@@ -1,0 +1,12 @@
+75bbf0129b80dae086330bb9 mul 3000000 3000000 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.ntt48.np8.bailey:0,1,2 residue
+bc21ae1f99017b51f0697859 mul 5208729 5208729 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.ntt48.np8.bailey:0,1,2 residue
+34063cf9dcbe23844a307a23 mul 6194258 6194258 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.ntt48.np9.bailey:0,1,2 residue
+01c7e4981bfbd075b0ce9b3a mul 6754886 6754886 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.ntt48.np10.bailey:0,1,2 residue
+13f0749b6df60ee4ae573030 mul 8388608 8388608 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.ntt48.np6.bailey:0,1,2 residue
+b090f7360d0db7ecd55e487b mul 7053950 7053950 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue
+b587728f0bc037151a23e50b sqr 3000000 3000000 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.ntt48.np8.bailey:0,1,2 residue
+23b1404d45041b6dc83fb0aa sqr 5208729 5208729 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.ntt48.np8.bailey:0,1,2 residue
+87b8b7afb152903768a23f5c sqr 6194258 6194258 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.ntt48.np9.bailey:0,1,2 residue
+cfb0e65b1de3003f9a7ded19 sqr 6754886 6754886 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.ntt48.np10.bailey:0,1,2 residue
+a352da917b9d60b4022f24f8 sqr 8388608 8388608 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.ntt48.np6.bailey:0,1,2 residue
+427dca3ed2c024a2875be8ad sqr 7053950 7053950 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue

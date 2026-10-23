@@ -30,7 +30,7 @@ namespace sbn4::ntt48::SBN4_P48_NS {
  * per level; the per-column rec-only tables are materialized on the fly:
  *   T[nb + tn] (nb = 1..C/2)   and   TL[a] (a < C)
  * with one b52 + one exact rec derivation per 8 nodes (~0.9 IFMA/node). */
-template<bool WI>
+template<bool WI, bool Leaves = true>                                  /* !Leaves: T only (TL unread by the leaf) */
 inline void col_tw_build(uint64_t *T, uint64_t *TL, const Prime &P, size_t lgC, size_t C, size_t b, const PrimeV &pv_){
     const PrimeV pv = pv_regs(pv_);
     const V one = vset(1);
@@ -47,6 +47,7 @@ inline void col_tw_build(uint64_t *T, uint64_t *TL, const Prime &P, size_t lgC, 
             else _mm512_mask_storeu_epi64(T + nb + t0, (__mmask8)((1u << nb) - 1), rp);
         }
     }
+    if constexpr(!Leaves) return;
     const vcc fl = vcc_ofr(F[lgC * M2f + b], pv.p);                  /* leaf factor w[C·b] = w[2^lgC·b] */
     for(size_t a0 = 0; a0 < C; a0 += 8){
         const V rs = tower8<WI>(P, a0);                                 /* shared leaf roots w[a0 + i] */

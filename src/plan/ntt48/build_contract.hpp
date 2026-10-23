@@ -47,6 +47,11 @@
 #ifndef CR_FLAT_PACKA
 #define CR_FLAT_PACKA 2
 #endif
+/* Bailey tile: lines prefetched into L2 per column-pass hook for the next gather (A's block under slot 0, the next
+ * item's block under slot 1); 0 off. A/B 2026-10-23 (bench/runs/2026-10-23_ntt48audit): 3 = 6, 12 loses. */
+#ifndef CR_TILE_PF
+#define CR_TILE_PF 3
+#endif
 /* Flat decode once for every prime (flat_decode_all): 0 never, 1 always (T > 88), 2 from 6 primes and
  * flat_decode_once_limbs operand limbs on. */
 #ifndef CR_FLAT_DECODE_ONCE
@@ -118,6 +123,9 @@
 #endif
 #if CR_FLAT_PACKA != 2
 #error "CR_FLAT_PACKA override requires SBN4_EXPERIMENTAL_NATIVE"
+#endif
+#if CR_TILE_PF != 3
+#error "CR_TILE_PF override requires SBN4_EXPERIMENTAL_NATIVE"
 #endif
 #if CR_FLAT_TRIM_ZERO != 2
 #error "CR_FLAT_TRIM_ZERO override requires SBN4_EXPERIMENTAL_NATIVE"

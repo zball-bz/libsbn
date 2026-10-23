@@ -180,6 +180,10 @@ void block_fn4(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
     DSweep swy, swa; swy.vr = swy.n = 0; swa.vr = swa.n = 0; swy.K = swa.K = K; swy.nsl = swa.nsl = TB; swy.str = swa.str = 1;
     DFlush fl; fl.i = fl.n = 0;
     uint8_t *fl_dst_pending = NULL;                                    /* image of the previous block awaiting its flush */
+    /* gathers from L2: A's block is prefetched under slot 0's forward, the next item's y block under slot 1's
+     * passes (CR_TILE_PF lines per hook, T1) */
+    PfCur pfa, pfy;
+    const size_t blines = nrows * PSB / 64;
     for(; lo < hi; ++lo){
         const int q = (int)(lo / nbi);
         const size_t blk = (size_t)(lo % nbi);
@@ -194,6 +198,14 @@ void block_fn4(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
         auto flush_cfg = [&](uint8_t *dst){ if(prm){ rf.dst0 = dst; rf.src = stg; rf.i = 0; rf.n = nrows; } else { fl.dst = dst; fl.src = stg; fl.i = 0; fl.n = nfl; } };
         auto flush_fin = [&](){ if(prm) drflush_finish(rf); else dflush_finish(fl); };
         const int last = !(lo + 1 < hi && (size_t)((lo + 1) % nbi) < nblk);   /* no further real item in this chunk */
+        PfCur *pf0 = NULL, *pf1 = NULL;
+        if constexpr(CR_TILE_PF > 0 && Recipe != 2){
+            if(Recipe != 1){ pf_init(pfa, ab, 64, 1, blines, CR_TILE_PF); pf0 = &pfa; }
+            if(!last){
+                const size_t nq = (lo + 1) / nbi, nb = (lo + 1) % nbi;
+                pf_init(pfy, Recipe == 1 ? c.hp[nq] + nb * c.hbs : c.fp[nq] + nb * pl.bstride, 64, 1, blines, CR_TILE_PF); pf1 = &pfy;
+            }
+        }
         V *y0 = ycol, *y1 = ycol + Cs, *a0 = acol, *a1 = acol + Cs;
         TP_T(t0);
         swy.d0 = y0; swy.d1 = y1; swy.rb = Recipe==1?ab:yb; swy.vr = 0; swy.n = nrows; dsweep_finish(swy);
@@ -206,16 +218,17 @@ void block_fn4(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
             const size_t b = blk * TB + s;
             V *y = s == 0 ? y0 : y1, *a = s == 0 ? a0 : a1;
             col_tw_build<false>(T0, TL0, P, pl.lgC, C, b, pv);
-            col_tw_build<true>(T1, TL1, P, pl.lgC, C, b, pv);
+            col_tw_build<true, MID != 0>(T1, TL1, P, pl.lgC, C, b, pv);   /* TL1 (ir8) is read by the MID leaf only */
             TP_T(f0);
             if(Recipe!=1 || afwd){
-                if constexpr(!MID) colpass_t<false>((uint64_t *)y, C, T0, pv, &P, NULL); else colpass_t<false>((uint64_t *)y, C, T1, pv, &P, NULL);
+                PfCur *pf = s == 0 ? pf0 : pf1;
+                if constexpr(!MID) colpass_t<false>((uint64_t *)y, C, T0, pv, &P, pf); else colpass_t<false>((uint64_t *)y, C, T1, pv, &P, pf);
                 if(c.counts)++c.counts[w].column_forward;
             }
             TP_T(f1); TP_ADD(colf, f0, f1);
             if(Recipe!=1 && s == 0){ TP_T(g0); swa.d0 = a0; swa.d1 = a1; swa.rb = ab; swa.vr = 0; swa.n = nrows; dsweep_finish(swa); TP_T(g1); TP_ADD(gather, g0, g1); }
             TP_T(l0);
-            if(Recipe!=1 && afwd){colpass_t<false>((uint64_t *)a, C, T0, pv, &P, NULL);if(c.counts)++c.counts[w].column_forward;}
+            if(Recipe!=1 && afwd){colpass_t<false>((uint64_t *)a, C, T0, pv, &P, s == 0 ? NULL : pf1);if(c.counts)++c.counts[w].column_forward;}
             V *ye=nullptr,*ae=nullptr;
             if constexpr(Recipe==2){
                 ye=yextra+s*Cs;ae=aextra+s*Cs;
@@ -232,8 +245,9 @@ void block_fn4(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
                 if constexpr(Recipe==2){lf.kc1=vset(c.leaf_k[1][q]);lf.kr1=vset(c.leaf_rec[1][q]);}}
             if(c.counts){++c.counts[w].column_inverse;c.counts[w].leaf_products+=(C/8)*(Recipe==2?2:1);}
             TP_T(i0);
-            if constexpr(!MID) colpass_x<true, 0, 0, Leaf>((uint64_t *)y, C, T1, P, pv, NULL, NULL, NULL, PSB, K, lf);
-            else               colpass_x<true, 0, 0, Leaf>((uint64_t *)y, C, T0, P, pv, NULL, NULL, NULL, PSB, K, lf);
+            PfCur *pfi = s == 0 ? NULL : pf1;
+            if constexpr(!MID) colpass_x<true, 0, 0, Leaf>((uint64_t *)y, C, T1, P, pv, pfi, NULL, NULL, PSB, K, lf);
+            else               colpass_x<true, 0, 0, Leaf>((uint64_t *)y, C, T0, P, pv, pfi, NULL, NULL, PSB, K, lf);
             if(s == 0 && fl_dst_pending){ flush_cfg(fl_dst_pending); flush_fin(); fl_dst_pending = NULL; }   /* the image must be free before slot 0 packs */
             TP_T(i1); TP_ADD(coli, i0, i1);
             TP_T(k0);

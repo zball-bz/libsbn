@@ -1,0 +1,83 @@
+diff --git a/src/plan/ntt48/codec.hpp b/src/plan/ntt48/codec.hpp
+index bd91d179..3edcd06d 100644
+--- a/src/plan/ntt48/codec.hpp
++++ b/src/plan/ntt48/codec.hpp
+@@ -450,6 +450,38 @@ void lasm_put(LineAsm &la, size_t blk, uint8_t *dst, const uint8_t *src, size_t
+     }
+     la.addr[blk] = pa; la.fill[blk] = (uint8_t)pf;
+ }
++/* lasm_put of a piece held in registers (o[0..nv), n bytes, the bytes past n zero): line k of the pending bytes
++ * followed by the piece is one two-source byte permute of o[k-1], o[k] (index 64 + j − pf), so nothing goes
++ * through memory between a masked store and a full-width load (store forwarding fails there). The tail is parked
++ * with a full store. Pieces that do not continue the pending line take lasm_put through spill. */
++__attribute__((always_inline)) inline
++void lasm_put_v(LineAsm &la, size_t blk, uint8_t *dst, const V *o, int nv, size_t n, int nts, uint8_t *spill){
++    uint8_t *pa = la.addr[blk];
++    const size_t pf = la.fill[blk];
++    if(!pa || dst != pa + pf){
++        for(int v = 0; v < nv; ++v) _mm512_store_si512((__m512i *)(spill + 64 * v), o[v]);
++        lasm_put(la, blk, dst, spill, n, nts);
++        return;
++    }
++    alignas(64) static const uint8_t iota[64] = {0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,
++        32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63};
++    uint8_t *img = la.img + 64 * blk;
++    const V idx = _mm512_add_epi8(_mm512_load_si512(iota), _mm512_set1_epi8((char)(64 - pf)));
++    const V z = _mm512_setzero_si512();
++    const size_t tot = pf + n, nl = tot / 64;
++    V line = _mm512_mask_blend_epi8((__mmask64)((1ull << pf) - 1), _mm512_permutex2var_epi8(o[0], idx, o[0]), _mm512_load_si512(img));
++    for(size_t k = 0;; ){
++        if(k == nl){
++            if(tot % 64){ _mm512_store_si512((__m512i *)img, line); la.addr[blk] = pa + 64 * k; }
++            else la.addr[blk] = NULL;
++            la.fill[blk] = (uint8_t)(tot % 64);
++            return;
++        }
++        if(nts) _mm512_stream_si512((__m512i *)(pa + 64 * k), line); else _mm512_storeu_si512(pa + 64 * k, line);
++        ++k;
++        line = _mm512_permutex2var_epi8(o[k - 1], idx, (int)k < nv ? o[k] : z);
++    }
++}
+ inline void lasm_flush(LineAsm &la){
+     for(size_t blk = 0; blk < la.n; ++blk){
+         if(!la.addr[blk]) continue;
+diff --git a/src/plan/ntt48/fuse.hpp b/src/plan/ntt48/fuse.hpp
+index 7434cacf..991c2865 100644
+--- a/src/plan/ntt48/fuse.hpp
++++ b/src/plan/ntt48/fuse.hpp
+@@ -85,6 +85,18 @@ struct Pack8 {
+             m[v] = mm;
+         }
+     }
++    /* the byte form in registers: o[v] = output vector v (v < nvo), the bytes past T zero */
++    __attribute__((always_inline)) inline
++    void vecs(V *o, const V w[WDMAX]) const {
++        for(int v = 0; v < nvo; ++v){
++            V x = _mm512_maskz_permutex2var_epi8(BM1[v], w[0], BI[v], w[1]);
++            if constexpr(WDMAX>3){
++                if(WD==4 && BM2[v])x=_mm512_or_si512(x,_mm512_maskz_permutex2var_epi8(BM2[v],w[2],BI2[v],w[3]));
++                else if(WD==3 && BM2[v])x=_mm512_or_si512(x,_mm512_maskz_permutexvar_epi8(BM2[v],BI2[v],w[2]));
++            }else if(WD==3 && BM2[v])x=_mm512_or_si512(x,_mm512_maskz_permutexvar_epi8(BM2[v],BI2[v],w[2]));
++            o[v] = x;
++        }
++    }
+     /* dst: writable to WDMAX*64 bytes; LineAsm callers additionally provide 64 bytes padding. */
+     __attribute__((always_inline)) inline
+     void run(uint8_t *dst, const V w[WDMAX]) const {
+@@ -349,10 +361,13 @@ void irowemit_w(void *f_, uint64_t lo, uint64_t hi, int w, scratch *ws){
+                 const __m256i h2 = _mm512_extracti64x4_epi64(d.b2, 1);
+                 sb2a[cv] = (uint64_t)_mm256_extract_epi64(h2, 2); sb2b[cv] = (uint64_t)_mm256_extract_epi64(h2, 3);
+                 scA[cv] = (uint8_t)cout;
+-                PK.run(pb, w);
+                 const size_t ob = T * (cv * C + r_);
+-                if(ob + T <= out_bytes) lasm_put(la, cv, (uint8_t *)f.rp + ob, pb, T, f.nts);
+-                else fuse_put_bytes(f, pl, ob, pb, T);
++                if(PK.byte && ob + T <= out_bytes){ V o[WDMAX]; PK.vecs(o, w); lasm_put_v(la, cv, (uint8_t *)f.rp + ob, o, PK.nvo, T, f.nts, pb); }
++                else{
++                    PK.run(pb, w);
++                    if(ob + T <= out_bytes) lasm_put(la, cv, (uint8_t *)f.rp + ob, pb, T, f.nts);
++                    else fuse_put_bytes(f, pl, ob, pb, T);
++                }
+             };
+             alignas(64) uint8_t pb2buf[packed_scratch_bytes];
+             size_t cv = 0;
