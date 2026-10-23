@@ -216,10 +216,35 @@ int main() {
             team_now = nullptr;
             width_now = 1;
         }
+        {   // more ranks than the fused pass has row grains (C = 64: 8 grains of 8 rows, 4 of 16) and than strips:
+            // a team of 12 on these CPUs (each several times; the waits yield)
+            std::vector<int> twelve;
+            for (unsigned r = 0; r < 12; ++r) twelve.push_back(cpus[r % cpus.size()]);
+            sbn4::team_options o;
+            o.cpus = twelve.data();
+            o.width = 12;
+            o.spin_ns = 2000;
+            std::vector<uint8_t> store(sbn4::team_storage_bytes(o));
+            sbn4::team *t = nullptr;
+            CHECK(sbn4::team_prepare(&t, o, store.data(), store.size()).ok());
+            team_now = t;
+            width_now = 12;
+            const uint64_t before = sbn4::team_regions(t);
+            for (unsigned np : {4u, 8u}) {
+                bailey_np = np;
+                ran += product(32768, 32768, false, 33 + np);
+                ran += product(32768, 30001, false, 35 + np);
+            }
+            bailey_np = 0;
+            on_team += unsigned(sbn4::team_regions(t) - before);
+            sbn4::team_destroy(t);
+            team_now = nullptr;
+            width_now = 1;
+        }
         CPU_ZERO(&self);
         for (int c : cpus) CPU_SET(c, &self);
         sched_setaffinity(0, sizeof self, &self);
-        std::printf("ntt48_gate: %u team regions (widths 2..%zu)\n", on_team, cpus.size() < 4 ? cpus.size() : size_t(4));
+        std::printf("ntt48_gate: %u team regions (widths 2..%zu, 12)\n", on_team, cpus.size() < 4 ? cpus.size() : size_t(4));
     }
     ladder();
     if (!gate::asan)

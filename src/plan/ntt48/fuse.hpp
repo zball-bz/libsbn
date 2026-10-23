@@ -303,10 +303,11 @@ void irowemit_w(void *f_, uint64_t lo, uint64_t hi, int w, scratch *ws){
         auto row_in = [&](size_t r, size_t rnext, int has_next){
             if(c.prm) row_in_roll(r, rnext, has_next); else row_in_g(r, rnext, has_next);
         };
-        /* seed: the lag digits of the stream predecessor of every (cv, r0) */
+        /* seed: the lag digits of the stream predecessor of every (cv, r0); the item starting at row 0 (not
+         * necessarily item 0 on a team) takes row C-1 shifted one column right */
         {
-            const size_t rs = it == 0 ? C - 1 : r0 - 1;
-            const int shift = it == 0;
+            const size_t rs = r0 == 0 ? C - 1 : r0 - 1;
+            const int shift = r0 == 0;
             row_in(rs, r0, 1);
             for(size_t cv = 0; cv + (size_t)shift < cols; ++cv){
                 const size_t v = cv * C + rs, j = 8 * v;

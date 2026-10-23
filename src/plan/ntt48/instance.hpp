@@ -297,8 +297,11 @@ void team_rank(void *ptr, unsigned w, unsigned) {
     const uint64_t chunks = (s.nbi + s.tile_grain - 1) / s.tile_grain, all = PN * chunks;
     for (uint64_t i = claim(s.next[1], 1); i < all; i = claim(s.next[1], 1)) {
         const unsigned q = unsigned(i / chunks);
-        if (q >= 2)
-            while (s.done[q - 2].v.load(std::memory_order_acquire) < chunks) _mm_pause();
+        if (q >= 2)   // the backoff of team::wait_at_least (a rank sharing its CPU still lets the others run)
+            for (unsigned k = 0; s.done[q - 2].v.load(std::memory_order_acquire) < chunks; ++k) {
+                if (k >= 4096) _mm_pause();
+                if (k >= (1u << 20)) team::yield();
+            }
 #ifdef SBN4_NTT48_TEAM_TRACE
         const uint64_t t0 = __rdtsc();
 #endif
@@ -546,7 +549,8 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
 #endif
         FuseCtx f{};
         f.c = &c; f.EK = &t.emit.EK; f.rp = r; f.tail = tail; f.nts = g.outcap * 8 >= (size_t(1) << 20);
-        f.W = int(width * per_rank); f.prefix = 0; f.jrn = journal;
+        // Items of whole row grains: at most C / grain of them (wider teams leave ranks idle in this pass).
+        f.W = int(std::min<size_t>(width * per_rank, g.C / fuse_row_grain(g.T))); f.prefix = 0; f.jrn = journal;
         s.f = &f;
         NTT48_STAMP(63, 1);
         team_run(s.view, team_rank, &s);
