@@ -52,20 +52,28 @@ status ntt48_query(size_t an, size_t bn, bool square, const ntt48_limits &limits
     unsigned threads = limits.threads;
     // With a team, the team rule's winner first (measured per thread class, gen/ntt48_team_rule.hpp): Bailey on its
     // width, or the one-thread rule below (threads 1 then, the fallbacks too).
-    if (threads >= 2 && total >= gen::ntt48_team_rule_first_total && total <= gen::ntt48_team_rule_last_total) {
+    if (threads >= 2 && total >= gen::ntt48_team_rule_first_total) {
         unsigned c = 0;
         while (c + 1 < gen::ntt48_team_classes && threads >= gen::ntt48_team_class_threads[c + 1]) ++c;
         unsigned lo = gen::ntt48_team_rule_start[c], hi = gen::ntt48_team_rule_start[c + 1] - 1;
+        // Above the measured totals: the width of the class's last run (W32 never beat W16: the SMT pairs add no
+        // bandwidth), primes and layout by the one-thread ranking below.
+        if (total > gen::ntt48_team_rule_last_total) {
+            threads = gen::ntt48_team_rule[hi].width;
+            lo = hi + 1;
+        }
         while (lo < hi) {   // the last run starting at or below total (the first run starts at the first total)
             const unsigned mid = (lo + hi + 1) / 2;
             if (gen::ntt48_team_rule[mid].first_total <= total) lo = mid;
             else hi = mid - 1;
         }
-        const auto &w = gen::ntt48_team_rule[lo];
-        if (w.width >= 2 && of(w.np).query(an, bn, square, ranked[0], &limit, 0, w.width)) {
-            score[0] = -1;
-            count = 1;
-        } else threads = 1;
+        if (lo <= hi) {
+            const auto &w = gen::ntt48_team_rule[lo];
+            if (w.width >= 2 && of(w.np).query(an, bn, square, ranked[0], &limit, 0, w.width)) {
+                score[0] = -1;
+                count = 1;
+            } else threads = 1;
+        }
     }
     // The measured one-thread winner first, if this total is inside its table.
     if (!count && total >= gen::ntt48_rule[0].first_total && total <= gen::ntt48_rule_last_total) {

@@ -213,7 +213,8 @@ int main() {
                     CHECK(sbn4::plan::ntt48_query(n, n, false, l, p).ok() && !p.flat && p.width >= 2 && p.width <= w);
                     CHECK(sbn4::plan::ntt48_query(n, n, true, l, p).ok() && !p.flat && p.width >= 2 && p.width <= w);
                 }
-                CHECK(sbn4::plan::ntt48_query(size_t(1) << 24, size_t(1) << 24, false, l, p).ok() && !p.flat && p.width == w);
+                CHECK(sbn4::plan::ntt48_query(size_t(1) << 24, size_t(1) << 24, false, l, p).ok() && !p.flat &&
+                      p.width >= 2 && p.width <= w);
                 l.threads = 1;
                 CHECK(sbn4::plan::ntt48_query(1500000, 1500000, false, l, p).ok() && p.flat && p.width == 1);
             }

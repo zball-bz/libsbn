@@ -22,6 +22,23 @@ namespace {
 
 constexpr unsigned PN = NP;
 constexpr size_t huge_alignment = size_t(2) << 20;
+// Phase stamps of a team product for offline probes (a probe build defines SBN4_NTT48_TEAM_TRACE): per rank
+// 0 start, 1 rows done, 2 rows barrier passed, 3 tile cycles outside the barriers, 4 tile done, 5 fused done;
+// rank 63 the caller: 0 entry, 1 region start, 2 region end, 3 carries joined.
+#ifdef SBN4_NTT48_TEAM_TRACE
+}  // namespace
+extern "C" uint64_t sbn4_ntt48_trace[64][8];
+extern "C" int sbn4_ntt48_knob[8];   // probe overrides when nonzero: 0 tile grain, 1 fused items per rank, 2 start
+                                     // skew us + 1, 3 the rows' log length of team plans, 4 T, 5 ranks
+                                     // in the rows and tile phases, 6 rows' plane stores to a dummy
+namespace {
+#define NTT48_STAMP(w, k) (sbn4_ntt48_trace[w][k] = __rdtsc())
+#define NTT48_STAMP_ADD(w, k, v) (sbn4_ntt48_trace[w][k] += (v))
+#else
+#define NTT48_STAMP(w, k) ((void)0)
+#define NTT48_STAMP_ADD(w, k, v) ((void)0)
+#endif
+
 // A team plan's journal holds up to this many fused items per rank.
 constexpr size_t fuse_items_per_rank_max = 4;
 // Row strip for tiled transpose + forward rows: CR_STRIP_ROWS (16 = 2 UR) rows own whole UR groups and whole 64B plane
@@ -222,6 +239,20 @@ void stream_rows(void *ptr, uint64_t lo, uint64_t hi, int w, frame *ws) {
     x.xp = static_cast<uint8_t *>(ws->take(stream_row_grain * x.xrs + 4096));
     c.xp = x.xp; c.xrs = x.xrs; c.xs = x.xs; c.a = x.a; c.an = x.an; c.natv = x.natv;
     SBN4_INVARIANT(lo % stream_row_grain == 0 && hi % stream_row_grain == 0, "streamed E1 whole-line row unit");
+#ifdef SBN4_NTT48_TEAM_TRACE
+    // Probe knob 6: the rows' plane stores go to one cache-resident dummy (wrong products; the cost of the writes).
+    Plan dummy_plan;
+    if (sbn4_ntt48_knob[6]) {
+        dummy_plan = *c.pl;
+        dummy_plan.bstride = 0;
+        c.pl = &dummy_plan;
+        c.nts = 0;
+        // one per rank, outside the span (quoted exactly) and outside TLS (the workers' static TLS is on their stacks)
+        alignas(64) static uint8_t dummy_rows[64][(size_t(1) << 13) * TB * SLOT + 128];
+        uint8_t *dummy = dummy_rows[w & 63];
+        for (unsigned q = 0; q < PN; ++q) c.fp[q] = dummy;
+    }
+#endif
     for (size_t row = lo; row < hi; row += stream_row_grain) {
         frame_scope mark(*ws);
         x.row0 = row;
@@ -245,22 +276,6 @@ void stream_rows(void *ptr, uint64_t lo, uint64_t hi, int w, frame *ws) {
 // Team plans are streamed and fused (every automatic Bailey geometry has C >= 256 and M2 <= 8192 up to 2^27 limbs).
 struct alignas(64) TeamCounter { std::atomic<uint64_t> v{0}; };
 
-// Phase stamps of a team product for offline probes (a probe build defines SBN4_NTT48_TEAM_TRACE): per rank
-// 0 start, 1 rows done, 2 rows barrier passed, 3 tile cycles outside the barriers, 4 tile done, 5 fused done;
-// rank 63 the caller: 0 entry, 1 region start, 2 region end, 3 carries joined.
-#ifdef SBN4_NTT48_TEAM_TRACE
-}  // namespace
-extern "C" uint64_t sbn4_ntt48_trace[64][8];
-extern "C" int sbn4_ntt48_knob[8];   // probe overrides when nonzero: 0 tile grain, 1 fused items per rank, 2 start
-                                     // skew us + 1, 3 the rows' log length of team plans, 4 T, 5 ranks
-                                     // in the rows and tile phases
-namespace {
-#define NTT48_STAMP(w, k) (sbn4_ntt48_trace[w][k] = __rdtsc())
-#define NTT48_STAMP_ADD(w, k, v) (sbn4_ntt48_trace[w][k] += (v))
-#else
-#define NTT48_STAMP(w, k) ((void)0)
-#define NTT48_STAMP_ADD(w, k, v) ((void)0)
-#endif
 
 struct TeamRun {
     team_view view;
