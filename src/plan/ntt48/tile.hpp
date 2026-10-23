@@ -133,6 +133,9 @@ static inline void drflush_finish(DRFlush &F){ while(F.i < F.n) drflush_step(&F)
 template<int L, int MID, int SPEC>
 static inline void (*tile_fn())(void *, uint64_t, uint64_t, int, scratch *){ return &block_fn<L, MID, SPEC>; }
 
+} // namespace sbn4::ntt48::SBN4_P48_NS
+
+namespace sbn4::ntt48::xf {
 // The inverse leaf depends on the product recipe, not on cache writeback.
 template<int MID, int Recipe, bool Scaled>
 struct TileProductLeaf { V *y,*a,*ye,*ae; const uint64_t *r8,*ir8; const PrimeV *pv; V kc,kr,kc1,kr1;
@@ -149,6 +152,9 @@ struct TileProductLeaf { V *y,*a,*ye,*ae; const uint64_t *r8,*ir8; const PrimeV 
         }
     }
 };
+} // namespace sbn4::ntt48::xf
+
+namespace sbn4::ntt48::SBN4_P48_NS {
 
 template<int L, int MID, int SPEC, int Recipe=0, bool Scaled=false, bool WritebackA=false>
 void block_fn4(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){

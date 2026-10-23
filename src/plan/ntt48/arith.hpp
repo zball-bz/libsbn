@@ -23,7 +23,10 @@
 #include <stddef.h>
 #include <string.h>
 
-namespace sbn4::ntt48::SBN4_P48_NS {
+/* Everything here but the NP instance's fixed setup (the namespace at the end) is independent of NP and lives
+ * in sbn4::ntt48::xf: compiled into every NP instance under the same names, the linker keeps one copy of each
+ * kernel (rows.hpp, col.hpp and the tower/slot helpers are xf too). */
+namespace sbn4::ntt48::xf {
 
 typedef unsigned __int128 u128;
 typedef __m512i V;
@@ -34,10 +37,11 @@ typedef __m512i V;
  * [0,4p) contract holds at every moth boundary; the fold schedule is derived per lane in
  * rows.hpp). NP of them are used; the CRT capacity is prod(PR[0..NP)) = 2^191.925 at NP = 4
  * (geom.hpp plan_T_ok tests it exactly). Root orders up to 2^36 exist in every field. */
-enum { NP = CR_NP, W8 = 8, NPMAX = 10 };
-static_assert(NP >= 2 && NP <= NPMAX, "prime count");
+enum { W8 = 8, NPMAX = 10 };
+enum { SLOT = CR_SLOT };   /* plane slot bytes: 48 canonical 6-byte residues (the engine) or 64 unpacked (cr_codec.hpp) */
+enum { SLOTO = CR_SLOTO }; /* product plane slot bytes */
 inline constexpr unsigned ROOT_LOG = 36;   /* 2-adicity of every prime in PR */
-static constexpr uint64_t PR[NPMAX] = {
+inline constexpr uint64_t PR[NPMAX] = {
     280238026129409ull,    /* 0xfee·2^36 + 1 */
     279825709268993ull,    /* 0xfe8·2^36 + 1 */
     277351808106497ull,    /* 0xfc4·2^36 + 1 */
@@ -49,7 +53,7 @@ static constexpr uint64_t PR[NPMAX] = {
     270136263049217ull,    /* 0xf5b·2^36 + 1 */
     269242909851649ull,    /* 0xf4e·2^36 + 1 */
 };
-static const uint64_t M52 = (1ull << 52) - 1;
+inline constexpr uint64_t M52 = (1ull << 52) - 1;
 
 /* ---- scalar (setup only) ---------------------------------------------- */
 inline constexpr uint64_t mulm(uint64_t a, uint64_t b, uint64_t p){
@@ -80,35 +84,6 @@ inline constexpr uint64_t primitive_root(uint64_t p){
     }
 }
 
-// Every entry depends only on the fixed prime family and this NP instance.
-// Constant initialization; no first-use guard, heap, or run-time modular inverse.
-struct FixedPrimeSetup {
-    uint64_t cofactor, cofactor_inverse, r52_inverse, decode[5];
-    cc prefix_inverse;
-    // z_36 = g^((p-1)/2^36) for the smallest primitive root g, and its inverse:
-    // every tower level root is z_t = z_36^(2^(36-t)) (tables.hpp).
-    uint64_t root_top, root_top_inverse;
-};
-struct FixedSetup { FixedPrimeSetup prime[NP]; };
-inline constexpr FixedSetup fixed_setup = [] {
-    FixedSetup result{};
-    for (int q = 0; q < NP; ++q) {
-        const uint64_t p = PR[q], r52 = (uint64_t)((u128(1) << 52) % p);
-        auto &s = result.prime[q];
-        s.cofactor = 1;
-        for (int k = 0; k < NP; ++k) if (k != q) s.cofactor = mulm(s.cofactor, PR[k], p);
-        s.cofactor_inverse = invm(s.cofactor, p);
-        s.r52_inverse = invm(r52, p);
-        uint64_t prefix = 1;
-        for (int k = 0; k < q; ++k) prefix = mulm(prefix, PR[k], p);
-        s.prefix_inverse = cc_of(invm(prefix, p), p);
-        s.decode[0] = r52;
-        for (int k = 1; k < 5; ++k) s.decode[k] = mulm(s.decode[k - 1], (uint64_t(1) << 48) % p, p);
-        s.root_top = powm(primitive_root(p), (p - 1) >> ROOT_LOG, p);
-        s.root_top_inverse = invm(s.root_top, p);
-    }
-    return result;
-}();
 inline constexpr uint64_t inverse_power2_or_general(uint64_t x, uint64_t p) {
     // x divides p-1: x * (p - (p-1)/x) == 1 mod p. Includes x=1.
     if (x && !(x & (x - 1)) && !((p - 1) & (x - 1)))
@@ -264,5 +239,42 @@ inline void tr8(V x[8]){
     x[6] = _mm512_shuffle_i64x2(v[2], v[6], 0xdd);
     x[7] = _mm512_shuffle_i64x2(v[3], v[7], 0xdd);
 }
+
+} // namespace sbn4::ntt48::xf
+
+namespace sbn4::ntt48::SBN4_P48_NS {
+using namespace ::sbn4::ntt48::xf;
+enum { NP = CR_NP };
+static_assert(NP >= 2 && NP <= NPMAX, "prime count");
+
+// Every entry depends only on the fixed prime family and this NP instance.
+// Constant initialization; no first-use guard, heap, or run-time modular inverse.
+struct FixedPrimeSetup {
+    uint64_t cofactor, cofactor_inverse, r52_inverse, decode[5];
+    cc prefix_inverse;
+    // z_36 = g^((p-1)/2^36) for the smallest primitive root g, and its inverse:
+    // every tower level root is z_t = z_36^(2^(36-t)) (tables.hpp).
+    uint64_t root_top, root_top_inverse;
+};
+struct FixedSetup { FixedPrimeSetup prime[NP]; };
+inline constexpr FixedSetup fixed_setup = [] {
+    FixedSetup result{};
+    for (int q = 0; q < NP; ++q) {
+        const uint64_t p = PR[q], r52 = (uint64_t)((u128(1) << 52) % p);
+        auto &s = result.prime[q];
+        s.cofactor = 1;
+        for (int k = 0; k < NP; ++k) if (k != q) s.cofactor = mulm(s.cofactor, PR[k], p);
+        s.cofactor_inverse = invm(s.cofactor, p);
+        s.r52_inverse = invm(r52, p);
+        uint64_t prefix = 1;
+        for (int k = 0; k < q; ++k) prefix = mulm(prefix, PR[k], p);
+        s.prefix_inverse = cc_of(invm(prefix, p), p);
+        s.decode[0] = r52;
+        for (int k = 1; k < 5; ++k) s.decode[k] = mulm(s.decode[k - 1], (uint64_t(1) << 48) % p, p);
+        s.root_top = powm(primitive_root(p), (p - 1) >> ROOT_LOG, p);
+        s.root_top_inverse = invm(s.root_top, p);
+    }
+    return result;
+}();
 
 } // namespace sbn4::ntt48::SBN4_P48_NS

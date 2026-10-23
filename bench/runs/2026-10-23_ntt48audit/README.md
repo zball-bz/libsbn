@@ -176,3 +176,41 @@
 - 平方单独的候选和规则：2.2M–2.8M 的 np 选择。
 - Bailey 环的折回：审计方的 08 补丁已写好，未测。
 - 多线程：条带转置、tile 预取都没测（NOT_MEASURED）。
+
+## 缩小截断变换的代码（2026-10-23 晚）
+
+主人："Okay, now I think its time to see how to cut down TFT code size now."
+
+**现状**（ntt48-port a2436f2b，libsbn4.a）：
+- NTT48 代码 3.58 MB，其中截断变换约 1.04 MB：
+  - `colpass_fwd_t` 498 KB，427 个实例；
+  - `colpass_inv_t` 426 KB，217 个；
+  - `itft_r`、`tft_blk`、`itft_blk`、`tft_r` 共约 115 KB。
+- 每种素数个数（np4..np10）各编译一份。
+- 变换核心（`rows.hpp`、`col.hpp`）根本不依赖 NP。
+- 用 lld 的 `--icf=all` 重新链接驱动，`.text` 从 7.86 MB 降到 6.18 MB：这就是去重能省的上限。
+
+**改动一：与 NP 无关的代码放进共享命名空间 `sbn4::ntt48::xf`。**
+- 搬过去的有：
+  - 算术层（`arith.hpp` 除 NP 和逐素数的 `fixed_setup` 以外的部分）；
+  - tower 访问（`tables.hpp` 的 `TwCur`、`twv`、`tower8` 等）；
+  - 打包槽（`codec.hpp` 的 `Pk52`、`ld52`、`st52`）；
+  - `rows.hpp`、`col.hpp` 全部；
+  - tile 的 `TileProductLeaf`；
+  - `SLOT`/`SLOTO` 移到 `arith.hpp`。
+- 每个 NP 实例的命名空间用 `using namespace xf`。
+- 各翻译单元仍各自实例化，但名字相同，链接器只留一份。
+- `static` 的辅助函数改成 `inline`，否则不会去重。
+- 驱动 `.text`：7.86 → 6.25 MB（−1.61 MB，接近 ICF 上限）。截断变换 1040 → 148 KB。
+
+**改动二：去掉到不了的前向列遍实例。**
+- `colpass_fwd_t<KF, KIN>` 原来 64 种都实例化了。
+- 调用方只会出现 KIN ≤ KF，或 KIN = 8（`tft_blk` 的递归）。
+- 为了在万一出现 KF < KIN < 8 时仍然正确，把 KF 提高到 KIN：多算出的输出落在列遍已经读过的输入块里，不影响结果。
+- 实例从 64 降到 43。截断变换 148 → 125 KB，驱动 `.text` 6.23 MB。
+
+**A/B**（`ab_q4.tsv`，a2436f2b 对两项合起来，分派路由，每 1/4 八度，5 轮）：
+- 乘法 1.003，平方 0.996，没有一个点显著。
+- 乘法 74K–131K 这一段是 1.030 ± 0.012。只用这 5 个点重测 7 轮（`ab_q4_low.tsv`），每点 0.984–1.001，是噪声。
+
+全部 16 个 gate 通过。

@@ -148,6 +148,9 @@ struct Primes {
 
 };
 
+} // namespace sbn4::ntt48::SBN4_P48_NS
+
+namespace sbn4::ntt48::xf {
 /* ---- compressed-tower access ----------------------------------------------------------------
  * TwCur is the per-block cursor of tree node j: the level-k child k·j + c (c < k; k <= 8 at j = 0)
  * reads one stored word. H = true: the materialized heap table of col.hpp (entered at j = 1). */
@@ -211,4 +214,4 @@ __attribute__((always_inline)) inline vcc wi2_of(const Prime &P, size_t j, V){
 inline uint64_t wval(const Prime &P, size_t k){ const uint64_t c = cc_ld(twr<false>(P, k >> 1), P.p).c; return k & 1 ? P.p - c : c; }
 inline uint64_t wival(const Prime &P, size_t k){ const uint64_t c = cc_ld(twr<true>(P, k >> 1), P.p).c; return k & 1 ? P.p - c : c; }
 
-} // namespace sbn4::ntt48::SBN4_P48_NS
+} // namespace sbn4::ntt48::xf

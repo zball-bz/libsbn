@@ -21,7 +21,7 @@
  *   v' (8M-leaf tower), lane_lv<IS,WI>. */
 #include "plan/ntt48/rows.hpp"
 
-namespace sbn4::ntt48::SBN4_P48_NS {
+namespace sbn4::ntt48::xf {
 
 /* ---- small-table column pass (NOTES §10) --------------------------------
  * Node (level nb, tn) of the column at slot b has twiddle w[2(b·nb + tn)] =
@@ -498,4 +498,4 @@ void roots8(V rec[8], V c[8], size_t vp0, const Prime &P, const PrimeV &pv){
     for(int t = 0; t < 8; ++t) c[t] = _mm512_madd52hi_epu64(vset(1), rec[t], pv.p);
 }
 
-} // namespace sbn4::ntt48::SBN4_P48_NS
+} // namespace sbn4::ntt48::xf
