@@ -251,7 +251,7 @@ struct alignas(64) TeamCounter { std::atomic<uint64_t> v{0}; };
 }  // namespace
 extern "C" uint64_t sbn4_ntt48_trace[64][8];
 extern "C" int sbn4_ntt48_knob[8];   // probe overrides when nonzero: 0 tile grain, 1 fused items per rank, 2 start
-                                     // skew us + 1, 3 the rows' log length of team plans
+                                     // skew us + 1, 3 the rows' log length of team plans, 4 T
 namespace {
 #define NTT48_STAMP(w, k) (sbn4_ntt48_trace[w][k] = __rdtsc())
 #define NTT48_STAMP_ADD(w, k, v) (sbn4_ntt48_trace[w][k] += (v))
@@ -333,7 +333,10 @@ bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, in
     if (square) bn = an;
     p.an = an; p.bn = bn; p.np = uint8_t(PN); p.square = square;
     p.flat = forced < 0 ? std::max(an, bn) <= (size_t(1) << 19) : forced == 1 || forced >= 64;
-    const int T = plan_T_auto(an, bn);
+    int T = plan_T_auto(an, bn);
+#ifdef SBN4_NTT48_TEAM_TRACE
+    if (!p.flat && width > 1 && sbn4_ntt48_knob[4]) T = sbn4_ntt48_knob[4];
+#endif
     if (!plan_T_ok(T, (an * 64 + size_t(T) - 1) / size_t(T), (bn * 64 + size_t(T) - 1) / size_t(T))) { *limit = ntt48_limit_crt; return false; }
     Plan g{};
     if (forced >= 64) {
@@ -347,7 +350,16 @@ bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, in
             p.flat = 0;
         }
     }
+    // Team plans: the balanced split of the smallest transform, log C = floor(log M / 2) (the W1 rule's rows of 2^9
+    // slots, measured on one thread, put 8-12 % of the slots live at 131072 limbs; on a team the balanced shape was the
+    // fastest forced geometry at every probed size, 65536 .. 8388608 limbs: W8 0.53-0.92, W16 0.95 of the W1 rule's).
     int row_log = 0;   // 0: the geometry rule's rows
+    if (!p.flat && width > 1) {
+        const size_t need = (an * 64 + size_t(T) - 1) / size_t(T) + (bn * 64 + size_t(T) - 1) / size_t(T) - 1;
+        int log_m = 0;
+        while ((size_t(8) << log_m) < need) ++log_m;
+        row_log = log_m - log_m / 2;
+    }
 #ifdef SBN4_NTT48_TEAM_TRACE
     if (!p.flat && width > 1 && sbn4_ntt48_knob[3]) row_log = sbn4_ntt48_knob[3];
 #endif
