@@ -1,5 +1,5 @@
 {
- "name": "mul-v4-service-v4-1024c-w16",
+ "name": "mul-v4-service-v4-1024e-w16",
  "operations": [
   "mul",
   "sqr"
@@ -8,9 +8,9 @@
  "impls": {
   "v4.service.plan_team.w16": {
    "lib": "libsbn",
-   "ver": "v4-1024c",
-   "code": "73caa4529de7017f",
-   "desc": "libsbn v4 (branch ntt48-port ef61ca46): v4-1023ae + NTT48 Bailey on the team (row strips, tile two primes behind, fused row ranges; balanced geometry; team rule per thread class: Bailey np5..10 on up to W ranks or the serial tier). plan::mul with the team in its exec (v4.service.plan_team.wN); one persistent team per process",
+   "ver": "v4-1024e",
+   "code": "911f4c4c659d98f2",
+   "desc": "libsbn v4 (branch ntt48-port 6074f2ad): v4-1023ae + NTT48 Bailey on the team (row strips, tile two primes behind, fused row ranges; balanced geometry; team rule per thread class: Bailey np5..10 on up to W ranks or the serial tier). plan::mul with the team in its exec (v4.service.plan_team.wN); one persistent team per process",
    "arena": false,
    "min": 16384,
    "max": 8388608,

@@ -79,6 +79,12 @@
     "spec": "mul-v4-service-v4-1024c-w16",
     "spent_s": 158.16,
     "t": 1792776393.8611252
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-service-v4-1024e-w16",
+    "spent_s": 158.0,
+    "t": 1792779642.3793018
    }
   ],
   "total_s": 1800.0
@@ -90,6 +96,12 @@
     "spec": "mul-v4-service-v4-1024c-w32",
     "spent_s": 158.26,
     "t": 1792776719.3673441
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-service-v4-1024e-w32",
+    "spent_s": 158.08,
+    "t": 1792779967.5798755
    }
   ],
   "total_s": 1800.0
@@ -112,6 +124,12 @@
     "spec": "mul-v4-service-v4-1024c-w8",
     "spent_s": 166.27,
     "t": 1792776552.5298219
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-service-v4-1024e-w8",
+    "spent_s": 166.09,
+    "t": 1792779800.8839622
    }
   ],
   "total_s": 1800.0
