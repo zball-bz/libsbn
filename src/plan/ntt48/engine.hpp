@@ -96,7 +96,8 @@ struct Ctx {
     uint64_t gen;                         /* helper-tile pair handshake generation */
     const uint8_t *xp; size_t xrs, xs; size_t xp_row0 = 0;    /* transposed operand (E1, NOTES §20): row r's pieces contiguous, xs-byte slots; NULL = gather */
     uint8_t *op[NP]; size_t obs;          /* product planes at SLOTO (fused path, §21 hybrid); NULL = in place at SLOT */
-    int prm; unsigned writeback_a=0; size_t rms;                  /* CR_PRM (NOTES §26): the product planes are ROW-MAJOR (row vr at vr·rms, slot cv at
+    int prm; unsigned writeback_a=0; size_t rms;
+    int tile_nts=1;                       /* the tile's row-major product flush (DRFlush): NT stores (cached: probes) */                  /* CR_PRM (NOTES §26): the product planes are ROW-MAJOR (row vr at vr·rms, slot cv at
                                            * cv·SLOTO): the tile scatters its block image row by row through a line assembler
                                            * (write side), the fused pass reads each row as one sequential stream (no gather) */
 };

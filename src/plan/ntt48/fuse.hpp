@@ -26,6 +26,9 @@
  * next item's first row (the last item's at (cv+1, 0)) by fuse_join.
  * NOTES §14. */
 #include <string.h>
+#ifdef SBN4_NTT48_TEAM_TRACE
+extern "C" int sbn4_ntt48_knob[16];   /* probe overrides (instance.hpp) */
+#endif
 namespace sbn4::ntt48::SBN4_P48_NS {
 
 /* T-byte piece packer: 8 T-bit digits (WD words each) → the T bytes Σ D_u·2^{T·u}.
@@ -147,6 +150,9 @@ template<int L, int WD>
 void irowemit_w(void *f_, uint64_t lo, uint64_t hi, int w, scratch *ws){
     static_assert(L == 8, "fused irow+emit: Lg = 1 only");
     (void)w;
+#ifdef SBN4_NTT48_TEAM_TRACE
+    const int probe_rank = w & 63;
+#endif
     const FuseCtx &f = *(const FuseCtx *)f_;
     const Ctx &c = *f.c;
     const Plan &pl = *c.pl;
@@ -352,6 +358,12 @@ void irowemit_w(void *f_, uint64_t lo, uint64_t hi, int w, scratch *ws){
                 scA[cv] = (uint8_t)cout;
                 PK.run(pb, w);
                 const size_t ob = T * (cv * C + r_);
+#ifdef SBN4_NTT48_TEAM_TRACE
+                if(sbn4_ntt48_knob[7] && ob + T <= out_bytes){   /* probe: the output into a cache-resident 64 KB window per rank */
+                    alignas(64) static uint8_t window[64][(1 << 16) + 4096];
+                    lasm_put(la, cv, window[probe_rank] + (ob & 0xffff), pb, T, 0);
+                } else
+#endif
                 if(ob + T <= out_bytes) lasm_put(la, cv, (uint8_t *)f.rp + ob, pb, T, f.nts);
                 else fuse_put_bytes(f, pl, ob, pb, T);
             };

@@ -28,9 +28,11 @@ constexpr size_t huge_alignment = size_t(2) << 20;
 #ifdef SBN4_NTT48_TEAM_TRACE
 }  // namespace
 extern "C" uint64_t sbn4_ntt48_trace[64][8];
-extern "C" int sbn4_ntt48_knob[8];   // probe overrides when nonzero: 0 tile grain, 1 fused items per rank, 2 start
+extern "C" int sbn4_ntt48_knob[16];   // probe overrides when nonzero: 0 tile grain, 1 fused items per rank, 2 start
                                      // skew us + 1, 3 the rows' log length of team plans, 4 T, 5 ranks
-                                     // in the rows and tile phases, 6 rows' plane stores to a dummy
+                                     // in the rows and tile phases, 6 rows' plane stores to a dummy, 7 the fused
+                                     // output into a cache-resident window, 8 cached plane stores (rows,
+                                     // tile), 9 cached output stores
 namespace {
 #define NTT48_STAMP(w, k) (sbn4_ntt48_trace[w][k] = __rdtsc())
 #define NTT48_STAMP_ADD(w, k, v) (sbn4_ntt48_trace[w][k] += (v))
@@ -566,11 +568,15 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         if (sbn4_ntt48_knob[1]) per_rank = std::min<unsigned>(unsigned(sbn4_ntt48_knob[1]), fuse_items_per_rank_max);
         if (sbn4_ntt48_knob[2]) c.fused_start_skew_us = unsigned(sbn4_ntt48_knob[2] - 1);
         if (sbn4_ntt48_knob[5]) s.core_ranks = std::min<unsigned>(width, unsigned(sbn4_ntt48_knob[5]));
+        if (sbn4_ntt48_knob[8]) c.nts = s.rows[0].context.nts = s.rows[1].context.nts = c.tile_nts = 0;   // cached plane stores
 #endif
         FuseCtx f{};
         f.c = &c; f.EK = &t.emit.EK; f.rp = r; f.tail = tail; f.nts = g.outcap * 8 >= (size_t(1) << 20);
         // Items of whole row grains: at most C / grain of them (wider teams leave ranks idle in this pass).
         f.W = int(std::min<size_t>(width * per_rank, g.C / fuse_row_grain(g.T))); f.prefix = 0; f.jrn = journal;
+#ifdef SBN4_NTT48_TEAM_TRACE
+        if (sbn4_ntt48_knob[9]) f.nts = 0;   // cached output stores
+#endif
         s.f = &f;
         NTT48_STAMP(63, 1);
         team_run(s.view, team_rank, &s);
