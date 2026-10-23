@@ -1,5 +1,5 @@
 {
- "name": "mul-v4-ntt48-mtcand-v4-1024b-w16",
+ "name": "mul-v4-ntt48-mtcand-v4-1024d-w16",
  "operations": [
   "mul"
  ],
@@ -7,12 +7,12 @@
  "impls": {
   "v4.ntt48.np5.bailey.w16": {
    "lib": "libsbn/diag",
-   "ver": "v4-1024b.np5.bailey",
-   "code": "1b4001ce51075820",
+   "ver": "v4-1024d.np5.bailey",
+   "code": "001e3b874e6a3b9d",
    "arena": false,
    "min": 32768,
    "max": 8388608,
-   "desc": "diagnostic team-rule candidate: NTT48 Bailey forced to 5 primes on the process team (balanced split log C = floor(log M / 2), tile two primes behind, fused row ranges); fresh call = query + team_wake + prepare + execute (branch ntt48-port 7431719a)",
+   "desc": "diagnostic team-rule candidate: NTT48 Bailey forced to 5 primes on the process team (balanced split log C = floor(log M / 2), tile two primes behind, fused row ranges); fresh call = query + team_wake + prepare + execute (branch ntt48-port 8d8fcafd)",
    "model": [
     [
      32768,
@@ -38,12 +38,12 @@
   },
   "v4.ntt48.np6.bailey.w16": {
    "lib": "libsbn/diag",
-   "ver": "v4-1024b.np6.bailey",
-   "code": "1b4001ce51075820",
+   "ver": "v4-1024d.np6.bailey",
+   "code": "001e3b874e6a3b9d",
    "arena": false,
    "min": 32768,
    "max": 8388608,
-   "desc": "diagnostic team-rule candidate: NTT48 Bailey forced to 6 primes on the process team (balanced split log C = floor(log M / 2), tile two primes behind, fused row ranges); fresh call = query + team_wake + prepare + execute (branch ntt48-port 7431719a)",
+   "desc": "diagnostic team-rule candidate: NTT48 Bailey forced to 6 primes on the process team (balanced split log C = floor(log M / 2), tile two primes behind, fused row ranges); fresh call = query + team_wake + prepare + execute (branch ntt48-port 8d8fcafd)",
    "model": [
     [
      32768,
@@ -69,12 +69,12 @@
   },
   "v4.ntt48.np7.bailey.w16": {
    "lib": "libsbn/diag",
-   "ver": "v4-1024b.np7.bailey",
-   "code": "1b4001ce51075820",
+   "ver": "v4-1024d.np7.bailey",
+   "code": "001e3b874e6a3b9d",
    "arena": false,
    "min": 32768,
    "max": 8388608,
-   "desc": "diagnostic team-rule candidate: NTT48 Bailey forced to 7 primes on the process team (balanced split log C = floor(log M / 2), tile two primes behind, fused row ranges); fresh call = query + team_wake + prepare + execute (branch ntt48-port 7431719a)",
+   "desc": "diagnostic team-rule candidate: NTT48 Bailey forced to 7 primes on the process team (balanced split log C = floor(log M / 2), tile two primes behind, fused row ranges); fresh call = query + team_wake + prepare + execute (branch ntt48-port 8d8fcafd)",
    "model": [
     [
      32768,
@@ -100,12 +100,12 @@
   },
   "v4.ntt48.np8.bailey.w16": {
    "lib": "libsbn/diag",
-   "ver": "v4-1024b.np8.bailey",
-   "code": "1b4001ce51075820",
+   "ver": "v4-1024d.np8.bailey",
+   "code": "001e3b874e6a3b9d",
    "arena": false,
    "min": 32768,
    "max": 8388608,
-   "desc": "diagnostic team-rule candidate: NTT48 Bailey forced to 8 primes on the process team (balanced split log C = floor(log M / 2), tile two primes behind, fused row ranges); fresh call = query + team_wake + prepare + execute (branch ntt48-port 7431719a)",
+   "desc": "diagnostic team-rule candidate: NTT48 Bailey forced to 8 primes on the process team (balanced split log C = floor(log M / 2), tile two primes behind, fused row ranges); fresh call = query + team_wake + prepare + execute (branch ntt48-port 8d8fcafd)",
    "model": [
     [
      32768,
@@ -131,12 +131,12 @@
   },
   "v4.ntt48.np9.bailey.w16": {
    "lib": "libsbn/diag",
-   "ver": "v4-1024b.np9.bailey",
-   "code": "1b4001ce51075820",
+   "ver": "v4-1024d.np9.bailey",
+   "code": "001e3b874e6a3b9d",
    "arena": false,
    "min": 32768,
    "max": 8388608,
-   "desc": "diagnostic team-rule candidate: NTT48 Bailey forced to 9 primes on the process team (balanced split log C = floor(log M / 2), tile two primes behind, fused row ranges); fresh call = query + team_wake + prepare + execute (branch ntt48-port 7431719a)",
+   "desc": "diagnostic team-rule candidate: NTT48 Bailey forced to 9 primes on the process team (balanced split log C = floor(log M / 2), tile two primes behind, fused row ranges); fresh call = query + team_wake + prepare + execute (branch ntt48-port 8d8fcafd)",
    "model": [
     [
      32768,
@@ -162,12 +162,12 @@
   },
   "v4.ntt48.np10.bailey.w16": {
    "lib": "libsbn/diag",
-   "ver": "v4-1024b.np10.bailey",
-   "code": "1b4001ce51075820",
+   "ver": "v4-1024d.np10.bailey",
+   "code": "001e3b874e6a3b9d",
    "arena": false,
    "min": 32768,
    "max": 8388608,
-   "desc": "diagnostic team-rule candidate: NTT48 Bailey forced to 10 primes on the process team (balanced split log C = floor(log M / 2), tile two primes behind, fused row ranges); fresh call = query + team_wake + prepare + execute (branch ntt48-port 7431719a)",
+   "desc": "diagnostic team-rule candidate: NTT48 Bailey forced to 10 primes on the process team (balanced split log C = floor(log M / 2), tile two primes behind, fused row ranges); fresh call = query + team_wake + prepare + execute (branch ntt48-port 8d8fcafd)",
    "model": [
     [
      32768,
@@ -226,5 +226,5 @@
  ],
  "oracle": "residue",
  "point_procs": 3,
- "note": "NTT48 team-width rule candidates at W16 (forced Bailey np5..10), library 1b4001ce51075820"
+ "note": "NTT48 team-width rule candidates at W16 (forced Bailey np5..10), library 001e3b874e6a3b9d"
 }
