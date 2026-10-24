@@ -1,0 +1,21 @@
+n 262144 sqr np 8 w 1 T 176 C 256 M2 512 k 0,0,0: 6.192 ms
+n 262144 sqr np 8 w 2 T 176 C 128 M2 256 k 0,0,0: 2.772 ms | pre 0.000 rows 0.510 (wait 0.006) tile 1.257 (wait 0.003) fused max 0.998 mean 0.997 join 0.004
+n 262144 sqr np 8 w 4 T 176 C 128 M2 256 k 0,0,0: 1.458 ms | pre 0.000 rows 0.278 (wait 0.002) tile 0.650 (wait 0.004) fused max 0.513 mean 0.510 join 0.010
+n 262144 sqr np 8 w 8 T 176 C 128 M2 256 k 0,0,0: 0.749 ms | pre 0.000 rows 0.144 (wait 0.002) tile 0.311 (wait 0.006) fused max 0.264 mean 0.261 join 0.018
+n 339959 sqr np 8 w 1 T 176 C 256 M2 512 k 0,0,0: 7.642 ms
+n 339959 sqr np 8 w 2 T 176 C 128 M2 256 k 0,0,0: 3.425 ms | pre 0.000 rows 0.634 (wait 0.000) tile 1.540 (wait 0.005) fused max 1.236 mean 1.235 join 0.005
+n 339959 sqr np 8 w 4 T 176 C 128 M2 256 k 0,0,0: 1.866 ms | pre 0.000 rows 0.357 (wait 0.003) tile 0.855 (wait 0.005) fused max 0.630 mean 0.628 join 0.012
+n 339959 sqr np 8 w 8 T 176 C 128 M2 256 k 0,0,0: 0.955 ms | pre 0.000 rows 0.184 (wait 0.004) tile 0.408 (wait 0.005) fused max 0.328 mean 0.326 join 0.024
+n 88752 sqr np 8 w 8 T 184 C 1 M2 8192 k 0,0,0: 0.180 ms | pre 0.000 primes max 0.120 mean 0.119 (wait 0.001) emit max 0.055 mean 0.052 join 0.000
+n 92682 sqr np 8 w 8 T 184 C 1 M2 8192 k 0,0,0: 0.180 ms | pre 0.000 primes max 0.120 mean 0.119 (wait 0.001) emit max 0.055 mean 0.054 join 0.000
+n 96785 sqr np 8 w 8 T 184 C 1 M2 16384 k 0,0,0: 0.236 ms | pre 0.000 primes max 0.142 mean 0.141 (wait 0.001) emit max 0.065 mean 0.055 join 0.000
+n 101070 sqr np 8 w 8 T 184 C 1 M2 16384 k 0,0,0: 0.255 ms | pre 0.000 primes max 0.148 mean 0.147 (wait 0.001) emit max 0.078 mean 0.057 join 0.000
+n 110218 sqr np 8 w 8 T 184 C 1 M2 16384 k 0,0,0: 0.270 ms | pre 0.000 primes max 0.163 mean 0.161 (wait 0.001) emit max 0.079 mean 0.062 join 0.000
+n 131072 sqr np 8 w 8 T 184 C 1 M2 16384 k 0,0,0: 0.294 ms | pre 0.000 primes max 0.186 mean 0.186 (wait 0.001) emit max 0.079 mean 0.073 join 0.000
+n 155872 sqr np 8 w 8 T 176 C 1 M2 16384 k 0,0,0: 0.362 ms | pre 0.000 primes max 0.231 mean 0.230 (wait 0.001) emit max 0.103 mean 0.089 join 0.000
+n 177505 sqr np 8 w 8 T 176 C 1 M2 16384 k 0,0,0: 0.396 ms | pre 0.000 primes max 0.263 mean 0.258 (wait 0.005) emit max 0.104 mean 0.102 join 0.000
+n 185364 sqr np 8 w 8 T 176 C 1 M2 32768 k 0,0,0: 0.504 ms | pre 0.000 primes max 0.327 mean 0.317 (wait 0.010) emit max 0.126 mean 0.107 join 0.000
+n 193571 sqr np 8 w 8 T 176 C 1 M2 32768 k 0,0,0: 0.526 ms | pre 0.000 primes max 0.343 mean 0.333 (wait 0.011) emit max 0.128 mean 0.111 join 0.000
+n 202141 sqr np 8 w 8 T 176 C 1 M2 32768 k 0,0,0: 0.545 ms | pre 0.000 primes max 0.361 mean 0.350 (wait 0.013) emit max 0.129 mean 0.116 join 0.000
+n 220436 sqr np 8 w 8 T 176 C 1 M2 32768 k 0,0,0: 0.594 ms | pre 0.000 primes max 0.407 mean 0.391 (wait 0.014) emit max 0.131 mean 0.128 join 0.000
+# pinned pin 4.55 GHz; outside the set >5% busy: {}; set CPUs <50% busy: {8: 48.8, 9: 48.8, 10: 49.4, 11: 48.1, 12: 48.8}
