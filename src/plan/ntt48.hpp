@@ -61,8 +61,9 @@ status ntt48_query_candidate(size_t an, size_t bn, bool square, unsigned np, boo
 status ntt48_query_fold(size_t an, size_t bn, bool square, unsigned np, ntt48_plan &) noexcept;
 inline size_t ntt48_ring_limbs(const ntt48_plan &p) noexcept { return (size_t(1) << p.row_log) * p.trunk_bits / 8; }
 
-// Builds the plan's tables in `tables` (plan.table_bytes bytes); returns their handle.
-const void *ntt48_prepare(const ntt48_plan &, frame &tables) noexcept;
+// Builds the plan's tables in `tables` (plan.table_bytes bytes); returns their handle. A plan of width > 1 builds
+// its computed root towers on the first plan.width ranks of `team` (called by its leader), else on the caller.
+const void *ntt48_prepare(const ntt48_plan &, frame &tables, team_view team = {}) noexcept;
 
 // r[0 .. an+bn) = a * b (b ignored for a square). r is 64-byte aligned and disjoint from a,
 // b and the workspace; work holds plan.work_bytes bytes at plan.work_alignment. No failure. A plan of width > 1

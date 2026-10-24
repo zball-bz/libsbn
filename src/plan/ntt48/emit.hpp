@@ -104,6 +104,7 @@ struct EmitCtx {
     uint64_t *tail;             /* [outcap, nl)                           */
     uint64_t (*spill)[8];       /* per-chunk seam journal                 */
     int nch;
+    size_t och = OCH;           /* trunks per chunk (<= OCH)              */
     int nt_out;                 /* NT stores into rp (64B-aligned rp)     */
     const void *EK;             /* hoisted per-call constants (EmitK*)    */
     const void *RG;             /* hoisted regroup tables (Regroup*)      */
@@ -527,8 +528,8 @@ void emit_chunk_w(const EmitCtx &c, int task, scratch *ws, int wid, int touch, i
     const Plan &pl = *c.pl;
     EP_T(t_all0);
     const size_t T = (size_t)pl.T;
-    const size_t j0 = (size_t)task * OCH;
-    const size_t j1 = j0 + OCH < pl.ntp ? j0 + OCH : pl.ntp;
+    const size_t j0 = (size_t)task * c.och;
+    const size_t j1 = j0 + c.och < pl.ntp ? j0 + c.och : pl.ntp;
     const size_t base = j0 * T / 64;
     /* digit streams on the STACK (hot, reused by every task of this
      * worker): a per-task SALLOC lands on cold arena memory when the
@@ -687,7 +688,7 @@ void emit_chunk(const EmitCtx &c, int task, scratch *ws, int wid, int touch = 0,
 inline void emit_join(const EmitCtx &c){
     const Plan &pl = *c.pl;
     for(int k = 0; k < c.nch; ++k){
-        const size_t j1 = ((size_t)k + 1) * OCH < pl.ntp ? ((size_t)k + 1) * OCH : pl.ntp;
+        const size_t j1 = ((size_t)k + 1) * c.och < pl.ntp ? ((size_t)k + 1) * c.och : pl.ntp;
         const size_t at = j1 < pl.ntp ? j1 * (size_t)pl.T / 64 : pl.nl;
         if(at >= pl.nl) continue;
         unsigned char cy = 0;

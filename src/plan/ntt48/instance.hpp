@@ -33,7 +33,8 @@ extern "C" int sbn4_ntt48_knob[16];   // probe overrides when nonzero: 0 tile gr
                                      // in the rows and tile phases, 6 rows' plane stores to a dummy, 7 the fused
                                      // output into a cache-resident window, 8 cached plane stores (rows,
                                      // tile), 9 cached output stores, 10 cached rows' stores, 11 NT rows'
-                                     // stores
+                                     // stores, 12 a Flat team's emit imbalance limit (percent), 13 its
+                                     // smallest emit chunk (trunks), 14 a team plan's towers on the caller
 namespace {
 #define NTT48_STAMP(w, k) (sbn4_ntt48_trace[w][k] = __rdtsc())
 #define NTT48_STAMP_ADD(w, k, v) (sbn4_ntt48_trace[w][k] += (v))
@@ -41,6 +42,27 @@ namespace {
 #define NTT48_STAMP(w, k) ((void)0)
 #define NTT48_STAMP_ADD(w, k, v) ((void)0)
 #endif
+
+// The emit chunk (trunks) of a plan: OCH, but a Flat plan on a team takes the largest of OCH, OCH / 2 .. 1024 whose
+// chunks leave the busiest rank at most 10 % over the mean (else the most even one). A/B 2026-10-24
+// (bench/runs/2026-10-24_w8band, 8 ranks): 18 chunks of 4096 at 101070 limbs left the last rank 37 % over the mean;
+// halving everywhere cost 1-3 % where 4096 was already even (each chunk re-gathers 3 seed vectors per prime).
+inline size_t emit_och(const Plan &g, const ntt48_plan &p) {
+    if (!p.flat || p.width < 2) return OCH;
+    size_t limit = 110, smallest = 1024;
+#ifdef SBN4_NTT48_TEAM_TRACE
+    if (sbn4_ntt48_knob[12]) limit = size_t(sbn4_ntt48_knob[12]);
+    if (sbn4_ntt48_knob[13]) smallest = size_t(sbn4_ntt48_knob[13]);
+#endif
+    const size_t w = p.width;
+    size_t best = OCH, best_load = ~size_t(0);
+    for (size_t och = OCH; och >= smallest && och >= 8; och /= 2) {
+        const size_t nch = (g.ntp + och - 1) / och, load = (nch + w - 1) / w * w * 1000 / nch;   // busiest / mean
+        if (load * 100 <= limit * 1000) return och;
+        if (load < best_load) { best = och; best_load = load; }
+    }
+    return best;
+}
 
 // A team plan's journal holds up to this many fused items per rank.
 constexpr size_t fuse_items_per_rank_max = 4;
@@ -203,7 +225,7 @@ layout work_layout(const ntt48_plan &p, const Plan &g) {
     if (width > 1) l.per_worker = up(l.per_worker, 4096);
     l.tail = ((g.nl - g.outcap) + 16) * 8;
     l.journal = p.fused ? width * (width > 1 ? fuse_items_per_rank_max : 1) * g.lbv + 64 : 0;
-    l.spill = p.fused ? 0 : ((g.ntp + OCH - 1) / OCH) * 64;
+    l.spill = p.fused ? 0 : ((g.ntp + emit_och(g, p) - 1) / emit_och(g, p)) * 64;
     sizer w;
     w.take(l.pool, l.alignment); l.pool_at = w.at - l.pool;
     w.take(l.transpose); l.transpose_at = w.at - l.transpose;
@@ -466,12 +488,34 @@ double volume(const ntt48_plan &p) {
 }
 
 // ---- prepare ------------------------------------------------------------------------------
-const void *prepare(const ntt48_plan &p, frame &storage) {
+// The computed towers of a team plan, one prime per claim (2026-10-24, bench/runs/2026-10-24_w8band: on the caller
+// they took 27 us at a Flat M2 of 2^14 and 48 us at 2^15, 7-10 % of an 8-rank call).
+struct TowerRun {
+    Primes *primes;
+    TeamCounter next;
+};
+void tower_rank(void *ptr, unsigned, unsigned) {
+    TowerRun &s = *static_cast<TowerRun *>(ptr);
+    for (uint64_t q = s.next.v.fetch_add(1, std::memory_order_relaxed); q < PN; q = s.next.v.fetch_add(1, std::memory_order_relaxed))
+        s.primes->fill_tower(int(q));
+}
+
+const void *prepare(const ntt48_plan &p, frame &storage, team_view team) {
     Plan g{};
     SBN4_INVARIANT(geometry(p, g), "ntt48 plan geometry replay");
     auto *t = ::new (storage.take(sizeof(Tables), 64)) Tables{};
     t->primes = ::new (storage.take(sizeof(Primes))) Primes{};
-    t->primes->init(storage, size_t(clog2(plan_tower_entries(g))));
+    const size_t lg = size_t(clog2(plan_tower_entries(g)));
+    const unsigned width = std::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1);
+    bool on_team = width > 1 && !published_tower(lg);
+#ifdef SBN4_NTT48_TEAM_TRACE
+    if (sbn4_ntt48_knob[14]) on_team = false;
+#endif
+    t->primes->init(storage, lg, on_team);
+    if (on_team) {
+        TowerRun s{t->primes, {}};
+        team_run(team_part(team, 0, std::min<unsigned>(width, PN)), tower_rank, &s);
+    }
     if (!p.flat) t->primes->factors_for(storage, g.M2, size_t(g.lgC));
     for (unsigned k = 0; k < PN; ++k)
         t->scale_a[k] = fold_scale_on(g) ? mulm(plane_scale(g, PR[k]), p.crt_mode == 2 ? cofactor_inverse(int(k)) : 1, PR[k]) : 1;
@@ -542,7 +586,8 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         if (const unsigned fw = std::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1); fw > 1) {
             EmitCtx e{};
             e.pl = &g; e.PS = t.primes; e.G = &t.garner; e.rp = r; e.tail = tail; e.spill = spill;
-            e.nch = int((g.ntp + OCH - 1) / OCH); e.EK = &t.emit.EK; e.RG = &t.emit.RG; e.reversed = 0; e.vlim = g.Zw;
+            e.och = emit_och(g, p);
+            e.nch = int((g.ntp + e.och - 1) / e.och); e.EK = &t.emit.EK; e.RG = &t.emit.RG; e.reversed = 0; e.vlim = g.Zw;
             for (unsigned k = 0; k < PN; ++k) e.plane[k] = b_planes[k];
             EmitMap map;
             e.map = &map;

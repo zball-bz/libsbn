@@ -91,7 +91,7 @@ bool product(size_t an, size_t bn, bool square, unsigned pattern, size_t *stack 
     void *wbase = workspace.data;
     sbn4::frame tf(tables.data(), p.table_bytes);
     allocation_watch_start();
-    const void *handle = sbn4::plan::ntt48_prepare(p, tf);
+    const void *handle = sbn4::plan::ntt48_prepare(p, tf, sbn4::team_view{stack ? nullptr : team_now, 0, width_now});
     CHECK(allocation_watch_stop() == 0);
     CHECK(tf.used() <= p.table_bytes);
     std::vector<limb> r_store(an + bn + 8);

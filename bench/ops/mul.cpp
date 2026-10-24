@@ -490,10 +490,10 @@ struct Product : Case {
         const sbn4::team_view team{c.width > 1 ? process_team() : nullptr, 0, c.width};
         if (c.width > 1) {
             if (!team.t || sbn4::team_width(team.t) < c.width) fail("ntt48 team not prepared for requested width",c.width,sbn4::team_width(team.t));
-            sbn4::team_wake(team);   // as the service: parked workers come up while the tables are made
+            sbn4::team_wake(team);   // as the service: parked workers come up while the frame is taken
         }
         sbn4::frame f(ntt_tables.data, ntt_tables.bytes);
-        const void *h = sbn4::plan::ntt48_prepare(p, f);
+        const void *h = sbn4::plan::ntt48_prepare(p, f, team);
         sbn4::plan::ntt48_execute(p, h, v.out.words(), v.a.words(), square ? nullptr : v.b.words(), ntt_work, team);
     }
     void fold_call(const fold_candidate &f, ProductValue &v) {

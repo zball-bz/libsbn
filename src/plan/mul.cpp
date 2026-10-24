@@ -118,10 +118,10 @@ void ntt48_run(const exec &e, const ntt48_plan &p, limb *r, const limb *a, const
         ntt48_fold_run(e, p, r, a, b);
         return;
     }
-    if (p.width > 1) team_wake(team_part(e.team, 0, p.width));   // parked workers come up while the tables are made
+    if (p.width > 1) team_wake(team_part(e.team, 0, p.width));   // parked workers come up while the frame is taken
     frame_scope scope(e.stack);
     frame tables(e.stack.take(p.table_bytes, 64), p.table_bytes);
-    const void *h = ntt48_prepare(p, tables);
+    const void *h = ntt48_prepare(p, tables, e.team);
     void *work = e.stack.take(p.work_bytes, p.work_alignment < 64 ? 64 : p.work_alignment);
     const size_t n = p.an + p.bn;
     limb *out = r;

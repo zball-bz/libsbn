@@ -25,7 +25,7 @@ namespace {
 struct instance {
     bool (*query)(size_t, size_t, bool, ntt48_plan &, uint32_t *, int, unsigned);
     double (*volume)(const ntt48_plan &);
-    const void *(*prepare)(const ntt48_plan &, frame &);
+    const void *(*prepare)(const ntt48_plan &, frame &, team_view);
     void (*execute)(const ntt48_plan &, const void *, core::limb *, const core::limb *, const core::limb *, void *, team_view);
 };
 #define SBN4_NTT48_ENTRY(N) {ntt48::p48_np##N::query, ntt48::p48_np##N::volume, ntt48::p48_np##N::prepare, ntt48::p48_np##N::execute}
@@ -162,7 +162,9 @@ status ntt48_query_fold(size_t an, size_t bn, bool square, unsigned np, ntt48_pl
     return s;
 }
 
-const void *ntt48_prepare(const ntt48_plan &p, frame &tables) noexcept { return of(p.np).prepare(p, tables); }
+const void *ntt48_prepare(const ntt48_plan &p, frame &tables, team_view team) noexcept {
+    return of(p.np).prepare(p, tables, team);
+}
 
 void ntt48_execute(const ntt48_plan &p, const void *tables, core::limb *r, const core::limb *a, const core::limb *b,
                    void *work, team_view team) noexcept {

@@ -129,7 +129,7 @@ int main(int argc, char **argv) {
         sbn4::plan::ntt48_query_candidate(n, n, square, np, flat, q, width);
         if (width > 1) sbn4::team_wake(view);
         sbn4::frame f(tables, p.table_bytes);
-        const void *h = sbn4::plan::ntt48_prepare(q, f);
+        const void *h = sbn4::plan::ntt48_prepare(q, f, view);
         sbn4::plan::ntt48_execute(q, h, out, a.data(), square ? nullptr : b.data(), work, view);
         const uint64_t t1 = now_ns();
         if (!k) continue;   // the first call faults the pages in

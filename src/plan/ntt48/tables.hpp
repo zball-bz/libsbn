@@ -85,8 +85,9 @@ struct Primes {
     PrimeV V[NP];
     cc inverse_powers[NP][ROOT_LOG + 1];
     size_t lg;
-    /* compressed tower covering 2^lg entries per direction */
-    void init(scratch &storage, size_t lg_){
+    /* compressed tower covering 2^lg entries per direction; defer: the computed towers' storage is taken but
+     * filled later by fill_tower(q) (a team plan's prepare fills them on its ranks) */
+    void init(scratch &storage, size_t lg_, bool defer = false){
         lg = lg_;
         SBN4_INVARIANT(lg <= ROOT_LOG, "p48 tower order");
         for(int q = 0; q < NP; ++q){
@@ -106,20 +107,24 @@ struct Primes {
             if(published_tower(lg)){
                 pr.e=::sbn4::ntt48::root_bank::tower(q,unsigned(lg));
                 pr.ez=::sbn4::ntt48::root_bank::zero_image(q);continue;}
-            const size_t n = tower_nodes(lg);
-            uint64_t *e = (uint64_t *)storage.take(tower_bytes(lg));
-            uint64_t *ez = (uint64_t *)storage.take(tower_zero_slots * sizeof(uint64_t));
-            uint64_t z[tower_root_slots];
-            tower_roots(z, q, false);
-            tower_fill(e, n, z + 1, pr, V[q]);               /* e[2^(t-1) + s] = z_{t+1}·e[s] */
-            for(size_t s = 0; s < tower_zero_slots; ++s) ez[s] = 0;
-            for(size_t k = 1; k <= 8; k <<= 1)
-                for(size_t c = 0; c < k; ++c){
-                    const size_t b = (size_t)1 << (63 - __builtin_clzll(c | 1));
-                    ez[8 * k - 1 - c] = c ? e[3 * b - 1 - c] : M52 - e[0];
-                }
-            pr.e = e; pr.ez = ez;
+            pr.e = (uint64_t *)storage.take(tower_bytes(lg));
+            pr.ez = (uint64_t *)storage.take(tower_zero_slots * sizeof(uint64_t));
+            if(!defer) fill_tower(q);
         }
+    }
+    /* the computed tower of prime q (init without a published one) */
+    void fill_tower(int q){
+        Prime &pr = P[q];
+        uint64_t *e = const_cast<uint64_t *>(pr.e), *ez = const_cast<uint64_t *>(pr.ez);
+        uint64_t z[tower_root_slots];
+        tower_roots(z, q, false);
+        tower_fill(e, tower_nodes(lg), z + 1, pr, V[q]);  /* e[2^(t-1) + s] = z_{t+1}·e[s] */
+        for(size_t s = 0; s < tower_zero_slots; ++s) ez[s] = 0;
+        for(size_t k = 1; k <= 8; k <<= 1)
+            for(size_t c = 0; c < k; ++c){
+                const size_t b = (size_t)1 << (63 - __builtin_clzll(c | 1));
+                ez[8 * k - 1 - c] = c ? e[3 * b - 1 - c] : M52 - e[0];
+            }
     }
     /* factor tables for column materialization: w[2^k·b] = prod over the
      * set bits j of b of z_{j+k+1} (tower law): row k is the same doubling
