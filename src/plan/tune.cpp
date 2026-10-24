@@ -750,7 +750,8 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
     s = build(stack, o, false, items, n, kmax ? ck[0] : nullptr, kmax, m);
     if (s.ok()) s = build(stack, o, true, items, n, kmax ? ck[1] : nullptr, kmax, q);
     if (!s.ok()) return s;
-    tuning t{tuning_vocabulary(), m.r, q.r, lo[0], lo[1], {}, {}, {}, {}, def.mulmid, {def.mulmid_w[0], def.mulmid_w[1], def.mulmid_w[2]}};
+    tuning t{tuning_vocabulary(), m.r, q.r, lo[0], lo[1], {}, {}, {}, {}, def.mulmid,
+             {def.mulmid_w[0], def.mulmid_w[1], def.mulmid_w[2], def.mulmid_w[3]}};
     for (int pass = 0; pass < 2 && nw; ++pass) {
         if (pass) {   // the width candidates again, their products routed by the first pass's width routes and tables
             tuning first = serial_only;
@@ -798,7 +799,7 @@ constexpr size_t mid_bn_lo = 4, mid_bn_hi = 64;           // the S tier's crosso
 constexpr uint64_t mid_short_work = uint64_t(1) << 23;    // short-side probes up to this band (limb products)
 constexpr size_t mid_max_items = 8192;
 constexpr uint64_t mid_operand = mid_ring_key_hi + 1024;
-constexpr size_t mid_max_rings = 4 * 7 * 96;   // widths 1, 2, 4, 8 by 4 .. 10 primes on the 1/8-octave grid to 2^23
+constexpr size_t mid_max_rings = 5 * 7 * 96;   // widths 1, 2, 4, 8, 16 by 4 .. 10 primes on the 1/8-octave grid to 2^23
 constexpr uint8_t mid_u52 = 1, mid_probe_bn = 2, mid_probe_len = 4;   // tune_sample::role bits of mid items
 
 struct mid_item {
@@ -945,11 +946,14 @@ bool mid_small_u52(uint64_t an, uint64_t bn, unsigned basecase_bn) {
 status mid_build(frame &stack, const tune_options &o, const mid_item *items, size_t n, const ring_ref *rr, size_t nr,
                  unsigned width, unsigned basecase_bn, const mulmid_route *serial, mulmid_route &out) {
     const uint64_t first = width > 1 ? team_min_total : mid_first_key;
+    // At a width: the full product there, a PQ16 ring split on min(width, 8) ranks where it splits (as the route runs
+    // it), every other candidate serial.
+    const unsigned pw = width > 8 ? 8 : width;
     auto counts = [&](const mid_item &it) {
         if (it.role & (mid_probe_bn | mid_probe_len)) return false;
-        const bool team = it.kind == tune_kind::mid_full ||
-                          (it.kind == tune_kind::mid_pq16 && width > 1 && core::pq16_team_splits(it.shape, width));
-        return team ? it.width == width : it.width == 1;
+        if (it.kind == tune_kind::mid_full) return it.width == width;
+        if (it.kind == tune_kind::mid_pq16 && pw > 1 && core::pq16_team_splits(it.shape, pw)) return it.width == pw;
+        return it.width == 1;
     };
     mid_cand *cs = stack.take<mid_cand>(n + 16);
     size_t nc = 0;
@@ -1170,8 +1174,8 @@ status tune_mulmid(frame &stack, const tune_options &o, const tuning &base, cons
     // The NTT48 rings, serially and at each width within the team: at every 1/8-octave grid key from 8192 to 2^23 the
     // ring each prime count's query takes (the trunk narrows as the operands grow, so a count's rings do not simply
     // double), each distinct ring measured once, at the largest grid key that takes it.
-    unsigned widths[3], nw = 0;
-    for (unsigned w : tune_widths)
+    unsigned widths[4], nw = 0;
+    for (unsigned w : mulmid_widths)
         if (o.team.t && w <= o.team.width) widths[nw++] = w;
     ring_ref *rr = stack.take<ring_ref>(mid_max_rings);
     size_t nr = 0;
@@ -1246,7 +1250,7 @@ status tune_mulmid(frame &stack, const tune_options &o, const tuning &base, cons
     for (auto &m : t.mulmid_w) m = {};
     if (!(s = mid_build(stack, o, items, n, rr, nr, 1, basecase_bn, nullptr, t.mulmid)).ok()) return s;
     for (unsigned wi = 0; wi < nw; ++wi)
-        if (!(s = mid_build(stack, o, items, n, rr, nr, widths[wi], basecase_bn, &t.mulmid, t.mulmid_w[tune_width_index(widths[wi])])).ok())
+        if (!(s = mid_build(stack, o, items, n, rr, nr, widths[wi], basecase_bn, &t.mulmid, t.mulmid_w[mulmid_width_index(widths[wi])])).ok())
             return s;
     bytes = tuning_serialize(t, machine, out, cap);
     if (bytes > cap) {

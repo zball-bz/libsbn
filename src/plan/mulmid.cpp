@@ -43,6 +43,13 @@ void set_error(mulmid_plan &p, mulmid_tier t, size_t bn) noexcept {
     }
 }
 
+// The width class of a middle product of key k with `threads` ranks: none below team_min_total, else the widest of
+// mulmid_widths within threads (its PQ16 rings on at most 8: the product's split widths).
+constexpr unsigned mid_width(uint64_t k, unsigned threads) noexcept {
+    return k < team_min_total || threads < 2 ? 1 : threads >= 16 ? 16 : threads >= 8 ? 8 : threads >= 4 ? 4 : 2;
+}
+constexpr unsigned pq16_width(unsigned w) noexcept { return w > 8 ? 8 : w; }
+
 // The route under a rule (an >= bn): the window's transform is about an limbs, so the width rule and the table take
 // k = an + 1 (= len + bn).
 mid_route route_rule(size_t an, size_t bn, const mul_rule &rule) noexcept {
@@ -51,7 +58,7 @@ mid_route route_rule(size_t an, size_t bn, const mul_rule &rule) noexcept {
     const uint64_t k = uint64_t(an) + 1;
     const mid_route small{small_tier(an, bn, basecase_bound(tu)), {}, 0, 1}, full{mulmid_tier::full, {}, 0, 1};
     if (bn <= 3) return {mulmid_tier::basecase, {}, 0, 1};   // exact, linear in len
-    const unsigned w = team_width_for(k, rule.threads);
+    const unsigned w = mid_width(k, rule.threads);
     const mulmid_route *r = mulmid_route_for(tu, w, k);
     if (!r) return k < 256 ? small : full;
     if (k < r->first_key || std::min<uint64_t>(len, bn) <= query(r->short_side, std::max<uint64_t>(len, bn))) return small;
@@ -65,7 +72,8 @@ mid_route route_rule(size_t an, size_t bn, const mul_rule &rule) noexcept {
         if (uint64_t(an) + bn > e.hi) return full;
         const core::pq16_shape s = mulmid_shape(e);
         SBN4_CHECKED_INVARIANT(mulmid_pq16_runs(s, an, bn), "a checked table's ring runs its interval to hi");
-        return {mulmid_tier::pq16_ring, s, 0, w > 1 && core::pq16_team_splits(s, w) ? w : 1u};
+        const unsigned pw = pq16_width(w);
+        return {mulmid_tier::pq16_ring, s, 0, pw > 1 && core::pq16_team_splits(s, pw) ? pw : 1u};
     }
     case mulmid_tune_tier::ntt48_ring:   // on the rule's width (whole primes per rank)
         return {mulmid_tier::ntt48_ring, {}, e.np, w};
@@ -221,7 +229,7 @@ template <class Route> status query_by(size_t an, size_t bn, const mul_limits &l
     p = mulmid_plan{};
     p.product.an = an;
     p.product.bn = bn;
-    const unsigned cap = limits.threads >= 8 ? 8 : limits.threads < 1 ? 1 : limits.threads;
+    const unsigned cap = limits.threads >= 16 ? 16 : limits.threads < 1 ? 1 : limits.threads;
     const struct {
         unsigned threads;
         bool lean;
@@ -286,10 +294,9 @@ status mulmid_query_method(size_t an, size_t bn, const mulmid_method &m, const m
     }
     const uint64_t k = uint64_t(an) + 1;
     return query_by(an, bn, limits, p, tu, [&](const mul_rule &rule) {
-        const unsigned w = team_width_for(k, rule.threads);
-        const bool team = (m.tier == mulmid_tier::pq16_ring && w > 1 && core::pq16_team_splits(m.shape, w)) ||
-                          m.tier == mulmid_tier::ntt48_ring;
-        return mid_route{m.tier, m.shape, m.np, team ? w : 1u};
+        const unsigned w = mid_width(k, rule.threads), pw = pq16_width(w);
+        if (m.tier == mulmid_tier::pq16_ring) return mid_route{m.tier, m.shape, 0, pw > 1 && core::pq16_team_splits(m.shape, pw) ? pw : 1u};
+        return mid_route{m.tier, m.shape, m.np, m.tier == mulmid_tier::ntt48_ring ? w : 1u};
     }, true);
 }
 
@@ -321,7 +328,7 @@ status mulmid_fresh(const exec &e, limb *r, const limb *a, size_t an, const limb
     const uint64_t room = e.stack.room(1);
     const unsigned threads = e.team.t ? e.team.width : 1;
     // mulmid_query's first step, run where it fits: the same route and quote, no plan value.
-    const mul_rule rule{&tu, threads >= 8 ? 8 : threads, false};
+    const mul_rule rule{&tu, threads >= 16 ? 16 : threads, false};
     const mid_route rt = route_rule(an, bn, rule);
     switch (rt.tier) {
     case mulmid_tier::basecase:

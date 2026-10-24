@@ -39,7 +39,7 @@ void report(void *, const sbn4::plan::tune_sample &x) {
     char ver[64];
     if (x.kind >= tune_kind::mid_small) {   // the middle product's candidates: op tune-mulmid[-wN][-short-bn|-short-len]
         char op[48];
-        std::snprintf(op, sizeof op, "tune-mulmid%s%s", x.width > 1 ? (x.width == 2 ? "-w2" : x.width == 4 ? "-w4" : "-w8") : "",
+        std::snprintf(op, sizeof op, "tune-mulmid%s%s", x.width > 1 ? (x.width == 2 ? "-w2" : x.width == 4 ? "-w4" : x.width == 8 ? "-w8" : "-w16") : "",
                       x.role & 2 ? "-short-bn" : x.role & 4 ? "-short-len" : "");
         if (x.kind == tune_kind::mid_small) std::snprintf(ver, sizeof ver, "%s", x.role & 1 ? "u52" : "basecase");
         else if (x.kind == tune_kind::mid_pq16) {
@@ -214,8 +214,8 @@ int main(int argc, char **argv) {
             show_mullo(name, t->sqrlo_w[i]);
         }
         if (t->mulmid.key.count) show_mulmid("mulmid", t->mulmid);
-        for (unsigned w : sbn4::plan::tune_widths) {
-            const int i = sbn4::plan::tune_width_index(w);
+        for (unsigned w : sbn4::plan::mulmid_widths) {
+            const int i = sbn4::plan::mulmid_width_index(w);
             char name[16];
             if (!t->mulmid_w[i].key.count) continue;
             std::snprintf(name, sizeof name, "mulmid w%u", w);

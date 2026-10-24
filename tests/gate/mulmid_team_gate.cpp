@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The middle product on a team (sbn4::mulmid with an exec holding a team view; docs/design/mulmid.md): on teams of
-// 2, 4 and 8 ranks (8 on the gate's 4 CPUs, two ranks a CPU), for keys across the width routes of the default table
+// 2, 4, 8 and 16 ranks (8 and 16 on the gate's 4 CPUs, two and four ranks a CPU), for keys across the width routes of the default table
 // (team rings, the full product on the team, the serial route below team_min_total), the result is the exact window
 // within the routed plan's [c_min, c_max], byte-identical to the serial call where both run the same plan, the value
 // stack rewound; the query with a thread limit reports a width within it and the workers' stack (contracts 02, 05);
@@ -22,7 +22,7 @@ using sbn4::core::limb;
 using vec = std::vector<limb>;
 gate::rng R(0x7ea3d1d);
 sbn4::region reg;
-sbn4::team *teams[9];
+sbn4::team *teams[17];
 uint8_t *guard = nullptr;
 constexpr size_t guard_room = size_t(1) << 28;
 unsigned runs, wide, same, quotes;
@@ -62,8 +62,9 @@ void middle(size_t an, size_t bn, unsigned pattern) {
     CHECK(mulmid_query(an, bn, {0, 1}, ps).ok());
     sbn4::frame &f = reg.stack();
     const size_t used = f.used();
-    for (unsigned w : {2u, 4u, 8u}) {
-        if (!teams[w]) continue;
+    for (unsigned w : {2u, 4u, 8u, 16u}) {
+        // 16 ranks (four a CPU here) where its route leaves the PQ16 rings: the full product and NTT48 rings
+        if (!teams[w] || (w == 16 && an < 98304)) continue;
         got[len] = 0x1234;
         CHECK(sbn4::mulmid(on(w, f), got.data(), a.data(), an, b.data(), bn).ok());
         mulmid_plan pw;
@@ -150,10 +151,10 @@ int main() {
     CHECK(reg.create(ro).ok());
     std::vector<std::vector<uint8_t>> store;
     std::vector<int> ranks;
-    for (unsigned w : {2u, 4u, 8u}) {
+    for (unsigned w : {2u, 4u, 8u, 16u}) {
         if (cpus.size() < 2) break;
         ranks.clear();
-        for (unsigned i = 0; i < w; ++i) ranks.push_back(cpus[i % cpus.size()]);   // 8 ranks: two a CPU
+        for (unsigned i = 0; i < w; ++i) ranks.push_back(cpus[i % cpus.size()]);   // 8, 16 ranks: two, four a CPU
         sbn4::team_options o;
         o.cpus = ranks.data();
         o.width = w;
@@ -179,10 +180,11 @@ int main() {
                 team_ring(k - 1, k / 2, np, w, pattern++);
                 team_ring(k - 1, k / 9 + 1, np, w, pattern++);
             }
+    team_ring(140000, 70001, 10, 16, pattern++);   // more ranks than primes, in its exact quote
     munmap(guard, guard_room + 4096);
-    for (unsigned w : {2u, 4u, 8u})
+    for (unsigned w : {2u, 4u, 8u, 16u})
         if (teams[w]) sbn4::team_destroy(teams[w]);
-    if (cpus.size() >= 2) CHECK(wide >= 10 && same >= 4 && team_rings >= 24);
+    if (cpus.size() >= 2) CHECK(wide >= 10 && same >= 4 && team_rings >= 25);
     std::printf("mulmid_team_gate: %u runs on teams (%u split, %u the serial plan's bytes), %u quotes, %u team rings, "
                 "%.2f s\n", runs, wide, same, quotes, team_rings, gate::seconds() - t0);
     return gate::finish("mulmid_team_gate");

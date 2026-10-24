@@ -15,10 +15,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'src/gen/tuning_default.hpp'
 RULES = ROOT / 'bench/rules'
-MAGIC, VERSION, HEADER = b'SBN4TUNE', 7, 128
+MAGIC, VERSION, HEADER = b'SBN4TUNE', 8, 128
 SLOTS = ('mul_w2', 'sqr_w2', 'mul_w4', 'sqr_w4', 'mul_w8', 'sqr_w8')   # version 5: the width routes, blob order
 LOW_SLOTS = ('mullo_w2', 'sqrlo_w2', 'mullo_w4', 'sqrlo_w4', 'mullo_w8', 'sqrlo_w8')   # version 6
-MID_SLOTS = ('mulmid', 'mulmid_w2', 'mulmid_w4', 'mulmid_w8')   # version 7: the middle product's routes
+MID_SLOTS = ('mulmid', 'mulmid_w2', 'mulmid_w4', 'mulmid_w8', 'mulmid_w16')   # versions 7 (the first four), 8
 MID_TIERS = ('small', 'pq16_ring', 'ntt48_ring', 'full')
 METHODS_ROWS = ('full', 'u52', 'mulders', 'rows')
 PAD = {4: 2, 8: 7}
@@ -66,8 +66,9 @@ def parse(blob):
     version, size, vocabulary, checksum = struct.unpack_from('<IIQQ', blob, 8)
     machine = blob[32:96].split(b'\0', 1)[0].decode()
     routes = struct.unpack_from('<I', blob, 96)[0]
-    want = 2 + (len(SLOTS) if version >= 5 else 0) + (len(MID_SLOTS) if version >= 7 else 0)
-    if version not in (3, 4, 5, 6, VERSION) or size != len(blob) or routes != want:
+    mids = len(MID_SLOTS) if version >= 8 else len(MID_SLOTS) - 1 if version == 7 else 0
+    want = 2 + (len(SLOTS) if version >= 5 else 0) + mids
+    if version not in (3, 4, 5, 6, 7, VERSION) or size != len(blob) or routes != want:
         sys.exit(f'tuning blob: bad header (version {version}, want {VERSION})')
     if fnv(blob[:24] + b'\0' * 8 + blob[32:]) != checksum:
         sys.exit('tuning blob: checksum mismatch')
@@ -100,9 +101,10 @@ def parse(blob):
             at += 8
             if present:
                 wlows[k], at = read_block(blob, at, False, True)
-    mids = [None] * len(MID_SLOTS)   # versions up to 6: no middle-product routes
+    nmid = mids
+    mids = [None] * len(MID_SLOTS)   # versions up to 6: no middle-product routes; 7: no width 16
     if version >= 7:
-        for k in range(len(MID_SLOTS)):
+        for k in range(nmid):
             first, present, basecase_bn, _ = struct.unpack_from('<IIII', blob, at)
             at += 16
             if present:

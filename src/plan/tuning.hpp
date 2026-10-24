@@ -154,13 +154,17 @@ struct tuning {
     tune_route mul_w[3], sqr_w[3];
     // By team width: the short products of a call whose team has that width (count 0: none; mullo / sqrlo serve).
     mullo_table mullo_w[3], sqrlo_w[3];
-    // The middle product's routes, serial and by team width (key.count 0: none; a width without one takes the serial
-    // route, a blob without any the full product above the S tier).
-    mulmid_route mulmid, mulmid_w[3];
+    // The middle product's routes, serial and by team width (mulmid_widths; key.count 0: none; a width without one
+    // takes the serial route, a blob without any the full product above the S tier).
+    mulmid_route mulmid, mulmid_w[4];
 };
+// The middle product's team widths: the product's and 16 (its NTT48 rings and full product on 16 ranks, as the L tier's
+// own width classes; its PQ16 rings on 8 of them).
+inline constexpr unsigned mulmid_widths[4] = {2, 4, 8, 16};
+constexpr int mulmid_width_index(unsigned w) noexcept { return w == 2 ? 0 : w == 4 ? 1 : w == 8 ? 2 : w == 16 ? 3 : -1; }
 // The middle product's route on `width` ranks for key k (nullptr: the blob has none).
 inline const mulmid_route *mulmid_route_for(const tuning &t, unsigned width, uint64_t k) noexcept {
-    const int i = tune_width_index(width);
+    const int i = mulmid_width_index(width);
     if (i >= 0 && t.mulmid_w[i].key.count && k >= t.mulmid_w[i].first_key) return &t.mulmid_w[i];
     return t.mulmid.key.count ? &t.mulmid : nullptr;
 }

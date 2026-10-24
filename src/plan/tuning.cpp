@@ -24,11 +24,11 @@ namespace {
 // keys. Version 4 (2026-10-20) added the short-product tables, 5 (2026-10-22) the width routes, 6 (the
 // same day) the width short-product tables, 7 (2026-10-25) the middle product's routes: four slots (serial, widths
 // 2, 4, 8), each a 16-byte record (first key, present, basecase_bn, 0) followed, when present, by its two tables (by
-// an + 1 with 16-byte entries, short side).
+// an + 1 with 16-byte entries, short side); 8 (the same day) a fifth, width 16.
 constexpr char magic[8] = {'S', 'B', 'N', '4', 'T', 'U', 'N', 'E'};
-constexpr uint32_t version = 7;
+constexpr uint32_t version = 8;
 constexpr uint32_t width_slots = 6;   // mul_w[0], sqr_w[0], mul_w[1], ...
-constexpr uint32_t mid_slots = 4;     // mulmid, mulmid_w[0], mulmid_w[1], mulmid_w[2]
+constexpr uint32_t mid_slots = 5;     // mulmid, mulmid_w[0 .. 3] (version 7: the first four)
 constexpr uint32_t basecase_bn_max = 64;   // the S tier's basecase band bound a blob may name
 constexpr unsigned mullo_offset = 24;   // key_class(8)
 constexpr size_t header_bytes = 128, max_blob = size_t(1) << 20;
@@ -230,9 +230,10 @@ bool views(const uint8_t *p, size_t n, header &h, tune_route r[2 + width_slots],
     std::memcpy(&h, p, header_bytes);
     // Versions 4 (no width slots), 5 (no width short products) and 6 (no middle products) still read: those take the
     // serial tables (the full product for a middle product above the S tier).
-    const bool v4 = h.version == 4, v5 = h.version == 5, v6 = h.version == 6;
-    if (std::memcmp(h.magic, magic, 8) || (h.version != version && !v4 && !v5 && !v6) || h.bytes != n ||
-        h.routes != (v4 ? 2 : 2 + width_slots + (h.version >= 7 ? mid_slots : 0)))
+    const bool v4 = h.version == 4, v5 = h.version == 5, v6 = h.version == 6, v7 = h.version == 7;
+    const uint32_t mids = h.version >= 8 ? mid_slots : v7 ? mid_slots - 1 : 0;
+    if (std::memcmp(h.magic, magic, 8) || (h.version != version && !v4 && !v5 && !v6 && !v7) || h.bytes != n ||
+        h.routes != (v4 ? 2 : 2 + width_slots + mids))
         return false;
     size_t at = header_bytes;
     auto route = [&](tune_route &x, bool slot) {
@@ -262,7 +263,7 @@ bool views(const uint8_t *p, size_t n, header &h, tune_route r[2 + width_slots],
     }
     for (uint32_t k = 0; k < mid_slots; ++k) {
         mid[k] = {};
-        if (h.version < 7) continue;
+        if (k >= mids) continue;
         if (n - at < 16) return false;
         uint32_t rec[4];
         std::memcpy(rec, p + at, 16);
@@ -307,7 +308,7 @@ constexpr tuning detail::default_tables = {
     {gen::tuning_mullo_w2, gen::tuning_mullo_w4, gen::tuning_mullo_w8},
     {gen::tuning_sqrlo_w2, gen::tuning_sqrlo_w4, gen::tuning_sqrlo_w8},
     gen::tuning_mulmid,
-    {gen::tuning_mulmid_w2, gen::tuning_mulmid_w4, gen::tuning_mulmid_w8},
+    {gen::tuning_mulmid_w2, gen::tuning_mulmid_w4, gen::tuning_mulmid_w8, gen::tuning_mulmid_w16},
 };
 
 uint64_t tuning_vocabulary() noexcept {
