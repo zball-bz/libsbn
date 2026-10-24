@@ -1,0 +1,44 @@
+{
+ "adapter": "yc_mul",
+ "transport": "yc-gdb",
+ "executable": "perf_yc_mul.so",
+ "binary_sha256": "84f70009d1bab3d589da2909d8203a4d169b8ca5e10fcea419ce8fdd01b420e8",
+ "external": {
+  "binary": "/home/dev/Downloads/y-cruncher v0.8.7.9547-dynamic/Binaries/24-ZN5 ~ Komari",
+  "sha256": "828c5e5ac08b610eeb5f2aeaa9b939b96d2e44f2681a79f5bec7495cf28fbb23"
+ },
+ "launcher_sha256": "b625056fbce6e529719108708f68843ecd64da14d44fe20e071a9fbd292e743d",
+ "gdb_sha256": "c6980e18df9e3db04ac433cd7a7e7ff0ce81f4faf31a85262cfe898ac433234d",
+ "library_sha256": null,
+ "built_from": {
+  "sources": {
+   "bench/runs/2026-10-23_ycmt32/yc_mul.cpp": "9123dc32a64e78481077a23b5757b04a66bd1d4214ce0ef23135f318df8b6c64",
+   "bench/perf/harness.cpp": "3a33c2847ba5462260fcac239cdbb9d7d600d1664fb7427df9cd156529207b3b",
+   "src/team/team.cpp": "5628732bd11038b8d19243cdd719c967d291cdf895a257b8971b3ad935a2b3a8",
+   "src/common/check.cpp": "8956a239ac7a82bd70f68192405bd126408651fda904a0d4cf05336ebc16431f",
+   "tests/support/allocation_watch.cpp": "682c276f5075981f5e6e95e288594b17baa199c357df70033c60b01f65bd9b08"
+  },
+  "compile": [
+   "clang++",
+   "-O2",
+   "-g",
+   "-Wall",
+   "-Wextra",
+   "-Werror",
+   "-march=x86-64-v3",
+   "-madx",
+   "-fPIC",
+   "-std=c++20",
+   "-fno-exceptions",
+   "-fno-rtti",
+   "-I/home/dev/bigint/libsbn_v4-port/src",
+   "-I/home/dev/bigint/libsbn_v4-port/bench/perf",
+   "-I/home/dev/bigint/libsbn_v4-port/tests",
+   "-DPERF_NO_MAIN"
+  ],
+  "built_at": "2026-10-24 15:37:51",
+  "how": "bench/runs/2026-10-22_ycmt/build.py: the helper with v4 bench/perf/harness.cpp (PERF_NO_MAIN), the team runtime it references and allocation_watch, position independent, linked -shared"
+ },
+ "v2": true,
+ "note": "unstripped helper .so (gdb needs its debug types for yc_root_recipe); outputs checked by residues; any thread width y-cruncher is launched with (-TD:w, push pool), its threads pinned to the bh set"
+}
