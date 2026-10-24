@@ -32,13 +32,7 @@ using plan::mulmid_plan;
         else (void)core::mul_1(r, a, an, b[0]);
         return ok_status();
     }
-    if (an <= 8 && bn == 2) {   // the whole product by one table jump, then its window (exact)
-        limb t[16];
-        core::mul_small[core::small_index(an, 2)](t, a, b, 2);
-        std::memcpy(r, t + 1, (an - 1) * sizeof(limb));
-        return ok_status();
-    }
-    if (an <= 16) {   // the route's S tier for every such shape (plan/mulmid.cpp small_tier): the basecase kernels
+    if (an <= 16) {   // the S tier's basecase for every route (plan/mulmid.cpp small_tier)
         core::mulmid_basecase(r, a, an, b, bn);
         return ok_status();
     }

@@ -165,10 +165,14 @@ void mulmid_basecase(limb *r, const limb *a, size_t an, const limb *b, size_t bn
         else sbn4_mulmid_wide(r, a, b, bn, len);
         return;
     }
-    if (an <= 16) {   // the whole product by the small and 16-limb kernels, then the window: exact
+    if (an <= 16) {   // bn = 2: the whole product by the small and 16-limb kernels, then the window: exact
         limb t[32];
-        mul_basecase(t, a, an, b, bn);
-        std::memcpy(r, t + lo, len * sizeof(limb));
+        if (an <= 8) mul_small[small_index(an, 2)](t, a, b, 2);
+        else mul_basecase(t, a, an, b, bn);
+        for (size_t j = 0; j < len; ++j) {   // at most 15 limbs; the empty asm keeps it from becoming a memcpy call
+            asm("" : "+r"(j));
+            r[j] = t[j + 1];
+        }
         return;
     }
     limb guard[2] = {0, 0};

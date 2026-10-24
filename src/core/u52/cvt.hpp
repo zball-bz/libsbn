@@ -136,6 +136,44 @@ static inline void u52_emit_window(uint64_t *out, sb_cpvec R, uint64_t kv, uint6
         }
     }
 }
+// v4: n u64 limbs from bit `bit` of the redundant non-negative digits R[0 .. digits), written
+// to out whole vectors at a time (the last masked), from registers: u52_emit_window's 4-byte windows from byte
+// 4 floor(bit / 32), each output vector then funnel-shifted by bit % 32 with the next window's low limb. Every digit
+// below the windows is read for its carries; R's lanes from `digits` on count as zero.
+static inline void u52_emit_bits(uint64_t *out, sb_cpvec R, uint64_t digits, uint64_t n, uint64_t bit){
+    const uint64_t rv = (digits + 7) / 8, nvec = (n + 7) / 8;
+    const unsigned sh = (unsigned)(bit % 32);
+    const sb_vec shv = sb_set1_64(sh);
+    sb_vec P0 = sb_zero(), P1 = sb_zero(), P2 = sb_zero(), cc = sb_zero(), prev = sb_zero();
+    unsigned sig = 0;
+    uint64_t pc = 0, j = 0, ws = 4 * (bit / 32);
+    const uint64_t windows = nvec + (sh ? 1 : 0);
+    for(uint64_t v = 0;; ++v){
+        sb_vec t = v + 1 < rv ? sb_load(R + v) : v + 1 == rv ? sb_load(R + v, u52_limb_mask(digits)) : sb_zero();
+        high_canon(t, cc, sig);
+        P0 = P1; P1 = P2; P2 = u52_pack52(t); ++pc;
+        while((ws + 63) / 52 + 1 == pc){           // a window's last block just arrived
+            const unsigned w = (unsigned)(ws % 52) / 4;
+            sb_vec x;
+            if(w > 10){
+                x = sb__fn(permutex2var_epi8)(P0, sb_load((sb_cpvec)u52_high_win.i1[w]), P1);
+                x = sb__fn(mask_permutexvar_epi8)(x, u52_high_win.m2[w], sb_load((sb_cpvec)u52_high_win.i2[w]), P2);
+            }else x = sb__fn(permutex2var_epi8)(P1, sb_load((sb_cpvec)u52_high_win.i1[w]), P2);
+            ws += 64;
+            uint64_t o = j;                             // the output vector this window completes
+            if(sh){
+                if(!j++){ prev = x; continue; }
+                const sb_vec y = sb__fn(shrdv_epi64)(prev, sb_alignr64(x, prev, 1), shv);
+                prev = x;
+                x = y;
+                o = j - 2;
+            }else ++j;
+            if(8 * o + 8 <= n) sb_store(out + 8 * o, x);
+            else u52_tail_storeu8((uint8_t *)(out + 8 * o), x, (int64_t)(8 * (n - 8 * o)));
+            if(j == windows) return;
+        }
+    }
+}
 #undef high_canon
 
 } // namespace

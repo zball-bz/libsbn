@@ -76,7 +76,8 @@
     "namespace sbn::v3::u52 -> sbn4::core::u52",
     "include paths",
     "require -> SBN4_REQUIRE",
-    "assert -> SBN4_REQUIRE (checked builds)"
+    "assert -> SBN4_REQUIRE (checked builds)",
+    "u52_emit_bits (v4): limbs from any bit of redundant digits, from registers (the middle product's window)"
    ]
   },
   {

@@ -22,6 +22,7 @@ using scratch = ::sbn4::frame;
 #include "core/u52/cvt.hpp"
 #include "core/u52/mulmid.hpp"
 #include "core/u52/mulmid_kara.hpp"
+#include "core/u52/mulmid_win.hpp"
 #undef SCRATCH
 #undef SALLOC
 static_assert(MULMID_KARA_THRESHOLD == sbn4::core::mulmid_u52_kara_threshold, "the middle product's scratch formula");
@@ -103,26 +104,63 @@ void mul_u52(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noexce
     multiply_buffers(r, a, an, b, bn, ax, bx, px, va, vb, space);
 }
 
-// v3 src/instances/x86v4ifma/u52.cpp middle_impl<4> with its operands named for v4 (a the long side), then the window.
+namespace {
+
+// Zero words [from, to) of 64-byte aligned p, from a multiple of 8, by whole vectors (the buffer extends to the next
+// vector). A few stores: the empty asm keeps the loop from becoming a memset call.
+inline void zero_words(uint64_t *p, size_t from, size_t to) noexcept {
+    for (size_t i = from; i < to; i += 8) {
+        asm("" : "+r"(i));
+        _mm512_store_si512(p + i, _mm512_setzero_si512());
+    }
+}
+
+// A window of at most 3 vectors (rn + G + 1 <= 24 digits), na <= 1024: the window in registers over every row
+// (mulmid_win; bh session mulmid-basecase), which reads the long side from G digits below to one vector above (zero)
+// and the short side's na digits, then the window's bits straight from the digits. Its own function: a small frame.
+__attribute__((noinline)) void mulmid_u52_window(limb *r, const limb *a, size_t an, const limb *b, size_t bn, size_t na,
+                                                 size_t nb) noexcept {
+    constexpr size_t G = mulmid_u52_guards;
+    const size_t rn = nb - na + 1, va = (na + 7) / 8, vb = (nb + 23) / 8;
+    alignas(64) uint64_t R[24];
+    __m512i *A = static_cast<__m512i *>(__builtin_alloca_with_align(64 * (va + vb), 512));
+    uint64_t *Ad = reinterpret_cast<uint64_t *>(A), *Bd = reinterpret_cast<uint64_t *>(A + va) + 8;
+    _mm512_store_si512(Bd - 8, _mm512_setzero_si512());
+    zero_words(Bd, (u52_from_u64(reinterpret_cast<sb_pvec>(Bd), a, an) + 7) & ~size_t(7), nb + 8);
+    zero_words(Ad, (u52_from_u64(reinterpret_cast<sb_pvec>(Ad), b, bn) + 7) & ~size_t(7), na);
+    mulmid_win(R, Ad, int64_t(na), Bd - G, int64_t(nb + G));
+    u52_emit_bits(r, reinterpret_cast<sb_cpvec>(R), rn + G + 1, an - bn + 1, 64 * (bn - 1) - 52 * (na - 1 - G));
+}
+
+}  // namespace
+
+// v3 src/instances/x86v4ifma/u52.cpp middle_impl<G> with its operands named for v4 (a the long side), then the window.
+// The pads are whole zero vectors, the band is encoded once (the positive chain unless the Karatsuba levels left
+// signed lanes) and the window is shifted out of it eight limbs at a time.
 void mulmid_u52(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noexcept {
     SBN4_REQUIRE(mulmid_u52_supported(an, bn), "mulmid_u52 range");
     constexpr size_t G = mulmid_u52_guards;
-    const size_t bytes = mulmid_u52_scratch_bytes(an, bn);
-    frame f(__builtin_alloca_with_align(bytes, 512), bytes);   // 64-byte aligned, on the stack
     const size_t na = u52_digits(bn), nb = u52_digits(an), rn = nb - na + 1;
+    if (rn + G + 1 <= 24 && na <= 1024) return mulmid_u52_window(r, a, an, b, bn, na, nb);
+    const bool signed_lanes = na >= MULMID_KARA_THRESHOLD && rn + G >= na;   // mulmid_dc's Karatsuba blocks
+    const size_t bytes = signed_lanes || na > 1024 ? mulmid_u52_scratch_bytes(an, bn) : mulmid_u52_band_bytes(an, bn);
+    frame f(__builtin_alloca_with_align(bytes, 512), bytes);   // 64-byte aligned, on the stack
     auto *A = f.take<uint64_t>(na + 24), *B = f.take<uint64_t>(nb + 64), *R = f.take<uint64_t>(rn + G + 24);
+    const size_t len = an - bn + 1, s = 64 * (bn - 1) - 52 * (na - 1 - G);   // the window's bit in the band (below)
     // Fixed planned counts, leading zero digits included; front pads make the masked bases valid. B's front pad is
     // 16 digits: the row stream reads from 8 below the guard-shifted long side.
-    std::memset(A, 0, 64);
-    std::memset(B, 0, 128);
+    zero_words(A, 0, 8);
+    zero_words(B, 0, 16);
     A += 8;
     B += 16;
-    const size_t ca = (u52_from_u64(reinterpret_cast<sb_pvec>(A), b, bn) + 7) & ~size_t(7);
+    // The long side first: the kernel's unaligned loads of it cannot forward from the decode's stores, so give them
+    // the short side's decode to commit.
     const size_t cb = (u52_from_u64(reinterpret_cast<sb_pvec>(B), a, an) + 7) & ~size_t(7);
-    std::memset(A + ca, 0, (na + 16 - ca) * 8);
-    std::memset(B + cb, 0, (nb + 48 - cb) * 8);
+    zero_words(B, cb, nb + 48);
+    const size_t ca = (u52_from_u64(reinterpret_cast<sb_pvec>(A), b, bn) + 7) & ~size_t(7);
+    zero_words(A, ca, na + 16);
     // The guard diagonals na-1-G .. are the band of the long side shifted up by G digits through its zero front pad.
-    std::memset(R + G + rn + 1, 0, 23 * 8);
+    zero_words(R, (G + rn + 1) & ~size_t(7), G + rn + 24);
     if (na > 1024 && rn + G <= 64) {
         // Restrict rows, not the band: a block A[j .. j+m) pairs with B'[na-j-m .. nb+G-j) (B' = B - G); 512 rows
         // bound each raw signed coefficient below 2^63; canonical accumulation between blocks.
@@ -145,16 +183,22 @@ void mulmid_u52(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noe
     } else {
         mulmid_dc(R, A, B - G, int64_t(na), int64_t(nb + G), &f);
     }
-    // The band V (its digit 0 at bit 52 (na-1-G) of the product) as words, then the window: bits [64 (bn-1), 64 an)
-    // of the product are bits [s, s + 64 len) of V, s = 64 (bn-1) - 52 (na-1-G) >= 145 (52 na < 64 bn + 52).
-    const size_t W = (52 * (rn + G + 2) + 63) / 64, len = an - bn + 1;
-    auto *V = f.take<uint64_t>(W);
-    u64_from_u52_canonneg(V, reinterpret_cast<sb_cpvec>(R), W);
-    const size_t s = 64 * (bn - 1) - 52 * (na - 1 - G), w0 = s / 64;
-    const unsigned sh = unsigned(s % 64);
-    if (!sh) std::memcpy(r, V + w0, len * 8);
-    else
-        for (size_t j = 0; j < len; ++j) r[j] = (V[w0 + j] >> sh) | (V[w0 + j + 1] << (64 - sh));
+    // The window: bits [64 (bn-1), 64 an) of the product are bits [s, s + 64 len) of the band V (its digit 0 at bit
+    // 52 (na-1-G) of the product), s = 64 (bn-1) - 52 (na-1-G) >= 96 (52 na < 64 bn + 52, s a multiple of 4).
+    const size_t W = (52 * (rn + G + 2) + 63) / 64;
+    auto *V = f.take<uint64_t>(W + 8);
+    if (signed_lanes) u64_from_u52_canonneg(V, reinterpret_cast<sb_cpvec>(R), W);
+    else u64_from_u52_canon(V, reinterpret_cast<sb_cpvec>(R), W);
+    const size_t w0 = s / 64;
+    const __m512i sh = _mm512_set1_epi64(int64_t(s % 64));
+    size_t j = 0;
+    for (; j + 8 <= len; j += 8)
+        _mm512_storeu_si512(r + j, _mm512_shrdv_epi64(_mm512_loadu_si512(V + w0 + j), _mm512_loadu_si512(V + w0 + j + 1), sh));
+    if (j < len) {
+        const __mmask8 m = __mmask8((1u << (len - j)) - 1);
+        _mm512_mask_storeu_epi64(r + j, m, _mm512_shrdv_epi64(_mm512_loadu_si512(V + w0 + j),
+                                                               _mm512_loadu_si512(V + w0 + j + 1), sh));
+    }
 }
 
 }  // namespace sbn4::core

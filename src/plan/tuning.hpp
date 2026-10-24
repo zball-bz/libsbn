@@ -129,6 +129,9 @@ struct mulmid_entry {
     uint32_t np;                         // ntt48_ring: primes
 };
 static_assert(sizeof(mulmid_entry) == 16);
+// Every middle-product route's S tier reaches this key (tuning_check; without a table, route_rule's own bound): the
+// inline S tier of sbn4::mulmid needs no table below it.
+inline constexpr uint32_t mulmid_first_key_min = 256;
 struct mulmid_route {
     uint32_t first_key;                         // keys below go to the S tier
     uint32_t basecase_bn;                       // the S tier: the basecase band up to this bn, u52 above where it runs

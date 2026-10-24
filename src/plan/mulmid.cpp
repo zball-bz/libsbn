@@ -60,7 +60,7 @@ mid_route route_rule(size_t an, size_t bn, const mul_rule &rule) noexcept {
     if (bn <= 3) return {mulmid_tier::basecase, {}, 0, 1};   // exact, linear in len
     const unsigned w = mid_width(k, rule.threads);
     const mulmid_route *r = mulmid_route_for(tu, w, k);
-    if (!r) return k < 256 ? small : full;
+    if (!r) return k < mulmid_first_key_min ? small : full;
     if (k < r->first_key || std::min<uint64_t>(len, bn) <= query(r->short_side, std::max<uint64_t>(len, bn))) return small;
     const mulmid_entry &e = query(r->key, k);
     switch (mulmid_tune_tier(e.tier)) {
@@ -345,6 +345,14 @@ void mulmid_execute(const mulmid_plan &p, const exec &e, limb *r, const limb *a,
 
 status mulmid_fresh(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn, const tuning &tu) noexcept {
     SBN4_REQUIRE(an >= bn && bn >= 1, "mulmid operands an >= bn >= 1");
+    // Below every route's first key the route is the S tier (route_rule, small_tier; no team below team_min_total):
+    // its kernels, no rule.
+    const mulmid_route &sr = tu.mulmid;
+    if (an < mulmid_first_key_min - 1 || (sr.key.count && uint64_t(an) + 1 < std::min<uint64_t>(sr.first_key, team_min_total))) {
+        if (small_tier(an, bn, basecase_bound(tu)) == mulmid_tier::u52) core::mulmid_u52(r, a, an, b, bn);
+        else core::mulmid_basecase(r, a, an, b, bn);
+        return ok_status();
+    }
     const uint64_t room = e.stack.room(1);
     const unsigned threads = e.team.t ? e.team.width : 1;
     // mulmid_query's first step, run where it fits: the same route and quote, no plan value.
