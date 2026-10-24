@@ -10,7 +10,9 @@ wins (a narrower team, or the serial tier, where it is faster) and holds until t
 consecutive winners merge into runs. Outside the measured totals the query keeps its one-thread rule and ranking.
 Handover (2026-10-24, bench/runs/2026-10-24_w8band): the input's `handover` holds, per operation (mul, sqr), width and
 x, the service's PQ16 route ('pq16': plan::mul on the team where its width tables still route PQ16, tuned before NTT48
-ran on a team) and the Flat candidates of the same runs; per class and operation the handover is the measured
+ran on a team) and the L tier's time ('ntt48': the service with the handover, alternating processes with the 'pq16'
+one; not Flat candidates measured in the same processes as the service: those inflated PQ16 by 4-21 %); per class and
+operation the handover is the measured
 total minimizing the sum over larger measured totals of log(fastest candidate / PQ16) (the best single cut for the
 geomean; none unless negative; class 32 takes class 16's measurement: PQ16 runs on at most 8 ranks). plan::mul_query
 hands a PQ16 route to the L tier from it.
