@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// The multiplication route and the pilot service (contracts 02, 03, 05): every shape near every
-// tier threshold, balanced and unbalanced, squares, up to 300k limbs, against the oracle; the
+// The multiplication route and the product API (contracts 02, 03, 05; api/mul.hpp): every shape near every
+// tier threshold, balanced and unbalanced, squares (sbn4::mul with b == a and sbn4::sqr, the same bytes), up to 300k
+// limbs, against the oracle; the
 // value stack frame is fully rewound after each call; nothing allocates; a frame too small for
 // the L tier gives insufficient with the needed bytes and leaves r untouched; the route covers
 // every size with no gap (contract 03 coverage) and is O(1) pure. The query (contract 02): on every tier, a frame of
 // exactly the quoted bytes ending at a PROT_NONE page holds the execution; the same query twice gives the same bytes;
 // one byte below the quote either picks a smaller plan within it or is insufficient with a need above it that then
-// succeeds.
+// succeeds; the fresh call (sbn4::mul, sbn4::sqr) runs in that same exact frame; mul_describe names the plan's tier.
 #include "core/u52.hpp"
 #include "core/pq16.hpp"
 #include "gen/ntt48_rule.hpp"
 #include "gen/route_mul.hpp"
-#include "plan/mul.hpp"
+#include "api/mul.hpp"
 #include "region/region.hpp"
 #include "support/gate.hpp"
 #include "support/oracle.hpp"
@@ -41,10 +42,19 @@ void product(size_t an, size_t bn, bool square, unsigned pattern) {
     sbn4::frame &f = reg.stack();
     const size_t used = f.used();
     allocation_watch_start();
-    const sbn4::status s = sbn4::plan::mul(reg.exec(), r.data(), a.data(), an, bp, bn);
+    const sbn4::status s = sbn4::mul(reg.exec(), r.data(), a.data(), an, bp, bn);
     CHECK(allocation_watch_stop() == 0);
     CHECK_MSG(s.ok(), "%zu x %zu", an, bn);
     CHECK(f.used() == used);
+    if (square) {   // the square entry: the same bytes, the word after it untouched
+        std::vector<limb> q(2 * an + 1);
+        q[2 * an] = 0x1234;
+        allocation_watch_start();
+        const sbn4::status t = sbn4::sqr(reg.exec(), q.data(), a.data(), an);
+        CHECK(allocation_watch_stop() == 0);
+        CHECK_MSG(t.ok() && f.used() == used && q[2 * an] == 0x1234 && !std::memcmp(q.data(), r.data(), 2 * an * 8),
+                  "sqr %zu", an);
+    }
     bool ok;
     if (an * bn <= 400 * 400) {
         std::vector<limb> ref(an + bn);
@@ -93,17 +103,37 @@ void quoted(size_t an, size_t bn, bool square, unsigned pattern) {
     fill(a.data(), an, pattern);
     if (!square) fill(b.data(), bn, pattern + 1);
     const limb *bp = square ? a.data() : b.data();
-    CHECK(mul(reg.exec(), want.data(), a.data(), an, bp, bn).ok());
+    CHECK(sbn4::mul(reg.exec(), want.data(), a.data(), an, bp, bn).ok());
     sbn4::frame f(guard + guard_room - p.frame_bytes, p.frame_bytes);
     allocation_watch_start();
     mul_execute(p, sbn4::exec{f}, r.data(), a.data(), bp);
     CHECK(allocation_watch_stop() == 0);
     CHECK_MSG(r == want && f.used() == 0, "quoted %s %zu x %zu (tier %u)", square ? "sqr" : "mul", an, bn, unsigned(p.tier));
+    // The fresh call in the same exact frame (its first-step path takes what the quote holds).
+    std::fill(r.begin(), r.end(), 0);
+    allocation_watch_start();
+    const sbn4::status fs = square ? sbn4::sqr(sbn4::exec{f}, r.data(), a.data(), an)
+                                   : sbn4::mul(sbn4::exec{f}, r.data(), a.data(), an, bp, bn);
+    CHECK(allocation_watch_stop() == 0);
+    CHECK_MSG(fs.ok() && r == want && f.used() == 0, "fresh in the quote %s %zu x %zu", square ? "sqr" : "mul", an, bn);
+    // The description names the tier.
+    const sbn4::mul_info d = sbn4::mul_describe(p);
+    const mul_tier t = mul_tier(p.tier);
+    const bool named = t == mul_tier::basecase ? d.algorithm == mul_algorithm::basecase
+                       : t == mul_tier::u52    ? d.algorithm == mul_algorithm::u52
+                       : t == mul_tier::pq16   ? d.algorithm == mul_algorithm::pq16 && d.transform == p.nfull
+                       : t == mul_tier::pq16_fold ? d.algorithm == mul_algorithm::pq16_fold && d.transform == p.nfull
+                       : (d.algorithm == mul_algorithm::ntt48_flat || d.algorithm == mul_algorithm::ntt48_bailey ||
+                          d.algorithm == mul_algorithm::ntt48_fold) && d.np == p.ntt.np;
+    CHECK_MSG(named && d.width == 1 && sbn4::mul_algorithm_name(d.algorithm)[0] != '?', "describe %zu x %zu", an, bn);
     if (p.frame_bytes) {
         const double ratio = double(f.peak()) / double(p.frame_bytes);
         tightest = ratio < tightest ? ratio : tightest;
         loosest = ratio > loosest ? ratio : loosest;
         mul_plan s;
+        // A limit of exactly the quote gets the same plan (every tier, the L tier at its work alignment).
+        CHECK_MSG(mul_query(an, bn, square, {p.frame_bytes, 1}, s).ok() && !std::memcmp(&s, &p, sizeof p),
+                  "at the quote %zu x %zu", an, bn);
         const sbn4::status st = mul_query(an, bn, square, {p.frame_bytes - 1, 1}, s);
         if (st.ok()) CHECK(s.frame_bytes < p.frame_bytes);
         else {
@@ -160,9 +190,11 @@ int main() {
         std::vector<limb> a(n, 3), r(2 * n, 7);
         alignas(64) static uint8_t tiny[1 << 20];
         sbn4::frame small(tiny, sizeof tiny);
-        const sbn4::status s = sbn4::plan::mul(sbn4::exec{small}, r.data(), a.data(), n, a.data(), n);
+        const sbn4::status s = sbn4::mul(sbn4::exec{small}, r.data(), a.data(), n, a.data(), n);
         CHECK(s.c == sbn4::code::insufficient && s.about == sbn4::subject::memory_bytes && s.needed > sizeof tiny);
         CHECK(r[0] == 7 && r[2 * n - 1] == 7 && small.used() == 0);
+        const sbn4::status q = sbn4::sqr(sbn4::exec{small}, r.data(), a.data(), n);
+        CHECK(q.c == s.c && q.needed == s.needed && r[0] == 7 && r[2 * n - 1] == 7 && small.used() == 0);
     }
     // The quote on every tier: S, u52, PQ16 linear and folded (totals of the default table's fold intervals), NTT48;
     // balanced, unbalanced, squares.

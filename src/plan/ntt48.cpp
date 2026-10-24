@@ -108,7 +108,8 @@ status ntt48_query(size_t an, size_t bn, bool square, const ntt48_limits &limits
     }
     uint64_t smallest = UINT64_MAX;
     for (unsigned k = 0; k < count; ++k) {
-        const uint64_t need = ranked[k].work_bytes + ranked[k].table_bytes;
+        const uint64_t need = limits.frame_takes ? ntt48_frame_takes(ranked[k]) + limits.frame_extra
+                                                 : ranked[k].work_bytes + ranked[k].table_bytes;
         if (!limits.memory_bytes || need <= limits.memory_bytes) {
             out = ranked[k];
             out.ladder_step = uint8_t(k);

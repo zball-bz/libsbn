@@ -68,7 +68,7 @@ status call(frame &stack, const buffers &io, const item &it, const tuning &tu, t
     const limb *a = io.a, *b = it.square ? io.a : io.b;
     const team_view v = team_part(team, 0, it.width);
     switch (it.kind) {
-    case tune_kind::pq16: {   // at width > 1 as plan::mul runs it there: split, with the team's scratch
+    case tune_kind::pq16: {   // at width > 1 as sbn4::mul runs it there: split, with the team's scratch
         frame_scope scope(stack);
         const size_t tb = core::pq16_table_bytes(it.shape);
         frame tables(stack.take(tb, 128), tb);

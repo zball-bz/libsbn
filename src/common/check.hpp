@@ -23,3 +23,11 @@ namespace sbn4::detail {
 
 #define SBN4_INVARIANT(cond, what) \
     ((cond) ? (void)0 : ::sbn4::detail::fail("invariant", (what), __FILE__, __LINE__))
+
+// An invariant an earlier check established for the data in use (a tuning table's entries run their intervals:
+// tuning_check), verified again in checked builds only, where the gates run it on every call.
+#if SBN4_CHECKED
+#define SBN4_CHECKED_INVARIANT(cond, what) SBN4_INVARIANT(cond, what)
+#else
+#define SBN4_CHECKED_INVARIANT(cond, what) ((void)sizeof((cond) ? 1 : 0))
+#endif

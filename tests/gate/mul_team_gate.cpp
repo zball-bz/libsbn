@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// The routed product on a team (plan::mul with an exec holding a team view): for sizes across the PQ16 linear and
+// The routed product on a team (sbn4::mul and sbn4::sqr with an exec holding a team view): for sizes across the PQ16
+// linear and
 // fold routes (folds with the longest low parts, whose mullo runs PQ16 products itself; from the NTT48 team handover
 // on, gen/ntt48_team_rule.hpp, the L tier on the team), balanced, unbalanced and
 // squares, on teams of 2 and 4 of the gate's CPUs (and none), the product is byte-identical to the serial one, the
 // word after it untouched and the value stack rewound; then the same with the workers parked between calls. The
 // query with a thread limit (contracts 02, 05): the width it reports bounds the ranks the call ran on, a frame of
-// exactly the quote ending at a PROT_NONE page holds the execution, one byte less takes the next ladder step, and the
+// exactly the quote ending at a PROT_NONE page holds the execution and the fresh call (its first-step path), one byte
+// less takes the next ladder step, and the
 // workers' stacks stay within the quoted stack (painted stacks). exec_fork: two products at once on the two halves
 // of the team of 4, each with its own frame. mullo_rows (a short product in row blocks on the team) equals the serial
 // low product for random and all-ones operands, products and squares, k from 1 to its maximum, within its frame
@@ -14,7 +16,7 @@
 // residue, and a borrow that wraps past the ring.
 #include "core/pq16.hpp"
 #include "plan/fold.hpp"
-#include "plan/mul.hpp"
+#include "api/mul.hpp"
 #include "region/region.hpp"
 #include "support/gate.hpp"
 #include "team/team.hpp"
@@ -65,12 +67,13 @@ void product(size_t an, size_t bn, bool square, unsigned pattern) {
     ++routes[route];
     sbn4::frame &f = reg.stack();
     const size_t used = f.used();
-    CHECK(sbn4::plan::mul(reg.exec(), want.data(), a.data(), an, bp, bn).ok());
+    CHECK(sbn4::mul(reg.exec(), want.data(), a.data(), an, bp, bn).ok());
     for (unsigned w = 2; w <= 4; w *= 2) {
         if (!teams[w]) continue;
         got[an + bn] = 0x1234;
         const uint64_t regions = sbn4::team_regions(teams[w]);
-        CHECK(sbn4::plan::mul(on(w, f), got.data(), a.data(), an, bp, bn).ok());
+        // Squares through the square entry on the team (the serial want went through mul with b == a).
+        CHECK((square ? sbn4::sqr(on(w, f), got.data(), a.data(), an) : sbn4::mul(on(w, f), got.data(), a.data(), an, bp, bn)).ok());
         const bool ran = sbn4::team_regions(teams[w]) != regions;
         if (ran) ++on_team[route];
         sbn4::plan::mul_plan p;
@@ -97,13 +100,19 @@ void quoted(size_t an, size_t bn, bool square, unsigned w, unsigned pattern) {
     fill(a.data(), an, pattern);
     if (!square) fill(b.data(), bn, pattern + 1);
     const limb *bp = square ? a.data() : b.data();
-    CHECK(mul(reg.exec(), want.data(), a.data(), an, bp, bn).ok());
+    CHECK(sbn4::mul(reg.exec(), want.data(), a.data(), an, bp, bn).ok());
     sbn4::frame f(guard + guard_room - p.frame_bytes, p.frame_bytes);
     mul_execute(p, on(w, f), r.data(), a.data(), bp);
     CHECK_MSG(r == want && f.used() == 0, "quoted w%u %zu x %zu (tier %u)", w, an, bn, unsigned(p.tier));
+    std::fill(r.begin(), r.end(), 0);
+    CHECK((square ? sbn4::sqr(on(w, f), r.data(), a.data(), an) : sbn4::mul(on(w, f), r.data(), a.data(), an, bp, bn)).ok());
+    CHECK_MSG(r == want && f.used() == 0, "fresh in the quote w%u %zu x %zu", w, an, bn);
+    CHECK(sbn4::mul_describe(p).width == (p.width > 1 ? p.width : 1));
     if (p.width > 1) ++wider;
     if (!p.frame_bytes) return;
     mul_plan s;
+    CHECK_MSG(mul_query(an, bn, square, {p.frame_bytes, w}, s).ok() && !std::memcmp(&s, &p, sizeof p),
+              "at the quote w%u %zu x %zu", w, an, bn);
     const sbn4::status st = mul_query(an, bn, square, {p.frame_bytes - 1, w}, s);
     if (st.ok()) {
         CHECK(s.frame_bytes < p.frame_bytes && (s.lean || s.threads == 1));
@@ -144,7 +153,7 @@ struct fork_pair {
 };
 void fork_products(void *p, unsigned part, const sbn4::exec &e) {
     const auto &x = *static_cast<fork_pair *>(p);
-    CHECK_IN_PART(sbn4::plan::mul(e, x.r[part], x.a[part], x.n, x.b[part], x.n).ok());
+    CHECK_IN_PART(sbn4::mul(e, x.r[part], x.a[part], x.n, x.b[part], x.n).ok());
 }
 void forked(size_t n, unsigned pattern) {
     if (!teams[4]) return;
@@ -152,8 +161,8 @@ void forked(size_t n, unsigned pattern) {
     CHECK(sbn4::plan::mul_query(n, n, false, {0, 2}, p).ok());
     std::vector<limb> a0(n), b0(n), a1(n), b1(n), r0(2 * n), r1(2 * n), w0(2 * n), w1(2 * n);
     fill(a0.data(), n, pattern), fill(b0.data(), n, pattern + 1), fill(a1.data(), n, pattern + 2), fill(b1.data(), n, pattern + 3);
-    CHECK(sbn4::plan::mul(reg.exec(), w0.data(), a0.data(), n, b0.data(), n).ok());
-    CHECK(sbn4::plan::mul(reg.exec(), w1.data(), a1.data(), n, b1.data(), n).ok());
+    CHECK(sbn4::mul(reg.exec(), w0.data(), a0.data(), n, b0.data(), n).ok());
+    CHECK(sbn4::mul(reg.exec(), w1.data(), a1.data(), n, b1.data(), n).ok());
     fork_pair x{n, {a0.data(), a1.data()}, {b0.data(), b1.data()}, {r0.data(), r1.data()}};
     sbn4::frame &f = reg.stack();
     const size_t used = f.used();
