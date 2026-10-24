@@ -1,5 +1,5 @@
 {
- "name": "mul-v4-service-v4-1024n-w8",
+ "name": "mul-v4-service-v4-1024q-w8",
  "operations": [
   "mul",
   "sqr"
@@ -8,9 +8,9 @@
  "impls": {
   "v4.service.plan_team.w8": {
    "lib": "libsbn",
-   "ver": "v4-1024n",
-   "code": "97a2e04ac7d5699b",
-   "desc": "libsbn v4 (branch ntt48-port c5a736ab): v4-1024k + Flat team towers built on the ranks, emit chunks by imbalance, re-measured team rule, PQ16->NTT48 handover per thread class. NTT48 on a team: Bailey (row strips, tile two primes behind, fused row ranges, balanced geometry, rows store policy by width) and Flat by whole primes per rank; team rule per thread class over both and the serial tier. plan::mul with the team in its exec (v4.service.plan_team.wN); one persistent team per process",
+   "ver": "v4-1024q",
+   "code": "611d224c75552f8e",
+   "desc": "libsbn v4 (branch ntt48-port 10e3f4ae): v4-1024k + Flat team towers built on the ranks, emit chunks by imbalance, re-measured team rule, PQ16->NTT48 handover per thread class (bh). NTT48 on a team: Bailey (row strips, tile two primes behind, fused row ranges, balanced geometry, rows store policy by width) and Flat by whole primes per rank; team rule per thread class over both and the serial tier. plan::mul with the team in its exec (v4.service.plan_team.wN); one persistent team per process",
    "arena": false,
    "min": 16384,
    "max": 2097152,
@@ -63,7 +63,7 @@
  "harness": "perfrun-v2",
  "seed": 20261017,
  "budget_s": 1800,
- "method_key": "mul-v4-service-mt-w8-v4-1024n",
+ "method_key": "mul-v4-service-mt-w8-v4-1024q",
  "method_budget_s": 1800,
  "tags": [
   "ntt48-mt"
