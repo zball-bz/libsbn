@@ -1,0 +1,35 @@
+{
+ "mul-v4-service-mt-w4-v4-1024s": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-service-v4-1024s-w4",
+    "spent_s": 51.41,
+    "t": 1792819423.4220178
+   }
+  ],
+  "total_s": 1800.0
+ },
+ "mul-v4-service-mt-w8-v4-1024s": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-service-v4-1024s-w8",
+    "spent_s": 47.35,
+    "t": 1792819312.3515499
+   }
+  ],
+  "total_s": 1800.0
+ },
+ "mul-v4-service-w1-1024s": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-w1-kernels-1024s",
+    "spent_s": 62.61,
+    "t": 1792819360.3039086
+   }
+  ],
+  "total_s": 600.0
+ }
+}

@@ -1,0 +1,23 @@
+=== flat-w8
+run 97a9d059-a3bc-4aca-ad2b-ba37ea512aae: W8 on cpu 12,13,14,15,8,9,10,11; files /home/dev/.local/share/bh/runs/97a9d059-a3bc-4aca-ad2b-ba37ea512aae
+p1/6 exit 75 wall 28.60 s (est 4.6, calib 3.53) T 48.5 -> 53.25 C wait 0 s points 342 timed 342
+p0 final: 0 skip records, 0 points not timed; 7 process files queued for the upload after the last run
+run 97a9d059-a3bc-4aca-ad2b-ba37ea512aae done in 172.1 s; view http://dev-nucboxevox2:8711/#run=97a9d059-a3bc-4aca-ad2b-ba37ea512aae
+bh: 7 process files of 1 run(s) uploaded
+=== flat-w16
+run 5e9a8bd8-5440-4c91-a3ea-ff3e2c9f955e: W16 on cpu 12,13,14,15,8,9,10,11,0,1,2,3,4,5,6,7; files /home/dev/.local/share/bh/runs/5e9a8bd8-5440-4c91-a3ea-ff3e2c9f955e
+p1/6 exit 75 wall 22.15 s (est 3.0, calib 4.07) T 46.0 -> 54.5 C wait 0 s points 342 timed 330; warning: 12 not timed (process deadline 22.1 s, est 3.0 s)
+p0 final: 0 skip records, 0 points not timed; 7 process files queued for the upload after the last run
+run 5e9a8bd8-5440-4c91-a3ea-ff3e2c9f955e done in 161.4 s; view http://dev-nucboxevox2:8711/#run=5e9a8bd8-5440-4c91-a3ea-ff3e2c9f955e
+bh: 7 process files of 1 run(s) uploaded
+=== flat-w4
+run e32311ad-efd3-4a40-930c-03d718aa059c: W4 on cpu 12,13,14,15; files /home/dev/.local/share/bh/runs/e32311ad-efd3-4a40-930c-03d718aa059c
+p0 final: 0 skip records, 0 points not timed; 7 process files queued for the upload after the last run
+run e32311ad-efd3-4a40-930c-03d718aa059c done in 168.0 s; view http://dev-nucboxevox2:8711/#run=e32311ad-efd3-4a40-930c-03d718aa059c
+bh: 7 process files of 1 run(s) uploaded
+=== flat-w2
+run c2c452cc-caac-4c23-adee-4805bcb38e58: W2 on cpu 12,13; files /home/dev/.local/share/bh/runs/c2c452cc-caac-4c23-adee-4805bcb38e58
+p0 final: 0 skip records, 0 points not timed; 10 process files queued for the upload after the last run
+run c2c452cc-caac-4c23-adee-4805bcb38e58 done in 166.0 s; view http://dev-nucboxevox2:8711/#run=c2c452cc-caac-4c23-adee-4805bcb38e58
+bh: 10 process files of 1 run(s) uploaded
+done

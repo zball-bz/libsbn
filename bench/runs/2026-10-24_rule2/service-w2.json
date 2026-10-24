@@ -1,0 +1,74 @@
+{
+ "name": "mul-v4-service-v4-1024t-w2",
+ "operations": [
+  "mul",
+  "sqr"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-port/build/native/bench/perf_mul_v4",
+ "impls": {
+  "v4.service.plan_team.w2": {
+   "lib": "libsbn",
+   "ver": "v4-1024t",
+   "code": "dfb1fe40689efc11",
+   "desc": "libsbn v4 (branch ntt48-port 36738e36): v4-1024s + team rule regenerated with the re-measured Flat candidates (Flat to 286K limbs at W8). NTT48 on a team (Bailey and Flat by whole primes, team rule per thread class, PQ16->NTT48 handover); plan::mul with the team in its exec (v4.service.plan_team.wN); one persistent team per process",
+   "arena": false,
+   "min": 16384,
+   "max": 2097152,
+   "model": [
+    [
+     1024,
+     0.00015000000000000001
+    ],
+    [
+     32768,
+     0.0012000000000000001
+    ],
+    [
+     131072,
+     0.003975
+    ],
+    [
+     524288,
+     0.01125
+    ],
+    [
+     2097152,
+     0.0465
+    ],
+    [
+     8388608,
+     0.19499999999999998
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh-w2",
+   "protocol": "fresh_operation",
+   "workers": 2,
+   "cpuset": "w2",
+   "impls": [
+    "v4.service.plan_team.w2"
+   ]
+  }
+ ],
+ "driver_cpus_env": true,
+ "grid": {
+  "min": 16384,
+  "max": 2097152,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261017,
+ "budget_s": 1800,
+ "method_key": "mul-v4-service-mt-w2-v4-1024t",
+ "method_budget_s": 1800,
+ "tags": [
+  "ntt48-mt"
+ ],
+ "oracle": "residue",
+ "point_procs": 3,
+ "layouts": 8
+}

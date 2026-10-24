@@ -17,6 +17,9 @@
 #include "plan/ntt48/scratch_adapter.hpp"
 
 
+#ifdef SBN4_NTT48_TEAM_TRACE
+extern "C" int sbn4_ntt48_knob[24];   /* probe overrides (instance.hpp): 16 the CRT compose skipped */
+#endif
 namespace sbn4::ntt48::SBN4_P48_NS {
 
 enum { OCH = CR_OCH };
@@ -26,6 +29,7 @@ enum { OCH = CR_OCH };
 #ifndef CR_EMIT_FLAT_PF
 #define CR_EMIT_FLAT_PF 8192
 #endif
+
 /* radix-2^52 digits of a trunk value (< prod(PR) < 2^(48·NP)) plus one for the MAC's top carries;
  * words per T-bit digit (T ≤ 232) */
 enum { NC = (48 * NP + 51) / 52 + 1, WDMAX = NP<=8?3:4, PD = (48 * NP + 51) / 52, QD = (48 * (NP - 1) + 51) / 52 };
@@ -104,6 +108,7 @@ struct EmitCtx {
     uint64_t *tail;             /* [outcap, nl)                           */
     uint64_t (*spill)[8];       /* per-chunk seam journal                 */
     int nch;
+    size_t och = OCH;           /* trunks per chunk (<= OCH)              */
     int nt_out;                 /* NT stores into rp (64B-aligned rp)     */
     const void *EK;             /* hoisted per-call constants (EmitK*)    */
     const void *RG;             /* hoisted regroup tables (Regroup*)      */
@@ -351,6 +356,9 @@ DigW<WD> emit_digits_gen(const EmitK &K, V x[NP]){
     static_assert((T + 63) / 64 == WD, "words per T-digit");
     static_assert(48 * NP - 2 * T <= 64 && 2 * T < 48 * NP, "b2 must fit one word");
     V c[NC];
+#ifdef SBN4_NTT48_TEAM_TRACE
+    if(sbn4_ntt48_knob[16]){for(int k=0;k<NC;++k)c[k]=x[k<NP?k:0];}else   /* timing only: no CRT (wrong output) */
+#endif
     if(K.direct)direct_compose(K,x,c);else garner_compose(K, x, c);
     DigW<WD> d;
     d.b0[0] = xword<0>(c); d.b1[0] = xword<T>(c);
@@ -527,8 +535,8 @@ void emit_chunk_w(const EmitCtx &c, int task, scratch *ws, int wid, int touch, i
     const Plan &pl = *c.pl;
     EP_T(t_all0);
     const size_t T = (size_t)pl.T;
-    const size_t j0 = (size_t)task * OCH;
-    const size_t j1 = j0 + OCH < pl.ntp ? j0 + OCH : pl.ntp;
+    const size_t j0 = (size_t)task * c.och;
+    const size_t j1 = j0 + c.och < pl.ntp ? j0 + c.och : pl.ntp;
     const size_t base = j0 * T / 64;
     /* digit streams on the STACK (hot, reused by every task of this
      * worker): a per-task SALLOC lands on cold arena memory when the
@@ -556,7 +564,30 @@ void emit_chunk_w(const EmitCtx &c, int task, scratch *ws, int wid, int touch, i
      * partial vectors masked) */
     const V RT = _mm512_setr_epi64(7, 6, 5, 4, 3, 2, 1, 0);
     static const int epf = (TB >= 8 ? 16 : 0);
-    for(int q = 0; q < NP; ++q){
+    /* Flat planes (C = 1) are linear, plane_off(0, v) = v·SLOT: a pointer walk per prime (2026-10-24,
+     * bench/runs/2026-10-24_kernels: the generic per-vector address of plane_at was a third of the emit's
+     * instructions). The same slots, the same zero and masked vectors. */
+    bool gathered = false;
+    if constexpr(L == 8) if(pl.C == 1 && !c.reversed && size_t(NP) * pl.lbw * SLOT < (size_t(12) << 20)){   /* planes cached (flat_stream_plane_bytes) */
+        const size_t v0 = pl.voff / 8 + s0, room = v0 < pl.lbv ? pl.lbv - v0 : 0, live = room < nsv ? room : nsv;
+        const size_t below = pl.vtrunks / 8 > s0 ? pl.vtrunks / 8 - s0 : 0, full = below < live ? below : live;   /* wholly below vtrunks */
+        for(int q = 0; q < NP; ++q){
+            V *sq = stage + (size_t)q * nsv;
+            const uint8_t *e = c.plane[q] + v0 * SLOT;
+            size_t s = 0;
+            for(; s < live; ++s, e += SLOT){
+                if(CR_EMIT_FLAT_PF) _mm_prefetch((const char *)e + CR_EMIT_FLAT_PF, _MM_HINT_T0);
+                sq[s] = ld52(e, K);
+            }
+            for(; s < nsv; ++s) sq[s] = _mm512_setzero_si512();
+            for(s = full; s < live; ++s){
+                const size_t j = (s0 + s) * 8, lv = pl.vtrunks > j ? pl.vtrunks - j : 0;
+                if(j + 8 > pl.vtrunks) sq[s] = _mm512_maskz_mov_epi64((__mmask8)((1u << lv) - 1), sq[s]);
+            }
+        }
+        gathered = true;
+    }
+    for(int q = 0; q < NP && !gathered; ++q){
         V *sq = stage + (size_t)q * nsv;
         for(size_t s = s0; s < s1; ++s){
             V x = _mm512_setzero_si512();
@@ -616,31 +647,41 @@ void emit_chunk_w(const EmitCtx &c, int task, scratch *ws, int wid, int touch, i
         pb2 = d.b2;
     }
     unsigned cA = 0, cout = 0;
-    for(size_t j = j0; j < j1 + 16; j += 8){
-        const size_t s = j / 8;
-        V x[NP];
+    /* the digits of EW vectors first (independent Garner chains in flight, as CR_FWAY in the fused sweep),
+     * then their lag chain in order */
+    constexpr size_t EW = NP >= 5 ? 4 : 2;
+    for(size_t j = j0; j < j1 + 16; ){
+        const size_t left = (j1 + 16 - j + 7) / 8, ng = left < EW ? left : EW;
+        DigW<WD> dg[EW];
         EP_T(e1);
-        for(int q = 0; q < NP; ++q) x[q] = stage[(size_t)q * nsv + (s - s0)];
-        if(nxt){                                       /* whole-line pieces: the next slot's chunk (same rows) — its lines are pulled here, under this chunk's digit work */
-            const size_t vn = pl.voff / 8 + s + pl.C;
-            for(int q = 0; q < NP; ++q){
-                int ok; const uint8_t *en = plane_at(pl, c.plane[q], vn, &ok);
-                if(ok){ _mm_prefetch((const char *)en, _MM_HINT_T0); if((((uintptr_t)en) & 63) + SLOT > 64) _mm_prefetch((const char *)(en + 64), _MM_HINT_T0); }
+        for(size_t g = 0; g < ng; ++g){
+            const size_t s = j / 8 + g;
+            V x[NP];
+            for(int q = 0; q < NP; ++q) x[q] = stage[(size_t)q * nsv + (s - s0)];
+            if(nxt){                                   /* whole-line pieces: the next slot's chunk (same rows) — its lines are pulled here, under this chunk's digit work */
+                const size_t vn = pl.voff / 8 + s + pl.C;
+                for(int q = 0; q < NP; ++q){
+                    int ok; const uint8_t *en = plane_at(pl, c.plane[q], vn, &ok);
+                    if(ok){ _mm_prefetch((const char *)en, _MM_HINT_T0); if((((uintptr_t)en) & 63) + SLOT > 64) _mm_prefetch((const char *)(en + 64), _MM_HINT_T0); }
+                }
             }
+            dg[g] = digits_of<WD>(EK, x);
         }
-        DigW<WD> d = digits_of<WD>(EK, x);
         EP_T(e2);
-        if(j == j1){ cout = cA; cA = 0; }              /* tail: zero carry-in */
-        V w[WD], a1[WD];
-        for(int k = 0; k < WD; ++k){ w[k] = d.b0[k]; a1[k] = _mm512_alignr_epi64(d.b1[k], pb1[k], 7); }
-        const V a2 = _mm512_alignr_epi64(d.b2, pb2, 6);
-        cA = lag_add<WD>(w, a1, a2, cA, EK.LIM, EK.HM, EK.HB);
-        for(int k = 0; k < WD; ++k){ pb1[k] = d.b1[k]; _mm512_storeu_si512(ds[k] + (j - j0), w[k]); }
-        pb2 = d.b2;
+        for(size_t g = 0; g < ng; ++g, j += 8){
+            const DigW<WD> &d = dg[g];
+            if(j == j1){ cout = cA; cA = 0; }          /* tail: zero carry-in */
+            V w[WD], a1[WD];
+            for(int k = 0; k < WD; ++k){ w[k] = d.b0[k]; a1[k] = _mm512_alignr_epi64(d.b1[k], pb1[k], 7); }
+            const V a2 = _mm512_alignr_epi64(d.b2, pb2, 6);
+            cA = lag_add<WD>(w, a1, a2, cA, EK.LIM, EK.HM, EK.HB);
+            for(int k = 0; k < WD; ++k){ pb1[k] = d.b1[k]; _mm512_storeu_si512(ds[k] + (j - j0), w[k]); }
+            pb2 = d.b2;
+        }
         EP_T(e3);
         EP_ADD(dig, e1, e2); EP_ADD(chain, e2, e3);
 #ifdef CR_EMIT_PROF
-        ++g_ep[wid].vec;
+        g_ep[wid].vec += ng;
 #endif
     }
     /* regroup superblocks of OT trunks → OL limbs, straight into the sinks */
@@ -677,7 +718,7 @@ void emit_chunk(const EmitCtx &c, int task, scratch *ws, int wid, int touch = 0,
 inline void emit_join(const EmitCtx &c){
     const Plan &pl = *c.pl;
     for(int k = 0; k < c.nch; ++k){
-        const size_t j1 = ((size_t)k + 1) * OCH < pl.ntp ? ((size_t)k + 1) * OCH : pl.ntp;
+        const size_t j1 = ((size_t)k + 1) * c.och < pl.ntp ? ((size_t)k + 1) * c.och : pl.ntp;
         const size_t at = j1 < pl.ntp ? j1 * (size_t)pl.T / 64 : pl.nl;
         if(at >= pl.nl) continue;
         unsigned char cy = 0;

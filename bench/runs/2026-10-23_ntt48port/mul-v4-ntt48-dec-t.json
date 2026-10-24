@@ -1,0 +1,433 @@
+{
+ "name": "mul-v4-ntt48-dec-1023t",
+ "operations": [
+  "mul"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-port/build/native/bench/perf_mul_v4",
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1"
+  }
+ ],
+ "grid": {
+  "min": 1420040,
+  "max": 2719670,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "gate": [
+  70,
+  58
+ ],
+ "seed": 20261017,
+ "budget_s": 1200,
+ "method_key": "mul-v4-ntt48-dec-port-t",
+ "method_budget_s": 1200,
+ "tags": [
+  "ntt48-port",
+  "rule-candidates"
+ ],
+ "note": "Rule candidates 1420040..2719670 (totals 2.84M..5.44M: Flat decoded once) after the decode-once change: Flat np5..10 and fold np5..10.",
+ "impls": {
+  "v4.ntt48.np5.flat": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023t.np5.flat",
+   "code": "12d94b4506f1d6f3",
+   "desc": "diagnostic rule candidate: NTT48 forced to 5 primes, flat layout; fresh call (branch ntt48-port, v4-1023t: Flat decoded once from 2.8M total limbs, rule from 2840080 re-measured)",
+   "min": 1420040,
+   "max": 2719670,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     8388608,
+     1.32
+    ]
+   ]
+  },
+  "v4.ntt48.np6.flat": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023t.np6.flat",
+   "code": "12d94b4506f1d6f3",
+   "desc": "diagnostic rule candidate: NTT48 forced to 6 primes, flat layout; fresh call (branch ntt48-port, v4-1023t: Flat decoded once from 2.8M total limbs, rule from 2840080 re-measured)",
+   "min": 1420040,
+   "max": 2719670,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     8388608,
+     1.32
+    ]
+   ]
+  },
+  "v4.ntt48.np7.flat": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023t.np7.flat",
+   "code": "12d94b4506f1d6f3",
+   "desc": "diagnostic rule candidate: NTT48 forced to 7 primes, flat layout; fresh call (branch ntt48-port, v4-1023t: Flat decoded once from 2.8M total limbs, rule from 2840080 re-measured)",
+   "min": 1420040,
+   "max": 2719670,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     8388608,
+     1.32
+    ]
+   ]
+  },
+  "v4.ntt48.np8.flat": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023t.np8.flat",
+   "code": "12d94b4506f1d6f3",
+   "desc": "diagnostic rule candidate: NTT48 forced to 8 primes, flat layout; fresh call (branch ntt48-port, v4-1023t: Flat decoded once from 2.8M total limbs, rule from 2840080 re-measured)",
+   "min": 1420040,
+   "max": 2719670,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     8388608,
+     1.32
+    ]
+   ]
+  },
+  "v4.ntt48.np9.flat": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023t.np9.flat",
+   "code": "12d94b4506f1d6f3",
+   "desc": "diagnostic rule candidate: NTT48 forced to 9 primes, flat layout; fresh call (branch ntt48-port, v4-1023t: Flat decoded once from 2.8M total limbs, rule from 2840080 re-measured)",
+   "min": 1420040,
+   "max": 2719670,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     8388608,
+     1.32
+    ]
+   ]
+  },
+  "v4.ntt48.np10.flat": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023t.np10.flat",
+   "code": "12d94b4506f1d6f3",
+   "desc": "diagnostic rule candidate: NTT48 forced to 10 primes, flat layout; fresh call (branch ntt48-port, v4-1023t: Flat decoded once from 2.8M total limbs, rule from 2840080 re-measured)",
+   "min": 1420040,
+   "max": 2719670,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     8388608,
+     1.32
+    ]
+   ]
+  },
+  "v4.ntt48.fold.np5": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023t.fold.np5",
+   "code": "12d94b4506f1d6f3",
+   "desc": "fold-back candidate: NTT48 Flat ring of 5 primes just below the total (full length) + mullo of the excess + fold_bnm1; fresh call (branch ntt48-port, v4-1023t: Flat decoded once from 2.8M total limbs, rule from 2840080 re-measured)",
+   "min": 1420040,
+   "max": 2719670,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     4194304,
+     0.6
+    ],
+    [
+     8388608,
+     1.3
+    ]
+   ]
+  },
+  "v4.ntt48.fold.np6": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023t.fold.np6",
+   "code": "12d94b4506f1d6f3",
+   "desc": "fold-back candidate: NTT48 Flat ring of 6 primes just below the total (full length) + mullo of the excess + fold_bnm1; fresh call (branch ntt48-port, v4-1023t: Flat decoded once from 2.8M total limbs, rule from 2840080 re-measured)",
+   "min": 1420040,
+   "max": 2719670,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     4194304,
+     0.6
+    ],
+    [
+     8388608,
+     1.3
+    ]
+   ]
+  },
+  "v4.ntt48.fold.np7": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023t.fold.np7",
+   "code": "12d94b4506f1d6f3",
+   "desc": "fold-back candidate: NTT48 Flat ring of 7 primes just below the total (full length) + mullo of the excess + fold_bnm1; fresh call (branch ntt48-port, v4-1023t: Flat decoded once from 2.8M total limbs, rule from 2840080 re-measured)",
+   "min": 1420040,
+   "max": 2719670,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     4194304,
+     0.6
+    ],
+    [
+     8388608,
+     1.3
+    ]
+   ]
+  },
+  "v4.ntt48.fold.np8": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023t.fold.np8",
+   "code": "12d94b4506f1d6f3",
+   "desc": "fold-back candidate: NTT48 Flat ring of 8 primes just below the total (full length) + mullo of the excess + fold_bnm1; fresh call (branch ntt48-port, v4-1023t: Flat decoded once from 2.8M total limbs, rule from 2840080 re-measured)",
+   "min": 1420040,
+   "max": 2719670,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     4194304,
+     0.6
+    ],
+    [
+     8388608,
+     1.3
+    ]
+   ]
+  },
+  "v4.ntt48.fold.np9": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023t.fold.np9",
+   "code": "12d94b4506f1d6f3",
+   "desc": "fold-back candidate: NTT48 Flat ring of 9 primes just below the total (full length) + mullo of the excess + fold_bnm1; fresh call (branch ntt48-port, v4-1023t: Flat decoded once from 2.8M total limbs, rule from 2840080 re-measured)",
+   "min": 1420040,
+   "max": 2719670,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     4194304,
+     0.6
+    ],
+    [
+     8388608,
+     1.3
+    ]
+   ]
+  },
+  "v4.ntt48.fold.np10": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023t.fold.np10",
+   "code": "12d94b4506f1d6f3",
+   "desc": "fold-back candidate: NTT48 Flat ring of 10 primes just below the total (full length) + mullo of the excess + fold_bnm1; fresh call (branch ntt48-port, v4-1023t: Flat decoded once from 2.8M total limbs, rule from 2840080 re-measured)",
+   "min": 1420040,
+   "max": 2719670,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     4194304,
+     0.6
+    ],
+    [
+     8388608,
+     1.3
+    ]
+   ]
+  }
+ }
+}

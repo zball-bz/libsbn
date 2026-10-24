@@ -19,6 +19,7 @@
 #include <climits>
 #include <cstdlib>
 #include <cstring>
+#include <sys/mman.h>
 #include <vector>
 #include <string>
 
@@ -172,9 +173,17 @@ struct Product : Case {
     struct candidate {
         Product *self;
         sbn4::plan::ntt48_plan plan;
+        unsigned width;   // the team ranks of a Bailey candidate (v4.ntt48.np<k>.bailey.w<W>), else 1
     };
     candidate candidates[16]{};
     unsigned candidate_count = 0;
+    // Fold-back candidates (v4.ntt48.fold.np<k>): the NTT48 ring below the total + mullo, on the region's value stack.
+    struct fold_candidate {
+        Product *self;
+        unsigned np;
+    };
+    fold_candidate folds[16]{};
+    unsigned fold_count = 0;
     size_t ntt_work_bytes = 0, ntt_table_bytes = 0, ntt_alignment = 4096;
     sbn4::region reg;   // the service's memory region, created outside timing
     size_t input_cursor = 0;
@@ -477,10 +486,24 @@ struct Product : Case {
     // prepare its tables, execute (offline rule measurement, contract 05).
     void candidate_call(const candidate &c, ProductValue &v) {
         sbn4::plan::ntt48_plan p;
-        sbn4::plan::ntt48_query_candidate(an, bn, square, c.plan.np, c.plan.flat, p);
+        sbn4::plan::ntt48_query_candidate(an, bn, square, c.plan.np, c.plan.flat, p, c.width);
+        const sbn4::team_view team{c.width > 1 ? process_team() : nullptr, 0, c.width};
+        if (c.width > 1) {
+            if (!team.t || sbn4::team_width(team.t) < c.width) fail("ntt48 team not prepared for requested width",c.width,sbn4::team_width(team.t));
+            sbn4::team_wake(team);   // as the service: parked workers come up while the frame is taken
+        }
         sbn4::frame f(ntt_tables.data, ntt_tables.bytes);
-        const void *h = sbn4::plan::ntt48_prepare(p, f);
-        sbn4::plan::ntt48_execute(p, h, v.out.words(), v.a.words(), square ? nullptr : v.b.words(), ntt_work);
+        const void *h = sbn4::plan::ntt48_prepare(p, f, team);
+        sbn4::plan::ntt48_execute(p, h, v.out.words(), v.a.words(), square ? nullptr : v.b.words(), ntt_work, team);
+    }
+    void fold_call(const fold_candidate &f, ProductValue &v) {
+        sbn4::plan::mul_ntt48_fold(reg.exec(), v.out.words(), v.a.words(), an, square ? v.a.words() : v.b.words(), bn,
+                                   square, f.np);
+    }
+    static void fold_batch(void *p, size_t calls) {
+        auto &f = *static_cast<fold_candidate *>(p);
+        f.self->execution.valid = false;
+        for (size_t i = 0; i < calls; ++i) f.self->fold_call(f, f.self->next_input());
     }
     static void candidate_batch(void *p, size_t calls) {
         auto &c = *static_cast<candidate *>(p);
@@ -516,9 +539,10 @@ struct Product : Case {
                 PlanCandidate c;
                 c.self = this;
                 const bool syntax = decimal_unsigned(sel.name.substr(22),c.width);
-                if (!syntax || (c.width != 2 && c.width != 4 && c.width != 8) || c.width > r.workers) {
+                if (!syntax || (c.width != 2 && c.width != 4 && c.width != 8 && c.width != 16 && c.width != 32) ||
+                    c.width > r.workers) {
                     a.status = "unsupported";
-                    a.reason = "plan_team requires width 2/4/8 within request capacity";
+                    a.reason = "plan_team requires width 2/4/8/16/32 within request capacity";
                 } else {
                     // The library's own query (outside timing; the timed call queries again): the width its
                     // rule takes, the route and shape (a team substitute included) and the frame quote.
@@ -660,17 +684,44 @@ struct Product : Case {
                                  ",\"M2\":" + std::to_string(1u << ntt.row_log) + ",\"table_bytes\":" +
                                  std::to_string(ntt.table_bytes) + ",\"work_bytes\":" + std::to_string(ntt.work_bytes) + "}";
                 }
+            } else if (sel.name.rfind("v4.ntt48.fold.np", 0) == 0) {
+                const unsigned np = unsigned(std::atoi(sel.name.c_str() + 16));
+                if (fold_count == sizeof folds / sizeof folds[0]) fail("too many fold candidates in one request");
+                auto &f = folds[fold_count++];
+                f.self = this;
+                f.np = np;
+                j.batch = fold_batch;
+                j.context = &f;
+                sbn4::plan::ntt48_plan p;
+                if (!sbn4::plan::ntt48_query_fold(an, bn, square, np, p).ok()) {
+                    a.status = "unsupported";
+                    a.reason = "no fold ring below the total";
+                } else {
+                    a.recipe = 5;
+                    a.storage = 0;   // as for v4.service: the region's value stack
+                    a.geometry = "{\"tier\":\"L\",\"fold\":1,\"np\":" + std::to_string(p.np) + ",\"T\":" +
+                                 std::to_string(p.trunk_bits) + ",\"M2\":" + std::to_string(1u << p.row_log) +
+                                 ",\"ring\":" + std::to_string(sbn4::plan::ntt48_ring_limbs(p)) + "}";
+                }
             } else if (sel.name.rfind("v4.ntt48.np", 0) == 0) {
-                // v4.ntt48.np<k>.flat | v4.ntt48.np<k>.bailey
+                // v4.ntt48.np<k>.flat | v4.ntt48.np<k>.bailey | v4.ntt48.np<k>.{bailey,flat}.w<W> (on W team ranks)
                 const unsigned np = unsigned(std::atoi(sel.name.c_str() + 11));
                 const bool flat = sel.name.find(".flat") != std::string::npos;
+                const size_t wat = sel.name.find(flat ? ".flat.w" : ".bailey.w");
+                unsigned width = 1;
+                const bool width_syntax = wat == std::string::npos || decimal_unsigned(sel.name.substr(wat + (flat ? 7 : 9)), width);
                 auto &c = candidates[candidate_count++];
                 c.self = this;
+                c.width = width;
                 j.batch = candidate_batch;
                 j.context = &c;
-                if (!sbn4::plan::ntt48_query_candidate(an, bn, square, np, flat, c.plan).ok()) {
+                if (!width_syntax || width < 1 || width > r.workers) {
                     a.status = "unsupported";
-                    a.reason = "candidate geometry not available at this size";
+                    a.reason = "Bailey team width within request capacity";
+                } else if (!sbn4::plan::ntt48_query_candidate(an, bn, square, np, flat, c.plan, width).ok() ||
+                           (width > 1 && c.plan.width != width)) {
+                    a.status = "unsupported";
+                    a.reason = "candidate geometry not available at this size (or not a team plan)";
                 } else {
                     a.recipe = 4;
                     a.storage = c.plan.work_bytes + c.plan.table_bytes;
@@ -679,7 +730,8 @@ struct Product : Case {
                     ntt_alignment = std::max<size_t>(ntt_alignment, c.plan.work_alignment);
                     a.geometry = "{\"tier\":\"L\",\"np\":" + std::to_string(c.plan.np) + ",\"T\":" + std::to_string(c.plan.trunk_bits) +
                                  ",\"flat\":" + std::to_string(c.plan.flat) + ",\"fused\":" + std::to_string(c.plan.fused) +
-                                 ",\"C\":" + std::to_string(1u << c.plan.column_log) + ",\"M2\":" + std::to_string(1u << c.plan.row_log) + "}";
+                                 ",\"C\":" + std::to_string(1u << c.plan.column_log) + ",\"M2\":" + std::to_string(1u << c.plan.row_log) +
+                                 ",\"width\":" + std::to_string(c.plan.width) + "}";
                 }
             } else if (sel.name == "v3.u52") {
                 j.batch = batch<Impl::v3_u52>;
@@ -717,7 +769,8 @@ struct Product : Case {
             if (j.selection.name == "v3.u52") v3_scratch.reset(j.admission.storage);
             if ((j.selection.name == "v4.service" || j.selection.name == "v4.service.alt" ||
                  j.selection.name.rfind("v4.service.team.w",0) == 0 || j.selection.name.rfind("v4.service.plan_team.w",0) == 0 ||
-                 j.selection.name.rfind("v4.pq16.m1.N",0) == 0) && !reg.stack().bytes()) {
+                 j.selection.name.rfind("v4.pq16.m1.N",0) == 0 || j.selection.name.rfind("v4.ntt48.fold.np",0) == 0) &&
+                !reg.stack().bytes()) {
                 sbn4::region_options o;
                 o.bytes = uint64_t(4) << 30;   // address space; pages commit on first use (warm-up)
                 if (!reg.create(o).ok()) fail("v4 region");
@@ -730,7 +783,13 @@ struct Product : Case {
                 pq16_scratch.reset(j.admission.storage);
             }
             if ((j.selection.name.rfind("v4.ntt48", 0) == 0) && !ntt_work) {
-                ntt_work = std::aligned_alloc(ntt_alignment, (ntt_work_bytes + ntt_alignment - 1) / ntt_alignment * ntt_alignment);
+                // Huge pages as the service's region has them (2 MiB aligned, MADV_HUGEPAGE): forced candidates
+                // and the routed product must run on the same pages, or the rule compares 4K-page Flat/Bailey
+                // with 2M-page fold and service (bench/runs/2026-10-23_ntt48audit).
+                const size_t huge = std::max<size_t>(ntt_alignment, size_t(2) << 20);
+                const size_t span = (ntt_work_bytes + huge - 1) / huge * huge;
+                ntt_work = std::aligned_alloc(huge, span);
+                if (ntt_work) madvise(ntt_work, span, MADV_HUGEPAGE);
                 std::memset(ntt_work, 0, ntt_work_bytes);
                 ntt_tables.reset(ntt_table_bytes);
                 if (j.selection.name == "v4.ntt48p" || j.selection.name == "v4.ntt48") {

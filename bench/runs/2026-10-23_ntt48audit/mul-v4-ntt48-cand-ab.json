@@ -1,0 +1,621 @@
+{
+ "name": "mul-v4-ntt48-cand-1023ab",
+ "operations": [
+  "mul"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-port/build/native/bench/perf_mul_v4",
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1"
+  }
+ ],
+ "grid": {
+  "min": 46341,
+  "max": 8388608,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "gate": [
+  98,
+  95
+ ],
+ "seed": 20261017,
+ "budget_s": 5400,
+ "method_key": "mul-v4-ntt48-cand-port-ab",
+ "method_budget_s": 5400,
+ "tags": [
+  "ntt48-port",
+  "rule-candidates",
+  "ntt48-audit"
+ ],
+ "note": "Full NTT48 rule candidates (Flat np4..10, Bailey np6..10 from 2840080, fold np5..10) with the forced workspace on huge pages (driver afd88477, library f854bc16 = c016c5dd); 3 processes per point.",
+ "point_procs": 3,
+ "impls": {
+  "v4.ntt48.np4.flat": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023ab.np4.flat",
+   "code": "f854bc16fa5ba1b6",
+   "desc": "diagnostic rule candidate: NTT48 forced to 4 primes, flat layout; fresh call = query + prepare + execute (library v4-1023p, branch ntt48-port)(branch ntt48-port c016c5dd; forced workspace on huge pages, driver afd88477)",
+   "min": 46341,
+   "max": 5439339,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     8388608,
+     1.32
+    ]
+   ]
+  },
+  "v4.ntt48.np5.flat": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023ab.np5.flat",
+   "code": "f854bc16fa5ba1b6",
+   "desc": "diagnostic rule candidate: NTT48 forced to 5 primes, flat layout; fresh call = query + prepare + execute (library v4-1023p, branch ntt48-port)(branch ntt48-port c016c5dd; forced workspace on huge pages, driver afd88477)",
+   "min": 46341,
+   "max": 6754886,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     8388608,
+     1.32
+    ]
+   ]
+  },
+  "v4.ntt48.np6.flat": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023ab.np6.flat",
+   "code": "f854bc16fa5ba1b6",
+   "desc": "diagnostic rule candidate: NTT48 forced to 6 primes, flat layout; fresh call = query + prepare + execute (library v4-1023p, branch ntt48-port)(branch ntt48-port c016c5dd; forced workspace on huge pages, driver afd88477)",
+   "min": 46341,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     8388608,
+     1.32
+    ]
+   ]
+  },
+  "v4.ntt48.np6.bailey": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023ab.np6.bailey",
+   "code": "f854bc16fa5ba1b6",
+   "desc": "diagnostic rule candidate: NTT48 forced to 6 primes, bailey layout; fresh call = query + prepare + execute (library v4-1023p, branch ntt48-port)(branch ntt48-port c016c5dd; forced workspace on huge pages, driver afd88477)",
+   "min": 2840080,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     8388608,
+     1.32
+    ]
+   ]
+  },
+  "v4.ntt48.np7.flat": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023ab.np7.flat",
+   "code": "f854bc16fa5ba1b6",
+   "desc": "diagnostic rule candidate: NTT48 forced to 7 primes, flat layout; fresh call = query + prepare + execute (library v4-1023p, branch ntt48-port)(branch ntt48-port c016c5dd; forced workspace on huge pages, driver afd88477)",
+   "min": 46341,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     8388608,
+     1.32
+    ]
+   ]
+  },
+  "v4.ntt48.np7.bailey": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023ab.np7.bailey",
+   "code": "f854bc16fa5ba1b6",
+   "desc": "diagnostic rule candidate: NTT48 forced to 7 primes, bailey layout; fresh call = query + prepare + execute (library v4-1023p, branch ntt48-port)(branch ntt48-port c016c5dd; forced workspace on huge pages, driver afd88477)",
+   "min": 2840080,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     8388608,
+     1.32
+    ]
+   ]
+  },
+  "v4.ntt48.np8.flat": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023ab.np8.flat",
+   "code": "f854bc16fa5ba1b6",
+   "desc": "diagnostic rule candidate: NTT48 forced to 8 primes, flat layout; fresh call = query + prepare + execute (library v4-1023p, branch ntt48-port)(branch ntt48-port c016c5dd; forced workspace on huge pages, driver afd88477)",
+   "min": 46341,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     8388608,
+     1.32
+    ]
+   ]
+  },
+  "v4.ntt48.np8.bailey": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023ab.np8.bailey",
+   "code": "f854bc16fa5ba1b6",
+   "desc": "diagnostic rule candidate: NTT48 forced to 8 primes, bailey layout; fresh call = query + prepare + execute (library v4-1023p, branch ntt48-port)(branch ntt48-port c016c5dd; forced workspace on huge pages, driver afd88477)",
+   "min": 2840080,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     8388608,
+     1.32
+    ]
+   ]
+  },
+  "v4.ntt48.np9.flat": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023ab.np9.flat",
+   "code": "f854bc16fa5ba1b6",
+   "desc": "diagnostic rule candidate: NTT48 forced to 9 primes, flat layout; fresh call = query + prepare + execute (library v4-1023p, branch ntt48-port)(branch ntt48-port c016c5dd; forced workspace on huge pages, driver afd88477)",
+   "min": 46341,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     8388608,
+     1.32
+    ]
+   ]
+  },
+  "v4.ntt48.np9.bailey": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023ab.np9.bailey",
+   "code": "f854bc16fa5ba1b6",
+   "desc": "diagnostic rule candidate: NTT48 forced to 9 primes, bailey layout; fresh call = query + prepare + execute (library v4-1023p, branch ntt48-port)(branch ntt48-port c016c5dd; forced workspace on huge pages, driver afd88477)",
+   "min": 2840080,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     8388608,
+     1.32
+    ]
+   ]
+  },
+  "v4.ntt48.np10.flat": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023ab.np10.flat",
+   "code": "f854bc16fa5ba1b6",
+   "desc": "diagnostic rule candidate: NTT48 forced to 10 primes, flat layout; fresh call = query + prepare + execute (library v4-1023p, branch ntt48-port)(branch ntt48-port c016c5dd; forced workspace on huge pages, driver afd88477)",
+   "min": 46341,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     8388608,
+     1.32
+    ]
+   ]
+  },
+  "v4.ntt48.np10.bailey": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023ab.np10.bailey",
+   "code": "f854bc16fa5ba1b6",
+   "desc": "diagnostic rule candidate: NTT48 forced to 10 primes, bailey layout; fresh call = query + prepare + execute (library v4-1023p, branch ntt48-port)(branch ntt48-port c016c5dd; forced workspace on huge pages, driver afd88477)",
+   "min": 2840080,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     8388608,
+     1.32
+    ]
+   ]
+  },
+  "v4.ntt48.fold.np5": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023ab.fold.np5",
+   "code": "f854bc16fa5ba1b6",
+   "desc": "fold-back candidate: NTT48 Flat ring of 5 primes just below the total (full length) + mullo of the excess + fold_bnm1; fresh call (branch ntt48-port c016c5dd; forced workspace on huge pages, driver afd88477)",
+   "min": 46341,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     4194304,
+     0.6
+    ],
+    [
+     8388608,
+     1.3
+    ]
+   ]
+  },
+  "v4.ntt48.fold.np6": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023ab.fold.np6",
+   "code": "f854bc16fa5ba1b6",
+   "desc": "fold-back candidate: NTT48 Flat ring of 6 primes just below the total (full length) + mullo of the excess + fold_bnm1; fresh call (branch ntt48-port c016c5dd; forced workspace on huge pages, driver afd88477)",
+   "min": 46341,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     4194304,
+     0.6
+    ],
+    [
+     8388608,
+     1.3
+    ]
+   ]
+  },
+  "v4.ntt48.fold.np7": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023ab.fold.np7",
+   "code": "f854bc16fa5ba1b6",
+   "desc": "fold-back candidate: NTT48 Flat ring of 7 primes just below the total (full length) + mullo of the excess + fold_bnm1; fresh call (branch ntt48-port c016c5dd; forced workspace on huge pages, driver afd88477)",
+   "min": 46341,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     4194304,
+     0.6
+    ],
+    [
+     8388608,
+     1.3
+    ]
+   ]
+  },
+  "v4.ntt48.fold.np8": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023ab.fold.np8",
+   "code": "f854bc16fa5ba1b6",
+   "desc": "fold-back candidate: NTT48 Flat ring of 8 primes just below the total (full length) + mullo of the excess + fold_bnm1; fresh call (branch ntt48-port c016c5dd; forced workspace on huge pages, driver afd88477)",
+   "min": 46341,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     4194304,
+     0.6
+    ],
+    [
+     8388608,
+     1.3
+    ]
+   ]
+  },
+  "v4.ntt48.fold.np9": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023ab.fold.np9",
+   "code": "f854bc16fa5ba1b6",
+   "desc": "fold-back candidate: NTT48 Flat ring of 9 primes just below the total (full length) + mullo of the excess + fold_bnm1; fresh call (branch ntt48-port c016c5dd; forced workspace on huge pages, driver afd88477)",
+   "min": 46341,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     4194304,
+     0.6
+    ],
+    [
+     8388608,
+     1.3
+    ]
+   ]
+  },
+  "v4.ntt48.fold.np10": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1023ab.fold.np10",
+   "code": "f854bc16fa5ba1b6",
+   "desc": "fold-back candidate: NTT48 Flat ring of 10 primes just below the total (full length) + mullo of the excess + fold_bnm1; fresh call (branch ntt48-port c016c5dd; forced workspace on huge pages, driver afd88477)",
+   "min": 46341,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0044
+    ],
+    [
+     131072,
+     0.0124
+    ],
+    [
+     524288,
+     0.056
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     4194304,
+     0.6
+    ],
+    [
+     8388608,
+     1.3
+    ]
+   ]
+  }
+ }
+}

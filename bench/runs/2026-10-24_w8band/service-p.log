@@ -1,0 +1,12 @@
+=== service-w4
+run bf0f9750-c153-4d8c-b64a-f6b07550fd89: W4 on cpu 12,13,14,15; files /home/dev/.local/share/bh/runs/bf0f9750-c153-4d8c-b64a-f6b07550fd89
+p0 query: 0 skip records
+p0 final: 0 skip records, 0 points not timed; 13 process files queued for the upload after the last run
+run bf0f9750-c153-4d8c-b64a-f6b07550fd89 done in 52.2 s; view http://dev-nucboxevox2:8711/#run=bf0f9750-c153-4d8c-b64a-f6b07550fd89
+bh: 13 process files of 1 run(s) uploaded
+=== service-w2
+run af3a0409-184d-42a0-b59a-11520421b957: W2 on cpu 12,13; files /home/dev/.local/share/bh/runs/af3a0409-184d-42a0-b59a-11520421b957
+p0 query: 0 skip records
+p0 final: 0 skip records, 0 points not timed; 13 process files queued for the upload after the last run
+run af3a0409-184d-42a0-b59a-11520421b957 done in 57.3 s; view http://dev-nucboxevox2:8711/#run=af3a0409-184d-42a0-b59a-11520421b957
+bh: 13 process files of 1 run(s) uploaded

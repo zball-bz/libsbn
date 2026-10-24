@@ -1,0 +1,74 @@
+{
+ "name": "mul-v4-service-v4-1024k-w8",
+ "operations": [
+  "mul",
+  "sqr"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-port/build/native/bench/perf_mul_v4",
+ "impls": {
+  "v4.service.plan_team.w8": {
+   "lib": "libsbn",
+   "ver": "v4-1024k",
+   "code": "06026ef589a2f6f9",
+   "desc": "libsbn v4 (branch ntt48-port acdebe00): v4-1023ae + NTT48 on the team: Bailey (row strips, tile two primes behind, fused row ranges, balanced geometry, rows store policy by width) and Flat by whole primes per rank; team rule per thread class over both and the serial tier. plan::mul with the team in its exec (v4.service.plan_team.wN); one persistent team per process",
+   "arena": false,
+   "min": 16384,
+   "max": 2097152,
+   "model": [
+    [
+     1024,
+     3.8e-05
+    ],
+    [
+     32768,
+     0.000304
+    ],
+    [
+     131072,
+     0.0010069999999999999
+    ],
+    [
+     524288,
+     0.00285
+    ],
+    [
+     2097152,
+     0.011779999999999999
+    ],
+    [
+     8388608,
+     0.04939999999999999
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh-w8",
+   "protocol": "fresh_operation",
+   "workers": 8,
+   "cpuset": "w8",
+   "impls": [
+    "v4.service.plan_team.w8"
+   ]
+  }
+ ],
+ "driver_cpus_env": true,
+ "grid": {
+  "min": 16384,
+  "max": 2097152,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261017,
+ "budget_s": 1800,
+ "method_key": "mul-v4-service-mt-w8",
+ "method_budget_s": 1800,
+ "tags": [
+  "ntt48-mt"
+ ],
+ "oracle": "residue",
+ "point_procs": 3,
+ "layouts": 8
+}

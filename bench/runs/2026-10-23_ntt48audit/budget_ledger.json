@@ -1,0 +1,74 @@
+{
+ "mul-v4-ntt48-bailey-port-aa": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-bailey-1023aa",
+    "spent_s": 155.45,
+    "t": 1792717637.3303387
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "mul-v4-ntt48-bailey-port-ad": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-bailey-1023ad",
+    "spent_s": 441.59,
+    "t": 1792724026.1694744
+   }
+  ],
+  "total_s": 1800.0
+ },
+ "mul-v4-ntt48-cand-port-ab": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-cand-1023ab",
+    "spent_s": 2153.46,
+    "t": 1792719528.6959305
+   }
+  ],
+  "total_s": 5400.0
+ },
+ "mul-v4-ntt48-flat-port-aa": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-flat-1023aa",
+    "spent_s": 978.98,
+    "t": 1792717822.3231015
+   }
+  ],
+  "total_s": 1800.0
+ },
+ "mul-v4-service-port-ac": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-w1-port-1023ac",
+    "spent_s": 255.66,
+    "t": 1792722787.5694814
+   }
+  ],
+  "total_s": 600.0
+ },
+ "mul-v4-service-port-ae": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-w1-port-1023ae",
+    "spent_s": 254.82,
+    "t": 1792724746.674553
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-w1-port-1023ae",
+    "spent_s": 254.14,
+    "t": 1792725024.4561422
+   }
+  ],
+  "total_s": 600.0
+ }
+}

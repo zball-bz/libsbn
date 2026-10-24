@@ -47,6 +47,16 @@
 #ifndef CR_FLAT_PACKA
 #define CR_FLAT_PACKA 2
 #endif
+/* Bailey tile: lines prefetched into L2 per column-pass hook for the next gather (A's block under slot 0, the next
+ * item's block under slot 1); 0 off. A/B 2026-10-23 (bench/runs/2026-10-23_ntt48audit): 3 = 6, 12 loses. */
+#ifndef CR_TILE_PF
+#define CR_TILE_PF 3
+#endif
+/* Flat decode once for every prime (flat_decode_all): 0 never, 1 always (T > 88), 2 from 6 primes and
+ * flat_decode_once_limbs operand limbs on. */
+#ifndef CR_FLAT_DECODE_ONCE
+#define CR_FLAT_DECODE_ONCE 2
+#endif
 #ifndef CR_FLAT_TRIM_ZERO
 #define CR_FLAT_TRIM_ZERO 2
 #endif
@@ -64,6 +74,12 @@
 #endif
 #ifndef CR_FPACK
 #define CR_FPACK 0
+#endif
+#ifndef CR_ROLL_PF
+#define CR_ROLL_PF 4      /* fused pass: lines prefetched per kernel hook of the next prime's run */
+#endif
+#ifndef CR_STRIP_ROWS
+#define CR_STRIP_ROWS 16  /* streamed rows pass: rows per strip (a multiple of UR, whole plane lines) */
 #endif
 #ifndef CR_GARNER_DOT
 #define CR_GARNER_DOT 0
@@ -114,6 +130,9 @@
 #if CR_FLAT_PACKA != 2
 #error "CR_FLAT_PACKA override requires SBN4_EXPERIMENTAL_NATIVE"
 #endif
+#if CR_TILE_PF != 3
+#error "CR_TILE_PF override requires SBN4_EXPERIMENTAL_NATIVE"
+#endif
 #if CR_FLAT_TRIM_ZERO != 2
 #error "CR_FLAT_TRIM_ZERO override requires SBN4_EXPERIMENTAL_NATIVE"
 #endif
@@ -134,6 +153,12 @@
 #endif
 #if CR_GARNER_DOT != 0
 #error "CR_GARNER_DOT override requires SBN4_EXPERIMENTAL_NATIVE"
+#endif
+#if CR_ROLL_PF != 4
+#error "CR_ROLL_PF override requires SBN4_EXPERIMENTAL_NATIVE"
+#endif
+#if CR_STRIP_ROWS != 16
+#error "CR_STRIP_ROWS override requires SBN4_EXPERIMENTAL_NATIVE"
 #endif
 #if defined(CR_STRIDE_OVERRIDE)
 #error "CR_STRIDE_OVERRIDE override requires SBN4_EXPERIMENTAL_NATIVE"

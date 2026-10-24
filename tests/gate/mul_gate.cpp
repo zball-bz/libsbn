@@ -9,6 +9,7 @@
 // succeeds.
 #include "core/u52.hpp"
 #include "core/pq16.hpp"
+#include "gen/ntt48_rule.hpp"
 #include "gen/route_mul.hpp"
 #include "plan/mul.hpp"
 #include "region/region.hpp"
@@ -52,6 +53,27 @@ void product(size_t an, size_t bn, bool square, unsigned pattern) {
     } else ok = oracle::product_matches(a.data(), an, bp, bn, r.data(), an + bn, 2, prime_state);
     CHECK_MSG(ok && r[an + bn] == 0x1234, "%s %zu x %zu (tier %u)", square ? "sqr" : "mul", an, bn,
               unsigned(sbn4::plan::route_mul(an, bn, square)));
+}
+
+// Fold-back on the L tier (mul_ntt48_fold): the NTT48 ring just below the total plus the low part, against the
+// oracle; the frame rewinds, nothing allocates, the word after r stays. Returns whether a ring fitted.
+bool folded(size_t an, size_t bn, bool square, unsigned np, unsigned pattern) {
+    if (square) bn = an;
+    std::vector<limb> a(an), b(square ? 0 : bn), r(an + bn + 1);
+    fill(a.data(), an, pattern);
+    if (!square) fill(b.data(), bn, pattern + 1);
+    const limb *bp = square ? a.data() : b.data();
+    r[an + bn] = 0x1234;
+    sbn4::frame &f = reg.stack();
+    const size_t used = f.used();
+    allocation_watch_start();
+    const sbn4::status s = sbn4::plan::mul_ntt48_fold(reg.exec(), r.data(), a.data(), an, bp, bn, square, np);
+    CHECK(allocation_watch_stop() == 0);
+    CHECK(f.used() == used);
+    if (!s.ok()) return false;
+    const bool ok = oracle::product_matches(a.data(), an, bp, bn, r.data(), an + bn, 2, prime_state);
+    CHECK_MSG(ok && r[an + bn] == 0x1234, "fold np %u %s %zu x %zu", np, square ? "sqr" : "mul", an, bn);
+    return true;
 }
 
 // A frame of exactly the quote, its end on a PROT_NONE page (guard below).
@@ -164,6 +186,20 @@ int main() {
             }
     for (const size_t bn : {3ul, 200ul, 3000ul}) quoted(120000, bn, false, unsigned(bn));
     CHECK(folds >= 4);
+    // NTT48 fold-back in the route (the measured fold table): products, squares and the exact quote at its first
+    // totals on the L tier.
+    unsigned routed = 0;
+    for (unsigned i = 0; i < sbn4::gen::ntt48_fold_runs && routed < 3; ++i) {
+        const auto &f = sbn4::gen::ntt48_fold_rule[i];
+        const size_t n = f.first_total / 2;
+        if (!f.np || n > 4000000 || sbn4::plan::route_mul(n, n, false) != sbn4::plan::mul_tier::ntt48) continue;
+        product(n, n, false, unsigned(n));
+        product(n, n, true, unsigned(n + 1));
+        quoted(n, n, false, unsigned(n + 2));
+        quoted(n, n, true, unsigned(n + 3));
+        ++routed;
+    }
+    if (sbn4::gen::ntt48_fold_runs > 1) CHECK(routed >= 2);
     munmap(guard, guard_room + 4096);
     // Coverage: every shape routes to a tier whose entry accepts it (contract 03).
     for (size_t an = 1; an <= 70000; an += 1 + an / 64)
@@ -177,6 +213,17 @@ int main() {
                 CHECK_MSG(sbn4::core::pq16_fold_range(s, lo, hi) && an + bn >= lo && an + bn <= hi, "fold %zu x %zu", an, bn);
             }
         }
+    // Fold-back: every prime count, balanced (ring below 2n), 3:2 and squares.
+    unsigned rings = 0, tried = 0;
+    for (unsigned np = 4; np <= 10; ++np)
+        for (size_t n : {size_t(20011), size_t(150001)}) {
+            tried += 3;
+            rings += folded(n, n, false, np, unsigned(n + np));
+            rings += folded(n, n * 2 / 3, false, np, unsigned(n + np + 1));
+            rings += folded(n, n, true, np, unsigned(n + np + 2));
+        }
+    CHECK_MSG(rings * 2 >= tried, "fold rings %u of %u", rings, tried);
+    std::printf("mul_gate: fold-back %u of %u products had a ring\n", rings, tried);
     std::printf("mul_gate: %u quotes (peak / quote %.3f .. %.3f), %.2f s\n", quotes, tightest, loosest,
                 gate::seconds() - t0);
     return gate::finish("mul_gate");

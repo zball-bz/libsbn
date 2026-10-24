@@ -1,0 +1,19 @@
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun sqr-yc-mt-retime-1024: W16 (w16): modes fresh-w16, 83 cases, x (74632,)..(2604365,), estimated timed work 9.7 s; W8 (w8): modes fresh-w8, 83 cases, x (74632,)..(2604365,), estimated timed work 9.7 s
+method budget sqr-yc-mt: 97 s of 120 s used by earlier specs; this spec may use 23 s (spec 120 s)
+clock pinned at pin 4.55 GHz (cpus 0-31): harness perfrun-v3
+run c2e65b76-b450-421a-938e-fcb9463105e6: W16 on cpu 12,13,14,15,8,9,10,11,0,1,2,3,4,5,6,7; files /home/dev/.local/share/bh/runs/c2e65b76-b450-421a-938e-fcb9463105e6
+view http://dev-nucboxevox2:8711/#run=c2e65b76-b450-421a-938e-fcb9463105e6
+query: 83 cases, 83 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p0 final: 0 skip records, 83 points not timed (83 method budget; bh need lists them); 1 process files queued for the upload after the last run
+run c2e65b76-b450-421a-938e-fcb9463105e6 done in 2.1 s; view http://dev-nucboxevox2:8711/#run=c2e65b76-b450-421a-938e-fcb9463105e6
+clock pinned at pin 4.55 GHz (cpus 8-15,24-31): harness perfrun-v3
+run 03861928-230a-4780-992c-b292652d92ed: W8 on cpu 12,13,14,15,8,9,10,11; files /home/dev/.local/share/bh/runs/03861928-230a-4780-992c-b292652d92ed
+view http://dev-nucboxevox2:8711/#run=03861928-230a-4780-992c-b292652d92ed
+query: 83 cases, 83 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p0 final: 0 skip records, 83 points not timed (83 method budget; bh need lists them); 1 process files queued for the upload after the last run
+run 03861928-230a-4780-992c-b292652d92ed done in 4.1 s; view http://dev-nucboxevox2:8711/#run=03861928-230a-4780-992c-b292652d92ed
+bh: 2 process files of 2 run(s) uploaded
+exit 0

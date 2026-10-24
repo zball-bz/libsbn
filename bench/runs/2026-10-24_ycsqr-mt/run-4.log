@@ -1,0 +1,16 @@
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun sqr-yc-mt-w32-1024: W32 (w32): modes fresh-w32, 110 cases, x (74632,)..(8388608,), estimated timed work 32.6 s
+method budget sqr-yc-mt-w32: 0 s of 120 s used by earlier specs; this spec may use 120 s (spec 120 s)
+clock pinned at pin 4.55 GHz (cpus 0-31): harness perfrun-v3
+run 2d649fc1-1f85-485c-9555-eebdd93c4119: W32 on cpu 12,13,14,15,8,9,10,11,0,1,2,3,4,5,6,7,28,29,30,31,24,25,26,27,16,17,18,19,20,21,22,23; files /home/dev/.local/share/bh/runs/2d649fc1-1f85-485c-9555-eebdd93c4119
+view http://dev-nucboxevox2:8711/#run=2d649fc1-1f85-485c-9555-eebdd93c4119
+query: 110 cases, 110 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/4 exit 0 wall 9.17 s (est 9.7, calib 1.55) T 45.25 -> 48.75 C wait 0 s points 83 timed 83
+p2/4 exit 0 wall 7.82 s (est 9.2, calib 1.17) T 47.875 -> 49.875 C wait 0 s points 15 timed 15
+p3/4 exit 0 wall 7.67 s (est 9.5, calib 1.00) T 48.75 -> 48.625 C wait 0 s points 9 timed 9
+p4/4 exit 0 wall 3.46 s (est 4.1, calib 1.00) T 47.625 -> 48.375 C wait 0 s points 3 timed 3
+p0 final: 0 skip records, 0 points not timed; 5 process files queued for the upload after the last run
+run 2d649fc1-1f85-485c-9555-eebdd93c4119 done in 31.0 s; view http://dev-nucboxevox2:8711/#run=2d649fc1-1f85-485c-9555-eebdd93c4119
+bh: 5 process files of 1 run(s) uploaded
+exit 0

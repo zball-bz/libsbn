@@ -329,6 +329,9 @@ struct Unpick {
     }
 };
 
+} // namespace sbn4::ntt48::SBN4_P48_NS
+
+namespace sbn4::ntt48::xf {
 /* ---- packed 48-bit planes ------------------------------------------------
  * plane slot: SLOT = 48 (the engine: 8 canonical residues < 2^48 in 48 bytes; the load is one
  * zeroing byte permute, the store folds [0,4p) → [0,p) (4 ops) and packs with one byte permute)
@@ -373,6 +376,9 @@ void stslot(uint8_t *dst, V x, const Pk52 &K, const PrimeV &pv){
 }
 __attribute__((always_inline)) inline V ld52(const uint8_t *src, const Pk52 &K){ return ldslot<SLOT>(src, K); }
 __attribute__((always_inline)) inline void st52(uint8_t *dst, V x, const Pk52 &K, const PrimeV &pv){ stslot<SLOT>(dst, x, K, pv); }
+} // namespace sbn4::ntt48::xf
+
+namespace sbn4::ntt48::SBN4_P48_NS {
 /* slot-size-parametrized forms (the product planes may use SLOTO != SLOT) */
 static_assert(SLOTO == 48 || SLOTO == 64, "product slot size");
 /* store n bytes (multiple of 16; src 64-B aligned, readable to a 64-B

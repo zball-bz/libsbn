@@ -8,20 +8,25 @@
 // ranking alone decides. Each candidate's geometry comes from the v3 rules (widest legal trunk;
 // Flat up to 2^19 limbs per operand, Bailey above, unless the table names the layout). Budget
 // ladder (contract 02): the ranked candidates in order, the first whose quote fits the memory
-// limit; none fits: insufficient with the smallest quote of them.
+// limit; none fits: insufficient with the smallest quote of them. With a thread limit of 2 or more
+// the team rule (src/gen/ntt48_team_rule.hpp: the fastest of Bailey and Flat by whole primes, primes
+// 5..10 on 2..32 ranks, and the serial tier, per thread class and 1/16 octave) names the first
+// candidate instead; when it names the serial tier the whole ladder is the one-thread one.
 #include "plan/ntt48.hpp"
 #include "gen/ntt48_rule.hpp"
+#include "gen/ntt48_team_rule.hpp"
 #include "plan/ntt48/instances.hpp"
+#include <algorithm>
 
 namespace sbn4::plan {
 
 namespace {
 
 struct instance {
-    bool (*query)(size_t, size_t, bool, ntt48_plan &, uint32_t *, int);
+    bool (*query)(size_t, size_t, bool, ntt48_plan &, uint32_t *, int, unsigned);
     double (*volume)(const ntt48_plan &);
-    const void *(*prepare)(const ntt48_plan &, frame &);
-    void (*execute)(const ntt48_plan &, const void *, core::limb *, const core::limb *, const core::limb *, void *);
+    const void *(*prepare)(const ntt48_plan &, frame &, team_view);
+    void (*execute)(const ntt48_plan &, const void *, core::limb *, const core::limb *, const core::limb *, void *, team_view);
 };
 #define SBN4_NTT48_ENTRY(N) {ntt48::p48_np##N::query, ntt48::p48_np##N::volume, ntt48::p48_np##N::prepare, ntt48::p48_np##N::execute}
 constexpr instance instances[] = {SBN4_NTT48_ENTRY(4), SBN4_NTT48_ENTRY(5), SBN4_NTT48_ENTRY(6), SBN4_NTT48_ENTRY(7),
@@ -43,9 +48,35 @@ status ntt48_query(size_t an, size_t bn, bool square, const ntt48_limits &limits
     double score[6];
     unsigned count = 0;
     uint32_t limit = 0;
-    // The measured winner first, if this total is inside the table.
     const uint64_t total = an + (square ? an : bn);
-    if (total >= gen::ntt48_rule[0].first_total && total <= gen::ntt48_rule_last_total) {
+    unsigned threads = limits.threads;
+    // With a team, the team rule's winner first (measured per thread class, gen/ntt48_team_rule.hpp): Bailey on its
+    // width, or the one-thread rule below (threads 1 then, the fallbacks too).
+    if (threads >= 2 && total >= gen::ntt48_team_rule_first_total) {
+        unsigned c = 0;
+        while (c + 1 < gen::ntt48_team_classes && threads >= gen::ntt48_team_class_threads[c + 1]) ++c;
+        unsigned lo = gen::ntt48_team_rule_start[c], hi = gen::ntt48_team_rule_start[c + 1] - 1;
+        // Above the measured totals: the width of the class's last run (W32 never beat W16: the SMT pairs add no
+        // bandwidth), primes and layout by the one-thread ranking below.
+        if (total > gen::ntt48_team_rule_last_total) {
+            threads = gen::ntt48_team_rule[hi].width;
+            lo = hi + 1;
+        }
+        while (lo < hi) {   // the last run starting at or below total (the first run starts at the first total)
+            const unsigned mid = (lo + hi + 1) / 2;
+            if (gen::ntt48_team_rule[mid].first_total <= total) lo = mid;
+            else hi = mid - 1;
+        }
+        if (lo <= hi) {
+            const auto &w = gen::ntt48_team_rule[lo];
+            if (w.width >= 2 && of(w.np).query(an, bn, square, ranked[0], &limit, w.flat ? 1 : 0, w.width)) {
+                score[0] = -1;
+                count = 1;
+            } else threads = 1;
+        }
+    }
+    // The measured one-thread winner first, if this total is inside its table.
+    if (!count && total >= gen::ntt48_rule[0].first_total && total <= gen::ntt48_rule_last_total) {
         unsigned lo = 0, hi = gen::ntt48_rule_runs - 1;   // last run starting at or below total
         while (lo < hi) {
             const unsigned mid = (lo + hi + 1) / 2;
@@ -53,14 +84,14 @@ status ntt48_query(size_t an, size_t bn, bool square, const ntt48_limits &limits
             else hi = mid - 1;
         }
         const auto &w = gen::ntt48_rule[lo];
-        if (of(w.np).query(an, bn, square, ranked[0], &limit, w.flat ? 1 : 0)) {
+        if (of(w.np).query(an, bn, square, ranked[0], &limit, w.flat ? 1 : 0, threads)) {
             score[0] = -1;
             count = 1;
         }
     }
     for (unsigned np = 4; np <= 8; ++np) {
         ntt48_plan p;
-        if (!of(np).query(an, bn, square, p, &limit, -1)) continue;
+        if (!of(np).query(an, bn, square, p, &limit, -1, threads)) continue;
         if (count && score[0] < 0 && p.np == ranked[0].np && p.flat == ranked[0].flat) continue;
         const double v = of(np).volume(p);
         unsigned at = count++;
@@ -93,9 +124,10 @@ status ntt48_query(size_t an, size_t bn, bool square, const ntt48_limits &limits
     return s;
 }
 
-status ntt48_query_candidate(size_t an, size_t bn, bool square, unsigned np, bool flat, ntt48_plan &out) noexcept {
+status ntt48_query_candidate(size_t an, size_t bn, bool square, unsigned np, bool flat, ntt48_plan &out,
+                             unsigned width) noexcept {
     uint32_t limit = 0;
-    if (np < 4 || np > 10 || !of(np).query(an, bn, square, out, &limit, flat ? 1 : 0)) {
+    if (np < 4 || np > 10 || !of(np).query(an, bn, square, out, &limit, flat ? 1 : 0, width)) {
         status s;
         s.c = code::unsupported;
         s.about = subject::size_limit;
@@ -105,12 +137,47 @@ status ntt48_query_candidate(size_t an, size_t bn, bool square, unsigned np, boo
     return ok_status();
 }
 
-const void *ntt48_prepare(const ntt48_plan &p, frame &tables) noexcept { return of(p.np).prepare(p, tables); }
+status ntt48_query_fold(size_t an, size_t bn, bool square, unsigned np, ntt48_plan &out) noexcept {
+    uint32_t limit = ntt48_limit_root_order;
+    if (np >= 4 && np <= 10) {
+        const size_t t = an + (square ? an : bn), longer = std::max(an, square ? an : bn);
+        for (int l = 26; l >= 4; --l) {
+            ntt48_plan p;
+            if (!of(np).query(an, bn, square, p, &limit, 64 + l, 1)) {
+                // T <= 232 bits: c <= 29 * 2^l; below the longer operand no smaller ring fits either
+                if (limit == ntt48_limit_crt || (size_t(29) << l) < longer) break;
+                continue;   // too large a ring (beyond the Flat length): the next
+            }
+            const size_t c = ntt48_ring_limbs(p);
+            if (c >= t) continue;
+            if (t - c >= longer) break;
+            out = p;
+            return ok_status();
+        }
+    }
+    status s;
+    s.c = code::unsupported;
+    s.about = subject::size_limit;
+    s.value = limit;
+    return s;
+}
+
+uint64_t ntt48_team_handover(unsigned threads, bool square) noexcept {
+    if (threads < 2) return UINT64_MAX;
+    unsigned c = 0;
+    while (c + 1 < gen::ntt48_team_classes && threads >= gen::ntt48_team_class_threads[c + 1]) ++c;
+    const uint64_t t = gen::ntt48_team_handover[c][square ? 1 : 0];
+    return t < gen::ntt48_team_rule_first_total ? gen::ntt48_team_rule_first_total : t;
+}
+
+const void *ntt48_prepare(const ntt48_plan &p, frame &tables, team_view team) noexcept {
+    return of(p.np).prepare(p, tables, team);
+}
 
 void ntt48_execute(const ntt48_plan &p, const void *tables, core::limb *r, const core::limb *a, const core::limb *b,
-                   void *work) noexcept {
+                   void *work, team_view team) noexcept {
     SBN4_REQUIRE((uintptr_t(r) & 63) == 0, "ntt48 output 64-byte aligned");
-    of(p.np).execute(p, tables, r, a, b, work);
+    of(p.np).execute(p, tables, r, a, b, work, team);
 }
 
 }  // namespace sbn4::plan

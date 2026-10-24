@@ -1,0 +1,194 @@
+diff --git a/src/plan/ntt48/flat.hpp b/src/plan/ntt48/flat.hpp
+index 97bd4e87..9bd5177d 100644
+--- a/src/plan/ntt48/flat.hpp
++++ b/src/plan/ntt48/flat.hpp
+@@ -9,16 +9,28 @@
+ #endif
+ /* Flat in-cache recipe, over the same x^8 coefficient vectors as the
+  * Bailey kernels. Only completed integer-coefficient vectors are packed. */
++#ifdef SBN4_NTT48_TEAM_TRACE
++extern "C" int sbn4_ntt48_knob[24];   /* probe overrides (instance.hpp): 17 the per-prime decode on a team */
++#endif
+ namespace sbn4::ntt48::SBN4_P48_NS {
+ // Decode once for all primes (flat_decode_all) when the operands no longer stay in the L3 between primes: one
+ // read of each operand, its packed residues written and read back per prime, instead of NP reads. A/B 2026-10-23
+ // (bench/runs/2026-10-23_ntt48port, ab_dec): balanced mul 0.90-0.94 and sqr 0.92-0.97 from 1.5M limbs (np6..10,
+ // packed A and fold rings too); 0.96-1.03 at 0.55M-1.3M and 1.017 / 1.011 with 5 primes at 1.7M.
+ inline constexpr size_t flat_decode_once_limbs=2800000;
+-inline bool flat_decode_once(const Plan &g){
++// On a team (2026-10-24, bench/runs/2026-10-24_kernels): the ranks decode slices of the operands for all primes, then
++// each rank unpacks its prime's residues (8 ranks each reading the whole operand per prime made the decode 10 % of a
++// W8 call against 6 % on one thread).
++inline bool flat_decode_once(const Plan &g,bool team=false){
+     if constexpr(CR_FLAT_DECODE_ONCE==0)return false;
+     if(g.T<=88)return false;
+     if constexpr(CR_FLAT_DECODE_ONCE==1)return true;
++    if(team){
++#ifdef SBN4_NTT48_TEAM_TRACE
++        if(sbn4_ntt48_knob[17])return false;   /* probe: the per-prime decode on a team */
++#endif
++        return true;
++    }
+     return NP>=6 && g.an+g.yn>=flat_decode_once_limbs;
+ }
+ // A's spectrum packed to 48-byte slots (one transform buffer instead of two): only with the decode-once sizes.
+@@ -124,7 +136,7 @@ inline size_t flat_zero_end(const Plan &g,size_t nv){
+  * Returns the vectors done, a multiple of 4. */
+ template<int NPC,int W>
+ inline size_t flat_decode_all_wide(uint8_t *const *plane,size_t slot0,const uint64_t *src,size_t limbs,const Dec &d,
+-                                   size_t nv,bool stream){
++                                   size_t nv,bool stream,size_t v0,size_t v1){
+     const size_t step=d.TB8/64,reads=8*W;
+     const size_t main=(limbs>=reads?std::min(nv,(limbs-reads)/step+1):0)&~size_t(3);
+     V ia[NPC],ib[NPC],ic[NPC];__mmask64 ma[NPC],mb[NPC],mc[NPC];
+@@ -138,7 +150,7 @@ inline size_t flat_decode_all_wide(uint8_t *const *plane,size_t slot0,const uint
+     const V M=vset(M52),i0=_mm512_setr_epi64(0,1,2,3,4,5,8,9),i1=_mm512_setr_epi64(2,3,4,5,8,9,10,11),
+             i2=_mm512_setr_epi64(4,5,8,9,10,11,12,13);
+     const Pk52 pack=pk52_mk();
+-    for(size_t v=0;v<main;v+=4){
++    for(size_t v=v0,end=main<v1?main:v1;v<end;v+=4){   /* v0 % 4 == 0; a range ends at nv or on a multiple of 4 */
+         V pc[4][NPC];
+         for(int j=0;j<4;++j){
+             const uint64_t *in=src+(v+j)*step;
+@@ -168,22 +180,27 @@ inline size_t flat_decode_all_wide(uint8_t *const *plane,size_t slot0,const uint
+     if(stream)_mm_sfence();
+     return main;
+ }
+-inline void flat_decode_all(uint8_t *const *plane,size_t slot0,const uint64_t *src,size_t limbs,const Dec &d,const Plan &g,bool stream){
++// Vectors [v0, v1) of the operand (all of it by default; v0 % 4 == 0, v1 a multiple of 4 or past the end).
++inline void flat_decode_all(uint8_t *const *plane,size_t slot0,const uint64_t *src,size_t limbs,const Dec &d,const Plan &g,bool stream,
++                            size_t v0=0,size_t v1=~size_t(0)){
+     const size_t nv=flat_input_vectors(limbs,g.T);
++    if(v1>nv)v1=nv;
++    if(v0>=v1)return;
+     const int w=d.TB8>8*192?4:d.TB8>8*128?3:2;
+-    size_t first=0;
++    size_t first=v0;
+     switch(d.npc*8+w){
+-    case 2*8+2:first=flat_decode_all_wide<2,2>(plane,slot0,src,limbs,d,nv,stream);break;
+-    case 3*8+2:first=flat_decode_all_wide<3,2>(plane,slot0,src,limbs,d,nv,stream);break;
+-    case 3*8+3:first=flat_decode_all_wide<3,3>(plane,slot0,src,limbs,d,nv,stream);break;
+-    case 4*8+3:first=flat_decode_all_wide<4,3>(plane,slot0,src,limbs,d,nv,stream);break;
++    case 2*8+2:first=flat_decode_all_wide<2,2>(plane,slot0,src,limbs,d,nv,stream,v0,v1);break;
++    case 3*8+2:first=flat_decode_all_wide<3,2>(plane,slot0,src,limbs,d,nv,stream,v0,v1);break;
++    case 3*8+3:first=flat_decode_all_wide<3,3>(plane,slot0,src,limbs,d,nv,stream,v0,v1);break;
++    case 4*8+3:first=flat_decode_all_wide<4,3>(plane,slot0,src,limbs,d,nv,stream,v0,v1);break;
+ #if CR_NP>8
+-    case 5*8+4:first=flat_decode_all_wide<5,4>(plane,slot0,src,limbs,d,nv,stream);break;
++    case 5*8+4:first=flat_decode_all_wide<5,4>(plane,slot0,src,limbs,d,nv,stream,v0,v1);break;
+ #endif
+     default:break;
+     }
++    if(first<v0)first=v0;
+     const size_t reads=g.T>192?32:g.T>128?24:16;const Pk52 pack=pk52_mk();
+-    for(size_t v=first;v<nv;++v){const size_t offset=(v*g.T)/8;alignas(64) uint64_t padded[40];const uint64_t *in;
++    for(size_t v=first;v<v1;++v){const size_t offset=(v*g.T)/8;alignas(64) uint64_t padded[40];const uint64_t *in;
+         if(offset+reads<=limbs)in=src+offset;
+         else {memset(padded,0,sizeof padded);if(offset<limbs)memcpy(padded,src+offset,(limbs-offset)*8);in=padded;}
+         for(int q=0;q<NP;++q){
+diff --git a/src/plan/ntt48/instance.hpp b/src/plan/ntt48/instance.hpp
+index 2b22d1c7..0206236e 100644
+--- a/src/plan/ntt48/instance.hpp
++++ b/src/plan/ntt48/instance.hpp
+@@ -36,7 +36,8 @@ extern "C" int sbn4_ntt48_knob[24];   // probe overrides when nonzero: 0 tile gr
+                                      // stores, 12 a Flat team's emit imbalance limit (percent), 13 its
+                                      // smallest emit chunk (trunks), 14 a team plan's towers on the caller,
+                                      // 15 phases skipped (Flat: the emit; Bailey 1: fused, 2: tile and fused),
+-                                     // 16 the emit's CRT compose skipped (emit.hpp; timing only)
++                                     // 16 the emit's CRT compose skipped (emit.hpp; timing only), 17 the
++                                     // per-prime decode on a team (flat.hpp flat_decode_once)
+ namespace {
+ #define NTT48_STAMP(w, k) (sbn4_ntt48_trace[w][k] = __rdtsc())
+ #define NTT48_STAMP_ADD(w, k, v) (sbn4_ntt48_trace[w][k] += (v))
+@@ -161,7 +162,7 @@ size_t flat_transform_bytes(const Plan &g, bool square, bool team = false) {
+     const bool packa = (team || flat_packa_active(g)) && !square;
+     const unsigned buffers = packa ? 1 : square ? 1 : 2;
+     // Decoded once, A's packed spectrum waits in a worker span (the plane still holds b's residues).
+-    return buffers * (g.M2 + 16) * 64 + (packa && flat_decode_once(g) ? up(g.lbw * SLOT, 64) + 64 : 0);
++    return buffers * (g.M2 + 16) * 64 + (packa && flat_decode_once(g, team) ? up(g.lbw * SLOT, 64) + 64 : 0);
+ }
+ 
+ // The tables of one plan: everything prepare builds, in one 64-byte aligned block.
+@@ -213,7 +214,7 @@ layout work_layout(const ntt48_plan &p, const Plan &g) {
+     const size_t row_bytes = g.C * padded_row_stride(g.lbw * SLOT, 1) + 4096;
+     size_t need = p.fused && row_bytes > g.plane_bytes ? row_bytes : g.plane_bytes;
+     // Flat decoded once: each plane first holds both operands' residues, a's at slot 0, b's at slot bslot (4k).
+-    if (p.flat && flat_decode_once(g))
++    if (p.flat && flat_decode_once(g, p.width > 1))
+         need = std::max(need, (p.square ? g.natv_a : ((g.natv_a + 3) & ~size_t(3)) + g.natv_y) * 48 + 128);
+     l.alignment = p.flat ? 64 : need >= huge_alignment ? huge_alignment : 4096;
+     l.plane_pitch = up(need + 128, 64);
+@@ -382,12 +383,29 @@ struct FlatTeamRun {
+     void (*product)(void *, uint64_t, uint64_t, int, scratch *);
+     EmitCtx *e;
+     uint64_t tasks;
+-    TeamCounter next[2];
++    // Decoded once (flat_decode_once(g, true)): chunks of flat_team_decode_grain vectors, a's then b's, into the planes.
++    const Plan *g;
++    uint8_t *const *planes;
++    const Dec *dec[2];
++    const core::limb *src[2];
++    size_t limbs[2], slot[2];
++    uint64_t chunks[2];
++    bool stream;
++    TeamCounter next[3];
+ };
++inline constexpr size_t flat_team_decode_grain = 512;
+ void flat_team_rank(void *ptr, unsigned w, unsigned) {
+     FlatTeamRun &s = *static_cast<FlatTeamRun *>(ptr);
+     frame f(s.spans + size_t(w) * s.span, s.span);
+     NTT48_STAMP(w, 0);
++    if (const uint64_t all = s.chunks[0] + s.chunks[1]) {
++        for (uint64_t i = claim(s.next[2], 1); i < all; i = claim(s.next[2], 1)) {
++            const unsigned o = i < s.chunks[0] ? 0 : 1;
++            const size_t v0 = (o ? i - s.chunks[0] : i) * flat_team_decode_grain;
++            flat_decode_all(s.planes, s.slot[o], s.src[o], s.limbs[o], *s.dec[o], *s.g, s.stream, v0, v0 + flat_team_decode_grain);
++        }
++        team_barrier(s.view, w);
++    }
+     for (uint64_t q = claim(s.next[0], 1); q < PN; q = claim(s.next[0], 1)) {
+         frame_scope m(f);
+         s.product(s.c, q, q + 1, int(w), &f);
+@@ -576,16 +594,21 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
+         c.a[0] = a; c.an[0] = p.an; c.b[0] = y; c.bn[0] = bn;
+         for (unsigned term = 0; term < 2; ++term) { c.k[term] = t.k[term]; c.rec[term] = t.kr[term]; }
+         for (unsigned k = 0; k < PN; ++k) c.output[k] = b_planes[k];
+-        if (flat_decode_once(g)) {
++        const unsigned fw = std::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1);
++        const bool decode_team = flat_decode_once(g, p.width > 1) && p.width > 1 && fw > 1;   // the team decodes
++        bool stream = false;
++        if (flat_decode_once(g, p.width > 1)) {
+             c.decoded = true;
+             c.bslot = (g.natv_a + 3) & ~size_t(3);
+-            const bool stream = size_t(PN) * (c.bslot + (p.square ? 0 : g.natv_y)) * 48 >= flat_stream_plane_bytes;
+-            flat_decode_all(b_planes, 0, a, p.an, t.flat->a, g, stream);
+-            if (!p.square) flat_decode_all(b_planes, c.bslot, y, bn, t.flat->b, g, stream);
++            stream = size_t(PN) * (c.bslot + (p.square ? 0 : g.natv_y)) * 48 >= flat_stream_plane_bytes;
++            if (!decode_team) {
++                flat_decode_all(b_planes, 0, a, p.an, t.flat->a, g, stream);
++                if (!p.square) flat_decode_all(b_planes, c.bslot, y, bn, t.flat->b, g, stream);
++            }
+         }
+         auto fn = p.square ? (t.scaled ? flat_product_fn<1, true> : flat_product_fn<1, false>)
+                            : (t.scaled ? flat_product_fn<0, true> : flat_product_fn<0, false>);
+-        if (const unsigned fw = std::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1); fw > 1) {
++        if (fw > 1) {
+             EmitCtx e{};
+             e.pl = &g; e.PS = t.primes; e.G = &t.garner; e.rp = r; e.tail = tail; e.spill = spill;
+             e.och = emit_och(g, p);
+@@ -604,6 +627,15 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
+             s.product = fn;
+             s.e = &e;
+             s.tasks = uint64_t(emit_tasks(map, g, e.nch, 0));
++            if (decode_team) {
++                s.g = &g; s.planes = b_planes; s.stream = stream;
++                s.dec[0] = &t.flat->a; s.src[0] = a; s.limbs[0] = p.an; s.slot[0] = 0;
++                s.chunks[0] = (flat_input_vectors(p.an, g.T) + flat_team_decode_grain - 1) / flat_team_decode_grain;
++                if (!p.square) {
++                    s.dec[1] = &t.flat->b; s.src[1] = y; s.limbs[1] = bn; s.slot[1] = c.bslot;
++                    s.chunks[1] = (flat_input_vectors(bn, g.T) + flat_team_decode_grain - 1) / flat_team_decode_grain;
++                }
++            }
+ #ifdef SBN4_NTT48_TEAM_TRACE
+             if (sbn4_ntt48_knob[15]) {   // the primes alone (counter probes; the product is not formed)
+                 team_run(s.view, flat_team_rank, &(s.tasks = 0, s));
