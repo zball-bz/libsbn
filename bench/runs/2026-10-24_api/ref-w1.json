@@ -1,0 +1,104 @@
+{
+ "name": "mul-v4-ref-v4-1024u-w1",
+ "operations": [
+  "mul",
+  "sqr"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-api/build/native/bench/perf_mul_v4",
+ "impls": {
+  "v4.mul": {
+   "lib": "libsbn",
+   "ver": "v4-1024u",
+   "code": "aee7eb1b93b9baf9",
+   "desc": "libsbn v4 reference (branch mul-api eb1a4470): the final product API sbn4::mul / sbn4::sqr (api/mul.hpp: S tier inline or tail call, fresh first-step path without a plan value, exact NTT48 quotes); routes tuning 2026-10-22y (PQ16 widths 2/4/8), NTT48 rule + team rule 2026-10-24i, PQ16->NTT48 handover; one persistent team per process; algorithm per point in facts",
+   "arena": false,
+   "min": 1,
+   "max": 8388608,
+   "model": [
+    [
+     1,
+     3e-09
+    ],
+    [
+     16,
+     4.2e-08
+    ],
+    [
+     64,
+     2.4e-07
+    ],
+    [
+     256,
+     2.2e-06
+    ],
+    [
+     1024,
+     9e-06
+    ],
+    [
+     4096,
+     4e-05
+    ],
+    [
+     16384,
+     0.00019
+    ],
+    [
+     65536,
+     0.00107
+    ],
+    [
+     131072,
+     0.0027
+    ],
+    [
+     262144,
+     0.0059
+    ],
+    [
+     1048576,
+     0.0275
+    ],
+    [
+     4194304,
+     0.125
+    ],
+    [
+     8388608,
+     0.26
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1",
+   "impls": [
+    "v4.mul"
+   ]
+  }
+ ],
+ "driver_cpus_env": true,
+ "grid": {
+  "min": 1,
+  "max": 8388608,
+  "octave_steps": 16
+ },
+ "facts_tool": "/home/dev/bigint/libsbn_v4-api/bench/runs/2026-10-24_api/facts.sh",
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261017,
+ "budget_s": 3600,
+ "method_key": "mul-v4-ref-v4-1024u-w1",
+ "method_budget_s": 3600,
+ "tags": [
+  "v4-reference",
+  "mul-api"
+ ],
+ "oracle": "residue",
+ "point_procs": 3,
+ "layouts": 8
+}
