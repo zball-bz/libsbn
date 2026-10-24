@@ -5,6 +5,8 @@
 #include "gen/pq16_envelope.hpp"
 #include "plan/fold.hpp"
 #include "plan/mul.hpp"
+#include "plan/mulmid.hpp"
+#include "plan/ntt48.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -104,6 +106,8 @@ status call(frame &stack, const buffers &io, const item &it, const tuning &tu, t
         fold_bnm1(io.r, io.r, 2 * k, io.r + 2 * k, k);
         return ok_status();
     }
+    default:   // the middle product's kinds are tune_mulmid's (mid_call)
+        break;
     }
     return ok_status();
 }
@@ -568,6 +572,7 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
         case tune_kind::fold: return 2;
         case tune_kind::mullo: return 3;
         case tune_kind::ntt48: return 4;
+        default: break;
         }
         return 5;
     };
@@ -745,7 +750,7 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
     s = build(stack, o, false, items, n, kmax ? ck[0] : nullptr, kmax, m);
     if (s.ok()) s = build(stack, o, true, items, n, kmax ? ck[1] : nullptr, kmax, q);
     if (!s.ok()) return s;
-    tuning t{tuning_vocabulary(), m.r, q.r, lo[0], lo[1], {}, {}, {}, {}};
+    tuning t{tuning_vocabulary(), m.r, q.r, lo[0], lo[1], {}, {}, {}, {}, def.mulmid, {def.mulmid_w[0], def.mulmid_w[1], def.mulmid_w[2]}};
     for (int pass = 0; pass < 2 && nw; ++pass) {
         if (pass) {   // the width candidates again, their products routed by the first pass's width routes and tables
             tuning first = serial_only;
@@ -770,6 +775,417 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
             t.sqr_w[tune_width_index(widths[wi])] = qw.r;
         }
     }
+    bytes = tuning_serialize(t, machine, out, cap);
+    if (bytes > cap) {
+        status r;
+        r.c = code::insufficient;
+        r.about = subject::memory_bytes;
+        r.needed = bytes;
+        r.limit = cap;
+        return r;
+    }
+    return ok_status();
+}
+
+// ---- The middle product's routes (tune.hpp tune_mulmid; docs/design/mulmid.md §5) ----
+
+namespace {
+
+constexpr uint64_t mid_first_key = 256;
+constexpr uint64_t mid_u52_key_hi = 2 * 832 + 1;          // u52's Newton shapes: bn <= 832 (1024 digits)
+constexpr uint64_t mid_ntt_key_lo = 8192;
+constexpr size_t mid_bn_lo = 4, mid_bn_hi = 64;           // the S tier's crossover
+constexpr uint64_t mid_short_work = uint64_t(1) << 23;    // short-side probes up to this band (limb products)
+constexpr size_t mid_max_items = 8192;
+constexpr uint64_t mid_operand = mid_key_hi + 1024;
+constexpr uint8_t mid_u52 = 1, mid_probe_bn = 2, mid_probe_len = 4;   // tune_sample::role bits of mid items
+
+struct mid_item {
+    tune_kind kind;
+    uint8_t role, width, np;
+    uint64_t an, bn;
+    core::pq16_shape shape;
+    size_t k;
+    double reps[max_rounds];
+    double ns;
+    uint64_t key_hi;   // mid_pq16, mid_ntt48: the largest key its time stands for (its ring's)
+    uint64_t hi;       // mid_pq16: the longest total the ring runs
+    mulmid_plan plan;  // mid_pq16, mid_ntt48, mid_full: queried once
+};
+
+constexpr uint64_t newton_an(uint64_t k) { return k - 1; }
+constexpr uint64_t newton_bn(uint64_t k) { return k / 2; }
+
+void mid_call(frame &stack, const buffers &io, const mid_item &it, const tuning &tu, team_view team) {
+    if (it.kind == tune_kind::mid_small) {
+        if (it.role & mid_u52) core::mulmid_u52(io.r, io.a, it.an, io.b, it.bn);
+        else core::mulmid_basecase(io.r, io.a, it.an, io.b, it.bn);
+        return;
+    }
+    mulmid_execute(it.plan, exec{stack, team_part(team, 0, it.width)}, io.r, io.a, io.b, tu);
+}
+
+// tune's protocol: calibrate, then the rounds over groups of like work, each after a settling run, the items of a
+// group in rotated order, each sample after one untimed call; the median per call counts.
+status mid_measure(frame &stack, const tune_options &o, const buffers &io, mid_item *items, size_t first, size_t last,
+                   const tuning &tu, unsigned rounds, tune_report report, void *ctx) {
+    auto group = [](const mid_item &it) {
+        if (it.width > 1) return 6;
+        switch (it.kind) {
+        case tune_kind::mid_small: return it.role & mid_u52 ? 0 : 1;
+        case tune_kind::mid_pq16: return 2;
+        case tune_kind::mid_ntt48: return 3;
+        default: return 4;
+        }
+    };
+    std::stable_sort(items + first, items + last, [&](const mid_item &x, const mid_item &y) {
+        const int gx = group(x), gy = group(y);
+        return gx != gy ? gx < gy : x.an + x.bn < y.an + y.bn;
+    });
+    for (size_t i = first; i < last; ++i) {
+        mid_call(stack, io, items[i], tu, o.team);
+        const double t0 = now_ns();
+        mid_call(stack, io, items[i], tu, o.team);
+        items[i].k = std::max<size_t>(std::max(o.min_calls, 1u), size_t(o.sample_ns / std::max(now_ns() - t0, 1.0)));
+    }
+    for (unsigned r = 0; r < rounds; ++r)
+        for (size_t g0 = first; g0 < last;) {
+            size_t g1 = g0;
+            while (g1 < last && group(items[g1]) == group(items[g0])) ++g1;
+            for (const double t0 = now_ns(); now_ns() - t0 < 1e6;) mid_call(stack, io, items[g0], tu, o.team);   // settle
+            for (size_t j = 0; j < g1 - g0; ++j) {
+                mid_item &it = items[g0 + (j + size_t(r) * 997) % (g1 - g0)];
+                mid_call(stack, io, it, tu, o.team);
+                const double t0 = now_ns();
+                for (size_t c = 0; c < it.k; ++c) mid_call(stack, io, it, tu, o.team);
+                it.reps[r] = (now_ns() - t0) / double(it.k);
+            }
+            g0 = g1;
+        }
+    for (size_t i = first; i < last; ++i) {
+        double v[max_rounds];
+        std::copy(items[i].reps, items[i].reps + rounds, v);
+        std::sort(v, v + rounds);
+        items[i].ns = v[rounds / 2];
+        if (report) {
+            tune_sample x{false, items[i].kind, items[i].an, items[i].bn, items[i].shape, items[i].ns, items[i].reps, rounds,
+                          {}, items[i].role, items[i].width};
+            x.np = items[i].np;
+            report(ctx, x);
+        }
+    }
+    return ok_status();
+}
+
+// A candidate of a route: its entry and its cost at a key (INFINITY where it does not run). kind 0: a curve (the S
+// tier, the full product; linear between its keys, proportional above the last when open); 1: a constant (a PQ16
+// ring); 2: steps (the NTT48 rings of a prime count: the first ring that holds the key).
+struct mid_cand {
+    mulmid_entry e;
+    unsigned kind;
+    double ns;
+    uint64_t lo, hi;
+    bool open;
+    const uint64_t *keys;
+    const double *vals;
+    size_t n;
+    double at(uint64_t k) const {
+        if (k < lo || (!open && k > hi)) return INFINITY;
+        if (kind == 1) return ns;
+        const size_t j = size_t(std::lower_bound(keys, keys + n, k) - keys);
+        if (kind == 2) return j < n ? vals[j] : INFINITY;
+        if (j == n) return vals[n - 1] * double(k) / double(keys[n - 1]);
+        if (j == 0 || keys[j] == k) return vals[j];
+        return vals[j - 1] + (vals[j] - vals[j - 1]) * double(k - keys[j - 1]) / double(keys[j] - keys[j - 1]);
+    }
+};
+
+// The points of the items selected, by key, made non-decreasing; false when none.
+template <class Sel> bool points(frame &stack, const mid_item *items, size_t n, Sel &&sel, mid_cand &c) {
+    const mid_item **pts = stack.take<const mid_item *>(n);
+    size_t m = 0;
+    for (size_t i = 0; i < n; ++i)
+        if (sel(items[i])) pts[m++] = &items[i];
+    if (!m) return false;
+    std::sort(pts, pts + m, [](const mid_item *x, const mid_item *y) { return x->an < y->an; });
+    uint64_t *keys = stack.take<uint64_t>(m);
+    double *vals = stack.take<double>(m);
+    double run = 0;
+    size_t q = 0;
+    for (size_t i = 0; i < m; ++i) {
+        const uint64_t key = c.kind == 2 ? pts[i]->key_hi : pts[i]->an + 1;
+        run = std::max(run, pts[i]->ns);
+        if (q && keys[q - 1] == key) vals[q - 1] = run;
+        else keys[q] = key, vals[q++] = run;
+    }
+    c.keys = keys;
+    c.vals = vals;
+    c.n = q;
+    c.hi = keys[q - 1];
+    return true;
+}
+
+// The S tier's kernel of a shape at the basecase bound (plan/mulmid.cpp small_tier).
+bool mid_small_u52(uint64_t an, uint64_t bn, unsigned basecase_bn) {
+    return bn > basecase_bn && core::mulmid_u52_supported(an, bn);
+}
+
+// One route from the measured items: at width 1 the serial route with its short-side bounds, at width > 1 the route
+// there (the rings that split and the full product at that width, every other candidate serial; serial's short side).
+status mid_build(frame &stack, const tune_options &o, const mid_item *items, size_t n, unsigned width, unsigned basecase_bn,
+                 const mulmid_route *serial, mulmid_route &out) {
+    const uint64_t first = width > 1 ? team_min_total : mid_first_key;
+    auto counts = [&](const mid_item &it) {
+        if (it.role & (mid_probe_bn | mid_probe_len)) return false;
+        const bool team = it.kind == tune_kind::mid_full ||
+                          (it.kind == tune_kind::mid_pq16 && width > 1 && core::pq16_team_splits(it.shape, width));
+        return team ? it.width == width : it.width == 1;
+    };
+    mid_cand *cs = stack.take<mid_cand>(n + 16);
+    size_t nc = 0;
+    {   // the S tier: the kernel it picks on the Newton shapes
+        mid_cand c{{0, uint8_t(mulmid_tune_tier::small), 0, 0, 0, 0, 0}, 0, 0, first, 0, false, nullptr, nullptr, 0};
+        if (points(stack, items, n, [&](const mid_item &it) {
+                return it.kind == tune_kind::mid_small && counts(it) && it.an + 1 >= first &&
+                       bool(it.role & mid_u52) == mid_small_u52(it.an, it.bn, basecase_bn);
+            }, c))
+            cs[nc++] = c;
+    }
+    {   // the full product
+        mid_cand c{{0, uint8_t(mulmid_tune_tier::full), 0, 0, 0, 0, 0}, 0, 0, first, 0, true, nullptr, nullptr, 0};
+        if (points(stack, items, n, [&](const mid_item &it) { return it.kind == tune_kind::mid_full && counts(it); }, c))
+            cs[nc++] = c;
+    }
+    for (unsigned np = 4; np <= 10; ++np) {   // the NTT48 rings of each prime count
+        mid_cand c{{0, uint8_t(mulmid_tune_tier::ntt48_ring), 0, 0, 0, 0, np}, 2, 0, first, 0, false, nullptr, nullptr, 0};
+        if (points(stack, items, n, [&](const mid_item &it) { return it.kind == tune_kind::mid_ntt48 && it.np == np && counts(it); }, c))
+            cs[nc++] = c;
+    }
+    for (size_t i = 0; i < n; ++i) {   // the PQ16 rings
+        const mid_item &it = items[i];
+        if (it.kind != tune_kind::mid_pq16 || !counts(it) || it.key_hi < first) continue;
+        const core::pq16_shape &s = it.shape;
+        cs[nc++] = {{s.nfull, uint8_t(mulmid_tune_tier::pq16_ring), uint8_t(s.radix), uint8_t(s.recipe),
+                     uint8_t(s.bits | (s.balanced ? 0x80 : 0)), uint32_t(it.hi), 0},
+                    1, it.ns, first, it.key_hi, false, nullptr, nullptr, 0};
+    }
+    if (!nc) {
+        status s;
+        s.c = code::unsupported;
+        return s;
+    }
+    uint64_t top = first;
+    for (size_t i = 0; i < nc; ++i) top = std::max(top, cs[i].hi);
+    const size_t nk = size_t(top - first + 1);
+    double *best = stack.take<double>(nk);
+    for (uint64_t k = first; k <= top; ++k) {
+        double b = INFINITY;
+        for (size_t i = 0; i < nc; ++i) b = std::min(b, cs[i].at(k));
+        best[k - first] = b;
+    }
+    const double tol = 1 + o.tolerance;
+    uint64_t *ends = stack.take<uint64_t>(max_intervals);
+    mulmid_entry *ent = stack.take<mulmid_entry>(max_intervals);
+    size_t *who = stack.take<size_t>(max_intervals);
+    size_t niv = 0;
+    for (uint64_t k0 = first; k0 <= top && niv + 1 < max_intervals;) {
+        const double b0 = best[k0 - first];
+        uint64_t reach = 0;
+        double at0 = INFINITY;
+        size_t pick = nc;
+        for (size_t i = 0; i < nc; ++i) {
+            const double c0 = cs[i].at(k0);
+            if (!(c0 <= tol * b0)) continue;
+            uint64_t k = k0;
+            while (k + 1 <= top && cs[i].at(k + 1) <= tol * best[k + 1 - first]) ++k;
+            const uint64_t r = k == top && cs[i].open ? inf : k;
+            if (r > reach || (r == reach && c0 < at0)) reach = r, at0 = c0, pick = i;
+        }
+        if (pick == nc) {   // the fastest always qualifies; this cannot happen
+            status s;
+            s.c = code::unsupported;
+            return s;
+        }
+        if (niv && who[niv - 1] == pick) ends[niv - 1] = reach;
+        else ends[niv] = reach, ent[niv] = cs[pick].e, who[niv++] = pick;
+        if (reach == inf) break;
+        k0 = reach + 1;
+    }
+    if (ends[niv - 1] != inf) {   // above the last measured key: the last choice when it holds any size, else the product
+        const mulmid_tune_tier t = mulmid_tune_tier(ent[niv - 1].tier);
+        if (t == mulmid_tune_tier::full || t == mulmid_tune_tier::ntt48_ring) ends[niv - 1] = inf;
+        else ends[niv] = inf, ent[niv] = {0, uint8_t(mulmid_tune_tier::full), 0, 0, 0, 0, 0}, who[niv++] = nc;
+    }
+    out.first_key = uint32_t(first);
+    out.basecase_bn = basecase_bn;
+    out.key = make_table<uint32_t>(stack, key_class(first), ends, ent, niv);
+    if (width > 1) {
+        out.short_side = serial->short_side;
+        return ok_status();
+    }
+    // Short-side bounds: per quarter octave of the longer side L, the longest short side s of the grid with the S
+    // tier never slower than the table's choice at key L + s, the short side as bn and as the window.
+    auto table_at = [&](uint64_t k) {
+        size_t j = 0;
+        while (ends[j] < k) ++j;
+        return who[j] < nc ? cs[who[j]].at(k) : INFINITY;
+    };
+    const unsigned q_lo = quarter(short_a_lo), q_hi = quarter(short_a_hi);
+    uint64_t *skey = stack.take<uint64_t>(q_hi - q_lo + 1);
+    uint32_t *sval = stack.take<uint32_t>(q_hi - q_lo + 1);
+    size_t ns_runs = 0;
+    for (unsigned q = q_lo; q <= q_hi; ++q) {
+        const uint64_t L = quarter_first(q);
+        uint32_t keep = 0;
+        for (size_t j = 0; j < n_short_b && short_b[j] < L; ++j) {
+            const uint64_t sb = short_b[j], k = L + sb;
+            bool wins = k < first;
+            if (!wins) {
+                const mid_item *pb = nullptr, *pl = nullptr;
+                for (size_t i = 0; i < n && !(pb && pl); ++i) {
+                    const mid_item &it = items[i];
+                    if (it.kind != tune_kind::mid_small || it.an + 1 != k) continue;
+                    if ((it.role & mid_probe_bn) && it.bn == sb) pb = &it;
+                    if ((it.role & mid_probe_len) && it.bn == L) pl = &it;
+                }
+                const double t = table_at(k);
+                wins = pb && pl && pb->ns <= t && pl->ns <= t;
+            }
+            if (!wins) break;
+            keep = uint32_t(sb);
+        }
+        const uint64_t end = q == q_hi ? inf : quarter_first(q + 1) - 1;
+        if (ns_runs && sval[ns_runs - 1] == keep) skey[ns_runs - 1] = end;
+        else skey[ns_runs] = end, sval[ns_runs++] = keep;
+    }
+    out.short_side = make_table<uint32_t>(stack, key_class(short_a_lo), skey, sval, ns_runs);
+    return ok_status();
+}
+
+}  // namespace
+
+size_t tune_mulmid_stack_bytes() noexcept {
+    return 3 * (mid_operand * 8 + 64) + mid_max_items * (sizeof(mid_item) + 64) + 2 * (mid_key_hi * 8 + 64) +
+           (size_t(16) << 20);
+}
+
+status tune_mulmid(frame &stack, const tune_options &o, const tuning &base, const char *machine, void *out, size_t cap,
+                   size_t &bytes, tune_report report, void *ctx) noexcept {
+    frame_scope scope(stack);
+    const unsigned rounds = std::min<unsigned>(std::max(o.rounds, 1u), max_rounds);
+    buffers io{stack.take<limb>(mid_operand), stack.take<limb>(mid_operand), stack.take<limb>(mid_operand)};
+    uint64_t x = 0x9e3779b97f4a7c15ull;
+    for (uint64_t i = 0; i < mid_operand; ++i) {
+        x ^= x << 13, x ^= x >> 7, x ^= x << 17;
+        io.a[i] = x;
+        x ^= x << 13, x ^= x >> 7, x ^= x << 17;
+        io.b[i] = x;
+    }
+    mid_item *items = stack.take<mid_item>(mid_max_items);
+    size_t n = 0;
+    status s;
+    auto add = [&](tune_kind kind, uint64_t an, uint64_t bn, uint8_t role, unsigned width, const mulmid_method *m) {
+        if (n >= mid_max_items) return false;
+        mid_item &it = items[n];
+        it = mid_item{};
+        it.kind = kind;
+        it.role = role;
+        it.width = uint8_t(width);
+        it.an = an;
+        it.bn = bn;
+        if (m) {
+            if (!mulmid_query_method(an, bn, *m, mul_limits{0, width}, it.plan, base).ok()) return false;
+            it.shape = m->shape;
+            it.np = uint8_t(m->np);
+        }
+        ++n;
+        return true;
+    };
+    // Stage 1: the S tier's crossover, the basecase band against u52 on the Newton shapes (2 bn - 1) x bn.
+    for (uint64_t bn = mid_bn_lo; bn <= mid_bn_hi; ++bn) {
+        add(tune_kind::mid_small, 2 * bn - 1, bn, 0, 1, nullptr);
+        add(tune_kind::mid_small, 2 * bn - 1, bn, mid_u52, 1, nullptr);
+    }
+    if (!(s = mid_measure(stack, o, io, items, 0, n, base, rounds, report, ctx)).ok()) return s;
+    // The bound: below the smallest bn from which u52 is faster at every measured bn.
+    unsigned basecase_bn = unsigned(mid_bn_hi);
+    for (uint64_t bn = mid_bn_hi; bn >= mid_bn_lo; --bn) {
+        double tb = INFINITY, tu = INFINITY;
+        for (size_t i = 0; i < n; ++i)
+            if (items[i].bn == bn) (items[i].role & mid_u52 ? tu : tb) = items[i].ns;
+        if (!(tu < tb)) break;
+        basecase_bn = unsigned(bn - 1);
+    }
+    const size_t stage1 = n;
+    // Stage 2: the candidates of the serial route.
+    grid(mid_first_key, mid_u52_key_hi, [&](uint64_t k) { add(tune_kind::mid_small, newton_an(k), newton_bn(k), mid_u52, 1, nullptr); });
+    for (unsigned i = 0; i < gen::pq16_envelope_count; ++i) {
+        const auto &w = gen::pq16_envelope_worst[i];
+        const core::pq16_shape sh{w.nfull, w.branch, w.radix, false, core::pq16::Recipe(w.recipe), w.bits, w.balanced};
+        uint64_t hi = 0;
+        if (!tune_mulmid_ring(sh, hi)) continue;
+        // The largest Newton key the ring holds: k <= ring and (k - 1) + floor(k / 2) <= hi.
+        uint64_t k = std::min<uint64_t>(core::pq16_ring_limbs(sh), (2 * hi + 2) / 3 + 1);
+        while (k >= mid_first_key && newton_an(k) + newton_bn(k) > hi) --k;
+        if (k < mid_first_key) continue;
+        const mulmid_method m{mulmid_tier::pq16_ring, sh, 0};
+        if (add(tune_kind::mid_pq16, newton_an(k), newton_bn(k), 0, 1, &m)) items[n - 1].key_hi = k, items[n - 1].hi = hi;
+    }
+    for (unsigned np = 4; np <= 10; ++np)
+        for (uint64_t k = mid_ntt_key_lo; k <= mid_key_hi;) {
+            const mulmid_method m{mulmid_tier::ntt48_ring, {}, np};
+            if (!add(tune_kind::mid_ntt48, newton_an(k), newton_bn(k), 0, 1, &m)) break;
+            const uint64_t ring = ntt48_ring_limbs(items[n - 1].plan.product.ntt);
+            // The ring of the largest key it holds: measured there (smaller keys run it or a smaller one).
+            const uint64_t kr = std::min(ring, mid_key_hi);
+            if (kr > k) {
+                --n;
+                if (!add(tune_kind::mid_ntt48, newton_an(kr), newton_bn(kr), 0, 1, &m)) break;
+            }
+            items[n - 1].key_hi = std::min<uint64_t>(ntt48_ring_limbs(items[n - 1].plan.product.ntt), mid_key_hi);
+            k = items[n - 1].key_hi + 1;
+        }
+    const mulmid_method full{mulmid_tier::full, {}, 0};
+    grid(mid_first_key, mid_key_hi, [&](uint64_t k) { add(tune_kind::mid_full, newton_an(k), newton_bn(k), 0, 1, &full); });
+    // The short sides: the S tier's kernel with the short side as bn and as the window.
+    for (unsigned q = quarter(short_a_lo); q <= quarter(short_a_hi); ++q) {
+        const uint64_t L = quarter_first(q);
+        for (size_t j = 0; j < n_short_b && short_b[j] < L && short_b[j] * L <= mid_short_work; ++j) {
+            const uint64_t sb = short_b[j], an = L + sb - 1;
+            if (an + 1 < mid_first_key) continue;
+            add(tune_kind::mid_small, an, sb, uint8_t(mid_probe_bn | (mid_small_u52(an, sb, basecase_bn) ? mid_u52 : 0)), 1, nullptr);
+            add(tune_kind::mid_small, an, L, uint8_t(mid_probe_len | (mid_small_u52(an, L, basecase_bn) ? mid_u52 : 0)), 1, nullptr);
+        }
+    }
+    // Stage 3: with a team, the rings that split at each width and the full product there.
+    unsigned widths[3], nw = 0;
+    for (unsigned w : tune_widths)
+        if (o.team.t && w <= o.team.width) widths[nw++] = w;
+    for (unsigned wi = 0; wi < nw; ++wi) {
+        const unsigned w = widths[wi];
+        for (size_t i = stage1; i < n; ++i) {
+            const mid_item it = items[i];
+            if (it.kind != tune_kind::mid_pq16 || it.width != 1 || it.key_hi < team_min_total || !core::pq16_team_splits(it.shape, w))
+                continue;
+            const mulmid_method m{mulmid_tier::pq16_ring, it.shape, 0};
+            if (add(tune_kind::mid_pq16, it.an, it.bn, 0, w, &m)) items[n - 1].key_hi = it.key_hi, items[n - 1].hi = it.hi;
+        }
+        grid(team_min_total, mid_key_hi, [&](uint64_t k) { add(tune_kind::mid_full, newton_an(k), newton_bn(k), 0, w, &full); });
+    }
+    if (n >= mid_max_items) {
+        status r;
+        r.c = code::insufficient;
+        return r;
+    }
+    if (!(s = mid_measure(stack, o, io, items, stage1, n, base, rounds, report, ctx)).ok()) return s;
+    // The routes.
+    tuning t = base;
+    t.mulmid = {};
+    for (auto &m : t.mulmid_w) m = {};
+    if (!(s = mid_build(stack, o, items, n, 1, basecase_bn, nullptr, t.mulmid)).ok()) return s;
+    for (unsigned wi = 0; wi < nw; ++wi)
+        if (!(s = mid_build(stack, o, items, n, widths[wi], basecase_bn, &t.mulmid, t.mulmid_w[tune_width_index(widths[wi])])).ok())
+            return s;
     bytes = tuning_serialize(t, machine, out, cap);
     if (bytes > cap) {
         status r;

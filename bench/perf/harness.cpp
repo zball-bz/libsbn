@@ -189,8 +189,9 @@ static Request parse(const std::string&line){
       >>r.data_class>>r.mode>>r.reuse>>r.budget>>r.target_ns>>r.warm_ns>>selections;
     if(!in||r.id.size()!=24||!r.n||r.n>(size_t(1)<<40)||r.nn>(size_t(1)<<40)||r.digits>(size_t(1)<<40)||r.bits>(size_t(1)<<46)||!r.inputs||r.inputs>16||(r.inputs&(r.inputs-1))||!r.workers||r.workers>32||!r.reuse||!r.target_ns||!r.budget)fail("invalid request");
     std::string oracle;if(in>>oracle)r.oracle=oracle;
-    // The product driver checks outputs by residues (bench/ops/mul.cpp; owner 2026-10-22: no GMP oracle).
-    if(r.oracle!="residue")fail("unknown oracle policy");
+    // The product driver checks outputs by residues (bench/ops/mul.cpp; owner 2026-10-22: no GMP oracle), the middle
+    // product's by the exact window of the product (bench/ops/mulmid.cpp).
+    if(r.oracle!="residue"&&r.oracle!="window")fail("unknown oracle policy");
     std::string extension;
     if(in>>extension){
         auto&f=r.floating;f.present=true;r.oracle="directed_float_enclosure";

@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// The middle product on a team (sbn4::mulmid with an exec holding a team view; docs/design/mulmid.md): on teams of
+// 2, 4 and 8 ranks (8 on the gate's 4 CPUs, two ranks a CPU), for keys across the width routes of the default table
+// (team rings, the full product on the team, the serial route below team_min_total), the result is the exact window
+// within the routed plan's [c_min, c_max], byte-identical to the serial call where both run the same plan, the value
+// stack rewound; the query with a thread limit reports a width within it and the workers' stack (contracts 02, 05);
+// a frame of exactly the quote ending at a PROT_NONE page holds the execution and the fresh call.
+#include "api/mul.hpp"
+#include "api/mulmid.hpp"
+#include "region/region.hpp"
+#include "support/gate.hpp"
+#include "team/team.hpp"
+#include <cstring>
+#include <sched.h>
+#include <sys/mman.h>
+#include <vector>
+
+namespace {
+
+using sbn4::core::limb;
+using vec = std::vector<limb>;
+gate::rng R(0x7ea3d1d);
+sbn4::region reg;
+sbn4::team *teams[9];
+uint8_t *guard = nullptr;
+constexpr size_t guard_room = size_t(1) << 28;
+unsigned runs, wide, same, quotes;
+
+sbn4::exec on(unsigned w, sbn4::frame &f) { return {f, sbn4::team_view{teams[w], 0, w}}; }
+
+void fill(limb *p, size_t n, unsigned pattern) {
+    for (size_t i = 0; i < n; ++i) p[i] = pattern % 3 == 0 ? R() : pattern % 3 == 1 ? ~limb(0) : (R() >> R.below(64));
+}
+
+// c with r = T + c mod B^len, or 2.
+int window_error(const limb *r, const limb *t, size_t len) {
+    vec d(len);
+    limb borrow = 0;
+    for (size_t i = 0; i < len; ++i) {
+        const unsigned __int128 x = (unsigned __int128)r[i] - t[i] - borrow;
+        d[i] = limb(x);
+        borrow = limb(x >> 64) & 1;
+    }
+    bool zero = true, ones = true;
+    for (size_t i = 1; i < len; ++i) zero &= d[i] == 0, ones &= d[i] == ~limb(0);
+    if (zero && d[0] <= 1) return int(d[0]);
+    if (ones && d[0] == ~limb(0)) return -1;
+    return 2;
+}
+
+void middle(size_t an, size_t bn, unsigned pattern) {
+    using namespace sbn4::plan;
+    const size_t len = an - bn + 1;
+    vec a(an), b(bn), p(an + bn), serial(len), got(len + 1);
+    fill(a.data(), an, pattern);
+    fill(b.data(), bn, pattern + 1);
+    CHECK(sbn4::mul(reg.exec(), p.data(), a.data(), an, b.data(), bn).ok());
+    const limb *t = p.data() + (bn - 1);
+    CHECK(sbn4::mulmid(reg.exec(), serial.data(), a.data(), an, b.data(), bn).ok());
+    mulmid_plan ps;
+    CHECK(mulmid_query(an, bn, {0, 1}, ps).ok());
+    sbn4::frame &f = reg.stack();
+    const size_t used = f.used();
+    for (unsigned w : {2u, 4u, 8u}) {
+        if (!teams[w]) continue;
+        got[len] = 0x1234;
+        CHECK(sbn4::mulmid(on(w, f), got.data(), a.data(), an, b.data(), bn).ok());
+        mulmid_plan pw;
+        CHECK(mulmid_query(an, bn, {0, w}, pw).ok());
+        const int c = window_error(got.data(), t, len);
+        CHECK_MSG(c >= pw.c_min && c <= pw.c_max && got[len] == 0x1234 && f.used() == used,
+                  "w%u %zu x %zu: c %d outside [%d, %d] (tier %u)", w, an, bn, c, pw.c_min, pw.c_max, unsigned(pw.tier));
+        CHECK_MSG(pw.product.width <= w && (pw.product.width > 1) == (pw.product.worker_stack_bytes > 0),
+                  "w%u %zu x %zu: width %u", w, an, bn, unsigned(pw.product.width));
+        if (pw.product.width > 1) ++wide;
+        // The same plan as the serial call's (tier, ring shape or NTT48 ring), split or not: the same bytes.
+        if (pw.tier == ps.tier && pw.product.nfull == ps.product.nfull && pw.product.bits == ps.product.bits &&
+            pw.product.ntt.row_log == ps.product.ntt.row_log && mulmid_tier(pw.tier) != mulmid_tier::full) {
+            CHECK_MSG(!std::memcmp(got.data(), serial.data(), len * 8), "w%u %zu x %zu: differs from serial", w, an, bn);
+            ++same;
+        }
+        ++runs;
+    }
+}
+
+void quoted(size_t an, size_t bn, unsigned w, unsigned pattern) {
+    using namespace sbn4::plan;
+    if (!teams[w]) return;
+    const size_t len = an - bn + 1;
+    mulmid_plan p, q;
+    CHECK(mulmid_query(an, bn, {0, w}, p).ok() && mulmid_query(an, bn, {0, w}, q).ok() && !std::memcmp(&p, &q, sizeof p));
+    CHECK(p.frame_bytes <= guard_room);
+    vec a(an), b(bn), prod(an + bn), r(len), s(len);
+    fill(a.data(), an, pattern);
+    fill(b.data(), bn, pattern + 2);
+    CHECK(sbn4::mul(reg.exec(), prod.data(), a.data(), an, b.data(), bn).ok());
+    sbn4::frame f(guard + guard_room - p.frame_bytes, p.frame_bytes);
+    mulmid_execute(p, on(w, f), r.data(), a.data(), b.data());
+    int c = window_error(r.data(), prod.data() + (bn - 1), len);
+    CHECK_MSG(c >= p.c_min && c <= p.c_max && f.used() == 0, "quoted w%u %zu x %zu (tier %u)", w, an, bn, unsigned(p.tier));
+    CHECK(sbn4::mulmid(on(w, f), s.data(), a.data(), an, b.data(), bn).ok());
+    c = window_error(s.data(), prod.data() + (bn - 1), len);
+    CHECK_MSG(c >= p.c_min && c <= p.c_max && f.used() == 0, "fresh in the quote w%u %zu x %zu", w, an, bn);
+    if (p.frame_bytes) {
+        CHECK_MSG(mulmid_query(an, bn, {p.frame_bytes, w}, q).ok() && !std::memcmp(&p, &q, sizeof p), "at the quote w%u %zu x %zu",
+                  w, an, bn);
+    }
+    ++quotes;
+}
+
+}  // namespace
+
+int main() {
+    const double t0 = gate::seconds();
+    cpu_set_t s;
+    std::vector<int> cpus;
+    if (sched_getaffinity(0, sizeof s, &s) == 0)
+        for (int c = 0; c < CPU_SETSIZE && cpus.size() < 4; ++c)
+            if (CPU_ISSET(c, &s)) cpus.push_back(c);
+    cpu_set_t self;
+    CPU_ZERO(&self);
+    CPU_SET(cpus[0], &self);
+    CHECK(sched_setaffinity(0, sizeof self, &self) == 0);
+    sbn4::region_options ro;
+    ro.bytes = uint64_t(1) << 31;
+    CHECK(reg.create(ro).ok());
+    std::vector<std::vector<uint8_t>> store;
+    std::vector<int> ranks;
+    for (unsigned w : {2u, 4u, 8u}) {
+        if (cpus.size() < 2) break;
+        ranks.clear();
+        for (unsigned i = 0; i < w; ++i) ranks.push_back(cpus[i % cpus.size()]);   // 8 ranks: two a CPU
+        sbn4::team_options o;
+        o.cpus = ranks.data();
+        o.width = w;
+        store.emplace_back(sbn4::team_storage_bytes(o));
+        CHECK(sbn4::team_prepare(&teams[w], o, store.back().data(), store.back().size()).ok());
+    }
+    // Keys across the width routes: below team_min_total (serial), the team rings, both sides of route changes, the
+    // full product above the rings.
+    unsigned pattern = 0;
+    for (size_t k : {1200ul, 1536ul, 1537ul, 2304ul, 2305ul, 2863ul, 2864ul, 4097ul, 8192ul, 8193ul, 16385ul, 32768ul,
+                     49153ul, 98304ul, 98305ul, 140000ul}) {
+        middle(k - 1, k / 2, pattern++);
+        middle(k - 1, k / 7 + 1, pattern++);
+    }
+    guard = static_cast<uint8_t *>(mmap(nullptr, guard_room + 4096, PROT_READ | PROT_WRITE,
+                                        MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
+    CHECK(guard != MAP_FAILED && mprotect(guard + guard_room, 4096, PROT_NONE) == 0);
+    for (unsigned w : {2u, 4u, 8u})
+        for (size_t k : {3000ul, 20000ul, 70000ul, 120000ul}) quoted(k - 1, k / 2, w, pattern++);
+    munmap(guard, guard_room + 4096);
+    for (unsigned w : {2u, 4u, 8u})
+        if (teams[w]) sbn4::team_destroy(teams[w]);
+    if (cpus.size() >= 2) CHECK(wide >= 10 && same >= 4);
+    std::printf("mulmid_team_gate: %u runs on teams (%u split, %u the serial plan's bytes), %u quotes, %.2f s\n", runs, wide,
+                same, quotes, gate::seconds() - t0);
+    return gate::finish("mulmid_team_gate");
+}

@@ -1,0 +1,395 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+#include "plan/mulmid.hpp"
+#include "core/pq16.hpp"
+#include "core/u52.hpp"
+#include "core/word.hpp"
+#include "plan/ntt48.hpp"
+#include "team/team.hpp"
+#include <algorithm>
+#include <cstring>
+
+namespace sbn4::plan {
+
+using core::limb;
+
+namespace {
+
+// A route: the tier, for pq16_ring the shape and the ranks its ring runs on, for ntt48_ring the primes.
+struct mid_route {
+    mulmid_tier tier;
+    core::pq16_shape shape;
+    unsigned np;
+    unsigned width;
+};
+
+// The S tier (an >= bn): the basecase band to the bound, u52 above it where it runs (docs/design/mulmid.md §4).
+mulmid_tier small_tier(size_t an, size_t bn, unsigned basecase_bn) noexcept {
+    return bn > basecase_bn && core::mulmid_u52_supported(an, bn) ? mulmid_tier::u52 : mulmid_tier::basecase;
+}
+
+unsigned basecase_bound(const tuning &tu) noexcept {
+    return tu.mulmid.key.count ? tu.mulmid.basecase_bn : mulmid_basecase_bn_default;
+}
+
+// The window error of a tier (docs/proofs/mulmid-error.md).
+void set_error(mulmid_plan &p, mulmid_tier t, size_t bn) noexcept {
+    switch (t) {
+    case mulmid_tier::basecase: p.c_min = bn <= 3 ? 0 : -1, p.c_max = 0; break;
+    case mulmid_tier::u52: p.c_min = -1, p.c_max = 0; break;
+    case mulmid_tier::pq16_ring:
+    case mulmid_tier::ntt48_ring: p.c_min = 0, p.c_max = 1; break;
+    case mulmid_tier::full: p.c_min = p.c_max = 0; break;
+    }
+}
+
+// The route under a rule (an >= bn): the window's transform is about an limbs, so the width rule and the table take
+// k = an + 1 (= len + bn).
+mid_route route_rule(size_t an, size_t bn, const mul_rule &rule) noexcept {
+    const tuning &tu = *rule.tu;
+    const size_t len = an - bn + 1;
+    const uint64_t k = uint64_t(an) + 1;
+    const mid_route small{small_tier(an, bn, basecase_bound(tu)), {}, 0, 1}, full{mulmid_tier::full, {}, 0, 1};
+    if (bn <= 3) return {mulmid_tier::basecase, {}, 0, 1};   // exact, linear in len
+    const unsigned w = team_width_for(k, rule.threads);
+    const mulmid_route *r = mulmid_route_for(tu, w, k);
+    if (!r) return k < 256 ? small : full;
+    if (k < r->first_key || std::min<uint64_t>(len, bn) <= query(r->short_side, std::max<uint64_t>(len, bn))) return small;
+    const mulmid_entry &e = query(r->key, k);
+    switch (mulmid_tune_tier(e.tier)) {
+    case mulmid_tune_tier::small:
+        return small;
+    case mulmid_tune_tier::pq16_ring: {
+        // A checked table's entry has a ring of at least its interval's keys and runs every total to hi
+        // (tuning_check); a total above hi (a short side longer than the Newton shapes') takes the full product.
+        if (uint64_t(an) + bn > e.hi) return full;
+        const core::pq16_shape s = mulmid_shape(e);
+        SBN4_CHECKED_INVARIANT(mulmid_pq16_runs(s, an, bn), "a checked table's ring runs its interval to hi");
+        return {mulmid_tier::pq16_ring, s, 0, w > 1 && core::pq16_team_splits(s, w) ? w : 1u};
+    }
+    case mulmid_tune_tier::ntt48_ring:
+        return {mulmid_tier::ntt48_ring, {}, e.np, 1};
+    case mulmid_tune_tier::full:
+        break;
+    }
+    return full;
+}
+
+// ---- PQ16: the minus ring, then the window ----
+
+uint64_t ring_scratch(core::pq16_shape s, unsigned width, bool lean) noexcept {
+    const size_t sb = core::pq16_cyclic_scratch_bytes(s);
+    if (width < 2 || lean) return sb;
+    const size_t team = core::pq16_cyclic_team_scratch_bytes(s, width);
+    return team > sb ? team : sb;
+}
+
+// The takes of pq16_run in order: the ring, the tables, the scratch.
+uint64_t pq16_frame(core::pq16_shape s, uint64_t sb) noexcept {
+    return take_bytes(core::pq16_ring_limbs(s) * sizeof(limb)) + take_bytes(core::pq16_table_bytes(s), 128) + take_bytes(sb);
+}
+
+void window(limb *r, const limb *R, size_t an, size_t bn) noexcept { std::memcpy(r, R + (bn - 1), (an - bn + 1) * sizeof(limb)); }
+
+void pq16_run(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn, core::pq16_shape s,
+              unsigned width, size_t tb, size_t sb) noexcept {
+    const team_view v = team_part(e.team, 0, width);
+    if (width > 1) team_wake(v);   // parked workers come up while the tables are made
+    frame_scope scope(e.stack);
+    limb *R = e.stack.take<limb>(core::pq16_ring_limbs(s));
+    frame tables(e.stack.take(tb, 128), tb);
+    const auto *t = core::pq16_prepare(tables, s);
+    void *w = e.stack.take(sb, 64);
+    if (width <= 1 || !core::mul_pq16_cyclic_team(R, a, an, b, bn, *t, w, sb, v)) core::mul_pq16_cyclic(R, a, an, b, bn, *t, w, sb);
+    window(r, R, an, bn);
+}
+
+// ---- NTT48: the Flat ring (on the caller), then the window ----
+
+uint64_t ntt48_frame(const ntt48_plan &p) noexcept { return ntt48_frame_takes(p) + take_bytes(ntt48_ring_limbs(p) * sizeof(limb)); }
+
+void ntt48_run(const exec &e, const ntt48_plan &p, limb *r, const limb *a, const limb *b) noexcept {
+    frame_scope scope(e.stack);
+    frame tables(e.stack.take(p.table_bytes, 64), p.table_bytes);
+    const void *h = ntt48_prepare(p, tables);
+    void *work = e.stack.take(p.work_bytes, p.work_alignment < 64 ? 64 : p.work_alignment);
+    limb *R = e.stack.take<limb>(ntt48_ring_limbs(p));   // 64-byte aligned, as the L tier writes
+    ntt48_execute(p, h, R, a, b, work);
+    window(r, R, p.an, p.bn);
+}
+
+// ---- The full product, then the window ----
+
+// The product's own query within what its buffer leaves of the budget (its ladder; the L tier on up to
+// ntt48_max_width ranks).
+status full_query(size_t an, size_t bn, const mul_limits &limits, mulmid_plan &p, const tuning &tu) noexcept {
+    const uint64_t buffer = take_bytes((uint64_t(an) + bn) * sizeof(limb));
+    mul_limits inner = limits;
+    if (limits.memory_bytes) {
+        if (limits.memory_bytes <= buffer) inner.memory_bytes = 1;   // nothing left: the product's smallest need
+        else inner.memory_bytes = limits.memory_bytes - buffer;
+    }
+    mul_plan m;
+    status s = mul_query(an, bn, false, inner, m, tu);
+    if (!s.ok()) {
+        if (s.c == code::insufficient) s.needed += buffer, s.limit = limits.memory_bytes;
+        return s;
+    }
+    if (limits.memory_bytes && buffer + m.frame_bytes > limits.memory_bytes) {   // the product's smallest fit, but not both
+        status r;
+        r.c = code::insufficient;
+        r.about = subject::memory_bytes;
+        r.needed = buffer + m.frame_bytes;
+        r.limit = limits.memory_bytes;
+        return r;
+    }
+    p.product = m;
+    p.frame_bytes = buffer + m.frame_bytes;
+    p.tier = uint8_t(mulmid_tier::full);
+    set_error(p, mulmid_tier::full, bn);
+    return ok_status();
+}
+
+void full_run(const exec &e, const mul_plan &m, limb *r, const limb *a, const limb *b, const tuning &tu) noexcept {
+    frame_scope scope(e.stack);
+    limb *P = e.stack.take<limb>(m.an + m.bn);
+    mul_execute(m, e, P, a, b, tu);
+    window(r, P, m.an, m.bn);
+}
+
+// One ladder step's placement of an S-tier or PQ16 route: true with the plan when its need is within the budget (0:
+// none), else false with the need.
+bool place(size_t bn, const mid_route &rt, const mul_rule &rule, uint64_t budget, mulmid_plan &p, uint64_t &need) noexcept {
+    if (rt.tier == mulmid_tier::basecase || rt.tier == mulmid_tier::u52) {   // the machine stack only
+        p.tier = uint8_t(rt.tier);
+        p.frame_bytes = 0;
+        set_error(p, rt.tier, bn);
+        return true;
+    }
+    const uint64_t sb = ring_scratch(rt.shape, rt.width, rule.lean);
+    need = pq16_frame(rt.shape, sb);
+    if (budget && need > budget) return false;
+    const core::pq16_shape &s = rt.shape;
+    mul_plan &m = p.product;
+    m.nfull = s.nfull;
+    m.branch = s.branch;
+    m.radix = uint8_t(s.radix);
+    m.centered = s.centered;
+    m.recipe = uint8_t(s.recipe);
+    m.bits = uint8_t(s.bits);
+    m.balanced = s.balanced;
+    m.table_bytes = core::pq16_table_bytes(s);
+    m.scratch_bytes = sb;
+    m.width = uint8_t(rt.width);
+    m.threads = uint8_t(rule.threads);
+    m.lean = rule.lean;
+    m.worker_stack_bytes = rt.width > 1 ? mul_worker_stack_bytes : 0;
+    m.frame_bytes = need;
+    p.frame_bytes = need;
+    p.tier = uint8_t(mulmid_tier::pq16_ring);
+    set_error(p, mulmid_tier::pq16_ring, bn);
+    return true;
+}
+
+status ntt48_place(size_t an, size_t bn, unsigned np, const mul_limits &limits, mulmid_plan &p, const tuning &tu,
+                   bool forced) noexcept {
+    ntt48_plan q;
+    const status s = ntt48_query_ring(an, bn, an + 1, np, q);
+    if (!s.ok()) return forced ? s : full_query(an, bn, limits, p, tu);   // no ring of these primes: the product
+    const uint64_t need = ntt48_frame(q);
+    if (limits.memory_bytes && need > limits.memory_bytes) {   // serial at every step of the ladder: one need
+        status r;
+        r.c = code::insufficient;
+        r.about = subject::memory_bytes;
+        r.needed = need;
+        r.limit = limits.memory_bytes;
+        return r;
+    }
+    p.product.ntt = q;
+    p.product.width = p.product.threads = 1;
+    p.product.frame_bytes = need;
+    p.frame_bytes = need;
+    p.tier = uint8_t(mulmid_tier::ntt48_ring);
+    set_error(p, mulmid_tier::ntt48_ring, bn);
+    return ok_status();
+}
+
+// The query for a route chosen per ladder step (route: the rule's, or a forced method's at that step's width).
+template <class Route> status query_by(size_t an, size_t bn, const mul_limits &limits, mulmid_plan &p, const tuning &tu,
+                                       Route &&route, bool forced) noexcept {
+    SBN4_REQUIRE(an >= bn && bn >= 1, "mulmid operands an >= bn >= 1");
+    p = mulmid_plan{};
+    p.product.an = an;
+    p.product.bn = bn;
+    const unsigned cap = limits.threads >= 8 ? 8 : limits.threads < 1 ? 1 : limits.threads;
+    const struct {
+        unsigned threads;
+        bool lean;
+    } steps[3] = {{cap, false}, {cap, true}, {1, false}};
+    uint64_t smallest = UINT64_MAX;
+    for (unsigned i = 0; i < (cap > 1 ? 3u : 1u); ++i) {
+        const mul_rule rule{&tu, steps[i].threads, steps[i].lean};
+        const mid_route rt = route(rule);
+        if (rt.tier == mulmid_tier::full) return full_query(an, bn, limits, p, tu);
+        if (rt.tier == mulmid_tier::ntt48_ring) return ntt48_place(an, bn, rt.np, limits, p, tu, forced);
+        uint64_t need = 0;
+        if (place(bn, rt, rule, limits.memory_bytes, p, need)) return ok_status();
+        smallest = need < smallest ? need : smallest;
+    }
+    status s;
+    s.c = code::insufficient;
+    s.about = subject::memory_bytes;
+    s.needed = smallest;
+    s.limit = limits.memory_bytes;
+    return s;
+}
+
+}  // namespace
+
+bool mulmid_pq16_runs(core::pq16_shape s, size_t an, size_t bn) noexcept {
+    const uint64_t c = core::pq16_ring_limbs(s), t = uint64_t(an) + bn;
+    if (bn > an || c < uint64_t(an) + 1) return false;
+    if (core::pq16_supported(s, an, bn)) return true;   // within the linear envelope (no wrap)
+    // The fold sweep admits every total of the range for the even split, its worst, and (ring, rest); the error falls
+    // with the shorter support, so every split between them runs too (docs/proofs/pq16-envelope.md §7.5).
+    uint64_t lo = 0, hi = 0;
+    return core::pq16_fold_range(s, lo, hi) && t >= lo && t <= hi;
+}
+
+status mulmid_query(size_t an, size_t bn, const mul_limits &limits, mulmid_plan &p, const tuning &tu) noexcept {
+    return query_by(an, bn, limits, p, tu, [&](const mul_rule &rule) { return route_rule(an, bn, rule); }, false);
+}
+
+status mulmid_query_method(size_t an, size_t bn, const mulmid_method &m, const mul_limits &limits, mulmid_plan &p,
+                           const tuning &tu) noexcept {
+    status unsupported;
+    unsupported.c = code::unsupported;
+    unsupported.about = subject::size_limit;
+    switch (m.tier) {
+    case mulmid_tier::u52:
+        if (!core::mulmid_u52_supported(an, bn)) return unsupported;
+        break;
+    case mulmid_tier::pq16_ring:
+        if (!mulmid_pq16_runs(m.shape, an, bn)) return unsupported;
+        break;
+    case mulmid_tier::full:
+        p = mulmid_plan{};
+        return full_query(an, bn, limits, p, tu);
+    default:
+        break;
+    }
+    const uint64_t k = uint64_t(an) + 1;
+    return query_by(an, bn, limits, p, tu, [&](const mul_rule &rule) {
+        const unsigned w = team_width_for(k, rule.threads);
+        return mid_route{m.tier, m.shape, m.np,
+                         m.tier == mulmid_tier::pq16_ring && w > 1 && core::pq16_team_splits(m.shape, w) ? w : 1u};
+    }, true);
+}
+
+void mulmid_execute(const mulmid_plan &p, const exec &e, limb *r, const limb *a, const limb *b, const tuning &tu) noexcept {
+    const mul_plan &m = p.product;
+    SBN4_REQUIRE(m.width <= 1 || (e.team.t && e.team.width >= m.width), "the exec's team holds the plan's width");
+    SBN4_REQUIRE(e.stack.room(1) >= p.frame_bytes, "the frame holds the plan's quote");
+    switch (mulmid_tier(p.tier)) {
+    case mulmid_tier::basecase:
+        core::mulmid_basecase(r, a, m.an, b, m.bn);
+        return;
+    case mulmid_tier::u52:
+        core::mulmid_u52(r, a, m.an, b, m.bn);
+        return;
+    case mulmid_tier::pq16_ring:
+        pq16_run(e, r, a, m.an, b, m.bn, plan_shape(m), m.width, m.table_bytes, m.scratch_bytes);
+        return;
+    case mulmid_tier::ntt48_ring:
+        ntt48_run(e, m.ntt, r, a, b);
+        return;
+    case mulmid_tier::full:
+        full_run(e, m, r, a, b, tu);
+        return;
+    }
+}
+
+status mulmid_fresh(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn, const tuning &tu) noexcept {
+    SBN4_REQUIRE(an >= bn && bn >= 1, "mulmid operands an >= bn >= 1");
+    const uint64_t room = e.stack.room(1);
+    const unsigned threads = e.team.t ? e.team.width : 1;
+    // mulmid_query's first step, run where it fits: the same route and quote, no plan value.
+    const mul_rule rule{&tu, threads >= 8 ? 8 : threads, false};
+    const mid_route rt = route_rule(an, bn, rule);
+    switch (rt.tier) {
+    case mulmid_tier::basecase:
+        core::mulmid_basecase(r, a, an, b, bn);
+        return ok_status();
+    case mulmid_tier::u52:
+        core::mulmid_u52(r, a, an, b, bn);
+        return ok_status();
+    case mulmid_tier::pq16_ring: {
+        const uint64_t sb = ring_scratch(rt.shape, rt.width, false);
+        if (pq16_frame(rt.shape, sb) > room) break;
+        pq16_run(e, r, a, an, b, bn, rt.shape, rt.width, core::pq16_table_bytes(rt.shape), sb);
+        return ok_status();
+    }
+    default:
+        break;
+    }
+    // The L tier, the full product and the ladder's later steps.
+    mulmid_plan p;
+    const status s = mulmid_query(an, bn, mul_limits{room ? room : 1, threads}, p, tu);
+    if (!s.ok()) return s;
+    mulmid_execute(p, e, r, a, b, tu);
+    return ok_status();
+}
+
+mulmid_info mulmid_describe(const mulmid_plan &p) noexcept {
+    mulmid_info d{};
+    d.c_min = p.c_min;
+    d.c_max = p.c_max;
+    const mul_plan &m = p.product;
+    d.product.width = 1;
+    switch (mulmid_tier(p.tier)) {
+    case mulmid_tier::basecase:
+        d.algorithm = mulmid_algorithm::basecase;
+        d.product.algorithm = mul_algorithm::basecase;
+        break;
+    case mulmid_tier::u52:
+        d.algorithm = mulmid_algorithm::u52;
+        d.product.algorithm = mul_algorithm::u52;
+        break;
+    case mulmid_tier::pq16_ring:
+        d.algorithm = mulmid_algorithm::pq16_ring;
+        d.product.algorithm = mul_algorithm::pq16_fold;
+        d.product.width = m.width > 1 ? m.width : 1;
+        d.product.radix = m.radix;
+        d.product.codec = uint8_t(m.recipe + (m.balanced ? 8 : 0));
+        d.product.bits = m.bits;
+        d.product.transform = m.nfull;
+        d.product.ring = core::pq16_ring_limbs(plan_shape(m));
+        break;
+    case mulmid_tier::ntt48_ring:
+        d.algorithm = mulmid_algorithm::ntt48_ring;
+        d.product.algorithm = mul_algorithm::ntt48_fold;
+        d.product.np = m.ntt.np;
+        d.product.bits = m.ntt.trunk_bits;
+        d.product.columns = 1;
+        d.product.transform = 8u << m.ntt.row_log;
+        d.product.ring = ntt48_ring_limbs(m.ntt);
+        break;
+    case mulmid_tier::full:
+        d.algorithm = mulmid_algorithm::full;
+        d.product = mul_describe(m);
+        break;
+    }
+    return d;
+}
+
+const char *mulmid_algorithm_name(mulmid_algorithm a) noexcept {
+    switch (a) {
+    case mulmid_algorithm::basecase: return "basecase";
+    case mulmid_algorithm::u52: return "u52";
+    case mulmid_algorithm::pq16_ring: return "PQ16 ring";
+    case mulmid_algorithm::ntt48_ring: return "NTT48 ring";
+    case mulmid_algorithm::full: return "full";
+    }
+    return "?";
+}
+
+}  // namespace sbn4::plan

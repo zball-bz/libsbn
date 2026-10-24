@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// The middle product (docs/design/mulmid.md; owner 2026-10-25): for an >= bn >= 1, r[0 .. an-bn+1) =
+// floor(a*b / B^(bn-1)) + c mod B^(an-bn+1), the window error c within the plan's [c_min, c_max], always within
+// [-1, 1] (docs/proofs/mulmid-error.md). The route as the product's (contract 05): the S tier (the basecase band, u52)
+// by the measured bound in the tuning, above it the measured tables of plan/tuning.hpp (mulmid_route) by an + 1: a
+// PQ16 shape's minus ring, the NTT48 Flat ring, or the full product. The query quotes the value-stack bytes, the team
+// width and the workers' stack exactly (contract 02); execution takes every temporary from the exec's frame, rewound
+// before it returns, and never fails. Callers use api/mulmid.hpp.
+#pragma once
+#include "plan/mul.hpp"
+
+namespace sbn4::plan {
+
+enum class mulmid_tier : uint8_t { basecase = 0, u52 = 1, pq16_ring = 2, ntt48_ring = 3, full = 4 };
+
+// The S tier's bound without a tuning table (a blob without mulmid routes): the basecase band up to this short side,
+// u52 above where it runs.
+inline constexpr unsigned mulmid_basecase_bn_default = 8;
+
+// The plan value (contract 05: typed, fixed size, every byte defined). product: pq16_ring the ring's shape, tables,
+// scratch and team width (as mul_plan holds a fold's ring); ntt48_ring product.ntt the ring's plan; full the product's
+// own plan (mul_query: its tier, width and quote; the L tier on up to ntt48_max_width ranks); an, bn as queried.
+struct mulmid_plan {
+    mul_plan product;
+    uint64_t frame_bytes;          // value-stack bytes execution takes: an exact upper bound, alignment included
+    uint8_t tier;                  // mulmid_tier
+    int8_t c_min, c_max;           // the window error of this plan's tier
+    uint8_t reserved[5];
+};
+static_assert(sizeof(mulmid_plan) <= 256 && std::is_trivially_copyable_v<mulmid_plan> &&
+              std::has_unique_object_representations_v<mulmid_plan>);
+
+// The query (contracts 02, 05): pure, no allocation, no hidden state. a x b, an >= bn >= 1. The budget ladder: the
+// team's scratch, the serial scratch on the team, the caller alone (a full product: its own ladder within what the
+// window's buffer leaves). ok with the first step within limits.memory_bytes; else insufficient (subject::memory_bytes,
+// needed = the smallest step); the full product fails as mul_query does.
+status mulmid_query(size_t an, size_t bn, const mul_limits &, mulmid_plan &, const tuning &tu = default_tuning()) noexcept;
+
+// r[0 .. an-bn+1) by the plan: a and b as queried, r overlapping neither. e.stack has plan.frame_bytes of room
+// (rewound before return); e.team has at least plan.product.threads ranks when the plan's width is above 1, their
+// workers' stacks plan.product.worker_stack_bytes; tu is the query's. No failure.
+void mulmid_execute(const mulmid_plan &, const exec &e, core::limb *r, const core::limb *a, const core::limb *b,
+                    const tuning &tu = default_tuning()) noexcept;
+
+// The one-call path (api/mulmid.hpp): the decision mulmid_query makes with the frame's room and the team's width as
+// the limits, then its execution; the S tier and a ring that fits the room run without a plan value. Fails only as
+// the query does; r is then untouched.
+status mulmid_fresh(const exec &e, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
+                    const tuning &tu = default_tuning()) noexcept;
+
+// One method, forced (offline: gates, the tuner, the bench driver; contract 05): the tier, for pq16_ring the shape (its
+// ring at least an + 1 limbs, an + bn within its fold range), for ntt48_ring the primes, at most `limits.threads` ranks.
+// unsupported when the method cannot run the shape; then as mulmid_query.
+struct mulmid_method {
+    mulmid_tier tier;
+    core::pq16_shape shape;
+    unsigned np;
+};
+status mulmid_query_method(size_t an, size_t bn, const mulmid_method &, const mul_limits &, mulmid_plan &,
+                           const tuning &tu = default_tuning()) noexcept;
+
+// True if the shape's minus ring runs the middle product of an x bn (a ring of at least an + 1 limbs, every total to
+// an + bn within the measured envelope: tune_pq16_covers below the ring, the fold range above).
+bool mulmid_pq16_runs(core::pq16_shape, size_t an, size_t bn) noexcept;
+
+// What a plan runs (contract 05's explanation; bh's per-point facts). full: product names the product's algorithm.
+enum class mulmid_algorithm : uint8_t { basecase, u52, pq16_ring, ntt48_ring, full };
+struct mulmid_info {
+    mulmid_algorithm algorithm;
+    int8_t c_min, c_max;   // the window error
+    uint8_t reserved[5];
+    mul_info product;      // pq16_ring and ntt48_ring: the ring's transform (ring = its limbs); full: the product's plan
+};
+mulmid_info mulmid_describe(const mulmid_plan &) noexcept;
+const char *mulmid_algorithm_name(mulmid_algorithm) noexcept;   // "basecase", "u52", "PQ16 ring", "NTT48 ring", "full"
+
+}  // namespace sbn4::plan

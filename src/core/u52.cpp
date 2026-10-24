@@ -20,8 +20,11 @@ using scratch = ::sbn4::frame;
 #include "core/u52/interp.hpp"
 #include "core/u52/mul.hpp"
 #include "core/u52/cvt.hpp"
+#include "core/u52/mulmid.hpp"
+#include "core/u52/mulmid_kara.hpp"
 #undef SCRATCH
 #undef SALLOC
+static_assert(MULMID_KARA_THRESHOLD == sbn4::core::mulmid_u52_kara_threshold, "the middle product's scratch formula");
 
 namespace sbn4::core {
 
@@ -98,6 +101,60 @@ void mul_u52(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noexce
     const size_t va = u52_vec_count((an * 16 + 12) / 13) + 1, vb = u52_vec_count((bn * 16 + 12) / 13) + 1;
     auto *ax = space.take<sb_vec>(va), *bx = space.take<sb_vec>(vb), *px = space.take<sb_vec>(va + vb);
     multiply_buffers(r, a, an, b, bn, ax, bx, px, va, vb, space);
+}
+
+// v3 src/instances/x86v4ifma/u52.cpp middle_impl<4> with its operands named for v4 (a the long side), then the window.
+void mulmid_u52(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noexcept {
+    SBN4_REQUIRE(mulmid_u52_supported(an, bn), "mulmid_u52 range");
+    constexpr size_t G = mulmid_u52_guards;
+    const size_t bytes = mulmid_u52_scratch_bytes(an, bn);
+    frame f(__builtin_alloca_with_align(bytes, 512), bytes);   // 64-byte aligned, on the stack
+    const size_t na = u52_digits(bn), nb = u52_digits(an), rn = nb - na + 1;
+    auto *A = f.take<uint64_t>(na + 24), *B = f.take<uint64_t>(nb + 64), *R = f.take<uint64_t>(rn + G + 24);
+    // Fixed planned counts, leading zero digits included; front pads make the masked bases valid. B's front pad is
+    // 16 digits: the row stream reads from 8 below the guard-shifted long side.
+    std::memset(A, 0, 64);
+    std::memset(B, 0, 128);
+    A += 8;
+    B += 16;
+    const size_t ca = (u52_from_u64(reinterpret_cast<sb_pvec>(A), b, bn) + 7) & ~size_t(7);
+    const size_t cb = (u52_from_u64(reinterpret_cast<sb_pvec>(B), a, an) + 7) & ~size_t(7);
+    std::memset(A + ca, 0, (na + 16 - ca) * 8);
+    std::memset(B + cb, 0, (nb + 48 - cb) * 8);
+    // The guard diagonals na-1-G .. are the band of the long side shifted up by G digits through its zero front pad.
+    std::memset(R + G + rn + 1, 0, 23 * 8);
+    if (na > 1024 && rn + G <= 64) {
+        // Restrict rows, not the band: a block A[j .. j+m) pairs with B'[na-j-m .. nb+G-j) (B' = B - G); 512 rows
+        // bound each raw signed coefficient below 2^63; canonical accumulation between blocks.
+        const size_t count = rn + G;
+        auto *part = f.take<uint64_t>(count + 16);
+        std::memset(R, 0, (count + 2) * 8);
+        for (size_t at = 0; at < na;) {
+            const size_t m = std::min(size_t(512), na - at);
+            std::memset(part, 0, (count + 16) * 8);
+            mulmid_basecase(part, A + at, B - G + na - at - m, int64_t(m), int64_t(m + count - 1));
+            __int128 carry = 0;
+            for (size_t j = 0; j < count + 2; ++j) {
+                carry += __int128(int64_t(part[j])) + R[j];
+                R[j] = uint64_t(carry) & ((uint64_t(1) << 52) - 1);
+                carry >>= 52;
+            }
+            SBN4_INVARIANT(!carry, "a thin middle strip carries nothing out");
+            at += m;
+        }
+    } else {
+        mulmid_dc(R, A, B - G, int64_t(na), int64_t(nb + G), &f);
+    }
+    // The band V (its digit 0 at bit 52 (na-1-G) of the product) as words, then the window: bits [64 (bn-1), 64 an)
+    // of the product are bits [s, s + 64 len) of V, s = 64 (bn-1) - 52 (na-1-G) >= 145 (52 na < 64 bn + 52).
+    const size_t W = (52 * (rn + G + 2) + 63) / 64, len = an - bn + 1;
+    auto *V = f.take<uint64_t>(W);
+    u64_from_u52_canonneg(V, reinterpret_cast<sb_cpvec>(R), W);
+    const size_t s = 64 * (bn - 1) - 52 * (na - 1 - G), w0 = s / 64;
+    const unsigned sh = unsigned(s % 64);
+    if (!sh) std::memcpy(r, V + w0, len * 8);
+    else
+        for (size_t j = 0; j < len; ++j) r[j] = (V[w0 + j] >> sh) | (V[w0 + j + 1] << (64 - sh));
 }
 
 }  // namespace sbn4::core

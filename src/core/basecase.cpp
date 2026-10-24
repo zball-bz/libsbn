@@ -134,6 +134,23 @@ void mul_basecase(limb *r, const limb *a, size_t an, const limb *b, size_t bn) n
     if (bn) r[an] = sbn4_addmul_1(r, a, n, b[0]);
 }
 
+void mulmid_basecase(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noexcept {
+    SBN4_REQUIRE(an >= bn && bn >= 1, "mulmid_basecase an >= bn >= 1");
+    // The pairs a_i b_j with s <= i + j < an, s = lo - g, lo = bn - 1 (the window's bottom), g = min(2, lo) guard
+    // limbs: row j lies at positions [k0, len + g) of the extended range (the guards, then r), k0 = max(0, j - s),
+    // from a[i0], i0 = max(0, s - j); its part in r is len limbs for every j. Carries past the top are dropped
+    // (mod B^len); the guards only pass theirs up, so the pairs below s are all that is missing: less than
+    // bn (B - 1) < B^2 in units of B^s, at most 1 in the window.
+    const size_t lo = bn - 1, len = an - lo, g = lo < 2 ? lo : 2, s = lo - g;
+    limb guard[2] = {0, 0};
+    for (size_t j = 0; j < bn; ++j) {
+        const size_t k0 = j > s ? j - s : 0, i0 = j > s ? 0 : s - j, ng = k0 < g ? g - k0 : 0;
+        const limb carry = ng ? addmul_1(guard + k0, a + i0, ng, b[j]) : 0;
+        if (j == 0) mul_1(r, a + i0 + ng, len, b[j], carry);
+        else addmul_1(r, a + i0 + ng, len, b[j], carry);
+    }
+}
+
 void sqr_basecase(limb *r, const limb *a, size_t n) noexcept {
     SBN4_REQUIRE(n >= 1, "sqr_basecase length >= 1");
     if (n <= 8) {
