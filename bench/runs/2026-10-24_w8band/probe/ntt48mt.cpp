@@ -23,7 +23,7 @@
 
 extern "C" {
 uint64_t sbn4_ntt48_trace[64][8];
-int sbn4_ntt48_knob[16];   // from NK0..NK15 (instance.hpp: 0 tile grain, 1 fused items per rank, 2 skew us + 1)
+int sbn4_ntt48_knob[24];   // from NK0..NK23 (instance.hpp: 0 tile grain, 1 fused items per rank, 2 skew us + 1)
 }
 using sbn4::core::limb;
 
@@ -76,7 +76,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "sqr")) square = true;
         if (!strcmp(argv[i], "flat")) flat = true;
     }
-    for (int k = 0; k < 16; ++k) {
+    for (int k = 0; k < 24; ++k) {
         char name[8];
         snprintf(name, sizeof name, "NK%d", k);
         if (const char *v = getenv(name)) sbn4_ntt48_knob[k] = atoi(v);

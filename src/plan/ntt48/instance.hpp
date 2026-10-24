@@ -28,14 +28,15 @@ constexpr size_t huge_alignment = size_t(2) << 20;
 #ifdef SBN4_NTT48_TEAM_TRACE
 }  // namespace
 extern "C" uint64_t sbn4_ntt48_trace[64][8];
-extern "C" int sbn4_ntt48_knob[16];   // probe overrides when nonzero: 0 tile grain, 1 fused items per rank, 2 start
+extern "C" int sbn4_ntt48_knob[24];   // probe overrides when nonzero: 0 tile grain, 1 fused items per rank, 2 start
                                      // skew us + 1, 3 the rows' log length of team plans, 4 T, 5 ranks
                                      // in the rows and tile phases, 6 rows' plane stores to a dummy, 7 the fused
                                      // output into a cache-resident window, 8 cached plane stores (rows,
                                      // tile), 9 cached output stores, 10 cached rows' stores, 11 NT rows'
                                      // stores, 12 a Flat team's emit imbalance limit (percent), 13 its
                                      // smallest emit chunk (trunks), 14 a team plan's towers on the caller,
-                                     // 15 phases skipped (Flat: the emit; Bailey 1: fused, 2: tile and fused)
+                                     // 15 phases skipped (Flat: the emit; Bailey 1: fused, 2: tile and fused),
+                                     // 16 the emit's CRT compose skipped (emit.hpp; timing only)
 namespace {
 #define NTT48_STAMP(w, k) (sbn4_ntt48_trace[w][k] = __rdtsc())
 #define NTT48_STAMP_ADD(w, k, v) (sbn4_ntt48_trace[w][k] += (v))

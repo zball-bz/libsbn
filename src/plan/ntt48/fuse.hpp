@@ -27,7 +27,7 @@
  * NOTES §14. */
 #include <string.h>
 #ifdef SBN4_NTT48_TEAM_TRACE
-extern "C" int sbn4_ntt48_knob[16];   /* probe overrides (instance.hpp) */
+extern "C" int sbn4_ntt48_knob[24];   /* probe overrides (instance.hpp) */
 #endif
 namespace sbn4::ntt48::SBN4_P48_NS {
 

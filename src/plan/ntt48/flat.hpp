@@ -215,20 +215,28 @@ inline void flat_pad_frequency(V *x,const Plan &g){for(size_t v=g.lbv;v<g.lbw;++
 // IPC < 1): four 48-byte slots then leave as three whole streamed lines. A/B (bench/runs/2026-10-22_ntt48): planes of
 // 13-16 MB and up 0.95-0.97, 11 MB and below +0.5 %. In place (y aliasing the plane) four slots end before y[v + 4].
 inline constexpr size_t flat_stream_plane_bytes=size_t(12)<<20;
+// Smaller planes stay cached for the emit: the same three whole lines per four slots with ordinary stores (2026-10-24,
+// bench/runs/2026-10-24_kernels: the per-slot masked 48-byte stores were 17 % of flat_product_fn's cycles).
+template<bool Stream>
+inline size_t flat_store_lines(uint8_t *out,const V *y,size_t n,const Pk52 &pack,const PrimeV &pv){
+    const V i0=_mm512_setr_epi64(0,1,2,3,4,5,8,9),i1=_mm512_setr_epi64(2,3,4,5,8,9,10,11),
+            i2=_mm512_setr_epi64(4,5,8,9,10,11,12,13);
+    size_t v=0;
+    for(;v+4<=n;v+=4){
+        V s[4];for(unsigned j=0;j<4;++j)s[j]=_mm512_permutexvar_epi8(pack.s48,shp(sh2(y[v+j],pv.p2),pv.p));
+        auto *d=reinterpret_cast<__m512i *>(out+v*48);
+        const V l0=_mm512_permutex2var_epi64(s[0],i0,s[1]),l1=_mm512_permutex2var_epi64(s[1],i1,s[2]),
+                l2=_mm512_permutex2var_epi64(s[2],i2,s[3]);
+        if constexpr(Stream){_mm512_stream_si512(d,l0);_mm512_stream_si512(d+1,l1);_mm512_stream_si512(d+2,l2);}
+        else {_mm512_store_si512(d,l0);_mm512_store_si512(d+1,l1);_mm512_store_si512(d+2,l2);}
+    }
+    if constexpr(Stream)_mm_sfence();
+    return v;
+}
 inline void flat_store_plane(uint8_t *out,const V *y,size_t n,const Pk52 &pack,const PrimeV &pv){
     size_t v=0;
-    if constexpr(SLOT==48)if(!(uintptr_t(out)&63) && size_t(NP)*n*SLOT>=flat_stream_plane_bytes){
-        const V i0=_mm512_setr_epi64(0,1,2,3,4,5,8,9),i1=_mm512_setr_epi64(2,3,4,5,8,9,10,11),
-                i2=_mm512_setr_epi64(4,5,8,9,10,11,12,13);
-        for(;v+4<=n;v+=4){
-            V s[4];for(unsigned j=0;j<4;++j)s[j]=_mm512_permutexvar_epi8(pack.s48,shp(sh2(y[v+j],pv.p2),pv.p));
-            auto *d=reinterpret_cast<__m512i *>(out+v*48);
-            _mm512_stream_si512(d,_mm512_permutex2var_epi64(s[0],i0,s[1]));
-            _mm512_stream_si512(d+1,_mm512_permutex2var_epi64(s[1],i1,s[2]));
-            _mm512_stream_si512(d+2,_mm512_permutex2var_epi64(s[2],i2,s[3]));
-        }
-        _mm_sfence();
-    }
+    if constexpr(SLOT==48)if(!(uintptr_t(out)&63))
+        v=size_t(NP)*n*SLOT>=flat_stream_plane_bytes?flat_store_lines<true>(out,y,n,pack,pv):flat_store_lines<false>(out,y,n,pack,pv);
     for(;v<n;++v)st52(out+v*SLOT,y[v],pack,pv);
 }
 inline void flat_prepare_fn(void *arg,uint64_t lo,uint64_t hi,int w,frame *space){
