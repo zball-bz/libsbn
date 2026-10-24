@@ -61,6 +61,11 @@ status ntt48_query_candidate(size_t an, size_t bn, bool square, unsigned np, boo
 status ntt48_query_fold(size_t an, size_t bn, bool square, unsigned np, ntt48_plan &) noexcept;
 inline size_t ntt48_ring_limbs(const ntt48_plan &p) noexcept { return (size_t(1) << p.row_log) * p.trunk_bits / 8; }
 
+// The first total from which a call with `threads` (>= 2) takes the L tier where the PQ16 width tables still route
+// PQ16 (they were tuned before NTT48 ran on a team; measured per thread class, gen/ntt48_team_rule.hpp). UINT64_MAX:
+// never (and for threads < 2).
+uint64_t ntt48_team_handover(unsigned threads, bool square) noexcept;
+
 // Builds the plan's tables in `tables` (plan.table_bytes bytes); returns their handle. A plan of width > 1 builds
 // its computed root towers on the first plan.width ranks of `team` (called by its leader), else on the caller.
 const void *ntt48_prepare(const ntt48_plan &, frame &tables, team_view team = {}) noexcept;

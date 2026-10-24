@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The routed product on a team (plan::mul with an exec holding a team view): for sizes across the PQ16 linear and
-// fold routes (folds with the longest low parts, whose mullo runs PQ16 products itself), balanced, unbalanced and
+// fold routes (folds with the longest low parts, whose mullo runs PQ16 products itself; from the NTT48 team handover
+// on, gen/ntt48_team_rule.hpp, the L tier on the team), balanced, unbalanced and
 // squares, on teams of 2 and 4 of the gate's CPUs (and none), the product is byte-identical to the serial one, the
 // word after it untouched and the value stack rewound; then the same with the workers parked between calls. The
 // query with a thread limit (contracts 02, 05): the width it reports bounds the ranks the call ran on, a frame of

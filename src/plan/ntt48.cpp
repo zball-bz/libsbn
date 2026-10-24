@@ -162,6 +162,14 @@ status ntt48_query_fold(size_t an, size_t bn, bool square, unsigned np, ntt48_pl
     return s;
 }
 
+uint64_t ntt48_team_handover(unsigned threads, bool square) noexcept {
+    if (threads < 2) return UINT64_MAX;
+    unsigned c = 0;
+    while (c + 1 < gen::ntt48_team_classes && threads >= gen::ntt48_team_class_threads[c + 1]) ++c;
+    const uint64_t t = gen::ntt48_team_handover[c][square ? 1 : 0];
+    return t < gen::ntt48_team_rule_first_total ? gen::ntt48_team_rule_first_total : t;
+}
+
 const void *ntt48_prepare(const ntt48_plan &p, frame &tables, team_view team) noexcept {
     return of(p.np).prepare(p, tables, team);
 }

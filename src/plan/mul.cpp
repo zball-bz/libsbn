@@ -259,7 +259,12 @@ status mul_query(size_t an, size_t bn, bool square, const mul_limits &limits, mu
     uint64_t smallest = UINT64_MAX;
     for (unsigned i = 0; i < (cap > 1 ? 3u : 1u); ++i) {
         const mul_rule rule{&tu, steps[i].threads, steps[i].lean};
-        const mul_route rt = route_rule(an, bn, square, rule);
+        mul_route rt = route_rule(an, bn, square, rule);
+        // A team call: the L tier on the team from the measured handover, where the PQ16 width tables (tuned before
+        // NTT48 ran on a team) still route PQ16 (2026-10-24, bench/runs/2026-10-24_w8band).
+        if (i == 0 && cap > 1 && (rt.tier == mul_tier::pq16 || rt.tier == mul_tier::pq16_fold) &&
+            uint64_t(an) + bn >= ntt48_team_handover(limits.threads, square))
+            rt.tier = mul_tier::ntt48;
         if (rt.tier == mul_tier::ntt48) {   // the tier's own ladder; a Bailey plan takes up to ntt48_max_width ranks
             const unsigned threads = limits.threads > ntt48_max_width ? ntt48_max_width : limits.threads < 1 ? 1 : limits.threads;
             const status s = ntt48_quote(an, bn, square, limits.memory_bytes, p.ntt, threads);
