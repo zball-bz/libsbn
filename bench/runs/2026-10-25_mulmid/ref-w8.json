@@ -1,5 +1,5 @@
 {
- "name": "mulmid-v4-ref-v4-1025c-w8",
+ "name": "mulmid-v4-ref-v4-1025d-w8",
  "operations": [
   "mulmid"
  ],
@@ -7,9 +7,9 @@
  "impls": {
   "v4.mulmid": {
    "lib": "libsbn",
-   "ver": "v4-1025c",
-   "code": "1b40d0ba94a6c061",
-   "desc": "libsbn v4 middle product (branch mulmid 98fe5885): sbn4::mulmid (api/mulmid.hpp), the window of a (2n-1) x n product within +-1 at its bottom: basecase band, u52 (v3 guarded middle, Karatsuba), PQ16 minus rings, NTT48 Flat rings (on teams too), the full product; routes measured by tune_mulmid (tables 2026-10-25o, widths 2/4/8/16); one persistent team per process; algorithm per point in facts",
+   "ver": "v4-1025d",
+   "code": "a9d92252ced7a3d6",
+   "desc": "libsbn v4 middle product (branch mulmid 30d1fa07): sbn4::mulmid (api/mulmid.hpp), the window of a (2n-1) x n product within +-1 at its bottom: basecase band, u52 (v3 guarded middle, Karatsuba), PQ16 minus rings, NTT48 Flat rings (on teams too), the full product; routes measured by tune_mulmid (tables 2026-10-25o, widths 2/4/8/16); one persistent team per process; algorithm per point in facts",
    "arena": false,
    "min": 512,
    "max": 4194304,
@@ -50,9 +50,9 @@
   },
   "v4.mulmid.full": {
    "lib": "libsbn/diag",
-   "ver": "v4-1025c.full",
-   "code": "1b40d0ba94a6c061",
-   "desc": "libsbn v4 (branch mulmid 98fe5885): sbn4::mul of the middle product's operands, (2n-1) x n, the whole product (the yardstick the middle product saves against; diagnostic)",
+   "ver": "v4-1025d.full",
+   "code": "a9d92252ced7a3d6",
+   "desc": "libsbn v4 (branch mulmid 30d1fa07): sbn4::mul of the middle product's operands, (2n-1) x n, the whole product (the yardstick the middle product saves against; diagnostic)",
    "arena": false,
    "min": 512,
    "max": 4194304,
@@ -115,7 +115,7 @@
  "harness": "perfrun-v2",
  "seed": 20261025,
  "budget_s": 3600,
- "method_key": "mulmid-v4-ref-v4-1025c-w8",
+ "method_key": "mulmid-v4-ref-v4-1025d-w8",
  "method_budget_s": 3600,
  "tags": [
   "v4-reference",

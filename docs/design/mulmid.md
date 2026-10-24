@@ -1,6 +1,6 @@
 # 中间积 mulmid
 
-状态：设计稿 v1（2026-10-25）。主人："I think next should be mulmid, then we port fp; after all we build int div/sqrt/... upon fp div/sqrt/..."。定义问到主人时，主人选了"带误差界的中间积"（不选精确的模 B^L − 1 环积，也不两样都做）。
+状态：v1 已实现并测量（2026-10-25，分支 mulmid；结果 `bench/runs/2026-10-25_mulmid/README.md`）。主人："I think next should be mulmid, then we port fp; after all we build int div/sqrt/... upon fp div/sqrt/..."。定义问到主人时，主人选了"带误差界的中间积"（不选精确的模 B^L − 1 环积，也不两样都做）。
 
 ## 1. 用途
 
