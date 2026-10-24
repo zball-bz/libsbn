@@ -118,9 +118,10 @@ status mul_routed(const exec &e, core::limb *r, const core::limb *a, size_t an, 
 // The L tier alone (NTT48: query within the frame's room and the team's width, prepare, execute); the tuner times it.
 // Fold-back on the L tier (2026-10-23, offline candidate): P from the NTT48 ring just below the total
 // (ntt48_query_fold, np primes, full length) and the low k = an + bn - c limbs (mullo), folded in place (fold_bnm1).
-// Scratch from e.stack; r of an + bn limbs, disjoint from a and b; square when b == a.
+// Scratch from e.stack; r of an + bn limbs, disjoint from a and b; square when b == a. width > 1: the ring, the mullo
+// (its rule at that width) and the fold on the first `width` ranks of e.team (2026-10-24).
 status mul_ntt48_fold(const exec &e, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
-                      bool square, unsigned np) noexcept;
+                      bool square, unsigned np, unsigned width = 1) noexcept;
 status mul_ntt48(const exec &e, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
                  bool square) noexcept;
 

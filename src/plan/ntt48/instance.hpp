@@ -34,7 +34,8 @@ extern "C" int sbn4_ntt48_knob[16];   // probe overrides when nonzero: 0 tile gr
                                      // output into a cache-resident window, 8 cached plane stores (rows,
                                      // tile), 9 cached output stores, 10 cached rows' stores, 11 NT rows'
                                      // stores, 12 a Flat team's emit imbalance limit (percent), 13 its
-                                     // smallest emit chunk (trunks), 14 a team plan's towers on the caller
+                                     // smallest emit chunk (trunks), 14 a team plan's towers on the caller,
+                                     // 15 phases skipped (Flat: the emit; Bailey 1: fused, 2: tile and fused)
 namespace {
 #define NTT48_STAMP(w, k) (sbn4_ntt48_trace[w][k] = __rdtsc())
 #define NTT48_STAMP_ADD(w, k, v) (sbn4_ntt48_trace[w][k] += (v))
@@ -465,9 +466,10 @@ bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, in
             if (transpose <= g.outcap * 8) p.borrow_output = 1;
         }
     }
-    // A team runs streamed fused Bailey plans (row strips, fused row ranges) and linear Flat plans (whole primes per
-    // rank, then the emit chunks: the small-size candidate, owner 2026-10-24 "Both"); rings run on the caller.
-    p.width = width > 1 && (p.flat ? !p.ring : p.streamed && p.fused) ? uint8_t(std::min(width, plan::ntt48_max_width)) : 1;
+    // A team runs streamed fused Bailey plans (row strips, fused row ranges) and Flat plans (whole primes per rank,
+    // then the emit chunks: the small-size candidate, owner 2026-10-24 "Both"), rings too (fold-back on a team: the
+    // shorter transform just past a Flat length doubling, owner 2026-10-24 "Both").
+    p.width = width > 1 && (p.flat || (p.streamed && p.fused)) ? uint8_t(std::min(width, plan::ntt48_max_width)) : 1;
     const layout l = work_layout(p, g);
     p.work_bytes = l.total;
     p.work_alignment = l.alignment;
@@ -602,10 +604,17 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
             s.product = fn;
             s.e = &e;
             s.tasks = uint64_t(emit_tasks(map, g, e.nch, 0));
+#ifdef SBN4_NTT48_TEAM_TRACE
+            if (sbn4_ntt48_knob[15]) {   // the primes alone (counter probes; the product is not formed)
+                team_run(s.view, flat_team_rank, &(s.tasks = 0, s));
+                return;
+            }
+#endif
             NTT48_STAMP(63, 1);
             team_run(s.view, flat_team_rank, &s);
             NTT48_STAMP(63, 2);
             emit_join(e);
+            if (g.ring_rn) fold_cyc(r, g.ring_rn, tail, g.nl - g.outcap);   // the ring's carry out of 2^(64c), wrapped
             NTT48_STAMP(63, 3);
             return;
         }
@@ -697,6 +706,14 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         if (sbn4_ntt48_knob[9]) f.nts = 0;   // cached output stores
 #endif
         s.f = &f;
+#ifdef SBN4_NTT48_TEAM_TRACE
+        if (sbn4_ntt48_knob[15]) {   // 1: rows and tile, 2: rows alone (counter probes; the product is not formed)
+            f.W = 0;
+            if (sbn4_ntt48_knob[15] >= 2) s.nbi = 0;
+            team_run(s.view, team_rank, &s);
+            return;
+        }
+#endif
         NTT48_STAMP(63, 1);
         team_run(s.view, team_rank, &s);
         NTT48_STAMP(63, 2);
