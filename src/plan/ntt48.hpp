@@ -57,12 +57,8 @@ status ntt48_query_candidate(size_t an, size_t bn, bool square, unsigned np, boo
 
 // Fold-back (2026-10-23): the Flat ring of np primes just below the total, c = M2 * T / 8 limbs for the largest
 // power-of-two M2 with c < an + bn, an, bn <= c and k = an + bn - c below the longer operand (fold_bnm1's condition):
-// P mod (2^(64c) - 1) at full length. Unsupported when no ring fits. ntt48_ring_limbs(p) is c. On `width` > 1 team
-// ranks (whole primes per rank; the caller runs the mullo and the fold on the team as well).
-status ntt48_query_fold(size_t an, size_t bn, bool square, unsigned np, ntt48_plan &, unsigned width = 1) noexcept;
-// The team rule's fold-back at this total for a call with `threads` (>= 2): true with the ring's prime count and
-// width where the measured winner is a Flat ring on the team (ntt48_query gives its linear Flat instead).
-bool ntt48_team_fold(uint64_t total, unsigned threads, unsigned &np, unsigned &width) noexcept;
+// P mod (2^(64c) - 1) at full length. Unsupported when no ring fits. ntt48_ring_limbs(p) is c.
+status ntt48_query_fold(size_t an, size_t bn, bool square, unsigned np, ntt48_plan &) noexcept;
 inline size_t ntt48_ring_limbs(const ntt48_plan &p) noexcept { return (size_t(1) << p.row_log) * p.trunk_bits / 8; }
 
 // The first total from which a call with `threads` (>= 2) takes the L tier where the PQ16 width tables still route

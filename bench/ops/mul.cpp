@@ -177,11 +177,10 @@ struct Product : Case {
     };
     candidate candidates[16]{};
     unsigned candidate_count = 0;
-    // Fold-back candidates (v4.ntt48.fold.np<k>[.w<W>]): the NTT48 ring below the total + mullo, on the region's value
-    // stack; .w<W>: the ring, mullo and fold on W ranks of the process team.
+    // Fold-back candidates (v4.ntt48.fold.np<k>): the NTT48 ring below the total + mullo, on the region's value stack.
     struct fold_candidate {
         Product *self;
-        unsigned np, width;
+        unsigned np;
     };
     fold_candidate folds[16]{};
     unsigned fold_count = 0;
@@ -498,13 +497,8 @@ struct Product : Case {
         sbn4::plan::ntt48_execute(p, h, v.out.words(), v.a.words(), square ? nullptr : v.b.words(), ntt_work, team);
     }
     void fold_call(const fold_candidate &f, ProductValue &v) {
-        sbn4::team *tm = nullptr;
-        if (f.width > 1) {
-            tm = process_team();
-            if (!tm || sbn4::team_width(tm) < f.width) fail("fold team not prepared for requested width",f.width,sbn4::team_width(tm));
-        }
-        sbn4::plan::mul_ntt48_fold(sbn4::exec{reg.stack(), sbn4::team_view{tm, 0, tm ? f.width : 1u}}, v.out.words(),
-                                   v.a.words(), an, square ? v.a.words() : v.b.words(), bn, square, f.np, f.width);
+        sbn4::plan::mul_ntt48_fold(reg.exec(), v.out.words(), v.a.words(), an, square ? v.a.words() : v.b.words(), bn,
+                                   square, f.np);
     }
     static void fold_batch(void *p, size_t calls) {
         auto &f = *static_cast<fold_candidate *>(p);
@@ -692,21 +686,14 @@ struct Product : Case {
                 }
             } else if (sel.name.rfind("v4.ntt48.fold.np", 0) == 0) {
                 const unsigned np = unsigned(std::atoi(sel.name.c_str() + 16));
-                const size_t wat = sel.name.find(".w", 16);
-                unsigned width = 1;
-                const bool width_syntax = wat == std::string::npos || decimal_unsigned(sel.name.substr(wat + 2), width);
                 if (fold_count == sizeof folds / sizeof folds[0]) fail("too many fold candidates in one request");
                 auto &f = folds[fold_count++];
                 f.self = this;
                 f.np = np;
-                f.width = width;
                 j.batch = fold_batch;
                 j.context = &f;
                 sbn4::plan::ntt48_plan p;
-                if (!width_syntax || width < 1 || width > r.workers) {
-                    a.status = "unsupported";
-                    a.reason = "fold team width within request capacity";
-                } else if (!sbn4::plan::ntt48_query_fold(an, bn, square, np, p, width).ok()) {
+                if (!sbn4::plan::ntt48_query_fold(an, bn, square, np, p).ok()) {
                     a.status = "unsupported";
                     a.reason = "no fold ring below the total";
                 } else {

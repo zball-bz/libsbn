@@ -4,8 +4,7 @@
 
 Input: bench/rules/ntt48-team-candidates-*.json (the newest; bench/runs/2026-10-24_ntt48mt/extract.py writes it):
 fresh-call ns per team width and balanced size x on the 1/16-octave grid, measured on bh: Bailey np5..10 on W ranks
-(names npK), Flat by whole primes on W ranks (npKf), the Flat ring below the total on W ranks with the mullo and the
-fold on the team too (npKr: the full product) and the serial L tier on the team's first CPU (width 1, serial). Rule, per thread class c (2, 4, 8,
+(names npK), Flat by whole primes on W ranks (npKf) and the serial L tier on the team's first CPU (width 1, serial). Rule, per thread class c (2, 4, 8,
 16, 32: a caller with c <= threads < next class): at each measured total t = 2x the fastest candidate of width <= c
 wins (a narrower team, or the serial tier, where it is faster) and holds until the next measured point; equal
 consecutive winners merge into runs. Outside the measured totals the query keeps its one-thread rule and ranking.
@@ -52,14 +51,13 @@ def render(path):
                 for name, ns in pts[str(x)].items():
                     if name == 'pq16':
                         continue
-                    ring = name.endswith('r')
-                    flat = name.endswith('f') or ring
-                    np_ = 0 if name == 'serial' else int(name[2:].rstrip('fr'))
+                    flat = name.endswith('f')
+                    np_ = 0 if name == 'serial' else int(name[2:].rstrip('f'))
                     if best is None or ns < best[0]:
-                        best = (ns, np_, w, flat, ring)
+                        best = (ns, np_, w, flat)
             if best is None:
                 continue
-            key = (best[1], best[2], int(best[3]), int(best[4])) if best[2] > 1 else (0, 1, 0, 0)
+            key = (best[1], best[2], int(best[3])) if best[2] > 1 else (0, 1, 0)
             if runs and runs[-1][1:] == key:
                 continue
             runs.append((2 * x,) + key)
@@ -89,8 +87,8 @@ def render(path):
              f'// bh run {data["bh_run"]}; library {data["library_code"]}.',
              '// Per thread class (a caller with at least class_threads[c] and fewer than the next class\'s threads), the',
              '// fastest measured candidate per total length: Bailey (or Flat by whole primes when flat) with np primes on',
-             '// the first `width` ranks (ring: the Flat ring below the total, folded back), or the one-thread rule (width 1,',
-             '// np 0). Each run starts at its total and holds until the next.',
+             '// the first `width` ranks, or the one-thread rule (width 1, np 0). Each run starts at its total and holds',
+             '// until the next.',
              '#pragma once',
              '#include <cstdint>',
              '',
@@ -99,7 +97,7 @@ def render(path):
              'struct ntt48_team_run {',
              '    uint64_t first_total;',
              '    uint8_t np, width;',
-             '    bool flat, ring;',
+             '    bool flat;',
              '};',
              f'inline constexpr unsigned ntt48_team_classes = {len(CLASSES)};',
              'inline constexpr unsigned ntt48_team_class_threads[ntt48_team_classes] = {' +
@@ -115,8 +113,8 @@ def render(path):
     lines.append('inline constexpr ntt48_team_run ntt48_team_rule[] = {')
     for c, runs in zip(CLASSES, tables):
         lines.append(f'    // threads >= {c}')
-        for t, np_, w, flat, ring in runs:
-            lines.append(f'    {{{t}, {np_}, {w}, {"true" if flat else "false"}, {"true" if ring else "false"}}},')
+        for t, np_, w, flat in runs:
+            lines.append(f'    {{{t}, {np_}, {w}, {"true" if flat else "false"}}},')
     lines += ['};',
               '// Per class, for products and squares: the first total from which plan::mul_query hands a PQ16 route to',
               '// the L tier (UINT64_MAX: never).',

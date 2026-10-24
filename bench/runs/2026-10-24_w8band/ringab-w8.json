@@ -1,0 +1,110 @@
+{
+ "name": "mul-v4-w8band-v4-1024r-ringab-w8",
+ "operations": [
+  "mul"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-port/build/native/bench/perf_mul_v4",
+ "impls": {
+  "v4.ntt48.fold.np8.w8": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1024r.np8.ring.ab",
+   "code": "3581927e85cb74af",
+   "arena": false,
+   "min": 96785,
+   "max": 202141,
+   "desc": "diagnostic team-rule candidate: NTT48 fold-back on the process team: the Flat ring of 8 primes just below the total on W ranks, the mullo of the excess and the fold on the team; fresh call (plan mul_ntt48_fold, branch ntt48-port ac118ab3)",
+   "model": [
+    [
+     16384,
+     0.00015959999999999998
+    ],
+    [
+     32768,
+     0.00036480000000000003
+    ],
+    [
+     131072,
+     0.0012083999999999999
+    ],
+    [
+     524288,
+     0.00342
+    ],
+    [
+     1048576,
+     0.007067999999999999
+    ]
+   ]
+  },
+  "v4.ntt48.np8.flat.w8": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1024r.np8.flat.ab",
+   "code": "3581927e85cb74af",
+   "arena": false,
+   "min": 96785,
+   "max": 202141,
+   "desc": "diagnostic team-rule candidate: NTT48 Flat forced to 8 primes on the process team (whole primes per rank, then the emit chunks); fresh call = query + team_wake + prepare + execute (branch ntt48-port d64b5cdc)",
+   "model": [
+    [
+     16384,
+     0.00013299999999999998
+    ],
+    [
+     32768,
+     0.000304
+    ],
+    [
+     131072,
+     0.0010069999999999999
+    ],
+    [
+     524288,
+     0.00285
+    ],
+    [
+     2097152,
+     0.011779999999999999
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh-w8",
+   "protocol": "fresh_operation",
+   "workers": 8,
+   "cpuset": "w8",
+   "impls": [
+    "v4.ntt48.fold.np8.w8",
+    "v4.ntt48.np8.flat.w8"
+   ]
+  }
+ ],
+ "driver_cpus_env": true,
+ "grid": {
+  "min": 96785,
+  "max": 202141,
+  "octave_steps": 16,
+  "points": [
+   96785,
+   101070,
+   105545,
+   185364,
+   193571,
+   202141
+  ]
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261017,
+ "budget_s": 3600,
+ "method_key": "mul-v4-w8band-ringab-w8",
+ "method_budget_s": 3600,
+ "tags": [
+  "ntt48-mt",
+  "rule-candidates",
+  "w8band"
+ ],
+ "oracle": "residue",
+ "point_procs": 3
+}

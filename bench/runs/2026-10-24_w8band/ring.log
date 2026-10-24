@@ -1,0 +1,25 @@
+=== ring-w8
+run d8bda3f7-90c9-4a5b-a47c-ff8419d0f19c: W8 on cpu 12,13,14,15,8,9,10,11; files /home/dev/.local/share/bh/runs/d8bda3f7-90c9-4a5b-a47c-ff8419d0f19c
+p0 query: 4 skip records
+p0 final: 4 skip records, 0 points not timed; 7 process files queued for the upload after the last run
+run d8bda3f7-90c9-4a5b-a47c-ff8419d0f19c done in 106.1 s; view http://dev-nucboxevox2:8711/#run=d8bda3f7-90c9-4a5b-a47c-ff8419d0f19c
+bh: 7 process files of 1 run(s) uploaded
+=== ring-w16
+run d3f9f61c-5ca9-4d8a-ba4b-1c73df9d7d93: W16 on cpu 12,13,14,15,8,9,10,11,0,1,2,3,4,5,6,7; files /home/dev/.local/share/bh/runs/d3f9f61c-5ca9-4d8a-ba4b-1c73df9d7d93
+p0 query: 4 skip records
+p0 final: 4 skip records, 0 points not timed; 7 process files queued for the upload after the last run
+run d3f9f61c-5ca9-4d8a-ba4b-1c73df9d7d93 done in 107.5 s; view http://dev-nucboxevox2:8711/#run=d3f9f61c-5ca9-4d8a-ba4b-1c73df9d7d93
+bh: 7 process files of 1 run(s) uploaded
+=== ring-w4
+run cf267485-af44-45c4-915c-e80d599d4666: W4 on cpu 12,13,14,15; files /home/dev/.local/share/bh/runs/cf267485-af44-45c4-915c-e80d599d4666
+p0 query: 4 skip records
+p0 final: 4 skip records, 0 points not timed; 7 process files queued for the upload after the last run
+run cf267485-af44-45c4-915c-e80d599d4666 done in 112.0 s; view http://dev-nucboxevox2:8711/#run=cf267485-af44-45c4-915c-e80d599d4666
+bh: 7 process files of 1 run(s) uploaded
+=== ring-w2
+run d895d489-d038-4fa0-9d9f-8f1c5b6ede95: W2 on cpu 12,13; files /home/dev/.local/share/bh/runs/d895d489-d038-4fa0-9d9f-8f1c5b6ede95
+p0 query: 4 skip records
+p0 final: 4 skip records, 0 points not timed; 7 process files queued for the upload after the last run
+run d895d489-d038-4fa0-9d9f-8f1c5b6ede95 done in 111.7 s; view http://dev-nucboxevox2:8711/#run=d895d489-d038-4fa0-9d9f-8f1c5b6ede95
+bh: 7 process files of 1 run(s) uploaded
+done

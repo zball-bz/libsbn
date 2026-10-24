@@ -1,0 +1,8 @@
+# started on Sat Oct 24 14:52:38 2026
+
+98320551,,cycles,144526747,84.00,,
+413414217,,instructions,143041506,83.00,,
+3201869,,l2_fill_rsp_src.local_ccx,143201389,83.00,,
+38167,,l2_fill_rsp_src.dram_io_near,143218655,83.00,,
+2398604,,l2_fill_rsp_src.all,143504079,83.00,,
+17806,,ls_any_fills_from_sys.dram_io_all,143295679,83.00,,

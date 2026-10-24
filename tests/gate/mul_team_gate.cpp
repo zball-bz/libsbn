@@ -84,32 +84,6 @@ void product(size_t an, size_t bn, bool square, unsigned pattern) {
     }
 }
 
-// The NTT48 fold-back on a team of w (plan::mul_ntt48_fold with np primes on w ranks: the ring, the mullo of the
-// excess and, from fold_team_low, the fold on the team) gives the serial product, the word after it untouched and the
-// value stack rewound.
-unsigned folds_on_team;
-void fold_on_team(size_t an, size_t bn, bool square, unsigned np, unsigned pattern) {
-    if (square) bn = an;
-    std::vector<limb> a(an), b(square ? 0 : bn), want(an + bn), got(an + bn + 1);
-    fill(a.data(), an, pattern);
-    if (!square) fill(b.data(), bn, pattern + 1);
-    const limb *bp = square ? a.data() : b.data();
-    sbn4::frame &f = reg.stack();
-    const size_t used = f.used();
-    CHECK(sbn4::plan::mul(reg.exec(), want.data(), a.data(), an, bp, bn).ok());
-    for (unsigned w = 2; w <= 4; w *= 2) {
-        if (!teams[w]) continue;
-        got[an + bn] = 0x1234;
-        const uint64_t regions = sbn4::team_regions(teams[w]);
-        CHECK(sbn4::plan::mul_ntt48_fold(on(w, f), got.data(), a.data(), an, bp, bn, square, np, w).ok());
-        CHECK(sbn4::team_regions(teams[w]) != regions);
-        CHECK_MSG(!std::memcmp(got.data(), want.data(), (an + bn) * sizeof(limb)), "fold np %u w %u %zu x %zu", np, w, an, bn);
-        CHECK(got[an + bn] == 0x1234);
-        CHECK(f.used() == used);
-        ++folds_on_team;
-    }
-}
-
 // The quote on a team of w: the execution in exactly the quoted frame (guard page after it) gives the serial product;
 // one byte less takes the next step of the ladder (the serial scratch on the team, then the caller alone).
 void quoted(size_t an, size_t bn, bool square, unsigned w, unsigned pattern) {
@@ -251,12 +225,6 @@ int main() {
         product(n, n / 3 + 17, false, pattern++);
         product(n + n / 5, n - n / 5, false, pattern++);
     }
-    for (unsigned np : {5u, 8u}) {   // excess k below and above fold_team_low (np 8: ring 188416 limbs)
-        fold_on_team(95000, 95000, false, np, pattern++);
-        fold_on_team(100000, 100000, false, np, pattern++);
-        fold_on_team(100000, 100000, true, np, pattern++);
-        fold_on_team(110000, 90001, false, np, pattern++);
-    }
     for (size_t n : {4871ul, 19484ul, 71468ul}) {   // the workers parked before each call
         usleep(2000);
         product(n, n, false, pattern++);
@@ -292,7 +260,6 @@ int main() {
         if (t) sbn4::team_destroy(t);
     // Every fold here and most linear shapes have a split (wide-codec CT); PFA and narrow codecs run serially.
     CHECK(on_team[2] + on_team[4] > checked / 2);
-    CHECK(!teams[2] || folds_on_team > 0);
     CHECK(folds_checked >= 12);   // 4 kinds x 3 lengths, on a team of 2 at least
     CHECK(wider > quotes / 2 && leaner > 0);
     CHECK(part_failures.load() == 0);

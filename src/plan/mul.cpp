@@ -57,21 +57,12 @@ constexpr uint64_t ntt48_work_pad = (uint64_t(2) << 20) - 1;
 // The frame bytes ntt48_run takes for a plan: tables, work, and the copy of an output that is not 64-byte aligned
 // (the L tier writes aligned; a query does not see r, so the quote holds it).
 // A fold-back plan (p.ring): the mullo of the excess runs first and rewinds, then the ring; the larger of the two.
-// On a team (p.width > 1) the mullo runs under the rule of that width.
-mul_need ntt48_fold_mullo_need(const ntt48_plan &p) noexcept {
-    const size_t k = p.an + p.bn - ntt48_ring_limbs(p);
-    return mullo_need(p.an, p.bn, k, p.square, mul_rule{&default_tuning(), p.width > 1 ? p.width : 1u, false});
-}
 uint64_t ntt48_frame(const ntt48_plan &p) noexcept {
     const uint64_t ring = take_bytes(p.table_bytes) + take_bytes(p.work_bytes, p.work_alignment < 64 ? 64 : p.work_alignment) +
                           take_bytes((p.ring ? ntt48_ring_limbs(p) : p.an + p.bn) * sizeof(limb));
     if (!p.ring) return ring;
-    return std::max(ring, ntt48_fold_mullo_need(p).frame);
-}
-// The stack each team worker needs: the plan's passes, a ring's mullo products too.
-uint64_t ntt48_worker_stack(const ntt48_plan &p) noexcept {
-    if (p.width < 2) return 0;
-    return p.ring ? std::max<uint64_t>(p.stack_bytes, ntt48_fold_mullo_need(p).stack) : p.stack_bytes;
+    const size_t k = p.an + p.bn - ntt48_ring_limbs(p);
+    return std::max(ring, mullo_need(p.an, p.bn, k, p.square, mul_rule{&default_tuning(), 1, false}).frame);
 }
 
 // Fold-back (2026-10-23): the prime count of the measured fold table at this total, 0 for none.
@@ -89,12 +80,10 @@ unsigned ntt48_fold_np(uint64_t total) noexcept {
 // The L tier's query within a frame budget (0: none) and a team width: its own ladder gets the budget less the
 // paddings and the copy.
 status ntt48_quote(size_t an, size_t bn, bool square, uint64_t budget, ntt48_plan &p, unsigned threads = 1) noexcept {
-    // The fold tables first (one thread: the measured fold table; a team: the team rule's ring entries; the ring is
-    // Flat): its ring when one fits the operands and the budget, else the linear plans.
-    const uint64_t total = an + (square ? an : bn);
-    unsigned np = 0, width = 1;
-    if (threads > 1 ? ntt48_team_fold(total, threads, np, width) : (np = ntt48_fold_np(total)) != 0)
-        if (ntt48_query_fold(an, bn, square, np, p, width).ok() && (!budget || ntt48_frame(p) <= budget)) return ok_status();
+    // The fold table first (measured on one thread; its ring is Flat): its ring when one fits the operands and the
+    // budget, else the linear plans.
+    if (const unsigned np = threads > 1 ? 0 : ntt48_fold_np(an + (square ? an : bn)))
+        if (ntt48_query_fold(an, bn, square, np, p).ok() && (!budget || ntt48_frame(p) <= budget)) return ok_status();
     const uint64_t extra = 63 + ntt48_work_pad + take_bytes((uint64_t(an) + bn) * sizeof(limb));
     ntt48_limits limits;
     limits.threads = threads;
@@ -107,25 +96,21 @@ status ntt48_quote(size_t an, size_t bn, bool square, uint64_t budget, ntt48_pla
     return s;
 }
 
-// A fold-back plan: the mullo of the excess k into r[c ..), the ring product into r[0 .. c), fold_bnm1 in place. A
-// plan of width > 1: the mullo under that width's rule, the ring and (from fold_team_low) the fold on the team.
+// A fold-back plan: the mullo of the excess k into r[c ..), the ring product into r[0 .. c), fold_bnm1 in place.
 void ntt48_fold_run(const exec &e, const ntt48_plan &p, limb *r, const limb *a, const limb *b) noexcept {
     const size_t c = ntt48_ring_limbs(p), k = p.an + p.bn - c;
-    const unsigned w = p.width > 1 && e.team.t ? p.width : 1;
-    if (w > 1) team_wake(team_part(e.team, 0, w));
-    mullo(e, r + c, a, p.an, p.square ? a : b, p.bn, k, p.square, mul_rule{&default_tuning(), w, false});
+    mullo(e, r + c, a, p.an, p.square ? a : b, p.bn, k, p.square, mul_rule{&default_tuning(), 1, false});
     {
         frame_scope scope(e.stack);
         frame tables(e.stack.take(p.table_bytes, 64), p.table_bytes);
-        const void *h = ntt48_prepare(p, tables, e.team);
+        const void *h = ntt48_prepare(p, tables);
         void *work = e.stack.take(p.work_bytes, p.work_alignment < 64 ? 64 : p.work_alignment);
         limb *out = r;
         if (uintptr_t(r) & 63) out = e.stack.take<limb>(c);
-        ntt48_execute(p, h, out, a, p.square ? nullptr : b, work, e.team);
+        ntt48_execute(p, h, out, a, p.square ? nullptr : b, work);
         if (out != r) std::memcpy(r, out, c * sizeof(limb));
     }
-    if (w > 1 && k >= fold_team_low) fold_bnm1_team(r, c, k, team_part(e.team, 0, w < 8 ? w : 8));
-    else fold_bnm1(r, r, c, r + c, k);
+    fold_bnm1(r, r, c, r + c, k);
 }
 
 void ntt48_run(const exec &e, const ntt48_plan &p, limb *r, const limb *a, const limb *b) noexcept {
@@ -287,7 +272,7 @@ status mul_query(size_t an, size_t bn, bool square, const mul_limits &limits, mu
             p.tier = uint8_t(mul_tier::ntt48);
             p.frame_bytes = ntt48_frame(p.ntt);
             p.width = p.threads = p.ntt.width > 1 ? p.ntt.width : 1;
-            p.worker_stack_bytes = ntt48_worker_stack(p.ntt);   // the workers run the passes execute runs (a ring's mullo too)
+            p.worker_stack_bytes = p.ntt.width > 1 ? p.ntt.stack_bytes : 0;   // the workers run the passes execute runs
             return ok_status();
         }
         const mul_need n = routed_need(an, bn, square, rt, rule);
@@ -364,9 +349,9 @@ status mul_routed(const exec &e, limb *r, const limb *a, size_t an, const limb *
 }
 
 status mul_ntt48_fold(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn, bool square,
-                      unsigned np, unsigned width) noexcept {
+                      unsigned np) noexcept {
     ntt48_plan p;
-    const status s = ntt48_query_fold(an, bn, square, np, p, width);
+    const status s = ntt48_query_fold(an, bn, square, np, p);
     if (!s.ok()) return s;
     ntt48_fold_run(e, p, r, a, b);
     return ok_status();

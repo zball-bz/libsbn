@@ -196,5 +196,71 @@
    }
   ],
   "total_s": 3600.0
+ },
+ "mul-v4-w8band-ring-w16-v4-1024r": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-w8band-v4-1024r-ring-w16",
+    "spent_s": 107.53,
+    "t": 1792814414.5393932
+   }
+  ],
+  "total_s": 3600.0
+ },
+ "mul-v4-w8band-ring-w2-v4-1024r": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-w8band-v4-1024r-ring-w2",
+    "spent_s": 111.75,
+    "t": 1792814635.1902833
+   }
+  ],
+  "total_s": 3600.0
+ },
+ "mul-v4-w8band-ring-w4-v4-1024r": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-w8band-v4-1024r-ring-w4",
+    "spent_s": 112.05,
+    "t": 1792814522.626086
+   }
+  ],
+  "total_s": 3600.0
+ },
+ "mul-v4-w8band-ring-w8-v4-1024r": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-w8band-v4-1024r-ring-w8",
+    "spent_s": 106.09,
+    "t": 1792814307.963878
+   }
+  ],
+  "total_s": 3600.0
+ },
+ "mul-v4-w8band-ringab-w4": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-w8band-v4-1024r-ringab-w4",
+    "spent_s": 3.24,
+    "t": 1792814814.0796087
+   }
+  ],
+  "total_s": 3600.0
+ },
+ "mul-v4-w8band-ringab-w8": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-w8band-v4-1024r-ringab-w8",
+    "spent_s": 3.19,
+    "t": 1792814810.502758
+   }
+  ],
+  "total_s": 3600.0
  }
 }
