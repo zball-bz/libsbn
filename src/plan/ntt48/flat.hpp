@@ -36,6 +36,7 @@ struct FlatConstants {Dec a{},b{};};
 struct FlatCtx {
     const Plan *pl=nullptr;const Primes *primes=nullptr;const FlatConstants *constants=nullptr;
     const uint64_t *a[2]{},*b[2]{};size_t an[2]{},bn[2]{};
+    size_t lead_b=0,total_b=0;      // v4, the middle product: b[0] decoded as b[0] * B^lead_b over total_b limbs
     const V *cached[2][NP]{};
     bool packed_cache[2]{},packed_output=false;
     uint8_t *output[NP]{};
@@ -54,10 +55,14 @@ inline size_t flat_input_vectors(size_t limbs,int T){return ((limbs*64+T-1)/T+7)
 // with every constant in a register: dec1q loops over d.npc and reloads its permutes, masks and multipliers per
 // vector (112 instructions per vector at T = 128, IPC 4, 15 % of a 2^20-limb Flat product). Same arithmetic, so the
 // residues are bit-identical. Returns the vectors decoded, a prefix.
+// v4: vectors [lo, hi) of src * B^lead (hi 0: the prefix whose windows lie inside the operand), to dst[nv - 1 - v]
+// lane-reversed when reversed (the middle product's long operand).
 template<int NPC,int W>
-inline size_t flat_decode_wide(V *dst,const uint64_t *src,size_t limbs,const Dec &d,size_t nv,unsigned q){
+inline size_t flat_decode_wide(V *dst,const uint64_t *src,size_t limbs,const Dec &d,size_t nv,unsigned q,size_t lead=0,
+                               bool reversed=false,size_t lo=0,size_t hi=0){
     const size_t step=d.TB8/64,reads=8*W;
-    const size_t main=limbs>=reads?std::min(nv,(limbs-reads)/step+1):0;
+    const size_t main=hi?hi:limbs>=reads?std::min(nv,(limbs-reads)/step+1):0;
+    const V reverse=_mm512_setr_epi64(7,6,5,4,3,2,1,0);
     V ia[NPC],ib[NPC],ic[NPC],cw[NPC];__mmask64 ma[NPC],mb[NPC],mc[NPC];
     for(int k=0;k<NPC;++k){ia[k]=d.pa_idx[k];ib[k]=d.pb_idx[k];ma[k]=d.pa_msk[k];mb[k]=d.pb_msk[k];cw[k]=d.vCw[k][q];
 #if CR_NP>8
@@ -67,8 +72,8 @@ inline size_t flat_decode_wide(V *dst,const uint64_t *src,size_t limbs,const Dec
 #endif
     }
     const V J=d.vJ[q],P=d.vP[q],M=vset(M52);const bool lazy=d.lazy;
-    for(size_t v=0;v<main;++v){
-        const uint64_t *in=src+v*step;
+    for(size_t v=lo;v<main;++v){
+        const uint64_t *in=src+v*step-lead;
         const V L0=_mm512_loadu_si512(in),L1=_mm512_loadu_si512(in+8);
         const V L2=W>2?_mm512_loadu_si512(in+16):L0,L3=W>3?_mm512_loadu_si512(in+24):L0;
         V lo=_mm512_setzero_si512(),hi=lo;
@@ -78,31 +83,45 @@ inline size_t flat_decode_wide(V *dst,const uint64_t *src,size_t limbs,const Dec
             if constexpr(W>3)pc=_mm512_or_si512(pc,_mm512_maskz_permutex2var_epi8(mc[k],L2,ic[k],L3));
             lo=_mm512_madd52lo_epu64(lo,pc,cw[k]);hi=_mm512_madd52hi_epu64(hi,pc,cw[k]);
         }
-        const V r=redc(lo,hi,J,P,M);
-        dst[v]=lazy?r:shp(r,P);
+        const V r=redc(lo,hi,J,P,M),x=lazy?r:shp(r,P);
+        if(reversed)dst[nv-1-v]=_mm512_permutexvar_epi64(reverse,x);else dst[v]=x;
     }
     return main;
 }
-inline size_t flat_decode_wide(V *dst,const uint64_t *src,size_t limbs,const Dec &d,size_t nv,unsigned q){
+inline size_t flat_decode_wide(V *dst,const uint64_t *src,size_t limbs,const Dec &d,size_t nv,unsigned q,size_t lead=0,
+                               bool reversed=false,size_t lo=0,size_t hi=0){
     const int w=d.TB8>8*192?4:d.TB8>8*128?3:2;
     switch(d.npc*8+w){
-    case 2*8+2:return flat_decode_wide<2,2>(dst,src,limbs,d,nv,q);
-    case 3*8+2:return flat_decode_wide<3,2>(dst,src,limbs,d,nv,q);
-    case 3*8+3:return flat_decode_wide<3,3>(dst,src,limbs,d,nv,q);
-    case 4*8+3:return flat_decode_wide<4,3>(dst,src,limbs,d,nv,q);
+    case 2*8+2:return flat_decode_wide<2,2>(dst,src,limbs,d,nv,q,lead,reversed,lo,hi);
+    case 3*8+2:return flat_decode_wide<3,2>(dst,src,limbs,d,nv,q,lead,reversed,lo,hi);
+    case 3*8+3:return flat_decode_wide<3,3>(dst,src,limbs,d,nv,q,lead,reversed,lo,hi);
+    case 4*8+3:return flat_decode_wide<4,3>(dst,src,limbs,d,nv,q,lead,reversed,lo,hi);
 #if CR_NP>8
-    case 5*8+4:return flat_decode_wide<5,4>(dst,src,limbs,d,nv,q);
+    case 5*8+4:return flat_decode_wide<5,4>(dst,src,limbs,d,nv,q,lead,reversed,lo,hi);
 #endif
     default:return 0;
     }
 }
-inline void flat_decode(V *dst,const uint64_t *src,size_t limbs,const Dec &d,const Plan &g,unsigned q,bool reversed=false){
-    const size_t reads=g.T>192?32:g.T>128?24:16,nv=flat_input_vectors(limbs,g.T);
+// v4: lead zero limbs below src and total limbs in all (0: lead + limbs) for the middle product's long operand
+// (instance.hpp query_middle): the operand src * B^lead, decoded over total limbs, those past lead + limbs zero.
+inline void flat_decode(V *dst,const uint64_t *src,size_t limbs,const Dec &d,const Plan &g,unsigned q,bool reversed=false,
+                        size_t lead=0,size_t total=0){
+    if(!total)total=lead+limbs;
+    const size_t reads=g.T>192?32:g.T>128?24:16,nv=flat_input_vectors(total,g.T);
     const V reverse=_mm512_setr_epi64(7,6,5,4,3,2,1,0);
-    const size_t first=d.t8 && !reversed?flat_decode_wide(dst,src,limbs,d,nv,q):0;
-    for(size_t v=first;v<nv;++v){const size_t sv=reversed?nv-1-v:v,offset=(sv*g.T)/8;alignas(64) uint64_t padded[40];const uint64_t *in;
-        if(offset+reads<=limbs)in=src+offset;
-        else {memset(padded,0,sizeof padded);if(offset<limbs)memcpy(padded,src+offset,(limbs-offset)*8);in=padded;}
+    // The wide codec on the source vectors whose windows lie inside the operand: [wlo, whi) (a prefix without a lead)
+    size_t wlo=0,whi=0;
+    if(d.t8){
+        const size_t step=d.TB8/64,wreads=8*size_t(d.TB8>8*192?4:d.TB8>8*128?3:2);
+        wlo=(lead+step-1)/step;
+        whi=limbs+lead>=wreads?std::min(nv,(limbs+lead-wreads)/step+1):0;
+        if(whi<=wlo || !flat_decode_wide(dst,src,limbs,d,nv,q,lead,reversed,wlo,whi))wlo=whi=0;   // 0: no wide form
+    }
+    for(size_t v=0;v<nv;++v){const size_t sv=reversed?nv-1-v:v;if(sv>=wlo && sv<whi)continue;
+        const size_t offset=(sv*g.T)/8;alignas(64) uint64_t padded[40];const uint64_t *in;
+        if(offset>=lead && offset-lead+reads<=limbs)in=src+(offset-lead);
+        else {memset(padded,0,sizeof padded);
+            for(size_t k=0;k<reads;++k)if(offset+k>=lead && offset+k-lead<limbs)padded[k]=src[offset+k-lead];in=padded;}
         const V value=dec1q(d,in,q,int((sv*g.T%8)/4));dst[v]=reversed?_mm512_permutexvar_epi64(reverse,value):value;
     }
     const size_t e=g.M2/8;
@@ -338,9 +357,10 @@ void flat_product_fn(void *arg,uint64_t lo,uint64_t hi,int w,frame *space){
         if constexpr(Kind==1){if(cached0){for(size_t v=g.lbw;v<g.M2;++v)y[v]=_mm512_setzero_si512();}}
         else {
             if(Kind==0 && c.decoded){const size_t nv=flat_input_vectors(c.bn[0],g.T);flat_unpack(y,c.output[q],c.bslot,nv,flat_zero_end(g,nv));}
-            else flat_decode(y,c.b[0],c.bn[0],c.constants->b,g,q,Kind==2);
+            else flat_decode(y,c.b[0],c.bn[0],c.constants->b,g,q,Kind==2,c.lead_b,c.total_b);
             FLAT_STAMP(4);
-            if constexpr(Kind==2){if(g.mrow_unnorm)full<false,true,1>((uint64_t *)y,g.M2,0,p,pv,nullptr);else itft<1,1,1>(y,g.M2,0,g.lbv,p,pv,nullptr);if(c.counts)++c.counts[w].row_mid;}
+            // v4: the zero-tail transpose (y is zero from lbv on: decode's zero fill past its Zv vectors)
+            if constexpr(Kind==2){if(g.mrow_unnorm)full<false,true,1>((uint64_t *)y,g.M2,0,p,pv,nullptr);else itft<1,1,1,true>(y,g.M2,0,g.lbv,p,pv,nullptr);if(c.counts)++c.counts[w].row_mid;}
             else {flat_forward(y,g,flat_input_vectors(c.bn[0],g.T),p,pv);if(c.counts)++c.counts[w].row_forward;}
             flat_pad_frequency(y,g);
         }
@@ -369,16 +389,18 @@ void flat_product_fn(void *arg,uint64_t lo,uint64_t hi,int w,frame *space){
         }
         if(c.counts)c.counts[w].leaf_products+=(g.lbw/8)*(Kind==3?2:1);
         FLAT_STAMP(6);
-        if constexpr(Kind==2){for(size_t v=g.lbv;v<g.M2;++v)y[v]=_mm512_setzero_si512();tft<1,1>(y,g.M2,0,g.lbv,p,pv,nullptr);if(c.counts)++c.counts[w].row_transpose_forward;}
+        // v4: the middle product's emit reads the window's Zw vectors only (EmitCtx::vlim): the transposed forward's
+        // other outputs are left out (tft_r's lin) and not stored.
+        if constexpr(Kind==2){for(size_t v=g.lbv;v<g.M2;++v)y[v]=_mm512_setzero_si512();tft<1,1>(y,g.M2,0,g.lbv,p,pv,nullptr,g.Zw);if(c.counts)++c.counts[w].row_transpose_forward;}
         else {flat_inverse(y,g,p,pv);if(c.counts)++c.counts[w].row_inverse;}
-        for(size_t v=g.lbv;v<g.lbw;++v)y[v]=_mm512_setzero_si512();
+        if constexpr(Kind!=2)for(size_t v=g.lbv;v<g.lbw;++v)y[v]=_mm512_setzero_si512();
         FLAT_STAMP(7);
         // Forward compaction is safe when y aliases output: each 48-byte
         // store ends before the next unread 64-byte coefficient vector.
-        flat_store_plane(c.output[q],y,g.lbw,pack,pv);
+        flat_store_plane(c.output[q],y,Kind==2?g.Zw:g.lbw,pack,pv);
         FLAT_STAMP(8);
 #ifdef CR_FLAT_PROFILE
-        if constexpr(Kind==0)if(c.phase&&!cached0)for(unsigned k=0;k<8;++k)c.phase[q][k]=stamp[k+1]-stamp[k];
+        if(c.phase&&!cached0)for(unsigned k=0;k<8;++k)c.phase[q][k]=stamp[k+1]-stamp[k];
 #endif
     }
 }

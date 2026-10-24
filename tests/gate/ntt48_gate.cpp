@@ -116,6 +116,28 @@ bool product(size_t an, size_t bn, bool square, unsigned pattern, size_t *stack 
     return ok;
 }
 
+// The middle recipe's execute stack on a guarded stack (its windows: mulmid_gate), in tables and work of exactly its
+// quote.
+size_t middle_stack(size_t n, unsigned np) {
+    sbn4::plan::ntt48_plan p;
+    CHECK(sbn4::plan::ntt48_query_middle(2 * n - 1, n, np, p).ok() && p.middle);
+    std::vector<limb> a(2 * n - 1), b(n), r(n + 8);
+    fill(a.data(), a.size(), 0);
+    fill(b.data(), n, 1);
+    const size_t page = gate::page_bytes(), align = p.work_alignment > page ? p.work_alignment : page;
+    gate::guarded<uint8_t> tables(p.table_bytes);
+    aligned_span workspace((p.work_bytes + align - 1) / align * align, align);
+    sbn4::frame tf(tables.data(), p.table_bytes);
+    const void *handle = sbn4::plan::ntt48_prepare(p, tf);
+    const size_t base = gate::on_guarded_stack(1 << 20, [] {});
+    const size_t used = gate::on_guarded_stack(1 << 20, [&] {
+        sbn4::plan::ntt48_execute(p, handle, r.data(), a.data(), b.data(), workspace.data);
+    }) - base;
+    CHECK_MSG(used <= p.stack_bytes && tables.intact(), "middle stack %zu > declared %llu at %zu limbs", used,
+              (unsigned long long)p.stack_bytes, n);
+    return used;
+}
+
 void ladder() {
     const size_t n = 100000;
     sbn4::plan::ntt48_plan best, p;
@@ -275,6 +297,9 @@ int main() {
             std::printf("ntt48_gate: execute stack at %zu limbs %zu B (declared %llu; flat %u fused %u)\n", n, stack,
                         (unsigned long long)p.stack_bytes, p.flat, p.fused);
         }
+    if (!gate::asan)
+        for (size_t n : {16384, 65536, 300000})
+            std::printf("ntt48_gate: middle execute stack at %zu limbs %zu B (np 6)\n", n, middle_stack(n, 6));
     std::printf("ntt48_gate: %zu products in %.2f s\n", ran, gate::seconds() - t0);
     return gate::finish("ntt48_gate");
 }

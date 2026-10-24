@@ -169,7 +169,7 @@ bool admitted_ring(const mulmid_entry &e) {
 
 // A middle product's route: every PQ16 ring holds its interval's keys (an + 1 <= ring) and runs every total from the
 // first key to hi (the linear envelope below its fold range, the fold range to hi: plan/mulmid.cpp's runtime takes
-// an + bn <= hi alone); NTT48 rings name 4 .. 10 primes.
+// an + bn <= hi alone); NTT48 rings and middles name 4 .. 10 primes.
 bool check_mulmid(const mulmid_route &r) {
     if (r.first_key < mulmid_first_key_min || r.key.offset != key_class(r.first_key) || r.basecase_bn > basecase_bn_max)
         return false;
@@ -190,6 +190,7 @@ bool check_mulmid(const mulmid_route &r) {
             break;
         }
         case mulmid_tune_tier::ntt48_ring:
+        case mulmid_tune_tier::ntt48_middle:
             if (e.np < 4 || e.np > 10) return false;
             break;
         default:

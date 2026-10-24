@@ -15,12 +15,22 @@
 #ifndef GATE_ASAN
 #define GATE_ASAN 0
 #endif
+#if defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define GATE_TSAN 1
+#endif
+#endif
+#ifndef GATE_TSAN
+#define GATE_TSAN 0
+#endif
 
 namespace gate {
 
 // Under AddressSanitizer, stack peaks and guard-page death tests are not meaningful
 // (instrumented frames, the sanitizer's own SEGV handling); gates skip them there.
 inline constexpr bool asan = GATE_ASAN;
+// Under ThreadSanitizer every access is several times slower: gates over the budget there trim their cases.
+inline constexpr bool tsan = GATE_TSAN;
 
 inline uint64_t failures = 0, checks = 0;
 

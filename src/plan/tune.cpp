@@ -797,7 +797,7 @@ constexpr uint64_t mid_u52_key_hi = 2 * 832 + 1;          // u52's Newton shapes
 constexpr uint64_t mid_ntt_key_lo = 8192;
 constexpr size_t mid_bn_lo = 4, mid_bn_hi = 64;           // the S tier's crossover
 constexpr uint64_t mid_short_work = uint64_t(1) << 23;    // short-side probes up to this band (limb products)
-constexpr size_t mid_max_items = 8192;
+constexpr size_t mid_max_items = 16384;
 constexpr uint64_t mid_operand = mid_ring_key_hi + 1024;
 constexpr size_t mid_max_rings = 5 * 7 * 96;   // widths 1, 2, 4, 8, 16 by 4 .. 10 primes on the 1/8-octave grid to 2^23
 constexpr uint8_t mid_u52 = 1, mid_probe_bn = 2, mid_probe_len = 4;   // tune_sample::role bits of mid items
@@ -845,7 +845,8 @@ status mid_measure(frame &stack, const tune_options &o, const buffers &io, mid_i
         switch (it.kind) {
         case tune_kind::mid_small: return it.role & mid_u52 ? 0 : 1;
         case tune_kind::mid_pq16: return 2;
-        case tune_kind::mid_ntt48: return 3;
+        case tune_kind::mid_ntt48:
+        case tune_kind::mid_ntt48m: return 3;
         default: return 4;
         }
     };
@@ -981,6 +982,15 @@ status mid_build(frame &stack, const tune_options &o, const mid_item *items, siz
         for (size_t i = 0; i < nr; ++i)
             if (rr[i].np == np && rr[i].width == width) keys[m] = rr[i].key, vals[m++] = run = std::max(run, ns_of[rr[i].id]);
         if (m) cs[nc++] = {{0, uint8_t(mulmid_tune_tier::ntt48_ring), 0, 0, 0, 0, np}, 2, 0, first, keys[m - 1], false, keys, vals, m};
+    }
+    for (unsigned np = 4; np <= 10; ++np) {   // the NTT48 middle recipe of each prime count (at a width on its ranks)
+        mid_cand c{{0, uint8_t(mulmid_tune_tier::ntt48_middle), 0, 0, 0, 0, np}, 0, 0, first, 0, false, nullptr, nullptr, 0};
+        if (points(stack, items, n, [&](const mid_item &it) {
+                return it.kind == tune_kind::mid_ntt48m && it.np == np && it.width == width && it.an + 1 >= first;
+            }, c)) {
+            c.lo = c.keys[0];   // measured from its first key only (a curve holds its first value below it)
+            cs[nc++] = c;
+        }
     }
     for (size_t i = 0; i < n; ++i) {   // the PQ16 rings
         const mid_item &it = items[i];
@@ -1202,6 +1212,38 @@ status tune_mulmid(frame &stack, const tune_options &o, const tuning &base, cons
                     cur = n - 1, cur_ring = c, cur_trunk = q.trunk_bits;
                 }
                 if (nr < mid_max_rings) rr[nr++] = {uint8_t(np), uint8_t(w), k, items[cur].id};
+            }
+        }
+    }
+    // The NTT48 middle recipe (the transposed truncated transforms), serially and at each width: each prime count at the
+    // rings' grid keys and at the last key before each doubling of its transform and the first after (its cost steps
+    // there; the route interpolates between measured keys).
+    for (unsigned wi = 0; wi <= nw; ++wi) {
+        const unsigned w = wi ? widths[wi - 1] : 1;
+        for (unsigned np = 4; np <= 10; ++np) {
+            const mulmid_method m{mulmid_tier::ntt48_middle, {}, np};
+            auto row_log = [&](uint64_t k) {
+                ntt48_plan q;
+                return ntt48_query_middle(newton_an(k), newton_bn(k), np, q, w).ok() && q.width == w ? int(q.row_log) : -1;
+            };
+            uint64_t prev = 0;
+            int prev_log = -1;
+            for (unsigned j = 0;; ++j) {
+                const uint64_t k = uint64_t(std::llround(double(mid_ntt_key_lo) * std::exp2(j / 8.0)));
+                if (k > mid_ring_key_hi) break;
+                if (k == prev) continue;
+                const int lg = row_log(k);
+                if (lg >= 0 && prev_log >= 0 && lg != prev_log) {
+                    uint64_t lo = prev, hi = k;   // row_log(lo) == prev_log, row_log(hi) == lg
+                    while (hi - lo > 1) {
+                        const uint64_t mid = lo + (hi - lo) / 2;
+                        (row_log(mid) == prev_log ? lo : hi) = mid;
+                    }
+                    if (lo != prev) add(tune_kind::mid_ntt48m, newton_an(lo), newton_bn(lo), 0, w, &m);
+                    if (hi != k) add(tune_kind::mid_ntt48m, newton_an(hi), newton_bn(hi), 0, w, &m);
+                }
+                if (lg >= 0) add(tune_kind::mid_ntt48m, newton_an(k), newton_bn(k), 0, w, &m);
+                prev = k, prev_log = lg;
             }
         }
     }

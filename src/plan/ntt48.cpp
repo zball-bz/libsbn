@@ -186,6 +186,17 @@ status ntt48_query_ring(size_t an, size_t bn, size_t min_ring, unsigned np, ntt4
     return s;
 }
 
+status ntt48_query_middle(size_t an, size_t bn, unsigned np, ntt48_plan &out, unsigned width) noexcept {
+    uint32_t limit = ntt48_limit_root_order;
+    if (np >= 4 && np <= 10 && an >= bn && bn >= 1 && of(np).query(an, bn, false, out, &limit, 32, width < 1 ? 1 : width))
+        return ok_status();
+    status s;
+    s.c = code::unsupported;
+    s.about = subject::size_limit;
+    s.value = limit;
+    return s;
+}
+
 uint64_t ntt48_team_handover(unsigned threads, bool square) noexcept {
     if (threads < 2) return UINT64_MAX;
     unsigned c = 0;
@@ -200,7 +211,7 @@ const void *ntt48_prepare(const ntt48_plan &p, frame &tables, team_view team) no
 
 void ntt48_execute(const ntt48_plan &p, const void *tables, core::limb *r, const core::limb *a, const core::limb *b,
                    void *work, team_view team) noexcept {
-    SBN4_REQUIRE((uintptr_t(r) & 63) == 0, "ntt48 output 64-byte aligned");
+    SBN4_REQUIRE(p.middle || (uintptr_t(r) & 63) == 0, "ntt48 output 64-byte aligned");
     of(p.np).execute(p, tables, r, a, b, work, team);
 }
 

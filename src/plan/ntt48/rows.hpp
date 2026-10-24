@@ -520,11 +520,15 @@ inline void scale_vec(V *x, size_t cnt, cc s, const PrimeV &pv_){
 }
 
 /* ---- truncated forward (TR=0) and its transpose (TR=1) -------------- */
+/* v4 (TR = 1): lin, the outputs needed ([0, lin), the transpose of a forward whose inputs past lin are zero; the
+ * middle product's window): the butterflies and recursions feeding only later outputs are left out. */
 template<int TR, size_t W>
-void tft_r(V *x, size_t n, size_t j, size_t l, const Prime &P, V p, V p2, V pn, PfCur *pf = NULL){
+void tft_r(V *x, size_t n, size_t j, size_t l, const Prime &P, V p, V p2, V pn, PfCur *pf = NULL, size_t lin = SIZE_MAX){
     if(l == 0 || n == 1) return;
     PrimeV pv; pv.from3(p, p2, pn, P);
-    if(l == n){ full<TR != 0, false, W>((uint64_t *)x, n, j, P, pv, pf); return; }
+    if(lin > n) lin = n;
+    if(TR == 1 && lin == 0) return;
+    if(l == n && (TR == 0 || lin == n)){ full<TR != 0, false, W>((uint64_t *)x, n, j, P, pv, pf); return; }
     const size_t m = n >> 1, mW = m * W;
     const vcc w = vcc_ofr(P.e[j], pv.p);
     if constexpr(TR == 0){
@@ -547,28 +551,31 @@ void tft_r(V *x, size_t n, size_t j, size_t l, const Prime &P, V p, V p2, V pn, 
             tft_r<TR, W>(x + mW, m, 2 * j + 1, l - m, P, p, p2, pn, pf);
         }
     }else{
+        const size_t lo_out = lin < m ? lin : m, hiW = lin > m ? (lin - m) * W : 0;   /* outputs needed per half */
         if(l <= m){
-            tft_r<TR, W>(x, m, 2 * j, l, P, p, p2, pn, pf);
-            for(size_t i = 0; i < mW; ++i){                 /* hi += w·lo */
+            tft_r<TR, W>(x, m, 2 * j, l, P, p, p2, pn, pf, hiW ? m : lo_out);
+            for(size_t i = 0; i < hiW; ++i){                /* hi += w·lo */
                 V wb = b52(x[i], w.c, w.rec, pv.pn);
                 x[i + mW] = _mm512_add_epi64(sh2(x[i + mW], pv.p2), wb);
             }
         }else{
-            tft_r<TR, W>(x, m, 2 * j, m, P, p, p2, pn, pf);
-            tft_r<TR, W>(x + mW, m, 2 * j + 1, l - m, P, p, p2, pn, pf);
-            for(size_t i = 0; i < mW; ++i){                 /* [[1,1],[w,-w]] */
+            tft_r<TR, W>(x, m, 2 * j, m, P, p, p2, pn, pf, lo_out);
+            tft_r<TR, W>(x + mW, m, 2 * j + 1, l - m, P, p, p2, pn, pf, lo_out);
+            for(size_t i = 0; i < lo_out * W; ++i){         /* [[1,1],[w,-w]] */
                 V a = sh2(x[i], pv.p2), b = sh2(x[i + mW], pv.p2);
                 x[i] = _mm512_add_epi64(a, b);
-                V d = _mm512_add_epi64(a, _mm512_sub_epi64(pv.p2, b));
-                x[i + mW] = b52(d, w.c, w.rec, pv.pn);
+                if(i < hiW){
+                    V d = _mm512_add_epi64(a, _mm512_sub_epi64(pv.p2, b));
+                    x[i + mW] = b52(d, w.c, w.rec, pv.pn);
+                }
             }
         }
     }
 }
 
 template<int TR, size_t W>
-inline void tft(V *x, size_t n, size_t j, size_t l, const Prime &P, const PrimeV &pv, PfCur *pf = NULL){
-    tft_r<TR, W>(x, n, j, l, P, pv.p, pv.p2, pv.pn, pf);
+inline void tft(V *x, size_t n, size_t j, size_t l, const Prime &P, const PrimeV &pv, PfCur *pf = NULL, size_t lin = SIZE_MAX){
+    tft_r<TR, W>(x, n, j, l, P, pv.p, pv.p2, pv.pn, pf, lin);
 }
 
 /* ---- normalized full inverse (interior node of itft) ------------------ */
@@ -666,6 +673,9 @@ void itft_r(V *x, size_t n, size_t j, size_t l, const Prime &P, V p, V p2, V pn,
             }
         }
     }else{
+        /* v4, ZT (TR = 1): the transpose of the zero-tail inverse (the tail's adjoints zero on entry, the tail's own
+         * not needed): only the work feeding positions below l */
+        if(ZT && l <= m){ itft_r<TR, FAST, W, ZT>(x, m, 2 * j, l, P, p, p2, pn, pf); return; }
         if(l <= m){
             for(size_t i = 0; i < l * W; ++i){              /* hi -= w·lo */
                 V wb = b52(x[i], w.c, w.rec, pv.pn);
@@ -686,7 +696,9 @@ void itft_r(V *x, size_t n, size_t j, size_t l, const Prime &P, V p, V p2, V pn,
                 x[i + mW] = sh2(_mm512_add_epi64(t1, _mm512_sub_epi64(pv.p2, t2)), pv.p2);
             }
             itft_r<TR, FAST, W>(x + mW, m, 2 * j + 1, l - m, P, p, p2, pn, pf);
-            for(size_t i = (l - m) * W; i < mW; ++i){       /* [[1,1],[-w,-2w]] */
+            if constexpr(ZT) for(size_t i = (l - m) * W; i < mW; ++i)   /* the copy u_i -> hi_i transposed */
+                x[i] = sh2(_mm512_add_epi64(sh2(x[i], pv.p2), sh2(x[i + mW], pv.p2)), pv.p2);
+            else for(size_t i = (l - m) * W; i < mW; ++i){  /* [[1,1],[-w,-2w]] */
                 V a = sh2(x[i], pv.p2), b = sh2(x[i + mW], pv.p2);
                 x[i] = sh2(_mm512_add_epi64(a, b), pv.p2);
                 V s = sh2(_mm512_add_epi64(a, sh2(_mm512_add_epi64(b, b), pv.p2)), pv.p2);

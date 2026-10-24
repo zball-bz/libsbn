@@ -33,7 +33,8 @@ std::string geometry(const sbn4::mulmid_plan &p) {
     using A = sbn4::mulmid_algorithm;
     using M = sbn4::mul_algorithm;
     std::string name = d.algorithm == A::basecase ? "basecase band" : d.algorithm == A::u52 ? "u52 middle"
-                     : d.algorithm == A::pq16_ring ? "PQ16 FFT ring" : d.algorithm == A::ntt48_ring ? "Flat NTT ring" : "";
+                     : d.algorithm == A::pq16_ring ? "PQ16 FFT ring" : d.algorithm == A::ntt48_ring ? "Flat NTT ring"
+                     : d.algorithm == A::ntt48_middle ? "Flat NTT middle (transposed TFT)" : "";
     if (d.algorithm == A::full) {
         const M m = d.product.algorithm;
         name = std::string("full product: ") + (m == M::basecase ? "scalar" : m == M::u52 ? "u52" : m == M::pq16 ? "PQ16 FFT"
@@ -46,7 +47,7 @@ std::string geometry(const sbn4::mulmid_plan &p) {
                     std::to_string(d.c_max);
     const bool pq = d.algorithm == A::pq16_ring || (d.algorithm == A::full && (d.product.algorithm == M::pq16 ||
                                                                                d.product.algorithm == M::pq16_fold));
-    const bool ntt = d.algorithm == A::ntt48_ring ||
+    const bool ntt = d.algorithm == A::ntt48_ring || d.algorithm == A::ntt48_middle ||
                      (d.algorithm == A::full && (d.product.algorithm == M::ntt48_flat || d.product.algorithm == M::ntt48_bailey ||
                                                   d.product.algorithm == M::ntt48_fold));
     if (pq)

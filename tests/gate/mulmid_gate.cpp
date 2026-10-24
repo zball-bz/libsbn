@@ -113,7 +113,7 @@ void stack_and_allocation() {
 sbn4::region reg;
 uint8_t *guard = nullptr;   // a frame of exactly the quote ends at guard + guard_room, a PROT_NONE page
 constexpr size_t guard_room = size_t(1) << 29;
-unsigned planned[5];   // per tier
+unsigned planned[6];   // per tier
 
 // The exact window of a*b (an >= bn): the oracle's product to 2000 x 2000 limbs, sbn4::mul's above (mul_gate).
 void truth(limb *t, const limb *a, size_t an, const limb *b, size_t bn) {
@@ -224,6 +224,17 @@ void plan_layer() {
             nrings += planned_run(2 * n - 1, n / 7 + 1, &m, np + 1);
         }
     CHECK(nrings >= 14);
+    // The NTT48 middle recipe (transposed truncated transforms), every prime count: Newton shapes (around the M2
+    // doublings too), unbalanced, a thin window over long operands, a short side near its 9-trunk floor.
+    unsigned middles = 0;
+    for (unsigned np = 4; np <= 10; ++np) {
+        const mulmid_method m{mulmid_tier::ntt48_middle, {}, np};
+        for (const size_t n : {700ul, 4097ul, 9000ul, 16384ul, 16385ul, 70001ul}) middles += planned_run(2 * n - 1, n, &m, np + unsigned(n));
+        middles += planned_run(2 * 9000 - 1, 9000 / 7 + 1, &m, np + 1);
+        middles += planned_run(30000 + 40, 30000, &m, np + 2);
+        middles += planned_run(5000, 40, &m, np + 3);
+    }
+    CHECK(middles >= 40);
     // The route and the API.
     for (const auto &s : shapes) {
         planned_run(s[0], s[1], nullptr, unsigned(s[0]));
@@ -260,6 +271,7 @@ void plan_layer() {
                 CHECK_MSG(mulmid_pq16_runs(plan_shape(p.product), an, bn), "coverage ring %zu x %zu", an, bn);
                 break;
             case mulmid_tier::ntt48_ring: CHECK(ntt48_ring_limbs(p.product.ntt) >= an + 1); break;
+            case mulmid_tier::ntt48_middle: CHECK(p.product.ntt.middle && p.product.ntt.an == an && p.product.ntt.bn == bn); break;
             default: break;
             }
         }
@@ -312,7 +324,7 @@ int main() {
                 seen[0][2], seen[1][0], seen[1][1], seen[1][2]);
     const double t3 = gate::seconds();
     plan_layer();
-    std::printf("mulmid_gate: plans basecase %u, u52 %u, PQ16 ring %u, NTT48 ring %u, full %u; %.2f s\n", planned[0],
-                planned[1], planned[2], planned[3], planned[4], gate::seconds() - t3);
+    std::printf("mulmid_gate: plans basecase %u, u52 %u, PQ16 ring %u, NTT48 ring %u, full %u, NTT48 middle %u; %.2f s\n",
+                planned[0], planned[1], planned[2], planned[3], planned[4], planned[5], gate::seconds() - t3);
     return gate::finish("mulmid_gate");
 }

@@ -39,6 +39,15 @@ v3 的带内核在 52 位数字上精确地算出对角线 [na − 1 − G, nb �
 - 否则 R = H + L₀ + 1 − B^L。减去的 B^L 除以 B^lo 后是 B^len 的倍数（L − lo ≥ len），同样得到后一项 ∈ {0, 1}。
 - 所以 c ∈ {0, 1}。
 
+## NTT48 中间积（转置截断变换，`ntt48_query_middle`）
+
+v3 的 TMP（`SBN3_PRODUCT_TMP`）：短边 b 的 nat 个 trunk（T 位）正向截断变换，长边 a 倒序后过截断逆变换的转置，逐点乘的转置，再过截断正变换的转置，emit 出 trunk 窗口 [t0, t0 + nwt)，t0 = 8⌊(nat − 1)/8⌋。
+
+- 变换长度 N ≥ nat + nwtp − 1（`plan_window`），窗口里每条对角线的系数 c_d = Σ a_i b_j（i + j = d，按 trunk）没有循环混叠，每个素数下精确；c_d < nat·2^(2T) 在 CRT 的范围里（`plan_T_ok`），所以 emit 出的是 V = Σ_{d ≥ t0} c_d·2^(T(d − t0)) mod 2^(T·nwt)，即 ⌊P/2^(T t0)⌋ 去掉更低对角线的进位。
+- 漏掉的低位：Σ_{d < t0} c_d 2^(Td) < nat·2^T·2^(T t0)（同引理 1），所以 V = ⌊P/2^(T t0)⌋ − x mod 2^(T nwt)，0 ≤ x < 2^E，E = T + 1 + ⌈log₂ nat⌉（v3 的证书）。
+- 窗口底在 V 的第 s = 64 (lo + lead) − T t0 位：查询在长边下面补 lead 个零 limb（乘 B^lead，窗口跟着上移），使 s ≥ E。所以 ⌊V/2^s⌋ 比 ⌊P/B^lo⌋ 最多少 1：c ∈ {−1, 0}。
+- 窗口顶：证书覆盖到 T (8Zv − dlt) 位，查询在长边上面补 top 个零 limb 使它 ≥ 64 (lead + an)；更高的 trunk 只影响窗口之上的位（进位只往上走）。
+
 ## 整个乘积
 
 算出 P，取第 [lo, an) 个 limb，c = 0。

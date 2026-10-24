@@ -77,7 +77,8 @@
     "namespace -> sbn4::ntt48",
     "include paths",
     "require/fatal/assert -> SBN4_REQUIRE / SBN4_INVARIANT",
-    "Frame -> sbn4::frame"
+    "Frame -> sbn4::frame",
+    "v4 middle product: FlatCtx lead_b/total_b and flat_decode lead/total (the long operand times B^lead over a longer length); the wide decoder for a lead and reversed vectors; Kind 2 runs the zero-tail transposed inverse and the transposed forward limited to the Zw window vectors, storing those only; CR_FLAT_PROFILE records every kind"
    ]
   },
   {
@@ -146,7 +147,8 @@
     "include paths",
     "require/fatal/assert -> SBN4_REQUIRE / SBN4_INVARIANT",
     "Frame -> sbn4::frame",
-    "prime family a*2^36+1 (ROOT_LOG = 36 replaces the 2^32 root order)"
+    "prime family a*2^36+1 (ROOT_LOG = 36 replaces the 2^32 root order)",
+    "v4 middle product: tft_r TR = 1 takes lin (the outputs needed: work feeding only later outputs left out); itft_r TR = 1 honours ZT (the transpose of the zero-tail inverse)"
    ]
   },
   {

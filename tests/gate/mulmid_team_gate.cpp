@@ -63,8 +63,9 @@ void middle(size_t an, size_t bn, unsigned pattern) {
     sbn4::frame &f = reg.stack();
     const size_t used = f.used();
     for (unsigned w : {2u, 4u, 8u, 16u}) {
-        // 16 ranks (four a CPU here) where its route leaves the PQ16 rings: the full product and NTT48 rings
-        if (!teams[w] || (w == 16 && an < 98304)) continue;
+        // 16 ranks (four a CPU here) where its route leaves the PQ16 rings: the full product and NTT48 (not under tsan:
+        // the 5 s budget; the forced 16-rank ring below still runs there)
+        if (!teams[w] || (w == 16 && (an < 98304 || gate::tsan))) continue;
         got[len] = 0x1234;
         CHECK(sbn4::mulmid(on(w, f), got.data(), a.data(), an, b.data(), bn).ok());
         mulmid_plan pw;
@@ -110,15 +111,16 @@ void quoted(size_t an, size_t bn, unsigned w, unsigned pattern) {
     ++quotes;
 }
 
-// An NTT48 ring forced on a team of w (whole primes per rank, the wrapped carry after the team's emit): the plan takes
-// the width, the result is the window within its error, in a frame of exactly its quote.
-unsigned team_rings;
-void team_ring(size_t an, size_t bn, unsigned np, unsigned w, unsigned pattern) {
+// An NTT48 ring (middle: the transposed recipe) forced on a team of w (whole primes per rank; a ring's wrapped carry
+// after the team's emit): the plan takes the width, the result is the window within its error, in a frame of exactly
+// its quote; a middle's bytes are the serial plan's.
+unsigned team_rings, team_middles;
+void team_ring(size_t an, size_t bn, unsigned np, unsigned w, unsigned pattern, bool middle = false) {
     using namespace sbn4::plan;
     if (!teams[w]) return;
     const size_t len = an - bn + 1;
     mulmid_plan p;
-    const mulmid_method m{mulmid_tier::ntt48_ring, {}, np};
+    const mulmid_method m{middle ? mulmid_tier::ntt48_middle : mulmid_tier::ntt48_ring, {}, np};
     if (!mulmid_query_method(an, bn, m, {0, w}, p).ok()) return;
     CHECK_MSG(p.product.width == w && p.product.worker_stack_bytes > 0 && p.frame_bytes <= guard_room,
               "ring np%u w%u %zu x %zu: width %u", np, w, an, bn, unsigned(p.product.width));
@@ -129,8 +131,17 @@ void team_ring(size_t an, size_t bn, unsigned np, unsigned w, unsigned pattern) 
     sbn4::frame f(guard + guard_room - p.frame_bytes, p.frame_bytes);
     mulmid_execute(p, on(w, f), r.data(), a.data(), b.data());
     const int c = window_error(r.data(), prod.data() + (bn - 1), len);
-    CHECK_MSG(c >= p.c_min && c <= p.c_max && f.used() == 0, "ring np%u w%u %zu x %zu: c %d", np, w, an, bn, c);
-    ++team_rings;
+    CHECK_MSG(c >= p.c_min && c <= p.c_max && f.used() == 0, "%s np%u w%u %zu x %zu: c %d", middle ? "middle" : "ring", np, w,
+              an, bn, c);
+    if (middle) {
+        mulmid_plan ps;
+        CHECK(mulmid_query_method(an, bn, m, {0, 1}, ps).ok());
+        vec s(len);
+        sbn4::frame g(guard + guard_room - ps.frame_bytes, ps.frame_bytes);
+        mulmid_execute(ps, sbn4::exec{g}, s.data(), a.data(), b.data());
+        CHECK_MSG(!std::memcmp(r.data(), s.data(), len * 8), "middle np%u w%u %zu x %zu: differs from serial", np, w, an, bn);
+        ++team_middles;
+    } else ++team_rings;
 }
 
 }  // namespace
@@ -181,11 +192,19 @@ int main() {
                 team_ring(k - 1, k / 9 + 1, np, w, pattern++);
             }
     team_ring(140000, 70001, 10, 16, pattern++);   // more ranks than primes, in its exact quote
+    for (unsigned w : {2u, 4u, 8u})   // under tsan (the 5 s budget) 2 and 4 ranks, the smaller key, two prime counts
+        for (unsigned np : {5u, 8u, 10u})
+            for (size_t k : {9000ul, 70001ul}) {
+                if (gate::tsan && (w > 4 || k > 9000 || np == 8)) continue;
+                team_ring(k - 1, k / 2, np, w, pattern++, true);
+                team_ring(k - 1, k / 9 + 1, np, w, pattern++, true);
+            }
+    if (!gate::tsan) team_ring(140000, 70001, 6, 16, pattern++, true);
     munmap(guard, guard_room + 4096);
     for (unsigned w : {2u, 4u, 8u, 16u})
         if (teams[w]) sbn4::team_destroy(teams[w]);
-    if (cpus.size() >= 2) CHECK(wide >= 10 && same >= 4 && team_rings >= 25);
+    if (cpus.size() >= 2) CHECK(wide >= 10 && same >= 4 && team_rings >= 25 && team_middles >= (gate::tsan ? 8u : 25u));
     std::printf("mulmid_team_gate: %u runs on teams (%u split, %u the serial plan's bytes), %u quotes, %u team rings, "
-                "%.2f s\n", runs, wide, same, quotes, team_rings, gate::seconds() - t0);
+                "%u team middles, %.2f s\n", runs, wide, same, quotes, team_rings, team_middles, gate::seconds() - t0);
     return gate::finish("mulmid_team_gate");
 }

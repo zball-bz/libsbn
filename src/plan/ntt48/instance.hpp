@@ -157,7 +157,9 @@ size_t worker_bytes(const Plan &g, bool fused, const XposeCtx &x, unsigned codec
 }
 
 // team: a Flat team plan, which always parks A's spectrum packed in its plane (one transform buffer per rank).
-size_t flat_transform_bytes(const Plan &g, bool square, bool team = false) {
+// middle: the middle product's recipe (flat_product_fn<2>: two buffers, nothing packed or decoded once).
+size_t flat_transform_bytes(const Plan &g, bool square, bool team = false, bool middle = false) {
+    if (middle) return 2 * (g.M2 + 16) * 64;
     const bool packa = (team || flat_packa_active(g)) && !square;
     const unsigned buffers = packa ? 1 : square ? 1 : 2;
     // Decoded once, A's packed spectrum waits in a worker span (the plane still holds b's residues).
@@ -191,6 +193,7 @@ size_t table_bytes(const Plan &g, bool flat) {
 
 // The full geometry from the plan's pins (the same pure rules as the query).
 bool geometry(const ntt48_plan &p, Plan &g) {
+    if (p.middle) return p.flat && plan_flat(g, ARM_TMP, p.bn, p.lead + p.an + p.top, p.trunk_bits);
     const size_t bn = p.square ? p.an : p.bn;
     if (p.flat && p.ring) return plan_flat(g, ARM_CYC, p.an, bn, p.trunk_bits, 0, 0, (size_t(1) << p.row_log) * p.trunk_bits / 8);
     if (p.flat) return plan_flat(g, ARM_LIN, p.an, bn, p.trunk_bits);
@@ -200,8 +203,8 @@ bool geometry(const ntt48_plan &p, Plan &g) {
 }
 
 struct layout {
-    size_t plane_pitch, pool, transpose, tail, journal, spill, per_worker, prime_batch;
-    size_t pool_at, transpose_at, tail_at, journal_at, spill_at, worker_at, total, alignment;
+    size_t plane_pitch, pool, transpose, tail, journal, spill, per_worker, prime_batch, window;
+    size_t pool_at, transpose_at, tail_at, journal_at, spill_at, worker_at, window_at, total, alignment;
 };
 
 layout work_layout(const ntt48_plan &p, const Plan &g) {
@@ -213,14 +216,15 @@ layout work_layout(const ntt48_plan &p, const Plan &g) {
     const size_t row_bytes = g.C * padded_row_stride(g.lbw * SLOT, 1) + 4096;
     size_t need = p.fused && row_bytes > g.plane_bytes ? row_bytes : g.plane_bytes;
     // Flat decoded once: each plane first holds both operands' residues, a's at slot 0, b's at slot bslot (4k).
-    if (p.flat && flat_decode_once(g))
+    if (p.flat && !p.middle && flat_decode_once(g))
         need = std::max(need, (p.square ? g.natv_a : ((g.natv_a + 3) & ~size_t(3)) + g.natv_y) * 48 + 128);
     l.alignment = p.flat ? 64 : need >= huge_alignment ? huge_alignment : 4096;
     l.plane_pitch = up(need + 128, 64);
     if (!p.flat && !(l.plane_pitch & 64)) l.plane_pitch += 64;
     const size_t slots = p.flat ? PN : PN * (p.square ? 1 : 2) + (p.fused ? l.prime_batch : 0);
     l.pool = l.plane_pitch * slots;
-    if (p.flat) l.per_worker = up(std::max(flat_transform_bytes(g, p.square, p.width > 1), size_t(PN) * (OCH / 8 + 3) * 64), 64);
+    if (p.flat)
+        l.per_worker = up(std::max(flat_transform_bytes(g, p.square, p.width > 1, p.middle), size_t(PN) * (OCH / 8 + 3) * 64), 64);
     else l.per_worker = worker_bytes(g, p.fused, xl, p.codec_mode, p.streamed);
     // A team plan: one span per rank (page-aligned, so no two ranks share a page) and one journal row per item.
     const size_t width = p.width > 1 ? p.width : 1;
@@ -228,6 +232,7 @@ layout work_layout(const ntt48_plan &p, const Plan &g) {
     l.tail = ((g.nl - g.outcap) + 16) * 8;
     l.journal = p.fused ? width * (width > 1 ? fuse_items_per_rank_max : 1) * g.lbv + 64 : 0;
     l.spill = p.fused ? 0 : ((g.ntp + emit_och(g, p) - 1) / emit_och(g, p)) * 64;
+    l.window = p.middle ? (g.nl + 8) * 8 : 0;   // the middle product's emitted window, then the shifted copy
     sizer w;
     w.take(l.pool, l.alignment); l.pool_at = w.at - l.pool;
     w.take(l.transpose); l.transpose_at = w.at - l.transpose;
@@ -235,6 +240,7 @@ layout work_layout(const ntt48_plan &p, const Plan &g) {
     w.take(l.journal); l.journal_at = w.at - l.journal;
     w.take(l.spill); l.spill_at = w.at - l.spill;
     w.take(l.per_worker * width, width > 1 ? 4096 : 64); l.worker_at = w.at - l.per_worker * width;
+    w.take(l.window); l.window_at = w.at - l.window;
     l.total = w.ok ? up(w.at, 64) : 0;
     return l;
 }
@@ -412,7 +418,10 @@ void flat_team_rank(void *ptr, unsigned w, unsigned) {
 // forced: -1 the rule's default (Flat while each operand is at most 2^19 limbs), 0 Bailey,
 // 1 Flat (offline candidate measurement, contract 05); 64 + l: the Flat ring of 2^l slots (fold-back,
 // ntt48_query_fold): P mod (2^(64c) - 1), c = 2^l T / 8 limbs, an, bn <= c, full length.
+bool query_middle(size_t an, size_t bn, ntt48_plan &p, uint32_t *limit, unsigned width);
+
 bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, int forced, unsigned width) {
+    if (forced == 32) return query_middle(an, bn, p, limit, width);
     std::memset(&p, 0, sizeof p);
     if (square) bn = an;
     p.an = an; p.bn = bn; p.np = uint8_t(PN); p.square = square;
@@ -480,6 +489,47 @@ bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, in
     // vdH truncated inverse (fill above 5/8, recursive); Bailey about 22 KB; declared with margin, inside the
     // 512 KiB chain budget.
     p.stack_bytes = p.flat ? 160 * 1024 : 64 * 1024;
+    if (!p.work_bytes || !p.table_bytes) { *limit = ntt48_limit_root_order; return false; }
+    return true;
+}
+
+// The middle product (forced 32; ntt48_query_middle), Flat: an the long side, bn the short. The trunk as v3's TMP took
+// it (the product rule for the two operands); the transposed truncated transforms give the trunk window from t0 =
+// 8 floor((nat - 1) / 8) up to 8 Zv - dlt (plan_window), exact but for the carry of the diagonals below it, less than
+// 2^(T + 1 + log2 nat) (v3's certificate). lead zero limbs below the long side lift the window's bottom 64 (bn - 1)
+// that far above T t0 (c = -1 or 0, docs/proofs/mulmid-error.md), top zero limbs above it let the certified window
+// reach the window's top 64 (lead + an).
+bool query_middle(size_t an, size_t bn, ntt48_plan &p, uint32_t *limit, unsigned width) {
+    std::memset(&p, 0, sizeof p);
+    p.an = an; p.bn = bn; p.np = uint8_t(PN); p.middle = 1; p.flat = 1;
+    const int T = plan_T_auto(bn, an);
+    const size_t t = size_t(T), nat = (bn * 64 + t - 1) / t;
+    if (!plan_T_ok(T, nat, (an * 64 + t - 1) / t)) { *limit = ntt48_limit_crt; return false; }
+    if (nat < 9) { *limit = ntt48_limit_root_order; return false; }
+    const size_t t0 = 8 * ((nat - 1) / 8), dlt = nat - 1 - t0, err = t + 1 + size_t(clog2(nat));
+    const size_t bottom = 64 * (bn - 1), need = t * t0 + err;
+    const size_t lead = bottom >= need ? 0 : (need - bottom + 63) / 64;
+    size_t top = 0;
+    for (;; ++top) {
+        const size_t nyt = ((lead + an + top) * 64 + t - 1) / t, zv = (nyt + 7) / 8;
+        if (t * (8 * zv - dlt) >= 64 * (lead + an)) break;
+    }
+    if (lead > 255 || top > 255) { *limit = ntt48_limit_root_order; return false; }
+    p.lead = uint8_t(lead); p.top = uint8_t(top);
+    Plan g{};
+    if (!plan_flat(g, ARM_TMP, bn, lead + an + top, T)) { *limit = ntt48_limit_root_order; return false; }
+    p.trunk_bits = uint16_t(g.T);
+    p.column_log = 0;
+    p.row_log = uint8_t(clog2(g.M2));
+    if (unsigned(clog2(g.M2)) + 1 > ROOT_LOG) { *limit = ntt48_limit_root_order; return false; }
+    p.codec_mode = 1;
+    p.crt_mode = PN == 4 ? 1 : 2;
+    p.width = width > 1 ? uint8_t(std::min(width, plan::ntt48_max_width)) : 1;
+    const layout l = work_layout(p, g);
+    p.work_bytes = l.total;
+    p.work_alignment = l.alignment;
+    p.table_bytes = table_bytes(g, true);
+    p.stack_bytes = 160 * 1024;   // the Flat products' (query above), the recipe's buffers being in the work spans
     if (!p.work_bytes || !p.table_bytes) { *limit = ntt48_limit_root_order; return false; }
     return true;
 }
@@ -571,6 +621,58 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
     const size_t bn = p.square ? p.an : p.bn;
     const core::limb *y = p.square ? a : b;
 
+    if (p.flat && p.middle) {
+        // The transposed recipe per prime (flat_product_fn<2>: a = the short side forward, the long side reversed
+        // through the transposed inverse, the transposed pointwise and forward), the reversed emit of the trunk window
+        // into the work, then the window's bits.
+        for (unsigned k = 0; k < PN; ++k) b_planes[k] = pool + k * l.plane_pitch;
+        FlatCtx c{};
+        c.pl = &g; c.primes = t.primes; c.constants = t.flat;
+        c.a[0] = b; c.an[0] = p.bn; c.b[0] = a; c.bn[0] = p.an;
+        c.lead_b = p.lead; c.total_b = size_t(p.lead) + p.an + p.top;
+        for (unsigned term = 0; term < 2; ++term) { c.k[term] = t.k[term]; c.rec[term] = t.kr[term]; }
+        for (unsigned k = 0; k < PN; ++k) c.output[k] = b_planes[k];
+        auto fn = t.scaled ? flat_product_fn<2, true> : flat_product_fn<2, false>;
+        auto *window = reinterpret_cast<uint64_t *>(base + l.window_at);
+        EmitCtx e{};
+        e.pl = &g; e.PS = t.primes; e.G = &t.garner; e.rp = window; e.tail = tail; e.spill = spill;
+        e.och = emit_och(g, p);
+        e.nch = int((g.ntp + e.och - 1) / e.och); e.EK = &t.emit.EK; e.RG = &t.emit.RG; e.reversed = 1; e.vlim = g.Zw;
+        for (unsigned k = 0; k < PN; ++k) e.plane[k] = b_planes[k];
+        EmitMap map;
+        e.map = &map;
+        const int tasks = emit_tasks(map, g, e.nch, 1);
+        if (const unsigned fw = std::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1); fw > 1) {
+            FlatTeamRun s{};
+            s.view = team_part(team, 0, fw);
+            s.spans = base + l.worker_at;
+            s.span = l.per_worker;
+            s.c = &c;
+            s.product = fn;
+            s.e = &e;
+            s.tasks = uint64_t(tasks);
+            team_run(s.view, flat_team_rank, &s);
+        } else {
+            run(0, PN, 1, false, fn, &c, worker);
+            auto emit = [](void *ctx, uint64_t lo, uint64_t hi, int w, frame *f) {
+                for (uint64_t i = lo; i < hi; ++i) { frame_scope m(*f); emit_fn<8>(ctx, int(i), w, f); }
+            };
+            run(0, uint64_t(tasks), 1, false, emit, &e, worker);
+        }
+        emit_join(e);
+        // The window: bits [s, s + 64 len) of the trunk window, s = 64 (bn - 1 + lead) - T t0 (query_middle).
+        const size_t len = p.an - p.bn + 1, s0 = 64 * (p.bn - 1 + p.lead) - size_t(g.T) * g.t0, w0 = s0 / 64;
+        const __m512i sh = _mm512_set1_epi64(int64_t(s0 % 64));
+        size_t j = 0;
+        for (; j + 8 <= len; j += 8)
+            _mm512_storeu_si512(r + j, _mm512_shrdv_epi64(_mm512_loadu_si512(window + w0 + j),
+                                                          _mm512_loadu_si512(window + w0 + j + 1), sh));
+        if (j < len)
+            _mm512_mask_storeu_epi64(r + j, __mmask8((1u << (len - j)) - 1),
+                                     _mm512_shrdv_epi64(_mm512_loadu_si512(window + w0 + j),
+                                                        _mm512_loadu_si512(window + w0 + j + 1), sh));
+        return;
+    }
     if (p.flat) {
         for (unsigned k = 0; k < PN; ++k) b_planes[k] = pool + k * l.plane_pitch;
         FlatCtx c{};
