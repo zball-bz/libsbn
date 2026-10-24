@@ -99,6 +99,26 @@ uint64_t pq16_frame(core::pq16_shape s, uint64_t sb) noexcept {
 
 void window(limb *r, const limb *R, size_t an, size_t bn) noexcept { std::memcpy(r, R + (bn - 1), (an - bn + 1) * sizeof(limb)); }
 
+// The window's copy on the first `width` ranks of the exec's team from window_team_min limbs on: one thread copies
+// about 10 GB/s, 3 ms for 4M limbs beside a 16-rank product of about 25 ms (bh v4-1025c: W16 1.09x the full product).
+constexpr size_t window_team_min = size_t(1) << 15;
+struct window_job {
+    limb *r;
+    const limb *src;
+    size_t len;
+};
+void window_ranks(void *ctx, unsigned rank, unsigned width) {
+    const auto &j = *static_cast<const window_job *>(ctx);
+    const size_t lo = j.len * rank / width, hi = j.len * (rank + 1) / width;
+    std::memcpy(j.r + lo, j.src + lo, (hi - lo) * sizeof(limb));
+}
+void window_on(const exec &e, unsigned width, limb *r, const limb *R, size_t an, size_t bn) noexcept {
+    const size_t len = an - bn + 1;
+    if (width < 2 || len < window_team_min) return window(r, R, an, bn);
+    window_job j{r, R + (bn - 1), len};
+    team_run(team_part(e.team, 0, width), window_ranks, &j);
+}
+
 void pq16_run(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn, core::pq16_shape s,
               unsigned width, size_t tb, size_t sb) noexcept {
     const team_view v = team_part(e.team, 0, width);
@@ -109,7 +129,7 @@ void pq16_run(const exec &e, limb *r, const limb *a, size_t an, const limb *b, s
     const auto *t = core::pq16_prepare(tables, s);
     void *w = e.stack.take(sb, 64);
     if (width <= 1 || !core::mul_pq16_cyclic_team(R, a, an, b, bn, *t, w, sb, v)) core::mul_pq16_cyclic(R, a, an, b, bn, *t, w, sb);
-    window(r, R, an, bn);
+    window_on(e, width, r, R, an, bn);
 }
 
 // ---- NTT48: the Flat ring (on a team: whole primes per rank), then the window ----
@@ -124,7 +144,7 @@ void ntt48_run(const exec &e, const ntt48_plan &p, limb *r, const limb *a, const
     void *work = e.stack.take(p.work_bytes, p.work_alignment < 64 ? 64 : p.work_alignment);
     limb *R = e.stack.take<limb>(ntt48_ring_limbs(p));   // 64-byte aligned, as the L tier writes
     ntt48_execute(p, h, R, a, b, work, e.team);
-    window(r, R, p.an, p.bn);
+    window_on(e, p.width, r, R, p.an, p.bn);
 }
 
 // ---- The full product, then the window ----
@@ -163,7 +183,7 @@ void full_run(const exec &e, const mul_plan &m, limb *r, const limb *a, const li
     frame_scope scope(e.stack);
     limb *P = e.stack.take<limb>(m.an + m.bn);
     mul_execute(m, e, P, a, b, tu);
-    window(r, P, m.an, m.bn);
+    window_on(e, m.width, r, P, m.an, m.bn);
 }
 
 // One ladder step's placement of an S-tier or PQ16 route: true with the plan when its need is within the budget (0:

@@ -28,8 +28,8 @@ models = {
 full = lambda m: [[n, 1.6 * s] for n, s in m]   # noqa: E731
 desc = (f'libsbn v4 middle product (branch mulmid {commit}): sbn4::mulmid (api/mulmid.hpp), the window of a (2n-1) x n '
         f'product within +-1 at its bottom: basecase band, u52 (v3 guarded middle, Karatsuba), PQ16 minus rings, '
-        f'NTT48 Flat rings (on teams too), the full product; routes measured by tune_mulmid (tables 2026-10-25n, '
-        f'widths 2/4/8); one persistent team per process; algorithm per point in facts')
+        f'NTT48 Flat rings (on teams too), the full product; routes measured by tune_mulmid (tables 2026-10-25o, '
+        f'widths 2/4/8/16); one persistent team per process; algorithm per point in facts')
 desc_full = (f'libsbn v4 (branch mulmid {commit}): sbn4::mul of the middle product\'s operands, (2n-1) x n, the whole '
              f'product (the yardstick the middle product saves against; diagnostic)')
 assert len(desc) <= 500 and len(desc_full) <= 500, (len(desc), len(desc_full))
