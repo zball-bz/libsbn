@@ -84,7 +84,7 @@
   "calib": 2.2,
   "budget_s": 120,
   "method_key": "sqr-yc-mt",
-  "method_budget_s": 120,
+  "method_budget_s": 180,
   "tags": [
     "ntt48-mt",
     "yc-scaling",

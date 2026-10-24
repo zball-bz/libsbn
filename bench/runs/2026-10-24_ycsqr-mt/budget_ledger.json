@@ -12,6 +12,23 @@
     "spec": "sqr-yc-mt-retime-1024",
     "spent_s": 4.11,
     "t": 1792803048.4790597
+   },
+   {
+    "done": true,
+    "spec": "sqr-yc-mt-retime-1024",
+    "spent_s": 22.39,
+    "t": 1792803385.6752992
+   }
+  ],
+  "total_s": 180.0
+ },
+ "sqr-yc-mt-w32": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "sqr-yc-mt-w32-1024",
+    "spent_s": 30.98,
+    "t": 1792803408.4237936
    }
   ],
   "total_s": 120.0
