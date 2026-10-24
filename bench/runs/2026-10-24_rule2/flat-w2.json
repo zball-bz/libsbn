@@ -1,0 +1,229 @@
+{
+ "name": "mul-v4-rule2-v4-1024t-flat-w2",
+ "operations": [
+  "mul"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-port/build/native/bench/perf_mul_v4",
+ "impls": {
+  "v4.ntt48.np5.flat.w2": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1024t.np5.flat",
+   "code": "df8e6dc3a8cabb11",
+   "arena": false,
+   "min": 16384,
+   "max": 2097152,
+   "desc": "diagnostic team-rule candidate: NTT48 Flat forced to 5 primes on the process team (whole primes per rank, then the emit chunks); fresh call = query + team_wake + prepare + execute (branch ntt48-port 16358374)",
+   "model": [
+    [
+     16384,
+     0.000525
+    ],
+    [
+     32768,
+     0.0012000000000000001
+    ],
+    [
+     131072,
+     0.003975
+    ],
+    [
+     524288,
+     0.01125
+    ],
+    [
+     2097152,
+     0.0465
+    ]
+   ]
+  },
+  "v4.ntt48.np6.flat.w2": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1024t.np6.flat",
+   "code": "df8e6dc3a8cabb11",
+   "arena": false,
+   "min": 16384,
+   "max": 2097152,
+   "desc": "diagnostic team-rule candidate: NTT48 Flat forced to 6 primes on the process team (whole primes per rank, then the emit chunks); fresh call = query + team_wake + prepare + execute (branch ntt48-port 16358374)",
+   "model": [
+    [
+     16384,
+     0.000525
+    ],
+    [
+     32768,
+     0.0012000000000000001
+    ],
+    [
+     131072,
+     0.003975
+    ],
+    [
+     524288,
+     0.01125
+    ],
+    [
+     2097152,
+     0.0465
+    ]
+   ]
+  },
+  "v4.ntt48.np7.flat.w2": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1024t.np7.flat",
+   "code": "df8e6dc3a8cabb11",
+   "arena": false,
+   "min": 16384,
+   "max": 2097152,
+   "desc": "diagnostic team-rule candidate: NTT48 Flat forced to 7 primes on the process team (whole primes per rank, then the emit chunks); fresh call = query + team_wake + prepare + execute (branch ntt48-port 16358374)",
+   "model": [
+    [
+     16384,
+     0.000525
+    ],
+    [
+     32768,
+     0.0012000000000000001
+    ],
+    [
+     131072,
+     0.003975
+    ],
+    [
+     524288,
+     0.01125
+    ],
+    [
+     2097152,
+     0.0465
+    ]
+   ]
+  },
+  "v4.ntt48.np8.flat.w2": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1024t.np8.flat",
+   "code": "df8e6dc3a8cabb11",
+   "arena": false,
+   "min": 16384,
+   "max": 2097152,
+   "desc": "diagnostic team-rule candidate: NTT48 Flat forced to 8 primes on the process team (whole primes per rank, then the emit chunks); fresh call = query + team_wake + prepare + execute (branch ntt48-port 16358374)",
+   "model": [
+    [
+     16384,
+     0.000525
+    ],
+    [
+     32768,
+     0.0012000000000000001
+    ],
+    [
+     131072,
+     0.003975
+    ],
+    [
+     524288,
+     0.01125
+    ],
+    [
+     2097152,
+     0.0465
+    ]
+   ]
+  },
+  "v4.ntt48.np9.flat.w2": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1024t.np9.flat",
+   "code": "df8e6dc3a8cabb11",
+   "arena": false,
+   "min": 16384,
+   "max": 2097152,
+   "desc": "diagnostic team-rule candidate: NTT48 Flat forced to 9 primes on the process team (whole primes per rank, then the emit chunks); fresh call = query + team_wake + prepare + execute (branch ntt48-port 16358374)",
+   "model": [
+    [
+     16384,
+     0.000525
+    ],
+    [
+     32768,
+     0.0012000000000000001
+    ],
+    [
+     131072,
+     0.003975
+    ],
+    [
+     524288,
+     0.01125
+    ],
+    [
+     2097152,
+     0.0465
+    ]
+   ]
+  },
+  "v4.ntt48.np10.flat.w2": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1024t.np10.flat",
+   "code": "df8e6dc3a8cabb11",
+   "arena": false,
+   "min": 16384,
+   "max": 2097152,
+   "desc": "diagnostic team-rule candidate: NTT48 Flat forced to 10 primes on the process team (whole primes per rank, then the emit chunks); fresh call = query + team_wake + prepare + execute (branch ntt48-port 16358374)",
+   "model": [
+    [
+     16384,
+     0.000525
+    ],
+    [
+     32768,
+     0.0012000000000000001
+    ],
+    [
+     131072,
+     0.003975
+    ],
+    [
+     524288,
+     0.01125
+    ],
+    [
+     2097152,
+     0.0465
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh-w2",
+   "protocol": "fresh_operation",
+   "workers": 2,
+   "cpuset": "w2",
+   "impls": [
+    "v4.ntt48.np5.flat.w2",
+    "v4.ntt48.np6.flat.w2",
+    "v4.ntt48.np7.flat.w2",
+    "v4.ntt48.np8.flat.w2",
+    "v4.ntt48.np9.flat.w2",
+    "v4.ntt48.np10.flat.w2"
+   ]
+  }
+ ],
+ "driver_cpus_env": true,
+ "grid": {
+  "min": 16384,
+  "max": 2097152,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261017,
+ "budget_s": 3600,
+ "method_key": "mul-v4-rule2-flat-w2-v4-1024t",
+ "method_budget_s": 3600,
+ "tags": [
+  "ntt48-mt",
+  "rule-candidates"
+ ],
+ "oracle": "residue",
+ "point_procs": 3
+}
