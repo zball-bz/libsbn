@@ -1,0 +1,6 @@
+{
+ "w1": "http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22mulmid%3Alibsbn%3Av4-1025e%22%7D%2C%7B%22k%22%3A%22mulmid%3Alibsbn%3Av4-1025d%22%7D%2C%7B%22k%22%3A%22mul%3Alibsbn%3Av4-1024u%22%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22fresh%22%5D%2C%22ann%22%3A%22algorithm%22%7D",
+ "widths": "http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22mulmid%3Alibsbn%3Av4-1025e%22%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22fresh%22%2C%22fresh-w2%22%2C%22fresh-w4%22%2C%22fresh-w8%22%2C%22fresh-w16%22%5D%7D",
+ "evsd": "http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22mulmid%3Alibsbn%3Av4-1025e%22%2C%22vs%22%3A1%7D%2C%7B%22k%22%3A%22mulmid%3Alibsbn%3Av4-1025d%22%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22fresh%22%2C%22fresh-w2%22%2C%22fresh-w4%22%2C%22fresh-w8%22%2C%22fresh-w16%22%5D%2C%22rel%22%3Atrue%7D",
+ "evsfull": "http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22mulmid%3Alibsbn%3Av4-1025e%22%2C%22vs%22%3A1%7D%2C%7B%22k%22%3A%22mulmid%3Alibsbn%2Fdiag%3Av4-1025e.full%22%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22fresh%22%2C%22fresh-w2%22%2C%22fresh-w4%22%2C%22fresh-w8%22%2C%22fresh-w16%22%5D%2C%22rel%22%3Atrue%7D"
+}
