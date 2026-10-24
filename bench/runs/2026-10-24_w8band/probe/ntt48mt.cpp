@@ -177,6 +177,11 @@ int main(int argc, char **argv) {
             imb.push_back(fu);
         }
     }
+    if (getenv("PROBE_HASH")) {   // FNV-1a of the product (fused against unfused runs, NK16)
+        uint64_t h = 1469598103934665603ull;
+        for (size_t i = 0; i < 2 * n; ++i) { h ^= out[i]; h *= 1099511628211ull; }
+        std::printf("hash %016llx ", (unsigned long long)h);
+    }
     if (getenv("PROBE_CHECK")) {   // the same product serially (width 1, the same layout and primes): bit-identical
         sbn4::plan::ntt48_plan s1;
         sbn4::plan::ntt48_query_candidate(n, n, square, np, flat, s1, 1);
