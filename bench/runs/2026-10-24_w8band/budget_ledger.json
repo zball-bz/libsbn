@@ -21,6 +21,17 @@
   ],
   "total_s": 1800.0
  },
+ "mul-v4-service-mt-w2-v4-1024p": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-service-v4-1024p-w2",
+    "spent_s": 57.34,
+    "t": 1792812601.3484194
+   }
+  ],
+  "total_s": 1800.0
+ },
  "mul-v4-service-mt-w4-v4-1024n": {
   "runs": [
    {
@@ -28,6 +39,17 @@
     "spec": "mul-v4-service-v4-1024n-w4",
     "spent_s": 52.32,
     "t": 1792812158.9749868
+   }
+  ],
+  "total_s": 1800.0
+ },
+ "mul-v4-service-mt-w4-v4-1024p": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-service-v4-1024p-w4",
+    "spent_s": 52.25,
+    "t": 1792812548.5896633
    }
   ],
   "total_s": 1800.0
