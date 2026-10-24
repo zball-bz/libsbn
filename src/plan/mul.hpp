@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// The multiplication route (contract 05), its query and execution, and the service entry. The route is a pure O(1)
-// function of the shape and a tuning table: the S tier by generated thresholds (src/gen/route_mul.hpp, measured on
-// bh), everything above by the measured tables of plan/tuning.hpp (an+bn picks u52, a PQ16 shape or NTT48; a short
-// side goes back to the small dispatch). With a team the rule also decides the width (contract 05: the query takes a
-// thread limit, the width goes into the plan). The query quotes the value-stack bytes, the team width and the
-// workers' stack exactly (contract 02); execution takes every temporary from the exec's frame, rewound before it
-// returns, and never fails.
+// The multiplication route (contract 05), its query and execution, and the fresh call above the S tier. The route is
+// a pure O(1) function of the shape and a tuning table: the S tier by generated thresholds (src/gen/route_mul.hpp,
+// measured on bh), everything above by the measured tables of plan/tuning.hpp (an+bn picks u52, a PQ16 shape or
+// NTT48; a short side goes back to the small dispatch). With a team the rule also decides the width (contract 05: the
+// query takes a thread limit, the width goes into the plan). The query quotes the value-stack bytes, the team width
+// and the workers' stack exactly (contract 02); execution takes every temporary from the exec's frame, rewound before
+// it returns, and never fails. Callers use the product API (api/mul.hpp: sbn4::mul, sbn4::sqr).
 #pragma once
 #include "common/frame.hpp"
 #include "common/status.hpp"
@@ -83,8 +83,9 @@ struct mul_plan {
     uint8_t radix, centered, recipe, bits, balanced;
     uint8_t tier;                  // mul_tier
     uint8_t square;
-    uint8_t width;                 // ranks the call uses at once, 1 .. 8 (1: the caller alone)
-    uint8_t threads;               // the cap the rules apply: min(limits.threads, 8)
+    uint8_t width;                 // ranks the call uses at once (1: the caller alone): PQ16 tiers up to 8, the L tier
+                                   // up to ntt48_max_width
+    uint8_t threads;               // the cap the rules apply: min(limits.threads, 8) (the L tier: its own width)
     uint8_t lean;                  // the budget ladder's second step (mul_rule)
     uint8_t reserved[6];
 };
@@ -110,10 +111,31 @@ status mul_query(size_t an, size_t bn, bool square, const mul_limits &, mul_plan
 void mul_execute(const mul_plan &, const exec &e, core::limb *r, const core::limb *a, const core::limb *b,
                  const tuning &tu = default_tuning()) noexcept;
 
-// The service above the inline S tier: mul_query with the frame's room and the team's width as the limits, then
-// mul_execute. Fails only as the query does; r is then untouched.
-status mul_routed(const exec &e, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
-                  const tuning &tu = default_tuning()) noexcept;
+// The fresh call above the S tier (api/mul.hpp sbn4::mul and sbn4::sqr): the decision mul_query makes with the frame's
+// room and the team's width as the limits, then its execution. Where the ladder's first step fits the room (every
+// call on a region's value stack) it runs at once without a plan value; the L tier and the later steps go through
+// mul_query and mul_execute (bench/runs/2026-10-24_api). Fails only as the query does; r is then untouched.
+// square: b == a and bn == an.
+status mul_fresh(const exec &e, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
+                 bool square, const tuning &tu = default_tuning()) noexcept;
+
+// What a plan runs (contract 05's explanation; bh's per-point facts). codec: PQ16's recipe (0 PFA/PQ, 1 CT/PQ), plus
+// 8 for balanced digits (bh's codec ids).
+enum class mul_algorithm : uint8_t { basecase, u52, pq16, pq16_fold, ntt48_flat, ntt48_bailey, ntt48_fold };
+struct mul_info {
+    mul_algorithm algorithm;
+    uint8_t width;        // team ranks used at once (1: the caller alone)
+    uint8_t np;           // NTT48: primes
+    uint8_t radix;        // PQ16: the transform's odd factor (1, 3, 5, 7)
+    uint8_t codec;        // PQ16
+    uint8_t reserved;
+    uint16_t bits;        // PQ16: digit bits; NTT48: trunk bits
+    uint32_t transform;   // PQ16: N (complex points); NTT48: trunk slots per prime (8 C M2)
+    uint32_t columns;     // NTT48 Bailey: C (1 for Flat)
+    uint64_t ring;        // folds: the ring's limbs (0: linear)
+};
+mul_info mul_describe(const mul_plan &) noexcept;
+const char *mul_algorithm_name(mul_algorithm) noexcept;   // "basecase", "u52", "PQ16", "PQ16 fold", "NTT48 Flat", ...
 
 // The L tier alone (NTT48: query within the frame's room and the team's width, prepare, execute); the tuner times it.
 // Fold-back on the L tier (2026-10-23, offline candidate): P from the NTT48 ring just below the total
@@ -126,35 +148,12 @@ status mul_ntt48(const exec &e, core::limb *r, const core::limb *a, size_t an, c
 
 // The S tier above the inline shapes, both sides within the u52 threshold of products (every
 // such shape is S tier, squares too): route_mul_s picks basecase or u52 and the kernel is a
-// tail call. No frame, every argument in a register: mul_routed's frame (it also holds the M
+// tail call. No frame, every argument in a register: mul_fresh's frame (it also holds the M
 // and L tiers) cost 2-5 ns a call (bench/runs/2026-10-19_step1/callcost).
 static_assert(gen::route_mul_u52_max <= gen::route_sqr_u52_max);
 void mul_s(core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn) noexcept;
-
-// r[0 .. an+bn) = a * b (a square when b == a and bn == an), r overlapping neither. The service entry: the smallest
-// shapes inline, then mul_s, then mul_routed with e (its team's ranks used by the width rule).
-inline status mul(const exec &e, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
-                  const tuning &tu = default_tuning()) noexcept {
-    // The smallest S-tier shapes take one table jump inline (the route sends them to the
-    // basecase anyway: the static_assert in mul.cpp ties this to the measured thresholds).
-    if (an <= 8 && bn <= 8) {
-        if (a == b && an == bn) {
-            core::sqr_fixed[an - 1](r, a);
-            return ok_status();
-        }
-        if (an < bn) {
-            std::swap(a, b);
-            std::swap(an, bn);
-        }
-        core::mul_small[core::small_index(an, bn)](r, a, b, bn);
-        return ok_status();
-    }
-    if (an <= gen::route_mul_u52_max && bn <= gen::route_mul_u52_max) {
-        mul_s(r, a, an, b, bn);
-        return ok_status();
-    }
-    return mul_routed(e, r, a, an, b, bn, tu);
-}
+// The S tier of a square, 1 <= n <= route_sqr_u52_max: the basecase to its threshold, then u52.
+void sqr_s(core::limb *r, const core::limb *a, size_t n) noexcept;
 
 // ---- Within the plan layer (fold.cpp): the rules and quotes of the products inside a composite ----
 
@@ -180,7 +179,7 @@ constexpr mul_need max_need(mul_need x, mul_need y) noexcept {
             x.stack > y.stack ? x.stack : y.stack};
 }
 
-// plan::mul's path for a product inside a composite: the inline S tier, mul_s, else the route and width of the rule;
+// sbn4::mul's path for a product inside a composite: the inline S tier, mul_s, else the route and width of the rule;
 // temporaries from e.stack, team products on the first ranks of e.team. square: b == a and bn == an. mul_need_of
 // quotes it (the same rules, without the operands).
 void mul_by_rule(const exec &e, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,

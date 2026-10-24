@@ -12,9 +12,15 @@
 namespace sbn4::plan {
 
 // The caller's limits (contract 02). memory_bytes = 0: no limit. threads: the widest team a Bailey plan may take.
+// frame_takes: the caller takes the tables (64-byte aligned) and the work (at the plan's work_alignment) from one frame
+// with frame_extra bytes of its own beside them (plan/mul.cpp: the output copy); the ladder then compares each
+// candidate's frame, ntt48_frame_takes + frame_extra, with memory_bytes (an exact quote at every candidate's own
+// alignment), else its tables + work.
 struct ntt48_limits {
     uint64_t memory_bytes = 0;
     unsigned threads = 1;
+    bool frame_takes = false;
+    uint64_t frame_extra = 0;
 };
 
 // The widest team a Bailey plan takes (a team of SMT pairs on 16 cores; ntt48_plan::width is one byte).
@@ -37,6 +43,11 @@ struct ntt48_plan {
     uint8_t reserved[9];
 };
 static_assert(sizeof(ntt48_plan) <= 128);
+
+// The frame bytes of the plan's tables and work taken one after the other (each at its worst padding).
+constexpr uint64_t ntt48_frame_takes(const ntt48_plan &p) noexcept {
+    return p.table_bytes + 63 + p.work_bytes + (p.work_alignment > 64 ? p.work_alignment : 64) - 1;
+}
 
 // Limit ids reported with subject::size_limit (spec/entries.json, "limits").
 enum : uint32_t {

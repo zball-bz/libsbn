@@ -8,6 +8,7 @@
 #include "../perf/perf.hpp"
 #include "core/pq16.hpp"
 #include "core/u52.hpp"
+#include "api/mul.hpp"
 #include "plan/mul.hpp"
 #include "plan/fold.hpp"
 #include "plan/ntt48.hpp"
@@ -20,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <sys/mman.h>
+#include <optional>
 #include <vector>
 #include <string>
 
@@ -102,6 +104,30 @@ static std::string shape_json(sbn4::core::pq16_shape s) {
            ",\"recipe\":" + std::to_string(unsigned(s.recipe)) + ",\"balanced\":" +
            (s.balanced ? "true" : "false") + "}";
 }
+// v4.mul's query geometry: what the plan runs (sbn4::mul_describe), with bh's fact keys (bh/convert/perf.py:
+// algorithm as bh's mul ids 1 Bailey NTT, 2 Flat NTT, 3 scalar, 4 u52, 5 PQ16 FFT, the folds by name; np, trunk_bits,
+// codec, C, M2, workers) for bench/perf/mul_facts.py, and the shape beside them.
+static std::string api_geometry(const sbn4::mul_plan &p) {
+    const sbn4::mul_info d = sbn4::mul_describe(p);
+    using A = sbn4::mul_algorithm;
+    const char *id = d.algorithm == A::basecase ? "3" : d.algorithm == A::u52 ? "4" : d.algorithm == A::pq16 ? "5"
+                   : d.algorithm == A::pq16_fold ? "PQ16 FFT fold" : d.algorithm == A::ntt48_flat ? "2"
+                   : d.algorithm == A::ntt48_bailey ? "1" : "Flat NTT fold";
+    std::string g = "{\"algorithm\":" + quote(id) + ",\"name\":" + quote(sbn4::mul_algorithm_name(d.algorithm)) +
+                    ",\"workers\":" + std::to_string(d.width) + ",\"frame_bytes\":" + std::to_string(p.frame_bytes);
+    if (d.algorithm == A::pq16 || d.algorithm == A::pq16_fold)
+        g += ",\"codec\":" + std::to_string(d.codec) + ",\"trunk_bits\":" + std::to_string(d.bits) + ",\"N\":" +
+             std::to_string(d.transform) + ",\"radix\":" + std::to_string(d.radix);
+    if (d.algorithm == A::ntt48_flat || d.algorithm == A::ntt48_bailey || d.algorithm == A::ntt48_fold)
+        g += ",\"np\":" + std::to_string(d.np) + ",\"trunk_bits\":" + std::to_string(d.bits) + ",\"C\":" +
+             std::to_string(d.columns) + ",\"M2\":" + std::to_string(d.transform / (8 * d.columns));
+    if (d.ring) g += ",\"ring\":" + std::to_string(d.ring);
+    return g + "}";
+}
+// v4.mul's region: address space (pages commit on first use), wide enough that every grid point up to 2^23 limbs
+// takes its plan's first ladder step (the query's limit is the same constant).
+constexpr uint64_t api_region_bytes = uint64_t(16) << 30;
+
 static bool team_shape(sbn4::core::pq16_shape s) {
     // The public team entries cover wide-codec CT, not PFA/narrow CT. This
     // cheap family filter avoids preparing a known-inapplicable route. It is
@@ -242,8 +268,8 @@ struct Product : Case {
         execution.fallback_reason = reason;
     }
     void service_call(ProductValue &v) {
-        const auto status = sbn4::plan::mul(reg.exec(),v.out.words(),v.a.words(),an,
-                                           square ? v.a.words() : v.b.words(),bn);
+        const auto status = sbn4::mul(reg.exec(),v.out.words(),v.a.words(),an,
+                                      square ? v.a.words() : v.b.words(),bn);
         if (!status.ok()) fail("v4 service execution refused",status.needed,status.limit);
     }
     static size_t fresh_quote(sbn4::core::pq16_shape s, size_t an, size_t bn, unsigned width) {
@@ -420,8 +446,8 @@ struct Product : Case {
         const uint64_t before = sbn4::team_regions(tm);
         // Exactly one library fresh operation. Public-route diagnostics below
         // were reconstructed outside timing; they do not drive this execution.
-        const auto status = sbn4::plan::mul(sbn4::exec{reg.stack(),sbn4::team_view{tm,0,c.width}},v.out.words(),
-                                            v.a.words(),an,square ? v.a.words() : v.b.words(),bn);
+        const auto status = sbn4::mul(sbn4::exec{reg.stack(),sbn4::team_view{tm,0,c.width}},v.out.words(),
+                                       v.a.words(),an,square ? v.a.words() : v.b.words(),bn);
         const uint64_t after = sbn4::team_regions(tm);
         if (!status.ok()) fail("plan team execution refused",status.needed,status.limit);
         if (after < before) fail("plan team epoch wrapped during one call");
@@ -462,7 +488,7 @@ struct Product : Case {
             service_call(v);
             service_record("service_w1","none");
         } else if constexpr (I == Impl::service_alt) {
-            sbn4::plan::mul(reg.exec(), v.out.words(), v.a.words(), an, square ? v.a.words() : v.b.words(), bn, *alt_tuning());
+            (void)sbn4::mul(reg.exec(), v.out.words(), v.a.words(), an, square ? v.a.words() : v.b.words(), bn, *alt_tuning());
         } else if constexpr (I == Impl::ntt48) {
             // The L-tier fresh call: query, prepare the plan's tables, execute.
             sbn4::plan::ntt48_plan p;
@@ -509,6 +535,29 @@ struct Product : Case {
         auto &c = *static_cast<candidate *>(p);
         c.self->execution.valid = false;
         for (size_t i = 0; i < calls; ++i) c.self->candidate_call(c,c.self->next_input());
+    }
+    // v4.mul: the product API, sbn4::sqr for a square and sbn4::mul otherwise, on the region's value stack and the
+    // process team's first `workers` ranks (none at W1), the exec made once before timing: one library call per
+    // timed operation and nothing else in the loop (v4.service's per-call bookkeeping cost the 1-4 limb products
+    // up to 30 %, bench/runs/2026-10-24_api).
+    std::optional<sbn4::exec> api_exec;
+    static void api_batch(void *p, size_t calls) {
+        auto &c = *static_cast<Product *>(p);
+        c.execution.valid = false;
+        const sbn4::exec &e = *c.api_exec;
+        const size_t an = c.an, bn = c.bn;
+        if (c.square)
+            for (size_t i = 0; i < calls; ++i) {
+                ProductValue &v = c.next_input();
+                const sbn4::status s = sbn4::sqr(e, v.out.words(), v.a.words(), an);
+                if (!s.ok()) fail("v4.mul refused", s.needed, s.limit);
+            }
+        else
+            for (size_t i = 0; i < calls; ++i) {
+                ProductValue &v = c.next_input();
+                const sbn4::status s = sbn4::mul(e, v.out.words(), v.a.words(), an, v.b.words(), bn);
+                if (!s.ok()) fail("v4.mul refused", s.needed, s.limit);
+            }
     }
     template <Impl I> static void batch(void *p, size_t calls) {
         auto &c = *static_cast<Product *>(p);
@@ -648,6 +697,20 @@ struct Product : Case {
                 } else {
                     a.storage = v3 ? v3_pq16_scratch_bytes(shape_fields, an, bn) : sbn4::core::pq16_scratch_bytes(shape, an, bn);
                 }
+            } else if (sel.name == "v4.mul") {
+                // The plan the timed call makes (sbn4::mul / sqr: the query's first step with the region's room and
+                // the request's team width), for the facts and the storage.
+                j.batch = api_batch;
+                a.recipe = 11;
+                sbn4::mul_plan p;
+                const sbn4::status qs = sbn4::mul_query(an, bn, square, {api_region_bytes, r.workers}, p);
+                if (!qs.ok()) {
+                    a.status = "unsupported";
+                    a.reason = "mul_query refused within the driver's region";
+                } else {
+                    a.storage = p.frame_bytes;
+                    a.geometry = api_geometry(p);
+                }
             } else if (sel.name == "v4.service") {
                 j.batch = batch<Impl::service>;
                 a.recipe = 9;
@@ -767,6 +830,17 @@ struct Product : Case {
         for (const auto &j : jobs) {
             if (j.admission.status != "ok") continue;
             if (j.selection.name == "v3.u52") v3_scratch.reset(j.admission.storage);
+            if (j.selection.name == "v4.mul" && !reg.stack().bytes()) {
+                sbn4::region_options o;
+                o.bytes = api_region_bytes;
+                if (!reg.create(o).ok()) fail("v4.mul region");
+            }
+            if (j.selection.name == "v4.mul" && !api_exec) {
+                sbn4::team *tm = request.workers > 1 ? process_team() : nullptr;
+                if (request.workers > 1 && (!tm || sbn4::team_width(tm) < request.workers))
+                    fail("v4.mul team not prepared for the request's width", request.workers, tm ? sbn4::team_width(tm) : 0);
+                api_exec.emplace(sbn4::exec{reg.stack(), sbn4::team_view{tm, 0, tm ? request.workers : 1u}});
+            }
             if ((j.selection.name == "v4.service" || j.selection.name == "v4.service.alt" ||
                  j.selection.name.rfind("v4.service.team.w",0) == 0 || j.selection.name.rfind("v4.service.plan_team.w",0) == 0 ||
                  j.selection.name.rfind("v4.pq16.m1.N",0) == 0 || j.selection.name.rfind("v4.ntt48.fold.np",0) == 0) &&

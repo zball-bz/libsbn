@@ -156,7 +156,7 @@ inline const mullo_table &tune_mullo_table(const tuning &t, bool square, unsigne
 }
 inline uint32_t tune_short(const tune_route &r, uint64_t longer) noexcept { return query(r.short_side, longer); }
 
-// The library's default tables: the reference machine's measurement (src/gen/tuning_default.hpp). Inline: plan::mul
+// The library's default tables: the reference machine's measurement (src/gen/tuning_default.hpp). Inline: sbn4::mul
 // takes it as a default argument, and a call per product cost the 1-8 limb products a few per cent.
 namespace detail {
 extern const tuning default_tables;

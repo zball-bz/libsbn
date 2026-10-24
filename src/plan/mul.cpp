@@ -51,15 +51,11 @@ namespace {
 
 // ---- The L tier (NTT48; Bailey plans on a team): its quote with this entry's takes ----
 
-// The worst padding of the work take (ntt48_plan::work_alignment: 64, 4096 or 2 MiB).
-constexpr uint64_t ntt48_work_pad = (uint64_t(2) << 20) - 1;
-
 // The frame bytes ntt48_run takes for a plan: tables, work, and the copy of an output that is not 64-byte aligned
 // (the L tier writes aligned; a query does not see r, so the quote holds it).
 // A fold-back plan (p.ring): the mullo of the excess runs first and rewinds, then the ring; the larger of the two.
 uint64_t ntt48_frame(const ntt48_plan &p) noexcept {
-    const uint64_t ring = take_bytes(p.table_bytes) + take_bytes(p.work_bytes, p.work_alignment < 64 ? 64 : p.work_alignment) +
-                          take_bytes((p.ring ? ntt48_ring_limbs(p) : p.an + p.bn) * sizeof(limb));
+    const uint64_t ring = ntt48_frame_takes(p) + take_bytes((p.ring ? ntt48_ring_limbs(p) : p.an + p.bn) * sizeof(limb));
     if (!p.ring) return ring;
     const size_t k = p.an + p.bn - ntt48_ring_limbs(p);
     return std::max(ring, mullo_need(p.an, p.bn, k, p.square, mul_rule{&default_tuning(), 1, false}).frame);
@@ -77,23 +73,21 @@ unsigned ntt48_fold_np(uint64_t total) noexcept {
     return gen::ntt48_fold_rule[lo].np;
 }
 
-// The L tier's query within a frame budget (0: none) and a team width: its own ladder gets the budget less the
-// paddings and the copy.
+// The L tier's query within a frame budget (0: none) and a team width: its own ladder prices each candidate as
+// ntt48_run's frame (ntt48_frame: the tables, the work at the candidate's alignment and the output copy), so a budget
+// equal to a plan's quote gets that plan (before 2026-10-24 the ladder had the budget less the worst work padding,
+// 2 MiB, and refused a limit of its own quote wherever the work was 64 or 4096 aligned).
 status ntt48_quote(size_t an, size_t bn, bool square, uint64_t budget, ntt48_plan &p, unsigned threads = 1) noexcept {
     // The fold table first (measured on one thread; its ring is Flat): its ring when one fits the operands and the
     // budget, else the linear plans.
     if (const unsigned np = threads > 1 ? 0 : ntt48_fold_np(an + (square ? an : bn)))
         if (ntt48_query_fold(an, bn, square, np, p).ok() && (!budget || ntt48_frame(p) <= budget)) return ok_status();
-    const uint64_t extra = 63 + ntt48_work_pad + take_bytes((uint64_t(an) + bn) * sizeof(limb));
     ntt48_limits limits;
     limits.threads = threads;
-    limits.memory_bytes = !budget ? 0 : budget > extra ? budget - extra : 1;
-    status s = ntt48_query(an, bn, square, limits, p);
-    if (s.c == code::insufficient) {
-        s.needed += extra;
-        s.limit = budget;
-    }
-    return s;
+    limits.memory_bytes = budget;
+    limits.frame_takes = true;
+    limits.frame_extra = take_bytes((uint64_t(an) + bn) * sizeof(limb));
+    return ntt48_query(an, bn, square, limits, p);
 }
 
 // A fold-back plan: the mullo of the excess k into r[c ..), the ring product into r[0 .. c), fold_bnm1 in place.
@@ -153,31 +147,43 @@ struct mul_route {
     unsigned width;
 };
 
+[[maybe_unused]] bool fold_in_range(core::pq16_shape s, uint64_t total) noexcept {
+    uint64_t lo = 0, hi = 0;
+    return core::pq16_fold_range(s, lo, hi) && total >= lo && total <= hi;
+}
+
 mul_route route_rule(size_t an, size_t bn, bool square, const mul_rule &rule) noexcept {
     mul_route out{mul_tier::basecase, {}, 1};
     const unsigned w = team_width_for(uint64_t(an) + bn, rule.threads);
     out.tier = route_mul(an, bn, square, *rule.tu, &out.shape, w);
+    // A table in use passed tuning_check (the default: tuning_gate; the tuner builds its passes' tables from the shapes'
+    // capacities), so each PQ16 entry runs every split of its interval and each fold entry's interval lies in its fold
+    // range: the route tests neither (a third of a fresh PQ16 query's 42 ns, bench/runs/2026-10-24_api).
     switch (out.tier) {
     case mul_tier::pq16:
-        if (!core::pq16_supported(out.shape, an, bn)) {
-            out.tier = mul_tier::ntt48;
-            break;
-        }
+        SBN4_CHECKED_INVARIANT(core::pq16_supported(out.shape, an, bn), "a checked table's PQ16 entry runs its interval");
         if (w > 1 && core::pq16_team_splits(out.shape, w)) out.width = w;
         break;
-    case mul_tier::pq16_fold: {
-        uint64_t lo = 0, hi = 0;
-        if (!core::pq16_fold_range(out.shape, lo, hi) || an + bn < lo || an + bn > hi) {
-            out.tier = mul_tier::ntt48;
-            break;
-        }
+    case mul_tier::pq16_fold:
+        SBN4_CHECKED_INVARIANT(fold_in_range(out.shape, an + bn), "a checked table's fold entry lies in its fold range");
         out.width = w;
         break;
-    }
     default:
         break;
     }
     return out;
+}
+
+// The ladder's first step: the route at the call's whole cap, and the L tier on a team from the measured handover
+// where the PQ16 width tables (tuned before NTT48 ran on a team) still route PQ16 (2026-10-24,
+// bench/runs/2026-10-24_w8band). threads: the caller's limit (the handover's thread class; rule.threads is it capped
+// at 8).
+mul_route route_first(size_t an, size_t bn, bool square, const mul_rule &rule, unsigned threads) noexcept {
+    mul_route rt = route_rule(an, bn, square, rule);
+    if (rule.threads > 1 && (rt.tier == mul_tier::pq16 || rt.tier == mul_tier::pq16_fold) &&
+        uint64_t(an) + bn >= ntt48_team_handover(threads, square))
+        rt.tier = mul_tier::ntt48;
+    return rt;
 }
 
 // A linear PQ16 product's scratch: its own, or the team's (the rows split's parallel emit) unless lean.
@@ -259,12 +265,7 @@ status mul_query(size_t an, size_t bn, bool square, const mul_limits &limits, mu
     uint64_t smallest = UINT64_MAX;
     for (unsigned i = 0; i < (cap > 1 ? 3u : 1u); ++i) {
         const mul_rule rule{&tu, steps[i].threads, steps[i].lean};
-        mul_route rt = route_rule(an, bn, square, rule);
-        // A team call: the L tier on the team from the measured handover, where the PQ16 width tables (tuned before
-        // NTT48 ran on a team) still route PQ16 (2026-10-24, bench/runs/2026-10-24_w8band).
-        if (i == 0 && cap > 1 && (rt.tier == mul_tier::pq16 || rt.tier == mul_tier::pq16_fold) &&
-            uint64_t(an) + bn >= ntt48_team_handover(limits.threads, square))
-            rt.tier = mul_tier::ntt48;
+        const mul_route rt = i == 0 ? route_first(an, bn, square, rule, limits.threads) : route_rule(an, bn, square, rule);
         if (rt.tier == mul_tier::ntt48) {   // the tier's own ladder; a Bailey plan takes up to ntt48_max_width ranks
             const unsigned threads = limits.threads > ntt48_max_width ? ntt48_max_width : limits.threads < 1 ? 1 : limits.threads;
             const status s = ntt48_quote(an, bn, square, limits.memory_bytes, p.ntt, threads);
@@ -339,10 +340,40 @@ void mul_execute(const mul_plan &p, const exec &e, limb *r, const limb *a, const
     }
 }
 
-status mul_routed(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn, const tuning &tu) noexcept {
-    mul_plan p;
+status mul_fresh(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn, bool square,
+                 const tuning &tu) noexcept {
+    SBN4_REQUIRE(an >= 1 && bn >= 1 && (!square || (a == b && an == bn)), "mul_fresh operands");
+    if (an < bn) {
+        std::swap(a, b);
+        std::swap(an, bn);
+    }
     const uint64_t room = e.stack.room(1);
-    const status s = mul_query(an, bn, a == b && an == bn, mul_limits{room ? room : 1, e.team.t ? e.team.width : 1u}, p, tu);
+    const unsigned threads = e.team.t ? e.team.width : 1;
+    // mul_query's first step, run where it fits: the same route and quote, no plan value.
+    const mul_rule rule{&tu, threads >= 8 ? 8 : threads, false};
+    const mul_route rt = route_first(an, bn, square, rule, threads);
+    switch (rt.tier) {
+    case mul_tier::basecase:
+    case mul_tier::u52:
+        run_route(e, r, a, an, b, bn, square, rt, rule);
+        return ok_status();
+    case mul_tier::pq16: {
+        const size_t tb = core::pq16_table_bytes(rt.shape), sb = linear_scratch(rt.shape, an, bn, rt.width, false);
+        if (take_bytes(tb, 128) + take_bytes(sb) > room) break;
+        linear_run(e, r, a, an, b, bn, rt.shape, rt.width, tb, sb);
+        return ok_status();
+    }
+    case mul_tier::pq16_fold:
+        if (folded_need(an, bn, square, rt.shape, rule).frame > room) break;
+        if (rt.width > 1) team_wake(team_part(e.team, 0, rt.width));
+        mul_folded(e, r, a, an, b, bn, rt.shape, rule);
+        return ok_status();
+    case mul_tier::ntt48:
+        break;
+    }
+    // The L tier (its own query and ladder) and the ladder's later steps.
+    mul_plan p;
+    const status s = mul_query(an, bn, square, mul_limits{room ? room : 1, threads}, p, tu);
     if (!s.ok()) return s;
     mul_execute(p, e, r, a, b, tu);
     return ok_status();
@@ -368,7 +399,7 @@ status mul_ntt48(const exec &e, limb *r, const limb *a, size_t an, const limb *b
 }
 
 static_assert(gen::route_mul_basecase_max >= 8 && gen::route_sqr_basecase_max >= 8,
-              "plan::mul's inline path sends shapes up to 8 x 8 to the basecase");
+              "sbn4::mul's inline path sends shapes up to 8 x 8 to the basecase");
 static_assert(gen::route_sqr_basecase_max <= 12, "the fixed square kernels end at 12 limbs (core::sqr_basecase)");
 
 void mul_s(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noexcept {
@@ -384,9 +415,14 @@ void mul_s(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noexcept
     return core::mul_basecase(r, a, an, b, bn);
 }
 
+void sqr_s(limb *r, const limb *a, size_t n) noexcept {
+    if (n <= gen::route_sqr_basecase_max) return core::sqr_basecase(r, a, n);
+    return core::mul_u52(r, a, n, a, n);
+}
+
 mul_need mul_need_of(size_t an, size_t bn, bool square, const mul_rule &rule) noexcept {
     if (an < bn) std::swap(an, bn);
-    if ((an <= 8 && bn <= 8) || an <= gen::route_mul_u52_max) return {};   // plan::mul's inline paths and mul_s
+    if ((an <= 8 && bn <= 8) || an <= gen::route_mul_u52_max) return {};   // sbn4::mul's inline paths and mul_s
     return routed_need(an, bn, square, route_rule(an, bn, square, rule), rule);
 }
 
@@ -397,13 +433,57 @@ void mul_by_rule(const exec &e, limb *r, const limb *a, size_t an, const limb *b
         std::swap(a, b);
         std::swap(an, bn);
     }
-    if (an <= 8 && bn <= 8) {   // plan::mul's inline path
+    if (an <= 8 && bn <= 8) {   // sbn4::mul's inline path
         if (square) core::sqr_fixed[an - 1](r, a);
         else core::mul_small[core::small_index(an, bn)](r, a, b, bn);
         return;
     }
     if (an <= gen::route_mul_u52_max) return mul_s(r, a, an, b, bn);
     run_route(e, r, a, an, b, bn, square, route_rule(an, bn, square, rule), rule);
+}
+
+mul_info mul_describe(const mul_plan &p) noexcept {
+    mul_info d{};
+    d.width = p.width > 1 ? p.width : 1;
+    switch (mul_tier(p.tier)) {
+    case mul_tier::basecase:
+        d.algorithm = mul_algorithm::basecase;
+        break;
+    case mul_tier::u52:
+        d.algorithm = mul_algorithm::u52;
+        break;
+    case mul_tier::pq16:
+    case mul_tier::pq16_fold:
+        d.algorithm = mul_tier(p.tier) == mul_tier::pq16 ? mul_algorithm::pq16 : mul_algorithm::pq16_fold;
+        d.radix = p.radix;
+        d.codec = uint8_t(p.recipe + (p.balanced ? 8 : 0));
+        d.bits = p.bits;
+        d.transform = p.nfull;
+        if (mul_tier(p.tier) == mul_tier::pq16_fold) d.ring = core::pq16_ring_limbs(plan_shape(p));
+        break;
+    case mul_tier::ntt48:
+        d.algorithm = p.ntt.ring ? mul_algorithm::ntt48_fold : p.ntt.flat ? mul_algorithm::ntt48_flat : mul_algorithm::ntt48_bailey;
+        d.np = p.ntt.np;
+        d.bits = p.ntt.trunk_bits;
+        d.columns = p.ntt.flat ? 1 : uint32_t(1) << p.ntt.column_log;
+        d.transform = 8 * d.columns << p.ntt.row_log;
+        d.ring = p.ntt.ring ? ntt48_ring_limbs(p.ntt) : 0;
+        break;
+    }
+    return d;
+}
+
+const char *mul_algorithm_name(mul_algorithm a) noexcept {
+    switch (a) {
+    case mul_algorithm::basecase: return "basecase";
+    case mul_algorithm::u52: return "u52";
+    case mul_algorithm::pq16: return "PQ16";
+    case mul_algorithm::pq16_fold: return "PQ16 fold";
+    case mul_algorithm::ntt48_flat: return "NTT48 Flat";
+    case mul_algorithm::ntt48_bailey: return "NTT48 Bailey";
+    case mul_algorithm::ntt48_fold: return "NTT48 fold";
+    }
+    return "?";
 }
 
 }  // namespace sbn4::plan

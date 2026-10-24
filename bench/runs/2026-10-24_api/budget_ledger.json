@@ -1,0 +1,68 @@
+{
+ "mul-v4-ref-v4-1024u-w1": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ref-v4-1024u-w1",
+    "spent_s": 267.47,
+    "t": 1792835578.930271
+   }
+  ],
+  "total_s": 3600.0
+ },
+ "mul-v4-ref-v4-1024u-w1-low": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ref-v4-1024u-w1-low",
+    "spent_s": 9.92,
+    "t": 1792837101.2196145
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "mul-v4-ref-v4-1024u-w16": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ref-v4-1024u-w16",
+    "spent_s": 161.13,
+    "t": 1792836415.2132492
+   }
+  ],
+  "total_s": 3600.0
+ },
+ "mul-v4-ref-v4-1024u-w2": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ref-v4-1024u-w2",
+    "spent_s": 213.25,
+    "t": 1792835847.0363
+   }
+  ],
+  "total_s": 3600.0
+ },
+ "mul-v4-ref-v4-1024u-w4": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ref-v4-1024u-w4",
+    "spent_s": 182.68,
+    "t": 1792836060.8592334
+   }
+  ],
+  "total_s": 3600.0
+ },
+ "mul-v4-ref-v4-1024u-w8": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ref-v4-1024u-w8",
+    "spent_s": 170.53,
+    "t": 1792836244.0814936
+   }
+  ],
+  "total_s": 3600.0
+ }
+}
