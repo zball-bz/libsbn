@@ -1,0 +1,42 @@
+diff --git a/src/plan/ntt48/engine.hpp b/src/plan/ntt48/engine.hpp
+index b3bc139e..3478ad42 100644
+--- a/src/plan/ntt48/engine.hpp
++++ b/src/plan/ntt48/engine.hpp
+@@ -126,19 +126,33 @@ static void xpose_fn(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
+         const size_t r0 = (size_t)it * tr;
+         for(size_t cv0 = 0; cv0 < x.ncv; cv0 += XTC){
+             const size_t tc = cv0 + XTC <= x.ncv ? XTC : x.ncv - cv0;
++            /* a run wholly inside the operand is read in place (2026-10-24, bench/runs/2026-10-24_rule2: the run copy and
++             * a memcpy call per 96-byte piece were 6 % of a W8 Bailey square at 2^20 limbs); the tail's runs through
++             * the zero-padded run buffer */
++            const uint8_t *src[64];
++            SBN4_INVARIANT(XTC <= 64, "xpose tile width");
+             for(size_t c = 0; c < tc; ++c){
+                 uint8_t *rc = run + c * ((runb + 63) & ~(size_t)63);
+                 const size_t v0 = (cv0 + c) * x.C + r0;
+                 const size_t b0 = v0 * PB - 4 * (size_t)xp_phase(v0, PB);
+-                if(b0 + runb <= inb) memcpy(rc, in + b0, runb);
+-                else { const size_t have = b0 < inb ? inb - b0 : 0; if(have) memcpy(rc, in + b0, have); memset(rc + have, 0, runb - have); }
++                if(b0 + runb + XS <= inb){ src[c] = in + b0; continue; }   /* every piece's XS bytes inside the operand */
++                const size_t left = b0 < inb ? inb - b0 : 0, have = left < runb ? left : runb;
++                if(have) memcpy(rc, in + b0, have);
++                memset(rc + have, 0, runb - have);
++                src[c] = rc;
+             }
+             for(size_t r = 0; r < tr; ++r){
+                 for(size_t c = 0; c < tc; ++c){
+-                    const uint8_t *rc = run + c * ((runb + 63) & ~(size_t)63);
+                     const size_t v0 = (cv0 + c) * x.C + r0, v = v0 + r;
+                     const size_t o = r * PB + 4 * (size_t)xp_phase(v0, PB) - 4 * (size_t)xp_phase(v, PB);
+-                    memcpy(obuf + c * XS, rc + o, XS);
++                    const uint8_t *from = src[c] + o;
++                    uint8_t *to = obuf + c * XS;
++                    size_t k = 0;
++                    for(; k + 64 <= XS; k += 64) _mm512_storeu_si512(to + k, _mm512_loadu_si512(from + k));
++                    if(k < XS){
++                        const __mmask64 m = (__mmask64)((1ull << (XS - k)) - 1);
++                        _mm512_mask_storeu_epi8(to + k, m, _mm512_maskz_loadu_epi8(m, from + k));
++                    }
+                 }
+                 uint8_t *dst = x.xp + (r0 + r - x.row0) * x.xrs + cv0 * XS;
+                 const size_t nb = tc * XS, nl = nb / 64;
