@@ -1,0 +1,19 @@
+n 92682 sqr np 8 w 8 T 184 C 1 M2 8192 k 0,0,0: 0.179 ms | pre 0.000 primes max 0.118 mean 0.117 (wait 0.001) emit max 0.055 mean 0.054 join 0.000
+n 92682 sqr np 8 w 8 T 184 C 64 M2 128 k 0,0,0: 0.321 ms | pre 0.000 rows 0.104 (wait 0.053) tile 0.109 (wait 0.001) fused max 0.093 mean 0.092 join 0.009
+n 92682 sqr np 8 w 1 T 184 C 1 M2 8192 k 0,0,0: 1.326 ms
+n 96785 sqr np 8 w 8 T 184 C 1 M2 16384 k 0,0,0: 0.235 ms | pre 0.000 primes max 0.142 mean 0.140 (wait 0.001) emit max 0.065 mean 0.055 join 0.000
+n 96785 sqr np 8 w 8 T 184 C 128 M2 128 k 0,0,0: 0.287 ms | pre 0.000 rows 0.062 (wait 0.003) tile 0.110 (wait 0.005) fused max 0.099 mean 0.098 join 0.005
+n 96785 sqr np 8 w 1 T 184 C 1 M2 16384 k 0,0,0: 1.546 ms
+n 177505 sqr np 8 w 8 T 176 C 1 M2 16384 k 0,0,0: 0.389 ms | pre 0.000 primes max 0.256 mean 0.255 (wait 0.001) emit max 0.103 mean 0.101 join 0.000
+n 177505 sqr np 8 w 8 T 176 C 128 M2 128 k 0,0,0: 0.517 ms | pre 0.000 rows 0.102 (wait 0.003) tile 0.213 (wait 0.002) fused max 0.183 mean 0.180 join 0.012
+n 177505 sqr np 8 w 1 T 176 C 1 M2 16384 k 0,0,0: 2.775 ms
+n 185364 sqr np 8 w 8 T 176 C 1 M2 32768 k 0,0,0: 0.500 ms | pre 0.000 primes max 0.320 mean 0.317 (wait 0.003) emit max 0.126 mean 0.106 join 0.000
+n 185364 sqr np 8 w 8 T 176 C 128 M2 256 k 0,0,0: 0.549 ms | pre 0.000 rows 0.112 (wait 0.003) tile 0.221 (wait 0.003) fused max 0.195 mean 0.193 join 0.013
+n 185364 sqr np 8 w 1 T 176 C 1 M2 32768 k 0,0,0: 3.229 ms
+n 220436 sqr np 8 w 8 T 176 C 1 M2 32768 k 0,0,0: 0.586 ms | pre 0.000 primes max 0.397 mean 0.390 (wait 0.005) emit max 0.132 mean 0.128 join 0.000
+n 220436 sqr np 8 w 8 T 176 C 128 M2 256 k 0,0,0: 0.650 ms | pre 0.000 rows 0.129 (wait 0.003) tile 0.265 (wait 0.004) fused max 0.230 mean 0.229 join 0.015
+n 220436 sqr np 8 w 1 T 176 C 1 M2 32768 k 0,0,0: 3.914 ms
+n 262144 sqr np 8 w 8 T 176 C 1 M2 32768 k 0,0,0: 0.747 ms | pre 0.000 primes max 0.510 mean 0.500 (wait 0.011) emit max 0.169 mean 0.164 join 0.001
+n 262144 sqr np 8 w 8 T 176 C 128 M2 256 k 0,0,0: 0.758 ms | pre 0.000 rows 0.146 (wait 0.003) tile 0.318 (wait 0.006) fused max 0.265 mean 0.264 join 0.018
+n 262144 sqr np 8 w 1 T 176 C 1 M2 32768 k 0,0,0: 4.362 ms
+# pinned pin 4.55 GHz; outside the set >5% busy: {5: 6.2}; set CPUs <50% busy: {12: 43.9}

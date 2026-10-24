@@ -1,0 +1,22 @@
+== fans max
+  t= 1s  5.140 GHz  Tctl 29 C  fans 4219/4278 rpm
+  t= 5s  5.135 GHz  Tctl 59 C  fans 4211/4278 rpm
+  t=10s  5.094 GHz  Tctl 60 C  fans 4211/4278 rpm
+  t=20s  5.126 GHz  Tctl 61 C  fans 4211/4286 rpm
+  t=30s  5.109 GHz  Tctl 64 C  fans 4211/4269 rpm
+  t=40s  5.130 GHz  Tctl 62 C  fans 4219/4278 rpm
+  t=50s  5.130 GHz  Tctl 62 C  fans 4211/4278 rpm
+  t=60s  4.826 GHz  Tctl 62 C  fans 4219/4278 rpm
+  GHz min 4.826 max 5.143, first 5 s mean 5.139, last 10 s mean 5.099
+== fans auto
+  t= 1s  5.128 GHz  Tctl 35 C  fans 4154/4236 rpm
+  t= 5s  5.130 GHz  Tctl 61 C  fans 3963/4022 rpm
+  t=10s  5.128 GHz  Tctl 61 C  fans 3704/3776 rpm
+  t=20s  5.132 GHz  Tctl 61 C  fans 3152/3218 rpm
+  t=30s  5.128 GHz  Tctl 62 C  fans 2536/2591 rpm
+  t=40s  5.125 GHz  Tctl 62 C  fans 2191/2414 rpm
+  t=50s  5.101 GHz  Tctl 64 C  fans 2193/2409 rpm
+  t=60s  4.830 GHz  Tctl 62 C  fans 2193/2411 rpm
+  GHz min 4.830 max 5.132, first 5 s mean 5.130, last 10 s mean 5.094
+
+[exited with code 0]

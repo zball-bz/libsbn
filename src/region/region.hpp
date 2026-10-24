@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The memory region (docs/design/allocation-needs.md §8): one explicit object that the
-// caller creates up front. It holds the global tables segment and the value stack that
-// all library work runs on. The core and planned layers never touch it: they only see
-// the pointers it hands out. Pilot version: no general allocator for user values yet.
+// caller creates up front. It holds the global tables segment, the value stack that
+// all library work runs on, and optionally the team that work may use (docs/design/team-api.md
+// §4: the region owns the team; its storage and worker stacks come from the region). The core
+// and planned layers never touch it: they only see the exec it hands out. Pilot version: no
+// general allocator for user values yet.
 #pragma once
 #include "common/check.hpp"
 #include "common/status.hpp"
@@ -10,6 +12,8 @@
 #include <cstdint>
 
 #include "common/frame.hpp"
+#include "plan/exec.hpp"
+#include "team/team.hpp"
 
 namespace sbn4 {
 
@@ -22,6 +26,9 @@ struct region_options {
     // Hard requests (contract 02): failing either returns insufficient, never degrades.
     bool lock_stack = false;  // prefault and mlock the value stack pages
     bool hugetlb = false;     // back the region with 2 MiB hugetlb pages
+    // A team of team.width > 1 ranks (team.cpus, its stacks and waits as team.hpp), made in the region after the
+    // tables (team_storage_bytes) and destroyed with it; creating it fails as team_prepare does.
+    team_options team;
 };
 
 class region {
@@ -30,6 +37,8 @@ class region {
     uint64_t table_bytes_ = 0;
     bool hugetlb_ = false;
     frame stack_;
+    sbn4::team *team_ = nullptr;
+    sbn4::exec exec_{stack_, {}};   // kept, so a call passes a reference (built per call it cost 1-2 ns at 1-8 limbs)
 
 public:
     region() = default;
@@ -43,6 +52,9 @@ public:
     uint8_t *tables() const noexcept { return base_; }
     uint64_t table_bytes() const noexcept { return table_bytes_; }
     frame &stack() noexcept { return stack_; }
+    sbn4::team *team() const noexcept { return team_; }
+    // The context of library calls on this region: its value stack and every rank of its team.
+    const sbn4::exec &exec() const noexcept { return exec_; }
     uint64_t bytes() const noexcept { return bytes_; }
     bool hugetlb() const noexcept { return hugetlb_; }
 };

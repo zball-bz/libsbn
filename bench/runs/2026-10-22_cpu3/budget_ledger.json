@@ -1,0 +1,74 @@
+{
+ "flint:mul": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-flint-cpu3",
+    "spent_s": 12.43,
+    "t": 1792593838.847744
+   }
+  ],
+  "total_s": 30.0
+ },
+ "flint:sqr": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "sqr-flint-cpu3",
+    "spent_s": 13.87,
+    "t": 1792593851.4738762
+   }
+  ],
+  "total_s": 30.0
+ },
+ "gmp:mul": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-gmp-cpu3",
+    "spent_s": 18.25,
+    "t": 1792593803.5292044
+   }
+  ],
+  "total_s": 30.0
+ },
+ "gmp:sqr": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "sqr-gmp-cpu3",
+    "spent_s": 16.39,
+    "t": 1792593822.132438
+   }
+  ],
+  "total_s": 30.0
+ },
+ "mul-v4-service": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-service-1021f-cpu3",
+    "spent_s": 52.76,
+    "t": 1792593687.0580626
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-service-1021g-cpu3",
+    "spent_s": 62.81,
+    "t": 1792593740.2091386
+   }
+  ],
+  "total_s": 120.0
+ },
+ "mul-yc": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-yc-1021-cpu3",
+    "spent_s": 21.77,
+    "t": 1792593865.7796042
+   }
+  ],
+  "total_s": 120.0
+ }
+}

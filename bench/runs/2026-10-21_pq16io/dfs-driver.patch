@@ -1,0 +1,198 @@
+--- a/src/core/pq16/engine.hpp
++++ b/src/core/pq16/engine.hpp
+@@ -1218,10 +1218,8 @@
+ }
+ 
+ // ------------------------------------------------------------------
+-// drivers. Recursive blocking ladder (~L3-slice / L2 / L1 of tile data):
+-// stages too long for the current tier run as full-span sweeps, everything
+-// below recurses into tier-sized chunks so a chunk's remaining stages +
+-// leaves happen while cache-resident.
++// drivers. The serial transform is the DFS-order loop over L1 units below
++// (pq16_dfs_fwd / pq16_dfs_inv); the tiers size the threaded drivers' chunks.
+ // ------------------------------------------------------------------
+ #ifndef PQ16_BLOCK
+ #define PQ16_BLOCK 2048u    /* L1 tier: 32 KB of tile data */
+@@ -1234,50 +1232,6 @@
+ #endif
+ static const uint32_t PQ16_TIERS[3] = { PQ16_BLOCK3, PQ16_BLOCK2, PQ16_BLOCK };
+ 
+-static void pq16_fwd_rec(double *d, uint32_t span, const pq16_shape *sh,
+-                         uint32_t s, unsigned tier, const pq16_plan *pl){
+-    while(tier < 3 && PQ16_TIERS[tier] >= span) tier++;
+-    if(tier == 3){
+-        for(uint32_t ss = s; ss < sh->cnt; ++ss)
+-            pq16_r8_stage(d, span, sh->len[ss], pl->tw8[__builtin_ctz(sh->len[ss])]);
+-        pq16_leaf_run(d, span, sh->leaf, pl);
+-        return;
+-    }
+-    uint32_t chunk = PQ16_TIERS[tier];
+-    while(s < sh->cnt && sh->len[s] > chunk){
+-        pq16_r8_stage(d, span, sh->len[s], pl->tw8[__builtin_ctz(sh->len[s])]);
+-        s++;
+-    }
+-    for(uint32_t base = 0; base < span; base += chunk)
+-        pq16_fwd_rec(d + 2u * (size_t)base, chunk, sh, s, tier + 1u, pl);
+-}
+-static void pq16_inv_rec(double *d, uint32_t span, const pq16_shape *sh,
+-                         uint32_t s, unsigned tier, const pq16_plan *pl){
+-    while(tier < 3 && PQ16_TIERS[tier] >= span) tier++;
+-    if(tier == 3){
+-        for(uint32_t ss = sh->cnt; ss-- > s; )
+-            pq16_ir8_stage(d, span, sh->len[ss], pl->tw8[__builtin_ctz(sh->len[ss])]);
+-        return;
+-    }
+-    uint32_t chunk = PQ16_TIERS[tier];
+-    uint32_t s1 = s;
+-    while(s1 < sh->cnt && sh->len[s1] > chunk) s1++;
+-    for(uint32_t base = 0; base < span; base += chunk)
+-        pq16_inv_rec(d + 2u * (size_t)base, chunk, sh, s1, tier + 1u, pl);
+-    for(uint32_t ss = s1; ss-- > s; )
+-        pq16_ir8_stage(d, span, sh->len[ss], pl->tw8[__builtin_ctz(sh->len[ss])]);
+-}
+-
+-static inline void pq16_fwd_core(double *data, uint32_t n, const pq16_plan *pl){
+-    pq16_shape sh = pq16_shape_of(n);
+-    pq16_fwd_rec(data, n, &sh, 0, 0, pl);
+-}
+-// inverse r8 stages only (leaves already applied by the fused pointwise)
+-static inline void pq16_inv_r8_only(double *data, uint32_t n, const pq16_plan *pl){
+-    pq16_shape sh = pq16_shape_of(n);
+-    pq16_inv_rec(data, n, &sh, 0, 0, pl);
+-}
+-
+ // ------------------------------------------------------------------
+ // odd-radix branch plan (2026-09-08). The pow2 branch of a CT / PFA /
+ // right-angle product runs its stages from this list instead of the
+@@ -1323,42 +1277,62 @@
+         }
+     }
+ }
+-static void pq16_odd_fwd_rec(double *d, uint32_t span, const pq16_odd_plan *p,
+-                             uint32_t s, unsigned tier, const pq16_plan *pl){
+-    while(tier < 3 && PQ16_TIERS[tier] >= span) tier++;
+-    if(tier == 3){
+-        for(uint32_t ss = s; ss < p->cnt; ++ss) pq16_odd_stage(d, span, p, ss, pl, 0);
+-        pq16_leaf_run(d, span, p->leaf, pl);
+-        return;
+-    }
+-    const uint32_t chunk = PQ16_TIERS[tier];
+-    while(s < p->cnt && p->len[s] > chunk){ pq16_odd_stage(d, span, p, s, pl, 0); s++; }
+-    for(uint32_t base = 0; base < span; base += chunk)
+-        pq16_odd_fwd_rec(d + 2u * (size_t)base, chunk, p, s, tier + 1u, pl);
+-}
+-static void pq16_odd_inv_rec(double *d, uint32_t span, const pq16_odd_plan *p,
+-                             uint32_t s, unsigned tier, const pq16_plan *pl){
+-    while(tier < 3 && PQ16_TIERS[tier] >= span) tier++;
+-    if(tier == 3){
+-        for(uint32_t ss = p->cnt; ss-- > s; ) pq16_odd_stage(d, span, p, ss, pl, 1);
+-        return;
++// DFS-order iterative driver (2026-10-21, replaces the tiered recursions): one pass over L1 units
++// of PQ16_BLOCK points. A stage longer than the unit runs on its block when the unit is the
++// block's first (forward) or last (inverse); the stages that fit the unit and the leaves run on
++// the unit as one span. Every stage operation is unchanged, so the results are bit-identical.
++// s0: the first stage still to run (the threaded drivers enter below their full-span sweeps).
++static void pq16_dfs_fwd(double *d, uint32_t span, const pq16_odd_plan *p, uint32_t s0, const pq16_plan *pl){
++    const uint32_t unit = span < PQ16_BLOCK ? span : PQ16_BLOCK;
++    uint32_t si = s0;
++    while(si < p->cnt && p->len[si] > unit) si++;
++    for(uint32_t u = 0; u < span; u += unit){
++        double *du = d + 2u * (size_t)u;
++        for(uint32_t s = s0; s < si; ++s)
++            if(u % p->len[s] == 0) pq16_odd_stage(du, p->len[s], p, s, pl, 0);
++        for(uint32_t s = si; s < p->cnt; ++s) pq16_odd_stage(du, unit, p, s, pl, 0);
++        pq16_leaf_run(du, unit, p->leaf, pl);
++    }
++}
++// inverse r8/r4 stages after the pointwise-fused inverse leaves
++static void pq16_dfs_inv(double *d, uint32_t span, const pq16_odd_plan *p, uint32_t s0, const pq16_plan *pl){
++    const uint32_t unit = span < PQ16_BLOCK ? span : PQ16_BLOCK;
++    uint32_t si = s0;
++    while(si < p->cnt && p->len[si] > unit) si++;
++    for(uint32_t u = 0; u < span; u += unit){
++        for(uint32_t s = p->cnt; s-- > si; ) pq16_odd_stage(d + 2u * (size_t)u, unit, p, s, pl, 1);
++        for(uint32_t s = si; s-- > s0; ){
++            const uint32_t end = u + unit;
++            if(end % p->len[s] == 0) pq16_odd_stage(d + 2u * (size_t)(end - p->len[s]), p->len[s], p, s, pl, 1);
++        }
+     }
+-    const uint32_t chunk = PQ16_TIERS[tier];
+-    uint32_t s1 = s;
+-    while(s1 < p->cnt && p->len[s1] > chunk) s1++;
+-    for(uint32_t base = 0; base < span; base += chunk)
+-        pq16_odd_inv_rec(d + 2u * (size_t)base, chunk, p, s1, tier + 1u, pl);
+-    for(uint32_t ss = s1; ss-- > s; ) pq16_odd_stage(d, span, p, ss, pl, 1);
++}
++// the classic branch (after its separate r22): radix-8 stages of pq16_shape_of, then the leaf
++static inline pq16_odd_plan pq16_shape_plan(const pq16_shape *sh){
++    pq16_odd_plan p; p.leaf = sh->leaf; p.cnt = sh->cnt;
++    for(uint32_t i = 0; i < sh->cnt; ++i){ p.len[i] = sh->len[i]; p.radix[i] = 8; }
++    return p;
++}
++static inline void pq16_fwd_core(double *data, uint32_t n, const pq16_plan *pl){
++    const pq16_shape sh = pq16_shape_of(n);
++    const pq16_odd_plan p = pq16_shape_plan(&sh);
++    pq16_dfs_fwd(data, n, &p, 0, pl);
++}
++// inverse r8 stages only (leaves already applied by the fused pointwise)
++static inline void pq16_inv_r8_only(double *data, uint32_t n, const pq16_plan *pl){
++    const pq16_shape sh = pq16_shape_of(n);
++    const pq16_odd_plan p = pq16_shape_plan(&sh);
++    pq16_dfs_inv(data, n, &p, 0, pl);
+ }
+ // whole forward of one odd-radix branch after its M-stage (all stages + leaf)
+ static inline void pq16_odd_fwd(double *data, uint32_t n, const pq16_plan *pl){
+     const pq16_odd_plan p = pq16_odd_plan_of(n);
+-    pq16_odd_fwd_rec(data, n, &p, 0, 0, pl);
++    pq16_dfs_fwd(data, n, &p, 0, pl);
+ }
+ // whole inverse of one odd-radix branch after the pointwise-fused leaves (natural order out)
+ static inline void pq16_odd_inv(double *data, uint32_t n, const pq16_plan *pl){
+     const pq16_odd_plan p = pq16_odd_plan_of(n);
+-    pq16_odd_inv_rec(data, n, &p, 0, 0, pl);
++    pq16_dfs_inv(data, n, &p, 0, pl);
+ }
+ 
+ /* ---- G5-P4: wide drivers -------------------------------------------
+@@ -1402,8 +1376,9 @@
+     pq16_chunk_fctx *c = (pq16_chunk_fctx *)c_;
+     (void)w; (void)ws;
+     double *d = c->d + 2u * (size_t)i * c->chunk;
+-    if(c->inv) pq16_inv_rec(d, c->chunk, c->sh, c->s, c->tier + 1u, c->pl);
+-    else       pq16_fwd_rec(d, c->chunk, c->sh, c->s, c->tier + 1u, c->pl);
++    const pq16_odd_plan p = pq16_shape_plan(c->sh);
++    if(c->inv) pq16_dfs_inv(d, c->chunk, &p, c->s, c->pl);
++    else       pq16_dfs_fwd(d, c->chunk, &p, c->s, c->pl);
+ }
+ /* pick the chunk tier for a wide descent: L3 chunks when they already
+  * feed nthr tasks, else drop to the L2 tier (more tasks; each worker's
+@@ -1425,7 +1400,7 @@
+     pq16_shape sh = pq16_shape_of(n);
+     const unsigned ct = t && nthr > 1 ? pq16_chunk_tier(n, nthr) : 3;
+     if(ct == 3){
+-        pq16_fwd_rec(data, n, &sh, 0, 0, pl);
++        pq16_fwd_core(data, n, pl);
+         return;
+     }
+     const uint32_t chunk = PQ16_TIERS[ct];
+@@ -1444,7 +1419,7 @@
+     pq16_shape sh = pq16_shape_of(n);
+     const unsigned ct = t && nthr > 1 ? pq16_chunk_tier(n, nthr) : 3;
+     if(ct == 3){
+-        pq16_inv_rec(data, n, &sh, 0, 0, pl);
++        pq16_inv_r8_only(data, n, pl);
+         return;
+     }
+     const uint32_t chunk = PQ16_TIERS[ct];
+@@ -1524,8 +1499,9 @@
+     (void)w; (void)ws;
+     const uint32_t b = (uint32_t)(i / c->nchunk), k = (uint32_t)(i % c->nchunk);
+     double *d = c->data + 2u * (size_t)c->n * b + 2u * (size_t)k * c->chunk;
+-    if(c->inv) pq16_inv_rec(d, c->chunk, c->sh, c->s, c->tier + 1u, c->pl);
+-    else       pq16_fwd_rec(d, c->chunk, c->sh, c->s, c->tier + 1u, c->pl);
++    const pq16_odd_plan p = pq16_shape_plan(c->sh);
++    if(c->inv) pq16_dfs_inv(d, c->chunk, &p, c->s, c->pl);
++    else       pq16_dfs_fwd(d, c->chunk, &p, c->s, c->pl);
+ }
+ static inline void pq16_pfa_fwd_w(double *data, const uint64_t *src,
+                                   int64_t cnt, uint32_t n, uint32_t M,

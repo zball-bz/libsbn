@@ -1,0 +1,113 @@
+diff --git a/src/plan/ntt48/arith.hpp b/src/plan/ntt48/arith.hpp
+index 6a3af0cf..2cfc5fa7 100644
+--- a/src/plan/ntt48/arith.hpp
++++ b/src/plan/ntt48/arith.hpp
+@@ -157,13 +157,12 @@ inline V redc1(V a, V c, V J, V p, V M){
+     __mmask8 cy = _mm512_test_epi64_mask(xm, M);
+     return _mm512_mask_add_epi64(r, cy, r, vset(1));
+ }
+-/* x·inv2 mod p by halving: x in [0,4p) → sh2 → [0,2p) → +p·odd → >>1 → [0,1.5p) */
+-inline V halve(V x, V p, V p2){
+-    V y = sh2(x, p2);
+-    V odd = _mm512_and_si512(y, vset(1));
+-    V add = _mm512_and_si512(_mm512_sub_epi64(_mm512_setzero_si512(), odd), p);
+-    return _mm512_srli_epi64(_mm512_add_epi64(y, add), 1);
++/* x·inv2 mod p by halving, no IFMA: half_u64 x in [0,4p) → +p·odd → >>1 → [0,2.5p);
++ * halve x in [0,4p) → sh2 → [0,2p) → half_u64 → [0,1.5p) */
++inline V half_u64(V x, V p){
++    return _mm512_srli_epi64(_mm512_mask_add_epi64(x, _mm512_test_epi64_mask(x, vset(1)), x, p), 1);
+ }
++inline V halve(V x, V p, V p2){ return half_u64(sh2(x, p2), p); }
+ 
+ struct vcc { V c, rec; };
+ inline vcc vcc_of(cc t){ vcc v = { vset(t.c), vset(t.rec) }; return v; }
+diff --git a/src/plan/ntt48/rows.hpp b/src/plan/ntt48/rows.hpp
+index d9e05c13..2acb1525 100644
+--- a/src/plan/ntt48/rows.hpp
++++ b/src/plan/ntt48/rows.hpp
+@@ -578,7 +578,6 @@ void cfinv_rec(V *x, size_t n, size_t j, const Prime &P, V p, V p2, V pn, PfCur
+     if(n == 1) return;
+     PrimeV pv; pv.from3(p, p2, pn, P);
+     const size_t m = n >> 1, mW = m * W;
+-    const vcc i2 = vcc_of(P.inv2);
+     const vcc wi2 = wi2_of(P, j, pv.p);
+     if constexpr(TR == 0){
+         cfinv_rec<TR, W>(x, m, 2 * j, P, p, p2, pn, pf);
+@@ -586,13 +585,13 @@ void cfinv_rec(V *x, size_t n, size_t j, const Prime &P, V p, V p2, V pn, PfCur
+         for(size_t i = 0; i < mW; ++i){
+             if(!(i & 7)) CR_PF(pf, 1);
+             V a = sh2(x[i], pv.p2), b = sh2(x[i + mW], pv.p2);
+-            x[i] = b52(_mm512_add_epi64(a, b), i2.c, i2.rec, pv.pn);
++            x[i] = half_u64(_mm512_add_epi64(a, b), pv.p);
+             x[i + mW] = b52(_mm512_add_epi64(a, _mm512_sub_epi64(pv.p2, b)), wi2.c, wi2.rec, pv.pn);
+         }
+     }else{
+         for(size_t i = 0; i < mW; ++i){
+             if(!(i & 7)) CR_PF(pf, 1);
+-            V t1 = b52(x[i], i2.c, i2.rec, pv.pn);
++            V t1 = halve(x[i], pv.p, pv.p2);
+             V t2 = b52(x[i + mW], wi2.c, wi2.rec, pv.pn);
+             x[i] = _mm512_add_epi64(t1, t2);
+             x[i + mW] = _mm512_add_epi64(t1, _mm512_sub_epi64(pv.p2, t2));
+@@ -657,11 +656,10 @@ void itft_r(V *x, size_t n, size_t j, size_t l, const Prime &P, V p, V p2, V pn,
+                 x[i + mW] = sh2(_mm512_add_epi64(ai, nb), pv.p2);
+             }
+             itft_r<TR, FAST, W, false>(x + mW, m, 2 * j + 1, l - m, P, p, p2, pn, pf);
+-            const vcc i2 = vcc_of(P.inv2);
+             const vcc wi2 = wi2_of(P, j, pv.p);
+             for(size_t i = 0; i < (l - m) * W; ++i){
+                 V b = sh2(x[i], pv.p2), c = sh2(x[i + mW], pv.p2);
+-                x[i] = b52(_mm512_add_epi64(b, c), i2.c, i2.rec, pv.pn);
++                x[i] = half_u64(_mm512_add_epi64(b, c), pv.p);
+                 x[i + mW] = b52(_mm512_add_epi64(b, _mm512_sub_epi64(pv.p2, c)), wi2.c, wi2.rec, pv.pn);
+             }
+         }
+@@ -677,10 +675,9 @@ void itft_r(V *x, size_t n, size_t j, size_t l, const Prime &P, V p, V p2, V pn,
+                 x[i + mW] = sh2(_mm512_add_epi64(sh2(x[i + mW], pv.p2), wb), pv.p2);
+             }
+         }else{
+-            const vcc i2 = vcc_of(P.inv2);
+             const vcc wi2 = wi2_of(P, j, pv.p);
+             for(size_t i = 0; i < (l - m) * W; ++i){
+-                V t1 = b52(x[i], i2.c, i2.rec, pv.pn);
++                V t1 = halve(x[i], pv.p, pv.p2);
+                 V t2 = b52(x[i + mW], wi2.c, wi2.rec, pv.pn);
+                 x[i] = sh2(_mm512_add_epi64(t1, t2), pv.p2);
+                 x[i + mW] = sh2(_mm512_add_epi64(t1, _mm512_sub_epi64(pv.p2, t2)), pv.p2);
+@@ -732,9 +729,8 @@ inline void itft(V *x, size_t n, size_t j, size_t l, const Prime &P, const Prime
+ /* The 8-point column kernels take the seven node constants of their three levels from Col8Tw, built
+  * once per column pass (heap index h: root 1, children 2h and 2h+1 = tree nodes 2^d·j + i). Inside
+  * the per-column loop the stores may alias the tables, so nothing table-derived is left there. */
+-struct Col8Tw { vcc w[8], wi2[8], i2; };
++struct Col8Tw { vcc w[8], wi2[8]; };
+ inline void col8_build(Col8Tw &t, size_t j, const Prime &P, const PrimeV &pv){
+-    t.i2 = vcc_of(P.inv2);
+     for(size_t d = 0; d < 3; ++d)
+         for(size_t i = 0; i < ((size_t)1 << d); ++i){
+             const size_t h = ((size_t)1 << d) + i, node = (j << d) + i;
+@@ -751,10 +747,10 @@ void cfinv8_r(V *x, const Col8Tw &tw, const PrimeV &pv){
+         constexpr int m = N / 2;
+         cfinv8_r<m, 2 * Hh>(x, tw, pv);
+         cfinv8_r<m, 2 * Hh + 1>(x + m, tw, pv);
+-        const vcc i2 = tw.i2, wi2 = tw.wi2[Hh];
++        const vcc wi2 = tw.wi2[Hh];
+         for(int i = 0; i < m; ++i){
+             V a = sh2(x[i], pv.p2), b = sh2(x[i + m], pv.p2);
+-            x[i] = b52(_mm512_add_epi64(a, b), i2.c, i2.rec, pv.pn);
++            x[i] = half_u64(_mm512_add_epi64(a, b), pv.p);
+             x[i + m] = b52(_mm512_add_epi64(a, _mm512_sub_epi64(pv.p2, b)), wi2.c, wi2.rec, pv.pn);
+         }
+     }
+@@ -836,10 +832,10 @@ void itft8_r(V *x, const Col8Tw &tw, const PrimeV &pv){
+                 }
+             }
+             itft8_r<m, L - m, false, 2 * Hh + 1>(x + m, tw, pv);
+-            const vcc i2 = tw.i2, wi2 = tw.wi2[Hh];
++            const vcc wi2 = tw.wi2[Hh];
+             for(int i = 0; i < L - m; ++i){
+                 V b = sh2(x[i], pv.p2), c = sh2(x[i + m], pv.p2);
+-                x[i] = b52(_mm512_add_epi64(b, c), i2.c, i2.rec, pv.pn);
++                x[i] = half_u64(_mm512_add_epi64(b, c), pv.p);
+                 x[i + m] = b52(_mm512_add_epi64(b, _mm512_sub_epi64(pv.p2, c)), wi2.c, wi2.rec, pv.pn);
+             }
+         }

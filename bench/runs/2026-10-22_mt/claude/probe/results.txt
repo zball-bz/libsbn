@@ -1,0 +1,287 @@
+# mtprobe results, 2026-10-22 02:1x-02:4x, pinrun.py (both locks, freq_pin 4.55 GHz on the set + siblings, Tctl <= 50 C)
+# binary: clang++ -O2 -std=c++20 -march=x86-64-v4 -mtune=znver5 -pthread mtprobe.cpp (not kept)
+
+## pingpong (one cache line there and back, spinning without pause)
+pingpong 12 13: 111.4 ns per round trip (best of 4 x 100000)
+pingpong 2 3: 95.9 ns per round trip (best of 4 x 100000)
+pingpong 3 12: 416.6 ns per round trip (best of 4 x 100000)
+pingpong 12 3: 418.4 ns per round trip (best of 4 x 100000)
+pingpong 12 28: 47.8 ns per round trip (best of 4 x 100000)
+pingpong 8 15: 115.7 ns per round trip (best of 4 x 100000)
+
+## forkjoin (controller = first CPU; zero work; best of 4 x 25000 episodes; barrier: 100000 rounds)
+[12,13] forkjoin flags   k=2 : 115.0 ns per episode
+[12,13] forkjoin counter k=2 : 107.8 ns per episode
+[12,13] barrier  sense   k=2 : 59.9 ns per round
+[12-15] forkjoin flags   k=4 : 151.0 ns per episode
+[12-15] forkjoin counter k=4 : 164.6 ns per episode
+[12-15] barrier  sense   k=4 : 117.8 ns per round
+[12-15,8-11] forkjoin flags   k=8 : 199.4 ns per episode
+[12-15,8-11] forkjoin counter k=8 : 288.9 ns per episode
+[12-15,8-11] barrier  sense   k=8 : 249.1 ns per round
+[12-15,8-11,0-7] forkjoin flags   k=16 : 874.4 ns per episode
+[12-15,8-11,0-7] forkjoin counter k=16 : 881.0 ns per episode
+[12-15,8-11,0-7] barrier  sense   k=16 : 604.0 ns per round
+[2,3] forkjoin flags   k=2 : 105.2 ns per episode
+[2,3] forkjoin counter k=2 : 94.6 ns per episode
+[2,3] barrier  sense   k=2 : 61.6 ns per round
+[2-5] forkjoin flags   k=4 : 143.7 ns per episode
+[2-5] forkjoin counter k=4 : 162.1 ns per episode
+[2-5] barrier  sense   k=4 : 116.0 ns per round
+[0-7] forkjoin flags   k=8 : 191.2 ns per episode
+[0-7] forkjoin counter k=8 : 271.7 ns per episode
+[0-7] barrier  sense   k=8 : 251.8 ns per round
+
+## wake (worker parked on a futex; the waker sleeps GAP, stamps rdtsc, sets the word, FUTEX_WAKE; cpuidle: POLL C1 C2 C3, exit 0/1/18/350 us)
+wake 12 -> 13 gap 2000 us: running after median 11981 ns, p10 11401, p90 33222 (n 400); waker's wake call median 710 ns
+wake 12 -> 13 gap 100 us: running after median 2510 ns, p10 2070, p90 3290 (n 400); waker's wake call median 400 ns
+wake 12 -> 13 gap 20 us: running after median 2030 ns, p10 1990, p90 2450 (n 400); waker's wake call median 400 ns
+wake 2 -> 3 gap 2000 us: running after median 13781 ns, p10 12631, p90 35572 (n 400); waker's wake call median 520 ns
+wake 2 -> 3 gap 100 us: running after median 3100 ns, p10 2390, p90 3930 (n 400); waker's wake call median 510 ns
+wake 3 -> 12 gap 2000 us: running after median 13451 ns, p10 6520, p90 52902 (n 400); waker's wake call median 1040 ns
+wake 3 -> 12 gap 100 us: running after median 3800 ns, p10 3280, p90 4640 (n 400); waker's wake call median 1020 ns
+
+## bw (each thread streams its own buffer, 2 MiB aligned + MADV_HUGEPAGE, AVX-512 loads / stores)
+# single core: CPU 12, then CPU 3 (read only)
+bw read  k= 1      256 KiB each:   197.7 GB/s total,  197.7 GB/s per thread
+bw write k= 1      256 KiB each:   201.2 GB/s total,  201.2 GB/s per thread
+bw read  k= 1     4096 KiB each:   137.2 GB/s total,  137.2 GB/s per thread
+bw write k= 1     4096 KiB each:   130.0 GB/s total,  130.0 GB/s per thread
+bw read  k= 1    65536 KiB each:    60.2 GB/s total,   60.2 GB/s per thread
+bw write k= 1    65536 KiB each:    40.5 GB/s total,   40.5 GB/s per thread
+bw read  k= 1   524288 KiB each:    39.8 GB/s total,   39.8 GB/s per thread
+bw write k= 1   524288 KiB each:    33.6 GB/s total,   33.6 GB/s per thread
+bw read  k= 1      256 KiB each:   215.2 GB/s total,  215.2 GB/s per thread
+bw read  k= 1     4096 KiB each:   145.1 GB/s total,  145.1 GB/s per thread
+bw read  k= 1    65536 KiB each:    60.6 GB/s total,   60.6 GB/s per thread
+bw read  k= 1   524288 KiB each:    41.1 GB/s total,   41.1 GB/s per thread
+[12,13] bw read  k= 2     2048 KiB each:   271.3 GB/s total,  135.7 GB/s per thread
+[12,13] bw write k= 2     2048 KiB each:   255.2 GB/s total,  127.6 GB/s per thread
+[12,13] bw read  k= 2    65536 KiB each:    65.6 GB/s total,   32.8 GB/s per thread
+[12,13] bw write k= 2    65536 KiB each:    46.5 GB/s total,   23.2 GB/s per thread
+[12-15] bw read  k= 4     2048 KiB each:   559.1 GB/s total,  139.8 GB/s per thread
+[12-15] bw write k= 4     2048 KiB each:   501.4 GB/s total,  125.4 GB/s per thread
+[12-15] bw read  k= 4    65536 KiB each:    59.8 GB/s total,   14.9 GB/s per thread
+[12-15] bw write k= 4    65536 KiB each:    48.0 GB/s total,   12.0 GB/s per thread
+[12-15,8-11] bw read  k= 8     2048 KiB each:   958.7 GB/s total,  119.8 GB/s per thread
+[12-15,8-11] bw write k= 8     2048 KiB each:   946.9 GB/s total,  118.4 GB/s per thread
+[12-15,8-11] bw read  k= 8    65536 KiB each:    57.8 GB/s total,    7.2 GB/s per thread
+[12-15,8-11] bw write k= 8    65536 KiB each:    51.9 GB/s total,    6.5 GB/s per thread
+[12-15,8-11,0-7] bw read  k=16     2048 KiB each:  1881.7 GB/s total,  117.6 GB/s per thread
+[12-15,8-11,0-7] bw write k=16     2048 KiB each:  1828.1 GB/s total,  114.3 GB/s per thread
+[12-15,8-11,0-7] bw read  k=16    65536 KiB each:   113.6 GB/s total,    7.1 GB/s per thread
+[12-15,8-11,0-7] bw write k=16    65536 KiB each:    92.4 GB/s total,    5.8 GB/s per thread
+
+## handoff (producer writes BYTES, then the consumer reads them; median of the consumer's read time)
+# the first run of this table deadlocked in a race of the old one-line protocol (fixed: request and response lines)
+handoff 12 -> 13      128 KiB: consumer reads   94.3 GB/s (median of 2047)
+handoff  3 -> 12      128 KiB: consumer reads   40.5 GB/s (median of 2047)
+handoff 28 -> 12      128 KiB: consumer reads  174.8 GB/s (median of 2047)
+handoff 12 -> 12      128 KiB: consumer reads  201.6 GB/s (median of 2047)
+handoff 12 -> 13      512 KiB: consumer reads  101.8 GB/s (median of 511)
+handoff  3 -> 12      512 KiB: consumer reads   42.8 GB/s (median of 511)
+handoff 28 -> 12      512 KiB: consumer reads  178.3 GB/s (median of 511)
+handoff 12 -> 12      512 KiB: consumer reads  202.4 GB/s (median of 511)
+handoff 12 -> 13     2048 KiB: consumer reads  126.6 GB/s (median of 127)
+handoff  3 -> 12     2048 KiB: consumer reads   44.7 GB/s (median of 127)
+handoff 28 -> 12     2048 KiB: consumer reads  120.8 GB/s (median of 127)
+handoff 12 -> 12     2048 KiB: consumer reads  134.0 GB/s (median of 127)
+handoff 12 -> 13     8192 KiB: consumer reads  126.6 GB/s (median of 31)
+handoff  3 -> 12     8192 KiB: consumer reads   45.9 GB/s (median of 31)
+handoff 28 -> 12     8192 KiB: consumer reads  119.3 GB/s (median of 31)
+handoff 12 -> 12     8192 KiB: consumer reads  129.2 GB/s (median of 31)
+
+## handoffs (k pairs at once; consumers start together after the last producer)
+[CCD0->CCD1] handoff group k=8      256 KiB each: read phase 42.1 GB/s total (median of 63; readers start together after the last writer)
+[CCD1 4->4] handoff group k=4      256 KiB each: read phase 214.4 GB/s total (median of 127; readers start together after the last writer)
+[CCD0->CCD1 4] handoff group k=4      256 KiB each: read phase 41.3 GB/s total (median of 127; readers start together after the last writer)
+[CCD0->CCD1 2] handoff group k=2      256 KiB each: read phase 40.5 GB/s total (median of 255; readers start together after the last writer)
+[CCD0->CCD1] handoff group k=8     1024 KiB each: read phase 42.4 GB/s total (median of 15; readers start together after the last writer)
+[CCD1 4->4] handoff group k=4     1024 KiB each: read phase 229.3 GB/s total (median of 31; readers start together after the last writer)
+[CCD0->CCD1 4] handoff group k=4     1024 KiB each: read phase 42.6 GB/s total (median of 31; readers start together after the last writer)
+[CCD0->CCD1 2] handoff group k=2     1024 KiB each: read phase 42.0 GB/s total (median of 63; readers start together after the last writer)
+
+## mwake (worker waits in MONITORX/MWAITX on the flag line, C1 hint, 100k-tick timer re-armed; compiled with -mmwaitx)
+mwaitx 12 -> 13 gap 2000 us: running after median 250 ns, p10 170, p90 290 (n 400); mwaitx calls per wait median 62
+mwaitx 12 -> 13 gap 100 us: running after median 290 ns, p10 290, p90 300 (n 400); mwaitx calls per wait median 5
+mwaitx 2 -> 3 gap 2000 us: running after median 280 ns, p10 210, p90 290 (n 400); mwaitx calls per wait median 62
+mwaitx 3 -> 12 gap 2000 us: running after median 320 ns, p10 240, p90 370 (n 400); mwaitx calls per wait median 62
+
+## idle power (power.sh: 7 idle workers on CPUs 9-15 for 3 s, CCD1 pinned at 4.55 GHz; amdgpu PPT sampled every 0.1 s
+## over the middle 2 s; Tctl at the end)
+park 9-15      PPT median 19.0 W (min 18.0, max 19.0), Tctl after 42.5 C
+spin 9-15      PPT median 54.5 W (min 36.1, max 57.1), Tctl after 68.9 C
+mwaitx 9-15    PPT median 21.0 W (min 19.1, max 22.0), Tctl after 44.0 C
+park 9-15      PPT median 18.0 W (min 18.0, max 18.1), Tctl after 42.4 C
+spin 9-15      PPT median 53.1 W (min 36.0, max 56.0), Tctl after 69.2 C
+mwaitx 9-15    PPT median 21.1 W (min 20.0, max 22.0), Tctl after 44.2 C
+
+## burn (AVX-512 FMA, 8 independent chains per thread, 1.5 s, under perf stat -e cycles,task-clock; GHz = cycles / task-clock
+## summed over the threads; pinrun.py pins the set + siblings at 4.55 GHz; fans level 2)
+w1 CPU 12                    4.432 GHz
+w1 CPU 3                     4.492 GHz
+w2 12,13 (CCD1)              4.446 GHz
+w2 2,3 (CCD0)                4.480 GHz
+w4 12-15 (CCD1)              4.404 GHz
+w4 2-5 (CCD0)                4.484 GHz
+w8 8-15 (CCD1)               4.318 GHz
+w8 0-7 (CCD0)                4.507 GHz
+w16                          4.388 GHz
+# repeats
+w8 8-15 (CCD1) #1            4.347 GHz
+w8 0-7 (CCD0) #1             4.504 GHz
+w4 12-15 (CCD1) #1           4.409 GHz
+w4 2-5 (CCD0) #1             4.487 GHz
+w8 8-15 (CCD1) #2            4.321 GHz
+w8 0-7 (CCD0) #2             4.506 GHz
+w4 12-15 (CCD1) #2           4.400 GHz
+w4 2-5 (CCD0) #2             4.486 GHz
+
+## CCD clock investigation (owner: why do the CCDs differ?) -- pinrun.py --khz overrides the pin; perf stat -I for traces
+# single-core request sweep, AVX-512 burn 1 s
+set 3      request 3500 MHz delivered 3.447 GHz ratio 0.9847
+set 12     request 3500 MHz delivered 3.489 GHz ratio 0.9967
+set 3      request 4000 MHz delivered 3.952 GHz ratio 0.9880
+set 12     request 4000 MHz delivered 3.991 GHz ratio 0.9978
+set 3      request 4250 MHz delivered 4.183 GHz ratio 0.9843
+set 12     request 4250 MHz delivered 4.233 GHz ratio 0.9961
+set 3      request 4400 MHz delivered 4.341 GHz ratio 0.9865
+set 12     request 4400 MHz delivered 4.331 GHz ratio 0.9844
+set 3      request 4500 MHz delivered 4.423 GHz ratio 0.9828
+set 12     request 4500 MHz delivered 4.381 GHz ratio 0.9735
+set 3      request 4550 MHz delivered 4.497 GHz ratio 0.9883
+set 12     request 4550 MHz delivered 4.384 GHz ratio 0.9634
+set 3      request 4600 MHz delivered 4.571 GHz ratio 0.9936
+set 12     request 4600 MHz delivered 4.388 GHz ratio 0.9538
+set 3      request 4700 MHz delivered 4.652 GHz ratio 0.9897
+set 12     request 4700 MHz delivered 4.370 GHz ratio 0.9299
+set 3      request 4800 MHz delivered 4.738 GHz ratio 0.9870
+set 12     request 4800 MHz delivered 4.421 GHz ratio 0.9211
+set 3      request 5000 MHz delivered 4.919 GHz ratio 0.9838
+set 12     request 5000 MHz delivered 4.389 GHz ratio 0.8777
+set 3      request 5187 MHz delivered 5.074 GHz ratio 0.9781
+set 12     request 5187 MHz delivered 4.386 GHz ratio 0.8456
+# load type, request 4550 / 5187 (free)
+burn-int  set 12    request 4550 MHz delivered 4.421 GHz
+burn-int  set 3     request 4550 MHz delivered 4.485 GHz
+burn-int  set 12    request 5187 MHz delivered 4.436 GHz
+burn-int  set 3     request 5187 MHz delivered 5.105 GHz
+burn-ymm  set 12    request 4550 MHz delivered 4.404 GHz
+burn-ymm  set 3     request 4550 MHz delivered 4.483 GHz
+burn-ymm  set 12    request 5187 MHz delivered 4.419 GHz
+burn-ymm  set 3     request 5187 MHz delivered 5.105 GHz
+burn      set 12    request 4550 MHz delivered 4.394 GHz
+burn      set 3     request 4550 MHz delivered 4.506 GHz
+burn      set 12    request 5187 MHz delivered 4.390 GHz
+burn      set 3     request 5187 MHz delivered 5.086 GHz
+# each core alone, free, integer load (first pass, in order 0..15)
+cpu  0 highest_perf 211 free max (integer load) 5.139 GHz
+cpu  1 highest_perf 206 free max (integer load) 5.124 GHz
+cpu  2 highest_perf 221 free max (integer load) 5.127 GHz
+cpu  3 highest_perf 216 free max (integer load) 5.111 GHz
+cpu  4 highest_perf 231 free max (integer load) 5.132 GHz
+cpu  5 highest_perf 236 free max (integer load) 5.122 GHz
+cpu  6 highest_perf 236 free max (integer load) 5.129 GHz
+cpu  7 highest_perf 226 free max (integer load) 5.120 GHz
+cpu  8 highest_perf 186 free max (integer load) 4.441 GHz
+cpu  9 highest_perf 166 free max (integer load) 4.436 GHz
+cpu 10 highest_perf 176 free max (integer load) 4.582 GHz
+cpu 11 highest_perf 196 free max (integer load) 4.424 GHz
+cpu 12 highest_perf 171 free max (integer load) 4.423 GHz
+cpu 13 highest_perf 181 free max (integer load) 4.567 GHz
+cpu 14 highest_perf 201 free max (integer load) 4.940 GHz
+cpu 15 highest_perf 191 free max (integer load) 5.027 GHz
+# EC power modes (balanced -> performance -> quiet -> balanced)
+mode balanced    cpu  9 free max 4.430 GHz
+mode balanced    cpu 12 free max 4.807 GHz
+mode balanced    cpu 14 free max 5.008 GHz
+mode balanced    cpu  3 free max 5.120 GHz
+mode performance cpu  9 free max 4.434 GHz
+mode performance cpu 12 free max 4.839 GHz
+mode performance cpu 14 free max 5.033 GHz
+mode performance cpu  3 free max 5.119 GHz
+mode quiet       cpu  9 free max 4.427 GHz
+mode quiet       cpu 12 free max 4.837 GHz
+mode quiet       cpu 14 free max 5.033 GHz
+mode quiet       cpu  3 free max 5.121 GHz
+mode balanced    cpu  9 free max 4.444 GHz
+mode balanced    cpu 12 free max 4.846 GHz
+mode balanced    cpu 14 free max 4.909 GHz
+mode balanced    cpu  3 free max 5.122 GHz
+# CCD1 cores repeated 4 times (free, integer load, 1 s)
+round 1 cpu  8 free max 4.476 GHz (Tctl at start 37.0)
+round 1 cpu  9 free max 4.870 GHz (Tctl at start 45.1)
+round 1 cpu 10 free max 4.968 GHz (Tctl at start 44.5)
+round 1 cpu 11 free max 4.965 GHz (Tctl at start 49.2)
+round 1 cpu 12 free max 5.030 GHz (Tctl at start 47.0)
+round 1 cpu 13 free max 4.963 GHz (Tctl at start 48.9)
+round 1 cpu 14 free max 5.009 GHz (Tctl at start 46.9)
+round 1 cpu 15 free max 5.036 GHz (Tctl at start 45.9)
+round 2 cpu  8 free max 5.028 GHz (Tctl at start 45.1)
+round 2 cpu  9 free max 4.739 GHz (Tctl at start 49.5)
+round 2 cpu 10 free max 4.879 GHz (Tctl at start 47.1)
+round 2 cpu 11 free max 4.423 GHz (Tctl at start 48.9)
+round 2 cpu 12 free max 4.599 GHz (Tctl at start 45.9)
+round 2 cpu 13 free max 4.962 GHz (Tctl at start 47.6)
+round 2 cpu 14 free max 4.912 GHz (Tctl at start 46.1)
+round 2 cpu 15 free max 5.039 GHz (Tctl at start 45.0)
+round 3 cpu  8 free max 5.027 GHz (Tctl at start 44.8)
+round 3 cpu  9 free max 5.028 GHz (Tctl at start 49.0)
+round 3 cpu 10 free max 5.012 GHz (Tctl at start 47.1)
+round 3 cpu 11 free max 4.522 GHz (Tctl at start 49.4)
+round 3 cpu 12 free max 4.736 GHz (Tctl at start 46.4)
+round 3 cpu 13 free max 4.794 GHz (Tctl at start 48.1)
+round 3 cpu 14 free max 5.024 GHz (Tctl at start 45.9)
+round 3 cpu 15 free max 5.037 GHz (Tctl at start 44.5)
+round 4 cpu  8 free max 5.025 GHz (Tctl at start 44.4)
+round 4 cpu  9 free max 5.032 GHz (Tctl at start 49.1)
+round 4 cpu 10 free max 5.011 GHz (Tctl at start 47.1)
+round 4 cpu 11 free max 4.427 GHz (Tctl at start 49.1)
+round 4 cpu 12 free max 4.850 GHz (Tctl at start 46.2)
+round 4 cpu 13 free max 5.032 GHz (Tctl at start 48.5)
+round 4 cpu 14 free max 5.033 GHz (Tctl at start 46.4)
+round 4 cpu 15 free max 5.037 GHz (Tctl at start 45.1)
+# 20 ms traces, free, integer load 3 s (trace-*.txt are perf stat -I output; first value = first 20 ms)
+cpu 12 run a: 4.25 -> 5.04 GHz in ~2.2 s, linear ~0.36 GHz/s, then flat 5.03-5.04
+cpu  9 run b: 4.55 -> 5.04 in ~1.7 s, then flat
+cpu 12 run c: 4.63 -> 5.04 in ~1.5 s, then flat
+cpu 11 run d: 4.82 -> 5.04 in ~0.9 s, then flat
+# start clocks (trace.py: first / 0.1 s / 0.5 s / last 20 ms interval of a 1 s run)
+cpu 3 from idle, free              first 5.09, at 0.1 s 5.14, 0.5 s 5.13, last 5.12 GHz (49 x 20 ms)
+cpu 3 from idle, pin 4.55          first 4.51, at 0.1 s 4.50, 0.5 s 4.50, last 4.50 GHz (50 x 20 ms)
+cpu 12 from idle, pin 4.55         first 4.21, at 0.1 s 4.24, 0.5 s 4.42, last 4.55 GHz (50 x 20 ms)
+cpu 12 warm 3 s, idle 0.1 s, free  first 4.19, at 0.1 s 4.24, 0.5 s 4.42, last 4.62 GHz (50 x 20 ms)
+cpu 12 warm 3 s, idle 0.5 s, free  first 4.23, at 0.1 s 4.25, 0.5 s 4.43, last 4.63 GHz (50 x 20 ms)
+cpu 12 warm 3 s, idle 2 s, free    first 4.20, at 0.1 s 4.24, 0.5 s 4.43, last 4.62 GHz (50 x 20 ms)
+cpu 12 warm 3 s, idle 5 s, free    first 4.20, at 0.1 s 4.25, 0.5 s 4.43, last 4.63 GHz (50 x 20 ms)
+cpu 12 while cpu 15 busy 3 s, free first 5.03, at 0.1 s 5.03, 0.5 s 5.02, last 5.03 GHz (50 x 20 ms)
+cpu 12 pin 4.55, cpu 15 idle mwaitx first 4.53, at 0.1 s 4.53, 0.5 s 4.49, last 4.48 GHz (50 x 20 ms)
+cpu 12 pin 4.55, cpu 15 idle park  first 4.31, at 0.1 s 4.34, 0.5 s 4.51, last 4.56 GHz (50 x 20 ms)
+cpu 12 pin 4.55, cpu 15 idle spin  first 4.51, at 0.1 s 4.50, 0.5 s 4.47, last 4.48 GHz (50 x 20 ms)
+# 100 ms traces, AVX-512 burn 3 s, pin 4.55
+AVX-512 8-15 pin 4.55, 100 ms: 4.15 4.18 4.21 4.25 4.29 4.33 4.36 4.40 4.44 4.48 4.52 4.55 4.57 4.57 4.57 4.57 4.56 4.56 4.55 4.54 4.53 4.52 4.52 4.51 4.51 4.51 4.51 4.51 4.51 4.51
+AVX-512 0-7 pin 4.55, 100 ms:  4.51 4.50 4.51 4.50 4.50 4.50 4.50 4.50 4.50 4.50 4.50 4.50 4.51 4.51 4.51 4.51 4.51 4.51 4.51 4.51 4.51 4.51 4.51 4.51 4.51 4.51 4.51 4.51 4.51 4.51
+AVX-512 12-15 pin 4.55, 100 ms: 4.23 4.27 4.31 4.34 4.38 4.42 4.45 4.48 4.52 4.56 4.55 4.55 4.55 4.55 4.54 4.54 4.55 4.54 4.54 4.53 4.52 4.52 4.50 4.50 4.49 4.49 4.49 4.50 4.50 4.50
+AVX-512 8-14 + 15 mwaitx:      4.54 4.55 4.55 4.54 4.54 4.54 4.53 4.53 4.52 4.52 4.50 4.50 4.48 4.48 4.47 4.47 4.47 4.47 4.47 4.47 4.47 4.48 4.48 4.49 4.49 4.48 4.48 4.49 4.47 4.48
+# cpuidle (both CCDs): POLL 0/0, C1 1/2, C2 18/36, C3 350/700 us (latency/residency); state*/disable and
+# /dev/cpu_dma_latency are root-only
+
+## keep-awake (owner chose the system fix, 2026-10-22): per-CPU PM QoS resume latency on the timing CCD while pinned
+# cpuidle state*/disable: group write is not enough, the kernel also requires CAP_SYS_ADMIN (EPERM); first install
+# script withdrawn. pm_qos_resume_latency_us: group write works (cpufreq-perms.service v2).
+# trace.py, 1 s integer load, pin 4.55 unless noted; --cool 90 = no cooling wait (start right after the pin)
+latency 100, no settle (cooling wait unknown)  cpu 12  first 4.27, at 0.1 s 4.29, 0.5 s 4.46, last 4.55
+latency 10: cpu 12 #1 first 4.22 (ramp), cpu 12 #2 first 4.56, cpu 3 first 4.49 / 4.49, 8-15 AVX-512 first 4.54
+latency 10, no cool, no kick       #1-3: first 4.24 / 4.27 / 4.30 (ramp)
+latency 10, no cool, every CCD1 thread woken by `taskset -c X true` first: 4.27 / 4.26 / 4.28 (ramp)
+latency 10, idle X s before the load (no cool): 0.5 s: 4.22 (ramp) / 4.48; 1 s: 4.59 / 4.54; 2 s: 4.55 / 4.57; 3 s: 4.51 / 4.51
+latency 100, idle 2 s before the load: 4.53 / 4.57;  latency 10, idle 2 s: 4.53 / 4.57
+idle package power (median of 20 samples over 2 s, background noise large): none 16.6 W, CCD1 latency 100: 12.6,
+CCD1 latency 10: 17.0, restored 13.0
+# final config: awake_latency_us 100, awake_settle_s 1.5 (in freqpin.apply), no cool
+final config, cpu 12, no cool #1   first 4.56, at 0.1 s 4.55, 0.5 s 4.54, last 4.49 GHz (50 x 20 ms)
+final config, cpu 12, no cool #2   first 4.55, at 0.1 s 4.56, 0.5 s 4.55, last 4.49 GHz (50 x 20 ms)
+final config, cpu 12, no cool #3   first 4.57, at 0.1 s 4.56, 0.5 s 4.55, last 4.49 GHz (50 x 20 ms)
+final config, cpu 3, no cool       first 4.48, at 0.1 s 4.50, 0.5 s 4.50, last 4.50 GHz (49 x 20 ms)
+final config, AVX-512 8-15:    4.56 4.56 4.55 4.54 4.54 4.52 4.51 4.51 4.50 4.50 4.50 4.50 4.50 4.50 4.51 4.51 4.51 4.51 4.51 4.51
+latencies after: 32 x 0

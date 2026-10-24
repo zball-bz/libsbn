@@ -1,0 +1,120 @@
+--- /tmp/claude-1000/-home-dev-bigint-libsbn-v3-u52/fb056836-322c-4d49-ad98-05a81dc42c9b/scratchpad/bh-backup/freqpin.py.20261022-031304	2026-10-21 13:57:05.209120251 +1100
++++ bh/freqpin.py	2026-10-22 03:24:25.025463001 +1100
+@@ -9,7 +9,16 @@
+ and both threads of a core (a core follows the higher request of its two threads); the delivered clock is about
+ 0.99 x the request. `fans` (optional): the EC fans are held at fan_level (0-5) meanwhile. restore() sets the free
+ limits and the fans' auto mode again: the configured free values, not the ones found, so a pin left behind by a killed
+-run is cleared too. Group write on the files comes from the host's cpufreq-perms / ec-su-axb35-perms services."""
++run is cleared too. Group write on the files comes from the host's cpufreq-perms / ec-su-axb35-perms services.
++
++`awake_latency_us` (optional, e.g. 100; 2026-10-22, libsbn_v4 bench/runs/2026-10-22_mt/CCD.md): while pinned, every
++CPU that shares an L3 with the set (its CCD, SMT siblings included) gets this per-CPU PM QoS resume latency
++(power/pm_qos_resume_latency_us), so the cpuidle governor does not pick deeper states (C3: exit 350 us). When all cores
++of a CCD sit in C3 the whole CCD sleeps, and the next load starts at ~4.2 GHz and ramps ~0.4 GHz/s to the pin; a CCD
++with one core in C1 does not. 100 us bars C3 (exit 350 us) and keeps C2 (18 us): enough. Barring C3 does not wake
++the CCD at once: apply() then waits awake_settle_s (default 1.5; measured: 1 s idle suffices, 0.5 s not always).
++restore() writes 0 (no constraint, likewise not the value found). The cpuidle state*/disable files would be the
++direct switch, but the kernel requires CAP_SYS_ADMIN for them besides the file mode."""
+ import os
+ import time
+ 
+@@ -42,6 +51,17 @@
+         self.fans = conf.get('fans')
+         self.level = conf.get('fan_level')
+         self.applied = False
++        # awake_latency_us: the resume latency files of the set's L3 domains (a missing cache entry: the set itself)
++        self.awake_us, self.awake_cpus, self.awake = conf.get('awake_latency_us'), [], []
++        if self.awake_us:
++            dom = set(self.cpus)
++            for c in self.cpus:
++                try:
++                    dom |= set(hostinfo.cpulist(_rd('%s/cpu%d/cache/index3/shared_cpu_list' % (self.cpu, c))))
++                except OSError:
++                    pass
++            self.awake_cpus = sorted(dom)
++            self.awake = ['%s/cpu%d/power/pm_qos_resume_latency_us' % (self.cpu, c) for c in self.awake_cpus]
+ 
+     def label(self):
+         """the measurement condition (a part of bh's condition id): the pinned clock"""
+@@ -68,6 +88,10 @@
+                 if time.monotonic() - t > 1.0:
+                     raise RuntimeError('freq_pin: cpu%d limits read back %s, not %d' % (c, got, self.khz))
+                 time.sleep(0.002)
++        for p in self.awake:
++            _wr(p, int(self.awake_us))
++        if self.awake:  # a sleeping CCD comes up within ~1 s of idle once C3 is barred (0.5 s: not always)
++            time.sleep(float(self.conf.get('awake_settle_s', 1.5)))
+         if self.fans and self.level is not None:
+             for f in ('fan1', 'fan2'):
+                 _wr('%s/%s/mode' % (self.fans, f), 'fixed')
+@@ -75,8 +99,11 @@
+         return self.info()
+ 
+     def info(self):
+-        return {'khz': self.khz, 'cpus': hostinfo.fmt(self.cpus), 'fan_level': self.level if self.fans else None,
+-                'mode': 'amd-pstate passive, min = max'}
++        i = {'khz': self.khz, 'cpus': hostinfo.fmt(self.cpus), 'fan_level': self.level if self.fans else None,
++             'mode': 'amd-pstate passive, min = max'}
++        if self.awake:
++            i['awake'] = {'resume_latency_us': int(self.awake_us), 'cpus': hostinfo.fmt(self.awake_cpus)}
++        return i
+ 
+     def restore(self):
+         if not self.applied:
+@@ -91,6 +118,11 @@
+                     _wr('%s/%s' % (d, name), v)
+                 except RuntimeError as e:
+                     errors.append(str(e))
++        for p in self.awake:
++            try:
++                _wr(p, 0)
++            except RuntimeError as e:
++                errors.append(str(e))
+         if self.fans and self.level is not None:
+             for f in ('fan1', 'fan2'):
+                 try:
+--- /tmp/claude-1000/-home-dev-bigint-libsbn-v3-u52/fb056836-322c-4d49-ad98-05a81dc42c9b/scratchpad/bh-backup/test_runner.py.20261022-031304	2026-10-22 01:50:56.392076808 +1100
++++ tests/test_runner.py	2026-10-22 03:24:25.071843824 +1100
+@@ -621,6 +621,30 @@
+         m = freqpin.Pin(self.conf, [0, 1])
+         self.assertEqual((m.cpus, m.label()), ([0, 1, 4, 5], 'pin 4.55 GHz'))
+ 
++    def test_awake_latency(self):
++        """awake_latency_us: the set's L3 domain gets that resume latency while pinned, 0 (no constraint) after."""
++        from bh import freqpin
++        cpu = os.path.join(self.tmp, 'devices/system/cpu')
++        for c in range(8):  # two L3 domains: cores 0,1 (threads 0,1,4,5) and cores 2,3 (threads 2,3,6,7)
++            d = os.path.join(cpu, 'cpu%d' % c)
++            os.makedirs(os.path.join(d, 'cache/index3'))
++            os.makedirs(os.path.join(d, 'power'))
++            with open(os.path.join(d, 'cache/index3/shared_cpu_list'), 'w') as f:
++                f.write('0-1,4-5\n' if c % 4 < 2 else '2-3,6-7\n')
++            with open(os.path.join(d, 'power/pm_qos_resume_latency_us'), 'w') as f:
++                f.write('0\n')
++
++        def lat(c):
++            with open(os.path.join(cpu, 'cpu%d/power/pm_qos_resume_latency_us' % c)) as f:
++                return int(f.read())
++        p = freqpin.Pin(dict(self.conf, awake_latency_us=100, awake_settle_s=0), [1])
++        self.assertEqual((p.cpus, p.awake_cpus, len(p.awake)), ([1, 5], [0, 1, 4, 5], 4))
++        self.assertEqual(p.apply()['awake'], {'resume_latency_us': 100, 'cpus': '0-1,4-5'})
++        self.assertEqual([lat(c) for c in range(8)], [100, 100, 0, 0, 100, 100, 0, 0])
++        p.restore()
++        self.assertEqual([lat(c) for c in range(8)], [0] * 8)
++        self.assertNotIn('awake', freqpin.Pin(self.conf, [1]).info())  # not configured: nothing written
++
+     def test_active_mode_refused(self):
+         from bh import freqpin
+         with open(self.status, 'w') as f:
+--- /tmp/claude-1000/-home-dev-bigint-libsbn-v3-u52/fb056836-322c-4d49-ad98-05a81dc42c9b/scratchpad/bh-backup/host.json.20261022-031304	2026-10-22 01:40:38.866445271 +1100
++++ /home/dev/.config/bh/host.json	2026-10-22 03:24:25.073460953 +1100
+@@ -47,6 +47,8 @@
+   "free_min_khz": 2000000,
+   "free_max_khz": 5187500,
+   "fans": "/sys/class/ec_su_axb35",
+-  "note": "2026-10-21 owner: records at a pinned clock (amd-pstate passive, cpufreq-perms.service): one clock 4.55 GHz for W1 and MT, fans at level 2 (~2550 rpm). Measurements: libsbn_v4 bench/runs/2026-10-21_fan. 2026-10-22 owner: W1 moved from CPU 12 (slower CCD1, near its single-core limit: delivered 4.41-4.45 GHz varying with the neighbours and the boot, 2-4 % more cycles per call) to CPU 3 (CCD0, no device interrupts, ab.py's CPU: delivered 4.480-4.486 GHz in both boots, idle or busy neighbours). Measurements: libsbn_v4 bench/runs/2026-10-22_bh1021g"
++  "awake_latency_us": 100,
++  "awake_settle_s": 1.5,
++  "note": "2026-10-22 owner chose: while pinned, the timing set's CCD gets a per-CPU PM QoS resume latency (awake_latency_us), so no core enters C3 (a CCD whose cores all sit in C3 sleeps, and the next load ramps from ~4.2 GHz at ~0.4 GHz/s: libsbn_v4 bench/runs/2026-10-22_mt/CCD.md; group write from cpufreq-perms.service). 2026-10-21 owner: records at a pinned clock (amd-pstate passive, cpufreq-perms.service): one clock 4.55 GHz for W1 and MT, fans at level 2 (~2550 rpm). Measurements: libsbn_v4 bench/runs/2026-10-21_fan. 2026-10-22 owner: W1 moved from CPU 12 (slower CCD1, near its single-core limit: delivered 4.41-4.45 GHz varying with the neighbours and the boot, 2-4 % more cycles per call) to CPU 3 (CCD0, no device interrupts, ab.py's CPU: delivered 4.480-4.486 GHz in both boots, idle or busy neighbours). Measurements: libsbn_v4 bench/runs/2026-10-22_bh1021g"
+  }
+ }

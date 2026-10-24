@@ -1,0 +1,46 @@
+{
+ "mul-v4-ntt48-big-candidates": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-big-candidates-1022e",
+    "spent_s": 215.78,
+    "t": 1792654276.8169687
+   }
+  ],
+  "total_s": 240.0
+ },
+ "mul-v4-ntt48-rule-big": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-rule-big-1022e",
+    "spent_s": 759.15,
+    "t": 1792654589.9248545
+   }
+  ],
+  "total_s": 900.0
+ },
+ "mul-v4-ntt48-rule-top": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-rule-top-1022g",
+    "spent_s": 523.94,
+    "t": 1792660864.9101257
+   }
+  ],
+  "total_s": 900.0
+ },
+ "mul-v4-ntt48-rule-top-h": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-rule-top-1022h",
+    "spent_s": 531.7,
+    "t": 1792663192.3395646
+   }
+  ],
+  "total_s": 900.0
+ }
+}

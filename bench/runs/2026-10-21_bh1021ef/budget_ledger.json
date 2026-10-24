@@ -1,0 +1,31 @@
+{
+ "mul-v4-service": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-service-1021f-pin",
+    "spent_s": 10.68,
+    "t": 1792566517.9764314
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-service-1021e-pin",
+    "spent_s": 10.73,
+    "t": 1792566553.136942
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-service-1021e-pin",
+    "spent_s": 24.93,
+    "t": 1792568337.8293414
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-service-1021f-pin",
+    "spent_s": 36.95,
+    "t": 1792568363.2009344
+   }
+  ],
+  "total_s": 120.0
+ }
+}

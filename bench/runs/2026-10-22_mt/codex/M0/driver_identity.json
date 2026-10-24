@@ -1,0 +1,10 @@
+{
+  "source": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_mul_v4",
+  "sha256": "de399f129ba13b78bc320f145a97ff1c9621eba04cb4d45c250d20bd8fe32054",
+  "bytes": 22646192,
+  "launcher_mask": "0-31",
+  "role": "existing W1 service driver; CPU-set harness smoke only",
+  "new_compilation": false,
+  "driver_build_record_sha256": "fcb4801e036b7c9ab359738d3bd77f2809671afb6c558c8d2ee11f9d2ec76d59",
+  "requests_sha256": "25bd0553e1d964533658b7eea390576dcf6e55abe7ccf4c82c4f203c157fe422"
+}

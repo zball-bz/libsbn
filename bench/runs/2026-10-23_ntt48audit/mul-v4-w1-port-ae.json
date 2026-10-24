@@ -1,0 +1,62 @@
+{
+ "name": "mul-v4-w1-port-1023ae",
+ "operations": [
+  "mul",
+  "sqr"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-port/build/native/bench/perf_mul_v4",
+ "impls": {
+  "v4.service": {
+   "lib": "libsbn",
+   "ver": "v4-1023ae",
+   "code": "9024ca8e3d326a6f",
+   "desc": "libsbn v4 2026-10-23 (branch ntt48-port d6986270): v4-1023ac + Bailey transpose and rows in 16-row strips (Antigravity patch 06), Bailey candidates re-measured",
+   "min": 74632,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     131072,
+     0.012
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     8388608,
+     1.2
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1",
+   "impls": [
+    "v4.service"
+   ]
+  }
+ ],
+ "driver_cpus_env": true,
+ "grid": {
+  "min": 74632,
+  "max": 8388608,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261017,
+ "budget_s": 600,
+ "method_key": "mul-v4-service-port-ae",
+ "method_budget_s": 600,
+ "tags": [
+  "ntt48-port",
+  "ntt48-audit"
+ ],
+ "layouts": 8,
+ "oracle": "residue"
+}

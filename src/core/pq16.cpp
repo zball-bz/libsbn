@@ -34,6 +34,7 @@ using TaskFn = void (*)(void *, int, int, scratch *);
 #include "core/pq16/engine.hpp"
 #include "core/pq16/ct.hpp"
 #include "core/pq16/variable.hpp"
+#include "core/pq16/mt.hpp"
 #include "core/pq16/cost_model.hpp"
 #include "core/pq16/numeric_domain.hpp"
 #undef SCRATCH
@@ -126,10 +127,12 @@ Tables *prepare(frame &frame,Shape s) noexcept {
 // The wide codecs' linear product and ring (cyclic) share one instance per (bits, sign): not
 // inlined into either caller.
 template<unsigned B,bool S>[[gnu::noinline]] static bool multiply_variable(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const CtTables &t,frame &f,bool cyclic){
-    switch(t.shape.radix){case 1:return vx_multiply<1,B,S>(r,a,an,b,bn,t,f,cyclic);case 3:return vx_multiply<3,B,S>(r,a,an,b,bn,t,f,cyclic);
-        case 5:return vx_multiply<5,B,S>(r,a,an,b,bn,t,f,cyclic);case 7:return vx_multiply<7,B,S>(r,a,an,b,bn,t,f,cyclic);}return false;
+    const unsigned M=t.shape.radix;if(M!=1&&M!=3&&M!=5&&M!=7)return false;
+    return vx_multiply<B,S>(r,a,an,b,bn,t,f,cyclic);
 }
-// wide codec dispatch: bits 17..20 unsigned or balanced, 16-bit balanced (large band); 21-bit measured out of the envelope (2026-09-09)
+// wide codec dispatch: bits 17..19 unsigned or balanced, 20-bit balanced, 16-bit balanced (large band); 21-bit measured out
+// of the envelope (2026-09-09). 20-bit unsigned has no admitted shape (v3 allowed M1 512, which the envelope sweep does not
+// admit), so it is not instantiated (2026-10-21: -62 KB).
 static bool multiply_wide(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const Tables &t,frame &f){
     const bool s=t.shape.balanced;
     switch(t.shape.bits){
@@ -137,7 +140,7 @@ static bool multiply_wide(uint64_t *r,const uint64_t *a,size_t an,const uint64_t
         case 17:return s?multiply_variable<17,true>(r,a,an,b,bn,*t.ct,f,false):multiply_variable<17,false>(r,a,an,b,bn,*t.ct,f,false);
         case 18:return s?multiply_variable<18,true>(r,a,an,b,bn,*t.ct,f,false):multiply_variable<18,false>(r,a,an,b,bn,*t.ct,f,false);
         case 19:return s?multiply_variable<19,true>(r,a,an,b,bn,*t.ct,f,false):multiply_variable<19,false>(r,a,an,b,bn,*t.ct,f,false);
-        case 20:return s?multiply_variable<20,true>(r,a,an,b,bn,*t.ct,f,false):multiply_variable<20,false>(r,a,an,b,bn,*t.ct,f,false);}
+        case 20:return s&&multiply_variable<20,true>(r,a,an,b,bn,*t.ct,f,false);}
     return false;
 }
 void multiply(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const Tables &tables,frame &space) noexcept {
@@ -167,7 +170,7 @@ bool supported(Shape s,size_t an,size_t bn,unsigned workers) noexcept {
 // spectrum, no prefix or tail mode). The same prepared tables serve the linear product.
 static unsigned wide_cyclic_cap(Shape s) noexcept {
     if(s.balanced)return cyclic_balanced_cap(s.bits,s.radix);
-    return s.bits==17?32768:s.bits==18?(s.radix==5?5120:8192):s.bits==19?2048:s.bits==20&&s.radix==1?512:0;
+    return s.bits==17?32768:s.bits==18?(s.radix==5?5120:8192):s.bits==19?2048:0;   // 20-bit unsigned: none (multiply_wide)
 }
 // v4 (2026-10-20): v3 also bounded the shorter operand (below 9/16 of the ring, 10/16 for balanced
 // 16-bit, half for large PFA), a numerical margin, not a code limit: the emit sizes its bias by the
@@ -203,7 +206,8 @@ void cyclic_multiply(uint64_t *out,const uint64_t *a,size_t an,const uint64_t *b
     }else if(s.bits>16||s.balanced){
 #define WIDE_CYCLE(B) case B:ok=s.balanced?cyclic_wide<B,true>(out,a,an,b,bn,t,f):cyclic_wide<B,false>(out,a,an,b,bn,t,f);break
         // 16-bit digits reach this branch only balanced (an unsigned 16-bit ring is the classic or CT path above)
-        switch(s.bits){case 16:ok=cyclic_wide<16,true>(out,a,an,b,bn,t,f);break;WIDE_CYCLE(17);WIDE_CYCLE(18);WIDE_CYCLE(19);WIDE_CYCLE(20);}
+        switch(s.bits){case 16:ok=cyclic_wide<16,true>(out,a,an,b,bn,t,f);break;WIDE_CYCLE(17);WIDE_CYCLE(18);WIDE_CYCLE(19);
+            case 20:ok=s.balanced&&cyclic_wide<20,true>(out,a,an,b,bn,t,f);break;}
 #undef WIDE_CYCLE
     }else{
         frame_scope mark(f);const uint32_t n=s.branch,M=s.radix;
@@ -425,5 +429,143 @@ void mul_pq16_cyclic(limb *r, const limb *a, size_t an, const limb *b, size_t bn
     frame space(scratch, scratch_bytes);
     pq16::cyclic_multiply(r, a, an, b, bn, t, space);
 }
+
+// ---- v4: products on a team (bench/runs/2026-10-22_mt/PLAN.md P1a; core/pq16/mt.hpp) ----
+// The wide-codec CT shapes (vx_multiply; radix 3, 5, 7 where the branch plan is the classic one); every other shape
+// has no split yet.
+#define PQ16_VX_DISPATCH(CALL)                                                                               \
+    switch (t.shape.bits) {                                                                                  \
+    case 16: if (t.shape.balanced) ran = CALL(16, true); break;                                              \
+    case 17: ran = t.shape.balanced ? CALL(17, true) : CALL(17, false); break;                               \
+    case 18: ran = t.shape.balanced ? CALL(18, true) : CALL(18, false); break;                               \
+    case 19: ran = t.shape.balanced ? CALL(19, true) : CALL(19, false); break;                               \
+    case 20: if (t.shape.balanced) ran = CALL(20, true); break;                                              \
+    }
+static bool team_split(const pq16::Tables &t) noexcept {
+    return t.ct && (t.shape.bits > 16 || t.shape.balanced);
+}
+
+// The linear product (cyclic false) or the minus ring (true) on the team.
+static bool vx_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &t, void *scratch,
+                    size_t scratch_bytes, team_view tm, bool cyclic) noexcept {
+#ifdef SBN4_MT_PROFILE
+    if (!tm.t || tm.width < 1 || !team_split(t)) return false;
+#else
+    if (!tm.t || tm.width < 2 || !team_split(t)) return false;
+#endif
+    frame space(scratch, scratch_bytes);
+    bool ran = false, ok = false;
+#define PQ16_VX_TEAM(B, S) pq16::vx_multiply_team<B, S>(r, a, an, b, bn, *t.ct, space, cyclic, tm, ok)
+    PQ16_VX_DISPATCH(PQ16_VX_TEAM)
+#undef PQ16_VX_TEAM
+    if (ran) SBN4_INVARIANT(ok, "variable FFT numerical emit invariant (team)");
+    return ran;
+}
+
+bool mul_pq16_cyclic_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &t,
+                          void *scratch, size_t scratch_bytes, team_view tm) noexcept {
+    if (!(t.shape.bits > 16 || t.shape.balanced)) return false;  // the wide codecs' ring (cyclic_multiply's branch)
+    if (!vx_team(r, a, an, b, bn, t, scratch, scratch_bytes, tm, true)) return false;
+    const size_t ring = pq16_ring_limbs(t.shape);
+    uint64_t all = UINT64_MAX;
+    for (size_t j = 0; j < ring; ++j) all &= r[j];
+    if (all == UINT64_MAX) memset(r, 0, 8 * ring);
+    return true;
+}
+
+bool pq16_team_splits(pq16_shape s, unsigned width) noexcept {
+    const bool codec = s.bits == 16 ? s.balanced : s.bits >= 17 && s.bits <= 19 ? true : s.bits == 20 && s.balanced;
+    return codec && !s.centered && s.recipe == pq16::Recipe::CooleyTukeyPQ && pq16::vx_mt_splits(s.radix, s.branch, width);
+}
+
+pq16_shape pq16_team_shape(size_t an, size_t bn, unsigned width) noexcept {
+    // The wide-codec CT families of the W1 search that can split. Radix 3, 5, 7 split from branch 16384 (the classic
+    // plan, nfull >= 49152), where only 16-bit balanced digits are admitted, and 17-20-bit digits run to an + bn =
+    // 16384 only: up to that total radix 1 with 16-bit balanced, 17-19 unsigned and balanced, 20 balanced; above it
+    // 16-bit balanced at radix 1, 3, 5, 7. Per family the smallest shape that holds the product, its branch doubled
+    // (twice at most) to a split; the cheapest by the W1 cost model. (Every codec at every radix: 0.6-1 us a call, W2
+    // 3025 limbs +1 us; this set: picks unchanged.)
+    using pq16::Family;
+    pq16_shape best{};
+    double lowest = INFINITY;
+    auto consider = [&](Family f) {
+        pq16_shape s = pq16::shape_of(f, an, bn);
+        for (int k = 0; s.nfull && k < 3; ++k, s = {2 * s.nfull, 2 * s.branch, s.radix, false, s.recipe, s.bits, s.balanced}) {
+            if (!pq16_supported(s, an, bn) || !pq16_team_splits(s, width)) continue;
+            const double c = pq16::native_cost(s, an, bn);
+            if (c < lowest) lowest = c, best = s;
+            return;
+        }
+    };
+    if (an + bn > 16384) {
+        for (uint8_t m : {1, 3, 5, 7}) consider(Family{false, 16, m, pq16::v_large_ct});
+        return best;
+    }
+    consider(Family{false, 16, 1, pq16::v_large_ct});
+    for (uint8_t b : {17, 18, 19}) {
+        consider(Family{false, b, 1, pq16::v_base});
+        consider(Family{false, b, 1, pq16::v_bal_ct});
+    }
+    consider(Family{false, 20, 1, pq16::v_bal_ct});
+    return best;
+}
+
+size_t pq16_cyclic_team_scratch_bytes(pq16_shape s, unsigned width) noexcept {
+    const size_t serial = pq16_cyclic_scratch_bytes(s);
+    if (width < 2 || !(s.bits > 16 || s.balanced) || s.recipe != pq16::Recipe::CooleyTukeyPQ) return serial;
+    return serial + pq16::mt_rows_bytes(s.nfull, s.branch, width);
+}
+
+bool mul_pq16_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &t, void *scratch,
+                   size_t scratch_bytes, team_view tm) noexcept {
+    return vx_team(r, a, an, b, bn, t, scratch, scratch_bytes, tm, false);
+}
+size_t pq16_team_scratch_bytes(pq16_shape s, size_t an, size_t bn, unsigned width) noexcept {
+    const size_t serial = pq16_scratch_bytes(s, an, bn);
+    if (width < 2 || !(s.bits > 16 || s.balanced) || s.recipe != pq16::Recipe::CooleyTukeyPQ) return serial;
+    return serial + pq16::mt_rows_bytes(s.nfull, s.branch, width);
+}
+
+size_t pq16_mt_check_bytes(pq16_shape s, size_t an, size_t bn) noexcept {
+    return pq16_scratch_bytes(s, an, bn) + pq16_team_scratch_bytes(s, an, bn, 8) + pq16::mt_rows_bytes(s.nfull, s.branch, 2) +
+           8 * std::max(an + bn, pq16_ring_limbs(s)) + 16 * size_t(s.nfull) + 1024;
+}
+
+unsigned pq16_mt_check(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &t,
+                       void *scratch, size_t scratch_bytes, unsigned width, unsigned mode, bool cyclic) noexcept {
+    if (!team_split(t)) return 16;
+    frame space(scratch, scratch_bytes);
+    bool ran = false;
+    unsigned bad = 16;
+#define PQ16_VX_CHECK(B, S) \
+    ((bad = pq16::vx_mt_check<B, S>(r, a, an, b, bn, *t.ct, space, width, pq16::mt_mode(mode & 3), cyclic)), true)
+    PQ16_VX_DISPATCH(PQ16_VX_CHECK)
+#undef PQ16_VX_CHECK
+    return ran ? bad : 16;
+}
+unsigned pq16_team_mode(const pq16::Tables &t, size_t, size_t, void *scratch, size_t scratch_bytes, unsigned width,
+                        bool cyclic) noexcept {
+    if (!team_split(t)) return 0;
+    bool ran = false;
+    unsigned mode = 0;
+#define PQ16_VX_MODE(B, S) \
+    ((mode = unsigned(pq16::vx_mt_mode_for<B, S>(*t.ct, scratch, scratch_bytes, width, cyclic))), true)
+    PQ16_VX_DISPATCH(PQ16_VX_MODE)
+#undef PQ16_VX_MODE
+    return ran ? mode : 0;
+}
+#ifdef SBN4_MT_PROFILE
+bool pq16_phase_bench(const limb *a, size_t an, const pq16::Tables &t, void *scratch, size_t scratch_bytes, team *tm,
+                      unsigned width, unsigned reps, unsigned phase) noexcept {
+    if (!team_split(t)) return false;
+    frame space(scratch, scratch_bytes);
+    bool ran = false;
+#define PQ16_VX_PH(B, S) pq16::vx_mt_phase_bench<B, S>(a, an, *t.ct, space, team_view{tm, 0, width}, reps, phase)
+    PQ16_VX_DISPATCH(PQ16_VX_PH)
+#undef PQ16_VX_PH
+    return ran;
+}
+#endif
+#undef PQ16_VX_DISPATCH
 
 }  // namespace sbn4::core

@@ -1,0 +1,227 @@
+{
+ "name": "mul-v4-ntt48-rule-top-1022g",
+ "operations": [
+  "mul"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4/bench/runs/2026-10-22_ntt48/drv/perf_mul_v4",
+ "impls": {
+  "v4.ntt48.np6.flat": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1022g.np6.flat",
+   "code": "c7f37b6b247414d4",
+   "desc": "diagnostic rule candidate: NTT48 forced to 6 primes, flat layout; fresh call = query + prepare + execute (library v4-1022g)",
+   "min": 2965821,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     2965821,
+     0.12
+    ],
+    [
+     8388608,
+     0.4
+    ]
+   ]
+  },
+  "v4.ntt48.np6.bailey": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1022g.np6.bailey",
+   "code": "c7f37b6b247414d4",
+   "desc": "diagnostic rule candidate: NTT48 forced to 6 primes, bailey layout; fresh call = query + prepare + execute (library v4-1022g)",
+   "min": 2965821,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     2965821,
+     0.12
+    ],
+    [
+     8388608,
+     0.4
+    ]
+   ]
+  },
+  "v4.ntt48.np7.flat": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1022g.np7.flat",
+   "code": "c7f37b6b247414d4",
+   "desc": "diagnostic rule candidate: NTT48 forced to 7 primes, flat layout; fresh call = query + prepare + execute (library v4-1022g)",
+   "min": 2965821,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     2965821,
+     0.12
+    ],
+    [
+     8388608,
+     0.4
+    ]
+   ]
+  },
+  "v4.ntt48.np7.bailey": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1022g.np7.bailey",
+   "code": "c7f37b6b247414d4",
+   "desc": "diagnostic rule candidate: NTT48 forced to 7 primes, bailey layout; fresh call = query + prepare + execute (library v4-1022g)",
+   "min": 2965821,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     2965821,
+     0.12
+    ],
+    [
+     8388608,
+     0.4
+    ]
+   ]
+  },
+  "v4.ntt48.np8.flat": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1022g.np8.flat",
+   "code": "c7f37b6b247414d4",
+   "desc": "diagnostic rule candidate: NTT48 forced to 8 primes, flat layout; fresh call = query + prepare + execute (library v4-1022g)",
+   "min": 2965821,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     2965821,
+     0.12
+    ],
+    [
+     8388608,
+     0.4
+    ]
+   ]
+  },
+  "v4.ntt48.np8.bailey": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1022g.np8.bailey",
+   "code": "c7f37b6b247414d4",
+   "desc": "diagnostic rule candidate: NTT48 forced to 8 primes, bailey layout; fresh call = query + prepare + execute (library v4-1022g)",
+   "min": 2965821,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     2965821,
+     0.12
+    ],
+    [
+     8388608,
+     0.4
+    ]
+   ]
+  },
+  "v4.ntt48.np9.flat": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1022g.np9.flat",
+   "code": "c7f37b6b247414d4",
+   "desc": "diagnostic rule candidate: NTT48 forced to 9 primes, flat layout; fresh call = query + prepare + execute (library v4-1022g)",
+   "min": 2965821,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     2965821,
+     0.12
+    ],
+    [
+     8388608,
+     0.4
+    ]
+   ]
+  },
+  "v4.ntt48.np9.bailey": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1022g.np9.bailey",
+   "code": "c7f37b6b247414d4",
+   "desc": "diagnostic rule candidate: NTT48 forced to 9 primes, bailey layout; fresh call = query + prepare + execute (library v4-1022g)",
+   "min": 2965821,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     2965821,
+     0.12
+    ],
+    [
+     8388608,
+     0.4
+    ]
+   ]
+  },
+  "v4.ntt48.np10.flat": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1022g.np10.flat",
+   "code": "c7f37b6b247414d4",
+   "desc": "diagnostic rule candidate: NTT48 forced to 10 primes, flat layout; fresh call = query + prepare + execute (library v4-1022g)",
+   "min": 2965821,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     2965821,
+     0.12
+    ],
+    [
+     8388608,
+     0.4
+    ]
+   ]
+  },
+  "v4.ntt48.np10.bailey": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1022g.np10.bailey",
+   "code": "c7f37b6b247414d4",
+   "desc": "diagnostic rule candidate: NTT48 forced to 10 primes, bailey layout; fresh call = query + prepare + execute (library v4-1022g)",
+   "min": 2965821,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     2965821,
+     0.12
+    ],
+    [
+     8388608,
+     0.4
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1"
+  }
+ ],
+ "grid": {
+  "min": 2965821,
+  "max": 8388608,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "gate": [
+  70,
+  58
+ ],
+ "seed": 20261017,
+ "budget_s": 900,
+ "method_key": "mul-v4-ntt48-rule-top",
+ "method_budget_s": 900,
+ "tags": [
+  "ntt48-1022",
+  "rule-candidates"
+ ],
+ "note": "Rule candidates 2^21.5..2^23 after the Flat fixes of v4-1022g (f1c587b): Flat np6..10 and Bailey np6..10 at every grid point (the Flat/Bailey switch moved)."
+}

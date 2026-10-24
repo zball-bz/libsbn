@@ -1,0 +1,173 @@
+--- /tmp/claude-1000/-home-dev-bigint-libsbn-v3-u52/fb056836-322c-4d49-ad98-05a81dc42c9b/scratchpad/bh-backup/host.json.20261022-014030	2026-10-21 13:55:30.321815982 +1100
++++ /home/dev/.config/bh/host.json	2026-10-22 01:40:38.866445271 +1100
+@@ -1,13 +1,12 @@
+ {
+  "timing_cpus": [
+-  12
++  3
+  ],
+  "idle_siblings": [
+-  28
++  19
+  ],
+  "housekeeping_cpus": [
+   2,
+-  3,
+   4,
+   5
+  ],
+@@ -26,7 +25,7 @@
+   "/home/dev/bigint/libsbn_v3/build/benchmark.lock"
+  ],
+  "cpu_sets": {
+-  "w1": "12",
++  "w1": "3",
+   "w2": "12,13",
+   "w4": "12-15",
+   "w8": "12-15,8-11",
+@@ -48,6 +47,6 @@
+   "free_min_khz": 2000000,
+   "free_max_khz": 5187500,
+   "fans": "/sys/class/ec_su_axb35",
+-  "note": "2026-10-21 owner: records at a pinned clock (amd-pstate passive, cpufreq-perms.service). CPU 12 is on the slower CCD (single-core limit ~4.62 GHz for the drivers, CCD0 ~5.1): one clock 4.55 GHz (delivered ~4.50) for W1 and MT, fans at level 2 (~2550 rpm). Measurements: libsbn_v4 bench/runs/2026-10-21_fan"
++  "note": "2026-10-21 owner: records at a pinned clock (amd-pstate passive, cpufreq-perms.service): one clock 4.55 GHz for W1 and MT, fans at level 2 (~2550 rpm). Measurements: libsbn_v4 bench/runs/2026-10-21_fan. 2026-10-22 owner: W1 moved from CPU 12 (slower CCD1, near its single-core limit: delivered 4.41-4.45 GHz varying with the neighbours and the boot, 2-4 % more cycles per call) to CPU 3 (CCD0, no device interrupts, ab.py's CPU: delivered 4.480-4.486 GHz in both boots, idle or busy neighbours). Measurements: libsbn_v4 bench/runs/2026-10-22_bh1021g"
+  }
+ }
+--- /tmp/claude-1000/-home-dev-bigint-libsbn-v3-u52/fb056836-322c-4d49-ad98-05a81dc42c9b/scratchpad/bh-backup/runner.py.20261022-014540	2026-10-21 13:51:46.647460919 +1100
++++ bh/runner.py	2026-10-22 01:50:47.917438674 +1100
+@@ -65,6 +65,10 @@
+ CPU = '/sys/devices/system/cpu'
+ FOREIGN_PCT = 2.0  # foreign CPU time on the set + siblings, % of the set's capacity, flagged above this
+ PRE_BUSY_PCT = 50.0  # a set CPU this busy in the 200 ms before a W > 1 process is flagged
++L3_BUSY_PCT = 25.0  # another CPU sharing the set's L3 (not a sibling or server CPU) this busy is flagged (2026-10-22:
++# W1 moved to CPU 3, on CCD0 with the server, the agents' CPUs and the Codex lane)
++PIN_FLOOR = 0.97  # a pinned process whose mean telemetry clock is below this fraction of the pin is flagged (2026-10-22:
++# CPU 3 delivers 0.980-0.991 of 4.55 GHz per process; CPU 12 drifted to 0.92-0.98 after a reboot, records 3-4 % slow)
+ VMSTAT = ('thp_fault_alloc', 'thp_fault_fallback', 'thp_collapse_alloc', 'thp_split_page', 'compact_stall',
+           'compact_fail', 'compact_success', 'pgmajfault', 'pswpin', 'pswpout')
+ ENV_KEYS = ('BH_THREADS', 'BH_CPUS', 'BH_CPUSET', 'BH_TEMP_PATH', 'BH_COOL_LIMIT', 'BH_GATE_TEMP', 'BH_COOL_TIMEOUT',
+@@ -557,11 +561,32 @@
+             if allg:
+                 out.update(ghz_mean=round(statistics.mean(allg), 3), ghz_min=round(min(allg), 3),
+                            ghz_cpu={str(c): round(statistics.mean(v), 3) for c, v in g.items() if v})
++            # the clock while the process ran: the first sample often holds the policy clock from before the start,
++            # the last one the idle after the exit (3.1-3.6 GHz on a pinned 4.55)
++            inner = [x for s in S[1:-1] for x in s[4:4 + len(self.cpus)] if x is not None]
++            if inner:
++                out['ghz_busy'] = round(statistics.median(inner), 3)
+         if self.error:
+             out['error'] = self.error
+         return out
+ 
+ 
++def l3_neighbours(cpus, exclude):
++    """CPUs sharing an L3 with the set, minus `exclude` (the set's siblings and the server CPUs, tracked on their own)."""
++    dom = {s for c in cpus for s in hostinfo.cpulist(hostinfo.rd('%s/cpu%d/cache/index3/shared_cpu_list' % (CPU, c)))}
++    return sorted(dom - set(cpus) - set(exclude))
++
++
++def clock_flag(tele, khz):
++    """The hygiene flag of a pinned process whose running clock (telemetry summary ghz_busy: the median of the samples
++    between the first and the last) stays below PIN_FLOOR of the pin, else None (also with fewer than 3 samples): the
++    owner wants records at one delivered clock, and the pin alone does not guarantee it."""
++    g = (tele or {}).get('ghz_busy')
++    if not khz or g is None or g >= khz / 1e6 * PIN_FLOOR:
++        return None
++    return 'clock %.3f GHz < %.0f%% of the pinned %.2f GHz' % (g, PIN_FLOOR * 100, khz / 1e6)
++
++
+ def attach_tele(recs, tele):
+     """Telemetry facts (TELE_FACTS) on every m record that names its windows: t0_ns/t1_ns (CLOCK_MONOTONIC) or
+     t0_raw_ns/t1_raw_ns (CLOCK_MONOTONIC_RAW); the run record's decl `facts` gets their descriptions (kind num).
+@@ -603,6 +628,7 @@
+         else:
+             self.sibs = list(cfg['idle_siblings']) if self.default else hostinfo.siblings(self.cpus)
+         self.srv = [c for c in cfg.get('server_cpus') or [] if c not in self.cpus]
++        self.l3 = l3_neighbours(self.cpus, self.sibs + self.srv)
+         self.hk = set_cpus(housekeeping) if housekeeping else runner_cpus(cfg, self.cpus, self.sibs)
+         self.limit = temp_limit if temp_limit is not None else cfg['temp_limit']
+         self.sensor_spec = sensor or cfg['sensor']
+@@ -686,7 +712,7 @@
+             e['freq'] = self.pin.label()
+         e['runner'] = dict({
+             'cpus': self.cpus, 'cpuset': self.name, 'threads': self.threads, 'siblings': self.sibs,
+-            'server_cpus': self.srv, 'housekeeping': self.hk, 'limit': self.limit,
++            'server_cpus': self.srv, 'l3_neighbours': self.l3, 'housekeeping': self.hk, 'limit': self.limit,
+             'sensor': self.sensor_spec if self.sensor else None, 'lock': self.locks[0] if self.locks else None,
+             'locks': self.locks, 'gate_temp': self.gate, 'telemetry_hz': self.hz,
+             'power_sensor': self.cfg.get('power_sensor') if self.power else None,
+@@ -729,7 +755,7 @@
+         penv = {k: v for k, v in os.environ.items() if k not in ENV_KEYS}
+         penv.update(self.child_env(mem, tele_path if self.hz else None), **(env or {}))
+         watch = self.cpus + [c for c in self.sibs if c not in self.cpus]
+-        stat_cpus = watch + [c for c in self.srv if c not in watch]
++        stat_cpus = watch + [c for c in self.srv + self.l3 if c not in watch]
+         self.tele = Telemetry(self.sensor, self.power, self.cpus, self.hz, self.hk, tele_path).start() \
+             if self.hz else None
+         try:
+@@ -756,12 +782,19 @@
+         if mem['ram_budget'] and (rss or 0) * 1024 > mem['ram_budget']:
+             flags.append('peak RSS %s > RAM budget %s' % (fmt_size(rss * 1024), fmt_size(mem['ram_budget'])))
+         mem['avail_kb_after'] = hostinfo.meminfo().get('MemAvailable')
++        flags += ['L3 neighbour cpu %d busy %.0f%%' % (c, busy[c]) for c in self.l3
++                  if busy.get(c) is not None and busy[c] > L3_BUSY_PCT]
++        tele = self.tele.summary() if self.tele else None
++        slow = clock_flag(tele, self.pin.khz if self.pin else None)
++        if slow:
++            flags.append(slow)
+         return {'cpus': self.cpus, 'cpuset': self.name, 'threads': self.threads, 'housekeeping': self.hk,
+                 'temp_before': t_before, 'temp_after': t_after, 'temp_cooled': t_cool, 'limit': self.limit,
+                 'temp_warn': self.cfg.get('temp_warn'), 'cooled': self.sensor is not None and do_cool,
+                 'wait_s': waited, 'exit': rc, 'wall_s': round(wall, 4), 't0': t0,
+                 'sib_busy': {str(c): busy[c] for c in self.sibs if c in busy},
+                 'server_busy': {str(c): busy[c] for c in self.srv if c in busy},
++                'l3_busy': {str(c): busy[c] for c in self.l3 if c in busy},
+                 'nivcsw': ru.ru_nivcsw, 'nvcsw': ru.ru_nvcsw, 'minflt': ru.ru_minflt, 'majflt': ru.ru_majflt,
+                 'cpu_s': round(cpu_s, 4), 'parallelism': round(cpu_s / wall, 2) if wall > 0 else None,
+                 'maxrss_kb': ru.ru_maxrss, 'rss_floor_kb': s0.ru_maxrss, 'hwm_kb': hwm, 'rss_kb': rss,
+@@ -771,7 +804,7 @@
+                         'top': sorted(dq.items(), key=lambda t: -t[1])[:5]},
+                 'vmstat': {k: v - v0[k] for k, v in v1.items() if k in v0 and v != v0[k]}, 'mem': mem,
+                 'gate': {'temp': self.gate, 'limit': self.limit} if self.gate else None,
+-                'tele': self.tele.summary() if self.tele else None, 'flags': flags}
++                'tele': tele, 'flags': flags}
+ 
+     def body(self, run, proc, bench, t0, info, env, recs, tags=(), status='running', t1=None):
+         """One upload chunk (NDJSON text): the hdr envelope of process `proc` followed by its records."""
+--- /tmp/claude-1000/-home-dev-bigint-libsbn-v3-u52/fb056836-322c-4d49-ad98-05a81dc42c9b/scratchpad/bh-backup/test_runner.py.20261022-014540	2026-10-21 13:52:48.028139503 +1100
++++ tests/test_runner.py	2026-10-22 01:50:56.392076808 +1100
+@@ -169,6 +169,34 @@
+         self.assertEqual(runner.foreign(c0, c1, [1], 1.2, 0.0, 1.0, 1, hz=100), (0.0, 0.0))
+         self.assertEqual(runner.busy_pct(c0, c1), {1: 100.0, 2: 50.0, 3: 0.0})
+ 
++    def test_l3_neighbours(self):
++        """Two CCDs of 4 cores + SMT: the neighbours of W1 CPU 3 are its CCD minus the sibling and the server CPUs."""
++        tmp, root = tempfile.mkdtemp(prefix='bhrl3'), hostinfo.ROOT
++        try:
++            for c in range(16):
++                write(tmp, 'sys/devices/system/cpu/cpu%d/cache/index3/shared_cpu_list' % c,
++                      '0-3,8-11' if c % 8 < 4 else '4-7,12-15')
++            hostinfo.ROOT = tmp
++            self.assertEqual(runner.l3_neighbours([3], [11, 2]), [0, 1, 8, 9, 10])
++            self.assertEqual(runner.l3_neighbours([4, 5, 6, 7], [12, 13, 14, 15]), [])
++            self.assertEqual(runner.l3_neighbours([20], []), [])  # no cache information
++        finally:
++            hostinfo.ROOT = root
++            shutil.rmtree(tmp)
++
++    def test_clock_flag(self):
++        self.assertIsNone(runner.clock_flag({'ghz_busy': 4.46}, 4550000))  # CPU 3: 0.980 of the pin
++        self.assertEqual(runner.clock_flag({'ghz_busy': 4.21}, 4550000),
++                         'clock 4.210 GHz < 97% of the pinned 4.55 GHz')  # CPU 12 after the 10-21 reboot
++        self.assertIsNone(runner.clock_flag({'ghz_busy': 4.0}, None))  # not pinned
++        self.assertIsNone(runner.clock_flag({'n': 2, 'ghz_mean': 3.6}, 4550000))  # fewer than 3 samples
++        self.assertIsNone(runner.clock_flag(None, 4550000))  # no telemetry
++        tele = runner.Telemetry(None, None, [3], hz=5)  # a pinned CPU 3 process: stale start, idle after the exit
++        tele.samples = [[t, t, 50.0, 20.0, g] for t, g in enumerate((4.55, 4.4776, 4.4681, 4.4801, 3.4219))]
++        s = tele.summary()
++        self.assertEqual((s['ghz_mean'], s['ghz_busy']), (4.28, 4.478))
++        self.assertIsNone(runner.clock_flag(s, 4550000))
++
+ 
+ class TestTelemetry(unittest.TestCase):
+     def test_window_and_attach(self):

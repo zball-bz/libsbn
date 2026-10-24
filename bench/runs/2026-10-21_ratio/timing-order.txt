@@ -1,0 +1,25 @@
+clock pin 4.55 GHz on cpus 3,19
+lib  len   512 span   2048     265.6 ns/pass    8.30 ns/group    37.4 cycles/group @4.50
+bfs1 len   512 span   2048     269.4 ns/pass    8.42 ns/group    37.9 cycles/group @4.50
+bfs2 len   512 span   2048     261.9 ns/pass    8.18 ns/group    36.8 cycles/group @4.50
+flib len   512 span   2048     222.8 ns/pass    6.96 ns/group    31.3 cycles/group @4.50
+flib len  4096 span  16384    2792.2 ns/pass   10.91 ns/group    49.1 cycles/group @4.50
+bfs2 len  4096 span  16384    2889.7 ns/pass   11.29 ns/group    50.8 cycles/group @4.50
+bfs1 len  4096 span  16384    2879.1 ns/pass   11.25 ns/group    50.6 cycles/group @4.50
+lib  len  4096 span  16384    2818.1 ns/pass   11.01 ns/group    49.5 cycles/group @4.50
+lib  len   512 span   2048     265.3 ns/pass    8.29 ns/group    37.3 cycles/group @4.50
+bfs1 len   512 span   2048     269.7 ns/pass    8.43 ns/group    37.9 cycles/group @4.50
+bfs2 len   512 span   2048     261.6 ns/pass    8.17 ns/group    36.8 cycles/group @4.50
+flib len   512 span   2048     222.5 ns/pass    6.95 ns/group    31.3 cycles/group @4.50
+flib len  4096 span  16384    2806.6 ns/pass   10.96 ns/group    49.3 cycles/group @4.50
+bfs2 len  4096 span  16384    2887.5 ns/pass   11.28 ns/group    50.8 cycles/group @4.50
+bfs1 len  4096 span  16384    2875.9 ns/pass   11.23 ns/group    50.6 cycles/group @4.50
+lib  len  4096 span  16384    2797.2 ns/pass   10.93 ns/group    49.2 cycles/group @4.50
+lib  len   512 span   2048     265.3 ns/pass    8.29 ns/group    37.3 cycles/group @4.50
+bfs1 len   512 span   2048     272.8 ns/pass    8.53 ns/group    38.4 cycles/group @4.50
+bfs2 len   512 span   2048     264.7 ns/pass    8.27 ns/group    37.2 cycles/group @4.50
+flib len   512 span   2048     222.8 ns/pass    6.96 ns/group    31.3 cycles/group @4.50
+flib len  4096 span  16384    2807.5 ns/pass   10.97 ns/group    49.4 cycles/group @4.50
+bfs2 len  4096 span  16384    2887.8 ns/pass   11.28 ns/group    50.8 cycles/group @4.50
+bfs1 len  4096 span  16384    2877.5 ns/pass   11.24 ns/group    50.6 cycles/group @4.50
+lib  len  4096 span  16384    2794.7 ns/pass   10.92 ns/group    49.1 cycles/group @4.50

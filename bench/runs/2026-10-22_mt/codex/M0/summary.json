@@ -1,0 +1,6918 @@
+{
+  "runs": [
+    {
+      "directory": "ccd1w2-r1",
+      "status": "failed",
+      "cpus": [
+        12,
+        13
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        12
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 3.0673569860009593
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.103396101,
+          "busy_frequency": {
+            "ghz": 4.4796574546156815,
+            "cycles": 231956663.0,
+            "task_clock_ms": 51.78,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/ccd1w2-r1/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "3840c93db49457514e6fa3726659b0169477e6ff3abdda04ad6a8005bfba8113"
+          }
+        },
+        {
+          "valid": false,
+          "rc": null,
+          "wall_s": null,
+          "busy_frequency": null,
+          "l3_busy_cpus": null,
+          "output_validation": null
+        }
+      ]
+    },
+    {
+      "directory": "cpu12-13-r1",
+      "status": "failed",
+      "cpus": [
+        12,
+        13
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        12
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 1.8532795489991258
+      },
+      "processes": [
+        {
+          "valid": false,
+          "rc": 0,
+          "wall_s": 0.101592768,
+          "busy_frequency": {
+            "ghz": 4.479031260928696,
+            "cycles": 230535739.0,
+            "task_clock_ms": 51.47,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-13-r1/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            28
+          ],
+          "output_validation": null
+        }
+      ]
+    },
+    {
+      "directory": "cpu12-13-r2",
+      "status": "complete",
+      "cpus": [
+        12,
+        13
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        12
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.173561523999524
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.103534077,
+          "busy_frequency": {
+            "ghz": 4.479897932618683,
+            "cycles": 234029868.0,
+            "task_clock_ms": 52.24,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-13-r2/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            10,
+            11
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "c7e36c52776b719b9e0fe1f0bb3834e9fe347d0ce1adef6cbf1110a48c246d55"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.103958704,
+          "busy_frequency": {
+            "ghz": 4.478721355671095,
+            "cycles": 232580000.0,
+            "task_clock_ms": 51.93,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-13-r2/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "da6aa2ef2b55b786025b0494179e3e00837faad7a06c157b52b96c2639d07445"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "cpu12-13-r3",
+      "status": "complete",
+      "cpus": [
+        12,
+        13
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        12
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.175338577999355
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.105309691,
+          "busy_frequency": {
+            "ghz": 4.477094372461806,
+            "cycles": 231510550.0,
+            "task_clock_ms": 51.71,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-13-r3/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "339c0febe9baf201311ccabc8a382fe30179a9f3cb5a0cc23b6cb39d62ac3edb"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104109508,
+          "busy_frequency": {
+            "ghz": 4.478197268180069,
+            "cycles": 232776694.0,
+            "task_clock_ms": 51.98,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-13-r3/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            14
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "18c0c45f187fefd85496f284fcce377260f29f9ce5f902b0006fa311d4fbad02"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "cpu12-13-r4",
+      "status": "complete",
+      "cpus": [
+        12,
+        13
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        12
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.173075088998303
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104007712,
+          "busy_frequency": {
+            "ghz": 4.4776427685149285,
+            "cycles": 230956814.0,
+            "task_clock_ms": 51.58,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-13-r4/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "233e8bf304980c345abe4c4522ea04ea61b742c2332c4cbd54e9b7d60fb055e3"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104234744,
+          "busy_frequency": {
+            "ghz": 4.476589926527455,
+            "cycles": 231529231.0,
+            "task_clock_ms": 51.72,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-13-r4/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            11,
+            27
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "03acd526d8d64fa2c6b0df135b570f44ea00de4c845c8c00f9a73dd470e9d425"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "cpu12-13-r5",
+      "status": "complete",
+      "cpus": [
+        12,
+        13
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        12
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.180821072000981
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104303382,
+          "busy_frequency": {
+            "ghz": 4.480588914505283,
+            "cycles": 233214653.0,
+            "task_clock_ms": 52.05,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-13-r5/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            10,
+            14
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "de06eb6501ecf2bf307ee323bcdfb5e2b3a48d033852724f718144ac00dd3816"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104880774,
+          "busy_frequency": {
+            "ghz": 4.4743600615029795,
+            "cycles": 232800954.0,
+            "task_clock_ms": 52.03,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-13-r5/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "ce6276076564fe2226e1fce2cb5d114f5903da1ac02d624451a8bc5350025dc1"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "cpu12-13-r6",
+      "status": "failed",
+      "cpus": [
+        12,
+        13
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        12
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 1.7463173420001112
+      },
+      "processes": [
+        {
+          "valid": false,
+          "rc": null,
+          "wall_s": null,
+          "busy_frequency": null,
+          "l3_busy_cpus": null,
+          "output_validation": null
+        }
+      ]
+    },
+    {
+      "directory": "cpu12-13-r7",
+      "status": "complete",
+      "cpus": [
+        12,
+        13
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        12
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 3.1788810010002635
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104288548,
+          "busy_frequency": {
+            "ghz": 4.4795420602526725,
+            "cycles": 230472439.0,
+            "task_clock_ms": 51.45,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-13-r7/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "b6867d64c37fc2e8c0d2c21eed6fe02dd91feb3ce18d1f3f97c99ff207a722e1"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104396105,
+          "busy_frequency": {
+            "ghz": 4.477863376472861,
+            "cycles": 231818987.0,
+            "task_clock_ms": 51.77,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-13-r7/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            14
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "09ecb260624f626c8395fa10ecc078e896767e6885d3b7d747d83e1c1d0724ff"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "cpu12-15-r1",
+      "status": "complete",
+      "cpus": [
+        12,
+        13,
+        14,
+        15
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        12
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "14": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "15": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "30": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "31": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.1904479850018106
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104102535,
+          "busy_frequency": {
+            "ghz": 4.479621529252752,
+            "cycles": 231999599.0,
+            "task_clock_ms": 51.79,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-15-r1/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            8
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "8a7b5f368bb04b38279f05ab5c05183443718e663810375244530d945fd81b4e"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104060056,
+          "busy_frequency": {
+            "ghz": 4.478239209257474,
+            "cycles": 232196703.0,
+            "task_clock_ms": 51.85,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-15-r1/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "1daf53131de629d4567c6070be59fe81ac3689e0cd474a66112ed802f5c198be"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "cpu12-15-r2",
+      "status": "failed",
+      "cpus": [
+        12,
+        13,
+        14,
+        15
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        12
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "14": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "15": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "30": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "31": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 1.8661271519995353
+      },
+      "processes": [
+        {
+          "valid": false,
+          "rc": 0,
+          "wall_s": 0.101654131,
+          "busy_frequency": {
+            "ghz": 4.477884317875698,
+            "cycles": 232715648.0,
+            "task_clock_ms": 51.97,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-15-r2/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            30
+          ],
+          "output_validation": null
+        }
+      ]
+    },
+    {
+      "directory": "cpu12-15-r3",
+      "status": "failed",
+      "cpus": [
+        12,
+        13,
+        14,
+        15
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        12
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "14": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "15": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "30": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "31": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 1.7449585550020856
+      },
+      "processes": [
+        {
+          "valid": false,
+          "rc": null,
+          "wall_s": null,
+          "busy_frequency": null,
+          "l3_busy_cpus": null,
+          "output_validation": null
+        }
+      ]
+    },
+    {
+      "directory": "cpu12-15-r4",
+      "status": "complete",
+      "cpus": [
+        12,
+        13,
+        14,
+        15
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        12
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "14": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "15": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "30": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "31": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.1927887109995936
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104053186,
+          "busy_frequency": {
+            "ghz": 4.479376476245432,
+            "cycles": 232882783.0,
+            "task_clock_ms": 51.99,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-15-r4/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "54f6ff175e25de707023e914cb3c5215b94a03d109076d58b86d37165ae5fa84"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104725155,
+          "busy_frequency": {
+            "ghz": 4.482575087310827,
+            "cycles": 231031920.0,
+            "task_clock_ms": 51.54,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-15-r4/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "3789cc4a5963a6e74d01213200f1e0451d079a1b16d370026b55199509c1c97d"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "cpu12-15-r5",
+      "status": "complete",
+      "cpus": [
+        12,
+        13,
+        14,
+        15
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        12
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "14": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "15": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "30": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "31": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.1801544289992307
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104076045,
+          "busy_frequency": {
+            "ghz": 4.477213911368016,
+            "cycles": 232367402.0,
+            "task_clock_ms": 51.9,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-15-r5/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "8c9200754fe449cb1f9c58ecf9d80f25b85ce68a93641b6c568499d7d1c71094"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104039657,
+          "busy_frequency": {
+            "ghz": 4.480237819025522,
+            "cycles": 231717900.0,
+            "task_clock_ms": 51.72,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-15-r5/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            11
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "a507835b9ed0ba369d566b7615826d0c1d31448ed714dd48f1e74d215639069e"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "cpu12-15-r6",
+      "status": "complete",
+      "cpus": [
+        12,
+        13,
+        14,
+        15
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        12
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "14": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "15": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "30": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "31": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.1773370590017294
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104333157,
+          "busy_frequency": {
+            "ghz": 4.479471420256112,
+            "cycles": 230871957.0,
+            "task_clock_ms": 51.54,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-15-r6/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "626da9b33f481edacca4a95c2a3424544fe0263a2c2c0bbb7fdfea6ace32f12b"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104343896,
+          "busy_frequency": {
+            "ghz": 4.480696782421032,
+            "cycles": 228381115.0,
+            "task_clock_ms": 50.97,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-15-r6/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "c76012f5f270268f93ba0a8b1f20c0348ae72049455bc4f3d449aea74c5f15d9"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "cpu12-15-r7",
+      "status": "failed",
+      "cpus": [
+        12,
+        13,
+        14,
+        15
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        12
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "14": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "15": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "30": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "31": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.1732498980018136
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104199061,
+          "busy_frequency": {
+            "ghz": 4.482056263269639,
+            "cycles": 232215335.0,
+            "task_clock_ms": 51.81,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-15-r7/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "dfba339c483fd1851cd64305c4a4e911ba3a33393eb7475d3160b5c976e9d09b"
+          }
+        },
+        {
+          "valid": false,
+          "rc": 0,
+          "wall_s": 0.101621313,
+          "busy_frequency": {
+            "ghz": 4.479252510704554,
+            "cycles": 230143994.0,
+            "task_clock_ms": 51.38,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-15-r7/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            30
+          ],
+          "output_validation": null
+        }
+      ]
+    },
+    {
+      "directory": "cpu12-15-r8",
+      "status": "complete",
+      "cpus": [
+        12,
+        13,
+        14,
+        15
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        12
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "14": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "15": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "30": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "31": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.187499897001544
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104345216,
+          "busy_frequency": {
+            "ghz": 4.479420840562946,
+            "cycles": 232347559.0,
+            "task_clock_ms": 51.87,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-15-r8/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            10
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "cd46ee57b3f97848cc485f47e824d3337c74651c57bff456f6bd96f798edbedc"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.10423144,
+          "busy_frequency": {
+            "ghz": 4.4783340737879085,
+            "cycles": 231843355.0,
+            "task_clock_ms": 51.77,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-15-r8/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "1ce28bc9cb44c5ff7cb1b6e20bb7e0bac24d9616dba7fb80335c61d7c249ef58"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "cpu12-w1-r1",
+      "status": "complete",
+      "cpus": [
+        12
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        12
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.177474058997177
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.103881686,
+          "busy_frequency": {
+            "ghz": 4.516649357226334,
+            "cycles": 231884778.0,
+            "task_clock_ms": 51.34,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-w1-r1/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "cf596db56e06284b52e43d517905d75baad447f720db7bf7a1878b583e2bcc4d"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.103847027,
+          "busy_frequency": {
+            "ghz": 4.481131386578999,
+            "cycles": 231719304.0,
+            "task_clock_ms": 51.71,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-w1-r1/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "1beadb78df7d0f741980bf0dd26c343eae90d250fa6292329f3e5ded5d7663b3"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "cpu12-w1-r2",
+      "status": "complete",
+      "cpus": [
+        12
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        12
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.1751055150016327
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104417829,
+          "busy_frequency": {
+            "ghz": 4.475962986512524,
+            "cycles": 232302479.0,
+            "task_clock_ms": 51.9,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-w1-r2/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "05f31cac0576744a3c732484104af1d072b7f4b8a97e24e96cd4e37dd0198d0a"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.103890396,
+          "busy_frequency": {
+            "ghz": 4.480305188495919,
+            "cycles": 230556505.0,
+            "task_clock_ms": 51.46,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-w1-r2/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "09f1083ef756ef5b4e44c7b298beb1437bd98a1e9220ccd0e72f1dd663b9dcce"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "cpu12-w1-r3",
+      "status": "complete",
+      "cpus": [
+        12
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        12
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.17347639700165
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104264653,
+          "busy_frequency": {
+            "ghz": 4.476717836996693,
+            "cycles": 230148064.0,
+            "task_clock_ms": 51.41,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-w1-r3/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            29
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "1c89c93e3a77f4d9c95ee0642a533752da581364bf3eed2ef7695633762c13fe"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104210396,
+          "busy_frequency": {
+            "ghz": 4.477494925430951,
+            "cycles": 231173063.0,
+            "task_clock_ms": 51.63,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-w1-r3/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "af35dc724eb7d910905fae3c76505fb5fba9c90112b6c969fc229447cceb0503"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "cpu12-w1-r4",
+      "status": "complete",
+      "cpus": [
+        12
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        12
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.1756243880008697
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.103932664,
+          "busy_frequency": {
+            "ghz": 4.480902834008097,
+            "cycles": 232424430.0,
+            "task_clock_ms": 51.87,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-w1-r4/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "2912970227145f9d836daf018c602da135ef21d6cc23aff727d310147e819943"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.103846887,
+          "busy_frequency": {
+            "ghz": 4.477189496290512,
+            "cycles": 229321646.0,
+            "task_clock_ms": 51.22,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-w1-r4/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            31
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "9df384db622144f835192b847f6aff3f8ff6acdde2e7dc704160341716d3cd01"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "cpu12-w1-r5",
+      "status": "failed",
+      "cpus": [
+        12
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        12
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.066367731000355
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.103925344,
+          "busy_frequency": {
+            "ghz": 4.476440524387892,
+            "cycles": 232192970.0,
+            "task_clock_ms": 51.87,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-w1-r5/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "8991e465a5fb4504fabaa8f515bbfcfae50d24254b75644fb0348f71320ee9d4"
+          }
+        },
+        {
+          "valid": false,
+          "rc": null,
+          "wall_s": null,
+          "busy_frequency": null,
+          "l3_busy_cpus": null,
+          "output_validation": null
+        }
+      ]
+    },
+    {
+      "directory": "cpu12-w1-r6",
+      "status": "failed",
+      "cpus": [
+        12
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        12
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.819314659001975
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104031371,
+          "busy_frequency": {
+            "ghz": 4.480140600193611,
+            "cycles": 231399262.0,
+            "task_clock_ms": 51.65,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-w1-r6/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "d2cadbc8ec78d5cb29cd0a1751afd97a6dc248fcf5a966803511886638c9c6dc"
+          }
+        },
+        {
+          "valid": false,
+          "rc": null,
+          "wall_s": null,
+          "busy_frequency": null,
+          "l3_busy_cpus": null,
+          "output_validation": null
+        }
+      ]
+    },
+    {
+      "directory": "cpu12-w1-r7",
+      "status": "complete",
+      "cpus": [
+        12
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        12
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.1736878199990315
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.103852867,
+          "busy_frequency": {
+            "ghz": 4.476803903670616,
+            "cycles": 230510633.0,
+            "task_clock_ms": 51.49,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-w1-r7/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "b01530dc99bf56f4f7d8e1aaf11737bd15cff3524c927f7ba8ba2d948dc3fd8c"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104316592,
+          "busy_frequency": {
+            "ghz": 4.47746064940085,
+            "cycles": 231663814.0,
+            "task_clock_ms": 51.74,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu12-w1-r7/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            14
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "9a24d1ac4deabc9bc3e2f9ad34e16540e1bdd5a8398d86cc1e00fc72d5b7fedb"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "cpu2-3-r1",
+      "status": "complete",
+      "cpus": [
+        2,
+        3
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        2
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "2": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "3": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "18": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "19": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "0": 0,
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "7": 0,
+          "16": 0,
+          "17": 0,
+          "18": 0,
+          "19": 0,
+          "20": 0,
+          "21": 0,
+          "22": 0,
+          "23": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.184963063999021
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104685011,
+          "busy_frequency": {
+            "ghz": 4.486090191897655,
+            "cycles": 231437393.0,
+            "task_clock_ms": 51.59,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu2-3-r1/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            5
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "79ffd215cdd80dac8d0623c145742b459a0b03ade0f75466f13b583384b3679a"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104701589,
+          "busy_frequency": {
+            "ghz": 4.484033886850743,
+            "cycles": 232228115.0,
+            "task_clock_ms": 51.79,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu2-3-r1/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            5,
+            6,
+            23
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "9d07a46eaa3de3c7ce66e70822a389bef5c0d30c6887bbade66832e368243535"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "cpu2-3-r2",
+      "status": "complete",
+      "cpus": [
+        2,
+        3
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        2
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "2": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "3": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "18": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "19": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "0": 0,
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "7": 0,
+          "16": 0,
+          "17": 0,
+          "18": 0,
+          "19": 0,
+          "20": 0,
+          "21": 0,
+          "22": 0,
+          "23": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.1906566340003337
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.10471466,
+          "busy_frequency": {
+            "ghz": 4.4850610663598,
+            "cycles": 233851084.0,
+            "task_clock_ms": 52.14,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu2-3-r2/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            0,
+            5
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "cc017db0c75ed1d84da02f165471623297a0bc70081662365920ba6d012cff01"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104731419,
+          "busy_frequency": {
+            "ghz": 4.481885681204168,
+            "cycles": 232251316.0,
+            "task_clock_ms": 51.82,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu2-3-r2/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            0,
+            6
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "d455900bf95db2e2ed605f9df3858737cc6c9f7b5ae552ee47a42e940616ad37"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "cpu2-3-r3",
+      "status": "complete",
+      "cpus": [
+        2,
+        3
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        2
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "2": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "3": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "18": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "19": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "0": 0,
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "7": 0,
+          "16": 0,
+          "17": 0,
+          "18": 0,
+          "19": 0,
+          "20": 0,
+          "21": 0,
+          "22": 0,
+          "23": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.1803280290005205
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104524165,
+          "busy_frequency": {
+            "ghz": 4.482716824050877,
+            "cycles": 232608176.0,
+            "task_clock_ms": 51.89,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu2-3-r3/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            5,
+            6,
+            22
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "bf45b94cbbbaa4f0201a991b70430a11f93d459ccd211acd79f9ee918b7174ab"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104188736,
+          "busy_frequency": {
+            "ghz": 4.484358605369906,
+            "cycles": 232155245.0,
+            "task_clock_ms": 51.77,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu2-3-r3/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            6
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "e4bc0e4f2c2e75bfa38046d8502231c684bf90cb484a15d6a70aafbbcb50002a"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "cpu2-3-r4",
+      "status": "complete",
+      "cpus": [
+        2,
+        3
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        2
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "2": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "3": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "18": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "19": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "0": 0,
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "7": 0,
+          "16": 0,
+          "17": 0,
+          "18": 0,
+          "19": 0,
+          "20": 0,
+          "21": 0,
+          "22": 0,
+          "23": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.178954644001351
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.10500671,
+          "busy_frequency": {
+            "ghz": 4.481601307189543,
+            "cycles": 233132900.0,
+            "task_clock_ms": 52.02,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu2-3-r4/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            0
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "af8f03e492dcb1ac1afce1830da02b8073f125ee3414921675b6a1bcefe3d7c4"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104204506,
+          "busy_frequency": {
+            "ghz": 4.4845344667697065,
+            "cycles": 232119504.0,
+            "task_clock_ms": 51.76,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu2-3-r4/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            6
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "e8dbe84bbbde92c11788cae82dbdec479f091d0509a7c5bb4c6bbf49bbf7c573"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "cpu2-3-r5",
+      "status": "complete",
+      "cpus": [
+        2,
+        3
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        2
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "2": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "3": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "18": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "19": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "0": 0,
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "7": 0,
+          "16": 0,
+          "17": 0,
+          "18": 0,
+          "19": 0,
+          "20": 0,
+          "21": 0,
+          "22": 0,
+          "23": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.1800040299967804
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104597054,
+          "busy_frequency": {
+            "ghz": 4.483183695025927,
+            "cycles": 233439375.0,
+            "task_clock_ms": 52.07,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu2-3-r5/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            6
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "f9c31df6d7489cee232ea2293c1d4f87b8bd59388336f12da190961f5266c500"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104296193,
+          "busy_frequency": {
+            "ghz": 4.484541661824521,
+            "cycles": 231536886.0,
+            "task_clock_ms": 51.63,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu2-3-r5/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            0
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "885da32b2597d7ed1f857506df075efeee8afc9225979c0e581e62f8f9f72ed1"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "cpu3-w1-r1",
+      "status": "complete",
+      "cpus": [
+        3
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        3
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "3": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "19": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "0": 0,
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "7": 0,
+          "16": 0,
+          "17": 0,
+          "18": 0,
+          "19": 0,
+          "20": 0,
+          "21": 0,
+          "22": 0,
+          "23": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.182901098000002
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104624072,
+          "busy_frequency": {
+            "ghz": 4.480745074224021,
+            "cycles": 232416247.0,
+            "task_clock_ms": 51.87,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu3-w1-r1/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            5
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "95c7e37830d9df3b3d110c3b76e46412cc5111890168a2a84243ab83c4d2afd1"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104628602,
+          "busy_frequency": {
+            "ghz": 4.479888647296518,
+            "cycles": 232819813.0,
+            "task_clock_ms": 51.97,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu3-w1-r1/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            0,
+            23
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "4bfd4f80b7947142f5d1a0b724fd52942a5f6498bc5e0b0eb66ba20d6c78e111"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "cpu3-w1-r2",
+      "status": "complete",
+      "cpus": [
+        3
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        3
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "3": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "19": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "0": 0,
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "7": 0,
+          "16": 0,
+          "17": 0,
+          "18": 0,
+          "19": 0,
+          "20": 0,
+          "21": 0,
+          "22": 0,
+          "23": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.1786195730019244
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104402389,
+          "busy_frequency": {
+            "ghz": 4.482656004686585,
+            "cycles": 229556814.0,
+            "task_clock_ms": 51.21,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu3-w1-r2/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            0
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "943243740a261de3e3410250a2640cfed31cc5fb886c7e4855275e113ced1c47"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104534486,
+          "busy_frequency": {
+            "ghz": 4.484459260685406,
+            "cycles": 232922814.0,
+            "task_clock_ms": 51.94,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu3-w1-r2/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "6f933e4b98cb6be5399a7445eb652a80c5ce7954c013372ff437f54e43748d7a"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "cpu3-w1-r3",
+      "status": "complete",
+      "cpus": [
+        3
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        3
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "3": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "19": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "0": 0,
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "7": 0,
+          "16": 0,
+          "17": 0,
+          "18": 0,
+          "19": 0,
+          "20": 0,
+          "21": 0,
+          "22": 0,
+          "23": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.182340254999872
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104669341,
+          "busy_frequency": {
+            "ghz": 4.482544005371188,
+            "cycles": 233675019.0,
+            "task_clock_ms": 52.13,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu3-w1-r3/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            0,
+            6,
+            18
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "6cd2e01db9b826017d1f912f14b46befc832632e92c2db76f35161a7ec3578f4"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104501636,
+          "busy_frequency": {
+            "ghz": 4.480518045402078,
+            "cycles": 232897328.0,
+            "task_clock_ms": 51.98,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu3-w1-r3/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            5
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "5229d078c1be5bf5a5af68be2e63b149b4fa538f520c50267a8f42d7cc0b298a"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "cpu3-w1-r4",
+      "status": "complete",
+      "cpus": [
+        3
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        3
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "3": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "19": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "0": 0,
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "7": 0,
+          "16": 0,
+          "17": 0,
+          "18": 0,
+          "19": 0,
+          "20": 0,
+          "21": 0,
+          "22": 0,
+          "23": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.178116339000553
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104266373,
+          "busy_frequency": {
+            "ghz": 4.481003603428126,
+            "cycles": 230054725.0,
+            "task_clock_ms": 51.34,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu3-w1-r4/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            0
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "ebf74bb8b6f9e86af0fbceb5f6d6d79148ceb38bd636ed19ceafd4c73261f17d"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104578824,
+          "busy_frequency": {
+            "ghz": 4.484769163081737,
+            "cycles": 229351095.0,
+            "task_clock_ms": 51.14,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu3-w1-r4/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            6
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "a4742a0734983732679a81b8ddf790fdcc565cfa9dcf1ede85f618f025f051ed"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "cpu3-w1-r5",
+      "status": "complete",
+      "cpus": [
+        3
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        3
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "3": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "19": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "0": 0,
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "7": 0,
+          "16": 0,
+          "17": 0,
+          "18": 0,
+          "19": 0,
+          "20": 0,
+          "21": 0,
+          "22": 0,
+          "23": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.1768876789974456
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104479047,
+          "busy_frequency": {
+            "ghz": 4.484954143862392,
+            "cycles": 229450254.0,
+            "task_clock_ms": 51.16,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu3-w1-r5/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            18
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "ea567241c090662179e1d067fd857ba9f493b12eec413a6c801f8dcd04d41494"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104220755,
+          "busy_frequency": {
+            "ghz": 4.4802049961715165,
+            "cycles": 234045909.0,
+            "task_clock_ms": 52.24,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu3-w1-r5/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            0,
+            5
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "aa60a5d0fb007f26783ebb6c5cd26b2b9f3bf38be74e7b365d7b22298778402d"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "cpu8-15-r1",
+      "status": "complete",
+      "cpus": [
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        8
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "8": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "9": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "10": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "11": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "14": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "15": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "24": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "25": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "26": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "27": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "30": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "31": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.1749549960004515
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104019497,
+          "busy_frequency": {
+            "ghz": 4.508169850514463,
+            "cycles": 232215829.0,
+            "task_clock_ms": 51.51,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu8-15-r1/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "a732886aed607b5a12d375540ba8825dc4a605eaa392e3e9944c9219171d83ac"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.10454007,
+          "busy_frequency": {
+            "ghz": 4.510365213215521,
+            "cycles": 234809613.0,
+            "task_clock_ms": 52.06,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu8-15-r1/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "35dc90cfe7dcc2fe7c1d9f46dc6f689ddd8a2e772f182ae8a2b39cb3ba7a39f2"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "cpu8-15-r10",
+      "status": "complete",
+      "cpus": [
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        8
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "8": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "9": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "10": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "11": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "14": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "15": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "24": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "25": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "26": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "27": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "30": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "31": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.1919905050017405
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104533611,
+          "busy_frequency": {
+            "ghz": 4.5082856619772596,
+            "cycles": 233934943.0,
+            "task_clock_ms": 51.89,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu8-15-r10/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "1df8bae288bd15e1527d2343287feed741849de6891dd1d25aea0282bfeab75b"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104656417,
+          "busy_frequency": {
+            "ghz": 4.5100353973765435,
+            "cycles": 233800235.0,
+            "task_clock_ms": 51.84,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu8-15-r10/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "06c372f5fea682dcb1dfc0c7c039c671b9993f839d38e1dcb50de54e50f02b58"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "cpu8-15-r11",
+      "status": "failed",
+      "cpus": [
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        8
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "8": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "9": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "10": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "11": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "14": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "15": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "24": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "25": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "26": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "27": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "30": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "31": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 1.848385581997718
+      },
+      "processes": [
+        {
+          "valid": false,
+          "rc": 0,
+          "wall_s": 0.101626422,
+          "busy_frequency": {
+            "ghz": 4.508338056680162,
+            "cycles": 233847495.0,
+            "task_clock_ms": 51.87,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu8-15-r11/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            24,
+            30
+          ],
+          "output_validation": null
+        }
+      ]
+    },
+    {
+      "directory": "cpu8-15-r12",
+      "status": "failed",
+      "cpus": [
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        8
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "8": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "9": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "10": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "11": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "14": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "15": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "24": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "25": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "26": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "27": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "30": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "31": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.0679069930010883
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.103371618,
+          "busy_frequency": {
+            "ghz": 4.509112125314252,
+            "cycles": 233166188.0,
+            "task_clock_ms": 51.71,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu8-15-r12/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "3bb1c9b39f5b70c9380682e351b6515676d03d446d7698e3ccf5ff4ef3a493c6"
+          }
+        },
+        {
+          "valid": false,
+          "rc": null,
+          "wall_s": null,
+          "busy_frequency": null,
+          "l3_busy_cpus": null,
+          "output_validation": null
+        }
+      ]
+    },
+    {
+      "directory": "cpu8-15-r13",
+      "status": "failed",
+      "cpus": [
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        8
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "8": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "9": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "10": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "11": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "14": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "15": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "24": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "25": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "26": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "27": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "30": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "31": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.179434884001239
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104591079,
+          "busy_frequency": {
+            "ghz": 4.5475536754775225,
+            "cycles": 235699707.0,
+            "task_clock_ms": 51.83,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu8-15-r13/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "5cffceeff7ba88e68a7b4d8bc8ab1be3141dd2c11b7d4b10e1de9dfcf29234a5"
+          }
+        },
+        {
+          "valid": false,
+          "rc": 0,
+          "wall_s": 0.101169427,
+          "busy_frequency": {
+            "ghz": 4.513005756929638,
+            "cycles": 232825967.0,
+            "task_clock_ms": 51.59,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu8-15-r13/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            25,
+            27
+          ],
+          "output_validation": null
+        }
+      ]
+    },
+    {
+      "directory": "cpu8-15-r14",
+      "status": "failed",
+      "cpus": [
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        8
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "8": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "9": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "10": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "11": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "14": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "15": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "24": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "25": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "26": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "27": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "30": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "31": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 1.7446896830006153
+      },
+      "processes": [
+        {
+          "valid": false,
+          "rc": null,
+          "wall_s": null,
+          "busy_frequency": null,
+          "l3_busy_cpus": null,
+          "output_validation": null
+        }
+      ]
+    },
+    {
+      "directory": "cpu8-15-r15",
+      "status": "complete",
+      "cpus": [
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        8
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "8": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "9": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "10": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "11": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "14": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "15": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "24": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "25": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "26": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "27": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "30": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "31": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.182257614000264
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104576289,
+          "busy_frequency": {
+            "ghz": 4.507827808719032,
+            "cycles": 234722594.0,
+            "task_clock_ms": 52.07,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu8-15-r15/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "2502bfd6dc5404b1b89955836d8e4e1fa28ae4367fedb5c873ed2ffd76199b6d"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104173472,
+          "busy_frequency": {
+            "ghz": 4.508899458413927,
+            "cycles": 233110102.0,
+            "task_clock_ms": 51.7,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu8-15-r15/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "0c757eb5bd829305096b2bc55cb9b3d5e0cdb78e93f5fb8922911782e52b04a3"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "cpu8-15-r2",
+      "status": "failed",
+      "cpus": [
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        8
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "8": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "9": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "10": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "11": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "14": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "15": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "24": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "25": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "26": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "27": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "30": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "31": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 1.8644814740000584
+      },
+      "processes": [
+        {
+          "valid": false,
+          "rc": 0,
+          "wall_s": 0.101953213,
+          "busy_frequency": {
+            "ghz": 4.508846549730147,
+            "cycles": 233918959.0,
+            "task_clock_ms": 51.88,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu8-15-r2/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            26
+          ],
+          "output_validation": null
+        }
+      ]
+    },
+    {
+      "directory": "cpu8-15-r3",
+      "status": "failed",
+      "cpus": [
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        8
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "8": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "9": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "10": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "11": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "14": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "15": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "24": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "25": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "26": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "27": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "30": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "31": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 1.7521656780008925
+      },
+      "processes": [
+        {
+          "valid": false,
+          "rc": null,
+          "wall_s": null,
+          "busy_frequency": null,
+          "l3_busy_cpus": null,
+          "output_validation": null
+        }
+      ]
+    },
+    {
+      "directory": "cpu8-15-r4",
+      "status": "failed",
+      "cpus": [
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        8
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "8": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "9": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "10": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "11": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "14": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "15": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "24": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "25": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "26": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "27": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "30": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "31": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 1.7763637449970702
+      },
+      "processes": [
+        {
+          "valid": false,
+          "rc": null,
+          "wall_s": null,
+          "busy_frequency": null,
+          "l3_busy_cpus": null,
+          "output_validation": null
+        }
+      ]
+    },
+    {
+      "directory": "cpu8-15-r5",
+      "status": "failed",
+      "cpus": [
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        8
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "8": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "9": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "10": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "11": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "14": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "15": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "24": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "25": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "26": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "27": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "30": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "31": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 1.7665821239970683
+      },
+      "processes": [
+        {
+          "valid": false,
+          "rc": null,
+          "wall_s": null,
+          "busy_frequency": null,
+          "l3_busy_cpus": null,
+          "output_validation": null
+        }
+      ]
+    },
+    {
+      "directory": "cpu8-15-r6",
+      "status": "failed",
+      "cpus": [
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        8
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "8": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "9": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "10": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "11": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "14": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "15": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "24": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "25": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "26": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "27": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "30": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "31": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 1.775963326999772
+      },
+      "processes": [
+        {
+          "valid": false,
+          "rc": null,
+          "wall_s": null,
+          "busy_frequency": null,
+          "l3_busy_cpus": null,
+          "output_validation": null
+        }
+      ]
+    },
+    {
+      "directory": "cpu8-15-r7",
+      "status": "complete",
+      "cpus": [
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        8
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "8": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "9": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "10": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "11": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "14": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "15": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "24": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "25": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "26": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "27": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "30": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "31": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.180141281001852
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104538331,
+          "busy_frequency": {
+            "ghz": 4.508364396728016,
+            "cycles": 220459019.0,
+            "task_clock_ms": 48.9,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu8-15-r7/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "3b0378350f29632550dcc2fa6745030971e39a3dd93354ef7a17311414f0ec69"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104632048,
+          "busy_frequency": {
+            "ghz": 4.509189616427741,
+            "cycles": 232764368.0,
+            "task_clock_ms": 51.62,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu8-15-r7/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "882f0eef388186b456a811e96337292c5a27da697f5af1e779dddece58d06fdb"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "cpu8-15-r8",
+      "status": "complete",
+      "cpus": [
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        8
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "8": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "9": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "10": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "11": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "14": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "15": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "24": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "25": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "26": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "27": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "30": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "31": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.1988786289985
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104172352,
+          "busy_frequency": {
+            "ghz": 4.508777754072924,
+            "cycles": 232472581.0,
+            "task_clock_ms": 51.56,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu8-15-r8/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "ba83c58e2fd90132604e503b35c208a04a70a21816d987d00f6b850e521c9f58"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104455843,
+          "busy_frequency": {
+            "ghz": 4.508943670886076,
+            "cycles": 235096323.0,
+            "task_clock_ms": 52.14,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu8-15-r8/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "d87d6e711ba97c08111bb5cfc1a990eaeb72edb1809aadd56fdbc3bf21ff282a"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "cpu8-15-r9",
+      "status": "failed",
+      "cpus": [
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        8
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "8": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "9": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "10": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "11": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "14": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "15": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "24": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "25": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "26": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "27": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "30": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "31": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 1.7611970929974632
+      },
+      "processes": [
+        {
+          "valid": false,
+          "rc": null,
+          "wall_s": null,
+          "busy_frequency": null,
+          "l3_busy_cpus": null,
+          "output_validation": null
+        }
+      ]
+    },
+    {
+      "directory": "exit7",
+      "status": "failed",
+      "cpus": [
+        12,
+        13
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        12
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.749280677002389
+      },
+      "processes": [
+        {
+          "valid": false,
+          "rc": null,
+          "wall_s": null,
+          "busy_frequency": null,
+          "l3_busy_cpus": null,
+          "output_validation": null
+        }
+      ]
+    },
+    {
+      "directory": "exit7-final",
+      "status": "failed",
+      "cpus": [
+        8,
+        9
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        8
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "8": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "9": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "24": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "25": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 1.8615508250004495
+      },
+      "processes": [
+        {
+          "valid": false,
+          "rc": 7,
+          "wall_s": 0.104756583,
+          "busy_frequency": null,
+          "l3_busy_cpus": [],
+          "output_validation": null
+        }
+      ]
+    },
+    {
+      "directory": "exit7-verified",
+      "status": "failed",
+      "cpus": [
+        2,
+        3
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        2
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "2": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "3": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "18": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "19": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "0": 0,
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "7": 0,
+          "16": 0,
+          "17": 0,
+          "18": 0,
+          "19": 0,
+          "20": 0,
+          "21": 0,
+          "22": 0,
+          "23": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 1.7444111820004764
+      },
+      "processes": [
+        {
+          "valid": false,
+          "rc": null,
+          "wall_s": null,
+          "busy_frequency": null,
+          "l3_busy_cpus": null,
+          "output_validation": null
+        }
+      ]
+    },
+    {
+      "directory": "ordered13-12-r1",
+      "status": "failed",
+      "cpus": [
+        13,
+        12
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        13
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 1.7515923160026432
+      },
+      "processes": [
+        {
+          "valid": false,
+          "rc": null,
+          "wall_s": null,
+          "busy_frequency": null,
+          "l3_busy_cpus": null,
+          "output_validation": null
+        }
+      ]
+    },
+    {
+      "directory": "ordered13-12-r2",
+      "status": "complete",
+      "cpus": [
+        13,
+        12
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        13
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.1730695740006922
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.103124785,
+          "busy_frequency": {
+            "ghz": 4.480984416586307,
+            "cycles": 232339042.0,
+            "task_clock_ms": 51.85,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/ordered13-12-r2/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "3ce287bc15bae56d2162c6815e71a4120a4c40ef03cc009401543695ce1e837c"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.103851263,
+          "busy_frequency": {
+            "ghz": 4.481183099415205,
+            "cycles": 229884693.0,
+            "task_clock_ms": 51.3,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/ordered13-12-r2/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            8,
+            14
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "62d4f3e185e49439e65a137a3b2a8c03733b03d545c537ba9ddb8c951f3d5163"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "ordered13-12-r3",
+      "status": "complete",
+      "cpus": [
+        13,
+        12
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        13
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.175059250999766
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104136964,
+          "busy_frequency": {
+            "ghz": 4.4807354708261125,
+            "cycles": 232684593.0,
+            "task_clock_ms": 51.93,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/ordered13-12-r3/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            26
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "ad65e889068d2b3a17ac6b6f2dcbce135e2c47706ccd19b37d889586e0c974af"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104275529,
+          "busy_frequency": {
+            "ghz": 4.483863033729772,
+            "cycles": 229977335.0,
+            "task_clock_ms": 51.29,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/ordered13-12-r3/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "ca4c37ec8fdecc22198f7a8c4aeb34f830d2475588c1bd7293ff923bf0ac8e95"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "ordered13-12-r4",
+      "status": "complete",
+      "cpus": [
+        13,
+        12
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        13
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.182671840000694
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.103900901,
+          "busy_frequency": {
+            "ghz": 4.481067836370686,
+            "cycles": 231133479.0,
+            "task_clock_ms": 51.58,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/ordered13-12-r4/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "f171a0984f0c1fd35a96071c7a219f215b036b8f1a7983fb78d12e9ff11dc700"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104300948,
+          "busy_frequency": {
+            "ghz": 4.480365790498443,
+            "cycles": 230111587.0,
+            "task_clock_ms": 51.36,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/ordered13-12-r4/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            31
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "f6ee0c5adbb3e4cbc819ddda3c3573d72bf0e6db5cf9593003a3a3d30bc124b4"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "ordered13-12-r5",
+      "status": "complete",
+      "cpus": [
+        13,
+        12
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        13
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.181981262998306
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.10423481,
+          "busy_frequency": {
+            "ghz": 4.48073761627907,
+            "cycles": 231206061.0,
+            "task_clock_ms": 51.6,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/ordered13-12-r5/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "5f26d005624defc0f389044e002e194df5263a1b967c2346f87e17f59199c98a"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104456663,
+          "busy_frequency": {
+            "ghz": 4.4791946535417875,
+            "cycles": 232067075.0,
+            "task_clock_ms": 51.81,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/ordered13-12-r5/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            14,
+            15,
+            31
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "acf95c754698e9035b99874b83075f0cafdf3723d32b03dbf87dca33ab90f8c6"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "ordered13-12-r6",
+      "status": "complete",
+      "cpus": [
+        13,
+        12
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        13
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.1741858780005714
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104533231,
+          "busy_frequency": {
+            "ghz": 4.480974615695793,
+            "cycles": 221539385.0,
+            "task_clock_ms": 49.44,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/ordered13-12-r6/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "e4021d8ad5d297cfe99ab7f654e04c47f42b3692cc75e9c7c7caa85b0e0c566b"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.104263499,
+          "busy_frequency": {
+            "ghz": 4.480187441770187,
+            "cycles": 230819257.0,
+            "task_clock_ms": 51.52,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/ordered13-12-r6/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "d888638ba0313598546c4a32c5c9c272455ccebe19568da8343eb2623f158c0b"
+          }
+        }
+      ]
+    },
+    {
+      "directory": "sigint",
+      "status": "failed",
+      "cpus": [
+        12,
+        13
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        12
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 1.748081686997466
+      },
+      "processes": [
+        {
+          "valid": false,
+          "rc": null,
+          "wall_s": null,
+          "busy_frequency": null,
+          "l3_busy_cpus": null,
+          "output_validation": null
+        }
+      ]
+    },
+    {
+      "directory": "sigint-verified",
+      "status": "failed",
+      "cpus": [
+        2,
+        3
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        2
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "2": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "3": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "18": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "19": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "0": 0,
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "7": 0,
+          "16": 0,
+          "17": 0,
+          "18": 0,
+          "19": 0,
+          "20": 0,
+          "21": 0,
+          "22": 0,
+          "23": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 1.830748036998557
+      },
+      "processes": [
+        {
+          "valid": false,
+          "rc": -15,
+          "wall_s": 0.083560472,
+          "busy_frequency": null,
+          "l3_busy_cpus": [
+            4,
+            6
+          ],
+          "output_validation": null
+        }
+      ]
+    },
+    {
+      "directory": "timeout",
+      "status": "failed",
+      "cpus": [
+        12,
+        13
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        12
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "12": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "13": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "28": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "29": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "8": 0,
+          "9": 0,
+          "10": 0,
+          "11": 0,
+          "12": 0,
+          "13": 0,
+          "14": 0,
+          "15": 0,
+          "24": 0,
+          "25": 0,
+          "26": 0,
+          "27": 0,
+          "28": 0,
+          "29": 0,
+          "30": 0,
+          "31": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.161044291999133
+      },
+      "processes": [
+        {
+          "valid": false,
+          "rc": -15,
+          "wall_s": 0.414629854,
+          "busy_frequency": null,
+          "l3_busy_cpus": [
+            10,
+            14,
+            15
+          ],
+          "output_validation": null
+        }
+      ]
+    },
+    {
+      "directory": "timeout-verified",
+      "status": "failed",
+      "cpus": [
+        2,
+        3
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        2
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "2": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "3": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "18": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "19": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "0": 0,
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "7": 0,
+          "16": 0,
+          "17": 0,
+          "18": 0,
+          "19": 0,
+          "20": 0,
+          "21": 0,
+          "22": 0,
+          "23": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.163135577000503
+      },
+      "processes": [
+        {
+          "valid": false,
+          "rc": -15,
+          "wall_s": 0.414411621,
+          "busy_frequency": null,
+          "l3_busy_cpus": [
+            0,
+            5,
+            6,
+            22
+          ],
+          "output_validation": null
+        }
+      ]
+    },
+    {
+      "directory": "w1-r1",
+      "status": "failed",
+      "cpus": [
+        3
+      ],
+      "sandbox_prelaunch_rejection": true,
+      "worker_cpus": [
+        3
+      ],
+      "cleanup": {
+        "frequency_limits_after_restore": {
+          "3": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "19": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "0": 0,
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "7": 0,
+          "16": 0,
+          "17": 0,
+          "18": 0,
+          "19": 0,
+          "20": 0,
+          "21": 0,
+          "22": 0,
+          "23": 0
+        },
+        "affinity_restored": true,
+        "errors": [
+          "pin restore: freq_pin: cannot write /sys/devices/system/cpu/cpu3/cpufreq/scaling_min_freq (Read-only file system); group write comes from the cpufreq-perms and ec-su-axb35-perms services; freq_pin: cannot write /sys/devices/system/cpu/cpu3/cpufreq/scaling_max_freq (Read-only file system); group write comes from the cpufreq-perms and ec-su-axb35-perms services; freq_pin: cannot write /sys/devices/system/cpu/cpu19/cpufreq/scaling_min_freq (Read-only file system); group write comes from the cpufreq-perms and ec-su-axb35-perms services; freq_pin: cannot write /sys/devices/system/cpu/cpu19/cpufreq/scaling_max_freq (Read-only file system); group write comes from the cpufreq-perms and ec-su-axb35-perms services; freq_pin: cannot write /sys/devices/system/cpu/cpu0/power/pm_qos_resume_latency_us (Read-only file system); group write comes from the cpufreq-perms and ec-su-axb35-perms services; freq_pin: cannot write /sys/devices/system/cpu/cpu1/power/pm_qos_resume_latency_us (Read-only file system); group write comes from the cpufreq-perms and ec-su-axb35-perms services; freq_pin: cannot write /sys/devices/system/cpu/cpu2/power/pm_qos_resume_latency_us (Read-only file system); group write comes from the cpufreq-perms and ec-su-axb35-perms services; freq_pin: cannot write /sys/devices/system/cpu/cpu3/power/pm_qos_resume_latency_us (Read-only file system); group write comes from the cpufreq-perms and ec-su-axb35-perms services; freq_pin: cannot write /sys/devices/system/cpu/cpu4/power/pm_qos_resume_latency_us (Read-only file system); group write comes from the cpufreq-perms and ec-su-axb35-perms services; freq_pin: cannot write /sys/devices/system/cpu/cpu5/power/pm_qos_resume_latency_us (Read-only file system); group write comes from the cpufreq-perms and ec-su-axb35-perms services; freq_pin: cannot write /sys/devices/system/cpu/cpu6/power/pm_qos_resume_latency_us (Read-only file system); group write comes from the cpufreq-perms and ec-su-axb35-perms services; freq_pin: cannot write /sys/devices/system/cpu/cpu7/power/pm_qos_resume_latency_us (Read-only file system); group write comes from the cpufreq-perms and ec-su-axb35-perms services; freq_pin: cannot write /sys/devices/system/cpu/cpu16/power/pm_qos_resume_latency_us (Read-only file system); group write comes from the cpufreq-perms and ec-su-axb35-perms services; freq_pin: cannot write /sys/devices/system/cpu/cpu17/power/pm_qos_resume_latency_us (Read-only file system); group write comes from the cpufreq-perms and ec-su-axb35-perms services; freq_pin: cannot write /sys/devices/system/cpu/cpu18/power/pm_qos_resume_latency_us (Read-only file system); group write comes from the cpufreq-perms and ec-su-axb35-perms services; freq_pin: cannot write /sys/devices/system/cpu/cpu19/power/pm_qos_resume_latency_us (Read-only file system); group write comes from the cpufreq-perms and ec-su-axb35-perms services; freq_pin: cannot write /sys/devices/system/cpu/cpu20/power/pm_qos_resume_latency_us (Read-only file system); group write comes from the cpufreq-perms and ec-su-axb35-perms services; freq_pin: cannot write /sys/devices/system/cpu/cpu21/power/pm_qos_resume_latency_us (Read-only file system); group write comes from the cpufreq-perms and ec-su-axb35-perms services; freq_pin: cannot write /sys/devices/system/cpu/cpu22/power/pm_qos_resume_latency_us (Read-only file system); group write comes from the cpufreq-perms and ec-su-axb35-perms services; freq_pin: cannot write /sys/devices/system/cpu/cpu23/power/pm_qos_resume_latency_us (Read-only file system); group write comes from the cpufreq-perms and ec-su-axb35-perms services; freq_pin: cannot write /sys/class/ec_su_axb35/fan1/mode (Read-only file system); group write comes from the cpufreq-perms and ec-su-axb35-perms services; freq_pin: cannot write /sys/class/ec_su_axb35/fan2/mode (Read-only file system); group write comes from the cpufreq-perms and ec-su-axb35-perms services"
+        ],
+        "elapsed_s": 0.003572126999642933
+      },
+      "processes": []
+    },
+    {
+      "directory": "w1native-r1",
+      "status": "complete",
+      "cpus": [
+        3
+      ],
+      "sandbox_prelaunch_rejection": false,
+      "worker_cpus": [
+        3
+      ],
+      "cleanup": {
+        "pin_restore": "returned",
+        "frequency_limits_after_restore": {
+          "3": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          },
+          "19": {
+            "min_khz": 2000000,
+            "max_khz": 5187500
+          }
+        },
+        "qos_after_restore": {
+          "0": 0,
+          "1": 0,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "7": 0,
+          "16": 0,
+          "17": 0,
+          "18": 0,
+          "19": 0,
+          "20": 0,
+          "21": 0,
+          "22": 0,
+          "23": 0
+        },
+        "affinity_restored": true,
+        "errors": [],
+        "elapsed_s": 2.385594230003335
+      },
+      "processes": [
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.208079261,
+          "busy_frequency": {
+            "ghz": 4.479280477031802,
+            "cycles": 202821820.0,
+            "task_clock_ms": 45.28,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/w1native-r1/process_01.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            4,
+            5
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "7c2a6890d2ff1f6eab573ce490d6a4c4d25a052b580520addb2f7dbd079fdd35"
+          }
+        },
+        {
+          "valid": true,
+          "rc": 0,
+          "wall_s": 0.208094591,
+          "busy_frequency": {
+            "ghz": 4.479520784056066,
+            "cycles": 204534919.0,
+            "task_clock_ms": 45.66,
+            "counter_running_percent": {
+              "cycles": 100.0,
+              "task-clock": 100.0
+            },
+            "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/w1native-r1/process_02.perf",
+            "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+            "excludes": "harness pre/post idle sampling",
+            "normalizes_wall_time": false
+          },
+          "l3_busy_cpus": [
+            4,
+            5,
+            6,
+            20
+          ],
+          "output_validation": {
+            "cases": 6,
+            "queries": 6,
+            "samples": 18,
+            "results": 18,
+            "output_checks": 18,
+            "sha256": "9569b7744fc7a5df32b9c93ccb9be4d4fa462b5167727ec6bd2fc66b591fe333"
+          }
+        }
+      ]
+    }
+  ],
+  "aa": {
+    "cpu12-13": [
+      0.9773890130951552,
+      1.0090218285205141,
+      0.9908059246594235,
+      1.0025284585192078,
+      1.0332162787704513
+    ],
+    "cpu12-15": [
+      1.0001952383552632,
+      0.9951603788323091,
+      0.9989040205044604,
+      1.0035126240048304,
+      1.0104176318458487
+    ],
+    "cpu12-w1": [
+      1.0056032094644975,
+      1.005760160146385,
+      0.9975568535814753,
+      1.029021992988342,
+      0.9980604944100472
+    ],
+    "cpu2-3": [
+      1.0021883854309444,
+      1.0019913309514152,
+      0.9970686107698412,
+      0.9978105044663161,
+      1.0215002490656195
+    ],
+    "cpu3-w1": [
+      1.0038769604167663,
+      0.999207701799855,
+      0.99902661122103,
+      0.9948414018663426,
+      1.0010635632505758
+    ],
+    "cpu8-15": [
+      1.0012132238084246,
+      1.0148622002481735,
+      0.9901791652490389,
+      0.9782318319672161,
+      1.0105606674092231
+    ],
+    "ordered13-12": [
+      0.999163598597442,
+      1.0020462113383168,
+      1.0246595061007855,
+      0.9948550861317088,
+      1.0026246969720853
+    ],
+    "w1native": [
+      1.0902761170717137
+    ]
+  }
+}

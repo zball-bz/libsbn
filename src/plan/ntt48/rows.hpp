@@ -25,7 +25,7 @@
 #include "plan/ntt48/codec.hpp"
 #include "plan/ntt48/tables.hpp"
 
-namespace sbn4::ntt48::SBN4_P48_NS {
+namespace sbn4::ntt48::xf {
 
 /* ---- software prefetch cursor -------------------------------------------
  * Streams the NEXT work item's input into L2 (→ L3 on eviction) from inside
@@ -90,7 +90,7 @@ void bf(V &lo, V &hi, V c, V rec, const PrimeV &pv){
  * (foldz, 3 ops per lane) only where the DFS chain would exceed 16p
  * (fold_sched: every ~6 levels instead of 2 ops per pair per level). */
 #ifdef CR_P48_CHECK
-static inline void p48_chk(V x, V lim, const char *what){
+inline void p48_chk(V x, V lim, const char *what){
     if(_mm512_cmpge_epu64_mask(x, lim)) ::sbn4::detail::fail("invariant", what, __FILE__, __LINE__);
 }
 #define P48_CHK(x, lim, what) p48_chk((x), (lim), (what))
@@ -150,7 +150,7 @@ void m8_lv(V x[8], const vcc &t1, const vcc &t2a, const vcc &t2b, const vcc &t30
  * fold after stage k when the next stage would take a b52/foldz input past 16p, and after the
  * last stage (the [0,4p) contract). lg 13 (moth, moth, moth, b16): folds after stages 1 and 3. */
 struct FoldSched { unsigned char fold[24]; int n; };
-static inline FoldSched fold_sched(size_t m, size_t LS){
+inline FoldSched fold_sched(size_t m, size_t LS){
     FoldSched S; S.n = 0;
     int g[24];
     for(size_t s = m; s > LS; s >>= 3) g[S.n++] = 6;
@@ -226,7 +226,7 @@ void moth8(uint64_t *B, size_t m, size_t j, size_t v0, size_t v1,
 /* CR_TOPHOOK=0: the kernel hooks (side jobs / prefetch cursors) fire only in the levels whose
  * window fits L1 (span ≤ 512 vectors = 32 KB) and in the leaves — the top/L2-window levels
  * run undisturbed (NOTES §18) */
-static inline PfCur *hook_for(size_t span, PfCur *pf){ (void)span; return pf; }
+inline PfCur *hook_for(size_t span, PfCur *pf){ (void)span; return pf; }
 
 /* in-register 16-element bottom (one w-slice); the four levels are
  * macro blocks (lambdas were NOT inlined by clang → x[16] spilled
@@ -878,20 +878,17 @@ void colpass_inv_t(V *x, size_t e, size_t i0, size_t i1, size_t j, const Prime &
         }
     }
 }
-template<int KF>
-static void colpass_fwd_k(V *x, size_t e, size_t j, int kin, const Prime &P, const PrimeV &pv, PfCur *pf){
-    switch(kin){
-    case 1: colpass_fwd_t<KF, 1>(x, e, j, P, pv, pf); break;
-    case 2: colpass_fwd_t<KF, 2>(x, e, j, P, pv, pf); break;
-    case 3: colpass_fwd_t<KF, 3>(x, e, j, P, pv, pf); break;
-    case 4: colpass_fwd_t<KF, 4>(x, e, j, P, pv, pf); break;
-    case 5: colpass_fwd_t<KF, 5>(x, e, j, P, pv, pf); break;
-    case 6: colpass_fwd_t<KF, 6>(x, e, j, P, pv, pf); break;
-    case 7: colpass_fwd_t<KF, 7>(x, e, j, P, pv, pf); break;
-    default: colpass_fwd_t<KF, 8>(x, e, j, P, pv, pf); break;
-    }
+/* kin <= KF or kin == 8 (colpass_fwd): the exact instance, else <KF, 8> */
+template<int KF, int K = 1>
+inline void colpass_fwd_k(V *x, size_t e, size_t j, int kin, const Prime &P, const PrimeV &pv, PfCur *pf){
+    if constexpr(K > KF || K == 8) colpass_fwd_t<KF, 8>(x, e, j, P, pv, pf);
+    else if(kin == K) colpass_fwd_t<KF, K>(x, e, j, P, pv, pf);
+    else colpass_fwd_k<KF, K + 1>(x, e, j, kin, P, pv, pf);
 }
-static inline void colpass_fwd(V *x, size_t e, size_t j, int kf, int kin, const Prime &P, const PrimeV &pv, PfCur *pf){
+/* Inputs beyond the outputs (kf < kin < 8; tft_blk's callers never ask for it) compute those outputs too: they
+ * land in input blocks the column pass has already read. 43 instances instead of 64. */
+inline void colpass_fwd(V *x, size_t e, size_t j, int kf, int kin, const Prime &P, const PrimeV &pv, PfCur *pf){
+    if(kin < 8 && kin > kf) kf = kin;
     switch(kf){
     case 1: colpass_fwd_k<1>(x, e, j, kin, P, pv, pf); break;
     case 2: colpass_fwd_k<2>(x, e, j, kin, P, pv, pf); break;
@@ -904,7 +901,7 @@ static inline void colpass_fwd(V *x, size_t e, size_t j, int kf, int kin, const 
     }
 }
 template<bool ZT, bool TAIL>
-static inline void colpass_inv(V *x, size_t e, size_t i0, size_t i1, size_t j, int L, const Prime &P, const PrimeV &pv, PfCur *pf){
+inline void colpass_inv(V *x, size_t e, size_t i0, size_t i1, size_t j, int L, const Prime &P, const PrimeV &pv, PfCur *pf){
     if(i0 >= i1) return;
     switch(L){
     case 0: if constexpr(TAIL) colpass_inv_t<0, ZT, true>(x, e, i0, i1, j, P, pv, pf); break;
@@ -959,4 +956,4 @@ void itft_blk(V *x, size_t n, size_t j, size_t l, const Prime &P, const PrimeV &
         colpass_inv<ZT, false>(x, e, 0, r, j, kf + 1, P, pv, pf);
     }
 }
-} // namespace sbn4::ntt48::SBN4_P48_NS
+} // namespace sbn4::ntt48::xf

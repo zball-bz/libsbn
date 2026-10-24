@@ -1,0 +1,14 @@
+N=16384 input+r8 identical: yes, whole forward identical: yes
+N=32768 input+r8 identical: yes, whole forward identical: yes
+N=65536 input+r8 identical: yes, whole forward identical: yes
+N=131072 input+r8 identical: yes, whole forward identical: yes
+N=16384 two-pass forward: identical yes, max |diff| / max |value| 0
+N=16384 two-pass forward, r8 chunks: identical no
+N=16384 pad 64: padded fused forward identical: yes
+N=16384 pad 128: padded fused forward identical: yes
+N=32768 pad 64: padded fused forward identical: yes
+N=32768 pad 128: padded fused forward identical: yes
+N=65536 pad 64: padded fused forward identical: yes
+N=65536 pad 128: padded fused forward identical: yes
+N=131072 pad 64: padded fused forward identical: yes
+N=131072 pad 128: padded fused forward identical: yes

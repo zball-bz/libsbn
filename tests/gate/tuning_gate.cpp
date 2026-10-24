@@ -5,7 +5,9 @@
 // (groups of three) equal the linear reference at every total to 2^18 and at sampled totals to
 // 2^40, and so does the u64 vector query on the same intervals (kept for larger paths); so do
 // the short-product tables (k to 2^18); damaged, foreign, truncated, misaligned blobs, a too-small
-// tables frame, a u52 low-kernel entry past its range and a Mulders beta outside 50..95 are refused.
+// tables frame, a u52 low-kernel entry past its range and a Mulders beta outside 50..95 are refused. The width
+// routes (tuning::mul_w / sqr_w) round-trip and query the same, start at team_min_total, end in NTT48, and route_mul
+// at a width takes them from their first total (below it, and where a width has none, the serial route).
 #include "core/u52.hpp"
 #include "gen/tuning_default.hpp"
 #include "plan/mul.hpp"
@@ -69,6 +71,8 @@ bool vector_agrees(const sbn4::plan::key_table<uint32_t, tune_entry> &d) {
 
 }  // namespace
 
+unsigned widths_present;
+
 int main() {
     const double t0 = gate::seconds();
     const auto &def = sbn4::plan::default_tuning();
@@ -91,6 +95,34 @@ int main() {
         check_route("sqr", def.sqr, t->sqr);
         check_low("mullo", def.mullo, t->mullo);
         check_low("sqrlo", def.sqrlo, t->sqrlo);
+        for (int i = 0; i < 3; ++i) {
+            CHECK(def.mul_w[i].total.count == t->mul_w[i].total.count && def.sqr_w[i].total.count == t->sqr_w[i].total.count);
+            if (def.mul_w[i].total.count && t->mul_w[i].total.count) check_route("mul_w", def.mul_w[i], t->mul_w[i]);
+            if (def.sqr_w[i].total.count && t->sqr_w[i].total.count) check_route("sqr_w", def.sqr_w[i], t->sqr_w[i]);
+        }
+    }
+    // Width routes: from team_min_total, the open end NTT48; route_mul at a width follows them from there.
+    for (unsigned w : sbn4::plan::tune_widths) {
+        const int i = sbn4::plan::tune_width_index(w);
+        for (const auto *r : {&def.mul_w[i], &def.sqr_w[i]}) {
+            if (!r->total.count) continue;
+            ++widths_present;
+            const bool sq = r == &def.sqr_w[i];
+            CHECK(r->first_total == sbn4::plan::team_min_total && r->total.key[r->total.count - 1] == UINT32_MAX &&
+                  sbn4::plan::tune_tier(r->total.data[r->total.count - 1].tier) == sbn4::plan::tune_tier::ntt48);
+            for (uint64_t total = 512; total <= 140000; total += 1 + total / 37) {
+                const size_t an = total - total / 2, bn = sq ? an : total / 2;
+                const auto &route = total >= r->first_total ? *r : (sq ? def.sqr : def.mul);
+                sbn4::core::pq16_shape s{}, ref{};
+                const auto got = sbn4::plan::route_mul(an, bn, sq, def, &s, w);
+                const auto &e = sbn4::plan::query(route.total, an + bn);
+                const auto want = sbn4::plan::route_mul(an, bn, sq, def, &ref, 1);
+                if (total < r->first_total) CHECK(got == want && !std::memcmp(&s, &ref, sizeof s));
+                else if (an + bn >= route.first_total && bn > sbn4::plan::tune_short(route, an) &&
+                         sbn4::plan::tune_tier(e.tier) == sbn4::plan::tune_tier::pq16)
+                    CHECK_MSG(got == sbn4::plan::mul_tier::pq16 && s.nfull == e.nfull, "w%u %zu", w, total);
+            }
+        }
     }
     // The committed blob the default was generated from loads and gives the same tables.
     if (*sbn4::gen::tuning_source) {
@@ -105,6 +137,11 @@ int main() {
             check_route("sqr (committed blob)", def.sqr, c->sqr);
             check_low("mullo (committed blob)", def.mullo, c->mullo);
             check_low("sqrlo (committed blob)", def.sqrlo, c->sqrlo);
+            for (int i = 0; i < 3; ++i) {
+                CHECK(def.mul_w[i].total.count == c->mul_w[i].total.count);
+                if (def.mul_w[i].total.count) check_route("mul_w (committed blob)", def.mul_w[i], c->mul_w[i]);
+                if (def.sqr_w[i].total.count) check_route("sqr_w (committed blob)", def.sqr_w[i], c->sqr_w[i]);
+            }
         }
     }
     // Refusals.
@@ -145,7 +182,7 @@ int main() {
         const sbn4::status s = sbn4::plan::tuning_install(small, blob.data(), n, u);
         CHECK(s.c == sbn4::code::insufficient && s.needed == need && !u);
     }
-    std::printf("tuning_gate: %u + %u intervals, blob %zu bytes, %.2f s\n", unsigned(def.mul.total.count),
-                unsigned(def.sqr.total.count), n, gate::seconds() - t0);
+    std::printf("tuning_gate: %u + %u intervals, %u width routes, blob %zu bytes, %.2f s\n", unsigned(def.mul.total.count),
+                unsigned(def.sqr.total.count), widths_present, n, gate::seconds() - t0);
     return gate::finish("tuning_gate");
 }

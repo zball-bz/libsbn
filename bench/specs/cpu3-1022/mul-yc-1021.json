@@ -1,0 +1,82 @@
+{
+ "repeats": 3,
+ "target_ns": 1000000,
+ "warm_ns": 2000000,
+ "large_s": 0.02,
+ "proc_s": 10,
+ "proc_cases": 400,
+ "ram_budget": 34359738368,
+ "seed": 20261017,
+ "harness": "perfrun-v2",
+ "gate": [
+  70,
+  58
+ ],
+ "calib": 2.2,
+ "cool_s": 4.0,
+ "cool_mt_s": 5.0,
+ "query_s": 2.0,
+ "name": "mul-yc-1021-cpu3",
+ "operations": [
+  "mul",
+  "sqr"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4/build/yc_mul/artifact.json",
+ "tags": [
+  "cpu3-1022"
+ ],
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "warm_engine_fresh_call",
+   "workers": 1,
+   "cpuset": "w1"
+  }
+ ],
+ "grid": {
+  "min": 1,
+  "max": 131072,
+  "octave_steps": 16
+ },
+ "budget_s": 120,
+ "method_key": "mul-yc",
+ "method_budget_s": 120,
+ "impls": {
+  "yc.product": {
+   "lib": "yc",
+   "ver": "0.8.7.9547-zn5",
+   "code": "828c5e5ac08b610e",
+   "arena": false,
+   "mem": true,
+   "min": 1,
+   "max": 131072,
+   "desc": "y-cruncher 0.8.7.9547 (24-ZN5) in-process through its own entries (gdb launcher, detached): mul = BigFloat multiply 0x481b50 at precision an+bn (exact), sqr = BigInt square 0x48ba20; engine roots retained, size dispatch/plan/kernels inside the timer, math pool allocated once outside",
+   "model": [
+    [
+     1,
+     6e-08
+    ],
+    [
+     16,
+     4e-07
+    ],
+    [
+     128,
+     4e-06
+    ],
+    [
+     1024,
+     4e-05
+    ],
+    [
+     16384,
+     0.0006
+    ],
+    [
+     131072,
+     0.006
+    ]
+   ]
+  }
+ }
+}

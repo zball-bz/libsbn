@@ -1,0 +1,21 @@
+=== w8 06:41:22
+p12/12 exit 0 wall 1.88 s (est 0.5, calib 1.00) T 76.625 -> 68.125 C wait 0 s points 48 timed 48
+p0 final: 0 skip records, 0 points not timed; 13 process files queued for the upload after the last run
+run b5fb3251-eab5-4b1d-a052-4d06ea8e48a2 done in 26.7 s; view http://dev-nucboxevox2:8711/#run=b5fb3251-eab5-4b1d-a052-4d06ea8e48a2
+bh: 13 process files of 1 run(s) uploaded
+=== w16 06:41:49
+p12/12 exit 0 wall 1.78 s (est 0.3, calib 1.00) T 51.25 -> 52.5 C wait 0 s points 48 timed 48
+p0 final: 0 skip records, 0 points not timed; 13 process files queued for the upload after the last run
+run 533bd62d-ad24-4db3-8fb1-4b719de84193 done in 25.7 s; view http://dev-nucboxevox2:8711/#run=533bd62d-ad24-4db3-8fb1-4b719de84193
+bh: 13 process files of 1 run(s) uploaded
+=== w4 06:42:15
+p12/12 exit 0 wall 2.07 s (est 0.8, calib 2.06) T 60.125 -> 62.5 C wait 0 s points 48 timed 48
+p0 final: 0 skip records, 0 points not timed; 13 process files queued for the upload after the last run
+run 0c5ca920-acc7-4df5-a0ab-0663d8ea7b59 done in 29.1 s; view http://dev-nucboxevox2:8711/#run=0c5ca920-acc7-4df5-a0ab-0663d8ea7b59
+bh: 13 process files of 1 run(s) uploaded
+=== w2 06:42:45
+p12/12 exit 0 wall 2.41 s (est 1.3, calib 1.46) T 57.5 -> 60.0 C wait 0 s points 48 timed 48
+p0 final: 0 skip records, 0 points not timed; 13 process files queued for the upload after the last run
+run 1f67566c-006b-4167-96e4-89f5306adf97 done in 33.1 s; view http://dev-nucboxevox2:8711/#run=1f67566c-006b-4167-96e4-89f5306adf97
+bh: 13 process files of 1 run(s) uploaded
+done 06:43:18

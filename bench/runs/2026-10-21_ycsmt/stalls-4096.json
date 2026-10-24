@@ -1,0 +1,901 @@
+{
+"yc mul 4096": {
+"middle|0x55fe30+1816": {
+"ex_ret_instr": 20825.884021543985,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 1705.5680879712747,
+"cycles": 6250.420772796843,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 3984.069721115538,
+"de_no_dispatch_per_slot.backend_stalls": 21640.742348786673,
+"ex_no_retire.load_not_complete": 905.4703911626223,
+"fp_ops_retired_by_type.vector_all": 12961.600941812756,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.store_queue_rsrc_stall": 326.37124673629245
+},
+"middle|0x58a310+2779": {
+"ex_ret_instr": 24147.25345601436,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 2693.0022441651704,
+"cycles": 6608.18724261205,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 10186.541900579501,
+"de_no_dispatch_per_slot.backend_stalls": 19739.254527345165,
+"ex_no_retire.load_not_complete": 135.82055867439334,
+"fp_ops_retired_by_type.vector_all": 14919.82842223051,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.store_queue_rsrc_stall": 46.62446381947035
+},
+"middle|0x60b6b0+3102": {
+"cycles": 14240.87219943895,
+"ex_ret_instr": 37477.61456463196,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 6463.205385996409,
+"de_no_dispatch_per_slot.backend_stalls": 50027.23911173488,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 15257.176091090185,
+"ex_no_retire.load_not_complete": 181.09407823252445,
+"fp_ops_retired_by_type.vector_all": 24944.088143416637
+},
+"output|0x5d42d0+5072": {
+"ex_ret_instr": 71588.97632405745,
+"cycles": 21049.71868777573,
+"de_dispatch_stall_cycle_dynamic_tokens_part2.retq": 3770.2031418312386,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 6238.788532315978,
+"de_no_dispatch_per_slot.backend_stalls": 82986.36135005433,
+"ex_no_retire.load_not_complete": 1267.6585476276712,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 5387.548827417602,
+"fp_ops_retired_by_type.vector_all": 22193.244778067885,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.load_queue_rsrc_stall": 46.62446381947035
+},
+"middle|0x57cfc0+2352": {
+"cycles": 6142.080671971859,
+"ex_ret_instr": 19748.683123877916,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 1750.4514587073609,
+"de_no_dispatch_per_slot.backend_stalls": 14849.714415067005,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 9552.712626765664,
+"ex_no_retire.load_not_complete": 90.54703911626223,
+"fp_ops_retired_by_type.vector_all": 13148.098797090637,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.store_queue_rsrc_stall": 186.4978552778814
+},
+"middle|0x60c2d0+3186": {
+"ex_ret_instr": 49416.59118043088,
+"cycles": 17378.08743044899,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 8617.607181328545,
+"de_no_dispatch_per_slot.backend_stalls": 79273.93274628758,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 4798.993073161898,
+"ex_no_retire.load_not_complete": 181.09407823252445,
+"fp_ops_retired_by_type.vector_all": 35061.596792241704
+},
+"input|0x5d40a0+546": {
+"ex_ret_instr": 18716.365596947937,
+"cycles": 7571.670016045985,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 1346.5011220825852,
+"de_dispatch_stall_cycle_dynamic_tokens_part2.retq": 179.5334829443447,
+"de_no_dispatch_per_slot.backend_stalls": 29291.96715411083,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 4482.07843625498,
+"ex_no_retire.load_not_complete": 1629.84670409272,
+"fp_ops_retired_by_type.vector_all": 10910.124533756061,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.store_queue_rsrc_stall": 1212.236059306229
+},
+"middle|0x5b3420+2640": {
+"cycles": 2557.504709522482,
+"ex_ret_instr": 10502.708752244165,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 718.1339317773788,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 5976.104581673307,
+"de_no_dispatch_per_slot.backend_stalls": 6021.3781012314375,
+"fp_ops_retired_by_type.vector_all": 5967.931368892205
+},
+"middle|0x610d50+1770": {
+"ex_ret_instr": 43177.8026481149,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 5296.237746858169,
+"cycles": 13807.21112615209,
+"de_dispatch_stall_cycle_dynamic_tokens_part2.retq": 1481.1512342908438,
+"ex_no_retire.load_not_complete": 2399.496536580949,
+"de_no_dispatch_per_slot.backend_stalls": 58402.84022998913,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 4798.993073161898,
+"fp_ops_retired_by_type.vector_all": 15152.950741327862,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.store_queue_rsrc_stall": 46.62446381947035,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.load_queue_rsrc_stall": 93.2489276389407
+},
+"input|0x610620+1840": {
+"ex_ret_instr": 84111.43675942549,
+"cycles": 32551.74803613931,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 12432.693693895872,
+"de_dispatch_stall_cycle_dynamic_tokens_part2.retq": 1660.6847172351886,
+"de_no_dispatch_per_slot.backend_stalls": 129074.8042602318,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 12495.491398044187,
+"ex_no_retire.load_not_complete": 7289.036648859109,
+"fp_ops_retired_by_type.vector_all": 45598.725615442,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.store_queue_rsrc_stall": 512.8691020141738
+},
+"middle|0x60f6b0+3218": {
+"ex_ret_instr": 22351.918626570914,
+"cycles": 7996.515169468084,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 4488.337073608617,
+"de_no_dispatch_per_slot.backend_stalls": 39297.4149764578,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 1901.4878214415066,
+"ex_no_retire.load_not_complete": 45.27351955813111,
+"fp_ops_retired_by_type.vector_all": 14267.085928757926
+},
+"middle|0x5fbaf0+1477": {
+"ex_ret_instr": 20107.750089766607,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 2333.9352782764813,
+"cycles": 5890.765424599862,
+"de_no_dispatch_per_slot.backend_stalls": 21867.109946577326,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 5659.189944766389,
+"fp_ops_retired_by_type.vector_all": 13008.225405632227
+},
+"middle|0x57ecd0+2646": {
+"cycles": 12191.725426445682,
+"ex_ret_instr": 42235.25186265709,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 3500.9029174147217,
+"de_dispatch_stall_cycle_dynamic_tokens_part2.retq": 89.76674147217236,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 8239.780559579862,
+"de_no_dispatch_per_slot.backend_stalls": 40338.705926294824,
+"ex_no_retire.load_not_complete": 996.0174302788845,
+"fp_ops_retired_by_type.vector_all": 25829.952955986573,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.store_queue_rsrc_stall": 1398.7339145841104
+},
+"middle|0x5fc0c0+1589": {
+"ex_ret_instr": 20107.750089766607,
+"cycles": 6646.946704590424,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 2872.5357271095154,
+"de_no_dispatch_per_slot.backend_stalls": 22229.298103042376,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 3848.2491624411446,
+"ex_no_retire.load_not_complete": 181.09407823252445,
+"fp_ops_retired_by_type.vector_all": 12868.352014173815
+},
+"middle|0x60ea10+3218": {
+"ex_ret_instr": 20646.35053859964,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 4443.453702872532,
+"cycles": 7771.079054213339,
+"de_no_dispatch_per_slot.backend_stalls": 39931.244250271644,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 2580.590614813473,
+"ex_no_retire.load_not_complete": 135.82055867439334,
+"fp_ops_retired_by_type.vector_all": 15759.068770980977
+},
+"middle|0x5694c0+2113": {
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 1481.1512342908438,
+"ex_ret_instr": 8303.423586175943,
+"cycles": 2825.3336578141902,
+"de_no_dispatch_per_slot.backend_stalls": 10458.183017928286,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 3259.69340818544,
+"ex_no_retire.load_not_complete": 633.8292738138356,
+"fp_ops_retired_by_type.vector_all": 5035.442092502797
+},
+"middle|0x5fd4c0+1605": {
+"ex_ret_instr": 10906.65908886894,
+"cycles": 3979.6793665092905,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 2064.635053859964,
+"de_no_dispatch_per_slot.backend_stalls": 14578.073297718218,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 2671.1376539297357,
+"ex_no_retire.load_not_complete": 135.82055867439334,
+"fp_ops_retired_by_type.vector_all": 8066.03224076837
+},
+"other|0x105a0c0+4295": {
+"cycles": 3493.8387077940315,
+"ex_ret_instr": 9560.157966786355,
+"de_no_dispatch_per_slot.backend_stalls": 12223.8502806954,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 4482.07843625498,
+"ex_no_retire.load_not_complete": 679.1027933719666,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.store_queue_rsrc_stall": 932.4892763894069
+},
+"middle|0x58c550+3111": {
+"ex_ret_instr": 17235.21436265709,
+"cycles": 5411.609603515685,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 2199.2851660682227,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 5161.181229626946,
+"de_no_dispatch_per_slot.backend_stalls": 19286.519331763855,
+"ex_no_retire.load_not_complete": 498.00871513944224,
+"fp_ops_retired_by_type.vector_all": 10677.002214658709
+},
+"middle|0x599c00+1909": {
+"ex_ret_instr": 5834.838195691203,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 314.18359515260323,
+"cycles": 2095.4429537191445,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 3712.428603766751,
+"de_no_dispatch_per_slot.backend_stalls": 3757.7021233248825,
+"fp_ops_retired_by_type.vector_all": 3776.5815693770983
+},
+"middle|0x5b3e70+2640": {
+"ex_ret_instr": 10143.641786355476,
+"cycles": 3053.4927968760862,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 673.2505610412926,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 6926.8484923940605,
+"de_no_dispatch_per_slot.backend_stalls": 6428.839777254618,
+"ex_no_retire.load_not_complete": 45.27351955813111,
+"fp_ops_retired_by_type.vector_all": 6061.180296531145
+},
+"middle|0x55ea20+1622": {
+"ex_ret_instr": 10637.358864452424,
+"cycles": 2695.8369411804706,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 1032.317526929982,
+"de_no_dispatch_per_slot.backend_stalls": 10412.909498370156,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 2535.3170952553423,
+"ex_no_retire.load_not_complete": 181.09407823252445,
+"fp_ops_retired_by_type.vector_all": 6574.049398545319,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.store_queue_rsrc_stall": 46.62446381947035
+},
+"other|0x5cdf70+1385": {
+"ex_ret_instr": 2917.4190978456013,
+"de_dispatch_stall_cycle_dynamic_tokens_part2.retq": 89.76674147217236,
+"cycles": 762.5148397751149,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 224.41685368043088,
+"de_no_dispatch_per_slot.backend_stalls": 2761.684693045998,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 498.00871513944224,
+"fp_ops_retired_by_type.vector_all": 839.2403487504663,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.store_queue_rsrc_stall": 46.62446381947035
+},
+"middle|0x567d70+1898": {
+"ex_ret_instr": 12477.577064631956,
+"cycles": 3313.394877598249,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 1032.317526929982,
+"de_no_dispatch_per_slot.backend_stalls": 11771.115085114088,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 3757.7021233248825,
+"fp_ops_retired_by_type.vector_all": 8252.530096046252
+},
+"middle|0x5fdb10+1605": {
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 1795.334829443447,
+"ex_ret_instr": 11086.192571813286,
+"cycles": 3252.950583434582,
+"de_no_dispatch_per_slot.backend_stalls": 13989.517543462514,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 1810.9407823252445,
+"fp_ops_retired_by_type.vector_all": 7693.036530212607
+},
+"other|0x481b50+393": {
+"ex_ret_instr": 134.65011220825852,
+"cycles": 30.052296764739097,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 316.9146369069178,
+"de_no_dispatch_per_slot.backend_stalls": 45.27351955813111
+},
+"middle|0x599480+1909": {
+"ex_ret_instr": 5745.071454219031,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 583.4838195691203,
+"cycles": 1474.682365837052,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 1810.9407823252445,
+"de_no_dispatch_per_slot.backend_stalls": 4980.087151394422,
+"fp_ops_retired_by_type.vector_all": 3403.5858588213355
+},
+"other|0x1056c60+22": {
+"ex_ret_instr": 493.71707809694794,
+"cycles": 76.35649543777801,
+"de_no_dispatch_per_slot.backend_stalls": 407.46167602318,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 135.82055867439334
+},
+"other|0x5cca60+701": {
+"ex_ret_instr": 673.2505610412926,
+"cycles": 150.7117985774752,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 44.88337073608618,
+"de_no_dispatch_per_slot.backend_stalls": 543.2822346975734,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.store_queue_rsrc_stall": 46.62446381947035,
+"fp_ops_retired_by_type.vector_all": 93.2489276389407
+},
+"other|0x5d3450+751": {
+"ex_ret_instr": 179.5334829443447,
+"cycles": 91.3176190164734,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 271.6411173487867,
+"fp_ops_retired_by_type.vector_all": 46.62446381947035
+},
+"other|0x5cbce0+226": {
+"ex_ret_instr": 44.88337073608618,
+"cycles": 46.04409945834229,
+"de_no_dispatch_per_slot.backend_stalls": 90.54703911626223,
+"ex_no_retire.load_not_complete": 90.54703911626223
+},
+"other|0x5d4030+101": {
+"ex_ret_instr": 89.76674147217236,
+"fp_ops_retired_by_type.vector_all": 46.62446381947035,
+"cycles": 15.54148793982345
+},
+"other|0x4c8bc0+434": {
+"ex_ret_instr": 224.41685368043088,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 135.82055867439334,
+"cycles": 15.091173186043704
+},
+"other|0x730020+272": {
+"ex_ret_instr": 269.30022441651704,
+"cycles": 167.28396563220647,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 1041.2909498370157,
+"de_no_dispatch_per_slot.backend_stalls": 135.82055867439334,
+"ex_no_retire.load_not_complete": 45.27351955813111
+},
+"other|0x5d3410+13": {
+"cycles": 46.04409945834229,
+"ex_ret_instr": 134.65011220825852,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 271.6411173487867,
+"fp_ops_retired_by_type.vector_all": 139.87339145841105
+},
+"other|0x41ac10+71": {
+"cycles": 227.7787079837296,
+"ex_ret_instr": 44.88337073608618,
+"de_no_dispatch_per_slot.backend_stalls": 452.73519558131113,
+"ex_no_retire.load_not_complete": 90.54703911626223,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 271.6411173487867
+},
+"other|0x5d33f0+6": {
+"ex_ret_instr": 89.76674147217236
+},
+"other|0x5d1db0+315": {
+"cycles": 29.922247157390785,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 90.54703911626223
+},
+"other|?": {
+"ex_ret_instr": 179.5334829443447,
+"cycles": 107.17937210272828,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 44.88337073608618,
+"de_no_dispatch_per_slot.backend_stalls": 135.82055867439334,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 679.1027933719666,
+"fp_ops_retired_by_type.vector_all": 139.87339145841105
+},
+"other|0x5d3270+373": {
+"ex_ret_instr": 44.88337073608618,
+"ex_no_retire.load_not_complete": 45.27351955813111,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 90.54703911626223,
+"cycles": 15.54148793982345
+},
+"other|0x5d4010+26": {
+"cycles": 14.961123578695393
+},
+"other|0x55e570+305": {
+"ex_ret_instr": 89.76674147217236,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 271.6411173487867,
+"cycles": 31.0829758796469
+},
+"other|0x41aaa0+92": {
+"cycles": 45.593784704562545,
+"fp_ops_retired_by_type.vector_all": 46.62446381947035
+},
+"other|0x55d9f0+128": {
+"de_no_dispatch_per_slot.no_ops_from_frontend": 45.27351955813111,
+"de_no_dispatch_per_slot.backend_stalls": 45.27351955813111
+},
+"other|0x5d3740+331": {
+"de_no_dispatch_per_slot.no_ops_from_frontend": 45.27351955813111,
+"ex_no_retire.load_not_complete": 45.27351955813111,
+"de_no_dispatch_per_slot.backend_stalls": 45.27351955813111,
+"cycles": 61.715637005514054
+}
+},
+"v4 mul 4096": {
+"middle|pq16_leaf_run": {
+"ex_ret_instr": 133507.63932415322,
+"cycles": 36111.91405965165,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 14799.009219689775,
+"de_dispatch_stall_cycle_dynamic_tokens_part2.retq": 39.56954336815448,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 5148.475155651341,
+"de_no_dispatch_per_slot.backend_stalls": 104925.1254589719,
+"ex_no_retire.load_not_complete": 2195.086306673052,
+"fp_ops_retired_by_type.vector_all": 80894.04642744728
+},
+"output|pq16_conv_emit": {
+"cycles": 20290.678751799067,
+"ex_ret_instr": 78189.41769547325,
+"de_dispatch_stall_cycle_dynamic_tokens_part2.retq": 4748.345204178538,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 5816.7228751187085,
+"de_no_dispatch_per_slot.backend_stalls": 99856.47162356322,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 5627.403077107279,
+"ex_no_retire.load_not_complete": 79.82132024265645,
+"fp_ops_retired_by_type.vector_all": 20853.037259993704
+},
+"middle|pq16_fwd_rec": {
+"ex_ret_instr": 149691.5825617284,
+"cycles": 36492.26535957098,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 12622.68433444128,
+"de_no_dispatch_per_slot.backend_stalls": 96743.44013409961,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 4030.976672254151,
+"ex_no_retire.load_not_complete": 558.7492416985951,
+"fp_ops_retired_by_type.vector_all": 97301.05876219705
+},
+"input|pq16_input_stage_w": {
+"ex_ret_instr": 89387.59846866097,
+"cycles": 24939.017156552334,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 9180.13406141184,
+"de_no_dispatch_per_slot.backend_stalls": 89679.25329262452,
+"ex_no_retire.load_not_complete": 718.391882183908,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 3033.210169220945,
+"fp_ops_retired_by_type.vector_all": 48748.89276440038
+},
+"middle|q_ileaf_group": {
+"cycles": 20248.5815944912,
+"ex_ret_instr": 80563.59029756252,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 10683.776709401709,
+"de_dispatch_stall_cycle_dynamic_tokens_part2.retq": 39.56954336815448,
+"de_no_dispatch_per_slot.backend_stalls": 89958.62791347381,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 2554.2822477650066,
+"ex_no_retire.load_not_complete": 439.01726133461045,
+"fp_ops_retired_by_type.vector_all": 37614.157774630155
+},
+"middle|pq16_pointwise_ileaves": {
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 7755.630500158278,
+"ex_ret_instr": 49303.65103672048,
+"cycles": 16003.46284082966,
+"de_no_dispatch_per_slot.backend_stalls": 64695.18005667305,
+"ex_no_retire.load_not_complete": 319.2852809706258,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 4230.5299728607915,
+"fp_ops_retired_by_type.vector_all": 30099.195290368272
+},
+"middle|pq16_inv_rec": {
+"ex_ret_instr": 74707.29787907566,
+"cycles": 20942.731639350175,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 10367.220362456474,
+"de_no_dispatch_per_slot.backend_stalls": 118853.94584131545,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 4070.8873323754788,
+"ex_no_retire.load_not_complete": 159.6426404853129,
+"fp_ops_retired_by_type.vector_all": 48945.61953100409,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.store_queue_rsrc_stall": 39.34535332074284
+},
+"other|mul_pq16": {
+"ex_ret_instr": 158.2781734726179,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 319.2852809706258,
+"cycles": 26.230235547161893
+},
+"other|multiply": {
+"ex_ret_instr": 395.6954336815448,
+"cycles": 79.14230785767981,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 39.56954336815448,
+"de_no_dispatch_per_slot.backend_stalls": 159.6426404853129,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 39.91066012132823,
+"fp_ops_retired_by_type.vector_all": 78.69070664148568
+},
+"other|mul_routed": {
+"cycles": 66.29035570009788,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 199.55330060664113,
+"ex_no_retire.load_not_complete": 39.91066012132823,
+"de_no_dispatch_per_slot.backend_stalls": 39.91066012132823
+},
+"other|pq16_build_tw22": {
+"cycles": 66.10192009990276,
+"ex_ret_instr": 237.41726020892688,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 678.4812220625798,
+"ex_no_retire.load_not_complete": 39.91066012132823
+},
+"other|pq16_supported": {
+"cycles": 66.10192009990276,
+"ex_ret_instr": 118.70863010446344,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 399.10660121328226
+},
+"other|[unknown]": {
+"cycles": 105.44727342064559,
+"ex_ret_instr": 118.70863010446344,
+"ex_no_retire.load_not_complete": 39.91066012132823,
+"de_no_dispatch_per_slot.backend_stalls": 159.6426404853129,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 239.46396072796935
+},
+"other|route_mul": {
+"ex_ret_instr": 316.5563469452358,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 678.4812220625798,
+"de_no_dispatch_per_slot.backend_stalls": 39.91066012132823,
+"cycles": 66.14089566849012,
+"fp_ops_retired_by_type.vector_all": 39.34535332074284
+},
+"other|table_bytes": {
+"ex_ret_instr": 118.70863010446344,
+"cycles": 92.4458612314559,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 917.9451827905492,
+"ex_no_retire.load_not_complete": 39.91066012132823
+},
+"other|prepare": {
+"ex_ret_instr": 79.13908673630895,
+"ex_no_retire.load_not_complete": 39.91066012132823,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 239.46396072796935,
+"cycles": 26.418671147357024
+},
+"other|pq16_scratch_bytes": {
+"ex_ret_instr": 39.56954336815448
+},
+"other|_dl_relocate_object_no_relro": {
+"de_no_dispatch_per_slot.backend_stalls": 39.91066012132823,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 39.91066012132823
+},
+"other|_dl_lookup_symbol_x": {
+"de_no_dispatch_per_slot.backend_stalls": 39.91066012132823
+},
+"other|_dl_runtime_resolve_xsavec": {
+"de_no_dispatch_per_slot.no_ops_from_frontend": 39.91066012132823
+},
+"other|main": {
+"de_no_dispatch_per_slot.backend_stalls": 39.91066012132823,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 79.82132024265645
+},
+"other|pq16_table_bytes": {
+"de_no_dispatch_per_slot.no_ops_from_frontend": 39.91066012132823
+},
+"other|pq16_build_tw8": {
+"de_no_dispatch_per_slot.no_ops_from_frontend": 39.91066012132823
+},
+"other|__libc_alloca_cutoff": {
+"de_no_dispatch_per_slot.no_ops_from_frontend": 39.91066012132823
+}
+},
+"yc sqr 4096": {
+"middle|0x602fa0+3120": {
+"ex_ret_instr": 44452.33034248182,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 9207.144939010086,
+"cycles": 15328.352278438892,
+"de_no_dispatch_per_slot.backend_stalls": 76626.93278592556,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 3358.3979387478435,
+"ex_no_retire.load_not_complete": 30.81099026374168,
+"fp_ops_retired_by_type.vector_all": 32400.981002331002
+},
+"middle|0x605510+3012": {
+"ex_ret_instr": 21375.823759676285,
+"cycles": 8068.002395946537,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 4750.183057705841,
+"de_no_dispatch_per_slot.backend_stalls": 39284.01258627064,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 1879.4704060882425,
+"fp_ops_retired_by_type.vector_all": 16025.665064102564
+},
+"other|0x105a0c0+4295": {
+"cycles": 1312.5271226088992,
+"ex_ret_instr": 4691.538822425522,
+"de_no_dispatch_per_slot.backend_stalls": 4313.538636923835,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 1448.116542395859,
+"ex_no_retire.load_not_complete": 215.67693184619176,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.store_queue_rsrc_stall": 233.10058275058276
+},
+"input|0x610620+1840": {
+"ex_ret_instr": 42458.426342950974,
+"cycles": 12652.852276205,
+"de_dispatch_stall_cycle_dynamic_tokens_part2.retq": 498.47599988271173,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 3899.8416461412153,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 5607.600228000986,
+"de_no_dispatch_per_slot.backend_stalls": 67075.52580416563,
+"ex_no_retire.load_not_complete": 3666.5078413852602,
+"fp_ops_retired_by_type.vector_all": 23280.92070221445,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.store_queue_rsrc_stall": 116.55029137529138
+},
+"middle|0x610d50+1770": {
+"ex_ret_instr": 41197.575284424114,
+"cycles": 12087.045163228004,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 4105.096469622332,
+"de_dispatch_stall_cycle_dynamic_tokens_part2.retq": 1466.1058820079757,
+"de_no_dispatch_per_slot.backend_stalls": 57123.57594897708,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 2803.800114000493,
+"ex_no_retire.load_not_complete": 2434.0682308355927,
+"fp_ops_retired_by_type.vector_all": 15355.500888694638,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.load_queue_rsrc_stall": 58.27514568764569
+},
+"middle|0x58a310+2779": {
+"ex_ret_instr": 22578.030582922824,
+"cycles": 6472.66369104823,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 1700.6828231292518,
+"de_no_dispatch_per_slot.backend_stalls": 17716.319401651468,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 9582.217972023664,
+"ex_no_retire.load_not_complete": 30.81099026374168,
+"fp_ops_retired_by_type.vector_all": 14481.373703379953,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.store_queue_rsrc_stall": 58.27514568764569
+},
+"middle|0x5b3420+2640": {
+"cycles": 2654.975278019032,
+"ex_ret_instr": 10028.164232934552,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 703.7308233638283,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 5823.277159847178,
+"de_no_dispatch_per_slot.backend_stalls": 5946.5211209021445,
+"ex_no_retire.load_not_complete": 92.43297079122505,
+"fp_ops_retired_by_type.vector_all": 6089.752724358975,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.store_queue_rsrc_stall": 29.137572843822845
+},
+"middle|0x57ecd0+2646": {
+"ex_ret_instr": 42253.171519469855,
+"cycles": 12430.137460280846,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 3723.908940300258,
+"de_no_dispatch_per_slot.backend_stalls": 44244.582018733054,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 6470.307955385753,
+"ex_no_retire.load_not_complete": 1170.817630022184,
+"fp_ops_retired_by_type.vector_all": 25174.86293706294,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.store_queue_rsrc_stall": 699.3017482517482
+},
+"output|0x5d42d0+5072": {
+"ex_ret_instr": 74683.43362948627,
+"cycles": 21794.621684944137,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 6832.053410157167,
+"de_dispatch_stall_cycle_dynamic_tokens_part2.retq": 3137.466587497068,
+"de_no_dispatch_per_slot.backend_stalls": 89721.60364801578,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 5237.868344836086,
+"ex_no_retire.load_not_complete": 1694.6044645057925,
+"fp_ops_retired_by_type.vector_all": 22581.618953962705,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.load_queue_rsrc_stall": 29.137572843822845
+},
+"middle|0x57cfc0+2352": {
+"ex_ret_instr": 20202.939054069902,
+"cycles": 5205.421761262765,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 1407.4616467276567,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 7394.637663298004,
+"de_no_dispatch_per_slot.backend_stalls": 16114.1479079369,
+"ex_no_retire.load_not_complete": 92.43297079122505,
+"fp_ops_retired_by_type.vector_all": 12878.807196969698,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.store_queue_rsrc_stall": 58.27514568764569
+},
+"middle|0x58c550+3111": {
+"ex_ret_instr": 16977.506113652358,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 2111.1924700914847,
+"cycles": 4824.377965581673,
+"de_no_dispatch_per_slot.backend_stalls": 17192.53256716786,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 4313.538636923835,
+"ex_no_retire.load_not_complete": 308.10990263741684,
+"fp_ops_retired_by_type.vector_all": 10489.526223776224
+},
+"middle|0x5b3e70+2640": {
+"cycles": 2689.38333426869,
+"ex_ret_instr": 9676.29882125264,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 527.7981175228712,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 4036.23972455016,
+"de_no_dispatch_per_slot.backend_stalls": 5730.8441890559525,
+"fp_ops_retired_by_type.vector_all": 6118.890297202797
+},
+"middle|0x602450+2896": {
+"ex_ret_instr": 38734.517402650716,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 7037.308233638283,
+"cycles": 14018.22439149376,
+"de_no_dispatch_per_slot.backend_stalls": 53364.63513680059,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 14019.000570002465,
+"ex_no_retire.load_not_complete": 154.05495131870842,
+"fp_ops_retired_by_type.vector_all": 27447.593618881117
+},
+"other|0x5cd560+1181": {
+"ex_ret_instr": 1876.6155289702087,
+"cycles": 1058.812302007958,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 58.64423528031902,
+"de_dispatch_stall_cycle_dynamic_tokens_part2.retq": 117.28847056063805,
+"de_no_dispatch_per_slot.backend_stalls": 2927.04407505546,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 400.5428734286418,
+"ex_no_retire.load_not_complete": 92.43297079122505,
+"fp_ops_retired_by_type.vector_all": 378.78844696969696
+},
+"input|0x5d40a0+546": {
+"cycles": 3171.1332045883933,
+"ex_ret_instr": 9236.467056650246,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 469.1538822425522,
+"de_dispatch_stall_cycle_dynamic_tokens_part2.retq": 29.32211764015951,
+"de_no_dispatch_per_slot.backend_stalls": 13556.83571604634,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 2588.123182154301,
+"ex_no_retire.load_not_complete": 739.4637663298004,
+"fp_ops_retired_by_type.vector_all": 4953.387383449884,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.store_queue_rsrc_stall": 495.33873834498837
+},
+"middle|0x6060e0+3012": {
+"ex_ret_instr": 21229.213171475487,
+"cycles": 7774.194665325367,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 4632.894587145203,
+"de_no_dispatch_per_slot.backend_stalls": 36295.3465306877,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 1694.6044645057925,
+"fp_ops_retired_by_type.vector_all": 15442.913607226108
+},
+"other|0x72fbb0+150": {
+"ex_ret_instr": 263.8990587614356,
+"cycles": 39.46941786384896,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 184.8659415824501,
+"de_no_dispatch_per_slot.backend_stalls": 123.24396105496672,
+"ex_no_retire.load_not_complete": 30.81099026374168
+},
+"other|0x1056c60+22": {
+"ex_ret_instr": 146.61058820079757,
+"cycles": 49.801262883875076,
+"de_no_dispatch_per_slot.backend_stalls": 246.48792210993344,
+"ex_no_retire.load_not_complete": 30.81099026374168
+},
+"other|0x5d3450+751": {
+"ex_ret_instr": 146.61058820079757,
+"cycles": 117.85044778490727,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 492.9758442198669,
+"de_no_dispatch_per_slot.backend_stalls": 30.81099026374168,
+"ex_no_retire.load_not_complete": 61.62198052748336,
+"fp_ops_retired_by_type.vector_all": 29.137572843822845
+},
+"other|0x55d9f0+128": {
+"cycles": 9.774039213386503,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 61.62198052748336
+},
+"other|0x4c8bc0+434": {
+"ex_ret_instr": 175.93270584095708,
+"cycles": 40.08873860260079,
+"ex_no_retire.load_not_complete": 30.81099026374168,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 215.67693184619176
+},
+"other|0x55e260+229": {
+"ex_ret_instr": 58.64423528031902,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 61.62198052748336
+},
+"other|?": {
+"cycles": 40.58502947712819,
+"ex_ret_instr": 58.64423528031902,
+"de_no_dispatch_per_slot.backend_stalls": 154.05495131870842,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 215.67693184619176,
+"fp_ops_retired_by_type.vector_all": 29.137572843822845
+},
+"other|0x5d3410+13": {
+"ex_ret_instr": 58.64423528031902,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 215.67693184619176,
+"de_no_dispatch_per_slot.backend_stalls": 30.81099026374168,
+"cycles": 19.982854369188175,
+"fp_ops_retired_by_type.vector_all": 29.137572843822845
+},
+"other|0x5d3270+373": {
+"ex_ret_instr": 87.96635292047854,
+"de_no_dispatch_per_slot.backend_stalls": 30.81099026374168,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 92.43297079122505,
+"cycles": 19.425048562548564
+},
+"other|0x5cbce0+226": {
+"cycles": 29.19908777593507,
+"ex_ret_instr": 29.32211764015951,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 30.81099026374168,
+"de_no_dispatch_per_slot.backend_stalls": 30.81099026374168
+},
+"other|0x5d3740+331": {
+"ex_ret_instr": 29.32211764015951,
+"cycles": 9.774039213386503,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 61.62198052748336
+},
+"other|0x5d33f0+6": {
+"ex_ret_instr": 117.28847056063805,
+"cycles": 10.270330087913893,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 92.43297079122505
+},
+"other|0x610350+707": {
+"ex_ret_instr": 29.32211764015951,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 30.81099026374168
+},
+"other|0x41ab60+46": {
+"cycles": 29.756893582574676,
+"ex_ret_instr": 29.32211764015951,
+"de_no_dispatch_per_slot.backend_stalls": 61.62198052748336,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 338.9208929011585,
+"ex_no_retire.load_not_complete": 30.81099026374168
+},
+"other|0x48ba20+190": {
+"ex_ret_instr": 29.32211764015951,
+"cycles": 10.270330087913893,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 30.81099026374168
+},
+"other|0x5d1db0+315": {
+"de_no_dispatch_per_slot.no_ops_from_frontend": 154.05495131870842,
+"de_no_dispatch_per_slot.backend_stalls": 61.62198052748336,
+"cycles": 19.982854369188175
+},
+"other|0x4c8d80+5": {
+"de_no_dispatch_per_slot.no_ops_from_frontend": 30.81099026374168
+}
+},
+"v4 sqr 4096": {
+"middle|pq16_leaf_run": {
+"ex_ret_instr": 66789.59811146937,
+"cycles": 17931.971490323293,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 8032.024945301704,
+"de_dispatch_stall_cycle_dynamic_tokens_part2.retq": 28.788619875633348,
+"de_no_dispatch_per_slot.backend_stalls": 65161.20245972382,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 2905.6430235903335,
+"ex_no_retire.load_not_complete": 863.0622842347526,
+"fp_ops_retired_by_type.vector_all": 40275.659786018376
+},
+"middle|pq16_inv_rec": {
+"cycles": 20778.02240200604,
+"ex_ret_instr": 75282.2409747812,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 9960.862476969138,
+"de_no_dispatch_per_slot.backend_stalls": 110673.35358170311,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 2761.7993095512084,
+"ex_no_retire.load_not_complete": 460.29988492520135,
+"fp_ops_retired_by_type.vector_all": 48958.17336993054
+},
+"middle|pq16_pointwise_ileaves": {
+"ex_ret_instr": 49286.117227084294,
+"cycles": 14913.65619489954,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 7110.789109281437,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 1179.5184551208285,
+"de_no_dispatch_per_slot.backend_stalls": 55868.89853279632,
+"ex_no_retire.load_not_complete": 86.30622842347526,
+"fp_ops_retired_by_type.vector_all": 28428.229960228546
+},
+"output|pq16_conv_emit": {
+"ex_ret_instr": 78276.25744184708,
+"cycles": 21438.248474533466,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 5642.569495624136,
+"de_dispatch_stall_cycle_dynamic_tokens_part2.retq": 4721.333659603869,
+"de_no_dispatch_per_slot.backend_stalls": 86306.22842347526,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 1582.2808544303798,
+"fp_ops_retired_by_type.vector_all": 20726.0001680484
+},
+"middle|pq16_fwd_rec": {
+"ex_ret_instr": 74533.73685801474,
+"cycles": 19914.707084138136,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 7888.081845923538,
+"de_no_dispatch_per_slot.backend_stalls": 81242.92968929805,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 3567.324108170311,
+"ex_no_retire.load_not_complete": 776.7560558112773,
+"fp_ops_retired_by_type.vector_all": 48930.16526159534,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.store_queue_rsrc_stall": 28.00810833520054
+},
+"input|pq16_input_stage_w": {
+"ex_ret_instr": 44737.515286734226,
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 5441.049156494703,
+"cycles": 11357.372845042535,
+"de_no_dispatch_per_slot.backend_stalls": 37773.35930667434,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 863.0622842347526,
+"ex_no_retire.load_not_complete": 86.30622842347526,
+"fp_ops_retired_by_type.vector_all": 24339.046143289266
+},
+"middle|q_ileaf_group": {
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 10277.537295601105,
+"ex_ret_instr": 74476.15961826347,
+"cycles": 19756.914121253754,
+"de_no_dispatch_per_slot.backend_stalls": 63751.53406214039,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 949.3685126582278,
+"ex_no_retire.load_not_complete": 57.53748561565017,
+"fp_ops_retired_by_type.vector_all": 37054.72732747031
+},
+"other|multiply": {
+"ex_ret_instr": 143.94309937816675,
+"cycles": 9.596206625211115,
+"ex_no_retire.load_not_complete": 28.768742807825085,
+"de_no_dispatch_per_slot.backend_stalls": 57.53748561565017
+},
+"other|table_bytes": {
+"ex_ret_instr": 287.8861987563335,
+"cycles": 38.11140460882802,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 373.99365650172615,
+"de_no_dispatch_per_slot.backend_stalls": 115.07497123130034
+},
+"other|pq16_build_tw22": {
+"ex_ret_instr": 201.52033912943344,
+"cycles": 95.42847384661711,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 345.22491369390104,
+"de_no_dispatch_per_slot.backend_stalls": 57.53748561565017
+},
+"other|mul_routed": {
+"de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall": 28.788619875633348,
+"ex_ret_instr": 201.52033912943344,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 115.07497123130034,
+"cycles": 19.17916187188339
+},
+"other|route_mul": {
+"ex_ret_instr": 201.52033912943344,
+"cycles": 104.47783668779535,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 201.3811996547756,
+"de_no_dispatch_per_slot.backend_stalls": 28.768742807825085,
+"ex_no_retire.load_not_complete": 28.768742807825085,
+"fp_ops_retired_by_type.vector_all": 56.01621667040108
+},
+"other|pq16_supported": {
+"ex_ret_instr": 172.7317192538001,
+"cycles": 19.19241325042223,
+"de_no_dispatch_per_slot.backend_stalls": 57.53748561565017,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 86.30622842347526,
+"ex_no_retire.load_not_complete": 57.53748561565017
+},
+"other|prepare": {
+"ex_ret_instr": 57.577239751266696,
+"cycles": 57.28394079144199,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 287.6874280782509,
+"de_no_dispatch_per_slot.backend_stalls": 57.53748561565017
+},
+"other|mul_pq16": {
+"ex_ret_instr": 86.36585962690005,
+"cycles": 28.521823672886324,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 115.07497123130034,
+"ex_no_retire.load_not_complete": 28.768742807825085
+},
+"other|[unknown]": {
+"cycles": 47.46069209910037,
+"ex_ret_instr": 28.788619875633348,
+"de_no_dispatch_per_slot.backend_stalls": 57.53748561565017,
+"de_no_dispatch_per_slot.no_ops_from_frontend": 201.3811996547756,
+"fp_ops_retired_by_type.vector_all": 56.01621667040108
+},
+"other|clock_gettime@@GLIBC_2.17": {
+"ex_ret_instr": 28.788619875633348
+},
+"other|main": {
+"ex_ret_instr": 28.788619875633348,
+"cycles": 9.589580935941695,
+"fp_ops_retired_by_type.vector_all": 28.00810833520054
+},
+"other|do_lookup_x": {
+"de_no_dispatch_per_slot.backend_stalls": 57.53748561565017
+},
+"other|_dl_relocate_object_no_relro": {
+"de_no_dispatch_per_slot.no_ops_from_frontend": 28.768742807825085
+},
+"other|check_match": {
+"de_no_dispatch_per_slot.no_ops_from_frontend": 57.53748561565017
+},
+"other|default_tuning": {
+"de_no_dispatch_per_slot.backend_stalls": 28.768742807825085
+},
+"other|pq16_scratch_bytes": {
+"de_no_dispatch_per_slot.no_ops_from_frontend": 28.768742807825085
+}
+}
+}

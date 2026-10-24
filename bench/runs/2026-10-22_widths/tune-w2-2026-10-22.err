@@ -1,0 +1,2 @@
+clock pin 4.55 GHz on cpus 8-15,24-31
+tune: wrote 7528 bytes to bench/runs/2026-10-22_widths/tune-w2-2026-10-22.bin

@@ -1,0 +1,243 @@
+--- a/bh/runner.py
++++ b/bh/runner.py
+@@ -50,7 +50,7 @@
+ import time
+ import uuid
+ 
+-from . import convert, history, hostinfo
++from . import convert, history, hostinfo, freqpin
+ 
+ CONFIG = os.environ.get('BH_CONFIG') or os.path.expanduser('~/.config/bh/host.json')
+ SETS = {'w1': '12', 'w2': '12,13', 'w4': '12-15', 'w8': '12-15,8-11', 'w16': '12-15,8-11,0-7',  # PLAN A5: caller 12
+@@ -615,6 +615,10 @@
+         self.mem_cap, self.no_cool = mem_budget, no_cool
+         self.hz = (cfg.get('telemetry_hz') or 0) if telemetry else 0
+         self.fds, self.host, self.state, self.compilers, self.tele, self._aff = [], None, None, None, None, None
++        # host.json freq_pin: the timing set (and its SMT siblings) runs at a pinned clock while the locks are held
++        # (bh/freqpin.py); BH_NO_PIN=1 opts out for diagnostics, and such a run's condition then has no clock part
++        self.pin = None if not cfg.get('freq_pin') or os.environ.get('BH_NO_PIN') == '1' else \
++            freqpin.Pin(cfg['freq_pin'], self.cpus)
+         allowed = os.sched_getaffinity(0)
+         bad = [c for c in self.cpus if c not in allowed]
+         if bad:
+@@ -641,6 +645,12 @@
+             except BlockingIOError:
+                 print('bh: waiting for the lock %s' % path, flush=True)
+                 fcntl.flock(fd, fcntl.LOCK_EX)
++        if self.pin:
++            try:
++                self.pin.apply()
++            except Exception:
++                self.close()
++                raise
+         hi = hostinfo.collect(cpus=self.cpus + [c for c in self.sibs if c not in self.cpus], lock=self.locks)
+         hcfg = dict(hi['config'])
+         self.compilers = hcfg.pop('compilers', None)  # tool versions describe the run, not the host: not in the fp
+@@ -649,9 +659,14 @@
+         return self
+ 
+     def close(self):
+-        """Release the locks and restore the runner's affinity."""
++        """Restore the free clocks and fans, release the locks and restore the runner's affinity."""
+         if self.tele:
+             self.tele.stop()
++        if self.pin:
++            try:
++                self.pin.restore()
++            except RuntimeError as e:
++                print('bh: %s' % e, flush=True)
+         while self.fds:
+             os.close(self.fds.pop())
+         if self._aff:
+@@ -667,12 +682,15 @@
+         e = dict(fields, compilers=self.compilers, threads=self.threads)
+         if not self.default:
+             e['cpuset'] = '%s=%s' % (self.name or 'cpus', hostinfo.ordered(self.cpus))
++        if self.pin:  # the pinned clock is part of the measurement condition (bh/history.py)
++            e['freq'] = self.pin.label()
+         e['runner'] = dict({
+             'cpus': self.cpus, 'cpuset': self.name, 'threads': self.threads, 'siblings': self.sibs,
+             'server_cpus': self.srv, 'housekeeping': self.hk, 'limit': self.limit,
+             'sensor': self.sensor_spec if self.sensor else None, 'lock': self.locks[0] if self.locks else None,
+             'locks': self.locks, 'gate_temp': self.gate, 'telemetry_hz': self.hz,
+-            'power_sensor': self.cfg.get('power_sensor') if self.power else None}, **(runner or {}))
++            'power_sensor': self.cfg.get('power_sensor') if self.power else None,
++            'freq_pin': self.pin.info() if self.pin else None}, **(runner or {}))
+         return e
+ 
+     def child_env(self, mem, tele_path=None):
+--- a/bh/history.py
++++ b/bh/history.py
+@@ -79,6 +79,8 @@
+                 {'bench': bench or '', 'evict': str(env.get('evict') or ''), 'timer': str(env.get('timer') or '')}
+             if env.get('cpuset'):  # a timing CPU set other than the host's default one (bh run --cpuset)
+                 parts['cpuset'] = str(env['cpuset'])
++            if env.get('freq'):  # a pinned clock (host.json freq_pin, bh/freqpin.py)
++                parts['freq'] = str(env['freq'])
+             self.runs[rid] = {
+                 'uuid': u, 't0': t0 or 0.0, 't1': t1, 'status': status, 'name': env.get('name'), 'procs': len(procs),
+                 'hfp': fp or '', 'ck': ck, 'host': hname or fp or '?', 'parts': parts, 'drift': json.loads(drift or '{}'),
+@@ -151,8 +153,9 @@
+         that tells them apart appended, in this order; still equal: the id."""
+         parts = (lambda c: (c['parts'].get('evict') or '').split(':')[0].strip() or '无',
+                  lambda c: (c['parts'].get('evict') or '')[:40], lambda c: c['parts'].get('timer') or '-',
+-                 lambda c: (c['parts'].get('cpuset') or '默认'), lambda c: c['host'], lambda c: c['fp'])
+-        names = ('驱逐 ', '驱逐 ', '计时 ', 'CPU ', '', '')
++                 lambda c: (c['parts'].get('cpuset') or '默认'), lambda c: c['parts'].get('freq') or '睿频',
++                 lambda c: c['host'], lambda c: c['fp'])
++        names = ('驱逐 ', '驱逐 ', '计时 ', 'CPU ', '频率 ', '', '')
+         groups = {}
+         for c in self.conds.values():
+             groups.setdefault(c['label'], []).append(c)
+@@ -176,11 +179,13 @@
+                 c['label'] += ' · ' + c['id']
+ 
+     def cond(self, r, case):
+-        """Measurement condition id: machine key (host name + CPU model) + harness + input case."""
++        """Measurement condition id: machine key (host name + CPU model) + harness + input case (+ CPU set, clock)."""
+         p = r['parts']
+         hk = p['harness'] if 'harness' in p else '%s|%s|%s' % (p['bench'], p['evict'], p['timer'])
+         if p.get('cpuset'):  # only when set: conditions of the default CPU set keep their ids
+             hk += '|cpuset=' + p['cpuset']
++        if p.get('freq'):  # likewise: unpinned conditions keep their ids
++            hk += '|freq=' + p['freq']
+         cid = hashlib.sha1(json.dumps([r['fp'], hk, case], sort_keys=True).encode()).hexdigest()[:10]
+         if cid not in self.conds:
+             self.conds[cid] = {'id': cid, 'fp': r['fp'], 'host': r['host'], 'harness': hk, 'parts': p, 'case': case,
+@@ -243,6 +248,8 @@
+             out.append('计时方式不同：%s vs %s' % (pa['timer'], pb['timer']))
+     if pa.get('cpuset') != pb.get('cpuset'):
+         out.append('CPU 集合不同：%s vs %s' % (pa.get('cpuset') or '默认', pb.get('cpuset') or '默认'))
++    if pa.get('freq') != pb.get('freq'):
++        out.append('频率条件不同：%s vs %s' % (pa.get('freq') or '睿频', pb.get('freq') or '睿频'))
+     if case and a['case'] != b['case']:
+         out.append('输入不同：%s vs %s' % (case_label(a['case']), case_label(b['case'])))
+     return '；'.join(out) or ('条件不同' if case else '')
+--- a/bh/perfrun.py
++++ b/bh/perfrun.py
+@@ -35,7 +35,9 @@
+ at W1, cool_mt_s at W>1; then the measured waits) + calib x estimate (calib: wall per estimated second from the dry
+ runs, refined after each process) + overhead must fit, else its points become 'not run: method budget' skip records;
+ the driver's deadline never passes the budget. A signal or error closes the run (status incomplete / failed).
+-gate [temp, cool] (default 70, 58): the harness copy's per-sample gate (SBN_PERF_GATE_TEMP / _COOL; PLAN A7)."""
++gate [temp, cool] (default 70, 58): the harness copy's per-sample gate (SBN_PERF_GATE_TEMP / _COOL; PLAN A7).
++Clock: with host.json freq_pin the session pins the timing CPUs (bh/freqpin.py) and a perfrun-v2 spec is recorded as
++perfrun-v3 (v2 at a pinned clock); the run's env carries freq ('pin 5.00 GHz'), part of the measurement condition."""
+ import hashlib
+ import json
+ import math
+@@ -50,6 +52,7 @@
+ from .convert import perf as cperf
+ 
+ HARNESS = 'perfrun-v2'  # v2: the harness copy's per-sample gate is 70 C -> wait to 58 C (PLAN A7), not 62 C
++PINNED = 'perfrun-v3'  # v3: v2 timed at a pinned clock (host.json freq_pin, bh/freqpin.py; 2026-10-21)
+ GATE_TEMP, GATE_COOL = 70, 58  # spec "gate": [temp, cool]; SBN_PERF_GATE_TEMP / SBN_PERF_GATE_COOL for the driver
+ PROC_OVERHEAD_S = 0.5  # driver start, inputs, oracle setup per process (budget check)
+ L_SESSION = 2 << 20  # the harness adds 2 MiB of slack to session_bound_bytes; the arena locks pages, not that slack
+@@ -533,12 +536,16 @@
+              ledger):
+     """One bh run (one thread width): query process 0, timing processes, the final p0. Returns the refined calib."""
+     u = str(uuid.uuid4())
++    harness = spec.get('harness', HARNESS)
++    if s.pin and harness == HARNESS:  # a pinned clock is another measurement condition: its own harness name
++        harness = PINNED
++        print('clock pinned at %s (cpus %s): harness %s' % (s.pin.label(), s.pin.info()['cpus'], PINNED), flush=True)
+     out = os.path.abspath(os.path.join(a.out or os.path.join(home, 'runs'), u))
+     os.makedirs(out)
+     uuids.append(u)
+     t_run = time.time()
+     env = s.env(name=spec['name'], cmd=['bh', 'perfrun', os.path.abspath(a.spec)], format='perf',
+-                harness=spec.get('harness', HARNESS), bench='perf', driver=ident,
++                harness=harness, bench='perf', driver=ident,
+                 spec={k: v for k, v in spec.items() if k != 'impls'},
+                 impls={k: {x: y for x, y in v.items() if x != 'model'} for k, v in spec['impls'].items()},
+                 gate={'temp': gate[0], 'cool': gate[1], 'where': 'before every sample (harness copy)'},
+@@ -546,7 +553,7 @@
+                         'allowed_s': round(budget, 1), 'calib': calib, 'cool_est_s': cool_est})
+     decl = cperf.decl(spec['operations'], ['digits'] if any(o.startswith('parse_') for o in spec['operations'])
+                       else ())
+-    decl['harness'] = spec.get('harness', HARNESS)
++    decl['harness'] = harness
+     if spec.get('dims'):
+         decl['dims'] = spec['dims']
+     base = {spec.get('bh_op') or cperf.OPS[o][0]: v['ver'] for o in spec['operations'] for v in spec['impls'].values()
+--- a/tests/test_runner.py
++++ b/tests/test_runner.py
+@@ -536,3 +536,77 @@
+ 
+ if __name__ == '__main__':
+     unittest.main()
++
++
++class TestFreqPin(unittest.TestCase):
++    """host.json freq_pin (bh/freqpin.py) on a fake sysfs: SMT siblings pinned too, w1 vs mt clock, fans held,
++    passive mode required, the free limits restored."""
++
++    def setUp(self):
++        import tempfile
++        self.tmp = tempfile.mkdtemp()
++        cpu = os.path.join(self.tmp, 'devices/system/cpu')
++        os.makedirs(os.path.join(cpu, 'amd_pstate'))
++        self.status = os.path.join(cpu, 'amd_pstate/status')
++        with open(self.status, 'w') as f:
++            f.write('passive\n')
++        for c in range(8):  # 4 cores, threads c and c + 4
++            d = os.path.join(cpu, 'cpu%d' % c)
++            os.makedirs(os.path.join(d, 'cpufreq'))
++            os.makedirs(os.path.join(d, 'topology'))
++            with open(os.path.join(d, 'topology/thread_siblings_list'), 'w') as f:
++                f.write('%d,%d\n' % (c % 4, c % 4 + 4))
++            for n, v in (('scaling_min_freq', 2000000), ('scaling_max_freq', 5187500)):
++                with open(os.path.join(d, 'cpufreq', n), 'w') as f:
++                    f.write('%d\n' % v)
++        self.fans = os.path.join(self.tmp, 'ec')
++        for fn in ('fan1', 'fan2'):
++            os.makedirs(os.path.join(self.fans, fn))
++            for n, v in (('mode', 'auto'), ('level', '0')):
++                with open(os.path.join(self.fans, fn, n), 'w') as f:
++                    f.write(v + '\n')
++        self.conf = {'w1_khz': 5000000, 'mt_khz': 4550000, 'fan_level': 2, 'free_min_khz': 2000000,
++                     'free_max_khz': 5187500, 'fans': self.fans, 'sysfs': self.tmp}
++
++    def tearDown(self):
++        shutil.rmtree(self.tmp)
++
++    def rd(self, c, n):
++        with open(os.path.join(self.tmp, 'devices/system/cpu/cpu%d/cpufreq/%s' % (c, n))) as f:
++            return int(f.read())
++
++    def test_pin_and_restore(self):
++        from bh import freqpin
++        p = freqpin.Pin(self.conf, [1])
++        self.assertEqual(p.cpus, [1, 5])
++        self.assertEqual(p.label(), 'pin 5.00 GHz')
++        p.apply()
++        self.assertEqual([(self.rd(c, 'scaling_min_freq'), self.rd(c, 'scaling_max_freq')) for c in (1, 5)],
++                         [(5000000, 5000000)] * 2)
++        self.assertEqual(self.rd(2, 'scaling_max_freq'), 5187500)  # outside the set: untouched
++        with open(os.path.join(self.fans, 'fan2/level')) as f:
++            self.assertEqual(f.read().strip(), '2')
++        p.restore()
++        self.assertEqual((self.rd(1, 'scaling_min_freq'), self.rd(5, 'scaling_max_freq')), (2000000, 5187500))
++        with open(os.path.join(self.fans, 'fan1/mode')) as f:
++            self.assertEqual(f.read().strip(), 'auto')
++        m = freqpin.Pin(self.conf, [0, 1])
++        self.assertEqual((m.cpus, m.label()), ([0, 1, 4, 5], 'pin 4.55 GHz'))
++
++    def test_active_mode_refused(self):
++        from bh import freqpin
++        with open(self.status, 'w') as f:
++            f.write('active\n')
++        with self.assertRaises(RuntimeError):
++            freqpin.Pin(self.conf, [1]).apply()
++        self.assertEqual(self.rd(1, 'scaling_max_freq'), 5187500)
++
++    def test_condition_differs(self):
++        from bh import history
++        idx = history.Index.__new__(history.Index)
++        idx.conds = {}
++        a = {'fp': 'f', 'host': 'h', 'parts': {'harness': 'perfrun-v2'}}
++        b = {'fp': 'f', 'host': 'h', 'parts': {'harness': 'perfrun-v2', 'freq': 'pin 5.00 GHz'}}
++        ca, cb = idx.cond(a, {'n': 1}), idx.cond(b, {'n': 1})
++        self.assertNotEqual(ca, cb)
++        self.assertIn('频率条件不同：睿频 vs pin 5.00 GHz', history.why(idx.conds[ca], idx.conds[cb]))

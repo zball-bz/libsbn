@@ -1,0 +1,189 @@
+{
+ "name": "mul-v4-mt-1022d",
+ "operations": [
+  "mul",
+  "sqr"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4/bench/runs/2026-10-22_mullo/drv/perf_mul_v4",
+ "impls": {
+  "v4.service": {
+   "lib": "libsbn",
+   "ver": "v4-1022d",
+   "code": "70520663e3fb2a3a",
+   "desc": "libsbn v4 2026-10-22 (branch mt-plan 8251e0a): v4-1022c + a fold's short product split in row blocks over the team (mullo_rows) and short-product tables per team width (tuning-2026-10-22x: 21d serial parts, width routes and short products from a tuner run on CCD1). W1 = plan::mul; W2/W4/W8 = v4.service.plan_team.wN, plan::mul with the team in its exec; one persistent team per process",
+   "min": 1,
+   "max": 131072,
+   "arena": false,
+   "model": [
+    [
+     1,
+     1e-08
+    ],
+    [
+     64,
+     3e-07
+    ],
+    [
+     2048,
+     4e-05
+    ],
+    [
+     24576,
+     0.0014
+    ],
+    [
+     149263,
+     0.012
+    ]
+   ]
+  },
+  "v4.service.plan_team.w8": {
+   "lib": "libsbn",
+   "ver": "v4-1022d",
+   "code": "70520663e3fb2a3a",
+   "desc": "libsbn v4 2026-10-22 (branch mt-plan 8251e0a): v4-1022c + a fold's short product split in row blocks over the team (mullo_rows) and short-product tables per team width (tuning-2026-10-22x: 21d serial parts, width routes and short products from a tuner run on CCD1). W1 = plan::mul; W2/W4/W8 = v4.service.plan_team.wN, plan::mul with the team in its exec; one persistent team per process",
+   "min": 1024,
+   "max": 71468,
+   "arena": false,
+   "model": [
+    [
+     1,
+     1e-08
+    ],
+    [
+     64,
+     3e-07
+    ],
+    [
+     2048,
+     4e-05
+    ],
+    [
+     24576,
+     0.0014
+    ],
+    [
+     149263,
+     0.012
+    ]
+   ]
+  },
+  "v4.service.plan_team.w4": {
+   "lib": "libsbn",
+   "ver": "v4-1022d",
+   "code": "70520663e3fb2a3a",
+   "desc": "libsbn v4 2026-10-22 (branch mt-plan 8251e0a): v4-1022c + a fold's short product split in row blocks over the team (mullo_rows) and short-product tables per team width (tuning-2026-10-22x: 21d serial parts, width routes and short products from a tuner run on CCD1). W1 = plan::mul; W2/W4/W8 = v4.service.plan_team.wN, plan::mul with the team in its exec; one persistent team per process",
+   "min": 1024,
+   "max": 71468,
+   "arena": false,
+   "model": [
+    [
+     1,
+     1e-08
+    ],
+    [
+     64,
+     3e-07
+    ],
+    [
+     2048,
+     4e-05
+    ],
+    [
+     24576,
+     0.0014
+    ],
+    [
+     149263,
+     0.012
+    ]
+   ]
+  },
+  "v4.service.plan_team.w2": {
+   "lib": "libsbn",
+   "ver": "v4-1022d",
+   "code": "70520663e3fb2a3a",
+   "desc": "libsbn v4 2026-10-22 (branch mt-plan 8251e0a): v4-1022c + a fold's short product split in row blocks over the team (mullo_rows) and short-product tables per team width (tuning-2026-10-22x: 21d serial parts, width routes and short products from a tuner run on CCD1). W1 = plan::mul; W2/W4/W8 = v4.service.plan_team.wN, plan::mul with the team in its exec; one persistent team per process",
+   "min": 1024,
+   "max": 71468,
+   "arena": false,
+   "model": [
+    [
+     1,
+     1e-08
+    ],
+    [
+     64,
+     3e-07
+    ],
+    [
+     2048,
+     4e-05
+    ],
+    [
+     24576,
+     0.0014
+    ],
+    [
+     149263,
+     0.012
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1",
+   "impls": [
+    "v4.service"
+   ]
+  },
+  {
+   "mode": "fresh-w8",
+   "protocol": "fresh_operation",
+   "workers": 8,
+   "cpuset": "w8",
+   "impls": [
+    "v4.service.plan_team.w8"
+   ]
+  },
+  {
+   "mode": "fresh-w4",
+   "protocol": "fresh_operation",
+   "workers": 4,
+   "cpuset": "w4",
+   "impls": [
+    "v4.service.plan_team.w4"
+   ]
+  },
+  {
+   "mode": "fresh-w2",
+   "protocol": "fresh_operation",
+   "workers": 2,
+   "cpuset": "w2",
+   "impls": [
+    "v4.service.plan_team.w2"
+   ]
+  }
+ ],
+ "driver_cpus_env": true,
+ "grid": {
+  "min": 1,
+  "max": 131072,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261017,
+ "budget_s": 120,
+ "method_key": "mul-v4-service",
+ "method_budget_s": 120,
+ "tags": [
+  "mt-1022"
+ ],
+ "layouts": 8,
+ "oracle": "residue"
+}

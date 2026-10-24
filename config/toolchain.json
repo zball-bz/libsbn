@@ -8,7 +8,8 @@
     "linker": "lld",
     "version_pin": "21.1.8"
   },
-  "common_flags": ["-O2", "-g", "-Wall", "-Wextra", "-Werror", "-Isrc"],
+  "common_flags": ["-O2", "-g", "-Wall", "-Wextra", "-Werror", "-Isrc", "-ffunction-sections"],
+  "common_flags_note": "-ffunction-sections: one section per function, the same code; lets bench/ab/ab.py link every timed process with its own shuffled layout (lld --shuffle-sections), and lets users drop unused functions with --gc-sections.",
   "cxx_flags": ["-std=c++20", "-fno-exceptions", "-fno-rtti"],
   "groups": {
     "native": {

@@ -1,0 +1,230 @@
+{
+ "name": "mul-v4-w8band-v4-1024r-ring-w8",
+ "operations": [
+  "mul"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-port/build/native/bench/perf_mul_v4",
+ "impls": {
+  "v4.ntt48.fold.np5.w8": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1024r.np5.ring",
+   "code": "3581927e85cb74af",
+   "arena": false,
+   "min": 16384,
+   "max": 1048576,
+   "desc": "diagnostic team-rule candidate: NTT48 fold-back on the process team: the Flat ring of 5 primes just below the total on W ranks, the mullo of the excess and the fold on the team; fresh call (plan mul_ntt48_fold, branch ntt48-port ac118ab3)",
+   "model": [
+    [
+     16384,
+     0.00015959999999999998
+    ],
+    [
+     32768,
+     0.00036480000000000003
+    ],
+    [
+     131072,
+     0.0012083999999999999
+    ],
+    [
+     524288,
+     0.00342
+    ],
+    [
+     1048576,
+     0.007067999999999999
+    ]
+   ]
+  },
+  "v4.ntt48.fold.np6.w8": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1024r.np6.ring",
+   "code": "3581927e85cb74af",
+   "arena": false,
+   "min": 16384,
+   "max": 1048576,
+   "desc": "diagnostic team-rule candidate: NTT48 fold-back on the process team: the Flat ring of 6 primes just below the total on W ranks, the mullo of the excess and the fold on the team; fresh call (plan mul_ntt48_fold, branch ntt48-port ac118ab3)",
+   "model": [
+    [
+     16384,
+     0.00015959999999999998
+    ],
+    [
+     32768,
+     0.00036480000000000003
+    ],
+    [
+     131072,
+     0.0012083999999999999
+    ],
+    [
+     524288,
+     0.00342
+    ],
+    [
+     1048576,
+     0.007067999999999999
+    ]
+   ]
+  },
+  "v4.ntt48.fold.np7.w8": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1024r.np7.ring",
+   "code": "3581927e85cb74af",
+   "arena": false,
+   "min": 16384,
+   "max": 1048576,
+   "desc": "diagnostic team-rule candidate: NTT48 fold-back on the process team: the Flat ring of 7 primes just below the total on W ranks, the mullo of the excess and the fold on the team; fresh call (plan mul_ntt48_fold, branch ntt48-port ac118ab3)",
+   "model": [
+    [
+     16384,
+     0.00015959999999999998
+    ],
+    [
+     32768,
+     0.00036480000000000003
+    ],
+    [
+     131072,
+     0.0012083999999999999
+    ],
+    [
+     524288,
+     0.00342
+    ],
+    [
+     1048576,
+     0.007067999999999999
+    ]
+   ]
+  },
+  "v4.ntt48.fold.np8.w8": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1024r.np8.ring",
+   "code": "3581927e85cb74af",
+   "arena": false,
+   "min": 16384,
+   "max": 1048576,
+   "desc": "diagnostic team-rule candidate: NTT48 fold-back on the process team: the Flat ring of 8 primes just below the total on W ranks, the mullo of the excess and the fold on the team; fresh call (plan mul_ntt48_fold, branch ntt48-port ac118ab3)",
+   "model": [
+    [
+     16384,
+     0.00015959999999999998
+    ],
+    [
+     32768,
+     0.00036480000000000003
+    ],
+    [
+     131072,
+     0.0012083999999999999
+    ],
+    [
+     524288,
+     0.00342
+    ],
+    [
+     1048576,
+     0.007067999999999999
+    ]
+   ]
+  },
+  "v4.ntt48.fold.np9.w8": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1024r.np9.ring",
+   "code": "3581927e85cb74af",
+   "arena": false,
+   "min": 16384,
+   "max": 1048576,
+   "desc": "diagnostic team-rule candidate: NTT48 fold-back on the process team: the Flat ring of 9 primes just below the total on W ranks, the mullo of the excess and the fold on the team; fresh call (plan mul_ntt48_fold, branch ntt48-port ac118ab3)",
+   "model": [
+    [
+     16384,
+     0.00015959999999999998
+    ],
+    [
+     32768,
+     0.00036480000000000003
+    ],
+    [
+     131072,
+     0.0012083999999999999
+    ],
+    [
+     524288,
+     0.00342
+    ],
+    [
+     1048576,
+     0.007067999999999999
+    ]
+   ]
+  },
+  "v4.ntt48.fold.np10.w8": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1024r.np10.ring",
+   "code": "3581927e85cb74af",
+   "arena": false,
+   "min": 16384,
+   "max": 1048576,
+   "desc": "diagnostic team-rule candidate: NTT48 fold-back on the process team: the Flat ring of 10 primes just below the total on W ranks, the mullo of the excess and the fold on the team; fresh call (plan mul_ntt48_fold, branch ntt48-port ac118ab3)",
+   "model": [
+    [
+     16384,
+     0.00015959999999999998
+    ],
+    [
+     32768,
+     0.00036480000000000003
+    ],
+    [
+     131072,
+     0.0012083999999999999
+    ],
+    [
+     524288,
+     0.00342
+    ],
+    [
+     1048576,
+     0.007067999999999999
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh-w8",
+   "protocol": "fresh_operation",
+   "workers": 8,
+   "cpuset": "w8",
+   "impls": [
+    "v4.ntt48.fold.np5.w8",
+    "v4.ntt48.fold.np6.w8",
+    "v4.ntt48.fold.np7.w8",
+    "v4.ntt48.fold.np8.w8",
+    "v4.ntt48.fold.np9.w8",
+    "v4.ntt48.fold.np10.w8"
+   ]
+  }
+ ],
+ "driver_cpus_env": true,
+ "grid": {
+  "min": 16384,
+  "max": 1048576,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261017,
+ "budget_s": 3600,
+ "method_key": "mul-v4-w8band-ring-w8-v4-1024r",
+ "method_budget_s": 3600,
+ "tags": [
+  "ntt48-mt",
+  "rule-candidates",
+  "w8band"
+ ],
+ "oracle": "residue",
+ "point_procs": 3
+}

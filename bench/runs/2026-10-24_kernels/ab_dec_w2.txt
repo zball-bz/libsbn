@@ -1,0 +1,25 @@
+arm old round 1 w 2 hash 65c8a122eb512ddf n 262144 mul np 8 w 2 T 176 C 1 M2 32768 k 0,0,0: 3.022 ms | pre 0.000 primes max 2.451 mean 2.449 (wait 0.002) emit max 0.536 mean 0.531 join 0.000
+arm new round 1 w 2 hash 65c8a122eb512ddf n 262144 mul np 8 w 2 T 176 C 1 M2 32768 k 0,0,0: 3.055 ms | pre 0.001 primes max 2.488 mean 2.484 (wait 0.004) emit max 0.531 mean 0.526 join 0.001
+arm old round 1 w 2 hash 72f035023f67f608 n 262144 sqr np 8 w 2 T 176 C 1 M2 32768 k 0,0,0: 2.211 ms | pre 0.000 primes max 1.641 mean 1.637 (wait 0.003) emit max 0.534 mean 0.528 join 0.000
+arm new round 1 w 2 hash 72f035023f67f608 n 262144 sqr np 8 w 2 T 176 C 1 M2 32768 k 0,0,0: 2.194 ms | pre 0.000 primes max 1.628 mean 1.625 (wait 0.003) emit max 0.528 mean 0.523 join 0.000
+arm old round 1 w 2 hash 2ce0b5da44d6dd6e n 524288 mul np 8 w 2 T 176 C 1 M2 65536 k 0,0,0: 7.148 ms | pre 0.001 primes max 5.730 mean 5.730 (wait 0.003) emit max 1.329 mean 1.324 join 0.001
+arm new round 1 w 2 hash 2ce0b5da44d6dd6e n 524288 mul np 8 w 2 T 176 C 1 M2 65536 k 0,0,0: 7.349 ms | pre 0.001 primes max 5.909 mean 5.898 (wait 0.015) emit max 1.338 mean 1.329 join 0.001
+arm old round 1 w 2 hash fb3549184fe98c0c n 524288 sqr np 8 w 2 T 176 C 1 M2 65536 k 0,0,0: 5.062 ms | pre 0.001 primes max 3.649 mean 3.644 (wait 0.008) emit max 1.322 mean 1.313 join 0.001
+arm new round 1 w 2 hash fb3549184fe98c0c n 524288 sqr np 8 w 2 T 176 C 1 M2 65536 k 0,0,0: 5.236 ms | pre 0.001 primes max 3.820 mean 3.817 (wait 0.005) emit max 1.321 mean 1.315 join 0.001
+arm old round 2 w 2 hash 65c8a122eb512ddf n 262144 mul np 8 w 2 T 176 C 1 M2 32768 k 0,0,0: 3.041 ms | pre 0.001 primes max 2.467 mean 2.460 (wait 0.005) emit max 0.540 mean 0.534 join 0.000
+arm new round 2 w 2 hash 65c8a122eb512ddf n 262144 mul np 8 w 2 T 176 C 1 M2 32768 k 0,0,0: 3.087 ms | pre 0.001 primes max 2.511 mean 2.503 (wait 0.005) emit max 0.536 mean 0.531 join 0.001
+arm old round 2 w 2 hash 72f035023f67f608 n 262144 sqr np 8 w 2 T 176 C 1 M2 32768 k 0,0,0: 2.189 ms | pre 0.000 primes max 1.630 mean 1.627 (wait 0.002) emit max 0.529 mean 0.523 join 0.000
+arm new round 2 w 2 hash 72f035023f67f608 n 262144 sqr np 8 w 2 T 176 C 1 M2 32768 k 0,0,0: 2.193 ms | pre 0.000 primes max 1.630 mean 1.626 (wait 0.004) emit max 0.527 mean 0.522 join 0.000
+arm old round 2 w 2 hash 2ce0b5da44d6dd6e n 524288 mul np 8 w 2 T 176 C 1 M2 65536 k 0,0,0: 7.142 ms | pre 0.002 primes max 5.720 mean 5.713 (wait 0.004) emit max 1.330 mean 1.321 join 0.001
+arm new round 2 w 2 hash 2ce0b5da44d6dd6e n 524288 mul np 8 w 2 T 176 C 1 M2 65536 k 0,0,0: 7.346 ms | pre 0.001 primes max 5.936 mean 5.932 (wait 0.007) emit max 1.325 mean 1.316 join 0.001
+arm old round 2 w 2 hash fb3549184fe98c0c n 524288 sqr np 8 w 2 T 176 C 1 M2 65536 k 0,0,0: 5.065 ms | pre 0.001 primes max 3.646 mean 3.642 (wait 0.006) emit max 1.334 mean 1.324 join 0.001
+arm new round 2 w 2 hash fb3549184fe98c0c n 524288 sqr np 8 w 2 T 176 C 1 M2 65536 k 0,0,0: 5.250 ms | pre 0.001 primes max 3.839 mean 3.832 (wait 0.007) emit max 1.331 mean 1.321 join 0.001
+arm old round 3 w 2 hash 65c8a122eb512ddf n 262144 mul np 8 w 2 T 176 C 1 M2 32768 k 0,0,0: 3.037 ms | pre 0.001 primes max 2.466 mean 2.464 (wait 0.002) emit max 0.541 mean 0.535 join 0.001
+arm new round 3 w 2 hash 65c8a122eb512ddf n 262144 mul np 8 w 2 T 176 C 1 M2 32768 k 0,0,0: 3.080 ms | pre 0.001 primes max 2.504 mean 2.497 (wait 0.003) emit max 0.533 mean 0.528 join 0.001
+arm old round 3 w 2 hash 72f035023f67f608 n 262144 sqr np 8 w 2 T 176 C 1 M2 32768 k 0,0,0: 2.192 ms | pre 0.000 primes max 1.636 mean 1.633 (wait 0.001) emit max 0.527 mean 0.522 join 0.000
+arm new round 3 w 2 hash 72f035023f67f608 n 262144 sqr np 8 w 2 T 176 C 1 M2 32768 k 0,0,0: 2.192 ms | pre 0.000 primes max 1.632 mean 1.631 (wait 0.002) emit max 0.528 mean 0.522 join 0.000
+arm old round 3 w 2 hash 2ce0b5da44d6dd6e n 524288 mul np 8 w 2 T 176 C 1 M2 65536 k 0,0,0: 7.135 ms | pre 0.001 primes max 5.721 mean 5.702 (wait 0.010) emit max 1.325 mean 1.320 join 0.001
+arm new round 3 w 2 hash 2ce0b5da44d6dd6e n 524288 mul np 8 w 2 T 176 C 1 M2 65536 k 0,0,0: 7.340 ms | pre 0.001 primes max 5.916 mean 5.899 (wait 0.013) emit max 1.331 mean 1.321 join 0.001
+arm old round 3 w 2 hash fb3549184fe98c0c n 524288 sqr np 8 w 2 T 176 C 1 M2 65536 k 0,0,0: 5.052 ms | pre 0.001 primes max 3.639 mean 3.627 (wait 0.011) emit max 1.332 mean 1.322 join 0.001
+arm new round 3 w 2 hash fb3549184fe98c0c n 524288 sqr np 8 w 2 T 176 C 1 M2 65536 k 0,0,0: 5.203 ms | pre 0.001 primes max 3.795 mean 3.787 (wait 0.011) emit max 1.331 mean 1.320 join 0.001
+# pinned pin 4.55 GHz; outside the set >5% busy: {30: 15.2}; set CPUs <50% busy: {}

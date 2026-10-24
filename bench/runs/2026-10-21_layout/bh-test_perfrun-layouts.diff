@@ -1,0 +1,27 @@
+364a365,390
+>     def test_layout_variants(self):
+>         """spec layouts N: timing process i runs <driver>.L((i-1) mod N + 1), recorded as layout / seed; a variant
+>         whose binary changed after its identity file, or that links another library, stops the run."""
+>         ident = {'library_sha256': 'ab' * 32}
+>         with open(self.driver + '.json', 'w') as f:
+>             json.dump(dict(ident, stripped_sha256=runner.sha256(self.driver)), f)
+>         for k in (1, 2):
+>             v = '%s.L%d' % (self.driver, k)
+>             shutil.copy2(self.driver, v)
+>             with open(v + '.json', 'w') as f:
+>                 json.dump(dict(ident, stripped_sha256=runner.sha256(v), layout_seed=10 + k), f)
+>         path, _ = spec(self.tmp, self.driver, grid={'min': 1, 'max': 1000, 'points': [1, 4, 256]}, proc_cases=1, layouts=2)
+>         uuids, kept = self.go(self.args(path), self.cfg, lambda body: self.st.ingest(body), self.home)
+>         self.assertEqual(kept, [])
+>         out = os.path.join(self.tmp, 'out', uuids[0])
+>         infos = []
+>         for i in (1, 2, 3):
+>             with open(os.path.join(out, 'p%d.ndjson' % i)) as f:
+>                 infos.append(json.loads(f.readline())['info'])
+>         self.assertEqual([(x['layout'], x['seed']) for x in infos], [('L1', 11), ('L2', 12), ('L1', 11)])
+>         self.assertEqual(len(self.st.run(uuids[0])['env']['driver']['layouts']), 2)
+>         with open(self.driver + '.L2.json', 'w') as f:
+>             json.dump(dict(ident, library_sha256='cd' * 32, stripped_sha256=runner.sha256(self.driver + '.L2')), f)
+>         with self.assertRaises(ValueError):
+>             self.go(self.args(path), self.cfg, lambda body: self.st.ingest(body), self.home)
+> 

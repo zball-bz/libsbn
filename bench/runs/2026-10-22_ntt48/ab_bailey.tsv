@@ -1,0 +1,6 @@
+375ced1a6f899610c76cc6c0 mul 4194304 4194304 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue
+5f56a7eae39a90e4b5058191 mul 5931642 5931642 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue
+ad8d9b982d7daec6474078d3 mul 8388608 8388608 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue
+2e5402d87ac415dd8663223a sqr 4194304 4194304 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue
+6993b9bae31e3092703a3eb6 sqr 5931642 5931642 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue
+81d9b516d2865d5a54aa5bf4 sqr 8388608 8388608 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue

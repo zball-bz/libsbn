@@ -1,0 +1,79 @@
+rsplit / rbase: 10 rounds
+mul: changed 100 points, unchanged 61 points
+   per round changed/unchanged: 1.056/1.011 1.028/0.987 1.051/0.998 1.078/1.021 1.050/1.001 1.062/1.013 1.039/1.002 1.028/0.978 1.039/0.990 1.076/1.008
+   median over rounds: changed 1.051, unchanged 1.001, changed relative to unchanged 1.050
+      ct-16b-M1            3 points (n  28774.. 31379): relative median 1.049
+      ct-16b-M3            2 points (n  46341.. 48393): relative median 1.031
+      ct-16b-M5            3 points (n  20347.. 40693): relative median 0.989
+      ct-16b-M7            1 points (n  55109.. 55109): relative median 1.009
+      ct-17u-M1            2 points (n   2139..  4277): relative median 1.055
+      ct-17u-M5            1 points (n   2656..  2656): relative median 1.042
+      ct-17u-M7            1 points (n   3756..  3756): relative median 1.049
+      ct-18b-M1            2 points (n   2233..  4467): relative median 1.081
+      ct-18b-M3            2 points (n   3298..  3444): relative median 1.085
+      ct-18b-M5            1 points (n   2774..  2774): relative median 1.050
+      ct-18b-M7            2 points (n   1961..  3922): relative median 1.069
+      ct-18u-M1            3 points (n    558..  1117): relative median 1.057
+      ct-18u-M3            3 points (n    861..  1722): relative median 1.044
+      ct-19b-M1            2 points (n    583..  1166): relative median 1.081
+      ct-19b-M3            2 points (n    899..  1798): relative median 1.072
+      ct-19b-M5            3 points (n    756..  1512): relative median 1.045
+      ct-19u-M1            2 points (n    292..   304): relative median 1.050
+      ct-19u-M3            2 points (n    225..   450): relative median 1.024
+      ct-20b-M3            1 points (n    235..   235): relative median 1.009
+      fold ct-16b-M1       8 points (n  17109.. 37316): relative median 1.043
+      fold ct-16b-M3       5 points (n  25268.. 52773): relative median 1.015
+      fold ct-16b-M5       2 points (n  42495.. 44376): relative median 1.007
+      fold ct-16b-M7       6 points (n  57549.. 71468): relative median 1.019
+      fold ct-17b-M1       1 points (n   8555..  8555): relative median 1.057
+      fold ct-18b-M1       6 points (n   2332..  5087): relative median 1.082
+      fold ct-18b-M3       1 points (n   3597..  3597): relative median 1.098
+      fold ct-18b-M5       1 points (n   2896..  2896): relative median 1.045
+      fold ct-18b-M7       1 points (n   2048..  2048): relative median 1.094
+      fold ct-18u-M3       1 points (n   1878..  1878): relative median 1.037
+      fold ct-19b-M1       9 points (n    609..  1387): relative median 1.075
+      fold ct-19b-M3       3 points (n    939..  1024): relative median 1.088
+      fold ct-19b-M5       2 points (n    790..   825): relative median 1.059
+      fold ct-19u-M1       4 points (n    318..   362): relative median 1.042
+      fold ct-19u-M3       7 points (n    245..   512): relative median 1.041
+      fold ct-20b-M1       3 points (n    378..   412): relative median 1.031
+      fold ct-20b-M3       1 points (n    535..   535): relative median 1.040
+      fold ct-20b-M5       1 points (n    431..   431): relative median 1.060
+sqr: changed 92 points, unchanged 69 points
+   per round changed/unchanged: 1.059/1.019 1.016/0.992 1.032/1.011 1.022/0.996 1.040/1.015 1.032/1.006 1.052/1.018 1.049/1.025 1.025/0.986 1.045/1.004
+   median over rounds: changed 1.036, unchanged 1.008, changed relative to unchanged 1.026
+      ct-16b-M1            2 points (n  30048.. 31379): relative median 1.049
+      ct-16b-M3            2 points (n  46341.. 48393): relative median 1.019
+      ct-16b-M5            3 points (n  20347.. 40693): relative median 0.994
+      ct-16b-M7            1 points (n  55109.. 55109): relative median 1.000
+      ct-18b-M1            1 points (n   2233..  2233): relative median 1.044
+      ct-18b-M3            2 points (n   3298..  3444): relative median 1.074
+      ct-18b-M5            1 points (n   2774..  2774): relative median 1.037
+      ct-18b-M7            1 points (n   1961..  1961): relative median 1.051
+      ct-18u-M1            3 points (n    558..  1117): relative median 1.038
+      ct-18u-M3            3 points (n    861..  1722): relative median 1.029
+      ct-19b-M1            2 points (n    583..  1166): relative median 1.057
+      ct-19b-M3            2 points (n    899..  1798): relative median 1.048
+      ct-19b-M5            4 points (n    724..  1512): relative median 1.038
+      ct-19u-M1            2 points (n    292..   304): relative median 0.987
+      ct-19u-M3            2 points (n    431..   450): relative median 1.038
+      ct-20b-M1            1 points (n    318..   318): relative median 0.990
+      ct-20b-M3            1 points (n    470..   470): relative median 1.031
+      ct-20b-M5            1 points (n    395..   395): relative median 1.009
+      fold ct-16b-M1       9 points (n   4277.. 37316): relative median 1.025
+      fold ct-16b-M3       5 points (n  25268.. 52773): relative median 1.006
+      fold ct-16b-M5       2 points (n  42495.. 44376): relative median 0.994
+      fold ct-16b-M7       8 points (n  14387.. 71468): relative median 1.017
+      fold ct-17b-M1       1 points (n   8555..  8555): relative median 1.086
+      fold ct-17u-M1       1 points (n   4467..  4467): relative median 1.035
+      fold ct-17u-M5       2 points (n   5547..  5793): relative median 1.061
+      fold ct-18b-M1       6 points (n   2332..  5087): relative median 1.048
+      fold ct-18b-M3       2 points (n   3597..  3756): relative median 1.079
+      fold ct-18b-M5       1 points (n   2896..  2896): relative median 1.041
+      fold ct-18u-M3       1 points (n   1878..  1878): relative median 1.023
+      fold ct-19b-M1       8 points (n    609..  1387): relative median 1.047
+      fold ct-19b-M3       2 points (n    939..   981): relative median 1.069
+      fold ct-19b-M5       2 points (n    790..   825): relative median 1.037
+      fold ct-19u-M1       5 points (n    332..   412): relative median 1.003
+      fold ct-19u-M3       2 points (n    490..   512): relative median 1.030
+      fold ct-20b-M3       1 points (n    535..   535): relative median 1.022

@@ -1,0 +1,62 @@
+{
+ "name": "mul-v4-w1-port-1023ac",
+ "operations": [
+  "mul",
+  "sqr"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-port/build/native/bench/perf_mul_v4",
+ "impls": {
+  "v4.service": {
+   "lib": "libsbn",
+   "ver": "v4-1023ac",
+   "code": "39c7ef72f9373df0",
+   "desc": "libsbn v4 2026-10-23 (branch ntt48-port ec69ba5d): v4-1023z + Bailey tile prefetch, 4-chain Flat emit, NTT48 rule re-measured with the forced candidates on huge pages and no fold margin",
+   "min": 74632,
+   "max": 8388608,
+   "arena": false,
+   "model": [
+    [
+     131072,
+     0.012
+    ],
+    [
+     1048576,
+     0.12
+    ],
+    [
+     8388608,
+     1.2
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1",
+   "impls": [
+    "v4.service"
+   ]
+  }
+ ],
+ "driver_cpus_env": true,
+ "grid": {
+  "min": 74632,
+  "max": 8388608,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261017,
+ "budget_s": 600,
+ "method_key": "mul-v4-service-port-ac",
+ "method_budget_s": 600,
+ "tags": [
+  "ntt48-port",
+  "ntt48-audit"
+ ],
+ "layouts": 8,
+ "oracle": "residue"
+}

@@ -1,0 +1,13 @@
+clock pin 4.55 GHz on cpus 3,19
+fwd    N  16384  kcyc    50.3  instr   184.7  L1<-L2   17.8  L1<-L3    0.0  dram   0.0  ldwait  3.9%  stq  0.4%  fpsch 43.4%
+pfwd   N  16384  kcyc    47.9  instr   191.9  L1<-L2   12.2  L1<-L3    0.0  dram   0.0  ldwait  4.6%  stq  0.6%  fpsch 37.7%
+in8    N  16384  kcyc    24.4  instr    81.8  L1<-L2   13.7  L1<-L3    0.0  dram   0.0  ldwait  3.9%  stq  0.6%  fpsch 46.8%
+fpad   N  16384  kcyc    20.7  instr    84.9  L1<-L2    8.3  L1<-L3    0.0  dram   0.0  ldwait  4.2%  stq  0.6%  fpsch 35.7%
+rest   N  16384  kcyc    27.4  instr   103.4  L1<-L2    4.7  L1<-L3    0.0  dram   0.0  ldwait  4.9%  stq  0.5%  fpsch 42.8%
+prest  N  16384  kcyc    27.2  instr   107.0  L1<-L2    4.1  L1<-L3    0.0  dram   0.0  ldwait  5.9%  stq  0.6%  fpsch 40.4%
+fwd    N 131072  kcyc   546.8  instr  1772.8  L1<-L2  169.4  L1<-L3   14.9  dram   0.0  ldwait 11.2%  stq  1.2%  fpsch 45.1%
+pfwd   N 131072  kcyc   548.9  instr  1810.0  L1<-L2  122.8  L1<-L3   25.4  dram   0.0  ldwait 21.7%  stq  2.6%  fpsch 40.9%
+in8    N 131072  kcyc   275.5  instr   656.3  L1<-L2   87.1  L1<-L3   10.5  dram   0.0  ldwait 22.1%  stq  2.5%  fpsch 37.6%
+fpad   N 131072  kcyc   210.8  instr   684.1  L1<-L2   37.0  L1<-L3   24.9  dram   0.0  ldwait 21.2%  stq  2.7%  fpsch 37.0%
+rest   N 131072  kcyc   331.2  instr  1116.4  L1<-L2   86.3  L1<-L3    2.4  dram   0.0  ldwait  8.6%  stq  1.5%  fpsch 44.7%
+prest  N 131072  kcyc   335.6  instr  1118.3  L1<-L2   81.5  L1<-L3    3.2  dram   0.0  ldwait  9.0%  stq  1.4%  fpsch 41.7%

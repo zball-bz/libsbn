@@ -1,0 +1,24 @@
+{
+ "mul-v4-service": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-w1-low-1022h",
+    "spent_s": 4.55,
+    "t": 1792671807.3224835
+   }
+  ],
+  "total_s": 120.0
+ },
+ "mul-yc": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-yc-w1-low-1022",
+    "spent_s": 3.47,
+    "t": 1792671812.2875142
+   }
+  ],
+  "total_s": 120.0
+ }
+}

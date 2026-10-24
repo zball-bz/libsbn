@@ -1,0 +1,255 @@
+{
+ "name": "mul-v4-ntt48-np-fill-1022h2",
+ "operations": [
+  "mul"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_mul_v4",
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1"
+  }
+ ],
+ "grid": {
+  "min": 679917,
+  "max": 710020,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "gate": [
+  70,
+  58
+ ],
+ "seed": 20261017,
+ "budget_s": 120,
+ "method_key": "mul-v4-ntt48-np",
+ "method_budget_s": 1500,
+ "tags": [
+  "ntt48-1022",
+  "rule-candidates",
+  "ntt48-np"
+ ],
+ "note": "The 8 candidate points run cd066e95 left untimed (its p1 ended with exit 75): 710020 for Flat np4..10, 679917 for Flat np10.",
+ "impls": {
+  "v4.ntt48.np4.flat": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1022h2.np4.flat",
+   "code": "336c13150daf9cc1",
+   "desc": "diagnostic rule candidate: NTT48 forced to 4 primes, flat layout; fresh call = query + prepare + execute (library v4-1022h)",
+   "min": 710020,
+   "max": 710020,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0011
+    ],
+    [
+     131072,
+     0.0031
+    ],
+    [
+     524288,
+     0.014
+    ],
+    [
+     1048576,
+     0.03
+    ],
+    [
+     8388608,
+     0.33
+    ]
+   ]
+  },
+  "v4.ntt48.np5.flat": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1022h2.np5.flat",
+   "code": "336c13150daf9cc1",
+   "desc": "diagnostic rule candidate: NTT48 forced to 5 primes, flat layout; fresh call = query + prepare + execute (library v4-1022h)",
+   "min": 710020,
+   "max": 710020,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0011
+    ],
+    [
+     131072,
+     0.0031
+    ],
+    [
+     524288,
+     0.014
+    ],
+    [
+     1048576,
+     0.03
+    ],
+    [
+     8388608,
+     0.33
+    ]
+   ]
+  },
+  "v4.ntt48.np6.flat": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1022h2.np6.flat",
+   "code": "336c13150daf9cc1",
+   "desc": "diagnostic rule candidate: NTT48 forced to 6 primes, flat layout; fresh call = query + prepare + execute (library v4-1022h)",
+   "min": 710020,
+   "max": 710020,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0011
+    ],
+    [
+     131072,
+     0.0031
+    ],
+    [
+     524288,
+     0.014
+    ],
+    [
+     1048576,
+     0.03
+    ],
+    [
+     8388608,
+     0.33
+    ]
+   ]
+  },
+  "v4.ntt48.np7.flat": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1022h2.np7.flat",
+   "code": "336c13150daf9cc1",
+   "desc": "diagnostic rule candidate: NTT48 forced to 7 primes, flat layout; fresh call = query + prepare + execute (library v4-1022h)",
+   "min": 710020,
+   "max": 710020,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0011
+    ],
+    [
+     131072,
+     0.0031
+    ],
+    [
+     524288,
+     0.014
+    ],
+    [
+     1048576,
+     0.03
+    ],
+    [
+     8388608,
+     0.33
+    ]
+   ]
+  },
+  "v4.ntt48.np8.flat": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1022h2.np8.flat",
+   "code": "336c13150daf9cc1",
+   "desc": "diagnostic rule candidate: NTT48 forced to 8 primes, flat layout; fresh call = query + prepare + execute (library v4-1022h)",
+   "min": 710020,
+   "max": 710020,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0011
+    ],
+    [
+     131072,
+     0.0031
+    ],
+    [
+     524288,
+     0.014
+    ],
+    [
+     1048576,
+     0.03
+    ],
+    [
+     8388608,
+     0.33
+    ]
+   ]
+  },
+  "v4.ntt48.np9.flat": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1022h2.np9.flat",
+   "code": "336c13150daf9cc1",
+   "desc": "diagnostic rule candidate: NTT48 forced to 9 primes, flat layout; fresh call = query + prepare + execute (library v4-1022h)",
+   "min": 710020,
+   "max": 710020,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0011
+    ],
+    [
+     131072,
+     0.0031
+    ],
+    [
+     524288,
+     0.014
+    ],
+    [
+     1048576,
+     0.03
+    ],
+    [
+     8388608,
+     0.33
+    ]
+   ]
+  },
+  "v4.ntt48.np10.flat": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1022h2.np10.flat",
+   "code": "336c13150daf9cc1",
+   "desc": "diagnostic rule candidate: NTT48 forced to 10 primes, flat layout; fresh call = query + prepare + execute (library v4-1022h)",
+   "min": 679917,
+   "max": 710020,
+   "arena": false,
+   "model": [
+    [
+     46341,
+     0.0011
+    ],
+    [
+     131072,
+     0.0031
+    ],
+    [
+     524288,
+     0.014
+    ],
+    [
+     1048576,
+     0.03
+    ],
+    [
+     8388608,
+     0.33
+    ]
+   ]
+  }
+ }
+}

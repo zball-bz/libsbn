@@ -1,0 +1,1105 @@
+{
+  "schema": 1,
+  "kind": "mt_process",
+  "valid": true,
+  "reasons": [],
+  "command": [
+    "/home/dev/bigint/libsbn_v4-codex/build/tmp/m0_perf_mul_v4",
+    "--run",
+    "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu2-3-r1/requests.tsv",
+    "4"
+  ],
+  "cpus": [
+    2,
+    3
+  ],
+  "cpu_list": "2,3",
+  "idle_siblings": [
+    18,
+    19
+  ],
+  "all_siblings": [
+    2,
+    3,
+    18,
+    19
+  ],
+  "housekeeping": [
+    8
+  ],
+  "threads": 2,
+  "metric": "wall_ns",
+  "mode": "cpu_set",
+  "worker_cpus": [
+    2
+  ],
+  "measurement_role": "serial_driver_smoke",
+  "driver_env": {
+    "SBN_PERF_CPU": "2",
+    "SBN_PERF_CPUS": "2",
+    "BH_CPUS": "2",
+    "BH_THREADS": "1"
+  },
+  "telemetry_hz": 5,
+  "pin": {
+    "khz": 4550000,
+    "cpus": "2-3,18-19",
+    "fan_level": 2,
+    "mode": "amd-pstate passive, min = max",
+    "awake": {
+      "resume_latency_us": 100,
+      "cpus": "0-7,16-23"
+    }
+  },
+  "frequency_limits_before_pin": {
+    "2": {
+      "min_khz": 2000000,
+      "max_khz": 5187500
+    },
+    "3": {
+      "min_khz": 2000000,
+      "max_khz": 5187500
+    },
+    "18": {
+      "min_khz": 2000000,
+      "max_khz": 5187500
+    },
+    "19": {
+      "min_khz": 2000000,
+      "max_khz": 5187500
+    }
+  },
+  "cool_limit_c": 48.0,
+  "cool_timeout_s": 60,
+  "temperature_scope": "shared CPU Tctl, not per-core temperature",
+  "power_scope": "shared socket/package PPT, not per-core power",
+  "telemetry_raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu2-3-r1/process_01.tele",
+  "telemetry": {
+    "n": 3,
+    "hz": 5.0,
+    "s": 0.31,
+    "tctl_first": 39.0,
+    "tctl_last": 40.125,
+    "tctl_max": 40.125,
+    "tctl_mean": 39.25,
+    "ppt_mean": 13.39,
+    "ppt_p95": 13.085,
+    "ppt_max": 14.046,
+    "ghz_mean": 4.207,
+    "ghz_min": 3.146,
+    "ghz_cpu": {
+      "2": 3.865,
+      "3": 4.55
+    },
+    "ghz_busy": 4.279
+  },
+  "sibling_monitor": {
+    "strict_zero_busy_ticks": true,
+    "pre_seconds": 0.2,
+    "poll_seconds": 0.1,
+    "intervals": [
+      {
+        "cpus": [
+          18,
+          19
+        ],
+        "per_cpu": {
+          "18": {
+            "busy_ticks": 0,
+            "total_ticks": 10,
+            "idle": true
+          },
+          "19": {
+            "busy_ticks": 0,
+            "total_ticks": 11,
+            "idle": true
+          }
+        },
+        "all_idle": true
+      }
+    ],
+    "pre": {
+      "cpus": [
+        18,
+        19
+      ],
+      "per_cpu": {
+        "18": {
+          "busy_ticks": 0,
+          "total_ticks": 21,
+          "idle": true
+        },
+        "19": {
+          "busy_ticks": 0,
+          "total_ticks": 20,
+          "idle": true
+        }
+      },
+      "all_idle": true
+    },
+    "whole_process": {
+      "cpus": [
+        18,
+        19
+      ],
+      "per_cpu": {
+        "18": {
+          "busy_ticks": 0,
+          "total_ticks": 10,
+          "idle": true
+        },
+        "19": {
+          "busy_ticks": 0,
+          "total_ticks": 11,
+          "idle": true
+        }
+      },
+      "all_idle": true
+    }
+  },
+  "rc": 0,
+  "returncode": 0,
+  "time_start": 1792601560.9786878,
+  "session_max_seconds": 30.0,
+  "session_deadline_monotonic": 29066.078012022,
+  "perf_command": [
+    "perf",
+    "stat",
+    "-x,",
+    "-e",
+    "cycles,task-clock",
+    "-o",
+    "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu2-3-r1/process_01.perf",
+    "--",
+    "/home/dev/bigint/libsbn_v4-codex/build/tmp/m0_perf_mul_v4",
+    "--run",
+    "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu2-3-r1/requests.tsv",
+    "4"
+  ],
+  "qos_before": {
+    "0": 100,
+    "1": 100,
+    "2": 100,
+    "3": 100,
+    "4": 100,
+    "5": 100,
+    "6": 100,
+    "7": 100,
+    "16": 100,
+    "17": 100,
+    "18": 100,
+    "19": 100,
+    "20": 100,
+    "21": 100,
+    "22": 100,
+    "23": 100
+  },
+  "awake_settle_requested_s": 1.5,
+  "pin_apply_elapsed_s": 1.5099351550015854,
+  "topology_before": {
+    "cpus": [
+      2,
+      3
+    ],
+    "cpu_list": "2,3",
+    "online_cpus": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31
+    ],
+    "cores": [
+      {
+        "cpu": 2,
+        "package_id": 0,
+        "die_id": 0,
+        "core_id": 2,
+        "thread_siblings": [
+          2,
+          18
+        ],
+        "online_siblings": [
+          2,
+          18
+        ],
+        "l3_cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23
+        ]
+      },
+      {
+        "cpu": 3,
+        "package_id": 0,
+        "die_id": 0,
+        "core_id": 3,
+        "thread_siblings": [
+          3,
+          19
+        ],
+        "online_siblings": [
+          3,
+          19
+        ],
+        "l3_cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23
+        ]
+      }
+    ],
+    "idle_siblings": [
+      18,
+      19
+    ],
+    "all_siblings": [
+      2,
+      3,
+      18,
+      19
+    ],
+    "offline_siblings": [],
+    "l3_domains": [
+      {
+        "cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23
+        ],
+        "online_cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23
+        ],
+        "selected_cpus": [
+          2,
+          3
+        ],
+        "packages": [
+          0
+        ],
+        "dies": [
+          {
+            "package_id": 0,
+            "die_id": 0
+          }
+        ]
+      }
+    ],
+    "packages": [
+      0
+    ],
+    "dies": [
+      {
+        "package_id": 0,
+        "die_id": 0
+      }
+    ],
+    "cross_l3": false,
+    "signature": "f9d1508713f867a586a051447a7b8f179993c80542c7d182a2c138c5a13a7e14"
+  },
+  "frequency_limits_before": {
+    "2": {
+      "min_khz": 4550000,
+      "max_khz": 4550000
+    },
+    "3": {
+      "min_khz": 4550000,
+      "max_khz": 4550000
+    },
+    "18": {
+      "min_khz": 4550000,
+      "max_khz": 4550000
+    },
+    "19": {
+      "min_khz": 4550000,
+      "max_khz": 4550000
+    }
+  },
+  "power_conditions_before": {
+    "scope": "shared socket/package PPT, not per-core power",
+    "sensor": "amdgpu/PPT",
+    "input_path": "/sys/class/hwmon/hwmon5/power1_input",
+    "constraints": {},
+    "unavailable": [
+      "power1_cap",
+      "power1_cap_min",
+      "power1_cap_max",
+      "power1_max",
+      "power1_crit"
+    ],
+    "constraints_status": "unavailable"
+  },
+  "fans_before": {
+    "configured_path": "/sys/class/ec_su_axb35",
+    "requested_level": 2,
+    "readback": {
+      "fan1": {
+        "mode": "fixed",
+        "level": 2
+      },
+      "fan2": {
+        "mode": "fixed",
+        "level": 2
+      }
+    }
+  },
+  "cool_wait_s": 0.00014888499936205335,
+  "temperature_after_cool_c": 39.0,
+  "telemetry_files": [
+    "/sys/class/hwmon/hwmon3/temp1_input",
+    "/sys/class/hwmon/hwmon5/power1_input",
+    "/sys/devices/system/cpu/cpu2/cpufreq/cpuinfo_avg_freq",
+    "/sys/devices/system/cpu/cpu3/cpufreq/cpuinfo_avg_freq"
+  ],
+  "sample_before": [
+    29037609445937,
+    29039337769806,
+    39.0,
+    13.085,
+    4.439667,
+    4.55
+  ],
+  "topology_before_launch": {
+    "cpus": [
+      2,
+      3
+    ],
+    "cpu_list": "2,3",
+    "online_cpus": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31
+    ],
+    "cores": [
+      {
+        "cpu": 2,
+        "package_id": 0,
+        "die_id": 0,
+        "core_id": 2,
+        "thread_siblings": [
+          2,
+          18
+        ],
+        "online_siblings": [
+          2,
+          18
+        ],
+        "l3_cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23
+        ]
+      },
+      {
+        "cpu": 3,
+        "package_id": 0,
+        "die_id": 0,
+        "core_id": 3,
+        "thread_siblings": [
+          3,
+          19
+        ],
+        "online_siblings": [
+          3,
+          19
+        ],
+        "l3_cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23
+        ]
+      }
+    ],
+    "idle_siblings": [
+      18,
+      19
+    ],
+    "all_siblings": [
+      2,
+      3,
+      18,
+      19
+    ],
+    "offline_siblings": [],
+    "l3_domains": [
+      {
+        "cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23
+        ],
+        "online_cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23
+        ],
+        "selected_cpus": [
+          2,
+          3
+        ],
+        "packages": [
+          0
+        ],
+        "dies": [
+          {
+            "package_id": 0,
+            "die_id": 0
+          }
+        ]
+      }
+    ],
+    "packages": [
+      0
+    ],
+    "dies": [
+      {
+        "package_id": 0,
+        "die_id": 0
+      }
+    ],
+    "cross_l3": false,
+    "signature": "f9d1508713f867a586a051447a7b8f179993c80542c7d182a2c138c5a13a7e14"
+  },
+  "temperature_before_c": 38.625,
+  "frequency_limits_at_launch": {
+    "2": {
+      "min_khz": 4550000,
+      "max_khz": 4550000
+    },
+    "3": {
+      "min_khz": 4550000,
+      "max_khz": 4550000
+    },
+    "18": {
+      "min_khz": 4550000,
+      "max_khz": 4550000
+    },
+    "19": {
+      "min_khz": 4550000,
+      "max_khz": 4550000
+    }
+  },
+  "qos_at_launch": {
+    "0": 100,
+    "1": 100,
+    "2": 100,
+    "3": 100,
+    "4": 100,
+    "5": 100,
+    "6": 100,
+    "7": 100,
+    "16": 100,
+    "17": 100,
+    "18": 100,
+    "19": 100,
+    "20": 100,
+    "21": 100,
+    "22": 100,
+    "23": 100
+  },
+  "launched_command": [
+    "taskset",
+    "-c",
+    "2",
+    "perf",
+    "stat",
+    "-x,",
+    "-e",
+    "cycles,task-clock",
+    "-o",
+    "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu2-3-r1/process_01.perf",
+    "--",
+    "/home/dev/bigint/libsbn_v4-codex/build/tmp/m0_perf_mul_v4",
+    "--run",
+    "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu2-3-r1/requests.tsv",
+    "4"
+  ],
+  "pid": 113056,
+  "l3_neighbours": {
+    "cpus": [
+      0,
+      1,
+      4,
+      5,
+      6,
+      7,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23
+    ],
+    "per_cpu": {
+      "0": {
+        "busy_ticks": 0,
+        "total_ticks": 11,
+        "idle": true
+      },
+      "1": {
+        "busy_ticks": 0,
+        "total_ticks": 10,
+        "idle": true
+      },
+      "4": {
+        "busy_ticks": 0,
+        "total_ticks": 11,
+        "idle": true
+      },
+      "5": {
+        "busy_ticks": 1,
+        "total_ticks": 11,
+        "idle": false
+      },
+      "6": {
+        "busy_ticks": 0,
+        "total_ticks": 11,
+        "idle": true
+      },
+      "7": {
+        "busy_ticks": 0,
+        "total_ticks": 11,
+        "idle": true
+      },
+      "16": {
+        "busy_ticks": 0,
+        "total_ticks": 11,
+        "idle": true
+      },
+      "17": {
+        "busy_ticks": 0,
+        "total_ticks": 10,
+        "idle": true
+      },
+      "18": {
+        "busy_ticks": 0,
+        "total_ticks": 10,
+        "idle": true
+      },
+      "19": {
+        "busy_ticks": 0,
+        "total_ticks": 10,
+        "idle": true
+      },
+      "20": {
+        "busy_ticks": 0,
+        "total_ticks": 11,
+        "idle": true
+      },
+      "21": {
+        "busy_ticks": 0,
+        "total_ticks": 10,
+        "idle": true
+      },
+      "22": {
+        "busy_ticks": 0,
+        "total_ticks": 10,
+        "idle": true
+      },
+      "23": {
+        "busy_ticks": 0,
+        "total_ticks": 11,
+        "idle": true
+      }
+    },
+    "busy_cpus": [
+      5
+    ],
+    "housekeeping_overlap": [],
+    "all_idle": false,
+    "scope": "online L3 peers outside the selected CPU set; includes SMT siblings and housekeeping",
+    "policy": "record and flag; SMT siblings separately require zero busy ticks"
+  },
+  "hygiene_flags": [
+    "l3_neighbours_busy"
+  ],
+  "busy_frequency": {
+    "ghz": 4.486090191897655,
+    "cycles": 231437393.0,
+    "task_clock_ms": 51.59,
+    "counter_running_percent": {
+      "cycles": 100.0,
+      "task-clock": 100.0
+    },
+    "raw_path": "/home/dev/bigint/libsbn_v4-codex/bench/runs/2026-10-22_mt/codex/M0/cpu2-3-r1/process_01.perf",
+    "scope": "scheduled child process and inherited threads; includes scheduled runtime waits",
+    "excludes": "harness pre/post idle sampling",
+    "normalizes_wall_time": false
+  },
+  "sample_after": [
+    29037919372199,
+    29039647708903,
+    40.125,
+    14.046,
+    3.146069,
+    4.55
+  ],
+  "temperature_after_c": 40.125,
+  "frequency_limits_after": {
+    "2": {
+      "min_khz": 4550000,
+      "max_khz": 4550000
+    },
+    "3": {
+      "min_khz": 4550000,
+      "max_khz": 4550000
+    },
+    "18": {
+      "min_khz": 4550000,
+      "max_khz": 4550000
+    },
+    "19": {
+      "min_khz": 4550000,
+      "max_khz": 4550000
+    }
+  },
+  "qos_after": {
+    "0": 100,
+    "1": 100,
+    "2": 100,
+    "3": 100,
+    "4": 100,
+    "5": 100,
+    "6": 100,
+    "7": 100,
+    "16": 100,
+    "17": 100,
+    "18": 100,
+    "19": 100,
+    "20": 100,
+    "21": 100,
+    "22": 100,
+    "23": 100
+  },
+  "power_conditions_after": {
+    "scope": "shared socket/package PPT, not per-core power",
+    "sensor": "amdgpu/PPT",
+    "input_path": "/sys/class/hwmon/hwmon5/power1_input",
+    "constraints": {},
+    "unavailable": [
+      "power1_cap",
+      "power1_cap_min",
+      "power1_cap_max",
+      "power1_max",
+      "power1_crit"
+    ],
+    "constraints_status": "unavailable"
+  },
+  "fans_after": {
+    "configured_path": "/sys/class/ec_su_axb35",
+    "requested_level": 2,
+    "readback": {
+      "fan1": {
+        "mode": "fixed",
+        "level": 2
+      },
+      "fan2": {
+        "mode": "fixed",
+        "level": 2
+      }
+    }
+  },
+  "topology_after": {
+    "cpus": [
+      2,
+      3
+    ],
+    "cpu_list": "2,3",
+    "online_cpus": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31
+    ],
+    "cores": [
+      {
+        "cpu": 2,
+        "package_id": 0,
+        "die_id": 0,
+        "core_id": 2,
+        "thread_siblings": [
+          2,
+          18
+        ],
+        "online_siblings": [
+          2,
+          18
+        ],
+        "l3_cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23
+        ]
+      },
+      {
+        "cpu": 3,
+        "package_id": 0,
+        "die_id": 0,
+        "core_id": 3,
+        "thread_siblings": [
+          3,
+          19
+        ],
+        "online_siblings": [
+          3,
+          19
+        ],
+        "l3_cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23
+        ]
+      }
+    ],
+    "idle_siblings": [
+      18,
+      19
+    ],
+    "all_siblings": [
+      2,
+      3,
+      18,
+      19
+    ],
+    "offline_siblings": [],
+    "l3_domains": [
+      {
+        "cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23
+        ],
+        "online_cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23
+        ],
+        "selected_cpus": [
+          2,
+          3
+        ],
+        "packages": [
+          0
+        ],
+        "dies": [
+          {
+            "package_id": 0,
+            "die_id": 0
+          }
+        ]
+      }
+    ],
+    "packages": [
+      0
+    ],
+    "dies": [
+      {
+        "package_id": 0,
+        "die_id": 0
+      }
+    ],
+    "cross_l3": false,
+    "signature": "f9d1508713f867a586a051447a7b8f179993c80542c7d182a2c138c5a13a7e14"
+  },
+  "time_end": 1792601561.3057897,
+  "monotonic_start_ns": 29037814242642,
+  "monotonic_end_ns": 29037918927653,
+  "wall_s": 0.104685011,
+  "timing_batch_used_s": 0.104685011,
+  "timing_batch_limit_s": 4.0,
+  "signal": null,
+  "output_validation": {
+    "cases": 6,
+    "queries": 6,
+    "samples": 18,
+    "results": 18,
+    "output_checks": 18,
+    "sha256": "79ffd215cdd80dac8d0623c145742b459a0b03ade0f75466f13b583384b3679a"
+  },
+  "session_cleanup": {
+    "pin_restore": "returned",
+    "frequency_limits_after_restore": {
+      "2": {
+        "min_khz": 2000000,
+        "max_khz": 5187500
+      },
+      "3": {
+        "min_khz": 2000000,
+        "max_khz": 5187500
+      },
+      "18": {
+        "min_khz": 2000000,
+        "max_khz": 5187500
+      },
+      "19": {
+        "min_khz": 2000000,
+        "max_khz": 5187500
+      }
+    },
+    "qos_after_restore": {
+      "0": 0,
+      "1": 0,
+      "2": 0,
+      "3": 0,
+      "4": 0,
+      "5": 0,
+      "6": 0,
+      "7": 0,
+      "16": 0,
+      "17": 0,
+      "18": 0,
+      "19": 0,
+      "20": 0,
+      "21": 0,
+      "22": 0,
+      "23": 0
+    },
+    "affinity_restored": true,
+    "errors": [],
+    "elapsed_s": 2.184963063999021
+  }
+}

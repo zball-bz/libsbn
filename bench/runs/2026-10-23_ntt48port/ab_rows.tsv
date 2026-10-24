@@ -1,0 +1,16 @@
+3d7311fad6a1dca76fed3409 mul 3000000 3000000 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.ntt48.np6.bailey:0,1,2 residue
+3ba0826f001a5a837f6f8d33 mul 6500000 6500000 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.ntt48.np6.bailey:0,1,2 residue
+3304827f832490703877680e mul 3000000 3000000 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.ntt48.np8.bailey:0,1,2 residue
+b8d40567d700827f202f1c4a mul 6500000 6500000 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.ntt48.np8.bailey:0,1,2 residue
+22732f4a023db9285d555357 mul 3000000 3000000 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.ntt48.np9.bailey:0,1,2 residue
+bfc9ead330626d30d39fc45c mul 6500000 6500000 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.ntt48.np9.bailey:0,1,2 residue
+9f9df9b6a7fe85ddfde58113 mul 3000000 3000000 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.ntt48.np10.bailey:0,1,2 residue
+2a0c064975d9b0213fc2e2ce mul 6500000 6500000 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.ntt48.np10.bailey:0,1,2 residue
+c96a971d266cbee08f04494a mul 5680159 5680159 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue
+90a8322470e783529c3da092 mul 6194258 6194258 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue
+838221fd882430404687bab2 mul 6754886 6754886 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue
+dfac17a72b1d8928318b048c mul 8032959 8032959 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue
+39be77ddd56c98ad20e91a7b sqr 5680159 5680159 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue
+5e08b68822d770cbac7f9d2f sqr 6194258 6194258 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue
+86a5c019b9f9b1663ce355d0 sqr 6754886 6754886 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue
+b822831c186c6e529960c0d4 sqr 8032959 8032959 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1 0 v4.service:0,1,2 residue

@@ -105,10 +105,11 @@ static inline qcv ct_cross_root(const CtTables &t,unsigned b,unsigned j){
 }
 template<unsigned M>static inline void ct_forward(double *data,const uint64_t *a,size_t count,const CtTables &t){
     const unsigned n=t.shape.branch;const auto *pl=t.core;
+    alignas(64) uint64_t tail[16];q_tail_init(tail,a,int64_t(count));
     for(unsigned j=0;j<n;j+=16){
         qcv x0[M],x1[M],y[M];
         for(unsigned s=0;s<M;++s){const size_t first=(size_t(s)*n+j)/2;
-            const auto raw=first<count?q_raw8(a+first,int64_t(count-first)):sb_zero();q_dec2(x0+s,x1+s,raw,pq16_dec_idx());}
+            const auto raw=first<count?q_raw8(a+first,int64_t(count-first),tail):sb_zero();q_dec2(x0+s,x1+s,raw,pq16_dec_idx());}
         for(unsigned u=0;u<2;++u){q_pfa_bfly(u?x1:x0,y,M,1);
             for(unsigned b=0;b<M;++b){if(b)y[b]=q_mul(y[b],ct_cross_root(t,b,j+8*u));q_st(data+2*size_t(b)*n+2*j+16*u,y[b]);}}
     }
@@ -119,7 +120,8 @@ template<unsigned M>static inline void ct_pointwise(double *A,double *B,const Ct
     pq16_pointwise_ileaves(A,B,n,1./N,leaf,pl);const auto sc=sb_set1_d(1./N),qsc=sb_set1_d(.25/N);
     for(unsigned b=1;b<=M/2;++b){auto *L=A+2*size_t(b)*n,*R=A+2*size_t(M-b)*n,*x=B+2*size_t(b)*n,*y=B+2*size_t(M-b)*n;
         for(unsigned gl=0;gl<n/64;++gl){unsigned gr=n/64-1-gl;
-            q_pw_groups_cross(L,R,x,y,gl,gr,pl,t.phase_re[b],t.phase_im[b],sc,qsc);
+            if(A==B)q_pw_groups_cross<true>(L,R,x,y,gl,gr,pl,t.phase_re[b],t.phase_im[b],sc,qsc);
+            else q_pw_groups_cross<false>(L,R,x,y,gl,gr,pl,t.phase_re[b],t.phase_im[b],sc,qsc);
             if(leaf!=128){q_ileaf_group(L,gl,leaf,pl);q_ileaf_group(R,gr,leaf,pl);}
             else if(gl&1){pq16_ileaf128_run(L+128*size_t(gl-1),128,pl);pq16_ileaf128_run(R+128*size_t(gr),128,pl);}}
     }

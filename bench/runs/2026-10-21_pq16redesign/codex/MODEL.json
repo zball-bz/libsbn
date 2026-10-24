@@ -1,0 +1,4194 @@
+{
+  "scope": "Static source-derived request model; no CPU/cache timings measured.",
+  "exclusions": [
+    "root operands",
+    "codec staging",
+    "boundary/head repeats",
+    "compiler spills",
+    "cache RFO/writeback",
+    "fold correction"
+  ],
+  "representatives": [
+    {
+      "N_complex": 1024,
+      "M": 1,
+      "branch": 1024,
+      "recipe": "pow2",
+      "forward_middle": [
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 16384,
+      "K_mul": 9,
+      "K_square": 6,
+      "main_array_read_bytes_excluding_input": 147456,
+      "main_array_write_bytes_excluding_output": 147456
+    },
+    {
+      "N_complex": 4096,
+      "M": 1,
+      "branch": 4096,
+      "recipe": "pow2",
+      "forward_middle": [
+        [
+          8,
+          1024
+        ]
+      ],
+      "forward_leaf": 128,
+      "inverse_middle_execution": [
+        [
+          8,
+          1024
+        ]
+      ],
+      "inverse_leaf": 128,
+      "V_bytes": 65536,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 786432,
+      "main_array_write_bytes_excluding_output": 786432
+    },
+    {
+      "N_complex": 8192,
+      "M": 1,
+      "branch": 8192,
+      "recipe": "pow2",
+      "forward_middle": [
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          8,
+          2048
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 131072,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 1572864,
+      "main_array_write_bytes_excluding_output": 1572864
+    },
+    {
+      "N_complex": 16384,
+      "M": 1,
+      "branch": 16384,
+      "recipe": "pow2",
+      "forward_middle": [
+        [
+          8,
+          4096
+        ],
+        [
+          8,
+          512
+        ]
+      ],
+      "forward_leaf": 64,
+      "inverse_middle_execution": [
+        [
+          8,
+          512
+        ],
+        [
+          8,
+          4096
+        ]
+      ],
+      "inverse_leaf": 64,
+      "V_bytes": 262144,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 3145728,
+      "main_array_write_bytes_excluding_output": 3145728
+    },
+    {
+      "N_complex": 32768,
+      "M": 1,
+      "branch": 32768,
+      "recipe": "pow2",
+      "forward_middle": [
+        [
+          8,
+          8192
+        ],
+        [
+          8,
+          1024
+        ]
+      ],
+      "forward_leaf": 128,
+      "inverse_middle_execution": [
+        [
+          8,
+          1024
+        ],
+        [
+          8,
+          8192
+        ]
+      ],
+      "inverse_leaf": 128,
+      "V_bytes": 524288,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 7864320,
+      "main_array_write_bytes_excluding_output": 7864320
+    },
+    {
+      "N_complex": 65536,
+      "M": 1,
+      "branch": 65536,
+      "recipe": "pow2",
+      "forward_middle": [
+        [
+          8,
+          16384
+        ],
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          16384
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 1048576,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 15728640,
+      "main_array_write_bytes_excluding_output": 15728640
+    },
+    {
+      "N_complex": 131072,
+      "M": 1,
+      "branch": 131072,
+      "recipe": "pow2",
+      "forward_middle": [
+        [
+          8,
+          32768
+        ],
+        [
+          8,
+          4096
+        ],
+        [
+          8,
+          512
+        ]
+      ],
+      "forward_leaf": 64,
+      "inverse_middle_execution": [
+        [
+          8,
+          512
+        ],
+        [
+          8,
+          4096
+        ],
+        [
+          8,
+          32768
+        ]
+      ],
+      "inverse_leaf": 64,
+      "V_bytes": 2097152,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 31457280,
+      "main_array_write_bytes_excluding_output": 31457280
+    },
+    {
+      "N_complex": 768,
+      "M": 3,
+      "branch": 256,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          256
+        ]
+      ],
+      "forward_leaf": 64,
+      "inverse_middle_execution": [
+        [
+          4,
+          256
+        ]
+      ],
+      "inverse_leaf": 64,
+      "V_bytes": 12288,
+      "K_mul": 9,
+      "K_square": 6,
+      "main_array_read_bytes_excluding_input": 110592,
+      "main_array_write_bytes_excluding_output": 110592
+    },
+    {
+      "N_complex": 12288,
+      "M": 3,
+      "branch": 4096,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          4096
+        ],
+        [
+          4,
+          512
+        ],
+        [
+          4,
+          128
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          4,
+          128
+        ],
+        [
+          4,
+          512
+        ],
+        [
+          8,
+          4096
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 196608,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 2949120,
+      "main_array_write_bytes_excluding_output": 2949120
+    },
+    {
+      "N_complex": 12288,
+      "M": 3,
+      "branch": 4096,
+      "recipe": "pfa",
+      "forward_middle": [
+        [
+          4,
+          4096
+        ],
+        [
+          8,
+          1024
+        ]
+      ],
+      "forward_leaf": 128,
+      "inverse_middle_execution": [
+        [
+          4,
+          128
+        ],
+        [
+          4,
+          512
+        ],
+        [
+          8,
+          4096
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 196608,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 2949120,
+      "main_array_write_bytes_excluding_output": 2949120
+    },
+    {
+      "N_complex": 229376,
+      "M": 7,
+      "branch": 32768,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          32768
+        ],
+        [
+          8,
+          8192
+        ],
+        [
+          8,
+          1024
+        ]
+      ],
+      "forward_leaf": 128,
+      "inverse_middle_execution": [
+        [
+          8,
+          1024
+        ],
+        [
+          8,
+          8192
+        ],
+        [
+          4,
+          32768
+        ]
+      ],
+      "inverse_leaf": 128,
+      "V_bytes": 3670016,
+      "K_mul": 18,
+      "K_square": 12,
+      "main_array_read_bytes_excluding_input": 66060288,
+      "main_array_write_bytes_excluding_output": 66060288
+    }
+  ],
+  "route_schedules": [
+    {
+      "lo": 452,
+      "hi": 456,
+      "fold": false,
+      "tuple": "ct-19u-M3",
+      "N_complex": 768,
+      "M": 3,
+      "branch": 256,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          256
+        ]
+      ],
+      "forward_leaf": 64,
+      "inverse_middle_execution": [
+        [
+          4,
+          256
+        ]
+      ],
+      "inverse_leaf": 64,
+      "V_bytes": 12288,
+      "K_mul": 9,
+      "K_square": 6,
+      "main_array_read_bytes_excluding_input": 110592,
+      "main_array_write_bytes_excluding_output": 110592
+    },
+    {
+      "lo": 457,
+      "hi": 469,
+      "fold": true,
+      "tuple": "ct-19u-M3",
+      "N_complex": 768,
+      "M": 3,
+      "branch": 256,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          256
+        ]
+      ],
+      "forward_leaf": 64,
+      "inverse_middle_execution": [
+        [
+          4,
+          256
+        ]
+      ],
+      "inverse_leaf": 64,
+      "V_bytes": 12288,
+      "K_mul": 9,
+      "K_square": 6,
+      "main_array_read_bytes_excluding_input": 110592,
+      "main_array_write_bytes_excluding_output": 110592
+    },
+    {
+      "lo": 470,
+      "hi": 479,
+      "fold": false,
+      "tuple": "ct-20b-M3",
+      "N_complex": 768,
+      "M": 3,
+      "branch": 256,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          256
+        ]
+      ],
+      "forward_leaf": 64,
+      "inverse_middle_execution": [
+        [
+          4,
+          256
+        ]
+      ],
+      "inverse_leaf": 64,
+      "V_bytes": 12288,
+      "K_mul": 9,
+      "K_square": 6,
+      "main_array_read_bytes_excluding_input": 110592,
+      "main_array_write_bytes_excluding_output": 110592
+    },
+    {
+      "lo": 480,
+      "hi": 553,
+      "fold": true,
+      "tuple": "ct-19u-M3",
+      "N_complex": 768,
+      "M": 3,
+      "branch": 256,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          256
+        ]
+      ],
+      "forward_leaf": 64,
+      "inverse_middle_execution": [
+        [
+          4,
+          256
+        ]
+      ],
+      "inverse_leaf": 64,
+      "V_bytes": 12288,
+      "K_mul": 9,
+      "K_square": 6,
+      "main_array_read_bytes_excluding_input": 110592,
+      "main_array_write_bytes_excluding_output": 110592
+    },
+    {
+      "lo": 554,
+      "hi": 576,
+      "fold": true,
+      "tuple": "pfa-16u-M1",
+      "N_complex": 1024,
+      "M": 1,
+      "branch": 1024,
+      "recipe": "pfa",
+      "forward_middle": [
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 16384,
+      "K_mul": 9,
+      "K_square": 6,
+      "main_array_read_bytes_excluding_input": 147456,
+      "main_array_write_bytes_excluding_output": 147456
+    },
+    {
+      "lo": 577,
+      "hi": 608,
+      "fold": false,
+      "tuple": "ct-19u-M1",
+      "N_complex": 1024,
+      "M": 1,
+      "branch": 1024,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 16384,
+      "K_mul": 9,
+      "K_square": 6,
+      "main_array_read_bytes_excluding_input": 147456,
+      "main_array_write_bytes_excluding_output": 147456
+    },
+    {
+      "lo": 609,
+      "hi": 744,
+      "fold": true,
+      "tuple": "ct-19u-M1",
+      "N_complex": 1024,
+      "M": 1,
+      "branch": 1024,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 16384,
+      "K_mul": 9,
+      "K_square": 6,
+      "main_array_read_bytes_excluding_input": 147456,
+      "main_array_write_bytes_excluding_output": 147456
+    },
+    {
+      "lo": 745,
+      "hi": 795,
+      "fold": true,
+      "tuple": "ct-20b-M1",
+      "N_complex": 1024,
+      "M": 1,
+      "branch": 1024,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 16384,
+      "K_mul": 9,
+      "K_square": 6,
+      "main_array_read_bytes_excluding_input": 147456,
+      "main_array_write_bytes_excluding_output": 147456
+    },
+    {
+      "lo": 796,
+      "hi": 799,
+      "fold": false,
+      "tuple": "ct-20b-M5",
+      "N_complex": 1280,
+      "M": 5,
+      "branch": 256,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          256
+        ]
+      ],
+      "forward_leaf": 64,
+      "inverse_middle_execution": [
+        [
+          4,
+          256
+        ]
+      ],
+      "inverse_leaf": 64,
+      "V_bytes": 20480,
+      "K_mul": 9,
+      "K_square": 6,
+      "main_array_read_bytes_excluding_input": 184320,
+      "main_array_write_bytes_excluding_output": 184320
+    },
+    {
+      "lo": 800,
+      "hi": 821,
+      "fold": true,
+      "tuple": "ct-20b-M1",
+      "N_complex": 1024,
+      "M": 1,
+      "branch": 1024,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 16384,
+      "K_mul": 9,
+      "K_square": 6,
+      "main_array_read_bytes_excluding_input": 147456,
+      "main_array_write_bytes_excluding_output": 147456
+    },
+    {
+      "lo": 822,
+      "hi": 855,
+      "fold": true,
+      "tuple": "ct-19u-M5",
+      "N_complex": 1280,
+      "M": 5,
+      "branch": 256,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          256
+        ]
+      ],
+      "forward_leaf": 64,
+      "inverse_middle_execution": [
+        [
+          4,
+          256
+        ]
+      ],
+      "inverse_leaf": 64,
+      "V_bytes": 20480,
+      "K_mul": 9,
+      "K_square": 6,
+      "main_array_read_bytes_excluding_input": 184320,
+      "main_array_write_bytes_excluding_output": 184320
+    },
+    {
+      "lo": 856,
+      "hi": 864,
+      "fold": false,
+      "tuple": "ct-18u-M3",
+      "N_complex": 1536,
+      "M": 3,
+      "branch": 512,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          512
+        ]
+      ],
+      "forward_leaf": 128,
+      "inverse_middle_execution": [
+        [
+          4,
+          512
+        ]
+      ],
+      "inverse_leaf": 128,
+      "V_bytes": 24576,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 294912,
+      "main_array_write_bytes_excluding_output": 294912
+    },
+    {
+      "lo": 865,
+      "hi": 912,
+      "fold": false,
+      "tuple": "ct-19u-M3",
+      "N_complex": 1536,
+      "M": 3,
+      "branch": 512,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          512
+        ]
+      ],
+      "forward_leaf": 128,
+      "inverse_middle_execution": [
+        [
+          4,
+          512
+        ]
+      ],
+      "inverse_leaf": 128,
+      "V_bytes": 24576,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 294912,
+      "main_array_write_bytes_excluding_output": 294912
+    },
+    {
+      "lo": 913,
+      "hi": 959,
+      "fold": false,
+      "tuple": "ct-20b-M3",
+      "N_complex": 1536,
+      "M": 3,
+      "branch": 512,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          512
+        ]
+      ],
+      "forward_leaf": 128,
+      "inverse_middle_execution": [
+        [
+          4,
+          512
+        ]
+      ],
+      "inverse_leaf": 128,
+      "V_bytes": 24576,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 294912,
+      "main_array_write_bytes_excluding_output": 294912
+    },
+    {
+      "lo": 960,
+      "hi": 1054,
+      "fold": true,
+      "tuple": "ct-19u-M3",
+      "N_complex": 1536,
+      "M": 3,
+      "branch": 512,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          512
+        ]
+      ],
+      "forward_leaf": 128,
+      "inverse_middle_execution": [
+        [
+          4,
+          512
+        ]
+      ],
+      "inverse_leaf": 128,
+      "V_bytes": 24576,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 294912,
+      "main_array_write_bytes_excluding_output": 294912
+    },
+    {
+      "lo": 1055,
+      "hi": 1152,
+      "fold": false,
+      "tuple": "ct-18u-M1",
+      "N_complex": 2048,
+      "M": 1,
+      "branch": 2048,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          512
+        ]
+      ],
+      "forward_leaf": 64,
+      "inverse_middle_execution": [
+        [
+          8,
+          512
+        ]
+      ],
+      "inverse_leaf": 64,
+      "V_bytes": 32768,
+      "K_mul": 9,
+      "K_square": 6,
+      "main_array_read_bytes_excluding_input": 294912,
+      "main_array_write_bytes_excluding_output": 294912
+    },
+    {
+      "lo": 1153,
+      "hi": 1215,
+      "fold": false,
+      "tuple": "ct-19b-M1",
+      "N_complex": 2048,
+      "M": 1,
+      "branch": 2048,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          512
+        ]
+      ],
+      "forward_leaf": 64,
+      "inverse_middle_execution": [
+        [
+          8,
+          512
+        ]
+      ],
+      "inverse_leaf": 64,
+      "V_bytes": 32768,
+      "K_mul": 9,
+      "K_square": 6,
+      "main_array_read_bytes_excluding_input": 294912,
+      "main_array_write_bytes_excluding_output": 294912
+    },
+    {
+      "lo": 1216,
+      "hi": 1473,
+      "fold": true,
+      "tuple": "ct-19b-M1",
+      "N_complex": 2048,
+      "M": 1,
+      "branch": 2048,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          512
+        ]
+      ],
+      "forward_leaf": 64,
+      "inverse_middle_execution": [
+        [
+          8,
+          512
+        ]
+      ],
+      "inverse_leaf": 64,
+      "V_bytes": 32768,
+      "K_mul": 9,
+      "K_square": 6,
+      "main_array_read_bytes_excluding_input": 294912,
+      "main_array_write_bytes_excluding_output": 294912
+    },
+    {
+      "lo": 1474,
+      "hi": 1519,
+      "fold": false,
+      "tuple": "ct-19b-M5",
+      "N_complex": 2560,
+      "M": 5,
+      "branch": 512,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          512
+        ]
+      ],
+      "forward_leaf": 128,
+      "inverse_middle_execution": [
+        [
+          4,
+          512
+        ]
+      ],
+      "inverse_leaf": 128,
+      "V_bytes": 40960,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 491520,
+      "main_array_write_bytes_excluding_output": 491520
+    },
+    {
+      "lo": 1520,
+      "hi": 1578,
+      "fold": true,
+      "tuple": "ct-18u-M5",
+      "N_complex": 2560,
+      "M": 5,
+      "branch": 512,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          512
+        ]
+      ],
+      "forward_leaf": 128,
+      "inverse_middle_execution": [
+        [
+          4,
+          512
+        ]
+      ],
+      "inverse_leaf": 128,
+      "V_bytes": 40960,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 491520,
+      "main_array_write_bytes_excluding_output": 491520
+    },
+    {
+      "lo": 1579,
+      "hi": 1674,
+      "fold": true,
+      "tuple": "ct-16u-M3",
+      "N_complex": 3072,
+      "M": 3,
+      "branch": 1024,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          1024
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          4,
+          1024
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 49152,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 589824,
+      "main_array_write_bytes_excluding_output": 589824
+    },
+    {
+      "lo": 1675,
+      "hi": 1728,
+      "fold": false,
+      "tuple": "ct-18u-M3",
+      "N_complex": 3072,
+      "M": 3,
+      "branch": 1024,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          1024
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          4,
+          1024
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 49152,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 589824,
+      "main_array_write_bytes_excluding_output": 589824
+    },
+    {
+      "lo": 1729,
+      "hi": 1813,
+      "fold": true,
+      "tuple": "ct-18u-M3",
+      "N_complex": 3072,
+      "M": 3,
+      "branch": 1024,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          1024
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          4,
+          1024
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 49152,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 589824,
+      "main_array_write_bytes_excluding_output": 589824
+    },
+    {
+      "lo": 1814,
+      "hi": 1823,
+      "fold": false,
+      "tuple": "ct-19b-M3",
+      "N_complex": 3072,
+      "M": 3,
+      "branch": 1024,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          1024
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          4,
+          1024
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 49152,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 589824,
+      "main_array_write_bytes_excluding_output": 589824
+    },
+    {
+      "lo": 1824,
+      "hi": 2045,
+      "fold": true,
+      "tuple": "ct-19b-M3",
+      "N_complex": 3072,
+      "M": 3,
+      "branch": 1024,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          1024
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          4,
+          1024
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 49152,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 589824,
+      "main_array_write_bytes_excluding_output": 589824
+    },
+    {
+      "lo": 2046,
+      "hi": 2048,
+      "fold": false,
+      "tuple": "pfa-16u-M1",
+      "N_complex": 4096,
+      "M": 1,
+      "branch": 4096,
+      "recipe": "pfa",
+      "forward_middle": [
+        [
+          8,
+          1024
+        ]
+      ],
+      "forward_leaf": 128,
+      "inverse_middle_execution": [
+        [
+          8,
+          1024
+        ]
+      ],
+      "inverse_leaf": 128,
+      "V_bytes": 65536,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 786432,
+      "main_array_write_bytes_excluding_output": 786432
+    },
+    {
+      "lo": 2049,
+      "hi": 2146,
+      "fold": true,
+      "tuple": "pfa-16u-M1",
+      "N_complex": 4096,
+      "M": 1,
+      "branch": 4096,
+      "recipe": "pfa",
+      "forward_middle": [
+        [
+          8,
+          1024
+        ]
+      ],
+      "forward_leaf": 128,
+      "inverse_middle_execution": [
+        [
+          8,
+          1024
+        ]
+      ],
+      "inverse_leaf": 128,
+      "V_bytes": 65536,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 786432,
+      "main_array_write_bytes_excluding_output": 786432
+    },
+    {
+      "lo": 2147,
+      "hi": 2176,
+      "fold": false,
+      "tuple": "ct-17u-M1",
+      "N_complex": 4096,
+      "M": 1,
+      "branch": 4096,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          1024
+        ]
+      ],
+      "forward_leaf": 128,
+      "inverse_middle_execution": [
+        [
+          8,
+          1024
+        ]
+      ],
+      "inverse_leaf": 128,
+      "V_bytes": 65536,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 786432,
+      "main_array_write_bytes_excluding_output": 786432
+    },
+    {
+      "lo": 2177,
+      "hi": 2304,
+      "fold": false,
+      "tuple": "ct-18u-M1",
+      "N_complex": 4096,
+      "M": 1,
+      "branch": 4096,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          1024
+        ]
+      ],
+      "forward_leaf": 128,
+      "inverse_middle_execution": [
+        [
+          8,
+          1024
+        ]
+      ],
+      "inverse_leaf": 128,
+      "V_bytes": 65536,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 786432,
+      "main_array_write_bytes_excluding_output": 786432
+    },
+    {
+      "lo": 2305,
+      "hi": 2398,
+      "fold": true,
+      "tuple": "ct-18u-M1",
+      "N_complex": 4096,
+      "M": 1,
+      "branch": 4096,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          1024
+        ]
+      ],
+      "forward_leaf": 128,
+      "inverse_middle_execution": [
+        [
+          8,
+          1024
+        ]
+      ],
+      "inverse_leaf": 128,
+      "V_bytes": 65536,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 786432,
+      "main_array_write_bytes_excluding_output": 786432
+    },
+    {
+      "lo": 2399,
+      "hi": 2431,
+      "fold": false,
+      "tuple": "ct-19b-M1",
+      "N_complex": 4096,
+      "M": 1,
+      "branch": 4096,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          1024
+        ]
+      ],
+      "forward_leaf": 128,
+      "inverse_middle_execution": [
+        [
+          8,
+          1024
+        ]
+      ],
+      "inverse_leaf": 128,
+      "V_bytes": 65536,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 786432,
+      "main_array_write_bytes_excluding_output": 786432
+    },
+    {
+      "lo": 2432,
+      "hi": 2759,
+      "fold": true,
+      "tuple": "ct-19b-M1",
+      "N_complex": 4096,
+      "M": 1,
+      "branch": 4096,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          1024
+        ]
+      ],
+      "forward_leaf": 128,
+      "inverse_middle_execution": [
+        [
+          8,
+          1024
+        ]
+      ],
+      "inverse_leaf": 128,
+      "V_bytes": 65536,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 786432,
+      "main_array_write_bytes_excluding_output": 786432
+    },
+    {
+      "lo": 2760,
+      "hi": 2880,
+      "fold": false,
+      "tuple": "ct-18u-M5",
+      "N_complex": 5120,
+      "M": 5,
+      "branch": 1024,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          1024
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          4,
+          1024
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 81920,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 983040,
+      "main_array_write_bytes_excluding_output": 983040
+    },
+    {
+      "lo": 2881,
+      "hi": 3024,
+      "fold": true,
+      "tuple": "ct-18u-M5",
+      "N_complex": 5120,
+      "M": 5,
+      "branch": 1024,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          1024
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          4,
+          1024
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 81920,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 983040,
+      "main_array_write_bytes_excluding_output": 983040
+    },
+    {
+      "lo": 3025,
+      "hi": 3039,
+      "fold": false,
+      "tuple": "ct-19b-M5",
+      "N_complex": 5120,
+      "M": 5,
+      "branch": 1024,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          1024
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          4,
+          1024
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 81920,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 983040,
+      "main_array_write_bytes_excluding_output": 983040
+    },
+    {
+      "lo": 3040,
+      "hi": 3040,
+      "fold": true,
+      "tuple": "ct-19b-M5",
+      "N_complex": 5120,
+      "M": 5,
+      "branch": 1024,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          1024
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          4,
+          1024
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 81920,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 983040,
+      "main_array_write_bytes_excluding_output": 983040
+    },
+    {
+      "lo": 3041,
+      "hi": 3072,
+      "fold": false,
+      "tuple": "ct-16u-M3",
+      "N_complex": 6144,
+      "M": 3,
+      "branch": 2048,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          8,
+          2048
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 98304,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 1179648,
+      "main_array_write_bytes_excluding_output": 1179648
+    },
+    {
+      "lo": 3073,
+      "hi": 3283,
+      "fold": true,
+      "tuple": "ct-16u-M3",
+      "N_complex": 6144,
+      "M": 3,
+      "branch": 2048,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          8,
+          2048
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 98304,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 1179648,
+      "main_array_write_bytes_excluding_output": 1179648
+    },
+    {
+      "lo": 3284,
+      "hi": 3456,
+      "fold": false,
+      "tuple": "ct-18u-M3",
+      "N_complex": 6144,
+      "M": 3,
+      "branch": 2048,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          8,
+          2048
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 98304,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 1179648,
+      "main_array_write_bytes_excluding_output": 1179648
+    },
+    {
+      "lo": 3457,
+      "hi": 3647,
+      "fold": false,
+      "tuple": "ct-19b-M3",
+      "N_complex": 6144,
+      "M": 3,
+      "branch": 2048,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          8,
+          2048
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 98304,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 1179648,
+      "main_array_write_bytes_excluding_output": 1179648
+    },
+    {
+      "lo": 3648,
+      "hi": 3648,
+      "fold": true,
+      "tuple": "ct-19b-M3",
+      "N_complex": 6144,
+      "M": 3,
+      "branch": 2048,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          8,
+          2048
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 98304,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 1179648,
+      "main_array_write_bytes_excluding_output": 1179648
+    },
+    {
+      "lo": 3649,
+      "hi": 3890,
+      "fold": true,
+      "tuple": "ct-18u-M3",
+      "N_complex": 6144,
+      "M": 3,
+      "branch": 2048,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          8,
+          2048
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 98304,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 1179648,
+      "main_array_write_bytes_excluding_output": 1179648
+    },
+    {
+      "lo": 3891,
+      "hi": 4096,
+      "fold": false,
+      "tuple": "pfa-16u-M1",
+      "N_complex": 8192,
+      "M": 1,
+      "branch": 8192,
+      "recipe": "pfa",
+      "forward_middle": [
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          8,
+          2048
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 131072,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 1572864,
+      "main_array_write_bytes_excluding_output": 1572864
+    },
+    {
+      "lo": 4097,
+      "hi": 4240,
+      "fold": true,
+      "tuple": "pfa-16u-M1",
+      "N_complex": 8192,
+      "M": 1,
+      "branch": 8192,
+      "recipe": "pfa",
+      "forward_middle": [
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          8,
+          2048
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 131072,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 1572864,
+      "main_array_write_bytes_excluding_output": 1572864
+    },
+    {
+      "lo": 4241,
+      "hi": 4352,
+      "fold": false,
+      "tuple": "ct-17u-M1",
+      "N_complex": 8192,
+      "M": 1,
+      "branch": 8192,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          8,
+          2048
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 131072,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 1572864,
+      "main_array_write_bytes_excluding_output": 1572864
+    },
+    {
+      "lo": 4353,
+      "hi": 4503,
+      "fold": true,
+      "tuple": "ct-17u-M1",
+      "N_complex": 8192,
+      "M": 1,
+      "branch": 8192,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          8,
+          2048
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 131072,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 1572864,
+      "main_array_write_bytes_excluding_output": 1572864
+    },
+    {
+      "lo": 4504,
+      "hi": 4607,
+      "fold": false,
+      "tuple": "ct-18b-M1",
+      "N_complex": 8192,
+      "M": 1,
+      "branch": 8192,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          8,
+          2048
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 131072,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 1572864,
+      "main_array_write_bytes_excluding_output": 1572864
+    },
+    {
+      "lo": 4608,
+      "hi": 5090,
+      "fold": true,
+      "tuple": "ct-18b-M1",
+      "N_complex": 8192,
+      "M": 1,
+      "branch": 8192,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          8,
+          2048
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 131072,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 1572864,
+      "main_array_write_bytes_excluding_output": 1572864
+    },
+    {
+      "lo": 5091,
+      "hi": 5120,
+      "fold": false,
+      "tuple": "ct-16u-M5",
+      "N_complex": 10240,
+      "M": 5,
+      "branch": 2048,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          8,
+          2048
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 163840,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 1966080,
+      "main_array_write_bytes_excluding_output": 1966080
+    },
+    {
+      "lo": 5121,
+      "hi": 5440,
+      "fold": false,
+      "tuple": "ct-17u-M5",
+      "N_complex": 10240,
+      "M": 5,
+      "branch": 2048,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          8,
+          2048
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 163840,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 1966080,
+      "main_array_write_bytes_excluding_output": 1966080
+    },
+    {
+      "lo": 5441,
+      "hi": 5617,
+      "fold": true,
+      "tuple": "ct-17u-M5",
+      "N_complex": 10240,
+      "M": 5,
+      "branch": 2048,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          8,
+          2048
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 163840,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 1966080,
+      "main_array_write_bytes_excluding_output": 1966080
+    },
+    {
+      "lo": 5618,
+      "hi": 5759,
+      "fold": false,
+      "tuple": "ct-18b-M5",
+      "N_complex": 10240,
+      "M": 5,
+      "branch": 2048,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          8,
+          2048
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 163840,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 1966080,
+      "main_array_write_bytes_excluding_output": 1966080
+    },
+    {
+      "lo": 5760,
+      "hi": 5947,
+      "fold": true,
+      "tuple": "ct-18b-M5",
+      "N_complex": 10240,
+      "M": 5,
+      "branch": 2048,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          8,
+          2048
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 163840,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 1966080,
+      "main_array_write_bytes_excluding_output": 1966080
+    },
+    {
+      "lo": 5948,
+      "hi": 6144,
+      "fold": false,
+      "tuple": "ct-16u-M3",
+      "N_complex": 12288,
+      "M": 3,
+      "branch": 4096,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          4096
+        ],
+        [
+          4,
+          512
+        ],
+        [
+          4,
+          128
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          4,
+          128
+        ],
+        [
+          4,
+          512
+        ],
+        [
+          8,
+          4096
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 196608,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 2949120,
+      "main_array_write_bytes_excluding_output": 2949120
+    },
+    {
+      "lo": 6145,
+      "hi": 6354,
+      "fold": true,
+      "tuple": "ct-16u-M3",
+      "N_complex": 12288,
+      "M": 3,
+      "branch": 4096,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          4096
+        ],
+        [
+          4,
+          512
+        ],
+        [
+          4,
+          128
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          4,
+          128
+        ],
+        [
+          4,
+          512
+        ],
+        [
+          8,
+          4096
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 196608,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 2949120,
+      "main_array_write_bytes_excluding_output": 2949120
+    },
+    {
+      "lo": 6355,
+      "hi": 6528,
+      "fold": false,
+      "tuple": "ct-17u-M3",
+      "N_complex": 12288,
+      "M": 3,
+      "branch": 4096,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          4096
+        ],
+        [
+          4,
+          512
+        ],
+        [
+          4,
+          128
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          4,
+          128
+        ],
+        [
+          4,
+          512
+        ],
+        [
+          8,
+          4096
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 196608,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 2949120,
+      "main_array_write_bytes_excluding_output": 2949120
+    },
+    {
+      "lo": 6529,
+      "hi": 6911,
+      "fold": false,
+      "tuple": "ct-18b-M3",
+      "N_complex": 12288,
+      "M": 3,
+      "branch": 4096,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          4096
+        ],
+        [
+          4,
+          512
+        ],
+        [
+          4,
+          128
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          4,
+          128
+        ],
+        [
+          4,
+          512
+        ],
+        [
+          8,
+          4096
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 196608,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 2949120,
+      "main_array_write_bytes_excluding_output": 2949120
+    },
+    {
+      "lo": 6912,
+      "hi": 7606,
+      "fold": true,
+      "tuple": "ct-18b-M3",
+      "N_complex": 12288,
+      "M": 3,
+      "branch": 4096,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          4096
+        ],
+        [
+          4,
+          512
+        ],
+        [
+          4,
+          128
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          4,
+          128
+        ],
+        [
+          4,
+          512
+        ],
+        [
+          8,
+          4096
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 196608,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 2949120,
+      "main_array_write_bytes_excluding_output": 2949120
+    },
+    {
+      "lo": 7607,
+      "hi": 8192,
+      "fold": false,
+      "tuple": "pfa-16u-M1",
+      "N_complex": 16384,
+      "M": 1,
+      "branch": 16384,
+      "recipe": "pfa",
+      "forward_middle": [
+        [
+          8,
+          4096
+        ],
+        [
+          8,
+          512
+        ]
+      ],
+      "forward_leaf": 64,
+      "inverse_middle_execution": [
+        [
+          8,
+          512
+        ],
+        [
+          8,
+          4096
+        ]
+      ],
+      "inverse_leaf": 64,
+      "V_bytes": 262144,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 3145728,
+      "main_array_write_bytes_excluding_output": 3145728
+    },
+    {
+      "lo": 8193,
+      "hi": 8704,
+      "fold": false,
+      "tuple": "ct-17u-M1",
+      "N_complex": 16384,
+      "M": 1,
+      "branch": 16384,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          4096
+        ],
+        [
+          8,
+          512
+        ]
+      ],
+      "forward_leaf": 64,
+      "inverse_middle_execution": [
+        [
+          8,
+          512
+        ],
+        [
+          8,
+          4096
+        ]
+      ],
+      "inverse_leaf": 64,
+      "V_bytes": 262144,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 3145728,
+      "main_array_write_bytes_excluding_output": 3145728
+    },
+    {
+      "lo": 8705,
+      "hi": 9215,
+      "fold": false,
+      "tuple": "ct-18b-M1",
+      "N_complex": 16384,
+      "M": 1,
+      "branch": 16384,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          4096
+        ],
+        [
+          8,
+          512
+        ]
+      ],
+      "forward_leaf": 64,
+      "inverse_middle_execution": [
+        [
+          8,
+          512
+        ],
+        [
+          8,
+          4096
+        ]
+      ],
+      "inverse_leaf": 64,
+      "V_bytes": 262144,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 3145728,
+      "main_array_write_bytes_excluding_output": 3145728
+    },
+    {
+      "lo": 9216,
+      "hi": 10224,
+      "fold": true,
+      "tuple": "ct-18b-M1",
+      "N_complex": 16384,
+      "M": 1,
+      "branch": 16384,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          4096
+        ],
+        [
+          8,
+          512
+        ]
+      ],
+      "forward_leaf": 64,
+      "inverse_middle_execution": [
+        [
+          8,
+          512
+        ],
+        [
+          8,
+          4096
+        ]
+      ],
+      "inverse_leaf": 64,
+      "V_bytes": 262144,
+      "K_mul": 12,
+      "K_square": 8,
+      "main_array_read_bytes_excluding_input": 3145728,
+      "main_array_write_bytes_excluding_output": 3145728
+    },
+    {
+      "lo": 10225,
+      "hi": 10240,
+      "fold": false,
+      "tuple": "pfa-16u-M5",
+      "N_complex": 20480,
+      "M": 5,
+      "branch": 4096,
+      "recipe": "pfa",
+      "forward_middle": [
+        [
+          4,
+          4096
+        ],
+        [
+          8,
+          1024
+        ]
+      ],
+      "forward_leaf": 128,
+      "inverse_middle_execution": [
+        [
+          4,
+          128
+        ],
+        [
+          4,
+          512
+        ],
+        [
+          8,
+          4096
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 327680,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 4915200,
+      "main_array_write_bytes_excluding_output": 4915200
+    },
+    {
+      "lo": 10241,
+      "hi": 11528,
+      "fold": true,
+      "tuple": "pfa-16u-M5",
+      "N_complex": 20480,
+      "M": 5,
+      "branch": 4096,
+      "recipe": "pfa",
+      "forward_middle": [
+        [
+          4,
+          4096
+        ],
+        [
+          8,
+          1024
+        ]
+      ],
+      "forward_leaf": 128,
+      "inverse_middle_execution": [
+        [
+          4,
+          128
+        ],
+        [
+          4,
+          512
+        ],
+        [
+          8,
+          4096
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 327680,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 4915200,
+      "main_array_write_bytes_excluding_output": 4915200
+    },
+    {
+      "lo": 11529,
+      "hi": 12288,
+      "fold": false,
+      "tuple": "pfa-16u-M3",
+      "N_complex": 24576,
+      "M": 3,
+      "branch": 8192,
+      "recipe": "pfa",
+      "forward_middle": [
+        [
+          4,
+          8192
+        ],
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          4,
+          128
+        ],
+        [
+          8,
+          1024
+        ],
+        [
+          8,
+          8192
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 393216,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 5898240,
+      "main_array_write_bytes_excluding_output": 5898240
+    },
+    {
+      "lo": 12289,
+      "hi": 12883,
+      "fold": true,
+      "tuple": "pfa-16u-M3",
+      "N_complex": 24576,
+      "M": 3,
+      "branch": 8192,
+      "recipe": "pfa",
+      "forward_middle": [
+        [
+          4,
+          8192
+        ],
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          4,
+          128
+        ],
+        [
+          8,
+          1024
+        ],
+        [
+          8,
+          8192
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 393216,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 5898240,
+      "main_array_write_bytes_excluding_output": 5898240
+    },
+    {
+      "lo": 12884,
+      "hi": 13056,
+      "fold": false,
+      "tuple": "ct-17u-M3",
+      "N_complex": 24576,
+      "M": 3,
+      "branch": 8192,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          8192
+        ],
+        [
+          8,
+          1024
+        ],
+        [
+          4,
+          128
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          4,
+          128
+        ],
+        [
+          8,
+          1024
+        ],
+        [
+          8,
+          8192
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 393216,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 5898240,
+      "main_array_write_bytes_excluding_output": 5898240
+    },
+    {
+      "lo": 13057,
+      "hi": 13832,
+      "fold": true,
+      "tuple": "pfa-16u-M3",
+      "N_complex": 24576,
+      "M": 3,
+      "branch": 8192,
+      "recipe": "pfa",
+      "forward_middle": [
+        [
+          4,
+          8192
+        ],
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          4,
+          128
+        ],
+        [
+          8,
+          1024
+        ],
+        [
+          8,
+          8192
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 393216,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 5898240,
+      "main_array_write_bytes_excluding_output": 5898240
+    },
+    {
+      "lo": 13833,
+      "hi": 14336,
+      "fold": false,
+      "tuple": "pfa-16u-M7",
+      "N_complex": 28672,
+      "M": 7,
+      "branch": 4096,
+      "recipe": "pfa",
+      "forward_middle": [
+        [
+          4,
+          4096
+        ],
+        [
+          8,
+          1024
+        ]
+      ],
+      "forward_leaf": 128,
+      "inverse_middle_execution": [
+        [
+          4,
+          128
+        ],
+        [
+          4,
+          512
+        ],
+        [
+          8,
+          4096
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 458752,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 6881280,
+      "main_array_write_bytes_excluding_output": 6881280
+    },
+    {
+      "lo": 14337,
+      "hi": 15748,
+      "fold": true,
+      "tuple": "pfa-16u-M7",
+      "N_complex": 28672,
+      "M": 7,
+      "branch": 4096,
+      "recipe": "pfa",
+      "forward_middle": [
+        [
+          4,
+          4096
+        ],
+        [
+          8,
+          1024
+        ]
+      ],
+      "forward_leaf": 128,
+      "inverse_middle_execution": [
+        [
+          4,
+          128
+        ],
+        [
+          4,
+          512
+        ],
+        [
+          8,
+          4096
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 458752,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 6881280,
+      "main_array_write_bytes_excluding_output": 6881280
+    },
+    {
+      "lo": 15749,
+      "hi": 16384,
+      "fold": false,
+      "tuple": "pfa-16u-M1",
+      "N_complex": 32768,
+      "M": 1,
+      "branch": 32768,
+      "recipe": "pfa",
+      "forward_middle": [
+        [
+          8,
+          8192
+        ],
+        [
+          8,
+          1024
+        ]
+      ],
+      "forward_leaf": 128,
+      "inverse_middle_execution": [
+        [
+          8,
+          1024
+        ],
+        [
+          8,
+          8192
+        ]
+      ],
+      "inverse_leaf": 128,
+      "V_bytes": 524288,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 7864320,
+      "main_array_write_bytes_excluding_output": 7864320
+    },
+    {
+      "lo": 16385,
+      "hi": 17066,
+      "fold": true,
+      "tuple": "pfa-16u-M1",
+      "N_complex": 32768,
+      "M": 1,
+      "branch": 32768,
+      "recipe": "pfa",
+      "forward_middle": [
+        [
+          8,
+          8192
+        ],
+        [
+          8,
+          1024
+        ]
+      ],
+      "forward_leaf": 128,
+      "inverse_middle_execution": [
+        [
+          8,
+          1024
+        ],
+        [
+          8,
+          8192
+        ]
+      ],
+      "inverse_leaf": 128,
+      "V_bytes": 524288,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 7864320,
+      "main_array_write_bytes_excluding_output": 7864320
+    },
+    {
+      "lo": 17067,
+      "hi": 19479,
+      "fold": true,
+      "tuple": "ct-17b-M1",
+      "N_complex": 32768,
+      "M": 1,
+      "branch": 32768,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          8192
+        ],
+        [
+          8,
+          1024
+        ]
+      ],
+      "forward_leaf": 128,
+      "inverse_middle_execution": [
+        [
+          8,
+          1024
+        ],
+        [
+          8,
+          8192
+        ]
+      ],
+      "inverse_leaf": 128,
+      "V_bytes": 524288,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 7864320,
+      "main_array_write_bytes_excluding_output": 7864320
+    },
+    {
+      "lo": 19480,
+      "hi": 20480,
+      "fold": false,
+      "tuple": "pfa-16u-M5",
+      "N_complex": 40960,
+      "M": 5,
+      "branch": 8192,
+      "recipe": "pfa",
+      "forward_middle": [
+        [
+          4,
+          8192
+        ],
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          4,
+          128
+        ],
+        [
+          8,
+          1024
+        ],
+        [
+          8,
+          8192
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 655360,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 9830400,
+      "main_array_write_bytes_excluding_output": 9830400
+    },
+    {
+      "lo": 20481,
+      "hi": 22755,
+      "fold": true,
+      "tuple": "pfa-16u-M5",
+      "N_complex": 40960,
+      "M": 5,
+      "branch": 8192,
+      "recipe": "pfa",
+      "forward_middle": [
+        [
+          4,
+          8192
+        ],
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          4,
+          128
+        ],
+        [
+          8,
+          1024
+        ],
+        [
+          8,
+          8192
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 655360,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 9830400,
+      "main_array_write_bytes_excluding_output": 9830400
+    },
+    {
+      "lo": 22756,
+      "hi": 24576,
+      "fold": false,
+      "tuple": "pfa-16u-M3",
+      "N_complex": 49152,
+      "M": 3,
+      "branch": 16384,
+      "recipe": "pfa",
+      "forward_middle": [
+        [
+          4,
+          16384
+        ],
+        [
+          8,
+          4096
+        ],
+        [
+          8,
+          512
+        ]
+      ],
+      "forward_leaf": 64,
+      "inverse_middle_execution": [
+        [
+          8,
+          512
+        ],
+        [
+          8,
+          4096
+        ],
+        [
+          4,
+          16384
+        ]
+      ],
+      "inverse_leaf": 64,
+      "V_bytes": 786432,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 11796480,
+      "main_array_write_bytes_excluding_output": 11796480
+    },
+    {
+      "lo": 24577,
+      "hi": 26991,
+      "fold": true,
+      "tuple": "pfa-16u-M3",
+      "N_complex": 49152,
+      "M": 3,
+      "branch": 16384,
+      "recipe": "pfa",
+      "forward_middle": [
+        [
+          4,
+          16384
+        ],
+        [
+          8,
+          4096
+        ],
+        [
+          8,
+          512
+        ]
+      ],
+      "forward_leaf": 64,
+      "inverse_middle_execution": [
+        [
+          8,
+          512
+        ],
+        [
+          8,
+          4096
+        ],
+        [
+          4,
+          16384
+        ]
+      ],
+      "inverse_leaf": 64,
+      "V_bytes": 786432,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 11796480,
+      "main_array_write_bytes_excluding_output": 11796480
+    },
+    {
+      "lo": 26992,
+      "hi": 28672,
+      "fold": false,
+      "tuple": "pfa-16u-M7",
+      "N_complex": 57344,
+      "M": 7,
+      "branch": 8192,
+      "recipe": "pfa",
+      "forward_middle": [
+        [
+          4,
+          8192
+        ],
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          4,
+          128
+        ],
+        [
+          8,
+          1024
+        ],
+        [
+          8,
+          8192
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 917504,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 13762560,
+      "main_array_write_bytes_excluding_output": 13762560
+    },
+    {
+      "lo": 28673,
+      "hi": 32768,
+      "fold": false,
+      "tuple": "pfa-16u-M1",
+      "N_complex": 65536,
+      "M": 1,
+      "branch": 65536,
+      "recipe": "pfa",
+      "forward_middle": [
+        [
+          8,
+          16384
+        ],
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          16384
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 1048576,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 15728640,
+      "main_array_write_bytes_excluding_output": 15728640
+    },
+    {
+      "lo": 32769,
+      "hi": 39779,
+      "fold": true,
+      "tuple": "ct-16b-M1",
+      "N_complex": 65536,
+      "M": 1,
+      "branch": 65536,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          16384
+        ],
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          16384
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 1048576,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 15728640,
+      "main_array_write_bytes_excluding_output": 15728640
+    },
+    {
+      "lo": 39780,
+      "hi": 40959,
+      "fold": false,
+      "tuple": "ct-16b-M5",
+      "N_complex": 81920,
+      "M": 5,
+      "branch": 16384,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          16384
+        ],
+        [
+          8,
+          4096
+        ],
+        [
+          8,
+          512
+        ]
+      ],
+      "forward_leaf": 64,
+      "inverse_middle_execution": [
+        [
+          8,
+          512
+        ],
+        [
+          8,
+          4096
+        ],
+        [
+          4,
+          16384
+        ]
+      ],
+      "inverse_leaf": 64,
+      "V_bytes": 1310720,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 19660800,
+      "main_array_write_bytes_excluding_output": 19660800
+    },
+    {
+      "lo": 40960,
+      "hi": 44231,
+      "fold": true,
+      "tuple": "ct-16b-M5",
+      "N_complex": 81920,
+      "M": 5,
+      "branch": 16384,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          16384
+        ],
+        [
+          8,
+          4096
+        ],
+        [
+          8,
+          512
+        ]
+      ],
+      "forward_leaf": 64,
+      "inverse_middle_execution": [
+        [
+          8,
+          512
+        ],
+        [
+          8,
+          4096
+        ],
+        [
+          4,
+          16384
+        ]
+      ],
+      "inverse_leaf": 64,
+      "V_bytes": 1310720,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 19660800,
+      "main_array_write_bytes_excluding_output": 19660800
+    },
+    {
+      "lo": 44232,
+      "hi": 49152,
+      "fold": false,
+      "tuple": "pfa-16u-M3",
+      "N_complex": 98304,
+      "M": 3,
+      "branch": 32768,
+      "recipe": "pfa",
+      "forward_middle": [
+        [
+          4,
+          32768
+        ],
+        [
+          8,
+          8192
+        ],
+        [
+          8,
+          1024
+        ]
+      ],
+      "forward_leaf": 128,
+      "inverse_middle_execution": [
+        [
+          8,
+          1024
+        ],
+        [
+          8,
+          8192
+        ],
+        [
+          4,
+          32768
+        ]
+      ],
+      "inverse_leaf": 128,
+      "V_bytes": 1572864,
+      "K_mul": 18,
+      "K_square": 12,
+      "main_array_read_bytes_excluding_input": 28311552,
+      "main_array_write_bytes_excluding_output": 28311552
+    },
+    {
+      "lo": 49153,
+      "hi": 54871,
+      "fold": true,
+      "tuple": "ct-16b-M3",
+      "N_complex": 98304,
+      "M": 3,
+      "branch": 32768,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          32768
+        ],
+        [
+          8,
+          8192
+        ],
+        [
+          8,
+          1024
+        ]
+      ],
+      "forward_leaf": 128,
+      "inverse_middle_execution": [
+        [
+          8,
+          1024
+        ],
+        [
+          8,
+          8192
+        ],
+        [
+          4,
+          32768
+        ]
+      ],
+      "inverse_leaf": 128,
+      "V_bytes": 1572864,
+      "K_mul": 18,
+      "K_square": 12,
+      "main_array_read_bytes_excluding_input": 28311552,
+      "main_array_write_bytes_excluding_output": 28311552
+    },
+    {
+      "lo": 54872,
+      "hi": 65535,
+      "fold": false,
+      "tuple": "ct-16b-M1",
+      "N_complex": 131072,
+      "M": 1,
+      "branch": 131072,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          32768
+        ],
+        [
+          8,
+          4096
+        ],
+        [
+          8,
+          512
+        ]
+      ],
+      "forward_leaf": 64,
+      "inverse_middle_execution": [
+        [
+          8,
+          512
+        ],
+        [
+          8,
+          4096
+        ],
+        [
+          8,
+          32768
+        ]
+      ],
+      "inverse_leaf": 64,
+      "V_bytes": 2097152,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 31457280,
+      "main_array_write_bytes_excluding_output": 31457280
+    },
+    {
+      "lo": 65536,
+      "hi": 77738,
+      "fold": true,
+      "tuple": "ct-16b-M1",
+      "N_complex": 131072,
+      "M": 1,
+      "branch": 131072,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          8,
+          32768
+        ],
+        [
+          8,
+          4096
+        ],
+        [
+          8,
+          512
+        ]
+      ],
+      "forward_leaf": 64,
+      "inverse_middle_execution": [
+        [
+          8,
+          512
+        ],
+        [
+          8,
+          4096
+        ],
+        [
+          8,
+          32768
+        ]
+      ],
+      "inverse_leaf": 64,
+      "V_bytes": 2097152,
+      "K_mul": 15,
+      "K_square": 10,
+      "main_array_read_bytes_excluding_input": 31457280,
+      "main_array_write_bytes_excluding_output": 31457280
+    },
+    {
+      "lo": 77739,
+      "hi": 81919,
+      "fold": false,
+      "tuple": "ct-16b-M5",
+      "N_complex": 163840,
+      "M": 5,
+      "branch": 32768,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          32768
+        ],
+        [
+          8,
+          8192
+        ],
+        [
+          8,
+          1024
+        ]
+      ],
+      "forward_leaf": 128,
+      "inverse_middle_execution": [
+        [
+          8,
+          1024
+        ],
+        [
+          8,
+          8192
+        ],
+        [
+          4,
+          32768
+        ]
+      ],
+      "inverse_leaf": 128,
+      "V_bytes": 2621440,
+      "K_mul": 18,
+      "K_square": 12,
+      "main_array_read_bytes_excluding_input": 47185920,
+      "main_array_write_bytes_excluding_output": 47185920
+    },
+    {
+      "lo": 81920,
+      "hi": 90592,
+      "fold": true,
+      "tuple": "ct-16b-M5",
+      "N_complex": 163840,
+      "M": 5,
+      "branch": 32768,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          32768
+        ],
+        [
+          8,
+          8192
+        ],
+        [
+          8,
+          1024
+        ]
+      ],
+      "forward_leaf": 128,
+      "inverse_middle_execution": [
+        [
+          8,
+          1024
+        ],
+        [
+          8,
+          8192
+        ],
+        [
+          4,
+          32768
+        ]
+      ],
+      "inverse_leaf": 128,
+      "V_bytes": 2621440,
+      "K_mul": 18,
+      "K_square": 12,
+      "main_array_read_bytes_excluding_input": 47185920,
+      "main_array_write_bytes_excluding_output": 47185920
+    },
+    {
+      "lo": 90593,
+      "hi": 98303,
+      "fold": false,
+      "tuple": "ct-16b-M3",
+      "N_complex": 196608,
+      "M": 3,
+      "branch": 65536,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          65536
+        ],
+        [
+          8,
+          16384
+        ],
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          16384
+        ],
+        [
+          4,
+          65536
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 3145728,
+      "K_mul": 18,
+      "K_square": 12,
+      "main_array_read_bytes_excluding_input": 56623104,
+      "main_array_write_bytes_excluding_output": 56623104
+    },
+    {
+      "lo": 98304,
+      "hi": 107021,
+      "fold": true,
+      "tuple": "ct-16b-M3",
+      "N_complex": 196608,
+      "M": 3,
+      "branch": 65536,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          65536
+        ],
+        [
+          8,
+          16384
+        ],
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          16384
+        ],
+        [
+          4,
+          65536
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 3145728,
+      "K_mul": 18,
+      "K_square": 12,
+      "main_array_read_bytes_excluding_input": 56623104,
+      "main_array_write_bytes_excluding_output": 56623104
+    },
+    {
+      "lo": 107022,
+      "hi": 114687,
+      "fold": false,
+      "tuple": "ct-16b-M7",
+      "N_complex": 229376,
+      "M": 7,
+      "branch": 32768,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          32768
+        ],
+        [
+          8,
+          8192
+        ],
+        [
+          8,
+          1024
+        ]
+      ],
+      "forward_leaf": 128,
+      "inverse_middle_execution": [
+        [
+          8,
+          1024
+        ],
+        [
+          8,
+          8192
+        ],
+        [
+          4,
+          32768
+        ]
+      ],
+      "inverse_leaf": 128,
+      "V_bytes": 3670016,
+      "K_mul": 18,
+      "K_square": 12,
+      "main_array_read_bytes_excluding_input": 66060288,
+      "main_array_write_bytes_excluding_output": 66060288
+    },
+    {
+      "lo": 114688,
+      "hi": 146944,
+      "fold": true,
+      "tuple": "ct-16b-M7",
+      "N_complex": 229376,
+      "M": 7,
+      "branch": 32768,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          32768
+        ],
+        [
+          8,
+          8192
+        ],
+        [
+          8,
+          1024
+        ]
+      ],
+      "forward_leaf": 128,
+      "inverse_middle_execution": [
+        [
+          8,
+          1024
+        ],
+        [
+          8,
+          8192
+        ],
+        [
+          4,
+          32768
+        ]
+      ],
+      "inverse_leaf": 128,
+      "V_bytes": 3670016,
+      "K_mul": 18,
+      "K_square": 12,
+      "main_array_read_bytes_excluding_input": 66060288,
+      "main_array_write_bytes_excluding_output": 66060288
+    },
+    {
+      "lo": 146945,
+      "hi": 147456,
+      "fold": true,
+      "tuple": "ct-16b-M3",
+      "N_complex": 196608,
+      "M": 3,
+      "branch": 65536,
+      "recipe": "ct",
+      "forward_middle": [
+        [
+          4,
+          65536
+        ],
+        [
+          8,
+          16384
+        ],
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          256
+        ]
+      ],
+      "forward_leaf": 32,
+      "inverse_middle_execution": [
+        [
+          8,
+          256
+        ],
+        [
+          8,
+          2048
+        ],
+        [
+          8,
+          16384
+        ],
+        [
+          4,
+          65536
+        ]
+      ],
+      "inverse_leaf": 32,
+      "V_bytes": 3145728,
+      "K_mul": 18,
+      "K_square": 12,
+      "main_array_read_bytes_excluding_input": 56623104,
+      "main_array_write_bytes_excluding_output": 56623104
+    }
+  ],
+  "route_log_weights_not_runtime_frequency": [
+    {
+      "tuple": "ct-16b-M1",
+      "log_weight_fraction": 0.09368896938465321
+    },
+    {
+      "tuple": "pfa-16u-M1",
+      "log_weight_fraction": 0.08001636989435318
+    },
+    {
+      "tuple": "pfa-16u-M3",
+      "log_weight_fraction": 0.07689777982026208
+    },
+    {
+      "tuple": "ct-19b-M1",
+      "log_weight_fraction": 0.06665813140178294
+    },
+    {
+      "tuple": "ct-19u-M3",
+      "log_weight_fraction": 0.057156278597752914
+    },
+    {
+      "tuple": "ct-16b-M7",
+      "log_weight_fraction": 0.05477631740086692
+    },
+    {
+      "tuple": "ct-18b-M1",
+      "log_weight_fraction": 0.04897471100176146
+    },
+    {
+      "tuple": "ct-16b-M3",
+      "log_weight_fraction": 0.04841394741388115
+    },
+    {
+      "tuple": "pfa-16u-M5",
+      "log_weight_fraction": 0.04759658320819119
+    },
+    {
+      "tuple": "ct-16b-M5",
+      "log_weight_fraction": 0.04476876191505134
+    },
+    {
+      "tuple": "ct-19u-M1",
+      "log_weight_fraction": 0.0441532799909087
+    },
+    {
+      "tuple": "ct-18u-M3",
+      "log_weight_fraction": 0.03554702779188507
+    },
+    {
+      "tuple": "ct-16u-M3",
+      "log_weight_fraction": 0.03491667530680625
+    },
+    {
+      "tuple": "pfa-16u-M7",
+      "log_weight_fraction": 0.03285211452363741
+    },
+    {
+      "tuple": "ct-18u-M1",
+      "log_weight_fraction": 0.03212564173755931
+    },
+    {
+      "tuple": "ct-19b-M3",
+      "log_weight_fraction": 0.03013408318467747
+    },
+    {
+      "tuple": "ct-18b-M3",
+      "log_weight_fraction": 0.026403833628540745
+    },
+    {
+      "tuple": "ct-17u-M1",
+      "log_weight_fraction": 0.023267032951134962
+    },
+    {
+      "tuple": "ct-17b-M1",
+      "log_weight_fraction": 0.022849074224498653
+    },
+    {
+      "tuple": "ct-18u-M5",
+      "log_weight_fraction": 0.022420622456975015
+    },
+    {
+      "tuple": "ct-20b-M1",
+      "log_weight_fraction": 0.016128184099924774
+    },
+    {
+      "tuple": "ct-17u-M5",
+      "log_weight_fraction": 0.016004188411243653
+    },
+    {
+      "tuple": "ct-20b-M3",
+      "log_weight_fraction": 0.012310922241096686
+    },
+    {
+      "tuple": "ct-18b-M5",
+      "log_weight_fraction": 0.009862327075507254
+    },
+    {
+      "tuple": "ct-19u-M5",
+      "log_weight_fraction": 0.007002887744229235
+    },
+    {
+      "tuple": "ct-17u-M3",
+      "log_weight_fraction": 0.006971797782285809
+    },
+    {
+      "tuple": "ct-19b-M5",
+      "log_weight_fraction": 0.006221196681574479
+    },
+    {
+      "tuple": "ct-16u-M5",
+      "log_weight_fraction": 0.0010151786069996626
+    },
+    {
+      "tuple": "ct-20b-M5",
+      "log_weight_fraction": 0.0008660815219585278
+    }
+  ],
+  "proposed_CT_pair_index_checks": [
+    {
+      "N": 16384,
+      "R": 32,
+      "C": 512,
+      "checked": 16384,
+      "mul_pair_data_bytes": 32768,
+      "square_pair_data_bytes": 16384
+    },
+    {
+      "N": 32768,
+      "R": 32,
+      "C": 1024,
+      "checked": 32768,
+      "mul_pair_data_bytes": 65536,
+      "square_pair_data_bytes": 32768
+    },
+    {
+      "N": 65536,
+      "R": 32,
+      "C": 2048,
+      "checked": 65536,
+      "mul_pair_data_bytes": 131072,
+      "square_pair_data_bytes": 65536
+    },
+    {
+      "N": 131072,
+      "R": 32,
+      "C": 4096,
+      "checked": 131072,
+      "mul_pair_data_bytes": 262144,
+      "square_pair_data_bytes": 131072
+    },
+    {
+      "N": 229376,
+      "R": 224,
+      "C": 1024,
+      "checked": 229376,
+      "mul_pair_data_bytes": 65536,
+      "square_pair_data_bytes": 32768
+    }
+  ],
+  "simple_cache_congruences_not_hardware_simulation": [
+    {
+      "N": 16384,
+      "pad": 0,
+      "row_bytes": 8192,
+      "L1_distinct_sets_at_same_column": 1,
+      "max_row_heads_per_set": 32
+    },
+    {
+      "N": 16384,
+      "pad": 64,
+      "row_bytes": 8192,
+      "L1_distinct_sets_at_same_column": 32,
+      "max_row_heads_per_set": 1
+    },
+    {
+      "N": 16384,
+      "pad": 128,
+      "row_bytes": 8192,
+      "L1_distinct_sets_at_same_column": 32,
+      "max_row_heads_per_set": 1
+    },
+    {
+      "N": 32768,
+      "pad": 0,
+      "row_bytes": 16384,
+      "L1_distinct_sets_at_same_column": 1,
+      "max_row_heads_per_set": 32
+    },
+    {
+      "N": 32768,
+      "pad": 64,
+      "row_bytes": 16384,
+      "L1_distinct_sets_at_same_column": 32,
+      "max_row_heads_per_set": 1
+    },
+    {
+      "N": 32768,
+      "pad": 128,
+      "row_bytes": 16384,
+      "L1_distinct_sets_at_same_column": 32,
+      "max_row_heads_per_set": 1
+    },
+    {
+      "N": 65536,
+      "pad": 0,
+      "row_bytes": 32768,
+      "L1_distinct_sets_at_same_column": 1,
+      "max_row_heads_per_set": 32
+    },
+    {
+      "N": 65536,
+      "pad": 64,
+      "row_bytes": 32768,
+      "L1_distinct_sets_at_same_column": 32,
+      "max_row_heads_per_set": 1
+    },
+    {
+      "N": 65536,
+      "pad": 128,
+      "row_bytes": 32768,
+      "L1_distinct_sets_at_same_column": 32,
+      "max_row_heads_per_set": 1
+    },
+    {
+      "N": 131072,
+      "pad": 0,
+      "row_bytes": 65536,
+      "L1_distinct_sets_at_same_column": 1,
+      "max_row_heads_per_set": 32
+    },
+    {
+      "N": 131072,
+      "pad": 64,
+      "row_bytes": 65536,
+      "L1_distinct_sets_at_same_column": 32,
+      "max_row_heads_per_set": 1
+    },
+    {
+      "N": 131072,
+      "pad": 128,
+      "row_bytes": 65536,
+      "L1_distinct_sets_at_same_column": 32,
+      "max_row_heads_per_set": 1
+    }
+  ],
+  "codec_phase_counts": [
+    {
+      "bits": 16,
+      "sign": "b",
+      "raw_alignment_phases": 1
+    },
+    {
+      "bits": 17,
+      "sign": "u",
+      "raw_alignment_phases": 4
+    },
+    {
+      "bits": 17,
+      "sign": "b",
+      "raw_alignment_phases": 4
+    },
+    {
+      "bits": 18,
+      "sign": "u",
+      "raw_alignment_phases": 2
+    },
+    {
+      "bits": 18,
+      "sign": "b",
+      "raw_alignment_phases": 2
+    },
+    {
+      "bits": 19,
+      "sign": "u",
+      "raw_alignment_phases": 4
+    },
+    {
+      "bits": 19,
+      "sign": "b",
+      "raw_alignment_phases": 4
+    },
+    {
+      "bits": 20,
+      "sign": "b",
+      "raw_alignment_phases": 1
+    }
+  ],
+  "byte_origin_gather_index_equalities_checked": 320,
+  "byte_origin_stripe_base_equalities_checked": 22080,
+  "N16384_outer_r8_excess_cycles_from_saved_microbench": 12416.0,
+  "N16384_conditional_whole_mul_ceiling_percent": 7.06659077973819,
+  "N16384_pad_forward_only_conditional_percent": 2.7319294251565154,
+  "source_sha256": {
+    "src/core/pq16.cpp": "19a105a5fa8b8b7abf850bd07f40a861e3e08fdda038b875ad81c748a80db017",
+    "src/core/pq16/engine.hpp": "6818457b59fd44e96b230faec44e41e5bd10668b030e05ef5ff4318cb5beadc1",
+    "src/core/pq16/variable.hpp": "8026c022ae1093d5bde5fab5a6c1f7bed96da086c874c6d42b6f2785f93625d0",
+    "src/core/pq16/ct.hpp": "05bb8c7951bfbcf7b39d98c0c45f4bbfd36c223f3e1cf07555896acd7d419601",
+    "src/core/pq16/root_bank.hpp": "a724f310386ee9167eb4ef45254975959071f06cb98950c8f07c1d7fc4fe541c",
+    "src/core/pq16/root_bank.cpp": "180aa7600e4bc255140650f771ec7e49891433d12edc3f102807e858bb18517b",
+    "src/plan/mul.cpp": "b011cdae221a840f024cae3e9be1be05cde4713a9cee2a96dbe0715cefceb2c5",
+    "src/plan/fold.cpp": "59d088e15379f996efe532327ee71d739a560d0fd24e38675201934412951263",
+    "src/plan/tune.cpp": "329a5e3525757e0b86423ef1ae0cd05a54787da4223f1e9bcbb955702415460b",
+    "src/gen/tuning_default.hpp": "ad330693dd88a2fc66ebe098b558c8779ba018915d435b322f0cd03ddc596de7",
+    "build/ab/s225/routes.txt": "2b42e856a18496e3910afe66ba3961b8b73d19f09efcfa2e08834cb232ed5542",
+    "bench/runs/2026-10-21_pq16redesign/BRIEF.md": "72b98317780123f4046c6efcdd7400a1ef881383583a60ef05e82d83d8333dff"
+  }
+}

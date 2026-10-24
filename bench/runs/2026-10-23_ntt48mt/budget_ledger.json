@@ -1,0 +1,24 @@
+{
+ "mul-yc-mt-big": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-yc-mt-big-1023",
+    "spent_s": 108.95,
+    "t": 1792752129.5408752
+   }
+  ],
+  "total_s": 120.0
+ },
+ "mul-yc-mt-w32": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-yc-mt-w32-1023",
+    "spent_s": 34.62,
+    "t": 1792752494.7240443
+   }
+  ],
+  "total_s": 120.0
+ }
+}

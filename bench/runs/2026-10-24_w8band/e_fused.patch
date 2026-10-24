@@ -1,0 +1,146 @@
+diff --git a/src/plan/ntt48/flat.hpp b/src/plan/ntt48/flat.hpp
+index 074f92ef..5fdef202 100644
+--- a/src/plan/ntt48/flat.hpp
++++ b/src/plan/ntt48/flat.hpp
+@@ -9,6 +9,9 @@
+ #endif
+ /* Flat in-cache recipe, over the same x^8 coefficient vectors as the
+  * Bailey kernels. Only completed integer-coefficient vectors are packed. */
++#ifdef SBN4_NTT48_TEAM_TRACE
++extern "C" int sbn4_ntt48_knob[24];   /* probe overrides (instance.hpp): 16 the fused product */
++#endif
+ namespace sbn4::ntt48::SBN4_P48_NS {
+ // Decode once for all primes (flat_decode_all) when the operands no longer stay in the L3 between primes: one
+ // read of each operand, its packed residues written and read back per prime, instead of NP reads. A/B 2026-10-23
+@@ -210,6 +213,49 @@ inline void flat_inverse(V *x,const Plan &g,const Prime &p,const PrimeV &pv){
+     else itft_blk<true>(x,g.M2,0,g.lbv,p,pv);
+ }
+ inline void flat_pad_frequency(V *x,const Plan &g){for(size_t v=g.lbv;v<g.lbw;++v)x[v]=_mm512_setzero_si512();}
++/* The fused product of one prime (2026-10-24, bench/runs/2026-10-24_w8band §9): flat_forward, the pointwise pass
++ * and flat_inverse as one walk. After the forward column pass every complete eighth runs its forward, its pointwise
++ * products pw(v0, v1) and its inverse while it stays in the L2; the partial eighth then takes its truncated forward
++ * and pointwise, and the inverse column passes and the partial eighth's inverse follow as in itft_blk<true>. The same
++ * calls as tft_blk then itft_blk on independent eighths, reordered: each prime made ~7 passes of its buffer through
++ * the L2 (8 ranks at once ran out of L3 bandwidth: IPC 4.13 -> 3.46 at 262144 limbs); this makes ~4. Above fill 5/8
++ * the blocked inverse replaces vdH's (flat_inverse). Unfused (false) where the plan's transforms are not the
++ * blocked truncated ones: the caller runs the passes. y holds the operand's residues (live vectors, zero to
++ * flat_zero_end); on return [0, lbv) holds the product's time values, [lbv, lbw) zero. */
++inline bool flat_fusable(const Plan &g){
++    const size_t n=g.M2,l=g.lbv;
++    if(g.full || n<=CR_BLK_MIN || l>=n)return false;
++#ifdef SBN4_NTT48_TEAM_TRACE
++    if(sbn4_ntt48_knob[16]==1 || (sbn4_ntt48_knob[16]==2 && l*8>n*5))return false;
++#endif
++    return true;
++}
++template<class Pointwise>
++inline bool flat_fused(V *y,const Plan &g,size_t live,const Prime &p,const PrimeV &pv,Pointwise &&pw){
++    if(!live || !flat_fusable(g))return false;
++    const size_t n=g.M2,l=g.lbv,e=n>>3,lin=live<n?live:n;
++    const int kf=int((l+e-1)/e),kin=int((lin+e-1)/e),kc=int(l/e);
++    const size_t r=l-size_t(kc)*e;
++    colpass_fwd(y,e,0,kf,kin,p,pv,nullptr);
++    for(int k=0;k<kc;++k){
++        V *b=y+size_t(k)*e;
++        full<false,false,1>((uint64_t *)b,e,size_t(k),p,pv,nullptr);
++        pw(size_t(k)*e,size_t(k+1)*e);
++        cfinv<0,1,1>(b,e,size_t(k),p,pv.p,pv.p2,pv.pn,nullptr);
++    }
++    if(r){
++        tft_blk(y+size_t(kc)*e,e,size_t(kc),r,e,p,pv,nullptr);
++        flat_pad_frequency(y,g);
++        pw(size_t(kc)*e,g.lbw);
++    }
++    colpass_inv<true,true>(y,e,r,e,0,kc,p,pv,nullptr);
++    if(r){
++        itft_blk<false>(y+size_t(kc)*e,e,size_t(kc),r,p,pv,nullptr);
++        colpass_inv<true,false>(y,e,0,r,0,kc+1,p,pv,nullptr);
++    }
++    for(size_t v=l;v<g.lbw;++v)y[v]=_mm512_setzero_si512();
++    return true;
++}
+ // A product plane of n slots. When all primes' planes reach flat_stream_plane_bytes the emit reads them back from
+ // memory, and a cached slot store first read every line for ownership (30 % of flat_product_fn at 2^20 limbs,
+ // IPC < 1): four 48-byte slots then leave as three whole streamed lines. A/B (bench/runs/2026-10-22_ntt48): planes of
+@@ -296,10 +342,16 @@ void flat_product_packed_a(FlatCtx &c,uint64_t lo,uint64_t hi,int worker,frame *
+         }else for(size_t v=0;v<g.lbw;++v)st52(saved+v*SLOT,y[v],pack,pv);
+         FLAT_STAMP(3);
+         if(c.decoded)flat_unpack(y,c.output[q],c.bslot,nb,flat_zero_end(g,nb));else flat_decode(y,c.b[0],c.bn[0],c.constants->b,g,q);
+-        FLAT_STAMP(4);flat_forward(y,g,nb,p,pv);flat_pad_frequency(y,g);FLAT_STAMP(5);
+-        for(size_t v=0;v<g.lbw;v+=8){V a[8];for(unsigned j=0;j<8;++j)a[j]=ld52(saved+(v+j)*SLOT,pack);
+-            conv8x8<Scaled,true>(y+v,a,tower8<false>(p,v),pv,Scaled?vset(c.k[0][q]):V{},Scaled?vset(c.rec[0][q]):V{});}
+-        FLAT_STAMP(6);flat_inverse(y,g,p,pv);for(size_t v=g.lbv;v<g.lbw;++v)y[v]=_mm512_setzero_si512();FLAT_STAMP(7);
++        FLAT_STAMP(4);
++        const V kc=Scaled?vset(c.k[0][q]):V{},kr=Scaled?vset(c.rec[0][q]):V{};
++        auto pw=[&](size_t v0,size_t v1){for(size_t v=v0;v<v1;v+=8){V a[8];for(unsigned j=0;j<8;++j)a[j]=ld52(saved+(v+j)*SLOT,pack);
++            conv8x8<Scaled,true>(y+v,a,tower8<false>(p,v),pv,kc,kr);}};
++        if(!flat_fused(y,g,nb,p,pv,pw)){
++            flat_forward(y,g,nb,p,pv);flat_pad_frequency(y,g);FLAT_STAMP(5);
++            pw(0,g.lbw);
++            FLAT_STAMP(6);flat_inverse(y,g,p,pv);for(size_t v=g.lbv;v<g.lbw;++v)y[v]=_mm512_setzero_si512();
++        }
++        FLAT_STAMP(7);
+         flat_store_plane(c.output[q],y,g.lbw,pack,pv);
+         FLAT_STAMP(8);
+ #ifdef CR_FLAT_PROFILE
+@@ -317,8 +369,25 @@ void flat_product_fn(void *arg,uint64_t lo,uint64_t hi,int w,frame *space){
+     V *a1=nullptr,*y1=nullptr;
+     if constexpr(Kind==3){a1=c.cached[1][0]?nullptr:space->template take<V>(g.M2+16);y1=space->template take<V>(g.M2+16);}
+     const Pk52 pack=pk52_mk();
++    const bool fused=(Kind==0 || Kind==1) && !cached0 && !c.packed_cache[0] && flat_fusable(g);
+     for(unsigned q=lo;q<hi;++q){const auto &p=c.primes->P[q];const auto &pv=c.primes->V[q];
+         V *y=c.output_work?reinterpret_cast<V *>(c.output[q]):temporary_y;
++        if constexpr(Kind==0 || Kind==1)if(fused){   // flat_fused: the pointwise products and the inverse in the forward's eighths
++            const V kc=Scaled?vset(c.k[0][q]):V{},kr=Scaled?vset(c.rec[0][q]):V{};
++            const size_t na=flat_input_vectors(c.an[0],g.T);
++            if(c.decoded)flat_unpack(a,c.output[q],0,na,flat_zero_end(g,na));else flat_decode(a,c.a[0],c.an[0],c.constants->a,g,q);
++            if constexpr(Kind==1){
++                flat_fused(a,g,na,p,pv,[&](size_t v0,size_t v1){for(size_t v=v0;v<v1;v+=8)sq8x8<Scaled>(a+v,tower8<false>(p,v),pv,kc,kr);});
++            }else{
++                flat_forward(a,g,na,p,pv);flat_pad_frequency(a,g);
++                const size_t nb=flat_input_vectors(c.bn[0],g.T);
++                if(c.decoded)flat_unpack(y,c.output[q],c.bslot,nb,flat_zero_end(g,nb));else flat_decode(y,c.b[0],c.bn[0],c.constants->b,g,q);
++                flat_fused(y,g,nb,p,pv,[&](size_t v0,size_t v1){for(size_t v=v0;v<v1;v+=8)conv8x8<Scaled>(y+v,a+v,tower8<false>(p,v),pv,kc,kr);});
++            }
++            flat_store_plane(c.output[q],y,g.lbw,pack,pv);
++            if(c.counts){c.counts[w].row_forward+=Kind==0?2:1;++c.counts[w].row_inverse;c.counts[w].leaf_products+=g.lbw/8;}
++            continue;
++        }
+ #ifdef CR_FLAT_PROFILE
+         uint64_t stamp[9]{};
+ #endif
+diff --git a/src/plan/ntt48/fuse.hpp b/src/plan/ntt48/fuse.hpp
+index 76fa24cb..42a5f2cc 100644
+--- a/src/plan/ntt48/fuse.hpp
++++ b/src/plan/ntt48/fuse.hpp
+@@ -27,7 +27,7 @@
+  * NOTES §14. */
+ #include <string.h>
+ #ifdef SBN4_NTT48_TEAM_TRACE
+-extern "C" int sbn4_ntt48_knob[16];   /* probe overrides (instance.hpp) */
++extern "C" int sbn4_ntt48_knob[24];   /* probe overrides (instance.hpp) */
+ #endif
+ namespace sbn4::ntt48::SBN4_P48_NS {
+ 
+diff --git a/src/plan/ntt48/instance.hpp b/src/plan/ntt48/instance.hpp
+index ef01667c..1f47fe27 100644
+--- a/src/plan/ntt48/instance.hpp
++++ b/src/plan/ntt48/instance.hpp
+@@ -28,14 +28,15 @@ constexpr size_t huge_alignment = size_t(2) << 20;
+ #ifdef SBN4_NTT48_TEAM_TRACE
+ }  // namespace
+ extern "C" uint64_t sbn4_ntt48_trace[64][8];
+-extern "C" int sbn4_ntt48_knob[16];   // probe overrides when nonzero: 0 tile grain, 1 fused items per rank, 2 start
++extern "C" int sbn4_ntt48_knob[24];   // probe overrides when nonzero: 0 tile grain, 1 fused items per rank, 2 start
+                                      // skew us + 1, 3 the rows' log length of team plans, 4 T, 5 ranks
+                                      // in the rows and tile phases, 6 rows' plane stores to a dummy, 7 the fused
+                                      // output into a cache-resident window, 8 cached plane stores (rows,
+                                      // tile), 9 cached output stores, 10 cached rows' stores, 11 NT rows'
+                                      // stores, 12 a Flat team's emit imbalance limit (percent), 13 its
+                                      // smallest emit chunk (trunks), 14 a team plan's towers on the caller,
+-                                     // 15 phases skipped (Flat: the emit; Bailey 1: fused, 2: tile and fused)
++                                     // 15 phases skipped (Flat: the emit; Bailey 1: fused, 2: tile and fused),
++                                     // 16 the fused Flat product (flat.hpp: 1 off, 2 only below fill 5/8)
+ namespace {
+ #define NTT48_STAMP(w, k) (sbn4_ntt48_trace[w][k] = __rdtsc())
+ #define NTT48_STAMP_ADD(w, k, v) (sbn4_ntt48_trace[w][k] += (v))

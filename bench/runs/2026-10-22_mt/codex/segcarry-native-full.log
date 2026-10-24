@@ -1,0 +1,56 @@
+OK: scalar basecases le16, rows 5..8 and squares 2..12
+OK: 12 entries
+OK: 208 PQ16 shapes
+OK: ntt48 rule
+OK: route thresholds
+OK: L0 inline full products, n <= 8
+OK: default tuning tables
+support_gate: 604 checks, 0 failures
+archive build/native/libsbn4.a sha256 505d3bdba04139a1
+gate support_gate: ok (0.26 s of 5 s, exit 0)
+cpu_gate: 17 checks, 0 failures
+gate cpu_gate: ok (0.00 s of 5 s, exit 0)
+hugetlb not available here: insufficient (expected without reserved huge pages)
+region_gate: 19 checks, 0 failures
+gate region_gate: ok (0.00 s of 5 s, exit 0)
+word_gate: measured stack of mul_basecase 2000x2000: 96 B (declared 256; harness 8 B, total 104 B)
+word_gate: linear 0.02 s, products 0.10 s, stack 0.01 s
+word_gate: 41728 checks, 0 failures
+gate word_gate: ok (0.16 s of 5 s, exit 0)
+u52_gate: stack 2048x2048 measured 284624 B, bound 299776 B (scratch 283392)
+u52_gate: exhaustive 0.05 s, random 0.03 s, stack 0.01 s
+u52_gate: 16765 checks, 0 failures
+gate u52_gate: ok (0.11 s of 5 s, exit 0)
+pq16_gate: stack 4096x4096 7104 B (declared 32768)
+pq16_gate: 332 products in 0.10 s
+pq16_gate: 1329 checks, 0 failures
+gate pq16_gate: ok (0.11 s of 5 s, exit 0)
+clang++ -O2 -g -Wall -Wextra -Werror -Isrc -ffunction-sections -march=x86-64-v4 -madx -mavx512ifma -mavx512vbmi -mavx512vbmi2 -mavx512vpopcntdq -mpclmul -mvpclmulqdq -mtune=znver5 -std=c++20 -fno-exceptions -fno-rtti -Itests -MD -MF /home/dev/bigint/libsbn_v4-codex/build/native/obj/tests/tests/gate/segcarry.cpp.o.d -c tests/gate/segcarry.cpp -o /home/dev/bigint/libsbn_v4-codex/build/native/obj/tests/tests/gate/segcarry.cpp.o
+segcarry metadata: segment=80 transfer=32 builder=40 align=16
+segcarry: 729346 checks, 0 failures
+gate segcarry_gate: ok (0.01 s of 5 s, exit 0)
+clang++ -O2 -g -Wall -Wextra -Werror -Isrc -ffunction-sections -march=x86-64-v4 -madx -mavx512ifma -mavx512vbmi -mavx512vbmi2 -mavx512vpopcntdq -mpclmul -mvpclmulqdq -mtune=znver5 -std=c++20 -fno-exceptions -fno-rtti -Itests -O3 -Wno-unused-function -Wno-unneeded-internal-declaration -MD -MF /home/dev/bigint/libsbn_v4-codex/build/native/obj/tests/tests/gate/pq16_segcarry.cpp.o.d -c tests/gate/pq16_segcarry.cpp -o /home/dev/bigint/libsbn_v4-codex/build/native/obj/tests/tests/gate/pq16_segcarry.cpp.o
+pq16_segcarry: admitted linear_shapes=148 cyclic_shapes=148 products=748 squares=64 wrapped=22 segmented_emits=2316 codec_only=24; B16 narrow/wide/generic/multibit=1/1/1/1; tail next/last=1/1
+pq16_segcarry: clipped repair stores payload=427105 effective_tail=156902 omitted_logical=160
+pq16_segcarry: 843096 checks, 0 failures
+gate pq16_segcarry: ok (0.11 s of 5 s, exit 0)
+tuning_gate: 96 + 98 intervals, blob 3760 bytes, 0.04 s
+tuning_gate: 27 checks, 0 failures
+gate tuning_gate: ok (0.06 s of 5 s, exit 0)
+pq16_envelope: 196 of 196 admitted shapes and 194 of 194 fold ranges re-run in 1.57 s
+pq16_envelope: 603 checks, 0 failures
+gate pq16_envelope: ok (1.62 s of 5 s, exit 0)
+ntt48_gate: ladder at 100000 limbs: first quote 5.9 MiB, smallest 5.9 MiB; 2^45 limbs: unsupported (limit 101)
+ntt48_gate: execute stack at 16384 limbs 105016 B (declared 131072; flat 1 fused 0)
+ntt48_gate: execute stack at 65536 limbs 105632 B (declared 131072; flat 1 fused 0)
+ntt48_gate: execute stack at 300000 limbs 105632 B (declared 131072; flat 1 fused 0)
+ntt48_gate: execute stack at 700001 limbs 21752 B (declared 65536; flat 0 fused 1)
+ntt48_gate: 36 products in 0.67 s
+ntt48_gate: 326 checks, 0 failures
+gate ntt48_gate: ok (0.71 s of 5 s, exit 0)
+mul_gate: 0.56 s
+mul_gate: 25743 checks, 0 failures
+gate mul_gate: ok (0.56 s of 5 s, exit 0)
+fold_gate: 0.53 s
+fold_gate: 5527 checks, 0 failures
+gate fold_gate: ok (0.56 s of 5 s, exit 0)

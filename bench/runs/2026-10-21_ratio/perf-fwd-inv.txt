@@ -1,0 +1,21 @@
+clock pin 4.55 GHz on cpus 3,19
+== flib
+flib len   512 span   2048     225.9 ns/pass    7.06 ns/group    31.8 cycles/group @4.50
+  cycles                                                                          6725220579
+  instructions                                                                   30096244642
+  de_no_dispatch_per_slot.backend_stalls                                         20118169271
+  de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall                  1930322793
+  de_dispatch_stall_cycle_dynamic_tokens_part1.store_queue_rsrc_stall              223196295
+  de_dispatch_stall_cycle_dynamic_tokens_part2.retq                                 19163930
+  ls_dispatch.store_dispatch                                                      3399298655
+  ls_dispatch.ld_dispatch                                                         5085227034
+== lib
+lib  len   512 span   2048     265.6 ns/pass    8.30 ns/group    37.4 cycles/group @4.50
+  cycles                                                                          6724647321
+  instructions                                                                   25815273138
+  de_no_dispatch_per_slot.backend_stalls                                         24827690393
+  de_dispatch_stall_cycle_dynamic_tokens_part1.fp_sch_rsrc_stall                  2641042469
+  de_dispatch_stall_cycle_dynamic_tokens_part1.store_queue_rsrc_stall              165369381
+  de_dispatch_stall_cycle_dynamic_tokens_part2.retq                                  1529568
+  ls_dispatch.store_dispatch                                                      2918197483
+  ls_dispatch.ld_dispatch                                                         4366227406

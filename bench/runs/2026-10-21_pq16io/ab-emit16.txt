@@ -1,0 +1,51 @@
+re16b / rv1: 10 rounds
+mul: changed 31 points, unchanged 130 points
+   per round changed/unchanged: 1.021/0.997 1.023/1.010 1.042/1.020 1.024/1.019 1.013/0.992 1.071/1.035 1.025/1.012 0.993/0.991 0.969/0.996 1.010/1.009
+   median over rounds: changed 1.022, unchanged 1.010, changed relative to unchanged 1.013
+      fold pfa-16u-M3      3 points (n   6317.. 12634): relative median 1.023
+      fold pfa-16u-M5      5 points (n   5312.. 11094): relative median 0.991
+      fold pfa-16u-M7      3 points (n   7194..  7845): relative median 1.016
+      pfa-16u-M1           6 points (n   4096.. 16384): relative median 1.021
+      pfa-16u-M3           7 points (n   6049.. 24196): relative median 1.031
+      pfa-16u-M5           4 points (n   8933.. 10173): relative median 1.006
+      pfa-16u-M7           3 points (n   6889.. 13777): relative median 1.013
+sqr: changed 32 points, unchanged 129 points
+   per round changed/unchanged: 0.981/0.993 1.026/1.000 0.985/0.985 1.009/0.983 1.048/1.032 1.039/1.027 1.041/1.015 0.996/0.994 1.060/1.026 1.043/1.019
+   median over rounds: changed 1.033, unchanged 1.008, changed relative to unchanged 1.019
+      fold pfa-16u-M1      1 points (n   2139..  2139): relative median 0.999
+      fold pfa-16u-M3      4 points (n   6317.. 13193): relative median 1.035
+      fold pfa-16u-M5      3 points (n   5312.. 11094): relative median 0.982
+      fold pfa-16u-M7      1 points (n   7194..  7194): relative median 0.998
+      pfa-16u-M1          10 points (n   1024.. 16384): relative median 1.018
+      pfa-16u-M3           7 points (n   6049.. 24196): relative median 1.038
+      pfa-16u-M5           4 points (n   8933.. 10173): relative median 1.004
+      pfa-16u-M7           2 points (n   6889.. 13777): relative median 1.019
+re16b / rv1, 10 + 10 rounds, 322 points
+mul all 1.011
+     128-263    1.012  (17 pts, 1.004..1.030)
+     264-512    1.023  (16 pts, 1.008..1.036)
+     513-1024   1.005  (16 pts, 0.996..1.016)
+    1025-2048   1.000  (16 pts, 0.996..1.007)
+    2049-4096   1.015  (16 pts, 1.002..1.032)
+    4097-8192   1.014  (16 pts, 0.986..1.040)
+    8193-16384  1.022  (16 pts, 1.007..1.048)
+   16385-32768  1.017  (16 pts, 1.005..1.031)
+   32769-74368  1.007  (18 pts, 0.994..1.018)
+   74369-131072 0.999  (14 pts, 0.993..1.005)
+  lowest  5547:0.986 5312:0.989 92682:0.993 120194:0.994 40693:0.994 88752:0.995
+  highest 347:1.035 6049:1.036 362:1.036 8192:1.040 12098:1.042 11585:1.048
+  faster by >3% in every round: 0 points; slower by >3% in every round: []
+sqr all 1.013
+     128-263    0.996  (17 pts, 0.985..1.015)
+     264-512    1.016  (16 pts, 1.005..1.034)
+     513-1024   1.017  (16 pts, 1.000..1.028)
+    1025-2048   1.009  (16 pts, 1.002..1.015)
+    2049-4096   1.010  (16 pts, 1.002..1.026)
+    4097-8192   1.016  (16 pts, 0.986..1.040)
+    8193-16384  1.031  (16 pts, 0.998..1.073)
+   16385-32768  1.027  (16 pts, 1.003..1.045)
+   32769-74368  1.006  (18 pts, 0.995..1.015)
+   74369-131072 1.002  (14 pts, 0.997..1.005)
+  lowest  166:0.985 5312:0.986 206:0.987 173:0.988 181:0.989 189:0.989
+  highest 16384:1.054 13193:1.059 12634:1.061 11585:1.066 15689:1.073 12098:1.073
+  faster by >3% in every round: 0 points; slower by >3% in every round: []

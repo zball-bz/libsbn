@@ -1,0 +1,48 @@
+18a19,20
+> layouts (optional N: link-layout variants <driver>.L1 .. .LN of the same code, each with its own identity file; timing
+> process i runs variant (i - 1) mod N + 1, so the processes see N code layouts instead of one; the query runs the driver),
+353,354c355,356
+< def driver_cmd(spec, mode, tsv, seconds):
+<     d = spec['driver']
+---
+> def driver_cmd(spec, mode, tsv, seconds, path=None):
+>     d = path or spec['driver']
+374a377,392
+>     if spec.get('layouts'):
+>         out['layouts'] = []
+>         for k in range(1, int(spec['layouts']) + 1):
+>             v = layout_path(spec, k)
+>             try:
+>                 with open(v + '.json') as f:
+>                     vd = json.load(f)
+>             except (OSError, ValueError):
+>                 raise ValueError('layout variant %s has no identity file %s.json' % (v, v))
+>             h = runner.sha256(v)
+>             if vd.get('stripped_sha256') and vd['stripped_sha256'] != h:
+>                 raise ValueError('layout variant %s changed since its identity file was written' % v)
+>             if out.get('library_sha256') and vd.get('library_sha256') != out['library_sha256']:
+>                 raise ValueError('layout variant %s links library %s, the driver %s' % (
+>                     v, str(vd.get('library_sha256'))[:16], out['library_sha256'][:16]))
+>             out['layouts'].append({'path': v, 'sha256': h, 'seed': vd.get('layout_seed', k)})
+377a396,400
+> def layout_path(spec, k):
+>     """the k-th link-layout variant of the spec's driver (k = 1 .. layouts)"""
+>     return '%s.L%d' % (spec['driver'], k)
+> 
+> 
+628,629c651,653
+<             info = s.run_proc(driver_cmd(spec, '--run', tsv, seconds), os.path.join(out, 'p%d.out' % i),
+<                               os.path.join(out, 'p%d.err' % i), env=penv,
+---
+>             lay = ident['layouts'][(i - 1) % len(ident['layouts'])] if ident.get('layouts') else None
+>             info = s.run_proc(driver_cmd(spec, '--run', tsv, seconds, lay and lay['path']),
+>                               os.path.join(out, 'p%d.out' % i), os.path.join(out, 'p%d.err' % i), env=penv,
+631,632c655,659
+<             info.update(layout='perf', est_s=round(est, 3), cases=len(chunk), calib=round(calib, 3),
+<                         deadline_s=round(seconds, 1), stderr=runner.head_tail(os.path.join(out, 'p%d.err' % i)))
+---
+>             info.update(layout=os.path.basename(lay['path']).rsplit('.', 1)[-1] if lay else 'perf', est_s=round(est, 3),
+>                         cases=len(chunk), calib=round(calib, 3), deadline_s=round(seconds, 1),
+>                         stderr=runner.head_tail(os.path.join(out, 'p%d.err' % i)))
+>             if lay:
+>                 info.update(seed=lay['seed'], bin_sha256=lay['sha256'])

@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "note": "Every library translation unit, explicitly. layer: common/core/plan objects must carry no thread-local state (contract 01); cpu is the explicit CPU check (contract 03), built for baseline x86-64; region is the memory region (allocation-needs §8).",
+ "note": "Every library translation unit, explicitly. layer: common/core/plan objects must carry no thread-local state (contract 01); cpu is the explicit CPU check (contract 03), built for baseline x86-64; region is the memory region (allocation-needs \u00a78); team is the thread runtime (team.hpp: caller-owned workers, contract 02).",
  "entries": [
   {
    "path": "src/common/check.cpp",
@@ -19,6 +19,12 @@
    "language": "cxx",
    "group": "native",
    "layer": "region"
+  },
+  {
+   "path": "src/team/team.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "team"
   },
   {
    "path": "src/core/x86_64/add_n.s",
@@ -272,6 +278,7 @@
   "tools/gen_entries.py",
   "tools/gen_pq16_envelope.py",
   "tools/gen_ntt48_rule.py",
+  "tools/gen_ntt48_team_rule.py",
   "tools/gen_route.py",
   "tools/generate_full_fixed.py",
   "tools/gen_tuning_default.py"

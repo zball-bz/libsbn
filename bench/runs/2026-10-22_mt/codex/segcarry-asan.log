@@ -1,0 +1,15 @@
+OK: scalar basecases le16, rows 5..8 and squares 2..12
+OK: 12 entries
+OK: 208 PQ16 shapes
+OK: ntt48 rule
+OK: route thresholds
+OK: L0 inline full products, n <= 8
+OK: default tuning tables
+segcarry metadata: segment=80 transfer=32 builder=40 align=16
+segcarry: 729346 checks, 0 failures
+archive build/asan/libsbn4.a sha256 a0988acf634a3a25
+gate segcarry_gate: ok (0.06 s of 5 s, exit 0)
+pq16_segcarry: admitted linear_shapes=148 cyclic_shapes=148 products=748 squares=64 wrapped=22 segmented_emits=2316 codec_only=24; B16 narrow/wide/generic/multibit=1/1/1/1; tail next/last=1/1
+pq16_segcarry: clipped repair stores payload=427105 effective_tail=156902 omitted_logical=160
+pq16_segcarry: 843096 checks, 0 failures
+gate pq16_segcarry: ok (0.31 s of 5 s, exit 0)

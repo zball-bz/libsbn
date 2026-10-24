@@ -1,0 +1,53 @@
+=== mul-v4-service-1021d
+method budget mul-v4-service: 0 s of 120 s used by earlier specs; this spec may use 120 s (spec 120 s)
+clock pinned at pin 4.55 GHz (cpus 12,28): harness perfrun-v3
+run fa8d9fa0-b9c4-4de6-a174-6d1350b6e955: W1 on cpu 12; files /home/dev/.local/share/bh/runs/fa8d9fa0-b9c4-4de6-a174-6d1350b6e955
+p0 final: 0 skip records (+0 not run); 8 process files uploaded
+run fa8d9fa0-b9c4-4de6-a174-6d1350b6e955 done in 6.6 s; view http://dev-nucboxevox2:8711/#run=fa8d9fa0-b9c4-4de6-a174-6d1350b6e955
+=== mul-gmp
+method budget gmp:mul: 0 s of 30 s used by earlier specs; this spec may use 21 s (spec 21 s)
+clock pinned at pin 4.55 GHz (cpus 12,28): harness perfrun-v3
+run c6b08c6d-f600-41c4-804b-88723779aaba: W1 on cpu 12; files /home/dev/.local/share/bh/runs/c6b08c6d-f600-41c4-804b-88723779aaba
+p0 final: 0 skip records (+0 not run); 2 process files uploaded
+run c6b08c6d-f600-41c4-804b-88723779aaba done in 14.5 s; view http://dev-nucboxevox2:8711/#run=c6b08c6d-f600-41c4-804b-88723779aaba
+=== sqr-gmp
+method budget gmp:sqr: 0 s of 30 s used by earlier specs; this spec may use 30 s (spec 30 s)
+clock pinned at pin 4.55 GHz (cpus 12,28): harness perfrun-v3
+run 6144eada-aecc-4ec8-aa36-d2efe5e4061b: W1 on cpu 12; files /home/dev/.local/share/bh/runs/6144eada-aecc-4ec8-aa36-d2efe5e4061b
+p0 final: 0 skip records (+0 not run); 2 process files uploaded
+run 6144eada-aecc-4ec8-aa36-d2efe5e4061b done in 13.6 s; view http://dev-nucboxevox2:8711/#run=6144eada-aecc-4ec8-aa36-d2efe5e4061b
+=== mul-flint
+method budget flint:mul: 0 s of 30 s used by earlier specs; this spec may use 21 s (spec 21 s)
+clock pinned at pin 4.55 GHz (cpus 12,28): harness perfrun-v3
+run 217f004d-181f-4453-8634-25c306131408: W1 on cpu 12; files /home/dev/.local/share/bh/runs/217f004d-181f-4453-8634-25c306131408
+p0 final: 0 skip records (+0 not run); 2 process files uploaded
+run 217f004d-181f-4453-8634-25c306131408 done in 14.4 s; view http://dev-nucboxevox2:8711/#run=217f004d-181f-4453-8634-25c306131408
+=== sqr-flint
+method budget flint:sqr: 0 s of 30 s used by earlier specs; this spec may use 30 s (spec 30 s)
+clock pinned at pin 4.55 GHz (cpus 12,28): harness perfrun-v3
+run 2e48b129-0a73-47f6-884c-48b62c4ce63e: W1 on cpu 12; files /home/dev/.local/share/bh/runs/2e48b129-0a73-47f6-884c-48b62c4ce63e
+p0 final: 0 skip records (+0 not run); 2 process files uploaded
+run 2e48b129-0a73-47f6-884c-48b62c4ce63e done in 3.3 s; view http://dev-nucboxevox2:8711/#run=2e48b129-0a73-47f6-884c-48b62c4ce63e
+=== mul-yc-1021
+method budget mul-yc: 0 s of 120 s used by earlier specs; this spec may use 120 s (spec 120 s)
+clock pinned at pin 4.55 GHz (cpus 12,28): harness perfrun-v3
+run 58898144-7d05-42a1-a3b3-45d5405b5b92: W1 on cpu 12; files /home/dev/.local/share/bh/runs/58898144-7d05-42a1-a3b3-45d5405b5b92
+p0 final: 0 skip records (+0 not run); 1 process files uploaded
+run 58898144-7d05-42a1-a3b3-45d5405b5b92 done in 1.5 s; view http://dev-nucboxevox2:8711/#run=58898144-7d05-42a1-a3b3-45d5405b5b92
+=== sqr-flint
+method budget flint:sqr: 3 s of 30 s used by earlier specs; this spec may use 27 s (spec 30 s)
+clock pinned at pin 4.55 GHz (cpus 12,28): harness perfrun-v3
+run 648c556d-cabd-4f1b-963f-a16972551fa2: W1 on cpu 12; files /home/dev/.local/share/bh/runs/648c556d-cabd-4f1b-963f-a16972551fa2
+p0 query: 0 skip records
+p1/1 exit 0 wall 2.24 s (est 2.0, calib 1.54) T 34.5 -> 52.375 C wait 0 s points 223 timed 223
+p0 final: 0 skip records (+0 not run); 2 process files uploaded
+run 648c556d-cabd-4f1b-963f-a16972551fa2 done in 2.9 s; view http://dev-nucboxevox2:8711/#run=648c556d-cabd-4f1b-963f-a16972551fa2
+=== mul-yc-1021
+method budget mul-yc: 2 s of 120 s used by earlier specs; this spec may use 118 s (spec 120 s)
+clock pinned at pin 4.55 GHz (cpus 12,28): harness perfrun-v3
+run a843baf6-0a07-4f75-9bad-29e51fa1601d: W1 on cpu 12; files /home/dev/.local/share/bh/runs/a843baf6-0a07-4f75-9bad-29e51fa1601d
+p0 query: 0 skip records
+p1/2 exit 0 wall 3.55 s (est 2.8, calib 1.65) T 40.75 -> 64.875 C wait 0 s points 400 timed 400
+p2/2 exit 0 wall 1.26 s (est 0.7, calib 1.38) T 45.5 -> 52.0 C wait 2 s points 46 timed 46
+p0 final: 0 skip records (+0 not run); 3 process files uploaded
+run a843baf6-0a07-4f75-9bad-29e51fa1601d done in 7.9 s; view http://dev-nucboxevox2:8711/#run=a843baf6-0a07-4f75-9bad-29e51fa1601d

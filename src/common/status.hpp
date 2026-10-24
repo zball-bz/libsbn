@@ -24,6 +24,7 @@ enum class subject : uint16_t {
     hugetlb_bytes = 4,   // MAP_HUGETLB refused; needed = bytes requested
     address_space = 5,   // virtual reservation refused; needed = bytes requested
     size_limit = 6,      // value: limit id of the entry's declared mathematical limits
+    threads = 7,         // a team: value = the rank whose thread could not start, or the width asked for
 };
 
 struct status {

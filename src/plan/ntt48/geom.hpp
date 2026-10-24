@@ -20,10 +20,8 @@
 #include "plan/ntt48/tables.hpp"
 #include "plan/ntt48/coefficient_bound.hpp"
 #include "plan/ntt48/geometry_policy.hpp"
-enum { SLOT = CR_SLOT };   /* plane slot bytes: 48 canonical 6-byte residues (the engine) or 64 unpacked (cr_codec.hpp) */
 /* product-plane slot bytes of the fused LIN path (NOTES §21 hybrid: packed input planes for the
  * tile's sweeps, 64-bit product planes for the fused gather); default = SLOT (in place) */
-enum { SLOTO = CR_SLOTO };
 /* Blocked planes (NOTES §12): block j = slots [j·TB, (j+1)·TB) of every
  * virtual row, contiguous (nrows × TB slots), block stride bstride:
  *     addr(vr, slot) = (slot / TB)·bstride + (vr·TB + slot % TB)·SLOT
@@ -348,6 +346,9 @@ inline int plan_flat(Plan &pl, Arm arm, size_t an,size_t yn,int T,size_t coeffic
     pl.C=1;pl.lgC=0;pl.nrows=1;pl.L=8;pl.Lg=1;pl.lbv=(pl.need+7)/8;pl.M2=16;
     while(pl.M2<pl.lbv)pl.M2*=2;
     if(fixed_M2){if(fixed_M2<pl.M2 || (fixed_M2&(fixed_M2-1)))return 0;pl.M2=fixed_M2;}
+    // A linear product at fill >= 0.95 runs full length: the full inverse beats the truncated one there (A/B
+    // 2026-10-23: 0.976-0.988 at fill 0.96).
+    if(arm==ARM_LIN && !fixed_M2 && pl.lbv*20>=pl.M2*19)pl.lbv=pl.M2;
     if(pl.M2>(size_t(1)<<20))return 0;
     pl.M=pl.M2;pl.N=8*pl.M;pl.lbw=(pl.lbv+7)&~size_t(7);pl.nblk=pl.lbw/TB;pl.full=pl.lbv==pl.M2;
     if(arm==ARM_CYC && (!ring_rn || pl.N!=pl.need))return 0;

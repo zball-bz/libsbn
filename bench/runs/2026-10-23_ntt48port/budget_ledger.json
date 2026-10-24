@@ -1,0 +1,239 @@
+{
+ "mul-v4-ntt48-bailey-port-v": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-bailey-1023v",
+    "spent_s": 217.43,
+    "t": 1792695817.8246481
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "mul-v4-ntt48-bailey-port-z": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-bailey-1023z",
+    "spent_s": 226.17,
+    "t": 1792701567.991267
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "mul-v4-ntt48-dec-port": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-dec-1023s",
+    "spent_s": 636.15,
+    "t": 1792692354.5059445
+   }
+  ],
+  "total_s": 2400.0
+ },
+ "mul-v4-ntt48-dec-port-t": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-dec-1023t",
+    "spent_s": 114.02,
+    "t": 1792693453.6467102
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "mul-v4-ntt48-flat-port-x": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-flat-1023x",
+    "spent_s": 518.95,
+    "t": 1792698924.420603
+   }
+  ],
+  "total_s": 2400.0
+ },
+ "mul-v4-ntt48-fold-port": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-fold-1023q",
+    "spent_s": 435.1,
+    "t": 1792687064.0636268
+   }
+  ],
+  "total_s": 2400.0
+ },
+ "mul-v4-ntt48-np-port": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-np-1023p",
+    "spent_s": 599.39,
+    "t": 1792686126.9894555
+   }
+  ],
+  "total_s": 2400.0
+ },
+ "mul-v4-ntt48-packa-port": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-packa-1023u",
+    "spent_s": 352.49,
+    "t": 1792694370.964536
+   }
+  ],
+  "total_s": 2400.0
+ },
+ "mul-v4-service-port": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-w1-port-1023p",
+    "spent_s": 266.44,
+    "t": 1792685814.4639018
+   }
+  ],
+  "total_s": 600.0
+ },
+ "mul-v4-service-port-q": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-w1-port-1023q",
+    "spent_s": 265.49,
+    "t": 1792686798.1097524
+   }
+  ],
+  "total_s": 600.0
+ },
+ "mul-v4-service-port-r": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-w1-port-1023r",
+    "spent_s": 265.34,
+    "t": 1792691066.491318
+   }
+  ],
+  "total_s": 600.0
+ },
+ "mul-v4-service-port-s": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-w1-port-1023s",
+    "spent_s": 260.69,
+    "t": 1792693049.0640404
+   }
+  ],
+  "total_s": 600.0
+ },
+ "mul-v4-service-port-t": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-w1-port-1023t",
+    "spent_s": 258.24,
+    "t": 1792693790.7377172
+   }
+  ],
+  "total_s": 600.0
+ },
+ "mul-v4-service-port-u": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-w1-port-1023u",
+    "spent_s": 257.71,
+    "t": 1792694971.2489972
+   }
+  ],
+  "total_s": 600.0
+ },
+ "mul-v4-service-port-v": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-w1-port-1023v",
+    "spent_s": 256.97,
+    "t": 1792696074.836801
+   }
+  ],
+  "total_s": 600.0
+ },
+ "mul-v4-service-port-w": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-w1-port-1023w",
+    "spent_s": 257.46,
+    "t": 1792697405.2563424
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-w1-port-1023w",
+    "spent_s": 257.43,
+    "t": 1792697845.7192218
+   }
+  ],
+  "total_s": 600.0
+ },
+ "mul-v4-service-port-x": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-w1-port-1023x",
+    "spent_s": 257.15,
+    "t": 1792698651.8794851
+   }
+  ],
+  "total_s": 600.0
+ },
+ "mul-v4-service-port-y": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-w1-port-1023y",
+    "spent_s": 257.15,
+    "t": 1792699487.114008
+   }
+  ],
+  "total_s": 600.0
+ },
+ "mul-v4-service-port-y-thpcheck": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-w1-port-1023y-thpcheck",
+    "spent_s": 256.38,
+    "t": 1792703231.7344651
+   }
+  ],
+  "total_s": 600.0
+ },
+ "mul-v4-service-port-z": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-w1-port-1023z",
+    "spent_s": 256.53,
+    "t": 1792701829.976939
+   }
+  ],
+  "total_s": 600.0
+ },
+ "sqr-v4-ntt48-cand-port": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-ntt48-sqr-1023w",
+    "spent_s": 703.99,
+    "t": 1792696651.0989602
+   }
+  ],
+  "total_s": 3000.0
+ }
+}

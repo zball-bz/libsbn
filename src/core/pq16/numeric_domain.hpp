@@ -61,7 +61,9 @@ inline bool variable_supported(Shape s,const VariableInput &input) noexcept {
     // branch plan (results/odd_radix_2026-09-08/envelopes).
     unsigned cap;
     if(s.balanced)cap=balanced_cap(s.bits,s.radix);
-    else cap=s.bits==17?32768:s.bits==18?(s.radix==5?5120:8192):s.bits==19?2048:(s.radix==1?512:0); // 20b unsigned: pow2 512 only (odd radix 0.25 at the smallest shapes)
+    // 20-bit unsigned: v3's pow2 512 (odd radix 0.25 at the smallest shapes) is not admitted by the v4 envelope sweep and
+    // its kernels are not instantiated (pq16.cpp multiply_wide)
+    else cap=s.bits==17?32768:s.bits==18?(s.radix==5?5120:8192):s.bits==19?2048:0;
     // digits per operand; the balanced codec may append a carry digit when the top digit is complete
     return s.nfull<=cap&&(s.balanced?input.balanced_required:input.unsigned_required)<=2*size_t(s.nfull);
 }

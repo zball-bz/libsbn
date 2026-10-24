@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The memory region (allocation-needs §8, contract 02): explicit creation, a tables
 // segment, a LIFO value stack with subframes, hard requests that fail with
-// insufficient instead of degrading, and a default that only reserves address space.
+// insufficient instead of degrading, and a default that only reserves address space. A region with a team
+// (team-api.md §4): the team's storage and stacks after the tables, its exec holding every rank, a region on
+// them, and creation failing as team_prepare does (an unsupported width, a CPU that cannot be used, too little room)
+// with nothing left behind.
 #include "region/region.hpp"
 #include "support/gate.hpp"
+#include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <sched.h>
+#include <vector>
 
 namespace {
 
@@ -89,11 +95,51 @@ void default_reserve() {
     CHECK(resident_kib() >= before + 15 * 1024);
 }
 
+void with_team() {
+    using namespace sbn4;
+    std::vector<int> cpus;
+    cpu_set_t s;
+    if (sched_getaffinity(0, sizeof s, &s) == 0)
+        for (int c = 0; c < CPU_SETSIZE && cpus.size() < 4; ++c)
+            if (CPU_ISSET(c, &s)) cpus.push_back(c);
+    if (cpus.size() < 2) return;
+    region r;
+    region_options o;
+    o.bytes = 64 << 20;
+    o.table_bytes = 2 << 20;
+    o.team.cpus = cpus.data();
+    o.team.width = unsigned(cpus.size());
+    CHECK(r.create(o).ok() && r.team() && team_width(r.team()) == o.team.width);
+    const uint64_t team_bytes = (team_storage_bytes(o.team) + (2u << 20) - 1) / (2u << 20) * (2u << 20);
+    CHECK(r.stack().base() == r.tables() + r.table_bytes() + team_bytes);
+    const exec e = r.exec();
+    CHECK(&e.stack == &r.stack() && e.team.t == r.team() && e.team.base == 0 && e.team.width == o.team.width);
+    std::atomic<unsigned> ranks{0};
+    team_run(e.team, [](void *p, unsigned rank, unsigned) { static_cast<std::atomic<unsigned> *>(p)->fetch_or(1u << rank); }, &ranks);
+    CHECK(ranks.load() == (1u << o.team.width) - 1);
+    r.destroy();
+    CHECK(!r.team());
+    // Creation fails as team_prepare does, the region not created.
+    o.team.width = team_max_width + 1;
+    CHECK(r.create(o).c == code::unsupported && !r.team() && !r.bytes());
+    std::vector<int> bad = cpus;
+    bad.push_back(1023);
+    o.team.cpus = bad.data();
+    o.team.width = unsigned(bad.size());
+    const status st = r.create(o);
+    CHECK(st.c == code::insufficient && st.about == subject::threads && !r.team() && !r.bytes());
+    o.team.cpus = cpus.data();
+    o.team.width = unsigned(cpus.size());
+    o.bytes = 4 << 20;   // the tables and the team leave no stack
+    CHECK(r.create(o).c == code::insufficient && !r.bytes());
+}
+
 }  // namespace
 
 int main() {
     basic();
     hard_requests();
     default_reserve();
+    with_team();
     return gate::finish("region_gate");
 }

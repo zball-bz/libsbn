@@ -1,0 +1,1242 @@
+# teambench v4 (2026-10-22 ~13:35-14:30): the split-team runtime (team views, team_fork, a central barrier per leader
+# slot, region tokens (slot << 48) + id; gather and dissemination removed). pinrun.py 12,13,14,15,8,9,10,11 (both
+# locks, 4.55 GHz, --cool 95: no cool-down). Every binary compiled straight from the sources (teambench.cpp + team.cpp
+# + check.cpp, -O2 -march=x86-64-v4 -mtune=znver5, -DHAVE_TEAM_WAKE; -DTEAM_SPLIT for the split runtime).
+# "old" = team.cpp/team.hpp of mt 459d133 (before the split; teambench fixes its barrier kind to central); arms with an
+# "a" suffix add -falign-functions=64 -falign-loops=32 (code layout held fixed).
+#
+# Layouts tried (offsets mod 4096 of slot 0's arrive / release; per-rank lines mail, ack, rank):
+#   new (v0): slot = 128-aligned {count, arrive, release} (256 B): arrive 192 (second line of its 128-byte pair),
+#             release 256 (first line). w8 central 233-237 ns (old 181-186): the same swap as v3's "new2" (239-244).
+#   v1:  region counter moved to the leader's rank line; slot {arrive @0, release @192}: arrive 128 (first line),
+#        release 320 (second line). w8 central median 206 [175-215] (old 192 [181-207]), 10 runs each; aligned code:
+#        224 [204-262] vs old 184 [181-190].
+#   v2:  v1 with mail/ack/rank each on its own 128-byte pair: w8 central 195/209, no better.
+#   l2 (kept): arrive[64] and release[64] arrays placed so every hot line has the old offset mod 4096 and the old half
+#        of its pair (arrive0 128, release0 192, mail0/ack0 192, rank0 256): w8 central 171 [163-180] and 168
+#        [158-182] (old 183-185).
+#   l3:  slot = one 128-byte pair {arrive, release} (arrive0 128, release0 192, same pair): w8 central 184 [181-190],
+#        sub-team barriers 5-10 ns faster than l2 (both halves at once 108 vs 118); whole-team barriers matter more.
+#
+# Final (out7: olda vs fin = the committed sources, aligned code, 8 runs each, medians):
+#   hot empty region w2/w4/w8   old  89/100/128   new  88/103/132 ns
+#   barrier central  w2/w4/w8   old  36/108/184   new  37/106/178 ns
+#   fork w8 at 4, empty parts 164 ns; fork tree w8 to single ranks 428 ns; w4 region led by rank 0 / 4: 105 / 106 ns;
+#   w4 barrier one half alone / both halves at once 108 / 116 ns; w5 barrier led by rank 3 128 ns.
+#   wake (worker spinning or in MWAITX) regions 20-60 ns faster than old; parked + team_wake >= 10 us ahead 460 vs
+#   470 ns; parked with team_wake < 5 us ahead and fully parked regions are futex-bound (2-9 us) and vary by run.
+
+######## out.txt (old new new old: hot barrier fork; then wake park)
+clock pin 4.55 GHz on cpus 8-15,24-31
+== old hot
+hot empty region  w= 2: median 88 ns, min 86 ns (20 x 1000)
+hot empty region  w= 4: median 105 ns, min 93 ns (20 x 1000)
+hot empty region  w= 8: median 123 ns, min 111 ns (20 x 1000)
+== old barrier
+barrier central w= 2: median 36 ns, min 35 ns (20 x 1000)
+barrier central w= 4: median 101 ns, min 93 ns (20 x 1000)
+barrier central w= 8: median 181 ns, min 181 ns (20 x 1000)
+== new hot
+hot empty region  w= 2: median 120 ns, min 115 ns (20 x 1000)
+hot empty region  w= 4: median 123 ns, min 113 ns (20 x 1000)
+hot empty region  w= 8: median 136 ns, min 133 ns (20 x 1000)
+== new barrier
+barrier central w= 2: median 52 ns, min 35 ns (20 x 1000)
+barrier central w= 4: median 88 ns, min 87 ns (20 x 1000)
+barrier central w= 8: median 237 ns, min 225 ns (20 x 1000)
+== new fork
+fork w=8 at 4, empty parts                       median    129 ns, min    128 ns (20 x 1000)
+fork tree w=8 to single ranks, empty leaves      median    434 ns, min    430 ns (20 x 1000)
+empty region w=4 led by rank 0                   median    113 ns, min    110 ns (20 x 1000)
+empty region w=4 led by rank 4 (in a fork)       median    117 ns, min    112 ns (20 x 1000)
+  the same fork, no regions                      median      0 ns, min      0 ns (20 x 1000)
+barrier w=4, one half alone (in a fork)          median    100 ns, min     97 ns (20 x 1000)
+barrier w=4, both halves at once (in a fork)     median    101 ns, min     98 ns (20 x 1000)
+== new hot
+hot empty region  w= 2: median 108 ns, min 99 ns (20 x 1000)
+hot empty region  w= 4: median 122 ns, min 116 ns (20 x 1000)
+hot empty region  w= 8: median 139 ns, min 130 ns (20 x 1000)
+== new barrier
+barrier central w= 2: median 52 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 98 ns, min 88 ns (20 x 1000)
+barrier central w= 8: median 233 ns, min 220 ns (20 x 1000)
+== new fork
+fork w=8 at 4, empty parts                       median    128 ns, min    128 ns (20 x 1000)
+fork tree w=8 to single ranks, empty leaves      median    424 ns, min    421 ns (20 x 1000)
+empty region w=4 led by rank 0                   median    116 ns, min    109 ns (20 x 1000)
+empty region w=4 led by rank 4 (in a fork)       median    112 ns, min    107 ns (20 x 1000)
+  the same fork, no regions                      median      0 ns, min      0 ns (20 x 1000)
+barrier w=4, one half alone (in a fork)          median     99 ns, min     95 ns (20 x 1000)
+barrier w=4, both halves at once (in a fork)     median    101 ns, min     96 ns (20 x 1000)
+== old hot
+hot empty region  w= 2: median 92 ns, min 88 ns (20 x 1000)
+hot empty region  w= 4: median 115 ns, min 112 ns (20 x 1000)
+hot empty region  w= 8: median 130 ns, min 124 ns (20 x 1000)
+== old barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 99 ns, min 94 ns (20 x 1000)
+barrier central w= 8: median 186 ns, min 161 ns (20 x 1000)
+== old wake
+wake w= 8 back to back (spin)      last rank enters: median    110 ns, p90    150; region median    250 ns, p90    310 (n 400)
+wake w= 8 busy 5 us, spin 2 us     last rank enters: median    280 ns, p90    290; region median    450 ns, p90    460 (n 400)
+wake w= 8 busy 5 us, spin 50 us    last rank enters: median     80 ns, p90     80; region median    200 ns, p90    210 (n 400)
+wake w= 8 busy 20 us, spin 2 us    last rank enters: median    290 ns, p90    290; region median    450 ns, p90    460 (n 400)
+wake w= 8 busy 20 us, spin 50 us   last rank enters: median     80 ns, p90     90; region median    200 ns, p90    220 (n 400)
+wake w= 8 busy 100 us, spin 50 us  last rank enters: median    290 ns, p90    290; region median    440 ns, p90    460 (n 400)
+wake w= 8 gap 20 us (MWAITX)       last rank enters: median    290 ns, p90    390; region median    450 ns, p90    480 (n 400)
+wake w= 8 gap 200 us (MWAITX)      last rank enters: median    290 ns, p90    500; region median    450 ns, p90    570 (n 400)
+wake w= 8 gap 2 ms (MWAITX)        last rank enters: median    360 ns, p90    430; region median    480 ns, p90    510 (n 200)
+wake w= 8 gap 5 ms (parked)        last rank enters: median   5910 ns, p90   9110; region median   5970 ns, p90   9260 (n 100)
+== old park
+park w= 8 parked, full width             last rank enters: median   6100 ns, p90   9420; region median   6150 ns, p90   9490 (n 100)
+park w= 8 parked, team_wake 2 us ahead   last rank enters: median   2440 ns, p90   6880; region median   2490 ns, p90   6980 (n 100)
+park w= 8 parked, team_wake 5 us ahead   last rank enters: median    320 ns, p90   1380; region median    470 ns, p90   1470 (n 100)
+park w= 8 parked, team_wake 10 us ahead  last rank enters: median    310 ns, p90    320; region median    470 ns, p90    490 (n 100)
+park w= 8 parked, team_wake 20 us ahead  last rank enters: median    310 ns, p90    320; region median    470 ns, p90    490 (n 100)
+park w= 4 parked, half width             last rank enters: median   5150 ns, p90   7130; region median   5200 ns, p90   7180 (n 100)
+park w= 4 half width busy 5 us, rest parked region median    320 ns, p90    330 (n 2000; ranks 4-7 parked)
+== new wake
+wake w= 8 back to back (spin)      last rank enters: median    120 ns, p90    160; region median    220 ns, p90    270 (n 400)
+wake w= 8 busy 5 us, spin 2 us     last rank enters: median    290 ns, p90    300; region median    410 ns, p90    420 (n 400)
+wake w= 8 busy 5 us, spin 50 us    last rank enters: median     80 ns, p90     90; region median    180 ns, p90    200 (n 400)
+wake w= 8 busy 20 us, spin 2 us    last rank enters: median    290 ns, p90    300; region median    410 ns, p90    420 (n 400)
+wake w= 8 busy 20 us, spin 50 us   last rank enters: median     80 ns, p90     90; region median    170 ns, p90    200 (n 400)
+wake w= 8 busy 100 us, spin 50 us  last rank enters: median    290 ns, p90    330; region median    410 ns, p90    440 (n 400)
+wake w= 8 gap 20 us (MWAITX)       last rank enters: median    290 ns, p90    320; region median    420 ns, p90    430 (n 400)
+wake w= 8 gap 200 us (MWAITX)      last rank enters: median    300 ns, p90    390; region median    420 ns, p90    460 (n 400)
+wake w= 8 gap 2 ms (MWAITX)        last rank enters: median    370 ns, p90    440; region median    460 ns, p90    510 (n 200)
+wake w= 8 gap 5 ms (parked)        last rank enters: median   6960 ns, p90   9250; region median   7020 ns, p90   9350 (n 100)
+== new park
+park w= 8 parked, full width             last rank enters: median   6530 ns, p90   9010; region median   6580 ns, p90   9070 (n 100)
+park w= 8 parked, team_wake 2 us ahead   last rank enters: median    710 ns, p90   3100; region median    780 ns, p90   3270 (n 100)
+park w= 8 parked, team_wake 5 us ahead   last rank enters: median    310 ns, p90    460; region median    440 ns, p90    530 (n 100)
+park w= 8 parked, team_wake 10 us ahead  last rank enters: median    310 ns, p90    330; region median    430 ns, p90    450 (n 100)
+park w= 8 parked, team_wake 20 us ahead  last rank enters: median    310 ns, p90    340; region median    430 ns, p90    450 (n 100)
+park w= 4 parked, half width             last rank enters: median   4900 ns, p90   7660; region median   4970 ns, p90   7720 (n 100)
+park w= 4 half width busy 5 us, rest parked region median    340 ns, p90    350 (n 2000; ranks 4-7 parked)
+
+######## out2.txt (old v1 v2 v2 v1 old)
+clock pin 4.55 GHz on cpus 8-15,24-31
+== old hot
+hot empty region  w= 2: median 99 ns, min 95 ns (20 x 1000)
+hot empty region  w= 4: median 117 ns, min 111 ns (20 x 1000)
+hot empty region  w= 8: median 140 ns, min 135 ns (20 x 1000)
+== old barrier
+barrier central w= 2: median 36 ns, min 35 ns (20 x 1000)
+barrier central w= 4: median 99 ns, min 96 ns (20 x 1000)
+barrier central w= 8: median 192 ns, min 184 ns (20 x 1000)
+== v1 hot
+hot empty region  w= 2: median 113 ns, min 104 ns (20 x 1000)
+hot empty region  w= 4: median 116 ns, min 111 ns (20 x 1000)
+hot empty region  w= 8: median 136 ns, min 131 ns (20 x 1000)
+== v1 barrier
+barrier central w= 2: median 35 ns, min 33 ns (20 x 1000)
+barrier central w= 4: median 99 ns, min 95 ns (20 x 1000)
+barrier central w= 8: median 214 ns, min 187 ns (20 x 1000)
+== v1 fork
+fork w=8 at 4, empty parts                       median    160 ns, min    149 ns (20 x 1000)
+fork tree w=8 to single ranks, empty leaves      median    400 ns, min    398 ns (20 x 1000)
+empty region w=4 led by rank 0                   median    120 ns, min    116 ns (20 x 1000)
+empty region w=4 led by rank 4 (in a fork)       median    127 ns, min    123 ns (20 x 1000)
+  the same fork, no regions                      median      0 ns, min      0 ns (20 x 1000)
+barrier w=4, one half alone (in a fork)          median    100 ns, min     90 ns (20 x 1000)
+barrier w=4, both halves at once (in a fork)     median    105 ns, min    101 ns (20 x 1000)
+== v2 hot
+hot empty region  w= 2: median 108 ns, min 103 ns (20 x 1000)
+hot empty region  w= 4: median 120 ns, min 119 ns (20 x 1000)
+hot empty region  w= 8: median 134 ns, min 130 ns (20 x 1000)
+== v2 barrier
+barrier central w= 2: median 34 ns, min 33 ns (20 x 1000)
+barrier central w= 4: median 101 ns, min 97 ns (20 x 1000)
+barrier central w= 8: median 195 ns, min 186 ns (20 x 1000)
+== v2 fork
+fork w=8 at 4, empty parts                       median    173 ns, min    172 ns (20 x 1000)
+fork tree w=8 to single ranks, empty leaves      median    421 ns, min    414 ns (20 x 1000)
+empty region w=4 led by rank 0                   median    127 ns, min    126 ns (20 x 1000)
+empty region w=4 led by rank 4 (in a fork)       median    126 ns, min    123 ns (20 x 1000)
+  the same fork, no regions                      median      0 ns, min      0 ns (20 x 1000)
+barrier w=4, one half alone (in a fork)          median    101 ns, min     95 ns (20 x 1000)
+barrier w=4, both halves at once (in a fork)     median    103 ns, min     99 ns (20 x 1000)
+== v2 hot
+hot empty region  w= 2: median 88 ns, min 83 ns (20 x 1000)
+hot empty region  w= 4: median 125 ns, min 121 ns (20 x 1000)
+hot empty region  w= 8: median 138 ns, min 134 ns (20 x 1000)
+== v2 barrier
+barrier central w= 2: median 35 ns, min 34 ns (20 x 1000)
+barrier central w= 4: median 99 ns, min 94 ns (20 x 1000)
+barrier central w= 8: median 209 ns, min 182 ns (20 x 1000)
+== v2 fork
+fork w=8 at 4, empty parts                       median    132 ns, min    130 ns (20 x 1000)
+fork tree w=8 to single ranks, empty leaves      median    402 ns, min    401 ns (20 x 1000)
+empty region w=4 led by rank 0                   median    126 ns, min    124 ns (20 x 1000)
+empty region w=4 led by rank 4 (in a fork)       median    123 ns, min    120 ns (20 x 1000)
+  the same fork, no regions                      median      0 ns, min      0 ns (20 x 1000)
+barrier w=4, one half alone (in a fork)          median    104 ns, min    100 ns (20 x 1000)
+barrier w=4, both halves at once (in a fork)     median    102 ns, min     99 ns (20 x 1000)
+== v1 hot
+hot empty region  w= 2: median 110 ns, min 100 ns (20 x 1000)
+hot empty region  w= 4: median 126 ns, min 123 ns (20 x 1000)
+hot empty region  w= 8: median 140 ns, min 135 ns (20 x 1000)
+== v1 barrier
+barrier central w= 2: median 34 ns, min 33 ns (20 x 1000)
+barrier central w= 4: median 98 ns, min 94 ns (20 x 1000)
+barrier central w= 8: median 193 ns, min 186 ns (20 x 1000)
+== v1 fork
+fork w=8 at 4, empty parts                       median    166 ns, min    156 ns (20 x 1000)
+fork tree w=8 to single ranks, empty leaves      median    402 ns, min    400 ns (20 x 1000)
+empty region w=4 led by rank 0                   median    120 ns, min    117 ns (20 x 1000)
+empty region w=4 led by rank 4 (in a fork)       median    128 ns, min    125 ns (20 x 1000)
+  the same fork, no regions                      median      0 ns, min      0 ns (20 x 1000)
+barrier w=4, one half alone (in a fork)          median    102 ns, min     97 ns (20 x 1000)
+barrier w=4, both halves at once (in a fork)     median    106 ns, min    102 ns (20 x 1000)
+== old hot
+hot empty region  w= 2: median 91 ns, min 89 ns (20 x 1000)
+hot empty region  w= 4: median 116 ns, min 112 ns (20 x 1000)
+hot empty region  w= 8: median 131 ns, min 127 ns (20 x 1000)
+== old barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 102 ns, min 101 ns (20 x 1000)
+barrier central w= 8: median 184 ns, min 178 ns (20 x 1000)
+
+######## out3.txt (5 x (old v1 v1 old))
+clock pin 4.55 GHz on cpus 8-15,24-31
+== old hot
+hot empty region  w= 2: median 93 ns, min 91 ns (20 x 1000)
+hot empty region  w= 4: median 113 ns, min 109 ns (20 x 1000)
+hot empty region  w= 8: median 130 ns, min 125 ns (20 x 1000)
+== old barrier
+barrier central w= 2: median 35 ns, min 35 ns (20 x 1000)
+barrier central w= 4: median 100 ns, min 95 ns (20 x 1000)
+barrier central w= 8: median 194 ns, min 185 ns (20 x 1000)
+== v1 hot
+hot empty region  w= 2: median 110 ns, min 99 ns (20 x 1000)
+hot empty region  w= 4: median 121 ns, min 118 ns (20 x 1000)
+hot empty region  w= 8: median 139 ns, min 134 ns (20 x 1000)
+== v1 barrier
+barrier central w= 2: median 35 ns, min 33 ns (20 x 1000)
+barrier central w= 4: median 100 ns, min 97 ns (20 x 1000)
+barrier central w= 8: median 201 ns, min 169 ns (20 x 1000)
+== v1 hot
+hot empty region  w= 2: median 122 ns, min 102 ns (20 x 1000)
+hot empty region  w= 4: median 124 ns, min 116 ns (20 x 1000)
+hot empty region  w= 8: median 139 ns, min 135 ns (20 x 1000)
+== v1 barrier
+barrier central w= 2: median 34 ns, min 33 ns (20 x 1000)
+barrier central w= 4: median 100 ns, min 97 ns (20 x 1000)
+barrier central w= 8: median 215 ns, min 198 ns (20 x 1000)
+== old hot
+hot empty region  w= 2: median 91 ns, min 89 ns (20 x 1000)
+hot empty region  w= 4: median 117 ns, min 114 ns (20 x 1000)
+hot empty region  w= 8: median 131 ns, min 128 ns (20 x 1000)
+== old barrier
+barrier central w= 2: median 36 ns, min 35 ns (20 x 1000)
+barrier central w= 4: median 99 ns, min 97 ns (20 x 1000)
+barrier central w= 8: median 207 ns, min 179 ns (20 x 1000)
+== old hot
+hot empty region  w= 2: median 94 ns, min 92 ns (20 x 1000)
+hot empty region  w= 4: median 117 ns, min 114 ns (20 x 1000)
+hot empty region  w= 8: median 134 ns, min 132 ns (20 x 1000)
+== old barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 102 ns, min 97 ns (20 x 1000)
+barrier central w= 8: median 190 ns, min 173 ns (20 x 1000)
+== v1 hot
+hot empty region  w= 2: median 100 ns, min 100 ns (20 x 1000)
+hot empty region  w= 4: median 125 ns, min 122 ns (20 x 1000)
+hot empty region  w= 8: median 141 ns, min 132 ns (20 x 1000)
+== v1 barrier
+barrier central w= 2: median 35 ns, min 34 ns (20 x 1000)
+barrier central w= 4: median 98 ns, min 89 ns (20 x 1000)
+barrier central w= 8: median 210 ns, min 200 ns (20 x 1000)
+== v1 hot
+hot empty region  w= 2: median 100 ns, min 100 ns (20 x 1000)
+hot empty region  w= 4: median 127 ns, min 125 ns (20 x 1000)
+hot empty region  w= 8: median 137 ns, min 133 ns (20 x 1000)
+== v1 barrier
+barrier central w= 2: median 35 ns, min 35 ns (20 x 1000)
+barrier central w= 4: median 99 ns, min 97 ns (20 x 1000)
+barrier central w= 8: median 210 ns, min 196 ns (20 x 1000)
+== old hot
+hot empty region  w= 2: median 92 ns, min 89 ns (20 x 1000)
+hot empty region  w= 4: median 115 ns, min 110 ns (20 x 1000)
+hot empty region  w= 8: median 133 ns, min 128 ns (20 x 1000)
+== old barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 109 ns, min 102 ns (20 x 1000)
+barrier central w= 8: median 183 ns, min 180 ns (20 x 1000)
+== old hot
+hot empty region  w= 2: median 95 ns, min 91 ns (20 x 1000)
+hot empty region  w= 4: median 117 ns, min 114 ns (20 x 1000)
+hot empty region  w= 8: median 132 ns, min 127 ns (20 x 1000)
+== old barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 108 ns, min 95 ns (20 x 1000)
+barrier central w= 8: median 181 ns, min 177 ns (20 x 1000)
+== v1 hot
+hot empty region  w= 2: median 103 ns, min 100 ns (20 x 1000)
+hot empty region  w= 4: median 128 ns, min 126 ns (20 x 1000)
+hot empty region  w= 8: median 139 ns, min 136 ns (20 x 1000)
+== v1 barrier
+barrier central w= 2: median 35 ns, min 35 ns (20 x 1000)
+barrier central w= 4: median 99 ns, min 94 ns (20 x 1000)
+barrier central w= 8: median 175 ns, min 167 ns (20 x 1000)
+== v1 hot
+hot empty region  w= 2: median 100 ns, min 100 ns (20 x 1000)
+hot empty region  w= 4: median 123 ns, min 119 ns (20 x 1000)
+hot empty region  w= 8: median 138 ns, min 131 ns (20 x 1000)
+== v1 barrier
+barrier central w= 2: median 34 ns, min 34 ns (20 x 1000)
+barrier central w= 4: median 99 ns, min 97 ns (20 x 1000)
+barrier central w= 8: median 202 ns, min 185 ns (20 x 1000)
+== old hot
+hot empty region  w= 2: median 90 ns, min 87 ns (20 x 1000)
+hot empty region  w= 4: median 115 ns, min 111 ns (20 x 1000)
+hot empty region  w= 8: median 123 ns, min 117 ns (20 x 1000)
+== old barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 102 ns, min 100 ns (20 x 1000)
+barrier central w= 8: median 193 ns, min 185 ns (20 x 1000)
+== old hot
+hot empty region  w= 2: median 90 ns, min 87 ns (20 x 1000)
+hot empty region  w= 4: median 105 ns, min 102 ns (20 x 1000)
+hot empty region  w= 8: median 127 ns, min 121 ns (20 x 1000)
+== old barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 100 ns, min 95 ns (20 x 1000)
+barrier central w= 8: median 185 ns, min 182 ns (20 x 1000)
+== v1 hot
+hot empty region  w= 2: median 100 ns, min 100 ns (20 x 1000)
+hot empty region  w= 4: median 126 ns, min 122 ns (20 x 1000)
+hot empty region  w= 8: median 135 ns, min 131 ns (20 x 1000)
+== v1 barrier
+barrier central w= 2: median 34 ns, min 34 ns (20 x 1000)
+barrier central w= 4: median 102 ns, min 97 ns (20 x 1000)
+barrier central w= 8: median 207 ns, min 182 ns (20 x 1000)
+== v1 hot
+hot empty region  w= 2: median 107 ns, min 100 ns (20 x 1000)
+hot empty region  w= 4: median 119 ns, min 117 ns (20 x 1000)
+hot empty region  w= 8: median 135 ns, min 132 ns (20 x 1000)
+== v1 barrier
+barrier central w= 2: median 35 ns, min 34 ns (20 x 1000)
+barrier central w= 4: median 100 ns, min 98 ns (20 x 1000)
+barrier central w= 8: median 206 ns, min 175 ns (20 x 1000)
+== old hot
+hot empty region  w= 2: median 107 ns, min 90 ns (20 x 1000)
+hot empty region  w= 4: median 123 ns, min 120 ns (20 x 1000)
+hot empty region  w= 8: median 132 ns, min 128 ns (20 x 1000)
+== old barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 103 ns, min 102 ns (20 x 1000)
+barrier central w= 8: median 190 ns, min 182 ns (20 x 1000)
+== old hot
+hot empty region  w= 2: median 107 ns, min 103 ns (20 x 1000)
+hot empty region  w= 4: median 118 ns, min 113 ns (20 x 1000)
+hot empty region  w= 8: median 132 ns, min 129 ns (20 x 1000)
+== old barrier
+barrier central w= 2: median 37 ns, min 37 ns (20 x 1000)
+barrier central w= 4: median 105 ns, min 96 ns (20 x 1000)
+barrier central w= 8: median 198 ns, min 182 ns (20 x 1000)
+== v1 hot
+hot empty region  w= 2: median 101 ns, min 101 ns (20 x 1000)
+hot empty region  w= 4: median 124 ns, min 120 ns (20 x 1000)
+hot empty region  w= 8: median 138 ns, min 134 ns (20 x 1000)
+== v1 barrier
+barrier central w= 2: median 34 ns, min 34 ns (20 x 1000)
+barrier central w= 4: median 101 ns, min 99 ns (20 x 1000)
+barrier central w= 8: median 211 ns, min 186 ns (20 x 1000)
+== v1 hot
+hot empty region  w= 2: median 125 ns, min 124 ns (20 x 1000)
+hot empty region  w= 4: median 120 ns, min 117 ns (20 x 1000)
+hot empty region  w= 8: median 136 ns, min 129 ns (20 x 1000)
+== v1 barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 102 ns, min 98 ns (20 x 1000)
+barrier central w= 8: median 197 ns, min 189 ns (20 x 1000)
+== old hot
+hot empty region  w= 2: median 103 ns, min 92 ns (20 x 1000)
+hot empty region  w= 4: median 117 ns, min 111 ns (20 x 1000)
+hot empty region  w= 8: median 133 ns, min 128 ns (20 x 1000)
+== old barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 100 ns, min 96 ns (20 x 1000)
+barrier central w= 8: median 197 ns, min 186 ns (20 x 1000)
+
+######## out4.txt (5 x (olda v1a v1a olda))
+clock pin 4.55 GHz on cpus 8-15,24-31
+== olda hot
+hot empty region  w= 2: median 88 ns, min 86 ns (20 x 1000)
+hot empty region  w= 4: median 96 ns, min 92 ns (20 x 1000)
+hot empty region  w= 8: median 125 ns, min 118 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 35 ns, min 35 ns (20 x 1000)
+barrier central w= 4: median 100 ns, min 97 ns (20 x 1000)
+barrier central w= 8: median 184 ns, min 179 ns (20 x 1000)
+== v1a hot
+hot empty region  w= 2: median 107 ns, min 98 ns (20 x 1000)
+hot empty region  w= 4: median 106 ns, min 100 ns (20 x 1000)
+hot empty region  w= 8: median 128 ns, min 123 ns (20 x 1000)
+== v1a barrier
+barrier central w= 2: median 36 ns, min 35 ns (20 x 1000)
+barrier central w= 4: median 91 ns, min 88 ns (20 x 1000)
+barrier central w= 8: median 226 ns, min 215 ns (20 x 1000)
+== v1a hot
+hot empty region  w= 2: median 112 ns, min 107 ns (20 x 1000)
+hot empty region  w= 4: median 107 ns, min 104 ns (20 x 1000)
+hot empty region  w= 8: median 129 ns, min 122 ns (20 x 1000)
+== v1a barrier
+barrier central w= 2: median 36 ns, min 35 ns (20 x 1000)
+barrier central w= 4: median 103 ns, min 87 ns (20 x 1000)
+barrier central w= 8: median 224 ns, min 170 ns (20 x 1000)
+== olda hot
+hot empty region  w= 2: median 89 ns, min 87 ns (20 x 1000)
+hot empty region  w= 4: median 97 ns, min 89 ns (20 x 1000)
+hot empty region  w= 8: median 122 ns, min 115 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 36 ns, min 35 ns (20 x 1000)
+barrier central w= 4: median 107 ns, min 105 ns (20 x 1000)
+barrier central w= 8: median 184 ns, min 173 ns (20 x 1000)
+== olda hot
+hot empty region  w= 2: median 89 ns, min 87 ns (20 x 1000)
+hot empty region  w= 4: median 94 ns, min 90 ns (20 x 1000)
+hot empty region  w= 8: median 122 ns, min 114 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 35 ns, min 35 ns (20 x 1000)
+barrier central w= 4: median 103 ns, min 97 ns (20 x 1000)
+barrier central w= 8: median 189 ns, min 176 ns (20 x 1000)
+== v1a hot
+hot empty region  w= 2: median 100 ns, min 100 ns (20 x 1000)
+hot empty region  w= 4: median 115 ns, min 106 ns (20 x 1000)
+hot empty region  w= 8: median 130 ns, min 125 ns (20 x 1000)
+== v1a barrier
+barrier central w= 2: median 37 ns, min 35 ns (20 x 1000)
+barrier central w= 4: median 89 ns, min 89 ns (20 x 1000)
+barrier central w= 8: median 226 ns, min 170 ns (20 x 1000)
+== v1a hot
+hot empty region  w= 2: median 100 ns, min 100 ns (20 x 1000)
+hot empty region  w= 4: median 109 ns, min 106 ns (20 x 1000)
+hot empty region  w= 8: median 131 ns, min 119 ns (20 x 1000)
+== v1a barrier
+barrier central w= 2: median 35 ns, min 35 ns (20 x 1000)
+barrier central w= 4: median 91 ns, min 87 ns (20 x 1000)
+barrier central w= 8: median 224 ns, min 214 ns (20 x 1000)
+== olda hot
+hot empty region  w= 2: median 103 ns, min 101 ns (20 x 1000)
+hot empty region  w= 4: median 104 ns, min 93 ns (20 x 1000)
+hot empty region  w= 8: median 123 ns, min 116 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 36 ns, min 35 ns (20 x 1000)
+barrier central w= 4: median 103 ns, min 95 ns (20 x 1000)
+barrier central w= 8: median 182 ns, min 179 ns (20 x 1000)
+== olda hot
+hot empty region  w= 2: median 101 ns, min 98 ns (20 x 1000)
+hot empty region  w= 4: median 104 ns, min 100 ns (20 x 1000)
+hot empty region  w= 8: median 129 ns, min 124 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 36 ns, min 35 ns (20 x 1000)
+barrier central w= 4: median 107 ns, min 101 ns (20 x 1000)
+barrier central w= 8: median 182 ns, min 180 ns (20 x 1000)
+== v1a hot
+hot empty region  w= 2: median 100 ns, min 100 ns (20 x 1000)
+hot empty region  w= 4: median 108 ns, min 103 ns (20 x 1000)
+hot empty region  w= 8: median 131 ns, min 123 ns (20 x 1000)
+== v1a barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 97 ns, min 88 ns (20 x 1000)
+barrier central w= 8: median 210 ns, min 197 ns (20 x 1000)
+== v1a hot
+hot empty region  w= 2: median 100 ns, min 99 ns (20 x 1000)
+hot empty region  w= 4: median 110 ns, min 105 ns (20 x 1000)
+hot empty region  w= 8: median 132 ns, min 123 ns (20 x 1000)
+== v1a barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 91 ns, min 89 ns (20 x 1000)
+barrier central w= 8: median 204 ns, min 187 ns (20 x 1000)
+== olda hot
+hot empty region  w= 2: median 89 ns, min 87 ns (20 x 1000)
+hot empty region  w= 4: median 106 ns, min 94 ns (20 x 1000)
+hot empty region  w= 8: median 124 ns, min 118 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 120 ns, min 114 ns (20 x 1000)
+barrier central w= 8: median 185 ns, min 179 ns (20 x 1000)
+== olda hot
+hot empty region  w= 2: median 89 ns, min 87 ns (20 x 1000)
+hot empty region  w= 4: median 101 ns, min 97 ns (20 x 1000)
+hot empty region  w= 8: median 126 ns, min 116 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 36 ns, min 35 ns (20 x 1000)
+barrier central w= 4: median 102 ns, min 96 ns (20 x 1000)
+barrier central w= 8: median 181 ns, min 179 ns (20 x 1000)
+== v1a hot
+hot empty region  w= 2: median 100 ns, min 97 ns (20 x 1000)
+hot empty region  w= 4: median 106 ns, min 101 ns (20 x 1000)
+hot empty region  w= 8: median 136 ns, min 132 ns (20 x 1000)
+== v1a barrier
+barrier central w= 2: median 35 ns, min 35 ns (20 x 1000)
+barrier central w= 4: median 94 ns, min 89 ns (20 x 1000)
+barrier central w= 8: median 213 ns, min 199 ns (20 x 1000)
+== v1a hot
+hot empty region  w= 2: median 102 ns, min 100 ns (20 x 1000)
+hot empty region  w= 4: median 118 ns, min 113 ns (20 x 1000)
+hot empty region  w= 8: median 142 ns, min 139 ns (20 x 1000)
+== v1a barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 101 ns, min 89 ns (20 x 1000)
+barrier central w= 8: median 205 ns, min 200 ns (20 x 1000)
+== olda hot
+hot empty region  w= 2: median 114 ns, min 112 ns (20 x 1000)
+hot empty region  w= 4: median 116 ns, min 107 ns (20 x 1000)
+hot empty region  w= 8: median 129 ns, min 120 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 105 ns, min 100 ns (20 x 1000)
+barrier central w= 8: median 190 ns, min 188 ns (20 x 1000)
+== olda hot
+hot empty region  w= 2: median 91 ns, min 88 ns (20 x 1000)
+hot empty region  w= 4: median 108 ns, min 98 ns (20 x 1000)
+hot empty region  w= 8: median 131 ns, min 124 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 99 ns, min 96 ns (20 x 1000)
+barrier central w= 8: median 189 ns, min 184 ns (20 x 1000)
+== v1a hot
+hot empty region  w= 2: median 113 ns, min 98 ns (20 x 1000)
+hot empty region  w= 4: median 119 ns, min 115 ns (20 x 1000)
+hot empty region  w= 8: median 138 ns, min 135 ns (20 x 1000)
+== v1a barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 103 ns, min 90 ns (20 x 1000)
+barrier central w= 8: median 262 ns, min 251 ns (20 x 1000)
+== v1a hot
+hot empty region  w= 2: median 101 ns, min 101 ns (20 x 1000)
+hot empty region  w= 4: median 114 ns, min 106 ns (20 x 1000)
+hot empty region  w= 8: median 142 ns, min 135 ns (20 x 1000)
+== v1a barrier
+barrier central w= 2: median 35 ns, min 35 ns (20 x 1000)
+barrier central w= 4: median 90 ns, min 90 ns (20 x 1000)
+barrier central w= 8: median 226 ns, min 197 ns (20 x 1000)
+== olda hot
+hot empty region  w= 2: median 89 ns, min 84 ns (20 x 1000)
+hot empty region  w= 4: median 100 ns, min 97 ns (20 x 1000)
+hot empty region  w= 8: median 127 ns, min 118 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 110 ns, min 106 ns (20 x 1000)
+barrier central w= 8: median 185 ns, min 178 ns (20 x 1000)
+
+######## out5.txt (5 x (olda l2a l2a olda))
+clock pin 4.55 GHz on cpus 8-15,24-31
+== olda hot
+hot empty region  w= 2: median 96 ns, min 92 ns (20 x 1000)
+hot empty region  w= 4: median 104 ns, min 100 ns (20 x 1000)
+hot empty region  w= 8: median 123 ns, min 112 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 36 ns, min 35 ns (20 x 1000)
+barrier central w= 4: median 100 ns, min 98 ns (20 x 1000)
+barrier central w= 8: median 183 ns, min 178 ns (20 x 1000)
+== l2a hot
+hot empty region  w= 2: median 108 ns, min 86 ns (20 x 1000)
+hot empty region  w= 4: median 107 ns, min 105 ns (20 x 1000)
+hot empty region  w= 8: median 126 ns, min 118 ns (20 x 1000)
+== l2a barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 101 ns, min 92 ns (20 x 1000)
+barrier central w= 8: median 163 ns, min 157 ns (20 x 1000)
+== l2a hot
+hot empty region  w= 2: median 88 ns, min 83 ns (20 x 1000)
+hot empty region  w= 4: median 104 ns, min 100 ns (20 x 1000)
+hot empty region  w= 8: median 127 ns, min 115 ns (20 x 1000)
+== l2a barrier
+barrier central w= 2: median 37 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 111 ns, min 98 ns (20 x 1000)
+barrier central w= 8: median 165 ns, min 160 ns (20 x 1000)
+== olda hot
+hot empty region  w= 2: median 92 ns, min 88 ns (20 x 1000)
+hot empty region  w= 4: median 123 ns, min 116 ns (20 x 1000)
+hot empty region  w= 8: median 122 ns, min 119 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 35 ns, min 35 ns (20 x 1000)
+barrier central w= 4: median 107 ns, min 97 ns (20 x 1000)
+barrier central w= 8: median 182 ns, min 177 ns (20 x 1000)
+== olda hot
+hot empty region  w= 2: median 88 ns, min 86 ns (20 x 1000)
+hot empty region  w= 4: median 96 ns, min 94 ns (20 x 1000)
+hot empty region  w= 8: median 129 ns, min 124 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 37 ns, min 35 ns (20 x 1000)
+barrier central w= 4: median 107 ns, min 98 ns (20 x 1000)
+barrier central w= 8: median 183 ns, min 171 ns (20 x 1000)
+== l2a hot
+hot empty region  w= 2: median 89 ns, min 86 ns (20 x 1000)
+hot empty region  w= 4: median 105 ns, min 100 ns (20 x 1000)
+hot empty region  w= 8: median 126 ns, min 116 ns (20 x 1000)
+== l2a barrier
+barrier central w= 2: median 37 ns, min 37 ns (20 x 1000)
+barrier central w= 4: median 98 ns, min 93 ns (20 x 1000)
+barrier central w= 8: median 167 ns, min 163 ns (20 x 1000)
+== l2a hot
+hot empty region  w= 2: median 85 ns, min 82 ns (20 x 1000)
+hot empty region  w= 4: median 102 ns, min 95 ns (20 x 1000)
+hot empty region  w= 8: median 136 ns, min 128 ns (20 x 1000)
+== l2a barrier
+barrier central w= 2: median 37 ns, min 37 ns (20 x 1000)
+barrier central w= 4: median 99 ns, min 93 ns (20 x 1000)
+barrier central w= 8: median 165 ns, min 160 ns (20 x 1000)
+== olda hot
+hot empty region  w= 2: median 91 ns, min 89 ns (20 x 1000)
+hot empty region  w= 4: median 96 ns, min 91 ns (20 x 1000)
+hot empty region  w= 8: median 125 ns, min 117 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 36 ns, min 35 ns (20 x 1000)
+barrier central w= 4: median 98 ns, min 96 ns (20 x 1000)
+barrier central w= 8: median 176 ns, min 174 ns (20 x 1000)
+== olda hot
+hot empty region  w= 2: median 89 ns, min 84 ns (20 x 1000)
+hot empty region  w= 4: median 102 ns, min 95 ns (20 x 1000)
+hot empty region  w= 8: median 123 ns, min 117 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 111 ns, min 103 ns (20 x 1000)
+barrier central w= 8: median 183 ns, min 179 ns (20 x 1000)
+== l2a hot
+hot empty region  w= 2: median 85 ns, min 83 ns (20 x 1000)
+hot empty region  w= 4: median 96 ns, min 93 ns (20 x 1000)
+hot empty region  w= 8: median 129 ns, min 122 ns (20 x 1000)
+== l2a barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 100 ns, min 93 ns (20 x 1000)
+barrier central w= 8: median 180 ns, min 162 ns (20 x 1000)
+== l2a hot
+hot empty region  w= 2: median 86 ns, min 83 ns (20 x 1000)
+hot empty region  w= 4: median 108 ns, min 99 ns (20 x 1000)
+hot empty region  w= 8: median 134 ns, min 119 ns (20 x 1000)
+== l2a barrier
+barrier central w= 2: median 37 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 102 ns, min 97 ns (20 x 1000)
+barrier central w= 8: median 173 ns, min 162 ns (20 x 1000)
+== olda hot
+hot empty region  w= 2: median 92 ns, min 88 ns (20 x 1000)
+hot empty region  w= 4: median 100 ns, min 98 ns (20 x 1000)
+hot empty region  w= 8: median 124 ns, min 114 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 35 ns, min 35 ns (20 x 1000)
+barrier central w= 4: median 108 ns, min 102 ns (20 x 1000)
+barrier central w= 8: median 186 ns, min 182 ns (20 x 1000)
+== olda hot
+hot empty region  w= 2: median 90 ns, min 88 ns (20 x 1000)
+hot empty region  w= 4: median 98 ns, min 93 ns (20 x 1000)
+hot empty region  w= 8: median 122 ns, min 116 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 98 ns, min 95 ns (20 x 1000)
+barrier central w= 8: median 188 ns, min 185 ns (20 x 1000)
+== l2a hot
+hot empty region  w= 2: median 83 ns, min 82 ns (20 x 1000)
+hot empty region  w= 4: median 99 ns, min 95 ns (20 x 1000)
+hot empty region  w= 8: median 131 ns, min 125 ns (20 x 1000)
+== l2a barrier
+barrier central w= 2: median 37 ns, min 37 ns (20 x 1000)
+barrier central w= 4: median 100 ns, min 92 ns (20 x 1000)
+barrier central w= 8: median 179 ns, min 172 ns (20 x 1000)
+== l2a hot
+hot empty region  w= 2: median 87 ns, min 84 ns (20 x 1000)
+hot empty region  w= 4: median 106 ns, min 96 ns (20 x 1000)
+hot empty region  w= 8: median 131 ns, min 123 ns (20 x 1000)
+== l2a barrier
+barrier central w= 2: median 37 ns, min 37 ns (20 x 1000)
+barrier central w= 4: median 101 ns, min 95 ns (20 x 1000)
+barrier central w= 8: median 169 ns, min 159 ns (20 x 1000)
+== olda hot
+hot empty region  w= 2: median 95 ns, min 90 ns (20 x 1000)
+hot empty region  w= 4: median 98 ns, min 94 ns (20 x 1000)
+hot empty region  w= 8: median 126 ns, min 111 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 100 ns, min 98 ns (20 x 1000)
+barrier central w= 8: median 189 ns, min 174 ns (20 x 1000)
+== olda hot
+hot empty region  w= 2: median 93 ns, min 90 ns (20 x 1000)
+hot empty region  w= 4: median 95 ns, min 92 ns (20 x 1000)
+hot empty region  w= 8: median 125 ns, min 114 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 104 ns, min 102 ns (20 x 1000)
+barrier central w= 8: median 185 ns, min 178 ns (20 x 1000)
+== l2a hot
+hot empty region  w= 2: median 88 ns, min 87 ns (20 x 1000)
+hot empty region  w= 4: median 103 ns, min 98 ns (20 x 1000)
+hot empty region  w= 8: median 132 ns, min 126 ns (20 x 1000)
+== l2a barrier
+barrier central w= 2: median 37 ns, min 37 ns (20 x 1000)
+barrier central w= 4: median 101 ns, min 97 ns (20 x 1000)
+barrier central w= 8: median 177 ns, min 162 ns (20 x 1000)
+== l2a hot
+hot empty region  w= 2: median 88 ns, min 84 ns (20 x 1000)
+hot empty region  w= 4: median 103 ns, min 101 ns (20 x 1000)
+hot empty region  w= 8: median 135 ns, min 129 ns (20 x 1000)
+== l2a barrier
+barrier central w= 2: median 37 ns, min 37 ns (20 x 1000)
+barrier central w= 4: median 98 ns, min 93 ns (20 x 1000)
+barrier central w= 8: median 176 ns, min 166 ns (20 x 1000)
+== olda hot
+hot empty region  w= 2: median 93 ns, min 91 ns (20 x 1000)
+hot empty region  w= 4: median 101 ns, min 97 ns (20 x 1000)
+hot empty region  w= 8: median 128 ns, min 122 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 100 ns, min 97 ns (20 x 1000)
+barrier central w= 8: median 177 ns, min 175 ns (20 x 1000)
+
+######## out6.txt (3 x (olda l2a l3a l3a l2a olda))
+clock pin 4.55 GHz on cpus 8-15,24-31
+== olda hot
+hot empty region  w= 2: median 89 ns, min 87 ns (20 x 1000)
+hot empty region  w= 4: median 103 ns, min 99 ns (20 x 1000)
+hot empty region  w= 8: median 126 ns, min 122 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 37 ns, min 35 ns (20 x 1000)
+barrier central w= 4: median 104 ns, min 96 ns (20 x 1000)
+barrier central w= 8: median 183 ns, min 175 ns (20 x 1000)
+== l2a hot
+hot empty region  w= 2: median 107 ns, min 101 ns (20 x 1000)
+hot empty region  w= 4: median 103 ns, min 101 ns (20 x 1000)
+hot empty region  w= 8: median 119 ns, min 112 ns (20 x 1000)
+== l2a barrier
+barrier central w= 2: median 37 ns, min 35 ns (20 x 1000)
+barrier central w= 4: median 103 ns, min 91 ns (20 x 1000)
+barrier central w= 8: median 169 ns, min 158 ns (20 x 1000)
+== l2a fork
+fork w=8 at 4, empty parts                       median    164 ns, min    158 ns (20 x 1000)
+fork tree w=8 to single ranks, empty leaves      median    402 ns, min    379 ns (20 x 1000)
+empty region w=4 led by rank 0                   median    109 ns, min    105 ns (20 x 1000)
+empty region w=4 led by rank 4 (in a fork)       median    105 ns, min    101 ns (20 x 1000)
+  the same fork, no regions                      median      0 ns, min      0 ns (20 x 1000)
+barrier w=4, one half alone (in a fork)          median    108 ns, min    105 ns (20 x 1000)
+barrier w=4 led by rank 4 (in a fork)            median    109 ns, min    103 ns (20 x 1000)
+barrier w=5 led by rank 3 (in a fork)            median    129 ns, min    113 ns (20 x 1000)
+barrier w=4, both halves at once (in a fork)     median    123 ns, min    116 ns (20 x 1000)
+== l3a hot
+hot empty region  w= 2: median 97 ns, min 96 ns (20 x 1000)
+hot empty region  w= 4: median 114 ns, min 109 ns (20 x 1000)
+hot empty region  w= 8: median 130 ns, min 113 ns (20 x 1000)
+== l3a barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 108 ns, min 101 ns (20 x 1000)
+barrier central w= 8: median 185 ns, min 171 ns (20 x 1000)
+== l3a fork
+fork w=8 at 4, empty parts                       median    168 ns, min    166 ns (20 x 1000)
+fork tree w=8 to single ranks, empty leaves      median    433 ns, min    425 ns (20 x 1000)
+empty region w=4 led by rank 0                   median    106 ns, min     95 ns (20 x 1000)
+empty region w=4 led by rank 4 (in a fork)       median    103 ns, min    102 ns (20 x 1000)
+  the same fork, no regions                      median      0 ns, min      0 ns (20 x 1000)
+barrier w=4, one half alone (in a fork)          median    104 ns, min     99 ns (20 x 1000)
+barrier w=4 led by rank 4 (in a fork)            median    104 ns, min     95 ns (20 x 1000)
+barrier w=5 led by rank 3 (in a fork)            median    112 ns, min    106 ns (20 x 1000)
+barrier w=4, both halves at once (in a fork)     median    107 ns, min    104 ns (20 x 1000)
+== l3a hot
+hot empty region  w= 2: median 86 ns, min 83 ns (20 x 1000)
+hot empty region  w= 4: median 96 ns, min 94 ns (20 x 1000)
+hot empty region  w= 8: median 131 ns, min 118 ns (20 x 1000)
+== l3a barrier
+barrier central w= 2: median 37 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 104 ns, min 90 ns (20 x 1000)
+barrier central w= 8: median 183 ns, min 172 ns (20 x 1000)
+== l3a fork
+fork w=8 at 4, empty parts                       median    178 ns, min    176 ns (20 x 1000)
+fork tree w=8 to single ranks, empty leaves      median    452 ns, min    422 ns (20 x 1000)
+empty region w=4 led by rank 0                   median    107 ns, min    103 ns (20 x 1000)
+empty region w=4 led by rank 4 (in a fork)       median    101 ns, min     98 ns (20 x 1000)
+  the same fork, no regions                      median      0 ns, min      0 ns (20 x 1000)
+barrier w=4, one half alone (in a fork)          median    104 ns, min     97 ns (20 x 1000)
+barrier w=4 led by rank 4 (in a fork)            median    101 ns, min     99 ns (20 x 1000)
+barrier w=5 led by rank 3 (in a fork)            median    119 ns, min    115 ns (20 x 1000)
+barrier w=4, both halves at once (in a fork)     median    109 ns, min    102 ns (20 x 1000)
+== l2a hot
+hot empty region  w= 2: median 91 ns, min 88 ns (20 x 1000)
+hot empty region  w= 4: median 105 ns, min 103 ns (20 x 1000)
+hot empty region  w= 8: median 130 ns, min 113 ns (20 x 1000)
+== l2a barrier
+barrier central w= 2: median 35 ns, min 35 ns (20 x 1000)
+barrier central w= 4: median 98 ns, min 91 ns (20 x 1000)
+barrier central w= 8: median 158 ns, min 157 ns (20 x 1000)
+== l2a fork
+fork w=8 at 4, empty parts                       median    170 ns, min    161 ns (20 x 1000)
+fork tree w=8 to single ranks, empty leaves      median    433 ns, min    421 ns (20 x 1000)
+empty region w=4 led by rank 0                   median    117 ns, min    114 ns (20 x 1000)
+empty region w=4 led by rank 4 (in a fork)       median    112 ns, min    107 ns (20 x 1000)
+  the same fork, no regions                      median      0 ns, min      0 ns (20 x 1000)
+barrier w=4, one half alone (in a fork)          median    111 ns, min     98 ns (20 x 1000)
+barrier w=4 led by rank 4 (in a fork)            median    114 ns, min    107 ns (20 x 1000)
+barrier w=5 led by rank 3 (in a fork)            median    121 ns, min    112 ns (20 x 1000)
+barrier w=4, both halves at once (in a fork)     median    114 ns, min    110 ns (20 x 1000)
+== olda hot
+hot empty region  w= 2: median 93 ns, min 89 ns (20 x 1000)
+hot empty region  w= 4: median 98 ns, min 94 ns (20 x 1000)
+hot empty region  w= 8: median 126 ns, min 124 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 37 ns, min 37 ns (20 x 1000)
+barrier central w= 4: median 106 ns, min 101 ns (20 x 1000)
+barrier central w= 8: median 186 ns, min 173 ns (20 x 1000)
+== olda hot
+hot empty region  w= 2: median 90 ns, min 88 ns (20 x 1000)
+hot empty region  w= 4: median 123 ns, min 118 ns (20 x 1000)
+hot empty region  w= 8: median 125 ns, min 120 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 36 ns, min 35 ns (20 x 1000)
+barrier central w= 4: median 102 ns, min 95 ns (20 x 1000)
+barrier central w= 8: median 184 ns, min 175 ns (20 x 1000)
+== l2a hot
+hot empty region  w= 2: median 97 ns, min 96 ns (20 x 1000)
+hot empty region  w= 4: median 95 ns, min 93 ns (20 x 1000)
+hot empty region  w= 8: median 121 ns, min 111 ns (20 x 1000)
+== l2a barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 104 ns, min 94 ns (20 x 1000)
+barrier central w= 8: median 182 ns, min 158 ns (20 x 1000)
+== l2a fork
+fork w=8 at 4, empty parts                       median    158 ns, min    155 ns (20 x 1000)
+fork tree w=8 to single ranks, empty leaves      median    442 ns, min    436 ns (20 x 1000)
+empty region w=4 led by rank 0                   median     95 ns, min     91 ns (20 x 1000)
+empty region w=4 led by rank 4 (in a fork)       median     99 ns, min     96 ns (20 x 1000)
+  the same fork, no regions                      median      0 ns, min      0 ns (20 x 1000)
+barrier w=4, one half alone (in a fork)          median    111 ns, min    100 ns (20 x 1000)
+barrier w=4 led by rank 4 (in a fork)            median    117 ns, min     95 ns (20 x 1000)
+barrier w=5 led by rank 3 (in a fork)            median    127 ns, min    119 ns (20 x 1000)
+barrier w=4, both halves at once (in a fork)     median    117 ns, min    110 ns (20 x 1000)
+== l3a hot
+hot empty region  w= 2: median 106 ns, min 103 ns (20 x 1000)
+hot empty region  w= 4: median 102 ns, min 101 ns (20 x 1000)
+hot empty region  w= 8: median 135 ns, min 133 ns (20 x 1000)
+== l3a barrier
+barrier central w= 2: median 37 ns, min 37 ns (20 x 1000)
+barrier central w= 4: median 106 ns, min 98 ns (20 x 1000)
+barrier central w= 8: median 190 ns, min 176 ns (20 x 1000)
+== l3a fork
+fork w=8 at 4, empty parts                       median    166 ns, min    149 ns (20 x 1000)
+fork tree w=8 to single ranks, empty leaves      median    452 ns, min    440 ns (20 x 1000)
+empty region w=4 led by rank 0                   median     96 ns, min     92 ns (20 x 1000)
+empty region w=4 led by rank 4 (in a fork)       median    105 ns, min    101 ns (20 x 1000)
+  the same fork, no regions                      median      0 ns, min      0 ns (20 x 1000)
+barrier w=4, one half alone (in a fork)          median    108 ns, min    105 ns (20 x 1000)
+barrier w=4 led by rank 4 (in a fork)            median    102 ns, min     95 ns (20 x 1000)
+barrier w=5 led by rank 3 (in a fork)            median    121 ns, min    112 ns (20 x 1000)
+barrier w=4, both halves at once (in a fork)     median    108 ns, min    105 ns (20 x 1000)
+== l3a hot
+hot empty region  w= 2: median 84 ns, min 82 ns (20 x 1000)
+hot empty region  w= 4: median 98 ns, min 94 ns (20 x 1000)
+hot empty region  w= 8: median 133 ns, min 124 ns (20 x 1000)
+== l3a barrier
+barrier central w= 2: median 37 ns, min 37 ns (20 x 1000)
+barrier central w= 4: median 110 ns, min 96 ns (20 x 1000)
+barrier central w= 8: median 184 ns, min 159 ns (20 x 1000)
+== l3a fork
+fork w=8 at 4, empty parts                       median    159 ns, min    157 ns (20 x 1000)
+fork tree w=8 to single ranks, empty leaves      median    395 ns, min    389 ns (20 x 1000)
+empty region w=4 led by rank 0                   median    102 ns, min    100 ns (20 x 1000)
+empty region w=4 led by rank 4 (in a fork)       median    103 ns, min    102 ns (20 x 1000)
+  the same fork, no regions                      median      0 ns, min      0 ns (20 x 1000)
+barrier w=4, one half alone (in a fork)          median    106 ns, min    104 ns (20 x 1000)
+barrier w=4 led by rank 4 (in a fork)            median    101 ns, min     94 ns (20 x 1000)
+barrier w=5 led by rank 3 (in a fork)            median    125 ns, min    119 ns (20 x 1000)
+barrier w=4, both halves at once (in a fork)     median    107 ns, min    105 ns (20 x 1000)
+== l2a hot
+hot empty region  w= 2: median 84 ns, min 82 ns (20 x 1000)
+hot empty region  w= 4: median 96 ns, min 93 ns (20 x 1000)
+hot empty region  w= 8: median 126 ns, min 116 ns (20 x 1000)
+== l2a barrier
+barrier central w= 2: median 37 ns, min 37 ns (20 x 1000)
+barrier central w= 4: median 95 ns, min 91 ns (20 x 1000)
+barrier central w= 8: median 167 ns, min 159 ns (20 x 1000)
+== l2a fork
+fork w=8 at 4, empty parts                       median    143 ns, min    139 ns (20 x 1000)
+fork tree w=8 to single ranks, empty leaves      median    413 ns, min    394 ns (20 x 1000)
+empty region w=4 led by rank 0                   median    102 ns, min    100 ns (20 x 1000)
+empty region w=4 led by rank 4 (in a fork)       median     96 ns, min     95 ns (20 x 1000)
+  the same fork, no regions                      median      0 ns, min      0 ns (20 x 1000)
+barrier w=4, one half alone (in a fork)          median    110 ns, min    103 ns (20 x 1000)
+barrier w=4 led by rank 4 (in a fork)            median    109 ns, min     95 ns (20 x 1000)
+barrier w=5 led by rank 3 (in a fork)            median    126 ns, min    114 ns (20 x 1000)
+barrier w=4, both halves at once (in a fork)     median    121 ns, min    112 ns (20 x 1000)
+== olda hot
+hot empty region  w= 2: median 103 ns, min 102 ns (20 x 1000)
+hot empty region  w= 4: median 96 ns, min 93 ns (20 x 1000)
+hot empty region  w= 8: median 128 ns, min 120 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 37 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 98 ns, min 96 ns (20 x 1000)
+barrier central w= 8: median 191 ns, min 183 ns (20 x 1000)
+== olda hot
+hot empty region  w= 2: median 103 ns, min 101 ns (20 x 1000)
+hot empty region  w= 4: median 98 ns, min 92 ns (20 x 1000)
+hot empty region  w= 8: median 128 ns, min 121 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 101 ns, min 96 ns (20 x 1000)
+barrier central w= 8: median 192 ns, min 182 ns (20 x 1000)
+== l2a hot
+hot empty region  w= 2: median 86 ns, min 84 ns (20 x 1000)
+hot empty region  w= 4: median 98 ns, min 95 ns (20 x 1000)
+hot empty region  w= 8: median 124 ns, min 117 ns (20 x 1000)
+== l2a barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 100 ns, min 94 ns (20 x 1000)
+barrier central w= 8: median 174 ns, min 159 ns (20 x 1000)
+== l2a fork
+fork w=8 at 4, empty parts                       median    169 ns, min    164 ns (20 x 1000)
+fork tree w=8 to single ranks, empty leaves      median    406 ns, min    397 ns (20 x 1000)
+empty region w=4 led by rank 0                   median    106 ns, min    104 ns (20 x 1000)
+empty region w=4 led by rank 4 (in a fork)       median    105 ns, min    103 ns (20 x 1000)
+  the same fork, no regions                      median      0 ns, min      0 ns (20 x 1000)
+barrier w=4, one half alone (in a fork)          median    107 ns, min     93 ns (20 x 1000)
+barrier w=4 led by rank 4 (in a fork)            median    110 ns, min     95 ns (20 x 1000)
+barrier w=5 led by rank 3 (in a fork)            median    129 ns, min    119 ns (20 x 1000)
+barrier w=4, both halves at once (in a fork)     median    119 ns, min    108 ns (20 x 1000)
+== l3a hot
+hot empty region  w= 2: median 85 ns, min 82 ns (20 x 1000)
+hot empty region  w= 4: median 98 ns, min 96 ns (20 x 1000)
+hot empty region  w= 8: median 141 ns, min 136 ns (20 x 1000)
+== l3a barrier
+barrier central w= 2: median 37 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 111 ns, min 102 ns (20 x 1000)
+barrier central w= 8: median 186 ns, min 164 ns (20 x 1000)
+== l3a fork
+fork w=8 at 4, empty parts                       median    171 ns, min    149 ns (20 x 1000)
+fork tree w=8 to single ranks, empty leaves      median    442 ns, min    436 ns (20 x 1000)
+empty region w=4 led by rank 0                   median     96 ns, min     93 ns (20 x 1000)
+empty region w=4 led by rank 4 (in a fork)       median    106 ns, min     94 ns (20 x 1000)
+  the same fork, no regions                      median      0 ns, min      0 ns (20 x 1000)
+barrier w=4, one half alone (in a fork)          median    107 ns, min     96 ns (20 x 1000)
+barrier w=4 led by rank 4 (in a fork)            median    100 ns, min     95 ns (20 x 1000)
+barrier w=5 led by rank 3 (in a fork)            median    131 ns, min    113 ns (20 x 1000)
+barrier w=4, both halves at once (in a fork)     median    111 ns, min    106 ns (20 x 1000)
+== l3a hot
+hot empty region  w= 2: median 88 ns, min 86 ns (20 x 1000)
+hot empty region  w= 4: median 112 ns, min 104 ns (20 x 1000)
+hot empty region  w= 8: median 130 ns, min 119 ns (20 x 1000)
+== l3a barrier
+barrier central w= 2: median 38 ns, min 37 ns (20 x 1000)
+barrier central w= 4: median 110 ns, min 100 ns (20 x 1000)
+barrier central w= 8: median 181 ns, min 168 ns (20 x 1000)
+== l3a fork
+fork w=8 at 4, empty parts                       median    171 ns, min    154 ns (20 x 1000)
+fork tree w=8 to single ranks, empty leaves      median    447 ns, min    434 ns (20 x 1000)
+empty region w=4 led by rank 0                   median    106 ns, min     98 ns (20 x 1000)
+empty region w=4 led by rank 4 (in a fork)       median    109 ns, min    105 ns (20 x 1000)
+  the same fork, no regions                      median      0 ns, min      0 ns (20 x 1000)
+barrier w=4, one half alone (in a fork)          median    106 ns, min     92 ns (20 x 1000)
+barrier w=4 led by rank 4 (in a fork)            median    102 ns, min     99 ns (20 x 1000)
+barrier w=5 led by rank 3 (in a fork)            median    129 ns, min    117 ns (20 x 1000)
+barrier w=4, both halves at once (in a fork)     median    108 ns, min    106 ns (20 x 1000)
+== l2a hot
+hot empty region  w= 2: median 87 ns, min 84 ns (20 x 1000)
+hot empty region  w= 4: median 106 ns, min 103 ns (20 x 1000)
+hot empty region  w= 8: median 123 ns, min 113 ns (20 x 1000)
+== l2a barrier
+barrier central w= 2: median 37 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 100 ns, min 93 ns (20 x 1000)
+barrier central w= 8: median 167 ns, min 160 ns (20 x 1000)
+== l2a fork
+fork w=8 at 4, empty parts                       median    161 ns, min    160 ns (20 x 1000)
+fork tree w=8 to single ranks, empty leaves      median    441 ns, min    434 ns (20 x 1000)
+empty region w=4 led by rank 0                   median    103 ns, min    100 ns (20 x 1000)
+empty region w=4 led by rank 4 (in a fork)       median     98 ns, min     95 ns (20 x 1000)
+  the same fork, no regions                      median      0 ns, min      0 ns (20 x 1000)
+barrier w=4, one half alone (in a fork)          median    102 ns, min     98 ns (20 x 1000)
+barrier w=4 led by rank 4 (in a fork)            median     95 ns, min     95 ns (20 x 1000)
+barrier w=5 led by rank 3 (in a fork)            median    149 ns, min    123 ns (20 x 1000)
+barrier w=4, both halves at once (in a fork)     median    117 ns, min     98 ns (20 x 1000)
+== olda hot
+hot empty region  w= 2: median 90 ns, min 87 ns (20 x 1000)
+hot empty region  w= 4: median 97 ns, min 94 ns (20 x 1000)
+hot empty region  w= 8: median 131 ns, min 124 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 101 ns, min 98 ns (20 x 1000)
+barrier central w= 8: median 178 ns, min 175 ns (20 x 1000)
+
+######## out7.txt (4 x (olda fin fin olda), then wake/park olda fin fin olda)
+clock pin 4.55 GHz on cpus 8-15,24-31
+== olda hot
+hot empty region  w= 2: median 89 ns, min 87 ns (20 x 1000)
+hot empty region  w= 4: median 113 ns, min 100 ns (20 x 1000)
+hot empty region  w= 8: median 132 ns, min 125 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 35 ns, min 35 ns (20 x 1000)
+barrier central w= 4: median 109 ns, min 107 ns (20 x 1000)
+barrier central w= 8: median 195 ns, min 181 ns (20 x 1000)
+== fin hot
+hot empty region  w= 2: median 93 ns, min 89 ns (20 x 1000)
+hot empty region  w= 4: median 108 ns, min 103 ns (20 x 1000)
+hot empty region  w= 8: median 130 ns, min 118 ns (20 x 1000)
+== fin barrier
+barrier central w= 2: median 37 ns, min 37 ns (20 x 1000)
+barrier central w= 4: median 101 ns, min 99 ns (20 x 1000)
+barrier central w= 8: median 167 ns, min 157 ns (20 x 1000)
+== fin fork
+fork w=8 at 4, empty parts                       median    175 ns, min    165 ns (20 x 1000)
+fork tree w=8 to single ranks, empty leaves      median    426 ns, min    419 ns (20 x 1000)
+empty region w=4 led by rank 0                   median    104 ns, min    102 ns (20 x 1000)
+empty region w=4 led by rank 4 (in a fork)       median    105 ns, min    102 ns (20 x 1000)
+  the same fork, no regions                      median      0 ns, min      0 ns (20 x 1000)
+barrier w=4, one half alone (in a fork)          median    108 ns, min     99 ns (20 x 1000)
+barrier w=4 led by rank 4 (in a fork)            median    114 ns, min    104 ns (20 x 1000)
+barrier w=5 led by rank 3 (in a fork)            median    128 ns, min    122 ns (20 x 1000)
+barrier w=4, both halves at once (in a fork)     median    116 ns, min    105 ns (20 x 1000)
+== fin hot
+hot empty region  w= 2: median 99 ns, min 97 ns (20 x 1000)
+hot empty region  w= 4: median 96 ns, min 92 ns (20 x 1000)
+hot empty region  w= 8: median 126 ns, min 119 ns (20 x 1000)
+== fin barrier
+barrier central w= 2: median 37 ns, min 37 ns (20 x 1000)
+barrier central w= 4: median 100 ns, min 91 ns (20 x 1000)
+barrier central w= 8: median 169 ns, min 158 ns (20 x 1000)
+== fin fork
+fork w=8 at 4, empty parts                       median    161 ns, min    153 ns (20 x 1000)
+fork tree w=8 to single ranks, empty leaves      median    394 ns, min    392 ns (20 x 1000)
+empty region w=4 led by rank 0                   median     95 ns, min     92 ns (20 x 1000)
+empty region w=4 led by rank 4 (in a fork)       median    102 ns, min     99 ns (20 x 1000)
+  the same fork, no regions                      median      0 ns, min      0 ns (20 x 1000)
+barrier w=4, one half alone (in a fork)          median    107 ns, min     96 ns (20 x 1000)
+barrier w=4 led by rank 4 (in a fork)            median    114 ns, min     94 ns (20 x 1000)
+barrier w=5 led by rank 3 (in a fork)            median    132 ns, min    122 ns (20 x 1000)
+barrier w=4, both halves at once (in a fork)     median    116 ns, min    111 ns (20 x 1000)
+== olda hot
+hot empty region  w= 2: median 87 ns, min 86 ns (20 x 1000)
+hot empty region  w= 4: median 97 ns, min 93 ns (20 x 1000)
+hot empty region  w= 8: median 124 ns, min 114 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 115 ns, min 98 ns (20 x 1000)
+barrier central w= 8: median 182 ns, min 177 ns (20 x 1000)
+== olda hot
+hot empty region  w= 2: median 89 ns, min 86 ns (20 x 1000)
+hot empty region  w= 4: median 121 ns, min 92 ns (20 x 1000)
+hot empty region  w= 8: median 128 ns, min 118 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 37 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 128 ns, min 95 ns (20 x 1000)
+barrier central w= 8: median 192 ns, min 186 ns (20 x 1000)
+== fin hot
+hot empty region  w= 2: median 89 ns, min 83 ns (20 x 1000)
+hot empty region  w= 4: median 127 ns, min 98 ns (20 x 1000)
+hot empty region  w= 8: median 135 ns, min 131 ns (20 x 1000)
+== fin barrier
+barrier central w= 2: median 37 ns, min 37 ns (20 x 1000)
+barrier central w= 4: median 120 ns, min 92 ns (20 x 1000)
+barrier central w= 8: median 176 ns, min 170 ns (20 x 1000)
+== fin fork
+fork w=8 at 4, empty parts                       median    169 ns, min    163 ns (20 x 1000)
+fork tree w=8 to single ranks, empty leaves      median    431 ns, min    418 ns (20 x 1000)
+empty region w=4 led by rank 0                   median    117 ns, min    114 ns (20 x 1000)
+empty region w=4 led by rank 4 (in a fork)       median    109 ns, min    105 ns (20 x 1000)
+  the same fork, no regions                      median      0 ns, min      0 ns (20 x 1000)
+barrier w=4, one half alone (in a fork)          median    105 ns, min     99 ns (20 x 1000)
+barrier w=4 led by rank 4 (in a fork)            median    115 ns, min    105 ns (20 x 1000)
+barrier w=5 led by rank 3 (in a fork)            median    127 ns, min    120 ns (20 x 1000)
+barrier w=4, both halves at once (in a fork)     median    116 ns, min    110 ns (20 x 1000)
+== fin hot
+hot empty region  w= 2: median 84 ns, min 84 ns (20 x 1000)
+hot empty region  w= 4: median 98 ns, min 94 ns (20 x 1000)
+hot empty region  w= 8: median 133 ns, min 127 ns (20 x 1000)
+== fin barrier
+barrier central w= 2: median 37 ns, min 37 ns (20 x 1000)
+barrier central w= 4: median 113 ns, min 106 ns (20 x 1000)
+barrier central w= 8: median 187 ns, min 159 ns (20 x 1000)
+== fin fork
+fork w=8 at 4, empty parts                       median    163 ns, min    141 ns (20 x 1000)
+fork tree w=8 to single ranks, empty leaves      median    460 ns, min    438 ns (20 x 1000)
+empty region w=4 led by rank 0                   median    106 ns, min    102 ns (20 x 1000)
+empty region w=4 led by rank 4 (in a fork)       median     97 ns, min     94 ns (20 x 1000)
+  the same fork, no regions                      median      0 ns, min      0 ns (20 x 1000)
+barrier w=4, one half alone (in a fork)          median    102 ns, min     93 ns (20 x 1000)
+barrier w=4 led by rank 4 (in a fork)            median    112 ns, min    102 ns (20 x 1000)
+barrier w=5 led by rank 3 (in a fork)            median    135 ns, min    123 ns (20 x 1000)
+barrier w=4, both halves at once (in a fork)     median    118 ns, min    110 ns (20 x 1000)
+== olda hot
+hot empty region  w= 2: median 94 ns, min 91 ns (20 x 1000)
+hot empty region  w= 4: median 109 ns, min 106 ns (20 x 1000)
+hot empty region  w= 8: median 121 ns, min 116 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 103 ns, min 96 ns (20 x 1000)
+barrier central w= 8: median 177 ns, min 173 ns (20 x 1000)
+== olda hot
+hot empty region  w= 2: median 89 ns, min 86 ns (20 x 1000)
+hot empty region  w= 4: median 101 ns, min 96 ns (20 x 1000)
+hot empty region  w= 8: median 126 ns, min 121 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 103 ns, min 96 ns (20 x 1000)
+barrier central w= 8: median 176 ns, min 168 ns (20 x 1000)
+== fin hot
+hot empty region  w= 2: median 88 ns, min 85 ns (20 x 1000)
+hot empty region  w= 4: median 120 ns, min 101 ns (20 x 1000)
+hot empty region  w= 8: median 169 ns, min 140 ns (20 x 1000)
+== fin barrier
+barrier central w= 2: median 37 ns, min 37 ns (20 x 1000)
+barrier central w= 4: median 112 ns, min 91 ns (20 x 1000)
+barrier central w= 8: median 190 ns, min 159 ns (20 x 1000)
+== fin fork
+fork w=8 at 4, empty parts                       median    155 ns, min    145 ns (20 x 1000)
+fork tree w=8 to single ranks, empty leaves      median    399 ns, min    388 ns (20 x 1000)
+empty region w=4 led by rank 0                   median     97 ns, min     95 ns (20 x 1000)
+empty region w=4 led by rank 4 (in a fork)       median    106 ns, min    103 ns (20 x 1000)
+  the same fork, no regions                      median      0 ns, min      0 ns (20 x 1000)
+barrier w=4, one half alone (in a fork)          median    121 ns, min    111 ns (20 x 1000)
+barrier w=4 led by rank 4 (in a fork)            median    105 ns, min     97 ns (20 x 1000)
+barrier w=5 led by rank 3 (in a fork)            median    125 ns, min    123 ns (20 x 1000)
+barrier w=4, both halves at once (in a fork)     median    114 ns, min    107 ns (20 x 1000)
+== fin hot
+hot empty region  w= 2: median 85 ns, min 83 ns (20 x 1000)
+hot empty region  w= 4: median 97 ns, min 94 ns (20 x 1000)
+hot empty region  w= 8: median 131 ns, min 117 ns (20 x 1000)
+== fin barrier
+barrier central w= 2: median 37 ns, min 37 ns (20 x 1000)
+barrier central w= 4: median 98 ns, min 92 ns (20 x 1000)
+barrier central w= 8: median 180 ns, min 161 ns (20 x 1000)
+== fin fork
+fork w=8 at 4, empty parts                       median    166 ns, min    166 ns (20 x 1000)
+fork tree w=8 to single ranks, empty leaves      median    444 ns, min    440 ns (20 x 1000)
+empty region w=4 led by rank 0                   median    107 ns, min    102 ns (20 x 1000)
+empty region w=4 led by rank 4 (in a fork)       median    108 ns, min    105 ns (20 x 1000)
+  the same fork, no regions                      median      0 ns, min      0 ns (20 x 1000)
+barrier w=4, one half alone (in a fork)          median    109 ns, min    100 ns (20 x 1000)
+barrier w=4 led by rank 4 (in a fork)            median    118 ns, min     96 ns (20 x 1000)
+barrier w=5 led by rank 3 (in a fork)            median    130 ns, min    120 ns (20 x 1000)
+barrier w=4, both halves at once (in a fork)     median    115 ns, min    106 ns (20 x 1000)
+== olda hot
+hot empty region  w= 2: median 89 ns, min 87 ns (20 x 1000)
+hot empty region  w= 4: median 98 ns, min 93 ns (20 x 1000)
+hot empty region  w= 8: median 127 ns, min 120 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 107 ns, min 101 ns (20 x 1000)
+barrier central w= 8: median 187 ns, min 179 ns (20 x 1000)
+== olda hot
+hot empty region  w= 2: median 89 ns, min 87 ns (20 x 1000)
+hot empty region  w= 4: median 100 ns, min 95 ns (20 x 1000)
+hot empty region  w= 8: median 130 ns, min 116 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 114 ns, min 108 ns (20 x 1000)
+barrier central w= 8: median 182 ns, min 176 ns (20 x 1000)
+== fin hot
+hot empty region  w= 2: median 84 ns, min 83 ns (20 x 1000)
+hot empty region  w= 4: median 97 ns, min 94 ns (20 x 1000)
+hot empty region  w= 8: median 128 ns, min 116 ns (20 x 1000)
+== fin barrier
+barrier central w= 2: median 37 ns, min 37 ns (20 x 1000)
+barrier central w= 4: median 99 ns, min 91 ns (20 x 1000)
+barrier central w= 8: median 174 ns, min 159 ns (20 x 1000)
+== fin fork
+fork w=8 at 4, empty parts                       median    148 ns, min    147 ns (20 x 1000)
+fork tree w=8 to single ranks, empty leaves      median    398 ns, min    385 ns (20 x 1000)
+empty region w=4 led by rank 0                   median    106 ns, min    100 ns (20 x 1000)
+empty region w=4 led by rank 4 (in a fork)       median    117 ns, min    107 ns (20 x 1000)
+  the same fork, no regions                      median      0 ns, min      0 ns (20 x 1000)
+barrier w=4, one half alone (in a fork)          median    106 ns, min     98 ns (20 x 1000)
+barrier w=4 led by rank 4 (in a fork)            median    108 ns, min     99 ns (20 x 1000)
+barrier w=5 led by rank 3 (in a fork)            median    129 ns, min    116 ns (20 x 1000)
+barrier w=4, both halves at once (in a fork)     median    115 ns, min    108 ns (20 x 1000)
+== fin hot
+hot empty region  w= 2: median 108 ns, min 102 ns (20 x 1000)
+hot empty region  w= 4: median 109 ns, min 106 ns (20 x 1000)
+hot empty region  w= 8: median 134 ns, min 128 ns (20 x 1000)
+== fin barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 116 ns, min 98 ns (20 x 1000)
+barrier central w= 8: median 179 ns, min 161 ns (20 x 1000)
+== fin fork
+fork w=8 at 4, empty parts                       median    165 ns, min    155 ns (20 x 1000)
+fork tree w=8 to single ranks, empty leaves      median    447 ns, min    437 ns (20 x 1000)
+empty region w=4 led by rank 0                   median    100 ns, min     96 ns (20 x 1000)
+empty region w=4 led by rank 4 (in a fork)       median    101 ns, min     98 ns (20 x 1000)
+  the same fork, no regions                      median      0 ns, min      0 ns (20 x 1000)
+barrier w=4, one half alone (in a fork)          median    113 ns, min    107 ns (20 x 1000)
+barrier w=4 led by rank 4 (in a fork)            median    111 ns, min    103 ns (20 x 1000)
+barrier w=5 led by rank 3 (in a fork)            median    126 ns, min    121 ns (20 x 1000)
+barrier w=4, both halves at once (in a fork)     median    117 ns, min    109 ns (20 x 1000)
+== olda hot
+hot empty region  w= 2: median 91 ns, min 88 ns (20 x 1000)
+hot empty region  w= 4: median 99 ns, min 93 ns (20 x 1000)
+hot empty region  w= 8: median 130 ns, min 124 ns (20 x 1000)
+== olda barrier
+barrier central w= 2: median 36 ns, min 36 ns (20 x 1000)
+barrier central w= 4: median 99 ns, min 94 ns (20 x 1000)
+barrier central w= 8: median 186 ns, min 172 ns (20 x 1000)
+== olda wake
+wake w= 8 back to back (spin)      last rank enters: median    110 ns, p90    160; region median    260 ns, p90    310 (n 400)
+wake w= 8 busy 5 us, spin 2 us     last rank enters: median    290 ns, p90    290; region median    450 ns, p90    460 (n 400)
+wake w= 8 busy 5 us, spin 50 us    last rank enters: median     80 ns, p90     90; region median    200 ns, p90    220 (n 400)
+wake w= 8 busy 20 us, spin 2 us    last rank enters: median    290 ns, p90    290; region median    440 ns, p90    460 (n 400)
+wake w= 8 busy 20 us, spin 50 us   last rank enters: median     80 ns, p90    100; region median    200 ns, p90    240 (n 400)
+wake w= 8 busy 100 us, spin 50 us  last rank enters: median    290 ns, p90    310; region median    450 ns, p90    470 (n 400)
+wake w= 8 gap 20 us (MWAITX)       last rank enters: median    290 ns, p90    330; region median    450 ns, p90    470 (n 400)
+wake w= 8 gap 200 us (MWAITX)      last rank enters: median    290 ns, p90    430; region median    450 ns, p90    520 (n 400)
+wake w= 8 gap 2 ms (MWAITX)        last rank enters: median    350 ns, p90    420; region median    460 ns, p90    510 (n 200)
+wake w= 8 gap 5 ms (parked)        last rank enters: median   7700 ns, p90  10260; region median   7760 ns, p90  10420 (n 100)
+== olda park
+park w= 8 parked, full width             last rank enters: median   8700 ns, p90  47640; region median   8760 ns, p90  47790 (n 100)
+park w= 8 parked, team_wake 2 us ahead   last rank enters: median   2120 ns, p90   5710; region median   2180 ns, p90   6210 (n 100)
+park w= 8 parked, team_wake 5 us ahead   last rank enters: median    320 ns, p90   1030; region median    470 ns, p90   1460 (n 100)
+park w= 8 parked, team_wake 10 us ahead  last rank enters: median    310 ns, p90    370; region median    460 ns, p90    490 (n 100)
+park w= 8 parked, team_wake 20 us ahead  last rank enters: median    310 ns, p90    350; region median    460 ns, p90    490 (n 100)
+park w= 4 parked, half width             last rank enters: median   5510 ns, p90   9000; region median   5570 ns, p90   9250 (n 100)
+park w= 4 half width busy 5 us, rest parked region median    320 ns, p90    330 (n 2000; ranks 4-7 parked)
+== fin wake
+wake w= 8 back to back (spin)      last rank enters: median    110 ns, p90    150; region median    220 ns, p90    260 (n 400)
+wake w= 8 busy 5 us, spin 2 us     last rank enters: median    290 ns, p90    330; region median    410 ns, p90    440 (n 400)
+wake w= 8 busy 5 us, spin 50 us    last rank enters: median     80 ns, p90     90; region median    180 ns, p90    210 (n 400)
+wake w= 8 busy 20 us, spin 2 us    last rank enters: median    290 ns, p90    290; region median    390 ns, p90    410 (n 400)
+wake w= 8 busy 20 us, spin 50 us   last rank enters: median     80 ns, p90    100; region median    180 ns, p90    210 (n 400)
+wake w= 8 busy 100 us, spin 50 us  last rank enters: median    290 ns, p90    300; region median    390 ns, p90    410 (n 400)
+wake w= 8 gap 20 us (MWAITX)       last rank enters: median    290 ns, p90    320; region median    410 ns, p90    430 (n 400)
+wake w= 8 gap 200 us (MWAITX)      last rank enters: median    290 ns, p90    390; region median    410 ns, p90    460 (n 400)
+wake w= 8 gap 2 ms (MWAITX)        last rank enters: median    420 ns, p90    440; region median    480 ns, p90    520 (n 200)
+wake w= 8 gap 5 ms (parked)        last rank enters: median   7900 ns, p90  10420; region median   7960 ns, p90  10570 (n 100)
+== fin park
+park w= 8 parked, full width             last rank enters: median   8510 ns, p90  12150; region median   8590 ns, p90  12260 (n 100)
+park w= 8 parked, team_wake 2 us ahead   last rank enters: median   2800 ns, p90   8570; region median   2910 ns, p90   8680 (n 100)
+park w= 8 parked, team_wake 5 us ahead   last rank enters: median    440 ns, p90   7560; region median    500 ns, p90   7610 (n 100)
+park w= 8 parked, team_wake 10 us ahead  last rank enters: median    410 ns, p90    860; region median    470 ns, p90    920 (n 100)
+park w= 8 parked, team_wake 20 us ahead  last rank enters: median    410 ns, p90    440; region median    470 ns, p90    510 (n 100)
+park w= 4 parked, half width             last rank enters: median   5850 ns, p90   9250; region median   5920 ns, p90   9370 (n 100)
+park w= 4 half width busy 5 us, rest parked region median    330 ns, p90    350 (n 2000; ranks 4-7 parked)
+== fin wake
+wake w= 8 back to back (spin)      last rank enters: median    110 ns, p90    150; region median    220 ns, p90    260 (n 400)
+wake w= 8 busy 5 us, spin 2 us     last rank enters: median    290 ns, p90    290; region median    410 ns, p90    420 (n 400)
+wake w= 8 busy 5 us, spin 50 us    last rank enters: median     80 ns, p90     90; region median    180 ns, p90    200 (n 400)
+wake w= 8 busy 20 us, spin 2 us    last rank enters: median    290 ns, p90    290; region median    410 ns, p90    420 (n 400)
+wake w= 8 busy 20 us, spin 50 us   last rank enters: median     80 ns, p90     90; region median    170 ns, p90    200 (n 400)
+wake w= 8 busy 100 us, spin 50 us  last rank enters: median    290 ns, p90    310; region median    410 ns, p90    430 (n 400)
+wake w= 8 gap 20 us (MWAITX)       last rank enters: median    290 ns, p90    360; region median    410 ns, p90    440 (n 400)
+wake w= 8 gap 200 us (MWAITX)      last rank enters: median    290 ns, p90    760; region median    410 ns, p90    840 (n 400)
+wake w= 8 gap 2 ms (MWAITX)        last rank enters: median    420 ns, p90    430; region median    480 ns, p90    520 (n 200)
+wake w= 8 gap 5 ms (parked)        last rank enters: median   8740 ns, p90  10620; region median   8830 ns, p90  11010 (n 100)
+== fin park
+park w= 8 parked, full width             last rank enters: median   8960 ns, p90  10690; region median   9030 ns, p90  10850 (n 100)
+park w= 8 parked, team_wake 2 us ahead   last rank enters: median   2750 ns, p90   3950; region median   2850 ns, p90   4040 (n 100)
+park w= 8 parked, team_wake 5 us ahead   last rank enters: median    420 ns, p90   2610; region median    480 ns, p90   2680 (n 100)
+park w= 8 parked, team_wake 10 us ahead  last rank enters: median    410 ns, p90    430; region median    470 ns, p90    510 (n 100)
+park w= 8 parked, team_wake 20 us ahead  last rank enters: median    420 ns, p90    430; region median    470 ns, p90    510 (n 100)
+park w= 4 parked, half width             last rank enters: median   6910 ns, p90  11480; region median   6970 ns, p90  11650 (n 100)
+park w= 4 half width busy 5 us, rest parked region median    320 ns, p90    330 (n 2000; ranks 4-7 parked)
+== olda wake
+wake w= 8 back to back (spin)      last rank enters: median    110 ns, p90    140; region median    250 ns, p90    300 (n 400)
+wake w= 8 busy 5 us, spin 2 us     last rank enters: median    280 ns, p90    290; region median    450 ns, p90    460 (n 400)
+wake w= 8 busy 5 us, spin 50 us    last rank enters: median     80 ns, p90     80; region median    200 ns, p90    220 (n 400)
+wake w= 8 busy 20 us, spin 2 us    last rank enters: median    290 ns, p90    290; region median    450 ns, p90    460 (n 400)
+wake w= 8 busy 20 us, spin 50 us   last rank enters: median     80 ns, p90     90; region median    200 ns, p90    220 (n 400)
+wake w= 8 busy 100 us, spin 50 us  last rank enters: median    290 ns, p90    300; region median    450 ns, p90    460 (n 400)
+wake w= 8 gap 20 us (MWAITX)       last rank enters: median    290 ns, p90    330; region median    450 ns, p90    470 (n 400)
+wake w= 8 gap 200 us (MWAITX)      last rank enters: median    290 ns, p90    550; region median    450 ns, p90    640 (n 400)
+wake w= 8 gap 2 ms (MWAITX)        last rank enters: median    360 ns, p90    440; region median    470 ns, p90    510 (n 200)
+wake w= 8 gap 5 ms (parked)        last rank enters: median   8400 ns, p90   9590; region median   8510 ns, p90   9760 (n 100)
+== olda park
+park w= 8 parked, full width             last rank enters: median   8450 ns, p90  13850; region median   8580 ns, p90  14010 (n 100)
+park w= 8 parked, team_wake 2 us ahead   last rank enters: median   2290 ns, p90   4410; region median   2360 ns, p90   4780 (n 100)
+park w= 8 parked, team_wake 5 us ahead   last rank enters: median    340 ns, p90   7480; region median    470 ns, p90   7740 (n 100)
+park w= 8 parked, team_wake 10 us ahead  last rank enters: median    310 ns, p90    360; region median    460 ns, p90    500 (n 100)
+park w= 8 parked, team_wake 20 us ahead  last rank enters: median    310 ns, p90    350; region median    460 ns, p90    490 (n 100)
+park w= 4 parked, half width             last rank enters: median   5620 ns, p90   7980; region median   5690 ns, p90   8020 (n 100)
+park w= 4 half width busy 5 us, rest parked region median    330 ns, p90    340 (n 2000; ranks 4-7 parked)

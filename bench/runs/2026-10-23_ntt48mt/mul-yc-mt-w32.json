@@ -1,0 +1,87 @@
+{
+ "name": "mul-yc-mt-w32-1023",
+ "operations": [
+  "mul"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-port/build/yc_mul_mt/artifact.json",
+ "impls": {
+  "yc.product": {
+   "lib": "yc",
+   "ver": "0.8.7.9547-zn5",
+   "code": "828c5e5ac08b610e",
+   "arena": false,
+   "mem": true,
+   "min": 131072,
+   "max": 8388608,
+   "desc": "y-cruncher 0.8.7.9547 (24-ZN5) in-process through its own entries (gdb launcher, detached): mul = BigFloat multiply 0x481b50 at precision an+bn (exact), sqr = BigInt square 0x48ba20; engine roots retained, size dispatch/plan/kernels inside the timer, math pool allocated once outside; W>1: y-cruncher launched with -TD:w and its push pool, every thread pinned to the bh set (helper bench/runs/2026-10-22_ycmt, v4 harness, residue output check)",
+   "model": [
+    [
+     1,
+     6e-08
+    ],
+    [
+     16,
+     4e-07
+    ],
+    [
+     128,
+     4e-06
+    ],
+    [
+     1024,
+     4e-05
+    ],
+    [
+     16384,
+     0.0006
+    ],
+    [
+     131072,
+     0.006
+    ],
+    [
+     1048576,
+     0.05
+    ],
+    [
+     8388608,
+     0.45
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh-w32",
+   "protocol": "warm_engine_fresh_call",
+   "workers": 32,
+   "cpuset": "w32"
+  }
+ ],
+ "driver_cpus_env": true,
+ "oracle": "residue",
+ "grid": {
+  "min": 131072,
+  "max": 8388608,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "target_ns": 1000000,
+ "warm_ns": 2000000,
+ "large_s": 0.02,
+ "proc_s": 10,
+ "proc_cases": 400,
+ "ram_budget": 34359738368,
+ "seed": 20261017,
+ "harness": "perfrun-v2",
+ "query_s": 2.0,
+ "calib": 2.2,
+ "budget_s": 120,
+ "method_key": "mul-yc-mt-w32",
+ "method_budget_s": 120,
+ "tags": [
+  "ntt48-mt",
+  "yc-scaling",
+  "yc-smt"
+ ]
+}

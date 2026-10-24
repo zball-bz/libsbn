@@ -1,0 +1,6 @@
+old  cycles:u=1.898e+09 de_src_op_disp.x86_decoder:u=7.728e+07 op_cache_hit_miss.op_cache_miss:u=3.455e+07 ic_tag_hit_miss.instruction_cache_miss:u=1.884e+07 
+old  cycles:u=1.923e+09 de_src_op_disp.x86_decoder:u=7.803e+07 op_cache_hit_miss.op_cache_miss:u=3.574e+07 ic_tag_hit_miss.instruction_cache_miss:u=2.059e+07 
+new  cycles:u=1.914e+09 de_src_op_disp.x86_decoder:u=8.977e+07 op_cache_hit_miss.op_cache_miss:u=4.328e+07 ic_tag_hit_miss.instruction_cache_miss:u=2.085e+07 
+new  cycles:u=1.922e+09 de_src_op_disp.x86_decoder:u=8.39e+07 op_cache_hit_miss.op_cache_miss:u=4.287e+07 ic_tag_hit_miss.instruction_cache_miss:u=2.173e+07 
+a64  cycles:u=1.91e+09 de_src_op_disp.x86_decoder:u=1.169e+08 op_cache_hit_miss.op_cache_miss:u=4.369e+07 ic_tag_hit_miss.instruction_cache_miss:u=2.486e+07 
+a64  cycles:u=1.917e+09 de_src_op_disp.x86_decoder:u=1.129e+08 op_cache_hit_miss.op_cache_miss:u=4.316e+07 ic_tag_hit_miss.instruction_cache_miss:u=2.508e+07 

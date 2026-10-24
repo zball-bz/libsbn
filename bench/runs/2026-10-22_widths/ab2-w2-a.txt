@@ -1,0 +1,50 @@
+clock pin 4.55 GHz on cpus 12-13,28-29; timing 12,13, wall ns/call
+round 1/5 done (1 s)
+round 2/5 done (3 s)
+round 3/5 done (4 s)
+round 4/5 done (5 s)
+round 5/5 done (6 s)
+raw output: build/ab/widths2-w2a
+widths2 / b1022b: 5 rounds, one random layout per round (paired), pin 4.55 GHz; band 3.0%
+  a: rev f58fbab library 65e109a31178cf78; b: rev f58fbab library 28be6463632aeed8
+  timing CPUs 12,13: wall ns/call; aggregate perf cycles are diagnostic only
+mul:
+  route family (of a)    pts     b/a         rounds      t  verdict
+  pfa-16u-M1               5   0.851   0.835..0.861  -33.2  FASTER
+  fold ct-19b-M1           1   0.997   0.985..1.009   -0.8  -
+  fold ct-18u-M5           1   0.853   0.845..0.865  -37.7  FASTER
+  ct-18u-M3                1   0.983   0.967..0.991   -4.6  -
+  fold ct-18b-M1           2   1.000   0.994..1.012    0.4  -
+  fold ct-18b-M5           1   0.821   0.819..0.824  -157.7  FASTER
+  ct-18b-M3                1   0.992   0.991..1.005   -1.4  -
+  pfa-16u-M3               3   0.947   0.917..0.965   -6.8  FASTER
+  fold pfa-16u-M3          1   0.702   0.669..0.731  -24.9  FASTER
+  pfa-16u-M5               1   0.698   0.667..0.730  -22.3  FASTER
+  pfa-16u-M7               1   0.986   0.940..1.013   -1.4  -
+  fold ct-16b-M1           2   0.976   0.964..0.981   -8.0  -
+  fold ct-16b-M3           1   0.879   0.877..0.892  -38.7  FASTER
+  ct-16b-M5                1   1.007   0.987..1.025    1.2  -
+  ct-16b-M3                1   1.026   0.992..1.030    2.6  -
+  ct-16b-M7                1   1.015   0.995..1.019    2.7  -
+  fold ct-16b-M7           1   0.889   0.887..0.892  -122.2  FASTER
+  all 0.909+-0.003
+  513-1024 0.901+-0.002  1025-2048 0.936+-0.003  2049-4096 0.933+-0.002  4097-8192 0.870+-0.008  8193-16384 0.802+-0.015  16385-32768 0.956+-0.003  32769-74368 0.979+-0.004
+sqr:
+  route family (of a)    pts     b/a         rounds      t  verdict
+  pfa-16u-M1               5   0.839   0.830..0.839  -85.5  FASTER
+  fold ct-19b-M1           1   0.993   0.992..1.003   -2.6  -
+  fold ct-18u-M5           1   0.871   0.868..0.881  -45.0  FASTER
+  ct-18u-M3                1   0.963   0.959..0.990   -5.3  FASTER
+  fold ct-18b-M1           2   0.999   0.997..1.010    0.4  -
+  ct-16u-M3                1   0.878   0.861..0.883  -28.9  FASTER
+  ct-18b-M3                1   0.983   0.966..1.005   -2.7  -
+  pfa-16u-M3               3   0.940   0.873..0.961   -4.3  FASTER
+  pfa-16u-M7               2   0.997   0.979..1.021   -0.3  -
+  pfa-16u-M5               1   0.721   0.709..0.734  -54.9  FASTER
+  fold ct-16b-M1           2   0.930   0.840..1.022   -1.7  -
+  ct-16b-M7                2   0.903   0.808..0.944   -4.4  FASTER
+  ct-16b-M5                1   0.991   0.844..1.010   -1.6  -
+  fold ct-16b-M5           1   0.892   0.794..0.901   -5.9  FASTER
+  fold ct-16b-M7           1   0.892   0.760..0.900   -4.4  FASTER
+  all 0.910+-0.010
+  513-1024 0.865+-0.007  1025-2048 0.931+-0.004  2049-4096 0.939+-0.003  4097-8192 0.952+-0.003  8193-16384 0.806+-0.007  16385-32768 0.904+-0.032  32769-74368 0.946+-0.032

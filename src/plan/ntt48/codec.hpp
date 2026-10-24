@@ -329,6 +329,9 @@ struct Unpick {
     }
 };
 
+} // namespace sbn4::ntt48::SBN4_P48_NS
+
+namespace sbn4::ntt48::xf {
 /* ---- packed 48-bit planes ------------------------------------------------
  * plane slot: SLOT = 48 (the engine: 8 canonical residues < 2^48 in 48 bytes; the load is one
  * zeroing byte permute, the store folds [0,4p) → [0,p) (4 ops) and packs with one byte permute)
@@ -373,6 +376,9 @@ void stslot(uint8_t *dst, V x, const Pk52 &K, const PrimeV &pv){
 }
 __attribute__((always_inline)) inline V ld52(const uint8_t *src, const Pk52 &K){ return ldslot<SLOT>(src, K); }
 __attribute__((always_inline)) inline void st52(uint8_t *dst, V x, const Pk52 &K, const PrimeV &pv){ stslot<SLOT>(dst, x, K, pv); }
+} // namespace sbn4::ntt48::xf
+
+namespace sbn4::ntt48::SBN4_P48_NS {
 /* slot-size-parametrized forms (the product planes may use SLOTO != SLOT) */
 static_assert(SLOTO == 48 || SLOTO == 64, "product slot size");
 /* store n bytes (multiple of 16; src 64-B aligned, readable to a 64-B
@@ -459,9 +465,42 @@ inline void lasm_flush(LineAsm &la){
     }
 }
 /* a transformed row (lbw slots, lbw multiple of TB) → its TB-slot pieces
- * at virtual row vr of every block, through the line assembler */
+ * at virtual row vr of every block, through the line assembler.
+ * 96-byte pieces in order (TB = 2, SLOT = 48) are assembled in registers: a piece starting a line leaves one whole
+ * line and a 32-byte pending half, the next one completes it and leaves another whole line, the pending half kept as
+ * a 256-bit image (same-width store and load). Through buf and lasm_put every piece paid two or three store-forwarding
+ * stalls (masked stores reloaded at full width): half of rows_fn at 2^23 limbs. */
 inline void st52blk(LineAsm &la, uint8_t *plane, const Plan &pl, size_t vr, const V *row, size_t rstr, int nts, const Pk52 &K, const PrimeV &pv){
     alignas(64) uint8_t buf[TB * SLOT + 64];
+    if constexpr(TB == 2 && SLOT == 48){
+        const V first = _mm512_setr_epi64(0, 1, 2, 3, 4, 5, 8, 9), last = _mm512_setr_epi64(2, 3, 4, 5, 0, 0, 0, 0);
+        for(size_t blk = 0; blk < pl.nblk; ++blk){
+            uint8_t *dst = plane + blk * pl.bstride + vr * (TB * SLOT);
+            const V s0 = _mm512_permutexvar_epi8(K.s48, shp(sh2(row[(blk * TB) * rstr], pv.p2), pv.p));
+            const V s1 = _mm512_permutexvar_epi8(K.s48, shp(sh2(row[(blk * TB + 1) * rstr], pv.p2), pv.p));
+            const V lo = _mm512_permutex2var_epi64(s0, first, s1);                         /* piece bytes [0, 64)  */
+            const __m256i hi = _mm512_castsi512_si256(_mm512_permutexvar_epi64(last, s1));  /* piece bytes [64, 96) */
+            uint8_t *img = la.img + 64 * blk, *pa = la.addr[blk];
+            const size_t phase = (uintptr_t)dst & 63;
+            if(phase == 0 && !pa){
+                if(nts) _mm512_stream_si512((__m512i *)dst, lo); else _mm512_storeu_si512(dst, lo);
+                _mm256_store_si256((__m256i *)img, hi);
+                la.addr[blk] = dst + 64; la.fill[blk] = 32;
+                continue;
+            }
+            if(phase == 32 && pa == dst - 32 && la.fill[blk] == 32){
+                const V l0 = _mm512_inserti64x4(_mm512_castsi256_si512(_mm256_load_si256((const __m256i *)img)), _mm512_castsi512_si256(lo), 1);
+                const V l1 = _mm512_inserti64x4(_mm512_castsi256_si512(_mm512_extracti64x4_epi64(lo, 1)), hi, 1);
+                if(nts){ _mm512_stream_si512((__m512i *)pa, l0); _mm512_stream_si512((__m512i *)(pa + 64), l1); }
+                else { _mm512_storeu_si512(pa, l0); _mm512_storeu_si512(pa + 64, l1); }
+                la.addr[blk] = NULL; la.fill[blk] = 0;
+                continue;
+            }
+            _mm512_store_si512(buf, lo); _mm256_store_si256((__m256i *)(buf + 64), hi);
+            lasm_put(la, blk, dst, buf, TB * SLOT, nts);
+        }
+        return;
+    }
     for(size_t blk = 0; blk < pl.nblk; ++blk){
         for(size_t sl = 0; sl < TB; ++sl) st52(buf + sl * SLOT, row[(blk * TB + sl) * rstr], K, pv);
         lasm_put(la, blk, plane + blk * pl.bstride + vr * (TB * SLOT), buf, TB * SLOT, nts);

@@ -1,0 +1,22 @@
+{
+ "name": "perf_mul_v4",
+ "stripped_sha256": "74c90bfeca431543b7d2a45ec810a44cf33452e7f0eaeefa4be04ec778224a35",
+ "library_sha256": "b65a1d138c22d1b8d78e873fa47edd82c75c6c8f8587c7351a72e31846f8ee5d",
+ "library": "build/native/libsbn4.a",
+ "variant": "native",
+ "compiler": {
+  "cc": "Ubuntu clang version 21.1.8 (6ubuntu1)",
+  "cxx": "Ubuntu clang version 21.1.8 (6ubuntu1)",
+  "ar": "Ubuntu LLVM version 21.1.8"
+ },
+ "sources": {
+  "bench/perf/harness.cpp": "3a33c2847ba5462260fcac239cdbb9d7d600d1664fb7427df9cd156529207b3b",
+  "bench/ops/mul.cpp": "969b9cfa397986cc9f64dd05bbf3a307e61bfbceab675d5864e186f85a01b048",
+  "tests/support/allocation_watch.cpp": "682c276f5075981f5e6e95e288594b17baa199c357df70033c60b01f65bd9b08",
+  "bench/ops/v3_u52_shim.cpp": "9544e0397e2ea58911fd0cc07bb9af5d4f3b28164875adbaa9f22a05e161af93",
+  "bench/ops/v3_pq16_shim.cpp": "4f20c97387bb7a4c92d7c99cf78852b677eaaf8939fe67b3498128e99634866b"
+ },
+ "link_archives": {
+  "/home/dev/bigint/libsbn_v3/build/native/libsbn_v3.a": "f7e6f24b6f442a1502a30cef8aed074158651907ed7688edb557559aefc5d2e3"
+ }
+}

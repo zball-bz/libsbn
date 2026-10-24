@@ -1,0 +1,62 @@
+5 paired rounds; off/on = 4 KiB pages / THP; alt/def under on and off
+mul
+  n   1328 t   2656  def off/on 0.998 (t  -1.3)  alt off/on 0.998 (t  -0.0)  alt/def on 1.000  alt/def off 1.001  fold ct-19b-M1-4096
+  n   1381 t   2762  def off/on 1.011 (t   2.6)  alt off/on 0.998 (t  -1.0)  alt/def on 1.001  alt/def off 0.983  ct-18u-M5-5120 | fold ct-19b-M1-4096
+  n   1387 t   2774  def off/on 1.002 (t   1.4)  alt off/on 0.998 (t  -0.8)  alt/def on 0.993  alt/def off 0.991  ct-18u-M5-5120 | fold ct-19b-M1-4096
+  n   1420 t   2840  def off/on 1.004 (t   1.4)  alt off/on 1.000 (t   0.0)  alt/def on 1.026  alt/def off 1.024  ct-18u-M5-5120 | fold ct-19b-M1-4096
+  n   1448 t   2896  def off/on 1.010 (t   1.2)  alt off/on 1.000 (t   0.1)  alt/def on 1.038  alt/def off 1.030  fold ct-18u-M5-5120 | fold ct-19b-M1-4096
+  n   1480 t   2960  def off/on 1.012 (t   1.5)  alt off/on 0.999 (t  -0.2)  alt/def on 1.067  alt/def off 1.054  fold ct-18u-M5-5120 | fold ct-19b-M1-4096
+  n   1512 t   3024  def off/on 1.014 (t   1.0)  alt off/on 0.999 (t  -0.9)  alt/def on 1.102  alt/def off 1.085  fold ct-18u-M5-5120 | fold ct-19b-M1-4096
+  n   1540 t   3080  def off/on 1.024 (t   2.6)  alt off/on 1.000 (t  -0.7)  alt/def on 1.078  alt/def off 1.049  fold ct-16u-M3-6144 | fold ct-19b-M1-4096
+  n   1557 t   3114  def off/on 1.023 (t   2.6)  alt off/on 1.000 (t   0.7)  alt/def on 1.080  alt/def off 1.053  fold ct-16u-M3-6144 | fold ct-19b-M1-4096
+  n   1579 t   3158  def off/on 1.020 (t   2.4)  alt off/on 1.012 (t   2.4)  alt/def on 1.000  alt/def off 1.001  fold ct-16u-M3-6144
+  n  13777 t  27554  def off/on 0.973 (t  -2.3)  alt off/on 0.960 (t  -3.5)  alt/def on 0.999  alt/def off 1.005  pfa-16u-M7-57344
+  n  14337 t  28674  def off/on 0.955 (t  -2.6)  alt off/on 0.996 (t  -0.8)  alt/def on 0.952  alt/def off 0.993  pfa-16u-M1-65536 | fold ct-16b-M7-57344
+  n  14387 t  28774  def off/on 0.961 (t  -2.4)  alt off/on 0.997 (t  -0.9)  alt/def on 0.954  alt/def off 0.994  pfa-16u-M1-65536 | fold ct-16b-M7-57344
+  n  14700 t  29400  def off/on 0.952 (t  -2.8)  alt off/on 1.004 (t  -0.6)  alt/def on 0.975  alt/def off 1.030  pfa-16u-M1-65536 | fold ct-16b-M7-57344
+  n  15024 t  30048  def off/on 0.981 (t  -3.8)  alt off/on 0.993 (t  -0.7)  alt/def on 1.033  alt/def off 1.060  pfa-16u-M1-65536 | fold ct-16b-M7-57344
+  n  15350 t  30700  def off/on 0.986 (t  -2.9)  alt off/on 0.997 (t  -0.7)  alt/def on 1.086  alt/def off 1.103  pfa-16u-M1-65536 | fold ct-16b-M7-57344
+  n  15689 t  31378  def off/on 0.982 (t  -3.1)  alt off/on 0.998 (t  -0.1)  alt/def on 1.126  alt/def off 1.145  pfa-16u-M1-65536 | fold ct-16b-M7-57344
+  n  16000 t  32000  def off/on 0.983 (t  -2.8)  alt off/on 1.000 (t  -0.4)  alt/def on 1.170  alt/def off 1.190  pfa-16u-M1-65536 | fold ct-16b-M7-57344
+  n  16384 t  32768  def off/on 0.978 (t  -3.9)  alt off/on 0.998 (t  -0.4)  alt/def on 1.196  alt/def off 1.218  pfa-16u-M1-65536 | fold ct-16b-M7-57344
+  n  26386 t  52772  def off/on 1.002 (t   0.9)  alt off/on 1.004 (t   1.3)  alt/def on 1.000  alt/def off 1.000  fold ct-16b-M3-98304
+  n  27436 t  54872  def off/on 0.960 (t  -1.7)  alt off/on 1.008 (t   0.9)  alt/def on 0.912  alt/def off 0.947  ct-16b-M1-131072 | fold ct-16b-M3-98304
+  n  27554 t  55108  def off/on 0.956 (t  -6.9)  alt off/on 1.003 (t   0.3)  alt/def on 0.900  alt/def off 0.942  ct-16b-M1-131072 | fold ct-16b-M3-98304
+  n  28100 t  56200  def off/on 0.956 (t  -2.4)  alt off/on 0.993 (t   0.6)  alt/def on 0.944  alt/def off 0.977  ct-16b-M1-131072 | fold ct-16b-M3-98304
+  n  28774 t  57548  def off/on 0.960 (t  -2.8)  alt off/on 0.986 (t  -0.1)  alt/def on 0.976  alt/def off 1.016  ct-16b-M1-131072 | fold ct-16b-M3-98304
+  n  29400 t  58800  def off/on 0.949 (t  -3.0)  alt off/on 1.004 (t   0.8)  alt/def on 1.018  alt/def off 1.071  ct-16b-M1-131072 | fold ct-16b-M3-98304
+  n  30048 t  60096  def off/on 0.956 (t  -2.7)  alt off/on 0.985 (t   0.2)  alt/def on 1.065  alt/def off 1.106  ct-16b-M1-131072 | fold ct-16b-M3-98304
+  n  30700 t  61400  def off/on 0.959 (t  -2.6)  alt off/on 0.987 (t  -0.3)  alt/def on 1.099  alt/def off 1.132  ct-16b-M1-131072 | fold ct-16b-M3-98304
+  n  31379 t  62758  def off/on 0.980 (t  -1.6)  alt off/on 0.996 (t   0.4)  alt/def on 1.178  alt/def off 1.211  ct-16b-M1-131072 | fold ct-16b-M3-98304
+  n  32000 t  64000  def off/on 0.974 (t  -1.9)  alt off/on 1.005 (t   0.1)  alt/def on 1.228  alt/def off 1.266  ct-16b-M1-131072 | fold ct-16b-M3-98304
+  n  32767 t  65534  def off/on 0.990 (t  -1.6)  alt off/on 1.002 (t   1.2)  alt/def on 1.303  alt/def off 1.338  ct-16b-M1-131072 | fold ct-16b-M3-98304
+sqr
+  n   1328 t   2656  def off/on 1.001 (t   0.1)  alt off/on 0.998 (t  -0.5)  alt/def on 1.001  alt/def off 1.000  fold ct-19b-M1-4096
+  n   1395 t   2790  def off/on 1.006 (t   1.2)  alt off/on 0.996 (t  -2.2)  alt/def on 0.996  alt/def off 0.988  ct-18u-M5-5120 | fold ct-19b-M1-4096
+  n   1420 t   2840  def off/on 1.007 (t   1.0)  alt off/on 0.999 (t  -1.3)  alt/def on 1.041  alt/def off 1.033  ct-18u-M5-5120 | fold ct-19b-M1-4096
+  n   1448 t   2896  def off/on 1.002 (t   0.8)  alt off/on 0.998 (t  -0.5)  alt/def on 1.045  alt/def off 1.038  fold ct-18u-M5-5120 | fold ct-19b-M1-4096
+  n   1480 t   2960  def off/on 1.002 (t   1.6)  alt off/on 0.999 (t  -1.1)  alt/def on 1.057  alt/def off 1.039  fold ct-18u-M5-5120 | fold ct-19b-M1-4096
+  n   1512 t   3024  def off/on 1.000 (t   0.5)  alt off/on 1.003 (t   0.5)  alt/def on 1.078  alt/def off 1.082  ct-16u-M3-6144 | fold ct-19b-M1-4096
+  n   1540 t   3080  def off/on 1.001 (t   1.4)  alt off/on 1.002 (t  -0.3)  alt/def on 1.106  alt/def off 1.101  fold ct-16u-M3-6144 | fold ct-19b-M1-4096
+  n   1557 t   3114  def off/on 1.009 (t   2.2)  alt off/on 1.003 (t   5.6)  alt/def on 1.104  alt/def off 1.095  fold ct-16u-M3-6144 | fold ct-19b-M1-4096
+  n   1579 t   3158  def off/on 1.008 (t   2.4)  alt off/on 1.006 (t   1.9)  alt/def on 1.000  alt/def off 0.999  fold ct-16u-M3-6144
+  n  13777 t  27554  def off/on 0.993 (t  -1.0)  alt off/on 0.988 (t  -2.6)  alt/def on 1.006  alt/def off 0.997  pfa-16u-M7-57344
+  n  14337 t  28674  def off/on 0.989 (t  -1.6)  alt off/on 1.008 (t   1.1)  alt/def on 0.939  alt/def off 0.976  pfa-16u-M1-65536 | fold ct-16b-M7-57344
+  n  14387 t  28774  def off/on 0.991 (t  -1.4)  alt off/on 1.003 (t   1.0)  alt/def on 0.945  alt/def off 0.973  pfa-16u-M1-65536 | fold ct-16b-M7-57344
+  n  14700 t  29400  def off/on 0.978 (t  -2.8)  alt off/on 1.003 (t   0.8)  alt/def on 0.971  alt/def off 1.000  pfa-16u-M1-65536 | fold ct-16b-M7-57344
+  n  15024 t  30048  def off/on 0.973 (t  -3.1)  alt off/on 0.997 (t   0.2)  alt/def on 0.993  alt/def off 1.024  pfa-16u-M1-65536 | fold ct-16b-M7-57344
+  n  15350 t  30700  def off/on 0.987 (t  -2.3)  alt off/on 1.001 (t  -0.4)  alt/def on 1.051  alt/def off 1.066  pfa-16u-M1-65536 | fold ct-16b-M7-57344
+  n  15689 t  31378  def off/on 0.982 (t  -2.8)  alt off/on 1.005 (t   1.4)  alt/def on 1.070  alt/def off 1.108  pfa-16u-M1-65536 | fold ct-16b-M7-57344
+  n  16000 t  32000  def off/on 0.986 (t   0.1)  alt off/on 1.046 (t   2.1)  alt/def on 1.125  alt/def off 1.164  pfa-16u-M1-65536 | fold ct-16b-M7-57344
+  n  16384 t  32768  def off/on 0.964 (t  -1.2)  alt off/on 0.994 (t  -0.0)  alt/def on 1.161  alt/def off 1.184  pfa-16u-M1-65536 | fold ct-16b-M7-57344
+  n  26386 t  52772  def off/on 0.997 (t  -0.5)  alt off/on 0.999 (t  -0.5)  alt/def on 1.000  alt/def off 1.000  fold ct-16b-M3-98304
+  n  27359 t  54718  def off/on 0.981 (t  -2.4)  alt off/on 0.997 (t  -0.7)  alt/def on 1.006  alt/def off 1.019  ct-16b-M7-114688 | fold ct-16b-M3-98304
+  n  27554 t  55108  def off/on 0.994 (t  -0.9)  alt off/on 0.990 (t  -0.6)  alt/def on 1.019  alt/def off 1.016  ct-16b-M7-114688 | fold ct-16b-M3-98304
+  n  28100 t  56200  def off/on 0.979 (t  -1.7)  alt off/on 1.003 (t  -0.1)  alt/def on 1.044  alt/def off 1.065  ct-16b-M7-114688 | fold ct-16b-M3-98304
+  n  28774 t  57548  def off/on 0.982 (t  -3.1)  alt off/on 1.001 (t  -0.0)  alt/def on 1.059  alt/def off 1.078  fold ct-16b-M7-114688 | fold ct-16b-M3-98304
+  n  29400 t  58800  def off/on 0.975 (t  -1.2)  alt off/on 0.991 (t   0.3)  alt/def on 1.019  alt/def off 1.040  ct-16b-M1-131072 | fold ct-16b-M3-98304
+  n  30048 t  60096  def off/on 0.983 (t  -2.6)  alt off/on 1.005 (t   0.9)  alt/def on 1.060  alt/def off 1.093  ct-16b-M1-131072 | fold ct-16b-M3-98304
+  n  30700 t  61400  def off/on 0.968 (t  -4.9)  alt off/on 0.998 (t  -0.2)  alt/def on 1.084  alt/def off 1.110  ct-16b-M1-131072 | fold ct-16b-M3-98304
+  n  31379 t  62758  def off/on 0.989 (t  -1.5)  alt off/on 1.001 (t  -0.3)  alt/def on 1.160  alt/def off 1.171  ct-16b-M1-131072 | fold ct-16b-M3-98304
+  n  32000 t  64000  def off/on 0.966 (t  -3.3)  alt off/on 0.996 (t   0.7)  alt/def on 1.197  alt/def off 1.240  ct-16b-M1-131072 | fold ct-16b-M3-98304
+  n  32767 t  65534  def off/on 0.975 (t  -1.2)  alt off/on 1.001 (t   0.5)  alt/def on 1.295  alt/def off 1.322  ct-16b-M1-131072 | fold ct-16b-M3-98304

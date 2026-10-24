@@ -8,6 +8,7 @@
 #include "common/frame.hpp"
 #include "core/pq16/kernels.hpp"
 #include "core/word.hpp"
+#include "team/team.hpp"
 
 namespace sbn4::core {
 
@@ -77,4 +78,41 @@ pq16_family pq16_search_family(size_t an, size_t bn, bool square) noexcept;
 // The smallest shape of a family for this size, O(1): what a rule does at run time.
 pq16_shape pq16_shape_of(pq16_family, size_t an, size_t bn) noexcept;
 
+// The product on the ranks of a team view of width 2, 4 or 8, called by its leader (team.hpp): the serial
+// floating-point graph in phases (core/pq16/mt.hpp), bit-identical to mul_pq16. Scratch: pq16_team_scratch_bytes
+// (with less, down to pq16_scratch_bytes, a slower split with a serial emit). False, with nothing written, when the
+// shape or width has no split yet (the caller runs mul_pq16). The workers' stack: pq16_team_worker_stack_bytes.
+size_t pq16_team_scratch_bytes(pq16_shape, size_t an, size_t bn, unsigned width) noexcept;
+// The stack a worker of a team product (linear or the minus ring) needs, its thread descriptor included (contract 02:
+// the quote of the workers' stack). Measured on painted stacks (mul_team_gate, widths 2 and 4, linear products, rings
+// and fold assemblies to 71468 limbs): 29,008 bytes at most; declared with margin.
+inline constexpr size_t pq16_team_worker_stack_bytes = size_t(64) << 10;
+bool mul_pq16_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &, void *scratch,
+                   size_t scratch_bytes, team_view) noexcept;
+// Test only (bench/runs/2026-10-22_mt/PLAN.md P1-0): the width split executed serially rank by rank and compared with
+// mul_pq16's spectra after the forward transforms, the pointwise product and the inverse, and the products. 0 when
+// all agree; bits 1, 2, 4, 8 name the mismatching stages, 16 no split. r receives the product (cyclic: the ring's,
+// before mul_pq16_cyclic's canonical zero). `mode` (as pq16_team_mode's) is taken where it applies, 0 the default.
+size_t pq16_mt_check_bytes(pq16_shape, size_t an, size_t bn) noexcept;
+// The split a team product (cyclic: the minus ring) of `width` takes with `scratch_bytes` of scratch: 0 none, 1
+// quarters, 2 shared (the stage-0 split interleaved), 3 rows (runs of every sub-block, the parallel emit;
+// core/pq16/mt.hpp). The mode depends on the shape, the width and the scratch only (an, bn are not read; the quote
+// of two operands). No allocation; the scratch is used as the product's frame would be, not read.
+unsigned pq16_team_mode(const pq16::Tables &, size_t an, size_t bn, void *scratch, size_t scratch_bytes,
+                        unsigned width, bool cyclic = false) noexcept;
+unsigned pq16_mt_check(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &, void *scratch,
+                       size_t scratch_bytes, unsigned width, unsigned mode = 0, bool cyclic = false) noexcept;
+// The minus ring (mul_pq16_cyclic's product) on a team, for the wide-codec CT shapes the team splits; false, with
+// nothing written, otherwise. Scratch: pq16_cyclic_team_scratch_bytes (with less, down to pq16_cyclic_scratch_bytes, a
+// slower split with a serial emit).
+size_t pq16_cyclic_team_scratch_bytes(pq16_shape, unsigned width) noexcept;
+// Whether the shape's products and minus ring split on a team of `width` given the team scratch quote: what
+// pq16_team_mode reports nonzero for, from the shape alone (no tables).
+bool pq16_team_splits(pq16_shape, unsigned width) noexcept;
+// The cheapest admitted wide-codec CT shape (radix 1, 3, 5, 7; by the W1 cost model) that holds an x bn linearly and
+// splits on `width` (branch mt-plan: what a team route takes where the W1 route's shape has no split); nfull 0 when
+// none does.
+pq16_shape pq16_team_shape(size_t an, size_t bn, unsigned width) noexcept;
+bool mul_pq16_cyclic_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &,
+                          void *scratch, size_t scratch_bytes, team_view) noexcept;
 }  // namespace sbn4::core

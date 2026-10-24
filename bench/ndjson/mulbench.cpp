@@ -75,7 +75,7 @@ template <bool Square> void calls(operands &o, size_t count) {
         const unsigned i = unsigned(c & 15);
         const limb *a = o.a.data() + i * n;
         if (kernel) sbn4::core::mul_u52(o.r.data() + i * 2 * n, a, n, Square ? a : o.b.data() + i * n, n);
-        else sbn4::plan::mul(reg.stack(), o.r.data() + i * 2 * n, a, n, Square ? a : o.b.data() + i * n, n);
+        else sbn4::plan::mul(reg.exec(), o.r.data() + i * 2 * n, a, n, Square ? a : o.b.data() + i * n, n);
     }
 }
 
@@ -127,7 +127,7 @@ void point_rect(size_t n) {
             [&](size_t count) {
                 for (size_t c = 0; c < count; ++c) {
                     const unsigned i = unsigned(c & 15);
-                    sbn4::plan::mul(reg.stack(), o.r.data() + i * 2 * n, o.a.data() + i * n, an, o.b.data() + i * n, bn);
+                    sbn4::plan::mul(reg.exec(), o.r.data() + i * 2 * n, o.a.data() + i * n, an, o.b.data() + i * n, bn);
                 }
             },
             1e5, 2e4, reps);
@@ -152,7 +152,7 @@ bool check(size_t max) {
                 }
                 ref[i + n] = limb(c);
             }
-            sbn4::plan::mul(reg.stack(), o.r.data(), a, n, b, n);
+            sbn4::plan::mul(reg.exec(), o.r.data(), a, n, b, n);
             if (std::memcmp(ref.data(), o.r.data(), 2 * n * 8)) {
                 std::fprintf(stderr, "mulbench check: %s %zu wrong\n", sq ? "sqr" : "mul", n);
                 ok = false;

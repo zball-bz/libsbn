@@ -26,6 +26,9 @@
  * next item's first row (the last item's at (cv+1, 0)) by fuse_join.
  * NOTES §14. */
 #include <string.h>
+#ifdef SBN4_NTT48_TEAM_TRACE
+extern "C" int sbn4_ntt48_knob[24];   /* probe overrides (instance.hpp) */
+#endif
 namespace sbn4::ntt48::SBN4_P48_NS {
 
 /* T-byte piece packer: 8 T-bit digits (WD words each) → the T bytes Σ D_u·2^{T·u}.
@@ -147,6 +150,9 @@ template<int L, int WD>
 void irowemit_w(void *f_, uint64_t lo, uint64_t hi, int w, scratch *ws){
     static_assert(L == 8, "fused irow+emit: Lg = 1 only");
     (void)w;
+#ifdef SBN4_NTT48_TEAM_TRACE
+    const int probe_rank = w & 63;
+#endif
     const FuseCtx &f = *(const FuseCtx *)f_;
     const Ctx &c = *f.c;
     const Plan &pl = *c.pl;
@@ -255,7 +261,7 @@ void irowemit_w(void *f_, uint64_t lo, uint64_t hi, int w, scratch *ws){
          * hook, ~6k hooks) under prime q−1's transform; the last prime's transform pulls the next row's
          * first run. The prefetched run sits beside the 512 KB row in L2 — the whole-row variant
          * (1.36 MB) evicted the row and the sweep's buffers and lost. */
-        constexpr int rolling_prefetch_lines = 1;   /* §26: rolling prefetch = default */
+        constexpr int rolling_prefetch_lines = CR_ROLL_PF;   /* §26: rolling prefetch = default; 4 lines per hook (was 1): W1 at 2^22-2^23 limbs 0.99, 8 lines = 4 (bench/runs/2026-10-22_ntt48) */
         auto read_run = [&](int q, size_t rr){
             V *x = rb[q];
             const uint8_t *base = c.op[q] + rr * c.rms;
@@ -303,10 +309,11 @@ void irowemit_w(void *f_, uint64_t lo, uint64_t hi, int w, scratch *ws){
         auto row_in = [&](size_t r, size_t rnext, int has_next){
             if(c.prm) row_in_roll(r, rnext, has_next); else row_in_g(r, rnext, has_next);
         };
-        /* seed: the lag digits of the stream predecessor of every (cv, r0) */
+        /* seed: the lag digits of the stream predecessor of every (cv, r0); the item starting at row 0 (not
+         * necessarily item 0 on a team) takes row C-1 shifted one column right */
         {
-            const size_t rs = it == 0 ? C - 1 : r0 - 1;
-            const int shift = it == 0;
+            const size_t rs = r0 == 0 ? C - 1 : r0 - 1;
+            const int shift = r0 == 0;
             row_in(rs, r0, 1);
             for(size_t cv = 0; cv + (size_t)shift < cols; ++cv){
                 const size_t v = cv * C + rs, j = 8 * v;
@@ -351,6 +358,12 @@ void irowemit_w(void *f_, uint64_t lo, uint64_t hi, int w, scratch *ws){
                 scA[cv] = (uint8_t)cout;
                 PK.run(pb, w);
                 const size_t ob = T * (cv * C + r_);
+#ifdef SBN4_NTT48_TEAM_TRACE
+                if(sbn4_ntt48_knob[7] && ob + T <= out_bytes){   /* probe: the output into a cache-resident 64 KB window per rank */
+                    alignas(64) static uint8_t window[64][(1 << 16) + 4096];
+                    lasm_put(la, cv, window[probe_rank] + (ob & 0xffff), pb, T, 0);
+                } else
+#endif
                 if(ob + T <= out_bytes) lasm_put(la, cv, (uint8_t *)f.rp + ob, pb, T, f.nts);
                 else fuse_put_bytes(f, pl, ob, pb, T);
             };

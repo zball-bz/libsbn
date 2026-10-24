@@ -1,0 +1,6 @@
+clock pin 4.55 GHz on cpus 12-13,28-29; timing 12,13, wall ns/call
+round 1/5 done (2 s)
+round 2/5 done (4 s)
+round 3/5 done (6 s)
+usage: ab.py [-h] {arm,run,report,pinned,strat} ...
+ab.py: error: SessionError: timing batch 5.000s deadline exceeded; timing batch budget exceeded

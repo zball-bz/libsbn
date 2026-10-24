@@ -1,0 +1,59 @@
+# teambench v3 (2026-10-22 ~07:15-07:35): the parked-wake rework and the controller's epoch line. pinrun.py
+# 12,13,14,15,8,9,10,11 (both locks, 4.55 GHz, QoS 100 us on CCD1). "old" = team.cpp/team.hpp of de35e36, "new4" =
+# the committed layout; both compiled straight from the sources (teambench.cpp + team.cpp + check.cpp, -O2 native).
+#
+# Changes measured:
+#  1. parked workers: a mask of parked ranks + one shared futex word with per-rank bitset waits; team::run wakes only
+#     the parked ranks of the region with one FUTEX_WAKE_BITSET (was: one FUTEX_WAKE per rank 1..w-1 whenever any
+#     worker anywhere was parked); team_wake(t, w) starts that wake ahead of a region.
+#  2. the controller's region counter (team::epoch) shared its line with spin_ticks / park_ticks / mwaitx /
+#     barrier_kind, which every worker rereads in its wait and every rank in every barrier: each region's ++epoch sent
+#     that line to all of them again. Its own line: empty region w8 ~215 -> ~126 ns.
+#     Layout trials (w8 medians, two runs each):
+#       new2: epoch on a new line after the config line, everything after it 64 bytes later: hot 124/125 ns, but
+#             central barrier 239-244 ns (old 177-184): central_arrive moved into the other half of its 128-byte pair.
+#       new3: epoch on a line at the end of the class: hot 135-141, central 178-189.
+#       new4 (kept): parked mask + futex word on the config line (written only when a worker parks or is woken),
+#             epoch on the second line, every flag at its old offset: hot 126-127, central 184-185.
+#
+# hot (empty regions back to back), 20 x 1000, two alternating runs:
+#   old : w2 118/121  w4 144/144  w8 215/214 ns      barrier w8 central 181/177, gather 215/216, dissem. 186/187
+#   new4: w2  88/ 91  w4  97/ 95  w8 127/126 ns      barrier w8 central 185/184, gather 216/168, dissem. 184/186
+#
+# wake / park (one run each, raw below): a region after the caller computed 5-20 us with the default 50 us spin
+# 290 -> 200 ns; parked (5 ms idle, park_us 1000) w8 5.7-6.0 -> 5.4-5.6 us; with team_wake >= 5 us ahead 460 ns
+# (2 us ahead: 580 ns median, p90 2.6 us). Half width with the other half parked: 310 vs 330 ns (the old extra
+# FUTEX_WAKE calls on rank 0 overlapped the workers' own wake there; in a real region they delay rank 0's share).
+clock pin 4.55 GHz on cpus 8-15,24-31
+old
+wake w= 8 back to back (spin)      last rank enters: median    110 ns, p90    190; region median    290 ns, p90    340 (n 400)
+wake w= 8 busy 5 us, spin 2 us     last rank enters: median    290 ns, p90    290; region median    440 ns, p90    460 (n 400)
+wake w= 8 busy 5 us, spin 50 us    last rank enters: median    120 ns, p90    190; region median    290 ns, p90    330 (n 400)
+wake w= 8 busy 20 us, spin 2 us    last rank enters: median    290 ns, p90    290; region median    440 ns, p90    460 (n 400)
+wake w= 8 busy 20 us, spin 50 us   last rank enters: median    120 ns, p90    190; region median    290 ns, p90    330 (n 400)
+wake w= 8 busy 100 us, spin 50 us  last rank enters: median    290 ns, p90    290; region median    440 ns, p90    460 (n 400)
+wake w= 8 gap 20 us (MWAITX)       last rank enters: median    290 ns, p90    290; region median    440 ns, p90    460 (n 400)
+wake w= 8 gap 200 us (MWAITX)      last rank enters: median    290 ns, p90    320; region median    440 ns, p90    460 (n 400)
+wake w= 8 gap 2 ms (MWAITX)        last rank enters: median    350 ns, p90    360; region median    470 ns, p90    500 (n 200)
+wake w= 8 gap 5 ms (parked)        last rank enters: median   5710 ns, p90   9540; region median   5760 ns, p90   9590 (n 100)
+park w= 8 parked, full width             last rank enters: median   5970 ns, p90   9660; region median   6020 ns, p90   9700 (n 100)
+park w= 4 parked, half width             last rank enters: median   4390 ns, p90   7230; region median   4420 ns, p90   7280 (n 100)
+park w= 4 half width busy 5 us, rest parked region median    310 ns, p90    310 (n 2000; ranks 4-7 parked)
+new4
+wake w= 8 back to back (spin)      last rank enters: median    110 ns, p90    140; region median    260 ns, p90    310 (n 400)
+wake w= 8 busy 5 us, spin 2 us     last rank enters: median    290 ns, p90    300; region median    450 ns, p90    470 (n 400)
+wake w= 8 busy 5 us, spin 50 us    last rank enters: median     80 ns, p90     90; region median    200 ns, p90    220 (n 400)
+wake w= 8 busy 20 us, spin 2 us    last rank enters: median    290 ns, p90    300; region median    450 ns, p90    470 (n 400)
+wake w= 8 busy 20 us, spin 50 us   last rank enters: median     80 ns, p90     90; region median    200 ns, p90    230 (n 400)
+wake w= 8 busy 100 us, spin 50 us  last rank enters: median    290 ns, p90    300; region median    450 ns, p90    460 (n 400)
+wake w= 8 gap 20 us (MWAITX)       last rank enters: median    290 ns, p90    300; region median    450 ns, p90    470 (n 400)
+wake w= 8 gap 200 us (MWAITX)      last rank enters: median    290 ns, p90    340; region median    450 ns, p90    470 (n 400)
+wake w= 8 gap 2 ms (MWAITX)        last rank enters: median    350 ns, p90    360; region median    470 ns, p90    490 (n 200)
+wake w= 8 gap 5 ms (parked)        last rank enters: median   5380 ns, p90   8120; region median   5470 ns, p90   8200 (n 100)
+park w= 8 parked, full width             last rank enters: median   5500 ns, p90   8600; region median   5570 ns, p90   8680 (n 100)
+park w= 8 parked, team_wake 2 us ahead   last rank enters: median    520 ns, p90   2550; region median    580 ns, p90   2610 (n 100)
+park w= 8 parked, team_wake 5 us ahead   last rank enters: median    300 ns, p90    340; region median    460 ns, p90    480 (n 100)
+park w= 8 parked, team_wake 10 us ahead  last rank enters: median    310 ns, p90    320; region median    460 ns, p90    490 (n 100)
+park w= 8 parked, team_wake 20 us ahead  last rank enters: median    310 ns, p90    320; region median    470 ns, p90    480 (n 100)
+park w= 4 parked, half width             last rank enters: median   3980 ns, p90   6690; region median   4050 ns, p90   6740 (n 100)
+park w= 4 half width busy 5 us, rest parked region median    330 ns, p90    340 (n 2000; ranks 4-7 parked)
