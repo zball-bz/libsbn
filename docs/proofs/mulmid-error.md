@@ -15,6 +15,8 @@
 
 取 g = min(2, lo) 条保护对角线，s = lo − g。算 V = Σ_{s ≤ i+j < an} a_i b_j B^(i+j−s) mod B^(len+g)，返回 r = ⌊V / B^g⌋（低 g 个 limb 只把进位传上去）。
 
+实现：bn ≥ 3 时整个帧（保护和窗口，len + 2 个 limb）在寄存器里（`src/core/x86_64/mulmid_rows.S`），窗口超过 8 limb 时按 8 limb 分块，块间的两个溢出寄存器原样带进下一块（块值 < bn·B^9 + B² < B^10，不丢位），只有最高块的溢出丢掉（mod B^(len+g)）；所以算的正是 V。bn = 2 的 16 limb 以内是整个乘积取窗口。
+
 - g = lo（bn ≤ 3）：s = 0，没有漏项，r = T，c = 0。
 - g = 2：由引理 2，⌊P/B^lo⌋ ≡ ⌊(V' + x) / B²⌋ (mod B^len)，其中 V' 是 V 的真值（不取模），x = L_s / B^s。由引理 1，x < bn (B−1) < B²，所以 ⌊(V' + x)/B²⌋ − ⌊V'/B²⌋ ∈ {0, 1}。r = ⌊V'/B²⌋ mod B^len，所以 c ∈ {−1, 0}。
 

@@ -27,10 +27,19 @@ using plan::mulmid_plan;
 // neither operand.
 [[nodiscard]] inline status mulmid(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn,
                                    const tuning &tu = default_tuning()) noexcept {
-    if (an <= 8) {   // the whole product by one table jump, then its window (exact; core::mulmid_basecase's path)
+    if (bn == 1) {   // the window is a * b0 mod B^an (exact)
+        if (an == 1) r[0] = a[0] * b[0];
+        else (void)core::mul_1(r, a, an, b[0]);
+        return ok_status();
+    }
+    if (an <= 8 && bn == 2) {   // the whole product by one table jump, then its window (exact)
         limb t[16];
-        core::mul_small[core::small_index(an, bn)](t, a, b, bn);
-        std::memcpy(r, t + (bn - 1), (an - bn + 1) * sizeof(limb));
+        core::mul_small[core::small_index(an, 2)](t, a, b, 2);
+        std::memcpy(r, t + 1, (an - 1) * sizeof(limb));
+        return ok_status();
+    }
+    if (an <= 16) {   // the route's S tier for every such shape (plan/mulmid.cpp small_tier): the basecase kernels
+        core::mulmid_basecase(r, a, an, b, bn);
         return ok_status();
     }
     return plan::mulmid_fresh(e, r, a, an, b, bn, tu);

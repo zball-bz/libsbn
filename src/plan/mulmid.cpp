@@ -23,7 +23,7 @@ struct mid_route {
 };
 
 // The S tier (an >= bn): the basecase band to the bound, u52 above it where it runs (docs/design/mulmid.md §4).
-// Up to 16 limbs the basecase is the basecase kernels' whole product and its window.
+// Up to 16 limbs the basecase (sbn4::mulmid's inline path): register windows from bn = 3, else the whole product.
 mulmid_tier small_tier(size_t an, size_t bn, unsigned basecase_bn) noexcept {
     return an > 16 && bn > basecase_bn && core::mulmid_u52_supported(an, bn) ? mulmid_tier::u52 : mulmid_tier::basecase;
 }

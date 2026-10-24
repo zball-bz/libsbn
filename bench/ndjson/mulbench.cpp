@@ -12,9 +12,13 @@
 //                               shape (2n-1) x n, mulmidr = the mean over k = 1..n-1 of the window n by bn = k (k odd)
 //                               and the window k by bn = n (k even), each shape timed on its own, and mul = n x n
 //                               (sbn4::mul, the cost the middle product approaches) in the same process
+//   mulbench midk [max]         the S-tier kernels on the Newton shapes, every n in 1..max (default 32): mmbase =
+//                               core::mulmid_basecase, mmu52 = core::mulmid_u52 (n >= 4), mulbase = core::mul_basecase
+//                               n x n, mulu52 = core::mul_u52 n x n
 // Mode hot: calls on 16 operand sets in turn; per n a 0.4 ms warm-up, then 7 samples of about
 // 50 us; ns = median ns per call, reps = the samples. Only libsbn4.a is linked.
 #include "core/u52.hpp"
+#include "core/word.hpp"
 #include "api/mul.hpp"
 #include "api/mulmid.hpp"
 #include "region/region.hpp"
@@ -143,6 +147,7 @@ void point_rect(size_t n) {
 }
 
 // The middle product: (an, bn) = (len + bn - 1, bn) on 16 operand sets in turn.
+std::vector<limb> kr(1 << 16);   // the product kernels' output (midk)
 struct mid_operands {
     std::vector<limb> a, b, r;
     size_t an, bn, len;
@@ -173,6 +178,29 @@ void point_mid_rect(size_t n) {
         for (int i = 0; i < 7; ++i) mean[i] += reps[i] / double(n - 1);
     }
     emit("mulmidr", n, calls_per, mean);
+}
+
+// The S-tier kernels directly (midk): which = 0 mulmid_basecase, 1 mulmid_u52, 2 mul_basecase, 3 mul_u52.
+void point_kernel(size_t n, int which) {
+    static const char *names[4] = {"mmbase", "mmu52", "mulbase", "mulu52"};
+    mid_operands o(which < 2 ? 2 * n - 1 : n, n);
+    double reps[7];
+    const size_t k = time7(
+        [&](size_t count) {
+            for (size_t c = 0; c < count; ++c) {
+                const unsigned i = unsigned(c & 15);
+                const limb *a = o.a.data() + i * o.an, *b = o.b.data() + i * o.bn;
+                limb *r = o.r.data() + i * o.len;
+                switch (which) {
+                case 0: sbn4::core::mulmid_basecase(r, a, o.an, b, o.bn); break;
+                case 1: sbn4::core::mulmid_u52(r, a, o.an, b, o.bn); break;
+                case 2: sbn4::core::mul_basecase(kr.data(), a, n, b, n); break;
+                default: sbn4::core::mul_u52(kr.data(), a, n, b, n); break;
+                }
+            }
+        },
+        2e5, 3e4, reps);
+    emit(names[which], n, k, reps);
 }
 
 bool check(size_t max) {
@@ -220,6 +248,16 @@ int main(int argc, char **argv) {
         return ok ? 0 : 1;
     }
     const bool small = argc >= 2 && !std::strcmp(argv[1], "small"), mid = argc >= 2 && !std::strcmp(argv[1], "mid");
+    if (argc >= 2 && !std::strcmp(argv[1], "midk")) {
+        max = argc >= 3 ? size_t(std::strtoull(argv[2], nullptr, 10)) : 32;
+        std::printf("{\"t\":\"run\",\"bench\":\"v4mul\",\"harness\":\"v4-mulbench-1\",\"dims\":[\"n\"],\"units\":{},"
+                    "\"modes\":{\"hot\":\"S-tier kernels on 16 operand sets in turn, median of 7 samples, ns per call\"}}\n");
+        for (size_t n = 1; n <= max; ++n)
+            for (int w = 0; w < 4; ++w)
+                if (w != 1 || sbn4::core::mulmid_u52_supported(2 * n - 1, n)) point_kernel(n, w);
+        std::printf("{\"t\":\"end\"}\n");
+        return 0;
+    }
     if (small) max = argc >= 3 ? size_t(std::strtoull(argv[2], nullptr, 10)) : 24;
     if (mid) max = argc >= 3 ? size_t(std::strtoull(argv[2], nullptr, 10)) : 64;
     std::printf("{\"t\":\"run\",\"bench\":\"v4mul\",\"harness\":\"v4-mulbench-1\",\"dims\":[\"n\"],"

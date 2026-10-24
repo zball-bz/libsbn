@@ -71,7 +71,7 @@ void middle(kernel k, size_t an, size_t bn, unsigned pattern) {
     oracle::mul(p.data(), a.data(), an, b.data(), bn);
     const sbn4::spec::entry &e = k == basecase ? sbn4::spec::mulmid_basecase : sbn4::spec::mulmid_u52;
     const int c = window_error(r.data(), p.data() + (bn - 1), len);
-    const bool exact = k == basecase && (bn <= 3 || an <= 16);   // no guard rows, or the whole product
+    const bool exact = k == basecase && bn <= 3;   // no pairs below the guards
     CHECK_MSG(c >= e.c_min && c <= e.c_max && (!exact || c == 0), "%s %zu x %zu pattern %u: c %d outside [%d, %d]",
               e.name, an, bn, pattern, c, exact ? 0 : e.c_min, exact ? 0 : e.c_max);
     CHECK_MSG(a == keep_a && b == keep_b && r.intact(), "%s %zu x %zu: inputs or guards changed", e.name, an, bn);
