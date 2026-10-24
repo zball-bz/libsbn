@@ -498,14 +498,13 @@ struct Product : Case {
         sbn4::plan::ntt48_execute(p, h, v.out.words(), v.a.words(), square ? nullptr : v.b.words(), ntt_work, team);
     }
     void fold_call(const fold_candidate &f, ProductValue &v) {
-        sbn4::exec e = reg.exec();
+        sbn4::team *tm = nullptr;
         if (f.width > 1) {
-            auto *tm = process_team();
+            tm = process_team();
             if (!tm || sbn4::team_width(tm) < f.width) fail("fold team not prepared for requested width",f.width,sbn4::team_width(tm));
-            e = sbn4::exec{reg.stack(), sbn4::team_view{tm, 0, f.width}};
         }
-        sbn4::plan::mul_ntt48_fold(e, v.out.words(), v.a.words(), an, square ? v.a.words() : v.b.words(), bn, square,
-                                   f.np, f.width);
+        sbn4::plan::mul_ntt48_fold(sbn4::exec{reg.stack(), sbn4::team_view{tm, 0, tm ? f.width : 1u}}, v.out.words(),
+                                   v.a.words(), an, square ? v.a.words() : v.b.words(), bn, square, f.np, f.width);
     }
     static void fold_batch(void *p, size_t calls) {
         auto &f = *static_cast<fold_candidate *>(p);
