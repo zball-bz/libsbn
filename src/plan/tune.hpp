@@ -109,18 +109,20 @@ status tune(frame &stack, const tune_options &, const char *machine, void *out, 
 //     on the 1/16-octave grid of keys to u52's end (2 x 832);
 //   - every admitted PQ16 shape whose minus ring serves the middle product (tune_mulmid_ring) at its largest Newton
 //     key, its time taken as constant below (the transform does not change);
-//   - the NTT48 Flat rings of 4 .. 10 primes, each distinct ring once at its largest key (smaller keys run the same
-//     ring or a smaller one), from key 8192 to mid_key_hi;
-//   - the full product on the 1/16-octave grid of keys from 256 to mid_key_hi (linear between, proportional above);
+//   - the NTT48 Flat rings of 4 .. 10 primes: at every 1/8-octave grid key from 8192 to mid_ring_key_hi the ring the
+//     query takes there, each distinct ring measured once at the largest grid key taking it; a key between grid keys
+//     counts at the next one's ring;
+//   - the full product on the 1/16-octave grid of keys from 256 to mid_key_hi, then on the rings' 1/8-octave grid to
+//     mid_ring_key_hi (linear between);
 //   - short sides: per quarter octave of the longer side (128 .. 131072) the S tier at every short side of the grid,
 //     with the short side as bn and as the window, against the table's choice at the key;
-//   - with a team, at each width of tune_widths within it: the rings that split there and the full product on the
-//     width's ranks (the product's own plan: the L tier on up to ntt48_max_width ranks), every other candidate at its
-//     serial time; the short-side bounds are the serial route's.
+//   - with a team, at each width of tune_widths within it: the PQ16 rings that split there, the NTT48 rings on the
+//     width's ranks (whole primes per rank) and the full product there (the product's own plan: the L tier on up to
+//     ntt48_max_width ranks), every other candidate at its serial time; the short-side bounds are the serial route's.
 // The intervals, from key 256 (a width's from team_min_total), as tune's: the choice that stays within `tolerance` of
 // the fastest longest. Above the last measured key the last interval's choice stays (the full product or an NTT48
 // ring, which falls back to the product where none fits).
-inline constexpr uint64_t mid_key_hi = uint64_t(1) << 19;
+inline constexpr uint64_t mid_key_hi = uint64_t(1) << 19, mid_ring_key_hi = uint64_t(1) << 23;
 size_t tune_mulmid_stack_bytes() noexcept;
 status tune_mulmid(frame &stack, const tune_options &, const tuning &base, const char *machine, void *out, size_t cap,
                    size_t &bytes, tune_report report = nullptr, void *ctx = nullptr) noexcept;

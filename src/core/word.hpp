@@ -114,8 +114,9 @@ void mul_basecase(limb *r, const limb *a, size_t an, const limb *b, size_t bn) n
 void sqr_basecase(limb *r, const limb *a, size_t n) noexcept;
 
 // The middle product (docs/design/mulmid.md) for an >= bn >= 1: r[0 .. an-bn+1) = floor(a*b / B^(bn-1)) + c
-// mod B^(an-bn+1), c = -1 or 0 (0 for bn <= 3): every row of b over the window and two guard limbs below it
-// (docs/proofs/mulmid-error.md). Work bn (an-bn+3). r must not overlap a or b.
+// mod B^(an-bn+1), c = -1 or 0 (0 for bn <= 3 or an <= 16): up to 16 limbs the whole product by the basecase kernels
+// and its window, above every row of b over the window and two guard limbs below it (docs/proofs/mulmid-error.md).
+// Work bn (an-bn+3). r must not overlap a or b.
 void mulmid_basecase(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noexcept;
 
 }  // namespace sbn4::core

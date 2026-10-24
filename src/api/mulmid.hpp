@@ -14,6 +14,7 @@
 // stack, rewound before return; its team gives the ranks the width rule allows (none below about 1536 limbs).
 #pragma once
 #include "plan/mulmid.hpp"
+#include <cstring>
 
 namespace sbn4 {
 
@@ -26,6 +27,12 @@ using plan::mulmid_plan;
 // neither operand.
 [[nodiscard]] inline status mulmid(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn,
                                    const tuning &tu = default_tuning()) noexcept {
+    if (an <= 8) {   // the whole product by one table jump, then its window (exact; core::mulmid_basecase's path)
+        limb t[16];
+        core::mul_small[core::small_index(an, bn)](t, a, b, bn);
+        std::memcpy(r, t + (bn - 1), (an - bn + 1) * sizeof(limb));
+        return ok_status();
+    }
     return plan::mulmid_fresh(e, r, a, an, b, bn, tu);
 }
 

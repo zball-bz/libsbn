@@ -467,9 +467,11 @@ bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, in
             if (transpose <= g.outcap * 8) p.borrow_output = 1;
         }
     }
-    // A team runs streamed fused Bailey plans (row strips, fused row ranges) and linear Flat plans (whole primes per
-    // rank, then the emit chunks: the small-size candidate, owner 2026-10-24 "Both"); rings run on the caller.
-    p.width = width > 1 && (p.flat ? !p.ring : p.streamed && p.fused) ? uint8_t(std::min(width, plan::ntt48_max_width)) : 1;
+    // A team runs streamed fused Bailey plans (row strips, fused row ranges) and Flat plans (whole primes per rank,
+    // then the emit chunks: the small-size candidate, owner 2026-10-24 "Both"), rings too (the middle product's,
+    // 2026-10-25: the ring's wrapped carry after the team's emit; the fold-back's team rings were measured without a
+    // gain and its query asks for the caller alone).
+    p.width = width > 1 && (p.flat || (p.streamed && p.fused)) ? uint8_t(std::min(width, plan::ntt48_max_width)) : 1;
     const layout l = work_layout(p, g);
     p.work_bytes = l.total;
     p.work_alignment = l.alignment;
@@ -615,6 +617,7 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
             NTT48_STAMP(63, 2);
             emit_join(e);
             NTT48_STAMP(63, 3);
+            if (g.ring_rn) fold_cyc(r, g.ring_rn, tail, g.nl - g.outcap);   // the ring's carry out of 2^(64c), wrapped
             return;
         }
         run(0, PN, 1, false, fn, &c, worker);

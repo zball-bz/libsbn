@@ -142,6 +142,12 @@ void mulmid_basecase(limb *r, const limb *a, size_t an, const limb *b, size_t bn
     // (mod B^len); the guards only pass theirs up, so the pairs below s are all that is missing: less than
     // bn (B - 1) < B^2 in units of B^s, at most 1 in the window.
     const size_t lo = bn - 1, len = an - lo, g = lo < 2 ? lo : 2, s = lo - g;
+    if (an <= 16) {   // the whole product by the small and 16-limb kernels, then the window: exact
+        limb t[32];
+        mul_basecase(t, a, an, b, bn);
+        std::memcpy(r, t + lo, len * sizeof(limb));
+        return;
+    }
     limb guard[2] = {0, 0};
     for (size_t j = 0; j < bn; ++j) {
         const size_t k0 = j > s ? j - s : 0, i0 = j > s ? 0 : s - j, ng = k0 < g ? g - k0 : 0;

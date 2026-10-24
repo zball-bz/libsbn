@@ -4,7 +4,8 @@
 // (team rings, the full product on the team, the serial route below team_min_total), the result is the exact window
 // within the routed plan's [c_min, c_max], byte-identical to the serial call where both run the same plan, the value
 // stack rewound; the query with a thread limit reports a width within it and the workers' stack (contracts 02, 05);
-// a frame of exactly the quote ending at a PROT_NONE page holds the execution and the fresh call.
+// a frame of exactly the quote ending at a PROT_NONE page holds the execution and the fresh call; NTT48 rings forced on
+// the team (4 .. 10 primes, whole primes per rank) give the window within their error.
 #include "api/mul.hpp"
 #include "api/mulmid.hpp"
 #include "region/region.hpp"
@@ -108,6 +109,29 @@ void quoted(size_t an, size_t bn, unsigned w, unsigned pattern) {
     ++quotes;
 }
 
+// An NTT48 ring forced on a team of w (whole primes per rank, the wrapped carry after the team's emit): the plan takes
+// the width, the result is the window within its error, in a frame of exactly its quote.
+unsigned team_rings;
+void team_ring(size_t an, size_t bn, unsigned np, unsigned w, unsigned pattern) {
+    using namespace sbn4::plan;
+    if (!teams[w]) return;
+    const size_t len = an - bn + 1;
+    mulmid_plan p;
+    const mulmid_method m{mulmid_tier::ntt48_ring, {}, np};
+    if (!mulmid_query_method(an, bn, m, {0, w}, p).ok()) return;
+    CHECK_MSG(p.product.width == w && p.product.worker_stack_bytes > 0 && p.frame_bytes <= guard_room,
+              "ring np%u w%u %zu x %zu: width %u", np, w, an, bn, unsigned(p.product.width));
+    vec a(an), b(bn), prod(an + bn), r(len);
+    fill(a.data(), an, pattern);
+    fill(b.data(), bn, pattern + 1);
+    CHECK(sbn4::mul(reg.exec(), prod.data(), a.data(), an, b.data(), bn).ok());
+    sbn4::frame f(guard + guard_room - p.frame_bytes, p.frame_bytes);
+    mulmid_execute(p, on(w, f), r.data(), a.data(), b.data());
+    const int c = window_error(r.data(), prod.data() + (bn - 1), len);
+    CHECK_MSG(c >= p.c_min && c <= p.c_max && f.used() == 0, "ring np%u w%u %zu x %zu: c %d", np, w, an, bn, c);
+    ++team_rings;
+}
+
 }  // namespace
 
 int main() {
@@ -149,11 +173,17 @@ int main() {
     CHECK(guard != MAP_FAILED && mprotect(guard + guard_room, 4096, PROT_NONE) == 0);
     for (unsigned w : {2u, 4u, 8u})
         for (size_t k : {3000ul, 20000ul, 70000ul, 120000ul}) quoted(k - 1, k / 2, w, pattern++);
+    for (unsigned w : {2u, 4u, 8u})
+        for (unsigned np : {5u, 8u, 10u})
+            for (size_t k : {9000ul, 70001ul}) {
+                team_ring(k - 1, k / 2, np, w, pattern++);
+                team_ring(k - 1, k / 9 + 1, np, w, pattern++);
+            }
     munmap(guard, guard_room + 4096);
     for (unsigned w : {2u, 4u, 8u})
         if (teams[w]) sbn4::team_destroy(teams[w]);
-    if (cpus.size() >= 2) CHECK(wide >= 10 && same >= 4);
-    std::printf("mulmid_team_gate: %u runs on teams (%u split, %u the serial plan's bytes), %u quotes, %.2f s\n", runs, wide,
-                same, quotes, gate::seconds() - t0);
+    if (cpus.size() >= 2) CHECK(wide >= 10 && same >= 4 && team_rings >= 24);
+    std::printf("mulmid_team_gate: %u runs on teams (%u split, %u the serial plan's bytes), %u quotes, %u team rings, "
+                "%.2f s\n", runs, wide, same, quotes, team_rings, gate::seconds() - t0);
     return gate::finish("mulmid_team_gate");
 }

@@ -163,14 +163,14 @@ status ntt48_query_fold(size_t an, size_t bn, bool square, unsigned np, ntt48_pl
     return s;
 }
 
-status ntt48_query_ring(size_t an, size_t bn, size_t min_ring, unsigned np, ntt48_plan &out) noexcept {
+status ntt48_query_ring(size_t an, size_t bn, size_t min_ring, unsigned np, ntt48_plan &out, unsigned width) noexcept {
     uint32_t limit = ntt48_limit_root_order;
     if (np >= 4 && np <= 10 && min_ring >= an && min_ring >= bn) {
         int l = 4;   // T <= 232 bits: a ring of 2^l slots holds at most 29 * 2^l limbs
         while (l < 26 && (size_t(29) << l) < min_ring) ++l;
         for (; l <= 26; ++l) {
             ntt48_plan p;
-            if (!of(np).query(an, bn, false, p, &limit, 64 + l, 1)) {
+            if (!of(np).query(an, bn, false, p, &limit, 64 + l, width < 1 ? 1 : width)) {
                 if (limit == ntt48_limit_crt) break;
                 continue;   // the ring is below an operand (the next one doubles), or beyond the Flat length
             }

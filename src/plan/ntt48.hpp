@@ -73,10 +73,11 @@ status ntt48_query_fold(size_t an, size_t bn, bool square, unsigned np, ntt48_pl
 inline size_t ntt48_ring_limbs(const ntt48_plan &p) noexcept { return (size_t(1) << p.row_log) * p.trunk_bits / 8; }
 
 // The middle product's ring (docs/design/mulmid.md): the smallest Flat ring of np primes with c >= min_ring limbs
-// (min_ring >= an, bn): P mod (2^(64c) - 1) at full length, on the caller. Unsupported when none fits (the CRT bound of
-// np primes for these operands, or the Flat length). At most three instance queries: the trunk does not depend on the
-// ring, so the rings of np primes double from the first that may hold min_ring.
-status ntt48_query_ring(size_t an, size_t bn, size_t min_ring, unsigned np, ntt48_plan &) noexcept;
+// (min_ring >= an, bn): P mod (2^(64c) - 1) at full length, on `width` team ranks (whole primes per rank, then the emit
+// chunks; 1: the caller alone). Unsupported when none fits (the CRT bound of np primes for these operands, or the Flat
+// length). At most three instance queries: the trunk does not depend on the ring, so the rings of np primes double from
+// the first that may hold min_ring.
+status ntt48_query_ring(size_t an, size_t bn, size_t min_ring, unsigned np, ntt48_plan &, unsigned width = 1) noexcept;
 
 // The first total from which a call with `threads` (>= 2) takes the L tier where the PQ16 width tables still route
 // PQ16 (they were tuned before NTT48 ran on a team; measured per thread class, gen/ntt48_team_rule.hpp). UINT64_MAX:

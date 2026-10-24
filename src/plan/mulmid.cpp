@@ -23,8 +23,9 @@ struct mid_route {
 };
 
 // The S tier (an >= bn): the basecase band to the bound, u52 above it where it runs (docs/design/mulmid.md §4).
+// Up to 16 limbs the basecase is the basecase kernels' whole product and its window.
 mulmid_tier small_tier(size_t an, size_t bn, unsigned basecase_bn) noexcept {
-    return bn > basecase_bn && core::mulmid_u52_supported(an, bn) ? mulmid_tier::u52 : mulmid_tier::basecase;
+    return an > 16 && bn > basecase_bn && core::mulmid_u52_supported(an, bn) ? mulmid_tier::u52 : mulmid_tier::basecase;
 }
 
 unsigned basecase_bound(const tuning &tu) noexcept {
@@ -66,8 +67,8 @@ mid_route route_rule(size_t an, size_t bn, const mul_rule &rule) noexcept {
         SBN4_CHECKED_INVARIANT(mulmid_pq16_runs(s, an, bn), "a checked table's ring runs its interval to hi");
         return {mulmid_tier::pq16_ring, s, 0, w > 1 && core::pq16_team_splits(s, w) ? w : 1u};
     }
-    case mulmid_tune_tier::ntt48_ring:
-        return {mulmid_tier::ntt48_ring, {}, e.np, 1};
+    case mulmid_tune_tier::ntt48_ring:   // on the rule's width (whole primes per rank)
+        return {mulmid_tier::ntt48_ring, {}, e.np, w};
     case mulmid_tune_tier::full:
         break;
     }
@@ -103,17 +104,18 @@ void pq16_run(const exec &e, limb *r, const limb *a, size_t an, const limb *b, s
     window(r, R, an, bn);
 }
 
-// ---- NTT48: the Flat ring (on the caller), then the window ----
+// ---- NTT48: the Flat ring (on a team: whole primes per rank), then the window ----
 
 uint64_t ntt48_frame(const ntt48_plan &p) noexcept { return ntt48_frame_takes(p) + take_bytes(ntt48_ring_limbs(p) * sizeof(limb)); }
 
 void ntt48_run(const exec &e, const ntt48_plan &p, limb *r, const limb *a, const limb *b) noexcept {
+    if (p.width > 1) team_wake(team_part(e.team, 0, p.width));   // parked workers come up while the frame is taken
     frame_scope scope(e.stack);
     frame tables(e.stack.take(p.table_bytes, 64), p.table_bytes);
-    const void *h = ntt48_prepare(p, tables);
+    const void *h = ntt48_prepare(p, tables, e.team);
     void *work = e.stack.take(p.work_bytes, p.work_alignment < 64 ? 64 : p.work_alignment);
     limb *R = e.stack.take<limb>(ntt48_ring_limbs(p));   // 64-byte aligned, as the L tier writes
-    ntt48_execute(p, h, R, a, b, work);
+    ntt48_execute(p, h, R, a, b, work, e.team);
     window(r, R, p.an, p.bn);
 }
 
@@ -190,22 +192,21 @@ bool place(size_t bn, const mid_route &rt, const mul_rule &rule, uint64_t budget
     return true;
 }
 
-status ntt48_place(size_t an, size_t bn, unsigned np, const mul_limits &limits, mulmid_plan &p, const tuning &tu,
-                   bool forced) noexcept {
+// One ladder step's NTT48 ring on `width` ranks: ok with the plan within the budget (0: none); insufficient with its
+// need otherwise; unsupported when no ring of these primes fits the operands.
+status ntt48_place(size_t an, size_t bn, unsigned np, unsigned width, uint64_t budget, mulmid_plan &p, uint64_t &need) noexcept {
     ntt48_plan q;
-    const status s = ntt48_query_ring(an, bn, an + 1, np, q);
-    if (!s.ok()) return forced ? s : full_query(an, bn, limits, p, tu);   // no ring of these primes: the product
-    const uint64_t need = ntt48_frame(q);
-    if (limits.memory_bytes && need > limits.memory_bytes) {   // serial at every step of the ladder: one need
+    const status s = ntt48_query_ring(an, bn, an + 1, np, q, width);
+    if (!s.ok()) return s;
+    need = ntt48_frame(q);
+    if (budget && need > budget) {
         status r;
         r.c = code::insufficient;
-        r.about = subject::memory_bytes;
-        r.needed = need;
-        r.limit = limits.memory_bytes;
         return r;
     }
     p.product.ntt = q;
-    p.product.width = p.product.threads = 1;
+    p.product.width = p.product.threads = q.width > 1 ? q.width : 1;
+    p.product.worker_stack_bytes = q.width > 1 ? q.stack_bytes : 0;   // the workers run the passes execute runs
     p.product.frame_bytes = need;
     p.frame_bytes = need;
     p.tier = uint8_t(mulmid_tier::ntt48_ring);
@@ -230,8 +231,14 @@ template <class Route> status query_by(size_t an, size_t bn, const mul_limits &l
         const mul_rule rule{&tu, steps[i].threads, steps[i].lean};
         const mid_route rt = route(rule);
         if (rt.tier == mulmid_tier::full) return full_query(an, bn, limits, p, tu);
-        if (rt.tier == mulmid_tier::ntt48_ring) return ntt48_place(an, bn, rt.np, limits, p, tu, forced);
         uint64_t need = 0;
+        if (rt.tier == mulmid_tier::ntt48_ring) {
+            const status s = ntt48_place(an, bn, rt.np, rt.width, limits.memory_bytes, p, need);
+            if (s.ok()) return s;
+            if (s.c != code::insufficient) return forced ? s : full_query(an, bn, limits, p, tu);   // no ring: the product
+            smallest = need < smallest ? need : smallest;
+            continue;
+        }
         if (place(bn, rt, rule, limits.memory_bytes, p, need)) return ok_status();
         smallest = need < smallest ? need : smallest;
     }
@@ -280,8 +287,9 @@ status mulmid_query_method(size_t an, size_t bn, const mulmid_method &m, const m
     const uint64_t k = uint64_t(an) + 1;
     return query_by(an, bn, limits, p, tu, [&](const mul_rule &rule) {
         const unsigned w = team_width_for(k, rule.threads);
-        return mid_route{m.tier, m.shape, m.np,
-                         m.tier == mulmid_tier::pq16_ring && w > 1 && core::pq16_team_splits(m.shape, w) ? w : 1u};
+        const bool team = (m.tier == mulmid_tier::pq16_ring && w > 1 && core::pq16_team_splits(m.shape, w)) ||
+                          m.tier == mulmid_tier::ntt48_ring;
+        return mid_route{m.tier, m.shape, m.np, team ? w : 1u};
     }, true);
 }
 
@@ -367,6 +375,7 @@ mulmid_info mulmid_describe(const mulmid_plan &p) noexcept {
     case mulmid_tier::ntt48_ring:
         d.algorithm = mulmid_algorithm::ntt48_ring;
         d.product.algorithm = mul_algorithm::ntt48_fold;
+        d.product.width = m.width > 1 ? m.width : 1;
         d.product.np = m.ntt.np;
         d.product.bits = m.ntt.trunk_bits;
         d.product.columns = 1;
