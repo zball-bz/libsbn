@@ -116,6 +116,38 @@ struct mullo_entry {
 static_assert(sizeof(mullo_entry) == 4);
 using mullo_table = key_table<uint32_t, mullo_entry>;
 
+// The middle product's route (docs/design/mulmid.md, 2026-10-25): by k = an + 1 = len + bn (the transform a ring
+// product needs), measured on the Newton shapes (2n - 1) x n; each interval one choice: small (the S tier, plan/mulmid.cpp:
+// u52 or the basecase), a PQ16 shape's minus ring (for totals an + bn up to hi; above it the full product), the NTT48
+// Flat ring of np primes, or the full product. A shorter side min(len, bn) up to a bound over the longer side goes to
+// the S tier.
+enum class mulmid_tune_tier : uint8_t { small = 0, pq16_ring = 1, ntt48_ring = 2, full = 3, ntt48_middle = 4,
+                                        ntt48_middle_bailey = 5, pq16_fold = 6 };
+struct mulmid_entry {
+    uint32_t nfull;
+    uint8_t tier, radix, recipe, bits;   // bits | 0x80 when the digits are balanced
+    uint32_t hi;                         // pq16_ring: the longest total the ring runs (within its fold range);
+                                         // pq16_fold: the largest key its fold runs (the Newton shapes)
+    uint16_t np;                         // the NTT48 tiers: primes
+    uint16_t width;                      // the NTT48 tiers in a width class: the team width they run on when narrower
+                                         // (0: the class's own; 2026-10-25: 16 ranks span both CCDs, and a Flat
+                                         // recipe of whole primes per rank leaves 6-12 of them idle)
+};
+static_assert(sizeof(mulmid_entry) == 16);
+// Every middle-product route's S tier reaches this key (tuning_check; without a table, route_rule's own bound): the
+// inline S tier of sbn4::mulmid needs no table below it.
+inline constexpr uint32_t mulmid_first_key_min = 256;
+struct mulmid_route {
+    uint32_t first_key;                         // keys below go to the S tier
+    uint32_t basecase_bn;                       // the S tier: the basecase band up to this bn, u52 above where it runs
+    key_table<uint32_t, mulmid_entry> key;      // by an + 1 (key.count 0: no table, the full product)
+    key_table<uint32_t, uint32_t> short_side;   // by the longer of len, bn: the longest shorter side for the S tier
+};
+constexpr core::pq16_shape mulmid_shape(const mulmid_entry &e) noexcept {
+    return {e.nfull, e.radix ? e.nfull / e.radix : 0, e.radix, false, core::pq16::Recipe(e.recipe),
+            unsigned(e.bits & 0x7f), (e.bits & 0x80) != 0};
+}
+
 // The team widths with routes of their own (owner 2026-10-22: the multithreaded curve as smooth as the serial one):
 // products on 2, 4 or 8 ranks choose among the shapes measured at that width (split where the shape splits, else
 // serial), the folds whose ring splits, u52 and NTT48, as the serial route does among its own.
@@ -130,7 +162,20 @@ struct tuning {
     tune_route mul_w[3], sqr_w[3];
     // By team width: the short products of a call whose team has that width (count 0: none; mullo / sqrlo serve).
     mullo_table mullo_w[3], sqrlo_w[3];
+    // The middle product's routes, serial and by team width (mulmid_widths; key.count 0: none; a width without one
+    // takes the serial route, a blob without any the full product above the S tier).
+    mulmid_route mulmid, mulmid_w[4];
 };
+// The middle product's team widths: the product's and 16 (its NTT48 rings and full product on 16 ranks, as the L tier's
+// own width classes; its PQ16 rings on 8 of them).
+inline constexpr unsigned mulmid_widths[4] = {2, 4, 8, 16};
+constexpr int mulmid_width_index(unsigned w) noexcept { return w == 2 ? 0 : w == 4 ? 1 : w == 8 ? 2 : w == 16 ? 3 : -1; }
+// The middle product's route on `width` ranks for key k (nullptr: the blob has none).
+inline const mulmid_route *mulmid_route_for(const tuning &t, unsigned width, uint64_t k) noexcept {
+    const int i = mulmid_width_index(width);
+    if (i >= 0 && t.mulmid_w[i].key.count && k >= t.mulmid_w[i].first_key) return &t.mulmid_w[i];
+    return t.mulmid.key.count ? &t.mulmid : nullptr;
+}
 // The route of a product of `total` limbs on `width` ranks.
 inline const tune_route &tune_route_for(const tuning &t, bool square, unsigned width, uint64_t total) noexcept {
     const int i = tune_width_index(width);
@@ -170,6 +215,10 @@ uint64_t tuning_vocabulary() noexcept;
 // True if the shape runs every split an + bn = total (an, bn >= 1) within its envelope; then
 // it also runs every total from 256 up to this one.
 bool tune_pq16_covers(core::pq16_shape s, uint64_t total) noexcept;
+
+// The middle product's use of a shape's minus ring (plan/mulmid.cpp): true when every total from 256 to the end of its
+// fold range runs on it (the linear envelope below the range), with that end in hi.
+bool tune_mulmid_ring(core::pq16_shape s, uint64_t &hi) noexcept;
 
 // Checks a tuning blob (8-byte aligned: format, checksum, vocabulary, every table's keys and
 // index, every entry able to run its interval, the u52 low kernel only within its range) and gives the bytes tuning_install

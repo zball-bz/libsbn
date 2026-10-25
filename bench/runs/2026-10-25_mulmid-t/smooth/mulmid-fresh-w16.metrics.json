@@ -1,0 +1,92 @@
+{
+  "adjacent_p95": 0.1162303630464558,
+  "adjacent_max": 0.5920099756996358,
+  "ripple_max": 0.6749684042961958,
+  "worst_edges": [
+    {
+      "left_n": 8192.0,
+      "right_n": 8555.0,
+      "excess": 0.5920099756996358,
+      "direction": "up",
+      "trend_slope": 0.6844683519138863
+    },
+    {
+      "left_n": 4277.0,
+      "right_n": 4467.0,
+      "excess": 0.5111482081455946,
+      "direction": "up",
+      "trend_slope": 0.5947795219277763
+    },
+    {
+      "left_n": 16384.0,
+      "right_n": 17109.0,
+      "excess": 0.5109252881791564,
+      "direction": "up",
+      "trend_slope": 0.7799722901507793
+    },
+    {
+      "left_n": 2233.0,
+      "right_n": 2332.0,
+      "excess": 0.4605841598967276,
+      "direction": "up",
+      "trend_slope": 0.6007367535259047
+    },
+    {
+      "left_n": 20347.0,
+      "right_n": 21247.0,
+      "excess": 0.2021167311642075,
+      "direction": "up",
+      "trend_slope": 0.7973101935599292
+    },
+    {
+      "left_n": 583.0,
+      "right_n": 609.0,
+      "excess": 0.19300507643564163,
+      "direction": "up",
+      "trend_slope": 0.3784115426481822
+    },
+    {
+      "left_n": 32768.0,
+      "right_n": 34219.0,
+      "excess": 0.1918673521294722,
+      "direction": "up",
+      "trend_slope": 0.7198052189677393
+    },
+    {
+      "left_n": 177505.0,
+      "right_n": 185364.0,
+      "excess": 0.14899818753146912,
+      "direction": "up",
+      "trend_slope": 0.9903413441615498
+    }
+  ],
+  "worst_windows": [
+    {
+      "left_n": 4871.0,
+      "right_n": 9329.0,
+      "ripple": 0.6749684042961958
+    },
+    {
+      "left_n": 4467.0,
+      "right_n": 8933.0,
+      "ripple": 0.6714366907171299
+    },
+    {
+      "left_n": 5087.0,
+      "right_n": 9742.0,
+      "ripple": 0.6597098273825486
+    },
+    {
+      "left_n": 5087.0,
+      "right_n": 10173.0,
+      "ripple": 0.650046066780563
+    }
+  ],
+  "insufficient_edge_windows": 0,
+  "point_count": 209,
+  "policy_sha256": "101132078b7feade316f4bef5d5738874a3c0031a4d2c89cd571032e52450a8e",
+  "missing_points": null,
+  "unexpected_points": null,
+  "protocol": "fresh_operation",
+  "acceptance": "NOT_DECIDED: requires coverage, timing-contract, speed, noise and budget gates"
+}

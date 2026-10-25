@@ -175,6 +175,40 @@ int main() {
             CHECK(sbn4::plan::tuning_check(bb.data(), m, need).c == sbn4::code::integrity);
         }
     }
+    {   // middle-product entry widths (version 9): an NTT48 entry may run on a narrower class width, nothing else may
+        using sbn4::plan::mulmid_tune_tier;
+        auto verdict = [&](unsigned slot, bool ntt, uint16_t width) {
+            sbn4::plan::tuning m = def;
+            sbn4::plan::mulmid_route &r = m.mulmid_w[slot];
+            if (!r.key.count) return -1;
+            std::vector<sbn4::plan::mulmid_entry> data(r.key.data, r.key.data + r.key.count);
+            size_t at = data.size();
+            for (size_t i = 0; i < data.size() && at == data.size(); ++i) {
+                const auto t = mulmid_tune_tier(data[i].tier);
+                const bool is_ntt = t == mulmid_tune_tier::ntt48_ring || t == mulmid_tune_tier::ntt48_middle ||
+                                    t == mulmid_tune_tier::ntt48_middle_bailey;
+                if (is_ntt == ntt && t != mulmid_tune_tier::small) at = i;
+            }
+            if (at == data.size()) return -1;
+            data[at].width = width;
+            r.key.data = data.data();
+            const size_t k = sbn4::plan::tuning_serialize(m, "widths", nullptr, 0);
+            std::vector<uint64_t> wb((k + 7) / 8);
+            sbn4::plan::tuning_serialize(m, "widths", wb.data(), k);
+            return int(sbn4::plan::tuning_check(wb.data(), k, need).c);
+        };
+        const int ok = int(sbn4::code::ok), integrity = int(sbn4::code::integrity);
+        int v = verdict(3, true, 8);   // W16 class, NTT48 on 8: runs
+        CHECK_MSG(v == -1 || v == ok, "W16 NTT48 entry on 8 ranks refused (%d)", v);
+        v = verdict(3, true, 16);      // its own width named: refused
+        CHECK_MSG(v == -1 || v == integrity, "W16 NTT48 entry on 16 accepted (%d)", v);
+        v = verdict(3, true, 3);       // not a class width
+        CHECK_MSG(v == -1 || v == integrity, "W16 NTT48 entry on 3 accepted (%d)", v);
+        v = verdict(2, true, 8);       // W8 class, width 8: refused
+        CHECK_MSG(v == -1 || v == integrity, "W8 NTT48 entry on 8 accepted (%d)", v);
+        v = verdict(3, false, 8);      // a PQ16 or full entry with a width: refused
+        CHECK_MSG(v == -1 || v == integrity, "W16 non-NTT48 entry with a width accepted (%d)", v);
+    }
     {   // a frame too small: insufficient with the needed bytes
         uint64_t little[8];
         sbn4::frame small(little, sizeof little);

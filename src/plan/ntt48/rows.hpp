@@ -117,13 +117,15 @@ V foldz_c(V x, const PrimeV &pv){ P48_CHK(x, vset(1ull << 52), "foldz"); return 
 /* radix-8 levels on 8 registers. Forward: inputs < B·p (B <= 10), outputs < (B+6)p, FOLD → [0,2p).
  * Inverse: inputs < 4p → outputs < 4p (10 fold ops per 24 vector-levels). */
 /* SC (inverse only): t1 arrives pre-multiplied by the scale s and the four lo outputs of the last
- * level are b52'd by s — the normalized inverse (cfinv) without its scale pass (NOTES §28) */
+ * level are b52'd by s — the normalized inverse (cfinv) without its scale pass (NOTES §28).
+ * v4 (forward, the transposed cfinv): its transpose, the four lo inputs of the first level b52'd by s and t1 = w·s */
 template<bool IS, bool FOLD, bool SC = false>
 __attribute__((always_inline)) inline
 void m8_lv(V x[8], const vcc &t1, const vcc &t2a, const vcc &t2b, const vcc &t30, const vcc &t31, const vcc &t32, const vcc &t33, const PrimeV &pv, const vcc *sc = NULL){
 #define CR_BFF(a_, b_, T_) bfn_f(x[a_], x[b_], (T_).c, (T_).rec, pv)
 #define CR_BFI(a_, b_, T_, B_) bfn_i(x[a_], x[b_], (T_).c, (T_).rec, (B_), pv)
     if constexpr(!IS){
+        if constexpr(SC) for(int c = 0; c < 4; ++c) x[c] = b52(x[c], sc->c, sc->rec, pv.pn);
         CR_BFF(0,4,t1); CR_BFF(1,5,t1); CR_BFF(2,6,t1); CR_BFF(3,7,t1);
         CR_BFF(0,2,t2a); CR_BFF(1,3,t2a); CR_BFF(4,6,t2b); CR_BFF(5,7,t2b);
         CR_BFF(0,1,t30); CR_BFF(2,3,t31); CR_BFF(4,5,t32); CR_BFF(6,7,t33);
@@ -179,15 +181,15 @@ void moth8_loop(uint64_t *B, size_t e, size_t v0, size_t v1, const vcc &t1, cons
             V x[8], y[8];
             CR_PF(pf, 2);
             for(int c = 0; c < 8; ++c){ x[c] = _mm512_load_si512(B + (v + (size_t)c * e) * 8); y[c] = _mm512_load_si512(B + (v + 1 + (size_t)c * e) * 8); }
-            m8_lv<IS, FOLD>(x, t1, t2a, t2b, t30, t31, t32, t33, pv);
-            m8_lv<IS, FOLD>(y, t1, t2a, t2b, t30, t31, t32, t33, pv);
+            m8_lv<IS, FOLD, SC>(x, t1, t2a, t2b, t30, t31, t32, t33, pv, sc);
+            m8_lv<IS, FOLD, SC>(y, t1, t2a, t2b, t30, t31, t32, t33, pv, sc);
             for(int c = 0; c < 8; ++c){ _mm512_store_si512(B + (v + (size_t)c * e) * 8, x[c]); _mm512_store_si512(B + (v + 1 + (size_t)c * e) * 8, y[c]); }
         }
         for(; v < v1; ++v){
             V x[8];
             CR_PF(pf, 1);
             for(int c = 0; c < 8; ++c) x[c] = _mm512_load_si512(B + (v + (size_t)c * e) * 8);
-            m8_lv<IS, FOLD>(x, t1, t2a, t2b, t30, t31, t32, t33, pv);
+            m8_lv<IS, FOLD, SC>(x, t1, t2a, t2b, t30, t31, t32, t33, pv, sc);
             for(int c = 0; c < 8; ++c) _mm512_store_si512(B + (v + (size_t)c * e) * 8, x[c]);
         }
         return;
@@ -205,19 +207,23 @@ void moth8_loop(uint64_t *B, size_t e, size_t v0, size_t v1, const vcc &t1, cons
         }
 }
 /* fold: p48 forward only — fold the outputs to [0,2p) (fold_sched); ignored otherwise */
-/* sc (inverse only): fused normalization — the last level's twiddle is w·s, the lo outputs b52'd by s */
+/* sc: fused normalization — the inverse's last level twiddle is w·s, the lo outputs b52'd by s; the forward's
+ * (v4, the transposed cfinv) first level twiddle w·s, the lo inputs b52'd by s */
 template<bool IS, bool WI, size_t W, bool H = false>
 void moth8(uint64_t *B, size_t m, size_t j, size_t v0, size_t v1,
            const Prime &P, const PrimeV &pv_, PfCur *pf = NULL, int fold = 1, const cc *sc = NULL){
     const PrimeV pv = pv_regs(pv_);
     const size_t e = m >> 3;
     const TwCur tc = twcur<WI, H>(P, j);
-    const vcc t1  = (IS && sc) ? vcc_of(cc_of(mulm(cc_ld(twk<WI, H>(tc, 1, 0), P.p).c, sc->c, P.p), P.p)) : twv<WI, H>(tc, 1, 0, pv);
+    const vcc t1  = sc ? vcc_of(cc_of(mulm(cc_ld(twk<WI, H>(tc, 1, 0), P.p).c, sc->c, P.p), P.p)) : twv<WI, H>(tc, 1, 0, pv);
     const vcc t2a = twv<WI, H>(tc, 2, 0, pv), t2b = twv<WI, H>(tc, 2, 1, pv);
     const vcc t30 = twv<WI, H>(tc, 4, 0, pv), t31 = twv<WI, H>(tc, 4, 1, pv);
     const vcc t32 = twv<WI, H>(tc, 4, 2, pv), t33 = twv<WI, H>(tc, 4, 3, pv);
-    if constexpr(IS){
-        if(sc){ const vcc sv = vcc_of(*sc); moth8_loop<IS, W, true, true>(B, e, v0, v1, t1, t2a, t2b, t30, t31, t32, t33, pv, pf, &sv); return; }
+    if(sc){
+        const vcc sv = vcc_of(*sc);
+        if(!IS && !fold) moth8_loop<IS, W, false, true>(B, e, v0, v1, t1, t2a, t2b, t30, t31, t32, t33, pv, pf, &sv);
+        else             moth8_loop<IS, W, true, true>(B, e, v0, v1, t1, t2a, t2b, t30, t31, t32, t33, pv, pf, &sv);
+        return;
     }
     if(!IS && !fold) moth8_loop<IS, W, false>(B, e, v0, v1, t1, t2a, t2b, t30, t31, t32, t33, pv, pf);
     else             moth8_loop<IS, W, true >(B, e, v0, v1, t1, t2a, t2b, t30, t31, t32, t33, pv, pf);
@@ -355,7 +361,8 @@ inline size_t leaf_ls(size_t m){
  * in-register bottoms; forward structure = moths top-down then bottom,
  * inverse structure = bottom then moths bottom-up. */
 inline void scale_vec(V *x, size_t cnt, cc s, const PrimeV &pv_);
-/* sc (inverse only): normalized inverse with the scale fused into the top moth (NOTES §28) */
+/* sc: normalized inverse with the scale fused into the top moth (NOTES §28); v4: the forward too (its top moth's
+ * first level, the transposed cfinv) */
 template<bool IS, bool WI, size_t W, bool H = false>
 void full(uint64_t *B, size_t m, size_t j, const Prime &P, const PrimeV &pv_, PfCur *pf = NULL, const cc *sc = NULL){
     const PrimeV pv = pv_regs(pv_);
@@ -394,7 +401,7 @@ void full(uint64_t *B, size_t m, size_t j, const Prime &P, const PrimeV &pv_, Pf
             int k = 0;
             for(size_t s = stop; s > LS; s >>= 3, ++k){
                 if(b & (s / LS - 1)) continue;
-                moth8<IS,WI,W,H>(B + o * W * 8, s, j * (m / s) + o / s, 0, s >> 3, P, pv, hook_for(s, pf), FS.fold[k]);
+                moth8<IS,WI,W,H>(B + o * W * 8, s, j * (m / s) + o / s, 0, s >> 3, P, pv, hook_for(s, pf), FS.fold[k], s == stop ? sc : NULL);
             }
         }
         uint64_t *Bb = B + o * W * 8;
@@ -520,11 +527,15 @@ inline void scale_vec(V *x, size_t cnt, cc s, const PrimeV &pv_){
 }
 
 /* ---- truncated forward (TR=0) and its transpose (TR=1) -------------- */
+/* v4 (TR = 1): lin, the outputs needed ([0, lin), the transpose of a forward whose inputs past lin are zero; the
+ * middle product's window): the butterflies and recursions feeding only later outputs are left out. */
 template<int TR, size_t W>
-void tft_r(V *x, size_t n, size_t j, size_t l, const Prime &P, V p, V p2, V pn, PfCur *pf = NULL){
+void tft_r(V *x, size_t n, size_t j, size_t l, const Prime &P, V p, V p2, V pn, PfCur *pf = NULL, size_t lin = SIZE_MAX){
     if(l == 0 || n == 1) return;
     PrimeV pv; pv.from3(p, p2, pn, P);
-    if(l == n){ full<TR != 0, false, W>((uint64_t *)x, n, j, P, pv, pf); return; }
+    if(lin > n) lin = n;
+    if(TR == 1 && lin == 0) return;
+    if(l == n && (TR == 0 || lin == n)){ full<TR != 0, false, W>((uint64_t *)x, n, j, P, pv, pf); return; }
     const size_t m = n >> 1, mW = m * W;
     const vcc w = vcc_ofr(P.e[j], pv.p);
     if constexpr(TR == 0){
@@ -547,28 +558,31 @@ void tft_r(V *x, size_t n, size_t j, size_t l, const Prime &P, V p, V p2, V pn, 
             tft_r<TR, W>(x + mW, m, 2 * j + 1, l - m, P, p, p2, pn, pf);
         }
     }else{
+        const size_t lo_out = lin < m ? lin : m, hiW = lin > m ? (lin - m) * W : 0;   /* outputs needed per half */
         if(l <= m){
-            tft_r<TR, W>(x, m, 2 * j, l, P, p, p2, pn, pf);
-            for(size_t i = 0; i < mW; ++i){                 /* hi += w·lo */
+            tft_r<TR, W>(x, m, 2 * j, l, P, p, p2, pn, pf, hiW ? m : lo_out);
+            for(size_t i = 0; i < hiW; ++i){                /* hi += w·lo */
                 V wb = b52(x[i], w.c, w.rec, pv.pn);
                 x[i + mW] = _mm512_add_epi64(sh2(x[i + mW], pv.p2), wb);
             }
         }else{
-            tft_r<TR, W>(x, m, 2 * j, m, P, p, p2, pn, pf);
-            tft_r<TR, W>(x + mW, m, 2 * j + 1, l - m, P, p, p2, pn, pf);
-            for(size_t i = 0; i < mW; ++i){                 /* [[1,1],[w,-w]] */
+            tft_r<TR, W>(x, m, 2 * j, m, P, p, p2, pn, pf, lo_out);
+            tft_r<TR, W>(x + mW, m, 2 * j + 1, l - m, P, p, p2, pn, pf, lo_out);
+            for(size_t i = 0; i < lo_out * W; ++i){         /* [[1,1],[w,-w]] */
                 V a = sh2(x[i], pv.p2), b = sh2(x[i + mW], pv.p2);
                 x[i] = _mm512_add_epi64(a, b);
-                V d = _mm512_add_epi64(a, _mm512_sub_epi64(pv.p2, b));
-                x[i + mW] = b52(d, w.c, w.rec, pv.pn);
+                if(i < hiW){
+                    V d = _mm512_add_epi64(a, _mm512_sub_epi64(pv.p2, b));
+                    x[i + mW] = b52(d, w.c, w.rec, pv.pn);
+                }
             }
         }
     }
 }
 
 template<int TR, size_t W>
-inline void tft(V *x, size_t n, size_t j, size_t l, const Prime &P, const PrimeV &pv, PfCur *pf = NULL){
-    tft_r<TR, W>(x, n, j, l, P, pv.p, pv.p2, pv.pn, pf);
+inline void tft(V *x, size_t n, size_t j, size_t l, const Prime &P, const PrimeV &pv, PfCur *pf = NULL, size_t lin = SIZE_MAX){
+    tft_r<TR, W>(x, n, j, l, P, pv.p, pv.p2, pv.pn, pf, lin);
 }
 
 /* ---- normalized full inverse (interior node of itft) ------------------ */
@@ -608,12 +622,8 @@ void cfinv_fast(V *x, size_t n, size_t j, const Prime &P, const PrimeV &pv_, PfC
     if(n == 1) return;
     SBN4_INVARIANT(n && !(n&(n-1)) && P.invpow2 && n<=(size_t(1)<<ROOT_LOG), "prepared inverse scale");
     const cc s = P.invpow2[__builtin_ctzll(n)];
-    if constexpr(TR == 0){
-        full<true, true, W>((uint64_t *)x, n, j, P, pv, pf, &s);   /* scale fused into the top moth */
-    }else{
-        scale_vec(x, n * W, s, pv);
-        full<false, true, W>((uint64_t *)x, n, j, P, pv, pf);
-    }
+    if constexpr(TR == 0) full<true, true, W>((uint64_t *)x, n, j, P, pv, pf, &s);   /* scale fused into the top moth */
+    else full<false, true, W>((uint64_t *)x, n, j, P, pv, pf, &s);    /* v4: fused into its first level (was a scale pass) */
 }
 template<int TR, int FAST, size_t W>
 inline void cfinv(V *x, size_t n, size_t j, const Prime &P, V p, V p2, V pn, PfCur *pf = NULL){
@@ -666,6 +676,9 @@ void itft_r(V *x, size_t n, size_t j, size_t l, const Prime &P, V p, V p2, V pn,
             }
         }
     }else{
+        /* v4, ZT (TR = 1): the transpose of the zero-tail inverse (the tail's adjoints zero on entry, the tail's own
+         * not needed): only the work feeding positions below l */
+        if(ZT && l <= m){ itft_r<TR, FAST, W, ZT>(x, m, 2 * j, l, P, p, p2, pn, pf); return; }
         if(l <= m){
             for(size_t i = 0; i < l * W; ++i){              /* hi -= w·lo */
                 V wb = b52(x[i], w.c, w.rec, pv.pn);
@@ -686,7 +699,9 @@ void itft_r(V *x, size_t n, size_t j, size_t l, const Prime &P, V p, V p2, V pn,
                 x[i + mW] = sh2(_mm512_add_epi64(t1, _mm512_sub_epi64(pv.p2, t2)), pv.p2);
             }
             itft_r<TR, FAST, W>(x + mW, m, 2 * j + 1, l - m, P, p, p2, pn, pf);
-            for(size_t i = (l - m) * W; i < mW; ++i){       /* [[1,1],[-w,-2w]] */
+            if constexpr(ZT) for(size_t i = (l - m) * W; i < mW; ++i)   /* the copy u_i -> hi_i transposed */
+                x[i] = sh2(_mm512_add_epi64(sh2(x[i], pv.p2), sh2(x[i + mW], pv.p2)), pv.p2);
+            else for(size_t i = (l - m) * W; i < mW; ++i){  /* [[1,1],[-w,-2w]] */
                 V a = sh2(x[i], pv.p2), b = sh2(x[i + mW], pv.p2);
                 x[i] = sh2(_mm512_add_epi64(a, b), pv.p2);
                 V s = sh2(_mm512_add_epi64(a, sh2(_mm512_add_epi64(b, b), pv.p2)), pv.p2);
@@ -940,6 +955,85 @@ inline void forward_prefix(V *x,size_t n,size_t j,size_t lout,size_t lin,
     if(lout==n&&(n<=CR_BLK_MIN||lin>n/2))
         full<false,false,1>((uint64_t *)x,n,j,P,pv,pf);
     else tft_blk(x,n,j,lout,lin,P,pv,pf);
+}
+/* ---- v4 2026-10-25: the transpose of tft_blk (the middle product's transposed forward) ---------------------------
+ * tft_blkT(lin, lout): inputs [0, lin) (the rest zero in memory), outputs [0, lout) needed. tft_blk's steps transposed
+ * in reverse order: the partial block kf - 1 (inputs partial, all e outputs), the full blocks below it
+ * (full<true, false>: the inverse walk with the forward roots, as tft_r TR = 1), then the column pass with 8-point
+ * kernels of KF input and KOUT output blocks (tft8_r transposed). */
+/* tft8_r<N, L, KIN> transposed: inputs [0, L) (the rest zero), outputs [0, KOUT) needed */
+template<int N, int L, int KOUT, int Hh>
+__attribute__((always_inline)) inline
+void tft8T_r(V *x, const Col8Tw &tw, const PrimeV &pv){
+    if constexpr(L == 0 || N == 1) return;
+    else{
+        constexpr int m = N / 2;
+        const vcc w = tw.w[Hh];
+        if constexpr(L <= m){
+            tft8T_r<m, L, (KOUT < m ? KOUT : m), 2 * Hh>(x, tw, pv);
+            for(int i = 0; i < m; ++i)
+                if(i + m < KOUT) x[i + m] = b52(x[i], w.c, w.rec, pv.pn);        /* lo += w·hi, transposed */
+        }else{
+            tft8T_r<m, m, m, 2 * Hh>(x, tw, pv);
+            tft8T_r<m, L - m, m, 2 * Hh + 1>(x + m, tw, pv);
+            for(int i = 0; i < m; ++i){
+                const V a = sh2(x[i], pv.p2), b = sh2(x[i + m], pv.p2);
+                x[i] = _mm512_add_epi64(a, b);
+                if(i + m < KOUT) x[i + m] = b52(_mm512_add_epi64(a, _mm512_sub_epi64(pv.p2, b)), w.c, w.rec, pv.pn);   /* [[1,1],[w,-w]] */
+            }                                                                     /* else the copy hi = lo, transposed */
+        }
+    }
+}
+template<int KF, int KOUT>
+void colpass_fwdT_t(V *x, size_t e, size_t j, const Prime &P, const PrimeV &pv_, PfCur *pf){
+    const PrimeV pv = pv_regs(pv_);
+    Col8Tw tw; col8_build(tw, j, P, pv);
+    for(size_t i = 0; i < e; ++i){
+        V r[8];
+        CR_PF(pf, 1);
+        for(int k = 0; k < 8; ++k) r[k] = k < KF ? x[i + (size_t)k * e] : _mm512_setzero_si512();
+        tft8T_r<8, KF, KOUT, 1>(r, tw, pv);
+        for(int k = 0; k < KOUT; ++k) x[i + (size_t)k * e] = r[k];
+    }
+}
+/* kout <= KF or kout == 8: the exact instance, else <KF, 8> (outputs past kout are left in blocks nobody reads) */
+template<int KF, int K = 1>
+inline void colpass_fwdT_k(V *x, size_t e, size_t j, int kout, const Prime &P, const PrimeV &pv, PfCur *pf){
+    if constexpr(K > KF || K == 8) colpass_fwdT_t<KF, 8>(x, e, j, P, pv, pf);
+    else if(kout == K) colpass_fwdT_t<KF, K>(x, e, j, P, pv, pf);
+    else colpass_fwdT_k<KF, K + 1>(x, e, j, kout, P, pv, pf);
+}
+/* More outputs than input blocks (kf < kout < 8): the blocks [kf, kout) are read as inputs, the zeros in memory there */
+inline void colpass_fwdT(V *x, size_t e, size_t j, int kf, int kout, const Prime &P, const PrimeV &pv, PfCur *pf){
+    if(kout < 8 && kout > kf) kf = kout;
+    switch(kf){
+    case 1: colpass_fwdT_k<1>(x, e, j, kout, P, pv, pf); break;
+    case 2: colpass_fwdT_k<2>(x, e, j, kout, P, pv, pf); break;
+    case 3: colpass_fwdT_k<3>(x, e, j, kout, P, pv, pf); break;
+    case 4: colpass_fwdT_k<4>(x, e, j, kout, P, pv, pf); break;
+    case 5: colpass_fwdT_k<5>(x, e, j, kout, P, pv, pf); break;
+    case 6: colpass_fwdT_k<6>(x, e, j, kout, P, pv, pf); break;
+    case 7: colpass_fwdT_k<7>(x, e, j, kout, P, pv, pf); break;
+    default: colpass_fwdT_k<8>(x, e, j, kout, P, pv, pf); break;
+    }
+}
+inline void tft_blkT(V *x, size_t n, size_t j, size_t lin, size_t lout, const Prime &P, const PrimeV &pv, PfCur *pf = NULL){
+    if(lout == 0) return;
+    if(lout > n) lout = n;
+    if(lin > n) lin = n;
+    if(lin == 0){ for(size_t i = 0; i < lout; ++i) x[i] = _mm512_setzero_si512(); return; }
+    if(n <= CR_BLK_MIN){ tft<1, 1>(x, n, j, lin, P, pv, pf, lout); return; }
+    if(lout == n && lin == n){ full<true, false, 1>((uint64_t *)x, n, j, P, pv, pf); return; }
+    const size_t e = n >> 3;
+    const int kf = (int)((lin + e - 1) / e), kout = (int)((lout + e - 1) / e);
+    tft_blkT(x + (size_t)(kf - 1) * e, e, 8 * j + (size_t)(kf - 1), lin - (size_t)(kf - 1) * e, e, P, pv, pf);
+    for(int k = 0; k < kf - 1; ++k) full<true, false, 1>((uint64_t *)(x + (size_t)k * e), e, 8 * j + (size_t)k, P, pv, pf);
+    colpass_fwdT(x, e, j, kf, kout, P, pv, pf);
+}
+/* forward_prefix transposed: dense input with more than half the outputs needed runs the full transform */
+inline void forward_prefixT(V *x, size_t n, size_t j, size_t lin, size_t lout, const Prime &P, const PrimeV &pv, PfCur *pf = NULL){
+    if(lin == n && (n <= CR_BLK_MIN || lout > n / 2)) full<true, false, 1>((uint64_t *)x, n, j, P, pv, pf);
+    else tft_blkT(x, n, j, lin, lout, P, pv, pf);
 }
 /* inverse: frequencies [0, l) of node (n, j) known; the tail [l, n) known in memory (zero when ZT) */
 template<bool ZT>

@@ -1,0 +1,18 @@
+{
+ "name": "perf_mulmid_v4",
+ "stripped_sha256": "d0517f9826ad4737038d1c412405863bcfc490b1077708c5937d5bf56b31b9f9",
+ "library_sha256": "20a16fefc3933351b39d21eb1d910486dbc2209fd4b272002875914626ba37b0",
+ "library": "build/native/libsbn4.a",
+ "variant": "native",
+ "compiler": {
+  "cc": "Ubuntu clang version 21.1.8 (6ubuntu1)",
+  "cxx": "Ubuntu clang version 21.1.8 (6ubuntu1)",
+  "ar": "Ubuntu LLVM version 21.1.8"
+ },
+ "sources": {
+  "bench/perf/harness.cpp": "50afad462b71abbaa2647e5cf0b1fe15079c4a7985d32e695016f48d7a0affca",
+  "bench/ops/mulmid.cpp": "1fce6cee6b0058e3ab3b4dd78719fd65e88afa667674e3f84777703bce5ecf67",
+  "tests/support/allocation_watch.cpp": "682c276f5075981f5e6e95e288594b17baa199c357df70033c60b01f65bd9b08"
+ },
+ "link_archives": {}
+}

@@ -1,0 +1,29 @@
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun mulmid-v4-ref-v4-1025g-w1: W1 (w1): modes fresh, 303 cases, x (1,)..(4194304,), estimated timed work 25.7 s
+method budget mulmid-v4-ref-v4-1025g-w1: 0 s of 3600 s used by earlier specs; this spec may use 3600 s (spec 3600 s)
+clock pinned at pin 4.55 GHz (cpus 3,19): harness perfrun-v3
+run 12694cf8-2c3d-4d06-897a-33da4f64a763: W1 on cpu 3; files /home/dev/.local/share/bh/runs/12694cf8-2c3d-4d06-897a-33da4f64a763
+view http://dev-nucboxevox2:8711/#run=12694cf8-2c3d-4d06-897a-33da4f64a763
+query: 303 cases, 303 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/18 exit 0 wall 11.00 s (est 4.4, calib 1.70) T 47.0 -> 85.125 C wait 0 s points 102 timed 102
+p2/18 exit 0 wall 11.41 s (est 4.6, calib 2.04) T 85.0 -> 84.75 C wait 0 s points 102 timed 102
+p3/18 exit 0 wall 11.77 s (est 4.7, calib 2.21) T 84.75 -> 84.625 C wait 0 s points 102 timed 102
+p4/18 exit 0 wall 9.51 s (est 3.8, calib 2.28) T 84.625 -> 85.125 C wait 0 s points 100 timed 100
+p5/18 exit 0 wall 9.87 s (est 4.0, calib 2.31) T 85.0 -> 83.875 C wait 0 s points 100 timed 100
+p6/18 exit 0 wall 10.51 s (est 4.2, calib 2.36) T 83.75 -> 84.25 C wait 0 s points 100 timed 100
+p7/18 exit 0 wall 10.91 s (est 4.4, calib 2.37) T 84.125 -> 84.5 C wait 0 s points 102 timed 102
+p8/18 exit 0 wall 11.42 s (est 4.6, calib 2.38) T 84.25 -> 84.125 C wait 0 s points 102 timed 102
+p9/18 exit 0 wall 11.77 s (est 4.7, calib 2.38) T 84.0 -> 84.0 C wait 0 s points 102 timed 102
+p10/18 exit 0 wall 9.51 s (est 3.8, calib 2.37) T 83.875 -> 84.375 C wait 0 s points 100 timed 100
+p11/18 exit 0 wall 9.88 s (est 4.0, calib 2.36) T 84.25 -> 83.25 C wait 0 s points 100 timed 100
+p12/18 exit 0 wall 10.53 s (est 4.2, calib 2.38) T 83.125 -> 84.0 C wait 0 s points 100 timed 100
+p13/18 exit 0 wall 10.94 s (est 4.4, calib 2.38) T 83.875 -> 84.125 C wait 0 s points 102 timed 102
+p14/18 exit 0 wall 11.42 s (est 4.6, calib 2.39) T 84.0 -> 83.625 C wait 0 s points 102 timed 102
+p15/18 exit 0 wall 11.79 s (est 4.7, calib 2.38) T 83.5 -> 83.75 C wait 0 s points 102 timed 102
+p16/18 exit 0 wall 9.52 s (est 3.8, calib 2.37) T 83.625 -> 84.125 C wait 0 s points 100 timed 100
+p17/18 exit 0 wall 9.86 s (est 4.0, calib 2.36) T 84.0 -> 82.875 C wait 0 s points 100 timed 100
+p18/18 exit 0 wall 10.51 s (est 4.2, calib 2.38) T 82.75 -> 83.625 C wait 0 s points 100 timed 100
+p0 final: 0 skip records, 0 points not timed; 19 process files queued for the upload after the last run
+run 12694cf8-2c3d-4d06-897a-33da4f64a763 done in 194.0 s; view http://dev-nucboxevox2:8711/#run=12694cf8-2c3d-4d06-897a-33da4f64a763
+bh: 19 process files of 1 run(s) uploaded

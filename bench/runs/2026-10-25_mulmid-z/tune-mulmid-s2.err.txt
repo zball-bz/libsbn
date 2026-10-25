@@ -1,0 +1,2 @@
+clock pin 4.55 GHz on cpus 3,19
+tune: wrote 12824 bytes to /tmp/claude-1000/-home-dev-bigint-libsbn-v3-u52/fb056836-322c-4d49-ad98-05a81dc42c9b/scratchpad/s1119/tuning-s2.bin

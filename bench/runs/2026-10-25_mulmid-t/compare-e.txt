@@ -1,0 +1,42 @@
+== fresh: 303 points
+band               mid/full  mid/mul(n x n)
+       1..8           0.646     1.144
+       9..64          0.736     1.160
+      65..512         0.617     1.109
+     513..4096        0.685     1.077
+    4097..32768       0.681     1.100
+   32769..262144      0.658     1.085
+  262145..4194304     0.695     1.119
+algorithms: 1..10 basecase band (w1); 11..225 u52 middle (w1); 235..16384 PQ16 FFT ring (w1); 17109..17867 Flat NTT middle (transposed TFT) (w1); 18658..20347 PQ16 FFT ring (w1); 21247..21247 Flat NTT middle (transposed TFT) (w1); 22188..48393 PQ16 FFT ring (w1); 50535..251030 Flat NTT middle (transposed TFT) (w1); 262144..262144 Flat NTT ring (w1); 273750..502060 Flat NTT middle (transposed TFT) (w1); 524288..524288 Flat NTT ring (w1); 547500..1004120 Flat NTT middle (transposed TFT) (w1); 1048576..1048576 Flat NTT ring (w1); 1095000..1482910 Flat NTT middle (transposed TFT) (w1); 1548564..1688722 Flat NTT ring (w1); 1763488..1923097 Flat NTT middle (transposed TFT) (w1); 2008240..2286960 Flat NTT ring (w1); 2388213..2388213 Flat NTT middle (transposed TFT) (w1); 2493948..2604365 Flat NTT ring (w1); 2719670..2840080 Flat NTT middle (transposed TFT) (w1); 2965821..3526975 Flat NTT ring (w1); 3683128..4016479 Flat NTT middle (transposed TFT) (w1); 4194304..4194304 Flat NTT ring (w1)
+== fresh-w2: 209 points
+band               mid/full  mid/mul(n x n)
+      65..512         0.628       nan
+     513..4096        0.753     1.114
+    4097..32768       0.734     1.127
+   32769..262144      0.655     1.042
+  262145..4194304     0.743     1.181
+algorithms: 512..756 PQ16 FFT ring (w1); 790..1117 PQ16 FFT ring (w2); 1166..1328 PQ16 FFT ring (w1); 1387..2233 PQ16 FFT ring (w2); 2332..2656 PQ16 FFT ring (w1); 2774..4277 PQ16 FFT ring (w2); 4467..5793 Flat NTT middle (transposed TFT) (w2); 6049..8192 PQ16 FFT ring (w2); 8555..10173 Flat NTT middle (transposed TFT) (w2); 10624..16384 PQ16 FFT ring (w2); 17109..17109 Flat NTT middle (transposed TFT) (w2); 17867..20347 PQ16 FFT ring (w2); 21247..22188 Flat NTT middle (transposed TFT) (w2); 23170..24196 PQ16 FFT ring (w2); 25268..26386 Flat NTT middle (transposed TFT) (w2); 27554..27554 PQ16 FFT ring (w2); 28774..31379 Flat NTT middle (transposed TFT) (w2); 32768..32768 PQ16 FFT ring (w2); 34219..34219 Flat NTT middle (transposed TFT) (w2); 35734..40693 PQ16 FFT ring (w2); 42495..46341 Flat NTT middle (transposed TFT) (w2); 48393..48393 PQ16 FFT ring (w2); 50535..251030 Flat NTT middle (transposed TFT) (w2); 262144..262144 Flat NTT ring (w2); 273750..502060 Flat NTT middle (transposed TFT) (w2); 524288..524288 Flat NTT ring (w2); 547500..1004120 Flat NTT middle (transposed TFT) (w2); 1048576..1048576 Flat NTT ring (w2); 1095000..1482910 Flat NTT middle (transposed TFT) (w2); 1548564..1688722 Flat NTT ring (w2); 1763488..2008240 Flat NTT middle (transposed TFT) (w2); 2097152..2097152 Flat NTT ring (w2); 2190001..2965821 Flat NTT middle (transposed TFT) (w2); 3097129..3097129 Flat NTT ring (w2); 3234251..3377443 Flat NTT middle (transposed TFT) (w2); 3526975..3526975 Flat NTT ring (w2); 3683128..4194304 Flat NTT middle (transposed TFT) (w2)
+== fresh-w4: 209 points
+band               mid/full  mid/mul(n x n)
+      65..512         0.621       nan
+     513..4096        0.822     1.117
+    4097..32768       0.707     1.054
+   32769..262144      0.670     1.064
+  262145..4194304     0.920     1.453
+algorithms: 512..756 PQ16 FFT ring (w1); 790..4277 PQ16 FFT ring (w4); 4467..5547 Flat NTT middle (transposed TFT) (w4); 5793..8192 PQ16 FFT ring (w4); 8555..11585 Flat NTT middle (transposed TFT) (w4); 12098..16384 PQ16 FFT ring (w4); 17109..23170 Flat NTT middle (transposed TFT) (w4); 24196..24196 PQ16 FFT ring (w4); 25268..28774 Flat NTT middle (transposed TFT) (w4); 30048..32768 PQ16 FFT ring (w4); 34219..46341 Flat NTT middle (transposed TFT) (w4); 48393..48393 PQ16 FFT ring (w4); 50535..1420040 Flat NTT middle (transposed TFT) (w4); 1482910..1688722 full product: Bailey NTT (w4); 1763488..1763488 Flat NTT middle (transposed TFT) (w4); 1841564..4194304 full product: Bailey NTT (w4)
+== fresh-w8: 209 points
+band               mid/full  mid/mul(n x n)
+      65..512         0.621       nan
+     513..4096        0.852     1.061
+    4097..32768       0.733     1.056
+   32769..262144      0.692     1.114
+  262145..4194304     1.039     1.636
+algorithms: 512..756 PQ16 FFT ring (w1); 790..4277 PQ16 FFT ring (w8); 4467..5087 Flat NTT middle (transposed TFT) (w8); 5312..5312 full product: PQ16 FFT (w8); 5547..8192 PQ16 FFT ring (w8); 8555..14387 Flat NTT middle (transposed TFT) (w8); 15024..16384 PQ16 FFT ring (w8); 17109..211090 Flat NTT middle (transposed TFT) (w8); 220436..285870 Flat NTT ring (w8); 298527..440872 Flat NTT middle (transposed TFT) (w8); 460391..524288 full product: Bailey NTT (w8); 547500..679917 Flat NTT middle (transposed TFT) (w8); 710020..4194304 full product: Bailey NTT (w8)
+== fresh-w16: 209 points
+band               mid/full  mid/mul(n x n)
+      65..512         0.624       nan
+     513..4096        0.850     1.051
+    4097..32768       0.800     1.154
+   32769..262144      0.871     1.283
+  262145..4194304     1.034     1.589
+algorithms: 512..756 PQ16 FFT ring (w1); 790..2233 PQ16 FFT ring (w8); 2332..2896 full product: PQ16 FFT (w8); 3025..4277 PQ16 FFT ring (w8); 4467..5312 full product: PQ16 FFT (w8); 5547..8192 PQ16 FFT ring (w8); 8555..8555 Flat NTT middle (transposed TFT) (w16); 8933..16384 PQ16 FFT ring (w8); 17109..17109 Flat NTT middle (transposed TFT) (w16); 17867..32768 PQ16 FFT ring (w8); 34219..37316 Flat NTT middle (transposed TFT) (w16); 38968..40693 PQ16 FFT ring (w8); 42495..42495 Flat NTT middle (transposed TFT) (w16); 44376..48393 PQ16 FFT ring (w8); 50535..220436 Flat NTT middle (transposed TFT) (w16); 230195..4194304 full product: Bailey NTT (w16)

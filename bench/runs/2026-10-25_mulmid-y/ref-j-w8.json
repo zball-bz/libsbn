@@ -1,0 +1,83 @@
+{
+ "name": "mulmid-v4-ref-v4-1025j-w8",
+ "operations": [
+  "mulmid"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-mulmid/build/native/bench/perf_mulmid_v4",
+ "impls": {
+  "v4.mulmid": {
+   "lib": "libsbn",
+   "ver": "v4-1025j",
+   "code": "dadc60b538b7578f",
+   "desc": "libsbn v4 middle product (branch mulmid 8880bdfe): sbn4::mulmid, the window of a (2n-1) x n product within +-1 at its bottom: scalar register windows, u52 (register window to 24 digits), PQ16 minus rings (folded below an + 1 too), NTT48 transposed TFT (v3 TMP with the v4 kernels: Flat, teams by primes, packed, W16 on 8 ranks; Bailey, teams by items) or Flat rings, the full product; routes by tune_mulmid (tables 2026-10-25u, widths 2/4/8/16); one team per process; algorithm in facts",
+   "arena": false,
+   "min": 512,
+   "max": 4194304,
+   "model": [
+    [
+     512,
+     6e-06
+    ],
+    [
+     1024,
+     6.8e-06
+    ],
+    [
+     4096,
+     1.34e-05
+    ],
+    [
+     16384,
+     4.5e-05
+    ],
+    [
+     65536,
+     0.00019
+    ],
+    [
+     262144,
+     0.001
+    ],
+    [
+     1048576,
+     0.0054
+    ],
+    [
+     4194304,
+     0.025
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh-w8",
+   "protocol": "fresh_operation",
+   "workers": 8,
+   "cpuset": "w8",
+   "impls": [
+    "v4.mulmid"
+   ]
+  }
+ ],
+ "driver_cpus_env": true,
+ "grid": {
+  "min": 512,
+  "max": 4194304,
+  "octave_steps": 16
+ },
+ "facts_tool": "/home/dev/bigint/libsbn_v4-mulmid/bench/runs/2026-10-25_mulmid-y/facts.sh",
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261025,
+ "budget_s": 3600,
+ "method_key": "mulmid-v4-ref-v4-1025j-w8",
+ "method_budget_s": 3600,
+ "tags": [
+  "v4-reference",
+  "mulmid"
+ ],
+ "oracle": "window",
+ "point_procs": 3,
+ "layouts": 8
+}

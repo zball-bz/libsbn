@@ -1,0 +1,1 @@
+for r in 1 2 3; do for n in 300000 600000 1000000 2000000; do for a in mm-f mm-g; do echo "$a r$r $(/tmp/claude-1000/-home-dev-bigint-libsbn-v3-u52/fb056836-322c-4d49-ad98-05a81dc42c9b/scratchpad/mt/midmt-$a $n 9 $W 7 | sed 's/Flat middle.*Bailey product/Bailey product/')"; done; done; done

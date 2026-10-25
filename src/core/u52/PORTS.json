@@ -76,7 +76,8 @@
     "namespace sbn::v3::u52 -> sbn4::core::u52",
     "include paths",
     "require -> SBN4_REQUIRE",
-    "assert -> SBN4_REQUIRE (checked builds)"
+    "assert -> SBN4_REQUIRE (checked builds)",
+    "u52_emit_bits (v4): limbs from any bit of redundant digits, from registers (the middle product's window)"
    ]
   },
   {
@@ -88,6 +89,26 @@
     "include paths",
     "require -> SBN4_REQUIRE",
     "assert -> SBN4_REQUIRE (checked builds)"
+   ]
+  },
+  {
+   "output": "src/core/u52/mulmid.hpp",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/backend/u52/mulmid.hpp",
+   "v3_sha256": "6f9d8cc63c8386d1a495060301d19d0666bb958dd184aa9362728a48d1219edb",
+   "changes": [
+    "namespace sbn::v3::u52 -> sbn4::core::u52",
+    "assert -> SBN4_REQUIRE (checked builds)",
+    "SPDX and port header"
+   ]
+  },
+  {
+   "output": "src/core/u52/mulmid_kara.hpp",
+   "v3_source": "/home/dev/bigint/libsbn_v3/src/backend/u52/mulmid_kara.hpp",
+   "v3_sha256": "aee00d098889726bca70214dbbc820399b3b2f0e52081f90083910039822142c",
+   "changes": [
+    "namespace sbn::v3::u52 -> sbn4::core::u52",
+    "assert -> SBN4_REQUIRE (checked builds)",
+    "SPDX and port header"
    ]
   }
  ]

@@ -277,6 +277,69 @@
    "proof": "docs/proofs/exact-integer.md#low"
   },
   {
+   "name": "mulmid_basecase",
+   "tier": "S",
+   "function": "sbn4::core::mulmid_basecase",
+   "sizes": {
+    "an": [
+     1,
+     "length_type"
+    ],
+    "bn": [
+     1,
+     "length_type"
+    ]
+   },
+   "stack_bytes": {
+    "const": 256
+   },
+   "params": {
+    "r": "overwrite",
+    "a": "keep",
+    "b": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/mulmid-error.md#基例的带core-mulmid_basecase",
+   "window_error": [
+    -1,
+    0
+   ]
+  },
+  {
+   "name": "mulmid_u52",
+   "tier": "S",
+   "function": "sbn4::core::mulmid_u52",
+   "sizes": {
+    "an": [
+     4,
+     8192
+    ],
+    "bn": [
+     4,
+     8192
+    ]
+   },
+   "stack_bytes": {
+    "const": 16384,
+    "formula": "mulmid_u52_scratch"
+   },
+   "params": {
+    "r": "overwrite",
+    "a": "keep",
+    "b": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/mulmid-error.md#u52core-mulmid_u52",
+   "window_error": [
+    -1,
+    0
+   ]
+  },
+  {
    "name": "mul_pq16",
    "tier": "M",
    "function": "sbn4::core::mul_pq16",

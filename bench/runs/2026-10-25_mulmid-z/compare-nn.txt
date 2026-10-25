@@ -1,0 +1,13 @@
+curves: data latest, host dev-nucboxevox2
+condition: fresh-w2 perfrun-v3 · - · CPU w2=12-13; fresh-w4 perfrun-v3 · - · CPU w4=12-15; fresh-w8 perfrun-v3 · - · CPU w8=12-15,8-11; fresh-w16 perfrun-v3 · - · CPU w16=12-15,8-11,0-7
+pair           mode  pairing 32768..6553665537..262144262145..10485761048577..4194304  A/A p90
+v4-1025l/libsbn/diag:v4-1025l.nn fresh-w2 PAIRED     1.037    0.959    0.987    1.060   -  
+v4-1025l/libsbn/diag:v4-1025l.nn fresh-w4 PAIRED     0.966    0.969    1.051    1.080   -  
+v4-1025l/libsbn/diag:v4-1025l.nn fresh-w8 PAIRED     0.922    0.987    1.078    1.079   -  
+v4-1025l/libsbn/diag:v4-1025l.nn fresh-w16 PAIRED     0.924    0.987    1.067    1.094   -  
+  v4-1025l/libsbn/diag:v4-1025l.nn fresh-w2: 10-25 17:41 测量，7 个进程；17 个 x 由更早的 1 次测量补齐; base 10-25 17:41 测量，7 个进程 [run 75d13f2e a004e7ab]
+  v4-1025l/libsbn/diag:v4-1025l.nn fresh-w4: 10-25 17:44 测量，7 个进程；17 个 x 由更早的 1 次测量补齐; base 10-25 17:44 测量，7 个进程 [run 4e505458 ba13bbeb]
+  v4-1025l/libsbn/diag:v4-1025l.nn fresh-w8: 10-25 17:47 测量，7 个进程；17 个 x 由更早的 1 次测量补齐; base 10-25 17:47 测量，7 个进程 [run 591e3374 d922b0be]
+  v4-1025l/libsbn/diag:v4-1025l.nn fresh-w16: 10-25 17:50 测量，7 个进程；17 个 x 由更早的 1 次测量补齐; base 10-25 17:50 测量，7 个进程 [run 0aaae537 978afe2e]
+bands: geomean over x of the per-x paired ratio (median over processes) or ratio of the resolved values (CROSS); exclude -; unit ns; * = beyond the A/A band p90 with the same sign in every process
+view: http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22mulmid%3Alibsbn%3Av4-1025l%22%2C%22vs%22%3A1%7D%2C%7B%22k%22%3A%22mulmid%3Alibsbn%2Fdiag%3Av4-1025l.nn%22%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22fresh-w2%22%2C%22fresh-w4%22%2C%22fresh-w8%22%2C%22fresh-w16%22%5D%2C%22bands%22%3A%5B%5B32768%2C65536%5D%2C%5B65537%2C262144%5D%2C%5B262145%2C1048576%5D%2C%5B1048577%2C4194304%5D%5D%2C%22rel%22%3Atrue%7D

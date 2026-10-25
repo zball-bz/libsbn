@@ -22,10 +22,15 @@ namespace {
 // Each table is one block as in tuning.hpp: the 8-byte header {offset, len, count, key bytes, data
 // bytes}, prefix[len], key[count + pad], data[count], each padded to 8 bytes. All tables have u32
 // keys. Version 4 (2026-10-20) added the short-product tables, 5 (2026-10-22) the width routes, 6 (the
-// same day) the width short-product tables.
+// same day) the width short-product tables, 7 (2026-10-25) the middle product's routes: four slots (serial, widths
+// 2, 4, 8), each a 16-byte record (first key, present, basecase_bn, 0) followed, when present, by its two tables (by
+// an + 1 with 16-byte entries, short side); 8 (the same day) a fifth, width 16; 9 (the same day) an entry's width (the
+// high half of version 8's np word, so 8 still reads with every width 0).
 constexpr char magic[8] = {'S', 'B', 'N', '4', 'T', 'U', 'N', 'E'};
-constexpr uint32_t version = 6;
+constexpr uint32_t version = 9;
 constexpr uint32_t width_slots = 6;   // mul_w[0], sqr_w[0], mul_w[1], ...
+constexpr uint32_t mid_slots = 5;     // mulmid, mulmid_w[0 .. 3] (version 7: the first four)
+constexpr uint32_t basecase_bn_max = 64;   // the S tier's basecase band bound a blob may name
 constexpr unsigned mullo_offset = 24;   // key_class(8)
 constexpr size_t header_bytes = 128, max_blob = size_t(1) << 20;
 constexpr uint32_t max_count = 16384, max_classes = 1024, first_total_min = 256;
@@ -159,6 +164,55 @@ bool check_route(const tune_route &r, bool square) {
     return true;
 }
 
+bool admitted_ring(const mulmid_entry &e) {
+    return admitted(tune_entry{e.nfull, uint8_t(tune_tier::pq16), e.radix, e.recipe, e.bits}) && e.recipe <= 1;
+}
+
+// A middle product's route: every PQ16 ring holds its interval's keys (an + 1 <= ring) and runs every total from the
+// first key to hi (the linear envelope below its fold range, the fold range to hi: plan/mulmid.cpp's runtime takes
+// an + bn <= hi alone); NTT48 rings and middles name 4 .. 10 primes and, in a width class, no width or a narrower one
+// of the classes'.
+bool check_mulmid(const mulmid_route &r, unsigned width) {
+    if (r.first_key < mulmid_first_key_min || r.key.offset != key_class(r.first_key) || r.basecase_bn > basecase_bn_max)
+        return false;
+    if (!check_table(r.key) || !check_table(r.short_side)) return false;
+    for (uint32_t i = 0; i < r.key.count; ++i) {
+        const mulmid_entry &e = r.key.data[i];
+        const uint64_t top = r.key.key[i];
+        switch (mulmid_tune_tier(e.tier)) {
+        case mulmid_tune_tier::small:
+        case mulmid_tune_tier::full:
+            break;
+        case mulmid_tune_tier::pq16_ring: {
+            uint64_t hi = 0;
+            const core::pq16_shape s = mulmid_shape(e);
+            if (top == UINT32_MAX || !admitted_ring(e) || core::pq16_ring_limbs(s) < top || !tune_mulmid_ring(s, hi) ||
+                e.hi > hi || e.hi < top)
+                return false;
+            break;
+        }
+        case mulmid_tune_tier::pq16_fold: {   // the fold runs the Newton shapes of its interval
+            const core::pq16_shape s = mulmid_shape(e);
+            uint64_t rest = 0;
+            if (top == UINT32_MAX || !admitted_ring(e) || !core::pq16_ring_rest(s, rest) || e.hi < top ||
+                top <= core::pq16_ring_limbs(s))
+                return false;
+            break;
+        }
+        case mulmid_tune_tier::ntt48_ring:
+        case mulmid_tune_tier::ntt48_middle:
+        case mulmid_tune_tier::ntt48_middle_bailey:
+            if (e.np < 4 || e.np > 10) return false;
+            if (e.width && (e.width >= width || mulmid_width_index(e.width) < 0)) return false;
+            continue;
+        default:
+            return false;
+        }
+        if (e.width) return false;
+    }
+    return true;
+}
+
 // width: a team width's table, the only kind that may name rows (within its range: no open end).
 bool check_mullo(const mullo_table &t, bool width = false) {
     if (t.offset != mullo_offset || !check_table(t)) return false;
@@ -182,15 +236,18 @@ bool check_mullo(const mullo_table &t, bool width = false) {
 }
 
 // Splits a blob into its header and table views (pointers into it); false when malformed. r: mul, sqr, then the width
-// slots (an absent one with total.count 0); lw: the width short-product slots (absent: count 0).
+// slots (an absent one with total.count 0); lw: the width short-product slots (absent: count 0); mid: the middle
+// product's slots (absent: key.count 0).
 bool views(const uint8_t *p, size_t n, header &h, tune_route r[2 + width_slots], mullo_table lo[2],
-           mullo_table lw[width_slots]) {
+           mullo_table lw[width_slots], mulmid_route mid[mid_slots]) {
     if (n < header_bytes || n > max_blob) return false;
     std::memcpy(&h, p, header_bytes);
-    // Versions 4 (no width slots) and 5 (no width short products) still read: those take the serial tables.
-    const bool v4 = h.version == 4, v5 = h.version == 5;
-    if (std::memcmp(h.magic, magic, 8) || (h.version != version && !v4 && !v5) || h.bytes != n ||
-        h.routes != (v4 ? 2 : 2 + width_slots))
+    // Versions 4 (no width slots), 5 (no width short products) and 6 (no middle products) still read: those take the
+    // serial tables (the full product for a middle product above the S tier).
+    const bool v4 = h.version == 4, v5 = h.version == 5, v6 = h.version == 6, v7 = h.version == 7, v8 = h.version == 8;
+    const uint32_t mids = h.version >= 8 ? mid_slots : v7 ? mid_slots - 1 : 0;
+    if (std::memcmp(h.magic, magic, 8) || (h.version != version && !v4 && !v5 && !v6 && !v7 && !v8) || h.bytes != n ||
+        h.routes != (v4 ? 2 : 2 + width_slots + mids))
         return false;
     size_t at = header_bytes;
     auto route = [&](tune_route &x, bool slot) {
@@ -218,6 +275,19 @@ bool views(const uint8_t *p, size_t n, header &h, tune_route r[2 + width_slots],
         at += 8;
         if (rec[0] || rec[1] > 1 || (rec[1] && !read_block(p, n, at, lw[k]))) return false;
     }
+    for (uint32_t k = 0; k < mid_slots; ++k) {
+        mid[k] = {};
+        if (k >= mids) continue;
+        if (n - at < 16) return false;
+        uint32_t rec[4];
+        std::memcpy(rec, p + at, 16);
+        at += 16;
+        if (rec[1] > 1 || rec[3] || (!rec[1] && (rec[0] || rec[2]))) return false;
+        if (!rec[1]) continue;
+        mid[k].first_key = rec[0];
+        mid[k].basecase_bn = rec[2];
+        if (!read_block(p, n, at, mid[k].key) || !read_block(p, n, at, mid[k].short_side)) return false;
+    }
     return at == n;
 }
 
@@ -226,6 +296,8 @@ const tune_route *slot_of(const tuning &t, uint32_t k) { return k % 2 ? &t.sqr_w
 tune_route *slot_of(tuning &t, uint32_t k) { return k % 2 ? &t.sqr_w[k / 2] : &t.mul_w[k / 2]; }
 const mullo_table *low_of(const tuning &t, uint32_t k) { return k % 2 ? &t.sqrlo_w[k / 2] : &t.mullo_w[k / 2]; }
 mullo_table *low_of(tuning &t, uint32_t k) { return k % 2 ? &t.sqrlo_w[k / 2] : &t.mullo_w[k / 2]; }
+const mulmid_route *mid_of(const tuning &t, uint32_t k) { return k ? &t.mulmid_w[k - 1] : &t.mulmid; }
+mulmid_route *mid_of(tuning &t, uint32_t k) { return k ? &t.mulmid_w[k - 1] : &t.mulmid; }
 
 }  // namespace
 
@@ -249,6 +321,8 @@ constexpr tuning detail::default_tables = {
     {gen::tuning_sqr_w2, gen::tuning_sqr_w4, gen::tuning_sqr_w8},
     {gen::tuning_mullo_w2, gen::tuning_mullo_w4, gen::tuning_mullo_w8},
     {gen::tuning_sqrlo_w2, gen::tuning_sqrlo_w4, gen::tuning_sqrlo_w8},
+    gen::tuning_mulmid,
+    {gen::tuning_mulmid_w2, gen::tuning_mulmid_w4, gen::tuning_mulmid_w8, gen::tuning_mulmid_w16},
 };
 
 uint64_t tuning_vocabulary() noexcept {
@@ -281,18 +355,26 @@ bool tune_pq16_covers(core::pq16_shape s, uint64_t total) noexcept {
     return core::pq16_supported(s, total - total / 2, total / 2);
 }
 
+bool tune_mulmid_ring(core::pq16_shape s, uint64_t &hi) noexcept {
+    uint64_t lo = 0;
+    return core::pq16_fold_range(s, lo, hi) && (lo <= first_total_min || tune_pq16_covers(s, lo - 1));
+}
+
 status tuning_check(const void *blob, size_t n, size_t &table_bytes) noexcept {
     const uint8_t *p = static_cast<const uint8_t *>(blob);
     header h;
     tune_route r[2 + width_slots];
     mullo_table lo[2], lw[width_slots];
-    if (!p || (uintptr_t(p) & 7) || !views(p, n, h, r, lo, lw) || checksum(p, n) != h.checksum) return bad(code::integrity);
+    mulmid_route mid[mid_slots];
+    if (!p || (uintptr_t(p) & 7) || !views(p, n, h, r, lo, lw, mid) || checksum(p, n) != h.checksum) return bad(code::integrity);
     if (h.vocabulary != tuning_vocabulary()) return bad(code::unsupported);
     if (!check_route(r[0], false) || !check_route(r[1], true) || !check_mullo(lo[0]) || !check_mullo(lo[1]))
         return bad(code::integrity);
     for (uint32_t k = 0; k < width_slots; ++k)
         if ((r[2 + k].total.count && !check_route(r[2 + k], k % 2)) || (lw[k].count && !check_mullo(lw[k], true)))
             return bad(code::integrity);
+    for (uint32_t k = 0; k < mid_slots; ++k)
+        if (mid[k].key.count && !check_mulmid(mid[k], k ? mulmid_widths[k - 1] : 1)) return bad(code::integrity);
     table_bytes = sizeof(tuning) + 64 + n + 64;
     return ok_status();
 }
@@ -314,9 +396,11 @@ status tuning_install(frame &tables, const void *blob, size_t n, const tuning *&
     header h;
     tune_route r[2 + width_slots];
     mullo_table lo[2], lw[width_slots];
-    views(copy, n, h, r, lo, lw);
-    *t = {h.vocabulary, r[0], r[1], lo[0], lo[1], {}, {}, {}, {}};
+    mulmid_route mid[mid_slots];
+    views(copy, n, h, r, lo, lw, mid);
+    *t = {h.vocabulary, r[0], r[1], lo[0], lo[1], {}, {}, {}, {}, {}, {}};
     for (uint32_t k = 0; k < width_slots; ++k) *slot_of(*t, k) = r[2 + k], *low_of(*t, k) = lw[k];
+    for (uint32_t k = 0; k < mid_slots; ++k) *mid_of(*t, k) = mid[k];
     out = t;
     return ok_status();
 }
@@ -361,6 +445,10 @@ size_t tuning_serialize(const tuning &t, const char *machine, void *out, size_t 
         n += 8 + (w.total.count ? block_bytes(w.total) + block_bytes(w.short_side) : 0);
         n += 8 + (low_of(t, k)->count ? block_bytes(*low_of(t, k)) : 0);
     }
+    for (uint32_t k = 0; k < mid_slots; ++k) {
+        const mulmid_route &m = *mid_of(t, k);
+        n += 16 + (m.key.count ? block_bytes(m.key) + block_bytes(m.short_side) : 0);
+    }
     if (!out || cap < n) return n;
     uint8_t *p = static_cast<uint8_t *>(out);
     std::memset(p, 0, n);
@@ -370,7 +458,7 @@ size_t tuning_serialize(const tuning &t, const char *machine, void *out, size_t 
     h.bytes = uint32_t(n);
     h.vocabulary = t.vocabulary;
     if (machine) std::strncpy(h.machine, machine, sizeof h.machine - 1);
-    h.routes = 2 + width_slots;
+    h.routes = 2 + width_slots + mid_slots;
     std::memcpy(p, &h, header_bytes);
     size_t at = header_bytes;
     for (int k = 0; k < 2; ++k) {
@@ -397,6 +485,16 @@ size_t tuning_serialize(const tuning &t, const char *machine, void *out, size_t 
         std::memcpy(p + at, rec, 8);
         at += 8;
         if (w.count) at = write_block(p, at, w);
+    }
+    for (uint32_t k = 0; k < mid_slots; ++k) {
+        const mulmid_route &m = *mid_of(t, k);
+        const uint32_t rec[4] = {m.key.count ? m.first_key : 0, m.key.count ? 1u : 0u, m.key.count ? m.basecase_bn : 0, 0};
+        std::memcpy(p + at, rec, 16);
+        at += 16;
+        if (m.key.count) {
+            at = write_block(p, at, m.key);
+            at = write_block(p, at, m.short_side);
+        }
     }
     const uint64_t c = checksum(p, n);
     std::memcpy(p + offsetof(header, checksum), &c, 8);

@@ -16,6 +16,9 @@
 //                                       2/64 below the ring to 32/64 above it in steps of 1/64 ring,
 //                                       split evenly and as (ring, rest); stops after the first total
 //                                       with a failing run. One JSON line per run.
+//   pq16_envelope --cyclic-rest [first last] the minus ring with the long operand a full ring (the middle product's
+//                                       fold: a reduced mod the ring) and the short one rest = j ring / 64 limbs,
+//                                       j = 1 .. 48; stops after the first rest with a failing run (2026-10-25)
 //   pq16_envelope --worst               every admitted shape and fold range on its recorded worst run:
 //                                       one JSON line each with the recorded and the current error
 //                                       (a quick look at a kernel change before the full sweeps)
@@ -31,6 +34,7 @@ static void observe_one(size_t k, double x);
 #include "core/pq16.cpp"
 #include "gen/pq16_envelope.hpp"
 #include "gen/pq16_fold.hpp"
+#include "gen/pq16_rest.hpp"
 #include "support/gate.hpp"
 #include "support/oracle.hpp"
 #include <cmath>
@@ -351,6 +355,45 @@ int cyclic(size_t first, size_t last) {
     return 0;
 }
 
+// The random patterns of a (ring, rest) run start from a seed of the run itself (not the process's history), so the
+// gate re-runs a recorded worst run exactly.
+uint64_t rest_seed(const pq16_shape &s, size_t bn, unsigned pattern) {
+    uint64_t h = 0x9e3779b97f4a7c15ull;
+    for (uint64_t v : {uint64_t(s.nfull), uint64_t(s.radix), uint64_t(s.recipe), uint64_t(s.bits), uint64_t(s.balanced), uint64_t(bn),
+                       uint64_t(pattern)})
+        h = (h ^ v) * 0x100000001b3ull + 0x632be59bd9b4e019ull;
+    return h | 1;
+}
+
+// The (ring, rest) split alone past the fold sweep's half ring (the middle product's fold, plan/mulmid.cpp: the long
+// operand reduced to a full ring, the short one up to about 2/3 of it): rest = j ring / 64, j = 1 .. 48.
+int cyclic_rest(size_t first, size_t last) {
+    for (size_t i = first; i < sbn4::gen::pq16_envelope_count && i <= last; ++i) {
+        const auto &w = sbn4::gen::pq16_envelope_worst[i];
+        const pq16_shape s{w.nfull, w.branch, w.radix, false, Recipe(w.recipe), w.bits, w.balanced};
+        if (!sbn4::core::pq16_cyclic_code_supported(s, 1, 1)) continue;
+        const size_t r = sbn4::core::pq16_ring_limbs(s);
+        for (int j = 1; j <= 48; ++j) {
+            const size_t rest = size_t(j) * r / 64;
+            if (!rest || !sbn4::core::pq16_cyclic_code_supported(s, r, rest)) continue;
+            bool failed = false;
+            for (unsigned p = 0; p < 12; ++p) {
+                xorshift = rest_seed(s, rest, p);
+                const run_result x = run_cyclic(s, r, rest, p);
+                failed |= !(x.worst < 0.25 && x.equal && !x.missing && !x.extra && !x.bad);
+                std::printf("{\"shape\":%zu,", i);
+                print_shape(s);
+                std::printf(",\"ring\":%zu,\"total\":%zu,\"an\":%zu,\"bn\":%zu,\"pattern\":%u,\"max_error\":%.17g,"
+                            "\"bad\":%zu,\"missing\":%zu,\"extra\":%zu,\"equal\":%s}\n",
+                            r, r + rest, r, rest, p, x.worst, x.bad, x.missing, x.extra, x.equal ? "true" : "false");
+                std::fflush(stdout);
+            }
+            if (failed) break;
+        }
+    }
+    return 0;
+}
+
 // The codec curves' shapes (bench/ndjson/pq16shape.cpp codec_shapes(), the same enumeration).
 std::vector<pq16_shape> codec_shapes(size_t n) {
     std::vector<pq16_shape> out;
@@ -430,6 +473,8 @@ int main(int argc, char **argv) {
     }
     if (argc >= 2 && !std::strcmp(argv[1], "--grid"))
         return grid(argc >= 3 ? std::strtoull(argv[2], nullptr, 10) : 0, argc >= 4 ? std::strtoull(argv[3], nullptr, 10) : SIZE_MAX);
+    if (argc >= 2 && !std::strcmp(argv[1], "--cyclic-rest"))
+        return cyclic_rest(argc >= 3 ? std::strtoull(argv[2], nullptr, 10) : 0, argc >= 4 ? std::strtoull(argv[3], nullptr, 10) : SIZE_MAX);
     if (argc >= 2 && !std::strcmp(argv[1], "--cyclic"))
         return cyclic(argc >= 3 ? std::strtoull(argv[2], nullptr, 10) : 0, argc >= 4 ? std::strtoull(argv[3], nullptr, 10) : SIZE_MAX);
     if (argc >= 2 && !std::strcmp(argv[1], "--sweep"))
@@ -487,7 +532,21 @@ int main(int argc, char **argv) {
                   w.nfull, w.radix, w.bits, w.recipe, int(w.balanced), (unsigned long long)w.an, (unsigned long long)w.bn,
                   w.pattern, r.worst, w.max_error);
     }
-    std::printf("pq16_envelope: %zu of %u admitted shapes and %zu of %u fold ranges re-run in %.2f s\n", runs,
-                sbn4::gen::pq16_envelope_count, folds, sbn4::gen::pq16_fold_count, gate::seconds() - t0);
+    size_t rests = 0;   // the (ring, rest) bounds on their worst runs (the middle product's fold)
+    for (unsigned i = 0; i < sbn4::gen::pq16_rest_count && gate::seconds() - t0 <= 4.5; ++i) {
+        const auto &w = sbn4::gen::pq16_rest_worst[i];
+        if (!w.ring) continue;
+        pq16_shape s{w.nfull, w.branch, w.radix, false, Recipe(w.recipe), w.bits, w.balanced};
+        xorshift = rest_seed(s, w.bn, w.pattern);
+        const run_result r = run_cyclic(s, w.an, w.bn, w.pattern);
+        ++rests;
+        CHECK_MSG(r.worst < 0.25 && r.equal && !r.missing && !r.extra && !r.bad && std::fabs(r.worst - w.max_error) <= 1e-9 * std::max(1.0, w.max_error),
+                  "ring and rest N=%u M=%u bits=%u recipe=%u balanced=%d at %llu x %llu pattern %u: error %.17g (recorded %.17g)",
+                  w.nfull, w.radix, w.bits, w.recipe, int(w.balanced), (unsigned long long)w.an, (unsigned long long)w.bn,
+                  w.pattern, r.worst, w.max_error);
+    }
+    std::printf("pq16_envelope: %zu of %u admitted shapes, %zu of %u fold ranges and %zu of %u ring and rest bounds re-run "
+                "in %.2f s\n", runs, sbn4::gen::pq16_envelope_count, folds, sbn4::gen::pq16_fold_count, rests,
+                sbn4::gen::pq16_rest_count, gate::seconds() - t0);
     return gate::finish("pq16_envelope");
 }

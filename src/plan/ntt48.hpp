@@ -40,7 +40,9 @@ struct ntt48_plan {
     uint8_t codec_mode, crt_mode, borrow_output, streamed, ladder_step;
     uint8_t ring;                    // a Flat ring (fold-back): P mod (2^(64c) - 1), c = 2^row_log * trunk_bits / 8 limbs
     uint8_t width;                   // the team ranks execute runs on (Bailey; Flat and rings 1); work holds their spans
-    uint8_t reserved[9];
+    uint8_t middle;                  // the middle product (ntt48_query_middle): an the long side, bn the short
+    uint8_t lead, top;               // middle: zero limbs below and above the long side (the window's guard and reach)
+    uint8_t reserved[6];
 };
 static_assert(sizeof(ntt48_plan) <= 128);
 
@@ -72,6 +74,22 @@ status ntt48_query_candidate(size_t an, size_t bn, bool square, unsigned np, boo
 status ntt48_query_fold(size_t an, size_t bn, bool square, unsigned np, ntt48_plan &) noexcept;
 inline size_t ntt48_ring_limbs(const ntt48_plan &p) noexcept { return (size_t(1) << p.row_log) * p.trunk_bits / 8; }
 
+// The middle product's ring (docs/design/mulmid.md): the smallest Flat ring of np primes with c >= min_ring limbs
+// (min_ring >= an, bn): P mod (2^(64c) - 1) at full length, on `width` team ranks (whole primes per rank, then the emit
+// chunks; 1: the caller alone). Unsupported when none fits (the CRT bound of np primes for these operands, or the Flat
+// length). At most three instance queries: the trunk does not depend on the ring, so the rings of np primes double from
+// the first that may hold min_ring.
+status ntt48_query_ring(size_t an, size_t bn, size_t min_ring, unsigned np, ntt48_plan &, unsigned width = 1) noexcept;
+
+// The middle product by the transposed truncated transforms (v3's SBN3_PRODUCT_TMP; docs/design/mulmid.md), an >= bn
+// (a the long side): r[0 .. an-bn+1) = floor(a*b / B^(bn-1)) + c mod B^(an-bn+1), c = -1 or 0. np primes; Flat on
+// `width` team ranks (whole primes per rank, then the emit chunks; 1: the caller alone). The transforms cover about
+// an + 8 trunks (the window of the short side over the long), truncated (TFT granularity, no ring steps). Unsupported
+// when the CRT bound of np primes fails for these operands or the Flat length does not hold them.
+// bailey: the same on Bailey's layout (v3's TMP recipe, never fused; on a team row strips, tile chunks and the
+// transposed rows by items, then the emit chunks).
+status ntt48_query_middle(size_t an, size_t bn, unsigned np, ntt48_plan &, unsigned width = 1, bool bailey = false) noexcept;
+
 // The first total from which a call with `threads` (>= 2) takes the L tier where the PQ16 width tables still route
 // PQ16 (they were tuned before NTT48 ran on a team; measured per thread class, gen/ntt48_team_rule.hpp). UINT64_MAX:
 // never (and for threads < 2).
@@ -82,7 +100,8 @@ uint64_t ntt48_team_handover(unsigned threads, bool square) noexcept;
 const void *ntt48_prepare(const ntt48_plan &, frame &tables, team_view team = {}) noexcept;
 
 // r[0 .. an+bn) = a * b (b ignored for a square). r is 64-byte aligned and disjoint from a,
-// b and the workspace; work holds plan.work_bytes bytes at plan.work_alignment. No failure. A plan of width > 1
+// b and the workspace; work holds plan.work_bytes bytes at plan.work_alignment. No failure. A middle plan writes
+// r[0 .. an-bn+1) (its window; r need not be aligned). A plan of width > 1
 // runs on the first plan.width ranks of `team` (called by its leader; the view holds at least that many).
 void ntt48_execute(const ntt48_plan &, const void *tables, core::limb *r, const core::limb *a,
                    const core::limb *b, void *work, team_view team = {}) noexcept;

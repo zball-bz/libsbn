@@ -44,7 +44,8 @@
     "namespace -> sbn4::ntt48",
     "include paths",
     "require/fatal/assert -> SBN4_REQUIRE / SBN4_INVARIANT",
-    "Frame -> sbn4::frame"
+    "Frame -> sbn4::frame",
+    "v4 2026-10-25: convLT computes the transpose of convL directly (no W^-1, unrolled; bit-identical), conv8x8T without the inverse roots"
    ]
   },
   {
@@ -55,7 +56,8 @@
     "namespace -> sbn4::ntt48",
     "include paths",
     "require/fatal/assert -> SBN4_REQUIRE / SBN4_INVARIANT",
-    "Frame -> sbn4::frame"
+    "Frame -> sbn4::frame",
+    "v4 2026-10-25: reversed Flat planes walked linearly; EmitCtx head / headbuf (the middle product's window straight into r)"
    ]
   },
   {
@@ -66,7 +68,8 @@
     "namespace -> sbn4::ntt48",
     "include paths",
     "require/fatal/assert -> SBN4_REQUIRE / SBN4_INVARIANT",
-    "Frame -> sbn4::frame"
+    "Frame -> sbn4::frame",
+    "v4 2026-10-25: rows_fn MID with the long side's lead limbs, the reversed rows through the wide prepared decode (gather stride GBs), ZT transposed inverse rows; irow_fn ARM_TMP truncated to the window's slots; the MID leaf takes TL0 only"
    ]
   },
   {
@@ -77,7 +80,9 @@
     "namespace -> sbn4::ntt48",
     "include paths",
     "require/fatal/assert -> SBN4_REQUIRE / SBN4_INVARIANT",
-    "Frame -> sbn4::frame"
+    "Frame -> sbn4::frame",
+    "v4 middle product: FlatCtx lead_b/total_b and flat_decode lead/total (the long operand times B^lead over a longer length); the wide decoder for a lead and reversed vectors; Kind 2 runs the zero-tail transposed inverse and the transposed forward limited to the Zw window vectors, storing those only; CR_FLAT_PROFILE records every kind",
+    "v4 2026-10-25: Kind 2 transposed forward by forward_prefixT; decode once for the middle product (flat_decode_all lead/total, flat_unpack reversed)"
    ]
   },
   {
@@ -99,7 +104,8 @@
     "namespace -> sbn4::ntt48",
     "include paths",
     "require/fatal/assert -> SBN4_REQUIRE / SBN4_INVARIANT",
-    "Frame -> sbn4::frame"
+    "Frame -> sbn4::frame",
+    "v4 2026-10-25: Flat TMP near-full runs full length; plan_make TMP takes the linear rows rule"
    ]
   },
   {
@@ -146,7 +152,9 @@
     "include paths",
     "require/fatal/assert -> SBN4_REQUIRE / SBN4_INVARIANT",
     "Frame -> sbn4::frame",
-    "prime family a*2^36+1 (ROOT_LOG = 36 replaces the 2^32 root order)"
+    "prime family a*2^36+1 (ROOT_LOG = 36 replaces the 2^32 root order)",
+    "v4 middle product: tft_r TR = 1 takes lin (the outputs needed: work feeding only later outputs left out); itft_r TR = 1 honours ZT (the transpose of the zero-tail inverse)",
+    "v4 2026-10-25: the forward walk takes a fused scale (the transposed cfinv: first level, lo inputs times s, t1 = w s); tft_blkT / forward_prefixT, the transpose of tft_blk"
    ]
   },
   {
@@ -169,7 +177,8 @@
     "namespace -> sbn4::ntt48",
     "include paths",
     "require/fatal/assert -> SBN4_REQUIRE / SBN4_INVARIANT",
-    "Frame -> sbn4::frame"
+    "Frame -> sbn4::frame",
+    "v4 2026-10-25: the MID leaf takes TL0 only (TL1 not built)"
    ]
   },
   {

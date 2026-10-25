@@ -1,0 +1,23 @@
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun mulmid-v4-ref-v4-1025i-w4: W4 (w4): modes fresh-w4, 209 cases, x (512,)..(4194304,), estimated timed work 4.1 s
+method budget mulmid-v4-ref-v4-1025i-w4: 0 s of 3600 s used by earlier specs; this spec may use 3600 s (spec 3600 s)
+clock pinned at pin 4.55 GHz (cpus 12-15,28-31): harness perfrun-v3
+run c742d10b-4988-4815-ac60-b817ed8141bf: W4 on cpu 12,13,14,15; files /home/dev/.local/share/bh/runs/c742d10b-4988-4815-ac60-b817ed8141bf
+view http://dev-nucboxevox2:8711/#run=c742d10b-4988-4815-ac60-b817ed8141bf
+query: 209 cases, 209 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/12 exit 0 wall 5.71 s (est 1.1, calib 2.90) T 57.0 -> 68.125 C wait 0 s points 53 timed 53
+p2/12 exit 0 wall 5.09 s (est 1.0, calib 3.80) T 66.0 -> 68.875 C wait 0 s points 52 timed 52
+p3/12 exit 0 wall 5.30 s (est 1.0, calib 4.26) T 66.625 -> 69.125 C wait 0 s points 52 timed 52
+p4/12 exit 0 wall 5.54 s (est 1.1, calib 4.51) T 66.875 -> 69.125 C wait 0 s points 52 timed 52
+p5/12 exit 0 wall 5.71 s (est 1.1, calib 4.65) T 67.0 -> 68.75 C wait 0 s points 53 timed 53
+p6/12 exit 0 wall 5.09 s (est 1.0, calib 4.67) T 66.625 -> 69.25 C wait 0 s points 52 timed 52
+p7/12 exit 0 wall 5.30 s (est 1.0, calib 4.70) T 67.125 -> 69.375 C wait 0 s points 52 timed 52
+p8/12 exit 0 wall 5.54 s (est 1.1, calib 4.73) T 67.25 -> 69.375 C wait 0 s points 52 timed 52
+p9/12 exit 0 wall 5.71 s (est 1.1, calib 4.76) T 67.25 -> 69.25 C wait 0 s points 53 timed 53
+p10/12 exit 0 wall 5.09 s (est 1.0, calib 4.73) T 67.125 -> 69.625 C wait 0 s points 52 timed 52
+p11/12 exit 0 wall 5.31 s (est 1.0, calib 4.73) T 67.5 -> 69.5 C wait 0 s points 52 timed 52
+p12/12 exit 0 wall 5.53 s (est 1.1, calib 4.74) T 67.25 -> 69.625 C wait 0 s points 52 timed 52
+p0 final: 0 skip records, 0 points not timed; 13 process files queued for the upload after the last run
+run c742d10b-4988-4815-ac60-b817ed8141bf done in 69.1 s; view http://dev-nucboxevox2:8711/#run=c742d10b-4988-4815-ac60-b817ed8141bf
+bh: 13 process files of 1 run(s) uploaded

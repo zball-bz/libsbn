@@ -75,6 +75,12 @@
    "layer": "core"
   },
   {
+   "path": "src/core/x86_64/mulmid_rows.S",
+   "language": "asm",
+   "group": "native",
+   "layer": "core"
+  },
+  {
    "path": "src/core/x86_64/sqr_small.S",
    "language": "asm",
    "group": "native",
@@ -254,6 +260,15 @@
    ]
   },
   {
+   "path": "src/plan/mulmid.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "extra_flags": [
+    "-falign-functions=64"
+   ]
+  },
+  {
    "path": "src/plan/tuning.cpp",
    "language": "cxx",
    "group": "native",
@@ -275,6 +290,7 @@
  "generators": [
   "tools/import_gmp_asm.py",
   "tools/generate_mul_basecase.py",
+  "tools/generate_mulmid_basecase.py",
   "tools/gen_entries.py",
   "tools/gen_pq16_envelope.py",
   "tools/gen_ntt48_rule.py",

@@ -30,7 +30,7 @@ def _integer(text, label):
 def parse_requests(path, workers, allow_multiple=False):
     """Return case_id -> schema; reject rather than rewrite IDs or W1 requests.
 
-The library A/B driver is perf_mul_v4: mul/sqr, its 17 standard TSV fields,
+The library A/B driver is perf_mul_v4 (mul/sqr) or perf_mulmid_v4 (mulmid), 17 standard TSV fields,
 optionally the oracle field. Multiple implementations require explicit opt-in
 for same-process pairing; the legacy A/B report remains single-implementation.
 Repetition IDs need not be consecutive; their exact requested set is retained.
@@ -47,7 +47,7 @@ Repetition IDs need not be consecutive; their exact requested set is retained.
         cid, operation = fields[:2]
         _require(len(cid) == 24, f'{label}: case_id must have the driver-required 24 characters')
         _require(cid not in result, f'{label}: duplicate case_id {cid}')
-        _require(operation in ('mul', 'sqr'), f'{label}: library A/B requires mul or sqr')
+        _require(operation in ('mul', 'sqr', 'mulmid'), f'{label}: library A/B requires mul, sqr or mulmid')
         nums = {i: _integer(fields[i], f'{label} field {i}') for i in (2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15)}
         _require(0 < nums[2] <= 1 << 40 and 0 < nums[3] <= 1 << 40, f'{label}: invalid operand length')
         _require(operation != 'sqr' or nums[2] == nums[3], f'{label}: square operand lengths differ')
@@ -72,8 +72,11 @@ Repetition IDs need not be consecutive; their exact requested set is retained.
             implementations[implementation] = reps
         implementation = next(iter(implementations))
         reps = implementations[implementation]
+        _require(operation != 'mulmid' or nums[2] >= nums[3], f'{label}: middle product with an < bn')
         oracle = fields[17] if len(fields) == 18 else 'residue'
-        _require(oracle == 'residue', f'{label}: unsupported mul/sqr oracle (the driver checks by residues)')
+        # perf_mulmid_v4 checks the middle product's window against the full product's (oracle "window")
+        _require(oracle == ('window' if operation == 'mulmid' else 'residue'),
+                 f'{label}: unsupported oracle (mul/sqr: residue, mulmid: window)')
         result[cid] = {'implementation': implementation, 'reps': reps, 'workers': workers,
                        'implementations': implementations,
                        'operation': operation, 'an': nums[2], 'bn': nums[3], 'oracle': oracle,

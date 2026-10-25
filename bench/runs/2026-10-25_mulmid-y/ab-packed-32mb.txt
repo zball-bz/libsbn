@@ -1,0 +1,44 @@
+== k1
+mm-k / mm-j: 5 rounds, one random layout per round (paired), pin 4.55 GHz; band 3.0%
+  a: rev 06359f0c library dadc60b538b7578f; b: rev 8880bdfe library a0b75c9acf6952c9
+  timing CPUs 12,13,14,15: wall ns/call; aggregate perf cycles are diagnostic only
+mulmid:
+  route family (of a)    pts     b/a         rounds      t  verdict
+  ?                        1   0.915   0.913..0.916  -198.6  FASTER
+  all 0.915+-0.000
+  262145-524288 0.915+-0.000
+       n  route a -> b                           b/a         rounds      t
+  1048575x524288  ?                                    0.915   0.913..0.916  -198.6
+== k2
+mm-k / mm-j: 5 rounds, one random layout per round (paired), pin 4.55 GHz; band 3.0%
+  a: rev 06359f0c library dadc60b538b7578f; b: rev 8880bdfe library a0b75c9acf6952c9
+  timing CPUs 12,13,14,15: wall ns/call; aggregate perf cycles are diagnostic only
+mulmid:
+  route family (of a)    pts     b/a         rounds      t  verdict
+  ?                        1   0.858   0.847..0.861  -56.8  FASTER
+  all 0.858+-0.003
+  524289-1048576 0.858+-0.003
+       n  route a -> b                           b/a         rounds      t
+  1302181x651091  ?                                    0.858   0.847..0.861  -56.8
+== k3
+mm-k / mm-j: 5 rounds, one random layout per round (paired), pin 4.55 GHz; band 3.0%
+  a: rev 06359f0c library dadc60b538b7578f; b: rev 8880bdfe library a0b75c9acf6952c9
+  timing CPUs 12,13: wall ns/call; aggregate perf cycles are diagnostic only
+mulmid:
+  route family (of a)    pts     b/a         rounds      t  verdict
+  ?                        1   0.934   0.910..0.952   -9.2  FASTER
+  all 0.934+-0.007
+  524289-1048576 0.934+-0.007
+       n  route a -> b                           b/a         rounds      t
+  1923095x961548  ?                                    0.934   0.910..0.952   -9.2
+== k4
+mm-k / mm-j: 5 rounds, one random layout per round (paired), pin 4.55 GHz; band 3.0%
+  a: rev 06359f0c library dadc60b538b7578f; b: rev 8880bdfe library a0b75c9acf6952c9
+  timing CPUs 12,13: wall ns/call; aggregate perf cycles are diagnostic only
+mulmid:
+  route family (of a)    pts     b/a         rounds      t  verdict
+  ?                        1   0.923   0.918..0.942  -13.4  FASTER
+  all 0.923+-0.005
+  1048577-2097152 0.923+-0.005
+       n  route a -> b                           b/a         rounds      t
+  2604363x1302182  ?                                    0.923   0.918..0.942  -13.4

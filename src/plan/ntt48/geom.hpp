@@ -280,7 +280,8 @@ inline int plan_make(Plan &pl, Arm arm, size_t an, size_t yn, int T, int L, int 
         if(!Lc) Lc = L2;
         if(!lg) lg = lg2;
     }
-    const auto geometry = geometry::choose_rows(arm == ARM_LIN, arm == ARM_CYC,
+    /* v4 2026-10-25: the middle product (TMP) takes the linear product's measured rows (2^9 slots, d10f408b) */
+    const auto geometry = geometry::choose_rows(arm == ARM_LIN || arm == ARM_TMP, arm == ARM_CYC,
         Lc, lg, m2t, need, exact_geometry, force_full);
     lg = geometry.log_m; m2t = geometry.row_log; force_full = geometry.force_full;
     const int nocap = geometry.uncapped;
@@ -347,8 +348,9 @@ inline int plan_flat(Plan &pl, Arm arm, size_t an,size_t yn,int T,size_t coeffic
     while(pl.M2<pl.lbv)pl.M2*=2;
     if(fixed_M2){if(fixed_M2<pl.M2 || (fixed_M2&(fixed_M2-1)))return 0;pl.M2=fixed_M2;}
     // A linear product at fill >= 0.95 runs full length: the full inverse beats the truncated one there (A/B
-    // 2026-10-23: 0.976-0.988 at fill 0.96).
-    if(arm==ARM_LIN && !fixed_M2 && pl.lbv*20>=pl.M2*19)pl.lbv=pl.M2;
+    // 2026-10-23: 0.976-0.988 at fill 0.96). v4 2026-10-25: the middle product too (its transposed inverse full and
+    // unnormalized, mrow_unnorm; Bailey's plan_make rounds TMP up the same way, v3).
+    if((arm==ARM_LIN || arm==ARM_TMP) && !fixed_M2 && pl.lbv*20>=pl.M2*19)pl.lbv=pl.M2;
     if(pl.M2>(size_t(1)<<20))return 0;
     pl.M=pl.M2;pl.N=8*pl.M;pl.lbw=(pl.lbv+7)&~size_t(7);pl.nblk=pl.lbw/TB;pl.full=pl.lbv==pl.M2;
     if(arm==ARM_CYC && (!ring_rn || pl.N!=pl.need))return 0;

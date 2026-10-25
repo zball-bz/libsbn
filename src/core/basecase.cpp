@@ -21,6 +21,17 @@ void sbn4_sqr_9(uint64_t *, const uint64_t *);
 void sbn4_sqr_10(uint64_t *, const uint64_t *);
 void sbn4_sqr_11(uint64_t *, const uint64_t *);
 void sbn4_sqr_12(uint64_t *, const uint64_t *);
+// The middle product's register-window rows (tools/generate_mulmid_basecase.py): window L = 1..8, bn >= 3.
+void sbn4_mulmid_rows_1(uint64_t *, const uint64_t *, const uint64_t *, uint64_t);
+void sbn4_mulmid_rows_2(uint64_t *, const uint64_t *, const uint64_t *, uint64_t);
+void sbn4_mulmid_rows_3(uint64_t *, const uint64_t *, const uint64_t *, uint64_t);
+void sbn4_mulmid_rows_4(uint64_t *, const uint64_t *, const uint64_t *, uint64_t);
+void sbn4_mulmid_rows_5(uint64_t *, const uint64_t *, const uint64_t *, uint64_t);
+void sbn4_mulmid_rows_6(uint64_t *, const uint64_t *, const uint64_t *, uint64_t);
+void sbn4_mulmid_rows_7(uint64_t *, const uint64_t *, const uint64_t *, uint64_t);
+void sbn4_mulmid_rows_8(uint64_t *, const uint64_t *, const uint64_t *, uint64_t);
+// Windows from 9 limbs, bn >= 3: register blocks of 8 with exact carries between them.
+void sbn4_mulmid_wide(uint64_t *, const uint64_t *, const uint64_t *, uint64_t, uint64_t);
 }
 
 namespace sbn4::core {
@@ -78,6 +89,9 @@ template <int... I> constexpr auto small_table(std::integer_sequence<int, I...>)
 // of v3's L0 and memory-column squares they replace, 11.1 KB -> 4.9 KB. The route sends squares
 // from 13 limbs to u52; longer ones here take the product kernels.
 void sqr_1(limb *r, const limb *a) { l0::sqr_u128<1>(r, a); }
+using mulmid_rows_fn = void (*)(uint64_t *, const uint64_t *, const uint64_t *, uint64_t);
+constexpr mulmid_rows_fn mulmid_rows[8] = {sbn4_mulmid_rows_1, sbn4_mulmid_rows_2, sbn4_mulmid_rows_3, sbn4_mulmid_rows_4,
+                                           sbn4_mulmid_rows_5, sbn4_mulmid_rows_6, sbn4_mulmid_rows_7, sbn4_mulmid_rows_8};
 using sqr_fn = void (*)(uint64_t *, const uint64_t *);
 constexpr sqr_fn sqr_kernels[4] = {sbn4_sqr_9, sbn4_sqr_10, sbn4_sqr_11, sbn4_sqr_12};
 
@@ -132,6 +146,42 @@ void mul_basecase(limb *r, const limb *a, size_t an, const limb *b, size_t bn) n
         bn -= 2;
     }
     if (bn) r[an] = sbn4_addmul_1(r, a, n, b[0]);
+}
+
+void mulmid_basecase(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noexcept {
+    SBN4_REQUIRE(an >= bn && bn >= 1, "mulmid_basecase an >= bn >= 1");
+    // The pairs a_i b_j with s <= i + j < an, s = lo - g, lo = bn - 1 (the window's bottom), g = min(2, lo) guard
+    // limbs: row j lies at positions [k0, len + g) of the extended range (the guards, then r), k0 = max(0, j - s),
+    // from a[i0], i0 = max(0, s - j); its part in r is len limbs for every j. Carries past the top are dropped
+    // (mod B^len); the guards only pass theirs up, so the pairs below s are all that is missing: less than
+    // bn (B - 1) < B^2 in units of B^s, at most 1 in the window.
+    const size_t lo = bn - 1, len = an - lo, g = lo < 2 ? lo : 2, s = lo - g;
+    if (bn == 1) {   // a * b0 mod B^an
+        (void)mul_1(r, a, an, b[0]);
+        return;
+    }
+    if (bn >= 3) {   // the frame (two guards and the window) in registers for every row, in blocks of 8 from 9 limbs
+        if (len <= 8) mulmid_rows[len - 1](r, a, b, bn);
+        else sbn4_mulmid_wide(r, a, b, bn, len);
+        return;
+    }
+    if (an <= 16) {   // bn = 2: the whole product by the small and 16-limb kernels, then the window: exact
+        limb t[32];
+        if (an <= 8) mul_small[small_index(an, 2)](t, a, b, 2);
+        else mul_basecase(t, a, an, b, bn);
+        for (size_t j = 0; j < len; ++j) {   // at most 15 limbs; the empty asm keeps it from becoming a memcpy call
+            asm("" : "+r"(j));
+            r[j] = t[j + 1];
+        }
+        return;
+    }
+    limb guard[2] = {0, 0};
+    for (size_t j = 0; j < bn; ++j) {
+        const size_t k0 = j > s ? j - s : 0, i0 = j > s ? 0 : s - j, ng = k0 < g ? g - k0 : 0;
+        const limb carry = ng ? addmul_1(guard + k0, a + i0, ng, b[j]) : 0;
+        if (j == 0) mul_1(r, a + i0 + ng, len, b[j], carry);
+        else addmul_1(r, a + i0 + ng, len, b[j], carry);
+    }
 }
 
 void sqr_basecase(limb *r, const limb *a, size_t n) noexcept {

@@ -19,7 +19,7 @@ OUT = ROOT / 'src/gen/entries.hpp'
 PERM = {'keep': 'keep', 'consume': 'consume', 'overwrite': 'overwrite'}
 TIER = {'S', 'M', 'L'}
 GUARANTEE = {'provable', 'worst_case_empirical'}
-FORMULA = {'none': 'none', 'u52_scratch': 'u52_scratch'}
+FORMULA = {'none': 'none', 'u52_scratch': 'u52_scratch', 'mulmid_u52_scratch': 'mulmid_u52_scratch'}
 SCRATCH = {'none': 'none', 'pq16_scratch': 'pq16_scratch'}
 
 
@@ -45,7 +45,7 @@ def render(spec):
            'enum class guarantee : uint8_t { provable, worst_case_empirical };',
            'enum class perm : uint8_t { keep, consume, overwrite };',
            '// A size-dependent part of the stack bound, added to stack_const (see the entry header).',
-           'enum class stack_formula : uint8_t { none, u52_scratch };',
+           'enum class stack_formula : uint8_t { none, u52_scratch, mulmid_u52_scratch };',
            '// The M tier\'s caller scratch as a closed form (none for S entries).',
            'enum class scratch_formula : uint8_t { none, pq16_scratch };', '',
            'struct limit {', '    unsigned id;', '    const char *name;',
@@ -58,7 +58,8 @@ def render(spec):
            '    stack_formula stack_size;',
            '    scratch_formula scratch;',
            '    param params[6];', '    unsigned param_count;', '    const char *in_place;',
-           '    bool chunkable;', '    guarantee g;', '    const char *evidence;', '};', '']
+           '    bool chunkable;', '    guarantee g;', '    const char *evidence;',
+           '    int8_t c_min, c_max;  // an approximate product\'s window error (docs/design/mulmid.md); 0, 0: exact', '};', '']
     for l in spec['limits']:
         out.append(f'inline constexpr limit limit_{ident(l["name"])} = {{{l["id"]}, "{l["name"]}", '
                    f'{value(l["value"])}ull, {json.dumps(l["derivation"])}}};')
@@ -77,13 +78,17 @@ def render(spec):
             sizes.append(f'{{"{ident(k)}", {int(lo)}ull, {hi_n}ull}}')
         params = [f'{{"{ident(k)}", perm::{PERM[v]}}}' for k, v in e['params'].items()]
         name = ident(e['name'])
+        err = e.get('window_error', [0, 0])
+        if not (-1 <= err[0] <= err[1] <= 1):
+            raise SystemExit(f'{name}: window_error outside [-1, 1]')
         names.append(name)
         out.append(f'inline constexpr entry {name} = {{"{name}", "{e["function"]}", tier::{e["tier"]}, '
                    f'{{{", ".join(sizes)}}}, {len(sizes)}, {int(e.get("total_max", 0))}ull, {int(e["stack_bytes"]["const"])}ull, '
                    f'stack_formula::{FORMULA[e["stack_bytes"].get("formula", "none")]}, '
                    f'scratch_formula::{SCRATCH[e.get("scratch", {}).get("formula", "none")]}, '
                    f'{{{", ".join(params)}}}, {len(params)}, "{",".join(e["in_place"])}", '
-                   f'{"true" if e["chunkable"] else "false"}, guarantee::{e["guarantee"]}, "{evidence}"}};')
+                   f'{"true" if e["chunkable"] else "false"}, guarantee::{e["guarantee"]}, "{evidence}", '
+                   f'{int(err[0])}, {int(err[1])}}};')
     out += ['', f'inline constexpr const entry *all[] = {{{", ".join("&" + n for n in names)}}};', '',
             '}  // namespace sbn4::spec', '']
     return '\n'.join(out)

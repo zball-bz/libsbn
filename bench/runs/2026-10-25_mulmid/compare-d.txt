@@ -1,0 +1,42 @@
+== fresh: 303 points
+band               mid/full  mid/mul(n x n)
+       1..8           1.208     2.142
+       9..64          0.850     1.344
+      65..512         0.620     1.113
+     513..4096        0.684     1.078
+    4097..32768       0.680     1.089
+   32769..262144      0.720     1.173
+  262145..4194304     0.743     1.185
+algorithms: 1..8 basecase band (w1); 9..225 u52 middle (w1); 235..48393 PQ16 FFT ring (w1); 50535..4194304 Flat NTT ring (w1)
+== fresh-w2: 209 points
+band               mid/full  mid/mul(n x n)
+      65..512         0.617       nan
+     513..4096        0.752     1.119
+    4097..32768       0.743     1.145
+   32769..262144      0.740     1.178
+  262145..4194304     0.833     1.319
+algorithms: 512..756 PQ16 FFT ring (w1); 790..1117 PQ16 FFT ring (w2); 1166..1328 PQ16 FFT ring (w1); 1387..2233 PQ16 FFT ring (w2); 2332..2543 PQ16 FFT ring (w1); 2656..4277 PQ16 FFT ring (w2); 4467..5087 PQ16 FFT ring (w1); 5312..48393 PQ16 FFT ring (w2); 50535..4194304 Flat NTT ring (w2)
+== fresh-w4: 209 points
+band               mid/full  mid/mul(n x n)
+      65..512         0.613       nan
+     513..4096        0.820     1.116
+    4097..32768       0.764     1.127
+   32769..262144      0.816     1.276
+  262145..4194304     0.978     1.538
+algorithms: 512..756 PQ16 FFT ring (w1); 790..48393 PQ16 FFT ring (w4); 50535..55109 Flat NTT ring (w4); 57549..60097 full product: Flat NTT (w4); 62757..110218 Flat NTT ring (w4); 115098..115098 full product: Flat NTT (w4); 120194..169979 Flat NTT ring (w4); 177505..177505 full product: Flat NTT (w4); 185364..679917 Flat NTT ring (w4); 710020..741455 full product: Bailey NTT (w4); 774282..881744 Flat NTT ring (w4); 920782..4194304 full product: Bailey NTT (w4)
+== fresh-w8: 209 points
+band               mid/full  mid/mul(n x n)
+      65..512         0.613       nan
+     513..4096        0.848     1.060
+    4097..32768       0.795     1.138
+   32769..262144      0.851     1.350
+  262145..4194304     1.033     1.617
+algorithms: 512..756 PQ16 FFT ring (w1); 790..2233 PQ16 FFT ring (w8); 2332..2896 full product: PQ16 FFT (w8); 3025..4277 PQ16 FFT ring (w8); 4467..5312 full product: PQ16 FFT (w8); 5547..20347 PQ16 FFT ring (w8); 21247..23170 Flat NTT ring (w8); 24196..40693 PQ16 FFT ring (w8); 42495..46341 Flat NTT ring (w8); 48393..48393 PQ16 FFT ring (w8); 50535..52773 full product: Flat NTT (w8); 55109..55109 Flat NTT ring (w8); 57549..60097 full product: Flat NTT (w8); 62757..92682 Flat NTT ring (w8); 96785..120194 full product: Flat NTT (w8); 125515..325546 Flat NTT ring (w8); 339959..4194304 full product: Bailey NTT (w8)
+== fresh-w16: 209 points
+band               mid/full  mid/mul(n x n)
+      65..512         0.618       nan
+     513..4096        0.846     1.047
+    4097..32768       0.804     1.153
+   32769..262144      0.991     1.446
+  262145..4194304     1.034     1.582
+algorithms: 512..756 PQ16 FFT ring (w1); 790..2233 PQ16 FFT ring (w8); 2332..2896 full product: PQ16 FFT (w8); 3025..4277 PQ16 FFT ring (w8); 4467..5312 full product: PQ16 FFT (w8); 5547..5547 full product: PQ16 FFT fold (w8); 5793..48393 PQ16 FFT ring (w8); 50535..52773 full product: Flat NTT (w8); 55109..55109 Flat NTT ring (w16); 57549..96785 full product: Flat NTT (w8); 101070..101070 Flat NTT ring (w16); 105545..105545 full product: Flat NTT (w8); 110218..110218 Flat NTT ring (w16); 115098..162773 full product: Bailey NTT (w16); 169979..169979 Flat NTT ring (w16); 177505..4194304 full product: Bailey NTT (w16)

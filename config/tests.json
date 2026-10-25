@@ -69,6 +69,18 @@
    ]
   },
   {
+   "name": "mulmid_gate",
+   "sources": [
+    {
+     "path": "tests/gate/mulmid_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
    "name": "pq16_gate",
    "sources": [
     {
@@ -182,6 +194,14 @@
    "sources": [
     {
      "path": "tests/gate/mul_team_gate.cpp"
+    }
+   ]
+  },
+  {
+   "name": "mulmid_team_gate",
+   "sources": [
+    {
+     "path": "tests/gate/mulmid_team_gate.cpp"
     }
    ]
   }

@@ -29,6 +29,17 @@
    "link_archives": [
     "/home/dev/bigint/libsbn_v3/build/native/libsbn_v3.a"
    ]
+  },
+  {
+   "name": "perf_mulmid_v4",
+   "group": "native",
+   "sources": [
+    "bench/perf/harness.cpp",
+    "bench/ops/mulmid.cpp",
+    "tests/support/allocation_watch.cpp"
+   ],
+   "wrap_allocations": true,
+   "layouts": 8
   }
  ],
  "ndjson": [

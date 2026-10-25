@@ -1,0 +1,11 @@
+{
+ "_note": "bh optimization session recipe for the S tier of the middle product (sbn4::mulmid; docs/design/mulmid.md), hot, every n in 1..64: mulmid = the Newton shape (2n-1) x n, mulmidr = the mean over the unbalanced windows (n by bn = k, k by bn = n, k < n), and mul = n x n in the same process (the cost the middle product approaches). bh try holds both benchmark locks around build and gate (--locks-held). Gate: the mulmid, word and u52 gates.",
+ "scope": {"v4": {"root": "/home/dev/bigint/libsbn_v4-mulmid", "paths": ["src", "tools", "config", "spec", "bench"]}},
+ "build": "python3 -B /home/dev/bigint/libsbn_v4-mulmid/tools/build.py ndjson --locks-held --out {out} >&2",
+ "bins": ["mulbench"],
+ "gate": "python3 -B /home/dev/bigint/libsbn_v4-mulmid/tools/build.py check --locks-held --only mulmid_gate --only word_gate --only u52_gate >&2",
+ "args": ["mid", "64"],
+ "format": "ndjson",
+ "procs": 4,
+ "bands": [[1, 4], [5, 8], [9, 16], [17, 32], [33, 64]]
+}
