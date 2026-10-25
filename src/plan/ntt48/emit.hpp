@@ -104,8 +104,10 @@ struct EmitCtx {
     const uint8_t *plane[NP];   /* result planes (packed)                 */
     int reversed;               /* TMP: view vector s ← plane Zw−1−s, REV8 */
     size_t vlim;                /* reversed: Zw                           */
-    uint64_t *rp;               /* [0, outcap)                            */
+    uint64_t *rp;               /* [head, outcap)                         */
     uint64_t *tail;             /* [outcap, nl)                           */
+    size_t head = 0;            /* v4, the middle product: limbs [0, head) */
+    uint64_t *headbuf = nullptr;/*   go here (below its window)           */
     uint64_t (*spill)[8];       /* per-chunk seam journal                 */
     int nch;
     size_t och = OCH;           /* trunks per chunk (<= OCH)              */
@@ -118,7 +120,7 @@ struct EmitCtx {
 
 __attribute__((always_inline)) inline
 uint64_t *emit_sink(const EmitCtx &c, size_t i){
-    return i < c.pl->outcap ? c.rp + i : c.tail + (i - c.pl->outcap);
+    return i < c.head ? c.headbuf + i : i < c.pl->outcap ? c.rp + (i - c.head) : c.tail + (i - c.pl->outcap);
 }
 
 /* plane element address of natural vector v (native) */
@@ -713,7 +715,7 @@ void emit_chunk_w(const EmitCtx &c, int task, scratch *ws, int wid, int touch, i
         const size_t tb = sb * (size_t)pl.OT;
         const size_t lb = base + sb * (size_t)pl.OL;
         const uint64_t *dsp[WDMAX];for(int k=0;k<WDMAX;++k)dsp[k]=ds[k]+tb;
-        if(lb + (size_t)pl.OL <= pl.outcap) RG.run(c.rp + lb, dsp, c.nt_out);
+        if(lb >= c.head && lb + (size_t)pl.OL <= pl.outcap) RG.run(c.rp + (lb - c.head), dsp, c.nt_out);
         else{
             RG.run(tmp, dsp, 0);
             for(int i = 0; i < pl.OL; ++i) *emit_sink(c, lb + i) = tmp[i];

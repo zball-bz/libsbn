@@ -390,8 +390,9 @@ void flat_product_fn(void *arg,uint64_t lo,uint64_t hi,int w,frame *space){
         if(c.counts)c.counts[w].leaf_products+=(g.lbw/8)*(Kind==3?2:1);
         FLAT_STAMP(6);
         // v4: the middle product's emit reads the window's Zw vectors only (EmitCtx::vlim): the transposed forward's
-        // other outputs are left out (tft_r's lin) and not stored.
-        if constexpr(Kind==2){for(size_t v=g.lbv;v<g.M2;++v)y[v]=_mm512_setzero_si512();tft<1,1>(y,g.M2,0,g.lbv,p,pv,nullptr,g.Zw);if(c.counts)++c.counts[w].row_transpose_forward;}
+        // other outputs are left out and not stored. The blocked transpose of the product's forward (tft_blkT; v3's
+        // radix-2 tft<1> was 1.08-1.10x of it at 2^16 slots and fill 0.57-0.70, bench/runs/2026-10-25_mulmid-u).
+        if constexpr(Kind==2){for(size_t v=g.lbv;v<g.M2;++v)y[v]=_mm512_setzero_si512();forward_prefixT(y,g.M2,0,g.lbv,g.Zw,p,pv);if(c.counts)++c.counts[w].row_transpose_forward;}
         else {flat_inverse(y,g,p,pv);if(c.counts)++c.counts[w].row_inverse;}
         if constexpr(Kind!=2)for(size_t v=g.lbv;v<g.lbw;++v)y[v]=_mm512_setzero_si512();
         FLAT_STAMP(7);

@@ -42,6 +42,20 @@ int main(int argc, char **argv) {
                     std::free(a); std::free(b);
                 }
             }
+        for (size_t n = 16; n <= 32768; n *= 2)
+            for (int t = 0; t < 24; ++t) {
+                const size_t l = t == 0 ? n : t == 1 ? n - 1 : t == 2 ? n / 2 + 1 : 1 + rnd() % n;
+                const size_t lout = t == 3 ? n : t == 4 ? l : 1 + rnd() % n;
+                const auto &Pq = pr->P[t & 1]; const auto &pq = pr->V[t & 1];
+                V *a = static_cast<V *>(aligned_alloc(64, (n + 16) * 64)), *b = static_cast<V *>(aligned_alloc(64, (n + 16) * 64));
+                auto *ua = reinterpret_cast<uint64_t *>(a), *ub = reinterpret_cast<uint64_t *>(b);
+                for (size_t i = 0; i < 8 * n; ++i) ua[i] = ub[i] = i < 8 * l ? rnd() % (2 * Pq.p) : 0;
+                xf::tft<1, 1>(a, n, 0, l, Pq, pq, nullptr, lout);
+                xf::tft_blkT(b, n, 0, l, lout, Pq, pq);
+                for (size_t i = 0; i < 8 * lout; ++i, ++checks)
+                    if (ua[i] % Pq.p != ub[i] % Pq.p) { if (bad < 5) std::printf("fwdT n %zu l %zu lout %zu: slot %zu\n", n, l, lout, i / 8); ++bad; break; }
+                std::free(a); std::free(b);
+            }
         std::printf("check: %zu values, %zu mismatching transforms\n", checks, bad);
         if (bad) return 1;
     }
@@ -71,6 +85,7 @@ int main(int argc, char **argv) {
                 case 9: xf::full<true, false, 1>((uint64_t *)a, n, 0, P, pv); break;
                 case 10: xf::cfinv<0, 1, 1>(a, n, 0, P, pv.p, pv.p2, pv.pn); break;
                 case 11: xf::cfinv<1, 1, 1>(a, n, 0, P, pv.p, pv.p2, pv.pn); break;
+                case 12: xf::tft_blkT(a, n, 0, l, lin, P, pv); break;
                 }
                 best = std::min(best, now() - t0);
             }
@@ -78,7 +93,7 @@ int main(int argc, char **argv) {
         };
         std::printf("M2 %6zu l %6zu (fill %.3f) lin %6zu: fwd(b) %7.1f  inv vdH %7.1f  inv blk %7.1f | fwdT %7.1f  invT %7.1f | scale half %6.1f  full %7.1f us\n",
                     n, l, double(l) / double(n), lin, run(0), run(1), run(2), run(3), run(4), run(5), run(6));
-        std::printf("   full<F,F> %7.1f <F,WI> %7.1f <IS,WI> %7.1f <IS,F> %7.1f  cfinv %7.1f cfinvT %7.1f\n", run(6), run(7), run(8), run(9), run(10), run(11));
+        std::printf("   full<F,F> %7.1f <F,WI> %7.1f <IS,WI> %7.1f <IS,F> %7.1f  cfinv %7.1f cfinvT %7.1f | tft_blkT %7.1f\n", run(6), run(7), run(8), run(9), run(10), run(11), run(12));
         std::free(a);
     }
 }

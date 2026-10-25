@@ -956,6 +956,85 @@ inline void forward_prefix(V *x,size_t n,size_t j,size_t lout,size_t lin,
         full<false,false,1>((uint64_t *)x,n,j,P,pv,pf);
     else tft_blk(x,n,j,lout,lin,P,pv,pf);
 }
+/* ---- v4 2026-10-25: the transpose of tft_blk (the middle product's transposed forward) ---------------------------
+ * tft_blkT(lin, lout): inputs [0, lin) (the rest zero in memory), outputs [0, lout) needed. tft_blk's steps transposed
+ * in reverse order: the partial block kf - 1 (inputs partial, all e outputs), the full blocks below it
+ * (full<true, false>: the inverse walk with the forward roots, as tft_r TR = 1), then the column pass with 8-point
+ * kernels of KF input and KOUT output blocks (tft8_r transposed). */
+/* tft8_r<N, L, KIN> transposed: inputs [0, L) (the rest zero), outputs [0, KOUT) needed */
+template<int N, int L, int KOUT, int Hh>
+__attribute__((always_inline)) inline
+void tft8T_r(V *x, const Col8Tw &tw, const PrimeV &pv){
+    if constexpr(L == 0 || N == 1) return;
+    else{
+        constexpr int m = N / 2;
+        const vcc w = tw.w[Hh];
+        if constexpr(L <= m){
+            tft8T_r<m, L, (KOUT < m ? KOUT : m), 2 * Hh>(x, tw, pv);
+            for(int i = 0; i < m; ++i)
+                if(i + m < KOUT) x[i + m] = b52(x[i], w.c, w.rec, pv.pn);        /* lo += w·hi, transposed */
+        }else{
+            tft8T_r<m, m, m, 2 * Hh>(x, tw, pv);
+            tft8T_r<m, L - m, m, 2 * Hh + 1>(x + m, tw, pv);
+            for(int i = 0; i < m; ++i){
+                const V a = sh2(x[i], pv.p2), b = sh2(x[i + m], pv.p2);
+                x[i] = _mm512_add_epi64(a, b);
+                if(i + m < KOUT) x[i + m] = b52(_mm512_add_epi64(a, _mm512_sub_epi64(pv.p2, b)), w.c, w.rec, pv.pn);   /* [[1,1],[w,-w]] */
+            }                                                                     /* else the copy hi = lo, transposed */
+        }
+    }
+}
+template<int KF, int KOUT>
+void colpass_fwdT_t(V *x, size_t e, size_t j, const Prime &P, const PrimeV &pv_, PfCur *pf){
+    const PrimeV pv = pv_regs(pv_);
+    Col8Tw tw; col8_build(tw, j, P, pv);
+    for(size_t i = 0; i < e; ++i){
+        V r[8];
+        CR_PF(pf, 1);
+        for(int k = 0; k < 8; ++k) r[k] = k < KF ? x[i + (size_t)k * e] : _mm512_setzero_si512();
+        tft8T_r<8, KF, KOUT, 1>(r, tw, pv);
+        for(int k = 0; k < KOUT; ++k) x[i + (size_t)k * e] = r[k];
+    }
+}
+/* kout <= KF or kout == 8: the exact instance, else <KF, 8> (outputs past kout are left in blocks nobody reads) */
+template<int KF, int K = 1>
+inline void colpass_fwdT_k(V *x, size_t e, size_t j, int kout, const Prime &P, const PrimeV &pv, PfCur *pf){
+    if constexpr(K > KF || K == 8) colpass_fwdT_t<KF, 8>(x, e, j, P, pv, pf);
+    else if(kout == K) colpass_fwdT_t<KF, K>(x, e, j, P, pv, pf);
+    else colpass_fwdT_k<KF, K + 1>(x, e, j, kout, P, pv, pf);
+}
+/* More outputs than input blocks (kf < kout < 8): the blocks [kf, kout) are read as inputs, the zeros in memory there */
+inline void colpass_fwdT(V *x, size_t e, size_t j, int kf, int kout, const Prime &P, const PrimeV &pv, PfCur *pf){
+    if(kout < 8 && kout > kf) kf = kout;
+    switch(kf){
+    case 1: colpass_fwdT_k<1>(x, e, j, kout, P, pv, pf); break;
+    case 2: colpass_fwdT_k<2>(x, e, j, kout, P, pv, pf); break;
+    case 3: colpass_fwdT_k<3>(x, e, j, kout, P, pv, pf); break;
+    case 4: colpass_fwdT_k<4>(x, e, j, kout, P, pv, pf); break;
+    case 5: colpass_fwdT_k<5>(x, e, j, kout, P, pv, pf); break;
+    case 6: colpass_fwdT_k<6>(x, e, j, kout, P, pv, pf); break;
+    case 7: colpass_fwdT_k<7>(x, e, j, kout, P, pv, pf); break;
+    default: colpass_fwdT_k<8>(x, e, j, kout, P, pv, pf); break;
+    }
+}
+inline void tft_blkT(V *x, size_t n, size_t j, size_t lin, size_t lout, const Prime &P, const PrimeV &pv, PfCur *pf = NULL){
+    if(lout == 0) return;
+    if(lout > n) lout = n;
+    if(lin > n) lin = n;
+    if(lin == 0){ for(size_t i = 0; i < lout; ++i) x[i] = _mm512_setzero_si512(); return; }
+    if(n <= CR_BLK_MIN){ tft<1, 1>(x, n, j, lin, P, pv, pf, lout); return; }
+    if(lout == n && lin == n){ full<true, false, 1>((uint64_t *)x, n, j, P, pv, pf); return; }
+    const size_t e = n >> 3;
+    const int kf = (int)((lin + e - 1) / e), kout = (int)((lout + e - 1) / e);
+    tft_blkT(x + (size_t)(kf - 1) * e, e, 8 * j + (size_t)(kf - 1), lin - (size_t)(kf - 1) * e, e, P, pv, pf);
+    for(int k = 0; k < kf - 1; ++k) full<true, false, 1>((uint64_t *)(x + (size_t)k * e), e, 8 * j + (size_t)k, P, pv, pf);
+    colpass_fwdT(x, e, j, kf, kout, P, pv, pf);
+}
+/* forward_prefix transposed: dense input with more than half the outputs needed runs the full transform */
+inline void forward_prefixT(V *x, size_t n, size_t j, size_t lin, size_t lout, const Prime &P, const PrimeV &pv, PfCur *pf = NULL){
+    if(lin == n && (n <= CR_BLK_MIN || lout > n / 2)) full<true, false, 1>((uint64_t *)x, n, j, P, pv, pf);
+    else tft_blkT(x, n, j, lin, lout, P, pv, pf);
+}
 /* inverse: frequencies [0, l) of node (n, j) known; the tail [l, n) known in memory (zero when ZT) */
 template<bool ZT>
 void itft_blk(V *x, size_t n, size_t j, size_t l, const Prime &P, const PrimeV &pv, PfCur *pf = NULL){

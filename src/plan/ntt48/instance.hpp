@@ -232,7 +232,8 @@ layout work_layout(const ntt48_plan &p, const Plan &g) {
     l.tail = ((g.nl - g.outcap) + 16) * 8;
     l.journal = p.fused ? width * (width > 1 ? fuse_items_per_rank_max : 1) * g.lbv + 64 : 0;
     l.spill = p.fused ? 0 : ((g.ntp + emit_och(g, p) - 1) / emit_och(g, p)) * 64;
-    l.window = p.middle ? (g.nl + 8) * 8 : 0;   // the middle product's emitted window, then the shifted copy
+    // the middle product's emitted trunk window and its shifted copy, or the limbs below and above the window
+    l.window = p.middle ? (g.nl + 24) * 8 : 0;
     sizer w;
     w.take(l.pool, l.alignment); l.pool_at = w.at - l.pool;
     w.take(l.transpose); l.transpose_at = w.at - l.transpose;
@@ -634,8 +635,19 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         for (unsigned k = 0; k < PN; ++k) c.output[k] = b_planes[k];
         auto fn = t.scaled ? flat_product_fn<2, true> : flat_product_fn<2, false>;
         auto *window = reinterpret_cast<uint64_t *>(base + l.window_at);
+        // The window: bits [s, s + 64 len) of the trunk window, s = 64 (bn - 1 + lead) - T t0 (query_middle). With s a
+        // whole number of limbs (T t0 a multiple of 64: T % 8 == 0) the emit writes limbs [w0, w0 + len) straight
+        // into r, those below into the work and those above into the tail (v4 2026-10-25: no copy of the window).
+        const size_t len = p.an - p.bn + 1, s0 = 64 * (p.bn - 1 + p.lead) - size_t(g.T) * g.t0, w0 = s0 / 64;
+        const bool direct = s0 % 64 == 0;
+        Plan eg = g;
         EmitCtx e{};
         e.pl = &g; e.PS = t.primes; e.G = &t.garner; e.rp = window; e.tail = tail; e.spill = spill;
+        if (direct) {
+            eg.outcap = w0 + len;
+            e.pl = &eg; e.rp = r; e.head = w0; e.headbuf = window; e.tail = window + w0 + 8;
+            std::memset(window, 0, (g.nl - len + 24) * 8);
+        }
         e.och = emit_och(g, p);
         e.nch = int((g.ntp + e.och - 1) / e.och); e.EK = &t.emit.EK; e.RG = &t.emit.RG; e.reversed = 1; e.vlim = g.Zw;
         for (unsigned k = 0; k < PN; ++k) e.plane[k] = b_planes[k];
@@ -660,8 +672,7 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
             run(0, uint64_t(tasks), 1, false, emit, &e, worker);
         }
         emit_join(e);
-        // The window: bits [s, s + 64 len) of the trunk window, s = 64 (bn - 1 + lead) - T t0 (query_middle).
-        const size_t len = p.an - p.bn + 1, s0 = 64 * (p.bn - 1 + p.lead) - size_t(g.T) * g.t0, w0 = s0 / 64;
+        if (direct) return;
         const __m512i sh = _mm512_set1_epi64(int64_t(s0 % 64));
         size_t j = 0;
         for (; j + 8 <= len; j += 8)
