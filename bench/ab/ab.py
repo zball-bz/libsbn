@@ -11,9 +11,11 @@ functions they share keep the same relative order and only what the change itsel
 (common random numbers: the layout noise the arms share cancels in the round's ratio). Drivers are
 deleted after their process. --unpaired: an independent lld --shuffle-sections seed per process.
 
-  ab.py arm NAME [--rev REV]   the production driver's link inputs (library archive, driver objects,
+  ab.py arm NAME [--rev REV] [--driver perf_mulmid_v4]
+                               the production driver's link inputs (library archive, driver objects,
                                routes of the compiled tuning table) from the working tree, or from a
-                               git revision built in a temporary worktree, into build/ab/NAME
+                               git revision built in a temporary worktree, into build/ab/NAME; --driver: another
+                               driver of config/bench.json (the middle product's: op mulmid, banded by bn)
   ab.py run A B [--rounds 5] [--set all|strat|FILE] [--out DIR] [--cpu 3] [--unpaired]
                                alternate the arms (A B, B A, ...), one fresh layout per round, under
                                both benchmark locks; then the report
@@ -71,7 +73,8 @@ WRAPPED = ['malloc', 'calloc', 'realloc', 'free', 'aligned_alloc', 'posix_memali
            'mmap', 'munmap', 'mprotect', 'mlock', 'madvise']   # tools/build.py WRAPPED
 TCRIT = {2: 12.71, 3: 4.30, 4: 3.18, 5: 2.78, 6: 2.57, 7: 2.45, 8: 2.36, 9: 2.31, 10: 2.26}   # t(0.975, n - 1)
 BANDS = [(128, 263), (264, 512), (513, 1024), (1025, 2048), (2049, 4096), (4097, 8192), (8193, 16384),
-         (16385, 32768), (32769, 74368), (74369, 131072)]
+         (16385, 32768), (32769, 74368), (74369, 131072), (131073, 262144), (262145, 524288), (524289, 1048576),
+         (1048577, 2097152), (2097153, 4194304), (4194305, 8388608)]
 
 
 def sh(cmd, **kw):
@@ -98,9 +101,9 @@ def locks():
 
 
 # ---------------------------------------------------------------- arms
-def driver_spec(tree):
+def driver_spec(tree, name=DRIVER):
     spec = json.loads((tree / 'config/bench.json').read_text())
-    return next(d for d in spec['drivers'] if d['name'] == DRIVER)
+    return next(d for d in spec['drivers'] if d['name'] == name)
 
 
 def arm(args):
@@ -124,14 +127,14 @@ def arm(args):
     try:
         py = [sys.executable, '-B', str(tree / 'tools/build.py')]
         cpus = ['taskset', '-c', '2-5']
-        sh(cpus + py + ['bench', '--only', DRIVER], cwd=tree)
+        sh(cpus + py + ['bench', '--only', args.driver], cwd=tree)
         nd = Path(tempfile.mkdtemp(prefix='ab-nd-'))
         sh(cpus + py + ['ndjson', '--out', str(nd)], cwd=tree, stdout=subprocess.DEVNULL)
         src = re.search(r'tuning_source = "([^"]*)"', (tree / 'src/gen/tuning_default.hpp').read_text()).group(1)
         routes = subprocess.run([str(nd / 'tune'), 'show', str(tree / src)], check=True, capture_output=True,
                                 text=True).stdout
         shutil.rmtree(nd)
-        d = driver_spec(tree)
+        d = driver_spec(tree, args.driver)
         (dst / 'obj').mkdir(parents=True)
         objs = []
         for i, s in enumerate(d['sources']):
@@ -155,7 +158,7 @@ def arm(args):
         dirty = bool(subprocess.run(['git', '-C', str(tree), 'status', '--porcelain', '--untracked-files=no'],
                                     capture_output=True, text=True).stdout.strip())
         import hashlib
-        ident = {'name': args.name, 'rev': rev, 'dirty_tree': dirty and not patched, 'function_sections_patched': patched,
+        ident = {'name': args.name, 'driver': args.driver, 'rev': rev, 'dirty_tree': dirty and not patched, 'function_sections_patched': patched,
                  'library_sha256': hashlib.sha256((dst / 'libsbn4.a').read_bytes()).hexdigest(),
                  'tuning': src, 'objects': objs, 'extra_archives': extra, 'wrap': bool(d.get('wrap_allocations')),
                  'link_flags': d.get('link_flags', [])}
@@ -623,7 +626,7 @@ def parse_routes(path):
 
 
 def route_of(routes, op, total):
-    return next((r for lo, hi, r in routes[op] if lo <= total <= hi), '?')
+    return next((r for lo, hi, r in routes.get(op, []) if lo <= total <= hi), '?')
 
 
 def family(route):
@@ -709,7 +712,10 @@ def report(args):
         print(f'  process GHz a {" ".join(f"{x:.3f}" for x in GA)}; b {" ".join(f"{x:.3f}" for x in GB)}; '
               f'n <= {args.norm_max} compared in cycles, above in time')
     moved = []
-    for op in ('mul', 'sqr'):
+    size = lambda c: cases[c][2] if cases[c][0] == 'mulmid' else cases[c][1]   # mulmid: (2n - 1) x n by n
+    for op in ('mul', 'sqr', 'mulmid'):
+        if not any(o == op for o, _, _ in cases.values()):
+            continue
         fams = {}
         for cid, (o, an, bn) in cases.items():
             if o != op or not all(cid in A[r] and cid in B[r] for r in range(n)):
@@ -720,7 +726,7 @@ def report(args):
             fams.setdefault(family(ro), []).append(cid)
         print(f'{op}:')
         print(f'  {"route family (of a)":22s} {"pts":>3s}  {"b/a":>6s}  {"rounds":>13s}  {"t":>5s}  verdict')
-        for f, cs in sorted(fams.items(), key=lambda x: min(cases[c][1] for c in x[1])):
+        for f, cs in sorted(fams.items(), key=lambda x: min(size(c) for c in x[1])):
             per = [gmean([ratio(r, c) for c in cs]) for r in range(n)]
             med = statistics.median(per)
             lg = [math.log(x) for x in per]
@@ -735,12 +741,12 @@ def report(args):
             se = statistics.stdev([math.log(x) for x in per]) / math.sqrt(n) if n > 1 else float('nan')
             return f'{statistics.median(per):.3f}+-{se:.3f}'
         bands = [f'{lo}-{hi} {band_stat(cs)}' for lo, hi in BANDS
-                 for cs in [[c for c in allc if lo <= cases[c][1] <= hi]] if cs]
+                 for cs in [[c for c in allc if lo <= size(c) <= hi]] if cs]
         print(f'  all {band_stat(allc)}')
         print('  ' + '  '.join(bands))
         if args.points:   # per point: the routes of both arms, B / A per round
             print(f'  {"n":>6s}  {"route a -> b":34s}  {"b/a":>6s}  {"rounds":>13s}  {"t":>5s}')
-            for c in sorted(allc, key=lambda c: cases[c][1:]):
+            for c in sorted(allc, key=lambda c: (size(c), cases[c][1:])):
                 per = [ratio(r, c) for r in range(n)]
                 lg = [math.log(x) for x in per]
                 t = statistics.mean(lg) / (statistics.stdev(lg) / math.sqrt(n)) if n > 1 and statistics.stdev(lg) > 0 else 0.0
@@ -787,6 +793,7 @@ def main():
     p = sub.add_parser('arm')
     p.add_argument('name')
     p.add_argument('--rev')
+    p.add_argument('--driver', default=DRIVER, help='a driver of config/bench.json (default perf_mul_v4)')
     p.set_defaults(fn=arm)
     p = sub.add_parser('run')
     p.add_argument('a')
