@@ -157,9 +157,9 @@ size_t worker_bytes(const Plan &g, bool fused, const XposeCtx &x, unsigned codec
 }
 
 // team: a Flat team plan, which always parks A's spectrum packed in its plane (one transform buffer per rank).
-// middle: the middle product's recipe (flat_product_fn<2>: two buffers, nothing packed or decoded once).
+// middle: the middle product's recipe (flat_product_fn<2>): two buffers, on a team A's spectrum packed (one).
 size_t flat_transform_bytes(const Plan &g, bool square, bool team = false, bool middle = false) {
-    if (middle) return 2 * (g.M2 + 16) * 64;
+    if (middle && !team) return 2 * (g.M2 + 16) * 64;
     const bool packa = (team || flat_packa_active(g)) && !square;
     const unsigned buffers = packa ? 1 : square ? 1 : 2;
     // Decoded once, A's packed spectrum waits in a worker span (the plane still holds b's residues).
@@ -740,6 +740,7 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         e.map = &map;
         const int tasks = emit_tasks(map, g, e.nch, 1);
         if (const unsigned fw = std::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1); fw > 1) {
+            c.packa = true;   // one transform buffer per rank, as the product's team (flat_middle_packed_a)
             FlatTeamRun s{};
             s.view = team_part(team, 0, fw);
             s.spans = base + l.worker_at;

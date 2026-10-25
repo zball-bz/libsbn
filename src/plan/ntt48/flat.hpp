@@ -348,10 +348,41 @@ void flat_product_packed_a(FlatCtx &c,uint64_t lo,uint64_t hi,int worker,frame *
         if(c.counts){c.counts[worker].row_forward+=2;++c.counts[worker].row_inverse;c.counts[worker].leaf_products+=g.lbw/8;}
     }
 }
+// v4 2026-10-25: the middle product (Kind 2) on a team with A's spectrum packed too, one transform buffer per rank (as
+// the product's team). On 8 ranks two buffers per rank fill the CCD's L3 from ~185K limbs (Flat np 8 was 1.5x the
+// product there); A/B on 8 ranks 0.84-0.93 (bench/runs/2026-10-25_mulmid-y). Serially, decoded once, it was
+// 1.006-1.011 at 2M-3.4M limbs: two buffers stay.
+template<bool Scaled>
+void flat_middle_packed_a(FlatCtx &c,uint64_t lo,uint64_t hi,int worker,frame *space){
+    const auto &g=*c.pl;V *y=space->template take<V>(g.M2+16);const Pk52 pack=pk52_mk();
+    uint8_t *span=c.decoded?static_cast<uint8_t *>(space->take(g.lbw*SLOT,64)):nullptr;
+    for(unsigned q=lo;q<hi;++q){
+        const auto &p=c.primes->P[q];const auto &pv=c.primes->V[q];auto *saved=span?span:c.output[q];
+        const size_t na=flat_input_vectors(c.an[0],g.T);
+        if(c.decoded)flat_unpack(y,c.output[q],0,na,flat_zero_end(g,na));else flat_decode(y,c.a[0],c.an[0],c.constants->a,g,q);
+        flat_forward(y,g,na,p,pv);flat_pad_frequency(y,g);
+        if(SLOT==48 && !(uintptr_t(saved)&63)){   // four slots as three whole cached lines
+            const size_t v=flat_store_lines<false>(saved,y,g.lbw,pack,pv);
+            for(size_t u=v;u<g.lbw;++u)st52(saved+u*SLOT,y[u],pack,pv);
+        }else for(size_t u=0;u<g.lbw;++u)st52(saved+u*SLOT,y[u],pack,pv);
+        if(c.decoded)flat_unpack(y,c.output[q],c.bslot,flat_input_vectors(c.total_b,g.T),g.M2,true);
+        else flat_decode(y,c.b[0],c.bn[0],c.constants->b,g,q,true,c.lead_b,c.total_b);
+        if(g.mrow_unnorm)full<false,true,1>((uint64_t *)y,g.M2,0,p,pv,nullptr);else itft<1,1,1,true>(y,g.M2,0,g.lbv,p,pv,nullptr);
+        flat_pad_frequency(y,g);
+        const V kc=Scaled?vset(c.k[0][q]):V{},kr=Scaled?vset(c.rec[0][q]):V{};
+        for(size_t v=0;v<g.lbw;v+=8){V a[8];for(unsigned j=0;j<8;++j)a[j]=ld52(saved+(v+j)*SLOT,pack);
+            conv8x8T<Scaled,true>(y+v,a,tower8<false>(p,v),pv,kc,kr);}
+        for(size_t v=g.lbv;v<g.M2;++v)y[v]=_mm512_setzero_si512();
+        forward_prefixT(y,g.M2,0,g.lbv,g.Zw,p,pv);
+        flat_store_plane(c.output[q],y,g.Zw,pack,pv);
+        if(c.counts){++c.counts[worker].row_forward;++c.counts[worker].row_mid;++c.counts[worker].row_transpose_forward;c.counts[worker].leaf_products+=g.lbw/8;}
+    }
+}
 template<unsigned Kind,bool Scaled>
 void flat_product_fn(void *arg,uint64_t lo,uint64_t hi,int w,frame *space){
     auto &c=*static_cast<FlatCtx *>(arg);const auto &g=*c.pl;const bool cached0=c.cached[0][0]!=nullptr;
     if constexpr(CR_FLAT_PACKA && Kind==0)if(!cached0 && (c.packa || flat_packa_active(g))){flat_product_packed_a<Scaled>(c,lo,hi,w,space);return;}
+    if constexpr(CR_FLAT_PACKA && Kind==2)if(!cached0 && c.packa){flat_middle_packed_a<Scaled>(c,lo,hi,w,space);return;}
     V *a=cached0?nullptr:space->template take<V>(g.M2+16);
     V *temporary_y=(Kind==1 && !cached0)?a:c.output_work?nullptr:space->template take<V>(g.M2+16);
     V *a1=nullptr,*y1=nullptr;
