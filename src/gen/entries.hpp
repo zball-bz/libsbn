@@ -9,7 +9,7 @@ enum class tier : uint8_t { S, M, L };
 enum class guarantee : uint8_t { provable, worst_case_empirical };
 enum class perm : uint8_t { keep, consume, overwrite };
 // A size-dependent part of the stack bound, added to stack_const (see the entry header).
-enum class stack_formula : uint8_t { none, u52_scratch, mulmid_u52_scratch, mulhigh_u52_scratch };
+enum class stack_formula : uint8_t { none, u52_scratch, mulmid_u52_scratch, mulhigh_u52_scratch, fp_mul_stack };
 // The M tier's caller scratch as a closed form (none for S entries).
 enum class scratch_formula : uint8_t { none, pq16_scratch };
 
@@ -75,7 +75,9 @@ inline constexpr entry mul_pq16 = {"mul_pq16", "sbn4::core::mul_pq16", tier::M, 
 inline constexpr entry mul_ntt48 = {"mul_ntt48", "sbn4::plan::ntt48_execute", tier::L, {{"an", 1ull, 1099511627775ull}, {"bn", 1ull, 1099511627775ull}}, 2, 0ull, 131072ull, stack_formula::none, scratch_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}, {"b", perm::keep}, {"work", perm::overwrite}}, 4, "", false, guarantee::provable, "docs/proofs/exact-integer.md#ntt", 0, 0, ""};
 inline constexpr entry fp_add = {"fp_add", "sbn4::fp::add", tier::S, {{"na", 1ull, 36028797018963967ull}, {"nb", 1ull, 36028797018963967ull}}, 2, 0ull, 64ull, stack_formula::none, scratch_formula::none, {{"z", perm::overwrite}, {"a", perm::keep}, {"b", perm::keep}}, 3, "", false, guarantee::provable, "docs/proofs/fp-addsub.md", 0, 0, "sbn4::fp::addsub_exact"};
 inline constexpr entry fp_sub = {"fp_sub", "sbn4::fp::sub", tier::S, {{"na", 1ull, 36028797018963967ull}, {"nb", 1ull, 36028797018963967ull}}, 2, 0ull, 64ull, stack_formula::none, scratch_formula::none, {{"z", perm::overwrite}, {"a", perm::keep}, {"b", perm::keep}}, 3, "", false, guarantee::provable, "docs/proofs/fp-addsub.md", 0, 0, "sbn4::fp::addsub_exact"};
+inline constexpr entry fp_mul = {"fp_mul", "sbn4::fp::mul", tier::S, {{"na", 1ull, 36028797018963967ull}, {"nb", 1ull, 36028797018963967ull}, {"k", 0ull, 512ull}}, 3, 0ull, 2048ull, stack_formula::fp_mul_stack, scratch_formula::none, {{"z", perm::overwrite}, {"a", perm::keep}, {"b", perm::keep}}, 3, "", false, guarantee::provable, "docs/proofs/fp-mul.md", 0, 0, "sbn4::fp::mul_exact"};
+inline constexpr entry fp_sqr = {"fp_sqr", "sbn4::fp::sqr", tier::S, {{"na", 1ull, 36028797018963967ull}, {"k", 0ull, 512ull}}, 2, 0ull, 2048ull, stack_formula::fp_mul_stack, scratch_formula::none, {{"z", perm::overwrite}, {"a", perm::keep}}, 2, "", false, guarantee::provable, "docs/proofs/fp-mul.md", 0, 0, "sbn4::fp::mul_exact"};
 
-inline constexpr const entry *all[] = {&add_n, &sub_n, &mul_1, &addmul_1, &submul_1, &addmul_2, &mul_basecase, &sqr_basecase, &mul_u52, &mullo_u52, &mulhigh, &mulmid_basecase, &mulmid_u52, &mul_pq16, &mul_ntt48, &fp_add, &fp_sub};
+inline constexpr const entry *all[] = {&add_n, &sub_n, &mul_1, &addmul_1, &submul_1, &addmul_2, &mul_basecase, &sqr_basecase, &mul_u52, &mullo_u52, &mulhigh, &mulmid_basecase, &mulmid_u52, &mul_pq16, &mul_ntt48, &fp_add, &fp_sub, &fp_mul, &fp_sqr};
 
 }  // namespace sbn4::spec

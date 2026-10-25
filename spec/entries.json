@@ -500,6 +500,73 @@
     "error": "2^leps",
     "exact": "sbn4::fp::addsub_exact"
    }
+  },
+  {
+   "name": "fp_mul",
+   "function": "sbn4::fp::mul",
+   "tier": "S",
+   "sizes": {
+    "na": [
+     1,
+     "fp_length"
+    ],
+    "nb": [
+     1,
+     "fp_length"
+    ],
+    "k": [
+     0,
+     512
+    ]
+   },
+   "stack_bytes": {
+    "const": 2048,
+    "formula": "fp_mul_stack"
+   },
+   "params": {
+    "z": "overwrite",
+    "a": "keep",
+    "b": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/fp-mul.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": "sbn4::fp::mul_exact"
+   }
+  },
+  {
+   "name": "fp_sqr",
+   "function": "sbn4::fp::sqr",
+   "tier": "S",
+   "sizes": {
+    "na": [
+     1,
+     "fp_length"
+    ],
+    "k": [
+     0,
+     512
+    ]
+   },
+   "stack_bytes": {
+    "const": 2048,
+    "formula": "fp_mul_stack"
+   },
+   "params": {
+    "z": "overwrite",
+    "a": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/fp-mul.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": "sbn4::fp::mul_exact"
+   }
   }
  ]
 }

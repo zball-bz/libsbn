@@ -12,6 +12,7 @@
 // entries' bounds as data: spec/entries.json (fp_add, fp_sub, ...).
 #pragma once
 #include "common/check.hpp"
+#include "core/u52.hpp"
 #include <cstddef>
 #include <cstdint>
 
@@ -48,11 +49,50 @@ constexpr bool addsub_exact(const fx &a, const fx &b, int64_t leps) noexcept {
     return (leps >> 6) <= (ga < gb ? ga : gb);
 }
 
+// mul / sqr (docs/proofs/fp-mul.md). k = ea + eb - L2 (L2 = floor((leps - 2) / 64)) result limbs below the product's
+// top; the S tier takes k <= mul_max_limbs (contract 03; the ball layer goes to the M / L tiers beyond).
+//   m = min(na, nb) >= k: the top k limbs of each operand, their high product (core::mulhigh's bound): z = k limbs at
+//     grid L2. Error < 2 units from the truncated operands (A' <= B^k - 1) + < 2 from the high product = < 4 units =
+//     2^(64 L2 + 2) <= 2^leps.
+//   m < k: the short operand exact, the long one truncated to its top min(M, k) limbs, their full product (m + min(M, k)
+//     limbs); error < 1 unit of grid L2. Exact when M <= k.
+//   The product's top limb may be zero (one limb at most): n - 1, e - 1, no shift.
+inline constexpr int64_t mul_max_limbs = 512;
+struct mulshape {
+    int64_t k, ka, kb;   // operand windows: the top ka / kb limbs
+    bool full;
+};
+constexpr mulshape mul_shape(const fx &a, const fx &b, int64_t leps) noexcept {
+    const int64_t na = len(a.ns), nb = len(b.ns), k = a.e + b.e - ((leps - 2) >> 6);
+    if (k <= 0) return {k, 0, 0, false};
+    if (na >= k && nb >= k) return {k, k, k, false};
+    return {k, na < k ? na : k, nb < k ? nb : k, true};
+}
+constexpr int64_t mul_need(const fx &a, const fx &b, int64_t leps) noexcept {
+    const mulshape s = mul_shape(a, b, leps);
+    return s.k <= 0 ? 0 : s.full ? s.ka + s.kb : s.k;
+}
+// mul / sqr exactness (contract 04, O(1)): the full shape (min(na, nb) < k: na = nb = k is the high product's) with
+// both windows the whole operands (max(na, nb) <= k).
+constexpr bool mul_exact(const fx &a, const fx &b, int64_t leps) noexcept {
+    const int64_t na = len(a.ns), nb = len(b.ns), k = a.e + b.e - ((leps - 2) >> 6);
+    return k >= (na > nb ? na : nb) && k > (na < nb ? na : nb);
+}
+// The machine stack of mul / sqr at k (spec/entries.json fp_mul's const plus this): the u52 high product's
+// reservation (40k + 256 bytes) or the full product's u52 scratch, whichever is larger.
+constexpr size_t mul_stack_bytes(int64_t k) noexcept {
+    if (k <= 0) return 0;
+    const size_t high = size_t(40 * k + 256), full = core::u52_scratch_bytes(size_t(k), size_t(k));
+    return high > full ? high : full;
+}
+
 }  // namespace sbn4::fp
 
 extern "C" {
 sbn4::fp::fxr sbn4_fp_add(sbn4::fp::limb *z, const sbn4::fp::fx *a, const sbn4::fp::fx *b, int64_t leps) noexcept;
 sbn4::fp::fxr sbn4_fp_sub(sbn4::fp::limb *z, const sbn4::fp::fx *a, const sbn4::fp::fx *b, int64_t leps) noexcept;
+sbn4::fp::fxr sbn4_fp_mul(sbn4::fp::limb *z, const sbn4::fp::fx *a, const sbn4::fp::fx *b, int64_t leps) noexcept;
+sbn4::fp::fxr sbn4_fp_sqr(sbn4::fp::limb *z, const sbn4::fp::fx *a, int64_t leps) noexcept;
 }
 
 namespace sbn4::fp {
@@ -81,6 +121,21 @@ inline fxr sub(limb *z, const fx &a, const fx &b, int64_t leps) noexcept {
     SBN4_REQUIRE(detail::disjoint(z, addsub_need(a, b, leps), a) && detail::disjoint(z, addsub_need(a, b, leps), b),
                  "fp sub: z disjoint from the inputs");
     return sbn4_fp_sub(z, &a, &b, leps);
+}
+
+// z = a * b, z = a^2 within 2^leps (x86_64/mul.S); z has room for mul_need limbs; k <= mul_max_limbs.
+inline fxr mul(limb *z, const fx &a, const fx &b, int64_t leps) noexcept {
+    SBN4_REQUIRE(detail::valid(a) && detail::valid(b) && leps <= max_leps && leps >= -max_leps, "fp mul: inputs and leps");
+    SBN4_REQUIRE(mul_shape(a, b, leps).k <= mul_max_limbs, "fp mul: k <= 512 (the S tier)");
+    SBN4_REQUIRE(detail::disjoint(z, mul_need(a, b, leps), a) && detail::disjoint(z, mul_need(a, b, leps), b),
+                 "fp mul: z disjoint from the inputs");
+    return sbn4_fp_mul(z, &a, &b, leps);
+}
+inline fxr sqr(limb *z, const fx &a, int64_t leps) noexcept {
+    SBN4_REQUIRE(detail::valid(a) && leps <= max_leps && leps >= -max_leps, "fp sqr: input and leps");
+    SBN4_REQUIRE(mul_shape(a, a, leps).k <= mul_max_limbs, "fp sqr: k <= 512 (the S tier)");
+    SBN4_REQUIRE(detail::disjoint(z, mul_need(a, a, leps), a), "fp sqr: z disjoint from the input");
+    return sbn4_fp_sqr(z, &a, leps);
 }
 
 }  // namespace sbn4::fp
