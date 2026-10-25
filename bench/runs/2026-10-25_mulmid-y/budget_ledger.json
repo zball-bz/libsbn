@@ -104,5 +104,27 @@
    }
   ],
   "total_s": 3600.0
+ },
+ "mulmid-v4-ref-v4-1025k-w2": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mulmid-v4-ref-v4-1025k-w2",
+    "spent_s": 81.44,
+    "t": 1792905483.2118192
+   }
+  ],
+  "total_s": 3600.0
+ },
+ "mulmid-v4-ref-v4-1025k-w4": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mulmid-v4-ref-v4-1025k-w4",
+    "spent_s": 69.21,
+    "t": 1792905565.2006776
+   }
+  ],
+  "total_s": 3600.0
  }
 }

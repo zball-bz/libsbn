@@ -1,0 +1,40 @@
+curves: data latest, host dev-nucboxevox2
+condition: fresh-w2 perfrun-v3 · - · CPU w2=12-13; fresh-w4 perfrun-v3 · - · CPU w4=12-15
+pair           mode  pairing 513..40964097..3276832769..262144262145..4194304  A/A p90
+v4-1025k/v4-1024u fresh-w2 CROSS      1.067    1.090    0.979    1.029   -  
+v4-1025k/v4-1024u fresh-w4 CROSS      1.075    1.021    0.979    1.074   -  
+  v4-1025k/v4-1024u fresh-w2: 10-25 16:18 测量，13 个进程; base 10-24 20:57 测量，22 个进程 [run 54f2d78d f423814a]
+  v4-1025k/v4-1024u fresh-w4: 10-25 16:19 测量，13 个进程; base 10-24 21:01 测量，22 个进程 [run 720aa1f3 77a563ab]
+bands: geomean over x of the per-x paired ratio (median over processes) or ratio of the resolved values (CROSS); exclude -; unit ns; * = beyond the A/A band p90 with the same sign in every process
+view: http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22mulmid%3Alibsbn%3Av4-1025k%22%2C%22vs%22%3A1%7D%2C%7B%22k%22%3A%22mul%3Alibsbn%3Av4-1024u%22%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22fresh-w2%22%2C%22fresh-w4%22%5D%2C%22bands%22%3A%5B%5B513%2C4096%5D%2C%5B4097%2C32768%5D%2C%5B32769%2C262144%5D%2C%5B262145%2C4194304%5D%5D%2C%22rel%22%3Atrue%7D
+curves: data latest, host dev-nucboxevox2
+condition: fresh-w8 perfrun-v3 · - · CPU w8=12-15,8-11; fresh-w16 perfrun-v3 · - · CPU w16=12-15,8-11,0-7
+pair           mode  pairing 513..40964097..3276832769..262144262145..4194304  A/A p90
+v4-1025j/v4-1024u fresh-w8 CROSS      1.050    0.995    0.971    1.085   -  
+v4-1025j/v4-1024u fresh-w16 CROSS      1.051    0.994    0.962    1.082   -  
+  v4-1025j/v4-1024u fresh-w8: 10-25 16:10 测量，13 个进程; base 10-24 21:04 测量，22 个进程 [run c8897834 f25195be]
+  v4-1025j/v4-1024u fresh-w16: 10-25 16:13 测量，13 个进程; base 10-24 21:06 测量，22 个进程 [run ac8489b8 b0b5bab3]
+bands: geomean over x of the per-x paired ratio (median over processes) or ratio of the resolved values (CROSS); exclude -; unit ns; * = beyond the A/A band p90 with the same sign in every process
+view: http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22mulmid%3Alibsbn%3Av4-1025j%22%2C%22vs%22%3A1%7D%2C%7B%22k%22%3A%22mul%3Alibsbn%3Av4-1024u%22%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22fresh-w8%22%2C%22fresh-w16%22%5D%2C%22bands%22%3A%5B%5B513%2C4096%5D%2C%5B4097%2C32768%5D%2C%5B32769%2C262144%5D%2C%5B262145%2C4194304%5D%5D%2C%22rel%22%3Atrue%7D
+curves: data latest, host dev-nucboxevox2
+condition: fresh-w2 perfrun-v3 · - · CPU w2=12-13; fresh-w4 perfrun-v3 · - · CPU w4=12-15
+pair           mode  pairing 513..40964097..3276832769..262144262145..4194304  A/A p90
+v4-1025k/v4-1025h fresh-w2 CROSS      1.000    1.007    0.996    0.993   -  
+v4-1025k/v4-1025h fresh-w4 CROSS      1.008    1.010    0.993    0.995   -  
+  v4-1025k/v4-1025h fresh-w2: 10-25 16:18 测量，13 个进程; base 10-25 14:28 测量，13 个进程 [run 54f2d78d 616a039a]
+    ! cross: 跨次比较：分子和基准来自不同的测量，没有逐进程配对，也没有 A/A 噪声带
+  v4-1025k/v4-1025h fresh-w4: 10-25 16:19 测量，13 个进程; base 10-25 14:30 测量，13 个进程 [run 09b71020 720aa1f3]
+    ! cross: 跨次比较：分子和基准来自不同的测量，没有逐进程配对，也没有 A/A 噪声带
+bands: geomean over x of the per-x paired ratio (median over processes) or ratio of the resolved values (CROSS); exclude -; unit ns; * = beyond the A/A band p90 with the same sign in every process
+view: http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22mulmid%3Alibsbn%3Av4-1025k%22%2C%22vs%22%3A1%7D%2C%7B%22k%22%3A%22mulmid%3Alibsbn%3Av4-1025h%22%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22fresh-w2%22%2C%22fresh-w4%22%5D%2C%22bands%22%3A%5B%5B513%2C4096%5D%2C%5B4097%2C32768%5D%2C%5B32769%2C262144%5D%2C%5B262145%2C4194304%5D%5D%2C%22rel%22%3Atrue%7D
+curves: data latest, host dev-nucboxevox2
+condition: fresh-w8 perfrun-v3 · - · CPU w8=12-15,8-11; fresh-w16 perfrun-v3 · - · CPU w16=12-15,8-11,0-7
+pair           mode  pairing 513..40964097..3276832769..262144262145..4194304  A/A p90
+v4-1025j/v4-1025h fresh-w8 CROSS      0.999    1.005    0.960    0.988   -  
+v4-1025j/v4-1025h fresh-w16 CROSS      1.004    0.869    0.881    0.991   -  
+  v4-1025j/v4-1025h fresh-w8: 10-25 16:10 测量，13 个进程; base 10-25 14:32 测量，13 个进程 [run 990ef589 c8897834]
+    ! cross: 跨次比较：分子和基准来自不同的测量，没有逐进程配对，也没有 A/A 噪声带
+  v4-1025j/v4-1025h fresh-w16: 10-25 16:13 测量，13 个进程; base 10-25 14:34 测量，13 个进程 [run ac8489b8 d71445f8]
+    ! cross: 跨次比较：分子和基准来自不同的测量，没有逐进程配对，也没有 A/A 噪声带
+bands: geomean over x of the per-x paired ratio (median over processes) or ratio of the resolved values (CROSS); exclude -; unit ns; * = beyond the A/A band p90 with the same sign in every process
+view: http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22mulmid%3Alibsbn%3Av4-1025j%22%2C%22vs%22%3A1%7D%2C%7B%22k%22%3A%22mulmid%3Alibsbn%3Av4-1025h%22%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22fresh-w8%22%2C%22fresh-w16%22%5D%2C%22bands%22%3A%5B%5B513%2C4096%5D%2C%5B4097%2C32768%5D%2C%5B32769%2C262144%5D%2C%5B262145%2C4194304%5D%5D%2C%22rel%22%3Atrue%7D
