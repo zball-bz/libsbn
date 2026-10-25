@@ -126,6 +126,8 @@ struct FuseCtx {
     size_t prefix=0;              /* exact unwrapped low window, or zero */
     int W;                        /* items: rows [i·C/W, (i+1)·C/W) */
     uint8_t *jrn;                 /* [W][lbv]: carry-out of the item's last row, per column */
+    size_t head=0, outcap=0;      /* v4, the middle product: limbs [0, head) to headbuf, [head, outcap) to rp, */
+    uint64_t *headbuf=nullptr;    /*   [outcap, nl) to tail (irowemit_mid_w)                                    */
 };
 /* Byte codecs use eight T-byte pieces; T84 needs sixteen for whole lines.
  * This also keeps odd-width teams from sharing a line across item seams. */
@@ -415,6 +417,178 @@ void irowemit_fn(void *f_, uint64_t lo, uint64_t hi, int w, scratch *ws){
     if constexpr(WDMAX>3)if(f.c->pl->WD==4){irowemit_w<L,4>(f_,lo,hi,w,ws);return;}
     if(f.c->pl->WD == 3) irowemit_w<L, 3>(f_, lo, hi, w, ws);
     else irowemit_w<L, 2>(f_, lo, hi, w, ws);
+}
+
+/* ---- v4 2026-10-25: the middle product's fused pass (ARM_TMP, L = 8; v3's TMP was never fused) ----------------
+ * Per row r the transposed forward rows of every prime (only the cols = ceil(Zw / C) slots the window reads), then the
+ * reversed emit of the row's vectors v = cv·C + r < Zw: stream position s = Zw − 1 − v, lanes reversed (the non-fused
+ * emit's reversed view). A column's stream therefore runs over DESCENDING rows, and v + 1 precedes v ((cv, C − 1) is
+ * preceded by (cv + 1, 0)). Item = rows [r0, r1), processed from r1 − 1 down to r0; seed =
+ * the lag digits of v = cv·C + r1 (row r1 mod C, column cv + [r1 == C]); the carry out of (cv, r0) enters
+ * v = cv·C + r0 − 1, journaled and added by fuse_join_mid. The item holding row 0 also writes the fringe digits past
+ * the stream's last vector (v = 0) at s = Zw. Output bytes T·s of the trunk window go to headbuf below f.head, to rp
+ * in [head, outcap) and to tail above. */
+static inline void fuse_put_bytes_mid(const FuseCtx &f, const Plan &pl, size_t ob, const uint8_t *src, size_t n){
+    uint8_t *rp8 = (uint8_t *)f.rp, *tl8 = (uint8_t *)f.tail, *hd8 = (uint8_t *)f.headbuf;
+    const size_t h8 = f.head * 8, oc = f.outcap * 8, nl8 = pl.nl * 8;
+    for(size_t i = 0; i < n; ++i){
+        const size_t b = ob + i;
+        if(b < h8) hd8[b] = src[i];
+        else if(b < oc) rp8[b - h8] = src[i];
+        else if(b < nl8) tl8[b - oc] = src[i];
+    }
+}
+template<int L, int WD>
+void irowemit_mid_w(void *f_, uint64_t lo, uint64_t hi, int w, scratch *ws){
+    static_assert(L == 8, "fused middle pass: Lg = 1 only");
+    (void)w;
+    const FuseCtx &f = *(const FuseCtx *)f_;
+    const Ctx &c = *f.c;
+    const Plan &pl = *c.pl;
+    const Primes &PS = *c.PS;
+    const EmitK &EK = *f.EK;
+    const size_t M2 = pl.M2, lbv = pl.lbv, nblk = pl.nblk, C = pl.C, Zw = pl.Zw;
+    constexpr size_t PSB = (size_t)TB * SLOT;
+    const size_t T = (size_t)pl.T;
+    const size_t cols = std::min(lbv, (Zw + C - 1) / C);
+    const size_t h8 = f.head * 8, o8 = f.outcap * 8;
+    const Pk52 K = pk52_mk();
+    Pack8 PK; PK.init((int)T, WD);
+    V *rb[NP];
+    for(int q = 0; q < NP; ++q) rb[q] = SALLOC(ws, V, M2 + 16);
+    uint64_t *sb1[WD]; for(int k = 0; k < WD; ++k) sb1[k] = SALLOC(ws, uint64_t, lbv + 8);
+    uint64_t *sb2a = SALLOC(ws, uint64_t, lbv + 8), *sb2b = SALLOC(ws, uint64_t, lbv + 8);
+    uint8_t *scA = SALLOC(ws, uint8_t, lbv + 64);
+    LineAsm la; lasm_init(la, ws, lbv);
+    constexpr size_t packed_scratch_bytes = 64 * (WD + 1);
+    alignas(64) uint64_t tl[8];
+    const V ZERO = _mm512_setzero_si512(), RT = _mm512_setr_epi64(7, 6, 5, 4, 3, 2, 1, 0);
+    static const int fgate = 4;
+    const int ccx = cr_ccx(w);
+    /* row r of every prime: the plane's blocked slots, then the transposed forward of the window's slots */
+    auto row_in = [&](size_t r){
+        static const int gpf = 24;
+        const size_t po = (r * PSB) & 63, pl1 = (po + PSB + 63) / 64;
+        if(fgate) gate_acquire(c.gates, ccx, (uint32_t)fgate);
+        for(int q = 0; q < NP; ++q){
+            V *x = rb[q];
+            for(size_t blk = 0; blk < nblk; ++blk){
+                const uint8_t *u = c.fp[q] + blk * pl.bstride + r * PSB;
+                if(gpf && blk + (size_t)gpf < nblk){ const uint8_t *p = u + (size_t)gpf * pl.bstride - po; for(size_t l = 0; l < pl1; ++l) _mm_prefetch((const char *)(p + 64 * l), _MM_HINT_T1); }
+                for(size_t sl = 0; sl < TB; ++sl) x[blk * TB + sl] = ld52(u + sl * SLOT, K);
+            }
+            for(size_t b = lbv; b < M2; ++b) x[b] = ZERO;
+        }
+        if(fgate) gate_release(c.gates, ccx);
+        for(int q = 0; q < NP; ++q){
+            if(c.counts) ++c.counts[w].row_transpose_forward;
+            forward_prefixT(rb[q], M2, 0, lbv, cols, PS.P[q], PS.V[q]);
+        }
+    };
+    auto digits_at = [&](size_t cv, size_t r, DigW<WD> &d){   /* v < Zw (the caller's rows) */
+        V x[NP];
+        for(int q = 0; q < NP; ++q) x[q] = _mm512_permutexvar_epi64(RT, rb[q][cv]);
+        const size_t j = 8 * (Zw - 1 - (cv * C + r));
+        if(j + 8 > pl.vtrunks){ const size_t lv = pl.vtrunks > j ? pl.vtrunks - j : 0; for(int q = 0; q < NP; ++q) x[q] = _mm512_maskz_mov_epi64((__mmask8)((1u << lv) - 1), x[q]); }
+        d = digits_of<WD>(EK, x);
+    };
+    auto put = [&](size_t cv, size_t ob, const uint8_t *pb){
+        if(ob >= h8 && ob + T <= o8) lasm_put(la, cv, (uint8_t *)f.rp + (ob - h8), pb, T, f.nts);
+        else fuse_put_bytes_mid(f, pl, ob, pb, T);
+    };
+    for(uint64_t it = lo; it < hi; ++it){
+        const size_t r0 = fuse_row_start(it, C, f.W, pl.T), r1 = fuse_row_start(it + 1, C, f.W, pl.T);
+        if(r0 >= r1) continue;
+        for(int k = 0; k < WD; ++k) memset(sb1[k], 0, 8 * lbv);
+        memset(sb2a, 0, 8 * lbv); memset(sb2b, 0, 8 * lbv);
+        memset(scA, 0, lbv);
+        {   /* seed: the digits of v = cv·C + r1, the stream predecessor of the item's first vector of column cv */
+            const size_t rs = r1 < C ? r1 : 0, shift = r1 == C;
+            if(r1 < Zw){   /* some column's seed lies in the window (column 0's, v = r1, the smallest) */
+                row_in(rs);
+                for(size_t cv = 0; cv < cols; ++cv){
+                    const size_t sc = cv + shift;                  /* the seed's column */
+                    if(sc >= cols || sc * C + rs >= Zw) continue;  /* past the stream's start: zero seed */
+                    DigW<WD> d; digits_at(sc, rs, d);
+                    for(int wd = 0; wd < WD; ++wd){ _mm512_store_si512(tl, d.b1[wd]); sb1[wd][cv] = tl[7]; }
+                    _mm512_store_si512(tl, d.b2); sb2a[cv] = tl[6]; sb2b[cv] = tl[7];
+                }
+            }
+        }
+        for(size_t rr = r1; rr-- > r0;){
+            row_in(rr);
+            auto finish = [&](size_t cv, const DigW<WD> &d, uint8_t *pb){
+                V wv[WDMAX], a1[WD];
+                for(int k = 0; k < WD; ++k){
+                    const V pb1 = _mm512_set1_epi64((long long)sb1[k][cv]);
+                    a1[k] = _mm512_alignr_epi64(d.b1[k], pb1, 7);
+                    wv[k] = d.b0[k];
+                }
+                const V pb2 = _mm512_mask_set1_epi64(_mm512_set1_epi64((long long)sb2b[cv]), (__mmask8)0x40, (long long)sb2a[cv]);
+                const V a2 = _mm512_alignr_epi64(d.b2, pb2, 6);
+                const unsigned cout = lag_add<WD>(wv, a1, a2, scA[cv], EK.LIM, EK.HM, EK.HB);
+                for(int k = 0; k < WD; ++k) sb1[k][cv] = (uint64_t)_mm256_extract_epi64(_mm512_extracti64x4_epi64(d.b1[k], 1), 3);
+                const __m256i h2 = _mm512_extracti64x4_epi64(d.b2, 1);
+                sb2a[cv] = (uint64_t)_mm256_extract_epi64(h2, 2); sb2b[cv] = (uint64_t)_mm256_extract_epi64(h2, 3);
+                scA[cv] = (uint8_t)cout;
+                PK.run(pb, wv);
+                put(cv, T * (Zw - 1 - (cv * C + rr)), pb);
+            };
+            /* the columns whose vector of this row lies in the window: cv·C + rr < Zw */
+            const size_t live = rr < Zw ? std::min(cols, (Zw - 1 - rr) / C + 1) : 0;
+            alignas(64) uint8_t pb4[4][packed_scratch_bytes];
+            size_t cv = 0;
+            for(; cv + 4 <= live; cv += 4){
+                DigW<WD> d[4];
+                for(int i = 0; i < 4; ++i) digits_at(cv + (size_t)i, rr, d[i]);
+                for(int i = 0; i < 4; ++i) finish(cv + (size_t)i, d[i], pb4[i]);
+            }
+            for(; cv < live; ++cv){ DigW<WD> d0; digits_at(cv, rr, d0); finish(cv, d0, pb4[0]); }
+        }
+        if(r0 == 0 && cols){   /* the fringe past the stream's last vector (v = 0, column 0): its lag digits at s = Zw */
+            uint64_t extra[WD]; uint64_t carry = 0;
+            for(int k = 0; k < WD; ++k){ const u128 sum = (u128)sb1[k][0] + (k ? carry : sb2a[0]); extra[k] = (uint64_t)sum; carry = (uint64_t)(sum >> 64); }
+            const unsigned hb = unsigned(pl.T) - (WD - 1) * 64;
+            if(hb < 64){ carry = extra[WD - 1] >> hb; extra[WD - 1] &= (uint64_t(1) << hb) - 1; }
+            V tail_words[WD];
+            for(int k = 0; k < WD; ++k) tail_words[k] = _mm512_setr_epi64(extra[k], k ? 0 : sb2b[0] + carry, 0, 0, 0, 0, 0, 0);
+            alignas(64) uint8_t pbuf[packed_scratch_bytes];
+            PK.run(pbuf, tail_words); fuse_put_bytes_mid(f, pl, T * Zw, pbuf, T);
+        }
+        lasm_flush(la);
+        for(size_t cv = 0; cv < lbv; ++cv) f.jrn[it * lbv + cv] = cv < cols ? scA[cv] : 0;
+    }
+    if(f.nts) _mm_sfence();
+}
+template<int L>
+void irowemit_mid_fn(void *f_, uint64_t lo, uint64_t hi, int w, scratch *ws){
+    const FuseCtx &f = *(const FuseCtx *)f_;
+    if constexpr(WDMAX>3)if(f.c->pl->WD==4){irowemit_mid_w<L,4>(f_,lo,hi,w,ws);return;}
+    if(f.c->pl->WD == 3) irowemit_mid_w<L, 3>(f_, lo, hi, w, ws);
+    else irowemit_mid_w<L, 2>(f_, lo, hi, w, ws);
+}
+/* the middle product's journaled carries: item i's carry out of column cv enters v = cv·C + r0 − 1 (r0 its first
+ * row), stream position s = Zw − 1 − v (v = −1: the fringe at s = Zw); at bit T·8·s */
+static inline void fuse_join_mid(const FuseCtx &f, const Plan &pl){
+    const size_t C = pl.C, lbv = pl.lbv, T = (size_t)pl.T, Zw = pl.Zw, cols = std::min(lbv, (Zw + C - 1) / C);
+    auto sink = [&](size_t i) -> uint64_t * { return i < f.head ? f.headbuf + i : i < f.outcap ? f.rp + (i - f.head) : f.tail + (i - f.outcap); };
+    for(int it = 0; it < f.W; ++it){
+        const size_t r0 = fuse_row_start(it, C, f.W, pl.T);
+        for(size_t cv = 0; cv < cols; ++cv){
+            const unsigned cy0 = f.jrn[(size_t)it * lbv + cv];
+            if(!cy0) continue;
+            const size_t vp1 = cv * C + r0;                 /* v + 1 of the target */
+            if(vp1 > Zw) continue;                           /* the column holds no vector of the window from r0 on */
+            const size_t s = Zw - vp1;                       /* Zw − 1 − (vp1 − 1) */
+            const size_t bit = T * 8 * s;
+            size_t li = bit / 64; const unsigned sh = (unsigned)(bit % 64);
+            if(li >= pl.nl) continue;
+            u128 sum = (u128)*sink(li) + ((u128)cy0 << sh);
+            *sink(li) = (uint64_t)sum;
+            unsigned char cy = (unsigned char)(sum >> 64);
+            for(++li; cy && li < pl.nl; ++li){ uint64_t *lp = sink(li); cy = (unsigned char)(++*lp == 0); }
+        }
+    }
 }
 
 /* add the journaled carries: item i's carry-out of column cv enters

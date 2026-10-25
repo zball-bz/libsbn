@@ -219,14 +219,15 @@ layout work_layout(const ntt48_plan &p, const Plan &g) {
     const XposeCtx &xl = xa.xrs >= xb.xrs ? xa : xb;
     l.transpose = (p.flat || p.borrow_output || p.streamed) ? 0 : g.C * std::max(xa.xrs, xb.xrs) + 4096;
     const size_t row_bytes = g.C * padded_row_stride(g.lbw * SLOT, 1) + 4096;
-    size_t need = p.fused && row_bytes > g.plane_bytes ? row_bytes : g.plane_bytes;
+    const bool row_major = p.fused && !p.middle;   // the fused middle pass reads the tile's blocked planes in place
+    size_t need = row_major && row_bytes > g.plane_bytes ? row_bytes : g.plane_bytes;
     // Flat decoded once: each plane first holds both operands' residues, a's at slot 0, b's at slot bslot (4k).
     if (p.flat && flat_decode_once(g))
         need = std::max(need, (p.square ? g.natv_a : ((g.natv_a + 3) & ~size_t(3)) + g.natv_y) * 48 + 128);
     l.alignment = p.flat ? 64 : need >= huge_alignment ? huge_alignment : 4096;
     l.plane_pitch = up(need + 128, 64);
     if (!p.flat && !(l.plane_pitch & 64)) l.plane_pitch += 64;
-    const size_t slots = p.flat ? PN : PN * (p.square ? 1 : 2) + (p.fused ? l.prime_batch : 0);
+    const size_t slots = p.flat ? PN : PN * (p.square ? 1 : 2) + (row_major ? l.prime_batch : 0);
     l.pool = l.plane_pitch * slots;
     if (p.flat)
         l.per_worker = up(std::max(flat_transform_bytes(g, p.square, p.width > 1, p.middle), size_t(PN) * (OCH / 8 + 3) * 64), 64);
@@ -398,6 +399,7 @@ struct MiddleTeamRun {
     uint64_t irow_items;      // PN * nrows / IROW_G
     EmitCtx *e;
     uint64_t tasks;
+    FuseCtx *f;               // fused: the transposed rows and the emit by row items (then no irow and emit phases)
     TeamCounter next[4];
 };
 void middle_team_rank(void *ptr, unsigned w, unsigned) {
@@ -418,6 +420,14 @@ void middle_team_rank(void *ptr, unsigned w, unsigned) {
         s.tile(s.c, i, std::min<uint64_t>(i + 8, s.tile_items), int(w), &f);
     }
     team_barrier(s.view, w);
+    if (s.f) {
+        const uint64_t items = uint64_t(s.f->W);
+        for (uint64_t i = claim(s.next[2], 1); i < items; i = claim(s.next[2], 1)) {
+            frame_scope m(f);
+            irowemit_mid_fn<8>(s.f, i, i + 1, int(w), &f);
+        }
+        return;
+    }
     for (uint64_t i = claim(s.next[2], 1); i < s.irow_items; i = claim(s.next[2], 1)) {
         frame_scope m(f);
         irow_fn<ARM_TMP>(s.c, i, i + 1, int(w), &f);
@@ -591,6 +601,8 @@ bool query_middle(size_t an, size_t bn, ntt48_plan &p, uint32_t *limit, unsigned
     p.codec_mode = bailey && g.T > 88 && g.M2 <= 2048 ? 3 : 1;
     p.crt_mode = PN == 4 ? 1 : 2;
     if (bailey) p.streamed = g.C % stream_row_grain == 0;   // the short side's rows in strips (else a transpose region)
+    // v4: the transposed rows and the emit in one pass (fuse.hpp irowemit_mid_w) where the product fuses them
+    if (bailey) p.fused = g.M2 <= 8192 && g.C >= fuse_row_grain(g.T);
     p.width = width > 1 && (!bailey || p.streamed) ? uint8_t(std::min(width, plan::ntt48_max_width)) : 1;
     const layout l = work_layout(p, g);
     p.work_bytes = l.total;
@@ -867,6 +879,17 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         e.map = &map;
         const int tasks = emit_tasks(map, g, e.nch, 1);
         auto tile = t.scaled ? block_fn4<8, 1, 0, 0, true> : block_fn4<8, 1, 0, 0, false>;
+        FuseCtx fu{};
+        if (p.fused) {
+            fu.c = &c; fu.EK = &t.emit.EK; fu.jrn = journal;
+            fu.nts = direct && len * 8 >= (size_t(1) << 20);   // the window's whole lines streamed (as the product's output)
+            if (direct) { fu.rp = r; fu.head = w0; fu.headbuf = window; fu.outcap = w0 + len; fu.tail = window + w0 + 8; }
+            else {   // the trunk window into the work, then the shifted copy (the fused pass leaves its top limbs unwritten)
+                fu.rp = window; fu.head = 0; fu.outcap = g.nl; fu.tail = tail;
+                std::memset(window, 0, (g.nl + 24) * 8);
+            }
+            fu.W = int(std::min<size_t>(width > 1 ? width * fuse_items_per_rank_max : 1, g.C / fuse_row_grain(g.T)));
+        }
         if (width > 1) {
             MiddleTeamRun s{};
             s.view = team_part(team, 0, width);
@@ -882,6 +905,7 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
             s.irow_items = uint64_t(PN) * (g.nrows / IROW_G);
             s.e = &e;
             s.tasks = uint64_t(tasks);
+            s.f = p.fused ? &fu : nullptr;
             team_run(s.view, middle_team_rank, &s);
         } else {
             if (p.streamed) {
@@ -896,13 +920,17 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
             run(0, g.C / CR_ROWW, UR, false, rows_fn<8, 1>, &c, worker);
             for (unsigned k = 0; k < PN; ++k) { c.hp[k] = a_planes[k]; c.op[k] = nullptr; }
             run(0, PN * g.nblk, 8, true, tile, &c, worker);
-            run(0, PN * (g.nrows / IROW_G), 1, false, irow_fn<ARM_TMP>, &c, worker);
-            auto emit = [](void *ctx, uint64_t lo, uint64_t hi, int w, frame *f) {
-                for (uint64_t i = lo; i < hi; ++i) { frame_scope m(*f); emit_fn<8>(ctx, int(i), w, f); }
-            };
-            run(0, uint64_t(tasks), 1, true, emit, &e, worker);
+            if (p.fused) run(0, uint64_t(fu.W), 1, false, irowemit_mid_fn<8>, &fu, worker);
+            else {
+                run(0, PN * (g.nrows / IROW_G), 1, false, irow_fn<ARM_TMP>, &c, worker);
+                auto emit = [](void *ctx, uint64_t lo, uint64_t hi, int w, frame *f) {
+                    for (uint64_t i = lo; i < hi; ++i) { frame_scope m(*f); emit_fn<8>(ctx, int(i), w, f); }
+                };
+                run(0, uint64_t(tasks), 1, true, emit, &e, worker);
+            }
         }
-        emit_join(e);
+        if (p.fused) fuse_join_mid(fu, g);
+        else emit_join(e);
         if (direct) return;
         const __m512i sh = _mm512_set1_epi64(int64_t(s0 % 64));
         size_t j = 0;
