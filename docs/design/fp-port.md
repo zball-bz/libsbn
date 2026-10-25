@@ -66,7 +66,7 @@ upon v3-u52"。顺序（主人 2026-10-25）：mulmid（已合并）→ fp → �
 
 ## 5. 进度（2026-10-25）
 
-- 步骤 1、2、3 完成：add / sub、u52 高半乘积、mul / sqr（到 512）、div、inv、rsqrt、sqrt 都在 S 级 k ≤ 512，入口、证明、门禁齐了；
+- 步骤 1、2、3、5 完成：add / sub、u52 高半乘积、mul / sqr（到 512）、div、inv、rsqrt、sqrt 都在 S 级 k ≤ 512，入口、证明、门禁齐了；
   和 v3-u52 HEAD（1a431a5）的一次性差分：同样的输入同样的位（mul / sqr 在 v3 的 234 以内比）。
 - 移植时改的（结果不变）：sqrt 的块根文件改名 `sqrt_qv.cpp`，它的 u52 块原语从 v3 的除法核心逐字搬进 `sqrt_qv_blocks.hpp`、
   `recip_u1024.s`（只给块根用，不进核心）；`sqrt_km.cpp` 全走 S 入口（没有 Frame），s0² 在 k = n0 + 1 上算（v3 的 k 到 516，
@@ -80,4 +80,5 @@ upon v3-u52"。顺序（主人 2026-10-25）：mulmid（已合并）→ fp → �
   - 契约前提：sqrt / rsqrt 依赖调用者的 MXCSR 是默认值（`kernel.hpp` 写了，契约 04 没写）。
   - 生成器的研究选项（引擎生成器 38 / 54 个命令行选项，PROD 选出生产的那一组）没有删；`--check` 只钉住生产输出。
     `rsqrt_engine.S` 的文件头还描述着 `--nv-keep` 删掉的路径。
-  - 步骤 5（bh 计时，和 v3-u52 同一进程配对）。
+- 步骤 5：`bench/ndjson/fpbench.cpp`（d6bench 的量法，v4 和 v3-u52 在同一进程，24 个布局），`bench/runs/2026-10-25_fp-port`：
+  每个方法每段 ±1 % 以内；fsqrt k 463..512 v4 快 6 %（v3 那里走 M 入口）。

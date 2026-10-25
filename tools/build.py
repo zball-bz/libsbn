@@ -241,12 +241,30 @@ def ndjson(b, archive, out):
     out = Path(out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     for d in spec.get('ndjson', []):
-        objs = b.compile_all([(p, 'cxx', d['group'], 'bench/', ('-Ibench',)) for p in d['sources']])
+        # archive_env: another library in the same process, named by the environment at build time (fpbench: libsbn
+        # v3-u52, the paired arm); its flags only when it is linked. The timer prints the archive's identity.
+        extra, flags = [], []
+        env = d.get('archive_env')
+        if env and os.environ.get(env['name']):
+            extra, flags = [os.environ[env['name']]], list(env.get('flags', []))
+        objs = b.compile_all([(p, 'cxx', d['group'], 'bench/', ('-Ibench', *flags)) for p in d['sources']])
         exe = out / d['name']
-        subprocess.run([b.tools['cxx'], '-fuse-ld=lld', *map(str, objs), str(archive), '-pthread', '-lm', '-o', str(exe)],
+        subprocess.run([b.tools['cxx'], '-fuse-ld=lld', *map(str, objs), str(archive), *extra, '-pthread', '-lm', '-o', str(exe)],
                        check=True)
         subprocess.run(['llvm-strip', str(exe)], check=True)
-        print(f'ndjson timer {exe} (library {sha256(archive)[:16]})')
+        print(f'ndjson timer {exe} (library {sha256(archive)[:16]}'
+              + ''.join(f', {Path(a).name} {sha256(Path(a))[:16]}' for a in extra) + ')')
+        if d.get('layouts'):   # <exe>.L1 .. .LN: the same code in N function orders (tools/layout.py), every archive's
+            import layout
+            names = layout.function_symbols([archive, *extra, *objs])
+            for k in range(1, int(d['layouts']) + 1):
+                v, order = Path(f'{exe}.L{k}'), Path(f'{exe}.L{k}.order')
+                layout.write_order(k, names, order)
+                subprocess.run([b.tools['cxx'], '-fuse-ld=lld', *map(str, objs), str(archive), *extra, '-pthread', '-lm',
+                                f'-Wl,--symbol-ordering-file={order}', *layout.LINK_FLAGS, '-o', str(v)], check=True)
+                subprocess.run(['llvm-strip', str(v)], check=True)
+                order.unlink()
+            print(f'layouts {exe}.L1 .. .L{d["layouts"]}')
 
 
 def main():
