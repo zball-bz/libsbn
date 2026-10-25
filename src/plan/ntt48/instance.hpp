@@ -216,7 +216,7 @@ layout work_layout(const ntt48_plan &p, const Plan &g) {
     const size_t row_bytes = g.C * padded_row_stride(g.lbw * SLOT, 1) + 4096;
     size_t need = p.fused && row_bytes > g.plane_bytes ? row_bytes : g.plane_bytes;
     // Flat decoded once: each plane first holds both operands' residues, a's at slot 0, b's at slot bslot (4k).
-    if (p.flat && !p.middle && flat_decode_once(g))
+    if (p.flat && flat_decode_once(g))
         need = std::max(need, (p.square ? g.natv_a : ((g.natv_a + 3) & ~size_t(3)) + g.natv_y) * 48 + 128);
     l.alignment = p.flat ? 64 : need >= huge_alignment ? huge_alignment : 4096;
     l.plane_pitch = up(need + 128, 64);
@@ -633,6 +633,13 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         c.lead_b = p.lead; c.total_b = size_t(p.lead) + p.an + p.top;
         for (unsigned term = 0; term < 2; ++term) { c.k[term] = t.k[term]; c.rec[term] = t.kr[term]; }
         for (unsigned k = 0; k < PN; ++k) c.output[k] = b_planes[k];
+        if (flat_decode_once(g)) {   // as the product's (v4 2026-10-25): the long side in natural order, unpacked reversed
+            c.decoded = true;
+            c.bslot = (g.natv_a + 3) & ~size_t(3);
+            const bool stream = size_t(PN) * (c.bslot + g.natv_y) * 48 >= flat_stream_plane_bytes;
+            flat_decode_all(b_planes, 0, b, p.bn, t.flat->a, g, stream);
+            flat_decode_all(b_planes, c.bslot, a, p.an, t.flat->b, g, stream, p.lead, c.total_b);
+        }
         auto fn = t.scaled ? flat_product_fn<2, true> : flat_product_fn<2, false>;
         auto *window = reinterpret_cast<uint64_t *>(base + l.window_at);
         // The window: bits [s, s + 64 len) of the trunk window, s = 64 (bn - 1 + lead) - T t0 (query_middle). With s a

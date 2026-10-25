@@ -140,12 +140,14 @@ inline size_t flat_zero_end(const Plan &g,size_t nv){
  * bytes, to slot slot0 + v of plane[q]; four slots leave as three whole lines (streamed when `stream`). With
  * T ≈ 24·NP the planes take about twice the input: one read of the operand and two of writes, then each prime
  * reads its plane back (flat_unpack), instead of NP reads of the operand. slot0 % 4 == 0, planes 64-byte aligned.
- * Returns the vectors done, a multiple of 4. */
+ * Returns the end of the vectors done, a multiple of 4.
+ * v4 (the middle product's long operand): src * B^lead, the vectors from lo (a multiple of 4, the first whose window
+ * starts at or above lead) on. */
 template<int NPC,int W>
 inline size_t flat_decode_all_wide(uint8_t *const *plane,size_t slot0,const uint64_t *src,size_t limbs,const Dec &d,
-                                   size_t nv,bool stream){
+                                   size_t nv,bool stream,size_t lead=0,size_t lo=0){
     const size_t step=d.TB8/64,reads=8*W;
-    const size_t main=(limbs>=reads?std::min(nv,(limbs-reads)/step+1):0)&~size_t(3);
+    const size_t main=(limbs+lead>=reads?std::min(nv,(limbs+lead-reads)/step+1):0)&~size_t(3);
     V ia[NPC],ib[NPC],ic[NPC];__mmask64 ma[NPC],mb[NPC],mc[NPC];
     for(int k=0;k<NPC;++k){ia[k]=d.pa_idx[k];ib[k]=d.pb_idx[k];ma[k]=d.pa_msk[k];mb[k]=d.pb_msk[k];
 #if CR_NP>8
@@ -157,10 +159,10 @@ inline size_t flat_decode_all_wide(uint8_t *const *plane,size_t slot0,const uint
     const V M=vset(M52),i0=_mm512_setr_epi64(0,1,2,3,4,5,8,9),i1=_mm512_setr_epi64(2,3,4,5,8,9,10,11),
             i2=_mm512_setr_epi64(4,5,8,9,10,11,12,13);
     const Pk52 pack=pk52_mk();
-    for(size_t v=0;v<main;v+=4){
+    for(size_t v=lo;v<main;v+=4){
         V pc[4][NPC];
         for(int j=0;j<4;++j){
-            const uint64_t *in=src+(v+j)*step;
+            const uint64_t *in=src+(v+j)*step-lead;
             const V L0=_mm512_loadu_si512(in),L1=_mm512_loadu_si512(in+8);
             const V L2=W>2?_mm512_loadu_si512(in+16):L0,L3=W>3?_mm512_loadu_si512(in+24):L0;
             for(int k=0;k<NPC;++k){
@@ -187,34 +189,45 @@ inline size_t flat_decode_all_wide(uint8_t *const *plane,size_t slot0,const uint
     if(stream)_mm_sfence();
     return main;
 }
-inline void flat_decode_all(uint8_t *const *plane,size_t slot0,const uint64_t *src,size_t limbs,const Dec &d,const Plan &g,bool stream){
-    const size_t nv=flat_input_vectors(limbs,g.T);
+// v4: lead zero limbs below src and total limbs in all (0: lead + limbs), as flat_decode (the middle product's long
+// operand, natural order: the prime's unpack reverses it).
+inline void flat_decode_all(uint8_t *const *plane,size_t slot0,const uint64_t *src,size_t limbs,const Dec &d,const Plan &g,bool stream,
+                            size_t lead=0,size_t total=0){
+    if(!total)total=lead+limbs;
+    const size_t nv=flat_input_vectors(total,g.T);
     const int w=d.TB8>8*192?4:d.TB8>8*128?3:2;
-    size_t first=0;
+    const size_t step=d.TB8/64,lo=d.t8?((lead+step-1)/step+3)&~size_t(3):0;
+    size_t first=lo,end=lo;
     switch(d.npc*8+w){
-    case 2*8+2:first=flat_decode_all_wide<2,2>(plane,slot0,src,limbs,d,nv,stream);break;
-    case 3*8+2:first=flat_decode_all_wide<3,2>(plane,slot0,src,limbs,d,nv,stream);break;
-    case 3*8+3:first=flat_decode_all_wide<3,3>(plane,slot0,src,limbs,d,nv,stream);break;
-    case 4*8+3:first=flat_decode_all_wide<4,3>(plane,slot0,src,limbs,d,nv,stream);break;
+    case 2*8+2:end=flat_decode_all_wide<2,2>(plane,slot0,src,limbs,d,nv,stream,lead,lo);break;
+    case 3*8+2:end=flat_decode_all_wide<3,2>(plane,slot0,src,limbs,d,nv,stream,lead,lo);break;
+    case 3*8+3:end=flat_decode_all_wide<3,3>(plane,slot0,src,limbs,d,nv,stream,lead,lo);break;
+    case 4*8+3:end=flat_decode_all_wide<4,3>(plane,slot0,src,limbs,d,nv,stream,lead,lo);break;
 #if CR_NP>8
-    case 5*8+4:first=flat_decode_all_wide<5,4>(plane,slot0,src,limbs,d,nv,stream);break;
+    case 5*8+4:end=flat_decode_all_wide<5,4>(plane,slot0,src,limbs,d,nv,stream,lead,lo);break;
 #endif
     default:break;
     }
+    if(end<=lo)first=end=0;   // no wide range: every vector below
     const size_t reads=g.T>192?32:g.T>128?24:16;const Pk52 pack=pk52_mk();
-    for(size_t v=first;v<nv;++v){const size_t offset=(v*g.T)/8;alignas(64) uint64_t padded[40];const uint64_t *in;
-        if(offset+reads<=limbs)in=src+offset;
-        else {memset(padded,0,sizeof padded);if(offset<limbs)memcpy(padded,src+offset,(limbs-offset)*8);in=padded;}
+    for(size_t v=0;v<nv;++v){if(v>=first && v<end)continue;
+        const size_t offset=(v*g.T)/8;alignas(64) uint64_t padded[40];const uint64_t *in;
+        if(offset>=lead && offset-lead+reads<=limbs)in=src+(offset-lead);
+        else {memset(padded,0,sizeof padded);
+            for(size_t k=0;k<reads;++k)if(offset+k>=lead && offset+k-lead<limbs)padded[k]=src[offset+k-lead];in=padded;}
         for(int q=0;q<NP;++q){
             const V c=shp(sh2(dec1q(d,in,q,int((v*g.T%8)/4)),_mm512_add_epi64(d.vP[q],d.vP[q])),d.vP[q]);
             _mm512_mask_storeu_epi8(plane[q]+(slot0+v)*48,pack.st48,_mm512_permutexvar_epi8(pack.s48,c));
         }
     }
 }
-// One prime's operand back from its packed decode: nv slots from slot0, zeros to zero_end.
-inline void flat_unpack(V *dst,const uint8_t *plane,size_t slot0,size_t nv,size_t zero_end){
+// One prime's operand back from its packed decode: nv slots from slot0, zeros to zero_end; reversed (the middle
+// product's long operand): vector v from slot slot0 + nv - 1 - v, its lanes reversed.
+inline void flat_unpack(V *dst,const uint8_t *plane,size_t slot0,size_t nv,size_t zero_end,bool reversed=false){
     const Pk52 pack=pk52_mk();
-    for(size_t v=0;v<nv;++v)dst[v]=ld52(plane+(slot0+v)*48,pack);
+    if(reversed){const V rt=_mm512_setr_epi64(7,6,5,4,3,2,1,0);
+        for(size_t v=0;v<nv;++v)dst[v]=_mm512_permutexvar_epi64(rt,ld52(plane+(slot0+nv-1-v)*48,pack));}
+    else for(size_t v=0;v<nv;++v)dst[v]=ld52(plane+(slot0+v)*48,pack);
     for(size_t v=nv;v<zero_end;++v)dst[v]=_mm512_setzero_si512();
 }
 inline void flat_forward(V *x,const Plan &g,size_t live,const Prime &p,const PrimeV &pv){
@@ -357,6 +370,7 @@ void flat_product_fn(void *arg,uint64_t lo,uint64_t hi,int w,frame *space){
         if constexpr(Kind==1){if(cached0){for(size_t v=g.lbw;v<g.M2;++v)y[v]=_mm512_setzero_si512();}}
         else {
             if(Kind==0 && c.decoded){const size_t nv=flat_input_vectors(c.bn[0],g.T);flat_unpack(y,c.output[q],c.bslot,nv,flat_zero_end(g,nv));}
+            else if(Kind==2 && c.decoded)flat_unpack(y,c.output[q],c.bslot,flat_input_vectors(c.total_b,g.T),g.M2,true);
             else flat_decode(y,c.b[0],c.bn[0],c.constants->b,g,q,Kind==2,c.lead_b,c.total_b);
             FLAT_STAMP(4);
             // v4: the zero-tail transpose (y is zero from lbv on: decode's zero fill past its Zv vectors)
