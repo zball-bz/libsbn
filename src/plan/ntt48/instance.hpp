@@ -157,10 +157,11 @@ size_t worker_bytes(const Plan &g, bool fused, const XposeCtx &x, unsigned codec
 }
 
 // The middle product's Flat recipe on `width` ranks parks A's spectrum packed (one transform buffer per rank) where
-// two buffers per rank come to 16 MB on 8 or more ranks (bh v4-1025i, bench/runs/2026-10-25_mulmid-y: packed on 8
-// ranks 0.78-0.94 from 16 MB, 1.03-1.05 at 0.5-4 MB; on 2 and 4 ranks 1.02-1.08 at 4-16 MB).
+// two buffers per rank come to 16 MB on 8 or more ranks, 32 MB on fewer (bh v4-1025i/j, bench/runs/2026-10-25_mulmid-y:
+// packed on 8 ranks 0.78-0.94 from 16 MB, 1.03-1.05 at 0.5-4 MB; on 2 and 4 ranks 1.02-1.08 at 4-16 MB, two buffers
+// 1.05-1.16 at 32 MB).
 inline bool flat_middle_packed(const Plan &g, unsigned width) {
-    return width >= 8 && 2 * size_t(width) * (g.M2 + 16) * 64 >= (size_t(16) << 20);
+    return width >= 2 && 2 * size_t(width) * (g.M2 + 16) * 64 >= (size_t(width >= 8 ? 16 : 32) << 20);
 }
 
 // team: a Flat team plan, which always parks A's spectrum packed in its plane (one transform buffer per rank).
