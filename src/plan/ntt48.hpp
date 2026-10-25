@@ -86,7 +86,9 @@ status ntt48_query_ring(size_t an, size_t bn, size_t min_ring, unsigned np, ntt4
 // `width` team ranks (whole primes per rank, then the emit chunks; 1: the caller alone). The transforms cover about
 // an + 8 trunks (the window of the short side over the long), truncated (TFT granularity, no ring steps). Unsupported
 // when the CRT bound of np primes fails for these operands or the Flat length does not hold them.
-status ntt48_query_middle(size_t an, size_t bn, unsigned np, ntt48_plan &, unsigned width = 1) noexcept;
+// bailey: the same on Bailey's layout (v3's TMP recipe, never fused; on a team row strips, tile chunks and the
+// transposed rows by items, then the emit chunks).
+status ntt48_query_middle(size_t an, size_t bn, unsigned np, ntt48_plan &, unsigned width = 1, bool bailey = false) noexcept;
 
 // The first total from which a call with `threads` (>= 2) takes the L tier where the PQ16 width tables still route
 // PQ16 (they were tuned before NTT48 ran on a team; measured per thread class, gen/ntt48_team_rule.hpp). UINT64_MAX:

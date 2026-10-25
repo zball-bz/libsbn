@@ -795,6 +795,9 @@ namespace {
 constexpr uint64_t mid_first_key = 256;
 constexpr uint64_t mid_u52_key_hi = 2 * 832 + 1;          // u52's Newton shapes: bn <= 832 (1024 digits)
 constexpr uint64_t mid_ntt_key_lo = 8192;
+// The Bailey middle recipe from these keys (on one rank Flat wins below its largest transforms; on a team Bailey's
+// split wins from about 2^18, probe 2026-10-25: W8 0.36-0.88 of the Flat team middle from n = 300000).
+constexpr uint64_t mid_bailey_key_lo = uint64_t(1) << 18, mid_bailey_key_lo_serial = uint64_t(1) << 21;
 constexpr size_t mid_bn_lo = 4, mid_bn_hi = 64;           // the S tier's crossover
 constexpr uint64_t mid_short_work = uint64_t(1) << 23;    // short-side probes up to this band (limb products)
 constexpr size_t mid_max_items = 16384;
@@ -846,7 +849,8 @@ status mid_measure(frame &stack, const tune_options &o, const buffers &io, mid_i
         case tune_kind::mid_small: return it.role & mid_u52 ? 0 : 1;
         case tune_kind::mid_pq16: return 2;
         case tune_kind::mid_ntt48:
-        case tune_kind::mid_ntt48m: return 3;
+        case tune_kind::mid_ntt48m:
+        case tune_kind::mid_ntt48mb: return 3;
         default: return 4;
         }
     };
@@ -983,15 +987,18 @@ status mid_build(frame &stack, const tune_options &o, const mid_item *items, siz
             if (rr[i].np == np && rr[i].width == width) keys[m] = rr[i].key, vals[m++] = run = std::max(run, ns_of[rr[i].id]);
         if (m) cs[nc++] = {{0, uint8_t(mulmid_tune_tier::ntt48_ring), 0, 0, 0, 0, np}, 2, 0, first, keys[m - 1], false, keys, vals, m};
     }
-    for (unsigned np = 4; np <= 10; ++np) {   // the NTT48 middle recipe of each prime count (at a width on its ranks)
-        mid_cand c{{0, uint8_t(mulmid_tune_tier::ntt48_middle), 0, 0, 0, 0, np}, 0, 0, first, 0, false, nullptr, nullptr, 0};
-        if (points(stack, items, n, [&](const mid_item &it) {
-                return it.kind == tune_kind::mid_ntt48m && it.np == np && it.width == width && it.an + 1 >= first;
-            }, c)) {
-            c.lo = c.keys[0];   // measured from its first key only (a curve holds its first value below it)
-            cs[nc++] = c;
+    for (unsigned np = 4; np <= 10; ++np)   // the NTT48 middle recipe of each prime count (at a width on its ranks)
+        for (const bool bailey : {false, true}) {
+            const tune_kind kind = bailey ? tune_kind::mid_ntt48mb : tune_kind::mid_ntt48m;
+            mid_cand c{{0, uint8_t(bailey ? mulmid_tune_tier::ntt48_middle_bailey : mulmid_tune_tier::ntt48_middle), 0, 0, 0, 0, np},
+                       0, 0, first, 0, false, nullptr, nullptr, 0};
+            if (points(stack, items, n, [&](const mid_item &it) {
+                    return it.kind == kind && it.np == np && it.width == width && it.an + 1 >= first;
+                }, c)) {
+                c.lo = c.keys[0];   // measured from its first key only (a curve holds its first value below it)
+                cs[nc++] = c;
+            }
         }
-    }
     for (size_t i = 0; i < n; ++i) {   // the PQ16 rings
         const mid_item &it = items[i];
         if (it.kind != tune_kind::mid_pq16 || !counts(it) || it.key_hi < first) continue;
@@ -1218,34 +1225,40 @@ status tune_mulmid(frame &stack, const tune_options &o, const tuning &base, cons
     // The NTT48 middle recipe (the transposed truncated transforms), serially and at each width: each prime count at the
     // rings' grid keys and at the last key before each doubling of its transform and the first after (its cost steps
     // there; the route interpolates between measured keys).
+    // The same on Bailey's layout from mid_bailey_key_lo (serially from mid_bailey_key_lo_serial), the steps at the
+    // doublings of its whole transform (columns times rows).
     for (unsigned wi = 0; wi <= nw; ++wi) {
         const unsigned w = wi ? widths[wi - 1] : 1;
-        for (unsigned np = 4; np <= 10; ++np) {
-            const mulmid_method m{mulmid_tier::ntt48_middle, {}, np};
-            auto row_log = [&](uint64_t k) {
-                ntt48_plan q;
-                return ntt48_query_middle(newton_an(k), newton_bn(k), np, q, w).ok() && q.width == w ? int(q.row_log) : -1;
-            };
-            uint64_t prev = 0;
-            int prev_log = -1;
-            for (unsigned j = 0;; ++j) {
-                const uint64_t k = uint64_t(std::llround(double(mid_ntt_key_lo) * std::exp2(j / 8.0)));
-                if (k > mid_ring_key_hi) break;
-                if (k == prev) continue;
-                const int lg = row_log(k);
-                if (lg >= 0 && prev_log >= 0 && lg != prev_log) {
-                    uint64_t lo = prev, hi = k;   // row_log(lo) == prev_log, row_log(hi) == lg
-                    while (hi - lo > 1) {
-                        const uint64_t mid = lo + (hi - lo) / 2;
-                        (row_log(mid) == prev_log ? lo : hi) = mid;
+        for (unsigned np = 4; np <= 10; ++np)
+            for (const bool bailey : {false, true}) {
+                const mulmid_method m{bailey ? mulmid_tier::ntt48_middle_bailey : mulmid_tier::ntt48_middle, {}, np};
+                const tune_kind kind = bailey ? tune_kind::mid_ntt48mb : tune_kind::mid_ntt48m;
+                const uint64_t lo_key = !bailey ? mid_ntt_key_lo : w > 1 ? mid_bailey_key_lo : mid_bailey_key_lo_serial;
+                auto row_log = [&](uint64_t k) {
+                    ntt48_plan q;
+                    return ntt48_query_middle(newton_an(k), newton_bn(k), np, q, w, bailey).ok() && q.width == w
+                               ? int(q.row_log) + int(q.column_log) : -1;
+                };
+                uint64_t prev = 0;
+                int prev_log = -1;
+                for (unsigned j = 0;; ++j) {
+                    const uint64_t k = uint64_t(std::llround(double(mid_ntt_key_lo) * std::exp2(j / 8.0)));
+                    if (k > mid_ring_key_hi) break;
+                    if (k == prev || k < lo_key) continue;
+                    const int lg = row_log(k);
+                    if (lg >= 0 && prev_log >= 0 && lg != prev_log) {
+                        uint64_t lo = prev, hi = k;   // row_log(lo) == prev_log, row_log(hi) == lg
+                        while (hi - lo > 1) {
+                            const uint64_t mid = lo + (hi - lo) / 2;
+                            (row_log(mid) == prev_log ? lo : hi) = mid;
+                        }
+                        if (lo != prev) add(kind, newton_an(lo), newton_bn(lo), 0, w, &m);
+                        if (hi != k) add(kind, newton_an(hi), newton_bn(hi), 0, w, &m);
                     }
-                    if (lo != prev) add(tune_kind::mid_ntt48m, newton_an(lo), newton_bn(lo), 0, w, &m);
-                    if (hi != k) add(tune_kind::mid_ntt48m, newton_an(hi), newton_bn(hi), 0, w, &m);
+                    if (lg >= 0) add(kind, newton_an(k), newton_bn(k), 0, w, &m);
+                    prev = k, prev_log = lg;
                 }
-                if (lg >= 0) add(tune_kind::mid_ntt48m, newton_an(k), newton_bn(k), 0, w, &m);
-                prev = k, prev_log = lg;
             }
-        }
     }
     const mulmid_method full{mulmid_tier::full, {}, 0};
     // The full product on the 1/16-octave grid to mid_key_hi, then on the rings' 1/8-octave grid to their top key.

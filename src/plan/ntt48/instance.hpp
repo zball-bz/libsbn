@@ -50,7 +50,7 @@ namespace {
 // (bench/runs/2026-10-24_w8band, 8 ranks): 18 chunks of 4096 at 101070 limbs left the last rank 37 % over the mean;
 // halving everywhere cost 1-3 % where 4096 was already even (each chunk re-gathers 3 seed vectors per prime).
 inline size_t emit_och(const Plan &g, const ntt48_plan &p) {
-    if (!p.flat || p.width < 2) return OCH;
+    if ((!p.flat && !p.middle) || p.width < 2) return OCH;
     size_t limit = 110, smallest = 1024;
 #ifdef SBN4_NTT48_TEAM_TRACE
     if (sbn4_ntt48_knob[12]) limit = size_t(sbn4_ntt48_knob[12]);
@@ -193,7 +193,12 @@ size_t table_bytes(const Plan &g, bool flat) {
 
 // The full geometry from the plan's pins (the same pure rules as the query).
 bool geometry(const ntt48_plan &p, Plan &g) {
-    if (p.middle) return p.flat && plan_flat(g, ARM_TMP, p.bn, p.lead + p.an + p.top, p.trunk_bits);
+    if (p.middle) {
+        if (p.flat) return plan_flat(g, ARM_TMP, p.bn, p.lead + p.an + p.top, p.trunk_bits);
+        if (!plan_make(g, ARM_TMP, p.bn, size_t(p.lead) + p.an + p.top, p.trunk_bits, 8, p.column_log + p.row_log, p.row_log, 8, 0, 0, 0, 1, 0))
+            return false;
+        return g.lgC == p.column_log && g.M2 == (size_t(1) << p.row_log);
+    }
     const size_t bn = p.square ? p.an : p.bn;
     if (p.flat && p.ring) return plan_flat(g, ARM_CYC, p.an, bn, p.trunk_bits, 0, 0, (size_t(1) << p.row_log) * p.trunk_bits / 8);
     if (p.flat) return plan_flat(g, ARM_LIN, p.an, bn, p.trunk_bits);
@@ -376,6 +381,54 @@ void team_rank(void *ptr, unsigned w, unsigned) {
     NTT48_STAMP(w, 5);
 }
 
+// ---- the Bailey middle product on a team (p.width > 1) ------------------------------------
+// v3's TMP is never fused, so its passes are independent per item: the short side's row strips and the long side's
+// transposed inverse rows, a barrier, the tile chunks (in place), a barrier, the transposed forward rows, a barrier,
+// the emit chunks; the caller joins the spills.
+struct MiddleTeamRun {
+    team_view view;
+    uint8_t *spans;
+    size_t span;
+    StreamRows rows;          // the short side's forward rows (strips of stream_row_grain rows)
+    size_t strips;
+    Ctx *c;                   // the long side's rows (c->reversed), then the tile and the transposed forward rows
+    size_t mid_items;         // rows_fn<8, 1> items of UR rows
+    void (*tile)(void *, uint64_t, uint64_t, int, scratch *);
+    uint64_t tile_items;      // PN * nblk
+    uint64_t irow_items;      // PN * nrows / IROW_G
+    EmitCtx *e;
+    uint64_t tasks;
+    TeamCounter next[4];
+};
+void middle_team_rank(void *ptr, unsigned w, unsigned) {
+    MiddleTeamRun &s = *static_cast<MiddleTeamRun *>(ptr);
+    frame f(s.spans + size_t(w) * s.span, s.span);
+    const uint64_t rows = s.strips + s.mid_items;
+    for (uint64_t i = claim(s.next[0], 1); i < rows; i = claim(s.next[0], 1)) {
+        frame_scope m(f);
+        if (i < s.strips) stream_rows(&s.rows, i * stream_row_grain, (i + 1) * stream_row_grain, int(w), &f);
+        else {
+            const uint64_t k = (i - s.strips) * UR;
+            rows_fn<8, 1>(s.c, k, std::min<uint64_t>(k + UR, s.c->pl->C / CR_ROWW), int(w), &f);
+        }
+    }
+    team_barrier(s.view, w);
+    for (uint64_t i = claim(s.next[1], 8); i < s.tile_items; i = claim(s.next[1], 8)) {
+        frame_scope m(f);
+        s.tile(s.c, i, std::min<uint64_t>(i + 8, s.tile_items), int(w), &f);
+    }
+    team_barrier(s.view, w);
+    for (uint64_t i = claim(s.next[2], 1); i < s.irow_items; i = claim(s.next[2], 1)) {
+        frame_scope m(f);
+        irow_fn<ARM_TMP>(s.c, i, i + 1, int(w), &f);
+    }
+    team_barrier(s.view, w);
+    for (uint64_t i = claim(s.next[3], 1); i < s.tasks; i = claim(s.next[3], 1)) {
+        frame_scope m(f);
+        emit_fn<8>(s.e, int(i), int(w), &f);
+    }
+}
+
 // ---- a Flat product on a team (p.width > 1) ----------------------------------------------
 // Whole primes per rank, claimed as they come (each rank's transform stays in its own L2: the split costs no exchange;
 // measured 2026-10-24 against Bailey on as many ranks: 0.60-0.86 up to ~150K limbs on 8 ranks, ~300K on 4, ~700K on 2,
@@ -419,10 +472,10 @@ void flat_team_rank(void *ptr, unsigned w, unsigned) {
 // forced: -1 the rule's default (Flat while each operand is at most 2^19 limbs), 0 Bailey,
 // 1 Flat (offline candidate measurement, contract 05); 64 + l: the Flat ring of 2^l slots (fold-back,
 // ntt48_query_fold): P mod (2^(64c) - 1), c = 2^l T / 8 limbs, an, bn <= c, full length.
-bool query_middle(size_t an, size_t bn, ntt48_plan &p, uint32_t *limit, unsigned width);
+bool query_middle(size_t an, size_t bn, ntt48_plan &p, uint32_t *limit, unsigned width, bool bailey);
 
 bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, int forced, unsigned width) {
-    if (forced == 32) return query_middle(an, bn, p, limit, width);
+    if (forced == 32 || forced == 33) return query_middle(an, bn, p, limit, width, forced == 33);
     std::memset(&p, 0, sizeof p);
     if (square) bn = an;
     p.an = an; p.bn = bn; p.np = uint8_t(PN); p.square = square;
@@ -499,10 +552,11 @@ bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, in
 // 8 floor((nat - 1) / 8) up to 8 Zv - dlt (plan_window), exact but for the carry of the diagonals below it, less than
 // 2^(T + 1 + log2 nat) (v3's certificate). lead zero limbs below the long side lift the window's bottom 64 (bn - 1)
 // that far above T t0 (c = -1 or 0, docs/proofs/mulmid-error.md), top zero limbs above it let the certified window
-// reach the window's top 64 (lead + an).
-bool query_middle(size_t an, size_t bn, ntt48_plan &p, uint32_t *limit, unsigned width) {
+// reach the window's top 64 (lead + an). bailey (forced 33): the same window on Bailey's layout (v3's TMP recipe:
+// plan_make ARM_TMP; never fused; on a team its own phases, middle_team_rank; a team's rows balanced as the product's).
+bool query_middle(size_t an, size_t bn, ntt48_plan &p, uint32_t *limit, unsigned width, bool bailey) {
     std::memset(&p, 0, sizeof p);
-    p.an = an; p.bn = bn; p.np = uint8_t(PN); p.middle = 1; p.flat = 1;
+    p.an = an; p.bn = bn; p.np = uint8_t(PN); p.middle = 1; p.flat = !bailey;
     const int T = plan_T_auto(bn, an);
     const size_t t = size_t(T), nat = (bn * 64 + t - 1) / t;
     if (!plan_T_ok(T, nat, (an * 64 + t - 1) / t)) { *limit = ntt48_limit_crt; return false; }
@@ -518,19 +572,31 @@ bool query_middle(size_t an, size_t bn, ntt48_plan &p, uint32_t *limit, unsigned
     if (lead > 255 || top > 255) { *limit = ntt48_limit_root_order; return false; }
     p.lead = uint8_t(lead); p.top = uint8_t(top);
     Plan g{};
-    if (!plan_flat(g, ARM_TMP, bn, lead + an + top, T)) { *limit = ntt48_limit_root_order; return false; }
+    if (!bailey) {
+        if (!plan_flat(g, ARM_TMP, bn, lead + an + top, T)) { *limit = ntt48_limit_root_order; return false; }
+    } else {
+        int row_log = 0;   // 0: the geometry rule's rows; a team: the balanced split, log C = floor(log M / 2)
+        if (width > 1) {
+            const size_t nyt = ((lead + an + top) * 64 + t - 1) / t, need_t = 8 * ((nyt + 7) / 8) + dlt;
+            int log_m = 0;
+            while ((size_t(8) << log_m) < need_t) ++log_m;
+            row_log = log_m - log_m / 2;
+        }
+        if (!plan_make(g, ARM_TMP, bn, lead + an + top, T, 8, 0, row_log, 8, 0, 0, 0, 0, 0)) { *limit = ntt48_limit_root_order; return false; }
+    }
     p.trunk_bits = uint16_t(g.T);
-    p.column_log = 0;
+    p.column_log = uint8_t(g.lgC);
     p.row_log = uint8_t(clog2(g.M2));
-    if (unsigned(clog2(g.M2)) + 1 > ROOT_LOG) { *limit = ntt48_limit_root_order; return false; }
-    p.codec_mode = 1;
+    if (unsigned(g.lgC) + unsigned(clog2(g.M2)) + 1 > ROOT_LOG) { *limit = ntt48_limit_root_order; return false; }
+    p.codec_mode = bailey && g.T > 88 && g.M2 <= 2048 ? 3 : 1;
     p.crt_mode = PN == 4 ? 1 : 2;
-    p.width = width > 1 ? uint8_t(std::min(width, plan::ntt48_max_width)) : 1;
+    if (bailey) p.streamed = g.C % stream_row_grain == 0;   // the short side's rows in strips (else a transpose region)
+    p.width = width > 1 && (!bailey || p.streamed) ? uint8_t(std::min(width, plan::ntt48_max_width)) : 1;
     const layout l = work_layout(p, g);
     p.work_bytes = l.total;
     p.work_alignment = l.alignment;
-    p.table_bytes = table_bytes(g, true);
-    p.stack_bytes = 160 * 1024;   // the Flat products' (query above), the recipe's buffers being in the work spans
+    p.table_bytes = table_bytes(g, !bailey);
+    p.stack_bytes = 160 * 1024;   // the Flat products' (query above; Bailey's emit too, its chunk's digit streams on the stack)
     if (!p.work_bytes || !p.table_bytes) { *limit = ntt48_limit_root_order; return false; }
     return true;
 }
@@ -757,6 +823,98 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         return;
     }
 
+    if (p.middle) {
+        // The transposed recipe on Bailey's layout (v3 SBN3_PRODUCT_TMP): the short side's forward rows (the
+        // product's), the long side's transposed inverse rows (rows_fn<8, 1>: reversed, with its lead zero limbs), the
+        // tile's transposed columns and products (block_fn4<8, 1>, in place), the transposed forward rows (irow_fn
+        // <ARM_TMP>), the reversed emit of the trunk window (straight into r as the Flat middle product's).
+        for (unsigned k = 0; k < PN; ++k) { a_planes[k] = pool + k * l.plane_pitch; b_planes[k] = pool + (PN + k) * l.plane_pitch; }
+        CcxGate gates[4]{};
+        Ctx c{};
+        c.codec_mode = p.codec_mode; c.pl = &g; c.PS = t.primes; c.gates = gates; c.smalltw = 1;
+        c.hbs = g.bstride; c.obs = g.bstride_o; c.rpf = 4; c.ipf = 2; c.tpf = 2;
+        c.nts = g.plane_bytes >= (size_t(1) << 20); c.prm = 0; c.rms = padded_row_stride(g.lbw * SLOT, 1);
+        for (unsigned term = 0; term < 2; ++term) { c.leaf_k[term] = t.k[term]; c.leaf_rec[term] = t.kr[term]; }
+        const unsigned width = std::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1);
+        if (width > 1) {   // the product's team rows' store policy (NT across CCDs, cached up to 2 MiB / 1 MiB planes)
+            const size_t threshold = width > 8 ? 0 : width > 4 ? size_t(2) << 20 : size_t(1) << 20;
+            c.nts = g.plane_bytes >= threshold;
+        }
+        // the short side b: forward rows with the plane scale, as the product's
+        Ctx ca = c;
+        for (unsigned k = 0; k < PN; ++k) ca.fp[k] = a_planes[k];
+        ca.dsc = t.scale_a; ca.reversed = 0; ca.Zv = g.Zv;
+        XposeCtx xs = transpose_shape(g, p.bn);
+        xs.a = b;
+        // the long side a: transposed inverse rows, reversed
+        for (unsigned k = 0; k < PN; ++k) c.fp[k] = b_planes[k];
+        c.dsc = nullptr; c.reversed = 1; c.Zv = g.Zv; c.a = a; c.an = p.an; c.lead = p.lead; c.xp = nullptr;
+        auto *window = reinterpret_cast<uint64_t *>(base + l.window_at);
+        const size_t len = p.an - p.bn + 1, s0 = 64 * (p.bn - 1 + p.lead) - size_t(g.T) * g.t0, w0 = s0 / 64;
+        const bool direct = s0 % 64 == 0;
+        Plan eg = g;
+        EmitCtx e{};
+        e.pl = &g; e.PS = t.primes; e.G = &t.garner; e.rp = window; e.tail = tail; e.spill = spill;
+        if (direct) {
+            eg.outcap = w0 + len;
+            e.pl = &eg; e.rp = r; e.head = w0; e.headbuf = window; e.tail = window + w0 + 8;
+            std::memset(window, 0, (g.nl - len + 24) * 8);
+        }
+        e.och = emit_och(g, p);
+        e.nch = int((g.ntp + e.och - 1) / e.och); e.EK = &t.emit.EK; e.RG = &t.emit.RG; e.reversed = 1; e.vlim = g.Zw;
+        for (unsigned k = 0; k < PN; ++k) e.plane[k] = b_planes[k];
+        EmitMap map;
+        e.map = &map;
+        const int tasks = emit_tasks(map, g, e.nch, 1);
+        auto tile = t.scaled ? block_fn4<8, 1, 0, 0, true> : block_fn4<8, 1, 0, 0, false>;
+        if (width > 1) {
+            MiddleTeamRun s{};
+            s.view = team_part(team, 0, width);
+            s.spans = base + l.worker_at;
+            s.span = l.per_worker;
+            s.rows = StreamRows{ca, xs};
+            s.strips = g.C / stream_row_grain;
+            for (unsigned k = 0; k < PN; ++k) { c.hp[k] = a_planes[k]; c.op[k] = nullptr; }
+            s.c = &c;
+            s.mid_items = (g.C / CR_ROWW + UR - 1) / UR;
+            s.tile = tile;
+            s.tile_items = uint64_t(PN) * g.nblk;
+            s.irow_items = uint64_t(PN) * (g.nrows / IROW_G);
+            s.e = &e;
+            s.tasks = uint64_t(tasks);
+            team_run(s.view, middle_team_rank, &s);
+        } else {
+            if (p.streamed) {
+                StreamRows call{ca, xs};
+                run(0, xs.C, stream_row_grain, false, stream_rows, &call, worker);
+            } else {
+                xs.xp = base + l.transpose_at;
+                run(0, xs.C / xs.tr, 1, false, xpose_fn, &xs, worker);
+                ca.a = b; ca.an = xs.an; ca.natv = xs.natv; ca.xp = xs.xp; ca.xrs = xs.xrs; ca.xs = xs.xs; ca.xp_row0 = 0;
+                run(0, xs.C, UR, false, rows_fn<8, 0>, &ca, worker);
+            }
+            run(0, g.C / CR_ROWW, UR, false, rows_fn<8, 1>, &c, worker);
+            for (unsigned k = 0; k < PN; ++k) { c.hp[k] = a_planes[k]; c.op[k] = nullptr; }
+            run(0, PN * g.nblk, 8, true, tile, &c, worker);
+            run(0, PN * (g.nrows / IROW_G), 1, false, irow_fn<ARM_TMP>, &c, worker);
+            auto emit = [](void *ctx, uint64_t lo, uint64_t hi, int w, frame *f) {
+                for (uint64_t i = lo; i < hi; ++i) { frame_scope m(*f); emit_fn<8>(ctx, int(i), w, f); }
+            };
+            run(0, uint64_t(tasks), 1, true, emit, &e, worker);
+        }
+        emit_join(e);
+        if (direct) return;
+        const __m512i sh = _mm512_set1_epi64(int64_t(s0 % 64));
+        size_t j = 0;
+        for (; j + 8 <= len; j += 8)
+            _mm512_storeu_si512(r + j, _mm512_shrdv_epi64(_mm512_loadu_si512(window + w0 + j),
+                                                          _mm512_loadu_si512(window + w0 + j + 1), sh));
+        if (j < len)
+            _mm512_mask_storeu_epi64(r + j, __mmask8((1u << (len - j)) - 1),
+                                     _mm512_shrdv_epi64(_mm512_loadu_si512(window + w0 + j),
+                                                        _mm512_loadu_si512(window + w0 + j + 1), sh));
+        return;
+    }
     for (unsigned k = 0; k < PN; ++k) {
         a_planes[k] = pool + k * l.plane_pitch;
         b_planes[k] = p.square ? a_planes[k] : pool + (PN + k) * l.plane_pitch;

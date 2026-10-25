@@ -97,7 +97,8 @@ struct Ctx {
     const uint8_t *xp; size_t xrs, xs; size_t xp_row0 = 0;    /* transposed operand (E1, NOTES §20): row r's pieces contiguous, xs-byte slots; NULL = gather */
     uint8_t *op[NP]; size_t obs;          /* product planes at SLOTO (fused path, §21 hybrid); NULL = in place at SLOT */
     int prm; unsigned writeback_a=0; size_t rms;
-    int tile_nts=1;                       /* the tile's row-major product flush (DRFlush): NT stores (cached: probes) */                  /* CR_PRM (NOTES §26): the product planes are ROW-MAJOR (row vr at vr·rms, slot cv at
+    int tile_nts=1;                       /* the tile's row-major product flush (DRFlush): NT stores (cached: probes) */
+    size_t lead=0;                        /* v4, rows of the middle product's long side (reversed): c.a * B^lead */                  /* CR_PRM (NOTES §26): the product planes are ROW-MAJOR (row vr at vr·rms, slot cv at
                                            * cv·SLOTO): the tile scatters its block image row by row through a line assembler
                                            * (write side), the fused pass reads each row as one sequential stream (no gather) */
 };
@@ -181,15 +182,16 @@ inline void rows_pieces_wide(V *pieces,const uint8_t *src,size_t xs,size_t ncv,c
         }
     }
 }
+// reversed (v4, the middle product's long side): the lanes of every vector reversed.
 template<int NPC>
-inline void rows_prime_wide(V *row,const V *pieces,size_t ncv,const Dec &d,int q){
+inline void rows_prime_wide(V *row,const V *pieces,size_t ncv,const Dec &d,int q,bool reversed){
     V cw[NPC];for(int k=0;k<NPC;++k)cw[k]=d.vCw[k][q];
-    const V J=d.vJ[q],P=d.vP[q],M=vset(M52);const bool lazy=d.lazy;
+    const V J=d.vJ[q],P=d.vP[q],M=vset(M52),RT=_mm512_setr_epi64(7,6,5,4,3,2,1,0);const bool lazy=d.lazy;
     for(size_t v=0;v<ncv;++v){
         V lo=_mm512_setzero_si512(),hi=lo;
         for(int k=0;k<NPC;++k){lo=_mm512_madd52lo_epu64(lo,pieces[v*NPC+k],cw[k]);hi=_mm512_madd52hi_epu64(hi,pieces[v*NPC+k],cw[k]);}
-        const V r=redc(lo,hi,J,P,M);
-        row[v]=lazy?r:shp(r,P);
+        const V r=redc(lo,hi,J,P,M),x=lazy?r:shp(r,P);
+        row[v]=reversed?_mm512_permutexvar_epi64(RT,x):x;
     }
 }
 inline int rows_wide_case(const Dec &d){return d.npc*8+(d.TB8>8*192?4:d.TB8>8*128?3:2);}
@@ -205,13 +207,13 @@ inline bool rows_pieces(V *pieces,const uint8_t *src,size_t xs,size_t ncv,const 
     default:return false;
     }
 }
-inline bool rows_prime(V *row,const V *pieces,size_t ncv,const Dec &d,int q){
+inline bool rows_prime(V *row,const V *pieces,size_t ncv,const Dec &d,int q,bool reversed=false){
     switch(d.npc){
-    case 2:rows_prime_wide<2>(row,pieces,ncv,d,q);return true;
-    case 3:rows_prime_wide<3>(row,pieces,ncv,d,q);return true;
-    case 4:rows_prime_wide<4>(row,pieces,ncv,d,q);return true;
+    case 2:rows_prime_wide<2>(row,pieces,ncv,d,q,reversed);return true;
+    case 3:rows_prime_wide<3>(row,pieces,ncv,d,q,reversed);return true;
+    case 4:rows_prime_wide<4>(row,pieces,ncv,d,q,reversed);return true;
 #if CR_NP>8
-    case 5:rows_prime_wide<5>(row,pieces,ncv,d,q);return true;
+    case 5:rows_prime_wide<5>(row,pieces,ncv,d,q,reversed);return true;
 #endif
     default:return false;
     }
@@ -236,6 +238,8 @@ void rows_fn(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
     const size_t pieces_words=((size_t(pl.T)+47)/48)*8;
     const size_t ib_words=c.codec_mode==3 && pl.T>88 && pieces_words>GBc?pieces_words:GBc;
     uint64_t *ib = SALLOC(ws, uint64_t, M2 * ib_words + 16);
+    /* v4: the reversed rows' gather at a stride the wide decode's pieces fit (written over it, rev_wide below) */
+    const size_t GBs = c.reversed && c.codec_mode == 3 && pl.T > 88 ? ib_words : GBc;
     /* One independently decoded prime at a time; live row buffer only. */
     V *row = SALLOC(ws, V, RW * Lg * M2);        /* element cv of sub-row s: row[(s·M2 + cv)·RW + w] */
     LineAsm la[NP];
@@ -261,8 +265,8 @@ void rows_fn(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
             {   /* prefetch the piece CR_RPF (default 4) slots ahead */
                 const size_t gp = (cv + (size_t)c.rpf) * C + r0;
                 if(gp * Lg < live){
-                    const size_t u = c.reversed ? c.Zv - 1 - gp * Lg : gp * Lg;
-                    const uint64_t *pa = c.a + ((TB8 * u) >> 6);
+                    const size_t u = c.reversed ? c.Zv - 1 - gp * Lg : gp * Lg, lu = (TB8 * u) >> 6;
+                    const uint64_t *pa = c.a + (lu >= c.lead ? lu - c.lead : 0);
 
                     _mm_prefetch((const char *)pa, _MM_HINT_T0);
                     _mm_prefetch((const char *)(pa + 8), _MM_HINT_T0);
@@ -270,7 +274,7 @@ void rows_fn(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
                     
                 }
             }
-            uint64_t *dst = ib + cv * GBc;
+            uint64_t *dst = ib + cv * GBs;
             if(!c.reversed){
                 const size_t l0 = (TB8 * g0 * Lg) >> 6;
                 const size_t avail = l0 < an ? an - l0 : 0, n = avail < GBc ? avail : GBc;
@@ -280,17 +284,26 @@ void rows_fn(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
                 for(size_t j = 0; j < RW * Lg; ++j){
                     const size_t u = g0 * Lg + j;
                     if(u >= c.Zv){ memset(dst + j * BLc, 0, BLc * 8); continue; }
-                    const size_t l0 = (TB8 * (c.Zv - 1 - u)) >> 6;
-                    const size_t avail = l0 < an ? an - l0 : 0, n = avail < BLc ? avail : BLc;
-                    if(n) memcpy(dst + j * BLc, c.a + l0, n * 8);
-                    if(n < BLc) memset(dst + j * BLc + n, 0, (BLc - n) * 8);
+                    /* limbs [l0, l0 + BLc) of c.a * B^lead (v4: the lead zero limbs of the middle product's long side) */
+                    const size_t l0 = (TB8 * (c.Zv - 1 - u)) >> 6, end = c.lead + an;
+                    const size_t z = l0 < c.lead ? c.lead - l0 : 0, s0 = l0 + z < end ? l0 + z : end;
+                    const size_t n = z >= BLc ? 0 : (end - s0 < BLc - z ? end - s0 : BLc - z);
+                    if(z) memset(dst + j * BLc, 0, (z < BLc ? z : BLc) * 8);
+                    if(n) memcpy(dst + j * BLc + z, c.a + (s0 - c.lead), n * 8);
+                    if(z + n < BLc) memset(dst + j * BLc + z + n, 0, (BLc - z - n) * 8);
                 }
             }
         }
         const size_t ncv = cv;
-        const bool prepared=c.codec_mode==3 && xp_on && d.t8;
+        /* v4 (the middle product's long side): the gathered vectors (GBc limbs each from their first limb, GBs apart)
+         * through the prepared wide decode as well, the pieces written over the gather (each vector's pieces end
+         * before the next vector's limbs: NPC 64 <= 8 GBs) */
+        const bool rev_wide = MID && c.reversed && Lg == 1 && RW == 1 && c.codec_mode == 3 && d.t8;
+        const bool prepared=c.codec_mode==3 && (xp_on || rev_wide) && d.t8;
         V *pieces=reinterpret_cast<V *>(ib);
-        const bool wide=prepared && rows_pieces(pieces,c.xp+(r0-c.xp_row0)*c.xrs,c.xs,ncv,d);
+        const bool wide=prepared && rows_pieces(pieces,rev_wide?reinterpret_cast<const uint8_t *>(ib):c.xp+(r0-c.xp_row0)*c.xrs,
+                                                rev_wide?GBs*8:c.xs,ncv,d);
+        SBN4_INVARIANT(!rev_wide || wide, "the reversed rows' wide decode");
         if(prepared && !wide)for(size_t v=0;v<ncv;++v){
             const auto *src=reinterpret_cast<const uint64_t *>(c.xp+(r0-c.xp_row0)*c.xrs+v*c.xs);
             const V L0=_mm512_loadu_si512(src),L1=_mm512_loadu_si512(src+8),L2=d.ld3?_mm512_loadu_si512(src+16):L0;
@@ -306,10 +319,10 @@ void rows_fn(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
         for(int q = 0; q < NP; ++q){
             const Prime &P = PS.P[q]; const PrimeV &pv = PS.V[q];
             RP_T(t2);
-            const bool wide_prime=Lg==1 && RW==1 && wide && rows_prime(row,pieces,ncv,d,q);   /* v < ncv is never dead */
+            const bool wide_prime=Lg==1 && RW==1 && wide && rows_prime(row,pieces,ncv,d,q,rev_wide);   /* v < ncv is never dead */
             for(size_t v = 0; v < (wide_prime ? 0 : ncv); ++v){
                 const size_t g0 = v * C + r0;
-                const uint64_t *pb = ib + v * GBc;
+                const uint64_t *pb = ib + v * GBs;
                 for(size_t rw = 0; rw < RW; ++rw){
                     const size_t g = g0 + rw;                              /* this row's group */
                     const int dead = g * Lg >= live;                       /* (the pair's second row past the operand) */
@@ -351,7 +364,7 @@ void rows_fn(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
                     else tft<0,RW>(rw, M2, 0, lbv, P, pv);
                 }else{
                     if(pl.mrow_unnorm) full<false,true,RW>((uint64_t *)rw, M2, 0, P, pv);
-                    else itft<1, FAST_INV, RW>(rw, M2, 0, lbv, P, pv);
+                    else itft<1, FAST_INV, RW, true>(rw, M2, 0, lbv, P, pv);   /* v4: the row is zero from ncv on (ZT) */
                 }
                 for(size_t b = lbv * RW; b < lbw * RW; ++b) rw[b] = _mm512_setzero_si512();
             }
@@ -729,7 +742,7 @@ void irow_fn(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
             /* interior full nodes: radix-8 DFS + scale once rb spills L2 (M2 >= 4096: 289 vs 306 ms at 2^28), else the recursive normalized form */
             if constexpr(ARM == ARM_LIN){ if(pl.full) full<true,true,W>((uint64_t *)rb, M2, 0, P, pv, pp); else if(M2 >= 4096) itft<0, 1, W>(rb, M2, 0, lbv, P, pv, pp); else itft<0, FAST_INV, W>(rb, M2, 0, lbv, P, pv, pp); }
             else if constexpr(ARM == ARM_CYC) full<true,true,W>((uint64_t *)rb, M2, 0, P, pv, pp);
-            else tft<1,W>(rb, M2, 0, lbv, P, pv, pp);
+            else tft<1,W>(rb, M2, 0, lbv, P, pv, pp, (pl.Zw + pl.C - 1) / pl.C);   /* v4: the slots the reversed emit reads */
             for(size_t blk = 0; blk < nblk; ++blk){
                 uint8_t *u = c.fp[q] + blk * pl.bstride + r0 * (TB * SLOT);
                 alignas(64) uint8_t buf[BB + 64];

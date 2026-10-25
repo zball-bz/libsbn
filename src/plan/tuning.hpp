@@ -121,7 +121,8 @@ using mullo_table = key_table<uint32_t, mullo_entry>;
 // u52 or the basecase), a PQ16 shape's minus ring (for totals an + bn up to hi; above it the full product), the NTT48
 // Flat ring of np primes, or the full product. A shorter side min(len, bn) up to a bound over the longer side goes to
 // the S tier.
-enum class mulmid_tune_tier : uint8_t { small = 0, pq16_ring = 1, ntt48_ring = 2, full = 3, ntt48_middle = 4 };
+enum class mulmid_tune_tier : uint8_t { small = 0, pq16_ring = 1, ntt48_ring = 2, full = 3, ntt48_middle = 4,
+                                        ntt48_middle_bailey = 5 };
 struct mulmid_entry {
     uint32_t nfull;
     uint8_t tier, radix, recipe, bits;   // bits | 0x80 when the digits are balanced

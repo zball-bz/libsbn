@@ -280,7 +280,8 @@ inline int plan_make(Plan &pl, Arm arm, size_t an, size_t yn, int T, int L, int 
         if(!Lc) Lc = L2;
         if(!lg) lg = lg2;
     }
-    const auto geometry = geometry::choose_rows(arm == ARM_LIN, arm == ARM_CYC,
+    /* v4 2026-10-25: the middle product (TMP) takes the linear product's measured rows (2^9 slots, d10f408b) */
+    const auto geometry = geometry::choose_rows(arm == ARM_LIN || arm == ARM_TMP, arm == ARM_CYC,
         Lc, lg, m2t, need, exact_geometry, force_full);
     lg = geometry.log_m; m2t = geometry.row_log; force_full = geometry.force_full;
     const int nocap = geometry.uncapped;

@@ -118,9 +118,9 @@ bool product(size_t an, size_t bn, bool square, unsigned pattern, size_t *stack 
 
 // The middle recipe's execute stack on a guarded stack (its windows: mulmid_gate), in tables and work of exactly its
 // quote.
-size_t middle_stack(size_t n, unsigned np) {
+size_t middle_stack(size_t n, unsigned np, bool bailey = false) {
     sbn4::plan::ntt48_plan p;
-    CHECK(sbn4::plan::ntt48_query_middle(2 * n - 1, n, np, p).ok() && p.middle);
+    CHECK(sbn4::plan::ntt48_query_middle(2 * n - 1, n, np, p, 1, bailey).ok() && p.middle && p.flat == !bailey);
     std::vector<limb> a(2 * n - 1), b(n), r(n + 8);
     fill(a.data(), a.size(), 0);
     fill(b.data(), n, 1);
@@ -299,7 +299,8 @@ int main() {
         }
     if (!gate::asan)
         for (size_t n : {16384, 65536, 300000})
-            std::printf("ntt48_gate: middle execute stack at %zu limbs %zu B (np 6)\n", n, middle_stack(n, 6));
+            std::printf("ntt48_gate: middle execute stack at %zu limbs %zu B (np 6), Bailey %zu B\n", n, middle_stack(n, 6),
+                        middle_stack(n, 6, true));
     std::printf("ntt48_gate: %zu products in %.2f s\n", ran, gate::seconds() - t0);
     return gate::finish("ntt48_gate");
 }

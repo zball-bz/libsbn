@@ -47,6 +47,7 @@ void report(void *, const sbn4::plan::tune_sample &x) {
             std::strncat(ver, "-ring", sizeof ver - std::strlen(ver) - 1);
         } else if (x.kind == tune_kind::mid_ntt48) std::snprintf(ver, sizeof ver, "ntt48-np%u-ring", unsigned(x.np));
         else if (x.kind == tune_kind::mid_ntt48m) std::snprintf(ver, sizeof ver, "ntt48-np%u-middle", unsigned(x.np));
+        else if (x.kind == tune_kind::mid_ntt48mb) std::snprintf(ver, sizeof ver, "ntt48-np%u-middle-bailey", unsigned(x.np));
         else std::snprintf(ver, sizeof ver, "full");
         std::printf("{\"t\":\"m\",\"s\":\"%s.%s\",\"mode\":\"hot\",\"a\":{\"op\":\"%s\",\"lib\":\"libsbn/diag\",\"ver\":\"%s\"},"
                     "\"x\":[%llu,%llu],\"ns\":%.4f,\"clk\":\"wall\",\"reps\":[",
@@ -155,6 +156,7 @@ void show_mulmid(const char *name, const sbn4::plan::mulmid_route &r) {
         }
         case mulmid_tune_tier::ntt48_ring: std::snprintf(what, sizeof what, "NTT48 ring np %u", e.np); break;
         case mulmid_tune_tier::ntt48_middle: std::snprintf(what, sizeof what, "NTT48 middle np %u", e.np); break;
+        case mulmid_tune_tier::ntt48_middle_bailey: std::snprintf(what, sizeof what, "NTT48 middle Bailey np %u", e.np); break;
         case mulmid_tune_tier::full: std::snprintf(what, sizeof what, "full"); break;
         default: std::snprintf(what, sizeof what, "small"); break;
         }

@@ -12,7 +12,8 @@
 
 namespace sbn4::plan {
 
-enum class mulmid_tier : uint8_t { basecase = 0, u52 = 1, pq16_ring = 2, ntt48_ring = 3, full = 4, ntt48_middle = 5 };
+enum class mulmid_tier : uint8_t { basecase = 0, u52 = 1, pq16_ring = 2, ntt48_ring = 3, full = 4, ntt48_middle = 5,
+                                   ntt48_middle_bailey = 6 };
 
 // The S tier's bound without a tuning table (a blob without mulmid routes): the basecase band up to this short side,
 // u52 above where it runs.
@@ -67,7 +68,7 @@ status mulmid_query_method(size_t an, size_t bn, const mulmid_method &, const mu
 bool mulmid_pq16_runs(core::pq16_shape, size_t an, size_t bn) noexcept;
 
 // What a plan runs (contract 05's explanation; bh's per-point facts). full: product names the product's algorithm.
-enum class mulmid_algorithm : uint8_t { basecase, u52, pq16_ring, ntt48_ring, full, ntt48_middle };
+enum class mulmid_algorithm : uint8_t { basecase, u52, pq16_ring, ntt48_ring, full, ntt48_middle, ntt48_middle_bailey };
 struct mulmid_info {
     mulmid_algorithm algorithm;
     int8_t c_min, c_max;   // the window error

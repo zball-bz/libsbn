@@ -113,7 +113,7 @@ void stack_and_allocation() {
 sbn4::region reg;
 uint8_t *guard = nullptr;   // a frame of exactly the quote ends at guard + guard_room, a PROT_NONE page
 constexpr size_t guard_room = size_t(1) << 29;
-unsigned planned[6];   // per tier
+unsigned planned[7];   // per tier
 
 // The exact window of a*b (an >= bn): the oracle's product to 2000 x 2000 limbs, sbn4::mul's above (mul_gate).
 void truth(limb *t, const limb *a, size_t an, const limb *b, size_t bn) {
@@ -235,6 +235,17 @@ void plan_layer() {
         middles += planned_run(5000, 40, &m, np + 3);
     }
     CHECK(middles >= 40);
+    // The same on Bailey's layout (rows reversed with their lead limbs, the tile's transposed columns, the transposed
+    // forward rows), every prime count: Newton shapes on both sides of the wide decode's 2048-row bound and of a column
+    // doubling, unbalanced, a thin window.
+    unsigned baileys = 0;
+    for (unsigned np = 4; np <= 10; ++np) {
+        const mulmid_method m{mulmid_tier::ntt48_middle_bailey, {}, np};
+        for (const size_t n : {4097ul, 30000ul, 70001ul}) baileys += planned_run(2 * n - 1, n, &m, np + unsigned(n) + 7);
+        baileys += planned_run(2 * 30000 - 1, 30000 / 7 + 1, &m, np + 5);
+        baileys += planned_run(30000 + 40, 30000, &m, np + 6);
+    }
+    CHECK(baileys >= 30);
     // The route and the API.
     for (const auto &s : shapes) {
         planned_run(s[0], s[1], nullptr, unsigned(s[0]));
@@ -271,7 +282,8 @@ void plan_layer() {
                 CHECK_MSG(mulmid_pq16_runs(plan_shape(p.product), an, bn), "coverage ring %zu x %zu", an, bn);
                 break;
             case mulmid_tier::ntt48_ring: CHECK(ntt48_ring_limbs(p.product.ntt) >= an + 1); break;
-            case mulmid_tier::ntt48_middle: CHECK(p.product.ntt.middle && p.product.ntt.an == an && p.product.ntt.bn == bn); break;
+            case mulmid_tier::ntt48_middle:
+            case mulmid_tier::ntt48_middle_bailey: CHECK(p.product.ntt.middle && p.product.ntt.an == an && p.product.ntt.bn == bn); break;
             default: break;
             }
         }
@@ -324,7 +336,7 @@ int main() {
                 seen[0][2], seen[1][0], seen[1][1], seen[1][2]);
     const double t3 = gate::seconds();
     plan_layer();
-    std::printf("mulmid_gate: plans basecase %u, u52 %u, PQ16 ring %u, NTT48 ring %u, full %u, NTT48 middle %u; %.2f s\n",
-                planned[0], planned[1], planned[2], planned[3], planned[4], planned[5], gate::seconds() - t3);
+    std::printf("mulmid_gate: plans basecase %u, u52 %u, PQ16 ring %u, NTT48 ring %u, full %u, NTT48 middle %u, Bailey %u; %.2f s\n",
+                planned[0], planned[1], planned[2], planned[3], planned[4], planned[5], planned[6], gate::seconds() - t3);
     return gate::finish("mulmid_gate");
 }

@@ -191,6 +191,7 @@ bool check_mulmid(const mulmid_route &r) {
         }
         case mulmid_tune_tier::ntt48_ring:
         case mulmid_tune_tier::ntt48_middle:
+        case mulmid_tune_tier::ntt48_middle_bailey:
             if (e.np < 4 || e.np > 10) return false;
             break;
         default:

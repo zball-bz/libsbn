@@ -568,7 +568,7 @@ inline constexpr uint32_t tuning_mulmid_key_key[] = {
     4194304u, 4573921u, 4980713u, 5439339u, 5767141u, 6468501u, 7053950u, 7339997u,
     8388589u, UINT32_MAX, UINT32_MAX, UINT32_MAX,
 };
-// {nfull, tier (0 small, 1 pq16_ring, 2 ntt48_ring, 3 full, 4 ntt48_middle), radix, recipe, bits | 0x80 balanced, hi, np}
+// {nfull, tier (0 small, 1 pq16_ring, 2 ntt48_ring, 3 full, 4 ntt48_middle, 5 ntt48_middle_bailey), radix, recipe, bits | 0x80 balanced, hi, np}
 inline constexpr plan::mulmid_entry tuning_mulmid_key_data[] = {
     {0, 0, 0, 0, 0, 0u, 0}, {768, 1, 3, 1, 19, 684u, 0}, {0, 0, 0, 0, 0, 0u, 0},
     {1024, 1, 1, 0, 16, 768u, 0}, {1024, 1, 1, 1, 18, 864u, 0}, {1024, 1, 1, 1, 19, 912u, 0},
@@ -640,7 +640,7 @@ inline constexpr uint32_t tuning_mulmid_w2_key_key[] = {
     3669981u, 4194285u, 4194304u, 5767141u, 5931642u, 6468501u, 6815728u, 7053950u,
     7339997u, 8388589u, 8388608u, UINT32_MAX, UINT32_MAX, UINT32_MAX,
 };
-// {nfull, tier (0 small, 1 pq16_ring, 2 ntt48_ring, 3 full, 4 ntt48_middle), radix, recipe, bits | 0x80 balanced, hi, np}
+// {nfull, tier (0 small, 1 pq16_ring, 2 ntt48_ring, 3 full, 4 ntt48_middle, 5 ntt48_middle_bailey), radix, recipe, bits | 0x80 balanced, hi, np}
 inline constexpr plan::mulmid_entry tuning_mulmid_w2_key_data[] = {
     {3072, 1, 3, 1, 16, 2304u, 0}, {4096, 1, 1, 1, 144, 3072u, 0}, {4096, 1, 1, 1, 18, 3456u, 0},
     {5120, 1, 5, 0, 16, 3840u, 0}, {5120, 1, 5, 1, 17, 4080u, 0}, {8192, 1, 1, 1, 144, 6144u, 0},
@@ -694,7 +694,7 @@ inline constexpr uint32_t tuning_mulmid_w4_key_key[] = {
     98304u, 720869u, 917469u, 1441765u, 1834973u, 2883557u, 3526975u, 3669981u,
     UINT32_MAX, UINT32_MAX, UINT32_MAX,
 };
-// {nfull, tier (0 small, 1 pq16_ring, 2 ntt48_ring, 3 full, 4 ntt48_middle), radix, recipe, bits | 0x80 balanced, hi, np}
+// {nfull, tier (0 small, 1 pq16_ring, 2 ntt48_ring, 3 full, 4 ntt48_middle, 5 ntt48_middle_bailey), radix, recipe, bits | 0x80 balanced, hi, np}
 inline constexpr plan::mulmid_entry tuning_mulmid_w4_key_data[] = {
     {3072, 1, 3, 1, 16, 2304u, 0}, {4096, 1, 1, 1, 144, 3072u, 0}, {4096, 1, 1, 1, 18, 3456u, 0},
     {8192, 1, 1, 1, 17, 6528u, 0}, {8192, 1, 1, 1, 146, 6912u, 0}, {16384, 1, 1, 1, 17, 13056u, 0},
@@ -736,7 +736,7 @@ inline constexpr uint32_t tuning_mulmid_w8_key_key[] = {
     440872u, 458717u, 524288u, 571740u, 622569u, 720869u, 881744u, 1048576u,
     1143480u, 1376244u, UINT32_MAX, UINT32_MAX, UINT32_MAX,
 };
-// {nfull, tier (0 small, 1 pq16_ring, 2 ntt48_ring, 3 full, 4 ntt48_middle), radix, recipe, bits | 0x80 balanced, hi, np}
+// {nfull, tier (0 small, 1 pq16_ring, 2 ntt48_ring, 3 full, 4 ntt48_middle, 5 ntt48_middle_bailey), radix, recipe, bits | 0x80 balanced, hi, np}
 inline constexpr plan::mulmid_entry tuning_mulmid_w8_key_data[] = {
     {3072, 1, 3, 1, 16, 2304u, 0}, {4096, 1, 1, 1, 144, 3072u, 0}, {4096, 1, 1, 1, 146, 3456u, 0},
     {8192, 1, 1, 1, 17, 6528u, 0}, {8192, 1, 1, 1, 146, 6912u, 0}, {16384, 1, 1, 1, 144, 12288u, 0},
@@ -778,7 +778,7 @@ inline constexpr uint32_t tuning_mulmid_w16_key_key[] = {
     65536u, 75825u, 81920u, 88499u, 98304u, 126208u, 135402u, 213653u,
     249001u, 458717u, UINT32_MAX, UINT32_MAX, UINT32_MAX,
 };
-// {nfull, tier (0 small, 1 pq16_ring, 2 ntt48_ring, 3 full, 4 ntt48_middle), radix, recipe, bits | 0x80 balanced, hi, np}
+// {nfull, tier (0 small, 1 pq16_ring, 2 ntt48_ring, 3 full, 4 ntt48_middle, 5 ntt48_middle_bailey), radix, recipe, bits | 0x80 balanced, hi, np}
 inline constexpr plan::mulmid_entry tuning_mulmid_w16_key_data[] = {
     {3072, 1, 3, 1, 16, 2304u, 0}, {4096, 1, 1, 1, 144, 3072u, 0}, {4096, 1, 1, 1, 146, 3456u, 0},
     {8192, 1, 1, 1, 17, 6528u, 0}, {8192, 1, 1, 1, 146, 6912u, 0}, {0, 3, 0, 0, 0, 0u, 0},
