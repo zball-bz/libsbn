@@ -1,0 +1,127 @@
+{
+ "name": "mulmid-v4-ref-v4-1025f-w2",
+ "operations": [
+  "mulmid"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-mulmid/build/native/bench/perf_mulmid_v4",
+ "impls": {
+  "v4.mulmid": {
+   "lib": "libsbn",
+   "ver": "v4-1025f",
+   "code": "fb05df304adc9ed0",
+   "desc": "libsbn v4 middle product (branch mulmid 2d470c0c): sbn4::mulmid, the window of a (2n-1) x n product within +-1 at its bottom: scalar register windows, u52 (register window to 24 digits), PQ16 minus rings, NTT48 transposed TFT (v3 TMP with the v4 kernels: Flat, teams by primes; Bailey, teams by items) or Flat rings, the full product; routes by tune_mulmid (tables 2026-10-25r, widths 2/4/8/16); one team per process; algorithm in facts",
+   "arena": false,
+   "min": 512,
+   "max": 4194304,
+   "model": [
+    [
+     512,
+     6e-06
+    ],
+    [
+     1024,
+     7e-06
+    ],
+    [
+     4096,
+     2.5e-05
+    ],
+    [
+     16384,
+     0.000116
+    ],
+    [
+     65536,
+     0.00066
+    ],
+    [
+     262144,
+     0.003
+    ],
+    [
+     1048576,
+     0.0155
+    ],
+    [
+     4194304,
+     0.07
+    ]
+   ]
+  },
+  "v4.mulmid.full": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1025f.full",
+   "code": "fb05df304adc9ed0",
+   "desc": "libsbn v4 (branch mulmid 2d470c0c): sbn4::mul of the middle product's operands, (2n-1) x n, the whole product (the yardstick the middle product saves against; diagnostic)",
+   "arena": false,
+   "min": 512,
+   "max": 4194304,
+   "model": [
+    [
+     512,
+     9.600000000000001e-06
+    ],
+    [
+     1024,
+     1.1200000000000001e-05
+    ],
+    [
+     4096,
+     4e-05
+    ],
+    [
+     16384,
+     0.0001856
+    ],
+    [
+     65536,
+     0.001056
+    ],
+    [
+     262144,
+     0.0048000000000000004
+    ],
+    [
+     1048576,
+     0.024800000000000003
+    ],
+    [
+     4194304,
+     0.11200000000000002
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh-w2",
+   "protocol": "fresh_operation",
+   "workers": 2,
+   "cpuset": "w2",
+   "impls": [
+    "v4.mulmid",
+    "v4.mulmid.full"
+   ]
+  }
+ ],
+ "driver_cpus_env": true,
+ "grid": {
+  "min": 512,
+  "max": 4194304,
+  "octave_steps": 16
+ },
+ "facts_tool": "/home/dev/bigint/libsbn_v4-mulmid/bench/runs/2026-10-25_mulmid-v/facts.sh",
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261025,
+ "budget_s": 3600,
+ "method_key": "mulmid-v4-ref-v4-1025f-w2",
+ "method_budget_s": 3600,
+ "tags": [
+  "v4-reference",
+  "mulmid"
+ ],
+ "oracle": "window",
+ "point_procs": 3,
+ "layouts": 8
+}
