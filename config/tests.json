@@ -105,6 +105,18 @@
    ]
   },
   {
+   "name": "fp_div_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_div_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
    "name": "pq16_gate",
    "sources": [
     {

@@ -135,6 +135,42 @@
    "layer": "core"
   },
   {
+   "path": "src/fp/x86_64/div.S",
+   "language": "asm",
+   "group": "native",
+   "layer": "core"
+  },
+  {
+   "path": "src/fp/x86_64/div_km.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "core"
+  },
+  {
+   "path": "src/fp/x86_64/inv.S",
+   "language": "asm",
+   "group": "native",
+   "layer": "core"
+  },
+  {
+   "path": "src/fp/x86_64/inv_qv.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "core"
+  },
+  {
+   "path": "src/fp/x86_64/inv_engine.S",
+   "language": "asm",
+   "group": "native",
+   "layer": "core"
+  },
+  {
+   "path": "src/fp/x86_64/qv_kit.S",
+   "language": "asm",
+   "group": "native",
+   "layer": "core"
+  },
+  {
    "path": "src/core/pq16/root_bank.cpp",
    "language": "cxx",
    "group": "native",
@@ -317,6 +353,10 @@
   "tools/generate_mulmid_basecase.py",
   "tools/generate_high_half.py",
   "tools/generate_fp_mul.py",
+  "tools/generate_fp_div.py",
+  "tools/generate_fp_inv.py",
+  "tools/generate_fp_inv_engine.py",
+  "tools/generate_fp_qv_kit.py",
   "tools/gen_entries.py",
   "tools/gen_pq16_envelope.py",
   "tools/gen_ntt48_rule.py",

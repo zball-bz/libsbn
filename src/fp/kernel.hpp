@@ -86,6 +86,25 @@ constexpr size_t mul_stack_bytes(int64_t k) noexcept {
     return high > full ? high : full;
 }
 
+// div / inv (docs/proofs/fp-div.md, docs/proofs/fp-inv.md). e_top = ea - eb + 1 (|a / b| < B^e_top), for inv e_top = 1 - eb
+// (1 / |b| <= B^e_top); k = e_top - L2 quotient limbs at grid L2 (L2 = floor((leps - 2) / 64)); z = k limbs, the top one
+// may be zero (stripped); inv's short route answers b = B^(eb-1) (1 + t), t < 2 B^-k, with z = 1 at e_top + 1. Error < 4
+// units of grid L2 <= 2^leps. k <= 0: zero. The S tier takes k <= div_max_limbs (contract 03).
+inline constexpr int64_t div_max_limbs = 512;
+constexpr int64_t div_need(const fx &a, const fx &b, int64_t leps) noexcept {
+    const int64_t k = a.e - b.e + 1 - ((leps - 2) >> 6);
+    return k > 0 ? k : 0;
+}
+constexpr int64_t inv_need(const fx &b, int64_t leps) noexcept {
+    const int64_t k = 1 - b.e - ((leps - 2) >> 6);
+    return k > 0 ? k : 0;
+}
+// The machine stack of div / inv at k (spec/entries.json fp_div / fp_inv: the entry's const plus this). Every frame is
+// fixed (docs/proofs/fp-div.md, fp-inv.md: the deepest call chains); the gate measures 1,616 B (div k <= 21), 86,464 B
+// (div k >= 22: div_km's frame and the reciprocal chain's), 1,232 B (inv k <= 16), 40,064 B (inv k >= 17 on the IFMA side).
+constexpr size_t div_stack_bytes(int64_t k) noexcept { return k <= 0 ? 0 : k <= 21 ? 1536 : 87040; }
+constexpr size_t inv_stack_bytes(int64_t k) noexcept { return k <= 0 ? 0 : k <= 16 ? 1280 : 40960; }
+
 }  // namespace sbn4::fp
 
 extern "C" {
@@ -93,6 +112,8 @@ sbn4::fp::fxr sbn4_fp_add(sbn4::fp::limb *z, const sbn4::fp::fx *a, const sbn4::
 sbn4::fp::fxr sbn4_fp_sub(sbn4::fp::limb *z, const sbn4::fp::fx *a, const sbn4::fp::fx *b, int64_t leps) noexcept;
 sbn4::fp::fxr sbn4_fp_mul(sbn4::fp::limb *z, const sbn4::fp::fx *a, const sbn4::fp::fx *b, int64_t leps) noexcept;
 sbn4::fp::fxr sbn4_fp_sqr(sbn4::fp::limb *z, const sbn4::fp::fx *a, int64_t leps) noexcept;
+sbn4::fp::fxr sbn4_fp_div(sbn4::fp::limb *z, const sbn4::fp::fx *a, const sbn4::fp::fx *b, int64_t leps) noexcept;
+sbn4::fp::fxr sbn4_fp_inv(sbn4::fp::limb *z, const sbn4::fp::fx *b, int64_t leps) noexcept;
 }
 
 namespace sbn4::fp {
@@ -136,6 +157,21 @@ inline fxr sqr(limb *z, const fx &a, int64_t leps) noexcept {
     SBN4_REQUIRE(mul_shape(a, a, leps).k <= mul_max_limbs, "fp sqr: k <= 512 (the S tier)");
     SBN4_REQUIRE(detail::disjoint(z, mul_need(a, a, leps), a), "fp sqr: z disjoint from the input");
     return sbn4_fp_sqr(z, &a, leps);
+}
+
+// z = a / b, z = 1 / b within 2^leps (x86_64/div.S, x86_64/inv.S); z has room for div_need / inv_need limbs; k <= 512.
+inline fxr div(limb *z, const fx &a, const fx &b, int64_t leps) noexcept {
+    SBN4_REQUIRE(detail::valid(a) && detail::valid(b) && leps <= max_leps && leps >= -max_leps, "fp div: inputs and leps");
+    SBN4_REQUIRE(div_need(a, b, leps) <= div_max_limbs, "fp div: k <= 512 (the S tier)");
+    SBN4_REQUIRE(detail::disjoint(z, div_need(a, b, leps), a) && detail::disjoint(z, div_need(a, b, leps), b),
+                 "fp div: z disjoint from the inputs");
+    return sbn4_fp_div(z, &a, &b, leps);
+}
+inline fxr inv(limb *z, const fx &b, int64_t leps) noexcept {
+    SBN4_REQUIRE(detail::valid(b) && leps <= max_leps && leps >= -max_leps, "fp inv: input and leps");
+    SBN4_REQUIRE(inv_need(b, leps) <= div_max_limbs, "fp inv: k <= 512 (the S tier)");
+    SBN4_REQUIRE(detail::disjoint(z, inv_need(b, leps), b), "fp inv: z disjoint from the input");
+    return sbn4_fp_inv(z, &b, leps);
 }
 
 }  // namespace sbn4::fp

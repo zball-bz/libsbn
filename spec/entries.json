@@ -567,6 +567,71 @@
     "error": "2^leps",
     "exact": "sbn4::fp::mul_exact"
    }
+  },
+  {
+   "name": "fp_div",
+   "function": "sbn4::fp::div",
+   "tier": "S",
+   "sizes": {
+    "na": [
+     1,
+     "fp_length"
+    ],
+    "nb": [
+     1,
+     "fp_length"
+    ],
+    "k": [
+     0,
+     512
+    ]
+   },
+   "stack_bytes": {
+    "const": 256,
+    "formula": "fp_div_stack"
+   },
+   "params": {
+    "z": "overwrite",
+    "a": "keep",
+    "b": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/fp-div.md",
+   "fp": {
+    "error": "2^leps"
+   }
+  },
+  {
+   "name": "fp_inv",
+   "function": "sbn4::fp::inv",
+   "tier": "S",
+   "sizes": {
+    "nb": [
+     1,
+     "fp_length"
+    ],
+    "k": [
+     0,
+     512
+    ]
+   },
+   "stack_bytes": {
+    "const": 256,
+    "formula": "fp_inv_stack"
+   },
+   "params": {
+    "z": "overwrite",
+    "b": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/fp-inv.md",
+   "fp": {
+    "error": "2^leps"
+   }
   }
  ]
 }

@@ -9,6 +9,7 @@
 // a call with k > 512 (contract 03).
 #include "fp/kernel.hpp"
 #include "gen/entries.hpp"
+#include "support/fp_exact.hpp"
 #include "support/gate.hpp"
 #include "support/guard.hpp"
 #include "support/oracle.hpp"
@@ -18,75 +19,8 @@
 
 namespace {
 
-using sbn4::fp::fx;
-using sbn4::fp::fxr;
-using sbn4::fp::limb;
-using vec = std::vector<limb>;
+using namespace fpx;
 gate::rng R(0xf9a4dd01);
-
-// A signed exact value: (-1)^neg * sum m[i] 2^(64 (g + i)), m without leading zero limbs (empty: zero).
-struct exact {
-    vec m;
-    int64_t g = 0;
-    bool neg = false;
-};
-exact of(const fx &x) {
-    exact v;
-    v.m.assign(x.d, x.d + sbn4::fp::len(x.ns));
-    v.g = x.e - int64_t(v.m.size());
-    v.neg = (x.ns >> 63) != 0;
-    return v;
-}
-exact of(const limb *z, const fxr &r) { return of(fx{z, r.e, r.ns}); }
-void strip(exact &v) {
-    while (!v.m.empty() && v.m.back() == 0) v.m.pop_back();
-    if (v.m.empty()) v.neg = false;
-}
-// The magnitude on [g, g + n) limbs.
-vec on(const exact &v, int64_t g, size_t n) {
-    vec out(n, 0);
-    for (size_t i = 0; i < v.m.size(); ++i) {
-        const int64_t at = v.g + int64_t(i) - g;
-        if (at >= 0 && size_t(at) < n) out[size_t(at)] = v.m[i];
-    }
-    return out;
-}
-// x + (negate_y ? -y : y), exact.
-exact sum(const exact &x, const exact &y, bool negate_y) {
-    const bool yneg = y.neg != negate_y;
-    if (x.m.empty()) {
-        exact r = y;
-        r.neg = yneg;
-        strip(r);
-        return r;
-    }
-    if (y.m.empty()) return x;
-    const int64_t g = std::min(x.g, y.g), top = std::max(x.g + int64_t(x.m.size()), y.g + int64_t(y.m.size()));
-    const size_t n = size_t(top - g) + 1;
-    vec a = on(x, g, n), b = on(y, g, n);
-    exact r;
-    r.g = g;
-    r.m.assign(n, 0);
-    if (x.neg == yneg) {
-        oracle::add_n(r.m.data(), a.data(), b.data(), n, 0);
-        r.neg = x.neg;
-    } else {
-        size_t k = n;
-        while (k > 0 && a[k - 1] == b[k - 1]) --k;
-        const bool abig = k > 0 && a[k - 1] > b[k - 1];
-        if (abig) oracle::sub_n(r.m.data(), a.data(), b.data(), n, 0);
-        else oracle::sub_n(r.m.data(), b.data(), a.data(), n, 0);
-        r.neg = abig ? x.neg : yneg;
-    }
-    strip(r);
-    return r;
-}
-// |v| < 2^leps.
-bool below(const exact &v, int64_t leps) {
-    if (v.m.empty()) return true;
-    const int64_t bits = 64 * int64_t(v.m.size()) - __builtin_clzll(v.m.back());
-    return bits + 64 * v.g <= leps;
-}
 
 // Operand digits: random, all ones (carry chains), sparse, or random with a fixed top limb.
 void fill(limb *p, size_t n, unsigned pattern) {
