@@ -1,0 +1,42 @@
+== ab-w8-1
+mm-i / mm-h: 5 rounds, one random layout per round (paired), pin 4.55 GHz; band 3.0%
+  a: rev b0a1d65d library 4987f38f0c58bfb6; b: rev b0a1d65d library 8fda80af3b10cb51
+  timing CPUs 12,13,14,15,8,9,10,11: wall ns/call; aggregate perf cycles are diagnostic only
+mulmid:
+  route family (of a)    pts     b/a         rounds      t  verdict
+  ?                        2   0.871   0.866..0.888  -24.4  FASTER
+  all 0.871+-0.005
+  74369-131072 0.902+-0.005  131073-262144 0.842+-0.011
+       n  route a -> b                           b/a         rounds      t
+  219999x110000  ?                                    0.902   0.891..0.913  -20.6
+  355009x177505  ?                                    0.842   0.826..0.882  -14.1
+== ab-w8-2
+mm-i / mm-h: 5 rounds, one random layout per round (paired), pin 4.55 GHz; band 3.0%
+  a: rev b0a1d65d library 4987f38f0c58bfb6; b: rev b0a1d65d library 8fda80af3b10cb51
+  timing CPUs 12,13,14,15,8,9,10,11: wall ns/call; aggregate perf cycles are diagnostic only
+mulmid:
+  route family (of a)    pts     b/a         rounds      t  verdict
+  ?                        2   0.978   0.947..1.000   -2.8  -
+  all 0.978+-0.010
+  131073-262144 0.978+-0.010
+       n  route a -> b                           b/a         rounds      t
+  370727x185364  ?                                    0.929   0.927..0.943  -19.7
+  422179x211090  ?                                    1.018   0.968..1.061    0.7
+== ab-w1
+mm-i / mm-h: 5 rounds, one random layout per round (paired), pin 4.55 GHz; band 3.0%
+  a: rev b0a1d65d library 4987f38f0c58bfb6; b: rev b0a1d65d library 8fda80af3b10cb51
+  process GHz a 4.490 4.489 4.489 4.489 4.489; b 4.489 4.489 4.489 4.489 4.489; n <= 32768 compared in cycles, above in time
+mulmid:
+  route family (of a)    pts     b/a         rounds      t  verdict
+  ?                        8   1.002   1.000..1.004    3.9  -
+  all 1.002+-0.001
+  524289-1048576 1.002+-0.001  1048577-2097152 1.007+-0.001  2097153-4194304 0.986+-0.002
+       n  route a -> b                           b/a         rounds      t
+  1399999x700000  ?                                    1.000   0.990..1.002   -0.6
+  1699999x850000  ?                                    0.996   0.992..1.004   -1.4
+  1999999x1000000  ?                                    1.011   1.007..1.016    7.0
+  2299999x1150000  ?                                    1.007   1.005..1.010    8.1
+  2599999x1300000  ?                                    1.007   1.002..1.009    4.1
+  2999999x1500000  ?                                    1.006   1.005..1.013    5.1
+  3399999x1700000  ?                                    1.006   1.003..1.013    3.8
+  4199999x2100000  ?                                    0.986   0.981..0.990   -8.3

@@ -24,9 +24,10 @@ namespace {
 // keys. Version 4 (2026-10-20) added the short-product tables, 5 (2026-10-22) the width routes, 6 (the
 // same day) the width short-product tables, 7 (2026-10-25) the middle product's routes: four slots (serial, widths
 // 2, 4, 8), each a 16-byte record (first key, present, basecase_bn, 0) followed, when present, by its two tables (by
-// an + 1 with 16-byte entries, short side); 8 (the same day) a fifth, width 16.
+// an + 1 with 16-byte entries, short side); 8 (the same day) a fifth, width 16; 9 (the same day) an entry's width (the
+// high half of version 8's np word, so 8 still reads with every width 0).
 constexpr char magic[8] = {'S', 'B', 'N', '4', 'T', 'U', 'N', 'E'};
-constexpr uint32_t version = 8;
+constexpr uint32_t version = 9;
 constexpr uint32_t width_slots = 6;   // mul_w[0], sqr_w[0], mul_w[1], ...
 constexpr uint32_t mid_slots = 5;     // mulmid, mulmid_w[0 .. 3] (version 7: the first four)
 constexpr uint32_t basecase_bn_max = 64;   // the S tier's basecase band bound a blob may name
@@ -169,8 +170,9 @@ bool admitted_ring(const mulmid_entry &e) {
 
 // A middle product's route: every PQ16 ring holds its interval's keys (an + 1 <= ring) and runs every total from the
 // first key to hi (the linear envelope below its fold range, the fold range to hi: plan/mulmid.cpp's runtime takes
-// an + bn <= hi alone); NTT48 rings and middles name 4 .. 10 primes.
-bool check_mulmid(const mulmid_route &r) {
+// an + bn <= hi alone); NTT48 rings and middles name 4 .. 10 primes and, in a width class, no width or a narrower one
+// of the classes'.
+bool check_mulmid(const mulmid_route &r, unsigned width) {
     if (r.first_key < mulmid_first_key_min || r.key.offset != key_class(r.first_key) || r.basecase_bn > basecase_bn_max)
         return false;
     if (!check_table(r.key) || !check_table(r.short_side)) return false;
@@ -201,10 +203,12 @@ bool check_mulmid(const mulmid_route &r) {
         case mulmid_tune_tier::ntt48_middle:
         case mulmid_tune_tier::ntt48_middle_bailey:
             if (e.np < 4 || e.np > 10) return false;
-            break;
+            if (e.width && (e.width >= width || mulmid_width_index(e.width) < 0)) return false;
+            continue;
         default:
             return false;
         }
+        if (e.width) return false;
     }
     return true;
 }
@@ -240,9 +244,9 @@ bool views(const uint8_t *p, size_t n, header &h, tune_route r[2 + width_slots],
     std::memcpy(&h, p, header_bytes);
     // Versions 4 (no width slots), 5 (no width short products) and 6 (no middle products) still read: those take the
     // serial tables (the full product for a middle product above the S tier).
-    const bool v4 = h.version == 4, v5 = h.version == 5, v6 = h.version == 6, v7 = h.version == 7;
+    const bool v4 = h.version == 4, v5 = h.version == 5, v6 = h.version == 6, v7 = h.version == 7, v8 = h.version == 8;
     const uint32_t mids = h.version >= 8 ? mid_slots : v7 ? mid_slots - 1 : 0;
-    if (std::memcmp(h.magic, magic, 8) || (h.version != version && !v4 && !v5 && !v6 && !v7) || h.bytes != n ||
+    if (std::memcmp(h.magic, magic, 8) || (h.version != version && !v4 && !v5 && !v6 && !v7 && !v8) || h.bytes != n ||
         h.routes != (v4 ? 2 : 2 + width_slots + mids))
         return false;
     size_t at = header_bytes;
@@ -370,7 +374,7 @@ status tuning_check(const void *blob, size_t n, size_t &table_bytes) noexcept {
         if ((r[2 + k].total.count && !check_route(r[2 + k], k % 2)) || (lw[k].count && !check_mullo(lw[k], true)))
             return bad(code::integrity);
     for (uint32_t k = 0; k < mid_slots; ++k)
-        if (mid[k].key.count && !check_mulmid(mid[k])) return bad(code::integrity);
+        if (mid[k].key.count && !check_mulmid(mid[k], k ? mulmid_widths[k - 1] : 1)) return bad(code::integrity);
     table_bytes = sizeof(tuning) + 64 + n + 64;
     return ok_status();
 }

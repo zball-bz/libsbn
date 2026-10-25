@@ -128,7 +128,10 @@ struct mulmid_entry {
     uint8_t tier, radix, recipe, bits;   // bits | 0x80 when the digits are balanced
     uint32_t hi;                         // pq16_ring: the longest total the ring runs (within its fold range);
                                          // pq16_fold: the largest key its fold runs (the Newton shapes)
-    uint32_t np;                         // ntt48_ring: primes
+    uint16_t np;                         // the NTT48 tiers: primes
+    uint16_t width;                      // the NTT48 tiers in a width class: the team width they run on when narrower
+                                         // (0: the class's own; 2026-10-25: 16 ranks span both CCDs, and a Flat
+                                         // recipe of whole primes per rank leaves 6-12 of them idle)
 };
 static_assert(sizeof(mulmid_entry) == 16);
 // Every middle-product route's S tier reaches this key (tuning_check; without a table, route_rule's own bound): the

@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'src/gen/tuning_default.hpp'
 RULES = ROOT / 'bench/rules'
-MAGIC, VERSION, HEADER = b'SBN4TUNE', 8, 128
+MAGIC, VERSION, HEADER = b'SBN4TUNE', 9, 128
 SLOTS = ('mul_w2', 'sqr_w2', 'mul_w4', 'sqr_w4', 'mul_w8', 'sqr_w8')   # version 5: the width routes, blob order
 LOW_SLOTS = ('mullo_w2', 'sqrlo_w2', 'mullo_w4', 'sqrlo_w4', 'mullo_w8', 'sqrlo_w8')   # version 6
 MID_SLOTS = ('mulmid', 'mulmid_w2', 'mulmid_w4', 'mulmid_w8', 'mulmid_w16')   # versions 7 (the first four), 8
@@ -48,7 +48,7 @@ def read_block(blob, at, entry, mullo=False, mid=False):
     if mullo:
         data = [struct.unpack_from('<BB', blob, at + 4 * i) for i in range(count)]
     elif mid:
-        data = [struct.unpack_from('<IBBBBII', blob, at + 16 * i) for i in range(count)]
+        data = [struct.unpack_from('<IBBBBIHH', blob, at + 16 * i) for i in range(count)]   # version 8: width 0
     elif entry:
         data = [struct.unpack_from('<IBBBB', blob, at + 8 * i) for i in range(count)]
     else:
@@ -68,7 +68,7 @@ def parse(blob):
     routes = struct.unpack_from('<I', blob, 96)[0]
     mids = len(MID_SLOTS) if version >= 8 else len(MID_SLOTS) - 1 if version == 7 else 0
     want = 2 + (len(SLOTS) if version >= 5 else 0) + mids
-    if version not in (3, 4, 5, 6, 7, VERSION) or size != len(blob) or routes != want:
+    if version not in (3, 4, 5, 6, 7, 8, VERSION) or size != len(blob) or routes != want:
         sys.exit(f'tuning blob: bad header (version {version}, want {VERSION})')
     if fnv(blob[:24] + b'\0' * 8 + blob[32:]) != checksum:
         sys.exit('tuning blob: checksum mismatch')
@@ -206,9 +206,9 @@ def render(path):
             lines += array('uint32_t', f'tuning_{name}_{tab}_key', keys(b['key'], 4), 8)
             if tab == 'key':
                 lines.append(f'// {{nfull, tier ({", ".join(f"{i} {t}" for i, t in enumerate(MID_TIERS))}), radix, recipe, '
-                             'bits | 0x80 balanced, hi, np}')
+                             'bits | 0x80 balanced, hi, np, width}')
                 lines += array('plan::mulmid_entry', f'tuning_{name}_key_data',
-                               [f'{{{a}, {b_}, {c}, {d}, {e}, {h}u, {q}}}' for a, b_, c, d, e, h, q in b['data']], 3)
+                               [f'{{{a}, {b_}, {c}, {d}, {e}, {h}u, {q}, {w}}}' for a, b_, c, d, e, h, q, w in b['data']], 3)
             else:
                 lines += array('uint32_t', f'tuning_{name}_short_data', b['data'], 16)
         k, s = f'tuning_{name}_key', f'tuning_{name}_short'

@@ -58,6 +58,7 @@ fp 的 Newton 迭代（inv、rsqrt，以及 Karp–Markstein 的 div、sqrt）�
 - **NTT48 中间积（2026-10-25，主人："we sincerely need transposed TFT"）：** v3 的 TMP（Flat 的第 2 种配方：短边正向截断变换，长边倒序过截断逆变换的转置、逐点乘的转置、截断正变换的转置，倒序 emit），`ntt48_query_middle`。变换长度约为长边的 trunk 数加 8–15 个，按截断（TFT）计价，没有环长的台阶。v4 加的：长边的 lead/top 补零（误差落到窗口之下、证书覆盖到窗口顶），倒序解码走宽解码器，逆变换转置的零尾形式（v3 的 TR = 1 不看 ZT），正变换转置只算 emit 读的 Zw 个向量。team 上按整个素数分 rank，和串行逐字节相同。
   - 2^k 附近乘积的变换正好填满，中间积多出的十几个 trunk 让 M2 翻倍（填充约 0.5），那里环更快；调优按键在两者间选。
   - v4 对乘积做过的优化搬进来（2026-10-25，主人："please migrate the v4 optimizations of NTT into the mulmid"；`bench/runs/2026-10-25_mulmid-u`）：转置的叶子积直接算 convL 的转置（不要 W⁻¹ 的表，全展开），倒序 plane 的 emit 线性读取，转置完整逆变换的缩放并进第一层，转置正向变换用乘积 `tft_blk` 的精确转置 `tft_blkT`，窗口直接写进 r，2.8M limb 起解码一次，近满填充跑完整长度。
+  - team 上 A 的谱打包存进 plane，每个 rank 一个变换缓冲（`flat_middle_packed_a`，和乘积的 team 一样；`bench/runs/2026-10-25_mulmid-y`）：8 个 rank 各两个缓冲时，从约 185K limb 起把 CCD 的 L3 填满，np 8 的 Flat 是乘积的 1.5 倍。W8 A/B 0.84–0.93。串行解码一次的尺寸上打包是 1.006–1.011，所以串行保留两个缓冲。
 - **NTT48 中间积，Bailey 布局（2026-10-25）：** v3 TMP 在四步布局上的配方（短边正向行、长边倒序的转置逆向行、tile 的转置列和点乘、转置正向行、倒序 emit；不融合），`ntt48_query_middle(…, bailey)`，一级 `ntt48_middle_bailey`。v4 的：长边的 lead 零 limb、倒序行走宽解码、乘积量过的行几何（2^9 槽）、转置正向行只算 emit 读的槽、窗口直接写进 r；team 上各个 pass 按项分给 rank（不按素数），所以 8、16 个 rank 在大尺寸上也能用满。单线程 Flat 更快（1M–3M 是 Bailey 的 0.81–0.88）。
 - **整个乘积：** 任何尺寸都能跑，作为覆盖规则的兜底（契约 03），也是 team 上 NTT48 尺寸的候选。
 - 以后（实测之后再定）：只解码窗口的 emit（少 emit 约一半），Bailey 环（大尺寸上 Flat 不如 Bailey），很不平衡的形状分块（len ≫ bn 时分成若干个 2bn × bn）。
@@ -72,6 +73,7 @@ fp 的 Newton 迭代（inv、rsqrt，以及 Karp–Markstein 的 div、sqrt）�
   - NTT48 中间积：同样的格点，加上每个素数个数的变换翻倍处前后两个键（代价在那里跳），格点之间线性插值；Bailey 布局的从键 2¹⁸（单线程 2²¹）起，翻倍按整个变换（列 × 行）算；
   - 整个乘积按 1/16 倍频程到 2¹⁹（team 宽度上按比例外推）；
   - 每个 team 宽度一张表：在该宽度上拆分的 PQ16 环、team 上的 NTT48 环、team 上的整个乘积。
+  - 宽度 16 的表也拿 8 个 rank 上测的 NTT48 候选来比（表项带宽度 8，路由在 16 个 rank 的 exec 上只用前 8 个，blob 第 9 版；2026-10-25）。原因：16 个 rank 跨两个 CCD，按整个素数分 rank 的 Flat 配方在 16 个里有 6–12 个闲着，同一个配方在 16 个 rank 上比在 8 个上慢（np 7 的 Flat，n 17867：66.8 µs 对 50.2 µs），bh v4-1025h 里 W16 的中间积在 6K–600K 是 mul 的 1.04–1.31，W8 的是 0.83–0.96。mul 自己在这些尺寸上也只用 8 个 rank。
 - 调优 blob 加一张表，格式升一版。
 
 ## 6. 门禁

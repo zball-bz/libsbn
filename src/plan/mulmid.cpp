@@ -85,12 +85,12 @@ mid_route route_rule(size_t an, size_t bn, const mul_rule &rule) noexcept {
         const unsigned pw = pq16_width(w);
         return {mulmid_tier::pq16_fold, s, 0, pw > 1 && core::pq16_team_splits(s, pw) ? pw : 1u};
     }
-    case mulmid_tune_tier::ntt48_ring:   // on the rule's width (whole primes per rank)
-        return {mulmid_tier::ntt48_ring, {}, e.np, w};
+    case mulmid_tune_tier::ntt48_ring:   // on the rule's width or the entry's narrower one (whole primes per rank)
+        return {mulmid_tier::ntt48_ring, {}, e.np, e.width ? e.width : w};
     case mulmid_tune_tier::ntt48_middle:   // likewise
-        return {mulmid_tier::ntt48_middle, {}, e.np, w};
+        return {mulmid_tier::ntt48_middle, {}, e.np, e.width ? e.width : w};
     case mulmid_tune_tier::ntt48_middle_bailey:   // on Bailey's layout (on a team: rows, tile and transposed rows by items)
-        return {mulmid_tier::ntt48_middle_bailey, {}, e.np, w};
+        return {mulmid_tier::ntt48_middle_bailey, {}, e.np, e.width ? e.width : w};
     case mulmid_tune_tier::full:
         break;
     }

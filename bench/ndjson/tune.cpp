@@ -6,6 +6,8 @@
 //                               team on these CPUs in rank order (the first the caller's, which the tuner pins), and
 //                               the routes of each width within it (plan/tune.hpp)
 //   tune merge BASE NEW OUT [routes|lows]   OUT: BASE with the width routes and width short-product tables of NEW
+//   tune merge BASE NEW OUT midw            OUT: BASE with the middle product's width classes of NEW (their short
+//                                           sides BASE's serial one, as the tuner builds them)
 //                               (BASE's own dropped; routes / lows: only those of NEW, the others stay BASE's);
 //                               the serial routes and short products stay BASE's
 //   tune show BLOB              the intervals and short-side bounds of a blob, as text
@@ -171,6 +173,10 @@ void show_mulmid(const char *name, const sbn4::plan::mulmid_route &r) {
         case mulmid_tune_tier::full: std::snprintf(what, sizeof what, "full"); break;
         default: std::snprintf(what, sizeof what, "small"); break;
         }
+        if (e.width) {   // an NTT48 entry on fewer ranks than its class
+            const size_t at = std::strlen(what);
+            std::snprintf(what + at, sizeof what - at, " on %u ranks", unsigned(e.width));
+        }
         if (t.key[i] == UINT32_MAX) std::printf("  %8llu ..          %s\n", (unsigned long long)lo, what);
         else std::printf("  %8llu .. %8llu %s\n", (unsigned long long)lo, (unsigned long long)t.key[i], what);
         lo = t.key[i] + 1;
@@ -243,11 +249,18 @@ int main(int argc, char **argv) {
         const sbn4::plan::tuning *base = load(argv[2], b0, tables), *add = load(argv[3], b1, tables);
         if (!base || !add) return 1;
         sbn4::plan::tuning t = *base;
-        const bool routes = argc < 6 || !std::strcmp(argv[5], "routes"), lows = argc < 6 || !std::strcmp(argv[5], "lows");
+        const bool midw = argc >= 6 && !std::strcmp(argv[5], "midw");
+        const bool routes = !midw && (argc < 6 || !std::strcmp(argv[5], "routes")),
+                   lows = !midw && (argc < 6 || !std::strcmp(argv[5], "lows"));
         for (int i = 0; i < 3; ++i) {
             if (routes) t.mul_w[i] = add->mul_w[i], t.sqr_w[i] = add->sqr_w[i];
             if (lows) t.mullo_w[i] = add->mullo_w[i], t.sqrlo_w[i] = add->sqrlo_w[i];
         }
+        if (midw)
+            for (int i = 0; i < 4; ++i) {
+                t.mulmid_w[i] = add->mulmid_w[i];
+                if (t.mulmid_w[i].key.count) t.mulmid_w[i].short_side = base->mulmid.short_side;
+            }
         const char *label = reinterpret_cast<const char *>(b0.data()) + 32;   // the base's machine label
         std::vector<uint64_t> out(1 << 17);
         const size_t bytes = sbn4::plan::tuning_serialize(t, label, out.data(), out.size() * 8);
