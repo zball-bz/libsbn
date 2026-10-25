@@ -234,7 +234,7 @@ void stack_and_allocation() {
             allocation_watch_start();
             call(sq, z, x, leps);
             CHECK(allocation_watch_stop() == 0);
-            if (gate::asan) continue;
+            if (gate::asan || gate::tsan) continue;   // stack peaks: not meaningful under either sanitizer
             const size_t bound = sq ? sbn4::spec::fp_sqrt.stack_const + sbn4::fp::sqrt_stack_bytes(k)
                                     : sbn4::spec::fp_rsqrt.stack_const + sbn4::fp::rsqrt_stack_bytes(k);
             const size_t base = gate::on_guarded_stack(1 << 20, [] {});

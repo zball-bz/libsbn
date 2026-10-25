@@ -182,7 +182,7 @@ void mul_stack() {
             sbn4::fp::mul(z.data(), a, b, leps);
             sbn4::fp::sqr(z.data(), b, 64 * (14 - k) + 2);
             CHECK(allocation_watch_stop() == 0);
-            if (gate::asan) continue;
+            if (gate::asan || gate::tsan) continue;   // stack peaks: not meaningful under either sanitizer
             const size_t bound = sbn4::spec::fp_mul.stack_const + sbn4::fp::mul_stack_bytes(k);
             const size_t base = gate::on_guarded_stack(1 << 20, [] {});
             const size_t pm = gate::on_guarded_stack(bound, [&] { sbn4::fp::mul(z.data(), a, b, leps); });
@@ -213,7 +213,7 @@ void stack_and_allocation() {
         sbn4::fp::sub(z.data(), a, b, leps);
     }
     CHECK(allocation_watch_stop() == 0);
-    if (gate::asan) return;
+    if (gate::asan || gate::tsan) return;   // stack peaks: not meaningful under either sanitizer
     const size_t base = gate::on_guarded_stack(1 << 20, [] {});
     for (int64_t leps : {int64_t(64 * 900), int64_t(64 * 2900 + 7)}) {
         const size_t add = gate::on_guarded_stack(sbn4::spec::fp_add.stack_const, [&] { sbn4::fp::add(z.data(), a, b, leps); });

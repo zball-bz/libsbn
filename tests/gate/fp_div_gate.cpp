@@ -247,7 +247,7 @@ void stack_and_allocation() {
         sbn4::fp::inv(z, b, li);
         sbn4::fp::div(z, a, b, ld);
         CHECK(allocation_watch_stop() == 0);
-        if (gate::asan) continue;
+        if (gate::asan || gate::tsan) continue;   // stack peaks: not meaningful under either sanitizer
         const size_t bi = sbn4::spec::fp_inv.stack_const + sbn4::fp::inv_stack_bytes(k);
         const size_t bd = sbn4::spec::fp_div.stack_const + sbn4::fp::div_stack_bytes(k);
         const size_t base = gate::on_guarded_stack(1 << 20, [] {});

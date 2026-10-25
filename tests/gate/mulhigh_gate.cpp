@@ -82,7 +82,7 @@ void stack_and_allocation() {
         sbn4::core::mulhigh(r.data(), a.data(), b.data(), n);
         sbn4::core::mulhigh(r.data(), a.data(), a.data(), n);
         CHECK(allocation_watch_stop() == 0);
-        if (gate::asan) continue;
+        if (gate::asan || gate::tsan) continue;   // stack peaks: not meaningful under either sanitizer
         const size_t base = gate::on_guarded_stack(1 << 20, [] {});
         const size_t pm = gate::on_guarded_stack(stack_bound(n, false), [&] { sbn4::core::mulhigh(r.data(), a.data(), b.data(), n); });
         const size_t ps = gate::on_guarded_stack(stack_bound(n, true), [&] { sbn4::core::mulhigh(r.data(), a.data(), a.data(), n); });
