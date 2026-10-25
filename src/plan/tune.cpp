@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include "plan/tune.hpp"
+#include "plan/fp.hpp"
 #include "core/u52.hpp"
 #include "core/word.hpp"
 #include "gen/pq16_envelope.hpp"
@@ -751,7 +752,8 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
     if (s.ok()) s = build(stack, o, true, items, n, kmax ? ck[1] : nullptr, kmax, q);
     if (!s.ok()) return s;
     tuning t{tuning_vocabulary(), m.r, q.r, lo[0], lo[1], {}, {}, {}, {}, def.mulmid,
-             {def.mulmid_w[0], def.mulmid_w[1], def.mulmid_w[2], def.mulmid_w[3]}};
+             {def.mulmid_w[0], def.mulmid_w[1], def.mulmid_w[2], def.mulmid_w[3]},
+             {def.fp[0], def.fp[1], def.fp[2], def.fp[3], def.fp[4], def.fp[5]}};
     for (int pass = 0; pass < 2 && nw; ++pass) {
         if (pass) {   // the width candidates again, their products routed by the first pass's width routes and tables
             tuning first = serial_only;
@@ -1375,6 +1377,160 @@ status tune_mulmid(frame &stack, const tune_options &o, const tuning &base, cons
     for (unsigned wi = 0; wi < nw; ++wi)
         if (!(s = mid_build(stack, o, items, n, rr, nr, widths[wi], basecase_bn, &t.mulmid, t.mulmid_w[mulmid_width_index(widths[wi])])).ok())
             return s;
+    bytes = tuning_serialize(t, machine, out, cap);
+    if (bytes > cap) {
+        status r;
+        r.c = code::insufficient;
+        r.about = subject::memory_bytes;
+        r.needed = bytes;
+        r.limit = cap;
+        return r;
+    }
+    return ok_status();
+}
+
+// ---- The fp products' routes (tune.hpp tune_fp; docs/design/fp-large.md step 1) ----
+
+namespace {
+
+struct fp_item {
+    uint8_t square, method;
+    uint64_t k;
+    fp_plan plan;
+    size_t calls;
+    double reps[max_rounds];
+    double ns;
+};
+
+}  // namespace
+
+status tune_fp(frame &stack, const tune_options &o, const tuning &base, const char *machine, void *out, size_t cap,
+               size_t &bytes, tune_report report, void *ctx) noexcept {
+    frame_scope scope(stack);
+    const unsigned rounds = std::min<unsigned>(std::max(o.rounds, 1u), max_rounds);
+    constexpr size_t max_fp_items = 2048;
+    // the items: every grid k, every method that runs it (the S kernel to 512)
+    fp_item *items = stack.take<fp_item>(max_fp_items);
+    size_t n = 0;
+    uint64_t frame_max = 0;
+    for (const bool square : {false, true})
+        grid(fp_first_k_min, fp_key_hi, [&](uint64_t k) {
+            const fp::mulshape sh{int64_t(k), int64_t(k), int64_t(k), false};
+            for (const fp_method m : {fp_method::s_kernel, fp_method::full, fp_method::middle}) {
+                if (n >= max_fp_items) return;
+                fp_item &it = items[n];
+                it = fp_item{};
+                it.square = square, it.method = uint8_t(m), it.k = k;
+                if (!fp_mul_query_method(sh, square, m, mul_limits{0, 1}, it.plan, base).ok()) continue;
+                frame_max = std::max(frame_max, it.plan.frame_bytes);
+                ++n;
+            }
+        });
+    // operands: k limbs each at exponent 0 (leps 64 (0 - k) + 2: k result limbs), random, top limbs nonzero
+    const size_t ops = fp_key_hi + 8;
+    if (stack.room(64) < 3 * (ops * 8 + 64) + frame_max + 4096) {
+        status r;
+        r.c = code::insufficient;
+        r.about = subject::memory_bytes;
+        r.needed = 3 * (ops * 8 + 64) + frame_max + 4096 + (max_fp_items * sizeof(fp_item) + 64);
+        r.limit = stack.room(64);
+        return r;
+    }
+    limb *A = stack.take<limb>(ops), *B = stack.take<limb>(ops), *Z = stack.take<limb>(ops);
+    uint64_t x = 0x243f6a8885a308d3ull;
+    for (size_t i = 0; i < ops; ++i) {
+        x ^= x << 13, x ^= x >> 7, x ^= x << 17;
+        A[i] = x | 1;
+        x ^= x << 13, x ^= x >> 7, x ^= x << 17;
+        B[i] = x | 1;
+    }
+    auto call = [&](const fp_item &it) {
+        const fp::fx a{A, 0, it.k}, b{it.square ? A : B, 0, it.k};
+        (void)fp_mul_execute(it.plan, exec{stack}, Z, a, b, base);
+    };
+    // tune's protocol: calibrate, then the rounds over groups of like work (by method, then by k), each after a
+    // settling run, the items of a group in rotated order, each sample after one untimed call; the median counts
+    std::stable_sort(items, items + n, [](const fp_item &p, const fp_item &q) {
+        return p.method != q.method ? p.method < q.method : p.square != q.square ? p.square < q.square : p.k < q.k;
+    });
+    for (size_t i = 0; i < n; ++i) {
+        call(items[i]);
+        const double t0 = now_ns();
+        call(items[i]);
+        items[i].calls = std::max<size_t>(std::max(o.min_calls, 1u), size_t(o.sample_ns / std::max(now_ns() - t0, 1.0)));
+    }
+    for (unsigned r = 0; r < rounds; ++r)
+        for (size_t g0 = 0; g0 < n;) {
+            size_t g1 = g0;
+            while (g1 < n && items[g1].method == items[g0].method && items[g1].square == items[g0].square) ++g1;
+            for (const double t0 = now_ns(); now_ns() - t0 < 1e6;) call(items[g0]);   // settle
+            for (size_t j = 0; j < g1 - g0; ++j) {
+                fp_item &it = items[g0 + (j + size_t(r) * 997) % (g1 - g0)];
+                call(it);
+                const double t0 = now_ns();
+                for (size_t c = 0; c < it.calls; ++c) call(it);
+                it.reps[r] = (now_ns() - t0) / double(it.calls);
+            }
+            g0 = g1;
+        }
+    for (size_t i = 0; i < n; ++i) {
+        double v[max_rounds];
+        std::copy(items[i].reps, items[i].reps + rounds, v);
+        std::sort(v, v + rounds);
+        items[i].ns = v[rounds / 2];
+        if (report) {
+            tune_sample t{items[i].square != 0, items[i].square ? tune_kind::fp_sqr : tune_kind::fp_mul, items[i].k,
+                          items[i].k, {}, items[i].ns, items[i].reps, rounds, {}, items[i].method, 1};
+            report(ctx, t);
+        }
+    }
+    // the intervals, per operation: at each grid k the methods' times (INFINITY where one does not run); keep the
+    // current method while it is within tolerance of the fastest, else switch to the one that stays so longest
+    tuning t = base;
+    for (const bool square : {false, true}) {
+        constexpr unsigned nm = 3;
+        uint64_t *keys = stack.take<uint64_t>(512);
+        double(*cost)[nm] = reinterpret_cast<double(*)[nm]>(stack.take<double>(512 * nm));
+        size_t nk = 0;
+        grid(fp_first_k_min, fp_key_hi, [&](uint64_t k) {
+            if (nk >= 512) return;
+            keys[nk] = k;
+            for (unsigned m = 0; m < nm; ++m) cost[nk][m] = INFINITY;
+            ++nk;
+        });
+        for (size_t i = 0; i < n; ++i) {
+            if (items[i].square != square) continue;
+            for (size_t j = 0; j < nk; ++j)
+                if (keys[j] == items[i].k) cost[j][items[i].method] = items[i].ns;
+        }
+        auto within = [&](size_t j, unsigned m) {
+            double best = INFINITY;
+            for (unsigned c = 0; c < nm; ++c) best = std::min(best, cost[j][c]);
+            return cost[j][m] <= best * (1 + o.tolerance);
+        };
+        uint64_t *ends = stack.take<uint64_t>(512);
+        fp_entry *data = stack.take<fp_entry>(512);
+        size_t count = 0;
+        unsigned cur = nm;
+        for (size_t j = 0; j < nk; ++j) {
+            if (cur < nm && within(j, cur)) continue;
+            unsigned pick = 0;
+            size_t reach = 0;
+            for (unsigned m = 0; m < nm; ++m) {
+                size_t r = j;
+                while (r < nk && within(r, m)) ++r;
+                if (r > reach) reach = r, pick = m;
+            }
+            if (cur < nm) ends[count - 1] = keys[j - 1];
+            ends[count] = UINT64_MAX;
+            data[count] = fp_entry{uint8_t(pick), {0, 0, 0}};
+            ++count;
+            cur = pick;
+        }
+        fp_route &rt = t.fp[unsigned(square ? fp_route_op::sqr : fp_route_op::mul)];
+        rt.first_k = fp_first_k_min;
+        rt.key = make_table<uint32_t, fp_entry>(stack, key_class(fp_first_k_min), ends, data, count);
+    }
     bytes = tuning_serialize(t, machine, out, cap);
     if (bytes > cap) {
         status r;

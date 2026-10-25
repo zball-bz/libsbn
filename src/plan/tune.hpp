@@ -76,7 +76,7 @@ struct tune_options {
 // Bailey's layout (mid_ntt48mb), a PQ16 shape's minus ring folded (mid_pq16f).
 enum class tune_kind : uint8_t {
     pq16 = 0, u52 = 1, ntt48 = 2, small = 3, fold = 4, mullo = 5, mid_small = 6, mid_pq16 = 7, mid_ntt48 = 8, mid_full = 9,
-    mid_ntt48m = 10, mid_ntt48mb = 11, mid_pq16f = 12
+    mid_ntt48m = 10, mid_ntt48mb = 11, mid_pq16f = 12, fp_mul = 13, fp_sqr = 14
 };
 
 struct tune_sample {
@@ -129,5 +129,16 @@ inline constexpr uint64_t mid_key_hi = uint64_t(1) << 19, mid_ring_key_hi = uint
 size_t tune_mulmid_stack_bytes() noexcept;
 status tune_mulmid(frame &stack, const tune_options &, const tuning &base, const char *machine, void *out, size_t cap,
                    size_t &bytes, tune_report report = nullptr, void *ctx = nullptr) noexcept;
+
+// The fp products' routes (plan/tuning.hpp fp_route, docs/design/fp-large.md step 1; owner 2026-10-26: by measurement
+// above 200 limbs), measured alone and written with every other table of `base`: fmul and fsqr on the high shape (k x k
+// operands, k result limbs) at every k of the 1/16-octave grid from fp_first_k_min to fp_key_hi, each method (plan/fp.hpp
+// fp_method: the S kernel to 512, the full product, for fmul the middle product's window) executed serially by its plan
+// (the products' own routes from `base`), by tune's protocol (fp_mul / fp_sqr samples: role = the method, an = bn = k).
+// The intervals from fp_first_k_min as tune's: the method that stays within `tolerance` of the fastest longest; above
+// the last grid key the last interval's method stays.
+inline constexpr uint64_t fp_key_hi = uint64_t(1) << 22;
+status tune_fp(frame &stack, const tune_options &, const tuning &base, const char *machine, void *out, size_t cap,
+               size_t &bytes, tune_report report = nullptr, void *ctx = nullptr) noexcept;
 
 }  // namespace sbn4::plan
