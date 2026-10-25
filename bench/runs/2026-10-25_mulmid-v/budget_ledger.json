@@ -53,5 +53,16 @@
    }
   ],
   "total_s": 3600.0
+ },
+ "mulmid-v4-tab-1025f-w1": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mulmid-v4-tab-1025f-w1",
+    "spent_s": 8.6,
+    "t": 1792892719.5031023
+   }
+  ],
+  "total_s": 900.0
  }
 }

@@ -1,0 +1,151 @@
+{
+ "name": "mulmid-v4-tab-1025f-w1",
+ "operations": [
+  "mulmid"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-mulmid/build/native/bench/perf_mulmid_v4",
+ "impls": {
+  "v4.mulmid": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1025f.pair",
+   "code": "fb05df304adc9ed0",
+   "desc": "libsbn v4 middle product (branch mulmid 2d470c0c, code fb05df304adc9ed0, tables 2026-10-25r): the default table, paired in the same processes with v4.mulmid.alt (diagnostic: the PQ16/NTT48 crossover at n 10K-70K)",
+   "arena": false,
+   "min": 10000,
+   "max": 140000,
+   "model": [
+    [
+     1,
+     3e-09
+    ],
+    [
+     16,
+     6e-08
+    ],
+    [
+     64,
+     3e-07
+    ],
+    [
+     256,
+     2.5e-06
+    ],
+    [
+     1024,
+     9e-06
+    ],
+    [
+     4096,
+     4e-05
+    ],
+    [
+     16384,
+     0.00019
+    ],
+    [
+     65536,
+     0.00107
+    ],
+    [
+     262144,
+     0.0059
+    ],
+    [
+     1048576,
+     0.0275
+    ],
+    [
+     4194304,
+     0.13
+    ]
+   ]
+  },
+  "v4.mulmid.alt": {
+   "lib": "libsbn/diag",
+   "ver": "v4-1025f.nomid",
+   "code": "fb05df304adc9ed0",
+   "desc": "libsbn v4 middle product, the same library with a W1 reference table tuned the same way but the NTT48 middle recipe only from key 98305 (tuning-mulmid-nomid.bin through SBN4_ALT_TUNING): PQ16 rings below",
+   "arena": false,
+   "min": 10000,
+   "max": 140000,
+   "model": [
+    [
+     1,
+     3e-09
+    ],
+    [
+     16,
+     6e-08
+    ],
+    [
+     64,
+     3e-07
+    ],
+    [
+     256,
+     2.5e-06
+    ],
+    [
+     1024,
+     9e-06
+    ],
+    [
+     4096,
+     4e-05
+    ],
+    [
+     16384,
+     0.00019
+    ],
+    [
+     65536,
+     0.00107
+    ],
+    [
+     262144,
+     0.0059
+    ],
+    [
+     1048576,
+     0.0275
+    ],
+    [
+     4194304,
+     0.13
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1",
+   "impls": [
+    "v4.mulmid",
+    "v4.mulmid.alt"
+   ]
+  }
+ ],
+ "driver_cpus_env": true,
+ "grid": {
+  "min": 10000,
+  "max": 140000,
+  "octave_steps": 16
+ },
+ "facts_tool": "/home/dev/bigint/libsbn_v4-mulmid/bench/runs/2026-10-25_mulmid-v/facts.sh",
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261025,
+ "budget_s": 900,
+ "method_key": "mulmid-v4-tab-1025f-w1",
+ "method_budget_s": 900,
+ "tags": [
+  "mulmid",
+  "table-ab"
+ ],
+ "oracle": "window",
+ "point_procs": 3,
+ "layouts": 8
+}

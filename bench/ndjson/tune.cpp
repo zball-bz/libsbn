@@ -9,7 +9,8 @@
 //                               (BASE's own dropped; routes / lows: only those of NEW, the others stay BASE's);
 //                               the serial routes and short products stay BASE's
 //   tune show BLOB              the intervals and short-side bounds of a blob, as text
-//   tune mulmid BASE OUT.bin [rounds=R] [sample=US] [cpus=LIST]   the middle product's routes measured alone
+//   tune mulmid BASE OUT.bin [rounds=R] [sample=US] [cpus=LIST] [middle_lo=K]   the middle product's routes measured
+//                               alone (middle_lo: the NTT48 middle recipe only from key K, a reference table)
 //                               (plan/tune.hpp tune_mulmid), written with every other table of BASE (a blob, or
 //                               'default': the library's own)
 // The library's default tables are such a blob from the reference machine, timed under bh
@@ -264,6 +265,7 @@ int main(int argc, char **argv) {
         else if (!std::strncmp(argv[i], "sample=", 7)) o.sample_ns = 1e3 * std::strtod(argv[i] + 7, nullptr);
         else if (!std::strncmp(argv[i], "calls=", 6)) o.min_calls = unsigned(std::strtoul(argv[i] + 6, nullptr, 10));
         else if (!std::strcmp(argv[i], "nofold")) o.fold = false;
+        else if (!std::strncmp(argv[i], "middle_lo=", 10)) o.middle_lo = std::strtoull(argv[i] + 10, nullptr, 10);
         else if (!std::strcmp(argv[i], "mullofull")) o.mullo_kernels = false;
         else if (!std::strncmp(argv[i], "cpus=", 5)) {
             for (const char *c = argv[i] + 5; *c;) {

@@ -804,6 +804,10 @@ constexpr size_t mid_max_items = 16384;
 constexpr uint64_t mid_operand = mid_ring_key_hi + 1024;
 constexpr size_t mid_max_rings = 5 * 7 * 96;   // widths 1, 2, 4, 8, 16 by 4 .. 10 primes on the 1/8-octave grid to 2^23
 constexpr uint8_t mid_u52 = 1, mid_probe_bn = 2, mid_probe_len = 4;   // tune_sample::role bits of mid items
+// mid_pq16: the ring timed at 3/4 of its top key too (2026-10-25, bench/runs/2026-10-25_mulmid-v: a ring is not a
+// constant, at 0.85-0.9 of its top key it took 0.89 of its top time, and the constant made the Flat middle win keys
+// 24577-47075 that the ring runs 0.87-0.93 of it in bh's same-run pairs); its cost interpolated between the two
+constexpr uint8_t mid_ring_low = 8;
 
 struct mid_item {
     tune_kind kind;
@@ -999,13 +1003,27 @@ status mid_build(frame &stack, const tune_options &o, const mid_item *items, siz
                 cs[nc++] = c;
             }
         }
-    for (size_t i = 0; i < n; ++i) {   // the PQ16 rings
+    for (size_t i = 0; i < n; ++i) {   // the PQ16 rings: linear between their two keys where both were timed
         const mid_item &it = items[i];
-        if (it.kind != tune_kind::mid_pq16 || !counts(it) || it.key_hi < first) continue;
+        if (it.kind != tune_kind::mid_pq16 || (it.role & mid_ring_low) || !counts(it) || it.key_hi < first) continue;
         const core::pq16_shape &s = it.shape;
-        cs[nc++] = {{s.nfull, uint8_t(mulmid_tune_tier::pq16_ring), uint8_t(s.radix), uint8_t(s.recipe),
-                     uint8_t(s.bits | (s.balanced ? 0x80 : 0)), uint32_t(it.hi), 0},
-                    1, it.ns, first, it.key_hi, false, nullptr, nullptr, 0};
+        const mid_item *low = nullptr;
+        for (size_t j = 0; j < n && !low; ++j) {
+            const mid_item &o = items[j];
+            if (o.kind == tune_kind::mid_pq16 && (o.role & mid_ring_low) && o.width == it.width && o.key_hi == it.key_hi &&
+                o.shape.nfull == s.nfull && o.shape.branch == s.branch && o.shape.radix == s.radix &&
+                o.shape.recipe == s.recipe && o.shape.bits == s.bits && o.shape.balanced == s.balanced)
+                low = &o;
+        }
+        const mulmid_entry e{s.nfull, uint8_t(mulmid_tune_tier::pq16_ring), uint8_t(s.radix), uint8_t(s.recipe),
+                             uint8_t(s.bits | (s.balanced ? 0x80 : 0)), uint32_t(it.hi), 0};
+        if (low) {
+            uint64_t *keys = stack.take<uint64_t>(2);
+            double *vals = stack.take<double>(2);
+            keys[0] = low->an + 1, keys[1] = it.key_hi;
+            vals[0] = std::min(low->ns, it.ns), vals[1] = it.ns;
+            cs[nc++] = {e, 0, 0, first, it.key_hi, false, keys, vals, 2};
+        } else cs[nc++] = {e, 1, it.ns, first, it.key_hi, false, nullptr, nullptr, 0};
     }
     if (!nc) {
         status s;
@@ -1187,6 +1205,9 @@ status tune_mulmid(frame &stack, const tune_options &o, const tuning &base, cons
         if (k < mid_first_key) continue;
         const mulmid_method m{mulmid_tier::pq16_ring, sh, 0};
         if (add(tune_kind::mid_pq16, newton_an(k), newton_bn(k), 0, 1, &m)) items[n - 1].key_hi = k, items[n - 1].hi = hi;
+        const uint64_t kl = std::max<uint64_t>(mid_first_key, 3 * k / 4);
+        if (kl < k && add(tune_kind::mid_pq16, newton_an(kl), newton_bn(kl), mid_ring_low, 1, &m))
+            items[n - 1].key_hi = k, items[n - 1].hi = hi;
     }
     // The NTT48 rings, serially and at each width within the team: at every 1/8-octave grid key from 8192 to 2^23 the
     // ring each prime count's query takes (the trunk narrows as the operands grow, so a count's rings do not simply
@@ -1233,7 +1254,7 @@ status tune_mulmid(frame &stack, const tune_options &o, const tuning &base, cons
             for (const bool bailey : {false, true}) {
                 const mulmid_method m{bailey ? mulmid_tier::ntt48_middle_bailey : mulmid_tier::ntt48_middle, {}, np};
                 const tune_kind kind = bailey ? tune_kind::mid_ntt48mb : tune_kind::mid_ntt48m;
-                const uint64_t lo_key = !bailey ? mid_ntt_key_lo : w > 1 ? mid_bailey_key_lo : mid_bailey_key_lo_serial;
+                const uint64_t lo_key = std::max<uint64_t>(o.middle_lo, !bailey ? mid_ntt_key_lo : w > 1 ? mid_bailey_key_lo : mid_bailey_key_lo_serial);
                 auto row_log = [&](uint64_t k) {
                     ntt48_plan q;
                     return ntt48_query_middle(newton_an(k), newton_bn(k), np, q, w, bailey).ok() && q.width == w
@@ -1289,7 +1310,7 @@ status tune_mulmid(frame &stack, const tune_options &o, const tuning &base, cons
             if (it.kind != tune_kind::mid_pq16 || it.width != 1 || it.key_hi < team_min_total || !core::pq16_team_splits(it.shape, w))
                 continue;
             const mulmid_method m{mulmid_tier::pq16_ring, it.shape, 0};
-            if (add(tune_kind::mid_pq16, it.an, it.bn, 0, w, &m)) items[n - 1].key_hi = it.key_hi, items[n - 1].hi = it.hi;
+            if (add(tune_kind::mid_pq16, it.an, it.bn, it.role, w, &m)) items[n - 1].key_hi = it.key_hi, items[n - 1].hi = it.hi;
         }
         full_grid(team_min_total, w);
     }

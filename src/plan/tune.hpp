@@ -67,6 +67,7 @@ struct tune_options {
     double tolerance = 0.015;   // a choice stays while within this fraction of the fastest
     bool fold = true;           // false: no fold candidates (a same-vocabulary reference table)
     bool mullo_kernels = true;  // false: short products by the full product only (a reference table)
+    uint64_t middle_lo = 0;     // tune_mulmid: the NTT48 middle recipe's first key (0: 8192; a reference table)
     team_view team{};           // the widths of tune_widths within it get routes of their own (led by the caller)
 };
 
