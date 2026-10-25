@@ -76,6 +76,16 @@
      "-DFPB_V3=1"
     ]
    },
+   "comp_env": {
+    "include": "FPBENCH_COMP_INCLUDE",
+    "link": "FPBENCH_COMP_LINK",
+    "flags": [
+     "-DFPB_COMP=1"
+    ],
+    "sources": [
+     "bench/ndjson/fpcomp.c"
+    ]
+   },
    "layouts": 24
   }
  ]

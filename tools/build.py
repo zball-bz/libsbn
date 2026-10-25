@@ -247,7 +247,16 @@ def ndjson(b, archive, out):
         env = d.get('archive_env')
         if env and os.environ.get(env['name']):
             extra, flags = [os.environ[env['name']]], list(env.get('flags', []))
-        objs = b.compile_all([(p, 'cxx', d['group'], 'bench/', ('-Ibench', *flags)) for p in d['sources']])
+        # comp_env: competitor libraries, named by the environment (fpbench: MPFR, FLINT, GMP; include directories in
+        # <include> separated by ':', archives in <link> separated by ':'); then its C sources and its flags come in
+        comp, csrc, cinc = d.get('comp_env'), [], []
+        if comp and os.environ.get(comp['include']) and os.environ.get(comp['link']):
+            cinc = ['-I' + i for i in os.environ[comp['include']].split(':') if i]
+            extra += [a for a in os.environ[comp['link']].split(':') if a]
+            flags += list(comp.get('flags', []))
+            csrc = list(comp.get('sources', []))
+        objs = b.compile_all([(p, 'cxx', d['group'], 'bench/', ('-Ibench', *flags)) for p in d['sources']]
+                             + [(p, 'c', d['group'], 'bench/', ('-Ibench', *cinc, '-Wno-unused-parameter')) for p in csrc])
         exe = out / d['name']
         subprocess.run([b.tools['cxx'], '-fuse-ld=lld', *map(str, objs), str(archive), *extra, '-pthread', '-lm', '-o', str(exe)],
                        check=True)

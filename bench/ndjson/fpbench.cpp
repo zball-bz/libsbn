@@ -17,13 +17,19 @@
 //   usage: fpbench time [k ...] (default: the fp grid, 96 k from 1 to 512) | fpbench check [k ...] (v4 against v3, bit for
 //          bit, on the pools: the port's receipt); env OPS, MODES (hot,cold), BEST (3), WARM (1), TMIN (50000), ROUNDS (2),
 //          BH_SEED (the shuffle; unset: off).
+#include "api/fp.hpp"
 #include "fp/kernel.hpp"
+#include "region/region.hpp"
+#if FPB_COMP
+#include "fpcomp.h"
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <sched.h>
 #include <string>
 #include <sys/mman.h>
 #include <vector>
@@ -56,7 +62,8 @@ asm(".text\n.p2align 6\n.globl fpb_nop\n.globl fpb_nop2\nfpb_nop:\nfpb_nop2:\n\t
 
 namespace {
 
-constexpr int P = 32;
+constexpr int PMAX = 32;
+int P = 32;   // the pool's slots at the current point: 32 to k = 512, fewer above (make)
 enum Op { INV, DIV, SQRT, RSQRT, ADD, SUB, MUL, SQR };       // d6bench's values (they seed the pools)
 const char *op_name[] = {"inv", "div", "sqrt", "rsqrt", "add", "sub", "mul", "sqr"};
 const char *method[] = {"inv", "fdiv", "fsqrt", "rsqrt", "fadd", "fsub", "fmul", "fsqr"};   // bh's fp methods
@@ -64,10 +71,37 @@ const Op op_order[] = {ADD, SUB, MUL, SQR, DIV, SQRT, INV, RSQRT};
 bool binop(Op op) { return op == DIV || op == ADD || op == SUB || op == MUL; }
 int which_of(Op op) { return op == INV ? 1 : binop(op) ? 2 : 0; }   // fresh bits: 0 a, 1 b, 2 a and b (b from set s + 32)
 
-struct Row { const char *s; Op op; Fn f; Fn2 f2; int64_t kmax; };
+// The exec entries (api/fp.hpp) on the process's region and team: the v4 rows above the inline range, where the
+// operation's measured route decides (the S kernel inline below it, which the rows call directly).
+sbn4::region g_reg;
+unsigned g_width = 1;
+fxr v4_mul_x(limb *z, const fx *a, const fx *b, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::mul(g_reg.exec(), r, z, *a, *b, leps).ok()) std::abort();
+    return r;
+}
+fxr v4_sqr_x(limb *z, const fx *a, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::sqr(g_reg.exec(), r, z, *a, leps).ok()) std::abort();
+    return r;
+}
+
+// A row: the kernel (f / f2) to k = xfrom - 1, the exec entry (xf / xf2) from xfrom (0: none), to kmax; lib >= 0: a
+// competitor (fpcomp.h, made per point), its own copies of the operands and its own fresh bits.
+struct Row { const char *s; Op op; Fn f; Fn2 f2; int64_t kmax; Fn xf = nullptr; Fn2 xf2 = nullptr; int64_t xfrom = 0; int lib = -1; };
+
+// The competitors (built with FPB_COMP): their series names, fpcomp's library ids in that order; up to CKMAX limbs.
+const char *comp_series[] = {"mpfr", "arf", "nfloat", "mpf", "arb", "mp_real"};
+int64_t g_comp_kmax = 512;
+int comp_index(const char *s) {
+    for (int i = 0; i < 6; ++i)
+        if (!strcmp(s, comp_series[i])) return i;
+    return -1;
+}
 const Row ROWS[] = {
     {"v4", ADD, nullptr, sbn4_fp_add, 1 << 30}, {"v4", SUB, nullptr, sbn4_fp_sub, 1 << 30},
-    {"v4", MUL, nullptr, sbn4_fp_mul, 512},     {"v4", SQR, sbn4_fp_sqr, nullptr, 512},
+    {"v4", MUL, nullptr, sbn4_fp_mul, int64_t(1) << 22, nullptr, v4_mul_x, sbn4::plan::fp_inline_max + 1},
+    {"v4", SQR, sbn4_fp_sqr, nullptr, int64_t(1) << 22, v4_sqr_x, nullptr, sbn4::plan::fp_inline_max + 1},
     {"v4", DIV, nullptr, sbn4_fp_div, 512},     {"v4", SQRT, sbn4_fp_sqrt, nullptr, 512},
     {"v4", INV, sbn4_fp_inv, nullptr, 512},     {"v4", RSQRT, sbn4_fp_rsqrt, nullptr, 512},
     {"v3", ADD, nullptr, sbn3f_add, 1 << 30},   {"v3", SUB, nullptr, sbn3f_sub, 1 << 30},
@@ -75,6 +109,8 @@ const Row ROWS[] = {
     {"v3", DIV, nullptr, sbn3f_div, 512},       {"v3", SQRT, sbn3f_sqrt, nullptr, 512},
     {"v3", INV, sbn3f_inv, nullptr, 512},       {"v3", RSQRT, sbn3f_rsqrt, nullptr, 512}};
 bool linked(const Row &r) { return r.f || r.f2; }
+Fn fn_at(const Row &r, int64_t k) { return r.xfrom && k >= r.xfrom ? r.xf : r.f; }
+Fn2 fn2_at(const Row &r, int64_t k) { return r.xfrom && k >= r.xfrom ? r.xf2 : r.f2; }
 
 // d6bench's generator and pools
 uint64_t s0 = 0x9e3779b97f4a7c15, s1 = 0xbf58476d1ce4e5b9;
@@ -100,11 +136,11 @@ template <class T> void shuffle(std::vector<T> &v) {
 struct Pool {
     std::vector<uint64_t> buf;
     uint64_t *z0;
-    fx a[P], b[P];
-    int64_t leps[P];
+    fx a[PMAX], b[PMAX];
+    int64_t leps[PMAX];
     int64_t n, stride;
     std::vector<uint64_t> mut;
-    uint64_t *ta[P], *tb[P];
+    uint64_t *ta[PMAX], *tb[PMAX];
     uint64_t rc = 0;
 };
 void make(Pool &p, Op op, int64_t n) {
@@ -113,7 +149,9 @@ void make(Pool &p, Op op, int64_t n) {
     s1 = 0xbf58476d1ce4e5b9;
     for (int i = 0; i < 8; ++i) (void)rnd();
     p.n = n;
-    p.stride = (4 * n + 24 + 7) & ~int64_t(7);
+    // above 512 limbs fewer slots (back-to-back calls of microseconds and more) and outputs of 2n limbs
+    P = n <= 512 ? PMAX : int(std::max<int64_t>(2, std::min<int64_t>(PMAX, 16384 / n)));
+    p.stride = ((n <= 512 ? 4 * n : 2 * n) + 24 + 7) & ~int64_t(7);
     p.buf.assign(size_t(3 * P * p.stride + 8 + 520), 0);
     uint64_t *base = (uint64_t *)((uintptr_t(p.buf.data()) + 63) & ~uintptr_t(63)) + off;
     p.z0 = base + 2 * P * p.stride;
@@ -162,6 +200,9 @@ void mutate(Pool &p, int which) {
     if (which == 1) put_set(p.tb, p.mut.data() + size_t(s & 63) * (2 * P), p.n);
     if (which == 2) put_set(p.tb, p.mut.data() + size_t((s + 32) & 63) * (2 * P), p.n);
 }
+
+uint64_t g_ram_budget = 0;   // BH_RAM_BUDGET (bytes; 0: none)
+char g_hot_mode[16] = "hot";
 
 // timing: APERF core cycles; GHz = TSC GHz x APERF / MPERF over the point
 double tsc_ghz;
@@ -213,6 +254,12 @@ void emit(const char *s, Op op, const char *mode, int64_t k, double cyc, double 
           double cost) {
     const bool lib = !strcmp(s, "v4") || !strcmp(s, "v3");
     std::printf("{\"t\":\"m\",\"s\":\"%s\",\"mode\":\"%s\",\"a\":{", s, mode);
+#if FPB_COMP
+    if (const int c = comp_index(s); c >= 0)
+        std::printf("\"op\":\"%s\",\"lib\":\"%s\",\"ver\":\"%s\",\"shape\":\"%s.same\"", method[op], comp_lib_label(c),
+                    comp_ver_label(c), op_name[op]);
+    else
+#endif
     if (lib) {
         const bool v4 = s[1] == '4';
         std::printf("\"op\":\"%s\",\"lib\":\"libsbn\",\"ver\":\"%s\",\"code\":\"%s\",\"shape\":\"%s.same\"", method[op],
@@ -221,7 +268,18 @@ void emit(const char *s, Op op, const char *mode, int64_t k, double cyc, double 
     } else {
         std::printf("\"shape\":\"%s.same\"", op_name[op]);
     }
-    std::printf("},\"x\":[%lld],\"cyc\":%.3f,\"ghz\":%.4f,\"clk\":\"aperf\",\"k\":%ld,\"reps\":[", (long long)k, cyc, ghz, calls);
+    std::printf("},\"x\":[%lld],\"cyc\":%.3f,\"ghz\":%.4f,\"clk\":\"aperf\",\"k\":%ld,", (long long)k, cyc, ghz, calls);
+    if (lib && s[1] == '4' && (op == MUL || op == SQR) && k > sbn4::plan::fp_inline_max) {   // the route's method, the product
+        const sbn4::fp::mulshape sh{k, k, k, false};
+        sbn4::plan::fp_plan pl;
+        if (sbn4::plan::fp_mul_query(sh, op == SQR, {0, g_width}, pl).ok()) {
+            const sbn4::plan::fp_info d = sbn4::plan::fp_describe(pl);
+            const char *m = d.method == sbn4::plan::fp_method::s_kernel ? "S kernel" : d.method == sbn4::plan::fp_method::full ? "full product" : "middle product";
+            std::printf("\"facts\":{\"fp_method\":\"%s\",\"algorithm\":\"%s\",\"workers\":%u},", m,
+                        sbn4::plan::mul_algorithm_name(d.product.algorithm), unsigned(d.product.width ? d.product.width : 1));
+        }
+    }
+    std::printf("\"reps\":[");
     for (size_t i = 0; i < reps.size(); ++i) std::printf("%s%.2f", i ? "," : "", reps[i]);
     std::printf("],\"cost_s\":%.6f}\n", cost);
 }
@@ -232,7 +290,7 @@ void emit_skip(const char *s, Op op, const char *mode, int64_t k, const char *wh
                 env_or(s[1] == '4' ? "V4_CODE" : "V3_CODE", "-"), op_name[op], (long long)k, why);
 }
 
-// hot: one pool round = mutate + one call per slot
+// hot: one pool round = mutate + one call per slot (the mode hot-ww on a team of w ranks: g_hot_mode)
 template <class F> void hot_row(const char *s, Op op, int64_t k, F &&round) {
     const Cal c = cal_begin();
     uint64_t t0 = clk();
@@ -250,7 +308,7 @@ template <class F> void hot_row(const char *s, Op op, int64_t k, F &&round) {
         best = std::min(best, t);
         samples.push_back(double(t) / double(reps * P));
     }
-    emit(s, op, "hot", k, double(best) / double(reps * P), cal_ghz(c), reps * P, samples, cal_secs(c));
+    emit(s, op, g_hot_mode, k, double(best) / double(reps * P), cal_ghz(c), reps * P, samples, cal_secs(c));
 }
 
 // cold: the eviction buffers in one 2 MB huge page
@@ -287,6 +345,7 @@ struct CRow {
     const char *s;
     Fn f;
     Fn2 f2;
+    int lib = -1;
 };
 void cold_unit(Pool &p, Op op, std::vector<CRow> rows) {
     const bool bin = binop(op);
@@ -299,6 +358,10 @@ void cold_unit(Pool &p, Op op, std::vector<CRow> rows) {
     const Cal c = cal_begin();
     for (int r = 0; r < g_rounds; ++r) {
         mutate(p, which);
+#if FPB_COMP
+        for (const CRow &w : rows)
+            if (w.lib >= 0) comp_mut_apply(w.lib, int(p.rc - 1));
+#endif
         for (int i = 0; i < P; ++i) {
             shuffle(ord);
             for (int j : ord) {
@@ -335,19 +398,56 @@ void cold_unit(Pool &p, Op op, std::vector<CRow> rows) {
 }
 
 void time_op(Pool &p, Op op, int64_t k, bool hot, bool cold) {
+    if (k > 512) cold = false;
     make(p, op, k);
     const bool bin = binop(op);
     const int which = which_of(op);
     std::vector<const Row *> rows;
     for (const Row &r : ROWS) {
         if (r.op != op || !linked(r) || !want_list("ROWS", r.s)) continue;
+        if (k <= r.kmax && k > 512 && (op == MUL || op == SQR)) {   // pool and frame within the RAM budget
+            sbn4::plan::fp_plan pl;
+            const sbn4::fp::mulshape sh{k, k, k, false};
+            const uint64_t pool = uint64_t(3) * uint64_t(P) * uint64_t(p.stride) * 8, budget = g_ram_budget;
+            const bool q = sbn4::plan::fp_mul_query(sh, op == SQR, {0, g_width}, pl).ok();
+            if (!q || (budget && pool + pl.frame_bytes + (uint64_t(64) << 20) > budget)) {
+                char why[160];
+                std::snprintf(why, sizeof why, "memory: needs %llu bytes (pool %llu, frame %llu), budget %llu",
+                              (unsigned long long)(pool + pl.frame_bytes), (unsigned long long)pool,
+                              (unsigned long long)pl.frame_bytes, (unsigned long long)budget);
+                if (hot) emit_skip(r.s, op, g_hot_mode, k, why);
+                continue;
+            }
+        }
         if (k <= r.kmax) rows.push_back(&r);
         else {
             const std::string why = "not built: " + std::string(r.s) + " " + op_name[op] + " takes k <= " + std::to_string(r.kmax);
-            if (hot) emit_skip(r.s, op, "hot", k, why.c_str());
+            if (hot) emit_skip(r.s, op, g_hot_mode, k, why.c_str());
             if (cold) emit_skip(r.s, op, "cold", k, why.c_str());
         }
     }
+#if FPB_COMP
+    std::vector<Row> comp_rows;   // this point's competitors (fpcomp: the pool converted once, outside the timer)
+    if (k <= g_comp_kmax) {
+        static const int cop[] = {COMP_INV, COMP_DIV, COMP_SQRT, COMP_RSQRT, COMP_ADD, COMP_SUB, COMP_MUL, COMP_SQR};
+        bool any = false;
+        for (int c = 0; c < COMP_NLIB; ++c) any |= want_list("ROWS", comp_series[c]);
+        if (any) {
+            comp_setup(reinterpret_cast<const comp_fx *>(p.a), reinterpret_cast<const comp_fx *>(p.b), P, long(k));
+            comp_mut_prepare(p.mut.data(), which);
+            for (int c = 0; c < COMP_NLIB; ++c) {
+                if (!want_list("ROWS", comp_series[c]) || !comp_has(c, cop[op])) continue;
+                // the same ABI (fpcomp.h: comp_fx / comp_fxr are fx / fxr), cast through the generic function type
+                using generic = void (*)();
+                Row r{comp_series[c], op, reinterpret_cast<Fn>(reinterpret_cast<generic>(comp_fn_of(c, cop[op]))),
+                      reinterpret_cast<Fn2>(reinterpret_cast<generic>(comp_fn2_of(c, cop[op]))), int64_t(1) << 22};
+                r.lib = c;
+                if (r.f || r.f2) comp_rows.push_back(r);
+            }
+            for (const Row &r : comp_rows) rows.push_back(&r);
+        }
+    }
+#endif
     std::vector<int> modes;
     if (hot) modes.push_back(0);
     if (cold) modes.push_back(1);
@@ -355,7 +455,7 @@ void time_op(Pool &p, Op op, int64_t k, bool hot, bool cold) {
     for (int md : modes) {
         if (md == 1) {
             std::vector<CRow> cr;
-            for (const Row *r : rows) cr.push_back({r->s, r->f, r->f2});
+            for (const Row *r : rows) cr.push_back({r->s, fn_at(*r, k), fn2_at(*r, k), r->lib});
             cold_unit(p, op, cr);
             continue;
         }
@@ -363,18 +463,26 @@ void time_op(Pool &p, Op op, int64_t k, bool hot, bool cold) {
         shuffle(hr);
         for (const Row *r : hr) {
             if (bin) {
-                const Fn2 f = r->f2;
+                const Fn2 f = fn2_at(*r, k);
+                const int lib = r->lib;
                 hot_row(r->s, op, k, [&] {
-                    mutate(p, which);
+                    if (lib < 0) mutate(p, which);
+#if FPB_COMP
+                    else comp_mut_next(lib);
+#endif
                     for (int i = 0; i < P; ++i) {
                         const fxr r_ = f(p.z0 + i * p.stride, &p.a[i], &p.b[i], p.leps[i]);
                         asm volatile("" ::"r"(r_.e) : "memory");
                     }
                 });
             } else {
-                const Fn f = r->f;
+                const Fn f = fn_at(*r, k);
+                const int lib = r->lib;
                 hot_row(r->s, op, k, [&] {
-                    mutate(p, which);
+                    if (lib < 0) mutate(p, which);
+#if FPB_COMP
+                    else comp_mut_next(lib);
+#endif
                     for (int i = 0; i < P; ++i) {
                         const fxr r_ = f(p.z0 + i * p.stride, which == 1 ? &p.b[i] : &p.a[i], p.leps[i]);
                         asm volatile("" ::"r"(r_.e) : "memory");
@@ -404,8 +512,8 @@ int check(const std::vector<int64_t> &ks) {
                     z3.assign(size_t(4 * k + 8), 0);
                     z4.assign(size_t(4 * k + 8), 0);
                     const fx *x = which_of(op) == 1 ? &p.b[i] : &p.a[i];
-                    const fxr a = binop(op) ? r3->f2(z3.data(), &p.a[i], &p.b[i], p.leps[i]) : r3->f(z3.data(), x, p.leps[i]);
-                    const fxr b = binop(op) ? r4->f2(z4.data(), &p.a[i], &p.b[i], p.leps[i]) : r4->f(z4.data(), x, p.leps[i]);
+                    const fxr a = binop(op) ? fn2_at(*r3, k)(z3.data(), &p.a[i], &p.b[i], p.leps[i]) : fn_at(*r3, k)(z3.data(), x, p.leps[i]);
+                    const fxr b = binop(op) ? fn2_at(*r4, k)(z4.data(), &p.a[i], &p.b[i], p.leps[i]) : fn_at(*r4, k)(z4.data(), x, p.leps[i]);
                     ++calls;
                     if (a.e != b.e || a.ns != b.ns || z3 != z4) {
                         if (++differ <= 10) std::fprintf(stderr, "differ: %s k %lld slot %d\n", op_name[op], (long long)k, i);
@@ -426,36 +534,75 @@ int main(int argc, char **argv) {
     }
     std::vector<int64_t> ks;
     for (int i = 2; i < argc; ++i) ks.push_back(atoll(argv[i]));
-    if (ks.empty()) {   // the fp grid: every k to 16, then 1/16 octave to 512, and 230
+    const int64_t kmax = std::min<int64_t>(std::max<int64_t>(atoll(env_or("KMAX", "512")), 1), int64_t(1) << 22);
+    const int64_t kmin = atoll(env_or("KMIN", "1"));
+    if (ks.empty()) {   // the fp grid: every k to 16, then 1/16 octave to 512, and 230; above 512 to KMAX (default 512)
         for (int64_t k = 1; k <= 16; ++k) ks.push_back(k);
-        for (int i = 0; i <= 80; ++i) ks.push_back(int64_t(std::lround(16.0 * std::exp2(double(i) / 16.0))));
+        for (int i = 0;; ++i) {
+            const int64_t k = int64_t(std::lround(16.0 * std::exp2(double(i) / 16.0)));
+            if (k > kmax) break;
+            ks.push_back(k);
+        }
         ks.push_back(230);
         std::sort(ks.begin(), ks.end());
         ks.erase(std::unique(ks.begin(), ks.end()), ks.end());
+        ks.erase(std::remove_if(ks.begin(), ks.end(), [&](int64_t k) { return k > kmax || k < kmin; }), ks.end());
     }
     for (int64_t k : ks)
-        if (k < 1 || k > 512) return 2;
+        if (k < 1 || k > (int64_t(1) << 22)) return 2;
     if (!strcmp(argv[1], "check")) return check(ks);
     if (const char *v = getenv("BEST")) g_best = std::max(1, atoi(v));
     if (const char *v = getenv("WARM")) g_warm = std::max(0, atoi(v));
     if (const char *v = getenv("ROUNDS")) g_rounds = std::max(1, atoi(v));
     if (const char *v = getenv("TMIN")) g_tmin = std::max(1.0, atof(v));
     if (const char *v = getenv("BH_SEED")) g_shuf = strtoull(v, nullptr, 10) | 1;
-    const bool hot = want_list("MODES", "hot"), cold = want_list("MODES", "cold");
+    bool hot = want_list("MODES", "hot"), cold = want_list("MODES", "cold");
+    g_ram_budget = strtoull(env_or("BH_RAM_BUDGET", "0"), nullptr, 10);
+    g_comp_kmax = atoll(env_or("CKMAX", "512"));
+    {   // the region (address space; pages commit on demand) and, under bh's --cpuset, a team on BH_CPUS in rank order
+        sbn4::region_options o;
+        o.bytes = uint64_t(16) << 30;
+        std::vector<int> cpus;
+        const unsigned threads = unsigned(atoi(env_or("BH_THREADS", "1")));
+        for (const char *c = env_or("BH_CPUS", ""); *c;) {
+            char *e;
+            const long v = strtol(c, &e, 10);
+            if (e == c) break;
+            cpus.push_back(int(v));
+            c = *e == ',' ? e + 1 : e;
+        }
+        if (threads > 1 && cpus.size() >= threads) {
+            cpu_set_t self;
+            CPU_ZERO(&self);
+            CPU_SET(cpus[0], &self);
+            if (sched_setaffinity(0, sizeof self, &self) != 0) return 5;
+            o.team.cpus = cpus.data();
+            o.team.width = threads;
+            g_width = threads;
+            std::snprintf(g_hot_mode, sizeof g_hot_mode, "hot-w%u", threads);
+            cold = false;
+        }
+        if (!g_reg.create(o).ok()) return 5;
+    }
     calib_tsc();
     if (cold) evict_setup();
     std::printf("{\"t\":\"run\",\"bench\":\"v4fp\",\"harness\":\"v4-fpbench-1\",\"timer\":\"aperf\",\"evict\":\"thp\",\"dims\":[\"k\"],"
-                "\"units\":{\"cyc/limb\":\"cyc/k\"},\"modes\":{\"hot\":\"d6bench hotm: back-to-back calls over 32 slots with "
-                "fresh top limbs every round, best of %d batches, APERF cycles per call\",\"cold\":\"d6bench cold: eviction "
-                "(128 KB code, 96 KB data) before every call, median of %d samples, APERF cycles\"},\"floor\":{\"cold\":{\"*\":"
-                "\"nop\"}}}\n", g_best, 32 * g_rounds);
+                "\"units\":{\"cyc/limb\":\"cyc/k\"},\"facts\":{\"fp_method\":{\"kind\":\"cat\",\"desc\":\"the fp route's method "
+                "(api/fp.hpp)\"},\"algorithm\":{\"kind\":\"cat\",\"desc\":\"the integer product's algorithm\"},\"workers\":{\"kind\":"
+                "\"num\",\"desc\":\"team ranks the product uses\"}},\"modes\":{\"%s\":\"d6bench hotm: back-to-back calls over 32 "
+                "slots (above 512 limbs max(2, 16384 / k)) with fresh top limbs every round, best of %d batches, APERF cycles "
+                "per call; v4 fmul / fsqr above 200 limbs by the exec entries (api/fp.hpp) on the process's region%s\","
+                "\"cold\":\"d6bench cold: eviction (128 KB code, 96 KB data) before every call, median of %d samples, APERF "
+                "cycles\"},\"floor\":{\"cold\":{\"*\":\"nop\"}}}\n", g_hot_mode, g_best,
+                g_width > 1 ? " and its team (BH_CPUS)" : "", 32 * g_rounds);
     Pool p;
     std::vector<std::pair<int64_t, Op>> units;
     for (int64_t k : ks)
         for (Op op : op_order)
             if (want_list("OPS", op_name[op])) units.push_back({k, op});
     shuffle(units);
-    for (auto [k, op] : units) time_op(p, op, k, hot, cold);
+    for (auto [k, op] : units)
+        if (g_width == 1 || k >= 768) time_op(p, op, k, hot, cold);   // a team only above the products' serial range
     std::printf("{\"t\":\"end\"}\n");
     return 0;
 }
