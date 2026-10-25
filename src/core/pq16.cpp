@@ -14,6 +14,7 @@
 #include "core/u52/lane.hpp"
 #include "gen/pq16_envelope.hpp"
 #include "gen/pq16_fold.hpp"
+#include "gen/pq16_rest.hpp"
 
 namespace sbn4::core::pq16 {
 using namespace sbn4::core::u52;
@@ -271,6 +272,28 @@ static const gen::pq16_fold_admitted *fold_admitted(Shape s) noexcept {
            a.balanced == s.balanced && a.branch == s.branch ? &a : nullptr;
 }
 
+// The (ring, rest) bound of a shape's minus ring (src/gen/pq16_rest.hpp, same order), or null.
+static const gen::pq16_rest_admitted *rest_admitted(Shape s) noexcept {
+    auto less = [](const gen::pq16_rest_admitted &a, const Shape &b) {
+        if (a.nfull != b.nfull) return a.nfull < b.nfull;
+        if (a.radix != b.radix) return a.radix < b.radix;
+        if (a.recipe != uint8_t(b.recipe)) return a.recipe < uint8_t(b.recipe);
+        if (a.bits != b.bits) return a.bits < b.bits;
+        return a.balanced < b.balanced;
+    };
+    if (s.centered) return nullptr;
+    unsigned lo = 0, hi = gen::pq16_rest_count;
+    while (lo < hi) {
+        const unsigned mid = (lo + hi) / 2;
+        if (less(gen::pq16_rest_worst[mid], s)) lo = mid + 1;
+        else hi = mid;
+    }
+    if (lo == gen::pq16_rest_count) return nullptr;
+    const auto &a = gen::pq16_rest_worst[lo];
+    return a.nfull == s.nfull && a.radix == s.radix && a.recipe == uint8_t(s.recipe) && a.bits == s.bits &&
+           a.balanced == s.balanced && a.branch == s.branch && a.ring ? &a : nullptr;
+}
+
 // ---- v4: shape families (contract 05: a rule picks a family, the family picks N) ----
 // A family is one of the candidate constructions of select() above: the classic 16-bit
 // plan, or (bits, radix, variant). shape_of rebuilds the smallest shape of that family for
@@ -419,6 +442,13 @@ bool pq16_fold_range(pq16_shape s, uint64_t &lo, uint64_t &hi) noexcept {
     if (!f) return false;
     lo = f->lo;
     hi = f->hi;
+    return true;
+}
+
+bool pq16_ring_rest(pq16_shape s, uint64_t &rest_hi) noexcept {
+    const auto *f = pq16::rest_admitted(s);
+    if (!f) return false;
+    rest_hi = f->rest_hi;
     return true;
 }
 

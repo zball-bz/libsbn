@@ -3,6 +3,7 @@
 #include "core/pq16.hpp"
 #include "core/u52.hpp"
 #include "core/word.hpp"
+#include "plan/fold.hpp"
 #include "plan/ntt48.hpp"
 #include "team/team.hpp"
 #include <algorithm>
@@ -39,6 +40,7 @@ void set_error(mulmid_plan &p, mulmid_tier t, size_t bn) noexcept {
     case mulmid_tier::u52: p.c_min = -1, p.c_max = 0; break;
     case mulmid_tier::pq16_ring:
     case mulmid_tier::ntt48_ring: p.c_min = 0, p.c_max = 1; break;
+    case mulmid_tier::pq16_fold: p.c_min = -1, p.c_max = 1; break;
     case mulmid_tier::ntt48_middle:
     case mulmid_tier::ntt48_middle_bailey: p.c_min = -1, p.c_max = 0; break;
     case mulmid_tier::full: p.c_min = p.c_max = 0; break;
@@ -76,6 +78,12 @@ mid_route route_rule(size_t an, size_t bn, const mul_rule &rule) noexcept {
         SBN4_CHECKED_INVARIANT(mulmid_pq16_runs(s, an, bn), "a checked table's ring runs its interval to hi");
         const unsigned pw = pq16_width(w);
         return {mulmid_tier::pq16_ring, s, 0, pw > 1 && core::pq16_team_splits(s, pw) ? pw : 1u};
+    }
+    case mulmid_tune_tier::pq16_fold: {   // a ring shorter than an + 1, folded (a checked table's runs the Newton shapes)
+        const core::pq16_shape s = mulmid_shape(e);
+        if (!mulmid_pq16_fold_runs(s, an, bn)) return full;
+        const unsigned pw = pq16_width(w);
+        return {mulmid_tier::pq16_fold, s, 0, pw > 1 && core::pq16_team_splits(s, pw) ? pw : 1u};
     }
     case mulmid_tune_tier::ntt48_ring:   // on the rule's width (whole primes per rank)
         return {mulmid_tier::ntt48_ring, {}, e.np, w};
@@ -136,6 +144,76 @@ void pq16_run(const exec &e, limb *r, const limb *a, size_t an, const limb *b, s
     void *w = e.stack.take(sb, 64);
     if (width <= 1 || !core::mul_pq16_cyclic_team(R, a, an, b, bn, *t, w, sb, v)) core::mul_pq16_cyclic(R, a, an, b, bn, *t, w, sb);
     window_on(e, width, r, R, an, bn);
+}
+
+// ---- PQ16: the folded minus ring (2026-10-25; docs/proofs/mulmid-error.md, "PQ16 fold") ----
+// A ring of c <= an limbs, d = an + 1 - c: R = (a mod M) b mod M (M = B^c - 1, the long operand a full ring), lo =
+// P mod B^d (mullo), H = the top d + 1 limbs of P rounded up (the full product of the top d + 2 limbs of a and b, its
+// low d + 3 limbs dropped, plus one); X' = (R - lo) mod B^d, V = R - B^(bn-2) H - X' + B^c X' mod B^an: V = P + e mod
+// B^an with |e| < B^(bn-1), whether or not R wrapped, so the window V[bn - 1 .. an) has c in [-1, 1].
+
+struct fold_geometry {
+    size_t c, d, h, k;   // the ring, the deficit, H's limbs (without its carry), the tops' length
+};
+fold_geometry fold_of(core::pq16_shape s, size_t an) noexcept {
+    const size_t c = core::pq16_ring_limbs(s), d = an + 1 - c;
+    return {c, d, d + 1, d + 2};
+}
+
+// The takes of pq16_fold_run: V, lo, H, then the largest of the mullo, the tops' product, the ring's.
+mul_need fold_need(size_t an, size_t bn, core::pq16_shape s, unsigned width, uint64_t sb, const mul_rule &rule) noexcept {
+    const fold_geometry g = fold_of(s, an);
+    const uint64_t held = take_bytes((an + 2) * sizeof(limb)) + take_bytes(g.d * sizeof(limb)) + take_bytes((g.h + 1) * sizeof(limb));
+    mul_need tops = mul_need_of(g.k, g.k, false, rule);
+    tops.frame += take_bytes(2 * g.k * sizeof(limb));
+    const mul_need ring{take_bytes(g.c * sizeof(limb)) + take_bytes(core::pq16_table_bytes(s), 128) + take_bytes(sb),
+                        width, width > 1 ? mul_worker_stack_bytes : 0};
+    mul_need n = max_need(max_need(mullo_need(an, bn, g.d, false, rule), tops), ring);
+    n.frame += held;
+    return n;
+}
+
+void pq16_fold_run(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn, core::pq16_shape s,
+                   unsigned width, size_t tb, size_t sb, const mul_rule &rule) noexcept {
+    const fold_geometry g = fold_of(s, an);
+    const size_t c = g.c, d = g.d, h = g.h, k = g.k, len = an - bn + 1;
+    const team_view v = team_part(e.team, 0, width);
+    if (width > 1) team_wake(v);
+    frame_scope scope(e.stack);
+    limb *V = e.stack.take<limb>(an + 2), *lo = e.stack.take<limb>(d), *H = e.stack.take<limb>(h + 1);
+    mullo(e, lo, a, an, b, bn, d, false, rule);   // P mod B^d
+    {   // H: the tops' product's high h limbs, plus one (P's top h limbs or one more)
+        frame_scope q(e.stack);
+        limb *Q = e.stack.take<limb>(2 * k);
+        mul_by_rule(e, Q, a + (an - k), k, b + (bn - k), k, false, rule);
+        std::memcpy(H, Q + (k + 1), h * sizeof(limb));
+        H[h] = core::add_1(H, h, 1);
+    }
+    {   // R = (a mod M) b mod M into V
+        frame_scope q(e.stack);
+        limb *x = e.stack.take<limb>(c);   // a mod M: an - c = d - 1 < c limbs above the ring
+        limb carry = core::add_n(x, a, a + c, an - c);
+        std::memcpy(x + (an - c), a + (an - c), (c - (an - c)) * sizeof(limb));
+        carry = core::add_1(x + (an - c), c - (an - c), carry);
+        while (carry) carry = core::add_1(x, c, carry);
+        frame tables(e.stack.take(tb, 128), tb);
+        const auto *t = core::pq16_prepare(tables, s);
+        void *w = e.stack.take(sb, 64);
+        if (width <= 1 || !core::mul_pq16_cyclic_team(V, x, c, b, bn, *t, w, sb, v)) core::mul_pq16_cyclic(V, x, c, b, bn, *t, w, sb);
+    }
+    std::memset(V + c, 0, (an - c) * sizeof(limb));
+    core::sub_n(lo, V, lo, d);   // X' = (R - lo) mod B^d, into lo
+    {   // V -= B^(bn-2) H, mod B^an (bn - 2 + h + 1 = bn + d <= an)
+        const size_t at = bn - 2;
+        const limb br = core::sub_n(V + at, V + at, H, h + 1);
+        if (at + h + 1 < an) core::sub_1(V + at + h + 1, an - at - h - 1, br);
+    }
+    {   // V -= X'
+        const limb br = core::sub_n(V, V, lo, d);
+        core::sub_1(V + d, an - d, br);
+    }
+    if (d > 1) core::add_n(V + c, V + c, lo, d - 1);   // V += B^c X' (its top limb and the carry past B^an dropped)
+    std::memcpy(r, V + (bn - 1), len * sizeof(limb));
 }
 
 // ---- NTT48: the Flat ring (on a team: whole primes per rank), then the window ----
@@ -206,7 +284,7 @@ void full_run(const exec &e, const mul_plan &m, limb *r, const limb *a, const li
 
 // One ladder step's placement of an S-tier or PQ16 route: true with the plan when its need is within the budget (0:
 // none), else false with the need.
-bool place(size_t bn, const mid_route &rt, const mul_rule &rule, uint64_t budget, mulmid_plan &p, uint64_t &need) noexcept {
+bool place(size_t an, size_t bn, const mid_route &rt, const mul_rule &rule, uint64_t budget, mulmid_plan &p, uint64_t &need) noexcept {
     if (rt.tier == mulmid_tier::basecase || rt.tier == mulmid_tier::u52) {   // the machine stack only
         p.tier = uint8_t(rt.tier);
         p.frame_bytes = 0;
@@ -214,7 +292,9 @@ bool place(size_t bn, const mid_route &rt, const mul_rule &rule, uint64_t budget
         return true;
     }
     const uint64_t sb = ring_scratch(rt.shape, rt.width, rule.lean);
-    need = pq16_frame(rt.shape, sb);
+    const bool fold = rt.tier == mulmid_tier::pq16_fold;
+    const mul_need fn = fold ? fold_need(an, bn, rt.shape, rt.width, sb, rule) : mul_need{};
+    need = fold ? fn.frame : pq16_frame(rt.shape, sb);
     if (budget && need > budget) return false;
     const core::pq16_shape &s = rt.shape;
     mul_plan &m = p.product;
@@ -227,14 +307,14 @@ bool place(size_t bn, const mid_route &rt, const mul_rule &rule, uint64_t budget
     m.balanced = s.balanced;
     m.table_bytes = core::pq16_table_bytes(s);
     m.scratch_bytes = sb;
-    m.width = uint8_t(rt.width);
+    m.width = uint8_t(fold ? fn.width : rt.width);   // a fold: its ring's, its mullo's or its tops' ranks, the most
     m.threads = uint8_t(rule.threads);
     m.lean = rule.lean;
-    m.worker_stack_bytes = rt.width > 1 ? mul_worker_stack_bytes : 0;
+    m.worker_stack_bytes = fold ? fn.stack : rt.width > 1 ? mul_worker_stack_bytes : 0;
     m.frame_bytes = need;
     p.frame_bytes = need;
-    p.tier = uint8_t(mulmid_tier::pq16_ring);
-    set_error(p, mulmid_tier::pq16_ring, bn);
+    p.tier = uint8_t(fold ? mulmid_tier::pq16_fold : mulmid_tier::pq16_ring);
+    set_error(p, mulmid_tier(p.tier), bn);
     return true;
 }
 
@@ -288,7 +368,7 @@ template <class Route> status query_by(size_t an, size_t bn, const mul_limits &l
             smallest = need < smallest ? need : smallest;
             continue;
         }
-        if (place(bn, rt, rule, limits.memory_bytes, p, need)) return ok_status();
+        if (place(an, bn, rt, rule, limits.memory_bytes, p, need)) return ok_status();
         smallest = need < smallest ? need : smallest;
     }
     status s;
@@ -300,6 +380,15 @@ template <class Route> status query_by(size_t an, size_t bn, const mul_limits &l
 }
 
 }  // namespace
+
+bool mulmid_pq16_fold_runs(core::pq16_shape s, size_t an, size_t bn) noexcept {
+    const uint64_t c = core::pq16_ring_limbs(s);
+    if (bn > an || an < c || an - c >= c) return false;
+    const uint64_t d = an + 1 - c;
+    uint64_t rest = 0;
+    return bn >= d + 2 && c >= bn + d + 1 && core::pq16_ring_rest(s, rest) && bn <= rest &&
+           core::pq16_cyclic_code_supported(s, size_t(c), bn);
+}
 
 bool mulmid_pq16_runs(core::pq16_shape s, size_t an, size_t bn) noexcept {
     const uint64_t c = core::pq16_ring_limbs(s), t = uint64_t(an) + bn;
@@ -327,6 +416,9 @@ status mulmid_query_method(size_t an, size_t bn, const mulmid_method &m, const m
     case mulmid_tier::pq16_ring:
         if (!mulmid_pq16_runs(m.shape, an, bn)) return unsupported;
         break;
+    case mulmid_tier::pq16_fold:
+        if (!mulmid_pq16_fold_runs(m.shape, an, bn)) return unsupported;
+        break;
     case mulmid_tier::full:
         p = mulmid_plan{};
         return full_query(an, bn, limits, p, tu);
@@ -336,7 +428,8 @@ status mulmid_query_method(size_t an, size_t bn, const mulmid_method &m, const m
     const uint64_t k = uint64_t(an) + 1;
     return query_by(an, bn, limits, p, tu, [&](const mul_rule &rule) {
         const unsigned w = mid_width(k, rule.threads), pw = pq16_width(w);
-        if (m.tier == mulmid_tier::pq16_ring) return mid_route{m.tier, m.shape, 0, pw > 1 && core::pq16_team_splits(m.shape, pw) ? pw : 1u};
+        if (m.tier == mulmid_tier::pq16_ring || m.tier == mulmid_tier::pq16_fold)
+            return mid_route{m.tier, m.shape, 0, pw > 1 && core::pq16_team_splits(m.shape, pw) ? pw : 1u};
         const bool ntt = m.tier == mulmid_tier::ntt48_ring || m.tier == mulmid_tier::ntt48_middle ||
                          m.tier == mulmid_tier::ntt48_middle_bailey;
         return mid_route{m.tier, m.shape, m.np, ntt ? w : 1u};
@@ -357,6 +450,13 @@ void mulmid_execute(const mulmid_plan &p, const exec &e, limb *r, const limb *a,
     case mulmid_tier::pq16_ring:
         pq16_run(e, r, a, m.an, b, m.bn, plan_shape(m), m.width, m.table_bytes, m.scratch_bytes);
         return;
+    case mulmid_tier::pq16_fold: {   // the ring's ranks: the route's (the rule's width where the shape splits)
+        const core::pq16_shape s = plan_shape(m);
+        const unsigned pw = pq16_width(mid_width(m.an + 1, m.threads));
+        pq16_fold_run(e, r, a, m.an, b, m.bn, s, pw > 1 && core::pq16_team_splits(s, pw) ? pw : 1u, m.table_bytes,
+                      m.scratch_bytes, mul_rule{&tu, m.threads, m.lean != 0});
+        return;
+    }
     case mulmid_tier::ntt48_ring:
         ntt48_run(e, m.ntt, r, a, b);
         return;
@@ -398,6 +498,12 @@ status mulmid_fresh(const exec &e, limb *r, const limb *a, size_t an, const limb
         pq16_run(e, r, a, an, b, bn, rt.shape, rt.width, core::pq16_table_bytes(rt.shape), sb);
         return ok_status();
     }
+    case mulmid_tier::pq16_fold: {
+        const uint64_t sb = ring_scratch(rt.shape, rt.width, false);
+        if (fold_need(an, bn, rt.shape, rt.width, sb, rule).frame > room) break;
+        pq16_fold_run(e, r, a, an, b, bn, rt.shape, rt.width, core::pq16_table_bytes(rt.shape), sb, rule);
+        return ok_status();
+    }
     default:
         break;
     }
@@ -426,6 +532,16 @@ mulmid_info mulmid_describe(const mulmid_plan &p) noexcept {
         break;
     case mulmid_tier::pq16_ring:
         d.algorithm = mulmid_algorithm::pq16_ring;
+        d.product.algorithm = mul_algorithm::pq16_fold;
+        d.product.width = m.width > 1 ? m.width : 1;
+        d.product.radix = m.radix;
+        d.product.codec = uint8_t(m.recipe + (m.balanced ? 8 : 0));
+        d.product.bits = m.bits;
+        d.product.transform = m.nfull;
+        d.product.ring = core::pq16_ring_limbs(plan_shape(m));
+        break;
+    case mulmid_tier::pq16_fold:
+        d.algorithm = mulmid_algorithm::pq16_fold;
         d.product.algorithm = mul_algorithm::pq16_fold;
         d.product.width = m.width > 1 ? m.width : 1;
         d.product.radix = m.radix;
@@ -473,6 +589,7 @@ const char *mulmid_algorithm_name(mulmid_algorithm a) noexcept {
     case mulmid_algorithm::full: return "full";
     case mulmid_algorithm::ntt48_middle: return "NTT48 middle";
     case mulmid_algorithm::ntt48_middle_bailey: return "NTT48 middle (Bailey)";
+    case mulmid_algorithm::pq16_fold: return "PQ16 fold";
     }
     return "?";
 }

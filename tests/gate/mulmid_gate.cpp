@@ -17,6 +17,7 @@
 #include "core/word.hpp"
 #include "gen/entries.hpp"
 #include "gen/pq16_envelope.hpp"
+#include "gen/pq16_rest.hpp"
 #include "region/region.hpp"
 #include "support/gate.hpp"
 #include "support/guard.hpp"
@@ -113,7 +114,7 @@ void stack_and_allocation() {
 sbn4::region reg;
 uint8_t *guard = nullptr;   // a frame of exactly the quote ends at guard + guard_room, a PROT_NONE page
 constexpr size_t guard_room = size_t(1) << 29;
-unsigned planned[7];   // per tier
+unsigned planned[8];   // per tier
 
 // The exact window of a*b (an >= bn): the oracle's product to 2000 x 2000 limbs, sbn4::mul's above (mul_gate).
 void truth(limb *t, const limb *a, size_t an, const limb *b, size_t bn) {
@@ -246,6 +247,27 @@ void plan_layer() {
         baileys += planned_run(30000 + 40, 30000, &m, np + 6);
     }
     CHECK(baileys >= 30);
+    // PQ16 rings folded (rings of c <= an limbs): every 5th shape with a (ring, rest) bound up to 24576-limb rings and
+    // the 16-bit unsigned PFA M1 ring of 32768, the Newton shapes at the first, middle and last keys the fold runs, the
+    // shortest short side (bn = d + 2) and the longest the bound allows; patterns with the most carries.
+    unsigned folds = 0;
+    for (unsigned i = 0; i < sbn4::gen::pq16_rest_count; ++i) {
+        const auto &w = sbn4::gen::pq16_rest_worst[i];
+        const sbn4::core::pq16_shape s{w.nfull, w.branch, w.radix, false, sbn4::core::pq16::Recipe(w.recipe), w.bits, w.balanced};
+        const bool big = w.ring == 32768 && w.bits == 16 && !w.balanced && w.radix == 1 && w.recipe == 0;
+        if (!(big || (i % 5 == 0 && w.ring <= 24576))) continue;
+        const mulmid_method m{mulmid_tier::pq16_fold, s, 0};
+        const size_t c = w.ring;
+        size_t kmax = 0;
+        for (size_t k = 2 * c; k > c + 1 && !kmax; --k)
+            if (mulmid_pq16_fold_runs(s, k - 1, k / 2)) kmax = k;
+        if (!kmax) continue;
+        for (const size_t k : {c + 1, (c + 1 + kmax) / 2, kmax}) folds += planned_run(k - 1, k / 2, &m, unsigned(k) + i);
+        const size_t an = (c + 1 + kmax) / 2 - 1, d = an + 1 - c;
+        folds += planned_run(an, d + 2, &m, 1);                                   // all ones
+        folds += planned_run(an, std::min<size_t>(w.rest_hi, c - d - 1), &m, 4);  // near all ones, the longest bn
+    }
+    CHECK(folds >= 20);
     // The route and the API.
     for (const auto &s : shapes) {
         planned_run(s[0], s[1], nullptr, unsigned(s[0]));
@@ -284,6 +306,7 @@ void plan_layer() {
             case mulmid_tier::ntt48_ring: CHECK(ntt48_ring_limbs(p.product.ntt) >= an + 1); break;
             case mulmid_tier::ntt48_middle:
             case mulmid_tier::ntt48_middle_bailey: CHECK(p.product.ntt.middle && p.product.ntt.an == an && p.product.ntt.bn == bn); break;
+            case mulmid_tier::pq16_fold: CHECK_MSG(mulmid_pq16_fold_runs(plan_shape(p.product), an, bn), "coverage fold %zu x %zu", an, bn); break;
             default: break;
             }
         }
@@ -336,7 +359,8 @@ int main() {
                 seen[0][2], seen[1][0], seen[1][1], seen[1][2]);
     const double t3 = gate::seconds();
     plan_layer();
-    std::printf("mulmid_gate: plans basecase %u, u52 %u, PQ16 ring %u, NTT48 ring %u, full %u, NTT48 middle %u, Bailey %u; %.2f s\n",
-                planned[0], planned[1], planned[2], planned[3], planned[4], planned[5], planned[6], gate::seconds() - t3);
+    std::printf("mulmid_gate: plans basecase %u, u52 %u, PQ16 ring %u, NTT48 ring %u, full %u, NTT48 middle %u, Bailey %u, "
+                "PQ16 fold %u; %.2f s\n", planned[0], planned[1], planned[2], planned[3], planned[4], planned[5], planned[6],
+                planned[7], gate::seconds() - t3);
     return gate::finish("mulmid_gate");
 }

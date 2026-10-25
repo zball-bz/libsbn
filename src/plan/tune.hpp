@@ -73,10 +73,10 @@ struct tune_options {
 
 // mid_*: the middle product's candidates (tune_mulmid): the S tier (role 0 the basecase band, 1 u52), a PQ16 shape's
 // minus ring, an NTT48 Flat ring (np primes), the full product, the NTT48 middle recipe on Flat (mid_ntt48m) and on
-// Bailey's layout (mid_ntt48mb).
+// Bailey's layout (mid_ntt48mb), a PQ16 shape's minus ring folded (mid_pq16f).
 enum class tune_kind : uint8_t {
     pq16 = 0, u52 = 1, ntt48 = 2, small = 3, fold = 4, mullo = 5, mid_small = 6, mid_pq16 = 7, mid_ntt48 = 8, mid_full = 9,
-    mid_ntt48m = 10, mid_ntt48mb = 11
+    mid_ntt48m = 10, mid_ntt48mb = 11, mid_pq16f = 12
 };
 
 struct tune_sample {

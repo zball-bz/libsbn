@@ -46,6 +46,9 @@ void report(void *, const sbn4::plan::tune_sample &x) {
         else if (x.kind == tune_kind::mid_pq16) {
             shape_name(ver, sizeof ver, x.shape);
             std::strncat(ver, "-ring", sizeof ver - std::strlen(ver) - 1);
+        } else if (x.kind == tune_kind::mid_pq16f) {
+            shape_name(ver, sizeof ver, x.shape);
+            std::strncat(ver, "-fold", sizeof ver - std::strlen(ver) - 1);
         } else if (x.kind == tune_kind::mid_ntt48) std::snprintf(ver, sizeof ver, "ntt48-np%u-ring", unsigned(x.np));
         else if (x.kind == tune_kind::mid_ntt48m) std::snprintf(ver, sizeof ver, "ntt48-np%u-middle", unsigned(x.np));
         else if (x.kind == tune_kind::mid_ntt48mb) std::snprintf(ver, sizeof ver, "ntt48-np%u-middle-bailey", unsigned(x.np));
@@ -152,6 +155,13 @@ void show_mulmid(const char *name, const sbn4::plan::mulmid_route &r) {
             char sh[48];
             shape_name(sh, sizeof sh, sbn4::plan::mulmid_shape(e));
             std::snprintf(what, sizeof what, "ring %s (%zu limbs, totals to %u)", sh,
+                          sbn4::core::pq16_ring_limbs(sbn4::plan::mulmid_shape(e)), e.hi);
+            break;
+        }
+        case mulmid_tune_tier::pq16_fold: {
+            char sh[48];
+            shape_name(sh, sizeof sh, sbn4::plan::mulmid_shape(e));
+            std::snprintf(what, sizeof what, "ring folded %s (%zu limbs, keys to %u)", sh,
                           sbn4::core::pq16_ring_limbs(sbn4::plan::mulmid_shape(e)), e.hi);
             break;
         }

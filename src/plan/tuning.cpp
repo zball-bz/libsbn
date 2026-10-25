@@ -189,6 +189,14 @@ bool check_mulmid(const mulmid_route &r) {
                 return false;
             break;
         }
+        case mulmid_tune_tier::pq16_fold: {   // the fold runs the Newton shapes of its interval
+            const core::pq16_shape s = mulmid_shape(e);
+            uint64_t rest = 0;
+            if (top == UINT32_MAX || !admitted_ring(e) || !core::pq16_ring_rest(s, rest) || e.hi < top ||
+                top <= core::pq16_ring_limbs(s))
+                return false;
+            break;
+        }
         case mulmid_tune_tier::ntt48_ring:
         case mulmid_tune_tier::ntt48_middle:
         case mulmid_tune_tier::ntt48_middle_bailey:

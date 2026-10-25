@@ -145,6 +145,31 @@ void team_ring(size_t an, size_t bn, unsigned np, unsigned w, unsigned pattern, 
     } else ++team_rings;
 }
 
+// A PQ16 ring folded (rings shorter than an + 1) forced on a team of w: within its error, in its exact quote, the
+// serial plan's bytes (the ring, the mullo and the tops' product are exact).
+unsigned team_folds;
+void team_fold(size_t an, size_t bn, sbn4::core::pq16_shape s, unsigned w, unsigned pattern) {
+    using namespace sbn4::plan;
+    if (!teams[w]) return;
+    const size_t len = an - bn + 1;
+    const mulmid_method m{mulmid_tier::pq16_fold, s, 0};
+    mulmid_plan p, ps;
+    if (!mulmid_query_method(an, bn, m, {0, w}, p).ok()) return;
+    CHECK(mulmid_query_method(an, bn, m, {0, 1}, ps).ok() && p.frame_bytes <= guard_room);
+    vec a(an), b(bn), prod(an + bn), r(len), sr(len);
+    fill(a.data(), an, pattern);
+    fill(b.data(), bn, pattern + 1);
+    CHECK(sbn4::mul(reg.exec(), prod.data(), a.data(), an, b.data(), bn).ok());
+    sbn4::frame f(guard + guard_room - p.frame_bytes, p.frame_bytes);
+    mulmid_execute(p, on(w, f), r.data(), a.data(), b.data());
+    const int c = window_error(r.data(), prod.data() + (bn - 1), len);
+    CHECK_MSG(c >= p.c_min && c <= p.c_max && f.used() == 0, "fold w%u %zu x %zu: c %d", w, an, bn, c);
+    sbn4::frame g(guard + guard_room - ps.frame_bytes, ps.frame_bytes);
+    mulmid_execute(ps, sbn4::exec{g}, sr.data(), a.data(), b.data());
+    CHECK_MSG(!std::memcmp(r.data(), sr.data(), len * 8), "fold w%u %zu x %zu: differs from serial", w, an, bn);
+    ++team_folds;
+}
+
 }  // namespace
 
 int main() {
@@ -208,12 +233,21 @@ int main() {
             team_ring(2 * 30000 - 1, 30000 / 7 + 1, np, w, pattern++, true, true);
         }
     if (!gate::tsan) team_ring(2 * 70001 - 1, 70001, 10, 16, pattern++, true, true);
+    {   // folded rings: the 16-bit unsigned PFA M1 ring of 16384 limbs and the balanced CT M5 ring of 20480
+        const sbn4::core::pq16_shape s1{32768, 32768, 1, false, sbn4::core::pq16::Recipe::PfaPQ, 16, false},
+                                     s5{40960, 8192, 5, false, sbn4::core::pq16::Recipe::CooleyTukeyPQ, 16, true};
+        for (unsigned w : {2u, 4u, 8u}) {
+            if (gate::tsan && w > 2) continue;
+            team_fold(16384 + 600, 8493, s1, w, pattern++);
+            team_fold(20480 + 6000, 13241, s5, w, pattern++);
+        }
+    }
     munmap(guard, guard_room + 4096);
     for (unsigned w : {2u, 4u, 8u, 16u})
         if (teams[w]) sbn4::team_destroy(teams[w]);
     if (cpus.size() >= 2)
         CHECK(wide >= 10 && same >= 4 && team_rings >= 25 && team_middles >= (gate::tsan ? 8u : 25u) &&
-              team_baileys >= (gate::tsan ? 2u : 12u));
+              team_baileys >= (gate::tsan ? 2u : 12u) && team_folds >= (gate::tsan ? 2u : 6u));
     std::printf("mulmid_team_gate: %u runs on teams (%u split, %u the serial plan's bytes), %u quotes, %u team rings, "
                 "%u team middles, %u Bailey middles, %.2f s\n", runs, wide, same, quotes, team_rings, team_middles,
                 team_baileys, gate::seconds() - t0);

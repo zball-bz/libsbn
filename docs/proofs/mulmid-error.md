@@ -48,6 +48,21 @@ v3 的 TMP（`SBN3_PRODUCT_TMP`）：短边 b 的 nat 个 trunk（T 位）正向
 - 窗口底在 V 的第 s = 64 (lo + lead) − T t0 位：查询在长边下面补 lead 个零 limb（乘 B^lead，窗口跟着上移），使 s ≥ E。所以 ⌊V/2^s⌋ 比 ⌊P/B^lo⌋ 最多少 1：c ∈ {−1, 0}。
 - 窗口顶：证书覆盖到 T (8Zv − dlt) 位，查询在长边上面补 top 个零 limb 使它 ≥ 64 (lead + an)；更高的 trunk 只影响窗口之上的位（进位只往上走）。
 
+## PQ16 折回的减环（`pq16_fold_run`，2026-10-25）
+
+环长 c ≤ an limb（比 an + 1 短），d = an + 1 − c ≥ 1，M = B^c − 1，t = an + bn。条件：bn ≥ d + 2，c ≥ bn + d + 1，an < 2c，以及 PQ16 的包络准入 (环, bn) 这个切分（长操作数是 a mod M，整个环；`core::pq16_ring_rest`，`pq16-envelope.md` §8）。
+
+算：lo = P mod B^d（mullo，精确）；H = H' + 1，H' 是 a、b 各最高 k = d + 2 个 limb 的整个乘积去掉低 k + 1 个 limb（剩 h = d + 1 个）；R = (a mod M)·b mod M ∈ [0, M)（PQ16 把全 1 规范成 0）；X' = (R − lo) mod B^d；V = R − B^(bn−2)·H − X' + B^c·X' mod B^an；返回 V 的第 [lo, an) 个 limb。
+
+- **H。** 记 P 的最高 h 个 limb Y_top = ⌊P / B^(t−h)⌋。丢掉的部分 a 的低 an − k 个 limb 乘 b、a 的高 k 个 limb 乘 b 的低 bn − k 个 limb，两项都 < B^(t−k)，合起来以 B^(t−h) 为单位 < 2B^(h−k) = 2/B < 1。所以 Y_top ∈ {H', H' + 1}，H ∈ {Y_top, Y_top + 1}，δ = Y_top − H ∈ {−1, 0}。
+- **环。** 写 X = P mod B^(an+1)，Y = ⌊P / B^(an+1)⌋（< B^(bn−1)），X = X_lo + B^c X_hi（X_lo < B^c，X_hi < B^d）。B^(an+1) = B^(c+d) ≡ B^d (mod M)，所以 R ≡ Z := X_lo + X_hi + B^d Y。Z < B^c + B^d + B^(d+bn−1) < 2M（c ≥ bn + d + 1），所以 R = Z − wM，w ∈ {0, 1}。PQ16 的环值分不出 w，下面也不需要。
+- **Y 的分解。** Y = Y_top·B^(bn−1−h) + Y_low，Y_low < B^(bn−1−h)（bn ≥ h + 1），B^d Y = B^(bn−2) Y_top + B^d Y_low。
+- **X'。** E := R − B^(bn−2) H = X_lo + X_hi + B^d Y_low + B^(bn−2) δ − wM。对 B^d 取模：X_lo ≡ lo（d ≤ c），B^d Y_low ≡ 0，B^(bn−2) δ ≡ 0（bn − 2 ≥ d），−wM ≡ w。所以 X' = (E − lo) mod B^d = (R − lo) mod B^d = (X_hi + w) mod B^d。
+- **V。** V = E + M·X'。若 X_hi + w < B^d：V = X_lo + B^c X_hi + ε = X + ε，ε = B^d Y_low + B^(bn−2) δ ∈ [−B^(bn−2), B^(bn−2))。否则（X_hi = B^d − 1，w = 1，X' = 0）：V = E = X − B^(an+1) + B^d + ε ≡ X + B^d + ε (mod B^(an+1))。两种情况下 V ≡ X + ε'（mod B^an），|ε'| < 2B^(bn−2) < B^(bn−1)。
+- **窗口。** T = ⌊X / B^lo⌋ mod B^len（P ≡ X mod B^(an+1)，len ≤ an + 1 − lo）。⌊(X + ε')/B^lo⌋ − ⌊X/B^lo⌋ ∈ {−1, 0, 1}，V 的 [lo, an) limb 就是 ⌊(X + ε')/B^lo⌋ mod B^len（V 按 mod B^an 的补码算）。所以 c ∈ {−1, 0, 1}。
+
+门禁（`mulmid_gate`）：每 5 个有 (环, 余下) 上限的形状取一个（环 ≤ 24576 limb）加 16 位无符号 PFA M1 的 32768 limb 环，在折回能跑的第一、中间、最后一个 Newton 键上，以及最短（bn = d + 2）和最长的短边，带全 1 和接近全 1 的模式。
+
 ## 整个乘积
 
 算出 P，取第 [lo, an) 个 limb，c = 0。

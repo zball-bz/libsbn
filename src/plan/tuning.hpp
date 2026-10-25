@@ -122,11 +122,12 @@ using mullo_table = key_table<uint32_t, mullo_entry>;
 // Flat ring of np primes, or the full product. A shorter side min(len, bn) up to a bound over the longer side goes to
 // the S tier.
 enum class mulmid_tune_tier : uint8_t { small = 0, pq16_ring = 1, ntt48_ring = 2, full = 3, ntt48_middle = 4,
-                                        ntt48_middle_bailey = 5 };
+                                        ntt48_middle_bailey = 5, pq16_fold = 6 };
 struct mulmid_entry {
     uint32_t nfull;
     uint8_t tier, radix, recipe, bits;   // bits | 0x80 when the digits are balanced
-    uint32_t hi;                         // pq16_ring: the longest total the ring runs (within its fold range)
+    uint32_t hi;                         // pq16_ring: the longest total the ring runs (within its fold range);
+                                         // pq16_fold: the largest key its fold runs (the Newton shapes)
     uint32_t np;                         // ntt48_ring: primes
 };
 static_assert(sizeof(mulmid_entry) == 16);

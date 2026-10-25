@@ -851,7 +851,8 @@ status mid_measure(frame &stack, const tune_options &o, const buffers &io, mid_i
         if (it.width > 1) return 6;
         switch (it.kind) {
         case tune_kind::mid_small: return it.role & mid_u52 ? 0 : 1;
-        case tune_kind::mid_pq16: return 2;
+        case tune_kind::mid_pq16:
+        case tune_kind::mid_pq16f: return 2;
         case tune_kind::mid_ntt48:
         case tune_kind::mid_ntt48m:
         case tune_kind::mid_ntt48mb: return 3;
@@ -961,7 +962,8 @@ status mid_build(frame &stack, const tune_options &o, const mid_item *items, siz
     auto counts = [&](const mid_item &it) {
         if (it.role & (mid_probe_bn | mid_probe_len)) return false;
         if (it.kind == tune_kind::mid_full) return it.width == width;
-        if (it.kind == tune_kind::mid_pq16 && pw > 1 && core::pq16_team_splits(it.shape, pw)) return it.width == pw;
+        if ((it.kind == tune_kind::mid_pq16 || it.kind == tune_kind::mid_pq16f) && pw > 1 && core::pq16_team_splits(it.shape, pw))
+            return it.width == pw;
         return it.width == 1;
     };
     mid_cand *cs = stack.take<mid_cand>(n + 16);
@@ -1024,6 +1026,30 @@ status mid_build(frame &stack, const tune_options &o, const mid_item *items, siz
             vals[0] = std::min(low->ns, it.ns), vals[1] = it.ns;
             cs[nc++] = {e, 0, 0, first, it.key_hi, false, keys, vals, 2};
         } else cs[nc++] = {e, 1, it.ns, first, it.key_hi, false, nullptr, nullptr, 0};
+    }
+    for (size_t i = 0; i < n; ++i) {   // the folded rings: a curve over their measured keys (from the ring's key + 1)
+        const mid_item &it = items[i];
+        if (it.kind != tune_kind::mid_pq16f || !counts(it) || it.key_hi < first) continue;
+        const core::pq16_shape &s = it.shape;
+        bool seen = false;   // one candidate per shape and width: the first of its items builds it
+        for (size_t j = 0; j < i && !seen; ++j) {
+            const mid_item &o = items[j];
+            seen = o.kind == tune_kind::mid_pq16f && counts(o) && o.width == it.width && o.key_hi == it.key_hi &&
+                   o.shape.nfull == s.nfull && o.shape.radix == s.radix && o.shape.recipe == s.recipe &&
+                   o.shape.bits == s.bits && o.shape.balanced == s.balanced && o.shape.branch == s.branch;
+        }
+        if (seen) continue;
+        const mulmid_entry e{s.nfull, uint8_t(mulmid_tune_tier::pq16_fold), uint8_t(s.radix), uint8_t(s.recipe),
+                             uint8_t(s.bits | (s.balanced ? 0x80 : 0)), uint32_t(it.key_hi), 0};
+        mid_cand c{e, 0, 0, first, 0, false, nullptr, nullptr, 0};
+        if (points(stack, items, n, [&](const mid_item &o) {
+                return o.kind == tune_kind::mid_pq16f && counts(o) && o.width == it.width && o.key_hi == it.key_hi &&
+                       o.shape.nfull == s.nfull && o.shape.radix == s.radix && o.shape.recipe == s.recipe &&
+                       o.shape.bits == s.bits && o.shape.balanced == s.balanced && o.shape.branch == s.branch;
+            }, c)) {
+            c.lo = std::max<uint64_t>(first, c.keys[0]);
+            if (c.hi >= c.lo) cs[nc++] = c;
+        }
     }
     if (!nc) {
         status s;
@@ -1208,6 +1234,17 @@ status tune_mulmid(frame &stack, const tune_options &o, const tuning &base, cons
         const uint64_t kl = std::max<uint64_t>(mid_first_key, 3 * k / 4);
         if (kl < k && add(tune_kind::mid_pq16, newton_an(kl), newton_bn(kl), mid_ring_low, 1, &m))
             items[n - 1].key_hi = k, items[n - 1].hi = hi;
+        // Folded (2026-10-25): the Newton keys past the ring that its fold runs, timed at the first, the middle and the
+        // last of them (the route interpolates).
+        const uint64_t c = core::pq16_ring_limbs(sh);
+        uint64_t kmax = 0;
+        for (uint64_t kk = std::min<uint64_t>(2 * c, mid_key_hi); kk > c + 1; --kk)
+            if (mulmid_pq16_fold_runs(sh, newton_an(kk), newton_bn(kk))) { kmax = kk; break; }
+        if (kmax > c + 1 && mulmid_pq16_fold_runs(sh, newton_an(c + 1), newton_bn(c + 1))) {
+            const mulmid_method f{mulmid_tier::pq16_fold, sh, 0};
+            for (const uint64_t kk : {c + 1, (c + 1 + kmax) / 2, kmax})
+                if (add(tune_kind::mid_pq16f, newton_an(kk), newton_bn(kk), 0, 1, &f)) items[n - 1].key_hi = kmax, items[n - 1].hi = kmax;
+        }
     }
     // The NTT48 rings, serially and at each width within the team: at every 1/8-octave grid key from 8192 to 2^23 the
     // ring each prime count's query takes (the trunk narrows as the operands grow, so a count's rings do not simply
@@ -1307,10 +1344,11 @@ status tune_mulmid(frame &stack, const tune_options &o, const tuning &base, cons
         const unsigned w = widths[wi];
         for (size_t i = stage1; i < n; ++i) {
             const mid_item it = items[i];
-            if (it.kind != tune_kind::mid_pq16 || it.width != 1 || it.key_hi < team_min_total || !core::pq16_team_splits(it.shape, w))
+            if ((it.kind != tune_kind::mid_pq16 && it.kind != tune_kind::mid_pq16f) || it.width != 1 ||
+                it.key_hi < team_min_total || !core::pq16_team_splits(it.shape, w))
                 continue;
-            const mulmid_method m{mulmid_tier::pq16_ring, it.shape, 0};
-            if (add(tune_kind::mid_pq16, it.an, it.bn, it.role, w, &m)) items[n - 1].key_hi = it.key_hi, items[n - 1].hi = it.hi;
+            const mulmid_method m{it.kind == tune_kind::mid_pq16f ? mulmid_tier::pq16_fold : mulmid_tier::pq16_ring, it.shape, 0};
+            if (add(it.kind, it.an, it.bn, it.role, w, &m)) items[n - 1].key_hi = it.key_hi, items[n - 1].hi = it.hi;
         }
         full_grid(team_min_total, w);
     }
