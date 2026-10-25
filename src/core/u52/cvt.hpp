@@ -136,43 +136,62 @@ static inline void u52_emit_window(uint64_t *out, sb_cpvec R, uint64_t kv, uint6
         }
     }
 }
-// v4: n u64 limbs from bit `bit` of the redundant non-negative digits R[0 .. digits), written
-// to out whole vectors at a time (the last masked), from registers: u52_emit_window's 4-byte windows from byte
-// 4 floor(bit / 32), each output vector then funnel-shifted by bit % 32 with the next window's low limb. Every digit
-// below the windows is read for its carries; R's lanes from `digits` on count as zero.
-static inline void u52_emit_bits(uint64_t *out, sb_cpvec R, uint64_t digits, uint64_t n, uint64_t bit){
-    const uint64_t rv = (digits + 7) / 8, nvec = (n + 7) / 8;
-    const unsigned sh = (unsigned)(bit % 32);
-    const sb_vec shv = sb_set1_64(sh);
-    sb_vec P0 = sb_zero(), P1 = sb_zero(), P2 = sb_zero(), cc = sb_zero(), prev = sb_zero();
+// v4 2026-10-25: the window of n <= 8 NV limbs from bit `bit` of a band of NV digit vectors held in registers (the
+// middle product's window path: mulmid_win_dec), digits from `digits` on zero (a band longer than NV vectors: the
+// window ends below its top, whose digits only carry upward), bit in (92, 144] so output vector j starts in digit
+// vector j or j + 1 (k0 - 8 j = floor((bit + 512 j) / 52) - 8 j in [1 + 1.85 j, 2.8 + 1.85 j)): the digits canonical
+// in registers, then each output vector's limbs from the three digits under each (limb l at bit x = bit + 64 l:
+// d[x/52] >> x%52 | d[x/52+1] << (52 - x%52) | d[x/52+2] << (104 - x%52), disjoint bits for canonical digits;
+// two-source permutes of the pair the vector starts in, variable shifts; 2/3 of the instructions of the bit emit it
+// replaced, and the band never goes through memory: bh session mulmid-s1119).
+template<int NV>
+__attribute__((always_inline)) static inline void u52_emit_regs(uint64_t *out, sb_vec (&D)[NV], uint64_t digits, uint64_t n, uint64_t bit){
+    sb_vec E[NV + 3];
+    sb_vec cc = sb_zero();
     unsigned sig = 0;
-    uint64_t pc = 0, j = 0, ws = 4 * (bit / 32);
-    const uint64_t windows = nvec + (sh ? 1 : 0);
-    for(uint64_t v = 0;; ++v){
-        sb_vec t = v + 1 < rv ? sb_load(R + v) : v + 1 == rv ? sb_load(R + v, u52_limb_mask(digits)) : sb_zero();
+    for(int v = 0; v < NV; ++v){
+        sb_vec t = v + 1 < NV || digits >= 8 * uint64_t(NV) ? D[v] : sb_maskz(u52_limb_mask(digits), D[v]);
         high_canon(t, cc, sig);
-        P0 = P1; P1 = P2; P2 = u52_pack52(t); ++pc;
-        while((ws + 63) / 52 + 1 == pc){           // a window's last block just arrived
-            const unsigned w = (unsigned)(ws % 52) / 4;
-            sb_vec x;
-            if(w > 10){
-                x = sb__fn(permutex2var_epi8)(P0, sb_load((sb_cpvec)u52_high_win.i1[w]), P1);
-                x = sb__fn(mask_permutexvar_epi8)(x, u52_high_win.m2[w], sb_load((sb_cpvec)u52_high_win.i2[w]), P2);
-            }else x = sb__fn(permutex2var_epi8)(P1, sb_load((sb_cpvec)u52_high_win.i1[w]), P2);
-            ws += 64;
-            uint64_t o = j;                             // the output vector this window completes
-            if(sh){
-                if(!j++){ prev = x; continue; }
-                const sb_vec y = sb__fn(shrdv_epi64)(prev, sb_alignr64(x, prev, 1), shv);
-                prev = x;
-                x = y;
-                o = j - 2;
-            }else ++j;
-            if(8 * o + 8 <= n) sb_store(out + 8 * o, x);
-            else u52_tail_storeu8((uint8_t *)(out + 8 * o), x, (int64_t)(8 * (n - 8 * o)));
-            if(j == windows) return;
-        }
+        E[v] = t;
     }
+    {   // the carry vector above the band (read only where the window's limbs reach it)
+        sb_vec t = sb_zero();
+        high_canon(t, cc, sig);
+        E[NV] = t;
+    }
+    E[NV + 1] = E[NV + 2] = sb_zero();
+    const __m512i iota = _mm512_setr_epi64(0, 1, 2, 3, 4, 5, 6, 7), one = _mm512_set1_epi64(1), two = _mm512_set1_epi64(2);
+    const __m512i x0 = _mm512_add_epi64(_mm512_set1_epi64((long long)bit), _mm512_slli_epi64(iota, 6));
+    auto limbs = [&](auto J) __attribute__((always_inline)) {
+        constexpr int j = J;
+        if(8 * uint64_t(j) >= n) return;
+        const uint64_t k0 = (bit + 512 * uint64_t(j)) / 52;   // in digit vector j
+        const __m512i x = _mm512_add_epi64(x0, _mm512_set1_epi64(512LL * j));
+        const __m512i k = _mm512_srli_epi64(_mm512_madd52lo_epu64(_mm512_setzero_si512(), x, _mm512_set1_epi64(10083)), 19);
+        const __m512i o = _mm512_sub_epi64(x, _mm512_madd52lo_epu64(_mm512_setzero_si512(), k, _mm512_set1_epi64(52)));
+        const __m512i rel = _mm512_sub_epi64(k, _mm512_set1_epi64((long long)k0));
+        const uint64_t skip = k0 - 8 * uint64_t(j);   // 1 .. 12: j <= 3 at most 8 (the pair j, j + 1 holds it)
+        __m512i e0, e1;
+        if constexpr(j <= 3){
+            const __m512i at = _mm512_add_epi64(iota, _mm512_set1_epi64((long long)skip));
+            e0 = _mm512_permutex2var_epi64(E[j], at, E[j + 1]), e1 = _mm512_permutex2var_epi64(E[j + 1], at, E[j + 2]);
+        }else{   // from digit vector j + skip / 8
+            const __mmask8 up = skip >= 8 ? 0xff : 0;
+            const __m512i at = _mm512_add_epi64(iota, _mm512_set1_epi64((long long)(skip & 7)));
+            const __m512i p0 = _mm512_mask_mov_epi64(E[j], up, E[j + 1]), p1 = _mm512_mask_mov_epi64(E[j + 1], up, E[j + 2]),
+                          p2 = _mm512_mask_mov_epi64(E[j + 2], up, E[j + 3]);
+            e0 = _mm512_permutex2var_epi64(p0, at, p1), e1 = _mm512_permutex2var_epi64(p1, at, p2);
+        }
+        const __m512i g0 = _mm512_permutex2var_epi64(e0, rel, e1), g1 = _mm512_permutex2var_epi64(e0, _mm512_add_epi64(rel, one), e1),
+                      g2 = _mm512_permutex2var_epi64(e0, _mm512_add_epi64(rel, two), e1);
+        const __m512i limb = _mm512_or_si512(_mm512_or_si512(_mm512_srlv_epi64(g0, o), _mm512_sllv_epi64(g1, _mm512_sub_epi64(_mm512_set1_epi64(52), o))),
+                                             _mm512_sllv_epi64(g2, _mm512_sub_epi64(_mm512_set1_epi64(104), o)));
+        if(8 * uint64_t(j) + 8 <= n) _mm512_storeu_si512(out + 8 * j, limb);
+        else _mm512_mask_storeu_epi64(out + 8 * j, (__mmask8)((1u << (n - 8 * uint64_t(j))) - 1), limb);
+    };
+    [&]<int... J>(std::integer_sequence<int, J...>) __attribute__((always_inline)) {   // E indexed at compile time
+        (limbs(std::integral_constant<int, J>{}), ...);
+    }(std::make_integer_sequence<int, NV>{});
 }
 #undef high_canon
 

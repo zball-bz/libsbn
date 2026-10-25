@@ -115,21 +115,27 @@ inline void zero_words(uint64_t *p, size_t from, size_t to) noexcept {
     }
 }
 
-// A window of at most 3 vectors (rn + G + 1 <= 24 digits), na <= 1024: the window in registers over every row
-// (mulmid_win; bh session mulmid-basecase), which reads the long side from G digits below to one vector above (zero)
-// and the short side's na digits, then the window's bits straight from the digits. Its own function: a small frame.
+// A window below digit 40 of the band (at most 5 vectors; 6, with one row set, lost to the band kernel), na <= 1024:
+// the long side decoded into registers, the band in accumulators over every row and the window's limbs taken from it
+// there (mulmid_win_dec; bh sessions mulmid-basecase, mulmid-s1119); the short side's na digits in the frame. Its own
+// function: a small frame.
 __attribute__((noinline)) void mulmid_u52_window(limb *r, const limb *a, size_t an, const limb *b, size_t bn, size_t na,
                                                  size_t nb) noexcept {
     constexpr size_t G = mulmid_u52_guards;
-    const size_t rn = nb - na + 1, va = (na + 7) / 8, vb = (nb + 23) / 8;
-    alignas(64) uint64_t R[24];
-    __m512i *A = static_cast<__m512i *>(__builtin_alloca_with_align(64 * (va + vb), 512));
-    uint64_t *Ad = reinterpret_cast<uint64_t *>(A), *Bd = reinterpret_cast<uint64_t *>(A + va) + 8;
-    _mm512_store_si512(Bd - 8, _mm512_setzero_si512());
-    zero_words(Bd, (u52_from_u64(reinterpret_cast<sb_pvec>(Bd), a, an) + 7) & ~size_t(7), nb + 8);
+    const size_t rn = nb - na + 1, va = (na + 7) / 8;
+    uint64_t *Ad = static_cast<uint64_t *>(__builtin_alloca_with_align(64 * va, 512));
     zero_words(Ad, (u52_from_u64(reinterpret_cast<sb_pvec>(Ad), b, bn) + 7) & ~size_t(7), na);
-    mulmid_win(R, Ad, int64_t(na), Bd - G, int64_t(nb + G));
-    u52_emit_bits(r, reinterpret_cast<sb_cpvec>(R), rn + G + 1, an - bn + 1, 64 * (bn - 1) - 52 * (na - 1 - G));
+    const uint64_t s = 64 * (bn - 1) - 52 * (na - 1 - G), len = an - bn + 1;
+    const int64_t band = int64_t(rn + G);   // the kernel's rn: band digits 0 .. rn + G
+    // The band's vectors up to the window's top digit (those above only carry upward; mulmid_win_dec: the long side
+    // and the band in registers).
+    switch ((s + 64 * len - 1) / 52 / 8 + 1) {
+    case 1: return mulmid_win_dec<1>(r, Ad, int64_t(na), a, an, band, len, s);
+    case 2: return mulmid_win_dec<2>(r, Ad, int64_t(na), a, an, band, len, s);
+    case 3: return mulmid_win_dec<3>(r, Ad, int64_t(na), a, an, band, len, s);
+    case 4: return mulmid_win_dec<4>(r, Ad, int64_t(na), a, an, band, len, s);
+    default: return mulmid_win_dec<5>(r, Ad, int64_t(na), a, an, band, len, s);
+    }
 }
 
 }  // namespace
@@ -141,7 +147,8 @@ void mulmid_u52(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noe
     SBN4_REQUIRE(mulmid_u52_supported(an, bn), "mulmid_u52 range");
     constexpr size_t G = mulmid_u52_guards;
     const size_t na = u52_digits(bn), nb = u52_digits(an), rn = nb - na + 1;
-    if (rn + G + 1 <= 24 && na <= 1024) return mulmid_u52_window(r, a, an, b, bn, na, nb);
+    if ((64 * (bn - 1) - 52 * (na - 1 - G) + 64 * (an - bn + 1) - 1) / 52 < 40 && na <= 1024)
+        return mulmid_u52_window(r, a, an, b, bn, na, nb);
     const bool signed_lanes = na >= MULMID_KARA_THRESHOLD && rn + G >= na;   // mulmid_dc's Karatsuba blocks
     const size_t bytes = signed_lanes || na > 1024 ? mulmid_u52_scratch_bytes(an, bn) : mulmid_u52_band_bytes(an, bn);
     frame f(__builtin_alloca_with_align(bytes, 512), bytes);   // 64-byte aligned, on the stack

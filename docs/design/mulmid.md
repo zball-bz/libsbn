@@ -50,6 +50,7 @@ fp 的 Newton 迭代（inv、rsqrt，以及 Karp–Markstein 的 div、sqrt）�
 
 - **基例：** b 的每个 limb 一行 addmul_1，行长 len + 2，从窗口下两个 limb 开始（保护对角线），最后丢掉低两个 limb。工作量 bn·(len + 2)。
 - **u52：** 移植 v3 的 `mulmid.hpp`（IFMA 的带内核、短 a 长带的行流）、`mulmid_kara.hpp`（Harvey 的整数 Karatsuba 中间积，GMP toom42_mulmid 的思路）和 `middle_impl`（转换、保护数字、细带分块）。scratch 在机器栈上，范围按 512 KiB 的栈预算定。
+  - 窗口在带的第 40 个数字以下（最多 5 个向量；Newton 形状到 n 30）时整个在寄存器里（`mulmid_win_dec`，2026-10-25，bh 优化轮 mulmid-s1119）：长边直接解码进寄存器（每 8 行一组，行的窗口用 valignq 的立即数，每组解一个新向量；刚解码的长边经内存交给带的非对齐读取要约 10 ns），带累加在寄存器里，窗口的 limb 也直接从寄存器里的带取（`u52_emit_regs`：规范化后每个 limb 取三个数字）。长边窗口之外的部分用第一个、最后一个 64 字节做字节置换得到，不越出数的页（越页的屏蔽读取在相邻页不存在时每次调用多 85–175 ns）。中间积 ÷ mul n × n（同一进程）在 n 11–19 从 1.34–1.50 到 0.96–1.26。
 - **PQ16：** 选一个减环 L ≥ an + 1 的形状，用已有的 `mul_pq16_cyclic`（team 上 `mul_pq16_cyclic_team`）算 P mod (B^L − 1)，再取窗口。准入：an + bn 在这个形状的折回范围内（§7 的扫描按总长度准入，均分是最坏的切分；中间积的切分在均分和 (环, 余下) 之间）。
 - **PQ16 折回（2026-10-25）：** 比 an + 1 短的减环（d = an + 1 − c ≥ 1 limb）：R = (a mod M)·b mod M，lo = P mod B^d（mullo），H = P 的高 d + 1 个 limb 向上取整（a、b 各最高 d + 2 个 limb 的整个乘积），V = R − B^(bn−2) H − X' + B^c X' mod B^an，X' = (R − lo) mod B^d。条件 bn ≥ d + 2、c ≥ bn + d + 1（Newton 形状到约 4c/3 的键），以及 PQ16 包络准入 (环, bn) 的切分（`pq16-envelope.md` §8：16 位形状到 0.75 × 环）。代价是环加上两个 d 级的小乘积，所以环长的台阶变成按 d 平滑上升，98304 limb 的环也盖住了键 98305–131072（n 49K–65.5K）。
 - **NTT48：** Flat 环，选 L ≥ an + 1 的最小环（`ntt48_query_ring`；`ntt48_query_fold` 选的是总长度之下的最大环）。
