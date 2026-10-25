@@ -349,9 +349,9 @@ void flat_product_packed_a(FlatCtx &c,uint64_t lo,uint64_t hi,int worker,frame *
     }
 }
 // v4 2026-10-25: the middle product (Kind 2) on a team with A's spectrum packed too, one transform buffer per rank (as
-// the product's team). On 8 ranks two buffers per rank fill the CCD's L3 from ~185K limbs (Flat np 8 was 1.5x the
-// product there); A/B on 8 ranks 0.84-0.93 (bench/runs/2026-10-25_mulmid-y). Serially, decoded once, it was
-// 1.006-1.011 at 2M-3.4M limbs: two buffers stay.
+// the product's team), where flat_middle_packed (instance.hpp): on 8 ranks two buffers per rank fill the CCD's L3 from
+// ~185K limbs (Flat np 8 was 1.5x the product there); A/B on 8 ranks 0.84-0.93 (bench/runs/2026-10-25_mulmid-y).
+// Serially, decoded once, it was 1.006-1.011 at 2M-3.4M limbs, on fewer ranks or smaller transforms 1.02-1.08.
 template<bool Scaled>
 void flat_middle_packed_a(FlatCtx &c,uint64_t lo,uint64_t hi,int worker,frame *space){
     const auto &g=*c.pl;V *y=space->template take<V>(g.M2+16);const Pk52 pack=pk52_mk();

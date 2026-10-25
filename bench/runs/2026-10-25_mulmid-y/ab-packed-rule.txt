@@ -1,0 +1,48 @@
+== j1
+mm-j / mm-i2: 5 rounds, one random layout per round (paired), pin 4.55 GHz; band 3.0%
+  a: rev 06359f0c library e0374d8e1277c827; b: rev 06359f0c library dadc60b538b7578f
+  timing CPUs 12,13,14,15,8,9,10,11: wall ns/call; aggregate perf cycles are diagnostic only
+mulmid:
+  route family (of a)    pts     b/a         rounds      t  verdict
+  ?                        2   0.955   0.952..0.974  -10.3  FASTER
+  all 0.955+-0.004
+  8193-16384 0.956+-0.002  16385-32768 0.953+-0.007
+       n  route a -> b                           b/a         rounds      t
+  19483x9742  ?                                    0.956   0.955..0.963  -29.0
+  40693x20347  ?                                    0.953   0.949..0.985   -6.1
+== j2
+mm-j / mm-i2: 5 rounds, one random layout per round (paired), pin 4.55 GHz; band 3.0%
+  a: rev 06359f0c library e0374d8e1277c827; b: rev 06359f0c library dadc60b538b7578f
+  timing CPUs 12,13,14,15,8,9,10,11: wall ns/call; aggregate perf cycles are diagnostic only
+mulmid:
+  route family (of a)    pts     b/a         rounds      t  verdict
+  ?                        2   0.985   0.920..0.996   -1.8  -
+  all 0.985+-0.014
+  32769-74368 0.963+-0.027  74369-131072 0.999+-0.003
+       n  route a -> b                           b/a         rounds      t
+  92681x46341  ?                                    0.963   0.855..0.989   -2.0
+  220435x110218  ?                                    0.999   0.990..1.008   -0.2
+== j3
+mm-j / mm-i2: 5 rounds, one random layout per round (paired), pin 4.55 GHz; band 3.0%
+  a: rev 06359f0c library e0374d8e1277c827; b: rev 06359f0c library dadc60b538b7578f
+  timing CPUs 12,13: wall ns/call; aggregate perf cycles are diagnostic only
+mulmid:
+  route family (of a)    pts     b/a         rounds      t  verdict
+  ?                        2   0.985   0.972..0.991   -5.4  -
+  all 0.985+-0.003
+  131073-262144 0.985+-0.003
+       n  route a -> b                           b/a         rounds      t
+  370727x185364  ?                                    0.984   0.964..0.996   -3.3
+  499999x250000  ?                                    0.982   0.975..0.989   -7.2
+== j4
+mm-j / mm-i2: 5 rounds, one random layout per round (paired), pin 4.55 GHz; band 3.0%
+  a: rev 06359f0c library e0374d8e1277c827; b: rev 06359f0c library dadc60b538b7578f
+  timing CPUs 12,13,14,15: wall ns/call; aggregate perf cycles are diagnostic only
+mulmid:
+  route family (of a)    pts     b/a         rounds      t  verdict
+  ?                        2   0.989   0.983..0.991   -7.4  -
+  all 0.989+-0.002
+  74369-131072 1.000+-0.003  131073-262144 0.978+-0.001
+       n  route a -> b                           b/a         rounds      t
+  199999x100000  ?                                    1.000   0.988..1.006   -0.9
+  399999x200000  ?                                    0.978   0.976..0.979  -32.9

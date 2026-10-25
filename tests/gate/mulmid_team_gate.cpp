@@ -226,6 +226,10 @@ int main() {
                 team_ring(k - 1, k / 9 + 1, np, w, pattern++, true);
             }
     if (!gate::tsan) team_ring(140000, 70001, 6, 16, pattern++, true);
+    if (!gate::tsan) {   // 8 ranks with A's spectrum packed (instance.hpp flat_middle_packed: 2^14 vectors, 16 MB)
+        team_ring(2 * 100000 - 1, 100000, 8, 8, pattern++, true);
+        team_ring(2 * 100000 - 1, 100000 / 9 + 1, 8, 8, pattern++, true);
+    }
     for (unsigned w : {2u, 4u, 8u})   // Bailey middles (under tsan: 2 ranks, one prime count)
         for (unsigned np : {6u, 9u}) {
             if (gate::tsan && (w > 2 || np == 9)) continue;

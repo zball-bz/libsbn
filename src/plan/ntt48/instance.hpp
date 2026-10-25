@@ -156,10 +156,17 @@ size_t worker_bytes(const Plan &g, bool fused, const XposeCtx &x, unsigned codec
     return up(largest, 64);
 }
 
+// The middle product's Flat recipe on `width` ranks parks A's spectrum packed (one transform buffer per rank) where
+// two buffers per rank come to 16 MB on 8 or more ranks (bh v4-1025i, bench/runs/2026-10-25_mulmid-y: packed on 8
+// ranks 0.78-0.94 from 16 MB, 1.03-1.05 at 0.5-4 MB; on 2 and 4 ranks 1.02-1.08 at 4-16 MB).
+inline bool flat_middle_packed(const Plan &g, unsigned width) {
+    return width >= 8 && 2 * size_t(width) * (g.M2 + 16) * 64 >= (size_t(16) << 20);
+}
+
 // team: a Flat team plan, which always parks A's spectrum packed in its plane (one transform buffer per rank).
-// middle: the middle product's recipe (flat_product_fn<2>): two buffers, on a team A's spectrum packed (one).
-size_t flat_transform_bytes(const Plan &g, bool square, bool team = false, bool middle = false) {
-    if (middle && !team) return 2 * (g.M2 + 16) * 64;
+// middle: the middle product's recipe (flat_product_fn<2>): two buffers, one where flat_middle_packed on `width`.
+size_t flat_transform_bytes(const Plan &g, bool square, bool team = false, bool middle = false, unsigned width = 1) {
+    if (middle && !(team && flat_middle_packed(g, width))) return 2 * (g.M2 + 16) * 64;
     const bool packa = (team || flat_packa_active(g)) && !square;
     const unsigned buffers = packa ? 1 : square ? 1 : 2;
     // Decoded once, A's packed spectrum waits in a worker span (the plane still holds b's residues).
@@ -230,7 +237,7 @@ layout work_layout(const ntt48_plan &p, const Plan &g) {
     const size_t slots = p.flat ? PN : PN * (p.square ? 1 : 2) + (row_major ? l.prime_batch : 0);
     l.pool = l.plane_pitch * slots;
     if (p.flat)
-        l.per_worker = up(std::max(flat_transform_bytes(g, p.square, p.width > 1, p.middle), size_t(PN) * (OCH / 8 + 3) * 64), 64);
+        l.per_worker = up(std::max(flat_transform_bytes(g, p.square, p.width > 1, p.middle, p.width), size_t(PN) * (OCH / 8 + 3) * 64), 64);
     else l.per_worker = worker_bytes(g, p.fused, xl, p.codec_mode, p.streamed);
     // A team plan: one span per rank (page-aligned, so no two ranks share a page) and one journal row per item.
     const size_t width = p.width > 1 ? p.width : 1;
@@ -740,7 +747,7 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         e.map = &map;
         const int tasks = emit_tasks(map, g, e.nch, 1);
         if (const unsigned fw = std::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1); fw > 1) {
-            c.packa = true;   // one transform buffer per rank, as the product's team (flat_middle_packed_a)
+            c.packa = flat_middle_packed(g, p.width);   // one transform buffer per rank (flat_middle_packed_a)
             FlatTeamRun s{};
             s.view = team_part(team, 0, fw);
             s.spans = base + l.worker_at;
