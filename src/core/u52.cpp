@@ -4,6 +4,7 @@
 // algorithm choice is mul_u52_dispatch / sqr_u52_dispatch in core/u52/mul.hpp.
 #include "core/u52.hpp"
 #include "common/frame.hpp"
+#include "gen/mulhigh_l0.hpp"
 #include <cstring>
 #include <immintrin.h>
 
@@ -23,6 +24,7 @@ using scratch = ::sbn4::frame;
 #include "core/u52/mulmid.hpp"
 #include "core/u52/mulmid_kara.hpp"
 #include "core/u52/mulmid_win.hpp"
+#include "core/u52/mulhigh.hpp"
 #undef SCRATCH
 #undef SALLOC
 static_assert(MULMID_KARA_THRESHOLD == sbn4::core::mulmid_u52_kara_threshold, "the middle product's scratch formula");
@@ -208,4 +210,67 @@ void mulmid_u52(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noe
     }
 }
 
+// ---- the high half (u52.hpp mulhigh; v3-u52 src/kernels/x86v4ifma/mulhigh.cpp) ----
+
+namespace {
+
+using mulhigh_fn = void (*)(uint64_t *, const uint64_t *, const uint64_t *);
+using sqrhigh_fn = void (*)(uint64_t *, const uint64_t *);
+constexpr size_t fixed_high_min = 5;
+constexpr mulhigh_fn mulhigh_rows[mulhigh_rows_max - fixed_high_min + 1] = {
+    sbn4_mulhigh_5, sbn4_mulhigh_6, sbn4_mulhigh_7, sbn4_mulhigh_8, sbn4_mulhigh_9,
+    sbn4_mulhigh_10, sbn4_mulhigh_11, sbn4_mulhigh_12, sbn4_mulhigh_13, sbn4_mulhigh_14};
+constexpr sqrhigh_fn sqrhigh_rows[sqrhigh_rows_max - fixed_high_min + 1] = {
+    sbn4_sqrhigh_5, sbn4_sqrhigh_6, sbn4_sqrhigh_7, sbn4_sqrhigh_8, sbn4_sqrhigh_9, sbn4_sqrhigh_10,
+    sbn4_sqrhigh_11, sbn4_sqrhigh_12, sbn4_sqrhigh_13, sbn4_sqrhigh_14, sbn4_sqrhigh_15, sbn4_sqrhigh_16,
+    sbn4_sqrhigh_17, sbn4_sqrhigh_18, sbn4_sqrhigh_19, sbn4_sqrhigh_20};
+
+// Planned digit counts including leading zero digits: the kernels read all d digits of each operand, the conversion
+// writes whole vectors up to its own count.
+sb_pvec high_convert(sb_pvec A, const uint64_t *a, size_t n, size_t va) noexcept {
+    for (size_t v = (u52_from_u64(A, a, n) + 7) / 8; v < va; ++v) A[v] = sb_zero();
+    return A;
+}
+// Digit columns >= K of the d x d product (one conversion for a square), then bits 64n.. of their canonical value;
+// scratch: R, then A (and B), 64-byte aligned.
+void high_u52(uint64_t *out, const uint64_t *a, const uint64_t *b, size_t n, void *scratch) noexcept {
+    const size_t d = (64 * n + 51) / 52, va = (d + 7) / 8, K = u52_high_column(n), kv = K / 8;
+    auto *R = static_cast<sb_pvec>(scratch);
+    const auto A = high_convert(R + (2 * d + 7) / 8, a, n, va);
+    if (b == a)
+        fixed::sqr_blocks_high(reinterpret_cast<uint64_t *>(R), reinterpret_cast<const uint64_t *>(A), int64_t(d),
+                               int64_t(kv), int(K % 8));
+    else {
+        const auto B = high_convert(A + va, b, n, va);
+        // 17 .. 24 digits (n = 14 .. 19, kv = 2 for each): the window rows
+        if (d >= 17 && d <= 24)
+            fixed::mul_rows_window_high<2>(reinterpret_cast<uint64_t *>(R), reinterpret_cast<const uint64_t *>(A),
+                                           reinterpret_cast<const uint64_t *>(B), int64_t(d), int(K % 8));
+        else if (d >= 56) u52_blocks_high<true>(R, A, B, d, kv, int(K % 8));
+        else u52_blocks_high<false>(R, A, B, d, kv, int(K % 8));
+    }
+    u52_emit_high(out, R, kv, 2 * d, n);
+}
+
+}  // namespace
+
+void mulhigh(limb *r, const limb *a, const limb *b, size_t n) noexcept {
+    SBN4_REQUIRE(n >= 1 && n <= mulhigh_max, "mulhigh range");
+    switch (n) {
+    case 1: return b == a ? l0::sqrhigh<1>(r, a) : l0::mulhigh<1>(r, a, b);
+    case 2: return b == a ? l0::sqrhigh<2>(r, a) : l0::mulhigh<2>(r, a, b);
+    case 3: return b == a ? l0::sqrhigh<3>(r, a) : l0::mulhigh<3>(r, a, b);
+    case 4: return b == a ? l0::sqrhigh<4>(r, a) : l0::mulhigh<4>(r, a, b);
+    default: break;
+    }
+    if (b == a && n <= sqrhigh_rows_max) return sqrhigh_rows[n - fixed_high_min](r, a);
+    if (b != a && n <= mulhigh_rows_max) return mulhigh_rows[n - fixed_high_min](r, a, b);
+    const size_t bytes = mulhigh_u52_scratch_bytes(n, b == a);
+    high_u52(r, a, b, n, __builtin_alloca_with_align(bytes - 64, 512));
+}
+
 }  // namespace sbn4::core
+
+extern "C" void sbn4_mulhigh_u52(uint64_t *r, const uint64_t *a, const uint64_t *b, size_t n, void *scratch) noexcept {
+    sbn4::core::high_u52(r, a, b, n, scratch);
+}

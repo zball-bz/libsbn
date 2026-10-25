@@ -9,7 +9,7 @@ enum class tier : uint8_t { S, M, L };
 enum class guarantee : uint8_t { provable, worst_case_empirical };
 enum class perm : uint8_t { keep, consume, overwrite };
 // A size-dependent part of the stack bound, added to stack_const (see the entry header).
-enum class stack_formula : uint8_t { none, u52_scratch, mulmid_u52_scratch };
+enum class stack_formula : uint8_t { none, u52_scratch, mulmid_u52_scratch, mulhigh_u52_scratch };
 // The M tier's caller scratch as a closed form (none for S entries).
 enum class scratch_formula : uint8_t { none, pq16_scratch };
 
@@ -68,6 +68,7 @@ inline constexpr entry mul_basecase = {"mul_basecase", "sbn4::core::mul_basecase
 inline constexpr entry sqr_basecase = {"sqr_basecase", "sbn4::core::sqr_basecase", tier::S, {{"n", 1ull, 4611686018427387903ull}}, 1, 0ull, 256ull, stack_formula::none, scratch_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}}, 2, "", false, guarantee::provable, "docs/proofs/exact-integer.md#schoolbook", 0, 0, ""};
 inline constexpr entry mul_u52 = {"mul_u52", "sbn4::core::mul_u52", tier::S, {{"an", 1ull, 2048ull}, {"bn", 1ull, 2048ull}}, 2, 0ull, 16384ull, stack_formula::u52_scratch, scratch_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}, {"b", perm::keep}}, 3, "", false, guarantee::provable, "docs/proofs/exact-integer.md#toom", 0, 0, ""};
 inline constexpr entry mullo_u52 = {"mullo_u52", "sbn4::core::mullo_u52", tier::S, {{"n", 1ull, 2048ull}}, 1, 0ull, 16384ull, stack_formula::u52_scratch, scratch_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}, {"b", perm::keep}}, 3, "", false, guarantee::provable, "docs/proofs/exact-integer.md#low", 0, 0, ""};
+inline constexpr entry mulhigh = {"mulhigh", "sbn4::core::mulhigh", tier::S, {{"n", 1ull, 1024ull}}, 1, 0ull, 1024ull, stack_formula::mulhigh_u52_scratch, scratch_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}, {"b", perm::keep}}, 3, "", false, guarantee::provable, "docs/proofs/mulhigh.md", -1, 0, ""};
 inline constexpr entry mulmid_basecase = {"mulmid_basecase", "sbn4::core::mulmid_basecase", tier::S, {{"an", 1ull, 4611686018427387903ull}, {"bn", 1ull, 4611686018427387903ull}}, 2, 0ull, 256ull, stack_formula::none, scratch_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}, {"b", perm::keep}}, 3, "", false, guarantee::provable, "docs/proofs/mulmid-error.md#基例的带core-mulmid_basecase", -1, 0, ""};
 inline constexpr entry mulmid_u52 = {"mulmid_u52", "sbn4::core::mulmid_u52", tier::S, {{"an", 4ull, 8192ull}, {"bn", 4ull, 8192ull}}, 2, 0ull, 16384ull, stack_formula::mulmid_u52_scratch, scratch_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}, {"b", perm::keep}}, 3, "", false, guarantee::provable, "docs/proofs/mulmid-error.md#u52core-mulmid_u52", -1, 0, ""};
 inline constexpr entry mul_pq16 = {"mul_pq16", "sbn4::core::mul_pq16", tier::M, {{"an", 1ull, 114686ull}, {"bn", 1ull, 114686ull}}, 2, 114687ull, 32768ull, stack_formula::none, scratch_formula::pq16_scratch, {{"r", perm::overwrite}, {"a", perm::keep}, {"b", perm::keep}, {"scratch", perm::overwrite}}, 4, "", false, guarantee::worst_case_empirical, "docs/proofs/pq16-envelope.md", 0, 0, ""};
@@ -75,6 +76,6 @@ inline constexpr entry mul_ntt48 = {"mul_ntt48", "sbn4::plan::ntt48_execute", ti
 inline constexpr entry fp_add = {"fp_add", "sbn4::fp::add", tier::S, {{"na", 1ull, 36028797018963967ull}, {"nb", 1ull, 36028797018963967ull}}, 2, 0ull, 64ull, stack_formula::none, scratch_formula::none, {{"z", perm::overwrite}, {"a", perm::keep}, {"b", perm::keep}}, 3, "", false, guarantee::provable, "docs/proofs/fp-addsub.md", 0, 0, "sbn4::fp::addsub_exact"};
 inline constexpr entry fp_sub = {"fp_sub", "sbn4::fp::sub", tier::S, {{"na", 1ull, 36028797018963967ull}, {"nb", 1ull, 36028797018963967ull}}, 2, 0ull, 64ull, stack_formula::none, scratch_formula::none, {{"z", perm::overwrite}, {"a", perm::keep}, {"b", perm::keep}}, 3, "", false, guarantee::provable, "docs/proofs/fp-addsub.md", 0, 0, "sbn4::fp::addsub_exact"};
 
-inline constexpr const entry *all[] = {&add_n, &sub_n, &mul_1, &addmul_1, &submul_1, &addmul_2, &mul_basecase, &sqr_basecase, &mul_u52, &mullo_u52, &mulmid_basecase, &mulmid_u52, &mul_pq16, &mul_ntt48, &fp_add, &fp_sub};
+inline constexpr const entry *all[] = {&add_n, &sub_n, &mul_1, &addmul_1, &submul_1, &addmul_2, &mul_basecase, &sqr_basecase, &mul_u52, &mullo_u52, &mulhigh, &mulmid_basecase, &mulmid_u52, &mul_pq16, &mul_ntt48, &fp_add, &fp_sub};
 
 }  // namespace sbn4::spec

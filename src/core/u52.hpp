@@ -36,6 +36,26 @@ void mullo_u52(limb *r, const limb *a, const limb *b, size_t n) noexcept;
 // r[0 .. 2n) = a^2; 1 <= n <= u52_max_limbs; r disjoint from a.
 inline void sqr_u52(limb *r, const limb *a, size_t n) noexcept { mul_u52(r, a, n, a, n); }
 
+// ---- The high half of an n x n product (docs/proofs/mulhigh.md; ported from libsbn v3-u52, docs/design/fp-port.md):
+// the one body of the integer layer and the fp kernels (contract 03) ----
+
+// r[0 .. n) with 0 <= floor(a b / 2^(64 n)) - r <= 1; 1 <= n <= mulhigh_max; r disjoint from a and b; b == a takes the
+// square kernels (the same words as a product of equal values but at n 15 .. 20, where the square stays scalar and the
+// product takes u52: both within the bound). n <= 4: the inline L0 kernels (src/gen/mulhigh_l0.hpp); products to 14 limbs,
+// squares to 20: the generated scalar bodies (src/core/x86_64/high_fixed.S); beyond: the u52 truncated product
+// (src/core/u52/mulhigh.hpp), mulhigh_u52_scratch_bytes on the machine stack.
+void mulhigh(limb *r, const limb *a, const limb *b, size_t n) noexcept;
+inline constexpr size_t mulhigh_rows_max = 14, sqrhigh_rows_max = 20;
+// The range: the u52 kernel sums one output lane over the whole d x d digit square (no recursion), d low and d high
+// halves below 2^52 each, so 2d 2^52 < 2^64 needs d <= 2048 digits (n <= 1664); 1024 leaves room (the fp kernels
+// need 512).
+inline constexpr size_t mulhigh_max = 1024;
+// The u52 high product's scratch: the converted operand(s) and the digit columns in 64-byte vectors, plus the alignment.
+constexpr size_t mulhigh_u52_scratch_bytes(size_t n, bool square) noexcept {
+    const size_t d = (64 * n + 51) / 52, v = (d + 7) / 8;
+    return 64 * ((square ? 1 : 2) * v + (2 * d + 7) / 8) + 64;
+}
+
 // ---- The u52 middle product (docs/design/mulmid.md): v3's guarded middle (src/core/u52/mulmid.hpp, mulmid_kara.hpp:
 // the IFMA band, the row stream for short sides over long bands, Harvey's Karatsuba middle product) ----
 
@@ -87,3 +107,37 @@ constexpr size_t mulmid_u52_scratch_bytes(size_t an, size_t bn) noexcept {
 void mulmid_u52(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noexcept;
 
 }  // namespace sbn4::core
+
+extern "C" {
+// The u52 high product for assembly callers (the fp kernels' mul, src/fp/x86_64/mul.S): n >= 9, the caller's 64-byte
+// aligned scratch of mulhigh_u52_scratch_bytes(n, a == b) - 64 bytes.
+void sbn4_mulhigh_u52(uint64_t *r, const uint64_t *a, const uint64_t *b, size_t n, void *scratch) noexcept;
+// src/core/x86_64/high_fixed.S (tools/generate_high_half.py): n limbs r with 0 <= floor(A*B / 2^(64n)) - r <= 1.
+void sbn4_mulhigh_5(uint64_t *, const uint64_t *, const uint64_t *);
+void sbn4_mulhigh_6(uint64_t *, const uint64_t *, const uint64_t *);
+void sbn4_mulhigh_7(uint64_t *, const uint64_t *, const uint64_t *);
+void sbn4_mulhigh_8(uint64_t *, const uint64_t *, const uint64_t *);
+void sbn4_mulhigh_9(uint64_t *, const uint64_t *, const uint64_t *);
+void sbn4_mulhigh_10(uint64_t *, const uint64_t *, const uint64_t *);
+void sbn4_mulhigh_11(uint64_t *, const uint64_t *, const uint64_t *);
+void sbn4_mulhigh_12(uint64_t *, const uint64_t *, const uint64_t *);
+void sbn4_mulhigh_13(uint64_t *, const uint64_t *, const uint64_t *);
+void sbn4_mulhigh_14(uint64_t *, const uint64_t *, const uint64_t *);
+void sbn4_sqrhigh_5(uint64_t *, const uint64_t *);
+void sbn4_sqrhigh_6(uint64_t *, const uint64_t *);
+void sbn4_sqrhigh_7(uint64_t *, const uint64_t *);
+void sbn4_sqrhigh_8(uint64_t *, const uint64_t *);
+void sbn4_sqrhigh_9(uint64_t *, const uint64_t *);
+void sbn4_sqrhigh_10(uint64_t *, const uint64_t *);
+void sbn4_sqrhigh_11(uint64_t *, const uint64_t *);
+void sbn4_sqrhigh_12(uint64_t *, const uint64_t *);
+void sbn4_sqrhigh_13(uint64_t *, const uint64_t *);
+void sbn4_sqrhigh_14(uint64_t *, const uint64_t *);
+void sbn4_sqrhigh_15(uint64_t *, const uint64_t *);
+void sbn4_sqrhigh_16(uint64_t *, const uint64_t *);
+void sbn4_sqrhigh_17(uint64_t *, const uint64_t *);
+void sbn4_sqrhigh_18(uint64_t *, const uint64_t *);
+void sbn4_sqrhigh_19(uint64_t *, const uint64_t *);
+void sbn4_sqrhigh_20(uint64_t *, const uint64_t *);
+}
+

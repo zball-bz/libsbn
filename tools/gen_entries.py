@@ -21,7 +21,8 @@ OUT = ROOT / 'src/gen/entries.hpp'
 PERM = {'keep': 'keep', 'consume': 'consume', 'overwrite': 'overwrite'}
 TIER = {'S', 'M', 'L'}
 GUARANTEE = {'provable', 'worst_case_empirical'}
-FORMULA = {'none': 'none', 'u52_scratch': 'u52_scratch', 'mulmid_u52_scratch': 'mulmid_u52_scratch'}
+FORMULA = {'none': 'none', 'u52_scratch': 'u52_scratch', 'mulmid_u52_scratch': 'mulmid_u52_scratch',
+           'mulhigh_u52_scratch': 'mulhigh_u52_scratch'}
 SCRATCH = {'none': 'none', 'pq16_scratch': 'pq16_scratch'}
 
 
@@ -47,7 +48,7 @@ def render(spec):
            'enum class guarantee : uint8_t { provable, worst_case_empirical };',
            'enum class perm : uint8_t { keep, consume, overwrite };',
            '// A size-dependent part of the stack bound, added to stack_const (see the entry header).',
-           'enum class stack_formula : uint8_t { none, u52_scratch, mulmid_u52_scratch };',
+           'enum class stack_formula : uint8_t { none, u52_scratch, mulmid_u52_scratch, mulhigh_u52_scratch };',
            '// The M tier\'s caller scratch as a closed form (none for S entries).',
            'enum class scratch_formula : uint8_t { none, pq16_scratch };', '',
            'struct limit {', '    unsigned id;', '    const char *name;',

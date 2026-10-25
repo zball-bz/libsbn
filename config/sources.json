@@ -93,6 +93,12 @@
    "layer": "core"
   },
   {
+   "path": "src/core/x86_64/high_fixed.S",
+   "language": "asm",
+   "group": "native",
+   "layer": "core"
+  },
+  {
    "path": "src/core/basecase.cpp",
    "language": "cxx",
    "group": "native",
@@ -297,6 +303,7 @@
   "tools/import_gmp_asm.py",
   "tools/generate_mul_basecase.py",
   "tools/generate_mulmid_basecase.py",
+  "tools/generate_high_half.py",
   "tools/gen_entries.py",
   "tools/gen_pq16_envelope.py",
   "tools/gen_ntt48_rule.py",

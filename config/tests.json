@@ -69,6 +69,18 @@
    ]
   },
   {
+   "name": "mulhigh_gate",
+   "sources": [
+    {
+     "path": "tests/gate/mulhigh_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
    "name": "mulmid_gate",
    "sources": [
     {

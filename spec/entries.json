@@ -284,6 +284,34 @@
    "proof": "docs/proofs/exact-integer.md#low"
   },
   {
+   "name": "mulhigh",
+   "function": "sbn4::core::mulhigh",
+   "tier": "S",
+   "sizes": {
+    "n": [
+     1,
+     1024
+    ]
+   },
+   "stack_bytes": {
+    "const": 1024,
+    "formula": "mulhigh_u52_scratch"
+   },
+   "params": {
+    "r": "overwrite",
+    "a": "keep",
+    "b": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/mulhigh.md",
+   "window_error": [
+    -1,
+    0
+   ]
+  },
+  {
    "name": "mulmid_basecase",
    "tier": "S",
    "function": "sbn4::core::mulmid_basecase",
