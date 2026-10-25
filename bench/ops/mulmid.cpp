@@ -59,6 +59,20 @@ std::string geometry(const sbn4::mulmid_plan &p) {
     return g + "}";
 }
 
+// v4.mulmid.alt: the middle product with another tuning table, for same-run comparisons of two tables on one archive
+// (as mul's v4.service.alt): the blob at $SBN4_ALT_TUNING, loaded once; null when unset or refused.
+const sbn4::plan::tuning *alt_tuning() {
+    static std::vector<uint64_t> mem(1 << 16), scratch(1 << 17);
+    static const sbn4::plan::tuning *t = [] {
+        const char *p = std::getenv("SBN4_ALT_TUNING");
+        const sbn4::plan::tuning *out = nullptr;
+        if (!p) return out;
+        sbn4::frame tables(mem.data(), mem.size() * 8), s(scratch.data(), scratch.size() * 8);
+        return sbn4::plan::tuning_load(tables, s, p, out).ok() ? out : nullptr;
+    }();
+    return t;
+}
+
 struct MidValue {
     Buffer a, b, out, want;   // out: the whole product's room (v4.mulmid writes its window, v4.mulmid.full all of it)
     U ah = 0, bh = 0;
@@ -89,6 +103,17 @@ struct Middle : Case {
             if (!s.ok()) fail("v4.mulmid refused", s.needed, s.limit);
         }
     }
+    static void alt_batch(void *p, size_t calls) {
+        auto &c = *static_cast<Middle *>(p);
+        c.last = 0;
+        const sbn4::exec &e = *c.ex;
+        const sbn4::plan::tuning &tu = *alt_tuning();
+        for (size_t i = 0; i < calls; ++i) {
+            MidValue &v = c.next_input();
+            const sbn4::status s = sbn4::mulmid(e, v.out.words(), v.a.words(), c.an, v.b.words(), c.bn, tu);
+            if (!s.ok()) fail("v4.mulmid.alt refused", s.needed, s.limit);
+        }
+    }
     static void full_batch(void *p, size_t calls) {
         auto &c = *static_cast<Middle *>(p);
         c.last = 1;
@@ -110,11 +135,13 @@ struct Middle : Case {
             if (!bn || bn > an) {
                 a.status = "unsupported";
                 a.reason = "mulmid needs an >= bn >= 1";
-            } else if (sel.name == "v4.mulmid") {
-                j.batch = mid_batch;
-                a.recipe = 21;
+            } else if (sel.name == "v4.mulmid" || (sel.name == "v4.mulmid.alt" && alt_tuning())) {
+                const bool alt = sel.name == "v4.mulmid.alt";
+                j.batch = alt ? alt_batch : mid_batch;
+                a.recipe = alt ? 23 : 21;
                 sbn4::mulmid_plan p;
-                const sbn4::status qs = sbn4::mulmid_query(an, bn, {region_bytes, r.workers}, p);
+                const sbn4::status qs = alt ? sbn4::mulmid_query(an, bn, {region_bytes, r.workers}, p, *alt_tuning())
+                                            : sbn4::mulmid_query(an, bn, {region_bytes, r.workers}, p);
                 if (!qs.ok()) {
                     a.status = "unsupported";
                     a.reason = "mulmid_query refused within the driver's region";
@@ -219,7 +246,7 @@ std::unique_ptr<Case> make_case(const Request &r) { return r.operation == "mulmi
 
 const char *registry() {
     return "{\"adapter\":\"mulmid-v4\",\"operations\":[\"mulmid\"],\"protocols\":[\"fresh_operation\"],"
-           "\"implementations\":[\"v4.mulmid\",\"v4.mulmid.full\"]}";
+           "\"implementations\":[\"v4.mulmid\",\"v4.mulmid.full\",\"v4.mulmid.alt\"]}";
 }
 
 }  // namespace perf

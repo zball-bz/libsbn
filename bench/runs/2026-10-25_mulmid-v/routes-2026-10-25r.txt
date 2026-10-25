@@ -1,0 +1,691 @@
+mul: from total 256, 96 intervals, 74 index classes
+       256 ..      451 u52
+       452 ..      456 ct-19u-M3-768
+       457 ..      469 fold ct-19u-M3-768 (ring 456)
+       470 ..      479 ct-20b-M3-768
+       480 ..      553 fold ct-19u-M3-768 (ring 456)
+       554 ..      576 fold pfa-16u-M1-1024 (ring 512)
+       577 ..      608 ct-19u-M1-1024
+       609 ..      744 fold ct-19u-M1-1024 (ring 608)
+       745 ..      795 fold ct-20b-M1-1024 (ring 640)
+       796 ..      799 ct-20b-M5-1280
+       800 ..      821 fold ct-20b-M1-1024 (ring 640)
+       822 ..      855 fold ct-19u-M5-1280 (ring 760)
+       856 ..      864 ct-18u-M3-1536
+       865 ..      912 ct-19u-M3-1536
+       913 ..      959 ct-20b-M3-1536
+       960 ..     1054 fold ct-19u-M3-1536 (ring 912)
+      1055 ..     1152 ct-18u-M1-2048
+      1153 ..     1215 ct-19b-M1-2048
+      1216 ..     1473 fold ct-19b-M1-2048 (ring 1216)
+      1474 ..     1519 ct-19b-M5-2560
+      1520 ..     1578 fold ct-18u-M5-2560 (ring 1440)
+      1579 ..     1674 fold ct-16u-M3-3072 (ring 1536)
+      1675 ..     1728 ct-18u-M3-3072
+      1729 ..     1813 fold ct-18u-M3-3072 (ring 1728)
+      1814 ..     1823 ct-19b-M3-3072
+      1824 ..     2045 fold ct-19b-M3-3072 (ring 1824)
+      2046 ..     2048 pfa-16u-M1-4096
+      2049 ..     2146 fold pfa-16u-M1-4096 (ring 2048)
+      2147 ..     2176 ct-17u-M1-4096
+      2177 ..     2304 ct-18u-M1-4096
+      2305 ..     2398 fold ct-18u-M1-4096 (ring 2304)
+      2399 ..     2431 ct-19b-M1-4096
+      2432 ..     2759 fold ct-19b-M1-4096 (ring 2432)
+      2760 ..     2880 ct-18u-M5-5120
+      2881 ..     3024 fold ct-18u-M5-5120 (ring 2880)
+      3025 ..     3039 ct-19b-M5-5120
+      3040 ..     3040 fold ct-19b-M5-5120 (ring 3040)
+      3041 ..     3072 ct-16u-M3-6144
+      3073 ..     3283 fold ct-16u-M3-6144 (ring 3072)
+      3284 ..     3456 ct-18u-M3-6144
+      3457 ..     3647 ct-19b-M3-6144
+      3648 ..     3648 fold ct-19b-M3-6144 (ring 3648)
+      3649 ..     3890 fold ct-18u-M3-6144 (ring 3456)
+      3891 ..     4096 pfa-16u-M1-8192
+      4097 ..     4240 fold pfa-16u-M1-8192 (ring 4096)
+      4241 ..     4352 ct-17u-M1-8192
+      4353 ..     4503 fold ct-17u-M1-8192 (ring 4352)
+      4504 ..     4607 ct-18b-M1-8192
+      4608 ..     5090 fold ct-18b-M1-8192 (ring 4608)
+      5091 ..     5120 ct-16u-M5-10240
+      5121 ..     5440 ct-17u-M5-10240
+      5441 ..     5617 fold ct-17u-M5-10240 (ring 5440)
+      5618 ..     5759 ct-18b-M5-10240
+      5760 ..     5947 fold ct-18b-M5-10240 (ring 5760)
+      5948 ..     6144 ct-16u-M3-12288
+      6145 ..     6354 fold ct-16u-M3-12288 (ring 6144)
+      6355 ..     6528 ct-17u-M3-12288
+      6529 ..     6911 ct-18b-M3-12288
+      6912 ..     7606 fold ct-18b-M3-12288 (ring 6912)
+      7607 ..     8192 pfa-16u-M1-16384
+      8193 ..     8704 ct-17u-M1-16384
+      8705 ..     9215 ct-18b-M1-16384
+      9216 ..    10224 fold ct-18b-M1-16384 (ring 9216)
+     10225 ..    10240 pfa-16u-M5-20480
+     10241 ..    11528 fold pfa-16u-M5-20480 (ring 10240)
+     11529 ..    12288 pfa-16u-M3-24576
+     12289 ..    12883 fold pfa-16u-M3-24576 (ring 12288)
+     12884 ..    13056 ct-17u-M3-24576
+     13057 ..    13832 fold pfa-16u-M3-24576 (ring 12288)
+     13833 ..    14336 pfa-16u-M7-28672
+     14337 ..    15748 fold pfa-16u-M7-28672 (ring 14336)
+     15749 ..    16384 pfa-16u-M1-32768
+     16385 ..    17066 fold pfa-16u-M1-32768 (ring 16384)
+     17067 ..    19479 fold ct-17b-M1-32768 (ring 17408)
+     19480 ..    20480 pfa-16u-M5-40960
+     20481 ..    22755 fold pfa-16u-M5-40960 (ring 20480)
+     22756 ..    24576 pfa-16u-M3-49152
+     24577 ..    26991 fold pfa-16u-M3-49152 (ring 24576)
+     26992 ..    28672 pfa-16u-M7-57344
+     28673 ..    29100 fold ct-16b-M7-57344 (ring 28672)
+     29101 ..    32768 pfa-16u-M1-65536
+     32769 ..    39779 fold ct-16b-M1-65536 (ring 32768)
+     39780 ..    40959 ct-16b-M5-81920
+     40960 ..    44231 fold ct-16b-M5-81920 (ring 40960)
+     44232 ..    49152 pfa-16u-M3-98304
+     49153 ..    57500 fold ct-16b-M3-98304 (ring 49152)
+     57501 ..    65535 ct-16b-M1-131072
+     65536 ..    77738 fold ct-16b-M1-131072 (ring 65536)
+     77739 ..    81919 ct-16b-M5-163840
+     81920 ..    90592 fold ct-16b-M5-163840 (ring 81920)
+     90593 ..    98303 ct-16b-M3-196608
+     98304 ..   107021 fold ct-16b-M3-196608 (ring 98304)
+    107022 ..   114687 ct-16b-M7-229376
+    114688 ..   146944 fold ct-16b-M7-229376 (ring 114688)
+    146945 ..   147456 fold ct-16b-M3-196608 (ring 98304)
+    147457 ..          ntt48
+  short side (longer side .. bound): ..159: 96 ..223: 128 ..319: 192 ..383: 128 ..2559: 64 ..3071: 8 ..3583: 12 ..4095: 8 ..16383: 12 ..: 16
+sqr: from total 256, 98 intervals, 74 index classes
+       256 ..      570 u52
+       571 ..      608 ct-19u-M1-1024
+       609 ..      758 fold ct-19u-M1-1024 (ring 608)
+       759 ..      760 ct-19u-M5-1280
+       761 ..      772 fold ct-19u-M1-1024 (ring 608)
+       773 ..      798 ct-20b-M5-1280
+       799 ..      820 fold ct-19u-M1-1024 (ring 608)
+       821 ..      850 fold ct-19u-M5-1280 (ring 760)
+       851 ..      912 ct-19u-M3-1536
+       913 ..      958 ct-20b-M3-1536
+       959 ..      960 fold ct-20b-M3-1536 (ring 960)
+       961 ..     1013 fold ct-19u-M3-1536 (ring 912)
+      1014 ..     1024 pfa-16u-M1-2048
+      1025 ..     1080 fold pfa-16u-M1-2048 (ring 1024)
+      1081 ..     1152 ct-18u-M1-2048
+      1153 ..     1214 ct-19b-M1-2048
+      1215 ..     1423 fold ct-19b-M1-2048 (ring 1216)
+      1424 ..     1440 ct-18u-M5-2560
+      1441 ..     1476 fold ct-19b-M1-2048 (ring 1216)
+      1477 ..     1536 ct-16u-M3-3072
+      1537 ..     1680 fold ct-16u-M3-3072 (ring 1536)
+      1681 ..     1728 ct-18u-M3-3072
+      1729 ..     1803 fold ct-18u-M3-3072 (ring 1728)
+      1804 ..     1822 ct-19b-M3-3072
+      1823 ..     2003 fold ct-19b-M3-3072 (ring 1824)
+      2004 ..     2048 pfa-16u-M1-4096
+      2049 ..     2171 fold pfa-16u-M1-4096 (ring 2048)
+      2172 ..     2304 ct-18u-M1-4096
+      2305 ..     2430 ct-19b-M1-4096
+      2431 ..     2788 fold ct-19b-M1-4096 (ring 2432)
+      2789 ..     2880 ct-18u-M5-5120
+      2881 ..     3009 fold ct-18u-M5-5120 (ring 2880)
+      3010 ..     3072 ct-16u-M3-6144
+      3073 ..     3312 fold ct-16u-M3-6144 (ring 3072)
+      3313 ..     3456 ct-18u-M3-6144
+      3457 ..     3572 fold ct-18u-M3-6144 (ring 3456)
+      3573 ..     3646 ct-19b-M3-6144
+      3647 ..     3648 fold ct-19b-M3-6144 (ring 3648)
+      3649 ..     3859 fold ct-18u-M3-6144 (ring 3456)
+      3860 ..     4096 pfa-16u-M1-8192
+      4097 ..     4288 fold pfa-16u-M1-8192 (ring 4096)
+      4289 ..     4352 ct-17u-M1-8192
+      4353 ..     4500 fold ct-17u-M1-8192 (ring 4352)
+      4501 ..     4606 ct-18b-M1-8192
+      4607 ..     5056 fold ct-18b-M1-8192 (ring 4608)
+      5057 ..     5120 ct-16u-M5-10240
+      5121 ..     5366 fold ct-16u-M5-10240 (ring 5120)
+      5367 ..     5440 ct-17u-M5-10240
+      5441 ..     5618 fold ct-17u-M5-10240 (ring 5440)
+      5619 ..     5758 ct-18b-M5-10240
+      5759 ..     6144 ct-16u-M3-12288
+      6145 ..     6609 fold ct-16u-M3-12288 (ring 6144)
+      6610 ..     6910 ct-18b-M3-12288
+      6911 ..     7310 fold ct-18b-M3-12288 (ring 6912)
+      7311 ..     7590 fold ct-16u-M7-14336 (ring 7168)
+      7591 ..     8192 pfa-16u-M1-16384
+      8193 ..     8522 fold pfa-16u-M1-16384 (ring 8192)
+      8523 ..     8704 ct-17u-M1-16384
+      8705 ..     9015 fold ct-17u-M1-16384 (ring 8704)
+      9016 ..     9214 ct-18b-M1-16384
+      9215 ..    10224 fold ct-18b-M1-16384 (ring 9216)
+     10225 ..    10240 pfa-16u-M5-20480
+     10241 ..    10520 fold pfa-16u-M5-20480 (ring 10240)
+     10521 ..    10880 ct-17u-M5-20480
+     10881 ..    11174 fold pfa-16u-M5-20480 (ring 10240)
+     11175 ..    12288 pfa-16u-M3-24576
+     12289 ..    12999 fold pfa-16u-M3-24576 (ring 12288)
+     13000 ..    13056 ct-17u-M3-24576
+     13057 ..    13608 fold pfa-16u-M3-24576 (ring 12288)
+     13609 ..    14336 pfa-16u-M7-28672
+     14337 ..    15181 fold pfa-16u-M7-28672 (ring 14336)
+     15182 ..    16384 pfa-16u-M1-32768
+     16385 ..    17170 fold pfa-16u-M1-32768 (ring 16384)
+     17171 ..    19480 fold ct-17b-M1-32768 (ring 17408)
+     19481 ..    20480 pfa-16u-M5-40960
+     20481 ..    23045 fold pfa-16u-M5-40960 (ring 20480)
+     23046 ..    24576 pfa-16u-M3-49152
+     24577 ..    26718 fold pfa-16u-M3-49152 (ring 24576)
+     26719 ..    28672 pfa-16u-M7-57344
+     28673 ..    29600 fold ct-16b-M7-57344 (ring 28672)
+     29601 ..    32768 pfa-16u-M1-65536
+     32769 ..    39966 fold ct-16b-M1-65536 (ring 32768)
+     39967 ..    40958 ct-16b-M5-81920
+     40959 ..    44423 fold ct-16b-M5-81920 (ring 40960)
+     44424 ..    49152 pfa-16u-M3-98304
+     49153 ..    54716 fold ct-16b-M3-98304 (ring 49152)
+     54717 ..    57342 ct-16b-M7-114688
+     57343 ..    58516 fold ct-16b-M7-114688 (ring 57344)
+     58517 ..    65534 ct-16b-M1-131072
+     65535 ..    76372 fold ct-16b-M1-131072 (ring 65536)
+     76373 ..    81918 ct-16b-M5-163840
+     81919 ..    92810 fold ct-16b-M5-163840 (ring 81920)
+     92811 ..    98302 ct-16b-M3-196608
+     98303 ..   107063 fold ct-16b-M3-196608 (ring 98304)
+    107064 ..   114686 ct-16b-M7-229376
+    114687 ..   146944 fold ct-16b-M7-229376 (ring 114688)
+    146945 ..   147456 fold ct-16b-M3-196608 (ring 98304)
+    147457 ..          ntt48
+  short side (longer side .. bound): ..: 0
+mullo: 19 intervals by k: 1..8: full; 9..287: u52 low; 288..330: mulders 70%; 331..400: mulders 90%; 401..524: mulders 80%; 525..789: mulders 90%; 790..900: mulders 80%; 901..1138: mulders 90%; 1139..1279: full; 1280..1697: mulders 90%; 1698..1841: full; 1842..2129: mulders 90%; 2130..2492: full; 2493..2985: mulders 90%; 2986..3142: full; 3143..3299: mulders 90%; 3300..3699: full; 3700..4008: mulders 90%; 4009..: full
+sqrlo: 27 intervals by k: 1..12: full; 13..66: u52 low; 67..69: mulders 60%; 70..71: u52 low; 72..163: mulders 60%; 164..170: mulders 70%; 171..449: mulders 60%; 450..462: mulders 70%; 463..493: mulders 60%; 494..540: mulders 70%; 541..578: mulders 90%; 579..631: mulders 80%; 632..745: mulders 90%; 746..963: mulders 80%; 964..1110: mulders 90%; 1111..1242: full; 1243..1498: mulders 90%; 1499..1623: mulders 80%; 1624..2135: mulders 90%; 2136..2235: mulders 80%; 2236..2445: full; 2446..2847: mulders 90%; 2848..3106: mulders 80%; 3107..3579: mulders 90%; 3580..3721: mulders 80%; 3722..3983: mulders 90%; 3984..: full
+mul w2: from total 1536, 38 intervals, 54 index classes
+      1536 ..     1536 ct-16u-M3-3072
+      1537 ..     2047 ct-16b-M1-4096
+      2048 ..     2182 fold ct-16b-M1-4096 (ring 2048)
+      2183 ..     2431 ct-19b-M1-4096
+      2432 ..     3116 fold ct-19b-M1-4096 (ring 2432)
+      3117 ..     4095 ct-16b-M1-8192
+      4096 ..     4278 fold ct-16b-M1-8192 (ring 4096)
+      4279 ..     4607 ct-18b-M1-8192
+      4608 ..     6116 fold ct-18b-M1-8192 (ring 4608)
+      6117 ..     8191 ct-16b-M1-16384
+      8192 ..     8473 fold ct-16b-M1-16384 (ring 8192)
+      8474 ..     8704 ct-17u-M1-16384
+      8705 ..     9215 ct-18b-M1-16384
+      9216 ..    10224 fold ct-18b-M1-16384 (ring 9216)
+     10225 ..    10583 fold ct-16b-M1-16384 (ring 8192)
+     10584 ..    11621 fold ct-17b-M1-16384 (ring 8704)
+     11622 ..    16383 ct-16b-M1-32768
+     16384 ..    16863 fold ct-16b-M1-32768 (ring 16384)
+     16864 ..    20408 fold ct-17b-M1-32768 (ring 17408)
+     20409 ..    21102 fold ct-16b-M1-32768 (ring 16384)
+     21103 ..    22533 fold ct-17b-M1-32768 (ring 17408)
+     22534 ..    24575 ct-16b-M3-49152
+     24576 ..    25992 fold ct-16b-M3-49152 (ring 24576)
+     25993 ..    32767 ct-16b-M1-65536
+     32768 ..    42853 fold ct-16b-M1-65536 (ring 32768)
+     42854 ..    44083 fold ct-16b-M5-81920 (ring 40960)
+     44084 ..    49151 ct-16b-M3-98304
+     49152 ..    53937 fold ct-16b-M3-98304 (ring 49152)
+     53938 ..    65535 ct-16b-M1-131072
+     65536 ..    76502 fold ct-16b-M1-131072 (ring 65536)
+     76503 ..    81919 ct-16b-M5-163840
+     81920 ..    92323 fold ct-16b-M5-163840 (ring 81920)
+     92324 ..    98303 ct-16b-M3-196608
+     98304 ..   103468 fold ct-16b-M3-196608 (ring 98304)
+    103469 ..   114687 ct-16b-M7-229376
+    114688 ..   146944 fold ct-16b-M7-229376 (ring 114688)
+    146945 ..   147456 fold ct-16b-M3-196608 (ring 98304)
+    147457 ..          ntt48
+  short side (longer side .. bound): ..159: 96 ..319: 128 ..2559: 64 ..3071: 8 ..3583: 12 ..4095: 8 ..20479: 12 ..: 16
+sqr w2: from total 1536, 47 intervals, 54 index classes
+      1536 ..     1536 ct-16u-M3-3072
+      1537 ..     1636 fold ct-16u-M3-3072 (ring 1536)
+      1637 ..     2046 ct-16b-M1-4096
+      2047 ..     2168 fold ct-16b-M1-4096 (ring 2048)
+      2169 ..     2304 ct-18u-M1-4096
+      2305 ..     2430 ct-19b-M1-4096
+      2431 ..     3069 fold ct-19b-M1-4096 (ring 2432)
+      3070 ..     3072 ct-16u-M3-6144
+      3073 ..     3116 fold ct-19b-M1-4096 (ring 2432)
+      3117 ..     3224 fold ct-16u-M3-6144 (ring 3072)
+      3225 ..     4094 ct-16b-M1-8192
+      4095 ..     4309 fold ct-16b-M1-8192 (ring 4096)
+      4310 ..     4352 ct-17u-M1-8192
+      4353 ..     4606 ct-18b-M1-8192
+      4607 ..     6066 fold ct-18b-M1-8192 (ring 4608)
+      6067 ..     6144 ct-16u-M3-12288
+      6145 ..     8190 ct-16b-M1-16384
+      8191 ..     8552 fold ct-16b-M1-16384 (ring 8192)
+      8553 ..     8704 ct-17u-M1-16384
+      8705 ..     9214 ct-18b-M1-16384
+      9215 ..    10224 fold ct-18b-M1-16384 (ring 9216)
+     10225 ..    10623 fold ct-16b-M1-16384 (ring 8192)
+     10624 ..    11207 fold ct-17b-M1-16384 (ring 8704)
+     11208 ..    16382 ct-16b-M1-32768
+     16383 ..    16869 fold ct-16b-M1-32768 (ring 16384)
+     16870 ..    20372 fold ct-17b-M1-32768 (ring 17408)
+     20373 ..    21151 fold ct-16b-M1-32768 (ring 16384)
+     21152 ..    22221 fold ct-17b-M1-32768 (ring 17408)
+     22222 ..    24574 ct-16b-M3-49152
+     24575 ..    25954 fold ct-16b-M3-49152 (ring 24576)
+     25955 ..    32766 ct-16b-M1-65536
+     32767 ..    38269 fold ct-16b-M1-65536 (ring 32768)
+     38270 ..    40958 ct-16b-M5-81920
+     40959 ..    42700 fold ct-16b-M1-65536 (ring 32768)
+     42701 ..    43567 fold ct-16b-M5-81920 (ring 40960)
+     43568 ..    49150 ct-16b-M3-98304
+     49151 ..    54223 fold ct-16b-M3-98304 (ring 49152)
+     54224 ..    65534 ct-16b-M1-131072
+     65535 ..    75978 fold ct-16b-M1-131072 (ring 65536)
+     75979 ..    81918 ct-16b-M5-163840
+     81919 ..    92176 fold ct-16b-M5-163840 (ring 81920)
+     92177 ..    98302 ct-16b-M3-196608
+     98303 ..   103029 fold ct-16b-M3-196608 (ring 98304)
+    103030 ..   114686 ct-16b-M7-229376
+    114687 ..   146944 fold ct-16b-M7-229376 (ring 114688)
+    146945 ..   147456 fold ct-16b-M3-196608 (ring 98304)
+    147457 ..          ntt48
+  short side (longer side .. bound): ..: 0
+mul w4: from total 1536, 32 intervals, 54 index classes
+      1536 ..     2047 ct-16b-M1-4096
+      2048 ..     2168 fold ct-16b-M1-4096 (ring 2048)
+      2169 ..     2304 ct-18u-M1-4096
+      2305 ..     2431 ct-19b-M1-4096
+      2432 ..     2938 fold ct-19b-M1-4096 (ring 2432)
+      2939 ..     4352 ct-17u-M1-8192
+      4353 ..     4607 ct-18b-M1-8192
+      4608 ..     5177 fold ct-18b-M1-8192 (ring 4608)
+      5178 ..     8191 ct-16b-M1-16384
+      8192 ..     8704 ct-17u-M1-16384
+      8705 ..     9215 ct-18b-M1-16384
+      9216 ..    10224 fold ct-18b-M1-16384 (ring 9216)
+     10225 ..    16383 ct-16b-M1-32768
+     16384 ..    16863 fold ct-16b-M1-32768 (ring 16384)
+     16864 ..    22466 fold ct-17b-M1-32768 (ring 17408)
+     22467 ..    24575 ct-16b-M3-49152
+     24576 ..    32767 ct-16b-M1-65536
+     32768 ..    38062 fold ct-16b-M1-65536 (ring 32768)
+     38063 ..    40959 ct-16b-M5-81920
+     40960 ..    42155 fold ct-16b-M1-65536 (ring 32768)
+     42156 ..    49151 ct-16b-M3-98304
+     49152 ..    51655 fold ct-16b-M3-98304 (ring 49152)
+     51656 ..    65535 ct-16b-M1-131072
+     65536 ..    75463 fold ct-16b-M1-131072 (ring 65536)
+     75464 ..    81919 ct-16b-M5-163840
+     81920 ..    90859 fold ct-16b-M5-163840 (ring 81920)
+     90860 ..    98303 ct-16b-M3-196608
+     98304 ..   103062 fold ct-16b-M3-196608 (ring 98304)
+    103063 ..   114687 ct-16b-M7-229376
+    114688 ..   146944 fold ct-16b-M7-229376 (ring 114688)
+    146945 ..   147456 fold ct-16b-M3-196608 (ring 98304)
+    147457 ..          ntt48
+  short side (longer side .. bound): ..159: 96 ..319: 128 ..2559: 64 ..3071: 8 ..3583: 12 ..4095: 8 ..20479: 12 ..: 16
+sqr w4: from total 1536, 32 intervals, 54 index classes
+      1536 ..     1536 ct-16u-M3-3072
+      1537 ..     1607 fold ct-16u-M3-3072 (ring 1536)
+      1608 ..     2046 ct-16b-M1-4096
+      2047 ..     2162 fold ct-16b-M1-4096 (ring 2048)
+      2163 ..     2304 ct-18u-M1-4096
+      2305 ..     2430 ct-19b-M1-4096
+      2431 ..     2863 fold ct-19b-M1-4096 (ring 2432)
+      2864 ..     4352 ct-17u-M1-8192
+      4353 ..     4606 ct-18b-M1-8192
+      4607 ..     5150 fold ct-18b-M1-8192 (ring 4608)
+      5151 ..     8704 ct-17u-M1-16384
+      8705 ..     9214 ct-18b-M1-16384
+      9215 ..    10224 fold ct-18b-M1-16384 (ring 9216)
+     10225 ..    16382 ct-16b-M1-32768
+     16383 ..    16863 fold ct-16b-M1-32768 (ring 16384)
+     16864 ..    22328 fold ct-17b-M1-32768 (ring 17408)
+     22329 ..    32766 ct-16b-M1-65536
+     32767 ..    38929 fold ct-16b-M1-65536 (ring 32768)
+     38930 ..    40958 ct-16b-M5-81920
+     40959 ..    41637 fold ct-16b-M1-65536 (ring 32768)
+     41638 ..    49150 ct-16b-M3-98304
+     49151 ..    52251 fold ct-16b-M3-98304 (ring 49152)
+     52252 ..    65534 ct-16b-M1-131072
+     65535 ..    74737 fold ct-16b-M1-131072 (ring 65536)
+     74738 ..    81918 ct-16b-M5-163840
+     81919 ..    91573 fold ct-16b-M5-163840 (ring 81920)
+     91574 ..    98302 ct-16b-M3-196608
+     98303 ..   102786 fold ct-16b-M3-196608 (ring 98304)
+    102787 ..   114686 ct-16b-M7-229376
+    114687 ..   146944 fold ct-16b-M7-229376 (ring 114688)
+    146945 ..   147456 fold ct-16b-M3-196608 (ring 98304)
+    147457 ..          ntt48
+  short side (longer side .. bound): ..: 0
+mul w8: from total 1536, 33 intervals, 54 index classes
+      1536 ..     2047 ct-16b-M1-4096
+      2048 ..     2173 fold ct-16b-M1-4096 (ring 2048)
+      2174 ..     2176 ct-17u-M1-4096
+      2177 ..     2431 ct-19b-M1-4096
+      2432 ..     2589 fold ct-19b-M1-4096 (ring 2432)
+      2590 ..     4352 ct-17u-M1-8192
+      4353 ..     4607 ct-18b-M1-8192
+      4608 ..     5090 fold ct-18b-M1-8192 (ring 4608)
+      5091 ..     8704 ct-17u-M1-16384
+      8705 ..     9215 ct-18b-M1-16384
+      9216 ..    10224 fold ct-18b-M1-16384 (ring 9216)
+     10225 ..    16383 ct-16b-M1-32768
+     16384 ..    16384 ct-17b-M1-32768
+     16385 ..    16863 fold ct-16b-M1-32768 (ring 16384)
+     16864 ..    19846 fold ct-17b-M1-32768 (ring 17408)
+     19847 ..    24575 ct-16b-M3-49152
+     24576 ..    24576 fold ct-16b-M3-49152 (ring 24576)
+     24577 ..    32767 ct-16b-M1-65536
+     32768 ..    35268 fold ct-16b-M1-65536 (ring 32768)
+     35269 ..    40959 ct-16b-M5-81920
+     40960 ..    41722 fold ct-16b-M5-81920 (ring 40960)
+     41723 ..    49151 ct-16b-M3-98304
+     49152 ..    49623 fold ct-16b-M3-98304 (ring 49152)
+     49624 ..    65535 ct-16b-M1-131072
+     65536 ..    74583 fold ct-16b-M1-131072 (ring 65536)
+     74584 ..    81919 ct-16b-M5-163840
+     81920 ..    86589 fold ct-16b-M5-163840 (ring 81920)
+     86590 ..    98303 ct-16b-M3-196608
+     98304 ..   106526 fold ct-16b-M3-196608 (ring 98304)
+    106527 ..   114687 ct-16b-M7-229376
+    114688 ..   146944 fold ct-16b-M7-229376 (ring 114688)
+    146945 ..   147456 fold ct-16b-M3-196608 (ring 98304)
+    147457 ..          ntt48
+  short side (longer side .. bound): ..159: 96 ..319: 128 ..2559: 64 ..3071: 8 ..3583: 12 ..4095: 8 ..20479: 12 ..: 16
+sqr w8: from total 1536, 33 intervals, 54 index classes
+      1536 ..     1536 ct-16u-M3-3072
+      1537 ..     1711 fold ct-16u-M3-3072 (ring 1536)
+      1712 ..     2046 ct-16b-M1-4096
+      2047 ..     2184 fold ct-16b-M1-4096 (ring 2048)
+      2185 ..     2304 ct-18u-M1-4096
+      2305 ..     4094 ct-16b-M1-8192
+      4095 ..     4352 ct-17u-M1-8192
+      4353 ..     4606 ct-18b-M1-8192
+      4607 ..     5002 fold ct-18b-M1-8192 (ring 4608)
+      5003 ..     8704 ct-17u-M1-16384
+      8705 ..     9214 ct-18b-M1-16384
+      9215 ..     9982 fold ct-18b-M1-16384 (ring 9216)
+      9983 ..    16382 ct-16b-M1-32768
+     16383 ..    16863 fold ct-16b-M1-32768 (ring 16384)
+     16864 ..    19489 fold ct-17b-M1-32768 (ring 17408)
+     19490 ..    24574 ct-16b-M3-49152
+     24575 ..    24576 fold ct-16b-M3-49152 (ring 24576)
+     24577 ..    32766 ct-16b-M1-65536
+     32767 ..    35223 fold ct-16b-M1-65536 (ring 32768)
+     35224 ..    40958 ct-16b-M5-81920
+     40959 ..    41338 fold ct-16b-M5-81920 (ring 40960)
+     41339 ..    49150 ct-16b-M3-98304
+     49151 ..    49335 fold ct-16b-M3-98304 (ring 49152)
+     49336 ..    65534 ct-16b-M1-131072
+     65535 ..    73705 fold ct-16b-M1-131072 (ring 65536)
+     73706 ..    81918 ct-16b-M5-163840
+     81919 ..    82772 fold ct-16b-M5-163840 (ring 81920)
+     82773 ..    98302 ct-16b-M3-196608
+     98303 ..   103077 fold ct-16b-M3-196608 (ring 98304)
+    103078 ..   114686 ct-16b-M7-229376
+    114687 ..   146944 fold ct-16b-M7-229376 (ring 114688)
+    146945 ..   147456 fold ct-16b-M3-196608 (ring 98304)
+    147457 ..          ntt48
+  short side (longer side .. bound): ..: 0
+mullo w2: 19 intervals by k: 1..8: full; 9..257: u52 low; 258..269: rows; 270..300: u52 low; 301..347: mulders 60%; 348..401: mulders 90%; 402..520: mulders 80%; 521..560: mulders 70%; 561..602: mulders 90%; 603..661: full; 662..790: mulders 90%; 791..872: mulders 80%; 873..1313: full; 1314..1729: mulders 90%; 1730..2533: full; 2534..2892: mulders 90%; 2893..3118: full; 3119..3249: mulders 90%; 3250..: full
+sqrlo w2: 25 intervals by k: 1..11: full; 12..77: u52 low; 78..81: mulders 60%; 82..86: u52 low; 87..88: mulders 70%; 89..92: u52 low; 93..187: mulders 60%; 188..192: mulders 70%; 193..470: mulders 60%; 471..566: mulders 70%; 567..677: mulders 80%; 678..749: mulders 90%; 750..868: mulders 80%; 869..908: mulders 90%; 909..1105: full; 1106..1182: mulders 90%; 1183..1294: full; 1295..1555: mulders 90%; 1556..1722: mulders 80%; 1723..1805: mulders 70%; 1806..2478: full; 2479..2839: mulders 90%; 2840..3153: mulders 80%; 3154..3595: mulders 60%; 3596..: full
+mullo w4: 9 intervals by k: 1..8: full; 9..185: u52 low; 186..896: rows; 897..1338: full; 1339..1547: mulders 90%; 1548..1651: mulders 80%; 1652..2519: full; 2520..2821: mulders 90%; 2822..: full
+sqrlo w4: 25 intervals by k: 1..11: full; 12..77: u52 low; 78..81: mulders 60%; 82..86: u52 low; 87..89: mulders 70%; 90..92: u52 low; 93..187: mulders 60%; 188..192: mulders 70%; 193..316: mulders 60%; 317..448: rows; 449..480: mulders 70%; 481..568: rows; 569..677: mulders 80%; 678..755: mulders 90%; 756..862: mulders 80%; 863..917: mulders 70%; 918..1093: full; 1094..1193: mulders 90%; 1194..1298: full; 1299..1468: mulders 90%; 1469..1704: mulders 80%; 1705..2454: full; 2455..2778: mulders 90%; 2779..2903: mulders 80%; 2904..: full
+mullo w8: 9 intervals by k: 1..8: full; 9..200: u52 low; 201..1024: rows; 1025..1254: full; 1255..1339: mulders 90%; 1340..2389: full; 2390..2675: mulders 90%; 2676..2897: mulders 80%; 2898..: full
+sqrlo w8: 16 intervals by k: 1..11: full; 12..77: u52 low; 78..81: mulders 60%; 82..85: u52 low; 86..89: mulders 70%; 90..92: u52 low; 93..187: mulders 60%; 188..192: mulders 70%; 193..349: mulders 60%; 350..1024: rows; 1025..1126: full; 1127..1205: mulders 90%; 1206..2452: full; 2453..2651: mulders 90%; 2652..2929: mulders 80%; 2930..: full
+mulmid: from key 256 (an + 1), basecase band to bn 10, 85 intervals
+       256 ..      468 small
+       469 ..      512 ring pfa-16u-M1-1024 (512 limbs, totals to 768)
+       513 ..      608 ring ct-19u-M1-1024 (608 limbs, totals to 912)
+       609 ..      640 ring pfa-16u-M5-1280 (640 limbs, totals to 960)
+       641 ..      680 ring ct-17u-M5-1280 (680 limbs, totals to 1020)
+       681 ..      768 ring ct-16u-M3-1536 (768 limbs, totals to 1152)
+       769 ..      864 ring ct-18u-M3-1536 (864 limbs, totals to 1296)
+       865 ..      912 ring ct-19b-M3-1536 (912 limbs, totals to 1368)
+       913 ..     1024 ring pfa-16u-M1-2048 (1024 limbs, totals to 1536)
+      1025 ..     1152 ring ct-18u-M1-2048 (1152 limbs, totals to 1728)
+      1153 ..     1216 ring ct-19b-M1-2048 (1216 limbs, totals to 1824)
+      1217 ..     1280 ring ct-16u-M5-2560 (1280 limbs, totals to 1920)
+      1281 ..     1440 ring ct-18u-M5-2560 (1440 limbs, totals to 2160)
+      1441 ..     1536 ring ct-16u-M3-3072 (1536 limbs, totals to 2304)
+      1537 ..     1728 ring ct-18u-M3-3072 (1728 limbs, totals to 2592)
+      1729 ..     1824 ring ct-19b-M3-3072 (1824 limbs, totals to 2736)
+      1825 ..     2048 ring pfa-16u-M1-4096 (2048 limbs, totals to 3072)
+      2049 ..     2304 ring ct-18u-M1-4096 (2304 limbs, totals to 3456)
+      2305 ..     2560 ring pfa-16u-M5-5120 (2560 limbs, totals to 3840)
+      2561 ..     2720 ring ct-17u-M5-5120 (2720 limbs, totals to 4080)
+      2721 ..     3072 ring ct-16u-M3-6144 (3072 limbs, totals to 4608)
+      3073 ..     3264 ring ct-17u-M3-6144 (3264 limbs, totals to 4896)
+      3265 ..     3456 ring ct-18b-M3-6144 (3456 limbs, totals to 5184)
+      3457 ..     3584 ring pfa-16u-M7-7168 (3584 limbs, totals to 5376)
+      3585 ..     4096 ring pfa-16u-M1-8192 (4096 limbs, totals to 6144)
+      4097 ..     4352 ring ct-17u-M1-8192 (4352 limbs, totals to 6528)
+      4353 ..     4608 ring ct-18b-M1-8192 (4608 limbs, totals to 6912)
+      4609 ..     5120 ring pfa-16u-M5-10240 (5120 limbs, totals to 7680)
+      5121 ..     5440 ring ct-17u-M5-10240 (5440 limbs, totals to 8160)
+      5441 ..     5760 ring ct-18b-M5-10240 (5760 limbs, totals to 8640)
+      5761 ..     6144 ring ct-16u-M3-12288 (6144 limbs, totals to 9216)
+      6145 ..     6528 ring ct-17u-M3-12288 (6528 limbs, totals to 9792)
+      6529 ..     7168 ring pfa-16u-M7-14336 (7168 limbs, totals to 10752)
+      7169 ..     8192 ring pfa-16u-M1-16384 (8192 limbs, totals to 12288)
+      8193 ..     8704 ring ct-17u-M1-16384 (8704 limbs, totals to 13056)
+      8705 ..    10240 ring pfa-16u-M5-20480 (10240 limbs, totals to 15360)
+     10241 ..    10880 ring ct-17b-M5-20480 (10880 limbs, totals to 16320)
+     10881 ..    12288 ring pfa-16u-M3-24576 (12288 limbs, totals to 18432)
+     12289 ..    14336 ring pfa-16u-M7-28672 (14336 limbs, totals to 21504)
+     14337 ..    16384 ring pfa-16u-M1-32768 (16384 limbs, totals to 24576)
+     16385 ..    20480 ring pfa-16u-M5-40960 (20480 limbs, totals to 30720)
+     20481 ..    24576 ring pfa-16u-M3-49152 (24576 limbs, totals to 36864)
+     24577 ..    27418 NTT48 middle np 5
+     27419 ..    28672 ring ct-16b-M7-57344 (28672 limbs, totals to 43008)
+     28673 ..    32768 ring pfa-16u-M1-65536 (32768 limbs, totals to 49152)
+     32769 ..    34795 NTT48 middle np 6
+     34796 ..    38175 NTT48 middle np 7
+     38176 ..    40960 ring ct-16b-M5-81920 (40960 limbs, totals to 61440)
+     40961 ..    47075 NTT48 middle np 8
+     47076 ..    49152 ring ct-16b-M3-98304 (49152 limbs, totals to 73728)
+     49153 ..    57344 ring ct-16b-M7-114688 (57344 limbs, totals to 86016)
+     57345 ..    65536 ring ct-16b-M1-131072 (65536 limbs, totals to 98304)
+     65537 ..    69611 NTT48 middle np 6
+     69612 ..    81920 ring ct-16b-M5-163840 (81920 limbs, totals to 122880)
+     81921 ..    98304 ring ct-16b-M3-196608 (98304 limbs, totals to 147456)
+     98305 ..   114671 NTT48 middle np 5
+    114672 ..   139243 NTT48 middle np 6
+    139244 ..   163815 NTT48 middle np 7
+    163816 ..   188387 NTT48 middle np 8
+    188388 ..   212975 NTT48 middle np 5
+    212976 ..   262125 NTT48 middle np 6
+    262126 ..   305192 NTT48 middle np 8
+    305193 ..   311273 NTT48 middle np 7
+    311274 ..   360421 NTT48 middle np 8
+    360422 ..   425967 NTT48 middle np 5
+    425968 ..   524269 NTT48 middle np 6
+    524270 ..   622569 NTT48 middle np 7
+    622570 ..   720869 NTT48 middle np 8
+    720870 ..   851951 NTT48 middle np 5
+    851952 ..  1048557 NTT48 middle np 6
+   1048558 ..  1245161 NTT48 middle np 7
+   1245162 ..  1441765 NTT48 middle np 8
+   1441766 ..  1703919 NTT48 middle np 5
+   1703920 ..  2097133 NTT48 middle np 6
+   2097134 ..  2097152 NTT48 middle np 8
+   2097153 ..  2490345 NTT48 middle np 7
+   2490346 ..  2883557 NTT48 middle np 8
+   2883558 ..  3276769 NTT48 middle np 9
+   3276770 ..  3669981 NTT48 middle np 10
+   3669982 ..  4194304 NTT48 middle np 8
+   4194305 ..  5931642 NTT48 middle np 10
+   5931643 ..  6553569 NTT48 middle np 9
+   6553570 ..  7339997 NTT48 middle np 10
+   7339998 ..  8388608 NTT48 middle np 7
+   8388609 ..          full
+  short side (longer side .. bound): ..159: 96 ..191: 64 ..511: 96 ..639: 64 ..895: 96 ..8191: 48 ..16383: 16 ..81919: 24 ..98303: 32 ..114687: 24 ..: 32
+mulmid w2: from key 1536 (an + 1), basecase band to bn 10, 58 intervals
+      1536 ..     1536 ring ct-16u-M3-3072 (1536 limbs, totals to 2304)
+      1537 ..     2048 ring ct-16b-M1-4096 (2048 limbs, totals to 3072)
+      2049 ..     2304 ring ct-18u-M1-4096 (2304 limbs, totals to 3456)
+      2305 ..     2560 ring pfa-16u-M5-5120 (2560 limbs, totals to 3840)
+      2561 ..     2720 ring ct-17u-M5-5120 (2720 limbs, totals to 4080)
+      2721 ..     3072 ring ct-16u-M3-6144 (3072 limbs, totals to 4608)
+      3073 ..     4096 ring ct-16b-M1-8192 (4096 limbs, totals to 6144)
+      4097 ..     4608 ring ct-18b-M1-8192 (4608 limbs, totals to 6912)
+      4609 ..     5120 ring pfa-16u-M5-10240 (5120 limbs, totals to 7680)
+      5121 ..     5440 ring ct-17u-M5-10240 (5440 limbs, totals to 8160)
+      5441 ..     8192 ring ct-16b-M1-16384 (8192 limbs, totals to 12288)
+      8193 ..     8704 ring ct-17b-M1-16384 (8704 limbs, totals to 13056)
+      8705 ..    11735 NTT48 middle np 8
+     11736 ..    12538 NTT48 middle np 6
+     12539 ..    16384 ring ct-16b-M1-32768 (16384 limbs, totals to 24576)
+     16385 ..    17387 NTT48 middle np 6
+     17388 ..    23311 NTT48 middle np 8
+     23312 ..    24576 ring ct-16b-M3-49152 (24576 limbs, totals to 36864)
+     24577 ..    26362 NTT48 middle np 6
+     26363 ..    32768 ring ct-16b-M1-65536 (32768 limbs, totals to 49152)
+     32769 ..    36840 NTT48 middle np 6
+     36841 ..    39158 NTT48 middle np 8
+     39159 ..    40960 ring ct-16b-M5-81920 (40960 limbs, totals to 61440)
+     40961 ..    47075 NTT48 middle np 8
+     47076 ..    49152 ring ct-16b-M3-98304 (49152 limbs, totals to 73728)
+     49153 ..    56204 NTT48 middle np 6
+     56205 ..    57344 ring ct-16b-M7-114688 (57344 limbs, totals to 86016)
+     57345 ..    75113 NTT48 middle np 6
+     75114 ..    81920 ring ct-16b-M5-163840 (81920 limbs, totals to 122880)
+     81921 ..    94179 NTT48 middle np 8
+     94180 ..    98252 NTT48 middle np 6
+     98253 ..    98304 ring ct-16b-M3-196608 (98304 limbs, totals to 147456)
+     98305 ..   139243 NTT48 middle np 6
+    139244 ..   188387 NTT48 middle np 8
+    188388 ..   262125 NTT48 middle np 6
+    262126 ..   360421 NTT48 middle np 8
+    360422 ..   524269 NTT48 middle np 6
+    524270 ..   720869 NTT48 middle np 8
+    720870 ..   881744 NTT48 middle np 6
+    881745 ..   917469 NTT48 middle np 10
+    917470 ..  1048557 NTT48 middle np 6
+   1048558 ..  1441765 NTT48 middle np 8
+   1441766 ..  1834973 NTT48 middle np 10
+   1834974 ..  1923097 NTT48 middle Bailey np 9
+   1923098 ..  2097133 NTT48 middle np 6
+   2097134 ..  2286960 NTT48 middle Bailey np 9
+   2286961 ..  2490345 NTT48 middle Bailey np 7
+   2490346 ..  2752500 NTT48 middle Bailey np 9
+   2752501 ..  2883557 NTT48 middle np 8
+   2883558 ..  3276769 NTT48 middle Bailey np 9
+   3276770 ..  3407856 NTT48 middle Bailey np 10
+   3407857 ..  3669981 NTT48 middle np 10
+   3669982 ..  4573921 NTT48 middle Bailey np 10
+   4573922 ..  5767141 NTT48 middle Bailey np 8
+   5767142 ..  6553569 NTT48 middle Bailey np 9
+   6553570 ..  7339997 NTT48 middle Bailey np 10
+   7339998 ..  8388608 NTT48 middle Bailey np 8
+   8388609 ..          full
+  short side (longer side .. bound): ..159: 96 ..191: 64 ..511: 96 ..639: 64 ..895: 96 ..8191: 48 ..16383: 16 ..81919: 24 ..98303: 32 ..114687: 24 ..: 32
+mulmid w4: from key 1536 (an + 1), basecase band to bn 10, 34 intervals
+      1536 ..     2048 ring ct-16b-M1-4096 (2048 limbs, totals to 3072)
+      2049 ..     2176 ring ct-17u-M1-4096 (2176 limbs, totals to 3264)
+      2177 ..     2304 ring ct-18u-M1-4096 (2304 limbs, totals to 3456)
+      2305 ..     4352 ring ct-17u-M1-8192 (4352 limbs, totals to 6528)
+      4353 ..     4608 ring ct-18b-M1-8192 (4608 limbs, totals to 6912)
+      4609 ..     8192 ring ct-16b-M1-16384 (8192 limbs, totals to 12288)
+      8193 ..     8704 ring ct-17u-M1-16384 (8704 limbs, totals to 13056)
+      8705 ..    11251 NTT48 middle np 4
+     11252 ..    11747 NTT48 middle np 8
+     11748 ..    16384 ring ct-16b-M1-32768 (16384 limbs, totals to 24576)
+     16385 ..    23523 NTT48 middle np 8
+     23524 ..    24576 ring ct-16b-M3-49152 (24576 limbs, totals to 36864)
+     24577 ..    27444 NTT48 middle np 8
+     27445 ..    32768 ring ct-16b-M1-65536 (32768 limbs, totals to 49152)
+     32769 ..    47075 NTT48 middle np 8
+     47076 ..    49152 ring ct-16b-M3-98304 (49152 limbs, totals to 73728)
+     49153 ..    97117 NTT48 middle np 8
+     97118 ..    98304 ring ct-16b-M3-196608 (98304 limbs, totals to 147456)
+     98305 ..   720869 NTT48 middle np 8
+    720870 ..   917469 NTT48 middle np 10
+    917470 ..   961548 NTT48 middle np 8
+    961549 ..  1048557 NTT48 middle Bailey np 6
+   1048558 ..  1143480 NTT48 middle Bailey np 10
+   1143481 ..  1245161 NTT48 middle Bailey np 7
+   1245162 ..  1441765 NTT48 middle Bailey np 8
+   1441766 ..  1763488 NTT48 middle Bailey np 9
+   1763489 ..  1834973 NTT48 middle Bailey np 10
+   1834974 ..  2286960 NTT48 middle Bailey np 9
+   2286961 ..  2490345 NTT48 middle Bailey np 7
+   2490346 ..  2752500 NTT48 middle Bailey np 9
+   2752501 ..  2883557 NTT48 middle Bailey np 8
+   2883558 ..  3276769 NTT48 middle Bailey np 9
+   3276770 ..  8388608 NTT48 middle Bailey np 10
+   8388609 ..          full
+  short side (longer side .. bound): ..159: 96 ..191: 64 ..511: 96 ..639: 64 ..895: 96 ..8191: 48 ..16383: 16 ..81919: 24 ..98303: 32 ..114687: 24 ..: 32
+mulmid w8: from key 1536 (an + 1), basecase band to bn 10, 31 intervals
+      1536 ..     1536 ring ct-16u-M3-3072 (1536 limbs, totals to 2304)
+      1537 ..     2048 ring ct-16b-M1-4096 (2048 limbs, totals to 3072)
+      2049 ..     2304 ring ct-18b-M1-4096 (2304 limbs, totals to 3456)
+      2305 ..     4352 ring ct-17u-M1-8192 (4352 limbs, totals to 6528)
+      4353 ..     4608 ring ct-18b-M1-8192 (4608 limbs, totals to 6912)
+      4609 ..     6152 full
+      6153 ..     8704 ring ct-17u-M1-16384 (8704 limbs, totals to 13056)
+      8705 ..    10439 NTT48 middle np 7
+     10440 ..    11747 NTT48 middle np 8
+     11748 ..    16384 ring ct-16b-M1-32768 (16384 limbs, totals to 24576)
+     16385 ..    20109 NTT48 middle np 8
+     20110 ..    20455 NTT48 middle np 7
+     20456 ..   360421 NTT48 middle np 8
+    360422 ..   374644 NTT48 middle np 10
+    374645 ..   409569 NTT48 middle Bailey np 9
+    409570 ..   507905 NTT48 middle Bailey np 10
+    507906 ..   524269 NTT48 middle Bailey np 6
+    524270 ..   571740 NTT48 middle Bailey np 10
+    571741 ..   622569 NTT48 middle Bailey np 7
+    622570 ..   688116 NTT48 middle Bailey np 10
+    688117 ..   720869 NTT48 middle Bailey np 8
+    720870 ..   741455 NTT48 middle Bailey np 7
+    741456 ..   881744 NTT48 middle Bailey np 8
+    881745 ..  1246974 NTT48 middle Bailey np 9
+   1246975 ..  1482910 NTT48 middle Bailey np 10
+   1482911 ..  1617125 NTT48 middle Bailey np 9
+   1617126 ..  4987896 NTT48 middle Bailey np 10
+   4987897 ..  5931642 NTT48 middle Bailey np 8
+   5931643 ..  6553569 NTT48 middle Bailey np 9
+   6553570 ..  8388608 NTT48 middle Bailey np 10
+   8388609 ..          full
+  short side (longer side .. bound): ..159: 96 ..191: 64 ..511: 96 ..639: 64 ..895: 96 ..8191: 48 ..16383: 16 ..81919: 24 ..98303: 32 ..114687: 24 ..: 32
+mulmid w16: from key 1536 (an + 1), basecase band to bn 10, 40 intervals
+      1536 ..     1536 ring ct-16u-M3-3072 (1536 limbs, totals to 2304)
+      1537 ..     2048 ring ct-16b-M1-4096 (2048 limbs, totals to 3072)
+      2049 ..     2304 ring ct-18b-M1-4096 (2304 limbs, totals to 3456)
+      2305 ..     4352 ring ct-17u-M1-8192 (4352 limbs, totals to 6528)
+      4353 ..     4608 ring ct-18b-M1-8192 (4608 limbs, totals to 6912)
+      4609 ..     6167 full
+      6168 ..     8704 ring ct-17u-M1-16384 (8704 limbs, totals to 13056)
+      8705 ..    10354 NTT48 middle np 7
+     10355 ..    11026 full
+     11027 ..    16384 ring ct-16b-M1-32768 (16384 limbs, totals to 24576)
+     16385 ..    18857 NTT48 middle np 6
+     18858 ..    20455 NTT48 middle np 7
+     20456 ..    24576 ring ct-16b-M3-49152 (24576 limbs, totals to 36864)
+     24577 ..    32768 ring ct-16b-M1-65536 (32768 limbs, totals to 49152)
+     32769 ..    37737 NTT48 middle np 8
+     37738 ..    40960 ring ct-16b-M5-81920 (40960 limbs, totals to 61440)
+     40961 ..    43105 NTT48 middle np 10
+     43106 ..    49152 ring ct-16b-M3-98304 (49152 limbs, totals to 73728)
+     49153 ..    52253 NTT48 middle np 9
+     52254 ..    57344 ring ct-16b-M7-114688 (57344 limbs, totals to 86016)
+     57345 ..    65536 ring ct-16b-M1-131072 (65536 limbs, totals to 98304)
+     65537 ..    70108 NTT48 middle np 8
+     70109 ..   118183 NTT48 middle np 10
+    118184 ..   136746 NTT48 middle np 8
+    136747 ..   155971 NTT48 middle np 9
+    155972 ..   431258 NTT48 middle np 10
+    431259 ..   458717 NTT48 middle Bailey np 10
+    458718 ..   524288 NTT48 middle Bailey np 7
+    524289 ..   623487 NTT48 middle Bailey np 10
+    623488 ..   688116 NTT48 middle Bailey np 8
+    688117 ..   808563 NTT48 middle Bailey np 9
+    808564 ..   851952 NTT48 middle Bailey np 7
+    851953 ..   917470 NTT48 middle Bailey np 8
+    917471 ..  1376244 NTT48 middle Bailey np 9
+   1376245 ..  1482910 NTT48 middle Bailey np 10
+   1482911 ..  1638369 NTT48 middle Bailey np 9
+   1638370 ..  1834973 NTT48 middle Bailey np 10
+   1834974 ..  3276769 NTT48 middle Bailey np 9
+   3276770 ..  8388608 NTT48 middle Bailey np 10
+   8388609 ..          full
+  short side (longer side .. bound): ..159: 96 ..191: 64 ..511: 96 ..639: 64 ..895: 96 ..8191: 48 ..16383: 16 ..81919: 24 ..98303: 32 ..114687: 24 ..: 32
