@@ -110,6 +110,15 @@
     "assert -> SBN4_REQUIRE (checked builds)",
     "SPDX and port header"
    ]
+  },
+  {
+   "output": "src/core/u52/mulhigh.hpp",
+   "v3_source": "/home/dev/bigint/libsbn_v3-u52/src/backend/u52/mulhigh.hpp",
+   "v3_sha256": "600a8cf081871b8db6eb5e242084acb9b4b22f986576350f280f42bb6b637ed3",
+   "changes": [
+    "namespace sbn::v3::u52 -> sbn4::core::u52",
+    "SPDX and provenance header"
+   ]
   }
  ]
 }

@@ -63,6 +63,20 @@
    "sources": [
     "bench/ndjson/tune.cpp"
    ]
+  },
+  {
+   "name": "fpbench",
+   "group": "native",
+   "sources": [
+    "bench/ndjson/fpbench.cpp"
+   ],
+   "archive_env": {
+    "name": "FPBENCH_V3_ARCHIVE",
+    "flags": [
+     "-DFPB_V3=1"
+    ]
+   },
+   "layouts": 24
   }
  ]
 }

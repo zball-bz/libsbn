@@ -10,6 +10,13 @@
    "derivation": "Lengths are size_t, and the imported word kernels take a signed long count; a product's need an+bn must not overflow either, so each operand is below 2^62 limbs."
   },
   {
+   "id": 2,
+   "name": "fp_length",
+   "value": "2^55",
+   "kind": "mathematical",
+   "derivation": "Contract 04: |e| <= 2^55 and n <= 2^55 limbs, so a product's exponent sum in bits, 64 * 2^55 * 2 = 2^62, stays below 2^63; the kernels do not check it, the ball layer keeps it (checked builds assert it)."
+  },
+  {
    "id": 101,
    "name": "ntt48_root_order",
    "value": "2^40",
@@ -277,6 +284,34 @@
    "proof": "docs/proofs/exact-integer.md#low"
   },
   {
+   "name": "mulhigh",
+   "function": "sbn4::core::mulhigh",
+   "tier": "S",
+   "sizes": {
+    "n": [
+     1,
+     1024
+    ]
+   },
+   "stack_bytes": {
+    "const": 1024,
+    "formula": "mulhigh_u52_scratch"
+   },
+   "params": {
+    "r": "overwrite",
+    "a": "keep",
+    "b": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/mulhigh.md",
+   "window_error": [
+    -1,
+    0
+   ]
+  },
+  {
    "name": "mulmid_basecase",
    "tier": "S",
    "function": "sbn4::core::mulmid_basecase",
@@ -403,6 +438,260 @@
    "chunkable": false,
    "guarantee": "provable",
    "proof": "docs/proofs/exact-integer.md#ntt"
+  },
+  {
+   "name": "fp_add",
+   "function": "sbn4::fp::add",
+   "tier": "S",
+   "sizes": {
+    "na": [
+     1,
+     "fp_length"
+    ],
+    "nb": [
+     1,
+     "fp_length"
+    ]
+   },
+   "stack_bytes": {
+    "const": 64
+   },
+   "params": {
+    "z": "overwrite",
+    "a": "keep",
+    "b": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/fp-addsub.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": "sbn4::fp::addsub_exact"
+   }
+  },
+  {
+   "name": "fp_sub",
+   "function": "sbn4::fp::sub",
+   "tier": "S",
+   "sizes": {
+    "na": [
+     1,
+     "fp_length"
+    ],
+    "nb": [
+     1,
+     "fp_length"
+    ]
+   },
+   "stack_bytes": {
+    "const": 64
+   },
+   "params": {
+    "z": "overwrite",
+    "a": "keep",
+    "b": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/fp-addsub.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": "sbn4::fp::addsub_exact"
+   }
+  },
+  {
+   "name": "fp_mul",
+   "function": "sbn4::fp::mul",
+   "tier": "S",
+   "sizes": {
+    "na": [
+     1,
+     "fp_length"
+    ],
+    "nb": [
+     1,
+     "fp_length"
+    ],
+    "k": [
+     0,
+     512
+    ]
+   },
+   "stack_bytes": {
+    "const": 2048,
+    "formula": "fp_mul_stack"
+   },
+   "params": {
+    "z": "overwrite",
+    "a": "keep",
+    "b": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/fp-mul.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": "sbn4::fp::mul_exact"
+   }
+  },
+  {
+   "name": "fp_sqr",
+   "function": "sbn4::fp::sqr",
+   "tier": "S",
+   "sizes": {
+    "na": [
+     1,
+     "fp_length"
+    ],
+    "k": [
+     0,
+     512
+    ]
+   },
+   "stack_bytes": {
+    "const": 2048,
+    "formula": "fp_mul_stack"
+   },
+   "params": {
+    "z": "overwrite",
+    "a": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/fp-mul.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": "sbn4::fp::mul_exact"
+   }
+  },
+  {
+   "name": "fp_div",
+   "function": "sbn4::fp::div",
+   "tier": "S",
+   "sizes": {
+    "na": [
+     1,
+     "fp_length"
+    ],
+    "nb": [
+     1,
+     "fp_length"
+    ],
+    "k": [
+     0,
+     512
+    ]
+   },
+   "stack_bytes": {
+    "const": 256,
+    "formula": "fp_div_stack"
+   },
+   "params": {
+    "z": "overwrite",
+    "a": "keep",
+    "b": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/fp-div.md",
+   "fp": {
+    "error": "2^leps"
+   }
+  },
+  {
+   "name": "fp_inv",
+   "function": "sbn4::fp::inv",
+   "tier": "S",
+   "sizes": {
+    "nb": [
+     1,
+     "fp_length"
+    ],
+    "k": [
+     0,
+     512
+    ]
+   },
+   "stack_bytes": {
+    "const": 256,
+    "formula": "fp_inv_stack"
+   },
+   "params": {
+    "z": "overwrite",
+    "b": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/fp-inv.md",
+   "fp": {
+    "error": "2^leps"
+   }
+  },
+  {
+   "name": "fp_sqrt",
+   "function": "sbn4::fp::sqrt",
+   "tier": "S",
+   "sizes": {
+    "n": [
+     1,
+     "fp_length"
+    ],
+    "k": [
+     0,
+     512
+    ]
+   },
+   "stack_bytes": {
+    "const": 256,
+    "formula": "fp_sqrt_stack"
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/fp-sqrt.md",
+   "fp": {
+    "error": "2^leps"
+   }
+  },
+  {
+   "name": "fp_rsqrt",
+   "function": "sbn4::fp::rsqrt",
+   "tier": "S",
+   "sizes": {
+    "n": [
+     1,
+     "fp_length"
+    ],
+    "k": [
+     0,
+     512
+    ]
+   },
+   "stack_bytes": {
+    "const": 256,
+    "formula": "fp_rsqrt_stack"
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/fp-rsqrt.md",
+   "fp": {
+    "error": "2^leps"
+   }
   }
  ]
 }
