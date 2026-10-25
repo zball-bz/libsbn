@@ -117,6 +117,40 @@
    ]
   },
   {
+   "name": "fp_root_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_root_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "fp_sqrt_forced_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_sqrt_forced_gate.cpp",
+     "extra_flags": [
+      "-Wno-unused-function"
+     ]
+    },
+    {
+     "path": "src/fp/x86_64/sqrt_km.cpp",
+     "extra_flags": [
+      "-DKM_FORCE",
+      "-DKM_COUNT"
+     ]
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
    "name": "pq16_gate",
    "sources": [
     {

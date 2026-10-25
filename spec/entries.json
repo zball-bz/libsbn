@@ -632,6 +632,66 @@
    "fp": {
     "error": "2^leps"
    }
+  },
+  {
+   "name": "fp_sqrt",
+   "function": "sbn4::fp::sqrt",
+   "tier": "S",
+   "sizes": {
+    "n": [
+     1,
+     "fp_length"
+    ],
+    "k": [
+     0,
+     512
+    ]
+   },
+   "stack_bytes": {
+    "const": 256,
+    "formula": "fp_sqrt_stack"
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/fp-sqrt.md",
+   "fp": {
+    "error": "2^leps"
+   }
+  },
+  {
+   "name": "fp_rsqrt",
+   "function": "sbn4::fp::rsqrt",
+   "tier": "S",
+   "sizes": {
+    "n": [
+     1,
+     "fp_length"
+    ],
+    "k": [
+     0,
+     512
+    ]
+   },
+   "stack_bytes": {
+    "const": 256,
+    "formula": "fp_rsqrt_stack"
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/fp-rsqrt.md",
+   "fp": {
+    "error": "2^leps"
+   }
   }
  ]
 }

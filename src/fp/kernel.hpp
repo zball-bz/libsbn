@@ -7,7 +7,9 @@
 //
 // Every kernel promises |result - exact| < 2^leps for exact, normalized, nonzero inputs and nothing else (no rounding
 // mode, no inexact flag); results may differ between paths, builds and versions within the bound. Output: z[0..n_z)
-// normalized (n_z = 0: e = ns = 0); the kernel may write z[0..need) as workspace. z must not overlap the inputs. Ranges
+// normalized (n_z = 0: e = ns = 0); the kernel may write z[0..need) as workspace. z must not overlap the inputs. The
+// caller's MXCSR is the default (round to nearest, exceptions masked): sqrt and rsqrt seed in double precision
+// (docs/proofs/fp-rsqrt.md section 8, fp-sqrt.md). Ranges
 // (contract 04): |e| <= 2^55, n <= 2^55, |leps| <= 2^61; the ball layer keeps them, checked builds assert them. The
 // entries' bounds as data: spec/entries.json (fp_add, fp_sub, ...).
 #pragma once
@@ -105,6 +107,29 @@ constexpr int64_t inv_need(const fx &b, int64_t leps) noexcept {
 constexpr size_t div_stack_bytes(int64_t k) noexcept { return k <= 0 ? 0 : k <= 21 ? 1536 : 87040; }
 constexpr size_t inv_stack_bytes(int64_t k) noexcept { return k <= 0 ? 0 : k <= 16 ? 1280 : 40960; }
 
+// sqrt / rsqrt (docs/proofs/fp-sqrt.md, fp-rsqrt.md), x > 0: e_top = ceil(e / 2) (sqrt x < B^e_top), resp. floor((2 - e) /
+// 2) (1 / sqrt x <= B^e_top, equal only for x = B^(e-1) with e odd); k = e_top - L2 result limbs at grid L2, the top one
+// nonzero; error < 4 units of grid L2 <= 2^leps. k <= 0: zero. The S tier takes k <= root_max_limbs (contract 03).
+inline constexpr int64_t root_max_limbs = 512;
+constexpr int64_t sqrt_need(const fx &x, int64_t leps) noexcept {
+    const int64_t k = ((x.e + 1) >> 1) - ((leps - 2) >> 6);
+    return k > 0 ? k : 0;
+}
+// The machine stack of sqrt at k (spec/entries.json fp_sqrt: the entry's const plus this; docs/proofs/fp-sqrt.md), measured
+// with the schoolbook root's cold fix-up taken: 16 k + 953 B (k 3..54), 11,897 B (k 55..230, the block root and its k = 16
+// seed), 62,840 B (k 231..456) and 72,328 B (k 457..512: Karp-Markstein, its rsqrt and products).
+constexpr size_t sqrt_stack_bytes(int64_t k) noexcept {
+    return k <= 0 ? 0 : k <= 54 ? 2048 : k <= 230 ? 12288 : k <= 456 ? 63232 : 72704;
+}
+constexpr int64_t rsqrt_need(const fx &x, int64_t leps) noexcept {
+    const int64_t k = ((2 - x.e) >> 1) - ((leps - 2) >> 6);
+    return k > 0 ? k : 0;
+}
+// The machine stack of rsqrt at k (spec/entries.json fp_rsqrt: the entry's const plus this; docs/proofs/fp-rsqrt.md): 2,088 B
+// (k <= 10), 23,264 B (k 11..90, with the engine's cold exact pass; 22,528 B without it, the gate's inputs), up to 67,656 B
+// (k 91..512: the Karatsuba band's frame grows with k), measured with every cold path of the engine forced.
+constexpr size_t rsqrt_stack_bytes(int64_t k) noexcept { return k <= 0 ? 0 : k <= 10 ? 2048 : k <= 90 ? 23296 : 67840; }
+
 }  // namespace sbn4::fp
 
 extern "C" {
@@ -114,6 +139,8 @@ sbn4::fp::fxr sbn4_fp_mul(sbn4::fp::limb *z, const sbn4::fp::fx *a, const sbn4::
 sbn4::fp::fxr sbn4_fp_sqr(sbn4::fp::limb *z, const sbn4::fp::fx *a, int64_t leps) noexcept;
 sbn4::fp::fxr sbn4_fp_div(sbn4::fp::limb *z, const sbn4::fp::fx *a, const sbn4::fp::fx *b, int64_t leps) noexcept;
 sbn4::fp::fxr sbn4_fp_inv(sbn4::fp::limb *z, const sbn4::fp::fx *b, int64_t leps) noexcept;
+sbn4::fp::fxr sbn4_fp_rsqrt(sbn4::fp::limb *z, const sbn4::fp::fx *x, int64_t leps) noexcept;
+sbn4::fp::fxr sbn4_fp_sqrt(sbn4::fp::limb *z, const sbn4::fp::fx *x, int64_t leps) noexcept;
 }
 
 namespace sbn4::fp {
@@ -172,6 +199,21 @@ inline fxr inv(limb *z, const fx &b, int64_t leps) noexcept {
     SBN4_REQUIRE(inv_need(b, leps) <= div_max_limbs, "fp inv: k <= 512 (the S tier)");
     SBN4_REQUIRE(detail::disjoint(z, inv_need(b, leps), b), "fp inv: z disjoint from the input");
     return sbn4_fp_inv(z, &b, leps);
+}
+
+// z = sqrt(x) within 2^leps, x > 0 (x86_64/sqrt.S); z has room for sqrt_need limbs; k <= 512.
+inline fxr sqrt(limb *z, const fx &x, int64_t leps) noexcept {
+    SBN4_REQUIRE(detail::valid(x) && !(x.ns & sign_bit) && leps <= max_leps && leps >= -max_leps, "fp sqrt: x > 0 and leps");
+    SBN4_REQUIRE(sqrt_need(x, leps) <= root_max_limbs, "fp sqrt: k <= 512 (the S tier)");
+    SBN4_REQUIRE(detail::disjoint(z, sqrt_need(x, leps), x), "fp sqrt: z disjoint from the input");
+    return sbn4_fp_sqrt(z, &x, leps);
+}
+// z = 1 / sqrt(x) within 2^leps, x > 0 (x86_64/rsqrt.S); z has room for rsqrt_need limbs; k <= 512.
+inline fxr rsqrt(limb *z, const fx &x, int64_t leps) noexcept {
+    SBN4_REQUIRE(detail::valid(x) && !(x.ns & sign_bit) && leps <= max_leps && leps >= -max_leps, "fp rsqrt: x > 0 and leps");
+    SBN4_REQUIRE(rsqrt_need(x, leps) <= root_max_limbs, "fp rsqrt: k <= 512 (the S tier)");
+    SBN4_REQUIRE(detail::disjoint(z, rsqrt_need(x, leps), x), "fp rsqrt: z disjoint from the input");
+    return sbn4_fp_rsqrt(z, &x, leps);
 }
 
 }  // namespace sbn4::fp

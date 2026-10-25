@@ -3,9 +3,9 @@
 // against exact values from the reference integer kernels, |z b - a| < 2^leps |b| (a = 1 for inv), z normalized on the
 // limb grid within need, no write past need (a guard page) or below z (canaries), inputs unchanged, the same bits twice,
 // no allocation, the stack within the entry's declared bound. Every k to 64, the 1/16-octave grid to 512 and the routes'
-// edges (inv: k 3 / 4 / 17 / 18 / 256 / 257; div: k 21 / 22); every bit length of the divisor's top limb at small k (the
-// routes branch on it), the near powers B^j (1 + t) on both sides, all-ones, short and long operands; checked builds stop
-// a call with k > 512 (contract 03).
+// edges (inv: k 3 / 4 / 17 / 18 / 256 / 257; div: k 21 / 22), every schedule (n, u) of the IFMA side for inv and every n
+// for div; every bit length of the divisor's top limb at small k (the routes branch on it), the near powers B^j (1 + t) on
+// both sides, all-ones, short and long operands, a = b q +- 1, a climb; checked builds stop a call with k > 512 (contract 03).
 #include "fp/kernel.hpp"
 #include "gen/entries.hpp"
 #include "support/fp_exact.hpp"
@@ -208,6 +208,33 @@ void climb(bool inv, int64_t k, unsigned ld, unsigned evals) {
     }
 }
 
+// Every schedule of the IFMA side: T = 64 k - 64 + ld, n = ceil((T + 1) / 52), sh = 52 n - T, u = [sh >= 4] (inv_qv.cpp,
+// inv_sched.hpp: the chain of levels, and with it every level shape and Karatsuba entry the engine takes, is a function of
+// (n, u)); div's Karp-Markstein runs the reciprocal's chain at h = floor(n / 2) + 1 and one quotient level of its own: every
+// n once more for div.
+void every_nu() {
+    for (int64_t n = 20; n <= 631; ++n)
+        for (int u = 0; u < 3; ++u) {
+            const int64_t T = u == 1 ? 52 * n - 4 - int64_t(R.below(49)) : 52 * n - 1 - int64_t(R.below(u == 0 ? 3 : 52));
+            const int64_t k = T / 64 + 1;
+            const unsigned ld = unsigned(T % 64);
+            if (k < 17 || k > sbn4::fp::div_max_limbs || (u == 2 && k < 22)) continue;
+            const size_t nb = size_t(k) + 1 + R.below(3);
+            const vec db = digits(nb, (limb(1) << (63 - ld)) | (R() >> (ld + 1)), unsigned(R.below(6)));
+            const int64_t eb = int64_t(R.below(40)) - 20;
+            const fx b{db.data(), eb, uint64_t(nb) | (R.below(2) ? sbn4::fp::sign_bit : 0)};
+            if (u < 2) {
+                one(nullptr, b, leps_for(1 - eb, k), "schedule");
+                continue;
+            }
+            const size_t na = size_t(k) + 1 + R.below(3);
+            const vec da = digits(na, top_with(unsigned(1 + R.below(64))), unsigned(R.below(6)));
+            const int64_t ea = int64_t(R.below(40)) - 20;
+            const fx a{da.data(), ea, uint64_t(na)};
+            one(&a, b, leps_for(ea - eb + 1, k), "schedule");
+        }
+}
+
 // The machine stack at every route's ends against the entry's declared bound; no allocation.
 void stack_and_allocation() {
     vec da = digits(1100, top_with(64), 0), db = digits(1100, top_with(61), 0);
@@ -269,6 +296,7 @@ int main() {
         one(nullptr, b, 64 * (1 - 2 - 512) + 2, "k = 512");
         one(&b, b, 64 * (1 - 512) + 2, "k = 512");
     }
+    if (!slow) every_nu();
     if (!slow) {
         for (int64_t k : {4, 5, 6, 8, 12, 16, 17, 24, 64, 200, 300, 512})
             for (unsigned ld : {0u, 1u, 2u, 3u, 58u, 60u, 61u, 62u, 63u}) climb(true, k, ld, k <= 24 ? 400 : 24);
