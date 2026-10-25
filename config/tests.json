@@ -81,6 +81,18 @@
    ]
   },
   {
+   "name": "fp_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
    "name": "pq16_gate",
    "sources": [
     {

@@ -10,6 +10,13 @@
    "derivation": "Lengths are size_t, and the imported word kernels take a signed long count; a product's need an+bn must not overflow either, so each operand is below 2^62 limbs."
   },
   {
+   "id": 2,
+   "name": "fp_length",
+   "value": "2^55",
+   "kind": "mathematical",
+   "derivation": "Contract 04: |e| <= 2^55 and n <= 2^55 limbs, so a product's exponent sum in bits, 64 * 2^55 * 2 = 2^62, stays below 2^63; the kernels do not check it, the ball layer keeps it (checked builds assert it)."
+  },
+  {
    "id": 101,
    "name": "ntt48_root_order",
    "value": "2^40",
@@ -403,6 +410,68 @@
    "chunkable": false,
    "guarantee": "provable",
    "proof": "docs/proofs/exact-integer.md#ntt"
+  },
+  {
+   "name": "fp_add",
+   "function": "sbn4::fp::add",
+   "tier": "S",
+   "sizes": {
+    "na": [
+     1,
+     "fp_length"
+    ],
+    "nb": [
+     1,
+     "fp_length"
+    ]
+   },
+   "stack_bytes": {
+    "const": 64
+   },
+   "params": {
+    "z": "overwrite",
+    "a": "keep",
+    "b": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/fp-addsub.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": "sbn4::fp::addsub_exact"
+   }
+  },
+  {
+   "name": "fp_sub",
+   "function": "sbn4::fp::sub",
+   "tier": "S",
+   "sizes": {
+    "na": [
+     1,
+     "fp_length"
+    ],
+    "nb": [
+     1,
+     "fp_length"
+    ]
+   },
+   "stack_bytes": {
+    "const": 64
+   },
+   "params": {
+    "z": "overwrite",
+    "a": "keep",
+    "b": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/fp-addsub.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": "sbn4::fp::addsub_exact"
+   }
   }
  ]
 }

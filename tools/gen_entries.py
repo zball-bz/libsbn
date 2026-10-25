@@ -4,7 +4,9 @@
 
 Every entry becomes a constexpr record: tier, size ranges (inclusive), stack bound,
 parameter permissions, permitted in-place aliases, chunkability and the correctness
-guarantee with its proof or worst-case evidence. Limits carry their derivation.
+guarantee with its proof or worst-case evidence; an approximate product its window error,
+an fp kernel its error bound (|error| < 2^leps, contract 04) and the O(1) exactness test.
+Limits carry their derivation.
 --check fails if the header is stale or a referenced proof file is missing.
 """
 import argparse
@@ -59,7 +61,10 @@ def render(spec):
            '    scratch_formula scratch;',
            '    param params[6];', '    unsigned param_count;', '    const char *in_place;',
            '    bool chunkable;', '    guarantee g;', '    const char *evidence;',
-           '    int8_t c_min, c_max;  // an approximate product\'s window error (docs/design/mulmid.md); 0, 0: exact', '};', '']
+           '    int8_t c_min, c_max;  // an approximate product\'s window error (docs/design/mulmid.md); 0, 0: exact',
+           '    // An fp kernel (contract 04): |error| < 2^leps, and the O(1) exactness test (true: the result is exact);',
+           '    // "" for the integer entries.',
+           '    const char *fp_exact;', '};', '']
     for l in spec['limits']:
         out.append(f'inline constexpr limit limit_{ident(l["name"])} = {{{l["id"]}, "{l["name"]}", '
                    f'{value(l["value"])}ull, {json.dumps(l["derivation"])}}};')
@@ -81,6 +86,9 @@ def render(spec):
         err = e.get('window_error', [0, 0])
         if not (-1 <= err[0] <= err[1] <= 1):
             raise SystemExit(f'{name}: window_error outside [-1, 1]')
+        fp = e.get('fp')
+        if fp is not None and (fp.get('error') != '2^leps' or not re.fullmatch(r'sbn4::fp::[a-z][a-z0-9_]*', fp.get('exact', ''))):
+            raise SystemExit(f'{name}: fp needs error "2^leps" and an exactness test sbn4::fp::<name>')
         names.append(name)
         out.append(f'inline constexpr entry {name} = {{"{name}", "{e["function"]}", tier::{e["tier"]}, '
                    f'{{{", ".join(sizes)}}}, {len(sizes)}, {int(e.get("total_max", 0))}ull, {int(e["stack_bytes"]["const"])}ull, '
@@ -88,7 +96,7 @@ def render(spec):
                    f'scratch_formula::{SCRATCH[e.get("scratch", {}).get("formula", "none")]}, '
                    f'{{{", ".join(params)}}}, {len(params)}, "{",".join(e["in_place"])}", '
                    f'{"true" if e["chunkable"] else "false"}, guarantee::{e["guarantee"]}, "{evidence}", '
-                   f'{int(err[0])}, {int(err[1])}}};')
+                   f'{int(err[0])}, {int(err[1])}, "{fp["exact"] if fp else ""}"}};')
     out += ['', f'inline constexpr const entry *all[] = {{{", ".join("&" + n for n in names)}}};', '',
             '}  // namespace sbn4::spec', '']
     return '\n'.join(out)
