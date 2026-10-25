@@ -395,7 +395,7 @@ void col_fwd_all(V *xc, size_t C, size_t Cs, size_t b, const Prime &P, const Pri
  * forward and the first inverse so that the DRAM stream overlaps ALU
  * (NOTES §12.11) ---- */
 struct ProdJob {
-    V *y; const uint8_t *ab; const V *ac; size_t sl; const uint64_t *r8, *ir8;
+    V *y; const uint8_t *ab; const V *ac; size_t sl; const uint64_t *r8;
     size_t a, C; const Prime *P; const PrimeV *pv; int mid; Pk52 K;
 };
 static void prod_step(void *ctx){
@@ -413,7 +413,7 @@ static void prod_step(void *ctx){
         ap = av;
     }
     if(!J.mid) conv8x8(J.y + a0, ap, J.r8 + a0, *J.pv);
-    else conv8x8T(J.y + a0, ap, J.r8 + a0, J.ir8 + a0, *J.pv);
+    else conv8x8T(J.y + a0, ap, J.r8 + a0, *J.pv);
 }
 static inline void prod_finish(ProdJob &J){ while(J.a < J.C) prod_step(&J); }
 /* sweep side job: column sl of a block region → dst[r], 8 rows per step (Lg = 1) */
@@ -539,7 +539,7 @@ void block_fn(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
             if(smt){
                 T0 = Tsc; T1 = Tsc + C; TL0 = TLs + sl * 2 * C; TL1 = TL0 + C;
                 col_tw_build<false>(T0, TL0, P, pl.lgC, C, b, pv);
-                col_tw_build<true>(T1, TL1, P, pl.lgC, C, b, pv);
+                col_tw_build<true, false>(T1, TL1, P, pl.lgC, C, b, pv);   /* TL1 unread: the MID leaf takes TL0 too */
                 PfCur *pfw = NULL;
                 if(pipe){
                     sj[sl].pr = NULL;
@@ -566,7 +566,7 @@ void block_fn(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
             TP_T(s2); TP_ADD(colf, s1, s2);
             if(pipe){                                      /* queue this slot's products; run the inverses at the end */
                 ProdJob &J = jobs[sl];
-                J.y = y; J.ab = ab; J.sl = sl; J.r8 = TL0; J.ir8 = TL1; J.a = 0; J.C = C; J.P = &P; J.pv = &pv; J.mid = MID; J.K = K;
+                J.y = y; J.ab = ab; J.sl = sl; J.r8 = TL0; J.a = 0; J.C = C; J.P = &P; J.pv = &pv; J.mid = MID; J.K = K;
                 J.ac = acol ? ac + sl * Cs : NULL;
                 continue;
             }
@@ -588,7 +588,7 @@ void block_fn(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
                     /* leaf roots w[C·b + a0 + k]: the slot's materialized TL tables, or the tower */
                     const V r8 = smt ? _mm512_loadu_si512(TL0 + a0) : tower8<false>(P, C * b + a0);
                     if constexpr(!MID) conv8x8(y + a0, ap, r8, pv);
-                    else conv8x8T(y + a0, ap, r8, smt ? _mm512_loadu_si512(TL1 + a0) : tower8<true>(P, C * b + a0), pv);
+                    else conv8x8T(y + a0, ap, r8, pv);
                     
                 }
             }else{
@@ -614,10 +614,8 @@ void block_fn(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
                         for(int t = 0; t < 8; ++t)
                             convL<L>(y + a0 + t, Cs, A8 + t, astr, wc[t], wr[t], pv);
                     }else{
-                        V wir[8], wic[8];
-                        roots8<true>(wir, wic, C * b + a0, P, pv);
                         for(int t = 0; t < 8; ++t)
-                            convLT<L>(y + a0 + t, Cs, A8 + t, astr, wc[t], wr[t], wic[t], wir[t], pv);
+                            convLT<L>(y + a0 + t, Cs, A8 + t, astr, wc[t], wr[t], pv);
                     }
                     for(size_t s = 0; s < Lg; ++s) lane8_out<true>(y + s * Cs + a0, lout, pv);
                 }

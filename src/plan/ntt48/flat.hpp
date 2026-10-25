@@ -381,7 +381,7 @@ void flat_product_fn(void *arg,uint64_t lo,uint64_t hi,int w,frame *space){
                 for(unsigned j=0;j<8;++j)decoded1[j]=ldslot<48>(bytes+48*(v+j),pack);block1=decoded1;}
             if constexpr(Kind==1)if(cached0)for(unsigned j=0;j<8;++j)y[v+j]=v+j<g.lbv?block[j]:_mm512_setzero_si512();
             const V roots=tower8<false>(p,v);
-            if constexpr(Kind==2)conv8x8T<Scaled>(y+v,block,roots,tower8<true>(p,v),pv,kc,kr);
+            if constexpr(Kind==2)conv8x8T<Scaled>(y+v,block,roots,pv,kc,kr);
             else if constexpr(Kind==1){if(block==y+v)sq8x8<Scaled>(y+v,roots,pv,kc,kr);else conv8x8<Scaled>(y+v,block,roots,pv,kc,kr);}
             else conv8x8<Scaled>(y+v,block,roots,pv,kc,kr);
             if constexpr(Kind==3){conv8x8<Scaled>(y1+v,block1,roots,pv,Scaled?vset(c.k[1][q]):V{},Scaled?vset(c.rec[1][q]):V{});

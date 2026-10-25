@@ -276,28 +276,27 @@ void convL(V *y, size_t ystr, const V *a, size_t astr, V Wc, V Wrec, const Prime
         y[k * ystr] = sh2(redc(lo, hi, pv.J, pv.p, pv.M), pv.p2);
     }
 }
-/* transposed: ring x^L − W^-1 with a''_0 = a_0, a''_j = W·a_{L−j};
- * wrapped kernel aw''_0 = W^-1·a_0, aw''_j = a_{L−j} */
-template<int L, bool Scaled=false>
+/* transposed: y'_k = sum_{i >= k} a_{i-k} y_i + W sum_{i < k} a_{i-k+L} y_i, the transpose of convL's matrix with
+ * the same W·a_j (v3 went through the ring x^L - W^-1 and also read the inverse roots; v4 2026-10-25: the same
+ * products in the same order, so bit-identical, without W^-1 and its table, unrolled as convL) */
+template<int L, bool Scaled=false, bool CanonicalA=false>
 __attribute__((always_inline)) inline
-void convLT(V *y, size_t ystr, const V *a, size_t astr, V Wc, V Wrec, V Wic, V Wirec, const PrimeV &pv_, V kc={}, V kr={}){
+void convLT(V *y, size_t ystr, const V *a, size_t astr, V Wc, V Wrec, const PrimeV &pv_, V kc={}, V kr={}){
     const PrimeV pv = pv_regs(pv_);
-    V av[8], aw[8], bs[8], ac[8];
+    V av[8], aw[8], bs[8];
     for(int j = 0; j < L; ++j){
-        if constexpr(Scaled) ac[j] = shp(b52(a[j * astr], kc, kr, pv.pn), pv.p);
-        else ac[j] = shp(sh2(a[j * astr], pv.p2), pv.p);
+        if constexpr(Scaled) av[j] = shp(b52(a[j * astr], kc, kr, pv.pn), pv.p);
+        else if constexpr(CanonicalA){P48_CHK(a[j*astr],pv.p,"packed A canonical");av[j]=a[j*astr];}
+        else av[j] = shp(sh2(a[j * astr], pv.p2), pv.p);
         bs[j] = sh2(y[j * ystr], pv.p2);
     }
-    av[0] = ac[0];
-    aw[0] = shp(b52(ac[0], Wic, Wirec, pv.pn), pv.p);
-    for(int j = 1; j < L; ++j){
-        av[j] = shp(b52(ac[L - j], Wc, Wrec, pv.pn), pv.p);
-        aw[j] = ac[L - j];
-    }
+    for(int j = 1; j < L; ++j) aw[j] = shp(b52(av[j], Wc, Wrec, pv.pn), pv.p);
+#pragma clang loop unroll(full)
     for(int k = 0; k < L; ++k){
         V lo = _mm512_setzero_si512(), hi = lo;
+#pragma clang loop unroll(full)
         for(int i = 0; i < L; ++i){
-            V t = (k >= i) ? av[k - i] : aw[k - i + L];
+            V t = (i >= k) ? av[i - k] : aw[i - k + L];
             lo = _mm512_madd52lo_epu64(lo, t, bs[i]);
             hi = _mm512_madd52hi_epu64(hi, t, bs[i]);
         }
@@ -313,7 +312,7 @@ void convLT(V *y, size_t ystr, const V *a, size_t astr, V Wc, V Wrec, V Wic, V W
  * (no in-lane shuffles: the register form spends 15 shuffles per vector
  * and runs shuffle-bound at ~17 TSC/vector), transpose back. Same exact
  * integer sums → bit-identical to conv8. rec8: the 8 rec-only roots
- * w[C·b + a0 + k]; MID: rec8 (w) and irec8 (w^-1). */
+ * w[C·b + a0 + k] (MID too: convLT needs no w^-1). */
 template<bool Scaled=false, bool CanonicalA=false>
 __attribute__((always_inline)) inline
 void conv8x8(V *y, const V *a, V wr, const PrimeV &pv, V kc={}, V kr={}){
@@ -364,28 +363,28 @@ void sq8x8(V *y, V wr, const PrimeV &pv_, V kc={}, V kr={}){
     tr8(s);
     for(int k = 0; k < 8; ++k) y[k] = s[k];
 }
-template<bool Scaled=false>
+template<bool Scaled=false, bool CanonicalA=false>
 __attribute__((always_inline)) inline
-void conv8x8T(V *y, const V *a, V wr, V wir, const PrimeV &pv, V kc={}, V kr={}){
+void conv8x8T(V *y, const V *a, V wr, const PrimeV &pv, V kc={}, V kr={}){
     V ya[8], aa[8];
     for(int k = 0; k < 8; ++k){ ya[k] = y[k]; aa[k] = a[k]; }
     tr8(ya); tr8(aa);
-    const V wc = _mm512_madd52hi_epu64(vset(1), wr, pv.p), wic = _mm512_madd52hi_epu64(vset(1), wir, pv.p);
-    convLT<8,Scaled>(ya, 1, aa, 1, wc, wr, wic, wir, pv, kc, kr);
+    const V wc = _mm512_madd52hi_epu64(vset(1), wr, pv.p);
+    convLT<8,Scaled,CanonicalA>(ya, 1, aa, 1, wc, wr, pv, kc, kr);
     tr8(ya);
     for(int k = 0; k < 8; ++k) y[k] = ya[k];
 }
 
-/* rec8 / irec8: eight materialized rec-only roots (the TL tables of col_tw_build) */
+/* rec8: eight materialized rec-only roots (the TL tables of col_tw_build) */
 template<bool Scaled=false, bool CanonicalA=false>
 __attribute__((always_inline)) inline
 void conv8x8(V *y, const V *a, const uint64_t *rec8, const PrimeV &pv, V kc={}, V kr={}){
     conv8x8<Scaled, CanonicalA>(y, a, _mm512_loadu_si512(rec8), pv, kc, kr);
 }
-template<bool Scaled=false>
+template<bool Scaled=false, bool CanonicalA=false>
 __attribute__((always_inline)) inline
-void conv8x8T(V *y, const V *a, const uint64_t *rec8, const uint64_t *irec8, const PrimeV &pv, V kc={}, V kr={}){
-    conv8x8T<Scaled>(y, a, _mm512_loadu_si512(rec8), _mm512_loadu_si512(irec8), pv, kc, kr);
+void conv8x8T(V *y, const V *a, const uint64_t *rec8, const PrimeV &pv, V kc={}, V kr={}){
+    conv8x8T<Scaled, CanonicalA>(y, a, _mm512_loadu_si512(rec8), pv, kc, kr);
 }
 
 /* strided forms (tile K2, NOTES §17): y and a read at strides ys/as (the
@@ -402,13 +401,13 @@ void conv8x8_s(V *yo, const V *y, size_t ys, const V *a, size_t as, const uint64
     for(int k = 0; k < 8; ++k) yo[k] = ya[k];
 }
 __attribute__((always_inline)) inline
-void conv8x8T_s(V *yo, const V *y, size_t ys, const V *a, size_t as, const uint64_t *rec8, const uint64_t *irec8, const PrimeV &pv){
+void conv8x8T_s(V *yo, const V *y, size_t ys, const V *a, size_t as, const uint64_t *rec8, const PrimeV &pv){
     V ya[8], aa[8];
     for(int k = 0; k < 8; ++k){ ya[k] = y[k * ys]; aa[k] = a[k * as]; }
     tr8(ya); tr8(aa);
-    const V wr = _mm512_loadu_si512(rec8), wir = _mm512_loadu_si512(irec8);
-    const V wc = _mm512_madd52hi_epu64(vset(1), wr, pv.p), wic = _mm512_madd52hi_epu64(vset(1), wir, pv.p);
-    convLT<8>(ya, 1, aa, 1, wc, wr, wic, wir, pv);
+    const V wr = _mm512_loadu_si512(rec8);
+    const V wc = _mm512_madd52hi_epu64(vset(1), wr, pv.p);
+    convLT<8>(ya, 1, aa, 1, wc, wr, pv);
     tr8(ya);
     for(int k = 0; k < 8; ++k) yo[k] = ya[k];
 }

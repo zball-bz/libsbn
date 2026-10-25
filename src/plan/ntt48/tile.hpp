@@ -145,12 +145,12 @@ static inline void (*tile_fn())(void *, uint64_t, uint64_t, int, scratch *){ ret
 namespace sbn4::ntt48::xf {
 // The inverse leaf depends on the product recipe, not on cache writeback.
 template<int MID, int Recipe, bool Scaled>
-struct TileProductLeaf { V *y,*a,*ye,*ae; const uint64_t *r8,*ir8; const PrimeV *pv; V kc,kr,kc1,kr1;
+struct TileProductLeaf { V *y,*a,*ye,*ae; const uint64_t *r8; const PrimeV *pv; V kc,kr,kc1,kr1;
     __attribute__((always_inline)) inline void operator()(size_t o,size_t n) const {
         for(size_t k=o;k<o+n;k+=8){
             if constexpr(!MID && Recipe==1)sq8x8<Scaled>(y+k,_mm512_loadu_si512(r8+k),*pv,kc,kr);   // square: a == y
             else if constexpr(!MID)conv8x8<Scaled>(y+k,a+k,r8+k,*pv,kc,kr);
-            else conv8x8T<Scaled>(y+k,a+k,r8+k,ir8+k,*pv,kc,kr);
+            else conv8x8T<Scaled>(y+k,a+k,r8+k,*pv,kc,kr);
             if constexpr(Recipe==2){
                 conv8x8<Scaled>(ye+k,ae+k,r8+k,*pv,kc1,kr1);
                 // Each REDC result is in [0,2p); their sum is in [0,4p).
@@ -231,7 +231,7 @@ void block_fn4(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
             const size_t b = blk * TB + s;
             V *y = s == 0 ? y0 : y1, *a = s == 0 ? a0 : a1;
             col_tw_build<false>(T0, TL0, P, pl.lgC, C, b, pv);
-            col_tw_build<true, MID != 0>(T1, TL1, P, pl.lgC, C, b, pv);   /* TL1 (ir8) is read by the MID leaf only */
+            col_tw_build<true, false>(T1, TL1, P, pl.lgC, C, b, pv);   /* TL1 unread (the MID leaf takes TL0 too) */
             TP_T(f0);
             if(Recipe!=1 || afwd){
                 PfCur *pf = s == 0 ? pf0 : pf1;
@@ -253,7 +253,7 @@ void block_fn4(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
             /* inverse with the products in its leaf blocks (the y column is not re-read through L3 for them) */
 
             using Leaf=TileProductLeaf<MID,Recipe,Scaled>;
-            Leaf lf{};lf.y=y;lf.a=a;lf.ye=ye;lf.ae=ae;lf.r8=TL0;lf.ir8=TL1;lf.pv=&pv;
+            Leaf lf{};lf.y=y;lf.a=a;lf.ye=ye;lf.ae=ae;lf.r8=TL0;lf.pv=&pv;
             if constexpr(Scaled){lf.kc=vset(c.leaf_k[0][q]);lf.kr=vset(c.leaf_rec[0][q]);
                 if constexpr(Recipe==2){lf.kc1=vset(c.leaf_k[1][q]);lf.kr1=vset(c.leaf_rec[1][q]);}}
             if(c.counts){++c.counts[w].column_inverse;c.counts[w].leaf_products+=(C/8)*(Recipe==2?2:1);}

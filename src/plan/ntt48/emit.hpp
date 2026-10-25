@@ -587,6 +587,27 @@ void emit_chunk_w(const EmitCtx &c, int task, scratch *ws, int wid, int touch, i
         }
         gathered = true;
     }
+    /* v4 2026-10-25: the middle product's reversed planes (view vector s = plane vector vlim - 1 - s, lanes
+     * reversed) by the same walk, downwards */
+    if constexpr(L == 8) if(pl.C == 1 && c.reversed && size_t(NP) * c.vlim * SLOT < (size_t(12) << 20)){
+        const size_t live = c.vlim > s0 ? (c.vlim - s0 < nsv ? c.vlim - s0 : nsv) : 0;
+        const size_t below = pl.vtrunks / 8 > s0 ? pl.vtrunks / 8 - s0 : 0, full = below < live ? below : live;
+        for(int q = 0; q < NP; ++q){
+            V *sq = stage + (size_t)q * nsv;
+            const uint8_t *e = c.plane[q] + (c.vlim - 1 - s0) * SLOT;
+            size_t s = 0;
+            for(; s < live; ++s, e -= SLOT){
+                if(CR_EMIT_FLAT_PF) _mm_prefetch((const char *)e - CR_EMIT_FLAT_PF, _MM_HINT_T0);
+                sq[s] = _mm512_permutexvar_epi64(RT, ld52(e, K));
+            }
+            for(; s < nsv; ++s) sq[s] = _mm512_setzero_si512();
+            for(s = full; s < live; ++s){
+                const size_t j = (s0 + s) * 8, lv = pl.vtrunks > j ? pl.vtrunks - j : 0;
+                if(j + 8 > pl.vtrunks) sq[s] = _mm512_maskz_mov_epi64((__mmask8)((1u << lv) - 1), sq[s]);
+            }
+        }
+        gathered = true;
+    }
     for(int q = 0; q < NP && !gathered; ++q){
         V *sq = stage + (size_t)q * nsv;
         for(size_t s = s0; s < s1; ++s){
