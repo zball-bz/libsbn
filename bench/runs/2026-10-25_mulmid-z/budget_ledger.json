@@ -1,4 +1,48 @@
 {
+ "mulmid-v4-nn-v4-1025l-w16": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mulmid-v4-nn-v4-1025l-w16",
+    "spent_s": 115.04,
+    "t": 1792911011.15096
+   }
+  ],
+  "total_s": 3600.0
+ },
+ "mulmid-v4-nn-v4-1025l-w2": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mulmid-v4-nn-v4-1025l-w2",
+    "spent_s": 159.07,
+    "t": 1792910498.868314
+   }
+  ],
+  "total_s": 3600.0
+ },
+ "mulmid-v4-nn-v4-1025l-w4": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mulmid-v4-nn-v4-1025l-w4",
+    "spent_s": 135.77,
+    "t": 1792910688.2533834
+   }
+  ],
+  "total_s": 3600.0
+ },
+ "mulmid-v4-nn-v4-1025l-w8": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mulmid-v4-nn-v4-1025l-w8",
+    "spent_s": 126.39,
+    "t": 1792910854.4330428
+   }
+  ],
+  "total_s": 3600.0
+ },
  "mulmid-v4-ref-v4-1025l-w1": {
   "runs": [
    {

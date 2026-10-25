@@ -5,6 +5,8 @@
 //   v4.mulmid       sbn4::mulmid on the region's value stack and the process team's first `workers` ranks, the exec
 //                   made once before timing
 //   v4.mulmid.full  sbn4::mul of the same operands, the whole product: what the middle product saves against
+//   v4.mulmid.nn    sbn4::mul of a's top bn limbs by b, the bn x bn product: the cost the middle product approaches,
+//                   timed in the same processes (its output checked by the hash of its product)
 // The output check (oracle "window"): the exact window of the product, from sbn4::mul once per input outside the timed
 // window; after every sample the middle product's output is that window plus c within its plan's [c_min, c_max]
 // (docs/proofs/mulmid-error.md), the full product's window the window itself; the operands unchanged.
@@ -76,7 +78,7 @@ const sbn4::plan::tuning *alt_tuning() {
 
 struct MidValue {
     Buffer a, b, out, want;   // out: the whole product's room (v4.mulmid writes its window, v4.mulmid.full all of it)
-    U ah = 0, bh = 0;
+    U ah = 0, bh = 0, nnh = 0;   // nnh: the hash of v4.mulmid.nn's product
     MidValue(size_t an, size_t bn) : a(an * 8), b(bn * 8), out((an + bn) * 8), want((an - bn + 1) * 8) {}
 };
 
@@ -87,7 +89,8 @@ struct Middle : Case {
     std::vector<MidValue> values;
     size_t cursor = 0;
     int c_min = -1, c_max = 1;
-    unsigned last = 0;   // the implementation of the last sample: 0 the middle product, 1 the full product
+    unsigned last = 0;   // the implementation of the last sample: 0 the middle product, 1 the full product, 2 n x n
+    bool nn = false;     // a v4.mulmid.nn selection (its reference product is hashed at initialize)
 
     MidValue &next_input() {
         MidValue &v = values[cursor];
@@ -123,6 +126,18 @@ struct Middle : Case {
             MidValue &v = c.next_input();
             const sbn4::status s = sbn4::mul(e, v.out.words(), v.a.words(), c.an, v.b.words(), c.bn);
             if (!s.ok()) fail("v4.mulmid.full refused", s.needed, s.limit);
+        }
+    }
+    // v4.mulmid.nn (2026-10-25): sbn4::mul of the long side's top bn limbs by the short side, the bn x bn product the
+    // middle product's cost approaches (the curve it is read against, in the same processes: bh pairs the two).
+    static void nn_batch(void *p, size_t calls) {
+        auto &c = *static_cast<Middle *>(p);
+        c.last = 2;
+        const sbn4::exec &e = *c.ex;
+        for (size_t i = 0; i < calls; ++i) {
+            MidValue &v = c.next_input();
+            const sbn4::status s = sbn4::mul(e, v.out.words(), v.a.words() + (c.an - c.bn), c.bn, v.b.words(), c.bn);
+            if (!s.ok()) fail("v4.mulmid.nn refused", s.needed, s.limit);
         }
     }
 
@@ -166,6 +181,21 @@ struct Middle : Case {
                     m.tier = uint8_t(sbn4::plan::mulmid_tier::full);
                     a.geometry = geometry(m);
                 }
+            } else if (sel.name == "v4.mulmid.nn") {
+                j.batch = nn_batch;
+                a.recipe = 24;
+                nn = true;
+                sbn4::mul_plan p;
+                if (!sbn4::mul_query(bn, bn, false, {region_bytes, r.workers}, p).ok()) {
+                    a.status = "unsupported";
+                    a.reason = "mul_query refused within the driver's region";
+                } else {
+                    a.storage = p.frame_bytes;
+                    sbn4::mulmid_plan m{};
+                    m.product = p;
+                    m.tier = uint8_t(sbn4::plan::mulmid_tier::full);
+                    a.geometry = geometry(m);
+                }
             } else {
                 a.status = "unsupported";
                 a.reason = "unknown implementation";
@@ -196,6 +226,10 @@ struct Middle : Case {
                 v.a.words()[an - 1] |= U(1) << 63;
                 v.b.words()[bn - 1] |= U(1) << 63;
             }
+            if (nn) {   // v4.mulmid.nn's product, hashed (outside timing)
+                if (!sbn4::mul(*ex, v.out.words(), v.a.words() + (an - bn), bn, v.b.words(), bn).ok()) fail("mulmid nn product");
+                v.nnh = hash(v.out.data, 2 * bn * 8);
+            }
             // The exact window, by the full product (outside timing; its own gate checks it against the oracle).
             if (!sbn4::mul(*ex, v.out.words(), v.a.words(), an, v.b.words(), bn).ok()) fail("mulmid reference product");
             std::memcpy(v.want.data, v.out.words() + (bn - 1), len * 8);
@@ -224,6 +258,11 @@ struct Middle : Case {
     }
     bool verify() override {
         for (auto &v : values) {
+            if (last == 2) {
+                if (hash(v.out.data, 2 * bn * 8) != v.nnh || hash(v.a.data, v.a.bytes) != v.ah || hash(v.b.data, v.b.bytes) != v.bh)
+                    return false;
+                continue;
+            }
             const int c = error(v);
             if ((last ? c != 0 : c < c_min || c > c_max) || hash(v.a.data, v.a.bytes) != v.ah || hash(v.b.data, v.b.bytes) != v.bh)
                 return false;
@@ -247,7 +286,7 @@ std::unique_ptr<Case> make_case(const Request &r) { return r.operation == "mulmi
 
 const char *registry() {
     return "{\"adapter\":\"mulmid-v4\",\"operations\":[\"mulmid\"],\"protocols\":[\"fresh_operation\"],"
-           "\"implementations\":[\"v4.mulmid\",\"v4.mulmid.full\",\"v4.mulmid.alt\"]}";
+           "\"implementations\":[\"v4.mulmid\",\"v4.mulmid.full\",\"v4.mulmid.alt\",\"v4.mulmid.nn\"]}";
 }
 
 }  // namespace perf

@@ -410,41 +410,67 @@ struct MiddleTeamRun {
     FuseCtx *f;               // fused: the transposed rows and the emit by row items (then no irow and emit phases)
     TeamCounter next[4];
 };
+// Probe stamps (SBN4_NTT48_TEAM_TRACE): 0 start, 1 rows done, 2 rows barrier passed, 3 tile cycles, 4 tile barrier
+// passed, 5 fused (or transposed rows) done, 6 their barrier passed, 7 emit done.
 void middle_team_rank(void *ptr, unsigned w, unsigned) {
     MiddleTeamRun &s = *static_cast<MiddleTeamRun *>(ptr);
     frame f(s.spans + size_t(w) * s.span, s.span);
+    NTT48_STAMP(w, 0);
     const uint64_t rows = s.strips + s.mid_items;
+#ifdef SBN4_NTT48_TEAM_TRACE
+    sbn4_ntt48_trace[w][6] = sbn4_ntt48_trace[w][7] = 0;   // fused plans: cycles of the short side's strips, the long side's rows
+#endif
     for (uint64_t i = claim(s.next[0], 1); i < rows; i = claim(s.next[0], 1)) {
+#ifdef SBN4_NTT48_TEAM_TRACE
+        const uint64_t t0 = __rdtsc();
+#endif
         frame_scope m(f);
         if (i < s.strips) stream_rows(&s.rows, i * stream_row_grain, (i + 1) * stream_row_grain, int(w), &f);
         else {
             const uint64_t k = (i - s.strips) * UR;
             rows_fn<8, 1>(s.c, k, std::min<uint64_t>(k + UR, s.c->pl->C / CR_ROWW), int(w), &f);
         }
+        NTT48_STAMP_ADD(w, i < s.strips ? 6 : 7, __rdtsc() - t0);
     }
+    NTT48_STAMP(w, 1);
     team_barrier(s.view, w);
+    NTT48_STAMP(w, 2);
+#ifdef SBN4_NTT48_TEAM_TRACE
+    sbn4_ntt48_trace[w][3] = 0;
+#endif
     for (uint64_t i = claim(s.next[1], 8); i < s.tile_items; i = claim(s.next[1], 8)) {
-        frame_scope m(f);
-        s.tile(s.c, i, std::min<uint64_t>(i + 8, s.tile_items), int(w), &f);
+#ifdef SBN4_NTT48_TEAM_TRACE
+        const uint64_t t0 = __rdtsc();
+#endif
+        {
+            frame_scope m(f);
+            s.tile(s.c, i, std::min<uint64_t>(i + 8, s.tile_items), int(w), &f);
+        }
+        NTT48_STAMP_ADD(w, 3, __rdtsc() - t0);
     }
     team_barrier(s.view, w);
+    NTT48_STAMP(w, 4);
     if (s.f) {
         const uint64_t items = uint64_t(s.f->W);
         for (uint64_t i = claim(s.next[2], 1); i < items; i = claim(s.next[2], 1)) {
             frame_scope m(f);
             irowemit_mid_fn<8>(s.f, i, i + 1, int(w), &f);
         }
+        NTT48_STAMP(w, 5);
         return;
     }
     for (uint64_t i = claim(s.next[2], 1); i < s.irow_items; i = claim(s.next[2], 1)) {
         frame_scope m(f);
         irow_fn<ARM_TMP>(s.c, i, i + 1, int(w), &f);
     }
+    NTT48_STAMP(w, 5);
     team_barrier(s.view, w);
+    NTT48_STAMP(w, 6);
     for (uint64_t i = claim(s.next[3], 1); i < s.tasks; i = claim(s.next[3], 1)) {
         frame_scope m(f);
         emit_fn<8>(s.e, int(i), int(w), &f);
     }
+    NTT48_STAMP(w, 7);
 }
 
 // ---- a Flat product on a team (p.width > 1) ----------------------------------------------
@@ -915,7 +941,9 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
             s.e = &e;
             s.tasks = uint64_t(tasks);
             s.f = p.fused ? &fu : nullptr;
+            NTT48_STAMP(63, 1);
             team_run(s.view, middle_team_rank, &s);
+            NTT48_STAMP(63, 2);
         } else {
             if (p.streamed) {
                 StreamRows call{ca, xs};
@@ -940,6 +968,7 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         }
         if (p.fused) fuse_join_mid(fu, g);
         else emit_join(e);
+        NTT48_STAMP(63, 3);
         if (direct) return;
         const __m512i sh = _mm512_set1_epi64(int64_t(s0 % 64));
         size_t j = 0;
