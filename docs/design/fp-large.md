@@ -129,7 +129,7 @@ inv/rsqrt/fdiv/fsqrt implementation. However, we need to extend the range to FFT
 | 步 | 内容 | 交付 |
 |---|---|---|
 | 0 | 合并 fp | 完成：main 60669d19，★ 已移 |
-| 1 | 骨架 + fmul / fsqr 大 k + 计时程序 + 对手基线 | bh 曲线到 2²²，交点 |
+| 1 | 骨架 + fmul / fsqr 大 k + 计时程序 + 对手基线 | 完成（v4-1026c，`bench/runs/2026-10-26_fp-large`）：fmul 的 S 级到 310、fsqr 到 458，之上整个积；fp 层开销 ≤ 2 %（262K–1M 3–8 %，高半拷贝）；对手 1.4–8.8 倍；harness v4-fpbench-2 |
 | 2 | inv | 证明、门禁、bh、÷ M 报告 |
 | 3 | rsqrt | 同上 |
 | 4 | div、sqrt（KM） | 同上；块根交点 |

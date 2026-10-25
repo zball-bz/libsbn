@@ -23,12 +23,15 @@ typedef comp_fxr (*comp_fn2)(uint64_t *z, const comp_fx *a, const comp_fx *b, in
 void comp_setup(const comp_fx *a, const comp_fx *b, int np, long nout);
 /* 1 when the library has the operation at the current nout (nfloat: nout <= NFLOAT_MAX_LIMBS; mpf: no rsqrt) */
 int comp_has(int lib, int op);
-comp_fn comp_fn_of(int lib, int op);    /* SQR, INV, SQRT, RSQRT */
+/* one hot round: every slot once, direct library calls in one loop (the research copy's THR loop: no call through a
+   pointer per slot); 0 when the library lacks the operation */
+int comp_round(int lib, int op);
+comp_fn comp_fn_of(int lib, int op);    /* SQR, INV, SQRT, RSQRT: one call through the kernels' signature (cold mode) */
 comp_fn2 comp_fn2_of(int lib, int op);  /* ADD, SUB, MUL, DIV */
-/* fresh top limbs (fpbench's mutation): tab = 64 sets x np slots x 2 limbs (top, next); which 0: a, 1: b, 2: a and b (b
-   from the set 32 further on). comp_mut_next writes the next set into lib's copies (a pool round's own work, timed as
+/* fresh top limbs (fpbench's mutation): tab = `sets` sets x np slots x 2 limbs (top, next); which 0: a, 1: b, 2: a and b
+   (b from the set half a period further on). comp_mut_next writes the next set into lib's copies (a pool round's own work, timed as
    fpbench's mutate is for libsbn's rows); comp_mut_apply writes set s (cold rounds, untimed). */
-void comp_mut_prepare(const uint64_t *tab, int which);
+void comp_mut_prepare(const uint64_t *tab, int which, int sets);   /* sets: a power of two (fpbench's MUTSETS) */
 void comp_mut_next(int lib);
 void comp_mut_apply(int lib, int s);
 const char *comp_lib_label(int lib);    /* bh's lib labels: mpfr, flint/arf, ... */

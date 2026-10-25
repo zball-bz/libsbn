@@ -9,6 +9,7 @@
 // normalized within its need and nothing written past it.
 #include "api/fp.hpp"
 #include "api/mul.hpp"
+#include "gen/entries.hpp"
 #include "region/region.hpp"
 #include "support/gate.hpp"
 #include "support/guard.hpp"
@@ -223,6 +224,22 @@ int main() {
         fxr r{9, 9};
         CHECK(sbn4::fp::mul(reg.exec(), r, z.data(), A.v, B.v, 64 * 10).ok() && r.e == 0 && r.ns == 0);
     }
+    // the machine stack of the exec entries within the declared bound (the S path, the products' tiers)
+    if (!gate::asan && !gate::tsan)
+        for (int64_t k : {int64_t(300), int64_t(512), int64_t(513), int64_t(8193), int64_t(65537)})
+            for (bool square : {false, true}) {
+                const operand A = make(size_t(k), 0, 0, false), B = make(size_t(k), 0, 1, false);
+                const int64_t leps = 64 * (0 - k) + 2;
+                vec z(size_t(2 * k + 8));
+                fxr r{};
+                const size_t bound = square ? sbn4::spec::fp_sqr_x.stack_const : sbn4::spec::fp_mul_x.stack_const;
+                const size_t base = gate::on_guarded_stack(1 << 20, [] {});
+                const size_t peak = gate::on_guarded_stack(bound, [&] {
+                    (void)(square ? sbn4::fp::sqr(reg.exec(), r, z.data(), A.v, leps) : sbn4::fp::mul(reg.exec(), r, z.data(), A.v, B.v, leps));
+                });
+                CHECK_MSG(peak - base <= bound, "%s k %lld: stack %zu > %zu", square ? "sqr" : "mul", (long long)k, peak - base, bound);
+                if (k == 65537 && !square) std::printf("fp_large_gate: stack at k 65537 %zu B (bound %zu)\n", peak - base, bound);
+            }
     CHECK(ran[0][0] && ran[0][1] && ran[1][0] && ran[1][1] && ran[2][0]);
     std::printf("fp_large_gate: plans run: S kernel %u / %u, full %u / %u, middle %u (mul / sqr); worst |z - floor| %.0f "
                 "units; %.2f s\n", ran[0][0], ran[0][1], ran[1][0], ran[1][1], ran[2][0], worst, gate::seconds() - t0);
