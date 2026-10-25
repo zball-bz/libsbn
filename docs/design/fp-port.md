@@ -25,7 +25,7 @@ upon v3-u52"。顺序（主人 2026-10-25）：mulmid（已合并）→ fp → �
 | inv | k ≤ 17 limb 上的 Newton；k 18..512 IFMA Newton 层（`inv_qv.cpp` + 引擎）；k ≤ 3 用 div 的倒数 | `x86_64/inv.S`、`inv_qv.cpp`、`inv_engine.S`、`inv_sched.hpp`、`qv_kit.S`（和 rsqrt 共用的层） | `generate_fp_inv.py`、`generate_fp_inv_engine.py`、`generate_fp_qv_kit.py`、`fp_inv/`（ksched、Karatsuba 策略） | 1,152 B（k ≤ 17），40,120 B（≥ 18） |
 | rsqrt | k ≤ 6 和种子；k 7..10；k 11..512 IFMA Newton 层 | `x86_64/rsqrt.S`、`rsqrt_rsp.S`、`rsqrt_qv.S`、`rsqrt_engine.S` | `generate_fp_rsqrt_rsp.py`、`generate_fp_rsqrt_engine.py`、`fp_rsqrt/`（kl 计划） | 2,088 / 22,560 / 67,688 B |
 | div | 标量除法到 k 21；k 22..512 倒数上的 Karp-Markstein | `x86_64/div.S`、`div_km.cpp`（`div_qv.cpp` 里的 IFMA 短除法 1a431a5 已删） | `generate_fp_div.py` | 86.5 KB（km） |
-| sqrt | k ≤ 54 学校法；55..230 IFMA 块根（`div_qv.cpp`）；其余 rsqrt 上的 Karp-Markstein | `x86_64/sqrt.S`、`div_qv.cpp`、`sqrt_km.cpp` | `generate_fp_sqrt.py` | 1,160 / 14,064 / 63,112 / 109,208 B |
+| sqrt | k ≤ 54 学校法；55..230 IFMA 块根（`div_qv.cpp`）；其余 rsqrt 上的 Karp-Markstein（v4 2026-10-26 改路线：≤ 54 学校法，55..62 Karp-Markstein，63..512 块根，§5） | `x86_64/sqrt.S`、`div_qv.cpp`、`sqrt_km.cpp` | `generate_fp_sqrt.py` | 1,160 / 14,064 / 63,112 / 109,208 B |
 
 - 依赖 v3 核心：u52 的高半乘积 `sbn3i_mulhigh_u52`（mul.S 直接调用）和 u52 乘积（`backend/u52/kernels.hpp`），u52 的除法
   核心与估计（`division_core.hpp`、`division_estimate.hpp`，div_qv.cpp 的块根），标量字操作（`core/x86_64/word.hpp`），
@@ -82,3 +82,6 @@ upon v3-u52"。顺序（主人 2026-10-25）：mulmid（已合并）→ fp → �
     `rsqrt_engine.S` 的文件头还描述着 `--nv-keep` 删掉的路径。
 - 步骤 5：`bench/ndjson/fpbench.cpp`（d6bench 的量法，v4 和 v3-u52 在同一进程，24 个布局），`bench/runs/2026-10-25_fp-port`：
   每个方法每段 ±1 % 以内；fsqrt k 463..512 v4 快 6 %（v3 那里走 M 入口）。
+- 2026-10-26 fsqrt 改路线（v4-1026b，`bench/runs/2026-10-25_fp-port` §6、§7）：学校法 ≤ 54，Karp-Markstein 55..62，块根
+  63..512（原来 55..230 块根、231..512 KM）。对旧路线同一进程逐对：55..62 0.83 / 0.95，231..462 0.75 / 0.76，463..512 0.68 /
+  0.69（hot / cold），其余不变；最大的栈声明 72,960 → 26,880 B。从这一版起 v4 的 fsqrt 和 v3-u52 走的方法不同（都在契约里）。

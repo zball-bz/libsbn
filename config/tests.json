@@ -143,6 +143,13 @@
       "-DKM_FORCE",
       "-DKM_COUNT"
      ]
+    },
+    {
+     "path": "src/fp/x86_64/sqrt_qv.cpp",
+     "extra_flags": [
+      "-DQV_FORCE",
+      "-DQV_COUNT"
+     ]
     }
    ],
    "support": [

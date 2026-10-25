@@ -116,10 +116,11 @@ constexpr int64_t sqrt_need(const fx &x, int64_t leps) noexcept {
     return k > 0 ? k : 0;
 }
 // The machine stack of sqrt at k (spec/entries.json fp_sqrt: the entry's const plus this; docs/proofs/fp-sqrt.md), measured
-// with the schoolbook root's cold fix-up taken: 16 k + 953 B (k 3..54), 11,897 B (k 55..230, the block root and its k = 16
-// seed), 62,840 B (k 231..456) and 72,328 B (k 457..512: Karp-Markstein, its rsqrt and products).
+// with the schoolbook root's cold fix-up taken: 16 k + 953 B (k 3..54); k 55..62 Karp-Markstein's own 2,880 B plus its
+// rsqrt(h), h <= 33, at that rsqrt's declared bound (23,552 B with its cold exact pass; the gate's inputs measure 25,408 B
+// in all); 19,193 B (k 63..512: the block root's 86-block buffers and its k = 16 seed).
 constexpr size_t sqrt_stack_bytes(int64_t k) noexcept {
-    return k <= 0 ? 0 : k <= 54 ? 2048 : k <= 230 ? 12288 : k <= 456 ? 63232 : 72704;
+    return k <= 0 ? 0 : k <= 54 ? 2048 : k <= 62 ? 26624 : 19456;
 }
 constexpr int64_t rsqrt_need(const fx &x, int64_t leps) noexcept {
     const int64_t k = ((2 - x.e) >> 1) - ((leps - 2) >> 6);

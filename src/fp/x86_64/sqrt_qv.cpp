@@ -2,7 +2,7 @@
 // Ported from libsbn v3-u52 (src/fp/x86_64/div_qv.cpp, 1a431a5; docs/design/fp-port.md): the v4 symbol names, the u52
 // block primitives from sqrt_qv_blocks.hpp (v3-u52's division core, the functions this file calls) instead of the v3 u52
 // backend, and this file's name (sqrt_qv.cpp: the block square root is all that is left of v3-u52's div_qv.cpp).
-// fp kernel IFMA block square root, sbn4_fp_sqrt_qv (k 55..230, called from src/fp/x86_64/sqrt.S; its derivation is
+// fp kernel IFMA block square root, sbn4_fp_sqrt_qv (k 63..512, called from src/fp/x86_64/sqrt.S; its derivation is
 // at the root below), on the machinery of the IFMA short division of the research prototype
 // (experiments/results/fp_roots_2026-10-09/src/divqs.hpp, div_qv, 2026-10-09 .. 11). The division itself (sbn4_fp_div_qv,
 // k 35..230) was removed 2026-10-18: the quotient k >= 22 is Karp-Markstein (div_km.cpp), and the reciprocal entry it
@@ -65,6 +65,15 @@
 
 // The reciprocal of the divisor's top 1024 bits (src/fp/x86_64/recip_u1024.s).
 extern "C" __attribute__((visibility("hidden"))) void sbn4_fp_recip_u1024(const uint64_t *, uint64_t *);
+
+// QV_COUNT builds (the forced gate's coverage of the rare paths): calls, low-bias decrements, extra digits (cold rebuild,
+// last 2-block step, last 1-block step), the D top 0 / >= 2 clamps
+#ifdef QV_COUNT
+extern "C" { long sbn4_fp_sqrt_qv_cnt[8]; }
+#define QV_CNT(i) (++sbn4_fp_sqrt_qv_cnt[i])
+#else
+#define QV_CNT(i) ((void)0)
+#endif
 
 namespace sbn4::fp::qv {
 namespace u = ::sbn4::fp::qv::blk;
@@ -319,6 +328,7 @@ inline void v18_top(sb_limb *V, const uint64_t *yd, unsigned n) {
 // so the step's q0 / q1 loads forward from them (a scalar or masked store under them would not).
 template<unsigned K> [[gnu::always_inline]] inline void low_dec_v(sb_limb *qd) {
     static_assert(K == 17 || K == 9);
+    QV_CNT(1);
     const __m512i Z = _mm512_setzero_si512(), v0 = _mm512_load_si512(qd);
     __m512i v1 = Z;
     uint32_t m = _mm512_cmpneq_epi64_mask(v0, Z);
@@ -341,7 +351,8 @@ template<unsigned K> [[gnu::always_inline]] inline void low_dec_v(sb_limb *qd) {
 //   Grid: L = ceil((p + 8) / 416) root blocks (p = 64k), cut c = L - 3; Nbar = the radicand t B8^(2L) from block c (t = X
 //   2^c / B^n in [1/4, 1)), converted by whole limbs: 0 <= t B8^(2L) - Nbar < 2^63 B8^c. State after m root blocks:
 //   R = Nbar + E - (S_m B8^(L-m))^2 >= 0 and 0 <= sqrt(Nbar + E) / B8^(L-m) - S_m < 1 + 2^-87 (E >= 0 the omitted
-//   products, < 19 B8^(L-1)); so S_m >= B8^m / 2 - 1. D = 2S in the S frame: its top block (S block L) holds 1, or 0
+//   products, < B8^(L-1) per updating step, at most (L - 3) / 2 + 1 <= 39 of them, and the prefix's cut: E < 40 B8^(L-1)
+//   for L <= 79, k <= 512); so S_m >= B8^m / 2 - 1. D = 2S in the S frame: its top block (S block L) holds 1, or 0
 //   exactly while S_m = B8^m / 2 - 1 (the root within the deficit of 1/2). Step w (2, or 1 for 2 -> 3 and a last odd
 //   one), j = L - m - w, h = L + j: q = floor(U V / 2^F') from R's 19-digit window U at digit 8h - 2 (w = 2) / 8h - 10
 //   (w = 1), F' = 1040 / 1456: the quotient digits are the product's digits 20..35 / 28..35, the extra digit 36; the
@@ -355,7 +366,14 @@ template<unsigned K> [[gnu::always_inline]] inline void low_dec_v(sb_limb *qd) {
 //   2^-158) without an exact fix (S_2 may be one low), R = Nbar - S_2^2 B8^(2L-4) by one 2-block update with D' = [S_2]
 //   (no borrow out: S_2^2 B8^(2L-4) <= Nbar). The step 2 -> 3 on the canonical remainder, then the division's lazy
 //   remainder (region [h - 1, h + 2]): upd_top with len = h - o and D's top digit times q folded into its spill (b0 at
-//   block h; R < 4 B8^h after the step), the next estimate, upd_rest; the last step updates nothing.
+//   block h; R < 4 B8^h after the step), the next estimate, upd_rest; the last step updates nothing. Lazy lanes (the
+//   division notes' bound holds for fewer than 32 updates of a lane): a lane in block b is lazy and updated at step j iff
+//   max(2j, c) <= b < h - 3 = L + j - 3, j stepping by 2, so at most (L - 3) / 4 + 1 <= 20 times for L <= 79 (2026-10-26;
+//   the k <= 230 bound counted every step, 18): s_i >= m K - 20 2^57 > 2^60.5.
+// QV_FORCE builds (the forced gate) take the low-bias decrement whenever the estimate's fraction is below 1/4 (its top
+// two bits zero) instead of 2^-88 / 2^-140: the estimate lemma's tau = 1/4 (mu + eps < tau, eps + tau < 1), so still
+// q* - 1 <= q <= q* and 0 <= R < (1 + 1/4 + eps) D B8^j, but q is one low in about a quarter of the steps and the cold
+// extra digit runs often. QV_COUNT builds count the rare paths; normal builds compile both away.
 //   Output: z = floor(D / 2^(sh + 1)), sh = 416L - p + s >= 32 + s: |z - sqrt(t) 2^(p-s)| < 1 + 2^-8; clamped into
 //   [2^(63-s) B^(k-1), B^k - 1 >> s] (D's top digit 0: the interval's lower end, toward the target; >= 2 only through
 //   a cold carry: defensive).
@@ -371,7 +389,7 @@ inline void sub_borrow(sb_limb *r, size_t at, int64_t b, size_t end) {
 }
 struct Geo { unsigned L, cb, RB, DB; };
 inline Geo geo(uint64_t k) { const unsigned L = unsigned((64 * k + 8 + 415) / 416); return {L, L - 3, L + 7, L + 4}; }
-inline constexpr unsigned max_blocks = 48;                              // L <= 36 at k <= 230
+inline constexpr unsigned max_blocks = 86;                              // R L + 7, D L + 4, T <= L + 2; L <= 79 at k <= 512
 // the estimates (F' = 1040 / 1456): qd[0..16) + the extra digit qd[16] / qd[0..8) + qd[8]; returns the low test
 inline bool est2s(const sb_limb *V18, const sb_limb *uw, sb_limb *qd) {
     using namespace detail;
@@ -389,7 +407,11 @@ inline bool est2s(const sb_limb *V18, const sb_limb *uw, sb_limb *qd) {
     sb_store((sb_pvec)qd, sb_alignr64(c[1], c[0], 4));                  // digits 20..27
     sb_store((sb_pvec)(qd + 8), sb_alignr64(c[2], c[1], 4));            // digits 28..35
     qd[16] = lane_u64(c[2], 4);                                         // digit 36
+#ifdef QV_FORCE
+    const sb_vec K = _mm512_set_epi64(0, 0, 0, 0, 3ll << 50, 0, 0, 0);                    // P19's top two bits
+#else
     const sb_vec K = _mm512_set_epi64(0, 0, 0, 0, -1ll, (long long)(~0ull << 16), 0, 0);   // (P18 >> 16) | P19
+#endif
     return _mm512_test_epi64_mask(c[0], K) == 0;
 }
 inline bool est1s(const sb_limb *V18, const sb_limb *uw, sb_limb *qd) {
@@ -407,11 +429,16 @@ inline bool est1s(const sb_limb *V18, const sb_limb *uw, sb_limb *qd) {
     if (__builtin_expect(!pass1(v, c), 0)) canon_chain(v, c);
     sb_store((sb_pvec)qd, sb_alignr64(c[1], c[0], 4));                  // digits 28..35
     qd[8] = lane_u64(c[1], 4);                                          // digit 36
+#ifdef QV_FORCE
+    const sb_vec K = _mm512_set_epi64(0, 0, 0, 0, 3ll << 50, 0, 0, 0);                    // P27's top two bits
+#else
     const sb_vec K = _mm512_set_epi64(0, 0, 0, 0, -1ll, -1ll, (long long)(~0ull << 16), 0);  // (P25 >> 16) | P26 | P27
+#endif
     return _mm512_test_epi64_mask(c[0], K) == 0;
 }
 // the cold extra digit on a canonical R: R -= (D_m + 1) B8^(2(L-m)) (blocks >= c), D_m + 2
 [[gnu::noinline, gnu::cold]] inline void extra(sb_limb *R, sb_limb *D, const Geo &g, unsigned m) {
+    QV_CNT(2);
     const unsigned off = g.L - m, lo = std::max(g.L - m, g.cb > off ? g.cb - off : 0u);
     const int64_t b = sub_digits(R + 8 * size_t(lo + off - g.cb), D + 8 * size_t(lo), 8 * size_t(g.L + 1 - lo));
     sub_borrow(R, 8 * size_t(g.L + 1 + off - g.cb), b, 8 * size_t(g.RB));
@@ -473,9 +500,11 @@ inline void double_q(sb_limb *D, unsigned j, sb_vec b0, sb_vec b1) {
     add_at(D, 8 * size_t(j + 2), hv[7] + uint64_t(sg));
 }
 } // namespace sq
-// z (k limbs) ~ floor(sqrt(t) B^k / 2^s), t = X 2^c / B^n in [1/4, 1) (c = lzcnt(X's top) & ~1), 55 <= k <= 230
+// z (k limbs) ~ floor(sqrt(t) B^k / 2^s), t = X 2^c / B^n in [1/4, 1) (c = lzcnt(X's top) & ~1), 63 <= k <= 512 (the
+// bounds above hold for L = ceil((64k + 8) / 416) in [9, 79])
 inline void sqrt_qv(uint64_t *z, const uint64_t *X, uint64_t n, uint64_t k, unsigned c, unsigned s) {
     using namespace sq;
+    QV_CNT(0);
     const sq::Geo g = sq::geo(k);
     alignas(64) sb_limb R[8 * max_blocks], D[8 * max_blocks], V[24], T[8 * max_blocks];
     memset(R, 0, 64 * size_t(g.RB)); memset(D, 0, 64 * size_t(g.DB));
@@ -549,7 +578,7 @@ inline void sqrt_qv(uint64_t *z, const uint64_t *X, uint64_t n, uint64_t k, unsi
         const unsigned j = g.L - m - 2, h = g.L + j;
         const bool last = m + 2 == g.L;
         if (__builtin_expect(cur[16] != 0, 0)) {
-            if (last) add_at(D, 8 * size_t(g.L - m), 2);
+            if (last) QV_CNT(3), add_at(D, 8 * size_t(g.L - m), 2);
             else {
                 detail::lazy_unset(R, 8 * size_t(br - g.cb), R + 8 * size_t(br - g.cb), 8 * 3 + 1);
                 extra(R, D, g, m);
@@ -574,13 +603,14 @@ inline void sqrt_qv(uint64_t *z, const uint64_t *X, uint64_t n, uint64_t k, unsi
     if (m < g.L) {                                                      // the last 1-block step: no update
         alignas(64) sb_limb q[24] = {0};
         if (est1s(V, R + 8 * size_t(g.L - g.cb) - 10, q)) detail::low_dec_v<9>(q);
-        if (q[8]) add_at(D, 8 * size_t(g.L - m), 2);
+        if (q[8]) QV_CNT(4), add_at(D, 8 * size_t(g.L - m), 2);
         uint64_t cyd = 0;
         for (unsigned i = 0; i < 8; ++i) { const uint64_t v = (q[i] << 1) + cyd; D[i] = v & M52; cyd = v >> 52; }
         add_at(D, 8, cyd);
     }
-    if (D[8 * size_t(g.L)] >= 2) { for (uint64_t i = 0; i < k; ++i) z[i] = ~uint64_t(0); z[k - 1] >>= s; return; }
+    if (D[8 * size_t(g.L)] >= 2) { QV_CNT(5); for (uint64_t i = 0; i < k; ++i) z[i] = ~uint64_t(0); z[k - 1] >>= s; return; }
     if (D[8 * size_t(g.L)] == 0) {                                      // S < B8^L / 2 (sigma = 1/2 within the deficit):
+        QV_CNT(6);
         for (uint64_t i = 0; i + 1 < k; ++i) z[i] = 0;                 // the target's lower bound, toward the exact value
         z[k - 1] = uint64_t(1) << (63 - s);
         return;

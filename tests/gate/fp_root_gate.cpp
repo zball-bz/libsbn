@@ -4,8 +4,8 @@
 // (z + 2^leps)^2 > x and (z - 2^leps <= 0 or (z - 2^leps)^2 < x), |z - 1 / sqrt(x)| < 2^leps by (z + 2^leps)^2 x > 1 and
 // (z - 2^leps <= 0 or (z - 2^leps)^2 x < 1); z normalized within need, no write past need (a guard page) or below z
 // (canaries), input unchanged, the same bits twice, no allocation, the stack within the entry's declared bound. Every k
-// to 64, the 1/16-octave grid to 512 and the routes' edges (rsqrt k 6 / 7 / 10 / 11 / 90 / 91; sqrt k 2 / 3 / 54 / 55 / 230
-// / 231 / 462..465), every schedule (n, u) of rsqrt's IFMA side and every k of sqrt; at small k every leading-zero count
+// to 64, the 1/16-octave grid to 512 and the routes' edges (rsqrt k 6 / 7 / 10 / 11 / 90 / 91; sqrt k 2 / 3 / 54 / 55 / 62
+// / 63 / 512), every schedule (n, u) of rsqrt's IFMA side and every k of sqrt; at small k every leading-zero count
 // of x's top limb and both exponent parities (the routes branch on s = lzcnt / 2 + 32 [e odd]); powers of two, near
 // powers, all ones, carry runs, near squares (sqrt), short and long operands; a climb toward the worst error; checked
 // builds stop k > 512 and x < 0 (contract 03).
@@ -80,9 +80,9 @@ struct worst {
 } worst_of[2][4];
 double last_ratio;
 const char *name[2] = {"rsqrt", "sqrt"};
-const char *band_name[2][4] = {{"k <= 6", "k 7..10", "k 11..90", "k 91..512"}, {"k <= 2", "k 3..54", "k 55..230", "k 231..512"}};
+const char *band_name[2][4] = {{"k <= 6", "k 7..10", "k 11..90", "k 91..512"}, {"k <= 2", "k 3..54", "k 55..62", "k 63..512"}};
 unsigned band(bool sq, int64_t k) {
-    return sq ? (k <= 2 ? 0 : k <= 54 ? 1 : k <= 230 ? 2 : 3) : (k <= 6 ? 0 : k <= 10 ? 1 : k <= 90 ? 2 : 3);
+    return sq ? (k <= 2 ? 0 : k <= 54 ? 1 : k <= 62 ? 2 : 3) : (k <= 6 ? 0 : k <= 10 ? 1 : k <= 90 ? 2 : 3);
 }
 int64_t need_of(bool sq, const fx &x, int64_t leps) { return sq ? sbn4::fp::sqrt_need(x, leps) : sbn4::fp::rsqrt_need(x, leps); }
 fxr call(bool sq, limb *z, const fx &x, int64_t leps) { return sq ? sbn4::fp::sqrt(z, x, leps) : sbn4::fp::rsqrt(z, x, leps); }
@@ -226,7 +226,8 @@ void stack_and_allocation() {
     vec d = ones ? digits(1100, ~limb(0), 1) : digits(1100, top_with(61), 0);
     for (int sq = 0; sq < 2; ++sq)
         for (int64_t k : {int64_t(1), int64_t(2), int64_t(3), int64_t(6), int64_t(7), int64_t(10), int64_t(11), int64_t(54),
-                          int64_t(55), int64_t(90), int64_t(91), int64_t(230), int64_t(231), int64_t(464), int64_t(465), int64_t(512)}) {
+                          int64_t(55), int64_t(62), int64_t(63), int64_t(90), int64_t(91), int64_t(230), int64_t(231), int64_t(464),
+                          int64_t(465), int64_t(512)}) {
             const fx x{d.data(), 5, uint64_t(k) * (sq ? 2 : 1) + 5};
             const int64_t leps = 64 * (e_top(sq, 5) - k) + 2;
             limb *z = out1.data();
@@ -239,7 +240,7 @@ void stack_and_allocation() {
             const size_t base = gate::on_guarded_stack(1 << 20, [] {});
             const size_t p = gate::on_guarded_stack(bound, [&] { call(sq, z, x, leps); });
             CHECK_MSG(p - base <= bound, "%s k %lld: stack %zu > %zu", name[sq], (long long)k, p - base, bound);
-            if (ones && (k == 10 || k == 54 || k == 90 || k == 230 || k == 464 || k == 512))
+            if (ones && (k == 10 || k == 54 || k == 62 || k == 90 || k == 230 || k == 512))
                 std::printf("fp_root_gate: k %lld stack %s %zu B (bound %zu)\n", (long long)k, name[sq], p - base, bound);
         }
     }
@@ -257,20 +258,26 @@ void stack_and_allocation() {
 
 #ifdef FP_ROOT_FORCED
 // tests/gate/fp_sqrt_forced_gate.cpp: this file with sqrt_km.cpp linked as built with KM_FORCE (s0 raised by 3 units, inside
-// its bound's slack, so r < 0 is common) and KM_COUNT (its path counters), ahead of the archive's copy: the Karp-Markstein
-// root's rare paths (r < 0, the clamps), which natural inputs reach seldom or never (s0 = x y lands at or below sqrt x).
-extern "C" long sbn4_fp_sqrt_km_cnt[10];
+// its bound's slack, so r < 0 is common) and KM_COUNT (its path counters), and sqrt_qv.cpp as built with QV_FORCE (the
+// low-bias decrement below a fraction of 1/4: q one low in about a quarter of the steps, inside the estimate lemma) and
+// QV_COUNT, ahead of the archive's copies: the Karp-Markstein root's rare paths (r < 0, the clamps), which natural inputs
+// reach seldom or never (s0 = x y lands at or below sqrt x), and the block root's extra digit at every L (k 63..512).
+extern "C" long sbn4_fp_sqrt_km_cnt[10], sbn4_fp_sqrt_qv_cnt[8];
 int main() {
     const double t0 = gate::seconds();
-    for (int64_t k = 231; k <= sbn4::fp::root_max_limbs; ++k) {
+    for (int64_t k = 55; k <= sbn4::fp::root_max_limbs; ++k) {
         root_case(true, k, 2 * size_t(k) + 1 + R.below(4), unsigned(R.below(64)), unsigned(R.below(6)), int64_t(R.below(40)) - 20);
-        if (k % 8 == 0) edges_k(true, k);
+        root_case(true, k, size_t(k) + R.below(4), unsigned(R.below(64)), unsigned(R.below(6)), int64_t(R.below(40)) - 20);
+        if (k % 8 == 0 || (k >= 55 && k <= 63)) edges_k(true, k);
     }
-    for (int64_t k : {231, 300, 463, 464, 512}) sqrt_near(k, 6);
-    const long *c = sbn4_fp_sqrt_km_cnt;
+    for (int64_t k : {55, 58, 62, 63, 231, 300, 463, 512}) sqrt_near(k, 6);
+    const long *c = sbn4_fp_sqrt_km_cnt, *q = sbn4_fp_sqrt_qv_cnt;
     std::printf("fp_sqrt_forced_gate: Karp-Markstein paths: short x %ld, q short %ld, r < 0 %ld, r = 0 %ld, s0 >= 1 %ld, over %ld, "
                 "under %ld, top zero %ld\n", c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8]);
+    std::printf("fp_sqrt_forced_gate: block root paths: calls %ld, low decrements %ld, extra digit: rebuilt %ld, last 2-block %ld, "
+                "last 1-block %ld; D top >= 2 %ld, D top 0 %ld\n", q[0], q[1], q[2], q[3], q[4], q[5], q[6]);
     CHECK_MSG(c[3] > 0, "the forced build never took r < 0");
+    CHECK_MSG(q[2] > 0 && q[3] + q[4] > 0, "the forced build never took the block root's extra digit");
     std::printf("fp_sqrt_forced_gate: sqrt %llu cases, %.2f s\n", (unsigned long long)cases[1], gate::seconds() - t0);
     return gate::finish("fp_sqrt_forced_gate");
 }
@@ -305,7 +312,7 @@ int main() {
     const double t2 = gate::seconds();
     if (!slow) {
         for (int sq = 0; sq < 2; ++sq)
-            for (int64_t k : sq ? std::vector<int64_t>{1, 2, 3, 4, 8, 16, 54, 55, 100, 230, 231, 464, 512}
+            for (int64_t k : sq ? std::vector<int64_t>{1, 2, 3, 4, 8, 16, 54, 55, 62, 63, 100, 230, 231, 464, 512}
                                 : std::vector<int64_t>{1, 2, 3, 5, 6, 7, 10, 11, 16, 40, 90, 91, 300, 512})
                 for (unsigned c : {0u, 1u, 2u, 3u, 60u, 61u, 62u, 63u})
                     for (int64_t e : {4, 5})
