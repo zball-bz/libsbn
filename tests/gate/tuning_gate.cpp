@@ -224,6 +224,60 @@ int main() {
         v = verdict(3, false, 8);      // a PQ16 or full entry with a width: refused
         CHECK_MSG(v == -1 || v == integrity, "W16 non-NTT48 entry with a width accepted (%d)", v);
     }
+    {   // the unbalanced routes (version 12): a table round-trips in every slot; bad entries are refused
+        using sbn4::plan::unbal_entry;
+        using sbn4::plan::unbal_kernel;
+        static const uint16_t prefix[1] = {0};
+        static const uint32_t key[5] = {300, 5000, UINT32_MAX, UINT32_MAX, UINT32_MAX};
+        static unbal_entry good[3] = {{64, uint8_t(unbal_kernel::u52), 8, 0, 0}, {48, uint8_t(unbal_kernel::pq16), 4, 1, 0},
+                                      {UINT32_MAX, uint8_t(unbal_kernel::none), 1, 0, 0}};
+        // key_class(8) holds every key here: one prefix class, three intervals
+        auto with = [&](const unbal_entry *e, unsigned slot) {
+            sbn4::plan::tuning m = def;
+            const sbn4::plan::unbal_table t{uint16_t(sbn4::plan::key_class(8)), 1, 3, 4, 8, prefix, key, e};
+            (slot ? m.unbal_w[slot - 1] : m.unbal) = t;
+            return m;
+        };
+        for (unsigned slot = 0; slot < 4; ++slot) {
+            const sbn4::plan::tuning m = with(good, slot);
+            const size_t k = sbn4::plan::tuning_serialize(m, "unbal", nullptr, 0);
+            std::vector<uint64_t> ub((k + 7) / 8), um(1 << 16);
+            sbn4::plan::tuning_serialize(m, "unbal", ub.data(), k);
+            sbn4::frame tf(um.data(), um.size() * 8);
+            const sbn4::plan::tuning *u = nullptr;
+            CHECK_MSG(sbn4::plan::tuning_install(tf, ub.data(), k, u).ok() && u, "unbal slot %u refused", slot);
+            if (!u) continue;
+            const auto &tt = slot ? u->unbal_w[slot - 1] : u->unbal;
+            for (uint64_t bn : {3u, 300u, 301u, 5000u, 5001u, 1000000u})
+                CHECK_MSG(!std::memcmp(&sbn4::plan::query(tt, bn), &sbn4::plan::query(slot ? m.unbal_w[slot - 1] : m.unbal, bn),
+                                       sizeof(unbal_entry)),
+                          "unbal slot %u at bn %llu", slot, (unsigned long long)bn);
+        }
+        static unbal_entry bad[4][3];
+        for (auto &b : bad) std::memcpy(b, good, sizeof good);
+        bad[0][0].ratio16 = 31;                              // a ratio below 2
+        bad[1][1].kernel = 9;                                // no such kernel
+        bad[2][0].kernel = uint8_t(unbal_kernel::ntt48);    // NTT48 with m 8 fine; m 1 is not:
+        bad[2][0].m = 1;
+        bad[3][1].team = 2;                                  // no such team mode
+        for (auto &b : bad) {
+            const sbn4::plan::tuning m = with(b, 0);
+            const size_t k = sbn4::plan::tuning_serialize(m, "bad", nullptr, 0);
+            std::vector<uint64_t> bb((k + 7) / 8);
+            sbn4::plan::tuning_serialize(m, "bad", bb.data(), k);
+            CHECK(sbn4::plan::tuning_check(bb.data(), k, need).c == sbn4::code::integrity);
+        }
+        {   // u52 past its range: the interval's last bn 5000 > 2048
+            static unbal_entry u52_long[3];
+            std::memcpy(u52_long, good, sizeof good);
+            u52_long[1].kernel = uint8_t(unbal_kernel::u52);
+            const sbn4::plan::tuning m = with(u52_long, 0);
+            const size_t k = sbn4::plan::tuning_serialize(m, "bad", nullptr, 0);
+            std::vector<uint64_t> bb((k + 7) / 8);
+            sbn4::plan::tuning_serialize(m, "bad", bb.data(), k);
+            CHECK(sbn4::plan::tuning_check(bb.data(), k, need).c == sbn4::code::integrity);
+        }
+    }
     {   // a frame too small: insufficient with the needed bytes
         uint64_t little[8];
         sbn4::frame small(little, sizeof little);

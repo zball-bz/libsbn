@@ -1746,4 +1746,164 @@ status tune_fp(frame &stack, const tune_options &o, const tuning &base, const ch
     return ok_status();
 }
 
+// ---- The unbalanced products' routes (tune.hpp tune_unbal; docs/design/unbalanced.md §8) ----
+
+namespace {
+
+constexpr uint64_t unbal_an_cap = uint64_t(1) << 22;   // the longer side measured up to this
+constexpr uint64_t unbal_bn_hi = uint64_t(1) << 20;
+constexpr unsigned unbal_ratios[] = {2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 512, 1024, 2048, 4096};
+constexpr size_t unbal_max_rows = 96;
+
+// A candidate's role in tune_sample: kernel << 4 | team << 3 | log2 m (0: the route by the total).
+uint8_t unbal_role(const unbal_entry &e) {
+    return uint8_t(e.kernel << 4 | e.team << 3 | unsigned(63 - __builtin_clzll(e.m)));
+}
+
+// tune's protocol for one shape by the one-call path under tu on `width` ranks: calibrate, then the rounds (an untimed
+// call before each sample), the median per call.
+double unbal_time(frame &stack, const tune_options &o, const buffers &io, const tuning &tu, unsigned width, uint64_t an,
+                  uint64_t bn, unsigned rounds, double *reps) {
+    const exec e{stack, team_part(o.team, 0, width)};
+    auto call = [&] { (void)mul_fresh(e, io.r, io.a, size_t(an), io.b, size_t(bn), false, tu); };
+    call();
+    double t0 = now_ns();
+    call();
+    const size_t k = std::max<size_t>(std::max(o.min_calls, 1u), size_t(o.sample_ns / std::max(now_ns() - t0, 1.0)));
+    double v[max_rounds];
+    for (unsigned r = 0; r < rounds; ++r) {
+        call();
+        t0 = now_ns();
+        for (size_t i = 0; i < k; ++i) call();
+        reps[r] = v[r] = (now_ns() - t0) / double(k);
+    }
+    std::sort(v, v + rounds);
+    return v[rounds / 2];
+}
+
+}  // namespace
+
+size_t tune_unbal_stack_bytes() noexcept {
+    return (unbal_an_cap + 2 * unbal_bn_hi + unbal_an_cap + 64) * sizeof(limb) + 3 * 64 + (size_t(16) << 20);
+}
+
+status tune_unbal(frame &stack, const tune_options &o, const tuning &base, const char *machine, void *out, size_t cap,
+                  size_t &bytes, tune_report report, void *ctx) noexcept {
+    frame_scope scope(stack);
+    const unsigned rounds = std::min<unsigned>(std::max(o.rounds, 1u), max_rounds);
+    buffers io{stack.take<limb>(unbal_an_cap), stack.take<limb>(unbal_bn_hi), stack.take<limb>(unbal_an_cap + unbal_bn_hi)};
+    uint64_t x = 0x9e3779b97f4a7c15ull;
+    for (uint64_t i = 0; i < unbal_an_cap; ++i) x ^= x << 13, x ^= x >> 7, x ^= x << 17, io.a[i] = x;
+    for (uint64_t i = 0; i < unbal_bn_hi; ++i) x ^= x << 13, x ^= x >> 7, x ^= x << 17, io.b[i] = x;
+    // The rows: the quarter-octave grid from 8 to unbal_bn_hi (the first row's interval also holds bn 3..7: the key
+    // tables' keys start at 8).
+    uint64_t rows[unbal_max_rows];
+    size_t nrows = 0;
+    for (unsigned j = 0;; ++j) {
+        const uint64_t bn = uint64_t(std::llround(8.0 * std::exp2(j / 4.0)));
+        if (bn > unbal_bn_hi || nrows == unbal_max_rows) break;
+        if (!nrows || bn != rows[nrows - 1]) rows[nrows++] = bn;
+    }
+    tuning whole = base;   // the route by the total
+    whole.unbal = {};
+    for (auto &w : whole.unbal_w) w = {};
+    tuning t = base;   // the result
+    unsigned widths[4] = {1, 0, 0, 0}, nw = 1;
+    for (unsigned w : tune_widths)
+        if (o.team.t && w <= o.team.width) widths[nw++] = w;
+    // One candidate forced: a one-row table at ratio 2 in the width's slot.
+    static const uint16_t one_prefix[1] = {0};
+    static const uint32_t one_key[3] = {UINT32_MAX, UINT32_MAX, UINT32_MAX};
+    static unbal_entry one_entry[1];
+    tuning forced = whole;
+    for (unsigned wi = 0; wi < nw; ++wi) {
+        const unsigned W = widths[wi];
+        const int slot = tune_width_index(W);
+        unbal_table &ft = slot < 0 ? forced.unbal : forced.unbal_w[slot];
+        ft = {uint16_t(key_class(8)), 1, 1, 4, uint8_t(sizeof(unbal_entry)), one_prefix, one_key, one_entry};
+        uint64_t *ends = stack.take<uint64_t>(nrows);
+        unbal_entry *ent = stack.take<unbal_entry>(nrows);
+        size_t niv = 0;
+        double reps[max_rounds];
+        auto sample = [&](uint64_t an, uint64_t bn, const unbal_entry &e, double ns) {
+            if (!report) return;
+            tune_sample s{false, tune_kind::unbal, an, bn, {}, ns, reps, rounds, {}, unbal_role(e), uint8_t(W)};
+            report(ctx, s);
+        };
+        for (size_t ri = 0; ri < nrows; ++ri) {
+            const uint64_t bn = rows[ri], last = ri + 1 < nrows ? rows[ri + 1] - 1 : inf;
+            unsigned nr = 0;
+            uint64_t ratios[sizeof unbal_ratios / sizeof unbal_ratios[0]];
+            for (unsigned r : unbal_ratios)
+                if (uint64_t(r) * bn <= unbal_an_cap) ratios[nr++] = r;
+            unbal_entry pick{UINT32_MAX, uint8_t(unbal_kernel::none), 1, 0, 0};
+            if (nr) {
+                // The candidates at the largest ratio: the fastest per limb (the asymptote) is the row's kernel.
+                const uint64_t an_big = ratios[nr - 1] * bn;
+                double best = INFINITY;
+                auto consider = [&](unbal_kernel k, unsigned m, unbal_team tm) {
+                    one_entry[0] = {32, uint8_t(k), uint8_t(m), uint8_t(tm), 0};
+                    mul_plan p;
+                    if (!mul_query(size_t(an_big), size_t(bn), false, {0, W}, p, forced).ok()) return;
+                    const bool blocked = mul_tier(p.tier) == mul_tier::blocked || (k == unbal_kernel::rows && mul_tier(p.tier) == mul_tier::basecase);
+                    if (!blocked) return;
+                    const double ns = unbal_time(stack, o, io, forced, W, an_big, bn, rounds, reps);
+                    sample(an_big, bn, one_entry[0], ns);
+                    if (ns < best) best = ns, pick = one_entry[0];
+                };
+                if (bn <= 16) consider(unbal_kernel::rows, 1, unbal_team::chunks);
+                if (last <= core::u52_max_limbs) {
+                    uint64_t prev_c = 0;
+                    for (unsigned m : {2u, 4u, 8u, 16u, 32u}) {
+                        const uint64_t c = std::min<uint64_t>(m * bn, core::u52_max_limbs);
+                        if (c != prev_c) consider(unbal_kernel::u52, m, unbal_team::chunks);
+                        prev_c = c;
+                    }
+                }
+                for (unbal_team tm : {unbal_team::chunks, unbal_team::product}) {
+                    if (tm == unbal_team::product && W == 1) continue;
+                    if (bn >= 64 && bn <= 65536)
+                        for (unsigned m : {1u, 2u, 4u, 8u}) consider(unbal_kernel::pq16, m, tm);
+                    if (bn >= 2048)
+                        for (unsigned m : {2u, 4u, 8u}) consider(unbal_kernel::ntt48, m, tm);
+                }
+                // The kernel against the route by the total on the ratio grid: from the first ratio where it wins and
+                // stays within the tolerance at every larger one.
+                if (pick.kernel != uint8_t(unbal_kernel::none)) {
+                    one_entry[0] = pick;
+                    pick.ratio16 = UINT32_MAX;
+                    double wt[sizeof unbal_ratios / sizeof unbal_ratios[0]], bt[sizeof unbal_ratios / sizeof unbal_ratios[0]];
+                    for (unsigned i = 0; i < nr; ++i) {
+                        const uint64_t an = ratios[i] * bn;
+                        wt[i] = unbal_time(stack, o, io, whole, W, an, bn, rounds, reps);
+                        sample(an, bn, unbal_entry{0, 0, 1, 0, 0}, wt[i]);
+                        bt[i] = unbal_time(stack, o, io, forced, W, an, bn, rounds, reps);
+                        sample(an, bn, one_entry[0], bt[i]);
+                    }
+                    for (unsigned i = nr; i-- > 0;) {
+                        if (!(bt[i] <= wt[i] * (1 + o.tolerance))) break;
+                        if (bt[i] < wt[i]) pick.ratio16 = uint32_t(16 * ratios[i]);
+                    }
+                    if (pick.ratio16 == UINT32_MAX) pick = {UINT32_MAX, uint8_t(unbal_kernel::none), 1, 0, 0};
+                    else pick.ratio16 = std::max<uint32_t>(pick.ratio16, 32);
+                }
+            }
+            const bool same = niv && !std::memcmp(&ent[niv - 1], &pick, sizeof pick);
+            if (same) ends[niv - 1] = last;
+            else ends[niv] = last, ent[niv++] = pick;
+        }
+        (slot < 0 ? t.unbal : t.unbal_w[slot]) = make_table<uint32_t>(stack, key_class(8), ends, ent, niv);
+    }
+    bytes = tuning_serialize(t, machine, out, cap);
+    if (bytes > cap) {
+        status r;
+        r.c = code::insufficient;
+        r.about = subject::memory_bytes;
+        r.needed = bytes;
+        r.limit = cap;
+        return r;
+    }
+    return ok_status();
+}
+
 }  // namespace sbn4::plan

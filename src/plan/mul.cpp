@@ -175,6 +175,7 @@ struct blocked_route {
     size_t c, q, d;
     unsigned width;     // ranks taking whole chunks (docs/design/unbalanced.md §7; 1: the caller alone)
     unsigned pw;        // the ranks each chunk's product runs on (its kernel plan's width; 1: the caller alone)
+    bool caller_only;   // u52 whose chunks' machine stack exceeds blocked_worker_stack: no chunks per rank
     spectrum_plan sp;   // pq16
     ntt48_plan ntt;     // ntt48: the chunks' linear Flat plan (an = c), b stored; the d short chunks zero-padded to c
 };
@@ -190,6 +191,12 @@ struct mul_route {
 // takes at the total (m + 1) bn, the chunks as long as its ring holds with b (L - bn: the transform costs the same
 // however full); a fold there (a ring shorter than the total) gives its ring to a direct shape (spectrum_query: the
 // chunks choose their length, so none folds; a fold shape admits only wrapped products).
+// The machine stack a chunk may take on a team worker: the team's worker stacks are team_options' 256 KiB by default
+// and every other kernel stays within it (PQ16 64 KiB, NTT48 Flat 160 KiB); u52's grows with its operands (16 KiB +
+// u52_scratch_bytes: 262 KiB at 2048 x 1448 overflowed a worker in the tuner, 2026-10-26).
+constexpr size_t blocked_worker_stack = size_t(192) << 10;
+constexpr size_t u52_chunk_stack(size_t c, size_t bn) noexcept { return 16384 + 4096 + core::u52_scratch_bytes(c, bn); }
+
 // w: the route's team width; the entry's team mode product asks the kernel's plans for it (PQ16 where the shape splits,
 // NTT48 Flat: whole primes per rank), whose width then pw is.
 bool blocked_setup(size_t an, size_t bn, const unbal_entry &u, const tuning &tu, unsigned w, blocked_route &br) noexcept {
@@ -197,6 +204,7 @@ bool blocked_setup(size_t an, size_t bn, const unbal_entry &u, const tuning &tu,
     const size_t m = size_t(u.m ? u.m : 1) * bn;
     const unsigned pw = w > 1 && unbal_team(u.team) == unbal_team::product ? w : 1;
     br.pw = 1;
+    br.caller_only = false;
     auto even = [&](size_t cmax) {   // q chunks of c or c - 1 limbs
         br.q = (an + cmax - 1) / cmax;
         br.c = (an + br.q - 1) / br.q;
@@ -216,7 +224,14 @@ bool blocked_setup(size_t an, size_t bn, const unbal_entry &u, const tuning &tu,
     }
     if (k == unbal_kernel::u52) {
         if (bn > core::u52_max_limbs) return false;
-        even(std::min(m, core::u52_max_limbs));
+        size_t cmax = std::min(m, core::u52_max_limbs);
+        if (w > 1) {   // chunks per rank: as long as a worker's stack holds, else on the caller
+            size_t c = cmax;
+            while (c > 1 && u52_chunk_stack(c, bn) > blocked_worker_stack) c -= c / 8 + 1;
+            if (u52_chunk_stack(c, bn) <= blocked_worker_stack) cmax = c;
+            else br.caller_only = true;
+        }
+        even(cmax);
         return true;
     }
     if (k != unbal_kernel::pq16) return false;
@@ -255,7 +270,7 @@ mul_need blocked_need(size_t bn, const blocked_route &br) noexcept {
         const uint64_t shared = br.kernel == unbal_kernel::pq16    ? br.sp.table_bytes + take_bytes(br.sp.spectrum_bytes)
                                 : br.kernel == unbal_kernel::ntt48 ? br.ntt.table_bytes + 63 + take_bytes(ntt48_spectrum_bytes(br.ntt))
                                                                    : 0;
-        const uint64_t stack = br.kernel == unbal_kernel::u52     ? 16384 + core::u52_scratch_bytes(br.c, bn) + 4096
+        const uint64_t stack = br.kernel == unbal_kernel::u52     ? u52_chunk_stack(br.c, bn)
                                : br.kernel == unbal_kernel::ntt48 ? br.ntt.stack_bytes + 4096
                                                                   : 0;
         return {shared + take_bytes(uint64_t(br.q) * bn * sizeof(limb)) + take_bytes(br.width * blocked_slice(bn, br)),
@@ -436,7 +451,7 @@ mul_route route_rule(size_t an, size_t bn, bool square, const mul_rule &rule) no
     if (out.tier == mul_tier::blocked && (!blocked_setup(an, bn, u, *rule.tu, w, out.blk) || out.blk.q < 2))
         out.tier = route_total(an, bn, square, *rule.tu, &out.shape, w);
     if (out.tier == mul_tier::blocked) {
-        out.blk.width = out.blk.pw > 1 ? 1 : unsigned(std::min<size_t>(w, out.blk.q));
+        out.blk.width = out.blk.pw > 1 || out.blk.caller_only ? 1 : unsigned(std::min<size_t>(w, out.blk.q));
         out.width = std::max(out.blk.width, out.blk.pw);
     }
     // A table in use passed tuning_check (the default: tuning_gate; the tuner builds its passes' tables from the shapes'

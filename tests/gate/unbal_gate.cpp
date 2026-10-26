@@ -82,8 +82,10 @@ void on_team(const tuning &t, size_t an, size_t bn, const vec &a, const vec &b, 
         return;
     }
     const sbn4::team_view v{team_t, 0, team_w};
+    CHECK_MSG(pt.worker_stack_bytes <= (192u << 10), "%zu x %zu on %u ranks: workers' stack %llu", an, bn, team_w,
+              (unsigned long long)pt.worker_stack_bytes);   // within the team's 256 KiB worker stacks
     const size_t w = an + bn < team_min_total ? 1 : team_w;   // the width rule: none below team_min_total
-    if (!product)
+    if (!product && unbal_kernel(pt.kernel) != unbal_kernel::u52)   // (u52: shorter chunks on a team, or the caller)
         CHECK_MSG(pt.width == std::min<size_t>(w, (an + pt.chunk - 1) / pt.chunk) && (pt.width < 2 || pt.worker_stack_bytes > 0),
                   "%zu x %zu on %u ranks: width %u", an, bn, team_w, unsigned(pt.width));
     gate::guarded<limb> rt(an + bn);
@@ -238,6 +240,25 @@ int main() {
         for (size_t an : ans) {
             if (an < bn || an > 1200000 || (slow && an > 200000)) continue;
             one(t, an, bn, pattern++);
+        }
+    }
+    if (team_t) {   // u52 chunks of a long bn on the team: shorter chunks within a worker's stack, or the caller
+        static unbal_entry u52_all[1] = {{32, uint8_t(unbal_kernel::u52), 2, 0, 0}};
+        static const uint16_t p1[1] = {0};
+        static const uint32_t k1[3] = {never, never, never};
+        tuning tu = default_tuning();
+        tu.unbal = {uint16_t(key_class(8)), 1, 1, 4, 8, p1, k1, u52_all};
+        for (size_t bn : {1448u, 2048u}) {
+            const size_t an = slow ? 6 * bn : 40 * bn;
+            vec a(an), b(bn), want(an + bn);
+            fill(a.data(), an, 3);
+            fill(b.data(), bn, 4);
+            sbn4::region reg;
+            sbn4::region_options o;
+            o.bytes = uint64_t(1) << 30;
+            CHECK(reg.create(o).ok());
+            CHECK(sbn4::mul(reg.exec(), want.data(), a.data(), an, b.data(), bn).ok());
+            on_team(tu, an, bn, a, b, want, false);
         }
     }
     CHECK(blocked_u52 >= 10 && blocked_pq16 >= 10 && blocked_ntt48 >= (slow ? 2u : 6u) && rows >= 5 && whole >= 10 &&

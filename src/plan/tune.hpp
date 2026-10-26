@@ -79,7 +79,8 @@ struct tune_options {
 // Bailey's layout (mid_ntt48mb), a PQ16 shape's minus ring folded (mid_pq16f).
 enum class tune_kind : uint8_t {
     pq16 = 0, u52 = 1, ntt48 = 2, small = 3, fold = 4, mullo = 5, mid_small = 6, mid_pq16 = 7, mid_ntt48 = 8, mid_full = 9,
-    mid_ntt48m = 10, mid_ntt48mb = 11, mid_pq16f = 12, fp_mul = 13, fp_sqr = 14, fp_inv = 15, fp_rsqrt = 16, fp_div = 17, fp_sqrt = 18
+    mid_ntt48m = 10, mid_ntt48mb = 11, mid_pq16f = 12, fp_mul = 13, fp_sqr = 14, fp_inv = 15, fp_rsqrt = 16, fp_div = 17, fp_sqrt = 18,
+    unbal = 19
 };
 
 struct tune_sample {
@@ -148,6 +149,19 @@ status tune_mulmid(frame &stack, const tune_options &, const tuning &base, const
 // fp_inv / fp_rsqrt / fp_div / fp_sqrt samples: role = the method, an = bn = k). The intervals from fp_first_k_min as tune's: the method that stays
 // within `tolerance` of the fastest longest; above the last grid key the last interval's method stays.
 inline constexpr uint64_t fp_key_hi = uint64_t(1) << 22;
+
+// The unbalanced products' routes (plan/tuning.hpp unbal_table, docs/design/unbalanced.md §8), measured alone and
+// written with every other table of `base`, serially and at each width of tune_widths within the team. Rows: the
+// quarter-octave grid of bn from 8 to 2^20, each the interval up to the next row (the first also bn 3..7). Per row: every candidate (rows to
+// bn 16; u52 chunks of 2..32 bn where the row's interval stays within u52_max_limbs; PQ16 chunks of 1..8 bn from bn 64
+// to 65536; NTT48 chunks of 2..8 bn from bn 2048; on a team both team modes) forced by a one-row table, timed by the
+// one-call path at the largest ratio of the grid within an an of 2^22; the fastest is the row's kernel; it and the route
+// by the total on the ratio grid (2 .. 4096); the threshold the smallest ratio where the kernel wins and from which it
+// stays within `tolerance` of the route by the total (none: never). unbal samples: role = kernel << 4 | team << 3 |
+// log2 m (0: the route by the total), width the ranks.
+size_t tune_unbal_stack_bytes() noexcept;
+status tune_unbal(frame &stack, const tune_options &, const tuning &base, const char *machine, void *out, size_t cap,
+                  size_t &bytes, tune_report report = nullptr, void *ctx = nullptr) noexcept;
 status tune_fp(frame &stack, const tune_options &, const tuning &base, const char *machine, void *out, size_t cap,
                size_t &bytes, tune_report report = nullptr, void *ctx = nullptr) noexcept;
 

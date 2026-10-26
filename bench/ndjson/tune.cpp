@@ -15,6 +15,8 @@
 //                               tune_fp; ops: of mul, sqr, inv, rsqrt, div, sqrt, default mul,sqr), written with every other
 //                               table of BASE; div and sqrt run on BASE's inv and rsqrt routes
 //                               (a blob, or 'default': the library's own)
+//   tune unbal BASE OUT.bin [rounds=R] [sample=US] [cpus=LIST]   the unbalanced products' routes measured alone (plan/
+//                               tune.hpp tune_unbal), serially and at each width within the team, written with BASE's
 //   tune mulmid BASE OUT.bin [rounds=R] [sample=US] [cpus=LIST] [middle_lo=K] [short]   the middle product's routes
 //                               measured alone (middle_lo: the NTT48 middle recipe only from key K, a reference table;
 //                               short: only the S tier's short-side and narrow-window bounds, against BASE's routes)
@@ -45,6 +47,19 @@ void shape_name(char *out, size_t n, sbn4::core::pq16_shape s) {
 void report(void *, const sbn4::plan::tune_sample &x) {
     using sbn4::plan::tune_kind;
     char ver[64];
+    if (x.kind == tune_kind::unbal) {   // op tune-unbal[-wN], ver the candidate (whole: the route by the total), x [an, bn]
+        static const char *kernel[] = {"none", "rows", "u52", "pq16", "ntt48"};
+        char op[32];
+        std::snprintf(op, sizeof op, "tune-unbal%s", x.width == 2 ? "-w2" : x.width == 4 ? "-w4" : x.width == 8 ? "-w8" : "");
+        if (!x.role) std::snprintf(ver, sizeof ver, "whole");
+        else std::snprintf(ver, sizeof ver, "%s-m%u%s", kernel[(x.role >> 4) & 7], 1u << (x.role & 7), x.role & 8 ? "-team" : "");
+        std::printf("{\"t\":\"m\",\"s\":\"%s.%s\",\"mode\":\"hot\",\"a\":{\"op\":\"%s\",\"lib\":\"libsbn/diag\",\"ver\":\"%s\"},"
+                    "\"x\":[%llu,%llu],\"ns\":%.4f,\"clk\":\"wall\",\"reps\":[",
+                    op, ver, op, ver, (unsigned long long)x.an, (unsigned long long)x.bn, x.ns);
+        for (unsigned i = 0; i < x.nreps; ++i) std::printf("%s%.4f", i ? "," : "", x.reps[i]);
+        std::printf("]}\n");
+        return;
+    }
     if (x.kind >= tune_kind::fp_mul) {   // op tune-fmul / tune-fsqr / tune-inv / tune-rsqrt / tune-fdiv / tune-fsqrt, ver the method
         const char *ops[] = {"tune-fmul", "tune-fsqr", "tune-inv", "tune-rsqrt", "tune-fdiv", "tune-fsqrt"};
         const char *op = ops[unsigned(x.kind) - unsigned(tune_kind::fp_mul)];
@@ -270,6 +285,23 @@ int main(int argc, char **argv) {
                 lo = uint64_t(r.key.key[j]) + 1;
             }
         }
+        for (unsigned i = 0; i < 4; ++i) {   // the unbalanced routes
+            static const char *kernel[] = {"none", "rows", "u52", "pq16", "ntt48"};
+            const auto &u = i ? t->unbal_w[i - 1] : t->unbal;
+            if (!u.count) continue;
+            std::printf("unbalanced%s: %u intervals by bn\n", i == 1 ? " w2" : i == 2 ? " w4" : i == 3 ? " w8" : "", unsigned(u.count));
+            uint64_t lo = 1;
+            for (uint32_t j = 0; j < u.count; ++j) {
+                const auto &e = u.data[j];
+                char what[64];
+                if (e.ratio16 == UINT32_MAX) std::snprintf(what, sizeof what, "by the total");
+                else std::snprintf(what, sizeof what, "from ratio %.4g: %s m %u%s", e.ratio16 / 16.0, kernel[e.kernel & 7], e.m,
+                                   e.team ? ", each chunk's product on the team" : "");
+                if (u.key[j] == UINT32_MAX) std::printf("  %8llu ..          %s\n", (unsigned long long)lo, what);
+                else std::printf("  %8llu .. %8llu %s\n", (unsigned long long)lo, (unsigned long long)u.key[j], what);
+                lo = uint64_t(u.key[j]) + 1;
+            }
+        }
         if (t->mulmid.key.count) show_mulmid("mulmid", t->mulmid);
         for (unsigned w : sbn4::plan::mulmid_widths) {
             const int i = sbn4::plan::mulmid_width_index(w);
@@ -308,15 +340,16 @@ int main(int argc, char **argv) {
         std::fprintf(stderr, "tune merge: wrote %zu bytes to %s\n", bytes, argv[4]);
         return 0;
     }
-    const bool mulmid = argc >= 4 && !std::strcmp(argv[1], "mulmid"), fp = argc >= 4 && !std::strcmp(argv[1], "fp");
+    const bool mulmid = argc >= 4 && !std::strcmp(argv[1], "mulmid"), fp = argc >= 4 && !std::strcmp(argv[1], "fp"),
+               unbal = argc >= 4 && !std::strcmp(argv[1], "unbal");
     std::vector<uint64_t> base_buf;
     const sbn4::plan::tuning *base = &sbn4::plan::default_tuning();
-    if ((mulmid || fp) && std::strcmp(argv[2], "default") && !(base = load(argv[2], base_buf, tables))) return 1;
-    if (mulmid || fp) argv += 1, argc -= 1;   // then as run: OUT and the options
-    if (argc < 3 || (std::strcmp(argv[1], "run") && !mulmid && !fp)) {
+    if ((mulmid || fp || unbal) && std::strcmp(argv[2], "default") && !(base = load(argv[2], base_buf, tables))) return 1;
+    if (mulmid || fp || unbal) argv += 1, argc -= 1;   // then as run: OUT and the options
+    if (argc < 3 || (std::strcmp(argv[1], "run") && !mulmid && !fp && !unbal)) {
         std::fprintf(stderr, "usage: tune run OUT.bin [rounds=R] [sample=US] [calls=K] [nofold] [mullofull] [cpus=LIST] | "
                              "tune merge BASE NEW OUT | tune show BLOB | tune mulmid BASE|default OUT.bin [options] | "
-                             "tune fp BASE|default OUT.bin [options]\n");
+                             "tune fp BASE|default OUT.bin [options] | tune unbal BASE|default OUT.bin [options]\n");
         return 2;
     }
     sbn4::plan::tune_options o;
@@ -359,7 +392,7 @@ int main(int argc, char **argv) {
     }
     sbn4::region reg;
     sbn4::region_options opt;
-    opt.bytes = uint64_t(4) << 30;   // address space; pages commit on demand
+    opt.bytes = uint64_t(unbal ? 32 : 4) << 30;   // address space; pages commit on demand
     if (cpus.size() > 1) {   // the caller runs on the first CPU (team.hpp)
         cpu_set_t self;
         CPU_ZERO(&self);
@@ -370,7 +403,14 @@ int main(int argc, char **argv) {
     }
     if (!reg.create(opt).ok()) return 2;
     o.team = reg.exec().team;
-    if (fp)
+    if (unbal)
+        std::printf("{\"t\":\"run\",\"bench\":\"tune\",\"harness\":\"v4-tune-unbal-1\",\"dims\":[\"an\",\"bn\"],\"units\":{},"
+                    "\"modes\":{\"hot\":\"plan::tune_unbal: per row bn (the quarter-octave grid 8..2^20) every blocked "
+                    "candidate (kernel, chunk m bn, on a team its mode) forced by a one-row table at the largest ratio within an "
+                    "an of 2^22, then the fastest and the route by the total (ver whole) on the ratio grid 2..4096; the one-call "
+                    "path (mul_fresh), serially and at each width within the team; %u rounds of about %.0f us; median ns per "
+                    "call\"}}\n", o.rounds, o.sample_ns / 1e3);
+    else if (fp)
         std::printf("{\"t\":\"run\",\"bench\":\"tune\",\"harness\":\"v4-tune-fp-2\",\"dims\":[\"k\"],\"units\":{},"
                     "\"modes\":{\"hot\":\"plan::tune_fp items in turn: fmul and fsqr on the high shape (k x k operands, k result "
                     "limbs) at every k of the 1/16-octave grid from 201 to 2^22, each method (the S kernel to 512, the full "
@@ -399,7 +439,9 @@ int main(int argc, char **argv) {
     std::vector<uint64_t> out(1 << 16);
     size_t bytes = 0;
     const std::string m = machine();
-    const sbn4::status s = fp ? sbn4::plan::tune_fp(reg.stack(), o, *base, m.c_str(), out.data(), out.size() * 8, bytes,
+    const sbn4::status s = unbal ? sbn4::plan::tune_unbal(reg.stack(), o, *base, m.c_str(), out.data(), out.size() * 8, bytes,
+                                                          report, nullptr)
+                           : fp ? sbn4::plan::tune_fp(reg.stack(), o, *base, m.c_str(), out.data(), out.size() * 8, bytes,
                                                     report, nullptr)
                            : mulmid ? sbn4::plan::tune_mulmid(reg.stack(), o, *base, m.c_str(), out.data(), out.size() * 8, bytes,
                                                             report, nullptr)

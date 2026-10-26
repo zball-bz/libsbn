@@ -1022,5 +1022,10 @@ inline constexpr plan::fp_entry tuning_fp_sqrt_key_data[] = {
     {8, {0, 0, 0}},
 };
 inline constexpr plan::fp_route tuning_fp_sqrt = {201, {tuning_fp_sqrt_key_head[0], tuning_fp_sqrt_key_head[1], tuning_fp_sqrt_key_head[2], 4, sizeof(plan::fp_entry), tuning_fp_sqrt_key_prefix, tuning_fp_sqrt_key_key, tuning_fp_sqrt_key_data}};
+// The unbalanced products' routes (plan/tuning.hpp tuning::unbal / unbal_w); {} where the blob has none.
+inline constexpr plan::unbal_table tuning_unbal = {};
+inline constexpr plan::unbal_table tuning_unbal_w2 = {};
+inline constexpr plan::unbal_table tuning_unbal_w4 = {};
+inline constexpr plan::unbal_table tuning_unbal_w8 = {};
 
 }  // namespace sbn4::gen
