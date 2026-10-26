@@ -133,7 +133,7 @@ inv/rsqrt/fdiv/fsqrt implementation. However, we need to extend the range to FFT
 | 2 | inv | 完成（v4-1026e）：Newton 阶梯（每级残差用 mulmid、修正用 fmul 路由的高半积，n' ≤ 2n − 2，误差 < 3 + 23/B，不要保护 limb）；÷ M(k) 1.27（512）、1.54–1.84（1K–4M）；对手 2.2–6 倍；W16 到 6.5 倍 |
 | 3 | rsqrt | 完成（v4-1026h）：同样的阶梯（n' ≤ 2n − 3：平方 + (3n, 2n) 的 mulmid + 半个修正，每级约 3.4 M(n)，误差 < 2 + 4.6/B）；÷ M 2.6–3.1；512 → 535 +31 %；中间积的路由给放不下的形状取更大的环（10880253） |
 | 4 | div、sqrt（KM） | 完成（fdiv v4-1026g、fsqrt v4-1026h）：倒数 / 平方根倒数在一半多一点的 limb 上一级 KM，一个保护 limb，误差 < 1 + 6.1/B；÷ M fdiv 1.98–2.35、fsqrt 2.33–2.75；fsqrt 512 → 535 +52 %（块根只到 512，§4.4 问主人） |
-| 5 | 谱接口（`spectrum.md`，PQ16、NTT48 Flat / Bailey，基例和 u52 兜底），阶梯改用谱 | 同一进程 A/B，÷ M 报告 |
+| 5 | 谱接口（`spectrum.md`，PQ16、NTT48 Flat / Bailey，基例和 u52 兜底），阶梯改用谱 | 进行中。5a 完成（v4-1026j）：PQ16 存下的谱（`core/pq16.hpp` `pq16_forward` / `pq16_apply`，`plan/spectrum.hpp`），inv 的 newton_spec 级（X 的谱给环上的残差和线性的修正，证明 §2.8），路由按每级尺寸实测选；inv W1 0.91–0.95（1K–64K），fdiv 0.97–0.98，W16 不变；2^m 之上的带里 newton 的折回环更小，路由取 newton（`spectrum.md` §6） |
 | 6 | 优化 §5.1、5.3–5.5 | 每项一个 bh 优化轮（`bh try`） |
 | — | 之后（主人定的顺序）：建在 fp 上的整数 div、sqrt | — |
 

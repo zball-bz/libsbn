@@ -1401,15 +1401,15 @@ struct fp_item {
     double reps[max_rounds];
     double ns;
 };
-constexpr unsigned fp_nm = 7;   // plan/fp.hpp fp_method's values
-static_assert(unsigned(fp_method::km_root) + 1 == fp_nm);
+constexpr unsigned fp_nm = 8;   // plan/fp.hpp fp_method's values
+static_assert(unsigned(fp_method::newton_spec) + 1 == fp_nm);
 
 // The methods an operation's route chooses among (plan/fp.hpp fp_method).
 bool fp_candidate(fp_route_op op, fp_method m) {
     switch (op) {
     case fp_route_op::mul: return m == fp_method::s_kernel || m == fp_method::full || m == fp_method::middle;
     case fp_route_op::sqr: return m == fp_method::s_kernel || m == fp_method::full;
-    case fp_route_op::inv: return m == fp_method::s_kernel || m == fp_method::newton;
+    case fp_route_op::inv: return m == fp_method::s_kernel || m == fp_method::newton || m == fp_method::newton_spec;
     case fp_route_op::rsqrt: return m == fp_method::s_kernel || m == fp_method::newton || m == fp_method::halley;
     case fp_route_op::div: return m == fp_method::s_kernel || m == fp_method::km;
     case fp_route_op::sqrt: return m == fp_method::s_kernel || m == fp_method::km || m == fp_method::km_root;
@@ -1434,12 +1434,12 @@ bool fp_s_end(fp_route_op op) { return op != fp_route_op::mul && op != fp_route_
 int64_t fp_ladder_below(fp_route_op op, fp_method m, uint64_t k) {
     return m == fp_method::halley ? int64_t(k + 6) / 3 : int64_t(k + (op == fp_route_op::inv ? 3 : 4)) / 2;
 }
-// The grid: the products' 1/16 octaves to fp_key_hi; inv, div and sqrt to 512 (one method above: the S kernel's end and
-// one key past it); rsqrt to fp_key_hi with 512 (its Newton and Halley ladders compete above 512 too).
+// The grid: the products' 1/16 octaves to fp_key_hi; div and sqrt to 512 (one method above: the S kernel's end and one
+// key past it); inv and rsqrt to fp_key_hi with 512 (their ladders' level methods compete above 512 too).
 template <class F> void fp_grid(fp_route_op op, F &&f) {
     if (!fp_s_end(op)) return grid(fp_first_k_min, fp_key_hi, f);
     uint64_t last = 0;
-    if (op == fp_route_op::rsqrt) {
+    if (fp_ladder(op)) {
         grid(fp_first_k_min, fp_key_hi, [&](uint64_t k) {
             if (last < fp_ladder_key_hi && k > fp_ladder_key_hi) f(fp_ladder_key_hi);
             f(k), last = k;
@@ -1491,8 +1491,18 @@ status tune_fp(frame &stack, const tune_options &o, const tuning &base, const ch
     for (const fp_route_op op : ops) {
         if (!wanted(op)) continue;
         auto add = [&](uint64_t k) {
+            // inv: newton_spec where its top level runs on the stored spectrum, newton there and where the S kernel
+            // competes (elsewhere the two are the same code; the route keeps its method)
+            bool spectra = false;
+            if (op == fp_route_op::inv) {
+                fp_plan sp;
+                spectra = fp_inv_query_method(int64_t(k), int64_t(k), fp_method::newton_spec, mul_limits{0, 1}, sp, base).ok() &&
+                          fp_describe(sp, base).spectra;
+            }
             for (unsigned m = 0; m < fp_nm; ++m) {
                 if (!fp_candidate(op, fp_method(m)) || n >= max_fp_items) continue;
+                if (op == fp_route_op::inv && m == unsigned(fp_method::newton_spec) && !spectra) continue;
+                if (op == fp_route_op::inv && m == unsigned(fp_method::newton) && !spectra && k > fp_ladder_key_hi + 1) continue;
                 fp_item &it = items[n];
                 it = fp_item{};
                 it.op = uint8_t(op), it.method = uint8_t(m), it.k = k;
@@ -1639,15 +1649,16 @@ status tune_fp(frame &stack, const tune_options &o, const tuning &base, const ch
     measure(nullptr);
     for (const fp_route_op op : ops)
         if (wanted(op)) intervals(op);
-    // the ladders' second pass: those whose first lower level the new route decides otherwise than base's (only that
-    // level can differ below 514 limbs: its own lower levels are under 201)
+    // the ladders' second pass: those whose first lower level the new route decides otherwise than base's (the levels
+    // below it are re-measured only through it)
     if (wanted(fp_route_op::inv) || wanted(fp_route_op::rsqrt)) {
         bool *again = stack.take<bool>(max_fp_items);
         size_t count = 0;
         for (size_t i = 0; i < n; ++i) {
             again[i] = false;
             const fp_route_op op = fp_route_op(items[i].op);
-            if (!fp_ladder(op) || (items[i].method != uint8_t(fp_method::newton) && items[i].method != uint8_t(fp_method::halley)))
+            if (!fp_ladder(op) || (items[i].method != uint8_t(fp_method::newton) && items[i].method != uint8_t(fp_method::halley) &&
+                                   items[i].method != uint8_t(fp_method::newton_spec)))
                 continue;
             const int64_t below = fp_ladder_below(op, fp_method(items[i].method), items[i].k);
             if (fp_route_method(op, below, t) == fp_route_method(op, below, base)) continue;

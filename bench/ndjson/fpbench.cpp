@@ -315,6 +315,8 @@ void emit(const char *s, Op op, const char *mode, int64_t k, double cyc, double 
             const sbn4::plan::fp_info d = sbn4::plan::fp_describe(pl);
             const char *m = d.method == fp_method::s_kernel ? "S kernel" : d.method == fp_method::full ? "full product"
                           : d.method == fp_method::middle ? "middle product" : d.method == fp_method::newton ? "Newton ladder"
+                          : d.method == fp_method::newton_spec ? "Newton ladder, stored spectra"
+                          : d.method == fp_method::halley ? "Halley ladder" : d.method == fp_method::km_root ? "Karp-Markstein on the S roots"
                                                                                                          : "Karp-Markstein";
             std::printf("\"facts\":{\"fp_method\":\"%s\",\"algorithm\":\"%s\",\"workers\":%u},", m,
                         sbn4::plan::mul_algorithm_name(d.product.algorithm), unsigned(d.product.width ? d.product.width : 1));

@@ -3,6 +3,7 @@
 #include "plan/fp.hpp"
 #include "api/mul.hpp"
 #include "api/mulmid.hpp"
+#include "plan/spectrum.hpp"
 #include "core/u52.hpp"
 #include <algorithm>
 #include <cstring>
@@ -65,7 +66,8 @@ bool fp_entry_runs(fp_route_op op, const fp_entry &e, uint32_t last) noexcept {
     case fp_route_op::inv:
         switch (fp_method(e.method)) {
         case fp_method::s_kernel: return last <= uint32_t(fp::div_max_limbs);
-        case fp_method::newton: return true;
+        case fp_method::newton:
+        case fp_method::newton_spec: return true;
         default: return false;
         }
     case fp_route_op::rsqrt:
@@ -306,22 +308,25 @@ status high_fresh(fp_method m, const exec &e, limb *h, const limb *A, const limb
     return ok_status();
 }
 
-// The ladder's sizes, the seed first: ns[L] = k, ns[i - 1] = ceil((ns[i] + g) / 2) (w = ns[i] - ns[i - 1] <= ns[i - 1]
-// - g; inv g = 2, rsqrt 3), down to the first size the operation's route gives the S kernel (fp_inline_max at the
-// latest): ns[0], the seed. Returns L.
-int ladder_chain(fp_route_op op, int64_t k, int64_t g, const tuning &tu, int64_t *ns) noexcept {
-    int64_t down[inv_levels_max + 1];
+// inv's ladder, the seed first: ns[L] = k, ns[i - 1] = ceil((ns[i] + 2) / 2) (w = ns[i] - ns[i - 1] <= ns[i - 1] - 2),
+// down to the first size the route gives the S kernel (fp_inline_max at the latest): ns[0], the seed. ty[i] the method
+// of level i (ns[i - 1] -> ns[i]): `top` for the top level, the route at its size below (newton or newton_spec).
+// Returns L.
+int inv_ladder(int64_t k, fp_method top, const tuning &tu, int64_t *ns, fp_method *ty) noexcept {
+    int64_t dn[inv_levels_max + 1];
+    fp_method dt[inv_levels_max + 1];
     int c = 0;
-    down[c++] = k;
+    fp_method m = top;
+    dn[c] = k, dt[c] = m, ++c;
     for (int64_t n = k;;) {
-        n = (n + g + 1) / 2;
-        down[c++] = n;
-        if (n <= fp_inline_max || fp_route_method(op, n, tu) == fp_method::s_kernel) break;
+        n = (n + 3) / 2;
+        m = n <= fp_inline_max ? fp_method::s_kernel : fp_route_method(fp_route_op::inv, n, tu);
+        dn[c] = n, dt[c] = m, ++c;
+        if (m == fp_method::s_kernel) break;
     }
-    for (int i = 0; i < c; ++i) ns[i] = down[c - 1 - i];
+    for (int i = 0; i < c; ++i) ns[i] = dn[c - 1 - i], ty[i] = dt[c - 1 - i];
     return c - 1;
 }
-int inv_chain(int64_t k, const tuning &tu, int64_t *ns) noexcept { return ladder_chain(fp_route_op::inv, k, 2, tu, ns); }
 
 // The S kernel's seed at n limbs, top-aligned at xn (grid e_top - n): its stripped top limb 0; a value of B^e_top
 // (inv's short route) clamped to B^n - 1 (docs/proofs/fp-large.md §2.1).
@@ -391,9 +396,29 @@ uint64_t inv_own_bytes(const inv_bufs &s) noexcept {
            take_bytes(uint64_t(s.h) * 8);
 }
 
+// A newton_spec level n -> n' (docs/proofs/fp-large.md §2.8): X_n's spectrum once, the residual window from the ring
+// product b_K X_n (K = n' + 2 limbs of b, the ring at least K + 1 limbs) and the correction X_n F_w (kt = w + 2 limbs of
+// F, linear: n + kt = K limbs) by it. It runs where the residual is the window (nb > n), the caller alone runs the
+// products (width 1) and a PQ16 shape admits both; else the level is newton's. sp: the plan.
+bool inv_spec(int64_t n, int64_t np, int64_t nb, unsigned width, spectrum_plan &sp) noexcept {
+    if (nb <= n || width > 1) return false;
+    const int64_t K = np + 2, kt = np - n + 2;
+    const spectrum_use uses[2] = {{uint64_t(K), uint64_t(n), true}, {uint64_t(kt), uint64_t(n), false}};
+    return spectrum_query(uint64_t(K + 1), uses, 2, sp).ok();
+}
+// Its frame: the tables, the spectrum, the ring's result and one application's scratch (each one take).
+uint64_t spec_level_bytes(const spectrum_plan &sp) noexcept {
+    return sp.table_bytes + take_bytes(sp.spectrum_bytes) + take_bytes(sp.ring * sizeof(limb)) + sp.apply_bytes;
+}
+
 // A level's products within `rest` (quotes: ok, insufficient or another failure; bytes as quotes::bytes).
-status inv_level_quote(int64_t n, int64_t np, int64_t nb, const mul_limits &rest, uint64_t &bytes,
-                       const tuning &tu) noexcept {
+status inv_level_quote(fp_method t, int64_t n, int64_t np, int64_t nb, unsigned width, const mul_limits &rest,
+                       uint64_t &bytes, const tuning &tu) noexcept {
+    spectrum_plan sp;
+    if (t == fp_method::newton_spec && inv_spec(n, np, nb, width, sp)) {
+        bytes = spec_level_bytes(sp);
+        return rest.memory_bytes && bytes > rest.memory_bytes ? insufficient(bytes, rest.memory_bytes) : ok_status();
+    }
     quotes q;
     if (nb <= n) add_mul(q, uint64_t(n), uint64_t(nb), false, rest, tu);
     else add_mulmid(q, uint64_t(np + 3), uint64_t(n), rest, tu);
@@ -451,9 +476,11 @@ void newton_update(limb *xp, int64_t n, int64_t w, const limb *H, bool pos) noex
 
 // The ladder (the fresh path and the plan's execution): its buffers from e.stack, the products' fresh paths on what
 // they leave. insufficient (needed 0: the query has it) before z is written; else z, out = 1 / b at k limbs.
-status inv_run(const exec &e, fxr &out, limb *z, const fx &b, int64_t k, const tuning &tu) noexcept {
+status inv_run(const exec &e, fxr &out, limb *z, const fx &b, int64_t k, fp_method top, const tuning &tu) noexcept {
     int64_t ns[inv_levels_max + 1];
-    const int L = inv_chain(k, tu, ns);
+    fp_method ty[inv_levels_max + 1];
+    const int L = inv_ladder(k, top, tu, ns, ty);
+    const unsigned width = e.team.t ? e.team.width : 1;
     const int64_t nbf = fp::len(b.ns), nb = nbf < k + 2 ? nbf : k + 2, e_top = 1 - b.e;
     const limb *bd = b.d + (nbf - nb);   // the limbs the ladder reads: the top k + 2
     const inv_bufs sz = inv_sizes(ns, L, nb);
@@ -468,6 +495,29 @@ status inv_run(const exec &e, fxr &out, limb *z, const fx &b, int64_t k, const t
     place_seed(xn, n, sbn4_fp_inv(xn, &b, 64 * (e_top - n) + 2), e_top);
     for (int i = 1; i <= L; ++i) {
         const int64_t np = ns[i], w = np - n, K = np + 2, kt = w + 2;
+        limb *xp = i == L ? z : X + (sz.x - np);   // the top level writes z (untouched until here)
+        spectrum_plan sp;
+        if (ty[i] == fp_method::newton_spec && inv_spec(n, np, nb, width, sp)) {
+            if (e.stack.room(1) < spec_level_bytes(sp)) return insufficient(0, 0);
+            frame_scope level(e.stack);
+            const core::pq16::Tables *tab = spectrum_tables(sp, e.stack);
+            void *spec = e.stack.take(size_t(sp.spectrum_bytes), 64);
+            limb *R = e.stack.take<limb>(size_t(sp.ring));
+            spectrum_forward(sp, tab, spec, xn, size_t(n));
+            const limb *bk = nb >= K ? bd + (nb - K) : A;   // b_K: the top K limbs (zero-padded below a shorter b)
+            if (nb < K) {
+                std::memset(A, 0, size_t(K - nb) * 8);
+                std::memcpy(A + (K - nb), bd, size_t(nb) * 8);
+            }
+            spectrum_apply(sp, tab, e, R, bk, size_t(K), spec, size_t(n), true);
+            std::memcpy(F, R + (n - 1), size_t(w + 4) * 8);   // the window [n - 1, K + 1) of b_K X_n mod (B^ring - 1)
+            const bool pos = residual_window(F, w + 4);
+            spectrum_apply(sp, tab, e, R, F + 2, size_t(kt), spec, size_t(n), false);   // X_n F_w: H its top kt limbs
+            if (i == L) std::memcpy(z + w, xn, size_t(n) * 8);
+            newton_update(xp, n, w, R + n, pos);
+            xn = xp, n = np;
+            continue;
+        }
         bool pos;
         status st;
         if (nb <= n) {   // e exact: X b
@@ -488,7 +538,6 @@ status inv_run(const exec &e, fxr &out, limb *z, const fx &b, int64_t k, const t
         }
         st = high_fresh(high_method(kt, tu), e, H, xn + (n - kt), F + 2, kt, tu);
         if (!st.ok()) return st;
-        limb *xp = i == L ? z : X + (sz.x - np);   // the top level writes z (untouched until here)
         if (i == L) std::memcpy(z + w, xn, size_t(n) * 8);
         newton_update(xp, n, w, H, pos);
         xn = xp, n = np;
@@ -522,9 +571,10 @@ status fp_inv_query_method(int64_t k, int64_t nb, fp_method m, const mul_limits 
         p = q;
         return ok_status();
     }
-    if (m != fp_method::newton) return u;
+    if (m != fp_method::newton && m != fp_method::newton_spec) return u;
     int64_t ns[inv_levels_max + 1];
-    const int L = inv_chain(k, tu, ns);
+    fp_method ty[inv_levels_max + 1];
+    const int L = inv_ladder(k, m, tu, ns, ty);
     const uint64_t own = inv_own_bytes(inv_sizes(ns, L, q.kb));
     // the products on what the buffers leave (at least 1 byte: 0 would mean no limit); below the buffers, or when a
     // level does not fit, needed = the buffers and every level's smallest step
@@ -535,7 +585,7 @@ status fp_inv_query_method(int64_t k, int64_t nb, fp_method m, const mul_limits 
     bool fit = !short_room;
     for (int i = 1; i <= L && fit; ++i) {
         uint64_t bytes = 0;
-        const status r = inv_level_quote(ns[i - 1], ns[i], q.kb, rest, bytes, tu);
+        const status r = inv_level_quote(ty[i], ns[i - 1], ns[i], q.kb, q.threads, rest, bytes, tu);
         if (r.c == code::insufficient) fit = false;
         else if (!r.ok()) return r;
         else sub = std::max(sub, bytes);
@@ -544,7 +594,7 @@ status fp_inv_query_method(int64_t k, int64_t nb, fp_method m, const mul_limits 
         uint64_t need = 0;
         for (int i = 1; i <= L; ++i) {
             uint64_t bytes = 0;
-            const status r = inv_level_quote(ns[i - 1], ns[i], q.kb, mul_limits{1, lim.threads}, bytes, tu);
+            const status r = inv_level_quote(ty[i], ns[i - 1], ns[i], q.kb, q.threads, mul_limits{1, lim.threads}, bytes, tu);
             if (!r.ok() && r.c != code::insufficient) return r;
             need = std::max(need, bytes);
         }
@@ -566,7 +616,7 @@ fxr fp_inv_execute(const fp_plan &p, const exec &e, limb *z, const fx &b, const 
     if (fp_method(p.method) == fp_method::s_kernel) return sbn4_fp_inv(z, &b, 64 * (1 - b.e - p.k) + 2);
     SBN4_REQUIRE(std::min<int64_t>(fp::len(b.ns), p.k + 2) == p.kb, "fp inv: b of the plan's limbs");
     fxr out{};
-    const status st = inv_run(e, out, z, b, p.k, tu);
+    const status st = inv_run(e, out, z, b, p.k, fp_method(p.method), tu);
     SBN4_INVARIANT(st.ok(), "fp inv: the ladder within the plan's quote");
     (void)st;
     return out;
@@ -584,12 +634,12 @@ status fp_inv_fresh(const exec &e, fxr &out, limb *z, const fx &b, int64_t leps,
         out = sbn4_fp_inv(z, &b, leps);
         return ok_status();
     }
-    const status st = inv_run(e, out, z, b, k, tu);
+    const status st = inv_run(e, out, z, b, k, m, tu);
     if (st.ok() || st.c != code::insufficient) return st;
     // the frame's room did not hold the ladder: the query's status for it (needed: the smallest quote)
     fp_plan p;
     const uint64_t room = e.stack.room(1);
-    const status q = fp_inv_query_method(k, fp::len(b.ns), fp_method::newton,
+    const status q = fp_inv_query_method(k, fp::len(b.ns), m,
                                          mul_limits{room ? room : 1, e.team.t ? e.team.width : 1u}, p, tu);
     SBN4_INVARIANT(!q.ok(), "fp inv: the fresh path fails only where the query does");
     return q;
@@ -917,10 +967,11 @@ namespace {
 status inv_into(const exec &e, limb *Y, const fx &b, int64_t h, const tuning &tu) noexcept {
     const int64_t e_top = 1 - b.e;
     fxr s{};
-    if (h <= fp::div_max_limbs && fp_route_method(fp_route_op::inv, h, tu) == fp_method::s_kernel) {
+    const fp_method m = fp_route_method(fp_route_op::inv, h, tu);
+    if (h <= fp::div_max_limbs && m == fp_method::s_kernel) {
         s = sbn4_fp_inv(Y, &b, 64 * (e_top - h) + 2);
     } else {
-        const status st = inv_run(e, s, Y, b, h, tu);
+        const status st = inv_run(e, s, Y, b, h, m == fp_method::s_kernel ? fp_method::newton : m, tu);
         if (!st.ok()) return st;
     }
     place_seed(Y, h, s, e_top);
@@ -1393,13 +1444,19 @@ fp_info fp_describe(const fp_plan &p, const tuning &tu) noexcept {
                 d.c_min = mi.c_min, d.c_max = mi.c_max;
             }
         }
-    } else if (d.method == fp_method::newton) {   // inv: the top level's residual product
+    } else if (d.method == fp_method::newton || d.method == fp_method::newton_spec) {   // inv: the top level's residual
         int64_t ns[inv_levels_max + 1];
-        const int L = inv_chain(p.k, tu, ns);
+        fp_method ty[inv_levels_max + 1];
+        const int L = inv_ladder(p.k, d.method, tu, ns, ty);
         const uint64_t own2 = inv_own_bytes(inv_sizes(ns, L, p.kb));
         const mul_limits rest2{p.frame_bytes > own2 ? p.frame_bytes - own2 : 1, p.threads};
         const int64_t n = ns[L - 1];
-        if (p.kb <= n) {
+        spectrum_plan sp;
+        if (d.method == fp_method::newton_spec && inv_spec(n, p.k, p.kb, p.threads, sp)) {
+            d.product = spectrum_describe(sp);
+            d.c_min = 0, d.c_max = 1;
+            d.spectra = true;
+        } else if (p.kb <= n) {
             mul_plan mp;
             if (mul_query(uint64_t(n), uint64_t(p.kb), false, rest2, mp, tu).ok()) d.product = mul_describe(mp);
         } else {

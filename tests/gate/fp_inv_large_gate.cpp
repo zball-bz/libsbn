@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // fp inv at any size (api/fp.hpp, plan/fp.hpp; docs/design/fp-large.md step 2): |z - 1/b| < 4 B^L2 decided exactly as
 // |Z b - B^s| < 4 b on the integers (the reference product to 2000 x 2000 limbs, sbn4::mul above it, which has its own
-// gate). Every method forced (the S kernel to 512, the Newton ladder) at k around the route's range, the S kernel's end
+// gate). Every method forced (the S kernel to 512, the Newton ladder, its stored-spectrum level) at k around the route's range, the S kernel's end
 // and the products' tiers up to 65537 limbs, executed in a frame of exactly its quote ending at a PROT_NONE page; a
 // limit of the quote gives the same plan, one byte below a smaller step or insufficient needing exactly the quote; the
 // divisor's length on both sides of the exact residual (nb <= n at the top level) and of the window's cut (nb >= k + 2);
@@ -31,7 +31,8 @@ gate::rng R(0x1ab26e);
 sbn4::region reg;
 uint8_t *guard = nullptr;   // a frame of exactly the quote ends at guard + guard_room, a PROT_NONE page
 constexpr size_t guard_room = size_t(1) << 29;
-unsigned ran[4];             // per method
+unsigned ran[8];             // per method
+unsigned spectra = 0;        // newton_spec plans whose top level ran on the stored spectrum
 double worst = 0;            // the largest |z - 1/b| seen, in units of the grid
 
 // A divisor's limbs by pattern: random; all ones (1/b just above a power of B); 2^63 then zeros; a power of B (top limb
@@ -137,7 +138,9 @@ void planned(const fx &b, int64_t leps, fp_method m) {
     char what[96];
     std::snprintf(what, sizeof what, "inv method %d k %lld nb %lld", int(m), (long long)k, (long long)nb);
     check(what, z.data(), r, b, leps);
-    CHECK_MSG(fp_describe(p).method == m, "describe %s", what);
+    const sbn4::plan::fp_info d = fp_describe(p);
+    CHECK_MSG(d.method == m && (!d.spectra || m == fp_method::newton_spec), "describe %s", what);
+    spectra += d.spectra;
     if (p.frame_bytes) {
         const sbn4::status s2 = fp_inv_query_method(k, nb, m, {p.frame_bytes, 1}, q);
         CHECK_MSG(s2.ok() && !std::memcmp(&p, &q, sizeof p), "at the quote: %s", what);
@@ -197,7 +200,7 @@ void one(int64_t k, int64_t nb, unsigned pattern, bool all_methods) {
     const operand B = make(size_t(nb), eb, pattern, R() & 1);
     const int64_t leps = 64 * (1 - eb - k) + 2 + int64_t(R.below(64));
     if (all_methods)
-        for (fp_method m : {fp_method::s_kernel, fp_method::newton}) planned(B.v, leps, m);
+        for (fp_method m : {fp_method::s_kernel, fp_method::newton, fp_method::newton_spec}) planned(B.v, leps, m);
     fresh(B.v, leps);
 }
 
@@ -246,8 +249,10 @@ int main() {
             CHECK_MSG(peak - base <= bound, "inv k %lld: stack %zu > %zu", (long long)k, peak - base, bound);
             if (k == 65537) std::printf("fp_inv_large_gate: stack at k 65537 %zu B (bound %zu)\n", peak - base, bound);
         }
-    CHECK(ran[unsigned(fp_method::s_kernel)] && ran[unsigned(fp_method::newton)]);
-    std::printf("fp_inv_large_gate: plans run: S kernel %u, newton %u; worst |z - 1/b| %.3f units; %.2f s\n",
-                ran[unsigned(fp_method::s_kernel)], ran[unsigned(fp_method::newton)], worst, gate::seconds() - t0);
+    CHECK(ran[unsigned(fp_method::s_kernel)] && ran[unsigned(fp_method::newton)] && ran[unsigned(fp_method::newton_spec)] &&
+          spectra);
+    std::printf("fp_inv_large_gate: plans run: S kernel %u, newton %u, newton_spec %u (%u on stored spectra); worst "
+                "|z - 1/b| %.3f units; %.2f s\n", ran[unsigned(fp_method::s_kernel)], ran[unsigned(fp_method::newton)],
+                ran[unsigned(fp_method::newton_spec)], spectra, worst, gate::seconds() - t0);
     return gate::finish("fp_inv_large_gate");
 }

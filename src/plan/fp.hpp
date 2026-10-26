@@ -39,7 +39,13 @@ static_assert(fp_inline_max + 1 == int64_t(fp_first_k_min));
 //   sqrt: km_root (512 < k <= fp_sqrt_root_max), the S kernel's root extended: s0 the block root at its 512 limbs, y its
 //     reciprocal at k + 5 - 512 limbs (the S kernel), the residual x - s0^2 as a thin band of the middle product of s0 by
 //     itself, the correction y r / 2: its cost grows with k - 512 (docs/proofs/fp-large.md §7).
-enum class fp_method : uint8_t { s_kernel = 0, full = 1, middle = 2, newton = 3, km = 4, halley = 5, km_root = 6 };
+//   inv: newton_spec, the Newton level with X's stored spectrum (plan/spectrum.hpp, docs/design/spectrum.md): X's
+//     forward transform once, the residual on the transform's ring and the correction X F_w by it (one forward fewer);
+//     where no PQ16 shape admits both, the residual is exact or a team runs the products, the level is newton's
+//     (docs/proofs/fp-large.md §2.8); the route at each level's size picks that level's method.
+enum class fp_method : uint8_t {
+    s_kernel = 0, full = 1, middle = 2, newton = 3, km = 4, halley = 5, km_root = 6, newton_spec = 7
+};
 inline constexpr int64_t fp_sqrt_root_seed = fp::root_max_limbs;            // s0's limbs
 inline constexpr int64_t fp_sqrt_root_max = 2 * fp_sqrt_root_seed - 5;      // y at k + 5 - 512 <= 512 limbs (the S kernel)
 
@@ -64,6 +70,7 @@ struct fp_info {
     fp_method method;
     mul_info product;        // s_kernel: u52 (the S tier's product)
     int8_t c_min, c_max;     // middle: the window error of the middle product's plan
+    bool spectra;            // newton_spec: the top level's products on X's stored spectrum (product: its transform)
 };
 
 // The route's method for an operation at k > fp_inline_max (its table; without one the rule: mul the S kernel to 400,
@@ -131,7 +138,7 @@ fp::fxr fp_sqrt_execute(const fp_plan &, const exec &e, fp::limb *z, const fp::f
 status fp_sqrt_fresh(const exec &e, fp::fxr &out, fp::limb *z, const fp::fx &x, int64_t leps,
                      const tuning &tu = default_tuning()) noexcept;
 
-// What a plan runs (newton: the top level's residual product; km: the residual's product).
+// What a plan runs (newton, newton_spec: the top level's residual product; km: the residual's product).
 fp_info fp_describe(const fp_plan &, const tuning &tu = default_tuning()) noexcept;
 
 }  // namespace sbn4::plan
