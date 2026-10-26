@@ -10,6 +10,7 @@
 // below the quote: insufficient with z untouched; z normalized within its need and nothing written past it; the
 // machine stack within the declared bound.
 #include "api/fp.hpp"
+#include "plan/spectrum.hpp"
 #include "api/mul.hpp"
 #include "gen/entries.hpp"
 #include "region/region.hpp"
@@ -37,6 +38,7 @@ uint8_t *guard = nullptr;   // a frame of exactly the quote ends at guard + guar
 constexpr size_t guard_room = size_t(1) << 29;
 unsigned ran[9];             // per method
 unsigned spectra = 0;        // km_spec plans on y's stored spectrum
+unsigned ntt48_spectra = 0;   // of them on NTT48's (the middle product's short side)
 double worst = 0;            // the largest |z - a/b| seen, in units of the grid
 
 // A divisor's limbs by pattern: random; all ones (1/b just above a power of B); 2^63 then zeros; a power of B (top limb
@@ -150,7 +152,8 @@ void planned(const fx &a, const fx &b, int64_t leps, fp_method m) {
     check(what, z.data(), r, a, b, leps);
     const sbn4::plan::fp_info d = fp_describe(p);
     CHECK_MSG(d.method == m && (!d.spectra || m == fp_method::km_spec), "describe %s", what);
-    spectra += d.spectra;
+    spectra += d.spectra != 0;
+    ntt48_spectra += d.spectra == uint8_t(sbn4::plan::spectrum_kind::ntt48);
     if (p.frame_bytes) {
         const sbn4::status s2 = fp_div_query_method(k, nb, m, {p.frame_bytes, 1}, q);
         CHECK_MSG(s2.ok() && !std::memcmp(&p, &q, sizeof p), "at the quote: %s", what);
@@ -246,7 +249,7 @@ void team_planned(const fx &a, const fx &b, int64_t leps, fp_method m) {
     check(what, z.data(), r, a, b, leps);
     const fp_info d = fp_describe(p);
     ++team_runs;
-    team_spectra += d.spectra && d.product.width > 1;
+    team_spectra += d.spectra && (d.product.width > 1 || d.spectra == uint8_t(sbn4::plan::spectrum_kind::ntt48));
 }
 
 void one(int64_t k, int64_t na, int64_t nb, unsigned pattern, bool all_methods) {
@@ -285,6 +288,16 @@ int main() {
                 one(k, nas[c % 4], nb, k > 3001 ? pattern * 3 : pattern, k <= 3001 || pattern == 0);
         }
     }
+    // the NTT48 range (the middle product's route Flat NTT48 from about 131K): the stored short side
+    if (!slow)
+        for (int64_t k : {int64_t(131073), int64_t(200001)})
+            for (unsigned pattern = 0; pattern < 2; ++pattern) {
+                const operand A = make(size_t(k + 2), 0, pattern + 1, false), B = make(size_t(k + 2), 0, pattern, pattern & 1);
+                const int64_t leps = 64 * (1 - k) + 2;
+                for (fp_method m : {fp_method::km, fp_method::km_spec}) planned(A.v, B.v, leps, m);
+            }
+    CHECK(slow || ntt48_spectra > 0);
+    if (!slow) std::printf("fp_div_large_gate: k 131073, 200001: %u plans on NTT48's stored spectra\n", ntt48_spectra);
     // the stored spectra on a team: forced plans of the team's width
     team_make();
     if (team_t)

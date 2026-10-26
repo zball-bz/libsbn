@@ -79,15 +79,23 @@ unsigned ntt48_fold_np(uint64_t total) noexcept {
 // 2 MiB, and refused a limit of its own quote wherever the work was 64 or 4096 aligned).
 status ntt48_quote(size_t an, size_t bn, bool square, uint64_t budget, ntt48_plan &p, unsigned threads = 1) noexcept {
     // The fold table first (measured on one thread; its ring is Flat): its ring when one fits the operands and the
-    // budget, else the linear plans.
+    // budget, else the linear plans; none fits: insufficient with the smaller need of the ring and the linear ladder
+    // (2026-10-26: the ladder's alone was reported, above the ring's own quote, so its quote less one byte asked for
+    // more than the quote).
+    uint64_t ring_need = 0;
     if (const unsigned np = threads > 1 ? 0 : ntt48_fold_np(an + (square ? an : bn)))
-        if (ntt48_query_fold(an, bn, square, np, p).ok() && (!budget || ntt48_frame(p) <= budget)) return ok_status();
+        if (ntt48_query_fold(an, bn, square, np, p).ok()) {
+            if (!budget || ntt48_frame(p) <= budget) return ok_status();
+            ring_need = ntt48_frame(p);
+        }
     ntt48_limits limits;
     limits.threads = threads;
     limits.memory_bytes = budget;
     limits.frame_takes = true;
     limits.frame_extra = take_bytes((uint64_t(an) + bn) * sizeof(limb));
-    return ntt48_query(an, bn, square, limits, p);
+    status s = ntt48_query(an, bn, square, limits, p);
+    if (s.c == code::insufficient && ring_need && ring_need < s.needed) s.needed = ring_need;
+    return s;
 }
 
 // A fold-back plan: the mullo of the excess k into r[c ..), the ring product into r[0 .. c), fold_bnm1 in place.

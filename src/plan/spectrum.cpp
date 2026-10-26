@@ -172,8 +172,36 @@ void fill_plan(const gen::pq16_admitted &w, uint64_t deficit, const spectrum_use
 
 }  // namespace
 
+status spectrum_query_ntt48_middle(uint64_t an, uint64_t bn, unsigned np, unsigned width, bool bailey,
+                                   spectrum_plan &p) noexcept {
+    status u;
+    u.c = code::unsupported;
+    ntt48_plan n{};
+    if (an < bn || !bn || !ntt48_query_middle(size_t(an), size_t(bn), np, n, width ? width : 1, bailey).ok()) return u;
+    const uint64_t sb = ntt48_spectrum_bytes(n);
+    if (!sb) return u;
+    spectrum_plan q{};
+    q.kind = uint8_t(spectrum_kind::ntt48);
+    q.width = uint8_t(n.width > 1 ? n.width : 1);
+    q.spectrum_bytes = sb;
+    q.table_bytes = take_bytes(n.table_bytes);
+    q.apply_bytes = q.forward_bytes = n.work_bytes + (n.work_alignment > 64 ? n.work_alignment : 64) - 1;
+    q.ntt = n;
+    p = q;
+    return ok_status();
+}
+
 mul_info spectrum_describe(const spectrum_plan &p) noexcept {
     mul_info d{};
+    if (p.kind == uint8_t(spectrum_kind::ntt48)) {
+        d.algorithm = p.ntt.flat ? mul_algorithm::ntt48_flat : mul_algorithm::ntt48_bailey;
+        d.width = p.width ? p.width : 1;
+        d.np = p.ntt.np;
+        d.bits = p.ntt.trunk_bits;
+        d.columns = p.ntt.flat ? 1 : uint32_t(1) << p.ntt.column_log;
+        d.transform = 8 * d.columns << p.ntt.row_log;
+        return d;
+    }
     d.algorithm = mul_algorithm::pq16_fold;
     d.width = p.width ? p.width : 1;
     d.radix = p.radix;
@@ -184,12 +212,30 @@ mul_info spectrum_describe(const spectrum_plan &p) noexcept {
     return d;
 }
 
-const core::pq16::Tables *spectrum_tables(const spectrum_plan &p, frame &f) noexcept {
+const void *spectrum_tables(const spectrum_plan &p, frame &f, team_view team) noexcept {
+    if (p.kind == uint8_t(spectrum_kind::ntt48)) {
+        frame t(f.take(size_t(p.ntt.table_bytes), 64), size_t(p.ntt.table_bytes));
+        return ntt48_prepare(p.ntt, t, p.width > 1 ? team_part(team, 0, p.width) : team_view{});
+    }
     return core::pq16_prepare(f, spectrum_shape(p));
 }
 
-void spectrum_forward(const spectrum_plan &p, const core::pq16::Tables *t, const exec &e, void *spec, const limb *b,
+namespace {
+// NTT48's work: one take at the plan's alignment.
+void *ntt48_work(const spectrum_plan &p, frame &f) noexcept {
+    return f.take(size_t(p.ntt.work_bytes), p.ntt.work_alignment > 64 ? size_t(p.ntt.work_alignment) : 64);
+}
+}  // namespace
+
+void spectrum_forward(const spectrum_plan &p, const void *tables, const exec &e, void *spec, const limb *b,
                       size_t bn) noexcept {
+    if (p.kind == uint8_t(spectrum_kind::ntt48)) {
+        SBN4_REQUIRE(bn == p.ntt.bn, "ntt48 stored spectrum: the plan's short side");
+        frame_scope scope(e.stack);
+        ntt48_forward(p.ntt, tables, spec, b, ntt48_work(p, e.stack), p.width > 1 ? team_part(e.team, 0, p.width) : team_view{});
+        return;
+    }
+    const auto *t = static_cast<const core::pq16::Tables *>(tables);
     if (p.width > 1) {
         const team_view v = team_part(e.team, 0, p.width);
         team_wake(v);
@@ -201,8 +247,15 @@ void spectrum_forward(const spectrum_plan &p, const core::pq16::Tables *t, const
     core::pq16_forward(spec, b, bn, *t);
 }
 
-void spectrum_apply(const spectrum_plan &p, const core::pq16::Tables *t, const exec &e, limb *r, const limb *a, size_t an,
+void spectrum_apply(const spectrum_plan &p, const void *tables, const exec &e, limb *r, const limb *a, size_t an,
                     const void *spec, const limb *b, size_t bn, spectrum_mode mode, const tuning &tu) noexcept {
+    if (p.kind == uint8_t(spectrum_kind::ntt48)) {
+        SBN4_REQUIRE(mode == spectrum_mode::middle && an == p.ntt.an && bn == p.ntt.bn, "ntt48 stored spectrum: its middle product");
+        frame_scope scope(e.stack);
+        ntt48_apply(p.ntt, tables, r, a, spec, ntt48_work(p, e.stack), p.width > 1 ? team_part(e.team, 0, p.width) : team_view{});
+        return;
+    }
+    const auto *t = static_cast<const core::pq16::Tables *>(tables);
     const size_t c = size_t(p.ring);
     const mul_rule rule{&tu, p.width ? p.width : 1u, false};
     frame_scope scope(e.stack);

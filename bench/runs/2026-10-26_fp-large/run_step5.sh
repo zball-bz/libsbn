@@ -29,6 +29,14 @@
 #          OUT = ...-26k.bin
 #   large4 v4 inv fdiv fsqrt, k 513..2^22, hot, 4 layouts
 #   w16d   v4 inv fdiv fsqrt on 16 ranks, k 768..2^22, 2 layouts
+# 5e: NTT48 stored spectra (the Flat middle product's short side; inv's two products and Karp-Markstein's as middle
+# products of one plan); ver v4-1026n (inv, fdiv, fsqrt):
+#   tune5  inv's, div's and sqrt's routes (tune fp BASE OUT ops=inv,div,sqrt sample=200 rounds=9), BASE = ...-26k.bin,
+#          OUT = ...-26l.bin
+#   large5 v4 inv fdiv fsqrt, k 513..2^22, hot, 4 layouts
+#   w16e   v4 inv fdiv fsqrt on 16 ranks, k 768..2^22, 2 layouts
+# 5f: the NTT48 stored spectrum on teams only where the team's route is the Flat middle product (not Bailey's layout);
+# ver v4-1026o (inv, fdiv, fsqrt), tuning 26l unchanged (W1's routes): large6, w16f as large5, w16e
 set -eu
 T=${1:?timers}
 R=/home/dev/bigint/libsbn_v4-fp/bench/rules
@@ -36,6 +44,8 @@ case ${2:?part} in
 tune2|large2|w16b) V=v4-1026k ;;
 tune3|large3) V=v4-1026l ;;
 tune4|large4|w16d) V=v4-1026m ;;
+tune5|large5|w16e) V=v4-1026n ;;
+large6|w16f) V=v4-1026o ;;
 *) V=v4-1026j ;;
 esac
 export V4_VER=$V V4_CODE=${V4_CODE:?the archive identity} ROWS=v4
@@ -59,4 +69,13 @@ large4) export OPS=inv,div,sqrt KMIN=513 KMAX=4194304 MODES=hot
        exec /home/dev/bigint/bh/bin/bh run --no-cool --name fp-spectrum-teams-large --tag fp-large -- $(L 4) time ;;
 w16d)  export OPS=inv,div,sqrt KMIN=768 KMAX=4194304 MODES=hot
        exec /home/dev/bigint/bh/bin/bh run --no-cool --cpuset w16 --name fp-spectrum-teams-w16 --tag fp-large -- $(L 2) time ;;
+tune5) exec /home/dev/bigint/bh/bin/bh run --no-cool --name tune-fp-spectrum-ntt48 --tag fp-large -- $T/tune fp $R/tuning-2026-10-26k.bin $R/tuning-2026-10-26l.bin ops=inv,div,sqrt sample=200 rounds=9 ;;
+large5) export OPS=inv,div,sqrt KMIN=513 KMAX=4194304 MODES=hot
+       exec /home/dev/bigint/bh/bin/bh run --no-cool --name fp-spectrum-ntt48-large --tag fp-large -- $(L 4) time ;;
+w16e)  export OPS=inv,div,sqrt KMIN=768 KMAX=4194304 MODES=hot
+       exec /home/dev/bigint/bh/bin/bh run --no-cool --cpuset w16 --name fp-spectrum-ntt48-w16 --tag fp-large -- $(L 2) time ;;
+large6) export OPS=inv,div,sqrt KMIN=513 KMAX=4194304 MODES=hot
+       exec /home/dev/bigint/bh/bin/bh run --no-cool --name fp-spectrum-flat-large --tag fp-large -- $(L 4) time ;;
+w16f)  export OPS=inv,div,sqrt KMIN=768 KMAX=4194304 MODES=hot
+       exec /home/dev/bigint/bh/bin/bh run --no-cool --cpuset w16 --name fp-spectrum-flat-w16 --tag fp-large -- $(L 2) time ;;
 esac

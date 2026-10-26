@@ -73,8 +73,9 @@ struct fp_info {
     fp_method method;
     mul_info product;        // s_kernel: u52 (the S tier's product)
     int8_t c_min, c_max;     // middle: the window error of the middle product's plan
-    bool spectra;            // newton_spec: the top level's products on X's stored spectrum (product: its transform);
-                             // km_spec: q0 and the correction on y's (product: the residual's)
+    uint8_t spectra;         // the stored spectrum's kind (plan/spectrum.hpp spectrum_kind; 0: none). newton_spec: the
+                             // top level's products on X's (product: its transform); km_spec: q0 and the correction on
+                             // y's (product: the residual's)
 };
 
 // The route's method for an operation at k > fp_inline_max (its table; without one the rule: mul the S kernel to 400,

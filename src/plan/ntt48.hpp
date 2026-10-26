@@ -106,4 +106,15 @@ const void *ntt48_prepare(const ntt48_plan &, frame &tables, team_view team = {}
 void ntt48_execute(const ntt48_plan &, const void *tables, core::limb *r, const core::limb *a,
                    const core::limb *b, void *work, team_view team = {}) noexcept;
 
+// Stored spectra (docs/design/spectrum.md): a middle plan's short side b (plan.bn limbs) transformed once into storage
+// of ntt48_spectrum_bytes (0: not a middle plan; Flat: its packed spectrum per prime, Bailey: its A planes after the
+// rows and the columns, which the tile then skips), then any number of middle
+// products of the plan's shape with it (a: plan.an limbs, r: the window), each bit-identical to ntt48_execute's. Both
+// take work as an execution does (plan.work_bytes at plan.work_alignment) and run on the plan's ranks of team.
+uint64_t ntt48_spectrum_bytes(const ntt48_plan &) noexcept;
+void ntt48_forward(const ntt48_plan &, const void *tables, void *storage, const core::limb *b, void *work,
+                   team_view team = {}) noexcept;
+void ntt48_apply(const ntt48_plan &, const void *tables, core::limb *r, const core::limb *a, const void *storage,
+                 void *work, team_view team = {}) noexcept;
+
 }  // namespace sbn4::plan

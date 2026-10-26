@@ -312,6 +312,17 @@
    ]
   },
   {
+   "name": "ntt48_spectrum_gate",
+   "sources": [
+    {
+     "path": "tests/gate/ntt48_spectrum_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch"
+   ]
+  },
+  {
    "name": "mul_gate",
    "sources": [
     {
