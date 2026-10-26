@@ -242,6 +242,18 @@
    ]
   },
   {
+   "name": "spectrum_gate",
+   "sources": [
+    {
+     "path": "tests/gate/spectrum_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
    "name": "segcarry_gate",
    "sources": [
     {

@@ -16,6 +16,8 @@
 #include "support/gate.hpp"
 #include "support/guard.hpp"
 #include "support/oracle.hpp"
+#include "team/team.hpp"
+#include <sched.h>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -203,6 +205,50 @@ void fresh(const fx &a, const fx &b, int64_t leps) {
     }
 }
 
+
+// A team (width 4, or 2 with fewer CPUs; none with one) for the forced plans of a team's width.
+sbn4::team *team_t = nullptr;
+unsigned team_w = 0, team_runs = 0, team_spectra = 0;
+std::vector<uint8_t> team_store;
+void team_make() {
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    std::vector<int> cpus;
+    if (sched_getaffinity(0, sizeof set, &set) == 0)
+        for (int c = 0; c < CPU_SETSIZE; ++c)
+            if (CPU_ISSET(c, &set)) cpus.push_back(c);
+    team_w = cpus.size() >= 4 ? 4 : cpus.size() >= 2 ? 2 : 0;
+    if (!team_w) return;
+    cpu_set_t self;   // the caller (rank 0) on the team's first CPU, as the workers are on theirs
+    CPU_ZERO(&self);
+    CPU_SET(cpus[0], &self);
+    CHECK(sched_setaffinity(0, sizeof self, &self) == 0);
+    sbn4::team_options o;
+    o.cpus = cpus.data();
+    o.width = team_w;
+    team_store.resize(sbn4::team_storage_bytes(o));
+    CHECK(sbn4::team_prepare(&team_t, o, team_store.data(), team_store.size()).ok());
+}
+
+// One forced method with the team's width: executed on the team in a frame of exactly its quote, checked.
+void team_planned(const fx &a, const fx &b, int64_t leps, fp_method m) {
+    using namespace sbn4::plan;
+    const int64_t k = sbn4::fp::div_need(a, b, leps), nb = sbn4::fp::len(b.ns);
+    fp_plan p;
+    if (!fp_div_query_method(k, nb, m, {0, team_w}, p).ok()) return;
+    CHECK(p.frame_bytes <= guard_room && p.threads == team_w);
+    gate::guarded<limb> z(static_cast<size_t>(k));
+    sbn4::frame f(guard + guard_room - p.frame_bytes, p.frame_bytes);
+    const fxr r = fp_div_execute(p, sbn4::exec{f, sbn4::team_view{team_t, 0, team_w}}, z.data(), a, b);
+    CHECK(z.intact() && f.used() == 0);
+    char what[96];
+    std::snprintf(what, sizeof what, "team div method %d k %lld nb %lld", int(m), (long long)k, (long long)nb);
+    check(what, z.data(), r, a, b, leps);
+    const fp_info d = fp_describe(p);
+    ++team_runs;
+    team_spectra += d.spectra && d.product.width > 1;
+}
+
 void one(int64_t k, int64_t na, int64_t nb, unsigned pattern, bool all_methods) {
     const int64_t ea = int64_t(R.below(40)) - 20, eb = int64_t(R.below(40)) - 20;
     const operand A = make(size_t(na), ea, pattern / 2 + 3 * (pattern & 1), R() & 1), B = make(size_t(nb), eb, pattern, R() & 1);
@@ -239,6 +285,17 @@ int main() {
                 one(k, nas[c % 4], nb, k > 3001 ? pattern * 3 : pattern, k <= 3001 || pattern == 0);
         }
     }
+    // the stored spectra on a team: forced plans of the team's width
+    team_make();
+    if (team_t)
+        for (int64_t k : {int64_t(3001), int64_t(8193), int64_t(20000), int64_t(65537)}) {
+            if (slow && k > 8193) continue;
+            for (unsigned pattern = 0; pattern < 2; ++pattern) {
+                const operand A = make(size_t(k + 2), 0, pattern + 1, false), B = make(size_t(k + 2), 0, pattern, pattern & 1);
+                const int64_t leps = 64 * (1 - k) + 2;
+                for (fp_method m : {fp_method::km, fp_method::km_spec}) team_planned(A.v, B.v, leps, m);
+            }
+        }
     // k <= 0: zero
     {
         const operand A = make(600, 0, 1, false), B = make(600, 0, 0, false);
@@ -263,5 +320,11 @@ int main() {
     std::printf("fp_div_large_gate: plans run: S kernel %u, Karp-Markstein %u, km_spec %u (%u on stored spectra); worst "
                 "|z - a/b| %.3f units; %.2f s\n", ran[unsigned(fp_method::s_kernel)], ran[unsigned(fp_method::km)],
                 ran[unsigned(fp_method::km_spec)], spectra, worst, gate::seconds() - t0);
+    CHECK(!team_t || team_spectra > 0);
+    if (team_t) {
+        std::printf("fp_div_large_gate: on a team of %u: %u plans, %u with the stored spectra on the team\n", team_w, team_runs,
+                    team_spectra);
+        sbn4::team_destroy(team_t);
+    }
     return gate::finish("fp_div_large_gate");
 }

@@ -4,11 +4,14 @@
 // partners a: linear products (at the shape's worst admitted lengths, a short partner, and a random one within
 // pq16_supported) bit for bit against mul_pq16 of the same shape, and ring products (where the ring admits the pair) bit
 // for bit against mul_pq16_cyclic; the stored spectrum unchanged by every application, scratch of exactly
-// pq16_apply_scratch_bytes (guarded), nothing allocated.
+// pq16_apply_scratch_bytes (guarded), nothing allocated. On the shapes a team of 2 or 4 splits: the team's forward bit
+// for bit the serial one, its applications (linear and ring) bit for bit the serial ones.
 #include "core/pq16.hpp"
 #include "gen/pq16_envelope.hpp"
 #include "support/gate.hpp"
 #include "support/guard.hpp"
+#include "team/team.hpp"
+#include <sched.h>
 #include <cstdlib>
 #include <cstring>
 #include <vector>
@@ -19,7 +22,18 @@ using sbn4::core::limb;
 using sbn4::core::pq16_shape;
 using vec = std::vector<limb>;
 gate::rng R(0x5bec7a16);
-unsigned linear_runs = 0, ring_runs = 0, ring_wraps = 0, shapes_run = 0;
+unsigned linear_runs = 0, ring_runs = 0, ring_wraps = 0, shapes_run = 0, team_forwards = 0, team_applies = 0;
+sbn4::team *teams[5];   // by width (2, 4 when the gate has the CPUs)
+
+std::vector<int> allowed_cpus() {
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    std::vector<int> v;
+    if (sched_getaffinity(0, sizeof set, &set) != 0) return v;
+    for (int c = 0; c < CPU_SETSIZE; ++c)
+        if (CPU_ISSET(c, &set)) v.push_back(c);
+    return v;
+}
 
 void fill(limb *p, size_t n, unsigned pattern) {
     for (size_t i = 0; i < n; ++i) {
@@ -106,6 +120,45 @@ void one_shape(const sbn4::gen::pq16_admitted &w, unsigned seed) {
             ring_wraps += ar + bn > c;
         }
     }
+    // the team's forward and applications
+    for (unsigned w = 2; w <= 4; w *= 2) {
+        if (!teams[w] || !sbn4::core::pq16_team_splits(s, w)) continue;
+        const size_t fb = sbn4::core::pq16_team_scratch_bytes(s, bn, bn, w);
+        gate::guarded<uint8_t> fs(fb), spec2(sb);
+        const sbn4::team_view tv{teams[w], 0, w};
+        CHECK(sbn4::core::pq16_forward_team(spec2.data(), b.data(), bn, *tables, fs.data(), fb, tv) && fs.intact() &&
+              spec2.intact());
+        CHECK_MSG(!std::memcmp(sbn4::core::pq16_spectrum_at(spec2.data()), sbn4::core::pq16_spectrum_at(spec.data()),
+                               16 * size_t(s.nfull)),
+                  "team w%u forward: shape N %u M %u bits %u%s", w, s.nfull, s.radix, s.bits, s.balanced ? " balanced" : "");
+        ++team_forwards;
+        for (unsigned j = 0; j < 3; ++j) {
+            const size_t an = ans[j];
+            if (!an) continue;
+            vec a(an);
+            fill(a.data(), an, seed + 11 + j);
+            for (bool ring : {false, true}) {
+                const size_t ar = ring ? std::min<size_t>(c, an + c / 2) : an;
+                if (ring ? !ring_admits(s, ar, bn) : !sbn4::core::pq16_supported(s, ar, bn)) continue;
+                if (ring) a.resize(ar), fill(a.data(), ar, seed + 13 + j);
+                const size_t rn = ring ? c : ar + bn;
+                const size_t sbytes = sbn4::core::pq16_apply_scratch_bytes(s, ar, bn, ring);
+                const size_t tbytes = sbn4::core::pq16_apply_team_scratch_bytes(s, ar, bn, ring, w);
+                gate::guarded<uint8_t> ss(sbytes), ts(tbytes);
+                gate::guarded<limb> r1(rn), r2(rn);
+                sbn4::core::pq16_apply(r1.data(), a.data(), ar, spec.data(), bn, ring, *tables, ss.data(), sbytes);
+                const bool ran = sbn4::core::pq16_apply_team(r2.data(), a.data(), ar, spec2.data(), bn, ring, *tables,
+                                                             ts.data(), tbytes, tv);
+                CHECK(ran && r2.intact() && ts.intact());
+                CHECK_MSG(!ran || !std::memcmp(r1.data(), r2.data(), rn * 8), "team w%u %s: shape N %u M %u bits %u, %zu x %zu",
+                          w, ring ? "ring" : "linear", s.nfull, s.radix, s.bits, ar, bn);
+                team_applies += ran;
+            }
+        }
+        CHECK_MSG(!std::memcmp(sbn4::core::pq16_spectrum_at(spec2.data()), sbn4::core::pq16_spectrum_at(spec.data()),
+                               16 * size_t(s.nfull)),
+                  "team w%u: the stored spectrum changed", w);
+    }
     CHECK_MSG(!std::memcmp(spec.data(), keep.data(), sb), "the stored spectrum changed (shape N %u)", s.nfull);
     ++shapes_run;
 }
@@ -115,6 +168,16 @@ void one_shape(const sbn4::gen::pq16_admitted &w, unsigned seed) {
 int main() {
     const double t0 = gate::seconds();
     const bool slow = gate::asan || gate::tsan;
+    std::vector<int> cpus = allowed_cpus();
+    if (cpus.size() > 4) cpus.resize(4);
+    std::vector<std::vector<uint8_t>> store;
+    for (unsigned w = 2; w <= cpus.size(); w *= 2) {
+        sbn4::team_options o;
+        o.cpus = cpus.data();
+        o.width = w;
+        store.emplace_back(sbn4::team_storage_bytes(o));
+        CHECK(sbn4::team_prepare(&teams[w], o, store.back().data(), store.back().size()).ok());
+    }
     for (unsigned i = 0; i < sbn4::gen::pq16_envelope_count; ++i) {
         const auto &w = sbn4::gen::pq16_envelope_worst[i];
         const pq16_shape s{w.nfull, w.branch, w.radix, false, sbn4::core::pq16::Recipe(w.recipe), w.bits, w.balanced};
@@ -126,8 +189,11 @@ int main() {
         if (c > (slow ? 20000u : 70000u)) continue;
         one_shape(w, i);
     }
-    CHECK(shapes_run >= 30 && linear_runs >= 60 && ring_runs >= 20 && ring_wraps >= 20);
-    std::printf("pq16_spectrum_gate: %u shapes, %u linear and %u ring products (%u wrapping) against the fresh ones; %.2f s\n",
-                shapes_run, linear_runs, ring_runs, ring_wraps, gate::seconds() - t0);
+    CHECK(shapes_run >= 30 && linear_runs >= 60 && ring_runs >= 20 && ring_wraps >= 20 && (!teams[2] || team_applies >= 40));
+    std::printf("pq16_spectrum_gate: %u shapes, %u linear and %u ring products (%u wrapping) against the fresh ones; on "
+                "teams %u forwards, %u applications against the serial ones; %.2f s\n", shapes_run, linear_runs, ring_runs,
+                ring_wraps, team_forwards, team_applies, gate::seconds() - t0);
+    for (auto *t : teams)
+        if (t) sbn4::team_destroy(t);
     return gate::finish("pq16_spectrum_gate");
 }

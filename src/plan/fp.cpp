@@ -397,27 +397,57 @@ uint64_t inv_own_bytes(const inv_bufs &s) noexcept {
            take_bytes(uint64_t(s.h) * 8);
 }
 
-// A newton_spec level n -> n' (docs/proofs/fp-large.md §2.8): X_n's spectrum once, the residual window from the ring
-// product b_K X_n (K = n' + 2 limbs of b, the ring at least K + 1 limbs) and the correction X_n F_w (kt = w + 2 limbs of
-// F, linear: n + kt = K limbs) by it. It runs where the residual is the window (nb > n), the caller alone runs the
-// products (width 1) and a PQ16 shape admits both; else the level is newton's. sp: the plan.
-bool inv_spec(int64_t n, int64_t np, int64_t nb, unsigned width, spectrum_plan &sp) noexcept {
-    if (nb <= n || width > 1) return false;
-    const int64_t K = np + 2, kt = np - n + 2;
-    const spectrum_use uses[2] = {{uint64_t(K), uint64_t(n), true}, {uint64_t(kt), uint64_t(n), false}};
-    return spectrum_query(uint64_t(K + 1), uses, 2, sp).ok();
+// A newton_spec level n -> n' (docs/proofs/fp-large.md §2.8): X_n's spectrum once, the residual window as the middle
+// product of [b_K, 0] (K + 1 limbs, K = n' + 2) by X_n and the correction X_n F_w (kt = w + 2 limbs of F, linear: n + kt
+// = K limbs) by it, each directly or folded (plan/spectrum.hpp), on the residual's route's shape and ranks (else, the
+// caller alone, the query's). It runs where the residual is the window (nb > n) and a PQ16 shape admits both (on a team:
+// the route's); else the level is newton's. sp: the plan.
+// The shape the plain product's route measured best for these operands (its PQ16 ring or fold; false for another tier):
+// the stored spectrum takes it where it runs every use.
+// width: the team's ranks the route uses (a PQ16 team: 2, 4 or 8; 1 the caller alone).
+unsigned pq16_ranks(unsigned w) noexcept { return w >= 8 ? 8 : w >= 4 ? 4 : w >= 2 ? 2 : 1; }
+bool mulmid_route_shape(int64_t an, int64_t bn, unsigned threads, const tuning &tu, core::pq16_shape &s,
+                        unsigned &width) noexcept {
+    mulmid_plan mp;
+    if (!mulmid_query(uint64_t(an), uint64_t(bn), mul_limits{0, threads}, mp, tu).ok()) return false;
+    if (mp.tier != uint8_t(mulmid_tier::pq16_ring) && mp.tier != uint8_t(mulmid_tier::pq16_fold)) return false;
+    s = plan_shape(mp.product);
+    width = pq16_ranks(mp.product.width);
+    return true;
 }
-// Its frame: the tables, the spectrum, the ring's result and one application's scratch (each one take).
-uint64_t spec_level_bytes(const spectrum_plan &sp) noexcept {
-    return sp.table_bytes + take_bytes(sp.spectrum_bytes) + take_bytes(sp.ring * sizeof(limb)) + sp.apply_bytes;
+bool mul_route_shape(int64_t an, int64_t bn, unsigned threads, const tuning &tu, core::pq16_shape &s,
+                     unsigned &width) noexcept {
+    mul_plan mp;
+    if (!mul_query(uint64_t(an), uint64_t(bn), false, mul_limits{0, threads}, mp, tu).ok()) return false;
+    if (mp.tier != uint8_t(mul_tier::pq16) && mp.tier != uint8_t(mul_tier::pq16_fold)) return false;
+    s = plan_shape(mp);
+    width = pq16_ranks(mp.width);
+    return true;
+}
+
+bool inv_spec(int64_t n, int64_t np, int64_t nb, unsigned width, spectrum_plan &sp, const tuning &tu) noexcept {
+    if (nb <= n) return false;
+    const int64_t K = np + 2, kt = np - n + 2;
+    const spectrum_use uses[2] = {{uint64_t(K + 1), uint64_t(n), spectrum_mode::middle},
+                                  {uint64_t(kt), uint64_t(n), spectrum_mode::linear}};
+    core::pq16_shape s{};   // the residual's route's shape (and its ranks) first
+    unsigned w = 1;
+    if (mulmid_route_shape(K + 1, n, width, tu, s, w) && spectrum_query_on(s, uses, 2, sp, tu, w).ok()) return true;
+    return width <= 1 && spectrum_query(0, uses, 2, sp, tu).ok();   // a team: only where its route runs PQ16
+}
+// Its frame: the tables, the spectrum, the correction's product (K limbs) and the forward's or one application's scratch
+// (each one take).
+uint64_t spec_level_bytes(const spectrum_plan &sp, int64_t K) noexcept {
+    return sp.table_bytes + take_bytes(sp.spectrum_bytes) + take_bytes(uint64_t(K) * sizeof(limb)) +
+           std::max(sp.apply_bytes, sp.forward_bytes);
 }
 
 // A level's products within `rest` (quotes: ok, insufficient or another failure; bytes as quotes::bytes).
 status inv_level_quote(fp_method t, int64_t n, int64_t np, int64_t nb, unsigned width, const mul_limits &rest,
                        uint64_t &bytes, const tuning &tu) noexcept {
     spectrum_plan sp;
-    if (t == fp_method::newton_spec && inv_spec(n, np, nb, width, sp)) {
-        bytes = spec_level_bytes(sp);
+    if (t == fp_method::newton_spec && inv_spec(n, np, nb, width, sp, tu)) {
+        bytes = spec_level_bytes(sp, np + 2);
         return rest.memory_bytes && bytes > rest.memory_bytes ? insufficient(bytes, rest.memory_bytes) : ok_status();
     }
     quotes q;
@@ -498,24 +528,25 @@ status inv_run(const exec &e, fxr &out, limb *z, const fx &b, int64_t k, fp_meth
         const int64_t np = ns[i], w = np - n, K = np + 2, kt = w + 2;
         limb *xp = i == L ? z : X + (sz.x - np);   // the top level writes z (untouched until here)
         spectrum_plan sp;
-        if (ty[i] == fp_method::newton_spec && inv_spec(n, np, nb, width, sp)) {
-            if (e.stack.room(1) < spec_level_bytes(sp)) return insufficient(0, 0);
+        if (ty[i] == fp_method::newton_spec && inv_spec(n, np, nb, width, sp, tu)) {
+            if (e.stack.room(1) < spec_level_bytes(sp, K)) return insufficient(0, 0);
             frame_scope level(e.stack);
             const core::pq16::Tables *tab = spectrum_tables(sp, e.stack);
             void *spec = e.stack.take(size_t(sp.spectrum_bytes), 64);
-            limb *R = e.stack.take<limb>(size_t(sp.ring));
-            spectrum_forward(sp, tab, spec, xn, size_t(n));
-            const limb *bk = nb >= K ? bd + (nb - K) : A;   // b_K: the top K limbs (zero-padded below a shorter b)
-            if (nb < K) {
+            limb *R = e.stack.take<limb>(size_t(K));
+            spectrum_forward(sp, tab, e, spec, xn, size_t(n));
+            if (nb >= K) {   // [b_K, 0] (b_K the top K limbs, zero-padded below a shorter b)
+                std::memcpy(A, bd + (nb - K), size_t(K) * 8);
+            } else {
                 std::memset(A, 0, size_t(K - nb) * 8);
                 std::memcpy(A + (K - nb), bd, size_t(nb) * 8);
             }
-            spectrum_apply(sp, tab, e, R, bk, size_t(K), spec, size_t(n), true);
-            std::memcpy(F, R + (n - 1), size_t(w + 4) * 8);   // the window [n - 1, K + 1) of b_K X_n mod (B^ring - 1)
+            A[K] = 0;
+            spectrum_apply(sp, tab, e, F, A, size_t(K + 1), spec, xn, size_t(n), spectrum_mode::middle, tu);   // the window
             const bool pos = residual_window(F, w + 4);
-            spectrum_apply(sp, tab, e, R, F + 2, size_t(kt), spec, size_t(n), false);   // X_n F_w: H its top kt limbs
+            spectrum_apply(sp, tab, e, R, F + 2, size_t(kt), spec, xn, size_t(n), spectrum_mode::linear, tu);   // X_n F_w
             if (i == L) std::memcpy(z + w, xn, size_t(n) * 8);
-            newton_update(xp, n, w, R + n, pos);
+            newton_update(xp, n, w, R + n, pos);   // H: its top kt limbs
             xn = xp, n = np;
             continue;
         }
@@ -1031,22 +1062,24 @@ uint64_t div_own_bytes(const div_bufs &s) noexcept {
     return opt_take(s.y) + opt_take(s.q0) + opt_take(s.a) + opt_take(s.w) + opt_take(s.hh) + opt_take(s.q);
 }
 // km_spec (docs/proofs/fp-large.md §4.1, §5.1): y's (h limbs) stored spectrum for the two linear products y A (A: h limbs)
-// and y R (R: kt limbs, each of kts), on a ring of at least 2h limbs; false where the caller does not run alone (width > 1)
-// or no PQ16 shape admits them.
-bool km_spec_plan(int64_t h, const int64_t *kts, unsigned nkt, unsigned width, spectrum_plan &sp) noexcept {
-    if (width > 1) return false;
-    spectrum_use uses[3] = {{uint64_t(h), uint64_t(h), false}, {}, {}};
-    for (unsigned i = 0; i < nkt; ++i) uses[1 + i] = {uint64_t(kts[i]), uint64_t(h), false};
-    return spectrum_query(uint64_t(2 * h), uses, 1 + nkt, sp).ok();
+// and y R (R: kt limbs, each of kts), on the h x h product's route's shape (directly or folded) and ranks, else (the
+// caller alone) the query's; false where none runs them (on a team: where the route is not PQ16).
+bool km_spec_plan(int64_t h, const int64_t *kts, unsigned nkt, unsigned width, spectrum_plan &sp, const tuning &tu) noexcept {
+    spectrum_use uses[3] = {{uint64_t(h), uint64_t(h), spectrum_mode::linear}, {}, {}};
+    for (unsigned i = 0; i < nkt; ++i) uses[1 + i] = {uint64_t(kts[i]), uint64_t(h), spectrum_mode::linear};
+    core::pq16_shape s{};   // the h x h product's route's shape (and its ranks) first
+    unsigned w = 1;
+    if (mul_route_shape(h, h, width, tu, s, w) && spectrum_query_on(s, uses, 1 + nkt, sp, tu, w).ok()) return true;
+    return width <= 1 && spectrum_query(0, uses, 1 + nkt, sp, tu).ok();   // a team: only where its route runs PQ16
 }
-// What the spectrum holds through the level (the tables, the spectrum, the products' result of ring limbs), each one take.
-uint64_t spec_hold_bytes(const spectrum_plan &sp) noexcept {
-    return sp.table_bytes + take_bytes(sp.spectrum_bytes) + take_bytes(sp.ring * sizeof(limb));
+// What the spectrum holds through the level (the tables, the spectrum, the products' result of 2h limbs), each one take.
+uint64_t spec_hold_bytes(const spectrum_plan &sp, int64_t h) noexcept {
+    return sp.table_bytes + take_bytes(sp.spectrum_bytes) + take_bytes(uint64_t(2 * h) * sizeof(limb));
 }
 // A km level's products with y's spectrum held: the residual's product (`residual` adds it to a quote) on what the hold
 // leaves, the level's need the hold and the larger of an application and the residual's frame (or smallest step).
-template <class R> void add_held(quotes &q, const spectrum_plan &sp, const mul_limits &rest, R &&residual) noexcept {
-    const uint64_t hold = spec_hold_bytes(sp);
+template <class R> void add_held(quotes &q, const spectrum_plan &sp, int64_t h, const mul_limits &rest, R &&residual) noexcept {
+    const uint64_t hold = spec_hold_bytes(sp, h);
     const bool short_room = rest.memory_bytes && rest.memory_bytes <= hold;
     const mul_limits rest2{!rest.memory_bytes ? 0 : short_room ? 1 : rest.memory_bytes - hold, rest.threads};
     quotes r;
@@ -1055,7 +1088,7 @@ template <class R> void add_held(quotes &q, const spectrum_plan &sp, const mul_l
         q.add(r.st, 0);
         return;
     }
-    const uint64_t need = hold + std::max(sp.apply_bytes, r.bytes);
+    const uint64_t need = hold + std::max(std::max(sp.apply_bytes, sp.forward_bytes), r.bytes);
     q.add(rest.memory_bytes && need > rest.memory_bytes ? insufficient(need, rest.memory_bytes) : ok_status(), need);
 }
 
@@ -1069,8 +1102,8 @@ status div_quote(fp_method m, int64_t k, int64_t nb, unsigned width, const mul_l
         else add_mulmid(r, uint64_t(k + 3), uint64_t(sz.h), lim, tu);
     };
     spectrum_plan sp;
-    if (m == fp_method::km_spec && km_spec_plan(sz.h, &sz.kt, 1, width, sp)) {
-        add_held(q, sp, rest, residual);
+    if (m == fp_method::km_spec && km_spec_plan(sz.h, &sz.kt, 1, width, sp, tu)) {
+        add_held(q, sp, sz.h, rest, residual);
     } else {
         add_high(q, sz.h, rest, tu);
         residual(q, rest);
@@ -1099,18 +1132,18 @@ status div_run(const exec &e, fxr &out, limb *z, const fx &a, const fx &b, int64
     }
     // km_spec: y's spectrum held through the correction (Q0, H: the top limbs of the linear products by it)
     spectrum_plan sp;
-    const bool spec = m == fp_method::km_spec && km_spec_plan(h, &kt, 1, e.team.t ? e.team.width : 1, sp);
+    const bool spec = m == fp_method::km_spec && km_spec_plan(h, &kt, 1, e.team.t ? e.team.width : 1, sp, tu);
     const core::pq16::Tables *tab = nullptr;
     void *ys = nullptr;
     limb *RP = nullptr;
     frame_scope hold(e.stack);
     if (spec) {
-        if (e.stack.room(1) < spec_hold_bytes(sp) + sp.apply_bytes) return insufficient(0, 0);
+        if (e.stack.room(1) < spec_hold_bytes(sp, h) + std::max(sp.apply_bytes, sp.forward_bytes)) return insufficient(0, 0);
         tab = spectrum_tables(sp, e.stack);
         ys = e.stack.take(size_t(sp.spectrum_bytes), 64);
-        RP = e.stack.take<limb>(size_t(sp.ring));
-        spectrum_forward(sp, tab, ys, Y, size_t(h));
-        spectrum_apply(sp, tab, e, RP, at, size_t(h), ys, size_t(h), false);   // a_h y: Q0 its top h limbs
+        RP = e.stack.take<limb>(size_t(2 * h));
+        spectrum_forward(sp, tab, e, ys, Y, size_t(h));
+        spectrum_apply(sp, tab, e, RP, at, size_t(h), ys, Y, size_t(h), spectrum_mode::linear, tu);   // a_h y: Q0 its top h
         std::memcpy(Q0, RP + h, size_t(h) * 8);
     } else {
         st = high_fresh(high_method(h, tu), e, Q0, at, Y, h, tu);
@@ -1141,7 +1174,7 @@ status div_run(const exec &e, fxr &out, limb *z, const fx &a, const fx &b, int64
     if (!pos) negate(W, len);
     const limb *Ht = H;
     if (spec) {   // R_w y: H its top kt limbs
-        spectrum_apply(sp, tab, e, RP, W + (len - kt), size_t(kt), ys, size_t(h), false);
+        spectrum_apply(sp, tab, e, RP, W + (len - kt), size_t(kt), ys, Y, size_t(h), spectrum_mode::linear, tu);
         Ht = RP + h;
     } else {
         st = high_fresh(high_method(kt, tu), e, H, Y + (h - kt), W + (len - kt), kt, tu);
@@ -1178,8 +1211,8 @@ status sqrt_quote(fp_method m, int64_t k, int64_t nx, unsigned width, const mul_
     quotes q;
     add_rsqrt(q, sz.h, nx, rest, tu);
     spectrum_plan sp;
-    if (m == fp_method::km_spec && km_spec_plan(sz.h, kts, 2, width, sp)) {
-        add_held(q, sp, rest, [&](quotes &r, const mul_limits &lim) { add_mul(r, uint64_t(sz.h), uint64_t(sz.h), true, lim, tu); });
+    if (m == fp_method::km_spec && km_spec_plan(sz.h, kts, 2, width, sp, tu)) {
+        add_held(q, sp, sz.h, rest, [&](quotes &r, const mul_limits &lim) { add_mul(r, uint64_t(sz.h), uint64_t(sz.h), true, lim, tu); });
     } else {
         add_high(q, sz.h, rest, tu);
         add_mul(q, uint64_t(sz.h), uint64_t(sz.h), true, rest, tu);
@@ -1209,18 +1242,18 @@ status sqrt_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, fp_met
     // km_spec: y's spectrum held through the correction (S0, H: the top limbs of the linear products by it)
     const int64_t kts[2] = {k + 3 - h, k + 4 - h};
     spectrum_plan sp;
-    const bool spec = m == fp_method::km_spec && km_spec_plan(h, kts, 2, e.team.t ? e.team.width : 1, sp);
+    const bool spec = m == fp_method::km_spec && km_spec_plan(h, kts, 2, e.team.t ? e.team.width : 1, sp, tu);
     const core::pq16::Tables *tab = nullptr;
     void *ys = nullptr;
     limb *RP = nullptr;
     frame_scope hold(e.stack);
     if (spec) {
-        if (e.stack.room(1) < spec_hold_bytes(sp) + sp.apply_bytes) return insufficient(0, 0);
+        if (e.stack.room(1) < spec_hold_bytes(sp, h) + std::max(sp.apply_bytes, sp.forward_bytes)) return insufficient(0, 0);
         tab = spectrum_tables(sp, e.stack);
         ys = e.stack.take(size_t(sp.spectrum_bytes), 64);
-        RP = e.stack.take<limb>(size_t(sp.ring));
-        spectrum_forward(sp, tab, ys, Y, size_t(h));
-        spectrum_apply(sp, tab, e, RP, xt, size_t(h), ys, size_t(h), false);   // x_h y: S0 its top h limbs
+        RP = e.stack.take<limb>(size_t(2 * h));
+        spectrum_forward(sp, tab, e, ys, Y, size_t(h));
+        spectrum_apply(sp, tab, e, RP, xt, size_t(h), ys, Y, size_t(h), spectrum_mode::linear, tu);   // x_h y: S0 its top h
         std::memcpy(S0, RP + h, size_t(h) * 8);
     } else {
         st = high_fresh(high_method(h, tu), e, S0, xt, Y, h, tu);
@@ -1234,7 +1267,7 @@ status sqrt_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, fp_met
     const bool pos = !(W[L - 1] >> 63);
     if (!pos) negate(W, L);
     if (spec) {   // R_w y: H its top kt limbs
-        spectrum_apply(sp, tab, e, RP, W + (h + 2 - c0 - kt), size_t(kt), ys, size_t(h), false);
+        spectrum_apply(sp, tab, e, RP, W + (h + 2 - c0 - kt), size_t(kt), ys, Y, size_t(h), spectrum_mode::linear, tu);
         std::memcpy(H, RP + h, size_t(kt) * 8);
     } else {
         st = high_fresh(high_method(kt, tu), e, H, Y + (h - kt), W + (h + 2 - c0 - kt), kt, tu);
@@ -1491,8 +1524,8 @@ fp_info fp_describe(const fp_plan &p, const tuning &tu) noexcept {
         if (p.op == uint8_t(fp_route_op::div)) {
             const div_bufs sz = div_sizes(p.k, p.kb);
             spectrum_plan sp;
-            d.spectra = d.method == fp_method::km_spec && km_spec_plan(sz.h, &sz.kt, 1, p.threads, sp);
-            const uint64_t own2 = div_own_bytes(sz) + (d.spectra ? spec_hold_bytes(sp) : 0);
+            d.spectra = d.method == fp_method::km_spec && km_spec_plan(sz.h, &sz.kt, 1, p.threads, sp, tu);
+            const uint64_t own2 = div_own_bytes(sz) + (d.spectra ? spec_hold_bytes(sp, sz.h) : 0);
             const mul_limits rest2{p.frame_bytes > own2 ? p.frame_bytes - own2 : 1, p.threads};
             if (p.kb <= sz.h) {
                 mul_plan mp;
@@ -1518,8 +1551,8 @@ fp_info fp_describe(const fp_plan &p, const tuning &tu) noexcept {
             const sqrt_bufs sz = sqrt_sizes(p.k);
             const int64_t kts[2] = {p.k + 3 - sz.h, p.k + 4 - sz.h};
             spectrum_plan sp;
-            d.spectra = d.method == fp_method::km_spec && km_spec_plan(sz.h, kts, 2, p.threads, sp);
-            const uint64_t own2 = sqrt_own_bytes(sz) + (d.spectra ? spec_hold_bytes(sp) : 0);
+            d.spectra = d.method == fp_method::km_spec && km_spec_plan(sz.h, kts, 2, p.threads, sp, tu);
+            const uint64_t own2 = sqrt_own_bytes(sz) + (d.spectra ? spec_hold_bytes(sp, sz.h) : 0);
             const mul_limits rest2{p.frame_bytes > own2 ? p.frame_bytes - own2 : 1, p.threads};
             mul_plan mp;
             if (mul_query(uint64_t(sz.h), uint64_t(sz.h), true, rest2, mp, tu).ok()) d.product = mul_describe(mp);
@@ -1552,7 +1585,7 @@ fp_info fp_describe(const fp_plan &p, const tuning &tu) noexcept {
         const mul_limits rest2{p.frame_bytes > own2 ? p.frame_bytes - own2 : 1, p.threads};
         const int64_t n = ns[L - 1];
         spectrum_plan sp;
-        if (d.method == fp_method::newton_spec && inv_spec(n, p.k, p.kb, p.threads, sp)) {
+        if (d.method == fp_method::newton_spec && inv_spec(n, p.k, p.kb, p.threads, sp, tu)) {
             d.product = spectrum_describe(sp);
             d.c_min = 0, d.c_max = 1;
             d.spectra = true;

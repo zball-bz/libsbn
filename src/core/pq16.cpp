@@ -547,7 +547,7 @@ static bool team_split(const pq16::Tables &t) noexcept {
 
 // The linear product (cyclic false) or the minus ring (true) on the team.
 static bool vx_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &t, void *scratch,
-                    size_t scratch_bytes, team_view tm, bool cyclic) noexcept {
+                    size_t scratch_bytes, team_view tm, bool cyclic, const double *cached = nullptr) noexcept {
 #ifdef SBN4_MT_PROFILE
     if (!tm.t || tm.width < 1 || !team_split(t)) return false;
 #else
@@ -555,7 +555,7 @@ static bool vx_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn,
 #endif
     frame space(scratch, scratch_bytes);
     bool ran = false, ok = false;
-#define PQ16_VX_TEAM(B, S) pq16::vx_multiply_team<B, S>(r, a, an, b, bn, *t.ct, space, cyclic, tm, ok)
+#define PQ16_VX_TEAM(B, S) pq16::vx_multiply_team<B, S>(r, a, an, b, bn, *t.ct, space, cyclic, tm, ok, cached)
     PQ16_VX_DISPATCH(PQ16_VX_TEAM)
 #undef PQ16_VX_TEAM
     if (ran) SBN4_INVARIANT(ok, "variable FFT numerical emit invariant (team)");
@@ -570,6 +570,34 @@ bool mul_pq16_cyclic_team(limb *r, const limb *a, size_t an, const limb *b, size
     uint64_t all = UINT64_MAX;
     for (size_t j = 0; j < ring; ++j) all &= r[j];
     if (all == UINT64_MAX) memset(r, 0, 8 * ring);
+    return true;
+}
+
+bool pq16_forward_team(void *storage, const limb *b, size_t bn, const pq16::Tables &t, void *scratch, size_t scratch_bytes,
+                       team_view tm) noexcept {
+    if (!tm.t || tm.width < 2 || !team_split(t)) return false;
+    frame space(scratch, scratch_bytes);
+    double *D = const_cast<double *>(pq16_spectrum_at(storage));
+    bool ran = false;
+#define PQ16_VX_FWD(B, S) pq16::vx_forward_team<B, S>(D, b, bn, *t.ct, space, tm)
+    PQ16_VX_DISPATCH(PQ16_VX_FWD)
+#undef PQ16_VX_FWD
+    return ran;
+}
+
+size_t pq16_apply_team_scratch_bytes(pq16_shape s, size_t an, size_t bn, bool ring, unsigned width) noexcept {
+    return ring ? pq16_cyclic_team_scratch_bytes(s, width) : pq16_team_scratch_bytes(s, an, bn, width);
+}
+
+bool pq16_apply_team(limb *r, const limb *a, size_t an, const void *storage, size_t bn, bool ring, const pq16::Tables &t,
+                     void *scratch, size_t scratch_bytes, team_view tm) noexcept {
+    if (!vx_team(r, a, an, nullptr, bn, t, scratch, scratch_bytes, tm, ring, pq16_spectrum_at(storage))) return false;
+    if (ring) {   // mul_pq16_cyclic's canonical zero
+        const size_t rp = pq16_ring_limbs(t.shape);
+        uint64_t all = UINT64_MAX;
+        for (size_t j = 0; j < rp; ++j) all &= r[j];
+        if (all == UINT64_MAX) memset(r, 0, 8 * rp);
+    }
     return true;
 }
 

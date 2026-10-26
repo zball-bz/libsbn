@@ -17,11 +17,25 @@
 #          and to 1020), BASE = ...-26h.bin, OUT = ...-26i.bin
 #   large2 v4 fdiv fsqrt, k 400..2^22, hot, 4 layouts (fdiv: the S kernel / km switch moved to 478)
 #   w16b   v4 fdiv fsqrt on 16 ranks, k 768..2^22, 2 layouts
+# 5c: the spectrum products fold onto a ring shorter than the product (plan/spectrum.hpp: linear by a short product,
+# middle by mulmid's fold), the query weighing a fold's short products against a larger transform; ver v4-1026l (inv,
+# fdiv, fsqrt):
+#   tune3  inv's, div's and sqrt's routes (tune fp BASE OUT ops=inv,div,sqrt sample=200 rounds=9), BASE = ...-26i.bin,
+#          OUT = ...-26j.bin
+#   large3 v4 inv fdiv fsqrt, k 513..2^22, hot, 4 layouts
+# 5d: the generic query without folds (a fold only on the route's measured shape), the spectra on a team (the team's
+# route's PQ16 shape and ranks: forward and applications split there); ver v4-1026m (inv, fdiv, fsqrt):
+#   tune4  inv's, div's and sqrt's routes (tune fp BASE OUT ops=inv,div,sqrt sample=200 rounds=9), BASE = ...-26j.bin,
+#          OUT = ...-26k.bin
+#   large4 v4 inv fdiv fsqrt, k 513..2^22, hot, 4 layouts
+#   w16d   v4 inv fdiv fsqrt on 16 ranks, k 768..2^22, 2 layouts
 set -eu
 T=${1:?timers}
 R=/home/dev/bigint/libsbn_v4-fp/bench/rules
 case ${2:?part} in
 tune2|large2|w16b) V=v4-1026k ;;
+tune3|large3) V=v4-1026l ;;
+tune4|large4|w16d) V=v4-1026m ;;
 *) V=v4-1026j ;;
 esac
 export V4_VER=$V V4_CODE=${V4_CODE:?the archive identity} ROWS=v4
@@ -37,4 +51,12 @@ large2) export OPS=div,sqrt KMIN=400 KMAX=4194304 MODES=hot
        exec /home/dev/bigint/bh/bin/bh run --no-cool --name fp-km-spectrum-large --tag fp-large -- $(L 4) time ;;
 w16b)  export OPS=div,sqrt KMIN=768 KMAX=4194304 MODES=hot
        exec /home/dev/bigint/bh/bin/bh run --no-cool --cpuset w16 --name fp-km-spectrum-w16 --tag fp-large -- $(L 2) time ;;
+tune3) exec /home/dev/bigint/bh/bin/bh run --no-cool --name tune-fp-spectrum-folds --tag fp-large -- $T/tune fp $R/tuning-2026-10-26i.bin $R/tuning-2026-10-26j.bin ops=inv,div,sqrt sample=200 rounds=9 ;;
+large3) export OPS=inv,div,sqrt KMIN=513 KMAX=4194304 MODES=hot
+       exec /home/dev/bigint/bh/bin/bh run --no-cool --name fp-spectrum-folds-large --tag fp-large -- $(L 4) time ;;
+tune4) exec /home/dev/bigint/bh/bin/bh run --no-cool --name tune-fp-spectrum-teams --tag fp-large -- $T/tune fp $R/tuning-2026-10-26j.bin $R/tuning-2026-10-26k.bin ops=inv,div,sqrt sample=200 rounds=9 ;;
+large4) export OPS=inv,div,sqrt KMIN=513 KMAX=4194304 MODES=hot
+       exec /home/dev/bigint/bh/bin/bh run --no-cool --name fp-spectrum-teams-large --tag fp-large -- $(L 4) time ;;
+w16d)  export OPS=inv,div,sqrt KMIN=768 KMAX=4194304 MODES=hot
+       exec /home/dev/bigint/bh/bin/bh run --no-cool --cpuset w16 --name fp-spectrum-teams-w16 --tag fp-large -- $(L 2) time ;;
 esac

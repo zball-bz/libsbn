@@ -133,4 +133,13 @@ bool pq16_team_splits(pq16_shape, unsigned width) noexcept;
 pq16_shape pq16_team_shape(size_t an, size_t bn, unsigned width) noexcept;
 bool mul_pq16_cyclic_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &,
                           void *scratch, size_t scratch_bytes, team_view) noexcept;
+// Stored spectra on a team (docs/design/spectrum.md): pq16_forward and pq16_apply on the ranks of a team view of width
+// 2, 4 or 8 (called by its leader) for the shapes the team splits, bit-identical to them; false, with nothing written,
+// otherwise (the caller runs the serial one). Scratch: the forward pq16_team_scratch_bytes(shape, bn, bn, width), an
+// application pq16_apply_team_scratch_bytes.
+bool pq16_forward_team(void *storage, const limb *b, size_t bn, const pq16::Tables &, void *scratch, size_t scratch_bytes,
+                       team_view) noexcept;
+size_t pq16_apply_team_scratch_bytes(pq16_shape, size_t an, size_t bn, bool ring, unsigned width) noexcept;
+bool pq16_apply_team(limb *r, const limb *a, size_t an, const void *storage, size_t bn, bool ring, const pq16::Tables &,
+                     void *scratch, size_t scratch_bytes, team_view) noexcept;
 }  // namespace sbn4::core
