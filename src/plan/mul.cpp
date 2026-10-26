@@ -265,12 +265,13 @@ bool blocked_setup(size_t an, size_t bn, const unbal_entry &u, const tuning &tu,
     // a step of q the chunks filled 2/3 of the ring; bn 215 at an 1876-2432 took 1.12-1.28x the route by the total;
     // route_direct's shape past a fold, also when longer, put bn 76-91 on rings of 800 for 640, 1.2-1.4x slower); a
     // shape that does not run them: spectrum_query's for their total.
-    // The entry's m where it makes at least four chunks (the tuner measured it at the largest ratio); fewer (a step of
-    // q there costs a third or a quarter of the ring): among the m' of at least two chunks the cheapest by
-    // core::pq16's cost model, b's forward and each chunk's forward and inverse, (2q + 1) / 3 of a chunk's product,
-    // and q / 6 more for the sums and each application's setup (bench/runs/2026-10-27_blocked: within 0.4-0.7 % of the
-    // fastest m at bn 128-16384, ratios 2-32; at four chunks or more it picked smaller rings 1.12-1.2x slower on bh,
-    // 110218 x 3444 to 524288 x 3756). No search of the envelope per m' (spectrum_query took 150-480 ns a call).
+    // The entry's m where it makes at least four chunks or its ring exceeds 8192 limbs (the tuner measured it at the
+    // largest ratio); else (a step of q costs a third or a quarter of a small ring) among the m' of at least two chunks
+    // the cheapest by core::pq16's cost model: b's forward and each chunk's forward and inverse, (2q + 1) / 3 of a
+    // chunk's product, and q / 6 more for the sums and each application's setup (bench/runs/2026-10-27_blocked: within
+    // 0.4 % of the fastest m at bn 128-2048, ratios 2-32). At larger rings the model (v3's fit) took smaller ones 1.1-1.2x
+    // slower on bh: 20-bit rings of 20480 limbs for 16-bit ones of 32768 (77936 x 3444, 524288 x 3756). No search of
+    // the envelope per m' (spectrum_query took 150-480 ns a call).
     core::pq16_shape ps{};
     size_t pq = 0;
     double pcost = 0;
@@ -283,11 +284,14 @@ bool blocked_setup(size_t an, size_t bn, const unbal_entry &u, const tuning &tu,
         const size_t q = (an + ring0 - bn - 1) / (ring0 - bn);
         if (q < 2) continue;
         const size_t c = (an + q - 1) / q;
+        // the shape at (m' + 1) bn (its ring holds the chunk; a fold's ring unwrapped) and, where shorter,
+        // route_direct's: both priced (a shorter odd-radix ring priced above m' 4 put 77936 x 3444 on 6 chunks of 20480
+        // for 3 of 32768, 1.15x slower)
         core::pq16_shape cs{};   // else the shape at (m' + 1) bn: its ring holds the chunk (a fold's ring unwrapped)
         if (route_direct(c + bn, tu, pw16, cs) && core::pq16_ring_limbs(cs) < ring0) s = cs;
         const double cost = core::pq16::native_cost_of(s, c, bn) * double(5 * q + 2);
         if (!pq || cost < pcost) ps = s, pq = q, pcost = cost;
-        if (mm == std::max<unsigned>(u.m, 1) && q >= 4) break;
+        if (mm == std::max<unsigned>(u.m, 1) && (q >= 4 || ring0 > 8192)) break;
     }
     if (!pq) return false;
     br.q = pq;
