@@ -2011,11 +2011,17 @@ status tune_unbal(frame &stack, const tune_options &o, const tuning &base, const
                             for (int j = jhi; j >= jlo; --j) {
                                 const uint64_t a = uint64_t(std::llround(double(b) * std::exp2(j / 16.0)));
                                 if (a > unbal_an_cap) continue;
-                                const double wv = unbal_time(stack, o, io, whole, W, a, b, rounds, reps);
+                                double wv = unbal_time(stack, o, io, whole, W, a, b, rounds, reps);
                                 sample(a, b, unbal_entry{0, 0, 1, 0, 0}, wv);
-                                const double bv = unbal_time(stack, o, io, forced, W, a, b, rounds, reps);
+                                double bv = unbal_time(stack, o, io, forced, W, a, b, rounds, reps);
                                 sample(a, b, one_entry[0], bv);
-                                if (!(bv <= wv * (1 + o.tolerance))) break;
+                                if (!(bv <= wv * (1 + o.tolerance))) {   // confirmed with twice the rounds (one slow
+                                    // sample of a call of milliseconds moved a row's threshold 6.4 -> 12.9 on a rerun)
+                                    const unsigned r2 = unsigned(std::min<size_t>(2 * rounds, max_rounds));
+                                    wv = unbal_time(stack, o, io, whole, W, a, b, r2, reps);
+                                    bv = unbal_time(stack, o, io, forced, W, a, b, r2, reps);
+                                    if (!(bv <= wv * (1 + o.tolerance))) break;
+                                }
                                 top = false;
                                 if (bv < wv) tk = uint32_t(16 * a / b);
                             }
