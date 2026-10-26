@@ -259,20 +259,22 @@ bool blocked_setup(size_t an, size_t bn, const unbal_entry &u, const tuning &tu,
         return true;
     }
     if (k != unbal_kernel::pq16) return false;
-    // Per chunk multiple m' (2, 4, 8 up to the entry's m; an entry of m 1: 1): the chunks as long as the ring of the
-    // route's transform at (m' + 1) bn holds with b (a fold's ring there, its shape running them unwrapped), evened out,
-    // on the route's first direct shape at their own total or above (route_direct) where its ring is shorter
-    // (2026-10-27: past a step of q the chunks filled 2/3 of the ring; bn 215 at an 1876-2432 took 1.12-1.28x the route
-    // by the total; route_direct's shape past a fold, also when longer, put bn 76-91 on rings of 800 for 640, 1.2-1.4x
-    // slower); a shape that does not run them: spectrum_query's for their total. Among the m' of at least
-    // two chunks the cheapest by core::pq16's cost model: b's forward and each chunk's forward and inverse, (2q + 1) / 3
-    // of a chunk's product, and q / 6 more for the sums and each application's setup (bench/runs/2026-10-27_blocked:
-    // within 0.3-0.7 % of the fastest m at bn 128-16384, ratios 2-32; m' 1 never won). No search of the envelope per m'
-    // (spectrum_query took 150-480 ns a call: the whole query was 195 ns before).
+    // Per chunk multiple m' (the entry's m, then halved down to 2): the chunks as long as the ring of the route's
+    // transform at (m' + 1) bn holds with b (a fold's ring there, its shape running them unwrapped), evened out, on the
+    // route's first direct shape at their own total or above (route_direct) where its ring is shorter (2026-10-27: past
+    // a step of q the chunks filled 2/3 of the ring; bn 215 at an 1876-2432 took 1.12-1.28x the route by the total;
+    // route_direct's shape past a fold, also when longer, put bn 76-91 on rings of 800 for 640, 1.2-1.4x slower); a
+    // shape that does not run them: spectrum_query's for their total.
+    // The entry's m where it makes at least four chunks (the tuner measured it at the largest ratio); fewer (a step of
+    // q there costs a third or a quarter of the ring): among the m' of at least two chunks the cheapest by
+    // core::pq16's cost model, b's forward and each chunk's forward and inverse, (2q + 1) / 3 of a chunk's product,
+    // and q / 6 more for the sums and each application's setup (bench/runs/2026-10-27_blocked: within 0.4-0.7 % of the
+    // fastest m at bn 128-16384, ratios 2-32; at four chunks or more it picked smaller rings 1.12-1.2x slower on bh,
+    // 110218 x 3444 to 524288 x 3756). No search of the envelope per m' (spectrum_query took 150-480 ns a call).
     core::pq16_shape ps{};
     size_t pq = 0;
     double pcost = 0;
-    for (unsigned mm = u.m > 1 ? 2 : 1; mm <= std::max<unsigned>(u.m, 1); mm *= 2) {
+    for (unsigned mm = std::max<unsigned>(u.m, 1); mm; mm = mm / 2 >= 2 ? mm / 2 : 0) {
         core::pq16_shape s{};
         const mul_tier t0 = route_total(size_t(mm) * bn, bn, false, tu, &s, pw16, false);   // on the team: that width's
         if (t0 != mul_tier::pq16 && t0 != mul_tier::pq16_fold) continue;
@@ -285,6 +287,7 @@ bool blocked_setup(size_t an, size_t bn, const unbal_entry &u, const tuning &tu,
         if (route_direct(c + bn, tu, pw16, cs) && core::pq16_ring_limbs(cs) < ring0) s = cs;
         const double cost = core::pq16::native_cost_of(s, c, bn) * double(5 * q + 2);
         if (!pq || cost < pcost) ps = s, pq = q, pcost = cost;
+        if (mm == std::max<unsigned>(u.m, 1) && q >= 4) break;
     }
     if (!pq) return false;
     br.q = pq;
