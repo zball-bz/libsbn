@@ -11,6 +11,11 @@
 #   large  v4 fsqrt rsqrt inv fdiv, k 400..8192, hot, 4 layouts
 #   large2 v4 fsqrt, k 8193..2^22, hot, 4 layouts (the star's curve: fsqrt is the only one of the four this changes)
 #   w16    v4 fsqrt on 16 ranks, k 768..2^22, 2 layouts
+# The reference pass of v4-1026p for the stars of inv, fdiv and fsqrt (the code merged into main; rsqrt's star v4-1026i is
+# the same code there):
+#   small  v4 fdiv fsqrt inv, k 1..512, hot and cold, 24 layouts (as step 1's)
+#   large3 v4 inv fdiv, k 8193..2^22, hot, 4 layouts
+#   w16b   v4 inv fdiv on 16 ranks, k 768..2^22, 2 layouts
 set -eu
 T=${1:?timers}
 R=/home/dev/bigint/libsbn_v4-fp/bench/rules
@@ -24,4 +29,10 @@ large2) export OPS=sqrt KMIN=8193 KMAX=4194304 MODES=hot
        exec /home/dev/bigint/bh/bin/bh run --no-cool --name fp-mulmid-window-large2 --tag fp-large -- $(L 4) time ;;
 w16)   export OPS=sqrt KMIN=768 KMAX=4194304 MODES=hot
        exec /home/dev/bigint/bh/bin/bh run --no-cool --cpuset w16 --name fp-mulmid-window-w16 --tag fp-large -- $(L 2) time ;;
+small) export OPS=div,sqrt,inv
+       exec /home/dev/bigint/bh/bin/bh run --no-cool --name fp-mulmid-window-small --tag fp-large -- $(L 24) time ;;
+large3) export OPS=inv,div KMIN=8193 KMAX=4194304 MODES=hot
+       exec /home/dev/bigint/bh/bin/bh run --no-cool --name fp-mulmid-window-large3 --tag fp-large -- $(L 4) time ;;
+w16b)  export OPS=inv,div KMIN=768 KMAX=4194304 MODES=hot
+       exec /home/dev/bigint/bh/bin/bh run --no-cool --cpuset w16 --name fp-mulmid-window-w16b --tag fp-large -- $(L 2) time ;;
 esac

@@ -296,3 +296,11 @@ v4-1026o：5d4317d6（W1）、35a358f0（W16）。
   W16 0.993–1.002。
 - 收据：调优 tune-mulmid-window ef1a17f8（14.8 s；43464887 是按 Newton 形状比较的第一版，blob 删了，run 标 hidden）；v4-1026p：
   300d3213（400..8192，四个方法）、8b695976（fsqrt 8K..4M）、3832b73f（fsqrt W16；348993cd 起点标记 code 10 %，标 invalid）。
+
+## ★ 和合并
+
+- v4-1026p 是合并进 main 的代码，给 inv、fdiv、fsqrt 补了参照（`run_mulmid_window.sh` small / large3 / w16b）：k 1..512 hot 和
+  cold（24 个布局）8af5dbbf，inv、fdiv 8K..4M f799e6be，W16 9763b296（起点标记 claude 10 %；÷ v4-1026o 0.988–0.999，和 W1 的
+  0.998–1.001 一致，留着；e182219e kworker 10 %、06f6022c claude 10 % 标 invalid）。
+- ★（bh methods.json，主人 2026-10-26 "after mulmid fix do the ★ moves and merge"）：inv、fdiv、fsqrt → v4-1026p，rsqrt →
+  v4-1026i（Halley，合并里同一份代码，曲线完整），fmul、fsqr、fadd、fsub 留在 v4-1026c（没变）。
