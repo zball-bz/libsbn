@@ -6,6 +6,12 @@
     "spec": "mul2d-kladder-v4-1024u",
     "spent_s": 143.69,
     "t": 1793024572.8181148
+   },
+   {
+    "done": true,
+    "spec": "mul2d-kladder-v4-1024u",
+    "spent_s": 143.31,
+    "t": 1793025171.250937
    }
   ],
   "total_s": 1800.0

@@ -104,5 +104,6 @@
  "oracle": "residue",
  "point_procs": 3,
  "layouts": 8,
- "proc_cases": 1024
+ "proc_cases": 1024,
+ "facts_tool": "/home/dev/bigint/libsbn_v4-api/bench/runs/2026-10-24_api/facts.sh"
 }
