@@ -174,7 +174,8 @@ bool fp_entry_runs(fp_route_op, const fp_entry &, uint32_t last) noexcept;
 // product an x bn (an >= 2 bn, not a square) runs in chunks of a, each times b, and the chunks' kernel and length;
 // below it the route by the total. rows: the basecase rows over the whole of a (no chunks); u52: chunks of at most
 // u52_max_limbs; pq16: b's PQ16 spectrum stored once, each chunk one linear application on the shape the route takes
-// at the chunk's total; ntt48: reserved (NTT48's linear stored side, docs/design/unbalanced.md §11).
+// at the chunk's total; ntt48 (m >= 2): b's spectrum stored on a linear Flat plan of the chunk's length, the L tier's
+// prime count.
 enum class unbal_kernel : uint8_t { none = 0, rows = 1, u52 = 2, pq16 = 3, ntt48 = 4 };
 struct unbal_entry {
     uint32_t ratio16;   // in chunks when 16 an >= ratio16 bn (owner 2026-10-26: a fixed-point ratio); UINT32_MAX: never

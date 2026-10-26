@@ -82,7 +82,7 @@ struct mul_plan {
     uint64_t table_bytes;          // PQ16 tiers: the shape's tables (a fold: its ring's)
     uint64_t scratch_bytes;        // PQ16 tiers: the product's (a fold: the ring's) scratch, the team's included
     uint64_t chunk;                // blocked: the longest chunk of the longer side
-    ntt48_plan ntt;                // the L tier's plan (zero otherwise)
+    ntt48_plan ntt;                // the L tier's plan, or a blocked NTT48 product's chunk plan (zero otherwise)
     uint32_t nfull, branch;        // PQ16 tiers: the shape run (a team substitute included; a fold: its ring)
     uint8_t radix, centered, recipe, bits, balanced;
     uint8_t tier;                  // mul_tier
@@ -127,7 +127,7 @@ status mul_fresh(const exec &e, core::limb *r, const core::limb *a, size_t an, c
 // What a plan runs (contract 05's explanation; bh's per-point facts). codec: PQ16's recipe (0 PFA/PQ, 1 CT/PQ), plus
 // 8 for balanced digits (bh's codec ids).
 enum class mul_algorithm : uint8_t { basecase, u52, pq16, pq16_fold, ntt48_flat, ntt48_bailey, ntt48_fold, blocked_u52,
-                                     blocked_pq16 };
+                                     blocked_pq16, blocked_ntt48 };
 struct mul_info {
     mul_algorithm algorithm;
     uint8_t width;        // team ranks used at once (1: the caller alone)
@@ -143,7 +143,7 @@ struct mul_info {
 };
 mul_info mul_describe(const mul_plan &) noexcept;
 const char *mul_algorithm_name(mul_algorithm) noexcept;   // "basecase", "u52", "PQ16", "PQ16 fold", "NTT48 Flat", ...,
-                                                          // "blocked u52", "blocked PQ16"
+                                                          // "blocked u52", "blocked PQ16", "blocked NTT48"
 
 // The L tier alone (NTT48: query within the frame's room and the team's width, prepare, execute); the tuner times it.
 // Fold-back on the L tier (2026-10-23, offline candidate): P from the NTT48 ring just below the total

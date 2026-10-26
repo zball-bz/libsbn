@@ -22,7 +22,7 @@ using vec = std::vector<limb>;
 gate::rng R(0x0b1a7ced);
 uint8_t *guard = nullptr;   // a frame of exactly the quote ends at guard + guard_room, a PROT_NONE page
 constexpr size_t guard_room = size_t(1) << 28;
-unsigned blocked_u52 = 0, blocked_pq16 = 0, rows = 0, whole = 0;
+unsigned blocked_u52 = 0, blocked_pq16 = 0, blocked_ntt48 = 0, rows = 0, whole = 0;
 
 // The hand table: by bn, the last bn of each row and its entry.
 struct row {
@@ -36,6 +36,7 @@ const row table_rows[] = {
     {300, {64, uint8_t(unbal_kernel::u52), 2, {}}},      // u52 chunks of 2 bn (at most 2048) from ratio 4
     {1500, {64, uint8_t(unbal_kernel::pq16), 4, {}}},    // PQ16 spectra, chunks of 4 bn
     {9000, {96, uint8_t(unbal_kernel::pq16), 1, {}}},    // chunks of bn (shorter than bn after evening out)
+    {200000, {48, uint8_t(unbal_kernel::ntt48), 2, {}}}, // NTT48 linear Flat, chunks of 2 bn from ratio 3
     {never, {never, uint8_t(unbal_kernel::none), 1, {}}},
 };
 constexpr size_t nrows = sizeof table_rows / sizeof table_rows[0];
@@ -87,6 +88,7 @@ void one(const tuning &t, size_t an, size_t bn, unsigned pattern) {
     bool blocks = an >= 2 * bn && an > 225 && e.ratio16 != never && uint64_t(an) * 16 >= uint64_t(e.ratio16) * bn;
     bool either = false;
     if (blocks && unbal_kernel(e.kernel) == unbal_kernel::u52) blocks = an > std::min<size_t>(size_t(e.m) * bn, 2048);
+    if (blocks && unbal_kernel(e.kernel) == unbal_kernel::ntt48) blocks = an > size_t(e.m) * bn;
     if (blocks && unbal_kernel(e.kernel) == unbal_kernel::pq16) {
         sbn4::core::pq16_shape sh{};
         const mul_tier rt = route_mul(size_t(e.m) * bn, bn, false, default_tuning(), &sh, 1);
@@ -107,16 +109,20 @@ void one(const tuning &t, size_t an, size_t bn, unsigned pattern) {
                   "%zu x %zu: blocked by kernel %u (tier %u kernel %u)", an, bn, unsigned(e.kernel), unsigned(p.tier),
                   unsigned(p.kernel));
         // u52: q = ceil(an / cap) chunks of ceil(an / q) or one less; PQ16: chunks within the ring with b
-        if (unbal_kernel(e.kernel) == unbal_kernel::u52) {
-            const size_t cap = std::min<size_t>(size_t(e.m) * bn, 2048), chunks = (an + cap - 1) / cap;
+        if (unbal_kernel(e.kernel) != unbal_kernel::pq16) {
+            const size_t m = size_t(e.m) * bn;
+            const size_t cap = unbal_kernel(e.kernel) == unbal_kernel::u52 ? std::min<size_t>(m, 2048) : m;
+            const size_t chunks = (an + cap - 1) / cap;
             CHECK_MSG(p.chunk == (an + chunks - 1) / chunks, "%zu x %zu: chunk %zu", an, bn, size_t(p.chunk));
         } else {
             CHECK_MSG(d.ring >= p.chunk + bn && p.chunk < an, "%zu x %zu: chunk %zu, ring %zu", an, bn, size_t(p.chunk),
                       size_t(d.ring));
         }
-        CHECK(std::strcmp(mul_algorithm_name(d.algorithm), unbal_kernel(e.kernel) == unbal_kernel::u52 ? "blocked u52"
-                                                                                                    : "blocked PQ16") == 0);
-        ++(unbal_kernel(e.kernel) == unbal_kernel::u52 ? blocked_u52 : blocked_pq16);
+        const unbal_kernel k = unbal_kernel(e.kernel);
+        CHECK(std::strcmp(mul_algorithm_name(d.algorithm), k == unbal_kernel::u52    ? "blocked u52"
+                                                           : k == unbal_kernel::pq16 ? "blocked PQ16"
+                                                                                     : "blocked NTT48") == 0);
+        ++(k == unbal_kernel::u52 ? blocked_u52 : k == unbal_kernel::pq16 ? blocked_pq16 : blocked_ntt48);
     }
     CHECK(p.frame_bytes <= guard_room);
     gate::guarded<limb> r(an + bn);
@@ -126,11 +132,12 @@ void one(const tuning &t, size_t an, size_t bn, unsigned pattern) {
     CHECK(allocation_watch_stop() == 0);
     CHECK_MSG(!std::memcmp(r.data(), want.data(), (an + bn) * sizeof(limb)) && r.intact() && f.used() == 0,
               "%zu x %zu (tier %u): the product", an, bn, unsigned(p.tier));
-    if (p.frame_bytes) {   // a limit of exactly the quote: the same plan; one byte less: insufficient
+    if (p.frame_bytes) {   // a limit of exactly the quote: the same plan; one byte less: a blocked plan insufficient
         CHECK_MSG(mul_query(an, bn, false, {p.frame_bytes, 1}, q, t).ok() && !std::memcmp(&p, &q, sizeof p),
                   "%zu x %zu at the quote", an, bn);
         const sbn4::status s = mul_query(an, bn, false, {p.frame_bytes - 1, 1}, q, t);
-        CHECK_MSG(s.c == sbn4::code::insufficient && s.needed <= p.frame_bytes, "%zu x %zu below the quote", an, bn);
+        if (mul_tier(p.tier) == mul_tier::blocked)   // (the L tier's own ladder may find another plan below its quote)
+            CHECK_MSG(s.c == sbn4::code::insufficient && s.needed == p.frame_bytes, "%zu x %zu below the quote", an, bn);
     }
     {   // the one-call path, on a frame of exactly the quote
         vec out(an + bn, 7);
@@ -148,13 +155,13 @@ int main() {
     CHECK(guard != MAP_FAILED && mprotect(guard + guard_room, 4096, PROT_NONE) == 0);
     tuning t = default_tuning();
     t.unbal = hand_table();
-    for (size_t bn = 3; bn < 20000; bn += 1 + bn / 3) {   // the query against the reference scan
+    for (size_t bn = 3; bn < 300000; bn += 1 + bn / 3) {   // the query against the reference scan
         const unbal_entry &e = entry_of(bn);
         CHECK(query(t.unbal, bn).ratio16 == e.ratio16 && query_scalar(t.unbal, bn).ratio16 == e.ratio16);
     }
     const bool slow = gate::asan || gate::tsan;
     unsigned pattern = 0;
-    const size_t bns[] = {3, 5, 8, 9, 20, 48, 49, 100, 300, 301, 700, 1500, 1501, 4000, 9000, 9001};
+    const size_t bns[] = {3, 5, 8, 9, 20, 48, 49, 100, 300, 301, 700, 1500, 1501, 4000, 9000, 9001, 30000, 70001};
     for (size_t bn : bns) {
         const unbal_entry &e = entry_of(bn);
         const size_t c = e.ratio16 == never ? 2 * bn : size_t(e.m) * bn;
@@ -167,9 +174,9 @@ int main() {
             one(t, an, bn, pattern++);
         }
     }
-    CHECK(blocked_u52 >= 10 && blocked_pq16 >= 10 && rows >= 5 && whole >= 10);
-    std::printf("unbal_gate: blocked u52 %u, blocked PQ16 %u, rows %u, by the total %u; %.2f s\n", blocked_u52, blocked_pq16,
-                rows, whole, gate::seconds() - t0);
+    CHECK(blocked_u52 >= 10 && blocked_pq16 >= 10 && blocked_ntt48 >= (slow ? 2u : 6u) && rows >= 5 && whole >= 10);
+    std::printf("unbal_gate: blocked u52 %u, blocked PQ16 %u, blocked NTT48 %u, rows %u, by the total %u; %.2f s\n",
+                blocked_u52, blocked_pq16, blocked_ntt48, rows, whole, gate::seconds() - t0);
     munmap(guard, guard_room + 4096);
     return gate::finish("unbal_gate");
 }

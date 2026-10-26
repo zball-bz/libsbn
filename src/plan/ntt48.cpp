@@ -229,7 +229,8 @@ void ntt48_forward(const ntt48_plan &p, const void *tables, void *storage, const
 
 void ntt48_apply(const ntt48_plan &p, const void *tables, core::limb *r, const core::limb *a, const void *storage,
                  void *work, team_view team) noexcept {
-    SBN4_REQUIRE(p.middle, "ntt48 stored spectrum: a middle plan");
+    SBN4_REQUIRE(p.middle || ((uintptr_t(r) & 63) == 0 && ntt48_spectrum_bytes(p)),
+                 "ntt48 stored spectrum: a middle plan, or a linear Flat product into 64-byte aligned r");
     of(p.np).execute(p, tables, r, a, nullptr, work, team, storage);
 }
 

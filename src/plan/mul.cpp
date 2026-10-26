@@ -171,8 +171,9 @@ ntt48_plan ntt48_inner(size_t an, size_t bn, bool square) noexcept {
 // chunk's total.
 struct blocked_route {
     unbal_kernel kernel;
-    size_t c, q;
-    spectrum_plan sp;
+    size_t c, q, d;
+    spectrum_plan sp;   // pq16
+    ntt48_plan ntt;     // ntt48: the chunks' linear Flat plan (an = c), b stored; the d short chunks zero-padded to c
 };
 struct mul_route {
     mul_tier tier;
@@ -192,9 +193,18 @@ bool blocked_setup(size_t an, size_t bn, const unbal_entry &u, const tuning &tu,
     auto even = [&](size_t cmax) {   // q chunks of c or c - 1 limbs
         br.q = (an + cmax - 1) / cmax;
         br.c = (an + br.q - 1) / br.q;
+        br.d = br.q * br.c - an;
     };
     br.kernel = k;
     br.sp = spectrum_plan{};
+    br.ntt = ntt48_plan{};
+    if (k == unbal_kernel::ntt48) {   // chunks of at least bn (m >= 2 and an >= 2 bn), the L tier's prime count for one
+        if (u.m < 2) return false;
+        even(m);
+        ntt48_plan q;
+        if (!ntt48_query(br.c, bn, false, ntt48_limits{}, q).ok()) return false;
+        return ntt48_query_candidate(br.c, bn, false, q.np, true, br.ntt).ok() && ntt48_spectrum_bytes(br.ntt);
+    }
     if (k == unbal_kernel::u52) {
         if (bn > core::u52_max_limbs) return false;
         even(std::min(m, core::u52_max_limbs));
@@ -214,8 +224,13 @@ bool blocked_setup(size_t an, size_t bn, const unbal_entry &u, const tuning &tu,
 }
 
 // What a blocked product takes: the chunks' product after the first (the first is written into r), pq16 the tables,
-// b's spectrum and the larger of the forward's and an application's scratch.
+// b's spectrum and the larger of the forward's and an application's scratch; ntt48 the plan's tables and work, b's
+// spectrum, every chunk's product (its output aligned) and a padded chunk.
 mul_need blocked_need(size_t bn, const blocked_route &br) noexcept {
+    if (br.kernel == unbal_kernel::ntt48)
+        return {ntt48_frame_takes(br.ntt) + take_bytes(ntt48_spectrum_bytes(br.ntt)) +
+                    take_bytes(uint64_t(br.c + bn) * sizeof(limb)) + (br.d ? take_bytes(uint64_t(br.c) * sizeof(limb)) : 0),
+                1};
     const uint64_t t = br.q > 1 ? take_bytes(uint64_t(br.c + bn) * sizeof(limb)) : 0;
     if (br.kernel == unbal_kernel::u52) return {t, 1};
     const spectrum_plan &sp = br.sp;
@@ -227,6 +242,38 @@ mul_need blocked_need(size_t bn, const blocked_route &br) noexcept {
 void blocked_run(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn, const blocked_route &br,
                  const tuning &tu) noexcept {
     frame_scope scope(e.stack);
+    if (br.kernel == unbal_kernel::ntt48) {
+        const ntt48_plan &p = br.ntt;
+        frame tables(e.stack.take(p.table_bytes, 64), p.table_bytes);
+        const void *h = ntt48_prepare(p, tables);
+        void *work = e.stack.take(p.work_bytes, p.work_alignment < 64 ? 64 : p.work_alignment);
+        void *spec = e.stack.take(size_t(ntt48_spectrum_bytes(p)), 64);
+        ntt48_forward(p, h, spec, b, work);
+        auto *T = static_cast<limb *>(e.stack.take((br.c + bn) * sizeof(limb), 64));
+        auto *P = br.d ? static_cast<limb *>(e.stack.take(br.c * sizeof(limb), 64)) : nullptr;
+        size_t at = 0;
+        for (size_t i = 0; i < br.q; ++i) {
+            const size_t len = i < br.q - br.d ? br.c : br.c - 1;
+            const limb *x = a + at;
+            if (len < br.c) {   // zero-padded to the plan's length: the product's top limb zero
+                std::memcpy(P, x, len * sizeof(limb));
+                P[len] = 0;
+                x = P;
+            }
+            ntt48_apply(p, h, T, x, spec, work);
+            if (!i) {
+                std::memcpy(r, T, (len + bn) * sizeof(limb));
+            } else {
+                const limb cy = core::add_n(r + at, r + at, T, bn);
+                std::memcpy(r + at + bn, T + bn, len * sizeof(limb));
+                const limb top = cy ? core::add_1(r + at + bn, len, cy) : 0;
+                SBN4_CHECKED_INVARIANT(!top, "a blocked product within an + bn limbs");
+                (void)top;
+            }
+            at += len;
+        }
+        return;
+    }
     const void *tab = nullptr;
     void *spec = nullptr;
     if (br.kernel == unbal_kernel::pq16) {
@@ -421,6 +468,7 @@ status mul_query(size_t an, size_t bn, bool square, const mul_limits &limits, mu
         if (rt.tier == mul_tier::blocked) {
             p.chunk = rt.blk.c;
             p.kernel = uint8_t(rt.blk.kernel);
+            if (rt.blk.kernel == unbal_kernel::ntt48) p.ntt = rt.blk.ntt;
             if (rt.blk.kernel == unbal_kernel::pq16) {
                 const spectrum_plan &sp = rt.blk.sp;
                 p.nfull = sp.nfull;
@@ -611,7 +659,13 @@ mul_info mul_describe(const mul_plan &p) noexcept {
         break;
     case mul_tier::blocked:
         d.chunk = p.chunk;
-        if (unbal_kernel(p.kernel) == unbal_kernel::pq16) {
+        if (unbal_kernel(p.kernel) == unbal_kernel::ntt48) {
+            d.algorithm = mul_algorithm::blocked_ntt48;
+            d.np = p.ntt.np;
+            d.bits = p.ntt.trunk_bits;
+            d.columns = 1;
+            d.transform = 8u << p.ntt.row_log;
+        } else if (unbal_kernel(p.kernel) == unbal_kernel::pq16) {
             d.algorithm = mul_algorithm::blocked_pq16;
             d.radix = p.radix;
             d.codec = uint8_t(p.recipe + (p.balanced ? 8 : 0));
@@ -637,6 +691,7 @@ const char *mul_algorithm_name(mul_algorithm a) noexcept {
     case mul_algorithm::ntt48_fold: return "NTT48 fold";
     case mul_algorithm::blocked_u52: return "blocked u52";
     case mul_algorithm::blocked_pq16: return "blocked PQ16";
+    case mul_algorithm::blocked_ntt48: return "blocked NTT48";
     }
     return "?";
 }

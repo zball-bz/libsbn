@@ -823,14 +823,26 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         FlatCtx c{};
         c.pl = &g; c.primes = t.primes; c.constants = t.flat;
         c.a[0] = a; c.an[0] = p.an; c.b[0] = y; c.bn[0] = bn;
+        if (cached) {   // b's stored spectrum (middle_forward: the a slot's decode and forward, packed); a in the b slot
+            const uint8_t *planes = middle_planes(cached);
+            for (unsigned k = 0; k < PN; ++k)
+                c.cached[0][k] = reinterpret_cast<const V *>(planes + k * middle_spectrum_plane(g));
+            c.packed_cache[0] = true;
+            c.a[0] = nullptr; c.an[0] = p.bn; c.b[0] = a; c.bn[0] = p.an;
+        }
         for (unsigned term = 0; term < 2; ++term) { c.k[term] = t.k[term]; c.rec[term] = t.kr[term]; }
         for (unsigned k = 0; k < PN; ++k) c.output[k] = b_planes[k];
         if (flat_decode_once(g)) {
             c.decoded = true;
-            c.bslot = (g.natv_a + 3) & ~size_t(3);
-            const bool stream = size_t(PN) * (c.bslot + (p.square ? 0 : g.natv_y)) * 48 >= flat_stream_plane_bytes;
-            flat_decode_all(b_planes, 0, a, p.an, t.flat->a, g, stream);
-            if (!p.square) flat_decode_all(b_planes, c.bslot, y, bn, t.flat->b, g, stream);
+            if (cached) {   // a alone, in the a slot's room (natv_a vectors), decoded as the b slot's
+                c.bslot = 0;
+                flat_decode_all(b_planes, 0, a, p.an, t.flat->b, g, size_t(PN) * g.natv_a * 48 >= flat_stream_plane_bytes);
+            } else {
+                c.bslot = (g.natv_a + 3) & ~size_t(3);
+                const bool stream = size_t(PN) * (c.bslot + (p.square ? 0 : g.natv_y)) * 48 >= flat_stream_plane_bytes;
+                flat_decode_all(b_planes, 0, a, p.an, t.flat->a, g, stream);
+                if (!p.square) flat_decode_all(b_planes, c.bslot, y, bn, t.flat->b, g, stream);
+            }
         }
         auto fn = p.square ? (t.scaled ? flat_product_fn<1, true> : flat_product_fn<1, false>)
                            : (t.scaled ? flat_product_fn<0, true> : flat_product_fn<0, false>);
@@ -1147,9 +1159,12 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
 // The short side's spectrum per prime as flat_product_fn<2> makes its A (decoded with the side-a constants, forward,
 // padded), as packed 48-byte slots: PN planes of lbw slots, each 64-byte aligned. 0: the plan has none (Bailey, not a
 // middle product).
+// A plan whose short side can be stored: a middle plan, or a linear Flat product (not a square, not a ring).
+bool storable(const ntt48_plan &p) { return p.middle || (p.flat && !p.square && !p.ring); }
+
 size_t middle_spectrum_bytes(const ntt48_plan &p) {
     Plan g{};
-    if (!p.middle || !geometry(p, g)) return 0;
+    if (!storable(p) || !geometry(p, g)) return 0;
     if (!p.flat) {
         const layout l = work_layout(p, g);
         return PN * l.plane_pitch + l.alignment;
@@ -1265,7 +1280,7 @@ void bailey_middle_forward(const ntt48_plan &p, const Plan &g, const Tables &t, 
 // plan's ranks of team (whole primes per rank).
 void middle_forward(const ntt48_plan &p, const void *tables, void *storage, const core::limb *b, void *work, team_view team) {
     Plan g{};
-    SBN4_INVARIANT(p.middle && geometry(p, g), "ntt48 stored spectrum: a middle plan");
+    SBN4_INVARIANT(storable(p) && geometry(p, g), "ntt48 stored spectrum: a middle plan or a linear Flat product");
     if (!p.flat) return bailey_middle_forward(p, g, *static_cast<const Tables *>(tables), storage, b, work, team);
     const layout l = work_layout(p, g);
     auto *base = static_cast<uint8_t *>(work);
