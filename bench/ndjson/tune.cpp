@@ -18,6 +18,9 @@
 //   tune unbal BASE OUT.bin [rounds=R] [sample=US] [cpus=LIST] [width=W]   the unbalanced products' routes measured
 //                               alone (plan/tune.hpp tune_unbal), serially and at each width within the team (width=W:
 //                               only that width's, 1 the serial one), written with BASE's other tables
+//   tune short BASE OUT.bin [rounds=R] [sample=US]   the mul route's short-side bounds measured alone (plan/tune.hpp
+//                               tune_short: the small dispatch against the route by the total on each shape), written
+//                               with BASE's other tables
 //   tune mulmid BASE OUT.bin [rounds=R] [sample=US] [cpus=LIST] [middle_lo=K] [short]   the middle product's routes
 //                               measured alone (middle_lo: the NTT48 middle recipe only from key K, a reference table;
 //                               short: only the S tier's short-side and narrow-window bounds, against BASE's routes)
@@ -110,7 +113,7 @@ void report(void *, const sbn4::plan::tune_sample &x) {
         if (m == sbn4::plan::mullo_method::mulders) std::snprintf(ver, sizeof ver, "mulders-%u", unsigned(x.lo.beta));
         else std::snprintf(ver, sizeof ver, "%s", m == sbn4::plan::mullo_method::u52 ? "u52-low" : m == sbn4::plan::mullo_method::rows ? "rows" : "full");
     } else
-        std::snprintf(ver, sizeof ver, "%s", x.kind == tune_kind::u52 ? "u52" : x.kind == tune_kind::ntt48 ? "ntt48" : "small");
+        std::snprintf(ver, sizeof ver, "%s", x.kind == tune_kind::u52 ? "u52" : x.kind == tune_kind::ntt48 ? "ntt48" : x.role ? "route" : "small");
     std::printf("{\"t\":\"m\",\"s\":\"%s.%s\",\"mode\":\"hot\",\"a\":{\"op\":\"%s\",\"lib\":\"libsbn/diag\",\"ver\":\"%s\"},"
                 "\"x\":[%llu,%llu],\"ns\":%.4f,\"clk\":\"wall\",\"reps\":[",
                 op, ver, op, ver, (unsigned long long)x.an, (unsigned long long)x.bn, x.ns);
@@ -343,15 +346,16 @@ int main(int argc, char **argv) {
         return 0;
     }
     const bool mulmid = argc >= 4 && !std::strcmp(argv[1], "mulmid"), fp = argc >= 4 && !std::strcmp(argv[1], "fp"),
-               unbal = argc >= 4 && !std::strcmp(argv[1], "unbal");
+               unbal = argc >= 4 && !std::strcmp(argv[1], "unbal"), shortm = argc >= 4 && !std::strcmp(argv[1], "short");
     std::vector<uint64_t> base_buf;
     const sbn4::plan::tuning *base = &sbn4::plan::default_tuning();
-    if ((mulmid || fp || unbal) && std::strcmp(argv[2], "default") && !(base = load(argv[2], base_buf, tables))) return 1;
-    if (mulmid || fp || unbal) argv += 1, argc -= 1;   // then as run: OUT and the options
-    if (argc < 3 || (std::strcmp(argv[1], "run") && !mulmid && !fp && !unbal)) {
+    if ((mulmid || fp || unbal || shortm) && std::strcmp(argv[2], "default") && !(base = load(argv[2], base_buf, tables))) return 1;
+    if (mulmid || fp || unbal || shortm) argv += 1, argc -= 1;   // then as run: OUT and the options
+    if (argc < 3 || (std::strcmp(argv[1], "run") && !mulmid && !fp && !unbal && !shortm)) {
         std::fprintf(stderr, "usage: tune run OUT.bin [rounds=R] [sample=US] [calls=K] [nofold] [mullofull] [cpus=LIST] | "
                              "tune merge BASE NEW OUT | tune show BLOB | tune mulmid BASE|default OUT.bin [options] | "
-                             "tune fp BASE|default OUT.bin [options] | tune unbal BASE|default OUT.bin [options]\n");
+                             "tune fp BASE|default OUT.bin [options] | tune unbal BASE|default OUT.bin [options] | "
+                             "tune short BASE|default OUT.bin [options]\n");
         return 2;
     }
     sbn4::plan::tune_options o;
@@ -413,6 +417,13 @@ int main(int argc, char **argv) {
                     "an of 2^22, then the fastest and the route by the total (ver whole) on the ratio grid 2..4096; the one-call "
                     "path (mul_fresh), serially and at each width within the team; %u rounds of about %.0f us; median ns per "
                     "call\"}}\n", o.rounds, o.sample_ns / 1e3);
+    else if (shortm)
+        std::printf("{\"t\":\"run\",\"bench\":\"tune\",\"harness\":\"v4-tune-short-1\",\"dims\":[\"an\",\"bn\"],\"units\":{},"
+                    "\"modes\":{\"hot\":\"plan::tune_short: per quarter octave of the longer side a from 128 to 2^17, the small "
+                    "dispatch (ver small: u52 within its range, else the basecase rows) and the route by the total (ver route: the "
+                    "base tables without the short-side bound and the unbalanced routes) on a x b, b on the grid 1..32 then every "
+                    "1/16 octave to 256 (64 above the u52 range) until the small dispatch loses; the one-call path (mul_fresh), "
+                    "serially; %u rounds of about %.0f us; median ns per call\"}}\n", o.rounds, o.sample_ns / 1e3);
     else if (fp)
         std::printf("{\"t\":\"run\",\"bench\":\"tune\",\"harness\":\"v4-tune-fp-2\",\"dims\":[\"k\"],\"units\":{},"
                     "\"modes\":{\"hot\":\"plan::tune_fp items in turn: fmul and fsqr on the high shape (k x k operands, k result "
@@ -444,6 +455,8 @@ int main(int argc, char **argv) {
     const std::string m = machine();
     const sbn4::status s = unbal ? sbn4::plan::tune_unbal(reg.stack(), o, *base, m.c_str(), out.data(), out.size() * 8, bytes,
                                                           report, nullptr)
+                           : shortm ? sbn4::plan::tune_short(reg.stack(), o, *base, m.c_str(), out.data(), out.size() * 8, bytes,
+                                                             report, nullptr)
                            : fp ? sbn4::plan::tune_fp(reg.stack(), o, *base, m.c_str(), out.data(), out.size() * 8, bytes,
                                                     report, nullptr)
                            : mulmid ? sbn4::plan::tune_mulmid(reg.stack(), o, *base, m.c_str(), out.data(), out.size() * 8, bytes,

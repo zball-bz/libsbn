@@ -53,11 +53,13 @@ mul_tier route_mul(size_t an, size_t bn, bool square, const tuning &tu = default
                    unsigned unbal_width = 0) noexcept;
 
 // The S tier of the route for an >= bn: true with t = basecase or u52 for the shapes whose longer
-// side is within the u52 threshold (no frame, no tables), false for every other shape (route_mul
-// decides those). route_mul starts with it, so the inline path below cannot disagree.
+// side is within the u52 threshold (no frame, no tables), and the basecase for a short bn up to its measured an
+// (gen::route_mul_scalar_an: bn 1 at every an), false for every other shape (route_mul decides those). route_mul starts
+// with it, so the inline path below cannot disagree.
 static_assert(gen::route_mul_u52_max <= core::u52_max_limbs && gen::route_sqr_u52_max <= core::u52_max_limbs);
 constexpr bool route_mul_s(size_t an, size_t bn, bool square, mul_tier &t) noexcept {
-    if (an <= (square ? gen::route_sqr_basecase_max : gen::route_mul_basecase_max) || bn <= 2) {
+    if (an <= (square ? gen::route_sqr_basecase_max : gen::route_mul_basecase_max) ||
+        (!square && bn <= gen::route_mul_scalar_bn_max && an <= gen::route_mul_scalar_an[bn])) {
         t = mul_tier::basecase;
         return true;
     }

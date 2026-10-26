@@ -53,8 +53,14 @@ void multiply_buffers(uint64_t *out, const uint64_t *a, size_t an, const uint64_
     }
     const int cls = square ? sqr_u52_dispatch(px, ax, x, &space) : mul_u52_dispatch(px, ax, bx, x, y, &space);
     const size_t need = 8 * ((8 * (an + bn) + 51) / 52);
-    auto *digits = reinterpret_cast<uint64_t *>(px);
-    for (size_t j = na + nb; j < need; ++j) digits[j] = 0;
+    auto *digits = reinterpret_cast<uint64_t *>(px);   // 64-byte aligned
+    if (size_t j = na + nb; j < need) {   // the digits up to the encode's last vector: a masked store, then whole vectors
+        _mm512_mask_store_epi64(digits + (j & ~size_t(7)), __mmask8(0xffu << (j & 7)), _mm512_setzero_si512());
+        for (j = (j | 7) + 1; j < need; j += 8) {
+            asm("" : "+r"(j));
+            _mm512_store_si512(digits + j, _mm512_setzero_si512());
+        }
+    }
     if (cls) u64_from_u52_canonneg(out, px, an + bn);
     else u64_from_u52_canon(out, px, an + bn);
 }

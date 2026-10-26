@@ -24,5 +24,12 @@ namespace sbn4::core::u52 {
 #ifndef MUL_U52_T42_OK_THRESHOLD
 #define MUL_U52_T42_OK_THRESHOLD 132
 #endif
+/* v4 2026-10-27: long shapes (an >= 3 bn) stay in the block basecase below this short side. The ToomX2 band's
+ * strip-mined toom42 (2bn x bn blocks and seams) cost 1.19 / 1.08 / 1.03 of the blocks at bn = 112 / 128 / 152 digits
+ * and crosses at 160..164 (hot probe, an 480..2560 digits); on bh (W1 fresh, kladder probe small2d-p3) the u52 cost
+ * per limb product rose 18 % from bn 87 to 91 limbs and came back only at 128. */
+#ifndef MUL_U52_STRIP_THRESHOLD
+#define MUL_U52_STRIP_THRESHOLD 160
+#endif
 
 } // namespace

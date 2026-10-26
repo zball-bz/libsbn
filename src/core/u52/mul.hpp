@@ -892,7 +892,7 @@ static int mul_u52_dispatch(sb_pvec r, sb_cpvec a, sb_cpvec b, uint64_t an, uint
         uint64_t nt = an; an = bn; bn = nt;
         sb_cpvec t = a; a = b; b = t;
     }
-    if(bn < MUL_U52_T22_THRESHOLD){
+    if(bn < MUL_U52_T22_THRESHOLD || (an >= 3*bn && bn < MUL_U52_STRIP_THRESHOLD)){
         mul_u52_basecase(r, a, b, an, bn);
         return 0;
     }

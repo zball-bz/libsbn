@@ -55,7 +55,10 @@ mul_tier route_mul(size_t an, size_t bn, bool square, const tuning &tu, core::pq
     const unbal_table &ut = tune_unbal_table(tu, unbal_width ? unbal_width : width);
     if (!square && an >= 2 * bn && ut.count) {   // an unbalanced shape: by its shorter side and the ratio
         const unbal_entry &u = query(ut, bn);
-        if ((unsigned __int128)an * 16 >= (unsigned __int128)u.ratio16 * bn) {
+        // u52 chunks only past its range: within it one u52 product does the same rows without the chunks' seams and
+        // conversions (bh mul_2d 2026-10-27: blocked u52 at 1579-2048 x 3-4 took 1.18-1.33x the single product)
+        if ((unsigned __int128)an * 16 >= (unsigned __int128)u.ratio16 * bn &&
+            !(unbal_kernel(u.kernel) == unbal_kernel::u52 && an <= core::u52_max_limbs)) {
             if (unbal_kernel(u.kernel) == unbal_kernel::rows) return mul_tier::basecase;
             if (blocked) *blocked = u;
             return mul_tier::blocked;

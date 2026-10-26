@@ -1760,6 +1760,13 @@ uint8_t unbal_role(const unbal_entry &e) {
     return uint8_t(e.kernel << 4 | e.team << 3 | unsigned(63 - __builtin_clzll(e.m)));
 }
 
+// The short sides tune_short tries: the full tune's to 32, then every 1/16 octave to 256 (2026-10-27: the grid
+// 64, 96 put the bound at 64 where u52 wins to 87-91 limbs, so bh measured the route 1.2-1.5x slower at bn 67-87).
+constexpr uint32_t short_fine_b[] = {1,   2,   3,   4,   6,   8,   12,  16,  24,  32,  33,  35,  36,  38,  39,  41,  43,
+                                     45,  47,  49,  51,  54,  56,  59,  61,  64,  67,  70,  73,  76,  79,  83,  87,  91,
+                                     95,  99,  103, 108, 112, 117, 123, 128, 134, 140, 146, 152, 159, 166, 173, 181, 189,
+                                     197, 206, 215, 225, 235, 245, 256};
+
 // tune's protocol for one shape by the one-call path under tu on `width` ranks: calibrate, then the rounds (an untimed
 // call before each sample), the median per call.
 double unbal_time(frame &stack, const tune_options &o, const buffers &io, const tuning &tu, unsigned width, uint64_t an,
@@ -1782,6 +1789,74 @@ double unbal_time(frame &stack, const tune_options &o, const buffers &io, const 
 }
 
 }  // namespace
+
+size_t tune_short_stack_bytes() noexcept {
+    return (2 * short_a_hi + 2 * 256 + 64) * sizeof(limb) + 3 * 64 + (size_t(16) << 20);
+}
+
+status tune_short(frame &stack, const tune_options &o, const tuning &base, const char *machine, void *out, size_t cap,
+                  size_t &bytes, tune_report report, void *ctx) noexcept {
+    frame_scope scope(stack);
+    const unsigned rounds = std::min<unsigned>(std::max(o.rounds, 1u), max_rounds);
+    buffers io{stack.take<limb>(short_a_hi), stack.take<limb>(256), stack.take<limb>(short_a_hi + 256)};
+    uint64_t x = 0x9e3779b97f4a7c15ull;
+    for (uint64_t i = 0; i < short_a_hi; ++i) x ^= x << 13, x ^= x >> 7, x ^= x << 17, io.a[i] = x;
+    for (uint64_t i = 0; i < 256; ++i) x ^= x << 13, x ^= x >> 7, x ^= x << 17, io.b[i] = x;
+    // base without the unbalanced routes, its serial mul route's short side 0 (every shape by its total) or the whole
+    // longer side (every shape to the small dispatch)
+    static const uint16_t one_prefix[1] = {0};
+    static const uint32_t one_key[3] = {UINT32_MAX, UINT32_MAX, UINT32_MAX};
+    static const uint32_t none[1] = {0}, all[1] = {UINT32_MAX};
+    tuning total = base;
+    total.unbal = {};
+    for (auto &w : total.unbal_w) w = {};
+    tuning small = total;
+    total.mul.short_side = {uint16_t(key_class(short_a_lo)), 1, 1, 4, 4, one_prefix, one_key, none};
+    small.mul.short_side = {uint16_t(key_class(short_a_lo)), 1, 1, 4, 4, one_prefix, one_key, all};
+    double reps[max_rounds];
+    auto timed = [&](const tuning &tu, uint64_t a, uint64_t b, bool route) {
+        const double ns = unbal_time(stack, o, io, tu, 1, a, b, rounds, reps);
+        if (report) {
+            tune_sample t{false, tune_kind::small, a, b, {}, ns, reps, rounds, {}, uint8_t(route), 1};
+            report(ctx, t);
+        }
+        return ns;
+    };
+    const unsigned q_lo = quarter(short_a_lo), q_hi = quarter(short_a_hi);
+    uint64_t *skey = stack.take<uint64_t>(q_hi - q_lo + 1);
+    uint32_t *sval = stack.take<uint32_t>(q_hi - q_lo + 1);
+    size_t ns_runs = 0;
+    for (unsigned q = q_lo; q <= q_hi; ++q) {
+        // the longest grid b from which the small dispatch is never more than `tolerance` slower than the route by the
+        // total at every smaller grid b (totals below the route's first go to the small dispatch anyway)
+        const uint64_t a = quarter_first(q);
+        uint32_t keep = 0;
+        for (uint32_t b : short_fine_b) {
+            if (b >= a || (a > core::u52_max_limbs && b > short_b_basecase_max)) break;
+            if (a + b >= base.mul.first_total &&
+                !(timed(small, a, b, false) <= timed(total, a, b, true) * (1 + o.tolerance)))
+                break;
+            keep = b;
+        }
+        const uint64_t end = q == q_hi ? inf : quarter_first(q + 1) - 1;
+        if (ns_runs && sval[ns_runs - 1] == keep) skey[ns_runs - 1] = end;
+        else skey[ns_runs] = end, sval[ns_runs++] = keep;
+    }
+    tuning t = base;
+    t.mul.short_side = make_table<uint32_t>(stack, key_class(short_a_lo), skey, sval, ns_runs);
+    for (auto &w : t.mul_w)   // the width routes take the serial route's bounds (the small dispatch is serial)
+        if (w.total.count) w.short_side = t.mul.short_side;
+    bytes = tuning_serialize(t, machine, out, cap);
+    if (bytes > cap) {
+        status r;
+        r.c = code::insufficient;
+        r.about = subject::memory_bytes;
+        r.needed = bytes;
+        r.limit = cap;
+        return r;
+    }
+    return ok_status();
+}
 
 size_t tune_unbal_stack_bytes() noexcept {
     return (unbal_an_cap + 2 * unbal_bn_hi + unbal_an_cap + 64) * sizeof(limb) + 3 * 64 + (size_t(16) << 20);
@@ -1854,7 +1929,7 @@ status tune_unbal(frame &stack, const tune_options &o, const tuning &base, const
                 if (bn <= 16) consider(unbal_kernel::rows, 1, unbal_team::chunks);
                 if (last <= core::u52_max_limbs) {
                     uint64_t prev_c = 0;
-                    for (unsigned m : {2u, 4u, 8u, 16u, 32u}) {
+                    for (unsigned m : {2u, 4u, 8u, 16u, 32u, 64u, 128u, 255u}) {   // to the cap (2026-10-27: 32 was the pick at every short row)
                         const uint64_t c = std::min<uint64_t>(m * bn, core::u52_max_limbs);
                         if (c != prev_c) consider(unbal_kernel::u52, m, unbal_team::chunks);
                         prev_c = c;

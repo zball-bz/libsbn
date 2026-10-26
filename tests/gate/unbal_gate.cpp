@@ -121,11 +121,11 @@ void one(const tuning &t, size_t an, size_t bn, unsigned pattern) {
     CHECK(mul_query(an, bn, false, {}, p, t).ok());
     const unbal_entry &e = entry_of(bn);
     // The table's verdict: by the total below the ratio (or the S tier); above it in chunks, except where one chunk
-    // would hold all of a (then by the total too): u52 within min(m bn, 2048); PQ16 within the ring the route's
+    // would hold all of a (then by the total too): u52 within 2048 (one u52 product, plan/mul.cpp); PQ16 within the ring the route's
     // transform at the total (m + 1) bn has (a fold's ring given to a direct shape: at most twice it), so there either.
     bool blocks = an >= 2 * bn && an > 225 && e.ratio16 != never && uint64_t(an) * 16 >= uint64_t(e.ratio16) * bn;
     bool either = false;
-    if (blocks && unbal_kernel(e.kernel) == unbal_kernel::u52) blocks = an > std::min<size_t>(size_t(e.m) * bn, 2048);
+    if (blocks && unbal_kernel(e.kernel) == unbal_kernel::u52) blocks = an > 2048;
     if (blocks && unbal_kernel(e.kernel) == unbal_kernel::ntt48) blocks = an > size_t(e.m) * bn;
     if (blocks && unbal_kernel(e.kernel) == unbal_kernel::pq16) {
         sbn4::core::pq16_shape sh{};
