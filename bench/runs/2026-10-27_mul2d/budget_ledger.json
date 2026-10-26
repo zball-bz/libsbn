@@ -1,0 +1,13 @@
+{
+ "mul2d-kladder-v4-1024u": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul2d-kladder-v4-1024u",
+    "spent_s": 143.69,
+    "t": 1793024572.8181148
+   }
+  ],
+  "total_s": 1800.0
+ }
+}

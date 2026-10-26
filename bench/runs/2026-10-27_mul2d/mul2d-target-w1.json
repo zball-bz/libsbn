@@ -1,0 +1,108 @@
+{
+ "name": "mul2d-kladder-v4-1024u",
+ "operations": [
+  "mul"
+ ],
+ "bh_op": "mul_2d",
+ "dims": [
+  "n",
+  "bn"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-api/build/native/bench/perf_mul_v4",
+ "impls": {
+  "v4.mul": {
+   "lib": "libsbn",
+   "ver": "v4-1024u",
+   "code": "aee7eb1b93b9baf9",
+   "desc": "libsbn v4 reference v4-1024u (the star of mul; branch mul-api eb1a4470, the same archive) on the 2-D schedule kladder-v1: the fixed comparison target of mul_2d (owner 2026-10-27): every product by its total, as routed then",
+   "arena": false,
+   "min": 1,
+   "max": 4194304,
+   "model": [
+    [
+     1,
+     3e-09
+    ],
+    [
+     16,
+     4.2e-08
+    ],
+    [
+     64,
+     2.4e-07
+    ],
+    [
+     256,
+     2.2e-06
+    ],
+    [
+     1024,
+     9e-06
+    ],
+    [
+     4096,
+     4e-05
+    ],
+    [
+     16384,
+     0.00019
+    ],
+    [
+     65536,
+     0.00107
+    ],
+    [
+     131072,
+     0.0027
+    ],
+    [
+     262144,
+     0.0059
+    ],
+    [
+     1048576,
+     0.0275
+    ],
+    [
+     4194304,
+     0.125
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1",
+   "impls": [
+    "v4.mul"
+   ]
+  }
+ ],
+ "grid": {
+  "schedule": "kladder-v1",
+  "min": 1,
+  "max": 4194304
+ },
+ "x2": {
+  "kind": "bn",
+  "schedule": "kladder-v1"
+ },
+ "repeats": 3,
+ "target_ns": 250000,
+ "warm_ns": 250000,
+ "harness": "perfrun-v2-t250",
+ "seed": 20261027,
+ "budget_s": 1800,
+ "method_key": "mul2d-kladder-v4-1024u",
+ "method_budget_s": 1800,
+ "tags": [
+  "mul2d-target"
+ ],
+ "oracle": "residue",
+ "point_procs": 3,
+ "layouts": 8,
+ "proc_cases": 1024
+}
