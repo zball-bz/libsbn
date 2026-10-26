@@ -71,7 +71,8 @@ bool fp_entry_runs(fp_route_op op, const fp_entry &e, uint32_t last) noexcept {
     case fp_route_op::rsqrt:
         switch (fp_method(e.method)) {
         case fp_method::s_kernel: return last <= uint32_t(fp::root_max_limbs);
-        case fp_method::newton: return true;
+        case fp_method::newton:
+        case fp_method::halley: return true;
         default: return false;
         }
     case fp_route_op::div:
@@ -320,7 +321,6 @@ int ladder_chain(fp_route_op op, int64_t k, int64_t g, const tuning &tu, int64_t
     return c - 1;
 }
 int inv_chain(int64_t k, const tuning &tu, int64_t *ns) noexcept { return ladder_chain(fp_route_op::inv, k, 2, tu, ns); }
-int rsqrt_chain(int64_t k, const tuning &tu, int64_t *ns) noexcept { return ladder_chain(fp_route_op::rsqrt, k, 3, tu, ns); }
 
 // The S kernel's seed at n limbs, top-aligned at xn (grid e_top - n): its stripped top limb 0; a value of B^e_top
 // (inv's short route) clamped to B^n - 1 (docs/proofs/fp-large.md §2.1).
@@ -594,45 +594,84 @@ status fp_inv_fresh(const exec &e, fxr &out, limb *z, const fx &b, int64_t leps,
     return q;
 }
 
-// ---- rsqrt above the S tier: the Newton ladder (fp_method::newton; docs/proofs/fp-large.md §3) ----
+// ---- rsqrt above the S tier: the ladder of Newton and Halley levels (fp_method::newton, halley; docs/proofs/fp-large.md
+// §3, §6) ----
 
 namespace {
 
-// The ladder's own buffers in limbs (0: not taken): Y (the levels below the top, top-aligned), S (Y^2, zero-extended to
-// the residual's long operand n + n' + 4), P (the exact residual's product S x, 2n + nx, for x of at most n limbs), F
-// (the residual, n + 2), H (the correction, w + 2), XK (x's window zero-padded below, n' + 3, for n < nx < n' + 3).
+// rsqrt's ladder: ns[L] = k from the top level of method `top`, each level below by the route at its own size (the S
+// kernel ends it, fp_inline_max at the latest); ty[i] the method of level i (ns[i - 1] -> ns[i]): newton n' <= 2n - 3,
+// halley n' <= 3n - 4. Returns L.
+int rsqrt_ladder(int64_t k, fp_method top, const tuning &tu, int64_t *ns, fp_method *ty) noexcept {
+    int64_t dn[inv_levels_max + 1];
+    fp_method dt[inv_levels_max + 1];
+    int c = 0;
+    fp_method m = top;
+    dn[c] = k, dt[c] = m, ++c;
+    for (int64_t n = k;;) {
+        n = m == fp_method::halley ? (n + 6) / 3 : (n + 4) / 2;
+        m = n <= fp_inline_max ? fp_method::s_kernel : fp_route_method(fp_route_op::rsqrt, n, tu);
+        dn[c] = n, dt[c] = m, ++c;
+        if (m == fp_method::s_kernel) break;
+    }
+    for (int i = 0; i < c; ++i) ns[i] = dn[c - 1 - i], ty[i] = dt[c - 1 - i];
+    return c - 1;
+}
+
+// The ladder's own buffers in limbs (0: not taken): Y (the levels below the top, top-aligned), S (Y^2; a Newton level's
+// zero-extended to its residual's long operand n + n' + 4), P (an exact residual's product S x, 2n + nx, for x of at most
+// n limbs), XA (x's window: a Newton level's zero-padded below, n' + 3; a Halley level's with n + 2 zero limbs above,
+// n' + n + 5), F (the residual: Newton n + 2, Halley n' - n + 6), Q (Halley: the residual's top squared, and its triple),
+// C (Halley: 4 F +- 3 F^2), PF (Halley: Y x C's window), H (the correction).
 struct rsqrt_bufs {
-    int64_t y, s, p, f, h, xk;
+    int64_t y, s, p, xa, f, q, c, pf, h;
 };
-rsqrt_bufs rsqrt_sizes(const int64_t *ns, int L, int64_t nx) noexcept {
-    rsqrt_bufs b{ns[L - 1], 0, 0, 0, 0, 0};
+rsqrt_bufs rsqrt_sizes(const int64_t *ns, const fp_method *ty, int L, int64_t nx) noexcept {
+    rsqrt_bufs b{ns[L - 1], 0, 0, 0, 0, 0, 0, 0, 0};
     for (int i = 1; i <= L; ++i) {
         const int64_t n = ns[i - 1], np = ns[i], w = np - n, K = np + 3;
-        if (nx <= n) {
+        if (nx <= n) b.p = std::max(b.p, 2 * n + nx);
+        if (ty[i] == fp_method::halley) {
+            const int64_t len = K - n + 3, lt = len - n + 3;
             b.s = std::max(b.s, 2 * n);
-            b.p = std::max(b.p, 2 * n + nx);
+            if (nx > n) b.xa = std::max(b.xa, K + n + 2);
+            b.f = std::max(b.f, len);
+            b.q = std::max(b.q, 2 * lt + 1);
+            b.c = std::max(b.c, len);
+            b.pf = std::max(b.pf, n + len - 1);
+            b.h = std::max(b.h, w + 4);
         } else {
-            b.s = std::max(b.s, n + np + 4);
-            if (nx < K) b.xk = std::max(b.xk, K);
+            b.s = std::max(b.s, nx <= n ? 2 * n : n + np + 4);
+            if (nx > n && nx < K) b.xa = std::max(b.xa, K);
+            b.f = std::max(b.f, n + 2);
+            b.h = std::max(b.h, w + 2);
         }
-        b.f = std::max(b.f, n + 2);
-        b.h = std::max(b.h, w + 2);
     }
     return b;
 }
 uint64_t opt_take(int64_t limbs) noexcept { return limbs ? take_bytes(uint64_t(limbs) * 8) : 0; }
 uint64_t rsqrt_own_bytes(const rsqrt_bufs &b) noexcept {
-    return opt_take(b.y) + opt_take(b.s) + opt_take(b.p) + opt_take(b.f) + opt_take(b.h) + opt_take(b.xk);
+    return opt_take(b.y) + opt_take(b.s) + opt_take(b.p) + opt_take(b.xa) + opt_take(b.f) + opt_take(b.q) + opt_take(b.c) +
+           opt_take(b.pf) + opt_take(b.h);
 }
 limb *opt_take(frame &f, int64_t limbs) noexcept { return limbs ? f.take<limb>(size_t(limbs)) : nullptr; }
 
-status rsqrt_level_quote(int64_t n, int64_t np, int64_t nx, const mul_limits &rest, uint64_t &bytes,
+status rsqrt_level_quote(fp_method t, int64_t n, int64_t np, int64_t nx, const mul_limits &rest, uint64_t &bytes,
                          const tuning &tu) noexcept {
     quotes q;
     add_mul(q, uint64_t(n), uint64_t(n), true, rest, tu);
-    if (nx <= n) add_mul(q, uint64_t(2 * n), uint64_t(nx), false, rest, tu);
-    else add_mulmid(q, uint64_t(n + np + 4), uint64_t(np + 3), rest, tu);
-    add_high(q, np - n + 2, rest, tu);
+    if (t == fp_method::halley) {
+        const int64_t K = np + 3, len = K - n + 3, lt = len - n + 3;
+        if (nx <= n) add_mul(q, uint64_t(2 * n), uint64_t(nx), false, rest, tu);
+        else add_mulmid(q, uint64_t(K + n + 2), uint64_t(2 * n), rest, tu);
+        add_mul(q, uint64_t(lt), uint64_t(lt), true, rest, tu);
+        add_mul(q, uint64_t(len - 1), uint64_t(n), false, rest, tu);   // C's window for odd and even exponents
+        add_mul(q, uint64_t(len - 2), uint64_t(n), false, rest, tu);
+    } else {
+        if (nx <= n) add_mul(q, uint64_t(2 * n), uint64_t(nx), false, rest, tu);
+        else add_mulmid(q, uint64_t(n + np + 4), uint64_t(np + 3), rest, tu);
+        add_high(q, np - n + 2, rest, tu);
+    }
     bytes = q.bytes;
     return q.st;
 }
@@ -643,47 +682,126 @@ void halve(limb *h, int64_t n) noexcept {
     h[n - 1] >>= 1;
 }
 
-status rsqrt_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, const tuning &tu) noexcept {
+// One Halley level n -> n' (docs/proofs/fp-large.md §6): y' = y (1 + e/2 + 3e^2/8), e = 1 - x y^2, |F| the residual at the
+// scale B^(c0 - 1 - K) (K = n' + 3) in F[0 .. len), pos its sign; the correction into H (w + 2 limbs), returns its sign.
+// Fails only as the products' fresh paths do.
+status halley_level(const exec &e, const limb *yn, int64_t n, int64_t np, int64_t c0, const limb *xd, int64_t nx,
+                    limb *S, limb *P, limb *XA, limb *F, limb *Q, limb *C, limb *PF, limb *H, bool &pc,
+                    const tuning &tu) noexcept {
+    const int64_t K = np + 3, len = K - n + 3, lt = len - n + 3, sh2 = K + 7 - c0 - 2 * n, w = np - n;
+    status st = sbn4::sqr(e, S, yn, size_t(n), tu);   // S = Y^2 exact
+    if (!st.ok()) return st;
+    bool pos;
+    if (nx <= n) {   // e exact: E0 = -signed(S x mod B^(n+nx+1)), F = E0 B^(K + 1 - 2n - nx)
+        st = sbn4::mul(e, P, S, size_t(2 * n), xd, size_t(nx), tu);
+        if (!st.ok()) return st;
+        const int64_t m = n + nx + 1, o = K + 1 - 2 * n - nx;
+        pos = P[m - 1] >> 63;
+        if (pos) negate(P, m);
+        std::memset(F, 0, size_t(len) * 8);
+        std::memcpy(F + o, P, size_t(m) * 8);
+    } else {         // the window [2n - 1, K + n + 2) of [x_K, 0] S (x_K the top K limbs, zero-padded below a shorter x)
+        if (nx >= K) {
+            std::memcpy(XA, xd + (nx - K), size_t(K) * 8);
+        } else {
+            std::memset(XA, 0, size_t(K - nx) * 8);
+            std::memcpy(XA + (K - nx), xd, size_t(nx) * 8);
+        }
+        std::memset(XA + K, 0, size_t(n + 2) * 8);
+        st = sbn4::mulmid(e, F, XA, size_t(K + n + 2), S, size_t(2 * n), tu);
+        if (!st.ok()) return st;
+        pos = residual_window(F, len);
+    }
+    // F2 = floor(Ft^2 / B^sh2), Ft = |F| without its low n - 3 limbs (e^2 at F's scale); Q = Ft^2, then 3 F2 in place
+    st = sbn4::sqr(e, Q, F + (n - 3), size_t(lt), tu);
+    if (!st.ok()) return st;
+    const int64_t l2 = 2 * lt - sh2;
+    Q[sh2 + l2] = core::mul_1(Q + sh2, Q + sh2, size_t(l2), 3);
+    const limb *T3 = Q + sh2;   // 3 F2, l2 + 1 <= len limbs
+    // C = 4 sF |F| + 3 F2, signed: |C| in C, pc its sign
+    limb top = 0;
+    for (int64_t i = 0; i < len; ++i) {
+        const limb v = F[i];
+        C[i] = (v << 2) | top;
+        top = v >> 62;
+    }
+    SBN4_INVARIANT(!top, "fp rsqrt: 4 |F| within its limbs");
+    if (pos) {
+        pc = true;
+        const limb cy = core::add_n(C, C, T3, size_t(l2 + 1));
+        SBN4_INVARIANT(!core::add_1(C + l2 + 1, size_t(len - l2 - 1), cy), "fp rsqrt: C within its limbs");
+    } else {   // 3 F2 - 4 |F|
+        int64_t i = len;
+        while (i > 0 && (i - 1 > l2 ? C[i - 1] == 0 : C[i - 1] == T3[i - 1])) --i;
+        const bool ge = i == 0 || (i - 1 > l2 ? true : C[i - 1] > T3[i - 1]);   // 4|F| >= 3 F2
+        pc = !ge;
+        if (ge) {
+            const limb br = core::sub_n(C, C, T3, size_t(l2 + 1));
+            (void)core::sub_1(C + l2 + 1, size_t(len - l2 - 1), br);
+        } else {   // C = 3 F2 - 4 |F| (4 |F| < 3 F2: no limb of 4 |F| above l2 is set)
+            (void)core::sub_n(C, T3, C, size_t(l2 + 1));
+            std::memset(C + l2 + 1, 0, size_t(len - l2 - 1) * 8);
+        }
+    }
+    // T = floor(Y |C|_w / (8 B^(n+1))), |C|_w = |C| without its low d = 3 - c0 limbs: H[0 .. w + 2)
+    const int64_t d = 3 - c0, cw = len - d, tl = cw - 1;
+    st = sbn4::mul(e, PF, C + d, size_t(cw), yn, size_t(n), tu);
+    if (!st.ok()) return st;
+    const limb *T = PF + (n + 1);
+    for (int64_t i = 0; i < tl; ++i) H[i] = (T[i] >> 3) | (i + 1 < tl ? T[i + 1] << 61 : 0);
+    for (int64_t i = w + 2; i < tl; ++i) SBN4_CHECKED_INVARIANT(!H[i], "fp rsqrt: the Halley correction within w + 2 limbs");
+    return ok_status();
+}
+
+status rsqrt_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, fp_method top, const tuning &tu) noexcept {
     int64_t ns[inv_levels_max + 1];
-    const int L = rsqrt_chain(k, tu, ns);
+    fp_method ty[inv_levels_max + 1];
+    const int L = rsqrt_ladder(k, top, tu, ns, ty);
     const int64_t nxf = fp::len(x.ns), nx = nxf < k + 3 ? nxf : k + 3, e_top = (2 - x.e) >> 1, c0 = x.e + 2 * e_top;
     const limb *xd = x.d + (nxf - nx);   // the limbs the ladder reads: the top k + 3
-    const rsqrt_bufs sz = rsqrt_sizes(ns, L, nx);
+    const rsqrt_bufs sz = rsqrt_sizes(ns, ty, L, nx);
     if (e.stack.room(1) < rsqrt_own_bytes(sz)) return insufficient(0, 0);
     frame_scope scope(e.stack);
     limb *Y = opt_take(e.stack, sz.y), *S = opt_take(e.stack, sz.s), *P = opt_take(e.stack, sz.p);
-    limb *F = opt_take(e.stack, sz.f), *H = opt_take(e.stack, sz.h), *XK = opt_take(e.stack, sz.xk);
+    limb *XA = opt_take(e.stack, sz.xa), *F = opt_take(e.stack, sz.f), *Q = opt_take(e.stack, sz.q);
+    limb *C = opt_take(e.stack, sz.c), *PF = opt_take(e.stack, sz.pf), *H = opt_take(e.stack, sz.h);
     int64_t n = ns[0];
     limb *yn = Y + (sz.y - n);
     place_seed(yn, n, sbn4_fp_rsqrt(yn, &x, 64 * (e_top - n) + 2), e_top);
     for (int i = 1; i <= L; ++i) {
         const int64_t np = ns[i], w = np - n, K = np + 3, kt = w + 2;
         bool pos;
-        status st = sbn4::sqr(e, S, yn, size_t(n), tu);
-        if (!st.ok()) return st;
-        if (nx <= n) {   // e exact: S x; E0 = -signed(S x mod B^(n+nx+1)), F its limbs from nx - 1
-            st = sbn4::mul(e, P, S, size_t(2 * n), xd, size_t(nx), tu);
+        status st;
+        if (ty[i] == fp_method::halley) {
+            st = halley_level(e, yn, n, np, c0, xd, nx, S, P, XA, F, Q, C, PF, H, pos, tu);
             if (!st.ok()) return st;
-            const int64_t m = n + nx + 1;
-            pos = P[m - 1] >> 63;
-            if (pos) negate(P, m);
-            std::memcpy(F, P + (nx - 1), size_t(n + 2) * 8);
-        } else {         // the window of [S, 0] x_K (x_K the top K limbs, zero-padded below a shorter x)
-            const int64_t an = n + np + 4;
-            std::memset(S + 2 * n, 0, size_t(an - 2 * n) * 8);
-            const limb *xk = xd + (nx - K);
-            if (nx < K) {
-                std::memset(XK, 0, size_t(K - nx) * 8);
-                std::memcpy(XK + (K - nx), xd, size_t(nx) * 8);
-                xk = XK;
+        } else {
+            st = sbn4::sqr(e, S, yn, size_t(n), tu);
+            if (!st.ok()) return st;
+            if (nx <= n) {   // e exact: S x; E0 = -signed(S x mod B^(n+nx+1)), F its limbs from nx - 1
+                st = sbn4::mul(e, P, S, size_t(2 * n), xd, size_t(nx), tu);
+                if (!st.ok()) return st;
+                const int64_t m = n + nx + 1;
+                pos = P[m - 1] >> 63;
+                if (pos) negate(P, m);
+                std::memcpy(F, P + (nx - 1), size_t(n + 2) * 8);
+            } else {         // the window of [S, 0] x_K (x_K the top K limbs, zero-padded below a shorter x)
+                const int64_t an = n + np + 4;
+                std::memset(S + 2 * n, 0, size_t(an - 2 * n) * 8);
+                const limb *xk = xd + (nx - K);
+                if (nx < K) {
+                    std::memset(XA, 0, size_t(K - nx) * 8);
+                    std::memcpy(XA + (K - nx), xd, size_t(nx) * 8);
+                    xk = XA;
+                }
+                st = sbn4::mulmid(e, F, S, size_t(an), xk, size_t(K), tu);
+                if (!st.ok()) return st;
+                pos = residual_window(F, n + 2);
             }
-            st = sbn4::mulmid(e, F, S, size_t(an), xk, size_t(K), tu);
+            st = high_fresh(high_method(kt, tu), e, H, yn + (n - kt), F + (n - c0 + 1 - w), kt, tu);
             if (!st.ok()) return st;
-            pos = residual_window(F, n + 2);
+            halve(H, kt);
         }
-        st = high_fresh(high_method(kt, tu), e, H, yn + (n - kt), F + (n - c0 + 1 - w), kt, tu);
-        if (!st.ok()) return st;
-        halve(H, kt);
         limb *yp = i == L ? z : Y + (sz.y - np);   // the top level writes z (untouched until here)
         if (i == L) std::memcpy(z + w, yn, size_t(n) * 8);
         newton_update(yp, n, w, H, pos);
@@ -718,10 +836,11 @@ status fp_rsqrt_query_method(int64_t k, int64_t nx, fp_method m, const mul_limit
         p = q;
         return ok_status();
     }
-    if (m != fp_method::newton) return u;
+    if (m != fp_method::newton && m != fp_method::halley) return u;
     int64_t ns[inv_levels_max + 1];
-    const int L = rsqrt_chain(k, tu, ns);
-    const uint64_t own = rsqrt_own_bytes(rsqrt_sizes(ns, L, q.kb));
+    fp_method ty[inv_levels_max + 1];
+    const int L = rsqrt_ladder(k, m, tu, ns, ty);
+    const uint64_t own = rsqrt_own_bytes(rsqrt_sizes(ns, ty, L, q.kb));
     const bool short_room = lim.memory_bytes && lim.memory_bytes < own;
     const mul_limits rest{!lim.memory_bytes ? 0 : short_room ? 1 : lim.memory_bytes - own ? lim.memory_bytes - own : 1,
                           lim.threads};
@@ -729,7 +848,7 @@ status fp_rsqrt_query_method(int64_t k, int64_t nx, fp_method m, const mul_limit
     bool fit = !short_room;
     for (int i = 1; i <= L && fit; ++i) {
         uint64_t bytes = 0;
-        const status r = rsqrt_level_quote(ns[i - 1], ns[i], q.kb, rest, bytes, tu);
+        const status r = rsqrt_level_quote(ty[i], ns[i - 1], ns[i], q.kb, rest, bytes, tu);
         if (r.c == code::insufficient) fit = false;
         else if (!r.ok()) return r;
         else sub = std::max(sub, bytes);
@@ -738,7 +857,7 @@ status fp_rsqrt_query_method(int64_t k, int64_t nx, fp_method m, const mul_limit
         uint64_t need = 0;
         for (int i = 1; i <= L; ++i) {
             uint64_t bytes = 0;
-            const status r = rsqrt_level_quote(ns[i - 1], ns[i], q.kb, mul_limits{1, lim.threads}, bytes, tu);
+            const status r = rsqrt_level_quote(ty[i], ns[i - 1], ns[i], q.kb, mul_limits{1, lim.threads}, bytes, tu);
             if (!r.ok() && r.c != code::insufficient) return r;
             need = std::max(need, bytes);
         }
@@ -760,7 +879,7 @@ fxr fp_rsqrt_execute(const fp_plan &p, const exec &e, limb *z, const fx &x, cons
     if (fp_method(p.method) == fp_method::s_kernel) return sbn4_fp_rsqrt(z, &x, 64 * (((2 - x.e) >> 1) - p.k) + 2);
     SBN4_REQUIRE(std::min<int64_t>(fp::len(x.ns), p.k + 3) == p.kb, "fp rsqrt: x of the plan's limbs");
     fxr out{};
-    const status st = rsqrt_run(e, out, z, x, p.k, tu);
+    const status st = rsqrt_run(e, out, z, x, p.k, fp_method(p.method), tu);
     SBN4_INVARIANT(st.ok(), "fp rsqrt: the ladder within the plan's quote");
     (void)st;
     return out;
@@ -778,11 +897,11 @@ status fp_rsqrt_fresh(const exec &e, fxr &out, limb *z, const fx &x, int64_t lep
         out = sbn4_fp_rsqrt(z, &x, leps);
         return ok_status();
     }
-    const status st = rsqrt_run(e, out, z, x, k, tu);
+    const status st = rsqrt_run(e, out, z, x, k, m, tu);
     if (st.ok() || st.c != code::insufficient) return st;
     fp_plan p;
     const uint64_t room = e.stack.room(1);
-    const status q = fp_rsqrt_query_method(k, fp::len(x.ns), fp_method::newton,
+    const status q = fp_rsqrt_query_method(k, fp::len(x.ns), m,
                                            mul_limits{room ? room : 1, e.team.t ? e.team.width : 1u}, p, tu);
     SBN4_INVARIANT(!q.ok(), "fp rsqrt: the fresh path fails only where the query does");
     return q;
@@ -809,10 +928,11 @@ status inv_into(const exec &e, limb *Y, const fx &b, int64_t h, const tuning &tu
 status rsqrt_into(const exec &e, limb *Y, const fx &x, int64_t h, const tuning &tu) noexcept {
     const int64_t e_top = (2 - x.e) >> 1;
     fxr s{};
-    if (h <= fp::root_max_limbs && fp_route_method(fp_route_op::rsqrt, h, tu) == fp_method::s_kernel) {
+    const fp_method m = fp_route_method(fp_route_op::rsqrt, h, tu);
+    if (h <= fp::root_max_limbs && m == fp_method::s_kernel) {
         s = sbn4_fp_rsqrt(Y, &x, 64 * (e_top - h) + 2);
     } else {
-        const status st = rsqrt_run(e, s, Y, x, h, tu);
+        const status st = rsqrt_run(e, s, Y, x, h, m == fp_method::s_kernel ? fp_method::newton : m, tu);
         if (!st.ok()) return st;
     }
     place_seed(Y, h, s, e_top);
@@ -1162,18 +1282,21 @@ fp_info fp_describe(const fp_plan &p, const tuning &tu) noexcept {
             mul_plan mp;
             if (mul_query(uint64_t(sz.h), uint64_t(sz.h), true, rest2, mp, tu).ok()) d.product = mul_describe(mp);
         }
-    } else if (d.method == fp_method::newton && p.op == uint8_t(fp_route_op::rsqrt)) {   // the top level's residual
+    } else if ((d.method == fp_method::newton || d.method == fp_method::halley) && p.op == uint8_t(fp_route_op::rsqrt)) {
+        // the top level's residual
         int64_t ns[inv_levels_max + 1];
-        const int L = rsqrt_chain(p.k, tu, ns);
-        const uint64_t own2 = rsqrt_own_bytes(rsqrt_sizes(ns, L, p.kb));
+        fp_method ty[inv_levels_max + 1];
+        const int L = rsqrt_ladder(p.k, d.method, tu, ns, ty);
+        const uint64_t own2 = rsqrt_own_bytes(rsqrt_sizes(ns, ty, L, p.kb));
         const mul_limits rest2{p.frame_bytes > own2 ? p.frame_bytes - own2 : 1, p.threads};
         const int64_t n = ns[L - 1];
+        const bool hl = d.method == fp_method::halley;
         if (p.kb <= n) {
             mul_plan mp;
             if (mul_query(uint64_t(2 * n), uint64_t(p.kb), false, rest2, mp, tu).ok()) d.product = mul_describe(mp);
         } else {
             mulmid_plan mp;
-            if (mulmid_query(uint64_t(n + p.k + 4), uint64_t(p.k + 3), rest2, mp, tu).ok()) {
+            if (mulmid_query(uint64_t(hl ? p.k + 3 + n + 2 : n + p.k + 4), uint64_t(hl ? 2 * n : p.k + 3), rest2, mp, tu).ok()) {
                 const mulmid_info mi = mulmid_describe(mp);
                 d.product = mi.product;
                 d.c_min = mi.c_min, d.c_max = mi.c_max;

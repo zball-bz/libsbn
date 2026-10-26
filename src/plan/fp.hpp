@@ -33,7 +33,10 @@ static_assert(fp_inline_max + 1 == int64_t(fp_first_k_min));
 //     root (rsqrt's route), at about half the result's limbs, the first half of the result by a high product, the
 //     residual a - b q0 by sbn4::mulmid (resp. x - s0^2 by sbn4::sqr), its correction by a high product (docs/proofs/
 //     fp-large.md §4, §5).
-enum class fp_method : uint8_t { s_kernel = 0, full = 1, middle = 2, newton = 3, km = 4 };
+//   rsqrt: halley, a third-order level n -> n' <= 3n - 4: y' = y (1 + e/2 + 3e^2/8), the residual by sbn4::mulmid of x's
+//     zero-extended window by Y^2, e^2 from its top squared, the correction by the full product of Y and the window of
+//     4e +- 3e^2 (docs/proofs/fp-large.md §6); the route at each level's size picks that level's method.
+enum class fp_method : uint8_t { s_kernel = 0, full = 1, middle = 2, newton = 3, km = 4, halley = 5 };
 
 // The plan value (contract 05: typed, fixed size, every byte defined; the products' plans are not kept).
 struct fp_plan {

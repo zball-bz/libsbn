@@ -33,8 +33,10 @@ gate::rng R(0x25a7e26);
 sbn4::region reg;
 uint8_t *guard = nullptr;   // a frame of exactly the quote ends at guard + guard_room, a PROT_NONE page
 constexpr size_t guard_room = size_t(1) << 29;
-unsigned ran[4];             // per method
+unsigned ran[6];             // per method
 double worst = 0;            // the largest |z - 1/sqrt(x)| seen, in units of the grid
+double worst_m[6];           // the same per forced method (planned)
+int cur_m = -1;              // the method planned() runs (-1: the route)
 
 // x's limbs by pattern: random; all ones; 2^63 then zeros; a power of B (top limb 1, the rest 0: 1/sqrt(x) = B^e_top
 // at an odd exponent); 1 then random (just above a power of B); 1 then all ones; a small random top limb; B - 1 then
@@ -126,6 +128,7 @@ void check(const char *what, const limb *z, const fxr &r, const fx &x, int64_t l
     const vec X(x.d, x.d + nx);
     const double err = std::exp2(lg(D) - 1 - lg(Z) - lg(X));
     if (err > worst && err < 1000) worst = err;
+    if (cur_m >= 0 && err > worst_m[cur_m] && err < 1000) worst_m[cur_m] = err;
 }
 
 struct operand {
@@ -156,6 +159,7 @@ void planned(const fx &b, int64_t leps, fp_method m) {
     sbn4::frame f(guard + guard_room - p.frame_bytes, p.frame_bytes);
     allocation_watch_start();
     const fxr r = fp_rsqrt_execute(p, sbn4::exec{f}, z.data(), b);
+    cur_m = int(m);
     CHECK(allocation_watch_stop() == 0 && z.intact() && f.used() == 0);
     char what[96];
     std::snprintf(what, sizeof what, "rsqrt method %d k %lld nx %lld", int(m), (long long)k, (long long)nb);
@@ -176,6 +180,7 @@ void planned(const fx &b, int64_t leps, fp_method m) {
         }
     }
     ++ran[unsigned(m)];
+    cur_m = -1;
 }
 
 // The one-call API; then frames below the routed quote: one byte below, a fit or insufficient; half, insufficient with
@@ -220,7 +225,7 @@ void one(int64_t k, int64_t nb, unsigned pattern, bool all_methods) {
     const operand B = make(size_t(nb), eb, pattern, false);
     const int64_t leps = 64 * (((2 - eb) >> 1) - k) + 2 + int64_t(R.below(64));
     if (all_methods)
-        for (fp_method m : {fp_method::s_kernel, fp_method::newton}) planned(B.v, leps, m);
+        for (fp_method m : {fp_method::s_kernel, fp_method::newton, fp_method::halley}) planned(B.v, leps, m);
     fresh(B.v, leps);
 }
 
@@ -269,8 +274,10 @@ int main() {
             CHECK_MSG(peak - base <= bound, "rsqrt k %lld: stack %zu > %zu", (long long)k, peak - base, bound);
             if (k == 65537) std::printf("fp_rsqrt_large_gate: stack at k 65537 %zu B (bound %zu)\n", peak - base, bound);
         }
-    CHECK(ran[unsigned(fp_method::s_kernel)] && ran[unsigned(fp_method::newton)]);
-    std::printf("fp_rsqrt_large_gate: plans run: S kernel %u, newton %u; worst |z - 1/sqrt(x)| %.3f units; %.2f s\n",
-                ran[unsigned(fp_method::s_kernel)], ran[unsigned(fp_method::newton)], worst, gate::seconds() - t0);
+    CHECK(ran[unsigned(fp_method::s_kernel)] && ran[unsigned(fp_method::newton)] && ran[unsigned(fp_method::halley)]);
+    std::printf("fp_rsqrt_large_gate: plans run: S kernel %u, newton %u, halley %u; worst |z - 1/sqrt(x)| %.3f units (S kernel "
+                "%.3f, newton %.3f, halley %.3f); %.2f s\n",
+                ran[unsigned(fp_method::s_kernel)], ran[unsigned(fp_method::newton)], ran[unsigned(fp_method::halley)], worst,
+                worst_m[0], worst_m[3], worst_m[5], gate::seconds() - t0);
     return gate::finish("fp_rsqrt_large_gate");
 }

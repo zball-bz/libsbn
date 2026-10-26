@@ -1401,16 +1401,16 @@ struct fp_item {
     double reps[max_rounds];
     double ns;
 };
-constexpr unsigned fp_nm = 5;   // plan/fp.hpp fp_method's values
-static_assert(unsigned(fp_method::km) + 1 == fp_nm);
+constexpr unsigned fp_nm = 6;   // plan/fp.hpp fp_method's values
+static_assert(unsigned(fp_method::halley) + 1 == fp_nm);
 
 // The methods an operation's route chooses among (plan/fp.hpp fp_method).
 bool fp_candidate(fp_route_op op, fp_method m) {
     switch (op) {
     case fp_route_op::mul: return m == fp_method::s_kernel || m == fp_method::full || m == fp_method::middle;
     case fp_route_op::sqr: return m == fp_method::s_kernel || m == fp_method::full;
-    case fp_route_op::inv:
-    case fp_route_op::rsqrt: return m == fp_method::s_kernel || m == fp_method::newton;
+    case fp_route_op::inv: return m == fp_method::s_kernel || m == fp_method::newton;
+    case fp_route_op::rsqrt: return m == fp_method::s_kernel || m == fp_method::newton || m == fp_method::halley;
     case fp_route_op::div:
     case fp_route_op::sqrt: return m == fp_method::s_kernel || m == fp_method::km;
     }
@@ -1430,11 +1430,22 @@ static_assert(fp_ladder_key_hi == uint64_t(fp::div_max_limbs) && fp_ladder_key_h
 bool fp_ladder(fp_route_op op) { return op == fp_route_op::inv || op == fp_route_op::rsqrt; }
 // The operations whose S kernel competes up to 512 (the grid's end there).
 bool fp_s_end(fp_route_op op) { return op != fp_route_op::mul && op != fp_route_op::sqr; }
-// The first lower level of a ladder at k (plan/fp.cpp ladder_chain: inv g = 2, rsqrt 3).
-int64_t fp_ladder_below(fp_route_op op, uint64_t k) { return int64_t(k + (op == fp_route_op::inv ? 3 : 4)) / 2; }
+// The first lower level of a ladder's top level at k (plan/fp.cpp: inv n' <= 2n - 2, rsqrt Newton 2n - 3, Halley 3n - 4).
+int64_t fp_ladder_below(fp_route_op op, fp_method m, uint64_t k) {
+    return m == fp_method::halley ? int64_t(k + 6) / 3 : int64_t(k + (op == fp_route_op::inv ? 3 : 4)) / 2;
+}
+// The grid: the products' 1/16 octaves to fp_key_hi; inv, div and sqrt to 512 (one method above: the S kernel's end and
+// one key past it); rsqrt to fp_key_hi with 512 (its Newton and Halley ladders compete above 512 too).
 template <class F> void fp_grid(fp_route_op op, F &&f) {
     if (!fp_s_end(op)) return grid(fp_first_k_min, fp_key_hi, f);
     uint64_t last = 0;
+    if (op == fp_route_op::rsqrt) {
+        grid(fp_first_k_min, fp_key_hi, [&](uint64_t k) {
+            if (last < fp_ladder_key_hi && k > fp_ladder_key_hi) f(fp_ladder_key_hi);
+            f(k), last = k;
+        });
+        return;
+    }
     grid(fp_first_k_min, fp_ladder_key_hi, [&](uint64_t k) { f(k), last = k; });
     if (last != fp_ladder_key_hi) f(fp_ladder_key_hi);
     f(fp_ladder_key_hi + 1);
@@ -1627,8 +1638,9 @@ status tune_fp(frame &stack, const tune_options &o, const tuning &base, const ch
         for (size_t i = 0; i < n; ++i) {
             again[i] = false;
             const fp_route_op op = fp_route_op(items[i].op);
-            if (!fp_ladder(op) || items[i].method != uint8_t(fp_method::newton)) continue;
-            const int64_t below = fp_ladder_below(op, items[i].k);
+            if (!fp_ladder(op) || (items[i].method != uint8_t(fp_method::newton) && items[i].method != uint8_t(fp_method::halley)))
+                continue;
+            const int64_t below = fp_ladder_below(op, fp_method(items[i].method), items[i].k);
             if (fp_route_method(op, below, t) == fp_route_method(op, below, base)) continue;
             again[i] = true;
             ++count;
