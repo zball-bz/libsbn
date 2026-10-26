@@ -4,7 +4,8 @@
 // [-1, 1] (docs/proofs/mulmid-error.md). The route as the product's (contract 05): the S tier (the basecase band, u52)
 // by the measured bound in the tuning, above it the measured tables of plan/tuning.hpp (mulmid_route) by an + 1: a
 // PQ16 shape's minus ring, the NTT48 Flat ring, NTT48's transposed truncated transforms (the middle recipe), or the
-// full product. The query quotes the value-stack bytes, the team
+// full product (a shape the key's PQ16 entry does not run, one with a longer short side than the Newton shapes the
+// tables are measured on: the next intervals' entry that runs it, else the full product). The query quotes the value-stack bytes, the team
 // width and the workers' stack exactly (contract 02); execution takes every temporary from the exec's frame, rewound
 // before it returns, and never fails. Callers use api/mulmid.hpp.
 #pragma once

@@ -56,6 +56,9 @@ constexpr unsigned pq16_width(unsigned w) noexcept { return w > 8 ? 8 : w; }
 
 // The route under a rule (an >= bn): the window's transform is about an limbs, so the width rule and the table take
 // k = an + 1 (= len + bn).
+// How many intervals past the key route_rule looks for an entry that runs a shape the key's does not.
+constexpr size_t mid_probe_max = 8;
+
 mid_route route_rule(size_t an, size_t bn, const mul_rule &rule) noexcept {
     const tuning &tu = *rule.tu;
     const size_t len = an - bn + 1;
@@ -67,23 +70,50 @@ mid_route route_rule(size_t an, size_t bn, const mul_rule &rule) noexcept {
     if (!r) return k < mulmid_first_key_min ? small : full;
     if (k < r->first_key || std::min<uint64_t>(len, bn) <= query(r->short_side, std::max<uint64_t>(len, bn))) return small;
     const mulmid_entry &e = query(r->key, k);
+    const unsigned pw = pq16_width(w);
+    auto ring = [&](mulmid_tier t, const core::pq16_shape &s) {
+        return mid_route{t, s, 0, pw > 1 && core::pq16_team_splits(s, pw) ? pw : 1u};
+    };
+    // A shape the key's PQ16 entry does not run (a short side longer than the Newton shapes' the table was measured
+    // on, e.g. fp rsqrt's (3n, 2n)): the first of the next mid_probe_max intervals' entries that runs it (a larger
+    // PQ16 ring, or an NTT48 tier: its own query decides), else the full product (2026-10-26: at the (3n, 2n) shapes
+    // the full product is about 3 M(n), a larger ring 1.8).
+    auto larger = [&]() -> mid_route {
+        const size_t i0 = size_t(&e - r->key.data);
+        for (size_t i = i0 + 1; i < r->key.count && i <= i0 + mid_probe_max; ++i) {
+            const mulmid_entry &f = r->key.data[i];
+            switch (mulmid_tune_tier(f.tier)) {
+            case mulmid_tune_tier::pq16_ring:
+                if (uint64_t(an) + bn <= f.hi && mulmid_pq16_runs(mulmid_shape(f), an, bn))
+                    return ring(mulmid_tier::pq16_ring, mulmid_shape(f));
+                break;
+            case mulmid_tune_tier::pq16_fold:
+                if (mulmid_pq16_fold_runs(mulmid_shape(f), an, bn)) return ring(mulmid_tier::pq16_fold, mulmid_shape(f));
+                break;
+            case mulmid_tune_tier::ntt48_ring: return {mulmid_tier::ntt48_ring, {}, f.np, f.width ? f.width : w};
+            case mulmid_tune_tier::ntt48_middle: return {mulmid_tier::ntt48_middle, {}, f.np, f.width ? f.width : w};
+            case mulmid_tune_tier::ntt48_middle_bailey:
+                return {mulmid_tier::ntt48_middle_bailey, {}, f.np, f.width ? f.width : w};
+            default: return full;
+            }
+        }
+        return full;
+    };
     switch (mulmid_tune_tier(e.tier)) {
     case mulmid_tune_tier::small:
         return small;
     case mulmid_tune_tier::pq16_ring: {
         // A checked table's entry has a ring of at least its interval's keys and runs every total to hi
-        // (tuning_check); a total above hi (a short side longer than the Newton shapes') takes the full product.
-        if (uint64_t(an) + bn > e.hi) return full;
+        // (tuning_check); a total above hi (a short side longer than the Newton shapes') takes a larger ring.
+        if (uint64_t(an) + bn > e.hi) return larger();
         const core::pq16_shape s = mulmid_shape(e);
         SBN4_CHECKED_INVARIANT(mulmid_pq16_runs(s, an, bn), "a checked table's ring runs its interval to hi");
-        const unsigned pw = pq16_width(w);
-        return {mulmid_tier::pq16_ring, s, 0, pw > 1 && core::pq16_team_splits(s, pw) ? pw : 1u};
+        return ring(mulmid_tier::pq16_ring, s);
     }
     case mulmid_tune_tier::pq16_fold: {   // a ring shorter than an + 1, folded (a checked table's runs the Newton shapes)
         const core::pq16_shape s = mulmid_shape(e);
-        if (!mulmid_pq16_fold_runs(s, an, bn)) return full;
-        const unsigned pw = pq16_width(w);
-        return {mulmid_tier::pq16_fold, s, 0, pw > 1 && core::pq16_team_splits(s, pw) ? pw : 1u};
+        if (!mulmid_pq16_fold_runs(s, an, bn)) return larger();
+        return ring(mulmid_tier::pq16_fold, s);
     }
     case mulmid_tune_tier::ntt48_ring:   // on the rule's width or the entry's narrower one (whole primes per rank)
         return {mulmid_tier::ntt48_ring, {}, e.np, e.width ? e.width : w};
