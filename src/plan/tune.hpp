@@ -68,6 +68,8 @@ struct tune_options {
     bool fold = true;           // false: no fold candidates (a same-vocabulary reference table)
     bool mullo_kernels = true;  // false: short products by the full product only (a reference table)
     uint64_t middle_lo = 0;     // tune_mulmid: the NTT48 middle recipe's first key (0: 8192; a reference table)
+    bool mid_short = false;     // tune_mulmid: only the short-side bounds, against base's own serial route (every
+                                // other table base's)
     unsigned fp_ops = 3;        // tune_fp: the operations measured, bits by fp_route_op (default mul and sqr)
     team_view team{};           // the widths of tune_widths within it get routes of their own (led by the caller)
 };
@@ -90,7 +92,8 @@ struct tune_sample {
     unsigned nreps;
     mullo_entry lo;           // mullo: the method timed (width > 1: the rule's)
     uint8_t role;             // fold: 0 just past the ring, 1 the in-place probe; mid_small: bit 0 u52 (else the
-                              // basecase band), bits 1-2 a short-side probe (1: the short side as bn, 2: as the window)
+                              // basecase band), bits 1-2 a short-side probe (1: the short side as bn, 2: as the window);
+                              // mid_full: bit 4 a probe's reference, the route on its shape with no S-tier bound
     uint8_t width;            // the team ranks it ran on (1: serial)
     uint8_t np = 0;           // mid_ntt48: primes
 };

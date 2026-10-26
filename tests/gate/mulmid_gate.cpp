@@ -296,11 +296,13 @@ void plan_layer() {
         CHECK(mulmid_query(an, bn, {}, p).ok());
         CHECK_MSG(mulmid_tier(p.tier) != mulmid_tier::full, "a larger ring for %zu x %zu", an, bn);
     }
-    for (uint32_t i = 0; i < mr.short_side.count; ++i) {
+    for (uint32_t i = 0; i < mr.short_side.count; ++i) {     // the short side as bn, at its bound
         const uint64_t L = std::min<uint64_t>(mr.short_side.key[i], 40000), sb = mr.short_side.data[i];
-        if (!sb) continue;
-        planned_run(L + sb - 1, sb, nullptr, unsigned(L));       // the short side as bn
-        planned_run(L + sb - 1, L, nullptr, unsigned(L) + 1);    // as the window
+        if (sb) planned_run(L + sb - 1, sb, nullptr, unsigned(L));
+    }
+    for (uint32_t i = 0; i < mr.short_window.count; ++i) {   // as the window
+        const uint64_t L = std::min<uint64_t>(mr.short_window.key[i], 40000), sb = mr.short_window.data[i];
+        if (sb) planned_run(L + sb - 1, L, nullptr, unsigned(L) + 1);
     }
     // Coverage (contract 03): every shape gets a plan its tier runs.
     for (size_t an = 1; an <= 400000; an += 1 + an / 32)

@@ -15,10 +15,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'src/gen/tuning_default.hpp'
 RULES = ROOT / 'bench/rules'
-MAGIC, VERSION, HEADER = b'SBN4TUNE', 10, 128
+MAGIC, VERSION, HEADER = b'SBN4TUNE', 11, 128
 SLOTS = ('mul_w2', 'sqr_w2', 'mul_w4', 'sqr_w4', 'mul_w8', 'sqr_w8')   # version 5: the width routes, blob order
 LOW_SLOTS = ('mullo_w2', 'sqrlo_w2', 'mullo_w4', 'sqrlo_w4', 'mullo_w8', 'sqrlo_w8')   # version 6
 MID_SLOTS = ('mulmid', 'mulmid_w2', 'mulmid_w4', 'mulmid_w8', 'mulmid_w16')   # versions 7 (the first four), 8
+MID_TABLES = ('key', 'short', 'window')   # version 11: the narrow windows' bounds (before: the short side's)
 MID_TIERS = ('small', 'pq16_ring', 'ntt48_ring', 'full', 'ntt48_middle', 'ntt48_middle_bailey', 'pq16_fold')
 FP_SLOTS = ('fp_mul', 'fp_sqr', 'fp_inv', 'fp_rsqrt', 'fp_div', 'fp_sqrt')   # version 10, plan/tuning.hpp fp_route_op
 METHODS_ROWS = ('full', 'u52', 'mulders', 'rows')
@@ -71,7 +72,7 @@ def parse(blob):
     routes = struct.unpack_from('<I', blob, 96)[0]
     mids = len(MID_SLOTS) if version >= 8 else len(MID_SLOTS) - 1 if version == 7 else 0
     want = 2 + (len(SLOTS) if version >= 5 else 0) + mids + (len(FP_SLOTS) if version >= 10 else 0)
-    if version not in (3, 4, 5, 6, 7, 8, 9, VERSION) or size != len(blob) or routes != want:
+    if version not in (3, 4, 5, 6, 7, 8, 9, 10, VERSION) or size != len(blob) or routes != want:
         sys.exit(f'tuning blob: bad header (version {version}, want {VERSION})')
     if fnv(blob[:24] + b'\0' * 8 + blob[32:]) != checksum:
         sys.exit('tuning blob: checksum mismatch')
@@ -113,7 +114,10 @@ def parse(blob):
             if present:
                 key, at = read_block(blob, at, False, mid=True)
                 short, at = read_block(blob, at, False)
-                mids[k] = {'first': first, 'basecase_bn': basecase_bn, 'key': key, 'short': short}
+                window = short
+                if version >= 11:
+                    window, at = read_block(blob, at, False)
+                mids[k] = {'first': first, 'basecase_bn': basecase_bn, 'key': key, 'short': short, 'window': window}
     fps = [None] * len(FP_SLOTS)   # versions up to 9: no fp routes (each operation's own rule)
     if version >= 10:
         for k in range(len(FP_SLOTS)):
@@ -210,7 +214,7 @@ def render(path):
         if r is None:
             lines.append(f'inline constexpr plan::mulmid_route tuning_{name} = {{}};')
             continue
-        for tab in ('key', 'short'):
+        for tab in MID_TABLES:
             b = r[tab]
             lines.append(f'inline constexpr uint16_t tuning_{name}_{tab}_head[3] = {{{", ".join(map(str, b["head"]))}}};   '
                          '// offset, classes, keys')
@@ -222,11 +226,12 @@ def render(path):
                 lines += array('plan::mulmid_entry', f'tuning_{name}_key_data',
                                [f'{{{a}, {b_}, {c}, {d}, {e}, {h}u, {q}, {w}}}' for a, b_, c, d, e, h, q, w in b['data']], 3)
             else:
-                lines += array('uint32_t', f'tuning_{name}_short_data', b['data'], 16)
-        k, s = f'tuning_{name}_key', f'tuning_{name}_short'
+                lines += array('uint32_t', f'tuning_{name}_{tab}_data', b['data'], 16)
+        k, s, w = (f'tuning_{name}_{tab}' for tab in MID_TABLES)
         lines.append(f'inline constexpr plan::mulmid_route tuning_{name} = {{{r["first"]}, {r["basecase_bn"]}, '
                      f'{{{k}_head[0], {k}_head[1], {k}_head[2], 4, sizeof(plan::mulmid_entry), {k}_prefix, {k}_key, {k}_data}}, '
-                     f'{{{s}_head[0], {s}_head[1], {s}_head[2], 4, 4, {s}_prefix, {s}_key, {s}_data}}}};')
+                     f'{{{s}_head[0], {s}_head[1], {s}_head[2], 4, 4, {s}_prefix, {s}_key, {s}_data}}, '
+                     f'{{{w}_head[0], {w}_head[1], {w}_head[2], 4, 4, {w}_prefix, {w}_key, {w}_data}}}};')
     lines.append('// The fp operations\' routes (plan/tuning.hpp tuning::fp, plan/fp.hpp fp_method); {} where the blob has none.')
     for name, r in zip(FP_SLOTS, fps):
         if r is None:

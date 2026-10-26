@@ -119,8 +119,9 @@ using mullo_table = key_table<uint32_t, mullo_entry>;
 // The middle product's route (docs/design/mulmid.md, 2026-10-25): by k = an + 1 = len + bn (the transform a ring
 // product needs), measured on the Newton shapes (2n - 1) x n; each interval one choice: small (the S tier, plan/mulmid.cpp:
 // u52 or the basecase), a PQ16 shape's minus ring (for totals an + bn up to hi; above it the full product), the NTT48
-// Flat ring of np primes, or the full product. A shorter side min(len, bn) up to a bound over the longer side goes to
-// the S tier.
+// Flat ring of np primes, or the full product. A short bn up to a bound over len, or a narrow window len up to a bound
+// over bn, goes to the S tier (two bounds since 2026-10-26: one for both kept the short bn's, which loses first, and
+// sent fp sqrt's 77-limb windows over 512 limbs to a PQ16 ring 1.4x slower than u52).
 enum class mulmid_tune_tier : uint8_t { small = 0, pq16_ring = 1, ntt48_ring = 2, full = 3, ntt48_middle = 4,
                                         ntt48_middle_bailey = 5, pq16_fold = 6 };
 struct mulmid_entry {
@@ -141,7 +142,8 @@ struct mulmid_route {
     uint32_t first_key;                         // keys below go to the S tier
     uint32_t basecase_bn;                       // the S tier: the basecase band up to this bn, u52 above where it runs
     key_table<uint32_t, mulmid_entry> key;      // by an + 1 (key.count 0: no table, the full product)
-    key_table<uint32_t, uint32_t> short_side;   // by the longer of len, bn: the longest shorter side for the S tier
+    key_table<uint32_t, uint32_t> short_side;     // bn <= len, by len: the longest bn for the S tier
+    key_table<uint32_t, uint32_t> short_window;   // len < bn, by bn: the longest window for the S tier
 };
 constexpr core::pq16_shape mulmid_shape(const mulmid_entry &e) noexcept {
     return {e.nfull, e.radix ? e.nfull / e.radix : 0, e.radix, false, core::pq16::Recipe(e.recipe),

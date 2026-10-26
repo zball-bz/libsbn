@@ -68,7 +68,8 @@ mid_route route_rule(size_t an, size_t bn, const mul_rule &rule) noexcept {
     const unsigned w = mid_width(k, rule.threads);
     const mulmid_route *r = mulmid_route_for(tu, w, k);
     if (!r) return k < mulmid_first_key_min ? small : full;
-    if (k < r->first_key || std::min<uint64_t>(len, bn) <= query(r->short_side, std::max<uint64_t>(len, bn))) return small;
+    // A short bn or a narrow window: the S tier to its own bound (tuning.hpp mulmid_route).
+    if (k < r->first_key || (len < bn ? len <= query(r->short_window, bn) : bn <= query(r->short_side, len))) return small;
     const mulmid_entry &e = query(r->key, k);
     const unsigned pw = pq16_width(w);
     auto ring = [&](mulmid_tier t, const core::pq16_shape &s) {

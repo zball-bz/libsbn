@@ -802,10 +802,17 @@ constexpr uint64_t mid_ntt_key_lo = 8192;
 constexpr uint64_t mid_bailey_key_lo = uint64_t(1) << 18, mid_bailey_key_lo_serial = uint64_t(1) << 21;
 constexpr size_t mid_bn_lo = 4, mid_bn_hi = 64;           // the S tier's crossover
 constexpr uint64_t mid_short_work = uint64_t(1) << 23;    // short-side probes up to this band (limb products)
+// The middle product's short sides: short_b with steps of at most 1.25 from 32 (2026-10-26: u52 crosses the route
+// between 64 and 96 at bn 512, where fp sqrt's km_root windows run).
+constexpr uint32_t mid_short_b[] = {1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256};
+constexpr size_t n_mid_short_b = sizeof mid_short_b / sizeof mid_short_b[0];
 constexpr size_t mid_max_items = 16384;
 constexpr uint64_t mid_operand = mid_ring_key_hi + 1024;
 constexpr size_t mid_max_rings = 5 * 7 * 96;   // widths 1, 2, 4, 8, 16 by 4 .. 10 primes on the 1/8-octave grid to 2^23
 constexpr uint8_t mid_u52 = 1, mid_probe_bn = 2, mid_probe_len = 4;   // tune_sample::role bits of mid items
+// A short-side probe's reference: the route on the probe's own shape with no S-tier bound (a mid_full item, its plan
+// the route's; role also the probe's bit)
+constexpr uint8_t mid_route_ref = 16;
 // mid_pq16: the ring timed at 3/4 of its top key too (2026-10-25, bench/runs/2026-10-25_mulmid-v: a ring is not a
 // constant, at 0.85-0.9 of its top key it took 0.89 of its top time, and the constant made the Flat middle win keys
 // 24577-47075 that the ring runs 0.87-0.93 of it in bh's same-run pairs); its cost interpolated between the two
@@ -953,10 +960,45 @@ bool mid_small_u52(uint64_t an, uint64_t bn, unsigned basecase_bn) {
     return an > 16 && bn > basecase_bn && core::mulmid_u52_supported(an, bn);
 }
 
-// One route from the measured items: at width 1 the serial route with its short-side bounds, at width > 1 the route
-// there (the rings that split and the full product at that width, every other candidate serial; serial's short side).
+// The short-side bounds (tuning.hpp mulmid_route): per quarter octave of the longer side L, the longest short side s of
+// the grid with the S tier never slower than the route on that shape with no bound (its reference; none: the route
+// takes the S tier there itself; keys below `first` are the S tier's), as bn (short_side, by len) and as the window
+// (short_window, by bn), each its own bound.
+void mid_short_tables(frame &stack, const mid_item *items, size_t n, uint64_t first, mulmid_route &out) {
+    const unsigned q_lo = quarter(short_a_lo), q_hi = quarter(short_a_hi);
+    for (const uint8_t probe : {mid_probe_bn, mid_probe_len}) {
+        uint64_t *skey = stack.take<uint64_t>(q_hi - q_lo + 1);
+        uint32_t *sval = stack.take<uint32_t>(q_hi - q_lo + 1);
+        size_t ns_runs = 0;
+        for (unsigned q = q_lo; q <= q_hi; ++q) {
+            const uint64_t L = quarter_first(q);
+            uint32_t keep = 0;
+            for (size_t j = 0; j < n_mid_short_b && mid_short_b[j] < L; ++j) {
+                const uint64_t sb = mid_short_b[j], k = L + sb, bn = probe == mid_probe_bn ? sb : L;
+                bool wins = k < first;
+                if (!wins) {
+                    const mid_item *pr = nullptr, *ref = nullptr;
+                    for (size_t i = 0; i < n; ++i)
+                        if ((items[i].role & probe) && items[i].an + 1 == k && items[i].bn == bn)
+                            (items[i].role & mid_route_ref ? ref : pr) = &items[i];
+                    wins = pr && (!ref || pr->ns <= ref->ns);
+                }
+                if (!wins) break;
+                keep = uint32_t(sb);
+            }
+            const uint64_t end = q == q_hi ? inf : quarter_first(q + 1) - 1;
+            if (ns_runs && sval[ns_runs - 1] == keep) skey[ns_runs - 1] = end;
+            else skey[ns_runs] = end, sval[ns_runs++] = keep;
+        }
+        (probe == mid_probe_bn ? out.short_side : out.short_window) =
+            make_table<uint32_t>(stack, key_class(short_a_lo), skey, sval, ns_runs);
+    }
+}
+
+// One route from the measured items: at width 1 the serial route, at width > 1 the route there (the rings that split
+// and the full product at that width, every other candidate serial); the short-side bounds later (mid_short_tables).
 status mid_build(frame &stack, const tune_options &o, const mid_item *items, size_t n, const ring_ref *rr, size_t nr,
-                 unsigned width, unsigned basecase_bn, const mulmid_route *serial, mulmid_route &out) {
+                 unsigned width, unsigned basecase_bn, mulmid_route &out) {
     const uint64_t first = width > 1 ? team_min_total : mid_first_key;
     // At a width: the full product there, a PQ16 ring split on min(width, 8) ranks where it splits (as the route runs
     // it), every other candidate serial.
@@ -1130,46 +1172,6 @@ status mid_build(frame &stack, const tune_options &o, const mid_item *items, siz
     out.first_key = uint32_t(first);
     out.basecase_bn = basecase_bn;
     out.key = make_table<uint32_t>(stack, key_class(first), ends, ent, niv);
-    if (width > 1) {
-        out.short_side = serial->short_side;
-        return ok_status();
-    }
-    // Short-side bounds: per quarter octave of the longer side L, the longest short side s of the grid with the S
-    // tier never slower than the table's choice at key L + s, the short side as bn and as the window.
-    auto table_at = [&](uint64_t k) {
-        size_t j = 0;
-        while (j + 1 < niv && ends[j] < k) ++j;
-        return who[j] < nc ? cs[who[j]].at(k) : INFINITY;
-    };
-    const unsigned q_lo = quarter(short_a_lo), q_hi = quarter(short_a_hi);
-    uint64_t *skey = stack.take<uint64_t>(q_hi - q_lo + 1);
-    uint32_t *sval = stack.take<uint32_t>(q_hi - q_lo + 1);
-    size_t ns_runs = 0;
-    for (unsigned q = q_lo; q <= q_hi; ++q) {
-        const uint64_t L = quarter_first(q);
-        uint32_t keep = 0;
-        for (size_t j = 0; j < n_short_b && short_b[j] < L; ++j) {
-            const uint64_t sb = short_b[j], k = L + sb;
-            bool wins = k < first;
-            if (!wins) {
-                const mid_item *pb = nullptr, *pl = nullptr;
-                for (size_t i = 0; i < n && !(pb && pl); ++i) {
-                    const mid_item &it = items[i];
-                    if (it.kind != tune_kind::mid_small || it.an + 1 != k) continue;
-                    if ((it.role & mid_probe_bn) && it.bn == sb) pb = &it;
-                    if ((it.role & mid_probe_len) && it.bn == L) pl = &it;
-                }
-                const double t = table_at(k);
-                wins = pb && pl && pb->ns <= t && pl->ns <= t;
-            }
-            if (!wins) break;
-            keep = uint32_t(sb);
-        }
-        const uint64_t end = q == q_hi ? inf : quarter_first(q + 1) - 1;
-        if (ns_runs && sval[ns_runs - 1] == keep) skey[ns_runs - 1] = end;
-        else skey[ns_runs] = end, sval[ns_runs++] = keep;
-    }
-    out.short_side = make_table<uint32_t>(stack, key_class(short_a_lo), skey, sval, ns_runs);
     return ok_status();
 }
 
@@ -1213,6 +1215,73 @@ status tune_mulmid(frame &stack, const tune_options &o, const tuning &base, cons
         ++n;
         return true;
     };
+    // The short sides: the S tier's kernel with the short side as bn and as the window.
+    auto short_probes = [&](unsigned basecase_bn) {
+        for (unsigned q = quarter(short_a_lo); q <= quarter(short_a_hi); ++q) {
+            const uint64_t L = quarter_first(q);
+            for (size_t j = 0; j < n_mid_short_b && mid_short_b[j] < L && mid_short_b[j] * L <= mid_short_work; ++j) {
+                const uint64_t sb = mid_short_b[j], an = L + sb - 1;
+                if (an + 1 < mid_first_key) continue;
+                add(tune_kind::mid_small, an, sb, uint8_t(mid_probe_bn | (mid_small_u52(an, sb, basecase_bn) ? mid_u52 : 0)), 1, nullptr);
+                add(tune_kind::mid_small, an, L, uint8_t(mid_probe_len | (mid_small_u52(an, L, basecase_bn) ? mid_u52 : 0)), 1, nullptr);
+            }
+        }
+    };
+    auto write = [&](const tuning &t) {
+        bytes = tuning_serialize(t, machine, out, cap);
+        if (bytes > cap) {
+            status r;
+            r.c = code::insufficient;
+            r.about = subject::memory_bytes;
+            r.needed = bytes;
+            r.limit = cap;
+            return r;
+        }
+        return ok_status();
+    };
+    // The short-side bounds of t's serial route (the width classes take them too): each probe's S tier against the
+    // route t takes for that shape with no bound (2026-10-26: a window over a long bn has a longer total than its key's
+    // Newton shape and takes a larger ring, at bn 512 about 1.3x the Newton shape's).
+    auto short_stage = [&](tuning &t, unsigned basecase_bn) -> status {
+        const size_t s0 = n;
+        short_probes(basecase_bn);
+        const size_t s1 = n;
+        tuning nb = t;
+        const uint64_t open = inf;
+        const uint32_t none = 0;
+        nb.mulmid.short_side = nb.mulmid.short_window = make_table<uint32_t>(stack, key_class(short_a_lo), &open, &none, 1);
+        for (size_t i = s0; i < s1; ++i) {
+            const mid_item p = items[i];
+            if (!add(tune_kind::mid_full, p.an, p.bn, uint8_t(mid_route_ref | (p.role & (mid_probe_bn | mid_probe_len))), 1,
+                     nullptr))
+                break;
+            mid_item &r = items[n - 1];
+            const bool runs = mulmid_query(size_t(p.an), size_t(p.bn), mul_limits{0, 1}, r.plan, nb).ok();
+            const mulmid_tier rt = mulmid_tier(r.plan.tier);
+            if (!runs || rt == mulmid_tier::u52 || rt == mulmid_tier::basecase) --n;   // the S tier there anyway
+        }
+        if (n >= mid_max_items) {   // a probe without its reference would count as won
+            status r;
+            r.c = code::insufficient;
+            return r;
+        }
+        status st = mid_measure(stack, o, io, items, s0, n, nb, rounds, report, ctx);
+        if (!st.ok()) return st;
+        mid_short_tables(stack, items + s0, n - s0, t.mulmid.first_key, t.mulmid);
+        for (auto &m : t.mulmid_w)
+            if (m.key.count) m.short_side = t.mulmid.short_side, m.short_window = t.mulmid.short_window;
+        return ok_status();
+    };
+    if (o.mid_short) {   // only the short-side bounds, on base's routes
+        tuning t = base;
+        if (!t.mulmid.key.count) {
+            status r;
+            r.c = code::unsupported;
+            return r;
+        }
+        if (!(s = short_stage(t, t.mulmid.basecase_bn)).ok()) return s;
+        return write(t);
+    }
     // Stage 1: the S tier's crossover, the basecase band against u52 on the Newton shapes (2 bn - 1) x bn.
     for (uint64_t bn = mid_bn_lo; bn <= mid_bn_hi; ++bn) {
         add(tune_kind::mid_small, 2 * bn - 1, bn, 0, 1, nullptr);
@@ -1340,16 +1409,6 @@ status tune_mulmid(frame &stack, const tune_options &o, const tuning &base, cons
         }
     };
     full_grid(mid_first_key, 1);
-    // The short sides: the S tier's kernel with the short side as bn and as the window.
-    for (unsigned q = quarter(short_a_lo); q <= quarter(short_a_hi); ++q) {
-        const uint64_t L = quarter_first(q);
-        for (size_t j = 0; j < n_short_b && short_b[j] < L && short_b[j] * L <= mid_short_work; ++j) {
-            const uint64_t sb = short_b[j], an = L + sb - 1;
-            if (an + 1 < mid_first_key) continue;
-            add(tune_kind::mid_small, an, sb, uint8_t(mid_probe_bn | (mid_small_u52(an, sb, basecase_bn) ? mid_u52 : 0)), 1, nullptr);
-            add(tune_kind::mid_small, an, L, uint8_t(mid_probe_len | (mid_small_u52(an, L, basecase_bn) ? mid_u52 : 0)), 1, nullptr);
-        }
-    }
     // Stage 3: with a team, the PQ16 rings that split at each width and the full product there.
     for (unsigned wi = 0; wi < nw; ++wi) {
         const unsigned w = widths[wi];
@@ -1373,20 +1432,12 @@ status tune_mulmid(frame &stack, const tune_options &o, const tuning &base, cons
     tuning t = base;
     t.mulmid = {};
     for (auto &m : t.mulmid_w) m = {};
-    if (!(s = mid_build(stack, o, items, n, rr, nr, 1, basecase_bn, nullptr, t.mulmid)).ok()) return s;
+    if (!(s = mid_build(stack, o, items, n, rr, nr, 1, basecase_bn, t.mulmid)).ok()) return s;
     for (unsigned wi = 0; wi < nw; ++wi)
-        if (!(s = mid_build(stack, o, items, n, rr, nr, widths[wi], basecase_bn, &t.mulmid, t.mulmid_w[mulmid_width_index(widths[wi])])).ok())
+        if (!(s = mid_build(stack, o, items, n, rr, nr, widths[wi], basecase_bn, t.mulmid_w[mulmid_width_index(widths[wi])])).ok())
             return s;
-    bytes = tuning_serialize(t, machine, out, cap);
-    if (bytes > cap) {
-        status r;
-        r.c = code::insufficient;
-        r.about = subject::memory_bytes;
-        r.needed = bytes;
-        r.limit = cap;
-        return r;
-    }
-    return ok_status();
+    if (!(s = short_stage(t, basecase_bn)).ok()) return s;
+    return write(t);
 }
 
 // ---- The fp operations' routes (tune.hpp tune_fp; docs/design/fp-large.md steps 1-2) ----
