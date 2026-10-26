@@ -260,9 +260,11 @@ bool blocked_setup(size_t an, size_t bn, const unbal_entry &u, const tuning &tu,
     }
     if (k != unbal_kernel::pq16) return false;
     // Per chunk multiple m' (2, 4, 8 up to the entry's m; an entry of m 1: 1): the chunks as long as the ring of the
-    // route's transform at (m' + 1) bn holds with b (a fold's ring there), evened out, on the route's first direct shape
-    // at their own total or above (route_direct) where its ring is shorter (2026-10-27: past a step of q the chunks
-    // filled 2/3 of the ring; bn 215 at an 1876-2432 took 1.12-1.28x the route by the total); among the m' of at least
+    // route's transform at (m' + 1) bn holds with b (a fold's ring there, its shape running them unwrapped), evened out,
+    // on the route's first direct shape at their own total or above (route_direct) where its ring is shorter
+    // (2026-10-27: past a step of q the chunks filled 2/3 of the ring; bn 215 at an 1876-2432 took 1.12-1.28x the route
+    // by the total; route_direct's shape past a fold, also when longer, put bn 76-91 on rings of 800 for 640, 1.2-1.4x
+    // slower); a shape that does not run them: spectrum_query's for their total. Among the m' of at least
     // two chunks the cheapest by core::pq16's cost model: b's forward and each chunk's forward and inverse, (2q + 1) / 3
     // of a chunk's product, and q / 6 more for the sums and each application's setup (bench/runs/2026-10-27_blocked:
     // within 0.3-0.7 % of the fastest m at bn 128-16384, ratios 2-32; m' 1 never won). No search of the envelope per m'
@@ -279,9 +281,8 @@ bool blocked_setup(size_t an, size_t bn, const unbal_entry &u, const tuning &tu,
         const size_t q = (an + ring0 - bn - 1) / (ring0 - bn);
         if (q < 2) continue;
         const size_t c = (an + q - 1) / q;
-        core::pq16_shape cs{};
-        if (route_direct(c + bn, tu, pw16, cs) && (t0 == mul_tier::pq16_fold || core::pq16_ring_limbs(cs) < ring0)) s = cs;
-        else if (t0 == mul_tier::pq16_fold) continue;
+        core::pq16_shape cs{};   // else the shape at (m' + 1) bn: its ring holds the chunk (a fold's ring unwrapped)
+        if (route_direct(c + bn, tu, pw16, cs) && core::pq16_ring_limbs(cs) < ring0) s = cs;
         const double cost = core::pq16::native_cost_of(s, c, bn) * double(5 * q + 2);
         if (!pq || cost < pcost) ps = s, pq = q, pcost = cost;
     }
@@ -290,7 +291,9 @@ bool blocked_setup(size_t an, size_t bn, const unbal_entry &u, const tuning &tu,
     br.c = (an + pq - 1) / pq;
     br.d = pq * br.c - an;
     const spectrum_use uses[2] = {{br.c, bn, spectrum_mode::linear}, {br.c - 1, bn, spectrum_mode::linear}};
-    if (!spectrum_query_on(ps, uses, br.c > 1 ? 2u : 1u, br.sp, tu, pw16).ok()) return false;
+    const unsigned nu = br.c > 1 ? 2u : 1u;
+    if (!spectrum_query_on(ps, uses, nu, br.sp, tu, pw16).ok() && !spectrum_query(br.c + bn, uses, nu, br.sp, tu).ok())
+        return false;
     br.pw = br.sp.width > 1 ? br.sp.width : 1;
     return true;
 }
