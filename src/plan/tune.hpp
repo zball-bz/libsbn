@@ -73,6 +73,7 @@ struct tune_options {
     unsigned fp_ops = 3;        // tune_fp: the operations measured, bits by fp_route_op (default mul and sqr)
     unsigned unbal_width = 0;   // tune_unbal: only this width's table (1 the serial one, 2 .. 16), the others base's;
                                 // 0 every width
+    uint64_t unbal_rows_hi = 0; // tune_unbal: only the rows up to this bn, base's entries above (0: every row)
     team_view team{};           // the widths of tune_widths within it get routes of their own (led by the caller)
 };
 
@@ -162,7 +163,7 @@ inline constexpr uint64_t fp_key_hi = uint64_t(1) << 22;
 // stays within `tolerance` of the route by the total (none: never; u52 chunks: only the ratios past u52_max_limbs,
 // ratio 2 when it wins at every one of them). unbal samples: role = kernel << 4 | team << 3 |
 // log2 m (0: the route by the total), width the ranks.
-// The mul route's short-side bounds measured alone (2026-10-27), written with every other table of `base`: per quarter
+// The mul route's short-side bounds measured alone (2026-10-27), written with every other table of `base`: per 1/16
 // octave of the longer side a from 128 to 2^17, the small dispatch (u52 within its range, else the basecase rows) and
 // the route by the total (base's tables without the bound and the unbalanced routes) on the shape a x b, serially, for
 // b on the full tune's grid to 32 then every 1/16 octave to 256 (to 64 above the u52 range); the bound the longest b to

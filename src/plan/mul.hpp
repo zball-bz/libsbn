@@ -57,6 +57,15 @@ mul_tier route_mul(size_t an, size_t bn, bool square, const tuning &tu = default
 // (gen::route_mul_scalar_an: bn 1 at every an), false for every other shape (route_mul decides those). route_mul starts
 // with it, so the inline path below cannot disagree.
 static_assert(gen::route_mul_u52_max <= core::u52_max_limbs && gen::route_sqr_u52_max <= core::u52_max_limbs);
+// The products the S tier runs without a frame (sbn4::mul's inline path, mul_s): both sides within route_mul_u52_max,
+// or, on the default tables (which send them to the small dispatch: gen::route_mul_u52_short_bn), a short side within
+// route_mul_u52_short_bn of a longer side within the u52 range (2026-10-27: they paid mul_fresh's 10-14 ns). Other
+// tables route those themselves (route_mul, which the tuner times, never takes the second rule).
+constexpr bool mul_inline_s(size_t an, size_t bn, bool default_tables) noexcept {
+    const size_t hi = an < bn ? bn : an, lo = an < bn ? an : bn;
+    return hi <= gen::route_mul_u52_max ||
+           (default_tables && hi <= core::u52_max_limbs && lo <= gen::route_mul_u52_short_bn);
+}
 constexpr bool route_mul_s(size_t an, size_t bn, bool square, mul_tier &t) noexcept {
     if (an <= (square ? gen::route_sqr_basecase_max : gen::route_mul_basecase_max) ||
         (!square && bn <= gen::route_mul_scalar_bn_max && an <= gen::route_mul_scalar_an[bn])) {
@@ -159,9 +168,8 @@ status mul_ntt48_fold(const exec &e, core::limb *r, const core::limb *a, size_t 
 status mul_ntt48(const exec &e, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
                  bool square) noexcept;
 
-// The S tier above the inline shapes, both sides within the u52 threshold of products (every
-// such shape is S tier, squares too): route_mul_s picks basecase or u52 and the kernel is a
-// tail call. No frame, every argument in a register: mul_fresh's frame (it also holds the M
+// The S tier above the inline shapes, the shapes of mul_inline_s (every such shape is S tier,
+// squares too): route_mul_s picks the basecase where it takes it, else u52, and the kernel is a tail call. No frame, every argument in a register: mul_fresh's frame (it also holds the M
 // and L tiers) cost 2-5 ns a call (bench/runs/2026-10-19_step1/callcost).
 static_assert(gen::route_mul_u52_max <= gen::route_sqr_u52_max);
 void mul_s(core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn) noexcept;

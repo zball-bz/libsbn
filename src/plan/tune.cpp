@@ -1822,23 +1822,34 @@ status tune_short(frame &stack, const tune_options &o, const tuning &base, const
         }
         return ns;
     };
-    const unsigned q_lo = quarter(short_a_lo), q_hi = quarter(short_a_hi);
-    uint64_t *skey = stack.take<uint64_t>(q_hi - q_lo + 1);
-    uint32_t *sval = stack.take<uint32_t>(q_hi - q_lo + 1);
+    // classes of 1/16 octave of a (a quarter octave was too coarse: the bound falls from 170 to 97 over a = 279..395)
+    // (and one more boundary at u52_max_limbs: the small dispatch is u52 up to it, the basecase rows past it)
+    const unsigned j_lo = 16 * 7, j_hi = 16 * 17;   // a from 128 to 2^17
+    uint64_t firsts[j_hi - j_lo + 2];
+    size_t nc = 0;
+    for (unsigned j = j_lo; j <= j_hi; ++j) {
+        const uint64_t f = uint64_t(std::llround(std::exp2(j / 16.0)));
+        if (nc && firsts[nc - 1] <= core::u52_max_limbs && f > core::u52_max_limbs + 1) firsts[nc++] = core::u52_max_limbs + 1;
+        firsts[nc++] = f;
+    }
+    uint64_t *skey = stack.take<uint64_t>(nc);
+    uint32_t *sval = stack.take<uint32_t>(nc);
     size_t ns_runs = 0;
-    for (unsigned q = q_lo; q <= q_hi; ++q) {
+    for (size_t q = 0; q < nc; ++q) {
         // the longest grid b from which the small dispatch is never more than `tolerance` slower than the route by the
         // total at every smaller grid b (totals below the route's first go to the small dispatch anyway)
-        const uint64_t a = quarter_first(q);
+        const uint64_t a = firsts[q];
         uint32_t keep = 0;
         for (uint32_t b : short_fine_b) {
             if (b >= a || (a > core::u52_max_limbs && b > short_b_basecase_max)) break;
-            if (a + b >= base.mul.first_total &&
+            // timed only where the two route differently (the S tier's basecase, or a total the table gives to u52: the
+            // same call twice, whose noise ended a class at b = 1)
+            if (a + b >= base.mul.first_total && route_mul(a, b, false, small) != route_mul(a, b, false, total) &&
                 !(timed(small, a, b, false) <= timed(total, a, b, true) * (1 + o.tolerance)))
                 break;
             keep = b;
         }
-        const uint64_t end = q == q_hi ? inf : quarter_first(q + 1) - 1;
+        const uint64_t end = q + 1 == nc ? inf : firsts[q + 1] - 1;
         if (ns_runs && sval[ns_runs - 1] == keep) skey[ns_runs - 1] = end;
         else skey[ns_runs] = end, sval[ns_runs++] = keep;
     }
@@ -1912,7 +1923,10 @@ status tune_unbal(frame &stack, const tune_options &o, const tuning &base, const
             for (unsigned r : unbal_ratios)
                 if (uint64_t(r) * bn <= unbal_an_cap) ratios[nr++] = r;
             unbal_entry pick{UINT32_MAX, uint8_t(unbal_kernel::none), 1, 0, 0};
-            if (nr) {
+            const unbal_table &bt0 = slot < 0 ? base.unbal : base.unbal_w[slot];
+            if (o.unbal_rows_hi && bn > o.unbal_rows_hi) {   // base's row, unmeasured
+                if (bt0.count) pick = query(bt0, bn);
+            } else if (nr) {
                 // The candidates at the largest ratio: the fastest per limb (the asymptote) is the row's kernel.
                 const uint64_t an_big = ratios[nr - 1] * bn;
                 double best = INFINITY;

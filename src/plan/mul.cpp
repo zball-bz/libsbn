@@ -24,10 +24,13 @@ constexpr mul_tier small_tier(size_t an) noexcept { return an <= core::u52_max_l
 
 // The route by the total (the one-dimensional tables; an >= bn, past the S tier): a short side to the small dispatch,
 // else the entry of an + bn.
-mul_tier route_total(size_t an, size_t bn, bool square, const tuning &tu, core::pq16_shape *shape, unsigned width) noexcept {
+// short_bound false: the table's entry at the total even for a short side (the blocked tier's transform for its
+// chunks: 2026-10-27 the short sides to 91-103 sent that lookup to u52 and refused every PQ16 chunk of bn 64-103).
+mul_tier route_total(size_t an, size_t bn, bool square, const tuning &tu, core::pq16_shape *shape, unsigned width,
+                     bool short_bound = true) noexcept {
     const uint64_t total = uint64_t(an) + bn;
     const tune_route &r = tune_route_for(tu, square, width, total);
-    if (total < r.first_total || bn <= tune_short(r, an)) return small_tier(an);
+    if (total < r.first_total || (short_bound && bn <= tune_short(r, an))) return small_tier(an);
     const tune_entry &e = tune_lookup(r, total);
     switch (tune_tier(e.tier)) {
     case tune_tier::small:
@@ -240,7 +243,7 @@ bool blocked_setup(size_t an, size_t bn, const unbal_entry &u, const tuning &tu,
     }
     if (k != unbal_kernel::pq16) return false;
     core::pq16_shape s{};
-    const mul_tier t = route_total(m, bn, false, tu, &s, pw16);   // a product on the team: that width's route's shape
+    const mul_tier t = route_total(m, bn, false, tu, &s, pw16, false);   // on the team: that width's route's shape
     if (t != mul_tier::pq16 && t != mul_tier::pq16_fold) return false;
     const size_t ring = core::pq16_ring_limbs(s);
     if (ring <= bn) return false;
@@ -746,7 +749,7 @@ void mul_s(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noexcept
         std::swap(an, bn);
     }
     mul_tier t = mul_tier::u52;
-    route_mul_s(an, bn, square, t);   // always true here (both sides within the u52 threshold)
+    route_mul_s(an, bn, square, t);   // the basecase where it takes it, else u52 (every mul_inline_s shape)
     if (t == mul_tier::u52) return core::mul_u52(r, a, an, b, bn);
     if (square) return core::sqr_basecase(r, a, an);
     return core::mul_basecase(r, a, an, b, bn);
@@ -759,7 +762,7 @@ void sqr_s(limb *r, const limb *a, size_t n) noexcept {
 
 mul_need mul_need_of(size_t an, size_t bn, bool square, const mul_rule &rule) noexcept {
     if (an < bn) std::swap(an, bn);
-    if ((an <= 8 && bn <= 8) || an <= gen::route_mul_u52_max) return {};   // sbn4::mul's inline paths and mul_s
+    if ((an <= 8 && bn <= 8) || mul_inline_s(an, bn, rule.tu == &default_tuning())) return {};   // the inline paths, mul_s
     return routed_need(an, bn, square, route_rule(an, bn, square, rule), rule);
 }
 
@@ -775,7 +778,7 @@ void mul_by_rule(const exec &e, limb *r, const limb *a, size_t an, const limb *b
         else core::mul_small[core::small_index(an, bn)](r, a, b, bn);
         return;
     }
-    if (an <= gen::route_mul_u52_max) return mul_s(r, a, an, b, bn);
+    if (mul_inline_s(an, bn, rule.tu == &default_tuning())) return mul_s(r, a, an, b, bn);
     run_route(e, r, a, an, b, bn, square, route_rule(an, bn, square, rule), rule);
 }
 

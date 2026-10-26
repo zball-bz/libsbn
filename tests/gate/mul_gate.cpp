@@ -169,6 +169,15 @@ int main() {
         product(n, n, false, unsigned(n));
         product(n, n, true, unsigned(n));
     }
+    // The short sides the inline path takes on the default tables and the first past them; the basecase bounds per bn.
+    for (size_t an : {size_t(sbn4::gen::route_mul_u52_max) + 1, size_t(1000), size_t(2048), size_t(2049)})
+        for (size_t bn : {size_t(sbn4::gen::route_mul_u52_short_bn), size_t(sbn4::gen::route_mul_u52_short_bn) + 1}) {
+            product(an, bn, false, unsigned(an + bn));
+            product(bn, an, false, unsigned(an + bn + 1));
+        }
+    for (size_t bn = 1; bn <= sbn4::gen::route_mul_scalar_bn_max; ++bn)
+        for (size_t an : {sbn4::gen::route_mul_scalar_an[bn], sbn4::gen::route_mul_scalar_an[bn] + 1})
+            if (an >= bn && an <= 4096) product(an, bn, false, unsigned(an * 7 + bn));
     // Every small shape, both operand orders (the inline path and the basecase kernels).
     for (size_t an = 1; an <= 24; ++an)
         for (size_t bn = 1; bn <= 24; ++bn) product(an, bn, false, unsigned(an * 31 + bn));
