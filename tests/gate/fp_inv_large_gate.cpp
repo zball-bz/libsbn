@@ -34,7 +34,8 @@ gate::rng R(0x1ab26e);
 sbn4::region reg;
 uint8_t *guard = nullptr;   // a frame of exactly the quote ends at guard + guard_room, a PROT_NONE page
 constexpr size_t guard_room = size_t(1) << 29;
-unsigned ran[8];             // per method
+unsigned ran[11];            // per method
+bool floor_exact = false;    // short_div: z the exact floor, 0 <= B^s - Z B^off Bb < Bb
 unsigned spectra = 0;        // newton_spec plans whose top level ran on the stored spectrum
 unsigned ntt48_spectra = 0;   // of them on NTT48's (the middle product's short side)
 double worst = 0;            // the largest |z - 1/b| seen, in units of the grid
@@ -80,7 +81,10 @@ void check(const char *what, const limb *z, const fxr &r, const fx &b, int64_t l
     vec P(m, 0), D(m, 0), T(m, 0);
     std::memcpy(P.data() + off, zb.data(), zb.size() * 8);
     T[s] = 1;
-    if (oracle::sub_n(D.data(), P.data(), T.data(), m, 0)) {   // negative: the magnitude
+    const bool negative = oracle::sub_n(D.data(), P.data(), T.data(), m, 0);
+    if (floor_exact) CHECK_MSG(negative || std::all_of(D.begin(), D.end(), [](limb v) { return v == 0; }),
+                               "%s: z above the floor of 1/b (nb %lld, k %lld)", what, (long long)nb, (long long)k);
+    if (negative) {   // the magnitude
         limb c = 1;
         for (size_t i = 0; i < m; ++i) {
             const limb v = ~D[i] + c;
@@ -88,11 +92,11 @@ void check(const char *what, const limb *z, const fxr &r, const fx &b, int64_t l
             D[i] = v;
         }
     }
-    // 4 Bb against D
+    // 4 Bb (the floor: Bb) against D
     vec F(m, 0);
     for (int64_t i = 0; i < nb; ++i) F[size_t(i)] = b.d[i];
     limb c = 0;
-    for (size_t i = 0; i < m; ++i) {
+    for (size_t i = 0; i < m && !floor_exact; ++i) {
         const limb v = F[i];
         F[i] = (v << 2) | c;
         c = v >> 62;
@@ -100,7 +104,7 @@ void check(const char *what, const limb *z, const fxr &r, const fx &b, int64_t l
     size_t i = m;
     while (i > 0 && D[i - 1] == F[i - 1]) --i;
     const bool ok = i > 0 && D[i - 1] < F[i - 1];
-    CHECK_MSG(ok, "%s: |z - 1/b| >= 4 B^L2 (nb %lld, k %lld)", what, (long long)nb, (long long)k);
+    CHECK_MSG(ok, "%s: |z - 1/b| >= %d B^L2 (nb %lld, k %lld)", what, floor_exact ? 1 : 4, (long long)nb, (long long)k);
     // the ratio from the top limbs of D and Bb
     double dv = 0, bv = 0;
     const size_t top = size_t(nb) + 1;
@@ -141,7 +145,9 @@ void planned(const fx &b, int64_t leps, fp_method m) {
     CHECK(allocation_watch_stop() == 0 && z.intact() && f.used() == 0);
     char what[96];
     std::snprintf(what, sizeof what, "inv method %d k %lld nb %lld", int(m), (long long)k, (long long)nb);
+    floor_exact = m == fp_method::short_div;
     check(what, z.data(), r, b, leps);
+    floor_exact = false;
     const sbn4::plan::fp_info d = fp_describe(p);
     CHECK_MSG(d.method == m && (!d.spectra || m == fp_method::newton_spec), "describe %s", what);
     spectra += d.spectra != 0;
@@ -250,6 +256,7 @@ void one(int64_t k, int64_t nb, unsigned pattern, bool all_methods) {
     const int64_t leps = 64 * (1 - eb - k) + 2 + int64_t(R.below(64));
     if (all_methods)
         for (fp_method m : {fp_method::s_kernel, fp_method::newton, fp_method::newton_spec}) planned(B.v, leps, m);
+    if (nb <= sbn4::plan::fp_short_limbs) planned(B.v, leps, fp_method::short_div);
     fresh(B.v, leps);
 }
 
@@ -278,6 +285,17 @@ int main() {
                 one(k, nb, k > 3001 ? pattern * 3 : pattern, k <= 3001 || pattern == 0);
         }
     }
+    // a short divisor in the inline range (api/fp.hpp: the S kernel to k 2, the short division from 3) and long tails
+    for (int64_t k : {1, 2, 3, 4, 5, 8, 17, 63, 64, 65, 100, 199, 200, 100001})
+        for (int64_t nb : {1, 2})
+            for (unsigned pattern = 0; pattern < 8; ++pattern) {
+                if (k > 200 && (slow || pattern > 1)) continue;
+                const int64_t eb = int64_t(R.below(40)) - 20;
+                const operand B = make(size_t(nb), eb, pattern, R() & 1);
+                const int64_t leps = 64 * (1 - eb - k) + 2 + int64_t(R.below(64));
+                planned(B.v, leps, fp_method::short_div);
+                fresh(B.v, leps);
+            }
     // the NTT48 range (the middle product's route Flat NTT48 from about 131K): the stored short side
     if (!slow)
         for (int64_t k : {int64_t(131073), int64_t(200001)})
@@ -320,10 +338,10 @@ int main() {
             if (k == 65537) std::printf("fp_inv_large_gate: stack at k 65537 %zu B (bound %zu)\n", peak - base, bound);
         }
     CHECK(ran[unsigned(fp_method::s_kernel)] && ran[unsigned(fp_method::newton)] && ran[unsigned(fp_method::newton_spec)] &&
-          spectra);
-    std::printf("fp_inv_large_gate: plans run: S kernel %u, newton %u, newton_spec %u (%u on stored spectra); worst "
-                "|z - 1/b| %.3f units; %.2f s\n", ran[unsigned(fp_method::s_kernel)], ran[unsigned(fp_method::newton)],
-                ran[unsigned(fp_method::newton_spec)], spectra, worst, gate::seconds() - t0);
+          ran[unsigned(fp_method::short_div)] && spectra);
+    std::printf("fp_inv_large_gate: plans run: S kernel %u, newton %u, newton_spec %u (%u on stored spectra), short_div %u; "
+                "worst |z - 1/b| %.3f units; %.2f s\n", ran[unsigned(fp_method::s_kernel)], ran[unsigned(fp_method::newton)],
+                ran[unsigned(fp_method::newton_spec)], spectra, ran[unsigned(fp_method::short_div)], worst, gate::seconds() - t0);
     CHECK(!team_t || team_spectra > 0);
     if (team_t) {
         std::printf("fp_inv_large_gate: on a team of %u: %u plans, %u with the stored spectra on the team\n", team_w, team_runs,

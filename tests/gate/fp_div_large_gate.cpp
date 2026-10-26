@@ -36,7 +36,8 @@ gate::rng R(0xd1726e);
 sbn4::region reg;
 uint8_t *guard = nullptr;   // a frame of exactly the quote ends at guard + guard_room, a PROT_NONE page
 constexpr size_t guard_room = size_t(1) << 29;
-unsigned ran[9];             // per method
+unsigned ran[11];            // per method
+bool floor_exact = false;    // short_div: z the exact floor, 0 <= A B^s2 - Z Bb B^s1 < Bb B^s3
 unsigned spectra = 0;        // km_spec plans on y's stored spectrum
 unsigned ntt48_spectra = 0;   // of them on NTT48's (the middle product's short side)
 double worst = 0;            // the largest |z - a/b| seen, in units of the grid
@@ -81,20 +82,25 @@ double lg(const vec &v) {
 // g = min(gz + gb, ga, L2 + gb): |Z Bb B^(gz+gb-g) - A B^(ga-g)| < 4 Bb B^(L2+gb-g). Records the worst |.| / (Bb B^..).
 void check(const char *what, const limb *z, const fxr &r, const fx &a, const fx &b, int64_t leps) {
     const int64_t na = sbn4::fp::len(a.ns), nb = sbn4::fp::len(b.ns), n = sbn4::fp::len(r.ns), L2 = (leps - 2) >> 6;
-    const int64_t k = sbn4::fp::div_need(a, b, leps), gz = r.e - n, ga = a.e - na, gb = b.e - nb;
+    const int64_t k = sbn4::fp::div_need(a, b, leps), gz = n ? r.e - n : L2, ga = a.e - na, gb = b.e - nb;
     const uint64_t sign = (a.ns ^ b.ns) & sbn4::fp::sign_bit;
-    CHECK_MSG(n >= 1 && n <= k && z[n - 1] != 0 && (r.ns & sbn4::fp::sign_bit) == sign && gz >= L2,
+    // zero (k = 1: |a/b| may be below the bound) is e = ns = 0 and checked as Z = 0 on the grid L2
+    CHECK_MSG(n ? n <= k && z[n - 1] != 0 && (r.ns & sbn4::fp::sign_bit) == sign && gz >= L2 : r.e == 0 && r.ns == 0,
               "%s: result e %lld n %lld (grid %lld, L2 %lld, k %lld)", what, (long long)r.e, (long long)n, (long long)gz,
               (long long)L2, (long long)k);
-    if (n < 1 || gz < L2) return;
+    if (gz < L2) return;
     const int64_t g = std::min({gz + gb, ga, L2 + gb});
-    const vec zb = product(z, size_t(n), b.d, size_t(nb));
+    const vec zb = n ? product(z, size_t(n), b.d, size_t(nb)) : vec(size_t(nb), 0);
     const size_t s1 = size_t(gz + gb - g), s2 = size_t(ga - g), s3 = size_t(L2 + gb - g);
     const size_t m = std::max({zb.size() + s1, size_t(na) + s2, size_t(nb) + s3 + 1}) + 1;
     vec P(m, 0), Q(m, 0), D(m, 0), F(m, 0);
     std::memcpy(P.data() + s1, zb.data(), zb.size() * 8);
     std::memcpy(Q.data() + s2, a.d, size_t(na) * 8);
-    if (oracle::sub_n(D.data(), P.data(), Q.data(), m, 0)) {
+    const bool negative = oracle::sub_n(D.data(), P.data(), Q.data(), m, 0);
+    if (floor_exact) CHECK_MSG(negative || std::all_of(D.begin(), D.end(), [](limb v) { return v == 0; }),
+                               "%s: z above the floor of a/b (na %lld nb %lld, k %lld)", what, (long long)na, (long long)nb,
+                               (long long)k);
+    if (negative) {
         limb c = 1;
         for (size_t i = 0; i < m; ++i) {
             const limb v = ~D[i] + c;
@@ -103,16 +109,17 @@ void check(const char *what, const limb *z, const fxr &r, const fx &a, const fx 
         }
     }
     limb c = 0;
-    for (int64_t i = 0; i < nb; ++i) {
+    for (int64_t i = 0; i < nb; ++i) {   // 4 Bb (the floor: Bb)
         const limb v = b.d[i];
-        F[s3 + size_t(i)] = (v << 2) | c;
-        c = v >> 62;
+        F[s3 + size_t(i)] = floor_exact ? v : (v << 2) | c;
+        c = floor_exact ? 0 : v >> 62;
     }
     F[s3 + size_t(nb)] = c;
     size_t i = m;
     while (i > 0 && D[i - 1] == F[i - 1]) --i;
     const bool ok = i > 0 && D[i - 1] < F[i - 1];
-    CHECK_MSG(ok, "%s: |z - a/b| >= 4 B^L2 (na %lld nb %lld, k %lld)", what, (long long)na, (long long)nb, (long long)k);
+    CHECK_MSG(ok, "%s: |z - a/b| >= %d B^L2 (na %lld nb %lld, k %lld)", what, floor_exact ? 1 : 4, (long long)na,
+              (long long)nb, (long long)k);
     const vec Dv(D), Bv(b.d, b.d + nb);
     const double err = std::exp2(lg(Dv) - lg(Bv) - 64.0 * double(s3));
     if (err > worst && err < 1000) worst = err;
@@ -149,7 +156,9 @@ void planned(const fx &a, const fx &b, int64_t leps, fp_method m) {
     CHECK(allocation_watch_stop() == 0 && z.intact() && f.used() == 0);
     char what[96];
     std::snprintf(what, sizeof what, "div method %d k %lld na %lld nb %lld", int(m), (long long)k, (long long)sbn4::fp::len(a.ns), (long long)nb);
+    floor_exact = m == fp_method::short_div;
     check(what, z.data(), r, a, b, leps);
+    floor_exact = false;
     const sbn4::plan::fp_info d = fp_describe(p);
     CHECK_MSG(d.method == m && (!d.spectra || m == fp_method::km_spec), "describe %s", what);
     spectra += d.spectra != 0;
@@ -258,6 +267,7 @@ void one(int64_t k, int64_t na, int64_t nb, unsigned pattern, bool all_methods) 
     const int64_t leps = 64 * (ea - eb + 1 - k) + 2 + int64_t(R.below(64));
     if (all_methods)
         for (fp_method m : {fp_method::s_kernel, fp_method::km, fp_method::km_spec}) planned(A.v, B.v, leps, m);
+    if (nb <= sbn4::plan::fp_short_limbs) planned(A.v, B.v, leps, fp_method::short_div);
     fresh(A.v, B.v, leps);
 }
 
@@ -287,6 +297,24 @@ int main() {
             for (unsigned pattern = 0; pattern < (k > 3001 ? 2u : 8u); ++pattern, ++c)
                 one(k, nas[c % 4], nb, k > 3001 ? pattern * 3 : pattern, k <= 3001 || pattern == 0);
         }
+    }
+    // a short divisor in the inline range (api/fp.hpp: the S kernel to k 2, the short division from 3) and long ones: a
+    // short (the zero tail), about k, longer (its low limbs dropped)
+    {
+        unsigned c = 0;
+        for (int64_t k : {1, 2, 3, 4, 5, 8, 17, 63, 64, 65, 100, 199, 200, 100001})
+            for (int64_t nb : {1, 2})
+                for (unsigned pattern = 0; pattern < 8; ++pattern, ++c) {
+                    if (k > 200 && (slow || pattern > 2)) continue;
+                    const int64_t nas[] = {1, 2, 3, k, k + 1, 3 * k + 5};
+                    const int64_t na = nas[c % 6];
+                    const int64_t ea = int64_t(R.below(40)) - 20, eb = int64_t(R.below(40)) - 20;
+                    const operand A = make(size_t(na), ea, pattern / 2 + 3 * (pattern & 1), R() & 1);
+                    const operand B = make(size_t(nb), eb, pattern, R() & 1);
+                    const int64_t leps = 64 * (ea - eb + 1 - k) + 2 + int64_t(R.below(64));
+                    planned(A.v, B.v, leps, fp_method::short_div);
+                    fresh(A.v, B.v, leps);
+                }
     }
     // the NTT48 range (the middle product's route Flat NTT48 from about 131K): the stored short side
     if (!slow)
@@ -329,10 +357,11 @@ int main() {
             CHECK_MSG(peak - base <= bound, "div k %lld: stack %zu > %zu", (long long)k, peak - base, bound);
             if (k == 65537) std::printf("fp_div_large_gate: stack at k 65537 %zu B (bound %zu)\n", peak - base, bound);
         }
-    CHECK(ran[unsigned(fp_method::s_kernel)] && ran[unsigned(fp_method::km)] && ran[unsigned(fp_method::km_spec)] && spectra);
-    std::printf("fp_div_large_gate: plans run: S kernel %u, Karp-Markstein %u, km_spec %u (%u on stored spectra); worst "
-                "|z - a/b| %.3f units; %.2f s\n", ran[unsigned(fp_method::s_kernel)], ran[unsigned(fp_method::km)],
-                ran[unsigned(fp_method::km_spec)], spectra, worst, gate::seconds() - t0);
+    CHECK(ran[unsigned(fp_method::s_kernel)] && ran[unsigned(fp_method::km)] && ran[unsigned(fp_method::km_spec)] &&
+          ran[unsigned(fp_method::short_div)] && spectra);
+    std::printf("fp_div_large_gate: plans run: S kernel %u, Karp-Markstein %u, km_spec %u (%u on stored spectra), short_div "
+                "%u; worst |z - a/b| %.3f units; %.2f s\n", ran[unsigned(fp_method::s_kernel)], ran[unsigned(fp_method::km)],
+                ran[unsigned(fp_method::km_spec)], spectra, ran[unsigned(fp_method::short_div)], worst, gate::seconds() - t0);
     CHECK(!team_t || team_spectra > 0);
     if (team_t) {
         std::printf("fp_div_large_gate: on a team of %u: %u plans, %u with the stored spectra on the team\n", team_w, team_runs,
