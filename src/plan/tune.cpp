@@ -753,7 +753,8 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
     if (!s.ok()) return s;
     tuning t{tuning_vocabulary(), m.r, q.r, lo[0], lo[1], {}, {}, {}, {}, def.mulmid,
              {def.mulmid_w[0], def.mulmid_w[1], def.mulmid_w[2], def.mulmid_w[3]},
-             {def.fp[0], def.fp[1], def.fp[2], def.fp[3], def.fp[4], def.fp[5]}, def.unbal};
+             {def.fp[0], def.fp[1], def.fp[2], def.fp[3], def.fp[4], def.fp[5]}, def.unbal,
+             {def.unbal_w[0], def.unbal_w[1], def.unbal_w[2]}};
     for (int pass = 0; pass < 2 && nw; ++pass) {
         if (pass) {   // the width candidates again, their products routed by the first pass's width routes and tables
             tuning first = serial_only;

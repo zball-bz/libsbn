@@ -205,8 +205,10 @@ struct tuning {
     mulmid_route mulmid, mulmid_w[4];
     // The fp operations' routes (fp_route_op order; key.count 0: none, the operation's rule in plan/fp.cpp).
     fp_route fp[fp_route_count];
-    // The unbalanced products' route, every width (count 0: none, every product by its total).
-    unbal_table unbal;
+    // The unbalanced products' route (count 0: none, every product by its total), serial and by team width
+    // (tune_widths; count 0: the serial one): on a team whole chunks go to ranks, so a width blocks only with enough
+    // chunks (docs/design/unbalanced.md §13 step 3).
+    unbal_table unbal, unbal_w[3];
 };
 // The middle product's team widths: the product's and 16 (its NTT48 rings and full product on 16 ranks, as the L tier's
 // own width classes; its PQ16 rings on 8 of them).
@@ -242,6 +244,11 @@ inline const mullo_table &tune_mullo_table(const tuning &t, bool square, unsigne
     return square ? t.sqrlo : t.mullo;
 }
 inline uint32_t tune_short(const tune_route &r, uint64_t longer) noexcept { return query(r.short_side, longer); }
+// The unbalanced route of a product on `width` ranks: its own when the tuning has one.
+inline const unbal_table &tune_unbal_table(const tuning &t, unsigned width) noexcept {
+    const int i = tune_width_index(width);
+    return i >= 0 && t.unbal_w[i].count ? t.unbal_w[i] : t.unbal;
+}
 
 // The library's default tables: the reference machine's measurement (src/gen/tuning_default.hpp). Inline: sbn4::mul
 // takes it as a default argument, and a call per product cost the 1-8 limb products a few per cent.

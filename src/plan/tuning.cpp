@@ -351,6 +351,7 @@ constexpr tuning detail::default_tables = {
     {gen::tuning_mulmid_w2, gen::tuning_mulmid_w4, gen::tuning_mulmid_w8, gen::tuning_mulmid_w16},
     {gen::tuning_fp_mul, gen::tuning_fp_sqr, gen::tuning_fp_inv, gen::tuning_fp_rsqrt, gen::tuning_fp_div, gen::tuning_fp_sqrt},
     {},   // no unbalanced route yet (docs/design/unbalanced.md §11: tuned after the kernels)
+    {},
 };
 
 uint64_t tuning_vocabulary() noexcept {
@@ -431,7 +432,7 @@ status tuning_install(frame &tables, const void *blob, size_t n, const tuning *&
     mulmid_route mid[mid_slots];
     fp_route fps[fp_slots];
     views(copy, n, h, r, lo, lw, mid, fps);
-    *t = {h.vocabulary, r[0], r[1], lo[0], lo[1], {}, {}, {}, {}, {}, {}, {}, {}};
+    *t = {h.vocabulary, r[0], r[1], lo[0], lo[1], {}, {}, {}, {}, {}, {}, {}, {}, {}};
     for (uint32_t k = 0; k < width_slots; ++k) *slot_of(*t, k) = r[2 + k], *low_of(*t, k) = lw[k];
     for (uint32_t k = 0; k < mid_slots; ++k) *mid_of(*t, k) = mid[k];
     for (uint32_t k = 0; k < fp_slots; ++k) t->fp[k] = fps[k];

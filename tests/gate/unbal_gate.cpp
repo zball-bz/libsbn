@@ -10,6 +10,8 @@
 #include "region/region.hpp"
 #include "support/gate.hpp"
 #include "support/guard.hpp"
+#include "team/team.hpp"
+#include <sched.h>
 #include <cstring>
 #include <sys/mman.h>
 #include <vector>
@@ -22,7 +24,9 @@ using vec = std::vector<limb>;
 gate::rng R(0x0b1a7ced);
 uint8_t *guard = nullptr;   // a frame of exactly the quote ends at guard + guard_room, a PROT_NONE page
 constexpr size_t guard_room = size_t(1) << 28;
-unsigned blocked_u52 = 0, blocked_pq16 = 0, blocked_ntt48 = 0, rows = 0, whole = 0;
+unsigned blocked_u52 = 0, blocked_pq16 = 0, blocked_ntt48 = 0, rows = 0, whole = 0, team_blocked = 0;
+sbn4::team *team_t = nullptr;
+unsigned team_w = 0;
 
 // The hand table: by bn, the last bn of each row and its entry.
 struct row {
@@ -145,6 +149,30 @@ void one(const tuning &t, size_t an, size_t bn, unsigned pattern) {
         CHECK(mul_fresh(sbn4::exec{g}, out.data(), a.data(), an, b.data(), bn, false, t).ok() && g.used() == 0);
         CHECK_MSG(out == want, "%zu x %zu: the one-call path", an, bn);
     }
+    if (team_t && mul_tier(p.tier) == mul_tier::blocked) {   // on a team: whole chunks per rank, the same product
+        mul_plan pt;
+        CHECK(mul_query(an, bn, false, {0, team_w}, pt, t).ok() && pt.frame_bytes <= guard_room);
+        const sbn4::team_view v{team_t, 0, team_w};
+        const size_t w = an + bn < team_min_total ? 1 : team_w;   // the width rule: none below team_min_total
+        CHECK_MSG(mul_tier(pt.tier) == mul_tier::blocked && pt.width == std::min<size_t>(w, (an + pt.chunk - 1) / pt.chunk) &&
+                      (pt.width < 2 || pt.worker_stack_bytes > 0),
+                  "%zu x %zu on %u ranks: width %u", an, bn, team_w, unsigned(pt.width));
+        gate::guarded<limb> rt(an + bn);
+        sbn4::frame g(guard + guard_room - pt.frame_bytes, pt.frame_bytes);
+        allocation_watch_start();
+        mul_execute(pt, sbn4::exec{g, v}, rt.data(), a.data(), b.data(), t);
+        CHECK(allocation_watch_stop() == 0);
+        CHECK_MSG(!std::memcmp(rt.data(), want.data(), (an + bn) * sizeof(limb)) && rt.intact() && g.used() == 0,
+                  "%zu x %zu on %u ranks: the product", an, bn, team_w);
+        const sbn4::status s = mul_query(an, bn, false, {pt.frame_bytes - 1, team_w}, q, t);
+        CHECK_MSG(s.c == sbn4::code::insufficient || mul_tier(q.tier) != mul_tier::blocked || q.width < pt.width,
+                  "%zu x %zu on %u ranks below the quote", an, bn, team_w);
+        vec out(an + bn, 7);
+        sbn4::frame h(guard + guard_room - pt.frame_bytes, pt.frame_bytes);
+        CHECK(mul_fresh(sbn4::exec{h, v}, out.data(), a.data(), an, b.data(), bn, false, t).ok() && h.used() == 0);
+        CHECK_MSG(out == want, "%zu x %zu on %u ranks: the one-call path", an, bn, team_w);
+        team_blocked += pt.width > 1;
+    }
 }
 
 }  // namespace
@@ -153,6 +181,26 @@ int main() {
     const double t0 = gate::seconds();
     guard = static_cast<uint8_t *>(mmap(nullptr, guard_room + 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
     CHECK(guard != MAP_FAILED && mprotect(guard + guard_room, 4096, PROT_NONE) == 0);
+    {   // the team (its first CPU the caller's)
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        std::vector<int> cpus;
+        if (sched_getaffinity(0, sizeof set, &set) == 0)
+            for (int c = 0; c < CPU_SETSIZE; ++c)
+                if (CPU_ISSET(c, &set)) cpus.push_back(c);
+        team_w = cpus.size() >= 4 ? 4 : cpus.size() >= 2 ? 2 : 0;
+        if (team_w) {
+            cpu_set_t self;
+            CPU_ZERO(&self);
+            CPU_SET(cpus[0], &self);
+            CHECK(sched_setaffinity(0, sizeof self, &self) == 0);
+            sbn4::team_options o;
+            o.cpus = cpus.data();
+            o.width = team_w;
+            static std::vector<uint8_t> store(sbn4::team_storage_bytes(o));
+            CHECK(sbn4::team_prepare(&team_t, o, store.data(), store.size()).ok());
+        }
+    }
     tuning t = default_tuning();
     t.unbal = hand_table();
     for (size_t bn = 3; bn < 300000; bn += 1 + bn / 3) {   // the query against the reference scan
@@ -174,9 +222,11 @@ int main() {
             one(t, an, bn, pattern++);
         }
     }
-    CHECK(blocked_u52 >= 10 && blocked_pq16 >= 10 && blocked_ntt48 >= (slow ? 2u : 6u) && rows >= 5 && whole >= 10);
-    std::printf("unbal_gate: blocked u52 %u, blocked PQ16 %u, blocked NTT48 %u, rows %u, by the total %u; %.2f s\n",
-                blocked_u52, blocked_pq16, blocked_ntt48, rows, whole, gate::seconds() - t0);
+    CHECK(blocked_u52 >= 10 && blocked_pq16 >= 10 && blocked_ntt48 >= (slow ? 2u : 6u) && rows >= 5 && whole >= 10 &&
+          (!team_t || team_blocked >= 20));
+    std::printf("unbal_gate: blocked u52 %u, blocked PQ16 %u, blocked NTT48 %u, rows %u, by the total %u; %u on a team of %u; "
+                "%.2f s\n", blocked_u52, blocked_pq16, blocked_ntt48, rows, whole, team_blocked, team_w, gate::seconds() - t0);
+    if (team_t) sbn4::team_destroy(team_t);
     munmap(guard, guard_room + 4096);
     return gate::finish("unbal_gate");
 }
