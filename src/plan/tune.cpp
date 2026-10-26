@@ -1389,18 +1389,56 @@ status tune_mulmid(frame &stack, const tune_options &o, const tuning &base, cons
     return ok_status();
 }
 
-// ---- The fp products' routes (tune.hpp tune_fp; docs/design/fp-large.md step 1) ----
+// ---- The fp operations' routes (tune.hpp tune_fp; docs/design/fp-large.md steps 1-2) ----
 
 namespace {
 
 struct fp_item {
-    uint8_t square, method;
+    uint8_t op, method;
     uint64_t k;
     fp_plan plan;
     size_t calls;
     double reps[max_rounds];
     double ns;
 };
+constexpr unsigned fp_nm = 5;   // plan/fp.hpp fp_method's values
+static_assert(unsigned(fp_method::km) + 1 == fp_nm);
+
+// The methods an operation's route chooses among (plan/fp.hpp fp_method).
+bool fp_candidate(fp_route_op op, fp_method m) {
+    switch (op) {
+    case fp_route_op::mul: return m == fp_method::s_kernel || m == fp_method::full || m == fp_method::middle;
+    case fp_route_op::sqr: return m == fp_method::s_kernel || m == fp_method::full;
+    case fp_route_op::inv:
+    case fp_route_op::rsqrt: return m == fp_method::s_kernel || m == fp_method::newton;
+    case fp_route_op::div:
+    case fp_route_op::sqrt: return m == fp_method::s_kernel || m == fp_method::km;
+    }
+    return false;
+}
+
+tune_kind fp_kind(fp_route_op op) {
+    return op == fp_route_op::sqr ? tune_kind::fp_sqr : op == fp_route_op::inv ? tune_kind::fp_inv
+         : op == fp_route_op::rsqrt ? tune_kind::fp_rsqrt : op == fp_route_op::div ? tune_kind::fp_div
+         : op == fp_route_op::sqrt ? tune_kind::fp_sqrt : tune_kind::fp_mul;
+}
+
+// The ladders' grid ends where their methods stop competing: the S kernels' end 512 (a key of its own), and one key
+// past it (the ladder only).
+constexpr uint64_t fp_ladder_key_hi = 512;
+static_assert(fp_ladder_key_hi == uint64_t(fp::div_max_limbs) && fp_ladder_key_hi == uint64_t(fp::root_max_limbs));
+bool fp_ladder(fp_route_op op) { return op == fp_route_op::inv || op == fp_route_op::rsqrt; }
+// The operations whose S kernel competes up to 512 (the grid's end there).
+bool fp_s_end(fp_route_op op) { return op != fp_route_op::mul && op != fp_route_op::sqr; }
+// The first lower level of a ladder at k (plan/fp.cpp ladder_chain: inv g = 2, rsqrt 3).
+int64_t fp_ladder_below(fp_route_op op, uint64_t k) { return int64_t(k + (op == fp_route_op::inv ? 3 : 4)) / 2; }
+template <class F> void fp_grid(fp_route_op op, F &&f) {
+    if (!fp_s_end(op)) return grid(fp_first_k_min, fp_key_hi, f);
+    uint64_t last = 0;
+    grid(fp_first_k_min, fp_ladder_key_hi, [&](uint64_t k) { f(k), last = k; });
+    if (last != fp_ladder_key_hi) f(fp_ladder_key_hi);
+    f(fp_ladder_key_hi + 1);
+}
 
 }  // namespace
 
@@ -1409,128 +1447,208 @@ status tune_fp(frame &stack, const tune_options &o, const tuning &base, const ch
     frame_scope scope(stack);
     const unsigned rounds = std::min<unsigned>(std::max(o.rounds, 1u), max_rounds);
     constexpr size_t max_fp_items = 2048;
-    // the items: every grid k, every method that runs it (the S kernel to 512)
+    constexpr fp_route_op ops[] = {fp_route_op::mul, fp_route_op::sqr, fp_route_op::inv, fp_route_op::rsqrt,
+                                   fp_route_op::div, fp_route_op::sqrt};
+    auto wanted = [&](fp_route_op op) { return (o.fp_ops >> unsigned(op)) & 1; };
+    // the queries: products on the high shape; inv of a k-limb divisor (its ladder's lower levels by tu's inv route)
+    auto query = [&](fp_item &it, const tuning &tu) {
+        const fp_route_op op = fp_route_op(it.op);
+        if (op == fp_route_op::inv)
+            return fp_inv_query_method(int64_t(it.k), int64_t(it.k), fp_method(it.method), mul_limits{0, 1}, it.plan, tu).ok();
+        if (op == fp_route_op::rsqrt)
+            return fp_rsqrt_query_method(int64_t(it.k), int64_t(it.k), fp_method(it.method), mul_limits{0, 1}, it.plan, tu).ok();
+        if (op == fp_route_op::div)
+            return fp_div_query_method(int64_t(it.k), int64_t(it.k), fp_method(it.method), mul_limits{0, 1}, it.plan, tu).ok();
+        if (op == fp_route_op::sqrt)
+            return fp_sqrt_query_method(int64_t(it.k), int64_t(it.k), fp_method(it.method), mul_limits{0, 1}, it.plan, tu).ok();
+        const fp::mulshape sh{int64_t(it.k), int64_t(it.k), int64_t(it.k), false};
+        return fp_mul_query_method(sh, op == fp_route_op::sqr, fp_method(it.method), mul_limits{0, 1}, it.plan, tu).ok();
+    };
+    // the items: every grid k of each operation, every method that runs it
     fp_item *items = stack.take<fp_item>(max_fp_items);
     size_t n = 0;
     uint64_t frame_max = 0;
-    for (const bool square : {false, true})
-        grid(fp_first_k_min, fp_key_hi, [&](uint64_t k) {
-            const fp::mulshape sh{int64_t(k), int64_t(k), int64_t(k), false};
-            for (const fp_method m : {fp_method::s_kernel, fp_method::full, fp_method::middle}) {
-                if (n >= max_fp_items) return;
+    for (const fp_route_op op : ops) {
+        if (!wanted(op)) continue;
+        auto add = [&](uint64_t k) {
+            for (unsigned m = 0; m < fp_nm; ++m) {
+                if (!fp_candidate(op, fp_method(m)) || n >= max_fp_items) continue;
                 fp_item &it = items[n];
                 it = fp_item{};
-                it.square = square, it.method = uint8_t(m), it.k = k;
-                if (!fp_mul_query_method(sh, square, m, mul_limits{0, 1}, it.plan, base).ok()) continue;
+                it.op = uint8_t(op), it.method = uint8_t(m), it.k = k;
+                if (!query(it, base)) continue;
                 frame_max = std::max(frame_max, it.plan.frame_bytes);
                 ++n;
             }
-        });
-    // operands: k limbs each at exponent 0 (leps 64 (0 - k) + 2: k result limbs), random, top limbs nonzero
-    const size_t ops = fp_key_hi + 8;
-    if (stack.room(64) < 3 * (ops * 8 + 64) + frame_max + 4096) {
+        };
+        fp_grid(op, add);
+    }
+    // operands: k limbs each at exponent 0 (mul / sqr: leps 64 (0 - k) + 2; inv, rsqrt: e_top 1, k result limbs), random,
+    // top limbs nonzero
+    const size_t ops_limbs = fp_key_hi + 8;
+    if (stack.room(64) < 3 * (ops_limbs * 8 + 64) + frame_max + 4096) {
         status r;
         r.c = code::insufficient;
         r.about = subject::memory_bytes;
-        r.needed = 3 * (ops * 8 + 64) + frame_max + 4096 + (max_fp_items * sizeof(fp_item) + 64);
+        r.needed = 3 * (ops_limbs * 8 + 64) + frame_max + 4096 + (max_fp_items * sizeof(fp_item) + 64);
         r.limit = stack.room(64);
         return r;
     }
-    limb *A = stack.take<limb>(ops), *B = stack.take<limb>(ops), *Z = stack.take<limb>(ops);
+    limb *A = stack.take<limb>(ops_limbs), *B = stack.take<limb>(ops_limbs), *Z = stack.take<limb>(ops_limbs);
     uint64_t x = 0x243f6a8885a308d3ull;
-    for (size_t i = 0; i < ops; ++i) {
+    for (size_t i = 0; i < ops_limbs; ++i) {
         x ^= x << 13, x ^= x >> 7, x ^= x << 17;
         A[i] = x | 1;
         x ^= x << 13, x ^= x >> 7, x ^= x << 17;
         B[i] = x | 1;
     }
+    tuning t = base;   // the result; the ladders run on its routes once it has them (the second pass)
+    const tuning *ladder_tu = &base;
     auto call = [&](const fp_item &it) {
-        const fp::fx a{A, 0, it.k}, b{it.square ? A : B, 0, it.k};
+        const fp_route_op op = fp_route_op(it.op);
+        if (op == fp_route_op::inv) {
+            const fp::fx b{B, 0, it.k};
+            (void)fp_inv_execute(it.plan, exec{stack}, Z, b, *ladder_tu);
+            return;
+        }
+        if (op == fp_route_op::rsqrt) {
+            const fp::fx x{B, 0, it.k};
+            (void)fp_rsqrt_execute(it.plan, exec{stack}, Z, x, *ladder_tu);
+            return;
+        }
+        if (op == fp_route_op::div) {   // on base's inv route (tune div after inv: base holds it)
+            const fp::fx a{A, 0, it.k}, b{B, 0, it.k};
+            (void)fp_div_execute(it.plan, exec{stack}, Z, a, b, base);
+            return;
+        }
+        if (op == fp_route_op::sqrt) {  // on base's rsqrt route
+            const fp::fx x{B, 0, it.k};
+            (void)fp_sqrt_execute(it.plan, exec{stack}, Z, x, base);
+            return;
+        }
+        const fp::fx a{A, 0, it.k}, b{op == fp_route_op::sqr ? A : B, 0, it.k};
         (void)fp_mul_execute(it.plan, exec{stack}, Z, a, b, base);
     };
-    // tune's protocol: calibrate, then the rounds over groups of like work (by method, then by k), each after a
-    // settling run, the items of a group in rotated order, each sample after one untimed call; the median counts
+    // tune's protocol on items[0 .. n) where pick (all when null): calibrate, then the rounds over groups of like work
+    // (by operation and method, then by k), each after a settling run, the items of a group in rotated order, each
+    // sample after one untimed call; the median counts
     std::stable_sort(items, items + n, [](const fp_item &p, const fp_item &q) {
-        return p.method != q.method ? p.method < q.method : p.square != q.square ? p.square < q.square : p.k < q.k;
+        return p.method != q.method ? p.method < q.method : p.op != q.op ? p.op < q.op : p.k < q.k;
     });
-    for (size_t i = 0; i < n; ++i) {
-        call(items[i]);
-        const double t0 = now_ns();
-        call(items[i]);
-        items[i].calls = std::max<size_t>(std::max(o.min_calls, 1u), size_t(o.sample_ns / std::max(now_ns() - t0, 1.0)));
-    }
-    for (unsigned r = 0; r < rounds; ++r)
-        for (size_t g0 = 0; g0 < n;) {
-            size_t g1 = g0;
-            while (g1 < n && items[g1].method == items[g0].method && items[g1].square == items[g0].square) ++g1;
-            for (const double t0 = now_ns(); now_ns() - t0 < 1e6;) call(items[g0]);   // settle
-            for (size_t j = 0; j < g1 - g0; ++j) {
-                fp_item &it = items[g0 + (j + size_t(r) * 997) % (g1 - g0)];
-                call(it);
-                const double t0 = now_ns();
-                for (size_t c = 0; c < it.calls; ++c) call(it);
-                it.reps[r] = (now_ns() - t0) / double(it.calls);
+    auto measure = [&](const bool *pick) {
+        for (size_t i = 0; i < n; ++i) {
+            if (pick && !pick[i]) continue;
+            call(items[i]);
+            const double t0 = now_ns();
+            call(items[i]);
+            items[i].calls = std::max<size_t>(std::max(o.min_calls, 1u), size_t(o.sample_ns / std::max(now_ns() - t0, 1.0)));
+        }
+        for (unsigned r = 0; r < rounds; ++r)
+            for (size_t g0 = 0; g0 < n;) {
+                size_t g1 = g0;
+                while (g1 < n && items[g1].method == items[g0].method && items[g1].op == items[g0].op) ++g1;
+                size_t first = g1;
+                for (size_t j = g0; j < g1 && first == g1; ++j)
+                    if (!pick || pick[j]) first = j;
+                if (first < g1)
+                    for (const double t0 = now_ns(); now_ns() - t0 < 1e6;) call(items[first]);   // settle
+                for (size_t j = 0; j < g1 - g0; ++j) {
+                    fp_item &it = items[g0 + (j + size_t(r) * 997) % (g1 - g0)];
+                    if (pick && !pick[size_t(&it - items)]) continue;
+                    call(it);
+                    const double t0 = now_ns();
+                    for (size_t c = 0; c < it.calls; ++c) call(it);
+                    it.reps[r] = (now_ns() - t0) / double(it.calls);
+                }
+                g0 = g1;
             }
-            g0 = g1;
+        for (size_t i = 0; i < n; ++i) {
+            if (pick && !pick[i]) continue;
+            double v[max_rounds];
+            std::copy(items[i].reps, items[i].reps + rounds, v);
+            std::sort(v, v + rounds);
+            items[i].ns = v[rounds / 2];
         }
-    for (size_t i = 0; i < n; ++i) {
-        double v[max_rounds];
-        std::copy(items[i].reps, items[i].reps + rounds, v);
-        std::sort(v, v + rounds);
-        items[i].ns = v[rounds / 2];
-        if (report) {
-            tune_sample t{items[i].square != 0, items[i].square ? tune_kind::fp_sqr : tune_kind::fp_mul, items[i].k,
-                          items[i].k, {}, items[i].ns, items[i].reps, rounds, {}, items[i].method, 1};
-            report(ctx, t);
-        }
-    }
-    // the intervals, per operation: at each grid k the methods' times (INFINITY where one does not run); keep the
+    };
+    // the intervals of one operation: at each grid k the methods' times (INFINITY where one does not run); keep the
     // current method while it is within tolerance of the fastest, else switch to the one that stays so longest
-    tuning t = base;
-    for (const bool square : {false, true}) {
-        constexpr unsigned nm = 3;
+    auto intervals = [&](fp_route_op op) {
         uint64_t *keys = stack.take<uint64_t>(512);
-        double(*cost)[nm] = reinterpret_cast<double(*)[nm]>(stack.take<double>(512 * nm));
+        double(*cost)[fp_nm] = reinterpret_cast<double(*)[fp_nm]>(stack.take<double>(512 * fp_nm));
         size_t nk = 0;
-        grid(fp_first_k_min, fp_key_hi, [&](uint64_t k) {
+        auto key = [&](uint64_t k) {
             if (nk >= 512) return;
             keys[nk] = k;
-            for (unsigned m = 0; m < nm; ++m) cost[nk][m] = INFINITY;
+            for (unsigned m = 0; m < fp_nm; ++m) cost[nk][m] = INFINITY;
             ++nk;
-        });
+        };
+        fp_grid(op, key);
         for (size_t i = 0; i < n; ++i) {
-            if (items[i].square != square) continue;
+            if (items[i].op != uint8_t(op)) continue;
             for (size_t j = 0; j < nk; ++j)
                 if (keys[j] == items[i].k) cost[j][items[i].method] = items[i].ns;
         }
         auto within = [&](size_t j, unsigned m) {
             double best = INFINITY;
-            for (unsigned c = 0; c < nm; ++c) best = std::min(best, cost[j][c]);
+            for (unsigned c = 0; c < fp_nm; ++c) best = std::min(best, cost[j][c]);
             return cost[j][m] <= best * (1 + o.tolerance);
         };
         uint64_t *ends = stack.take<uint64_t>(512);
         fp_entry *data = stack.take<fp_entry>(512);
         size_t count = 0;
-        unsigned cur = nm;
+        unsigned cur = fp_nm;
         for (size_t j = 0; j < nk; ++j) {
-            if (cur < nm && within(j, cur)) continue;
+            if (cur < fp_nm && within(j, cur)) continue;
             unsigned pick = 0;
             size_t reach = 0;
-            for (unsigned m = 0; m < nm; ++m) {
+            for (unsigned m = 0; m < fp_nm; ++m) {
                 size_t r = j;
                 while (r < nk && within(r, m)) ++r;
                 if (r > reach) reach = r, pick = m;
             }
-            if (cur < nm) ends[count - 1] = keys[j - 1];
+            if (cur < fp_nm) ends[count - 1] = keys[j - 1];
             ends[count] = UINT64_MAX;
             data[count] = fp_entry{uint8_t(pick), {0, 0, 0}};
             ++count;
             cur = pick;
         }
-        fp_route &rt = t.fp[unsigned(square ? fp_route_op::sqr : fp_route_op::mul)];
+        fp_route &rt = t.fp[unsigned(op)];
         rt.first_k = fp_first_k_min;
         rt.key = make_table<uint32_t, fp_entry>(stack, key_class(fp_first_k_min), ends, data, count);
+    };
+    measure(nullptr);
+    for (const fp_route_op op : ops)
+        if (wanted(op)) intervals(op);
+    // the ladders' second pass: those whose first lower level the new route decides otherwise than base's (only that
+    // level can differ below 514 limbs: its own lower levels are under 201)
+    if (wanted(fp_route_op::inv) || wanted(fp_route_op::rsqrt)) {
+        bool *again = stack.take<bool>(max_fp_items);
+        size_t count = 0;
+        for (size_t i = 0; i < n; ++i) {
+            again[i] = false;
+            const fp_route_op op = fp_route_op(items[i].op);
+            if (!fp_ladder(op) || items[i].method != uint8_t(fp_method::newton)) continue;
+            const int64_t below = fp_ladder_below(op, items[i].k);
+            if (fp_route_method(op, below, t) == fp_route_method(op, below, base)) continue;
+            again[i] = true;
+            ++count;
+        }
+        if (count) {
+            ladder_tu = &t;
+            for (size_t i = 0; i < n; ++i)
+                if (again[i] && !query(items[i], t)) again[i] = false, items[i].ns = INFINITY;
+            measure(again);
+            for (const fp_route_op op : ops)
+                if (fp_ladder(op) && wanted(op)) intervals(op);
+        }
     }
+    if (report)
+        for (size_t i = 0; i < n; ++i) {
+            const fp_route_op op = fp_route_op(items[i].op);
+            tune_sample s{op == fp_route_op::sqr, fp_kind(op), items[i].k, items[i].k, {}, items[i].ns, items[i].reps, rounds,
+                          {}, items[i].method, 1};
+            report(ctx, s);
+        }
     bytes = tuning_serialize(t, machine, out, cap);
     if (bytes > cap) {
         status r;

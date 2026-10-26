@@ -336,7 +336,7 @@
    "in_place": [],
    "chunkable": false,
    "guarantee": "provable",
-   "proof": "docs/proofs/mulmid-error.md#基例的带core-mulmid_basecase",
+   "proof": "docs/proofs/mulmid-error.md#\u57fa\u4f8b\u7684\u5e26core-mulmid_basecase",
    "window_error": [
     -1,
     0
@@ -639,6 +639,143 @@
    "fp": {
     "error": "2^leps",
     "exact": "sbn4::fp::mul_exact"
+   }
+  },
+  {
+   "name": "fp_inv_x",
+   "function": "sbn4::fp::inv (exec)",
+   "tier": "L",
+   "sizes": {
+    "nb": [
+     1,
+     "fp_length"
+    ],
+    "k": [
+     0,
+     "ntt48_root_order"
+    ]
+   },
+   "stack_bytes": {
+    "const": 135168
+   },
+   "scratch": {
+    "formula": "none"
+   },
+   "tables": "the products' (sbn4::mul / mulmid: PQ16 shape tables, NTT48 plan tables); the frame quote from plan::fp_inv_query",
+   "params": {
+    "z": "overwrite",
+    "b": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/fp-large.md",
+   "fp": {
+    "error": "2^leps"
+   }
+  },
+  {
+   "name": "fp_rsqrt_x",
+   "function": "sbn4::fp::rsqrt (exec)",
+   "tier": "L",
+   "sizes": {
+    "n": [
+     1,
+     "fp_length"
+    ],
+    "k": [
+     0,
+     "ntt48_root_order"
+    ]
+   },
+   "stack_bytes": {
+    "const": 135168
+   },
+   "scratch": {
+    "formula": "none"
+   },
+   "tables": "the products' (sbn4::mul / sqr / mulmid: PQ16 shape tables, NTT48 plan tables); the frame quote from plan::fp_rsqrt_query",
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/fp-large.md",
+   "fp": {
+    "error": "2^leps"
+   }
+  },
+  {
+   "name": "fp_div_x",
+   "function": "sbn4::fp::div (exec)",
+   "tier": "L",
+   "sizes": {
+    "na": [
+     1,
+     "fp_length"
+    ],
+    "nb": [
+     1,
+     "fp_length"
+    ],
+    "k": [
+     0,
+     "ntt48_root_order"
+    ]
+   },
+   "stack_bytes": {
+    "const": 135168
+   },
+   "scratch": {
+    "formula": "none"
+   },
+   "tables": "the products' (sbn4::mul / sqr / mulmid: PQ16 shape tables, NTT48 plan tables); the frame quote from plan::fp_div_query",
+   "params": {
+    "z": "overwrite",
+    "a": "keep",
+    "b": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/fp-large.md",
+   "fp": {
+    "error": "2^leps"
+   }
+  },
+  {
+   "name": "fp_sqrt_x",
+   "function": "sbn4::fp::sqrt (exec)",
+   "tier": "L",
+   "sizes": {
+    "n": [
+     1,
+     "fp_length"
+    ],
+    "k": [
+     0,
+     "ntt48_root_order"
+    ]
+   },
+   "stack_bytes": {
+    "const": 135168
+   },
+   "scratch": {
+    "formula": "none"
+   },
+   "tables": "the products' (sbn4::mul / sqr / mulmid: PQ16 shape tables, NTT48 plan tables); the frame quote from plan::fp_sqrt_query",
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/fp-large.md",
+   "fp": {
+    "error": "2^leps"
    }
   },
   {

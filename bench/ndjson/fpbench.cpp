@@ -88,6 +88,26 @@ fxr v4_sqr_x(limb *z, const fx *a, int64_t leps) noexcept {
     if (!sbn4::fp::sqr(g_reg.exec(), r, z, *a, leps).ok()) std::abort();
     return r;
 }
+fxr v4_inv_x(limb *z, const fx *b, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::inv(g_reg.exec(), r, z, *b, leps).ok()) std::abort();
+    return r;
+}
+fxr v4_rsqrt_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::rsqrt(g_reg.exec(), r, z, *x, leps).ok()) std::abort();
+    return r;
+}
+fxr v4_div_x(limb *z, const fx *a, const fx *b, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::div(g_reg.exec(), r, z, *a, *b, leps).ok()) std::abort();
+    return r;
+}
+fxr v4_sqrt_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::sqrt(g_reg.exec(), r, z, *x, leps).ok()) std::abort();
+    return r;
+}
 
 // A row: the kernel (f / f2) to k = xfrom - 1, the exec entry (xf / xf2) from xfrom (0: none), to kmax; lib >= 0: a
 // competitor (fpcomp.h, made per point), its own copies of the operands and its own fresh bits.
@@ -111,8 +131,10 @@ const Row ROWS[] = {
     {"v4", ADD, nullptr, sbn4_fp_add, 1 << 30}, {"v4", SUB, nullptr, sbn4_fp_sub, 1 << 30},
     {"v4", MUL, nullptr, sbn4_fp_mul, int64_t(1) << 22, nullptr, v4_mul_x, sbn4::plan::fp_inline_max + 1},
     {"v4", SQR, sbn4_fp_sqr, nullptr, int64_t(1) << 22, v4_sqr_x, nullptr, sbn4::plan::fp_inline_max + 1},
-    {"v4", DIV, nullptr, sbn4_fp_div, 512},     {"v4", SQRT, sbn4_fp_sqrt, nullptr, 512},
-    {"v4", INV, sbn4_fp_inv, nullptr, 512},     {"v4", RSQRT, sbn4_fp_rsqrt, nullptr, 512},
+    {"v4", DIV, nullptr, sbn4_fp_div, int64_t(1) << 22, nullptr, v4_div_x, sbn4::plan::fp_inline_max + 1},
+    {"v4", SQRT, sbn4_fp_sqrt, nullptr, int64_t(1) << 22, v4_sqrt_x, nullptr, sbn4::plan::fp_inline_max + 1},
+    {"v4", INV, sbn4_fp_inv, nullptr, int64_t(1) << 22, v4_inv_x, nullptr, sbn4::plan::fp_inline_max + 1},
+    {"v4", RSQRT, sbn4_fp_rsqrt, nullptr, int64_t(1) << 22, v4_rsqrt_x, nullptr, sbn4::plan::fp_inline_max + 1},
     {"v3", ADD, nullptr, sbn3f_add, 1 << 30},   {"v3", SUB, nullptr, sbn3f_sub, 1 << 30},
     {"v3", MUL, nullptr, sbn3f_mul, 234},       {"v3", SQR, sbn3f_sqr, nullptr, 234},   // v3-u52's S entries end at 234
     {"v3", DIV, nullptr, sbn3f_div, 512},       {"v3", SQRT, sbn3f_sqrt, nullptr, 512},
@@ -281,12 +303,19 @@ void emit(const char *s, Op op, const char *mode, int64_t k, double cyc, double 
         std::printf("\"shape\":\"%s.same\"", op_name[op]);
     }
     std::printf("},\"x\":[%lld],\"cyc\":%.3f,\"ghz\":%.4f,\"clk\":\"aperf\",\"k\":%ld,", (long long)k, cyc, ghz, calls);
-    if (lib && s[1] == '4' && (op == MUL || op == SQR) && k > sbn4::plan::fp_inline_max) {   // the route's method, the product
+    if (lib && s[1] == '4' && op != ADD && op != SUB && k > sbn4::plan::fp_inline_max) {   // the route's method, the product
         const sbn4::fp::mulshape sh{k, k, k, false};
         sbn4::plan::fp_plan pl;
-        if (sbn4::plan::fp_mul_query(sh, op == SQR, {0, g_width}, pl).ok()) {
+        if (op == INV ? sbn4::plan::fp_inv_query(k, k, {0, g_width}, pl).ok()
+            : op == RSQRT ? sbn4::plan::fp_rsqrt_query(k, k, {0, g_width}, pl).ok()
+            : op == DIV ? sbn4::plan::fp_div_query(k, k, {0, g_width}, pl).ok()
+            : op == SQRT ? sbn4::plan::fp_sqrt_query(k, k, {0, g_width}, pl).ok()
+                          : sbn4::plan::fp_mul_query(sh, op == SQR, {0, g_width}, pl).ok()) {
+            using sbn4::plan::fp_method;
             const sbn4::plan::fp_info d = sbn4::plan::fp_describe(pl);
-            const char *m = d.method == sbn4::plan::fp_method::s_kernel ? "S kernel" : d.method == sbn4::plan::fp_method::full ? "full product" : "middle product";
+            const char *m = d.method == fp_method::s_kernel ? "S kernel" : d.method == fp_method::full ? "full product"
+                          : d.method == fp_method::middle ? "middle product" : d.method == fp_method::newton ? "Newton ladder"
+                                                                                                         : "Karp-Markstein";
             std::printf("\"facts\":{\"fp_method\":\"%s\",\"algorithm\":\"%s\",\"workers\":%u},", m,
                         sbn4::plan::mul_algorithm_name(d.product.algorithm), unsigned(d.product.width ? d.product.width : 1));
         }
@@ -417,11 +446,15 @@ void time_op(Pool &p, Op op, int64_t k, bool hot, bool cold) {
     std::vector<const Row *> rows;
     for (const Row &r : ROWS) {
         if (r.op != op || !linked(r) || !want_list("ROWS", r.s)) continue;
-        if (k <= r.kmax && k > 512 && (op == MUL || op == SQR)) {   // pool and frame within the RAM budget
+        if (k <= r.kmax && k > 512 && op != ADD && op != SUB) {   // pool and frame within the RAM budget
             sbn4::plan::fp_plan pl;
             const sbn4::fp::mulshape sh{k, k, k, false};
             const uint64_t pool = uint64_t(3) * uint64_t(P) * uint64_t(p.stride) * 8, budget = g_ram_budget;
-            const bool q = sbn4::plan::fp_mul_query(sh, op == SQR, {0, g_width}, pl).ok();
+            const bool q = op == INV ? sbn4::plan::fp_inv_query(k, k, {0, g_width}, pl).ok()
+                         : op == RSQRT ? sbn4::plan::fp_rsqrt_query(k, k, {0, g_width}, pl).ok()
+                         : op == DIV ? sbn4::plan::fp_div_query(k, k, {0, g_width}, pl).ok()
+                         : op == SQRT ? sbn4::plan::fp_sqrt_query(k, k, {0, g_width}, pl).ok()
+                                       : sbn4::plan::fp_mul_query(sh, op == SQR, {0, g_width}, pl).ok();
             if (!q || (budget && pool + pl.frame_bytes + (uint64_t(64) << 20) > budget)) {
                 char why[160];
                 std::snprintf(why, sizeof why, "memory: needs %llu bytes (pool %llu, frame %llu), budget %llu",

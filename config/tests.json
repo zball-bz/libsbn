@@ -141,6 +141,54 @@
    ]
   },
   {
+   "name": "fp_inv_large_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_inv_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "fp_rsqrt_large_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_rsqrt_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "fp_div_large_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_div_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "fp_sqrt_large_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_sqrt_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
    "name": "fp_sqrt_forced_gate",
    "sources": [
     {
