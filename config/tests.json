@@ -230,6 +230,18 @@
    ]
   },
   {
+   "name": "pq16_spectrum_gate",
+   "sources": [
+    {
+     "path": "tests/gate/pq16_spectrum_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
    "name": "segcarry_gate",
    "sources": [
     {

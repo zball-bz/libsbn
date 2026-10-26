@@ -348,9 +348,11 @@ template<unsigned B,bool S>static inline bool vx_emit(uint64_t *r,size_t size,do
 }
 // tail staging limbs of the signed emit: one front, one 64-digit block, the next front's 16-limb spill window
 static inline size_t vx_tail_limbs(Shape s){return (size_t(s.radix==1?s.branch/4:s.branch)*s.bits)/32+s.bits+24;}
-template<unsigned B,bool S>static inline bool vx_multiply(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const CtTables &t,frame &f,bool cyclic=false){
-    const bool square=a==b && an==bn;
-    const unsigned n=t.shape.branch,N=t.shape.nfull,M=t.shape.radix;frame_scope mark(f);double *A,*D;pq16_spectra(f.take((square?16:32)*size_t(N)+PQ16_SPECTRA_SLACK),N,square,&A,&D);
+// cached (docs/design/spectrum.md): b's stored spectrum (forward_spectrum), the preserved operand; b's limbs unread.
+template<unsigned B,bool S>static inline bool vx_multiply(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const CtTables &t,frame &f,bool cyclic=false,const double *cached=nullptr){
+    const bool square=!cached && a==b && an==bn, one=square||cached;
+    const unsigned n=t.shape.branch,N=t.shape.nfull,M=t.shape.radix;frame_scope mark(f);double *A,*D;pq16_spectra(f.take((one?16:32)*size_t(N)+PQ16_SPECTRA_SLACK),N,one,&A,&D);
+    if(cached)D=const_cast<double *>(cached);   // the pointwise reads D and overwrites A only
     uint64_t *tail=nullptr;if(S&&!cyclic)tail=f.template take<uint64_t>(vx_tail_limbs(t.shape));
     const auto forward=[&](double *X,const uint64_t *x,size_t xn){
         switch(M){case 1:vx_forward<1,B,S>(X,x,xn,t);break;case 3:vx_forward<3,B,S>(X,x,xn,t);break;
@@ -360,7 +362,7 @@ template<unsigned B,bool S>static inline bool vx_multiply(uint64_t *r,const uint
 #else
 #define VX_STAMP(k) ((void)0)
 #endif
-    VX_STAMP(0);if(!square)forward(D,b,bn);
+    VX_STAMP(0);if(!square&&!cached)forward(D,b,bn);
     forward(A,a,an);VX_STAMP(1);
     switch(M){case 1:ct_pointwise<1>(A,D,t);break;case 3:ct_pointwise<3>(A,D,t);break;case 5:ct_pointwise<5>(A,D,t);break;default:ct_pointwise<7>(A,D,t);break;}
     VX_STAMP(2);for(unsigned s=0;s<M;++s){double *p=A+2*size_t(s)*n;if(M!=1)pq16_odd_inv(p,n,t.core);else pq16_inv_r8_only(p,n,t.core);}

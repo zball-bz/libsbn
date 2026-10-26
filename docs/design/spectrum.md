@@ -1,0 +1,105 @@
+# 谱（变换）接口：一个操作数的正变换算一次、用多次
+
+状态：2026-10-26 第 1–3 项完成（PQ16 存下的谱、计划层、inv 的 newton_spec 级，v4-1026j，§6）；第 4–6 项待做。主人（fp-large §6.5）："Please make a proper spectrum(transform) API for this. I'm too dumb to figure
+out the details, but you can reference y-cruncher for this." 计划的第 5 步（`fp-large.md` §5.2、§7）。
+
+## 1. 参照和出发点
+
+- **y-cruncher**（numberworld.org/y-cruncher/internals/multiplication.html）：所有乘法算法都实现一个"只做变换"的接口
+  （基例、Karatsuba 假装实现，有一点开销），高层代码借它复用变换而不破坏封装；算法放在按处理器调过的表里，各有启用阈值；
+  "要有逻辑判断复用值不值得"，"变换长度差太多就什么也省不下"；A 乘 B 和 C 省一次正变换，约 16.6 %（逆变换比正变换贵，
+  实际少一点）。倒数复用 rn 的正变换：中间积把卷积缩短 1/3 之后，两个积的长度相同。YMP 的公开接口（ymp/LowLevel.h）只有
+  整个积和部分积 [s, e)（s ≠ 0 时最低位 ±1），只做变换的接口"还不够好用，没有开放"。
+- **v3**：PQ16 有 `forward_spectrum` / `apply_spectrum`（缓存的谱当保留的操作数）、环的缓存谱、低位前缀和尾部窗口
+  （`libsbn_v3/src/instances/x86v4ifma/pq16.cpp`），NTT48 有拆开的 Flat 辅助函数和 MAC2；公开接口是一整套请求 / 描述符
+  （`sbn3/product.h`：MUL/SQR/TMP/MAC2/LOW/HIGH、谱描述符、代、印章、绑定）。v4 移植时把这些都去掉了
+  （`core/pq16.cpp`："no cached spectrum, no prefix or tail mode"；`plan/ntt48/instance.hpp`），v3 的问题之一正是接口太重。
+- **v4 的现状**（2026-10-26 读码）：PQ16 三条路径（`pq16_mul_core` + `pq16_conv_emit`、`ct_multiply`、`vx_multiply`，以及它们的环
+  `cyclic_multiply`）都是"b 的正变换 → a 的正变换 → 点乘（吃掉 a、保留 b，融合在逆变换的叶子里）→ 逆变换 → emit"；正变换只依赖
+  形状和操作数，线性积和环积用同一个正变换。NTT48 的正变换依赖整个计划（T、np、长度、折进一侧的比例），Flat 每个素数在 cache 里
+  一次做完，存下来是 np·48 B 每个槽（约是积的 2.1 倍）；三元乘积放不进 CRT 的容量（3T 超过 48np）。
+
+## 2. 接口（v4 的样子：计划值、查询、执行，帧来自 exec，契约 05）
+
+只做 y-cruncher 意义上最小的那一种：**一个操作数存成谱，另一个操作数每次新算**（v3 的 apply_spectrum），线性积或环积，
+emit 整个结果或者一个窗口。不做谱上的累加（PQ16 的点乘融合在逆变换里、包络没量过；NTT48 要另算 CRT 容量），不做三元乘积。
+
+实现（`src/plan/spectrum.hpp`；核心 `src/core/pq16.hpp` 的 `pq16_forward` / `pq16_apply`）：
+
+```cpp
+namespace sbn4::plan {
+enum class spectrum_kind : uint8_t { pq16 = 1 };   // 以后：ntt48_flat
+struct spectrum_use { uint64_t an, bn; bool ring; };   // a（新算的，an 个 limb）乘存下的 b（bn 个 limb），环或线性
+struct spectrum_plan {                // 计划值：48 B，类型固定、每个字节有定义
+    uint64_t ring;                    // 变换的环长 L（limb）：环积 mod B^L − 1；an + bn <= L 的积就是线性积
+    uint64_t spectrum_bytes;          // 一个存下的谱（页内偏移算在内）
+    uint64_t table_bytes;             // 形状的表，一次 take（同一个计划的所有谱共用）
+    uint64_t apply_bytes;             // 一次应用的帧，查过的用法里最大的
+    uint32_t nfull, branch; uint8_t radix, recipe, bits, balanced, kind, reserved[3];
+};
+// 查询（纯的）：包络里点数最少、环至少 ring 个 limb、接受每一个用法的形状（同点数里按代价模型最便宜的）；没有就 unsupported。
+status spectrum_query(uint64_t ring, const spectrum_use *uses, unsigned nuses, spectrum_plan &);
+const core::pq16::Tables *spectrum_tables(const spectrum_plan &, frame &f);   // 表：一次 take，执行期间只读
+void spectrum_forward(const spectrum_plan &, const core::pq16::Tables *, void *spec, const limb *b, size_t bn);
+// r = a × b（线性：an + bn 个 limb）或 a × b mod (B^L − 1)（环：L 个 limb，规范），b 是存下的谱（不变）；和同一形状的
+// mul_pq16 / mul_pq16_cyclic 逐位相同；草稿来自 e.stack（apply_bytes，退回）。
+void spectrum_apply(const spectrum_plan &, const core::pq16::Tables *, const exec &e, limb *r, const limb *a, size_t an,
+                    const void *spec, size_t bn, bool ring);
+mul_info spectrum_describe(const spectrum_plan &);   // mul_describe 的说法：PQ16 fold、环、宽度 1
+}
+```
+
+- **兜底**：没有 direct 这一种。用谱是每一级的方法（§4），查询说 unsupported（PQ16 不接受、残差精确、团队宽度 > 1）时那一级就是
+  原来的方法，阶梯的代码两条路径都留着。
+- **窗口**：PQ16 的 emit 是最便宜的一段（N = 16384 时 emit + 进位占乘法的 12 %），窗口省不了多少；先 emit 整个结果，
+  阶梯自己取窗口（和现在的 mulmid 一样）。以后要省 fmul 高半的拷贝（262K–1M 上 3–8 %），再给 emit 加"只写 [lo, hi)"。
+- **包络**：每一次应用都要满足它自己那一对的准入（`pq16_supported(shape, an, bn)`，环积用环的准入），和新算的积一样；
+  存下的谱和新算的谱逐位相同，所以不需要新的扫描。查询时把用到的每一对都查一遍。
+- **页内偏移**：引擎的两个谱放在页内 2048 / 2304（4K 别名，最多 7 %）；存下的谱按 2304 放（它是"b"的位置），新算的 a 按 2048。
+
+## 3. 用户（fp 阶梯；`fp-large.md` §5.2）和估计的收益
+
+| 用户 | 一级里的积 | 复用 | 估计 |
+|---|---|---|---|
+| inv 的 Newton 级 | 残差（[b_K, 0] × X，环）+ 修正（X × F_w，线性） | X 的谱用两次（两个积在同一个环长里：残差要 L >= K + 1，修正 n + kt = K <= L） | 6 次变换 → 5 次，−10..−15 %（量到：环紧的尺寸整次 −5..−14 %，§6） |
+| div 的 KM | q₀ = a y、t = y r | y 的谱用两次 | −5..−8 % |
+| sqrt 的 KM | s₀ = x y、t = y r/2 | y 的谱用两次 | −5..−8 % |
+| rsqrt 的 Halley 级 | S = Y²、修正 Y × C_w | Y 的谱（平方要拷一份） | 小（两个积的长度差 1.5 倍） |
+| fmul / fsqr | 高半 | 窗口 emit（以后） | 262K–1M 上 3–8 %，W16 的加速比 |
+
+修正用整个 X（不截成顶上 kt 个 limb）：积 X × F_w 精确，误差界只会变好（`docs/proofs/fp-large.md` 的 §2.3 少一项截断）。
+
+## 4. 选择（主人：200 limb 以上按实测分派）
+
+用不用谱是每一级的方法：inv 的路由加一个方法（`newton_spec`），调优在同样的网格上和 `newton` 比（同一个进程、同样的种子），
+赢了才进表。形状由查询给：环至少 K + 1 个 limb、两个用法都准入的点数最少的形状（同点数里按 `native_cost`）。PQ16 以上（NTT48 的区间）先不用谱，等第二步。
+
+## 5. 实现顺序
+
+1. PQ16：`forward_spectrum` 和三条路径（含环）的"b 是存下的谱"版本（v3 的做法，v4 的代码只是跳过 b 的正变换、把谱当 b 传进去）；
+   门禁：每个准入形状的线性积 / 环积 / 平方，谱的结果和 `mul_pq16` / `mul_pq16_cyclic` 逐位相同，b 的谱用多次不变。
+2. 计划层 `plan/spectrum.hpp`：计划值、查询（形状 + 每一对的准入）、表、正变换、应用、direct 兜底；报价。
+3. inv 的阶梯用谱（`newton_spec`），A/B（同一进程，强制方法），调优，bh。
+4. div / sqrt 的 KM、rsqrt 的 Halley 级（值得的地方）。
+5. NTT48 Flat 的谱（v3 的 `flat_prepare_fn` / `flat_program_apply48` 还编译在 v4 里，没用）：按实测看存取 np·48 B 每个槽的代价
+   能不能被省下的正变换抵掉。
+6. emit 窗口（fmul 的高半）。
+
+每一步：门禁、同一进程的 A/B、提交；用户可见的方法变了就进 bh。
+
+## 6. 结果（第 1–3 项，2026-10-26，v4-1026j）
+
+- **PQ16**：三条路径（PFA 的 `pq16_mul_core` + emit、`ct_multiply`、`vx_multiply`）加一个 `cached` 参数：有存下的谱时跳过 b 的
+  正变换，把谱当 b 传进点乘；环积走同一个正变换（PFA 的环自己做 a 的正变换再 emit 成环）。门禁 `pq16_spectrum_gate`：每三个准入
+  形状一个（加上每种编码的最后一个，环到 70000 limb），b 的谱一次，三个伙伴，线性 417 个、环 417 个（344 个折回）和新算的积
+  逐位相同，谱不变，0.11 s。
+- **inv 的 newton_spec 级**（证明 `fp-large.md` §2.8）：X 的谱给残差（b_K × X 在环上，L ≥ K + 1）和修正（F_w × X，线性，
+  n + kt = K）；一级 6 次变换 → 5 次。调优（同一进程，第一遍只有顶一级换方法）：环紧的地方整次调用 0.91–0.95，环比 K + 1 大
+  20–25 % 的带（2^m、1.25·2^m、1.5·2^m、1.75·2^m 刚过去的地方）1.02–1.09。路由按每级尺寸选（23 个区间，570..98K 交替）。
+- **bh**（W1 hot，和 v4-1026e / v4-1026g 跨次比较）：inv 513–1K 0.996、1K–4K 0.949、4K–16K 0.916、16K–64K 0.912、64K–128K 0.930、
+  128K 以上 0.988（只有下面几级在 PQ16 里）；逐点 0.86–1.015。fdiv 0.97–0.99（倒数是它的一部分）。W16 不变（0.99–1.00：团队上不用谱）。
+- **还没做的**：
+  - 2^m 之上的带：newton 的中间积用折回的环（L < K + 1，`mulmid` 的 PQ16 fold：低位的 mullo 加顶上的小积），谱的一级要
+    L ≥ K + 1。给谱的残差和修正也做折回（残差的顶是已知的：P = B^(K+n−1) − Ẽ，可以不要顶上的积），这些带也能省一次变换。
+  - PQ16 以上（K + 1 > 98304，k ≳ 98K）没有谱：NTT48 Flat 的谱（第 5 项）。
+  - 团队：谱的应用是调用者一个人的；PQ16 的团队路径（行、四分）加 `cached` 之后 W>1 也能用。

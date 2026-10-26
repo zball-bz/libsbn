@@ -127,21 +127,21 @@ Tables *prepare(frame &frame,Shape s) noexcept {
 }
 // The wide codecs' linear product and ring (cyclic) share one instance per (bits, sign): not
 // inlined into either caller.
-template<unsigned B,bool S>[[gnu::noinline]] static bool multiply_variable(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const CtTables &t,frame &f,bool cyclic){
+template<unsigned B,bool S>[[gnu::noinline]] static bool multiply_variable(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const CtTables &t,frame &f,bool cyclic,const double *cached=nullptr){
     const unsigned M=t.shape.radix;if(M!=1&&M!=3&&M!=5&&M!=7)return false;
-    return vx_multiply<B,S>(r,a,an,b,bn,t,f,cyclic);
+    return vx_multiply<B,S>(r,a,an,b,bn,t,f,cyclic,cached);
 }
 // wide codec dispatch: bits 17..19 unsigned or balanced, 20-bit balanced, 16-bit balanced (large band); 21-bit measured out
 // of the envelope (2026-09-09). 20-bit unsigned has no admitted shape (v3 allowed M1 512, which the envelope sweep does not
 // admit), so it is not instantiated (2026-10-21: -62 KB).
-static bool multiply_wide(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const Tables &t,frame &f){
-    const bool s=t.shape.balanced;
+static bool multiply_wide(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const Tables &t,frame &f,bool cyclic=false,const double *cached=nullptr){
+    const bool s=t.shape.balanced;const bool c=cyclic;
     switch(t.shape.bits){
-        case 16:return s&&multiply_variable<16,true>(r,a,an,b,bn,*t.ct,f,false);
-        case 17:return s?multiply_variable<17,true>(r,a,an,b,bn,*t.ct,f,false):multiply_variable<17,false>(r,a,an,b,bn,*t.ct,f,false);
-        case 18:return s?multiply_variable<18,true>(r,a,an,b,bn,*t.ct,f,false):multiply_variable<18,false>(r,a,an,b,bn,*t.ct,f,false);
-        case 19:return s?multiply_variable<19,true>(r,a,an,b,bn,*t.ct,f,false):multiply_variable<19,false>(r,a,an,b,bn,*t.ct,f,false);
-        case 20:return s&&multiply_variable<20,true>(r,a,an,b,bn,*t.ct,f,false);}
+        case 16:return s&&multiply_variable<16,true>(r,a,an,b,bn,*t.ct,f,c,cached);
+        case 17:return s?multiply_variable<17,true>(r,a,an,b,bn,*t.ct,f,c,cached):multiply_variable<17,false>(r,a,an,b,bn,*t.ct,f,c,cached);
+        case 18:return s?multiply_variable<18,true>(r,a,an,b,bn,*t.ct,f,c,cached):multiply_variable<18,false>(r,a,an,b,bn,*t.ct,f,c,cached);
+        case 19:return s?multiply_variable<19,true>(r,a,an,b,bn,*t.ct,f,c,cached):multiply_variable<19,false>(r,a,an,b,bn,*t.ct,f,c,cached);
+        case 20:return s&&multiply_variable<20,true>(r,a,an,b,bn,*t.ct,f,c,cached);}
     return false;
 }
 void multiply(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const Tables &tables,frame &space) noexcept {
@@ -224,6 +224,56 @@ void cyclic_multiply(uint64_t *out,const uint64_t *a,size_t an,const uint64_t *b
     SBN4_INVARIANT(ok, "pq16 cyclic numerical emit invariant");
     uint64_t all=UINT64_MAX;for(size_t j=0;j<r;++j)all&=out[j];
     if(all==UINT64_MAX)memset(out,0,8*r);
+}
+
+// ---- v4 (2026-10-26): stored spectra (docs/design/spectrum.md), from v3 forward_spectrum / apply_spectrum (one
+// worker): b's forward transform once, then products a x b with that spectrum as the preserved operand (every path's
+// pointwise reads b's spectrum and overwrites a's), linear or the minus ring, bit-identical to multiply /
+// cyclic_multiply of the same shape (the same forward, pointwise, inverse and emit). ----
+template<unsigned B,bool S>[[gnu::noinline]] static void forward_wide(double *out,const uint64_t *b,size_t bn,const CtTables &t){
+    switch(t.shape.radix){case 1:vx_forward<1,B,S>(out,b,bn,t);return;case 3:vx_forward<3,B,S>(out,b,bn,t);return;
+        case 5:vx_forward<5,B,S>(out,b,bn,t);return;default:vx_forward<7,B,S>(out,b,bn,t);return;}
+}
+void forward_spectrum(double *out,const uint64_t *b,size_t bn,const Tables &t) noexcept {
+    const auto s=t.shape;
+    if(t.ct){
+        if(s.bits>16||s.balanced){
+            switch(s.bits){
+                case 16:forward_wide<16,true>(out,b,bn,*t.ct);return;
+                case 17:if(s.balanced)forward_wide<17,true>(out,b,bn,*t.ct);else forward_wide<17,false>(out,b,bn,*t.ct);return;
+                case 18:if(s.balanced)forward_wide<18,true>(out,b,bn,*t.ct);else forward_wide<18,false>(out,b,bn,*t.ct);return;
+                case 19:if(s.balanced)forward_wide<19,true>(out,b,bn,*t.ct);else forward_wide<19,false>(out,b,bn,*t.ct);return;
+                case 20:forward_wide<20,true>(out,b,bn,*t.ct);return;}
+        }
+        switch(s.radix){case 3:ct_forward<3>(out,b,bn,*t.ct);return;case 5:ct_forward<5>(out,b,bn,*t.ct);return;
+            case 7:ct_forward<7>(out,b,bn,*t.ct);return;}
+        SBN4_INVARIANT(false, "pq16 spectrum: a CT shape's radix");
+    }
+    const uint32_t n=s.branch,M=s.radix;
+    if(M==1){pq16_input_stage_w(out,b,int64_t(bn),n,&t.plan,nullptr,1);pq16_fwd_core_w(out,n,&t.plan,nullptr,1);}
+    else pq16_pfa_fwd_w(out,b,int64_t(bn),n,M,&t.plan,nullptr,1);
+}
+void apply_spectrum(uint64_t *r,const uint64_t *a,size_t an,const double *cached,size_t bn,bool cyclic,const Tables &t,frame &f) noexcept {
+    const auto s=t.shape;bool ok=false;
+    if(t.ct){
+        if(s.bits>16||s.balanced)ok=multiply_wide(r,a,an,nullptr,bn,t,f,cyclic,cached);
+        else switch(s.radix){case 3:ok=ct_multiply<3>(r,a,an,nullptr,bn,*t.ct,f,cyclic,cached);break;
+            case 5:ok=ct_multiply<5>(r,a,an,nullptr,bn,*t.ct,f,cyclic,cached);break;
+            case 7:ok=ct_multiply<7>(r,a,an,nullptr,bn,*t.ct,f,cyclic,cached);break;}
+    }else{
+        frame_scope mark(f);const uint32_t n=s.branch,M=s.radix;double *A,*unused;
+        pq16_spectra(f.take(16*size_t(s.nfull)+PQ16_SPECTRA_SLACK),s.nfull,true,&A,&unused);
+        if(M==1){pq16_input_stage_w(A,a,int64_t(an),n,&t.plan,nullptr,1);pq16_fwd_core_w(A,n,&t.plan,nullptr,1);}
+        else pq16_pfa_fwd_w(A,a,int64_t(an),n,M,&t.plan,nullptr,1);
+        // as multiply (pq16_mul_core: linear, cyc 0) and cyclic_multiply (the narrow pack where every coefficient has at
+        // most 2^16 terms)
+        const int cyc=!cyclic?0:4*std::min(an,bn)<=(size_t(1)<<16)?3:1;
+        ok=pq16_conv_emit_w(r,cyclic?int64_t(cyclic_period(s)):int64_t(an+bn),A,const_cast<double *>(cached),n,M,s.nfull,cyc,
+                            const_cast<pq16_plan *>(&t.plan),nullptr,1);
+    }
+    SBN4_INVARIANT(ok, "pq16 stored-spectrum numerical emit invariant");
+    if(cyclic){const size_t rp=cyclic_period(s);uint64_t all=UINT64_MAX;for(size_t j=0;j<rp;++j)all&=r[j];
+        if(all==UINT64_MAX)memset(r,0,8*rp);}
 }
 
 // ---- v4: the measured envelope (contract 03: worst-case empirical) ----
@@ -458,6 +508,26 @@ void mul_pq16_cyclic(limb *r, const limb *a, size_t an, const limb *b, size_t bn
                      size_t scratch_bytes) noexcept {
     frame space(scratch, scratch_bytes);
     pq16::cyclic_multiply(r, a, an, b, bn, t, space);
+}
+
+size_t pq16_spectrum_bytes(pq16_shape s) noexcept { return 16 * size_t(s.nfull) + 4096 + 64; }
+
+const double *pq16_spectrum_at(const void *storage) noexcept {
+    return pq16::pq16_page_at(uintptr_t(storage), 2048 + 256);   // the engine's second spectrum's page offset (pq16_spectra)
+}
+
+void pq16_forward(void *storage, const limb *b, size_t bn, const pq16::Tables &t) noexcept {
+    pq16::forward_spectrum(const_cast<double *>(pq16_spectrum_at(storage)), b, bn, t);
+}
+
+size_t pq16_apply_scratch_bytes(pq16_shape s, size_t an, size_t bn, bool ring) noexcept {
+    return ring ? pq16_cyclic_scratch_bytes(s) : pq16_scratch_bytes(s, an, bn);   // the full product's: one spectrum spare
+}
+
+void pq16_apply(limb *r, const limb *a, size_t an, const void *storage, size_t bn, bool ring, const pq16::Tables &t,
+                void *scratch, size_t scratch_bytes) noexcept {
+    frame space(scratch, scratch_bytes);
+    pq16::apply_spectrum(r, a, an, pq16_spectrum_at(storage), bn, ring, t, space);
 }
 
 // ---- v4: products on a team (bench/runs/2026-10-22_mt/PLAN.md P1a; core/pq16/mt.hpp) ----

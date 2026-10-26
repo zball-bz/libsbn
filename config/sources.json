@@ -396,6 +396,15 @@
    ]
   },
   {
+   "path": "src/plan/spectrum.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "extra_flags": [
+    "-falign-functions=64"
+   ]
+  },
+  {
    "path": "src/plan/tuning.cpp",
    "language": "cxx",
    "group": "native",

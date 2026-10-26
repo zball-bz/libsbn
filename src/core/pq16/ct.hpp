@@ -141,11 +141,13 @@ template<unsigned M>static inline bool ct_emit(uint64_t *r,size_t size,double *d
 }
 // One instance per radix for the linear product and the ring (cyclic: a run-time flag, see vx_emit);
 // not inlined, so the two callers share it.
-template<unsigned M>[[gnu::noinline]] static bool ct_multiply(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const CtTables &t,frame &f,bool cyclic=false){
+// cached (docs/design/spectrum.md): b's stored spectrum, the preserved operand; b's limbs unread.
+template<unsigned M>[[gnu::noinline]] static bool ct_multiply(uint64_t *r,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const CtTables &t,frame &f,bool cyclic=false,const double *cached=nullptr){
     // Recipe query proves non-centered LIN and N<=32768, hence narrow pack.
-    const bool square=a==b && an==bn;
-    const unsigned n=t.shape.branch,N=t.shape.nfull;frame_scope mark(f);double *A,*B;pq16_spectra(f.take((square?16:32)*size_t(N)+PQ16_SPECTRA_SLACK),N,square,&A,&B);
-    if(!square)ct_forward<M>(B,b,bn,t);
+    const bool square=!cached && a==b && an==bn, one=square||cached;
+    const unsigned n=t.shape.branch,N=t.shape.nfull;frame_scope mark(f);double *A,*B;pq16_spectra(f.take((one?16:32)*size_t(N)+PQ16_SPECTRA_SLACK),N,one,&A,&B);
+    if(cached)B=const_cast<double *>(cached);   // the pointwise reads B and overwrites A only
+    if(!square&&!cached)ct_forward<M>(B,b,bn,t);
     ct_forward<M>(A,a,an,t);ct_pointwise<M>(A,B,t);
     for(unsigned s=0;s<M;++s)pq16_odd_inv(A+2*size_t(s)*n,n,t.core);
     return ct_emit<M>(r,cyclic?N/2:an+bn,A,t,cyclic);
