@@ -18,7 +18,8 @@
 //   tune unbal BASE OUT.bin [rounds=R] [sample=US] [cpus=LIST] [width=W]   the unbalanced products' routes measured
 //                               alone (plan/tune.hpp tune_unbal), serially and at each width within the team (width=W:
 //                               only that width's, 1 the serial one; rows_to=B: only the rows up to bn B, BASE's
-//                               above), written with BASE's other tables
+//                               above; rows_from=B: only the rows reaching bn B, BASE's below; coarse: PQ16 thresholds on
+//                               the coarse ratio grid only), written with BASE's other tables
 //   tune short BASE OUT.bin [rounds=R] [sample=US]   the mul route's short-side bounds measured alone (plan/tune.hpp
 //                               tune_short: the small dispatch against the route by the total on each shape), written
 //                               with BASE's other tables
@@ -369,6 +370,8 @@ int main(int argc, char **argv) {
         else if (!std::strncmp(argv[i], "middle_lo=", 10)) o.middle_lo = std::strtoull(argv[i] + 10, nullptr, 10);
         else if (!std::strncmp(argv[i], "width=", 6)) o.unbal_width = unsigned(std::strtoul(argv[i] + 6, nullptr, 10));
         else if (!std::strncmp(argv[i], "rows_to=", 8)) o.unbal_rows_hi = std::strtoull(argv[i] + 8, nullptr, 10);
+        else if (!std::strncmp(argv[i], "rows_from=", 10)) o.unbal_rows_lo = std::strtoull(argv[i] + 10, nullptr, 10);
+        else if (!std::strcmp(argv[i], "coarse")) o.unbal_dense = false;
         else if (mulmid && !std::strcmp(argv[i], "short")) o.mid_short = true;
         else if (!std::strcmp(argv[i], "mullofull")) o.mullo_kernels = false;
         else if (!std::strncmp(argv[i], "ops=", 4)) {

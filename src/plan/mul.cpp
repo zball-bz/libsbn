@@ -194,15 +194,31 @@ struct mul_route {
 };
 
 // The blocked route of an x bn (an >= 2 bn) by its entry; false where the kernel cannot run it (an entry tuning_check
-// refuses; the route by the total then). u52: chunks of at most m bn and u52_max_limbs. pq16: the transform the route
-// takes at the total (m + 1) bn, the chunks as long as its ring holds with b (L - bn: the transform costs the same
-// however full); a fold there (a ring shorter than the total) gives its ring to a direct shape (spectrum_query: the
-// chunks choose their length, so none folds; a fold shape admits only wrapped products).
+// refuses; the route by the total then). u52: chunks of at most m bn and u52_max_limbs. pq16: chunks of at most the ring
+// of the route's transform at the total (m' + 1) bn less bn for m' up to m, each on a direct shape (below).
 // The machine stack a chunk may take on a team worker: the team's worker stacks are team_options' 256 KiB by default
 // and every other kernel stays within it (PQ16 64 KiB, NTT48 Flat 160 KiB); u52's grows with its operands (16 KiB +
 // u52_scratch_bytes: 262 KiB at 2048 x 1448 overflowed a worker in the tuner, 2026-10-26).
 constexpr size_t blocked_worker_stack = size_t(192) << 10;
 constexpr size_t u52_chunk_stack(size_t c, size_t bn) noexcept { return 16384 + 4096 + core::u52_scratch_bytes(c, bn); }
+
+// The route's first direct PQ16 shape at a total of at least `total` (its ring holds it), past the folds' intervals
+// (at most four): the blocked chunks' transform (a fold admits only wrapped products). false: none.
+bool route_direct(uint64_t total, const tuning &tu, unsigned width, core::pq16_shape &s) noexcept {
+    for (unsigned k = 0; k < 4; ++k) {
+        const tune_route &r = tune_route_for(tu, false, width, total);
+        if (total < r.first_total) return false;
+        const tune_entry &e = tune_lookup(r, total);
+        if (tune_tier(e.tier) == tune_tier::pq16) {
+            s = tune_shape(e);
+            return core::pq16_ring_limbs(s) >= total;
+        }
+        const uint32_t end = r.total.key[&e - r.total.data];
+        if (tune_tier(e.tier) != tune_tier::pq16_fold || end == UINT32_MAX) return false;
+        total = uint64_t(end) + 1;
+    }
+    return false;
+}
 
 // w: the route's team width; the entry's team mode product asks the kernel's plans for it (PQ16 where the shape splits,
 // NTT48 Flat: whole primes per rank), whose width then pw is.
@@ -243,17 +259,38 @@ bool blocked_setup(size_t an, size_t bn, const unbal_entry &u, const tuning &tu,
         return true;
     }
     if (k != unbal_kernel::pq16) return false;
-    core::pq16_shape s{};
-    const mul_tier t = route_total(m, bn, false, tu, &s, pw16, false);   // on the team: that width's route's shape
-    if (t != mul_tier::pq16 && t != mul_tier::pq16_fold) return false;
-    const size_t ring = core::pq16_ring_limbs(s);
-    if (ring <= bn) return false;
-    even(ring - bn);
+    // Per chunk multiple m' (2, 4, 8 up to the entry's m; an entry of m 1: 1): the chunks as long as the ring of the
+    // route's transform at (m' + 1) bn holds with b (a fold's ring there), evened out, on the route's first direct shape
+    // at their own total or above (route_direct) where its ring is shorter (2026-10-27: past a step of q the chunks
+    // filled 2/3 of the ring; bn 215 at an 1876-2432 took 1.12-1.28x the route by the total); among the m' of at least
+    // two chunks the cheapest by core::pq16's cost model: b's forward and each chunk's forward and inverse, (2q + 1) / 3
+    // of a chunk's product, and q / 6 more for the sums and each application's setup (bench/runs/2026-10-27_blocked:
+    // within 0.3-0.7 % of the fastest m at bn 128-16384, ratios 2-32; m' 1 never won). No search of the envelope per m'
+    // (spectrum_query took 150-480 ns a call: the whole query was 195 ns before).
+    core::pq16_shape ps{};
+    size_t pq = 0;
+    double pcost = 0;
+    for (unsigned mm = u.m > 1 ? 2 : 1; mm <= std::max<unsigned>(u.m, 1); mm *= 2) {
+        core::pq16_shape s{};
+        const mul_tier t0 = route_total(size_t(mm) * bn, bn, false, tu, &s, pw16, false);   // on the team: that width's
+        if (t0 != mul_tier::pq16 && t0 != mul_tier::pq16_fold) continue;
+        const uint64_t ring0 = core::pq16_ring_limbs(s);
+        if (ring0 <= bn) continue;
+        const size_t q = (an + ring0 - bn - 1) / (ring0 - bn);
+        if (q < 2) continue;
+        const size_t c = (an + q - 1) / q;
+        core::pq16_shape cs{};
+        if (route_direct(c + bn, tu, pw16, cs) && (t0 == mul_tier::pq16_fold || core::pq16_ring_limbs(cs) < ring0)) s = cs;
+        else if (t0 == mul_tier::pq16_fold) continue;
+        const double cost = core::pq16::native_cost_of(s, c, bn) * double(5 * q + 2);
+        if (!pq || cost < pcost) ps = s, pq = q, pcost = cost;
+    }
+    if (!pq) return false;
+    br.q = pq;
+    br.c = (an + pq - 1) / pq;
+    br.d = pq * br.c - an;
     const spectrum_use uses[2] = {{br.c, bn, spectrum_mode::linear}, {br.c - 1, bn, spectrum_mode::linear}};
-    const unsigned nu = br.c > 1 ? 2u : 1u;
-    if (!(t == mul_tier::pq16 ? spectrum_query_on(s, uses, nu, br.sp, tu, pw16).ok()
-                              : spectrum_query(ring, uses, nu, br.sp, tu).ok()))
-        return false;
+    if (!spectrum_query_on(ps, uses, br.c > 1 ? 2u : 1u, br.sp, tu, pw16).ok()) return false;
     br.pw = br.sp.width > 1 ? br.sp.width : 1;
     return true;
 }

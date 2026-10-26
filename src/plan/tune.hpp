@@ -74,6 +74,8 @@ struct tune_options {
     unsigned unbal_width = 0;   // tune_unbal: only this width's table (1 the serial one, 2 .. 16), the others base's;
                                 // 0 every width
     uint64_t unbal_rows_hi = 0; // tune_unbal: only the rows up to this bn, base's entries above (0: every row)
+    uint64_t unbal_rows_lo = 0; // tune_unbal: only the rows reaching this bn, base's entries below (0: every row)
+    bool unbal_dense = true;    // tune_unbal: PQ16 thresholds on the 1/16-octave grid around the coarse one
     team_view team{};           // the widths of tune_widths within it get routes of their own (led by the caller)
 };
 
