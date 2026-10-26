@@ -125,7 +125,7 @@ void one(const tuning &t, size_t an, size_t bn, unsigned pattern) {
     // transform at the total (m + 1) bn has (a fold's ring given to a direct shape: at most twice it), so there either.
     bool blocks = an >= 2 * bn && an > 225 && e.ratio16 != never && uint64_t(an) * 16 >= uint64_t(e.ratio16) * bn;
     bool either = false;
-    if (blocks && unbal_kernel(e.kernel) == unbal_kernel::u52) blocks = an > 2048;
+    if (blocks && unbal_kernel(e.kernel) == unbal_kernel::u52) blocks = an > 2048;   // serially (plan/mul.cpp)
     if (blocks && unbal_kernel(e.kernel) == unbal_kernel::ntt48) blocks = an > size_t(e.m) * bn;
     if (blocks && unbal_kernel(e.kernel) == unbal_kernel::pq16) {
         sbn4::core::pq16_shape sh{};

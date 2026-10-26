@@ -58,9 +58,10 @@ mul_tier route_mul(size_t an, size_t bn, bool square, const tuning &tu = default
 // with it, so the inline path below cannot disagree.
 static_assert(gen::route_mul_u52_max <= core::u52_max_limbs && gen::route_sqr_u52_max <= core::u52_max_limbs);
 // The products the S tier runs without a frame (sbn4::mul's inline path, mul_s): both sides within route_mul_u52_max,
-// or, on the default tables (which send them to the small dispatch: gen::route_mul_u52_short_bn), a short side within
-// route_mul_u52_short_bn of a longer side within the u52 range (2026-10-27: they paid mul_fresh's 10-14 ns). Other
-// tables route those themselves (route_mul, which the tuner times, never takes the second rule).
+// or, for a serial call on the default tables (which send them to the small dispatch: gen::route_mul_u52_short_bn), a
+// short side within route_mul_u52_short_bn of a longer side within the u52 range (2026-10-27: they paid mul_fresh's
+// 10-14 ns). Other tables, and calls with a team (whose width's unbalanced route may chunk them), route those
+// themselves (route_mul, which the tuner times, never takes the second rule).
 constexpr bool mul_inline_s(size_t an, size_t bn, bool default_tables) noexcept {
     const size_t hi = an < bn ? bn : an, lo = an < bn ? an : bn;
     return hi <= gen::route_mul_u52_max ||

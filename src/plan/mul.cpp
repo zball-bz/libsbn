@@ -58,10 +58,11 @@ mul_tier route_mul(size_t an, size_t bn, bool square, const tuning &tu, core::pq
     const unbal_table &ut = tune_unbal_table(tu, unbal_width ? unbal_width : width);
     if (!square && an >= 2 * bn && ut.count) {   // an unbalanced shape: by its shorter side and the ratio
         const unbal_entry &u = query(ut, bn);
-        // u52 chunks only past its range: within it one u52 product does the same rows without the chunks' seams and
-        // conversions (bh mul_2d 2026-10-27: blocked u52 at 1579-2048 x 3-4 took 1.18-1.33x the single product)
+        // serially, u52 chunks only past its range: within it one u52 product does the same rows without the chunks'
+        // seams and conversions (bh mul_2d 2026-10-27: blocked u52 at 1579-2048 x 3-4 took 1.18-1.33x the single
+        // product); on a team the chunks run in parallel, as that width's table says
         if ((unsigned __int128)an * 16 >= (unsigned __int128)u.ratio16 * bn &&
-            !(unbal_kernel(u.kernel) == unbal_kernel::u52 && an <= core::u52_max_limbs)) {
+            !(unbal_kernel(u.kernel) == unbal_kernel::u52 && an <= core::u52_max_limbs && (unbal_width ? unbal_width : width) <= 1)) {
             if (unbal_kernel(u.kernel) == unbal_kernel::rows) return mul_tier::basecase;
             if (blocked) *blocked = u;
             return mul_tier::blocked;
@@ -762,7 +763,7 @@ void sqr_s(limb *r, const limb *a, size_t n) noexcept {
 
 mul_need mul_need_of(size_t an, size_t bn, bool square, const mul_rule &rule) noexcept {
     if (an < bn) std::swap(an, bn);
-    if ((an <= 8 && bn <= 8) || mul_inline_s(an, bn, rule.tu == &default_tuning())) return {};   // the inline paths, mul_s
+    if ((an <= 8 && bn <= 8) || mul_inline_s(an, bn, rule.tu == &default_tuning() && rule.threads <= 1)) return {};   // mul_s
     return routed_need(an, bn, square, route_rule(an, bn, square, rule), rule);
 }
 
@@ -778,7 +779,7 @@ void mul_by_rule(const exec &e, limb *r, const limb *a, size_t an, const limb *b
         else core::mul_small[core::small_index(an, bn)](r, a, b, bn);
         return;
     }
-    if (mul_inline_s(an, bn, rule.tu == &default_tuning())) return mul_s(r, a, an, b, bn);
+    if (mul_inline_s(an, bn, rule.tu == &default_tuning() && rule.threads <= 1)) return mul_s(r, a, an, b, bn);
     run_route(e, r, a, an, b, bn, square, route_rule(an, bn, square, rule), rule);
 }
 

@@ -1854,9 +1854,9 @@ status tune_short(frame &stack, const tune_options &o, const tuning &base, const
         else skey[ns_runs] = end, sval[ns_runs++] = keep;
     }
     tuning t = base;
+    // the serial route only: a width route's bound decides between the serial small dispatch and that width's table (a
+    // product on the team), which this does not measure; base's stay
     t.mul.short_side = make_table<uint32_t>(stack, key_class(short_a_lo), skey, sval, ns_runs);
-    for (auto &w : t.mul_w)   // the width routes take the serial route's bounds (the small dispatch is serial)
-        if (w.total.count) w.short_side = t.mul.short_side;
     bytes = tuning_serialize(t, machine, out, cap);
     if (bytes > cap) {
         status r;
@@ -1965,7 +1965,7 @@ status tune_unbal(frame &stack, const tune_options &o, const tuning &base, const
                     one_entry[0] = pick;
                     pick.ratio16 = UINT32_MAX;
                     unsigned i0 = 0;
-                    if (pick.kernel == uint8_t(unbal_kernel::u52))
+                    if (pick.kernel == uint8_t(unbal_kernel::u52) && W == 1)   // (on a team the chunks run in parallel)
                         while (i0 < nr && ratios[i0] * bn <= core::u52_max_limbs) ++i0;
                     double wt[sizeof unbal_ratios / sizeof unbal_ratios[0]], bt[sizeof unbal_ratios / sizeof unbal_ratios[0]];
                     for (unsigned i = i0; i < nr; ++i) {

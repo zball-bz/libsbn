@@ -69,15 +69,15 @@ def scalar_bounds(path, base):
 
 def short_inline_bn(route, unbals, lo_a, hi_a):
     """The longest short side the route sends to the small dispatch at every longer side a in [lo_a, hi_a] (the serial
-    route's short-side bounds; the width routes take them), and below every unbalanced row (serial and by width) that
-    blocks or takes the rows within the u52 range."""
+    route's short-side bounds), and below every serial unbalanced row that blocks or takes the rows within the u52
+    range (the inline rule is for serial calls)."""
     s = route['short']
     g, prev = None, 0
     for k, v in zip(s['key'][:s['head'][2]], s['data']):   # key k: a in (prev, k]
         if k >= lo_a and prev < hi_a:
             g = v if g is None else min(g, v)
         prev = k
-    for u in unbals:
+    for u in unbals[:1]:   # the serial table (the inline rule is for serial calls)
         if not u:
             continue
         prev = 0

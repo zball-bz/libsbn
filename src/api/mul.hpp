@@ -45,7 +45,7 @@ using plan::default_tuning;
         core::mul_small[core::small_index(an, bn)](r, a, b, bn);
         return ok_status();
     }
-    if (plan::mul_inline_s(an, bn, &tu == &plan::default_tuning())) {
+    if (plan::mul_inline_s(an, bn, &tu == &plan::default_tuning() && (!e.team.t || e.team.width <= 1))) {
         plan::mul_s(r, a, an, b, bn);
         return ok_status();
     }
