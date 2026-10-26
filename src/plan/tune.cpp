@@ -1401,8 +1401,8 @@ struct fp_item {
     double reps[max_rounds];
     double ns;
 };
-constexpr unsigned fp_nm = 8;   // plan/fp.hpp fp_method's values
-static_assert(unsigned(fp_method::newton_spec) + 1 == fp_nm);
+constexpr unsigned fp_nm = 9;   // plan/fp.hpp fp_method's values
+static_assert(unsigned(fp_method::km_spec) + 1 == fp_nm);
 
 // The methods an operation's route chooses among (plan/fp.hpp fp_method).
 bool fp_candidate(fp_route_op op, fp_method m) {
@@ -1411,8 +1411,9 @@ bool fp_candidate(fp_route_op op, fp_method m) {
     case fp_route_op::sqr: return m == fp_method::s_kernel || m == fp_method::full;
     case fp_route_op::inv: return m == fp_method::s_kernel || m == fp_method::newton || m == fp_method::newton_spec;
     case fp_route_op::rsqrt: return m == fp_method::s_kernel || m == fp_method::newton || m == fp_method::halley;
-    case fp_route_op::div: return m == fp_method::s_kernel || m == fp_method::km;
-    case fp_route_op::sqrt: return m == fp_method::s_kernel || m == fp_method::km || m == fp_method::km_root;
+    case fp_route_op::div: return m == fp_method::s_kernel || m == fp_method::km || m == fp_method::km_spec;
+    case fp_route_op::sqrt:
+        return m == fp_method::s_kernel || m == fp_method::km || m == fp_method::km_root || m == fp_method::km_spec;
     }
     return false;
 }
@@ -1434,30 +1435,28 @@ bool fp_s_end(fp_route_op op) { return op != fp_route_op::mul && op != fp_route_
 int64_t fp_ladder_below(fp_route_op op, fp_method m, uint64_t k) {
     return m == fp_method::halley ? int64_t(k + 6) / 3 : int64_t(k + (op == fp_route_op::inv ? 3 : 4)) / 2;
 }
-// The grid: the products' 1/16 octaves to fp_key_hi; div and sqrt to 512 (one method above: the S kernel's end and one
-// key past it); inv and rsqrt to fp_key_hi with 512 (their ladders' level methods compete above 512 too).
+// The grid: the 1/16 octaves to fp_key_hi; the operations with an S kernel to 512 add its end, sqrt also km_root's end
+// and one key past it (keys of their own).
 template <class F> void fp_grid(fp_route_op op, F &&f) {
     if (!fp_s_end(op)) return grid(fp_first_k_min, fp_key_hi, f);
-    uint64_t last = 0;
-    if (fp_ladder(op)) {
-        grid(fp_first_k_min, fp_key_hi, [&](uint64_t k) {
-            if (last < fp_ladder_key_hi && k > fp_ladder_key_hi) f(fp_ladder_key_hi);
-            f(k), last = k;
-        });
-        return;
-    }
-    if (op == fp_route_op::sqrt) {   // km_root competes to fp_sqrt_root_max: its end and one key past it
-        grid(fp_first_k_min, uint64_t(fp_sqrt_root_max), [&](uint64_t k) {
-            if (last < fp_ladder_key_hi && k > fp_ladder_key_hi) f(fp_ladder_key_hi);
-            f(k), last = k;
-        });
-        if (last != uint64_t(fp_sqrt_root_max)) f(uint64_t(fp_sqrt_root_max));
-        f(uint64_t(fp_sqrt_root_max) + 1);
-        return;
-    }
-    grid(fp_first_k_min, fp_ladder_key_hi, [&](uint64_t k) { f(k), last = k; });
-    if (last != fp_ladder_key_hi) f(fp_ladder_key_hi);
-    f(fp_ladder_key_hi + 1);
+    const uint64_t own[3] = {fp_ladder_key_hi, uint64_t(fp_sqrt_root_max), uint64_t(fp_sqrt_root_max) + 1};
+    const unsigned nown = op == fp_route_op::sqrt ? 3 : 1;
+    unsigned i = 0;
+    grid(fp_first_k_min, fp_key_hi, [&](uint64_t k) {
+        while (i < nown && own[i] < k) f(own[i++]);
+        if (i < nown && own[i] == k) ++i;
+        f(k);
+    });
+    while (i < nown) f(own[i++]);
+}
+// The method a stored-spectrum method replaces, where one has (inv newton_spec, div and sqrt km_spec); the last key the
+// operation's other methods compete to (the S kernel's end, km_root's).
+fp_method fp_spec_method(fp_route_op op) {
+    return op == fp_route_op::inv ? fp_method::newton_spec : op == fp_route_op::div || op == fp_route_op::sqrt ? fp_method::km_spec
+                                                                                                             : fp_method::s_kernel;
+}
+uint64_t fp_others_end(fp_route_op op) {
+    return op == fp_route_op::sqrt ? uint64_t(fp_sqrt_root_max) + 1 : fp_ladder_key_hi + 1;
 }
 
 }  // namespace
@@ -1491,18 +1490,20 @@ status tune_fp(frame &stack, const tune_options &o, const tuning &base, const ch
     for (const fp_route_op op : ops) {
         if (!wanted(op)) continue;
         auto add = [&](uint64_t k) {
-            // inv: newton_spec where its top level runs on the stored spectrum, newton there and where the S kernel
-            // competes (elsewhere the two are the same code; the route keeps its method)
+            // a stored-spectrum method (fp_spec_method) where it runs on the spectrum, the one it replaces there and where
+            // the other methods compete (elsewhere the two are the same code; the route keeps its method)
+            const fp_method sm = fp_spec_method(op);
+            const fp_method base_m = op == fp_route_op::inv ? fp_method::newton : fp_method::km;
             bool spectra = false;
-            if (op == fp_route_op::inv) {
-                fp_plan sp;
-                spectra = fp_inv_query_method(int64_t(k), int64_t(k), fp_method::newton_spec, mul_limits{0, 1}, sp, base).ok() &&
-                          fp_describe(sp, base).spectra;
+            if (sm != fp_method::s_kernel) {
+                fp_item probe{};
+                probe.op = uint8_t(op), probe.method = uint8_t(sm), probe.k = k;
+                spectra = query(probe, base) && fp_describe(probe.plan, base).spectra;
             }
             for (unsigned m = 0; m < fp_nm; ++m) {
                 if (!fp_candidate(op, fp_method(m)) || n >= max_fp_items) continue;
-                if (op == fp_route_op::inv && m == unsigned(fp_method::newton_spec) && !spectra) continue;
-                if (op == fp_route_op::inv && m == unsigned(fp_method::newton) && !spectra && k > fp_ladder_key_hi + 1) continue;
+                if (sm != fp_method::s_kernel && m == unsigned(sm) && !spectra) continue;
+                if (sm != fp_method::s_kernel && m == unsigned(base_m) && !spectra && k > fp_others_end(op)) continue;
                 fp_item &it = items[n];
                 it = fp_item{};
                 it.op = uint8_t(op), it.method = uint8_t(m), it.k = k;

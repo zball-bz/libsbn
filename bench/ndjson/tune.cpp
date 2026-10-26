@@ -48,7 +48,8 @@ void report(void *, const sbn4::plan::tune_sample &x) {
         const char *ops[] = {"tune-fmul", "tune-fsqr", "tune-inv", "tune-rsqrt", "tune-fdiv", "tune-fsqrt"};
         const char *op = ops[unsigned(x.kind) - unsigned(tune_kind::fp_mul)];
         const char *m = x.role == 0 ? "s-kernel" : x.role == 1 ? "full" : x.role == 2 ? "middle" : x.role == 3 ? "newton"
-                      : x.role == 4 ? "km" : x.role == 5 ? "halley" : x.role == 6 ? "km-root" : "newton-spec";
+                      : x.role == 4 ? "km" : x.role == 5 ? "halley" : x.role == 6 ? "km-root" : x.role == 7 ? "newton-spec"
+                      : "km-spec";
         std::printf("{\"t\":\"m\",\"s\":\"%s.%s\",\"mode\":\"hot\",\"a\":{\"op\":\"%s\",\"lib\":\"libsbn/diag\",\"ver\":\"%s\"},"
                     "\"x\":[%llu],\"ns\":%.4f,\"clk\":\"wall\",\"reps\":[",
                     op, m, op, m, (unsigned long long)x.an, x.ns);
@@ -260,7 +261,7 @@ int main(int argc, char **argv) {
                 const unsigned m = r.key.data[j].method;
                 const char *what = m == 0 ? "S kernel" : m == 1 ? "full product" : m == 2 ? "middle product" : m == 3 ? "Newton ladder"
                                  : m == 4 ? "Karp-Markstein" : m == 5 ? "Halley ladder" : m == 6 ? "Karp-Markstein on the S roots"
-                                 : m == 7 ? "Newton ladder, stored spectra" : "?";
+                                 : m == 7 ? "Newton ladder, stored spectra" : m == 8 ? "Karp-Markstein, stored spectra" : "?";
                 if (r.key.key[j] == UINT32_MAX) std::printf("  %8llu ..          %s\n", (unsigned long long)lo, what);
                 else std::printf("  %8llu .. %8llu %s\n", (unsigned long long)lo, (unsigned long long)r.key.key[j], what);
                 lo = uint64_t(r.key.key[j]) + 1;

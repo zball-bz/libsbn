@@ -1,6 +1,7 @@
 # 谱（变换）接口：一个操作数的正变换算一次、用多次
 
-状态：2026-10-26 第 1–3 项完成（PQ16 存下的谱、计划层、inv 的 newton_spec 级，v4-1026j，§6）；第 4–6 项待做。主人（fp-large §6.5）："Please make a proper spectrum(transform) API for this. I'm too dumb to figure
+状态：2026-10-26 第 1–3 项完成（PQ16 存下的谱、计划层、inv 的 newton_spec 级，v4-1026j，§6），第 4 项的 div / sqrt KM 完成
+（km_spec，v4-1026k，§6）；rsqrt 的 Halley 级、第 5–6 项待做。主人（fp-large §6.5）："Please make a proper spectrum(transform) API for this. I'm too dumb to figure
 out the details, but you can reference y-cruncher for this." 计划的第 5 步（`fp-large.md` §5.2、§7）。
 
 ## 1. 参照和出发点
@@ -98,6 +99,11 @@ mul_info spectrum_describe(const spectrum_plan &);   // mul_describe 的说法�
   20–25 % 的带（2^m、1.25·2^m、1.5·2^m、1.75·2^m 刚过去的地方）1.02–1.09。路由按每级尺寸选（23 个区间，570..98K 交替）。
 - **bh**（W1 hot，和 v4-1026e / v4-1026g 跨次比较）：inv 513–1K 0.996、1K–4K 0.949、4K–16K 0.916、16K–64K 0.912、64K–128K 0.930、
   128K 以上 0.988（只有下面几级在 PQ16 里）；逐点 0.86–1.015。fdiv 0.97–0.99（倒数是它的一部分）。W16 不变（0.99–1.00：团队上不用谱）。
+- **div / sqrt 的 km_spec**（证明 `fp-large.md` §4.1、§5.1）：y 的谱给 q₀ = a_h y（s₀ = x_h y）和修正 y R_w，两个线性积，
+  环 ≥ 2h；两个积 6 次变换 → 5 次，残差的积不变。调优 26i（26h 上重调 div、sqrt）：同样的交替（div 595..72K、sqrt 999..72K 大部分
+  是 km_spec）。bh（W1 hot，v4-1026k ÷ v4-1026j / v4-1026i）：fdiv 1K–4K 0.976、4K–16K 0.969、16K–64K 0.962、64K–128K 0.972；
+  fsqrt 0.981、0.969、0.965、0.972；128K 以上 1.00；W16 不变。比估计的 −5..−8 % 少：两个高半积只占这一级的约 40 %（倒数 /
+  平方根倒数占一半）。
 - **还没做的**：
   - 2^m 之上的带：newton 的中间积用折回的环（L < K + 1，`mulmid` 的 PQ16 fold：低位的 mullo 加顶上的小积），谱的一级要
     L ≥ K + 1。给谱的残差和修正也做折回（残差的顶是已知的：P = B^(K+n−1) − Ẽ，可以不要顶上的积），这些带也能省一次变换。

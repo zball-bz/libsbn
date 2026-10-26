@@ -43,8 +43,11 @@ static_assert(fp_inline_max + 1 == int64_t(fp_first_k_min));
 //     forward transform once, the residual on the transform's ring and the correction X F_w by it (one forward fewer);
 //     where no PQ16 shape admits both, the residual is exact or a team runs the products, the level is newton's
 //     (docs/proofs/fp-large.md §2.8); the route at each level's size picks that level's method.
+//   div, sqrt: km_spec, km with y's stored spectrum: y's forward transform once for the first half (a y, resp. x y) and the
+//     correction (y r), both linear products of y by the other's top limbs; where no PQ16 shape admits both or a team runs
+//     the products, the level is km's (docs/proofs/fp-large.md §4.1, §5.1).
 enum class fp_method : uint8_t {
-    s_kernel = 0, full = 1, middle = 2, newton = 3, km = 4, halley = 5, km_root = 6, newton_spec = 7
+    s_kernel = 0, full = 1, middle = 2, newton = 3, km = 4, halley = 5, km_root = 6, newton_spec = 7, km_spec = 8
 };
 inline constexpr int64_t fp_sqrt_root_seed = fp::root_max_limbs;            // s0's limbs
 inline constexpr int64_t fp_sqrt_root_max = 2 * fp_sqrt_root_seed - 5;      // y at k + 5 - 512 <= 512 limbs (the S kernel)
@@ -70,7 +73,8 @@ struct fp_info {
     fp_method method;
     mul_info product;        // s_kernel: u52 (the S tier's product)
     int8_t c_min, c_max;     // middle: the window error of the middle product's plan
-    bool spectra;            // newton_spec: the top level's products on X's stored spectrum (product: its transform)
+    bool spectra;            // newton_spec: the top level's products on X's stored spectrum (product: its transform);
+                             // km_spec: q0 and the correction on y's (product: the residual's)
 };
 
 // The route's method for an operation at k > fp_inline_max (its table; without one the rule: mul the S kernel to 400,

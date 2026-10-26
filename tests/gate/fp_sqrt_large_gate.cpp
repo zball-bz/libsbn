@@ -32,7 +32,8 @@ gate::rng R(0x5a7e2604);
 sbn4::region reg;
 uint8_t *guard = nullptr;   // a frame of exactly the quote ends at guard + guard_room, a PROT_NONE page
 constexpr size_t guard_room = size_t(1) << 29;
-unsigned ran[7];             // per method
+unsigned ran[9];             // per method
+unsigned spectra = 0;        // km_spec plans on y's stored spectrum
 double worst = 0;            // the largest |z - sqrt(x)| seen, in units of the grid
 
 // x's limbs by pattern: random; all ones (sqrt(x) just below B^e_s at even exponents); 2^63 then zeros; a power of B
@@ -152,7 +153,9 @@ void planned(const fx &b, int64_t leps, fp_method m) {
     char what[96];
     std::snprintf(what, sizeof what, "sqrt method %d k %lld nx %lld", int(m), (long long)k, (long long)nb);
     check(what, z.data(), r, b, leps);
-    CHECK_MSG(fp_describe(p).method == m, "describe %s", what);
+    const sbn4::plan::fp_info d = fp_describe(p);
+    CHECK_MSG(d.method == m && (!d.spectra || m == fp_method::km_spec), "describe %s", what);
+    spectra += d.spectra;
     if (p.frame_bytes) {
         const sbn4::status s2 = fp_sqrt_query_method(k, nb, m, {p.frame_bytes, 1}, q);
         CHECK_MSG(s2.ok() && !std::memcmp(&p, &q, sizeof p), "at the quote: %s", what);
@@ -212,7 +215,7 @@ void one(int64_t k, int64_t nb, unsigned pattern, bool all_methods) {
     const operand B = make(size_t(nb), eb, pattern, false);
     const int64_t leps = 64 * (((eb + 1) >> 1) - k) + 2 + int64_t(R.below(64));
     if (all_methods)
-        for (fp_method m : {fp_method::s_kernel, fp_method::km, fp_method::km_root}) planned(B.v, leps, m);
+        for (fp_method m : {fp_method::s_kernel, fp_method::km, fp_method::km_root, fp_method::km_spec}) planned(B.v, leps, m);
     fresh(B.v, leps);
 }
 
@@ -262,9 +265,11 @@ int main() {
             CHECK_MSG(peak - base <= bound, "sqrt k %lld: stack %zu > %zu", (long long)k, peak - base, bound);
             if (k == 65537) std::printf("fp_sqrt_large_gate: stack at k 65537 %zu B (bound %zu)\n", peak - base, bound);
         }
-    CHECK(ran[unsigned(fp_method::s_kernel)] && ran[unsigned(fp_method::km)] && ran[unsigned(fp_method::km_root)]);
-    std::printf("fp_sqrt_large_gate: plans run: S kernel %u, Karp-Markstein %u, on the S roots %u; worst |z - sqrt(x)| %.3f "
-                "units; %.2f s\n", ran[unsigned(fp_method::s_kernel)], ran[unsigned(fp_method::km)],
-                ran[unsigned(fp_method::km_root)], worst, gate::seconds() - t0);
+    CHECK(ran[unsigned(fp_method::s_kernel)] && ran[unsigned(fp_method::km)] && ran[unsigned(fp_method::km_root)] &&
+          ran[unsigned(fp_method::km_spec)] && spectra);
+    std::printf("fp_sqrt_large_gate: plans run: S kernel %u, Karp-Markstein %u, on the S roots %u, km_spec %u (%u on stored "
+                "spectra); worst |z - sqrt(x)| %.3f units; %.2f s\n", ran[unsigned(fp_method::s_kernel)],
+                ran[unsigned(fp_method::km)], ran[unsigned(fp_method::km_root)], ran[unsigned(fp_method::km_spec)], spectra,
+                worst, gate::seconds() - t0);
     return gate::finish("fp_sqrt_large_gate");
 }
