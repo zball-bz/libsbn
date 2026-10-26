@@ -103,8 +103,45 @@ void mullo_u52(limb *r, const limb *a, const limb *b, size_t n) noexcept {
     else u64_from_u52_canon(r, px, n);
 }
 
+namespace {
+// Both sides within 32 limbs (40 digits, under MUL_U52_T22_THRESHOLD: the block basecase or the square rows):
+// multiply_buffers without the frame and the dispatch (2026-10-27: those were 9-15 of 68-79 TSC ticks at 9..16
+// limbs, the vectors on this frame of fixed size).
+constexpr size_t small_u52_limbs = 32;
+static_assert((small_u52_limbs * 64 + 51) / 52 < MUL_U52_T22_THRESHOLD);
+__attribute__((noinline)) void mul_u52_small(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noexcept {
+    constexpr size_t V = (small_u52_limbs * 16 + 12) / 13 / 8 + 2;   // the operand's vectors and one zero vector
+    alignas(64) sb_vec ax[V], bx[V], px[2 * V];
+    const bool square = a == b && an == bn;
+    const size_t na = u52_from_u64(ax, a, an), nb = square ? na : u52_from_u64(bx, b, bn);
+    const size_t va = u52_vec_count((an * 16 + 12) / 13) + 1, vb = u52_vec_count((bn * 16 + 12) / 13) + 1;
+    ax[va - 1] = sb_zero();
+    sb_cpvec x = ax, y = square ? ax : bx;
+    if (!square) bx[vb - 1] = sb_zero();
+    if (!na || !nb) {
+        std::memset(r, 0, (an + bn) * 8);
+        return;
+    }
+    size_t xn = na, yn = nb;
+    if (xn < yn) std::swap(x, y), std::swap(xn, yn);
+    if (square) sqr_u52_basecase(px, x, xn);
+    else mul_u52_basecase(px, x, y, xn, yn);
+    const size_t need = 8 * ((8 * (an + bn) + 51) / 52);
+    auto *digits = reinterpret_cast<uint64_t *>(px);
+    if (size_t j = na + nb; j < need) {
+        _mm512_mask_store_epi64(digits + (j & ~size_t(7)), __mmask8(0xffu << (j & 7)), _mm512_setzero_si512());
+        for (j = (j | 7) + 1; j < need; j += 8) {
+            asm("" : "+r"(j));
+            _mm512_store_si512(digits + j, _mm512_setzero_si512());
+        }
+    }
+    u64_from_u52_canon(r, px, an + bn);
+}
+}  // namespace
+
 void mul_u52(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noexcept {
     SBN4_REQUIRE(an >= 1 && bn >= 1 && an <= u52_max_limbs && bn <= u52_max_limbs, "mul_u52 range");
+    if (an <= small_u52_limbs && bn <= small_u52_limbs) return mul_u52_small(r, a, an, b, bn);
     const size_t bytes = u52_scratch_bytes(an, bn);
     frame space(__builtin_alloca_with_align(bytes, 512), bytes);   // 64-byte aligned, on the stack
     const size_t va = u52_vec_count((an * 16 + 12) / 13) + 1, vb = u52_vec_count((bn * 16 + 12) / 13) + 1;
