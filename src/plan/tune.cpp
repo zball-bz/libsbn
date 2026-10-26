@@ -1944,23 +1944,33 @@ status tune_unbal(frame &stack, const tune_options &o, const tuning &base, const
                 }
                 // The kernel against the route by the total on the ratio grid: from the first ratio where it wins and
                 // stays within the tolerance at every larger one.
+                // u52 chunks: only the ratios past its range (within it the route takes one u52 product, plan/mul.cpp: the
+                // two are the same call, and their noise set the threshold); winning at every one of them, from ratio 2
+                // (2026-10-27: thresholds of 96-192 left an 2049-2303 x 11-12 to the basecase rows, 4x slower).
                 if (pick.kernel != uint8_t(unbal_kernel::none)) {
                     one_entry[0] = pick;
                     pick.ratio16 = UINT32_MAX;
+                    unsigned i0 = 0;
+                    if (pick.kernel == uint8_t(unbal_kernel::u52))
+                        while (i0 < nr && ratios[i0] * bn <= core::u52_max_limbs) ++i0;
                     double wt[sizeof unbal_ratios / sizeof unbal_ratios[0]], bt[sizeof unbal_ratios / sizeof unbal_ratios[0]];
-                    for (unsigned i = 0; i < nr; ++i) {
+                    for (unsigned i = i0; i < nr; ++i) {
                         const uint64_t an = ratios[i] * bn;
                         wt[i] = unbal_time(stack, o, io, whole, W, an, bn, rounds, reps);
                         sample(an, bn, unbal_entry{0, 0, 1, 0, 0}, wt[i]);
                         bt[i] = unbal_time(stack, o, io, forced, W, an, bn, rounds, reps);
                         sample(an, bn, one_entry[0], bt[i]);
                     }
-                    for (unsigned i = nr; i-- > 0;) {
-                        if (!(bt[i] <= wt[i] * (1 + o.tolerance))) break;
+                    bool every = true;
+                    for (unsigned i = nr; i-- > i0;) {
+                        if (!(bt[i] <= wt[i] * (1 + o.tolerance))) {
+                            every = false;
+                            break;
+                        }
                         if (bt[i] < wt[i]) pick.ratio16 = uint32_t(16 * ratios[i]);
                     }
                     if (pick.ratio16 == UINT32_MAX) pick = {UINT32_MAX, uint8_t(unbal_kernel::none), 1, 0, 0};
-                    else pick.ratio16 = std::max<uint32_t>(pick.ratio16, 32);
+                    else pick.ratio16 = every && i0 ? 32 : std::max<uint32_t>(pick.ratio16, 32);
                 }
             }
             const bool same = niv && !std::memcmp(&ent[niv - 1], &pick, sizeof pick);

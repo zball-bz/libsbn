@@ -159,7 +159,8 @@ inline constexpr uint64_t fp_key_hi = uint64_t(1) << 22;
 // to 65536; NTT48 chunks of 2..8 bn from bn 2048; on a team both team modes) forced by a one-row table, timed by the
 // one-call path at the largest ratio of the grid within an an of 2^22; the fastest is the row's kernel; it and the route
 // by the total on the ratio grid (2 .. 4096); the threshold the smallest ratio where the kernel wins and from which it
-// stays within `tolerance` of the route by the total (none: never). unbal samples: role = kernel << 4 | team << 3 |
+// stays within `tolerance` of the route by the total (none: never; u52 chunks: only the ratios past u52_max_limbs,
+// ratio 2 when it wins at every one of them). unbal samples: role = kernel << 4 | team << 3 |
 // log2 m (0: the route by the total), width the ranks.
 // The mul route's short-side bounds measured alone (2026-10-27), written with every other table of `base`: per quarter
 // octave of the longer side a from 128 to 2^17, the small dispatch (u52 within its range, else the basecase rows) and
