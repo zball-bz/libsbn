@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// The product's blocked tier (docs/design/unbalanced.md): on a tuning with a hand-written unbalanced route (rows, u52
+// and PQ16 kernels, rows of several ratios and chunk lengths, a row that never blocks), shapes on both sides of each
+// row's ratio, at chunk boundaries (an = j c and j c +- 1), chunks shorter than bn and rows' ends: the tier the table
+// names, the product bit for bit the default tuning's (the route by the total); the plan's frame of exactly its quote
+// ending at a PROT_NONE page; nothing allocated; a limit of exactly the quote the same plan, one byte less
+// insufficient; the one-call path on a region the same product; describe naming the kernel and the chunk.
+#include "api/mul.hpp"
+#include "plan/mul.hpp"
+#include "region/region.hpp"
+#include "support/gate.hpp"
+#include "support/guard.hpp"
+#include <cstring>
+#include <sys/mman.h>
+#include <vector>
+
+namespace {
+
+using sbn4::core::limb;
+using namespace sbn4::plan;
+using vec = std::vector<limb>;
+gate::rng R(0x0b1a7ced);
+uint8_t *guard = nullptr;   // a frame of exactly the quote ends at guard + guard_room, a PROT_NONE page
+constexpr size_t guard_room = size_t(1) << 28;
+unsigned blocked_u52 = 0, blocked_pq16 = 0, rows = 0, whole = 0;
+
+// The hand table: by bn, the last bn of each row and its entry.
+struct row {
+    uint32_t last;
+    unbal_entry e;
+};
+constexpr uint32_t never = UINT32_MAX;
+const row table_rows[] = {
+    {8, {32, uint8_t(unbal_kernel::rows), 1, {}}},       // bn 3..8: the basecase rows from ratio 2
+    {48, {48, uint8_t(unbal_kernel::u52), 16, {}}},      // u52 chunks of 16 bn from ratio 3
+    {300, {64, uint8_t(unbal_kernel::u52), 2, {}}},      // u52 chunks of 2 bn (at most 2048) from ratio 4
+    {1500, {64, uint8_t(unbal_kernel::pq16), 4, {}}},    // PQ16 spectra, chunks of 4 bn
+    {9000, {96, uint8_t(unbal_kernel::pq16), 1, {}}},    // chunks of bn (shorter than bn after evening out)
+    {never, {never, uint8_t(unbal_kernel::none), 1, {}}},
+};
+constexpr size_t nrows = sizeof table_rows / sizeof table_rows[0];
+
+// A key table over the rows (plan/tune.cpp make_table's layout), from bn 3.
+uint16_t prefix[1024];
+uint32_t keys[nrows + key_pad<uint32_t>];
+unbal_entry data[nrows];
+unbal_table hand_table() {
+    const unsigned offset = key_class(8), last = key_class(table_rows[nrows - 2].last);
+    for (size_t i = 0; i < nrows; ++i) keys[i] = table_rows[i].last, data[i] = table_rows[i].e;
+    for (size_t i = nrows; i < nrows + key_pad<uint32_t>; ++i) keys[i] = never;
+    for (unsigned c = 0; c <= last - offset; ++c) {
+        uint16_t j = 0;
+        while (keys[j] < key_class_first(offset + c)) ++j;
+        prefix[c] = j;
+    }
+    return {uint16_t(offset), uint16_t(last - offset + 1), uint16_t(nrows), 4, uint8_t(sizeof(unbal_entry)), prefix, keys, data};
+}
+
+const unbal_entry &entry_of(size_t bn) {
+    size_t i = 0;
+    while (table_rows[i].last < bn) ++i;
+    return table_rows[i].e;
+}
+
+void fill(limb *p, size_t n, unsigned pattern) {
+    for (size_t i = 0; i < n; ++i) p[i] = pattern % 4 == 1 ? ~limb(0) : pattern % 4 == 2 ? (R() | 0x8000800080008000ull) : R();
+}
+
+// One shape an x bn (an >= bn) under the hand tuning t.
+void one(const tuning &t, size_t an, size_t bn, unsigned pattern) {
+    vec a(an), b(bn), want(an + bn);
+    fill(a.data(), an, pattern);
+    fill(b.data(), bn, pattern + 1);
+    {   // the route by the total: the default tuning
+        sbn4::region reg;
+        sbn4::region_options o;
+        o.bytes = uint64_t(1) << 30;
+        CHECK(reg.create(o).ok());
+        CHECK(sbn4::mul(reg.exec(), want.data(), a.data(), an, b.data(), bn).ok());
+    }
+    mul_plan p, q;
+    CHECK(mul_query(an, bn, false, {}, p, t).ok());
+    const unbal_entry &e = entry_of(bn);
+    // The table's verdict: by the total below the ratio (or the S tier); above it in chunks, except where one chunk
+    // would hold all of a (then by the total too): u52 within min(m bn, 2048); PQ16 within the ring the route's
+    // transform at the total (m + 1) bn has (a fold's ring given to a direct shape: at most twice it), so there either.
+    bool blocks = an >= 2 * bn && an > 225 && e.ratio16 != never && uint64_t(an) * 16 >= uint64_t(e.ratio16) * bn;
+    bool either = false;
+    if (blocks && unbal_kernel(e.kernel) == unbal_kernel::u52) blocks = an > std::min<size_t>(size_t(e.m) * bn, 2048);
+    if (blocks && unbal_kernel(e.kernel) == unbal_kernel::pq16) {
+        sbn4::core::pq16_shape sh{};
+        const mul_tier rt = route_mul(size_t(e.m) * bn, bn, false, default_tuning(), &sh, 1);
+        const size_t L = rt == mul_tier::pq16 || rt == mul_tier::pq16_fold ? sbn4::core::pq16_ring_limbs(sh) : 0;
+        either = L > bn && an <= 2 * (L - bn);
+    }
+    const mul_info d = mul_describe(p);
+    if (either && mul_tier(p.tier) != mul_tier::blocked) {
+        ++whole;
+    } else if (!blocks) {
+        CHECK_MSG(mul_tier(p.tier) != mul_tier::blocked, "%zu x %zu blocked below its ratio", an, bn);
+        ++whole;
+    } else if (unbal_kernel(e.kernel) == unbal_kernel::rows) {
+        CHECK_MSG(mul_tier(p.tier) == mul_tier::basecase, "%zu x %zu: rows", an, bn);
+        ++rows;
+    } else {
+        CHECK_MSG(mul_tier(p.tier) == mul_tier::blocked && p.kernel == e.kernel && d.chunk == p.chunk && p.chunk >= 1,
+                  "%zu x %zu: blocked by kernel %u (tier %u kernel %u)", an, bn, unsigned(e.kernel), unsigned(p.tier),
+                  unsigned(p.kernel));
+        // u52: q = ceil(an / cap) chunks of ceil(an / q) or one less; PQ16: chunks within the ring with b
+        if (unbal_kernel(e.kernel) == unbal_kernel::u52) {
+            const size_t cap = std::min<size_t>(size_t(e.m) * bn, 2048), chunks = (an + cap - 1) / cap;
+            CHECK_MSG(p.chunk == (an + chunks - 1) / chunks, "%zu x %zu: chunk %zu", an, bn, size_t(p.chunk));
+        } else {
+            CHECK_MSG(d.ring >= p.chunk + bn && p.chunk < an, "%zu x %zu: chunk %zu, ring %zu", an, bn, size_t(p.chunk),
+                      size_t(d.ring));
+        }
+        CHECK(std::strcmp(mul_algorithm_name(d.algorithm), unbal_kernel(e.kernel) == unbal_kernel::u52 ? "blocked u52"
+                                                                                                    : "blocked PQ16") == 0);
+        ++(unbal_kernel(e.kernel) == unbal_kernel::u52 ? blocked_u52 : blocked_pq16);
+    }
+    CHECK(p.frame_bytes <= guard_room);
+    gate::guarded<limb> r(an + bn);
+    sbn4::frame f(guard + guard_room - p.frame_bytes, p.frame_bytes);
+    allocation_watch_start();
+    mul_execute(p, sbn4::exec{f}, r.data(), a.data(), b.data(), t);
+    CHECK(allocation_watch_stop() == 0);
+    CHECK_MSG(!std::memcmp(r.data(), want.data(), (an + bn) * sizeof(limb)) && r.intact() && f.used() == 0,
+              "%zu x %zu (tier %u): the product", an, bn, unsigned(p.tier));
+    if (p.frame_bytes) {   // a limit of exactly the quote: the same plan; one byte less: insufficient
+        CHECK_MSG(mul_query(an, bn, false, {p.frame_bytes, 1}, q, t).ok() && !std::memcmp(&p, &q, sizeof p),
+                  "%zu x %zu at the quote", an, bn);
+        const sbn4::status s = mul_query(an, bn, false, {p.frame_bytes - 1, 1}, q, t);
+        CHECK_MSG(s.c == sbn4::code::insufficient && s.needed <= p.frame_bytes, "%zu x %zu below the quote", an, bn);
+    }
+    {   // the one-call path, on a frame of exactly the quote
+        vec out(an + bn, 7);
+        sbn4::frame g(guard + guard_room - p.frame_bytes, p.frame_bytes);
+        CHECK(mul_fresh(sbn4::exec{g}, out.data(), a.data(), an, b.data(), bn, false, t).ok() && g.used() == 0);
+        CHECK_MSG(out == want, "%zu x %zu: the one-call path", an, bn);
+    }
+}
+
+}  // namespace
+
+int main() {
+    const double t0 = gate::seconds();
+    guard = static_cast<uint8_t *>(mmap(nullptr, guard_room + 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+    CHECK(guard != MAP_FAILED && mprotect(guard + guard_room, 4096, PROT_NONE) == 0);
+    tuning t = default_tuning();
+    t.unbal = hand_table();
+    for (size_t bn = 3; bn < 20000; bn += 1 + bn / 3) {   // the query against the reference scan
+        const unbal_entry &e = entry_of(bn);
+        CHECK(query(t.unbal, bn).ratio16 == e.ratio16 && query_scalar(t.unbal, bn).ratio16 == e.ratio16);
+    }
+    const bool slow = gate::asan || gate::tsan;
+    unsigned pattern = 0;
+    const size_t bns[] = {3, 5, 8, 9, 20, 48, 49, 100, 300, 301, 700, 1500, 1501, 4000, 9000, 9001};
+    for (size_t bn : bns) {
+        const unbal_entry &e = entry_of(bn);
+        const size_t c = e.ratio16 == never ? 2 * bn : size_t(e.m) * bn;
+        const size_t thr = e.ratio16 == never ? 4 * bn : (size_t(e.ratio16) * bn + 15) / 16;
+        std::vector<size_t> ans = {2 * bn, thr > 0 ? thr - 1 : 1, thr, thr + 1, 3 * c, 3 * c + 1, 5 * c - 1, 7 * c + bn / 2};
+        if (bn <= 8) ans.insert(ans.end(), {226, 1000, 4099, 30001});   // rows: past the S tier's u52
+        if (!slow) ans.push_back(std::min<size_t>(64 * bn, 600000));
+        for (size_t an : ans) {
+            if (an < bn || an > 1200000 || (slow && an > 200000)) continue;
+            one(t, an, bn, pattern++);
+        }
+    }
+    CHECK(blocked_u52 >= 10 && blocked_pq16 >= 10 && rows >= 5 && whole >= 10);
+    std::printf("unbal_gate: blocked u52 %u, blocked PQ16 %u, rows %u, by the total %u; %.2f s\n", blocked_u52, blocked_pq16,
+                rows, whole, gate::seconds() - t0);
+    munmap(guard, guard_room + 4096);
+    return gate::finish("unbal_gate");
+}

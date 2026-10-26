@@ -2,7 +2,8 @@
 // The multiplication route (contract 05), its query and execution, and the fresh call above the S tier. The route is
 // a pure O(1) function of the shape and a tuning table: the S tier by generated thresholds (src/gen/route_mul.hpp,
 // measured on bh), everything above by the measured tables of plan/tuning.hpp (an+bn picks u52, a PQ16 shape or
-// NTT48; a short side goes back to the small dispatch). With a team the rule also decides the width (contract 05: the
+// NTT48; a short side goes back to the small dispatch; an unbalanced shape, by its shorter side and ratio, runs in
+// chunks of the longer one: docs/design/unbalanced.md). With a team the rule also decides the width (contract 05: the
 // query takes a thread limit, the width goes into the plan). The query quotes the value-stack bytes, the team width
 // and the workers' stack exactly (contract 02); execution takes every temporary from the exec's frame, rewound before
 // it returns, and never fails. Callers use the product API (api/mul.hpp: sbn4::mul, sbn4::sqr).
@@ -39,13 +40,15 @@ constexpr unsigned team_width_for(uint64_t total, unsigned threads) noexcept {
 // less); a short product split in row blocks needs its own (plan/fold.hpp mullo_rows_stack_bytes).
 inline constexpr size_t mul_worker_stack_bytes = core::pq16_team_worker_stack_bytes;
 
-enum class mul_tier : uint8_t { basecase = 0, u52 = 1, pq16 = 2, ntt48 = 3, pq16_fold = 4 };
+// blocked: chunks of the longer side, each times the shorter (docs/design/unbalanced.md; tuning::unbal).
+enum class mul_tier : uint8_t { basecase = 0, u52 = 1, pq16 = 2, ntt48 = 3, pq16_fold = 4, blocked = 5 };
 
 // a*b with an >= 1, bn >= 1; square: b == a, bn == an. For the PQ16 tiers (linear or folded),
 // *shape (when given) receives the table's shape. width: the team ranks the product runs on (tune_route_for: the
-// route measured at that width, 1 the serial one).
+// route measured at that width, 1 the serial one). blocked (when given) receives the unbalanced route's entry where
+// it chose chunks (the tier blocked; its rows kernel is the basecase tier).
 mul_tier route_mul(size_t an, size_t bn, bool square, const tuning &tu = default_tuning(),
-                   core::pq16_shape *shape = nullptr, unsigned width = 1) noexcept;
+                   core::pq16_shape *shape = nullptr, unsigned width = 1, unbal_entry *blocked = nullptr) noexcept;
 
 // The S tier of the route for an >= bn: true with t = basecase or u52 for the shapes whose longer
 // side is within the u52 threshold (no frame, no tables), false for every other shape (route_mul
@@ -78,6 +81,7 @@ struct mul_plan {
     uint64_t worker_stack_bytes;   // the stack every team worker needs (0 without a team)
     uint64_t table_bytes;          // PQ16 tiers: the shape's tables (a fold: its ring's)
     uint64_t scratch_bytes;        // PQ16 tiers: the product's (a fold: the ring's) scratch, the team's included
+    uint64_t chunk;                // blocked: the longest chunk of the longer side
     ntt48_plan ntt;                // the L tier's plan (zero otherwise)
     uint32_t nfull, branch;        // PQ16 tiers: the shape run (a team substitute included; a fold: its ring)
     uint8_t radix, centered, recipe, bits, balanced;
@@ -87,7 +91,8 @@ struct mul_plan {
                                    // up to ntt48_max_width
     uint8_t threads;               // the cap the rules apply: min(limits.threads, 8) (the L tier: its own width)
     uint8_t lean;                  // the budget ladder's second step (mul_rule)
-    uint8_t reserved[6];
+    uint8_t kernel;                // blocked: the chunks' kernel (unbal_kernel)
+    uint8_t reserved[5];
 };
 static_assert(sizeof(mul_plan) <= 256 && std::is_trivially_copyable_v<mul_plan> &&
               std::has_unique_object_representations_v<mul_plan>);
@@ -121,7 +126,8 @@ status mul_fresh(const exec &e, core::limb *r, const core::limb *a, size_t an, c
 
 // What a plan runs (contract 05's explanation; bh's per-point facts). codec: PQ16's recipe (0 PFA/PQ, 1 CT/PQ), plus
 // 8 for balanced digits (bh's codec ids).
-enum class mul_algorithm : uint8_t { basecase, u52, pq16, pq16_fold, ntt48_flat, ntt48_bailey, ntt48_fold };
+enum class mul_algorithm : uint8_t { basecase, u52, pq16, pq16_fold, ntt48_flat, ntt48_bailey, ntt48_fold, blocked_u52,
+                                     blocked_pq16 };
 struct mul_info {
     mul_algorithm algorithm;
     uint8_t width;        // team ranks used at once (1: the caller alone)
@@ -132,10 +138,12 @@ struct mul_info {
     uint16_t bits;        // PQ16: digit bits; NTT48: trunk bits
     uint32_t transform;   // PQ16: N (complex points); NTT48: trunk slots per prime (8 C M2)
     uint32_t columns;     // NTT48 Bailey: C (1 for Flat)
-    uint64_t ring;        // folds: the ring's limbs (0: linear)
+    uint64_t ring;        // folds: the ring's limbs (0: linear); blocked PQ16: the chunks' ring
+    uint64_t chunk;       // blocked: the longest chunk
 };
 mul_info mul_describe(const mul_plan &) noexcept;
-const char *mul_algorithm_name(mul_algorithm) noexcept;   // "basecase", "u52", "PQ16", "PQ16 fold", "NTT48 Flat", ...
+const char *mul_algorithm_name(mul_algorithm) noexcept;   // "basecase", "u52", "PQ16", "PQ16 fold", "NTT48 Flat", ...,
+                                                          // "blocked u52", "blocked PQ16"
 
 // The L tier alone (NTT48: query within the frame's room and the team's width, prepare, execute); the tuner times it.
 // Fold-back on the L tier (2026-10-23, offline candidate): P from the NTT48 ring just below the total

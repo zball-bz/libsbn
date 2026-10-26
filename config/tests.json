@@ -93,6 +93,18 @@
    ]
   },
   {
+   "name": "unbal_gate",
+   "sources": [
+    {
+     "path": "tests/gate/unbal_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
    "name": "fp_gate",
    "sources": [
     {

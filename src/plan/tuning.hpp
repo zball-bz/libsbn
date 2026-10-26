@@ -170,6 +170,21 @@ struct fp_route {
 // True if the entry's method runs every k up to `last` for this operation (plan/fp.cpp; tuning_check).
 bool fp_entry_runs(fp_route_op, const fp_entry &, uint32_t last) noexcept;
 
+// The unbalanced products' route (docs/design/unbalanced.md): by bn, the shorter side, the ratio an / bn from which a
+// product an x bn (an >= 2 bn, not a square) runs in chunks of a, each times b, and the chunks' kernel and length;
+// below it the route by the total. rows: the basecase rows over the whole of a (no chunks); u52: chunks of at most
+// u52_max_limbs; pq16: b's PQ16 spectrum stored once, each chunk one linear application on the shape the route takes
+// at the chunk's total; ntt48: reserved (NTT48's linear stored side, docs/design/unbalanced.md §11).
+enum class unbal_kernel : uint8_t { none = 0, rows = 1, u52 = 2, pq16 = 3, ntt48 = 4 };
+struct unbal_entry {
+    uint32_t ratio16;   // in chunks when 16 an >= ratio16 bn (owner 2026-10-26: a fixed-point ratio); UINT32_MAX: never
+    uint8_t kernel;     // unbal_kernel
+    uint8_t m;          // the chunks: at most m bn limbs each (u52: also at most u52_max_limbs)
+    uint8_t reserved[2];
+};
+static_assert(sizeof(unbal_entry) == 8);
+using unbal_table = key_table<uint32_t, unbal_entry>;
+
 // The team widths with routes of their own (owner 2026-10-22: the multithreaded curve as smooth as the serial one):
 // products on 2, 4 or 8 ranks choose among the shapes measured at that width (split where the shape splits, else
 // serial), the folds whose ring splits, u52 and NTT48, as the serial route does among its own.
@@ -189,6 +204,8 @@ struct tuning {
     mulmid_route mulmid, mulmid_w[4];
     // The fp operations' routes (fp_route_op order; key.count 0: none, the operation's rule in plan/fp.cpp).
     fp_route fp[fp_route_count];
+    // The unbalanced products' route, every width (count 0: none, every product by its total).
+    unbal_table unbal;
 };
 // The middle product's team widths: the product's and 16 (its NTT48 rings and full product on 16 ranks, as the L tier's
 // own width classes; its PQ16 rings on 8 of them).
