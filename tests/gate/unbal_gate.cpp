@@ -24,7 +24,8 @@ using vec = std::vector<limb>;
 gate::rng R(0x0b1a7ced);
 uint8_t *guard = nullptr;   // a frame of exactly the quote ends at guard + guard_room, a PROT_NONE page
 constexpr size_t guard_room = size_t(1) << 28;
-unsigned blocked_u52 = 0, blocked_pq16 = 0, blocked_ntt48 = 0, rows = 0, whole = 0, team_blocked = 0;
+unsigned blocked_u52 = 0, blocked_pq16 = 0, blocked_ntt48 = 0, rows = 0, whole = 0, team_blocked = 0, team_products = 0;
+const tuning *product_tuning = nullptr;   // the width-4 route: each chunk's product on the team
 sbn4::team *team_t = nullptr;
 unsigned team_w = 0;
 
@@ -35,13 +36,13 @@ struct row {
 };
 constexpr uint32_t never = UINT32_MAX;
 const row table_rows[] = {
-    {8, {32, uint8_t(unbal_kernel::rows), 1, {}}},       // bn 3..8: the basecase rows from ratio 2
-    {48, {48, uint8_t(unbal_kernel::u52), 16, {}}},      // u52 chunks of 16 bn from ratio 3
-    {300, {64, uint8_t(unbal_kernel::u52), 2, {}}},      // u52 chunks of 2 bn (at most 2048) from ratio 4
-    {1500, {64, uint8_t(unbal_kernel::pq16), 4, {}}},    // PQ16 spectra, chunks of 4 bn
-    {9000, {96, uint8_t(unbal_kernel::pq16), 1, {}}},    // chunks of bn (shorter than bn after evening out)
-    {200000, {48, uint8_t(unbal_kernel::ntt48), 2, {}}}, // NTT48 linear Flat, chunks of 2 bn from ratio 3
-    {never, {never, uint8_t(unbal_kernel::none), 1, {}}},
+    {8, {32, uint8_t(unbal_kernel::rows), 1, 0, 0}},       // bn 3..8: the basecase rows from ratio 2
+    {48, {48, uint8_t(unbal_kernel::u52), 16, 0, 0}},      // u52 chunks of 16 bn from ratio 3
+    {300, {64, uint8_t(unbal_kernel::u52), 2, 0, 0}},      // u52 chunks of 2 bn (at most 2048) from ratio 4
+    {1500, {64, uint8_t(unbal_kernel::pq16), 4, 0, 0}},    // PQ16 spectra, chunks of 4 bn
+    {9000, {96, uint8_t(unbal_kernel::pq16), 1, 0, 0}},    // chunks of bn (shorter than bn after evening out)
+    {200000, {48, uint8_t(unbal_kernel::ntt48), 2, 0, 0}}, // NTT48 linear Flat, chunks of 2 bn from ratio 3
+    {never, {never, uint8_t(unbal_kernel::none), 1, 0, 0}},
 };
 constexpr size_t nrows = sizeof table_rows / sizeof table_rows[0];
 
@@ -69,6 +70,37 @@ const unbal_entry &entry_of(size_t bn) {
 
 void fill(limb *p, size_t n, unsigned pattern) {
     for (size_t i = 0; i < n; ++i) p[i] = pattern % 4 == 1 ? ~limb(0) : pattern % 4 == 2 ? (R() | 0x8000800080008000ull) : R();
+}
+
+// On the team: whole chunks per rank (t's serial table), or each chunk's product on the team (product_tuning's width
+// route); the same product, exact quotes, the one-call path.
+void on_team(const tuning &t, size_t an, size_t bn, const vec &a, const vec &b, const vec &want, bool product) {
+    mul_plan pt, q;
+    CHECK(mul_query(an, bn, false, {0, team_w}, pt, t).ok() && pt.frame_bytes <= guard_room);
+    if (mul_tier(pt.tier) != mul_tier::blocked) {
+        CHECK_MSG(product, "%zu x %zu on %u ranks: not blocked", an, bn, team_w);   // a product mode's kernel may not split
+        return;
+    }
+    const sbn4::team_view v{team_t, 0, team_w};
+    const size_t w = an + bn < team_min_total ? 1 : team_w;   // the width rule: none below team_min_total
+    if (!product)
+        CHECK_MSG(pt.width == std::min<size_t>(w, (an + pt.chunk - 1) / pt.chunk) && (pt.width < 2 || pt.worker_stack_bytes > 0),
+                  "%zu x %zu on %u ranks: width %u", an, bn, team_w, unsigned(pt.width));
+    gate::guarded<limb> rt(an + bn);
+    sbn4::frame g(guard + guard_room - pt.frame_bytes, pt.frame_bytes);
+    allocation_watch_start();
+    mul_execute(pt, sbn4::exec{g, v}, rt.data(), a.data(), b.data(), t);
+    CHECK(allocation_watch_stop() == 0);
+    CHECK_MSG(!std::memcmp(rt.data(), want.data(), (an + bn) * sizeof(limb)) && rt.intact() && g.used() == 0,
+              "%zu x %zu on %u ranks (%s): the product", an, bn, team_w, product ? "products" : "chunks");
+    const sbn4::status s = mul_query(an, bn, false, {pt.frame_bytes - 1, team_w}, q, t);
+    CHECK_MSG(s.c == sbn4::code::insufficient || mul_tier(q.tier) != mul_tier::blocked || q.width < pt.width,
+              "%zu x %zu on %u ranks below the quote", an, bn, team_w);
+    vec out(an + bn, 7);
+    sbn4::frame h(guard + guard_room - pt.frame_bytes, pt.frame_bytes);
+    CHECK(mul_fresh(sbn4::exec{h, v}, out.data(), a.data(), an, b.data(), bn, false, t).ok() && h.used() == 0);
+    CHECK_MSG(out == want, "%zu x %zu on %u ranks: the one-call path", an, bn, team_w);
+    if (pt.width > 1) ++(product ? team_products : team_blocked);
 }
 
 // One shape an x bn (an >= bn) under the hand tuning t.
@@ -149,29 +181,9 @@ void one(const tuning &t, size_t an, size_t bn, unsigned pattern) {
         CHECK(mul_fresh(sbn4::exec{g}, out.data(), a.data(), an, b.data(), bn, false, t).ok() && g.used() == 0);
         CHECK_MSG(out == want, "%zu x %zu: the one-call path", an, bn);
     }
-    if (team_t && mul_tier(p.tier) == mul_tier::blocked) {   // on a team: whole chunks per rank, the same product
-        mul_plan pt;
-        CHECK(mul_query(an, bn, false, {0, team_w}, pt, t).ok() && pt.frame_bytes <= guard_room);
-        const sbn4::team_view v{team_t, 0, team_w};
-        const size_t w = an + bn < team_min_total ? 1 : team_w;   // the width rule: none below team_min_total
-        CHECK_MSG(mul_tier(pt.tier) == mul_tier::blocked && pt.width == std::min<size_t>(w, (an + pt.chunk - 1) / pt.chunk) &&
-                      (pt.width < 2 || pt.worker_stack_bytes > 0),
-                  "%zu x %zu on %u ranks: width %u", an, bn, team_w, unsigned(pt.width));
-        gate::guarded<limb> rt(an + bn);
-        sbn4::frame g(guard + guard_room - pt.frame_bytes, pt.frame_bytes);
-        allocation_watch_start();
-        mul_execute(pt, sbn4::exec{g, v}, rt.data(), a.data(), b.data(), t);
-        CHECK(allocation_watch_stop() == 0);
-        CHECK_MSG(!std::memcmp(rt.data(), want.data(), (an + bn) * sizeof(limb)) && rt.intact() && g.used() == 0,
-                  "%zu x %zu on %u ranks: the product", an, bn, team_w);
-        const sbn4::status s = mul_query(an, bn, false, {pt.frame_bytes - 1, team_w}, q, t);
-        CHECK_MSG(s.c == sbn4::code::insufficient || mul_tier(q.tier) != mul_tier::blocked || q.width < pt.width,
-                  "%zu x %zu on %u ranks below the quote", an, bn, team_w);
-        vec out(an + bn, 7);
-        sbn4::frame h(guard + guard_room - pt.frame_bytes, pt.frame_bytes);
-        CHECK(mul_fresh(sbn4::exec{h, v}, out.data(), a.data(), an, b.data(), bn, false, t).ok() && h.used() == 0);
-        CHECK_MSG(out == want, "%zu x %zu on %u ranks: the one-call path", an, bn, team_w);
-        team_blocked += pt.width > 1;
+    if (team_t && mul_tier(p.tier) == mul_tier::blocked) {   // on a team, both modes
+        on_team(t, an, bn, a, b, want, false);
+        on_team(*product_tuning, an, bn, a, b, want, true);
     }
 }
 
@@ -203,6 +215,12 @@ int main() {
     }
     tuning t = default_tuning();
     t.unbal = hand_table();
+    static unbal_entry product_data[nrows];   // the same rows, each chunk's product on the team
+    tuning tp = t;
+    for (size_t i = 0; i < nrows; ++i) product_data[i] = data[i], product_data[i].team = uint8_t(unbal_team::product);
+    tp.unbal_w[tune_width_index(4)] = tp.unbal_w[tune_width_index(2)] = t.unbal;
+    tp.unbal_w[tune_width_index(4)].data = tp.unbal_w[tune_width_index(2)].data = product_data;
+    product_tuning = &tp;
     for (size_t bn = 3; bn < 300000; bn += 1 + bn / 3) {   // the query against the reference scan
         const unbal_entry &e = entry_of(bn);
         CHECK(query(t.unbal, bn).ratio16 == e.ratio16 && query_scalar(t.unbal, bn).ratio16 == e.ratio16);
@@ -223,9 +241,10 @@ int main() {
         }
     }
     CHECK(blocked_u52 >= 10 && blocked_pq16 >= 10 && blocked_ntt48 >= (slow ? 2u : 6u) && rows >= 5 && whole >= 10 &&
-          (!team_t || team_blocked >= 20));
-    std::printf("unbal_gate: blocked u52 %u, blocked PQ16 %u, blocked NTT48 %u, rows %u, by the total %u; %u on a team of %u; "
-                "%.2f s\n", blocked_u52, blocked_pq16, blocked_ntt48, rows, whole, team_blocked, team_w, gate::seconds() - t0);
+          (!team_t || (team_blocked >= 20 && team_products >= 10)));
+    std::printf("unbal_gate: blocked u52 %u, blocked PQ16 %u, blocked NTT48 %u, rows %u, by the total %u; on a team of %u: "
+                "%u chunks per rank, %u products on it; %.2f s\n", blocked_u52, blocked_pq16, blocked_ntt48, rows, whole, team_w,
+                team_blocked, team_products, gate::seconds() - t0);
     if (team_t) sbn4::team_destroy(team_t);
     munmap(guard, guard_room + 4096);
     return gate::finish("unbal_gate");

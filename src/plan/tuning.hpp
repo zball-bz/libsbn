@@ -181,8 +181,10 @@ struct unbal_entry {
     uint32_t ratio16;   // in chunks when 16 an >= ratio16 bn (owner 2026-10-26: a fixed-point ratio); UINT32_MAX: never
     uint8_t kernel;     // unbal_kernel
     uint8_t m;          // the chunks: at most m bn limbs each (u52: also at most u52_max_limbs)
-    uint8_t reserved[2];
+    uint8_t team;       // on a team (unbal_w): unbal_team (whole chunks per rank, or each chunk's product on the team)
+    uint8_t reserved;
 };
+enum class unbal_team : uint8_t { chunks = 0, product = 1 };
 static_assert(sizeof(unbal_entry) == 8);
 using unbal_table = key_table<uint32_t, unbal_entry>;
 

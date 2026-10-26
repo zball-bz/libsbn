@@ -174,6 +174,7 @@ struct blocked_route {
     unbal_kernel kernel;
     size_t c, q, d;
     unsigned width;     // ranks taking whole chunks (docs/design/unbalanced.md §7; 1: the caller alone)
+    unsigned pw;        // the ranks each chunk's product runs on (its kernel plan's width; 1: the caller alone)
     spectrum_plan sp;   // pq16
     ntt48_plan ntt;     // ntt48: the chunks' linear Flat plan (an = c), b stored; the d short chunks zero-padded to c
 };
@@ -189,9 +190,13 @@ struct mul_route {
 // takes at the total (m + 1) bn, the chunks as long as its ring holds with b (L - bn: the transform costs the same
 // however full); a fold there (a ring shorter than the total) gives its ring to a direct shape (spectrum_query: the
 // chunks choose their length, so none folds; a fold shape admits only wrapped products).
-bool blocked_setup(size_t an, size_t bn, const unbal_entry &u, const tuning &tu, blocked_route &br) noexcept {
+// w: the route's team width; the entry's team mode product asks the kernel's plans for it (PQ16 where the shape splits,
+// NTT48 Flat: whole primes per rank), whose width then pw is.
+bool blocked_setup(size_t an, size_t bn, const unbal_entry &u, const tuning &tu, unsigned w, blocked_route &br) noexcept {
     const unbal_kernel k = unbal_kernel(u.kernel);
     const size_t m = size_t(u.m ? u.m : 1) * bn;
+    const unsigned pw = w > 1 && unbal_team(u.team) == unbal_team::product ? w : 1;
+    br.pw = 1;
     auto even = [&](size_t cmax) {   // q chunks of c or c - 1 limbs
         br.q = (an + cmax - 1) / cmax;
         br.c = (an + br.q - 1) / br.q;
@@ -205,7 +210,9 @@ bool blocked_setup(size_t an, size_t bn, const unbal_entry &u, const tuning &tu,
         even(m);
         ntt48_plan q;
         if (!ntt48_query(br.c, bn, false, ntt48_limits{}, q).ok()) return false;
-        return ntt48_query_candidate(br.c, bn, false, q.np, true, br.ntt).ok() && ntt48_spectrum_bytes(br.ntt);
+        if (!ntt48_query_candidate(br.c, bn, false, q.np, true, br.ntt, pw).ok() || !ntt48_spectrum_bytes(br.ntt)) return false;
+        br.pw = br.ntt.width > 1 ? br.ntt.width : 1;
+        return true;
     }
     if (k == unbal_kernel::u52) {
         if (bn > core::u52_max_limbs) return false;
@@ -214,15 +221,18 @@ bool blocked_setup(size_t an, size_t bn, const unbal_entry &u, const tuning &tu,
     }
     if (k != unbal_kernel::pq16) return false;
     core::pq16_shape s{};
-    const mul_tier t = route_total(m, bn, false, tu, &s, 1);
+    const mul_tier t = route_total(m, bn, false, tu, &s, pw);   // a product on the team: that width's route's shape
     if (t != mul_tier::pq16 && t != mul_tier::pq16_fold) return false;
     const size_t ring = core::pq16_ring_limbs(s);
     if (ring <= bn) return false;
     even(ring - bn);
     const spectrum_use uses[2] = {{br.c, bn, spectrum_mode::linear}, {br.c - 1, bn, spectrum_mode::linear}};
     const unsigned nu = br.c > 1 ? 2u : 1u;
-    return t == mul_tier::pq16 ? spectrum_query_on(s, uses, nu, br.sp, tu, 1).ok()
-                               : spectrum_query(ring, uses, nu, br.sp, tu).ok();
+    if (!(t == mul_tier::pq16 ? spectrum_query_on(s, uses, nu, br.sp, tu, pw).ok()
+                              : spectrum_query(ring, uses, nu, br.sp, tu).ok()))
+        return false;
+    br.pw = br.sp.width > 1 ? br.sp.width : 1;
+    return true;
 }
 
 // What a blocked product takes: the chunks' product after the first (the first is written into r), pq16 the tables,
@@ -251,14 +261,17 @@ mul_need blocked_need(size_t bn, const blocked_route &br) noexcept {
         return {shared + take_bytes(uint64_t(br.q) * bn * sizeof(limb)) + take_bytes(br.width * blocked_slice(bn, br)),
                 br.width, std::max<uint64_t>(mul_worker_stack_bytes, stack)};
     }
+    // On the caller (each chunk's product on pw ranks): u52 and PQ16 write each chunk into r, the previous chunk's top
+    // bn limbs set aside (S) and added back; NTT48 into an aligned T.
     if (br.kernel == unbal_kernel::ntt48)
         return {ntt48_frame_takes(br.ntt) + take_bytes(ntt48_spectrum_bytes(br.ntt)) +
                     take_bytes(uint64_t(br.c + bn) * sizeof(limb)) + (br.d ? take_bytes(uint64_t(br.c) * sizeof(limb)) : 0),
-                1};
-    const uint64_t t = br.q > 1 ? take_bytes(uint64_t(br.c + bn) * sizeof(limb)) : 0;
+                br.pw, br.pw > 1 ? std::max<uint64_t>(mul_worker_stack_bytes, br.ntt.stack_bytes + 4096) : 0};
+    const uint64_t t = br.q > 1 ? take_bytes(uint64_t(bn) * sizeof(limb)) : 0;
     if (br.kernel == unbal_kernel::u52) return {t, 1};
     const spectrum_plan &sp = br.sp;
-    return {sp.table_bytes + take_bytes(sp.spectrum_bytes) + t + std::max(sp.apply_bytes, sp.forward_bytes), 1};
+    return {sp.table_bytes + take_bytes(sp.spectrum_bytes) + t + std::max(sp.apply_bytes, sp.forward_bytes), br.pw,
+            br.pw > 1 ? mul_worker_stack_bytes : 0};
 }
 
 // r[0 .. an + bn) = a b by the blocked route (an >= 2 bn): chunk i's product into r (the first) or T, T added over the
@@ -348,13 +361,15 @@ void blocked_run(const exec &e, limb *r, const limb *a, size_t an, const limb *b
         }
         return;
     }
+    if (br.pw > 1) team_wake(team_part(e.team, 0, br.pw));   // each chunk's product on the team
     if (br.kernel == unbal_kernel::ntt48) {
         const ntt48_plan &p = br.ntt;
+        const team_view v = team_part(e.team, 0, p.width > 1 ? p.width : 1);
         frame tables(e.stack.take(p.table_bytes, 64), p.table_bytes);
-        const void *h = ntt48_prepare(p, tables);
+        const void *h = ntt48_prepare(p, tables, v);
         void *work = e.stack.take(p.work_bytes, p.work_alignment < 64 ? 64 : p.work_alignment);
         void *spec = e.stack.take(size_t(ntt48_spectrum_bytes(p)), 64);
-        ntt48_forward(p, h, spec, b, work);
+        ntt48_forward(p, h, spec, b, work, v);
         auto *T = static_cast<limb *>(e.stack.take((br.c + bn) * sizeof(limb), 64));
         auto *P = br.d ? static_cast<limb *>(e.stack.take(br.c * sizeof(limb), 64)) : nullptr;
         size_t at = 0;
@@ -366,7 +381,7 @@ void blocked_run(const exec &e, limb *r, const limb *a, size_t an, const limb *b
                 P[len] = 0;
                 x = P;
             }
-            ntt48_apply(p, h, T, x, spec, work);
+            ntt48_apply(p, h, T, x, spec, work, v);
             if (!i) {
                 std::memcpy(r, T, (len + bn) * sizeof(limb));
             } else {
@@ -383,21 +398,20 @@ void blocked_run(const exec &e, limb *r, const limb *a, size_t an, const limb *b
     const void *tab = nullptr;
     void *spec = nullptr;
     if (br.kernel == unbal_kernel::pq16) {
-        tab = spectrum_tables(br.sp, e.stack);
+        tab = spectrum_tables(br.sp, e.stack, e.team);
         spec = e.stack.take(size_t(br.sp.spectrum_bytes), 64);
         spectrum_forward(br.sp, tab, e, spec, b, bn);
     }
-    limb *T = br.q > 1 ? e.stack.take<limb>(br.c + bn) : nullptr;
-    const size_t d = br.q * br.c - an;
+    // each chunk's product straight into r over the previous chunk's top bn limbs, set aside in S and added back
+    limb *S = br.q > 1 ? e.stack.take<limb>(bn) : nullptr;
     size_t at = 0;
     for (size_t i = 0; i < br.q; ++i) {
-        const size_t len = i < br.q - d ? br.c : br.c - 1;
-        limb *dst = i ? T : r;
-        if (br.kernel == unbal_kernel::u52) core::mul_u52(dst, a + at, len, b, bn);
-        else spectrum_apply(br.sp, tab, e, dst, a + at, len, spec, b, bn, spectrum_mode::linear, tu);
+        const size_t len = i < br.q - br.d ? br.c : br.c - 1;
+        if (i) std::memcpy(S, r + at, bn * sizeof(limb));
+        if (br.kernel == unbal_kernel::u52) core::mul_u52(r + at, a + at, len, b, bn);
+        else spectrum_apply(br.sp, tab, e, r + at, a + at, len, spec, b, bn, spectrum_mode::linear, tu);
         if (i) {
-            const limb cy = core::add_n(r + at, r + at, T, bn);
-            std::memcpy(r + at + bn, T + bn, len * sizeof(limb));
+            const limb cy = core::add_n(r + at, r + at, S, bn);
             const limb top = cy ? core::add_1(r + at + bn, len, cy) : 0;
             SBN4_CHECKED_INVARIANT(!top, "a blocked product within an + bn limbs");
             (void)top;
@@ -418,9 +432,13 @@ mul_route route_rule(size_t an, size_t bn, bool square, const mul_rule &rule) no
     out.tier = route_mul(an, bn, square, *rule.tu, &out.shape, w, &u);
     // an entry its kernel cannot run, or one chunk (the whole product on a transform for longer chunks): by the total;
     // on a team whole chunks per rank, on as many ranks as there are chunks
-    if (out.tier == mul_tier::blocked && (!blocked_setup(an, bn, u, *rule.tu, out.blk) || out.blk.q < 2))
+    // (the entry's team mode: whole chunks per rank, or each chunk's product on the team where its kernel splits)
+    if (out.tier == mul_tier::blocked && (!blocked_setup(an, bn, u, *rule.tu, w, out.blk) || out.blk.q < 2))
         out.tier = route_total(an, bn, square, *rule.tu, &out.shape, w);
-    if (out.tier == mul_tier::blocked) out.blk.width = out.width = unsigned(std::min<size_t>(w, out.blk.q));
+    if (out.tier == mul_tier::blocked) {
+        out.blk.width = out.blk.pw > 1 ? 1 : unsigned(std::min<size_t>(w, out.blk.q));
+        out.width = std::max(out.blk.width, out.blk.pw);
+    }
     // A table in use passed tuning_check (the default: tuning_gate; the tuner builds its passes' tables from the shapes'
     // capacities), so each PQ16 entry runs every split of its interval and each fold entry's interval lies in its fold
     // range: the route tests neither (a third of a fresh PQ16 query's 42 ns, bench/runs/2026-10-24_api).
