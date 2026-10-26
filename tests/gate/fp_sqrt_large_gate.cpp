@@ -32,7 +32,7 @@ gate::rng R(0x5a7e2604);
 sbn4::region reg;
 uint8_t *guard = nullptr;   // a frame of exactly the quote ends at guard + guard_room, a PROT_NONE page
 constexpr size_t guard_room = size_t(1) << 29;
-unsigned ran[5];             // per method
+unsigned ran[7];             // per method
 double worst = 0;            // the largest |z - sqrt(x)| seen, in units of the grid
 
 // x's limbs by pattern: random; all ones (sqrt(x) just below B^e_s at even exponents); 2^63 then zeros; a power of B
@@ -137,7 +137,9 @@ void planned(const fx &b, int64_t leps, fp_method m) {
     fp_plan p, q;
     const sbn4::status st = fp_sqrt_query_method(k, nb, m, {}, p);
     if (!st.ok()) {
-        CHECK_MSG(st.c == sbn4::code::unsupported && m == fp_method::s_kernel && k > 512, "query k %lld: code %d",
+        CHECK_MSG(st.c == sbn4::code::unsupported && ((m == fp_method::s_kernel && k > 512) ||
+                                                      (m == fp_method::km_root && (k > sbn4::plan::fp_sqrt_root_max || k <= sbn4::plan::fp_sqrt_root_seed))),
+                  "query k %lld: code %d",
                   (long long)k, int(st.c));
         return;
     }
@@ -210,7 +212,7 @@ void one(int64_t k, int64_t nb, unsigned pattern, bool all_methods) {
     const operand B = make(size_t(nb), eb, pattern, false);
     const int64_t leps = 64 * (((eb + 1) >> 1) - k) + 2 + int64_t(R.below(64));
     if (all_methods)
-        for (fp_method m : {fp_method::s_kernel, fp_method::km}) planned(B.v, leps, m);
+        for (fp_method m : {fp_method::s_kernel, fp_method::km, fp_method::km_root}) planned(B.v, leps, m);
     fresh(B.v, leps);
 }
 
@@ -228,7 +230,8 @@ int main() {
     // k: the route's range from 201, the S kernel's end at 512, the products' tiers above; the divisor's length: short
     // (the exact residual at every level), around the top level's n (exact residual up to it), around k + 2 (the
     // window's cut), longer
-    const int64_t ks[] = {201, 202, 257, 300, 399, 400, 401, 450, 511, 512, 513, 600, 1024, 1500, 3001, 8193, 20000, 65537};
+    const int64_t ks[] = {201, 202, 257, 300, 399, 400, 401, 450, 511, 512, 513, 514, 600, 800, 1019, 1020, 1024, 1500, 3001, 8193,
+                          20000, 65537};
     for (int64_t k : ks) {
         if (slow && k > 8193) continue;
         const int64_t n = (k + 6) / 2;
@@ -259,8 +262,9 @@ int main() {
             CHECK_MSG(peak - base <= bound, "sqrt k %lld: stack %zu > %zu", (long long)k, peak - base, bound);
             if (k == 65537) std::printf("fp_sqrt_large_gate: stack at k 65537 %zu B (bound %zu)\n", peak - base, bound);
         }
-    CHECK(ran[unsigned(fp_method::s_kernel)] && ran[unsigned(fp_method::km)]);
-    std::printf("fp_sqrt_large_gate: plans run: S kernel %u, Karp-Markstein %u; worst |z - sqrt(x)| %.3f units; %.2f s\n",
-                ran[unsigned(fp_method::s_kernel)], ran[unsigned(fp_method::km)], worst, gate::seconds() - t0);
+    CHECK(ran[unsigned(fp_method::s_kernel)] && ran[unsigned(fp_method::km)] && ran[unsigned(fp_method::km_root)]);
+    std::printf("fp_sqrt_large_gate: plans run: S kernel %u, Karp-Markstein %u, on the S roots %u; worst |z - sqrt(x)| %.3f "
+                "units; %.2f s\n", ran[unsigned(fp_method::s_kernel)], ran[unsigned(fp_method::km)],
+                ran[unsigned(fp_method::km_root)], worst, gate::seconds() - t0);
     return gate::finish("fp_sqrt_large_gate");
 }

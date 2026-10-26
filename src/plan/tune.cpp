@@ -1401,8 +1401,8 @@ struct fp_item {
     double reps[max_rounds];
     double ns;
 };
-constexpr unsigned fp_nm = 6;   // plan/fp.hpp fp_method's values
-static_assert(unsigned(fp_method::halley) + 1 == fp_nm);
+constexpr unsigned fp_nm = 7;   // plan/fp.hpp fp_method's values
+static_assert(unsigned(fp_method::km_root) + 1 == fp_nm);
 
 // The methods an operation's route chooses among (plan/fp.hpp fp_method).
 bool fp_candidate(fp_route_op op, fp_method m) {
@@ -1411,8 +1411,8 @@ bool fp_candidate(fp_route_op op, fp_method m) {
     case fp_route_op::sqr: return m == fp_method::s_kernel || m == fp_method::full;
     case fp_route_op::inv: return m == fp_method::s_kernel || m == fp_method::newton;
     case fp_route_op::rsqrt: return m == fp_method::s_kernel || m == fp_method::newton || m == fp_method::halley;
-    case fp_route_op::div:
-    case fp_route_op::sqrt: return m == fp_method::s_kernel || m == fp_method::km;
+    case fp_route_op::div: return m == fp_method::s_kernel || m == fp_method::km;
+    case fp_route_op::sqrt: return m == fp_method::s_kernel || m == fp_method::km || m == fp_method::km_root;
     }
     return false;
 }
@@ -1444,6 +1444,15 @@ template <class F> void fp_grid(fp_route_op op, F &&f) {
             if (last < fp_ladder_key_hi && k > fp_ladder_key_hi) f(fp_ladder_key_hi);
             f(k), last = k;
         });
+        return;
+    }
+    if (op == fp_route_op::sqrt) {   // km_root competes to fp_sqrt_root_max: its end and one key past it
+        grid(fp_first_k_min, uint64_t(fp_sqrt_root_max), [&](uint64_t k) {
+            if (last < fp_ladder_key_hi && k > fp_ladder_key_hi) f(fp_ladder_key_hi);
+            f(k), last = k;
+        });
+        if (last != uint64_t(fp_sqrt_root_max)) f(uint64_t(fp_sqrt_root_max));
+        f(uint64_t(fp_sqrt_root_max) + 1);
         return;
     }
     grid(fp_first_k_min, fp_ladder_key_hi, [&](uint64_t k) { f(k), last = k; });

@@ -36,7 +36,12 @@ static_assert(fp_inline_max + 1 == int64_t(fp_first_k_min));
 //   rsqrt: halley, a third-order level n -> n' <= 3n - 4: y' = y (1 + e/2 + 3e^2/8), the residual by sbn4::mulmid of x's
 //     zero-extended window by Y^2, e^2 from its top squared, the correction by the full product of Y and the window of
 //     4e +- 3e^2 (docs/proofs/fp-large.md §6); the route at each level's size picks that level's method.
-enum class fp_method : uint8_t { s_kernel = 0, full = 1, middle = 2, newton = 3, km = 4, halley = 5 };
+//   sqrt: km_root (512 < k <= fp_sqrt_root_max), the S kernel's root extended: s0 the block root at its 512 limbs, y its
+//     reciprocal at k + 5 - 512 limbs (the S kernel), the residual x - s0^2 as a thin band of the middle product of s0 by
+//     itself, the correction y r / 2: its cost grows with k - 512 (docs/proofs/fp-large.md §7).
+enum class fp_method : uint8_t { s_kernel = 0, full = 1, middle = 2, newton = 3, km = 4, halley = 5, km_root = 6 };
+inline constexpr int64_t fp_sqrt_root_seed = fp::root_max_limbs;            // s0's limbs
+inline constexpr int64_t fp_sqrt_root_max = 2 * fp_sqrt_root_seed - 5;      // y at k + 5 - 512 <= 512 limbs (the S kernel)
 
 // The plan value (contract 05: typed, fixed size, every byte defined; the products' plans are not kept).
 struct fp_plan {

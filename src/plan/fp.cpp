@@ -80,6 +80,7 @@ bool fp_entry_runs(fp_route_op op, const fp_entry &e, uint32_t last) noexcept {
         switch (fp_method(e.method)) {
         case fp_method::s_kernel: return last <= uint32_t(op == fp_route_op::div ? fp::div_max_limbs : fp::root_max_limbs);
         case fp_method::km: return true;
+        case fp_method::km_root: return op == fp_route_op::sqrt && last <= uint32_t(fp_sqrt_root_max);
         default: return false;
         }
     }
@@ -1111,6 +1112,66 @@ status sqrt_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, const 
     return ok_status();
 }
 
+// km_root (docs/proofs/fp-large.md §7), 512 < k <= fp_sqrt_root_max: s0 = the block root at h0 = 512 limbs (grid
+// e_s - h0), y = 1/s0 at hy = k + 5 - h0 limbs (grid e_r - hy), the residual's window [p0, p0 + L) of s0^2 (p0 = 2 h0 - k -
+// 4, L = hy + 1) by the middle product of [0^(k+3-h0), S0, 0, 0] (k + 5 limbs) by S0, minus x's limbs there; t = y r / 2
+// = floor(Y |R| / B^(hy + 2)) / 2 at grid L2 - 1; s = S0 B^w +- t (w = k + 1 - h0), z its top k limbs. Buffers: S0 (h0),
+// Y (hy), A (k + 5), W (L), PR (2 hy + 1: Y |R|), Q (k + 1).
+struct sqrt_ext_bufs {
+    int64_t s0, y, a, w, pr, q;
+};
+sqrt_ext_bufs sqrt_ext_sizes(int64_t k) noexcept {
+    const int64_t h0 = fp_sqrt_root_seed, hy = k + 5 - h0;
+    return {h0, hy, k + 5, hy + 1, 2 * hy + 1, k + 1};
+}
+uint64_t sqrt_ext_own_bytes(const sqrt_ext_bufs &s) noexcept {
+    return opt_take(s.s0) + opt_take(s.y) + opt_take(s.a) + opt_take(s.w) + opt_take(s.pr) + opt_take(s.q);
+}
+status sqrt_ext_quote(int64_t k, const mul_limits &rest, uint64_t &bytes, const tuning &tu) noexcept {
+    const int64_t h0 = fp_sqrt_root_seed, hy = k + 5 - h0;
+    quotes q;
+    add_mulmid(q, uint64_t(k + 5), uint64_t(h0), rest, tu);
+    add_mul(q, uint64_t(hy + 1), uint64_t(hy), false, rest, tu);
+    bytes = q.bytes;
+    return q.st;
+}
+status sqrt_ext_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, const tuning &tu) noexcept {
+    const int64_t nxf = fp::len(x.ns), e_s = (x.e + 1) >> 1, e_r = (2 - x.e) >> 1, c0 = x.e + 2 * e_r;
+    const int64_t h0 = fp_sqrt_root_seed, hy = k + 5 - h0, L = hy + 1, w = k + 1 - h0, sa = k + 3 - h0;
+    const sqrt_ext_bufs sz = sqrt_ext_sizes(k);
+    if (e.stack.room(1) < sqrt_ext_own_bytes(sz)) return insufficient(0, 0);
+    frame_scope scope(e.stack);
+    limb *S0 = opt_take(e.stack, sz.s0), *Y = opt_take(e.stack, sz.y), *A = opt_take(e.stack, sz.a);
+    limb *W = opt_take(e.stack, sz.w), *PR = opt_take(e.stack, sz.pr), *Q = opt_take(e.stack, sz.q);
+    const fxr s = sbn4_fp_sqrt(S0, &x, 64 * (e_s - h0) + 2);   // s0: h0 limbs at e_s, top limb nonzero
+    SBN4_INVARIANT(s.e == e_s && fp::len(s.ns) == h0, "fp sqrt: the root seed's limbs");
+    const fx s0{S0, s.e, s.ns};
+    place_seed(Y, hy, sbn4_fp_inv(Y, &s0, 64 * (e_r - hy) + 2), e_r);   // 1/s0 <= B^(1 - e_s) = B^e_r
+    // the window of s0^2 at [p0, p0 + L) (p0 = 2 h0 - k - 4): the middle product of S0 B^sa by S0
+    std::memset(A, 0, size_t(sa) * 8);
+    std::memcpy(A + sa, S0, size_t(h0) * 8);
+    A[sa + h0] = A[sa + h0 + 1] = 0;
+    status st = sbn4::mulmid(e, W, A, size_t(k + 5), S0, size_t(h0), tu);
+    if (!st.ok()) return st;
+    // r = x - s0^2 there: x's limbs from nx - k - 2 - c0 (x at s0^2's grid is x B^(2 h0 + c0 - 2 - nx)), signed
+    (void)sub_from(W, x.d, nxf, nxf - k - 2 - c0, L);
+    const bool pos = !(W[L - 1] >> 63);
+    if (!pos) negate(W, L);
+    // t = floor(Y |R| / B^(hy + 2)) / 2, w + 2 limbs
+    st = sbn4::mul(e, PR, W, size_t(L), Y, size_t(hy), tu);
+    if (!st.ok()) return st;
+    limb *T = PR + (hy + 2);   // 2 hy + 1 - (hy + 2) = hy - 1 = w + 3 limbs, the top one zero
+    SBN4_CHECKED_INVARIANT(!T[w + 2], "fp sqrt: the extension's correction within w + 2 limbs");
+    halve(T, w + 3);
+    std::memcpy(Q + w, S0, size_t(h0) * 8);
+    newton_update(Q, h0, w, T, pos);
+    std::memcpy(z, Q + 1, size_t(k) * 8);
+    int64_t zn = k, ze = e_s;
+    while (zn && !z[zn - 1]) --zn, --ze;
+    out = zn ? fxr{ze, uint64_t(zn)} : fxr{0, 0};
+    return ok_status();
+}
+
 // The km query of either operation: own buffers, then the products (and the half-size inverse) on what they leave.
 template <class Q>
 status km_query(fp_route_op op, int64_t k, int64_t kb, fp_method m, const mul_limits &lim, fp_plan &p, uint64_t own,
@@ -1134,7 +1195,7 @@ status km_query(fp_route_op op, int64_t k, int64_t kb, fp_method m, const mul_li
         p = q;
         return ok_status();
     }
-    if (m != fp_method::km) return u;
+    if (m != fp_method::km && m != fp_method::km_root) return u;
     const bool short_room = lim.memory_bytes && lim.memory_bytes < own;
     const mul_limits rest{!lim.memory_bytes ? 0 : short_room ? 1 : lim.memory_bytes - own ? lim.memory_bytes - own : 1,
                           lim.threads};
@@ -1154,6 +1215,11 @@ status km_query(fp_route_op op, int64_t k, int64_t kb, fp_method m, const mul_li
 }  // namespace
 
 status fp_div_query_method(int64_t k, int64_t nb, fp_method m, const mul_limits &lim, fp_plan &p, const tuning &tu) noexcept {
+    if (m == fp_method::km_root) {
+        status u;
+        u.c = code::unsupported;
+        return u;
+    }
     const int64_t kb = nb < k + 2 ? nb : k + 2;
     return km_query(fp_route_op::div, k, kb, m, lim, p, k > 0 ? div_own_bytes(div_sizes(k, kb)) : 0,
                     [&](const mul_limits &rest, uint64_t &bytes) { return div_quote(k, kb, rest, bytes, tu); });
@@ -1200,6 +1266,20 @@ status fp_div_fresh(const exec &e, fxr &out, limb *z, const fx &a, const fx &b, 
 
 status fp_sqrt_query_method(int64_t k, int64_t nx, fp_method m, const mul_limits &lim, fp_plan &p, const tuning &tu) noexcept {
     const int64_t h = (k + 6) / 2, kb = nx < h + 3 ? nx : h + 3;
+    if (m == fp_method::km_root && k > fp_sqrt_root_max) {
+        status u;
+        u.c = code::unsupported;
+        return u;
+    }
+    if (m == fp_method::km_root) {
+        if (k <= fp_sqrt_root_seed) {
+            status u;
+            u.c = code::unsupported;
+            return u;
+        }
+        return km_query(fp_route_op::sqrt, k, kb, m, lim, p, sqrt_ext_own_bytes(sqrt_ext_sizes(k)),
+                        [&](const mul_limits &rest, uint64_t &bytes) { return sqrt_ext_quote(k, rest, bytes, tu); });
+    }
     return km_query(fp_route_op::sqrt, k, kb, m, lim, p, k > 0 ? sqrt_own_bytes(sqrt_sizes(k)) : 0,
                     [&](const mul_limits &rest, uint64_t &bytes) { return sqrt_quote(k, kb, rest, bytes, tu); });
 }
@@ -1215,7 +1295,8 @@ fxr fp_sqrt_execute(const fp_plan &p, const exec &e, limb *z, const fx &x, const
     if (fp_method(p.method) == fp_method::s_kernel) return sbn4_fp_sqrt(z, &x, 64 * (((x.e + 1) >> 1) - p.k) + 2);
     SBN4_REQUIRE(std::min<int64_t>(fp::len(x.ns), (p.k + 6) / 2 + 3) == p.kb, "fp sqrt: x of the plan's limbs");
     fxr out{};
-    const status st = sqrt_run(e, out, z, x, p.k, tu);
+    const status st = fp_method(p.method) == fp_method::km_root ? sqrt_ext_run(e, out, z, x, p.k, tu)
+                                                                 : sqrt_run(e, out, z, x, p.k, tu);
     SBN4_INVARIANT(st.ok(), "fp sqrt: Karp-Markstein within the plan's quote");
     (void)st;
     return out;
@@ -1233,11 +1314,12 @@ status fp_sqrt_fresh(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps
         out = sbn4_fp_sqrt(z, &x, leps);
         return ok_status();
     }
-    const status st = sqrt_run(e, out, z, x, k, tu);
+    if (m == fp_method::km_root && (k > fp_sqrt_root_max || k <= fp_sqrt_root_seed)) m = fp_method::km;
+    const status st = m == fp_method::km_root ? sqrt_ext_run(e, out, z, x, k, tu) : sqrt_run(e, out, z, x, k, tu);
     if (st.ok() || st.c != code::insufficient) return st;
     fp_plan p;
     const uint64_t room = e.stack.room(1);
-    const status q = fp_sqrt_query_method(k, fp::len(x.ns), fp_method::km,
+    const status q = fp_sqrt_query_method(k, fp::len(x.ns), m,
                                           mul_limits{room ? room : 1, e.team.t ? e.team.width : 1u}, p, tu);
     SBN4_INVARIANT(!q.ok(), "fp sqrt: the fresh path fails only where the query does");
     return q;
@@ -1259,7 +1341,7 @@ fp_info fp_describe(const fp_plan &p, const tuning &tu) noexcept {
             d.product = mi.product;
             d.c_min = mi.c_min, d.c_max = mi.c_max;
         }
-    } else if (d.method == fp_method::km) {   // the residual's product
+    } else if (d.method == fp_method::km || d.method == fp_method::km_root) {   // the residual's product
         if (p.op == uint8_t(fp_route_op::div)) {
             const div_bufs sz = div_sizes(p.k, p.kb);
             const uint64_t own2 = div_own_bytes(sz);
@@ -1274,6 +1356,15 @@ fp_info fp_describe(const fp_plan &p, const tuning &tu) noexcept {
                     d.product = mi.product;
                     d.c_min = mi.c_min, d.c_max = mi.c_max;
                 }
+            }
+        } else if (d.method == fp_method::km_root) {
+            const uint64_t own2 = sqrt_ext_own_bytes(sqrt_ext_sizes(p.k));
+            const mul_limits rest2{p.frame_bytes > own2 ? p.frame_bytes - own2 : 1, p.threads};
+            mulmid_plan mp;
+            if (mulmid_query(uint64_t(p.k + 5), uint64_t(fp_sqrt_root_seed), rest2, mp, tu).ok()) {
+                const mulmid_info mi = mulmid_describe(mp);
+                d.product = mi.product;
+                d.c_min = mi.c_min, d.c_max = mi.c_max;
             }
         } else {
             const sqrt_bufs sz = sqrt_sizes(p.k);
