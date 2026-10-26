@@ -287,11 +287,22 @@ void plan_layer() {
             planned_run(k - 1, k / 2, nullptr, unsigned(k));
             planned_run(k - 1, k / 5 + 1, nullptr, unsigned(k) + 1);
         }
-    for (uint32_t i = 0; i < mr.short_side.count; ++i) {
+    // Shapes with a longer short side than the Newton shapes' (fp rsqrt's residual, (n + k + 4) x (k + 3), n = k/2 + 2),
+    // where the key's PQ16 entry does not run the shape and the route takes a larger ring (route_rule's larger()).
+    for (uint64_t k : {499u, 2543u, 5087u, 10173u, 40000u}) {
+        const size_t an = size_t((k + 4) / 2 + k + 4), bn = size_t(k + 3);
+        planned_run(an, bn, nullptr, unsigned(k));
+        mulmid_plan p;
+        CHECK(mulmid_query(an, bn, {}, p).ok());
+        CHECK_MSG(mulmid_tier(p.tier) != mulmid_tier::full, "a larger ring for %zu x %zu", an, bn);
+    }
+    for (uint32_t i = 0; i < mr.short_side.count; ++i) {     // the short side as bn, at its bound
         const uint64_t L = std::min<uint64_t>(mr.short_side.key[i], 40000), sb = mr.short_side.data[i];
-        if (!sb) continue;
-        planned_run(L + sb - 1, sb, nullptr, unsigned(L));       // the short side as bn
-        planned_run(L + sb - 1, L, nullptr, unsigned(L) + 1);    // as the window
+        if (sb) planned_run(L + sb - 1, sb, nullptr, unsigned(L));
+    }
+    for (uint32_t i = 0; i < mr.short_window.count; ++i) {   // as the window
+        const uint64_t L = std::min<uint64_t>(mr.short_window.key[i], 40000), sb = mr.short_window.data[i];
+        if (sb) planned_run(L + sb - 1, L, nullptr, unsigned(L) + 1);
     }
     // Coverage (contract 03): every shape gets a plan its tier runs.
     for (size_t an = 1; an <= 400000; an += 1 + an / 32)

@@ -26,9 +26,14 @@ struct instance {
     bool (*query)(size_t, size_t, bool, ntt48_plan &, uint32_t *, int, unsigned);
     double (*volume)(const ntt48_plan &);
     const void *(*prepare)(const ntt48_plan &, frame &, team_view);
-    void (*execute)(const ntt48_plan &, const void *, core::limb *, const core::limb *, const core::limb *, void *, team_view);
+    void (*execute)(const ntt48_plan &, const void *, core::limb *, const core::limb *, const core::limb *, void *, team_view,
+                    const void *);
+    size_t (*middle_spectrum_bytes)(const ntt48_plan &);
+    void (*middle_forward)(const ntt48_plan &, const void *, void *, const core::limb *, void *, team_view);
 };
-#define SBN4_NTT48_ENTRY(N) {ntt48::p48_np##N::query, ntt48::p48_np##N::volume, ntt48::p48_np##N::prepare, ntt48::p48_np##N::execute}
+#define SBN4_NTT48_ENTRY(N)                                                                                            \
+    {ntt48::p48_np##N::query, ntt48::p48_np##N::volume, ntt48::p48_np##N::prepare, ntt48::p48_np##N::execute,           \
+     ntt48::p48_np##N::middle_spectrum_bytes, ntt48::p48_np##N::middle_forward}
 constexpr instance instances[] = {SBN4_NTT48_ENTRY(4), SBN4_NTT48_ENTRY(5), SBN4_NTT48_ENTRY(6), SBN4_NTT48_ENTRY(7),
                                   SBN4_NTT48_ENTRY(8), SBN4_NTT48_ENTRY(9), SBN4_NTT48_ENTRY(10)};
 #undef SBN4_NTT48_ENTRY
@@ -212,7 +217,20 @@ const void *ntt48_prepare(const ntt48_plan &p, frame &tables, team_view team) no
 void ntt48_execute(const ntt48_plan &p, const void *tables, core::limb *r, const core::limb *a, const core::limb *b,
                    void *work, team_view team) noexcept {
     SBN4_REQUIRE(p.middle || (uintptr_t(r) & 63) == 0, "ntt48 output 64-byte aligned");
-    of(p.np).execute(p, tables, r, a, b, work, team);
+    of(p.np).execute(p, tables, r, a, b, work, team, nullptr);
+}
+
+uint64_t ntt48_spectrum_bytes(const ntt48_plan &p) noexcept { return of(p.np).middle_spectrum_bytes(p); }
+
+void ntt48_forward(const ntt48_plan &p, const void *tables, void *storage, const core::limb *b, void *work,
+                   team_view team) noexcept {
+    of(p.np).middle_forward(p, tables, storage, b, work, team);
+}
+
+void ntt48_apply(const ntt48_plan &p, const void *tables, core::limb *r, const core::limb *a, const void *storage,
+                 void *work, team_view team) noexcept {
+    SBN4_REQUIRE(p.middle, "ntt48 stored spectrum: a middle plan");
+    of(p.np).execute(p, tables, r, a, nullptr, work, team, storage);
 }
 
 }  // namespace sbn4::plan

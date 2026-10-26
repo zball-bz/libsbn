@@ -85,6 +85,9 @@ template <unsigned B, bool S> struct vx_mt {
     const uint64_t *a = nullptr, *b = nullptr;
     size_t an = 0, bn = 0;
     bool square = false, cyclic = false;
+    // stored spectra (docs/design/spectrum.md): skip_d, D is given (a square's, or b's stored spectrum) and not
+    // transformed; fwd_only, only b's forward into D (A unused), no pointwise, inverse or emit
+    bool skip_d = false, fwd_only = false;
     double *A = nullptr, *D = nullptr;  // the spectra (natural layout)
     uint64_t *tail = nullptr;
     alignas(64) uint64_t tail_a[16], tail_b[16];
@@ -230,7 +233,7 @@ template <unsigned B, bool S> static void vx_mt_rows_input_stage0(vx_mt<B, S> &c
     const double *tw = c.pl->tw8[__builtin_ctz(len)];
     const int twc = pq16_twc(len);
     const size_t tws = pq16_tw_step(twc);
-    for (int x = c.square ? 1 : 0; x < 2; ++x) {
+    for (int x = c.skip_d ? 1 : 0; x < (c.fwd_only ? 1 : 2); ++x) {
         double *X = x ? c.A : c.D;
         const uint64_t *in = x ? c.a : c.b, *tail = x ? c.tail_a : c.tail_b;
         const size_t count = x ? c.an : c.bn;
@@ -453,7 +456,7 @@ template <unsigned M, unsigned B, bool S> static void vx_mt_rows_forward_m(vx_mt
     const double *tw8 = c.pl->tw8[__builtin_ctz(n / 4)], *tw22 = c.pl->tw22[__builtin_ctz(n)];
     const int twc = pq16_twc(n / 4), twc22 = pq16_twc(n);
     const size_t tws = pq16_tw_step(twc), tws22 = pq16_tw_step(twc22);
-    for (int x = c.square ? 1 : 0; x < 2; ++x) {
+    for (int x = c.skip_d ? 1 : 0; x < (c.fwd_only ? 1 : 2); ++x) {
         double *X = x ? c.A : c.D;
         const uint64_t *in = x ? c.a : c.b, *tail = x ? c.tail_a : c.tail_b;
         const size_t count = x ? c.an : c.bn;
@@ -566,11 +569,12 @@ template <unsigned B, bool S> static bool vx_mt_rows_close(vx_mt<B, S> &c) {
 // ---- shared and quarters modes (the spectra in place) ----
 template <unsigned B, bool S> static void vx_mt_input(vx_mt<B, S> &c, unsigned rank, unsigned T) {
     const unsigned steps = c.n / 4 / 32, s0 = steps * rank / T, s1 = steps * (rank + 1) / T;
-    if (!c.square)
+    if (!c.skip_d)
         for (unsigned s = s0; s < s1; ++s) {
             vx_input_pair<B, S>(c.D, c.b, c.bn, c.tail_b, c.n, 32 * s, 0, *c.pl, c.wrap_b);
             vx_input_pair<B, S>(c.D, c.b, c.bn, c.tail_b, c.n, 32 * s, 2, *c.pl, c.wrap_b);
         }
+    if (!c.fwd_only)
     for (unsigned s = s0; s < s1; ++s) {
         vx_input_pair<B, S>(c.A, c.a, c.an, c.tail_a, c.n, 32 * s, 0, *c.pl, c.wrap_a);
         vx_input_pair<B, S>(c.A, c.a, c.an, c.tail_a, c.n, 32 * s, 2, *c.pl, c.wrap_a);
@@ -581,8 +585,8 @@ template <unsigned B, bool S> static void vx_mt_stage0(vx_mt<B, S> &c, unsigned 
     const uint32_t len = c.sh.len[0];
     const double *tw = c.pl->tw8[__builtin_ctz(len)];
     const size_t items = c.n / 64, k0 = items * rank / T, k1 = items * (rank + 1) / T;
-    if (!inv && !c.square) pq16_r8_stage_rng(c.D, len, tw, 0, k0, k1);
-    pq16_r8_stage_rng(c.A, len, tw, inv, k0, k1);
+    if (!inv && !c.skip_d) pq16_r8_stage_rng(c.D, len, tw, 0, k0, k1);
+    if (!c.fwd_only) pq16_r8_stage_rng(c.A, len, tw, inv, k0, k1);
 }
 
 // ---- the units (every mode) ----
@@ -590,12 +594,12 @@ template <unsigned B, bool S> static void vx_mt_forward_unit(vx_mt<B, S> &c, con
     for (unsigned k = 0; k < 2; ++k) {
         const size_t at = 2 * size_t(u.blk[k]) * c.H;
         if (c.M > 1) {  // the branch plan from its third level (the radix-4 level and stage 0 are the rows')
-            if (!c.square) pq16_odd_fwd_rec(c.D + at, c.H, &c.op, 2, 0, c.pl);
-            pq16_odd_fwd_rec(c.A + at, c.H, &c.op, 2, 0, c.pl);
+            if (!c.skip_d) pq16_odd_fwd_rec(c.D + at, c.H, &c.op, 2, 0, c.pl);
+            if (!c.fwd_only) pq16_odd_fwd_rec(c.A + at, c.H, &c.op, 2, 0, c.pl);
             continue;
         }
-        if (!c.square) pq16_fwd_rec(c.D + at, c.H, &c.sh, c.d, 0, c.pl);
-        pq16_fwd_rec(c.A + at, c.H, &c.sh, c.d, 0, c.pl);
+        if (!c.skip_d) pq16_fwd_rec(c.D + at, c.H, &c.sh, c.d, 0, c.pl);
+        if (!c.fwd_only) pq16_fwd_rec(c.A + at, c.H, &c.sh, c.d, 0, c.pl);
     }
 }
 template <bool Sq> static void vx_mt_pointwise_unit(double *A, double *Bs, const mt_unit &u, double sc_d, uint32_t leaf,
@@ -659,6 +663,7 @@ template <unsigned B, bool S> static void vx_mt_units(vx_mt<B, S> &c, unsigned r
     const unsigned u0 = c.units * rank / T, u1 = c.units * (rank + 1) / T;
     for (unsigned u = u0; u < u1; ++u) {
         vx_mt_forward_unit(c, c.unit[u]);
+        if (c.fwd_only) continue;
         vx_mt_pointwise(c, c.unit[u]);
         vx_mt_inverse_unit(c, c.unit[u]);
     }
@@ -706,7 +711,7 @@ template <unsigned B, bool S> static void vx_mt_phase(vx_mt<B, S> &c, unsigned p
 }
 template <unsigned B, bool S> static bool vx_mt_has_phase(const vx_mt<B, S> &c, unsigned phase) {
     return phase == 0 || phase == 2 || (phase == 1 && c.mode == mt_mode::shared) ||
-           (phase == 3 && c.mode != mt_mode::quarters);
+           (phase == 3 && c.mode != mt_mode::quarters && !c.fwd_only);
 }
 
 // The region: every rank runs the phases with a barrier after each, then (rows) its repairs; the caller emits after
@@ -721,14 +726,15 @@ template <unsigned B, bool S> static void vx_mt_region(void *p, unsigned rank, u
         ::sbn4::team_barrier(c.tm, rank);
         MT_STAMP(rank, 2 * ph + 1);
     }
-    vx_mt_phase(c, 4, rank, T);
+    if (!c.fwd_only) vx_mt_phase(c, 4, rank, T);
     MT_STAMP(rank, 9);
 }
 
 // The common part of vx_multiply's set-up: spectra, tail, input tails, wrapped carries.
+// cached: b's stored spectrum (b's limbs unread), the preserved operand.
 template <unsigned B, bool S> static void vx_mt_alloc(vx_mt<B, S> &c, uint64_t *r, const uint64_t *a, size_t an,
                                                      const uint64_t *b, size_t bn, const CtTables &t, frame &f,
-                                                     bool cyclic) {
+                                                     bool cyclic, const double *cached = nullptr) {
     c.t = &t;
     c.pl = t.core;
     c.r = r;
@@ -736,26 +742,55 @@ template <unsigned B, bool S> static void vx_mt_alloc(vx_mt<B, S> &c, uint64_t *
     c.b = b;
     c.an = an;
     c.bn = bn;
-    c.square = a == b && an == bn;
+    c.square = !cached && a == b && an == bn;
+    c.skip_d = c.square || cached;
     c.cyclic = cyclic;
     c.n = t.shape.branch;
     c.M = t.shape.radix;
-    pq16_spectra(f.take((c.square ? 16 : 32) * size_t(t.shape.nfull) + PQ16_SPECTRA_SLACK), t.shape.nfull, c.square,
+    pq16_spectra(f.take((c.skip_d ? 16 : 32) * size_t(t.shape.nfull) + PQ16_SPECTRA_SLACK), t.shape.nfull, c.skip_d,
                  &c.A, &c.D);
+    if (cached) c.D = const_cast<double *>(cached);   // the pointwise reads D and overwrites A only
     if (S && !cyclic) c.tail = f.template take<uint64_t>(vx_tail_limbs(t.shape));
     c.wrap_a = S && an == cyclic_period(t.shape) ? uint32_t(a[an - 1] >> 63) : 0;
-    c.wrap_b = S && bn == cyclic_period(t.shape) ? uint32_t(b[bn - 1] >> 63) : 0;
     q_tail_init(c.tail_a, a, int64_t(an));
-    q_tail_init(c.tail_b, b, int64_t(bn));
+    if (!cached) {
+        c.wrap_b = S && bn == cyclic_period(t.shape) ? uint32_t(b[bn - 1] >> 63) : 0;
+        q_tail_init(c.tail_b, b, int64_t(bn));
+    }
 }
 // ... plus the split, with the emit's logical limbs when the frame has room for them (rows mode).
+template <unsigned B, bool S> static bool vx_mt_split(vx_mt<B, S> &c, const CtTables &t, frame &f, unsigned T,
+                                                     mt_mode want);
 template <unsigned B, bool S> static bool vx_mt_setup(vx_mt<B, S> &c, uint64_t *r, const uint64_t *a, size_t an,
                                                      const uint64_t *b, size_t bn, const CtTables &t, frame &f,
-                                                     bool cyclic, unsigned T, mt_mode want = mt_mode::none) {
+                                                     bool cyclic, unsigned T, mt_mode want = mt_mode::none,
+                                                     const double *cached = nullptr) {
     const unsigned M = t.shape.radix;
     if (M != 1 && M != 3 && M != 5 && M != 7) return false;
-    vx_mt_alloc(c, r, a, an, b, bn, t, f, cyclic);
-    const unsigned N = t.shape.nfull;
+    vx_mt_alloc(c, r, a, an, b, bn, t, f, cyclic, cached);
+    return vx_mt_split(c, t, f, T, want);
+}
+// b's forward alone into D (a stored spectrum's storage; vx_forward's layout), the split as a product's.
+template <unsigned B, bool S> static bool vx_mt_setup_forward(vx_mt<B, S> &c, double *D, const uint64_t *b, size_t bn,
+                                                             const CtTables &t, frame &f, unsigned T) {
+    const unsigned M = t.shape.radix;
+    if (M != 1 && M != 3 && M != 5 && M != 7) return false;
+    c.t = &t;
+    c.pl = t.core;
+    c.a = c.b = b;
+    c.an = c.bn = bn;
+    c.fwd_only = true;
+    c.n = t.shape.branch;
+    c.M = M;
+    c.D = D;
+    c.wrap_b = S && bn == cyclic_period(t.shape) ? uint32_t(b[bn - 1] >> 63) : 0;
+    q_tail_init(c.tail_b, b, int64_t(bn));
+    return vx_mt_split(c, t, f, T, mt_mode::none);
+}
+// ... the split, with the emit's logical limbs when the frame has room for them (rows mode).
+template <unsigned B, bool S> static bool vx_mt_split(vx_mt<B, S> &c, const CtTables &t, frame &f, unsigned T,
+                                                     mt_mode want) {
+    const unsigned M = t.shape.radix, N = t.shape.nfull;
     const bool rows_room = T > 1 && f.room(4096) >= mt_rows_bytes(N, c.n, T) - 4096;  // the alignments, one spare page
     if (vx_mt_plan(c, T, rows_room, want) == mt_mode::none) return false;
     if (c.mode == mt_mode::rows) {
@@ -832,15 +867,26 @@ template <unsigned B, bool S> static mt_mode vx_mt_mode_for(const CtTables &t, v
 // then runs the serial path).
 template <unsigned B, bool S> static bool vx_multiply_team(uint64_t *r, const uint64_t *a, size_t an, const uint64_t *b,
                                                            size_t bn, const CtTables &t, frame &f, bool cyclic,
-                                                           ::sbn4::team_view tm, bool &ok) {
+                                                           ::sbn4::team_view tm, bool &ok, const double *cached = nullptr) {
     const unsigned T = tm.width;
     frame_scope mark(f);
     vx_mt<B, S> c;
-    if (!vx_mt_setup(c, r, a, an, b, bn, t, f, cyclic, T)) return false;
+    if (!vx_mt_setup(c, r, a, an, b, bn, t, f, cyclic, T, mt_mode::none, cached)) return false;
     c.tm = tm;
     ::sbn4::team_run(tm, vx_mt_region<B, S>, &c);
     vx_mt_emit(c);
     ok = c.ok;
+    return true;
+}
+// b's forward transform into D on the ranks of tm (the stored spectrum, bit-identical to vx_forward's): false if this
+// shape or width has no split.
+template <unsigned B, bool S> static bool vx_forward_team(double *D, const uint64_t *b, size_t bn, const CtTables &t,
+                                                          frame &f, ::sbn4::team_view tm) {
+    frame_scope mark(f);
+    vx_mt<B, S> c;
+    if (!vx_mt_setup_forward(c, D, b, bn, t, f, tm.width)) return false;
+    c.tm = tm;
+    ::sbn4::team_run(tm, vx_mt_region<B, S>, &c);
     return true;
 }
 

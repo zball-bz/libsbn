@@ -10,7 +10,10 @@
     double volume(const plan::ntt48_plan &p);                                                    \
     const void *prepare(const plan::ntt48_plan &p, frame &storage, team_view team);              \
     void execute(const plan::ntt48_plan &p, const void *tables, core::limb *r, const core::limb *a, \
-                 const core::limb *b, void *work, team_view team);                               \
+                 const core::limb *b, void *work, team_view team, const void *cached);           \
+    size_t middle_spectrum_bytes(const plan::ntt48_plan &p);                                     \
+    void middle_forward(const plan::ntt48_plan &p, const void *tables, void *storage, const core::limb *b, \
+                        void *work, team_view team);                                             \
     }
 SBN4_NTT48_DECLARE(4)
 SBN4_NTT48_DECLARE(5)

@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// NTT48 stored spectra (plan/ntt48.hpp ntt48_forward / ntt48_apply; docs/design/spectrum.md): for Flat and Bailey middle
+// plans of every prime count at a few shapes (the inv level's (K + 1, n) and Karp-Markstein's (2h + 1, h)), the short side
+// transformed once, then two middle products with different long sides, each bit for bit the plain ntt48_execute of the
+// same plan; serially and on a team of 4 (or 2); the stored spectrum unchanged; tables, storage and work guarded;
+// nothing allocated.
+#include "plan/ntt48.hpp"
+#include "support/gate.hpp"
+#include "support/guard.hpp"
+#include "team/team.hpp"
+#include <cstdlib>
+#include <cstring>
+#include <sched.h>
+#include <vector>
+
+namespace {
+
+using sbn4::core::limb;
+using vec = std::vector<limb>;
+gate::rng R(0x5bec7a48);
+unsigned plans = 0, applies = 0, team_applies = 0, bailey_plans = 0;
+sbn4::team *team_t = nullptr;
+unsigned team_w = 0;
+
+void fill(limb *p, size_t n, unsigned pattern) {
+    for (size_t i = 0; i < n; ++i) p[i] = pattern % 3 == 1 ? ~limb(0) : pattern % 3 == 2 ? (R() | 0x8000800080008000ull) : R();
+}
+
+struct aligned_span {
+    void *data;
+    explicit aligned_span(size_t bytes, size_t align) : data(std::aligned_alloc(align, (bytes + align - 1) / align * align)) {}
+    ~aligned_span() { std::free(data); }
+};
+
+void one(size_t an, size_t bn, unsigned np, unsigned width, bool bailey = false) {
+    using namespace sbn4::plan;
+    ntt48_plan p;
+    if (!ntt48_query_middle(an, bn, np, p, width, bailey).ok()) return;
+    const uint64_t sb = ntt48_spectrum_bytes(p);
+    CHECK(p.middle && p.flat == !bailey && sb > 0);
+    if (!sb) return;
+    plans += width == 1;
+    bailey_plans += bailey;
+    const sbn4::team_view tv = width > 1 ? sbn4::team_view{team_t, 0, width} : sbn4::team_view{};
+    const size_t page = gate::page_bytes(), align = p.work_alignment > page ? p.work_alignment : page;
+    gate::guarded<uint8_t> tables(p.table_bytes), storage(sb);
+    aligned_span work(p.work_bytes, align);
+    sbn4::frame tf(tables.data(), p.table_bytes);
+    const void *h = ntt48_prepare(p, tf, tv);
+    vec b(bn);
+    fill(b.data(), bn, np);
+    allocation_watch_start();
+    ntt48_forward(p, h, storage.data(), b.data(), work.data, tv);
+    CHECK(allocation_watch_stop() == 0 && storage.intact());
+    const std::vector<uint8_t> keep(storage.data(), storage.data() + sb);
+    const size_t len = an - bn + 1;
+    for (unsigned j = 0; j < 2; ++j) {
+        vec a(an), ref(len + 8);
+        fill(a.data(), an, np + 1 + j);
+        if (j) std::memset(a.data() + an / 2, 0, (an - an / 2) * 8);   // the correction's shape: zeros above
+        ntt48_execute(p, h, ref.data(), a.data(), b.data(), work.data, tv);
+        gate::guarded<limb> r(len);
+        allocation_watch_start();
+        ntt48_apply(p, h, r.data(), a.data(), storage.data(), work.data, tv);
+        CHECK(allocation_watch_stop() == 0 && r.intact());
+        CHECK_MSG(!std::memcmp(r.data(), ref.data(), len * 8), "np %u width %u: %zu x %zu (apply %u)", np, width, an, bn, j);
+        ++(width > 1 ? team_applies : applies);
+    }
+    CHECK_MSG(!std::memcmp(storage.data(), keep.data(), sb) && tables.intact(), "np %u: the stored spectrum changed", np);
+}
+
+}  // namespace
+
+int main() {
+    const double t0 = gate::seconds();
+    const bool slow = gate::asan || gate::tsan;
+    {   // the team (its first CPU the caller's)
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        std::vector<int> cpus;
+        if (sched_getaffinity(0, sizeof set, &set) == 0)
+            for (int c = 0; c < CPU_SETSIZE; ++c)
+                if (CPU_ISSET(c, &set)) cpus.push_back(c);
+        team_w = cpus.size() >= 4 ? 4 : cpus.size() >= 2 ? 2 : 0;
+        if (team_w) {
+            cpu_set_t self;
+            CPU_ZERO(&self);
+            CPU_SET(cpus[0], &self);
+            CHECK(sched_setaffinity(0, sizeof self, &self) == 0);
+            sbn4::team_options o;
+            o.cpus = cpus.data();
+            o.width = team_w;
+            static std::vector<uint8_t> store(sbn4::team_storage_bytes(o));
+            CHECK(sbn4::team_prepare(&team_t, o, store.data(), store.size()).ok());
+        }
+    }
+    const size_t ns[] = {1500, 10001, 40000, 131073};
+    for (size_t n : ns) {
+        if (slow && n > 10001) continue;
+        for (unsigned np = 4; np <= 10; ++np) {
+            one(2 * n + 3, n, np, 1);          // inv's level: K + 1 = n' + 3, n' = 2n - 2 + ...
+            one(2 * n + 1, n, np, 1);          // Karp-Markstein: 2h + 1 over h
+            if (team_t && np % 3 == 0) one(2 * n + 3, n, np, team_w);
+            if (np % 2 == 0) {   // Bailey's layout, on the caller and on a team
+                one(2 * n + 3, n, np, 1, true);
+                if (team_t && np % 4 == 0) one(2 * n + 1, n, np, team_w, true);
+            }
+        }
+    }
+    CHECK(plans >= (slow ? 10u : 40u) && applies >= 2 * plans && (!team_t || team_applies >= 8) && bailey_plans >= 4);
+    std::printf("ntt48_spectrum_gate: %u middle plans (%u Bailey), %u applications against ntt48_execute, %u on a team "
+                "of %u; %.2f s\n", plans, bailey_plans, applies, team_applies, team_w, gate::seconds() - t0);
+    if (team_t) sbn4::team_destroy(team_t);
+    return gate::finish("ntt48_spectrum_gate");
+}

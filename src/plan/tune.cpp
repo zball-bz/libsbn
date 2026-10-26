@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include "plan/tune.hpp"
+#include "plan/fp.hpp"
 #include "core/u52.hpp"
 #include "core/word.hpp"
 #include "gen/pq16_envelope.hpp"
@@ -751,7 +752,8 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
     if (s.ok()) s = build(stack, o, true, items, n, kmax ? ck[1] : nullptr, kmax, q);
     if (!s.ok()) return s;
     tuning t{tuning_vocabulary(), m.r, q.r, lo[0], lo[1], {}, {}, {}, {}, def.mulmid,
-             {def.mulmid_w[0], def.mulmid_w[1], def.mulmid_w[2], def.mulmid_w[3]}};
+             {def.mulmid_w[0], def.mulmid_w[1], def.mulmid_w[2], def.mulmid_w[3]},
+             {def.fp[0], def.fp[1], def.fp[2], def.fp[3], def.fp[4], def.fp[5]}};
     for (int pass = 0; pass < 2 && nw; ++pass) {
         if (pass) {   // the width candidates again, their products routed by the first pass's width routes and tables
             tuning first = serial_only;
@@ -800,10 +802,17 @@ constexpr uint64_t mid_ntt_key_lo = 8192;
 constexpr uint64_t mid_bailey_key_lo = uint64_t(1) << 18, mid_bailey_key_lo_serial = uint64_t(1) << 21;
 constexpr size_t mid_bn_lo = 4, mid_bn_hi = 64;           // the S tier's crossover
 constexpr uint64_t mid_short_work = uint64_t(1) << 23;    // short-side probes up to this band (limb products)
+// The middle product's short sides: short_b with steps of at most 1.25 from 32 (2026-10-26: u52 crosses the route
+// between 64 and 96 at bn 512, where fp sqrt's km_root windows run).
+constexpr uint32_t mid_short_b[] = {1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256};
+constexpr size_t n_mid_short_b = sizeof mid_short_b / sizeof mid_short_b[0];
 constexpr size_t mid_max_items = 16384;
 constexpr uint64_t mid_operand = mid_ring_key_hi + 1024;
 constexpr size_t mid_max_rings = 5 * 7 * 96;   // widths 1, 2, 4, 8, 16 by 4 .. 10 primes on the 1/8-octave grid to 2^23
 constexpr uint8_t mid_u52 = 1, mid_probe_bn = 2, mid_probe_len = 4;   // tune_sample::role bits of mid items
+// A short-side probe's reference: the route on the probe's own shape with no S-tier bound (a mid_full item, its plan
+// the route's; role also the probe's bit)
+constexpr uint8_t mid_route_ref = 16;
 // mid_pq16: the ring timed at 3/4 of its top key too (2026-10-25, bench/runs/2026-10-25_mulmid-v: a ring is not a
 // constant, at 0.85-0.9 of its top key it took 0.89 of its top time, and the constant made the Flat middle win keys
 // 24577-47075 that the ring runs 0.87-0.93 of it in bh's same-run pairs); its cost interpolated between the two
@@ -951,10 +960,45 @@ bool mid_small_u52(uint64_t an, uint64_t bn, unsigned basecase_bn) {
     return an > 16 && bn > basecase_bn && core::mulmid_u52_supported(an, bn);
 }
 
-// One route from the measured items: at width 1 the serial route with its short-side bounds, at width > 1 the route
-// there (the rings that split and the full product at that width, every other candidate serial; serial's short side).
+// The short-side bounds (tuning.hpp mulmid_route): per quarter octave of the longer side L, the longest short side s of
+// the grid with the S tier never slower than the route on that shape with no bound (its reference; none: the route
+// takes the S tier there itself; keys below `first` are the S tier's), as bn (short_side, by len) and as the window
+// (short_window, by bn), each its own bound.
+void mid_short_tables(frame &stack, const mid_item *items, size_t n, uint64_t first, mulmid_route &out) {
+    const unsigned q_lo = quarter(short_a_lo), q_hi = quarter(short_a_hi);
+    for (const uint8_t probe : {mid_probe_bn, mid_probe_len}) {
+        uint64_t *skey = stack.take<uint64_t>(q_hi - q_lo + 1);
+        uint32_t *sval = stack.take<uint32_t>(q_hi - q_lo + 1);
+        size_t ns_runs = 0;
+        for (unsigned q = q_lo; q <= q_hi; ++q) {
+            const uint64_t L = quarter_first(q);
+            uint32_t keep = 0;
+            for (size_t j = 0; j < n_mid_short_b && mid_short_b[j] < L; ++j) {
+                const uint64_t sb = mid_short_b[j], k = L + sb, bn = probe == mid_probe_bn ? sb : L;
+                bool wins = k < first;
+                if (!wins) {
+                    const mid_item *pr = nullptr, *ref = nullptr;
+                    for (size_t i = 0; i < n; ++i)
+                        if ((items[i].role & probe) && items[i].an + 1 == k && items[i].bn == bn)
+                            (items[i].role & mid_route_ref ? ref : pr) = &items[i];
+                    wins = pr && (!ref || pr->ns <= ref->ns);
+                }
+                if (!wins) break;
+                keep = uint32_t(sb);
+            }
+            const uint64_t end = q == q_hi ? inf : quarter_first(q + 1) - 1;
+            if (ns_runs && sval[ns_runs - 1] == keep) skey[ns_runs - 1] = end;
+            else skey[ns_runs] = end, sval[ns_runs++] = keep;
+        }
+        (probe == mid_probe_bn ? out.short_side : out.short_window) =
+            make_table<uint32_t>(stack, key_class(short_a_lo), skey, sval, ns_runs);
+    }
+}
+
+// One route from the measured items: at width 1 the serial route, at width > 1 the route there (the rings that split
+// and the full product at that width, every other candidate serial); the short-side bounds later (mid_short_tables).
 status mid_build(frame &stack, const tune_options &o, const mid_item *items, size_t n, const ring_ref *rr, size_t nr,
-                 unsigned width, unsigned basecase_bn, const mulmid_route *serial, mulmid_route &out) {
+                 unsigned width, unsigned basecase_bn, mulmid_route &out) {
     const uint64_t first = width > 1 ? team_min_total : mid_first_key;
     // At a width: the full product there, a PQ16 ring split on min(width, 8) ranks where it splits (as the route runs
     // it), every other candidate serial.
@@ -1128,46 +1172,6 @@ status mid_build(frame &stack, const tune_options &o, const mid_item *items, siz
     out.first_key = uint32_t(first);
     out.basecase_bn = basecase_bn;
     out.key = make_table<uint32_t>(stack, key_class(first), ends, ent, niv);
-    if (width > 1) {
-        out.short_side = serial->short_side;
-        return ok_status();
-    }
-    // Short-side bounds: per quarter octave of the longer side L, the longest short side s of the grid with the S
-    // tier never slower than the table's choice at key L + s, the short side as bn and as the window.
-    auto table_at = [&](uint64_t k) {
-        size_t j = 0;
-        while (j + 1 < niv && ends[j] < k) ++j;
-        return who[j] < nc ? cs[who[j]].at(k) : INFINITY;
-    };
-    const unsigned q_lo = quarter(short_a_lo), q_hi = quarter(short_a_hi);
-    uint64_t *skey = stack.take<uint64_t>(q_hi - q_lo + 1);
-    uint32_t *sval = stack.take<uint32_t>(q_hi - q_lo + 1);
-    size_t ns_runs = 0;
-    for (unsigned q = q_lo; q <= q_hi; ++q) {
-        const uint64_t L = quarter_first(q);
-        uint32_t keep = 0;
-        for (size_t j = 0; j < n_short_b && short_b[j] < L; ++j) {
-            const uint64_t sb = short_b[j], k = L + sb;
-            bool wins = k < first;
-            if (!wins) {
-                const mid_item *pb = nullptr, *pl = nullptr;
-                for (size_t i = 0; i < n && !(pb && pl); ++i) {
-                    const mid_item &it = items[i];
-                    if (it.kind != tune_kind::mid_small || it.an + 1 != k) continue;
-                    if ((it.role & mid_probe_bn) && it.bn == sb) pb = &it;
-                    if ((it.role & mid_probe_len) && it.bn == L) pl = &it;
-                }
-                const double t = table_at(k);
-                wins = pb && pl && pb->ns <= t && pl->ns <= t;
-            }
-            if (!wins) break;
-            keep = uint32_t(sb);
-        }
-        const uint64_t end = q == q_hi ? inf : quarter_first(q + 1) - 1;
-        if (ns_runs && sval[ns_runs - 1] == keep) skey[ns_runs - 1] = end;
-        else skey[ns_runs] = end, sval[ns_runs++] = keep;
-    }
-    out.short_side = make_table<uint32_t>(stack, key_class(short_a_lo), skey, sval, ns_runs);
     return ok_status();
 }
 
@@ -1211,6 +1215,73 @@ status tune_mulmid(frame &stack, const tune_options &o, const tuning &base, cons
         ++n;
         return true;
     };
+    // The short sides: the S tier's kernel with the short side as bn and as the window.
+    auto short_probes = [&](unsigned basecase_bn) {
+        for (unsigned q = quarter(short_a_lo); q <= quarter(short_a_hi); ++q) {
+            const uint64_t L = quarter_first(q);
+            for (size_t j = 0; j < n_mid_short_b && mid_short_b[j] < L && mid_short_b[j] * L <= mid_short_work; ++j) {
+                const uint64_t sb = mid_short_b[j], an = L + sb - 1;
+                if (an + 1 < mid_first_key) continue;
+                add(tune_kind::mid_small, an, sb, uint8_t(mid_probe_bn | (mid_small_u52(an, sb, basecase_bn) ? mid_u52 : 0)), 1, nullptr);
+                add(tune_kind::mid_small, an, L, uint8_t(mid_probe_len | (mid_small_u52(an, L, basecase_bn) ? mid_u52 : 0)), 1, nullptr);
+            }
+        }
+    };
+    auto write = [&](const tuning &t) {
+        bytes = tuning_serialize(t, machine, out, cap);
+        if (bytes > cap) {
+            status r;
+            r.c = code::insufficient;
+            r.about = subject::memory_bytes;
+            r.needed = bytes;
+            r.limit = cap;
+            return r;
+        }
+        return ok_status();
+    };
+    // The short-side bounds of t's serial route (the width classes take them too): each probe's S tier against the
+    // route t takes for that shape with no bound (2026-10-26: a window over a long bn has a longer total than its key's
+    // Newton shape and takes a larger ring, at bn 512 about 1.3x the Newton shape's).
+    auto short_stage = [&](tuning &t, unsigned basecase_bn) -> status {
+        const size_t s0 = n;
+        short_probes(basecase_bn);
+        const size_t s1 = n;
+        tuning nb = t;
+        const uint64_t open = inf;
+        const uint32_t none = 0;
+        nb.mulmid.short_side = nb.mulmid.short_window = make_table<uint32_t>(stack, key_class(short_a_lo), &open, &none, 1);
+        for (size_t i = s0; i < s1; ++i) {
+            const mid_item p = items[i];
+            if (!add(tune_kind::mid_full, p.an, p.bn, uint8_t(mid_route_ref | (p.role & (mid_probe_bn | mid_probe_len))), 1,
+                     nullptr))
+                break;
+            mid_item &r = items[n - 1];
+            const bool runs = mulmid_query(size_t(p.an), size_t(p.bn), mul_limits{0, 1}, r.plan, nb).ok();
+            const mulmid_tier rt = mulmid_tier(r.plan.tier);
+            if (!runs || rt == mulmid_tier::u52 || rt == mulmid_tier::basecase) --n;   // the S tier there anyway
+        }
+        if (n >= mid_max_items) {   // a probe without its reference would count as won
+            status r;
+            r.c = code::insufficient;
+            return r;
+        }
+        status st = mid_measure(stack, o, io, items, s0, n, nb, rounds, report, ctx);
+        if (!st.ok()) return st;
+        mid_short_tables(stack, items + s0, n - s0, t.mulmid.first_key, t.mulmid);
+        for (auto &m : t.mulmid_w)
+            if (m.key.count) m.short_side = t.mulmid.short_side, m.short_window = t.mulmid.short_window;
+        return ok_status();
+    };
+    if (o.mid_short) {   // only the short-side bounds, on base's routes
+        tuning t = base;
+        if (!t.mulmid.key.count) {
+            status r;
+            r.c = code::unsupported;
+            return r;
+        }
+        if (!(s = short_stage(t, t.mulmid.basecase_bn)).ok()) return s;
+        return write(t);
+    }
     // Stage 1: the S tier's crossover, the basecase band against u52 on the Newton shapes (2 bn - 1) x bn.
     for (uint64_t bn = mid_bn_lo; bn <= mid_bn_hi; ++bn) {
         add(tune_kind::mid_small, 2 * bn - 1, bn, 0, 1, nullptr);
@@ -1338,16 +1409,6 @@ status tune_mulmid(frame &stack, const tune_options &o, const tuning &base, cons
         }
     };
     full_grid(mid_first_key, 1);
-    // The short sides: the S tier's kernel with the short side as bn and as the window.
-    for (unsigned q = quarter(short_a_lo); q <= quarter(short_a_hi); ++q) {
-        const uint64_t L = quarter_first(q);
-        for (size_t j = 0; j < n_short_b && short_b[j] < L && short_b[j] * L <= mid_short_work; ++j) {
-            const uint64_t sb = short_b[j], an = L + sb - 1;
-            if (an + 1 < mid_first_key) continue;
-            add(tune_kind::mid_small, an, sb, uint8_t(mid_probe_bn | (mid_small_u52(an, sb, basecase_bn) ? mid_u52 : 0)), 1, nullptr);
-            add(tune_kind::mid_small, an, L, uint8_t(mid_probe_len | (mid_small_u52(an, L, basecase_bn) ? mid_u52 : 0)), 1, nullptr);
-        }
-    }
     // Stage 3: with a team, the PQ16 rings that split at each width and the full product there.
     for (unsigned wi = 0; wi < nw; ++wi) {
         const unsigned w = widths[wi];
@@ -1371,10 +1432,307 @@ status tune_mulmid(frame &stack, const tune_options &o, const tuning &base, cons
     tuning t = base;
     t.mulmid = {};
     for (auto &m : t.mulmid_w) m = {};
-    if (!(s = mid_build(stack, o, items, n, rr, nr, 1, basecase_bn, nullptr, t.mulmid)).ok()) return s;
+    if (!(s = mid_build(stack, o, items, n, rr, nr, 1, basecase_bn, t.mulmid)).ok()) return s;
     for (unsigned wi = 0; wi < nw; ++wi)
-        if (!(s = mid_build(stack, o, items, n, rr, nr, widths[wi], basecase_bn, &t.mulmid, t.mulmid_w[mulmid_width_index(widths[wi])])).ok())
+        if (!(s = mid_build(stack, o, items, n, rr, nr, widths[wi], basecase_bn, t.mulmid_w[mulmid_width_index(widths[wi])])).ok())
             return s;
+    if (!(s = short_stage(t, basecase_bn)).ok()) return s;
+    return write(t);
+}
+
+// ---- The fp operations' routes (tune.hpp tune_fp; docs/design/fp-large.md steps 1-2) ----
+
+namespace {
+
+struct fp_item {
+    uint8_t op, method;
+    uint64_t k;
+    fp_plan plan;
+    size_t calls;
+    double reps[max_rounds];
+    double ns;
+};
+constexpr unsigned fp_nm = 9;   // plan/fp.hpp fp_method's values
+static_assert(unsigned(fp_method::km_spec) + 1 == fp_nm);
+
+// The methods an operation's route chooses among (plan/fp.hpp fp_method).
+bool fp_candidate(fp_route_op op, fp_method m) {
+    switch (op) {
+    case fp_route_op::mul: return m == fp_method::s_kernel || m == fp_method::full || m == fp_method::middle;
+    case fp_route_op::sqr: return m == fp_method::s_kernel || m == fp_method::full;
+    case fp_route_op::inv: return m == fp_method::s_kernel || m == fp_method::newton || m == fp_method::newton_spec;
+    case fp_route_op::rsqrt: return m == fp_method::s_kernel || m == fp_method::newton || m == fp_method::halley;
+    case fp_route_op::div: return m == fp_method::s_kernel || m == fp_method::km || m == fp_method::km_spec;
+    case fp_route_op::sqrt:
+        return m == fp_method::s_kernel || m == fp_method::km || m == fp_method::km_root || m == fp_method::km_spec;
+    }
+    return false;
+}
+
+tune_kind fp_kind(fp_route_op op) {
+    return op == fp_route_op::sqr ? tune_kind::fp_sqr : op == fp_route_op::inv ? tune_kind::fp_inv
+         : op == fp_route_op::rsqrt ? tune_kind::fp_rsqrt : op == fp_route_op::div ? tune_kind::fp_div
+         : op == fp_route_op::sqrt ? tune_kind::fp_sqrt : tune_kind::fp_mul;
+}
+
+// The ladders' grid ends where their methods stop competing: the S kernels' end 512 (a key of its own), and one key
+// past it (the ladder only).
+constexpr uint64_t fp_ladder_key_hi = 512;
+static_assert(fp_ladder_key_hi == uint64_t(fp::div_max_limbs) && fp_ladder_key_hi == uint64_t(fp::root_max_limbs));
+bool fp_ladder(fp_route_op op) { return op == fp_route_op::inv || op == fp_route_op::rsqrt; }
+// The operations whose S kernel competes up to 512 (the grid's end there).
+bool fp_s_end(fp_route_op op) { return op != fp_route_op::mul && op != fp_route_op::sqr; }
+// The first lower level of a ladder's top level at k (plan/fp.cpp: inv n' <= 2n - 2, rsqrt Newton 2n - 3, Halley 3n - 4).
+int64_t fp_ladder_below(fp_route_op op, fp_method m, uint64_t k) {
+    return m == fp_method::halley ? int64_t(k + 6) / 3 : int64_t(k + (op == fp_route_op::inv ? 3 : 4)) / 2;
+}
+// The grid: the 1/16 octaves to fp_key_hi; the operations with an S kernel to 512 add its end, sqrt also km_root's end
+// and one key past it (keys of their own).
+template <class F> void fp_grid(fp_route_op op, F &&f) {
+    if (!fp_s_end(op)) return grid(fp_first_k_min, fp_key_hi, f);
+    const uint64_t own[3] = {fp_ladder_key_hi, uint64_t(fp_sqrt_root_max), uint64_t(fp_sqrt_root_max) + 1};
+    const unsigned nown = op == fp_route_op::sqrt ? 3 : 1;
+    unsigned i = 0;
+    grid(fp_first_k_min, fp_key_hi, [&](uint64_t k) {
+        while (i < nown && own[i] < k) f(own[i++]);
+        if (i < nown && own[i] == k) ++i;
+        f(k);
+    });
+    while (i < nown) f(own[i++]);
+}
+// The method a stored-spectrum method replaces, where one has (inv newton_spec, div and sqrt km_spec); the last key the
+// operation's other methods compete to (the S kernel's end, km_root's).
+fp_method fp_spec_method(fp_route_op op) {
+    return op == fp_route_op::inv ? fp_method::newton_spec : op == fp_route_op::div || op == fp_route_op::sqrt ? fp_method::km_spec
+                                                                                                             : fp_method::s_kernel;
+}
+uint64_t fp_others_end(fp_route_op op) {
+    return op == fp_route_op::sqrt ? uint64_t(fp_sqrt_root_max) + 1 : fp_ladder_key_hi + 1;
+}
+
+}  // namespace
+
+status tune_fp(frame &stack, const tune_options &o, const tuning &base, const char *machine, void *out, size_t cap,
+               size_t &bytes, tune_report report, void *ctx) noexcept {
+    frame_scope scope(stack);
+    const unsigned rounds = std::min<unsigned>(std::max(o.rounds, 1u), max_rounds);
+    constexpr size_t max_fp_items = 2048;
+    constexpr fp_route_op ops[] = {fp_route_op::mul, fp_route_op::sqr, fp_route_op::inv, fp_route_op::rsqrt,
+                                   fp_route_op::div, fp_route_op::sqrt};
+    auto wanted = [&](fp_route_op op) { return (o.fp_ops >> unsigned(op)) & 1; };
+    // the queries: products on the high shape; inv of a k-limb divisor (its ladder's lower levels by tu's inv route)
+    auto query = [&](fp_item &it, const tuning &tu) {
+        const fp_route_op op = fp_route_op(it.op);
+        if (op == fp_route_op::inv)
+            return fp_inv_query_method(int64_t(it.k), int64_t(it.k), fp_method(it.method), mul_limits{0, 1}, it.plan, tu).ok();
+        if (op == fp_route_op::rsqrt)
+            return fp_rsqrt_query_method(int64_t(it.k), int64_t(it.k), fp_method(it.method), mul_limits{0, 1}, it.plan, tu).ok();
+        if (op == fp_route_op::div)
+            return fp_div_query_method(int64_t(it.k), int64_t(it.k), fp_method(it.method), mul_limits{0, 1}, it.plan, tu).ok();
+        if (op == fp_route_op::sqrt)
+            return fp_sqrt_query_method(int64_t(it.k), int64_t(it.k), fp_method(it.method), mul_limits{0, 1}, it.plan, tu).ok();
+        const fp::mulshape sh{int64_t(it.k), int64_t(it.k), int64_t(it.k), false};
+        return fp_mul_query_method(sh, op == fp_route_op::sqr, fp_method(it.method), mul_limits{0, 1}, it.plan, tu).ok();
+    };
+    // the items: every grid k of each operation, every method that runs it
+    fp_item *items = stack.take<fp_item>(max_fp_items);
+    size_t n = 0;
+    uint64_t frame_max = 0;
+    for (const fp_route_op op : ops) {
+        if (!wanted(op)) continue;
+        auto add = [&](uint64_t k) {
+            // a stored-spectrum method (fp_spec_method) where it runs on the spectrum, the one it replaces there and where
+            // the other methods compete (elsewhere the two are the same code; the route keeps its method)
+            const fp_method sm = fp_spec_method(op);
+            const fp_method base_m = op == fp_route_op::inv ? fp_method::newton : fp_method::km;
+            bool spectra = false;
+            if (sm != fp_method::s_kernel) {
+                fp_item probe{};
+                probe.op = uint8_t(op), probe.method = uint8_t(sm), probe.k = k;
+                spectra = query(probe, base) && fp_describe(probe.plan, base).spectra;
+            }
+            for (unsigned m = 0; m < fp_nm; ++m) {
+                if (!fp_candidate(op, fp_method(m)) || n >= max_fp_items) continue;
+                if (sm != fp_method::s_kernel && m == unsigned(sm) && !spectra) continue;
+                if (sm != fp_method::s_kernel && m == unsigned(base_m) && !spectra && k > fp_others_end(op)) continue;
+                fp_item &it = items[n];
+                it = fp_item{};
+                it.op = uint8_t(op), it.method = uint8_t(m), it.k = k;
+                if (!query(it, base)) continue;
+                frame_max = std::max(frame_max, it.plan.frame_bytes);
+                ++n;
+            }
+        };
+        fp_grid(op, add);
+    }
+    // operands: k limbs each at exponent 0 (mul / sqr: leps 64 (0 - k) + 2; inv, rsqrt: e_top 1, k result limbs), random,
+    // top limbs nonzero
+    const size_t ops_limbs = fp_key_hi + 8;
+    if (stack.room(64) < 3 * (ops_limbs * 8 + 64) + frame_max + 4096) {
+        status r;
+        r.c = code::insufficient;
+        r.about = subject::memory_bytes;
+        r.needed = 3 * (ops_limbs * 8 + 64) + frame_max + 4096 + (max_fp_items * sizeof(fp_item) + 64);
+        r.limit = stack.room(64);
+        return r;
+    }
+    limb *A = stack.take<limb>(ops_limbs), *B = stack.take<limb>(ops_limbs), *Z = stack.take<limb>(ops_limbs);
+    uint64_t x = 0x243f6a8885a308d3ull;
+    for (size_t i = 0; i < ops_limbs; ++i) {
+        x ^= x << 13, x ^= x >> 7, x ^= x << 17;
+        A[i] = x | 1;
+        x ^= x << 13, x ^= x >> 7, x ^= x << 17;
+        B[i] = x | 1;
+    }
+    tuning t = base;   // the result; the ladders run on its routes once it has them (the second pass)
+    const tuning *ladder_tu = &base;
+    auto call = [&](const fp_item &it) {
+        const fp_route_op op = fp_route_op(it.op);
+        if (op == fp_route_op::inv) {
+            const fp::fx b{B, 0, it.k};
+            (void)fp_inv_execute(it.plan, exec{stack}, Z, b, *ladder_tu);
+            return;
+        }
+        if (op == fp_route_op::rsqrt) {
+            const fp::fx x{B, 0, it.k};
+            (void)fp_rsqrt_execute(it.plan, exec{stack}, Z, x, *ladder_tu);
+            return;
+        }
+        if (op == fp_route_op::div) {   // on base's inv route (tune div after inv: base holds it)
+            const fp::fx a{A, 0, it.k}, b{B, 0, it.k};
+            (void)fp_div_execute(it.plan, exec{stack}, Z, a, b, base);
+            return;
+        }
+        if (op == fp_route_op::sqrt) {  // on base's rsqrt route
+            const fp::fx x{B, 0, it.k};
+            (void)fp_sqrt_execute(it.plan, exec{stack}, Z, x, base);
+            return;
+        }
+        const fp::fx a{A, 0, it.k}, b{op == fp_route_op::sqr ? A : B, 0, it.k};
+        (void)fp_mul_execute(it.plan, exec{stack}, Z, a, b, base);
+    };
+    // tune's protocol on items[0 .. n) where pick (all when null): calibrate, then the rounds over groups of like work
+    // (by operation and method, then by k), each after a settling run, the items of a group in rotated order, each
+    // sample after one untimed call; the median counts
+    std::stable_sort(items, items + n, [](const fp_item &p, const fp_item &q) {
+        return p.method != q.method ? p.method < q.method : p.op != q.op ? p.op < q.op : p.k < q.k;
+    });
+    auto measure = [&](const bool *pick) {
+        for (size_t i = 0; i < n; ++i) {
+            if (pick && !pick[i]) continue;
+            call(items[i]);
+            const double t0 = now_ns();
+            call(items[i]);
+            items[i].calls = std::max<size_t>(std::max(o.min_calls, 1u), size_t(o.sample_ns / std::max(now_ns() - t0, 1.0)));
+        }
+        for (unsigned r = 0; r < rounds; ++r)
+            for (size_t g0 = 0; g0 < n;) {
+                size_t g1 = g0;
+                while (g1 < n && items[g1].method == items[g0].method && items[g1].op == items[g0].op) ++g1;
+                size_t first = g1;
+                for (size_t j = g0; j < g1 && first == g1; ++j)
+                    if (!pick || pick[j]) first = j;
+                if (first < g1)
+                    for (const double t0 = now_ns(); now_ns() - t0 < 1e6;) call(items[first]);   // settle
+                for (size_t j = 0; j < g1 - g0; ++j) {
+                    fp_item &it = items[g0 + (j + size_t(r) * 997) % (g1 - g0)];
+                    if (pick && !pick[size_t(&it - items)]) continue;
+                    call(it);
+                    const double t0 = now_ns();
+                    for (size_t c = 0; c < it.calls; ++c) call(it);
+                    it.reps[r] = (now_ns() - t0) / double(it.calls);
+                }
+                g0 = g1;
+            }
+        for (size_t i = 0; i < n; ++i) {
+            if (pick && !pick[i]) continue;
+            double v[max_rounds];
+            std::copy(items[i].reps, items[i].reps + rounds, v);
+            std::sort(v, v + rounds);
+            items[i].ns = v[rounds / 2];
+        }
+    };
+    // the intervals of one operation: at each grid k the methods' times (INFINITY where one does not run); keep the
+    // current method while it is within tolerance of the fastest, else switch to the one that stays so longest
+    auto intervals = [&](fp_route_op op) {
+        uint64_t *keys = stack.take<uint64_t>(512);
+        double(*cost)[fp_nm] = reinterpret_cast<double(*)[fp_nm]>(stack.take<double>(512 * fp_nm));
+        size_t nk = 0;
+        auto key = [&](uint64_t k) {
+            if (nk >= 512) return;
+            keys[nk] = k;
+            for (unsigned m = 0; m < fp_nm; ++m) cost[nk][m] = INFINITY;
+            ++nk;
+        };
+        fp_grid(op, key);
+        for (size_t i = 0; i < n; ++i) {
+            if (items[i].op != uint8_t(op)) continue;
+            for (size_t j = 0; j < nk; ++j)
+                if (keys[j] == items[i].k) cost[j][items[i].method] = items[i].ns;
+        }
+        auto within = [&](size_t j, unsigned m) {
+            double best = INFINITY;
+            for (unsigned c = 0; c < fp_nm; ++c) best = std::min(best, cost[j][c]);
+            return cost[j][m] <= best * (1 + o.tolerance);
+        };
+        uint64_t *ends = stack.take<uint64_t>(512);
+        fp_entry *data = stack.take<fp_entry>(512);
+        size_t count = 0;
+        unsigned cur = fp_nm;
+        for (size_t j = 0; j < nk; ++j) {
+            if (cur < fp_nm && within(j, cur)) continue;
+            unsigned pick = 0;
+            size_t reach = 0;
+            for (unsigned m = 0; m < fp_nm; ++m) {
+                size_t r = j;
+                while (r < nk && within(r, m)) ++r;
+                if (r > reach) reach = r, pick = m;
+            }
+            if (cur < fp_nm) ends[count - 1] = keys[j - 1];
+            ends[count] = UINT64_MAX;
+            data[count] = fp_entry{uint8_t(pick), {0, 0, 0}};
+            ++count;
+            cur = pick;
+        }
+        fp_route &rt = t.fp[unsigned(op)];
+        rt.first_k = fp_first_k_min;
+        rt.key = make_table<uint32_t, fp_entry>(stack, key_class(fp_first_k_min), ends, data, count);
+    };
+    measure(nullptr);
+    for (const fp_route_op op : ops)
+        if (wanted(op)) intervals(op);
+    // the ladders' second pass: those whose first lower level the new route decides otherwise than base's (the levels
+    // below it are re-measured only through it)
+    if (wanted(fp_route_op::inv) || wanted(fp_route_op::rsqrt)) {
+        bool *again = stack.take<bool>(max_fp_items);
+        size_t count = 0;
+        for (size_t i = 0; i < n; ++i) {
+            again[i] = false;
+            const fp_route_op op = fp_route_op(items[i].op);
+            if (!fp_ladder(op) || (items[i].method != uint8_t(fp_method::newton) && items[i].method != uint8_t(fp_method::halley) &&
+                                   items[i].method != uint8_t(fp_method::newton_spec)))
+                continue;
+            const int64_t below = fp_ladder_below(op, fp_method(items[i].method), items[i].k);
+            if (fp_route_method(op, below, t) == fp_route_method(op, below, base)) continue;
+            again[i] = true;
+            ++count;
+        }
+        if (count) {
+            ladder_tu = &t;
+            for (size_t i = 0; i < n; ++i)
+                if (again[i] && !query(items[i], t)) again[i] = false, items[i].ns = INFINITY;
+            measure(again);
+            for (const fp_route_op op : ops)
+                if (fp_ladder(op) && wanted(op)) intervals(op);
+        }
+    }
+    if (report)
+        for (size_t i = 0; i < n; ++i) {
+            const fp_route_op op = fp_route_op(items[i].op);
+            tune_sample s{op == fp_route_op::sqr, fp_kind(op), items[i].k, items[i].k, {}, items[i].ns, items[i].reps, rounds,
+                          {}, items[i].method, 1};
+            report(ctx, s);
+        }
     bytes = tuning_serialize(t, machine, out, cap);
     if (bytes > cap) {
         status r;

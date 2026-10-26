@@ -292,4 +292,44 @@ void block_fn4(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
     _mm_sfence();
 }
 
+// v4 2026-10-26 (docs/design/spectrum.md): A's column forward alone, over the items of block_fn4 (PN * nblk, the blocks
+// of the A plane), written back over A's row plane in the layout the tile gathers (as WritebackA): A's whole spectrum,
+// stored; the tile then runs with frontier[0] set and reads it as already transformed.
+template<int L>
+void acol_fn4(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
+    static_assert(L == 8 && TB == 2 && UR*TB==16 && (16*SLOT)%64==0, "tile v4: two-slot pieces");
+    (void)w;
+    const Ctx &c = *(const Ctx *)c_;
+    const Plan &pl = *c.pl;
+    const Primes &PS = *c.PS;
+    const size_t C = pl.C, nrows = pl.nrows, nblk = pl.nblk, Cs = C + 8;
+    constexpr size_t PSB = (size_t)TB * SLOT;
+    V *acol = SALLOC(ws, V, 2 * Cs);
+    uint64_t *Tb = SALLOC(ws, uint64_t, 2 * C);
+    uint64_t *T0 = Tb, *TL0 = Tb + C;
+    const Pk52 K = pk52_mk();
+    DSweep swa; swa.vr = swa.n = 0; swa.K = K; swa.nsl = TB; swa.str = 1;
+    for(; lo < hi; ++lo){
+        const int q = (int)(lo / nblk);
+        const size_t blk = (size_t)(lo % nblk);
+        const Prime &P = PS.P[q]; const PrimeV &pv = PS.V[q];
+        uint8_t *ab = const_cast<uint8_t *>(c.hp[q]) + blk * c.hbs;   /* written back in place */
+        V *a0 = acol, *a1 = acol + Cs;
+        swa.d0 = a0; swa.d1 = a1; swa.rb = ab; swa.vr = 0; swa.n = nrows; dsweep_finish(swa);
+        for(size_t s = 0; s < TB; ++s){
+            col_tw_build<false>(T0, TL0, P, pl.lgC, C, blk * TB + s, pv);
+            colpass_t<false>((uint64_t *)(s == 0 ? a0 : a1), C, T0, pv, &P, NULL);
+        }
+        for(size_t vr0=0;vr0<nrows;vr0+=UR) {
+            alignas(64) uint8_t unit[16*SLOT];
+            for(size_t u=0;u<UR;++u) {
+                st52(unit+(u*TB)*SLOT,a0[vr0+u],K,pv);
+                st52(unit+(u*TB+1)*SLOT,a1[vr0+u],K,pv);
+            }
+            st_lines(ab+vr0*PSB,unit,sizeof unit,c.nts);
+        }
+    }
+    _mm_sfence();
+}
+
 } // namespace sbn4::ntt48::SBN4_P48_NS

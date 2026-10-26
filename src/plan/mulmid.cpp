@@ -56,6 +56,9 @@ constexpr unsigned pq16_width(unsigned w) noexcept { return w > 8 ? 8 : w; }
 
 // The route under a rule (an >= bn): the window's transform is about an limbs, so the width rule and the table take
 // k = an + 1 (= len + bn).
+// How many intervals past the key route_rule looks for an entry that runs a shape the key's does not.
+constexpr size_t mid_probe_max = 8;
+
 mid_route route_rule(size_t an, size_t bn, const mul_rule &rule) noexcept {
     const tuning &tu = *rule.tu;
     const size_t len = an - bn + 1;
@@ -65,25 +68,53 @@ mid_route route_rule(size_t an, size_t bn, const mul_rule &rule) noexcept {
     const unsigned w = mid_width(k, rule.threads);
     const mulmid_route *r = mulmid_route_for(tu, w, k);
     if (!r) return k < mulmid_first_key_min ? small : full;
-    if (k < r->first_key || std::min<uint64_t>(len, bn) <= query(r->short_side, std::max<uint64_t>(len, bn))) return small;
+    // A short bn or a narrow window: the S tier to its own bound (tuning.hpp mulmid_route).
+    if (k < r->first_key || (len < bn ? len <= query(r->short_window, bn) : bn <= query(r->short_side, len))) return small;
     const mulmid_entry &e = query(r->key, k);
+    const unsigned pw = pq16_width(w);
+    auto ring = [&](mulmid_tier t, const core::pq16_shape &s) {
+        return mid_route{t, s, 0, pw > 1 && core::pq16_team_splits(s, pw) ? pw : 1u};
+    };
+    // A shape the key's PQ16 entry does not run (a short side longer than the Newton shapes' the table was measured
+    // on, e.g. fp rsqrt's (3n, 2n)): the first of the next mid_probe_max intervals' entries that runs it (a larger
+    // PQ16 ring, or an NTT48 tier: its own query decides), else the full product (2026-10-26: at the (3n, 2n) shapes
+    // the full product is about 3 M(n), a larger ring 1.8).
+    auto larger = [&]() -> mid_route {
+        const size_t i0 = size_t(&e - r->key.data);
+        for (size_t i = i0 + 1; i < r->key.count && i <= i0 + mid_probe_max; ++i) {
+            const mulmid_entry &f = r->key.data[i];
+            switch (mulmid_tune_tier(f.tier)) {
+            case mulmid_tune_tier::pq16_ring:
+                if (uint64_t(an) + bn <= f.hi && mulmid_pq16_runs(mulmid_shape(f), an, bn))
+                    return ring(mulmid_tier::pq16_ring, mulmid_shape(f));
+                break;
+            case mulmid_tune_tier::pq16_fold:
+                if (mulmid_pq16_fold_runs(mulmid_shape(f), an, bn)) return ring(mulmid_tier::pq16_fold, mulmid_shape(f));
+                break;
+            case mulmid_tune_tier::ntt48_ring: return {mulmid_tier::ntt48_ring, {}, f.np, f.width ? f.width : w};
+            case mulmid_tune_tier::ntt48_middle: return {mulmid_tier::ntt48_middle, {}, f.np, f.width ? f.width : w};
+            case mulmid_tune_tier::ntt48_middle_bailey:
+                return {mulmid_tier::ntt48_middle_bailey, {}, f.np, f.width ? f.width : w};
+            default: return full;
+            }
+        }
+        return full;
+    };
     switch (mulmid_tune_tier(e.tier)) {
     case mulmid_tune_tier::small:
         return small;
     case mulmid_tune_tier::pq16_ring: {
         // A checked table's entry has a ring of at least its interval's keys and runs every total to hi
-        // (tuning_check); a total above hi (a short side longer than the Newton shapes') takes the full product.
-        if (uint64_t(an) + bn > e.hi) return full;
+        // (tuning_check); a total above hi (a short side longer than the Newton shapes') takes a larger ring.
+        if (uint64_t(an) + bn > e.hi) return larger();
         const core::pq16_shape s = mulmid_shape(e);
         SBN4_CHECKED_INVARIANT(mulmid_pq16_runs(s, an, bn), "a checked table's ring runs its interval to hi");
-        const unsigned pw = pq16_width(w);
-        return {mulmid_tier::pq16_ring, s, 0, pw > 1 && core::pq16_team_splits(s, pw) ? pw : 1u};
+        return ring(mulmid_tier::pq16_ring, s);
     }
     case mulmid_tune_tier::pq16_fold: {   // a ring shorter than an + 1, folded (a checked table's runs the Newton shapes)
         const core::pq16_shape s = mulmid_shape(e);
-        if (!mulmid_pq16_fold_runs(s, an, bn)) return full;
-        const unsigned pw = pq16_width(w);
-        return {mulmid_tier::pq16_fold, s, 0, pw > 1 && core::pq16_team_splits(s, pw) ? pw : 1u};
+        if (!mulmid_pq16_fold_runs(s, an, bn)) return larger();
+        return ring(mulmid_tier::pq16_fold, s);
     }
     case mulmid_tune_tier::ntt48_ring:   // on the rule's width or the entry's narrower one (whole primes per rank)
         return {mulmid_tier::ntt48_ring, {}, e.np, e.width ? e.width : w};
@@ -153,67 +184,41 @@ void pq16_run(const exec &e, limb *r, const limb *a, size_t an, const limb *b, s
 // B^an with |e| < B^(bn-1), whether or not R wrapped, so the window V[bn - 1 .. an) has c in [-1, 1].
 
 struct fold_geometry {
-    size_t c, d, h, k;   // the ring, the deficit, H's limbs (without its carry), the tops' length
+    size_t d, h, k;   // the deficit, H's limbs (without its carry), the tops' length
 };
-fold_geometry fold_of(core::pq16_shape s, size_t an) noexcept {
-    const size_t c = core::pq16_ring_limbs(s), d = an + 1 - c;
-    return {c, d, d + 1, d + 2};
+fold_geometry fold_of(size_t c, size_t an) noexcept {
+    const size_t d = an + 1 - c;
+    return {d, d + 1, d + 2};
 }
 
-// The takes of pq16_fold_run: V, lo, H, then the largest of the mullo, the tops' product, the ring's.
+// The PQ16 ring's part of a fold: the tables, the scratch, its ranks.
+struct pq16_ring_ctx {
+    core::pq16_shape s;
+    const limb *b;
+    size_t bn, tb, sb;
+    unsigned width;
+};
+void pq16_ring_product(void *ctx, const exec &e, limb *V, const limb *x) noexcept {
+    const auto &q = *static_cast<const pq16_ring_ctx *>(ctx);
+    const size_t c = core::pq16_ring_limbs(q.s);
+    frame tables(e.stack.take(q.tb, 128), q.tb);
+    const auto *t = core::pq16_prepare(tables, q.s);
+    void *w = e.stack.take(q.sb, 64);
+    if (q.width <= 1 || !core::mul_pq16_cyclic_team(V, x, c, q.b, q.bn, *t, w, q.sb, team_part(e.team, 0, q.width)))
+        core::mul_pq16_cyclic(V, x, c, q.b, q.bn, *t, w, q.sb);
+}
+
 mul_need fold_need(size_t an, size_t bn, core::pq16_shape s, unsigned width, uint64_t sb, const mul_rule &rule) noexcept {
-    const fold_geometry g = fold_of(s, an);
-    const uint64_t held = take_bytes((an + 2) * sizeof(limb)) + take_bytes(g.d * sizeof(limb)) + take_bytes((g.h + 1) * sizeof(limb));
-    mul_need tops = mul_need_of(g.k, g.k, false, rule);
-    tops.frame += take_bytes(2 * g.k * sizeof(limb));
-    const mul_need ring{take_bytes(g.c * sizeof(limb)) + take_bytes(core::pq16_table_bytes(s), 128) + take_bytes(sb),
-                        width, width > 1 ? mul_worker_stack_bytes : 0};
-    mul_need n = max_need(max_need(mullo_need(an, bn, g.d, false, rule), tops), ring);
-    n.frame += held;
-    return n;
+    const mul_need ring{take_bytes(core::pq16_table_bytes(s), 128) + take_bytes(sb), width,
+                        width > 1 ? mul_worker_stack_bytes : 0};
+    return mulmid_fold_window_need(an, bn, core::pq16_ring_limbs(s), ring, rule);
 }
 
 void pq16_fold_run(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn, core::pq16_shape s,
                    unsigned width, size_t tb, size_t sb, const mul_rule &rule) noexcept {
-    const fold_geometry g = fold_of(s, an);
-    const size_t c = g.c, d = g.d, h = g.h, k = g.k, len = an - bn + 1;
-    const team_view v = team_part(e.team, 0, width);
-    if (width > 1) team_wake(v);
-    frame_scope scope(e.stack);
-    limb *V = e.stack.take<limb>(an + 2), *lo = e.stack.take<limb>(d), *H = e.stack.take<limb>(h + 1);
-    mullo(e, lo, a, an, b, bn, d, false, rule);   // P mod B^d
-    {   // H: the tops' product's high h limbs, plus one (P's top h limbs or one more)
-        frame_scope q(e.stack);
-        limb *Q = e.stack.take<limb>(2 * k);
-        mul_by_rule(e, Q, a + (an - k), k, b + (bn - k), k, false, rule);
-        std::memcpy(H, Q + (k + 1), h * sizeof(limb));
-        H[h] = core::add_1(H, h, 1);
-    }
-    {   // R = (a mod M) b mod M into V
-        frame_scope q(e.stack);
-        limb *x = e.stack.take<limb>(c);   // a mod M: an - c = d - 1 < c limbs above the ring
-        limb carry = core::add_n(x, a, a + c, an - c);
-        std::memcpy(x + (an - c), a + (an - c), (c - (an - c)) * sizeof(limb));
-        carry = core::add_1(x + (an - c), c - (an - c), carry);
-        while (carry) carry = core::add_1(x, c, carry);
-        frame tables(e.stack.take(tb, 128), tb);
-        const auto *t = core::pq16_prepare(tables, s);
-        void *w = e.stack.take(sb, 64);
-        if (width <= 1 || !core::mul_pq16_cyclic_team(V, x, c, b, bn, *t, w, sb, v)) core::mul_pq16_cyclic(V, x, c, b, bn, *t, w, sb);
-    }
-    std::memset(V + c, 0, (an - c) * sizeof(limb));
-    core::sub_n(lo, V, lo, d);   // X' = (R - lo) mod B^d, into lo
-    {   // V -= B^(bn-2) H, mod B^an (bn - 2 + h + 1 = bn + d <= an)
-        const size_t at = bn - 2;
-        const limb br = core::sub_n(V + at, V + at, H, h + 1);
-        if (at + h + 1 < an) core::sub_1(V + at + h + 1, an - at - h - 1, br);
-    }
-    {   // V -= X'
-        const limb br = core::sub_n(V, V, lo, d);
-        core::sub_1(V + d, an - d, br);
-    }
-    if (d > 1) core::add_n(V + c, V + c, lo, d - 1);   // V += B^c X' (its top limb and the carry past B^an dropped)
-    std::memcpy(r, V + (bn - 1), len * sizeof(limb));
+    if (width > 1) team_wake(team_part(e.team, 0, width));
+    pq16_ring_ctx q{s, b, bn, tb, sb, width};
+    mulmid_fold_window(e, r, a, an, b, bn, core::pq16_ring_limbs(s), pq16_ring_product, &q, rule);
 }
 
 // ---- NTT48: the Flat ring (on a team: whole primes per rank), then the window ----
@@ -380,6 +385,56 @@ template <class Route> status query_by(size_t an, size_t bn, const mul_limits &l
 }
 
 }  // namespace
+
+// The takes of mulmid_fold_window: V, lo, H, then the largest of the mullo, the tops' product, x and the ring's own.
+mul_need mulmid_fold_window_need(size_t an, size_t bn, size_t c, mul_need ring, const mul_rule &rule) noexcept {
+    const fold_geometry g = fold_of(c, an);
+    const uint64_t held = take_bytes((an + 2) * sizeof(limb)) + take_bytes(g.d * sizeof(limb)) + take_bytes((g.h + 1) * sizeof(limb));
+    mul_need tops = mul_need_of(g.k, g.k, false, rule);
+    tops.frame += take_bytes(2 * g.k * sizeof(limb));
+    ring.frame += take_bytes(c * sizeof(limb));
+    mul_need n = max_need(max_need(mullo_need(an, bn, g.d, false, rule), tops), ring);
+    n.frame += held;
+    return n;
+}
+
+void mulmid_fold_window(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn, size_t c,
+                        mulmid_ring_fn ring, void *ctx, const mul_rule &rule) noexcept {
+    const fold_geometry g = fold_of(c, an);
+    const size_t d = g.d, h = g.h, k = g.k, len = an - bn + 1;
+    frame_scope scope(e.stack);
+    limb *V = e.stack.take<limb>(an + 2), *lo = e.stack.take<limb>(d), *H = e.stack.take<limb>(h + 1);
+    mullo(e, lo, a, an, b, bn, d, false, rule);   // P mod B^d
+    {   // H: the tops' product's high h limbs, plus one (P's top h limbs or one more)
+        frame_scope q(e.stack);
+        limb *Q = e.stack.take<limb>(2 * k);
+        mul_by_rule(e, Q, a + (an - k), k, b + (bn - k), k, false, rule);
+        std::memcpy(H, Q + (k + 1), h * sizeof(limb));
+        H[h] = core::add_1(H, h, 1);
+    }
+    {   // R = (a mod M) b mod M into V
+        frame_scope q(e.stack);
+        limb *x = e.stack.take<limb>(c);   // a mod M: an - c = d - 1 < c limbs above the ring
+        limb carry = core::add_n(x, a, a + c, an - c);
+        std::memcpy(x + (an - c), a + (an - c), (c - (an - c)) * sizeof(limb));
+        carry = core::add_1(x + (an - c), c - (an - c), carry);
+        while (carry) carry = core::add_1(x, c, carry);
+        ring(ctx, e, V, x);
+    }
+    std::memset(V + c, 0, (an - c) * sizeof(limb));
+    core::sub_n(lo, V, lo, d);   // X' = (R - lo) mod B^d, into lo
+    {   // V -= B^(bn-2) H, mod B^an (bn - 2 + h + 1 = bn + d <= an)
+        const size_t at = bn - 2;
+        const limb br = core::sub_n(V + at, V + at, H, h + 1);
+        if (at + h + 1 < an) core::sub_1(V + at + h + 1, an - at - h - 1, br);
+    }
+    {   // V -= X'
+        const limb br = core::sub_n(V, V, lo, d);
+        core::sub_1(V + d, an - d, br);
+    }
+    if (d > 1) core::add_n(V + c, V + c, lo, d - 1);   // V += B^c X' (its top limb and the carry past B^an dropped)
+    std::memcpy(r, V + (bn - 1), len * sizeof(limb));
+}
 
 bool mulmid_pq16_fold_runs(core::pq16_shape s, size_t an, size_t bn) noexcept {
     const uint64_t c = core::pq16_ring_limbs(s);

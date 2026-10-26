@@ -119,8 +119,9 @@ using mullo_table = key_table<uint32_t, mullo_entry>;
 // The middle product's route (docs/design/mulmid.md, 2026-10-25): by k = an + 1 = len + bn (the transform a ring
 // product needs), measured on the Newton shapes (2n - 1) x n; each interval one choice: small (the S tier, plan/mulmid.cpp:
 // u52 or the basecase), a PQ16 shape's minus ring (for totals an + bn up to hi; above it the full product), the NTT48
-// Flat ring of np primes, or the full product. A shorter side min(len, bn) up to a bound over the longer side goes to
-// the S tier.
+// Flat ring of np primes, or the full product. A short bn up to a bound over len, or a narrow window len up to a bound
+// over bn, goes to the S tier (two bounds since 2026-10-26: one for both kept the short bn's, which loses first, and
+// sent fp sqrt's 77-limb windows over 512 limbs to a PQ16 ring 1.4x slower than u52).
 enum class mulmid_tune_tier : uint8_t { small = 0, pq16_ring = 1, ntt48_ring = 2, full = 3, ntt48_middle = 4,
                                         ntt48_middle_bailey = 5, pq16_fold = 6 };
 struct mulmid_entry {
@@ -141,12 +142,33 @@ struct mulmid_route {
     uint32_t first_key;                         // keys below go to the S tier
     uint32_t basecase_bn;                       // the S tier: the basecase band up to this bn, u52 above where it runs
     key_table<uint32_t, mulmid_entry> key;      // by an + 1 (key.count 0: no table, the full product)
-    key_table<uint32_t, uint32_t> short_side;   // by the longer of len, bn: the longest shorter side for the S tier
+    key_table<uint32_t, uint32_t> short_side;     // bn <= len, by len: the longest bn for the S tier
+    key_table<uint32_t, uint32_t> short_window;   // len < bn, by bn: the longest window for the S tier
 };
 constexpr core::pq16_shape mulmid_shape(const mulmid_entry &e) noexcept {
     return {e.nfull, e.radix ? e.nfull / e.radix : 0, e.radix, false, core::pq16::Recipe(e.recipe),
             unsigned(e.bits & 0x7f), (e.bits & 0x80) != 0};
 }
+
+// The fp operations above the inline S range (plan/fp.hpp, docs/design/fp-large.md; owner 2026-10-26: "use the
+// benchmark-based dispatcher for >200 limbs whenever possible (just like integral case)"): one route per operation, by
+// k (the result's limbs), each interval one method of that operation (plan/fp.hpp fp_method; the S kernel only where
+// it runs, k <= 512). The routes are serial: below 512 limbs no product uses a team, above it only the integer layer's
+// own routes see the width.
+enum class fp_route_op : uint8_t { mul = 0, sqr = 1, inv = 2, rsqrt = 3, div = 4, sqrt = 5 };
+inline constexpr unsigned fp_route_count = 6;
+struct fp_entry {
+    uint8_t method;     // plan/fp.hpp fp_method
+    uint8_t param[3];   // the method's parameters (the products: 0)
+};
+static_assert(sizeof(fp_entry) == 4);
+inline constexpr uint32_t fp_first_k_min = 201;   // k <= 200: the S kernels, inline (api/fp.hpp)
+struct fp_route {
+    uint32_t first_k;                     // keys below take the S kernel (>= fp_first_k_min)
+    key_table<uint32_t, fp_entry> key;    // by k (key.count 0: none, the operation's own rule)
+};
+// True if the entry's method runs every k up to `last` for this operation (plan/fp.cpp; tuning_check).
+bool fp_entry_runs(fp_route_op, const fp_entry &, uint32_t last) noexcept;
 
 // The team widths with routes of their own (owner 2026-10-22: the multithreaded curve as smooth as the serial one):
 // products on 2, 4 or 8 ranks choose among the shapes measured at that width (split where the shape splits, else
@@ -165,6 +187,8 @@ struct tuning {
     // The middle product's routes, serial and by team width (mulmid_widths; key.count 0: none; a width without one
     // takes the serial route, a blob without any the full product above the S tier).
     mulmid_route mulmid, mulmid_w[4];
+    // The fp operations' routes (fp_route_op order; key.count 0: none, the operation's rule in plan/fp.cpp).
+    fp_route fp[fp_route_count];
 };
 // The middle product's team widths: the product's and 16 (its NTT48 rings and full product on 16 ranks, as the L tier's
 // own width classes; its PQ16 rings on 8 of them).

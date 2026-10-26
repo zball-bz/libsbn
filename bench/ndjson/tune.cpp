@@ -11,8 +11,13 @@
 //                               (BASE's own dropped; routes / lows: only those of NEW, the others stay BASE's);
 //                               the serial routes and short products stay BASE's
 //   tune show BLOB              the intervals and short-side bounds of a blob, as text
-//   tune mulmid BASE OUT.bin [rounds=R] [sample=US] [cpus=LIST] [middle_lo=K]   the middle product's routes measured
-//                               alone (middle_lo: the NTT48 middle recipe only from key K, a reference table)
+//   tune fp BASE OUT.bin [rounds=R] [sample=US] [ops=LIST]   the fp operations' routes measured alone (plan/tune.hpp
+//                               tune_fp; ops: of mul, sqr, inv, rsqrt, div, sqrt, default mul,sqr), written with every other
+//                               table of BASE; div and sqrt run on BASE's inv and rsqrt routes
+//                               (a blob, or 'default': the library's own)
+//   tune mulmid BASE OUT.bin [rounds=R] [sample=US] [cpus=LIST] [middle_lo=K] [short]   the middle product's routes
+//                               measured alone (middle_lo: the NTT48 middle recipe only from key K, a reference table;
+//                               short: only the S tier's short-side and narrow-window bounds, against BASE's routes)
 //                               (plan/tune.hpp tune_mulmid), written with every other table of BASE (a blob, or
 //                               'default': the library's own)
 // The library's default tables are such a blob from the reference machine, timed under bh
@@ -40,10 +45,23 @@ void shape_name(char *out, size_t n, sbn4::core::pq16_shape s) {
 void report(void *, const sbn4::plan::tune_sample &x) {
     using sbn4::plan::tune_kind;
     char ver[64];
+    if (x.kind >= tune_kind::fp_mul) {   // op tune-fmul / tune-fsqr / tune-inv / tune-rsqrt / tune-fdiv / tune-fsqrt, ver the method
+        const char *ops[] = {"tune-fmul", "tune-fsqr", "tune-inv", "tune-rsqrt", "tune-fdiv", "tune-fsqrt"};
+        const char *op = ops[unsigned(x.kind) - unsigned(tune_kind::fp_mul)];
+        const char *m = x.role == 0 ? "s-kernel" : x.role == 1 ? "full" : x.role == 2 ? "middle" : x.role == 3 ? "newton"
+                      : x.role == 4 ? "km" : x.role == 5 ? "halley" : x.role == 6 ? "km-root" : x.role == 7 ? "newton-spec"
+                      : "km-spec";
+        std::printf("{\"t\":\"m\",\"s\":\"%s.%s\",\"mode\":\"hot\",\"a\":{\"op\":\"%s\",\"lib\":\"libsbn/diag\",\"ver\":\"%s\"},"
+                    "\"x\":[%llu],\"ns\":%.4f,\"clk\":\"wall\",\"reps\":[",
+                    op, m, op, m, (unsigned long long)x.an, x.ns);
+        for (unsigned i = 0; i < x.nreps; ++i) std::printf("%s%.4f", i ? "," : "", x.reps[i]);
+        std::printf("]}\n");
+        return;
+    }
     if (x.kind >= tune_kind::mid_small) {   // the middle product's candidates: op tune-mulmid[-wN][-short-bn|-short-len]
         char op[48];
         std::snprintf(op, sizeof op, "tune-mulmid%s%s", x.width > 1 ? (x.width == 2 ? "-w2" : x.width == 4 ? "-w4" : x.width == 8 ? "-w8" : "-w16") : "",
-                      x.role & 2 ? "-short-bn" : x.role & 4 ? "-short-len" : "");
+                      x.role & 2 ? "-short-bn" : x.role & 4 ? "-short-len" : x.role & 16 ? "-short-ref" : "");
         if (x.kind == tune_kind::mid_small) std::snprintf(ver, sizeof ver, "%s", x.role & 1 ? "u52" : "basecase");
         else if (x.kind == tune_kind::mid_pq16) {
             shape_name(ver, sizeof ver, x.shape);
@@ -54,7 +72,7 @@ void report(void *, const sbn4::plan::tune_sample &x) {
         } else if (x.kind == tune_kind::mid_ntt48) std::snprintf(ver, sizeof ver, "ntt48-np%u-ring", unsigned(x.np));
         else if (x.kind == tune_kind::mid_ntt48m) std::snprintf(ver, sizeof ver, "ntt48-np%u-middle", unsigned(x.np));
         else if (x.kind == tune_kind::mid_ntt48mb) std::snprintf(ver, sizeof ver, "ntt48-np%u-middle-bailey", unsigned(x.np));
-        else std::snprintf(ver, sizeof ver, "full");
+        else std::snprintf(ver, sizeof ver, "%s", x.role & 16 ? "route" : "full");
         std::printf("{\"t\":\"m\",\"s\":\"%s.%s\",\"mode\":\"hot\",\"a\":{\"op\":\"%s\",\"lib\":\"libsbn/diag\",\"ver\":\"%s\"},"
                     "\"x\":[%llu,%llu],\"ns\":%.4f,\"clk\":\"wall\",\"reps\":[",
                     op, ver, op, ver, (unsigned long long)x.an, (unsigned long long)x.bn, x.ns);
@@ -181,13 +199,15 @@ void show_mulmid(const char *name, const sbn4::plan::mulmid_route &r) {
         else std::printf("  %8llu .. %8llu %s\n", (unsigned long long)lo, (unsigned long long)t.key[i], what);
         lo = t.key[i] + 1;
     }
-    const auto &s = r.short_side;
-    std::printf("  short side (longer side .. bound):");
-    for (uint32_t i = 0; i < s.count; ++i) {
-        if (s.key[i] == UINT32_MAX) std::printf(" ..: %u", s.data[i]);
-        else std::printf(" ..%llu: %u", (unsigned long long)s.key[i], s.data[i]);
+    for (int w = 0; w < 2; ++w) {
+        const auto &s = w ? r.short_window : r.short_side;
+        std::printf(w ? "  narrow window (bn .. bound):" : "  short bn (len .. bound):");
+        for (uint32_t i = 0; i < s.count; ++i) {
+            if (s.key[i] == UINT32_MAX) std::printf(" ..: %u", s.data[i]);
+            else std::printf(" ..%llu: %u", (unsigned long long)s.key[i], s.data[i]);
+        }
+        std::printf("\n");
     }
-    std::printf("\n");
 }
 
 // Installs the blob at path into `tables` (buf holds it); null when unreadable or refused.
@@ -234,6 +254,22 @@ int main(int argc, char **argv) {
             std::snprintf(name, sizeof name, "sqrlo w%u", w);
             show_mullo(name, t->sqrlo_w[i]);
         }
+        const char *fp_names[] = {"fp mul", "fp sqr", "fp inv", "fp rsqrt", "fp div", "fp sqrt"};
+        for (unsigned i = 0; i < sbn4::plan::fp_route_count; ++i) {
+            const auto &r = t->fp[i];
+            if (!r.key.count) continue;
+            std::printf("%s: from k %u, %u intervals\n", fp_names[i], r.first_k, unsigned(r.key.count));
+            uint64_t lo = r.first_k;
+            for (uint32_t j = 0; j < r.key.count; ++j) {
+                const unsigned m = r.key.data[j].method;
+                const char *what = m == 0 ? "S kernel" : m == 1 ? "full product" : m == 2 ? "middle product" : m == 3 ? "Newton ladder"
+                                 : m == 4 ? "Karp-Markstein" : m == 5 ? "Halley ladder" : m == 6 ? "Karp-Markstein on the S roots"
+                                 : m == 7 ? "Newton ladder, stored spectra" : m == 8 ? "Karp-Markstein, stored spectra" : "?";
+                if (r.key.key[j] == UINT32_MAX) std::printf("  %8llu ..          %s\n", (unsigned long long)lo, what);
+                else std::printf("  %8llu .. %8llu %s\n", (unsigned long long)lo, (unsigned long long)r.key.key[j], what);
+                lo = uint64_t(r.key.key[j]) + 1;
+            }
+        }
         if (t->mulmid.key.count) show_mulmid("mulmid", t->mulmid);
         for (unsigned w : sbn4::plan::mulmid_widths) {
             const int i = sbn4::plan::mulmid_width_index(w);
@@ -259,7 +295,8 @@ int main(int argc, char **argv) {
         if (midw)
             for (int i = 0; i < 4; ++i) {
                 t.mulmid_w[i] = add->mulmid_w[i];
-                if (t.mulmid_w[i].key.count) t.mulmid_w[i].short_side = base->mulmid.short_side;
+                if (t.mulmid_w[i].key.count)
+                    t.mulmid_w[i].short_side = base->mulmid.short_side, t.mulmid_w[i].short_window = base->mulmid.short_window;
             }
         const char *label = reinterpret_cast<const char *>(b0.data()) + 32;   // the base's machine label
         std::vector<uint64_t> out(1 << 17);
@@ -271,14 +308,15 @@ int main(int argc, char **argv) {
         std::fprintf(stderr, "tune merge: wrote %zu bytes to %s\n", bytes, argv[4]);
         return 0;
     }
-    const bool mulmid = argc >= 4 && !std::strcmp(argv[1], "mulmid");
+    const bool mulmid = argc >= 4 && !std::strcmp(argv[1], "mulmid"), fp = argc >= 4 && !std::strcmp(argv[1], "fp");
     std::vector<uint64_t> base_buf;
     const sbn4::plan::tuning *base = &sbn4::plan::default_tuning();
-    if (mulmid && std::strcmp(argv[2], "default") && !(base = load(argv[2], base_buf, tables))) return 1;
-    if (mulmid) argv += 1, argc -= 1;   // then as run: OUT and the options
-    if (argc < 3 || (std::strcmp(argv[1], "run") && !mulmid)) {
+    if ((mulmid || fp) && std::strcmp(argv[2], "default") && !(base = load(argv[2], base_buf, tables))) return 1;
+    if (mulmid || fp) argv += 1, argc -= 1;   // then as run: OUT and the options
+    if (argc < 3 || (std::strcmp(argv[1], "run") && !mulmid && !fp)) {
         std::fprintf(stderr, "usage: tune run OUT.bin [rounds=R] [sample=US] [calls=K] [nofold] [mullofull] [cpus=LIST] | "
-                             "tune merge BASE NEW OUT | tune show BLOB | tune mulmid BASE|default OUT.bin [options]\n");
+                             "tune merge BASE NEW OUT | tune show BLOB | tune mulmid BASE|default OUT.bin [options] | "
+                             "tune fp BASE|default OUT.bin [options]\n");
         return 2;
     }
     sbn4::plan::tune_options o;
@@ -289,7 +327,24 @@ int main(int argc, char **argv) {
         else if (!std::strncmp(argv[i], "calls=", 6)) o.min_calls = unsigned(std::strtoul(argv[i] + 6, nullptr, 10));
         else if (!std::strcmp(argv[i], "nofold")) o.fold = false;
         else if (!std::strncmp(argv[i], "middle_lo=", 10)) o.middle_lo = std::strtoull(argv[i] + 10, nullptr, 10);
+        else if (mulmid && !std::strcmp(argv[i], "short")) o.mid_short = true;
         else if (!std::strcmp(argv[i], "mullofull")) o.mullo_kernels = false;
+        else if (!std::strncmp(argv[i], "ops=", 4)) {
+            o.fp_ops = 0;
+            const char *names[] = {"mul", "sqr", "inv", "rsqrt", "div", "sqrt"};
+            for (const char *c = argv[i] + 4; *c;) {
+                const char *e = std::strchr(c, ',');
+                const size_t len = e ? size_t(e - c) : std::strlen(c);
+                unsigned j = 0;
+                while (j < 6 && (std::strlen(names[j]) != len || std::strncmp(c, names[j], len))) ++j;
+                if (j == 6) {
+                    std::fprintf(stderr, "tune: unknown fp operation in %s\n", argv[i]);
+                    return 2;
+                }
+                o.fp_ops |= 1u << j;
+                c = e ? e + 1 : c + len;
+            }
+        }
         else if (!std::strncmp(argv[i], "cpus=", 5)) {
             for (const char *c = argv[i] + 5; *c;) {
                 char *e;
@@ -315,7 +370,21 @@ int main(int argc, char **argv) {
     }
     if (!reg.create(opt).ok()) return 2;
     o.team = reg.exec().team;
-    if (mulmid)
+    if (fp)
+        std::printf("{\"t\":\"run\",\"bench\":\"tune\",\"harness\":\"v4-tune-fp-2\",\"dims\":[\"k\"],\"units\":{},"
+                    "\"modes\":{\"hot\":\"plan::tune_fp items in turn: fmul and fsqr on the high shape (k x k operands, k result "
+                    "limbs) at every k of the 1/16-octave grid from 201 to 2^22, each method (the S kernel to 512, the full "
+                    "product, fmul's middle product window); inv, rsqrt, fdiv, fsqrt of k-limb operands from 201 to 513 (the "
+                    "S kernel to 512, the Newton ladder or Karp-Markstein; a second pass for ladders whose seed the new route "
+                    "moves); by its plan, serial; "
+                    "%u rounds of about %.0f us; median ns per call\"}}\n", o.rounds, o.sample_ns / 1e3);
+    else if (mulmid && o.mid_short)
+        std::printf("{\"t\":\"run\",\"bench\":\"tune\",\"harness\":\"v4-tune-mulmid-short-1\",\"dims\":[\"an\",\"bn\"],\"units\":{},"
+                    "\"modes\":{\"hot\":\"plan::tune_mulmid short: per quarter octave of the longer side L from 128 to 2^17, "
+                    "the S tier with a short side s (1..256, steps of at most 1.25 from 32, s L <= 2^23) as bn and as the window, "
+                    "and the base route on the same shape with no S-tier bound (ver route; none where it takes the S tier); "
+                    "%u rounds of about %.0f us; median ns per call\"}}\n", o.rounds, o.sample_ns / 1e3);
+    else if (mulmid)
         std::printf("{\"t\":\"run\",\"bench\":\"tune\",\"harness\":\"v4-tune-mulmid-1\",\"dims\":[\"an\",\"bn\"],\"units\":{},"
                     "\"modes\":{\"hot\":\"plan::tune_mulmid items in turn: the S tier (basecase band, u52) at bn 4..64 "
                     "and on the 1/16-octave grid of keys an + 1, PQ16 minus rings at their largest Newton key, NTT48 Flat "
@@ -330,7 +399,9 @@ int main(int argc, char **argv) {
     std::vector<uint64_t> out(1 << 16);
     size_t bytes = 0;
     const std::string m = machine();
-    const sbn4::status s = mulmid ? sbn4::plan::tune_mulmid(reg.stack(), o, *base, m.c_str(), out.data(), out.size() * 8, bytes,
+    const sbn4::status s = fp ? sbn4::plan::tune_fp(reg.stack(), o, *base, m.c_str(), out.data(), out.size() * 8, bytes,
+                                                    report, nullptr)
+                           : mulmid ? sbn4::plan::tune_mulmid(reg.stack(), o, *base, m.c_str(), out.data(), out.size() * 8, bytes,
                                                             report, nullptr)
                                   : sbn4::plan::tune(reg.stack(), o, m.c_str(), out.data(), out.size() * 8, bytes, report, nullptr);
     if (!s.ok()) {

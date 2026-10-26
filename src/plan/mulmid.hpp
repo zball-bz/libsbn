@@ -4,7 +4,8 @@
 // [-1, 1] (docs/proofs/mulmid-error.md). The route as the product's (contract 05): the S tier (the basecase band, u52)
 // by the measured bound in the tuning, above it the measured tables of plan/tuning.hpp (mulmid_route) by an + 1: a
 // PQ16 shape's minus ring, the NTT48 Flat ring, NTT48's transposed truncated transforms (the middle recipe), or the
-// full product. The query quotes the value-stack bytes, the team
+// full product (a shape the key's PQ16 entry does not run, one with a longer short side than the Newton shapes the
+// tables are measured on: the next intervals' entry that runs it, else the full product). The query quotes the value-stack bytes, the team
 // width and the workers' stack exactly (contract 02); execution takes every temporary from the exec's frame, rewound
 // before it returns, and never fails. Callers use api/mulmid.hpp.
 #pragma once
@@ -69,6 +70,15 @@ bool mulmid_pq16_runs(core::pq16_shape, size_t an, size_t bn) noexcept;
 // True if the shape's minus ring runs the middle product of an x bn by folding (plan/mulmid.cpp pq16_fold_run; a ring
 // of c <= an limbs, d = an + 1 - c: bn >= d + 2, c >= bn + d + 1, an < 2c, bn within the ring's (ring, rest) bound).
 bool mulmid_pq16_fold_runs(core::pq16_shape, size_t an, size_t bn) noexcept;
+
+// The fold's assembly (plan-internal: the PQ16 fold, the stored spectra of plan/spectrum.hpp) with the ring product
+// supplied: ring(ctx, e, V, x) writes V[0 .. c) = x b mod (B^c - 1) for x = a mod (B^c - 1) (c limbs), its own takes
+// from e.stack; then r[0 .. an - bn + 1) is the window with c in [-1, 1] (mulmid_pq16_fold_runs' conditions on c).
+// mulmid_fold_window_need: its takes, `ring` the callback's own.
+using mulmid_ring_fn = void (*)(void *ctx, const exec &e, core::limb *V, const core::limb *x) noexcept;
+void mulmid_fold_window(const exec &e, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
+                        size_t c, mulmid_ring_fn ring, void *ctx, const mul_rule &rule) noexcept;
+mul_need mulmid_fold_window_need(size_t an, size_t bn, size_t c, mul_need ring, const mul_rule &rule) noexcept;
 
 // What a plan runs (contract 05's explanation; bh's per-point facts). full: product names the product's algorithm.
 enum class mulmid_algorithm : uint8_t { basecase, u52, pq16_ring, ntt48_ring, full, ntt48_middle, ntt48_middle_bailey,

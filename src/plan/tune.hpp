@@ -68,6 +68,9 @@ struct tune_options {
     bool fold = true;           // false: no fold candidates (a same-vocabulary reference table)
     bool mullo_kernels = true;  // false: short products by the full product only (a reference table)
     uint64_t middle_lo = 0;     // tune_mulmid: the NTT48 middle recipe's first key (0: 8192; a reference table)
+    bool mid_short = false;     // tune_mulmid: only the short-side bounds, against base's own serial route (every
+                                // other table base's)
+    unsigned fp_ops = 3;        // tune_fp: the operations measured, bits by fp_route_op (default mul and sqr)
     team_view team{};           // the widths of tune_widths within it get routes of their own (led by the caller)
 };
 
@@ -76,7 +79,7 @@ struct tune_options {
 // Bailey's layout (mid_ntt48mb), a PQ16 shape's minus ring folded (mid_pq16f).
 enum class tune_kind : uint8_t {
     pq16 = 0, u52 = 1, ntt48 = 2, small = 3, fold = 4, mullo = 5, mid_small = 6, mid_pq16 = 7, mid_ntt48 = 8, mid_full = 9,
-    mid_ntt48m = 10, mid_ntt48mb = 11, mid_pq16f = 12
+    mid_ntt48m = 10, mid_ntt48mb = 11, mid_pq16f = 12, fp_mul = 13, fp_sqr = 14, fp_inv = 15, fp_rsqrt = 16, fp_div = 17, fp_sqrt = 18
 };
 
 struct tune_sample {
@@ -89,7 +92,8 @@ struct tune_sample {
     unsigned nreps;
     mullo_entry lo;           // mullo: the method timed (width > 1: the rule's)
     uint8_t role;             // fold: 0 just past the ring, 1 the in-place probe; mid_small: bit 0 u52 (else the
-                              // basecase band), bits 1-2 a short-side probe (1: the short side as bn, 2: as the window)
+                              // basecase band), bits 1-2 a short-side probe (1: the short side as bn, 2: as the window);
+                              // mid_full: bit 4 a probe's reference, the route on its shape with no S-tier bound
     uint8_t width;            // the team ranks it ran on (1: serial)
     uint8_t np = 0;           // mid_ntt48: primes
 };
@@ -129,5 +133,22 @@ inline constexpr uint64_t mid_key_hi = uint64_t(1) << 19, mid_ring_key_hi = uint
 size_t tune_mulmid_stack_bytes() noexcept;
 status tune_mulmid(frame &stack, const tune_options &, const tuning &base, const char *machine, void *out, size_t cap,
                    size_t &bytes, tune_report report = nullptr, void *ctx = nullptr) noexcept;
+
+// The fp operations' routes (plan/tuning.hpp fp_route, docs/design/fp-large.md steps 1-2; owner 2026-10-26: by
+// measurement above 200 limbs), measured alone (options.fp_ops) and written with every other table of `base`:
+// - fmul and fsqr on the high shape (k x k operands, k result limbs) at every k of the 1/16-octave grid from
+//   fp_first_k_min to fp_key_hi, each method (plan/fp.hpp fp_method: the S kernel to 512, the full product, for fmul the
+//   middle product's window);
+// - inv and rsqrt (an operand of k limbs, k result limbs) where their methods compete, the grid from fp_first_k_min to
+//   512, 512 itself and 513 (the S kernel, the Newton ladder; above 512 only the ladder runs): the ladder's lower levels
+//   by the route being measured (a first pass on base's, then the ladders whose seed changed again on the new one);
+// - div and sqrt (operands of k limbs) on the same grid: the S kernel, Karp-Markstein on base's inv, resp. rsqrt, route
+//   (tune them after those: a blob that holds them as base);
+// each executed serially by its plan (the products' own routes from `base`), by tune's protocol (fp_mul / fp_sqr /
+// fp_inv / fp_rsqrt / fp_div / fp_sqrt samples: role = the method, an = bn = k). The intervals from fp_first_k_min as tune's: the method that stays
+// within `tolerance` of the fastest longest; above the last grid key the last interval's method stays.
+inline constexpr uint64_t fp_key_hi = uint64_t(1) << 22;
+status tune_fp(frame &stack, const tune_options &, const tuning &base, const char *machine, void *out, size_t cap,
+               size_t &bytes, tune_report report = nullptr, void *ctx = nullptr) noexcept;
 
 }  // namespace sbn4::plan

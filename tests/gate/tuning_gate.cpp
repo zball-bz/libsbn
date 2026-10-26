@@ -23,6 +23,19 @@ using sbn4::plan::tune_route;
 
 bool same(const tune_entry &x, const tune_entry &y) { return !std::memcmp(&x, &y, sizeof x); }
 
+// The middle product's routes: present alike, both short-side tables (version 11) the same at every longer side.
+void check_mulmid(const char *what, const sbn4::plan::tuning &d, const sbn4::plan::tuning &x) {
+    for (int i = 0; i < 5; ++i) {
+        const auto &dm = i ? d.mulmid_w[i - 1] : d.mulmid, &xm = i ? x.mulmid_w[i - 1] : x.mulmid;
+        CHECK_MSG(dm.key.count == xm.key.count, "%s: mulmid slot %d", what, i);
+        if (!dm.key.count || !xm.key.count) continue;
+        for (uint64_t L = 1; L <= (uint64_t(1) << 20); L += 1 + L / 61)
+            CHECK_MSG(sbn4::plan::query(dm.short_side, L) == sbn4::plan::query(xm.short_side, L) &&
+                          sbn4::plan::query(dm.short_window, L) == sbn4::plan::query(xm.short_window, L),
+                      "%s: mulmid slot %d short sides at %llu", what, i, (unsigned long long)L);
+    }
+}
+
 template <class K, class T, class Eq>
 bool agree(const sbn4::plan::key_table<K, T> &d, const sbn4::plan::key_table<K, T> &x, uint64_t k, Eq eq) {
     const T &v = sbn4::plan::query(d, k);
@@ -95,6 +108,7 @@ int main() {
         check_route("sqr", def.sqr, t->sqr);
         check_low("mullo", def.mullo, t->mullo);
         check_low("sqrlo", def.sqrlo, t->sqrlo);
+        check_mulmid("mulmid", def, *t);
         for (int i = 0; i < 3; ++i) {
             CHECK(def.mul_w[i].total.count == t->mul_w[i].total.count && def.sqr_w[i].total.count == t->sqr_w[i].total.count);
             if (def.mul_w[i].total.count && t->mul_w[i].total.count) check_route("mul_w", def.mul_w[i], t->mul_w[i]);
@@ -137,6 +151,7 @@ int main() {
             check_route("sqr (committed blob)", def.sqr, c->sqr);
             check_low("mullo (committed blob)", def.mullo, c->mullo);
             check_low("sqrlo (committed blob)", def.sqrlo, c->sqrlo);
+            check_mulmid("mulmid (committed blob)", def, *c);
             for (int i = 0; i < 3; ++i) {
                 CHECK(def.mul_w[i].total.count == c->mul_w[i].total.count);
                 if (def.mul_w[i].total.count) check_route("mul_w (committed blob)", def.mul_w[i], c->mul_w[i]);

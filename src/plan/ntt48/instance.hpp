@@ -715,8 +715,16 @@ const void *prepare(const ntt48_plan &p, frame &storage, team_view team) {
 }
 
 // ---- execute ------------------------------------------------------------------------------
+// A middle plan's stored short side (middle_forward's planes). Flat: packed slots, the 64-byte aligned start and the
+// pitch of a prime's; Bailey: the A planes of the work's layout (rows and columns), at its alignment.
+size_t middle_spectrum_plane(const Plan &g) { return up(g.lbw * 48, 64); }
+const uint8_t *middle_planes(const void *storage) { return reinterpret_cast<const uint8_t *>(up(uintptr_t(storage), 64)); }
+const uint8_t *bailey_planes(const void *storage, const layout &l) {
+    return reinterpret_cast<const uint8_t *>(up(uintptr_t(storage), l.alignment));
+}
+
 void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core::limb *a, const core::limb *b, void *work,
-             team_view team) {
+             team_view team, const void *cached) {
     NTT48_STAMP(63, 0);
     Plan g{};
     SBN4_INVARIANT(geometry(p, g), "ntt48 plan geometry replay");
@@ -745,11 +753,17 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         c.lead_b = p.lead; c.total_b = size_t(p.lead) + p.an + p.top;
         for (unsigned term = 0; term < 2; ++term) { c.k[term] = t.k[term]; c.rec[term] = t.kr[term]; }
         for (unsigned k = 0; k < PN; ++k) c.output[k] = b_planes[k];
+        if (cached) {   // the short side's stored spectrum (middle_forward), packed: its forward is skipped
+            const uint8_t *planes = middle_planes(cached);
+            for (unsigned k = 0; k < PN; ++k)
+                c.cached[0][k] = reinterpret_cast<const V *>(planes + k * middle_spectrum_plane(g));
+            c.packed_cache[0] = true;
+        }
         if (flat_decode_once(g)) {   // as the product's (v4 2026-10-25): the long side in natural order, unpacked reversed
             c.decoded = true;
             c.bslot = (g.natv_a + 3) & ~size_t(3);
             const bool stream = size_t(PN) * (c.bslot + g.natv_y) * 48 >= flat_stream_plane_bytes;
-            flat_decode_all(b_planes, 0, b, p.bn, t.flat->a, g, stream);
+            if (!cached) flat_decode_all(b_planes, 0, b, p.bn, t.flat->a, g, stream);
             flat_decode_all(b_planes, c.bslot, a, p.an, t.flat->b, g, stream, p.lead, c.total_b);
         }
         auto fn = t.scaled ? flat_product_fn<2, true> : flat_product_fn<2, false>;
@@ -876,11 +890,15 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         // tile's transposed columns and products (block_fn4<8, 1>, in place), the transposed forward rows (irow_fn
         // <ARM_TMP>), the reversed emit of the trunk window (straight into r as the Flat middle product's).
         for (unsigned k = 0; k < PN; ++k) { a_planes[k] = pool + k * l.plane_pitch; b_planes[k] = pool + (PN + k) * l.plane_pitch; }
+        if (cached)   // the short side's stored spectrum (middle_forward: rows and columns): no rows, the tile skips its columns
+            for (unsigned k = 0; k < PN; ++k)
+                a_planes[k] = const_cast<uint8_t *>(bailey_planes(cached, l)) + k * l.plane_pitch;
         CcxGate gates[4]{};
         Ctx c{};
         c.codec_mode = p.codec_mode; c.pl = &g; c.PS = t.primes; c.gates = gates; c.smalltw = 1;
         c.hbs = g.bstride; c.obs = g.bstride_o; c.rpf = 4; c.ipf = 2; c.tpf = 2;
         c.nts = g.plane_bytes >= (size_t(1) << 20); c.prm = 0; c.rms = padded_row_stride(g.lbw * SLOT, 1);
+        c.frontier[0] = cached != nullptr;
         for (unsigned term = 0; term < 2; ++term) { c.leaf_k[term] = t.k[term]; c.leaf_rec[term] = t.kr[term]; }
         const unsigned width = std::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1);
         if (width > 1) {   // the product's team rows' store policy (NT across CCDs, cached up to 2 MiB / 1 MiB planes)
@@ -931,7 +949,7 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
             s.spans = base + l.worker_at;
             s.span = l.per_worker;
             s.rows = StreamRows{ca, xs};
-            s.strips = g.C / stream_row_grain;
+            s.strips = cached ? 0 : g.C / stream_row_grain;
             for (unsigned k = 0; k < PN; ++k) { c.hp[k] = a_planes[k]; c.op[k] = nullptr; }
             s.c = &c;
             s.mid_items = (g.C / CR_ROWW + UR - 1) / UR;
@@ -945,7 +963,8 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
             team_run(s.view, middle_team_rank, &s);
             NTT48_STAMP(63, 2);
         } else {
-            if (p.streamed) {
+            if (cached) {
+            } else if (p.streamed) {
                 StreamRows call{ca, xs};
                 run(0, xs.C, stream_row_grain, false, stream_rows, &call, worker);
             } else {
@@ -1121,6 +1140,146 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         };
         run(0, uint64_t(tasks), 1, true, emit, &ec, worker);
         emit_join(ec);
+    }
+}
+
+// ---- stored spectra (docs/design/spectrum.md): a Flat middle plan's short side ----
+// The short side's spectrum per prime as flat_product_fn<2> makes its A (decoded with the side-a constants, forward,
+// padded), as packed 48-byte slots: PN planes of lbw slots, each 64-byte aligned. 0: the plan has none (Bailey, not a
+// middle product).
+size_t middle_spectrum_bytes(const ntt48_plan &p) {
+    Plan g{};
+    if (!p.middle || !geometry(p, g)) return 0;
+    if (!p.flat) {
+        const layout l = work_layout(p, g);
+        return PN * l.plane_pitch + l.alignment;
+    }
+    return PN * middle_spectrum_plane(g) + 64;
+}
+
+namespace {
+struct MiddleForward {
+    const Plan *g;
+    const Tables *t;
+    const core::limb *b;
+    size_t bn;
+    uint8_t *planes;
+    uint8_t *spans;
+    size_t span;
+    TeamCounter next;
+};
+void middle_forward_prime(const MiddleForward &m, unsigned q, frame &f) {
+    const Plan &g = *m.g;
+    V *x = f.template take<V>(g.M2 + 16);
+    flat_decode(x, m.b, m.bn, m.t->flat->a, g, q);
+    flat_forward(x, g, flat_input_vectors(m.bn, g.T), m.t->primes->P[q], m.t->primes->V[q]);
+    flat_pad_frequency(x, g);
+    const Pk52 pack = pk52_mk();
+    uint8_t *out = m.planes + q * middle_spectrum_plane(g);
+    for (size_t v = 0; v < g.lbw; ++v) stslot<48>(out + 48 * v, x[v], pack, m.t->primes->V[q]);
+}
+void middle_forward_rank(void *ptr, unsigned w, unsigned) {
+    auto &m = *static_cast<MiddleForward *>(ptr);
+    frame f(m.spans + size_t(w) * m.span, m.span);
+    for (uint64_t q = claim(m.next, 1); q < PN; q = claim(m.next, 1)) {
+        frame_scope s(f);
+        middle_forward_prime(m, unsigned(q), f);
+    }
+}
+// Bailey on a team: the short side's row strips, a barrier, then A's column items (acol_fn4).
+struct BaileyForwardTeam {
+    team_view view;
+    uint8_t *spans;
+    size_t span;
+    StreamRows rows;
+    size_t strips;
+    Ctx *c;
+    uint64_t items;
+    TeamCounter next[2];
+};
+void bailey_forward_rank(void *ptr, unsigned w, unsigned) {
+    auto &s = *static_cast<BaileyForwardTeam *>(ptr);
+    frame f(s.spans + size_t(w) * s.span, s.span);
+    for (uint64_t i = claim(s.next[0], 1); i < s.strips; i = claim(s.next[0], 1)) {
+        frame_scope m(f);
+        stream_rows(&s.rows, i * stream_row_grain, (i + 1) * stream_row_grain, int(w), &f);
+    }
+    team_barrier(s.view, w);
+    for (uint64_t i = claim(s.next[1], 8); i < s.items; i = claim(s.next[1], 8)) {
+        frame_scope m(f);
+        acol_fn4<8>(s.c, i, std::min<uint64_t>(i + 8, s.items), int(w), &f);
+    }
+}
+// Bailey: the short side's forward rows into the stored A planes as execute's middle branch runs them, then their
+// columns in place.
+void bailey_middle_forward(const ntt48_plan &p, const Plan &g, const Tables &t, void *storage, const core::limb *b,
+                           void *work, team_view team) {
+    const layout l = work_layout(p, g);
+    auto *base = static_cast<uint8_t *>(work);
+    frame worker(base + l.worker_at, l.per_worker);
+    uint8_t *planes = const_cast<uint8_t *>(bailey_planes(storage, l));
+    CcxGate gates[4]{};
+    Ctx c{};
+    c.codec_mode = p.codec_mode; c.pl = &g; c.PS = t.primes; c.gates = gates; c.smalltw = 1;
+    c.hbs = g.bstride; c.obs = g.bstride_o; c.rpf = 4; c.ipf = 2; c.tpf = 2;
+    c.nts = g.plane_bytes >= (size_t(1) << 20); c.prm = 0; c.rms = padded_row_stride(g.lbw * SLOT, 1);
+    for (unsigned term = 0; term < 2; ++term) { c.leaf_k[term] = t.k[term]; c.leaf_rec[term] = t.kr[term]; }
+    const unsigned width = std::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1);
+    if (width > 1) {
+        const size_t threshold = width > 8 ? 0 : width > 4 ? size_t(2) << 20 : size_t(1) << 20;
+        c.nts = g.plane_bytes >= threshold;
+    }
+    Ctx ca = c;
+    for (unsigned k = 0; k < PN; ++k) ca.fp[k] = planes + k * l.plane_pitch;
+    ca.dsc = t.scale_a; ca.reversed = 0; ca.Zv = g.Zv;
+    XposeCtx xs = transpose_shape(g, p.bn);
+    xs.a = b;
+    for (unsigned k = 0; k < PN; ++k) { c.hp[k] = planes + k * l.plane_pitch; c.op[k] = nullptr; }
+    if (width > 1) {
+        BaileyForwardTeam s{};
+        s.view = team_part(team, 0, width);
+        s.spans = base + l.worker_at;
+        s.span = l.per_worker;
+        s.rows = StreamRows{ca, xs};
+        s.strips = g.C / stream_row_grain;
+        s.c = &c;
+        s.items = uint64_t(PN) * g.nblk;
+        team_wake(s.view);
+        team_run(s.view, bailey_forward_rank, &s);
+        return;
+    }
+    if (p.streamed) {
+        StreamRows call{ca, xs};
+        run(0, xs.C, stream_row_grain, false, stream_rows, &call, worker);
+    } else {
+        xs.xp = base + l.transpose_at;
+        run(0, xs.C / xs.tr, 1, false, xpose_fn, &xs, worker);
+        ca.a = b; ca.an = xs.an; ca.natv = xs.natv; ca.xp = xs.xp; ca.xrs = xs.xrs; ca.xs = xs.xs; ca.xp_row0 = 0;
+        run(0, xs.C, UR, false, rows_fn<8, 0>, &ca, worker);
+    }
+    run(0, uint64_t(PN) * g.nblk, 8, true, acol_fn4<8>, &c, worker);
+}
+}  // namespace
+
+// The short side b (p.bn limbs) into storage (middle_spectrum_bytes); work as execute's (its worker spans); on the
+// plan's ranks of team (whole primes per rank).
+void middle_forward(const ntt48_plan &p, const void *tables, void *storage, const core::limb *b, void *work, team_view team) {
+    Plan g{};
+    SBN4_INVARIANT(p.middle && geometry(p, g), "ntt48 stored spectrum: a middle plan");
+    if (!p.flat) return bailey_middle_forward(p, g, *static_cast<const Tables *>(tables), storage, b, work, team);
+    const layout l = work_layout(p, g);
+    auto *base = static_cast<uint8_t *>(work);
+    MiddleForward m{&g, static_cast<const Tables *>(tables), b, p.bn, const_cast<uint8_t *>(middle_planes(storage)),
+                    base + l.worker_at, l.per_worker, {}};
+    const unsigned fw = std::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1);
+    if (fw > 1) {
+        team_run(team_part(team, 0, fw), middle_forward_rank, &m);
+        return;
+    }
+    frame f(base + l.worker_at, l.per_worker);
+    for (unsigned q = 0; q < PN; ++q) {
+        frame_scope s(f);
+        middle_forward_prime(m, q, f);
     }
 }
 

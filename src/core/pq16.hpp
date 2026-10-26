@@ -72,6 +72,19 @@ size_t pq16_cyclic_scratch_bytes(pq16_shape) noexcept;
 void mul_pq16_cyclic(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &, void *scratch,
                      size_t scratch_bytes) noexcept;
 
+// Stored spectra (docs/design/spectrum.md; v3 forward_spectrum / apply_spectrum, one worker): b's forward transform in
+// caller storage of pq16_spectrum_bytes, then any number of products a x b with it as the preserved operand, each
+// bit-identical to mul_pq16 (linear: pq16_supported(shape, an, bn), r of an + bn limbs) or mul_pq16_cyclic (ring: the
+// ring's admission for (an, bn), r of the ring's limbs) of the same shape. bn <= the ring's limbs (a balanced wide codec
+// used linearly: below them). The storage is not changed by pq16_apply; scratch of pq16_apply_scratch_bytes.
+size_t pq16_spectrum_bytes(pq16_shape) noexcept;
+const double *pq16_spectrum_at(const void *storage) noexcept;
+void pq16_forward(void *storage, const limb *b, size_t bn, const pq16::Tables &) noexcept;
+size_t pq16_apply_scratch_bytes(pq16_shape, size_t an, size_t bn, bool ring) noexcept;
+void pq16_apply(limb *r, const limb *a, size_t an, const void *storage, size_t bn, bool ring, const pq16::Tables &,
+                void *scratch, size_t scratch_bytes) noexcept;
+
+
 // v3's candidate search over digit widths, radices and recipes (about 64 shapes priced by
 // its fitted cost model). Offline only (contract 05): it feeds the generated rule table
 // and the bh comparison, never the runtime path.
@@ -120,4 +133,13 @@ bool pq16_team_splits(pq16_shape, unsigned width) noexcept;
 pq16_shape pq16_team_shape(size_t an, size_t bn, unsigned width) noexcept;
 bool mul_pq16_cyclic_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &,
                           void *scratch, size_t scratch_bytes, team_view) noexcept;
+// Stored spectra on a team (docs/design/spectrum.md): pq16_forward and pq16_apply on the ranks of a team view of width
+// 2, 4 or 8 (called by its leader) for the shapes the team splits, bit-identical to them; false, with nothing written,
+// otherwise (the caller runs the serial one). Scratch: the forward pq16_team_scratch_bytes(shape, bn, bn, width), an
+// application pq16_apply_team_scratch_bytes.
+bool pq16_forward_team(void *storage, const limb *b, size_t bn, const pq16::Tables &, void *scratch, size_t scratch_bytes,
+                       team_view) noexcept;
+size_t pq16_apply_team_scratch_bytes(pq16_shape, size_t an, size_t bn, bool ring, unsigned width) noexcept;
+bool pq16_apply_team(limb *r, const limb *a, size_t an, const void *storage, size_t bn, bool ring, const pq16::Tables &,
+                     void *scratch, size_t scratch_bytes, team_view) noexcept;
 }  // namespace sbn4::core

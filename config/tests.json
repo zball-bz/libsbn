@@ -129,6 +129,66 @@
    ]
   },
   {
+   "name": "fp_large_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "fp_inv_large_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_inv_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "fp_rsqrt_large_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_rsqrt_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "fp_div_large_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_div_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "fp_sqrt_large_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_sqrt_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
    "name": "fp_sqrt_forced_gate",
    "sources": [
     {
@@ -162,6 +222,30 @@
    "sources": [
     {
      "path": "tests/gate/pq16_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "pq16_spectrum_gate",
+   "sources": [
+    {
+     "path": "tests/gate/pq16_spectrum_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "spectrum_gate",
+   "sources": [
+    {
+     "path": "tests/gate/spectrum_gate.cpp"
     }
    ],
    "support": [
@@ -225,6 +309,17 @@
    "support": [
     "allocation_watch",
     "oracle"
+   ]
+  },
+  {
+   "name": "ntt48_spectrum_gate",
+   "sources": [
+    {
+     "path": "tests/gate/ntt48_spectrum_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch"
    ]
   },
   {
