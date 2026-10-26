@@ -642,7 +642,7 @@ int main(int argc, char **argv) {
     calib_tsc();
     if (cold) evict_setup();
     std::printf("{\"t\":\"run\",\"bench\":\"v4fp\",\"harness\":\"v4-fpbench-2\",\"timer\":\"aperf\",\"evict\":\"thp\",\"dims\":[\"k\"],"
-                "\"units\":{\"cyc/limb\":\"cyc/k\"},\"facts\":{\"fp_method\":{\"kind\":\"cat\",\"desc\":\"the fp route's method "
+                "\"units\":{\"cyc/limb\":\"cyc/k\",\"ns\":\"ns\",\"us\":\"ns/1000\",\"ms\":\"ns/1000000\"},\"facts\":{\"fp_method\":{\"kind\":\"cat\",\"desc\":\"the fp route's method "
                 "(api/fp.hpp)\"},\"algorithm\":{\"kind\":\"cat\",\"desc\":\"the integer product's algorithm\"},\"workers\":{\"kind\":"
                 "\"num\",\"desc\":\"team ranks the product uses\"}},\"modes\":{\"%s\":\"d6bench hotm: back-to-back calls over 32 "
                 "slots (above 512 limbs max(2, 16384 / k)) with fresh top limbs every round (%d sets), best of %d batches, APERF cycles "
