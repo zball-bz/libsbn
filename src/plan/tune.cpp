@@ -754,7 +754,7 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
     tuning t{tuning_vocabulary(), m.r, q.r, lo[0], lo[1], {}, {}, {}, {}, def.mulmid,
              {def.mulmid_w[0], def.mulmid_w[1], def.mulmid_w[2], def.mulmid_w[3]},
              {def.fp[0], def.fp[1], def.fp[2], def.fp[3], def.fp[4], def.fp[5]}, def.unbal,
-             {def.unbal_w[0], def.unbal_w[1], def.unbal_w[2]}};
+             {def.unbal_w[0], def.unbal_w[1], def.unbal_w[2], def.unbal_w[3]}};
     for (int pass = 0; pass < 2 && nw; ++pass) {
         if (pass) {   // the width candidates again, their products routed by the first pass's width routes and tables
             tuning first = serial_only;
@@ -1808,9 +1808,9 @@ status tune_unbal(frame &stack, const tune_options &o, const tuning &base, const
     whole.unbal = {};
     for (auto &w : whole.unbal_w) w = {};
     tuning t = base;   // the result
-    unsigned widths[4] = {1, 0, 0, 0}, nw = 1;
-    for (unsigned w : tune_widths)
-        if (o.team.t && w <= o.team.width) widths[nw++] = w;
+    unsigned widths[5] = {}, nw = 0;
+    for (unsigned w : {1u, 2u, 4u, 8u, 16u})   // the products' widths and 16 (unbal_width_index)
+        if ((w == 1 || (o.team.t && w <= o.team.width)) && (!o.unbal_width || o.unbal_width == w)) widths[nw++] = w;
     // One candidate forced: a one-row table at ratio 2 in the width's slot.
     static const uint16_t one_prefix[1] = {0};
     static const uint32_t one_key[3] = {UINT32_MAX, UINT32_MAX, UINT32_MAX};
@@ -1818,7 +1818,7 @@ status tune_unbal(frame &stack, const tune_options &o, const tuning &base, const
     tuning forced = whole;
     for (unsigned wi = 0; wi < nw; ++wi) {
         const unsigned W = widths[wi];
-        const int slot = tune_width_index(W);
+        const int slot = W > 1 ? unbal_width_index(W) : -1;
         unbal_table &ft = slot < 0 ? forced.unbal : forced.unbal_w[slot];
         ft = {uint16_t(key_class(8)), 1, 1, 4, uint8_t(sizeof(unbal_entry)), one_prefix, one_key, one_entry};
         uint64_t *ends = stack.take<uint64_t>(nrows);

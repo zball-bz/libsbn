@@ -238,7 +238,7 @@ int main() {
             (slot ? m.unbal_w[slot - 1] : m.unbal) = t;
             return m;
         };
-        for (unsigned slot = 0; slot < 4; ++slot) {
+        for (unsigned slot = 0; slot < 5; ++slot) {
             const sbn4::plan::tuning m = with(good, slot);
             const size_t k = sbn4::plan::tuning_serialize(m, "unbal", nullptr, 0);
             std::vector<uint64_t> ub((k + 7) / 8), um(1 << 16);

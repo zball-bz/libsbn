@@ -15,8 +15,9 @@
 //                               tune_fp; ops: of mul, sqr, inv, rsqrt, div, sqrt, default mul,sqr), written with every other
 //                               table of BASE; div and sqrt run on BASE's inv and rsqrt routes
 //                               (a blob, or 'default': the library's own)
-//   tune unbal BASE OUT.bin [rounds=R] [sample=US] [cpus=LIST]   the unbalanced products' routes measured alone (plan/
-//                               tune.hpp tune_unbal), serially and at each width within the team, written with BASE's
+//   tune unbal BASE OUT.bin [rounds=R] [sample=US] [cpus=LIST] [width=W]   the unbalanced products' routes measured
+//                               alone (plan/tune.hpp tune_unbal), serially and at each width within the team (width=W:
+//                               only that width's, 1 the serial one), written with BASE's other tables
 //   tune mulmid BASE OUT.bin [rounds=R] [sample=US] [cpus=LIST] [middle_lo=K] [short]   the middle product's routes
 //                               measured alone (middle_lo: the NTT48 middle recipe only from key K, a reference table;
 //                               short: only the S tier's short-side and narrow-window bounds, against BASE's routes)
@@ -50,7 +51,7 @@ void report(void *, const sbn4::plan::tune_sample &x) {
     if (x.kind == tune_kind::unbal) {   // op tune-unbal[-wN], ver the candidate (whole: the route by the total), x [an, bn]
         static const char *kernel[] = {"none", "rows", "u52", "pq16", "ntt48"};
         char op[32];
-        std::snprintf(op, sizeof op, "tune-unbal%s", x.width == 2 ? "-w2" : x.width == 4 ? "-w4" : x.width == 8 ? "-w8" : "");
+        std::snprintf(op, sizeof op, "tune-unbal%s", x.width == 2 ? "-w2" : x.width == 4 ? "-w4" : x.width == 8 ? "-w8" : x.width == 16 ? "-w16" : "");
         if (!x.role) std::snprintf(ver, sizeof ver, "whole");
         else std::snprintf(ver, sizeof ver, "%s-m%u%s", kernel[(x.role >> 4) & 7], 1u << (x.role & 7), x.role & 8 ? "-team" : "");
         std::printf("{\"t\":\"m\",\"s\":\"%s.%s\",\"mode\":\"hot\",\"a\":{\"op\":\"%s\",\"lib\":\"libsbn/diag\",\"ver\":\"%s\"},"
@@ -285,11 +286,12 @@ int main(int argc, char **argv) {
                 lo = uint64_t(r.key.key[j]) + 1;
             }
         }
-        for (unsigned i = 0; i < 4; ++i) {   // the unbalanced routes
+        for (unsigned i = 0; i < 5; ++i) {   // the unbalanced routes
             static const char *kernel[] = {"none", "rows", "u52", "pq16", "ntt48"};
             const auto &u = i ? t->unbal_w[i - 1] : t->unbal;
             if (!u.count) continue;
-            std::printf("unbalanced%s: %u intervals by bn\n", i == 1 ? " w2" : i == 2 ? " w4" : i == 3 ? " w8" : "", unsigned(u.count));
+            std::printf("unbalanced%s: %u intervals by bn\n", i == 1 ? " w2" : i == 2 ? " w4" : i == 3 ? " w8" : i == 4 ? " w16" : "",
+                        unsigned(u.count));
             uint64_t lo = 1;
             for (uint32_t j = 0; j < u.count; ++j) {
                 const auto &e = u.data[j];
@@ -360,6 +362,7 @@ int main(int argc, char **argv) {
         else if (!std::strncmp(argv[i], "calls=", 6)) o.min_calls = unsigned(std::strtoul(argv[i] + 6, nullptr, 10));
         else if (!std::strcmp(argv[i], "nofold")) o.fold = false;
         else if (!std::strncmp(argv[i], "middle_lo=", 10)) o.middle_lo = std::strtoull(argv[i] + 10, nullptr, 10);
+        else if (!std::strncmp(argv[i], "width=", 6)) o.unbal_width = unsigned(std::strtoul(argv[i] + 6, nullptr, 10));
         else if (mulmid && !std::strcmp(argv[i], "short")) o.mid_short = true;
         else if (!std::strcmp(argv[i], "mullofull")) o.mullo_kernels = false;
         else if (!std::strncmp(argv[i], "ops=", 4)) {

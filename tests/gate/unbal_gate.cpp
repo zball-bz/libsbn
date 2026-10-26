@@ -217,6 +217,7 @@ int main() {
     }
     tuning t = default_tuning();
     t.unbal = hand_table();
+    for (auto &w : t.unbal_w) w = {};   // the hand table at every width (the default's own width routes left out)
     static unbal_entry product_data[nrows];   // the same rows, each chunk's product on the team
     tuning tp = t;
     for (size_t i = 0; i < nrows; ++i) product_data[i] = data[i], product_data[i].team = uint8_t(unbal_team::product);
@@ -240,6 +241,24 @@ int main() {
         for (size_t an : ans) {
             if (an < bn || an > 1200000 || (slow && an > 200000)) continue;
             one(t, an, bn, pattern++);
+        }
+    }
+    {   // the width-16 class: a call of more than 8 threads routes by unbal_w[3] (on up to 16 ranks), 8 by unbal_w[2]
+        tuning tw = default_tuning();
+        tw.unbal = {};
+        for (auto &w : tw.unbal_w) w = {};
+        tw.unbal_w[unbal_width_index(16)] = hand_table();
+        for (size_t bn : {1500u, 9000u}) {
+            const size_t an = 64 * bn;
+            mul_plan p16, p12, p8;
+            CHECK(mul_query(an, bn, false, {0, 16}, p16, tw).ok() && mul_query(an, bn, false, {0, 12}, p12, tw).ok() &&
+                  mul_query(an, bn, false, {0, 8}, p8, tw).ok());
+            CHECK_MSG(mul_tier(p16.tier) == mul_tier::blocked && p16.wide == 16 && p16.width > 8 && p16.width <= 16 &&
+                          mul_tier(p12.tier) == mul_tier::blocked && p12.wide == 12 && p12.width <= 12,
+                      "%zu x %zu: 16 threads tier %u wide %u width %u, 12 threads width %u", an, bn, unsigned(p16.tier),
+                      unsigned(p16.wide), unsigned(p16.width), unsigned(p12.width));
+            CHECK_MSG(mul_tier(p8.tier) != mul_tier::blocked && p8.width <= 8, "%zu x %zu on 8 threads: tier %u", an, bn,
+                      unsigned(p8.tier));
         }
     }
     if (team_t) {   // u52 chunks of a long bn on the team: shorter chunks within a worker's stack, or the caller

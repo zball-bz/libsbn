@@ -488,7 +488,9 @@ struct Product : Case {
             service_call(v);
             service_record("service_w1","none");
         } else if constexpr (I == Impl::service_alt) {
-            (void)sbn4::mul(reg.exec(), v.out.words(), v.a.words(), an, square ? v.a.words() : v.b.words(), bn, *alt_tuning());
+            // on v4.mul's exec (its region and team) when the request has one: the same call, the other table
+            (void)sbn4::mul(api_exec ? *api_exec : reg.exec(), v.out.words(), v.a.words(), an, square ? v.a.words() : v.b.words(),
+                            bn, *alt_tuning());
         } else if constexpr (I == Impl::ntt48) {
             // The L-tier fresh call: query, prepare the plan's tables, execute.
             sbn4::plan::ntt48_plan p;
@@ -830,12 +832,13 @@ struct Product : Case {
         for (const auto &j : jobs) {
             if (j.admission.status != "ok") continue;
             if (j.selection.name == "v3.u52") v3_scratch.reset(j.admission.storage);
-            if (j.selection.name == "v4.mul" && !reg.stack().bytes()) {
+            const bool api = j.selection.name == "v4.mul" || (j.selection.name == "v4.service.alt" && request.workers > 1);
+            if (api && !reg.stack().bytes()) {
                 sbn4::region_options o;
                 o.bytes = api_region_bytes;
                 if (!reg.create(o).ok()) fail("v4.mul region");
             }
-            if (j.selection.name == "v4.mul" && !api_exec) {
+            if (api && !api_exec) {
                 sbn4::team *tm = request.workers > 1 ? process_team() : nullptr;
                 if (request.workers > 1 && (!tm || sbn4::team_width(tm) < request.workers))
                     fail("v4.mul team not prepared for the request's width", request.workers, tm ? sbn4::team_width(tm) : 0);

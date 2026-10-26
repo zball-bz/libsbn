@@ -29,14 +29,14 @@ namespace {
 // six slots (plan/tuning.hpp fp_route_op order), each a 16-byte record (first k, present, 0, 0) followed, when present,
 // by its table (by k, 4-byte entries); 11 (the same day) a third table per middle-product route, the narrow windows'
 // bounds by bn (older blobs: their one short-side table for both); 12 (the same day) the unbalanced products' routes:
-// four slots (serial, widths 2, 4, 8), each a 16-byte record (0, present, 0, 0) followed, when present, by its table
+// five slots (serial, widths 2, 4, 8, 16), each a 16-byte record (0, present, 0, 0) followed, when present, by its table
 // (by bn, 8-byte unbal_entry).
 constexpr char magic[8] = {'S', 'B', 'N', '4', 'T', 'U', 'N', 'E'};
 constexpr uint32_t version = 12;
 constexpr uint32_t width_slots = 6;   // mul_w[0], sqr_w[0], mul_w[1], ...
 constexpr uint32_t mid_slots = 5;     // mulmid, mulmid_w[0 .. 3] (version 7: the first four)
 constexpr uint32_t fp_slots = fp_route_count;   // version 10
-constexpr uint32_t unbal_slots = 4;               // version 12: unbal, unbal_w[0 .. 2]
+constexpr uint32_t unbal_slots = 5;               // version 12: unbal, unbal_w[0 .. 3]
 constexpr uint32_t basecase_bn_max = 64;   // the S tier's basecase band bound a blob may name
 constexpr unsigned mullo_offset = 24;   // key_class(8)
 constexpr size_t header_bytes = 128, max_blob = size_t(1) << 20;
@@ -382,7 +382,7 @@ constexpr tuning detail::default_tables = {
     {gen::tuning_mulmid_w2, gen::tuning_mulmid_w4, gen::tuning_mulmid_w8, gen::tuning_mulmid_w16},
     {gen::tuning_fp_mul, gen::tuning_fp_sqr, gen::tuning_fp_inv, gen::tuning_fp_rsqrt, gen::tuning_fp_div, gen::tuning_fp_sqrt},
     gen::tuning_unbal,
-    {gen::tuning_unbal_w2, gen::tuning_unbal_w4, gen::tuning_unbal_w8},
+    {gen::tuning_unbal_w2, gen::tuning_unbal_w4, gen::tuning_unbal_w8, gen::tuning_unbal_w16},
 };
 
 uint64_t tuning_vocabulary() noexcept {
@@ -467,7 +467,7 @@ status tuning_install(frame &tables, const void *blob, size_t n, const tuning *&
     fp_route fps[fp_slots];
     unbal_table un[unbal_slots];
     views(copy, n, h, r, lo, lw, mid, fps, un);
-    *t = {h.vocabulary, r[0], r[1], lo[0], lo[1], {}, {}, {}, {}, {}, {}, {}, un[0], {un[1], un[2], un[3]}};
+    *t = {h.vocabulary, r[0], r[1], lo[0], lo[1], {}, {}, {}, {}, {}, {}, {}, un[0], {un[1], un[2], un[3], un[4]}};
     for (uint32_t k = 0; k < width_slots; ++k) *slot_of(*t, k) = r[2 + k], *low_of(*t, k) = lw[k];
     for (uint32_t k = 0; k < mid_slots; ++k) *mid_of(*t, k) = mid[k];
     for (uint32_t k = 0; k < fp_slots; ++k) t->fp[k] = fps[k];
@@ -520,7 +520,7 @@ size_t tuning_serialize(const tuning &t, const char *machine, void *out, size_t 
         n += 16 + (m.key.count ? block_bytes(m.key) + block_bytes(m.short_side) + block_bytes(m.short_window) : 0);
     }
     for (uint32_t k = 0; k < fp_slots; ++k) n += 16 + (t.fp[k].key.count ? block_bytes(t.fp[k].key) : 0);
-    const unbal_table *uns[unbal_slots] = {&t.unbal, &t.unbal_w[0], &t.unbal_w[1], &t.unbal_w[2]};
+    const unbal_table *uns[unbal_slots] = {&t.unbal, &t.unbal_w[0], &t.unbal_w[1], &t.unbal_w[2], &t.unbal_w[3]};
     for (uint32_t k = 0; k < unbal_slots; ++k) n += 16 + (uns[k]->count ? block_bytes(*uns[k]) : 0);
     if (!out || cap < n) return n;
     uint8_t *p = static_cast<uint8_t *>(out);

@@ -46,9 +46,11 @@ enum class mul_tier : uint8_t { basecase = 0, u52 = 1, pq16 = 2, ntt48 = 3, pq16
 // a*b with an >= 1, bn >= 1; square: b == a, bn == an. For the PQ16 tiers (linear or folded),
 // *shape (when given) receives the table's shape. width: the team ranks the product runs on (tune_route_for: the
 // route measured at that width, 1 the serial one). blocked (when given) receives the unbalanced route's entry where
-// it chose chunks (the tier blocked; its rows kernel is the basecase tier).
+// it chose chunks (the tier blocked; its rows kernel is the basecase tier); unbal_width: the unbalanced route's width
+// class (tune_unbal_table; 0: width; 16 for a call of more than 8 threads).
 mul_tier route_mul(size_t an, size_t bn, bool square, const tuning &tu = default_tuning(),
-                   core::pq16_shape *shape = nullptr, unsigned width = 1, unbal_entry *blocked = nullptr) noexcept;
+                   core::pq16_shape *shape = nullptr, unsigned width = 1, unbal_entry *blocked = nullptr,
+                   unsigned unbal_width = 0) noexcept;
 
 // The S tier of the route for an >= bn: true with t = basecase or u52 for the shapes whose longer
 // side is within the u52 threshold (no frame, no tables), false for every other shape (route_mul
@@ -92,7 +94,8 @@ struct mul_plan {
     uint8_t threads;               // the cap the rules apply: min(limits.threads, 8) (the L tier: its own width)
     uint8_t lean;                  // the budget ladder's second step (mul_rule)
     uint8_t kernel;                // blocked: the chunks' kernel (unbal_kernel)
-    uint8_t reserved[5];
+    uint8_t wide;                  // blocked by the width-16 class: the call's threads (more than 8, at most 16), else 0
+    uint8_t reserved[4];
 };
 static_assert(sizeof(mul_plan) <= 256 && std::is_trivially_copyable_v<mul_plan> &&
               std::has_unique_object_representations_v<mul_plan>);

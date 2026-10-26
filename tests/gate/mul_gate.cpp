@@ -123,6 +123,9 @@ void quoted(size_t an, size_t bn, bool square, unsigned pattern) {
                        : t == mul_tier::u52    ? d.algorithm == mul_algorithm::u52
                        : t == mul_tier::pq16   ? d.algorithm == mul_algorithm::pq16 && d.transform == p.nfull
                        : t == mul_tier::pq16_fold ? d.algorithm == mul_algorithm::pq16_fold && d.transform == p.nfull
+                       : t == mul_tier::blocked   ? (d.algorithm == mul_algorithm::blocked_u52 ||
+                                                     d.algorithm == mul_algorithm::blocked_pq16 ||
+                                                     d.algorithm == mul_algorithm::blocked_ntt48) && d.chunk == p.chunk
                        : (d.algorithm == mul_algorithm::ntt48_flat || d.algorithm == mul_algorithm::ntt48_bailey ||
                           d.algorithm == mul_algorithm::ntt48_fold) && d.np == p.ntt.np;
     CHECK_MSG(named && d.width == 1 && sbn4::mul_algorithm_name(d.algorithm)[0] != '?', "describe %zu x %zu", an, bn);

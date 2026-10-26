@@ -48,11 +48,11 @@ mul_tier route_total(size_t an, size_t bn, bool square, const tuning &tu, core::
 }  // namespace
 
 mul_tier route_mul(size_t an, size_t bn, bool square, const tuning &tu, core::pq16_shape *shape, unsigned width,
-                   unbal_entry *blocked) noexcept {
+                   unbal_entry *blocked, unsigned unbal_width) noexcept {
     if (an < bn) std::swap(an, bn);
     mul_tier t;
     if (route_mul_s(an, bn, square, t)) return t;
-    const unbal_table &ut = tune_unbal_table(tu, width);
+    const unbal_table &ut = tune_unbal_table(tu, unbal_width ? unbal_width : width);
     if (!square && an >= 2 * bn && ut.count) {   // an unbalanced shape: by its shorter side and the ratio
         const unbal_entry &u = query(ut, bn);
         if ((unsigned __int128)an * 16 >= (unsigned __int128)u.ratio16 * bn) {
@@ -203,6 +203,7 @@ bool blocked_setup(size_t an, size_t bn, const unbal_entry &u, const tuning &tu,
     const unbal_kernel k = unbal_kernel(u.kernel);
     const size_t m = size_t(u.m ? u.m : 1) * bn;
     const unsigned pw = w > 1 && unbal_team(u.team) == unbal_team::product ? w : 1;
+    const unsigned pw16 = std::min(pw, 8u);   // PQ16's team split: 2, 4, 8 ranks
     br.pw = 1;
     br.caller_only = false;
     auto even = [&](size_t cmax) {   // q chunks of c or c - 1 limbs
@@ -236,14 +237,14 @@ bool blocked_setup(size_t an, size_t bn, const unbal_entry &u, const tuning &tu,
     }
     if (k != unbal_kernel::pq16) return false;
     core::pq16_shape s{};
-    const mul_tier t = route_total(m, bn, false, tu, &s, pw);   // a product on the team: that width's route's shape
+    const mul_tier t = route_total(m, bn, false, tu, &s, pw16);   // a product on the team: that width's route's shape
     if (t != mul_tier::pq16 && t != mul_tier::pq16_fold) return false;
     const size_t ring = core::pq16_ring_limbs(s);
     if (ring <= bn) return false;
     even(ring - bn);
     const spectrum_use uses[2] = {{br.c, bn, spectrum_mode::linear}, {br.c - 1, bn, spectrum_mode::linear}};
     const unsigned nu = br.c > 1 ? 2u : 1u;
-    if (!(t == mul_tier::pq16 ? spectrum_query_on(s, uses, nu, br.sp, tu, pw).ok()
+    if (!(t == mul_tier::pq16 ? spectrum_query_on(s, uses, nu, br.sp, tu, pw16).ok()
                               : spectrum_query(ring, uses, nu, br.sp, tu).ok()))
         return false;
     br.pw = br.sp.width > 1 ? br.sp.width : 1;
@@ -440,18 +441,21 @@ void blocked_run(const exec &e, limb *r, const limb *a, size_t an, const limb *b
     return core::pq16_fold_range(s, lo, hi) && total >= lo && total <= hi;
 }
 
-mul_route route_rule(size_t an, size_t bn, bool square, const mul_rule &rule) noexcept {
+// wide: the call's threads when more than 8 (route_first): its unbalanced route is the width-16 class's, on up to 16
+// ranks (the products by their total keep the rule's width).
+mul_route route_rule(size_t an, size_t bn, bool square, const mul_rule &rule, unsigned wide = 0) noexcept {
     mul_route out{mul_tier::basecase, {}, 1, {}};
     const unsigned w = team_width_for(uint64_t(an) + bn, rule.threads);
+    const unsigned uw = wide > 8 && w > 1 ? std::min(wide, 16u) : w;
     unbal_entry u{};
-    out.tier = route_mul(an, bn, square, *rule.tu, &out.shape, w, &u);
+    out.tier = route_mul(an, bn, square, *rule.tu, &out.shape, w, &u, uw);
     // an entry its kernel cannot run, or one chunk (the whole product on a transform for longer chunks): by the total;
     // on a team whole chunks per rank, on as many ranks as there are chunks
     // (the entry's team mode: whole chunks per rank, or each chunk's product on the team where its kernel splits)
-    if (out.tier == mul_tier::blocked && (!blocked_setup(an, bn, u, *rule.tu, w, out.blk) || out.blk.q < 2))
+    if (out.tier == mul_tier::blocked && (!blocked_setup(an, bn, u, *rule.tu, uw, out.blk) || out.blk.q < 2))
         out.tier = route_total(an, bn, square, *rule.tu, &out.shape, w);
     if (out.tier == mul_tier::blocked) {
-        out.blk.width = out.blk.pw > 1 || out.blk.caller_only ? 1 : unsigned(std::min<size_t>(w, out.blk.q));
+        out.blk.width = out.blk.pw > 1 || out.blk.caller_only ? 1 : unsigned(std::min<size_t>(uw, out.blk.q));
         out.width = std::max(out.blk.width, out.blk.pw);
     }
     // A table in use passed tuning_check (the default: tuning_gate; the tuner builds its passes' tables from the shapes'
@@ -477,7 +481,7 @@ mul_route route_rule(size_t an, size_t bn, bool square, const mul_rule &rule) no
 // bench/runs/2026-10-24_w8band). threads: the caller's limit (the handover's thread class; rule.threads is it capped
 // at 8).
 mul_route route_first(size_t an, size_t bn, bool square, const mul_rule &rule, unsigned threads) noexcept {
-    mul_route rt = route_rule(an, bn, square, rule);
+    mul_route rt = route_rule(an, bn, square, rule, threads);
     if (rule.threads > 1 && (rt.tier == mul_tier::pq16 || rt.tier == mul_tier::pq16_fold) &&
         uint64_t(an) + bn >= ntt48_team_handover(threads, square))
         rt.tier = mul_tier::ntt48;
@@ -609,6 +613,7 @@ status mul_query(size_t an, size_t bn, bool square, const mul_limits &limits, mu
         if (rt.tier == mul_tier::blocked) {
             p.chunk = rt.blk.c;
             p.kernel = uint8_t(rt.blk.kernel);
+            p.wide = uint8_t(i == 0 && limits.threads > 8 && rule.threads > 1 ? std::min(limits.threads, 16u) : 0);
             if (rt.blk.kernel == unbal_kernel::ntt48) p.ntt = rt.blk.ntt;
             if (rt.blk.kernel == unbal_kernel::pq16) {
                 const spectrum_plan &sp = rt.blk.sp;
@@ -654,7 +659,7 @@ void mul_execute(const mul_plan &p, const exec &e, limb *r, const limb *a, const
         ntt48_run(e, p.ntt, r, a, b);
         return;
     case mul_tier::blocked: {   // its route again (pure: the query's decision)
-        const mul_route rt = route_rule(an, bn, false, rule);
+        const mul_route rt = route_rule(an, bn, false, rule, p.wide);
         SBN4_CHECKED_INVARIANT(rt.tier == mul_tier::blocked && rt.blk.c == p.chunk, "a blocked plan's route at execution");
         blocked_run(e, r, a, an, b, bn, rt.blk, tu);
         return;

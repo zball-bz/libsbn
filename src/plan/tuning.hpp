@@ -208,9 +208,9 @@ struct tuning {
     // The fp operations' routes (fp_route_op order; key.count 0: none, the operation's rule in plan/fp.cpp).
     fp_route fp[fp_route_count];
     // The unbalanced products' route (count 0: none, every product by its total), serial and by team width
-    // (tune_widths; count 0: the serial one): on a team whole chunks go to ranks, so a width blocks only with enough
-    // chunks (docs/design/unbalanced.md §13 step 3).
-    unbal_table unbal, unbal_w[3];
+    // (unbal_width_index: 2, 4, 8, and 16 for a call of more than 8 threads; count 0: the serial one): on a team whole
+    // chunks go to ranks, so a width blocks only with enough chunks (docs/design/unbalanced.md §13 steps 3, 5).
+    unbal_table unbal, unbal_w[4];
 };
 // The middle product's team widths: the product's and 16 (its NTT48 rings and full product on 16 ranks, as the L tier's
 // own width classes; its PQ16 rings on 8 of them).
@@ -246,9 +246,12 @@ inline const mullo_table &tune_mullo_table(const tuning &t, bool square, unsigne
     return square ? t.sqrlo : t.mullo;
 }
 inline uint32_t tune_short(const tune_route &r, uint64_t longer) noexcept { return query(r.short_side, longer); }
+// The unbalanced routes' width classes: the products' (tune_widths) and 16, the class of a call of more than 8 threads
+// (whose whole products the L tier runs on up to all of them; the blocked tier then on up to 16 ranks).
+constexpr int unbal_width_index(unsigned w) noexcept { return w > 8 ? 3 : tune_width_index(w); }
 // The unbalanced route of a product on `width` ranks: its own when the tuning has one.
 inline const unbal_table &tune_unbal_table(const tuning &t, unsigned width) noexcept {
-    const int i = tune_width_index(width);
+    const int i = unbal_width_index(width);
     return i >= 0 && t.unbal_w[i].count ? t.unbal_w[i] : t.unbal;
 }
 

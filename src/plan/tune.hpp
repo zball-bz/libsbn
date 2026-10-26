@@ -71,6 +71,8 @@ struct tune_options {
     bool mid_short = false;     // tune_mulmid: only the short-side bounds, against base's own serial route (every
                                 // other table base's)
     unsigned fp_ops = 3;        // tune_fp: the operations measured, bits by fp_route_op (default mul and sqr)
+    unsigned unbal_width = 0;   // tune_unbal: only this width's table (1 the serial one, 2 .. 16), the others base's;
+                                // 0 every width
     team_view team{};           // the widths of tune_widths within it get routes of their own (led by the caller)
 };
 
@@ -151,7 +153,7 @@ status tune_mulmid(frame &stack, const tune_options &, const tuning &base, const
 inline constexpr uint64_t fp_key_hi = uint64_t(1) << 22;
 
 // The unbalanced products' routes (plan/tuning.hpp unbal_table, docs/design/unbalanced.md §8), measured alone and
-// written with every other table of `base`, serially and at each width of tune_widths within the team. Rows: the
+// written with every other table of `base`, serially and at each width of 2, 4, 8, 16 within the team. Rows: the
 // quarter-octave grid of bn from 8 to 2^20, each the interval up to the next row (the first also bn 3..7). Per row: every candidate (rows to
 // bn 16; u52 chunks of 2..32 bn where the row's interval stays within u52_max_limbs; PQ16 chunks of 1..8 bn from bn 64
 // to 65536; NTT48 chunks of 2..8 bn from bn 2048; on a team both team modes) forced by a one-row table, timed by the
