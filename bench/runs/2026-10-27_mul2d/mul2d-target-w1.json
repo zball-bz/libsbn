@@ -14,7 +14,7 @@
    "lib": "libsbn",
    "ver": "v4-1024u",
    "code": "aee7eb1b93b9baf9",
-   "desc": "libsbn v4 reference v4-1024u (the star of mul; branch mul-api eb1a4470, the same archive) on the 2-D schedule kladder-v1: the fixed comparison target of mul_2d (owner 2026-10-27): every product by its total, as routed then",
+   "desc": "libsbn v4 reference v4-1024u (the star of mul; branch mul-api eb1a4470, the same archive) on the 2-D schedule kladder-v2: the fixed comparison target of mul_2d (owner 2026-10-27): every product by its total, as routed then",
    "arena": false,
    "min": 1,
    "max": 4194304,
@@ -82,13 +82,13 @@
   }
  ],
  "grid": {
-  "schedule": "kladder-v1",
+  "schedule": "kladder-v2",
   "min": 1,
   "max": 4194304
  },
  "x2": {
   "kind": "bn",
-  "schedule": "kladder-v1"
+  "schedule": "kladder-v2"
  },
  "repeats": 3,
  "target_ns": 250000,
