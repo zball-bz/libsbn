@@ -2406,6 +2406,37 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
     const key_table<uint32_t, uint32_t> holder = make_table<uint32_t>(stack, key_class(8), he, hd, nh);
     const key_table<uint32_t, cost_line> lines = make_table<uint32_t>(stack, key_class(8), pe, pd, np);
     t.bcost = {sc, ns, tune_bcost_bn_lo, tune_bcost_bn_hi, make_table<uint32_t>(stack, key_class(8), fe, fd, nf), holder, lines};
+    // The planning a blocked call adds (its query against the route by the total's, 2026-10-27: ~170 ns, 5-9 % of the
+    // 3-5 us products at bn 140-256 the planner then blocked): measured where these tables block, into every F.
+    {
+        double ex[8];
+        unsigned nex = 0;
+        for (uint64_t b : {100u, 160u, 300u, 1000u, 3000u, 10000u}) {
+            for (int i = 32; i <= 96 && nex < 8; ++i) {
+                const uint64_t an = uint64_t(std::llround(double(b) * std::exp2(i / 16.0)));
+                if (route_mul(size_t(an), size_t(b), false, t) != mul_tier::blocked) continue;
+                double tq[2];
+                for (int k = 0; k < 2; ++k) {
+                    const tuning &tu = k ? whole : t;
+                    mul_plan p;
+                    double v[5];
+                    for (unsigned r = 0; r < 5; ++r) {
+                        const double t0 = now_ns();
+                        for (unsigned c = 0; c < 2000; ++c) (void)mul_query(size_t(an), size_t(b), false, {}, p, tu);
+                        v[r] = (now_ns() - t0) / 2000;
+                    }
+                    std::sort(v, v + 5);
+                    tq[k] = v[2];
+                }
+                ex[nex++] = std::max(0.0, tq[0] - tq[1]);
+                break;
+            }
+        }
+        std::sort(ex, ex + nex);
+        const double plan_ns = nex ? ex[nex / 2] : 0;
+        for (unsigned i = 0; i < ns; ++i)
+            if (sc[i].apply_ns) sc[i].forward_ns += uint32_t(std::lround(plan_ns));
+    }
     // The prefilter: per grid point, the least 1/16-octave ratio (2 .. 64) at which the planner (these tables, no
     // prefilter) chooses chunks at the point and at its interval's end, two steps lower; none: 64.
     for (unsigned j = 0; j < ng; ++j) {
