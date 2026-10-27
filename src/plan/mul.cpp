@@ -122,8 +122,8 @@ mul_tier route_mul(size_t an, size_t bn, bool square, const tuning &tu, core::pq
             const blocked_frontier &fr = query(bc.frontier, bn);
             const double w = (unsigned __int128)an * 16 < (unsigned __int128)fr.ratio16 * bn ? 0 : total_cost(bc, uint64_t(an) + bn);
             blocked_pick p;
-            if (w > 0 && blocked_plan(an, bn, bc, w, p) &&
-                p.q < (size_t(1) << 24) && p.cost < w) {
+            // (chunks only 3 % below it: the composition's own p5 error, bench/runs/2026-10-27_hull)
+            if (w > 0 && blocked_plan(an, bn, bc, w, p) && p.q < (size_t(1) << 24) && p.cost * 1.03 < w) {
                 if (blocked) *blocked = unbal_entry{uint32_t(p.shape) | uint32_t(p.q) << 8, uint8_t(unbal_kernel::pq16), 0, 0, 0};
                 return mul_tier::blocked;
             }

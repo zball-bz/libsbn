@@ -182,11 +182,11 @@ status tune_short(frame &stack, const tune_options &, const tuning &base, const 
                   size_t &bytes, tune_report report = nullptr, void *ctx = nullptr) noexcept;
 // The cost-planned blocked products' tables (tuning::bcost, docs/design/unbalanced.md §14), measured alone and written
 // with every other table of `base`, serially: per admitted PQ16 shape its blocked loop (mul_blocked_on) at a reference
-// short side bn = ring / 6 with chunks at the shape's capacity, at 2 and 6 chunks: A = (T6 - T2) / 4 and F = T2 - 2 A
+// short side bn = ring / 6 with chunks at 31/32 of the shape's capacity, at 2 and 6 chunks: A = (T6 - T2) / 4 and F = T2 - 2 A
 // (the costs in the loop, its caches and memory traffic included); the frontier on the 1/32-octave grid of bn from
 // bn_lo to bn_hi (the 4 shapes of least A / capacity); the holder (the cheapest A + F / 3 among the shapes whose ring holds
 // a total at every split); and the route by the total (base's tables without the unbalanced routes and the short-side
-// bound) at both ends of each of its intervals, cut at every 1/8 octave, a line per piece. cost samples: role 0 the
+// bound) 1/16 of each piece inside its ends (its intervals cut at every 1/8 octave), a line per piece. cost samples: role 0 the
 // loop (np: the chunks), 1 the route by the total.
 inline constexpr uint32_t tune_bcost_bn_lo = 76, tune_bcost_bn_hi = 55108;
 size_t tune_costs_stack_bytes() noexcept;

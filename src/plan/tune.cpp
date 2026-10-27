@@ -2286,7 +2286,7 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
         sc[i] = {0, 0};
         const core::pq16_shape s = cost_shape(i);
         const uint64_t L = core::pq16_ring_limbs(s), bn = std::max<uint64_t>(L / 6, 1);
-        const uint64_t c = core::pq16_linear_capacity(s, bn);
+        const uint64_t cap = core::pq16_linear_capacity(s, bn), c = cap - cap / 32;   // (off the full ring's edge)
         if (c < bn || 6 * c > cost_an || bn > cost_bn) continue;
         double t[2];
         bool ran = true;
@@ -2382,9 +2382,12 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
         while (uint64_t(std::llround(std::exp2(j / 8.0))) <= lo) ++j;
         const uint64_t oct = uint64_t(std::llround(std::exp2(j / 8.0)));
         if (oct - 1 < hi) hi = oct - 1;
-        const double wl = w_at(lo), wh = hi > lo ? w_at(hi) : wl;
-        const double per = hi > lo ? std::max(0.0, (wh - wl) / double(hi - lo)) : 0.0;
-        pd[np] = {float(wl - per * double(lo)), float(per)};
+        // 1/16 of the piece inside its ends (2026-10-27: at a ring's last total, 8704, the route took 53.9 us for
+        // 42.7 us at 8705 and 38 us at 8689; the line through it put the whole piece 30 % high and chunks won there)
+        const uint64_t d = (hi - lo) / 16, tl = lo + d, th = hi - d;
+        const double wl = w_at(tl), wh = th > tl ? w_at(th) : wl;
+        const double per = th > tl ? std::max(0.0, (wh - wl) / double(th - tl)) : 0.0;
+        pd[np] = {float(wl - per * double(tl)), float(per)};
         pe[np++] = hi;
         lo = hi + 1;
     }
