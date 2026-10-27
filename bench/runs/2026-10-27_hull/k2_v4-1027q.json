@@ -1,0 +1,109 @@
+{
+ "name": "mul2d-kladder-v4-1027q",
+ "operations": [
+  "mul"
+ ],
+ "bh_op": "mul_2d",
+ "dims": [
+  "n",
+  "bn"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-unbal/build/native/bench/perf_mul_v4",
+ "impls": {
+  "v4.mul": {
+   "lib": "libsbn",
+   "ver": "v4-1027q",
+   "code": "f850cb0083265388",
+   "desc": "libsbn v4, branch blocked-hull (9043945d, code f850cb0083265388): serial blocked PQ16 planned from measured costs (tuning blob version 14: per shape A and F in the blocked loop, the frontier by bn, the cheapest holder by chunk total, the route by the total by total; at most 11 candidates per call against the route by the total), tables 27q, on the 2-D schedule kladder-v2",
+   "arena": false,
+   "min": 1,
+   "max": 4194304,
+   "model": [
+    [
+     1,
+     3e-09
+    ],
+    [
+     16,
+     4.2e-08
+    ],
+    [
+     64,
+     2.4e-07
+    ],
+    [
+     256,
+     2.2e-06
+    ],
+    [
+     1024,
+     9e-06
+    ],
+    [
+     4096,
+     4e-05
+    ],
+    [
+     16384,
+     0.00019
+    ],
+    [
+     65536,
+     0.00107
+    ],
+    [
+     131072,
+     0.0027
+    ],
+    [
+     262144,
+     0.0059
+    ],
+    [
+     1048576,
+     0.0275
+    ],
+    [
+     4194304,
+     0.125
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1",
+   "impls": [
+    "v4.mul"
+   ]
+  }
+ ],
+ "grid": {
+  "schedule": "kladder-v2",
+  "min": 1,
+  "max": 4194304
+ },
+ "x2": {
+  "kind": "bn",
+  "schedule": "kladder-v2"
+ },
+ "repeats": 3,
+ "target_ns": 250000,
+ "warm_ns": 250000,
+ "harness": "perfrun-v2-t250",
+ "seed": 20261027,
+ "budget_s": 1800,
+ "method_key": "mul2d-kladder-v4-1027q",
+ "method_budget_s": 1800,
+ "tags": [
+  "mul2d-candidate"
+ ],
+ "oracle": "residue",
+ "point_procs": 3,
+ "layouts": 8,
+ "proc_cases": 1024,
+ "facts_tool": "/home/dev/bigint/libsbn_v4-unbal/bench/runs/2026-10-27_hull/facts_unbal.sh"
+}
