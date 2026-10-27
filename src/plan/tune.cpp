@@ -1848,73 +1848,81 @@ void unbal_bands(frame &stack, const tune_options &o, const buffers &io, const t
             emit(end, &pick, 1);
             continue;
         }
-        // The bands: the routes of at most unbal_max_bands - 1 bands (a leading one of the route by the total is the
-        // rows below the first blocked band; one band kept for the row's m past the last point) of the least summed
-        // loss log(t / fastest) over the points, a band costing 1e-4 more (fewer bands among equal plans). 2026-10-27:
-        // the routes within the tolerance the longest, the tolerance widened past 8 bands, kept m 4 at bn 3444 where
-        // m 8 was 1.13-1.16x faster (bh); and on the tuner's own points a route's 1/16-octave steps did not carry to the
-        // next short side (the per-point best there 1.024 of its own best), where at most three bands did as well as eight.
-        constexpr unsigned K = unbal_max_bands - 1, ns = 1 + 4 * K;   // state 0: leading, 1 + 4 (k - 1) + r: k bands, route r
+        // The threshold: the lowest point from which the fastest chunks stay within the tolerance of the route by the
+        // total at every larger point and win there (a point that stops the scan re-timed with twice the rounds first:
+        // one slow sample of a call of milliseconds moved a threshold 6.4 -> 12.9 on a rerun, 2026-10-27).
+        const unsigned r2 = unsigned(std::min<size_t>(2 * rounds, max_rounds));
+        auto blocked_best = [](const point &q) { return std::min(std::min(q.t[1], q.t[2]), q.t[3]); };
+        unsigned t0 = np;
+        for (unsigned k = np; k-- > 0;) {
+            if (!(blocked_best(pt[k]) <= pt[k].t[0] * (1 + o.tolerance))) {
+                if (pt[k].again) break;
+                measure(pt[k].a, b, r2, pt[k].t);
+                pt[k].again = true;
+                if (!(blocked_best(pt[k]) <= pt[k].t[0] * (1 + o.tolerance))) break;
+            }
+            if (blocked_best(pt[k]) < pt[k].t[0]) t0 = k;
+        }
+        // Above it, the m by ratio band: at most unbal_max_bands - 1 bands (one kept for the row's m past the last point)
+        // of the least summed loss log(t / the point's fastest chunks), a band costing 1e-4 more (fewer bands among
+        // equal plans); where a band ends, that point re-timed with twice the rounds. 2026-10-27, on the tuner's own
+        // points (27j, 27k): the fastest m changes at almost every 1/16-octave point and does not carry to the next
+        // short side; bands of the route by the total too (27k) put 2.3 % of the next side's points 5 % behind it (bh:
+        // 1328 x 166, 1117 x 117 1.20x), this threshold 1.0 % at 0.3 % of the mean; 27j's routes within the tolerance
+        // the longest, widened past 8 bands, kept m 4 at bn 3444 where m 8 was 1.13-1.16x faster.
+        constexpr unsigned K = unbal_max_bands - 1, ns = 3 * K;   // state 3 (k - 1) + r - 1: k bands, chunks of route r
         static uint8_t back[max_points][ns];
-        auto cost = [&](const point &q, unsigned r) {
-            const double fastest = std::min(std::min(q.t[0], q.t[1]), std::min(q.t[2], q.t[3]));
-            return std::log((q.t[r] < INFINITY ? q.t[r] : q.t[0]) / fastest);   // a kernel that cannot: by the total
+        auto cost = [&](const point &q, unsigned r) {   // a kernel that cannot: the route by the total
+            return std::log((q.t[r] < INFINITY ? q.t[r] : q.t[0]) / std::min(blocked_best(q), q.t[0]));
         };
         auto select = [&] {
             constexpr double band = 1e-4;
             double f[ns], g[ns];
-            for (unsigned s = 0; s < ns; ++s) f[s] = INFINITY;
-            f[0] = cost(pt[0], 0);
-            for (unsigned r = 1; r < 4; ++r) f[1 + r] = cost(pt[0], r) + band;
-            for (unsigned i = 1; i < np; ++i) {
+            for (unsigned s = 0; s < ns; ++s) f[s] = s < 3 ? cost(pt[t0], s + 1) : INFINITY;
+            for (unsigned i = t0 + 1; i < np; ++i) {
                 for (unsigned s = 0; s < ns; ++s) g[s] = INFINITY;
-                auto step = [&](unsigned from, unsigned to, double extra) {
-                    if (f[from] + extra < g[to]) g[to] = f[from] + extra, back[i][to] = uint8_t(from);
-                };
-                step(0, 0, 0);
-                for (unsigned r = 1; r < 4; ++r) step(0, 1 + r, band);
-                for (unsigned k = 1; k <= K; ++k)
-                    for (unsigned r = 0; r < 4; ++r) {
-                        const unsigned from = 1 + 4 * (k - 1) + r;
-                        if (f[from] == INFINITY) continue;
-                        step(from, from, 0);
-                        if (k < K)
-                            for (unsigned r2 = 0; r2 < 4; ++r2)
-                                if (r2 != r) step(from, 1 + 4 * k + r2, band);
-                    }
-                for (unsigned s = 0; s < ns; ++s) f[s] = g[s] < INFINITY ? g[s] + cost(pt[i], s ? (s - 1) % 4 : 0) : INFINITY;
+                for (unsigned s = 0; s < ns; ++s) {
+                    if (f[s] == INFINITY) continue;
+                    if (f[s] < g[s]) g[s] = f[s], back[i][s] = uint8_t(s);
+                    if (s / 3 + 1 < K)
+                        for (unsigned r = 0; r < 3; ++r) {
+                            const unsigned to = 3 * (s / 3 + 1) + r;
+                            if (r != s % 3 && f[s] + band < g[to]) g[to] = f[s] + band, back[i][to] = uint8_t(s);
+                        }
+                }
+                for (unsigned s = 0; s < ns; ++s) f[s] = g[s] < INFINITY ? g[s] + cost(pt[i], s % 3 + 1) : INFINITY;
             }
             unsigned s = 0;
-            for (unsigned t = 1; t < ns; ++t)
-                if (f[t] < f[s]) s = t;
-            for (unsigned i = np; i-- > 0;) {
-                route[i] = s ? (s - 1) % 4 : 0;
-                if (i) s = back[i][s];
+            for (unsigned x = 1; x < ns; ++x)
+                if (f[x] < f[s]) s = x;
+            for (unsigned i = 0; i < t0; ++i) route[i] = 0;
+            for (unsigned i = np; i-- > t0;) {
+                route[i] = s % 3 + 1;
+                if (i > t0) s = back[i][s];
             }
         };
-        // where a band ends, that point re-timed with twice the rounds first (one slow sample of a call of milliseconds
-        // moved a threshold 6.4 -> 12.9 on a rerun, 2026-10-27)
-        const unsigned r2 = unsigned(std::min<size_t>(2 * rounds, max_rounds));
-        for (unsigned pass = 0; pass < 4; ++pass) {
-            select();
-            bool again = false;
-            for (unsigned k = 1; k < np; ++k)
-                if (route[k] != route[k - 1] && !pt[k].again) {
-                    measure(pt[k].a, b, r2, pt[k].t);
-                    pt[k].again = again = true;
-                }
-            if (!again) break;
-        }
-        select();
+        if (t0 < np)
+            for (unsigned pass = 0; pass < 4; ++pass) {
+                select();
+                bool again = false;
+                for (unsigned k = t0 + 1; k < np; ++k)
+                    if (route[k] != route[k - 1] && !pt[k].again) {
+                        measure(pt[k].a, b, r2, pt[k].t);
+                        pt[k].again = again = true;
+                    }
+                if (!again) break;
+            }
+        if (t0 < np) select();
+        else
+            for (unsigned i = 0; i < np; ++i) route[i] = 0;
         // a band from the geometric middle between its first point and the one before
         unbal_entry bd[unbal_max_bands];
         unsigned n = 0;
-        for (unsigned k = 0; k < np; ++k) {
-            if ((k && route[k] == route[k - 1]) || (!n && !route[k])) continue;
+        for (unsigned k = t0; k < np; ++k) {
+            if (k > t0 && route[k] == route[k - 1]) continue;
             uint32_t from = uint32_t(16 * pt[k].a / b);
             if (k) from = std::min(from, uint32_t(std::ceil(16 * std::sqrt(double(pt[k - 1].a) * double(pt[k].a)) / double(b))));
-            bd[n++] = route[k] ? unbal_entry{from, uint8_t(unbal_kernel::pq16), uint8_t(1u << route[k]), pick.team, 0}
-                               : unbal_entry{from, uint8_t(unbal_kernel::none), 1, 0, 0};
+            bd[n++] = {from, uint8_t(unbal_kernel::pq16), uint8_t(1u << route[k]), pick.team, 0};
         }
         // past the last point the row's m; after the route by the total, from the first coarse ratio past it at the
         // earliest
