@@ -73,7 +73,8 @@ struct blocked_pick {
 // where the chunks' count steps cost most. The wedge of the rounding is about 1 / q0 wide (q0: the tangent shape's
 // chunks), so with few chunks smaller rings in more chunks compete (2026-10-27: 131072 x 8192, the frontier's rings of
 // 49152-114688 limbs in 2-4 chunks, 1.12x a ring of 24576 in 8): for a product the route by the total puts at w >= 40 us,
-// the holder at every q from q0 - 1 to min(3 q0, q0 + 16) as well (at most ~20 more O(1) candidates, < 1 % of it).
+// the holder at every q from q0 - 1 to min(3 q0, q0 + 16) as well (at most ~20 more O(1) candidates, < 1 % of it);
+// with q0 <= 8, at every q to 2 q0 + 2 whatever the product.
 bool blocked_plan(uint64_t an, uint64_t bn, const blocked_costs &bc, double w, blocked_pick &best) noexcept {
     best = {0, 0, 0};
     auto consider = [&](unsigned i, uint64_t q) {   // (its capacity holds the chunks)
@@ -98,9 +99,11 @@ bool blocked_plan(uint64_t an, uint64_t bn, const blocked_costs &bc, double w, b
         evened(q);
     }
     for (uint64_t q = 2; q <= 4; ++q) evened(q);
+    if (q0 && q0 <= 8)   // few chunks, a wide wedge: every q to 2 q0 + 2 (4851 x 240: a band's ring of 2048 in 3
+        for (uint64_t q = 5; q <= 2 * q0 + 2; ++q) evened(q);   // chunks for one of 1216 in 5, 1.08x)
     if (w >= 40000 && q0)
         for (uint64_t q = std::max<uint64_t>(q0, 6) - 1, e = std::min(3 * q0, q0 + 16); q <= e; ++q)
-            if (q > 4) evened(q);
+            if (q > (q0 <= 8 ? 2 * q0 + 2 : 4)) evened(q);
     return best.q != 0;
 }
 

@@ -211,8 +211,8 @@ inline const unbal_entry *unbal_band(const unbal_table &t, uint64_t an, uint64_t
 // The cost-planned blocked PQ16 products (version 14; owner 2026-10-27: the chunks' transform from measured costs, the
 // hull tangent and the wedge, docs/design/unbalanced.md §14): per admitted shape (gen::pq16_envelope_worst order) the
 // measured cost of one chunk's application A and of b's spectrum F (the tables and the forward), in the blocked loop;
-// by bn the frontier: the shapes of the least cost per limb A / capacity, best first (the tangent's neighbourhood on the
-// lower hull of (ring, A)); by a chunk's total the cheapest shape holding it at every split; and the serial route by
+// by bn the frontier: per band of capacity (below 2 bn, 2-4, 4-8, 8 bn and more) the shape of the least cost per limb
+// A / capacity, best first (the first: the tangent to the lower hull of (ring, A)); by a chunk's total the cheapest shape holding it at every split; and the serial route by
 // the total's cost by total (a line per interval). A serial unbalanced product with bn in [bn_lo, bn_hi] runs the
 // cheapest of these chunks against the route by the total (plan/mul.cpp blocked_plan); other shapes by tuning::unbal.
 struct blocked_shape_cost {

@@ -2311,18 +2311,28 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
         const uint64_t b = uint64_t(std::llround(tune_bcost_bn_lo * std::exp2(j / 32.0)));
         if (b > tune_bcost_bn_hi) break;
         if (ng && b == gb[ng - 1]) continue;
+        // per band of capacity (below 2 b, 2-4 b, 4-8 b, 8 b and more) its shape of least A / capacity, the bands' in
+        // order of it (the first: the tangent). 2026-10-27: the 4 least overall at bn 140-240 were rings of 1536-3072
+        // in 2-4 chunks, within 1 % per limb of rings of 608-1216 whose 5-12 chunks filled them (1.09-1.12x).
         blocked_frontier f{{0xff, 0xff, 0xff, 0xff}, 0};
-        double best[blocked_frontier_width] = {};
+        double best[blocked_frontier_width];
+        unsigned pick[blocked_frontier_width];
+        for (unsigned k = 0; k < blocked_frontier_width; ++k) best[k] = INFINITY, pick[k] = 0xff;
         for (unsigned i = 0; i < ns; ++i) {
             if (!sc[i].apply_ns) continue;
             const uint64_t u = core::pq16_linear_capacity(cost_shape(i), b);
             if (!u) continue;
             const double slope = double(sc[i].apply_ns) / double(u);
-            unsigned k = 0;
-            while (k < blocked_frontier_width && f.shape[k] != 0xff && best[k] <= slope) ++k;
-            if (k == blocked_frontier_width) continue;
-            for (unsigned m = blocked_frontier_width - 1; m > k; --m) f.shape[m] = f.shape[m - 1], best[m] = best[m - 1];
-            f.shape[k] = uint8_t(i), best[k] = slope;
+            const unsigned band = u < 2 * b ? 0 : u < 4 * b ? 1 : u < 8 * b ? 2 : 3;
+            if (slope < best[band]) best[band] = slope, pick[band] = i;
+        }
+        for (unsigned n = 0; n < blocked_frontier_width; ++n) {   // the bands by slope
+            unsigned k = blocked_frontier_width;
+            for (unsigned m = 0; m < blocked_frontier_width; ++m)
+                if (pick[m] != 0xff && (k == blocked_frontier_width || best[m] < best[k])) k = m;
+            if (k == blocked_frontier_width) break;
+            f.shape[n] = uint8_t(pick[k]);
+            pick[k] = 0xff;
         }
         gb[ng] = b, gf[ng++] = f;
     }
