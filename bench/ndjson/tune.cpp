@@ -421,13 +421,13 @@ int main(int argc, char **argv) {
     if (!reg.create(opt).ok()) return 2;
     o.team = reg.exec().team;
     if (unbal)
-        std::printf("{\"t\":\"run\",\"bench\":\"tune\",\"harness\":\"v4-tune-unbal-2\",\"dims\":[\"an\",\"bn\"],\"units\":{},"
+        std::printf("{\"t\":\"run\",\"bench\":\"tune\",\"harness\":\"v4-tune-unbal-3\",\"dims\":[\"an\",\"bn\"],\"units\":{},"
                     "\"modes\":{\"hot\":\"plan::tune_unbal: per row bn (the quarter-octave grid 8..2^20) every blocked "
                     "candidate (kernel, chunk m bn, on a team its mode) forced by a one-row table at the largest ratio within an "
                     "an of 2^22, then the fastest and the route by the total (ver whole) on the ratio grid 2..4096; PQ16 rows: "
                     "at each 1/16-octave short side, the route by the total and PQ16 chunks of at most 2, 4, 8 bn on the "
-                    "1/16-octave ratio grid from half the first win to 64 (ratio bands; a band's last point re-timed with "
-                    "twice the rounds); the one-call path (mul_fresh), serially and at each width within the team; %u rounds "
+                    "1/16-octave ratio grid from half the first win to 64 (at most three ratio bands of the least summed loss; "
+                    "where a band ends that point re-timed with twice the rounds); the one-call path (mul_fresh), serially and at each width within the team; %u rounds "
                     "of about %.0f us; median ns per call\"}}\n", o.rounds, o.sample_ns / 1e3);
     else if (shortm)
         std::printf("{\"t\":\"run\",\"bench\":\"tune\",\"harness\":\"v4-tune-short-1\",\"dims\":[\"an\",\"bn\"],\"units\":{},"

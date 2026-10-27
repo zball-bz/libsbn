@@ -1754,7 +1754,7 @@ constexpr uint64_t unbal_an_cap = uint64_t(1) << 22;   // the longer side measur
 constexpr uint64_t unbal_bn_hi = uint64_t(1) << 20;
 constexpr unsigned unbal_ratios[] = {2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 512, 1024, 2048, 4096};
 constexpr size_t unbal_max_rows = 96;
-constexpr unsigned unbal_max_bands = 8;                 // a row's ratio bands at most
+constexpr unsigned unbal_max_bands = 4;                 // a tuned row's ratio bands at most (the last: the row's m)
 constexpr uint64_t unbal_band_an = uint64_t(1) << 20;   // the bands past the threshold's window: an up to this
 constexpr int unbal_band_j = 96;                        // ... and ratios up to 2^(96/16) = 64
 
@@ -1848,31 +1848,52 @@ void unbal_bands(frame &stack, const tune_options &o, const buffers &io, const t
             emit(end, &pick, 1);
             continue;
         }
-        // The bands: from each point, the route within the tolerance of the fastest at the most points on; the table's
-        // count (a first band of the route by the total is the rows below the first blocked band).
-        double tol = o.tolerance;
-        auto ok = [&](const point &q, unsigned r) {
+        // The bands: the routes of at most unbal_max_bands - 1 bands (a leading one of the route by the total is the
+        // rows below the first blocked band; one band kept for the row's m past the last point) of the least summed
+        // loss log(t / fastest) over the points, a band costing 1e-4 more (fewer bands among equal plans). 2026-10-27:
+        // the routes within the tolerance the longest, the tolerance widened past 8 bands, kept m 4 at bn 3444 where
+        // m 8 was 1.13-1.16x faster (bh); and on the tuner's own points a route's 1/16-octave steps did not carry to the
+        // next short side (the per-point best there 1.024 of its own best), where at most three bands did as well as eight.
+        constexpr unsigned K = unbal_max_bands - 1, ns = 1 + 4 * K;   // state 0: leading, 1 + 4 (k - 1) + r: k bands, route r
+        static uint8_t back[max_points][ns];
+        auto cost = [&](const point &q, unsigned r) {
             const double fastest = std::min(std::min(q.t[0], q.t[1]), std::min(q.t[2], q.t[3]));
-            return q.t[r] < INFINITY && q.t[r] <= fastest * (1 + tol);
+            return std::log((q.t[r] < INFINITY ? q.t[r] : q.t[0]) / fastest);   // a kernel that cannot: by the total
         };
         auto select = [&] {
-            unsigned nb = 0;
-            for (unsigned i = 0; i < np;) {
-                unsigned best = 0, run = 0;
-                for (unsigned r = 0; r < 4; ++r) {
-                    if (!ok(pt[i], r)) continue;
-                    unsigned k = i;
-                    while (k < np && ok(pt[k], r)) ++k;
-                    if (k - i > run || (k - i == run && pt[i].t[r] < pt[i].t[best])) best = r, run = k - i;
-                }
-                for (unsigned k = i; k < i + run; ++k) route[k] = best;
-                nb += nb || best;
-                i += run;
+            constexpr double band = 1e-4;
+            double f[ns], g[ns];
+            for (unsigned s = 0; s < ns; ++s) f[s] = INFINITY;
+            f[0] = cost(pt[0], 0);
+            for (unsigned r = 1; r < 4; ++r) f[1 + r] = cost(pt[0], r) + band;
+            for (unsigned i = 1; i < np; ++i) {
+                for (unsigned s = 0; s < ns; ++s) g[s] = INFINITY;
+                auto step = [&](unsigned from, unsigned to, double extra) {
+                    if (f[from] + extra < g[to]) g[to] = f[from] + extra, back[i][to] = uint8_t(from);
+                };
+                step(0, 0, 0);
+                for (unsigned r = 1; r < 4; ++r) step(0, 1 + r, band);
+                for (unsigned k = 1; k <= K; ++k)
+                    for (unsigned r = 0; r < 4; ++r) {
+                        const unsigned from = 1 + 4 * (k - 1) + r;
+                        if (f[from] == INFINITY) continue;
+                        step(from, from, 0);
+                        if (k < K)
+                            for (unsigned r2 = 0; r2 < 4; ++r2)
+                                if (r2 != r) step(from, 1 + 4 * k + r2, band);
+                    }
+                for (unsigned s = 0; s < ns; ++s) f[s] = g[s] < INFINITY ? g[s] + cost(pt[i], s ? (s - 1) % 4 : 0) : INFINITY;
             }
-            return nb;
+            unsigned s = 0;
+            for (unsigned t = 1; t < ns; ++t)
+                if (f[t] < f[s]) s = t;
+            for (unsigned i = np; i-- > 0;) {
+                route[i] = s ? (s - 1) % 4 : 0;
+                if (i) s = back[i][s];
+            }
         };
-        // a band ends where its route leaves the tolerance: that point re-timed with twice the rounds first (one slow
-        // sample of a call of milliseconds moved a threshold 6.4 -> 12.9 on a rerun, 2026-10-27)
+        // where a band ends, that point re-timed with twice the rounds first (one slow sample of a call of milliseconds
+        // moved a threshold 6.4 -> 12.9 on a rerun, 2026-10-27)
         const unsigned r2 = unsigned(std::min<size_t>(2 * rounds, max_rounds));
         for (unsigned pass = 0; pass < 4; ++pass) {
             select();
@@ -1884,7 +1905,7 @@ void unbal_bands(frame &stack, const tune_options &o, const buffers &io, const t
                 }
             if (!again) break;
         }
-        while (select() + 1 > unbal_max_bands) tol *= 1.5;   // (one more for the row's own m past the last point)
+        select();
         // a band from the geometric middle between its first point and the one before
         unbal_entry bd[unbal_max_bands];
         unsigned n = 0;
@@ -2034,7 +2055,7 @@ status tune_unbal(frame &stack, const tune_options &o, const tuning &base, const
         ft = {{uint16_t(key_class(8)), 1, 1, 4, uint8_t(sizeof(unbal_entry)), one_prefix, one_key, one_entry}};
         const unbal_table &bt = slot < 0 ? base.unbal : base.unbal_w[slot];
         // the rows: four per quarter octave at most (the PQ16 rows' bands), and base's within an unmeasured one
-        const size_t cap_rows = 4 * nrows + bt.row.count, cap_more = (unbal_max_bands - 1) * 4 * nrows + bt.nmore;
+        const size_t cap_rows = 4 * nrows + bt.row.count, cap_more = (unbal_max_bands - 1) * 4 * nrows + bt.nmore + 255;
         uint64_t *ends = stack.take<uint64_t>(cap_rows);
         unbal_entry *ent = stack.take<unbal_entry>(cap_rows), *more = stack.take<unbal_entry>(cap_more);
         uint16_t *more_at = stack.take<uint16_t>(cap_rows);
@@ -2073,11 +2094,11 @@ status tune_unbal(frame &stack, const tune_options &o, const tuning &base, const
                 }
                 for (const unbal_entry *e = &query(bt.row, bn);; ++e) {
                     const size_t i = size_t(e - bt.row.data);
-                    unbal_entry bd[unbal_max_bands];
+                    unbal_entry bd[256];
                     unsigned nb = 0;
                     if (e->ratio16 != UINT32_MAX) {
                         bd[nb++] = *e;
-                        for (unsigned k = 0; k < e->more && nb < unbal_max_bands; ++k) bd[nb++] = bt.more[bt.more_at[i] + k];
+                        for (unsigned k = 0; k < e->more; ++k) bd[nb++] = bt.more[bt.more_at[i] + k];
                     }
                     const uint64_t top = bt.row.key[i] == UINT32_MAX ? inf : bt.row.key[i];
                     emit(std::min(top, last), bd, nb);

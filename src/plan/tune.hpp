@@ -165,10 +165,10 @@ inline constexpr uint64_t fp_key_hi = uint64_t(1) << 22;
 // stays within `tolerance` of the route by the total (none: never; serial u52 chunks: only the ratios past
 // u52_max_limbs, ratio 2 when it wins at every one of them). A PQ16 row (unbal_dense, 2026-10-27): rows of its four
 // 1/16-octave short sides, each of ratio bands on the 1/16-octave ratio grid from half the threshold to twice it and on
-// to 64 (an up to 2^20): per point the route by the total and the chunks of at most 2, 4, 8 bn, the bands those within
-// `tolerance` of the point's fastest the longest (where a band ends, that point re-timed with twice the rounds; at most
-// 8 bands, the tolerance widened past that), the row's m past the last point. unbal samples: role = kernel << 4 |
-// team << 3 | log2 m (0: the route by the total), width the ranks.
+// to 64 (an up to 2^20): per point the route by the total and the chunks of at most 2, 4, 8 bn, the bands (at most
+// three) of the least summed loss against each point's fastest (where a band ends, that point re-timed with twice the
+// rounds), the row's m past the last point. unbal samples: role = kernel << 4 | team << 3 | log2 m (0: the route by
+// the total), width the ranks.
 // The mul route's short-side bounds measured alone (2026-10-27), written with every other table of `base`: per 1/16
 // octave of the longer side a from 128 to 2^17, the small dispatch (u52 within its range, else the basecase rows) and
 // the route by the total (base's tables without the bound and the unbalanced routes) on the shape a x b, serially, for
