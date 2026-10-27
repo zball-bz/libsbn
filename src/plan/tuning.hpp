@@ -175,18 +175,38 @@ bool fp_entry_runs(fp_route_op, const fp_entry &, uint32_t last) noexcept;
 // below it the route by the total. rows: the basecase rows over the whole of a (no chunks); u52: chunks of at most
 // u52_max_limbs; pq16: b's PQ16 spectrum stored once, each chunk one linear application on the shape the route takes
 // at the chunk's total; ntt48 (m >= 2): b's spectrum stored on a linear Flat plan of the chunk's length, the L tier's
-// prime count.
+// prime count. A row may hold further ratio bands (version 13, owner 2026-10-27: the chunks' m and the threshold by
+// ratio band): each from its own ratio to the next band's, with its own kernel and m, or none (the route by the
+// total) between blocked bands.
 enum class unbal_kernel : uint8_t { none = 0, rows = 1, u52 = 2, pq16 = 3, ntt48 = 4 };
 struct unbal_entry {
     uint32_t ratio16;   // in chunks when 16 an >= ratio16 bn (owner 2026-10-26: a fixed-point ratio); UINT32_MAX: never
     uint8_t kernel;     // unbal_kernel
     uint8_t m;          // the chunks: at most m bn limbs each (u52: also at most u52_max_limbs)
     uint8_t team;       // on a team (unbal_w): unbal_team (whole chunks per rank, or each chunk's product on the team)
-    uint8_t reserved;
+    uint8_t more;       // a row's first band: the row's further bands (unbal_table::more); a further band: 0
 };
 enum class unbal_team : uint8_t { chunks = 0, product = 1 };
 static_assert(sizeof(unbal_entry) == 8);
-using unbal_table = key_table<uint32_t, unbal_entry>;
+struct unbal_table {
+    key_table<uint32_t, unbal_entry> row;   // by bn: each row's first band (row.count 0: none, every product by its total)
+    const uint16_t *more_at = nullptr;      // by row (row.data's index): its first further band in `more`
+    const unbal_entry *more = nullptr;      // the further bands, each row's ascending in ratio16
+    uint32_t nmore = 0;
+};
+// The band of a product an x bn (an >= 2 bn) on the table: the last band of bn's row whose ratio16 16 an reaches;
+// nullptr below the row's first band and in a band of the route by the total.
+inline const unbal_entry *unbal_band(const unbal_table &t, uint64_t an, uint64_t bn) noexcept {
+    const unbal_entry &e = query(t.row, bn);
+    const unsigned __int128 a16 = (unsigned __int128)an * 16;
+    if (a16 < (unsigned __int128)e.ratio16 * bn) return nullptr;
+    const unbal_entry *u = &e;
+    if (e.more)
+        for (const unbal_entry *x = t.more + t.more_at[&e - t.row.data], *end = x + e.more;
+             x < end && a16 >= (unsigned __int128)x->ratio16 * bn; ++x)
+            u = x;
+    return unbal_kernel(u->kernel) == unbal_kernel::none ? nullptr : u;
+}
 
 // The team widths with routes of their own (owner 2026-10-22: the multithreaded curve as smooth as the serial one):
 // products on 2, 4 or 8 ranks choose among the shapes measured at that width (split where the shape splits, else
@@ -207,8 +227,8 @@ struct tuning {
     mulmid_route mulmid, mulmid_w[4];
     // The fp operations' routes (fp_route_op order; key.count 0: none, the operation's rule in plan/fp.cpp).
     fp_route fp[fp_route_count];
-    // The unbalanced products' route (count 0: none, every product by its total), serial and by team width
-    // (unbal_width_index: 2, 4, 8, and 16 for a call of more than 8 threads; count 0: the serial one): on a team whole
+    // The unbalanced products' route (row.count 0: none, every product by its total), serial and by team width
+    // (unbal_width_index: 2, 4, 8, and 16 for a call of more than 8 threads; row.count 0: the serial one): on a team whole
     // chunks go to ranks, so a width blocks only with enough chunks (docs/design/unbalanced.md §13 steps 3, 5).
     unbal_table unbal, unbal_w[4];
 };
@@ -252,7 +272,7 @@ constexpr int unbal_width_index(unsigned w) noexcept { return w > 8 ? 3 : tune_w
 // The unbalanced route of a product on `width` ranks: its own when the tuning has one.
 inline const unbal_table &tune_unbal_table(const tuning &t, unsigned width) noexcept {
     const int i = unbal_width_index(width);
-    return i >= 0 && t.unbal_w[i].count ? t.unbal_w[i] : t.unbal;
+    return i >= 0 && t.unbal_w[i].row.count ? t.unbal_w[i] : t.unbal;
 }
 
 // The library's default tables: the reference machine's measurement (src/gen/tuning_default.hpp). Inline: sbn4::mul

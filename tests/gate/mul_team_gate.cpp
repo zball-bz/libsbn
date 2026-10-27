@@ -37,7 +37,7 @@ std::atomic<unsigned> part_failures{0};
 gate::rng R(0x7ea3a11);
 sbn4::region reg;
 sbn4::team *teams[5];  // by width (2, 4 when the gate has the CPUs)
-unsigned routes[5], checked, on_team[5], quotes, leaner, wider;
+unsigned routes[6], checked, on_team[6], quotes, leaner, wider;   // by mul_tier (blocked: 5)
 uint8_t *guard = nullptr;   // a frame of exactly a quote ends at guard + guard_room, a PROT_NONE page
 constexpr size_t guard_room = size_t(1) << 28;
 
@@ -272,10 +272,10 @@ int main() {
     CHECK(folds_checked >= 12);   // 4 kinds x 3 lengths, on a team of 2 at least
     CHECK(wider > quotes / 2 && leaner > 0);
     CHECK(part_failures.load() == 0);
-    std::printf("mul_team_gate: %u cpus, %u team products byte-identical (routes: pq16 %u, fold %u, others %u; ran regions: "
-                "pq16 %u, fold %u); %u quotes (%u on a team, %u lean steps); %u row-block low products; worker stack %zu "
-                "bytes; %.2f s\n",
-                unsigned(cpus.size()), checked, routes[2], routes[4], routes[0] + routes[1] + routes[3], on_team[2],
-                on_team[4], quotes, wider, leaner, rows_checked, stack_used, gate::seconds() - t0);
+    std::printf("mul_team_gate: %u cpus, %u team products byte-identical (routes: pq16 %u, fold %u, blocked %u, others %u; "
+                "ran regions: pq16 %u, fold %u, blocked %u); %u quotes (%u on a team, %u lean steps); %u row-block low "
+                "products; worker stack %zu bytes; %.2f s\n",
+                unsigned(cpus.size()), checked, routes[2], routes[4], routes[5], routes[0] + routes[1] + routes[3], on_team[2],
+                on_team[4], on_team[5], quotes, wider, leaner, rows_checked, stack_used, gate::seconds() - t0);
     return gate::finish("mul_team_gate");
 }

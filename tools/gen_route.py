@@ -81,10 +81,12 @@ def short_inline_bn(route, unbals, lo_a, hi_a):
         if not u:
             continue
         prev = 0
-        for k, d in zip(u['key'][:u['head'][2]], u['data']):   # bn in (prev, k], the first row from 1
+        for i, (k, d) in enumerate(zip(u['key'][:u['head'][2]], u['data'])):   # bn in (prev, k], the first row from 1
             lo_bn = prev + 1 if prev else 1
-            if UNBAL_KERNELS[d[1]] not in ('none', 'u52') and d[0] != 0xffffffff and lo_bn <= g and d[0] * lo_bn <= 16 * hi_a:
-                g = lo_bn - 1
+            more = u['more'][u['more_at'][i]:u['more_at'][i] + d[4]] if d[4] else []   # version 13: further bands
+            for b in [d] + more:
+                if UNBAL_KERNELS[b[1]] not in ('none', 'u52') and b[0] != 0xffffffff and lo_bn <= g and b[0] * lo_bn <= 16 * hi_a:
+                    g = lo_bn - 1
             prev = k
     return g
 

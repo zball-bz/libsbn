@@ -14,6 +14,7 @@
 #include "plan/tuning.hpp"
 #include "support/gate.hpp"
 #include <cstring>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -224,34 +225,72 @@ int main() {
         v = verdict(3, false, 8);      // a PQ16 or full entry with a width: refused
         CHECK_MSG(v == -1 || v == integrity, "W16 non-NTT48 entry with a width accepted (%d)", v);
     }
-    {   // the unbalanced routes (version 12): a table round-trips in every slot; bad entries are refused
+    {   // the unbalanced routes (versions 12, 13): a table round-trips in every slot, its further ratio bands too; bad
+        // entries are refused; a version 12 blob reads as rows of one band
         using sbn4::plan::unbal_entry;
         using sbn4::plan::unbal_kernel;
         static const uint16_t prefix[1] = {0};
         static const uint32_t key[5] = {300, 5000, UINT32_MAX, UINT32_MAX, UINT32_MAX};
-        static unbal_entry good[3] = {{64, uint8_t(unbal_kernel::u52), 8, 0, 0}, {48, uint8_t(unbal_kernel::pq16), 4, 1, 0},
+        static unbal_entry good[3] = {{64, uint8_t(unbal_kernel::u52), 8, 0, 0}, {48, uint8_t(unbal_kernel::pq16), 4, 1, 2},
                                       {UINT32_MAX, uint8_t(unbal_kernel::none), 1, 0, 0}};
+        static const uint16_t more_at[3] = {0, 0, 2};
+        static unbal_entry more[2] = {{96, uint8_t(unbal_kernel::none), 1, 0, 0}, {160, uint8_t(unbal_kernel::pq16), 8, 1, 0}};
         // key_class(8) holds every key here: one prefix class, three intervals
-        auto with = [&](const unbal_entry *e, unsigned slot) {
+        auto with = [&](const unbal_entry *e, unsigned slot, const unbal_entry *x, uint32_t nx) {
             sbn4::plan::tuning m = def;
-            const sbn4::plan::unbal_table t{uint16_t(sbn4::plan::key_class(8)), 1, 3, 4, 8, prefix, key, e};
+            const sbn4::plan::unbal_table t{{uint16_t(sbn4::plan::key_class(8)), 1, 3, 4, 8, prefix, key, e}, more_at, x, nx};
             (slot ? m.unbal_w[slot - 1] : m.unbal) = t;
             return m;
         };
-        for (unsigned slot = 0; slot < 5; ++slot) {
-            const sbn4::plan::tuning m = with(good, slot);
+        auto bytes_of = [&](const sbn4::plan::tuning &m) {
             const size_t k = sbn4::plan::tuning_serialize(m, "unbal", nullptr, 0);
-            std::vector<uint64_t> ub((k + 7) / 8), um(1 << 16);
+            std::vector<uint64_t> ub((k + 7) / 8);
             sbn4::plan::tuning_serialize(m, "unbal", ub.data(), k);
+            return std::make_pair(ub, k);
+        };
+        auto same_routes = [&](const sbn4::plan::unbal_table &x, const sbn4::plan::unbal_table &y) {
+            for (uint64_t bn : {3u, 300u, 301u, 4000u, 5000u, 5001u, 1000000u})
+                for (uint64_t an : {2 * bn, 3 * bn, 6 * bn - 1, 6 * bn, 9 * bn, 10 * bn, 11 * bn, 1000 * bn}) {
+                    const unbal_entry *p = sbn4::plan::unbal_band(x, an, bn), *q = sbn4::plan::unbal_band(y, an, bn);
+                    if (!p != !q || (p && std::memcmp(p, q, sizeof *p))) return false;
+                }
+            return true;
+        };
+        {   // the bands as written: 4000 x 300 .. 5000: in chunks of 4 bn from 3, by the total from 6, chunks of 8 bn from 10
+            const sbn4::plan::tuning m = with(good, 0, more, 2);
+            const unbal_entry *b3 = sbn4::plan::unbal_band(m.unbal, 3 * 4000, 4000), *b6 = sbn4::plan::unbal_band(m.unbal, 6 * 4000, 4000),
+                              *b10 = sbn4::plan::unbal_band(m.unbal, 10 * 4000, 4000), *b2 = sbn4::plan::unbal_band(m.unbal, 2 * 4000, 4000);
+            CHECK(!b2 && b3 && b3->m == 4 && !b6 && b10 && b10->m == 8 && b10->team == 1);
+            CHECK(!sbn4::plan::unbal_band(m.unbal, 1000000, 6000));
+        }
+        for (unsigned slot = 0; slot < 5; ++slot) {
+            const sbn4::plan::tuning m = with(good, slot, more, 2);
+            auto [ub, k] = bytes_of(m);
+            std::vector<uint64_t> um(1 << 16);
             sbn4::frame tf(um.data(), um.size() * 8);
             const sbn4::plan::tuning *u = nullptr;
             CHECK_MSG(sbn4::plan::tuning_install(tf, ub.data(), k, u).ok() && u, "unbal slot %u refused", slot);
             if (!u) continue;
             const auto &tt = slot ? u->unbal_w[slot - 1] : u->unbal;
-            for (uint64_t bn : {3u, 300u, 301u, 5000u, 5001u, 1000000u})
-                CHECK_MSG(!std::memcmp(&sbn4::plan::query(tt, bn), &sbn4::plan::query(slot ? m.unbal_w[slot - 1] : m.unbal, bn),
-                                       sizeof(unbal_entry)),
-                          "unbal slot %u at bn %llu", slot, (unsigned long long)bn);
+            CHECK_MSG(tt.nmore == 2 && same_routes(tt, slot ? m.unbal_w[slot - 1] : m.unbal), "unbal slot %u", slot);
+        }
+        {   // version 12 (no bands): the same blob with the version and checksum patched reads as one band per row
+            static unbal_entry one_band[3];
+            std::memcpy(one_band, good, sizeof good);
+            one_band[1].more = 0;
+            const sbn4::plan::tuning m = with(one_band, 0, nullptr, 0);
+            auto [ub, k] = bytes_of(m);
+            uint8_t *p = reinterpret_cast<uint8_t *>(ub.data());
+            const uint32_t v12 = 12;
+            std::memcpy(p + 8, &v12, 4);
+            uint64_t h = 0xcbf29ce484222325ull;
+            for (size_t i = 0; i < k; ++i) h = (h ^ (i >= 24 && i < 32 ? 0 : p[i])) * 0x100000001b3ull;   // FNV-1a, checksum 0
+            std::memcpy(p + 24, &h, 8);
+            std::vector<uint64_t> um(1 << 16);
+            sbn4::frame tf(um.data(), um.size() * 8);
+            const sbn4::plan::tuning *u = nullptr;
+            CHECK_MSG(sbn4::plan::tuning_install(tf, ub.data(), k, u).ok() && u && u->unbal.nmore == 0 && same_routes(u->unbal, m.unbal),
+                      "a version 12 unbalanced route");
         }
         static unbal_entry bad[4][3];
         for (auto &b : bad) std::memcpy(b, good, sizeof good);
@@ -260,22 +299,33 @@ int main() {
         bad[2][0].kernel = uint8_t(unbal_kernel::ntt48);    // NTT48 with m 8 fine; m 1 is not:
         bad[2][0].m = 1;
         bad[3][1].team = 2;                                  // no such team mode
-        for (auto &b : bad) {
-            const sbn4::plan::tuning m = with(b, 0);
-            const size_t k = sbn4::plan::tuning_serialize(m, "bad", nullptr, 0);
-            std::vector<uint64_t> bb((k + 7) / 8);
-            sbn4::plan::tuning_serialize(m, "bad", bb.data(), k);
-            CHECK(sbn4::plan::tuning_check(bb.data(), k, need).c == sbn4::code::integrity);
-        }
+        auto refused = [&](const sbn4::plan::tuning &m) {
+            auto [bb, k] = bytes_of(m);
+            return sbn4::plan::tuning_check(bb.data(), k, need).c == sbn4::code::integrity;
+        };
+        for (auto &b : bad) CHECK(refused(with(b, 0, more, 2)));
         {   // u52 past its range: the interval's last bn 5000 > 2048
             static unbal_entry u52_long[3];
             std::memcpy(u52_long, good, sizeof good);
             u52_long[1].kernel = uint8_t(unbal_kernel::u52);
-            const sbn4::plan::tuning m = with(u52_long, 0);
-            const size_t k = sbn4::plan::tuning_serialize(m, "bad", nullptr, 0);
-            std::vector<uint64_t> bb((k + 7) / 8);
-            sbn4::plan::tuning_serialize(m, "bad", bb.data(), k);
-            CHECK(sbn4::plan::tuning_check(bb.data(), k, need).c == sbn4::code::integrity);
+            CHECK(refused(with(u52_long, 0, more, 2)));
+        }
+        {   // bad further bands: not ascending, a ratio at the first band's, a band count past the array, a band's own count
+            static unbal_entry x[4][2];
+            for (auto &b : x) std::memcpy(b, more, sizeof more);
+            x[0][1].ratio16 = 96;
+            x[1][0].ratio16 = 48;
+            x[2][1].more = 1;
+            x[3][1].kernel = 9;
+            for (auto &b : x) CHECK(refused(with(good, 0, b, 2)));
+            static unbal_entry long_row[3];
+            std::memcpy(long_row, good, sizeof good);
+            long_row[1].more = 3;
+            CHECK(refused(with(long_row, 0, more, 2)));
+            static unbal_entry first_none[3];   // a first band of the route by the total
+            std::memcpy(first_none, good, sizeof good);
+            first_none[1].kernel = uint8_t(unbal_kernel::none);
+            CHECK(refused(with(first_none, 0, more, 2)));
         }
     }
     {   // a frame too small: insufficient with the needed bytes

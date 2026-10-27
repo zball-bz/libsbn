@@ -29,43 +29,66 @@ const tuning *product_tuning = nullptr;   // the width-4 route: each chunk's pro
 sbn4::team *team_t = nullptr;
 unsigned team_w = 0;
 
-// The hand table: by bn, the last bn of each row and its entry.
+// The hand table: by bn, the last bn of each row, its first band and its further bands (version 13).
 struct row {
     uint32_t last;
     unbal_entry e;
+    unbal_entry more[3];
 };
 constexpr uint32_t never = UINT32_MAX;
+constexpr uint8_t none = uint8_t(unbal_kernel::none), pq16 = uint8_t(unbal_kernel::pq16);
 const row table_rows[] = {
-    {8, {32, uint8_t(unbal_kernel::rows), 1, 0, 0}},       // bn 3..8: the basecase rows from ratio 2
-    {48, {48, uint8_t(unbal_kernel::u52), 16, 0, 0}},      // u52 chunks of 16 bn from ratio 3
-    {300, {64, uint8_t(unbal_kernel::u52), 2, 0, 0}},      // u52 chunks of 2 bn (at most 2048) from ratio 4
-    {1500, {64, uint8_t(unbal_kernel::pq16), 4, 0, 0}},    // PQ16 spectra, chunks of 4 bn
-    {9000, {96, uint8_t(unbal_kernel::pq16), 1, 0, 0}},    // chunks of bn (shorter than bn after evening out)
-    {200000, {48, uint8_t(unbal_kernel::ntt48), 2, 0, 0}}, // NTT48 linear Flat, chunks of 2 bn from ratio 3
-    {never, {never, uint8_t(unbal_kernel::none), 1, 0, 0}},
+    {8, {32, uint8_t(unbal_kernel::rows), 1, 0, 0}, {}},       // bn 3..8: the basecase rows from ratio 2
+    {48, {48, uint8_t(unbal_kernel::u52), 16, 0, 0}, {}},      // u52 chunks of 16 bn from ratio 3
+    {300, {64, uint8_t(unbal_kernel::u52), 2, 0, 0}, {}},      // u52 chunks of 2 bn (at most 2048) from ratio 4
+    {1500, {64, pq16, 4, 0, 3}, {{128, none, 1, 0, 0}, {192, pq16, 8, 0, 0}, {384, pq16, 2, 0, 0}}},   // PQ16 spectra,
+    // chunks of 4 bn from ratio 4, by the total from 8, chunks of 8 bn from 12 and of 2 bn from 24
+    {9000, {96, pq16, 1, 0, 0}, {}},    // chunks of bn (shorter than bn after evening out)
+    {200000, {48, uint8_t(unbal_kernel::ntt48), 2, 0, 0}, {}}, // NTT48 linear Flat, chunks of 2 bn from ratio 3
+    {never, {never, none, 1, 0, 0}, {}},
 };
 constexpr size_t nrows = sizeof table_rows / sizeof table_rows[0];
 
-// A key table over the rows (plan/tune.cpp make_table's layout), from bn 3.
+// A key table over the rows (plan/tune.cpp make_table's layout), from bn 3, and the further bands.
 uint16_t prefix[1024];
 uint32_t keys[nrows + key_pad<uint32_t>];
-unbal_entry data[nrows];
+unbal_entry data[nrows], more[3 * nrows];
+uint16_t more_at[nrows];
+uint32_t nmore = 0;
 unbal_table hand_table() {
     const unsigned offset = key_class(8), last = key_class(table_rows[nrows - 2].last);
-    for (size_t i = 0; i < nrows; ++i) keys[i] = table_rows[i].last, data[i] = table_rows[i].e;
+    nmore = 0;
+    for (size_t i = 0; i < nrows; ++i) {
+        keys[i] = table_rows[i].last, data[i] = table_rows[i].e, more_at[i] = uint16_t(nmore);
+        for (unsigned k = 0; k < table_rows[i].e.more; ++k) more[nmore++] = table_rows[i].more[k];
+    }
     for (size_t i = nrows; i < nrows + key_pad<uint32_t>; ++i) keys[i] = never;
     for (unsigned c = 0; c <= last - offset; ++c) {
         uint16_t j = 0;
         while (keys[j] < key_class_first(offset + c)) ++j;
         prefix[c] = j;
     }
-    return {uint16_t(offset), uint16_t(last - offset + 1), uint16_t(nrows), 4, uint8_t(sizeof(unbal_entry)), prefix, keys, data};
+    return {{uint16_t(offset), uint16_t(last - offset + 1), uint16_t(nrows), 4, uint8_t(sizeof(unbal_entry)), prefix, keys, data},
+            more_at, more, nmore};
 }
 
-const unbal_entry &entry_of(size_t bn) {
+const row &row_of(size_t bn) {
     size_t i = 0;
     while (table_rows[i].last < bn) ++i;
-    return table_rows[i].e;
+    return table_rows[i];
+}
+
+// The reference band of an x bn: the row's last band whose ratio 16 an reaches, never below the first or in a band of
+// the route by the total.
+unbal_entry band_of(size_t an, size_t bn) {
+    const row &r = row_of(bn);
+    unbal_entry e{never, none, 1, 0, 0};
+    for (unsigned k = 0; k <= r.e.more; ++k) {
+        const unbal_entry &x = k ? r.more[k - 1] : r.e;
+        if (x.ratio16 == never || uint64_t(an) * 16 < uint64_t(x.ratio16) * bn) break;
+        e = x;
+    }
+    return e.kernel == none ? unbal_entry{never, none, 1, 0, 0} : e;
 }
 
 void fill(limb *p, size_t n, unsigned pattern) {
@@ -119,11 +142,12 @@ void one(const tuning &t, size_t an, size_t bn, unsigned pattern) {
     }
     mul_plan p, q;
     CHECK(mul_query(an, bn, false, {}, p, t).ok());
-    const unbal_entry &e = entry_of(bn);
-    // The table's verdict: by the total below the ratio (or the S tier); above it in chunks, except where one chunk
-    // would hold all of a (then by the total too): u52 within 2048 (one u52 product, plan/mul.cpp); PQ16 within the ring the route's
-    // transform at the total (m + 1) bn has (a fold's ring given to a direct shape: at most twice it), so there either.
-    bool blocks = an >= 2 * bn && an > 225 && e.ratio16 != never && uint64_t(an) * 16 >= uint64_t(e.ratio16) * bn;
+    const unbal_entry e = band_of(an, bn);
+    // The table's verdict: by the total below the ratio (or the S tier) and in a band of the route by the total; in a
+    // blocked band in chunks, except where one chunk would hold all of a (then by the total too): u52 within 2048 (one
+    // u52 product, plan/mul.cpp); PQ16 within the ring the route's transform at the total (m + 1) bn has (a fold's ring
+    // given to a direct shape: at most twice it), so there either.
+    bool blocks = an >= 2 * bn && an > 225 && e.ratio16 != never;
     bool either = false;
     if (blocks && unbal_kernel(e.kernel) == unbal_kernel::u52) blocks = an > 2048;   // serially (plan/mul.cpp)
     if (blocks && unbal_kernel(e.kernel) == unbal_kernel::ntt48) blocks = an > size_t(e.m) * bn;
@@ -218,24 +242,34 @@ int main() {
     tuning t = default_tuning();
     t.unbal = hand_table();
     for (auto &w : t.unbal_w) w = {};   // the hand table at every width (the default's own width routes left out)
-    static unbal_entry product_data[nrows];   // the same rows, each chunk's product on the team
+    static unbal_entry product_data[nrows], product_more[3 * nrows];   // the same rows, each chunk's product on the team
     tuning tp = t;
     for (size_t i = 0; i < nrows; ++i) product_data[i] = data[i], product_data[i].team = uint8_t(unbal_team::product);
+    for (size_t i = 0; i < nmore; ++i) product_more[i] = more[i], product_more[i].team = uint8_t(unbal_team::product);
     tp.unbal_w[tune_width_index(4)] = tp.unbal_w[tune_width_index(2)] = t.unbal;
-    tp.unbal_w[tune_width_index(4)].data = tp.unbal_w[tune_width_index(2)].data = product_data;
+    tp.unbal_w[tune_width_index(4)].row.data = tp.unbal_w[tune_width_index(2)].row.data = product_data;
+    tp.unbal_w[tune_width_index(4)].more = tp.unbal_w[tune_width_index(2)].more = product_more;
     product_tuning = &tp;
-    for (size_t bn = 3; bn < 300000; bn += 1 + bn / 3) {   // the query against the reference scan
-        const unbal_entry &e = entry_of(bn);
-        CHECK(query(t.unbal, bn).ratio16 == e.ratio16 && query_scalar(t.unbal, bn).ratio16 == e.ratio16);
+    for (size_t bn = 3; bn < 300000; bn += 1 + bn / 3) {   // the query against the reference scan, every band
+        const unbal_entry &e = row_of(bn).e;
+        CHECK(query(t.unbal.row, bn).ratio16 == e.ratio16 && query_scalar(t.unbal.row, bn).ratio16 == e.ratio16);
+        for (size_t an = 2 * bn; an < 40 * bn; an += 1 + an / 37) {
+            const unbal_entry *u = unbal_band(t.unbal, an, bn), r = band_of(an, bn);
+            CHECK_MSG(u ? !std::memcmp(u, &r, sizeof r) : r.ratio16 == never, "%zu x %zu: band", an, bn);
+        }
     }
     const bool slow = gate::asan || gate::tsan;
     unsigned pattern = 0;
     const size_t bns[] = {3, 5, 8, 9, 20, 48, 49, 100, 300, 301, 700, 1500, 1501, 4000, 9000, 9001, 30000, 70001};
     for (size_t bn : bns) {
-        const unbal_entry &e = entry_of(bn);
+        const unbal_entry &e = row_of(bn).e;
         const size_t c = e.ratio16 == never ? 2 * bn : size_t(e.m) * bn;
         const size_t thr = e.ratio16 == never ? 4 * bn : (size_t(e.ratio16) * bn + 15) / 16;
         std::vector<size_t> ans = {2 * bn, thr > 0 ? thr - 1 : 1, thr, thr + 1, 3 * c, 3 * c + 1, 5 * c - 1, 7 * c + bn / 2};
+        for (unsigned k = 0; k < e.more; ++k) {   // each further band's edge and middle
+            const size_t f = (size_t(row_of(bn).more[k].ratio16) * bn + 15) / 16;
+            ans.insert(ans.end(), {f - 1, f, f + bn});
+        }
         if (bn <= 8) ans.insert(ans.end(), {226, 1000, 4099, 30001});   // rows: past the S tier's u52
         if (!slow) ans.push_back(std::min<size_t>(64 * bn, 600000));
         for (size_t an : ans) {
@@ -266,7 +300,7 @@ int main() {
         static const uint16_t p1[1] = {0};
         static const uint32_t k1[3] = {never, never, never};
         tuning tu = default_tuning();
-        tu.unbal = {uint16_t(key_class(8)), 1, 1, 4, 8, p1, k1, u52_all};
+        tu.unbal = {{uint16_t(key_class(8)), 1, 1, 4, 8, p1, k1, u52_all}};
         for (size_t bn : {1448u, 2048u}) {
             const size_t an = slow ? 6 * bn : 40 * bn;
             vec a(an), b(bn), want(an + bn);

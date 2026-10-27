@@ -30,9 +30,11 @@ namespace {
 // by its table (by k, 4-byte entries); 11 (the same day) a third table per middle-product route, the narrow windows'
 // bounds by bn (older blobs: their one short-side table for both); 12 (the same day) the unbalanced products' routes:
 // five slots (serial, widths 2, 4, 8, 16), each a 16-byte record (0, present, 0, 0) followed, when present, by its table
-// (by bn, 8-byte unbal_entry).
+// (by bn, 8-byte unbal_entry); 13 (2026-10-27) the rows' further ratio bands: the record's third word their count n,
+// and after the table, when n > 0, the rows' first further band (u16 per row, padded to 8 bytes) and the n bands
+// (8-byte unbal_entry; version 12's entries, their `more` 0, read as rows of one band).
 constexpr char magic[8] = {'S', 'B', 'N', '4', 'T', 'U', 'N', 'E'};
-constexpr uint32_t version = 12;
+constexpr uint32_t version = 13;
 constexpr uint32_t width_slots = 6;   // mul_w[0], sqr_w[0], mul_w[1], ...
 constexpr uint32_t mid_slots = 5;     // mulmid, mulmid_w[0 .. 3] (version 7: the first four)
 constexpr uint32_t fp_slots = fp_route_count;   // version 10
@@ -317,25 +319,48 @@ bool views(const uint8_t *p, size_t n, header &h, tune_route r[2 + width_slots],
         uint32_t rec[4];
         std::memcpy(rec, p + at, 16);
         at += 16;
-        if (rec[0] || rec[1] > 1 || rec[2] || rec[3]) return false;
-        if (rec[1] && !read_block(p, n, at, un[k])) return false;
+        if (rec[0] || rec[1] > 1 || rec[3] || (rec[2] && (h.version < 13 || !rec[1] || rec[2] > max_count))) return false;
+        if (!rec[1]) continue;
+        if (!read_block(p, n, at, un[k].row)) return false;
+        if (!rec[2]) continue;
+        const size_t rows = pad8(2 * size_t(un[k].row.count)), bands = sizeof(unbal_entry) * size_t(rec[2]);
+        if (n - at < rows + bands) return false;
+        un[k].more_at = reinterpret_cast<const uint16_t *>(p + at);
+        un[k].more = reinterpret_cast<const unbal_entry *>(p + at + rows);
+        un[k].nmore = rec[2];
+        at += rows + bands;
     }
     return at == n;
 }
 
-// An unbalanced route (docs/design/unbalanced.md §4): every entry never blocks, or from a ratio of at least 2 by a
-// known kernel (u52 only for bn within its range; NTT48 with m >= 2), a known team mode. A kernel that cannot run a
-// shape sends it back to the route by the total (plan/mul.cpp blocked_setup), so these are the table's own sanity.
+// An unbalanced route (docs/design/unbalanced.md §4): every row never blocks, or blocks from a ratio of at least 2 by a
+// known kernel (u52 only for bn within its range; NTT48 with m >= 2), a known team mode, and its further bands (within
+// the band array) at ascending ratios, each such a kernel or none. A kernel that cannot run a shape sends it back to the
+// route by the total (plan/mul.cpp blocked_setup), so these are the table's own sanity.
 bool check_unbal(const unbal_table &t) {
-    if (!check_table(t)) return false;
-    for (uint32_t i = 0; i < t.count; ++i) {
-        const unbal_entry &e = t.data[i];
+    if (!check_table(t.row) || (t.nmore && (!t.more_at || !t.more))) return false;
+    auto band = [&](const unbal_entry &e, uint32_t top, bool first) {
         const unbal_kernel k = unbal_kernel(e.kernel);
-        if (e.reserved || e.team > uint8_t(unbal_team::product) || !e.m) return false;
-        if (e.ratio16 == UINT32_MAX) continue;
-        if (e.ratio16 < 32 || k == unbal_kernel::none || e.kernel > uint8_t(unbal_kernel::ntt48)) return false;
-        if (k == unbal_kernel::u52 && t.key[i] > core::u52_max_limbs) return false;
-        if (k == unbal_kernel::ntt48 && e.m < 2) return false;
+        if (e.team > uint8_t(unbal_team::product) || !e.m || e.kernel > uint8_t(unbal_kernel::ntt48)) return false;
+        if (e.ratio16 < 32 || (first && k == unbal_kernel::none)) return false;
+        if (k == unbal_kernel::u52 && top > core::u52_max_limbs) return false;
+        return k != unbal_kernel::ntt48 || e.m >= 2;
+    };
+    for (uint32_t i = 0; i < t.row.count; ++i) {
+        const unbal_entry &e = t.row.data[i];
+        if (e.ratio16 == UINT32_MAX) {
+            if (e.more || e.team > uint8_t(unbal_team::product) || !e.m) return false;
+            continue;
+        }
+        if (!band(e, t.row.key[i], true)) return false;
+        if (!e.more) continue;
+        if (uint64_t(t.more_at[i]) + e.more > t.nmore) return false;
+        uint32_t prev = e.ratio16;
+        for (uint32_t j = t.more_at[i]; j < t.more_at[i] + e.more; ++j) {
+            const unbal_entry &x = t.more[j];
+            if (x.more || x.ratio16 <= prev || x.ratio16 == UINT32_MAX || !band(x, t.row.key[i], false)) return false;
+            prev = x.ratio16;
+        }
     }
     return true;
 }
@@ -441,7 +466,7 @@ status tuning_check(const void *blob, size_t n, size_t &table_bytes) noexcept {
     for (uint32_t k = 0; k < fp_slots; ++k)
         if (fps[k].key.count && !check_fp(fps[k], k)) return bad(code::integrity);
     for (uint32_t k = 0; k < unbal_slots; ++k)
-        if (un[k].count && !check_unbal(un[k])) return bad(code::integrity);
+        if (un[k].row.count && !check_unbal(un[k])) return bad(code::integrity);
     table_bytes = sizeof(tuning) + 64 + n + 64;
     return ok_status();
 }
@@ -521,7 +546,11 @@ size_t tuning_serialize(const tuning &t, const char *machine, void *out, size_t 
     }
     for (uint32_t k = 0; k < fp_slots; ++k) n += 16 + (t.fp[k].key.count ? block_bytes(t.fp[k].key) : 0);
     const unbal_table *uns[unbal_slots] = {&t.unbal, &t.unbal_w[0], &t.unbal_w[1], &t.unbal_w[2], &t.unbal_w[3]};
-    for (uint32_t k = 0; k < unbal_slots; ++k) n += 16 + (uns[k]->count ? block_bytes(*uns[k]) : 0);
+    for (uint32_t k = 0; k < unbal_slots; ++k) {
+        const unbal_table &u = *uns[k];
+        if (u.row.count) n += block_bytes(u.row) + (u.nmore ? pad8(2 * size_t(u.row.count)) + sizeof(unbal_entry) * u.nmore : 0);
+        n += 16;
+    }
     if (!out || cap < n) return n;
     uint8_t *p = static_cast<uint8_t *>(out);
     std::memset(p, 0, n);
@@ -578,10 +607,17 @@ size_t tuning_serialize(const tuning &t, const char *machine, void *out, size_t 
         if (f.key.count) at = write_block(p, at, f.key);
     }
     for (uint32_t k = 0; k < unbal_slots; ++k) {
-        const uint32_t rec[4] = {0, uns[k]->count ? 1u : 0u, 0, 0};
+        const unbal_table &u = *uns[k];
+        const uint32_t nmore = u.row.count ? u.nmore : 0, rec[4] = {0, u.row.count ? 1u : 0u, nmore, 0};
         std::memcpy(p + at, rec, 16);
         at += 16;
-        if (uns[k]->count) at = write_block(p, at, *uns[k]);
+        if (!u.row.count) continue;
+        at = write_block(p, at, u.row);
+        if (!nmore) continue;
+        std::memcpy(p + at, u.more_at, 2 * size_t(u.row.count));
+        at += pad8(2 * size_t(u.row.count));
+        std::memcpy(p + at, u.more, sizeof(unbal_entry) * nmore);
+        at += sizeof(unbal_entry) * nmore;
     }
     const uint64_t c = checksum(p, n);
     std::memcpy(p + offsetof(header, checksum), &c, 8);

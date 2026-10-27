@@ -56,15 +56,15 @@ mul_tier route_mul(size_t an, size_t bn, bool square, const tuning &tu, core::pq
     mul_tier t;
     if (route_mul_s(an, bn, square, t)) return t;
     const unbal_table &ut = tune_unbal_table(tu, unbal_width ? unbal_width : width);
-    if (!square && an >= 2 * bn && ut.count) {   // an unbalanced shape: by its shorter side and the ratio
-        const unbal_entry &u = query(ut, bn);
+    if (!square && an >= 2 * bn && ut.row.count) {   // an unbalanced shape: by its shorter side and the ratio
+        const unbal_entry *u = unbal_band(ut, an, bn);
         // serially, u52 chunks only past its range: within it one u52 product does the same rows without the chunks'
         // seams and conversions (bh mul_2d 2026-10-27: blocked u52 at 1579-2048 x 3-4 took 1.18-1.33x the single
         // product); on a team the chunks run in parallel, as that width's table says
-        if ((unsigned __int128)an * 16 >= (unsigned __int128)u.ratio16 * bn &&
-            !(unbal_kernel(u.kernel) == unbal_kernel::u52 && an <= core::u52_max_limbs && (unbal_width ? unbal_width : width) <= 1)) {
-            if (unbal_kernel(u.kernel) == unbal_kernel::rows) return mul_tier::basecase;
-            if (blocked) *blocked = u;
+        if (u && !(unbal_kernel(u->kernel) == unbal_kernel::u52 && an <= core::u52_max_limbs &&
+                   (unbal_width ? unbal_width : width) <= 1)) {
+            if (unbal_kernel(u->kernel) == unbal_kernel::rows) return mul_tier::basecase;
+            if (blocked) *blocked = *u;
             return mul_tier::blocked;
         }
     }

@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'src/gen/tuning_default.hpp'
 RULES = ROOT / 'bench/rules'
-MAGIC, VERSION, HEADER = b'SBN4TUNE', 12, 128
+MAGIC, VERSION, HEADER = b'SBN4TUNE', 13, 128
 SLOTS = ('mul_w2', 'sqr_w2', 'mul_w4', 'sqr_w4', 'mul_w8', 'sqr_w8')   # version 5: the width routes, blob order
 LOW_SLOTS = ('mullo_w2', 'sqrlo_w2', 'mullo_w4', 'sqrlo_w4', 'mullo_w8', 'sqrlo_w8')   # version 6
 MID_SLOTS = ('mulmid', 'mulmid_w2', 'mulmid_w4', 'mulmid_w8', 'mulmid_w16')   # versions 7 (the first four), 8
@@ -23,6 +23,7 @@ MID_TABLES = ('key', 'short', 'window')   # version 11: the narrow windows' boun
 MID_TIERS = ('small', 'pq16_ring', 'ntt48_ring', 'full', 'ntt48_middle', 'ntt48_middle_bailey', 'pq16_fold')
 FP_SLOTS = ('fp_mul', 'fp_sqr', 'fp_inv', 'fp_rsqrt', 'fp_div', 'fp_sqrt')   # version 10, plan/tuning.hpp fp_route_op
 UNBAL_SLOTS = ('unbal', 'unbal_w2', 'unbal_w4', 'unbal_w8', 'unbal_w16')   # version 12: the unbalanced products' routes
+# (13: the rows' further ratio bands)
 UNBAL_KERNELS = ('none', 'rows', 'u52', 'pq16', 'ntt48')
 METHODS_ROWS = ('full', 'u52', 'mulders', 'rows')
 PAD = {4: 2, 8: 7}
@@ -77,7 +78,7 @@ def parse(blob):
     mids = len(MID_SLOTS) if version >= 8 else len(MID_SLOTS) - 1 if version == 7 else 0
     want = 2 + (len(SLOTS) if version >= 5 else 0) + mids + (len(FP_SLOTS) if version >= 10 else 0) + \
         (len(UNBAL_SLOTS) if version >= 12 else 0)
-    if version not in (3, 4, 5, 6, 7, 8, 9, 10, 11, VERSION) or size != len(blob) or routes != want:
+    if version not in (3, 4, 5, 6, 7, 8, 9, 10, 11, 12, VERSION) or size != len(blob) or routes != want:
         sys.exit(f'tuning blob: bad header (version {version}, want {VERSION})')
     if fnv(blob[:24] + b'\0' * 8 + blob[32:]) != checksum:
         sys.exit('tuning blob: checksum mismatch')
@@ -134,10 +135,17 @@ def parse(blob):
     unbals = [None] * len(UNBAL_SLOTS)   # versions up to 11: none (every product by its total)
     if version >= 12:
         for k in range(len(UNBAL_SLOTS)):
-            _, present, _, _ = struct.unpack_from('<IIII', blob, at)
+            _, present, nmore, _ = struct.unpack_from('<IIII', blob, at)
             at += 16
             if present:
                 unbals[k], at = read_block(blob, at, False, unbal=True)
+                count = unbals[k]['head'][2]
+                unbals[k]['more_at'], unbals[k]['more'] = [], []
+                if nmore:
+                    unbals[k]['more_at'] = list(struct.unpack_from(f'<{count}H', blob, at))
+                    at += pad8(2 * count)
+                    unbals[k]['more'] = [struct.unpack_from('<IBBBB', blob, at + 8 * i) for i in range(nmore)]
+                    at += 8 * nmore
     if at != len(blob):
         sys.exit('tuning blob: size mismatch')
     return vocabulary, machine, out, lows, widths, wlows, mids, fps, unbals
@@ -266,10 +274,18 @@ def render(path):
         lines.append(f'inline constexpr uint16_t {k}_head[3] = {{{", ".join(map(str, b["head"]))}}};   // offset, classes, keys')
         lines += array('uint16_t', f'{k}_prefix', list(b['prefix']), 16)
         lines += array('uint32_t', f'{k}_key', keys(b['key'], 4), 8)
-        lines.append(f'// {{ratio16, kernel ({", ".join(f"{i} {t}" for i, t in enumerate(UNBAL_KERNELS))}), m, team, 0}}')
+        lines.append(f'// {{ratio16, kernel ({", ".join(f"{i} {t}" for i, t in enumerate(UNBAL_KERNELS))}), m, team, '
+                     'further bands}')
         lines += array('plan::unbal_entry', f'{k}_data', [f'{{{r}u, {kk}, {m}, {t}, {z}}}' for r, kk, m, t, z in b['data']], 4)
-        lines.append(f'inline constexpr plan::unbal_table tuning_{name} = '
-                     f'{{{k}_head[0], {k}_head[1], {k}_head[2], 4, sizeof(plan::unbal_entry), {k}_prefix, {k}_key, {k}_data}};')
+        row = f'{{{k}_head[0], {k}_head[1], {k}_head[2], 4, sizeof(plan::unbal_entry), {k}_prefix, {k}_key, {k}_data}}'
+        if not b['more']:
+            lines.append(f'inline constexpr plan::unbal_table tuning_{name} = {{{row}}};')
+            continue
+        lines.append('// by row: its first further band')
+        lines += array('uint16_t', f'{k}_more_at', b['more_at'], 16)
+        lines.append('// the further bands, by row: {ratio16, kernel, m, team, 0}')
+        lines += array('plan::unbal_entry', f'{k}_more', [f'{{{r}u, {kk}, {m}, {t}, {z}}}' for r, kk, m, t, z in b['more']], 4)
+        lines.append(f'inline constexpr plan::unbal_table tuning_{name} = {{{row}, {k}_more_at, {k}_more, {len(b["more"])}}};')
     lines += ['', '}  // namespace sbn4::gen', '']
     return '\n'.join(lines)
 

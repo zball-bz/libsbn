@@ -18,8 +18,8 @@
 //   tune unbal BASE OUT.bin [rounds=R] [sample=US] [cpus=LIST] [width=W]   the unbalanced products' routes measured
 //                               alone (plan/tune.hpp tune_unbal), serially and at each width within the team (width=W:
 //                               only that width's, 1 the serial one; rows_to=B: only the rows up to bn B, BASE's
-//                               above; rows_from=B: only the rows reaching bn B, BASE's below; coarse: PQ16 thresholds on
-//                               the coarse ratio grid only), written with BASE's other tables
+//                               above; rows_from=B: only the rows reaching bn B, BASE's below; coarse: PQ16 rows of one
+//                               band from the coarse ratio grid, no ratio bands), written with BASE's other tables
 //   tune short BASE OUT.bin [rounds=R] [sample=US]   the mul route's short-side bounds measured alone (plan/tune.hpp
 //                               tune_short: the small dispatch against the route by the total on each shape), written
 //                               with BASE's other tables
@@ -294,19 +294,24 @@ int main(int argc, char **argv) {
         for (unsigned i = 0; i < 5; ++i) {   // the unbalanced routes
             static const char *kernel[] = {"none", "rows", "u52", "pq16", "ntt48"};
             const auto &u = i ? t->unbal_w[i - 1] : t->unbal;
-            if (!u.count) continue;
-            std::printf("unbalanced%s: %u intervals by bn\n", i == 1 ? " w2" : i == 2 ? " w4" : i == 3 ? " w8" : i == 4 ? " w16" : "",
-                        unsigned(u.count));
+            if (!u.row.count) continue;
+            std::printf("unbalanced%s: %u intervals by bn, %u further bands\n",
+                        i == 1 ? " w2" : i == 2 ? " w4" : i == 3 ? " w8" : i == 4 ? " w16" : "", unsigned(u.row.count), unsigned(u.nmore));
             uint64_t lo = 1;
-            for (uint32_t j = 0; j < u.count; ++j) {
-                const auto &e = u.data[j];
-                char what[64];
-                if (e.ratio16 == UINT32_MAX) std::snprintf(what, sizeof what, "by the total");
-                else std::snprintf(what, sizeof what, "from ratio %.4g: %s m %u%s", e.ratio16 / 16.0, kernel[e.kernel & 7], e.m,
-                                   e.team ? ", each chunk's product on the team" : "");
-                if (u.key[j] == UINT32_MAX) std::printf("  %8llu ..          %s\n", (unsigned long long)lo, what);
-                else std::printf("  %8llu .. %8llu %s\n", (unsigned long long)lo, (unsigned long long)u.key[j], what);
-                lo = uint64_t(u.key[j]) + 1;
+            for (uint32_t j = 0; j < u.row.count; ++j) {
+                const auto &e = u.row.data[j];
+                char what[512];
+                int at = 0;
+                if (e.ratio16 == UINT32_MAX) at = std::snprintf(what, sizeof what, "by the total");
+                for (unsigned k = 0; e.ratio16 != UINT32_MAX && k <= e.more && at < int(sizeof what) - 64; ++k) {
+                    const auto &x = k ? u.more[u.more_at[j] + k - 1] : e;
+                    if (x.kernel) at += std::snprintf(what + at, sizeof what - at, "%sfrom %.4g %s m %u%s", k ? ", " : "", x.ratio16 / 16.0,
+                                                      kernel[x.kernel & 7], x.m, x.team ? " (each chunk's product on the team)" : "");
+                    else at += std::snprintf(what + at, sizeof what - at, ", from %.4g by the total", x.ratio16 / 16.0);
+                }
+                if (u.row.key[j] == UINT32_MAX) std::printf("  %8llu ..          %s\n", (unsigned long long)lo, what);
+                else std::printf("  %8llu .. %8llu %s\n", (unsigned long long)lo, (unsigned long long)u.row.key[j], what);
+                lo = uint64_t(u.row.key[j]) + 1;
             }
         }
         if (t->mulmid.key.count) show_mulmid("mulmid", t->mulmid);
@@ -416,12 +421,14 @@ int main(int argc, char **argv) {
     if (!reg.create(opt).ok()) return 2;
     o.team = reg.exec().team;
     if (unbal)
-        std::printf("{\"t\":\"run\",\"bench\":\"tune\",\"harness\":\"v4-tune-unbal-1\",\"dims\":[\"an\",\"bn\"],\"units\":{},"
+        std::printf("{\"t\":\"run\",\"bench\":\"tune\",\"harness\":\"v4-tune-unbal-2\",\"dims\":[\"an\",\"bn\"],\"units\":{},"
                     "\"modes\":{\"hot\":\"plan::tune_unbal: per row bn (the quarter-octave grid 8..2^20) every blocked "
                     "candidate (kernel, chunk m bn, on a team its mode) forced by a one-row table at the largest ratio within an "
-                    "an of 2^22, then the fastest and the route by the total (ver whole) on the ratio grid 2..4096; the one-call "
-                    "path (mul_fresh), serially and at each width within the team; %u rounds of about %.0f us; median ns per "
-                    "call\"}}\n", o.rounds, o.sample_ns / 1e3);
+                    "an of 2^22, then the fastest and the route by the total (ver whole) on the ratio grid 2..4096; PQ16 rows: "
+                    "at each 1/16-octave short side, the route by the total and PQ16 chunks of at most 2, 4, 8 bn on the "
+                    "1/16-octave ratio grid from half the first win to 64 (ratio bands; a band's last point re-timed with "
+                    "twice the rounds); the one-call path (mul_fresh), serially and at each width within the team; %u rounds "
+                    "of about %.0f us; median ns per call\"}}\n", o.rounds, o.sample_ns / 1e3);
     else if (shortm)
         std::printf("{\"t\":\"run\",\"bench\":\"tune\",\"harness\":\"v4-tune-short-1\",\"dims\":[\"an\",\"bn\"],\"units\":{},"
                     "\"modes\":{\"hot\":\"plan::tune_short: per quarter octave of the longer side a from 128 to 2^17, the small "
