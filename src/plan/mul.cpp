@@ -3,6 +3,7 @@
 #include "core/pq16.hpp"
 #include "core/u52.hpp"
 #include "gen/ntt48_rule.hpp"
+#include "gen/pq16_envelope.hpp"
 #include "gen/route_mul.hpp"
 #include "plan/fold.hpp"
 #include "plan/ntt48.hpp"
@@ -48,6 +49,55 @@ mul_tier route_total(size_t an, size_t bn, bool square, const tuning &tu, core::
     return mul_tier::ntt48;
 }
 
+// ---- The cost-planned blocked PQ16 products (tuning::bcost; owner 2026-10-27, docs/design/unbalanced.md §14) ----
+
+core::pq16_shape envelope_shape(unsigned i) noexcept {
+    const auto &g = gen::pq16_envelope_worst[i];
+    return {g.nfull, g.branch, g.radix, false, core::pq16::Recipe(g.recipe), g.bits, g.balanced};
+}
+
+// The serial route by the total's measured cost at `total` (its line in the interval).
+double total_cost(const blocked_costs &bc, uint64_t total) noexcept {
+    const cost_line &l = query(bc.total, total);
+    return double(l.base) + double(l.per_limb) * double(total);
+}
+
+struct blocked_pick {
+    unsigned shape;
+    size_t q;
+    double cost;
+};
+// The cheapest chunks for an x bn by the measured costs (F + q A; b's spectrum once, q applications): each frontier
+// shape (the least cost per limb at this bn, the hull tangent's neighbourhood) with its chunks at capacity (q = ceil(an
+// / capacity)), then at that q evened onto the cheapest shape holding the evened chunk; and that holder at q = 2..4,
+// where the chunks' count steps cost most (the wedge of the few chunks). At most 4 + 7 candidates, each O(1).
+bool blocked_plan(uint64_t an, uint64_t bn, const blocked_costs &bc, blocked_pick &best) noexcept {
+    best = {0, 0, 0};
+    auto consider = [&](unsigned i, uint64_t q) {
+        const blocked_shape_cost &k = bc.shape[i];
+        if (q < 2 || !k.apply_ns) return;
+        const double cost = double(k.forward_ns) + double(q) * double(k.apply_ns);
+        if (best.q && cost >= best.cost) return;
+        if (core::pq16_linear_capacity(envelope_shape(i), bn) < (an + q - 1) / q) return;
+        best = {i, size_t(q), cost};
+    };
+    auto evened = [&](uint64_t q) {
+        if (q < 2) return;
+        const uint32_t h = query(bc.holder, (an + q - 1) / q + bn);
+        if (h < bc.nshape) consider(h, q);
+    };
+    const blocked_frontier &f = query(bc.frontier, bn);
+    for (unsigned k = 0; k < blocked_frontier_width && f.shape[k] < bc.nshape; ++k) {
+        const uint64_t u = core::pq16_linear_capacity(envelope_shape(f.shape[k]), bn);
+        if (!u) continue;
+        const uint64_t q = (an + u - 1) / u;
+        consider(f.shape[k], q);
+        evened(q);
+    }
+    for (uint64_t q = 2; q <= 4; ++q) evened(q);
+    return best.q != 0;
+}
+
 }  // namespace
 
 mul_tier route_mul(size_t an, size_t bn, bool square, const tuning &tu, core::pq16_shape *shape, unsigned width,
@@ -55,6 +105,20 @@ mul_tier route_mul(size_t an, size_t bn, bool square, const tuning &tu, core::pq
     if (an < bn) std::swap(an, bn);
     mul_tier t;
     if (route_mul_s(an, bn, square, t)) return t;
+    // A serial unbalanced shape whose route by the total runs a transform: the cheapest measured chunks against it
+    // (tuning::bcost); the choice to blocked_setup as an entry of m 0 (ratio16: the envelope index | q << 8)
+    const blocked_costs &bc = tu.bcost;
+    if (!square && an >= 2 * bn && bc.nshape && bn >= bc.bn_lo && bn <= bc.bn_hi && (unbal_width ? unbal_width : width) <= 1) {
+        const tune_route &r = tune_route_for(tu, false, 1, uint64_t(an) + bn);
+        if (uint64_t(an) + bn >= r.first_total && bn > tune_short(r, an)) {
+            blocked_pick p;
+            if (blocked_plan(an, bn, bc, p) && p.q < (size_t(1) << 24) && p.cost < total_cost(bc, uint64_t(an) + bn)) {
+                if (blocked) *blocked = unbal_entry{uint32_t(p.shape) | uint32_t(p.q) << 8, uint8_t(unbal_kernel::pq16), 0, 0, 0};
+                return mul_tier::blocked;
+            }
+            return route_total(an, bn, square, tu, shape, width);
+        }
+    }
     const unbal_table &ut = tune_unbal_table(tu, unbal_width ? unbal_width : width);
     if (!square && an >= 2 * bn && ut.row.count) {   // an unbalanced shape: by its shorter side and the ratio
         const unbal_entry *u = unbal_band(ut, an, bn);
@@ -259,6 +323,17 @@ bool blocked_setup(size_t an, size_t bn, const unbal_entry &u, const tuning &tu,
         return true;
     }
     if (k != unbal_kernel::pq16) return false;
+    if (!u.m) {   // the cost planner's choice (route_mul): the envelope's shape ratio16 & 255 in ratio16 >> 8 chunks
+        const unsigned i = u.ratio16 & 255;
+        if (i >= gen::pq16_envelope_count || (u.ratio16 >> 8) < 2) return false;
+        br.q = u.ratio16 >> 8;
+        br.c = (an + br.q - 1) / br.q;
+        br.d = br.q * br.c - an;
+        const spectrum_use uses[2] = {{br.c, bn, spectrum_mode::linear}, {br.c - 1, bn, spectrum_mode::linear}};
+        if (!spectrum_query_on(envelope_shape(i), uses, br.c > 1 ? 2u : 1u, br.sp, tu, 1).ok()) return false;
+        br.pw = 1;
+        return true;
+    }
     // Per chunk multiple m' (the entry's m, then halved down to 2): the chunks as long as the ring of the route's
     // transform at (m' + 1) bn holds with b (a fold's ring there, its shape running them unwrapped), evened out, on the
     // route's first direct shape at their own total or above (route_direct) where its ring is shorter (2026-10-27: past
@@ -488,6 +563,18 @@ void blocked_run(const exec &e, limb *r, const limb *a, size_t an, const limb *b
         }
         at += len;
     }
+}
+
+bool blocked_on(size_t an, size_t bn, core::pq16_shape s, size_t q, const tuning &tu, blocked_route &br) noexcept {
+    if (q < 2 || an < q) return false;
+    br = blocked_route{};
+    br.kernel = unbal_kernel::pq16;
+    br.q = q;
+    br.c = (an + q - 1) / q;
+    br.d = q * br.c - an;
+    br.width = br.pw = 1;
+    const spectrum_use uses[2] = {{br.c, bn, spectrum_mode::linear}, {br.c - 1, bn, spectrum_mode::linear}};
+    return spectrum_query_on(s, uses, br.c > 1 ? 2u : 1u, br.sp, tu, 1).ok() && !br.sp.folds;
 }
 
 [[maybe_unused]] bool fold_in_range(core::pq16_shape s, uint64_t total) noexcept {
@@ -722,6 +809,14 @@ void mul_execute(const mul_plan &p, const exec &e, limb *r, const limb *a, const
         run_route(e, r, a, an, b, bn, p.square, mul_route{mul_tier(p.tier), {}, 1, {}}, rule);
         return;
     }
+}
+
+bool mul_blocked_on(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn, core::pq16_shape s,
+                    size_t q, const tuning &tu) noexcept {
+    blocked_route br;
+    if (!blocked_on(an, bn, s, q, tu, br)) return false;
+    blocked_run(e, r, a, an, b, bn, br, tu);
+    return true;
 }
 
 status mul_fresh(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn, bool square,

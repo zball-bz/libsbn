@@ -6,6 +6,8 @@
 // ending at a PROT_NONE page; nothing allocated; a limit of exactly the quote the same plan, one byte less
 // insufficient; the one-call path on a region the same product; describe naming the kernel and the chunk.
 #include "api/mul.hpp"
+#include "core/pq16.hpp"
+#include "gen/pq16_envelope.hpp"
 #include "plan/mul.hpp"
 #include "region/region.hpp"
 #include "support/gate.hpp"
@@ -240,6 +242,7 @@ int main() {
         }
     }
     tuning t = default_tuning();
+    t.bcost = {};   // the hand table alone (the cost planner: below)
     t.unbal = hand_table();
     for (auto &w : t.unbal_w) w = {};   // the hand table at every width (the default's own width routes left out)
     static unbal_entry product_data[nrows], product_more[3 * nrows];   // the same rows, each chunk's product on the team
@@ -279,6 +282,7 @@ int main() {
     }
     {   // the width-16 class: a call of more than 8 threads routes by unbal_w[3] (on up to 16 ranks), 8 by unbal_w[2]
         tuning tw = default_tuning();
+        tw.bcost = {};
         tw.unbal = {};
         for (auto &w : tw.unbal_w) w = {};
         tw.unbal_w[unbal_width_index(16)] = hand_table();
@@ -300,6 +304,7 @@ int main() {
         static const uint16_t p1[1] = {0};
         static const uint32_t k1[3] = {never, never, never};
         tuning tu = default_tuning();
+        tu.bcost = {};
         tu.unbal = {{uint16_t(key_class(8)), 1, 1, 4, 8, p1, k1, u52_all}};
         for (size_t bn : {1448u, 2048u}) {
             const size_t an = slow ? 6 * bn : 40 * bn;
@@ -314,11 +319,67 @@ int main() {
             on_team(tu, an, bn, a, b, want, false);
         }
     }
+    {   // the PQ16 chunk capacity (the planner's): the longest chunk the codec runs beside bn, in closed form
+        unsigned bad = 0;
+        for (unsigned si = 0; si < sbn4::gen::pq16_envelope_count; ++si) {
+            const auto &g = sbn4::gen::pq16_envelope_worst[si];
+            const sbn4::core::pq16_shape s{g.nfull, g.branch, g.radix, false, sbn4::core::pq16::Recipe(g.recipe), g.bits, g.balanced};
+            const size_t L = sbn4::core::pq16_ring_limbs(s);
+            for (size_t bn = 1; bn <= L + 2; bn += 1 + bn / 7) {
+                const size_t c = sbn4::core::pq16_linear_capacity(s, bn);
+                bad += c ? !sbn4::core::pq16_code_supported(s, c, bn) || sbn4::core::pq16_code_supported(s, c + 1, bn)
+                         : sbn4::core::pq16_code_supported(s, L > bn ? L - bn : 1, bn);
+            }
+        }
+        CHECK_MSG(!bad, "capacity: %u shapes x short sides off", bad);
+    }
+    unsigned planned = 0;
+    if (default_tuning().bcost.nshape) {   // the cost planner (tuning::bcost) on the default tables: chunks the measured
+        // costs pick, the product bit for bit the route by the total's, exact quotes, on a team the width tables
+        const tuning &d = default_tuning();
+        tuning byt = d;
+        byt.bcost = {};
+        byt.unbal = {};
+        for (auto &w : byt.unbal_w) w = {};
+        for (size_t bn : {76u, 99u, 117u, 166u, 215u, 304u, 609u, 1218u, 3444u, 9742u, 23170u, 55108u})
+            for (double k : {2.0, 2.9, 4.4, 7.3, 11.3, 23.0, 61.0}) {
+                const size_t an = size_t(double(bn) * k);
+                if (an > (slow ? 200000u : 1200000u)) continue;
+                vec a(an), b(bn), want(an + bn), got(an + bn);
+                fill(a.data(), an, pattern), fill(b.data(), bn, pattern + 1), ++pattern;
+                sbn4::region reg;
+                sbn4::region_options o;
+                o.bytes = uint64_t(1) << 31;
+                CHECK(reg.create(o).ok());
+                CHECK(mul_fresh(reg.exec(), want.data(), a.data(), an, b.data(), bn, false, byt).ok());
+                mul_plan p, q;
+                CHECK(mul_query(an, bn, false, {}, p, d).ok() && p.frame_bytes <= guard_room);
+                if (mul_tier(p.tier) == mul_tier::blocked) {
+                    ++planned;
+                    CHECK_MSG(std::strcmp(mul_algorithm_name(mul_describe(p).algorithm), "blocked PQ16") == 0 && p.chunk < an,
+                              "%zu x %zu: planned", an, bn);
+                    const sbn4::status st = mul_query(an, bn, false, {p.frame_bytes - 1, 1}, q, d);
+                    CHECK_MSG(st.c == sbn4::code::insufficient && st.needed == p.frame_bytes, "%zu x %zu below the quote", an, bn);
+                }
+                sbn4::frame f(guard + guard_room - p.frame_bytes, p.frame_bytes);
+                mul_execute(p, sbn4::exec{f}, got.data(), a.data(), b.data(), d);
+                CHECK_MSG(got == want && f.used() == 0, "%zu x %zu (tier %u): the planned product", an, bn, unsigned(p.tier));
+                if (team_t) {
+                    mul_plan pt;
+                    CHECK(mul_query(an, bn, false, {0, team_w}, pt, d).ok());
+                    vec r(an + bn, 7);
+                    sbn4::frame g(guard + guard_room - pt.frame_bytes, pt.frame_bytes);
+                    mul_execute(pt, sbn4::exec{g, sbn4::team_view{team_t, 0, team_w}}, r.data(), a.data(), b.data(), d);
+                    CHECK_MSG(r == want, "%zu x %zu on %u ranks", an, bn, team_w);
+                }
+            }
+        CHECK(planned >= 20);
+    }
     CHECK(blocked_u52 >= 10 && blocked_pq16 >= 10 && blocked_ntt48 >= (slow ? 2u : 6u) && rows >= 5 && whole >= 10 &&
           (!team_t || (team_blocked >= 20 && team_products >= 10)));
     std::printf("unbal_gate: blocked u52 %u, blocked PQ16 %u, blocked NTT48 %u, rows %u, by the total %u; on a team of %u: "
-                "%u chunks per rank, %u products on it; %.2f s\n", blocked_u52, blocked_pq16, blocked_ntt48, rows, whole, team_w,
-                team_blocked, team_products, gate::seconds() - t0);
+                "%u chunks per rank, %u products on it; cost-planned %u; %.2f s\n", blocked_u52, blocked_pq16, blocked_ntt48, rows,
+                whole, team_w, team_blocked, team_products, planned, gate::seconds() - t0);
     if (team_t) sbn4::team_destroy(team_t);
     munmap(guard, guard_room + 4096);
     return gate::finish("unbal_gate");

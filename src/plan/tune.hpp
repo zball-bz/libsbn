@@ -85,7 +85,7 @@ struct tune_options {
 enum class tune_kind : uint8_t {
     pq16 = 0, u52 = 1, ntt48 = 2, small = 3, fold = 4, mullo = 5, mid_small = 6, mid_pq16 = 7, mid_ntt48 = 8, mid_full = 9,
     mid_ntt48m = 10, mid_ntt48mb = 11, mid_pq16f = 12, fp_mul = 13, fp_sqr = 14, fp_inv = 15, fp_rsqrt = 16, fp_div = 17, fp_sqrt = 18,
-    unbal = 19
+    unbal = 19, cost = 20
 };
 
 struct tune_sample {
@@ -179,6 +179,18 @@ inline constexpr uint64_t fp_key_hi = uint64_t(1) << 22;
 // small samples: role 0 the small dispatch, 1 the route by the total.
 size_t tune_short_stack_bytes() noexcept;
 status tune_short(frame &stack, const tune_options &, const tuning &base, const char *machine, void *out, size_t cap,
+                  size_t &bytes, tune_report report = nullptr, void *ctx = nullptr) noexcept;
+// The cost-planned blocked products' tables (tuning::bcost, docs/design/unbalanced.md §14), measured alone and written
+// with every other table of `base`, serially: per admitted PQ16 shape its blocked loop (mul_blocked_on) at a reference
+// short side bn = ring / 6 with chunks at the shape's capacity, at 2 and 6 chunks: A = (T6 - T2) / 4 and F = T2 - 2 A
+// (the costs in the loop, its caches and memory traffic included); the frontier on the 1/32-octave grid of bn from
+// bn_lo to bn_hi (the 4 shapes of least A / capacity); the holder (the cheapest A + F / 3 among the shapes whose ring holds
+// a total at every split); and the route by the total (base's tables without the unbalanced routes and the short-side
+// bound) at both ends of each of its intervals, cut at every 1/8 octave, a line per piece. cost samples: role 0 the
+// loop (np: the chunks), 1 the route by the total.
+inline constexpr uint32_t tune_bcost_bn_lo = 76, tune_bcost_bn_hi = 55108;
+size_t tune_costs_stack_bytes() noexcept;
+status tune_costs(frame &stack, const tune_options &, const tuning &base, const char *machine, void *out, size_t cap,
                   size_t &bytes, tune_report report = nullptr, void *ctx = nullptr) noexcept;
 size_t tune_unbal_stack_bytes() noexcept;
 status tune_unbal(frame &stack, const tune_options &, const tuning &base, const char *machine, void *out, size_t cap,

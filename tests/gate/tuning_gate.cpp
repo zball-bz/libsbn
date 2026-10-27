@@ -278,11 +278,17 @@ int main() {
             static unbal_entry one_band[3];
             std::memcpy(one_band, good, sizeof good);
             one_band[1].more = 0;
-            const sbn4::plan::tuning m = with(one_band, 0, nullptr, 0);
+            sbn4::plan::tuning m = with(one_band, 0, nullptr, 0);
+            m.bcost = {};
             auto [ub, k] = bytes_of(m);
             uint8_t *p = reinterpret_cast<uint8_t *>(ub.data());
-            const uint32_t v12 = 12;
+            uint32_t v12 = 12, routes = 0;
+            k -= 16;   // version 14's cost record (absent: 16 zero bytes) dropped, one route fewer
             std::memcpy(p + 8, &v12, 4);
+            std::memcpy(p + 12, &k, 4);
+            std::memcpy(&routes, p + 96, 4);
+            routes -= 1;
+            std::memcpy(p + 96, &routes, 4);
             uint64_t h = 0xcbf29ce484222325ull;
             for (size_t i = 0; i < k; ++i) h = (h ^ (i >= 24 && i < 32 ? 0 : p[i])) * 0x100000001b3ull;   // FNV-1a, checksum 0
             std::memcpy(p + 24, &h, 8);
@@ -291,6 +297,23 @@ int main() {
             const sbn4::plan::tuning *u = nullptr;
             CHECK_MSG(sbn4::plan::tuning_install(tf, ub.data(), k, u).ok() && u && u->unbal.nmore == 0 && same_routes(u->unbal, m.unbal),
                       "a version 12 unbalanced route");
+        }
+        if (def.bcost.nshape) {   // the cost planner's tables (version 14) round-trip; a bad index is refused
+            auto [cb, k] = bytes_of(def);
+            std::vector<uint64_t> um(1 << 17);
+            sbn4::frame tf(um.data(), um.size() * 8);
+            const sbn4::plan::tuning *u = nullptr;
+            CHECK_MSG(sbn4::plan::tuning_install(tf, cb.data(), k, u).ok() && u && u->bcost.nshape == def.bcost.nshape &&
+                          !std::memcmp(u->bcost.shape, def.bcost.shape, def.bcost.nshape * sizeof(*def.bcost.shape)) &&
+                          u->bcost.total.count == def.bcost.total.count && u->bcost.frontier.count == def.bcost.frontier.count,
+                      "the cost planner's tables");
+            sbn4::plan::tuning m = def;
+            static sbn4::plan::blocked_frontier fr[1024];
+            std::memcpy(fr, def.bcost.frontier.data, def.bcost.frontier.count * sizeof(fr[0]));
+            fr[0].shape[0] = 250;   // no such shape
+            m.bcost.frontier.data = fr;
+            auto [bb, kb] = bytes_of(m);
+            CHECK(sbn4::plan::tuning_check(bb.data(), kb, need).c == sbn4::code::integrity);
         }
         static unbal_entry bad[4][3];
         for (auto &b : bad) std::memcpy(b, good, sizeof good);

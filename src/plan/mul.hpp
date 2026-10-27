@@ -139,6 +139,12 @@ void mul_execute(const mul_plan &, const exec &e, core::limb *r, const core::lim
 status mul_fresh(const exec &e, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
                  bool square, const tuning &tu = default_tuning()) noexcept;
 
+// Offline measurement (tune costs, plan/tune.hpp): r[0 .. an + bn) = a b by the blocked tier's serial PQ16 loop on the
+// shape s in q evened chunks (an >= q), as the tier runs it (the tables, b's spectrum, each chunk's application);
+// false, r untouched, where the shape does not run the chunks directly. e.stack holds the loop's need.
+bool mul_blocked_on(const exec &e, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
+                    core::pq16_shape s, size_t q, const tuning &tu = default_tuning()) noexcept;
+
 // What a plan runs (contract 05's explanation; bh's per-point facts). codec: PQ16's recipe (0 PFA/PQ, 1 CT/PQ), plus
 // 8 for balanced digits (bh's codec ids).
 enum class mul_algorithm : uint8_t { basecase, u52, pq16, pq16_fold, ntt48_flat, ntt48_bailey, ntt48_fold, blocked_u52,

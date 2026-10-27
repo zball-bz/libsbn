@@ -208,6 +208,36 @@ inline const unbal_entry *unbal_band(const unbal_table &t, uint64_t an, uint64_t
     return unbal_kernel(u->kernel) == unbal_kernel::none ? nullptr : u;
 }
 
+// The cost-planned blocked PQ16 products (version 14; owner 2026-10-27: the chunks' transform from measured costs, the
+// hull tangent and the wedge, docs/design/unbalanced.md §14): per admitted shape (gen::pq16_envelope_worst order) the
+// measured cost of one chunk's application A and of b's spectrum F (the tables and the forward), in the blocked loop;
+// by bn the frontier: the shapes of the least cost per limb A / capacity, best first (the tangent's neighbourhood on the
+// lower hull of (ring, A)); by a chunk's total the cheapest shape holding it at every split; and the serial route by
+// the total's cost by total (a line per interval). A serial unbalanced product with bn in [bn_lo, bn_hi] runs the
+// cheapest of these chunks against the route by the total (plan/mul.cpp blocked_plan); other shapes by tuning::unbal.
+struct blocked_shape_cost {
+    uint32_t apply_ns, forward_ns;   // 0 0: not measured (never planned)
+};
+static_assert(sizeof(blocked_shape_cost) == 8);
+inline constexpr unsigned blocked_frontier_width = 4;
+struct blocked_frontier {
+    uint8_t shape[blocked_frontier_width];   // envelope indices, best first; 0xff: none
+    uint32_t reserved;
+};
+static_assert(sizeof(blocked_frontier) == 8);
+struct cost_line {
+    float base, per_limb;   // ns at total T: base + per_limb T
+};
+static_assert(sizeof(cost_line) == 8);
+struct blocked_costs {
+    const blocked_shape_cost *shape = nullptr;   // nshape entries (nshape 0: no cost planner)
+    uint32_t nshape = 0;
+    uint32_t bn_lo = 0, bn_hi = 0;               // the short sides it plans
+    key_table<uint32_t, blocked_frontier> frontier = {};   // by bn
+    key_table<uint32_t, uint32_t> holder = {};             // by a chunk's total c + bn: an envelope index
+    key_table<uint32_t, cost_line> total = {};             // by an + bn
+};
+
 // The team widths with routes of their own (owner 2026-10-22: the multithreaded curve as smooth as the serial one):
 // products on 2, 4 or 8 ranks choose among the shapes measured at that width (split where the shape splits, else
 // serial), the folds whose ring splits, u52 and NTT48, as the serial route does among its own.
@@ -231,6 +261,7 @@ struct tuning {
     // (unbal_width_index: 2, 4, 8, and 16 for a call of more than 8 threads; row.count 0: the serial one): on a team whole
     // chunks go to ranks, so a width blocks only with enough chunks (docs/design/unbalanced.md §13 steps 3, 5).
     unbal_table unbal, unbal_w[4];
+    blocked_costs bcost = {};   // serial
 };
 // The middle product's team widths: the product's and 16 (its NTT48 rings and full product on 16 ranks, as the L tier's
 // own width classes; its PQ16 rings on 8 of them).

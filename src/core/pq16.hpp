@@ -27,6 +27,10 @@ bool pq16_supported(pq16_shape, size_t an, size_t bn) noexcept;
 // and codec studies (bench/ndjson/pq16shape.cpp), never the runtime path.
 bool pq16_code_supported(pq16_shape, size_t an, size_t bn) noexcept;
 
+// The longest an with pq16_code_supported(shape, an, bn) (0: none): the codec's digit count and length caps in
+// closed form (the blocked tier's chunk capacity; O(1)).
+size_t pq16_linear_capacity(pq16_shape, size_t bn) noexcept;
+
 // Bytes pq16_prepare takes from the tables frame for this shape (beyond the published,
 // build-time root bank in .rodata).
 size_t pq16_table_bytes(pq16_shape) noexcept;

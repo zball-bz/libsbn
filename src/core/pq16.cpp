@@ -462,6 +462,42 @@ namespace sbn4::core {
 bool pq16_supported(pq16_shape s, size_t an, size_t bn) noexcept { return pq16::supported(s, an, bn, 1) && pq16::admitted(s); }
 bool pq16_code_supported(pq16_shape s, size_t an, size_t bn) noexcept { return pq16::supported(s, an, bn, 1); }
 
+size_t pq16_linear_capacity(pq16_shape s, size_t bn) noexcept {
+    using namespace pq16;
+    constexpr size_t top = size_t(1) << 20;   // supported's operand bound
+    if (!bn || bn > top || !s.branch || (s.branch & (s.branch - 1)) || s.nfull != s.branch * s.radix ||
+        (s.radix != 1 && s.radix != 3 && s.radix != 5 && s.radix != 7))
+        return 0;
+    size_t an = 0;
+    if (s.balanced || s.bits > 16) {   // variable_supported: digits within 2 nfull, the length caps
+        if (s.centered || s.bits < 16 || s.bits > 20 || s.recipe != Recipe::CooleyTukeyPQ || s.branch < 128) return 0;
+        const unsigned cap = s.balanced ? balanced_cap(s.bits, s.radix)
+                                        : s.bits == 17 ? 32768 : s.bits == 18 ? (s.radix == 5 ? 5120 : 8192) : s.bits == 19 ? 2048 : 0;
+        const size_t limit = s.bits == 16 ? 262144 : 16384;
+        if (s.nfull > cap || (s.bits == 16 && !s.balanced) || bn >= limit) return 0;
+        const size_t d2 = 2 * size_t(s.nfull), b64 = 64 * bn, qb = b64 / s.bits;
+        if (s.balanced) {   // floor(64 an / bits) + qb + 1 <= 2 nfull
+            if (qb + 1 > d2) return 0;
+            an = ((d2 - qb) * s.bits - 1) / 64;
+        } else {   // ceil(64 an / bits) + ceil(64 bn / bits) - 1 <= 2 nfull
+            const size_t cb = qb + (b64 % s.bits != 0);
+            if (cb > d2 + 1) return 0;
+            an = (d2 + 1 - cb) * s.bits / 64;
+        }
+        an = std::min(an, limit - bn);
+        if (an + bn < 256) return 0;
+    } else {   // 16-bit unsigned PFA / CT: 2 (an + bn) <= nfull
+        if (s.centered || s.bits != 16 || s.branch < 128) return 0;
+        if (s.recipe == Recipe::CooleyTukeyPQ ? (s.radix == 1 || s.nfull > 32768)
+                                              : (s.recipe != Recipe::PfaPQ || s.nfull > PQ16_MAX_N ||
+                                                 (s.radix == 7 && s.nfull > PQ16_PFA7_MAX_N)))
+            return 0;
+        if (2 * bn >= s.nfull) return 0;
+        an = s.nfull / 2 - bn;
+    }
+    return std::min(an, top);
+}
+
 size_t pq16_table_bytes(pq16_shape s) noexcept { return pq16::table_bytes(s); }
 
 const pq16::Tables *pq16_prepare(frame &tables, pq16_shape s) noexcept { return pq16::prepare(tables, s); }
