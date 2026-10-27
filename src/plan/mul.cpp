@@ -70,31 +70,37 @@ struct blocked_pick {
 // The cheapest chunks for an x bn by the measured costs (F + q A; b's spectrum once, q applications): each frontier
 // shape (the least cost per limb at this bn, the hull tangent's neighbourhood) with its chunks at capacity (q = ceil(an
 // / capacity)), then at that q evened onto the cheapest shape holding the evened chunk; and that holder at q = 2..4,
-// where the chunks' count steps cost most (the wedge of the few chunks). At most 4 + 7 candidates, each O(1).
-bool blocked_plan(uint64_t an, uint64_t bn, const blocked_costs &bc, blocked_pick &best) noexcept {
+// where the chunks' count steps cost most. The wedge of the rounding is about 1 / q0 wide (q0: the tangent shape's
+// chunks), so with few chunks smaller rings in more chunks compete (2026-10-27: 131072 x 8192, the frontier's rings of
+// 49152-114688 limbs in 2-4 chunks, 1.12x a ring of 24576 in 8): for a product the route by the total puts at w >= 40 us,
+// the holder at every q from q0 - 1 to min(3 q0, q0 + 16) as well (at most ~20 more O(1) candidates, < 1 % of it).
+bool blocked_plan(uint64_t an, uint64_t bn, const blocked_costs &bc, double w, blocked_pick &best) noexcept {
     best = {0, 0, 0};
-    auto consider = [&](unsigned i, uint64_t q) {
+    auto consider = [&](unsigned i, uint64_t q) {   // (its capacity holds the chunks)
         const blocked_shape_cost &k = bc.shape[i];
         if (q < 2 || !k.apply_ns) return;
         const double cost = double(k.forward_ns) + double(q) * double(k.apply_ns);
-        if (best.q && cost >= best.cost) return;
-        if (core::pq16_linear_capacity(envelope_shape(i), bn) < (an + q - 1) / q) return;
-        best = {i, size_t(q), cost};
+        if (!best.q || cost < best.cost) best = {i, size_t(q), cost};
     };
-    auto evened = [&](uint64_t q) {
+    auto evened = [&](uint64_t q) {   // the holder runs the chunk's total at every split: no capacity to check
         if (q < 2) return;
         const uint32_t h = query(bc.holder, (an + q - 1) / q + bn);
         if (h < bc.nshape) consider(h, q);
     };
     const blocked_frontier &f = query(bc.frontier, bn);
+    uint64_t q0 = 0;
     for (unsigned k = 0; k < blocked_frontier_width && f.shape[k] < bc.nshape; ++k) {
         const uint64_t u = core::pq16_linear_capacity(envelope_shape(f.shape[k]), bn);
         if (!u) continue;
         const uint64_t q = (an + u - 1) / u;
+        if (!q0) q0 = q;
         consider(f.shape[k], q);
         evened(q);
     }
     for (uint64_t q = 2; q <= 4; ++q) evened(q);
+    if (w >= 40000 && q0)
+        for (uint64_t q = std::max<uint64_t>(q0, 6) - 1, e = std::min(3 * q0, q0 + 16); q <= e; ++q)
+            if (q > 4) evened(q);
     return best.q != 0;
 }
 
@@ -111,8 +117,13 @@ mul_tier route_mul(size_t an, size_t bn, bool square, const tuning &tu, core::pq
     if (!square && an >= 2 * bn && bc.nshape && bn >= bc.bn_lo && bn <= bc.bn_hi && (unbal_width ? unbal_width : width) <= 1) {
         const tune_route &r = tune_route_for(tu, false, 1, uint64_t(an) + bn);
         if (uint64_t(an) + bn >= r.first_total && bn > tune_short(r, an)) {
+            // below the least ratio the tuner saw chunks win there (less a margin), no candidate is priced
+            // (2026-10-27: the search added 70-80 ns to the queries it lost at ratios 2-4)
+            const blocked_frontier &fr = query(bc.frontier, bn);
+            const double w = (unsigned __int128)an * 16 < (unsigned __int128)fr.ratio16 * bn ? 0 : total_cost(bc, uint64_t(an) + bn);
             blocked_pick p;
-            if (blocked_plan(an, bn, bc, p) && p.q < (size_t(1) << 24) && p.cost < total_cost(bc, uint64_t(an) + bn)) {
+            if (w > 0 && blocked_plan(an, bn, bc, w, p) &&
+                p.q < (size_t(1) << 24) && p.cost < w) {
                 if (blocked) *blocked = unbal_entry{uint32_t(p.shape) | uint32_t(p.q) << 8, uint8_t(unbal_kernel::pq16), 0, 0, 0};
                 return mul_tier::blocked;
             }

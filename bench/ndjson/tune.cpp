@@ -339,7 +339,7 @@ int main(int argc, char **argv) {
             uint64_t lo = 1;
             for (uint32_t j = 0; j < bc.frontier.count; ++j) {
                 const auto &f = bc.frontier.data[j];
-                std::printf("  bn %8llu ..", (unsigned long long)lo);
+                std::printf("  bn %8llu .. (ratio %.4g)", (unsigned long long)lo, f.ratio16 / 16.0);
                 for (unsigned k = 0; k < sbn4::plan::blocked_frontier_width && f.shape[k] != 0xff; ++k) {
                     const auto &g = sbn4::gen::pq16_envelope_worst[f.shape[k]];
                     std::printf(" %u:%ub%u(A %u F %u)", g.nfull, unsigned(g.bits), unsigned(g.radix), bc.shape[f.shape[k]].apply_ns,

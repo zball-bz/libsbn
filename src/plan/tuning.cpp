@@ -395,7 +395,7 @@ bool check_bcost(const blocked_costs &b) {
     auto priced = [&](uint32_t i) { return i < b.nshape && b.shape[i].apply_ns > 0; };
     for (uint32_t i = 0; i < b.frontier.count; ++i) {
         const blocked_frontier &f = b.frontier.data[i];
-        if (f.reserved) return false;
+        (void)f.ratio16;   // any: a hint below which the planner is not asked
         for (unsigned k = 0; k < blocked_frontier_width; ++k)
             if (f.shape[k] != 0xff && !priced(f.shape[k])) return false;
     }

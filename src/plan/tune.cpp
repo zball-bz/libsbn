@@ -2326,12 +2326,17 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
         }
         gb[ng] = b, gf[ng++] = f;
     }
-    size_t nf = 0;
-    for (unsigned j = 0; j < ng; ++j) {
-        const uint64_t end = j + 1 < ng ? gb[j + 1] - 1 : inf;
-        if (nf && !std::memcmp(&fd[nf - 1], &gf[j], sizeof gf[j])) fe[nf - 1] = end;
-        else fe[nf] = end, fd[nf++] = gf[j];
-    }
+    auto merge = [&] {   // neighbours of the same shapes merged, the least ratio16 kept
+        size_t n = 0;
+        for (unsigned j = 0; j < ng; ++j) {
+            const uint64_t end = j + 1 < ng ? gb[j + 1] - 1 : inf;
+            if (n && !std::memcmp(fd[n - 1].shape, gf[j].shape, sizeof gf[j].shape))
+                fe[n - 1] = end, fd[n - 1].ratio16 = std::min(fd[n - 1].ratio16, gf[j].ratio16);
+            else fe[n] = end, fd[n++] = gf[j];
+        }
+        return n;
+    };
+    size_t nf = merge();
     // The holder: by a chunk's total, the cheapest (A + F / 3) priced shape whose ring holds it at every split.
     unsigned *order = stack.take<unsigned>(ns);
     uint64_t *tcap = stack.take<uint64_t>(ns);
@@ -2385,8 +2390,27 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
     }
     pe[np - 1] = inf;
     tuning t = base;
-    t.bcost = {sc, ns, tune_bcost_bn_lo, tune_bcost_bn_hi, make_table<uint32_t>(stack, key_class(8), fe, fd, nf),
-               make_table<uint32_t>(stack, key_class(8), he, hd, nh), make_table<uint32_t>(stack, key_class(8), pe, pd, np)};
+    const key_table<uint32_t, uint32_t> holder = make_table<uint32_t>(stack, key_class(8), he, hd, nh);
+    const key_table<uint32_t, cost_line> lines = make_table<uint32_t>(stack, key_class(8), pe, pd, np);
+    t.bcost = {sc, ns, tune_bcost_bn_lo, tune_bcost_bn_hi, make_table<uint32_t>(stack, key_class(8), fe, fd, nf), holder, lines};
+    // The prefilter: per grid point, the least 1/16-octave ratio (2 .. 64) at which the planner (these tables, no
+    // prefilter) chooses chunks at the point and at its interval's end, two steps lower; none: 64.
+    for (unsigned j = 0; j < ng; ++j) {
+        uint32_t r16 = 16 * 64;
+        const uint64_t ends[2] = {gb[j], j + 1 < ng ? gb[j + 1] - 1 : gb[j]};
+        for (uint64_t b : ends)
+            for (int i = 16; i <= 96; ++i) {
+                const uint64_t an = uint64_t(std::llround(double(b) * std::exp2(i / 16.0)));
+                if (an > cost_an) break;
+                if (route_mul(size_t(an), size_t(b), false, t) == mul_tier::blocked) {
+                    r16 = std::min(r16, uint32_t(16 * std::exp2((i - 2) / 16.0)));
+                    break;
+                }
+            }
+        gf[j].ratio16 = std::max<uint32_t>(r16, 32);
+    }
+    nf = merge();
+    t.bcost.frontier = make_table<uint32_t>(stack, key_class(8), fe, fd, nf);
     bytes = tuning_serialize(t, machine, out, cap);
     if (bytes > cap) {
         status r;

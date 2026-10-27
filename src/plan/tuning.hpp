@@ -222,7 +222,8 @@ static_assert(sizeof(blocked_shape_cost) == 8);
 inline constexpr unsigned blocked_frontier_width = 4;
 struct blocked_frontier {
     uint8_t shape[blocked_frontier_width];   // envelope indices, best first; 0xff: none
-    uint32_t reserved;
+    uint32_t ratio16;   // below 16 an < ratio16 bn the route by the total, unpriced: two 1/16-octave steps below the
+                        // least ratio at which the planner chose chunks at the interval's ends (tune_costs)
 };
 static_assert(sizeof(blocked_frontier) == 8);
 struct cost_line {
