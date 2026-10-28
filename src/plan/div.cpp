@@ -16,8 +16,9 @@ using core::limb;
 using fp::fx;
 using fp::fxr;
 
-// A block's estimate is one guard limb below the integer grid, within E / B of W / b (fdiv E = 4; blocks: 1/b 4, the cut
-// window 1, the floor 1). A guard limb in [G, B - 1 - G] decides the floor and a positive residue; G covers both.
+// A block's estimate is one guard limb below the integer grid, within E / B of W / b (fdiv E = 4; blocks: 1/b 4 and the
+// S kernel's high product 4, or 1/b 4, the cut window 1 and the floor 1). A guard limb in [G, B - 1 - G] decides the floor
+// and a positive residue; G covers each.
 constexpr limb guard_margin = 16;
 constexpr int64_t guard_leps = -62;   // the fp entries' grid L2 = floor((leps - 2) / 64) = -1
 
@@ -184,6 +185,23 @@ status fp_inv_need(int64_t k, size_t nb, unsigned threads, uint64_t &bytes, cons
     return st;
 }
 
+// Blocks above the S kernel's range: the estimate's products on Y's stored spectrum where the (s + 3) x (s + 2)
+// product's route is PQ16 and its shape runs both blocks' products (the top block's W has s0 + 2 limbs).
+void estimate_plan(div_plan &p, size_t s0, const tuning &tu) noexcept {
+    const size_t s = size_t(p.s);
+    p.yspec = 0;
+    p.ysp = spectrum_plan{};
+    if (s + 3 <= size_t(fp_inline_max)) return;
+    core::pq16_shape shape{};
+    if (route_mul(s + 3, s + 2, false, tu, &shape) != mul_tier::pq16) return;
+    const spectrum_use uses[2] = {{uint64_t(s + 2), uint64_t(s + 3), spectrum_mode::linear},
+                                  {uint64_t(s0 + 2), uint64_t(s + 3), spectrum_mode::linear}};
+    spectrum_plan sp{};
+    if (!spectrum_query_on(shape, uses, 2, sp, tu).ok()) return;
+    p.yspec = 1;
+    p.ysp = sp;
+}
+
 // The blocks: t of them for qn limbs (plan/div.hpp's targets).
 uint64_t block_count(size_t qn, size_t nb) noexcept {
     uint64_t target;
@@ -217,8 +235,9 @@ status single_quote(div_plan &p, const tuning &tu, int force) noexcept {
     return ok_status();
 }
 
-// blocks: Z (s + 2), Y (s + 3), then the fp inverse or, after it, W (s + nb), P (2 s + 5), X (L), R (nb), the ring's
-// hold and the largest of its forward, a block's product (the top block's and the others') and the residue step.
+// blocks: Z (s + 2), Y (s + 3), then the fp inverse or, after it, W (s + nb), P (2 s + 6), Qe (s + 3), X (L), R (nb),
+// the ring's hold and the largest of its forward, a block's product (the top block's and the others'; none for the S
+// kernel's high product) and the residue step.
 status blocks_quote(div_plan &p, const tuning &tu, int force) noexcept {
     const size_t nb = size_t(p.nb), qn = size_t(p.na - p.nb + 1), s = size_t(p.s), t = size_t(p.t);
     const size_t s0 = qn - (t - 1) * s;
@@ -227,12 +246,16 @@ status blocks_quote(div_plan &p, const tuning &tu, int force) noexcept {
     if (!st.ok()) return st;
     residue_plan(p, s + 1, tu, force);
     const mul_rule rule{&tu, p.threads, false};
-    const uint64_t prod = std::max(mul_need_of(s + 3, s + 2, false, rule).frame, mul_need_of(s + 3, s0 + 2, false, rule).frame);
+    estimate_plan(p, s0, tu);
+    const uint64_t prod = s + 3 <= size_t(fp_inline_max) ? 0   // the S kernel's high product (machine stack)
+                          : p.yspec ? std::max(p.ysp.forward_bytes, p.ysp.apply_bytes)
+                          : std::max(mul_need_of(s + 3, s + 2, false, rule).frame, mul_need_of(s + 3, s0 + 2, false, rule).frame);
     const uint64_t step = std::max(std::max<uint64_t>(residue_kind(p.residue) == residue_kind::ring ? p.sp.forward_bytes : 0,
                                                       prod),
                                    residue_step_bytes(p, s + 1, rule));
-    const uint64_t res = limbs_bytes(s + nb) + limbs_bytes(2 * s + 5) + limbs_bytes(p.ring) + limbs_bytes(nb) +
-                         engine_hold_bytes(p) + step;
+    const uint64_t res = limbs_bytes(s + nb) + limbs_bytes(2 * s + 6) + limbs_bytes(s + 3) + limbs_bytes(p.ring) +
+                         limbs_bytes(nb) + engine_hold_bytes(p) +
+                         (p.yspec ? p.ysp.table_bytes + take_bytes(p.ysp.spectrum_bytes) : 0) + step;
     p.frame_bytes = limbs_bytes(s + 2) + limbs_bytes(s + 3) + std::max(fpb, res);
     return ok_status();
 }
@@ -289,8 +312,21 @@ void run_blocks(const div_plan &p, const exec &e, limb *q, limb *r, const limb *
     SBN4_INVARIANT(st.ok(), "div blocks: the fp inverse within the plan's quote");
     (void)st;
     grid_limbs(Y, s + 3, Z, o, gy);
-    limb *W = e.stack.take<limb>(s + nb), *P = e.stack.take<limb>(2 * s + 5), *X = e.stack.take<limb>(size_t(p.ring));
-    limb *R = e.stack.take<limb>(nb);
+    limb *W = e.stack.take<limb>(s + nb), *P = e.stack.take<limb>(2 * s + 6), *Qe = e.stack.take<limb>(s + 3);
+    limb *X = e.stack.take<limb>(size_t(p.ring)), *R = e.stack.take<limb>(nb);
+    // the estimate by the S kernel's high product where it runs inline (s + 3 <= fp_inline_max: about half the full
+    // product, no frame), Y at its grid
+    const bool high = s + 3 <= size_t(fp_inline_max);
+    const void *ytab = nullptr;
+    void *ys = nullptr;
+    if (p.yspec) {   // Y's spectrum once (its tables, its forward)
+        ytab = spectrum_tables(p.ysp, e.stack, e.team);
+        ys = e.stack.take(size_t(p.ysp.spectrum_bytes), 64);
+        spectrum_forward(p.ysp, ytab, e, ys, Y, s + 3);
+    }
+    size_t yl = s + 3;
+    while (yl > 1 && !Y[yl - 1]) --yl;
+    const fx yf{Y, gy + int64_t(yl), uint64_t(yl)};
     const residue_engine eng = engine_prepare(p, e, b);
     // the first remainder: a's top nb - 1 limbs; the top block takes what the others leave
     std::memcpy(R, a + qn, (nb - 1) * sizeof(limb));
@@ -301,11 +337,25 @@ void run_blocks(const div_plan &p, const exec &e, limb *q, limb *r, const limb *
         const bool last = j + 1 == t;
         std::memcpy(W, a + (pos - sj), sj * sizeof(limb));
         std::memcpy(W + sj, R, nb * sizeof(limb));
-        // the estimate: W's top sj + 2 limbs (W / B^(nb - 2)) times Y, from limb s + 2 (grid -1); zero above a short
-        // top block's product, so every block's estimate has the queried s + 1 limbs (s + 3 with the guard and a carry)
-        mul_by_rule(e, P, Y, s + 3, W + (nb - 2), sj + 2, false, rule);
-        if (sj < s) std::memset(P + (s + sj + 5), 0, (s - sj) * sizeof(limb));
-        limb *Qe = P + (s + 2);
+        // the estimate W Y / B^(nb + s + 1) at grid -1 into Qe (s + 3 limbs: the guard, the queried s + 1 and a carry):
+        // the S kernel's high product of W and Y; else W's top sj + 2 limbs (W / B^(nb - 2)) times Y, its limbs from
+        // s + 2 (zero above a short top block's product)
+        if (high) {
+            size_t wl = sj + nb;
+            while (wl && !W[wl - 1]) --wl;
+            if (!wl) {
+                std::memset(Qe, 0, (s + 3) * sizeof(limb));
+            } else {
+                const fx wf{W, int64_t(wl), uint64_t(wl)};
+                const fxr po = sbn4_fp_mul(P, &wf, &yf, guard_leps);
+                grid_limbs(Qe, s + 3, P, po, -1);
+            }
+        } else {
+            if (p.yspec) spectrum_apply(p.ysp, ytab, e, P, W + (nb - 2), sj + 2, ys, Y, s + 3, spectrum_mode::linear, tu);
+            else mul_by_rule(e, P, Y, s + 3, W + (nb - 2), sj + 2, false, rule);
+            if (sj < s) std::memset(P + (s + sj + 5), 0, (s - sj) * sizeof(limb));
+            std::memcpy(Qe, P + (s + 2), (s + 3) * sizeof(limb));
+        }
         const bool certain = settle(Qe, s + 1);
         limb *qc = Qe + 1;
         if (last && (want == residue_want::exact || (want == residue_want::quotient && certain))) {
@@ -435,7 +485,7 @@ status fdiv_residue(const exec &e, limb *q, limb *r, const limb *a, size_t na, c
 }
 
 div_info div_describe(const div_plan &p) noexcept {
-    return {div_method(p.method), residue_kind(p.residue), p.s, p.t, p.ring};
+    return {div_method(p.method), residue_kind(p.residue), p.yspec != 0, p.s, p.t, p.ring};
 }
 
 const char *div_method_name(div_method m) noexcept {

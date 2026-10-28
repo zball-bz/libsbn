@@ -33,7 +33,7 @@ sbn4::region reg;
 uint8_t *guard = nullptr;   // a frame of exactly the quote ends at guard + guard_room, a PROT_NONE page
 constexpr size_t guard_room = size_t(1) << 29;
 uint64_t prime_state = 0x5eed;
-unsigned ran[4], rings, nears, exacts, mutations, cases;
+unsigned ran[4], rings, yspecs, nears, exacts, mutations, cases;
 sbn4::team *team_t = nullptr;
 
 void fill(limb *p, size_t n, unsigned pattern) {
@@ -130,6 +130,7 @@ bool planned(const vec &a, const vec &b, residue_want want, size_t near, div_met
     }
     const sbn4::plan::div_info d = div_describe(p);
     rings += d.residue == sbn4::plan::residue_kind::ring;
+    yspecs += d.yspec;
     ++ran[unsigned(m)];
     return true;
 }
@@ -304,9 +305,9 @@ int main() {
             sbn4::team_destroy(team_t);
         }
     }
-    std::printf("div_gate: %u cases; plans word %u, school %u, single %u, blocks %u (%u on a ring); %u near, %u exact; "
-                "%u mutations caught; %.2f s\n",
-                cases, ran[0], ran[1], ran[2], ran[3], rings, nears, exacts, mutations, gate::seconds() - t0);
-    CHECK(ran[0] && ran[1] && ran[2] && ran[3] && rings && nears && exacts && mutations == cases);
+    std::printf("div_gate: %u cases; plans word %u, school %u, single %u, blocks %u (%u on a ring, %u on Y's spectrum); %u near, "
+                "%u exact; %u mutations caught; %.2f s\n",
+                cases, ran[0], ran[1], ran[2], ran[3], rings, yspecs, nears, exacts, mutations, gate::seconds() - t0);
+    CHECK(ran[0] && ran[1] && ran[2] && ran[3] && rings && yspecs && nears && exacts && mutations == cases);
     return gate::finish("div_gate");
 }

@@ -54,8 +54,9 @@ struct div_plan {
     uint8_t method;           // div_method
     uint8_t want;             // residue_want
     uint8_t residue;          // residue_kind
-    uint8_t reserved;
+    uint8_t yspec;            // blocks: the estimate's products on Y's stored spectrum (ysp)
     spectrum_plan sp;         // ring: the residue's spectrum plan
+    spectrum_plan ysp;        // yspec: the estimate's (W's top limbs, fresh, times Y, stored: linear)
 };
 static_assert(std::is_trivially_copyable_v<div_plan>);
 
@@ -89,6 +90,7 @@ status fdiv_residue(const exec &e, core::limb *q, core::limb *r, const core::lim
 struct div_info {
     div_method method;
     residue_kind residue;
+    bool yspec;          // blocks: the estimates on Y's stored spectrum
     uint64_t s, t, ring;
 };
 div_info div_describe(const div_plan &) noexcept;
