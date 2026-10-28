@@ -4,7 +4,6 @@
 #include "api/fp.hpp"
 #include "core/div_school.hpp"
 #include "core/div_short.hpp"
-#include "gen/ntt48_rule.hpp"
 #include "plan/fold.hpp"
 #include <algorithm>
 #include <cstring>
@@ -161,19 +160,21 @@ void residue_plan(div_plan &p, size_t qcn, const tuning &tu, int force) noexcept
         p.sp = sp;
         return;
     }
-    // no PQ16 shape holds it: an NTT48 Flat ring of at least max(nb, qcn) limbs, the primes of the L tier's rule at
-    // that total (more where their CRT bound fails)
+    // no PQ16 shape holds it: an NTT48 Flat ring of at least max(nb, qcn) limbs, of the primes whose ring costs least
+    // (primes times slots: a ring of 2^l slots per prime; with the L tier rule's primes alone the ring doubled at some
+    // lengths, nb 142935: 278528 limbs where 6 primes hold 147456, a +39 % spike)
     if (nb < div_ntt48_ring_min || 2 * qcn < nb) return;   // a short estimate: the low product (no stored b on this ring)
     const uint64_t c0 = std::max<uint64_t>(nb, qcn);
-    unsigned np = gen::ntt48_rule[0].np;
-    for (unsigned i = 0; i < gen::ntt48_rule_runs && gen::ntt48_rule[i].first_total <= c0; ++i) np = gen::ntt48_rule[i].np;
-    for (; np <= 10; ++np) {
+    uint64_t best = UINT64_MAX;
+    for (unsigned np = 4; np <= 10; ++np) {
         ntt48_plan q{};
         if (!ntt48_query_ring(qcn, nb, size_t(c0), np, q).ok()) continue;
+        const uint64_t cost = uint64_t(np) << q.row_log;
+        if (cost >= best) continue;
+        best = cost;
         p.residue = uint8_t(residue_kind::ntt48_ring);
         p.ring = ntt48_ring_limbs(q);
         p.nt = q;
-        return;
     }
 }
 
