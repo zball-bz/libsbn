@@ -275,6 +275,13 @@ mul_tier route_mul(size_t an, size_t bn, bool square, const tuning &tu, core::pq
     }
     if (!square && an >= 2 * bn && ut.row.count) {   // an unbalanced shape: by its shorter side and the ratio
         const unbal_entry *u = ue;
+        // on a team a u52 row's chunks at every ratio, one per rank at least (blocked_setup; the team's width rule starts
+        // at team_min_total): the width tables' ratios were measured on chunks of m bn, one or two below an 2048 (bh mul_2d
+        // 2026-10-28, fresh-w8: the chunks at 0.3-0.9 of the serial product wherever a team ran them)
+        if (!u && (unbal_width ? unbal_width : width) > 1) {
+            const unbal_entry &f = query(ut.row, bn);
+            if (unbal_kernel(f.kernel) == unbal_kernel::u52 && f.ratio16 != UINT32_MAX) u = &f;
+        }
         // serially, u52 chunks only past its range: within it one u52 product does the same rows without the chunks'
         // seams and conversions (bh mul_2d 2026-10-27: blocked u52 at 1579-2048 x 3-4 took 1.18-1.33x the single
         // product); on a team the chunks run in parallel, as that width's table says
@@ -474,6 +481,9 @@ bool blocked_setup(size_t an, size_t bn, const unbal_entry &u, const tuning &tu,
         if (bn > core::u52_max_limbs) return false;
         size_t cmax = std::min(m, core::u52_max_limbs);
         if (w > 1) {   // chunks per rank: as long as a worker's stack holds, else on the caller
+            // and at least one per rank, each at least bn (2026-10-28: chunks of m bn left an <= 2048 at bn 45-75 in one,
+            // the product on one rank or by the total on the team, 1.3-1.6x what a 2-chunk team took past 2048)
+            cmax = std::min(cmax, std::max<size_t>(bn, (an + w - 1) / w));
             size_t c = cmax;
             while (c > 1 && u52_chunk_stack(c, bn) > blocked_worker_stack) c -= c / 8 + 1;
             if (u52_chunk_stack(c, bn) <= blocked_worker_stack) cmax = c;
@@ -746,10 +756,20 @@ bool blocked_on(size_t an, size_t bn, core::pq16_shape s, size_t q, const tuning
 // ranks (the products by their total keep the rule's width).
 mul_route route_rule(size_t an, size_t bn, bool square, const mul_rule &rule, unsigned wide = 0) noexcept {
     mul_route out{mul_tier::basecase, {}, 1, {}};
-    const unsigned w = team_width_for(uint64_t(an) + bn, rule.threads);
-    const unsigned uw = wide > 8 && w > 1 ? std::min(wide, 16u) : w;
+    unsigned w = team_width_for(uint64_t(an) + bn, rule.threads);
+    unsigned uw = wide > 8 && w > 1 ? std::min(wide, 16u) : w;
     unbal_entry u{};
     out.tier = route_mul(an, bn, square, *rule.tu, &out.shape, w, &u, uw);
+    // an unbalanced shape its width leaves to the small dispatch (one rank: u52, past its range the basecase rows): the
+    // serial route (2026-10-28: 2233 x 12, 25, 49 below the 8-rank table's u52 ratios took the basecase rows, 4.8-7.2x
+    // the serial u52 chunks)
+    if (w > 1 && !square && an >= 2 * bn && (out.tier == mul_tier::basecase || out.tier == mul_tier::u52)) {
+        w = uw = 1;
+        out.tier = route_mul(an, bn, square, *rule.tu, &out.shape, 1, &u, 1);
+    }
+    // u52 chunks on more than 8 ranks only from an 16384 (bh mul_2d 2026-10-28, fresh-w16: 9-16 ranks took 1.4-2.8x the
+    // time of 8 below it, 0.96 at 2^14, 0.82 at 2^15)
+    if (uw > 8 && out.tier == mul_tier::blocked && unbal_kernel(u.kernel) == unbal_kernel::u52 && an < 16384) uw = 8;
     // an entry its kernel cannot run, or one chunk (the whole product on a transform for longer chunks): by the total;
     // on a team whole chunks per rank, on as many ranks as there are chunks
     // (the entry's team mode: whole chunks per rank, or each chunk's product on the team where its kernel splits)

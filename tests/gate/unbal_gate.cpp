@@ -299,6 +299,30 @@ int main() {
                       unsigned(p8.tier));
         }
     }
+    {   // the default tables on a team (2026-10-28, bh mul_2d fresh-w8 2233 x 12, 25, 49 on the basecase rows): the short
+        // sides of their u52 rows in u52 chunks at every ratio, one per rank at least (each at least bn), on more than 8
+        // ranks only from an 16384
+        unsigned bad = 0, n = 0;
+        for (size_t bn = 3; bn <= 75; bn += 1 + bn / 8)
+            for (size_t an = std::max<size_t>(2 * bn, team_min_total); an <= 24000; an += 1 + an / 11)
+                for (unsigned th : {2u, 4u, 8u, 16u}) {
+                    mul_tier s;
+                    mul_plan p;
+                    if (route_mul_s(an, bn, false, s)) continue;
+                    if (!mul_query(an, bn, false, {0, th}, p, default_tuning()).ok()) {
+                        ++bad;
+                        continue;
+                    }
+                    const size_t ranks = th > 8 ? (an < 16384 ? 8 : 16) : th, q = p.chunk ? (an + p.chunk - 1) / p.chunk : 0;
+                    const bool good = mul_tier(p.tier) == mul_tier::blocked && unbal_kernel(p.kernel) == unbal_kernel::u52 &&
+                                      p.chunk >= bn - 1 && q >= std::min(ranks, an / bn) && p.width == std::min(ranks, q);
+                    if (!good && bad++ < 4)
+                        std::fprintf(stderr, "%zu x %zu on %u threads: tier %u kernel %u chunk %llu width %u\n", an, bn, th,
+                                     unsigned(p.tier), unsigned(p.kernel), (unsigned long long)p.chunk, unsigned(p.width));
+                    ++n;
+                }
+        CHECK_MSG(!bad && n > 1000, "the default tables' u52 rows on a team: %u of %u off", bad, n);
+    }
     if (team_t) {   // u52 chunks of a long bn on the team: shorter chunks within a worker's stack, or the caller
         static unbal_entry u52_all[1] = {{32, uint8_t(unbal_kernel::u52), 2, 0, 0}};
         static const uint16_t p1[1] = {0};
