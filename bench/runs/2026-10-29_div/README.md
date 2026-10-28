@@ -1,0 +1,28 @@
+# 整数除法：fdiv_residue（2026-10-29）
+
+主人 2026-10-29："你想想有没有什么对于qn/dn的关系比较一致的算法（或者合理的分派手段），然后进行实现。我仍然认为
+fdiv_residue应该成为一个接口用来统一处理div的问题。"
+
+分支 `intdiv`（libsbn_v4-div：blocked-more cb93a23e 加上合并进来的 fp-short，用它的 core::div_short）。设计和结果见
+`docs/design/div.md`。
+
+| 提交 | 内容 | bh 版本 |
+|---|---|---|
+| 2dd502c1 | fdiv_residue：块（学校法 / 多块 / 一块），保护 limb，余数用低积或 PQ16 环；按实测分派；div_gate | v4-1029a |
+| be7fb81f | 块的估计：S 级内核的高积（s + 3 ≤ 200）；PQ16 路由上存 Y 的谱 | v4-1029b |
+| 0ac63600 | 余数用 NTT48 Flat 环（没有 PQ16 环装得下时，估计至少 nb/2）；折叠的 PQ16 路由也存 Y 的谱 | v4-1029c |
+| 53ff1495 | NTT48 环按素数个数取最便宜的（原来某些长度上环翻倍） | v4-1029d |
+
+## 探测（`probe.cpp`，固定频率 4.55 GHz，`pinrun.py`）
+
+网格 school / blocks / ring / small / tiny / mid（强制方法、块长、余数）、fresh（默认分派）、pts（指定的点）。
+结论和数字在 docs/design/div.md §5。`probe.cpp` 链接 build/native/libsbn4.a；二进制不保留。
+
+## bh
+
+- v4-1029a..d：`divrem-v4-1029{a,b,c,d}.json`（比值 17/16、6/5、5/4、3/2、2、3、4、9、17；主比值 2 到 623487，其余到 4096）。
+- v3 main-1008 在固定频率下重测：`divrem-v3-pinned.json`（v3 夜间的规格去掉 "base" 和 70/58 的温度门槛）。
+- 平滑：`curve_*.json`、`metrics_*.json`（`performance_metrics.py`）。
+
+运行（给代理和复核用）：v4-1029a c60b2d0e（p60–p62 的 L3 邻居 CPU 5 忙，每点 3 个进程取中位），v4-1029b 371f59cc
+（p48–p50 邻居 CPU 2 忙），v4-1029c d0029aca，v4-1029d 33f5283c（hygiene ok），v3 main-1008 固定频率 2ff95daf。
