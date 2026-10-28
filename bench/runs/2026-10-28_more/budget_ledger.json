@@ -1,0 +1,167 @@
+{
+ "mul2d-kladder-pair-v4-1028a": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul2d-kladder-pair-v4-1028a",
+    "spent_s": 305.17,
+    "t": 1793178418.3109834
+   }
+  ],
+  "total_s": 1800.0
+ },
+ "mul2d-kladder-pair-v4-1028b": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul2d-kladder-pair-v4-1028b",
+    "spent_s": 304.08,
+    "t": 1793179721.1254392
+   }
+  ],
+  "total_s": 1800.0
+ },
+ "mul2d-kladder-pair-w8-v4-1028c": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul2d-kladder-pair-w8-v4-1028c",
+    "spent_s": 203.75,
+    "t": 1793180270.2837732
+   }
+  ],
+  "total_s": 1800.0
+ },
+ "mul2d-kladder-v4-1028a": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul2d-kladder-v4-1028a",
+    "spent_s": 157.16,
+    "t": 1793178189.2239473
+   }
+  ],
+  "total_s": 1800.0
+ },
+ "mul2d-kladder-v4-1028b": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul2d-kladder-v4-1028b",
+    "spent_s": 156.04,
+    "t": 1793179563.404627
+   }
+  ],
+  "total_s": 1800.0
+ },
+ "mul2d-kladder-v4-1028e": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul2d-kladder-v4-1028e",
+    "spent_s": 155.75,
+    "t": 1793181697.8511155
+   }
+  ],
+  "total_s": 1800.0
+ },
+ "mul2d-kladder-v4-1028f": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul2d-kladder-v4-1028f",
+    "spent_s": 155.84,
+    "t": 1793182228.8141713
+   }
+  ],
+  "total_s": 1800.0
+ },
+ "mul2d-kladder-w16-v4-1028e": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul2d-kladder-w16-v4-1028e",
+    "spent_s": 104.61,
+    "t": 1793181855.3281794
+   }
+  ],
+  "total_s": 1800.0
+ },
+ "mul2d-kladder-w16-v4-1028f": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul2d-kladder-w16-v4-1028f",
+    "spent_s": 104.73,
+    "t": 1793182386.5494065
+   }
+  ],
+  "total_s": 1800.0
+ },
+ "mul2d-kladder-w16_alt-28e": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul2d-kladder-w16_alt-28e",
+    "spent_s": 104.61,
+    "t": 1793180971.5996335
+   }
+  ],
+  "total_s": 1800.0
+ },
+ "mul2d-kladder-w16_v4-1028d": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul2d-kladder-w16_v4-1028d",
+    "spent_s": 104.82,
+    "t": 1793180864.9910567
+   }
+  ],
+  "total_s": 1800.0
+ },
+ "mul2d-kladder-w8-v4-1028e": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul2d-kladder-w8-v4-1028e",
+    "spent_s": 109.02,
+    "t": 1793181586.8814578
+   }
+  ],
+  "total_s": 1800.0
+ },
+ "mul2d-kladder-w8-v4-1028f": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul2d-kladder-w8-v4-1028f",
+    "spent_s": 108.81,
+    "t": 1793182118.1248434
+   }
+  ],
+  "total_s": 1800.0
+ },
+ "mul2d-kladder-w8_alt-28e": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul2d-kladder-w8_alt-28e",
+    "spent_s": 108.79,
+    "t": 1793180754.5405166
+   }
+  ],
+  "total_s": 1800.0
+ },
+ "mul2d-kladder-w8_v4-1028d": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul2d-kladder-w8_v4-1028d",
+    "spent_s": 109.13,
+    "t": 1793180643.5874627
+   }
+  ],
+  "total_s": 1800.0
+ }
+}
