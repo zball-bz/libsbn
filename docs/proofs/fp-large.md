@@ -412,3 +412,47 @@ C（len）、PF（n + len − 1）、H（w + 4）。积：平方 n × n、残差
 门禁（`fp_sqrt_large_gate`，k 513、514、600、800、1019 强制 km_root，1020 以上 unsupported）：440 个计划，最坏 ≤ 1.000 单位；
 变异：x 的窗口差一个 limb，69 个失败。代价：S(512) + inv(h_y) + 带状中间积 (k + 5) × 512 + h_y × (h_y + 1) 的积，随 k − 512
 增长：513 处 5.46 µs（S 级 512 是 4.93，原来 km 7.31），560 处 6.8（km 8.4）。
+
+## 8. 短操作数（short_div、short_root；docs/design/unbalanced.md 第 6 步，2026-10-27）
+
+按操作数的长度选，不查路由表：除数 b（inv、div）或 x（sqrt）至多 `fp_short_limbs` = 2 个 limb。
+
+### 8.1 除法核心（core::div_short）
+
+q = ⌊(R B^(nn+s) + N B^s) / D⌋，D 是一或两个 limb，R < D。D 左移 c 位（顶位为 1，D' = 2^c D），被除数一起左移：每一步的余数
+r' = 2^c r < D'，商的每个 limb 是一次 2/1（D 一个 limb）或 3/2（两个 limb）带预计算倒数的除法（Möller、Granlund 2011 的算法
+4、5、6），商和余数都精确；最后 r = r' / 2^c。低 s 个 limb 的被除数是零，商只取决于余数：r'_{i+1} = (r'_i B) mod D'。所以把这
+s 个 limb 分成 J 条链（一个 limb J = 8，两个 J = 4），第 j 条从位置 s − jS 往下走 S = ⌊s/J⌋ 步，起点
+r'_j = (r'_0 B^(jS)) mod D' = r'_{j−1} X mod D'，X = B^S mod D'（平方乘，模乘是一次乘积加一或两次 3/2 步）。2^c 的因子在
+r' 和 D' 里一致，所以在 D' 下算模乘就对。最后一条链接着往下做剩下的 s − JS 个 limb，它的余数就是整个的余数。门禁
+`div_short_gate`：q D + r_out = r_in B^(nn+s) + N B^s 逐字成立，r_out < D，两段（被除数的 limb、零尾）和一次相同。
+
+### 8.2 inv、div（short_div）
+
+- **inv**：b = D B^(eb − nb)，1/b = B^(nb − eb) / D。k = inv_need，格点 L2 = e_top − k（e_top = 1 − eb），以单位计 1/b =
+  B^(k + nb − 1) / D，z = ⌊B^(k + nb − 1) / D⌋（R = B^(nb − 1) < D 再接 k 个零 limb）。D < B^nb 时 z > B^(k − 1)，k 个 limb、顶
+  limb 非零；D = B^(nb − 1)（b 是 B 的幂）时 1/b = B^e_top 精确，z = 1 在 e_top + 1。误差 < 1 单位。
+- **div**：a = A B^(ea − na)，k = div_need，L2 = ea − eb + 1 − k，以单位计 a/b = A B^s / D，s = nb − na + k − 1。s ≥ 0：被除数
+  A 接 s 个零 limb；s < 0：A 的低 −s 个 limb 舍去，⌊⌊A / B^(−s)⌋ / D⌋ = ⌊A / (B^(−s) D)⌋，同一个 floor。两个 limb 时 A 的顶 limb
+  作余数输入（< B ≤ D）。z = ⌊a/b 以单位计⌋，误差 < 1 单位；A ≥ B^(na − 1) 时 z > B^(k − 2)，顶 limb 至多一个零；k = 1 时 z 可以是
+  0（|a/b| < 1 单位），输出零（e = ns = 0）。
+- 符号：商的大小按 |a|、|b| 取 floor（向零截断），误差界对称。没有帧（z 的 k 个 limb 就够），从不失败。
+
+### 8.3 sqrt（short_root）
+
+k = sqrt_need，L2 = ⌈ex/2⌉ − k。y = 1/√x 用 rsqrt 的路由在 k + 2 个 limb：L2y = ⌊(2 − ex)/2⌋ − k − 2 = −⌈ex/2⌉ − k − 1，
+leps_y = 64 L2y + 2，|y − 1/√x| < 2^(leps_y) = 4 B^L2y。z = ⌊x y / B^L2⌋：x y 的精确积 P = X Y（nx + n_y 个 limb）在格点
+(ex − nx) + L2y = ⌊ex/2⌋ − nx − k − 1，比 L2 低 nx + 1（ex 奇数再加 1）个 limb，舍去。
+|x y − √x| = x |y − 1/√x| < B^ex · 4 B^L2y = 4 B^(ex − ⌈ex/2⌉ − k − 1) ≤ 4 B^(L2 − 1)，即 < 4/B 单位；截断 < 1 单位，合计
+< 1 + 2^−62 单位。√x < B^e_top，ex 偶数时离 B^e_top 至少 B^(k − nx)/2 单位（x ≤ B^ex − B^(ex − nx)），奇数时 √x < B^(e_top − 1/2)；k ≥ nx 时这个差大于 4/B 单位，z 在 k 个 limb 内（查询在 k < nx 时 unsupported）。
+帧：y（k + 2）和 P（k + 2 + nx）两块，加 rsqrt 在 k + 2 的报价。门禁 `fp_sqrt_large_gate`（nx ≤ 2 时强制 short_root，按 2 个
+单位查）。
+
+### 8.4 代价（同进程探针，W1，2026-10-27）
+
+- div_short：零尾一个 limb 0.74 ns/limb（8 条链），两个 limb 1.31；有被除数 limb 的部分是一条链，2.6、3.2 ns/limb。
+- inv、div ÷ S 级内核（k ≤ 512）：一个 limb 的 inv 0.51–0.68（k 3..64）、0.34（128）、0.12（384）；两个 limb 0.74–1.00（3..64）、
+  0.56（128）、0.21（384）；div（a 有 k 个 limb、b 一个 limb）0.42–0.60，a 一个 limb 0.10–0.55。k = 2 时 S 级内核快（1.44–1.96），
+  所以从 k = 3 起（`fp_short_div_min`）。
+- sqrt：x y 比路由（km_root、km_spec）在 k 520..544 是 0.96–1.06，576 起 0.70–0.85（到 2²⁰）；S 级范围里（k ≤ 512）S 级的根更快
+  （1.02–1.51），所以从 576 起（`fp_short_root_min`）。

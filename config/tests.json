@@ -57,6 +57,15 @@
    ]
   },
   {
+   "name": "div_short_gate",
+   "sources": [
+    {
+     "path": "tests/gate/div_short_gate.cpp"
+    }
+   ],
+   "support": []
+  },
+  {
    "name": "u52_gate",
    "sources": [
     {

@@ -4,7 +4,9 @@
 #include "api/mul.hpp"
 #include "api/mulmid.hpp"
 #include "plan/spectrum.hpp"
+#include "core/div_short.hpp"
 #include "core/u52.hpp"
+#include "core/word.hpp"
 #include <algorithm>
 #include <cstring>
 
@@ -611,6 +613,40 @@ status inv_run(const exec &e, fxr &out, limb *z, const fx &b, int64_t k, fp_meth
 
 }  // namespace
 
+// ---- short divisors (fp_method::short_div; docs/proofs/fp-large.md §8) ----
+
+// 1 / b = B^(nb - eb) / D (D: b's nb limbs): z = floor(B^(k + nb - 1) / D) at grid e_top - k, k limbs, the top one
+// nonzero (D < B^nb); D = B^(nb - 1) is B^e_top exactly.
+fxr fp_inv_short(limb *z, const fx &b, int64_t k) noexcept {
+    const int64_t nb = fp::len(b.ns), e_top = 1 - b.e;
+    const uint64_t sign = b.ns & fp::sign_bit;
+    SBN4_REQUIRE(nb <= fp_short_limbs && k >= 1, "fp inv short: a short divisor");
+    if (nb == 1 ? b.d[0] == 1 : b.d[1] == 1 && b.d[0] == 0) {
+        z[0] = 1;
+        return {e_top + 1, 1 | sign};
+    }
+    limb r[2] = {0, 0};
+    r[nb - 1] = 1;   // the remainder in B^(nb - 1) < D, then k zero limbs
+    core::div_short(z, r, nullptr, 0, size_t(k), b.d, size_t(nb));
+    return {e_top, uint64_t(k) | sign};
+}
+
+// a / b = A B^(ea - na) / (D B^(eb - nb)): z = floor(A B^s / D) at grid ea - eb + 1 - k, s = nb - na + k - 1 (s < 0:
+// A's low -s limbs dropped, the same floor); two limbs: A's top limb is the remainder in (below B <= D). k limbs, the
+// top one may be zero (A >= B^(na - 1): z > B^(k - 2)).
+fxr fp_div_short(limb *z, const fx &a, const fx &b, int64_t k) noexcept {
+    const int64_t na = fp::len(a.ns), nb = fp::len(b.ns), e_top = a.e - b.e + 1;
+    SBN4_REQUIRE(nb <= fp_short_limbs && k >= 1, "fp div short: a short divisor");
+    int64_t s = nb - na + k - 1, nn = na;
+    const limb *n = a.d;
+    if (s < 0) n -= s, nn += s, s = 0;
+    limb r[2] = {0, 0};
+    if (nb == 2) r[0] = n[--nn];
+    core::div_short(z, r, n, size_t(nn), size_t(s), b.d, size_t(nb));
+    if (k == 1 && !z[0]) return {0, 0};   // |a / b| below one unit: zero
+    return finish(z, k, e_top, (a.ns ^ b.ns) & fp::sign_bit);
+}
+
 status fp_inv_query_method(int64_t k, int64_t nb, fp_method m, const mul_limits &lim, fp_plan &p,
                            const tuning &tu) noexcept {
     fp_plan q{};
@@ -627,8 +663,8 @@ status fp_inv_query_method(int64_t k, int64_t nb, fp_method m, const mul_limits 
         p = q;
         return ok_status();
     }
-    if (m == fp_method::s_kernel) {
-        if (k > fp::div_max_limbs) return u;
+    if (m == fp_method::s_kernel || m == fp_method::short_div) {
+        if (m == fp_method::s_kernel ? k > fp::div_max_limbs : nb > fp_short_limbs) return u;
         p = q;
         return ok_status();
     }
@@ -667,7 +703,7 @@ status fp_inv_query_method(int64_t k, int64_t nb, fp_method m, const mul_limits 
 }
 
 status fp_inv_query(int64_t k, int64_t nb, const mul_limits &lim, fp_plan &p, const tuning &tu) noexcept {
-    fp_method m = fp_route_method(fp_route_op::inv, k, tu);
+    fp_method m = nb <= fp_short_limbs && k >= fp_short_div_min ? fp_method::short_div : fp_route_method(fp_route_op::inv, k, tu);
     if (m == fp_method::s_kernel && k > fp::div_max_limbs) m = fp_method::newton;
     return fp_inv_query_method(k, nb, m, lim, p, tu);
 }
@@ -676,6 +712,7 @@ fxr fp_inv_execute(const fp_plan &p, const exec &e, limb *z, const fx &b, const 
     if (p.k <= 0) return {0, 0};
     if (fp_method(p.method) == fp_method::s_kernel) return sbn4_fp_inv(z, &b, 64 * (1 - b.e - p.k) + 2);
     SBN4_REQUIRE(std::min<int64_t>(fp::len(b.ns), p.k + 2) == p.kb, "fp inv: b of the plan's limbs");
+    if (fp_method(p.method) == fp_method::short_div) return fp_inv_short(z, b, p.k);
     fxr out{};
     const status st = inv_run(e, out, z, b, p.k, fp_method(p.method), tu);
     SBN4_INVARIANT(st.ok(), "fp inv: the ladder within the plan's quote");
@@ -687,6 +724,10 @@ status fp_inv_fresh(const exec &e, fxr &out, limb *z, const fx &b, int64_t leps,
     const int64_t k = fp::inv_need(b, leps);
     if (k <= 0) {
         out = {0, 0};
+        return ok_status();
+    }
+    if (fp::len(b.ns) <= fp_short_limbs && k >= fp_short_div_min) {
+        out = fp_inv_short(z, b, k);
         return ok_status();
     }
     fp_method m = fp_route_method(fp_route_op::inv, k, tu);
@@ -1395,6 +1436,34 @@ status sqrt_ext_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, co
 }
 
 // The km query of either operation: own buffers, then the products (and the half-size inverse) on what they leave.
+// ---- sqrt of a short x (fp_method::short_root; docs/proofs/fp-large.md §8) ----
+
+// y's k + 2 limbs and the product x y's k + 2 + nx.
+uint64_t sqrt_short_own_bytes(int64_t k, int64_t nx) noexcept {
+    return take_bytes(uint64_t(k + 2) * sizeof(limb)) + take_bytes(uint64_t(k + 2 + nx) * sizeof(limb));
+}
+
+// y = 1 / sqrt(x) at k + 2 limbs (grid L2y = floor((2 - ex) / 2) - k - 2) by rsqrt's route, then z = floor(x y / B^drop)
+// at grid L2 = ceil(ex / 2) - k: drop = nx + 1 (+ 1 for an odd ex) limbs of the exact product, at most k limbs left.
+status sqrt_short_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, const tuning &tu) noexcept {
+    const int64_t nx = fp::len(x.ns), ky = k + 2, L2 = ((x.e + 1) >> 1) - k, L2y = ((2 - x.e) >> 1) - ky;
+    if (e.stack.room(1) < sqrt_short_own_bytes(k, nx)) return insufficient(0, 0);
+    frame_scope scope(e.stack);
+    limb *Y = e.stack.take<limb>(size_t(ky)), *P = e.stack.take<limb>(size_t(ky + nx));
+    fxr y;
+    const status st = fp_rsqrt_fresh(e, y, Y, x, 64 * L2y + 2, tu);
+    if (!st.ok()) return st;
+    const int64_t ny = fp::len(y.ns), drop = L2 - (x.e - nx + y.e - ny);
+    P[ny] = core::mul_1(P, Y, size_t(ny), x.d[0]);
+    if (nx == 2) P[ny + 1] = sbn4_addmul_1(P + 1, Y, long(ny), x.d[1]);
+    int64_t zn = nx + ny - drop;
+    while (zn > 0 && !P[drop + zn - 1]) --zn;
+    SBN4_CHECKED_INVARIANT(drop >= 0 && zn <= k, "fp sqrt short: x y within k limbs at grid L2");
+    std::memcpy(z, P + drop, size_t(zn) * sizeof(limb));
+    out = {L2 + zn, uint64_t(zn)};
+    return ok_status();
+}
+
 template <class Q>
 status km_query(fp_route_op op, int64_t k, int64_t kb, fp_method m, const mul_limits &lim, fp_plan &p, uint64_t own,
                 Q &&quote) noexcept {
@@ -1412,12 +1481,14 @@ status km_query(fp_route_op op, int64_t k, int64_t kb, fp_method m, const mul_li
         p = q;
         return ok_status();
     }
-    if (m == fp_method::s_kernel) {
-        if (k > (op == fp_route_op::div ? fp::div_max_limbs : fp::root_max_limbs)) return u;
+    if (m == fp_method::s_kernel || m == fp_method::short_div) {
+        if (m == fp_method::s_kernel ? k > (op == fp_route_op::div ? fp::div_max_limbs : fp::root_max_limbs)
+                                     : op != fp_route_op::div || kb > fp_short_limbs)
+            return u;
         p = q;
         return ok_status();
     }
-    if (m != fp_method::km && m != fp_method::km_root && m != fp_method::km_spec) return u;
+    if (m != fp_method::km && m != fp_method::km_root && m != fp_method::km_spec && m != fp_method::short_root) return u;
     const bool short_room = lim.memory_bytes && lim.memory_bytes < own;
     const mul_limits rest{!lim.memory_bytes ? 0 : short_room ? 1 : lim.memory_bytes - own ? lim.memory_bytes - own : 1,
                           lim.threads};
@@ -1449,7 +1520,7 @@ status fp_div_query_method(int64_t k, int64_t nb, fp_method m, const mul_limits 
 }
 
 status fp_div_query(int64_t k, int64_t nb, const mul_limits &lim, fp_plan &p, const tuning &tu) noexcept {
-    fp_method m = fp_route_method(fp_route_op::div, k, tu);
+    fp_method m = nb <= fp_short_limbs && k >= fp_short_div_min ? fp_method::short_div : fp_route_method(fp_route_op::div, k, tu);
     if (m == fp_method::s_kernel && k > fp::div_max_limbs) m = fp_method::km;
     return fp_div_query_method(k, nb, m, lim, p, tu);
 }
@@ -1458,6 +1529,7 @@ fxr fp_div_execute(const fp_plan &p, const exec &e, limb *z, const fx &a, const 
     if (p.k <= 0) return {0, 0};
     if (fp_method(p.method) == fp_method::s_kernel) return sbn4_fp_div(z, &a, &b, 64 * (a.e - b.e + 1 - p.k) + 2);
     SBN4_REQUIRE(std::min<int64_t>(fp::len(b.ns), p.k + 2) == p.kb, "fp div: b of the plan's limbs");
+    if (fp_method(p.method) == fp_method::short_div) return fp_div_short(z, a, b, p.k);
     fxr out{};
     const status st = div_run(e, out, z, a, b, p.k, fp_method(p.method), tu);
     SBN4_INVARIANT(st.ok(), "fp div: Karp-Markstein within the plan's quote");
@@ -1469,6 +1541,10 @@ status fp_div_fresh(const exec &e, fxr &out, limb *z, const fx &a, const fx &b, 
     const int64_t k = fp::div_need(a, b, leps);
     if (k <= 0) {
         out = {0, 0};
+        return ok_status();
+    }
+    if (fp::len(b.ns) <= fp_short_limbs && k >= fp_short_div_min) {
+        out = fp_div_short(z, a, b, k);
         return ok_status();
     }
     fp_method m = fp_route_method(fp_route_op::div, k, tu);
@@ -1494,6 +1570,20 @@ status fp_sqrt_query_method(int64_t k, int64_t nx, fp_method m, const mul_limits
         u.c = code::unsupported;
         return u;
     }
+    if (m == fp_method::short_root) {
+        if (nx > fp_short_limbs || (k > 0 && k < nx)) {   // k >= nx: x y within k limbs (docs/proofs/fp-large.md §8.3)
+            status u;
+            u.c = code::unsupported;
+            return u;
+        }
+        return km_query(fp_route_op::sqrt, k, kb, m, lim, p, k > 0 ? sqrt_short_own_bytes(k, nx) : 0,
+                        [&](const mul_limits &rest, uint64_t &bytes) {
+                            fp_plan rp;
+                            const status r = fp_rsqrt_query(k + 2, nx, rest, rp, tu);
+                            bytes = r.ok() ? rp.frame_bytes : r.c == code::insufficient ? r.needed : 0;
+                            return r;
+                        });
+    }
     if (m == fp_method::km_root) {
         if (k <= fp_sqrt_root_seed) {
             status u;
@@ -1509,7 +1599,7 @@ status fp_sqrt_query_method(int64_t k, int64_t nx, fp_method m, const mul_limits
 }
 
 status fp_sqrt_query(int64_t k, int64_t nx, const mul_limits &lim, fp_plan &p, const tuning &tu) noexcept {
-    fp_method m = fp_route_method(fp_route_op::sqrt, k, tu);
+    fp_method m = nx <= fp_short_limbs && k >= fp_short_root_min ? fp_method::short_root : fp_route_method(fp_route_op::sqrt, k, tu);
     if (m == fp_method::s_kernel && k > fp::root_max_limbs) m = fp_method::km;
     return fp_sqrt_query_method(k, nx, m, lim, p, tu);
 }
@@ -1519,8 +1609,9 @@ fxr fp_sqrt_execute(const fp_plan &p, const exec &e, limb *z, const fx &x, const
     if (fp_method(p.method) == fp_method::s_kernel) return sbn4_fp_sqrt(z, &x, 64 * (((x.e + 1) >> 1) - p.k) + 2);
     SBN4_REQUIRE(std::min<int64_t>(fp::len(x.ns), (p.k + 6) / 2 + 3) == p.kb, "fp sqrt: x of the plan's limbs");
     fxr out{};
-    const status st = fp_method(p.method) == fp_method::km_root ? sqrt_ext_run(e, out, z, x, p.k, tu)
-                                                                 : sqrt_run(e, out, z, x, p.k, fp_method(p.method), tu);
+    const status st = fp_method(p.method) == fp_method::km_root      ? sqrt_ext_run(e, out, z, x, p.k, tu)
+                      : fp_method(p.method) == fp_method::short_root ? sqrt_short_run(e, out, z, x, p.k, tu)
+                                                                     : sqrt_run(e, out, z, x, p.k, fp_method(p.method), tu);
     SBN4_INVARIANT(st.ok(), "fp sqrt: Karp-Markstein within the plan's quote");
     (void)st;
     return out;
@@ -1539,7 +1630,10 @@ status fp_sqrt_fresh(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps
         return ok_status();
     }
     if (m == fp_method::km_root && (k > fp_sqrt_root_max || k <= fp_sqrt_root_seed)) m = fp_method::km;
-    const status st = m == fp_method::km_root ? sqrt_ext_run(e, out, z, x, k, tu) : sqrt_run(e, out, z, x, k, m, tu);
+    if (fp::len(x.ns) <= fp_short_limbs && k >= fp_short_root_min) m = fp_method::short_root;
+    const status st = m == fp_method::km_root      ? sqrt_ext_run(e, out, z, x, k, tu)
+                      : m == fp_method::short_root ? sqrt_short_run(e, out, z, x, k, tu)
+                                                   : sqrt_run(e, out, z, x, k, m, tu);
     if (st.ok() || st.c != code::insufficient) return st;
     fp_plan p;
     const uint64_t room = e.stack.room(1);
@@ -1646,6 +1740,14 @@ fp_info fp_describe(const fp_plan &p, const tuning &tu) noexcept {
                 d.c_min = mi.c_min, d.c_max = mi.c_max;
             }
         }
+    } else if (d.method == fp_method::short_div) {   // no product: the linear division
+        d.product.algorithm = mul_algorithm::basecase;
+        d.product.width = 1;
+    } else if (d.method == fp_method::short_root) {   // the rsqrt's plan at k + 2
+        const uint64_t own2 = sqrt_short_own_bytes(p.k, p.kb);
+        fp_plan rp;
+        if (fp_rsqrt_query(p.k + 2, p.kb, mul_limits{p.frame_bytes > own2 ? p.frame_bytes - own2 : 1, p.threads}, rp, tu).ok())
+            d.product = fp_describe(rp, tu).product;
     } else {
         d.product.algorithm = mul_algorithm::u52;
         d.product.width = 1;

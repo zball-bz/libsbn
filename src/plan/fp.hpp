@@ -46,9 +46,24 @@ static_assert(fp_inline_max + 1 == int64_t(fp_first_k_min));
 //   div, sqrt: km_spec, km with y's stored spectrum: y's forward transform once for the first half (a y, resp. x y) and the
 //     correction (y r), both linear products of y by the other's top limbs; where no PQ16 shape admits both or a team runs
 //     the products, the level is km's (docs/proofs/fp-large.md §4.1, §5.1).
+// Short operands (docs/design/unbalanced.md step 6, docs/proofs/fp-large.md §8): chosen by the operand's length, not by
+// the route's table (every k from the bounds below, the inline range included for inv and div):
+//   inv, div: short_div, a divisor of at most fp_short_limbs limbs: the exact quotient by core::div_short (linear; no
+//     frame; error < 1 unit).
+//   sqrt: short_root, x of at most fp_short_limbs limbs (k >= its limbs): y = 1 / sqrt(x) at k + 2 limbs (rsqrt's
+//     route), z the exact product x y cut at grid L2 (linear; error < 1 + 2^-62 units).
 enum class fp_method : uint8_t {
-    s_kernel = 0, full = 1, middle = 2, newton = 3, km = 4, halley = 5, km_root = 6, newton_spec = 7, km_spec = 8
+    s_kernel = 0, full = 1, middle = 2, newton = 3, km = 4, halley = 5, km_root = 6, newton_spec = 7, km_spec = 8,
+    short_div = 9, short_root = 10
 };
+// short_div from k = fp_short_div_min (2026-10-27, one- and two-limb divisors against the S kernels: inv 0.54-0.80 at k
+// 3..48, 0.12-0.23 at 200..384; div 0.34-0.60; k = 2 the S kernel's), short_root from k = fp_short_root_min (against
+// the route: 0.96-1.06 at 520..544, 0.70-0.85 from 576 up to 2^20).
+inline constexpr int64_t fp_short_limbs = 2, fp_short_div_min = 3, fp_short_root_min = 576;
+// The short divisor's quotients (api/fp.hpp's inline range and the plans): z = 1 / b, resp. a / b, at k = inv_need,
+// resp. div_need limbs (k >= 1), b of at most fp_short_limbs limbs; z has room for k limbs and overlaps neither.
+fp::fxr fp_inv_short(fp::limb *z, const fp::fx &b, int64_t k) noexcept;
+fp::fxr fp_div_short(fp::limb *z, const fp::fx &a, const fp::fx &b, int64_t k) noexcept;
 inline constexpr int64_t fp_sqrt_root_seed = fp::root_max_limbs;            // s0's limbs
 inline constexpr int64_t fp_sqrt_root_max = 2 * fp_sqrt_root_seed - 5;      // y at k + 5 - 512 <= 512 limbs (the S kernel)
 
