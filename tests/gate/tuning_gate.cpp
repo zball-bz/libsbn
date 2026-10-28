@@ -248,6 +248,20 @@ int main() {
             sbn4::plan::tuning_serialize(m, "unbal", ub.data(), k);
             return std::make_pair(ub, k);
         };
+        // an older version of a blob: its last `drop` bytes and `routes` routes gone, version, size, checksum patched
+        auto as_version = [](std::vector<uint64_t> &b, size_t &k, uint32_t version, size_t drop, uint32_t less) {
+            uint8_t *p = reinterpret_cast<uint8_t *>(b.data());
+            uint32_t routes = 0;
+            k -= drop;
+            std::memcpy(p + 8, &version, 4);
+            std::memcpy(p + 12, &k, 4);
+            std::memcpy(&routes, p + 96, 4);
+            routes -= less;
+            std::memcpy(p + 96, &routes, 4);
+            uint64_t h = 0xcbf29ce484222325ull;
+            for (size_t i = 0; i < k; ++i) h = (h ^ (i >= 24 && i < 32 ? 0 : p[i])) * 0x100000001b3ull;   // FNV-1a, checksum 0
+            std::memcpy(p + 24, &h, 8);
+        };
         auto same_routes = [&](const sbn4::plan::unbal_table &x, const sbn4::plan::unbal_table &y) {
             for (uint64_t bn : {3u, 300u, 301u, 4000u, 5000u, 5001u, 1000000u})
                 for (uint64_t an : {2 * bn, 3 * bn, 6 * bn - 1, 6 * bn, 9 * bn, 10 * bn, 11 * bn, 1000 * bn}) {
@@ -280,18 +294,9 @@ int main() {
             one_band[1].more = 0;
             sbn4::plan::tuning m = with(one_band, 0, nullptr, 0);
             m.bcost = {};
+            for (auto &w : m.bcost_w) w = {};
             auto [ub, k] = bytes_of(m);
-            uint8_t *p = reinterpret_cast<uint8_t *>(ub.data());
-            uint32_t v12 = 12, routes = 0;
-            k -= 16;   // version 14's cost record (absent: 16 zero bytes) dropped, one route fewer
-            std::memcpy(p + 8, &v12, 4);
-            std::memcpy(p + 12, &k, 4);
-            std::memcpy(&routes, p + 96, 4);
-            routes -= 1;
-            std::memcpy(p + 96, &routes, 4);
-            uint64_t h = 0xcbf29ce484222325ull;
-            for (size_t i = 0; i < k; ++i) h = (h ^ (i >= 24 && i < 32 ? 0 : p[i])) * 0x100000001b3ull;   // FNV-1a, checksum 0
-            std::memcpy(p + 24, &h, 8);
+            as_version(ub, k, 12, 5 * 16, 5);   // the five cost records (absent: 16 zero bytes each)
             std::vector<uint64_t> um(1 << 16);
             sbn4::frame tf(um.data(), um.size() * 8);
             const sbn4::plan::tuning *u = nullptr;
@@ -344,15 +349,10 @@ int main() {
             m = def;
             m.bcost.fold = nullptr;
             m.bcost.ntt = nullptr;
+            for (auto &w : m.bcost_w) w = {};
             auto [vb, kv] = bytes_of(m);
-            uint8_t *p = reinterpret_cast<uint8_t *>(vb.data());
-            uint32_t v14 = 14;
-            kv -= 16 * size_t(d.nshape) + 2 * 40 + 8 + 40;   // the fold costs, three one-interval tables, the rows' record
-            std::memcpy(p + 8, &v14, 4);
-            std::memcpy(p + 12, &kv, 4);
-            uint64_t h = 0xcbf29ce484222325ull;
-            for (size_t i = 0; i < kv; ++i) h = (h ^ (i >= 24 && i < 32 ? 0 : p[i])) * 0x100000001b3ull;
-            std::memcpy(p + 24, &h, 8);
+            // the fold costs, three one-interval tables, the rows' record, the team records
+            as_version(vb, kv, 14, 16 * size_t(d.nshape) + 2 * 40 + 8 + 40 + 4 * 16, 4);
             sbn4::frame tv(um.data(), um.size() * 8);
             u = nullptr;
             CHECK_MSG(sbn4::plan::tuning_install(tv, vb.data(), kv, u).ok() && u && !u->bcost.fold &&
@@ -378,19 +378,49 @@ int main() {
             // version 15 (no rows): the rows' record and table dropped from the end
             m = def;
             m.bcost.ntt = nullptr;
+            for (auto &w : m.bcost_w) w = {};
             auto [vb, kv] = bytes_of(m);
-            uint8_t *p = reinterpret_cast<uint8_t *>(vb.data());
-            uint32_t v15 = 15;
-            kv -= 8 + 40;
-            std::memcpy(p + 8, &v15, 4);
-            std::memcpy(p + 12, &kv, 4);
-            uint64_t h = 0xcbf29ce484222325ull;
-            for (size_t i = 0; i < kv; ++i) h = (h ^ (i >= 24 && i < 32 ? 0 : p[i])) * 0x100000001b3ull;
-            std::memcpy(p + 24, &h, 8);
+            as_version(vb, kv, 15, 8 + 40 + 4 * 16, 4);
             sbn4::frame tv(um.data(), um.size() * 8);
             u = nullptr;
             CHECK_MSG(sbn4::plan::tuning_install(tv, vb.data(), kv, u).ok() && u && !u->bcost.ntt && u->bcost.fold,
                       "a version 15 cost record");
+            // version 16 (no team costs)
+            m = def;
+            for (auto &w : m.bcost_w) w = {};
+            auto [wb, kw] = bytes_of(m);
+            as_version(wb, kw, 16, 4 * 16, 4);
+            sbn4::frame tw(um.data(), um.size() * 8);
+            u = nullptr;
+            CHECK_MSG(sbn4::plan::tuning_install(tw, wb.data(), kw, u).ok() && u && u->bcost.ntt && !u->bcost_w[0].shape,
+                      "a version 16 cost record");
+        }
+        for (unsigned w = 0; w < 4; ++w) {   // the team widths' costs (version 17) round-trip; a bad holder is refused
+            const auto &t = def.bcost_w[w];
+            if (!t.shape) continue;
+            auto [cb, k] = bytes_of(def);
+            std::vector<uint64_t> um(1 << 17);
+            sbn4::frame tf(um.data(), um.size() * 8);
+            const sbn4::plan::tuning *u = nullptr;
+            CHECK_MSG(sbn4::plan::tuning_install(tf, cb.data(), k, u).ok() && u && u->bcost_w[w].shape &&
+                          u->bcost_w[w].width == t.width &&
+                          !std::memcmp(u->bcost_w[w].shape, t.shape, def.bcost.nshape * sizeof(*t.shape)) &&
+                          u->bcost_w[w].total.count == t.total.count,
+                      "the width %u costs", t.width);
+            unsigned unsplit = def.bcost.nshape;   // a shape not measured split, as a split holder
+            for (unsigned i = 0; i < def.bcost.nshape && unsplit == def.bcost.nshape; ++i)
+                if (!t.shape[i].split_ns) unsplit = i;
+            static uint32_t sh[4096];
+            std::memcpy(sh, t.split_holder.data, t.split_holder.count * sizeof(sh[0]));
+            for (unsigned i = 0; i < t.split_holder.count; ++i)
+                if (sh[i] != 0xffffffffu) {
+                    sh[i] = unsplit;
+                    break;
+                }
+            sbn4::plan::tuning m = def;
+            m.bcost_w[w].split_holder.data = sh;
+            auto [bb, kb] = bytes_of(m);
+            CHECK(unsplit < def.bcost.nshape && sbn4::plan::tuning_check(bb.data(), kb, need).c == sbn4::code::integrity);
         }
         static unbal_entry bad[4][3];
         for (auto &b : bad) std::memcpy(b, good, sizeof good);

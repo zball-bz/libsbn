@@ -192,6 +192,51 @@ bool blocked_plan(uint64_t an, uint64_t bn, const blocked_costs &bc, double w, b
     return best.q != 0;
 }
 
+// On a team of w ranks (tuning::bcost_w; version 17, owner 2026-10-28): whole chunks per rank cost a round per w chunks
+// (the rest once), so r rounds take q = r w chunks evened onto the cheapest shape holding them (one round with fewer
+// chunks than ranks where w chunks would be shorter than bn); each chunk's product on the team (where the shape splits)
+// costs per chunk as serially. Rounds 1-4 and around the serial tangent's chunks over w; products at q = 2-4 and
+// around the tangent's chunks.
+struct team_pick {
+    unsigned shape;
+    size_t q;
+    double cost;
+    bool product;
+};
+bool blocked_team_plan(uint64_t an, uint64_t bn, const blocked_costs &bc, const blocked_team_costs &tc, unsigned w,
+                       team_pick &best) noexcept {
+    best = {0, 0, 0, false};
+    auto take = [&](uint32_t h, uint64_t q, double cost, bool product) {
+        if (!best.q || cost < best.cost) best = {h, size_t(q), cost, product};
+    };
+    auto rounds = [&](uint64_t r) {
+        uint64_t q = r * w;
+        if (r == 1 && q * bn > an) q = std::max<uint64_t>(2, an / bn);
+        if (r < 1 || q < 2 || q > an) return;
+        const uint32_t h = query(tc.round_holder, (an + q - 1) / q + bn);
+        if (h < bc.nshape && tc.shape[h].round_ns)
+            take(h, q, double(tc.shape[h].round_rest_ns) + double((q + w - 1) / w) * double(tc.shape[h].round_ns), false);
+    };
+    auto products = [&](uint64_t q) {
+        if (q < 2 || q > an) return;
+        const uint32_t h = query(tc.split_holder, (an + q - 1) / q + bn);
+        if (h < bc.nshape && tc.shape[h].split_ns)
+            take(h, q, double(tc.shape[h].split_rest_ns) + double(q) * double(tc.shape[h].split_ns), true);
+    };
+    const blocked_frontier &f = query(bc.frontier, bn);
+    uint64_t q0 = 0;
+    if (f.shape[0] < bc.nshape)
+        if (const uint64_t u = core::pq16_linear_capacity(envelope_shape(f.shape[0]), bn)) q0 = (an + u - 1) / u;
+    const uint64_t r0 = (q0 + w - 1) / w;
+    for (uint64_t r = 1; r <= 4; ++r) rounds(r);
+    for (uint64_t r = r0 > 1 ? r0 - 1 : 1; r <= r0 + 2; ++r)
+        if (r > 4) rounds(r);
+    for (uint64_t q = 2; q <= 4; ++q) products(q);
+    for (uint64_t q = q0 > 1 ? q0 - 1 : 1; q <= q0 + 1; ++q)
+        if (q > 4) products(q);
+    return best.q != 0;
+}
+
 }  // namespace
 
 mul_tier route_mul(size_t an, size_t bn, bool square, const tuning &tu, core::pq16_shape *shape, unsigned width,
@@ -218,6 +263,27 @@ mul_tier route_mul(size_t an, size_t bn, bool square, const tuning &tu, core::pq
                 if (blocked)
                     *blocked = unbal_entry{uint32_t(p.shape) | uint32_t(p.q) << 8,
                                            uint8_t(p.shape == blocked_ntt_shape ? unbal_kernel::ntt48 : unbal_kernel::pq16), 0, 0, 0};
+                return mul_tier::blocked;
+            }
+            return route_total(an, bn, square, tu, shape, width);
+        }
+    }
+    // A team product whose width has costs of its own (bn in the serial planner's PQ16 range): the cheapest of
+    // blocked_team_plan's against the route by the total at that width
+    if (const unsigned tw = unbal_width ? unbal_width : width;
+        tw > 1 && !square && an >= 2 * bn && bc.nshape && bn >= bc.bn_lo && bn <= bc.bn_hi && unbal_width_index(tw) >= 0 &&
+        tu.bcost_w[unbal_width_index(tw)].shape) {
+        const blocked_team_costs &tc = tu.bcost_w[unbal_width_index(tw)];
+        const uint64_t total = uint64_t(an) + bn;
+        const tune_route &r = tune_route_for(tu, false, width, total);
+        if (total >= r.first_total && bn > tune_short(r, an)) {
+            const cost_line &l = query(tc.total, total);
+            const double w = double(l.base) + double(l.per_limb) * double(total);
+            team_pick p;
+            if (w > 0 && blocked_team_plan(an, bn, bc, tc, tw, p) && p.q < (size_t(1) << 24) && p.cost * 1.03 < w) {
+                if (blocked)
+                    *blocked = unbal_entry{uint32_t(p.shape) | uint32_t(p.q) << 8, uint8_t(unbal_kernel::pq16), 0,
+                                           uint8_t(p.product ? unbal_team::product : unbal_team::chunks), 0};
                 return mul_tier::blocked;
             }
             return route_total(an, bn, square, tu, shape, width);
@@ -441,8 +507,8 @@ bool blocked_setup(size_t an, size_t bn, const unbal_entry &u, const tuning &tu,
         br.c = (an + br.q - 1) / br.q;
         br.d = br.q * br.c - an;
         const spectrum_use uses[2] = {{br.c, bn, spectrum_mode::linear}, {br.c - 1, bn, spectrum_mode::linear}};
-        if (!spectrum_query_on(envelope_shape(i), uses, br.c > 1 ? 2u : 1u, br.sp, tu, 1).ok()) return false;
-        br.pw = 1;
+        if (!spectrum_query_on(envelope_shape(i), uses, br.c > 1 ? 2u : 1u, br.sp, tu, pw16).ok()) return false;
+        br.pw = br.sp.width > 1 ? br.sp.width : 1;   // (each chunk's product on the team where the shape splits)
         return true;
     }
     // Per chunk multiple m' (the entry's m, then halved down to 2): the chunks as long as the ring of the route's
@@ -929,6 +995,19 @@ bool mul_blocked_ntt48_on(const exec &e, limb *r, const limb *a, size_t an, cons
         !blocked_setup(an, bn, unbal_entry{blocked_ntt_shape | uint32_t(q) << 8, uint8_t(unbal_kernel::ntt48), 0, 0, 0}, tu, 1, br))
         return false;
     br.width = 1;
+    blocked_run(e, r, a, an, b, bn, br, tu);
+    return true;
+}
+
+bool mul_blocked_team_on(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn, unsigned i, size_t q,
+                         unsigned width, bool product, const tuning &tu) noexcept {
+    blocked_route br{};
+    const unbal_entry u{uint32_t(i) | uint32_t(q) << 8, uint8_t(unbal_kernel::pq16), 0,
+                        uint8_t(product ? unbal_team::product : unbal_team::chunks), 0};
+    if (q < 2 || q > (size_t(1) << 24) || an < q || width < 2 || e.team.width < width || !blocked_setup(an, bn, u, tu, width, br) ||
+        (product && br.pw < 2))
+        return false;
+    br.width = product ? 1 : unsigned(std::min<size_t>(width, q));
     blocked_run(e, r, a, an, b, bn, br, tu);
     return true;
 }

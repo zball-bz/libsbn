@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'src/gen/tuning_default.hpp'
 RULES = ROOT / 'bench/rules'
-MAGIC, VERSION, HEADER = b'SBN4TUNE', 16, 128
+MAGIC, VERSION, HEADER = b'SBN4TUNE', 17, 128
 SLOTS = ('mul_w2', 'sqr_w2', 'mul_w4', 'sqr_w4', 'mul_w8', 'sqr_w8')   # version 5: the width routes, blob order
 LOW_SLOTS = ('mullo_w2', 'sqrlo_w2', 'mullo_w4', 'sqrlo_w4', 'mullo_w8', 'sqrlo_w8')   # version 6
 MID_SLOTS = ('mulmid', 'mulmid_w2', 'mulmid_w4', 'mulmid_w8', 'mulmid_w16')   # versions 7 (the first four), 8
@@ -79,8 +79,8 @@ def parse(blob):
     routes = struct.unpack_from('<I', blob, 96)[0]
     mids = len(MID_SLOTS) if version >= 8 else len(MID_SLOTS) - 1 if version == 7 else 0
     want = 2 + (len(SLOTS) if version >= 5 else 0) + mids + (len(FP_SLOTS) if version >= 10 else 0) + \
-        (len(UNBAL_SLOTS) if version >= 12 else 0) + (1 if version >= 14 else 0)
-    if version not in (3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, VERSION) or size != len(blob) or routes != want:
+        (len(UNBAL_SLOTS) if version >= 12 else 0) + (5 if version >= 17 else 1 if version >= 14 else 0)
+    if version not in (3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, VERSION) or size != len(blob) or routes != want:
         sys.exit(f'tuning blob: bad header (version {version}, want {VERSION})')
     if fnv(blob[:24] + b'\0' * 8 + blob[32:]) != checksum:
         sys.exit('tuning blob: checksum mismatch')
@@ -170,6 +170,20 @@ def parse(blob):
                 bcost['ntt'] = [struct.unpack_from('<13f13fII', blob, at + 112 * i) for i in range(nrows)]
                 at += 112 * nrows
                 bcost['ntt_row'], at = read_block(blob, at, False)
+    bteam = [None] * 4   # versions up to 16: no cost planner on a team
+    if version >= 17:
+        for k in range(4):
+            present, nshape, width, _ = struct.unpack_from('<IIII', blob, at)
+            at += 16
+            if present:
+                shapes = [struct.unpack_from('<IIII', blob, at + 16 * i) for i in range(nshape)]
+                at += 16 * nshape
+                rh, at = read_block(blob, at, False)
+                sh, at = read_block(blob, at, False)
+                tot, at = read_block(blob, at, False, raw8='<ff')
+                bteam[k] = {'width': width, 'shapes': shapes, 'round_holder': rh, 'split_holder': sh, 'total': tot}
+    if bcost is not None:
+        bcost['team'] = bteam
     if at != len(blob):
         sys.exit('tuning blob: size mismatch')
     return vocabulary, machine, out, lows, widths, wlows, mids, fps, unbals, bcost
@@ -350,6 +364,26 @@ def render(path):
             tabs.insert(3, f'{k}_fold')
         lines.append(f'inline constexpr plan::blocked_costs tuning_bcost = {{{k}_shape, {len(bcost["shapes"])}u, '
                      f'{bcost["bn"][0]}u, {bcost["bn"][1]}u, {", ".join(tabs)}}};')
+    lines.append('// The cost planner on a team by width class (plan/tuning.hpp tuning::bcost_w); {} where the blob has none.')
+    team = bcost.get('team', [None] * 4) if bcost is not None else [None] * 4
+    for name, w in zip(('w2', 'w4', 'w8', 'w16'), team):
+        k = f'tuning_bcost_{name}'
+        if w is None:
+            lines.append(f'inline constexpr plan::blocked_team_costs {k} = {{}};')
+            continue
+        lines.append(f'// per admitted shape: {{a round of whole chunks per rank ns, its rest ns, each chunk on the team ns, its rest ns}}')
+        lines += array('plan::blocked_team_cost', f'{k}_shape', [f'{{{a}u, {b}u, {c}u, {d}u}}' for a, b, c, d in w['shapes']], 4)
+        tabs = []
+        for tname, tab, kind, fmt in (('round_holder', w['round_holder'], 'uint32_t', lambda d: f'{d}u'),
+                                      ('split_holder', w['split_holder'], 'uint32_t', lambda d: f'{d}u'),
+                                      ('total', w['total'], 'plan::cost_line', lambda d: f'{{{d[0]!r}f, {d[1]!r}f}}')):
+            t = f'{k}_{tname}'
+            lines.append(f'inline constexpr uint16_t {t}_head[3] = {{{", ".join(map(str, tab["head"]))}}};   // offset, classes, keys')
+            lines += array('uint16_t', f'{t}_prefix', list(tab['prefix']), 16)
+            lines += array('uint32_t', f'{t}_key', keys(tab['key'], 4), 8)
+            lines += array(kind, f'{t}_data', [fmt(d) for d in tab['data']], 4)
+            tabs.append(f'{{{t}_head[0], {t}_head[1], {t}_head[2], 4, sizeof({kind}), {t}_prefix, {t}_key, {t}_data}}')
+        lines.append(f'inline constexpr plan::blocked_team_costs {k} = {{{k}_shape, {w["width"]}u, {", ".join(tabs)}}};')
     lines += ['', '}  // namespace sbn4::gen', '']
     return '\n'.join(lines)
 

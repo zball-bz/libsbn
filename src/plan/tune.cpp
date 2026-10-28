@@ -2248,6 +2248,31 @@ template <class Time> double cost_median(frame &stack, Time &&time) {
     return v[1];
 }
 
+// By a chunk's total, the shape of least metric (INFINITY: not a candidate) among those whose ring holds the total at
+// every split (an interval per capacity, from the previous one); none beyond every ring.
+key_table<uint32_t, uint32_t> holder_table(frame &stack, const double *metric, unsigned ns) {
+    unsigned *order = stack.take<unsigned>(ns);
+    uint64_t *tcap = stack.take<uint64_t>(ns);
+    unsigned no = 0;
+    for (unsigned i = 0; i < ns; ++i)
+        if (metric[i] < INFINITY && (tcap[i] = total_capacity(cost_shape(i)))) order[no++] = i;
+    std::sort(order, order + no, [&](unsigned a, unsigned b) { return tcap[a] < tcap[b]; });
+    uint64_t he[512];
+    uint32_t hd[512];
+    size_t nh = 0;
+    for (unsigned k = 0; k < no && nh + 1 < 512; ++k) {
+        if (k + 1 < no && tcap[order[k + 1]] == tcap[order[k]]) continue;   // the last of equal capacities ends the interval
+        unsigned pick = order[k];
+        double v = INFINITY;
+        for (unsigned m = 0; m < no; ++m)   // every shape holding the totals up to tcap[order[k]]
+            if (tcap[order[m]] >= tcap[order[k]] && metric[order[m]] < v) v = metric[order[m]], pick = order[m];
+        if (nh && hd[nh - 1] == pick) he[nh - 1] = tcap[order[k]];
+        else he[nh] = tcap[order[k]], hd[nh++] = pick;
+    }
+    he[nh] = inf, hd[nh++] = 0xffffffffu;   // beyond every ring: none
+    return make_table<uint32_t>(stack, key_class(8), he, hd, nh);
+}
+
 // tune's protocol for one call (an untimed call before each sample, a sample calibrated to o.sample_ns, the median).
 template <class Call> double cost_time(const tune_options &o, unsigned rounds, double *reps, Call &&call) {
     call();
@@ -2316,9 +2341,9 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
     for (uint64_t i = 0; i < cost_bn; ++i) x ^= x << 13, x ^= x >> 7, x ^= x << 17, io.b[i] = x;
     const exec e{stack, team_view{}};
     double reps[max_rounds];
-    auto sample = [&](uint64_t an, uint64_t bn, core::pq16_shape s, uint8_t role, unsigned q, double ns) {
+    auto sample = [&](uint64_t an, uint64_t bn, core::pq16_shape s, uint8_t role, unsigned q, double ns, unsigned width = 1) {
         if (!report) return;
-        tune_sample t{false, tune_kind::cost, an, bn, s, ns, reps, rounds, {}, role, 1, uint8_t(q)};
+        tune_sample t{false, tune_kind::cost, an, bn, s, ns, reps, rounds, {}, role, uint8_t(width), uint8_t(std::min(q, 255u))};
         report(ctx, t);
     };
     // base without the unbalanced routes, the cost planner and the short-side bound: every product by its total
@@ -2352,8 +2377,106 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
         std::memcpy(reps, t6, rounds * sizeof(double));
         sample(6 * c, bn, s, role, 6, s6[1]);
     };
-    // The shapes' costs: the blocked loop at bn = ring / 6 with chunks at capacity, at 2 and 6 chunks.
     const unsigned ns = gen::pq16_envelope_count;
+    // With a team (version 17): the team widths only, base's other tables kept (its serial planner's shapes, frontier
+    // and range). Per width of tune_widths and 16 within the team (o.unbal_width: that one alone), per shape the serial
+    // planner priced: its loop at bn = ring / 6, whole chunks per rank at w and 2 w chunks (a round = T2w - Tw, the rest
+    // Tw - a round) and, where it splits on min(w, 8) ranks, each chunk's product on the team at 2 and 6 chunks; chunks
+    // at 31/32 of the capacity (at most what the buffers hold); the holders by a chunk's total; the route by the total
+    // on those ranks 1/16 inside each piece (the serial pieces). One frame layout each.
+    if (o.team.t && o.team.width >= 2) {
+        if (!base.bcost.nshape) {   // (the team's planner takes the serial one's frontier and range)
+            status r;
+            r.c = code::unsupported;
+            return r;
+        }
+        tuning t = base;
+        double ta[max_rounds], tb[max_rounds];
+        for (unsigned k = 0; k < 4; ++k) {
+            const unsigned w = k == 3 ? 16 : 2u << k;
+            if (w > o.team.width || (o.unbal_width && o.unbal_width != w)) continue;
+            const exec ew{stack, team_part(o.team, 0, w)};
+            blocked_team_cost *tcs = stack.take<blocked_team_cost>(ns);
+            double *mr = stack.take<double>(ns), *ms = stack.take<double>(ns);
+            for (unsigned i = 0; i < ns; ++i) {
+                tcs[i] = {0, 0, 0, 0};
+                mr[i] = ms[i] = INFINITY;
+                if (!base.bcost.shape[i].apply_ns) continue;
+                const core::pq16_shape s = cost_shape(i);
+                const uint64_t L = core::pq16_ring_limbs(s), bn = std::max<uint64_t>(L / 6, 1);
+                const uint64_t cap = core::pq16_linear_capacity(s, bn);
+                for (unsigned product = 0; product < 2; ++product) {
+                    const unsigned q1 = product ? 2 : w, q2 = product ? 6 : 2 * w;
+                    const uint64_t c = std::min<uint64_t>(cap - cap / 32, cost_an / q2);
+                    if (c < bn || bn > cost_bn || (product && !core::pq16_team_splits(s, std::min(w, 8u)))) continue;
+                    bool ran = true;
+                    double A = 0, F = 0;
+                    {
+                        frame_scope scope(stack);
+                        stack.take(cost_pads[0], 64);
+                        cost_loop(o, rounds, q1, q2,
+                                  [&] { ran = mul_blocked_team_on(ew, io.r, io.a, size_t(q1 * c), io.b, size_t(bn), i, q1, w, product, whole) && ran; },
+                                  [&] { ran = mul_blocked_team_on(ew, io.r, io.a, size_t(q2 * c), io.b, size_t(bn), i, q2, w, product, whole) && ran; },
+                                  A, F, ta, tb);
+                    }
+                    std::memcpy(reps, ta, rounds * sizeof(double));
+                    std::sort(ta, ta + rounds);
+                    sample(q1 * c, bn, s, uint8_t(5 + product), q1, ta[rounds / 2], w);
+                    std::memcpy(reps, tb, rounds * sizeof(double));
+                    std::sort(tb, tb + rounds);
+                    sample(q2 * c, bn, s, uint8_t(5 + product), q2, tb[rounds / 2], w);
+                    if (!ran || !(A > 0)) continue;
+                    const double per = product ? A : A * w;   // a chunk on the team, or a round of w
+                    const double rest = std::max(F, 0.02 * per);
+                    if (product) tcs[i].split_ns = uint32_t(std::lround(per)), tcs[i].split_rest_ns = uint32_t(std::lround(rest)), ms[i] = per + rest / 3;
+                    else tcs[i].round_ns = uint32_t(std::lround(per)), tcs[i].round_rest_ns = uint32_t(std::lround(rest)), mr[i] = per + rest / 3;
+                }
+            }
+            const key_table<uint32_t, uint32_t> rh = holder_table(stack, mr, ns), sh = holder_table(stack, ms, ns);
+            // the route by the total on these ranks
+            const uint64_t t_lo = std::max<uint64_t>(base.mul.first_total, 3 * tune_bcost_bn_lo), t_hi = cost_an;
+            const size_t max_pieces = 1024;
+            uint64_t *pe = stack.take<uint64_t>(max_pieces);
+            cost_line *pd = stack.take<cost_line>(max_pieces);
+            size_t np = 0;
+            auto w_at = [&](uint64_t tt) {
+                const uint64_t bn = std::max<uint64_t>(tt / 4, 1), an = tt - bn;
+                frame_scope scope(stack);
+                stack.take(cost_pads[0], 64);
+                const double v = cost_time(o, rounds, reps, [&] { (void)mul_fresh(ew, io.r, io.a, size_t(an), io.b, size_t(bn), false, whole); });
+                sample(an, bn, {}, 7, 0, v, w);
+                return v;
+            };
+            for (uint64_t lo = t_lo; lo <= t_hi && np + 1 < max_pieces;) {
+                const tune_entry &en = tune_lookup(base.mul, lo);
+                uint64_t hi = base.mul.total.key[&en - base.mul.total.data];
+                hi = hi == UINT32_MAX ? t_hi : std::min<uint64_t>(hi, t_hi);
+                int j = int(std::floor(std::log2(double(lo)) * 8));
+                while (uint64_t(std::llround(std::exp2(j / 8.0))) <= lo) ++j;
+                const uint64_t oct = uint64_t(std::llround(std::exp2(j / 8.0)));
+                if (oct - 1 < hi) hi = oct - 1;
+                const uint64_t d = (hi - lo) / 16, tl = lo + d, th = hi - d;
+                const double wl = w_at(tl), wh = th > tl ? w_at(th) : wl;
+                const double per = th > tl ? std::max(0.0, (wh - wl) / double(th - tl)) : 0.0;
+                pd[np] = {float(wl - per * double(tl)), float(per)};
+                pe[np++] = hi;
+                lo = hi + 1;
+            }
+            pe[np - 1] = inf;
+            t.bcost_w[k] = {tcs, w, rh, sh, make_table<uint32_t>(stack, key_class(8), pe, pd, np)};
+        }
+        bytes = tuning_serialize(t, machine, out, cap);
+        if (bytes > cap) {
+            status r;
+            r.c = code::insufficient;
+            r.about = subject::memory_bytes;
+            r.needed = bytes;
+            r.limit = cap;
+            return r;
+        }
+        return ok_status();
+    }
+    // The shapes' costs: the blocked loop at bn = ring / 6 with chunks at capacity, at 2 and 6 chunks.
     blocked_shape_cost *sc = stack.take<blocked_shape_cost>(ns);
     for (unsigned i = 0; i < ns; ++i) {
         sc[i] = {0, 0};
@@ -2499,28 +2622,9 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
     };
     size_t nf = merge();
     // The holder: by a chunk's total, the cheapest (A + F / 3) priced shape whose ring holds it at every split.
-    unsigned *order = stack.take<unsigned>(ns);
-    uint64_t *tcap = stack.take<uint64_t>(ns);
-    unsigned no = 0;
-    for (unsigned i = 0; i < ns; ++i)
-        if (sc[i].apply_ns && (tcap[i] = total_capacity(cost_shape(i)))) order[no++] = i;
-    std::sort(order, order + no, [&](unsigned a, unsigned b) { return tcap[a] < tcap[b]; });
-    uint64_t *he = stack.take<uint64_t>(no + 1);
-    uint32_t *hd = stack.take<uint32_t>(no + 1);
-    size_t nh = 0;
-    for (unsigned k = 0; k < no; ++k) {
-        if (k + 1 < no && tcap[order[k + 1]] == tcap[order[k]]) continue;   // the last of equal capacities ends the interval
-        unsigned pick = order[k];
-        double v = INFINITY;
-        for (unsigned m = 0; m < no; ++m) {   // every shape holding the totals up to tcap[order[k]]
-            if (tcap[order[m]] < tcap[order[k]]) continue;
-            const double w = sc[order[m]].apply_ns + sc[order[m]].forward_ns / 3.0;
-            if (w < v) v = w, pick = order[m];
-        }
-        if (nh && hd[nh - 1] == pick) he[nh - 1] = tcap[order[k]];
-        else he[nh] = tcap[order[k]], hd[nh++] = pick;
-    }
-    he[nh] = inf, hd[nh++] = 0xffffffffu;   // beyond every ring: none
+    double *metric = stack.take<double>(ns);
+    for (unsigned i = 0; i < ns; ++i) metric[i] = sc[i].apply_ns ? sc[i].apply_ns + sc[i].forward_ns / 3.0 : INFINITY;
+    const key_table<uint32_t, uint32_t> holder = holder_table(stack, metric, ns);
     // The route by the total: a line per piece (its intervals cut at every 1/8 octave), from both ends.
     const uint64_t t_lo = std::max<uint64_t>(base.mul.first_total, 3 * tune_bcost_bn_lo), t_hi = cost_an;
     const size_t max_pieces = 1024;
@@ -2592,7 +2696,6 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
         rd[i + 1] = i;
     }
     tuning t = base;
-    const key_table<uint32_t, uint32_t> holder = make_table<uint32_t>(stack, key_class(8), he, hd, nh);
     const key_table<uint32_t, cost_line> lines = make_table<uint32_t>(stack, key_class(8), pe, pd, np);
     t.bcost = {sc, ns, tune_bcost_bn_lo, tune_bcost_bn_hi, make_table<uint32_t>(stack, key_class(8), fe, fd, nf), holder, lines,
                fc, make_table<uint32_t>(stack, key_class(8), ge, gd, ngh), make_table<uint32_t>(stack, key_class(8), me, md, nm),

@@ -263,6 +263,24 @@ struct blocked_costs {
     uint32_t nntt = 0;
     key_table<uint32_t, uint32_t> ntt_row = {};            // by bn: a row index (0xffffffff: none)
 };
+// The cost planner on a team (version 17; owner 2026-10-28): per width class (unbal_width_index) and admitted PQ16 shape,
+// the blocked loop on that many ranks with whole chunks per rank (a round: one chunk on every rank at once, measured at
+// one and two rounds; rest: the tables, b's spectrum, the tops' sums) and with each chunk's product on the team where
+// the shape splits there (at 2 and 6 chunks); by a chunk's total the cheapest shape holding it for each; the route by
+// the total at that width by total. A team product with bn in the serial planner's [bn_lo, bn_hi] runs the cheapest
+// of these against it (plan/mul.cpp blocked_team_plan); NTT48 and u52 chunks on a team by tuning::unbal_w.
+struct blocked_team_cost {
+    uint32_t round_ns, round_rest_ns;   // whole chunks per rank (0 0: not measured)
+    uint32_t split_ns, split_rest_ns;   // each chunk's product on the team (0 0: not measured, or the shape not split)
+};
+static_assert(sizeof(blocked_team_cost) == 16);
+struct blocked_team_costs {
+    const blocked_team_cost *shape = nullptr;          // blocked_costs::nshape entries (null: none at this width)
+    uint32_t width = 0;                                 // the ranks it was measured on
+    key_table<uint32_t, uint32_t> round_holder = {};    // by a chunk's total: an envelope index (0xffffffff none)
+    key_table<uint32_t, uint32_t> split_holder = {};    // likewise for each chunk's product on the team
+    key_table<uint32_t, cost_line> total = {};          // by an + bn, the route by the total at this width
+};
 
 // The team widths with routes of their own (owner 2026-10-22: the multithreaded curve as smooth as the serial one):
 // products on 2, 4 or 8 ranks choose among the shapes measured at that width (split where the shape splits, else
@@ -288,6 +306,7 @@ struct tuning {
     // chunks go to ranks, so a width blocks only with enough chunks (docs/design/unbalanced.md §13 steps 3, 5).
     unbal_table unbal, unbal_w[4];
     blocked_costs bcost = {};   // serial
+    blocked_team_costs bcost_w[4] = {};   // by unbal_width_index (version 17; shape null: the width's unbal_w table)
 };
 // The middle product's team widths: the product's and 16 (its NTT48 rings and full product on 16 ranks, as the L tier's
 // own width classes; its PQ16 rings on 8 of them).
