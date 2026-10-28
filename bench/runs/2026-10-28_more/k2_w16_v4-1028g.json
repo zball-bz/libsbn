@@ -1,0 +1,110 @@
+{
+ "name": "mul2d-kladder-w16-v4-1028g",
+ "operations": [
+  "mul"
+ ],
+ "bh_op": "mul_2d",
+ "dims": [
+  "n",
+  "bn"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-unbal/build/native/bench/perf_mul_v4",
+ "impls": {
+  "v4.mul": {
+   "lib": "libsbn",
+   "ver": "v4-1028g",
+   "code": "a8734540c45fc415",
+   "desc": "libsbn v4, branch blocked-more (3d146de9, code a8734540c45fc415): v4-1028f plus u52 chunks on a team: a u52 row of the width tables at every ratio, at least one chunk per rank (each at least bn), the serial route where a team width would leave an unbalanced shape to the small dispatch (the basecase rows past 2048), on the 16 class at most 8 ranks below an 16384; tables 28g, on the 2-D schedule kladder-v2",
+   "arena": false,
+   "min": 1,
+   "max": 4194304,
+   "model": [
+    [
+     1,
+     3e-09
+    ],
+    [
+     16,
+     4.2e-08
+    ],
+    [
+     64,
+     2.4e-07
+    ],
+    [
+     256,
+     2.2e-06
+    ],
+    [
+     1024,
+     9e-06
+    ],
+    [
+     4096,
+     4e-05
+    ],
+    [
+     16384,
+     0.00019
+    ],
+    [
+     65536,
+     0.00107
+    ],
+    [
+     131072,
+     0.0027
+    ],
+    [
+     262144,
+     0.0059
+    ],
+    [
+     1048576,
+     0.0275
+    ],
+    [
+     4194304,
+     0.125
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh-w16",
+   "protocol": "fresh_operation",
+   "workers": 16,
+   "cpuset": "w16",
+   "impls": [
+    "v4.mul"
+   ]
+  }
+ ],
+ "grid": {
+  "schedule": "kladder-v2",
+  "min": 1,
+  "max": 4194304
+ },
+ "x2": {
+  "kind": "bn",
+  "schedule": "kladder-v2"
+ },
+ "repeats": 3,
+ "target_ns": 250000,
+ "warm_ns": 250000,
+ "harness": "perfrun-v2-t250",
+ "seed": 20261027,
+ "budget_s": 1800,
+ "method_key": "mul2d-kladder-w16-v4-1028g",
+ "method_budget_s": 1800,
+ "tags": [
+  "mul2d-candidate"
+ ],
+ "oracle": "residue",
+ "point_procs": 3,
+ "layouts": 8,
+ "proc_cases": 1024,
+ "facts_tool": "/home/dev/bigint/libsbn_v4-unbal/bench/runs/2026-10-28_more/facts_unbal.sh",
+ "driver_cpus_env": true
+}
