@@ -2216,7 +2216,7 @@ status tune_unbal(frame &stack, const tune_options &o, const tuning &base, const
 
 namespace {
 
-constexpr uint64_t cost_an = uint64_t(1) << 22, cost_bn = uint64_t(1) << 21;
+constexpr uint64_t cost_an = uint64_t(6) << 20, cost_bn = uint64_t(1) << 21;   // (an + bn of kladder-v2's unbalanced shapes)
 
 core::pq16_shape cost_shape(unsigned i) {
     const auto &g = gen::pq16_envelope_worst[i];
@@ -2265,12 +2265,12 @@ template <class Call> double cost_time(const tune_options &o, unsigned rounds, d
     return v[rounds / 2];
 }
 
-// A loop's chunk cost and the rest from its times at 2 and 6 chunks, timed in alternation by tune's protocol (each
+// A loop's chunk cost and the rest from its times at qx and qy chunks, timed in alternation by tune's protocol (each
 // round both, the order alternating; 2026-10-28: a folded loop's 2-chunk rounds ran 18.4-24.4 us while its 6-chunk
-// ones held, and the difference of the two medians put its chunk 27 % low): per round A = (T6 - T2) / 4, F = T2 - 2 A,
-// each the median over the rounds.
-template <class Two, class Six> void cost_loop(const tune_options &o, unsigned rounds, Two &&two, Six &&six, double &A,
-                                               double &F, double *t2, double *t6) {
+// ones held, and the difference of the two medians put its chunk 27 % low): per round A = (Ty - Tx) / (qy - qx),
+// F = Tx - qx A, each the median over the rounds.
+template <class Two, class Six> void cost_loop(const tune_options &o, unsigned rounds, unsigned qx, unsigned qy, Two &&two,
+                                               Six &&six, double &A, double &F, double *t2, double *t6) {
     two(), six();
     double t0 = now_ns();
     two();
@@ -2293,7 +2293,7 @@ template <class Two, class Six> void cost_loop(const tune_options &o, unsigned r
                 t6[r] = (now_ns() - t0) / double(k6);
             }
         }
-        a[r] = (t6[r] - t2[r]) / 4, f[r] = t2[r] - 2 * a[r];
+        a[r] = (t6[r] - t2[r]) / double(qy - qx), f[r] = t2[r] - double(qx) * a[r];
     }
     std::sort(a, a + rounds);
     std::sort(f, f + rounds);
@@ -2338,7 +2338,8 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
         for (unsigned k = 0; k < 3; ++k) {
             frame_scope scope(stack);
             stack.take(cost_pads[k], 64);
-            cost_loop(o, rounds, [&] { ran = mul_blocked_on(e, io.r, io.a, size_t(2 * c), io.b, size_t(bn), s, 2, whole) && ran; },
+            cost_loop(o, rounds, 2, 6,
+                      [&] { ran = mul_blocked_on(e, io.r, io.a, size_t(2 * c), io.b, size_t(bn), s, 2, whole) && ran; },
                       [&] { ran = mul_blocked_on(e, io.r, io.a, size_t(6 * c), io.b, size_t(bn), s, 6, whole) && ran; }, a[k], f[k],
                       t2, t6);
             std::sort(t2, t2 + rounds), std::sort(t6, t6 + rounds);
@@ -2486,12 +2487,12 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
         }
         gb[ng] = b, gf[ng++] = f;
     }
-    auto merge = [&] {   // neighbours of the same shapes merged, the least ratio16 kept
+    auto merge = [&] {   // neighbours of the same shapes and prefilter merged
         size_t n = 0;
         for (unsigned j = 0; j < ng; ++j) {
             const uint64_t end = j + 1 < ng ? gb[j + 1] - 1 : inf;
-            if (n && !std::memcmp(fd[n - 1].shape, gf[j].shape, sizeof gf[j].shape))
-                fe[n - 1] = end, fd[n - 1].ratio16 = std::min(fd[n - 1].ratio16, gf[j].ratio16);
+            if (n && !std::memcmp(fd[n - 1].shape, gf[j].shape, sizeof gf[j].shape) && fd[n - 1].ratio16 == gf[j].ratio16)
+                fe[n - 1] = end;
             else fe[n] = end, fd[n++] = gf[j];
         }
         return n;
@@ -2521,7 +2522,7 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
     }
     he[nh] = inf, hd[nh++] = 0xffffffffu;   // beyond every ring: none
     // The route by the total: a line per piece (its intervals cut at every 1/8 octave), from both ends.
-    const uint64_t t_lo = std::max<uint64_t>(base.mul.first_total, 3 * tune_bcost_bn_lo), t_hi = cost_an + tune_bcost_bn_hi;
+    const uint64_t t_lo = std::max<uint64_t>(base.mul.first_total, 3 * tune_bcost_bn_lo), t_hi = cost_an;
     const size_t max_pieces = 1024;
     uint64_t *pe = stack.take<uint64_t>(max_pieces);
     cost_line *pd = stack.take<cost_line>(max_pieces);
@@ -2552,11 +2553,50 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
         lo = hi + 1;
     }
     pe[np - 1] = inf;
+    // The NTT48 chunks (version 16): per row its loop at c = 2^(j/2) bn (the row's bn), at 2 and 3 chunks in alternation,
+    // at one frame layout (chunks of 0.1-2 M limbs: tens of pages each); the rows by bn, none below the first.
+    const unsigned nr = tune_bcost_ntt_rows;
+    blocked_ntt_row *rows = stack.take<blocked_ntt_row>(nr);
+    uint64_t *re = stack.take<uint64_t>(nr + 1);
+    uint32_t *rd = stack.take<uint32_t>(nr + 1);
+    re[0] = tune_bcost_ntt_lo - 1, rd[0] = 0xffffffffu;
+    for (unsigned i = 0; i < nr; ++i) {
+        blocked_ntt_row &row = rows[i];
+        row = {};
+        const uint64_t bn = uint64_t(std::llround(tune_bcost_ntt_lo * std::exp2(i / 2.0)));
+        row.bn = uint32_t(bn);
+        for (unsigned j = 0; j < blocked_ntt_ratios && bn <= cost_bn; ++j) {
+            const uint64_t c = uint64_t(std::llround(double(bn) * std::exp2(j / 2.0)));
+            if (3 * c > cost_an) break;
+            bool ran = true;
+            double A = 0, F = 0;
+            {
+                frame_scope scope(stack);
+                stack.take(cost_pads[0], 64);
+                cost_loop(o, rounds, 2, 3,
+                          [&] { ran = mul_blocked_ntt48_on(e, io.r, io.a, size_t(2 * c), io.b, size_t(bn), 2, whole) && ran; },
+                          [&] { ran = mul_blocked_ntt48_on(e, io.r, io.a, size_t(3 * c), io.b, size_t(bn), 3, whole) && ran; }, A,
+                          F, t2, t6);
+            }
+            std::memcpy(reps, t2, rounds * sizeof(double));
+            std::sort(t2, t2 + rounds);
+            sample(2 * c, bn, {}, 4, 2, t2[rounds / 2]);
+            std::memcpy(reps, t6, rounds * sizeof(double));
+            std::sort(t6, t6 + rounds);
+            sample(3 * c, bn, {}, 4, 3, t6[rounds / 2]);
+            if (!ran || !(A > 0)) break;
+            row.apply[j] = float(A / double(c));
+            row.forward[j] = float(std::max(F, 0.02 * A) / double(c + bn));
+        }
+        re[i + 1] = i + 1 < nr ? uint64_t(std::llround(tune_bcost_ntt_lo * std::exp2((i + 1) / 2.0))) - 1 : inf;
+        rd[i + 1] = i;
+    }
     tuning t = base;
     const key_table<uint32_t, uint32_t> holder = make_table<uint32_t>(stack, key_class(8), he, hd, nh);
     const key_table<uint32_t, cost_line> lines = make_table<uint32_t>(stack, key_class(8), pe, pd, np);
     t.bcost = {sc, ns, tune_bcost_bn_lo, tune_bcost_bn_hi, make_table<uint32_t>(stack, key_class(8), fe, fd, nf), holder, lines,
-               fc, make_table<uint32_t>(stack, key_class(8), ge, gd, ngh), make_table<uint32_t>(stack, key_class(8), me, md, nm)};
+               fc, make_table<uint32_t>(stack, key_class(8), ge, gd, ngh), make_table<uint32_t>(stack, key_class(8), me, md, nm),
+               rows, nr, make_table<uint32_t>(stack, key_class(8), re, rd, nr + 1)};
     // The planning a blocked call adds (its query against the route by the total's, 2026-10-27: ~170 ns, 5-9 % of the
     // 3-5 us products at bn 140-256 the planner then blocked): measured where these tables block, into every F.
     {
@@ -2589,7 +2629,9 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
             if (sc[i].apply_ns) sc[i].forward_ns += uint32_t(std::lround(plan_ns));
     }
     // The prefilter: per grid point, the least 1/16-octave ratio (2 .. 64) at which the planner (these tables, no
-    // prefilter) chooses chunks at the point and at its interval's end, two steps lower; none: 64.
+    // prefilter) chooses chunks at the point and at its interval's end (the next point's less one), a step lower; none:
+    // 64. Kept per grid point (2026-10-28: the least over a merged interval, two steps lower, priced 3-5 us products at
+    // bn 140-170 the planner then left to the route by the total, 100 ns or 2.5-4 % each).
     for (unsigned j = 0; j < ng; ++j) {
         uint32_t r16 = 16 * 64;
         const uint64_t ends[2] = {gb[j], j + 1 < ng ? gb[j + 1] - 1 : gb[j]};
@@ -2598,7 +2640,7 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
                 const uint64_t an = uint64_t(std::llround(double(b) * std::exp2(i / 16.0)));
                 if (an > cost_an) break;
                 if (route_mul(size_t(an), size_t(b), false, t) == mul_tier::blocked) {
-                    r16 = std::min(r16, uint32_t(16 * std::exp2((i - 2) / 16.0)));
+                    r16 = std::min(r16, uint32_t(16 * std::exp2((i - 1) / 16.0)));
                     break;
                 }
             }
@@ -2606,6 +2648,22 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
     }
     nf = merge();
     t.bcost.frontier = make_table<uint32_t>(stack, key_class(8), fe, fd, nf);
+    // the NTT48 rows' prefilter likewise (their bn past the frontier's; at and below it the frontier's is asked)
+    for (unsigned i = 0; i < nr; ++i) {
+        uint32_t r16 = 16 * 64;
+        const uint64_t lo = uint64_t(std::llround(tune_bcost_ntt_lo * std::exp2(i / 2.0)));
+        const uint64_t ends[2] = {lo, re[i + 1] == inf ? lo + lo / 2 : re[i + 1]};
+        for (uint64_t b : ends)
+            for (int k = 16; k <= 96; ++k) {
+                const uint64_t an = uint64_t(std::llround(double(b) * std::exp2(k / 16.0)));
+                if (an > cost_an) break;
+                if (route_mul(size_t(an), size_t(b), false, t) == mul_tier::blocked) {
+                    r16 = std::min(r16, uint32_t(16 * std::exp2((k - 1) / 16.0)));
+                    break;
+                }
+            }
+        rows[i].ratio16 = std::max<uint32_t>(r16, 32);
+    }
     bytes = tuning_serialize(t, machine, out, cap);
     if (bytes > cap) {
         status r;

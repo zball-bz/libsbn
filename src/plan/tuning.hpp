@@ -239,6 +239,16 @@ struct blocked_fold_cost {
     uint32_t reserved;  // 0
 };
 static_assert(sizeof(blocked_fold_cost) == 16);
+// NTT48 chunks (version 16): per row of short sides (the row's reference bn, the 1/2-octave grid), the blocked NTT48
+// loop's cost at chunks of c = 2^(j/2) bn: per chunk limb (apply) and per limb of the chunk's total (forward: b's
+// spectrum, the tables, the planning); 0: not measured (a chunk the tuner's buffers did not hold).
+inline constexpr unsigned blocked_ntt_ratios = 13;   // c / bn = 1 .. 64
+struct blocked_ntt_row {
+    float apply[blocked_ntt_ratios], forward[blocked_ntt_ratios];
+    uint32_t ratio16;    // below 16 an < ratio16 bn the route by the total, unpriced (as blocked_frontier's)
+    uint32_t bn;         // the short side measured (the row's first; the planner interpolates to the next row's)
+};
+static_assert(sizeof(blocked_ntt_row) == 112);
 struct blocked_costs {
     const blocked_shape_cost *shape = nullptr;   // nshape entries (nshape 0: no cost planner)
     uint32_t nshape = 0;
@@ -249,6 +259,9 @@ struct blocked_costs {
     const blocked_fold_cost *fold = nullptr;               // nshape entries; null: no folded chunks (version 14)
     key_table<uint32_t, uint32_t> fold_holder = {};        // by a chunk's total: the cheapest folded shape (0xffffffff none)
     key_table<uint32_t, cost_line> mullo = {};             // by k: the k x k short product's cost
+    const blocked_ntt_row *ntt = nullptr;                  // nntt rows; null: no NTT48 chunks (versions 14, 15)
+    uint32_t nntt = 0;
+    key_table<uint32_t, uint32_t> ntt_row = {};            // by bn: a row index (0xffffffff: none)
 };
 
 // The team widths with routes of their own (owner 2026-10-22: the multithreaded curve as smooth as the serial one):

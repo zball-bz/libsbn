@@ -340,13 +340,14 @@ int main() {
             m.bcost.fold_holder.data = gh;
             auto [bb, kb] = bytes_of(m);
             CHECK(unfolded < d.nshape && sbn4::plan::tuning_check(bb.data(), kb, need).c == sbn4::code::integrity);
-            // version 14 (no folds): the blob of the tables without them, its fold record dropped from the end
+            // version 14 (no folds): the blob of the tables without them, its fold and NTT48 records dropped from the end
             m = def;
             m.bcost.fold = nullptr;
+            m.bcost.ntt = nullptr;
             auto [vb, kv] = bytes_of(m);
             uint8_t *p = reinterpret_cast<uint8_t *>(vb.data());
             uint32_t v14 = 14;
-            kv -= 16 * size_t(d.nshape) + 2 * 40;   // the fold costs and the two one-interval tables
+            kv -= 16 * size_t(d.nshape) + 2 * 40 + 8 + 40;   // the fold costs, three one-interval tables, the rows' record
             std::memcpy(p + 8, &v14, 4);
             std::memcpy(p + 12, &kv, 4);
             uint64_t h = 0xcbf29ce484222325ull;
@@ -357,6 +358,39 @@ int main() {
             CHECK_MSG(sbn4::plan::tuning_install(tv, vb.data(), kv, u).ok() && u && !u->bcost.fold &&
                           u->bcost.nshape == d.nshape && !std::memcmp(u->bcost.shape, d.shape, d.nshape * sizeof(*d.shape)),
                       "a version 14 cost record");
+        }
+        if (def.bcost.nshape && def.bcost.ntt) {   // the NTT48 rows (version 16) round-trip; a bad row index is refused
+            const auto &d = def.bcost;
+            auto [cb, k] = bytes_of(def);
+            std::vector<uint64_t> um(1 << 17);
+            sbn4::frame tf(um.data(), um.size() * 8);
+            const sbn4::plan::tuning *u = nullptr;
+            CHECK_MSG(sbn4::plan::tuning_install(tf, cb.data(), k, u).ok() && u && u->bcost.ntt && u->bcost.nntt == d.nntt &&
+                          !std::memcmp(u->bcost.ntt, d.ntt, d.nntt * sizeof(*d.ntt)) && u->bcost.ntt_row.count == d.ntt_row.count,
+                      "the NTT48 rows");
+            sbn4::plan::tuning m = def;
+            static uint32_t rr[256];
+            std::memcpy(rr, d.ntt_row.data, d.ntt_row.count * sizeof(rr[0]));
+            rr[d.ntt_row.count - 1] = d.nntt;   // past the rows
+            m.bcost.ntt_row.data = rr;
+            auto [bb, kb] = bytes_of(m);
+            CHECK(sbn4::plan::tuning_check(bb.data(), kb, need).c == sbn4::code::integrity);
+            // version 15 (no rows): the rows' record and table dropped from the end
+            m = def;
+            m.bcost.ntt = nullptr;
+            auto [vb, kv] = bytes_of(m);
+            uint8_t *p = reinterpret_cast<uint8_t *>(vb.data());
+            uint32_t v15 = 15;
+            kv -= 8 + 40;
+            std::memcpy(p + 8, &v15, 4);
+            std::memcpy(p + 12, &kv, 4);
+            uint64_t h = 0xcbf29ce484222325ull;
+            for (size_t i = 0; i < kv; ++i) h = (h ^ (i >= 24 && i < 32 ? 0 : p[i])) * 0x100000001b3ull;
+            std::memcpy(p + 24, &h, 8);
+            sbn4::frame tv(um.data(), um.size() * 8);
+            u = nullptr;
+            CHECK_MSG(sbn4::plan::tuning_install(tv, vb.data(), kv, u).ok() && u && !u->bcost.ntt && u->bcost.fold,
+                      "a version 15 cost record");
         }
         static unbal_entry bad[4][3];
         for (auto &b : bad) std::memcpy(b, good, sizeof good);

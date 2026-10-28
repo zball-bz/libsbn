@@ -71,6 +71,7 @@ void report(void *, const sbn4::plan::tune_sample &x) {
                                        // mullo: the k x k short product), x [an, bn]
         if (x.role == 1) std::snprintf(ver, sizeof ver, "whole");
         else if (x.role == 3) std::snprintf(ver, sizeof ver, "mullo");
+        else if (x.role == 4) std::snprintf(ver, sizeof ver, "ntt48-q%u", unsigned(x.np));
         else {
             shape_name(ver, sizeof ver, x.shape);
             const size_t n = std::strlen(ver);
@@ -341,6 +342,14 @@ int main(int argc, char **argv) {
                         "fold holder %u, by the total %u lines, short product %u lines\n",
                         bc.bn_lo, bc.bn_hi, priced, bc.nshape, folded, unsigned(bc.frontier.count), unsigned(bc.holder.count),
                         bc.fold ? unsigned(bc.fold_holder.count) : 0u, unsigned(bc.total.count), bc.fold ? unsigned(bc.mullo.count) : 0u);
+            for (uint32_t j = 0; bc.ntt && j < bc.ntt_row.count; ++j) {   // the NTT48 rows: ns per chunk limb at c / bn = 2^(i/2)
+                const uint32_t r = bc.ntt_row.data[j];
+                if (r >= bc.nntt) continue;
+                std::printf("  NTT48 row %u to bn %u (ratio %.4g):", r, bc.ntt_row.key[j], bc.ntt[r].ratio16 / 16.0);
+                for (unsigned i = 0; i < sbn4::plan::blocked_ntt_ratios && bc.ntt[r].apply[i] > 0; ++i)
+                    std::printf(" %.2f/%.2f", bc.ntt[r].apply[i], bc.ntt[r].forward[i]);
+                std::printf("\n");
+            }
             uint64_t lo = 1;
             for (uint32_t j = 0; j < bc.frontier.count; ++j) {
                 const auto &f = bc.frontier.data[j];
@@ -475,7 +484,7 @@ int main(int argc, char **argv) {
     else if (costs)
         std::printf("{\"t\":\"run\",\"bench\":\"tune\",\"harness\":\"v4-tune-cost-2\",\"dims\":[\"an\",\"bn\"],\"units\":{},"
                     "\"modes\":{\"hot\":\"plan::tune_costs: per admitted PQ16 shape its blocked loop (the tables, b's spectrum, "
-                    "each chunk's application) at bn = ring / 6 with chunks at capacity, at 2 and 6 chunks (ver shape-qN), folded at total ring + ring / 16 (ver shape-fqN); the k x k short product (ver mullo, x [k, k]); the "
+                    "each chunk's application) at bn = ring / 6 with chunks at capacity, at 2 and 6 chunks (ver shape-qN), folded at total ring + ring / 16 (ver shape-fqN); the k x k short product (ver mullo, x [k, k]); per 1/2-octave row of bn from 32768 the blocked NTT48 loop at chunks of 2^(j/2) bn at 2 and 3 chunks (ver ntt48-qN); the "
                     "route by the total (ver whole: the base tables without the unbalanced routes and the short-side bound) at "
                     "both ends of each of its intervals cut at every 1/8 octave, at an = 3 bn; each at three frame layouts (ns their median, reps the last one's); the one-call path, serially; "
                     "%u rounds of about %.0f us; median ns per call\"}}\n", o.rounds, o.sample_ns / 1e3);

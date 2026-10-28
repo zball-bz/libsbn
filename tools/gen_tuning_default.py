@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'src/gen/tuning_default.hpp'
 RULES = ROOT / 'bench/rules'
-MAGIC, VERSION, HEADER = b'SBN4TUNE', 15, 128
+MAGIC, VERSION, HEADER = b'SBN4TUNE', 16, 128
 SLOTS = ('mul_w2', 'sqr_w2', 'mul_w4', 'sqr_w4', 'mul_w8', 'sqr_w8')   # version 5: the width routes, blob order
 LOW_SLOTS = ('mullo_w2', 'sqrlo_w2', 'mullo_w4', 'sqrlo_w4', 'mullo_w8', 'sqrlo_w8')   # version 6
 MID_SLOTS = ('mulmid', 'mulmid_w2', 'mulmid_w4', 'mulmid_w8', 'mulmid_w16')   # versions 7 (the first four), 8
@@ -80,7 +80,7 @@ def parse(blob):
     mids = len(MID_SLOTS) if version >= 8 else len(MID_SLOTS) - 1 if version == 7 else 0
     want = 2 + (len(SLOTS) if version >= 5 else 0) + mids + (len(FP_SLOTS) if version >= 10 else 0) + \
         (len(UNBAL_SLOTS) if version >= 12 else 0) + (1 if version >= 14 else 0)
-    if version not in (3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, VERSION) or size != len(blob) or routes != want:
+    if version not in (3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, VERSION) or size != len(blob) or routes != want:
         sys.exit(f'tuning blob: bad header (version {version}, want {VERSION})')
     if fnv(blob[:24] + b'\0' * 8 + blob[32:]) != checksum:
         sys.exit('tuning blob: checksum mismatch')
@@ -164,6 +164,12 @@ def parse(blob):
                 at += 16 * nshape
                 bcost['fold_holder'], at = read_block(blob, at, False)
                 bcost['mullo'], at = read_block(blob, at, False, raw8='<ff')
+            if version >= 16:   # the NTT48 chunks' rows
+                nrows, _ = struct.unpack_from('<II', blob, at)
+                at += 8
+                bcost['ntt'] = [struct.unpack_from('<13f13fII', blob, at + 112 * i) for i in range(nrows)]
+                at += 112 * nrows
+                bcost['ntt_row'], at = read_block(blob, at, False)
     if at != len(blob):
         sys.exit('tuning blob: size mismatch')
     return vocabulary, machine, out, lows, widths, wlows, mids, fps, unbals, bcost
@@ -326,6 +332,20 @@ def render(path):
             lines += array('uint32_t', f'{t}_key', keys(tab['key'], 4), 8)
             lines += array(kind, f'{t}_data', [fmt(d) for d in tab['data']], 4)
             tabs.append(f'{{{t}_head[0], {t}_head[1], {t}_head[2], 4, sizeof({kind}), {t}_prefix, {t}_key, {t}_data}}')
+        if 'ntt' in bcost:
+            rows = bcost['ntt']
+            if rows:
+                lines.append('// the NTT48 chunks per row: {apply ns per chunk limb at c / bn = 2^(j/2), forward ns per total limb, ratio16, bn}')
+                lines += array('plan::blocked_ntt_row', f'{k}_ntt', ['{{%s}, {%s}, %du, %du}' % (', '.join(f'{v!r}f' for v in r[:13]), ', '.join(f'{v!r}f' for v in r[13:26]), r[26], r[27]) for r in rows], 1)
+            t = f'{k}_ntt_row'
+            tab = bcost['ntt_row']
+            lines.append(f'inline constexpr uint16_t {t}_head[3] = {{{", ".join(map(str, tab["head"]))}}};   // offset, classes, keys')
+            lines += array('uint16_t', f'{t}_prefix', list(tab['prefix']), 16)
+            lines += array('uint32_t', f'{t}_key', keys(tab['key'], 4), 8)
+            lines += array('uint32_t', f'{t}_data', [f'{d}u' for d in tab['data']], 4)
+            tabs.append(f'{k}_ntt' if rows else 'nullptr')
+            tabs.append(f'{len(rows)}u')
+            tabs.append(f'{{{t}_head[0], {t}_head[1], {t}_head[2], 4, sizeof(uint32_t), {t}_prefix, {t}_key, {t}_data}}')
         if 'fold' in bcost:
             tabs.insert(3, f'{k}_fold')
         lines.append(f'inline constexpr plan::blocked_costs tuning_bcost = {{{k}_shape, {len(bcost["shapes"])}u, '

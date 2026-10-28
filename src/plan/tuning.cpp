@@ -37,9 +37,10 @@ namespace {
 // followed, when present, by the shapes' costs (8 bytes each) and three tables (the frontier by bn, the holder by a
 // chunk's total, the route by the total's cost by total; 8-byte entries); 15 (2026-10-28) the folded chunks: after those
 // tables the shapes' fold costs (16 bytes each) and two more tables (the cheapest folded shape by a chunk's total, the
-// short product's cost by k).
+// short product's cost by k); 16 (the same day) the NTT48 chunks: after those a record (rows, 0), the rows (112 bytes
+// each) and the table of rows by bn.
 constexpr char magic[8] = {'S', 'B', 'N', '4', 'T', 'U', 'N', 'E'};
-constexpr uint32_t version = 15;
+constexpr uint32_t version = 16;
 constexpr uint32_t width_slots = 6;   // mul_w[0], sqr_w[0], mul_w[1], ...
 constexpr uint32_t mid_slots = 5;     // mulmid, mulmid_w[0 .. 3] (version 7: the first four)
 constexpr uint32_t fp_slots = fp_route_count;   // version 10
@@ -357,6 +358,17 @@ bool views(const uint8_t *p, size_t n, header &h, tune_route r[2 + width_slots],
                 at += sizeof(blocked_fold_cost) * size_t(rec[1]);
                 if (!read_block(p, n, at, bc.fold_holder) || !read_block(p, n, at, bc.mullo)) return false;
             }
+            if (h.version >= 16) {
+                uint32_t nr[2];
+                if (n - at < 8) return false;
+                std::memcpy(nr, p + at, 8);
+                at += 8;
+                if (nr[1] || nr[0] > max_count || n - at < sizeof(blocked_ntt_row) * size_t(nr[0])) return false;
+                bc.ntt = reinterpret_cast<const blocked_ntt_row *>(p + at);
+                bc.nntt = nr[0];
+                at += sizeof(blocked_ntt_row) * size_t(nr[0]);
+                if (!read_block(p, n, at, bc.ntt_row)) return false;
+            }
         }
     }
     return at == n;
@@ -425,6 +437,17 @@ bool check_bcost(const blocked_costs &b) {
         if (b.fold_holder.data[i] != 0xffffffffu && !folded(b.fold_holder.data[i])) return false;
     for (uint32_t i = 0; i < b.mullo.count; ++i)
         if (!line(b.mullo.data[i])) return false;
+    if (!b.ntt) return true;
+    // the NTT48 rows: finite non-negative costs, every row index one of them
+    if (!check_table(b.ntt_row)) return false;
+    for (uint32_t i = 0; i < b.nntt; ++i) {
+        const blocked_ntt_row &r = b.ntt[i];
+        if (!r.bn || (i && r.bn <= b.ntt[i - 1].bn)) return false;
+        for (unsigned j = 0; j < blocked_ntt_ratios; ++j)
+            if (!(r.apply[j] >= 0 && r.apply[j] < 1e6f && r.forward[j] >= 0 && r.forward[j] < 1e6f)) return false;
+    }
+    for (uint32_t i = 0; i < b.ntt_row.count; ++i)
+        if (b.ntt_row.data[i] != 0xffffffffu && b.ntt_row.data[i] >= b.nntt) return false;
     return true;
 }
 
@@ -436,12 +459,12 @@ bool check_fp(const fp_route &r, unsigned op) {
     return true;
 }
 
-// The fold tables a tuning without folded chunks writes (one interval each: no shape, no cost).
+// The tables a tuning without folded chunks or NTT48 rows writes (one interval each: no index, no cost).
 constexpr uint16_t one_prefix[1] = {0};
 constexpr uint32_t one_key[3] = {UINT32_MAX, UINT32_MAX, UINT32_MAX};
 constexpr uint32_t no_shape[1] = {0xffffffffu};
 constexpr cost_line no_cost[1] = {{0, 0}};
-constexpr key_table<uint32_t, uint32_t> no_fold_holder = {24, 1, 1, 4, 4, one_prefix, one_key, no_shape};
+constexpr key_table<uint32_t, uint32_t> no_index = {24, 1, 1, 4, 4, one_prefix, one_key, no_shape};
 constexpr key_table<uint32_t, cost_line> no_mullo_cost = {24, 1, 1, 4, 8, one_prefix, one_key, no_cost};
 
 // The width slots of a tuning, in blob order.
@@ -628,11 +651,14 @@ size_t tuning_serialize(const tuning &t, const char *machine, void *out, size_t 
     }
     const blocked_costs &bc = t.bcost;
     // (a tuning without folded chunks writes none: zero fold costs and one-interval tables)
-    const key_table<uint32_t, uint32_t> fold_holder = bc.fold ? bc.fold_holder : no_fold_holder;
+    const key_table<uint32_t, uint32_t> fold_holder = bc.fold ? bc.fold_holder : no_index;
     const key_table<uint32_t, cost_line> mullo_cost = bc.fold ? bc.mullo : no_mullo_cost;
+    const key_table<uint32_t, uint32_t> ntt_row = bc.ntt ? bc.ntt_row : no_index;
+    const uint32_t nntt = bc.ntt ? bc.nntt : 0;
     n += 16 + (bc.nshape ? (sizeof(blocked_shape_cost) + sizeof(blocked_fold_cost)) * size_t(bc.nshape) +
                                block_bytes(bc.frontier) + block_bytes(bc.holder) + block_bytes(bc.total) +
-                               block_bytes(fold_holder) + block_bytes(mullo_cost)
+                               block_bytes(fold_holder) + block_bytes(mullo_cost) + 8 +
+                               sizeof(blocked_ntt_row) * size_t(nntt) + block_bytes(ntt_row)
                          : 0);
     if (!out || cap < n) return n;
     uint8_t *p = static_cast<uint8_t *>(out);
@@ -716,6 +742,12 @@ size_t tuning_serialize(const tuning &t, const char *machine, void *out, size_t 
             at += sizeof(blocked_fold_cost) * size_t(bc.nshape);
             at = write_block(p, at, fold_holder);
             at = write_block(p, at, mullo_cost);
+            const uint32_t nr[2] = {nntt, 0};
+            std::memcpy(p + at, nr, 8);
+            at += 8;
+            if (nntt) std::memcpy(p + at, bc.ntt, sizeof(blocked_ntt_row) * size_t(nntt));
+            at += sizeof(blocked_ntt_row) * size_t(nntt);
+            at = write_block(p, at, ntt_row);
         }
     }
     const uint64_t c = checksum(p, n);

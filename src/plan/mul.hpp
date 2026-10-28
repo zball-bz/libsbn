@@ -145,6 +145,10 @@ status mul_fresh(const exec &e, core::limb *r, const core::limb *a, size_t an, c
 // chunks. e.stack holds the loop's need.
 bool mul_blocked_on(const exec &e, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
                     core::pq16_shape s, size_t q, const tuning &tu = default_tuning()) noexcept;
+// The same by the blocked tier's serial NTT48 loop in q evened chunks (each chunk's linear Flat plan of the L tier's
+// primes, b's spectrum stored once); false, r untouched, where no plan runs the chunks.
+bool mul_blocked_ntt48_on(const exec &e, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
+                          size_t q, const tuning &tu = default_tuning()) noexcept;
 
 // What a plan runs (contract 05's explanation; bh's per-point facts). codec: PQ16's recipe (0 PFA/PQ, 1 CT/PQ), plus
 // 8 for balanced digits (bh's codec ids).

@@ -333,7 +333,7 @@ int main() {
         }
         CHECK_MSG(!bad, "capacity: %u shapes x short sides off", bad);
     }
-    unsigned planned = 0, folded = 0, fold_runs = 0;
+    unsigned planned = 0, folded = 0, fold_runs = 0, planned_ntt = 0;
     if (default_tuning().bcost.nshape) {   // the cost planner (tuning::bcost) on the default tables: chunks the measured
         // costs pick, the product bit for bit the route by the total's, exact quotes, on a team the width tables
         const tuning &d = default_tuning();
@@ -341,10 +341,10 @@ int main() {
         byt.bcost = {};
         byt.unbal = {};
         for (auto &w : byt.unbal_w) w = {};
-        for (size_t bn : {76u, 99u, 117u, 166u, 215u, 304u, 609u, 1218u, 3444u, 9742u, 23170u, 55108u})
+        for (size_t bn : {76u, 99u, 117u, 166u, 215u, 304u, 609u, 1218u, 3444u, 9742u, 23170u, 46341u, 55108u, 77936u})
             for (double k : {2.0, 2.9, 4.4, 7.3, 11.3, 23.0, 61.0}) {
                 const size_t an = size_t(double(bn) * k);
-                if (an > (slow ? 200000u : 1200000u)) continue;
+                if (an > (slow ? 200000u : bn > 55108 ? 900000u : 1200000u)) continue;
                 vec a(an), b(bn), want(an + bn), got(an + bn);
                 fill(a.data(), an, pattern), fill(b.data(), bn, pattern + 1), ++pattern;
                 sbn4::region reg;
@@ -357,9 +357,10 @@ int main() {
                 if (mul_tier(p.tier) == mul_tier::blocked) {
                     ++planned;
                     const mul_info di = mul_describe(p);
-                    folded += p.chunk + bn > di.ring;
-                    CHECK_MSG(std::strcmp(mul_algorithm_name(di.algorithm), "blocked PQ16") == 0 && p.chunk < an,
-                              "%zu x %zu: planned", an, bn);
+                    const bool ntt = di.algorithm == mul_algorithm::blocked_ntt48;
+                    folded += !ntt && p.chunk + bn > di.ring;
+                    planned_ntt += ntt;
+                    CHECK_MSG((ntt || di.algorithm == mul_algorithm::blocked_pq16) && p.chunk < an, "%zu x %zu: planned", an, bn);
                     const sbn4::status st = mul_query(an, bn, false, {p.frame_bytes - 1, 1}, q, d);
                     CHECK_MSG(st.c == sbn4::code::insufficient && st.needed == p.frame_bytes, "%zu x %zu below the quote", an, bn);
                 }
@@ -397,13 +398,27 @@ int main() {
             ++fold_runs;
         }
         CHECK(!bc.fold || fold_runs >= 4);
+        // NTT48 chunks by the offline loop (the planner's kernel for its rows): 3 chunks, the last two one limb shorter
+        for (size_t bn : {40000u, 70001u}) {
+            if (slow && bn > 40000) continue;
+            const size_t an = 3 * (bn + bn / 3) - 2;
+            vec a(an), b(bn), want(an + bn), got(an + bn, 5);
+            fill(a.data(), an, pattern), fill(b.data(), bn, pattern + 1), ++pattern;
+            sbn4::region reg;
+            sbn4::region_options o;
+            o.bytes = uint64_t(1) << 31;
+            CHECK(reg.create(o).ok());
+            CHECK(mul_fresh(reg.exec(), want.data(), a.data(), an, b.data(), bn, false, byt).ok());
+            CHECK_MSG(sbn4::plan::mul_blocked_ntt48_on(reg.exec(), got.data(), a.data(), an, b.data(), bn, 3, d) && got == want,
+                      "NTT48 chunks %zu x %zu", an, bn);
+        }
     }
     CHECK(blocked_u52 >= 10 && blocked_pq16 >= 10 && blocked_ntt48 >= (slow ? 2u : 6u) && rows >= 5 && whole >= 10 &&
           (!team_t || (team_blocked >= 20 && team_products >= 10)));
     std::printf("unbal_gate: blocked u52 %u, blocked PQ16 %u, blocked NTT48 %u, rows %u, by the total %u; on a team of %u: "
-                "%u chunks per rank, %u products on it; cost-planned %u (%u folded), folded loops %u; %.2f s\n", blocked_u52,
-                blocked_pq16, blocked_ntt48, rows, whole, team_w, team_blocked, team_products, planned, folded, fold_runs,
-                gate::seconds() - t0);
+                "%u chunks per rank, %u products on it; cost-planned %u (%u folded, %u NTT48), folded loops %u; %.2f s\n",
+                blocked_u52, blocked_pq16, blocked_ntt48, rows, whole, team_w, team_blocked, team_products, planned, folded,
+                planned_ntt, fold_runs, gate::seconds() - t0);
     if (team_t) sbn4::team_destroy(team_t);
     munmap(guard, guard_room + 4096);
     return gate::finish("unbal_gate");

@@ -193,7 +193,12 @@ status tune_short(frame &stack, const tune_options &, const tuning &base, const 
 // cheapest folded shape by a chunk's total. Every cost the median over three frame layouts (the stack's take before
 // the call). cost samples: role 0 the loop (np: the chunks), 1 the route by the total, 2 the folded loop, 3 the short
 // product.
+// NTT48 chunks (version 16): per row on the 1/2-octave grid of bn from tune_bcost_ntt_lo (tune_bcost_ntt_rows rows, the
+// last open), the blocked NTT48 loop (mul_blocked_ntt48_on) at chunks of c = 2^(j/2) bn, j = 0 .. 12, where 3 c fits the
+// tuner's buffers, at 2 and 3 chunks in alternation: A = T3 - T2, F = T2 - 2 A, per chunk limb and per limb of the total;
+// each row's prefilter as the frontier's. cost samples role 4.
 inline constexpr uint32_t tune_bcost_bn_lo = 76, tune_bcost_bn_hi = 55108;
+inline constexpr uint32_t tune_bcost_ntt_lo = 32768, tune_bcost_ntt_rows = 11;
 size_t tune_costs_stack_bytes() noexcept;
 status tune_costs(frame &stack, const tune_options &, const tuning &base, const char *machine, void *out, size_t cap,
                   size_t &bytes, tune_report report = nullptr, void *ctx = nullptr) noexcept;
