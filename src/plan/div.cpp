@@ -4,6 +4,7 @@
 #include "api/fp.hpp"
 #include "core/div_school.hpp"
 #include "core/div_short.hpp"
+#include "gen/ntt48_rule.hpp"
 #include "plan/fold.hpp"
 #include <algorithm>
 #include <cstring>
@@ -68,13 +69,15 @@ void fold_ring(limb *x, const limb *w, size_t wn, size_t L) noexcept {
     }
 }
 
-// The residue's product (plan/div.hpp residue_kind): its modulus' limbs and, on a ring, b's spectrum.
+// The residue's product (plan/div.hpp residue_kind): its modulus' limbs and, on a PQ16 ring, b's spectrum; on an
+// NTT48 ring its tables.
 struct residue_engine {
     residue_kind kind;
     size_t L;
     const spectrum_plan *sp;
     const void *tab;
     void *bs;
+    const ntt48_plan *nt;
 };
 
 // What residue_of takes from the frame, alignment included (qcn: the estimate's limbs).
@@ -82,6 +85,8 @@ uint64_t residue_step_bytes(const div_plan &p, size_t qcn, const mul_rule &rule)
     const size_t L = size_t(p.ring);
     if (residue_kind(p.residue) == residue_kind::low)
         return limbs_bytes(L) + mullo_need(qcn, size_t(p.nb), L, false, rule).frame;
+    if (residue_kind(p.residue) == residue_kind::ntt48_ring)
+        return limbs_bytes(L) + p.nt.work_bytes + (p.nt.work_alignment > 64 ? p.nt.work_alignment : 64) - 1;
     return limbs_bytes(L) + p.sp.apply_bytes;
 }
 
@@ -100,7 +105,12 @@ void residue_of(const residue_engine &R, const exec &e, limb *X, const limb *W, 
         return;
     }
     fold_ring(X, W, wn, L);
-    spectrum_apply(*R.sp, R.tab, e, P, qc, qcn, R.bs, b, nb, spectrum_mode::ring, tu);
+    if (R.kind == residue_kind::ntt48_ring) {
+        void *work = e.stack.take(R.nt->work_bytes, R.nt->work_alignment < 64 ? 64 : R.nt->work_alignment);
+        ntt48_execute(*R.nt, R.tab, P, qc, b, work, e.team);
+    } else {
+        spectrum_apply(*R.sp, R.tab, e, P, qc, qcn, R.bs, b, nb, spectrum_mode::ring, tu);
+    }
     if (core::sub_n(X, X, P, L)) (void)core::sub_1(X, L, 1);   // + B^L - 1: P < B^L - 1, so no second borrow
     size_t i = 0;
     while (i < L && X[i] == ~limb(0)) ++i;
@@ -119,7 +129,7 @@ void settle_residue(limb *qc, size_t qcn, limb *Rout, const limb *X, size_t L, b
         return;
     }
     (void)core::sub_1(qc, qcn, 1);
-    const limb c = kind == residue_kind::ring ? 1 : 0;
+    const limb c = kind != residue_kind::low ? 1 : 0;
     if (L >= nb) {   // the limbs at nb and above only take carries upward: mod B^nb
         (void)core::add_n(Rout, b, X, nb, c);
         return;
@@ -145,19 +155,42 @@ void residue_plan(div_plan &p, size_t qcn, const tuning &tu, int force) noexcept
     if (force == 0 || (force < 0 && (nb < div_ring_min || qcn * (nb >= div_ring_short ? 8 : 4) < nb))) return;
     const spectrum_use use{uint64_t(qcn), uint64_t(nb), spectrum_mode::ring};
     spectrum_plan sp{};
-    if (!spectrum_query(std::max<uint64_t>(nb, qcn), &use, 1, sp, tu).ok()) return;
-    p.residue = uint8_t(residue_kind::ring);
-    p.ring = sp.ring;
-    p.sp = sp;
+    if (spectrum_query(std::max<uint64_t>(nb, qcn), &use, 1, sp, tu).ok()) {
+        p.residue = uint8_t(residue_kind::ring);
+        p.ring = sp.ring;
+        p.sp = sp;
+        return;
+    }
+    // no PQ16 shape holds it: an NTT48 Flat ring of at least max(nb, qcn) limbs, the primes of the L tier's rule at
+    // that total (more where their CRT bound fails)
+    if (nb < div_ntt48_ring_min || 2 * qcn < nb) return;   // a short estimate: the low product (no stored b on this ring)
+    const uint64_t c0 = std::max<uint64_t>(nb, qcn);
+    unsigned np = gen::ntt48_rule[0].np;
+    for (unsigned i = 0; i < gen::ntt48_rule_runs && gen::ntt48_rule[i].first_total <= c0; ++i) np = gen::ntt48_rule[i].np;
+    for (; np <= 10; ++np) {
+        ntt48_plan q{};
+        if (!ntt48_query_ring(qcn, nb, size_t(c0), np, q).ok()) continue;
+        p.residue = uint8_t(residue_kind::ntt48_ring);
+        p.ring = ntt48_ring_limbs(q);
+        p.nt = q;
+        return;
+    }
 }
 
 // What a ring engine holds while its blocks run (tables, b's spectrum) and its forward's frame.
 uint64_t engine_hold_bytes(const div_plan &p) noexcept {
+    if (residue_kind(p.residue) == residue_kind::ntt48_ring) return take_bytes(p.nt.table_bytes);
     if (residue_kind(p.residue) != residue_kind::ring) return 0;
     return p.sp.table_bytes + take_bytes(p.sp.spectrum_bytes);
 }
 residue_engine engine_prepare(const div_plan &p, const exec &e, const limb *b) noexcept {
-    residue_engine R{residue_kind(p.residue), size_t(p.ring), nullptr, nullptr, nullptr};
+    residue_engine R{residue_kind(p.residue), size_t(p.ring), nullptr, nullptr, nullptr, nullptr};
+    if (R.kind == residue_kind::ntt48_ring) {
+        R.nt = &p.nt;
+        frame tables(e.stack.take(size_t(p.nt.table_bytes), 64), size_t(p.nt.table_bytes));
+        R.tab = ntt48_prepare(p.nt, tables, e.team);
+        return R;
+    }
     if (R.kind != residue_kind::ring) return R;
     R.sp = &p.sp;
     R.tab = spectrum_tables(p.sp, e.stack, e.team);
@@ -186,14 +219,16 @@ status fp_inv_need(int64_t k, size_t nb, unsigned threads, uint64_t &bytes, cons
 }
 
 // Blocks above the S kernel's range: the estimate's products on Y's stored spectrum where the (s + 3) x (s + 2)
-// product's route is PQ16 and its shape runs both blocks' products (the top block's W has s0 + 2 limbs).
+// product's route is PQ16 (directly or folded) and its shape runs both blocks' products (the top block's W has s0 + 2
+// limbs).
 void estimate_plan(div_plan &p, size_t s0, const tuning &tu) noexcept {
     const size_t s = size_t(p.s);
     p.yspec = 0;
     p.ysp = spectrum_plan{};
     if (s + 3 <= size_t(fp_inline_max)) return;
     core::pq16_shape shape{};
-    if (route_mul(s + 3, s + 2, false, tu, &shape) != mul_tier::pq16) return;
+    const mul_tier tier = route_mul(s + 3, s + 2, false, tu, &shape);
+    if (tier != mul_tier::pq16 && tier != mul_tier::pq16_fold) return;
     const spectrum_use uses[2] = {{uint64_t(s + 2), uint64_t(s + 3), spectrum_mode::linear},
                                   {uint64_t(s0 + 2), uint64_t(s + 3), spectrum_mode::linear}};
     spectrum_plan sp{};

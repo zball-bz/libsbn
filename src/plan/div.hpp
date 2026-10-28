@@ -28,8 +28,9 @@ enum class div_method : uint8_t {
     blocks = 3,   // blocks of s limbs on 1/b at s + 2 limbs (the fp inv route): each block's quotient by one product, its
                   // residue the next block's remainder
 };
-// The residue's product: low, mod B^L by plan::mullo; ring, mod (B^L - 1) on a PQ16 shape's ring (b's spectrum once).
-enum class residue_kind : uint8_t { low = 0, ring = 1 };
+// The residue's product: low, mod B^L by plan::mullo; ring, mod (B^L - 1) on a PQ16 shape's ring (b's spectrum once);
+// ntt48_ring, mod (B^L - 1) on an NTT48 Flat ring (where no PQ16 shape holds the residue: from about 100K limbs).
+enum class residue_kind : uint8_t { low = 0, ring = 1, ntt48_ring = 2 };
 
 // The dispatch (measured at bh's pinned clock: docs/design/div.md section 5, bench/runs/2026-10-29_div).
 // - school: a quotient of at most div_school_area / nb limbs, or of at most div_school_qn on a divisor of at most
@@ -42,6 +43,9 @@ enum class residue_kind : uint8_t { low = 0, ring = 1 };
 inline constexpr size_t div_school_nb = 6, div_school_qn = 64, div_school_area = 192;
 inline constexpr size_t div_block_min = 32, div_block_mid = 256;
 inline constexpr size_t div_ring_min = 384, div_ring_short = 1024;
+// Where no PQ16 shape holds the residue, an NTT48 ring from this divisor for estimates of at least nb / 2 limbs (else
+// the low product).
+inline constexpr size_t div_ntt48_ring_min = 16384;
 
 // The plan value (contract 05: typed, fixed size, every byte defined).
 struct div_plan {
@@ -57,6 +61,7 @@ struct div_plan {
     uint8_t yspec;            // blocks: the estimate's products on Y's stored spectrum (ysp)
     spectrum_plan sp;         // ring: the residue's spectrum plan
     spectrum_plan ysp;        // yspec: the estimate's (W's top limbs, fresh, times Y, stored: linear)
+    ntt48_plan nt;            // ntt48_ring: the residue's Flat ring
 };
 static_assert(std::is_trivially_copyable_v<div_plan>);
 

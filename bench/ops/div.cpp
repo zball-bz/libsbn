@@ -50,7 +50,7 @@ std::string geometry(size_t na, size_t nb, uint64_t frame) {
         if (div_query(na, nb, residue_want::remainder, 0, {0, 1}, p).ok()) {
             const div_info d = div_describe(p);
             g += ",\"s\":" + std::to_string(d.s) + ",\"t\":" + std::to_string(d.t) + ",\"residue\":" +
-                 quote(d.residue == residue_kind::ring ? "ring" : "low") + ",\"ring_limbs\":" + std::to_string(d.ring) +
+                 quote(d.residue == residue_kind::ring ? "ring" : d.residue == residue_kind::ntt48_ring ? "ntt48 ring" : "low") + ",\"ring_limbs\":" + std::to_string(d.ring) +
                  ",\"yspec\":" + (d.yspec ? "1" : "0");
         }
     }

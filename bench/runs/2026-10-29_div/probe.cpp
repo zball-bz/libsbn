@@ -164,6 +164,26 @@ int main(int argc, char **argv) {
                 std::fflush(stdout);
             }
         }
+    } else if (g == "pts") {   // the dispatch at given points nb:qn (argv[2..])
+        for (int i = 2; i < argc; ++i) {
+            size_t nb = 0, qn = 0;
+            if (std::sscanf(argv[i], "%zu:%zu", &nb, &qn) != 2) return 2;
+            vec a(nb + qn - 1), b(nb), q(qn), rr(nb);
+            for (auto &x : a) x = rnd();
+            for (auto &x : b) x = rnd();
+            a.back() |= 1, b.back() |= 1;
+            auto call = [&] { (void)divrem(reg.exec(), q.data(), rr.data(), a.data(), a.size(), b.data(), nb); };
+            call();
+            double v[5];
+            for (double &x : v) {
+                const double t0 = now();
+                call();
+                x = now() - t0;
+            }
+            std::sort(v, v + 5);
+            std::printf("pts\t%zu\t%zu\t%.0f\n", nb, qn, v[2]);
+            std::fflush(stdout);
+        }
     } else if (g == "ring") {   // the residue: low against a ring
         for (size_t nb : {96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 4096, 8192, 32768})
             for (size_t qn : {size_t(1), nb / 8, nb / 2, nb, 4 * nb}) {
