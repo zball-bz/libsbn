@@ -251,10 +251,14 @@ mul_tier route_mul(size_t an, size_t bn, bool square, const tuning &tu, core::pq
         }
     }
     // A team product whose width has costs of its own (bn in the serial planner's PQ16 range): the cheapest rounds of
-    // whole chunks per rank against the route by the total at that width
+    // whole chunks per rank against the route by the total at that width; where the width's table blocks by NTT48 (each
+    // chunk's product on the team), the table (2026-10-28: rounds of PQ16 chunks took 1.12-1.17x its NTT48 chunks at
+    // 1763488 x 38968 and 2097152 x 46341 on 8 ranks)
+    const unbal_table &ut = tune_unbal_table(tu, unbal_width ? unbal_width : width);
+    const unbal_entry *ue = !square && an >= 2 * bn && ut.row.count ? unbal_band(ut, an, bn) : nullptr;
     if (const unsigned tw = unbal_width ? unbal_width : width;
         tw > 1 && !square && an >= 2 * bn && bc.nshape && bn >= bc.bn_lo && bn <= bc.bn_hi && unbal_width_index(tw) >= 0 &&
-        tu.bcost_w[unbal_width_index(tw)].shape) {
+        tu.bcost_w[unbal_width_index(tw)].shape && !(ue && unbal_kernel(ue->kernel) == unbal_kernel::ntt48)) {
         const blocked_team_costs &tc = tu.bcost_w[unbal_width_index(tw)];
         const uint64_t total = uint64_t(an) + bn;
         const tune_route &r = tune_route_for(tu, false, width, total);
@@ -269,9 +273,8 @@ mul_tier route_mul(size_t an, size_t bn, bool square, const tuning &tu, core::pq
             return route_total(an, bn, square, tu, shape, width);
         }
     }
-    const unbal_table &ut = tune_unbal_table(tu, unbal_width ? unbal_width : width);
     if (!square && an >= 2 * bn && ut.row.count) {   // an unbalanced shape: by its shorter side and the ratio
-        const unbal_entry *u = unbal_band(ut, an, bn);
+        const unbal_entry *u = ue;
         // serially, u52 chunks only past its range: within it one u52 product does the same rows without the chunks'
         // seams and conversions (bh mul_2d 2026-10-27: blocked u52 at 1579-2048 x 3-4 took 1.18-1.33x the single
         // product); on a team the chunks run in parallel, as that width's table says
