@@ -150,10 +150,9 @@ bool mul_blocked_on(const exec &e, core::limb *r, const core::limb *a, size_t an
 bool mul_blocked_ntt48_on(const exec &e, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
                           size_t q, const tuning &tu = default_tuning()) noexcept;
 // The same on the first `width` ranks of e.team (tune costs at a team width): the admitted shape gen::pq16_envelope_worst[i]
-// in q evened chunks, whole chunks per rank (product false) or each chunk's product on the team (true; false, r
-// untouched, where the shape does not split there).
+// in q evened chunks, whole chunks per rank.
 bool mul_blocked_team_on(const exec &e, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
-                         unsigned i, size_t q, unsigned width, bool product, const tuning &tu = default_tuning()) noexcept;
+                         unsigned i, size_t q, unsigned width, const tuning &tu = default_tuning()) noexcept;
 
 // What a plan runs (contract 05's explanation; bh's per-point facts). codec: PQ16's recipe (0 PFA/PQ, 1 CT/PQ), plus
 // 8 for balanced digits (bh's codec ids).

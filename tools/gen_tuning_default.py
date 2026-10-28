@@ -176,12 +176,11 @@ def parse(blob):
             present, nshape, width, _ = struct.unpack_from('<IIII', blob, at)
             at += 16
             if present:
-                shapes = [struct.unpack_from('<IIII', blob, at + 16 * i) for i in range(nshape)]
-                at += 16 * nshape
+                shapes = [struct.unpack_from('<II', blob, at + 8 * i) for i in range(nshape)]
+                at += 8 * nshape
                 rh, at = read_block(blob, at, False)
-                sh, at = read_block(blob, at, False)
                 tot, at = read_block(blob, at, False, raw8='<ff')
-                bteam[k] = {'width': width, 'shapes': shapes, 'round_holder': rh, 'split_holder': sh, 'total': tot}
+                bteam[k] = {'width': width, 'shapes': shapes, 'holder': rh, 'total': tot}
     if bcost is not None:
         bcost['team'] = bteam
     if at != len(blob):
@@ -371,11 +370,10 @@ def render(path):
         if w is None:
             lines.append(f'inline constexpr plan::blocked_team_costs {k} = {{}};')
             continue
-        lines.append(f'// per admitted shape: {{a round of whole chunks per rank ns, its rest ns, each chunk on the team ns, its rest ns}}')
-        lines += array('plan::blocked_team_cost', f'{k}_shape', [f'{{{a}u, {b}u, {c}u, {d}u}}' for a, b, c, d in w['shapes']], 4)
+        lines.append(f'// per admitted shape: {{a round of whole chunks per rank ns, the rest ns}}')
+        lines += array('plan::blocked_team_cost', f'{k}_shape', [f'{{{a}u, {b}u}}' for a, b in w['shapes']], 6)
         tabs = []
-        for tname, tab, kind, fmt in (('round_holder', w['round_holder'], 'uint32_t', lambda d: f'{d}u'),
-                                      ('split_holder', w['split_holder'], 'uint32_t', lambda d: f'{d}u'),
+        for tname, tab, kind, fmt in (('holder', w['holder'], 'uint32_t', lambda d: f'{d}u'),
                                       ('total', w['total'], 'plan::cost_line', lambda d: f'{{{d[0]!r}f, {d[1]!r}f}}')):
             t = f'{k}_{tname}'
             lines.append(f'inline constexpr uint16_t {t}_head[3] = {{{", ".join(map(str, tab["head"]))}}};   // offset, classes, keys')

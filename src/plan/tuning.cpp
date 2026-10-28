@@ -39,9 +39,8 @@ namespace {
 // tables the shapes' fold costs (16 bytes each) and two more tables (the cheapest folded shape by a chunk's total, the
 // short product's cost by k); 16 (the same day) the NTT48 chunks: after those a record (rows, 0), the rows (112 bytes
 // each) and the table of rows by bn; 17 (the same day) the cost planner on a team: four more slots after it (widths 2, 4,
-// 8, 16), each a 16-byte record (present, shapes, width, 0) followed, when present, by the shapes' costs (16 bytes each)
-// and three tables (the holders of whole chunks per rank and of each chunk's product on the team by a chunk's total,
-// the route by the total's cost by total).
+// 8, 16), each a 16-byte record (present, shapes, width, 0) followed, when present, by the shapes' costs (8 bytes each)
+// and two tables (the holder of whole chunks per rank by a chunk's total, the route by the total's cost by total).
 constexpr char magic[8] = {'S', 'B', 'N', '4', 'T', 'U', 'N', 'E'};
 constexpr uint32_t version = 17;
 constexpr uint32_t width_slots = 6;   // mul_w[0], sqr_w[0], mul_w[1], ...
@@ -389,9 +388,7 @@ bool views(const uint8_t *p, size_t n, header &h, tune_route r[2 + width_slots],
         tc[k].shape = reinterpret_cast<const blocked_team_cost *>(p + at);
         tc[k].width = rec[2];
         at += sizeof(blocked_team_cost) * size_t(rec[1]);
-        if (!read_block(p, n, at, tc[k].round_holder) || !read_block(p, n, at, tc[k].split_holder) ||
-            !read_block(p, n, at, tc[k].total))
-            return false;
+        if (!read_block(p, n, at, tc[k].holder) || !read_block(p, n, at, tc[k].total)) return false;
     }
     return at == n;
 }
@@ -473,17 +470,13 @@ bool check_bcost(const blocked_costs &b) {
     return true;
 }
 
-// A width's cost planner: every holder one its mode measured, finite cost lines.
+// A width's cost planner: every holder a shape measured there, finite cost lines.
 bool check_bcost_team(const blocked_team_costs &t, uint32_t nshape) {
     if (!t.shape) return true;
-    if (!check_table(t.round_holder) || !check_table(t.split_holder) || !check_table(t.total)) return false;
-    for (uint32_t i = 0; i < t.round_holder.count; ++i) {
-        const uint32_t s = t.round_holder.data[i];
+    if (!check_table(t.holder) || !check_table(t.total)) return false;
+    for (uint32_t i = 0; i < t.holder.count; ++i) {
+        const uint32_t s = t.holder.data[i];
         if (s != 0xffffffffu && (s >= nshape || !t.shape[s].round_ns)) return false;
-    }
-    for (uint32_t i = 0; i < t.split_holder.count; ++i) {
-        const uint32_t s = t.split_holder.data[i];
-        if (s != 0xffffffffu && (s >= nshape || !t.shape[s].split_ns)) return false;
     }
     for (uint32_t i = 0; i < t.total.count; ++i) {
         const cost_line &c = t.total.data[i];
@@ -708,8 +701,7 @@ size_t tuning_serialize(const tuning &t, const char *machine, void *out, size_t 
                                sizeof(blocked_ntt_row) * size_t(nntt) + block_bytes(ntt_row)
                          : 0);
     for (const blocked_team_costs &w : t.bcost_w)
-        n += 16 + (w.shape && bc.nshape ? sizeof(blocked_team_cost) * size_t(bc.nshape) + block_bytes(w.round_holder) +
-                                              block_bytes(w.split_holder) + block_bytes(w.total)
+        n += 16 + (w.shape && bc.nshape ? sizeof(blocked_team_cost) * size_t(bc.nshape) + block_bytes(w.holder) + block_bytes(w.total)
                                         : 0);
     if (!out || cap < n) return n;
     uint8_t *p = static_cast<uint8_t *>(out);
@@ -810,8 +802,7 @@ size_t tuning_serialize(const tuning &t, const char *machine, void *out, size_t 
         if (!present) continue;
         std::memcpy(p + at, w.shape, sizeof(blocked_team_cost) * size_t(bc.nshape));
         at += sizeof(blocked_team_cost) * size_t(bc.nshape);
-        at = write_block(p, at, w.round_holder);
-        at = write_block(p, at, w.split_holder);
+        at = write_block(p, at, w.holder);
         at = write_block(p, at, w.total);
     }
     const uint64_t c = checksum(p, n);

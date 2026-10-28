@@ -407,20 +407,13 @@ int main() {
                           !std::memcmp(u->bcost_w[w].shape, t.shape, def.bcost.nshape * sizeof(*t.shape)) &&
                           u->bcost_w[w].total.count == t.total.count,
                       "the width %u costs", t.width);
-            unsigned unsplit = def.bcost.nshape;   // a shape not measured split, as a split holder
-            for (unsigned i = 0; i < def.bcost.nshape && unsplit == def.bcost.nshape; ++i)
-                if (!t.shape[i].split_ns) unsplit = i;
-            static uint32_t sh[4096];
-            std::memcpy(sh, t.split_holder.data, t.split_holder.count * sizeof(sh[0]));
-            for (unsigned i = 0; i < t.split_holder.count; ++i)
-                if (sh[i] != 0xffffffffu) {
-                    sh[i] = unsplit;
-                    break;
-                }
+            static uint32_t sh[4096];   // a holder past the shapes
+            std::memcpy(sh, t.holder.data, t.holder.count * sizeof(sh[0]));
+            sh[0] = def.bcost.nshape;
             sbn4::plan::tuning m = def;
-            m.bcost_w[w].split_holder.data = sh;
+            m.bcost_w[w].holder.data = sh;
             auto [bb, kb] = bytes_of(m);
-            CHECK(unsplit < def.bcost.nshape && sbn4::plan::tuning_check(bb.data(), kb, need).c == sbn4::code::integrity);
+            CHECK(sbn4::plan::tuning_check(bb.data(), kb, need).c == sbn4::code::integrity);
         }
         static unbal_entry bad[4][3];
         for (auto &b : bad) std::memcpy(b, good, sizeof good);
