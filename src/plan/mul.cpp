@@ -481,9 +481,12 @@ bool blocked_setup(size_t an, size_t bn, const unbal_entry &u, const tuning &tu,
         if (bn > core::u52_max_limbs) return false;
         size_t cmax = std::min(m, core::u52_max_limbs);
         if (w > 1) {   // chunks per rank: as long as a worker's stack holds, else on the caller
-            // and at least one per rank, each at least bn (2026-10-28: chunks of m bn left an <= 2048 at bn 45-75 in one,
-            // the product on one rank or by the total on the team, 1.3-1.6x what a 2-chunk team took past 2048)
-            cmax = std::min(cmax, std::max<size_t>(bn, (an + w - 1) / w));
+            // and at least one per rank of 8 at most, each at least bn (2026-10-28: chunks of m bn left an <= 2048 at bn
+            // 45-75 in one, the product on one rank or by the total on the team, 1.3-1.6x what a 2-chunk team took past
+            // 2048; on the 16 class more ranks only where the chunks of m bn are more: filled to 16 at an 16384, bn 45-128
+            // took 1.6-1.9x the 8-12 ranks of those)
+            const size_t fill = std::min(w, 8u);
+            cmax = std::min(cmax, std::max<size_t>(bn, (an + fill - 1) / fill));
             size_t c = cmax;
             while (c > 1 && u52_chunk_stack(c, bn) > blocked_worker_stack) c -= c / 8 + 1;
             if (u52_chunk_stack(c, bn) <= blocked_worker_stack) cmax = c;
@@ -767,9 +770,6 @@ mul_route route_rule(size_t an, size_t bn, bool square, const mul_rule &rule, un
         w = uw = 1;
         out.tier = route_mul(an, bn, square, *rule.tu, &out.shape, 1, &u, 1);
     }
-    // u52 chunks on more than 8 ranks only from an 16384 (bh mul_2d 2026-10-28, fresh-w16: 9-16 ranks took 1.4-2.8x the
-    // time of 8 below it, 0.96 at 2^14, 0.82 at 2^15)
-    if (uw > 8 && out.tier == mul_tier::blocked && unbal_kernel(u.kernel) == unbal_kernel::u52 && an < 16384) uw = 8;
     // an entry its kernel cannot run, or one chunk (the whole product on a transform for longer chunks): by the total;
     // on a team whole chunks per rank, on as many ranks as there are chunks
     // (the entry's team mode: whole chunks per rank, or each chunk's product on the team where its kernel splits)
