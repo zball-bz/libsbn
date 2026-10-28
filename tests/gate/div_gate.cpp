@@ -1,0 +1,312 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Integer division (api/div.hpp, plan/div.hpp; docs/design/div.md): q b + r = a and 0 <= r < b decided exactly (the
+// reference product up to 250000-limb rectangles, above by residues modulo two fresh 61-bit primes, and r < b limb by
+// limb); every method forced (word, school, single, blocks at several block lengths) on both sides of the dispatch's
+// bounds and the residue's ring bound, the dispatch's choice too; divisors by pattern (random, all ones, powers of B and
+// 2^63 B^k, a top limb 1 or small); dividends random, near a multiple of b on both sides (the guard limb cannot decide:
+// the residue settles), exact multiples, the largest quotient and remainder; div_q and divexact against divrem's q;
+// divrem_near with bounds below nb - 1; each plan executed in a frame of exactly its quote ending at a PROT_NONE page,
+// nothing allocated, the frame rewound; a limit one byte below the quote: insufficient needing exactly it; the one-call
+// API with top zero limbs in a and a below b; plans on a team of 4 (2 with fewer CPUs); the checker caught a perturbed
+// quotient and remainder on every case (mutation).
+#include "api/div.hpp"
+#include "api/mul.hpp"
+#include "region/region.hpp"
+#include "support/gate.hpp"
+#include "support/guard.hpp"
+#include "support/oracle.hpp"
+#include "team/team.hpp"
+#include <sched.h>
+#include <algorithm>
+#include <cstring>
+#include <sys/mman.h>
+#include <vector>
+
+namespace {
+
+using sbn4::core::limb;
+using sbn4::plan::div_method;
+using sbn4::plan::residue_want;
+using vec = std::vector<limb>;
+gate::rng R(0xd17d1f);
+sbn4::region reg;
+uint8_t *guard = nullptr;   // a frame of exactly the quote ends at guard + guard_room, a PROT_NONE page
+constexpr size_t guard_room = size_t(1) << 29;
+uint64_t prime_state = 0x5eed;
+unsigned ran[4], rings, nears, exacts, mutations, cases;
+sbn4::team *team_t = nullptr;
+
+void fill(limb *p, size_t n, unsigned pattern) {
+    for (size_t i = 0; i < n; ++i) {
+        const bool top = i + 1 == n;
+        switch (pattern % 8) {
+        case 0: p[i] = R(); break;
+        case 1: p[i] = ~limb(0); break;
+        case 2: p[i] = top ? limb(1) << 63 : 0; break;
+        case 3: p[i] = top ? 1 : 0; break;
+        case 4: p[i] = top ? 1 : R(); break;
+        case 5: p[i] = top ? 1 : ~limb(0); break;
+        case 6: p[i] = top ? R() >> R.below(64) : R(); break;
+        default: p[i] = top ? ~limb(0) : 0; break;
+        }
+    }
+    if (!p[n - 1]) p[n - 1] = 1;
+}
+
+vec product(const limb *a, size_t an, const limb *b, size_t bn) {
+    vec p(an + bn);
+    if (an * bn <= 250000) oracle::mul(p.data(), a, an, b, bn);
+    else CHECK(sbn4::mul(reg.exec(), p.data(), a, an, b, bn).ok());
+    return p;
+}
+
+bool below(const limb *r, const limb *b, size_t nb) {
+    for (size_t i = nb; i-- > 0;)
+        if (r[i] != b[i]) return r[i] < b[i];
+    return false;
+}
+
+// q b + r = a (q of qn limbs, r of nb, a of na).
+bool reconstructs(const limb *a, size_t na, const limb *b, size_t nb, const limb *q, size_t qn, const limb *r) {
+    if (qn * nb <= 250000) {
+        vec P(qn + nb + 1, 0);
+        oracle::mul(P.data(), q, qn, b, nb);
+        limb c = oracle::add_n(P.data(), P.data(), r, nb, 0);
+        for (size_t i = nb; c && i < P.size(); ++i) c = (++P[i] == 0);
+        for (size_t i = 0; i < P.size(); ++i)
+            if (P[i] != (i < na ? a[i] : 0)) return false;
+        return true;
+    }
+    for (int k = 0; k < 2; ++k) {
+        const uint64_t p = oracle::random_prime61(prime_state);
+        const unsigned __int128 l = (unsigned __int128)oracle::mod_words(q, qn, p) * oracle::mod_words(b, nb, p) +
+                                    oracle::mod_words(r, nb, p);
+        if (uint64_t(l % p) != oracle::mod_words(a, na, p)) return false;
+    }
+    return true;
+}
+bool valid(const limb *a, size_t na, const limb *b, size_t nb, const limb *q, size_t qn, const limb *r) {
+    return below(r, b, nb) && reconstructs(a, na, b, nb, q, qn, r);
+}
+
+// The checker must reject q + 1 with r and q with r + 1 (r - 1 when r is b - 1 cannot be told from... both perturbed).
+void mutation(const limb *a, size_t na, const limb *b, size_t nb, const limb *q, size_t qn, const limb *r) {
+    vec q1(q, q + qn), r1(r, r + nb);
+    for (size_t i = 0; i < qn && ++q1[i] == 0; ++i) {}
+    CHECK_MSG(!valid(a, na, b, nb, q1.data(), qn, r), "mutation: q + 1 passed (na %zu nb %zu)", na, nb);
+    for (size_t i = 0; i < nb && ++r1[i] == 0; ++i) {}
+    CHECK_MSG(!valid(a, na, b, nb, q, qn, r1.data()), "mutation: r + 1 passed (na %zu nb %zu)", na, nb);
+    ++mutations;
+}
+
+// One forced plan in a frame of exactly its quote; the quote's limit checks; the result against a.
+bool planned(const vec &a, const vec &b, residue_want want, size_t near, div_method m, size_t s, vec &q, vec &r,
+             unsigned width = 1, int residue = -1) {
+    using namespace sbn4::plan;
+    const size_t na = a.size(), nb = b.size(), qn = na - nb + 1;
+    div_plan p, p2;
+    const sbn4::status st = div_query_method(na, nb, want, near, m, s, {0, width}, p, sbn4::plan::default_tuning(), residue);
+    if (!st.ok()) {
+        CHECK_MSG(st.c == sbn4::code::unsupported, "query na %zu nb %zu method %d: code %d", na, nb, int(m), int(st.c));
+        return false;
+    }
+    CHECK(p.frame_bytes <= guard_room && p.method == uint8_t(m));
+    gate::guarded<limb> gq(qn), gr(nb);
+    sbn4::frame f(guard + guard_room - p.frame_bytes, p.frame_bytes);
+    allocation_watch_start();
+    div_execute(p, width > 1 ? sbn4::exec{f, sbn4::team_view{team_t, 0, width}} : sbn4::exec{f}, gq.data(),
+                want == residue_want::remainder ? gr.data() : nullptr, a.data(), b.data());
+    CHECK(allocation_watch_stop() == 0 && gq.intact() && gr.intact() && f.used() == 0);
+    q.assign(gq.data(), gq.data() + qn);
+    r.assign(gr.data(), gr.data() + nb);
+    if (p.frame_bytes) {
+        const sbn4::status s2 = div_query_method(na, nb, want, near, m, s, {p.frame_bytes, width}, p2,
+                                                sbn4::plan::default_tuning(), residue);
+        CHECK_MSG(s2.ok() && !std::memcmp(&p, &p2, sizeof p), "at the quote: na %zu nb %zu method %d", na, nb, int(m));
+        const sbn4::status s3 = div_query_method(na, nb, want, near, m, s, {p.frame_bytes - 1, width}, p2,
+                                                sbn4::plan::default_tuning(), residue);
+        CHECK_MSG(s3.c == sbn4::code::insufficient && s3.needed == p.frame_bytes, "below the quote: na %zu nb %zu method %d",
+                  na, nb, int(m));
+    }
+    const sbn4::plan::div_info d = div_describe(p);
+    rings += d.residue == sbn4::plan::residue_kind::ring;
+    ++ran[unsigned(m)];
+    return true;
+}
+
+// a = k b + d (d: 0, small, or b - small, i.e. near the next multiple), k of kn limbs.
+vec near_multiple(const vec &b, size_t kn, unsigned kind, size_t t) {
+    vec k(kn);
+    fill(k.data(), kn, R.below(8));
+    vec a = product(k.data(), kn, b.data(), b.size());
+    vec d(b.size() + 1, 0);
+    if (kind == 1) {   // + d, d < B^t
+        for (size_t i = 0; i < t && i < b.size(); ++i) d[i] = R();
+        if (t) d[t - 1] >>= R.below(64);
+    } else if (kind == 2) {   // + b - d: a = (k + 1) b - d
+        vec x(b.size() + 1, 0);
+        for (size_t i = 0; i < t && i < b.size(); ++i) x[i] = R();
+        if (t) x[t - 1] >>= R.below(64);
+        if (std::all_of(x.begin(), x.end(), [](limb v) { return !v; })) x[0] = 1;
+        vec bb(b);
+        bb.push_back(0);
+        oracle::sub_n(d.data(), bb.data(), x.data(), d.size(), 0);
+    }
+    a.resize(std::max(a.size(), d.size()) + 1, 0);
+    limb c = oracle::add_n(a.data(), a.data(), d.data(), d.size(), 0);
+    for (size_t i = d.size(); c && i < a.size(); ++i) c = (++a[i] == 0);
+    while (a.size() > b.size() && !a.back()) a.pop_back();
+    return a;
+}
+
+// Every method (and the dispatch) on one a, b; div_q and divexact against divrem's q; divrem_near where it applies.
+void one(const vec &a, const vec &b, bool exact, size_t near_t, bool all, unsigned width = 1) {
+    using namespace sbn4::plan;
+    const size_t na = a.size(), nb = b.size(), qn = na - nb + 1;
+    if (na < nb || !a.back()) return;
+    ++cases;
+    vec q0, r0, q, r;
+    bool have = false;
+    const div_method mine = div_method_for(na, nb, residue_want::remainder, 0);
+    for (div_method m : {div_method::word, div_method::school, div_method::single, div_method::blocks}) {
+        if (!all && m != mine) continue;
+        if (all && m != mine && m == div_method::school && qn * nb > (size_t(1) << 22)) continue;
+        const size_t ss[] = {0, std::max<size_t>(1, nb / 2), nb, nb + nb / 3};
+        for (size_t s : ss)
+        for (int res : {-1, 1}) {
+            if (s && (m != div_method::blocks || (qn + s - 1) / s < 2 || (!all && s != 0))) continue;
+            if (res >= 0 && (!all || (m != div_method::single && m != div_method::blocks))) continue;
+            if (!planned(a, b, residue_want::remainder, 0, m, s, q, r, width, res)) continue;
+            char what[112];
+            std::snprintf(what, sizeof what, "divrem %s s %zu residue %d na %zu nb %zu", div_method_name(m), s, res, na, nb);
+            const bool ok = valid(a.data(), na, b.data(), nb, q.data(), qn, r.data());
+            CHECK_MSG(ok, "%s", what);
+            if (!have && ok) {
+                q0 = q, r0 = r, have = true;
+                mutation(a.data(), na, b.data(), nb, q.data(), qn, r.data());
+            }
+            if (have) CHECK_MSG(q == q0 && r == r0, "%s: differs", what);
+            if (planned(a, b, residue_want::quotient, 0, m, s, q, r, width, res)) CHECK_MSG(q == q0, "div_q %s", what);
+            if (exact && planned(a, b, residue_want::exact, 0, m, s, q, r, width, res)) {
+                CHECK_MSG(q == q0, "divexact %s", what);
+                ++exacts;
+            }
+        }
+    }
+    if (!have) return;
+    if (near_t && near_t + 2 <= nb && planned(a, b, residue_want::remainder, near_t, div_method::single, 0, q, r, width)) {
+        CHECK_MSG(q == q0 && r == r0, "divrem_near t %zu na %zu nb %zu", near_t, na, nb);
+        ++nears;
+    }
+    if (width > 1) return;
+    // the one-call API, with top zero limbs in a
+    vec az(a);
+    az.push_back(0);
+    vec qz(qn + 1, 0x5a5a), rz(nb, 0x5a5a);
+    const size_t used = reg.stack().used();
+    allocation_watch_start();
+    const sbn4::status st = sbn4::divrem(reg.exec(), qz.data(), rz.data(), az.data(), az.size(), b.data(), nb);
+    CHECK(allocation_watch_stop() == 0 && reg.stack().used() == used);
+    CHECK_MSG(st.ok() && qz.back() == 0 && vec(qz.begin(), qz.end() - 1) == q0 && rz == r0, "fresh divrem na %zu nb %zu", na,
+              nb);
+    vec qq(qn);
+    CHECK(sbn4::div_q(reg.exec(), qq.data(), a.data(), na, b.data(), nb).ok() && qq == q0);
+    if (exact) CHECK(sbn4::divexact(reg.exec(), qq.data(), a.data(), na, b.data(), nb).ok() && qq == q0);
+    if (near_t) {
+        vec rr(nb);
+        CHECK(sbn4::divrem_near(reg.exec(), qq.data(), rr.data(), a.data(), na, b.data(), nb, near_t).ok() && qq == q0 &&
+              rr == r0);
+    }
+}
+
+void shape(size_t na, size_t nb, unsigned pattern, bool all, unsigned width = 1, bool light = false) {
+    vec b(nb);
+    fill(b.data(), nb, pattern);
+    if (na < nb) return;
+    const size_t qn = na - nb + 1;
+    vec a(na);
+    fill(a.data(), na, pattern / 2 + 3 * (pattern & 1));
+    one(a, b, false, 0, all, width);
+    if (light) {
+        one(near_multiple(b, std::max<size_t>(1, qn - 1), 2, 1), b, false, 1, all, width);
+        return;
+    }
+    // near a multiple: below and above, a bound of one limb and of about half the divisor; an exact multiple
+    const size_t kn = std::max<size_t>(1, qn - 1);
+    const size_t t = nb >= 4 ? std::max<size_t>(1, nb / 2) : 1;
+    one(near_multiple(b, kn, 1 + (pattern & 1), t), b, false, t, all, width);
+    one(near_multiple(b, kn, 1, 1), b, false, 1, all, width);
+    one(near_multiple(b, kn, 0, 0), b, true, 1, all, width);
+    if (pattern == 0) {   // the largest quotient and remainder: a = b (B^qn - 1) + b - 1 = b B^qn - 1
+        vec bq(qn + nb, 0);
+        std::memcpy(bq.data() + qn, b.data(), nb * 8);
+        for (size_t i = 0; i < bq.size(); ++i)
+            if (bq[i]--) break;
+        while (!bq.back()) bq.pop_back();
+        one(bq, b, false, 0, all, width);
+    }
+}
+
+}  // namespace
+
+int main() {
+    const double t0 = gate::seconds();
+    sbn4::region_options o;
+    o.bytes = uint64_t(1) << 31;
+    CHECK(reg.create(o).ok());
+    guard = static_cast<uint8_t *>(mmap(nullptr, guard_room + 4096, PROT_READ | PROT_WRITE,
+                                        MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
+    CHECK(guard != MAP_FAILED && mprotect(guard + guard_room, 4096, PROT_NONE) == 0);
+    const bool slow = gate::asan || gate::tsan;
+    using sbn4::plan::div_ring_min;
+    // small shapes: every method, every pattern
+    for (size_t nb : {size_t(1), size_t(2), size_t(3), size_t(4), size_t(6), size_t(7), size_t(17), size_t(31), size_t(33), size_t(64),
+                      size_t(192), size_t(193)})
+        for (size_t qn : {size_t(1), size_t(2), size_t(3), size_t(9), size_t(64), size_t(255), size_t(257), size_t(700)})
+            for (unsigned pattern = 0; pattern < 8; ++pattern)
+                if (qn <= 257 || pattern < 2) shape(nb + qn - 1, nb, pattern, true);
+    // the ring's bound and the products' tiers: every method on two patterns
+    for (size_t nb : {div_ring_min - 1, div_ring_min, size_t(1500), size_t(5000)})
+        for (size_t qn : {size_t(1), size_t(7), nb / 3, nb - 1, nb + 1, 2 * nb + 5, 5 * nb / 2})
+            for (unsigned pattern = 0; pattern < 2; ++pattern)
+                if (!slow || nb < 2000) shape(nb + qn - 1, nb, pattern * 3, true);
+    // large: the dispatch's method (the residue on a PQ16 ring; blocks), one pattern
+    if (!slow)
+        for (auto [qn, nb] : {std::pair<size_t, size_t>{40000, 30000}, {30000, 3000}, {200000, 20}, {150000, 2}, {100, 100000},
+                              {12000, 160000}})
+            shape(nb + qn - 1, nb, 0, false, 1, true);
+    // the dispatch over random shapes (log-uniform)
+    for (int i = 0; i < (slow ? 20 : 60); ++i) {
+        const size_t nb = (size_t(1) << R.below(13)) + R.below(64), qn = (size_t(1) << R.below(13)) + R.below(64);
+        shape(nb + qn - 1, nb, unsigned(R.below(8)), false);
+    }
+    // a team: the forced plans of blocks and single at its width
+    {
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        std::vector<int> cpus;
+        if (sched_getaffinity(0, sizeof set, &set) == 0)
+            for (int c = 0; c < CPU_SETSIZE; ++c)
+                if (CPU_ISSET(c, &set)) cpus.push_back(c);
+        const unsigned w = cpus.size() >= 4 ? 4 : cpus.size() >= 2 ? 2 : 0;
+        if (w && !slow) {
+            cpu_set_t self;
+            CPU_ZERO(&self);
+            CPU_SET(cpus[0], &self);
+            CHECK(sched_setaffinity(0, sizeof self, &self) == 0);
+            sbn4::team_options to;
+            to.cpus = cpus.data();
+            to.width = w;
+            std::vector<uint8_t> store(sbn4::team_storage_bytes(to));
+            CHECK(sbn4::team_prepare(&team_t, to, store.data(), store.size()).ok());
+            for (auto [qn, nb] : {std::pair<size_t, size_t>{3000, 4000}, {9000, 2500}, {700, 1200}})
+                shape(nb + qn - 1, nb, 0, true, w);
+            sbn4::team_destroy(team_t);
+        }
+    }
+    std::printf("div_gate: %u cases; plans word %u, school %u, single %u, blocks %u (%u on a ring); %u near, %u exact; "
+                "%u mutations caught; %.2f s\n",
+                cases, ran[0], ran[1], ran[2], ran[3], rings, nears, exacts, mutations, gate::seconds() - t0);
+    CHECK(ran[0] && ran[1] && ran[2] && ran[3] && rings && nears && exacts && mutations == cases);
+    return gate::finish("div_gate");
+}

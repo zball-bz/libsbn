@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Integer division by fdiv_residue (docs/design/div.md; owner 2026-10-29: "fdiv_residue应该成为一个接口用来统一处理div
+// 的问题"). a (na limbs, top limb nonzero) by b (nb limbs, top limb nonzero), qn = na - nb + 1: the dividend's top nb - 1
+// limbs are the first remainder, its other qn limbs go from the top in blocks; each block's quotient is a quotient
+// estimate one guard limb below the integer grid, and its residue a - q b is computed only where the caller wants it or
+// the guard limb cannot decide the floor, as a product on a ring of at least nb limbs (or of t + 1 limbs under the
+// caller's bound |a - k b| < B^t), whatever the quotient's length. The methods are block lengths: the whole quotient
+// (fdiv), blocks of about nb limbs on b's reciprocal (Barrett), one limb (schoolbook), a one- or two-limb divisor
+// (core::div_short). Contract 05: the query is pure and quotes exactly, execution never fails. Callers use api/div.hpp.
+#pragma once
+#include "plan/fp.hpp"
+#include "plan/spectrum.hpp"
+
+namespace sbn4::plan {
+
+// What the caller wants besides q = floor(a / b).
+enum class residue_want : uint8_t {
+    quotient = 0,    // q only: the residue only where the guard limb cannot decide
+    remainder = 1,   // q and r = a - q b, 0 <= r < b
+    exact = 2,       // b divides a (the caller's promise): q = a / b, the nearest integer to the estimate, no residue
+};
+
+// The block length (docs/design/div.md section 3).
+enum class div_method : uint8_t {
+    word = 0,     // nb <= 2: core::div_short (linear)
+    school = 1,   // one limb: core::div_school (linear in na for a fixed nb)
+    single = 2,   // the whole quotient: fdiv at qn + 1 limbs (the fp div route), one residue
+    blocks = 3,   // blocks of s limbs on 1/b at s + 2 limbs (the fp inv route): each block's quotient by one product, its
+                  // residue the next block's remainder
+};
+// The residue's product: low, mod B^L by plan::mullo; ring, mod (B^L - 1) on a PQ16 shape's ring (b's spectrum once).
+enum class residue_kind : uint8_t { low = 0, ring = 1 };
+
+// The dispatch (measured at bh's pinned clock: docs/design/div.md section 5, bench/runs/2026-10-29_div).
+// - school: a quotient of at most div_school_area / nb limbs, or of at most div_school_qn on a divisor of at most
+//   div_school_nb limbs (its divisor then has at most div_school_area limbs: the one-call path's machine stack);
+// - blocks of a target length: max(nb, div_block_min) below div_block_mid divisor limbs, one block (single) while the
+//   quotient holds at most two targets; 3 nb / 2 below div_ring_min; from div_ring_min (the residue on a ring) nb / 2 for
+//   quotients to 3 nb, 2 nb / 3 to 6 nb, 3 nb / 4 beyond; above div_block_mid one block where the quotient rounds to one.
+// - the residue on a ring from div_ring_min divisor limbs where the estimate has at least nb / 4 limbs (nb / 8 from
+//   div_ring_short).
+inline constexpr size_t div_school_nb = 6, div_school_qn = 64, div_school_area = 192;
+inline constexpr size_t div_block_min = 32, div_block_mid = 256;
+inline constexpr size_t div_ring_min = 384, div_ring_short = 1024;
+
+// The plan value (contract 05: typed, fixed size, every byte defined).
+struct div_plan {
+    uint64_t na, nb;          // as queried
+    uint64_t s, t;            // blocks: t blocks of s limbs (the top one takes the rest, at most s); single: qn, 1
+    uint64_t ring;            // the residue's limbs L (ring: the shape's ring)
+    uint64_t near;            // the caller's bound t (0: none)
+    uint64_t frame_bytes;     // value-stack bytes execution takes: an exact upper bound, alignment included
+    uint32_t threads;         // the widest team the products may use
+    uint8_t method;           // div_method
+    uint8_t want;             // residue_want
+    uint8_t residue;          // residue_kind
+    uint8_t reserved;
+    spectrum_plan sp;         // ring: the residue's spectrum plan
+};
+static_assert(std::is_trivially_copyable_v<div_plan>);
+
+// The method and block length the dispatch gives (na >= nb >= 1).
+div_method div_method_for(size_t na, size_t nb, residue_want, size_t near) noexcept;
+
+// The query (contracts 02, 05): pure, no allocation. a of na limbs, its top limb nonzero, na >= nb; near: 0, or the
+// caller's bound t (|a - k b| < B^t for some integer k; used by the single block where t + 2 <= nb). ok; insufficient
+// (subject::memory_bytes, needed = the quote) when limits.memory_bytes is below the quote; unsupported as the products.
+// div_query_method: one method, forced (gates, the bench); s = 0 takes the dispatch's block length; residue -1 the
+// rule's residue, 0 low, 1 a ring (low where no PQ16 shape runs it).
+status div_query(size_t na, size_t nb, residue_want, size_t near, const mul_limits &, div_plan &,
+                 const tuning &tu = default_tuning()) noexcept;
+status div_query_method(size_t na, size_t nb, residue_want, size_t near, div_method, size_t s, const mul_limits &,
+                        div_plan &, const tuning &tu = default_tuning(), int residue = -1) noexcept;
+
+// q[0 .. qn) = floor(a / b) and, for residue_want::remainder, r[0 .. nb) = a - q b, by the plan: a, b of the queried
+// limbs (a's top limb nonzero, b's too); q, r overlap neither each other nor a, b; r may be null otherwise. e.stack has
+// plan.frame_bytes of room (rewound before return), e.team at least plan.threads ranks when it is above 1. Never fails.
+// exact: b | a (else q is unspecified).
+void div_execute(const div_plan &, const exec &e, core::limb *q, core::limb *r, const core::limb *a, const core::limb *b,
+                 const tuning &tu = default_tuning()) noexcept;
+
+// One call (api/div.hpp): a of any na >= nb limbs (top zeros allowed), b's top limb nonzero; the word and schoolbook
+// methods without a frame, the others by the query with the frame's room and the team's width. Fails only as the query
+// does (q, r untouched).
+status fdiv_residue(const exec &e, core::limb *q, core::limb *r, const core::limb *a, size_t na, const core::limb *b,
+                    size_t nb, residue_want want, size_t near = 0, const tuning &tu = default_tuning()) noexcept;
+
+// What a plan runs.
+struct div_info {
+    div_method method;
+    residue_kind residue;
+    uint64_t s, t, ring;
+};
+div_info div_describe(const div_plan &) noexcept;
+const char *div_method_name(div_method) noexcept;   // "word", "school", "single", "blocks"
+
+}  // namespace sbn4::plan
