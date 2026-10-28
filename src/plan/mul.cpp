@@ -196,7 +196,7 @@ bool blocked_plan(uint64_t an, uint64_t bn, const blocked_costs &bc, double w, b
 // (the rest once), so r rounds take q = r w chunks evened onto the cheapest shape holding them (one round with fewer
 // chunks than ranks where w chunks would be shorter than bn); each chunk's product on the team (where the shape splits)
 // costs per chunk as serially. Rounds 1-4 and around the serial tangent's chunks over w; products at q = 2-4 and
-// around the tangent's chunks.
+// around the tangent's chunks; chunks at least bn.
 struct team_pick {
     unsigned shape;
     size_t q;
@@ -209,16 +209,16 @@ bool blocked_team_plan(uint64_t an, uint64_t bn, const blocked_costs &bc, const 
     auto take = [&](uint32_t h, uint64_t q, double cost, bool product) {
         if (!best.q || cost < best.cost) best = {h, size_t(q), cost, product};
     };
-    auto rounds = [&](uint64_t r) {
+    auto rounds = [&](uint64_t r) {   // (chunks at least bn: 2026-10-28, 2435 x 609 on 8 ranks in 16 chunks of 153, 1.24x)
         uint64_t q = r * w;
         if (r == 1 && q * bn > an) q = std::max<uint64_t>(2, an / bn);
-        if (r < 1 || q < 2 || q > an) return;
+        if (r < 1 || q < 2 || q * bn > an) return;
         const uint32_t h = query(tc.round_holder, (an + q - 1) / q + bn);
         if (h < bc.nshape && tc.shape[h].round_ns)
             take(h, q, double(tc.shape[h].round_rest_ns) + double((q + w - 1) / w) * double(tc.shape[h].round_ns), false);
     };
     auto products = [&](uint64_t q) {
-        if (q < 2 || q > an) return;
+        if (q < 2 || q * bn > an) return;
         const uint32_t h = query(tc.split_holder, (an + q - 1) / q + bn);
         if (h < bc.nshape && tc.shape[h].split_ns)
             take(h, q, double(tc.shape[h].split_rest_ns) + double(q) * double(tc.shape[h].split_ns), true);
