@@ -140,8 +140,9 @@ status mul_fresh(const exec &e, core::limb *r, const core::limb *a, size_t an, c
                  bool square, const tuning &tu = default_tuning()) noexcept;
 
 // Offline measurement (tune costs, plan/tune.hpp): r[0 .. an + bn) = a b by the blocked tier's serial PQ16 loop on the
-// shape s in q evened chunks (an >= q), as the tier runs it (the tables, b's spectrum, each chunk's application);
-// false, r untouched, where the shape does not run the chunks directly. e.stack holds the loop's need.
+// shape s in q evened chunks (an >= q), as the tier runs it (the tables, b's spectrum, each chunk's application, folded
+// where the chunks are longer than the ring: plan/spectrum.hpp); false, r untouched, where the shape does not run the
+// chunks. e.stack holds the loop's need.
 bool mul_blocked_on(const exec &e, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
                     core::pq16_shape s, size_t q, const tuning &tu = default_tuning()) noexcept;
 

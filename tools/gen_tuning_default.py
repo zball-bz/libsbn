@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'src/gen/tuning_default.hpp'
 RULES = ROOT / 'bench/rules'
-MAGIC, VERSION, HEADER = b'SBN4TUNE', 14, 128
+MAGIC, VERSION, HEADER = b'SBN4TUNE', 15, 128
 SLOTS = ('mul_w2', 'sqr_w2', 'mul_w4', 'sqr_w4', 'mul_w8', 'sqr_w8')   # version 5: the width routes, blob order
 LOW_SLOTS = ('mullo_w2', 'sqrlo_w2', 'mullo_w4', 'sqrlo_w4', 'mullo_w8', 'sqrlo_w8')   # version 6
 MID_SLOTS = ('mulmid', 'mulmid_w2', 'mulmid_w4', 'mulmid_w8', 'mulmid_w16')   # versions 7 (the first four), 8
@@ -80,7 +80,7 @@ def parse(blob):
     mids = len(MID_SLOTS) if version >= 8 else len(MID_SLOTS) - 1 if version == 7 else 0
     want = 2 + (len(SLOTS) if version >= 5 else 0) + mids + (len(FP_SLOTS) if version >= 10 else 0) + \
         (len(UNBAL_SLOTS) if version >= 12 else 0) + (1 if version >= 14 else 0)
-    if version not in (3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, VERSION) or size != len(blob) or routes != want:
+    if version not in (3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, VERSION) or size != len(blob) or routes != want:
         sys.exit(f'tuning blob: bad header (version {version}, want {VERSION})')
     if fnv(blob[:24] + b'\0' * 8 + blob[32:]) != checksum:
         sys.exit('tuning blob: checksum mismatch')
@@ -159,6 +159,11 @@ def parse(blob):
             holder, at = read_block(blob, at, False)
             total, at = read_block(blob, at, False, raw8='<ff')
             bcost = {'shapes': shapes, 'bn': (bn_lo, bn_hi), 'frontier': frontier, 'holder': holder, 'total': total}
+            if version >= 15:   # the folded chunks
+                bcost['fold'] = [struct.unpack_from('<IIII', blob, at + 16 * i) for i in range(nshape)]
+                at += 16 * nshape
+                bcost['fold_holder'], at = read_block(blob, at, False)
+                bcost['mullo'], at = read_block(blob, at, False, raw8='<ff')
     if at != len(blob):
         sys.exit('tuning blob: size mismatch')
     return vocabulary, machine, out, lows, widths, wlows, mids, fps, unbals, bcost
@@ -307,16 +312,22 @@ def render(path):
         lines.append('// per admitted shape (gen::pq16_envelope_worst order): {apply ns, forward ns}')
         lines += array('plan::blocked_shape_cost', f'{k}_shape', [f'{{{a}u, {f}u}}' for a, f in bcost['shapes']], 6)
         tabs = []
-        for name, tab, kind, fmt in (('frontier', bcost['frontier'], 'plan::blocked_frontier',
-                                      lambda d: f'{{{{{d[0]}, {d[1]}, {d[2]}, {d[3]}}}, {d[4]}u}}'),
-                                     ('holder', bcost['holder'], 'uint32_t', lambda d: f'{d}u'),
-                                     ('total', bcost['total'], 'plan::cost_line', lambda d: f'{{{d[0]!r}f, {d[1]!r}f}}')):
+        line = lambda d: f'{{{d[0]!r}f, {d[1]!r}f}}'
+        blocks = [('frontier', bcost['frontier'], 'plan::blocked_frontier', lambda d: f'{{{{{d[0]}, {d[1]}, {d[2]}, {d[3]}}}, {d[4]}u}}'),
+                  ('holder', bcost['holder'], 'uint32_t', lambda d: f'{d}u'), ('total', bcost['total'], 'plan::cost_line', line)]
+        if 'fold' in bcost:
+            lines.append('// per admitted shape: its folded chunks {base ns, ring, longest total, 0}')
+            lines += array('plan::blocked_fold_cost', f'{k}_fold', [f'{{{b}u, {r}u, {h}u, {z}u}}' for b, r, h, z in bcost['fold']], 4)
+            blocks += [('fold_holder', bcost['fold_holder'], 'uint32_t', lambda d: f'{d}u'), ('mullo', bcost['mullo'], 'plan::cost_line', line)]
+        for name, tab, kind, fmt in blocks:
             t = f'{k}_{name}'
             lines.append(f'inline constexpr uint16_t {t}_head[3] = {{{", ".join(map(str, tab["head"]))}}};   // offset, classes, keys')
             lines += array('uint16_t', f'{t}_prefix', list(tab['prefix']), 16)
             lines += array('uint32_t', f'{t}_key', keys(tab['key'], 4), 8)
             lines += array(kind, f'{t}_data', [fmt(d) for d in tab['data']], 4)
             tabs.append(f'{{{t}_head[0], {t}_head[1], {t}_head[2], 4, sizeof({kind}), {t}_prefix, {t}_key, {t}_data}}')
+        if 'fold' in bcost:
+            tabs.insert(3, f'{k}_fold')
         lines.append(f'inline constexpr plan::blocked_costs tuning_bcost = {{{k}_shape, {len(bcost["shapes"])}u, '
                      f'{bcost["bn"][0]}u, {bcost["bn"][1]}u, {", ".join(tabs)}}};')
     lines += ['', '}  // namespace sbn4::gen', '']

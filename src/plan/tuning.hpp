@@ -230,6 +230,15 @@ struct cost_line {
     float base, per_limb;   // ns at total T: base + per_limb T
 };
 static_assert(sizeof(cost_line) == 8);
+// A shape's folded chunks (version 15): a chunk's total t in (ring + 1, fold_hi] runs on the ring with its low k = t - ring
+// limbs by the short product (plan/spectrum.hpp's linear fold); one costs base_ns + the k x k short product's (k <= bn).
+struct blocked_fold_cost {
+    uint32_t base_ns;   // 0: never folded
+    uint32_t ring;      // the ring's limbs
+    uint32_t fold_hi;   // the longest total: min(the shape's fold range, ring + ring / fold_deficit_div)
+    uint32_t reserved;  // 0
+};
+static_assert(sizeof(blocked_fold_cost) == 16);
 struct blocked_costs {
     const blocked_shape_cost *shape = nullptr;   // nshape entries (nshape 0: no cost planner)
     uint32_t nshape = 0;
@@ -237,6 +246,9 @@ struct blocked_costs {
     key_table<uint32_t, blocked_frontier> frontier = {};   // by bn
     key_table<uint32_t, uint32_t> holder = {};             // by a chunk's total c + bn: an envelope index
     key_table<uint32_t, cost_line> total = {};             // by an + bn
+    const blocked_fold_cost *fold = nullptr;               // nshape entries; null: no folded chunks (version 14)
+    key_table<uint32_t, uint32_t> fold_holder = {};        // by a chunk's total: the cheapest folded shape (0xffffffff none)
+    key_table<uint32_t, cost_line> mullo = {};             // by k: the k x k short product's cost
 };
 
 // The team widths with routes of their own (owner 2026-10-22: the multithreaded curve as smooth as the serial one):

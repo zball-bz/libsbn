@@ -67,6 +67,15 @@ struct blocked_pick {
     size_t q;
     double cost;
 };
+// A folded chunk on shape i (blocked_fold_cost; version 15): c + bn in (ring + 1, fold_hi] (the shorter chunk folds too),
+// bn below the ring, the low k = c + bn - ring limbs by the k x k short product (k <= bn); its cost, 0: none.
+double fold_apply(const blocked_costs &bc, unsigned i, uint64_t c, uint64_t bn) noexcept {
+    const blocked_fold_cost &f = bc.fold[i];
+    const uint64_t t = c + bn;
+    if (!f.base_ns || t <= uint64_t(f.ring) + 1 || t > f.fold_hi || c > f.ring || bn >= f.ring || t - f.ring > bn) return 0;
+    const cost_line &m = query(bc.mullo, t - f.ring);
+    return double(f.base_ns) + std::max(0.0, double(m.base) + double(m.per_limb) * double(t - f.ring));
+}
 // The cheapest chunks for an x bn by the measured costs (F + q A; b's spectrum once, q applications): each frontier
 // shape (the least cost per limb at this bn, the hull tangent's neighbourhood) with its chunks at capacity (q = ceil(an
 // / capacity)), then at that q evened onto the cheapest shape holding the evened chunk; and that holder at q = 2..4,
@@ -75,18 +84,33 @@ struct blocked_pick {
 // 49152-114688 limbs in 2-4 chunks, 1.12x a ring of 24576 in 8): for a product the route by the total puts at w >= 40 us,
 // the holder at every q from q0 - 1 to min(3 q0, q0 + 16) as well (at most ~20 more O(1) candidates, < 1 % of it);
 // with q0 <= 8, at every q to 2 q0 + 2 whatever the product.
+// Folded chunks (version 15; owner 2026-10-28): a frontier shape also at the fewer chunks its fold window holds, and at
+// every evened q the cheapest folded shape for the chunk's total as well (bench/runs/2026-10-28_more: a folded chunk
+// costs 0.95-1.08 of a direct one per limb, so folds pay where they save a chunk).
 bool blocked_plan(uint64_t an, uint64_t bn, const blocked_costs &bc, double w, blocked_pick &best) noexcept {
     best = {0, 0, 0};
+    auto take = [&](unsigned i, uint64_t q, double apply) {
+        const double cost = double(bc.shape[i].forward_ns) + double(q) * apply;
+        if (!best.q || cost < best.cost) best = {i, size_t(q), cost};
+    };
     auto consider = [&](unsigned i, uint64_t q) {   // (its capacity holds the chunks)
         const blocked_shape_cost &k = bc.shape[i];
         if (q < 2 || !k.apply_ns) return;
-        const double cost = double(k.forward_ns) + double(q) * double(k.apply_ns);
-        if (!best.q || cost < best.cost) best = {i, size_t(q), cost};
+        take(i, q, double(k.apply_ns));
+    };
+    auto folded = [&](unsigned i, uint64_t q) {
+        if (q < 2) return;
+        if (const double a = fold_apply(bc, i, (an + q - 1) / q, bn)) take(i, q, a);
     };
     auto evened = [&](uint64_t q) {   // the holder runs the chunk's total at every split: no capacity to check
         if (q < 2) return;
-        const uint32_t h = query(bc.holder, (an + q - 1) / q + bn);
+        const uint64_t t = (an + q - 1) / q + bn;
+        const uint32_t h = query(bc.holder, t);
         if (h < bc.nshape) consider(h, q);
+        if (bc.fold) {
+            const uint32_t g = query(bc.fold_holder, t);
+            if (g < bc.nshape) folded(g, q);
+        }
     };
     const blocked_frontier &f = query(bc.frontier, bn);
     uint64_t q0 = 0;
@@ -97,6 +121,14 @@ bool blocked_plan(uint64_t an, uint64_t bn, const blocked_costs &bc, double w, b
         if (!q0) q0 = q;
         consider(f.shape[k], q);
         evened(q);
+        if (bc.fold && bc.fold[f.shape[k]].base_ns) {   // its fold window's chunks: fewer of them
+            const blocked_fold_cost &g = bc.fold[f.shape[k]];
+            const uint64_t uf = std::min<uint64_t>(g.fold_hi > bn ? g.fold_hi - bn : 0, g.ring);
+            if (uf > u) {
+                const uint64_t qf = (an + uf - 1) / uf;
+                if (qf < q) folded(f.shape[k], qf);
+            }
+        }
     }
     for (uint64_t q = 2; q <= 4; ++q) evened(q);
     if (q0 && q0 <= 8)   // few chunks, a wide wedge: every q to 2 q0 + 2 (4851 x 240: a band's ring of 2048 in 3
@@ -588,7 +620,7 @@ bool blocked_on(size_t an, size_t bn, core::pq16_shape s, size_t q, const tuning
     br.d = q * br.c - an;
     br.width = br.pw = 1;
     const spectrum_use uses[2] = {{br.c, bn, spectrum_mode::linear}, {br.c - 1, bn, spectrum_mode::linear}};
-    return spectrum_query_on(s, uses, br.c > 1 ? 2u : 1u, br.sp, tu, 1).ok() && !br.sp.folds;
+    return spectrum_query_on(s, uses, br.c > 1 ? 2u : 1u, br.sp, tu, 1).ok();
 }
 
 [[maybe_unused]] bool fold_in_range(core::pq16_shape s, uint64_t total) noexcept {

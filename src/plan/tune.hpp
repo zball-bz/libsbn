@@ -187,8 +187,12 @@ status tune_short(frame &stack, const tune_options &, const tuning &base, const 
 // against the route by the total's, measured where the tables block); the frontier on the 1/32-octave grid of bn from
 // bn_lo to bn_hi (per band of capacity below 2 bn, 2-4, 4-8, 8 bn and more, its shape of least A / capacity); the holder (the cheapest A + F / 3 among the shapes whose ring holds
 // a total at every split); and the route by the total (base's tables without the unbalanced routes and the short-side
-// bound) 1/16 of each piece inside its ends (its intervals cut at every 1/8 octave), a line per piece. cost samples: role 0 the
-// loop (np: the chunks), 1 the route by the total.
+// bound) 1/16 of each piece inside its ends (its intervals cut at every 1/8 octave), a line per piece; the folded chunks
+// (version 15): the k x k short product on the 1/8-octave grid of k (a line per piece), per shape with a fold range its
+// loop at bn = ring / 6 with chunks of total ring + ring / 16 (base: a chunk's cost less its short product's), and the
+// cheapest folded shape by a chunk's total. Every cost the median over three frame layouts (the stack's take before
+// the call). cost samples: role 0 the loop (np: the chunks), 1 the route by the total, 2 the folded loop, 3 the short
+// product.
 inline constexpr uint32_t tune_bcost_bn_lo = 76, tune_bcost_bn_hi = 55108;
 size_t tune_costs_stack_bytes() noexcept;
 status tune_costs(frame &stack, const tune_options &, const tuning &base, const char *machine, void *out, size_t cap,

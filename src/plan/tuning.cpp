@@ -35,9 +35,11 @@ namespace {
 // (8-byte unbal_entry; version 12's entries, their `more` 0, read as rows of one band); 14 (the same day) the
 // cost-planned blocked products (tuning::bcost): one more route, a 16-byte record (present, shapes, bn_lo, bn_hi)
 // followed, when present, by the shapes' costs (8 bytes each) and three tables (the frontier by bn, the holder by a
-// chunk's total, the route by the total's cost by total; 8-byte entries).
+// chunk's total, the route by the total's cost by total; 8-byte entries); 15 (2026-10-28) the folded chunks: after those
+// tables the shapes' fold costs (16 bytes each) and two more tables (the cheapest folded shape by a chunk's total, the
+// short product's cost by k).
 constexpr char magic[8] = {'S', 'B', 'N', '4', 'T', 'U', 'N', 'E'};
-constexpr uint32_t version = 14;
+constexpr uint32_t version = 15;
 constexpr uint32_t width_slots = 6;   // mul_w[0], sqr_w[0], mul_w[1], ...
 constexpr uint32_t mid_slots = 5;     // mulmid, mulmid_w[0 .. 3] (version 7: the first four)
 constexpr uint32_t fp_slots = fp_route_count;   // version 10
@@ -349,6 +351,12 @@ bool views(const uint8_t *p, size_t n, header &h, tune_route r[2 + width_slots],
             at += sizeof(blocked_shape_cost) * size_t(rec[1]);
             if (!read_block(p, n, at, bc.frontier) || !read_block(p, n, at, bc.holder) || !read_block(p, n, at, bc.total))
                 return false;
+            if (h.version >= 15) {
+                if (n - at < sizeof(blocked_fold_cost) * size_t(rec[1])) return false;
+                bc.fold = reinterpret_cast<const blocked_fold_cost *>(p + at);
+                at += sizeof(blocked_fold_cost) * size_t(rec[1]);
+                if (!read_block(p, n, at, bc.fold_holder) || !read_block(p, n, at, bc.mullo)) return false;
+            }
         }
     }
     return at == n;
@@ -386,7 +394,8 @@ bool check_unbal(const unbal_table &t) {
     return true;
 }
 
-// The cost planner's tables: every frontier and holder shape one with costs, finite positive cost lines, bn_lo <= bn_hi.
+// The cost planner's tables: every frontier and holder shape one with costs, finite positive cost lines, bn_lo <= bn_hi;
+// every folded shape priced with a fold window above its ring (at most ring / fold_deficit_div), every fold holder one.
 bool check_bcost(const blocked_costs &b) {
     if (!b.nshape) return true;
     if (b.nshape != gen::pq16_envelope_count || !b.bn_lo || b.bn_lo > b.bn_hi || !check_table(b.frontier) ||
@@ -401,10 +410,21 @@ bool check_bcost(const blocked_costs &b) {
     }
     for (uint32_t i = 0; i < b.holder.count; ++i)
         if (b.holder.data[i] != 0xffffffffu && !priced(b.holder.data[i])) return false;
-    for (uint32_t i = 0; i < b.total.count; ++i) {
-        const cost_line &c = b.total.data[i];
-        if (!(c.base > -1e12f && c.base < 1e12f) || !(c.per_limb >= 0 && c.per_limb < 1e6f)) return false;
+    auto line = [](const cost_line &c) { return c.base > -1e12f && c.base < 1e12f && c.per_limb >= 0 && c.per_limb < 1e6f; };
+    for (uint32_t i = 0; i < b.total.count; ++i)
+        if (!line(b.total.data[i])) return false;
+    if (!b.fold) return true;
+    if (!check_table(b.fold_holder) || !check_table(b.mullo)) return false;
+    auto folded = [&](uint32_t i) { return i < b.nshape && b.fold[i].base_ns > 0; };
+    for (uint32_t i = 0; i < b.nshape; ++i) {
+        const blocked_fold_cost &f = b.fold[i];
+        if (f.reserved || (!f.base_ns && (f.ring || f.fold_hi))) return false;
+        if (f.base_ns && (!priced(i) || !f.ring || f.fold_hi < f.ring + 2 || f.fold_hi - f.ring > f.ring / 8)) return false;
     }
+    for (uint32_t i = 0; i < b.fold_holder.count; ++i)
+        if (b.fold_holder.data[i] != 0xffffffffu && !folded(b.fold_holder.data[i])) return false;
+    for (uint32_t i = 0; i < b.mullo.count; ++i)
+        if (!line(b.mullo.data[i])) return false;
     return true;
 }
 
@@ -415,6 +435,14 @@ bool check_fp(const fp_route &r, unsigned op) {
         if (!fp_entry_runs(fp_route_op(op), r.key.data[i], r.key.key[i])) return false;
     return true;
 }
+
+// The fold tables a tuning without folded chunks writes (one interval each: no shape, no cost).
+constexpr uint16_t one_prefix[1] = {0};
+constexpr uint32_t one_key[3] = {UINT32_MAX, UINT32_MAX, UINT32_MAX};
+constexpr uint32_t no_shape[1] = {0xffffffffu};
+constexpr cost_line no_cost[1] = {{0, 0}};
+constexpr key_table<uint32_t, uint32_t> no_fold_holder = {24, 1, 1, 4, 4, one_prefix, one_key, no_shape};
+constexpr key_table<uint32_t, cost_line> no_mullo_cost = {24, 1, 1, 4, 8, one_prefix, one_key, no_cost};
 
 // The width slots of a tuning, in blob order.
 const tune_route *slot_of(const tuning &t, uint32_t k) { return k % 2 ? &t.sqr_w[k / 2] : &t.mul_w[k / 2]; }
@@ -599,8 +627,12 @@ size_t tuning_serialize(const tuning &t, const char *machine, void *out, size_t 
         n += 16;
     }
     const blocked_costs &bc = t.bcost;
-    n += 16 + (bc.nshape ? sizeof(blocked_shape_cost) * size_t(bc.nshape) + block_bytes(bc.frontier) +
-                               block_bytes(bc.holder) + block_bytes(bc.total)
+    // (a tuning without folded chunks writes none: zero fold costs and one-interval tables)
+    const key_table<uint32_t, uint32_t> fold_holder = bc.fold ? bc.fold_holder : no_fold_holder;
+    const key_table<uint32_t, cost_line> mullo_cost = bc.fold ? bc.mullo : no_mullo_cost;
+    n += 16 + (bc.nshape ? (sizeof(blocked_shape_cost) + sizeof(blocked_fold_cost)) * size_t(bc.nshape) +
+                               block_bytes(bc.frontier) + block_bytes(bc.holder) + block_bytes(bc.total) +
+                               block_bytes(fold_holder) + block_bytes(mullo_cost)
                          : 0);
     if (!out || cap < n) return n;
     uint8_t *p = static_cast<uint8_t *>(out);
@@ -680,6 +712,10 @@ size_t tuning_serialize(const tuning &t, const char *machine, void *out, size_t 
             at = write_block(p, at, bc.frontier);
             at = write_block(p, at, bc.holder);
             at = write_block(p, at, bc.total);
+            if (bc.fold) std::memcpy(p + at, bc.fold, sizeof(blocked_fold_cost) * size_t(bc.nshape));   // (else zeros)
+            at += sizeof(blocked_fold_cost) * size_t(bc.nshape);
+            at = write_block(p, at, fold_holder);
+            at = write_block(p, at, mullo_cost);
         }
     }
     const uint64_t c = checksum(p, n);

@@ -8,6 +8,7 @@
 #include "plan/mul.hpp"
 #include "plan/mulmid.hpp"
 #include "plan/ntt48.hpp"
+#include "plan/spectrum.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -2232,6 +2233,21 @@ uint64_t total_capacity(core::pq16_shape s) {
     return core::pq16_linear_capacity(s, std::max<uint64_t>(t / 2, 1)) ? t : 0;
 }
 
+// The frame layouts every cost is timed at, the median over them: the stack's take before the call (2026-10-28: one
+// shape's 6-chunk loop took 57.9 us at one offset of its tables and spectrum from the operands and 41.1-43.3 us at 15
+// others; at the tuner's one layout a few shapes' A came out 11-55 % high and folds won where they lost 6-15 %).
+constexpr size_t cost_pads[3] = {64, 4096 + 5 * 64, 3 * 4096 + 13 * 64};
+template <class Time> double cost_median(frame &stack, Time &&time) {
+    double v[3];
+    for (unsigned k = 0; k < 3; ++k) {
+        frame_scope scope(stack);
+        stack.take(cost_pads[k], 64);
+        v[k] = time();
+    }
+    std::sort(v, v + 3);
+    return v[1];
+}
+
 // tune's protocol for one call (an untimed call before each sample, a sample calibrated to o.sample_ns, the median).
 template <class Call> double cost_time(const tune_options &o, unsigned rounds, double *reps, Call &&call) {
     call();
@@ -2247,6 +2263,41 @@ template <class Call> double cost_time(const tune_options &o, unsigned rounds, d
     }
     std::sort(v, v + rounds);
     return v[rounds / 2];
+}
+
+// A loop's chunk cost and the rest from its times at 2 and 6 chunks, timed in alternation by tune's protocol (each
+// round both, the order alternating; 2026-10-28: a folded loop's 2-chunk rounds ran 18.4-24.4 us while its 6-chunk
+// ones held, and the difference of the two medians put its chunk 27 % low): per round A = (T6 - T2) / 4, F = T2 - 2 A,
+// each the median over the rounds.
+template <class Two, class Six> void cost_loop(const tune_options &o, unsigned rounds, Two &&two, Six &&six, double &A,
+                                               double &F, double *t2, double *t6) {
+    two(), six();
+    double t0 = now_ns();
+    two();
+    const size_t k2 = std::max<size_t>(std::max(o.min_calls, 1u), size_t(o.sample_ns / std::max(now_ns() - t0, 1.0)));
+    t0 = now_ns();
+    six();
+    const size_t k6 = std::max<size_t>(std::max(o.min_calls, 1u), size_t(o.sample_ns / std::max(now_ns() - t0, 1.0)));
+    double a[max_rounds], f[max_rounds];
+    for (unsigned r = 0; r < rounds; ++r) {
+        for (unsigned j = 0; j < 2; ++j) {
+            if ((r + j) % 2 == 0) {
+                two();
+                t0 = now_ns();
+                for (size_t i = 0; i < k2; ++i) two();
+                t2[r] = (now_ns() - t0) / double(k2);
+            } else {
+                six();
+                t0 = now_ns();
+                for (size_t i = 0; i < k6; ++i) six();
+                t6[r] = (now_ns() - t0) / double(k6);
+            }
+        }
+        a[r] = (t6[r] - t2[r]) / 4, f[r] = t2[r] - 2 * a[r];
+    }
+    std::sort(a, a + rounds);
+    std::sort(f, f + rounds);
+    A = a[rounds / 2], F = f[rounds / 2];
 }
 
 }  // namespace
@@ -2279,6 +2330,27 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
     for (auto &w : whole.unbal_w) w = {};
     whole.bcost = {};
     whole.mul.short_side = {uint16_t(key_class(short_a_lo)), 1, 1, 4, 4, one_prefix, one_key, none};
+    // A shape's blocked loop at 2 and 6 chunks of c limbs beside bn (cost_loop), the median of A and of F over the frame
+    // layouts; the samples the two loops' medians.
+    double t2[max_rounds], t6[max_rounds];
+    auto loop_costs = [&](core::pq16_shape s, uint64_t bn, uint64_t c, uint8_t role, bool &ran, double &A, double &F) {
+        double a[3], f[3], s2[3], s6[3];
+        for (unsigned k = 0; k < 3; ++k) {
+            frame_scope scope(stack);
+            stack.take(cost_pads[k], 64);
+            cost_loop(o, rounds, [&] { ran = mul_blocked_on(e, io.r, io.a, size_t(2 * c), io.b, size_t(bn), s, 2, whole) && ran; },
+                      [&] { ran = mul_blocked_on(e, io.r, io.a, size_t(6 * c), io.b, size_t(bn), s, 6, whole) && ran; }, a[k], f[k],
+                      t2, t6);
+            std::sort(t2, t2 + rounds), std::sort(t6, t6 + rounds);
+            s2[k] = t2[rounds / 2], s6[k] = t6[rounds / 2];
+        }
+        std::sort(a, a + 3), std::sort(f, f + 3), std::sort(s2, s2 + 3), std::sort(s6, s6 + 3);
+        A = a[1], F = f[1];
+        std::memcpy(reps, t2, rounds * sizeof(double));
+        sample(2 * c, bn, s, role, 2, s2[1]);
+        std::memcpy(reps, t6, rounds * sizeof(double));
+        sample(6 * c, bn, s, role, 6, s6[1]);
+    };
     // The shapes' costs: the blocked loop at bn = ring / 6 with chunks at capacity, at 2 and 6 chunks.
     const unsigned ns = gen::pq16_envelope_count;
     blocked_shape_cost *sc = stack.take<blocked_shape_cost>(ns);
@@ -2288,18 +2360,96 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
         const uint64_t L = core::pq16_ring_limbs(s), bn = std::max<uint64_t>(L / 6, 1);
         const uint64_t cap = core::pq16_linear_capacity(s, bn), c = cap - cap / 32;   // (off the full ring's edge)
         if (c < bn || 6 * c > cost_an || bn > cost_bn) continue;
-        double t[2];
         bool ran = true;
-        for (unsigned k = 0; k < 2 && ran; ++k) {
-            const unsigned q = k ? 6 : 2;
-            t[k] = cost_time(o, rounds, reps, [&] {
-                ran = mul_blocked_on(e, io.r, io.a, size_t(q * c), io.b, size_t(bn), s, q, whole) && ran;
-            });
-            sample(q * c, bn, s, 0, q, t[k]);
-        }
-        const double A = (t[1] - t[0]) / 4, F = std::max(t[0] - 2 * A, 0.02 * A);
+        double A = 0, F = 0;
+        loop_costs(s, bn, c, 0, ran, A, F);
+        F = std::max(F, 0.02 * A);
         if (!ran || !(A > 0)) continue;
         sc[i] = {uint32_t(std::lround(A)), uint32_t(std::lround(F))};
+    }
+    // The short product's cost (a folded chunk's low limbs; version 15): the k x k mullo on the 1/8-octave grid of k from
+    // 8 to the deepest fold (the largest ring / fold_deficit_div), a line per piece between grid points (the first and
+    // the last extended).
+    const unsigned max_mlo = 8 * 16;
+    uint64_t *me = stack.take<uint64_t>(max_mlo);
+    cost_line *md = stack.take<cost_line>(max_mlo);
+    size_t nm = 0;
+    {
+        uint64_t pk = 0;
+        double pm = 0;
+        for (int j = 24; nm + 1 < max_mlo; ++j) {
+            const uint64_t k = uint64_t(std::llround(std::exp2(j / 8.0)));
+            if (k == pk) continue;
+            if (k > (uint64_t(1) << 18) / fold_deficit_div) break;
+            const double m = cost_median(stack, [&] {
+                return cost_time(o, rounds, reps, [&] { mullo(e, io.r, io.a, size_t(k), io.b, size_t(k), size_t(k), whole); });
+            });
+            sample(k, k, {}, 3, 0, m);
+            const double per = pk ? std::max(0.0, (m - pm) / double(k - pk)) : 0.0;
+            md[nm] = {float(m - per * double(k)), float(per)};
+            me[nm++] = k;
+            pk = k, pm = m;
+        }
+        me[nm - 1] = inf;
+    }
+    auto mullo_at = [&](uint64_t k) {
+        size_t j = 0;
+        while (me[j] < k) ++j;
+        return std::max(0.0, double(md[j].base) + double(md[j].per_limb) * double(k));
+    };
+    // The folded chunks (version 15): per priced shape with a fold range, its blocked loop at bn = ring / 6 with chunks of
+    // total ring + ring / 16 (their low ring / 16 limbs by the short product), at 2 and 6 chunks; a chunk's cost less its
+    // short product's is the shape's base; the window up to min(the fold range's end, ring + ring / fold_deficit_div).
+    blocked_fold_cost *fc = stack.take<blocked_fold_cost>(ns);
+    for (unsigned i = 0; i < ns; ++i) {
+        fc[i] = {0, 0, 0, 0};
+        uint64_t lo = 0, hi = 0;
+        const core::pq16_shape s = cost_shape(i);
+        if (!sc[i].apply_ns || !core::pq16_fold_range(s, lo, hi)) continue;
+        const uint64_t L = core::pq16_ring_limbs(s), top = std::min<uint64_t>(hi, L + L / fold_deficit_div);
+        const uint64_t bn = std::max<uint64_t>(L / 6, 1), k = std::min<uint64_t>(L / 16, top > L ? (top - L) / 2 : 0);
+        const uint64_t c = L + k - bn;
+        if (k < 2 || 6 * c > cost_an || bn > cost_bn) continue;
+        bool ran = true;
+        double A = 0, F = 0;
+        loop_costs(s, bn, c, 2, ran, A, F);
+        if (!ran || !(A > 0)) continue;
+        // a folded chunk is the ring's product and more: its base at least the shape's direct chunk
+        fc[i] = {uint32_t(std::lround(std::max(A - mullo_at(k), double(sc[i].apply_ns)))), uint32_t(L), uint32_t(top), 0};
+    }
+    // The fold holder: by a chunk's total, the folded shape of least base + short product + F / 3 whose window holds it;
+    // the windows' ends and the 1/32-octave grid cut the totals, each interval priced at its middle.
+    const size_t max_ev = 2 * size_t(ns) + 32 * 20;
+    uint64_t *ev = stack.take<uint64_t>(max_ev + 1);
+    size_t nev = 0;
+    uint64_t ev_top = 0;
+    for (unsigned i = 0; i < ns; ++i)
+        if (fc[i].base_ns) ev[nev++] = fc[i].ring + 1, ev[nev++] = fc[i].fold_hi, ev_top = std::max<uint64_t>(ev_top, fc[i].fold_hi);
+    for (int j = 256; nev < max_ev; ++j) {   // from 2^8
+        const uint64_t g = uint64_t(std::llround(std::exp2(j / 32.0)));
+        if (g >= ev_top) break;
+        ev[nev++] = g;
+    }
+    std::sort(ev, ev + nev);
+    nev = size_t(std::unique(ev, ev + nev) - ev);
+    uint64_t *ge = stack.take<uint64_t>(nev + 1);
+    uint32_t *gd = stack.take<uint32_t>(nev + 1);
+    size_t ngh = 0;
+    for (size_t j = 0; j <= nev; ++j) {   // (ev[j - 1], ev[j]]; the first and the one past the last hold none
+        uint32_t pick = 0xffffffffu;
+        if (j && j < nev) {
+            const uint64_t a = ev[j - 1] + 1, b = ev[j], mid = (a + b) / 2;
+            double v = INFINITY;
+            for (unsigned i = 0; i < ns; ++i) {
+                const blocked_fold_cost &f = fc[i];
+                if (!f.base_ns || uint64_t(f.ring) + 2 > a || f.fold_hi < b) continue;
+                const double w = f.base_ns + mullo_at(mid - f.ring) + sc[i].forward_ns / 3.0;
+                if (w < v) v = w, pick = i;
+            }
+        }
+        const uint64_t end = j < nev ? ev[j] : inf;
+        if (ngh && gd[ngh - 1] == pick) ge[ngh - 1] = end;
+        else ge[ngh] = end, gd[ngh++] = pick;
     }
     // The frontier: on the 1/32-octave grid of bn, the 4 priced shapes of least A / capacity; a grid point's interval
     // up to the next one (the first from bn 8, the last open), equal neighbours merged.
@@ -2378,8 +2528,8 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
     size_t np = 0;
     auto w_at = [&](uint64_t t) {
         const uint64_t bn = std::max<uint64_t>(t / 4, 1), an = t - bn;
-        const double v = cost_time(o, rounds, reps, [&] {
-            (void)mul_fresh(e, io.r, io.a, size_t(an), io.b, size_t(bn), false, whole);
+        const double v = cost_median(stack, [&] {
+            return cost_time(o, rounds, reps, [&] { (void)mul_fresh(e, io.r, io.a, size_t(an), io.b, size_t(bn), false, whole); });
         });
         sample(an, bn, {}, 1, 0, v);
         return v;
@@ -2405,7 +2555,8 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
     tuning t = base;
     const key_table<uint32_t, uint32_t> holder = make_table<uint32_t>(stack, key_class(8), he, hd, nh);
     const key_table<uint32_t, cost_line> lines = make_table<uint32_t>(stack, key_class(8), pe, pd, np);
-    t.bcost = {sc, ns, tune_bcost_bn_lo, tune_bcost_bn_hi, make_table<uint32_t>(stack, key_class(8), fe, fd, nf), holder, lines};
+    t.bcost = {sc, ns, tune_bcost_bn_lo, tune_bcost_bn_hi, make_table<uint32_t>(stack, key_class(8), fe, fd, nf), holder, lines,
+               fc, make_table<uint32_t>(stack, key_class(8), ge, gd, ngh), make_table<uint32_t>(stack, key_class(8), me, md, nm)};
     // The planning a blocked call adds (its query against the route by the total's, 2026-10-27: ~170 ns, 5-9 % of the
     // 3-5 us products at bn 140-256 the planner then blocked): measured where these tables block, into every F.
     {

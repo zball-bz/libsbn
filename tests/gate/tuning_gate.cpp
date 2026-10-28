@@ -315,6 +315,49 @@ int main() {
             auto [bb, kb] = bytes_of(m);
             CHECK(sbn4::plan::tuning_check(bb.data(), kb, need).c == sbn4::code::integrity);
         }
+        if (def.bcost.nshape && def.bcost.fold) {   // the folded chunks (version 15) round-trip; a bad fold holder is refused
+            const auto &d = def.bcost;
+            auto [cb, k] = bytes_of(def);
+            std::vector<uint64_t> um(1 << 17);
+            sbn4::frame tf(um.data(), um.size() * 8);
+            const sbn4::plan::tuning *u = nullptr;
+            CHECK_MSG(sbn4::plan::tuning_install(tf, cb.data(), k, u).ok() && u && u->bcost.fold &&
+                          !std::memcmp(u->bcost.fold, d.fold, d.nshape * sizeof(*d.fold)) &&
+                          u->bcost.fold_holder.count == d.fold_holder.count && u->bcost.mullo.count == d.mullo.count &&
+                          !std::memcmp(u->bcost.mullo.data, d.mullo.data, d.mullo.count * sizeof(*d.mullo.data)),
+                      "the folded chunks' tables");
+            unsigned unfolded = d.nshape;   // a shape without folds as a fold holder
+            for (unsigned i = 0; i < d.nshape && unfolded == d.nshape; ++i)
+                if (!d.fold[i].base_ns) unfolded = i;
+            sbn4::plan::tuning m = def;
+            static uint32_t gh[4096];
+            std::memcpy(gh, d.fold_holder.data, d.fold_holder.count * sizeof(gh[0]));
+            for (unsigned i = 0; i < d.fold_holder.count; ++i)
+                if (gh[i] != 0xffffffffu) {
+                    gh[i] = unfolded;
+                    break;
+                }
+            m.bcost.fold_holder.data = gh;
+            auto [bb, kb] = bytes_of(m);
+            CHECK(unfolded < d.nshape && sbn4::plan::tuning_check(bb.data(), kb, need).c == sbn4::code::integrity);
+            // version 14 (no folds): the blob of the tables without them, its fold record dropped from the end
+            m = def;
+            m.bcost.fold = nullptr;
+            auto [vb, kv] = bytes_of(m);
+            uint8_t *p = reinterpret_cast<uint8_t *>(vb.data());
+            uint32_t v14 = 14;
+            kv -= 16 * size_t(d.nshape) + 2 * 40;   // the fold costs and the two one-interval tables
+            std::memcpy(p + 8, &v14, 4);
+            std::memcpy(p + 12, &kv, 4);
+            uint64_t h = 0xcbf29ce484222325ull;
+            for (size_t i = 0; i < kv; ++i) h = (h ^ (i >= 24 && i < 32 ? 0 : p[i])) * 0x100000001b3ull;
+            std::memcpy(p + 24, &h, 8);
+            sbn4::frame tv(um.data(), um.size() * 8);
+            u = nullptr;
+            CHECK_MSG(sbn4::plan::tuning_install(tv, vb.data(), kv, u).ok() && u && !u->bcost.fold &&
+                          u->bcost.nshape == d.nshape && !std::memcmp(u->bcost.shape, d.shape, d.nshape * sizeof(*d.shape)),
+                      "a version 14 cost record");
+        }
         static unbal_entry bad[4][3];
         for (auto &b : bad) std::memcpy(b, good, sizeof good);
         bad[0][0].ratio16 = 31;                              // a ratio below 2

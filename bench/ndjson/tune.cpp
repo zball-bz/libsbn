@@ -67,12 +67,14 @@ void report(void *, const sbn4::plan::tune_sample &x) {
         std::printf("]}\n");
         return;
     }
-    if (x.kind == tune_kind::cost) {   // op tune-cost, ver the shape and chunks (whole: the route by the total), x [an, bn]
-        if (x.role) std::snprintf(ver, sizeof ver, "whole");
+    if (x.kind == tune_kind::cost) {   // op tune-cost, ver the shape and chunks (folded: -fqN; whole: the route by the total;
+                                       // mullo: the k x k short product), x [an, bn]
+        if (x.role == 1) std::snprintf(ver, sizeof ver, "whole");
+        else if (x.role == 3) std::snprintf(ver, sizeof ver, "mullo");
         else {
             shape_name(ver, sizeof ver, x.shape);
             const size_t n = std::strlen(ver);
-            std::snprintf(ver + n, sizeof ver - n, "-q%u", unsigned(x.np));
+            std::snprintf(ver + n, sizeof ver - n, "-%sq%u", x.role == 2 ? "f" : "", unsigned(x.np));
         }
         std::printf("{\"t\":\"m\",\"s\":\"tune-cost.%s\",\"mode\":\"hot\",\"a\":{\"op\":\"tune-cost\",\"lib\":\"libsbn/diag\",\"ver\":\"%s\"},"
                     "\"x\":[%llu,%llu],\"ns\":%.4f,\"clk\":\"wall\",\"reps\":[",
@@ -333,9 +335,12 @@ int main(int argc, char **argv) {
             const auto &bc = t->bcost;
             unsigned priced = 0;
             for (unsigned i = 0; i < bc.nshape; ++i) priced += bc.shape[i].apply_ns > 0;
-            std::printf("blocked costs: bn %u .. %u, %u of %u shapes priced, frontier %u intervals, holder %u, by the total %u lines\n",
-                        bc.bn_lo, bc.bn_hi, priced, bc.nshape, unsigned(bc.frontier.count), unsigned(bc.holder.count),
-                        unsigned(bc.total.count));
+            unsigned folded = 0;
+            for (unsigned i = 0; bc.fold && i < bc.nshape; ++i) folded += bc.fold[i].base_ns > 0;
+            std::printf("blocked costs: bn %u .. %u, %u of %u shapes priced (%u folded), frontier %u intervals, holder %u, "
+                        "fold holder %u, by the total %u lines, short product %u lines\n",
+                        bc.bn_lo, bc.bn_hi, priced, bc.nshape, folded, unsigned(bc.frontier.count), unsigned(bc.holder.count),
+                        bc.fold ? unsigned(bc.fold_holder.count) : 0u, unsigned(bc.total.count), bc.fold ? unsigned(bc.mullo.count) : 0u);
             uint64_t lo = 1;
             for (uint32_t j = 0; j < bc.frontier.count; ++j) {
                 const auto &f = bc.frontier.data[j];
@@ -468,11 +473,11 @@ int main(int argc, char **argv) {
                     "the rounds); the one-call path (mul_fresh), serially and at each width within the team; %u rounds "
                     "of about %.0f us; median ns per call\"}}\n", o.rounds, o.sample_ns / 1e3);
     else if (costs)
-        std::printf("{\"t\":\"run\",\"bench\":\"tune\",\"harness\":\"v4-tune-cost-1\",\"dims\":[\"an\",\"bn\"],\"units\":{},"
+        std::printf("{\"t\":\"run\",\"bench\":\"tune\",\"harness\":\"v4-tune-cost-2\",\"dims\":[\"an\",\"bn\"],\"units\":{},"
                     "\"modes\":{\"hot\":\"plan::tune_costs: per admitted PQ16 shape its blocked loop (the tables, b's spectrum, "
-                    "each chunk's application) at bn = ring / 6 with chunks at capacity, at 2 and 6 chunks (ver shape-qN); the "
+                    "each chunk's application) at bn = ring / 6 with chunks at capacity, at 2 and 6 chunks (ver shape-qN), folded at total ring + ring / 16 (ver shape-fqN); the k x k short product (ver mullo, x [k, k]); the "
                     "route by the total (ver whole: the base tables without the unbalanced routes and the short-side bound) at "
-                    "both ends of each of its intervals cut at every 1/8 octave, at an = 3 bn; the one-call path, serially; "
+                    "both ends of each of its intervals cut at every 1/8 octave, at an = 3 bn; each at three frame layouts (ns their median, reps the last one's); the one-call path, serially; "
                     "%u rounds of about %.0f us; median ns per call\"}}\n", o.rounds, o.sample_ns / 1e3);
     else if (shortm)
         std::printf("{\"t\":\"run\",\"bench\":\"tune\",\"harness\":\"v4-tune-short-1\",\"dims\":[\"an\",\"bn\"],\"units\":{},"
