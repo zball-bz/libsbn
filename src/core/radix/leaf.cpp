@@ -55,11 +55,11 @@ size_t digit_constant_bytes() noexcept {return sizeof(leaf_detail::digit_constan
 bool digit_plan_init(DigitPlan &p, unsigned base, const uint8_t *table) noexcept {
     if(base==10&&table&&decimal_alphabet(table)){p=ascii_plan;return true;}
     p = {};
-    if (base < 3 || base > 63 || !(base & (base - 1)))
+    if (base < 2 || base > 64)
         return false;
     p.base = base;
-    const auto &c=leaf_detail::digit_constants[base];
-    p.b2=c.b2;p.b4=c.b4;p.b8=c.b8;
+    const auto &c=leaf_detail::digit_constants[base];   // zero for powers of two (no word kernels)
+    p.b2=uint64_t(base)*base;p.b4=p.b2*p.b2;p.b8=p.b4*p.b4;
     p.m4=c.m4;p.m2=c.m2;p.s4=c.s4;p.s2=c.s2;p.m1=c.m1;p.s1=c.s1;
     std::memset(p.decode, 0xff, sizeof p.decode);
     if(!table){
@@ -67,7 +67,7 @@ bool digit_plan_init(DigitPlan &p, unsigned base, const uint8_t *table) noexcept
             0x1716151413121110LL,0x1f1e1d1c1b1a1918LL,0x2726252423222120LL,0x2f2e2d2c2b2a2928LL,
             0x3736353433323130LL,0x3f3e3d3c3b3a3938LL);
         _mm512_storeu_si512(p.encode,bytes);
-        _mm512_storeu_si512(p.decode,_mm512_mask_blend_epi8((__mmask64(1)<<base)-1,
+        _mm512_storeu_si512(p.decode,_mm512_mask_blend_epi8(base==64?~__mmask64(0):(__mmask64(1)<<base)-1,
                                                             _mm512_set1_epi8(-1),bytes));
         return true;
     }

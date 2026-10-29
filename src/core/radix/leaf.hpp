@@ -29,8 +29,8 @@ struct DigitPlan {
 };
 // table == nullptr: digit values (identity). Otherwise the first `base` bytes
 // of table are the alphabet; they must be distinct. False when the base is
-// outside 3..63 or is a power of two (those never use word kernels), or the
-// alphabet repeats a byte.
+// outside 2..64 or the alphabet repeats a byte. The word kernels' constants
+// (magics) are set only for bases that are not powers of two.
 bool digit_plan_init(DigitPlan &, unsigned base, const uint8_t *table) noexcept;
 // Read-only identity-alphabet plans, with no per-operation construction.
 const DigitPlan &identity_digit_plan(unsigned base) noexcept;

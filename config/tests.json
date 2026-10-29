@@ -246,6 +246,18 @@
    ]
   },
   {
+   "name": "radix_gate",
+   "sources": [
+    {
+     "path": "tests/gate/radix_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
    "name": "sqrt_gate",
    "sources": [
     {

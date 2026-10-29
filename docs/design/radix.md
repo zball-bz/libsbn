@@ -100,9 +100,12 @@ v3 的上层窗口全部精确、只有截断，所以是单侧的 {−1, 0}；�
   `frac(X) b^(64F)` 是整数（X 的尾零 bit 足够多：0.5、0.375 这类）则直接判定；否则算 `J = floor(frac(X) b^(64F)) mod 2^64`
   （frac(X) 与 P(F) 的低段乘积，v3 的 word_window），与算出的数字串 S 模 2^64 比较（`S − J ∈ [−2, 1]`），按差值修正。
   随机输入触发概率约 `2e / b^8`；结构化输入（parse 后再 format 的精确值）会确定性地触发，代价约一次低段乘积。
-- **ENCLOSED**：同一个保护字，再加上输入区间的不确定性（v3 radix-format.md “Certified interval output”：区间宽度 < 1/4 个
-  第 D+8 位的单位），可能的整数从 v3 的 U..U+1 / U..U+2（它的 δ ∈ [−1, 0]）按 δ ∈ [−2, 1] 两侧放宽；保护字不会越界时全部 D 位
-  认证，否则返回已算数字与其前驱、后继的公共前缀。
+- **ENCLOSED**：查询时把位数限到 `2^e b^(D+8) < 1/4`（v3 的上限）。算出的 D+8 位与区间内任一 v 的 `floor(v b^(D+8))`
+  相差在 [−1, h] 内：树在 64F+8 位的 [−1, 2]，D < 64F 时截断后 h = 2，D = 64F 时 h = 3，再加区间的 1/4 个单位。D 位之后的
+  8 位 γ 在 [1, b^8−1−h] 内时 D 位全部认证；γ = 0 时可能是前驱（D 位全为 0 时不可能，因为 v ≥ floor(v)），γ > b^8−1−h 时
+  可能是后继（D 位全为 b−1 时不可能，因为 v < floor(X)+1），这时返回与它的公共前缀。整数部分总是成立：X 在 2^e 的格点上，
+  所以 frac(X) + 2^e ≤ 1。不做精确裁决（v3 也不做）。前驱一支端到端走不到（要树恰好在边界上多 1），gate 用合成输入检查
+  （`radix_enclosed_digits`）。
 - **整数**：3.5 的偏移使认证自动成立。
 
 ### 3.7 叶
@@ -151,9 +154,20 @@ u52 的近似窗口带两列保护、4 条独立累加链；组内接缝在出�
 | 认证 | `src/plan/radix_certify.{hpp,cpp}` | 低段乘积 |
 | 接口 | `src/api/radix.hpp` | 上面全部 |
 
-接口照 div / sqrt：一次调用（`sbn4::format`、`sbn4::parse`，还有整数 / 小数的便捷入口）与先规划后执行（`radix_query` /
-`radix_execute`，contract 05：查询纯函数、精确报价、执行不失败）；临时空间来自 exec 的值栈，团队来自 exec。输出布局（v3 把
-两个区各补齐到 64 字节，方便整条向量写）在接口那一步定。没有 bind / unbind、arena lease、计划回放和 seal。
+接口（`src/api/radix.hpp`，计划层 `src/plan/radix.hpp`）照 div / sqrt：一次调用 `sbn4::format` / `sbn4::parse`，先规划后执行
+`plan::format_query` / `format_execute`、`parse_query` / `parse_execute`（contract 05：查询纯函数、精确报价、执行不失败；
+计划值里存形状、布局、报价和 DigitPlan）。临时空间来自 exec 的值栈，团队来自 exec。没有 bind / unbind、arena lease、
+计划回放和 seal。
+
+- format 的形状：基数、M 的 limb 数（允许高位零）、指数 e、要的小数位数、EXACT / ENCLOSED。布局只由形状决定
+  （`format_layout_of`）：整数区是 64 的倍数，放得下这个形状的任何 floor(X)，含前导零（树：`64 radix_int_fragments(base,
+  li)`）；小数区紧随其后，按 64 位一段补齐。结果给出整数区第一个非零位和认证的小数位数。沿用 v3 的布局，两区都不需要搬动。
+- 整数根的被除数是 `4(a + b^(64F)) + 3`：商多出整数 B^(tF)，grid_limbs 把它丢掉；被除数的长度不再依赖 a 的高位零，所以
+  按形状报价、执行时不裁剪。
+- parse 的形状：基数、小数点前后的位数、bits（M = floor(value 2^bits)）；输出 `parse_limbs_of` 个 limb，全部写入；返回
+  第一个非法字节的位置（全合法时是字节数）。
+- 2 的幂基数用位编解码（不占帧）；其他基数用树。字符表是 64 字节、前 base 个互不相同；`radix_alphabet` 给常用的那张。
+- 拒绝（unsupported）：基数不在 2..64、字符表重复、ENCLOSED 且 e > 0、limb 数超过 2^28、|e| 超过 2^46、位数超过 2^36。
 
 ## 8. 分派、调优与多线程
 

@@ -370,9 +370,8 @@ int main() {
             CHECK(q == x / b8 && r == x % b8);
         }
         DigitPlan values{}, text{}, scrambled{};
-        const bool expected = base >= 3 && base <= 63 && (base & (base - 1));
-        CHECK(digit_plan_init(values, base, nullptr) == expected);
-        if (!expected) continue;
+        CHECK(digit_plan_init(values, base, nullptr) == (base >= 2 && base <= 64));   // every base; word kernels: odd parts
+        if (base < 3 || base > 63 || !(base & (base - 1))) continue;
         for (unsigned bits = 1; bits <= 120; ++bits) {
             const u128 target = u128(1) << bits;
             u128 p = 1;

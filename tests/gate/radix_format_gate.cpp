@@ -303,6 +303,6 @@ int main() {
         for (unsigned pattern : {0u, 1u, 3u}) integer(int_make(an, pattern, 10), ascii);
     std::printf("radix_format_gate: %u fractions formatted (%u exact digit by digit, %u by the round-trip bound), %u integers; "
                 "%.2f s\n", cases, exact_cases, bound_cases, int_cases, gate::seconds() - t0);
-    CHECK(exact_cases && bound_cases && int_cases);
+    CHECK(exact_cases && (bound_cases || slow) && int_cases);   // sanitizers stop below the round-trip sizes
     return gate::finish("radix_format_gate");
 }

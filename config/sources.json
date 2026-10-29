@@ -489,6 +489,12 @@
    "layer": "plan"
   },
   {
+   "path": "src/plan/radix.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan"
+  },
+  {
    "path": "src/plan/spectrum.cpp",
    "language": "cxx",
    "group": "native",
