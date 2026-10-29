@@ -2,6 +2,7 @@
 // Integer square root by fsqrt_residue (plan/sqrt.hpp, docs/design/sqrt.md).
 #include "plan/sqrt.hpp"
 #include "api/fp.hpp"
+#include "core/u52.hpp"
 #include "plan/fold.hpp"
 #include <algorithm>
 #include <cmath>
@@ -53,6 +54,38 @@ limb root_word(limb x1, limb x0, limb &r1, limb &r0) noexcept {
     return s;
 }
 
+// s = floor(sqrt(a)) of 2 limbs and r = a - s^2 of 3 (r <= 2 s), a = a[0 .. n), n = 3 or 4, its top limb nonzero: one step
+// of Zimmermann's Karatsuba square root (P. Zimmermann, "Karatsuba Square Root", INRIA RR-3805, 1999; own code) on
+// A = a 4^c, c the largest with A < B^4 (its top limb at least B / 4): the top half's word root s1 (at least B / 2) and
+// remainder r1, q = floor((r1 B + A1) / (2 s1)) <= B, S = s1 B + q: floor(sqrt(A)) is S or S - 1 (q = B: s1 B + B - 1,
+// as floor(sqrt(A)) < (s1 + 1) B). floor(sqrt(a)) = floor(sqrt(A)) >> c is then t = S >> c or t - 1, settled by a - t^2.
+void root_two(limb *s, limb *r, const limb *a, size_t n) noexcept {
+    const limb w[4] = {a[0], a[1], a[2], n == 4 ? a[3] : 0};
+    const unsigned z = w[3] ? unsigned(__builtin_clzll(w[3])) : 64 + unsigned(__builtin_clzll(w[2]));
+    const unsigned c = z / 2, q0 = 2 * c / 64, b = 2 * c % 64;
+    auto top = [&](unsigned i) {   // limb i of A = a << 2c (i >= 1)
+        const limb hi = i >= q0 ? w[i - q0] : 0, lo = i >= q0 + 1 ? w[i - q0 - 1] : 0;
+        return b ? hi << b | lo >> (64 - b) : hi;
+    };
+    limb r1h, r1l;
+    const limb s1 = root_word(top(3), top(2), r1h, r1l);
+    const limb nh = r1h << 63 | r1l >> 1, nl = r1l << 63 | top(1) >> 1;   // floor((r1 B + A1) / 2) < 2^128
+    const limb q = nh >= s1 ? ~limb(0) : limb((u128(nh) << 64 | nl) / s1);
+    const u128 t = (u128(s1) << 64 | q) >> c;
+    limb T[2] = {limb(t), limb(t >> 64)}, P[4], R[4];
+    P[2] = core::mul_1(P, T, 2, T[0]);
+    P[3] = core::addmul_1(P + 1, T, 2, T[1]);
+    if (core::sub_n(R, w, P, 4)) {   // t - 1, r + 2 (t - 1) + 1
+        (void)core::sub_1(T, 2, 1);
+        limb D[3];
+        D[2] = core::add_n(D, T, T, 2);
+        (void)core::add_1(D, 3, 1);
+        (void)core::add_n(R, R, D, 3);
+    }
+    s[0] = T[0], s[1] = T[1];
+    if (r) r[0] = R[0], r[1] = R[1], r[2] = R[2];
+}
+
 // The root and remainder from the verdict and X = (a - sc^2) mod M (sc of sn = m + 1 limbs, its top limb the nearest
 // integer's carry): certain, or X <= M / 2 (the top bit clear), r = X; else the nearest integer was one too large: sc - 1
 // and r = X + 2 sc - 1 - M, that is (X + 2 sc - 1) mod B^sn (low, M = B^L) or (X + 2 sc) mod B^sn (a ring, M = B^L - 1):
@@ -75,9 +108,9 @@ void residue_plan_for(sqrt_plan &p, const tuning &tu, int force) noexcept {
     const size_t sn = (size_t(p.na) + 1) / 2 + 1;
     residue_low(p.res, sn);
     if (force == 0 || (force < 0 && sn < sqrt_ring_min)) return;
-    if (residue_ring(p.res, sn, sn, tu)) return;
+    if (residue_ring(p.res, sn, sn, tu, true)) return;
     if (sn < sqrt_ntt48_ring_min) return;
-    (void)residue_ntt48_ring(p.res, sn, sn);
+    (void)residue_ntt48_ring(p.res, sn, sn, true);
 }
 
 // single: Z (m + 1), Qe (m + 2), then the fp root (its route's frame above the S kernel's inline range) or, after it, X
@@ -106,6 +139,7 @@ status single_quote(sqrt_plan &p, const tuning &tu, int force) noexcept {
 }
 
 void run_word(const sqrt_plan &p, limb *s, limb *r, const limb *a) noexcept {
+    if (p.na > 2) return root_two(s, r, a, size_t(p.na));
     limb r1, r0;
     s[0] = root_word(p.na == 2 ? a[1] : 0, a[0], r1, r0);
     if (r) r[0] = r0, r[1] = r1;
@@ -134,9 +168,41 @@ void run_single(const sqrt_plan &p, const exec &e, limb *s, limb *r, const limb 
     std::memcpy(s, sc, m * sizeof(limb));
 }
 
+// The one-call root without a frame (sqrt_small_max: the S kernel's root inline): the residue's square mod B^(m + 1) by
+// the u52 low product to sqrt_small_u52 limbs, above by plan::mullo's table on a frame of sqrt_small_frame bytes on the
+// machine stack (2686 at most with the default table; the u52 product where a table needs more). Probe small (pinned
+// clock): the table's Mulders 1.13x slower than u52 at 97 limbs, 0.94 at 200; through plan::mullo +8..15 ns below 64.
+// a of n limbs, 3 <= n, its top limb nonzero.
+constexpr size_t sqrt_small_u52 = 160, sqrt_small_frame = 4096;
+void run_small(limb *s, limb *r, const limb *a, size_t n, root_want want, const tuning &tu) noexcept {
+    const size_t m = (n + 1) / 2, sn = m + 1;
+    limb Z[sqrt_small_max / 2 + 1], Qe[sqrt_small_max / 2 + 2], X[sqrt_small_max / 2 + 1];
+    const fx x{a, int64_t(n), uint64_t(n)};
+    const fxr o = sbn4_fp_sqrt(Z, &x, guard_leps);
+    grid_limbs(Qe, m + 2, Z, o, -1);
+    const bool certain = guard_settle(Qe, m);
+    limb *sc = Qe + 1;
+    if (want == root_want::exact || (want == root_want::root && certain)) {
+        std::memcpy(s, sc, m * sizeof(limb));
+        return;
+    }
+    const mul_rule rule{&tu, 1, false};
+    if (sn > sqrt_small_u52 && mullo_need(sn, sn, sn, true, rule).frame <= sqrt_small_frame) {
+        alignas(64) unsigned char room[sqrt_small_frame];
+        frame f(room, sizeof room);
+        mullo(exec{f}, Z, sc, sn, sc, sn, sn, true, rule);
+    } else {
+        core::mullo_u52(Z, sc, sc, sn);
+    }
+    // n <= 2 m < 2 sn: a has at least sn limbs from n >= 3 on
+    (void)core::sub_n(X, a, Z, sn);
+    settle_root(sc, sn, r, X, sn, certain, residue_kind::low);
+    std::memcpy(s, sc, m * sizeof(limb));
+}
+
 }  // namespace
 
-sqrt_method sqrt_method_for(size_t na) noexcept { return na <= 2 ? sqrt_method::word : sqrt_method::single; }
+sqrt_method sqrt_method_for(size_t na) noexcept { return na <= sqrt_word_max ? sqrt_method::word : sqrt_method::single; }
 
 status sqrt_query_method(size_t na, root_want want, sqrt_method m, const mul_limits &lim, sqrt_plan &out,
                          const tuning &tu, int residue) noexcept {
@@ -149,7 +215,7 @@ status sqrt_query_method(size_t na, root_want want, sqrt_method m, const mul_lim
     status st = ok_status();
     switch (m) {
     case sqrt_method::word:
-        if (na > 2) return unsupported();
+        if (na > sqrt_word_max) return unsupported();
         break;
     case sqrt_method::single:
         st = single_quote(p, tu, residue);
@@ -187,6 +253,12 @@ status fsqrt_residue(const exec &e, limb *s, limb *r, const limb *a, size_t na, 
         limb r1 = 0, r0 = 0;
         s[0] = n ? root_word(n == 2 ? a[1] : 0, a[0], r1, r0) : 0;
         if (r) r[0] = r0, r[1] = r1;
+    } else if (n <= sqrt_word_max) {
+        root_two(s, r, a, n);
+        w = 2;
+    } else if (n <= sqrt_small_max) {
+        run_small(s, r, a, n, want, tu);
+        w = (n + 1) / 2;
     } else {
         sqrt_plan p;
         const uint64_t room = e.stack.room(1);

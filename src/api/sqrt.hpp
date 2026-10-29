@@ -8,7 +8,8 @@
 // a of na >= 1 limbs (top zeros allowed), m = ceil(na / 2): s has m limbs, r has m + 1 (its top limb 0 or 1). s and r
 // overlap neither each other nor a. The exec gives the temporaries (e.stack, rewound before return) and the team the
 // products may use. ok; insufficient (subject::memory_bytes: e.stack's room is below the plan, needed = its quote) or
-// unsupported (beyond the products' limits): s and r are then untouched. Up to two limbs (word) it never fails.
+// unsupported (beyond the products' limits): s and r are then untouched. Up to plan::sqrt_small_max limbs (398: the word
+// method to four limbs, then the S kernel's root with its residue on the machine stack) it takes no frame and never fails.
 // Plan once, run many: plan::sqrt_query / sqrt_execute.
 #pragma once
 #include "plan/sqrt.hpp"

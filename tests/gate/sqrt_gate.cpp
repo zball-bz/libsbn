@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Integer square root (api/sqrt.hpp, plan/sqrt.hpp; docs/design/sqrt.md): s^2 + r = a and 0 <= r <= 2 s decided exactly
 // (the reference product to 500-limb roots, above by residues modulo two fresh 61-bit primes, and r <= 2 s limb by
-// limb); every method forced (word to two limbs, single at every length) with every residue (the rule's, low, a ring) on
+// limb); every method forced (word to four limbs, single at every length) with every residue (the rule's, low, a ring) on
 // both sides of the ring's bound, the dispatch's choice too, an NTT48 ring where no PQ16 shape holds it; a random (every
 // fill pattern: all ones is B^(2m) - 1, whose nearest integer root B^m carries; powers of B), squares t^2 (sqrtexact),
 // t^2 - 1 and t^2 + 2 t (the largest remainders), t^2 +- d for d below B^j (from the guard limb's undecided band to
@@ -251,6 +251,27 @@ int main() {
             vec s, r;
             CHECK(planned(a, root_want::remainder, sqrt_method::word, s, r));
             CHECK_MSG(valid(a.data(), a.size(), s.data(), 1, r.data()), "word t %llu dd %d", (unsigned long long)t, dd);
+        }
+    }
+    // two-limb roots (the word method on 3 and 4 limbs): t^2 - 2 .. t^2 + 2 and t^2 + 2 t, t of two limbs (powers of two,
+    // all ones, random; a top limb of any width), against single
+    for (int i = 0; i < 4000; ++i) {
+        const limb t1 = i < 64 ? limb(1) << i : i < 128 ? (limb(2) << (i - 64)) - 1 : R() >> R.below(64);
+        const vec t{i < 128 ? (i & 1 ? ~limb(0) : 0) : R(), t1 ? t1 : 1};
+        const vec sq = square(t);
+        for (int dd = -2; dd <= 3; ++dd) {
+            vec a(sq), d(sq.size() + 1, 0);
+            a.push_back(0);
+            if (dd == 3) d[2] = oracle::add_n(d.data(), t.data(), t.data(), 2, 0);
+            else d[0] = limb(dd < 0 ? -dd : dd);
+            if (dd < 0) oracle::sub_n(a.data(), a.data(), d.data(), a.size(), 0);
+            else oracle::add_n(a.data(), a.data(), d.data(), a.size(), 0);
+            while (!a.empty() && !a.back()) a.pop_back();
+            if (a.size() < 3) continue;   // t = B: t^2 - 1, t^2 - 2
+            vec s, r, s2, r2;
+            CHECK(planned(a, root_want::remainder, sqrt_method::word, s, r));
+            CHECK_MSG(valid(a.data(), a.size(), s.data(), 2, r.data()), "word: two-limb root, i %d dd %d", i, dd);
+            CHECK(planned(a, root_want::remainder, sqrt_method::single, s2, r2) && s2 == s && r2 == r);
         }
     }
     // small lengths: every method and residue, every pattern

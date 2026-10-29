@@ -19,13 +19,21 @@ enum class root_want : uint8_t {
 };
 
 enum class sqrt_method : uint8_t {
-    word = 0,     // na <= 2: the double root and one Newton step on the 128-bit value
+    word = 0,     // na <= sqrt_word_max: the double root and one Newton step on the 128-bit value; on 3 and 4 limbs one
+                  // step of Zimmermann's Karatsuba root from it (no frame)
     single = 1,   // the fp square root at m + 1 limbs (its route), one residue of m + 1 limbs
 };
 
-// The residue's rule: the square mod B^(m + 1) below sqrt_ring_min limbs, above it a PQ16 ring of at least m + 1 limbs
-// where a shape runs it, else from sqrt_ntt48_ring_min an NTT48 Flat ring (the division's thresholds until probed).
-inline constexpr size_t sqrt_ring_min = 384, sqrt_ntt48_ring_min = 16384;
+// The word method's limbs (probe small, pinned clock: the fp root with its residue 54 ns at 3 and 4 limbs, 57 at 5).
+inline constexpr size_t sqrt_word_max = 4;
+
+// The residue's rule: the square mod B^(m + 1) below sqrt_ring_min limbs, above it the cyclic square on a PQ16 ring of
+// at least m + 1 limbs where a shape runs it, else from sqrt_ntt48_ring_min an NTT48 Flat ring's square (probe res,
+// pinned clock: the low square 2-4 % ahead of the ring at 431..513 limbs, even at 610, the ring 2-7 % ahead from 725;
+// above the PQ16 shapes the NTT48 ring 0.84-0.94 of the low square).
+inline constexpr size_t sqrt_ring_min = 600, sqrt_ntt48_ring_min = 16384;
+// The one-call path without a query or a frame to this length: the root's m + 1 limbs within the S kernel's inline range.
+inline constexpr size_t sqrt_small_max = 2 * size_t(fp_inline_max) - 2;
 
 // The plan value (contract 05: typed, fixed size, every byte defined).
 struct sqrt_plan {
@@ -58,8 +66,9 @@ void sqrt_execute(const sqrt_plan &, const exec &e, core::limb *s, core::limb *r
                   const tuning &tu = default_tuning()) noexcept;
 
 // One call (api/sqrt.hpp): a of any na >= 1 limbs (top zeros allowed), s of ceil(na / 2) limbs, r of ceil(na / 2) + 1;
-// the word method without a frame, the other by the query with the frame's room and the team's width. Fails only as the
-// query does (s, r untouched).
+// the word method and, to sqrt_small_max limbs, single without a frame (the S kernel's root, the residue by the u52 low
+// product), above by the query with the frame's room and the team's width. Fails only as the query does (s, r
+// untouched).
 status fsqrt_residue(const exec &e, core::limb *s, core::limb *r, const core::limb *a, size_t na, root_want,
                      const tuning &tu = default_tuning()) noexcept;
 

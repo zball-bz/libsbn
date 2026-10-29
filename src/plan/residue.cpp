@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // An estimate's verdict and residue (plan/residue.hpp; moved from plan/div.cpp, 2026-10-29).
 #include "plan/residue.hpp"
+#include "core/pq16.hpp"
 #include "plan/fold.hpp"
 #include <algorithm>
 #include <cstring>
@@ -26,6 +27,15 @@ void fold_ring(limb *x, const limb *w, size_t wn, size_t L) noexcept {
     }
 }
 
+// A square ring's scratch (plan/fold.cpp's ring_scratch): the cyclic product's own, or the team's unless lean.
+size_t square_scratch(const spectrum_plan &sp, unsigned width, bool lean) noexcept {
+    const core::pq16_shape shape = spectrum_shape(sp);
+    const size_t sb = core::pq16_cyclic_scratch_bytes(shape);
+    if (width < 2 || lean) return sb;
+    const size_t want = core::pq16_cyclic_team_scratch_bytes(shape, width);
+    return want > sb ? want : sb;
+}
+
 }  // namespace
 
 void grid_limbs(limb *dst, size_t n, const limb *z, const fp::fxr &o, int64_t g) noexcept {
@@ -47,28 +57,32 @@ void residue_low(residue_plan &p, size_t L) noexcept {
     p.ring = L;
 }
 
-bool residue_ring(residue_plan &p, size_t un, size_t vn, const tuning &tu) noexcept {
+bool residue_ring(residue_plan &p, size_t un, size_t vn, const tuning &tu, bool square) noexcept {
+    SBN4_REQUIRE(!square || un == vn, "residue_ring: a square of un = vn limbs");
     const spectrum_use use{uint64_t(un), uint64_t(vn), spectrum_mode::ring};
     spectrum_plan sp{};
     if (!spectrum_query(std::max<uint64_t>(vn, un), &use, 1, sp, tu).ok()) return false;
     p = residue_plan{};
     p.kind = uint8_t(residue_kind::ring);
+    p.square = square;
     p.ring = sp.ring;
     p.sp = sp;
     return true;
 }
 
-bool residue_ntt48_ring(residue_plan &p, size_t un, size_t vn) noexcept {
+bool residue_ntt48_ring(residue_plan &p, size_t un, size_t vn, bool square) noexcept {
+    SBN4_REQUIRE(!square || un == vn, "residue_ntt48_ring: a square of un = vn limbs");
     const uint64_t c0 = std::max<uint64_t>(vn, un);
     uint64_t best = UINT64_MAX;
     residue_plan out{};
     for (unsigned np = 4; np <= 10; ++np) {
         ntt48_plan q{};
-        if (!ntt48_query_ring(un, vn, size_t(c0), np, q).ok()) continue;
+        if (!ntt48_query_ring(un, vn, size_t(c0), np, q, 1, square).ok()) continue;
         const uint64_t cost = uint64_t(np) << q.row_log;
         if (cost >= best) continue;
         best = cost;
         out.kind = uint8_t(residue_kind::ntt48_ring);
+        out.square = square;
         out.ring = ntt48_ring_limbs(q);
         out.nt = q;
     }
@@ -80,11 +94,11 @@ bool residue_ntt48_ring(residue_plan &p, size_t un, size_t vn) noexcept {
 uint64_t residue_hold_bytes(const residue_plan &p) noexcept {
     if (residue_kind(p.kind) == residue_kind::ntt48_ring) return take_bytes(p.nt.table_bytes);
     if (residue_kind(p.kind) != residue_kind::ring) return 0;
-    return p.sp.table_bytes + take_bytes(p.sp.spectrum_bytes);
+    return p.sp.table_bytes + (p.square ? 0 : take_bytes(p.sp.spectrum_bytes));
 }
 
 uint64_t residue_prepare_bytes(const residue_plan &p) noexcept {
-    return residue_kind(p.kind) == residue_kind::ring ? p.sp.forward_bytes : 0;
+    return residue_kind(p.kind) == residue_kind::ring && !p.square ? p.sp.forward_bytes : 0;
 }
 
 uint64_t residue_step_bytes(const residue_plan &p, size_t un, size_t vn, const mul_rule &rule, bool square) noexcept {
@@ -92,11 +106,12 @@ uint64_t residue_step_bytes(const residue_plan &p, size_t un, size_t vn, const m
     if (residue_kind(p.kind) == residue_kind::low) return limbs_bytes(L) + mullo_need(un, vn, L, square, rule).frame;
     if (residue_kind(p.kind) == residue_kind::ntt48_ring)
         return limbs_bytes(L) + p.nt.work_bytes + (p.nt.work_alignment > 64 ? p.nt.work_alignment : 64) - 1;
+    if (p.square) return limbs_bytes(L) + take_bytes(square_scratch(p.sp, team_width_for(uint64_t(un) + vn, rule.threads), rule.lean));
     return limbs_bytes(L) + p.sp.apply_bytes;
 }
 
 residue_engine residue_prepare(const residue_plan &p, const exec &e, const limb *v, size_t vn) noexcept {
-    residue_engine R{residue_kind(p.kind), size_t(p.ring), nullptr, nullptr, nullptr, nullptr};
+    residue_engine R{residue_kind(p.kind), p.square != 0, size_t(p.ring), nullptr, nullptr, nullptr, nullptr};
     if (R.kind == residue_kind::ntt48_ring) {
         R.nt = &p.nt;
         frame tables(e.stack.take(size_t(p.nt.table_bytes), 64), size_t(p.nt.table_bytes));
@@ -106,6 +121,7 @@ residue_engine residue_prepare(const residue_plan &p, const exec &e, const limb 
     if (R.kind != residue_kind::ring) return R;
     R.sp = &p.sp;
     R.tab = spectrum_tables(p.sp, e.stack, e.team);
+    if (R.square) return R;
     R.vs = e.stack.take(size_t(p.sp.spectrum_bytes), 64);
     spectrum_forward(p.sp, R.tab, e, R.vs, v, vn);
     return R;
@@ -128,6 +144,14 @@ void residue_of(const residue_engine &R, const exec &e, limb *X, const limb *W, 
     if (R.kind == residue_kind::ntt48_ring) {
         void *work = e.stack.take(R.nt->work_bytes, R.nt->work_alignment < 64 ? 64 : R.nt->work_alignment);
         ntt48_execute(*R.nt, R.tab, P, u, v, work, e.team);
+    } else if (R.square) {
+        SBN4_REQUIRE(u == v && un == vn, "residue_of: a square plan's u is v");
+        const unsigned w = team_width_for(uint64_t(un) + vn, rule.threads);
+        const size_t sb = square_scratch(*R.sp, w, rule.lean);
+        void *ws = e.stack.take(sb, 64);
+        const auto &tab = *static_cast<const core::pq16::Tables *>(R.tab);
+        if (w <= 1 || !core::mul_pq16_cyclic_team(P, u, un, u, un, tab, ws, sb, team_part(e.team, 0, w)))
+            core::mul_pq16_cyclic(P, u, un, u, un, tab, ws, sb);
     } else {
         spectrum_apply(*R.sp, R.tab, e, P, u, un, R.vs, v, vn, spectrum_mode::ring, tu);
     }
