@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The powers of the radix trees (plan/radix_powers.hpp).
 #include "plan/radix_powers.hpp"
+#include "core/radix/word_base.hpp"
 #include "core/word.hpp"
 #include <algorithm>
 #include <array>
@@ -50,12 +51,22 @@ void seed_into(limb *r, const cr::base_info &b, uint64_t m) noexcept {
     if (c > 12) std::memset(r + 12, 0, (c - 12) * sizeof(limb));
 }
 
-// w = o^r, r < 64: at most 6 limbs (63^63 < 2^377); returns its limbs.
+// w = o^r, r < 64: at most 6 limbs (63^63 < 2^377); returns its limbs. By words o^K (the largest power below 2^64,
+// core::radix::word_bases), at most three multiplications.
 size_t small_power(limb *w, unsigned o, unsigned r) noexcept {
+    const auto &wb = cr::word_bases[o];
     w[0] = 1;
     size_t n = 1;
-    for (unsigned j = 0; j < r; ++j)
-        if (const limb c = core::mul_1(w, w, n, o)) w[n++] = c;
+    while (r) {
+        const unsigned k = std::min(r, wb.digits);
+        limb p = wb.power;
+        if (k < wb.digits) {
+            p = 1;
+            for (unsigned j = 0; j < k; ++j) p *= o;
+        }
+        if (const limb c = core::mul_1(w, w, n, p)) w[n++] = c;
+        r -= k;
+    }
     return n;
 }
 
