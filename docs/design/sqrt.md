@@ -75,6 +75,11 @@ false）。除法的计划、检查和计数都不变（div_gate：3402 例，27
   开方加低积 39、54 ns）；na 5–8：sqrt 42–52 ns，sqrtrem 55–66 ns。不用帧的路径（small4.tsv 对 small.tsv）：na 3–64
   的 sqrtrem 从 fsqrt 的 1.6–2.5 倍降到 1.3–1.6 倍。
 - **余数的平方在 192–398 个 limb 最贵**：fsqrt 的 0.4–0.6（sqrlo 的 97–200 limb）。
+- **Zimmermann 递推到 16 个 limb（主人 10-29："都做了"）**：一般的递推（顶上一半的根和余数递归求，q 和余数 u 用
+  128/64、3/2 字除法或学校法，R = uβ + A₀ − q²，规格化后 t = S >> c）。kara_ab2.tsv（两个库交替 ABAB，一次调用接口）
+  对 fp 路径：sqrtrem na 3、4 是 0.77、0.63，na 5–16 是 1.0–1.44 倍；sqrt na 5–16 是 1.16–1.81 倍。na 4 上一般递推
+  34 ns，专门的两 limb 一步 22 ns（一般长度的记账、间接调用和最后的平方）。GMP 自己的 dc_sqrtrem 在 na 6–16 和我们的
+  fp 路径差不多（第 5 节末的粗比），这一段 Karatsuba 递推不再有收益：只保留 na 3、4 的一步，一般递推的代码没有留下。
 
 和 GMP 的粗比（不是同一测法：bh 里 fp 那一轮的 `sqrtrem:gmp/mpn`，hotr 吞吐模式，约 5 GHz，`mpn_sqrtrem` 只取根，
 x = 根的 limb 数）：换到 4.55 GHz 后，只求根时 na 4 我们约 0.7、na 6–8 约 0.85、na 16–64 约 0.55–0.6、na 256–398
@@ -95,6 +100,7 @@ s² + r = a、0 ≤ r ≤ 2s 精确判定（根 500 limb 以内用参考乘法�
 ## 7. 以后可做
 
 - bh 的 sqrtrem / sqrt / sqrtexact 和 GMP mpn_sqrtrem 竞品（runner 要改，等主人同意）。
-- na 5–10：Zimmermann 的递推（顶上的根 + 一次除法）应该比 fp 开方加平方快，GMP 在这一段和我们差不多。
+- na 5–10 的余数：fp 开方之外的那次平方（sqrlo 5–6 limb）占 sqrtrem 的 0.25–0.3；fp 内核最后一步若能顺带给出余数，
+  这一段才有明显的收益。
 - 192–398 个 limb 的余数平方（sqrlo）。
 - 团队（MT）上的开方没有量。

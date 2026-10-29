@@ -274,6 +274,30 @@ int main() {
             CHECK(planned(a, root_want::remainder, sqrt_method::single, s2, r2) && s2 == s && r2 == r);
         }
     }
+    // the two-limb root's q = B: t = x B (x normalized or not), a = t^2 - 1 has r1 = 2 s1 in its top half; t^2 - 2 and
+    // t^2 + 2 t beside it
+    for (size_t M = 2; M <= 2; ++M)
+        for (int i = 0; i < 400; ++i) {
+            vec t(M, 0);
+            t[M - 1] = i < 64 ? limb(1) << i : i < 128 ? ~limb(0) >> (i - 64) : R() | (i & 1 ? limb(1) << 63 : 0);
+            if (!t[M - 1]) t[M - 1] = 1;
+            if (i % 3 == 2) t[R.below(unsigned(M))] |= R();
+            const vec sq = square(t);
+            for (int dd : {-1, -2, 3}) {
+                vec a(sq), d(sq.size() + 1, 0);
+                a.push_back(0);
+                if (dd == 3) d[M] = oracle::add_n(d.data(), t.data(), t.data(), M, 0);
+                else d[0] = limb(-dd);
+                if (dd < 0) oracle::sub_n(a.data(), a.data(), d.data(), a.size(), 0);
+                else oracle::add_n(a.data(), a.data(), d.data(), a.size(), 0);
+                while (!a.empty() && !a.back()) a.pop_back();
+                if (a.size() < 3) continue;
+                vec s, r, s2, r2;
+                CHECK(planned(a, root_want::remainder, sqrt_method::word, s, r));
+                CHECK_MSG(valid(a.data(), a.size(), s.data(), s.size(), r.data()), "word q = B: M %zu i %d dd %d", M, i, dd);
+                CHECK(planned(a, root_want::remainder, sqrt_method::single, s2, r2) && s2 == s && r2 == r);
+            }
+        }
     // small lengths: every method and residue, every pattern
     for (size_t na = 1; na <= 40; ++na)
         for (unsigned pattern = 0; pattern < 8; ++pattern) shape(na, pattern, true);
