@@ -31,5 +31,11 @@ hshort（短除数长商：hensel 对学校法、多块、一块）→ `hshort.t
 - v3 main-1008 在固定频率下重测：`divrem-v3-pinned.json`（v3 夜间的规格去掉 "base" 和 70/58 的温度门槛）。
 - 平滑：`curve_*.json`、`metrics_*.json`（`performance_metrics.py`）。
 
+- div、divexact（bh 分支 div-ops 的 runner，/home/dev/bigint/bh-divops）：`div-v4-1029{e,g,h}.json`、`divexact-v4-1029{e,f}.json`；
+  qschool / qapi（div 的学校法门槛，`qschool.tsv`、`qapi.tsv`）；曲线和平滑 `curve_div*`、`curve_divexact*`、`metrics_*`。
+
 运行（给代理和复核用）：v4-1029a c60b2d0e（p60–p62 的 L3 邻居 CPU 5 忙，每点 3 个进程取中位），v4-1029b 371f59cc
 （p48–p50 邻居 CPU 2 忙），v4-1029c d0029aca，v4-1029d 33f5283c（hygiene ok），v3 main-1008 固定频率 2ff95daf。
+div、divexact：div v4-1029e b4980372（hygiene ok）、g 85a16205（p10–p13 邻居和服务器 CPU 忙）、h e4cecd6a（p36–p39 兄弟
+线程 100 %，已标 invalid）、h eccabdd5（p29 服务器 CPU 6 忙 78 %）；divexact v4-1029e e991d483、f db33b982（p21–p22、p34
+L3 邻居忙）。
