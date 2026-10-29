@@ -32,6 +32,9 @@ struct DigitPlan {
 // outside 2..64 or the alphabet repeats a byte. The word kernels' constants
 // (magics) are set only for bases that are not powers of two.
 bool digit_plan_init(DigitPlan &, unsigned base, const uint8_t *table) noexcept;
+// True when the first `base` bytes of the alphabet are distinct (base <= 64): the byte vector against its rotations by
+// 1..32 (every pair is some rotation's), no table.
+bool alphabet_distinct(const uint8_t *alphabet, unsigned base) noexcept;
 // Read-only identity-alphabet plans, with no per-operation construction.
 const DigitPlan &identity_digit_plan(unsigned base) noexcept;
 const DigitPlan &decimal_ascii_plan() noexcept;

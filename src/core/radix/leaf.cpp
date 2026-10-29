@@ -42,6 +42,20 @@ constexpr auto ascii_plan=[] {
 }();
 }
 const DigitPlan &identity_digit_plan(unsigned base) noexcept {return identity_plans[base];}
+bool alphabet_distinct(const uint8_t *alphabet, unsigned base) noexcept {
+    const __mmask64 live = base >= 64 ? ~__mmask64(0) : (__mmask64(1) << base) - 1;
+    const auto v = _mm512_maskz_loadu_epi8(live, alphabet);
+    const auto iota = _mm512_set_epi8(63,62,61,60,59,58,57,56,55,54,53,52,51,50,49,48,47,46,45,44,43,42,41,40,39,38,37,36,
+                                      35,34,33,32,31,30,29,28,27,26,25,24,23,22,21,20,19,18,17,16,15,14,13,12,11,10,9,8,7,6,
+                                      5,4,3,2,1,0);
+    __mmask64 same = 0;
+    for (int k = 1; k <= 32; ++k) {   // lane j against lane (j + k) mod 64, both live
+        const auto index = _mm512_add_epi8(iota, _mm512_set1_epi8(char(k)));
+        const __mmask64 other = (live >> k) | (live << (64 - k));   // lane j: is lane (j + k) mod 64 live
+        same |= _mm512_mask_cmpeq_epi8_mask(live & other, v, _mm512_permutexvar_epi8(index, v));
+    }
+    return !same;
+}
 const DigitPlan &decimal_ascii_plan() noexcept {return ascii_plan;}
 size_t first_nonzero_digit(const uint8_t *digits,size_t count,uint8_t zero) noexcept {
     const auto z=_mm512_set1_epi8(char(zero));

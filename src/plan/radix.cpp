@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Radix conversion of dyadic numbers (plan/radix.hpp, docs/design/radix.md sections 1 and 7).
 #include "plan/radix.hpp"
+#include "core/radix/decimal.hpp"
+#include "core/radix/word_base.hpp"
 #include "plan/radix_parse.hpp"
+#include "plan/radix_small.hpp"
 #include <algorithm>
 #include <cstring>
 
@@ -18,6 +21,15 @@ constexpr uint64_t round64(uint64_t n) noexcept { return (n + 63) & ~uint64_t(63
 
 status limit(uint32_t id) noexcept { return {code::unsupported, subject::size_limit, id, 0, 0}; }
 
+// The methods of a part (docs/design/radix.md section 6): the bit codecs (powers of two), the direct methods (no frame;
+// decimal: core/radix/decimal.hpp's ASCII kernels, words: plan/radix_small.hpp) below the crossovers, else the trees.
+enum class method : uint8_t { none, bits, decimal, words, tree };
+// The crossovers (bench/runs/2026-10-29_radix/methods*.tsv, pinned 4.55 GHz, bases 3, 10, 36): integers of one limb by
+// core::radix::format_limb, decimal ASCII of 2..8 limbs by v3's kernel, by words to 36 limbs; EXACT fractions by
+// decimal ASCII to 24 limbs, by words while yn ceil(D / K) <= 11000 limb-word steps (yn <= 128, D <= 2560).
+constexpr size_t int_decimal_limbs = 8, int_words_limbs = 36, frac_decimal_limbs = 24;
+constexpr uint64_t frac_words_steps = 11000;
+
 // The parts of a format shape. The integer part floor(X) has li limbs (int_bits bits): M itself when exponent is 0 or
 // a whole number of limbs below 0 (int_view), else a shifted copy. The fraction frac(X) = y / B^yn, y = (M mod 2^fb) <<
 // pad: M's low yn limbs when pad is 0 and fb <= 64 limbs (frac_view), else a copy; when y's top root limbs are all zero
@@ -32,9 +44,10 @@ struct format_parts {
     size_t yn;
     unsigned pad;
     bool frac_view, zero_fraction;
+    method int_method, frac_method;
 };
 
-bool parts_of(const format_shape &s, format_parts &p) noexcept {
+bool parts_of(const format_shape &s, format_parts &p, bool decimal_ascii) noexcept {
     p = {};
     if (!cr::base_info_of(s.base, p.b) || !s.limbs || s.limbs > max_limbs) return false;
     if (uint64_t(s.exponent < 0 ? -s.exponent : s.exponent) > max_exponent || s.fraction_digits > max_digits) return false;
@@ -63,6 +76,21 @@ bool parts_of(const format_shape &s, format_parts &p) noexcept {
         const size_t ny = std::min<size_t>(p.yn, s.limbs + 1), L = cr::node_limbs(p.b, radix_fragments(p.D));
         p.zero_fraction = p.yn - ny >= L;
     }
+    if (p.int_bits)
+        p.int_method = p.bits ? method::bits
+                       : decimal_ascii && p.li >= 2 && p.li <= int_decimal_limbs ? method::decimal
+                       : p.li <= int_words_limbs ? method::words
+                                                 : method::tree;
+    if (p.D && p.fb && !p.zero_fraction) {
+        const bool exact = s.mode == radix_mode::exact, short_digits = p.D <= radix_words_max_digits;
+        const uint64_t steps = uint64_t(p.yn) * ((p.D + cr::word_bases[s.base].digits - 1) / cr::word_bases[s.base].digits);
+        p.frac_method = p.bits ? method::bits
+                        : exact && short_digits && decimal_ascii && p.yn <= frac_decimal_limbs ? method::decimal
+                        : exact && short_digits && p.yn <= radix_words_max_limbs && steps <= frac_words_steps ? method::words
+                                                                                                              : method::tree;
+    } else if (p.bits && p.D) {
+        p.frac_method = method::bits;
+    }
     return true;
 }
 
@@ -75,11 +103,11 @@ format_layout layout_of(const format_shape &s, const format_parts &p) noexcept {
     return l;
 }
 
+// The trees' frames (the bit codecs and the direct methods take none: their copies sit on the machine stack).
 uint64_t format_frame(const format_shape &s, const format_parts &p, const mul_rule &rule) noexcept {
-    if (p.bits) return 0;
     uint64_t need = 0;
-    if (p.int_bits) need = (p.int_view ? 0 : limbs_bytes(p.li)) + radix_format_int_bytes(s.base, p.li, rule);
-    if (p.D && p.fb && !p.zero_fraction)
+    if (p.int_method == method::tree) need = (p.int_view ? 0 : limbs_bytes(p.li)) + radix_format_int_bytes(s.base, p.li, rule);
+    if (p.frac_method == method::tree)
         need = std::max(need, (p.frac_view ? 0 : limbs_bytes(p.yn)) + radix_format_fraction_bytes(s.base, p.D, p.yn, rule));
     return need;
 }
@@ -105,49 +133,9 @@ void shift_up(limb *r, size_t n, const limb *m, size_t mn, uint64_t k) noexcept 
     }
 }
 
-}  // namespace
-
-format_layout format_layout_of(const format_shape &s) noexcept {
-    format_parts p;
-    return parts_of(s, p) ? layout_of(s, p) : format_layout{};
-}
-
-size_t parse_limbs_of(const parse_shape &s) noexcept {
-    cr::base_info b;
-    if (!cr::base_info_of(s.base, b)) return 0;
-    if (b.odd == 1) return std::max<size_t>(1, cr::limbs_for_bits(b.twos * s.integer_digits + s.bits));
-    return radix_parse_fraction_limbs(s.base, s.integer_digits, s.bits);
-}
-
-status format_query(const format_shape &s, const uint8_t *alphabet, const mul_limits &limits, format_plan &plan,
-                    const tuning &tu) noexcept {
-    format_parts p;
-    if (!parts_of(s, p)) {
-        if (s.limbs > max_limbs) return limit(1);
-        if (uint64_t(s.exponent < 0 ? -s.exponent : s.exponent) > max_exponent) return limit(2);
-        if (s.fraction_digits > max_digits) return limit(3);
-        return {code::unsupported, subject::none, 0, 0, 0};
-    }
-    format_plan q;
-    std::memset(static_cast<void *>(&q), 0, sizeof q);
-    if (!cr::digit_plan_init(q.digits, s.base, alphabet)) return {code::unsupported, subject::none, 0, 0, 0};
-    q.shape = s;
-    q.layout = layout_of(s, p);
-    q.threads = std::max(1u, limits.threads);
-    q.frame_bytes = format_frame(s, p, mul_rule{&tu, q.threads, false});
-    if (limits.memory_bytes && q.frame_bytes > limits.memory_bytes)
-        return {code::insufficient, subject::memory_bytes, 0, q.frame_bytes, limits.memory_bytes};
-    plan = q;
-    return ok_status();
-}
-
-format_result format_execute(const format_plan &plan, const exec &e, uint8_t *out, const limb *m, const tuning &tu) noexcept {
-    const format_shape &s = plan.shape;
-    const cr::DigitPlan &dp = plan.digits;
-    format_parts p;
-    (void)parts_of(s, p);
-    const mul_rule rule{&tu, plan.threads, false};
-    const uint64_t area = plan.layout.integer_digits;
+// The conversion of a shape's parts (format_execute and the one call).
+format_result format_run(const format_shape &s, const format_parts &p, uint64_t area, const cr::DigitPlan &dp,
+                         const mul_rule &rule, const exec &e, uint8_t *out, const limb *m) noexcept {
     uint8_t *fraction = out + area;
     format_result r;
     r.fraction_digits = p.D;
@@ -163,27 +151,133 @@ format_result format_execute(const format_plan &plan, const exec &e, uint8_t *ou
     frame_scope scope(e.stack);
     if (area) {
         const limb *I = m + (s.exponent < 0 ? p.fb / 64 : 0);
+        limb small[radix_words_max_limbs];
         if (!p.int_view) {
-            limb *c = e.stack.take<limb>(p.li);
+            limb *c = p.int_method == method::tree ? e.stack.take<limb>(p.li) : small;
             if (s.exponent > 0) shift_up(c, p.li, m, size_t(s.limbs), uint64_t(s.exponent));
             else shift_down(c, p.li, m, size_t(s.limbs), p.fb);
             I = c;
         }
-        r.integer_first = radix_format_int(e, out, I, p.li, dp, rule);
+        if (p.int_method == method::decimal) r.integer_first = cr::decimal_write_padded(out, size_t(area), I, p.li);
+        else if (p.int_method == method::words) r.integer_first = radix_format_int_words(out, area, I, p.li, dp);
+        else r.integer_first = radix_format_int(e, out, I, p.li, dp, rule);
     }
     if (!p.D) return r;
-    if (!p.fb || p.zero_fraction) {   // frac(X) = 0, or below b^-(D + 8): every digit is 0, in either mode
+    if (p.frac_method == method::none) {   // frac(X) = 0, or below b^-(D + 8): every digit is 0, in either mode
         std::memset(fraction, dp.encode[0], size_t(p.D));
         return r;
     }
     const limb *y = m;
+    limb small[radix_words_max_limbs];
     if (!p.frac_view) {
-        limb *c = e.stack.take<limb>(p.yn);
+        limb *c = p.frac_method == method::tree ? e.stack.take<limb>(p.yn) : small;
         shift_up(c, p.yn, m, size_t(s.limbs), p.pad);   // (M << pad) mod B^yn = (M mod 2^fb) << pad
         y = c;
     }
-    r.fraction_digits = radix_format_fraction(e, fraction, y, p.yn, p.D, dp, rule, s.mode);
+    if (p.frac_method == method::decimal) cr::decimal_fraction_write(fraction, size_t(p.D), y, p.yn);
+    else if (p.frac_method == method::words) radix_format_fraction_words(fraction, p.D, y, p.yn, dp);
+    else r.fraction_digits = radix_format_fraction(e, fraction, y, p.yn, p.D, dp, rule, s.mode);
     return r;
+}
+
+// The digit plan of a base and alphabet without building one where a constant exists (digit values, decimal ASCII).
+// encode_only (the direct methods and the bit codecs of format read only encode): the identity plan with the
+// alphabet's encode, its bytes still checked distinct (the decode table is not built).
+const cr::DigitPlan *digit_plan_of(unsigned base, const uint8_t *alphabet, cr::DigitPlan &room, bool encode_only) noexcept {
+    if (base < 2 || base > 64) return nullptr;
+    if (!alphabet) return &cr::identity_digit_plan(base);
+    if (base == 10 && cr::decimal_alphabet(alphabet)) return &cr::decimal_ascii_plan();
+    if (!encode_only) return cr::digit_plan_init(room, base, alphabet) ? &room : nullptr;
+    if (!cr::alphabet_distinct(alphabet, base)) return nullptr;
+    std::memcpy(static_cast<void *>(&room), &cr::identity_digit_plan(base), sizeof room);
+    std::memcpy(room.encode, alphabet, base);
+    room.identity = false;
+    return &room;
+}
+
+// The parse of a shape (parse_execute and the one call): the bit codecs, decimal ASCII pure fractions of at most 10
+// limbs (core::radix::decimal_fraction_read, v3's bound: at most 1920 digits and 120 limb-word steps), else
+// radix_parse_fraction (integers: radix_parse_int, no frame to 128 digits).
+enum class parse_method : uint8_t { empty, bits, decimal, tree };
+parse_method parse_method_of(const parse_shape &s, const cr::DigitPlan &dp) noexcept {
+    if (!(s.integer_digits + s.fraction_digits)) return parse_method::empty;
+    if (!(s.base & (s.base - 1))) return parse_method::bits;
+    const uint64_t n = s.bits / 64;
+    if (dp.decimal_ascii && !s.integer_digits && s.bits % 64 == 0 && n && n <= cr::decimal_fraction_read_limbs &&
+        s.fraction_digits <= 1920 && n * ((s.fraction_digits + 18) / 19) <= 120)
+        return parse_method::decimal;
+    return parse_method::tree;
+}
+uint64_t parse_frame(const parse_shape &s, parse_method m, const mul_rule &rule) noexcept {
+    return m == parse_method::tree ? radix_parse_fraction_bytes(s.base, s.integer_digits, s.fraction_digits, s.bits, rule) : 0;
+}
+uint64_t parse_run(const parse_shape &s, parse_method m, size_t limbs, const cr::DigitPlan &dp, const mul_rule &rule,
+                   const exec &e, limb *out, const uint8_t *digits) noexcept {
+    const uint64_t count = s.integer_digits + s.fraction_digits;
+    switch (m) {
+    case parse_method::empty:
+        std::memset(out, 0, limbs * sizeof(limb));
+        return 0;
+    case parse_method::bits: {   // digit j holds the bits [bits + t (integer_digits - 1 - j), + t) of M
+        const unsigned t = unsigned(__builtin_ctz(s.base));
+        const uint8_t *decode = dp.identity ? nullptr : dp.decode;
+        const uint64_t bad = cr::validate_digits(digits, size_t(count), s.base, decode);
+        if (bad != count) return bad;
+        cr::parse_bits_range(out, limbs, 0, (limbs + t - 1) / t, digits, size_t(count), t,
+                             int64_t(s.bits) - int64_t(t) * int64_t(s.fraction_digits), decode);
+        return count;
+    }
+    case parse_method::decimal:
+        if (cr::decimal_fraction_read(out, size_t(s.bits / 64), digits, size_t(count))) return count;
+        break;
+    case parse_method::tree:
+        if (radix_parse_fraction(e, out, digits, s.integer_digits, s.fraction_digits, s.bits, dp, rule)) return count;
+        break;
+    }
+    return radix_first_invalid(digits, count, dp);
+}
+
+}  // namespace
+
+format_layout format_layout_of(const format_shape &s) noexcept {
+    format_parts p;
+    return parts_of(s, p, false) ? layout_of(s, p) : format_layout{};
+}
+
+size_t parse_limbs_of(const parse_shape &s) noexcept {
+    cr::base_info b;
+    if (!cr::base_info_of(s.base, b)) return 0;
+    if (b.odd == 1) return std::max<size_t>(1, cr::limbs_for_bits(b.twos * s.integer_digits + s.bits));
+    return radix_parse_fraction_limbs(s.base, s.integer_digits, s.bits);
+}
+
+status format_query(const format_shape &s, const uint8_t *alphabet, const mul_limits &limits, format_plan &plan,
+                    const tuning &tu) noexcept {
+    format_parts p;
+    if (!parts_of(s, p, false)) {
+        if (s.limbs > max_limbs) return limit(1);
+        if (uint64_t(s.exponent < 0 ? -s.exponent : s.exponent) > max_exponent) return limit(2);
+        if (s.fraction_digits > max_digits) return limit(3);
+        return {code::unsupported, subject::none, 0, 0, 0};
+    }
+    format_plan q;
+    std::memset(static_cast<void *>(&q), 0, sizeof q);
+    if (!cr::digit_plan_init(q.digits, s.base, alphabet)) return {code::unsupported, subject::none, 0, 0, 0};
+    (void)parts_of(s, p, q.digits.decimal_ascii);
+    q.shape = s;
+    q.layout = layout_of(s, p);
+    q.threads = std::max(1u, limits.threads);
+    q.frame_bytes = format_frame(s, p, mul_rule{&tu, q.threads, false});
+    if (limits.memory_bytes && q.frame_bytes > limits.memory_bytes)
+        return {code::insufficient, subject::memory_bytes, 0, q.frame_bytes, limits.memory_bytes};
+    plan = q;
+    return ok_status();
+}
+
+format_result format_execute(const format_plan &plan, const exec &e, uint8_t *out, const limb *m, const tuning &tu) noexcept {
+    format_parts p;
+    (void)parts_of(plan.shape, p, plan.digits.decimal_ascii);
+    return format_run(plan.shape, p, plan.layout.integer_digits, plan.digits, mul_rule{&tu, plan.threads, false}, e, out, m);
 }
 
 status parse_query(const parse_shape &s, const uint8_t *alphabet, const mul_limits &limits, parse_plan &plan,
@@ -198,10 +292,7 @@ status parse_query(const parse_shape &s, const uint8_t *alphabet, const mul_limi
     q.shape = s;
     q.limbs = parse_limbs_of(s);
     q.threads = std::max(1u, limits.threads);
-    q.frame_bytes = b.odd == 1 || !(s.integer_digits + s.fraction_digits)
-                        ? 0
-                        : radix_parse_fraction_bytes(s.base, s.integer_digits, s.fraction_digits, s.bits,
-                                                     mul_rule{&tu, q.threads, false});
+    q.frame_bytes = parse_frame(s, parse_method_of(s, q.digits), mul_rule{&tu, q.threads, false});
     if (limits.memory_bytes && q.frame_bytes > limits.memory_bytes)
         return {code::insufficient, subject::memory_bytes, 0, q.frame_bytes, limits.memory_bytes};
     plan = q;
@@ -209,45 +300,47 @@ status parse_query(const parse_shape &s, const uint8_t *alphabet, const mul_limi
 }
 
 uint64_t parse_execute(const parse_plan &plan, const exec &e, limb *out, const uint8_t *digits, const tuning &tu) noexcept {
-    const parse_shape &s = plan.shape;
-    const cr::DigitPlan &dp = plan.digits;
-    const uint64_t count = s.integer_digits + s.fraction_digits;
-    if (!count) {
-        std::memset(out, 0, size_t(plan.limbs) * sizeof(limb));
-        return 0;
-    }
-    const unsigned base = s.base;
-    if (!(base & (base - 1))) {   // digit j holds the bits [bits + t (integer_digits - 1 - j), + t) of M
-        const unsigned t = unsigned(__builtin_ctz(base));
-        const uint8_t *decode = dp.identity ? nullptr : dp.decode;
-        const uint64_t bad = cr::validate_digits(digits, size_t(count), base, decode);
-        if (bad != count) return bad;
-        cr::parse_bits_range(out, size_t(plan.limbs), 0, size_t((plan.limbs + t - 1) / t), digits, size_t(count), t,
-                             int64_t(s.bits) - int64_t(t) * int64_t(s.fraction_digits), decode);
-        return count;
-    }
-    const mul_rule rule{&tu, plan.threads, false};
-    if (radix_parse_fraction(e, out, digits, s.integer_digits, s.fraction_digits, s.bits, dp, rule)) return count;
-    return radix_first_invalid(digits, count, dp);
+    return parse_run(plan.shape, parse_method_of(plan.shape, plan.digits), size_t(plan.limbs), plan.digits,
+                     mul_rule{&tu, plan.threads, false}, e, out, digits);
 }
 
 status format_dyadic(const exec &e, uint8_t *out, format_result &r, const limb *m, const format_shape &s,
                      const uint8_t *alphabet, const tuning &tu) noexcept {
-    format_plan plan;
-    const uint64_t room = e.stack.room(1);
-    const status st = format_query(s, alphabet, mul_limits{room ? room : 1, e.team.t ? e.team.width : 1u}, plan, tu);
-    if (!st.ok()) return st;
-    r = format_execute(plan, e, out, m, tu);
+    format_parts p;
+    const bool decimal = s.base == 10 && alphabet && cr::decimal_alphabet(alphabet);
+    cr::DigitPlan room;
+    const cr::DigitPlan *dp = parts_of(s, p, decimal) ? digit_plan_of(s.base, alphabet, room,
+                                                                        p.int_method != method::tree && p.frac_method != method::tree)
+                                                      : nullptr;
+    if (!dp) {   // the query's refusal
+        format_plan plan;
+        return format_query(s, alphabet, mul_limits{}, plan, tu);
+    }
+    const unsigned threads = e.team.t ? e.team.width : 1u;
+    const mul_rule rule{&tu, threads, false};
+    if (p.int_method == method::tree || p.frac_method == method::tree) {   // the trees: the frame's quote against the room
+        const uint64_t need = format_frame(s, p, rule), room_bytes = e.stack.room(1);
+        if (need > room_bytes) return {code::insufficient, subject::memory_bytes, 0, need, room_bytes};
+    }
+    r = format_run(s, p, layout_of(s, p).integer_digits, *dp, rule, e, out, m);
     return ok_status();
 }
 
 status parse_dyadic(const exec &e, limb *out, uint64_t &first_invalid, const uint8_t *digits, const parse_shape &s,
                     const uint8_t *alphabet, const tuning &tu) noexcept {
-    parse_plan plan;
-    const uint64_t room = e.stack.room(1);
-    const status st = parse_query(s, alphabet, mul_limits{room ? room : 1, e.team.t ? e.team.width : 1u}, plan, tu);
-    if (!st.ok()) return st;
-    first_invalid = parse_execute(plan, e, out, digits, tu);
+    cr::DigitPlan room;
+    const cr::DigitPlan *dp = digit_plan_of(s.base, alphabet, room, false);
+    if (!dp || s.integer_digits > max_digits || s.fraction_digits > max_digits || s.bits > max_exponent) {
+        parse_plan plan;
+        return parse_query(s, alphabet, mul_limits{}, plan, tu);
+    }
+    const parse_method m = parse_method_of(s, *dp);
+    const mul_rule rule{&tu, e.team.t ? e.team.width : 1u, false};
+    if (m == parse_method::tree) {
+        const uint64_t need = parse_frame(s, m, rule), room_bytes = e.stack.room(1);
+        if (need > room_bytes) return {code::insufficient, subject::memory_bytes, 0, need, room_bytes};
+    }
+    first_invalid = parse_run(s, m, parse_limbs_of(s), *dp, rule, e, out, digits);
     return ok_status();
 }
 

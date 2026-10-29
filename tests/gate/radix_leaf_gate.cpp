@@ -371,6 +371,22 @@ int main() {
         }
         DigitPlan values{}, text{}, scrambled{};
         CHECK(digit_plan_init(values, base, nullptr) == (base >= 2 && base <= 64));   // every base; word kernels: odd parts
+        {   // alphabet_distinct against the scalar answer: distinct bytes, then one pair made equal at every distance
+            uint8_t a[64];
+            for (unsigned j = 0; j < 64; ++j) a[j] = uint8_t((j * 37 + base) & 0xff);
+            CHECK(alphabet_distinct(a, base));
+            for (unsigned i = 0; i + 1 < base; ++i) {
+                const unsigned j = i + 1 + unsigned(R() % (base - 1 - i));
+                const uint8_t keep = a[j];
+                a[j] = a[i];
+                CHECK(!alphabet_distinct(a, base));
+                a[j] = keep;
+            }
+            if (base < 64) {
+                a[base] = a[0];   // beyond the base: ignored
+                CHECK(alphabet_distinct(a, base));
+            }
+        }
         if (base < 3 || base > 63 || !(base & (base - 1))) continue;
         for (unsigned bits = 1; bits <= 120; ++bits) {
             const u128 target = u128(1) << bits;
