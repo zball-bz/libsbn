@@ -48,6 +48,21 @@ void block_terminal(uint64_t *out,const __m512i *input,uint64_t radix){
         _mm512_store_si512(out+8*r,_mm512_add_epi64(high,carry));
     }
 }
+// r[u] = lane u's qwords 0..7 -> r[k] = qword k of lanes 0..7.
+inline void transpose8x8(__m512i r[8]) noexcept {
+    __m512i a[8],b[8];
+    for(unsigned i=0;i<4;++i){a[2*i]=_mm512_unpacklo_epi64(r[2*i],r[2*i+1]);      // lanes 2i, 2i+1: qwords 0 2 4 6
+        a[2*i+1]=_mm512_unpackhi_epi64(r[2*i],r[2*i+1]);}                         // qwords 1 3 5 7
+    const auto lo=_mm512_setr_epi64(0,1,8,9,4,5,12,13),hi=_mm512_setr_epi64(2,3,10,11,6,7,14,15);
+    for(unsigned h=0;h<2;++h){const unsigned s=4*h;   // lanes 4h..4h+3
+        b[s]=_mm512_permutex2var_epi64(a[s],lo,a[s+2]);b[s+1]=_mm512_permutex2var_epi64(a[s],hi,a[s+2]);       // qwords {0,4} {2,6}
+        b[s+2]=_mm512_permutex2var_epi64(a[s+1],lo,a[s+3]);b[s+3]=_mm512_permutex2var_epi64(a[s+1],hi,a[s+3]);}  // {1,5} {3,7}
+    const auto first=_mm512_setr_epi64(0,1,2,3,8,9,10,11),second=_mm512_setr_epi64(4,5,6,7,12,13,14,15);
+    r[0]=_mm512_permutex2var_epi64(b[0],first,b[4]);r[4]=_mm512_permutex2var_epi64(b[0],second,b[4]);
+    r[2]=_mm512_permutex2var_epi64(b[1],first,b[5]);r[6]=_mm512_permutex2var_epi64(b[1],second,b[5]);
+    r[1]=_mm512_permutex2var_epi64(b[2],first,b[6]);r[5]=_mm512_permutex2var_epi64(b[2],second,b[6]);
+    r[3]=_mm512_permutex2var_epi64(b[3],first,b[7]);r[7]=_mm512_permutex2var_epi64(b[3],second,b[7]);
+}
 inline void block_subtree(uint64_t *out,const __m512i *x,unsigned n,unsigned fragments,
                           const DigitPlan &dp,const FractionBlockPlan &p,frame &space){
     if(fragments==1){const unsigned keep=std::min(n,p.precision[1]);x+=n-keep;
@@ -103,7 +118,7 @@ size_t fraction_block_tree_scratch_bytes(unsigned limbs,unsigned fragments) noex
     // Root fraction plus at most four live right-child fractions. The
     // output-word matrix survives the recursion.
     const size_t n=(64*limbs+51)/52;
-    return 64*(9*fragments+5*n+8);
+    return 64*(9*fragments+5*n+8)+64*(limbs+2);   // and the transposed limbs
 }
 void emit_fraction_block_tree(const FractionBlock *blocks,unsigned count,const DigitPlan &dp,
                               const FractionBlockPlan &p,frame &space) noexcept {
@@ -112,12 +127,28 @@ void emit_fraction_block_tree(const FractionBlock *blocks,unsigned count,const D
     SBN4_REQUIRE(limbs&&limbs<=fraction_block_tree_limbs&&fragments&&fragments<=16, "block tree shape");
     for(unsigned u=1;u<count;++u)SBN4_REQUIRE(blocks[u].limbs==limbs&&blocks[u].fragments==fragments, "block tree homogeneous batch");
     frame_scope mark(space);auto *words=space.take<uint64_t>(72*fragments);auto *x=space.take<__m512i>(n);
-    for(unsigned j=0;j<n;++j){alignas(64)uint64_t lane[8]{};const int bit=int(64*limbs)-int(52*(n-j));
+    // The lanes' limbs transposed (t[w]: limb w of every lane, 8x8 qword blocks; absent lanes read zeros), then each
+    // 52-bit word of every lane by two vector shifts: word j holds the bits from 64 limbs - 52 (n - j).
+    auto *t=space.take<__m512i>(limbs+1);
+    {
+        static constexpr uint64_t zeros[fraction_block_tree_limbs]{};
+        const uint64_t *src[8];
+        for(unsigned u=0;u<8;++u)src[u]=u<count?blocks[u].value:zeros;
+        for(unsigned w=0;w<limbs;w+=8){
+            const unsigned m=std::min(8u,limbs-w);const __mmask8 live=__mmask8((1u<<m)-1);
+            __m512i r[8];
+            for(unsigned u=0;u<8;++u)r[u]=_mm512_maskz_loadu_epi64(live,src[u]+w);
+            leaf_detail::transpose8x8(r);
+            for(unsigned k=0;k<m;++k)_mm512_store_si512(t+w+k,r[k]);
+        }
+        t[limbs]=_mm512_setzero_si512();
+    }
+    const auto mask52=_mm512_set1_epi64((uint64_t(1)<<52)-1);
+    for(unsigned j=0;j<n;++j){const int bit=int(64*limbs)-int(52*(n-j));
         const unsigned lo=bit<0?0:unsigned(bit),skip=lo-bit,word=lo/64,r=lo%64;
-        for(unsigned u=0;u<count;++u){uint64_t v=blocks[u].value[word]>>r;
-            if(r&&word+1<limbs)v|=blocks[u].value[word+1]<<(64-r);
-            lane[u]=(v<<skip)&((uint64_t(1)<<52)-1);}
-        _mm512_store_si512(x+j,_mm512_load_si512(lane));
+        auto v=_mm512_load_si512(t+word);
+        if(r)v=_mm512_or_si512(_mm512_srli_epi64(v,r),_mm512_slli_epi64(_mm512_load_si512(t+word+1),64-r));
+        _mm512_store_si512(x+j,_mm512_and_si512(_mm512_sll_epi64(v,_mm_cvtsi32_si128(int(skip))),mask52));
     }
     leaf_detail::block_subtree(words,x,n,fragments,dp,p,space);
     const auto radix=_mm512_set1_epi64(dp.b8),one=_mm512_set1_epi64(1),zero=_mm512_setzero_si512();
