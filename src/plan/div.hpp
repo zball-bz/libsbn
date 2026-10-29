@@ -39,13 +39,14 @@ enum class div_method : uint8_t {
 enum class residue_kind : uint8_t { low = 0, ring = 1, ntt48_ring = 2 };
 
 // The dispatch (measured at bh's pinned clock: docs/design/div.md section 5, bench/runs/2026-10-29_div).
-// - school: a quotient of at most div_school_area / nb limbs, or of at most div_school_qn on a divisor of at most
-//   div_school_nb limbs (its divisor then has at most div_school_area limbs: the one-call path's machine stack);
+// - school: a quotient of at most div_school_area / nb limbs (for the quotient alone: on divisors of at most
+//   div_school_quotient_nb limbs), or of at most div_school_qn on a divisor of at most div_school_nb limbs (its divisor
+//   then has at most div_school_area limbs: the one-call path's machine stack);
 // - blocks of a target length: max(nb, div_block_min) below div_block_mid divisor limbs, one block (single) while the
 //   quotient holds at most two targets; 3 nb / 2 below div_ring_min; from div_ring_min (the residue on a ring) nb / 2 for
 //   quotients to 3 nb, 2 nb / 3 to 6 nb, 3 nb / 4 beyond; above div_block_mid one block where the quotient rounds to one.
 // - without the last block's residue (the quotient, divexact) the whole quotient's block costs its fdiv alone: from
-//   div_ring_min one block to nb quotient limbs (below, the remainder's rule).
+//   div_ring_min one block to nb + 1 quotient limbs, na <= 2 nb (below, the remainder's rule).
 // - the residue on a ring from div_ring_min divisor limbs where the estimate has at least nb / 4 limbs (nb / 8 from
 //   div_ring_short).
 // - divexact: hensel for quotients of at most div_hensel_qn limbs, of at most div_hensel_area limb products qn nb, or
@@ -55,7 +56,7 @@ enum class residue_kind : uint8_t { low = 0, ring = 1, ntt48_ring = 2 };
 //   fast or faster);
 //   halves from div_halves_qn quotient limbs to nb + 1 (na <= 2 nb; to 2 nb below div_halves_short divisor limbs,
 //   3 nb / 2 below div_halves_mid), the low half qn / 2 limbs (qn / 3 above 3 nb / 2); the rest as the quotient's.
-inline constexpr size_t div_school_nb = 6, div_school_qn = 64, div_school_area = 192;
+inline constexpr size_t div_school_nb = 6, div_school_qn = 64, div_school_area = 192, div_school_quotient_nb = 7;
 inline constexpr size_t div_block_min = 32, div_block_mid = 256;
 inline constexpr size_t div_ring_min = 384, div_ring_short = 1024;
 // Where no PQ16 shape holds the residue, an NTT48 ring from this divisor for estimates of at least nb / 2 limbs (else

@@ -426,6 +426,23 @@ int main(int argc, char **argv) {
                 std::printf("hu52\t%zu\t%zu\t%.1f\t%.1f\n", bn, h, ts, tu);
                 std::fflush(stdout);
             }
+    } else if (g == "qschool") {   // div (the quotient): school against single on small shapes
+        for (size_t nb : {3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 24, 27, 28, 32, 40, 48, 64, 96, 128})
+            for (size_t qn : {1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 24, 32, 48, 64}) {
+                if (qn * nb > 1536) continue;
+                vec a(nb + qn - 1), b(nb);
+                for (auto &x : a) x = rnd();
+                for (auto &x : b) x = rnd();
+                a.back() |= 1, b.back() |= 1;
+                for (div_method m : {div_method::school, div_method::single}) {
+                    size_t so = 0;
+                    int ro = 0;
+                    const double t = timed(a, b, m, 0, -1, so, ro, residue_want::quotient);
+                    if (t < 0) continue;
+                    std::printf("qschool\t%zu\t%zu\t%s\t%.1f\n", nb, qn, div_method_name(m), t);
+                    std::fflush(stdout);
+                }
+            }
     } else if (g == "ring") {   // the residue: low against a ring
         for (size_t nb : {96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 4096, 8192, 32768})
             for (size_t qn : {size_t(1), nb / 8, nb / 2, nb, 4 * nb}) {

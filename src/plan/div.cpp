@@ -238,7 +238,7 @@ void estimate_plan(div_plan &p, size_t s0, const tuning &tu) noexcept {
 // The blocks: t of them for qn limbs (plan/div.hpp's targets).
 uint64_t block_count(size_t qn, size_t nb, residue_want want) noexcept {
     uint64_t target;
-    if (want != residue_want::remainder && nb >= div_ring_min && qn <= nb) return 1;   // no residue on the last block
+    if (want != residue_want::remainder && nb >= div_ring_min && qn <= nb + 1) return 1;   // no last residue; na <= 2 nb
     if (nb < div_block_mid) {
         target = std::max<uint64_t>(nb, div_block_min);
         if (qn <= 2 * target) return 1;
@@ -498,7 +498,10 @@ div_method div_method_for(size_t na, size_t nb, residue_want want) noexcept {
         if (hensel_fits(qn, nb)) return div_method::hensel;
         if (halves_split(qn, nb)) return div_method::halves;
     }
-    if (qn <= div_school_area / nb || (nb <= div_school_nb && qn <= div_school_qn)) return div_method::school;
+    // the schoolbook's remainder is free: without one (the quotient) the single block wins from div_school_quotient_nb + 1
+    // divisor limbs at any quotient (probe qschool: 1.1-2.8x at nb 10..128, qn 1)
+    const bool small = qn <= div_school_area / nb && (want == residue_want::remainder || nb <= div_school_quotient_nb);
+    if (small || (nb <= div_school_nb && qn <= div_school_qn)) return div_method::school;
     return block_count(qn, nb, want) > 1 ? div_method::blocks : div_method::single;
 }
 
