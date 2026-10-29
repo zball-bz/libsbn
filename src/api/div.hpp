@@ -33,8 +33,10 @@ using plan::tuning;
     return plan::fdiv_residue(e, q, nullptr, a, na, b, nb, plan::residue_want::quotient, tu);
 }
 
-// q = a / b where the caller promises that b divides a (else q is unspecified): the nearest integer to the estimate,
-// no residue on the last block.
+// q = a / b where the caller promises that b divides a (else q is unspecified): short quotients by Hensel division from
+// the bottom (no frame), mid lengths by two halves (the top by fdiv one guard limb below its grid, the low half by
+// Hensel division, the guard limb rounding the top against the low half's top limb), else the blocks with no residue on
+// the last one (plan/div.hpp div_method::hensel, halves).
 [[nodiscard]] inline status divexact(const exec &e, limb *q, const limb *a, size_t na, const limb *b, size_t nb,
                                      const tuning &tu = default_tuning()) noexcept {
     return plan::fdiv_residue(e, q, nullptr, a, na, b, nb, plan::residue_want::exact, tu);

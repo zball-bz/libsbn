@@ -38,8 +38,9 @@ a 有 na 个 limb，b 有 nb 个（最高 limb 非零），qn = na − nb + 1。
 `api/div.hpp`（数值部分，0 ≤ r < b；contract 04）：
 - `divrem(e, q, r, a, na, b, nb)`：q = ⌊a/b⌋（qn 个 limb），r = a − q b（nb 个 limb）。
 - `div(e, q, a, na, b, nb)`：只要商；余数只在保护 limb 判不了时算。
-- `divexact(e, q, a, na, b, nb)`：调用方保证 b | a（不成立时 q 没有定义）；最后一块取估计最近的整数，不算余数。
-  估计的误差 < 4/B < 1/2，所以多算一个保护 limb 再舍入就是精确的。
+- `divexact(e, q, a, na, b, nb)`：调用方保证 b | a（不成立时 q 没有定义）。短商用 Hensel 除法从底下算（不要帧）；中等
+  长度两头各算一半（§5 divexact）；其余用块，最后一块取估计最近的整数，不算余数（估计的误差 < 4/B < 1/2，多算一个
+  保护 limb 再舍入就是精确的）。
 
 只有这三个入口（主人 10-29）；近整除的上界提示（divrem_near）去掉了。
 
@@ -54,6 +55,10 @@ a 有 na 个 limb，b 有 nb 个（最高 limb 非零），qn = na − nb + 1。
   s + 2 个 limb）。f 按实测。
 - 余数：nb 不小于环的门槛并且有 PQ16 形状时用环（多块时 b 的谱只算一次），否则用低积（mullo）。
 - 不要余数（div、divexact）时一块只是 fdiv：nb ≥ 384 时一块用到 qn ≤ nb（要余数时到 0.75 nb）。
+- divexact（nb ≥ 3）：
+  - qn ≤ 32 或 qn·nb ≤ 768：hensel（Hensel 学校法，整个商从底下算，线性，不要帧）；
+  - qn ≥ 200 且 qn ≤ nb（nb < 1536 时到 1.5 nb，nb < 512 时到 2 nb）：halves，低半段 qn/2 个 limb（超过 1.5 nb 时 qn/3）；
+  - 其余照 div 的分派（一块或多块）。
 
 ## 4. 代价（4n/3n 的估算，以 mul(n) 为单位，FFT 段）
 
@@ -97,6 +102,33 @@ qn/nb 0.5..3），原始数据 `want.tsv`、`ab.tsv`：
   - nb 100–255、qn = 2 nb 慢 8–12 %；
   - nb 256、qn 0.5–0.75 nb 慢 7–11 %。
 
+### divexact：两头各算一半（10-29 晚）
+
+主人："先divexact吧"（在"多算1 limb精度然后舍入，或者计算一下modular inverse"之后）。
+
+- **做法**（`plan/div.cpp` run_halves、run_hensel；`plan/bdiv.*`、`core/bdiv.*`，都是自己的代码）：
+  - 高 qn − h 个 limb：fdiv 在格点 h − 1（leps = 64h − 62），误差 < 5 个单位；
+  - 低 h 个 limb：a′ = a / 2^j、b′ = b / 2^j（j = b 末尾的 0 位数；b | a 所以 a 也有），q mod B^h = a′ · b′⁻¹ mod B^h；
+  - 拼接：Qt − q[h − 1] 离 q_hi·B 不到 6，按低 limb 舍入；永远判得了，不算余数。
+- **Hensel 除法**：
+  - h ≤ 32（或 b′ ≤ 16 limb）用学校法：q_i = r_i·b0⁻¹ mod B，r −= q_i·b；
+  - 更长用 Karp–Markstein：x = b⁻¹ mod B^(h/2)（Newton x(2 − bx)，从学校法的底开始），q0 = a·x mod B^(h/2)，
+    再用 x 乘 (a − q0 b)/B^(h/2) 得下一半。
+  - q0·b 和 Newton 里的 b·x 只要中间的一段，低位已知（a 的低位、或 1）：用有界误差的中间积（api/mulmid.hpp，误差
+    c ∈ [−1, 1]）取从已知 limb 起的窗口，用已知 limb 消掉 c。比全积快 15–28 %（h ≥ 128）。
+  - 计划只看尺寸：b′ 总按 min(h, nb) 个 limb（不足补零），否则 b 末尾有整 limb 的 0 时执行和报价走不同分支（门禁抓到过）。
+- **实测**（`probe hensel / halves / hshort / abx`，固定频率，每次调用含查询；`hensel2.tsv`、`halves2.tsv`、`hshort.tsv`、`abx2.tsv`）：
+  - Hensel 学校法和 Newton 的分界在 24–32 limb（h = 45 时学校法慢 1.27 倍，h = 128 时慢 3 倍）。
+  - Hensel(h) 和同长的 fdiv 差不多：h = 512 时 7.8 µs，fdiv(513) 约 8.5 µs。
+  - qn 33–199 没有好处：S 级的 fdiv 在 k ≤ 150 时几乎随 k 线性，学校法 Hensel 是平方的，最优的低半段很短，最多省 6–8 %。
+  - 标量的 Hensel 学校法遇到长商输给 u52 的多块（nb ≥ 8、qn ≥ 129 时慢 1.0–1.9 倍），所以只给短商。
+  - 新/旧分派（同一次运行逐点比，nb 3..16384 四分之一倍频程，11 个比值，输入是真的整倍数）：
+    - 按 qn/nb：0.05 时 0.61，0.25 时 0.73，0.5 时 0.78，1 时 0.84，2 时 0.93，6 时 0.95；
+    - 按换法：学校法 → hensel 0.54（0.23–0.77），一块 → hensel 0.76，一块 → halves 0.80，多块 → halves 0.77；
+    - 慢了的点：3 个 6–7.5 %（规则边界上），其余 ≤ 4 %。
+  - 平滑（同一网格，相邻台阶偏离局部趋势）：p95 0.27 → 0.22，最大 1.17 → 0.63（学校法换一块的台阶没了；最大的是 fdiv 自己
+    的台阶，新旧都有）。1/16 倍频程的平滑要在 bh 里测（还没有 divexact 的操作）。
+
 ### bh（W1，固定频率；divrem 的网格：x = 除数的 limb，比值 = 被除数 / 除数）
 
 - 版本：v4-1029a（2dd502c1）、b（be7fb81f：块的估计用 S 级内核的高积、PQ16 上存 Y 的谱）、c（0ac63600：没有 PQ16 环
@@ -121,16 +153,7 @@ qn/nb 0.5..3），原始数据 `want.tsv`、`ab.tsv`：
 - **约 100K 的台阶**：PQ16 的环装不下 nb 时，余数可以用 c < nb 的 PQ16 环（b 折到 c，谱仍然只算一次）加上低 k = nb + 1 − c
   个 limb 的低积，按中国剩余定理拼出来（plan/fold.hpp fold_bnm1 的做法）；为了让余数非负，判不了的时候用 q − 1。
 - **团队**：现在只是积在团队上跑，块和环本身没有为团队排过。
-- **divexact 两头各算一半**（Krandick–Jebelean 的双向精确除法；GMP 的 mpn_divexact 走 mpn_bdiv_q，即 Hensel 一头）：
-  - 做法：
-    - 商的高 qn − h 个 limb 从顶上 fdiv（带保护 limb）；
-    - 低 h 个 limb 用 b 的 2-adic 逆从底下算：q mod B^h = a · b⁻¹ mod B^h，b 先去掉公共的 2 的幂；
-    - 保护 limb 的误差 4/B 远小于 1/2，拼接永远判得了。
-  - 读的数据：qn < nb 时只读 a、b 顶上和底下各约 qn/2 个 limb。
-  - 上界（假设 Hensel 一半和 fdiv 一样快）：用 bh 的 fdiv（v4-1026p hot），2·fdiv(k/2) / fdiv(k)：
-    - k ≤ 96 时 ≥ 1，没有好处；
-    - k 192–1024 时 0.60–0.76；
-    - k 1.5K–64K 时 0.90–0.98；
-    - k 128K–256K 时 0.77–0.86（fdiv 曲线的台阶）。
-  - 要新写的：2-adic 逆（Newton，mullo）、Hensel 的 Karp–Markstein 一步、S 级的低积内核。
-  - 长商（多块）串行没有好处：Hensel 的块和 Barrett 的块一样每块乘回一次。但两半互相独立，可以放在团队上。
+- **divexact 往下**：
+  - u52 的 Hensel 学校法内核（现在是标量 submul_1），短除数长商时可以和 u52 多块比；
+  - 长商（qn > 2 nb）用 Hensel 的块：串行和 Barrett 的块一样每块乘回一次，但两半互相独立，可以放在团队上；
+  - Hensel 的 Newton 在 FFT 段可以把 b·x 放在环上（低位已知，回绕可解）。

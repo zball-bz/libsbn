@@ -18,6 +18,9 @@ fdiv_residue应该成为一个接口用来统一处理div的问题。"
 网格 school / blocks / ring / small / tiny / mid（强制方法、块长、余数）、fresh（默认分派）、pts（指定的点）。
 10-29 晚（三个入口 div / divrem / divexact，去掉 divrem_near；div、divexact 的分派）：want（强制方法，三种 want）→ `want.tsv`；
 ab（新旧分派同一次运行逐点比）→ `ab.tsv`。列：grid nb qn …（见 probe.cpp 各网格的 printf）。
+10-29 晚（divexact 两头各算一半）：hensel（Hensel 除法按学校法上限）→ `hensel2.tsv`；halves（切分比例）→ `halves2.tsv`；
+hshort（短除数长商：hensel 对学校法、多块、一块）→ `hshort.tsv`；abx（divexact 新旧分派同一次运行逐点比，输入是真的
+整倍数）→ `abx2.tsv`；hq（查询和执行分开计时）只在对话里用过。
 结论和数字在 docs/design/div.md §5。`probe.cpp` 链接 build/native/libsbn4.a；二进制不保留。
 
 ## bh

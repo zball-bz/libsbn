@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Integer division (api/div.hpp, plan/div.hpp; docs/design/div.md): q b + r = a and 0 <= r < b decided exactly (the
 // reference product up to 250000-limb rectangles, above by residues modulo two fresh 61-bit primes, and r < b limb by
-// limb); every method forced (word, school, single, blocks at several block lengths) on both sides of the dispatch's
-// bounds and the residue's ring bound, the dispatch's choice too; divisors by pattern (random, all ones, powers of B and
-// 2^63 B^k, a top limb 1 or small); dividends random, near a multiple of b on both sides (the guard limb cannot decide:
-// the residue settles), exact multiples, the largest quotient and remainder; div and divexact against divrem's q;
-// each plan executed in a frame of exactly its quote ending at a PROT_NONE page,
-// nothing allocated, the frame rewound; a limit one byte below the quote: insufficient needing exactly it; the one-call
-// API with top zero limbs in a and a below b; plans on a team of 4 (2 with fewer CPUs); the checker caught a perturbed
-// quotient and remainder on every case (mutation).
+// limb); every method forced (word, school, single, blocks at several block lengths; halves at several splits and
+// hensel on exact multiples) on both sides of the dispatch's bounds and the residue's ring bound, the dispatch's choice too; divisors by
+// pattern (random, all ones, powers of B and 2^63 B^k, a top limb 1 or small: even divisors and trailing zero limbs for
+// the halves); dividends random, near a multiple of b on both sides (the guard limb cannot decide: the residue settles),
+// exact multiples, the largest quotient and remainder; div and divexact against divrem's q; each plan executed in a
+// frame of exactly its quote ending at a PROT_NONE page, nothing allocated, the frame rewound; a limit one byte below the
+// quote: insufficient needing exactly it; the one-call API with top zero limbs in a and a below b; plans on a team of 4
+// (2 with fewer CPUs); the checker caught a perturbed quotient and remainder on every case (mutation). Hensel division
+// (plan/bdiv.hpp): b x = 1 and q b = a (mod B^m) against the reference product, Newton forced from one limb, in frames
+// of exactly the quote.
 #include "api/div.hpp"
 #include "api/mul.hpp"
+#include "plan/bdiv.hpp"
 #include "region/region.hpp"
 #include "support/gate.hpp"
 #include "support/guard.hpp"
@@ -33,7 +36,7 @@ sbn4::region reg;
 uint8_t *guard = nullptr;   // a frame of exactly the quote ends at guard + guard_room, a PROT_NONE page
 constexpr size_t guard_room = size_t(1) << 29;
 uint64_t prime_state = 0x5eed;
-unsigned ran[4], rings, ntts, yspecs, exacts, mutations, cases;
+unsigned ran[6], rings, ntts, yspecs, exacts, hensels, mutations, cases;
 sbn4::team *team_t = nullptr;
 
 void fill(limb *p, size_t n, unsigned pattern) {
@@ -64,6 +67,44 @@ bool below(const limb *r, const limb *b, size_t nb) {
     for (size_t i = nb; i-- > 0;)
         if (r[i] != b[i]) return r[i] < b[i];
     return false;
+}
+
+// Hensel division in frames of exactly the quote: b x = 1 and q b = a (mod B^m) by the reference product.
+void hensel(size_t m, size_t bn, size_t school_max, unsigned pattern) {
+    using namespace sbn4::plan;
+    vec a(m), b(bn), x(m), q(m);
+    fill(a.data(), m, pattern / 2);
+    fill(b.data(), bn, pattern);
+    b[0] |= 1;
+    const mul_rule rule{&default_tuning(), 1, false};
+    auto low = [&](const vec &u) {
+        const size_t vn = std::min(bn, m);
+        vec P(m + vn);
+        oracle::mul(P.data(), u.data(), m, b.data(), vn);
+        P.resize(m);
+        return P;
+    };
+    {
+        const uint64_t need = binvert_bytes(m, bn, rule, school_max);
+        CHECK(need <= guard_room);
+        sbn4::frame f(guard + guard_room - need, need);
+        allocation_watch_start();
+        binvert(sbn4::exec{f}, x.data(), b.data(), bn, m, rule, school_max);
+        CHECK(allocation_watch_stop() == 0 && f.used() == 0);
+        vec one(m, 0);
+        one[0] = 1;
+        CHECK_MSG(low(x) == one, "binvert m %zu bn %zu school_max %zu", m, bn, school_max);
+    }
+    {
+        const uint64_t need = bdiv_q_bytes(m, bn, rule, school_max);
+        CHECK(need <= guard_room);
+        sbn4::frame f(guard + guard_room - need, need);
+        allocation_watch_start();
+        bdiv_q(sbn4::exec{f}, q.data(), a.data(), b.data(), bn, m, rule, school_max);
+        CHECK(allocation_watch_stop() == 0 && f.used() == 0);
+        CHECK_MSG(low(q) == a, "bdiv_q h %zu bn %zu school_max %zu", m, bn, school_max);
+    }
+    ++hensels;
 }
 
 // q b + r = a (q of qn limbs, r of nb, a of na).
@@ -195,7 +236,14 @@ void one(const vec &a, const vec &b, bool exact, bool all, unsigned width = 1) {
             }
         }
     }
-    if (!have || width > 1) return;
+    if (!have) return;
+    if (exact)   // the halves at several splits (0: the dispatch's)
+        for (size_t h : all ? std::vector<size_t>{0, 1, qn / 3, qn / 2, qn - 1, qn} : std::vector<size_t>{0})
+            if (planned(a, b, residue_want::exact, div_method::halves, h, q, r, width))
+                CHECK_MSG(q == q0, "divexact halves h %zu na %zu nb %zu", h, na, nb);
+    if (exact && planned(a, b, residue_want::exact, div_method::hensel, 0, q, r, width))
+        CHECK_MSG(q == q0, "divexact hensel na %zu nb %zu", na, nb);
+    if (width > 1) return;
     // the one-call API, with top zero limbs in a
     vec az(a);
     az.push_back(0);
@@ -251,6 +299,14 @@ int main() {
     CHECK(guard != MAP_FAILED && mprotect(guard + guard_room, 4096, PROT_NONE) == 0);
     const bool slow = gate::asan || gate::tsan;
     using sbn4::plan::div_ring_min;
+    // Hensel division: the schoolbook, Newton from one limb and from the default base, short and long divisors
+    for (size_t school_max : {size_t(1), size_t(3), sbn4::plan::bdiv_school_max})
+        for (size_t m : {size_t(1), size_t(2), size_t(3), size_t(5), size_t(17), size_t(48), size_t(49), size_t(97), size_t(300)})
+            for (size_t bn : {size_t(1), size_t(2), m / 2 + 1, m, m + 3})
+                hensel(m, bn, school_max, unsigned(m + bn) % 8);
+    for (size_t m : {size_t(1000), size_t(3001), size_t(12000)})
+        for (size_t bn : {size_t(7), m / 3, m})
+            if (!slow || m < 5000) hensel(m, bn, sbn4::plan::bdiv_school_max, unsigned(bn) % 8);
     // small shapes: every method, every pattern
     for (size_t nb : {size_t(1), size_t(2), size_t(3), size_t(4), size_t(6), size_t(7), size_t(17), size_t(31), size_t(33), size_t(64),
                       size_t(192), size_t(193)})
@@ -297,8 +353,10 @@ int main() {
         }
     }
     std::printf("div_gate: %u cases; plans word %u, school %u, single %u, blocks %u (%u on a PQ16 ring, %u on an NTT48 ring, %u "
-                "on Y's spectrum); %u exact; %u mutations caught; %.2f s\n",
-                cases, ran[0], ran[1], ran[2], ran[3], rings, ntts, yspecs, exacts, mutations, gate::seconds() - t0);
-    CHECK(ran[0] && ran[1] && ran[2] && ran[3] && rings && (slow || ntts) && yspecs && exacts && mutations == cases);
+                "on Y's spectrum), halves %u, hensel %u; %u exact; %u Hensel divisions; %u mutations caught; %.2f s\n",
+                cases, ran[0], ran[1], ran[2], ran[3], rings, ntts, yspecs, ran[4], ran[5], exacts, hensels, mutations,
+                gate::seconds() - t0);
+    CHECK(ran[0] && ran[1] && ran[2] && ran[3] && ran[4] && ran[5] && rings && (slow || ntts) && yspecs && exacts && hensels &&
+          mutations == cases);
     return gate::finish("div_gate");
 }

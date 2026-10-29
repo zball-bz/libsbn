@@ -28,6 +28,11 @@ enum class div_method : uint8_t {
     single = 2,   // the whole quotient: fdiv at qn + 1 limbs (the fp div route), one residue
     blocks = 3,   // blocks of s limbs on 1/b at s + 2 limbs (the fp inv route): each block's quotient by one product, its
                   // residue the next block's remainder
+    halves = 4,   // divexact only: the top qn - s limbs by fdiv one guard limb below their grid, the low s limbs by Hensel
+                  // division (plan/bdiv.hpp) of a and b without their common factor 2^j (b's trailing zero bits), the
+                  // guard limb against the low part's top limb rounds the top (its error is below 5 units of B^(s - 1))
+    hensel = 5,   // divexact only: the whole quotient by the Hensel schoolbook (core/bdiv.hpp) of a' and b' as for halves:
+                  // linear in na for a fixed nb, no frame
 };
 // The residue's product: low, mod B^L by plan::mullo; ring, mod (B^L - 1) on a PQ16 shape's ring (b's spectrum once);
 // ntt48_ring, mod (B^L - 1) on an NTT48 Flat ring (where no PQ16 shape holds the residue: from about 100K limbs).
@@ -43,17 +48,25 @@ enum class residue_kind : uint8_t { low = 0, ring = 1, ntt48_ring = 2 };
 //   div_ring_min one block to nb quotient limbs (below, the remainder's rule).
 // - the residue on a ring from div_ring_min divisor limbs where the estimate has at least nb / 4 limbs (nb / 8 from
 //   div_ring_short).
+// - divexact: hensel for quotients of at most div_hensel_qn limbs or of at most div_hensel_area limb products qn nb
+//   (above two divisor limbs; scalar, so the u52 blocks win beyond);
+//   halves from div_halves_qn quotient limbs to nb (to 2 nb below div_halves_short divisor limbs, 3 nb / 2 below
+//   div_halves_mid), the low half qn / 2 limbs (qn / 3 above 3 nb / 2); the rest as the quotient's.
 inline constexpr size_t div_school_nb = 6, div_school_qn = 64, div_school_area = 192;
 inline constexpr size_t div_block_min = 32, div_block_mid = 256;
 inline constexpr size_t div_ring_min = 384, div_ring_short = 1024;
 // Where no PQ16 shape holds the residue, an NTT48 ring from this divisor for estimates of at least nb / 2 limbs (else
 // the low product).
 inline constexpr size_t div_ntt48_ring_min = 16384;
+inline constexpr size_t div_hensel_qn = 32, div_hensel_area = 768;
+static_assert(div_hensel_area / (div_hensel_qn + 1) <= div_hensel_qn, "hensel: b' within div_hensel_qn limbs");
+inline constexpr size_t div_halves_qn = 200, div_halves_short = 512, div_halves_mid = 1536;
 
 // The plan value (contract 05: typed, fixed size, every byte defined).
 struct div_plan {
     uint64_t na, nb;          // as queried
-    uint64_t s, t;            // blocks: t blocks of s limbs (the top one takes the rest, at most s); single: qn, 1
+    uint64_t s, t;            // blocks: t blocks of s limbs (the top one takes the rest, at most s); single: qn, 1;
+                              // halves: the Hensel limbs, 1
     uint64_t ring;            // the residue's limbs L (ring: the shape's ring)
     uint64_t frame_bytes;     // value-stack bytes execution takes: an exact upper bound, alignment included
     uint32_t threads;         // the widest team the products may use
@@ -73,7 +86,8 @@ div_method div_method_for(size_t na, size_t nb, residue_want) noexcept;
 // The query (contracts 02, 05): pure, no allocation. a of na limbs, its top limb nonzero, na >= nb. ok; insufficient
 // (subject::memory_bytes, needed = the quote) when limits.memory_bytes is below the quote; unsupported as the products.
 // div_query_method: one method, forced (gates, the bench); s = 0 takes the dispatch's block length; residue -1 the
-// rule's residue, 0 low, 1 a ring (low where no PQ16 shape runs it).
+// rule's residue, 0 low, 1 a ring (low where no PQ16 shape runs it). halves: s = 0 takes the dispatch's split (half
+// outside the dispatch's range), else min(s, qn) Hensel limbs; halves and hensel: residue_want::exact only.
 status div_query(size_t na, size_t nb, residue_want, const mul_limits &, div_plan &,
                  const tuning &tu = default_tuning()) noexcept;
 status div_query_method(size_t na, size_t nb, residue_want, div_method, size_t s, const mul_limits &,
@@ -100,6 +114,6 @@ struct div_info {
     uint64_t s, t, ring;
 };
 div_info div_describe(const div_plan &) noexcept;
-const char *div_method_name(div_method) noexcept;   // "word", "school", "single", "blocks"
+const char *div_method_name(div_method) noexcept;   // "word", "school", "single", "blocks", "halves", "hensel"
 
 }  // namespace sbn4::plan

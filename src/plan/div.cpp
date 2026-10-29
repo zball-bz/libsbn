@@ -3,7 +3,9 @@
 #include "plan/div.hpp"
 #include "api/fp.hpp"
 #include "core/div_school.hpp"
+#include "core/bdiv.hpp"
 #include "core/div_short.hpp"
+#include "plan/bdiv.hpp"
 #include "plan/fold.hpp"
 #include <algorithm>
 #include <cstring>
@@ -248,6 +250,14 @@ uint64_t block_count(size_t qn, size_t nb, residue_want want) noexcept {
     return std::max<uint64_t>(1, (2 * uint64_t(qn) + target) / (2 * target));
 }
 
+// halves: the Hensel limbs of the dispatch's split, 0 outside its range (plan/div.hpp; probe halves, pinned clock: the split
+// at qn / 2 0.75 of the fdiv alone for 200..1500 quotient limbs to nb, 0.95 above; qn / 3 to 2 nb on short divisors).
+size_t halves_split(size_t qn, size_t nb) noexcept {
+    if (qn < div_halves_qn) return 0;
+    if (qn <= nb || (nb < div_halves_mid && 2 * qn <= 3 * nb)) return (qn + 1) / 2;
+    return nb < div_halves_short && qn <= 2 * nb ? (qn + 2) / 3 : 0;
+}
+
 // ---- the methods' quotes ----
 
 // single: Z (k), Qe (qn + 2), then the fp division or, after it, X (L), R (nb, when the caller has none), the ring's
@@ -292,6 +302,23 @@ status blocks_quote(div_plan &p, const tuning &tu, int force) noexcept {
     return ok_status();
 }
 
+// halves: the Hensel part (a', b': s and min(s, nb) limbs, the Hensel division), then the top's Z (qn - s + 1),
+// Qt (qn - s + 2) and the fp division.
+status halves_quote(div_plan &p, const tuning &tu) noexcept {
+    const size_t nb = size_t(p.nb), qn = size_t(p.na - p.nb + 1), h = size_t(p.s);
+    const mul_rule rule{&tu, p.threads, false};
+    const uint64_t low = limbs_bytes(h) + limbs_bytes(std::min(h, nb)) + bdiv_q_bytes(h, std::min(h, nb), rule);
+    uint64_t top = 0;
+    if (h < qn) {
+        uint64_t fpb = 0;
+        const status st = fp_div_need(int64_t(qn - h) + 1, nb, p.threads, fpb, tu);
+        if (!st.ok()) return st;
+        top = limbs_bytes(qn - h + 1) + limbs_bytes(qn - h + 2) + fpb;
+    }
+    p.frame_bytes = std::max(low, top);
+    return ok_status();
+}
+
 // ---- execution ----
 
 void run_word(const div_plan &p, limb *q, limb *r, const limb *a, const limb *b) noexcept {
@@ -329,6 +356,56 @@ void run_single(const div_plan &p, const exec &e, limb *q, limb *r, const limb *
     residue_of(eng, e, X, a, na, qc, qn + 1, b, nb, mul_rule{&tu, p.threads, false}, tu);
     settle_residue(qc, qn + 1, R, X, eng.L, certain, eng.kind, b, nb);
     std::memcpy(q, qc, qn * sizeof(limb));
+}
+
+// dst[0 .. n) = (src >> v) mod B^n for src of sn limbs (zero above), v < 64.
+void shift_down(limb *dst, const limb *src, size_t sn, size_t n, unsigned v) noexcept {
+    for (size_t i = 0; i < n; ++i) {
+        const limb lo = i < sn ? src[i] : 0, hi = i + 1 < sn ? src[i + 1] : 0;
+        dst[i] = v ? lo >> v | hi << (64 - v) : lo;
+    }
+}
+
+void run_hensel(const div_plan &p, limb *q, const limb *a, const limb *b) noexcept {
+    const size_t na = size_t(p.na), nb = size_t(p.nb), qn = na - nb + 1, bn = std::min(qn, nb);
+    limb bb[div_hensel_qn];   // min(qn, nb) <= div_hensel_qn (plan/div.hpp)
+    size_t z = 0;
+    while (!b[z]) ++z;
+    const unsigned v = unsigned(__builtin_ctzll(b[z]));
+    shift_down(bb, b + z, nb - z, bn, v);
+    shift_down(q, a + z, na - z, qn, v);
+    core::bdiv_q_school(q, q, bb, bn, qn, core::binvert_limb(bb[0]));
+}
+
+void run_halves(const div_plan &p, const exec &e, limb *q, const limb *a, const limb *b, const tuning &tu) noexcept {
+    const size_t na = size_t(p.na), nb = size_t(p.nb), qn = na - nb + 1, h = size_t(p.s);
+    {   // q mod B^h from the bottom: a / b = a' / b' with b' = b / 2^j odd (b | a: a has the factor too); b' of the
+        // plan's min(h, nb) limbs (zero above b's), as quoted
+        frame_scope scope(e.stack);
+        size_t z = 0;
+        while (!b[z]) ++z;
+        const unsigned v = unsigned(__builtin_ctzll(b[z]));
+        const size_t bn = std::min(h, nb);
+        limb *A = e.stack.take<limb>(h), *Bv = e.stack.take<limb>(bn);
+        shift_down(A, a + z, na - z, h, v);
+        shift_down(Bv, b + z, nb - z, bn, v);
+        bdiv_q(e, q, A, Bv, bn, h, mul_rule{&tu, p.threads, false});
+    }
+    if (h == qn) return;
+    // the top qn - h limbs at grid h - 1: Qt within 5 of q / B^(h - 1) = q_hi B + q[h - 1] + [0, 1), so Qt - q[h - 1] is
+    // within 6 of q_hi B: round at its low limb
+    frame_scope scope(e.stack);
+    const size_t m = qn - h;
+    limb *Z = e.stack.take<limb>(m + 1), *Qt = e.stack.take<limb>(m + 2);
+    fxr o{};
+    const status st = fp::div(e, o, Z, fx{a, int64_t(na), uint64_t(na)}, fx{b, int64_t(nb), uint64_t(nb)},
+                              guard_leps + 64 * int64_t(h), tu);
+    SBN4_INVARIANT(st.ok(), "div halves: the fp division within the plan's quote");
+    (void)st;
+    grid_limbs(Qt, m + 2, Z, o, int64_t(h) - 1);
+    (void)core::sub_1(Qt, m + 2, q[h - 1]);
+    if (Qt[0] >> 63) (void)core::add_1(Qt + 1, m + 1, 1);
+    std::memcpy(q + h, Qt + 1, m * sizeof(limb));
 }
 
 void run_blocks(const div_plan &p, const exec &e, limb *q, limb *r, const limb *a, const limb *b, const tuning &tu) noexcept {
@@ -407,6 +484,10 @@ void run_blocks(const div_plan &p, const exec &e, limb *q, limb *r, const limb *
 div_method div_method_for(size_t na, size_t nb, residue_want want) noexcept {
     if (nb <= 2) return div_method::word;
     const size_t qn = na - nb + 1;
+    if (want == residue_want::exact) {
+        if (qn <= div_hensel_qn || qn * nb <= div_hensel_area) return div_method::hensel;
+        if (halves_split(qn, nb)) return div_method::halves;
+    }
     if (qn <= div_school_area / nb || (nb <= div_school_nb && qn <= div_school_qn)) return div_method::school;
     return block_count(qn, nb, want) > 1 ? div_method::blocks : div_method::single;
 }
@@ -443,6 +524,14 @@ status div_query_method(size_t na, size_t nb, residue_want want, div_method m, s
         st = blocks_quote(p, tu, residue);
         break;
     }
+    case div_method::halves:
+        if (want != residue_want::exact) return unsupported();
+        p.s = s ? std::min(s, qn) : halves_split(qn, nb) ? halves_split(qn, nb) : (qn + 1) / 2;
+        st = halves_quote(p, tu);
+        break;
+    case div_method::hensel:
+        if (want != residue_want::exact || (qn > div_hensel_qn && qn * nb > div_hensel_area)) return unsupported();
+        break;
     }
     if (!st.ok()) return st;
     if (lim.memory_bytes && p.frame_bytes > lim.memory_bytes) return insufficient(p.frame_bytes, lim.memory_bytes);
@@ -471,6 +560,10 @@ void div_execute(const div_plan &p, const exec &e, limb *q, limb *r, const limb 
         return run_single(p, e, q, r, a, b, tu);
     case div_method::blocks:
         return run_blocks(p, e, q, r, a, b, tu);
+    case div_method::halves:
+        return run_halves(p, e, q, a, b, tu);
+    case div_method::hensel:
+        return run_hensel(p, q, a, b);
     }
 }
 
@@ -491,12 +584,14 @@ status fdiv_residue(const exec &e, limb *q, limb *r, const limb *a, size_t na, c
     }
     const size_t qn1 = n - nb + 1;
     const div_method m = div_method_for(n, nb, want);
-    if (m == div_method::word || m == div_method::school) {
+    if (m == div_method::word || m == div_method::school || m == div_method::hensel) {
         div_plan p{};
         p.na = n, p.nb = nb, p.s = qn1, p.t = 1, p.threads = 1;
         p.method = uint8_t(m), p.want = uint8_t(want);
         if (m == div_method::word) {
             run_word(p, q, r, a, b);
+        } else if (m == div_method::hensel) {
+            run_hensel(p, q, a, b);
         } else {
             limb work[core::div_school_work(div_school_area)], rr[div_school_area];
             run_school(p, q, r ? r : rr, a, b, work);
@@ -522,6 +617,8 @@ const char *div_method_name(div_method m) noexcept {
     case div_method::school: return "school";
     case div_method::single: return "single";
     case div_method::blocks: return "blocks";
+    case div_method::halves: return "halves";
+    case div_method::hensel: return "hensel";
     }
     return "?";
 }

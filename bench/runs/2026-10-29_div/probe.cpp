@@ -2,8 +2,10 @@
 // The division methods' times per shape (docs/design/div.md section 5): a forced method, block length and residue, the
 // query and the execution per call (what the one-call path does), the median of 5 rounds of at least 100 us each, on
 // CPU 3 (run under pinrun.py at bh's pinned clock). Random a and b. Prints TSV: grid nb qn method s residue ns.
-// usage: probe GRID   (school | blocks | small | tiny | mid | ring | want | ab | fresh | pts)
+// usage: probe GRID   (school | blocks | small | tiny | mid | ring | want | ab | hensel | halves | fresh | pts)
 #include "api/div.hpp"
+#include "api/mul.hpp"
+#include "plan/bdiv.hpp"
 #include "region/region.hpp"
 #include <algorithm>
 #include <cmath>
@@ -12,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <sched.h>
+#include <tuple>
 #include <vector>
 
 using namespace sbn4;
@@ -53,6 +56,27 @@ static double timed(const vec &a, const vec &b, div_method m, size_t s, int resi
     for (double &x : v) {
         const double t0 = now();
         for (size_t i = 0; i < n; ++i) call();
+        x = (now() - t0) / double(n);
+    }
+    std::sort(v, v + 5);
+    return v[2];
+}
+
+// ns per call of f, median of 5 rounds of at least 100 us
+template <class F> static double bench(F f) {
+    f();
+    size_t n = 1;
+    for (;;) {
+        const double t0 = now();
+        for (size_t i = 0; i < n; ++i) f();
+        const double t = now() - t0;
+        if (t >= 1e5) break;
+        n = std::max<size_t>(n + 1, size_t(double(n) * 1.2e5 / std::max(t, 1.0)));
+    }
+    double v[5];
+    for (double &x : v) {
+        const double t0 = now();
+        for (size_t i = 0; i < n; ++i) f();
         x = (now() - t0) / double(n);
     }
     std::sort(v, v + 5);
@@ -248,6 +272,140 @@ int main(int argc, char **argv) {
                 }
             }
         }
+    } else if (g == "hensel") {   // q = a / b mod B^h: the schoolbook's bound (Newton's base and the plain schoolbook)
+        for (double lh = 2.0; lh <= 14.01; lh += 0.25) {
+            const size_t h = size_t(std::exp2(lh) + 0.5);
+            vec a(h), b(h), q(h);
+            for (auto &x : a) x = rnd();
+            for (auto &x : b) x = rnd();
+            b[0] |= 1;
+            for (size_t sm : {size_t(8), size_t(16), size_t(24), size_t(32), size_t(48), size_t(64), size_t(96), size_t(128),
+                              size_t(192), size_t(256), size_t(1) << 40}) {
+                if (sm > 4 * h && sm != (size_t(1) << 40)) continue;
+                if (sm == (size_t(1) << 40) && h > 4096) continue;
+                const mul_rule rule{&default_tuning(), 1, false};
+                const double t = bench([&] { bdiv_q(reg.exec(), q.data(), a.data(), b.data(), h, h, rule, sm); });
+                std::printf("hensel\t%zu\t%zu\t%.1f\n", h, sm == (size_t(1) << 40) ? 0 : sm, t);
+                std::fflush(stdout);
+            }
+        }
+    } else if (g == "halves") {   // divexact: single, blocks, halves at splits h = f qn (f = 1: Hensel alone)
+        for (double lb = 3.0; lb <= 14.01; lb += 0.5) {
+            const size_t nb = size_t(std::exp2(lb) + 0.5);
+            for (double r : {0.1, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0}) {
+                const size_t qn = std::max<size_t>(2, size_t(r * double(nb)));
+                if (double(qn) * double(nb) > 3e8) continue;
+                vec k(qn), b(nb);
+                for (auto &x : k) x = rnd();
+                for (auto &x : b) x = rnd();
+                b.back() |= 1;
+                k.back() = (k.back() >> 1) | 1;
+                vec a(qn + nb);
+                if (!sbn4::mul(reg.exec(), a.data(), k.data(), qn, b.data(), nb).ok()) return 4;
+                while (a.size() > nb && !a.back()) a.pop_back();
+                const size_t na = a.size(), q_n = na - nb + 1;
+                vec q(q_n);
+                auto one = [&](div_method m, size_t s, double f) {
+                    div_plan p;
+                    if (!div_query_method(na, nb, residue_want::exact, m, s, {reg.stack().room(1), 1}, p).ok()) return;
+                    const double t = bench([&] {
+                        div_plan pp;
+                        (void)div_query_method(na, nb, residue_want::exact, m, s, {reg.stack().room(1), 1}, pp);
+                        div_execute(pp, reg.exec(), q.data(), nullptr, a.data(), b.data());
+                    });
+                    if (!std::equal(k.begin(), k.begin() + std::min(q_n, qn), q.begin())) std::printf("WRONG\t");
+                    std::printf("halves\t%zu\t%zu\t%s\t%.2f\t%zu\t%.1f\n", nb, q_n, div_method_name(m), f, size_t(p.s), t);
+                    std::fflush(stdout);
+                };
+                one(div_method::single, 0, 0);
+                one(div_method::blocks, 0, 0);
+                for (double f : {0.25, 0.33, 0.5, 0.67, 0.75, 1.0}) one(div_method::halves, std::max<size_t>(1, size_t(f * double(q_n) + 0.5)), f);
+            }
+        }
+    } else if (g == "hq") {   // the query alone against query + execution (single, halves at h)
+        for (auto [nb, qn, h] : std::vector<std::tuple<size_t, size_t, size_t>>{{64, 65, 33}, {64, 65, 16}, {128, 129, 65}, {91, 137, 45},
+                                                                                {512, 513, 257}, {1024, 1025, 513}}) {
+            vec a(nb + qn - 1), b(nb), q(qn);
+            for (auto &x : a) x = rnd();
+            for (auto &x : b) x = rnd();
+            a.back() |= 1, b.back() |= 1;
+            const size_t na = a.size();
+            for (auto [m, s] : {std::pair<div_method, size_t>{div_method::single, 0}, {div_method::halves, h}}) {
+                const double tq = bench([&] {
+                    div_plan pp;
+                    (void)div_query_method(na, nb, residue_want::exact, m, s, {reg.stack().room(1), 1}, pp);
+                });
+                div_plan p;
+                (void)div_query_method(na, nb, residue_want::exact, m, s, {reg.stack().room(1), 1}, p);
+                const double te = bench([&] { div_execute(p, reg.exec(), q.data(), nullptr, a.data(), b.data()); });
+                std::printf("hq\t%zu\t%zu\t%s\t%zu\tquery %.1f\texecute %.1f\n", nb, qn, div_method_name(m), s, tq, te);
+                std::fflush(stdout);
+            }
+        }
+    } else if (g == "abx") {   // divexact: the dispatch of 4237fd3f (the quotient's) against hensel / halves, same run, per point
+        for (double lb = std::log2(3.0); lb <= 14.01; lb += 0.25) {
+            const size_t nb = size_t(std::exp2(lb) + 0.5);
+            for (double r : {0.05, 0.1, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 6.0}) {
+                const size_t qn = std::max<size_t>(1, size_t(r * double(nb)));
+                if (double(qn) * double(nb) > 3e8) continue;
+                vec k(qn), b(nb);
+                for (auto &x : k) x = rnd();
+                for (auto &x : b) x = rnd();
+                b.back() |= 1;
+                k.back() |= 1;
+                vec a(qn + nb);
+                if (!sbn4::mul(reg.exec(), a.data(), k.data(), qn, b.data(), nb).ok()) return 4;
+                while (a.size() > nb && !a.back()) a.pop_back();
+                const size_t na = a.size(), q_n = na - nb + 1;
+                vec q(q_n);
+                auto run = [&](div_method m, size_t s) {
+                    div_plan p;
+                    if (!div_query_method(na, nb, residue_want::exact, m, s, {reg.stack().room(1), 1}, p).ok()) return -1.0;
+                    const double t = bench([&] {
+                        div_plan pp;
+                        (void)div_query_method(na, nb, residue_want::exact, m, s, {reg.stack().room(1), 1}, pp);
+                        div_execute(pp, reg.exec(), q.data(), nullptr, a.data(), b.data());
+                    });
+                    if (!std::equal(k.begin(), k.begin() + std::min(q_n, qn), q.begin())) std::printf("WRONG\t");
+                    return t;
+                };
+                const div_method mo = div_method_for(na, nb, residue_want::quotient), mn = div_method_for(na, nb, residue_want::exact);
+                div_plan po, pn;
+                (void)div_query(na, nb, residue_want::quotient, {0, 1}, po);
+                (void)div_query(na, nb, residue_want::exact, {0, 1}, pn);
+                const size_t so = mo == div_method::blocks ? size_t(po.s) : 0, sn = mn == div_method::blocks || mn == div_method::halves ? size_t(pn.s) : 0;
+                const double tn = run(mn, sn), to = (mo == mn && so == sn) ? tn : run(mo, so);
+                std::printf("abx\t%zu\t%zu\t%.2f\t%s\t%zu\t%s\t%zu\t%.1f\t%.1f\n", nb, q_n, r, div_method_name(mo), so,
+                            div_method_name(mn), sn, to, tn);
+                std::fflush(stdout);
+            }
+        }
+    } else if (g == "hshort") {   // divexact on short divisors: the Hensel schoolbook against school, blocks, single
+        for (size_t nb : {3, 4, 5, 6, 8, 10, 12, 14, 16, 20, 24, 32})
+            for (size_t qn : {33, 64, 128, 256, 1024, 4096}) {
+                vec k(qn), b(nb);
+                for (auto &x : k) x = rnd();
+                for (auto &x : b) x = rnd();
+                b.back() |= 1;
+                k.back() |= 1;
+                vec a(qn + nb);
+                if (!sbn4::mul(reg.exec(), a.data(), k.data(), qn, b.data(), nb).ok()) return 4;
+                while (a.size() > nb && !a.back()) a.pop_back();
+                const size_t na = a.size();
+                vec q(na - nb + 1);
+                for (auto [m, s] : std::vector<std::pair<div_method, size_t>>{{div_method::hensel, 0}, {div_method::school, 0},
+                                                                              {div_method::blocks, 0}, {div_method::single, 0}}) {
+                    div_plan p;
+                    if (!div_query_method(na, nb, residue_want::exact, m, s, {reg.stack().room(1), 1}, p).ok()) continue;
+                    const double t = bench([&] {
+                        div_plan pp;
+                        (void)div_query_method(na, nb, residue_want::exact, m, s, {reg.stack().room(1), 1}, pp);
+                        div_execute(pp, reg.exec(), q.data(), nullptr, a.data(), b.data());
+                    });
+                    std::printf("hshort\t%zu\t%zu\t%s\t%.1f\n", nb, na - nb + 1, div_method_name(m), t);
+                    std::fflush(stdout);
+                }
+            }
     } else if (g == "ring") {   // the residue: low against a ring
         for (size_t nb : {96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 4096, 8192, 32768})
             for (size_t qn : {size_t(1), nb / 8, nb / 2, nb, 4 * nb}) {
