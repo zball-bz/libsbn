@@ -8,6 +8,7 @@
 #include "plan/residue.hpp"
 #include "plan/mulmid.hpp"
 #include "plan/radix_powers.hpp"
+#include "plan/spectrum.hpp"
 #include "gen/radix_recip10.hpp"
 #include <algorithm>
 #include <type_traits>
@@ -53,6 +54,9 @@ struct tree_shape {
     int batch_class[max_batches];
     unsigned batches = 0;
     bool ok = true;
+    uint64_t nodes[max_classes];        // the tree's nodes of each class
+    bool stored[max_powers];            // P(m)'s spectrum stored (plan_spectra)
+    spectrum_plan sp[max_powers];
 
     unsigned power_of(uint64_t m) noexcept {
         for (unsigned j = 0; j < powers; ++j)
@@ -108,12 +112,64 @@ struct tree_shape {
     }
 };
 
+// The powers whose middle products run on their stored spectra (docs/design/radix.md section 4: every node of a level
+// multiplies by the same P): those at least four nodes use, or two of at least 1024 limbs (ab_spectra*), where the
+// middle product's route is PQ16 (its ring or fold;
+// spectrum_query_on with every class's use, on the route's ranks). Then the subtrees' frames again, with the
+// applications' frames for those.
+constexpr size_t stored_min_limbs = 192;   // below it the middle product's route is never PQ16 (no query)
+void plan_spectra(tree_shape &t, const mul_rule &rule) noexcept {
+    bool any = false;
+    for (unsigned j = 0; j < t.powers; ++j) {
+        t.stored[j] = false;
+        any = any || cr::power_limbs(t.b, t.power_m[j]) >= stored_min_limbs;
+    }
+    if (!any) return;   // classify's frames stand
+    unsigned order[max_classes];   // by decreasing size: a class's parents come first
+    for (unsigned j = 0; j < t.count; ++j) order[j] = j, t.nodes[j] = 0;
+    std::sort(order, order + t.count, [&](unsigned x, unsigned y) { return t.c[x].n > t.c[y].n; });
+    t.nodes[0] = 1;
+    for (unsigned i = 0; i < t.count; ++i) {
+        const node_class &k = t.c[order[i]];
+        if (!k.leaf) t.nodes[k.left] += t.nodes[order[i]], t.nodes[k.right] += t.nodes[order[i]];
+    }
+    for (unsigned j = 0; j < t.powers; ++j) {
+        t.stored[j] = false;
+        spectrum_use uses[max_classes];
+        unsigned nu = 0;
+        uint64_t total = 0;
+        size_t an = 0, p = 0;
+        for (unsigned i = 0; i < t.count; ++i) {
+            const node_class &k = t.c[i];
+            if (k.leaf || k.power != j) continue;
+            uses[nu++] = {uint64_t(k.an), uint64_t(k.p), spectrum_mode::middle};
+            total += t.nodes[i];
+            an = std::max(an, k.an), p = k.p;
+        }
+        if (total < 2 || (total < 4 && p < 1024) || p < stored_min_limbs) continue;   // two small uses do not repay it
+        mulmid_plan mp;
+        if (!mulmid_query(an, p, mul_limits{0, rule.threads}, mp, *rule.tu).ok() ||
+            (mp.tier != uint8_t(mulmid_tier::pq16_ring) && mp.tier != uint8_t(mulmid_tier::pq16_fold)))
+            continue;
+        const unsigned w = mp.product.width >= 8 ? 8 : mp.product.width >= 4 ? 4 : mp.product.width >= 2 ? 2 : 1;
+        t.stored[j] = spectrum_query_on(plan_shape(mp.product), uses, nu, t.sp[j], *rule.tu, w).ok();
+    }
+    for (unsigned i = t.count; i-- > 0;) {   // children first
+        node_class &k = t.c[order[i]];
+        if (k.leaf) continue;
+        const uint64_t middle = t.stored[k.power] ? t.sp[k.power].apply_bytes : k.middle;
+        k.bytes = std::max(t.c[k.left].bytes, limbs_bytes(k.Lr + 1) + (k.pad ? limbs_bytes(k.an) : 0) +
+                                                  std::max(middle, t.c[k.right].bytes));
+    }
+}
+
 void shape_of(tree_shape &t, unsigned base, uint64_t F, const mul_rule &rule) noexcept {
     (void)cr::base_info_of(base, t.b);
     t.F = F;
     t.seed = F;
     while (t.seed > leaf_fragments) t.seed = (t.seed + 1) / 2;
     (void)t.classify(F, rule);
+    plan_spectra(t, rule);
 }
 
 // The powers in ascending order; each P(m) whose P(m / 2) is among them is its square (the ladder s0 2^j), the others
@@ -231,6 +287,8 @@ struct run {
     const mul_rule &rule;
     uint8_t *out;
     const limb *power[max_powers];
+    const void *tables[max_powers];   // the stored spectra's tables and spectra (tree_setup)
+    void *spec[max_powers];
     batch batches[max_batches];
     frame *leaf_space;
     uint64_t *first, *overlap, *group_start, *group_n;
@@ -277,9 +335,14 @@ void node(run &r, int ci, const limb *Y, uint64_t s) noexcept {
         a = Y + (w - k.p);
     }
     limb *R = r.e.stack.take<limb>(k.Lr + 1);
-    mulmid_plan mp;
-    (void)mulmid_query(k.an, k.p, mul_limits{0, r.rule.threads}, mp, *r.rule.tu);
-    mulmid_execute(mp, r.e, R, a, r.power[k.power], *r.rule.tu);
+    if (r.t.stored[k.power]) {
+        spectrum_apply(r.t.sp[k.power], r.tables[k.power], r.e, R, a, k.an, r.spec[k.power], r.power[k.power], k.p,
+                       spectrum_mode::middle, *r.rule.tu);
+    } else {
+        mulmid_plan mp;
+        (void)mulmid_query(k.an, k.p, mul_limits{0, r.rule.threads}, mp, *r.rule.tu);
+        mulmid_execute(mp, r.e, R, a, r.power[k.power], *r.rule.tu);
+    }
     node(r, k.right, R + 1, s + k.nl);
 }
 
@@ -304,6 +367,11 @@ void tree_bytes(const tree_shape &t, const mul_rule &rule, uint64_t &kept, uint6
         leaf_scratch = std::max<uint64_t>(leaf_scratch, cr::fraction_block_tree_scratch_bytes(unsigned(k.L), unsigned(k.n)));
     }
     kept += take_bytes(leaf_scratch) + 4 * limbs_bytes(root.leaves);
+    for (unsigned j = 0; j < t.powers; ++j)
+        if (t.stored[j]) {
+            kept += t.sp[j].table_bytes + take_bytes(t.sp[j].spectrum_bytes);
+            build = std::max(build, t.sp[j].forward_bytes);
+        }
     transient = std::max(build, root.bytes);
 }
 
@@ -321,6 +389,12 @@ void tree_setup(run &r, frame &leaf_space_out) noexcept {
         if (half[j] < 0) radix_power(e, p, t.b, t.power_m[j], r.rule);
         else radix_power_square(e, p, r.power[half[j]], t.b, t.power_m[half[j]], r.rule);
         r.power[j] = p;
+    }
+    for (unsigned j = 0; j < t.powers; ++j) {   // the stored spectra
+        if (!t.stored[j]) continue;
+        r.tables[j] = spectrum_tables(t.sp[j], e.stack, e.team);
+        r.spec[j] = e.stack.take(size_t(t.sp[j].spectrum_bytes), 64);
+        spectrum_forward(t.sp[j], r.tables[j], e, r.spec[j], r.power[j], cr::power_limbs(t.b, t.power_m[j]));
     }
     size_t leaf_scratch = 0;
     for (unsigned j = 0; j < t.batches; ++j) {
