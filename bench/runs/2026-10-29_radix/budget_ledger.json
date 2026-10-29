@@ -1,0 +1,46 @@
+{
+ "format_fraction-v4-1029k": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "format_fraction-v4-1029k",
+    "spent_s": 72.9,
+    "t": 1793277842.468689
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "format_int-v4-1029k": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "format_int-v4-1029k",
+    "spent_s": 86.97,
+    "t": 1793277754.8745465
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "parse_fraction-v4-1029k": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "parse_fraction-v4-1029k",
+    "spent_s": 85.54,
+    "t": 1793277971.4465835
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "parse_int-v4-1029k": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "parse_int-v4-1029k",
+    "spent_s": 54.67,
+    "t": 1793277916.1745036
+   }
+  ],
+  "total_s": 1200.0
+ }
+}

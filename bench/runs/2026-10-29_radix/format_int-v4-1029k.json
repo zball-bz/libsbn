@@ -1,0 +1,76 @@
+{
+ "name": "format_int-v4-1029k",
+ "operations": [
+  "format_int"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-radix/build/native/bench/perf_radix_v4",
+ "impls": {
+  "v4.format": {
+   "lib": "libsbn",
+   "ver": "v4-1029k",
+   "code": "964e6e488113e1d7",
+   "desc": "libsbn v4, branch radix (code 964e6e488113e1d7): sbn4::format, EXACT integer (exponent 0): the root (4(a + b^(64F)) + 3) / (4 b^(64F)) by one fp::div, then the scaled remainder tree of middle products (mulmid) on fragments of 64 digits with two-sided seams; IFMA block leaves (v3); no small direct methods yet; docs/design/radix.md",
+   "arena": false,
+   "min": 1,
+   "max": 1048576,
+   "model": [
+    [
+     1,
+     2e-07
+    ],
+    [
+     16,
+     2.9e-07
+    ],
+    [
+     1024,
+     5.26e-05
+    ],
+    [
+     8192,
+     0.000489
+    ],
+    [
+     65536,
+     0.00582
+    ],
+    [
+     1048576,
+     0.16
+    ],
+    [
+     16777216,
+     2.4
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1",
+   "impls": [
+    "v4.format"
+   ]
+  }
+ ],
+ "grid": {
+  "min": 1,
+  "max": 1048576,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261017,
+ "budget_s": 1200,
+ "method_key": "format_int-v4-1029k",
+ "method_budget_s": 1200,
+ "tags": [
+  "v4-radix"
+ ],
+ "oracle": "residue",
+ "point_procs": 3,
+ "layouts": 8
+}
