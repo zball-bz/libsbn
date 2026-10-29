@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Radix conversion probe (docs/design/radix.md): per call (query + execute, the one-call path), median of 5 rounds of at
 // least 100 us, CPU 3, run under ../2026-10-29_div/pinrun.py. Prints TSV: op n digits ns. n = the value's limbs (bh's x):
-// parse_int digits = ceil(64 n / log2 10), decimal ASCII.
-// usage: probe parse N ...
+// parse_int digits = ceil(64 n / log2 10), decimal ASCII; format (format_fraction) digits = floor(64 n / log2 10) of a
+// random fraction of n limbs.
+// usage: probe parse|format N ...
+#include "plan/radix_format.hpp"
 #include "plan/radix_parse.hpp"
 #include "region/region.hpp"
 #include <algorithm>
@@ -62,6 +64,14 @@ int main(int argc, char **argv) {
                 if (!plan::radix_parse_int(reg.exec(), out.data(), digits.data(), d, dp, rule)) std::abort();
             });
             std::printf("parse\t%zu\t%llu\t%.1f\n", n, (unsigned long long)d, t);
+            std::fflush(stdout);
+        } else if (op == "format") {
+            const uint64_t d = uint64_t(double(n) * 64 / std::log2(10.0));
+            std::vector<core::limb> y(n);
+            for (auto &v : y) v = rnd();
+            std::vector<uint8_t> out(64 * plan::radix_fragments(d));
+            const double t = bench([&] { plan::radix_format_fraction(reg.exec(), out.data(), y.data(), n, d, dp, rule); });
+            std::printf("format\t%zu\t%llu\t%.1f\n", n, (unsigned long long)d, t);
             std::fflush(stdout);
         }
     }

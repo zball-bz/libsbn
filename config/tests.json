@@ -81,6 +81,18 @@
    ]
   },
   {
+   "name": "radix_format_gate",
+   "sources": [
+    {
+     "path": "tests/gate/radix_format_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
    "name": "div_short_gate",
    "sources": [
     {

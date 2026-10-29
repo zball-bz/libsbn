@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Fraction formatting (plan/radix_format.hpp; docs/design/radix.md section 3): the digits of f = y / B^yn are exactly
+// floor(f b^D) (EXACT). To 30000 digits against digits extracted with u128 loops (y times b, carry out); beyond, the
+// digit string N (by plan::radix_parse_int, its own gate) satisfies N B^yn <= y b^D < (N + 1) B^yn, b^D by squares
+// with sbn4::mul in this file. Bases 3, 5, 7, 10, 12, 36, 63 with digit values, decimal ASCII and an alphabet; every
+// D 1..200 (and 64 F +- 1), quarter octaves to 2^20 digits for decimal; fractions random, all ones, zero, single bits,
+// terminating (low limbs zero) and within one unit of a terminating base-b fraction on both sides (the certification
+// and the seams' carries). Each call in a frame of exactly radix_format_fraction_bytes ending at a PROT_NONE page,
+// nothing allocated, the frame rewound; the bytes past D untouched by the check (the call may write 64 F).
+#include "api/mul.hpp"
+#include "plan/radix_format.hpp"
+#include "plan/radix_parse.hpp"
+#include "region/region.hpp"
+#include "support/gate.hpp"
+#include "support/oracle.hpp"
+#include <cmath>
+#include <cstring>
+#include <sys/mman.h>
+#include <vector>
+
+namespace {
+
+using sbn4::core::limb;
+namespace cr = sbn4::core::radix;
+using u128 = unsigned __int128;
+using vec = std::vector<limb>;
+gate::rng R(0xf0a7);
+sbn4::region reg;
+uint8_t *guard = nullptr;
+constexpr size_t guard_room = size_t(1) << 29;
+unsigned cases, exact_cases, bound_cases;
+const char alphabet[] = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ+";
+
+uint64_t mul_1(limb *x, size_t n, uint64_t m) {
+    uint64_t carry = 0;
+    for (size_t j = 0; j < n; ++j) {
+        const u128 t = u128(x[j]) * m + carry;
+        x[j] = limb(t);
+        carry = uint64_t(t >> 64);
+    }
+    return carry;
+}
+
+vec product(const vec &a, const vec &b) {
+    vec p(a.size() + b.size());
+    if (a.size() * b.size() <= 250000) oracle::mul(p.data(), a.data(), a.size(), b.data(), b.size());
+    else CHECK(sbn4::mul(reg.exec(), p.data(), a.data(), a.size(), b.data(), b.size()).ok());
+    return p;
+}
+vec trim(vec x) {
+    while (x.size() > 1 && !x.back()) x.pop_back();
+    return x;
+}
+// base^D by squares and products (independent of plan/radix_powers).
+vec power(unsigned base, uint64_t D) {
+    vec r{1}, b{base};
+    for (uint64_t e = D; e; e >>= 1) {
+        if (e & 1) r = trim(product(r, b));
+        if (e > 1) b = trim(product(b, b));
+    }
+    return r;
+}
+int compare(const vec &x, const vec &y) {
+    const vec a = trim(x), b = trim(y);
+    if (a.size() != b.size()) return a.size() < b.size() ? -1 : 1;
+    for (size_t j = a.size(); j-- > 0;)
+        if (a[j] != b[j]) return a[j] < b[j] ? -1 : 1;
+    return 0;
+}
+
+void one(const vec &y, uint64_t D, const cr::DigitPlan &dp) {
+    using namespace sbn4::plan;
+    const size_t yn = y.size();
+    const mul_rule rule{&default_tuning(), 1, false};
+    const uint64_t F = radix_fragments(D);
+    const uint64_t bytes = radix_format_fraction_bytes(dp.base, D, yn, rule);
+    CHECK(bytes <= guard_room);
+    std::vector<uint8_t> out(64 * F + 2, 0xcd);
+    sbn4::frame f(guard + guard_room - bytes, bytes);
+    allocation_watch_start();
+    radix_format_fraction(sbn4::exec{f}, out.data() + 1, y.data(), yn, D, dp, rule);
+    CHECK(allocation_watch_stop() == 0 && f.used() == 0);
+    CHECK_MSG(out[0] == 0xcd && out[64 * F + 1] == 0xcd, "radix format bounds base %u D %llu", dp.base, (unsigned long long)D);
+    ++cases;
+    if (D <= 30000) {
+        vec x(y);
+        bool same = true;
+        for (uint64_t j = 0; j < D && same; ++j) same = out[1 + j] == dp.encode[mul_1(x.data(), yn, dp.base)];
+        CHECK_MSG(same, "radix format exact base %u D %llu yn %zu", dp.base, (unsigned long long)D, yn);
+        ++exact_cases;
+        return;
+    }
+    // N B^yn <= y b^D < (N + 1) B^yn
+    vec N(radix_int_limbs(dp.base, D));
+    const uint64_t pb = radix_parse_int_bytes(dp.base, D, rule);
+    sbn4::frame g(guard + guard_room - pb, pb);
+    CHECK(radix_parse_int(sbn4::exec{g}, N.data(), out.data() + 1, D, dp, rule));
+    const vec bD = power(dp.base, D), yb = product(y, bD);
+    vec lo(yn, 0), hi(yn, 0);
+    lo.insert(lo.end(), N.begin(), N.end());
+    vec N1(N);
+    N1.push_back(0);
+    for (size_t j = 0; j < N1.size() && ++N1[j] == 0; ++j) {}
+    hi.insert(hi.end(), N1.begin(), N1.end());
+    CHECK_MSG(compare(lo, yb) <= 0 && compare(yb, hi) < 0, "radix format bound base %u D %llu", dp.base, (unsigned long long)D);
+    ++bound_cases;
+}
+
+// A fraction of yn limbs by pattern; 4 and 5 sit one unit below / above a terminating base-b fraction c / b^m.
+vec make(size_t yn, unsigned pattern, unsigned base, uint64_t m) {
+    vec y(yn, 0);
+    switch (pattern % 6) {
+    case 0: for (auto &v : y) v = R(); break;
+    case 1: for (auto &v : y) v = ~limb(0); break;
+    case 2: break;
+    case 3: y[yn - 1] = limb(1) << R.below(64); if (yn > 1 && R.below(2)) y[R.below(unsigned(yn))] |= 1; break;
+    default: {   // c / b^m rounded to yn limbs, minus or plus one unit: y = floor(c B^yn / b^m) + (0 | 1) - (1 | 0)
+        vec bm{1};
+        for (uint64_t j = 0; j < m; ++j) bm.push_back(0), bm.back() = mul_1(bm.data(), bm.size() - 1, base);
+        bm = trim(bm);
+        // y = floor(B^yn c / b^m) with c = 1: a long division of B^yn by b^m, by digits of y (schoolbook on u128 is too
+        // slow for long b^m; m is small here)
+        vec num(yn + 1, 0);
+        num[yn] = 1;
+        vec q(yn + 1, 0);
+        if (bm.size() == 1) {
+            u128 r = 0;
+            for (size_t j = yn + 1; j-- > 0;) {
+                const u128 cur = r << 64 | num[j];
+                q[j] = limb(cur / bm[0]);
+                r = cur % bm[0];
+            }
+        } else {
+            q[0] = 1;
+        }
+        for (size_t j = 0; j < yn; ++j) y[j] = q[j];
+        if (pattern % 6 == 4) {
+            for (size_t j = 0; j < yn && y[j]-- == 0; ++j) {}
+        } else {
+            for (size_t j = 0; j < yn && ++y[j] == 0; ++j) {}
+        }
+        break;
+    }
+    }
+    return y;
+}
+
+// The seam rule and the digit steps on synthetic inputs: every delta in [-2, 1] around both ends of b^8, and +-1 with
+// wrap-around against integer arithmetic.
+void seam_rule(const cr::DigitPlan &dp) {
+    const uint64_t b8 = dp.b8;
+    for (uint64_t f : {uint64_t(0), uint64_t(1), uint64_t(2), b8 / 2, b8 - 3, b8 - 2, b8 - 1, R() % b8})
+        for (int64_t delta = -2; delta <= 1; ++delta) {
+            const uint64_t o = uint64_t((int64_t(f) + delta + int64_t(b8)) % int64_t(b8));
+            const int64_t s = int64_t(f) + delta;
+            const int want = s < 0 ? -1 : s >= int64_t(b8) ? 1 : 0;
+            CHECK_MSG(sbn4::plan::radix_seam_carry(o, f, b8) == want, "seam rule base %u f %llu delta %lld", dp.base,
+                      (unsigned long long)f, (long long)delta);
+        }
+    for (unsigned trial = 0; trial < 64; ++trial)
+        for (int dir : {1, -1}) {
+            const size_t n = 1 + R.below(20);
+            std::vector<unsigned> v(n);
+            for (auto &d : v) d = trial == 0 ? 0 : trial == 1 ? dp.base - 1 : unsigned(R() % dp.base);
+            std::vector<uint8_t> bytes(n);
+            for (size_t j = 0; j < n; ++j) bytes[j] = dp.encode[v[j]];
+            sbn4::plan::radix_step_digits(bytes.data(), n, dp, dir);
+            // v +- 1 modulo base^n, digit by digit
+            for (size_t j = n; j-- > 0;) {
+                if (dir > 0) {
+                    if (v[j] + 1 < dp.base) { ++v[j]; break; }
+                    v[j] = 0;
+                } else {
+                    if (v[j]) { --v[j]; break; }
+                    v[j] = dp.base - 1;
+                }
+            }
+            bool same = true;
+            for (size_t j = 0; j < n; ++j) same = same && bytes[j] == dp.encode[v[j]];
+            CHECK_MSG(same, "step digits base %u dir %d", dp.base, dir);
+        }
+}
+
+}  // namespace
+
+int main() {
+    const double t0 = gate::seconds();
+    sbn4::region_options o;
+    o.bytes = uint64_t(1) << 31;
+    CHECK(reg.create(o).ok());
+    guard = static_cast<uint8_t *>(mmap(nullptr, guard_room + 4096, PROT_READ | PROT_WRITE,
+                                        MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
+    CHECK(guard != MAP_FAILED && mprotect(guard + guard_room, 4096, PROT_NONE) == 0);
+    const bool slow = gate::asan || gate::tsan;
+    for (unsigned base : {3u, 5u, 7u, 10u, 12u, 36u, 63u}) {
+        cr::DigitPlan values{}, text{};
+        CHECK(cr::digit_plan_init(values, base, nullptr));
+        CHECK(cr::digit_plan_init(text, base, reinterpret_cast<const uint8_t *>(alphabet)));
+        seam_rule(values);
+        seam_rule(text);
+        for (uint64_t D = 1; D <= 200; ++D)
+            for (unsigned pattern = 0; pattern < 6; ++pattern) {
+                const size_t yn = 1 + size_t((D + pattern) % 5);
+                one(make(yn, pattern, base, 1 + D % 7), D, pattern % 2 ? text : values);
+            }
+        for (uint64_t F : {3u, 7u, 16u, 17u, 31u, 33u, 64u, 100u})
+            for (int64_t d : {-1, 0, 1})
+                for (unsigned pattern = 0; pattern < 6; ++pattern) {
+                    const uint64_t D = 64 * F + uint64_t(d);
+                    const size_t yn = size_t(D * 6 / 64 + 2 + pattern);
+                    one(make(yn, pattern, base, 3), D, text);
+                }
+    }
+    cr::DigitPlan ascii{};
+    CHECK(cr::digit_plan_init(ascii, 10, reinterpret_cast<const uint8_t *>("0123456789")));
+    for (int i = 40; i <= (slow ? 56 : 80); ++i) {   // quarter octaves 2^10 .. 2^20 digits, decimal
+        const uint64_t D = uint64_t(std::llround(std::pow(2.0, i / 4.0)));
+        for (unsigned pattern : {0u, 1u, 4u}) {
+            const size_t yn = size_t(double(D) * std::log2(10.0) / 64) + 2;
+            one(make(yn, pattern, 10, 2), D, ascii);
+        }
+    }
+    std::printf("radix_format_gate: %u fractions formatted (%u exact digit by digit, %u by the round-trip bound); %.2f s\n", cases,
+                exact_cases, bound_cases, gate::seconds() - t0);
+    CHECK(exact_cases && bound_cases);
+    return gate::finish("radix_format_gate");
+}
