@@ -114,5 +114,33 @@
    }
   ],
   "total_s": 1200.0
+ },
+ "yc:approx_div-pinned-1029": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "approx_div-yc-pinned",
+    "spent_s": 15.52,
+    "t": 1793243937.0428033
+   },
+   {
+    "done": true,
+    "spec": "approx_div-yc-pinned",
+    "spent_s": 42.8,
+    "t": 1793243965.3032734
+   }
+  ],
+  "total_s": 120.0
+ },
+ "yc:divrem-pinned-1029": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "divrem-yc-pinned",
+    "spent_s": 50.13,
+    "t": 1793244048.8704574
+   }
+  ],
+  "total_s": 120.0
  }
 }
