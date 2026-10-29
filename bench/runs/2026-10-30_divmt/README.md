@@ -25,3 +25,36 @@ execute), median of 5 rounds of at least 100 us. No binaries kept.
 | ratio2.tsv | + spectrum_query width (rings on shapes the team splits) | nb 4096-16384 blocks 0.57-0.81 on teams; nb 1024 1.04-1.07 (-> residue_team_min 4096) |
 | tlen1.tsv, tlen2.tsv | + team copies in div/sqrt/residue, residue_team_min | block counts at nb 16K-524K, qn/nb 0.5..3, W1/W8/W16 -> div_block_long |
 | radixw1.tsv | the above, radix cap off | 16 ranks overtake 8: format int ~262K limbs, fraction ~65K, parse 8192 |
+
+## bh (pinned clock; perfrun-v2 and fpbench v4-fpbench-2)
+
+- v4-1030d: the code before this work (2a724a01, rebuilt in this worktree: the same archive, code bdf43b4cb6db7084, so the
+  1030d radix curves are its own); v4-1030e: 060df606 (code dd4f714a03b53870). Specs `specs/`, scripts `run_1030.sh`
+  (perfrun; 60 s between runs since the second batch) and `run_fp_1030.sh` (fpbench, 16 then 8 ranks, old and new
+  interleaved). Drivers and timers built for the runs and deleted after them (identities in the specs' code).
+- Hygiene: six runs had a sibling or the server above the limits (div old W16 twice, divrem old W4, format_fraction new
+  W16, parse_fraction new W1 twice); tagged invalid and re-timed by single-mode specs (`*-retime.json`).
+- New / old (CROSS, different runs):
+
+| method | mode | 4K-16K | 16K-65K | 65K-131K (fp: 65K-262K) | 131K-262K (fp: 262K-1M) | 262K-623K (fp: 1M-4M) |
+|---|---|---|---|---|---|---|
+| divrem ratio 2 | W4 / W8 / W16 | 0.69 / 0.60 / 0.59 | 0.53 / 0.41 / 0.42 | 0.45 / 0.33 / 0.34 | 0.40 / 0.27 / 0.28 | 0.41 / 0.30 / 0.31 |
+| divrem ratio 3 | W4 / W8 / W16 | 0.65 / 0.55 / 0.55 | 0.49 / 0.38 / 0.38 | 0.42 / 0.31 / 0.31 | 0.35 / 0.23 / 0.25 | 0.37 / 0.27 / 0.28 |
+| div ratio 2 | W4 / W8 / W16 | 0.99 / 0.99 / 0.99 | 0.97 / 0.96 / 0.95 | 0.96 / 0.93 / 0.92 | 0.95 / 0.92 / 0.90 | 0.96 / 0.95 / 0.92 |
+| div ratio 3 | W4 / W8 / W16 | 0.65 / 0.55 / 0.55 | 0.51 / 0.38 / 0.38 | 0.43 / 0.32 / 0.32 | 0.35 / 0.23 / 0.25 | 0.36 / 0.27 / 0.27 |
+| inv, fdiv, fsqrt | hot-w8 / hot-w16 | 0.99-1.01 | 0.97-1.00 | 0.94-0.99 | 0.93-0.98 | 0.92-0.96 |
+
+- W1, long divisors (x 98304..623487, ratios 1.5, 2, 2.5, 3, 4): ratios 3 and 4 0.96-0.98 from 131072 (fewer blocks),
+  the others 0.998-1.003 (the same block counts); ratio 1.75 (the 1.38x case of tlen2) is not on bh's grid.
+- Speed-up over W1 (new; old in brackets), x 131K-262K: divrem ratio 2 W8 0.21 (0.77), W16 0.22 (0.77); div ratio 2
+  W16 0.22 (0.24). W16 equals W8 for division: below k 524288 the fp ops' products are NTT48 Flat on 8 workers on
+  16 ranks (the middle product's team route; mulmid alone W16/W8 0.89 at 131K-262K, 0.60 at 262K-623K), Bailey on 16
+  from 524288 (fp W16/W8 0.69-0.72 at 1M-4M).
+- Radix, new / old: W1 1.00 (parse_fraction 0.95 at 262K-1M digits; parse_int 1.016 at 1-4095 digits, within run-to-run
+  noise); W16 format_int 0.85 / 0.83 / 0.90 / 0.74 (4K-16K / 16K-65K / 65K-262K / 262K-1M limbs), format_fraction 0.86 /
+  0.98 / 1.00 / 0.86, parse_int (digits) 0.95 / 1.00 / 0.83 / 0.42, parse_fraction 0.82 / 0.68 / 0.51 / 0.32. W16 / W8
+  new: format_int 1.00 to 262K, 0.84 above (old 1.18 / 1.19 / 1.07 / 0.89); format_fraction 1.00 / 1.00 / 0.90 / 0.72.
+  parse_fraction W16 / W1: 0.51 / 0.33 / 0.23 / 0.21 (old 0.62 / 0.49 / 0.45 / 0.61).
+- Smoothness (`curves/`, performance_metrics.py): W1 long divrem ratio 3 adjacent max 0.10 (old 0.11); divrem W16 ratio
+  2 adjacent p95 0.16, max 0.29, ripple 0.34 (old 0.31, 0.40, 0.54): the steps at 96785 -> 101070 (PQ16 ring -> NTT48
+  ring) and 162K, 185K, 298K, 355K (the NTT48 rings' lengths on a team).

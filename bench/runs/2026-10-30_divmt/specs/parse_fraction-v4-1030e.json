@@ -1,0 +1,76 @@
+{
+ "name": "parse_fraction-v4-1030e",
+ "operations": [
+  "parse_fraction"
+ ],
+ "driver": "/tmp/claude-1000/-home-dev-bigint-libsbn-v3-u52/fb056836-322c-4d49-ad98-05a81dc42c9b/scratchpad/new1030e/perf_radix_v4",
+ "impls": {
+  "v4.parse": {
+   "lib": "libsbn",
+   "ver": "v4-1030e",
+   "code": "dd4f714a03b53870",
+   "desc": "libsbn v4, branch radix 060df606 (code dd4f714a03b53870): division on teams (composites' NTT48 products, rings and Y's spectrum planned for the team, the caller's copies on 8 ranks), long divisors in fewer, longer blocks (one block to nb, 3 nb / 5, 3 nb / 4), radix on at most 8 ranks below the sizes where 16 overtook 8; sbn4::parse, pure fraction: the digits as an integer F (the parse tree, stored ladder spectra), then one plan::div of (F + b^d) 2^(bits - t d) by o^d, minus 2^bits; small odd pow",
+   "arena": false,
+   "min": 1,
+   "max": 1048576,
+   "model": [
+    [
+     1,
+     4e-07
+    ],
+    [
+     16,
+     5.5e-07
+    ],
+    [
+     1024,
+     5.77e-05
+    ],
+    [
+     8192,
+     0.000565
+    ],
+    [
+     65536,
+     0.00641
+    ],
+    [
+     1048576,
+     0.16
+    ],
+    [
+     16777216,
+     2.5
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1",
+   "impls": [
+    "v4.parse"
+   ]
+  }
+ ],
+ "grid": {
+  "min": 1,
+  "max": 1048576,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261017,
+ "budget_s": 1200,
+ "method_key": "parse_fraction-v4-1030d",
+ "method_budget_s": 1200,
+ "tags": [
+  "divmt-1030"
+ ],
+ "oracle": "residue",
+ "point_procs": 3,
+ "layouts": 8
+}
