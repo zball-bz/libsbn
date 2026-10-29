@@ -36,20 +36,79 @@ uint64_t apply_need(core::pq16_shape s, const spectrum_use &u, uint64_t deficit,
     return 0;
 }
 
-// The plan on the admitted shape w if it runs every use (cost: the model's; deficit: the folds' limbs).
-bool plan_on(const gen::pq16_admitted &w, uint64_t ring, const spectrum_use *uses, unsigned nuses, double &cost,
+// spectrum_admits; listed: s is an envelope entry, so admitted (pq16_supported's search of the envelope skipped).
+bool admits(core::pq16_shape s, const spectrum_use &u, uint64_t &deficit, bool listed) noexcept {
+    const uint64_t c = core::pq16_ring_limbs(s), t = u.an + u.bn;
+    uint64_t lo = 0, hi = 0;
+    deficit = 0;
+    if (!u.an || !u.bn) return false;
+    switch (u.mode) {
+    case spectrum_mode::linear:
+        if (t <= c) return listed ? core::pq16_code_supported(s, size_t(u.an), size_t(u.bn))
+                                  : core::pq16_supported(s, size_t(u.an), size_t(u.bn));
+        deficit = t - c;   // the fold: the low deficit limbs by a short product (below the longer operand)
+        if (deficit > c / fold_deficit_div || deficit >= std::max(u.an, u.bn) || u.an > c || u.bn > c) return false;
+        return core::pq16_cyclic_code_supported(s, size_t(u.an), size_t(u.bn)) && core::pq16_fold_range(s, lo, hi) &&
+               t >= lo && t <= hi;
+    case spectrum_mode::ring:
+        if (u.an > c || u.bn > c || !core::pq16_cyclic_code_supported(s, size_t(u.an), size_t(u.bn))) return false;
+        if (t <= c)   // no wrap: the linear admission
+            return listed ? core::pq16_code_supported(s, size_t(u.an), size_t(u.bn))
+                          : core::pq16_supported(s, size_t(u.an), size_t(u.bn));
+        return core::pq16_fold_range(s, lo, hi) && t >= lo && t <= hi;
+    case spectrum_mode::middle:
+        if (u.an < u.bn) return false;
+        if (u.an + 1 <= c) return mulmid_pq16_runs(s, size_t(u.an), size_t(u.bn));
+        deficit = u.an + 1 - c;
+        return deficit <= c / fold_deficit_div && mulmid_pq16_fold_runs(s, size_t(u.an), size_t(u.bn));
+    }
+    return false;
+}
+
+// The plan on the admitted shape w if it runs every use (cost, when asked: the model's; deficit: the folds' limbs).
+bool plan_on(const gen::pq16_admitted &w, uint64_t ring, const spectrum_use *uses, unsigned nuses, double *cost,
              uint64_t &deficit) noexcept {
     const core::pq16_shape s{w.nfull, w.branch, w.radix, false, core::pq16::Recipe(w.recipe), w.bits, w.balanced};
     const uint64_t c = core::pq16_ring_limbs(s);
     if (c < ring) return false;
-    cost = 0, deficit = 0;
+    if (cost) *cost = 0;
+    deficit = 0;
     for (unsigned j = 0; j < nuses; ++j) {
         uint64_t d = 0;
-        if (!spectrum_admits(s, uses[j], d)) return false;
+        if (!admits(s, uses[j], d, true)) return false;
         deficit += d;
-        cost += core::pq16::native_cost_of(s, size_t(std::min(uses[j].an, c)), size_t(uses[j].bn));
+        if (cost) *cost += core::pq16::native_cost_of(s, size_t(std::min(uses[j].an, c)), size_t(uses[j].bn));
     }
     return true;
+}
+
+// The first envelope entry of at least n points (the envelope is sorted by points, then radix, recipe, bits and
+// balance; spectrum_query scanned from the first entry: 150-480 ns a call at rings of 700-1150 limbs, 2026-10-27).
+unsigned envelope_from(uint64_t n) noexcept {
+    unsigned lo = 0, hi = gen::pq16_envelope_count;
+    while (lo < hi) {
+        const unsigned mid = (lo + hi) / 2;
+        if (gen::pq16_envelope_worst[mid].nfull < n) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
+// spectrum_query's pick: the envelope index (-1: none), its cost and deficit. A shape of N points holds at most N 20 / 32
+// limbs, so the search starts at N = ring 32 / 20.
+int query_pick(uint64_t ring, const spectrum_use *uses, unsigned nuses, double &best, uint64_t &best_deficit) noexcept {
+    int pick = -1;
+    uint32_t direct_n = UINT32_MAX;   // the points of the first shape that runs every use without a fold
+    for (unsigned i = envelope_from((ring * 8 + 4) / 5); i < gen::pq16_envelope_count; ++i) {   // past direct_n the search ends
+        const auto &w = gen::pq16_envelope_worst[i];
+        if (w.nfull > direct_n) break;
+        double cost = 0;
+        uint64_t deficit = 0;
+        if (!plan_on(w, ring, uses, nuses, &cost, deficit) || deficit) continue;   // folds: on a route's shape only
+        if (direct_n == UINT32_MAX) direct_n = w.nfull;
+        if (pick < 0 || cost < best) pick = int(i), best = cost, best_deficit = deficit;
+    }
+    return pick;
 }
 
 void fill_plan(const gen::pq16_admitted &w, uint64_t deficit, const spectrum_use *uses, unsigned nuses, spectrum_plan &p,
@@ -80,46 +139,15 @@ void fold_ring_product(void *ctx, const exec &e, limb *V, const limb *x) noexcep
 }  // namespace
 
 bool spectrum_admits(core::pq16_shape s, const spectrum_use &u, uint64_t &deficit) noexcept {
-    const uint64_t c = core::pq16_ring_limbs(s), t = u.an + u.bn;
-    uint64_t lo = 0, hi = 0;
-    deficit = 0;
-    if (!u.an || !u.bn) return false;
-    switch (u.mode) {
-    case spectrum_mode::linear:
-        if (t <= c) return core::pq16_supported(s, size_t(u.an), size_t(u.bn));
-        deficit = t - c;   // the fold: the low deficit limbs by a short product (below the longer operand)
-        if (deficit > c / fold_deficit_div || deficit >= std::max(u.an, u.bn) || u.an > c || u.bn > c) return false;
-        return core::pq16_cyclic_code_supported(s, size_t(u.an), size_t(u.bn)) && core::pq16_fold_range(s, lo, hi) &&
-               t >= lo && t <= hi;
-    case spectrum_mode::ring:
-        if (u.an > c || u.bn > c || !core::pq16_cyclic_code_supported(s, size_t(u.an), size_t(u.bn))) return false;
-        if (t <= c) return core::pq16_supported(s, size_t(u.an), size_t(u.bn));   // no wrap: the linear admission
-        return core::pq16_fold_range(s, lo, hi) && t >= lo && t <= hi;
-    case spectrum_mode::middle:
-        if (u.an < u.bn) return false;
-        if (u.an + 1 <= c) return mulmid_pq16_runs(s, size_t(u.an), size_t(u.bn));
-        deficit = u.an + 1 - c;
-        return deficit <= c / fold_deficit_div && mulmid_pq16_fold_runs(s, size_t(u.an), size_t(u.bn));
-    }
-    return false;
+    return admits(s, u, deficit, false);
 }
 
 status spectrum_query(uint64_t ring, const spectrum_use *uses, unsigned nuses, spectrum_plan &p, const tuning &tu) noexcept {
     status u;
     u.c = code::unsupported;
-    int pick = -1;
     double best = 0;
     uint64_t best_deficit = 0;
-    uint32_t direct_n = UINT32_MAX;   // the points of the first shape that runs every use without a fold
-    for (unsigned i = 0; i < gen::pq16_envelope_count; ++i) {   // sorted by N: past direct_n's points the search ends
-        const auto &w = gen::pq16_envelope_worst[i];
-        if (w.nfull > direct_n) break;
-        double cost = 0;
-        uint64_t deficit = 0;
-        if (!plan_on(w, ring, uses, nuses, cost, deficit) || deficit) continue;   // folds: on a route's shape only
-        if (direct_n == UINT32_MAX) direct_n = w.nfull;
-        if (pick < 0 || cost < best) pick = int(i), best = cost, best_deficit = deficit;
-    }
+    const int pick = query_pick(ring, uses, nuses, best, best_deficit);
     if (pick < 0) return u;
     fill_plan(gen::pq16_envelope_worst[pick], best_deficit, uses, nuses, p, tu, 1);
     return ok_status();
@@ -130,14 +158,13 @@ status spectrum_query_on(core::pq16_shape s, const spectrum_use *uses, unsigned 
     status u;
     u.c = code::unsupported;
     if (s.centered) return u;
-    for (unsigned i = 0; i < gen::pq16_envelope_count; ++i) {
+    for (unsigned i = envelope_from(s.nfull); i < gen::pq16_envelope_count && gen::pq16_envelope_worst[i].nfull == s.nfull; ++i) {
         const auto &w = gen::pq16_envelope_worst[i];
-        if (w.nfull != s.nfull || w.branch != s.branch || w.radix != s.radix || core::pq16::Recipe(w.recipe) != s.recipe ||
-            w.bits != s.bits || w.balanced != s.balanced)
+        if (w.branch != s.branch || w.radix != s.radix || core::pq16::Recipe(w.recipe) != s.recipe || w.bits != s.bits ||
+            w.balanced != s.balanced)
             continue;
-        double cost = 0;
         uint64_t deficit = 0;
-        if (!plan_on(w, 0, uses, nuses, cost, deficit)) return u;
+        if (!plan_on(w, 0, uses, nuses, nullptr, deficit)) return u;
         fill_plan(w, deficit, uses, nuses, p, tu, width > 1 && core::pq16_team_splits(s, width) ? width : 1);
         return ok_status();
     }
@@ -162,7 +189,7 @@ void fill_plan(const gen::pq16_admitted &w, uint64_t deficit, const spectrum_use
     uint64_t bn = 0;
     for (unsigned j = 0; j < nuses; ++j) {
         uint64_t d = 0;
-        (void)spectrum_admits(s, uses[j], d);
+        (void)admits(s, uses[j], d, true);
         q.apply_bytes = std::max(q.apply_bytes, apply_need(s, uses[j], d, width, rule));
         bn = std::max(bn, uses[j].bn);
     }

@@ -117,6 +117,33 @@
    ]
   },
   {
+   "path": "src/core/div_short.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "core",
+   "extra_flags": [
+    "-fno-slp-vectorize"
+   ]
+  },
+  {
+   "path": "src/core/div_school.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "core",
+   "extra_flags": [
+    "-fno-slp-vectorize"
+   ]
+  },
+  {
+   "path": "src/core/bdiv.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "core",
+   "extra_flags": [
+    "-fno-slp-vectorize"
+   ]
+  },
+  {
    "path": "src/fp/x86_64/addsub.S",
    "language": "asm",
    "group": "native",
@@ -388,6 +415,24 @@
   },
   {
    "path": "src/plan/fp.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "extra_flags": [
+    "-falign-functions=64"
+   ]
+  },
+  {
+   "path": "src/plan/bdiv.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "extra_flags": [
+    "-falign-functions=64"
+   ]
+  },
+  {
+   "path": "src/plan/div.cpp",
    "language": "cxx",
    "group": "native",
    "layer": "plan",

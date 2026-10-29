@@ -14,6 +14,7 @@
 #include "plan/tuning.hpp"
 #include "support/gate.hpp"
 #include <cstring>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -223,6 +224,232 @@ int main() {
         CHECK_MSG(v == -1 || v == integrity, "W8 NTT48 entry on 8 accepted (%d)", v);
         v = verdict(3, false, 8);      // a PQ16 or full entry with a width: refused
         CHECK_MSG(v == -1 || v == integrity, "W16 non-NTT48 entry with a width accepted (%d)", v);
+    }
+    {   // the unbalanced routes (versions 12, 13): a table round-trips in every slot, its further ratio bands too; bad
+        // entries are refused; a version 12 blob reads as rows of one band
+        using sbn4::plan::unbal_entry;
+        using sbn4::plan::unbal_kernel;
+        static const uint16_t prefix[1] = {0};
+        static const uint32_t key[5] = {300, 5000, UINT32_MAX, UINT32_MAX, UINT32_MAX};
+        static unbal_entry good[3] = {{64, uint8_t(unbal_kernel::u52), 8, 0, 0}, {48, uint8_t(unbal_kernel::pq16), 4, 1, 2},
+                                      {UINT32_MAX, uint8_t(unbal_kernel::none), 1, 0, 0}};
+        static const uint16_t more_at[3] = {0, 0, 2};
+        static unbal_entry more[2] = {{96, uint8_t(unbal_kernel::none), 1, 0, 0}, {160, uint8_t(unbal_kernel::pq16), 8, 1, 0}};
+        // key_class(8) holds every key here: one prefix class, three intervals
+        auto with = [&](const unbal_entry *e, unsigned slot, const unbal_entry *x, uint32_t nx) {
+            sbn4::plan::tuning m = def;
+            const sbn4::plan::unbal_table t{{uint16_t(sbn4::plan::key_class(8)), 1, 3, 4, 8, prefix, key, e}, more_at, x, nx};
+            (slot ? m.unbal_w[slot - 1] : m.unbal) = t;
+            return m;
+        };
+        auto bytes_of = [&](const sbn4::plan::tuning &m) {
+            const size_t k = sbn4::plan::tuning_serialize(m, "unbal", nullptr, 0);
+            std::vector<uint64_t> ub((k + 7) / 8);
+            sbn4::plan::tuning_serialize(m, "unbal", ub.data(), k);
+            return std::make_pair(ub, k);
+        };
+        // an older version of a blob: its last `drop` bytes and `routes` routes gone, version, size, checksum patched
+        auto as_version = [](std::vector<uint64_t> &b, size_t &k, uint32_t version, size_t drop, uint32_t less) {
+            uint8_t *p = reinterpret_cast<uint8_t *>(b.data());
+            uint32_t routes = 0;
+            k -= drop;
+            std::memcpy(p + 8, &version, 4);
+            std::memcpy(p + 12, &k, 4);
+            std::memcpy(&routes, p + 96, 4);
+            routes -= less;
+            std::memcpy(p + 96, &routes, 4);
+            uint64_t h = 0xcbf29ce484222325ull;
+            for (size_t i = 0; i < k; ++i) h = (h ^ (i >= 24 && i < 32 ? 0 : p[i])) * 0x100000001b3ull;   // FNV-1a, checksum 0
+            std::memcpy(p + 24, &h, 8);
+        };
+        auto same_routes = [&](const sbn4::plan::unbal_table &x, const sbn4::plan::unbal_table &y) {
+            for (uint64_t bn : {3u, 300u, 301u, 4000u, 5000u, 5001u, 1000000u})
+                for (uint64_t an : {2 * bn, 3 * bn, 6 * bn - 1, 6 * bn, 9 * bn, 10 * bn, 11 * bn, 1000 * bn}) {
+                    const unbal_entry *p = sbn4::plan::unbal_band(x, an, bn), *q = sbn4::plan::unbal_band(y, an, bn);
+                    if (!p != !q || (p && std::memcmp(p, q, sizeof *p))) return false;
+                }
+            return true;
+        };
+        {   // the bands as written: 4000 x 300 .. 5000: in chunks of 4 bn from 3, by the total from 6, chunks of 8 bn from 10
+            const sbn4::plan::tuning m = with(good, 0, more, 2);
+            const unbal_entry *b3 = sbn4::plan::unbal_band(m.unbal, 3 * 4000, 4000), *b6 = sbn4::plan::unbal_band(m.unbal, 6 * 4000, 4000),
+                              *b10 = sbn4::plan::unbal_band(m.unbal, 10 * 4000, 4000), *b2 = sbn4::plan::unbal_band(m.unbal, 2 * 4000, 4000);
+            CHECK(!b2 && b3 && b3->m == 4 && !b6 && b10 && b10->m == 8 && b10->team == 1);
+            CHECK(!sbn4::plan::unbal_band(m.unbal, 1000000, 6000));
+        }
+        for (unsigned slot = 0; slot < 5; ++slot) {
+            const sbn4::plan::tuning m = with(good, slot, more, 2);
+            auto [ub, k] = bytes_of(m);
+            std::vector<uint64_t> um(1 << 16);
+            sbn4::frame tf(um.data(), um.size() * 8);
+            const sbn4::plan::tuning *u = nullptr;
+            CHECK_MSG(sbn4::plan::tuning_install(tf, ub.data(), k, u).ok() && u, "unbal slot %u refused", slot);
+            if (!u) continue;
+            const auto &tt = slot ? u->unbal_w[slot - 1] : u->unbal;
+            CHECK_MSG(tt.nmore == 2 && same_routes(tt, slot ? m.unbal_w[slot - 1] : m.unbal), "unbal slot %u", slot);
+        }
+        {   // version 12 (no bands): the same blob with the version and checksum patched reads as one band per row
+            static unbal_entry one_band[3];
+            std::memcpy(one_band, good, sizeof good);
+            one_band[1].more = 0;
+            sbn4::plan::tuning m = with(one_band, 0, nullptr, 0);
+            m.bcost = {};
+            for (auto &w : m.bcost_w) w = {};
+            auto [ub, k] = bytes_of(m);
+            as_version(ub, k, 12, 5 * 16, 5);   // the five cost records (absent: 16 zero bytes each)
+            std::vector<uint64_t> um(1 << 16);
+            sbn4::frame tf(um.data(), um.size() * 8);
+            const sbn4::plan::tuning *u = nullptr;
+            CHECK_MSG(sbn4::plan::tuning_install(tf, ub.data(), k, u).ok() && u && u->unbal.nmore == 0 && same_routes(u->unbal, m.unbal),
+                      "a version 12 unbalanced route");
+        }
+        if (def.bcost.nshape) {   // the cost planner's tables (version 14) round-trip; a bad index is refused
+            auto [cb, k] = bytes_of(def);
+            std::vector<uint64_t> um(1 << 17);
+            sbn4::frame tf(um.data(), um.size() * 8);
+            const sbn4::plan::tuning *u = nullptr;
+            CHECK_MSG(sbn4::plan::tuning_install(tf, cb.data(), k, u).ok() && u && u->bcost.nshape == def.bcost.nshape &&
+                          !std::memcmp(u->bcost.shape, def.bcost.shape, def.bcost.nshape * sizeof(*def.bcost.shape)) &&
+                          u->bcost.total.count == def.bcost.total.count && u->bcost.frontier.count == def.bcost.frontier.count,
+                      "the cost planner's tables");
+            sbn4::plan::tuning m = def;
+            static sbn4::plan::blocked_frontier fr[1024];
+            std::memcpy(fr, def.bcost.frontier.data, def.bcost.frontier.count * sizeof(fr[0]));
+            fr[0].shape[0] = 250;   // no such shape
+            m.bcost.frontier.data = fr;
+            auto [bb, kb] = bytes_of(m);
+            CHECK(sbn4::plan::tuning_check(bb.data(), kb, need).c == sbn4::code::integrity);
+        }
+        if (def.bcost.nshape && def.bcost.fold) {   // the folded chunks (version 15) round-trip; a bad fold holder is refused
+            const auto &d = def.bcost;
+            auto [cb, k] = bytes_of(def);
+            std::vector<uint64_t> um(1 << 17);
+            sbn4::frame tf(um.data(), um.size() * 8);
+            const sbn4::plan::tuning *u = nullptr;
+            CHECK_MSG(sbn4::plan::tuning_install(tf, cb.data(), k, u).ok() && u && u->bcost.fold &&
+                          !std::memcmp(u->bcost.fold, d.fold, d.nshape * sizeof(*d.fold)) &&
+                          u->bcost.fold_holder.count == d.fold_holder.count && u->bcost.mullo.count == d.mullo.count &&
+                          !std::memcmp(u->bcost.mullo.data, d.mullo.data, d.mullo.count * sizeof(*d.mullo.data)),
+                      "the folded chunks' tables");
+            unsigned unfolded = d.nshape;   // a shape without folds as a fold holder
+            for (unsigned i = 0; i < d.nshape && unfolded == d.nshape; ++i)
+                if (!d.fold[i].base_ns) unfolded = i;
+            sbn4::plan::tuning m = def;
+            static uint32_t gh[4096];
+            std::memcpy(gh, d.fold_holder.data, d.fold_holder.count * sizeof(gh[0]));
+            for (unsigned i = 0; i < d.fold_holder.count; ++i)
+                if (gh[i] != 0xffffffffu) {
+                    gh[i] = unfolded;
+                    break;
+                }
+            m.bcost.fold_holder.data = gh;
+            auto [bb, kb] = bytes_of(m);
+            CHECK(unfolded < d.nshape && sbn4::plan::tuning_check(bb.data(), kb, need).c == sbn4::code::integrity);
+            // version 14 (no folds): the blob of the tables without them, its fold and NTT48 records dropped from the end
+            m = def;
+            m.bcost.fold = nullptr;
+            m.bcost.ntt = nullptr;
+            for (auto &w : m.bcost_w) w = {};
+            auto [vb, kv] = bytes_of(m);
+            // the fold costs, three one-interval tables, the rows' record, the team records
+            as_version(vb, kv, 14, 16 * size_t(d.nshape) + 2 * 40 + 8 + 40 + 4 * 16, 4);
+            sbn4::frame tv(um.data(), um.size() * 8);
+            u = nullptr;
+            CHECK_MSG(sbn4::plan::tuning_install(tv, vb.data(), kv, u).ok() && u && !u->bcost.fold &&
+                          u->bcost.nshape == d.nshape && !std::memcmp(u->bcost.shape, d.shape, d.nshape * sizeof(*d.shape)),
+                      "a version 14 cost record");
+        }
+        if (def.bcost.nshape && def.bcost.ntt) {   // the NTT48 rows (version 16) round-trip; a bad row index is refused
+            const auto &d = def.bcost;
+            auto [cb, k] = bytes_of(def);
+            std::vector<uint64_t> um(1 << 17);
+            sbn4::frame tf(um.data(), um.size() * 8);
+            const sbn4::plan::tuning *u = nullptr;
+            CHECK_MSG(sbn4::plan::tuning_install(tf, cb.data(), k, u).ok() && u && u->bcost.ntt && u->bcost.nntt == d.nntt &&
+                          !std::memcmp(u->bcost.ntt, d.ntt, d.nntt * sizeof(*d.ntt)) && u->bcost.ntt_row.count == d.ntt_row.count,
+                      "the NTT48 rows");
+            sbn4::plan::tuning m = def;
+            static uint32_t rr[256];
+            std::memcpy(rr, d.ntt_row.data, d.ntt_row.count * sizeof(rr[0]));
+            rr[d.ntt_row.count - 1] = d.nntt;   // past the rows
+            m.bcost.ntt_row.data = rr;
+            auto [bb, kb] = bytes_of(m);
+            CHECK(sbn4::plan::tuning_check(bb.data(), kb, need).c == sbn4::code::integrity);
+            // version 15 (no rows): the rows' record and table dropped from the end
+            m = def;
+            m.bcost.ntt = nullptr;
+            for (auto &w : m.bcost_w) w = {};
+            auto [vb, kv] = bytes_of(m);
+            as_version(vb, kv, 15, 8 + 40 + 4 * 16, 4);
+            sbn4::frame tv(um.data(), um.size() * 8);
+            u = nullptr;
+            CHECK_MSG(sbn4::plan::tuning_install(tv, vb.data(), kv, u).ok() && u && !u->bcost.ntt && u->bcost.fold,
+                      "a version 15 cost record");
+            // version 16 (no team costs)
+            m = def;
+            for (auto &w : m.bcost_w) w = {};
+            auto [wb, kw] = bytes_of(m);
+            as_version(wb, kw, 16, 4 * 16, 4);
+            sbn4::frame tw(um.data(), um.size() * 8);
+            u = nullptr;
+            CHECK_MSG(sbn4::plan::tuning_install(tw, wb.data(), kw, u).ok() && u && u->bcost.ntt && !u->bcost_w[0].shape,
+                      "a version 16 cost record");
+        }
+        for (unsigned w = 0; w < 4; ++w) {   // the team widths' costs (version 17) round-trip; a bad holder is refused
+            const auto &t = def.bcost_w[w];
+            if (!t.shape) continue;
+            auto [cb, k] = bytes_of(def);
+            std::vector<uint64_t> um(1 << 17);
+            sbn4::frame tf(um.data(), um.size() * 8);
+            const sbn4::plan::tuning *u = nullptr;
+            CHECK_MSG(sbn4::plan::tuning_install(tf, cb.data(), k, u).ok() && u && u->bcost_w[w].shape &&
+                          u->bcost_w[w].width == t.width &&
+                          !std::memcmp(u->bcost_w[w].shape, t.shape, def.bcost.nshape * sizeof(*t.shape)) &&
+                          u->bcost_w[w].total.count == t.total.count,
+                      "the width %u costs", t.width);
+            static uint32_t sh[4096];   // a holder past the shapes
+            std::memcpy(sh, t.holder.data, t.holder.count * sizeof(sh[0]));
+            sh[0] = def.bcost.nshape;
+            sbn4::plan::tuning m = def;
+            m.bcost_w[w].holder.data = sh;
+            auto [bb, kb] = bytes_of(m);
+            CHECK(sbn4::plan::tuning_check(bb.data(), kb, need).c == sbn4::code::integrity);
+        }
+        static unbal_entry bad[4][3];
+        for (auto &b : bad) std::memcpy(b, good, sizeof good);
+        bad[0][0].ratio16 = 31;                              // a ratio below 2
+        bad[1][1].kernel = 9;                                // no such kernel
+        bad[2][0].kernel = uint8_t(unbal_kernel::ntt48);    // NTT48 with m 8 fine; m 1 is not:
+        bad[2][0].m = 1;
+        bad[3][1].team = 2;                                  // no such team mode
+        auto refused = [&](const sbn4::plan::tuning &m) {
+            auto [bb, k] = bytes_of(m);
+            return sbn4::plan::tuning_check(bb.data(), k, need).c == sbn4::code::integrity;
+        };
+        for (auto &b : bad) CHECK(refused(with(b, 0, more, 2)));
+        {   // u52 past its range: the interval's last bn 5000 > 2048
+            static unbal_entry u52_long[3];
+            std::memcpy(u52_long, good, sizeof good);
+            u52_long[1].kernel = uint8_t(unbal_kernel::u52);
+            CHECK(refused(with(u52_long, 0, more, 2)));
+        }
+        {   // bad further bands: not ascending, a ratio at the first band's, a band count past the array, a band's own count
+            static unbal_entry x[4][2];
+            for (auto &b : x) std::memcpy(b, more, sizeof more);
+            x[0][1].ratio16 = 96;
+            x[1][0].ratio16 = 48;
+            x[2][1].more = 1;
+            x[3][1].kernel = 9;
+            for (auto &b : x) CHECK(refused(with(good, 0, b, 2)));
+            static unbal_entry long_row[3];
+            std::memcpy(long_row, good, sizeof good);
+            long_row[1].more = 3;
+            CHECK(refused(with(long_row, 0, more, 2)));
+            static unbal_entry first_none[3];   // a first band of the route by the total
+            std::memcpy(first_none, good, sizeof good);
+            first_none[1].kernel = uint8_t(unbal_kernel::none);
+            CHECK(refused(with(first_none, 0, more, 2)));
+        }
     }
     {   // a frame too small: insufficient with the needed bytes
         uint64_t little[8];

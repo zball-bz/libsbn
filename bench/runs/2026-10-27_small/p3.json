@@ -1,0 +1,293 @@
+{
+ "name": "small2d-p3",
+ "operations": [
+  "mul"
+ ],
+ "bh_op": "mul_2d",
+ "dims": [
+  "n",
+  "bn"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-unbal/build/native/bench/perf_mul_v4",
+ "impls": {
+  "v4.u52": {
+   "lib": "libsbn/diag",
+   "ver": "u52-1026r",
+   "code": "66d9410aba36f6c8",
+   "desc": "libsbn v4 v4-1026r archive (branch unbalanced, code 66d9410aba36f6c8): the u52 S-tier kernel forced (core::mul_u52)",
+   "arena": false,
+   "min": 1,
+   "max": 4194304,
+   "model": [
+    [
+     1,
+     3e-09
+    ],
+    [
+     16,
+     4.2e-08
+    ],
+    [
+     64,
+     2.4e-07
+    ],
+    [
+     256,
+     2.2e-06
+    ],
+    [
+     1024,
+     9e-06
+    ],
+    [
+     4096,
+     4e-05
+    ],
+    [
+     16384,
+     0.00019
+    ],
+    [
+     65536,
+     0.00107
+    ],
+    [
+     131072,
+     0.0027
+    ],
+    [
+     262144,
+     0.0059
+    ],
+    [
+     1048576,
+     0.0275
+    ],
+    [
+     4194304,
+     0.125
+    ]
+   ]
+  },
+  "v4.service.alt": {
+   "lib": "libsbn/diag",
+   "ver": "bytotal-1026r",
+   "code": "66d9410aba36f6c8",
+   "desc": "libsbn v4 v4-1026r archive (branch unbalanced, code 66d9410aba36f6c8): sbn4::mul on the tables 26o without the short-side bound and the unbalanced routes (SBN4_ALT_TUNING, every product by its total)",
+   "arena": false,
+   "min": 1,
+   "max": 4194304,
+   "model": [
+    [
+     1,
+     3e-09
+    ],
+    [
+     16,
+     4.2e-08
+    ],
+    [
+     64,
+     2.4e-07
+    ],
+    [
+     256,
+     2.2e-06
+    ],
+    [
+     1024,
+     9e-06
+    ],
+    [
+     4096,
+     4e-05
+    ],
+    [
+     16384,
+     0.00019
+    ],
+    [
+     65536,
+     0.00107
+    ],
+    [
+     131072,
+     0.0027
+    ],
+    [
+     262144,
+     0.0059
+    ],
+    [
+     1048576,
+     0.0275
+    ],
+    [
+     4194304,
+     0.125
+    ]
+   ]
+  },
+  "v4.mul": {
+   "lib": "libsbn/diag",
+   "ver": "route-1026r",
+   "code": "66d9410aba36f6c8",
+   "desc": "libsbn v4 v4-1026r archive (branch unbalanced, code 66d9410aba36f6c8): sbn4::mul as v4-1026r routes it (tables 26o)",
+   "arena": false,
+   "min": 1,
+   "max": 4194304,
+   "model": [
+    [
+     1,
+     3e-09
+    ],
+    [
+     16,
+     4.2e-08
+    ],
+    [
+     64,
+     2.4e-07
+    ],
+    [
+     256,
+     2.2e-06
+    ],
+    [
+     1024,
+     9e-06
+    ],
+    [
+     4096,
+     4e-05
+    ],
+    [
+     16384,
+     0.00019
+    ],
+    [
+     65536,
+     0.00107
+    ],
+    [
+     131072,
+     0.0027
+    ],
+    [
+     262144,
+     0.0059
+    ],
+    [
+     1048576,
+     0.0275
+    ],
+    [
+     4194304,
+     0.125
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1",
+   "impls": [
+    "v4.u52",
+    "v4.service.alt",
+    "v4.mul"
+   ]
+  }
+ ],
+ "grid": {
+  "points": [
+   128,
+   134,
+   140,
+   146,
+   152,
+   159,
+   166,
+   173,
+   181,
+   189,
+   197,
+   206,
+   215,
+   225,
+   235,
+   245,
+   256,
+   267,
+   279,
+   292,
+   304,
+   318,
+   332,
+   347,
+   362,
+   378,
+   395,
+   412,
+   431,
+   450,
+   470,
+   490,
+   512,
+   535,
+   558,
+   583,
+   609,
+   636,
+   664,
+   693,
+   724,
+   756,
+   790,
+   825,
+   861,
+   899,
+   939,
+   981,
+   1024,
+   1069,
+   1117,
+   1166,
+   1218,
+   1272,
+   1328,
+   1387,
+   1448,
+   1512,
+   1579,
+   1649,
+   1722,
+   1798,
+   1878,
+   1961,
+   2048
+  ]
+ },
+ "x2": {
+  "kind": "bn",
+  "min": 16,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "target_ns": 250000,
+ "warm_ns": 250000,
+ "harness": "perfrun-v2-t250",
+ "seed": 20261027,
+ "budget_s": 600,
+ "method_key": "small2d-p3",
+ "method_budget_s": 600,
+ "tags": [
+  "small2d-probe"
+ ],
+ "oracle": "residue",
+ "point_procs": 3,
+ "layouts": 8,
+ "proc_cases": 1024
+}

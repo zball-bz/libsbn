@@ -8,6 +8,7 @@
 #include "plan/mul.hpp"
 #include "plan/mulmid.hpp"
 #include "plan/ntt48.hpp"
+#include "plan/spectrum.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -753,7 +754,8 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
     if (!s.ok()) return s;
     tuning t{tuning_vocabulary(), m.r, q.r, lo[0], lo[1], {}, {}, {}, {}, def.mulmid,
              {def.mulmid_w[0], def.mulmid_w[1], def.mulmid_w[2], def.mulmid_w[3]},
-             {def.fp[0], def.fp[1], def.fp[2], def.fp[3], def.fp[4], def.fp[5]}};
+             {def.fp[0], def.fp[1], def.fp[2], def.fp[3], def.fp[4], def.fp[5]}, def.unbal,
+             {def.unbal_w[0], def.unbal_w[1], def.unbal_w[2], def.unbal_w[3]}, def.bcost};
     for (int pass = 0; pass < 2 && nw; ++pass) {
         if (pass) {   // the width candidates again, their products routed by the first pass's width routes and tables
             tuning first = serial_only;
@@ -1733,6 +1735,1035 @@ status tune_fp(frame &stack, const tune_options &o, const tuning &base, const ch
                           {}, items[i].method, 1};
             report(ctx, s);
         }
+    bytes = tuning_serialize(t, machine, out, cap);
+    if (bytes > cap) {
+        status r;
+        r.c = code::insufficient;
+        r.about = subject::memory_bytes;
+        r.needed = bytes;
+        r.limit = cap;
+        return r;
+    }
+    return ok_status();
+}
+
+// ---- The unbalanced products' routes (tune.hpp tune_unbal; docs/design/unbalanced.md §8) ----
+
+namespace {
+
+constexpr uint64_t unbal_an_cap = uint64_t(1) << 22;   // the longer side measured up to this
+constexpr uint64_t unbal_bn_hi = uint64_t(1) << 20;
+constexpr unsigned unbal_ratios[] = {2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 512, 1024, 2048, 4096};
+constexpr size_t unbal_max_rows = 96;
+constexpr unsigned unbal_max_bands = 4;                 // a tuned row's ratio bands at most (the last: the row's m)
+constexpr uint64_t unbal_band_an = uint64_t(1) << 20;   // the bands past the threshold's window: an up to this
+constexpr int unbal_band_j = 96;                        // ... and ratios up to 2^(96/16) = 64
+
+// A candidate's role in tune_sample: kernel << 4 | team << 3 | log2 m (0: the route by the total).
+uint8_t unbal_role(const unbal_entry &e) {
+    return uint8_t(e.kernel << 4 | e.team << 3 | unsigned(63 - __builtin_clzll(e.m)));
+}
+
+// The short sides tune_short tries: the full tune's to 32, then every 1/16 octave to 256 (2026-10-27: the grid
+// 64, 96 put the bound at 64 where u52 wins to 87-91 limbs, so bh measured the route 1.2-1.5x slower at bn 67-87).
+constexpr uint32_t short_fine_b[] = {1,   2,   3,   4,   6,   8,   12,  16,  24,  32,  33,  35,  36,  38,  39,  41,  43,
+                                     45,  47,  49,  51,  54,  56,  59,  61,  64,  67,  70,  73,  76,  79,  83,  87,  91,
+                                     95,  99,  103, 108, 112, 117, 123, 128, 134, 140, 146, 152, 159, 166, 173, 181, 189,
+                                     197, 206, 215, 225, 235, 245, 256};
+
+// tune's protocol for one shape by the one-call path under tu on `width` ranks: calibrate, then the rounds (an untimed
+// call before each sample), the median per call.
+double unbal_time(frame &stack, const tune_options &o, const buffers &io, const tuning &tu, unsigned width, uint64_t an,
+                  uint64_t bn, unsigned rounds, double *reps) {
+    const exec e{stack, team_part(o.team, 0, width)};
+    auto call = [&] { (void)mul_fresh(e, io.r, io.a, size_t(an), io.b, size_t(bn), false, tu); };
+    call();
+    double t0 = now_ns();
+    call();
+    const size_t k = std::max<size_t>(std::max(o.min_calls, 1u), size_t(o.sample_ns / std::max(now_ns() - t0, 1.0)));
+    double v[max_rounds];
+    for (unsigned r = 0; r < rounds; ++r) {
+        call();
+        t0 = now_ns();
+        for (size_t i = 0; i < k; ++i) call();
+        reps[r] = v[r] = (now_ns() - t0) / double(k);
+    }
+    std::sort(v, v + rounds);
+    return v[rounds / 2];
+}
+
+// The ratio bands of a PQ16 row [bn, last] (tune_unbal; pick: the row's kernel, its m from the largest ratio and its
+// threshold on the coarse grid `ratios`; win16: the lowest coarse ratio where the kernel won, 16ths): per 1/16-octave
+// short side b of the row, its own row up to the next one.
+template <class Sample, class Emit>
+void unbal_bands(frame &stack, const tune_options &o, const buffers &io, const tuning &whole, const tuning &forced,
+                 unbal_entry &one, unsigned W, const unbal_entry &pick, uint32_t win16, uint64_t bn, uint64_t last,
+                 const uint64_t *ratios, unsigned nr, unsigned rounds, double *reps, Sample &sample, Emit &emit) {
+    const double tc = pick.ratio16 / 16.0;
+    const int jlo = std::max(16, int(std::lround(16 * std::log2(win16 / 32.0)))), jw = int(std::lround(16 * std::log2(2 * tc)));
+    const int jhi = std::max(jw, unbal_band_j);
+    constexpr unsigned max_points = 256;
+    struct point {
+        uint64_t a;
+        double t[4];   // the route by the total, then the chunks of at most 2, 4, 8 bn (INFINITY: not blocked)
+        bool again;    // re-timed
+    };
+    point pt[max_points];
+    unsigned route[max_points];
+    auto measure = [&](uint64_t a, uint64_t b, unsigned rr, double *tv) {
+        tv[0] = unbal_time(stack, o, io, whole, W, a, b, rr, reps);
+        sample(a, b, unbal_entry{0, 0, 1, 0, 0}, tv[0]);
+        mul_plan p[3];
+        for (unsigned i = 0; i < 3; ++i) {
+            tv[1 + i] = INFINITY;
+            one = {32, uint8_t(unbal_kernel::pq16), uint8_t(2u << i), pick.team, 0};
+            if (!mul_query(size_t(a), size_t(b), false, {0, W}, p[i], forced).ok() || mul_tier(p[i].tier) != mul_tier::blocked)
+                continue;
+            unsigned same = i;
+            for (unsigned k = 0; k < i && same == i; ++k)
+                if (tv[1 + k] < INFINITY && !std::memcmp(&p[k], &p[i], sizeof p[i])) same = k;
+            if (same < i) {
+                tv[1 + i] = tv[1 + same];
+                continue;
+            }
+            tv[1 + i] = unbal_time(stack, o, io, forced, W, a, b, rr, reps);
+            sample(a, b, one, tv[1 + i]);
+        }
+    };
+    uint64_t prev_b = 0;
+    for (unsigned kb = 0; kb < 4; ++kb) {
+        const uint64_t b = uint64_t(std::llround(double(bn) * std::exp2(kb / 16.0)));
+        if (b > last || b == prev_b) break;
+        prev_b = b;
+        const uint64_t next = uint64_t(std::llround(double(bn) * std::exp2((kb + 1) / 16.0)));
+        const uint64_t end = kb + 1 < 4 && next <= last && next != b ? next - 1 : last;
+        unsigned np = 0;
+        for (int j = jlo; j <= jhi && np < max_points; ++j) {
+            const uint64_t a = uint64_t(std::llround(double(b) * std::exp2(j / 16.0)));
+            if (a > (j <= jw ? unbal_an_cap : unbal_band_an)) break;
+            if (np && a == pt[np - 1].a) continue;
+            pt[np].a = a, pt[np].again = false;
+            measure(a, b, rounds, pt[np++].t);
+        }
+        if (!np) {
+            emit(end, &pick, 1);
+            continue;
+        }
+        // The threshold: the lowest point from which the fastest chunks stay within the tolerance of the route by the
+        // total at every larger point and win there (a point that stops the scan re-timed with twice the rounds first:
+        // one slow sample of a call of milliseconds moved a threshold 6.4 -> 12.9 on a rerun, 2026-10-27).
+        const unsigned r2 = unsigned(std::min<size_t>(2 * rounds, max_rounds));
+        auto blocked_best = [](const point &q) { return std::min(std::min(q.t[1], q.t[2]), q.t[3]); };
+        unsigned t0 = np;
+        for (unsigned k = np; k-- > 0;) {
+            if (!(blocked_best(pt[k]) <= pt[k].t[0] * (1 + o.tolerance))) {
+                if (pt[k].again) break;
+                measure(pt[k].a, b, r2, pt[k].t);
+                pt[k].again = true;
+                if (!(blocked_best(pt[k]) <= pt[k].t[0] * (1 + o.tolerance))) break;
+            }
+            if (blocked_best(pt[k]) < pt[k].t[0]) t0 = k;
+        }
+        // Above it, the m by ratio band: at most unbal_max_bands - 1 bands (one kept for the row's m past the last point)
+        // of the least summed loss log(t / the point's fastest chunks), a band costing 1e-4 more (fewer bands among
+        // equal plans); where a band ends, that point re-timed with twice the rounds. 2026-10-27, on the tuner's own
+        // points (27j, 27k): the fastest m changes at almost every 1/16-octave point and does not carry to the next
+        // short side; bands of the route by the total too (27k) put 2.3 % of the next side's points 5 % behind it (bh:
+        // 1328 x 166, 1117 x 117 1.20x), this threshold 1.0 % at 0.3 % of the mean; 27j's routes within the tolerance
+        // the longest, widened past 8 bands, kept m 4 at bn 3444 where m 8 was 1.13-1.16x faster.
+        constexpr unsigned K = unbal_max_bands - 1, ns = 3 * K;   // state 3 (k - 1) + r - 1: k bands, chunks of route r
+        static uint8_t back[max_points][ns];
+        auto cost = [&](const point &q, unsigned r) {   // a kernel that cannot: the route by the total
+            return std::log((q.t[r] < INFINITY ? q.t[r] : q.t[0]) / std::min(blocked_best(q), q.t[0]));
+        };
+        auto select = [&] {
+            constexpr double band = 1e-4;
+            double f[ns], g[ns];
+            for (unsigned s = 0; s < ns; ++s) f[s] = s < 3 ? cost(pt[t0], s + 1) : INFINITY;
+            for (unsigned i = t0 + 1; i < np; ++i) {
+                for (unsigned s = 0; s < ns; ++s) g[s] = INFINITY;
+                for (unsigned s = 0; s < ns; ++s) {
+                    if (f[s] == INFINITY) continue;
+                    if (f[s] < g[s]) g[s] = f[s], back[i][s] = uint8_t(s);
+                    if (s / 3 + 1 < K)
+                        for (unsigned r = 0; r < 3; ++r) {
+                            const unsigned to = 3 * (s / 3 + 1) + r;
+                            if (r != s % 3 && f[s] + band < g[to]) g[to] = f[s] + band, back[i][to] = uint8_t(s);
+                        }
+                }
+                for (unsigned s = 0; s < ns; ++s) f[s] = g[s] < INFINITY ? g[s] + cost(pt[i], s % 3 + 1) : INFINITY;
+            }
+            unsigned s = 0;
+            for (unsigned x = 1; x < ns; ++x)
+                if (f[x] < f[s]) s = x;
+            for (unsigned i = 0; i < t0; ++i) route[i] = 0;
+            for (unsigned i = np; i-- > t0;) {
+                route[i] = s % 3 + 1;
+                if (i > t0) s = back[i][s];
+            }
+        };
+        if (t0 < np)
+            for (unsigned pass = 0; pass < 4; ++pass) {
+                select();
+                bool again = false;
+                for (unsigned k = t0 + 1; k < np; ++k)
+                    if (route[k] != route[k - 1] && !pt[k].again) {
+                        measure(pt[k].a, b, r2, pt[k].t);
+                        pt[k].again = again = true;
+                    }
+                if (!again) break;
+            }
+        if (t0 < np) select();
+        else
+            for (unsigned i = 0; i < np; ++i) route[i] = 0;
+        // a band from the geometric middle between its first point and the one before
+        unbal_entry bd[unbal_max_bands];
+        unsigned n = 0;
+        for (unsigned k = t0; k < np; ++k) {
+            if (k > t0 && route[k] == route[k - 1]) continue;
+            uint32_t from = uint32_t(16 * pt[k].a / b);
+            if (k) from = std::min(from, uint32_t(std::ceil(16 * std::sqrt(double(pt[k - 1].a) * double(pt[k].a)) / double(b))));
+            bd[n++] = {from, uint8_t(unbal_kernel::pq16), uint8_t(1u << route[k]), pick.team, 0};
+        }
+        // past the last point the row's m; after the route by the total, from the first coarse ratio past it at the
+        // earliest
+        const unsigned rl = route[np - 1];
+        if (!rl || (1u << rl) != pick.m) {
+            uint32_t from = uint32_t(std::ceil(16 * double(pt[np - 1].a) * std::exp2(1 / 32.0) / double(b)));
+            if (!rl)
+                for (unsigned i = 0; i < nr; ++i)
+                    if (ratios[i] * b > pt[np - 1].a) {
+                        from = std::max(from, uint32_t(16 * ratios[i]));
+                        break;
+                    }
+            bd[n++] = {from, uint8_t(unbal_kernel::pq16), pick.m, pick.team, 0};
+        }
+        emit(end, bd, n);
+    }
+}
+
+}  // namespace
+
+size_t tune_short_stack_bytes() noexcept {
+    return (2 * short_a_hi + 2 * 256 + 64) * sizeof(limb) + 3 * 64 + (size_t(16) << 20);
+}
+
+status tune_short(frame &stack, const tune_options &o, const tuning &base, const char *machine, void *out, size_t cap,
+                  size_t &bytes, tune_report report, void *ctx) noexcept {
+    frame_scope scope(stack);
+    const unsigned rounds = std::min<unsigned>(std::max(o.rounds, 1u), max_rounds);
+    buffers io{stack.take<limb>(short_a_hi), stack.take<limb>(256), stack.take<limb>(short_a_hi + 256)};
+    uint64_t x = 0x9e3779b97f4a7c15ull;
+    for (uint64_t i = 0; i < short_a_hi; ++i) x ^= x << 13, x ^= x >> 7, x ^= x << 17, io.a[i] = x;
+    for (uint64_t i = 0; i < 256; ++i) x ^= x << 13, x ^= x >> 7, x ^= x << 17, io.b[i] = x;
+    // base without the unbalanced routes, its serial mul route's short side 0 (every shape by its total) or the whole
+    // longer side (every shape to the small dispatch)
+    static const uint16_t one_prefix[1] = {0};
+    static const uint32_t one_key[3] = {UINT32_MAX, UINT32_MAX, UINT32_MAX};
+    static const uint32_t none[1] = {0}, all[1] = {UINT32_MAX};
+    tuning total = base;
+    total.unbal = {};
+    for (auto &w : total.unbal_w) w = {};
+    total.bcost = {};
+    tuning small = total;
+    total.mul.short_side = {uint16_t(key_class(short_a_lo)), 1, 1, 4, 4, one_prefix, one_key, none};
+    small.mul.short_side = {uint16_t(key_class(short_a_lo)), 1, 1, 4, 4, one_prefix, one_key, all};
+    double reps[max_rounds];
+    auto timed = [&](const tuning &tu, uint64_t a, uint64_t b, bool route) {
+        const double ns = unbal_time(stack, o, io, tu, 1, a, b, rounds, reps);
+        if (report) {
+            tune_sample t{false, tune_kind::small, a, b, {}, ns, reps, rounds, {}, uint8_t(route), 1};
+            report(ctx, t);
+        }
+        return ns;
+    };
+    // classes of 1/16 octave of a (a quarter octave was too coarse: the bound falls from 170 to 97 over a = 279..395)
+    // (and one more boundary at u52_max_limbs: the small dispatch is u52 up to it, the basecase rows past it)
+    const unsigned j_lo = 16 * 7, j_hi = 16 * 17;   // a from 128 to 2^17
+    uint64_t firsts[j_hi - j_lo + 2];
+    size_t nc = 0;
+    for (unsigned j = j_lo; j <= j_hi; ++j) {
+        const uint64_t f = uint64_t(std::llround(std::exp2(j / 16.0)));
+        if (nc && firsts[nc - 1] <= core::u52_max_limbs && f > core::u52_max_limbs + 1) firsts[nc++] = core::u52_max_limbs + 1;
+        firsts[nc++] = f;
+    }
+    uint64_t *skey = stack.take<uint64_t>(nc);
+    uint32_t *sval = stack.take<uint32_t>(nc);
+    size_t ns_runs = 0;
+    for (size_t q = 0; q < nc; ++q) {
+        // the longest grid b from which the small dispatch is never more than `tolerance` slower than the route by the
+        // total at every smaller grid b (totals below the route's first go to the small dispatch anyway)
+        const uint64_t a = firsts[q];
+        uint32_t keep = 0;
+        for (uint32_t b : short_fine_b) {
+            if (b >= a || (a > core::u52_max_limbs && b > short_b_basecase_max)) break;
+            // timed only where the two route differently (the S tier's basecase, or a total the table gives to u52: the
+            // same call twice, whose noise ended a class at b = 1)
+            if (a + b >= base.mul.first_total && route_mul(a, b, false, small) != route_mul(a, b, false, total) &&
+                !(timed(small, a, b, false) <= timed(total, a, b, true) * (1 + o.tolerance)))
+                break;
+            keep = b;
+        }
+        const uint64_t end = q + 1 == nc ? inf : firsts[q + 1] - 1;
+        if (ns_runs && sval[ns_runs - 1] == keep) skey[ns_runs - 1] = end;
+        else skey[ns_runs] = end, sval[ns_runs++] = keep;
+    }
+    tuning t = base;
+    // the serial route only: a width route's bound decides between the serial small dispatch and that width's table (a
+    // product on the team), which this does not measure; base's stay
+    t.mul.short_side = make_table<uint32_t>(stack, key_class(short_a_lo), skey, sval, ns_runs);
+    bytes = tuning_serialize(t, machine, out, cap);
+    if (bytes > cap) {
+        status r;
+        r.c = code::insufficient;
+        r.about = subject::memory_bytes;
+        r.needed = bytes;
+        r.limit = cap;
+        return r;
+    }
+    return ok_status();
+}
+
+size_t tune_unbal_stack_bytes() noexcept {
+    return (unbal_an_cap + 2 * unbal_bn_hi + unbal_an_cap + 64) * sizeof(limb) + 3 * 64 + (size_t(16) << 20);
+}
+
+status tune_unbal(frame &stack, const tune_options &o, const tuning &base, const char *machine, void *out, size_t cap,
+                  size_t &bytes, tune_report report, void *ctx) noexcept {
+    frame_scope scope(stack);
+    const unsigned rounds = std::min<unsigned>(std::max(o.rounds, 1u), max_rounds);
+    buffers io{stack.take<limb>(unbal_an_cap), stack.take<limb>(unbal_bn_hi), stack.take<limb>(unbal_an_cap + unbal_bn_hi)};
+    uint64_t x = 0x9e3779b97f4a7c15ull;
+    for (uint64_t i = 0; i < unbal_an_cap; ++i) x ^= x << 13, x ^= x >> 7, x ^= x << 17, io.a[i] = x;
+    for (uint64_t i = 0; i < unbal_bn_hi; ++i) x ^= x << 13, x ^= x >> 7, x ^= x << 17, io.b[i] = x;
+    // The rows: the quarter-octave grid from 8 to unbal_bn_hi (the first row's interval also holds bn 3..7: the key
+    // tables' keys start at 8).
+    uint64_t rows[unbal_max_rows];
+    size_t nrows = 0;
+    for (unsigned j = 0;; ++j) {
+        const uint64_t bn = uint64_t(std::llround(8.0 * std::exp2(j / 4.0)));
+        if (bn > unbal_bn_hi || nrows == unbal_max_rows) break;
+        if (!nrows || bn != rows[nrows - 1]) rows[nrows++] = bn;
+    }
+    tuning whole = base;   // the route by the total
+    whole.unbal = {};
+    for (auto &w : whole.unbal_w) w = {};
+    whole.bcost = {};
+    tuning t = base;   // the result
+    unsigned widths[5] = {}, nw = 0;
+    for (unsigned w : {1u, 2u, 4u, 8u, 16u})   // the products' widths and 16 (unbal_width_index)
+        if ((w == 1 || (o.team.t && w <= o.team.width)) && (!o.unbal_width || o.unbal_width == w)) widths[nw++] = w;
+    // One candidate forced: a one-row table at ratio 2 in the width's slot.
+    static const uint16_t one_prefix[1] = {0};
+    static const uint32_t one_key[3] = {UINT32_MAX, UINT32_MAX, UINT32_MAX};
+    static unbal_entry one_entry[1];
+    tuning forced = whole;
+    const unbal_entry never{UINT32_MAX, uint8_t(unbal_kernel::none), 1, 0, 0};
+    for (unsigned wi = 0; wi < nw; ++wi) {
+        const unsigned W = widths[wi];
+        const int slot = W > 1 ? unbal_width_index(W) : -1;
+        unbal_table &ft = slot < 0 ? forced.unbal : forced.unbal_w[slot];
+        ft = {{uint16_t(key_class(8)), 1, 1, 4, uint8_t(sizeof(unbal_entry)), one_prefix, one_key, one_entry}};
+        const unbal_table &bt = slot < 0 ? base.unbal : base.unbal_w[slot];
+        // the rows: four per quarter octave at most (the PQ16 rows' bands), and base's within an unmeasured one
+        const size_t cap_rows = 4 * nrows + bt.row.count, cap_more = (unbal_max_bands - 1) * 4 * nrows + bt.nmore + 255;
+        uint64_t *ends = stack.take<uint64_t>(cap_rows);
+        unbal_entry *ent = stack.take<unbal_entry>(cap_rows), *more = stack.take<unbal_entry>(cap_more);
+        uint16_t *more_at = stack.take<uint16_t>(cap_rows);
+        size_t niv = 0, nmore = 0;
+        // A row up to `end` of nb bands (none: never in chunks), the previous one's interval when the same.
+        auto emit = [&](uint64_t end, const unbal_entry *bd, unsigned nb) {
+            unbal_entry first = nb ? bd[0] : never;
+            first.more = uint8_t(nb ? nb - 1 : 0);
+            if (niv && !std::memcmp(&ent[niv - 1], &first, sizeof first) &&
+                (!first.more || !std::memcmp(more + more_at[niv - 1], bd + 1, first.more * sizeof(unbal_entry)))) {
+                ends[niv - 1] = end;
+                return;
+            }
+            ends[niv] = end, ent[niv] = first, more_at[niv] = uint16_t(nmore);
+            for (unsigned k = 1; k < nb; ++k) more[nmore] = bd[k], more[nmore++].more = 0;
+            ++niv;
+        };
+        double reps[max_rounds];
+        auto sample = [&](uint64_t an, uint64_t bn, const unbal_entry &e, double ns) {
+            if (!report) return;
+            tune_sample s{false, tune_kind::unbal, an, bn, {}, ns, reps, rounds, {}, unbal_role(e), uint8_t(W)};
+            report(ctx, s);
+        };
+        for (size_t ri = 0; ri < nrows; ++ri) {
+            const uint64_t bn = rows[ri], last = ri + 1 < nrows ? rows[ri + 1] - 1 : inf;
+            unsigned nr = 0;
+            uint64_t ratios[sizeof unbal_ratios / sizeof unbal_ratios[0]];
+            for (unsigned r : unbal_ratios)
+                if (uint64_t(r) * bn <= unbal_an_cap) ratios[nr++] = r;
+            unbal_entry pick = never;
+            if ((o.unbal_rows_hi && bn > o.unbal_rows_hi) || (o.unbal_rows_lo && last < o.unbal_rows_lo)) {
+                // base's rows within this one, unmeasured
+                if (!bt.row.count) {
+                    emit(last, nullptr, 0);
+                    continue;
+                }
+                for (const unbal_entry *e = &query(bt.row, bn);; ++e) {
+                    const size_t i = size_t(e - bt.row.data);
+                    unbal_entry bd[256];
+                    unsigned nb = 0;
+                    if (e->ratio16 != UINT32_MAX) {
+                        bd[nb++] = *e;
+                        for (unsigned k = 0; k < e->more; ++k) bd[nb++] = bt.more[bt.more_at[i] + k];
+                    }
+                    const uint64_t top = bt.row.key[i] == UINT32_MAX ? inf : bt.row.key[i];
+                    emit(std::min(top, last), bd, nb);
+                    if (top >= last) break;
+                }
+                continue;
+            }
+            if (nr) {
+                // The candidates at the largest ratio: the fastest per limb (the asymptote) is the row's kernel.
+                const uint64_t an_big = ratios[nr - 1] * bn;
+                double best = INFINITY;
+                auto consider = [&](unbal_kernel k, unsigned m, unbal_team tm) {
+                    one_entry[0] = {32, uint8_t(k), uint8_t(m), uint8_t(tm), 0};
+                    mul_plan p;
+                    if (!mul_query(size_t(an_big), size_t(bn), false, {0, W}, p, forced).ok()) return;
+                    const bool blocked = mul_tier(p.tier) == mul_tier::blocked || (k == unbal_kernel::rows && mul_tier(p.tier) == mul_tier::basecase);
+                    if (!blocked) return;
+                    const double ns = unbal_time(stack, o, io, forced, W, an_big, bn, rounds, reps);
+                    sample(an_big, bn, one_entry[0], ns);
+                    if (ns < best) best = ns, pick = one_entry[0];
+                };
+                if (bn <= 16) consider(unbal_kernel::rows, 1, unbal_team::chunks);
+                if (last <= core::u52_max_limbs) {
+                    uint64_t prev_c = 0;
+                    for (unsigned m : {2u, 4u, 8u, 16u, 32u, 64u, 128u, 255u}) {   // to the cap (2026-10-27: 32 was the pick at every short row)
+                        const uint64_t c = std::min<uint64_t>(m * bn, core::u52_max_limbs);
+                        if (c != prev_c) consider(unbal_kernel::u52, m, unbal_team::chunks);
+                        prev_c = c;
+                    }
+                }
+                for (unbal_team tm : {unbal_team::chunks, unbal_team::product}) {
+                    if (tm == unbal_team::product && W == 1) continue;
+                    if (bn >= 64 && bn <= 65536)
+                        for (unsigned m : {2u, 4u, 8u}) consider(unbal_kernel::pq16, m, tm);   // caps of the kernel's m
+                    if (bn >= 2048)
+                        for (unsigned m : {2u, 4u, 8u}) consider(unbal_kernel::ntt48, m, tm);
+                }
+                // The kernel against the route by the total on the ratio grid: from the first ratio where it wins and
+                // stays within the tolerance at every larger one.
+                // u52 chunks: only the ratios past its range (within it the route takes one u52 product, plan/mul.cpp: the
+                // two are the same call, and their noise set the threshold); winning at every one of them, from ratio 2
+                // (2026-10-27: thresholds of 96-192 left an 2049-2303 x 11-12 to the basecase rows, 4x slower).
+                // On a team the route takes a u52 row at every ratio (plan/mul.cpp route_mul): ratio 2, not timed.
+                if (pick.kernel == uint8_t(unbal_kernel::u52) && W > 1) pick.ratio16 = 32;
+                else if (pick.kernel != uint8_t(unbal_kernel::none)) {
+                    one_entry[0] = pick;
+                    pick.ratio16 = UINT32_MAX;
+                    unsigned i0 = 0;
+                    if (pick.kernel == uint8_t(unbal_kernel::u52) && W == 1)   // (on a team the chunks run in parallel)
+                        while (i0 < nr && ratios[i0] * bn <= core::u52_max_limbs) ++i0;
+                    double wt[sizeof unbal_ratios / sizeof unbal_ratios[0]], bt_[sizeof unbal_ratios / sizeof unbal_ratios[0]];
+                    for (unsigned i = i0; i < nr; ++i) {
+                        const uint64_t an = ratios[i] * bn;
+                        wt[i] = unbal_time(stack, o, io, whole, W, an, bn, rounds, reps);
+                        sample(an, bn, unbal_entry{0, 0, 1, 0, 0}, wt[i]);
+                        bt_[i] = unbal_time(stack, o, io, forced, W, an, bn, rounds, reps);
+                        sample(an, bn, one_entry[0], bt_[i]);
+                    }
+                    bool every = true;
+                    for (unsigned i = nr; i-- > i0;) {
+                        if (!(bt_[i] <= wt[i] * (1 + o.tolerance))) {
+                            every = false;
+                            break;
+                        }
+                        if (bt_[i] < wt[i]) pick.ratio16 = uint32_t(16 * ratios[i]);
+                    }
+                    uint32_t first_win = UINT32_MAX;   // the lowest coarse ratio where the kernel wins (the bands' start)
+                    for (unsigned i = i0; i < nr && first_win == UINT32_MAX; ++i)
+                        if (bt_[i] < wt[i]) first_win = uint32_t(16 * ratios[i]);
+                    if (pick.ratio16 == UINT32_MAX) pick = never;
+                    else pick.ratio16 = every && i0 ? 32 : std::max<uint32_t>(pick.ratio16, 32);
+                    // PQ16: ratio bands (owner 2026-10-27: the chunks' m and the threshold by ratio band) on the
+                    // 1/16-octave grid of ratios from half the lowest coarse ratio where the kernel wins to twice the
+                    // coarse threshold and on to 64 (an within unbal_band_an; 2026-10-27: at bn 181 the chunks won by
+                    // 2 % at 8 and 12, the threshold 32), at the row's 1/16-octave short sides, each its own row: per point the route by the
+                    // total and the chunks of at most 2, 4, 8 bn (the same plan timed once); the bands those that stay
+                    // within the tolerance of the point's fastest the longest (2026-10-27: one threshold and one m per
+                    // quarter octave left 1.1-1.2x at 77936 x 9742, 311744 x 9742, 8192 x 215 against the fastest).
+                    // Past the last point the row's m from the largest ratio.
+                    if (o.unbal_dense && pick.kernel == uint8_t(unbal_kernel::pq16) && pick.ratio16 != UINT32_MAX) {
+                        unbal_bands(stack, o, io, whole, forced, one_entry[0], W, pick, std::min(first_win, pick.ratio16), bn, last, ratios,
+                                    nr, rounds, reps, sample, emit);
+                        continue;
+                    }
+                }
+            }
+            emit(last, &pick, pick.ratio16 != UINT32_MAX ? 1 : 0);
+        }
+        (slot < 0 ? t.unbal : t.unbal_w[slot]) = {make_table<uint32_t>(stack, key_class(8), ends, ent, niv), more_at, more,
+                                                  uint32_t(nmore)};
+    }
+    bytes = tuning_serialize(t, machine, out, cap);
+    if (bytes > cap) {
+        status r;
+        r.c = code::insufficient;
+        r.about = subject::memory_bytes;
+        r.needed = bytes;
+        r.limit = cap;
+        return r;
+    }
+    return ok_status();
+}
+
+
+// ---- The cost-planned blocked products' tables (tune.hpp tune_costs; docs/design/unbalanced.md §14) ----
+
+namespace {
+
+constexpr uint64_t cost_an = uint64_t(6) << 20, cost_bn = uint64_t(1) << 21;   // (an + bn of kladder-v2's unbalanced shapes)
+
+core::pq16_shape cost_shape(unsigned i) {
+    const auto &g = gen::pq16_envelope_worst[i];
+    return {g.nfull, g.branch, g.radix, false, core::pq16::Recipe(g.recipe), g.bits, g.balanced};
+}
+
+// The longest total the shape runs at every split (its digits within 2 nfull for any an + bn = T; the codec's caps).
+uint64_t total_capacity(core::pq16_shape s) {
+    uint64_t t;
+    if (s.bits == 16 && !s.balanced) t = s.nfull / 2;
+    else if (s.balanced) t = (2 * uint64_t(s.nfull) * s.bits - 1) / 64;
+    else t = 2 * uint64_t(s.nfull) * s.bits / 64;
+    if (s.balanced || s.bits > 16) t = std::min<uint64_t>(t, s.bits == 16 ? 262144 : 16384);
+    return core::pq16_linear_capacity(s, std::max<uint64_t>(t / 2, 1)) ? t : 0;
+}
+
+// The frame layouts every cost is timed at, the median over them: the stack's take before the call (2026-10-28: one
+// shape's 6-chunk loop took 57.9 us at one offset of its tables and spectrum from the operands and 41.1-43.3 us at 15
+// others; at the tuner's one layout a few shapes' A came out 11-55 % high and folds won where they lost 6-15 %).
+constexpr size_t cost_pads[3] = {64, 4096 + 5 * 64, 3 * 4096 + 13 * 64};
+template <class Time> double cost_median(frame &stack, Time &&time) {
+    double v[3];
+    for (unsigned k = 0; k < 3; ++k) {
+        frame_scope scope(stack);
+        stack.take(cost_pads[k], 64);
+        v[k] = time();
+    }
+    std::sort(v, v + 3);
+    return v[1];
+}
+
+// By a chunk's total, the shape of least metric (INFINITY: not a candidate) among those whose ring holds the total at
+// every split (an interval per capacity, from the previous one); none beyond every ring.
+key_table<uint32_t, uint32_t> holder_table(frame &stack, const double *metric, unsigned ns) {
+    unsigned *order = stack.take<unsigned>(ns);
+    uint64_t *tcap = stack.take<uint64_t>(ns);
+    unsigned no = 0;
+    for (unsigned i = 0; i < ns; ++i)
+        if (metric[i] < INFINITY && (tcap[i] = total_capacity(cost_shape(i)))) order[no++] = i;
+    std::sort(order, order + no, [&](unsigned a, unsigned b) { return tcap[a] < tcap[b]; });
+    uint64_t he[512];
+    uint32_t hd[512];
+    size_t nh = 0;
+    for (unsigned k = 0; k < no && nh + 1 < 512; ++k) {
+        if (k + 1 < no && tcap[order[k + 1]] == tcap[order[k]]) continue;   // the last of equal capacities ends the interval
+        unsigned pick = order[k];
+        double v = INFINITY;
+        for (unsigned m = 0; m < no; ++m)   // every shape holding the totals up to tcap[order[k]]
+            if (tcap[order[m]] >= tcap[order[k]] && metric[order[m]] < v) v = metric[order[m]], pick = order[m];
+        if (nh && hd[nh - 1] == pick) he[nh - 1] = tcap[order[k]];
+        else he[nh] = tcap[order[k]], hd[nh++] = pick;
+    }
+    he[nh] = inf, hd[nh++] = 0xffffffffu;   // beyond every ring: none
+    return make_table<uint32_t>(stack, key_class(8), he, hd, nh);
+}
+
+// tune's protocol for one call (an untimed call before each sample, a sample calibrated to o.sample_ns, the median).
+template <class Call> double cost_time(const tune_options &o, unsigned rounds, double *reps, Call &&call) {
+    call();
+    double t0 = now_ns();
+    call();
+    const size_t k = std::max<size_t>(std::max(o.min_calls, 1u), size_t(o.sample_ns / std::max(now_ns() - t0, 1.0)));
+    double v[max_rounds];
+    for (unsigned r = 0; r < rounds; ++r) {
+        call();
+        t0 = now_ns();
+        for (size_t i = 0; i < k; ++i) call();
+        reps[r] = v[r] = (now_ns() - t0) / double(k);
+    }
+    std::sort(v, v + rounds);
+    return v[rounds / 2];
+}
+
+// A loop's chunk cost and the rest from its times at qx and qy chunks, timed in alternation by tune's protocol (each
+// round both, the order alternating; 2026-10-28: a folded loop's 2-chunk rounds ran 18.4-24.4 us while its 6-chunk
+// ones held, and the difference of the two medians put its chunk 27 % low): per round A = (Ty - Tx) / (qy - qx),
+// F = Tx - qx A, each the median over the rounds.
+template <class Two, class Six> void cost_loop(const tune_options &o, unsigned rounds, unsigned qx, unsigned qy, Two &&two,
+                                               Six &&six, double &A, double &F, double *t2, double *t6) {
+    two(), six();
+    double t0 = now_ns();
+    two();
+    const size_t k2 = std::max<size_t>(std::max(o.min_calls, 1u), size_t(o.sample_ns / std::max(now_ns() - t0, 1.0)));
+    t0 = now_ns();
+    six();
+    const size_t k6 = std::max<size_t>(std::max(o.min_calls, 1u), size_t(o.sample_ns / std::max(now_ns() - t0, 1.0)));
+    double a[max_rounds], f[max_rounds];
+    for (unsigned r = 0; r < rounds; ++r) {
+        for (unsigned j = 0; j < 2; ++j) {
+            if ((r + j) % 2 == 0) {
+                two();
+                t0 = now_ns();
+                for (size_t i = 0; i < k2; ++i) two();
+                t2[r] = (now_ns() - t0) / double(k2);
+            } else {
+                six();
+                t0 = now_ns();
+                for (size_t i = 0; i < k6; ++i) six();
+                t6[r] = (now_ns() - t0) / double(k6);
+            }
+        }
+        a[r] = (t6[r] - t2[r]) / double(qy - qx), f[r] = t2[r] - double(qx) * a[r];
+    }
+    std::sort(a, a + rounds);
+    std::sort(f, f + rounds);
+    A = a[rounds / 2], F = f[rounds / 2];
+}
+
+}  // namespace
+
+size_t tune_costs_stack_bytes() noexcept {
+    return (cost_an + cost_bn + cost_an + cost_bn + 64) * sizeof(limb) + 3 * 64 + (size_t(64) << 20);
+}
+
+status tune_costs(frame &stack, const tune_options &o, const tuning &base, const char *machine, void *out, size_t cap,
+                  size_t &bytes, tune_report report, void *ctx) noexcept {
+    frame_scope scope(stack);
+    const unsigned rounds = std::min<unsigned>(std::max(o.rounds, 1u), max_rounds);
+    buffers io{stack.take<limb>(cost_an), stack.take<limb>(cost_bn), stack.take<limb>(cost_an + cost_bn)};
+    uint64_t x = 0x9e3779b97f4a7c15ull;
+    for (uint64_t i = 0; i < cost_an; ++i) x ^= x << 13, x ^= x >> 7, x ^= x << 17, io.a[i] = x;
+    for (uint64_t i = 0; i < cost_bn; ++i) x ^= x << 13, x ^= x >> 7, x ^= x << 17, io.b[i] = x;
+    const exec e{stack, team_view{}};
+    double reps[max_rounds];
+    auto sample = [&](uint64_t an, uint64_t bn, core::pq16_shape s, uint8_t role, unsigned q, double ns, unsigned width = 1) {
+        if (!report) return;
+        tune_sample t{false, tune_kind::cost, an, bn, s, ns, reps, rounds, {}, role, uint8_t(width), uint8_t(std::min(q, 255u))};
+        report(ctx, t);
+    };
+    // base without the unbalanced routes, the cost planner and the short-side bound: every product by its total
+    static const uint16_t one_prefix[1] = {0};
+    static const uint32_t one_key[3] = {UINT32_MAX, UINT32_MAX, UINT32_MAX};
+    static const uint32_t none[1] = {0};
+    tuning whole = base;
+    whole.unbal = {};
+    for (auto &w : whole.unbal_w) w = {};
+    whole.bcost = {};
+    whole.mul.short_side = {uint16_t(key_class(short_a_lo)), 1, 1, 4, 4, one_prefix, one_key, none};
+    // A shape's blocked loop at 2 and 6 chunks of c limbs beside bn (cost_loop), the median of A and of F over the frame
+    // layouts; the samples the two loops' medians.
+    double t2[max_rounds], t6[max_rounds];
+    auto loop_costs = [&](core::pq16_shape s, uint64_t bn, uint64_t c, uint8_t role, bool &ran, double &A, double &F) {
+        double a[3], f[3], s2[3], s6[3];
+        for (unsigned k = 0; k < 3; ++k) {
+            frame_scope scope(stack);
+            stack.take(cost_pads[k], 64);
+            cost_loop(o, rounds, 2, 6,
+                      [&] { ran = mul_blocked_on(e, io.r, io.a, size_t(2 * c), io.b, size_t(bn), s, 2, whole) && ran; },
+                      [&] { ran = mul_blocked_on(e, io.r, io.a, size_t(6 * c), io.b, size_t(bn), s, 6, whole) && ran; }, a[k], f[k],
+                      t2, t6);
+            std::sort(t2, t2 + rounds), std::sort(t6, t6 + rounds);
+            s2[k] = t2[rounds / 2], s6[k] = t6[rounds / 2];
+        }
+        std::sort(a, a + 3), std::sort(f, f + 3), std::sort(s2, s2 + 3), std::sort(s6, s6 + 3);
+        A = a[1], F = f[1];
+        std::memcpy(reps, t2, rounds * sizeof(double));
+        sample(2 * c, bn, s, role, 2, s2[1]);
+        std::memcpy(reps, t6, rounds * sizeof(double));
+        sample(6 * c, bn, s, role, 6, s6[1]);
+    };
+    const unsigned ns = gen::pq16_envelope_count;
+    // With a team (version 17): the team widths only, base's other tables kept (its serial planner's shapes, frontier
+    // and range). Per width of tune_widths within the team (o.unbal_width: that one alone; the width-16 class keeps its
+    // width table: bench/runs/2026-10-28_more), per shape the serial planner priced: its loop at bn = ring / 6 with whole
+    // chunks per rank at w and 2 w chunks (a round = T2w - Tw, the rest Tw - a round), chunks at 31/32 of the capacity
+    // (at most what the buffers hold); the holder by a chunk's total; the route by the total on those ranks 1/16 inside
+    // each piece (the serial pieces). One frame layout each.
+    if (o.team.t && o.team.width >= 2) {
+        if (!base.bcost.nshape) {   // (the team's planner takes the serial one's frontier and range)
+            status r;
+            r.c = code::unsupported;
+            return r;
+        }
+        tuning t = base;
+        double ta[max_rounds], tb[max_rounds];
+        for (unsigned k = 0; k < 3; ++k) {
+            const unsigned w = tune_widths[k];
+            if (w > o.team.width || (o.unbal_width && o.unbal_width != w)) continue;
+            const exec ew{stack, team_part(o.team, 0, w)};
+            blocked_team_cost *tcs = stack.take<blocked_team_cost>(ns);
+            double *mr = stack.take<double>(ns);
+            for (unsigned i = 0; i < ns; ++i) {
+                tcs[i] = {0, 0};
+                mr[i] = INFINITY;
+                if (!base.bcost.shape[i].apply_ns) continue;
+                const core::pq16_shape s = cost_shape(i);
+                const uint64_t L = core::pq16_ring_limbs(s), bn = std::max<uint64_t>(L / 6, 1);
+                const uint64_t cap = core::pq16_linear_capacity(s, bn), c = std::min<uint64_t>(cap - cap / 32, cost_an / (2 * w));
+                if (c < bn || bn > cost_bn) continue;
+                bool ran = true;
+                double A = 0, F = 0;
+                {
+                    frame_scope scope(stack);
+                    stack.take(cost_pads[0], 64);
+                    cost_loop(o, rounds, w, 2 * w,
+                              [&] { ran = mul_blocked_team_on(ew, io.r, io.a, size_t(w * c), io.b, size_t(bn), i, w, w, whole) && ran; },
+                              [&] { ran = mul_blocked_team_on(ew, io.r, io.a, size_t(2 * w * c), io.b, size_t(bn), i, 2 * w, w, whole) && ran; },
+                              A, F, ta, tb);
+                }
+                std::memcpy(reps, ta, rounds * sizeof(double));
+                std::sort(ta, ta + rounds);
+                sample(w * c, bn, s, 5, w, ta[rounds / 2], w);
+                std::memcpy(reps, tb, rounds * sizeof(double));
+                std::sort(tb, tb + rounds);
+                sample(2 * w * c, bn, s, 5, 2 * w, tb[rounds / 2], w);
+                if (!ran || !(A > 0)) continue;
+                const double round = A * w, rest = std::max(F, 0.02 * round);   // a round of w chunks, the rest
+                tcs[i] = {uint32_t(std::lround(round)), uint32_t(std::lround(rest))};
+                mr[i] = round + rest / 3;
+            }
+            const key_table<uint32_t, uint32_t> rh = holder_table(stack, mr, ns);
+            // the route by the total on these ranks
+            const uint64_t t_lo = std::max<uint64_t>(base.mul.first_total, 3 * tune_bcost_bn_lo), t_hi = cost_an;
+            const size_t max_pieces = 1024;
+            uint64_t *pe = stack.take<uint64_t>(max_pieces);
+            cost_line *pd = stack.take<cost_line>(max_pieces);
+            size_t np = 0;
+            auto w_at = [&](uint64_t tt) {
+                const uint64_t bn = std::max<uint64_t>(tt / 4, 1), an = tt - bn;
+                frame_scope scope(stack);
+                stack.take(cost_pads[0], 64);
+                const double v = cost_time(o, rounds, reps, [&] { (void)mul_fresh(ew, io.r, io.a, size_t(an), io.b, size_t(bn), false, whole); });
+                sample(an, bn, {}, 7, 0, v, w);
+                return v;
+            };
+            for (uint64_t lo = t_lo; lo <= t_hi && np + 1 < max_pieces;) {
+                const tune_entry &en = tune_lookup(base.mul, lo);
+                uint64_t hi = base.mul.total.key[&en - base.mul.total.data];
+                hi = hi == UINT32_MAX ? t_hi : std::min<uint64_t>(hi, t_hi);
+                int j = int(std::floor(std::log2(double(lo)) * 8));
+                while (uint64_t(std::llround(std::exp2(j / 8.0))) <= lo) ++j;
+                const uint64_t oct = uint64_t(std::llround(std::exp2(j / 8.0)));
+                if (oct - 1 < hi) hi = oct - 1;
+                const uint64_t d = (hi - lo) / 16, tl = lo + d, th = hi - d;
+                const double wl = w_at(tl), wh = th > tl ? w_at(th) : wl;
+                const double per = th > tl ? std::max(0.0, (wh - wl) / double(th - tl)) : 0.0;
+                pd[np] = {float(wl - per * double(tl)), float(per)};
+                pe[np++] = hi;
+                lo = hi + 1;
+            }
+            pe[np - 1] = inf;
+            t.bcost_w[k] = {tcs, w, rh, make_table<uint32_t>(stack, key_class(8), pe, pd, np)};
+        }
+        bytes = tuning_serialize(t, machine, out, cap);
+        if (bytes > cap) {
+            status r;
+            r.c = code::insufficient;
+            r.about = subject::memory_bytes;
+            r.needed = bytes;
+            r.limit = cap;
+            return r;
+        }
+        return ok_status();
+    }
+    // The shapes' costs: the blocked loop at bn = ring / 6 with chunks at capacity, at 2 and 6 chunks.
+    blocked_shape_cost *sc = stack.take<blocked_shape_cost>(ns);
+    for (unsigned i = 0; i < ns; ++i) {
+        sc[i] = {0, 0};
+        const core::pq16_shape s = cost_shape(i);
+        const uint64_t L = core::pq16_ring_limbs(s), bn = std::max<uint64_t>(L / 6, 1);
+        const uint64_t cap = core::pq16_linear_capacity(s, bn), c = cap - cap / 32;   // (off the full ring's edge)
+        if (c < bn || 6 * c > cost_an || bn > cost_bn) continue;
+        bool ran = true;
+        double A = 0, F = 0;
+        loop_costs(s, bn, c, 0, ran, A, F);
+        F = std::max(F, 0.02 * A);
+        if (!ran || !(A > 0)) continue;
+        sc[i] = {uint32_t(std::lround(A)), uint32_t(std::lround(F))};
+    }
+    // The short product's cost (a folded chunk's low limbs; version 15): the k x k mullo on the 1/8-octave grid of k from
+    // 8 to the deepest fold (the largest ring / fold_deficit_div), a line per piece between grid points (the first and
+    // the last extended).
+    const unsigned max_mlo = 8 * 16;
+    uint64_t *me = stack.take<uint64_t>(max_mlo);
+    cost_line *md = stack.take<cost_line>(max_mlo);
+    size_t nm = 0;
+    {
+        uint64_t pk = 0;
+        double pm = 0;
+        for (int j = 24; nm + 1 < max_mlo; ++j) {
+            const uint64_t k = uint64_t(std::llround(std::exp2(j / 8.0)));
+            if (k == pk) continue;
+            if (k > (uint64_t(1) << 18) / fold_deficit_div) break;
+            const double m = cost_median(stack, [&] {
+                return cost_time(o, rounds, reps, [&] { mullo(e, io.r, io.a, size_t(k), io.b, size_t(k), size_t(k), whole); });
+            });
+            sample(k, k, {}, 3, 0, m);
+            const double per = pk ? std::max(0.0, (m - pm) / double(k - pk)) : 0.0;
+            md[nm] = {float(m - per * double(k)), float(per)};
+            me[nm++] = k;
+            pk = k, pm = m;
+        }
+        me[nm - 1] = inf;
+    }
+    auto mullo_at = [&](uint64_t k) {
+        size_t j = 0;
+        while (me[j] < k) ++j;
+        return std::max(0.0, double(md[j].base) + double(md[j].per_limb) * double(k));
+    };
+    // The folded chunks (version 15): per priced shape with a fold range, its blocked loop at bn = ring / 6 with chunks of
+    // total ring + ring / 16 (their low ring / 16 limbs by the short product), at 2 and 6 chunks; a chunk's cost less its
+    // short product's is the shape's base; the window up to min(the fold range's end, ring + ring / fold_deficit_div).
+    blocked_fold_cost *fc = stack.take<blocked_fold_cost>(ns);
+    for (unsigned i = 0; i < ns; ++i) {
+        fc[i] = {0, 0, 0, 0};
+        uint64_t lo = 0, hi = 0;
+        const core::pq16_shape s = cost_shape(i);
+        if (!sc[i].apply_ns || !core::pq16_fold_range(s, lo, hi)) continue;
+        const uint64_t L = core::pq16_ring_limbs(s), top = std::min<uint64_t>(hi, L + L / fold_deficit_div);
+        const uint64_t bn = std::max<uint64_t>(L / 6, 1), k = std::min<uint64_t>(L / 16, top > L ? (top - L) / 2 : 0);
+        const uint64_t c = L + k - bn;
+        if (k < 2 || 6 * c > cost_an || bn > cost_bn) continue;
+        bool ran = true;
+        double A = 0, F = 0;
+        loop_costs(s, bn, c, 2, ran, A, F);
+        if (!ran || !(A > 0)) continue;
+        // a folded chunk is the ring's product and more: its base at least the shape's direct chunk
+        fc[i] = {uint32_t(std::lround(std::max(A - mullo_at(k), double(sc[i].apply_ns)))), uint32_t(L), uint32_t(top), 0};
+    }
+    // The fold holder: by a chunk's total, the folded shape of least base + short product + F / 3 whose window holds it;
+    // the windows' ends and the 1/32-octave grid cut the totals, each interval priced at its middle.
+    const size_t max_ev = 2 * size_t(ns) + 32 * 20;
+    uint64_t *ev = stack.take<uint64_t>(max_ev + 1);
+    size_t nev = 0;
+    uint64_t ev_top = 0;
+    for (unsigned i = 0; i < ns; ++i)
+        if (fc[i].base_ns) ev[nev++] = fc[i].ring + 1, ev[nev++] = fc[i].fold_hi, ev_top = std::max<uint64_t>(ev_top, fc[i].fold_hi);
+    for (int j = 256; nev < max_ev; ++j) {   // from 2^8
+        const uint64_t g = uint64_t(std::llround(std::exp2(j / 32.0)));
+        if (g >= ev_top) break;
+        ev[nev++] = g;
+    }
+    std::sort(ev, ev + nev);
+    nev = size_t(std::unique(ev, ev + nev) - ev);
+    uint64_t *ge = stack.take<uint64_t>(nev + 1);
+    uint32_t *gd = stack.take<uint32_t>(nev + 1);
+    size_t ngh = 0;
+    for (size_t j = 0; j <= nev; ++j) {   // (ev[j - 1], ev[j]]; the first and the one past the last hold none
+        uint32_t pick = 0xffffffffu;
+        if (j && j < nev) {
+            const uint64_t a = ev[j - 1] + 1, b = ev[j], mid = (a + b) / 2;
+            double v = INFINITY;
+            for (unsigned i = 0; i < ns; ++i) {
+                const blocked_fold_cost &f = fc[i];
+                if (!f.base_ns || uint64_t(f.ring) + 2 > a || f.fold_hi < b) continue;
+                const double w = f.base_ns + mullo_at(mid - f.ring) + sc[i].forward_ns / 3.0;
+                if (w < v) v = w, pick = i;
+            }
+        }
+        const uint64_t end = j < nev ? ev[j] : inf;
+        if (ngh && gd[ngh - 1] == pick) ge[ngh - 1] = end;
+        else ge[ngh] = end, gd[ngh++] = pick;
+    }
+    // The frontier: on the 1/32-octave grid of bn, the 4 priced shapes of least A / capacity; a grid point's interval
+    // up to the next one (the first from bn 8, the last open), equal neighbours merged.
+    const unsigned max_grid = 32 * 20;
+    uint64_t *gb = stack.take<uint64_t>(max_grid), *fe = stack.take<uint64_t>(max_grid);
+    blocked_frontier *gf = stack.take<blocked_frontier>(max_grid), *fd = stack.take<blocked_frontier>(max_grid);
+    unsigned ng = 0;
+    for (unsigned j = 0; ng < max_grid; ++j) {
+        const uint64_t b = uint64_t(std::llround(tune_bcost_bn_lo * std::exp2(j / 32.0)));
+        if (b > tune_bcost_bn_hi) break;
+        if (ng && b == gb[ng - 1]) continue;
+        // per band of capacity (below 2 b, 2-4 b, 4-8 b, 8 b and more) its shape of least A / capacity, the bands' in
+        // order of it (the first: the tangent). 2026-10-27: the 4 least overall at bn 140-240 were rings of 1536-3072
+        // in 2-4 chunks, within 1 % per limb of rings of 608-1216 whose 5-12 chunks filled them (1.09-1.12x).
+        blocked_frontier f{{0xff, 0xff, 0xff, 0xff}, 0};
+        double best[blocked_frontier_width];
+        unsigned pick[blocked_frontier_width];
+        for (unsigned k = 0; k < blocked_frontier_width; ++k) best[k] = INFINITY, pick[k] = 0xff;
+        for (unsigned i = 0; i < ns; ++i) {
+            if (!sc[i].apply_ns) continue;
+            const uint64_t u = core::pq16_linear_capacity(cost_shape(i), b);
+            if (!u) continue;
+            const double slope = double(sc[i].apply_ns) / double(u);
+            const unsigned band = u < 2 * b ? 0 : u < 4 * b ? 1 : u < 8 * b ? 2 : 3;
+            if (slope < best[band]) best[band] = slope, pick[band] = i;
+        }
+        for (unsigned n = 0; n < blocked_frontier_width; ++n) {   // the bands by slope
+            unsigned k = blocked_frontier_width;
+            for (unsigned m = 0; m < blocked_frontier_width; ++m)
+                if (pick[m] != 0xff && (k == blocked_frontier_width || best[m] < best[k])) k = m;
+            if (k == blocked_frontier_width) break;
+            f.shape[n] = uint8_t(pick[k]);
+            pick[k] = 0xff;
+        }
+        gb[ng] = b, gf[ng++] = f;
+    }
+    auto merge = [&] {   // neighbours of the same shapes and prefilter merged
+        size_t n = 0;
+        for (unsigned j = 0; j < ng; ++j) {
+            const uint64_t end = j + 1 < ng ? gb[j + 1] - 1 : inf;
+            if (n && !std::memcmp(fd[n - 1].shape, gf[j].shape, sizeof gf[j].shape) && fd[n - 1].ratio16 == gf[j].ratio16)
+                fe[n - 1] = end;
+            else fe[n] = end, fd[n++] = gf[j];
+        }
+        return n;
+    };
+    size_t nf = merge();
+    // The holder: by a chunk's total, the cheapest (A + F / 3) priced shape whose ring holds it at every split.
+    double *metric = stack.take<double>(ns);
+    for (unsigned i = 0; i < ns; ++i) metric[i] = sc[i].apply_ns ? sc[i].apply_ns + sc[i].forward_ns / 3.0 : INFINITY;
+    const key_table<uint32_t, uint32_t> holder = holder_table(stack, metric, ns);
+    // The route by the total: a line per piece (its intervals cut at every 1/8 octave), from both ends.
+    const uint64_t t_lo = std::max<uint64_t>(base.mul.first_total, 3 * tune_bcost_bn_lo), t_hi = cost_an;
+    const size_t max_pieces = 1024;
+    uint64_t *pe = stack.take<uint64_t>(max_pieces);
+    cost_line *pd = stack.take<cost_line>(max_pieces);
+    size_t np = 0;
+    auto w_at = [&](uint64_t t) {
+        const uint64_t bn = std::max<uint64_t>(t / 4, 1), an = t - bn;
+        const double v = cost_median(stack, [&] {
+            return cost_time(o, rounds, reps, [&] { (void)mul_fresh(e, io.r, io.a, size_t(an), io.b, size_t(bn), false, whole); });
+        });
+        sample(an, bn, {}, 1, 0, v);
+        return v;
+    };
+    for (uint64_t lo = t_lo; lo <= t_hi && np + 1 < max_pieces;) {
+        const tune_entry &en = tune_lookup(base.mul, lo);
+        uint64_t hi = base.mul.total.key[&en - base.mul.total.data];
+        hi = hi == UINT32_MAX ? t_hi : std::min<uint64_t>(hi, t_hi);
+        int j = int(std::floor(std::log2(double(lo)) * 8));   // the next 1/8-octave point above lo starts a piece
+        while (uint64_t(std::llround(std::exp2(j / 8.0))) <= lo) ++j;
+        const uint64_t oct = uint64_t(std::llround(std::exp2(j / 8.0)));
+        if (oct - 1 < hi) hi = oct - 1;
+        // 1/16 of the piece inside its ends (2026-10-27: at a ring's last total, 8704, the route took 53.9 us for
+        // 42.7 us at 8705 and 38 us at 8689; the line through it put the whole piece 30 % high and chunks won there)
+        const uint64_t d = (hi - lo) / 16, tl = lo + d, th = hi - d;
+        const double wl = w_at(tl), wh = th > tl ? w_at(th) : wl;
+        const double per = th > tl ? std::max(0.0, (wh - wl) / double(th - tl)) : 0.0;
+        pd[np] = {float(wl - per * double(tl)), float(per)};
+        pe[np++] = hi;
+        lo = hi + 1;
+    }
+    pe[np - 1] = inf;
+    // The NTT48 chunks (version 16): per row its loop at c = 2^(j/2) bn (the row's bn), at 2 and 3 chunks in alternation,
+    // at one frame layout (chunks of 0.1-2 M limbs: tens of pages each); the rows by bn, none below the first.
+    const unsigned nr = tune_bcost_ntt_rows;
+    blocked_ntt_row *rows = stack.take<blocked_ntt_row>(nr);
+    uint64_t *re = stack.take<uint64_t>(nr + 1);
+    uint32_t *rd = stack.take<uint32_t>(nr + 1);
+    re[0] = tune_bcost_ntt_lo - 1, rd[0] = 0xffffffffu;
+    for (unsigned i = 0; i < nr; ++i) {
+        blocked_ntt_row &row = rows[i];
+        row = {};
+        const uint64_t bn = uint64_t(std::llround(tune_bcost_ntt_lo * std::exp2(i / 2.0)));
+        row.bn = uint32_t(bn);
+        for (unsigned j = 0; j < blocked_ntt_ratios && bn <= cost_bn; ++j) {
+            const uint64_t c = uint64_t(std::llround(double(bn) * std::exp2(j / 2.0)));
+            if (3 * c > cost_an) break;
+            bool ran = true;
+            double A = 0, F = 0;
+            {
+                frame_scope scope(stack);
+                stack.take(cost_pads[0], 64);
+                cost_loop(o, rounds, 2, 3,
+                          [&] { ran = mul_blocked_ntt48_on(e, io.r, io.a, size_t(2 * c), io.b, size_t(bn), 2, whole) && ran; },
+                          [&] { ran = mul_blocked_ntt48_on(e, io.r, io.a, size_t(3 * c), io.b, size_t(bn), 3, whole) && ran; }, A,
+                          F, t2, t6);
+            }
+            std::memcpy(reps, t2, rounds * sizeof(double));
+            std::sort(t2, t2 + rounds);
+            sample(2 * c, bn, {}, 4, 2, t2[rounds / 2]);
+            std::memcpy(reps, t6, rounds * sizeof(double));
+            std::sort(t6, t6 + rounds);
+            sample(3 * c, bn, {}, 4, 3, t6[rounds / 2]);
+            if (!ran || !(A > 0)) break;
+            row.apply[j] = float(A / double(c));
+            row.forward[j] = float(std::max(F, 0.02 * A) / double(c + bn));
+        }
+        re[i + 1] = i + 1 < nr ? uint64_t(std::llround(tune_bcost_ntt_lo * std::exp2((i + 1) / 2.0))) - 1 : inf;
+        rd[i + 1] = i;
+    }
+    tuning t = base;
+    const key_table<uint32_t, cost_line> lines = make_table<uint32_t>(stack, key_class(8), pe, pd, np);
+    t.bcost = {sc, ns, tune_bcost_bn_lo, tune_bcost_bn_hi, make_table<uint32_t>(stack, key_class(8), fe, fd, nf), holder, lines,
+               fc, make_table<uint32_t>(stack, key_class(8), ge, gd, ngh), make_table<uint32_t>(stack, key_class(8), me, md, nm),
+               rows, nr, make_table<uint32_t>(stack, key_class(8), re, rd, nr + 1)};
+    // The planning a blocked call adds (its query against the route by the total's, 2026-10-27: ~170 ns, 5-9 % of the
+    // 3-5 us products at bn 140-256 the planner then blocked): measured where these tables block, into every F.
+    {
+        double ex[8];
+        unsigned nex = 0;
+        for (uint64_t b : {100u, 160u, 300u, 1000u, 3000u, 10000u}) {
+            for (int i = 32; i <= 96 && nex < 8; ++i) {
+                const uint64_t an = uint64_t(std::llround(double(b) * std::exp2(i / 16.0)));
+                if (route_mul(size_t(an), size_t(b), false, t) != mul_tier::blocked) continue;
+                double tq[2];
+                for (int k = 0; k < 2; ++k) {
+                    const tuning &tu = k ? whole : t;
+                    mul_plan p;
+                    double v[5];
+                    for (unsigned r = 0; r < 5; ++r) {
+                        const double t0 = now_ns();
+                        for (unsigned c = 0; c < 2000; ++c) (void)mul_query(size_t(an), size_t(b), false, {}, p, tu);
+                        v[r] = (now_ns() - t0) / 2000;
+                    }
+                    std::sort(v, v + 5);
+                    tq[k] = v[2];
+                }
+                ex[nex++] = std::max(0.0, tq[0] - tq[1]);
+                break;
+            }
+        }
+        std::sort(ex, ex + nex);
+        const double plan_ns = nex ? ex[nex / 2] : 0;
+        for (unsigned i = 0; i < ns; ++i)
+            if (sc[i].apply_ns) sc[i].forward_ns += uint32_t(std::lround(plan_ns));
+    }
+    // The prefilter: per grid point, the least 1/16-octave ratio (2 .. 64) at which the planner (these tables, no
+    // prefilter) chooses chunks at the point and at its interval's end (the next point's less one), a step lower; none:
+    // 64. Kept per grid point (2026-10-28: the least over a merged interval, two steps lower, priced 3-5 us products at
+    // bn 140-170 the planner then left to the route by the total, 100 ns or 2.5-4 % each).
+    for (unsigned j = 0; j < ng; ++j) {
+        uint32_t r16 = 16 * 64;
+        const uint64_t ends[2] = {gb[j], j + 1 < ng ? gb[j + 1] - 1 : gb[j]};
+        for (uint64_t b : ends)
+            for (int i = 16; i <= 96; ++i) {
+                const uint64_t an = uint64_t(std::llround(double(b) * std::exp2(i / 16.0)));
+                if (an > cost_an) break;
+                if (route_mul(size_t(an), size_t(b), false, t) == mul_tier::blocked) {
+                    r16 = std::min(r16, uint32_t(16 * std::exp2((i - 1) / 16.0)));
+                    break;
+                }
+            }
+        gf[j].ratio16 = std::max<uint32_t>(r16, 32);
+    }
+    nf = merge();
+    t.bcost.frontier = make_table<uint32_t>(stack, key_class(8), fe, fd, nf);
+    // the NTT48 rows' prefilter likewise (their bn past the frontier's; at and below it the frontier's is asked)
+    for (unsigned i = 0; i < nr; ++i) {
+        uint32_t r16 = 16 * 64;
+        const uint64_t lo = uint64_t(std::llround(tune_bcost_ntt_lo * std::exp2(i / 2.0)));
+        const uint64_t ends[2] = {lo, re[i + 1] == inf ? lo + lo / 2 : re[i + 1]};
+        for (uint64_t b : ends)
+            for (int k = 16; k <= 96; ++k) {
+                const uint64_t an = uint64_t(std::llround(double(b) * std::exp2(k / 16.0)));
+                if (an > cost_an) break;
+                if (route_mul(size_t(an), size_t(b), false, t) == mul_tier::blocked) {
+                    r16 = std::min(r16, uint32_t(16 * std::exp2((k - 1) / 16.0)));
+                    break;
+                }
+            }
+        rows[i].ratio16 = std::max<uint32_t>(r16, 32);
+    }
     bytes = tuning_serialize(t, machine, out, cap);
     if (bytes > cap) {
         status r;

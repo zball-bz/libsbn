@@ -170,6 +170,117 @@ struct fp_route {
 // True if the entry's method runs every k up to `last` for this operation (plan/fp.cpp; tuning_check).
 bool fp_entry_runs(fp_route_op, const fp_entry &, uint32_t last) noexcept;
 
+// The unbalanced products' route (docs/design/unbalanced.md): by bn, the shorter side, the ratio an / bn from which a
+// product an x bn (an >= 2 bn, not a square) runs in chunks of a, each times b, and the chunks' kernel and length;
+// below it the route by the total. rows: the basecase rows over the whole of a (no chunks); u52: chunks of at most
+// u52_max_limbs; pq16: b's PQ16 spectrum stored once, each chunk one linear application on the shape the route takes
+// at the chunk's total; ntt48 (m >= 2): b's spectrum stored on a linear Flat plan of the chunk's length, the L tier's
+// prime count. A row may hold further ratio bands (version 13, owner 2026-10-27: the chunks' m and the threshold by
+// ratio band): each from its own ratio to the next band's, with its own kernel and m, or none (the route by the
+// total) between blocked bands.
+enum class unbal_kernel : uint8_t { none = 0, rows = 1, u52 = 2, pq16 = 3, ntt48 = 4 };
+struct unbal_entry {
+    uint32_t ratio16;   // in chunks when 16 an >= ratio16 bn (owner 2026-10-26: a fixed-point ratio); UINT32_MAX: never
+    uint8_t kernel;     // unbal_kernel
+    uint8_t m;          // the chunks: at most m bn limbs each (u52: also at most u52_max_limbs)
+    uint8_t team;       // on a team (unbal_w): unbal_team (whole chunks per rank, or each chunk's product on the team)
+    uint8_t more;       // a row's first band: the row's further bands (unbal_table::more); a further band: 0
+};
+enum class unbal_team : uint8_t { chunks = 0, product = 1 };
+static_assert(sizeof(unbal_entry) == 8);
+struct unbal_table {
+    key_table<uint32_t, unbal_entry> row;   // by bn: each row's first band (row.count 0: none, every product by its total)
+    const uint16_t *more_at = nullptr;      // by row (row.data's index): its first further band in `more`
+    const unbal_entry *more = nullptr;      // the further bands, each row's ascending in ratio16
+    uint32_t nmore = 0;
+};
+// The band of a product an x bn (an >= 2 bn) on the table: the last band of bn's row whose ratio16 16 an reaches;
+// nullptr below the row's first band and in a band of the route by the total.
+inline const unbal_entry *unbal_band(const unbal_table &t, uint64_t an, uint64_t bn) noexcept {
+    const unbal_entry &e = query(t.row, bn);
+    const unsigned __int128 a16 = (unsigned __int128)an * 16;
+    if (a16 < (unsigned __int128)e.ratio16 * bn) return nullptr;
+    const unbal_entry *u = &e;
+    if (e.more)
+        for (const unbal_entry *x = t.more + t.more_at[&e - t.row.data], *end = x + e.more;
+             x < end && a16 >= (unsigned __int128)x->ratio16 * bn; ++x)
+            u = x;
+    return unbal_kernel(u->kernel) == unbal_kernel::none ? nullptr : u;
+}
+
+// The cost-planned blocked PQ16 products (version 14; owner 2026-10-27: the chunks' transform from measured costs, the
+// hull tangent and the wedge, docs/design/unbalanced.md §14): per admitted shape (gen::pq16_envelope_worst order) the
+// measured cost of one chunk's application A and of b's spectrum F (the tables and the forward), in the blocked loop;
+// by bn the frontier: per band of capacity (below 2 bn, 2-4, 4-8, 8 bn and more) the shape of the least cost per limb
+// A / capacity, best first (the first: the tangent to the lower hull of (ring, A)); by a chunk's total the cheapest shape holding it at every split; and the serial route by
+// the total's cost by total (a line per interval). A serial unbalanced product with bn in [bn_lo, bn_hi] runs the
+// cheapest of these chunks against the route by the total (plan/mul.cpp blocked_plan); other shapes by tuning::unbal.
+struct blocked_shape_cost {
+    uint32_t apply_ns, forward_ns;   // 0 0: not measured (never planned)
+};
+static_assert(sizeof(blocked_shape_cost) == 8);
+inline constexpr unsigned blocked_frontier_width = 4;
+struct blocked_frontier {
+    uint8_t shape[blocked_frontier_width];   // envelope indices, best first; 0xff: none
+    uint32_t ratio16;   // below 16 an < ratio16 bn the route by the total, unpriced: two 1/16-octave steps below the
+                        // least ratio at which the planner chose chunks at the interval's ends (tune_costs)
+};
+static_assert(sizeof(blocked_frontier) == 8);
+struct cost_line {
+    float base, per_limb;   // ns at total T: base + per_limb T
+};
+static_assert(sizeof(cost_line) == 8);
+// A shape's folded chunks (version 15): a chunk's total t in (ring + 1, fold_hi] runs on the ring with its low k = t - ring
+// limbs by the short product (plan/spectrum.hpp's linear fold); one costs base_ns + the k x k short product's (k <= bn).
+struct blocked_fold_cost {
+    uint32_t base_ns;   // 0: never folded
+    uint32_t ring;      // the ring's limbs
+    uint32_t fold_hi;   // the longest total: min(the shape's fold range, ring + ring / fold_deficit_div)
+    uint32_t reserved;  // 0
+};
+static_assert(sizeof(blocked_fold_cost) == 16);
+// NTT48 chunks (version 16): per row of short sides (the row's reference bn, the 1/2-octave grid), the blocked NTT48
+// loop's cost at chunks of c = 2^(j/2) bn: per chunk limb (apply) and per limb of the chunk's total (forward: b's
+// spectrum, the tables, the planning); 0: not measured (a chunk the tuner's buffers did not hold).
+inline constexpr unsigned blocked_ntt_ratios = 13;   // c / bn = 1 .. 64
+struct blocked_ntt_row {
+    float apply[blocked_ntt_ratios], forward[blocked_ntt_ratios];
+    uint32_t ratio16;    // below 16 an < ratio16 bn the route by the total, unpriced (as blocked_frontier's)
+    uint32_t bn;         // the short side measured (the row's first; the planner interpolates to the next row's)
+};
+static_assert(sizeof(blocked_ntt_row) == 112);
+struct blocked_costs {
+    const blocked_shape_cost *shape = nullptr;   // nshape entries (nshape 0: no cost planner)
+    uint32_t nshape = 0;
+    uint32_t bn_lo = 0, bn_hi = 0;               // the short sides it plans
+    key_table<uint32_t, blocked_frontier> frontier = {};   // by bn
+    key_table<uint32_t, uint32_t> holder = {};             // by a chunk's total c + bn: an envelope index
+    key_table<uint32_t, cost_line> total = {};             // by an + bn
+    const blocked_fold_cost *fold = nullptr;               // nshape entries; null: no folded chunks (version 14)
+    key_table<uint32_t, uint32_t> fold_holder = {};        // by a chunk's total: the cheapest folded shape (0xffffffff none)
+    key_table<uint32_t, cost_line> mullo = {};             // by k: the k x k short product's cost
+    const blocked_ntt_row *ntt = nullptr;                  // nntt rows; null: no NTT48 chunks (versions 14, 15)
+    uint32_t nntt = 0;
+    key_table<uint32_t, uint32_t> ntt_row = {};            // by bn: a row index (0xffffffff: none)
+};
+// The cost planner on a team (version 17; owner 2026-10-28): per width class (unbal_width_index) and admitted PQ16 shape,
+// the blocked loop on that many ranks with whole chunks per rank (a round: one chunk on every rank at once, measured at
+// one and two rounds; rest: the tables, b's spectrum, the tops' sums); by a chunk's total the cheapest shape holding it;
+// the route by the total at that width by total. A team product with bn in the serial planner's [bn_lo, bn_hi] runs
+// the cheapest rounds against it (plan/mul.cpp blocked_team_plan); NTT48 and u52 chunks on a team, and each chunk's
+// product on the team, by tuning::unbal_w (bench/runs/2026-10-28_more: priced from the tuner's loop, the products on the
+// team lost 13 of 16 kladder points they changed at W8 by up to 1.25x; the width-16 class lost 2-23 % per band).
+struct blocked_team_cost {
+    uint32_t round_ns, round_rest_ns;   // 0 0: not measured
+};
+static_assert(sizeof(blocked_team_cost) == 8);
+struct blocked_team_costs {
+    const blocked_team_cost *shape = nullptr;   // blocked_costs::nshape entries (null: none at this width)
+    uint32_t width = 0;                          // the ranks it was measured on
+    key_table<uint32_t, uint32_t> holder = {};   // by a chunk's total: an envelope index (0xffffffff none)
+    key_table<uint32_t, cost_line> total = {};   // by an + bn, the route by the total at this width
+};
+
 // The team widths with routes of their own (owner 2026-10-22: the multithreaded curve as smooth as the serial one):
 // products on 2, 4 or 8 ranks choose among the shapes measured at that width (split where the shape splits, else
 // serial), the folds whose ring splits, u52 and NTT48, as the serial route does among its own.
@@ -189,6 +300,12 @@ struct tuning {
     mulmid_route mulmid, mulmid_w[4];
     // The fp operations' routes (fp_route_op order; key.count 0: none, the operation's rule in plan/fp.cpp).
     fp_route fp[fp_route_count];
+    // The unbalanced products' route (row.count 0: none, every product by its total), serial and by team width
+    // (unbal_width_index: 2, 4, 8, and 16 for a call of more than 8 threads; row.count 0: the serial one): on a team whole
+    // chunks go to ranks, so a width blocks only with enough chunks (docs/design/unbalanced.md §13 steps 3, 5).
+    unbal_table unbal, unbal_w[4];
+    blocked_costs bcost = {};   // serial
+    blocked_team_costs bcost_w[4] = {};   // by unbal_width_index (version 17; shape null: the width's unbal_w table)
 };
 // The middle product's team widths: the product's and 16 (its NTT48 rings and full product on 16 ranks, as the L tier's
 // own width classes; its PQ16 rings on 8 of them).
@@ -224,6 +341,14 @@ inline const mullo_table &tune_mullo_table(const tuning &t, bool square, unsigne
     return square ? t.sqrlo : t.mullo;
 }
 inline uint32_t tune_short(const tune_route &r, uint64_t longer) noexcept { return query(r.short_side, longer); }
+// The unbalanced routes' width classes: the products' (tune_widths) and 16, the class of a call of more than 8 threads
+// (whose whole products the L tier runs on up to all of them; the blocked tier then on up to 16 ranks).
+constexpr int unbal_width_index(unsigned w) noexcept { return w > 8 ? 3 : tune_width_index(w); }
+// The unbalanced route of a product on `width` ranks: its own when the tuning has one.
+inline const unbal_table &tune_unbal_table(const tuning &t, unsigned width) noexcept {
+    const int i = unbal_width_index(width);
+    return i >= 0 && t.unbal_w[i].row.count ? t.unbal_w[i] : t.unbal;
+}
 
 // The library's default tables: the reference machine's measurement (src/gen/tuning_default.hpp). Inline: sbn4::mul
 // takes it as a default argument, and a call per product cost the 1-8 limb products a few per cent.

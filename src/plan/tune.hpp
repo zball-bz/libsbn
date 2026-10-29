@@ -71,6 +71,11 @@ struct tune_options {
     bool mid_short = false;     // tune_mulmid: only the short-side bounds, against base's own serial route (every
                                 // other table base's)
     unsigned fp_ops = 3;        // tune_fp: the operations measured, bits by fp_route_op (default mul and sqr)
+    unsigned unbal_width = 0;   // tune_unbal: only this width's table (1 the serial one, 2 .. 16), the others base's;
+                                // 0 every width
+    uint64_t unbal_rows_hi = 0; // tune_unbal: only the rows up to this bn, base's entries above (0: every row)
+    uint64_t unbal_rows_lo = 0; // tune_unbal: only the rows reaching this bn, base's entries below (0: every row)
+    bool unbal_dense = true;    // tune_unbal: PQ16 rows' ratio bands on the 1/16-octave grid (false: the coarse threshold)
     team_view team{};           // the widths of tune_widths within it get routes of their own (led by the caller)
 };
 
@@ -79,7 +84,8 @@ struct tune_options {
 // Bailey's layout (mid_ntt48mb), a PQ16 shape's minus ring folded (mid_pq16f).
 enum class tune_kind : uint8_t {
     pq16 = 0, u52 = 1, ntt48 = 2, small = 3, fold = 4, mullo = 5, mid_small = 6, mid_pq16 = 7, mid_ntt48 = 8, mid_full = 9,
-    mid_ntt48m = 10, mid_ntt48mb = 11, mid_pq16f = 12, fp_mul = 13, fp_sqr = 14, fp_inv = 15, fp_rsqrt = 16, fp_div = 17, fp_sqrt = 18
+    mid_ntt48m = 10, mid_ntt48mb = 11, mid_pq16f = 12, fp_mul = 13, fp_sqr = 14, fp_inv = 15, fp_rsqrt = 16, fp_div = 17, fp_sqrt = 18,
+    unbal = 19, cost = 20
 };
 
 struct tune_sample {
@@ -148,6 +154,57 @@ status tune_mulmid(frame &stack, const tune_options &, const tuning &base, const
 // fp_inv / fp_rsqrt / fp_div / fp_sqrt samples: role = the method, an = bn = k). The intervals from fp_first_k_min as tune's: the method that stays
 // within `tolerance` of the fastest longest; above the last grid key the last interval's method stays.
 inline constexpr uint64_t fp_key_hi = uint64_t(1) << 22;
+
+// The unbalanced products' routes (plan/tuning.hpp unbal_table, docs/design/unbalanced.md §8), measured alone and
+// written with every other table of `base`, serially and at each width of 2, 4, 8, 16 within the team. Rows: the
+// quarter-octave grid of bn from 8 to 2^20, each the interval up to the next row (the first also bn 3..7). Per row: every candidate (rows to
+// bn 16; u52 chunks of 2..255 bn (at most u52_max_limbs) where the row's interval stays within u52_max_limbs; PQ16 chunks of 1..8 bn from bn 64
+// to 65536; NTT48 chunks of 2..8 bn from bn 2048; on a team both team modes) forced by a one-row table, timed by the
+// one-call path at the largest ratio of the grid within an an of 2^22; the fastest is the row's kernel; it and the route
+// by the total on the ratio grid (2 .. 4096); the threshold the smallest ratio where the kernel wins and from which it
+// stays within `tolerance` of the route by the total (none: never; serial u52 chunks: only the ratios past
+// u52_max_limbs, ratio 2 when it wins at every one of them). A PQ16 row (unbal_dense, 2026-10-27): rows of its four
+// 1/16-octave short sides, each of ratio bands on the 1/16-octave ratio grid from half the threshold to twice it and on
+// to 64 (an up to 2^20): per point the route by the total and the chunks of at most 2, 4, 8 bn; the threshold the
+// lowest point from which the fastest chunks stay within `tolerance` of the route by the total at every larger point and
+// win there, above it at most three bands of m of the least summed loss against each point's fastest chunks (a point
+// that decides re-timed with twice the rounds), the row's m past the last point. unbal samples: role = kernel << 4 | team << 3 | log2 m (0: the route by
+// the total), width the ranks.
+// The mul route's short-side bounds measured alone (2026-10-27), written with every other table of `base`: per 1/16
+// octave of the longer side a from 128 to 2^17, the small dispatch (u52 within its range, else the basecase rows) and
+// the route by the total (base's tables without the bound and the unbalanced routes) on the shape a x b, serially, for
+// b on the full tune's grid to 32 then every 1/16 octave to 256 (to 64 above the u52 range); the bound the longest b to
+// which the small dispatch stays within `tolerance` of the route at every b. The serial route only (the width routes'
+// bounds, between the serial small dispatch and a product on the team, stay base's).
+// small samples: role 0 the small dispatch, 1 the route by the total.
+size_t tune_short_stack_bytes() noexcept;
+status tune_short(frame &stack, const tune_options &, const tuning &base, const char *machine, void *out, size_t cap,
+                  size_t &bytes, tune_report report = nullptr, void *ctx = nullptr) noexcept;
+// The cost-planned blocked products' tables (tuning::bcost, docs/design/unbalanced.md §14), measured alone and written
+// with every other table of `base`, serially: per admitted PQ16 shape its blocked loop (mul_blocked_on) at a reference
+// short side bn = ring / 6 with chunks at 31/32 of the shape's capacity, at 2 and 6 chunks: A = (T6 - T2) / 4 and F = T2 - 2 A
+// (the costs in the loop, its caches and memory traffic included), F with the planning a blocked call adds (its query
+// against the route by the total's, measured where the tables block); the frontier on the 1/32-octave grid of bn from
+// bn_lo to bn_hi (per band of capacity below 2 bn, 2-4, 4-8, 8 bn and more, its shape of least A / capacity); the holder (the cheapest A + F / 3 among the shapes whose ring holds
+// a total at every split); and the route by the total (base's tables without the unbalanced routes and the short-side
+// bound) 1/16 of each piece inside its ends (its intervals cut at every 1/8 octave), a line per piece; the folded chunks
+// (version 15): the k x k short product on the 1/8-octave grid of k (a line per piece), per shape with a fold range its
+// loop at bn = ring / 6 with chunks of total ring + ring / 16 (base: a chunk's cost less its short product's), and the
+// cheapest folded shape by a chunk's total. Every cost the median over three frame layouts (the stack's take before
+// the call). cost samples: role 0 the loop (np: the chunks), 1 the route by the total, 2 the folded loop, 3 the short
+// product.
+// NTT48 chunks (version 16): per row on the 1/2-octave grid of bn from tune_bcost_ntt_lo (tune_bcost_ntt_rows rows, the
+// last open), the blocked NTT48 loop (mul_blocked_ntt48_on) at chunks of c = 2^(j/2) bn, j = 0 .. 12, where 3 c fits the
+// tuner's buffers, at 2 and 3 chunks in alternation: A = T3 - T2, F = T2 - 2 A, per chunk limb and per limb of the total;
+// each row's prefilter as the frontier's. cost samples role 4.
+inline constexpr uint32_t tune_bcost_bn_lo = 76, tune_bcost_bn_hi = 55108;
+inline constexpr uint32_t tune_bcost_ntt_lo = 32768, tune_bcost_ntt_rows = 11;
+size_t tune_costs_stack_bytes() noexcept;
+status tune_costs(frame &stack, const tune_options &, const tuning &base, const char *machine, void *out, size_t cap,
+                  size_t &bytes, tune_report report = nullptr, void *ctx = nullptr) noexcept;
+size_t tune_unbal_stack_bytes() noexcept;
+status tune_unbal(frame &stack, const tune_options &, const tuning &base, const char *machine, void *out, size_t cap,
+                  size_t &bytes, tune_report report = nullptr, void *ctx = nullptr) noexcept;
 status tune_fp(frame &stack, const tune_options &, const tuning &base, const char *machine, void *out, size_t cap,
                size_t &bytes, tune_report report = nullptr, void *ctx = nullptr) noexcept;
 

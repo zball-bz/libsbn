@@ -35,7 +35,8 @@ gate::rng R(0x5a7e2604);
 sbn4::region reg;
 uint8_t *guard = nullptr;   // a frame of exactly the quote ends at guard + guard_room, a PROT_NONE page
 constexpr size_t guard_room = size_t(1) << 29;
-unsigned ran[9];             // per method
+unsigned ran[11];            // per method
+unsigned bound_units = 4;    // the bound checked, in units of the grid (short_root: 2; its error < 1 + 2^-62)
 unsigned spectra = 0;        // km_spec plans on y's stored spectrum
 unsigned ntt48_spectra = 0;   // of them on NTT48's (the middle product's short side)
 double worst = 0;            // the largest |z - sqrt(x)| seen, in units of the grid
@@ -100,8 +101,10 @@ void check(const char *what, const limb *z, const fxr &r, const fx &x, int64_t l
         w[len + limbs] = c;
         return w;
     };
-    const limb sixteen = 16;
-    const vec A = widen(Z2.data(), Z2.size(), sz_, 0), E8 = widen(Z.data(), Z.size(), sz_, 3), C16 = widen(&sixteen, 1, sz_, 0);
+    // (Z' +- u)^2 = Z'^2 +- 2u Z' + u^2, u = bound_units (4 or 2)
+    const limb sixteen = limb(bound_units) * bound_units;
+    const vec A = widen(Z2.data(), Z2.size(), sz_, 0), E8 = widen(Z.data(), Z.size(), sz_, bound_units == 4 ? 3 : 2),
+              C16 = widen(&sixteen, 1, sz_, 0);
     const vec X = widen(x.d, size_t(nx), sx, 0);
     vec hi(m), lo(m), mid(m), t(m);
     oracle::add_n(mid.data(), A.data(), C16.data(), m, 0);                    // Z'^2 + 16
@@ -109,7 +112,8 @@ void check(const char *what, const limb *z, const fxr &r, const fx &x, int64_t l
     const bool neg = oracle::sub_n(lo.data(), mid.data(), E8.data(), m, 0);   // (Z' - 4)^2, negative only for Z' < 4
     const bool ok = !oracle::sub_n(t.data(), hi.data(), X.data(), m, 0) && !std::equal(hi.begin(), hi.end(), X.begin()) &&
                     (neg || oracle::sub_n(t.data(), lo.data(), X.data(), m, 0));
-    CHECK_MSG(ok, "%s: |z - sqrt(x)| >= 4 B^L2 (nx %lld, k %lld, ex %lld)", what, (long long)nx, (long long)k, (long long)x.e);
+    CHECK_MSG(ok, "%s: |z - sqrt(x)| >= %u B^L2 (nx %lld, k %lld, ex %lld)", what, bound_units, (long long)nx, (long long)k,
+              (long long)x.e);
     vec D(m, 0);
     if (oracle::sub_n(D.data(), A.data(), X.data(), m, 0)) {
         limb cc = 1;
@@ -156,7 +160,9 @@ void planned(const fx &b, int64_t leps, fp_method m) {
     CHECK(allocation_watch_stop() == 0 && z.intact() && f.used() == 0);
     char what[96];
     std::snprintf(what, sizeof what, "sqrt method %d k %lld nx %lld", int(m), (long long)k, (long long)nb);
+    bound_units = m == fp_method::short_root ? 2 : 4;
     check(what, z.data(), r, b, leps);
+    bound_units = 4;
     const sbn4::plan::fp_info d = fp_describe(p);
     CHECK_MSG(d.method == m && (!d.spectra || m == fp_method::km_spec), "describe %s", what);
     spectra += d.spectra != 0;
@@ -265,6 +271,7 @@ void one(int64_t k, int64_t nb, unsigned pattern, bool all_methods) {
     const int64_t leps = 64 * (((eb + 1) >> 1) - k) + 2 + int64_t(R.below(64));
     if (all_methods)
         for (fp_method m : {fp_method::s_kernel, fp_method::km, fp_method::km_root, fp_method::km_spec}) planned(B.v, leps, m);
+    if (nb <= sbn4::plan::fp_short_limbs) planned(B.v, leps, fp_method::short_root);
     fresh(B.v, leps);
 }
 
@@ -336,11 +343,11 @@ int main() {
             if (k == 65537) std::printf("fp_sqrt_large_gate: stack at k 65537 %zu B (bound %zu)\n", peak - base, bound);
         }
     CHECK(ran[unsigned(fp_method::s_kernel)] && ran[unsigned(fp_method::km)] && ran[unsigned(fp_method::km_root)] &&
-          ran[unsigned(fp_method::km_spec)] && spectra);
+          ran[unsigned(fp_method::km_spec)] && ran[unsigned(fp_method::short_root)] && spectra);
     std::printf("fp_sqrt_large_gate: plans run: S kernel %u, Karp-Markstein %u, on the S roots %u, km_spec %u (%u on stored "
-                "spectra); worst |z - sqrt(x)| %.3f units; %.2f s\n", ran[unsigned(fp_method::s_kernel)],
+                "spectra), short_root %u; worst |z - sqrt(x)| %.3f units; %.2f s\n", ran[unsigned(fp_method::s_kernel)],
                 ran[unsigned(fp_method::km)], ran[unsigned(fp_method::km_root)], ran[unsigned(fp_method::km_spec)], spectra,
-                worst, gate::seconds() - t0);
+                ran[unsigned(fp_method::short_root)], worst, gate::seconds() - t0);
     CHECK(!team_t || team_spectra > 0);
     if (team_t) {
         std::printf("fp_sqrt_large_gate: on a team of %u: %u plans, %u with the stored spectra on the team\n", team_w, team_runs,

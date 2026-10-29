@@ -15,13 +15,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'src/gen/tuning_default.hpp'
 RULES = ROOT / 'bench/rules'
-MAGIC, VERSION, HEADER = b'SBN4TUNE', 11, 128
+MAGIC, VERSION, HEADER = b'SBN4TUNE', 17, 128
 SLOTS = ('mul_w2', 'sqr_w2', 'mul_w4', 'sqr_w4', 'mul_w8', 'sqr_w8')   # version 5: the width routes, blob order
 LOW_SLOTS = ('mullo_w2', 'sqrlo_w2', 'mullo_w4', 'sqrlo_w4', 'mullo_w8', 'sqrlo_w8')   # version 6
 MID_SLOTS = ('mulmid', 'mulmid_w2', 'mulmid_w4', 'mulmid_w8', 'mulmid_w16')   # versions 7 (the first four), 8
 MID_TABLES = ('key', 'short', 'window')   # version 11: the narrow windows' bounds (before: the short side's)
 MID_TIERS = ('small', 'pq16_ring', 'ntt48_ring', 'full', 'ntt48_middle', 'ntt48_middle_bailey', 'pq16_fold')
 FP_SLOTS = ('fp_mul', 'fp_sqr', 'fp_inv', 'fp_rsqrt', 'fp_div', 'fp_sqrt')   # version 10, plan/tuning.hpp fp_route_op
+UNBAL_SLOTS = ('unbal', 'unbal_w2', 'unbal_w4', 'unbal_w8', 'unbal_w16')   # version 12: the unbalanced products' routes
+# (13: the rows' further ratio bands)
+UNBAL_KERNELS = ('none', 'rows', 'u52', 'pq16', 'ntt48')
 METHODS_ROWS = ('full', 'u52', 'mulders', 'rows')
 PAD = {4: 2, 8: 7}
 TIERS = ('small', 'u52', 'pq16', 'ntt48', 'pq16_fold')
@@ -40,15 +43,19 @@ def pad8(n):
     return (n + 7) & ~7
 
 
-def read_block(blob, at, entry, mullo=False, mid=False, fp=False):
+def read_block(blob, at, entry, mullo=False, mid=False, fp=False, unbal=False, raw8=None):
     offset, length, count, kb, db = struct.unpack_from('<3HBB', blob, at)
     at += 8
     prefix = struct.unpack_from(f'<{length}H', blob, at)
     at += pad8(2 * length)
     key = struct.unpack_from(f'<{count + PAD[kb]}{"I" if kb == 4 else "Q"}', blob, at)
     at += pad8(kb * (count + PAD[kb]))
-    if fp:
+    if raw8:
+        data = [struct.unpack_from(raw8, blob, at + 8 * i) for i in range(count)]
+    elif fp:
         data = [struct.unpack_from('<BBBB', blob, at + 4 * i) for i in range(count)]
+    elif unbal:
+        data = [struct.unpack_from('<IBBBB', blob, at + 8 * i) for i in range(count)]
     elif mullo:
         data = [struct.unpack_from('<BB', blob, at + 4 * i) for i in range(count)]
     elif mid:
@@ -71,8 +78,9 @@ def parse(blob):
     machine = blob[32:96].split(b'\0', 1)[0].decode()
     routes = struct.unpack_from('<I', blob, 96)[0]
     mids = len(MID_SLOTS) if version >= 8 else len(MID_SLOTS) - 1 if version == 7 else 0
-    want = 2 + (len(SLOTS) if version >= 5 else 0) + mids + (len(FP_SLOTS) if version >= 10 else 0)
-    if version not in (3, 4, 5, 6, 7, 8, 9, 10, VERSION) or size != len(blob) or routes != want:
+    want = 2 + (len(SLOTS) if version >= 5 else 0) + mids + (len(FP_SLOTS) if version >= 10 else 0) + \
+        (len(UNBAL_SLOTS) if version >= 12 else 0) + (5 if version >= 17 else 1 if version >= 14 else 0)
+    if version not in (3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, VERSION) or size != len(blob) or routes != want:
         sys.exit(f'tuning blob: bad header (version {version}, want {VERSION})')
     if fnv(blob[:24] + b'\0' * 8 + blob[32:]) != checksum:
         sys.exit('tuning blob: checksum mismatch')
@@ -126,9 +134,58 @@ def parse(blob):
             if present:
                 key, at = read_block(blob, at, False, fp=True)
                 fps[k] = {'first': first, 'key': key}
+    unbals = [None] * len(UNBAL_SLOTS)   # versions up to 11: none (every product by its total)
+    if version >= 12:
+        for k in range(len(UNBAL_SLOTS)):
+            _, present, nmore, _ = struct.unpack_from('<IIII', blob, at)
+            at += 16
+            if present:
+                unbals[k], at = read_block(blob, at, False, unbal=True)
+                count = unbals[k]['head'][2]
+                unbals[k]['more_at'], unbals[k]['more'] = [], []
+                if nmore:
+                    unbals[k]['more_at'] = list(struct.unpack_from(f'<{count}H', blob, at))
+                    at += pad8(2 * count)
+                    unbals[k]['more'] = [struct.unpack_from('<IBBBB', blob, at + 8 * i) for i in range(nmore)]
+                    at += 8 * nmore
+    bcost = None   # versions up to 13: none (tuning::unbal plans every unbalanced product)
+    if version >= 14:
+        present, nshape, bn_lo, bn_hi = struct.unpack_from('<IIII', blob, at)
+        at += 16
+        if present:
+            shapes = [struct.unpack_from('<II', blob, at + 8 * i) for i in range(nshape)]
+            at += 8 * nshape
+            frontier, at = read_block(blob, at, False, raw8='<BBBBI')
+            holder, at = read_block(blob, at, False)
+            total, at = read_block(blob, at, False, raw8='<ff')
+            bcost = {'shapes': shapes, 'bn': (bn_lo, bn_hi), 'frontier': frontier, 'holder': holder, 'total': total}
+            if version >= 15:   # the folded chunks
+                bcost['fold'] = [struct.unpack_from('<IIII', blob, at + 16 * i) for i in range(nshape)]
+                at += 16 * nshape
+                bcost['fold_holder'], at = read_block(blob, at, False)
+                bcost['mullo'], at = read_block(blob, at, False, raw8='<ff')
+            if version >= 16:   # the NTT48 chunks' rows
+                nrows, _ = struct.unpack_from('<II', blob, at)
+                at += 8
+                bcost['ntt'] = [struct.unpack_from('<13f13fII', blob, at + 112 * i) for i in range(nrows)]
+                at += 112 * nrows
+                bcost['ntt_row'], at = read_block(blob, at, False)
+    bteam = [None] * 4   # versions up to 16: no cost planner on a team
+    if version >= 17:
+        for k in range(4):
+            present, nshape, width, _ = struct.unpack_from('<IIII', blob, at)
+            at += 16
+            if present:
+                shapes = [struct.unpack_from('<II', blob, at + 8 * i) for i in range(nshape)]
+                at += 8 * nshape
+                rh, at = read_block(blob, at, False)
+                tot, at = read_block(blob, at, False, raw8='<ff')
+                bteam[k] = {'width': width, 'shapes': shapes, 'holder': rh, 'total': tot}
+    if bcost is not None:
+        bcost['team'] = bteam
     if at != len(blob):
         sys.exit('tuning blob: size mismatch')
-    return vocabulary, machine, out, lows, widths, wlows, mids, fps
+    return vocabulary, machine, out, lows, widths, wlows, mids, fps, unbals, bcost
 
 
 def array(kind, name, values, per_line):
@@ -154,10 +211,10 @@ def render(path):
     if path is None:
         vocabulary, machine, routes, lows = 0, 'placeholder', [PLACEHOLDER] * 2, [LOW_PLACEHOLDER] * 2
         widths, wlows, mids = [None] * len(SLOTS), [None] * len(LOW_SLOTS), [None] * len(MID_SLOTS)
-        fps = [None] * len(FP_SLOTS)
+        fps, unbals, bcost = [None] * len(FP_SLOTS), [None] * len(UNBAL_SLOTS), None
         source = 'a placeholder (no bench/rules/tuning-*.bin yet): every total from 256 to NTT48'
     else:
-        vocabulary, machine, routes, lows, widths, wlows, mids, fps = parse(path.read_bytes())
+        vocabulary, machine, routes, lows, widths, wlows, mids, fps, unbals, bcost = parse(path.read_bytes())
         source = str(path.relative_to(ROOT))
     lines = ['// SPDX-License-Identifier: LGPL-3.0-or-later',
              f'// Generated by tools/gen_tuning_default.py from {source}; do not edit.',
@@ -245,6 +302,86 @@ def render(path):
         lines += array('plan::fp_entry', f'{k}_data', [f'{{{m}, {{{a}, {b_}, {c}}}}}' for m, a, b_, c in b['data']], 8)
         lines.append(f'inline constexpr plan::fp_route tuning_{name} = {{{r["first"]}, '
                      f'{{{k}_head[0], {k}_head[1], {k}_head[2], 4, sizeof(plan::fp_entry), {k}_prefix, {k}_key, {k}_data}}}};')
+    lines.append('// The unbalanced products\' routes (plan/tuning.hpp tuning::unbal / unbal_w); {} where the blob has none.')
+    for name, b in zip(UNBAL_SLOTS, unbals):
+        if b is None:
+            lines.append(f'inline constexpr plan::unbal_table tuning_{name} = {{}};')
+            continue
+        k = f'tuning_{name}'
+        lines.append(f'inline constexpr uint16_t {k}_head[3] = {{{", ".join(map(str, b["head"]))}}};   // offset, classes, keys')
+        lines += array('uint16_t', f'{k}_prefix', list(b['prefix']), 16)
+        lines += array('uint32_t', f'{k}_key', keys(b['key'], 4), 8)
+        lines.append(f'// {{ratio16, kernel ({", ".join(f"{i} {t}" for i, t in enumerate(UNBAL_KERNELS))}), m, team, '
+                     'further bands}')
+        lines += array('plan::unbal_entry', f'{k}_data', [f'{{{r}u, {kk}, {m}, {t}, {z}}}' for r, kk, m, t, z in b['data']], 4)
+        row = f'{{{k}_head[0], {k}_head[1], {k}_head[2], 4, sizeof(plan::unbal_entry), {k}_prefix, {k}_key, {k}_data}}'
+        if not b['more']:
+            lines.append(f'inline constexpr plan::unbal_table tuning_{name} = {{{row}}};')
+            continue
+        lines.append('// by row: its first further band')
+        lines += array('uint16_t', f'{k}_more_at', b['more_at'], 16)
+        lines.append('// the further bands, by row: {ratio16, kernel, m, team, 0}')
+        lines += array('plan::unbal_entry', f'{k}_more', [f'{{{r}u, {kk}, {m}, {t}, {z}}}' for r, kk, m, t, z in b['more']], 4)
+        lines.append(f'inline constexpr plan::unbal_table tuning_{name} = {{{row}, {k}_more_at, {k}_more, {len(b["more"])}}};')
+    lines.append('// The cost-planned blocked products (plan/tuning.hpp tuning::bcost); {} where the blob has none.')
+    if bcost is None:
+        lines.append('inline constexpr plan::blocked_costs tuning_bcost = {};')
+    else:
+        k = 'tuning_bcost'
+        lines.append('// per admitted shape (gen::pq16_envelope_worst order): {apply ns, forward ns}')
+        lines += array('plan::blocked_shape_cost', f'{k}_shape', [f'{{{a}u, {f}u}}' for a, f in bcost['shapes']], 6)
+        tabs = []
+        line = lambda d: f'{{{d[0]!r}f, {d[1]!r}f}}'
+        blocks = [('frontier', bcost['frontier'], 'plan::blocked_frontier', lambda d: f'{{{{{d[0]}, {d[1]}, {d[2]}, {d[3]}}}, {d[4]}u}}'),
+                  ('holder', bcost['holder'], 'uint32_t', lambda d: f'{d}u'), ('total', bcost['total'], 'plan::cost_line', line)]
+        if 'fold' in bcost:
+            lines.append('// per admitted shape: its folded chunks {base ns, ring, longest total, 0}')
+            lines += array('plan::blocked_fold_cost', f'{k}_fold', [f'{{{b}u, {r}u, {h}u, {z}u}}' for b, r, h, z in bcost['fold']], 4)
+            blocks += [('fold_holder', bcost['fold_holder'], 'uint32_t', lambda d: f'{d}u'), ('mullo', bcost['mullo'], 'plan::cost_line', line)]
+        for name, tab, kind, fmt in blocks:
+            t = f'{k}_{name}'
+            lines.append(f'inline constexpr uint16_t {t}_head[3] = {{{", ".join(map(str, tab["head"]))}}};   // offset, classes, keys')
+            lines += array('uint16_t', f'{t}_prefix', list(tab['prefix']), 16)
+            lines += array('uint32_t', f'{t}_key', keys(tab['key'], 4), 8)
+            lines += array(kind, f'{t}_data', [fmt(d) for d in tab['data']], 4)
+            tabs.append(f'{{{t}_head[0], {t}_head[1], {t}_head[2], 4, sizeof({kind}), {t}_prefix, {t}_key, {t}_data}}')
+        if 'ntt' in bcost:
+            rows = bcost['ntt']
+            if rows:
+                lines.append('// the NTT48 chunks per row: {apply ns per chunk limb at c / bn = 2^(j/2), forward ns per total limb, ratio16, bn}')
+                lines += array('plan::blocked_ntt_row', f'{k}_ntt', ['{{%s}, {%s}, %du, %du}' % (', '.join(f'{v!r}f' for v in r[:13]), ', '.join(f'{v!r}f' for v in r[13:26]), r[26], r[27]) for r in rows], 1)
+            t = f'{k}_ntt_row'
+            tab = bcost['ntt_row']
+            lines.append(f'inline constexpr uint16_t {t}_head[3] = {{{", ".join(map(str, tab["head"]))}}};   // offset, classes, keys')
+            lines += array('uint16_t', f'{t}_prefix', list(tab['prefix']), 16)
+            lines += array('uint32_t', f'{t}_key', keys(tab['key'], 4), 8)
+            lines += array('uint32_t', f'{t}_data', [f'{d}u' for d in tab['data']], 4)
+            tabs.append(f'{k}_ntt' if rows else 'nullptr')
+            tabs.append(f'{len(rows)}u')
+            tabs.append(f'{{{t}_head[0], {t}_head[1], {t}_head[2], 4, sizeof(uint32_t), {t}_prefix, {t}_key, {t}_data}}')
+        if 'fold' in bcost:
+            tabs.insert(3, f'{k}_fold')
+        lines.append(f'inline constexpr plan::blocked_costs tuning_bcost = {{{k}_shape, {len(bcost["shapes"])}u, '
+                     f'{bcost["bn"][0]}u, {bcost["bn"][1]}u, {", ".join(tabs)}}};')
+    lines.append('// The cost planner on a team by width class (plan/tuning.hpp tuning::bcost_w); {} where the blob has none.')
+    team = bcost.get('team', [None] * 4) if bcost is not None else [None] * 4
+    for name, w in zip(('w2', 'w4', 'w8', 'w16'), team):
+        k = f'tuning_bcost_{name}'
+        if w is None:
+            lines.append(f'inline constexpr plan::blocked_team_costs {k} = {{}};')
+            continue
+        lines.append(f'// per admitted shape: {{a round of whole chunks per rank ns, the rest ns}}')
+        lines += array('plan::blocked_team_cost', f'{k}_shape', [f'{{{a}u, {b}u}}' for a, b in w['shapes']], 6)
+        tabs = []
+        for tname, tab, kind, fmt in (('holder', w['holder'], 'uint32_t', lambda d: f'{d}u'),
+                                      ('total', w['total'], 'plan::cost_line', lambda d: f'{{{d[0]!r}f, {d[1]!r}f}}')):
+            t = f'{k}_{tname}'
+            lines.append(f'inline constexpr uint16_t {t}_head[3] = {{{", ".join(map(str, tab["head"]))}}};   // offset, classes, keys')
+            lines += array('uint16_t', f'{t}_prefix', list(tab['prefix']), 16)
+            lines += array('uint32_t', f'{t}_key', keys(tab['key'], 4), 8)
+            lines += array(kind, f'{t}_data', [fmt(d) for d in tab['data']], 4)
+            tabs.append(f'{{{t}_head[0], {t}_head[1], {t}_head[2], 4, sizeof({kind}), {t}_prefix, {t}_key, {t}_data}}')
+        lines.append(f'inline constexpr plan::blocked_team_costs {k} = {{{k}_shape, {w["width"]}u, {", ".join(tabs)}}};')
     lines += ['', '}  // namespace sbn4::gen', '']
     return '\n'.join(lines)
 

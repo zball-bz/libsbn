@@ -3,7 +3,8 @@
 // midpoints and the library's own algorithms): the one header for them. The S kernels (fp/kernel.hpp: sbn4::fp::mul,
 // sqr, ... without an exec, k <= 512, the machine stack only) stay available as they are; these entries take an exec
 // and reach every k:
-// - k <= plan::fp_inline_max (200): the S kernel, inline (no frame, never fails);
+// - k <= plan::fp_inline_max (200): the S kernel, inline (no frame, never fails); inv and div by a divisor of at most
+//   plan::fp_short_limbs limbs: the linear short division from k = plan::fp_short_div_min (plan/fp.hpp short_div);
 // - above, the operation's measured route (plan/tuning.hpp fp_route; owner 2026-10-26: by measurement above 200
 //   limbs, as the integer products): the S kernel where it runs and wins, else a method on the integer layer's
 //   products, its temporaries from e.stack (rewound before return) and its products on e.team.
@@ -63,8 +64,9 @@ using plan::fp_plan;
                                 const plan::tuning &tu = plan::default_tuning()) noexcept {
     SBN4_REQUIRE(detail::valid(b) && leps <= max_leps && leps >= -max_leps, "fp inv: input and leps");
     SBN4_REQUIRE(detail::disjoint(z, inv_need(b, leps), b), "fp inv: z disjoint from the input");
-    if (inv_need(b, leps) <= plan::fp_inline_max) {
-        out = sbn4_fp_inv(z, &b, leps);
+    if (const int64_t k = inv_need(b, leps); k <= plan::fp_inline_max) {
+        out = len(b.ns) <= plan::fp_short_limbs && k >= plan::fp_short_div_min ? plan::fp_inv_short(z, b, k)
+                                                                              : sbn4_fp_inv(z, &b, leps);
         return ok_status();
     }
     return plan::fp_inv_fresh(e, out, z, b, leps, tu);
@@ -88,8 +90,9 @@ using plan::fp_plan;
     SBN4_REQUIRE(detail::valid(a) && detail::valid(b) && leps <= max_leps && leps >= -max_leps, "fp div: inputs and leps");
     SBN4_REQUIRE(detail::disjoint(z, div_need(a, b, leps), a) && detail::disjoint(z, div_need(a, b, leps), b),
                  "fp div: z disjoint from the inputs");
-    if (div_need(a, b, leps) <= plan::fp_inline_max) {
-        out = sbn4_fp_div(z, &a, &b, leps);
+    if (const int64_t k = div_need(a, b, leps); k <= plan::fp_inline_max) {
+        out = len(b.ns) <= plan::fp_short_limbs && k >= plan::fp_short_div_min ? plan::fp_div_short(z, a, b, k)
+                                                                              : sbn4_fp_div(z, &a, &b, leps);
         return ok_status();
     }
     return plan::fp_div_fresh(e, out, z, a, b, leps, tu);

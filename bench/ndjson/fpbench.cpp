@@ -318,6 +318,7 @@ void emit(const char *s, Op op, const char *mode, int64_t k, double cyc, double 
                           : d.method == fp_method::newton_spec ? "Newton ladder, stored spectra"
                           : d.method == fp_method::halley ? "Halley ladder" : d.method == fp_method::km_root ? "Karp-Markstein on the S roots"
                           : d.method == fp_method::km_spec ? "Karp-Markstein, stored spectra"
+                          : d.method == fp_method::short_div ? "short division" : d.method == fp_method::short_root ? "x times rsqrt"
                                                                                                          : "Karp-Markstein";
             std::printf("\"facts\":{\"fp_method\":\"%s\",\"algorithm\":\"%s\",\"workers\":%u},", m,
                         sbn4::plan::mul_algorithm_name(d.product.algorithm), unsigned(d.product.width ? d.product.width : 1));

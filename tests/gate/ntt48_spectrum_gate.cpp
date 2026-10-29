@@ -69,6 +69,41 @@ void one(size_t an, size_t bn, unsigned np, unsigned width, bool bailey = false)
     CHECK_MSG(!std::memcmp(storage.data(), keep.data(), sb) && tables.intact(), "np %u: the stored spectrum changed", np);
 }
 
+// A linear Flat product (docs/design/unbalanced.md): b stored once, two products with different a, each bit for bit
+// ntt48_execute's, the stored spectrum unchanged.
+unsigned linear_plans = 0;
+void linear(size_t an, size_t bn, unsigned np) {
+    using namespace sbn4::plan;
+    ntt48_plan p;
+    if (!ntt48_query_candidate(an, bn, false, np, true, p).ok()) return;
+    const uint64_t sb = ntt48_spectrum_bytes(p);
+    CHECK(p.flat && !p.middle && sb > 0);
+    if (!sb) return;
+    ++linear_plans;
+    const size_t page = gate::page_bytes(), align = p.work_alignment > page ? p.work_alignment : page;
+    gate::guarded<uint8_t> tables(p.table_bytes), storage(sb);
+    aligned_span work(p.work_bytes, align), out0((an + bn) * 8, 64), out1((an + bn) * 8, 64);
+    sbn4::frame tf(tables.data(), p.table_bytes);
+    const void *h = ntt48_prepare(p, tf);
+    vec b(bn);
+    fill(b.data(), bn, np);
+    allocation_watch_start();
+    ntt48_forward(p, h, storage.data(), b.data(), work.data);
+    CHECK(allocation_watch_stop() == 0 && storage.intact());
+    const std::vector<uint8_t> keep(storage.data(), storage.data() + sb);
+    for (unsigned j = 0; j < 2; ++j) {
+        vec a(an);
+        fill(a.data(), an, np + 1 + j);
+        auto *r0 = static_cast<limb *>(out0.data), *r1 = static_cast<limb *>(out1.data);
+        ntt48_execute(p, h, r0, a.data(), b.data(), work.data);
+        allocation_watch_start();
+        ntt48_apply(p, h, r1, a.data(), storage.data(), work.data);
+        CHECK(allocation_watch_stop() == 0);
+        CHECK_MSG(!std::memcmp(r0, r1, (an + bn) * 8), "linear np %u: %zu x %zu (apply %u)", np, an, bn, j);
+    }
+    CHECK_MSG(!std::memcmp(storage.data(), keep.data(), sb) && tables.intact(), "linear np %u: the stored spectrum changed", np);
+}
+
 }  // namespace
 
 int main() {
@@ -107,9 +142,18 @@ int main() {
             }
         }
     }
-    CHECK(plans >= (slow ? 10u : 40u) && applies >= 2 * plans && (!team_t || team_applies >= 8) && bailey_plans >= 4);
+    for (size_t bn : {3000u, 20000u, 70001u})   // linear Flat: the blocked tier's chunks (c, bn), c from bn to 4 bn
+        for (unsigned np = 4; np <= 10; np += 2) {
+            if (slow && bn > 20000) continue;
+            linear(bn, bn, np);
+            linear(2 * bn + 1, bn, np);
+            linear(4 * bn - 3, bn, np);
+        }
+    CHECK(plans >= (slow ? 10u : 40u) && applies >= 2 * plans && (!team_t || team_applies >= 8) && bailey_plans >= 4 &&
+          linear_plans >= (slow ? 12u : 24u));
     std::printf("ntt48_spectrum_gate: %u middle plans (%u Bailey), %u applications against ntt48_execute, %u on a team "
-                "of %u; %.2f s\n", plans, bailey_plans, applies, team_applies, team_w, gate::seconds() - t0);
+                "of %u; %u linear Flat plans; %.2f s\n", plans, bailey_plans, applies, team_applies, team_w, linear_plans,
+                gate::seconds() - t0);
     if (team_t) sbn4::team_destroy(team_t);
     return gate::finish("ntt48_spectrum_gate");
 }

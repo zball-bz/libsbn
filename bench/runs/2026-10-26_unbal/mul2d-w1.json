@@ -1,0 +1,166 @@
+{
+ "name": "mul2d-v4-1026q",
+ "operations": [
+  "mul"
+ ],
+ "bh_op": "mul_2d",
+ "dims": [
+  "n",
+  "bn"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-unbal/build/native/bench/perf_mul_v4",
+ "impls": {
+  "v4.mul": {
+   "lib": "libsbn",
+   "ver": "v4-1026q",
+   "code": "3fe1e8f16e5a161f",
+   "desc": "libsbn v4, branch unbalanced: sbn4::mul with the unbalanced products' routes (docs/design/unbalanced.md: an x bn in chunks of a on b's stored spectrum, u52 / PQ16 / NTT48 kernels by bn and ratio, tuning 26n)",
+   "arena": false,
+   "min": 64,
+   "max": 4194304,
+   "model": [
+    [
+     1,
+     3e-09
+    ],
+    [
+     16,
+     4.2e-08
+    ],
+    [
+     64,
+     2.4e-07
+    ],
+    [
+     256,
+     2.2e-06
+    ],
+    [
+     1024,
+     9e-06
+    ],
+    [
+     4096,
+     4e-05
+    ],
+    [
+     16384,
+     0.00019
+    ],
+    [
+     65536,
+     0.00107
+    ],
+    [
+     131072,
+     0.0027
+    ],
+    [
+     262144,
+     0.0059
+    ],
+    [
+     1048576,
+     0.0275
+    ],
+    [
+     4194304,
+     0.125
+    ]
+   ]
+  },
+  "v4.service.alt": {
+   "lib": "libsbn",
+   "ver": "v4-1026q-t26m",
+   "code": "3fe1e8f16e5a161f",
+   "desc": "the same driver and code on tuning 26m (no unbalanced routes: every product by its total, as main): the paired baseline of v4-1026q",
+   "arena": false,
+   "min": 64,
+   "max": 4194304,
+   "model": [
+    [
+     1,
+     3e-09
+    ],
+    [
+     16,
+     4.2e-08
+    ],
+    [
+     64,
+     2.4e-07
+    ],
+    [
+     256,
+     2.2e-06
+    ],
+    [
+     1024,
+     9e-06
+    ],
+    [
+     4096,
+     4e-05
+    ],
+    [
+     16384,
+     0.00019
+    ],
+    [
+     65536,
+     0.00107
+    ],
+    [
+     131072,
+     0.0027
+    ],
+    [
+     262144,
+     0.0059
+    ],
+    [
+     1048576,
+     0.0275
+    ],
+    [
+     4194304,
+     0.125
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1",
+   "impls": [
+    "v4.mul",
+    "v4.service.alt"
+   ]
+  }
+ ],
+ "grid": {
+  "min": 64,
+  "max": 4194304,
+  "octave_steps": 1
+ },
+ "x2": {
+  "kind": "bn",
+  "min": 8,
+  "octave_steps": 1
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261026,
+ "budget_s": 1800,
+ "method_key": "mul2d-v4-1026q",
+ "method_budget_s": 1800,
+ "tags": [
+  "unbalanced"
+ ],
+ "oracle": "residue",
+ "point_procs": 3,
+ "layouts": 8
+}

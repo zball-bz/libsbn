@@ -105,14 +105,15 @@ static std::string shape_json(sbn4::core::pq16_shape s) {
            (s.balanced ? "true" : "false") + "}";
 }
 // v4.mul's query geometry: what the plan runs (sbn4::mul_describe), with bh's fact keys (bh/convert/perf.py:
-// algorithm as bh's mul ids 1 Bailey NTT, 2 Flat NTT, 3 scalar, 4 u52, 5 PQ16 FFT, the folds by name; np, trunk_bits,
+// algorithm as bh's mul ids 1 Bailey NTT, 2 Flat NTT, 3 scalar, 4 u52, 5 PQ16 FFT, the folds and the blocked tier by name; np, trunk_bits,
 // codec, C, M2, workers) for bench/perf/mul_facts.py, and the shape beside them.
 static std::string api_geometry(const sbn4::mul_plan &p) {
     const sbn4::mul_info d = sbn4::mul_describe(p);
     using A = sbn4::mul_algorithm;
     const char *id = d.algorithm == A::basecase ? "3" : d.algorithm == A::u52 ? "4" : d.algorithm == A::pq16 ? "5"
                    : d.algorithm == A::pq16_fold ? "PQ16 FFT fold" : d.algorithm == A::ntt48_flat ? "2"
-                   : d.algorithm == A::ntt48_bailey ? "1" : "Flat NTT fold";
+                   : d.algorithm == A::ntt48_bailey ? "1" : d.algorithm == A::ntt48_fold ? "Flat NTT fold"
+                   : d.algorithm == A::blocked_u52 ? "blocked u52" : d.algorithm == A::blocked_pq16 ? "blocked PQ16" : "blocked NTT48";
     std::string g = "{\"algorithm\":" + quote(id) + ",\"name\":" + quote(sbn4::mul_algorithm_name(d.algorithm)) +
                     ",\"workers\":" + std::to_string(d.width) + ",\"frame_bytes\":" + std::to_string(p.frame_bytes);
     if (d.algorithm == A::pq16 || d.algorithm == A::pq16_fold)
@@ -488,7 +489,9 @@ struct Product : Case {
             service_call(v);
             service_record("service_w1","none");
         } else if constexpr (I == Impl::service_alt) {
-            (void)sbn4::mul(reg.exec(), v.out.words(), v.a.words(), an, square ? v.a.words() : v.b.words(), bn, *alt_tuning());
+            // on v4.mul's exec (its region and team) when the request has one: the same call, the other table
+            (void)sbn4::mul(api_exec ? *api_exec : reg.exec(), v.out.words(), v.a.words(), an, square ? v.a.words() : v.b.words(),
+                            bn, *alt_tuning());
         } else if constexpr (I == Impl::ntt48) {
             // The L-tier fresh call: query, prepare the plan's tables, execute.
             sbn4::plan::ntt48_plan p;
@@ -830,12 +833,13 @@ struct Product : Case {
         for (const auto &j : jobs) {
             if (j.admission.status != "ok") continue;
             if (j.selection.name == "v3.u52") v3_scratch.reset(j.admission.storage);
-            if (j.selection.name == "v4.mul" && !reg.stack().bytes()) {
+            const bool api = j.selection.name == "v4.mul" || (j.selection.name == "v4.service.alt" && request.workers > 1);
+            if (api && !reg.stack().bytes()) {
                 sbn4::region_options o;
                 o.bytes = api_region_bytes;
                 if (!reg.create(o).ok()) fail("v4.mul region");
             }
-            if (j.selection.name == "v4.mul" && !api_exec) {
+            if (api && !api_exec) {
                 sbn4::team *tm = request.workers > 1 ? process_team() : nullptr;
                 if (request.workers > 1 && (!tm || sbn4::team_width(tm) < request.workers))
                     fail("v4.mul team not prepared for the request's width", request.workers, tm ? sbn4::team_width(tm) : 0);

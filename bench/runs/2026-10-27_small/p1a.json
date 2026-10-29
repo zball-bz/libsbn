@@ -1,0 +1,233 @@
+{
+ "name": "small2d-p1a",
+ "operations": [
+  "mul"
+ ],
+ "bh_op": "mul_2d",
+ "dims": [
+  "n",
+  "bn"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-unbal/build/native/bench/perf_mul_v4",
+ "impls": {
+  "v4.basecase": {
+   "lib": "libsbn/diag",
+   "ver": "basecase-1026r",
+   "code": "66d9410aba36f6c8",
+   "desc": "libsbn v4 v4-1026r archive (branch unbalanced, code 66d9410aba36f6c8): the scalar basecase forced (core::mul_basecase); probe of the scalar / u52 boundary, every an x bn to 64",
+   "arena": false,
+   "min": 1,
+   "max": 4194304,
+   "model": [
+    [
+     1,
+     3e-09
+    ],
+    [
+     16,
+     4.2e-08
+    ],
+    [
+     64,
+     2.4e-07
+    ],
+    [
+     256,
+     2.2e-06
+    ],
+    [
+     1024,
+     9e-06
+    ],
+    [
+     4096,
+     4e-05
+    ],
+    [
+     16384,
+     0.00019
+    ],
+    [
+     65536,
+     0.00107
+    ],
+    [
+     131072,
+     0.0027
+    ],
+    [
+     262144,
+     0.0059
+    ],
+    [
+     1048576,
+     0.0275
+    ],
+    [
+     4194304,
+     0.125
+    ]
+   ]
+  },
+  "v4.u52": {
+   "lib": "libsbn/diag",
+   "ver": "u52-1026r",
+   "code": "66d9410aba36f6c8",
+   "desc": "libsbn v4 v4-1026r archive (branch unbalanced, code 66d9410aba36f6c8): the u52 S-tier kernel forced (core::mul_u52); probe of the scalar / u52 boundary, every an x bn to 64",
+   "arena": false,
+   "min": 1,
+   "max": 4194304,
+   "model": [
+    [
+     1,
+     3e-09
+    ],
+    [
+     16,
+     4.2e-08
+    ],
+    [
+     64,
+     2.4e-07
+    ],
+    [
+     256,
+     2.2e-06
+    ],
+    [
+     1024,
+     9e-06
+    ],
+    [
+     4096,
+     4e-05
+    ],
+    [
+     16384,
+     0.00019
+    ],
+    [
+     65536,
+     0.00107
+    ],
+    [
+     131072,
+     0.0027
+    ],
+    [
+     262144,
+     0.0059
+    ],
+    [
+     1048576,
+     0.0275
+    ],
+    [
+     4194304,
+     0.125
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1",
+   "impls": [
+    "v4.basecase",
+    "v4.u52"
+   ]
+  }
+ ],
+ "grid": {
+  "points": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14,
+   15,
+   16,
+   17,
+   18,
+   19,
+   20,
+   21,
+   22,
+   23,
+   24,
+   25,
+   26,
+   27,
+   28,
+   29,
+   30,
+   31,
+   32,
+   33,
+   34,
+   35,
+   36,
+   37,
+   38,
+   39,
+   40,
+   41,
+   42,
+   43,
+   44,
+   45,
+   46,
+   47,
+   48,
+   49,
+   50,
+   51,
+   52,
+   53,
+   54,
+   55,
+   56,
+   57,
+   58,
+   59,
+   60,
+   61,
+   62,
+   63,
+   64
+  ]
+ },
+ "x2": {
+  "kind": "bn",
+  "min": 1,
+  "max": 64,
+  "octave_steps": 64
+ },
+ "repeats": 3,
+ "target_ns": 250000,
+ "warm_ns": 250000,
+ "harness": "perfrun-v2-t250",
+ "seed": 20261027,
+ "budget_s": 600,
+ "method_key": "small2d-p1a",
+ "method_budget_s": 600,
+ "tags": [
+  "small2d-probe"
+ ],
+ "oracle": "residue",
+ "point_procs": 3,
+ "layouts": 8,
+ "proc_cases": 1024
+}

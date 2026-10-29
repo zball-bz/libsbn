@@ -1,0 +1,177 @@
+{
+ "name": "mul2d-v4-1026r-w16-bn8192",
+ "operations": [
+  "mul"
+ ],
+ "bh_op": "mul_2d",
+ "dims": [
+  "n",
+  "bn"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-unbal/build/native/bench/perf_mul_v4",
+ "impls": {
+  "v4.mul": {
+   "lib": "libsbn",
+   "ver": "v4-1026r",
+   "code": "66d9410aba36f6c8",
+   "desc": "libsbn v4, branch unbalanced: sbn4::mul with the unbalanced products' routes (docs/design/unbalanced.md: an x bn in chunks of a on b's stored spectrum, u52 / PQ16 / NTT48 kernels by bn and ratio, tuning 26o: a w16 class for calls of more than 8 threads)",
+   "arena": false,
+   "min": 1024,
+   "max": 4194304,
+   "model": [
+    [
+     1,
+     3e-09
+    ],
+    [
+     16,
+     4.2e-08
+    ],
+    [
+     64,
+     2.4e-07
+    ],
+    [
+     256,
+     2.2e-06
+    ],
+    [
+     1024,
+     9e-06
+    ],
+    [
+     4096,
+     4e-05
+    ],
+    [
+     16384,
+     0.00019
+    ],
+    [
+     65536,
+     0.00107
+    ],
+    [
+     131072,
+     0.0027
+    ],
+    [
+     262144,
+     0.0059
+    ],
+    [
+     1048576,
+     0.0275
+    ],
+    [
+     4194304,
+     0.125
+    ]
+   ]
+  },
+  "v4.service.alt": {
+   "lib": "libsbn",
+   "ver": "v4-1026r-t26m",
+   "code": "66d9410aba36f6c8",
+   "desc": "the same driver and code on tuning 26m (no unbalanced routes: every product by its total, as main): the paired baseline of v4-1026r",
+   "arena": false,
+   "min": 1024,
+   "max": 4194304,
+   "model": [
+    [
+     1,
+     3e-09
+    ],
+    [
+     16,
+     4.2e-08
+    ],
+    [
+     64,
+     2.4e-07
+    ],
+    [
+     256,
+     2.2e-06
+    ],
+    [
+     1024,
+     9e-06
+    ],
+    [
+     4096,
+     4e-05
+    ],
+    [
+     16384,
+     0.00019
+    ],
+    [
+     65536,
+     0.00107
+    ],
+    [
+     131072,
+     0.0027
+    ],
+    [
+     262144,
+     0.0059
+    ],
+    [
+     1048576,
+     0.0275
+    ],
+    [
+     4194304,
+     0.125
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh-w16",
+   "protocol": "fresh_operation",
+   "workers": 16,
+   "cpuset": "w16",
+   "impls": [
+    "v4.mul",
+    "v4.service.alt"
+   ]
+  }
+ ],
+ "grid": {
+  "points": [
+   196608,
+   262144,
+   327680,
+   393216,
+   458752,
+   524288,
+   655360,
+   786432,
+   917504,
+   1048576
+  ]
+ },
+ "x2": {
+  "kind": "bn",
+  "min": 8192,
+  "max": 8192,
+  "octave_steps": 1
+ },
+ "repeats": 5,
+ "harness": "perfrun-v2",
+ "seed": 20261026,
+ "budget_s": 1800,
+ "method_key": "mul2d-v4-1026r-w16-bn8192",
+ "method_budget_s": 300,
+ "tags": [
+  "unbalanced"
+ ],
+ "oracle": "residue",
+ "point_procs": 3,
+ "layouts": 8,
+ "driver_cpus_env": true
+}

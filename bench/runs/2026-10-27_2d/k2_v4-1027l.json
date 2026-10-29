@@ -1,0 +1,109 @@
+{
+ "name": "mul2d-kladder-v4-1027l",
+ "operations": [
+  "mul"
+ ],
+ "bh_op": "mul_2d",
+ "dims": [
+  "n",
+  "bn"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-unbal/build/native/bench/perf_mul_v4",
+ "impls": {
+  "v4.mul": {
+   "lib": "libsbn",
+   "ver": "v4-1027l",
+   "code": "92d03df025c08684",
+   "desc": "libsbn v4, branch blocked-2d (2900fd3c, code 92d03df025c08684): v4-1027i with ratio bands in the unbalanced route (tuning blob version 13): per 1/16-octave short side of the serial PQ16 rows, bands on the 1/16-octave ratio grid, each the route by the total or PQ16 chunks of at most 2, 4 or 8 bn (tables 27l) on the 2-D schedule kladder-v2",
+   "arena": false,
+   "min": 1,
+   "max": 4194304,
+   "model": [
+    [
+     1,
+     3e-09
+    ],
+    [
+     16,
+     4.2e-08
+    ],
+    [
+     64,
+     2.4e-07
+    ],
+    [
+     256,
+     2.2e-06
+    ],
+    [
+     1024,
+     9e-06
+    ],
+    [
+     4096,
+     4e-05
+    ],
+    [
+     16384,
+     0.00019
+    ],
+    [
+     65536,
+     0.00107
+    ],
+    [
+     131072,
+     0.0027
+    ],
+    [
+     262144,
+     0.0059
+    ],
+    [
+     1048576,
+     0.0275
+    ],
+    [
+     4194304,
+     0.125
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1",
+   "impls": [
+    "v4.mul"
+   ]
+  }
+ ],
+ "grid": {
+  "schedule": "kladder-v2",
+  "min": 1,
+  "max": 4194304
+ },
+ "x2": {
+  "kind": "bn",
+  "schedule": "kladder-v2"
+ },
+ "repeats": 3,
+ "target_ns": 250000,
+ "warm_ns": 250000,
+ "harness": "perfrun-v2-t250",
+ "seed": 20261027,
+ "budget_s": 1800,
+ "method_key": "mul2d-kladder-v4-1027l",
+ "method_budget_s": 1800,
+ "tags": [
+  "mul2d-candidate"
+ ],
+ "oracle": "residue",
+ "point_procs": 3,
+ "layouts": 8,
+ "proc_cases": 1024,
+ "facts_tool": "/home/dev/bigint/libsbn_v4-unbal/bench/runs/2026-10-27_2d/facts_unbal.sh"
+}

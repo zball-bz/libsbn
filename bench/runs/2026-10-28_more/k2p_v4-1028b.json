@@ -1,0 +1,170 @@
+{
+ "name": "mul2d-kladder-pair-v4-1028b",
+ "operations": [
+  "mul"
+ ],
+ "bh_op": "mul_2d",
+ "dims": [
+  "n",
+  "bn"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-unbal/build/native/bench/perf_mul_v4",
+ "impls": {
+  "v4.mul": {
+   "lib": "libsbn",
+   "ver": "v4-1028b",
+   "code": "c5ae26c68c5096f6",
+   "desc": "libsbn v4, branch blocked-more (769227f9, code c5ae26c68c5096f6): serial blocked products planned from measured costs: PQ16 with folded chunks (bn 76-55108) and NTT48 chunks by rows of measured costs (bn from 32768; tuning blob version 16), the prefilter per grid point, tables 28e, on the 2-D schedule kladder-v2",
+   "arena": false,
+   "min": 1,
+   "max": 4194304,
+   "model": [
+    [
+     1,
+     3e-09
+    ],
+    [
+     16,
+     4.2e-08
+    ],
+    [
+     64,
+     2.4e-07
+    ],
+    [
+     256,
+     2.2e-06
+    ],
+    [
+     1024,
+     9e-06
+    ],
+    [
+     4096,
+     4e-05
+    ],
+    [
+     16384,
+     0.00019
+    ],
+    [
+     65536,
+     0.00107
+    ],
+    [
+     131072,
+     0.0027
+    ],
+    [
+     262144,
+     0.0059
+    ],
+    [
+     1048576,
+     0.0275
+    ],
+    [
+     4194304,
+     0.125
+    ]
+   ]
+  },
+  "v4.service.alt": {
+   "lib": "libsbn/diag",
+   "ver": "alt-27r-b",
+   "code": "c5ae26c68c5096f6",
+   "desc": "sbn4::mul of v4-1028b's library on tables 27r (SBN4_ALT_TUNING): the cost planner of v4-1027r (no folds, no NTT48 rows; the NTT48 short sides by the ratio bands)",
+   "arena": false,
+   "min": 1,
+   "max": 4194304,
+   "model": [
+    [
+     1,
+     3e-09
+    ],
+    [
+     16,
+     4.2e-08
+    ],
+    [
+     64,
+     2.4e-07
+    ],
+    [
+     256,
+     2.2e-06
+    ],
+    [
+     1024,
+     9e-06
+    ],
+    [
+     4096,
+     4e-05
+    ],
+    [
+     16384,
+     0.00019
+    ],
+    [
+     65536,
+     0.00107
+    ],
+    [
+     131072,
+     0.0027
+    ],
+    [
+     262144,
+     0.0059
+    ],
+    [
+     1048576,
+     0.0275
+    ],
+    [
+     4194304,
+     0.125
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1",
+   "impls": [
+    "v4.service.alt",
+    "v4.mul"
+   ]
+  }
+ ],
+ "grid": {
+  "schedule": "kladder-v2",
+  "min": 1,
+  "max": 4194304
+ },
+ "x2": {
+  "kind": "bn",
+  "schedule": "kladder-v2"
+ },
+ "repeats": 3,
+ "target_ns": 250000,
+ "warm_ns": 250000,
+ "harness": "perfrun-v2-t250",
+ "seed": 20261027,
+ "budget_s": 1800,
+ "method_key": "mul2d-kladder-pair-v4-1028b",
+ "method_budget_s": 1800,
+ "tags": [
+  "mul2d-candidate",
+  "paired"
+ ],
+ "oracle": "residue",
+ "point_procs": 3,
+ "layouts": 8,
+ "proc_cases": 1024,
+ "facts_tool": "/home/dev/bigint/libsbn_v4-unbal/bench/runs/2026-10-28_more/facts_unbal.sh"
+}

@@ -57,6 +57,15 @@
    ]
   },
   {
+   "name": "div_short_gate",
+   "sources": [
+    {
+     "path": "tests/gate/div_short_gate.cpp"
+    }
+   ],
+   "support": []
+  },
+  {
    "name": "u52_gate",
    "sources": [
     {
@@ -85,6 +94,18 @@
    "sources": [
     {
      "path": "tests/gate/mulmid_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "unbal_gate",
+   "sources": [
+    {
+     "path": "tests/gate/unbal_gate.cpp"
     }
    ],
    "support": [
@@ -169,6 +190,18 @@
    "sources": [
     {
      "path": "tests/gate/fp_div_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "div_gate",
+   "sources": [
+    {
+     "path": "tests/gate/div_gate.cpp"
     }
    ],
    "support": [

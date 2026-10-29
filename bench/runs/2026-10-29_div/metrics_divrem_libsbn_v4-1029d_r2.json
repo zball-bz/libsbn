@@ -1,0 +1,92 @@
+{
+  "adjacent_p95": 0.09205160968373105,
+  "adjacent_max": 0.2514833005880901,
+  "ripple_max": 0.2592488502277207,
+  "worst_edges": [
+    {
+      "left_n": 96785.0,
+      "right_n": 101070.0,
+      "excess": 0.2514833005880901,
+      "direction": "up",
+      "trend_slope": 0.9952138167627695
+    },
+    {
+      "left_n": 28774.0,
+      "right_n": 30048.0,
+      "excess": 0.14584155847519942,
+      "direction": "down",
+      "trend_slope": 0.8130720785342831
+    },
+    {
+      "left_n": 15024.0,
+      "right_n": 15689.0,
+      "excess": 0.13661407297374564,
+      "direction": "down",
+      "trend_slope": 0.7367986789520655
+    },
+    {
+      "left_n": 8555.0,
+      "right_n": 8933.0,
+      "excess": 0.12403593475199351,
+      "direction": "up",
+      "trend_slope": 0.7869567857379289
+    },
+    {
+      "left_n": 31379.0,
+      "right_n": 32768.0,
+      "excess": 0.12152597848659306,
+      "direction": "up",
+      "trend_slope": 0.8221677038737616
+    },
+    {
+      "left_n": 583.0,
+      "right_n": 609.0,
+      "excess": 0.11407838892123115,
+      "direction": "up",
+      "trend_slope": 0.7465322274394153
+    },
+    {
+      "left_n": 8933.0,
+      "right_n": 9329.0,
+      "excess": 0.11222064231124616,
+      "direction": "down",
+      "trend_slope": 0.7771746714323915
+    },
+    {
+      "left_n": 13.0,
+      "right_n": 14.0,
+      "excess": 0.1003039786755664,
+      "direction": "up",
+      "trend_slope": 0.8564184071849517
+    }
+  ],
+  "worst_windows": [
+    {
+      "left_n": 52773.0,
+      "right_n": 105545.0,
+      "ripple": 0.2592488502277207
+    },
+    {
+      "left_n": 57549.0,
+      "right_n": 110218.0,
+      "ripple": 0.2198625384682356
+    },
+    {
+      "left_n": 57549.0,
+      "right_n": 110218.0,
+      "ripple": 0.2198625384682356
+    },
+    {
+      "left_n": 68438.0,
+      "right_n": 131072.0,
+      "ripple": 0.2014931367093467
+    }
+  ],
+  "insufficient_edge_windows": 17,
+  "point_count": 259,
+  "policy_sha256": "101132078b7feade316f4bef5d5738874a3c0031a4d2c89cd571032e52450a8e",
+  "missing_points": null,
+  "unexpected_points": null,
+  "protocol": "fresh_operation",
+  "acceptance": "NOT_DECIDED: requires coverage, timing-contract, speed, noise and budget gates"
+}
