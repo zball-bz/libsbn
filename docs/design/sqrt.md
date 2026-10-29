@@ -81,9 +81,38 @@ false）。除法的计划、检查和计数都不变（div_gate：3402 例，27
   34 ns，专门的两 limb 一步 22 ns（一般长度的记账、间接调用和最后的平方）。GMP 自己的 dc_sqrtrem 在 na 6–16 和我们的
   fp 路径差不多（第 5 节末的粗比），这一段 Karatsuba 递推不再有收益：只保留 na 3、4 的一步，一般递推的代码没有留下。
 
-和 GMP 的粗比（不是同一测法：bh 里 fp 那一轮的 `sqrtrem:gmp/mpn`，hotr 吞吐模式，约 5 GHz，`mpn_sqrtrem` 只取根，
-x = 根的 limb 数）：换到 4.55 GHz 后，只求根时 na 4 我们约 0.7、na 6–8 约 0.85、na 16–64 约 0.55–0.6、na 256–398
-约 0.3–0.4；带余数的 sqrtrem 对它只求根，na 5–8 约 1.1，na ≥ 12 起更快。正式的对比要在 bh 里做（fresh，同一个 runner）。
+### bh：和 GMP 6.3.0（zen3 构建）比（10-29 晚，主人："都做了"）
+
+bh 的 sqrtrem / sqrt / sqrtexact（bh 分支 sqrt-ops），x = 被开方数的 limb 数，W1，固定频率 4.55 GHz，1/16 倍频程到 2^20，
+每点 3 个进程。我们：perf_sqrt_v4（bench/ops/sqrt.cpp）；GMP：同一个 harness 上的 mpn_sqrtrem
+（bench/runs/2026-10-29_sqrt/gmp_sqrt.cpp，sqrt、sqrtexact 用 rp = NULL；GMP 没有只对平方数的开方）。输入和检查相同。
+版本 v4-1029i（code 40cb889c），sqrtrem 后来是 v4-1029j（6f1757ba：余数的平方到 5 个 limb 用 basecase 平方内核）。
+
+| na | sqrtrem | sqrt | sqrtexact |
+|---|---|---|---|
+| 1–4 | 0.75 | 0.78 | 0.71 |
+| 5–16 | 0.84 | 0.73 | 0.65 |
+| 17–64 | 0.64 | 0.61 | 0.48 |
+| 65–256 | 0.53 | 0.58 | 0.37 |
+| 257–1024 | 0.31 | 0.29 | 0.18 |
+| 1025–4096 | 0.25 | 0.28 | 0.18 |
+| 4097–16384 | 0.16 | 0.17 | 0.12 |
+| 16385–65536 | 0.13 | 0.13 | 0.10 |
+| 65537–262144 | 0.13 | 0.13 | 0.10 |
+| 262145–1048576 | 0.15 | 0.15 | 0.11 |
+
+（我们 ÷ GMP，跨次比较，几何平均。）逐点：sqrt、sqrtexact 没有输的点；sqrtrem 只在 na 6、8 输（1.05、1.10；v4-1029i
+时 6、7、8 是 1.23、1.03、1.16）。GMP 自己：sqrtrem ÷ sqrt 1.07–1.50，我们 sqrt ÷ sqrtrem 0.64–0.96（余数在大尺寸占
+sqrtrem 的 20 %）。sqrtexact ≈ sqrt（0.95–1.03）。
+
+**na 5–8 的余数平方**：u52 低积换成 core::sqr_fixed（ab.py 成对随机布局，5 轮，ab_fixed）：sqrtrem 在 5、6 个 limb
+0.876、0.859，7、8 是 0.96，9–24 在 ±2 % 内，所以只用到根 5 个 limb。不同构建之间同一路径会差到 14 %（代码布局；na 16 和
+na 4 上看到），所以这里的判断只用成对布局的 A/B。
+
+**平滑**（performance_metrics.py，curve_*.json / metrics_*.json）：相邻步长 p95 sqrtrem 0.060、sqrt 0.063、sqrtexact
+0.054（GMP 0.149）；最大的台阶在方法和路由的切换：na 2→3 和 4→5（字开方 → 一步 Zimmermann → fp 开方，na 4 是 27 ns、
+na 5 是 46–54 ns；na 5 对 GMP 仍是 0.86），fsqrt 的 S 内核在 k 54/55 和 60 附近（na 103→108 降，117→123 升 21 %），
+fsqrt 的路由在 k ≈ 600（na 1166→1272 两步各 +18–20 %），sqrtrem 在 2^18（环）+16 %。前两类以外都是 fsqrt 本身的台阶。
 
 ## 6. 门（tests/gate/sqrt_gate.cpp，1.8 s）
 
@@ -99,7 +128,9 @@ s² + r = a、0 ≤ r ≤ 2s 精确判定（根 500 limb 以内用参考乘法�
 
 ## 7. 以后可做
 
-- bh 的 sqrtrem / sqrt / sqrtexact 和 GMP mpn_sqrtrem 竞品（runner 要改，等主人同意）。
+- na 6、8 的 sqrtrem 还慢 GMP 5–10 %：run_small 的固定开销（保护 limb 的格点、判定、拷贝约 5 ns）和余数的平方
+  （低半）还能省几 ns。
+- fsqrt 的台阶（S 内核 k 54/55、60 附近，路由 k ≈ 600）也在整数开方的曲线上。
 - na 5–10 的余数：fp 开方之外的那次平方（sqrlo 5–6 limb）占 sqrtrem 的 0.25–0.3；fp 内核最后一步若能顺带给出余数，
   这一段才有明显的收益。
 - 192–398 个 limb 的余数平方（sqrlo）。

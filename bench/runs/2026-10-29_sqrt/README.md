@@ -20,3 +20,18 @@ k = m + 1）、root（sbn4::sqrt，随机 a）、rule（sbn4::sqrtrem）、force
 97 limb 慢 1.13 倍，200 limb 快 0.94；经 plan::mullo 小尺寸多 8–15 ns）在 pts5 的设置里只用来定 u52 的上限 160。
 
 `probe.cpp` 链接 build/native/libsbn4.a；二进制不保留。
+
+## bh（10-29 晚，主人："都做了"）
+
+bh 分支 sqrt-ops（/home/dev/bigint/bh-sqrtops）的 runner：操作 sqrtrem / sqrt / sqrtexact，x = 被开方数的 limb 数。
+
+| 规格 | 驱动 | 运行（给代理和复核用） |
+|---|---|---|
+| sqrtrem-v4-1029i | perf_sqrt_v4，code 40cb889c | f453f3b8（foreign cpu 3–5 %，在门槛内） |
+| sqrt-v4-1029i | 同上 | 9fb89f98（p15 兄弟线程 14 %）、90e25c97（p7 服务器 CPU 69 %）都已标 invalid；a8b08699（hygiene ok） |
+| sqrtexact-v4-1029i | 同上 | 4b9b775e（hygiene ok） |
+| sqrtrem-v4-1029j | perf_sqrt_v4，code 6f1757ba（drivers/perf_sqrt_v4-1029j.json） | c6d99e3e（hygiene ok） |
+| sqrtrem-gmp、sqrt-gmp、sqrtexact-gmp | perf_sqrt_gmp（gmp_sqrt.cpp + build_gmp.sh，libgmp.a ea7e418c；drivers/perf_sqrt_gmp.json） | 10e2e8d3、9ce26ac3（foreign cpu 2.5 %）、d7d3f752 |
+
+预算账本 budget_ledger.json。两个驱动的二进制都已删除（只留身份）。A/B：ab_fixed（ab.py run，请求 req_small.tsv，
+arm 在 build/ab，已删除）。平滑：curve_*.json、metrics_*.json。结论在 docs/design/sqrt.md 第 5 节。

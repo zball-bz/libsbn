@@ -1,0 +1,12 @@
+{
+ "name": "perf_sqrt_gmp",
+ "stripped_sha256": "0e595c0d0bbd851ee33fb99e2aef511c29b35e8f80f72fba3a8453ae4fc8d1f1",
+ "library_sha256": "40cb889cdac48b9a7c2c75a9f130edbcb6fec6338285638d3784482b5c04849e",
+ "gmp": "/home/dev/bigint/libsbn_v3/experiments/.work/gmp630_zen3_2026-10-07/install/lib/libgmp.a",
+ "gmp_sha256": "ea7e418c6060daf8380ee356f287615790adac1530d2777f0e9ee7127cecb3cf",
+ "sources": {
+  "bench/perf/harness.cpp": "50afad462b71abbaa2647e5cf0b1fe15079c4a7985d32e695016f48d7a0affca",
+  "tests/support/allocation_watch.cpp": "682c276f5075981f5e6e95e288594b17baa199c357df70033c60b01f65bd9b08",
+  "bench/runs/2026-10-29_sqrt/gmp_sqrt.cpp": "e4a2cf9a3972020bb606f61af8ed32a9601e03c2ebd92e9342f538e1e3131ef2"
+ }
+}
