@@ -57,6 +57,18 @@
    ]
   },
   {
+   "name": "radix_leaf_gate",
+   "sources": [
+    {
+     "path": "tests/gate/radix_leaf_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
    "name": "div_short_gate",
    "sources": [
     {

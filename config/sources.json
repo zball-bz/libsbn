@@ -135,6 +135,18 @@
    ]
   },
   {
+   "path": "src/core/radix/leaf.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "core"
+  },
+  {
+   "path": "src/core/radix/decimal.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "core"
+  },
+  {
    "path": "src/core/bdiv.cpp",
    "language": "cxx",
    "group": "native",
