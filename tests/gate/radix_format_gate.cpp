@@ -28,7 +28,7 @@ gate::rng R(0xf0a7);
 sbn4::region reg;
 uint8_t *guard = nullptr;
 constexpr size_t guard_room = size_t(1) << 29;
-unsigned cases, exact_cases, bound_cases;
+unsigned cases, exact_cases, bound_cases, int_cases;
 const char alphabet[] = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ+";
 
 uint64_t mul_1(limb *x, size_t n, uint64_t m) {
@@ -145,6 +145,80 @@ vec make(size_t yn, unsigned pattern, unsigned base, uint64_t m) {
     return y;
 }
 
+// Integer formatting: 64 F digits with leading zeros, the first nonzero index; to 2000 limbs against repeated division by
+// the base (u128 loops), beyond by parsing the digits back (plan::radix_parse_int) to a exactly.
+void integer(const vec &a, const cr::DigitPlan &dp) {
+    using namespace sbn4::plan;
+    const size_t an = a.size();
+    const mul_rule rule{&default_tuning(), 1, false};
+    const uint64_t F = radix_int_fragments(dp.base, an), count = 64 * F;
+    const uint64_t bytes = radix_format_int_bytes(dp.base, an, rule);
+    CHECK(bytes <= guard_room);
+    std::vector<uint8_t> out(count + 2, 0xcd);
+    sbn4::frame f(guard + guard_room - bytes, bytes);
+    allocation_watch_start();
+    const size_t first = radix_format_int(sbn4::exec{f}, out.data() + 1, a.data(), an, dp, rule);
+    CHECK(allocation_watch_stop() == 0 && f.used() == 0 && out[0] == 0xcd && out[count + 1] == 0xcd);
+    size_t lead = 0;
+    while (lead < count && out[1 + lead] == dp.encode[0]) ++lead;
+    CHECK_MSG(first == lead, "radix format int first base %u an %zu", dp.base, an);
+    if (an <= 2000) {
+        vec q(a);
+        bool same = true, zero = false;
+        for (uint64_t j = count; j-- > 0 && same;) {
+            u128 rem = 0;
+            for (size_t i = an; i-- > 0;) {
+                const u128 cur = rem << 64 | q[i];
+                q[i] = limb(cur / dp.base);
+                rem = cur % dp.base;
+            }
+            same = out[1 + j] == dp.encode[unsigned(rem)];
+        }
+        zero = true;
+        for (auto v : q) zero = zero && !v;
+        CHECK_MSG(same && zero, "radix format int exact base %u an %zu", dp.base, an);
+    } else {
+        const uint64_t pb = radix_parse_int_bytes(dp.base, count, rule);
+        sbn4::frame g(guard + guard_room - pb, pb);
+        vec back(radix_int_limbs(dp.base, count));
+        CHECK(radix_parse_int(sbn4::exec{g}, back.data(), out.data() + 1, count, dp, rule));
+        CHECK_MSG(compare(back, a) == 0, "radix format int round trip base %u an %zu", dp.base, an);
+    }
+    ++int_cases;
+}
+vec int_make(size_t an, unsigned pattern, unsigned base) {
+    vec a(an);
+    switch (pattern % 5) {
+    case 0: for (auto &v : a) v = R(); break;
+    case 1: for (auto &v : a) v = ~limb(0); break;
+    case 2: a[an - 1] = 1; break;   // B^(an - 1)
+    default: {   // base^k -+ 1 near an limbs
+        vec p{1};
+        while (p.size() < an || (p.size() == an && !p.back())) p.push_back(0), p.back() = mul_1(p.data(), p.size() - 1, base);
+        p = trim(p);
+        if (p.size() > an) {   // one step back
+            u128 rem = 0;
+            for (size_t i = p.size(); i-- > 0;) {
+                const u128 cur = rem << 64 | p[i];
+                p[i] = limb(cur / base);
+                rem = cur % base;
+            }
+            p = trim(p);
+        }
+        a.assign(p.begin(), p.end());
+        if (pattern % 5 == 3) {
+            for (size_t j = 0; j < a.size() && a[j]-- == 0; ++j) {}
+        } else {
+            for (size_t j = 0; j < a.size() && ++a[j] == 0; ++j) {}
+        }
+        a = trim(a);
+        break;
+    }
+    }
+    if (!a.back() && a.size() > 1) a = trim(a);
+    return a;
+}
+
 // The seam rule and the digit steps on synthetic inputs: every delta in [-2, 1] around both ends of b^8, and +-1 with
 // wrap-around against integer arithmetic.
 void seam_rule(const cr::DigitPlan &dp) {
@@ -203,6 +277,11 @@ int main() {
                 const size_t yn = 1 + size_t((D + pattern) % 5);
                 one(make(yn, pattern, base, 1 + D % 7), D, pattern % 2 ? text : values);
             }
+        for (size_t an = 1; an <= 40; ++an)
+            for (unsigned pattern = 0; pattern < 5; ++pattern) integer(int_make(an, pattern, base), pattern % 2 ? text : values);
+        integer(vec{0}, values);
+        for (size_t an : {size_t(63), size_t(64), size_t(100), size_t(257), size_t(1000)})
+            for (unsigned pattern = 0; pattern < 5; ++pattern) integer(int_make(an, pattern, base), text);
         for (uint64_t F : {3u, 7u, 16u, 17u, 31u, 33u, 64u, 100u})
             for (int64_t d : {-1, 0, 1})
                 for (unsigned pattern = 0; pattern < 6; ++pattern) {
@@ -220,8 +299,10 @@ int main() {
             one(make(yn, pattern, 10, 2), D, ascii);
         }
     }
-    std::printf("radix_format_gate: %u fractions formatted (%u exact digit by digit, %u by the round-trip bound); %.2f s\n", cases,
-                exact_cases, bound_cases, gate::seconds() - t0);
-    CHECK(exact_cases && bound_cases);
+    for (size_t an : {size_t(3000), size_t(12000), size_t(50000)})   // large integers, decimal, by the round trip
+        for (unsigned pattern : {0u, 1u, 3u}) integer(int_make(an, pattern, 10), ascii);
+    std::printf("radix_format_gate: %u fractions formatted (%u exact digit by digit, %u by the round-trip bound), %u integers; "
+                "%.2f s\n", cases, exact_cases, bound_cases, int_cases, gate::seconds() - t0);
+    CHECK(exact_cases && bound_cases && int_cases);
     return gate::finish("radix_format_gate");
 }

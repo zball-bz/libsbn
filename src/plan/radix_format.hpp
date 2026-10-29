@@ -25,6 +25,15 @@ uint64_t radix_format_fraction_bytes(unsigned base, uint64_t digits, size_t frac
 void radix_format_fraction(const exec &e, uint8_t *out, const core::limb *y, size_t yn, uint64_t digits,
                            const core::radix::DigitPlan &, const mul_rule &) noexcept;
 
+// Integer formatting (section 3.5): the root (4a + 3) / (4 b^(64F)) by one fp division, then the same tree; the 3/4
+// offset makes the last guard word exactly floor(3 b^8 / 4). F = radix_int_fragments(base, an) fragments (the digit
+// capacity of 64 an bits); out has room for 64 F bytes and receives all of them, leading zeros included; returns the
+// first nonzero digit's index (64 F for zero). a of an >= 1 limbs, normalized (its top limb nonzero, or an = 1).
+uint64_t radix_int_fragments(unsigned base, size_t an) noexcept;
+uint64_t radix_format_int_bytes(unsigned base, size_t an, const mul_rule &) noexcept;
+size_t radix_format_int(const exec &e, uint8_t *out, const core::limb *a, size_t an, const core::radix::DigitPlan &,
+                        const mul_rule &) noexcept;
+
 // The two-sided seam rule (section 3.4; exposed for the gate): the carry, -1, 0 or +1, that the left side's computed
 // digits carry against their true value, from its overlap word and the right side's exact first word (|delta| <= 2 <
 // b^8 / 2); and +1 / -1 on a digit string of the plan modulo base^count.

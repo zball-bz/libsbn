@@ -2,7 +2,10 @@
 // Fraction formatting by the scaled remainder tree (plan/radix_format.hpp, docs/design/radix.md section 3).
 #include "plan/radix_format.hpp"
 #include "core/word.hpp"
+#include "api/fp.hpp"
 #include "plan/fold.hpp"
+#include "plan/fp.hpp"
+#include "plan/residue.hpp"
 #include "plan/mulmid.hpp"
 #include "plan/radix_powers.hpp"
 #include <algorithm>
@@ -247,6 +250,140 @@ void node(run &r, int ci, const limb *Y, uint64_t s) noexcept {
     node(r, k.right, R + 1, s + k.nl);
 }
 
+// The bytes every tree run keeps (its powers, leaf batches and scratch, the groups' seam words) and the largest of its
+// transient phases besides the root's: building the powers, the nodes.
+void tree_bytes(const tree_shape &t, const mul_rule &rule, uint64_t &kept, uint64_t &transient) noexcept {
+    const node_class &root = t.c[0];
+    uint64_t build = 0;
+    unsigned order[max_powers];
+    int half[max_powers];
+    power_order(t, order, half);
+    kept = 0;
+    for (unsigned j = 0; j < t.powers; ++j) {
+        kept += limbs_bytes(power_room(t, j, half));
+        build = std::max(build, half[j] < 0 ? radix_power_bytes(t.b, t.power_m[j], rule)
+                                            : radix_power_square_bytes(t.b, t.power_m[half[j]], rule));
+    }
+    uint64_t leaf_scratch = 0;
+    for (unsigned j = 0; j < t.batches; ++j) {
+        const node_class &k = t.c[t.batch_class[j]];
+        kept += batch_bytes(k);
+        leaf_scratch = std::max<uint64_t>(leaf_scratch, cr::fraction_block_tree_scratch_bytes(unsigned(k.L), unsigned(k.n)));
+    }
+    kept += take_bytes(leaf_scratch) + 4 * limbs_bytes(root.leaves);
+    transient = std::max(build, root.bytes);
+}
+
+// The tree's setup: powers (ascending: the ladder by squares), leaf batches, scratch, seam words. Kept until the scope
+// of the caller ends.
+void tree_setup(run &r, frame &leaf_space_out) noexcept {
+    const tree_shape &t = r.t;
+    const exec &e = r.e;
+    unsigned order[max_powers];
+    int half[max_powers];
+    power_order(t, order, half);
+    for (unsigned i = 0; i < t.powers; ++i) {
+        const unsigned j = order[i];
+        limb *p = e.stack.take<limb>(power_room(t, j, half));
+        if (half[j] < 0) radix_power(e, p, t.b, t.power_m[j], r.rule);
+        else radix_power_square(e, p, r.power[half[j]], t.b, t.power_m[half[j]], r.rule);
+        r.power[j] = p;
+    }
+    size_t leaf_scratch = 0;
+    for (unsigned j = 0; j < t.batches; ++j) {
+        const node_class &k = t.c[t.batch_class[j]];
+        r.batches[j].values = e.stack.take<limb>(batch_lanes * ((k.L + 7) & ~size_t(7)));
+        r.batches[j].count = 0;
+        leaf_scratch = std::max(leaf_scratch, cr::fraction_block_tree_scratch_bytes(unsigned(k.L), unsigned(k.n)));
+    }
+    leaf_space_out = frame(e.stack.take(leaf_scratch, 64), leaf_scratch);
+    r.leaf_space = &leaf_space_out;
+    const uint64_t leaves = t.c[0].leaves;
+    r.first = e.stack.take<uint64_t>(leaves);
+    r.overlap = e.stack.take<uint64_t>(leaves);
+    r.group_start = e.stack.take<uint64_t>(leaves);
+    r.group_n = e.stack.take<uint64_t>(leaves);
+}
+
+// The nodes from the root Y, then the certification of the last group (section 3.6: exact() gives the exact guard word
+// when the computed one is within e = 2 of a word boundary) and the seams right to left (section 3.4).
+template <class Exact> void tree_digits(run &r, const limb *Y, Exact exact) noexcept {
+    node(r, 0, Y, 0);
+    for (unsigned j = 0; j < r.t.batches; ++j) flush(r, j);
+    const cr::DigitPlan &dp = r.dp;
+    const uint64_t b8 = dp.b8, G = r.groups;
+    const uint64_t g = r.overlap[G - 1];
+    if (g < 2 || g > b8 - 3) {
+        const int c = radix_seam_carry(g, exact(), b8);
+        if (c) radix_step_digits(r.out + 64 * r.group_start[G - 1], size_t(64 * r.group_n[G - 1]), dp, -c);
+    }
+    for (uint64_t j = G - 1; j-- > 0;) {
+        const uint64_t f = word_of(r.out + 64 * r.group_start[j + 1], dp);
+        const int c = radix_seam_carry(r.overlap[j], f, b8);
+        if (c) radix_step_digits(r.out + 64 * r.group_start[j], size_t(64 * r.group_n[j]), dp, -c);
+    }
+}
+
+// The integer root (section 3.5): Y = (4a + 3) B^(L - tF) / (4 P(F)) within 2 units, by one fp division at grid
+// -(L - tF), the operands trimmed to their top nonzero limbs (fp's contract): a' = 4a + 3 of na in {an, an + 1} limbs
+// (a normalized), b' = 4 P(F) of nb limbs between the logarithm's lower bound and P's capacity + 1. The quote takes the
+// largest quotient and fp frame over these few pairs.
+struct int_root {
+    size_t an, pc, nb_lo, nb_hi;
+    int64_t leps, k;
+    uint64_t fp_frame;
+};
+int_root int_root_of(const tree_shape &t, size_t an, const mul_rule &rule) noexcept {
+    const node_class &root = t.c[0];
+    int_root q;
+    q.an = an;
+    q.pc = cr::power_limbs(t.b, t.F);
+    // P(F) >= 2^floor(64 F floor_q56(o) / 2^56): b' = 4 P(F) has at least that many bits + 3
+    const uint64_t low_bits = uint64_t((static_cast<unsigned __int128>(t.b.odd_bound.floor_q56) * (64 * t.F)) >> 56) + 3;
+    q.nb_lo = std::max<size_t>(1, cr::limbs_for_bits(low_bits));
+    q.nb_hi = q.pc + 1;
+    q.leps = -int64_t(64) * int64_t(root.L - size_t(t.b.twos) * t.F);
+    q.k = 0;
+    q.fp_frame = 0;
+    for (size_t na = an; na <= an + 1; ++na)
+        for (size_t nb = q.nb_lo; nb <= q.nb_hi; ++nb) {
+            const fp::fx A{nullptr, int64_t(na), uint64_t(na)}, Bv{nullptr, int64_t(nb), uint64_t(nb)};
+            const int64_t k = fp::div_need(A, Bv, q.leps);
+            q.k = std::max(q.k, k);
+            if (k > fp_inline_max && int64_t(nb) > fp_short_limbs) {
+                fp_plan fpp{};
+                if (fp_div_query(k, int64_t(nb), mul_limits{0, rule.threads}, fpp, *rule.tu).ok())
+                    q.fp_frame = std::max(q.fp_frame, fpp.frame_bytes);
+            }
+        }
+    return q;
+}
+uint64_t int_root_bytes(const tree_shape &t, size_t an, const mul_rule &rule) noexcept {
+    const int_root q = int_root_of(t, an, rule);
+    return limbs_bytes(q.an + 1) + limbs_bytes(q.nb_hi) + limbs_bytes(uint64_t(q.k)) +
+           std::max(radix_power_bytes(t.b, t.F, rule), q.fp_frame);
+}
+void int_root_run(const exec &e, limb *Y, const tree_shape &t, const limb *a, size_t an, const mul_rule &rule) noexcept {
+    const node_class &root = t.c[0];
+    const int_root q = int_root_of(t, an, rule);
+    frame_scope scope(e.stack);
+    limb *A = e.stack.take<limb>(an + 1), *Bp = e.stack.take<limb>(q.nb_hi), *z = e.stack.take<limb>(size_t(q.k));
+    A[an] = core::mul_1(A, a, an, 4);
+    (void)core::add_1(A, an + 1, 3);
+    radix_power(e, Bp, t.b, t.F, rule);
+    Bp[q.pc] = core::mul_1(Bp, Bp, q.pc, 4);
+    size_t na = an + 1, nb = q.nb_hi;
+    while (na > 1 && !A[na - 1]) --na;
+    while (nb > 1 && !Bp[nb - 1]) --nb;
+    SBN4_INVARIANT(na >= an && nb >= q.nb_lo, "radix format: the integer root's operands within the quote");
+    fp::fxr o{};
+    const status st = fp::div(e, o, z, fp::fx{A, int64_t(na), uint64_t(na)}, fp::fx{Bp, int64_t(nb), uint64_t(nb)}, q.leps,
+                              *rule.tu);
+    SBN4_INVARIANT(st.ok(), "radix format: the integer root's division within the quote");
+    (void)st;
+    grid_limbs(Y, root.L, z, o, -int64_t(root.L - size_t(t.b.twos) * t.F));
+}
+
 }  // namespace
 
 uint64_t radix_format_fraction_bytes(unsigned base, uint64_t digits, size_t yn, const mul_rule &rule) noexcept {
@@ -254,24 +391,9 @@ uint64_t radix_format_fraction_bytes(unsigned base, uint64_t digits, size_t yn, 
     static_assert(sizeof(tree_shape) < 64 * 1024);
     tree_shape t;
     shape_of(t, base, radix_fragments(digits), rule);
-    const node_class &root = t.c[0];
-    uint64_t bytes = 0, build = 0;
-    unsigned order[max_powers];
-    int half[max_powers];
-    power_order(t, order, half);
-    for (unsigned j = 0; j < t.powers; ++j) {
-        bytes += limbs_bytes(power_room(t, j, half));
-        build = std::max(build, half[j] < 0 ? radix_power_bytes(t.b, t.power_m[j], rule)
-                                            : radix_power_square_bytes(t.b, t.power_m[half[j]], rule));
-    }
-    uint64_t leaf_scratch = 0;
-    for (unsigned j = 0; j < t.batches; ++j) {
-        const node_class &k = t.c[t.batch_class[j]];
-        bytes += batch_bytes(k);
-        leaf_scratch = std::max<uint64_t>(leaf_scratch, cr::fraction_block_tree_scratch_bytes(unsigned(k.L), unsigned(k.n)));
-    }
-    bytes += take_bytes(leaf_scratch) + 4 * limbs_bytes(root.leaves) + (yn < root.L ? limbs_bytes(root.L) : 0);
-    return bytes + std::max({build, root.bytes, exact_guard_bytes(t, yn, rule)});
+    uint64_t kept, transient;
+    tree_bytes(t, rule, kept, transient);
+    return kept + (yn < t.c[0].L ? limbs_bytes(t.c[0].L) : 0) + std::max(transient, exact_guard_bytes(t, yn, rule));
 }
 
 void radix_format_fraction(const exec &e, uint8_t *out, const limb *y, size_t yn, uint64_t digits, const cr::DigitPlan &dp,
@@ -282,29 +404,8 @@ void radix_format_fraction(const exec &e, uint8_t *out, const limb *y, size_t yn
     shape_of(t, dp.base, radix_fragments(digits), rule);
     const node_class &root = t.c[0];
     run r{e, t, dp, rule, out, {}, {}, nullptr, nullptr, nullptr, nullptr, nullptr, 0};
-    unsigned order[max_powers];   // the tree's powers, ascending: the ladder by squares
-    int half[max_powers];
-    power_order(t, order, half);
-    for (unsigned i = 0; i < t.powers; ++i) {
-        const unsigned j = order[i];
-        limb *p = e.stack.take<limb>(power_room(t, j, half));
-        if (half[j] < 0) radix_power(e, p, t.b, t.power_m[j], rule);
-        else radix_power_square(e, p, r.power[half[j]], t.b, t.power_m[half[j]], rule);
-        r.power[j] = p;
-    }
-    size_t leaf_scratch = 0;
-    for (unsigned j = 0; j < t.batches; ++j) {
-        const node_class &k = t.c[t.batch_class[j]];
-        r.batches[j].values = e.stack.take<limb>(batch_lanes * ((k.L + 7) & ~size_t(7)));
-        r.batches[j].count = 0;
-        leaf_scratch = std::max(leaf_scratch, cr::fraction_block_tree_scratch_bytes(unsigned(k.L), unsigned(k.n)));
-    }
-    frame leaf_space(e.stack.take(leaf_scratch, 64), leaf_scratch);
-    r.leaf_space = &leaf_space;
-    r.first = e.stack.take<uint64_t>(root.leaves);
-    r.overlap = e.stack.take<uint64_t>(root.leaves);
-    r.group_start = e.stack.take<uint64_t>(root.leaves);
-    r.group_n = e.stack.take<uint64_t>(root.leaves);
+    frame leaf_space(nullptr, 0);
+    tree_setup(r, leaf_space);
     const limb *Y = y + (yn > root.L ? yn - root.L : 0);   // the root: f's top L limbs (truncated), zero-padded below
     if (yn < root.L) {
         limb *Z = e.stack.take<limb>(root.L);
@@ -312,22 +413,42 @@ void radix_format_fraction(const exec &e, uint8_t *out, const limb *y, size_t yn
         std::memcpy(Z + (root.L - yn), y, yn * sizeof(limb));
         Y = Z;
     }
-    node(r, 0, Y, 0);
-    for (unsigned j = 0; j < t.batches; ++j) flush(r, j);
-    // certification of the last group (section 3.6), then the seams right to left (section 3.4)
-    const uint64_t b8 = dp.b8, G = r.groups, F = t.F;
-    const uint64_t g = r.overlap[G - 1];
-    if (g < 2 || g > b8 - 3) {
-        const uint64_t exact = exact_guard(e, t, y, yn, b8, rule);
-        const int c = radix_seam_carry(g, exact, b8);
-        if (c) radix_step_digits(out + 64 * r.group_start[G - 1], size_t(64 * r.group_n[G - 1]), dp, -c);
-    }
-    for (uint64_t j = G - 1; j-- > 0;) {
-        const uint64_t f = word_of(out + 64 * r.group_start[j + 1], dp);
-        const int c = radix_seam_carry(r.overlap[j], f, b8);
-        if (c) radix_step_digits(out + 64 * r.group_start[j], size_t(64 * r.group_n[j]), dp, -c);
-    }
-    (void)F;
+    tree_digits(r, Y, [&] { return exact_guard(e, t, y, yn, dp.b8, rule); });
+}
+
+uint64_t radix_int_fragments(unsigned base, size_t an) noexcept {
+    return radix_fragments(cr::integer_digit_capacity(uint64_t(64) * an, base));
+}
+
+uint64_t radix_format_int_bytes(unsigned base, size_t an, const mul_rule &rule) noexcept {
+    SBN4_REQUIRE(an >= 1, "radix format: an integer of at least one limb");
+    tree_shape t;
+    shape_of(t, base, radix_int_fragments(base, an), rule);
+    uint64_t kept, transient;
+    tree_bytes(t, rule, kept, transient);
+    return kept + limbs_bytes(t.c[0].L) + std::max(transient, int_root_bytes(t, an, rule));
+}
+
+size_t radix_format_int(const exec &e, uint8_t *out, const limb *a, size_t an, const cr::DigitPlan &dp,
+                        const mul_rule &rule) noexcept {
+    SBN4_REQUIRE(an >= 1 && (an == 1 || a[an - 1]) && dp.base >= 3 && (dp.base & (dp.base - 1)),
+                 "radix format: a normalized integer, a base 3..63 not a power of two");
+    frame_scope scope(e.stack);
+    tree_shape t;
+    shape_of(t, dp.base, radix_int_fragments(dp.base, an), rule);
+    const node_class &root = t.c[0];
+    run r{e, t, dp, rule, out, {}, {}, nullptr, nullptr, nullptr, nullptr, nullptr, 0};
+    frame leaf_space(nullptr, 0);
+    tree_setup(r, leaf_space);
+    limb *Y = e.stack.take<limb>(root.L);
+    int_root_run(e, Y, t, a, an, rule);
+    const uint64_t b8 = dp.b8;
+    tree_digits(r, Y, [&] { return 3 * b8 / 4; });   // frac((a + 3/4) / b^(64F) b^(64F)) = 3/4 exactly
+    const size_t count = size_t(64 * t.F);
+    size_t first = 0;
+    const uint8_t zero = dp.encode[0];
+    while (first < count && out[first] == zero) ++first;
+    return first;
 }
 
 }  // namespace sbn4::plan
