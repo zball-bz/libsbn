@@ -15,10 +15,10 @@ using core::limb;
 constexpr uint64_t limbs_bytes(uint64_t n) noexcept { return n ? take_bytes(n * sizeof(limb)) : 0; }
 
 // x[0 .. L) = w[0 .. wn) mod (B^L - 1), either representative of zero.
-void fold_ring(limb *x, const limb *w, size_t wn, size_t L) noexcept {
+void fold_ring(const exec &e, limb *x, const limb *w, size_t wn, size_t L) noexcept {
     const size_t first = std::min(wn, L);
-    std::memcpy(x, w, first * sizeof(limb));
-    if (first < L) std::memset(x + first, 0, (L - first) * sizeof(limb));
+    exec_copy(e, x, w, first);
+    if (first < L) exec_zero(e, x + first, L - first);
     for (size_t at = L; at < wn; at += L) {
         const size_t len = std::min(L, wn - at);
         limb c = core::add_n(x, x, w + at, len);
@@ -38,10 +38,20 @@ size_t square_scratch(const spectrum_plan &sp, unsigned width, bool lean) noexce
 
 }  // namespace
 
-void grid_limbs(limb *dst, size_t n, const limb *z, const fp::fxr &o, int64_t g) noexcept {
+void grid_limbs(const exec &e, limb *dst, size_t n, const limb *z, const fp::fxr &o, int64_t g) noexcept {
     const int64_t zn = fp::len(o.ns), z0 = o.e - zn, lo = std::max(g, z0), hi = std::min(g + int64_t(n), z0 + zn);
-    std::memset(dst, 0, n * sizeof(limb));
-    if (zn && lo < hi) std::memcpy(dst + (lo - g), z + (lo - z0), size_t(hi - lo) * sizeof(limb));
+    if (!zn || lo >= hi) {
+        exec_zero(e, dst, n);
+        return;
+    }
+    exec_zero(e, dst, size_t(lo - g));
+    exec_copy(e, dst + (lo - g), z + (lo - z0), size_t(hi - lo));
+    exec_zero(e, dst + (hi - g), size_t(g + int64_t(n) - hi));
+}
+
+void grid_limbs(limb *dst, size_t n, const limb *z, const fp::fxr &o, int64_t g) noexcept {
+    frame none;
+    grid_limbs(exec{none}, dst, n, z, o, g);
 }
 
 bool guard_settle(limb *Qe, size_t m) noexcept {
@@ -57,11 +67,13 @@ void residue_low(residue_plan &p, size_t L) noexcept {
     p.ring = L;
 }
 
-bool residue_ring(residue_plan &p, size_t un, size_t vn, const tuning &tu, bool square) noexcept {
+bool residue_ring(residue_plan &p, size_t un, size_t vn, const tuning &tu, bool square, unsigned threads) noexcept {
     SBN4_REQUIRE(!square || un == vn, "residue_ring: a square of un = vn limbs");
     const spectrum_use use{uint64_t(un), uint64_t(vn), spectrum_mode::ring};
+    // on a team: a shape that splits there
+    const unsigned width = square || uint64_t(un) + vn < residue_team_min ? 1 : team_width_for(uint64_t(un) + vn, threads);
     spectrum_plan sp{};
-    if (!spectrum_query(std::max<uint64_t>(vn, un), &use, 1, sp, tu).ok()) return false;
+    if (!spectrum_query(std::max<uint64_t>(vn, un), &use, 1, sp, tu, width).ok()) return false;
     p = residue_plan{};
     p.kind = uint8_t(residue_kind::ring);
     p.square = square;
@@ -70,14 +82,14 @@ bool residue_ring(residue_plan &p, size_t un, size_t vn, const tuning &tu, bool 
     return true;
 }
 
-bool residue_ntt48_ring(residue_plan &p, size_t un, size_t vn, bool square) noexcept {
+bool residue_ntt48_ring(residue_plan &p, size_t un, size_t vn, bool square, unsigned threads) noexcept {
     SBN4_REQUIRE(!square || un == vn, "residue_ntt48_ring: a square of un = vn limbs");
     const uint64_t c0 = std::max<uint64_t>(vn, un);
     uint64_t best = UINT64_MAX;
     residue_plan out{};
     for (unsigned np = 4; np <= 10; ++np) {
         ntt48_plan q{};
-        if (!ntt48_query_ring(un, vn, size_t(c0), np, q, 1, square).ok()) continue;
+        if (!ntt48_query_ring(un, vn, size_t(c0), np, q, threads >= 2 ? threads : 1, square).ok()) continue;
         const uint64_t cost = uint64_t(np) << q.row_log;
         if (cost >= best) continue;
         best = cost;
@@ -135,12 +147,12 @@ void residue_of(const residue_engine &R, const exec &e, limb *X, const limb *W, 
     if (R.kind == residue_kind::low) {
         mullo(e, P, u, un, v, vn, L, u == v && un == vn, rule);
         const size_t w = std::min(wn, L);
-        std::memcpy(X, W, w * sizeof(limb));
-        if (w < L) std::memset(X + w, 0, (L - w) * sizeof(limb));
+        exec_copy(e, X, W, w);
+        if (w < L) exec_zero(e, X + w, L - w);
         (void)core::sub_n(X, X, P, L);
         return;
     }
-    fold_ring(X, W, wn, L);
+    fold_ring(e, X, W, wn, L);
     if (R.kind == residue_kind::ntt48_ring) {
         void *work = e.stack.take(R.nt->work_bytes, R.nt->work_alignment < 64 ? 64 : R.nt->work_alignment);
         ntt48_execute(*R.nt, R.tab, P, u, v, work, e.team);
@@ -158,7 +170,7 @@ void residue_of(const residue_engine &R, const exec &e, limb *X, const limb *W, 
     if (core::sub_n(X, X, P, L)) (void)core::sub_1(X, L, 1);   // + B^L - 1: P < B^L - 1, so no second borrow
     size_t i = 0;
     while (i < L && X[i] == ~limb(0)) ++i;
-    if (i == L) std::memset(X, 0, L * sizeof(limb));
+    if (i == L) exec_zero(e, X, L);
 }
 
 }  // namespace sbn4::plan

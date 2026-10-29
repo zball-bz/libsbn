@@ -49,6 +49,11 @@ enum class div_method : uint8_t {
 //   quotients to 3 nb, 2 nb / 3 to 6 nb, 3 nb / 4 beyond; above div_block_mid one block where the quotient rounds to one.
 // - without the last block's residue (the quotient, divexact) the whole quotient's block costs its fdiv alone: from
 //   div_ring_min one block to nb + 1 quotient limbs, na <= 2 nb (below, the remainder's rule).
+// - from div_block_long divisor limbs (no PQ16 ring holds the residue past about 98K limbs: an NTT48 ring, or the low
+//   product for an estimate below nb / 2) one block to nb quotient limbs (11 nb / 10 without the last residue), else
+//   blocks of 3 nb / 5 to 2 nb, 3 nb / 4 beyond (bench/runs/2026-10-30_divmt tlen1.tsv, tlen2.tsv: nb 131072-524288 at
+//   W1, W8, W16; the nb / 2 blocks took up to 1.38 times the best, two blocks of 3 nb / 8 on the low product at
+//   qn = 3 nb / 4; geomean against each point's best 1.073 -> 1.007 W1, 1.054 -> 1.008 W8, 1.045 -> 1.033 W16).
 // - the residue on a ring from div_ring_min divisor limbs where the estimate has at least nb / 4 limbs (nb / 8 from
 //   div_ring_short).
 // - divexact: hensel for quotients of at most div_hensel_qn limbs, of at most div_hensel_area limb products qn nb, or
@@ -60,7 +65,7 @@ enum class div_method : uint8_t {
 //   3 nb / 2 below div_halves_mid), the low half qn / 2 limbs (qn / 3 above 3 nb / 2); the rest as the quotient's.
 inline constexpr size_t div_school_nb = 6, div_school_qn = 64, div_school_area = 192;
 inline constexpr size_t div_school_quotient_nb = 10, div_school_quotient_area = 48;
-inline constexpr size_t div_block_min = 32, div_block_mid = 256;
+inline constexpr size_t div_block_min = 32, div_block_mid = 256, div_block_long = 131072;
 inline constexpr size_t div_ring_min = 384, div_ring_short = 1024;
 // Where no PQ16 shape holds the residue, an NTT48 ring from this divisor for estimates of at least nb / 2 limbs (else
 // the low product).

@@ -94,14 +94,19 @@ unsigned envelope_from(uint64_t n) noexcept {
     return lo;
 }
 
-// spectrum_query's pick: the envelope index (-1: none), its cost and deficit. A shape of N points holds at most N 20 / 32
-// limbs, so the search starts at N = ring 32 / 20.
-int query_pick(uint64_t ring, const spectrum_use *uses, unsigned nuses, double &best, uint64_t &best_deficit) noexcept {
+// spectrum_query's pick: the envelope index (-1: none), its cost and deficit; width > 1: among the shapes that split
+// on as many ranks only. A shape of N points holds at most N 20 / 32 limbs, so the search starts at N = ring 32 / 20.
+int query_pick(uint64_t ring, const spectrum_use *uses, unsigned nuses, double &best, uint64_t &best_deficit,
+               unsigned width) noexcept {
     int pick = -1;
     uint32_t direct_n = UINT32_MAX;   // the points of the first shape that runs every use without a fold
     for (unsigned i = envelope_from((ring * 8 + 4) / 5); i < gen::pq16_envelope_count; ++i) {   // past direct_n the search ends
         const auto &w = gen::pq16_envelope_worst[i];
         if (w.nfull > direct_n) break;
+        if (width > 1 && !core::pq16_team_splits({w.nfull, w.branch, w.radix, false, core::pq16::Recipe(w.recipe), w.bits,
+                                                   w.balanced},
+                                                  width))
+            continue;
         double cost = 0;
         uint64_t deficit = 0;
         if (!plan_on(w, ring, uses, nuses, &cost, deficit) || deficit) continue;   // folds: on a route's shape only
@@ -142,14 +147,16 @@ bool spectrum_admits(core::pq16_shape s, const spectrum_use &u, uint64_t &defici
     return admits(s, u, deficit, false);
 }
 
-status spectrum_query(uint64_t ring, const spectrum_use *uses, unsigned nuses, spectrum_plan &p, const tuning &tu) noexcept {
+status spectrum_query(uint64_t ring, const spectrum_use *uses, unsigned nuses, spectrum_plan &p, const tuning &tu,
+                      unsigned width) noexcept {
     status u;
     u.c = code::unsupported;
     double best = 0;
     uint64_t best_deficit = 0;
-    const int pick = query_pick(ring, uses, nuses, best, best_deficit);
+    int pick = width > 1 ? query_pick(ring, uses, nuses, best, best_deficit, width) : -1;
+    if (pick < 0) pick = query_pick(ring, uses, nuses, best, best_deficit, width = 1);
     if (pick < 0) return u;
-    fill_plan(gen::pq16_envelope_worst[pick], best_deficit, uses, nuses, p, tu, 1);
+    fill_plan(gen::pq16_envelope_worst[pick], best_deficit, uses, nuses, p, tu, width);
     return ok_status();
 }
 

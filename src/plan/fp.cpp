@@ -181,7 +181,7 @@ fxr fp_mul_execute(const fp_plan &p, const exec &e, limb *z, const fx &a, const 
         SBN4_INVARIANT(st.ok(), "fp mul: the product within the plan's quote");
         (void)st;
         if (p.full) return finish(z, p.ka + p.kb, top, sign);
-        std::memcpy(z, P + p.k, size_t(p.k) * 8);
+        exec_copy(e, z, P + p.k, size_t(p.k));
         return finish(z, p.k, top, sign);
     }
     case fp_method::middle: {
@@ -189,12 +189,12 @@ fxr fp_mul_execute(const fp_plan &p, const exec &e, limb *z, const fx &a, const 
         const limb *A = a.d + (na - p.k), *B = b.d + (nb - p.k);
         frame_scope scope(e.stack);
         limb *X = e.stack.take<limb>(size_t(2 * p.k)), *W = e.stack.take<limb>(size_t(p.k + 1));
-        std::memcpy(X, A, size_t(p.k) * 8);
-        std::memset(X + p.k, 0, size_t(p.k) * 8);
+        exec_copy(e, X, A, size_t(p.k));
+        exec_zero(e, X + p.k, size_t(p.k));
         const status st = sbn4::mulmid(e, W, X, size_t(2 * p.k), B, size_t(p.k), tu);
         SBN4_INVARIANT(st.ok(), "fp mul: the middle product within the plan's quote");
         (void)st;
-        std::memcpy(z, W + 1, size_t(p.k) * 8);
+        exec_copy(e, z, W + 1, size_t(p.k));
         return finish(z, p.k, top, sign);
     }
     default: break;   // newton: not a product's method
@@ -243,21 +243,21 @@ status fp_mul_fresh(const exec &e, fxr &out, limb *z, const fx &a, const fx &b, 
             out = finish(z, s.ka + s.kb, top, sign);
             return ok_status();
         }
-        std::memcpy(z, P + s.k, size_t(s.k) * 8);
+        exec_copy(e, z, P + s.k, size_t(s.k));
         out = finish(z, s.k, top, sign);
         return ok_status();
     }
     const uint64_t sign = (a.ns ^ b.ns) & fp::sign_bit;
     const limb *A = a.d + (na - s.k), *B = b.d + (nb - s.k);
     limb *X = e.stack.take<limb>(size_t(2 * s.k)), *W = e.stack.take<limb>(size_t(s.k + 1));
-    std::memcpy(X, A, size_t(s.k) * 8);
-    std::memset(X + s.k, 0, size_t(s.k) * 8);
+    exec_copy(e, X, A, size_t(s.k));
+    exec_zero(e, X + s.k, size_t(s.k));
     status st = sbn4::mulmid(e, W, X, size_t(2 * s.k), B, size_t(s.k), tu);
     if (!st.ok()) {
         if (st.c == code::insufficient) st.needed += own_bytes(s, m);
         return st;
     }
-    std::memcpy(z, W + 1, size_t(s.k) * 8);
+    exec_copy(e, z, W + 1, size_t(s.k));
     out = finish(z, s.k, top, sign);
     return ok_status();
 }
@@ -291,23 +291,23 @@ status high_fresh(fp_method m, const exec &e, limb *h, const limb *A, const limb
         limb *P = e.stack.take<limb>(size_t(2 * k));
         const status st = sbn4::mul(e, P, A, size_t(k), B, size_t(k), tu);
         if (!st.ok()) return st;
-        std::memcpy(h, P + k, size_t(k) * 8);
+        exec_copy(e, h, P + k, size_t(k));
         return ok_status();
     }
     limb *X = e.stack.take<limb>(size_t(2 * k)), *W = e.stack.take<limb>(size_t(k + 1));
-    std::memcpy(X, A, size_t(k) * 8);
-    std::memset(X + k, 0, size_t(k) * 8);
+    exec_copy(e, X, A, size_t(k));
+    exec_zero(e, X + k, size_t(k));
     const status st = sbn4::mulmid(e, W, X, size_t(2 * k), B, size_t(k), tu);
     if (!st.ok()) return st;
     if (W[k] == ~limb(0)) {
         int64_t i = 0;
         while (i < k && W[i] == ~limb(0)) ++i;
         if (i == k) {
-            std::memset(h, 0, size_t(k) * 8);
+            exec_zero(e, h, size_t(k));
             return ok_status();
         }
     }
-    std::memcpy(h, W + 1, size_t(k) * 8);
+    exec_copy(e, h, W + 1, size_t(k));
     return ok_status();
 }
 
@@ -558,25 +558,25 @@ status inv_run(const exec &e, fxr &out, limb *z, const fx &b, int64_t k, fp_meth
             limb *R = e.stack.take<limb>(size_t(K));
             spectrum_forward(sp, tab, e, spec, xn, size_t(n));
             if (nb >= K) {   // [b_K, 0] (b_K the top K limbs, zero-padded below a shorter b)
-                std::memcpy(A, bd + (nb - K), size_t(K) * 8);
+                exec_copy(e, A, bd + (nb - K), size_t(K));
             } else {
-                std::memset(A, 0, size_t(K - nb) * 8);
-                std::memcpy(A + (K - nb), bd, size_t(nb) * 8);
+                exec_zero(e, A, size_t(K - nb));
+                exec_copy(e, A + (K - nb), bd, size_t(nb));
             }
             A[K] = 0;
             spectrum_apply(sp, tab, e, F, A, size_t(K + 1), spec, xn, size_t(n), spectrum_mode::middle, tu);   // the window
             const bool pos = residual_window(F, w + 4);
             const limb *Hk = R + n;   // H: the top kt limbs of X_n F_w
             if (sp.kind == uint8_t(spectrum_kind::ntt48)) {   // the same middle product: [F_w, 0^(K + 1 - kt)] X_n
-                std::memcpy(A, F + 2, size_t(kt) * 8);
-                std::memset(A + kt, 0, size_t(K + 1 - kt) * 8);
+                exec_copy(e, A, F + 2, size_t(kt));
+                exec_zero(e, A + kt, size_t(K + 1 - kt));
                 spectrum_apply(sp, tab, e, R, A, size_t(K + 1), spec, xn, size_t(n), spectrum_mode::middle, tu);
                 window_floor(R, w + 4);   // floor(X_n F_w / B^(n-1)) + c: H its limbs [1, kt + 1)
                 Hk = R + 1;
             } else {
                 spectrum_apply(sp, tab, e, R, F + 2, size_t(kt), spec, xn, size_t(n), spectrum_mode::linear, tu);   // X_n F_w
             }
-            if (i == L) std::memcpy(z + w, xn, size_t(n) * 8);
+            if (i == L) exec_copy(e, z + w, xn, size_t(n));
             newton_update(xp, n, w, Hk, pos);
             xn = xp, n = np;
             continue;
@@ -589,10 +589,10 @@ status inv_run(const exec &e, fxr &out, limb *z, const fx &b, int64_t k, fp_meth
             pos = residual_exact(F, A, nb, w);
         } else {         // the window of [b_K, 0] X (b_K the top K limbs, zero-padded below a shorter b)
             if (nb >= K) {
-                std::memcpy(A, bd + (nb - K), size_t(K) * 8);
+                exec_copy(e, A, bd + (nb - K), size_t(K));
             } else {
-                std::memset(A, 0, size_t(K - nb) * 8);
-                std::memcpy(A + (K - nb), bd, size_t(nb) * 8);
+                exec_zero(e, A, size_t(K - nb));
+                exec_copy(e, A + (K - nb), bd, size_t(nb));
             }
             A[K] = 0;
             st = sbn4::mulmid(e, F, A, size_t(K + 1), xn, size_t(n), tu);
@@ -601,7 +601,7 @@ status inv_run(const exec &e, fxr &out, limb *z, const fx &b, int64_t k, fp_meth
         }
         st = high_fresh(high_method(kt, tu), e, H, xn + (n - kt), F + 2, kt, tu);
         if (!st.ok()) return st;
-        if (i == L) std::memcpy(z + w, xn, size_t(n) * 8);
+        if (i == L) exec_copy(e, z + w, xn, size_t(n));
         newton_update(xp, n, w, H, pos);
         xn = xp, n = np;
     }
@@ -937,14 +937,14 @@ status rsqrt_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, fp_me
                 const int64_t m = n + nx + 1;
                 pos = P[m - 1] >> 63;
                 if (pos) negate(P, m);
-                std::memcpy(F, P + (nx - 1), size_t(n + 2) * 8);
+                exec_copy(e, F, P + (nx - 1), size_t(n + 2));
             } else {         // the window of [S, 0] x_K (x_K the top K limbs, zero-padded below a shorter x)
                 const int64_t an = n + np + 4;
-                std::memset(S + 2 * n, 0, size_t(an - 2 * n) * 8);
+                exec_zero(e, S + 2 * n, size_t(an - 2 * n));
                 const limb *xk = xd + (nx - K);
                 if (nx < K) {
-                    std::memset(XA, 0, size_t(K - nx) * 8);
-                    std::memcpy(XA + (K - nx), xd, size_t(nx) * 8);
+                    exec_zero(e, XA, size_t(K - nx));
+                    exec_copy(e, XA + (K - nx), xd, size_t(nx));
                     xk = XA;
                 }
                 st = sbn4::mulmid(e, F, S, size_t(an), xk, size_t(K), tu);
@@ -956,7 +956,7 @@ status rsqrt_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, fp_me
             halve(H, kt);
         }
         limb *yp = i == L ? z : Y + (sz.y - np);   // the top level writes z (untouched until here)
-        if (i == L) std::memcpy(z + w, yn, size_t(n) * 8);
+        if (i == L) exec_copy(e, z + w, yn, size_t(n));
         newton_update(yp, n, w, H, pos);
         yn = yp, n = np;
     }
@@ -1217,8 +1217,8 @@ status div_run(const exec &e, fxr &out, limb *z, const fx &a, const fx &b, int64
     if (!st.ok()) return st;
     const limb *at = a.d + (na - h);         // q0 = high(a's top h limbs, y): grid e_q - h
     if (na < h) {
-        std::memset(W, 0, size_t(h - na) * 8);
-        std::memcpy(W + (h - na), a.d, size_t(na) * 8);
+        exec_zero(e, W, size_t(h - na));
+        exec_copy(e, W + (h - na), a.d, size_t(na));
         at = W;
     }
     // km_spec: y's spectrum held through the correction (Q0, H: the top limbs of the linear products by it)
@@ -1249,10 +1249,10 @@ status div_run(const exec &e, fxr &out, limb *z, const fx &a, const fx &b, int64
         }
     } else {         // the window of [b_K, 0] q0
         if (nb >= K) {
-            std::memcpy(A, bd + (nb - K), size_t(K) * 8);
+            exec_copy(e, A, bd + (nb - K), size_t(K));
         } else {
-            std::memset(A, 0, size_t(K - nb) * 8);
-            std::memcpy(A + (K - nb), bd, size_t(nb) * 8);
+            exec_zero(e, A, size_t(K - nb));
+            exec_copy(e, A + (K - nb), bd, size_t(nb));
         }
         A[K] = 0;
         st = sbn4::mulmid(e, W, A, size_t(K + 1), Q0, size_t(h), tu);
@@ -1271,9 +1271,9 @@ status div_run(const exec &e, fxr &out, limb *z, const fx &a, const fx &b, int64
     }
     // q = Q0 B^(k + 1 - h) +- H at grid L2 - 1; z its top k limbs (z untouched until here)
     const int64_t w = k + 1 - h;
-    std::memcpy(Q + w, Q0, size_t(h) * 8);
+    exec_copy(e, Q + w, Q0, size_t(h));
     newton_update(Q, h, w, Ht, pos);
-    std::memcpy(z, Q + 1, size_t(k) * 8);
+    exec_copy(e, z, Q + 1, size_t(k));
     int64_t zn = k, ze = e_q;
     while (zn && !z[zn - 1]) --zn, --ze;
     out = zn ? fxr{ze, uint64_t(zn) | ((a.ns ^ b.ns) & fp::sign_bit)} : fxr{0, 0};
@@ -1324,8 +1324,8 @@ status sqrt_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, fp_met
     if (!st.ok()) return st;
     const limb *xt = x.d + (nxf - h);         // s0 = high(x's top h limbs, y): grid e_s + c0 - 1 - h
     if (nxf < h) {
-        std::memset(P, 0, size_t(h - nxf) * 8);
-        std::memcpy(P + (h - nxf), x.d, size_t(nxf) * 8);
+        exec_zero(e, P, size_t(h - nxf));
+        exec_copy(e, P + (h - nxf), x.d, size_t(nxf));
         xt = P;
     }
     // km_spec: y's spectrum held through the correction (S0, H: the top limbs of the linear products by it)
@@ -1350,7 +1350,7 @@ status sqrt_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, fp_met
     st = sbn4::sqr(e, P, S0, size_t(h), tu);   // S0^2 exact
     if (!st.ok()) return st;
     // the residual r = x - s0^2 at S0^2's positions [0, L) (x's limbs from nx + c0 - 2h), signed; |r|'s top kt limbs
-    std::memcpy(W, P, size_t(L) * 8);
+    exec_copy(e, W, P, size_t(L));
     (void)sub_from(W, x.d, nxf, nxf + c0 - 2 * h, L);
     const bool pos = !(W[L - 1] >> 63);
     if (!pos) negate(W, L);
@@ -1362,13 +1362,13 @@ status sqrt_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, fp_met
     }
     halve(H, kt);
     // s = S0 B^w +- H/2 at grid e_s - k - 1, clamped below B^(k+1); z its limbs [1, k + 1)
-    std::memcpy(Q + w, S0, size_t(h) * 8);
+    exec_copy(e, Q + w, S0, size_t(h));
     newton_update(Q, h, w, H, pos);
     if (c0 == 2 && Q[k + 1]) {
         std::memset(Q, 0xff, size_t(k + 1) * 8);
         Q[k + 1] = 0;
     }
-    std::memcpy(z, Q + 1, size_t(k) * 8);
+    exec_copy(e, z, Q + 1, size_t(k));
     int64_t zn = k, ze = e_s;
     while (zn && !z[zn - 1]) --zn, --ze;
     out = zn ? fxr{ze, uint64_t(zn)} : fxr{0, 0};
@@ -1411,8 +1411,8 @@ status sqrt_ext_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, co
     const fx s0{S0, s.e, s.ns};
     place_seed(Y, hy, sbn4_fp_inv(Y, &s0, 64 * (e_r - hy) + 2), e_r);   // 1/s0 <= B^(1 - e_s) = B^e_r
     // the window of s0^2 at [p0, p0 + L) (p0 = 2 h0 - k - 4): the middle product of S0 B^sa by S0
-    std::memset(A, 0, size_t(sa) * 8);
-    std::memcpy(A + sa, S0, size_t(h0) * 8);
+    exec_zero(e, A, size_t(sa));
+    exec_copy(e, A + sa, S0, size_t(h0));
     A[sa + h0] = A[sa + h0 + 1] = 0;
     status st = sbn4::mulmid(e, W, A, size_t(k + 5), S0, size_t(h0), tu);
     if (!st.ok()) return st;
@@ -1426,9 +1426,9 @@ status sqrt_ext_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, co
     limb *T = PR + (hy + 2);   // 2 hy + 1 - (hy + 2) = hy - 1 = w + 3 limbs, the top one zero
     SBN4_CHECKED_INVARIANT(!T[w + 2], "fp sqrt: the extension's correction within w + 2 limbs");
     halve(T, w + 3);
-    std::memcpy(Q + w, S0, size_t(h0) * 8);
+    exec_copy(e, Q + w, S0, size_t(h0));
     newton_update(Q, h0, w, T, pos);
-    std::memcpy(z, Q + 1, size_t(k) * 8);
+    exec_copy(e, z, Q + 1, size_t(k));
     int64_t zn = k, ze = e_s;
     while (zn && !z[zn - 1]) --zn, --ze;
     out = zn ? fxr{ze, uint64_t(zn)} : fxr{0, 0};
@@ -1459,7 +1459,7 @@ status sqrt_short_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, 
     int64_t zn = nx + ny - drop;
     while (zn > 0 && !P[drop + zn - 1]) --zn;
     SBN4_CHECKED_INVARIANT(drop >= 0 && zn <= k, "fp sqrt short: x y within k limbs at grid L2");
-    std::memcpy(z, P + drop, size_t(zn) * sizeof(limb));
+    exec_copy(e, z, P + drop, size_t(zn));
     out = {L2 + zn, uint64_t(zn)};
     return ok_status();
 }

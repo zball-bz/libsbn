@@ -90,9 +90,10 @@ void root_two(limb *s, limb *r, const limb *a, size_t n) noexcept {
 // integer's carry): certain, or X <= M / 2 (the top bit clear), r = X; else the nearest integer was one too large: sc - 1
 // and r = X + 2 sc - 1 - M, that is (X + 2 sc - 1) mod B^sn (low, M = B^L) or (X + 2 sc) mod B^sn (a ring, M = B^L - 1):
 // r <= 2 s < B^sn, and B^sn divides B^L. r of sn limbs, or null (the root only).
-void settle_root(limb *sc, size_t sn, limb *r, const limb *X, size_t L, bool certain, residue_kind kind) noexcept {
+void settle_root(const exec &e, limb *sc, size_t sn, limb *r, const limb *X, size_t L, bool certain,
+                 residue_kind kind) noexcept {
     if (certain || !(X[L - 1] >> 63)) {
-        if (r) std::memcpy(r, X, sn * sizeof(limb));
+        if (r) exec_copy(e, r, X, sn);
         return;
     }
     if (r) {
@@ -110,7 +111,7 @@ void residue_plan_for(sqrt_plan &p, const tuning &tu, int force) noexcept {
     if (force == 0 || (force < 0 && sn < sqrt_ring_min)) return;
     if (residue_ring(p.res, sn, sn, tu, true)) return;
     if (sn < sqrt_ntt48_ring_min) return;
-    (void)residue_ntt48_ring(p.res, sn, sn, true);
+    (void)residue_ntt48_ring(p.res, sn, sn, true, p.threads);
 }
 
 // single: Z (m + 1), Qe (m + 2), then the fp root (its route's frame above the S kernel's inline range) or, after it, X
@@ -154,18 +155,18 @@ void run_single(const sqrt_plan &p, const exec &e, limb *s, limb *r, const limb 
     const status st = fp::sqrt(e, o, Z, fx{a, int64_t(na), uint64_t(na)}, guard_leps, tu);
     SBN4_INVARIANT(st.ok(), "sqrt single: the fp root within the plan's quote");
     (void)st;
-    grid_limbs(Qe, m + 2, Z, o, -1);
+    grid_limbs(e, Qe, m + 2, Z, o, -1);
     const bool certain = guard_settle(Qe, m);
     limb *sc = Qe + 1;   // sn limbs: the nearest integer is B^m for sqrt(a) within guard_margin / B below it
     if (want == root_want::exact || (want == root_want::root && certain)) {
-        std::memcpy(s, sc, m * sizeof(limb));
+        exec_copy(e, s, sc, m);
         return;
     }
     limb *X = e.stack.take<limb>(size_t(p.res.ring));
     const residue_engine eng = residue_prepare(p.res, e, sc, sn);
     residue_of(eng, e, X, a, na, sc, sn, sc, sn, mul_rule{&tu, p.threads, false}, tu);
-    settle_root(sc, sn, r, X, eng.L, certain, eng.kind);
-    std::memcpy(s, sc, m * sizeof(limb));
+    settle_root(e, sc, sn, r, X, eng.L, certain, eng.kind);
+    exec_copy(e, s, sc, m);
 }
 
 // The one-call root without a frame (sqrt_small_max: the S kernel's root inline): the residue's square mod B^(m + 1) by
@@ -201,7 +202,8 @@ void run_small(limb *s, limb *r, const limb *a, size_t n, root_want want, const 
     }
     // n <= 2 m < 2 sn: a has at least sn limbs from n >= 3 on
     (void)core::sub_n(X, a, Z, sn);
-    settle_root(sc, sn, r, X, sn, certain, residue_kind::low);
+    frame none;
+    settle_root(exec{none}, sc, sn, r, X, sn, certain, residue_kind::low);
     std::memcpy(s, sc, m * sizeof(limb));
 }
 

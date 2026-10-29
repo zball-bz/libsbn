@@ -1105,10 +1105,25 @@ void sqr_s(limb *r, const limb *a, size_t n) noexcept {
     return core::mul_u52(r, a, n, a, n);
 }
 
+// The L tier inside a composite (mul_by_rule) on a team: the NTT48 plan on the rule's ranks (up to ntt48_max_width), as
+// mul_query's first step plans it, the PQ16 routes' handover included (route_first); else (one rank) the route's own.
+// Without it a composite's NTT48 products ran on the caller alone (2026-10-30, bench/runs/2026-10-30_divmt: the blocks'
+// residue, 87K x 183K limbs, 2.77 ms on 8 ranks as on one, the plain product 0.46 ms).
+bool team_ntt48(size_t an, size_t bn, bool square, const mul_rule &rule, const mul_route &rt, ntt48_plan &p) noexcept {
+    if (rule.threads < 2) return false;
+    const bool pq = rt.tier == mul_tier::pq16 || rt.tier == mul_tier::pq16_fold;
+    if (rt.tier != mul_tier::ntt48 && !(pq && uint64_t(an) + bn >= ntt48_team_handover(rule.threads, square))) return false;
+    const unsigned threads = rule.threads > ntt48_max_width ? ntt48_max_width : rule.threads;
+    return ntt48_quote(an, bn, square, 0, p, threads).ok();
+}
+
 mul_need mul_need_of(size_t an, size_t bn, bool square, const mul_rule &rule) noexcept {
     if (an < bn) std::swap(an, bn);
     if ((an <= 8 && bn <= 8) || mul_inline_s(an, bn, rule.tu == &default_tuning() && rule.threads <= 1)) return {};   // mul_s
-    return routed_need(an, bn, square, route_rule(an, bn, square, rule), rule);
+    const mul_route rt = route_rule(an, bn, square, rule);
+    if (ntt48_plan np; team_ntt48(an, bn, square, rule, rt, np))
+        return {ntt48_frame(np), np.width > 1 ? unsigned(np.width) : 1u, np.width > 1 ? np.stack_bytes : 0};
+    return routed_need(an, bn, square, rt, rule);
 }
 
 void mul_by_rule(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn, bool square,
@@ -1124,7 +1139,9 @@ void mul_by_rule(const exec &e, limb *r, const limb *a, size_t an, const limb *b
         return;
     }
     if (mul_inline_s(an, bn, rule.tu == &default_tuning() && rule.threads <= 1)) return mul_s(r, a, an, b, bn);
-    run_route(e, r, a, an, b, bn, square, route_rule(an, bn, square, rule), rule);
+    const mul_route rt = route_rule(an, bn, square, rule);
+    if (ntt48_plan np; team_ntt48(an, bn, square, rule, rt, np)) return ntt48_run(e, np, r, a, b);
+    run_route(e, r, a, an, b, bn, square, rt, rule);
 }
 
 mul_info mul_describe(const mul_plan &p) noexcept {

@@ -22,8 +22,10 @@ namespace sbn4::plan {
 inline constexpr core::limb guard_margin = 16;
 inline constexpr int64_t guard_leps = -62;
 
-// dst[0 .. n) = the limbs of an fp result (z, o) at grids g .. g + n (zero outside z).
+// dst[0 .. n) = the limbs of an fp result (z, o) at grids g .. g + n (zero outside z); with e, its copies on e's team
+// (exec_copy).
 void grid_limbs(core::limb *dst, size_t n, const core::limb *z, const fp::fxr &o, int64_t g) noexcept;
+void grid_limbs(const exec &e, core::limb *dst, size_t n, const core::limb *z, const fp::fxr &o, int64_t g) noexcept;
 
 // The verdict on an estimate Qe[0 .. m + 2) (Qe[0] the guard limb, the integer part above it, its top limb free for a
 // carry): true when the guard limb decides the floor (the integer part); else Qe's integer part becomes the nearest
@@ -46,11 +48,17 @@ static_assert(std::is_trivially_copyable_v<residue_plan>);
 // The low product on L limbs.
 void residue_low(residue_plan &, size_t L) noexcept;
 // A PQ16 ring of at least max(un, vn) limbs for un x vn where a shape runs it; false (the plan untouched) where none.
-// square: residue_of's u is v (un = vn).
-bool residue_ring(residue_plan &, size_t un, size_t vn, const tuning &tu, bool square = false) noexcept;
+// square: residue_of's u is v (un = vn). threads: the team's ranks the products may use; from residue_team_min limbs
+// un + vn the ring then runs on the width rule's ranks (team_width_for) on a shape that splits there (spectrum_query's
+// width) where one holds it (a square's always takes the team in residue_of).
+// residue_team_min (bench/runs/2026-10-30_divmt/ratio1.tsv, ratio2.tsv: div blocks, the serial shape against the team's):
+// the cheapest shape is often a PFA one no team splits; nb 16384 0.57-0.62 on 8 and 16 ranks, nb 4096 0.75-1.03, nb 1024
+// (1.5K limbs) 1.04-1.07.
+inline constexpr size_t residue_team_min = 4096;
+bool residue_ring(residue_plan &, size_t un, size_t vn, const tuning &tu, bool square = false, unsigned threads = 1) noexcept;
 // An NTT48 Flat ring of at least max(un, vn) limbs, of the primes whose ring costs least (primes times slots: with the L
 // tier rule's primes alone the ring doubled at some lengths); false where none. square as residue_ring's.
-bool residue_ntt48_ring(residue_plan &, size_t un, size_t vn, bool square = false) noexcept;
+bool residue_ntt48_ring(residue_plan &, size_t un, size_t vn, bool square = false, unsigned threads = 1) noexcept;
 
 // What the engine holds while its uses run (tables, v's spectrum), what preparing it takes on top (the forward), and
 // what one residue_of takes (P, the product's frame; square: u is v), alignment included.

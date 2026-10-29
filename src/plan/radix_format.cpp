@@ -644,7 +644,7 @@ void int_root_run(const exec &e, limb *Y, const tree_shape &t, const limb *a, si
                               *rule.tu);
     SBN4_INVARIANT(st.ok(), "radix format: the integer root's division within the quote");
     (void)st;
-    grid_limbs(Y, root.L, z, o, -int64_t(root.L - size_t(t.b.twos) * t.F));
+    grid_limbs(e, Y, root.L, z, o, -int64_t(root.L - size_t(t.b.twos) * t.F));
 }
 
 }  // namespace

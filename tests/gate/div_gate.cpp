@@ -37,7 +37,7 @@ sbn4::region reg;
 uint8_t *guard = nullptr;   // a frame of exactly the quote ends at guard + guard_room, a PROT_NONE page
 constexpr size_t guard_room = size_t(1) << 29;
 uint64_t prime_state = 0x5eed;
-unsigned ran[6], rings, ntts, yspecs, exacts, hensels, mutations, cases;
+unsigned ran[6], rings, team_rings, ntts, yspecs, exacts, hensels, mutations, cases;
 sbn4::team *team_t = nullptr;
 
 void fill(limb *p, size_t n, unsigned pattern) {
@@ -177,6 +177,7 @@ bool planned(const vec &a, const vec &b, residue_want want, div_method m, size_t
     }
     const sbn4::plan::div_info d = div_describe(p);
     rings += d.residue == sbn4::plan::residue_kind::ring;
+    team_rings += d.residue == sbn4::plan::residue_kind::ring && p.res.sp.width > 1;
     ntts += d.residue == sbn4::plan::residue_kind::ntt48_ring;
     yspecs += d.yspec;
     ++ran[unsigned(m)];
@@ -373,8 +374,29 @@ int main() {
             CHECK(sbn4::team_prepare(&team_t, to, store.data(), store.size()).ok());
             for (auto [qn, nb] : {std::pair<size_t, size_t>{3000, 4000}, {9000, 2500}, {700, 1200}})
                 shape(nb + qn - 1, nb, 0, true, w);
+            CHECK(team_rings > 0);   // the residue's ring on a shape the team splits (spectrum_query's width)
+            // the composite's NTT48 products on the team (plan/mul.cpp team_ntt48): blocks whose residue and estimates
+            // route NTT48 (bench/runs/2026-10-30_divmt)
+            for (auto [qn, nb] : {std::pair<size_t, size_t>{120000, 170000}})
+                shape(nb + qn - 1, nb, 0, true, w);
             sbn4::team_destroy(team_t);
         }
+    }
+    // the long divisors' blocks (plan/div.hpp div_block_long), the queries alone: one block to nb quotient limbs (11 nb / 10
+    // for the quotient), then blocks of 3 nb / 5 to 2 nb, 3 nb / 4 beyond
+    {
+        using namespace sbn4::plan;
+        const size_t nb = 170000;
+        const auto t_of = [&](size_t qn, residue_want want) {
+            div_plan p;
+            CHECK(div_query(nb + qn - 1, nb, want, {}, p).ok());
+            return p.method == uint8_t(div_method::single) ? uint64_t(1) : p.method == uint8_t(div_method::blocks) ? p.t : 0;
+        };
+        CHECK(t_of(nb, residue_want::remainder) == 1 && t_of(nb + 1, residue_want::remainder) == 2);
+        CHECK(t_of(nb * 11 / 10, residue_want::quotient) == 1 && t_of(nb * 11 / 10 + 1, residue_want::quotient) == 2);
+        CHECK(t_of(2 * nb, residue_want::remainder) == 3 && t_of(3 * nb, residue_want::remainder) == 4);
+        CHECK(t_of(nb - 1, residue_want::remainder) == 1 && div_method_for(2 * 131071, 131071, residue_want::remainder) ==
+                                                              div_method::blocks);   // below div_block_long: nb / 2
     }
     std::printf("div_gate: %u cases; plans word %u, school %u, single %u, blocks %u (%u on a PQ16 ring, %u on an NTT48 ring, %u "
                 "on Y's spectrum), halves %u, hensel %u; %u exact; %u Hensel divisions; %u mutations caught; %.2f s\n",
