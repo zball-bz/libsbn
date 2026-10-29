@@ -169,11 +169,12 @@ void run_single(const sqrt_plan &p, const exec &e, limb *s, limb *r, const limb 
 }
 
 // The one-call root without a frame (sqrt_small_max: the S kernel's root inline): the residue's square mod B^(m + 1) by
-// the u52 low product to sqrt_small_u52 limbs, above by plan::mullo's table on a frame of sqrt_small_frame bytes on the
+// the basecase square's kernel to sqrt_small_fixed limbs (ab.py, paired layouts: sqrtrem 0.86-0.88 at 5 and 6 limbs, 0.96
+// at 7 and 8, even at 9..14), the u52 low product to sqrt_small_u52 limbs, above by plan::mullo's table on a frame of sqrt_small_frame bytes on the
 // machine stack (2686 at most with the default table; the u52 product where a table needs more). Probe small (pinned
 // clock): the table's Mulders 1.13x slower than u52 at 97 limbs, 0.94 at 200; through plan::mullo +8..15 ns below 64.
 // a of n limbs, 3 <= n, its top limb nonzero.
-constexpr size_t sqrt_small_u52 = 160, sqrt_small_frame = 4096;
+constexpr size_t sqrt_small_fixed = 5, sqrt_small_u52 = 160, sqrt_small_frame = 4096;
 void run_small(limb *s, limb *r, const limb *a, size_t n, root_want want, const tuning &tu) noexcept {
     const size_t m = (n + 1) / 2, sn = m + 1;
     limb Z[sqrt_small_max / 2 + 1], Qe[sqrt_small_max / 2 + 2], X[sqrt_small_max / 2 + 1];
@@ -187,7 +188,11 @@ void run_small(limb *s, limb *r, const limb *a, size_t n, root_want want, const 
         return;
     }
     const mul_rule rule{&tu, 1, false};
-    if (sn > sqrt_small_u52 && mullo_need(sn, sn, sn, true, rule).frame <= sqrt_small_frame) {
+    if (sn <= sqrt_small_fixed) {
+        limb P[2 * sqrt_small_fixed];
+        core::sqr_fixed[sn - 1](P, sc);
+        std::memcpy(Z, P, sn * sizeof(limb));
+    } else if (sn > sqrt_small_u52 && mullo_need(sn, sn, sn, true, rule).frame <= sqrt_small_frame) {
         alignas(64) unsigned char room[sqrt_small_frame];
         frame f(room, sizeof room);
         mullo(exec{f}, Z, sc, sn, sc, sn, sn, true, rule);

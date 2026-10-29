@@ -1,0 +1,17 @@
+{
+ "name": "sqrt-fixed-1029",
+ "driver": "perf_sqrt_v4",
+ "rev": "4f0c5d8c",
+ "dirty_tree": true,
+ "function_sections_patched": false,
+ "library_sha256": "5f082d03ce44ba6e5aef5b82a5d35ceca4bea67a744e97a4f3dfa4752e44b45c",
+ "tuning": "bench/rules/tuning-2026-10-28g.bin",
+ "objects": [
+  "0-harness.cpp.o",
+  "1-sqrt.cpp.o",
+  "2-allocation_watch.cpp.o"
+ ],
+ "extra_archives": [],
+ "wrap": true,
+ "link_flags": []
+}

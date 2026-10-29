@@ -1,0 +1,17 @@
+{
+ "name": "sqrt-u52-1029",
+ "driver": "perf_sqrt_v4",
+ "rev": "4f0c5d8c",
+ "dirty_tree": false,
+ "function_sections_patched": false,
+ "library_sha256": "856b70e0fd97abdbe4c8be5a8f1f2458a7b6defe9d97ab229eb875469535dcd7",
+ "tuning": "bench/rules/tuning-2026-10-28g.bin",
+ "objects": [
+  "0-harness.cpp.o",
+  "1-sqrt.cpp.o",
+  "2-allocation_watch.cpp.o"
+ ],
+ "extra_archives": [],
+ "wrap": true,
+ "link_flags": []
+}

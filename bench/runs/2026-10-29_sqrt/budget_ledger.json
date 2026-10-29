@@ -1,0 +1,80 @@
+{
+ "gmp:sqrt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "sqrt-gmp",
+    "spent_s": 75.09,
+    "t": 1793251272.8244436
+   }
+  ],
+  "total_s": 900.0
+ },
+ "gmp:sqrtexact": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "sqrtexact-gmp",
+    "spent_s": 81.54,
+    "t": 1793251348.578863
+   }
+  ],
+  "total_s": 900.0
+ },
+ "gmp:sqrtrem": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "sqrtrem-gmp",
+    "spent_s": 73.57,
+    "t": 1793251198.7300608
+   }
+  ],
+  "total_s": 900.0
+ },
+ "sqrt-v4-1029i": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "sqrt-v4-1029i",
+    "spent_s": 21.96,
+    "t": 1793251155.5095158
+   },
+   {
+    "done": true,
+    "spec": "sqrt-v4-1029i",
+    "spent_s": 21.9,
+    "t": 1793251453.0313783
+   },
+   {
+    "done": true,
+    "spec": "sqrt-v4-1029i",
+    "spent_s": 21.88,
+    "t": 1793251491.977914
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "sqrtexact-v4-1029i": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "sqrtexact-v4-1029i",
+    "spent_s": 20.06,
+    "t": 1793251178.0675786
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "sqrtrem-v4-1029i": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "sqrtrem-v4-1029i",
+    "spent_s": 24.02,
+    "t": 1793251130.8177254
+   }
+  ],
+  "total_s": 1200.0
+ }
+}
