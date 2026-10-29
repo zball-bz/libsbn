@@ -43,11 +43,11 @@ Residues residues(const U *w, size_t n) {
 // bh's facts: the method, its blocks, the residue's product.
 std::string geometry(size_t na, size_t nb, uint64_t frame) {
     using namespace sbn4::plan;
-    const div_method m = div_method_for(na, nb, residue_want::remainder, 0);
+    const div_method m = div_method_for(na, nb, residue_want::remainder);
     std::string g = "{\"algorithm\":" + quote(div_method_name(m)) + ",\"frame_bytes\":" + std::to_string(frame);
     if (m == div_method::single || m == div_method::blocks) {
         div_plan p;
-        if (div_query(na, nb, residue_want::remainder, 0, {0, 1}, p).ok()) {
+        if (div_query(na, nb, residue_want::remainder, {0, 1}, p).ok()) {
             const div_info d = div_describe(p);
             g += ",\"s\":" + std::to_string(d.s) + ",\"t\":" + std::to_string(d.t) + ",\"residue\":" +
                  quote(d.residue == residue_kind::ring ? "ring" : d.residue == residue_kind::ntt48_ring ? "ntt48 ring" : "low") + ",\"ring_limbs\":" + std::to_string(d.ring) +
@@ -97,10 +97,10 @@ struct Division : Case {
                 a.recipe = 31;
                 uint64_t frame = 0;
                 using namespace sbn4::plan;
-                const div_method m = div_method_for(na, nb, residue_want::remainder, 0);
+                const div_method m = div_method_for(na, nb, residue_want::remainder);
                 if (m == div_method::single || m == div_method::blocks) {
                     div_plan p;
-                    if (!div_query(na, nb, residue_want::remainder, 0, {region_bytes, r.workers}, p).ok()) {
+                    if (!div_query(na, nb, residue_want::remainder, {region_bytes, r.workers}, p).ok()) {
                         a.status = "unsupported";
                         a.reason = "div_query refused within the driver's region";
                     }

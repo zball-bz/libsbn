@@ -1,7 +1,9 @@
 # 整数除法：fdiv_residue（2026-10-29）
 
 主人 2026-10-29："你想想有没有什么对于qn/dn的关系比较一致的算法（或者合理的分派手段），然后进行实现。我仍然认为
-fdiv_residue应该成为一个接口用来统一处理div的问题。"此前的讨论：精确整数除法要知道余数（至少正负），近整除的输入
+fdiv_residue应该成为一个接口用来统一处理div的问题。"同一天稍后："对于schoolbook/burnikel-ziegler/block-barrett来说，
+residue应该都是白得的，只有在完整精度barrett的时候才会需要多一次multiply-back。然后也不要搞div_near这种接口了。只给
+div/divrem/divexact三个接口就好了"。此前的讨论：精确整数除法要知道余数（至少正负），近整除的输入
 （a = kb + o(b)）总是落在判不了的区间，所以要有算出余数的接口；4n/3n 的分析（商只看顶部，乘回用长度 3n 的环）。
 
 ## 1. 一个统一的看法：块
@@ -28,16 +30,18 @@ a 有 na 个 limb，b 有 nb 个（最高 limb 非零），qn = na − nb + 1。
 - 否则取最近的整数 q_n，|R_n| = |W − q_n b| < 26 b / B；余数算出来以后 R_n < 0 时 q − 1、R + b。
 - **余数的长度**：上面两种情况 R 所在区间的宽度都小于 B^nb − 1，所以余数取 mod (B^L − 1)（环，L ≥ nb）或
   mod B^L（低积，L = nb）就唯一确定 R。和 qn 无关：qn > L 时 q 先折到 L 个 limb（环）或只取低 L 个 limb（低积）。
-- **调用方给出的上界**（近整除）：保证 |a − k b| < B^t（t ≤ nb − 2）时，一块的计划里余数只要 t + 1 个 limb。
+- **只有一块（整个商的 fdiv）的余数要多付一次乘回**：学校法和多块里，每块的余数就是下一块的窗口，本来就要算；
+  最后一块只在调用方要余数、或保护 limb 判不了时才算。
 
 ## 2. 接口
 
 `api/div.hpp`（数值部分，0 ≤ r < b；contract 04）：
 - `divrem(e, q, r, a, na, b, nb)`：q = ⌊a/b⌋（qn 个 limb），r = a − q b（nb 个 limb）。
-- `div_q(e, q, a, na, b, nb)`：只要商；余数只在保护 limb 判不了时算。
-- `divexact(e, q, a, na, b, nb)`：调用方保证 b | a；一块的计划里取最近的整数，不算余数。
-- `divrem_near(e, q, r, a, na, b, nb, t)`：调用方保证 |a − k b| < B^t；一块的计划里余数只算 t + 1 个 limb。
-  前提不成立时结果没有定义（和 divexact 一样）。
+- `div(e, q, a, na, b, nb)`：只要商；余数只在保护 limb 判不了时算。
+- `divexact(e, q, a, na, b, nb)`：调用方保证 b | a（不成立时 q 没有定义）；最后一块取估计最近的整数，不算余数。
+  估计的误差 < 4/B < 1/2，所以多算一个保护 limb 再舍入就是精确的。
+
+只有这三个入口（主人 10-29）；近整除的上界提示（divrem_near）去掉了。
 
 `plan/div.hpp`：`fdiv_residue`（一次调用，内部分派）、`div_query` / `div_execute`（先查后跑：纯的查询、精确的报价，
 执行不失败，contract 05）、`div_describe`。
@@ -49,6 +53,7 @@ a 有 na 个 limb，b 有 nb 个（最高 limb 非零），qn = na − nb + 1。
 - 其余：块数 t = max(1, round(qn / (f·nb)))，块长 s = ⌈qn / t⌉。t = 1 是一块（fdiv），t ≥ 2 是多块（倒数预先算到
   s + 2 个 limb）。f 按实测。
 - 余数：nb 不小于环的门槛并且有 PQ16 形状时用环（多块时 b 的谱只算一次），否则用低积（mullo）。
+- 不要余数（div、divexact）时一块只是 fdiv：nb ≥ 384 时一块用到 qn ≤ nb（要余数时到 0.75 nb）。
 
 ## 4. 代价（4n/3n 的估算，以 mul(n) 为单位，FFT 段）
 
@@ -76,6 +81,22 @@ a 有 na 个 limb，b 有 nb 个（最高 limb 非零），qn = na − nb + 1。
   - qn = nb 时 2.0–2.9；qn = 4nb 时 7.4–9.1（线性往上）；qn = nb/16 时约 0.5（nb ≥ 64）。
   - nb 300–380 一段（单块到 2nb、余数用低积）比两边高约 10–20 %。
 
+### 不算最后一块余数（div、divexact，10-29 晚）
+
+`probe want`（强制方法，三种 want）和 `probe ab`（新旧分派同一次运行逐点比，四分之一倍频程的 nb 16..32768、
+qn/nb 0.5..3），原始数据 `want.tsv`、`ab.tsv`：
+
+- nb ≥ 384：一块到 qn ≤ nb。新/旧：qn/nb 0.8 时 0.915（0.79–0.98），0.9 时 0.958（最大 1.014），1.0 时 0.982（0.84–1.066）。
+- nb < 384 不改：比值 1.5 和 2 两点看上去一块会输，但 `ab` 在 1.6–1.8 nb 上多块慢 15–40 %，`want` 网格太粗。
+- divexact ÷ divrem（同一分派）：
+  - nb < 384：qn = 0.5 nb 时 0.48，qn = nb 时 0.66，qn = 3 nb 时 0.87；
+  - nb ≥ 384：0.61、0.83、0.93。
+  - 商长时只省最后一块的余数。
+- divrem 的分派这一轮没动（还是 v4-1029d 的）。网格里它有几处一块比多块慢：
+  - nb 16、qn 64 慢 54 %（k = 65 的 fdiv 一个台阶）；
+  - nb 100–255、qn = 2 nb 慢 8–12 %；
+  - nb 256、qn 0.5–0.75 nb 慢 7–11 %。
+
 ### bh（W1，固定频率；divrem 的网格：x = 除数的 limb，比值 = 被除数 / 除数）
 
 - 版本：v4-1029a（2dd502c1）、b（be7fb81f：块的估计用 S 级内核的高积、PQ16 上存 Y 的谱）、c（0ac63600：没有 PQ16 环
@@ -100,4 +121,16 @@ a 有 na 个 limb，b 有 nb 个（最高 limb 非零），qn = na − nb + 1。
 - **约 100K 的台阶**：PQ16 的环装不下 nb 时，余数可以用 c < nb 的 PQ16 环（b 折到 c，谱仍然只算一次）加上低 k = nb + 1 − c
   个 limb 的低积，按中国剩余定理拼出来（plan/fold.hpp fold_bnm1 的做法）；为了让余数非负，判不了的时候用 q − 1。
 - **团队**：现在只是积在团队上跑，块和环本身没有为团队排过。
-- **近整除的上界**：只在一块的计划里用；多块时中间的余数不小，用不上。
+- **divexact 两头各算一半**（Krandick–Jebelean 的双向精确除法；GMP 的 mpn_divexact 走 mpn_bdiv_q，即 Hensel 一头）：
+  - 做法：
+    - 商的高 qn − h 个 limb 从顶上 fdiv（带保护 limb）；
+    - 低 h 个 limb 用 b 的 2-adic 逆从底下算：q mod B^h = a · b⁻¹ mod B^h，b 先去掉公共的 2 的幂；
+    - 保护 limb 的误差 4/B 远小于 1/2，拼接永远判得了。
+  - 读的数据：qn < nb 时只读 a、b 顶上和底下各约 qn/2 个 limb。
+  - 上界（假设 Hensel 一半和 fdiv 一样快）：用 bh 的 fdiv（v4-1026p hot），2·fdiv(k/2) / fdiv(k)：
+    - k ≤ 96 时 ≥ 1，没有好处；
+    - k 192–1024 时 0.60–0.76；
+    - k 1.5K–64K 时 0.90–0.98；
+    - k 128K–256K 时 0.77–0.86（fdiv 曲线的台阶）。
+  - 要新写的：2-adic 逆（Newton，mullo）、Hensel 的 Karp–Markstein 一步、S 级的低积内核。
+  - 长商（多块）串行没有好处：Hensel 的块和 Barrett 的块一样每块乘回一次。但两半互相独立，可以放在团队上。

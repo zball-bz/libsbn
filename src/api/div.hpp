@@ -2,7 +2,8 @@
 // Integer division on caller storage (contract 04: the numeric parts, 0 <= r < b; docs/design/div.md): the one header a
 // caller includes for it. Every entry is plan::fdiv_residue (plan/div.hpp): the quotient by blocks of the divisor's
 // length class (one limb, about nb limbs, the whole quotient) one guard limb below the integer grid, the residue
-// a - q b only where it is wanted or the guard limb cannot decide, on a ring of at least nb limbs.
+// a - q b only where it is wanted or the guard limb cannot decide, on a ring of at least nb limbs. Three entries:
+// divrem, div (the quotient), divexact (b | a promised).
 //
 // a (na limbs, top zeros allowed) by b (nb limbs, b[nb - 1] != 0), na >= nb; q has na - nb + 1 limbs, r has nb. q and r
 // overlap neither each other nor a and b. The exec gives the temporaries (e.stack, rewound before return) and the team
@@ -22,27 +23,21 @@ using plan::tuning;
 // q = floor(a / b), r = a - q b.
 [[nodiscard]] inline status divrem(const exec &e, limb *q, limb *r, const limb *a, size_t na, const limb *b, size_t nb,
                                    const tuning &tu = default_tuning()) noexcept {
-    return plan::fdiv_residue(e, q, r, a, na, b, nb, plan::residue_want::remainder, 0, tu);
+    return plan::fdiv_residue(e, q, r, a, na, b, nb, plan::residue_want::remainder, tu);
 }
 
 // q = floor(a / b) only: the residue is computed only where the guard limb cannot decide the floor (a near a multiple
 // of b; then it costs what divrem's does).
-[[nodiscard]] inline status div_q(const exec &e, limb *q, const limb *a, size_t na, const limb *b, size_t nb,
-                                  const tuning &tu = default_tuning()) noexcept {
-    return plan::fdiv_residue(e, q, nullptr, a, na, b, nb, plan::residue_want::quotient, 0, tu);
+[[nodiscard]] inline status div(const exec &e, limb *q, const limb *a, size_t na, const limb *b, size_t nb,
+                                const tuning &tu = default_tuning()) noexcept {
+    return plan::fdiv_residue(e, q, nullptr, a, na, b, nb, plan::residue_want::quotient, tu);
 }
 
-// q = a / b where the caller promises that b divides a (else q is unspecified): no residue on a single block.
+// q = a / b where the caller promises that b divides a (else q is unspecified): the nearest integer to the estimate,
+// no residue on the last block.
 [[nodiscard]] inline status divexact(const exec &e, limb *q, const limb *a, size_t na, const limb *b, size_t nb,
                                      const tuning &tu = default_tuning()) noexcept {
-    return plan::fdiv_residue(e, q, nullptr, a, na, b, nb, plan::residue_want::exact, 0, tu);
-}
-
-// divrem where the caller promises |a - k b| < B^t for some integer k (a near a multiple of b; else q and r are
-// unspecified): with t + 2 <= nb a single block's residue takes t + 1 limbs, not nb.
-[[nodiscard]] inline status divrem_near(const exec &e, limb *q, limb *r, const limb *a, size_t na, const limb *b, size_t nb,
-                                        size_t t, const tuning &tu = default_tuning()) noexcept {
-    return plan::fdiv_residue(e, q, r, a, na, b, nb, plan::residue_want::remainder, t, tu);
+    return plan::fdiv_residue(e, q, nullptr, a, na, b, nb, plan::residue_want::exact, tu);
 }
 
 }  // namespace sbn4

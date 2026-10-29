@@ -139,16 +139,11 @@ void settle_residue(limb *qc, size_t qcn, limb *Rout, const limb *X, size_t L, b
     (void)core::sub_1(Rout + L, nb - L, 1);
 }
 
-// The residue's plan: low for the caller's bound or a short divisor; a ring of at least max(nb, qcn) limbs (no fold of
+// The residue's plan: low for a short divisor or a short estimate; a ring of at least max(nb, qcn) limbs (no fold of
 // the estimate) where a PQ16 shape runs it.
 void residue_plan(div_plan &p, size_t qcn, const tuning &tu, int force) noexcept {
     const size_t nb = size_t(p.nb);
     p.sp = spectrum_plan{};
-    if (p.near) {
-        p.residue = uint8_t(residue_kind::low);
-        p.ring = p.near + 1;
-        return;
-    }
     p.residue = uint8_t(residue_kind::low);
     p.ring = nb;
     if (force == 0 || (force < 0 && (nb < div_ring_min || qcn * (nb >= div_ring_short ? 8 : 4) < nb))) return;
@@ -239,8 +234,9 @@ void estimate_plan(div_plan &p, size_t s0, const tuning &tu) noexcept {
 }
 
 // The blocks: t of them for qn limbs (plan/div.hpp's targets).
-uint64_t block_count(size_t qn, size_t nb) noexcept {
+uint64_t block_count(size_t qn, size_t nb, residue_want want) noexcept {
     uint64_t target;
+    if (want != residue_want::remainder && nb >= div_ring_min && qn <= nb) return 1;   // no residue on the last block
     if (nb < div_block_mid) {
         target = std::max<uint64_t>(nb, div_block_min);
         if (qn <= 2 * target) return 1;
@@ -408,14 +404,14 @@ void run_blocks(const div_plan &p, const exec &e, limb *q, limb *r, const limb *
 
 }  // namespace
 
-div_method div_method_for(size_t na, size_t nb, residue_want, size_t) noexcept {
+div_method div_method_for(size_t na, size_t nb, residue_want want) noexcept {
     if (nb <= 2) return div_method::word;
     const size_t qn = na - nb + 1;
     if (qn <= div_school_area / nb || (nb <= div_school_nb && qn <= div_school_qn)) return div_method::school;
-    return block_count(qn, nb) > 1 ? div_method::blocks : div_method::single;
+    return block_count(qn, nb, want) > 1 ? div_method::blocks : div_method::single;
 }
 
-status div_query_method(size_t na, size_t nb, residue_want want, size_t near, div_method m, size_t s,
+status div_query_method(size_t na, size_t nb, residue_want want, div_method m, size_t s,
                         const mul_limits &lim, div_plan &out, const tuning &tu, int residue) noexcept {
     SBN4_REQUIRE(nb >= 1 && na >= nb, "div query: na >= nb >= 1");
     div_plan p{};
@@ -425,16 +421,13 @@ status div_query_method(size_t na, size_t nb, residue_want want, size_t near, di
     p.want = uint8_t(want);
     const size_t qn = na - nb + 1;
     p.s = qn, p.t = 1;
-    p.near = near && near + 2 <= nb ? near : 0;
     status st = ok_status();
     switch (m) {
     case div_method::word:
         if (nb > 2) return unsupported();
-        p.near = 0;
         break;
     case div_method::school:
         if (nb < 3) return unsupported();
-        p.near = 0;
         p.frame_bytes = limbs_bytes(core::div_school_work(nb)) + (want == residue_want::remainder ? 0 : limbs_bytes(nb));
         break;
     case div_method::single:
@@ -442,9 +435,8 @@ status div_query_method(size_t na, size_t nb, residue_want want, size_t near, di
         break;
     case div_method::blocks: {
         if (nb < 3) return unsupported();
-        p.near = 0;
         // s from the count (blocks of equal length), then the count of s (the top block takes the rest: 1 .. s limbs)
-        const uint64_t t0 = s ? (qn + s - 1) / s : block_count(qn, nb);
+        const uint64_t t0 = s ? (qn + s - 1) / s : block_count(qn, nb, want);
         p.s = (qn + t0 - 1) / t0;
         p.t = (qn + p.s - 1) / p.s;
         if (p.t < 2) return unsupported();
@@ -458,9 +450,9 @@ status div_query_method(size_t na, size_t nb, residue_want want, size_t near, di
     return ok_status();
 }
 
-status div_query(size_t na, size_t nb, residue_want want, size_t near, const mul_limits &lim, div_plan &p,
+status div_query(size_t na, size_t nb, residue_want want, const mul_limits &lim, div_plan &p,
                  const tuning &tu) noexcept {
-    return div_query_method(na, nb, want, near, div_method_for(na, nb, want, near), 0, lim, p, tu);
+    return div_query_method(na, nb, want, div_method_for(na, nb, want), 0, lim, p, tu);
 }
 
 void div_execute(const div_plan &p, const exec &e, limb *q, limb *r, const limb *a, const limb *b, const tuning &tu) noexcept {
@@ -483,7 +475,7 @@ void div_execute(const div_plan &p, const exec &e, limb *q, limb *r, const limb 
 }
 
 status fdiv_residue(const exec &e, limb *q, limb *r, const limb *a, size_t na, const limb *b, size_t nb,
-                    residue_want want, size_t near, const tuning &tu) noexcept {
+                    residue_want want, const tuning &tu) noexcept {
     SBN4_REQUIRE(nb >= 1 && na >= nb && b[nb - 1] != 0, "fdiv_residue: na >= nb >= 1, b's top limb nonzero");
     SBN4_REQUIRE(r || want != residue_want::remainder, "fdiv_residue: r for the remainder");
     const size_t qn = na - nb + 1;
@@ -498,7 +490,7 @@ status fdiv_residue(const exec &e, limb *q, limb *r, const limb *a, size_t na, c
         return ok_status();
     }
     const size_t qn1 = n - nb + 1;
-    const div_method m = div_method_for(n, nb, want, near);
+    const div_method m = div_method_for(n, nb, want);
     if (m == div_method::word || m == div_method::school) {
         div_plan p{};
         p.na = n, p.nb = nb, p.s = qn1, p.t = 1, p.threads = 1;
@@ -512,7 +504,7 @@ status fdiv_residue(const exec &e, limb *q, limb *r, const limb *a, size_t na, c
     } else {
         div_plan p;
         const uint64_t room = e.stack.room(1);
-        const status st = div_query(n, nb, want, near, mul_limits{room ? room : 1, e.team.t ? e.team.width : 1u}, p, tu);
+        const status st = div_query(n, nb, want, mul_limits{room ? room : 1, e.team.t ? e.team.width : 1u}, p, tu);
         if (!st.ok()) return st;
         div_execute(p, e, q, r, a, b, tu);
     }

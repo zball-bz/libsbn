@@ -2,7 +2,7 @@
 // The division methods' times per shape (docs/design/div.md section 5): a forced method, block length and residue, the
 // query and the execution per call (what the one-call path does), the median of 5 rounds of at least 100 us each, on
 // CPU 3 (run under pinrun.py at bh's pinned clock). Random a and b. Prints TSV: grid nb qn method s residue ns.
-// usage: probe GRID   (school | blocks | ring | single)
+// usage: probe GRID   (school | blocks | small | tiny | mid | ring | want | ab | fresh | pts)
 #include "api/div.hpp"
 #include "region/region.hpp"
 #include <algorithm>
@@ -27,16 +27,17 @@ static limb rnd() {
 static region reg;
 
 // ns per call of query + execute (forced method m, block length s, residue), median of 5 rounds; -1 where unsupported
-static double timed(const vec &a, const vec &b, div_method m, size_t s, int residue, size_t &s_out, int &res_out) {
+static double timed(const vec &a, const vec &b, div_method m, size_t s, int residue, size_t &s_out, int &res_out,
+                    residue_want want = residue_want::remainder) {
     const size_t na = a.size(), nb = b.size(), qn = na - nb + 1;
     vec q(qn), r(nb);
     div_plan p;
-    if (!div_query_method(na, nb, residue_want::remainder, 0, m, s, {reg.stack().room(1), 1}, p, default_tuning(), residue).ok())
+    if (!div_query_method(na, nb, want, m, s, {reg.stack().room(1), 1}, p, default_tuning(), residue).ok())
         return -1;
     s_out = size_t(p.s), res_out = int(p.residue);
     auto call = [&] {
         div_plan pp;
-        (void)div_query_method(na, nb, residue_want::remainder, 0, m, s, {reg.stack().room(1), 1}, pp, default_tuning(), residue);
+        (void)div_query_method(na, nb, want, m, s, {reg.stack().room(1), 1}, pp, default_tuning(), residue);
         div_execute(pp, reg.exec(), q.data(), r.data(), a.data(), b.data());
     };
     call();
@@ -153,11 +154,11 @@ int main(int argc, char **argv) {
                 }
                 std::sort(v, v + 5);
                 div_plan p;
-                const div_method m = div_method_for(a.size(), nb, residue_want::remainder, 0);
+                const div_method m = div_method_for(a.size(), nb, residue_want::remainder);
                 size_t s = 0, t = 1;
                 const char *res = "-";
                 if (m == div_method::single || m == div_method::blocks) {
-                    (void)div_query(a.size(), nb, residue_want::remainder, 0, {0, 1}, p);
+                    (void)div_query(a.size(), nb, residue_want::remainder, {0, 1}, p);
                     s = size_t(p.s), t = size_t(p.t), res = p.residue ? "ring" : "low";
                 }
                 std::printf("fresh\t%zu\t%zu\t%s\t%zu\t%s\t%.1f\t%zu\n", nb, qn, div_method_name(m), s, res, v[2], t);
@@ -183,6 +184,69 @@ int main(int argc, char **argv) {
             std::sort(v, v + 5);
             std::printf("pts\t%zu\t%zu\t%.0f\n", nb, qn, v[2]);
             std::fflush(stdout);
+        }
+    } else if (g == "want") {   // the quotient and divexact (no residue on the last block): single against blocks
+        const char *names[3] = {"quotient", "remainder", "exact"};
+        for (size_t nb : {16, 24, 48, 100, 160, 256, 384, 600, 1000, 1536, 2400, 4096, 6000, 10000, 16384, 32768})
+            for (double r : {0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 16.0}) {
+                const size_t qn = size_t(r * double(nb));
+                if (double(qn) * double(nb) > 1.1e9 || qn < 8) continue;
+                vec a(nb + qn - 1), b(nb);
+                for (auto &x : a) x = rnd();
+                for (auto &x : b) x = rnd();
+                a.back() |= 1, b.back() |= 1;
+                const size_t s2 = (qn + 1) / 2, s3 = (qn + 2) / 3;
+                for (residue_want w : {residue_want::quotient, residue_want::exact, residue_want::remainder})
+                    for (auto [m, s] : std::vector<std::pair<div_method, size_t>>{
+                             {div_method::single, 0}, {div_method::blocks, 0}, {div_method::blocks, s2}, {div_method::blocks, s3}}) {
+                        size_t so = 0;
+                        int ro = 0;
+                        const double t = timed(a, b, m, s, -1, so, ro, w);
+                        if (t < 0) continue;
+                        std::printf("want\t%zu\t%zu\t%s\t%zu\t%s\t%.1f\t%s\n", nb, qn, div_method_name(m), so, ro ? "ring" : "low", t,
+                                    names[int(w)]);
+                        std::fflush(stdout);
+                    }
+            }
+    } else if (g == "ab") {   // the per-want dispatch (10-29 evening) against the dispatch of v4-1029d, same run, per point
+        const char *names[3] = {"quotient", "remainder", "exact"};
+        auto old_count = [](size_t qn, size_t nb) -> size_t {   // block_count of 53ff1495 (every want)
+            size_t target;
+            if (nb < 256) {
+                target = std::max<size_t>(nb, 32);
+                if (qn <= 2 * target) return 1;
+            } else if (nb < 384) {
+                target = 3 * nb / 2;
+            } else {
+                target = qn <= 3 * nb ? nb / 2 : qn <= 6 * nb ? 2 * nb / 3 : 3 * nb / 4;
+            }
+            return std::max<size_t>(1, (2 * qn + target) / (2 * target));
+        };
+        for (double lb = 4.0; lb <= 15.01; lb += 0.25) {
+            const size_t nb = size_t(std::exp2(lb) + 0.5);
+            for (double r : {0.5, 0.7, 0.8, 0.9, 1.0, 1.2, 1.4, 1.6, 1.8, 2.0, 2.4, 3.0}) {
+                const size_t qn = std::max<size_t>(8, size_t(r * double(nb)));
+                if (qn <= div_school_area / nb || double(qn) * double(nb) > 6e8) continue;
+                vec a(nb + qn - 1), b(nb);
+                for (auto &x : a) x = rnd();
+                for (auto &x : b) x = rnd();
+                a.back() |= 1, b.back() |= 1;
+                const size_t t_old = old_count(qn, nb);
+                const div_method m_old = t_old > 1 ? div_method::blocks : div_method::single;
+                const size_t s_old = t_old > 1 ? (qn + t_old - 1) / t_old : 0;
+                for (residue_want w : {residue_want::quotient, residue_want::exact, residue_want::remainder}) {
+                    const div_method m_new = div_method_for(a.size(), nb, w);
+                    div_plan pn;
+                    (void)div_query(a.size(), nb, w, {0, 1}, pn);
+                    size_t so = 0, sn = 0;
+                    int ro = 0;
+                    const double t_n = timed(a, b, m_new, m_new == div_method::blocks ? size_t(pn.s) : 0, -1, sn, ro, w);
+                    const double t_o = (m_new == m_old && sn == (s_old ? s_old : sn)) ? t_n : timed(a, b, m_old, s_old, -1, so, ro, w);
+                    std::printf("ab\t%zu\t%zu\t%s\t%s\t%zu\t%s\t%zu\t%.1f\t%.1f\n", nb, qn, names[int(w)], div_method_name(m_old),
+                                s_old, div_method_name(m_new), sn, t_o, t_n);
+                    std::fflush(stdout);
+                }
+            }
         }
     } else if (g == "ring") {   // the residue: low against a ring
         for (size_t nb : {96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 4096, 8192, 32768})
