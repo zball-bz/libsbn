@@ -16,7 +16,9 @@
 #include "region/region.hpp"
 #include "support/gate.hpp"
 #include "support/oracle.hpp"
+#include "team/team.hpp"
 #include <cmath>
+#include <sched.h>
 #include <cstring>
 #include <sys/mman.h>
 #include <vector>
@@ -30,7 +32,7 @@ using vec = std::vector<limb>;
 gate::rng R(0x7ad1c5);
 uint8_t *guard = nullptr;
 constexpr size_t guard_room = size_t(1) << 28;
-unsigned exact_cases, enclosed_cases, enclosed_cut, parse_cases, round_trips, invalid_cases;
+unsigned exact_cases, enclosed_cases, enclosed_cut, parse_cases, round_trips, invalid_cases, team_plans;
 
 vec trim(vec a) {
     while (a.size() > 1 && !a.back()) a.pop_back();
@@ -380,6 +382,58 @@ int main() {
         m[60] = 1;
         CHECK(plan::radix_enclosed_digits(m, 60, 1, 0, dp) == 60);            // 4 from out, 4 from g = 0: guard 10000
     }
+    // plans on a team (plan/radix.cpp narrowed): a plan of fewer threads than e.team's ranks runs on its own width, in
+    // its frame, and gives the one-rank bytes and limbs
+    {
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        std::vector<int> cpus;
+        if (sched_getaffinity(0, sizeof set, &set) == 0)
+            for (int c = 0; c < CPU_SETSIZE; ++c)
+                if (CPU_ISSET(c, &set)) cpus.push_back(c);
+        const unsigned w = cpus.size() >= 4 ? 4 : unsigned(cpus.size());
+        if (w >= 2) {
+            cpu_set_t self;
+            CPU_ZERO(&self);
+            CPU_SET(cpus[0], &self);
+            CHECK(sched_setaffinity(0, sizeof self, &self) == 0);
+            team_options to;
+            to.cpus = cpus.data();
+            to.width = w;
+            std::vector<uint8_t> store(team_storage_bytes(to));
+            team *tm = nullptr;
+            CHECK(team_prepare(&tm, to, store.data(), store.size()).ok());
+            const vec M = random_limbs(3000, 0);
+            const format_shape fs{10, 3000, -64 * 1500, 30000, radix_mode::exact};
+            std::vector<uint8_t> text(40000);
+            for (auto &c : text) c = uint8_t(R() % 10);
+            const parse_shape ps{10, 30000, 10000, 1000};
+            for (unsigned threads : {1u, 2u, w}) {
+                plan::format_plan fp;
+                plan::parse_plan pp;
+                CHECK(plan::format_query(fs, nullptr, plan::mul_limits{0, threads}, fp).ok() && fp.threads == threads);
+                CHECK(plan::parse_query(ps, nullptr, plan::mul_limits{0, threads}, pp).ok() && pp.threads == threads);
+                static std::vector<uint8_t> out1;
+                static vec limbs1;
+                std::vector<uint8_t> out(fp.layout.bytes);
+                vec limbs(size_t(pp.limbs));
+                {
+                    frame_run fr(fp.frame_bytes);
+                    (void)plan::format_execute(fp, exec{fr.f, team_view{tm, 0, w}}, out.data(), M.data());
+                    CHECK(fr.f.used() == 0);
+                }
+                {
+                    frame_run fr(pp.frame_bytes);
+                    CHECK(plan::parse_execute(pp, exec{fr.f, team_view{tm, 0, w}}, limbs.data(), text.data()) == text.size());
+                    CHECK(fr.f.used() == 0);
+                }
+                if (threads == 1) out1 = out, limbs1 = limbs;
+                CHECK_MSG(out == out1 && limbs == limbs1, "radix on a team: plan of %u threads on %u ranks", threads, w);
+                ++team_plans;
+            }
+            team_destroy(tm);
+        }
+    }
     // refusals: unsupported shapes, a repeated alphabet byte, a frame one byte short
     {
         plan::format_plan fp;
@@ -405,8 +459,8 @@ int main() {
         CHECK(untouched);
     }
     std::printf("radix_gate: %u exact formats, %u enclosed (%u cut short), %u parses, %u round trips, %u invalid bytes "
-                "located; %.2f s\n", exact_cases, enclosed_cases, enclosed_cut, parse_cases, round_trips, invalid_cases,
-                gate::seconds() - t0);
+                "located, %u plans on a team; %.2f s\n", exact_cases, enclosed_cases, enclosed_cut, parse_cases, round_trips,
+                invalid_cases, team_plans, gate::seconds() - t0);
     CHECK(exact_cases && enclosed_cases && enclosed_cut && parse_cases && round_trips && invalid_cases);
     return gate::finish("radix_gate");
 }

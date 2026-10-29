@@ -21,6 +21,11 @@ constexpr uint64_t round64(uint64_t n) noexcept { return (n + 63) & ~uint64_t(63
 
 status limit(uint32_t id) noexcept { return {code::unsupported, subject::size_limit, id, 0, 0}; }
 
+// e on at most `threads` ranks: the plan's (its frames are the forks' at that width), the first of e's team.
+exec narrowed(const exec &e, unsigned threads) noexcept {
+    return {e.stack, e.team.t && e.team.width > threads ? team_part(e.team, 0, threads) : e.team};
+}
+
 // The methods of a part (docs/design/radix.md section 6): the bit codecs (powers of two), the direct methods (no frame;
 // decimal: core/radix/decimal.hpp's ASCII kernels, words: plan/radix_small.hpp) below the crossovers, else the trees.
 // serial: core::radix::serial_fraction_emit (IFMA, radix 2^51, carries deferred), on the integer's root
@@ -58,6 +63,20 @@ struct format_parts {
     method int_method, frac_method;
 };
 
+// The ranks a conversion takes on a team of `threads`: at most radix_narrow below the sizes where 16 ranks overtook 8
+// (bench/runs/2026-10-30_divmt/radixw1.tsv, decimal, 4, 8 and 16 ranks of bh's w16 set interleaved in one process):
+// format's integer part below 262144 limbs (16 / 8 ranks 1.10-1.29 to 92K limbs, 1.03 at 131K-185K, 0.98 at 262K),
+// its fraction below 65536 limbs (1.12-1.41 to 16K, 1.03-1.08 at 32K-65K, 0.94-0.96 from 92K), a parse below 8192
+// limbs (1.02-1.30 to 5793, 0.85-0.94 at 8192). The trees fork their subtrees onto halves of the ranks (section 8);
+// 16 ranks reach the other CCD (bh's ranks 8-15), whose parts pull their operands across the fabric. Below the
+// crossovers 4 ranks ran as fast as 8.
+constexpr unsigned radix_narrow = 8;
+constexpr uint64_t radix_wide_int = 262144, radix_wide_fraction = 65536, radix_wide_parse = 8192;
+unsigned narrow_width(bool small, unsigned threads) noexcept { return small && threads > radix_narrow ? radix_narrow : threads; }
+unsigned format_threads(const format_parts &p, unsigned threads) noexcept {
+    return narrow_width(p.li < radix_wide_int && p.yn < radix_wide_fraction, threads);
+}
+unsigned parse_threads(size_t limbs, unsigned threads) noexcept { return narrow_width(limbs < radix_wide_parse, threads); }
 bool parts_of(const format_shape &s, format_parts &p, bool decimal_ascii) noexcept {
     p = {};
     if (!cr::base_info_of(s.base, p.b) || !s.limbs || s.limbs > max_limbs) return false;
@@ -294,7 +313,7 @@ status format_query(const format_shape &s, const uint8_t *alphabet, const mul_li
     (void)parts_of(s, p, q.digits.decimal_ascii);
     q.shape = s;
     q.layout = layout_of(s, p);
-    q.threads = std::max(1u, limits.threads);
+    q.threads = format_threads(p, std::max(1u, limits.threads));
     q.frame_bytes = format_frame(s, p, mul_rule{&tu, q.threads, false});
     if (limits.memory_bytes && q.frame_bytes > limits.memory_bytes)
         return {code::insufficient, subject::memory_bytes, 0, q.frame_bytes, limits.memory_bytes};
@@ -305,7 +324,8 @@ status format_query(const format_shape &s, const uint8_t *alphabet, const mul_li
 format_result format_execute(const format_plan &plan, const exec &e, uint8_t *out, const limb *m, const tuning &tu) noexcept {
     format_parts p;
     (void)parts_of(plan.shape, p, plan.digits.decimal_ascii);
-    return format_run(plan.shape, p, plan.layout.integer_digits, plan.digits, mul_rule{&tu, plan.threads, false}, e, out, m);
+    return format_run(plan.shape, p, plan.layout.integer_digits, plan.digits, mul_rule{&tu, plan.threads, false},
+                      narrowed(e, plan.threads), out, m);
 }
 
 status parse_query(const parse_shape &s, const uint8_t *alphabet, const mul_limits &limits, parse_plan &plan,
@@ -319,7 +339,7 @@ status parse_query(const parse_shape &s, const uint8_t *alphabet, const mul_limi
     if (!cr::digit_plan_init(q.digits, s.base, alphabet)) return {code::unsupported, subject::none, 0, 0, 0};
     q.shape = s;
     q.limbs = parse_limbs_of(s);
-    q.threads = std::max(1u, limits.threads);
+    q.threads = parse_threads(size_t(q.limbs), std::max(1u, limits.threads));
     q.frame_bytes = parse_frame(s, parse_method_of(s, q.digits), mul_rule{&tu, q.threads, false});
     if (limits.memory_bytes && q.frame_bytes > limits.memory_bytes)
         return {code::insufficient, subject::memory_bytes, 0, q.frame_bytes, limits.memory_bytes};
@@ -329,7 +349,7 @@ status parse_query(const parse_shape &s, const uint8_t *alphabet, const mul_limi
 
 uint64_t parse_execute(const parse_plan &plan, const exec &e, limb *out, const uint8_t *digits, const tuning &tu) noexcept {
     return parse_run(plan.shape, parse_method_of(plan.shape, plan.digits), size_t(plan.limbs), plan.digits,
-                     mul_rule{&tu, plan.threads, false}, e, out, digits);
+                     mul_rule{&tu, plan.threads, false}, narrowed(e, plan.threads), out, digits);
 }
 
 status format_dyadic(const exec &e, uint8_t *out, format_result &r, const limb *m, const format_shape &s,
@@ -344,13 +364,13 @@ status format_dyadic(const exec &e, uint8_t *out, format_result &r, const limb *
         format_plan plan;
         return format_query(s, alphabet, mul_limits{}, plan, tu);
     }
-    const unsigned threads = e.team.t ? e.team.width : 1u;
+    const unsigned threads = format_threads(p, e.team.t ? e.team.width : 1u);
     const mul_rule rule{&tu, threads, false};
     if (framed(p)) {   // the trees and the serial leaves: the frame's quote against the room
         const uint64_t need = format_frame(s, p, rule), room_bytes = e.stack.room(1);
         if (need > room_bytes) return {code::insufficient, subject::memory_bytes, 0, need, room_bytes};
     }
-    r = format_run(s, p, layout_of(s, p).integer_digits, *dp, rule, e, out, m);
+    r = format_run(s, p, layout_of(s, p).integer_digits, *dp, rule, narrowed(e, threads), out, m);
     return ok_status();
 }
 
@@ -363,7 +383,10 @@ status parse_dyadic(const exec &e, limb *out, uint64_t &first_invalid, const uin
         return parse_query(s, alphabet, mul_limits{}, plan, tu);
     }
     const parse_method m = parse_method_of(s, *dp);
-    const mul_rule rule{&tu, e.team.t ? e.team.width : 1u, false};
+    const size_t limbs = parse_limbs_of(s);
+    const unsigned threads = parse_threads(limbs, e.team.t ? e.team.width : 1u);
+    const mul_rule rule{&tu, threads, false};
+    const exec en = narrowed(e, threads);
     if (m == parse_method::tree) {
         // integers of at most 8192 digits take at most 59 KB (radix_parse_gate): with 64 KB of room no exact quote
         const uint64_t count = s.integer_digits + s.fraction_digits, room_bytes = e.stack.room(1);
@@ -372,11 +395,11 @@ status parse_dyadic(const exec &e, limb *out, uint64_t &first_invalid, const uin
             if (need > room_bytes) return {code::insufficient, subject::memory_bytes, 0, need, room_bytes};
         }
         if (!s.fraction_digits && !s.bits) {   // an integer: radix_parse_int itself
-            first_invalid = radix_parse_int(e, out, digits, count, *dp, rule) ? count : radix_first_invalid(digits, count, *dp);
+            first_invalid = radix_parse_int(en, out, digits, count, *dp, rule) ? count : radix_first_invalid(digits, count, *dp);
             return ok_status();
         }
     }
-    first_invalid = parse_run(s, m, parse_limbs_of(s), *dp, rule, e, out, digits);
+    first_invalid = parse_run(s, m, limbs, *dp, rule, en, out, digits);
     return ok_status();
 }
 
