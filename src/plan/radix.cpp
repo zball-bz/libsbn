@@ -30,11 +30,12 @@ enum class method : uint8_t { none, bits, decimal, words, serial, tree };
 // by core::radix::format_limb, decimal ASCII of 2..8 limbs by v3's kernel, by words to 20 limbs (decimal: 11, where the
 // serial leaf's root is one product by gen::radix_recip10; methods5.tsv); EXACT fractions by
 // decimal ASCII to 24 limbs, by words to 32 limbs while yn ceil(D / K) <= 11000 limb-word steps (D <= 2560); then the
-// serial leaf while its work N rounds (N lanes of 51 bits, 8 ceil(64 n / 408); rounds ceil(D / q)) is at most 24000
-// (about 120 limbs at D = 64 n log_b 2 in every base), else the trees.
+// serial leaf while its work N rounds (N lanes of 51 bits, 8 ceil(64 n / 408); rounds ceil(D / q)) is at most 12000
+// (about 80 limbs at D = 64 n log_b 2 in every base, since the small trees fill one leaf call: methods6.tsv), else
+// the trees.
 constexpr size_t int_decimal_limbs = 8, int_words_limbs = 20, int_words_limbs_decimal = 11, frac_decimal_limbs = 24,
                  frac_words_limbs = 32;
-constexpr uint64_t frac_words_steps = 11000, serial_work = 24000;
+constexpr uint64_t frac_words_steps = 11000, serial_work = 12000;
 uint64_t serial_work_of(size_t n, uint64_t digits, unsigned base) noexcept {
     const uint64_t lanes = 8 * ((64 * uint64_t(n) + 407) / 408);
     return lanes * (cr::serial_fraction_words(n, digits, base) - lanes);

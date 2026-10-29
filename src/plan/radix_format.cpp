@@ -47,6 +47,8 @@ static_assert(std::is_trivially_default_constructible_v<node_class>);
 struct tree_shape {
     cr::base_info b;
     uint64_t F = 0, seed = 0;
+    uint64_t asked = 0;        // the fragments asked for (F above it: padded, shape_of)
+    uint64_t leaf_cap = 16;    // a leaf's most fragments
     node_class c[max_classes];
     unsigned count = 0;
     uint64_t power_m[max_powers];
@@ -73,7 +75,7 @@ struct tree_shape {
         k.left = k.right = k.batch = -1;
         k.n = n;
         k.L = cr::node_limbs(b, n);
-        k.leaf = n <= leaf_fragments && k.L <= leaf_limbs;
+        k.leaf = n <= leaf_cap && k.L <= leaf_limbs;
         if (k.leaf) {
             k.leaves = 1;
             SBN4_INVARIANT(batches < max_batches, "radix format: the leaf shapes");
@@ -163,14 +165,29 @@ void plan_spectra(tree_shape &t, const mul_rule &rule) noexcept {
     }
 }
 
+// The tree of F fragments. One leaf call runs eight groups of one shape for about the cost of one (core::radix::
+// emit_fraction_block_tree), so a tree that a single call can hold (F at most eight of the base's largest leaves) is
+// padded to 8 ceil(F / 8) fragments in eight equal leaves (bench/runs/2026-10-29_radix/rules1.tsv: 0.44-0.94 of the
+// halved seed's shape there; above it the lanes fill anyway and the extra digits cost 0-18 %).
 void shape_of(tree_shape &t, unsigned base, uint64_t F, const mul_rule &rule) noexcept {
     (void)cr::base_info_of(base, t.b);
+    t.asked = F;
+    t.leaf_cap = leaf_fragments;
+    uint64_t largest = leaf_fragments;   // the base's largest leaf: its value within the leaf kernel's limbs
+    while (cr::node_limbs(t.b, largest) > leaf_limbs) --largest;
+    if (F > largest && F <= 8 * largest) {
+        t.leaf_cap = (F + 7) / 8;
+        F = 8 * t.leaf_cap;
+    }
     t.F = F;
     t.seed = F;
-    while (t.seed > leaf_fragments) t.seed = (t.seed + 1) / 2;
+    while (t.seed > t.leaf_cap) t.seed = (t.seed + 1) / 2;
     (void)t.classify(F, rule);
     plan_spectra(t, rule);
 }
+
+// A padded tree's digit buffer (its digits beyond the asked ones, or before them for an integer, go there first).
+uint64_t padded_bytes(const tree_shape &t) noexcept { return t.F > t.asked ? take_bytes(64 * t.F) : 0; }
 
 // The powers in ascending order; each P(m) whose P(m / 2) is among them is its square (the ladder s0 2^j), the others
 // (s0 itself, 2^i for the small nodes) by radix_power. half[j]: the index of P(m / 2), or -1.
@@ -538,7 +555,8 @@ uint64_t radix_format_fraction_bytes(unsigned base, uint64_t digits, size_t yn, 
     shape_of(t, base, radix_fragments(digits), rule);
     uint64_t kept, transient;
     tree_bytes(t, rule, kept, transient);
-    return kept + (yn < t.c[0].L ? limbs_bytes(t.c[0].L) : 0) + std::max(transient, exact_guard_bytes(t, yn, rule));
+    return kept + (yn < t.c[0].L ? limbs_bytes(t.c[0].L) : 0) + padded_bytes(t) +
+           std::max(transient, exact_guard_bytes(t, yn, rule));
 }
 
 uint64_t radix_format_fraction(const exec &e, uint8_t *out, const limb *y, size_t yn, uint64_t digits,
@@ -548,7 +566,8 @@ uint64_t radix_format_fraction(const exec &e, uint8_t *out, const limb *y, size_
     tree_shape t;
     shape_of(t, dp.base, radix_fragments(digits), rule);
     const node_class &root = t.c[0];
-    run r(e, t, dp, rule, out);
+    uint8_t *to = t.F > t.asked ? e.stack.take<uint8_t>(size_t(64 * t.F)) : out;   // a padded tree's digits, then out's
+    run r(e, t, dp, rule, to);
     frame leaf_space(nullptr, 0);
     tree_setup(r, leaf_space);
     const limb *Y = y + (yn > root.L ? yn - root.L : 0);   // the root: f's top L limbs (truncated), zero-padded below
@@ -560,7 +579,9 @@ uint64_t radix_format_fraction(const exec &e, uint8_t *out, const limb *y, size_
     }
     const bool exact = mode == radix_mode::exact;
     const uint64_t g = tree_digits(r, Y, exact, [&] { return exact_guard(e, t, y, yn, dp.b8, rule); });
-    return exact ? digits : radix_enclosed_digits(out, digits, t.F, g, dp);
+    const uint64_t certified = exact ? digits : radix_enclosed_digits(to, digits, t.F, g, dp);
+    if (to != out) std::memcpy(out, to, size_t(64 * t.asked));
+    return certified;
 }
 
 uint64_t radix_int_fragments(unsigned base, size_t an) noexcept {
@@ -573,7 +594,7 @@ uint64_t radix_format_int_bytes(unsigned base, size_t an, const mul_rule &rule) 
     shape_of(t, base, radix_int_fragments(base, an), rule);
     uint64_t kept, transient;
     tree_bytes(t, rule, kept, transient);
-    return kept + limbs_bytes(t.c[0].L) + std::max(transient, int_root_bytes(t, an, rule));
+    return kept + limbs_bytes(t.c[0].L) + padded_bytes(t) + std::max(transient, int_root_bytes(t, an, rule));
 }
 
 size_t radix_format_int(const exec &e, uint8_t *out, const limb *a, size_t an, const cr::DigitPlan &dp,
@@ -583,16 +604,19 @@ size_t radix_format_int(const exec &e, uint8_t *out, const limb *a, size_t an, c
     tree_shape t;
     shape_of(t, dp.base, radix_int_fragments(dp.base, an), rule);
     const node_class &root = t.c[0];
-    run r(e, t, dp, rule, out);
+    uint8_t *to = t.F > t.asked ? e.stack.take<uint8_t>(size_t(64 * t.F)) : out;   // a padded tree: leading zeros first
+    run r(e, t, dp, rule, to);
     frame leaf_space(nullptr, 0);
     tree_setup(r, leaf_space);
     limb *Y = e.stack.take<limb>(root.L);
     int_root_run(e, Y, t, a, an, rule);
     const uint64_t b8 = dp.b8;
     (void)tree_digits(r, Y, true, [&] { return 3 * b8 / 4; });   // frac((a + 3/4) / b^(64F) b^(64F)) = 3/4 exactly
-    const size_t count = size_t(64 * t.F);
-    size_t first = 0;
+    const size_t count = size_t(64 * t.asked), lead = size_t(64 * (t.F - t.asked));
     const uint8_t zero = dp.encode[0];
+    for (size_t j = 0; j < lead; ++j) SBN4_INVARIANT(to[j] == zero, "radix format: a below b^(64F)");
+    if (to != out) std::memcpy(out, to + lead, count);
+    size_t first = 0;
     while (first < count && out[first] == zero) ++first;
     return first;
 }

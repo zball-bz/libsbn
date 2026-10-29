@@ -61,6 +61,35 @@ int main(int argc, char **argv) {
     core::radix::DigitPlan dp;
     core::radix::digit_plan_init(dp, 10, reinterpret_cast<const uint8_t *>("0123456789"));
     const plan::mul_rule rule{&plan::default_tuning(), 1, false};
+    if (op == "treef" || op == "treei") {   // probe treef|treei BASE N ...: the tree alone (with its quote), per n
+        const unsigned base = unsigned(std::strtoul(argv[2], nullptr, 10));
+        uint8_t alphabet[64];
+        sbn4::radix_alphabet(base, alphabet);
+        core::radix::DigitPlan bp;
+        core::radix::digit_plan_init(bp, base, alphabet);
+        const bool fraction = op == "treef";
+        for (int i = 3; i < argc; ++i) {
+            const size_t n = size_t(std::strtoull(argv[i], nullptr, 10));
+            const uint64_t D = uint64_t(double(n) * 64 / std::log2(double(base)));
+            std::vector<core::limb> m(n);
+            for (auto &v : m) v = rnd();
+            m[n - 1] |= 1;
+            std::vector<uint8_t> out(64 * (n * 64 / 1 + 128) / 64 + 4096);
+            const double t = bench([&] {
+                const exec e = reg.exec();
+                if (fraction) {
+                    if (plan::radix_format_fraction_bytes(base, D, n, rule) > e.stack.room(1)) std::abort();
+                    (void)plan::radix_format_fraction(e, out.data(), m.data(), n, D, bp, rule);
+                } else {
+                    if (plan::radix_format_int_bytes(base, n, rule) > e.stack.room(1)) std::abort();
+                    (void)plan::radix_format_int(e, out.data(), m.data(), n, bp, rule);
+                }
+            });
+            std::printf("%s\t%u\t%zu\t%.1f\n", op.c_str(), base, n, t);
+            std::fflush(stdout);
+        }
+        return 0;
+    }
     if (op == "int" || op == "frac") {
         const unsigned base = unsigned(std::strtoul(argv[2], nullptr, 10));
         uint8_t alphabet[64];
