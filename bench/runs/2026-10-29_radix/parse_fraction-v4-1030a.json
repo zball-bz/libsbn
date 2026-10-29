@@ -1,0 +1,76 @@
+{
+ "name": "parse_fraction-v4-1030a",
+ "operations": [
+  "parse_fraction"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-radix/build/native/bench/perf_radix_v4",
+ "impls": {
+  "v4.parse": {
+   "lib": "libsbn",
+   "ver": "v4-1030a",
+   "code": "fd498b34df73188b",
+   "desc": "libsbn v4, branch radix (code fd498b34df73188b): sbn4::parse, pure fraction: the digits as an integer F (the parse tree, stored ladder spectra), then one plan::div of (F + b^d) 2^(bits - t d) by o^d, minus 2^bits; small odd powers by words; docs/design/radix.md",
+   "arena": false,
+   "min": 1,
+   "max": 1048576,
+   "model": [
+    [
+     1,
+     4e-07
+    ],
+    [
+     16,
+     5.5e-07
+    ],
+    [
+     1024,
+     5.77e-05
+    ],
+    [
+     8192,
+     0.000565
+    ],
+    [
+     65536,
+     0.00641
+    ],
+    [
+     1048576,
+     0.16
+    ],
+    [
+     16777216,
+     2.5
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1",
+   "impls": [
+    "v4.parse"
+   ]
+  }
+ ],
+ "grid": {
+  "min": 1,
+  "max": 1048576,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261017,
+ "budget_s": 1200,
+ "method_key": "parse_fraction-v4-1030a",
+ "method_budget_s": 1200,
+ "tags": [
+  "v4-radix"
+ ],
+ "oracle": "residue",
+ "point_procs": 3,
+ "layouts": 8
+}

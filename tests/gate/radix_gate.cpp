@@ -210,6 +210,13 @@ void parse_one(const std::vector<uint8_t> &digits, uint64_t di, uint64_t bits, u
         CHECK(allocation_watch_stop() == 0 && fr.f.used() == 0);
     }
     CHECK(bad == count && out[0] == 0x5a5a5a5a5a5a5a5aULL && out[n + 1] == out[0]);
+    {   // a large frame: the one call's shortcuts (no exact quote for small integers) give the same limbs
+        vec again(n + 2, 0x5a5a5a5a5a5a5a5aULL);
+        uint64_t bad2 = 0;
+        frame_run fr(guard_room);
+        CHECK(parse(exec{fr.f}, again.data() + 1, bad2, digits.data(), s, alphabet).ok() && bad2 == count && again == out &&
+              fr.f.used() == 0);
+    }
     vec N{0};
     for (uint8_t byte : digits) {
         mul_small(N, base);
