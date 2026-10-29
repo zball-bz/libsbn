@@ -76,6 +76,34 @@
   ],
   "total_s": 1200.0
  },
+ "format_fraction-v4-1030d": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "format_fraction-v4-1030d",
+    "spent_s": 69.01,
+    "t": 1793290160.79344
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "format_fraction-v4-1030d-mt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "format_fraction-v4-1030d-mt",
+    "spent_s": 195.87,
+    "t": 1793290828.7925606
+   },
+   {
+    "done": true,
+    "spec": "format_fraction-v4-1030d-w4-retime",
+    "spent_s": 49.05,
+    "t": 1793291790.909375
+   }
+  ],
+  "total_s": 1800.0
+ },
  "format_fraction-yc-pinned": {
   "runs": [
    {
@@ -175,6 +203,34 @@
   ],
   "total_s": 1200.0
  },
+ "format_int-v4-1030d": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "format_int-v4-1030d",
+    "spent_s": 83.14,
+    "t": 1793290017.2658794
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "format_int-v4-1030d-mt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "format_int-v4-1030d-mt",
+    "spent_s": 222.05,
+    "t": 1793290546.2548633
+   },
+   {
+    "done": true,
+    "spec": "format_int-v4-1030d-w4-retime",
+    "spent_s": 55.49,
+    "t": 1793291674.963402
+   }
+  ],
+  "total_s": 1800.0
+ },
  "parse_fraction-gmp-pinned": {
   "runs": [
    {
@@ -251,6 +307,28 @@
    }
   ],
   "total_s": 1200.0
+ },
+ "parse_fraction-v4-1030d": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "parse_fraction-v4-1030d",
+    "spent_s": 82.82,
+    "t": 1793290403.010111
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "parse_fraction-v4-1030d-mt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "parse_fraction-v4-1030d-mt",
+    "spent_s": 243.64,
+    "t": 1793291298.60812
+   }
+  ],
+  "total_s": 1800.0
  },
  "parse_int-gmp-pinned": {
   "runs": [
@@ -346,5 +424,33 @@
    }
   ],
   "total_s": 1200.0
+ },
+ "parse_int-v4-1030d": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "parse_int-v4-1030d",
+    "spent_s": 52.4,
+    "t": 1793290290.2306228
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "parse_int-v4-1030d-mt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "parse_int-v4-1030d-mt",
+    "spent_s": 152.94,
+    "t": 1793291085.1824307
+   },
+   {
+    "done": true,
+    "spec": "parse_int-v4-1030d-w2-retime",
+    "spent_s": 45.57,
+    "t": 1793291900.3362982
+   }
+  ],
+  "total_s": 1800.0
  }
 }

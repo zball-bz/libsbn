@@ -22,6 +22,8 @@
 | format_int-v4-1029n | 524b555b（454c34b2，十进制倒数表） | d348b3e1 |
 | 四个操作 -v4-1030a | fd498b34（933b2e41：叶的转置、format / parse 存谱） | ae59a1c0、83ddd8b6、2cd44dac（d4a59bcc 标 invalid）、9d21ec63 |
 | parse_int / parse_fraction -v4-1030b | dfabbd79（5fe4ba8e：小整数的捷径） | ac70989e（999f66c8 标 invalid）、c5ac4402 |
+| format_int / format_fraction -v4-1030c | 6184a69c（bc122d2b：小树补成八个等大的叶） | e38b0acd、d4cbdaf8 |
+| 四个操作 -v4-1030d（W1）与 -v4-1030d-mt（W16、W8、W4、W2） | bdf43b4c（a5894760：团队上分叉子树） | W1 85d02260、d1ef2f29、6fa11b31、8c39d8a1；MT 每个规格按 W16..W2 四次；b58a504a、3742f2aa、0d5cd026 标 invalid（服务器 CPU 27–32 %），用 *-w4-retime / *-w2-retime 重测（5f287155、8ed8c9c0、90ff2b98） |
 | *-libsbn-pinned、*-gmp-pinned、format_fraction-yc-pinned | v3 main-1008、GMP 6.3.0-zen3、y-cruncher 夜间驱动，固定频率重测（夜间数据是睿频） | 见下 |
 
 hygiene：foreign cpu ≤ 3.3 %；parse_int-1029k 的 p10 与 format_fraction-1029l 的 p8 各有一条 L3 邻居忙的提示（不算无效）。
