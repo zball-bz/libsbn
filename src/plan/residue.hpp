@@ -1,17 +1,33 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// The residue of an estimate (docs/design/div.md section 1, docs/design/sqrt.md): X = (W - u v) mod M for an estimate u
-// of a quotient (v the divisor) or of a root (v = u), on the product its plan names: low, M = B^L (plan/fold.hpp mullo;
+// An fp estimate's verdict and residue (docs/design/div.md section 1, docs/design/sqrt.md), shared by the integer
+// quotient (plan/div.hpp) and root (plan/sqrt.hpp). The verdict: the estimate one guard limb below the integer grid decides
+// the floor unless its guard limb is within guard_margin of a grid point. The residue: X = (W - u v) mod M for an estimate
+// u of a quotient (v the divisor) or of a root (v = u), on the product its plan names: low, M = B^L (plan/fold.hpp mullo;
 // a square when u is v); ring, M = B^L - 1 on a PQ16 shape's ring with v's spectrum stored once (plan/spectrum.hpp);
 // ntt48_ring, M = B^L - 1 on an NTT48 Flat ring (plan/ntt48.hpp, where no PQ16 shape holds it). The caller picks L and
 // the kind (its own rule; a ring holds L >= max(un, vn) limbs) and settles the sign. Temporaries from e.stack, rewound
 // before return; the _bytes functions quote them.
 #pragma once
+#include "fp/kernel.hpp"
 #include "plan/exec.hpp"
 #include "plan/mul.hpp"
 #include "plan/ntt48.hpp"
 #include "plan/spectrum.hpp"
 
 namespace sbn4::plan {
+
+// The fp entries' leps for an estimate one guard limb below the integer grid (their grid L2 = floor((leps - 2) / 64) =
+// -1: within 4 / B), and the guard limb's margin (the callers' error, truncation to the grid included, at most 6 / B).
+inline constexpr core::limb guard_margin = 16;
+inline constexpr int64_t guard_leps = -62;
+
+// dst[0 .. n) = the limbs of an fp result (z, o) at grids g .. g + n (zero outside z).
+void grid_limbs(core::limb *dst, size_t n, const core::limb *z, const fp::fxr &o, int64_t g) noexcept;
+
+// The verdict on an estimate Qe[0 .. m + 2) (Qe[0] the guard limb, the integer part above it, its top limb free for a
+// carry): true when the guard limb decides the floor (the integer part); else Qe's integer part becomes the nearest
+// integer.
+bool guard_settle(core::limb *Qe, size_t m) noexcept;
 
 enum class residue_kind : uint8_t { low = 0, ring = 1, ntt48_ring = 2 };
 

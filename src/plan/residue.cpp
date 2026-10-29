@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// The residue of an estimate (plan/residue.hpp; moved from plan/div.cpp, 2026-10-29).
+// An estimate's verdict and residue (plan/residue.hpp; moved from plan/div.cpp, 2026-10-29).
 #include "plan/residue.hpp"
 #include "plan/fold.hpp"
 #include <algorithm>
@@ -27,6 +27,19 @@ void fold_ring(limb *x, const limb *w, size_t wn, size_t L) noexcept {
 }
 
 }  // namespace
+
+void grid_limbs(limb *dst, size_t n, const limb *z, const fp::fxr &o, int64_t g) noexcept {
+    const int64_t zn = fp::len(o.ns), z0 = o.e - zn, lo = std::max(g, z0), hi = std::min(g + int64_t(n), z0 + zn);
+    std::memset(dst, 0, n * sizeof(limb));
+    if (zn && lo < hi) std::memcpy(dst + (lo - g), z + (lo - z0), size_t(hi - lo) * sizeof(limb));
+}
+
+bool guard_settle(limb *Qe, size_t m) noexcept {
+    const limb g = Qe[0];
+    if (g >= guard_margin && g <= ~limb(0) - guard_margin) return true;
+    if (g >> 63) (void)core::add_1(Qe + 1, m + 1, 1);
+    return false;
+}
 
 void residue_low(residue_plan &p, size_t L) noexcept {
     p = residue_plan{};

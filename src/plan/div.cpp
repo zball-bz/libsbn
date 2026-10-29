@@ -18,11 +18,9 @@ using core::limb;
 using fp::fx;
 using fp::fxr;
 
-// A block's estimate is one guard limb below the integer grid, within E / B of W / b (fdiv E = 4; blocks: 1/b 4 and the
-// S kernel's high product 4, or 1/b 4, the cut window 1 and the floor 1). A guard limb in [G, B - 1 - G] decides the floor
-// and a positive residue; G covers each.
-constexpr limb guard_margin = 16;
-constexpr int64_t guard_leps = -62;   // the fp entries' grid L2 = floor((leps - 2) / 64) = -1
+// A block's estimate is one guard limb below the integer grid (plan/residue.hpp guard_settle), within E / B of W / b
+// (fdiv E = 4; blocks: 1/b 4 and the S kernel's high product 4, or 1/b 4, the cut window 1 and the floor 1); guard_margin
+// covers each.
 
 constexpr uint64_t limbs_bytes(uint64_t n) noexcept { return n ? take_bytes(n * sizeof(limb)) : 0; }
 
@@ -38,23 +36,6 @@ status unsupported() noexcept {
     status u;
     u.c = code::unsupported;
     return u;
-}
-
-// dst[0 .. n) = the limbs of an fp result (z, o) at grids g .. g + n (zero outside z).
-void grid_limbs(limb *dst, size_t n, const limb *z, const fxr &o, int64_t g) noexcept {
-    const int64_t zn = fp::len(o.ns), z0 = o.e - zn, lo = std::max(g, z0), hi = std::min(g + int64_t(n), z0 + zn);
-    std::memset(dst, 0, n * sizeof(limb));
-    if (zn && lo < hi) std::memcpy(dst + (lo - g), z + (lo - z0), size_t(hi - lo) * sizeof(limb));
-}
-
-// The verdict on an estimate Qe[0 .. m + 2) (Qe[0] the guard limb, the integer part above it, its top limb free for a
-// carry): true when the guard limb decides the floor (the integer part); else Qe's integer part becomes the nearest
-// integer.
-bool settle(limb *Qe, size_t m) noexcept {
-    const limb g = Qe[0];
-    if (g >= guard_margin && g <= ~limb(0) - guard_margin) return true;
-    if (g >> 63) (void)core::add_1(Qe + 1, m + 1, 1);
-    return false;
 }
 
 // The block's quotient and remainder from the verdict and X = (W - qc b) mod M: certain, or X <= M / 2 (the top bit
@@ -247,7 +228,7 @@ void run_single(const div_plan &p, const exec &e, limb *q, limb *r, const limb *
     SBN4_INVARIANT(st.ok(), "div single: the fp division within the plan's quote");
     (void)st;
     grid_limbs(Qe, qn + 2, Z, o, -1);
-    const bool certain = settle(Qe, qn);
+    const bool certain = guard_settle(Qe, qn);
     limb *qc = Qe + 1;
     if (want == residue_want::exact || (want == residue_want::quotient && certain)) {
         std::memcpy(q, qc, qn * sizeof(limb));
@@ -370,7 +351,7 @@ void run_blocks(const div_plan &p, const exec &e, limb *q, limb *r, const limb *
             if (sj < s) std::memset(P + (s + sj + 5), 0, (s - sj) * sizeof(limb));
             std::memcpy(Qe, P + (s + 2), (s + 3) * sizeof(limb));
         }
-        const bool certain = settle(Qe, s + 1);
+        const bool certain = guard_settle(Qe, s + 1);
         limb *qc = Qe + 1;
         if (last && (want == residue_want::exact || (want == residue_want::quotient && certain))) {
             std::memcpy(q + (pos - sj), qc, sj * sizeof(limb));
