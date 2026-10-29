@@ -65,6 +65,17 @@
   ],
   "total_s": 1200.0
  },
+ "format_fraction-v4-1030c": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "format_fraction-v4-1030c",
+    "spent_s": 68.86,
+    "t": 1793289370.387411
+   }
+  ],
+  "total_s": 1200.0
+ },
  "format_fraction-yc-pinned": {
   "runs": [
    {
@@ -149,6 +160,17 @@
     "spec": "format_int-v4-1030a",
     "spent_s": 83.02,
     "t": 1793287481.7640958
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "format_int-v4-1030c": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "format_int-v4-1030c",
+    "spent_s": 83.17,
+    "t": 1793289226.8172016
    }
   ],
   "total_s": 1200.0

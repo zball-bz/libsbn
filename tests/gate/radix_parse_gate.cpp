@@ -14,6 +14,8 @@
 #include "region/region.hpp"
 #include "support/gate.hpp"
 #include "support/oracle.hpp"
+#include "team/team.hpp"
+#include <sched.h>
 #include <cmath>
 #include <cstring>
 #include <sys/mman.h>
@@ -213,6 +215,33 @@ std::vector<uint8_t> make(uint64_t count, unsigned pattern, const cr::DigitPlan 
     return d;
 }
 
+// A team (section 8): the forked trees on w ranks give the one-rank limbs, integers and fractions, each in a frame of
+// exactly its quote on w ranks.
+unsigned team_cases;
+void on_team(sbn4::team *tm, unsigned w, const cr::DigitPlan &dp) {
+    using namespace sbn4::plan;
+    const mul_rule one_rank{&default_tuning(), 1, false}, ranks{&default_tuning(), w, false};
+    for (uint64_t count : {uint64_t(30000), uint64_t(200000), uint64_t(600000)}) {
+        if (gate::tsan && count > 200000) break;   // the race detector: the forks, at smaller sizes
+        const std::vector<uint8_t> d = make(count, 0, dp);
+        for (int fraction = 0; fraction < 2; ++fraction) {
+            const uint64_t di = fraction ? 0 : count, fd = fraction ? count : 0, bits = fraction ? count * 3 : 0;
+            const size_t n = radix_parse_fraction_limbs(dp.base, di, bits);
+            std::vector<limb> out[2] = {std::vector<limb>(n), std::vector<limb>(n)};
+            for (int pass = 0; pass < 2; ++pass) {
+                const mul_rule &rule = pass ? ranks : one_rank;
+                const uint64_t bytes = radix_parse_fraction_bytes(dp.base, di, fd, bits, rule);
+                CHECK(bytes <= guard_room);
+                sbn4::frame f(guard + guard_room - bytes, bytes);
+                const sbn4::exec e = pass ? sbn4::exec{f, sbn4::team_view{tm, 0, w}} : sbn4::exec{f};
+                CHECK(radix_parse_fraction(e, out[pass].data(), d.data(), di, fd, bits, dp, rule) && f.used() == 0);
+            }
+            CHECK_MSG(out[0] == out[1], "radix parse on %u ranks, %llu digits, fraction %d", w, (unsigned long long)count, fraction);
+            ++team_cases;
+        }
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -277,9 +306,35 @@ int main() {
         }
         CHECK_MSG(most <= 65536, "radix parse: the small integers' quote %llu above the one call's 64 KB", (unsigned long long)most);
     }
+    if (!gate::asan) {   // teams of 2, 3 and 4 ranks (the gate's CPUs)
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        std::vector<int> cpus;
+        if (sched_getaffinity(0, sizeof set, &set) == 0)
+            for (int c = 0; c < CPU_SETSIZE; ++c)
+                if (CPU_ISSET(c, &set)) cpus.push_back(c);
+        const unsigned most = cpus.size() >= 4 ? 4 : unsigned(cpus.size());
+        if (most >= 2) {
+            cpu_set_t self;
+            CPU_ZERO(&self);
+            CPU_SET(cpus[0], &self);
+            CHECK(sched_setaffinity(0, sizeof self, &self) == 0);
+            sbn4::team_options to;
+            to.cpus = cpus.data();
+            to.width = most;
+            std::vector<uint8_t> store(sbn4::team_storage_bytes(to));
+            sbn4::team *tm = nullptr;
+            CHECK(sbn4::team_prepare(&tm, to, store.data(), store.size()).ok());
+            cr::DigitPlan dec{}, b36{};
+            CHECK(cr::digit_plan_init(dec, 10, reinterpret_cast<const uint8_t *>("0123456789")));
+            CHECK(cr::digit_plan_init(b36, 36, reinterpret_cast<const uint8_t *>(alphabet)));
+            for (unsigned w = 2; w <= most; ++w) on_team(tm, w, w == 3 ? b36 : dec);
+            sbn4::team_destroy(tm);
+        }
+    }
     std::printf("radix_parse_gate: %u parses (%u exact, %u by residues), %u fixed point (%u exact, %u by the bound), %u invalid "
-                "bytes located; %.2f s\n", cases, exact_cases, modular_cases, fixed_cases, fixed_exact, fixed_bound, invalid_cases,
-                gate::seconds() - t0);
+                "bytes located, %u on teams; %.2f s\n", cases, exact_cases, modular_cases, fixed_cases, fixed_exact, fixed_bound,
+                invalid_cases, team_cases, gate::seconds() - t0);
     CHECK(exact_cases && modular_cases && invalid_cases && fixed_exact && fixed_bound);
     return gate::finish("radix_parse_gate");
 }

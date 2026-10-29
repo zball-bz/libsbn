@@ -13,8 +13,10 @@
 #include "region/region.hpp"
 #include "support/gate.hpp"
 #include "support/oracle.hpp"
+#include "team/team.hpp"
 #include <cmath>
 #include <cstring>
+#include <sched.h>
 #include <sys/mman.h>
 #include <vector>
 
@@ -257,6 +259,47 @@ void seam_rule(const cr::DigitPlan &dp) {
 
 }  // namespace
 
+// A team (section 8): the forked trees on w ranks give the one-rank digits byte for byte, each in a frame of exactly
+// its quote on w ranks.
+unsigned team_cases;
+void on_team(sbn4::team *tm, unsigned w, const cr::DigitPlan &dp) {
+    using namespace sbn4::plan;
+    const mul_rule one_rank{&default_tuning(), 1, false}, ranks{&default_tuning(), w, false};
+    for (size_t n : {size_t(900), size_t(4000), size_t(21000)}) {
+        if (gate::tsan && n > 4000) break;   // the race detector: the forks, at smaller sizes
+        vec y(n);
+        for (auto &v : y) v = R();
+        const uint64_t D = uint64_t(double(64 * n) / std::log2(double(dp.base)));
+        std::vector<uint8_t> a(64 * radix_fragments(D)), b(a.size());
+        for (int pass = 0; pass < 2; ++pass) {
+            const mul_rule &rule = pass ? ranks : one_rank;
+            const uint64_t bytes = radix_format_fraction_bytes(dp.base, D, n, rule);
+            CHECK(bytes <= guard_room);
+            sbn4::frame f(guard + guard_room - bytes, bytes);
+            const sbn4::exec e = pass ? sbn4::exec{f, sbn4::team_view{tm, 0, w}} : sbn4::exec{f};
+            (void)radix_format_fraction(e, (pass ? b : a).data(), y.data(), n, D, dp, rule);
+            CHECK(f.used() == 0);
+        }
+        CHECK_MSG(!std::memcmp(a.data(), b.data(), size_t(D)), "radix format fraction on %u ranks, %zu limbs", w, n);
+        y.back() |= 1;
+        const uint64_t area = 64 * radix_int_fragments(dp.base, n);
+        std::vector<uint8_t> c(area), d(area);
+        size_t first[2];
+        for (int pass = 0; pass < 2; ++pass) {
+            const mul_rule &rule = pass ? ranks : one_rank;
+            const uint64_t bytes = radix_format_int_bytes(dp.base, n, rule);
+            CHECK(bytes <= guard_room);
+            sbn4::frame f(guard + guard_room - bytes, bytes);
+            const sbn4::exec e = pass ? sbn4::exec{f, sbn4::team_view{tm, 0, w}} : sbn4::exec{f};
+            first[pass] = radix_format_int(e, (pass ? d : c).data(), y.data(), n, dp, rule);
+            CHECK(f.used() == 0);
+        }
+        CHECK_MSG(first[0] == first[1] && !std::memcmp(c.data(), d.data(), size_t(area)), "radix format int on %u ranks, %zu limbs", w,
+                  n);
+        team_cases += 2;
+    }
+}
+
 int main() {
     const double t0 = gate::seconds();
     sbn4::region_options o;
@@ -303,8 +346,34 @@ int main() {
     }
     for (size_t an : {size_t(3000), size_t(12000), size_t(50000)})   // large integers, decimal, by the round trip
         for (unsigned pattern : {0u, 1u, 3u}) integer(int_make(an, pattern, 10), ascii);
+    {   // teams of 2, 3 and 4 ranks (the gate's CPUs)
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        std::vector<int> cpus;
+        if (sched_getaffinity(0, sizeof set, &set) == 0)
+            for (int c = 0; c < CPU_SETSIZE; ++c)
+                if (CPU_ISSET(c, &set)) cpus.push_back(c);
+        const unsigned most = cpus.size() >= 4 ? 4 : unsigned(cpus.size());
+        if (most >= 2 && !gate::asan) {
+            cpu_set_t self;
+            CPU_ZERO(&self);
+            CPU_SET(cpus[0], &self);
+            CHECK(sched_setaffinity(0, sizeof self, &self) == 0);
+            sbn4::team_options to;
+            to.cpus = cpus.data();
+            to.width = most;
+            std::vector<uint8_t> store(sbn4::team_storage_bytes(to));
+            sbn4::team *tm = nullptr;
+            CHECK(sbn4::team_prepare(&tm, to, store.data(), store.size()).ok());
+            cr::DigitPlan dec{}, b36{};
+            CHECK(cr::digit_plan_init(dec, 10, reinterpret_cast<const uint8_t *>("0123456789")));
+            CHECK(cr::digit_plan_init(b36, 36, nullptr));
+            for (unsigned w = 2; w <= most; ++w) on_team(tm, w, w == 3 ? b36 : dec);
+            sbn4::team_destroy(tm);
+        }
+    }
     std::printf("radix_format_gate: %u fractions formatted (%u exact digit by digit, %u by the round-trip bound), %u integers; "
-                "%.2f s\n", cases, exact_cases, bound_cases, int_cases, gate::seconds() - t0);
+                "%.2f s; %u on teams\n", cases, exact_cases, bound_cases, int_cases, gate::seconds() - t0, team_cases);
     CHECK(exact_cases && (bound_cases || slow) && int_cases);   // sanitizers stop below the round-trip sizes
     return gate::finish("radix_format_gate");
 }
