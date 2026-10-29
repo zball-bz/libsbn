@@ -18,11 +18,9 @@ using core::limb;
 using fp::fx;
 using fp::fxr;
 
-// A block's estimate is one guard limb below the integer grid, within E / B of W / b (fdiv E = 4; blocks: 1/b 4 and the
-// S kernel's high product 4, or 1/b 4, the cut window 1 and the floor 1). A guard limb in [G, B - 1 - G] decides the floor
-// and a positive residue; G covers each.
-constexpr limb guard_margin = 16;
-constexpr int64_t guard_leps = -62;   // the fp entries' grid L2 = floor((leps - 2) / 64) = -1
+// A block's estimate is one guard limb below the integer grid (plan/residue.hpp guard_settle), within E / B of W / b
+// (fdiv E = 4; blocks: 1/b 4 and the S kernel's high product 4, or 1/b 4, the cut window 1 and the floor 1); guard_margin
+// covers each.
 
 constexpr uint64_t limbs_bytes(uint64_t n) noexcept { return n ? take_bytes(n * sizeof(limb)) : 0; }
 
@@ -38,84 +36,6 @@ status unsupported() noexcept {
     status u;
     u.c = code::unsupported;
     return u;
-}
-
-// dst[0 .. n) = the limbs of an fp result (z, o) at grids g .. g + n (zero outside z).
-void grid_limbs(limb *dst, size_t n, const limb *z, const fxr &o, int64_t g) noexcept {
-    const int64_t zn = fp::len(o.ns), z0 = o.e - zn, lo = std::max(g, z0), hi = std::min(g + int64_t(n), z0 + zn);
-    std::memset(dst, 0, n * sizeof(limb));
-    if (zn && lo < hi) std::memcpy(dst + (lo - g), z + (lo - z0), size_t(hi - lo) * sizeof(limb));
-}
-
-// The verdict on an estimate Qe[0 .. m + 2) (Qe[0] the guard limb, the integer part above it, its top limb free for a
-// carry): true when the guard limb decides the floor (the integer part); else Qe's integer part becomes the nearest
-// integer.
-bool settle(limb *Qe, size_t m) noexcept {
-    const limb g = Qe[0];
-    if (g >= guard_margin && g <= ~limb(0) - guard_margin) return true;
-    if (g >> 63) (void)core::add_1(Qe + 1, m + 1, 1);
-    return false;
-}
-
-// x[0 .. L) = w[0 .. wn) mod (B^L - 1), either representative of zero.
-void fold_ring(limb *x, const limb *w, size_t wn, size_t L) noexcept {
-    const size_t first = std::min(wn, L);
-    std::memcpy(x, w, first * sizeof(limb));
-    if (first < L) std::memset(x + first, 0, (L - first) * sizeof(limb));
-    for (size_t at = L; at < wn; at += L) {
-        const size_t len = std::min(L, wn - at);
-        limb c = core::add_n(x, x, w + at, len);
-        if (c && len < L) c = core::add_1(x + len, L - len, c);
-        while (c) c = core::add_1(x, L, c);   // B^L = 1 (mod B^L - 1)
-    }
-}
-
-// The residue's product (plan/div.hpp residue_kind): its modulus' limbs and, on a PQ16 ring, b's spectrum; on an
-// NTT48 ring its tables.
-struct residue_engine {
-    residue_kind kind;
-    size_t L;
-    const spectrum_plan *sp;
-    const void *tab;
-    void *bs;
-    const ntt48_plan *nt;
-};
-
-// What residue_of takes from the frame, alignment included (qcn: the estimate's limbs).
-uint64_t residue_step_bytes(const div_plan &p, size_t qcn, const mul_rule &rule) noexcept {
-    const size_t L = size_t(p.ring);
-    if (residue_kind(p.residue) == residue_kind::low)
-        return limbs_bytes(L) + mullo_need(qcn, size_t(p.nb), L, false, rule).frame;
-    if (residue_kind(p.residue) == residue_kind::ntt48_ring)
-        return limbs_bytes(L) + p.nt.work_bytes + (p.nt.work_alignment > 64 ? p.nt.work_alignment : 64) - 1;
-    return limbs_bytes(L) + p.sp.apply_bytes;
-}
-
-// X[0 .. L) = (W - qc b) mod M, canonical (M = B^L, resp. B^L - 1): W of wn limbs, qc of qcn limbs (qcn <= L on a ring).
-void residue_of(const residue_engine &R, const exec &e, limb *X, const limb *W, size_t wn, const limb *qc, size_t qcn,
-                const limb *b, size_t nb, const mul_rule &rule, const tuning &tu) noexcept {
-    const size_t L = R.L;
-    frame_scope scope(e.stack);
-    limb *P = e.stack.take<limb>(L);
-    if (R.kind == residue_kind::low) {
-        mullo(e, P, qc, qcn, b, nb, L, false, rule);
-        const size_t w = std::min(wn, L);
-        std::memcpy(X, W, w * sizeof(limb));
-        if (w < L) std::memset(X + w, 0, (L - w) * sizeof(limb));
-        (void)core::sub_n(X, X, P, L);
-        return;
-    }
-    fold_ring(X, W, wn, L);
-    if (R.kind == residue_kind::ntt48_ring) {
-        void *work = e.stack.take(R.nt->work_bytes, R.nt->work_alignment < 64 ? 64 : R.nt->work_alignment);
-        ntt48_execute(*R.nt, R.tab, P, qc, b, work, e.team);
-    } else {
-        spectrum_apply(*R.sp, R.tab, e, P, qc, qcn, R.bs, b, nb, spectrum_mode::ring, tu);
-    }
-    if (core::sub_n(X, X, P, L)) (void)core::sub_1(X, L, 1);   // + B^L - 1: P < B^L - 1, so no second borrow
-    size_t i = 0;
-    while (i < L && X[i] == ~limb(0)) ++i;
-    if (i == L) std::memset(X, 0, L * sizeof(limb));
 }
 
 // The block's quotient and remainder from the verdict and X = (W - qc b) mod M: certain, or X <= M / 2 (the top bit
@@ -141,60 +61,16 @@ void settle_residue(limb *qc, size_t qcn, limb *Rout, const limb *X, size_t L, b
     (void)core::sub_1(Rout + L, nb - L, 1);
 }
 
-// The residue's plan: low for a short divisor or a short estimate; a ring of at least max(nb, qcn) limbs (no fold of
-// the estimate) where a PQ16 shape runs it.
-void residue_plan(div_plan &p, size_t qcn, const tuning &tu, int force) noexcept {
+// The residue's plan (plan/residue.hpp): low for a short divisor or a short estimate; a ring of at least max(nb, qcn)
+// limbs (no fold of the estimate) where a PQ16 shape runs it; where none does, an NTT48 Flat ring for estimates of at
+// least nb / 2 limbs (no stored b on this ring: a short estimate stays low).
+void residue_plan_for(div_plan &p, size_t qcn, const tuning &tu, int force) noexcept {
     const size_t nb = size_t(p.nb);
-    p.sp = spectrum_plan{};
-    p.residue = uint8_t(residue_kind::low);
-    p.ring = nb;
+    residue_low(p.res, nb);
     if (force == 0 || (force < 0 && (nb < div_ring_min || qcn * (nb >= div_ring_short ? 8 : 4) < nb))) return;
-    const spectrum_use use{uint64_t(qcn), uint64_t(nb), spectrum_mode::ring};
-    spectrum_plan sp{};
-    if (spectrum_query(std::max<uint64_t>(nb, qcn), &use, 1, sp, tu).ok()) {
-        p.residue = uint8_t(residue_kind::ring);
-        p.ring = sp.ring;
-        p.sp = sp;
-        return;
-    }
-    // no PQ16 shape holds it: an NTT48 Flat ring of at least max(nb, qcn) limbs, of the primes whose ring costs least
-    // (primes times slots: a ring of 2^l slots per prime; with the L tier rule's primes alone the ring doubled at some
-    // lengths, nb 142935: 278528 limbs where 6 primes hold 147456, a +39 % spike)
-    if (nb < div_ntt48_ring_min || 2 * qcn < nb) return;   // a short estimate: the low product (no stored b on this ring)
-    const uint64_t c0 = std::max<uint64_t>(nb, qcn);
-    uint64_t best = UINT64_MAX;
-    for (unsigned np = 4; np <= 10; ++np) {
-        ntt48_plan q{};
-        if (!ntt48_query_ring(qcn, nb, size_t(c0), np, q).ok()) continue;
-        const uint64_t cost = uint64_t(np) << q.row_log;
-        if (cost >= best) continue;
-        best = cost;
-        p.residue = uint8_t(residue_kind::ntt48_ring);
-        p.ring = ntt48_ring_limbs(q);
-        p.nt = q;
-    }
-}
-
-// What a ring engine holds while its blocks run (tables, b's spectrum) and its forward's frame.
-uint64_t engine_hold_bytes(const div_plan &p) noexcept {
-    if (residue_kind(p.residue) == residue_kind::ntt48_ring) return take_bytes(p.nt.table_bytes);
-    if (residue_kind(p.residue) != residue_kind::ring) return 0;
-    return p.sp.table_bytes + take_bytes(p.sp.spectrum_bytes);
-}
-residue_engine engine_prepare(const div_plan &p, const exec &e, const limb *b) noexcept {
-    residue_engine R{residue_kind(p.residue), size_t(p.ring), nullptr, nullptr, nullptr, nullptr};
-    if (R.kind == residue_kind::ntt48_ring) {
-        R.nt = &p.nt;
-        frame tables(e.stack.take(size_t(p.nt.table_bytes), 64), size_t(p.nt.table_bytes));
-        R.tab = ntt48_prepare(p.nt, tables, e.team);
-        return R;
-    }
-    if (R.kind != residue_kind::ring) return R;
-    R.sp = &p.sp;
-    R.tab = spectrum_tables(p.sp, e.stack, e.team);
-    R.bs = e.stack.take(size_t(p.sp.spectrum_bytes), 64);
-    spectrum_forward(p.sp, R.tab, e, R.bs, b, size_t(p.nb));
-    return R;
+    if (residue_ring(p.res, qcn, nb, tu)) return;
+    if (nb < div_ntt48_ring_min || 2 * qcn < nb) return;
+    (void)residue_ntt48_ring(p.res, qcn, nb);
 }
 
 // The fp entries' frame (api/fp.hpp: the S kernel inline to fp_inline_max, the short division for a divisor of at most
@@ -275,11 +151,11 @@ status single_quote(div_plan &p, const tuning &tu, int force) noexcept {
     uint64_t fpb = 0;
     const status st = fp_div_need(k, nb, p.threads, fpb, tu);
     if (!st.ok()) return st;
-    residue_plan(p, qn + 1, tu, force);
+    residue_plan_for(p, qn + 1, tu, force);
     const mul_rule rule{&tu, p.threads, false};
-    const uint64_t res = limbs_bytes(p.ring) + limbs_bytes(nb) + engine_hold_bytes(p) +
-                         std::max<uint64_t>(residue_kind(p.residue) == residue_kind::ring ? p.sp.forward_bytes : 0,
-                                            residue_step_bytes(p, qn + 1, rule));
+    const uint64_t res = limbs_bytes(p.res.ring) + limbs_bytes(nb) + residue_hold_bytes(p.res) +
+                         std::max<uint64_t>(residue_prepare_bytes(p.res),
+                                            residue_step_bytes(p.res, qn + 1, nb, rule));
     p.frame_bytes = limbs_bytes(uint64_t(k)) + limbs_bytes(qn + 2) + std::max(fpb, res);
     return ok_status();
 }
@@ -293,17 +169,17 @@ status blocks_quote(div_plan &p, const tuning &tu, int force) noexcept {
     uint64_t fpb = 0;
     const status st = fp_inv_need(int64_t(s) + 2, nb, p.threads, fpb, tu);
     if (!st.ok()) return st;
-    residue_plan(p, s + 1, tu, force);
+    residue_plan_for(p, s + 1, tu, force);
     const mul_rule rule{&tu, p.threads, false};
     estimate_plan(p, s0, tu);
     const uint64_t prod = s + 3 <= size_t(fp_inline_max) ? 0   // the S kernel's high product (machine stack)
                           : p.yspec ? std::max(p.ysp.forward_bytes, p.ysp.apply_bytes)
                           : std::max(mul_need_of(s + 3, s + 2, false, rule).frame, mul_need_of(s + 3, s0 + 2, false, rule).frame);
-    const uint64_t step = std::max(std::max<uint64_t>(residue_kind(p.residue) == residue_kind::ring ? p.sp.forward_bytes : 0,
+    const uint64_t step = std::max(std::max<uint64_t>(residue_prepare_bytes(p.res),
                                                       prod),
-                                   residue_step_bytes(p, s + 1, rule));
-    const uint64_t res = limbs_bytes(s + nb) + limbs_bytes(2 * s + 6) + limbs_bytes(s + 3) + limbs_bytes(p.ring) +
-                         limbs_bytes(nb) + engine_hold_bytes(p) +
+                                   residue_step_bytes(p.res, s + 1, nb, rule));
+    const uint64_t res = limbs_bytes(s + nb) + limbs_bytes(2 * s + 6) + limbs_bytes(s + 3) + limbs_bytes(p.res.ring) +
+                         limbs_bytes(nb) + residue_hold_bytes(p.res) +
                          (p.yspec ? p.ysp.table_bytes + take_bytes(p.ysp.spectrum_bytes) : 0) + step;
     p.frame_bytes = limbs_bytes(s + 2) + limbs_bytes(s + 3) + std::max(fpb, res);
     return ok_status();
@@ -352,14 +228,14 @@ void run_single(const div_plan &p, const exec &e, limb *q, limb *r, const limb *
     SBN4_INVARIANT(st.ok(), "div single: the fp division within the plan's quote");
     (void)st;
     grid_limbs(Qe, qn + 2, Z, o, -1);
-    const bool certain = settle(Qe, qn);
+    const bool certain = guard_settle(Qe, qn);
     limb *qc = Qe + 1;
     if (want == residue_want::exact || (want == residue_want::quotient && certain)) {
         std::memcpy(q, qc, qn * sizeof(limb));
         return;
     }
-    limb *X = e.stack.take<limb>(size_t(p.ring)), *R = r ? r : e.stack.take<limb>(nb);
-    const residue_engine eng = engine_prepare(p, e, b);
+    limb *X = e.stack.take<limb>(size_t(p.res.ring)), *R = r ? r : e.stack.take<limb>(nb);
+    const residue_engine eng = residue_prepare(p.res, e, b, nb);
     residue_of(eng, e, X, a, na, qc, qn + 1, b, nb, mul_rule{&tu, p.threads, false}, tu);
     settle_residue(qc, qn + 1, R, X, eng.L, certain, eng.kind, b, nb);
     std::memcpy(q, qc, qn * sizeof(limb));
@@ -432,7 +308,7 @@ void run_blocks(const div_plan &p, const exec &e, limb *q, limb *r, const limb *
     (void)st;
     grid_limbs(Y, s + 3, Z, o, gy);
     limb *W = e.stack.take<limb>(s + nb), *P = e.stack.take<limb>(2 * s + 6), *Qe = e.stack.take<limb>(s + 3);
-    limb *X = e.stack.take<limb>(size_t(p.ring)), *R = e.stack.take<limb>(nb);
+    limb *X = e.stack.take<limb>(size_t(p.res.ring)), *R = e.stack.take<limb>(nb);
     // the estimate by the S kernel's high product where it runs inline (s + 3 <= fp_inline_max: about half the full
     // product, no frame), Y at its grid
     const bool high = s + 3 <= size_t(fp_inline_max);
@@ -446,7 +322,7 @@ void run_blocks(const div_plan &p, const exec &e, limb *q, limb *r, const limb *
     size_t yl = s + 3;
     while (yl > 1 && !Y[yl - 1]) --yl;
     const fx yf{Y, gy + int64_t(yl), uint64_t(yl)};
-    const residue_engine eng = engine_prepare(p, e, b);
+    const residue_engine eng = residue_prepare(p.res, e, b, nb);
     // the first remainder: a's top nb - 1 limbs; the top block takes what the others leave
     std::memcpy(R, a + qn, (nb - 1) * sizeof(limb));
     R[nb - 1] = 0;
@@ -475,7 +351,7 @@ void run_blocks(const div_plan &p, const exec &e, limb *q, limb *r, const limb *
             if (sj < s) std::memset(P + (s + sj + 5), 0, (s - sj) * sizeof(limb));
             std::memcpy(Qe, P + (s + 2), (s + 3) * sizeof(limb));
         }
-        const bool certain = settle(Qe, s + 1);
+        const bool certain = guard_settle(Qe, s + 1);
         limb *qc = Qe + 1;
         if (last && (want == residue_want::exact || (want == residue_want::quotient && certain))) {
             std::memcpy(q + (pos - sj), qc, sj * sizeof(limb));
@@ -622,7 +498,7 @@ status fdiv_residue(const exec &e, limb *q, limb *r, const limb *a, size_t na, c
 }
 
 div_info div_describe(const div_plan &p) noexcept {
-    return {div_method(p.method), residue_kind(p.residue), p.yspec != 0, p.s, p.t, p.ring};
+    return {div_method(p.method), residue_kind(p.res.kind), p.yspec != 0, p.s, p.t, p.res.ring};
 }
 
 const char *div_method_name(div_method m) noexcept {

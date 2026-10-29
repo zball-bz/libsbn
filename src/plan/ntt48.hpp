@@ -78,8 +78,9 @@ inline size_t ntt48_ring_limbs(const ntt48_plan &p) noexcept { return (size_t(1)
 // (min_ring >= an, bn): P mod (2^(64c) - 1) at full length, on `width` team ranks (whole primes per rank, then the emit
 // chunks; 1: the caller alone). Unsupported when none fits (the CRT bound of np primes for these operands, or the Flat
 // length). At most three instance queries: the trunk does not depend on the ring, so the rings of np primes double from
-// the first that may hold min_ring.
-status ntt48_query_ring(size_t an, size_t bn, size_t min_ring, unsigned np, ntt48_plan &, unsigned width = 1) noexcept;
+// the first that may hold min_ring. square: a square (bn = an; execution with b = a).
+status ntt48_query_ring(size_t an, size_t bn, size_t min_ring, unsigned np, ntt48_plan &, unsigned width = 1,
+                        bool square = false) noexcept;
 
 // The middle product by the transposed truncated transforms (v3's SBN3_PRODUCT_TMP; docs/design/mulmid.md), an >= bn
 // (a the long side): r[0 .. an-bn+1) = floor(a*b / B^(bn-1)) + c mod B^(an-bn+1), c = -1 or 0. np primes; Flat on

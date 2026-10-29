@@ -1,0 +1,18 @@
+{
+ "name": "perf_sqrt_v4",
+ "stripped_sha256": "9731bb4b86bd08794cd690c58c039beaf84330472bace1bbdd410edadf8eb2f7",
+ "library_sha256": "6f1757ba782170ea2d174a2e29c3366c6f0342a7630f4f5066e00ee90528e635",
+ "library": "build/native/libsbn4.a",
+ "variant": "native",
+ "compiler": {
+  "cc": "Ubuntu clang version 21.1.8 (6ubuntu1)",
+  "cxx": "Ubuntu clang version 21.1.8 (6ubuntu1)",
+  "ar": "Ubuntu LLVM version 21.1.8"
+ },
+ "sources": {
+  "bench/perf/harness.cpp": "50afad462b71abbaa2647e5cf0b1fe15079c4a7985d32e695016f48d7a0affca",
+  "bench/ops/sqrt.cpp": "984607131cd1d4a94112332f894f92487ebba4522c43cf44375b63409845a592",
+  "tests/support/allocation_watch.cpp": "682c276f5075981f5e6e95e288594b17baa199c357df70033c60b01f65bd9b08"
+ },
+ "link_archives": {}
+}

@@ -713,9 +713,10 @@ def report(args):
               f'n <= {args.norm_max} compared in cycles, above in time')
     moved = []
     size = lambda c: cases[c][2] if cases[c][0] == 'mulmid' else cases[c][1]   # mulmid: (2n - 1) x n by n
-    for op in ('mul', 'sqr', 'mulmid'):
-        if not any(o == op for o, _, _ in cases.values()):
-            continue
+    # the products first, then any other operation in the set (no routes: one family, its bands; e.g. sqrtrem)
+    ops = [o for o in ('mul', 'sqr', 'mulmid') if any(c[0] == o for c in cases.values())]
+    ops += sorted({c[0] for c in cases.values()} - set(ops))
+    for op in ops:
         fams = {}
         for cid, (o, an, bn) in cases.items():
             if o != op or not all(cid in A[r] and cid in B[r] for r in range(n)):

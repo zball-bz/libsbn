@@ -210,6 +210,18 @@
    ]
   },
   {
+   "name": "sqrt_gate",
+   "sources": [
+    {
+     "path": "tests/gate/sqrt_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
    "name": "fp_sqrt_large_gate",
    "sources": [
     {
