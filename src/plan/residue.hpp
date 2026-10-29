@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// The residue of an estimate (docs/design/div.md section 1, docs/design/sqrt.md): X = (W - u v) mod M for an estimate u
+// of a quotient (v the divisor) or of a root (v = u), on the product its plan names: low, M = B^L (plan/fold.hpp mullo;
+// a square when u is v); ring, M = B^L - 1 on a PQ16 shape's ring with v's spectrum stored once (plan/spectrum.hpp);
+// ntt48_ring, M = B^L - 1 on an NTT48 Flat ring (plan/ntt48.hpp, where no PQ16 shape holds it). The caller picks L and
+// the kind (its own rule; a ring holds L >= max(un, vn) limbs) and settles the sign. Temporaries from e.stack, rewound
+// before return; the _bytes functions quote them.
+#pragma once
+#include "plan/exec.hpp"
+#include "plan/mul.hpp"
+#include "plan/ntt48.hpp"
+#include "plan/spectrum.hpp"
+
+namespace sbn4::plan {
+
+enum class residue_kind : uint8_t { low = 0, ring = 1, ntt48_ring = 2 };
+
+// The residue's plan value (part of the callers' plans: typed, fixed size, every byte defined).
+struct residue_plan {
+    uint64_t ring;            // L: the modulus' limbs (low: B^L; a ring: the shape's ring)
+    uint8_t kind;             // residue_kind
+    uint8_t reserved[7];
+    spectrum_plan sp;         // ring: the spectrum plan
+    ntt48_plan nt;            // ntt48_ring: the Flat ring
+};
+static_assert(std::is_trivially_copyable_v<residue_plan>);
+
+// The low product on L limbs.
+void residue_low(residue_plan &, size_t L) noexcept;
+// A PQ16 ring of at least max(un, vn) limbs for un x vn where a shape runs it; false (the plan untouched) where none.
+bool residue_ring(residue_plan &, size_t un, size_t vn, const tuning &tu) noexcept;
+// An NTT48 Flat ring of at least max(un, vn) limbs, of the primes whose ring costs least (primes times slots: with the L
+// tier rule's primes alone the ring doubled at some lengths); false where none.
+bool residue_ntt48_ring(residue_plan &, size_t un, size_t vn) noexcept;
+
+// What the engine holds while its uses run (tables, v's spectrum), what preparing it takes on top (the forward), and
+// what one residue_of takes (P, the product's frame; square: u is v), alignment included.
+uint64_t residue_hold_bytes(const residue_plan &) noexcept;
+uint64_t residue_prepare_bytes(const residue_plan &) noexcept;
+uint64_t residue_step_bytes(const residue_plan &, size_t un, size_t vn, const mul_rule &, bool square = false) noexcept;
+
+// The engine of one plan for one v: its tables and v's spectrum (a ring) on e.stack (the caller's scope keeps them).
+struct residue_engine {
+    residue_kind kind;
+    size_t L;
+    const spectrum_plan *sp;
+    const void *tab;
+    void *vs;
+    const ntt48_plan *nt;
+};
+residue_engine residue_prepare(const residue_plan &, const exec &e, const core::limb *v, size_t vn) noexcept;
+
+// X[0 .. L) = (W - u v) mod M, canonical (M = B^L, resp. B^L - 1: zero as zero): W of wn limbs, u of un limbs (un <= L on
+// a ring), v of vn limbs (the engine's v). A square when u is v (un = vn).
+void residue_of(const residue_engine &, const exec &e, core::limb *X, const core::limb *W, size_t wn, const core::limb *u,
+                size_t un, const core::limb *v, size_t vn, const mul_rule &, const tuning &tu) noexcept;
+
+}  // namespace sbn4::plan

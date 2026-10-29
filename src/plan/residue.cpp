@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// The residue of an estimate (plan/residue.hpp; moved from plan/div.cpp, 2026-10-29).
+#include "plan/residue.hpp"
+#include "plan/fold.hpp"
+#include <algorithm>
+#include <cstring>
+
+namespace sbn4::plan {
+
+namespace {
+
+using core::limb;
+
+constexpr uint64_t limbs_bytes(uint64_t n) noexcept { return n ? take_bytes(n * sizeof(limb)) : 0; }
+
+// x[0 .. L) = w[0 .. wn) mod (B^L - 1), either representative of zero.
+void fold_ring(limb *x, const limb *w, size_t wn, size_t L) noexcept {
+    const size_t first = std::min(wn, L);
+    std::memcpy(x, w, first * sizeof(limb));
+    if (first < L) std::memset(x + first, 0, (L - first) * sizeof(limb));
+    for (size_t at = L; at < wn; at += L) {
+        const size_t len = std::min(L, wn - at);
+        limb c = core::add_n(x, x, w + at, len);
+        if (c && len < L) c = core::add_1(x + len, L - len, c);
+        while (c) c = core::add_1(x, L, c);   // B^L = 1 (mod B^L - 1)
+    }
+}
+
+}  // namespace
+
+void residue_low(residue_plan &p, size_t L) noexcept {
+    p = residue_plan{};
+    p.kind = uint8_t(residue_kind::low);
+    p.ring = L;
+}
+
+bool residue_ring(residue_plan &p, size_t un, size_t vn, const tuning &tu) noexcept {
+    const spectrum_use use{uint64_t(un), uint64_t(vn), spectrum_mode::ring};
+    spectrum_plan sp{};
+    if (!spectrum_query(std::max<uint64_t>(vn, un), &use, 1, sp, tu).ok()) return false;
+    p = residue_plan{};
+    p.kind = uint8_t(residue_kind::ring);
+    p.ring = sp.ring;
+    p.sp = sp;
+    return true;
+}
+
+bool residue_ntt48_ring(residue_plan &p, size_t un, size_t vn) noexcept {
+    const uint64_t c0 = std::max<uint64_t>(vn, un);
+    uint64_t best = UINT64_MAX;
+    residue_plan out{};
+    for (unsigned np = 4; np <= 10; ++np) {
+        ntt48_plan q{};
+        if (!ntt48_query_ring(un, vn, size_t(c0), np, q).ok()) continue;
+        const uint64_t cost = uint64_t(np) << q.row_log;
+        if (cost >= best) continue;
+        best = cost;
+        out.kind = uint8_t(residue_kind::ntt48_ring);
+        out.ring = ntt48_ring_limbs(q);
+        out.nt = q;
+    }
+    if (best == UINT64_MAX) return false;
+    p = out;
+    return true;
+}
+
+uint64_t residue_hold_bytes(const residue_plan &p) noexcept {
+    if (residue_kind(p.kind) == residue_kind::ntt48_ring) return take_bytes(p.nt.table_bytes);
+    if (residue_kind(p.kind) != residue_kind::ring) return 0;
+    return p.sp.table_bytes + take_bytes(p.sp.spectrum_bytes);
+}
+
+uint64_t residue_prepare_bytes(const residue_plan &p) noexcept {
+    return residue_kind(p.kind) == residue_kind::ring ? p.sp.forward_bytes : 0;
+}
+
+uint64_t residue_step_bytes(const residue_plan &p, size_t un, size_t vn, const mul_rule &rule, bool square) noexcept {
+    const size_t L = size_t(p.ring);
+    if (residue_kind(p.kind) == residue_kind::low) return limbs_bytes(L) + mullo_need(un, vn, L, square, rule).frame;
+    if (residue_kind(p.kind) == residue_kind::ntt48_ring)
+        return limbs_bytes(L) + p.nt.work_bytes + (p.nt.work_alignment > 64 ? p.nt.work_alignment : 64) - 1;
+    return limbs_bytes(L) + p.sp.apply_bytes;
+}
+
+residue_engine residue_prepare(const residue_plan &p, const exec &e, const limb *v, size_t vn) noexcept {
+    residue_engine R{residue_kind(p.kind), size_t(p.ring), nullptr, nullptr, nullptr, nullptr};
+    if (R.kind == residue_kind::ntt48_ring) {
+        R.nt = &p.nt;
+        frame tables(e.stack.take(size_t(p.nt.table_bytes), 64), size_t(p.nt.table_bytes));
+        R.tab = ntt48_prepare(p.nt, tables, e.team);
+        return R;
+    }
+    if (R.kind != residue_kind::ring) return R;
+    R.sp = &p.sp;
+    R.tab = spectrum_tables(p.sp, e.stack, e.team);
+    R.vs = e.stack.take(size_t(p.sp.spectrum_bytes), 64);
+    spectrum_forward(p.sp, R.tab, e, R.vs, v, vn);
+    return R;
+}
+
+void residue_of(const residue_engine &R, const exec &e, limb *X, const limb *W, size_t wn, const limb *u, size_t un,
+                const limb *v, size_t vn, const mul_rule &rule, const tuning &tu) noexcept {
+    const size_t L = R.L;
+    frame_scope scope(e.stack);
+    limb *P = e.stack.take<limb>(L);
+    if (R.kind == residue_kind::low) {
+        mullo(e, P, u, un, v, vn, L, u == v && un == vn, rule);
+        const size_t w = std::min(wn, L);
+        std::memcpy(X, W, w * sizeof(limb));
+        if (w < L) std::memset(X + w, 0, (L - w) * sizeof(limb));
+        (void)core::sub_n(X, X, P, L);
+        return;
+    }
+    fold_ring(X, W, wn, L);
+    if (R.kind == residue_kind::ntt48_ring) {
+        void *work = e.stack.take(R.nt->work_bytes, R.nt->work_alignment < 64 ? 64 : R.nt->work_alignment);
+        ntt48_execute(*R.nt, R.tab, P, u, v, work, e.team);
+    } else {
+        spectrum_apply(*R.sp, R.tab, e, P, u, un, R.vs, v, vn, spectrum_mode::ring, tu);
+    }
+    if (core::sub_n(X, X, P, L)) (void)core::sub_1(X, L, 1);   // + B^L - 1: P < B^L - 1, so no second borrow
+    size_t i = 0;
+    while (i < L && X[i] == ~limb(0)) ++i;
+    if (i == L) std::memset(X, 0, L * sizeof(limb));
+}
+
+}  // namespace sbn4::plan

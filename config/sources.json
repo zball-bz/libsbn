@@ -441,6 +441,15 @@
    ]
   },
   {
+   "path": "src/plan/residue.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "extra_flags": [
+    "-falign-functions=64"
+   ]
+  },
+  {
    "path": "src/plan/spectrum.cpp",
    "language": "cxx",
    "group": "native",

@@ -10,6 +10,7 @@
 // (core::div_short). Contract 05: the query is pure and quotes exactly, execution never fails. Callers use api/div.hpp.
 #pragma once
 #include "plan/fp.hpp"
+#include "plan/residue.hpp"
 #include "plan/spectrum.hpp"
 
 namespace sbn4::plan {
@@ -34,9 +35,9 @@ enum class div_method : uint8_t {
     hensel = 5,   // divexact only: the whole quotient by the Hensel schoolbook (core/bdiv.hpp) of a' and b' as for halves:
                   // linear in na for a fixed nb, no frame
 };
-// The residue's product: low, mod B^L by plan::mullo; ring, mod (B^L - 1) on a PQ16 shape's ring (b's spectrum once);
-// ntt48_ring, mod (B^L - 1) on an NTT48 Flat ring (where no PQ16 shape holds the residue: from about 100K limbs).
-enum class residue_kind : uint8_t { low = 0, ring = 1, ntt48_ring = 2 };
+// The residue's product (plan/residue.hpp residue_kind): low, mod B^L by plan::mullo; ring, mod (B^L - 1) on a PQ16
+// shape's ring (b's spectrum once); ntt48_ring, mod (B^L - 1) on an NTT48 Flat ring (where no PQ16 shape holds the
+// residue: from about 100K limbs).
 
 // The dispatch (measured at bh's pinned clock: docs/design/div.md section 5, bench/runs/2026-10-29_div).
 // - school: a quotient of at most div_school_area / nb limbs (for the quotient alone: on divisors of at most
@@ -75,16 +76,14 @@ struct div_plan {
     uint64_t na, nb;          // as queried
     uint64_t s, t;            // blocks: t blocks of s limbs (the top one takes the rest, at most s); single: qn, 1;
                               // halves: the Hensel limbs, 1
-    uint64_t ring;            // the residue's limbs L (ring: the shape's ring)
     uint64_t frame_bytes;     // value-stack bytes execution takes: an exact upper bound, alignment included
     uint32_t threads;         // the widest team the products may use
     uint8_t method;           // div_method
     uint8_t want;             // residue_want
-    uint8_t residue;          // residue_kind
     uint8_t yspec;            // blocks: the estimate's products on Y's stored spectrum (ysp)
-    spectrum_plan sp;         // ring: the residue's spectrum plan
+    uint8_t reserved;
+    residue_plan res;         // the residue's product
     spectrum_plan ysp;        // yspec: the estimate's (W's top limbs, fresh, times Y, stored: linear)
-    ntt48_plan nt;            // ntt48_ring: the residue's Flat ring
 };
 static_assert(std::is_trivially_copyable_v<div_plan>);
 
