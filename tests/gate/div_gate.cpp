@@ -13,6 +13,7 @@
 // of exactly the quote.
 #include "api/div.hpp"
 #include "api/mul.hpp"
+#include "core/bdiv.hpp"
 #include "plan/bdiv.hpp"
 #include "region/region.hpp"
 #include "support/gate.hpp"
@@ -103,6 +104,11 @@ void hensel(size_t m, size_t bn, size_t school_max, unsigned pattern) {
         bdiv_q(sbn4::exec{f}, q.data(), a.data(), b.data(), bn, m, rule, school_max);
         CHECK(allocation_watch_stop() == 0 && f.used() == 0);
         CHECK_MSG(low(q) == a, "bdiv_q h %zu bn %zu school_max %zu", m, bn, school_max);
+    }
+    if (bn <= sbn4::core::bdiv_u52_bn) {   // the IFMA schoolbook, in place
+        vec u(a);
+        sbn4::core::bdiv_q_u52(u.data(), m, b.data(), bn);
+        CHECK_MSG(low(u) == a, "bdiv_q_u52 h %zu bn %zu", m, bn);
     }
     ++hensels;
 }
@@ -307,6 +313,24 @@ int main() {
     for (size_t m : {size_t(1000), size_t(3001), size_t(12000)})
         for (size_t bn : {size_t(7), m / 3, m})
             if (!slow || m < 5000) hensel(m, bn, sbn4::plan::bdiv_school_max, unsigned(bn) % 8);
+    // the IFMA schoolbook at every vector count (divisors to 32 limbs: 1..6 vectors), every pattern
+    for (size_t bn : {size_t(1), size_t(2), size_t(3), size_t(4), size_t(5), size_t(6), size_t(7), size_t(8), size_t(9),
+                      size_t(12), size_t(13), size_t(15), size_t(16), size_t(19), size_t(20), size_t(25), size_t(26),
+                      size_t(31), size_t(32)})
+        for (size_t m : {size_t(1), size_t(2), size_t(3), size_t(4), size_t(5), size_t(7), size_t(13), size_t(14), size_t(33),
+                         size_t(100), size_t(257), size_t(2000)})
+            for (unsigned pattern = 0; pattern < (m <= 100 ? 8u : 2u); ++pattern) {
+                vec a(m), b(bn), u, w(m);
+                fill(a.data(), m, pattern / 2 + 1);
+                fill(b.data(), bn, pattern);
+                b[0] |= 1;
+                u = a;
+                vec r(a);
+                sbn4::core::bdiv_q_school(w.data(), r.data(), b.data(), bn, m, sbn4::core::binvert_limb(b[0]));
+                sbn4::core::bdiv_q_u52(u.data(), m, b.data(), bn);
+                CHECK_MSG(u == w, "bdiv_q_u52 against the schoolbook: h %zu bn %zu pattern %u", m, bn, pattern);
+                ++hensels;
+            }
     // small shapes: every method, every pattern
     for (size_t nb : {size_t(1), size_t(2), size_t(3), size_t(4), size_t(6), size_t(7), size_t(17), size_t(31), size_t(33), size_t(64),
                       size_t(192), size_t(193)})

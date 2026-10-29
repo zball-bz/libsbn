@@ -21,6 +21,8 @@ ab（新旧分派同一次运行逐点比）→ `ab.tsv`。列：grid nb qn …�
 10-29 晚（divexact 两头各算一半）：hensel（Hensel 除法按学校法上限）→ `hensel2.tsv`；halves（切分比例）→ `halves2.tsv`；
 hshort（短除数长商：hensel 对学校法、多块、一块）→ `hshort.tsv`；abx（divexact 新旧分派同一次运行逐点比，输入是真的
 整倍数）→ `abx2.tsv`；hq（查询和执行分开计时）只在对话里用过。
+10-29 晚（IFMA 的 Hensel 内核）：hu52（标量对 IFMA，各带 a 的拷贝）→ `hu52c.tsv`；abx 重跑 → `abx4.tsv`。内核变体的
+独立微基准（两位一步、寄存器窗口的标量版）在对话的草稿目录里，没有留下。
 结论和数字在 docs/design/div.md §5。`probe.cpp` 链接 build/native/libsbn4.a；二进制不保留。
 
 ## bh

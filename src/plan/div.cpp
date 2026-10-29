@@ -250,6 +250,13 @@ uint64_t block_count(size_t qn, size_t nb, residue_want want) noexcept {
     return std::max<uint64_t>(1, (2 * uint64_t(qn) + target) / (2 * target));
 }
 
+// hensel: a short quotient, a small area or a short divisor's mid-length quotient that the blocks would take (above
+// 2 div_block_min quotient limbs; plan/div.hpp).
+bool hensel_fits(size_t qn, size_t nb) noexcept {
+    return qn <= div_hensel_qn || qn * nb <= div_hensel_area ||
+           (nb <= div_hensel_nb && qn > 2 * div_block_min && qn <= div_hensel_mid);
+}
+
 // halves: the Hensel limbs of the dispatch's split, 0 outside its range (plan/div.hpp; probe halves, pinned clock: the split
 // at qn / 2 0.75 of the fdiv alone for 200..1500 quotient limbs to nb, 0.95 above; qn / 3 to 2 nb on short divisors).
 size_t halves_split(size_t qn, size_t nb) noexcept {
@@ -368,13 +375,16 @@ void shift_down(limb *dst, const limb *src, size_t sn, size_t n, unsigned v) noe
 
 void run_hensel(const div_plan &p, limb *q, const limb *a, const limb *b) noexcept {
     const size_t na = size_t(p.na), nb = size_t(p.nb), qn = na - nb + 1, bn = std::min(qn, nb);
-    limb bb[div_hensel_qn];   // min(qn, nb) <= div_hensel_qn (plan/div.hpp)
+    limb bb[div_hensel_nb];   // min(qn, nb) <= div_hensel_nb (plan/div.hpp)
     size_t z = 0;
     while (!b[z]) ++z;
     const unsigned v = unsigned(__builtin_ctzll(b[z]));
     shift_down(bb, b + z, nb - z, bn, v);
     shift_down(q, a + z, na - z, qn, v);
-    core::bdiv_q_school(q, q, bb, bn, qn, core::binvert_limb(bb[0]));
+    // probe hu52 (pinned clock): the IFMA kernel 0.6-0.9 of the scalar one from 10 divisor limbs on 64 quotient limbs and
+    // more, 1.0-1.5x slower on short quotients (its setup)
+    if (bn >= div_hensel_u52_nb && qn >= div_hensel_u52_qn) core::bdiv_q_u52(q, qn, bb, bn);
+    else core::bdiv_q_school(q, q, bb, bn, qn, core::binvert_limb(bb[0]));
 }
 
 void run_halves(const div_plan &p, const exec &e, limb *q, const limb *a, const limb *b, const tuning &tu) noexcept {
@@ -485,7 +495,7 @@ div_method div_method_for(size_t na, size_t nb, residue_want want) noexcept {
     if (nb <= 2) return div_method::word;
     const size_t qn = na - nb + 1;
     if (want == residue_want::exact) {
-        if (qn <= div_hensel_qn || qn * nb <= div_hensel_area) return div_method::hensel;
+        if (hensel_fits(qn, nb)) return div_method::hensel;
         if (halves_split(qn, nb)) return div_method::halves;
     }
     if (qn <= div_school_area / nb || (nb <= div_school_nb && qn <= div_school_qn)) return div_method::school;
@@ -530,7 +540,7 @@ status div_query_method(size_t na, size_t nb, residue_want want, div_method m, s
         st = halves_quote(p, tu);
         break;
     case div_method::hensel:
-        if (want != residue_want::exact || (qn > div_hensel_qn && qn * nb > div_hensel_area)) return unsupported();
+        if (want != residue_want::exact || !hensel_fits(qn, nb)) return unsupported();
         break;
     }
     if (!st.ok()) return st;

@@ -5,6 +5,7 @@
 // usage: probe GRID   (school | blocks | small | tiny | mid | ring | want | ab | hensel | halves | fresh | pts)
 #include "api/div.hpp"
 #include "api/mul.hpp"
+#include "core/bdiv.hpp"
 #include "plan/bdiv.hpp"
 #include "region/region.hpp"
 #include <algorithm>
@@ -405,6 +406,25 @@ int main(int argc, char **argv) {
                     std::printf("hshort\t%zu\t%zu\t%s\t%.1f\n", nb, na - nb + 1, div_method_name(m), t);
                     std::fflush(stdout);
                 }
+            }
+    } else if (g == "hu52") {   // the Hensel schoolbook: scalar (submul_1) against IFMA, each with the copy of a
+        for (size_t bn : {1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 28, 32})
+            for (size_t h : {4, 8, 16, 32, 64, 256, 1024, 4096}) {
+                vec a(h), b(bn), q(h), r(h);
+                for (auto &x : a) x = rnd();
+                for (auto &x : b) x = rnd();
+                b[0] |= 1;
+                const limb dinv = sbn4::core::binvert_limb(b[0]);
+                const double ts = bench([&] {
+                    std::memcpy(r.data(), a.data(), h * 8);
+                    sbn4::core::bdiv_q_school(q.data(), r.data(), b.data(), bn, h, dinv);
+                });
+                const double tu = bench([&] {
+                    std::memcpy(q.data(), a.data(), h * 8);
+                    sbn4::core::bdiv_q_u52(q.data(), h, b.data(), bn);
+                });
+                std::printf("hu52\t%zu\t%zu\t%.1f\t%.1f\n", bn, h, ts, tu);
+                std::fflush(stdout);
             }
     } else if (g == "ring") {   // the residue: low against a ring
         for (size_t nb : {96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 4096, 8192, 32768})

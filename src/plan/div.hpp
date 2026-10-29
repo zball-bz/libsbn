@@ -48,8 +48,11 @@ enum class residue_kind : uint8_t { low = 0, ring = 1, ntt48_ring = 2 };
 //   div_ring_min one block to nb quotient limbs (below, the remainder's rule).
 // - the residue on a ring from div_ring_min divisor limbs where the estimate has at least nb / 4 limbs (nb / 8 from
 //   div_ring_short).
-// - divexact: hensel for quotients of at most div_hensel_qn limbs or of at most div_hensel_area limb products qn nb
-//   (above two divisor limbs; scalar, so the u52 blocks win beyond);
+// - divexact: hensel for quotients of at most div_hensel_qn limbs, of at most div_hensel_area limb products qn nb, or
+//   where the blocks would take a divisor of at most div_hensel_nb limbs, to div_hensel_mid quotient limbs (above two
+//   divisor limbs; probe abx: 0.88-0.96 of the blocks there, 1.07-1.33 of the single block below): the IFMA kernel from
+//   div_hensel_u52_nb divisor and div_hensel_u52_qn quotient limbs, else the scalar one (beyond, the u52 blocks are as
+//   fast or faster);
 //   halves from div_halves_qn quotient limbs to nb (to 2 nb below div_halves_short divisor limbs, 3 nb / 2 below
 //   div_halves_mid), the low half qn / 2 limbs (qn / 3 above 3 nb / 2); the rest as the quotient's.
 inline constexpr size_t div_school_nb = 6, div_school_qn = 64, div_school_area = 192;
@@ -58,8 +61,10 @@ inline constexpr size_t div_ring_min = 384, div_ring_short = 1024;
 // Where no PQ16 shape holds the residue, an NTT48 ring from this divisor for estimates of at least nb / 2 limbs (else
 // the low product).
 inline constexpr size_t div_ntt48_ring_min = 16384;
-inline constexpr size_t div_hensel_qn = 32, div_hensel_area = 768;
-static_assert(div_hensel_area / (div_hensel_qn + 1) <= div_hensel_qn, "hensel: b' within div_hensel_qn limbs");
+inline constexpr size_t div_hensel_qn = 32, div_hensel_area = 768, div_hensel_nb = 32, div_hensel_mid = 128;
+inline constexpr size_t div_hensel_u52_nb = 10, div_hensel_u52_qn = 48;
+static_assert(div_hensel_area / (div_hensel_qn + 1) <= div_hensel_nb && div_hensel_qn <= div_hensel_nb,
+              "hensel: b' within div_hensel_nb limbs");
 inline constexpr size_t div_halves_qn = 200, div_halves_short = 512, div_halves_mid = 1536;
 
 // The plan value (contract 05: typed, fixed size, every byte defined).
