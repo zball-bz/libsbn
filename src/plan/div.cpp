@@ -261,7 +261,7 @@ bool hensel_fits(size_t qn, size_t nb) noexcept {
 // at qn / 2 0.75 of the fdiv alone for 200..1500 quotient limbs to nb, 0.95 above; qn / 3 to 2 nb on short divisors).
 size_t halves_split(size_t qn, size_t nb) noexcept {
     if (qn < div_halves_qn) return 0;
-    if (qn <= nb || (nb < div_halves_mid && 2 * qn <= 3 * nb)) return (qn + 1) / 2;
+    if (qn <= nb + 1 || (nb < div_halves_mid && 2 * qn <= 3 * nb)) return (qn + 1) / 2;   // qn <= nb + 1: na <= 2 nb
     return nb < div_halves_short && qn <= 2 * nb ? (qn + 2) / 3 : 0;
 }
 

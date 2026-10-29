@@ -53,8 +53,8 @@ enum class residue_kind : uint8_t { low = 0, ring = 1, ntt48_ring = 2 };
 //   divisor limbs; probe abx: 0.88-0.96 of the blocks there, 1.07-1.33 of the single block below): the IFMA kernel from
 //   div_hensel_u52_nb divisor and div_hensel_u52_qn quotient limbs, else the scalar one (beyond, the u52 blocks are as
 //   fast or faster);
-//   halves from div_halves_qn quotient limbs to nb (to 2 nb below div_halves_short divisor limbs, 3 nb / 2 below
-//   div_halves_mid), the low half qn / 2 limbs (qn / 3 above 3 nb / 2); the rest as the quotient's.
+//   halves from div_halves_qn quotient limbs to nb + 1 (na <= 2 nb; to 2 nb below div_halves_short divisor limbs,
+//   3 nb / 2 below div_halves_mid), the low half qn / 2 limbs (qn / 3 above 3 nb / 2); the rest as the quotient's.
 inline constexpr size_t div_school_nb = 6, div_school_qn = 64, div_school_area = 192;
 inline constexpr size_t div_block_min = 32, div_block_mid = 256;
 inline constexpr size_t div_ring_min = 384, div_ring_short = 1024;

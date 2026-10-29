@@ -58,7 +58,8 @@ a 有 na 个 limb，b 有 nb 个（最高 limb 非零），qn = na − nb + 1。
 - divexact（nb ≥ 3）：
   - qn ≤ 32、qn·nb ≤ 768，或 nb ≤ 32 且 64 < qn ≤ 128（原来走多块的地方）：hensel（Hensel 学校法，整个商从底下算，
     线性，不要帧；bn′ ≥ 10 且 qn ≥ 48 时用 IFMA 内核）；
-  - qn ≥ 200 且 qn ≤ nb（nb < 1536 时到 1.5 nb，nb < 512 时到 2 nb）：halves，低半段 qn/2 个 limb（超过 1.5 nb 时 qn/3）；
+  - qn ≥ 200 且 qn ≤ nb + 1，即 na ≤ 2nb（nb < 1536 时到 1.5 nb，nb < 512 时到 2 nb）：halves，低半段 qn/2 个 limb（超过 1.5 nb
+    时 qn/3）。原来写的是 qn ≤ nb，bh 的比值 2（na = 2nb，qn = nb + 1）正好落在外面（v4-1029e 在 2049 以上和诊断臂一样）；
   - 其余照 div 的分派（一块或多块）。
 
 ## 4. 代价（4n/3n 的估算，以 mul(n) 为单位，FFT 段）
