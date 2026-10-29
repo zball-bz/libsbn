@@ -23,6 +23,21 @@ uint64_t radix_parse_int_bytes(unsigned base, uint64_t count, const mul_rule &) 
 bool radix_parse_int(const exec &e, core::limb *out, const uint8_t *digits, uint64_t count, const core::radix::DigitPlan &,
                      const mul_rule &) noexcept;
 
+// Fixed-point parsing (section 4): M = floor(value 2^bits), exactly, of int_digits digits before the point and
+// frac_digits after it (digits[0 .. int_digits + frac_digits), MSD first, no point). The integer part I by
+// radix_parse_int, shifted by `bits`; the fraction part F of f = frac_digits digits by one integer division (plan::div,
+// the residue only where the guard limb cannot decide):
+//     floor(F 2^bits / b^f) = floor((F + b^f) 2^(bits - t f) / o^f) - 2^bits,    b = 2^t o,
+// a right shift when bits < t f (floors compose). The added b^f (a leading digit 1) fixes the dividend's length to two
+// values, so the division's frame is quoted exactly. out has radix_parse_fraction_limbs limbs (M < b^int_digits 2^bits),
+// all written; false when a byte is not a digit (out unspecified; radix_first_invalid over the whole string finds it).
+// Bases 3..63 that are not powers of two; int_digits + frac_digits >= 1.
+size_t radix_parse_fraction_limbs(unsigned base, uint64_t int_digits, uint64_t bits) noexcept;
+uint64_t radix_parse_fraction_bytes(unsigned base, uint64_t int_digits, uint64_t frac_digits, uint64_t bits,
+                                    const mul_rule &) noexcept;
+bool radix_parse_fraction(const exec &e, core::limb *out, const uint8_t *digits, uint64_t int_digits, uint64_t frac_digits,
+                          uint64_t bits, const core::radix::DigitPlan &, const mul_rule &) noexcept;
+
 // The first byte of digits[0 .. count) that is not a digit of the plan; count when all are.
 uint64_t radix_first_invalid(const uint8_t *digits, uint64_t count, const core::radix::DigitPlan &) noexcept;
 

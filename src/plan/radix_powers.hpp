@@ -17,6 +17,12 @@ const core::limb *radix_seed_power(unsigned odd, unsigned k) noexcept;   // k = 
 uint64_t radix_power_bytes(const core::radix::base_info &, uint64_t m, const mul_rule &) noexcept;
 void radix_power(const exec &e, core::limb *r, const core::radix::base_info &, uint64_t m, const mul_rule &) noexcept;
 
+// r[0 .. radix_odd_power_limbs(count)) = o^count, count >= 1: P(count / 64) times o^(count mod 64) (at most 6 limbs);
+// the room is P's capacity plus the small factor's limbs (the top limbs may be zero).
+size_t radix_odd_power_limbs(const core::radix::base_info &, uint64_t count) noexcept;
+uint64_t radix_odd_power_bytes(const core::radix::base_info &, uint64_t count, const mul_rule &) noexcept;
+void radix_odd_power(const exec &e, core::limb *r, const core::radix::base_info &, uint64_t count, const mul_rule &) noexcept;
+
 // r[0 .. power_limbs(2m)) = P(m)^2 from p = P(m) at its capacity; r has room for 2 power_limbs(m) limbs.
 uint64_t radix_power_square_bytes(const core::radix::base_info &, uint64_t m, const mul_rule &) noexcept;
 void radix_power_square(const exec &e, core::limb *r, const core::limb *p, const core::radix::base_info &, uint64_t m,

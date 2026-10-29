@@ -2,8 +2,9 @@
 // Integer parsing (plan/radix_parse.hpp, docs/design/radix.md section 4).
 #include "plan/radix_parse.hpp"
 #include "core/word.hpp"
+#include "plan/div.hpp"
+#include "plan/radix_powers.hpp"
 #include <algorithm>
-#include <array>
 #include <cstring>
 
 namespace sbn4::plan {
@@ -16,32 +17,6 @@ using u128 = unsigned __int128;
 
 constexpr uint64_t limbs_bytes(uint64_t n) noexcept { return n ? take_bytes(n * sizeof(limb)) : 0; }
 constexpr uint64_t leaf_digits = 128;   // one parse_integer_blocks block
-
-// o^64 and o^128 for odd o in 3..63, at compile time (31 x 18 limbs).
-struct seed_powers {
-    limb p1[6], p2[12];
-};
-consteval std::array<seed_powers, 64> make_seeds() {
-    std::array<seed_powers, 64> out{};
-    for (unsigned o = 3; o < 64; o += 2) {
-        limb x[12] = {1};
-        size_t n = 1;
-        for (unsigned j = 1; j <= 128; ++j) {
-            u128 carry = 0;
-            for (size_t i = 0; i < n; ++i) {
-                const u128 t = u128(x[i]) * o + carry;
-                x[i] = limb(t);
-                carry = t >> 64;
-            }
-            if (carry) x[n++] = limb(carry);
-            if (j == 64)
-                for (size_t i = 0; i < 6; ++i) out[o].p1[i] = x[i];
-        }
-        for (size_t i = 0; i < 12; ++i) out[o].p2[i] = x[i];
-    }
-    return out;
-}
-constexpr auto seeds = make_seeds();
 
 // The tree's sizes, all from the logarithm bounds (deterministic, so the quote is exact).
 struct geometry {
@@ -119,6 +94,110 @@ bool node(const run &r, limb *out, uint64_t at, uint64_t count) noexcept {
     return true;
 }
 
+// The fraction part of radix_parse_fraction: f digits at `bits` bits. X = F + b^f (f + 1 digits, xl limbs) sits at limb
+// `at` of the dividend buffer (nbuf limbs); the dividend A = X 2^s has between a_lo and a_hi bits (X in [b^f, 2 b^f)),
+// the divisor o^f between q_lo and q_hi; the quote covers every pair of their limb counts.
+struct fraction_shape {
+    cr::base_info b;
+    uint64_t f, bits;
+    int64_t s;
+    size_t xl, at, nbuf, qc, na_lo, na_hi, nb_lo, nb_hi, qn;
+    uint64_t power_bytes, parse_bytes, div_frame;
+};
+void fraction_shape_of(fraction_shape &fs, unsigned base, uint64_t f, uint64_t bits, const mul_rule &rule) noexcept {
+    (void)cr::base_info_of(base, fs.b);
+    fs.f = f, fs.bits = bits;
+    fs.s = int64_t(bits) - int64_t(fs.b.twos) * int64_t(f);
+    fs.xl = radix_int_limbs(base, f + 1);
+    fs.at = fs.s >= 0 ? size_t(fs.s / 64) : 0;
+    fs.nbuf = fs.s >= 0 ? fs.at + fs.xl + 1 : fs.xl;
+    fs.qc = radix_odd_power_limbs(fs.b, f);
+    const auto low = [&](const cr::binary_log_bound &l) { return uint64_t((u128(l.floor_q56) * f) >> 56) + 1; };
+    const int64_t a_lo = int64_t(low(fs.b.base_bound)) + fs.s, a_hi = int64_t(cr::power_bits(fs.b.base_bound, f)) + 1 + fs.s;
+    SBN4_INVARIANT(a_lo >= 1, "radix parse: the dividend is at least o^f 2^bits");
+    fs.na_lo = cr::limbs_for_bits(uint64_t(a_lo)), fs.na_hi = cr::limbs_for_bits(uint64_t(a_hi));
+    fs.nb_lo = cr::limbs_for_bits(low(fs.b.odd_bound));
+    fs.nb_hi = std::min(fs.qc, cr::limbs_for_bits(cr::power_bits(fs.b.odd_bound, f)));
+    fs.qn = fs.na_hi - fs.nb_lo + 1;
+    fs.power_bytes = radix_odd_power_bytes(fs.b, f, rule);
+    fs.parse_bytes = radix_parse_int_bytes(base, f, rule);
+    fs.div_frame = 0;
+    for (size_t na = fs.na_lo; na <= fs.na_hi; ++na)
+        for (size_t nb = fs.nb_lo; nb <= std::min(na, fs.nb_hi); ++nb) {
+            const div_method m = div_method_for(na, nb, residue_want::quotient);
+            if (m == div_method::word || m == div_method::school || m == div_method::hensel) continue;
+            div_plan p;
+            if (div_query(na, nb, residue_want::quotient, mul_limits{0, rule.threads}, p, *rule.tu).ok())
+                fs.div_frame = std::max(fs.div_frame, p.frame_bytes);
+        }
+}
+uint64_t fraction_bytes(const fraction_shape &fs) noexcept {
+    return limbs_bytes(fs.qc) + limbs_bytes(fs.nbuf) + limbs_bytes(fs.qn) +
+           std::max({fs.power_bytes, fs.parse_bytes, fs.div_frame});
+}
+
+// r[0 .. rn) += q 2^sh (the sum below B^rn).
+void add_shifted(limb *r, size_t rn, const limb *q, size_t qn, uint64_t sh) noexcept {
+    const size_t off = size_t(sh / 64);
+    const unsigned k = unsigned(sh % 64);
+    const size_t n = qn + (k && q[qn - 1] >> (64 - k) ? 1 : 0);
+    SBN4_INVARIANT(off + n <= rn, "radix parse: b^f within X");
+    limb carry = 0, prev = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const limb cur = i < qn ? q[i] : 0;
+        const limb w = k ? cur << k | prev >> (64 - k) : cur;
+        prev = cur;
+        const limb t = r[off + i] + carry;
+        carry = t < carry;
+        r[off + i] = t + w;
+        carry += r[off + i] < w;
+    }
+    const limb out = carry ? core::add_1(r + off + n, rn - off - n, carry) : 0;
+    SBN4_INVARIANT(!out, "radix parse: b^f within X");
+}
+
+// M_f = the fraction part, written to out[0 .. limbs_for_bits(bits)) (ORed: out's limbs there are zero but for the bits
+// at and above `bits` of the top one). False on an invalid digit.
+bool fraction_run(const exec &e, limb *out, const uint8_t *digits, const fraction_shape &fs, const cr::DigitPlan &dp,
+                  const mul_rule &rule) noexcept {
+    frame_scope scope(e.stack);
+    limb *Q = e.stack.take<limb>(fs.qc), *A = e.stack.take<limb>(fs.nbuf), *q = e.stack.take<limb>(fs.qn);
+    radix_odd_power(e, Q, fs.b, fs.f, rule);
+    size_t nb = fs.qc;
+    while (nb > 1 && !Q[nb - 1]) --nb;
+    limb *X = A + fs.at;
+    const size_t nf = radix_int_limbs(dp.base, fs.f);
+    if (!radix_parse_int(e, X, digits, fs.f, dp, rule)) return false;
+    std::memset(X + nf, 0, (fs.xl - nf) * sizeof(limb));
+    add_shifted(X, fs.xl, Q, nb, uint64_t(fs.b.twos) * fs.f);   // X = F + b^f = F + o^f 2^(t f)
+    size_t na;
+    if (fs.s >= 0) {
+        std::memset(A, 0, fs.at * sizeof(limb));
+        const unsigned k = unsigned(fs.s % 64);
+        A[fs.at + fs.xl] = k ? core::mul_1(X, X, fs.xl, limb(1) << k) : 0;
+        na = fs.nbuf;
+    } else {   // A = floor(X / 2^-s), in place
+        const size_t off = size_t(-fs.s / 64);
+        const unsigned k = unsigned(-fs.s % 64);
+        na = fs.xl - off;
+        for (size_t i = 0; i < na; ++i)
+            A[i] = k ? X[i + off] >> k | (i + off + 1 < fs.xl ? X[i + off + 1] << (64 - k) : 0) : X[i + off];
+    }
+    while (na > 1 && !A[na - 1]) --na;
+    SBN4_INVARIANT(na >= fs.na_lo && na <= fs.na_hi && nb >= fs.nb_lo && nb <= fs.nb_hi,
+                   "radix parse: the division within its quote");
+    const status st = fdiv_residue(e, q, nullptr, A, na, Q, nb, residue_want::quotient, *rule.tu);
+    SBN4_INVARIANT(st.ok(), "radix parse: the division within its quote");
+    (void)st;
+    // q = M_f + 2^bits, M_f < 2^bits
+    const size_t ql = cr::limbs_for_bits(fs.bits), top = size_t(fs.bits / 64);
+    const unsigned k = unsigned(fs.bits % 64);
+    SBN4_INVARIANT(((q[top] >> k) & 1) && !(q[top] >> k >> 1), "radix parse: the quotient in [2^bits, 2^(bits + 1))");
+    for (size_t i = top + 1; i < na - nb + 1; ++i) SBN4_INVARIANT(!q[i], "radix parse: the quotient in [2^bits, 2^(bits + 1))");
+    for (size_t i = 0; i < ql; ++i) out[i] |= i == top ? q[i] & ((limb(1) << k) - 1) : q[i];
+    return true;
+}
+
 }  // namespace
 
 size_t radix_int_limbs(unsigned base, uint64_t count) noexcept {
@@ -148,12 +227,11 @@ bool radix_parse_int(const exec &e, limb *out, const uint8_t *digits, uint64_t c
     frame_scope scope(e.stack);
     run r{e, g, digits, dp, rule, {}};
     const unsigned top = split_of(count);
-    const auto &seed = seeds[g.b.odd];
     for (unsigned j = 0; j <= top; ++j) {
         const size_t cap = g.power(j);
         limb *p = e.stack.take<limb>(j < 2 ? cap : 2 * g.power(j - 1));
         if (j < 2) {
-            const limb *src = j ? seed.p2 : seed.p1;
+            const limb *src = radix_seed_power(g.b.odd, j);
             const size_t have = j ? 12 : 6;
             std::memcpy(p, src, std::min(cap, have) * sizeof(limb));
             if (cap > have) std::memset(p + have, 0, (cap - have) * sizeof(limb));
@@ -164,6 +242,53 @@ bool radix_parse_int(const exec &e, limb *out, const uint8_t *digits, uint64_t c
         r.power[j] = p;
     }
     return node(r, out, 0, count);
+}
+
+size_t radix_parse_fraction_limbs(unsigned base, uint64_t int_digits, uint64_t bits) noexcept {
+    cr::base_info b;
+    (void)cr::base_info_of(base, b);
+    return std::max<size_t>(1, cr::limbs_for_bits((int_digits ? cr::power_bits(b.base_bound, int_digits) : 0) + bits));
+}
+
+uint64_t radix_parse_fraction_bytes(unsigned base, uint64_t int_digits, uint64_t frac_digits, uint64_t bits,
+                                    const mul_rule &rule) noexcept {
+    cr::base_info b;
+    SBN4_REQUIRE(cr::base_info_of(base, b) && b.odd > 1 && int_digits + frac_digits >= 1,
+                 "radix parse: a base 3..63, not a power of two; a digit");
+    uint64_t need = int_digits ? radix_parse_int_bytes(base, int_digits, rule) : 0;
+    if (frac_digits && bits) {
+        fraction_shape fs;
+        fraction_shape_of(fs, base, frac_digits, bits, rule);
+        need = std::max(need, fraction_bytes(fs));
+    }
+    return need;
+}
+
+bool radix_parse_fraction(const exec &e, limb *out, const uint8_t *digits, uint64_t int_digits, uint64_t frac_digits,
+                          uint64_t bits, const cr::DigitPlan &dp, const mul_rule &rule) noexcept {
+    cr::base_info b;
+    SBN4_REQUIRE(cr::base_info_of(dp.base, b) && b.odd > 1 && int_digits + frac_digits >= 1,
+                 "radix parse: a base 3..63, not a power of two; a digit");
+    const size_t on = radix_parse_fraction_limbs(dp.base, int_digits, bits), lo = size_t(bits / 64);
+    std::memset(out, 0, std::min(on, lo) * sizeof(limb));
+    if (int_digits) {   // I 2^bits: I parsed at limb bits / 64, shifted in place
+        const size_t ni = radix_int_limbs(dp.base, int_digits);
+        SBN4_INVARIANT(lo + ni <= on, "radix parse: I within the output");
+        if (!radix_parse_int(e, out + lo, digits, int_digits, dp, rule)) return false;
+        std::memset(out + lo + ni, 0, (on - lo - ni) * sizeof(limb));
+        if (const unsigned k = unsigned(bits % 64)) {
+            const limb c = core::mul_1(out + lo, out + lo, ni, limb(1) << k);
+            if (lo + ni < on) out[lo + ni] = c;
+            else SBN4_INVARIANT(!c, "radix parse: I 2^bits within the output");
+        }
+    } else {
+        std::memset(out + std::min(on, lo), 0, (on - std::min(on, lo)) * sizeof(limb));
+    }
+    if (!frac_digits) return true;
+    if (!bits) return radix_first_invalid(digits + int_digits, frac_digits, dp) == frac_digits;
+    fraction_shape fs;
+    fraction_shape_of(fs, dp.base, frac_digits, bits, rule);
+    return fraction_run(e, out, digits + int_digits, fs, dp, rule);
 }
 
 uint64_t radix_first_invalid(const uint8_t *digits, uint64_t count, const cr::DigitPlan &dp) noexcept {

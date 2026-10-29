@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The powers of the radix trees (plan/radix_powers.hpp).
 #include "plan/radix_powers.hpp"
+#include "core/word.hpp"
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -47,6 +48,15 @@ void seed_into(limb *r, const cr::base_info &b, uint64_t m) noexcept {
     const size_t c = cap(b, m);
     std::memcpy(r, seeds[b.odd].p[m - 1], std::min<size_t>(c, 12) * sizeof(limb));
     if (c > 12) std::memset(r + 12, 0, (c - 12) * sizeof(limb));
+}
+
+// w = o^r, r < 64: at most 6 limbs (63^63 < 2^377); returns its limbs.
+size_t small_power(limb *w, unsigned o, unsigned r) noexcept {
+    w[0] = 1;
+    size_t n = 1;
+    for (unsigned j = 0; j < r; ++j)
+        if (const limb c = core::mul_1(w, w, n, o)) w[n++] = c;
+    return n;
 }
 
 }  // namespace
@@ -105,6 +115,37 @@ void radix_power(const exec &e, limb *r, const cr::base_info &b, uint64_t m, con
         }
     }
     std::memcpy(r, x, cap(b, m) * sizeof(limb));
+}
+
+size_t radix_odd_power_limbs(const cr::base_info &b, uint64_t count) noexcept {
+    const uint64_t m = count / 64;
+    const unsigned r = unsigned(count % 64);
+    limb w[6];
+    const size_t wl = small_power(w, b.odd, r);
+    return m ? cap(b, m) + (r ? wl : 0) : wl;
+}
+
+uint64_t radix_odd_power_bytes(const cr::base_info &b, uint64_t count, const mul_rule &rule) noexcept {
+    const uint64_t m = count / 64;
+    const unsigned r = unsigned(count % 64);
+    if (!m) return 0;
+    if (!r) return radix_power_bytes(b, m, rule);
+    limb w[6];
+    const size_t wl = small_power(w, b.odd, r);
+    return limbs_bytes(cap(b, m)) + std::max(radix_power_bytes(b, m, rule), mul_need_of(cap(b, m), wl, false, rule).frame);
+}
+
+void radix_odd_power(const exec &e, limb *r, const cr::base_info &b, uint64_t count, const mul_rule &rule) noexcept {
+    SBN4_REQUIRE(count >= 1 && b.odd > 1, "radix power: count >= 1, an odd part above 1");
+    const uint64_t m = count / 64;
+    limb w[6];
+    const size_t wl = small_power(w, b.odd, unsigned(count % 64));
+    if (!m) return (void)std::memcpy(r, w, wl * sizeof(limb));
+    if (count % 64 == 0) return radix_power(e, r, b, m, rule);
+    frame_scope scope(e.stack);
+    limb *p = e.stack.take<limb>(cap(b, m));
+    radix_power(e, p, b, m, rule);
+    mul_by_rule(e, r, p, cap(b, m), w, wl, false, rule);
 }
 
 }  // namespace sbn4::plan
