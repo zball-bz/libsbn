@@ -39,5 +39,5 @@ hshort（短除数长商：hensel 对学校法、多块、一块）→ `hshort.t
 div、divexact：div v4-1029e b4980372（hygiene ok）、g 85a16205（p10–p13 邻居和服务器 CPU 忙）、h e4cecd6a（p36–p39 兄弟
 线程 100 %，已标 invalid）、h eccabdd5（p29 服务器 CPU 6 忙 78 %）；divexact v4-1029e e991d483、f db33b982（p21–p22、p34
 L3 邻居忙）。
-y-cruncher 固定频率（bh 分支 div-ops 的 runner）：approx_div-yc-pinned 8846eddc（每点 1 个进程，作废不用：只用于试跑）、
+y-cruncher 固定频率（bh 分支 div-ops 的 runner）：approx_div-yc-pinned 8846eddc（每点 1 个进程，被下一次同条件的 b4a7dbf4 取代）、
 b4a7dbf4（每点 3 个进程）；divrem-yc-pinned 2d180d93。驱动是夜间的 yc_divrem（$N/build/int/drivers/yc_divrem）。
