@@ -41,6 +41,12 @@ uint64_t radix_format_int_bytes(unsigned base, size_t an, const mul_rule &) noex
 size_t radix_format_int(const exec &e, uint8_t *out, const core::limb *a, size_t an, const core::radix::DigitPlan &,
                         const mul_rule &) noexcept;
 
+// The same integer by the serial leaf instead of the tree (v3's integer_scaled): the root, then one IFMA serial emission
+// of 64 F digits (core::radix::serial_fraction_emit), quadratic; for the sizes between the direct methods and the tree.
+uint64_t radix_format_int_serial_bytes(unsigned base, size_t an, const mul_rule &) noexcept;
+size_t radix_format_int_serial(const exec &e, uint8_t *out, const core::limb *a, size_t an, const core::radix::DigitPlan &,
+                               const mul_rule &) noexcept;
+
 // The two-sided seam rule (section 3.4; exposed for the gate): the carry, -1, 0 or +1, that the left side's computed
 // digits carry against their true value, from its overlap word and the right side's exact first word (|delta| <= 2 <
 // b^8 / 2); and +1 / -1 on a digit string of the plan modulo base^count.

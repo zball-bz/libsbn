@@ -23,12 +23,20 @@ status limit(uint32_t id) noexcept { return {code::unsupported, subject::size_li
 
 // The methods of a part (docs/design/radix.md section 6): the bit codecs (powers of two), the direct methods (no frame;
 // decimal: core/radix/decimal.hpp's ASCII kernels, words: plan/radix_small.hpp) below the crossovers, else the trees.
-enum class method : uint8_t { none, bits, decimal, words, tree };
-// The crossovers (bench/runs/2026-10-29_radix/methods*.tsv, pinned 4.55 GHz, bases 3, 10, 36): integers of one limb by
-// core::radix::format_limb, decimal ASCII of 2..8 limbs by v3's kernel, by words to 36 limbs; EXACT fractions by
-// decimal ASCII to 24 limbs, by words while yn ceil(D / K) <= 11000 limb-word steps (yn <= 128, D <= 2560).
-constexpr size_t int_decimal_limbs = 8, int_words_limbs = 36, frac_decimal_limbs = 24;
-constexpr uint64_t frac_words_steps = 11000;
+// serial: core::radix::serial_fraction_emit (IFMA, radix 2^51, carries deferred), on the integer's root
+// (radix_format_int_serial) or the fraction itself.
+enum class method : uint8_t { none, bits, decimal, words, serial, tree };
+// The crossovers (bench/runs/2026-10-29_radix/methods*.tsv, pinned 4.55 GHz, bases 3, 10, 36, 63): integers of one limb
+// by core::radix::format_limb, decimal ASCII of 2..8 limbs by v3's kernel, by words to 20 limbs; EXACT fractions by
+// decimal ASCII to 24 limbs, by words to 32 limbs while yn ceil(D / K) <= 11000 limb-word steps (D <= 2560); then the
+// serial leaf while its work N rounds (N lanes of 51 bits, 8 ceil(64 n / 408); rounds ceil(D / q)) is at most 24000
+// (about 120 limbs at D = 64 n log_b 2 in every base), else the trees.
+constexpr size_t int_decimal_limbs = 8, int_words_limbs = 20, frac_decimal_limbs = 24, frac_words_limbs = 32;
+constexpr uint64_t frac_words_steps = 11000, serial_work = 24000;
+uint64_t serial_work_of(size_t n, uint64_t digits, unsigned base) noexcept {
+    const uint64_t lanes = 8 * ((64 * uint64_t(n) + 407) / 408);
+    return lanes * (cr::serial_fraction_words(n, digits, base) - lanes);
+}
 
 // The parts of a format shape. The integer part floor(X) has li limbs (int_bits bits): M itself when exponent is 0 or
 // a whole number of limbs below 0 (int_view), else a shifted copy. The fraction frac(X) = y / B^yn, y = (M mod 2^fb) <<
@@ -76,18 +84,23 @@ bool parts_of(const format_shape &s, format_parts &p, bool decimal_ascii) noexce
         const size_t ny = std::min<size_t>(p.yn, s.limbs + 1), L = cr::node_limbs(p.b, radix_fragments(p.D));
         p.zero_fraction = p.yn - ny >= L;
     }
-    if (p.int_bits)
+    if (p.int_bits) {
+        const uint64_t F = p.bits ? 0 : radix_int_fragments(s.base, p.li);
         p.int_method = p.bits ? method::bits
                        : decimal_ascii && p.li >= 2 && p.li <= int_decimal_limbs ? method::decimal
                        : p.li <= int_words_limbs ? method::words
-                                                 : method::tree;
+                       : serial_work_of(cr::node_limbs(p.b, F), 64 * F, s.base) <= serial_work ? method::serial
+                                                                                                : method::tree;
+    }
     if (p.D && p.fb && !p.zero_fraction) {
         const bool exact = s.mode == radix_mode::exact, short_digits = p.D <= radix_words_max_digits;
         const uint64_t steps = uint64_t(p.yn) * ((p.D + cr::word_bases[s.base].digits - 1) / cr::word_bases[s.base].digits);
         p.frac_method = p.bits ? method::bits
                         : exact && short_digits && decimal_ascii && p.yn <= frac_decimal_limbs ? method::decimal
-                        : exact && short_digits && p.yn <= radix_words_max_limbs && steps <= frac_words_steps ? method::words
-                                                                                                              : method::tree;
+                        : exact && short_digits && p.yn <= frac_words_limbs && steps <= frac_words_steps ? method::words
+                        : exact && p.yn <= radix_words_max_limbs && serial_work_of(p.yn, p.D, s.base) <= serial_work
+                            ? method::serial
+                            : method::tree;
     } else if (p.bits && p.D) {
         p.frac_method = method::bits;
     }
@@ -107,9 +120,16 @@ format_layout layout_of(const format_shape &s, const format_parts &p) noexcept {
 uint64_t format_frame(const format_shape &s, const format_parts &p, const mul_rule &rule) noexcept {
     uint64_t need = 0;
     if (p.int_method == method::tree) need = (p.int_view ? 0 : limbs_bytes(p.li)) + radix_format_int_bytes(s.base, p.li, rule);
+    if (p.int_method == method::serial)   // its copy on the machine stack to radix_words_max_limbs
+        need = (p.int_view || p.li <= radix_words_max_limbs ? 0 : limbs_bytes(p.li)) + radix_format_int_serial_bytes(s.base, p.li, rule);
     if (p.frac_method == method::tree)
         need = std::max(need, (p.frac_view ? 0 : limbs_bytes(p.yn)) + radix_format_fraction_bytes(s.base, p.D, p.yn, rule));
+    if (p.frac_method == method::serial) need = std::max(need, limbs_bytes(cr::serial_fraction_words(p.yn, p.D, s.base)));
     return need;
+}
+bool framed(const format_parts &p) noexcept {
+    return p.int_method == method::tree || p.int_method == method::serial || p.frac_method == method::tree ||
+           p.frac_method == method::serial;
 }
 
 // r[0 .. n) = the limbs of M 2^-k from limb 0 (k >= 0; zero beyond M).
@@ -153,13 +173,14 @@ format_result format_run(const format_shape &s, const format_parts &p, uint64_t 
         const limb *I = m + (s.exponent < 0 ? p.fb / 64 : 0);
         limb small[radix_words_max_limbs];
         if (!p.int_view) {
-            limb *c = p.int_method == method::tree ? e.stack.take<limb>(p.li) : small;
+            limb *c = p.int_method == method::tree || p.li > radix_words_max_limbs ? e.stack.take<limb>(p.li) : small;
             if (s.exponent > 0) shift_up(c, p.li, m, size_t(s.limbs), uint64_t(s.exponent));
             else shift_down(c, p.li, m, size_t(s.limbs), p.fb);
             I = c;
         }
         if (p.int_method == method::decimal) r.integer_first = cr::decimal_write_padded(out, size_t(area), I, p.li);
         else if (p.int_method == method::words) r.integer_first = radix_format_int_words(out, area, I, p.li, dp);
+        else if (p.int_method == method::serial) r.integer_first = radix_format_int_serial(e, out, I, p.li, dp, rule);
         else r.integer_first = radix_format_int(e, out, I, p.li, dp, rule);
     }
     if (!p.D) return r;
@@ -176,6 +197,9 @@ format_result format_run(const format_shape &s, const format_parts &p, uint64_t 
     }
     if (p.frac_method == method::decimal) cr::decimal_fraction_write(fraction, size_t(p.D), y, p.yn);
     else if (p.frac_method == method::words) radix_format_fraction_words(fraction, p.D, y, p.yn, dp);
+    else if (p.frac_method == method::serial)
+        cr::serial_fraction_emit(fraction, nullptr, y, p.yn, p.D, 0, dp,
+                                 e.stack.take<limb>(cr::serial_fraction_words(p.yn, p.D, dp.base)));
     else r.fraction_digits = radix_format_fraction(e, fraction, y, p.yn, p.D, dp, rule, s.mode);
     return r;
 }
@@ -318,7 +342,7 @@ status format_dyadic(const exec &e, uint8_t *out, format_result &r, const limb *
     }
     const unsigned threads = e.team.t ? e.team.width : 1u;
     const mul_rule rule{&tu, threads, false};
-    if (p.int_method == method::tree || p.frac_method == method::tree) {   // the trees: the frame's quote against the room
+    if (framed(p)) {   // the trees and the serial leaves: the frame's quote against the room
         const uint64_t need = format_frame(s, p, rule), room_bytes = e.stack.room(1);
         if (need > room_bytes) return {code::insufficient, subject::memory_bytes, 0, need, room_bytes};
     }

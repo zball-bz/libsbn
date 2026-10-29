@@ -277,6 +277,15 @@ int main() {
                 format_one(M, -int64_t(fb), D, base, radix_mode::enclosed, delta & 1);
                 format_one(M, -int64_t(fb), D, base, radix_mode::exact, delta & 1);
             }
+    // the serial leaves (integers above 20 limbs, fractions above 32, to about 120) and their edges
+    for (unsigned base : {3u, 10u, 63u})
+        for (size_t n : {size_t(21), size_t(24), size_t(33), size_t(40), size_t(64), size_t(100), size_t(119), size_t(127)})
+            for (bool use : {false, true}) {
+                const vec M = random_limbs(n, unsigned(n));
+                format_one(M, 0, 0, base, radix_mode::exact, use);
+                format_one(M, -int64_t(64 * n), uint64_t(double(64 * n) / std::log2(double(base))), base, radix_mode::exact, use);
+                format_one(M, -int64_t(64 * n) - 9, 150, base, radix_mode::exact, use);
+            }
     // larger: 300 and 3000 limbs, decimal and base 16
     for (size_t n : {size_t(300), size_t(3000)})
         for (unsigned base : {10u, 16u}) {

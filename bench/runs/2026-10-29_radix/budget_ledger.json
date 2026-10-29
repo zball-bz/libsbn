@@ -1,4 +1,26 @@
 {
+ "format_fraction-gmp-pinned": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "format_fraction-gmp-pinned",
+    "spent_s": 13.19,
+    "t": 1793279025.6848226
+   }
+  ],
+  "total_s": 30.0
+ },
+ "format_fraction-libsbn-pinned": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "format_fraction-libsbn-pinned",
+    "spent_s": 55.99,
+    "t": 1793278867.5279396
+   }
+  ],
+  "total_s": 120.0
+ },
  "format_fraction-v4-1029k": {
   "runs": [
    {
@@ -9,6 +31,50 @@
    }
   ],
   "total_s": 1200.0
+ },
+ "format_fraction-v4-1029l": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "format_fraction-v4-1029l",
+    "spent_s": 72.48,
+    "t": 1793278597.8561056
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "format_fraction-yc-pinned": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "format_fraction-yc-pinned",
+    "spent_s": 54.83,
+    "t": 1793279058.330914
+   }
+  ],
+  "total_s": 120.0
+ },
+ "format_int-gmp-pinned": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "format_int-gmp-pinned",
+    "spent_s": 13.23,
+    "t": 1793279011.8305438
+   }
+  ],
+  "total_s": 30.0
+ },
+ "format_int-libsbn-pinned": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "format_int-libsbn-pinned",
+    "spent_s": 35.47,
+    "t": 1793278831.4290013
+   }
+  ],
+  "total_s": 120.0
  },
  "format_int-v4-1029k": {
   "runs": [
@@ -21,6 +87,39 @@
   ],
   "total_s": 1200.0
  },
+ "format_int-v4-1029l": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "format_int-v4-1029l",
+    "spent_s": 86.89,
+    "t": 1793278510.2502542
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "parse_fraction-gmp-pinned": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "parse_fraction-gmp-pinned",
+    "spent_s": 10.45,
+    "t": 1793279047.3643498
+   }
+  ],
+  "total_s": 30.0
+ },
+ "parse_fraction-libsbn-pinned": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "parse_fraction-libsbn-pinned",
+    "spent_s": 35.86,
+    "t": 1793278975.445842
+   }
+  ],
+  "total_s": 120.0
+ },
  "parse_fraction-v4-1029k": {
   "runs": [
    {
@@ -32,6 +131,39 @@
   ],
   "total_s": 1200.0
  },
+ "parse_fraction-v4-1029l": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "parse_fraction-v4-1029l",
+    "spent_s": 85.18,
+    "t": 1793278725.8567276
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "parse_int-gmp-pinned": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "parse_int-gmp-pinned",
+    "spent_s": 7.31,
+    "t": 1793279039.4173954
+   }
+  ],
+  "total_s": 30.0
+ },
+ "parse_int-libsbn-pinned": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "parse_int-libsbn-pinned",
+    "spent_s": 50.76,
+    "t": 1793278924.0769017
+   }
+  ],
+  "total_s": 120.0
+ },
  "parse_int-v4-1029k": {
   "runs": [
    {
@@ -39,6 +171,17 @@
     "spec": "parse_int-v4-1029k",
     "spent_s": 54.67,
     "t": 1793277916.1745036
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "parse_int-v4-1029l": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "parse_int-v4-1029l",
+    "spent_s": 54.21,
+    "t": 1793278670.9492838
    }
   ],
   "total_s": 1200.0

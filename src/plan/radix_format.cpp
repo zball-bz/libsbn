@@ -9,6 +9,7 @@
 #include "plan/mulmid.hpp"
 #include "plan/radix_powers.hpp"
 #include <algorithm>
+#include <type_traits>
 #include <cstring>
 
 namespace sbn4::plan {
@@ -24,20 +25,22 @@ constexpr uint64_t leaf_fragments = 16;
 constexpr size_t leaf_limbs = cr::fraction_block_tree_limbs;
 constexpr unsigned max_classes = 160, max_powers = 64, max_batches = 16, batch_lanes = 8;
 
-// One node size of the tree (all nodes of n fragments split alike).
+// One node size of the tree (all nodes of n fragments split alike). Trivial, so that the tree's 160 slots are not
+// initialized on every call (21 KB; classify fills the ones it uses).
 struct node_class {
-    uint64_t n = 0, nl = 0;   // fragments, the left child's
-    size_t L = 0;             // limbs of the value
-    bool leaf = false;
-    int left = -1, right = -1;
-    unsigned power = 0;       // index of P(nl) in the tree's powers
-    size_t p = 0, Lr = 0, an = 0;
-    bool pad = false;         // w < p: the middle product's operand is zero-padded below
-    uint64_t middle = 0;      // the middle product's frame
-    uint64_t bytes = 0;       // the subtree's frame
-    uint64_t leaves = 0;      // leaf groups in the subtree
-    int batch = -1;           // leaf: its batch
+    uint64_t n, nl;           // fragments, the left child's
+    size_t L;                 // limbs of the value
+    bool leaf;
+    int left, right;          // the children's classes (-1: none)
+    unsigned power;           // index of P(nl) in the tree's powers
+    size_t p, Lr, an;
+    bool pad;                 // w < p: the middle product's operand is zero-padded below
+    uint64_t middle;          // the middle product's frame
+    uint64_t bytes;           // the subtree's frame
+    uint64_t leaves;          // leaf groups in the subtree
+    int batch;                // leaf: its batch (-1: none)
 };
+static_assert(std::is_trivially_default_constructible_v<node_class>);
 
 struct tree_shape {
     cr::base_info b;
@@ -61,7 +64,8 @@ struct tree_shape {
         for (unsigned j = 0; j < count; ++j)
             if (c[j].n == n) return int(j);
         SBN4_INVARIANT(count < max_classes, "radix format: the tree's node sizes");
-        node_class k;
+        node_class k{};
+        k.left = k.right = k.batch = -1;
         k.n = n;
         k.L = cr::node_limbs(b, n);
         k.leaf = n <= leaf_fragments && k.L <= leaf_limbs;
@@ -230,6 +234,11 @@ struct run {
     frame *leaf_space;
     uint64_t *first, *overlap, *group_start, *group_n;
     uint64_t groups;
+
+    // The powers and batches stay uninitialized (6.9 KB; tree_setup fills the ones the tree uses).
+    run(const exec &e_, const tree_shape &t_, const cr::DigitPlan &dp_, const mul_rule &rule_, uint8_t *out_) noexcept
+        : e(e_), t(t_), dp(dp_), rule(rule_), out(out_), leaf_space(nullptr), first(nullptr), overlap(nullptr),
+          group_start(nullptr), group_n(nullptr), groups(0) {}
 };
 
 void flush(run &r, unsigned j) noexcept {
@@ -437,7 +446,7 @@ uint64_t radix_format_fraction(const exec &e, uint8_t *out, const limb *y, size_
     tree_shape t;
     shape_of(t, dp.base, radix_fragments(digits), rule);
     const node_class &root = t.c[0];
-    run r{e, t, dp, rule, out, {}, {}, nullptr, nullptr, nullptr, nullptr, nullptr, 0};
+    run r(e, t, dp, rule, out);
     frame leaf_space(nullptr, 0);
     tree_setup(r, leaf_space);
     const limb *Y = y + (yn > root.L ? yn - root.L : 0);   // the root: f's top L limbs (truncated), zero-padded below
@@ -472,7 +481,7 @@ size_t radix_format_int(const exec &e, uint8_t *out, const limb *a, size_t an, c
     tree_shape t;
     shape_of(t, dp.base, radix_int_fragments(dp.base, an), rule);
     const node_class &root = t.c[0];
-    run r{e, t, dp, rule, out, {}, {}, nullptr, nullptr, nullptr, nullptr, nullptr, 0};
+    run r(e, t, dp, rule, out);
     frame leaf_space(nullptr, 0);
     tree_setup(r, leaf_space);
     limb *Y = e.stack.take<limb>(root.L);
@@ -483,6 +492,43 @@ size_t radix_format_int(const exec &e, uint8_t *out, const limb *a, size_t an, c
     size_t first = 0;
     const uint8_t zero = dp.encode[0];
     while (first < count && out[first] == zero) ++first;
+    return first;
+}
+
+// The integer by the serial leaf (v3's integer_scaled): the same root, then core::radix::serial_fraction_emit over its L
+// limbs for 64 F digits, exact (the root is within 2 units of B^-L of (a + 3/4) / b^(64F), far below the digits' 1/4).
+namespace {
+void root_shape(tree_shape &t, unsigned base, size_t an) noexcept {   // the root's class alone: what int_root_of reads
+    (void)cr::base_info_of(base, t.b);
+    t.F = t.seed = radix_int_fragments(base, an);
+    t.c[0] = node_class{};
+    t.c[0].n = t.F;
+    t.c[0].L = cr::node_limbs(t.b, t.F);
+    t.count = 1;
+}
+}  // namespace
+
+uint64_t radix_format_int_serial_bytes(unsigned base, size_t an, const mul_rule &rule) noexcept {
+    SBN4_REQUIRE(an >= 1, "radix format: an integer of at least one limb");
+    tree_shape t;
+    root_shape(t, base, an);
+    const size_t L = t.c[0].L;
+    return limbs_bytes(L) + std::max(int_root_bytes(t, rule), limbs_bytes(cr::serial_fraction_words(L, 64 * t.F, base)));
+}
+
+size_t radix_format_int_serial(const exec &e, uint8_t *out, const limb *a, size_t an, const cr::DigitPlan &dp,
+                               const mul_rule &rule) noexcept {
+    SBN4_REQUIRE(an >= 1 && dp.base >= 3 && (dp.base & (dp.base - 1)), "radix format: an >= 1, a base 3..63 not a power of two");
+    frame_scope scope(e.stack);
+    tree_shape t;
+    root_shape(t, dp.base, an);
+    const size_t L = t.c[0].L, count = size_t(64 * t.F);
+    limb *Y = e.stack.take<limb>(L);
+    int_root_run(e, Y, t, a, an, rule);
+    limb *work = e.stack.take<limb>(cr::serial_fraction_words(L, count, dp.base));
+    cr::serial_fraction_emit(out, nullptr, Y, L, count, 0, dp, work);
+    size_t first = 0;
+    while (first < count && out[first] == dp.encode[0]) ++first;
     return first;
 }
 

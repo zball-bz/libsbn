@@ -7,7 +7,8 @@
 // Method crossovers (step 6, direct methods): probe int|frac BASE N ...: per n, the one-call API (sbn4::format), the
 // words method, the decimal ASCII kernel (base 10, where it applies) and the tree with its frame quote (what the one
 // call does above the crossover). int: M of n limbs (top limb nonzero), exponent 0; frac: exponent -64 n, D = floor(64 n
-// / log2 b). Prints TSV: op base n digits api words decimal tree (ns; 0 = not applicable).
+// / log2 b). Prints TSV: op base n digits api words decimal tree serial (ns; 0 = not applicable; serial: int by
+// radix_format_int_serial with its quote, frac by core::radix::serial_fraction_emit).
 #include "api/radix.hpp"
 #include "core/radix/decimal.hpp"
 #include "plan/radix_format.hpp"
@@ -101,8 +102,18 @@ int main(int argc, char **argv) {
                     (void)plan::radix_format_int(e, out.data(), m.data(), n, bp, rule);
                 }
             });
-            std::printf("%s\t%u\t%zu\t%llu\t%.1f\t%.1f\t%.1f\t%.1f\n", op.c_str(), base, n, (unsigned long long)D, api, words,
-                        dec, tree);
+            std::vector<core::limb> work(core::radix::serial_fraction_words(n + 8, fraction ? D : l.integer_digits + 64, base));
+            const double serial = bench([&] {
+                if (fraction) {
+                    core::radix::serial_fraction_emit(out.data(), nullptr, m.data(), n, D, 0, bp, work.data());
+                } else {
+                    const exec e = reg.exec();
+                    if (plan::radix_format_int_serial_bytes(base, n, rule) > e.stack.room(1)) std::abort();
+                    (void)plan::radix_format_int_serial(e, out.data(), m.data(), n, bp, rule);
+                }
+            });
+            std::printf("%s\t%u\t%zu\t%llu\t%.1f\t%.1f\t%.1f\t%.1f\t%.1f\n", op.c_str(), base, n, (unsigned long long)D, api,
+                        words, dec, tree, serial);
             std::fflush(stdout);
         }
         return 0;

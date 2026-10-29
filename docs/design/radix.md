@@ -134,15 +134,26 @@ u52 的近似窗口带两列保护、4 条独立累加链；组内接缝在出�
 
 ## 6. 小尺寸与直接方法
 
-| 方向 | 方法（平方级，切换点由调优器测） |
-|---|---|
-| format 整数 | 1 limb：`format_limb`；≤ 8 limb 十进制：v3 的十进制小内核；字除法：反复除以一个 limb 能装下的最大 b^k（预算逆）；然后是树 |
-| format 小数 | 逐字：反复乘一个 limb 的 b^k 取整数部分（v3 的保护位渐减版本）；IFMA 串行：2^51 进制、进位推迟（v3 `serial_fraction_emit`）；然后是树 |
-| parse 整数 | 一个块（≤ 128 位）；≤ 4 块 Horner；局部递归；然后是树 |
-| parse 小数 | 整数解析 + `div` |
-| 2 的幂 | 位打包 / 抽取，与长度无关 |
+直接方法都是精确的（不需要认证）、平方级、不占帧（几百个字放在机器栈上），在 `src/plan/radix_small.{hpp,cpp}` 和
+core 的十进制小内核里；切换点在 `src/plan/radix.cpp`，来自 `bench/runs/2026-10-29_radix/methods{1,2}.tsv`（probe
+int|frac，固定 4.55 GHz，基数 3、10、36、63）。
 
-一次调用到某个长度为止不查询、不用帧（v3 的服务生命周期在小尺寸上最显眼：parse 1..16 limb 是 GMP 的 1.34 倍）。
+| 方向 | 方法 |
+|---|---|
+| format 整数 | 1 limb：`format_limb`；十进制 ASCII 2..8 limb：v3 的十进制小内核；≤ 20 limb：字除法（反复除以 b^K，K = 一个字能装下的最多位数，Möller–Granlund 的规范化倒数）；串行叶的工作量 ≤ 24000 时（约 120 limb）：同一个整数根，再一次 IFMA 串行发射（`serial_fraction_emit`，v3 的 integer_scaled）；然后是树 |
+| format 小数（EXACT） | 十进制 ASCII ≤ 24 limb：v3 的十进制小内核；≤ 32 limb 且 `yn ⌈D/K⌉ ≤ 11000`：字乘法（反复乘 b^K 取整数部分，低位零 limb 逐步丢掉）；串行叶的工作量 ≤ 24000：IFMA 串行发射；然后是树。ENCLOSED 总是走树 |
+| parse 整数 | ≤ 128 位一个块（不占帧）；然后是树 |
+| parse 小数 | 十进制 ASCII 纯小数 ≤ 10 limb：v3 的 `decimal_fraction_read`；然后是整数解析 + `div` |
+| 2 的幂 | 位打包 / 抽取，与长度无关，不占帧 |
+
+一次调用（`sbn4::format` / `sbn4::parse`）不做查询：直接方法和位编解码不报价也不占帧，只有树才对照值栈的余量报价。
+直接方法只读 encode 表：不传字符表和十进制 ASCII 用常量的 DigitPlan，其他字符表用 identity plan 换上 encode，
+再做一次向量的互异检查（`core::radix::alphabet_distinct`，约 30 ns；反复转换时用 query / execute，检查只做一次）。
+树在小尺寸上的固定开销约 550 ns（v4-1029k 的 format_int 一个 limb 637 ns，v3 14 ns），这是直接方法的主要理由。
+串行叶的工作量 = N × rounds（N = 8 ⌈64n/408⌉ 个 51 位的 lane，rounds = ⌈D/q⌉，q 是 2^50 以内的最多位数）；四种基数的
+切换点都在 24000 附近（methods3.tsv、methods4.tsv）。树在某些尺寸上有台阶（base 36 的 128 limb 比 112 limb 慢一倍），
+那里串行仍然更快；树的形状按实测平滑是第 7 步的事。tree_shape 的 160 个类和 run 的 batch 不再每次清零（每次调用省
+约 28 KB 的写），树在一个 limb 时的固定开销从约 600 ns 降到 180 ns。
 
 ## 7. 分层、文件与接口
 
