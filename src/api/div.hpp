@@ -10,8 +10,8 @@
 // the products may use. ok; insufficient (subject::memory_bytes: e.stack's room is below the plan, needed = its quote)
 // or unsupported (beyond the products' limits): q and r are then untouched. The methods without a frame never fail
 // (plan/div.hpp): divisors of at most two limbs (word); short quotients by the schoolbook (divrem: qn nb <= 192; div: the
-// same on divisors of at most 7 limbs; both: qn <= 64 on at most 6) or, for divexact, by Hensel division (qn <= 32,
-// qn nb <= 768, or 64 < qn <= 128 on divisors of at most 32 limbs).
+// same on divisors of at most 10 limbs, qn nb <= 48 on 11..16; both: qn <= 64 on at most 6) or, for divexact, by Hensel
+// division (qn <= 32, qn nb <= 768, or 64 < qn <= 128 on divisors of at most 32 limbs).
 // Plan once, run many: plan::div_query / div_execute.
 #pragma once
 #include "plan/div.hpp"

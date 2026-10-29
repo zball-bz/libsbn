@@ -498,9 +498,10 @@ div_method div_method_for(size_t na, size_t nb, residue_want want) noexcept {
         if (hensel_fits(qn, nb)) return div_method::hensel;
         if (halves_split(qn, nb)) return div_method::halves;
     }
-    // the schoolbook's remainder is free: without one (the quotient) the single block wins from div_school_quotient_nb + 1
-    // divisor limbs at any quotient (probe qschool: 1.1-2.8x at nb 10..128, qn 1)
-    const bool small = qn <= div_school_area / nb && (want == residue_want::remainder || nb <= div_school_quotient_nb);
+    // the schoolbook's remainder is free: without one (the quotient) the single block wins earlier (probe qapi, the one-call
+    // paths: the frameless schoolbook ahead on divisors to 10 limbs, to qn nb <= 48 on 11..16, behind from 18 limbs)
+    const bool quotient_small = nb <= div_school_quotient_nb || (nb <= 16 && qn * nb <= div_school_quotient_area);
+    const bool small = qn <= div_school_area / nb && (want == residue_want::remainder || quotient_small);
     if (small || (nb <= div_school_nb && qn <= div_school_qn)) return div_method::school;
     return block_count(qn, nb, want) > 1 ? div_method::blocks : div_method::single;
 }
