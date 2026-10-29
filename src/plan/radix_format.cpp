@@ -8,6 +8,7 @@
 #include "plan/residue.hpp"
 #include "plan/mulmid.hpp"
 #include "plan/radix_powers.hpp"
+#include "gen/radix_recip10.hpp"
 #include <algorithm>
 #include <type_traits>
 #include <cstring>
@@ -395,12 +396,39 @@ int_root int_root_of(const tree_shape &t, const mul_rule &rule) noexcept {
         }
     return q;
 }
-uint64_t int_root_bytes(const tree_shape &t, const mul_rule &rule) noexcept {
+// Decimal roots to gen::radix_recip10_max fragments (owner 2026-10-30): R_F = floor(B^E / 5^(64F)) from the table, the
+// root floor((4a + 3) R_F / (4 B^(E - k))), k = L - F, one product (an + 1) x |R_F|, within 2 units below (a < B^an <=
+// B^(E - k)).
+bool recip_root(const tree_shape &t) noexcept { return t.b.base == 10 && t.F <= gen::radix_recip10_max; }
+uint64_t recip_root_bytes(const tree_shape &t, size_t an, const mul_rule &rule) noexcept {
+    const auto &r = gen::radix_recip10_index[t.F];
+    return limbs_bytes(an + 1) + limbs_bytes(an + 1 + r.limbs) + mul_need_of(an + 1, r.limbs, false, rule).frame;
+}
+void recip_root_run(const exec &e, limb *Y, const tree_shape &t, const limb *a, size_t an, const mul_rule &rule) noexcept {
+    const auto &r = gen::radix_recip10_index[t.F];
+    const size_t L = t.c[0].L, k = L - t.F, s = size_t(r.exponent) - k;
+    SBN4_INVARIANT(r.exponent >= k + an, "radix format: the reciprocal's exponent covers a");
+    frame_scope scope(e.stack);
+    limb *A = e.stack.take<limb>(an + 1), *T = e.stack.take<limb>(an + 1 + r.limbs);
+    A[an] = core::mul_1(A, a, an, 4);
+    (void)core::add_1(A, an + 1, 3);
+    mul_by_rule(e, T, gen::radix_recip10_limbs + r.offset, r.limbs, A, an + 1, false, rule);
+    const size_t tn = an + 1 + r.limbs;
+    for (size_t i = 0; i < L; ++i) {   // Y = floor(T / (4 B^s))
+        const limb lo = s + i < tn ? T[s + i] : 0, hi = s + i + 1 < tn ? T[s + i + 1] : 0;
+        Y[i] = lo >> 2 | hi << 62;
+    }
+    SBN4_INVARIANT(s + L + 1 > tn || !(T[s + L] >> 2), "radix format: the root below B^L");
+}
+
+uint64_t int_root_bytes(const tree_shape &t, size_t an, const mul_rule &rule) noexcept {
+    if (recip_root(t)) return recip_root_bytes(t, an, rule);
     const int_root q = int_root_of(t, rule);
     return limbs_bytes(q.ab) + limbs_bytes(q.pc + 1) + limbs_bytes(uint64_t(q.k)) +
            std::max(radix_power_bytes(t.b, t.F, rule), q.fp_frame);
 }
 void int_root_run(const exec &e, limb *Y, const tree_shape &t, const limb *a, size_t an, const mul_rule &rule) noexcept {
+    if (recip_root(t)) return recip_root_run(e, Y, t, a, an, rule);
     const node_class &root = t.c[0];
     const int_root q = int_root_of(t, rule);
     const size_t off = size_t(t.b.twos) * t.F;
@@ -471,7 +499,7 @@ uint64_t radix_format_int_bytes(unsigned base, size_t an, const mul_rule &rule) 
     shape_of(t, base, radix_int_fragments(base, an), rule);
     uint64_t kept, transient;
     tree_bytes(t, rule, kept, transient);
-    return kept + limbs_bytes(t.c[0].L) + std::max(transient, int_root_bytes(t, rule));
+    return kept + limbs_bytes(t.c[0].L) + std::max(transient, int_root_bytes(t, an, rule));
 }
 
 size_t radix_format_int(const exec &e, uint8_t *out, const limb *a, size_t an, const cr::DigitPlan &dp,
@@ -513,7 +541,7 @@ uint64_t radix_format_int_serial_bytes(unsigned base, size_t an, const mul_rule 
     tree_shape t;
     root_shape(t, base, an);
     const size_t L = t.c[0].L;
-    return limbs_bytes(L) + std::max(int_root_bytes(t, rule), limbs_bytes(cr::serial_fraction_words(L, 64 * t.F, base)));
+    return limbs_bytes(L) + std::max(int_root_bytes(t, an, rule), limbs_bytes(cr::serial_fraction_words(L, 64 * t.F, base)));
 }
 
 size_t radix_format_int_serial(const exec &e, uint8_t *out, const limb *a, size_t an, const cr::DigitPlan &dp,

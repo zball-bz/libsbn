@@ -282,6 +282,8 @@ int main() {
         integer(vec{0}, values);
         for (size_t an : {size_t(63), size_t(64), size_t(100), size_t(257), size_t(1000)})
             for (unsigned pattern = 0; pattern < 5; ++pattern) integer(int_make(an, pattern, base), text);
+        if (base == 10)   // the reciprocal table's roots (F <= 40 fragments, to about 133 limbs) and the edge past it
+            for (size_t an = 41; an <= 140; ++an) integer(int_make(an, an % 2, base), an % 3 ? text : values);
         for (uint64_t F : {3u, 7u, 16u, 17u, 31u, 33u, 64u, 100u})
             for (int64_t d : {-1, 0, 1})
                 for (unsigned pattern = 0; pattern < 6; ++pattern) {
