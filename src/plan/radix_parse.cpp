@@ -4,6 +4,7 @@
 #include "core/word.hpp"
 #include "plan/div.hpp"
 #include "plan/radix_powers.hpp"
+#include "plan/spectrum.hpp"
 #include <algorithm>
 #include <cstring>
 
@@ -30,27 +31,87 @@ unsigned split_of(uint64_t digits) noexcept {
     return 63 - unsigned(__builtin_clzll(f - 1));
 }
 
+// The ladder's stored spectra (docs/design/radix.md section 4: every node of a level multiplies by the same P(2^k)):
+// P(2^k)'s spectrum where at least four products use it, or two of at least 1024 limbs, and the product's route is
+// PQ16 (spectrum_query_on with the route's shape, the fresh operands' lengths: the perfect subtrees' and the spine's).
+constexpr size_t stored_min_limbs = 192;   // below it the route is never PQ16 (no query)
+struct stored_ladder {
+    bool on[64];
+    spectrum_plan sp[64];
+};
+struct ladder_uses {
+    uint64_t count[64];
+    size_t hn[64][2];   // the perfect subtrees' high halves, the spine's high part
+    unsigned nh[64];
+};
+void add_use(ladder_uses &u, unsigned k, size_t hn, uint64_t times) noexcept {
+    u.count[k] += times;
+    for (unsigned i = 0; i < u.nh[k]; ++i)
+        if (u.hn[k][i] == hn) return;
+    u.hn[k][u.nh[k]++] = hn;
+}
+void count_uses(const geometry &g, uint64_t digits, ladder_uses &u) noexcept {
+    if (digits <= leaf_digits) return;
+    const unsigned k = split_of(digits);
+    const uint64_t low = cr::fragment_digits << k;
+    add_use(u, k, g.value(digits - low), 1);
+    // the perfect low subtree of 2^k fragments: 2^(k - 1 - j) products by P(2^j), j = 1 .. k - 1 (2 fragments: a leaf)
+    for (unsigned j = 1; j < k; ++j) add_use(u, j, g.value(cr::fragment_digits << j), uint64_t(1) << (k - 1 - j));
+    count_uses(g, digits - low, u);
+}
+void plan_ladder(const geometry &g, uint64_t digits, const mul_rule &rule, stored_ladder &st) noexcept {
+    const unsigned top = split_of(digits);
+    bool any = false;
+    for (unsigned k = 0; k <= top; ++k) {
+        st.on[k] = false;
+        any = any || g.power(k) >= stored_min_limbs;
+    }
+    if (!any) return;
+    ladder_uses u;
+    for (unsigned k = 0; k <= top; ++k) u.count[k] = 0, u.nh[k] = 0;
+    count_uses(g, digits, u);
+    for (unsigned k = 0; k <= top; ++k) {
+        const size_t pn = g.power(k);
+        if (u.count[k] < 2 || (u.count[k] < 4 && pn < 1024) || pn < stored_min_limbs) continue;
+        spectrum_use uses[2];
+        size_t hmax = 0;
+        for (unsigned i = 0; i < u.nh[k]; ++i)
+            uses[i] = {uint64_t(u.hn[k][i]), uint64_t(pn), spectrum_mode::linear}, hmax = std::max(hmax, u.hn[k][i]);
+        mul_plan mp;
+        if (!mul_query(std::max(hmax, pn), std::min(hmax, pn), false, mul_limits{0, rule.threads}, mp, *rule.tu).ok() ||
+            (mp.tier != uint8_t(mul_tier::pq16) && mp.tier != uint8_t(mul_tier::pq16_fold)))
+            continue;
+        const unsigned w = mp.width >= 8 ? 8 : mp.width >= 4 ? 4 : mp.width >= 2 ? 2 : 1;
+        st.on[k] = spectrum_query_on(plan_shape(mp), uses, u.nh[k], st.sp[k], *rule.tu, w).ok();
+    }
+}
+// A product H (hn limbs) x P(2^k): its result and frame.
+uint64_t product_bytes(const geometry &g, size_t hn, unsigned k, const stored_ladder &st, const mul_rule &rule) noexcept {
+    const size_t pn = g.power(k);
+    return limbs_bytes(hn + pn) +
+           (st.on[k] ? st.sp[k].apply_bytes : mul_need_of(std::max(hn, pn), std::min(hn, pn), false, rule).frame);
+}
+
 // Frame bytes of a node (docs: execution order low -> H -> high -> z = H P -> add).
-uint64_t node_bytes(const geometry &g, uint64_t digits, const mul_rule &rule, const uint64_t *perfect) noexcept {
+uint64_t node_bytes(const geometry &g, uint64_t digits, const mul_rule &rule, const uint64_t *perfect,
+                    const stored_ladder &st) noexcept {
     if (digits <= leaf_digits) return 0;
     const unsigned k = split_of(digits);
     const uint64_t low = cr::fragment_digits << k, high = digits - low;
-    const size_t hn = g.value(high), pn = g.power(k);
-    const uint64_t high_bytes = (high == low) ? perfect[k] : node_bytes(g, high, rule, perfect);
-    const uint64_t product = limbs_bytes(hn + pn) + mul_need_of(std::max(hn, pn), std::min(hn, pn), false, rule).frame;
-    return std::max(perfect[k], limbs_bytes(hn) + std::max(high_bytes, product));
+    const size_t hn = g.value(high);
+    const uint64_t high_bytes = (high == low) ? perfect[k] : node_bytes(g, high, rule, perfect, st);
+    return std::max(perfect[k], limbs_bytes(hn) + std::max(high_bytes, product_bytes(g, hn, k, st, rule)));
 }
 // perfect[k]: the bytes of a perfect subtree of 2^k fragments, k = 0..top.
-void perfect_bytes(const geometry &g, unsigned top, const mul_rule &rule, uint64_t *perfect) noexcept {
+void perfect_bytes(const geometry &g, unsigned top, const mul_rule &rule, uint64_t *perfect, const stored_ladder &st) noexcept {
     for (unsigned k = 0; k <= top; ++k) {
         const uint64_t digits = cr::fragment_digits << k;
         if (digits <= leaf_digits) {
             perfect[k] = 0;
             continue;
         }
-        const size_t hn = g.value(digits / 2), pn = g.power(k - 1);
-        const uint64_t product = limbs_bytes(hn + pn) + mul_need_of(std::max(hn, pn), std::min(hn, pn), false, rule).frame;
-        perfect[k] = std::max(perfect[k - 1], limbs_bytes(hn) + std::max(perfect[k - 1], product));
+        const size_t hn = g.value(digits / 2);
+        perfect[k] = std::max(perfect[k - 1], limbs_bytes(hn) + std::max(perfect[k - 1], product_bytes(g, hn, k - 1, st, rule)));
     }
 }
 
@@ -69,7 +130,10 @@ struct run {
     const uint8_t *digits;
     const cr::DigitPlan &dp;
     const mul_rule &rule;
+    const stored_ladder &st;
     const limb *power[64];
+    const void *tables[64];   // the stored spectra's tables and spectra
+    void *spec[64];
 };
 
 // out[0 .. g.value(count)) = the integer of digits [at, at + count).
@@ -84,8 +148,12 @@ bool node(const run &r, limb *out, uint64_t at, uint64_t count) noexcept {
     limb *H = r.e.stack.take<limb>(hn);
     if (!node(r, H, at, high)) return false;
     limb *z = r.e.stack.take<limb>(hn + pn);
-    if (hn >= pn) mul_by_rule(r.e, z, H, hn, r.power[k], pn, false, r.rule);
-    else mul_by_rule(r.e, z, r.power[k], pn, H, hn, false, r.rule);
+    if (r.st.on[k])
+        spectrum_apply(r.st.sp[k], r.tables[k], r.e, z, H, hn, r.spec[k], r.power[k], pn, spectrum_mode::linear, *r.rule.tu);
+    else if (hn >= pn)
+        mul_by_rule(r.e, z, H, hn, r.power[k], pn, false, r.rule);
+    else
+        mul_by_rule(r.e, z, r.power[k], pn, H, hn, false, r.rule);
     // X = L + z << (64 t 2^k): z's limbs above n - s are zero (X < b^count)
     const size_t s = size_t(r.g.b.twos) << k, zn = std::min(hn + pn, n - s);
     for (size_t j = zn; j < hn + pn; ++j) SBN4_INVARIANT(!z[j], "radix parse: the merge within the value's limbs");
@@ -212,10 +280,14 @@ uint64_t radix_parse_int_bytes(unsigned base, uint64_t count, const mul_rule &ru
     (void)cr::base_info_of(base, g.b);
     if (count <= leaf_digits) return 0;
     const unsigned top = split_of(count);
+    stored_ladder st;
+    plan_ladder(g, count, rule, st);
     uint64_t perfect[64], build;
-    perfect_bytes(g, top, rule, perfect);
-    const uint64_t storage = ladder_bytes(g, top, rule, build);
-    return storage + std::max(build, node_bytes(g, count, rule, perfect));
+    perfect_bytes(g, top, rule, perfect, st);
+    uint64_t storage = ladder_bytes(g, top, rule, build);
+    for (unsigned k = 0; k <= top; ++k)
+        if (st.on[k]) storage += st.sp[k].table_bytes + take_bytes(st.sp[k].spectrum_bytes), build = std::max(build, st.sp[k].forward_bytes);
+    return storage + std::max(build, node_bytes(g, count, rule, perfect, st));
 }
 
 bool radix_parse_int(const exec &e, limb *out, const uint8_t *digits, uint64_t count, const cr::DigitPlan &dp,
@@ -225,7 +297,9 @@ bool radix_parse_int(const exec &e, limb *out, const uint8_t *digits, uint64_t c
     SBN4_REQUIRE(g.b.odd > 1 && count >= 1, "radix parse: a base 3..63, not a power of two");
     if (count <= leaf_digits) return cr::parse_integer_blocks(out, g.value(count), digits, count, leaf_digits, dp);
     frame_scope scope(e.stack);
-    run r{e, g, digits, dp, rule, {}};
+    stored_ladder st;
+    plan_ladder(g, count, rule, st);
+    run r{e, g, digits, dp, rule, st, {}, {}, {}};
     const unsigned top = split_of(count);
     for (unsigned j = 0; j <= top; ++j) {
         const size_t cap = g.power(j);
@@ -240,6 +314,12 @@ bool radix_parse_int(const exec &e, limb *out, const uint8_t *digits, uint64_t c
             for (size_t i = cap; i < 2 * g.power(j - 1); ++i) SBN4_INVARIANT(!p[i], "radix parse: a power within its capacity");
         }
         r.power[j] = p;
+    }
+    for (unsigned k = 0; k <= top; ++k) {   // the stored spectra
+        if (!st.on[k]) continue;
+        r.tables[k] = spectrum_tables(st.sp[k], e.stack, e.team);
+        r.spec[k] = e.stack.take(size_t(st.sp[k].spectrum_bytes), 64);
+        spectrum_forward(st.sp[k], r.tables[k], e, r.spec[k], r.power[k], g.power(k));
     }
     return node(r, out, 0, count);
 }
