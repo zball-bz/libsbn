@@ -225,7 +225,7 @@ const cr::DigitPlan *digit_plan_of(unsigned base, const uint8_t *alphabet, cr::D
 // limbs (core::radix::decimal_fraction_read, v3's bound: at most 1920 digits and 120 limb-word steps), else
 // radix_parse_fraction (integers: radix_parse_int, no frame to 128 digits).
 enum class parse_method : uint8_t { empty, bits, decimal, tree };
-constexpr uint64_t small_int_digits = 2048, small_int_room = 65536;   // the one call's room shortcut (parse_dyadic)
+constexpr uint64_t small_int_digits = 8192, small_int_room = 65536;   // the one call's room shortcut (parse_dyadic)
 parse_method parse_method_of(const parse_shape &s, const cr::DigitPlan &dp) noexcept {
     if (!(s.integer_digits + s.fraction_digits)) return parse_method::empty;
     if (!(s.base & (s.base - 1))) return parse_method::bits;
@@ -364,7 +364,7 @@ status parse_dyadic(const exec &e, limb *out, uint64_t &first_invalid, const uin
     const parse_method m = parse_method_of(s, *dp);
     const mul_rule rule{&tu, e.team.t ? e.team.width : 1u, false};
     if (m == parse_method::tree) {
-        // integers of at most 2048 digits take at most about 20 KB: with 64 KB of room the exact quote is not needed
+        // integers of at most 8192 digits take at most 59 KB (radix_parse_gate): with 64 KB of room no exact quote
         const uint64_t count = s.integer_digits + s.fraction_digits, room_bytes = e.stack.room(1);
         if (s.fraction_digits || s.bits || count > small_int_digits || room_bytes < small_int_room) {
             const uint64_t need = parse_frame(s, m, rule);

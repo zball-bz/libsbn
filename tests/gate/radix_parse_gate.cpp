@@ -266,14 +266,14 @@ int main() {
         fixed(make(20000, 3, ascii), 0, 100, ascii);     // bits << t f: the right shift
         fixed(make(5000, 0, ascii), 0, 66439, ascii);    // bits ~ 4 f log2 10
     }
-    {   // plan/radix.cpp parse_dyadic: integers of at most 2048 digits skip the exact quote with 64 KB of room
+    {   // plan/radix.cpp parse_dyadic: integers of at most 8192 digits skip the exact quote with 64 KB of room
         const sbn4::plan::mul_rule rule{&sbn4::plan::default_tuning(), 1, false};
         uint64_t most = 0;
         for (unsigned base = 3; base < 64; ++base) {
             if (!(base & (base - 1))) continue;
-            for (uint64_t count = 1; count <= 2048; count += count < 300 ? 1 : 7)
+            for (uint64_t count = 1; count <= 8192; count += count < 300 ? 1 : 11)
                 most = std::max(most, sbn4::plan::radix_parse_int_bytes(base, count, rule));
-            most = std::max(most, sbn4::plan::radix_parse_int_bytes(base, 2048, rule));
+            most = std::max(most, sbn4::plan::radix_parse_int_bytes(base, 8192, rule));
         }
         CHECK_MSG(most <= 65536, "radix parse: the small integers' quote %llu above the one call's 64 KB", (unsigned long long)most);
     }
