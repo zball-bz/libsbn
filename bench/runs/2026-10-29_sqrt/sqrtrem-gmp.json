@@ -1,0 +1,87 @@
+{
+ "name": "sqrtrem-gmp",
+ "operations": [
+  "sqrtrem"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-sqrt/build/native/bench/perf_sqrt_gmp",
+ "impls": {
+  "gmp.sqrtrem": {
+   "lib": "gmp/mpn",
+   "ver": "6.3.0-zen3",
+   "code": "ea7e418c6060daf8",
+   "desc": "GMP 6.3.0 (zen3 build) mpn_sqrtrem(s, r, a, n) on the v4 perfrun harness (bench/runs/2026-10-29_sqrt/gmp_sqrt.cpp)",
+   "arena": false,
+   "min": 1,
+   "max": 1048576,
+   "model": [
+    [
+     1,
+     1e-08
+    ],
+    [
+     16,
+     1.5e-07
+    ],
+    [
+     64,
+     5e-07
+    ],
+    [
+     256,
+     3e-06
+    ],
+    [
+     1024,
+     2.5e-05
+    ],
+    [
+     4096,
+     0.0002
+    ],
+    [
+     16384,
+     0.0012
+    ],
+    [
+     65536,
+     0.007
+    ],
+    [
+     262144,
+     0.04
+    ],
+    [
+     1048576,
+     0.2
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1",
+   "impls": [
+    "gmp.sqrtrem"
+   ]
+  }
+ ],
+ "grid": {
+  "min": 1,
+  "max": 1048576,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261017,
+ "budget_s": 900,
+ "method_key": "gmp:sqrtrem",
+ "method_budget_s": 900,
+ "tags": [
+  "v4-sqrt"
+ ],
+ "oracle": "residue",
+ "point_procs": 3
+}
