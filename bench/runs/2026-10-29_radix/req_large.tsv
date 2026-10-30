@@ -1,0 +1,14 @@
+99dde2eb6e8a1682ed06515d format_fraction 512 0 10 9864 0 1 16 20261017 normalized_random fresh_operation 1 34359738368 1000000 2000000 v4.format:0,1,2 residue
+c4dcb8aa3d0d7cf8cecf82c8 format_fraction 1024 0 10 19728 0 1 4 20261017 normalized_random fresh_operation 1 34359738368 1000000 2000000 v4.format:0,1,2 residue
+a62ad91be8b4db64c56d6b87 format_fraction 2900 0 10 55871 0 1 4 20261017 normalized_random fresh_operation 1 34359738368 1000000 2000000 v4.format:0,1,2 residue
+90a466a25d7731a19677b790 format_fraction 4096 0 10 78913 0 1 4 20261017 normalized_random fresh_operation 1 34359738368 1000000 2000000 v4.format:0,1,2 residue
+5d5cff75d8cc8ddcb43d83ce format_fraction 11000 0 10 211925 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1000000 2000000 v4.format:0,1,2 residue
+be1e6f29c433e053ab2cf3df format_fraction 16384 0 10 315652 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1000000 2000000 v4.format:0,1,2 residue
+ddd8f94f0cff8b2cdf8c4cab format_fraction 46000 0 10 886232 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1000000 2000000 v4.format:0,1,2 residue
+0f6107a7bab4d9da95ee3cad format_fraction 65536 0 10 1262611 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1000000 2000000 v4.format:0,1,2 residue
+b1849f33bd37d97afc6e831c format_fraction 262144 0 10 5050445 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1000000 2000000 v4.format:0,1,2 residue
+f4b7c01f173032271d723273 format_int 1024 0 10 0 0 1 4 20261017 normalized_random fresh_operation 1 34359738368 1000000 2000000 v4.format:0,1,2 residue
+8e03ee7fafe588dcc4c775d5 format_int 4096 0 10 0 0 1 4 20261017 normalized_random fresh_operation 1 34359738368 1000000 2000000 v4.format:0,1,2 residue
+18afd47f0fd3d84ee70693a9 format_int 16384 0 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1000000 2000000 v4.format:0,1,2 residue
+ad927b9ed3c117d5a64ca44f format_int 65536 0 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1000000 2000000 v4.format:0,1,2 residue
+33e8fce8ad99d13b44b42634 format_int 262144 0 10 0 0 1 1 20261017 normalized_random fresh_operation 1 34359738368 1000000 2000000 v4.format:0,1,2 residue

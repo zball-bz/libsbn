@@ -1,0 +1,103 @@
+{
+ "name": "mul-v4-1031a-w1",
+ "operations": [
+  "mul",
+  "sqr"
+ ],
+ "driver": "/tmp/claude-1000/-home-dev-bigint-libsbn-v3-u52/fb056836-322c-4d49-ad98-05a81dc42c9b/scratchpad/drv-fin/perf_mul_v4",
+ "impls": {
+  "v4.mul": {
+   "lib": "libsbn",
+   "ver": "v4-1031a",
+   "code": "c1b7a2f92366e718",
+   "desc": "libsbn v4, branch radix 3a74f95e (code c1b7a2f92366e718): the speed-neutral memory reductions as kept after the W16 checks: one-spectrum PQ16 quotes for squares (serial and team) and stored-spectrum applications (the radix format tree keeps its parts' spare), fdiv/fsqrt/inv and division buffers sharing their places (bench/runs/2026-10-30_mem)",
+   "arena": false,
+   "min": 64,
+   "max": 1048576,
+   "model": [
+    [
+     1,
+     3e-09
+    ],
+    [
+     16,
+     4.2e-08
+    ],
+    [
+     64,
+     2.4e-07
+    ],
+    [
+     256,
+     2.2e-06
+    ],
+    [
+     1024,
+     9e-06
+    ],
+    [
+     4096,
+     4e-05
+    ],
+    [
+     16384,
+     0.00019
+    ],
+    [
+     65536,
+     0.00107
+    ],
+    [
+     131072,
+     0.0027
+    ],
+    [
+     262144,
+     0.0059
+    ],
+    [
+     1048576,
+     0.0275
+    ],
+    [
+     4194304,
+     0.125
+    ],
+    [
+     8388608,
+     0.26
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1",
+   "impls": [
+    "v4.mul"
+   ]
+  }
+ ],
+ "driver_cpus_env": true,
+ "grid": {
+  "min": 64,
+  "max": 1048576,
+  "octave_steps": 16
+ },
+ "facts_tool": "/home/dev/bigint/libsbn_v4-api/bench/runs/2026-10-24_api/facts.sh",
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261017,
+ "budget_s": 3600,
+ "method_key": "mul-v4-ref-v4-1024u-w1",
+ "method_budget_s": 1200,
+ "tags": [
+  "mem-1030"
+ ],
+ "oracle": "residue",
+ "point_procs": 3,
+ "layouts": 8
+}

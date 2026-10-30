@@ -1,0 +1,17 @@
+{
+ "name": "new",
+ "driver": "perf_radix_v4",
+ "rev": "ec2106df",
+ "dirty_tree": true,
+ "function_sections_patched": false,
+ "library_sha256": "b491bda6a5b42f7e380ba4003a4301cba8f0d5c911d3da444b6cda06febc5df4",
+ "tuning": "bench/rules/tuning-2026-10-28g.bin",
+ "objects": [
+  "0-harness.cpp.o",
+  "1-radix.cpp.o",
+  "2-allocation_watch.cpp.o"
+ ],
+ "extra_archives": [],
+ "wrap": true,
+ "link_flags": []
+}

@@ -1,0 +1,72 @@
+[
+ {
+  "arm": "a",
+  "round": 1,
+  "seed": 604136494,
+  "paired": true,
+  "cool_wait_s": 0.25
+ },
+ {
+  "arm": "b",
+  "round": 1,
+  "seed": 604136494,
+  "paired": true,
+  "cool_wait_s": 1.75
+ },
+ {
+  "arm": "b",
+  "round": 2,
+  "seed": 498661863,
+  "paired": true,
+  "cool_wait_s": 1.75
+ },
+ {
+  "arm": "a",
+  "round": 2,
+  "seed": 498661863,
+  "paired": true,
+  "cool_wait_s": 1.75
+ },
+ {
+  "arm": "a",
+  "round": 3,
+  "seed": 1572843990,
+  "paired": true,
+  "cool_wait_s": 1.75
+ },
+ {
+  "arm": "b",
+  "round": 3,
+  "seed": 1572843990,
+  "paired": true,
+  "cool_wait_s": 1.75
+ },
+ {
+  "arm": "b",
+  "round": 4,
+  "seed": 32939573,
+  "paired": true,
+  "cool_wait_s": 1.75
+ },
+ {
+  "arm": "a",
+  "round": 4,
+  "seed": 32939573,
+  "paired": true,
+  "cool_wait_s": 1.75
+ },
+ {
+  "arm": "a",
+  "round": 5,
+  "seed": 1558602431,
+  "paired": true,
+  "cool_wait_s": 1.75
+ },
+ {
+  "arm": "b",
+  "round": 5,
+  "seed": 1558602431,
+  "paired": true,
+  "cool_wait_s": 1.75
+ }
+]

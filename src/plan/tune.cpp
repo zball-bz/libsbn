@@ -77,8 +77,8 @@ status call(frame &stack, const buffers &io, const item &it, const tuning &tu, t
         const size_t tb = core::pq16_table_bytes(it.shape);
         frame tables(stack.take(tb, 128), tb);
         const auto *t = core::pq16_prepare(tables, it.shape);
-        size_t sb = core::pq16_scratch_bytes(it.shape, it.an, it.bn);
-        if (it.width > 1) sb = std::max(sb, core::pq16_team_scratch_bytes(it.shape, it.an, it.bn, it.width));
+        size_t sb = core::pq16_scratch_bytes(it.shape, it.an, it.bn, it.square);
+        if (it.width > 1) sb = std::max(sb, core::pq16_team_scratch_bytes(it.shape, it.an, it.bn, it.width, it.square));
         void *w = stack.take(sb, 64);
         if (it.width <= 1 || !core::mul_pq16_team(io.r, a, it.an, b, it.bn, *t, w, sb, v))
             core::mul_pq16(io.r, a, it.an, b, it.bn, *t, w, sb);

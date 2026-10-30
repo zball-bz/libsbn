@@ -1,0 +1,18 @@
+{
+ "name": "perf_radix_v4",
+ "stripped_sha256": "a727fa0886d70f64c35034bc082ffa0b1889b3f926c552a953b7b73bb162a6c4",
+ "library_sha256": "360c45e3dd1e02a6263bc190d071ad953669ffdc3ac653ba5fc99327cdbc2d1a",
+ "library": "build/native/libsbn4.a",
+ "variant": "native",
+ "compiler": {
+  "cc": "Ubuntu clang version 21.1.8 (6ubuntu1)",
+  "cxx": "Ubuntu clang version 21.1.8 (6ubuntu1)",
+  "ar": "Ubuntu LLVM version 21.1.8"
+ },
+ "sources": {
+  "bench/perf/harness.cpp": "50afad462b71abbaa2647e5cf0b1fe15079c4a7985d32e695016f48d7a0affca",
+  "bench/ops/radix.cpp": "2c0789328b5f5241ad9dc018d5744111d1db3990b55c9567370311959a92c263",
+  "tests/support/allocation_watch.cpp": "682c276f5075981f5e6e95e288594b17baa199c357df70033c60b01f65bd9b08"
+ },
+ "link_archives": {}
+}

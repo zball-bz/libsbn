@@ -53,9 +53,11 @@ constexpr core::pq16_shape spectrum_shape(const spectrum_plan &p) noexcept {
 
 // The admitted PQ16 shape (the measured envelope, gen/pq16_envelope.hpp) of the fewest points whose ring holds at least
 // `ring` limbs and runs every use directly (no fold), among those the cheapest by core::pq16's cost model. unsupported
-// when none does. Pure, O(admitted shapes).
+// when none does. Pure, O(admitted shapes). width > 1 (2, 4, 8): among the shapes that split on as many ranks
+// (core::pq16_team_splits; the plan's width), else the serial pick (the cheapest shape is often a PFA one, which no
+// team splits: div's residue ring at nb 16384 ran 8 blocks 1.2 ms on 8 ranks, 1.6 ms on one).
 status spectrum_query(uint64_t ring, const spectrum_use *uses, unsigned nuses, spectrum_plan &,
-                      const tuning &tu = default_tuning()) noexcept;
+                      const tuning &tu = default_tuning(), unsigned width = 1) noexcept;
 // The plan on the shape s (one the envelope admits; a route's measured choice, its ring or fold) if it runs every use,
 // directly or by a fold; else unsupported. width: the team's ranks (2, 4, 8; core::pq16_team_splits) the forward and
 // applications run on where the shape splits there, else 1; the folds' short products by tu's routes on as many.
@@ -82,10 +84,14 @@ void spectrum_forward(const spectrum_plan &, const void *tables, const exec &e, 
 
 // One of the queried uses (or one the plan admits): r as spectrum_mode says, b's spectrum in spec (unchanged), b its
 // limbs (a fold's short products read them); the scratch from e.stack (at most apply_bytes, rewound). r overlaps no
-// operand. tu: the query's.
+// operand. tu: the query's. spare, spare_room: a's buffer (64-byte aligned) the application may overwrite; a middle
+// use's ring result or fold assembly in it where it holds them (spectrum_use_bytes with the same room).
 void spectrum_apply(const spectrum_plan &, const void *tables, const exec &e, core::limb *r, const core::limb *a,
                     size_t an, const void *spec, const core::limb *b, size_t bn, spectrum_mode mode,
-                    const tuning &tu = default_tuning()) noexcept;
+                    const tuning &tu = default_tuning(), core::limb *spare = nullptr, size_t spare_room = 0) noexcept;
+// What one application of a use takes with a's spare of spare_room limbs (apply_bytes is the plan's largest without).
+uint64_t spectrum_use_bytes(const spectrum_plan &, const spectrum_use &, size_t spare_room,
+                            const tuning &tu = default_tuning()) noexcept;
 
 // What the plan's products run (mul_describe's terms: PQ16 fold, its ring, its width).
 mul_info spectrum_describe(const spectrum_plan &) noexcept;

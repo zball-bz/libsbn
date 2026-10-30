@@ -17,8 +17,10 @@ size_t scratch_of(core::pq16_shape s, size_t an, size_t bn, bool ring, unsigned 
     return width > 1 ? core::pq16_apply_team_scratch_bytes(s, an, bn, ring, width) : core::pq16_apply_scratch_bytes(s, an, bn, ring);
 }
 
-// The bytes one application of the use takes (its own takes, alignment included; deficit as spectrum_admits).
-uint64_t apply_need(core::pq16_shape s, const spectrum_use &u, uint64_t deficit, unsigned width, const mul_rule &rule) noexcept {
+// The bytes one application of the use takes (its own takes, alignment included; deficit as spectrum_admits; a middle
+// use's ring result or fold assembly in a's spare where spare_room holds it).
+uint64_t apply_need(core::pq16_shape s, const spectrum_use &u, uint64_t deficit, unsigned width, const mul_rule &rule,
+                    size_t spare_room = 0) noexcept {
     const uint64_t c = core::pq16_ring_limbs(s);
     const uint64_t ring = take_bytes(scratch_of(s, size_t(u.an), size_t(u.bn), true, width));
     switch (u.mode) {
@@ -28,10 +30,10 @@ uint64_t apply_need(core::pq16_shape s, const spectrum_use &u, uint64_t deficit,
     case spectrum_mode::ring:
         return ring;
     case spectrum_mode::middle:   // the ring's result, then the window; or the fold's assembly
-        if (!deficit) return take_bytes(c * sizeof(limb)) + ring;
+        if (!deficit) return (spare_room >= c ? 0 : take_bytes(c * sizeof(limb))) + ring;
         return mulmid_fold_window_need(size_t(u.an), size_t(u.bn), size_t(c),
                                        mul_need{take_bytes(scratch_of(s, size_t(c), size_t(u.bn), true, width)), width, 0},
-                                       rule).frame;
+                                       rule, spare_room >= u.an + 2).frame;
     }
     return 0;
 }
@@ -94,14 +96,19 @@ unsigned envelope_from(uint64_t n) noexcept {
     return lo;
 }
 
-// spectrum_query's pick: the envelope index (-1: none), its cost and deficit. A shape of N points holds at most N 20 / 32
-// limbs, so the search starts at N = ring 32 / 20.
-int query_pick(uint64_t ring, const spectrum_use *uses, unsigned nuses, double &best, uint64_t &best_deficit) noexcept {
+// spectrum_query's pick: the envelope index (-1: none), its cost and deficit; width > 1: among the shapes that split
+// on as many ranks only. A shape of N points holds at most N 20 / 32 limbs, so the search starts at N = ring 32 / 20.
+int query_pick(uint64_t ring, const spectrum_use *uses, unsigned nuses, double &best, uint64_t &best_deficit,
+               unsigned width) noexcept {
     int pick = -1;
     uint32_t direct_n = UINT32_MAX;   // the points of the first shape that runs every use without a fold
     for (unsigned i = envelope_from((ring * 8 + 4) / 5); i < gen::pq16_envelope_count; ++i) {   // past direct_n the search ends
         const auto &w = gen::pq16_envelope_worst[i];
         if (w.nfull > direct_n) break;
+        if (width > 1 && !core::pq16_team_splits({w.nfull, w.branch, w.radix, false, core::pq16::Recipe(w.recipe), w.bits,
+                                                   w.balanced},
+                                                  width))
+            continue;
         double cost = 0;
         uint64_t deficit = 0;
         if (!plan_on(w, ring, uses, nuses, &cost, deficit) || deficit) continue;   // folds: on a route's shape only
@@ -142,14 +149,16 @@ bool spectrum_admits(core::pq16_shape s, const spectrum_use &u, uint64_t &defici
     return admits(s, u, deficit, false);
 }
 
-status spectrum_query(uint64_t ring, const spectrum_use *uses, unsigned nuses, spectrum_plan &p, const tuning &tu) noexcept {
+status spectrum_query(uint64_t ring, const spectrum_use *uses, unsigned nuses, spectrum_plan &p, const tuning &tu,
+                      unsigned width) noexcept {
     status u;
     u.c = code::unsupported;
     double best = 0;
     uint64_t best_deficit = 0;
-    const int pick = query_pick(ring, uses, nuses, best, best_deficit);
+    int pick = width > 1 ? query_pick(ring, uses, nuses, best, best_deficit, width) : -1;
+    if (pick < 0) pick = query_pick(ring, uses, nuses, best, best_deficit, width = 1);
     if (pick < 0) return u;
-    fill_plan(gen::pq16_envelope_worst[pick], best_deficit, uses, nuses, p, tu, 1);
+    fill_plan(gen::pq16_envelope_worst[pick], best_deficit, uses, nuses, p, tu, width);
     return ok_status();
 }
 
@@ -193,7 +202,7 @@ void fill_plan(const gen::pq16_admitted &w, uint64_t deficit, const spectrum_use
         q.apply_bytes = std::max(q.apply_bytes, apply_need(s, uses[j], d, width, rule));
         bn = std::max(bn, uses[j].bn);
     }
-    if (width > 1) q.forward_bytes = take_bytes(core::pq16_team_scratch_bytes(s, size_t(bn), size_t(bn), width));
+    if (width > 1) q.forward_bytes = take_bytes(core::pq16_forward_team_scratch_bytes(s, width));
     p = q;
 }
 
@@ -216,6 +225,15 @@ status spectrum_query_ntt48_middle(uint64_t an, uint64_t bn, unsigned np, unsign
     q.ntt = n;
     p = q;
     return ok_status();
+}
+
+uint64_t spectrum_use_bytes(const spectrum_plan &p, const spectrum_use &u, size_t spare_room, const tuning &tu) noexcept {
+    if (p.kind == uint8_t(spectrum_kind::ntt48)) return p.apply_bytes;
+    const core::pq16_shape s = spectrum_shape(p);
+    uint64_t deficit = 0;
+    (void)admits(s, u, deficit, true);
+    const unsigned w = p.width ? p.width : 1u;
+    return apply_need(s, u, deficit, w, mul_rule{&tu, w, false}, spare_room);
 }
 
 mul_info spectrum_describe(const spectrum_plan &p) noexcept {
@@ -275,7 +293,8 @@ void spectrum_forward(const spectrum_plan &p, const void *tables, const exec &e,
 }
 
 void spectrum_apply(const spectrum_plan &p, const void *tables, const exec &e, limb *r, const limb *a, size_t an,
-                    const void *spec, const limb *b, size_t bn, spectrum_mode mode, const tuning &tu) noexcept {
+                    const void *spec, const limb *b, size_t bn, spectrum_mode mode, const tuning &tu, limb *spare,
+                    size_t spare_room) noexcept {
     if (p.kind == uint8_t(spectrum_kind::ntt48)) {
         SBN4_REQUIRE(mode == spectrum_mode::middle && an == p.ntt.an && bn == p.ntt.bn, "ntt48 stored spectrum: its middle product");
         frame_scope scope(e.stack);
@@ -300,13 +319,13 @@ void spectrum_apply(const spectrum_plan &p, const void *tables, const exec &e, l
         return;
     case spectrum_mode::middle: {
         if (an + 1 <= c) {   // the window of the ring's result (its wrap below the window: c in {0, 1})
-            limb *R = e.stack.take<limb>(c);
+            limb *R = spare && spare_room >= c ? spare : e.stack.take<limb>(c);   // a's spare: read before written
             apply_into(p, t, e, R, a, an, spec, bn, true);
             std::memcpy(r, R + (bn - 1), (an - bn + 1) * sizeof(limb));
             return;
         }
         fold_ring q{&p, t, spec, bn};
-        mulmid_fold_window(e, r, a, an, b, bn, c, fold_ring_product, &q, rule);
+        mulmid_fold_window(e, r, a, an, b, bn, c, fold_ring_product, &q, rule, spare && spare_room >= an + 2 ? spare : nullptr);
         return;
     }
     }

@@ -38,8 +38,9 @@ size_t pq16_table_bytes(pq16_shape) noexcept;
 // Builds the shape's tables in `tables` (the region's tables segment); immutable after.
 const pq16::Tables *pq16_prepare(frame &tables, pq16_shape) noexcept;
 
-// Caller scratch for one product: O(1) closed form, 64-byte aligned.
-size_t pq16_scratch_bytes(pq16_shape, size_t an, size_t bn) noexcept;
+// Caller scratch for one product: O(1) closed form, 64-byte aligned. one: a square (a == b, an == bn) or a stored
+// spectrum's application, which take one spectrum, not two.
+size_t pq16_scratch_bytes(pq16_shape, size_t an, size_t bn, bool one = false) noexcept;
 
 // r[0 .. an+bn) = a * b; pq16_supported(shape, an, bn); r disjoint from a and b; a == b
 // with an == bn is a square. scratch holds pq16_scratch_bytes bytes.
@@ -67,20 +68,27 @@ bool pq16_fold_range(pq16_shape, uint64_t &lo, uint64_t &hi) noexcept;
 // docs/proofs/pq16-envelope.md section 8).
 bool pq16_ring_rest(pq16_shape, uint64_t &rest_hi) noexcept;
 
-// Caller scratch for one cyclic product of the shape, 64-byte aligned.
-size_t pq16_cyclic_scratch_bytes(pq16_shape) noexcept;
+// Caller scratch for one cyclic product of the shape, 64-byte aligned (one: as pq16_scratch_bytes').
+size_t pq16_cyclic_scratch_bytes(pq16_shape, bool one = false) noexcept;
 
 // r[0 .. ring) = a * b mod (2^(64 ring) - 1), canonical (zero as zero, never all ones);
-// pq16_cyclic_code_supported(shape, an, bn) within its envelope; r disjoint from a and b; a == b
+// pq16_cyclic_code_supported(shape, an, bn) within its envelope; r disjoint from b, and from a or equal to it (every
+// path reads a in its forward transform before its emit writes r: the middle product's fold keeps x in V); a == b
 // with an == bn is a square. The shape's tables are those of pq16_prepare.
 void mul_pq16_cyclic(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &, void *scratch,
                      size_t scratch_bytes) noexcept;
+// Where a ring product of two operands (not a square, not a stored spectrum's application) may write r inside its own
+// scratch (mul_pq16_cyclic's or mul_pq16_cyclic_team's, the full quote): the second spectrum's place, which the CT and
+// wide-codec paths read last in the pointwise product, before their emit; nullptr for the classic and PFA recipes, whose
+// emit reads it.
+limb *pq16_cyclic_out_in_scratch(pq16_shape, void *scratch) noexcept;
 
 // Stored spectra (docs/design/spectrum.md; v3 forward_spectrum / apply_spectrum, one worker): b's forward transform in
 // caller storage of pq16_spectrum_bytes, then any number of products a x b with it as the preserved operand, each
 // bit-identical to mul_pq16 (linear: pq16_supported(shape, an, bn), r of an + bn limbs) or mul_pq16_cyclic (ring: the
 // ring's admission for (an, bn), r of the ring's limbs) of the same shape. bn <= the ring's limbs (a balanced wide codec
-// used linearly: below them). The storage is not changed by pq16_apply; scratch of pq16_apply_scratch_bytes.
+// used linearly: below them). The storage is not changed by pq16_apply; scratch of pq16_apply_scratch_bytes. A ring's r
+// may be a, as mul_pq16_cyclic's (and on a team).
 size_t pq16_spectrum_bytes(pq16_shape) noexcept;
 const double *pq16_spectrum_at(const void *storage) noexcept;
 void pq16_forward(void *storage, const limb *b, size_t bn, const pq16::Tables &) noexcept;
@@ -104,7 +112,7 @@ pq16_shape pq16_shape_of(pq16_family, size_t an, size_t bn) noexcept;
 // floating-point graph in phases (core/pq16/mt.hpp), bit-identical to mul_pq16. Scratch: pq16_team_scratch_bytes
 // (with less, down to pq16_scratch_bytes, a slower split with a serial emit). False, with nothing written, when the
 // shape or width has no split yet (the caller runs mul_pq16). The workers' stack: pq16_team_worker_stack_bytes.
-size_t pq16_team_scratch_bytes(pq16_shape, size_t an, size_t bn, unsigned width) noexcept;
+size_t pq16_team_scratch_bytes(pq16_shape, size_t an, size_t bn, unsigned width, bool one = false) noexcept;
 // The stack a worker of a team product (linear or the minus ring) needs, its thread descriptor included (contract 02:
 // the quote of the workers' stack). Measured on painted stacks (mul_team_gate, widths 2 and 4, linear products, rings
 // and fold assemblies to 71468 limbs): 29,008 bytes at most; declared with margin.
@@ -119,15 +127,16 @@ size_t pq16_mt_check_bytes(pq16_shape, size_t an, size_t bn) noexcept;
 // The split a team product (cyclic: the minus ring) of `width` takes with `scratch_bytes` of scratch: 0 none, 1
 // quarters, 2 shared (the stage-0 split interleaved), 3 rows (runs of every sub-block, the parallel emit;
 // core/pq16/mt.hpp). The mode depends on the shape, the width and the scratch only (an, bn are not read; the quote
-// of two operands). No allocation; the scratch is used as the product's frame would be, not read.
+// of two operands; one: of a square or a stored spectrum). No allocation; the scratch is used as the product's frame
+// would be, not read.
 unsigned pq16_team_mode(const pq16::Tables &, size_t an, size_t bn, void *scratch, size_t scratch_bytes,
-                        unsigned width, bool cyclic = false) noexcept;
+                        unsigned width, bool cyclic = false, bool one = false) noexcept;
 unsigned pq16_mt_check(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &, void *scratch,
                        size_t scratch_bytes, unsigned width, unsigned mode = 0, bool cyclic = false) noexcept;
 // The minus ring (mul_pq16_cyclic's product) on a team, for the wide-codec CT shapes the team splits; false, with
 // nothing written, otherwise. Scratch: pq16_cyclic_team_scratch_bytes (with less, down to pq16_cyclic_scratch_bytes, a
 // slower split with a serial emit).
-size_t pq16_cyclic_team_scratch_bytes(pq16_shape, unsigned width) noexcept;
+size_t pq16_cyclic_team_scratch_bytes(pq16_shape, unsigned width, bool one = false) noexcept;
 // Whether the shape's products and minus ring split on a team of `width` given the team scratch quote: what
 // pq16_team_mode reports nonzero for, from the shape alone (no tables).
 bool pq16_team_splits(pq16_shape, unsigned width) noexcept;
@@ -139,10 +148,11 @@ bool mul_pq16_cyclic_team(limb *r, const limb *a, size_t an, const limb *b, size
                           void *scratch, size_t scratch_bytes, team_view) noexcept;
 // Stored spectra on a team (docs/design/spectrum.md): pq16_forward and pq16_apply on the ranks of a team view of width
 // 2, 4 or 8 (called by its leader) for the shapes the team splits, bit-identical to them; false, with nothing written,
-// otherwise (the caller runs the serial one). Scratch: the forward pq16_team_scratch_bytes(shape, bn, bn, width), an
-// application pq16_apply_team_scratch_bytes.
+// otherwise (the caller runs the serial one). Scratch: the forward pq16_forward_team_scratch_bytes (0: the shape has
+// no team forward), an application pq16_apply_team_scratch_bytes.
 bool pq16_forward_team(void *storage, const limb *b, size_t bn, const pq16::Tables &, void *scratch, size_t scratch_bytes,
                        team_view) noexcept;
+size_t pq16_forward_team_scratch_bytes(pq16_shape, unsigned width) noexcept;
 size_t pq16_apply_team_scratch_bytes(pq16_shape, size_t an, size_t bn, bool ring, unsigned width) noexcept;
 bool pq16_apply_team(limb *r, const limb *a, size_t an, const void *storage, size_t bn, bool ring, const pq16::Tables &,
                      void *scratch, size_t scratch_bytes, team_view) noexcept;

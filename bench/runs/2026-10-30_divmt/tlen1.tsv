@@ -1,0 +1,183 @@
+pinned: pin 4.55 GHz
+tlen	1	16384	1.10	q	default blocks t 2	single 484154	t2 0.951	t3 0.921	t4 0.968
+tlen	1	16384	1.10	qr	default blocks t 2	single 639350	t2 0.851	t3 0.809	t4 0.850
+tlen	1	16384	1.25	q	default blocks t 3	single 533423	t2 0.999	t3 0.949	t4 0.965
+tlen	1	16384	1.25	qr	default blocks t 3	single 741886	t2 0.842	t3 0.777	t4 0.793
+tlen	1	16384	1.40	q	default blocks t 3	single 644119	t2 0.937	t3 0.835	t4 0.890
+tlen	1	16384	1.40	qr	default blocks t 3	single 847513	t2 0.828	t3 0.719	t4 0.764
+tlen	1	16384	1.60	q	default blocks t 3	single 761755	t2 0.906	t3 0.787	t4 0.819	t6 0.909
+tlen	1	16384	1.60	qr	default blocks t 3	single 974009	t2 0.807	t3 0.703	t4 0.715	t6 0.784
+tlen	1	16384	2.00	q	default blocks t 4	single 875721	t2 0.932	t3 0.888	t4 0.810	t6 0.910
+tlen	1	16384	2.00	qr	default blocks t 4	single 1183092	t2 0.791	t3 0.736	t4 0.669	t6 0.735
+tlen	1	16384	3.00	q	default blocks t 6	single 1418444	t2 0.927	t3 0.762	t4 0.725	t6 0.707
+tlen	1	16384	3.00	qr	default blocks t 6	single 1855630	t2 0.789	t3 0.645	t4 0.606	t6 0.585
+tlen	1	65536	1.10	q	default blocks t 2	single 2430241	t2 1.002	t3 0.881	t4 0.972
+tlen	1	65536	1.10	qr	default blocks t 2	single 3214445	t2 0.901	t3 0.773	t4 0.848
+tlen	1	65536	1.25	q	default blocks t 3	single 2667703	t2 0.997	t3 0.940	t4 0.948
+tlen	1	65536	1.25	qr	default blocks t 3	single 3722489	t2 0.841	t3 0.767	t4 0.771
+tlen	1	65536	1.40	q	default blocks t 3	single 3151498	t2 0.965	t3 0.808	t4 0.866
+tlen	1	65536	1.40	qr	default blocks t 3	single 4166615	t2 0.842	t3 0.695	t4 0.736
+tlen	1	65536	1.60	q	default blocks t 3	single 3731929	t2 0.916	t3 0.846	t4 0.820	t6 0.889
+tlen	1	65536	1.60	qr	default blocks t 3	single 5022018	t2 0.780	t3 0.722	t4 0.681	t6 0.736
+tlen	1	65536	2.00	q	default blocks t 4	single 4900821	t2 0.916	t3 0.809	t4 0.756	t6 0.805
+tlen	1	65536	2.00	qr	default blocks t 4	single 6374283	t2 0.799	t3 0.697	t4 0.656	t6 0.673
+tlen	1	65536	3.00	q	default blocks t 6	single 7803667	t2 0.990	t3 0.792	t4 0.665	t6 0.679
+tlen	1	65536	3.00	qr	default blocks t 6	single 10307076	t2 0.869	t3 0.656	t4 0.549	t6 0.560
+tlen	1	131072	1.10	q	default blocks t 2	single 6037715	t2 1.013	t3 1.019	t4 1.160
+tlen	1	131072	1.10	qr	default blocks t 2	single 7802237	t2 0.975	t3 0.996	t4 1.085
+tlen	1	131072	1.25	q	default blocks t 3	single 6553668	t2 1.090	t3 1.066	t4 1.168
+tlen	1	131072	1.25	qr	default blocks t 3	single 8853993	t2 0.978	t3 0.986	t4 1.046
+tlen	1	131072	1.40	q	default blocks t 3	single 7420939	t2 1.020	t3 1.105	t4 1.119
+tlen	1	131072	1.40	qr	default blocks t 3	single 9536251	t2 0.946	t3 1.093	t4 1.042
+tlen	1	131072	1.60	q	default blocks t 3	single 8813764	t2 0.990	t3 0.968	t4 1.051	t6 1.173
+tlen	1	131072	1.60	qr	default blocks t 3	single 11543525	t2 0.895	t3 0.869	t4 0.943	t6 1.019
+tlen	1	131072	2.00	q	default blocks t 4	single 11963453	t2 0.982	t3 0.904	t4 0.861	t6 1.034
+tlen	1	131072	2.00	qr	default blocks t 4	single 15851976	t2 0.857	t3 0.779	t4 0.752	t6 0.891
+tlen	1	131072	3.00	q	default blocks t 6	single 18338196	t2 0.972	t3 0.913	t4 0.831	t6 0.849
+tlen	1	131072	3.00	qr	default blocks t 6	single 23505218	t2 0.885	t3 0.792	t4 0.705	t6 0.723
+tlen	1	262144	1.10	q	default blocks t 2	single 13705286	t2 1.032	t3 1.265	t4 1.381
+tlen	1	262144	1.10	qr	default blocks t 2	single 17924200	t2 0.964	t3 1.188	t4 1.264
+tlen	1	262144	1.25	q	default blocks t 3	single 15869136	t2 0.980	t3 1.267	t4 1.315
+tlen	1	262144	1.25	qr	default blocks t 3	single 20857994	t2 0.904	t3 1.174	t4 1.189
+tlen	1	262144	1.40	q	default blocks t 3	single 17985427	t2 1.010	t3 1.131	t4 1.199
+tlen	1	262144	1.40	qr	default blocks t 3	single 23676182	t2 0.910	t3 1.055	t4 1.089
+tlen	1	262144	1.60	q	default blocks t 3	single 20542945	t2 0.982	t3 0.951	t4 1.168	t6 1.381
+tlen	1	262144	1.60	qr	default blocks t 3	single 26079745	t2 0.891	t3 0.875	t4 1.074	t6 1.232
+tlen	1	262144	2.00	q	default blocks t 4	single 27205468	t2 1.002	t3 0.869	t4 0.944	t6 1.209
+tlen	1	262144	2.00	qr	default blocks t 4	single 35559817	t2 0.872	t3 0.753	t4 0.812	t6 1.036
+tlen	1	262144	3.00	q	default blocks t 6	single 40509447	t2 1.006	t3 0.935	t4 0.854	t6 0.934
+tlen	1	262144	3.00	qr	default blocks t 6	single 52215038	t2 0.894	t3 0.800	t4 0.723	t6 0.790
+tlen	1	524288	1.10	q	default blocks t 2	single 30607648	t2 1.070	t3 1.277	t4 1.446
+tlen	1	524288	1.10	qr	default blocks t 2	single 39666344	t2 1.006	t3 1.220	t4 1.345
+tlen	1	524288	1.25	q	default blocks t 3	single 34799902	t2 1.037	t3 1.302	t4 1.403
+tlen	1	524288	1.25	qr	default blocks t 3	single 45769977	t2 0.953	t3 1.209	t4 1.276
+tlen	1	524288	1.40	q	default blocks t 3	single 39231009	t2 1.037	t3 1.208	t4 1.340
+tlen	1	524288	1.40	qr	default blocks t 3	single 51813181	t2 0.924	t3 1.112	t4 1.197
+tlen	1	524288	1.60	q	default blocks t 3	single 44210907	t2 1.010	t3 1.034	t4 1.314	t6 1.529
+tlen	1	524288	1.60	qr	default blocks t 3	single 56548748	t2 0.921	t3 0.935	t4 1.208	t6 1.350
+tlen	1	524288	2.00	q	default blocks t 4	single 59492272	t2 0.996	t3 0.907	t4 0.988	t6 1.299
+tlen	1	524288	2.00	qr	default blocks t 4	single 76814391	t2 0.889	t3 0.799	t4 0.861	t6 1.127
+tlen	1	524288	3.00	q	default blocks t 6	single 88780372	t2 0.996	t3 0.932	t4 0.877	t6 0.971
+tlen	1	524288	3.00	qr	default blocks t 6	single 112667299	t2 0.898	t3 0.817	t4 0.756	t6 0.830
+pinned: pin 4.55 GHz
+tlen	8	16384	1.10	q	default blocks t 2	single 210824	t2 0.911	t3 0.973	t4 0.984
+tlen	8	16384	1.10	qr	default blocks t 2	single 272411	t2 0.815	t3 0.839	t4 0.857
+tlen	8	16384	1.25	q	default blocks t 3	single 249292	t2 1.017	t3 0.843	t4 0.975
+tlen	8	16384	1.25	qr	default blocks t 3	single 307010	t2 0.942	t3 0.767	t4 0.872
+tlen	8	16384	1.40	q	default blocks t 3	single 253421	t2 1.007	t3 0.831	t4 0.973
+tlen	8	16384	1.40	qr	default blocks t 3	single 315140	t2 0.939	t3 0.755	t4 0.866
+tlen	8	16384	1.60	q	default blocks t 3	single 276961	t2 0.979	t3 0.937	t4 1.074	t6 1.182
+tlen	8	16384	1.60	qr	default blocks t 3	single 387698	t2 0.939	t3 0.780	t4 0.876	t6 0.983
+tlen	8	16384	2.00	q	default blocks t 4	single 333360	t2 0.991	t3 1.165	t4 0.812	t6 1.009
+tlen	8	16384	2.00	qr	default blocks t 4	single 376957	t2 0.860	t3 0.970	t4 0.800	t6 0.962
+tlen	8	16384	3.00	q	default blocks t 6	single 495124	t2 0.911	t3 0.745	t4 0.862	t6 0.747
+tlen	8	16384	3.00	qr	default blocks t 6	single 614350	t2 0.818	t3 0.670	t4 0.762	t6 0.649
+tlen	8	65536	1.10	q	default blocks t 2	single 679478	t2 1.047	t3 1.060	t4 1.115
+tlen	8	65536	1.10	qr	default blocks t 2	single 898121	t2 0.942	t3 0.916	t4 0.957
+tlen	8	65536	1.25	q	default blocks t 3	single 759356	t2 1.006	t3 0.995	t4 1.047
+tlen	8	65536	1.25	qr	default blocks t 3	single 1031096	t2 0.879	t3 0.845	t4 0.876
+tlen	8	65536	1.40	q	default blocks t 3	single 813184	t2 0.991	t3 0.979	t4 1.048
+tlen	8	65536	1.40	qr	default blocks t 3	single 1011147	t2 0.939	t3 0.892	t4 0.948
+tlen	8	65536	1.60	q	default blocks t 3	single 968438	t2 0.958	t3 0.950	t4 0.938	t6 1.011
+tlen	8	65536	1.60	qr	default blocks t 3	single 1292238	t2 0.825	t3 0.814	t4 0.810	t6 0.862
+tlen	8	65536	2.00	q	default blocks t 4	single 1339236	t2 0.826	t3 0.786	t4 0.817	t6 0.858
+tlen	8	65536	2.00	qr	default blocks t 4	single 1457533	t2 0.835	t3 0.808	t4 0.841	t6 0.851
+tlen	8	65536	3.00	q	default blocks t 6	single 1767203	t2 0.943	t3 0.805	t4 0.821	t6 0.883
+tlen	8	65536	3.00	qr	default blocks t 6	single 2450411	t2 0.808	t3 0.642	t4 0.648	t6 0.688
+tlen	8	131072	1.10	q	default blocks t 2	single 1308137	t2 0.975	t3 1.162	t4 1.276
+tlen	8	131072	1.10	qr	default blocks t 2	single 1668525	t2 0.945	t3 1.080	t4 1.186
+tlen	8	131072	1.25	q	default blocks t 3	single 1440673	t2 0.959	t3 1.105	t4 1.230
+tlen	8	131072	1.25	qr	default blocks t 3	single 2069603	t2 0.833	t3 0.918	t4 0.999
+tlen	8	131072	1.40	q	default blocks t 3	single 1569489	t2 0.942	t3 1.115	t4 1.177
+tlen	8	131072	1.40	qr	default blocks t 3	single 1999465	t2 0.912	t3 1.049	t4 1.075
+tlen	8	131072	1.60	q	default blocks t 3	single 2004585	t2 0.875	t3 0.880	t4 1.033	t6 1.226
+tlen	8	131072	1.60	qr	default blocks t 3	single 2806909	t2 0.737	t3 0.735	t4 0.841	t6 0.982
+tlen	8	131072	2.00	q	default blocks t 4	single 2533398	t2 0.828	t3 0.807	t4 0.869	t6 1.062
+tlen	8	131072	2.00	qr	default blocks t 4	single 3443289	t2 0.713	t3 0.686	t4 0.734	t6 0.873
+tlen	8	131072	3.00	q	default blocks t 6	single 4981428	t2 0.792	t3 0.587	t4 0.595	t6 0.652
+tlen	8	131072	3.00	qr	default blocks t 6	single 6493949	t2 0.712	t3 0.499	t4 0.508	t6 0.548
+tlen	8	262144	1.10	q	default blocks t 2	single 2962324	t2 0.932	t3 1.138	t4 1.215
+tlen	8	262144	1.10	qr	default blocks t 2	single 4019540	t2 0.870	t3 1.028	t4 1.058
+tlen	8	262144	1.25	q	default blocks t 3	single 3460148	t2 0.900	t3 1.041	t4 1.101
+tlen	8	262144	1.25	qr	default blocks t 3	single 5060336	t2 0.762	t3 0.863	t4 0.896
+tlen	8	262144	1.40	q	default blocks t 3	single 4615901	t2 0.838	t3 0.941	t4 0.875
+tlen	8	262144	1.40	qr	default blocks t 3	single 6478750	t2 0.723	t3 0.839	t4 0.736
+tlen	8	262144	1.60	q	default blocks t 3	single 5472093	t2 0.814	t3 0.696	t4 0.847	t6 0.960
+tlen	8	262144	1.60	qr	default blocks t 3	single 7325513	t2 0.717	t3 0.612	t4 0.733	t6 0.813
+tlen	8	262144	2.00	q	default blocks t 4	single 6709313	t2 0.884	t3 0.694	t4 0.715	t6 0.886
+tlen	8	262144	2.00	qr	default blocks t 4	single 8995578	t2 0.758	t3 0.598	t4 0.615	t6 0.735
+tlen	8	262144	3.00	q	default blocks t 6	single 10628946	t2 0.942	t3 0.790	t4 0.722	t6 0.665
+tlen	8	262144	3.00	qr	default blocks t 6	single 15616374	t2 0.750	t3 0.595	t4 0.542	t6 0.490
+tlen	8	524288	1.10	q	default blocks t 2	single 7739880	t2 1.019	t3 1.322	t4 1.432
+tlen	8	524288	1.10	qr	default blocks t 2	single 10404522	t2 0.959	t3 1.247	t4 1.325
+tlen	8	524288	1.25	q	default blocks t 3	single 9014118	t2 0.980	t3 1.243	t4 1.351
+tlen	8	524288	1.25	qr	default blocks t 3	single 12702659	t2 0.855	t3 1.082	t4 1.160
+tlen	8	524288	1.40	q	default blocks t 3	single 10898827	t2 0.913	t3 1.112	t4 1.227
+tlen	8	524288	1.40	qr	default blocks t 3	single 15291205	t2 0.795	t3 0.984	t4 1.039
+tlen	8	524288	1.60	q	default blocks t 3	single 12842374	t2 0.901	t3 0.866	t4 1.130	t6 1.339
+tlen	8	524288	1.60	qr	default blocks t 3	single 16899392	t2 0.813	t3 0.765	t4 1.016	t6 1.159
+tlen	8	524288	2.00	q	default blocks t 4	single 16052060	t2 0.904	t3 0.846	t4 0.853	t6 1.230
+tlen	8	524288	2.00	qr	default blocks t 4	single 21147245	t2 0.813	t3 0.748	t4 0.732	t6 1.039
+tlen	8	524288	3.00	q	default blocks t 6	single 23587026	t2 0.949	t3 0.871	t4 0.878	t6 0.870
+tlen	8	524288	3.00	qr	default blocks t 6	single 31722962	t2 0.853	t3 0.710	t4 0.707	t6 0.715
+pinned: pin 4.55 GHz
+tlen	16	16384	1.10	q	default blocks t 2	single 206413	t2 0.933	t3 1.020	t4 0.997
+tlen	16	16384	1.10	qr	default blocks t 2	single 264192	t2 0.840	t3 0.875	t4 0.879
+tlen	16	16384	1.25	q	default blocks t 3	single 282321	t2 0.902	t3 0.748	t4 0.874
+tlen	16	16384	1.25	qr	default blocks t 3	single 310440	t2 0.954	t3 0.897	t4 0.884
+tlen	16	16384	1.40	q	default blocks t 3	single 255832	t2 0.991	t3 0.826	t4 0.995
+tlen	16	16384	1.40	qr	default blocks t 3	single 318539	t2 0.938	t3 0.753	t4 0.864
+tlen	16	16384	1.60	q	default blocks t 3	single 275341	t2 0.972	t3 0.835	t4 0.926	t6 1.043
+tlen	16	16384	1.60	qr	default blocks t 3	single 337309	t2 0.917	t3 0.765	t4 0.833	t6 0.925
+tlen	16	16384	2.00	q	default blocks t 4	single 287770	t2 0.978	t3 1.145	t4 0.953	t6 1.204
+tlen	16	16384	2.00	qr	default blocks t 4	single 373488	t2 0.866	t3 0.986	t4 0.809	t6 0.981
+tlen	16	16384	3.00	q	default blocks t 6	single 498384	t2 0.918	t3 0.736	t4 0.858	t6 0.747
+tlen	16	16384	3.00	qr	default blocks t 6	single 616310	t2 0.829	t3 0.665	t4 0.765	t6 0.648
+tlen	16	65536	1.10	q	default blocks t 2	single 684858	t2 1.036	t3 1.053	t4 1.111
+tlen	16	65536	1.10	qr	default blocks t 2	single 892711	t2 0.928	t3 0.879	t4 0.917
+tlen	16	65536	1.25	q	default blocks t 3	single 762935	t2 0.997	t3 0.966	t4 1.000
+tlen	16	65536	1.25	qr	default blocks t 3	single 1106994	t2 0.814	t3 0.754	t4 0.788
+tlen	16	65536	1.40	q	default blocks t 3	single 810954	t2 0.985	t3 0.942	t4 1.013
+tlen	16	65536	1.40	qr	default blocks t 3	single 1145923	t2 0.811	t3 0.753	t4 0.800
+tlen	16	65536	1.60	q	default blocks t 3	single 970529	t2 0.941	t3 0.925	t4 0.942	t6 0.988
+tlen	16	65536	1.60	qr	default blocks t 3	single 1414134	t2 0.735	t3 0.724	t4 0.715	t6 0.737
+tlen	16	65536	2.00	q	default blocks t 4	single 1147783	t2 0.932	t3 0.925	t4 0.955	t6 1.111
+tlen	16	65536	2.00	qr	default blocks t 4	single 1516071	t2 0.822	t3 0.780	t4 0.809	t6 0.827
+tlen	16	65536	3.00	q	default blocks t 6	single 1782252	t2 0.970	t3 0.882	t4 0.918	t6 0.902
+tlen	16	65536	3.00	qr	default blocks t 6	single 2534208	t2 0.822	t3 0.622	t4 0.625	t6 0.668
+tlen	16	131072	1.10	q	default blocks t 2	single 1305298	t2 1.036	t3 1.159	t4 1.282
+tlen	16	131072	1.10	qr	default blocks t 2	single 1733943	t2 0.973	t3 1.049	t4 1.144
+tlen	16	131072	1.25	q	default blocks t 3	single 1458733	t2 0.983	t3 1.117	t4 1.229
+tlen	16	131072	1.25	qr	default blocks t 3	single 2203248	t2 0.830	t3 0.862	t4 0.949
+tlen	16	131072	1.40	q	default blocks t 3	single 1597238	t2 0.951	t3 1.094	t4 1.177
+tlen	16	131072	1.40	qr	default blocks t 3	single 2154020	t2 0.909	t3 0.976	t4 1.005
+tlen	16	131072	1.60	q	default blocks t 3	single 1999585	t2 0.925	t3 0.918	t4 1.029	t6 1.229
+tlen	16	131072	1.60	qr	default blocks t 3	single 2859548	t2 0.781	t3 0.798	t4 0.907	t6 1.074
+tlen	16	131072	2.00	q	default blocks t 4	single 2861277	t2 0.877	t3 0.883	t4 0.828	t6 0.948
+tlen	16	131072	2.00	qr	default blocks t 4	single 3616373	t2 0.731	t3 0.710	t4 0.732	t6 0.835
+tlen	16	131072	3.00	q	default blocks t 6	single 4897661	t2 0.906	t3 0.625	t4 0.657	t6 0.726
+tlen	16	131072	3.00	qr	default blocks t 6	single 6280406	t2 0.813	t3 0.562	t4 0.581	t6 0.679
+tlen	16	262144	1.10	q	default blocks t 2	single 2922945	t2 1.009	t3 1.274	t4 1.344
+tlen	16	262144	1.10	qr	default blocks t 2	single 4125427	t2 0.914	t3 1.141	t4 1.118
+tlen	16	262144	1.25	q	default blocks t 3	single 3465067	t2 1.083	t3 1.174	t4 1.206
+tlen	16	262144	1.25	qr	default blocks t 3	single 5249680	t2 0.946	t3 0.945	t4 0.940
+tlen	16	262144	1.40	q	default blocks t 3	single 4688368	t2 0.879	t3 0.966	t4 0.934
+tlen	16	262144	1.40	qr	default blocks t 3	single 6079723	t2 0.889	t3 0.948	t4 0.887
+tlen	16	262144	1.60	q	default blocks t 3	single 5516531	t2 0.896	t3 0.747	t4 0.962	t6 1.035
+tlen	16	262144	1.60	qr	default blocks t 3	single 7262354	t2 0.829	t3 0.685	t4 0.907	t6 0.955
+tlen	16	262144	2.00	q	default blocks t 4	single 6680753	t2 0.860	t3 0.900	t4 0.780	t6 0.978
+tlen	16	262144	2.00	qr	default blocks t 4	single 9030408	t2 0.846	t3 0.805	t4 0.668	t6 0.813
+tlen	16	262144	3.00	q	default blocks t 6	single 9253860	t2 0.859	t3 0.895	t4 0.978	t6 0.831
+tlen	16	262144	3.00	qr	default blocks t 6	single 12290522	t2 0.785	t3 0.778	t4 0.827	t6 0.709
+tlen	16	524288	1.10	q	default blocks t 2	single 7602094	t2 0.981	t3 0.970	t4 1.104
+tlen	16	524288	1.10	qr	default blocks t 2	single 9551870	t2 1.106	t3 0.967	t4 1.007
+tlen	16	524288	1.25	q	default blocks t 3	single 8575102	t2 0.904	t3 0.927	t4 0.994
+tlen	16	524288	1.25	qr	default blocks t 3	single 12594662	t2 0.817	t3 0.746	t4 0.810
+tlen	16	524288	1.40	q	default blocks t 3	single 8655139	t2 1.008	t3 1.017	t4 1.136
+tlen	16	524288	1.40	qr	default blocks t 3	single 11819897	t2 0.941	t3 0.837	t4 0.921
+tlen	16	524288	1.60	q	default blocks t 3	single 9989266	t2 0.953	t3 1.010	t4 0.996	t6 1.220
+tlen	16	524288	1.60	qr	default blocks t 3	single 14190440	t2 0.868	t3 0.863	t4 0.824	t6 0.968
+tlen	16	524288	2.00	q	default blocks t 4	single 11484078	t2 0.995	t3 1.025	t4 1.150	t6 1.243
+tlen	16	524288	2.00	qr	default blocks t 4	single 18039905	t2 0.827	t3 0.789	t4 0.913	t6 0.838
+tlen	16	524288	3.00	q	default blocks t 6	single 15673072	t2 1.026	t3 1.069	t4 1.099	t6 1.221
+tlen	16	524288	3.00	qr	default blocks t 6	single 22682485	t2 0.882	t3 0.837	t4 0.873	t6 0.934

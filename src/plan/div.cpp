@@ -38,24 +38,30 @@ status unsupported() noexcept {
     return u;
 }
 
-// The block's quotient and remainder from the verdict and X = (W - qc b) mod M: certain, or X <= M / 2 (the top bit
-// clear), R = X; else the nearest integer was one too large: qc - 1 and R = b - (M - X) = b + X (+ 1 on a ring) - B^L.
-// qc of qcn limbs in place; R into Rout (nb limbs).
-void settle_residue(limb *qc, size_t qcn, limb *Rout, const limb *X, size_t L, bool certain, residue_kind kind,
-                    const limb *b, size_t nb) noexcept {
+// The block's quotient and remainder from the verdict and X = (W - qc b) mod M (the engine's): certain, or X <= M / 2
+// (the top bit clear), R = X; else the nearest integer was one too large: qc - 1 and R = b - (M - X) = b + X (+ 1 on a
+// ring, + B^k on a split one) - B^L. qc of qcn limbs in place; R into Rout (nb limbs).
+void settle_residue(const exec &e, limb *qc, size_t qcn, limb *Rout, const limb *X, const residue_engine &eng,
+                    bool certain, const limb *b, size_t nb) noexcept {
+    const size_t L = eng.L;
     if (certain || !(X[L - 1] >> 63)) {
         const size_t m = std::min(L, nb);
-        std::memcpy(Rout, X, m * sizeof(limb));
-        if (m < nb) std::memset(Rout + m, 0, (nb - m) * sizeof(limb));
+        exec_copy(e, Rout, X, m);
+        if (m < nb) exec_zero(e, Rout + m, nb - m);
         return;
     }
     (void)core::sub_1(qc, qcn, 1);
-    const limb c = kind != residue_kind::low ? 1 : 0;
+    if (eng.k) {   // M = B^L - B^k, L > nb
+        (void)core::add_n(Rout, b, X, nb, 0);
+        if (eng.k < nb) (void)core::add_1(Rout + eng.k, nb - eng.k, 1);
+        return;
+    }
+    const limb c = eng.kind != residue_kind::low ? 1 : 0;
     if (L >= nb) {   // the limbs at nb and above only take carries upward: mod B^nb
         (void)core::add_n(Rout, b, X, nb, c);
         return;
     }
-    std::memcpy(Rout + L, b + L, (nb - L) * sizeof(limb));
+    exec_copy(e, Rout + L, b + L, nb - L);
     const limb cy = core::add_n(Rout, b, X, L, c);
     if (cy) (void)core::add_1(Rout + L, nb - L, cy);
     (void)core::sub_1(Rout + L, nb - L, 1);
@@ -67,10 +73,14 @@ void settle_residue(limb *qc, size_t qcn, limb *Rout, const limb *X, size_t L, b
 void residue_plan_for(div_plan &p, size_t qcn, const tuning &tu, int force) noexcept {
     const size_t nb = size_t(p.nb);
     residue_low(p.res, nb);
+    if (force >= 2) {   // a split NTT48 ring, forced (gates; the low product where none runs)
+        (void)residue_split(p.res, qcn, nb, p.threads, true);
+        return;
+    }
     if (force == 0 || (force < 0 && (nb < div_ring_min || qcn * (nb >= div_ring_short ? 8 : 4) < nb))) return;
-    if (residue_ring(p.res, qcn, nb, tu)) return;
+    if (residue_ring(p.res, qcn, nb, tu, false, p.threads)) return;
     if (nb < div_ntt48_ring_min || 2 * qcn < nb) return;
-    (void)residue_ntt48_ring(p.res, qcn, nb);
+    if (residue_ntt48_ring(p.res, qcn, nb, false, p.threads)) (void)residue_split(p.res, qcn, nb, p.threads);
 }
 
 // The fp entries' frame (api/fp.hpp: the S kernel inline to fp_inline_max, the short division for a divisor of at most
@@ -101,12 +111,22 @@ void estimate_plan(div_plan &p, size_t s0, const tuning &tu) noexcept {
     p.ysp = spectrum_plan{};
     if (s + 3 <= size_t(fp_inline_max)) return;
     core::pq16_shape shape{};
-    const mul_tier tier = route_mul(s + 3, s + 2, false, tu, &shape);
-    if (tier != mul_tier::pq16 && tier != mul_tier::pq16_fold) return;
+    unsigned width = 1;   // a team: the product's route on its ranks, the spectrum on the route's split
+    if (p.threads >= 2) {
+        mul_plan mp;
+        if (!mul_query(s + 3, s + 2, false, mul_limits{0, p.threads}, mp, tu).ok() ||
+            (mp.tier != uint8_t(mul_tier::pq16) && mp.tier != uint8_t(mul_tier::pq16_fold)))
+            return;
+        shape = plan_shape(mp);
+        width = mp.width >= 8 ? 8 : mp.width >= 4 ? 4 : mp.width >= 2 ? 2 : 1;
+    } else {
+        const mul_tier tier = route_mul(s + 3, s + 2, false, tu, &shape);
+        if (tier != mul_tier::pq16 && tier != mul_tier::pq16_fold) return;
+    }
     const spectrum_use uses[2] = {{uint64_t(s + 2), uint64_t(s + 3), spectrum_mode::linear},
                                   {uint64_t(s0 + 2), uint64_t(s + 3), spectrum_mode::linear}};
     spectrum_plan sp{};
-    if (!spectrum_query_on(shape, uses, 2, sp, tu).ok()) return;
+    if (!spectrum_query_on(shape, uses, 2, sp, tu, width).ok()) return;
     p.yspec = 1;
     p.ysp = sp;
 }
@@ -115,7 +135,10 @@ void estimate_plan(div_plan &p, size_t s0, const tuning &tu) noexcept {
 uint64_t block_count(size_t qn, size_t nb, residue_want want) noexcept {
     uint64_t target;
     if (want != residue_want::remainder && nb >= div_ring_min && qn <= nb + 1) return 1;   // no last residue; na <= 2 nb
-    if (nb < div_block_mid) {
+    if (nb >= div_block_long) {   // the residue on an NTT48 ring (or the low product): fewer, longer blocks
+        if (qn <= nb || (want != residue_want::remainder && 10 * uint64_t(qn) <= 11 * uint64_t(nb))) return 1;
+        target = qn <= 2 * nb ? 3 * uint64_t(nb) / 5 : 3 * uint64_t(nb) / 4;
+    } else if (nb < div_block_mid) {
         target = std::max<uint64_t>(nb, div_block_min);
         if (qn <= 2 * target) return 1;
     } else if (nb < div_ring_min) {
@@ -143,8 +166,8 @@ size_t halves_split(size_t qn, size_t nb) noexcept {
 
 // ---- the methods' quotes ----
 
-// single: Z (k), Qe (qn + 2), then the fp division or, after it, X (L), R (nb, when the caller has none), the ring's
-// hold and the larger of its forward and the residue step.
+// single: Qe (qn + 2: the fp division's result, at its grid in place), then the fp division or, after it, X (L), R (nb,
+// when the caller has none), the ring's hold and the larger of its forward and the residue step.
 status single_quote(div_plan &p, const tuning &tu, int force) noexcept {
     const size_t nb = size_t(p.nb), qn = size_t(p.na - p.nb + 1);
     const int64_t k = int64_t(qn) + 1;
@@ -153,16 +176,18 @@ status single_quote(div_plan &p, const tuning &tu, int force) noexcept {
     if (!st.ok()) return st;
     residue_plan_for(p, qn + 1, tu, force);
     const mul_rule rule{&tu, p.threads, false};
-    const uint64_t res = limbs_bytes(p.res.ring) + limbs_bytes(nb) + residue_hold_bytes(p.res) +
+    const uint64_t res = limbs_bytes(residue_limbs(p.res)) + limbs_bytes(nb) + residue_hold_bytes(p.res) +
                          std::max<uint64_t>(residue_prepare_bytes(p.res),
                                             residue_step_bytes(p.res, qn + 1, nb, rule));
-    p.frame_bytes = limbs_bytes(uint64_t(k)) + limbs_bytes(qn + 2) + std::max(fpb, res);
+    p.frame_bytes = limbs_bytes(qn + 2) + std::max(fpb, res);
     return ok_status();
 }
 
-// blocks: Z (s + 2), Y (s + 3), then the fp inverse or, after it, W (s + nb), P (2 s + 6), Qe (s + 3), X (L), R (nb),
-// the ring's hold and the largest of its forward, a block's product (the top block's and the others'; none for the S
-// kernel's high product) and the residue step.
+// blocks: Y (s + 3), then Z (s + 2) and the fp inverse or, after them, W (s + nb), P (2 s + 6), Qe (s + 3), X (L), R
+// (nb), the ring's hold and the largest of its forward, a block's product (the top block's and the others'; none for the
+// S kernel's high product) and the residue step. Both savings that moved these takes cost W16 divrem 2n / n in the same
+// band (bench/runs/2026-10-30_mem): P scoped to the estimate, on top of the ring's hold (2 s + 6 limbs, +5-9 % at
+// 100K-230K), and the residue's product in the spent W (residue_of's spare, L limbs; +3-7 % at 110K-230K).
 status blocks_quote(div_plan &p, const tuning &tu, int force) noexcept {
     const size_t nb = size_t(p.nb), qn = size_t(p.na - p.nb + 1), s = size_t(p.s), t = size_t(p.t);
     const size_t s0 = qn - (t - 1) * s;
@@ -173,15 +198,14 @@ status blocks_quote(div_plan &p, const tuning &tu, int force) noexcept {
     const mul_rule rule{&tu, p.threads, false};
     estimate_plan(p, s0, tu);
     const uint64_t prod = s + 3 <= size_t(fp_inline_max) ? 0   // the S kernel's high product (machine stack)
-                          : p.yspec ? std::max(p.ysp.forward_bytes, p.ysp.apply_bytes)
+                          : p.yspec ? p.ysp.apply_bytes
                           : std::max(mul_need_of(s + 3, s + 2, false, rule).frame, mul_need_of(s + 3, s0 + 2, false, rule).frame);
-    const uint64_t step = std::max(std::max<uint64_t>(residue_prepare_bytes(p.res),
-                                                      prod),
-                                   residue_step_bytes(p.res, s + 1, nb, rule));
-    const uint64_t res = limbs_bytes(s + nb) + limbs_bytes(2 * s + 6) + limbs_bytes(s + 3) + limbs_bytes(p.res.ring) +
+    const uint64_t step = std::max(std::max<uint64_t>(residue_prepare_bytes(p.res), p.yspec ? p.ysp.forward_bytes : 0),
+                                   std::max(prod, residue_step_bytes(p.res, s + 1, nb, rule)));
+    const uint64_t res = limbs_bytes(s + nb) + limbs_bytes(2 * s + 6) + limbs_bytes(s + 3) + limbs_bytes(residue_limbs(p.res)) +
                          limbs_bytes(nb) + residue_hold_bytes(p.res) +
                          (p.yspec ? p.ysp.table_bytes + take_bytes(p.ysp.spectrum_bytes) : 0) + step;
-    p.frame_bytes = limbs_bytes(s + 2) + limbs_bytes(s + 3) + std::max(fpb, res);
+    p.frame_bytes = limbs_bytes(s + 3) + std::max(limbs_bytes(s + 2) + fpb, res);
     return ok_status();
 }
 
@@ -222,23 +246,23 @@ void run_single(const div_plan &p, const exec &e, limb *q, limb *r, const limb *
     const size_t na = size_t(p.na), nb = size_t(p.nb), qn = na - nb + 1;
     const residue_want want = residue_want(p.want);
     frame_scope scope(e.stack);
-    limb *Z = e.stack.take<limb>(qn + 1), *Qe = e.stack.take<limb>(qn + 2);
+    limb *Qe = e.stack.take<limb>(qn + 2);   // the fp division's qn + 1 limbs at grid -1, a zero limb above
     fxr o{};
-    const status st = fp::div(e, o, Z, fx{a, int64_t(na), uint64_t(na)}, fx{b, int64_t(nb), uint64_t(nb)}, guard_leps, tu);
+    const status st = fp::div(e, o, Qe, fx{a, int64_t(na), uint64_t(na)}, fx{b, int64_t(nb), uint64_t(nb)}, guard_leps, tu);
     SBN4_INVARIANT(st.ok(), "div single: the fp division within the plan's quote");
     (void)st;
-    grid_limbs(Qe, qn + 2, Z, o, -1);
+    grid_in_place(e, Qe, qn + 2, o, -1);
     const bool certain = guard_settle(Qe, qn);
     limb *qc = Qe + 1;
     if (want == residue_want::exact || (want == residue_want::quotient && certain)) {
-        std::memcpy(q, qc, qn * sizeof(limb));
+        exec_copy(e, q, qc, qn);
         return;
     }
-    limb *X = e.stack.take<limb>(size_t(p.res.ring)), *R = r ? r : e.stack.take<limb>(nb);
+    limb *X = e.stack.take<limb>(size_t(residue_limbs(p.res))), *R = r ? r : e.stack.take<limb>(nb);
     const residue_engine eng = residue_prepare(p.res, e, b, nb);
     residue_of(eng, e, X, a, na, qc, qn + 1, b, nb, mul_rule{&tu, p.threads, false}, tu);
-    settle_residue(qc, qn + 1, R, X, eng.L, certain, eng.kind, b, nb);
-    std::memcpy(q, qc, qn * sizeof(limb));
+    settle_residue(e, qc, qn + 1, R, X, eng, certain, b, nb);
+    exec_copy(e, q, qc, qn);
 }
 
 // dst[0 .. n) = (src >> v) mod B^n for src of sn limbs (zero above), v < 64.
@@ -288,10 +312,10 @@ void run_halves(const div_plan &p, const exec &e, limb *q, const limb *a, const 
                               guard_leps + 64 * int64_t(h), tu);
     SBN4_INVARIANT(st.ok(), "div halves: the fp division within the plan's quote");
     (void)st;
-    grid_limbs(Qt, m + 2, Z, o, int64_t(h) - 1);
+    grid_limbs(e, Qt, m + 2, Z, o, int64_t(h) - 1);
     (void)core::sub_1(Qt, m + 2, q[h - 1]);
     if (Qt[0] >> 63) (void)core::add_1(Qt + 1, m + 1, 1);
-    std::memcpy(q + h, Qt + 1, m * sizeof(limb));
+    exec_copy(e, q + h, Qt + 1, m);
 }
 
 void run_blocks(const div_plan &p, const exec &e, limb *q, limb *r, const limb *a, const limb *b, const tuning &tu) noexcept {
@@ -300,15 +324,20 @@ void run_blocks(const div_plan &p, const exec &e, limb *q, limb *r, const limb *
     const mul_rule rule{&tu, p.threads, false};
     frame_scope scope(e.stack);
     // Y = B^(nb + s + 1) / b within 4 (s + 3 limbs: at most B^(s + 2) + 3): 1/b at grid -(nb + s + 1)
-    limb *Z = e.stack.take<limb>(s + 2), *Y = e.stack.take<limb>(s + 3);
-    fxr o{};
+    limb *Y = e.stack.take<limb>(s + 3);
     const int64_t gy = -int64_t(nb + s + 1);
-    const status st = fp::inv(e, o, Z, fx{b, int64_t(nb), uint64_t(nb)}, 64 * gy + 2, tu);
-    SBN4_INVARIANT(st.ok(), "div blocks: the fp inverse within the plan's quote");
-    (void)st;
-    grid_limbs(Y, s + 3, Z, o, gy);
-    limb *W = e.stack.take<limb>(s + nb), *P = e.stack.take<limb>(2 * s + 6), *Qe = e.stack.take<limb>(s + 3);
-    limb *X = e.stack.take<limb>(size_t(p.res.ring)), *R = e.stack.take<limb>(nb);
+    {
+        frame_scope inverse(e.stack);   // Z, released for the blocks
+        limb *Z = e.stack.take<limb>(s + 2);
+        fxr o{};
+        const status st = fp::inv(e, o, Z, fx{b, int64_t(nb), uint64_t(nb)}, 64 * gy + 2, tu);
+        SBN4_INVARIANT(st.ok(), "div blocks: the fp inverse within the plan's quote");
+        (void)st;
+        grid_limbs(e, Y, s + 3, Z, o, gy);
+    }
+    limb *W = e.stack.take<limb>(s + nb), *P = e.stack.take<limb>(2 * s + 6);
+    limb *Qe = e.stack.take<limb>(s + 3);
+    limb *X = e.stack.take<limb>(size_t(residue_limbs(p.res))), *R = e.stack.take<limb>(nb);
     // the estimate by the S kernel's high product where it runs inline (s + 3 <= fp_inline_max: about half the full
     // product, no frame), Y at its grid
     const bool high = s + 3 <= size_t(fp_inline_max);
@@ -324,14 +353,14 @@ void run_blocks(const div_plan &p, const exec &e, limb *q, limb *r, const limb *
     const fx yf{Y, gy + int64_t(yl), uint64_t(yl)};
     const residue_engine eng = residue_prepare(p.res, e, b, nb);
     // the first remainder: a's top nb - 1 limbs; the top block takes what the others leave
-    std::memcpy(R, a + qn, (nb - 1) * sizeof(limb));
+    exec_copy(e, R, a + qn, nb - 1);
     R[nb - 1] = 0;
     size_t pos = qn;
     for (size_t j = 0; j < t; ++j) {
         const size_t sj = j ? s : qn - (t - 1) * s;
         const bool last = j + 1 == t;
-        std::memcpy(W, a + (pos - sj), sj * sizeof(limb));
-        std::memcpy(W + sj, R, nb * sizeof(limb));
+        exec_copy(e, W, a + (pos - sj), sj);
+        exec_copy(e, W + sj, R, nb);
         // the estimate W Y / B^(nb + s + 1) at grid -1 into Qe (s + 3 limbs: the guard, the queried s + 1 and a carry):
         // the S kernel's high product of W and Y; else W's top sj + 2 limbs (W / B^(nb - 2)) times Y, its limbs from
         // s + 2 (zero above a short top block's product)
@@ -348,21 +377,21 @@ void run_blocks(const div_plan &p, const exec &e, limb *q, limb *r, const limb *
         } else {
             if (p.yspec) spectrum_apply(p.ysp, ytab, e, P, W + (nb - 2), sj + 2, ys, Y, s + 3, spectrum_mode::linear, tu);
             else mul_by_rule(e, P, Y, s + 3, W + (nb - 2), sj + 2, false, rule);
-            if (sj < s) std::memset(P + (s + sj + 5), 0, (s - sj) * sizeof(limb));
-            std::memcpy(Qe, P + (s + 2), (s + 3) * sizeof(limb));
+            if (sj < s) exec_zero(e, P + (s + sj + 5), s - sj);
+            exec_copy(e, Qe, P + (s + 2), s + 3);
         }
         const bool certain = guard_settle(Qe, s + 1);
         limb *qc = Qe + 1;
         if (last && (want == residue_want::exact || (want == residue_want::quotient && certain))) {
-            std::memcpy(q + (pos - sj), qc, sj * sizeof(limb));
+            exec_copy(e, q + (pos - sj), qc, sj);
             break;
         }
         residue_of(eng, e, X, W, sj + nb, qc, s + 1, b, nb, rule, tu);
-        settle_residue(qc, s + 1, R, X, eng.L, certain, eng.kind, b, nb);
-        std::memcpy(q + (pos - sj), qc, sj * sizeof(limb));
+        settle_residue(e, qc, s + 1, R, X, eng, certain, b, nb);
+        exec_copy(e, q + (pos - sj), qc, sj);
         pos -= sj;
     }
-    if (r) std::memcpy(r, R, nb * sizeof(limb));
+    if (r) exec_copy(e, r, R, nb);
 }
 
 }  // namespace

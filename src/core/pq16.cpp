@@ -191,9 +191,9 @@ bool cyclic_supported(Shape s,size_t an,size_t bn) noexcept {
     const size_t cap=s.radix==7?PQ16_PFA7_MAX_N/2:PQ16_MAX_N/2,ring=s.nfull/2;
     return s.nfull<=cap && std::max(an,bn)<=ring;
 }
-size_t cyclic_scratch_bytes(Shape s) noexcept {
-    // Two spectra (one for a square) and alignment; the wide emit takes no tail in cyclic mode.
-    return 32ul*s.nfull+1024+PQ16_SPECTRA_SLACK;
+size_t cyclic_scratch_bytes(Shape s,bool one) noexcept {
+    // Two spectra (one for a square or a stored spectrum) and alignment; the wide emit takes no tail in cyclic mode.
+    return (one?16ul:32ul)*s.nfull+1024+PQ16_SPECTRA_SLACK;
 }
 template<unsigned B,bool S>static bool cyclic_wide(uint64_t *out,const uint64_t *a,size_t an,const uint64_t *b,size_t bn,const Tables &t,frame &f){
     return multiply_variable<B,S>(out,a,an,b,bn,*t.ct,f,true);
@@ -502,9 +502,9 @@ size_t pq16_table_bytes(pq16_shape s) noexcept { return pq16::table_bytes(s); }
 
 const pq16::Tables *pq16_prepare(frame &tables, pq16_shape s) noexcept { return pq16::prepare(tables, s); }
 
-size_t pq16_scratch_bytes(pq16_shape s, size_t an, size_t bn) noexcept {
+size_t pq16_scratch_bytes(pq16_shape s, size_t an, size_t bn, bool one) noexcept {
     // v3's bound plus 64 bytes so the first allocation can be aligned to 64.
-    return pq16::scratch_bytes(s, an, bn, 1, false) + 64;
+    return pq16::scratch_bytes(s, an, bn, 1, one) + 64;
 }
 
 void mul_pq16(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &t, void *scratch,
@@ -538,12 +538,19 @@ bool pq16_ring_rest(pq16_shape s, uint64_t &rest_hi) noexcept {
     return true;
 }
 
-size_t pq16_cyclic_scratch_bytes(pq16_shape s) noexcept { return pq16::cyclic_scratch_bytes(s) + 64; }
+size_t pq16_cyclic_scratch_bytes(pq16_shape s, bool one) noexcept { return pq16::cyclic_scratch_bytes(s, one) + 64; }
 
 void mul_pq16_cyclic(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &t, void *scratch,
                      size_t scratch_bytes) noexcept {
     frame space(scratch, scratch_bytes);
     pq16::cyclic_multiply(r, a, an, b, bn, t, space);
+}
+
+limb *pq16_cyclic_out_in_scratch(pq16_shape s, void *scratch) noexcept {
+    if (!(s.recipe == pq16::Recipe::CooleyTukeyPQ || s.bits > 16 || s.balanced)) return nullptr;   // cyclic_multiply's branches
+    double *A, *D;   // the engine's first take: its frame on the scratch, 64-byte aligned (pq16_spectra)
+    pq16::pq16_spectra(reinterpret_cast<void *>((uintptr_t(scratch) + 63) & ~uintptr_t(63)), s.nfull, false, &A, &D);
+    return reinterpret_cast<limb *>(D);
 }
 
 size_t pq16_spectrum_bytes(pq16_shape s) noexcept { return 16 * size_t(s.nfull) + 4096 + 64; }
@@ -557,7 +564,7 @@ void pq16_forward(void *storage, const limb *b, size_t bn, const pq16::Tables &t
 }
 
 size_t pq16_apply_scratch_bytes(pq16_shape s, size_t an, size_t bn, bool ring) noexcept {
-    return ring ? pq16_cyclic_scratch_bytes(s) : pq16_scratch_bytes(s, an, bn);   // the full product's: one spectrum spare
+    return ring ? pq16_cyclic_scratch_bytes(s, true) : pq16_scratch_bytes(s, an, bn, true);   // a's spectrum only
 }
 
 void pq16_apply(limb *r, const limb *a, size_t an, const void *storage, size_t bn, bool ring, const pq16::Tables &t,
@@ -622,7 +629,13 @@ bool pq16_forward_team(void *storage, const limb *b, size_t bn, const pq16::Tabl
 }
 
 size_t pq16_apply_team_scratch_bytes(pq16_shape s, size_t an, size_t bn, bool ring, unsigned width) noexcept {
-    return ring ? pq16_cyclic_team_scratch_bytes(s, width) : pq16_team_scratch_bytes(s, an, bn, width);
+    return ring ? pq16_cyclic_team_scratch_bytes(s, width, true) : pq16_team_scratch_bytes(s, an, bn, width, true);
+}
+
+size_t pq16_forward_team_scratch_bytes(pq16_shape s, unsigned width) noexcept {
+    // vx_mt_setup_forward takes no spectrum (it writes the storage's), only the rows mode's share (no logical limbs)
+    if (width < 2 || !(s.bits > 16 || s.balanced) || s.recipe != pq16::Recipe::CooleyTukeyPQ) return 0;
+    return pq16::mt_rows_bytes(s.nfull, s.branch, width, false) + 64;
 }
 
 bool pq16_apply_team(limb *r, const limb *a, size_t an, const void *storage, size_t bn, bool ring, const pq16::Tables &t,
@@ -674,8 +687,8 @@ pq16_shape pq16_team_shape(size_t an, size_t bn, unsigned width) noexcept {
     return best;
 }
 
-size_t pq16_cyclic_team_scratch_bytes(pq16_shape s, unsigned width) noexcept {
-    const size_t serial = pq16_cyclic_scratch_bytes(s);
+size_t pq16_cyclic_team_scratch_bytes(pq16_shape s, unsigned width, bool one) noexcept {
+    const size_t serial = pq16_cyclic_scratch_bytes(s, one);
     if (width < 2 || !(s.bits > 16 || s.balanced) || s.recipe != pq16::Recipe::CooleyTukeyPQ) return serial;
     return serial + pq16::mt_rows_bytes(s.nfull, s.branch, width);
 }
@@ -684,8 +697,8 @@ bool mul_pq16_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn, 
                    size_t scratch_bytes, team_view tm) noexcept {
     return vx_team(r, a, an, b, bn, t, scratch, scratch_bytes, tm, false);
 }
-size_t pq16_team_scratch_bytes(pq16_shape s, size_t an, size_t bn, unsigned width) noexcept {
-    const size_t serial = pq16_scratch_bytes(s, an, bn);
+size_t pq16_team_scratch_bytes(pq16_shape s, size_t an, size_t bn, unsigned width, bool one) noexcept {
+    const size_t serial = pq16_scratch_bytes(s, an, bn, one);
     if (width < 2 || !(s.bits > 16 || s.balanced) || s.recipe != pq16::Recipe::CooleyTukeyPQ) return serial;
     return serial + pq16::mt_rows_bytes(s.nfull, s.branch, width);
 }
@@ -708,12 +721,12 @@ unsigned pq16_mt_check(limb *r, const limb *a, size_t an, const limb *b, size_t 
     return ran ? bad : 16;
 }
 unsigned pq16_team_mode(const pq16::Tables &t, size_t, size_t, void *scratch, size_t scratch_bytes, unsigned width,
-                        bool cyclic) noexcept {
+                        bool cyclic, bool one) noexcept {
     if (!team_split(t)) return 0;
     bool ran = false;
     unsigned mode = 0;
 #define PQ16_VX_MODE(B, S) \
-    ((mode = unsigned(pq16::vx_mt_mode_for<B, S>(*t.ct, scratch, scratch_bytes, width, cyclic))), true)
+    ((mode = unsigned(pq16::vx_mt_mode_for<B, S>(*t.ct, scratch, scratch_bytes, width, cyclic, one))), true)
     PQ16_VX_DISPATCH(PQ16_VX_MODE)
 #undef PQ16_VX_MODE
     return ran ? mode : 0;

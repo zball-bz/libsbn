@@ -57,6 +57,42 @@
    ]
   },
   {
+   "name": "radix_leaf_gate",
+   "sources": [
+    {
+     "path": "tests/gate/radix_leaf_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "radix_parse_gate",
+   "sources": [
+    {
+     "path": "tests/gate/radix_parse_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "radix_format_gate",
+   "sources": [
+    {
+     "path": "tests/gate/radix_format_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
    "name": "div_short_gate",
    "sources": [
     {
@@ -202,6 +238,18 @@
    "sources": [
     {
      "path": "tests/gate/div_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "radix_gate",
+   "sources": [
+    {
+     "path": "tests/gate/radix_gate.cpp"
     }
    ],
    "support": [

@@ -1,0 +1,120 @@
+pinned: pin 4.55 GHz
+tlen	1	65536	0.50	q	default single t 1 res 1	single 885141	t2 1.287
+tlen	1	65536	0.50	qr	default single t 1 res 1	single 1518711	t2 0.980
+tlen	1	65536	0.75	q	default single t 1 res 1	single 1485062	t2 1.069	t3 1.102
+tlen	1	65536	0.75	qr	default blocks t 2 res 1	single 2143941	t2 0.907	t3 0.928
+tlen	1	65536	1.00	q	default single t 1 res 1	single 1917668	t2 1.085	t3 1.113	t4 1.122
+tlen	1	65536	1.00	qr	default blocks t 2 res 1	single 2709532	t2 0.944	t3 0.919	t4 0.922
+tlen	1	98304	0.50	q	default single t 1 res 2	single 1496372	t2 1.289
+tlen	1	98304	0.50	qr	default single t 1 res 2	single 2709562	t2 0.920
+tlen	1	98304	0.75	q	default single t 1 res 2	single 2562247	t2 1.081	t3 1.071
+tlen	1	98304	0.75	qr	default blocks t 2 res 1	single 3838745	t2 0.874	t3 0.863
+tlen	1	98304	1.00	q	default single t 1 res 2	single 3221165	t2 1.132	t3 0.980	t4 1.112
+tlen	1	98304	1.00	qr	default blocks t 2 res 2	single 4562253	t2 1.068	t3 0.820	t4 0.908
+tlen	1	131072	0.50	q	default single t 1 res 2	single 1925298	t2 1.573
+tlen	1	131072	0.50	qr	default single t 1 res 2	single 3387101	t2 1.366
+tlen	1	131072	0.75	q	default single t 1 res 2	single 3256574	t2 1.323	t3 1.518
+tlen	1	131072	0.75	qr	default blocks t 2 res 0	single 4760216	t2 1.302	t3 1.379
+tlen	1	131072	1.00	q	default single t 1 res 2	single 5031017	t2 1.029	t3 1.200	t4 1.368
+tlen	1	131072	1.00	qr	default blocks t 2 res 2	single 6881028	t2 0.967	t3 1.119	t4 1.231
+tlen	1	262144	0.50	q	default single t 1 res 2	single 5057826	t2 1.492
+tlen	1	262144	0.50	qr	default single t 1 res 2	single 8105867	t2 1.397
+tlen	1	262144	0.75	q	default single t 1 res 2	single 7976601	t2 1.352	t3 1.546
+tlen	1	262144	0.75	qr	default blocks t 2 res 0	single 11197717	t2 1.330	t3 1.418
+tlen	1	262144	1.00	q	default single t 1 res 2	single 11871566	t2 1.115	t3 1.326	t4 1.430
+tlen	1	262144	1.00	qr	default blocks t 2 res 2	single 16070080	t2 1.012	t3 1.224	t4 1.287
+tlen	1	524288	0.50	q	default single t 1 res 2	single 11839696	t2 1.617
+tlen	1	524288	0.50	qr	default single t 1 res 2	single 19131810	t2 1.451
+tlen	1	524288	0.75	q	default single t 1 res 2	single 19368932	t2 1.358	t3 1.591
+tlen	1	524288	0.75	qr	default blocks t 2 res 0	single 26329957	t2 1.381	t3 1.503
+tlen	1	524288	1.00	q	default single t 1 res 2	single 27260177	t2 1.115	t3 1.345	t4 1.561
+tlen	1	524288	1.00	qr	default blocks t 2 res 2	single 36275334	t2 1.027	t3 1.276	t4 1.408
+pinned: pin 4.55 GHz
+tlen	1	98304	1.25	q	default blocks t 3 res 1	single 4408328	t2 1.009	t3 0.883	t4 0.930
+tlen	1	98304	1.25	qr	default blocks t 3 res 1	single 5983286	t2 0.958	t3 0.757	t4 0.793
+tlen	1	98304	1.60	q	default blocks t 3 res 2	single 6335894	t2 1.025	t3 0.940	t4 0.773	t6 0.907
+tlen	1	98304	1.60	qr	default blocks t 3 res 2	single 8167095	t2 0.959	t3 0.874	t4 0.669	t6 0.776
+tlen	1	98304	2.00	q	default blocks t 4 res 2	single 8024020	t2 0.975	t3 0.924	t4 0.911	t6 0.751
+tlen	1	98304	2.00	qr	default blocks t 4 res 2	single 10841599	t2 0.844	t3 0.805	t4 0.782	t6 0.611
+tlen	1	98304	3.00	q	default blocks t 6 res 2	single 13464044	t2 0.954	t3 0.827	t4 0.879	t6 0.808
+tlen	1	98304	3.00	qr	default blocks t 6 res 2	single 17262761	t2 0.847	t3 0.739	t4 0.758	t6 0.701
+pinned: pin 4.55 GHz
+tlen	8	65536	0.50	q	default single t 1 res 1	single 337739	t2 1.142
+tlen	8	65536	0.50	qr	default single t 1 res 1	single 472404	t2 0.943
+tlen	8	65536	0.75	q	default single t 1 res 1	single 517074	t2 1.007	t3 0.942
+tlen	8	65536	0.75	qr	default blocks t 2 res 1	single 682768	t2 0.903	t3 0.893
+tlen	8	65536	1.00	q	default single t 1 res 1	single 604910	t2 1.070	t3 1.092	t4 1.087
+tlen	8	65536	1.00	qr	default blocks t 2 res 1	single 820104	t2 0.952	t3 0.935	t4 0.918
+tlen	8	98304	0.50	q	default single t 1 res 2	single 542312	t2 1.117
+tlen	8	98304	0.50	qr	default single t 1 res 2	single 817093	t2 0.934
+tlen	8	98304	0.75	q	default single t 1 res 2	single 692288	t2 1.081	t3 1.231
+tlen	8	98304	0.75	qr	default blocks t 2 res 1	single 1016217	t2 0.900	t3 0.947
+tlen	8	98304	1.00	q	default single t 1 res 2	single 930070	t2 1.095	t3 0.982	t4 1.135
+tlen	8	98304	1.00	qr	default blocks t 2 res 2	single 1267459	t2 1.111	t3 0.853	t4 0.951
+tlen	8	131072	0.50	q	default single t 1 res 2	single 658679	t2 1.274
+tlen	8	131072	0.50	qr	default single t 1 res 2	single 925270	t2 1.132
+tlen	8	131072	0.75	q	default single t 1 res 2	single 930619	t2 1.104	t3 1.256
+tlen	8	131072	0.75	qr	default blocks t 2 res 0	single 1259579	t2 1.061	t3 1.148
+tlen	8	131072	1.00	q	default single t 1 res 2	single 1168282	t2 1.018	t3 1.334	t4 1.509
+tlen	8	131072	1.00	qr	default blocks t 2 res 2	single 1522181	t2 0.997	t3 1.239	t4 1.298
+tlen	8	262144	0.50	q	default single t 1 res 2	single 1158813	t2 1.473
+tlen	8	262144	0.50	qr	default single t 1 res 2	single 1841280	t2 1.411
+tlen	8	262144	0.75	q	default single t 1 res 2	single 1904658	t2 1.255	t3 1.368
+tlen	8	262144	0.75	qr	default blocks t 2 res 0	single 2775840	t2 1.164	t3 1.190
+tlen	8	262144	1.00	q	default single t 1 res 2	single 2616115	t2 1.099	t3 1.316	t4 1.290
+tlen	8	262144	1.00	qr	default blocks t 2 res 2	single 3887904	t2 0.936	t3 1.089	t4 1.160
+tlen	8	524288	0.50	q	default single t 1 res 2	single 2901786	t2 1.759
+tlen	8	524288	0.50	qr	default single t 1 res 2	single 5124464	t2 1.434
+tlen	8	524288	0.75	q	default single t 1 res 2	single 5165613	t2 1.273	t3 1.563
+tlen	8	524288	0.75	qr	default blocks t 2 res 0	single 7316893	t2 1.250	t3 1.417
+tlen	8	524288	1.00	q	default single t 1 res 2	single 6954625	t2 0.996	t3 1.422	t4 1.523
+tlen	8	524288	1.00	qr	default blocks t 2 res 2	single 9017077	t2 0.966	t3 1.306	t4 1.455
+pinned: pin 4.55 GHz
+tlen	8	98304	1.25	q	default blocks t 3 res 1	single 1104904	t2 1.039	t3 1.106	t4 1.028
+tlen	8	98304	1.25	qr	default blocks t 3 res 1	single 1412654	t2 1.034	t3 0.859	t4 0.902
+tlen	8	98304	1.60	q	default blocks t 3 res 2	single 1396674	t2 0.975	t3 1.098	t4 0.948	t6 1.188
+tlen	8	98304	1.60	qr	default blocks t 3 res 2	single 1764193	t2 0.958	t3 1.030	t4 0.831	t6 0.965
+tlen	8	98304	2.00	q	default blocks t 4 res 2	single 2088982	t2 0.811	t3 0.831	t4 0.929	t6 0.913
+tlen	8	98304	2.00	qr	default blocks t 4 res 2	single 2579676	t2 0.788	t3 0.789	t4 0.869	t6 0.711
+tlen	8	98304	3.00	q	default blocks t 6 res 2	single 3061131	t2 0.763	t3 0.770	t4 0.793	t6 0.935
+tlen	8	98304	3.00	qr	default blocks t 6 res 2	single 3760068	t2 0.716	t3 0.743	t4 0.731	t6 0.841
+pinned: pin 4.55 GHz
+tlen	16	65536	0.50	q	default single t 1 res 1	single 308730	t2 1.160
+tlen	16	65536	0.50	qr	default single t 1 res 1	single 469265	t2 0.972
+tlen	16	65536	0.75	q	default single t 1 res 1	single 549602	t2 1.065	t3 0.994
+tlen	16	65536	0.75	qr	default blocks t 2 res 1	single 685698	t2 0.900	t3 0.842
+tlen	16	65536	1.00	q	default single t 1 res 1	single 616620	t2 1.019	t3 1.066	t4 1.057
+tlen	16	65536	1.00	qr	default blocks t 2 res 1	single 824903	t2 1.037	t3 0.938	t4 0.936
+tlen	16	98304	0.50	q	default single t 1 res 2	single 515483	t2 1.176
+tlen	16	98304	0.50	qr	default single t 1 res 2	single 821823	t2 0.935
+tlen	16	98304	0.75	q	default single t 1 res 2	single 692607	t2 1.090	t3 1.234
+tlen	16	98304	0.75	qr	default blocks t 2 res 1	single 1070125	t2 0.855	t3 0.947
+tlen	16	98304	1.00	q	default single t 1 res 2	single 923750	t2 1.106	t3 1.009	t4 1.168
+tlen	16	98304	1.00	qr	default blocks t 2 res 2	single 1378285	t2 0.949	t3 0.792	t4 0.935
+tlen	16	131072	0.50	q	default single t 1 res 2	single 611770	t2 1.249
+tlen	16	131072	0.50	qr	default single t 1 res 2	single 988658	t2 1.069
+tlen	16	131072	0.75	q	default single t 1 res 2	single 933040	t2 1.115	t3 1.247
+tlen	16	131072	0.75	qr	default blocks t 2 res 0	single 1296298	t2 1.042	t3 1.124
+tlen	16	131072	1.00	q	default single t 1 res 2	single 1148183	t2 1.183	t3 1.352	t4 1.541
+tlen	16	131072	1.00	qr	default blocks t 2 res 2	single 1727004	t2 1.014	t3 0.980	t4 1.073
+tlen	16	262144	0.50	q	default single t 1 res 2	single 1349446	t2 1.468
+tlen	16	262144	0.50	qr	default single t 1 res 2	single 1930527	t2 1.296
+tlen	16	262144	0.75	q	default single t 1 res 2	single 1903928	t2 1.284	t3 1.402
+tlen	16	262144	0.75	qr	default blocks t 2 res 0	single 2910066	t2 1.164	t3 1.180
+tlen	16	262144	1.00	q	default single t 1 res 2	single 2608105	t2 1.046	t3 1.215	t4 1.429
+tlen	16	262144	1.00	qr	default blocks t 2 res 2	single 3769928	t2 0.943	t3 1.057	t4 1.160
+tlen	16	524288	0.50	q	default single t 1 res 2	single 2583686	t2 1.528
+tlen	16	524288	0.50	qr	default single t 1 res 2	single 5028077	t2 1.208
+tlen	16	524288	0.75	q	default single t 1 res 2	single 5033476	t2 1.032	t3 1.140
+tlen	16	524288	0.75	qr	default blocks t 2 res 0	single 7127689	t2 0.957	t3 1.002
+tlen	16	524288	1.00	q	default single t 1 res 2	single 6317226	t2 1.066	t3 1.209	t4 1.388
+tlen	16	524288	1.00	qr	default blocks t 2 res 2	single 8846914	t2 1.033	t3 0.927	t4 1.048
+pinned: pin 4.55 GHz
+tlen	16	98304	1.25	q	default blocks t 3 res 1	single 1119713	t2 1.080	t3 0.960	t4 1.005
+tlen	16	98304	1.25	qr	default blocks t 3 res 1	single 1463453	t2 1.000	t3 0.842	t4 0.868
+tlen	16	98304	1.60	q	default blocks t 3 res 2	single 1400795	t2 1.021	t3 1.076	t4 0.944	t6 1.116
+tlen	16	98304	1.60	qr	default blocks t 3 res 2	single 1840061	t2 0.967	t3 0.983	t4 0.795	t6 0.922
+tlen	16	98304	2.00	q	default blocks t 4 res 2	single 2074023	t2 0.846	t3 0.854	t4 0.923	t6 0.843
+tlen	16	98304	2.00	qr	default blocks t 4 res 2	single 2635025	t2 0.802	t3 0.795	t4 0.831	t6 0.693
+tlen	16	98304	3.00	q	default blocks t 6 res 2	single 2813419	t2 0.853	t3 0.880	t4 0.902	t6 1.001
+tlen	16	98304	3.00	qr	default blocks t 6 res 2	single 3905424	t2 0.751	t3 0.719	t4 0.746	t6 0.806

@@ -1,0 +1,118 @@
+{
+ "name": "div-v4-1030e-long",
+ "operations": [
+  "div"
+ ],
+ "driver": "/tmp/claude-1000/-home-dev-bigint-libsbn-v3-u52/fb056836-322c-4d49-ad98-05a81dc42c9b/scratchpad/new1030e/perf_div_v4",
+ "impls": {
+  "v4.div": {
+   "lib": "libsbn",
+   "ver": "v4-1030e",
+   "code": "dd4f714a03b53870",
+   "desc": "libsbn v4, branch radix 060df606 (code dd4f714a03b53870): division on teams (composites' NTT48 products, rings and Y's spectrum planned for the team, the caller's copies on 8 ranks), long divisors in fewer, longer blocks (one block to nb, 3 nb / 5, 3 nb / 4), radix on at most 8 ranks below the sizes where 16 overtook 8; integer division by fdiv_residue (docs/design/div.md)",
+   "arena": false,
+   "min": 98304,
+   "max": 623487,
+   "model": [
+    [
+     1,
+     3e-08
+    ],
+    [
+     16,
+     3e-07
+    ],
+    [
+     64,
+     1.4e-06
+    ],
+    [
+     256,
+     1e-05
+    ],
+    [
+     1024,
+     2.5e-05
+    ],
+    [
+     4096,
+     0.00012
+    ],
+    [
+     16384,
+     0.00055
+    ],
+    [
+     65536,
+     0.0026
+    ],
+    [
+     262144,
+     0.012
+    ],
+    [
+     1048576,
+     0.055
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1",
+   "impls": [
+    "v4.div"
+   ]
+  }
+ ],
+ "grid": {
+  "min": 98304,
+  "max": 623487,
+  "octave_steps": 16
+ },
+ "x2": {
+  "kind": "ratio",
+  "values": [
+   [
+    3,
+    2
+   ],
+   [
+    2,
+    1
+   ],
+   [
+    5,
+    2
+   ],
+   [
+    3,
+    1
+   ],
+   [
+    4,
+    1
+   ]
+  ],
+  "main": [
+   2,
+   1
+  ],
+  "max_x1": 623487
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261017,
+ "budget_s": 1800,
+ "method_key": "div-v4-1029h",
+ "method_budget_s": 1800,
+ "tags": [
+  "divmt-1030"
+ ],
+ "oracle": "residue",
+ "point_procs": 3,
+ "layouts": 8
+}

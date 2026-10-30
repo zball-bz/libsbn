@@ -1,0 +1,33 @@
+clang++ -O2 -g -Wall -Wextra -Werror -Isrc -ffunction-sections -march=x86-64-v4 -madx -mavx512ifma -mavx512vbmi -mavx512vbmi2 -mavx512vpopcntdq -mpclmul -mvpclmulqdq -mtune=znver5 -std=c++20 -fno-exceptions -fno-rtti -falign-functions=64 -MD -MF /home/dev/bigint/libsbn_v4-radix/build/native/obj/src/plan/div.cpp.o.d -c src/plan/div.cpp -o /home/dev/bigint/libsbn_v4-radix/build/native/obj/src/plan/div.cpp.o
+clang++ -O2 -g -Wall -Wextra -Werror -Isrc -ffunction-sections -march=x86-64-v4 -madx -mavx512ifma -mavx512vbmi -mavx512vbmi2 -mavx512vpopcntdq -mpclmul -mvpclmulqdq -mtune=znver5 -std=c++20 -fno-exceptions -fno-rtti -falign-functions=64 -MD -MF /home/dev/bigint/libsbn_v4-radix/build/native/obj/src/plan/residue.cpp.o.d -c src/plan/residue.cpp -o /home/dev/bigint/libsbn_v4-radix/build/native/obj/src/plan/residue.cpp.o
+clang++ -O2 -g -Wall -Wextra -Werror -Isrc -ffunction-sections -march=x86-64-v4 -madx -mavx512ifma -mavx512vbmi -mavx512vbmi2 -mavx512vpopcntdq -mpclmul -mvpclmulqdq -mtune=znver5 -std=c++20 -fno-exceptions -fno-rtti -falign-functions=64 -MD -MF /home/dev/bigint/libsbn_v4-radix/build/native/obj/src/plan/sqrt.cpp.o.d -c src/plan/sqrt.cpp -o /home/dev/bigint/libsbn_v4-radix/build/native/obj/src/plan/sqrt.cpp.o
+clang++ -O2 -g -Wall -Wextra -Werror -Isrc -ffunction-sections -march=x86-64-v4 -madx -mavx512ifma -mavx512vbmi -mavx512vbmi2 -mavx512vpopcntdq -mpclmul -mvpclmulqdq -mtune=znver5 -std=c++20 -fno-exceptions -fno-rtti -MD -MF /home/dev/bigint/libsbn_v4-radix/build/native/obj/src/plan/radix_format.cpp.o.d -c src/plan/radix_format.cpp -o /home/dev/bigint/libsbn_v4-radix/build/native/obj/src/plan/radix_format.cpp.o
+clang++ -O2 -g -Wall -Wextra -Werror -Isrc -ffunction-sections -march=x86-64-v4 -madx -mavx512ifma -mavx512vbmi -mavx512vbmi2 -mavx512vpopcntdq -mpclmul -mvpclmulqdq -mtune=znver5 -std=c++20 -fno-exceptions -fno-rtti -MD -MF /home/dev/bigint/libsbn_v4-radix/build/native/obj/src/plan/radix_parse.cpp.o.d -c src/plan/radix_parse.cpp -o /home/dev/bigint/libsbn_v4-radix/build/native/obj/src/plan/radix_parse.cpp.o
+archive build/native/libsbn4.a sha256 43499c52694792df
+resk	16	92682	res-1 kind 1 ring 98304 975059	res0 kind 0 ring 92682 1109025	res1 kind 1 ring 98304 976379
+resk	16	96785	res-1 kind 1 ring 98304 1037757	res0 kind 0 ring 96785 1335477	res1 kind 1 ring 98304 1163893
+resk	16	101070	res-1 kind 2 ring 118784 1387766	res0 kind 0 ring 101070 1249110	res1 kind 2 ring 118784 1347397
+resk	16	105545	res-1 kind 2 ring 118784 1349876	res0 kind 0 ring 105545 1283619	res1 kind 2 ring 118784 1349537
+resk	16	110218	res-1 kind 2 ring 118784 1405025	res0 kind 0 ring 110218 1385086	res1 kind 2 ring 118784 1393355
+resk	16	115096	res-1 kind 2 ring 118784 1445424	res0 kind 0 ring 115096 1391356	res1 kind 2 ring 118784 1436094
+resk	16	120194	res-1 kind 2 ring 139264 1536151	res0 kind 0 ring 120194 1447393	res1 kind 2 ring 139264 1498152
+resk	16	125516	res-1 kind 2 ring 139264 1559750	res0 kind 0 ring 125516 1496372	res1 kind 2 ring 139264 1480973
+resk	16	131072	res-1 kind 2 ring 139264 1558460	res0 kind 0 ring 131072 1611639	res1 kind 2 ring 139264 1546690
+resk	8	92682	res-1 kind 1 ring 98304 1009028	res0 kind 0 ring 92682 1127214	res1 kind 1 ring 98304 988228
+resk	8	96785	res-1 kind 1 ring 98304 1049156	res0 kind 0 ring 96785 1227631	res1 kind 1 ring 98304 1045106
+resk	8	101070	res-1 kind 2 ring 114688 1265219	res0 kind 0 ring 101070 1265659	res1 kind 2 ring 114688 1268729
+resk	8	105545	res-1 kind 2 ring 114688 1282469	res0 kind 0 ring 105545 1306268	res1 kind 2 ring 114688 1294358
+resk	8	110218	res-1 kind 2 ring 114688 1314118	res0 kind 0 ring 110218 1358126	res1 kind 2 ring 114688 1323748
+resk	8	115096	res-1 kind 2 ring 139264 1386376	res0 kind 0 ring 115096 1404525	res1 kind 2 ring 139264 1386676
+resk	8	120194	res-1 kind 2 ring 139264 1424755	res0 kind 0 ring 120194 1454493	res1 kind 2 ring 139264 1433504
+resk	8	125516	res-1 kind 2 ring 139264 1439884	res0 kind 0 ring 125516 1474273	res1 kind 2 ring 139264 1426584
+resk	8	131072	res-1 kind 2 ring 139264 1489542	res0 kind 0 ring 131072 1606659	res1 kind 2 ring 139264 1486573
+resk	1	92682	res-1 kind 1 ring 98304 3807538	res0 kind 0 ring 92682 4896643	res1 kind 1 ring 98304 3777649
+resk	1	96785	res-1 kind 1 ring 98304 3772559	res0 kind 0 ring 96785 5110046	res1 kind 1 ring 98304 3768679
+resk	1	101070	res-1 kind 2 ring 106496 5062177	res0 kind 0 ring 101070 5700237	res1 kind 2 ring 106496 5089707
+resk	1	105545	res-1 kind 2 ring 106496 5313070	res0 kind 0 ring 105545 6101144	res1 kind 2 ring 106496 5356528
+resk	1	110218	res-1 kind 2 ring 114688 5125715	res0 kind 0 ring 110218 6531850	res1 kind 2 ring 114688 5175583
+resk	1	115096	res-1 kind 2 ring 118784 5725376	res0 kind 0 ring 115096 6596758	res1 kind 2 ring 118784 5738066
+resk	1	120194	res-1 kind 2 ring 139264 5997507	res0 kind 0 ring 120194 6875239	res1 kind 2 ring 139264 6007337
+resk	1	125516	res-1 kind 2 ring 139264 6166032	res0 kind 0 ring 125516 7096602	res1 kind 2 ring 139264 6181822
+resk	1	131072	res-1 kind 2 ring 139264 6629497	res0 kind 0 ring 131072 7728352	res1 kind 2 ring 139264 6633637

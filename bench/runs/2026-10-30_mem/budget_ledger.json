@@ -1,0 +1,354 @@
+{
+ "div-v4-1029h": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "div-v4-1030j",
+    "spent_s": 86.33,
+    "t": 1793353440.0955958
+   },
+   {
+    "done": true,
+    "spec": "div-v4-1030j",
+    "spent_s": 85.77,
+    "t": 1793353602.1974719
+   },
+   {
+    "done": true,
+    "spec": "div-v4-1031b",
+    "spent_s": 84.46,
+    "t": 1793379710.611833
+   },
+   {
+    "done": true,
+    "spec": "div-v4-1031c",
+    "spent_s": 84.59,
+    "t": 1793385868.055454
+   },
+   {
+    "done": true,
+    "spec": "div-v4-1031c",
+    "spent_s": 84.53,
+    "t": 1793386028.3975465
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "divrem-v4-1029d": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "divrem-v4-1030j",
+    "spent_s": 93.05,
+    "t": 1793353271.2551532
+   },
+   {
+    "done": true,
+    "spec": "divrem-v4-1030i-w8",
+    "spent_s": 10.53,
+    "t": 1793356900.0640225
+   },
+   {
+    "done": true,
+    "spec": "divrem-v4-1030j-w8",
+    "spent_s": 10.48,
+    "t": 1793357011.2274806
+   },
+   {
+    "done": true,
+    "spec": "divrem-v4-1031b",
+    "spent_s": 91.02,
+    "t": 1793379544.0155013
+   },
+   {
+    "done": true,
+    "spec": "divrem-v4-1031b-w8",
+    "spent_s": 10.52,
+    "t": 1793380644.0483181
+   },
+   {
+    "done": true,
+    "spec": "divrem-v4-1031b-w16",
+    "spent_s": 10.7,
+    "t": 1793381224.3279748
+   },
+   {
+    "done": true,
+    "spec": "divrem-v4-1031c",
+    "spent_s": 91.22,
+    "t": 1793385701.1782477
+   },
+   {
+    "done": true,
+    "spec": "divrem-v4-1031c-w8",
+    "spent_s": 10.5,
+    "t": 1793386286.335424
+   },
+   {
+    "done": true,
+    "spec": "divrem-v4-1031c-w16",
+    "spent_s": 10.71,
+    "t": 1793386477.2929661
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "format_fraction-v4-1030d": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "format_fraction-v4-1030j",
+    "spent_s": 69.36,
+    "t": 1793354021.1506348
+   },
+   {
+    "done": true,
+    "spec": "format_fraction-v4-1031b",
+    "spent_s": 68.94,
+    "t": 1793380126.7348948
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "format_fraction-v4-1030d-mt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "format_fraction-v4-1031b-w16",
+    "spent_s": 44.44,
+    "t": 1793381643.3734066
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "format_int-v4-1030d": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "format_int-v4-1030j",
+    "spent_s": 83.69,
+    "t": 1793353862.025731
+   },
+   {
+    "done": true,
+    "spec": "format_int-v4-1031b",
+    "spent_s": 82.6,
+    "t": 1793379968.5992906
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "format_int-v4-1030d-mt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "format_int-v4-1031b-w16",
+    "spent_s": 47.45,
+    "t": 1793381415.4587064
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "mul-v4-ref-v4-1024u-w1": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-1030j-w1",
+    "spent_s": 44.33,
+    "t": 1793353030.9839234
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-1030j-w1",
+    "spent_s": 44.33,
+    "t": 1793353151.4022634
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-1031b-w1",
+    "spent_s": 43.8,
+    "t": 1793379424.7221444
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "mul-v4-ref-v4-1024u-w16": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-1030i-w16",
+    "spent_s": 13.98,
+    "t": 1793352352.71707
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-1030i-w16",
+    "spent_s": 13.97,
+    "t": 1793352958.6142404
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-1030i-w16",
+    "spent_s": 13.94,
+    "t": 1793356622.1445577
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-1030i-w16",
+    "spent_s": 13.98,
+    "t": 1793356712.2000034
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-1030i-w16",
+    "spent_s": 13.98,
+    "t": 1793356802.1794677
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-1031b-w16",
+    "spent_s": 13.96,
+    "t": 1793380835.18698
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-1031b-w16",
+    "spent_s": 13.95,
+    "t": 1793381029.8939483
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "mul-v4-ref-v4-1024u-w8": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-1030i-w8",
+    "spent_s": 13.95,
+    "t": 1793352203.9603798
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-1030j-w8",
+    "spent_s": 13.95,
+    "t": 1793352278.323392
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-1030i-w8",
+    "spent_s": 13.91,
+    "t": 1793352719.8473678
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-1030j-w8",
+    "spent_s": 13.95,
+    "t": 1793352834.2194095
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-1030i-w8",
+    "spent_s": 13.95,
+    "t": 1793356108.0321014
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-1030j-w8",
+    "spent_s": 13.97,
+    "t": 1793356207.7653983
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-1030j-w8",
+    "spent_s": 13.97,
+    "t": 1793356342.4485896
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-1031b-w8",
+    "spent_s": 13.97,
+    "t": 1793380554.633583
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "parse_fraction-v4-1030d": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "parse_fraction-v4-1030j",
+    "spent_s": 80.79,
+    "t": 1793354294.3673522
+   },
+   {
+    "done": true,
+    "spec": "parse_fraction-v4-1031b",
+    "spent_s": 80.44,
+    "t": 1793380398.705634
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "parse_fraction-v4-1030d-mt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "parse_fraction-v4-1031b-w16",
+    "spent_s": 35.95,
+    "t": 1793382077.5990922
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "parse_int-v4-1030d": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "parse_int-v4-1030j",
+    "spent_s": 52.42,
+    "t": 1793354166.1884696
+   },
+   {
+    "done": true,
+    "spec": "parse_int-v4-1031b",
+    "spent_s": 52.12,
+    "t": 1793380271.1359184
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "parse_int-v4-1030d-mt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "parse_int-v4-1031b-w16",
+    "spent_s": 28.73,
+    "t": 1793381868.3836465
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "sqrtrem-v4-1029j": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "sqrtrem-v4-1030j",
+    "spent_s": 22.95,
+    "t": 1793353763.6397696
+   },
+   {
+    "done": true,
+    "spec": "sqrtrem-v4-1031b",
+    "spent_s": 22.48,
+    "t": 1793379870.6748433
+   },
+   {
+    "done": true,
+    "spec": "sqrtrem-v4-1031c",
+    "spent_s": 22.46,
+    "t": 1793386188.4515932
+   }
+  ],
+  "total_s": 1200.0
+ }
+}

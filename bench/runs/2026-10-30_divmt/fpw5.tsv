@@ -1,0 +1,14 @@
+W8
+k 786432 h 393218k 786432	fdiv bailey-spec / now 0.985	inv 0.869
+k 1048576 h 524290k 1048576	fdiv bailey-spec / now 1.029	inv 0.947
+k 1572864 h 786434k 1572864	fdiv bailey-spec / now 0.953	inv 0.932
+k 2097152 h 1048578k 2097152	fdiv bailey-spec / now 0.926	inv 0.892
+k 3145728 h 1572866k 3145728	fdiv bailey-spec / now 0.956	inv 0.896
+k 4194304 h 2097154k 4194304	fdiv bailey-spec / now 0.928	inv 0.886
+W4
+k 786432 h 393218k 786432	fdiv bailey-spec / now 1.001	inv 0.997
+k 1048576 h 524290k 1048576	fdiv bailey-spec / now 1.002	inv 0.995
+k 1572864 h 786434k 1572864	fdiv bailey-spec / now 1.025	inv 0.987
+k 2097152 h 1048578k 2097152	fdiv bailey-spec / now 0.989	inv 0.956
+k 3145728 h 1572866k 3145728	fdiv bailey-spec / now 0.975	inv 0.957
+k 4194304 h 2097154k 4194304	fdiv bailey-spec / now 1.009	inv 0.965

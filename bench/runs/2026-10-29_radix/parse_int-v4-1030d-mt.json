@@ -1,0 +1,104 @@
+{
+ "name": "parse_int-v4-1030d-mt",
+ "operations": [
+  "parse_int"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-radix/build/native/bench/perf_radix_v4",
+ "impls": {
+  "v4.parse": {
+   "lib": "libsbn",
+   "ver": "v4-1030d",
+   "code": "bdf43b4cb6db7084",
+   "desc": "libsbn v4, branch radix (code bdf43b4cb6db7084): sbn4::parse, integer: IFMA blocks of 64/128 digits, then a product tree with powers by squares, the ladder's spectra stored where reused; one call without a query (no exact quote to 2048 digits with 64 KB of room); on a team the subtrees of nodes >= 512 limbs fork onto half the ranks each (exec_fork), the splits on all of a part's ranks; docs/design/radix.md",
+   "arena": false,
+   "min": 4096,
+   "max": 1048576,
+   "model": [
+    [
+     1,
+     8e-08
+    ],
+    [
+     16,
+     9e-08
+    ],
+    [
+     1024,
+     2.79e-05
+    ],
+    [
+     8192,
+     0.00034
+    ],
+    [
+     65536,
+     0.0035
+    ],
+    [
+     1048576,
+     0.075
+    ],
+    [
+     16777216,
+     1.3
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh-w16",
+   "protocol": "fresh_operation",
+   "workers": 16,
+   "cpuset": "w16",
+   "impls": [
+    "v4.parse"
+   ]
+  },
+  {
+   "mode": "fresh-w8",
+   "protocol": "fresh_operation",
+   "workers": 8,
+   "cpuset": "w8",
+   "impls": [
+    "v4.parse"
+   ]
+  },
+  {
+   "mode": "fresh-w4",
+   "protocol": "fresh_operation",
+   "workers": 4,
+   "cpuset": "w4",
+   "impls": [
+    "v4.parse"
+   ]
+  },
+  {
+   "mode": "fresh-w2",
+   "protocol": "fresh_operation",
+   "workers": 2,
+   "cpuset": "w2",
+   "impls": [
+    "v4.parse"
+   ]
+  }
+ ],
+ "grid": {
+  "min": 4096,
+  "max": 1048576,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261017,
+ "budget_s": 1800,
+ "method_key": "parse_int-v4-1030d-mt",
+ "method_budget_s": 1800,
+ "tags": [
+  "v4-radix"
+ ],
+ "oracle": "residue",
+ "point_procs": 3,
+ "layouts": 8,
+ "driver_cpus_env": true
+}

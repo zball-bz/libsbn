@@ -1,0 +1,1372 @@
+mul: from total 256, 96 intervals, 74 index classes
+       256 ..      451 u52
+       452 ..      456 ct-19u-M3-768
+       457 ..      469 fold ct-19u-M3-768 (ring 456)
+       470 ..      479 ct-20b-M3-768
+       480 ..      553 fold ct-19u-M3-768 (ring 456)
+       554 ..      576 fold pfa-16u-M1-1024 (ring 512)
+       577 ..      608 ct-19u-M1-1024
+       609 ..      744 fold ct-19u-M1-1024 (ring 608)
+       745 ..      795 fold ct-20b-M1-1024 (ring 640)
+       796 ..      799 ct-20b-M5-1280
+       800 ..      821 fold ct-20b-M1-1024 (ring 640)
+       822 ..      855 fold ct-19u-M5-1280 (ring 760)
+       856 ..      864 ct-18u-M3-1536
+       865 ..      912 ct-19u-M3-1536
+       913 ..      959 ct-20b-M3-1536
+       960 ..     1054 fold ct-19u-M3-1536 (ring 912)
+      1055 ..     1152 ct-18u-M1-2048
+      1153 ..     1215 ct-19b-M1-2048
+      1216 ..     1473 fold ct-19b-M1-2048 (ring 1216)
+      1474 ..     1519 ct-19b-M5-2560
+      1520 ..     1578 fold ct-18u-M5-2560 (ring 1440)
+      1579 ..     1674 fold ct-16u-M3-3072 (ring 1536)
+      1675 ..     1728 ct-18u-M3-3072
+      1729 ..     1813 fold ct-18u-M3-3072 (ring 1728)
+      1814 ..     1823 ct-19b-M3-3072
+      1824 ..     2045 fold ct-19b-M3-3072 (ring 1824)
+      2046 ..     2048 pfa-16u-M1-4096
+      2049 ..     2146 fold pfa-16u-M1-4096 (ring 2048)
+      2147 ..     2176 ct-17u-M1-4096
+      2177 ..     2304 ct-18u-M1-4096
+      2305 ..     2398 fold ct-18u-M1-4096 (ring 2304)
+      2399 ..     2431 ct-19b-M1-4096
+      2432 ..     2759 fold ct-19b-M1-4096 (ring 2432)
+      2760 ..     2880 ct-18u-M5-5120
+      2881 ..     3024 fold ct-18u-M5-5120 (ring 2880)
+      3025 ..     3039 ct-19b-M5-5120
+      3040 ..     3040 fold ct-19b-M5-5120 (ring 3040)
+      3041 ..     3072 ct-16u-M3-6144
+      3073 ..     3283 fold ct-16u-M3-6144 (ring 3072)
+      3284 ..     3456 ct-18u-M3-6144
+      3457 ..     3647 ct-19b-M3-6144
+      3648 ..     3648 fold ct-19b-M3-6144 (ring 3648)
+      3649 ..     3890 fold ct-18u-M3-6144 (ring 3456)
+      3891 ..     4096 pfa-16u-M1-8192
+      4097 ..     4240 fold pfa-16u-M1-8192 (ring 4096)
+      4241 ..     4352 ct-17u-M1-8192
+      4353 ..     4503 fold ct-17u-M1-8192 (ring 4352)
+      4504 ..     4607 ct-18b-M1-8192
+      4608 ..     5090 fold ct-18b-M1-8192 (ring 4608)
+      5091 ..     5120 ct-16u-M5-10240
+      5121 ..     5440 ct-17u-M5-10240
+      5441 ..     5617 fold ct-17u-M5-10240 (ring 5440)
+      5618 ..     5759 ct-18b-M5-10240
+      5760 ..     5947 fold ct-18b-M5-10240 (ring 5760)
+      5948 ..     6144 ct-16u-M3-12288
+      6145 ..     6354 fold ct-16u-M3-12288 (ring 6144)
+      6355 ..     6528 ct-17u-M3-12288
+      6529 ..     6911 ct-18b-M3-12288
+      6912 ..     7606 fold ct-18b-M3-12288 (ring 6912)
+      7607 ..     8192 pfa-16u-M1-16384
+      8193 ..     8704 ct-17u-M1-16384
+      8705 ..     9215 ct-18b-M1-16384
+      9216 ..    10224 fold ct-18b-M1-16384 (ring 9216)
+     10225 ..    10240 pfa-16u-M5-20480
+     10241 ..    11528 fold pfa-16u-M5-20480 (ring 10240)
+     11529 ..    12288 pfa-16u-M3-24576
+     12289 ..    12883 fold pfa-16u-M3-24576 (ring 12288)
+     12884 ..    13056 ct-17u-M3-24576
+     13057 ..    13832 fold pfa-16u-M3-24576 (ring 12288)
+     13833 ..    14336 pfa-16u-M7-28672
+     14337 ..    15748 fold pfa-16u-M7-28672 (ring 14336)
+     15749 ..    16384 pfa-16u-M1-32768
+     16385 ..    17066 fold pfa-16u-M1-32768 (ring 16384)
+     17067 ..    19479 fold ct-17b-M1-32768 (ring 17408)
+     19480 ..    20480 pfa-16u-M5-40960
+     20481 ..    22755 fold pfa-16u-M5-40960 (ring 20480)
+     22756 ..    24576 pfa-16u-M3-49152
+     24577 ..    26991 fold pfa-16u-M3-49152 (ring 24576)
+     26992 ..    28672 pfa-16u-M7-57344
+     28673 ..    29100 fold ct-16b-M7-57344 (ring 28672)
+     29101 ..    32768 pfa-16u-M1-65536
+     32769 ..    39779 fold ct-16b-M1-65536 (ring 32768)
+     39780 ..    40959 ct-16b-M5-81920
+     40960 ..    44231 fold ct-16b-M5-81920 (ring 40960)
+     44232 ..    49152 pfa-16u-M3-98304
+     49153 ..    57500 fold ct-16b-M3-98304 (ring 49152)
+     57501 ..    65535 ct-16b-M1-131072
+     65536 ..    77738 fold ct-16b-M1-131072 (ring 65536)
+     77739 ..    81919 ct-16b-M5-163840
+     81920 ..    90592 fold ct-16b-M5-163840 (ring 81920)
+     90593 ..    98303 ct-16b-M3-196608
+     98304 ..   107021 fold ct-16b-M3-196608 (ring 98304)
+    107022 ..   114687 ct-16b-M7-229376
+    114688 ..   146944 fold ct-16b-M7-229376 (ring 114688)
+    146945 ..   147456 fold ct-16b-M3-196608 (ring 98304)
+    147457 ..          ntt48
+  short side (longer side .. bound): ..133: 123 ..139: 128 ..145: 134 ..151: 140 ..158: 146 ..165: 152 ..172: 159 ..180: 166 ..188: 173 ..196: 181 ..205: 189 ..214: 197 ..224: 206 ..234: 215 ..244: 225 ..255: 206 ..266: 189 ..278: 181 ..291: 166 ..303: 159 ..317: 146 ..331: 128 ..346: 117 ..377: 112 ..394: 117 ..449: 112 ..469: 103 ..489: 99 ..511: 95 ..608: 91 ..692: 108 ..755: 99 ..860: 103 ..938: 99 ..980: 108 ..1023: 99 ..1068: 95 ..1116: 99 ..1217: 91 ..1386: 99 ..1447: 103 ..1578: 108 ..1797: 103 ..1877: 99 ..1960: 108 ..2048: 99 ..2232: 12 ..2773: 8 ..4663: 12 ..5086: 8 ..17108: 12 ..18657: 16 ..19483: 12 ..: 16
+sqr: from total 256, 98 intervals, 74 index classes
+       256 ..      570 u52
+       571 ..      608 ct-19u-M1-1024
+       609 ..      758 fold ct-19u-M1-1024 (ring 608)
+       759 ..      760 ct-19u-M5-1280
+       761 ..      772 fold ct-19u-M1-1024 (ring 608)
+       773 ..      798 ct-20b-M5-1280
+       799 ..      820 fold ct-19u-M1-1024 (ring 608)
+       821 ..      850 fold ct-19u-M5-1280 (ring 760)
+       851 ..      912 ct-19u-M3-1536
+       913 ..      958 ct-20b-M3-1536
+       959 ..      960 fold ct-20b-M3-1536 (ring 960)
+       961 ..     1013 fold ct-19u-M3-1536 (ring 912)
+      1014 ..     1024 pfa-16u-M1-2048
+      1025 ..     1080 fold pfa-16u-M1-2048 (ring 1024)
+      1081 ..     1152 ct-18u-M1-2048
+      1153 ..     1214 ct-19b-M1-2048
+      1215 ..     1423 fold ct-19b-M1-2048 (ring 1216)
+      1424 ..     1440 ct-18u-M5-2560
+      1441 ..     1476 fold ct-19b-M1-2048 (ring 1216)
+      1477 ..     1536 ct-16u-M3-3072
+      1537 ..     1680 fold ct-16u-M3-3072 (ring 1536)
+      1681 ..     1728 ct-18u-M3-3072
+      1729 ..     1803 fold ct-18u-M3-3072 (ring 1728)
+      1804 ..     1822 ct-19b-M3-3072
+      1823 ..     2003 fold ct-19b-M3-3072 (ring 1824)
+      2004 ..     2048 pfa-16u-M1-4096
+      2049 ..     2171 fold pfa-16u-M1-4096 (ring 2048)
+      2172 ..     2304 ct-18u-M1-4096
+      2305 ..     2430 ct-19b-M1-4096
+      2431 ..     2788 fold ct-19b-M1-4096 (ring 2432)
+      2789 ..     2880 ct-18u-M5-5120
+      2881 ..     3009 fold ct-18u-M5-5120 (ring 2880)
+      3010 ..     3072 ct-16u-M3-6144
+      3073 ..     3312 fold ct-16u-M3-6144 (ring 3072)
+      3313 ..     3456 ct-18u-M3-6144
+      3457 ..     3572 fold ct-18u-M3-6144 (ring 3456)
+      3573 ..     3646 ct-19b-M3-6144
+      3647 ..     3648 fold ct-19b-M3-6144 (ring 3648)
+      3649 ..     3859 fold ct-18u-M3-6144 (ring 3456)
+      3860 ..     4096 pfa-16u-M1-8192
+      4097 ..     4288 fold pfa-16u-M1-8192 (ring 4096)
+      4289 ..     4352 ct-17u-M1-8192
+      4353 ..     4500 fold ct-17u-M1-8192 (ring 4352)
+      4501 ..     4606 ct-18b-M1-8192
+      4607 ..     5056 fold ct-18b-M1-8192 (ring 4608)
+      5057 ..     5120 ct-16u-M5-10240
+      5121 ..     5366 fold ct-16u-M5-10240 (ring 5120)
+      5367 ..     5440 ct-17u-M5-10240
+      5441 ..     5618 fold ct-17u-M5-10240 (ring 5440)
+      5619 ..     5758 ct-18b-M5-10240
+      5759 ..     6144 ct-16u-M3-12288
+      6145 ..     6609 fold ct-16u-M3-12288 (ring 6144)
+      6610 ..     6910 ct-18b-M3-12288
+      6911 ..     7310 fold ct-18b-M3-12288 (ring 6912)
+      7311 ..     7590 fold ct-16u-M7-14336 (ring 7168)
+      7591 ..     8192 pfa-16u-M1-16384
+      8193 ..     8522 fold pfa-16u-M1-16384 (ring 8192)
+      8523 ..     8704 ct-17u-M1-16384
+      8705 ..     9015 fold ct-17u-M1-16384 (ring 8704)
+      9016 ..     9214 ct-18b-M1-16384
+      9215 ..    10224 fold ct-18b-M1-16384 (ring 9216)
+     10225 ..    10240 pfa-16u-M5-20480
+     10241 ..    10520 fold pfa-16u-M5-20480 (ring 10240)
+     10521 ..    10880 ct-17u-M5-20480
+     10881 ..    11174 fold pfa-16u-M5-20480 (ring 10240)
+     11175 ..    12288 pfa-16u-M3-24576
+     12289 ..    12999 fold pfa-16u-M3-24576 (ring 12288)
+     13000 ..    13056 ct-17u-M3-24576
+     13057 ..    13608 fold pfa-16u-M3-24576 (ring 12288)
+     13609 ..    14336 pfa-16u-M7-28672
+     14337 ..    15181 fold pfa-16u-M7-28672 (ring 14336)
+     15182 ..    16384 pfa-16u-M1-32768
+     16385 ..    17170 fold pfa-16u-M1-32768 (ring 16384)
+     17171 ..    19480 fold ct-17b-M1-32768 (ring 17408)
+     19481 ..    20480 pfa-16u-M5-40960
+     20481 ..    23045 fold pfa-16u-M5-40960 (ring 20480)
+     23046 ..    24576 pfa-16u-M3-49152
+     24577 ..    26718 fold pfa-16u-M3-49152 (ring 24576)
+     26719 ..    28672 pfa-16u-M7-57344
+     28673 ..    29600 fold ct-16b-M7-57344 (ring 28672)
+     29601 ..    32768 pfa-16u-M1-65536
+     32769 ..    39966 fold ct-16b-M1-65536 (ring 32768)
+     39967 ..    40958 ct-16b-M5-81920
+     40959 ..    44423 fold ct-16b-M5-81920 (ring 40960)
+     44424 ..    49152 pfa-16u-M3-98304
+     49153 ..    54716 fold ct-16b-M3-98304 (ring 49152)
+     54717 ..    57342 ct-16b-M7-114688
+     57343 ..    58516 fold ct-16b-M7-114688 (ring 57344)
+     58517 ..    65534 ct-16b-M1-131072
+     65535 ..    76372 fold ct-16b-M1-131072 (ring 65536)
+     76373 ..    81918 ct-16b-M5-163840
+     81919 ..    92810 fold ct-16b-M5-163840 (ring 81920)
+     92811 ..    98302 ct-16b-M3-196608
+     98303 ..   107063 fold ct-16b-M3-196608 (ring 98304)
+    107064 ..   114686 ct-16b-M7-229376
+    114687 ..   146944 fold ct-16b-M7-229376 (ring 114688)
+    146945 ..   147456 fold ct-16b-M3-196608 (ring 98304)
+    147457 ..          ntt48
+  short side (longer side .. bound): ..: 0
+mullo: 19 intervals by k: 1..8: full; 9..287: u52 low; 288..330: mulders 70%; 331..400: mulders 90%; 401..524: mulders 80%; 525..789: mulders 90%; 790..900: mulders 80%; 901..1138: mulders 90%; 1139..1279: full; 1280..1697: mulders 90%; 1698..1841: full; 1842..2129: mulders 90%; 2130..2492: full; 2493..2985: mulders 90%; 2986..3142: full; 3143..3299: mulders 90%; 3300..3699: full; 3700..4008: mulders 90%; 4009..: full
+sqrlo: 27 intervals by k: 1..12: full; 13..66: u52 low; 67..69: mulders 60%; 70..71: u52 low; 72..163: mulders 60%; 164..170: mulders 70%; 171..449: mulders 60%; 450..462: mulders 70%; 463..493: mulders 60%; 494..540: mulders 70%; 541..578: mulders 90%; 579..631: mulders 80%; 632..745: mulders 90%; 746..963: mulders 80%; 964..1110: mulders 90%; 1111..1242: full; 1243..1498: mulders 90%; 1499..1623: mulders 80%; 1624..2135: mulders 90%; 2136..2235: mulders 80%; 2236..2445: full; 2446..2847: mulders 90%; 2848..3106: mulders 80%; 3107..3579: mulders 90%; 3580..3721: mulders 80%; 3722..3983: mulders 90%; 3984..: full
+mul w2: from total 1536, 38 intervals, 54 index classes
+      1536 ..     1536 ct-16u-M3-3072
+      1537 ..     2047 ct-16b-M1-4096
+      2048 ..     2182 fold ct-16b-M1-4096 (ring 2048)
+      2183 ..     2431 ct-19b-M1-4096
+      2432 ..     3116 fold ct-19b-M1-4096 (ring 2432)
+      3117 ..     4095 ct-16b-M1-8192
+      4096 ..     4278 fold ct-16b-M1-8192 (ring 4096)
+      4279 ..     4607 ct-18b-M1-8192
+      4608 ..     6116 fold ct-18b-M1-8192 (ring 4608)
+      6117 ..     8191 ct-16b-M1-16384
+      8192 ..     8473 fold ct-16b-M1-16384 (ring 8192)
+      8474 ..     8704 ct-17u-M1-16384
+      8705 ..     9215 ct-18b-M1-16384
+      9216 ..    10224 fold ct-18b-M1-16384 (ring 9216)
+     10225 ..    10583 fold ct-16b-M1-16384 (ring 8192)
+     10584 ..    11621 fold ct-17b-M1-16384 (ring 8704)
+     11622 ..    16383 ct-16b-M1-32768
+     16384 ..    16863 fold ct-16b-M1-32768 (ring 16384)
+     16864 ..    20408 fold ct-17b-M1-32768 (ring 17408)
+     20409 ..    21102 fold ct-16b-M1-32768 (ring 16384)
+     21103 ..    22533 fold ct-17b-M1-32768 (ring 17408)
+     22534 ..    24575 ct-16b-M3-49152
+     24576 ..    25992 fold ct-16b-M3-49152 (ring 24576)
+     25993 ..    32767 ct-16b-M1-65536
+     32768 ..    42853 fold ct-16b-M1-65536 (ring 32768)
+     42854 ..    44083 fold ct-16b-M5-81920 (ring 40960)
+     44084 ..    49151 ct-16b-M3-98304
+     49152 ..    53937 fold ct-16b-M3-98304 (ring 49152)
+     53938 ..    65535 ct-16b-M1-131072
+     65536 ..    76502 fold ct-16b-M1-131072 (ring 65536)
+     76503 ..    81919 ct-16b-M5-163840
+     81920 ..    92323 fold ct-16b-M5-163840 (ring 81920)
+     92324 ..    98303 ct-16b-M3-196608
+     98304 ..   103468 fold ct-16b-M3-196608 (ring 98304)
+    103469 ..   114687 ct-16b-M7-229376
+    114688 ..   146944 fold ct-16b-M7-229376 (ring 114688)
+    146945 ..   147456 fold ct-16b-M3-196608 (ring 98304)
+    147457 ..          ntt48
+  short side (longer side .. bound): ..159: 96 ..319: 128 ..2559: 64 ..3071: 8 ..3583: 12 ..4095: 8 ..20479: 12 ..: 16
+sqr w2: from total 1536, 47 intervals, 54 index classes
+      1536 ..     1536 ct-16u-M3-3072
+      1537 ..     1636 fold ct-16u-M3-3072 (ring 1536)
+      1637 ..     2046 ct-16b-M1-4096
+      2047 ..     2168 fold ct-16b-M1-4096 (ring 2048)
+      2169 ..     2304 ct-18u-M1-4096
+      2305 ..     2430 ct-19b-M1-4096
+      2431 ..     3069 fold ct-19b-M1-4096 (ring 2432)
+      3070 ..     3072 ct-16u-M3-6144
+      3073 ..     3116 fold ct-19b-M1-4096 (ring 2432)
+      3117 ..     3224 fold ct-16u-M3-6144 (ring 3072)
+      3225 ..     4094 ct-16b-M1-8192
+      4095 ..     4309 fold ct-16b-M1-8192 (ring 4096)
+      4310 ..     4352 ct-17u-M1-8192
+      4353 ..     4606 ct-18b-M1-8192
+      4607 ..     6066 fold ct-18b-M1-8192 (ring 4608)
+      6067 ..     6144 ct-16u-M3-12288
+      6145 ..     8190 ct-16b-M1-16384
+      8191 ..     8552 fold ct-16b-M1-16384 (ring 8192)
+      8553 ..     8704 ct-17u-M1-16384
+      8705 ..     9214 ct-18b-M1-16384
+      9215 ..    10224 fold ct-18b-M1-16384 (ring 9216)
+     10225 ..    10623 fold ct-16b-M1-16384 (ring 8192)
+     10624 ..    11207 fold ct-17b-M1-16384 (ring 8704)
+     11208 ..    16382 ct-16b-M1-32768
+     16383 ..    16869 fold ct-16b-M1-32768 (ring 16384)
+     16870 ..    20372 fold ct-17b-M1-32768 (ring 17408)
+     20373 ..    21151 fold ct-16b-M1-32768 (ring 16384)
+     21152 ..    22221 fold ct-17b-M1-32768 (ring 17408)
+     22222 ..    24574 ct-16b-M3-49152
+     24575 ..    25954 fold ct-16b-M3-49152 (ring 24576)
+     25955 ..    32766 ct-16b-M1-65536
+     32767 ..    38269 fold ct-16b-M1-65536 (ring 32768)
+     38270 ..    40958 ct-16b-M5-81920
+     40959 ..    42700 fold ct-16b-M1-65536 (ring 32768)
+     42701 ..    43567 fold ct-16b-M5-81920 (ring 40960)
+     43568 ..    49150 ct-16b-M3-98304
+     49151 ..    54223 fold ct-16b-M3-98304 (ring 49152)
+     54224 ..    65534 ct-16b-M1-131072
+     65535 ..    75978 fold ct-16b-M1-131072 (ring 65536)
+     75979 ..    81918 ct-16b-M5-163840
+     81919 ..    92176 fold ct-16b-M5-163840 (ring 81920)
+     92177 ..    98302 ct-16b-M3-196608
+     98303 ..   103029 fold ct-16b-M3-196608 (ring 98304)
+    103030 ..   114686 ct-16b-M7-229376
+    114687 ..   146944 fold ct-16b-M7-229376 (ring 114688)
+    146945 ..   147456 fold ct-16b-M3-196608 (ring 98304)
+    147457 ..          ntt48
+  short side (longer side .. bound): ..: 0
+mul w4: from total 1536, 32 intervals, 54 index classes
+      1536 ..     2047 ct-16b-M1-4096
+      2048 ..     2168 fold ct-16b-M1-4096 (ring 2048)
+      2169 ..     2304 ct-18u-M1-4096
+      2305 ..     2431 ct-19b-M1-4096
+      2432 ..     2938 fold ct-19b-M1-4096 (ring 2432)
+      2939 ..     4352 ct-17u-M1-8192
+      4353 ..     4607 ct-18b-M1-8192
+      4608 ..     5177 fold ct-18b-M1-8192 (ring 4608)
+      5178 ..     8191 ct-16b-M1-16384
+      8192 ..     8704 ct-17u-M1-16384
+      8705 ..     9215 ct-18b-M1-16384
+      9216 ..    10224 fold ct-18b-M1-16384 (ring 9216)
+     10225 ..    16383 ct-16b-M1-32768
+     16384 ..    16863 fold ct-16b-M1-32768 (ring 16384)
+     16864 ..    22466 fold ct-17b-M1-32768 (ring 17408)
+     22467 ..    24575 ct-16b-M3-49152
+     24576 ..    32767 ct-16b-M1-65536
+     32768 ..    38062 fold ct-16b-M1-65536 (ring 32768)
+     38063 ..    40959 ct-16b-M5-81920
+     40960 ..    42155 fold ct-16b-M1-65536 (ring 32768)
+     42156 ..    49151 ct-16b-M3-98304
+     49152 ..    51655 fold ct-16b-M3-98304 (ring 49152)
+     51656 ..    65535 ct-16b-M1-131072
+     65536 ..    75463 fold ct-16b-M1-131072 (ring 65536)
+     75464 ..    81919 ct-16b-M5-163840
+     81920 ..    90859 fold ct-16b-M5-163840 (ring 81920)
+     90860 ..    98303 ct-16b-M3-196608
+     98304 ..   103062 fold ct-16b-M3-196608 (ring 98304)
+    103063 ..   114687 ct-16b-M7-229376
+    114688 ..   146944 fold ct-16b-M7-229376 (ring 114688)
+    146945 ..   147456 fold ct-16b-M3-196608 (ring 98304)
+    147457 ..          ntt48
+  short side (longer side .. bound): ..159: 96 ..319: 128 ..2559: 64 ..3071: 8 ..3583: 12 ..4095: 8 ..20479: 12 ..: 16
+sqr w4: from total 1536, 32 intervals, 54 index classes
+      1536 ..     1536 ct-16u-M3-3072
+      1537 ..     1607 fold ct-16u-M3-3072 (ring 1536)
+      1608 ..     2046 ct-16b-M1-4096
+      2047 ..     2162 fold ct-16b-M1-4096 (ring 2048)
+      2163 ..     2304 ct-18u-M1-4096
+      2305 ..     2430 ct-19b-M1-4096
+      2431 ..     2863 fold ct-19b-M1-4096 (ring 2432)
+      2864 ..     4352 ct-17u-M1-8192
+      4353 ..     4606 ct-18b-M1-8192
+      4607 ..     5150 fold ct-18b-M1-8192 (ring 4608)
+      5151 ..     8704 ct-17u-M1-16384
+      8705 ..     9214 ct-18b-M1-16384
+      9215 ..    10224 fold ct-18b-M1-16384 (ring 9216)
+     10225 ..    16382 ct-16b-M1-32768
+     16383 ..    16863 fold ct-16b-M1-32768 (ring 16384)
+     16864 ..    22328 fold ct-17b-M1-32768 (ring 17408)
+     22329 ..    32766 ct-16b-M1-65536
+     32767 ..    38929 fold ct-16b-M1-65536 (ring 32768)
+     38930 ..    40958 ct-16b-M5-81920
+     40959 ..    41637 fold ct-16b-M1-65536 (ring 32768)
+     41638 ..    49150 ct-16b-M3-98304
+     49151 ..    52251 fold ct-16b-M3-98304 (ring 49152)
+     52252 ..    65534 ct-16b-M1-131072
+     65535 ..    74737 fold ct-16b-M1-131072 (ring 65536)
+     74738 ..    81918 ct-16b-M5-163840
+     81919 ..    91573 fold ct-16b-M5-163840 (ring 81920)
+     91574 ..    98302 ct-16b-M3-196608
+     98303 ..   102786 fold ct-16b-M3-196608 (ring 98304)
+    102787 ..   114686 ct-16b-M7-229376
+    114687 ..   146944 fold ct-16b-M7-229376 (ring 114688)
+    146945 ..   147456 fold ct-16b-M3-196608 (ring 98304)
+    147457 ..          ntt48
+  short side (longer side .. bound): ..: 0
+mul w8: from total 1536, 33 intervals, 54 index classes
+      1536 ..     2047 ct-16b-M1-4096
+      2048 ..     2173 fold ct-16b-M1-4096 (ring 2048)
+      2174 ..     2176 ct-17u-M1-4096
+      2177 ..     2431 ct-19b-M1-4096
+      2432 ..     2589 fold ct-19b-M1-4096 (ring 2432)
+      2590 ..     4352 ct-17u-M1-8192
+      4353 ..     4607 ct-18b-M1-8192
+      4608 ..     5090 fold ct-18b-M1-8192 (ring 4608)
+      5091 ..     8704 ct-17u-M1-16384
+      8705 ..     9215 ct-18b-M1-16384
+      9216 ..    10224 fold ct-18b-M1-16384 (ring 9216)
+     10225 ..    16383 ct-16b-M1-32768
+     16384 ..    16384 ct-17b-M1-32768
+     16385 ..    16863 fold ct-16b-M1-32768 (ring 16384)
+     16864 ..    19846 fold ct-17b-M1-32768 (ring 17408)
+     19847 ..    24575 ct-16b-M3-49152
+     24576 ..    24576 fold ct-16b-M3-49152 (ring 24576)
+     24577 ..    32767 ct-16b-M1-65536
+     32768 ..    35268 fold ct-16b-M1-65536 (ring 32768)
+     35269 ..    40959 ct-16b-M5-81920
+     40960 ..    41722 fold ct-16b-M5-81920 (ring 40960)
+     41723 ..    49151 ct-16b-M3-98304
+     49152 ..    49623 fold ct-16b-M3-98304 (ring 49152)
+     49624 ..    65535 ct-16b-M1-131072
+     65536 ..    74583 fold ct-16b-M1-131072 (ring 65536)
+     74584 ..    81919 ct-16b-M5-163840
+     81920 ..    86589 fold ct-16b-M5-163840 (ring 81920)
+     86590 ..    98303 ct-16b-M3-196608
+     98304 ..   106526 fold ct-16b-M3-196608 (ring 98304)
+    106527 ..   114687 ct-16b-M7-229376
+    114688 ..   146944 fold ct-16b-M7-229376 (ring 114688)
+    146945 ..   147456 fold ct-16b-M3-196608 (ring 98304)
+    147457 ..          ntt48
+  short side (longer side .. bound): ..159: 96 ..319: 128 ..2559: 64 ..3071: 8 ..3583: 12 ..4095: 8 ..20479: 12 ..: 16
+sqr w8: from total 1536, 33 intervals, 54 index classes
+      1536 ..     1536 ct-16u-M3-3072
+      1537 ..     1711 fold ct-16u-M3-3072 (ring 1536)
+      1712 ..     2046 ct-16b-M1-4096
+      2047 ..     2184 fold ct-16b-M1-4096 (ring 2048)
+      2185 ..     2304 ct-18u-M1-4096
+      2305 ..     4094 ct-16b-M1-8192
+      4095 ..     4352 ct-17u-M1-8192
+      4353 ..     4606 ct-18b-M1-8192
+      4607 ..     5002 fold ct-18b-M1-8192 (ring 4608)
+      5003 ..     8704 ct-17u-M1-16384
+      8705 ..     9214 ct-18b-M1-16384
+      9215 ..     9982 fold ct-18b-M1-16384 (ring 9216)
+      9983 ..    16382 ct-16b-M1-32768
+     16383 ..    16863 fold ct-16b-M1-32768 (ring 16384)
+     16864 ..    19489 fold ct-17b-M1-32768 (ring 17408)
+     19490 ..    24574 ct-16b-M3-49152
+     24575 ..    24576 fold ct-16b-M3-49152 (ring 24576)
+     24577 ..    32766 ct-16b-M1-65536
+     32767 ..    35223 fold ct-16b-M1-65536 (ring 32768)
+     35224 ..    40958 ct-16b-M5-81920
+     40959 ..    41338 fold ct-16b-M5-81920 (ring 40960)
+     41339 ..    49150 ct-16b-M3-98304
+     49151 ..    49335 fold ct-16b-M3-98304 (ring 49152)
+     49336 ..    65534 ct-16b-M1-131072
+     65535 ..    73705 fold ct-16b-M1-131072 (ring 65536)
+     73706 ..    81918 ct-16b-M5-163840
+     81919 ..    82772 fold ct-16b-M5-163840 (ring 81920)
+     82773 ..    98302 ct-16b-M3-196608
+     98303 ..   103077 fold ct-16b-M3-196608 (ring 98304)
+    103078 ..   114686 ct-16b-M7-229376
+    114687 ..   146944 fold ct-16b-M7-229376 (ring 114688)
+    146945 ..   147456 fold ct-16b-M3-196608 (ring 98304)
+    147457 ..          ntt48
+  short side (longer side .. bound): ..: 0
+mullo w2: 19 intervals by k: 1..8: full; 9..257: u52 low; 258..269: rows; 270..300: u52 low; 301..347: mulders 60%; 348..401: mulders 90%; 402..520: mulders 80%; 521..560: mulders 70%; 561..602: mulders 90%; 603..661: full; 662..790: mulders 90%; 791..872: mulders 80%; 873..1313: full; 1314..1729: mulders 90%; 1730..2533: full; 2534..2892: mulders 90%; 2893..3118: full; 3119..3249: mulders 90%; 3250..: full
+sqrlo w2: 25 intervals by k: 1..11: full; 12..77: u52 low; 78..81: mulders 60%; 82..86: u52 low; 87..88: mulders 70%; 89..92: u52 low; 93..187: mulders 60%; 188..192: mulders 70%; 193..470: mulders 60%; 471..566: mulders 70%; 567..677: mulders 80%; 678..749: mulders 90%; 750..868: mulders 80%; 869..908: mulders 90%; 909..1105: full; 1106..1182: mulders 90%; 1183..1294: full; 1295..1555: mulders 90%; 1556..1722: mulders 80%; 1723..1805: mulders 70%; 1806..2478: full; 2479..2839: mulders 90%; 2840..3153: mulders 80%; 3154..3595: mulders 60%; 3596..: full
+mullo w4: 9 intervals by k: 1..8: full; 9..185: u52 low; 186..896: rows; 897..1338: full; 1339..1547: mulders 90%; 1548..1651: mulders 80%; 1652..2519: full; 2520..2821: mulders 90%; 2822..: full
+sqrlo w4: 25 intervals by k: 1..11: full; 12..77: u52 low; 78..81: mulders 60%; 82..86: u52 low; 87..89: mulders 70%; 90..92: u52 low; 93..187: mulders 60%; 188..192: mulders 70%; 193..316: mulders 60%; 317..448: rows; 449..480: mulders 70%; 481..568: rows; 569..677: mulders 80%; 678..755: mulders 90%; 756..862: mulders 80%; 863..917: mulders 70%; 918..1093: full; 1094..1193: mulders 90%; 1194..1298: full; 1299..1468: mulders 90%; 1469..1704: mulders 80%; 1705..2454: full; 2455..2778: mulders 90%; 2779..2903: mulders 80%; 2904..: full
+mullo w8: 9 intervals by k: 1..8: full; 9..200: u52 low; 201..1024: rows; 1025..1254: full; 1255..1339: mulders 90%; 1340..2389: full; 2390..2675: mulders 90%; 2676..2897: mulders 80%; 2898..: full
+sqrlo w8: 16 intervals by k: 1..11: full; 12..77: u52 low; 78..81: mulders 60%; 82..85: u52 low; 86..89: mulders 70%; 90..92: u52 low; 93..187: mulders 60%; 188..192: mulders 70%; 193..349: mulders 60%; 350..1024: rows; 1025..1126: full; 1127..1205: mulders 90%; 1206..2452: full; 2453..2651: mulders 90%; 2652..2929: mulders 80%; 2930..: full
+fp mul: from k 201, 10 intervals
+       201 ..      310 S kernel
+       311 ..     2480 full product
+      2481 ..     2590 middle product
+      2591 ..    72770 full product
+     72771 ..   722958 middle product
+    722959 ..   788391 full product
+    788392 ..   859746 middle product
+    859747 ..  1022417 full product
+   1022418 ..  1795621 middle product
+   1795622 ..          full product
+fp sqr: from k 201, 2 intervals
+       201 ..      458 S kernel
+       459 ..          full product
+fp inv: from k 201, 3 intervals
+       201 ..      512 S kernel
+       513 ..      569 Newton ladder
+       570 ..          Newton ladder, stored spectra
+fp rsqrt: from k 201, 2 intervals
+       201 ..      512 S kernel
+       513 ..          Halley ladder
+fp div: from k 201, 9 intervals
+       201 ..      512 S kernel
+       513 ..      569 Karp-Markstein
+       570 ..      676 Karp-Markstein, stored spectra
+       677 ..      804 Karp-Markstein
+       805 ..      998 Karp-Markstein, stored spectra
+       999 ..     1043 Karp-Markstein
+      1044 ..     1352 Karp-Markstein, stored spectra
+      1353 ..     1412 Karp-Markstein
+      1413 ..          Karp-Markstein, stored spectra
+fp sqrt: from k 201, 9 intervals
+       201 ..      512 S kernel
+       513 ..      620 Karp-Markstein on the S roots
+       621 ..      676 Karp-Markstein, stored spectra
+       677 ..      916 Karp-Markstein on the S roots
+       917 ..     1020 Karp-Markstein, stored spectra
+      1021 ..     1043 Karp-Markstein
+      1044 ..     1352 Karp-Markstein, stored spectra
+      1353 ..     1412 Karp-Markstein
+      1413 ..          Karp-Markstein, stored spectra
+unbalanced: 168 intervals by bn, 285 further bands
+         1 ..       12 from 2 u52 m 128
+        13 ..       22 from 2 u52 m 64
+        23 ..       53 from 2 u52 m 32
+        54 ..       75 from 2 u52 m 16
+        76 ..       78 from 27.56 pq16 m 8
+        79 ..       82 from 26.38 pq16 m 8
+        83 ..       86 from 23.12 pq16 m 8
+        87 ..       90 from 21.25 pq16 m 8
+        91 ..       94 from 19.5 pq16 m 8
+        95 ..       98 from 25.25 pq16 m 8, from 27.5 pq16 m 4, from 28.75 pq16 m 8
+        99 ..      103 from 19.5 pq16 m 8, from 24.19 pq16 m 4, from 25.25 pq16 m 8
+       104 ..      107 from 12.62 pq16 m 8, from 26.38 pq16 m 4, from 27.5 pq16 m 8
+       108 ..      112 from 23.12 pq16 m 8, from 25.25 pq16 m 4, from 26.38 pq16 m 8
+       113 ..      117 from 19.5 pq16 m 4, from 21.25 pq16 m 8, from 23.12 pq16 m 4, from 65.44 pq16 m 8
+       118 ..      122 from 10.19 pq16 m 8, from 26.38 pq16 m 4, from 57.44 pq16 m 8
+       123 ..      127 from 9.75 pq16 m 8, from 25.25 pq16 m 4, from 62.69 pq16 m 8
+       128 ..      133 from 9.312 pq16 m 8, from 24.19 pq16 m 4, from 60 pq16 m 8
+       134 ..      139 from 8.938 pq16 m 8, from 24.19 pq16 m 4, from 28.75 pq16 m 8
+       140 ..      145 from 10.62 pq16 m 8, from 23.12 pq16 m 4, from 26.38 pq16 m 8
+       146 ..      151 from 16.38 pq16 m 8, from 22.19 pq16 m 4, from 31.38 pq16 m 8
+       152 ..      158 from 8.188 pq16 m 8, from 21.25 pq16 m 4, from 30 pq16 m 8
+       159 ..      165 from 9.75 pq16 m 8, from 20.31 pq16 m 4, from 22.19 pq16 m 8
+       166 ..      172 from 15 pq16 m 8, from 25.25 pq16 m 4, from 52.69 pq16 m 8
+       173 ..      180 from 14.38 pq16 m 8, from 30 pq16 m 4, from 60 pq16 m 8
+       181 ..      188 from 13.19 pq16 m 8, from 23.12 pq16 m 4, from 48.31 pq16 m 8
+       189 ..      196 from 12.62 pq16 m 8, from 24.19 pq16 m 4, from 60 pq16 m 8
+       197 ..      205 from 12.12 pq16 m 8, from 20.31 pq16 m 2, from 28.75 pq16 m 8
+       206 ..      214 from 12.12 pq16 m 8, from 25.25 pq16 m 4, from 27.5 pq16 m 8
+       215 ..      224 from 11.56 pq16 m 8, from 24.19 pq16 m 4, from 65.44 pq16 m 8
+       225 ..      233 from 10.62 pq16 m 8, from 23.12 pq16 m 4, from 65.44 pq16 m 8
+       234 ..      244 from 10.62 pq16 m 8, from 23.12 pq16 m 4, from 50.44 pq16 m 8
+       245 ..      255 from 9.75 pq16 m 8, from 25.25 pq16 m 4, from 27.5 pq16 m 8
+       256 ..      266 from 9.312 pq16 m 8, from 24.19 pq16 m 4, from 30 pq16 m 8
+       267 ..      278 from 8.938 pq16 m 8, from 24.19 pq16 m 4, from 28.75 pq16 m 8
+       279 ..      291 from 8.562 pq16 m 8, from 31.38 pq16 m 4, from 34.19 pq16 m 8
+       292 ..      303 from 10.19 pq16 m 8, from 24.19 pq16 m 4, from 25.25 pq16 m 8
+       304 ..      316 from 15.69 pq16 m 8
+       317 ..      331 from 14.38 pq16 m 8, from 26.38 pq16 m 4, from 55 pq16 m 8
+       332 ..      345 from 13.75 pq16 m 8, from 38.94 pq16 m 4, from 44.31 pq16 m 8
+       346 ..      361 from 13.19 pq16 m 8, from 38.94 pq16 m 4, from 40.62 pq16 m 8
+       362 ..      377 from 12.62 pq16 m 8, from 23.12 pq16 m 2, from 24.19 pq16 m 8
+       378 ..      394 from 7.875 pq16 m 8, from 17.88 pq16 m 2, from 18.62 pq16 m 8
+       395 ..      411 from 7.188 pq16 m 8, from 20.31 pq16 m 2, from 21.25 pq16 m 8
+       412 ..      430 from 10.62 pq16 m 8, from 32.75 pq16 m 4, from 65.44 pq16 m 8
+       431 ..      449 from 10.19 pq16 m 8, from 24.19 pq16 m 4, from 34.19 pq16 m 8
+       450 ..      469 from 9.75 pq16 m 4, from 52.69 pq16 m 8
+       470 ..      490 from 9.312 pq16 m 4, from 27.5 pq16 m 8, from 62.69 pq16 m 4, from 65.44 pq16 m 8
+       491 ..      511 from 8.938 pq16 m 4, from 27.5 pq16 m 8, from 30 pq16 m 4, from 65.44 pq16 m 8
+       512 ..      534 from 8.562 pq16 m 8, from 24.19 pq16 m 4, from 62.69 pq16 m 8
+       535 ..      557 from 8.188 pq16 m 8, from 23.12 pq16 m 4, from 35.69 pq16 m 8
+       558 ..      582 from 7.875 pq16 m 4, from 10.19 pq16 m 8
+       583 ..      608 from 15 pq16 m 8, from 46.25 pq16 m 4, from 48.31 pq16 m 8
+       609 ..      635 from 14.38 pq16 m 8, from 26.38 pq16 m 4, from 40.62 pq16 m 8, from 65.44 pq16 m 4
+       636 ..      663 from 6.875 pq16 m 8, from 35.69 pq16 m 4, from 38.94 pq16 m 8, from 65.44 pq16 m 4
+       664 ..      693 from 6.312 pq16 m 8, from 40.62 pq16 m 4, from 42.44 pq16 m 8, from 65.44 pq16 m 4
+       694 ..      723 from 8.188 pq16 m 8, from 38.94 pq16 m 4, from 42.44 pq16 m 8, from 65.44 pq16 m 4
+       724 ..      755 from 5.812 pq16 m 8, from 44.31 pq16 m 4, from 48.31 pq16 m 8
+       756 ..      789 from 11.12 pq16 m 8, from 30 pq16 m 4, from 32.75 pq16 m 8
+       790 ..      823 from 5.562 pq16 m 2, from 5.812 pq16 m 8, from 22.19 pq16 m 4, from 65.44 pq16 m 8
+       824 ..      860 from 6.625 pq16 m 8, from 26.38 pq16 m 4, from 65.44 pq16 m 8
+       861 ..      898 from 10.19 pq16 m 4, from 37.25 pq16 m 8
+       899 ..      938 from 9.75 pq16 m 8, from 19.5 pq16 m 4, from 35.69 pq16 m 8
+       939 ..      979 from 9.312 pq16 m 4, from 27.5 pq16 m 8
+       980 ..     1023 from 8.938 pq16 m 4, from 20.31 pq16 m 8
+      1024 ..     1068 from 8.562 pq16 m 8, from 10.19 pq16 m 4, from 13.19 pq16 m 8
+      1069 ..     1116 from 8.188 pq16 m 4, from 9.75 pq16 m 8
+      1117 ..     1165 from 7.5 pq16 m 8, from 8.938 pq16 m 4, from 9.312 pq16 m 8
+      1166 ..     1217 from 7.875 pq16 m 8, from 8.562 pq16 m 4, from 8.938 pq16 m 8
+      1218 ..     1271 from 7.5 pq16 m 8, from 26.38 pq16 m 4, from 65.44 pq16 m 8
+      1272 ..     1327 from 6.875 pq16 m 8, from 18.62 pq16 m 4, from 19.5 pq16 m 8
+      1328 ..     1386 from 6.312 pq16 m 8, from 12.12 pq16 m 4, from 46.25 pq16 m 8
+      1387 ..     1447 from 6.062 pq16 m 8, from 11.12 pq16 m 4, from 44.31 pq16 m 8
+      1448 ..     1511 from 6.062 pq16 m 8, from 10.62 pq16 m 4, from 26.38 pq16 m 8
+      1512 ..     1578 from 5.562 pq16 m 8, from 10.19 pq16 m 4, from 18.62 pq16 m 8
+      1579 ..     1648 from 5.312 pq16 m 8, from 11.12 pq16 m 4, from 65.44 pq16 m 8
+      1649 ..     1721 from 5.125 pq16 m 4, from 8.562 pq16 m 8, from 9.312 pq16 m 4, from 65.44 pq16 m 8
+      1722 ..     1797 from 4.875 pq16 m 4, from 8.188 pq16 m 8, from 8.562 pq16 m 4, from 65.44 pq16 m 8
+      1798 ..     1877 from 4.688 pq16 m 4, from 8.562 pq16 m 8, from 9.312 pq16 m 4, from 65.44 pq16 m 8
+      1878 ..     1960 from 5.812 pq16 m 4, from 8.188 pq16 m 8, from 8.938 pq16 m 4, from 65.44 pq16 m 8
+      1961 ..     2047 from 5.312 pq16 m 4, from 7.5 pq16 m 8, from 8.562 pq16 m 4, from 65.44 pq16 m 8
+      2048 ..     2138 from 3.938 pq16 m 4, from 32.75 pq16 m 8, from 42.44 pq16 m 4
+      2139 ..     2232 from 3.938 pq16 m 4, from 16.38 pq16 m 8, from 26.38 pq16 m 4
+      2233 ..     2331 from 4.5 pq16 m 4, from 38.94 pq16 m 8, from 40.62 pq16 m 4
+      2332 ..     2434 from 4.312 pq16 m 4, from 10.19 pq16 m 8, from 12.12 pq16 m 4
+      2435 ..     2542 from 4.125 pq16 m 4, from 9.75 pq16 m 8, from 11.56 pq16 m 4
+      2543 ..     2654 from 3.938 pq16 m 8, from 11.12 pq16 m 2, from 28.75 pq16 m 4
+      2655 ..     2772 from 3.625 pq16 m 8, from 8.938 pq16 m 2, from 27.5 pq16 m 4
+      2773 ..     2895 from 3.438 pq16 m 8, from 6.875 pq16 m 2, from 11.56 pq16 m 4
+      2896 ..     3023 from 3.312 pq16 m 8, from 7.875 pq16 m 2, from 11.12 pq16 m 4
+      3024 ..     3157 from 3.062 pq16 m 8, from 8.938 pq16 m 2, from 20.31 pq16 m 4
+      3158 ..     3297 from 4.312 pq16 m 8, from 8.562 pq16 m 2, from 9.75 pq16 m 4
+      3298 ..     3443 from 4.125 pq16 m 8, from 8.938 pq16 m 4
+      3444 ..     3595 from 3.438 pq16 m 8, from 8.562 pq16 m 4, from 15 pq16 m 8
+      3596 ..     3755 from 3.312 pq16 m 8, from 8.188 pq16 m 4, from 14.38 pq16 m 8
+      3756 ..     3921 from 4.875 pq16 m 4, from 20.31 pq16 m 8, from 46.25 pq16 m 2, from 65.44 pq16 m 8
+      3922 ..     4095 from 7.5 pq16 m 4, from 9.75 pq16 m 8, from 15.69 pq16 m 4, from 65.44 pq16 m 8
+      4096 ..     4276 from 6.625 pq16 m 4, from 8.938 pq16 m 8, from 15 pq16 m 4
+      4277 ..     4466 from 6.062 pq16 m 4, from 8.562 pq16 m 8, from 14.38 pq16 m 4
+      4467 ..     4663 from 6.312 pq16 m 4, from 8.188 pq16 m 8, from 12.62 pq16 m 4
+      4664 ..     4870 from 6.062 pq16 m 8, from 12.12 pq16 m 4, from 17.12 pq16 m 2, from 65.44 pq16 m 4
+      4871 ..     5086 from 5.812 pq16 m 4, from 9.75 pq16 m 8, from 11.56 pq16 m 4
+      5087 ..     5311 from 5.562 pq16 m 4, from 6.062 pq16 m 8, from 11.12 pq16 m 4
+      5312 ..     5546 from 5.125 pq16 m 8, from 10.19 pq16 m 4, from 11.56 pq16 m 2, from 65.44 pq16 m 4
+      5547 ..     5792 from 4.875 pq16 m 8, from 9.75 pq16 m 4, from 55 pq16 m 2, from 65.44 pq16 m 4
+      5793 ..     6048 from 10.19 pq16 m 2, from 11.12 pq16 m 4, from 16.38 pq16 m 8
+      6049 ..     6316 from 4.5 pq16 m 4, from 6.062 pq16 m 8, from 8.938 pq16 m 4, from 65.44 pq16 m 8
+      6317 ..     6596 from 4.312 pq16 m 8, from 4.875 pq16 m 4, from 65.44 pq16 m 8
+      6597 ..     6888 from 4.688 pq16 m 4, from 20.31 pq16 m 2, from 31.38 pq16 m 8
+      6889 ..     7193 from 4.5 pq16 m 4, from 18.62 pq16 m 2, from 30 pq16 m 8
+      7194 ..     7512 from 4.312 pq16 m 8, from 8.188 pq16 m 4, from 50.44 pq16 m 8
+      7513 ..     7844 from 3.938 pq16 m 8, from 7.875 pq16 m 4, from 50.44 pq16 m 8
+      7845 ..     8191 from 3.75 pq16 m 8, from 7.5 pq16 m 4, from 19.5 pq16 m 8
+      8192 ..     8554 from 7.188 pq16 m 4, from 8.938 pq16 m 2, from 17.88 pq16 m 8
+      8555 ..     8932 from 6.875 pq16 m 4, from 8.562 pq16 m 2, from 11.12 pq16 m 8
+      8933 ..     9328 from 6.625 pq16 m 4, from 10.62 pq16 m 8, from 12.62 pq16 m 4, from 65.44 pq16 m 8
+      9329 ..     9741 from 4.312 pq16 m 8, from 8.562 pq16 m 2, from 14.38 pq16 m 4, from 65.44 pq16 m 8
+      9742 ..    10172 from 4.125 pq16 m 2, from 16.38 pq16 m 8, from 17.12 pq16 m 2, from 65.44 pq16 m 4
+     10173 ..    10623 from 3.938 pq16 m 2, from 7.188 pq16 m 8, from 8.562 pq16 m 2, from 65.44 pq16 m 4
+     10624 ..    11093 from 5.312 pq16 m 2, from 10.62 pq16 m 4, from 11.12 pq16 m 2, from 65.44 pq16 m 4
+     11094 ..    11584 from 5.312 pq16 m 8, from 9.75 pq16 m 2, from 23.12 pq16 m 4
+     11585 ..    12097 from 5.125 pq16 m 8, from 9.312 pq16 m 2, from 11.12 pq16 m 4
+     12098 ..    12633 from 7.188 pq16 m 4, from 9.312 pq16 m 2, from 10.19 pq16 m 4
+     12634 ..    13192 from 6.875 pq16 m 4, from 8.562 pq16 m 2, from 9.75 pq16 m 4
+     13193 ..    13776 from 6.625 pq16 m 4, from 8.188 pq16 m 2, from 8.938 pq16 m 4
+     13777 ..    14386 from 8.188 pq16 m 4, from 11.12 pq16 m 8, from 12.12 pq16 m 4, from 65.44 pq16 m 8
+     14387 ..    15023 from 7.875 pq16 m 4, from 10.62 pq16 m 8, from 11.56 pq16 m 4, from 65.44 pq16 m 8
+     15024 ..    15688 from 7.5 pq16 m 4, from 10.19 pq16 m 2, from 11.56 pq16 m 4, from 65.44 pq16 m 8
+     15689 ..    16383 from 7.188 pq16 m 4, from 9.75 pq16 m 8
+     16384 ..    17108 from 6.875 pq16 m 2, from 8.188 pq16 m 4, from 8.938 pq16 m 8
+     17109 ..    17866 from 6.625 pq16 m 8, from 15 pq16 m 4, from 62.69 pq16 m 8
+     17867 ..    18657 from 6.062 pq16 m 8, from 15 pq16 m 4, from 57.44 pq16 m 8
+     18658 ..    19483 from 5.812 pq16 m 4, from 17.12 pq16 m 8
+     19484 ..    20346 from 5.562 pq16 m 8, from 21.25 pq16 m 2, from 42.44 pq16 m 8, from 52.69 pq16 m 4
+     20347 ..    21246 from 5.312 pq16 m 8, from 20.31 pq16 m 2, from 22.19 pq16 m 8, from 50.44 pq16 m 4
+     21247 ..    22187 from 5.125 pq16 m 8, from 18.62 pq16 m 2, from 21.25 pq16 m 8, from 50.44 pq16 m 4
+     22188 ..    23169 from 4.688 pq16 m 8, from 28.75 pq16 m 4
+     23170 ..    24195 from 4.5 pq16 m 8, from 35.69 pq16 m 2, from 37.25 pq16 m 4
+     24196 ..    25266 from 4.312 pq16 m 8, from 18.62 pq16 m 4
+     25267 ..    26385 from 4.125 pq16 m 8, from 42.44 pq16 m 4
+     26386 ..    27553 from 3.938 pq16 m 8, from 11.12 pq16 m 4
+     27554 ..    28773 from 3.625 pq16 m 8, from 10.19 pq16 m 4
+     28774 ..    30047 from 3.438 pq16 m 8, from 15 pq16 m 4
+     30048 ..    31377 from 5.312 pq16 m 2, from 35.69 pq16 m 4
+     31378 ..    32767 from 3.438 pq16 m 2, from 34.19 pq16 m 4
+     32768 ..    34218 from 4.688 pq16 m 2, from 32.75 pq16 m 8
+     34219 ..    35733 from 4.5 pq16 m 2, from 30 pq16 m 8
+     35734 ..    37315 from 2.938 pq16 m 2, from 28.75 pq16 m 8
+     37316 ..    38967 from 2.812 pq16 m 2, from 27.5 pq16 m 8
+     38968 ..    40692 from 2.688 pq16 m 2
+     40693 ..    42494 from 2.438 pq16 m 2
+     42495 ..    44375 from 2.375 pq16 m 2
+     44376 ..    46340 from 3.938 pq16 m 2
+     46341 ..    48392 from 6.062 pq16 m 2
+     48393 ..    50534 from 4.5 pq16 m 2
+     50535 ..    55108 from 24 pq16 m 2
+     55109 ..    65535 from 3 ntt48 m 8
+     65536 ..    77935 from 8 ntt48 m 4
+     77936 ..    92681 from 24 ntt48 m 8
+     92682 ..   110217 from 12 ntt48 m 4
+    110218 ..   131071 from 16 ntt48 m 8
+    131072 ..   155871 from 2 ntt48 m 8
+    155872 ..   185363 from 16 ntt48 m 8
+    185364 ..   220435 from 8 ntt48 m 4
+    220436 ..   262143 from 16 ntt48 m 4
+    262144 ..   311743 from 2 ntt48 m 4
+    311744 ..   370727 from 12 ntt48 m 4
+    370728 ..   524287 from 8 ntt48 m 4
+    524288 ..          by the total
+unbalanced w2: 54 intervals by bn, 0 further bands
+         1 ..       12 from 192 u52 m 32
+        13 ..       15 from 128 u52 m 32
+        16 ..       26 from 96 u52 m 32
+        27 ..       31 from 64 u52 m 32
+        32 ..       37 from 2 u52 m 32
+        38 ..       44 from 16 u52 m 32
+        45 ..       63 from 4 u52 m 32
+        64 ..       75 from 2 u52 m 16
+        76 ..       90 from 24 pq16 m 8
+        91 ..      107 from 12 pq16 m 8
+       108 ..      127 from 24 pq16 m 8
+       128 ..      151 from 12 pq16 m 8
+       152 ..      214 from 24 pq16 m 8
+       215 ..      255 from 8 pq16 m 4
+       256 ..      361 from 12 pq16 m 8
+       362 ..      430 from 16 pq16 m 8
+       431 ..      511 from 24 pq16 m 8
+       512 ..      608 from 12 pq16 m 8 (each chunk's product on the team)
+       609 ..      723 from 24 pq16 m 8 (each chunk's product on the team)
+       724 ..      860 from 16 pq16 m 8
+       861 ..     1023 from 12 pq16 m 8
+      1024 ..     1447 from 12 pq16 m 8 (each chunk's product on the team)
+      1448 ..     1721 from 32 pq16 m 8
+      1722 ..     2047 from 24 pq16 m 8
+      2048 ..     2434 from 12 pq16 m 4 (each chunk's product on the team)
+      2435 ..     3443 from 24 pq16 m 8
+      3444 ..     4095 from 3 pq16 m 8
+      4096 ..     4870 from 2 pq16 m 4
+      4871 ..     5792 from 16 pq16 m 4
+      5793 ..     6888 from 24 pq16 m 8
+      6889 ..     8191 from 16 pq16 m 8
+      8192 ..     9741 from 24 pq16 m 8 (each chunk's product on the team)
+      9742 ..    11584 from 8 pq16 m 4
+     11585 ..    13776 from 16 pq16 m 4
+     13777 ..    16383 from 24 pq16 m 8 (each chunk's product on the team)
+     16384 ..    19483 from 16 pq16 m 8 (each chunk's product on the team)
+     19484 ..    23169 from 8 pq16 m 4
+     23170 ..    27553 from 12 pq16 m 4
+     27554 ..    32767 from 12 pq16 m 4 (each chunk's product on the team)
+     32768 ..    38967 from 8 pq16 m 2 (each chunk's product on the team)
+     38968 ..    46340 from 16 pq16 m 2 (each chunk's product on the team)
+     46341 ..    55108 from 16 pq16 m 2
+     55109 ..    65535 from 4 ntt48 m 4 (each chunk's product on the team)
+     65536 ..    77935 from 2 ntt48 m 4 (each chunk's product on the team)
+     77936 ..    92681 from 12 ntt48 m 4 (each chunk's product on the team)
+     92682 ..   110217 from 8 ntt48 m 4 (each chunk's product on the team)
+    110218 ..   155871 from 2 ntt48 m 4 (each chunk's product on the team)
+    155872 ..   185363 from 16 ntt48 m 8 (each chunk's product on the team)
+    185364 ..   262143 from 12 ntt48 m 4 (each chunk's product on the team)
+    262144 ..   311743 from 8 ntt48 m 4 (each chunk's product on the team)
+    311744 ..   370727 from 12 ntt48 m 4 (each chunk's product on the team)
+    370728 ..   623486 by the total
+    623487 ..   741454 from 2 ntt48 m 4 (each chunk's product on the team)
+    741455 ..          by the total
+unbalanced w4: 41 intervals by bn, 0 further bands
+         1 ..       12 from 192 u52 m 32
+        13 ..       15 from 128 u52 m 32
+        16 ..       26 from 96 u52 m 32
+        27 ..       31 from 64 u52 m 32
+        32 ..       37 from 48 u52 m 32
+        38 ..       44 from 3 u52 m 32
+        45 ..       53 from 2 u52 m 32
+        54 ..       63 from 48 u52 m 32
+        64 ..       75 from 2 u52 m 16
+        76 ..       90 from 24 pq16 m 8
+        91 ..      107 from 12 pq16 m 8 (each chunk's product on the team)
+       108 ..      127 from 16 pq16 m 8
+       128 ..      151 from 12 pq16 m 8
+       152 ..      180 from 16 pq16 m 8 (each chunk's product on the team)
+       181 ..      255 from 16 pq16 m 8
+       256 ..      303 from 24 pq16 m 8
+       304 ..      430 from 16 pq16 m 8
+       431 ..      608 from 24 pq16 m 8
+       609 ..      723 from 48 pq16 m 8
+       724 ..     1217 from 24 pq16 m 8
+      1218 ..     1447 from 48 pq16 m 8
+      1448 ..     2047 from 24 pq16 m 8
+      2048 ..     2434 from 12 pq16 m 4
+      2435 ..     3443 from 48 pq16 m 8
+      3444 ..     4095 from 24 pq16 m 8
+      4096 ..     5792 from 12 pq16 m 4
+      5793 ..     6888 from 48 pq16 m 8
+      6889 ..     8191 from 32 pq16 m 8
+      8192 ..     9741 from 48 pq16 m 8 (each chunk's product on the team)
+      9742 ..    11584 from 16 pq16 m 4
+     11585 ..    13776 from 32 pq16 m 4
+     13777 ..    16383 from 24 pq16 m 4 (each chunk's product on the team)
+     16384 ..    19483 from 32 pq16 m 8 (each chunk's product on the team)
+     19484 ..    32767 from 24 pq16 m 4
+     32768 ..    46340 from 24 pq16 m 2 (each chunk's product on the team)
+     46341 ..    55108 from 16 pq16 m 2
+     55109 ..    77935 from 8 ntt48 m 4 (each chunk's product on the team)
+     77936 ..    92681 from 24 ntt48 m 8 (each chunk's product on the team)
+     92682 ..   110217 from 8 ntt48 m 2 (each chunk's product on the team)
+    110218 ..   155871 from 16 ntt48 m 4 (each chunk's product on the team)
+    155872 ..          by the total
+unbalanced w8: 40 intervals by bn, 0 further bands
+         1 ..       12 from 192 u52 m 32
+        13 ..       15 from 128 u52 m 32
+        16 ..       26 from 96 u52 m 32
+        27 ..       31 from 6 u52 m 32
+        32 ..       37 from 2 u52 m 32
+        38 ..       44 from 3 u52 m 32
+        45 ..       53 from 48 u52 m 32
+        54 ..       75 from 2 u52 m 32
+        76 ..       90 from 24 pq16 m 8
+        91 ..      107 from 12 pq16 m 8
+       108 ..      127 from 16 pq16 m 8 (each chunk's product on the team)
+       128 ..      151 from 12 pq16 m 8
+       152 ..      180 from 12 pq16 m 8 (each chunk's product on the team)
+       181 ..      214 from 32 pq16 m 8
+       215 ..      303 from 24 pq16 m 8
+       304 ..      361 from 16 pq16 m 4
+       362 ..      430 from 32 pq16 m 8
+       431 ..      511 from 24 pq16 m 8
+       512 ..      608 from 48 pq16 m 8
+       609 ..      723 from 32 pq16 m 8
+       724 ..     1023 from 48 pq16 m 8
+      1024 ..     1217 from 48 pq16 m 8 (each chunk's product on the team)
+      1218 ..     2047 from 48 pq16 m 8
+      2048 ..     3443 from 96 pq16 m 8
+      3444 ..     4095 from 48 pq16 m 8
+      4096 ..     4870 from 96 pq16 m 8
+      4871 ..     5792 from 24 pq16 m 4
+      5793 ..     6888 from 96 pq16 m 8
+      6889 ..     8191 from 64 pq16 m 8
+      8192 ..     9741 from 48 pq16 m 8
+      9742 ..    13776 from 32 pq16 m 4
+     13777 ..    16383 from 48 pq16 m 4 (each chunk's product on the team)
+     16384 ..    19483 from 32 pq16 m 2
+     19484 ..    32767 from 24 pq16 m 2
+     32768 ..    46340 from 16 ntt48 m 8 (each chunk's product on the team)
+     46341 ..    55108 from 12 ntt48 m 4 (each chunk's product on the team)
+     55109 ..    77935 from 8 ntt48 m 4 (each chunk's product on the team)
+     77936 ..    92681 by the total
+     92682 ..   131071 from 4 ntt48 m 2 (each chunk's product on the team)
+    131072 ..          by the total
+unbalanced w16: 35 intervals by bn, 0 further bands
+         1 ..       26 from 2 u52 m 32
+        27 ..       31 from 6 u52 m 32
+        32 ..       37 from 2 u52 m 32
+        38 ..       44 from 3 u52 m 32
+        45 ..       75 from 2 u52 m 32
+        76 ..       90 from 3 u52 m 32
+        91 ..      107 from 2 u52 m 16
+       108 ..      127 from 4 pq16 m 8
+       128 ..      151 from 48 u52 m 16
+       152 ..      180 from 4 pq16 m 8
+       181 ..      214 from 32 pq16 m 8
+       215 ..      361 from 24 pq16 m 8
+       362 ..      430 from 32 pq16 m 8
+       431 ..      511 from 24 pq16 m 8
+       512 ..      608 from 48 pq16 m 8 (each chunk's product on the team)
+       609 ..      723 from 32 pq16 m 8
+       724 ..     1023 from 48 pq16 m 8
+      1024 ..     1217 from 48 pq16 m 8 (each chunk's product on the team)
+      1218 ..     2047 from 48 pq16 m 8
+      2048 ..     2434 from 96 pq16 m 8 (each chunk's product on the team)
+      2435 ..     2895 from 48 pq16 m 8
+      2896 ..     3443 from 96 pq16 m 8
+      3444 ..     4870 from 48 pq16 m 8
+      4871 ..     6888 from 96 pq16 m 8
+      6889 ..     8191 from 48 pq16 m 4
+      8192 ..     9741 from 48 pq16 m 8 (each chunk's product on the team)
+      9742 ..    11584 from 32 pq16 m 4
+     11585 ..    13776 from 64 pq16 m 4
+     13777 ..    16383 from 48 pq16 m 4 (each chunk's product on the team)
+     16384 ..    19483 from 96 pq16 m 8
+     19484 ..    23169 from 32 pq16 m 2
+     23170 ..    27553 from 48 pq16 m 2 (each chunk's product on the team)
+     27554 ..    32767 from 96 pq16 m 2
+     32768 ..    38967 from 128 ntt48 m 4
+     38968 ..          by the total
+blocked costs: bn 76 .. 55108, 196 of 196 shapes priced (192 folded), frontier 224 intervals, holder 79, fold holder 103, by the total 208 lines, short product 96 lines
+  width 2: 196 shapes in rounds, holder 80, by the total 208 lines
+  width 4: 196 shapes in rounds, holder 81, by the total 208 lines
+  width 8: 196 shapes in rounds, holder 82, by the total 208 lines
+  NTT48 row 0 to bn 46340 (ratio 2): 15.82/2.30 13.36/2.26 11.51/2.22 11.14/1.84 10.09/1.88 10.07/2.38 10.15/1.97 10.07/3.25 10.38/3.71 10.48/3.79 10.69/2.63 10.96/3.31 11.23/3.65
+  NTT48 row 1 to bn 65535 (ratio 2): 15.14/2.45 12.93/2.27 11.68/2.12 11.10/2.52 10.60/2.56 11.07/1.04 11.17/2.02 10.39/5.10 10.99/2.91 10.71/2.84 10.87/3.89
+  NTT48 row 2 to bn 92681 (ratio 5.375): 15.50/2.51 13.67/2.50 11.96/2.63 11.99/1.90 10.54/3.27 10.89/4.39 11.23/4.27 10.91/3.48 10.91/3.20 10.92/3.90 11.49/3.08
+  NTT48 row 3 to bn 131071 (ratio 6.438): 15.09/2.65 13.81/3.01 12.24/3.11 12.89/1.05 12.05/2.92 11.31/3.46 11.18/3.50 11.43/3.03 11.61/3.40
+  NTT48 row 4 to bn 185363 (ratio 7.625): 17.20/2.39 16.65/3.64 14.68/2.41 13.84/3.24 12.78/3.83 12.21/5.33 11.75/3.21 12.53/3.60 11.87/3.36
+  NTT48 row 5 to bn 262143 (ratio 5.375): 18.16/2.80 15.27/4.22 14.30/4.66 13.73/3.26 12.92/3.59 12.53/3.27 13.51/3.66
+  NTT48 row 6 to bn 370727 (ratio 4.5): 18.21/3.71 16.19/4.80 14.90/3.82 13.80/3.66 13.29/3.42 14.15/3.88 13.04/3.64
+  NTT48 row 7 to bn 524287 (ratio 4.5): 19.95/3.87 17.30/3.67 15.70/3.53 14.40/3.61 13.89/3.98
+  NTT48 row 8 to bn 741454 (ratio 64): 19.47/3.42 17.42/3.97 15.78/3.88 14.95/3.96 13.98/4.07
+  NTT48 row 9 to bn 1048575 (ratio 64): 21.26/3.75 18.55/4.34 16.98/3.39 14.66/4.24
+  NTT48 row 10 to bn 4294967295 (ratio 64): 20.28/4.24 18.54/3.97 16.61/4.37
+  bn        1 .. (ratio 25.75) 1024:20b1(A 1769 F 824) 2048:19b1(A 3661 F 1390) 512:20b1(A 904 F 562)
+  bn       78 .. (ratio 25.75) 1024:20b1(A 1769 F 824) 2048:19b1(A 3661 F 1390) 768:16b3(A 1102 F 707)
+  bn       79 .. (ratio 24.62) 1024:20b1(A 1769 F 824) 2048:19b1(A 3661 F 1390) 768:16b3(A 1102 F 707)
+  bn       83 .. (ratio 22.62) 1024:20b1(A 1769 F 824) 2048:19b1(A 3661 F 1390) 768:16b3(A 1102 F 707)
+  bn       87 .. (ratio 20.69) 1024:20b1(A 1769 F 824) 2048:19b1(A 3661 F 1390) 768:16b3(A 1102 F 707) 512:16b1(A 715 F 501)
+  bn       90 .. (ratio 19) 1024:20b1(A 1769 F 824) 2048:19b1(A 3661 F 1390) 768:16b3(A 1102 F 707) 512:16b1(A 715 F 501)
+  bn       96 .. (ratio 10.31) 1024:20b1(A 1769 F 824) 2048:19b1(A 3661 F 1390) 768:16b3(A 1102 F 707) 512:16b1(A 715 F 501)
+  bn       99 .. (ratio 9.5) 1024:20b1(A 1769 F 824) 2048:19b1(A 3661 F 1390) 768:20b3(A 1472 F 778) 512:16b1(A 715 F 501)
+  bn      101 .. (ratio 9.5) 4096:19b1(A 7647 F 2591) 1024:20b1(A 1769 F 824) 768:20b3(A 1472 F 778) 512:16b1(A 715 F 501)
+  bn      103 .. (ratio 8.688) 4096:19b1(A 7647 F 2591) 1024:20b1(A 1769 F 824) 1024:16b1(A 1459 F 779) 512:19b1(A 884 F 518)
+  bn      105 .. (ratio 7.312) 4096:19b1(A 7647 F 2591) 1024:20b1(A 1769 F 824) 1024:16b1(A 1459 F 779) 512:19b1(A 884 F 518)
+  bn      107 .. (ratio 8.312) 4096:19b1(A 7647 F 2591) 1024:20b1(A 1769 F 824) 1024:16b1(A 1459 F 779) 512:20b1(A 904 F 562)
+  bn      110 .. (ratio 8) 4096:19b1(A 7647 F 2591) 1024:20b1(A 1769 F 824) 1024:16b1(A 1459 F 779) 512:20b1(A 904 F 562)
+  bn      115 .. (ratio 7.625) 4096:19b1(A 7647 F 2591) 2048:16b1(A 3060 F 1361) 1024:16b1(A 1459 F 779) 512:20b1(A 904 F 562)
+  bn      120 .. (ratio 7.312) 4096:19b1(A 7647 F 2591) 2048:16b1(A 3060 F 1361) 1024:16b1(A 1459 F 779) 512:20b1(A 904 F 562)
+  bn      122 .. (ratio 7) 4096:19b1(A 7647 F 2591) 2048:16b1(A 3060 F 1361) 1024:19b1(A 1730 F 781) 512:20b1(A 904 F 562)
+  bn      128 .. (ratio 6.688) 4096:19b1(A 7647 F 2591) 2048:16b1(A 3060 F 1361) 1024:19b1(A 1730 F 781) 512:20b1(A 904 F 562)
+  bn      131 .. (ratio 6.688) 4096:19b1(A 7647 F 2591) 2048:16b1(A 3060 F 1361) 1024:20b1(A 1769 F 824) 768:16b3(A 1102 F 707)
+  bn      133 .. (ratio 6.438) 4096:19b1(A 7647 F 2591) 2048:16b1(A 3060 F 1361) 1024:20b1(A 1769 F 824) 768:16b3(A 1102 F 707)
+  bn      136 .. (ratio 6.438) 4096:19b1(A 7647 F 2591) 2048:19b1(A 3661 F 1390) 1024:20b1(A 1769 F 824) 768:16b3(A 1102 F 707)
+  bn      139 .. (ratio 6.125) 4096:19b1(A 7647 F 2591) 2048:19b1(A 3661 F 1390) 1024:20b1(A 1769 F 824) 768:16b3(A 1102 F 707)
+  bn      142 .. (ratio 5.875) 4096:19b1(A 7647 F 2591) 2048:19b1(A 3661 F 1390) 1024:20b1(A 1769 F 824) 768:16b3(A 1102 F 707)
+  bn      149 .. (ratio 5.625) 4096:19b1(A 7647 F 2591) 2048:19b1(A 3661 F 1390) 1024:20b1(A 1769 F 824) 768:16b3(A 1102 F 707)
+  bn      155 .. (ratio 5.375) 4096:19b1(A 7647 F 2591) 2048:19b1(A 3661 F 1390) 1024:20b1(A 1769 F 824) 768:19b3(A 1425 F 726)
+  bn      159 .. (ratio 5.125) 4096:19b1(A 7647 F 2591) 2048:19b1(A 3661 F 1390) 1024:20b1(A 1769 F 824) 768:19b3(A 1425 F 726)
+  bn      162 .. (ratio 5.125) 4096:19b1(A 7647 F 2591) 2048:19b1(A 3661 F 1390) 1024:20b1(A 1769 F 824) 768:20b3(A 1472 F 778)
+  bn      166 .. (ratio 4.938) 4096:19b1(A 7647 F 2591) 2048:19b1(A 3661 F 1390) 1024:20b1(A 1769 F 824) 768:20b3(A 1472 F 778)
+  bn      173 .. (ratio 4.75) 4096:19b1(A 7647 F 2591) 2048:19b1(A 3661 F 1390) 1024:20b1(A 1769 F 824) 1024:16b1(A 1459 F 779)
+  bn      177 .. (ratio 4.5) 4096:19b1(A 7647 F 2591) 2048:19b1(A 3661 F 1390) 1024:20b1(A 1769 F 824) 1024:16b1(A 1459 F 779)
+  bn      189 .. (ratio 4.312) 4096:19b1(A 7647 F 2591) 2048:19b1(A 3661 F 1390) 1024:20b1(A 1769 F 824) 1024:16b1(A 1459 F 779)
+  bn      193 .. (ratio 4.312) 4096:19b1(A 7647 F 2591) 2048:19b1(A 3661 F 1390) 1536:20b3(A 2972 F 1256) 1024:18b1(A 1709 F 827)
+  bn      197 .. (ratio 4.125) 4096:19b1(A 7647 F 2591) 2048:19b1(A 3661 F 1390) 1536:20b3(A 2972 F 1256) 1024:18b1(A 1709 F 827)
+  bn      201 .. (ratio 4) 4096:19b1(A 7647 F 2591) 2048:19b1(A 3661 F 1390) 1536:20b3(A 2972 F 1256) 1024:18b1(A 1709 F 827)
+  bn      206 .. (ratio 4) 4096:19b1(A 7647 F 2591) 2048:19b1(A 3661 F 1390) 2048:16b1(A 3060 F 1361) 1024:19b1(A 1730 F 781)
+  bn      210 .. (ratio 5.625) 4096:19b1(A 7647 F 2591) 2048:19b1(A 3661 F 1390) 2048:16b1(A 3060 F 1361) 1024:19b1(A 1730 F 781)
+  bn      215 .. (ratio 3.625) 4096:19b1(A 7647 F 2591) 2048:19b1(A 3661 F 1390) 2048:16b1(A 3060 F 1361) 1024:20b1(A 1769 F 824)
+  bn      220 .. (ratio 5.375) 4096:19b1(A 7647 F 2591) 2048:19b1(A 3661 F 1390) 2048:16b1(A 3060 F 1361) 1024:20b1(A 1769 F 824)
+  bn      224 .. (ratio 5.125) 4096:19b1(A 7647 F 2591) 3072:16b3(A 4839 F 2027) 2048:16b1(A 3060 F 1361) 1024:20b1(A 1769 F 824)
+  bn      229 .. (ratio 6.125) 4096:19b1(A 7647 F 2591) 4096:16b1(A 6537 F 2646) 2048:16b1(A 3060 F 1361) 1024:20b1(A 1769 F 824)
+  bn      234 .. (ratio 5.875) 4096:19b1(A 7647 F 2591) 4096:16b1(A 6537 F 2646) 2048:18b1(A 3518 F 1368) 1024:20b1(A 1769 F 824)
+  bn      245 .. (ratio 5.875) 4096:19b1(A 7647 F 2591) 4096:16b1(A 6537 F 2646) 2048:19b1(A 3661 F 1390) 1024:20b1(A 1769 F 824)
+  bn      250 .. (ratio 5.625) 4096:19b1(A 7647 F 2591) 4096:16b1(A 6537 F 2646) 2048:19b1(A 3661 F 1390) 1024:20b1(A 1769 F 824)
+  bn      256 .. (ratio 5.375) 4096:19b1(A 7647 F 2591) 4096:16b1(A 6537 F 2646) 2048:19b1(A 3661 F 1390) 1024:20b1(A 1769 F 824)
+  bn      261 .. (ratio 5.375) 4096:19b1(A 7647 F 2591) 4096:18b1(A 7371 F 2583) 2048:19b1(A 3661 F 1390) 1536:16b3(A 2275 F 1157)
+  bn      267 .. (ratio 5.125) 4096:19b1(A 7647 F 2591) 4096:18b1(A 7371 F 2583) 2048:19b1(A 3661 F 1390) 1536:16b3(A 2275 F 1157)
+  bn      273 .. (ratio 5.125) 4096:19b1(A 7647 F 2591) 6144:16b3(A 10096 F 4065) 2048:19b1(A 3661 F 1390) 1536:16b3(A 2275 F 1157)
+  bn      279 .. (ratio 4.938) 4096:19b1(A 7647 F 2591) 6144:16b3(A 10096 F 4065) 2048:19b1(A 3661 F 1390) 1536:16b3(A 2275 F 1157)
+  bn      285 .. (ratio 4.75) 4096:19b1(A 7647 F 2591) 6144:16b3(A 10096 F 4065) 2048:19b1(A 3661 F 1390) 1536:16b3(A 2275 F 1157)
+  bn      291 .. (ratio 4.75) 4096:19b1(A 7647 F 2591) 8192:16b1(A 13809 F 5284) 2048:19b1(A 3661 F 1390) 1536:16b3(A 2275 F 1157)
+  bn      297 .. (ratio 4.5) 4096:19b1(A 7647 F 2591) 8192:16b1(A 13809 F 5284) 2048:19b1(A 3661 F 1390) 1536:16b3(A 2275 F 1157)
+  bn      304 .. (ratio 5.125) 4096:19b1(A 7647 F 2591) 16384:16b1(A 28708 F 10484) 2048:19b1(A 3661 F 1390) 1792:16b7(A 2898 F 1369)
+  bn      311 .. (ratio 4.312) 4096:19b1(A 7647 F 2591) 16384:16b1(A 28708 F 10484) 3072:16b3(A 4839 F 2027) 1536:19b3(A 2892 F 1199)
+  bn      317 .. (ratio 4.938) 4096:19b1(A 7647 F 2591) 16384:16b1(A 28708 F 10484) 3072:16b3(A 4839 F 2027) 1536:19b3(A 2892 F 1199)
+  bn      324 .. (ratio 4.938) 4096:19b1(A 7647 F 2591) 16384:16b1(A 28708 F 10484) 3072:16b3(A 4839 F 2027) 1536:20b3(A 2972 F 1256)
+  bn      332 .. (ratio 4.5) 4096:19b1(A 7647 F 2591) 16384:16b1(A 28708 F 10484) 3072:16b3(A 4839 F 2027) 1536:20b3(A 2972 F 1256)
+  bn      346 .. (ratio 4.5) 16384:16b1(A 28708 F 10484) 4096:19b1(A 7647 F 2591) 3072:16b3(A 4839 F 2027) 2048:16b1(A 3060 F 1361)
+  bn      354 .. (ratio 4.312) 16384:16b1(A 28708 F 10484) 4096:19b1(A 7647 F 2591) 3072:16b3(A 4839 F 2027) 2048:16b1(A 3060 F 1361)
+  bn      362 .. (ratio 4.125) 16384:16b1(A 28708 F 10484) 4096:19b1(A 7647 F 2591) 3072:16b3(A 4839 F 2027) 2048:16b1(A 3060 F 1361)
+  bn      378 .. (ratio 4) 16384:16b1(A 28708 F 10484) 4096:19b1(A 7647 F 2591) 3072:16b3(A 4839 F 2027) 2048:16b1(A 3060 F 1361)
+  bn      386 .. (ratio 4) 16384:16b1(A 28708 F 10484) 4096:19b1(A 7647 F 2591) 3072:16b3(A 4839 F 2027) 2048:18b1(A 3518 F 1368)
+  bn      394 .. (ratio 3.812) 16384:16b1(A 28708 F 10484) 4096:19b1(A 7647 F 2591) 3072:16b3(A 4839 F 2027) 2048:18b1(A 3518 F 1368)
+  bn      412 .. (ratio 3.625) 16384:16b1(A 28708 F 10484) 4096:19b1(A 7647 F 2591) 4096:16b1(A 6537 F 2646) 2048:19b1(A 3661 F 1390)
+  bn      421 .. (ratio 3.5) 16384:16b1(A 28708 F 10484) 4096:19b1(A 7647 F 2591) 4096:16b1(A 6537 F 2646) 2048:19b1(A 3661 F 1390)
+  bn      430 .. (ratio 6.688) 16384:16b1(A 28708 F 10484) 4096:19b1(A 7647 F 2591) 4096:16b1(A 6537 F 2646) 2048:19b1(A 3661 F 1390)
+  bn      439 .. (ratio 6.438) 16384:16b1(A 28708 F 10484) 6144:16b3(A 10096 F 4065) 4096:16b1(A 6537 F 2646) 2048:19b1(A 3661 F 1390)
+  bn      459 .. (ratio 6.125) 16384:16b1(A 28708 F 10484) 8192:16b1(A 13809 F 5284) 4096:16b1(A 6537 F 2646) 2048:19b1(A 3661 F 1390)
+  bn      469 .. (ratio 6.125) 16384:16b1(A 28708 F 10484) 8192:16b1(A 13809 F 5284) 4096:18b1(A 7371 F 2583) 2048:19b1(A 3661 F 1390)
+  bn      479 .. (ratio 5.875) 16384:16b1(A 28708 F 10484) 8192:16b1(A 13809 F 5284) 4096:18b1(A 7371 F 2583) 2048:19b1(A 3661 F 1390)
+  bn      490 .. (ratio 5.875) 16384:16b1(A 28708 F 10484) 8192:16b1(A 13809 F 5284) 4096:19b1(A 7647 F 2591) 2048:19b1(A 3661 F 1390)
+  bn      500 .. (ratio 5.625) 16384:16b1(A 28708 F 10484) 8192:16b1(A 13809 F 5284) 4096:19b1(A 7647 F 2591) 2048:19b1(A 3661 F 1390)
+  bn      511 .. (ratio 5.375) 16384:16b1(A 28708 F 10484) 8192:16b1(A 13809 F 5284) 4096:19b1(A 7647 F 2591) 2560:19b5(A 5065 F 1867)
+  bn      522 .. (ratio 5.375) 16384:16b1(A 28708 F 10484) 8192:18b1(A 15723 F 5317) 4096:19b1(A 7647 F 2591) 3072:16b3(A 4839 F 2027)
+  bn      534 .. (ratio 5.125) 16384:16b1(A 28708 F 10484) 8192:18b1(A 15723 F 5317) 4096:19b1(A 7647 F 2591) 3072:16b3(A 4839 F 2027)
+  bn      558 .. (ratio 4.938) 16384:16b1(A 28708 F 10484) 8192:18b1(A 15723 F 5317) 4096:19b1(A 7647 F 2591) 3072:16b3(A 4839 F 2027)
+  bn      570 .. (ratio 4.75) 16384:16b1(A 28708 F 10484) 8192:18b1(A 15723 F 5317) 4096:19b1(A 7647 F 2591) 3072:16b3(A 4839 F 2027)
+  bn      595 .. (ratio 4.938) 16384:16b1(A 28708 F 10484) 8192:18b1(A 15723 F 5317) 4096:19b1(A 7647 F 2591) 3072:16b3(A 4839 F 2027)
+  bn      608 .. (ratio 4.75) 16384:16b1(A 28708 F 10484) 8192:18b1(A 15723 F 5317) 4096:19b1(A 7647 F 2591) 3072:19b3(A 6117 F 2211)
+  bn      621 .. (ratio 4.75) 16384:16b1(A 28708 F 10484) 8192:18b1(A 15723 F 5317) 6144:16b3(A 10096 F 4065) 3072:19b3(A 6117 F 2211)
+  bn      635 .. (ratio 4.5) 16384:16b1(A 28708 F 10484) 8192:18b1(A 15723 F 5317) 6144:16b3(A 10096 F 4065) 3072:19b3(A 6117 F 2211)
+  bn      663 .. (ratio 4.312) 16384:16b1(A 28708 F 10484) 8192:18b1(A 15723 F 5317) 6144:16b3(A 10096 F 4065) 3072:19b3(A 6117 F 2211)
+  bn      678 .. (ratio 4.125) 16384:16b1(A 28708 F 10484) 8192:18b1(A 15723 F 5317) 6144:16b3(A 10096 F 4065) 3584:18b7(A 6983 F 2426)
+  bn      692 .. (ratio 4.125) 16384:16b1(A 28708 F 10484) 12288:16b3(A 21510 F 7934) 6144:16b3(A 10096 F 4065) 4096:16b1(A 6537 F 2646)
+  bn      708 .. (ratio 4) 16384:16b1(A 28708 F 10484) 12288:16b3(A 21510 F 7934) 6144:16b3(A 10096 F 4065) 4096:16b1(A 6537 F 2646)
+  bn      739 .. (ratio 3.812) 16384:16b1(A 28708 F 10484) 12288:16b3(A 21510 F 7934) 6144:19b3(A 12583 F 4279) 4096:16b1(A 6537 F 2646)
+  bn      755 .. (ratio 3.625) 16384:16b1(A 28708 F 10484) 12288:16b3(A 21510 F 7934) 6144:19b3(A 12583 F 4279) 4096:16b1(A 6537 F 2646)
+  bn      772 .. (ratio 3.625) 16384:16b1(A 28708 F 10484) 12288:16b3(A 21510 F 7934) 6144:19b3(A 12583 F 4279) 4096:18b1(A 7371 F 2583)
+  bn      788 .. (ratio 3.5) 16384:16b1(A 28708 F 10484) 12288:16b3(A 21510 F 7934) 6144:19b3(A 12583 F 4279) 4096:18b1(A 7371 F 2583)
+  bn      806 .. (ratio 3.312) 16384:16b1(A 28708 F 10484) 12288:16b3(A 21510 F 7934) 6144:19b3(A 12583 F 4279) 4096:18b1(A 7371 F 2583)
+  bn      823 .. (ratio 3.312) 16384:16b1(A 28708 F 10484) 12288:16b3(A 21510 F 7934) 8192:16b1(A 13809 F 5284) 4096:19b1(A 7647 F 2591)
+  bn      841 .. (ratio 3.188) 16384:16b1(A 28708 F 10484) 12288:16b3(A 21510 F 7934) 8192:16b1(A 13809 F 5284) 4096:19b1(A 7647 F 2591)
+  bn      860 .. (ratio 3.062) 16384:16b1(A 28708 F 10484) 12288:16b3(A 21510 F 7934) 8192:16b1(A 13809 F 5284) 4096:19b1(A 7647 F 2591)
+  bn      918 .. (ratio 2.938) 16384:16b1(A 28708 F 10484) 16384:18b1(A 32925 F 10139) 8192:16b1(A 13809 F 5284) 4096:19b1(A 7647 F 2591)
+  bn      938 .. (ratio 2.812) 16384:16b1(A 28708 F 10484) 16384:18b1(A 32925 F 10139) 8192:18b1(A 15723 F 5317) 4096:19b1(A 7647 F 2591)
+  bn      979 .. (ratio 2.688) 16384:16b1(A 28708 F 10484) 16384:18b1(A 32925 F 10139) 8192:18b1(A 15723 F 5317) 5120:18b5(A 9946 F 3384)
+  bn     1001 .. (ratio 2.562) 16384:16b1(A 28708 F 10484) 16384:18b1(A 32925 F 10139) 8192:18b1(A 15723 F 5317) 5120:18b5(A 9946 F 3384)
+  bn     1023 .. (ratio 2.438) 16384:16b1(A 28708 F 10484) 16384:18b1(A 32925 F 10139) 8192:18b1(A 15723 F 5317) 5120:19b5(A 10339 F 3337)
+  bn     1045 .. (ratio 2.438) 16384:16b1(A 28708 F 10484) 32768:16b1(A 63920 F 26079) 8192:18b1(A 15723 F 5317) 6144:16b3(A 10096 F 4065)
+  bn     1068 .. (ratio 3.625) 16384:16b1(A 28708 F 10484) 32768:16b1(A 63920 F 26079) 8192:18b1(A 15723 F 5317) 6144:16b3(A 10096 F 4065)
+  bn     1091 .. (ratio 3.5) 16384:16b1(A 28708 F 10484) 32768:16b1(A 63920 F 26079) 8192:18b1(A 15723 F 5317) 6144:16b3(A 10096 F 4065)
+  bn     1115 .. (ratio 3.312) 16384:16b1(A 28708 F 10484) 32768:16b1(A 63920 F 26079) 8192:18b1(A 15723 F 5317) 6144:16b3(A 10096 F 4065)
+  bn     1164 .. (ratio 3.188) 16384:16b1(A 28708 F 10484) 32768:16b1(A 63920 F 26079) 8192:18b1(A 15723 F 5317) 6144:18b3(A 11928 F 5194)
+  bn     1190 .. (ratio 3.062) 16384:16b1(A 28708 F 10484) 32768:16b1(A 63920 F 26079) 8192:18b1(A 15723 F 5317) 6144:18b3(A 11928 F 5194)
+  bn     1216 .. (ratio 3.062) 16384:16b1(A 28708 F 10484) 32768:16b1(A 63920 F 26079) 8192:18b1(A 15723 F 5317) 6144:19b3(A 12583 F 4279)
+  bn     1243 .. (ratio 2.938) 16384:18b1(A 32925 F 10139) 32768:16b1(A 63920 F 26079) 12288:16b3(A 21510 F 7934) 6144:19b3(A 12583 F 4279)
+  bn     1270 .. (ratio 2.812) 16384:18b1(A 32925 F 10139) 32768:16b1(A 63920 F 26079) 12288:16b3(A 21510 F 7934) 6144:19b3(A 12583 F 4279)
+  bn     1326 .. (ratio 3.625) 16384:18b1(A 32925 F 10139) 32768:16b1(A 63920 F 26079) 12288:16b3(A 21510 F 7934) 6144:19b3(A 12583 F 4279)
+  bn     1385 .. (ratio 3.5) 16384:18b1(A 32925 F 10139) 32768:16b1(A 63920 F 26079) 12288:16b3(A 21510 F 7934) 8192:16b1(A 13809 F 5284)
+  bn     1446 .. (ratio 3.312) 16384:18b1(A 32925 F 10139) 32768:16b1(A 63920 F 26079) 12288:16b3(A 21510 F 7934) 8192:16b1(A 13809 F 5284)
+  bn     1478 .. (ratio 3.188) 16384:18b1(A 32925 F 10139) 32768:16b1(A 63920 F 26079) 12288:16b3(A 21510 F 7934) 8192:16b1(A 13809 F 5284)
+  bn     1543 .. (ratio 3.062) 16384:18b1(A 32925 F 10139) 32768:16b1(A 63920 F 26079) 12288:16b3(A 21510 F 7934) 8192:18b1(A 15723 F 5317)
+  bn     1577 .. (ratio 2.938) 16384:18b1(A 32925 F 10139) 32768:16b1(A 63920 F 26079) 12288:16b3(A 21510 F 7934) 8192:18b1(A 15723 F 5317)
+  bn     1611 .. (ratio 2.938) 32768:16b1(A 63920 F 26079) 16384:18b1(A 32925 F 10139) 12288:16b3(A 21510 F 7934) 8192:18b1(A 15723 F 5317)
+  bn     1647 .. (ratio 3.188) 32768:16b1(A 63920 F 26079) 16384:18b1(A 32925 F 10139) 16384:16b1(A 28708 F 10484) 8192:18b1(A 15723 F 5317)
+  bn     1683 .. (ratio 3.062) 32768:16b1(A 63920 F 26079) 16384:18b1(A 32925 F 10139) 16384:16b1(A 28708 F 10484) 8192:18b1(A 15723 F 5317)
+  bn     1757 .. (ratio 2.938) 32768:16b1(A 63920 F 26079) 16384:18b1(A 32925 F 10139) 16384:16b1(A 28708 F 10484) 8192:18b1(A 15723 F 5317)
+  bn     1796 .. (ratio 2.812) 32768:16b1(A 63920 F 26079) 16384:18b1(A 32925 F 10139) 16384:16b1(A 28708 F 10484) 8192:18b1(A 15723 F 5317)
+  bn     1835 .. (ratio 2.812) 32768:16b1(A 63920 F 26079) 16384:16b1(A 28708 F 10484) 40960:16b5(A 86343 F 34354) 8192:18b1(A 15723 F 5317)
+  bn     1875 .. (ratio 2.812) 32768:16b1(A 63920 F 26079) 16384:18b1(A 32925 F 10139) 40960:16b5(A 86343 F 34354) 8192:18b1(A 15723 F 5317)
+  bn     1916 .. (ratio 2.688) 32768:16b1(A 63920 F 26079) 16384:18b1(A 32925 F 10139) 40960:16b5(A 86343 F 34354) 10240:16b5(A 18693 F 7129)
+  bn     1958 .. (ratio 2.688) 32768:16b1(A 63920 F 26079) 16384:18b1(A 32925 F 10139) 40960:16b5(A 86343 F 34354) 10240:18b5(A 21464 F 6497)
+  bn     2001 .. (ratio 3.812) 32768:16b1(A 63920 F 26079) 16384:18b1(A 32925 F 10139) 40960:16b5(A 86343 F 34354) 10240:18b5(A 21464 F 6497)
+  bn     2090 .. (ratio 3.625) 32768:16b1(A 63920 F 26079) 16384:18b1(A 32925 F 10139) 40960:16b5(A 86343 F 34354) 12288:16b3(A 21510 F 7934)
+  bn     2182 .. (ratio 3.5) 32768:16b1(A 63920 F 26079) 16384:18b1(A 32925 F 10139) 40960:16b5(A 86343 F 34354) 12288:16b3(A 21510 F 7934)
+  bn     2230 .. (ratio 3.312) 32768:16b1(A 63920 F 26079) 16384:18b1(A 32925 F 10139) 40960:16b5(A 86343 F 34354) 12288:16b3(A 21510 F 7934)
+  bn     2279 .. (ratio 3.312) 32768:16b1(A 63920 F 26079) 16384:18b1(A 32925 F 10139) 49152:16b3(A 107038 F 39254) 12288:16b3(A 21510 F 7934)
+  bn     2329 .. (ratio 3.188) 32768:16b1(A 63920 F 26079) 16384:18b1(A 32925 F 10139) 49152:16b3(A 107038 F 39254) 12288:16b3(A 21510 F 7934)
+  bn     2432 .. (ratio 3.188) 32768:16b1(A 63920 F 26079) 49152:16b3(A 107038 F 39254) 16384:18b1(A 32925 F 10139) 14336:16b7(A 26623 F 8844)
+  bn     2485 .. (ratio 3.312) 32768:16b1(A 63920 F 26079) 24576:16b3(A 47305 F 20189) 49152:16b3(A 107038 F 39254) 14336:16b7(A 26623 F 8844)
+  bn     2540 .. (ratio 3.188) 32768:16b1(A 63920 F 26079) 24576:16b3(A 47305 F 20189) 49152:16b3(A 107038 F 39254) 14336:16b7(A 26623 F 8844)
+  bn     2595 .. (ratio 3.188) 32768:16b1(A 63920 F 26079) 49152:16b3(A 107038 F 39254) 24576:16b3(A 47305 F 20189) 14336:16b7(A 26623 F 8844)
+  bn     2652 .. (ratio 3.062) 32768:16b1(A 63920 F 26079) 49152:16b3(A 107038 F 39254) 24576:16b3(A 47305 F 20189) 14336:16b7(A 26623 F 8844)
+  bn     2710 .. (ratio 2.938) 32768:16b1(A 63920 F 26079) 49152:16b3(A 107038 F 39254) 24576:16b3(A 47305 F 20189) 14336:18b7(A 31175 F 8919)
+  bn     2770 .. (ratio 2.938) 32768:16b1(A 63920 F 26079) 65536:16b1(A 147718 F 60854) 24576:16b3(A 47305 F 20189) 16384:16b1(A 28708 F 10484)
+  bn     2830 .. (ratio 2.812) 32768:16b1(A 63920 F 26079) 65536:16b1(A 147718 F 60854) 24576:16b3(A 47305 F 20189) 16384:16b1(A 28708 F 10484)
+  bn     2892 .. (ratio 2.688) 32768:16b1(A 63920 F 26079) 65536:16b1(A 147718 F 60854) 24576:16b3(A 47305 F 20189) 16384:16b1(A 28708 F 10484)
+  bn     3020 .. (ratio 2.562) 32768:16b1(A 63920 F 26079) 65536:16b1(A 147718 F 60854) 28672:16b7(A 57725 F 23099) 16384:16b1(A 28708 F 10484)
+  bn     3086 .. (ratio 2.562) 32768:16b1(A 63920 F 26079) 65536:16b1(A 147718 F 60854) 28672:16b7(A 57725 F 23099) 16384:18b1(A 32925 F 10139)
+  bn     3154 .. (ratio 2.812) 32768:16b1(A 63920 F 26079) 65536:16b1(A 147718 F 60854) 28672:16b7(A 57725 F 23099) 16384:18b1(A 32925 F 10139)
+  bn     3223 .. (ratio 2.688) 32768:16b1(A 63920 F 26079) 65536:16b1(A 147718 F 60854) 28672:16b7(A 57725 F 23099) 16384:18b1(A 32925 F 10139)
+  bn     3294 .. (ratio 2.688) 32768:16b1(A 63920 F 26079) 65536:16b1(A 147718 F 60854) 40960:16b5(A 86343 F 34354) 16384:18b1(A 32925 F 10139)
+  bn     3366 .. (ratio 2.562) 32768:16b1(A 63920 F 26079) 65536:16b1(A 147718 F 60854) 40960:16b5(A 86343 F 34354) 16384:18b1(A 32925 F 10139)
+  bn     3439 .. (ratio 2.438) 32768:16b1(A 63920 F 26079) 65536:16b1(A 147718 F 60854) 49152:16b3(A 107038 F 39254) 16384:18b1(A 32925 F 10139)
+  bn     3592 .. (ratio 2.375) 32768:16b1(A 63920 F 26079) 65536:16b1(A 147718 F 60854) 49152:16b3(A 107038 F 39254) 16384:18b1(A 32925 F 10139)
+  bn     3670 .. (ratio 2.375) 32768:16b1(A 63920 F 26079) 65536:16b1(A 147718 F 60854) 98304:16b3(A 236203 F 88259) 16384:18b1(A 32925 F 10139)
+  bn     3751 .. (ratio 2.25) 32768:16b1(A 63920 F 26079) 65536:16b1(A 147718 F 60854) 98304:16b3(A 236203 F 88259) 16384:18b1(A 32925 F 10139)
+  bn     3917 .. (ratio 2.25) 65536:16b1(A 147718 F 60854) 32768:16b1(A 63920 F 26079) 98304:16b3(A 236203 F 88259) 16384:18b1(A 32925 F 10139)
+  bn     4002 .. (ratio 2.062) 65536:16b1(A 147718 F 60854) 32768:16b1(A 63920 F 26079) 98304:16b3(A 236203 F 88259) 16384:18b1(A 32925 F 10139)
+  bn     4090 .. (ratio 2) 65536:16b1(A 147718 F 60854) 32768:16b1(A 63920 F 26079) 98304:16b3(A 236203 F 88259) 16384:18b1(A 32925 F 10139)
+  bn     4180 .. (ratio 2) 65536:16b1(A 147718 F 60854) 32768:16b1(A 63920 F 26079) 98304:16b3(A 236203 F 88259) 24576:16b3(A 47305 F 20189)
+  bn     4271 .. (ratio 2.062) 65536:16b1(A 147718 F 60854) 98304:16b3(A 236203 F 88259) 32768:16b1(A 63920 F 26079) 24576:16b3(A 47305 F 20189)
+  bn     4365 .. (ratio 2) 65536:16b1(A 147718 F 60854) 98304:16b3(A 236203 F 88259) 32768:16b1(A 63920 F 26079) 24576:16b3(A 47305 F 20189)
+  bn     4760 .. (ratio 2.938) 65536:16b1(A 147718 F 60854) 98304:16b3(A 236203 F 88259) 40960:16b5(A 86343 F 34354) 24576:16b3(A 47305 F 20189)
+  bn     4864 .. (ratio 3.5) 65536:16b1(A 147718 F 60854) 98304:16b3(A 236203 F 88259) 40960:16b5(A 86343 F 34354) 28672:16b7(A 57725 F 23099)
+  bn     4971 .. (ratio 2.688) 65536:16b1(A 147718 F 60854) 98304:16b3(A 236203 F 88259) 49152:16b3(A 107038 F 39254) 28672:16b7(A 57725 F 23099)
+  bn     5191 .. (ratio 3.188) 65536:16b1(A 147718 F 60854) 98304:16b3(A 236203 F 88259) 49152:16b3(A 107038 F 39254) 28672:16b7(A 57725 F 23099)
+  bn     5304 .. (ratio 3.062) 65536:16b1(A 147718 F 60854) 98304:16b3(A 236203 F 88259) 49152:16b3(A 107038 F 39254) 28672:16b7(A 57725 F 23099)
+  bn     5420 .. (ratio 3.062) 98304:16b3(A 236203 F 88259) 65536:16b1(A 147718 F 60854) 49152:16b3(A 107038 F 39254) 28672:16b7(A 57725 F 23099)
+  bn     5539 .. (ratio 2.938) 98304:16b3(A 236203 F 88259) 131072:16b1(A 328453 F 120764) 49152:16b3(A 107038 F 39254) 32768:16b1(A 63920 F 26079)
+  bn     5660 .. (ratio 2.812) 98304:16b3(A 236203 F 88259) 131072:16b1(A 328453 F 120764) 49152:16b3(A 107038 F 39254) 32768:16b1(A 63920 F 26079)
+  bn     5911 .. (ratio 3.188) 98304:16b3(A 236203 F 88259) 131072:16b1(A 328453 F 120764) 49152:16b3(A 107038 F 39254) 32768:16b1(A 63920 F 26079)
+  bn     6040 .. (ratio 3.062) 98304:16b3(A 236203 F 88259) 131072:16b1(A 328453 F 120764) 49152:16b3(A 107038 F 39254) 32768:16b1(A 63920 F 26079)
+  bn     6446 .. (ratio 2.812) 98304:16b3(A 236203 F 88259) 131072:16b1(A 328453 F 120764) 49152:16b3(A 107038 F 39254) 32768:16b1(A 63920 F 26079)
+  bn     6587 .. (ratio 2.812) 98304:16b3(A 236203 F 88259) 131072:16b1(A 328453 F 120764) 65536:16b1(A 147718 F 60854) 32768:16b1(A 63920 F 26079)
+  bn     6731 .. (ratio 3.062) 98304:16b3(A 236203 F 88259) 131072:16b1(A 328453 F 120764) 65536:16b1(A 147718 F 60854) 32768:16b1(A 63920 F 26079)
+  bn     6879 .. (ratio 2.938) 98304:16b3(A 236203 F 88259) 131072:16b1(A 328453 F 120764) 65536:16b1(A 147718 F 60854) 40960:16b5(A 86343 F 34354)
+  bn     7183 .. (ratio 2.812) 98304:16b3(A 236203 F 88259) 131072:16b1(A 328453 F 120764) 65536:16b1(A 147718 F 60854) 40960:16b5(A 86343 F 34354)
+  bn     7341 .. (ratio 2.688) 131072:16b1(A 328453 F 120764) 65536:16b1(A 147718 F 60854) 229376:16b7(A 643983 F 229608) 40960:16b5(A 86343 F 34354)
+  bn     7666 .. (ratio 3.812) 131072:16b1(A 328453 F 120764) 65536:16b1(A 147718 F 60854) 229376:16b7(A 643983 F 229608) 40960:16b5(A 86343 F 34354)
+  bn     7833 .. (ratio 3.625) 131072:16b1(A 328453 F 120764) 65536:16b1(A 147718 F 60854) 229376:16b7(A 643983 F 229608) 40960:16b5(A 86343 F 34354)
+  bn     8005 .. (ratio 3.5) 131072:16b1(A 328453 F 120764) 65536:16b1(A 147718 F 60854) 229376:16b7(A 643983 F 229608) 40960:16b5(A 86343 F 34354)
+  bn     8359 .. (ratio 3.312) 131072:16b1(A 328453 F 120764) 65536:16b1(A 147718 F 60854) 229376:16b7(A 643983 F 229608) 49152:16b3(A 107038 F 39254)
+  bn     8542 .. (ratio 3.188) 131072:16b1(A 328453 F 120764) 229376:16b7(A 643983 F 229608) 65536:16b1(A 147718 F 60854) 49152:16b3(A 107038 F 39254)
+  bn     8921 .. (ratio 3.062) 131072:16b1(A 328453 F 120764) 229376:16b7(A 643983 F 229608) 65536:16b1(A 147718 F 60854) 49152:16b3(A 107038 F 39254)
+  bn     9116 .. (ratio 2.938) 131072:16b1(A 328453 F 120764) 229376:16b7(A 643983 F 229608) 65536:16b1(A 147718 F 60854) 49152:16b3(A 107038 F 39254)
+  bn     9520 .. (ratio 2.812) 131072:16b1(A 328453 F 120764) 229376:16b7(A 643983 F 229608) 65536:16b1(A 147718 F 60854) 49152:16b3(A 107038 F 39254)
+  bn     9728 .. (ratio 2.688) 131072:16b1(A 328453 F 120764) 229376:16b7(A 643983 F 229608) 65536:16b1(A 147718 F 60854) 49152:16b3(A 107038 F 39254)
+  bn     9941 .. (ratio 2.688) 131072:16b1(A 328453 F 120764) 98304:16b3(A 236203 F 88259) 229376:16b7(A 643983 F 229608) 49152:16b3(A 107038 F 39254)
+  bn    10159 .. (ratio 2.562) 131072:16b1(A 328453 F 120764) 98304:16b3(A 236203 F 88259) 229376:16b7(A 643983 F 229608) 49152:16b3(A 107038 F 39254)
+  bn    10381 .. (ratio 2.438) 131072:16b1(A 328453 F 120764) 98304:16b3(A 236203 F 88259) 229376:16b7(A 643983 F 229608) 49152:16b3(A 107038 F 39254)
+  bn    11078 .. (ratio 2.438) 131072:16b1(A 328453 F 120764) 98304:16b3(A 236203 F 88259) 229376:16b7(A 643983 F 229608) 65536:16b1(A 147718 F 60854)
+  bn    11321 .. (ratio 3.312) 131072:16b1(A 328453 F 120764) 229376:16b7(A 643983 F 229608) 98304:16b3(A 236203 F 88259) 65536:16b1(A 147718 F 60854)
+  bn    11569 .. (ratio 3.188) 131072:16b1(A 328453 F 120764) 229376:16b7(A 643983 F 229608) 98304:16b3(A 236203 F 88259) 65536:16b1(A 147718 F 60854)
+  bn    12081 .. (ratio 3.062) 131072:16b1(A 328453 F 120764) 229376:16b7(A 643983 F 229608) 98304:16b3(A 236203 F 88259) 65536:16b1(A 147718 F 60854)
+  bn    12345 .. (ratio 2.938) 131072:16b1(A 328453 F 120764) 229376:16b7(A 643983 F 229608) 98304:16b3(A 236203 F 88259) 65536:16b1(A 147718 F 60854)
+  bn    12892 .. (ratio 2.812) 131072:16b1(A 328453 F 120764) 98304:16b3(A 236203 F 88259) 65536:16b1(A 147718 F 60854)
+  bn    13174 .. (ratio 2.688) 131072:16b1(A 328453 F 120764) 229376:16b7(A 643983 F 229608) 65536:16b1(A 147718 F 60854)
+  bn    13757 .. (ratio 2.562) 131072:16b1(A 328453 F 120764) 229376:16b7(A 643983 F 229608) 81920:16b5(A 208043 F 77464)
+  bn    14059 .. (ratio 2.438) 131072:16b1(A 328453 F 120764) 229376:16b7(A 643983 F 229608) 81920:16b5(A 208043 F 77464)
+  bn    14681 .. (ratio 2.438) 229376:16b7(A 643983 F 229608) 131072:16b1(A 328453 F 120764) 81920:16b5(A 208043 F 77464)
+  bn    15667 .. (ratio 3.625) 229376:16b7(A 643983 F 229608) 131072:16b1(A 328453 F 120764) 81920:16b5(A 208043 F 77464)
+  bn    16010 .. (ratio 3.5) 229376:16b7(A 643983 F 229608) 131072:16b1(A 328453 F 120764) 81920:16b5(A 208043 F 77464)
+  bn    16719 .. (ratio 3.312) 229376:16b7(A 643983 F 229608) 131072:16b1(A 328453 F 120764) 98304:16b3(A 236203 F 88259)
+  bn    17085 .. (ratio 3.188) 229376:16b7(A 643983 F 229608) 131072:16b1(A 328453 F 120764) 98304:16b3(A 236203 F 88259)
+  bn    17841 .. (ratio 3.062) 229376:16b7(A 643983 F 229608) 131072:16b1(A 328453 F 120764) 98304:16b3(A 236203 F 88259)
+  bn    18232 .. (ratio 2.938) 229376:16b7(A 643983 F 229608) 131072:16b1(A 328453 F 120764) 98304:16b3(A 236203 F 88259)
+  bn    19039 .. (ratio 2.812) 229376:16b7(A 643983 F 229608) 131072:16b1(A 328453 F 120764) 98304:16b3(A 236203 F 88259)
+  bn    19456 .. (ratio 2.688) 229376:16b7(A 643983 F 229608) 131072:16b1(A 328453 F 120764) 98304:16b3(A 236203 F 88259)
+  bn    19882 .. (ratio 2.688) 229376:16b7(A 643983 F 229608) 196608:16b3(A 549783 F 205005) 98304:16b3(A 236203 F 88259)
+  bn    20317 .. (ratio 2.562) 229376:16b7(A 643983 F 229608) 196608:16b3(A 549783 F 205005) 98304:16b3(A 236203 F 88259)
+  bn    20762 .. (ratio 2.438) 229376:16b7(A 643983 F 229608) 196608:16b3(A 549783 F 205005) 98304:16b3(A 236203 F 88259)
+  bn    21682 .. (ratio 3.5) 229376:16b7(A 643983 F 229608) 196608:16b3(A 549783 F 205005) 114688:16b7(A 306108 F 120224)
+  bn    22156 .. (ratio 3.5) 229376:16b7(A 643983 F 229608) 196608:16b3(A 549783 F 205005) 131072:16b1(A 328453 F 120764)
+  bn    22641 .. (ratio 3.312) 229376:16b7(A 643983 F 229608) 196608:16b3(A 549783 F 205005) 131072:16b1(A 328453 F 120764)
+  bn    23137 .. (ratio 3.188) 229376:16b7(A 643983 F 229608) 131072:16b1(A 328453 F 120764)
+  bn    24162 .. (ratio 3.062) 229376:16b7(A 643983 F 229608) 131072:16b1(A 328453 F 120764)
+  bn    24691 .. (ratio 2.938) 229376:16b7(A 643983 F 229608) 131072:16b1(A 328453 F 120764)
+  bn    25784 .. (ratio 2.812) 229376:16b7(A 643983 F 229608) 131072:16b1(A 328453 F 120764)
+  bn    26348 .. (ratio 2.688) 229376:16b7(A 643983 F 229608) 131072:16b1(A 328453 F 120764)
+  bn    27515 .. (ratio 2.562) 229376:16b7(A 643983 F 229608) 163840:16b5(A 449660 F 161985)
+  bn    28117 .. (ratio 2.438) 229376:16b7(A 643983 F 229608) 163840:16b5(A 449660 F 161985)
+  bn    30005 .. (ratio 3.188) 229376:16b7(A 643983 F 229608) 163840:16b5(A 449660 F 161985)
+  bn    30662 .. (ratio 3.062) 229376:16b7(A 643983 F 229608) 163840:16b5(A 449660 F 161985)
+  bn    32020 .. (ratio 2.938) 229376:16b7(A 643983 F 229608) 163840:16b5(A 449660 F 161985)
+  bn    32721 .. (ratio 2.812) 229376:16b7(A 643983 F 229608) 163840:16b5(A 449660 F 161985)
+  bn    33437 .. (ratio 2.812) 229376:16b7(A 643983 F 229608) 196608:16b3(A 549783 F 205005)
+  bn    34170 .. (ratio 2.688) 229376:16b7(A 643983 F 229608) 196608:16b3(A 549783 F 205005)
+  bn    35682 .. (ratio 2.562) 229376:16b7(A 643983 F 229608) 196608:16b3(A 549783 F 205005)
+  bn    38078 .. (ratio 2.438) 229376:16b7(A 643983 F 229608) 196608:16b3(A 549783 F 205005)
+  bn    38912 .. (ratio 2.438) 229376:16b7(A 643983 F 229608)
+  bn    40635 .. (ratio 2.375) 229376:16b7(A 643983 F 229608)
+  bn    41525 .. (ratio 2.25) 229376:16b7(A 643983 F 229608)
+  bn    43363 .. (ratio 2.125) 229376:16b7(A 643983 F 229608)
+  bn    44313 .. (ratio 2.062) 229376:16b7(A 643983 F 229608)
+  bn    46274 .. (ratio 2) 229376:16b7(A 643983 F 229608)
+mulmid: from key 256 (an + 1), basecase band to bn 8, 124 intervals
+       256 ..      468 small
+       469 ..      512 ring pfa-16u-M1-1024 (512 limbs, totals to 768)
+       513 ..      533 ring folded pfa-16u-M1-1024 (512 limbs, keys to 682)
+       534 ..      608 ring ct-19u-M1-1024 (608 limbs, totals to 912)
+       609 ..      640 ring folded ct-19u-M1-1024 (608 limbs, keys to 810)
+       641 ..      714 ring folded ct-20b-M1-1024 (640 limbs, keys to 853)
+       715 ..      768 ring ct-16u-M3-1536 (768 limbs, totals to 1152)
+       769 ..      824 ring folded ct-16u-M3-1536 (768 limbs, keys to 1023)
+       825 ..      864 ring ct-18u-M3-1536 (864 limbs, totals to 1296)
+       865 ..      912 ring ct-19b-M3-1536 (912 limbs, totals to 1368)
+       913 ..      929 ring folded ct-19u-M3-1536 (912 limbs, keys to 1215)
+       930 ..     1024 ring pfa-16u-M1-2048 (1024 limbs, totals to 1536)
+      1025 ..     1058 ring folded pfa-16u-M1-2048 (1024 limbs, keys to 1365)
+      1059 ..     1152 ring ct-18u-M1-2048 (1152 limbs, totals to 1728)
+      1153 ..     1216 ring ct-19b-M1-2048 (1216 limbs, totals to 1824)
+      1217 ..     1335 ring folded ct-19b-M1-2048 (1216 limbs, keys to 1621)
+      1336 ..     1536 ring ct-16u-M3-3072 (1536 limbs, totals to 2304)
+      1537 ..     1607 ring folded ct-16u-M3-3072 (1536 limbs, keys to 2047)
+      1608 ..     1728 ring ct-18u-M3-3072 (1728 limbs, totals to 2592)
+      1729 ..     1745 ring folded ct-18u-M3-3072 (1728 limbs, keys to 2303)
+      1746 ..     1824 ring ct-19b-M3-3072 (1824 limbs, totals to 2736)
+      1825 ..     1876 ring folded ct-19b-M3-3072 (1824 limbs, keys to 2431)
+      1877 ..     2048 ring pfa-16u-M1-4096 (2048 limbs, totals to 3072)
+      2049 ..     2086 ring folded pfa-16u-M1-4096 (2048 limbs, keys to 2730)
+      2087 ..     2304 ring ct-18u-M1-4096 (2304 limbs, totals to 3456)
+      2305 ..     2432 ring folded ct-18u-M1-4096 (2304 limbs, keys to 3071)
+      2433 ..     2549 ring folded ct-19b-M1-4096 (2432 limbs, keys to 2965)
+      2550 ..     2560 ring pfa-16u-M5-5120 (2560 limbs, totals to 3840)
+      2561 ..     2631 ring folded ct-16u-M5-5120 (2560 limbs, keys to 3413)
+      2632 ..     2720 ring ct-17u-M5-5120 (2720 limbs, totals to 4080)
+      2721 ..     2750 ring folded ct-17u-M5-5120 (2720 limbs, keys to 3626)
+      2751 ..     2880 ring ct-16u-M3-6144 (3072 limbs, totals to 4608)
+      2881 ..     2906 ring folded ct-18u-M5-5120 (2880 limbs, keys to 3839)
+      2907 ..     3072 ring ct-16u-M3-6144 (3072 limbs, totals to 4608)
+      3073 ..     3207 ring folded ct-16u-M3-6144 (3072 limbs, keys to 4095)
+      3208 ..     3264 ring ct-17u-M3-6144 (3264 limbs, totals to 4896)
+      3265 ..     3303 ring folded ct-17u-M3-6144 (3264 limbs, keys to 4351)
+      3304 ..     3456 ring ct-18b-M3-6144 (3456 limbs, totals to 5184)
+      3457 ..     3497 ring folded ct-18u-M3-6144 (3456 limbs, keys to 4607)
+      3498 ..     3584 ring pfa-16u-M7-7168 (3584 limbs, totals to 5376)
+      3585 ..     3689 ring folded pfa-16u-M7-7168 (3584 limbs, keys to 4778)
+      3690 ..     4096 ring pfa-16u-M1-8192 (4096 limbs, totals to 6144)
+      4097 ..     4165 ring folded pfa-16u-M1-8192 (4096 limbs, keys to 5461)
+      4166 ..     4352 ring ct-17u-M1-8192 (4352 limbs, totals to 6528)
+      4353 ..     4420 ring folded ct-17u-M1-8192 (4352 limbs, keys to 5802)
+      4421 ..     4608 ring ct-18b-M1-8192 (4608 limbs, totals to 6912)
+      4609 ..     4831 ring folded ct-18b-M1-8192 (4608 limbs, keys to 6143)
+      4832 ..     5120 ring pfa-16u-M5-10240 (5120 limbs, totals to 7680)
+      5121 ..     5245 ring folded pfa-16u-M5-10240 (5120 limbs, keys to 6826)
+      5246 ..     5440 ring ct-17u-M5-10240 (5440 limbs, totals to 8160)
+      5441 ..     5507 ring folded ct-17u-M5-10240 (5440 limbs, keys to 7253)
+      5508 ..     5760 ring ct-18b-M5-10240 (5760 limbs, totals to 8640)
+      5761 ..     6144 ring ct-16u-M3-12288 (6144 limbs, totals to 9216)
+      6145 ..     6369 ring folded ct-16u-M3-12288 (6144 limbs, keys to 8191)
+      6370 ..     6528 ring ct-17u-M3-12288 (6528 limbs, totals to 9792)
+      6529 ..     6604 ring folded ct-17u-M3-12288 (6528 limbs, keys to 8703)
+      6605 ..     7168 ring pfa-16u-M7-14336 (7168 limbs, totals to 10752)
+      7169 ..     7368 ring folded pfa-16u-M7-14336 (7168 limbs, keys to 9557)
+      7369 ..     8192 ring pfa-16u-M1-16384 (8192 limbs, totals to 12288)
+      8193 ..     8351 ring folded pfa-16u-M1-16384 (8192 limbs, keys to 10922)
+      8352 ..     8704 ring ct-17u-M1-16384 (8704 limbs, totals to 13056)
+      8705 ..     9232 ring folded ct-17u-M1-16384 (8704 limbs, keys to 11605)
+      9233 ..    10240 ring pfa-16u-M5-20480 (10240 limbs, totals to 15360)
+     10241 ..    10672 ring folded pfa-16u-M5-20480 (10240 limbs, keys to 13653)
+     10673 ..    10880 ring ct-17b-M5-20480 (10880 limbs, totals to 16320)
+     10881 ..    11045 ring folded ct-17u-M5-20480 (10880 limbs, keys to 14506)
+     11046 ..    12288 ring pfa-16u-M3-24576 (12288 limbs, totals to 18432)
+     12289 ..    12918 ring folded pfa-16u-M3-24576 (12288 limbs, keys to 16383)
+     12919 ..    14336 ring pfa-16u-M7-28672 (14336 limbs, totals to 21504)
+     14337 ..    14723 ring folded pfa-16u-M7-28672 (14336 limbs, keys to 19114)
+     14724 ..    16384 ring pfa-16u-M1-32768 (16384 limbs, totals to 24576)
+     16385 ..    17727 ring folded pfa-16u-M1-32768 (16384 limbs, keys to 21845)
+     17728 ..    20480 ring pfa-16u-M5-40960 (20480 limbs, totals to 30720)
+     20481 ..    21719 ring folded pfa-16u-M5-40960 (20480 limbs, keys to 27306)
+     21720 ..    24576 ring pfa-16u-M3-49152 (24576 limbs, totals to 36864)
+     24577 ..    26729 ring folded pfa-16u-M3-49152 (24576 limbs, keys to 32767)
+     26730 ..    32768 ring pfa-16u-M1-65536 (32768 limbs, totals to 49152)
+     32769 ..    36677 ring folded pfa-16u-M1-65536 (32768 limbs, keys to 43690)
+     36678 ..    40960 ring ct-16b-M5-81920 (40960 limbs, totals to 61440)
+     40961 ..    43338 ring folded ct-16b-M5-81920 (40960 limbs, keys to 54613)
+     43339 ..    49152 ring ct-16b-M3-98304 (49152 limbs, totals to 73728)
+     49153 ..    52382 ring folded ct-16b-M3-98304 (49152 limbs, keys to 65535)
+     52383 ..    57344 ring ct-16b-M7-114688 (57344 limbs, totals to 86016)
+     57345 ..    57910 ring folded ct-16b-M7-114688 (57344 limbs, keys to 76458)
+     57911 ..    65536 ring ct-16b-M1-131072 (65536 limbs, totals to 98304)
+     65537 ..    71950 ring folded ct-16b-M1-131072 (65536 limbs, keys to 87381)
+     71951 ..    81920 ring ct-16b-M5-163840 (81920 limbs, totals to 122880)
+     81921 ..    86872 ring folded ct-16b-M5-163840 (81920 limbs, keys to 109226)
+     86873 ..    98304 ring ct-16b-M3-196608 (98304 limbs, totals to 147456)
+     98305 ..   106640 ring folded ct-16b-M3-196608 (98304 limbs, keys to 131071)
+    106641 ..   114671 NTT48 middle np 5
+    114672 ..   139243 NTT48 middle np 6
+    139244 ..   163815 NTT48 middle np 7
+    163816 ..   180473 NTT48 middle np 5
+    180474 ..   188387 NTT48 middle np 8
+    188388 ..   212975 NTT48 middle np 5
+    212976 ..   262125 NTT48 middle np 6
+    262126 ..   306260 NTT48 middle np 8
+    306261 ..   311273 NTT48 middle np 7
+    311274 ..   360421 NTT48 middle np 8
+    360422 ..   425967 NTT48 middle np 5
+    425968 ..   524269 NTT48 middle np 6
+    524270 ..   571740 NTT48 middle np 8
+    571741 ..   622569 NTT48 middle np 7
+    622570 ..   720869 NTT48 middle np 8
+    720870 ..   851951 NTT48 middle np 5
+    851952 ..  1048557 NTT48 middle np 6
+   1048558 ..  1245161 NTT48 middle np 7
+   1245162 ..  1441765 NTT48 middle np 8
+   1441766 ..  1703919 NTT48 middle np 5
+   1703920 ..  2097133 NTT48 middle np 6
+   2097134 ..  2286960 NTT48 middle np 8
+   2286961 ..  2490345 NTT48 middle np 7
+   2490346 ..  2883557 NTT48 middle np 8
+   2883558 ..  3276769 NTT48 middle np 9
+   3276770 ..  3669981 NTT48 middle np 10
+   3669982 ..  4194304 NTT48 middle np 8
+   4194305 ..  5505012 NTT48 middle np 10
+   5505013 ..  5767141 NTT48 middle np 8
+   5767142 ..  5931642 NTT48 middle np 10
+   5931643 ..  6553569 NTT48 middle np 9
+   6553570 ..  7339997 NTT48 middle np 10
+   7339998 ..  8388608 NTT48 middle np 8
+   8388609 ..          full
+  short bn (len .. bound): ..159: 112 ..191: 128 ..223: 160 ..319: 192 ..383: 128 ..447: 112 ..511: 96 ..639: 80 ..895: 112 ..1279: 96 ..2047: 112 ..2559: 96 ..8191: 112 ..12287: 16 ..32767: 24 ..40959: 32 ..49151: 24 ..57343: 32 ..65535: 24 ..: 32
+  narrow window (bn .. bound): ..159: 112 ..191: 128 ..223: 160 ..319: 192 ..383: 128 ..447: 112 ..511: 128 ..639: 160 ..895: 128 ..8191: 48 ..12287: 24 ..14335: 32 ..20479: 24 ..24575: 32 ..28671: 40 ..49151: 32 ..57343: 40 ..65535: 32 ..81919: 40 ..131071: 24 ..: 32
+mulmid w2: from key 1536 (an + 1), basecase band to bn 10, 62 intervals
+      1536 ..     1536 ring ct-16u-M3-3072 (1536 limbs, totals to 2304)
+      1537 ..     1568 ring folded ct-16u-M3-3072 (1536 limbs, keys to 2047)
+      1569 ..     2048 ring ct-16b-M1-4096 (2048 limbs, totals to 3072)
+      2049 ..     2304 ring ct-18u-M1-4096 (2304 limbs, totals to 3456)
+      2305 ..     2432 ring folded ct-18u-M1-4096 (2304 limbs, keys to 3071)
+      2433 ..     2777 ring folded ct-19b-M1-4096 (2432 limbs, keys to 2965)
+      2778 ..     4096 ring ct-16b-M1-8192 (4096 limbs, totals to 6144)
+      4097 ..     4352 ring ct-17u-M1-8192 (4352 limbs, totals to 6528)
+      4353 ..     4608 ring ct-18b-M1-8192 (4608 limbs, totals to 6912)
+      4609 ..     5249 ring folded ct-18b-M1-8192 (4608 limbs, keys to 6143)
+      5250 ..     8192 ring ct-16b-M1-16384 (8192 limbs, totals to 12288)
+      8193 ..     8704 ring ct-17b-M1-16384 (8704 limbs, totals to 13056)
+      8705 ..     9875 ring folded ct-17b-M1-16384 (8704 limbs, keys to 11605)
+      9876 ..    11734 NTT48 middle np 8
+     11735 ..    16384 ring ct-16b-M1-32768 (16384 limbs, totals to 24576)
+     16385 ..    18133 ring folded ct-16b-M1-32768 (16384 limbs, keys to 21845)
+     18134 ..    23229 NTT48 middle np 8
+     23230 ..    24576 ring ct-16b-M3-49152 (24576 limbs, totals to 36864)
+     24577 ..    25440 ring folded ct-16b-M3-49152 (24576 limbs, keys to 32767)
+     25441 ..    32768 ring ct-16b-M1-65536 (32768 limbs, totals to 49152)
+     32769 ..    34497 ring folded ct-16b-M1-65536 (32768 limbs, keys to 43690)
+     34498 ..    34795 NTT48 middle np 6
+     34796 ..    35935 ring folded ct-16b-M1-65536 (32768 limbs, keys to 43690)
+     35936 ..    40960 ring ct-16b-M5-81920 (40960 limbs, totals to 61440)
+     40961 ..    41952 ring folded ct-16b-M5-81920 (40960 limbs, keys to 54613)
+     41953 ..    47075 NTT48 middle np 8
+     47076 ..    49152 ring ct-16b-M3-98304 (49152 limbs, totals to 73728)
+     49153 ..    51478 ring folded ct-16b-M3-98304 (49152 limbs, keys to 65535)
+     51479 ..    65536 ring ct-16b-M1-131072 (65536 limbs, totals to 98304)
+     65537 ..    68505 ring folded ct-16b-M1-131072 (65536 limbs, keys to 87381)
+     68506 ..    69611 NTT48 middle np 6
+     69612 ..    71280 ring folded ct-16b-M1-131072 (65536 limbs, keys to 87381)
+     71281 ..    81920 ring ct-16b-M5-163840 (81920 limbs, totals to 122880)
+     81921 ..    83192 ring folded ct-16b-M5-163840 (81920 limbs, keys to 109226)
+     83193 ..    94179 NTT48 middle np 8
+     94180 ..    98304 ring ct-16b-M3-196608 (98304 limbs, totals to 147456)
+     98305 ..    99156 ring folded ct-16b-M3-196608 (98304 limbs, keys to 131071)
+     99157 ..   139243 NTT48 middle np 6
+    139244 ..   188387 NTT48 middle np 8
+    188388 ..   262125 NTT48 middle np 6
+    262126 ..   360421 NTT48 middle np 8
+    360422 ..   524269 NTT48 middle np 6
+    524270 ..   720869 NTT48 middle np 8
+    720870 ..  1048557 NTT48 middle np 6
+   1048558 ..  1441765 NTT48 middle np 8
+   1441766 ..  1617125 NTT48 middle np 10
+   1617126 ..  1638369 NTT48 middle Bailey np 9
+   1638370 ..  1834973 NTT48 middle np 10
+   1834974 ..  2097133 NTT48 middle np 6
+   2097134 ..  2286960 NTT48 middle Bailey np 9
+   2286961 ..  2490345 NTT48 middle Bailey np 7
+   2490346 ..  2883557 NTT48 middle np 8
+   2883558 ..  3276769 NTT48 middle Bailey np 9
+   3276770 ..  3669981 NTT48 middle np 10
+   3669982 ..  4194304 NTT48 middle Bailey np 8
+   4194305 ..  4573921 NTT48 middle Bailey np 10
+   4573922 ..  4980713 NTT48 middle Bailey np 7
+   4980714 ..  5767141 NTT48 middle Bailey np 8
+   5767142 ..  6553569 NTT48 middle Bailey np 9
+   6553570 ..  7339997 NTT48 middle Bailey np 10
+   7339998 ..  8388608 NTT48 middle Bailey np 8
+   8388609 ..          full
+  short bn (len .. bound): ..159: 112 ..191: 128 ..223: 160 ..319: 192 ..383: 128 ..447: 112 ..511: 96 ..639: 80 ..895: 112 ..1279: 96 ..2047: 112 ..2559: 96 ..8191: 112 ..12287: 16 ..32767: 24 ..40959: 32 ..49151: 24 ..57343: 32 ..65535: 24 ..: 32
+  narrow window (bn .. bound): ..159: 112 ..191: 128 ..223: 160 ..319: 192 ..383: 128 ..447: 112 ..511: 128 ..639: 160 ..895: 128 ..8191: 48 ..12287: 24 ..14335: 32 ..20479: 24 ..24575: 32 ..28671: 40 ..49151: 32 ..57343: 40 ..65535: 32 ..81919: 40 ..131071: 24 ..: 32
+mulmid w4: from key 1536 (an + 1), basecase band to bn 10, 45 intervals
+      1536 ..     2048 ring ct-16b-M1-4096 (2048 limbs, totals to 3072)
+      2049 ..     2304 ring ct-18u-M1-4096 (2304 limbs, totals to 3456)
+      2305 ..     2432 ring folded ct-18u-M1-4096 (2304 limbs, keys to 3071)
+      2433 ..     2695 ring folded ct-19b-M1-4096 (2432 limbs, keys to 2965)
+      2696 ..     4352 ring ct-17u-M1-8192 (4352 limbs, totals to 6528)
+      4353 ..     4608 ring ct-18b-M1-8192 (4608 limbs, totals to 6912)
+      4609 ..     4884 ring folded ct-18b-M1-8192 (4608 limbs, keys to 6143)
+      4885 ..     8192 ring ct-16b-M1-16384 (8192 limbs, totals to 12288)
+      8193 ..     8704 ring ct-17u-M1-16384 (8704 limbs, totals to 13056)
+      8705 ..     9145 ring folded ct-17u-M1-16384 (8704 limbs, keys to 11605)
+      9146 ..    11251 NTT48 middle np 4
+     11252 ..    11747 NTT48 middle np 8
+     11748 ..    16384 ring ct-16b-M1-32768 (16384 limbs, totals to 24576)
+     16385 ..    17104 ring folded ct-16b-M1-32768 (16384 limbs, keys to 21845)
+     17105 ..    23523 NTT48 middle np 8
+     23524 ..    24576 ring ct-16b-M3-49152 (24576 limbs, totals to 36864)
+     24577 ..    24782 ring folded ct-16b-M3-49152 (24576 limbs, keys to 32767)
+     24783 ..    32768 ring ct-16b-M1-65536 (32768 limbs, totals to 49152)
+     32769 ..    33891 ring folded ct-16b-M1-65536 (32768 limbs, keys to 43690)
+     33892 ..    47022 NTT48 middle np 8
+     47023 ..    49152 ring ct-16b-M3-98304 (49152 limbs, totals to 73728)
+     49153 ..    50983 ring folded ct-16b-M3-98304 (49152 limbs, keys to 65535)
+     50984 ..    65536 ring ct-16b-M1-131072 (65536 limbs, totals to 98304)
+     65537 ..    68203 ring folded ct-16b-M1-131072 (65536 limbs, keys to 87381)
+     68204 ..    78479 NTT48 middle np 8
+     78480 ..    81920 ring ct-16b-M5-163840 (81920 limbs, totals to 122880)
+     81921 ..   720869 NTT48 middle np 8
+    720870 ..   917469 NTT48 middle np 10
+    917470 ..   961548 NTT48 middle np 8
+    961549 ..  1048557 NTT48 middle Bailey np 6
+   1048558 ..  1441765 NTT48 middle np 8
+   1441766 ..  1638369 NTT48 middle Bailey np 9
+   1638370 ..  1834973 NTT48 middle Bailey np 10
+   1834974 ..  2286960 NTT48 middle Bailey np 9
+   2286961 ..  2490345 NTT48 middle Bailey np 7
+   2490346 ..  2883557 NTT48 middle Bailey np 8
+   2883558 ..  3276769 NTT48 middle Bailey np 9
+   3276770 ..  3669982 NTT48 middle Bailey np 10
+   3669983 ..  4573921 NTT48 middle Bailey np 9
+   4573922 ..  5505012 NTT48 middle Bailey np 10
+   5505013 ..  5767141 NTT48 middle Bailey np 8
+   5767142 ..  6553569 NTT48 middle Bailey np 9
+   6553570 ..  7692387 NTT48 middle Bailey np 10
+   7692388 ..  8388608 NTT48 middle Bailey np 9
+   8388609 ..          full
+  short bn (len .. bound): ..159: 112 ..191: 128 ..223: 160 ..319: 192 ..383: 128 ..447: 112 ..511: 96 ..639: 80 ..895: 112 ..1279: 96 ..2047: 112 ..2559: 96 ..8191: 112 ..12287: 16 ..32767: 24 ..40959: 32 ..49151: 24 ..57343: 32 ..65535: 24 ..: 32
+  narrow window (bn .. bound): ..159: 112 ..191: 128 ..223: 160 ..319: 192 ..383: 128 ..447: 112 ..511: 128 ..639: 160 ..895: 128 ..8191: 48 ..12287: 24 ..14335: 32 ..20479: 24 ..24575: 32 ..28671: 40 ..49151: 32 ..57343: 40 ..65535: 32 ..81919: 40 ..131071: 24 ..: 32
+mulmid w8: from key 1536 (an + 1), basecase band to bn 10, 32 intervals
+      1536 ..     1536 ring ct-16u-M3-3072 (1536 limbs, totals to 2304)
+      1537 ..     1565 ring folded ct-16u-M3-3072 (1536 limbs, keys to 2047)
+      1566 ..     2048 ring ct-16b-M1-4096 (2048 limbs, totals to 3072)
+      2049 ..     2304 ring ct-18u-M1-4096 (2304 limbs, totals to 3456)
+      2305 ..     2336 ring folded ct-18u-M1-4096 (2304 limbs, keys to 3071)
+      2337 ..     2432 ring ct-16b-M1-8192 (4096 limbs, totals to 6144)
+      2433 ..     2460 ring folded ct-19b-M1-4096 (2432 limbs, keys to 2965)
+      2461 ..     4096 ring ct-16b-M1-8192 (4096 limbs, totals to 6144)
+      4097 ..     4352 ring ct-17u-M1-8192 (4352 limbs, totals to 6528)
+      4353 ..     4608 ring ct-18b-M1-8192 (4608 limbs, totals to 6912)
+      4609 ..     4887 ring folded ct-18b-M1-8192 (4608 limbs, keys to 6143)
+      4888 ..     8192 ring ct-16b-M1-16384 (8192 limbs, totals to 12288)
+      8193 ..     8704 ring ct-17u-M1-16384 (8704 limbs, totals to 13056)
+      8705 ..     9037 ring folded ct-17u-M1-16384 (8704 limbs, keys to 11605)
+      9038 ..    10442 NTT48 middle np 7
+     10443 ..    11747 NTT48 middle np 8
+     11748 ..    16384 ring ct-16b-M1-32768 (16384 limbs, totals to 24576)
+     16385 ..    16652 ring folded ct-16b-M1-32768 (16384 limbs, keys to 21845)
+     16653 ..    30683 NTT48 middle np 8
+     30684 ..    32768 ring ct-16b-M1-65536 (32768 limbs, totals to 49152)
+     32769 ..   455389 NTT48 middle np 8
+    455390 ..   622569 NTT48 middle np 7
+    622570 ..   720869 NTT48 middle np 8
+    720870 ..   819169 NTT48 middle Bailey np 9
+    819170 ..   851952 NTT48 middle Bailey np 10
+    851953 ..  1048576 NTT48 middle Bailey np 8
+   1048577 ..  1617125 NTT48 middle Bailey np 9
+   1617126 ..  1763488 NTT48 middle Bailey np 10
+   1763489 ..  3276769 NTT48 middle Bailey np 9
+   3276770 ..  4573921 NTT48 middle Bailey np 10
+   4573922 ..  8388608 NTT48 middle Bailey np 8
+   8388609 ..          full
+  short bn (len .. bound): ..159: 112 ..191: 128 ..223: 160 ..319: 192 ..383: 128 ..447: 112 ..511: 96 ..639: 80 ..895: 112 ..1279: 96 ..2047: 112 ..2559: 96 ..8191: 112 ..12287: 16 ..32767: 24 ..40959: 32 ..49151: 24 ..57343: 32 ..65535: 24 ..: 32
+  narrow window (bn .. bound): ..159: 112 ..191: 128 ..223: 160 ..319: 192 ..383: 128 ..447: 112 ..511: 128 ..639: 160 ..895: 128 ..8191: 48 ..12287: 24 ..14335: 32 ..20479: 24 ..24575: 32 ..28671: 40 ..49151: 32 ..57343: 40 ..65535: 32 ..81919: 40 ..131071: 24 ..: 32
+mulmid w16: from key 1536 (an + 1), basecase band to bn 10, 38 intervals
+      1536 ..     1536 ring ct-16u-M3-3072 (1536 limbs, totals to 2304)
+      1537 ..     1565 ring folded ct-16u-M3-3072 (1536 limbs, keys to 2047)
+      1566 ..     2048 ring ct-16b-M1-4096 (2048 limbs, totals to 3072)
+      2049 ..     2304 ring ct-18u-M1-4096 (2304 limbs, totals to 3456)
+      2305 ..     2336 ring folded ct-18u-M1-4096 (2304 limbs, keys to 3071)
+      2337 ..     2432 ring ct-16b-M1-8192 (4096 limbs, totals to 6144)
+      2433 ..     2460 ring folded ct-19b-M1-4096 (2432 limbs, keys to 2965)
+      2461 ..     4096 ring ct-16b-M1-8192 (4096 limbs, totals to 6144)
+      4097 ..     4352 ring ct-17u-M1-8192 (4352 limbs, totals to 6528)
+      4353 ..     4608 ring ct-18b-M1-8192 (4608 limbs, totals to 6912)
+      4609 ..     4855 ring folded ct-18b-M1-8192 (4608 limbs, keys to 6143)
+      4856 ..     6164 full
+      6165 ..     8192 ring ct-16b-M1-16384 (8192 limbs, totals to 12288)
+      8193 ..     8704 ring ct-17u-M1-16384 (8704 limbs, totals to 13056)
+      8705 ..     9037 ring folded ct-17u-M1-16384 (8704 limbs, keys to 11605)
+      9038 ..    10442 NTT48 middle np 7 on 8 ranks
+     10443 ..    11747 NTT48 middle np 8 on 8 ranks
+     11748 ..    16384 ring ct-16b-M1-32768 (16384 limbs, totals to 24576)
+     16385 ..    16652 ring folded ct-16b-M1-32768 (16384 limbs, keys to 21845)
+     16653 ..    30683 NTT48 middle np 8 on 8 ranks
+     30684 ..    32768 ring ct-16b-M1-65536 (32768 limbs, totals to 49152)
+     32769 ..   360421 NTT48 middle np 8 on 8 ranks
+    360422 ..   409569 NTT48 middle Bailey np 9
+    409570 ..   458717 NTT48 middle Bailey np 10
+    458718 ..   512217 NTT48 middle Bailey np 8
+    512218 ..   571740 NTT48 middle Bailey np 9
+    571741 ..   623487 NTT48 middle Bailey np 10
+    623488 ..   720869 NTT48 middle Bailey np 8
+    720870 ..   917469 NTT48 middle Bailey np 10
+    917470 ..  1376244 NTT48 middle Bailey np 9
+   1376245 ..  1441765 NTT48 middle Bailey np 8
+   1441766 ..  1638369 NTT48 middle Bailey np 9
+   1638370 ..  1834973 NTT48 middle Bailey np 10
+   1834974 ..  1834974 NTT48 middle Bailey np 8
+   1834975 ..  6468501 NTT48 middle Bailey np 10
+   6468502 ..  6553569 NTT48 middle Bailey np 9
+   6553570 ..  8388608 NTT48 middle Bailey np 10
+   8388609 ..          full
+  short bn (len .. bound): ..159: 112 ..191: 128 ..223: 160 ..319: 192 ..383: 128 ..447: 112 ..511: 96 ..639: 80 ..895: 112 ..1279: 96 ..2047: 112 ..2559: 96 ..8191: 112 ..12287: 16 ..32767: 24 ..40959: 32 ..49151: 24 ..57343: 32 ..65535: 24 ..: 32
+  narrow window (bn .. bound): ..159: 112 ..191: 128 ..223: 160 ..319: 192 ..383: 128 ..447: 112 ..511: 128 ..639: 160 ..895: 128 ..8191: 48 ..12287: 24 ..14335: 32 ..20479: 24 ..24575: 32 ..28671: 40 ..49151: 32 ..57343: 40 ..65535: 32 ..81919: 40 ..131071: 24 ..: 32
