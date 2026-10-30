@@ -98,3 +98,35 @@ W1 memory, v4-1031a / v3 (main-1008), bands 100-300, ~1K, ~3K, ~12K, ~50K, ~200K
   aligned (16 B/limb in every quote; malloc's large blocks are 16 bytes past a page). Writing unaligned outputs
   directly needs the emit's streaming stores reworked.
 - Teams at small sizes: 32 KiB of staging tiles per rank (fixed chunk), W8 1024 limbs about 470 vs W1 138 B/limb.
+
+## Survey: duplicated data and buffers past their lives (2026-10-31, owner: "总体看看有没有因为重复保存或者生存周期失效导致浪费的情况")
+
+`memtrace.cpp` with a library built from `frame_trace.patch` (every take records its call site; at each op's peak the
+live takes are listed): `peaks.txt` (W1 3001, 50021, 1000003; W4 12007, 200003). B per limb at W1 50021 unless noted.
+
+Buffers held but not (yet or any more) in use at the peak:
+
+| where | what | B/limb | ops |
+|---|---|---|---|
+| fp sqrt (`sqrt_run`) | S0, P, W taken before the inverse root, used only after it; the peak is inside the inverse root | 16 | fsqrt, sqrtrem (W1 peak) |
+| rsqrt Halley level | Q, C, PF, H taken with the ladder, first written after the level's middle product (the peak); S, XA dead after it | 24 (rsqrt), 12 inside fsqrt | rsqrt, fsqrt, sqrtrem |
+| integer div / sqrt single | Qe taken before the fp division / root (a grid copy of Z made after it) | 8 | div, sqrtrem (single) |
+| format root | Y (the root's L limbs) taken before the root; z (the fdiv's result) copied into it | 8 | format_int |
+| inv | H sized for every level, unused by stored-spectrum levels (all of them at these sizes) | 4 | inv (and fdiv / divrem through it) |
+| fdiv / fsqrt with y's spectrum | Y dead after its forward unless a linear application folds | 4 | fdiv, fsqrt, format |
+| divrem blocks | P (the estimate) dead during the residue step (scoping it moved the W16 layout: taken back) | 8 | divrem |
+
+The same data in two places:
+
+| where | what | B/limb | ops |
+|---|---|---|---|
+| middle product, PQ16 ring | the whole ring's result R / V, of which only the window is kept (copied out) | 8-16 | mulmid, fdiv, inv, rsqrt, fsqrt, format, sqrt |
+| middle product, fold | x = a mod M, a folded copy of the long operand | 8-16 | the same |
+| fdiv / inv / rsqrt | A = [b_K, 0], XA = [x_K, 0^(n+2)]: copies of the input's window with zero limbs, folded again into x | 8-11 | fdiv, inv, rsqrt, fsqrt, format, divrem |
+| NTT48 product | a copy for outputs that are not 64-byte aligned (in every quote) | 16 (>= 130K) | mul, sqr, mulmid, divrem |
+| divrem residue | X = W mod ring and the product P, then X - P | 9 | divrem |
+| divrem split ring | vf = b mod ring, held over all blocks | 7.5 (W4 200K) | divrem |
+| fp result -> grid | the fp quotient in A, copied to z, copied to Qe / Y | 8 per copy | div, sqrtrem, format |
+
+Not waste: parse's z (added at an offset that overlaps the low part), P(F) in the format root (not one of the tree's
+powers), stored spectra and powers held for later uses (memory for speed), team fork parts (concurrent).
