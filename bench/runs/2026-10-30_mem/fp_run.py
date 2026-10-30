@@ -9,23 +9,26 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from retime import BH, LOCKED, rejected  # noqa: E402
 
-SIDES = {'i': '105f1074a967c135', 'j': '696ff9570d1a1e1f'}
+SIDES = {'v4-1030i': '105f1074a967c135', 'v4-1030j': '696ff9570d1a1e1f', 'v4-1031a': 'c1b7a2f92366e718'}
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('base')
     ap.add_argument('new')
+    ap.add_argument('--versions', default='v4-1030i,v4-1030j', help='the base and the new label')
     ap.add_argument('--width', type=int, required=True)
     ap.add_argument('--quiet', default='')
     ap.add_argument('--tries', type=int, default=4)
     a = ap.parse_args()
-    for side, timers in (('i', a.base), ('j', a.new)):
+    for side, timers in zip(a.versions.split(','), (a.base, a.new)):
+        if timers == '-':   # this side's runs exist already
+            continue
         for t in range(1, a.tries + 1):
             subprocess.run([sys.executable, '-B', str(HERE / 'quiet.py')] + ([a.quiet] if a.quiet else []), check=True)
-            env = dict(os.environ, V4_VER=f'v4-1030{side}', V4_CODE=SIDES[side], ROWS='v4', OPS='inv,div,sqrt',
+            env = dict(os.environ, V4_VER=side, V4_CODE=SIDES[side], ROWS='v4', OPS='inv,div,sqrt',
                        KMIN='1024', KMAX='4194304', MODES='hot')
-            out = subprocess.run([BH, 'run', '--no-cool', '--cpuset', f'w{a.width}', '--name', f'fp-mem-v4-1030{side}-w{a.width}',
+            out = subprocess.run([BH, 'run', '--no-cool', '--cpuset', f'w{a.width}', '--name', f'fp-mem-{side}-w{a.width}',
                                   '--tag', 'mem-1030', '--', f'{timers}/fpbench.L1', f'{timers}/fpbench.L2', 'time'],
                                  env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
             m = re.search(r'\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b', out)

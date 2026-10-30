@@ -1,0 +1,77 @@
+{
+ "name": "parse_fraction-v4-1030i-w16",
+ "operations": [
+  "parse_fraction"
+ ],
+ "driver": "/tmp/claude-1000/-home-dev-bigint-libsbn-v3-u52/fb056836-322c-4d49-ad98-05a81dc42c9b/scratchpad/drv-base/perf_radix_v4",
+ "impls": {
+  "v4.parse": {
+   "lib": "libsbn",
+   "ver": "v4-1030i",
+   "code": "105f1074a967c135",
+   "desc": "libsbn v4, branch radix 69af61b5 rebuilt (code 105f1074a967c135; the source of v4-1030h, only the debug paths differ): the base of the memory work (bench/runs/2026-10-30_mem)",
+   "arena": false,
+   "min": 4096,
+   "max": 1048576,
+   "model": [
+    [
+     1,
+     4e-07
+    ],
+    [
+     16,
+     5.5e-07
+    ],
+    [
+     1024,
+     5.77e-05
+    ],
+    [
+     8192,
+     0.000565
+    ],
+    [
+     65536,
+     0.00641
+    ],
+    [
+     1048576,
+     0.16
+    ],
+    [
+     16777216,
+     2.5
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh-w16",
+   "protocol": "fresh_operation",
+   "workers": 16,
+   "cpuset": "w16",
+   "impls": [
+    "v4.parse"
+   ]
+  }
+ ],
+ "grid": {
+  "min": 4096,
+  "max": 1048576,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261017,
+ "budget_s": 1800,
+ "method_key": "parse_fraction-v4-1030d-mt",
+ "method_budget_s": 1200,
+ "tags": [
+  "mem-1030"
+ ],
+ "oracle": "residue",
+ "point_procs": 3,
+ "layouts": 8,
+ "driver_cpus_env": true
+}
