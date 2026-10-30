@@ -71,7 +71,7 @@ status ntt48_query_candidate(size_t an, size_t bn, bool square, unsigned np, boo
 // Fold-back (2026-10-23): the Flat ring of np primes just below the total, c = M2 * T / 8 limbs for the largest
 // power-of-two M2 with c < an + bn, an, bn <= c and k = an + bn - c below the longer operand (fold_bnm1's condition):
 // P mod (2^(64c) - 1) at full length. Unsupported when no ring fits. ntt48_ring_limbs(p) is c.
-status ntt48_query_fold(size_t an, size_t bn, bool square, unsigned np, ntt48_plan &) noexcept;
+status ntt48_query_fold(size_t an, size_t bn, bool square, unsigned np, ntt48_plan &, unsigned width = 1) noexcept;
 inline size_t ntt48_ring_limbs(const ntt48_plan &p) noexcept { return (size_t(1) << p.row_log) * p.trunk_bits / 8; }
 
 // The middle product's ring (docs/design/mulmid.md): the smallest Flat ring of np primes with c >= min_ring limbs

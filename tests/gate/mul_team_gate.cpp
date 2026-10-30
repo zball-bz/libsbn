@@ -37,7 +37,7 @@ std::atomic<unsigned> part_failures{0};
 gate::rng R(0x7ea3a11);
 sbn4::region reg;
 sbn4::team *teams[5];  // by width (2, 4 when the gate has the CPUs)
-unsigned routes[6], checked, on_team[6], quotes, leaner, wider;   // by mul_tier (blocked: 5)
+unsigned routes[6], checked, on_team[6], quotes, leaner, wider, team_folds;   // by mul_tier (blocked: 5)
 uint8_t *guard = nullptr;   // a frame of exactly a quote ends at guard + guard_room, a PROT_NONE page
 constexpr size_t guard_room = size_t(1) << 28;
 
@@ -109,6 +109,7 @@ void quoted(size_t an, size_t bn, bool square, unsigned w, unsigned pattern) {
     CHECK_MSG(r == want && f.used() == 0, "fresh in the quote w%u %zu x %zu", w, an, bn);
     CHECK(sbn4::mul_describe(p).width == (p.width > 1 ? p.width : 1));
     if (p.width > 1) ++wider;
+    team_folds += p.width > 1 && sbn4::mul_describe(p).algorithm == sbn4::plan::mul_algorithm::ntt48_fold;
     if (!p.frame_bytes) return;
     mul_plan s;
     CHECK_MSG(mul_query(an, bn, square, {p.frame_bytes, w}, s).ok() && !std::memcmp(&s, &p, sizeof p),
@@ -247,7 +248,9 @@ int main() {
     CHECK(guard != MAP_FAILED && mprotect(guard + guard_room, 4096, PROT_NONE) == 0);
     for (unsigned w = 2; w <= 4; w *= 2) {
         if (!teams[w]) continue;
-        for (size_t n : {1100ul, 2774ul, 8555ul, 19484ul, 37316ul, 71468ul}) {
+        // 94300: a linear Flat plan just past its slots' doubling, folded back onto the ring on the team (plan/mul.cpp
+        // ntt48_quote, from ntt48_team_fold_min limbs)
+        for (size_t n : {1100ul, 2774ul, 8555ul, 19484ul, 37316ul, 71468ul, 94300ul}) {
             quoted(n, n, false, w, pattern++);
             quoted(n, n, true, w, pattern++);
         }
@@ -260,6 +263,7 @@ int main() {
                 for (int ones = 0; ones < 2; ++ones)
                     if (teams[w]) rows_case(k, w, sq, ones);
     CHECK(rows_checked >= 52 || !teams[4]);
+    CHECK(team_folds > 0 || !teams[4]);   // the NTT48 fold on a team ran
     size_t stack_used = 0;   // the workers' stacks after every product above (painted at creation)
     for (unsigned w = 2; w <= 4; w *= 2)
         for (unsigned r = 1; teams[w] && r < w; ++r) stack_used = std::max(stack_used, sbn4::team_stack_used(teams[w], r));
@@ -274,8 +278,8 @@ int main() {
     CHECK(part_failures.load() == 0);
     std::printf("mul_team_gate: %u cpus, %u team products byte-identical (routes: pq16 %u, fold %u, blocked %u, others %u; "
                 "ran regions: pq16 %u, fold %u, blocked %u); %u quotes (%u on a team, %u lean steps); %u row-block low "
-                "products; worker stack %zu bytes; %.2f s\n",
+                "products; worker stack %zu bytes; %u NTT48 folds on a team; %.2f s\n",
                 unsigned(cpus.size()), checked, routes[2], routes[4], routes[5], routes[0] + routes[1] + routes[3], on_team[2],
-                on_team[4], on_team[5], quotes, wider, leaner, rows_checked, stack_used, gate::seconds() - t0);
+                on_team[4], on_team[5], quotes, wider, leaner, rows_checked, stack_used, team_folds, gate::seconds() - t0);
     return gate::finish("mul_team_gate");
 }

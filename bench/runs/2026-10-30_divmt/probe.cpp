@@ -19,6 +19,9 @@
 #include <string>
 #include <vector>
 
+#ifdef NTT48_FOLD_KNOB
+namespace sbn4::plan { extern unsigned ntt48_team_fold_probe; }   // the measurement's library knob (removed): 1 no fold on teams
+#endif
 using namespace sbn4;
 static double now() { return std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 static uint64_t rs = 0x9e3779b97f4a7c15ull;
@@ -199,12 +202,19 @@ int main(int argc, char **argv) {
                 if (!fp::inv(ex, o, zz.data(), fp::fx{b.data(), int64_t(nb), uint64_t(nb)}, -64 * int64_t(nb + s + 2)).ok()) std::abort();
             });
             const double t_est = bench([&] { if (!mul(ex, zz.data(), a.data(), s + 3, b.data(), s + 2).ok()) std::abort(); });
-            std::printf("steps\t%u\t%zu\t%s s %llu t %llu res %u ring %llu (%.3f nb)", w, nb, plan::div_method_name(plan::div_method(dp.method)),
-                        (unsigned long long)di.s, (unsigned long long)di.t, unsigned(di.residue), (unsigned long long)di.ring,
-                        double(di.ring) / double(nb));
+            const plan::mul_rule erule{&plan::default_tuning(), tm ? w : 1u, false};
+            const double t_estr = bench([&] { plan::mul_by_rule(ex, zz.data(), a.data(), s + 3, b.data(), s + 2, false, erule); });
+            const double t_prep = bench([&] {
+                frame_scope scope(reg.stack());
+                (void)plan::residue_prepare(dp.res, ex, b.data(), nb);
+            });
+            std::printf("steps\t%u\t%zu\t%s s %llu t %llu yspec %d res %u ring %llu (%.3f nb)", w, nb,
+                        plan::div_method_name(plan::div_method(dp.method)), (unsigned long long)di.s, (unsigned long long)di.t,
+                        int(di.yspec), unsigned(di.residue), (unsigned long long)di.ring, double(di.ring) / double(nb));
             if (di.residue == plan::residue_kind::ntt48_ring)
                 std::printf(" np %u row_log %u trunk %u", unsigned(dp.res.nt.np), unsigned(dp.res.nt.row_log), unsigned(dp.res.nt.trunk_bits));
-            std::printf("\tall %.0f\tresidue %.0f\tinv %.0f\test %.0f\n", t_all, t_res, t_inv, t_est);
+            std::printf("\tall %.0f\tresidue %.0f\tinv %.0f\test %.0f\test_by_rule %.0f\tprepare %.0f\n", t_all, t_res, t_inv, t_est,
+                        t_estr, t_prep);
             std::fflush(stdout);
         }
         if (tm) team_destroy(tm);
@@ -267,6 +277,43 @@ int main(int argc, char **argv) {
         if (tm) team_destroy(tm);
         return 0;
     }
+    if (std::string(argv[1]) == "mulw") {   // probe mulw W N...: n x n by sbn4::mul, its route and ranks
+        for (int i = 3; i < argc; ++i) {
+            const size_t n = size_t(std::strtoull(argv[i], nullptr, 10));
+            std::vector<limb> a(n), b(n), z(2 * n);
+            for (auto &v : a) v = rnd();
+            for (auto &v : b) v = rnd();
+#ifdef NTT48_FOLD_KNOB
+            if (std::getenv("FOLDAB")) {   // the one-rank fold table on the team (1) against none (0), interleaved
+                double tt[2] = {};
+                const char *alg[2] = {"", ""};
+                for (int pass = 0; pass < 3; ++pass)
+                    for (unsigned m = 0; m < 2; ++m) {
+                        plan::ntt48_team_fold_probe = m;
+                        plan::mul_plan mq;
+                        if (plan::mul_query(n, n, false, plan::mul_limits{0, tm ? w : 1u}, mq).ok())
+                            alg[m] = plan::mul_algorithm_name(plan::mul_describe(mq).algorithm);
+                        const double v = bench([&] { if (!mul(ex, z.data(), a.data(), n, b.data(), n).ok()) std::abort(); });
+                        if (!pass || v < tt[m]) tt[m] = v;
+                    }
+                plan::ntt48_team_fold_probe = 0;
+                std::printf("foldab\t%u\t%zu\tnew %s %.0f\tno-fold %s %.0f\tnew/no %.3f\n", w, n, alg[0], tt[0], alg[1], tt[1], tt[0] / tt[1]);
+                std::fflush(stdout);
+                continue;
+            }
+#endif
+            plan::mul_plan mp;
+            const bool ok = plan::mul_query(n, n, false, plan::mul_limits{0, tm ? w : 1u}, mp).ok();
+            const plan::mul_info d = ok ? plan::mul_describe(mp) : plan::mul_info{};
+            const double t = bench([&] { if (!mul(ex, z.data(), a.data(), n, b.data(), n).ok()) std::abort(); });
+            std::printf("mulw\t%u\t%zu\t%s x%u np %u ring %llu bits %u slots %u (%.3f n) cols %u\t%.0f\n", w, n,
+                        plan::mul_algorithm_name(d.algorithm), d.width, d.np, (unsigned long long)d.ring, d.bits, d.transform,
+                        double(d.transform) * d.bits / 64.0 / double(2 * n), d.columns, t);
+            std::fflush(stdout);
+        }
+        if (tm) team_destroy(tm);
+        return 0;
+    }
     if (std::string(argv[1]) == "fdiv") {   // probe fdiv W N ITERS: fp::div of the 1.7 n / 0.7 n shape alone (for perf)
         const size_t n = size_t(std::strtoull(argv[3], nullptr, 10)), nb = n * 7 / 10, na = n * 17 / 10;
         std::vector<limb> a(na), b(nb), zz(4 * n + 64);
@@ -289,13 +336,16 @@ int main(int argc, char **argv) {
         for (auto &v : a) v = rnd();
         for (auto &v : b) v = rnd();
         b[nb - 1] |= limb(1) << 63;
+        const bool rem = std::getenv("REM") != nullptr;   // REM: with the remainder (divrem), the dispatch's plan
+        std::vector<limb> rr(nb);
         plan::div_plan dp;
-        if (!plan::div_query_method(na, nb, plan::residue_want::quotient, plan::div_method::blocks, 0, plan::mul_limits{0, tm ? w : 1u}, dp).ok())
+        if (rem ? !plan::div_query(na, nb, plan::residue_want::remainder, plan::mul_limits{0, tm ? w : 1u}, dp).ok()
+                : !plan::div_query_method(na, nb, plan::residue_want::quotient, plan::div_method::blocks, 0, plan::mul_limits{0, tm ? w : 1u}, dp).ok())
             return 5;
         const plan::div_info di = plan::div_describe(dp);
         std::printf("blocks s %llu t %llu residue %u ring %llu yspec %d\n", (unsigned long long)di.s, (unsigned long long)di.t,
                     unsigned(di.residue), (unsigned long long)di.ring, int(di.yspec));
-        for (int i = 0, it = std::atoi(argv[4]); i < it; ++i) plan::div_execute(dp, ex, q.data(), nullptr, a.data(), b.data());
+        for (int i = 0, it = std::atoi(argv[4]); i < it; ++i) plan::div_execute(dp, ex, q.data(), rem ? rr.data() : nullptr, a.data(), b.data());
         if (tm) team_destroy(tm);
         return 0;
     }

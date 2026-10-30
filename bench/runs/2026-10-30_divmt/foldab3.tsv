@@ -1,0 +1,21 @@
+archive build/native/libsbn4.a sha256 b820a3dd1251e526
+foldab	16	47500	new NTT48 fold 147606	no-fold NTT48 Flat 148505	new/no 0.994
+foldab	16	48393	new NTT48 fold 156535	no-fold NTT48 Flat 153605	new/no 1.019
+foldab	16	50000	new NTT48 fold 170214	no-fold NTT48 Flat 158545	new/no 1.074
+foldab	16	94300	new NTT48 fold 274651	no-fold NTT48 Flat 291590	new/no 0.942
+foldab	16	94700	new NTT48 fold 279661	no-fold NTT48 Flat 293491	new/no 0.953
+foldab	16	96785	new NTT48 fold 301311	no-fold NTT48 Flat 301000	new/no 1.001
+foldab	16	98500	new NTT48 fold 306290	no-fold NTT48 Flat 306220	new/no 1.000
+foldab	16	180500	new NTT48 Bailey 599611	no-fold NTT48 Bailey 599251	new/no 1.001
+foldab	16	185364	new NTT48 Bailey 574141	no-fold NTT48 Bailey 575902	new/no 0.997
+foldab	16	189000	new NTT48 Bailey 645049	no-fold NTT48 Bailey 627920	new/no 1.027
+foldab	8	47500	new NTT48 fold 153815	no-fold NTT48 Flat 152505	new/no 1.009
+foldab	8	48393	new NTT48 fold 160635	no-fold NTT48 Flat 155945	new/no 1.030
+foldab	8	50000	new NTT48 fold 172525	no-fold NTT48 Flat 160534	new/no 1.075
+foldab	8	94300	new NTT48 fold 278361	no-fold NTT48 Flat 293891	new/no 0.947
+foldab	8	94700	new NTT48 fold 282540	no-fold NTT48 Flat 295411	new/no 0.956
+foldab	8	96785	new NTT48 fold 304091	no-fold NTT48 Flat 302790	new/no 1.004
+foldab	8	98500	new NTT48 fold 307701	no-fold NTT48 Flat 307550	new/no 1.000
+foldab	8	180500	new NTT48 fold 574852	no-fold NTT48 Flat 687088	new/no 0.837
+foldab	8	185364	new NTT48 fold 614371	no-fold NTT48 Flat 705168	new/no 0.871
+foldab	8	189000	new NTT48 fold 636710	no-fold NTT48 Flat 729726	new/no 0.873
