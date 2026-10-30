@@ -138,6 +138,25 @@ void product(const exec &e, limb *r, const limb *a, size_t an, const limb *b, si
     mul_by_rule(e, r, A, s.an, B, s.bn, false, rule);
 }
 
+// r[0 .. an + bn) = a b by blocks of the longer operand as long as the shorter (each block's shape within s), for a
+// long quotient times a cofactor whose lengths add up to the pair's: r has room for an + bn + 1 limbs.
+void product_blocks(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn, const slot &s,
+                    const mul_rule &rule) noexcept {
+    if (an < bn) std::swap(a, b), std::swap(an, bn);
+    if (an <= s.an && bn <= s.bn) return product(e, r, a, an, b, bn, s, rule);
+    SBN4_INVARIANT(bn <= s.an && bn <= s.bn, "gcd: a block product's shorter side within its slot");
+    frame_scope scope(e.stack);
+    limb *t = e.stack.take<limb>(s.an + s.bn + 1);
+    std::memset(r, 0, (an + bn) * sizeof(limb));
+    for (size_t j = 0; j < an; j += bn) {
+        const size_t l = std::min(bn, an - j);
+        product(e, t, a + j, l, b, bn, s, rule);
+        const limb c = core::add_n(r + j, r + j, t, l + bn);
+        SBN4_INVARIANT(!c || j + l + bn < an + bn, "gcd: a block product's carry within the result");
+        if (c) core::add_1(r + j + l + bn, an + bn - j - l - bn, c);
+    }
+}
+
 // ---- reduction matrices ----
 
 // Entry limbs of an n-limb HGCD's matrix: at most ceil(n / 2) - 1 (GMP's hgcd_matrix_init), two more for the growth of
@@ -171,13 +190,16 @@ struct level {
     slot adj1, adj2, upd, mul;
 };
 
+// The no-op observer (the GCD and the extended GCD) and the Jacobi state's.
+using core::gcd::jacobi_observer;
+using core::gcd::no_observer;
+
 struct engine {
     const exec &e;
     mul_rule rule;
     size_t leaf;
     unsigned depths = 0;
     level lv[max_depth];
-    slot outer_adj, outer_upd;   // the outer loop's adjustment (M of the top half), unused update
 
     engine(const exec &ex, const mul_rule &r, size_t leaf_, size_t top) noexcept : e(ex), rule(r), leaf(leaf_) {
         size_t n = top;
@@ -198,14 +220,17 @@ struct engine {
     // ---- quotes, mirroring the execution below ----
 
     static uint64_t result_bytes(const slot &s) noexcept { return limbs_bytes(s.an + s.bn + 1); }
+    // A division of at most n limbs by at least... (the schoolbook's; plan::fdiv_residue only within the room).
+    static uint64_t divide_bytes(size_t n) noexcept {
+        return limbs_bytes(n + 2) + limbs_bytes(n) + limbs_bytes(core::div_school_work(n));
+    }
     uint64_t step_bytes(unsigned k) const noexcept {
         const size_t n = lv[k].n;
-        const uint64_t divide = limbs_bytes(n) + limbs_bytes(core::div_school_work(n));
         const uint64_t update = result_bytes(lv[k].upd) + slot_bytes(lv[k].upd);
-        return limbs_bytes(n + 1) + std::max(divide, update);
+        return std::max(divide_bytes(n), limbs_bytes(n + 2) + update);
     }
-    uint64_t adjust_bytes(const slot &s) const noexcept { return 2 * result_bytes(s) + slot_bytes(s); }
-    uint64_t mul_bytes(const slot &s) const noexcept { return 3 * result_bytes(s) + slot_bytes(s); }
+    static uint64_t adjust_bytes(const slot &s) noexcept { return 2 * result_bytes(s) + slot_bytes(s); }
+    static uint64_t mul_bytes(const slot &s) noexcept { return 3 * result_bytes(s) + slot_bytes(s); }
     uint64_t node_bytes(unsigned k) const noexcept {
         const level &L = lv[k];
         if (L.n <= leaf || k + 1 >= depths) return step_bytes(k);
@@ -215,7 +240,7 @@ struct engine {
         return std::max({child, adjust_bytes(L.adj1), step_bytes(k), second});
     }
     uint64_t stack_need() const noexcept {
-        uint64_t s = std::max(outer_adj.need.stack, outer_upd.need.stack);
+        uint64_t s = 0;
         for (unsigned k = 0; k < depths; ++k)
             s = std::max({s, lv[k].adj1.need.stack, lv[k].adj2.need.stack, lv[k].upd.need.stack, lv[k].mul.need.stack});
         return s;
@@ -321,13 +346,17 @@ struct engine {
 
     // ---- division ----
 
-    // q[0 .. bn - an + 1) = floor(b / a), r[0 .. an) = b mod a (an >= 3, a[an - 1] != 0, bn >= an): plan::fdiv_residue
-    // for a long quotient where the frame's room holds its plan, else the schoolbook.
+    // q = floor(b / a) (room for bn - an + 2 limbs; with a of one or two limbs q takes bn limbs, the top ones zero),
+    // r[0 .. an) = b mod a (a[an - 1] != 0, bn >= an): a short divisor by core::div_short; plan::fdiv_residue for a long
+    // quotient where the frame's room holds its plan; else the schoolbook.
     void divide(limb *q, limb *r, const limb *b, size_t bn, const limb *a, size_t an) const noexcept {
-        const size_t qn = bn - an + 1;
-        if (qn > 32 && an > 32 &&
-            fdiv_residue(e, q, r, b, bn, a, an, residue_want::remainder, *rule.tu).ok())
+        if (an <= 2) {
+            std::memset(r, 0, an * sizeof(limb));
+            core::div_short(q, r, b, bn, 0, a, an);
             return;
+        }
+        const size_t qn = bn - an + 1;
+        if (qn > 32 && an > 32 && fdiv_residue(e, q, r, b, bn, a, an, residue_want::remainder, *rule.tu).ok()) return;
         frame_scope scope(e.stack);
         limb *work = e.stack.take<limb>(core::div_school_work(an));
         // R = b's top an - 1 limbs (below a), N = the rest.
@@ -336,22 +365,29 @@ struct engine {
         core::div_school(q, r, b, qn, a, an, work);
     }
 
-    // ---- the HGCD ----
-
-    // One reduction of a, b (n limbs, top limb of one nonzero) that keeps both above s limbs (GMP gcd_subdiv_step with
-    // s > 0 and the HGCD hook): a subtraction, then a division of the larger by the smaller, each quotient into M. The
-    // new length, 0 when none is possible.
-    size_t subdiv(limb *ap, limb *bp, size_t n, size_t s, matrix &M, unsigned k) const noexcept {
+    // One reduction of a, b (n limbs, the top limb of one nonzero), GMP gcd_subdiv_step: a subtraction, then a division
+    // of the larger by the smaller, each quotient to the hook (hook.quotient(q, qn, d): b -= q a for d = 0, a -= q b for
+    // d = 1; q may have top zeros, even be zero). s > 0: both stay above s limbs, 0 when no reduction is possible.
+    // s = 0: 0 when the GCD is found (hook.found(g, gn, d, q, qn): d = -1 when a = b at the start; q the last
+    // quotient or null).
+    template <class Hook>
+    size_t subdiv(limb *ap, limb *bp, size_t n, size_t s, Hook &hook) const noexcept {
         size_t an = norm(ap, n), bn = norm(bp, n);
         unsigned swapped = 0;
         if (an == bn) {
             const int c = compare(ap, bp, an);
-            if (!c) return 0;
+            if (!c) {
+                if (!s) hook.found(ap, an, -1, nullptr, 0);
+                return 0;
+            }
             if (c > 0) std::swap(ap, bp), swapped ^= 1;
         } else if (an > bn) {
             std::swap(ap, bp), std::swap(an, bn), swapped ^= 1;
         }
-        if (an <= s) return 0;
+        if (an <= s) {
+            if (!s) hook.found(bp, bn, int(swapped ^ 1), nullptr, 0);
+            return 0;
+        }
         SBN4_INVARIANT(!sub(bp, bp, bn, ap, an), "gcd: the larger minus the smaller");
         bn = norm(bp, bn);
         if (bn <= s) {   // undo
@@ -362,16 +398,20 @@ struct engine {
         const limb one = 1;
         if (an == bn) {
             const int c = compare(ap, bp, an);
-            update_q(M, &one, 1, swapped, lv[k].upd);
-            if (!c) return 0;
+            if (!c) {
+                if (s) hook.quotient(&one, 1, swapped);
+                else hook.found(bp, bn, int(swapped), nullptr, 0);
+                return 0;
+            }
+            hook.quotient(&one, 1, swapped);
             if (c > 0) std::swap(ap, bp), swapped ^= 1;
         } else {
-            update_q(M, &one, 1, swapped, lv[k].upd);
+            hook.quotient(&one, 1, swapped);
             if (an > bn) std::swap(ap, bp), std::swap(an, bn), swapped ^= 1;
         }
         frame_scope scope(e.stack);
         const size_t qn = bn - an + 1;
-        limb *q = e.stack.take<limb>(qn + 1);
+        limb *q = e.stack.take<limb>(qn + 2);
         {
             frame_scope work(e.stack);
             limb *r = e.stack.take<limb>(an);
@@ -379,7 +419,12 @@ struct engine {
             std::memcpy(bp, r, an * sizeof(limb));
         }
         bn = norm(bp, an);
-        if (bn <= s) {   // the quotient is one too large: add a back
+        if (bn <= s) {
+            if (!s) {
+                hook.found(ap, an, int(swapped), q, qn);
+                return 0;
+            }
+            // The quotient is one too large: add a back.
             if (bn) {
                 const limb cy = add(bp, ap, an, bp, bn);
                 if (cy) bp[an++] = cy;
@@ -388,18 +433,35 @@ struct engine {
             }
             SBN4_INVARIANT(!core::sub_1(q, qn, 1), "gcd: a decremented quotient");
         }
-        const size_t qt = norm(q, qn);
-        if (qt) update_q(M, q, qt, swapped, lv[k].upd);
+        hook.quotient(q, qn, swapped);
         return an;
     }
 
+    // ---- the HGCD ----
+
+    template <class Obs>
+    struct hgcd_hook {
+        const engine &E;
+        matrix &M;
+        unsigned k;
+        Obs obs;
+        void quotient(const limb *q, size_t qn, unsigned d) const noexcept {
+            qn = norm(q, qn);
+            if (!qn) return;
+            obs(d, q[0]);
+            E.update_q(M, q, qn, d, E.lv[k].upd);
+        }
+        void found(const limb *, size_t, int, const limb *, size_t) const noexcept {}
+    };
+
     // One step of the HGCD at depth k (GMP hgcd_step): a Lehmer head on the top two limbs, else subdiv.
-    size_t step(size_t n, limb *a, limb *b, size_t s, matrix &M, unsigned k) const noexcept {
+    template <class Obs>
+    size_t step(size_t n, limb *a, limb *b, size_t s, matrix &M, unsigned k, Obs obs) const noexcept {
         const limb mask = a[n - 1] | b[n - 1];
         SBN4_INVARIANT(mask, "gcd: a step's top limb");
         limb ah, al, bh, bl;
         if (n == s + 1) {
-            if (mask < 4) return subdiv(a, b, n, s, M, k);
+            if (mask < 4) goto subtract;
             ah = a[n - 1], al = a[n - 2], bh = b[n - 1], bl = b[n - 2];
         } else if (mask >> 63) {
             ah = a[n - 1], al = a[n - 2], bh = b[n - 1], bl = b[n - 2];
@@ -410,31 +472,36 @@ struct engine {
             bh = (b[n - 1] << sh) | (b[n - 2] >> (64 - sh));
             bl = (b[n - 2] << sh) | (b[n - 3] >> (64 - sh));
         }
-        word_matrix H;
-        if (core::gcd::head_matrix<33>(ah, al, bh, bl, &H)) {
-            mul_1(M, H);
-            return core::gcd::rows_reduce(a, b, n, H, core::gcd::leaf_split(n));
+        {
+            word_matrix H;
+            if (core::gcd::head_matrix<33>(ah, al, bh, bl, &H, obs)) {
+                mul_1(M, H);
+                return core::gcd::rows_reduce(a, b, n, H, core::gcd::leaf_split(n));
+            }
         }
-        return subdiv(a, b, n, s, M, k);
+    subtract:
+        hgcd_hook<Obs> hook{*this, M, k, obs};
+        return subdiv(a, b, n, s, hook);
     }
 
     // Reduce a, b (n limbs at depth k, in place) while both keep more than s = n / 2 + 1 limbs (GMP hgcd: until their
-    // difference fits s); M (the caller's, room for an n-limb HGCD) accumulates the reduction from the right. The new
-    // length, 0 when no reduction was possible.
-    size_t hgcd(limb *a, limb *b, size_t n, matrix &M, unsigned k) const noexcept {
+    // difference fits s); M (the caller's, room for an n-limb HGCD) accumulates the reduction from the right, obs sees
+    // every quotient in order. The new length, 0 when no reduction was possible.
+    template <class Obs>
+    size_t hgcd(limb *a, limb *b, size_t n, matrix &M, unsigned k, Obs obs) const noexcept {
         const size_t s = n / 2 + 1;
         if (n <= s) return 0;
         bool success = false;
         size_t nn;
         if (n > leaf && k + 1 < depths) {
             const size_t n2 = (3 * n) / 4 + 1, p = n / 2;
-            nn = hgcd(a + p, b + p, n - p, M, k + 1);
+            nn = hgcd(a + p, b + p, n - p, M, k + 1, obs);
             if (nn) {
                 n = adjust(M, p + nn, a, b, p, lv[k].adj1);
                 success = true;
             }
             while (n > n2) {
-                nn = step(n, a, b, s, M, k);
+                nn = step(n, a, b, s, M, k, obs);
                 if (!nn) return success ? n : 0;
                 n = nn;
                 success = true;
@@ -443,7 +510,7 @@ struct engine {
                 const size_t p2 = 2 * s - n + 1;
                 frame_scope scope(e.stack);
                 matrix M1 = new_matrix(e.stack, matrix_limbs(lv[k + 1].n));
-                nn = hgcd(a + p2, b + p2, n - p2, M1, k + 1);
+                nn = hgcd(a + p2, b + p2, n - p2, M1, k + 1, obs);
                 if (nn) {
                     n = adjust(M1, p2 + nn, a, b, p2, lv[k].adj2);
                     mul(M, M1, lv[k].mul);
@@ -452,7 +519,7 @@ struct engine {
             }
         }
         for (;;) {
-            nn = step(n, a, b, s, M, k);
+            nn = step(n, a, b, s, M, k, obs);
             if (!nn) return success ? n : 0;
             n = nn;
             success = true;
@@ -460,75 +527,39 @@ struct engine {
     }
 };
 
-// ---- the outer loop ----
-
-// The outer loop's sizes: the pair after the first remainder has N limbs.
-struct outer_shape {
-    size_t N;        // the pair's limbs
-    size_t qn;       // the first remainder's quotient limbs (0: balanced)
-    size_t top;      // the top half's HGCD size
-};
-
-outer_shape outer_of(size_t na, size_t nb) noexcept {
-    const size_t N = std::min(na, nb);
-    return {N, na == nb ? 0 : std::max(na, nb) - N + 1, N - N / 2};
-}
+// ---- shapes, quotes ----
 
 mul_rule rule_of(const gcd_plan &p, const tuning &tu) noexcept { return mul_rule{&tu, p.threads, false}; }
 
-// The division's frame for the first remainder (0 when it takes the schoolbook).
+// The longer operand's first remainder: the division's frame (0 when it takes the schoolbook) or the schoolbook's work,
+// whichever is more, and the quotient.
 uint64_t first_remainder_bytes(size_t na, size_t nb, unsigned threads, const tuning &tu) noexcept {
     if (na < nb) std::swap(na, nb);
-    if (na == nb || nb <= 2) return 0;
-    div_plan d;
-    const status st = div_query(na, nb, residue_want::remainder, mul_limits{0, threads}, d, tu);
-    return st.ok() ? d.frame_bytes : 0;
+    if (na == nb) return 0;
+    uint64_t d = 0;
+    if (nb > 2) {
+        div_plan p;
+        if (div_query(na, nb, residue_want::remainder, mul_limits{0, threads}, p, tu).ok()) d = p.frame_bytes;
+    }
+    return limbs_bytes(na - nb + 2) + std::max(d, limbs_bytes(core::div_school_work(nb)));
 }
 
-// The loop's takes above the pair: the top half's matrix with its HGCD or adjustment, an exact step, the terminal.
-uint64_t hgcd_loop_bytes(const engine &g, size_t N, size_t finish) noexcept {
-    const uint64_t terminal = limbs_bytes(core::gcd::small_work(std::min(N, finish), std::min(N, finish)));
-    if (N <= finish) return terminal;
-    const uint64_t outer_step = limbs_bytes(N + 1) + limbs_bytes(N) + limbs_bytes(core::div_school_work(N));
-    const uint64_t body = matrix_bytes(matrix_limbs(N - N / 2)) +
-                          std::max(g.node_bytes(0), g.adjust_bytes(g.outer_adj));
-    return std::max({body, outer_step, terminal});
-}
-
-// GMP gcd_subdiv_step with s = 0 and the GCD hook: one subtraction and one division of the larger by the smaller.
-// The new length, or 0 with the GCD's limbs in *gp, *gn.
-size_t outer_step(const engine &g, limb *ap, limb *bp, size_t n, const limb **gp, size_t *gn) noexcept {
-    size_t an = norm(ap, n), bn = norm(bp, n);
-    if (!an || !bn) {
-        *gp = an ? ap : bp, *gn = an | bn;
-        return 0;
+// The first remainder of the longer by the shorter into r (nb limbs): fdiv_residue within the room, else the
+// schoolbook (a short divisor: div_short).
+void first_remainder(const exec &e, limb *r, const limb *a, size_t na, const limb *b, size_t nb,
+                     const tuning &tu) noexcept {
+    frame_scope scope(e.stack);
+    limb *q = e.stack.take<limb>(na - nb + 2);   // a short divisor's quotient takes na limbs: at most na - nb + 2
+    if (nb <= 2) {
+        std::memset(r, 0, nb * sizeof(limb));
+        core::div_short(q, r, a, na, 0, b, nb);
+        return;
     }
-    if (an == bn) {
-        const int c = compare(ap, bp, an);
-        if (!c) return *gp = ap, *gn = an, 0;
-        if (c > 0) std::swap(ap, bp);
-    } else if (an > bn) {
-        std::swap(ap, bp), std::swap(an, bn);
-    }
-    SBN4_INVARIANT(!sub(bp, bp, bn, ap, an), "gcd: the larger minus the smaller");
-    bn = norm(bp, bn);
-    if (an == bn) {
-        const int c = compare(ap, bp, an);
-        if (!c) return *gp = ap, *gn = an, 0;
-        if (c > 0) std::swap(ap, bp);
-    } else if (an > bn) {
-        std::swap(ap, bp), std::swap(an, bn);
-    }
-    if (an <= 2) {   // one or two limbs: the rest by the small GCD's short paths
-        *gp = nullptr, *gn = 0;
-        return std::max(an, bn);
-    }
-    frame_scope scope(g.e.stack);
-    limb *q = g.e.stack.take<limb>(bn - an + 2), *r = g.e.stack.take<limb>(an);
-    g.divide(q, r, bp, bn, ap, an);
-    std::memcpy(bp, r, an * sizeof(limb));
-    if (!norm(bp, an)) return *gp = ap, *gn = an, 0;
-    return an;
+    if (fdiv_residue(e, q, r, a, na, b, nb, residue_want::remainder, tu).ok()) return;
+    limb *work = e.stack.take<limb>(core::div_school_work(nb));
+    std::memcpy(r, a + (na - nb + 1), (nb - 1) * sizeof(limb));
+    r[nb - 1] = 0;
+    core::div_school(q, r, a, na - nb + 1, b, nb, work);
 }
 
 size_t emit(limb *g, const limb *v, size_t n, size_t low) noexcept {
@@ -538,32 +569,47 @@ size_t emit(limb *g, const limb *v, size_t n, size_t low) noexcept {
     return low + n;
 }
 
+// ---- the GCD's loop ----
+
+struct gcd_found {
+    const limb *g = nullptr;
+    size_t gn = 0;
+    void quotient(const limb *, size_t, unsigned) noexcept {}
+    void found(const limb *gp, size_t n, int, const limb *, size_t) noexcept { g = gp, gn = n; }
+};
+
+// The loop on the pair A, B (N limbs) to the finish: the top half's HGCD (prefix N - N / 2) and its adjustment, an
+// exact step where it fails; the takes above the pair.
+uint64_t gcd_loop_bytes(const engine &g, const slot &adj, size_t N, size_t finish) noexcept {
+    const uint64_t terminal = limbs_bytes(core::gcd::small_work(std::min(N, finish), std::min(N, finish)));
+    if (N <= finish) return terminal;
+    const uint64_t body = matrix_bytes(matrix_limbs(N - N / 2)) + std::max(g.node_bytes(0), engine::adjust_bytes(adj));
+    return std::max({body, engine::divide_bytes(N), terminal});
+}
+
 }  // namespace
 
-static status quote(size_t na, size_t nb, gcd_method m, size_t leaf, size_t finish, const mul_limits &lim,
-                    gcd_plan &out, const tuning &tu) noexcept {
+static status quote_gcd(size_t na, size_t nb, gcd_method m, size_t leaf, size_t finish, const mul_limits &lim,
+                        gcd_plan &out, const tuning &tu) noexcept {
     if (!na || !nb) return unsupported();
     gcd_plan p{};
     p.na = na, p.nb = nb;
     p.threads = lim.threads ? lim.threads : 1;
     p.leaf = uint16_t(leaf), p.finish = uint16_t(finish);
-    p.method = uint8_t(m);
+    p.method = uint8_t(m), p.kind = uint8_t(gcd_kind::gcd);
     if (m == gcd_method::small) {
         if (std::max(na, nb) > gcd_small_max && std::min(na, nb) > 2) return unsupported();
         p.frame_bytes = limbs_bytes(core::gcd::small_work(na, nb));
     } else {
-        const outer_shape o = outer_of(na, nb);
+        const size_t N = std::min(na, nb), top = std::max<size_t>(N - N / 2, 1);
         const mul_rule rule = rule_of(p, tu);
-        // A query engine: its exec is never used.
         frame none;
-        const exec ex{none};
-        engine g(ex, rule, leaf, std::max<size_t>(o.top, 1));
-        g.outer_adj = slot_of(o.N / 2, matrix_limbs(o.top), rule);
-        const uint64_t first = o.qn ? limbs_bytes(o.qn + 1) + std::max(first_remainder_bytes(na, nb, p.threads, tu),
-                                                                       limbs_bytes(core::div_school_work(o.N)))
-                                    : 0;
-        p.frame_bytes = 2 * limbs_bytes(o.N + 2) + std::max(first, hgcd_loop_bytes(g, o.N, finish));
-        p.worker_stack_bytes = g.stack_need();
+        const exec ex{none};   // a query's engine: its exec is never used
+        const engine g(ex, rule, leaf, top);
+        const slot adj = slot_of(N / 2, matrix_limbs(top), rule);
+        p.frame_bytes = 2 * limbs_bytes(N + 2) +
+                        std::max(first_remainder_bytes(na, nb, p.threads, tu), gcd_loop_bytes(g, adj, N, finish));
+        p.worker_stack_bytes = std::max(g.stack_need(), adj.need.stack);
     }
     if (lim.memory_bytes && p.frame_bytes > lim.memory_bytes) return insufficient(p.frame_bytes, lim.memory_bytes);
     out = p;
@@ -572,13 +618,13 @@ static status quote(size_t na, size_t nb, gcd_method m, size_t leaf, size_t fini
 
 status gcd_query(size_t na, size_t nb, const mul_limits &lim, gcd_plan &p, const tuning &tu) noexcept {
     const bool small = std::max(na, nb) <= gcd_small_max || std::min(na, nb) <= 2;
-    return quote(na, nb, small ? gcd_method::small : gcd_method::hgcd, gcd_leaf, gcd_finish, lim, p, tu);
+    return quote_gcd(na, nb, small ? gcd_method::small : gcd_method::hgcd, gcd_leaf, gcd_finish, lim, p, tu);
 }
 
 status gcd_query_forced(size_t na, size_t nb, gcd_method m, size_t leaf, size_t finish, const mul_limits &lim,
                         gcd_plan &p, const tuning &tu) noexcept {
     if (leaf < 4 || finish < 8 || finish > gcd_small_max || leaf > 0xffff) return unsupported();
-    return quote(na, nb, m, leaf, finish, lim, p, tu);
+    return quote_gcd(na, nb, m, leaf, finish, lim, p, tu);
 }
 
 size_t gcd_execute(const gcd_plan &p, const exec &e, limb *g, const limb *a, const limb *b,
@@ -586,7 +632,7 @@ size_t gcd_execute(const gcd_plan &p, const exec &e, limb *g, const limb *a, con
     size_t na = p.na, nb = p.nb;
     SBN4_REQUIRE(a[na - 1] && b[nb - 1], "gcd_execute: the queried lengths' top limbs nonzero");
     frame_scope scope(e.stack);
-    // Common low zero limbs leave both operands' Bezout relation alone; they come back in g.
+    // Common low zero limbs: they come back in g.
     size_t low = 0;
     while (low < std::min(na, nb) && !(a[low] | b[low])) ++low;
     a += low, b += low, na -= low, nb -= low;
@@ -598,43 +644,33 @@ size_t gcd_execute(const gcd_plan &p, const exec &e, limb *g, const limb *a, con
     }
     if (na < nb) std::swap(a, b), std::swap(na, nb);
     // The recursion's sizes and slots from the queried shape (the quote's): a smaller actual shape stays within them.
-    const outer_shape o = outer_of(p.na, p.nb);
-    const size_t N = nb;
-    limb *A = e.stack.take<limb>(o.N + 2), *B = e.stack.take<limb>(o.N + 2);
+    const size_t PN = std::min(p.na, p.nb), top = std::max<size_t>(PN - PN / 2, 1);
+    limb *A = e.stack.take<limb>(PN + 2), *B = e.stack.take<limb>(PN + 2);
     const mul_rule rule = rule_of(p, tu);
-    engine eng(e, rule, p.leaf, std::max<size_t>(o.top, 1));
-    eng.outer_adj = slot_of(o.N / 2, matrix_limbs(o.top), rule);
+    const engine eng(e, rule, p.leaf, top);
+    const slot adj = slot_of(PN / 2, matrix_limbs(top), rule);
     std::memcpy(B, b, nb * sizeof(limb));
-    if (na > nb) {   // the first remainder
-        frame_scope first(e.stack);
-        limb *q = e.stack.take<limb>(o.qn + 1);
-        if (!fdiv_residue(e, q, A, a, na, b, nb, residue_want::remainder, tu).ok()) {
-            limb *work = e.stack.take<limb>(core::div_school_work(nb));
-            std::memcpy(A, a + (na - nb + 1), (nb - 1) * sizeof(limb));
-            A[nb - 1] = 0;
-            core::div_school(q, A, a, na - nb + 1, b, nb, work);
-        }
+    if (na > nb) {
+        first_remainder(e, A, a, na, b, nb, tu);
         if (!norm(A, nb)) return emit(g, B, nb, low);
     } else {
         std::memcpy(A, a, na * sizeof(limb));
     }
-    size_t n = N;
+    size_t n = nb;
     while (n > p.finish) {
         if (std::min(norm(A, n), norm(B, n)) <= 2) break;
         const size_t pl = n / 2;
         size_t nn;
         {
             frame_scope body(e.stack);
-            matrix M = new_matrix(e.stack, matrix_limbs(o.top));
-            nn = eng.hgcd(A + pl, B + pl, n - pl, M, 0);
-            if (nn) n = eng.adjust(M, pl + nn, A, B, pl, eng.outer_adj);
+            matrix M = new_matrix(e.stack, matrix_limbs(top));
+            nn = eng.hgcd(A + pl, B + pl, n - pl, M, 0, no_observer{});
+            if (nn) n = eng.adjust(M, pl + nn, A, B, pl, adj);
         }
         if (!nn) {
-            const limb *gv;
-            size_t gn;
-            const size_t m = outer_step(eng, A, B, n, &gv, &gn);
-            if (!m && gv) return emit(g, gv, gn, low);
-            if (!m) break;
+            gcd_found f;
+            const size_t m = eng.subdiv(A, B, n, 0, f);
+            if (!m) return emit(g, f.g, f.gn, low);
             n = m;
         }
     }
@@ -664,6 +700,664 @@ status gcd_one(const exec &e, limb *g, size_t &gn, const limb *a, size_t na, con
     const status st = gcd_query(na, nb, mul_limits{room ? room : 1, e.team.t ? e.team.width : 1u}, p, tu);
     if (!st.ok()) return st;
     gn = gcd_execute(p, e, g, a, b, tu);
+    return ok_status();
+}
+
+// ---- the extended GCD (GMP mpn_gcdext, gcdext_lehmer_n, gcdext_hook, compute_v, gcdext_1; mpz_gcdext) ----
+
+namespace {
+
+// One row of the accumulated reduction's cofactors (GMP's gcdext: the input pair A, B and the reduced pair a, b have
+// a = u1 A (mod B), b = -u0 A (mod B)); room for the pair's limbs + 3, zero above un.
+struct cofactors {
+    limb *u0, *u1;
+    size_t un;
+};
+
+// GMP gcdext_hook: the GCD found (its cofactor the smaller of +u1 and -u0 when a = b), or u0 += q u1 (d = 0; u1 += q
+// u0 for d = 1). A long quotient's product by blocks (the quotient and the cofactor add up to the pair's limbs).
+struct gcdext_hook {
+    const engine &E;
+    cofactors &c;
+    const slot &blocks;
+    limb *tp;              // room for the pair's limbs + 3
+    limb *gp, *up;         // the results when found
+    size_t gn = 0;
+    ptrdiff_t usize = 0;
+
+    void found(const limb *g, size_t n, int d, const limb *, size_t) noexcept {
+        std::memcpy(gp, g, n * sizeof(limb));
+        gn = n;
+        size_t un = c.un;
+        if (d < 0) d = compare(c.u0, c.u1, un) < 0;
+        const limb *u = d ? c.u0 : c.u1;
+        un = norm(u, un);
+        std::memcpy(up, u, un * sizeof(limb));
+        usize = d ? -ptrdiff_t(un) : ptrdiff_t(un);
+    }
+    void quotient(const limb *q, size_t qn, unsigned d) noexcept {
+        limb *u0 = c.u0, *u1 = c.u1;
+        if (d) std::swap(u0, u1);
+        qn = norm(q, qn);
+        if (!qn) return;
+        size_t un = c.un;
+        limb cy;
+        if (qn == 1) {
+            cy = q[0] == 1 ? core::add_n(u0, u0, u1, un) : core::addmul_1(u0, u1, un, q[0]);
+        } else {
+            size_t u1n = norm(u1, un);
+            if (!u1n) return;
+            product_blocks(E.e, tp, q, qn, u1, u1n, blocks, E.rule);
+            u1n += qn;
+            u1n -= tp[u1n - 1] == 0;
+            if (u1n >= un) {
+                cy = add(u0, tp, u1n, u0, un);
+                un = u1n;
+            } else {
+                cy = add(u0, u0, un, tp, u1n);
+            }
+        }
+        u0[un] = cy;
+        c.un = un + (cy > 0);
+    }
+};
+
+// (u0, u1) <- (u0, u1) M (GMP hgcd_mul_matrix_vector): u0 = u00 u0 + u10 u1, u1 = u01 u0 + u11 u1.
+void mul_vector(const engine &E, const matrix &M, cofactors &c, const slot &s) noexcept {
+    frame_scope scope(E.e.stack);
+    const size_t room = s.an + s.bn + 1, un = c.un;
+    limb *t = E.e.stack.take<limb>(room), *r = E.e.stack.take<limb>(room), *w = E.e.stack.take<limb>(room);
+    product(E.e, t, c.u0, un, M.u[0][0], M.n, s, E.rule);
+    product(E.e, r, c.u1, un, M.u[1][0], M.n, s, E.rule);
+    const limb ah = core::add_n(r, r, t, un + M.n);
+    product(E.e, t, c.u1, un, M.u[1][1], M.n, s, E.rule);
+    product(E.e, w, c.u0, un, M.u[0][1], M.n, s, E.rule);
+    const limb bh = core::add_n(c.u1, w, t, un + M.n);
+    std::memcpy(c.u0, r, (un + M.n) * sizeof(limb));
+    size_t n = un + M.n;
+    if (ah | bh) {
+        c.u0[n] = ah;
+        c.u1[n] = bh;
+        ++n;
+    } else {
+        while (n && !(c.u0[n - 1] | c.u1[n - 1])) --n;
+    }
+    c.un = n;
+}
+uint64_t mul_vector_bytes(const slot &s) noexcept { return 3 * engine::result_bytes(s) + slot_bytes(s); }
+
+// GMP mpn_gcdext_1: g = gcd(a, b) = u a + v b (a, b > 0).
+limb gcdext_1(int64_t &up, int64_t &vp, limb a, limb b) noexcept {
+    int64_t u0 = 1, v0 = 0, u1 = 0, v1 = 1;
+    if (a < b) goto divide_by_b;
+    for (;;) {
+        {
+            const limb q = a / b;
+            a -= q * b;
+            if (!a) {
+                up = u1, vp = v1;
+                return b;
+            }
+            u0 -= int64_t(q) * u1;
+            v0 -= int64_t(q) * v1;
+        }
+    divide_by_b : {
+        const limb q = b / a;
+        b -= q * a;
+        if (!b) {
+            up = u0, vp = v0;
+            return a;
+        }
+        u1 -= int64_t(q) * u0;
+        v1 -= int64_t(q) * v0;
+    }
+    }
+}
+
+// GMP gcdext_lehmer_n: g = gcd(a, b) (n limbs, one top limb nonzero; a, b overwritten) and the cofactor u of a (up with
+// room n + 3, usize signed): g = u a + v b. The GCD's limbs returned.
+size_t lehmer_room(size_t n, const slot &blocks) noexcept { return std::max(n + 3, blocks.an + blocks.bn + 1); }
+uint64_t hook_bytes(size_t n, const slot &blocks) noexcept {
+    return std::max(engine::divide_bytes(n), limbs_bytes(n + 2) + engine::result_bytes(blocks) + slot_bytes(blocks));
+}
+uint64_t lehmer_bytes(size_t n, const slot &blocks) noexcept {
+    return 2 * limbs_bytes(n + 3) + limbs_bytes(lehmer_room(n, blocks)) + hook_bytes(n, blocks);
+}
+size_t gcdext_lehmer(const engine &E, limb *gp, limb *up, ptrdiff_t &usize, limb *ap, limb *bp, size_t n,
+                     const slot &blocks) noexcept {
+    frame_scope scope(E.e.stack);
+    limb *u0 = E.e.stack.take<limb>(n + 3), *u1 = E.e.stack.take<limb>(n + 3);
+    limb *tp = E.e.stack.take<limb>(lehmer_room(n, blocks));
+    std::memset(u0, 0, (n + 3) * sizeof(limb));
+    std::memset(u1, 0, (n + 3) * sizeof(limb));
+    u1[0] = 1;
+    cofactors c{u0, u1, 1};
+    gcdext_hook hook{E, c, blocks, tp, gp, up};
+    while (n >= 2) {
+        const limb mask = ap[n - 1] | bp[n - 1];
+        limb ah, al, bh, bl;
+        if (mask >> 63) {
+            ah = ap[n - 1], al = ap[n - 2], bh = bp[n - 1], bl = bp[n - 2];
+        } else if (n == 2) {
+            const unsigned sh = unsigned(__builtin_clzll(mask));
+            ah = (ap[1] << sh) | (ap[0] >> (64 - sh)), al = ap[0] << sh;
+            bh = (bp[1] << sh) | (bp[0] >> (64 - sh)), bl = bp[0] << sh;
+        } else {
+            const unsigned sh = unsigned(__builtin_clzll(mask));
+            ah = (ap[n - 1] << sh) | (ap[n - 2] >> (64 - sh)), al = (ap[n - 2] << sh) | (ap[n - 3] >> (64 - sh));
+            bh = (bp[n - 1] << sh) | (bp[n - 2] >> (64 - sh)), bl = (bp[n - 2] << sh) | (bp[n - 3] >> (64 - sh));
+        }
+        word_matrix H;
+        if (core::gcd::head_matrix<33>(ah, al, bh, bl, &H)) {
+            n = core::gcd::rows_reduce(ap, bp, n, H, core::gcd::small_split(n));
+            const size_t m = c.un + 1;
+            core::gcd::rows_compose(c.u0, c.u1, m, H, core::gcd::small_split(m));
+            c.un += (c.u0[c.un] | c.u1[c.un]) != 0;
+        } else {
+            n = E.subdiv(ap, bp, n, 0, hook);
+            if (!n) {
+                usize = hook.usize;
+                return hook.gn;
+            }
+        }
+    }
+    SBN4_INVARIANT(ap[0] && bp[0], "gcdext: the Lehmer steps end on two nonzero words");
+    size_t un = c.un;
+    if (ap[0] == bp[0]) {
+        gp[0] = ap[0];
+        if (compare(c.u0, c.u1, un) < 0) {
+            un = norm(c.u0, un);
+            std::memcpy(up, c.u0, un * sizeof(limb));
+            usize = -ptrdiff_t(un);
+        } else {
+            un = norm(c.u1, un);
+            std::memcpy(up, c.u1, un * sizeof(limb));
+            usize = ptrdiff_t(un);
+        }
+        return 1;
+    }
+    int64_t u, v;
+    gp[0] = gcdext_1(u, v, ap[0], bp[0]);
+    if (u == 0) {   // v = 1
+        un = norm(c.u0, un);
+        std::memcpy(up, c.u0, un * sizeof(limb));
+        usize = -ptrdiff_t(un);
+        return 1;
+    }
+    if (v == 0) {   // u = 1
+        un = norm(c.u1, un);
+        std::memcpy(up, c.u1, un * sizeof(limb));
+        usize = ptrdiff_t(un);
+        return 1;
+    }
+    bool negate;
+    if (u > 0) {
+        negate = false;
+        v = -v;
+    } else {
+        negate = true;
+        u = -u;
+    }
+    limb uh = core::mul_1(up, c.u1, un, limb(u));
+    const limb vh = core::addmul_1(up, c.u0, un, limb(v));
+    if (uh | vh) {
+        uh += vh;
+        up[un++] = uh;
+        if (uh < vh) up[un++] = 1;
+    }
+    un = norm(up, un);
+    usize = negate ? -ptrdiff_t(un) : ptrdiff_t(un);
+    return 1;
+}
+
+// r = a / b exactly (b's top limb nonzero, an >= bn; r has an - bn + 1 limbs): plan::fdiv_residue within the room, else
+// the schoolbook.
+uint64_t divexact_bytes(size_t an, size_t bn) noexcept {
+    return limbs_bytes(bn) + limbs_bytes(core::div_school_work(bn)) + limbs_bytes(an - bn + 3);
+}
+void divexact(const engine &E, limb *r, const limb *a, size_t an, const limb *b, size_t bn) noexcept {
+    if (bn > 2 && fdiv_residue(E.e, r, nullptr, a, an, b, bn, residue_want::exact, *E.rule.tu).ok()) return;
+    frame_scope scope(E.e.stack);
+    limb *rem = E.e.stack.take<limb>(bn), *q = E.e.stack.take<limb>(an - bn + 3);
+    E.divide(q, rem, a, an, b, bn);
+    std::memcpy(r, q, (an - bn + 1) * sizeof(limb));
+}
+
+// GMP compute_v: |v| = |g - u a| / b (u of signed size usize, v of the opposite sign; a, b of n limbs, b nonzero);
+// vp has room for n + 2 limbs. v's limbs returned (0 for v = 0).
+size_t compute_v_room(size_t n, const slot &s) noexcept { return std::max(2 * n + 2, s.an + s.bn + 1); }
+uint64_t compute_v_bytes(size_t n, const slot &s) noexcept {
+    return limbs_bytes(compute_v_room(n, s)) + std::max(slot_bytes(s), divexact_bytes(2 * n + 1, n));
+}
+size_t compute_v(const engine &E, limb *vp, const limb *ap, const limb *bp, size_t n, const limb *gp, size_t gn,
+                 const limb *up, ptrdiff_t usize, const slot &s) noexcept {
+    frame_scope scope(E.e.stack);
+    size_t size = size_t(usize < 0 ? -usize : usize);
+    const size_t an = norm(ap, n), bn = norm(bp, n);
+    limb *tp = E.e.stack.take<limb>(compute_v_room(n, s));
+    product(E.e, tp, ap, an, up, size, s, E.rule);
+    size += an;
+    if (usize > 0) {   // |v| = (u a - g) / b
+        SBN4_INVARIANT(!sub(tp, tp, size, gp, gn), "gcdext: u a >= g");
+        size = norm(tp, size);
+        if (!size) return 0;
+    } else {   // |v| = (g + |u| a) / b
+        SBN4_INVARIANT(!add(tp, tp, size, gp, gn), "gcdext: g + |u| a fits");
+        size -= tp[size - 1] == 0;
+    }
+    size_t vn = size + 1 - bn;
+    divexact(E, vp, tp, size, bp, bn);
+    vn -= vp[vn - 1] == 0;
+    return vn;
+}
+
+// The extended GCD's shape: the longer operand's limbs L, the shorter's N (the pair), and the HGCD's top part.
+struct ext_shape {
+    size_t L, N, top;
+};
+ext_shape ext_of(size_t na, size_t nb) noexcept {
+    const size_t L = std::max(na, nb), N = std::min(na, nb);
+    return {L, N, std::max<size_t>(N - N / 3, 1)};   // the first step's top N - N / 2, then n - n / 3
+}
+
+// The slots of an extended GCD of shape o (the engine at top o.top).
+struct ext_slots {
+    slot adj, vec, blocks, small_blocks, lehmer_mul, combine, other;
+};
+ext_slots ext_slots_of(const ext_shape &o, size_t finish, const mul_rule &rule) noexcept {
+    const size_t f = std::min(o.N, finish);
+    ext_slots s;
+    s.adj = slot_of(o.N / 2, matrix_limbs(o.top), rule);
+    s.vec = slot_of(o.N + 2, matrix_limbs(o.top), rule);
+    s.blocks = slot_of((o.N + 3) / 2, (o.N + 3) / 2, rule);
+    s.small_blocks = slot_of((f + 3) / 2, (f + 3) / 2, rule);
+    s.lehmer_mul = slot_of(f + 3, f + 3, rule);
+    s.combine = slot_of(f + 3, o.N + 3, rule);
+    s.other = slot_of(o.N, o.L, rule);
+    return s;
+}
+
+// The extended GCD of the pair A, B (n limbs, A the reduced longer operand), the cofactor of A into up (room N + 3):
+// GMP mpn_gcdext from its first hgcd. The GCD's limbs returned.
+size_t gcdext_pair(const engine &E, const ext_slots &S, size_t finish, size_t top, limb *gp, limb *up,
+                   ptrdiff_t &usize, limb *A, limb *B, size_t n) noexcept {
+    if (n <= finish) return gcdext_lehmer(E, gp, up, usize, A, B, n, S.small_blocks);
+    frame_scope scope(E.e.stack);
+    const size_t room = n + 3;
+    limb *u0 = E.e.stack.take<limb>(room), *u1 = E.e.stack.take<limb>(room), *tp = E.e.stack.take<limb>(room);
+    std::memset(u0, 0, room * sizeof(limb));
+    std::memset(u1, 0, room * sizeof(limb));
+    cofactors c{u0, u1, 0};
+    bool first = true;
+    while (n > finish) {
+        const size_t pl = first ? n / 2 : n / 3;
+        size_t nn;
+        {
+            frame_scope body(E.e.stack);
+            matrix M = new_matrix(E.e.stack, matrix_limbs(top));
+            nn = E.hgcd(A + pl, B + pl, n - pl, M, 0, no_observer{});
+            if (nn) {
+                n = E.adjust(M, pl + nn, A, B, pl, S.adj);
+                if (first) {
+                    std::memcpy(u0, M.u[1][0], M.n * sizeof(limb));
+                    std::memcpy(u1, M.u[1][1], M.n * sizeof(limb));
+                    c.un = M.n;
+                    while (!(u0[c.un - 1] | u1[c.un - 1])) --c.un;
+                } else {
+                    mul_vector(E, M, c, S.vec);
+                }
+            }
+        }
+        if (!nn) {
+            if (first) u1[0] = 1, c.un = 1;
+            gcdext_hook hook{E, c, S.blocks, tp, gp, up};
+            n = E.subdiv(A, B, n, 0, hook);
+            if (!n) {
+                usize = hook.usize;
+                return hook.gn;
+            }
+        }
+        first = false;
+    }
+    // A = ... a + ... b, B = u0 a + u1 b; a = u1 A + ... B, b = -u0 A + ... B (|u0|, |u1| <= B / min(a, b)).
+    size_t un = c.un;
+    if (compare(A, B, n) == 0) {
+        std::memcpy(gp, A, n * sizeof(limb));
+        if (compare(u0, u1, un) < 0) {
+            un = norm(u0, un);
+            std::memcpy(up, u0, un * sizeof(limb));
+            usize = -ptrdiff_t(un);
+        } else {
+            un = norm(u1, un);
+            std::memcpy(up, u1, un * sizeof(limb));
+            usize = ptrdiff_t(un);
+        }
+        return n;
+    }
+    if (u0[0] == 0 && un == 1) return gcdext_lehmer(E, gp, up, usize, A, B, n, S.small_blocks);
+    // The rest by Lehmer on copies: g = lu a + lv b = (lu u1 - lv u0) A + (...) B.
+    limb *ca = E.e.stack.take<limb>(n + 2), *cb = E.e.stack.take<limb>(n + 2), *lu = E.e.stack.take<limb>(n + 3);
+    std::memcpy(ca, A, n * sizeof(limb));
+    std::memcpy(cb, B, n * sizeof(limb));
+    ptrdiff_t lus;
+    const size_t gn = gcdext_lehmer(E, gp, lu, lus, ca, cb, n, S.small_blocks);
+    const size_t u0n = norm(u0, un);
+    if (lus == 0) {   // lu = 0: v = g / b = 1, g = -u0 A + (...) B
+        std::memcpy(up, u0, u0n * sizeof(limb));
+        usize = -ptrdiff_t(u0n);
+        return gn;
+    }
+    limb *lv = E.e.stack.take<limb>(n + 2);
+    const size_t lvn = compute_v(E, lv, A, B, n, gp, gn, lu, lus, S.lehmer_mul);
+    const bool negate = lus < 0;
+    const size_t lun = size_t(negate ? -lus : lus), u1n = norm(u1, un);
+    const size_t room2 = S.combine.an + S.combine.bn + 1;
+    limb *P = E.e.stack.take<limb>(room2), *Q = E.e.stack.take<limb>(room2);
+    product(E.e, P, lu, lun, u1, u1n, S.combine, E.rule);
+    un = u1n + lun;
+    un -= P[un - 1] == 0;
+    if (lvn) {
+        product(E.e, Q, lv, lvn, u0, u0n, S.combine, E.rule);
+        size_t vn = u0n + lvn;
+        vn -= Q[vn - 1] == 0;
+        limb cy;
+        if (vn <= un) {
+            cy = add(P, P, un, Q, vn);
+        } else {
+            cy = add(P, Q, vn, P, un);
+            un = vn;
+        }
+        P[un] = cy;
+        un += cy != 0;
+    }
+    std::memcpy(up, P, un * sizeof(limb));
+    usize = negate ? -ptrdiff_t(un) : ptrdiff_t(un);
+    return gn;
+}
+
+uint64_t gcdext_pair_bytes(const engine &E, const ext_slots &S, size_t N, size_t finish) noexcept {
+    const size_t f = std::min(N, finish);
+    const uint64_t lehmer = lehmer_bytes(f, S.small_blocks);
+    if (N <= finish) return lehmer;
+    const uint64_t body = matrix_bytes(matrix_limbs(E.lv[0].n)) +
+                          std::max({E.node_bytes(0), engine::adjust_bytes(S.adj), mul_vector_bytes(S.vec)});
+    const uint64_t step = hook_bytes(N, S.blocks);
+    const uint64_t combine = 2 * engine::result_bytes(S.combine) + slot_bytes(S.combine);
+    const uint64_t tail = 2 * limbs_bytes(f + 2) + limbs_bytes(f + 3) +
+                          std::max(lehmer, limbs_bytes(f + 2) + std::max(compute_v_bytes(f, S.lehmer_mul), combine));
+    return 3 * limbs_bytes(N + 3) + std::max({body, step, tail});
+}
+
+// The other cofactor: t = (g - s A) / B (s of signed size ssize, the cofactor of A; A of an limbs, B of bn), of the
+// opposite sign; t has room for an + 1 limbs. Its limbs returned.
+uint64_t other_bytes(size_t an, size_t bn, const slot &s) noexcept {
+    return limbs_bytes(an + bn + 2) + std::max(slot_bytes(s), divexact_bytes(an + bn + 1, bn));
+}
+size_t other_cofactor(const engine &E, limb *t, const limb *A, size_t an, const limb *B, size_t bn, const limb *g,
+                      size_t gn, const limb *s, ptrdiff_t ssize, const slot &sl) noexcept {
+    if (!ssize) {   // g = B: t = 1
+        t[0] = 1;
+        return 1;
+    }
+    frame_scope scope(E.e.stack);
+    const size_t sn = size_t(ssize < 0 ? -ssize : ssize);
+    limb *x = E.e.stack.take<limb>(an + bn + 2);
+    product(E.e, x, s, sn, A, an, sl, E.rule);
+    size_t xn = sn + an;
+    if (ssize > 0) {   // t = -(s A - g) / B
+        SBN4_INVARIANT(!sub(x, x, xn, g, gn), "gcdext: s A >= g");
+    } else {   // t = (g + |s| A) / B
+        x[xn] = add(x, x, xn, g, gn);
+        ++xn;
+    }
+    xn = norm(x, xn);
+    if (!xn) return 0;
+    divexact(E, t, x, xn, B, bn);
+    return norm(t, xn - bn + 1);
+}
+
+void put(signed_limbs *out, const limb *v, size_t n, bool negative) noexcept {
+    if (!out) return;
+    std::memmove(out->p, v, n * sizeof(limb));
+    out->n = n;
+    out->negative = n && negative;
+}
+
+}  // namespace
+
+static status quote_gcdext(size_t na, size_t nb, unsigned want, gcd_method m, size_t leaf, size_t finish,
+                           const mul_limits &lim, gcd_plan &out, const tuning &tu) noexcept {
+    if (!na || !nb || want > 3) return unsupported();
+    gcd_plan p{};
+    p.na = na, p.nb = nb;
+    p.threads = lim.threads ? lim.threads : 1;
+    p.leaf = uint16_t(leaf), p.finish = uint16_t(m == gcd_method::small ? gcd_small_max : finish);
+    p.method = uint8_t(m), p.kind = uint8_t(gcd_kind::gcdext), p.want = uint8_t(want);
+    const ext_shape o = ext_of(na, nb);
+    if (m == gcd_method::small && o.N > gcd_small_max) return unsupported();
+    const mul_rule rule = rule_of(p, tu);
+    frame none;
+    const exec ex{none};
+    const engine g(ex, rule, leaf, o.top);
+    const ext_slots S = ext_slots_of(o, p.finish, rule);
+    const uint64_t pair = 2 * limbs_bytes(o.N + 2) +
+                          std::max(first_remainder_bytes(na, nb, p.threads, tu), gcdext_pair_bytes(g, S, o.N, p.finish));
+    // the long operand's cofactor s is the computed one; the other from it (mpz_gcdext)
+    const bool other = (na >= nb && (want & gcdext_y)) || (na < nb && (want & gcdext_x));
+    p.frame_bytes = limbs_bytes(o.N + 3) + std::max(pair, other ? limbs_bytes(o.L + 2) + other_bytes(o.L, o.N, S.other) : 0);
+    uint64_t stack = g.stack_need();
+    for (const slot *s : {&S.adj, &S.vec, &S.blocks, &S.small_blocks, &S.lehmer_mul, &S.combine, &S.other})
+        stack = std::max(stack, s->need.stack);
+    p.worker_stack_bytes = stack;
+    if (lim.memory_bytes && p.frame_bytes > lim.memory_bytes) return insufficient(p.frame_bytes, lim.memory_bytes);
+    out = p;
+    return ok_status();
+}
+
+status gcdext_query(size_t na, size_t nb, unsigned want, const mul_limits &lim, gcd_plan &p,
+                    const tuning &tu) noexcept {
+    return quote_gcdext(na, nb, want, std::min(na, nb) <= gcdext_small_max ? gcd_method::small : gcd_method::hgcd,
+                        gcd_leaf, gcdext_finish, lim, p, tu);
+}
+
+status gcdext_query_forced(size_t na, size_t nb, unsigned want, gcd_method m, size_t leaf, size_t finish,
+                           const mul_limits &lim, gcd_plan &p, const tuning &tu) noexcept {
+    if (leaf < 4 || finish < 8 || finish > gcd_small_max || leaf > 0xffff) return unsupported();
+    return quote_gcdext(na, nb, want, m, leaf, finish, lim, p, tu);
+}
+
+size_t gcdext_execute(const gcd_plan &p, const exec &e, limb *g, signed_limbs *x, signed_limbs *y, const limb *a,
+                      const limb *b, const tuning &tu) noexcept {
+    size_t na = p.na, nb = p.nb;
+    SBN4_REQUIRE(a[na - 1] && b[nb - 1], "gcdext_execute: the queried lengths' top limbs nonzero");
+    if (!(p.want & gcdext_x)) x = nullptr;
+    if (!(p.want & gcdext_y)) y = nullptr;
+    // mpz_gcdext: the longer operand's cofactor s is computed (A, the first), the other t = (g - s A) / B.
+    signed_limbs *sx = x, *ty = y;
+    if (na < nb) std::swap(a, b), std::swap(na, nb), std::swap(sx, ty);
+    frame_scope scope(e.stack);
+    const ext_shape o = ext_of(p.na, p.nb);
+    const mul_rule rule = rule_of(p, tu);
+    const engine E(e, rule, p.leaf, o.top);
+    const ext_slots S = ext_slots_of(o, p.finish, rule);
+    limb *s = e.stack.take<limb>(o.N + 3);
+    ptrdiff_t ssize;
+    size_t gn;
+    {
+        frame_scope pair(e.stack);
+        limb *A = e.stack.take<limb>(o.N + 2), *B = e.stack.take<limb>(o.N + 2);
+        std::memcpy(B, b, nb * sizeof(limb));
+        if (na > nb) {
+            first_remainder(e, A, a, na, b, nb, tu);
+            if (!norm(A, nb)) {   // g = B, s = 0
+                std::memcpy(g, B, nb * sizeof(limb));
+                gn = nb, ssize = 0;
+                goto other;
+            }
+        } else {
+            std::memcpy(A, a, na * sizeof(limb));
+        }
+        gn = gcdext_pair(E, S, p.finish, o.top, g, s, ssize, A, B, nb);
+    }
+other:
+    if (ty) {
+        limb *t = e.stack.take<limb>(na + 2);
+        const size_t tn = other_cofactor(E, t, a, na, b, nb, g, gn, s, ssize, S.other);
+        put(ty, t, tn, ssize > 0);
+    }
+    put(sx, s, size_t(ssize < 0 ? -ssize : ssize), ssize < 0);
+    return gn;
+}
+
+status gcdext_one(const exec &e, limb *g, size_t &gn, signed_limbs *x, signed_limbs *y, const limb *a, size_t na,
+                  const limb *b, size_t nb, const tuning &tu) noexcept {
+    na = norm(a, na), nb = norm(b, nb);
+    if (!na || !nb) {   // mpz_gcdext: g = |the other|, its cofactor 1, the zero's 0
+        const limb one = 1;
+        gn = na | nb;
+        if (gn) std::memcpy(g, na ? a : b, gn * sizeof(limb));
+        put(x, &one, na ? 1 : 0, false);
+        put(y, &one, na ? 0 : (nb ? 1 : 0), false);
+        return ok_status();
+    }
+    const unsigned want = (x ? gcdext_x : 0) | (y ? gcdext_y : 0);
+    gcd_plan p;
+    const uint64_t room = e.stack.room(1);
+    const status st = gcdext_query(na, nb, want, mul_limits{room ? room : 1, e.team.t ? e.team.width : 1u}, p, tu);
+    if (!st.ok()) return st;
+    gn = gcdext_execute(p, e, g, x, y, a, b, tu);
+    return ok_status();
+}
+
+// ---- the Jacobi symbol (GMP mpn_jacobi_n's structure, Moller's state as v3) ----
+
+namespace {
+
+// GMP jacobi_hook on the outer loop: every quotient into the state; the GCD found: the symbol, 0 unless it is 1.
+struct jacobi_hook {
+    core::gcd::jacobi_state &s;
+    int symbol = 0;
+    void quotient(const limb *q, size_t qn, unsigned d) noexcept {
+        if (norm(q, qn)) s(d, q[0]);
+    }
+    void found(const limb *g, size_t gn, int d, const limb *q, size_t qn) noexcept {
+        if (q && d >= 0 && norm(q, qn)) s(unsigned(d), q[0]);
+        symbol = gn == 1 && g[0] == 1 ? s.sign() : 0;
+    }
+};
+
+// The pair from (a/n): the numerator's limbs and the odd denominator's; when the numerator is the shorter, its twos and
+// reciprocity first, then n mod a'. The jacobi loop runs on N = the shorter's limbs.
+uint64_t jacobi_extra_bytes(size_t na, size_t nn) noexcept { return na < nn ? limbs_bytes(na + 1) : 0; }
+
+}  // namespace
+
+static status quote_jacobi(size_t na, size_t nn, gcd_method m, size_t leaf, size_t finish, const mul_limits &lim,
+                           gcd_plan &out, const tuning &tu) noexcept {
+    gcd_plan p;
+    const status st = quote_gcd(na, nn, m, leaf, finish, mul_limits{0, lim.threads}, p, tu);
+    if (!st.ok()) return st;
+    p.kind = uint8_t(gcd_kind::jacobi);
+    p.frame_bytes += jacobi_extra_bytes(na, nn);
+    if (lim.memory_bytes && p.frame_bytes > lim.memory_bytes) return insufficient(p.frame_bytes, lim.memory_bytes);
+    out = p;
+    return ok_status();
+}
+
+status jacobi_query(size_t na, size_t nn, const mul_limits &lim, gcd_plan &p, const tuning &tu) noexcept {
+    const bool small = std::max(na, nn) <= gcd_small_max || std::min(na, nn) <= 2;
+    return quote_jacobi(na, nn, small ? gcd_method::small : gcd_method::hgcd, gcd_leaf, gcd_finish, lim, p, tu);
+}
+
+status jacobi_query_forced(size_t na, size_t nn, gcd_method m, size_t leaf, size_t finish, const mul_limits &lim,
+                           gcd_plan &p, const tuning &tu) noexcept {
+    if (leaf < 4 || finish < 8 || finish > gcd_small_max || leaf > 0xffff) return unsupported();
+    return quote_jacobi(na, nn, m, leaf, finish, lim, p, tu);
+}
+
+int jacobi_execute(const gcd_plan &p, const exec &e, const limb *a, const limb *n, const tuning &tu) noexcept {
+    size_t na = p.na, nn = p.nb;
+    SBN4_REQUIRE(a[na - 1] && n[nn - 1] && (n[0] & 1), "jacobi_execute: top limbs nonzero, n odd");
+    frame_scope scope(e.stack);
+    if (gcd_method(p.method) == gcd_method::small) {
+        limb *work = e.stack.take<limb>(core::gcd::small_work(na, nn));
+        return core::gcd::jacobi(a, na, n, nn, work);
+    }
+    // The pair (A over B): the numerator reduced mod n, or, for a shorter numerator, its odd part a' over... n mod a'.
+    unsigned sign = 0;
+    const limb *num = a, *den = n;
+    size_t numn = na, denn = nn;
+    if (na < nn) {
+        size_t z = 0;
+        while (!a[z]) ++z;
+        const unsigned bits = unsigned(__builtin_ctzll(a[z]));
+        limb *s = e.stack.take<limb>(na + 1);
+        size_t sn = na - z;
+        for (size_t j = 0; j < sn; ++j)
+            s[j] = bits ? (a[z + j] >> bits) | (z + j + 1 < na ? a[z + j + 1] << (64 - bits) : 0) : a[z + j];
+        sn = norm(s, sn);
+        // (2/n)^(64 z + bits), then reciprocity (a'/n) = (n/a') unless both are 3 mod 4.
+        if ((64 * z + bits) & 1) sign ^= unsigned(((n[0] & 7) == 3) || ((n[0] & 7) == 5));
+        if (sn == 1 && s[0] == 1) return 1 - 2 * int(sign);
+        sign ^= unsigned((s[0] & 3) == 3 && (n[0] & 3) == 3);
+        num = n, numn = nn, den = s, denn = sn;
+    }
+    const size_t PN = std::min(p.na, p.nb), top = std::max<size_t>(PN - PN / 2, 1);
+    limb *A = e.stack.take<limb>(PN + 2), *B = e.stack.take<limb>(PN + 2);
+    std::memcpy(B, den, denn * sizeof(limb));
+    if (numn > denn) {
+        first_remainder(e, A, num, numn, den, denn, tu);
+    } else {
+        std::memcpy(A, num, numn * sizeof(limb));
+        std::memset(A + numn, 0, (denn - numn) * sizeof(limb));
+    }
+    const size_t N = denn;
+    if (!norm(A, N)) return N == 1 && B[0] == 1 ? 1 - 2 * int(sign) : 0;
+    core::gcd::jacobi_state state = core::gcd::jacobi_state::initial(A[0], B[0], sign);
+    const mul_rule rule = rule_of(p, tu);
+    const engine eng(e, rule, p.leaf, top);
+    const slot adj = slot_of(PN / 2, matrix_limbs(top), rule);
+    size_t m = N;
+    while (m > p.finish) {
+        if (std::min(norm(A, m), norm(B, m)) <= 2) break;
+        const size_t pl = m / 2;
+        size_t nn2;
+        {
+            frame_scope body(e.stack);
+            matrix M = new_matrix(e.stack, matrix_limbs(top));
+            nn2 = eng.hgcd(A + pl, B + pl, m - pl, M, 0, jacobi_observer{&state});
+            if (nn2) m = eng.adjust(M, pl + nn2, A, B, pl, adj);
+        }
+        if (!nn2) {
+            jacobi_hook hook{state};
+            const size_t r = eng.subdiv(A, B, m, 0, hook);
+            if (!r) return hook.symbol;
+            m = r;
+        }
+    }
+    const size_t an = norm(A, m), bn = norm(B, m);
+    limb *work = e.stack.take<limb>(core::gcd::small_work(an, bn));
+    return core::gcd::jacobi_small(A, an, B, bn, work, state);
+}
+
+status jacobi_one(const exec &e, int &symbol, const limb *a, size_t na, bool a_negative, const limb *n, size_t nn,
+                  const tuning &tu) noexcept {
+    na = norm(a, na), nn = norm(n, nn);
+    SBN4_REQUIRE(nn && (n[0] & 1), "jacobi: n odd");
+    int j;
+    if (!na) {
+        j = nn == 1 && n[0] == 1;
+    } else if (std::max(na, nn) <= gcd_small_max || std::min(na, nn) <= 2) {
+        limb work[2 * ((((64 * (gcd_small_max + 1) + 51) / 52) + 7) & ~size_t(7))];
+        j = core::gcd::jacobi(a, na, n, nn, work);
+    } else {
+        gcd_plan p;
+        const uint64_t room = e.stack.room(1);
+        const status st = jacobi_query(na, nn, mul_limits{room ? room : 1, e.team.t ? e.team.width : 1u}, p, tu);
+        if (!st.ok()) return st;
+        j = jacobi_execute(p, e, a, n, tu);
+    }
+    symbol = a_negative && (n[0] & 2) ? -j : j;
     return ok_status();
 }
 

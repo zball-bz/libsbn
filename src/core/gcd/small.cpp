@@ -537,7 +537,8 @@ size_t gcd_small(limb *out, const limb *aa, size_t an, const limb *bb, size_t bn
 }
 
 int jacobi_small(const limb *aa, size_t an, const limb *bb, size_t bn, limb *work, jacobi_state state) noexcept {
-    SBN4_REQUIRE(an <= small_max && bn <= small_max, "jacobi_small: operands of at most small_max limbs");
+    SBN4_REQUIRE((an <= small_max && bn <= small_max) || std::min(an, bn) <= 2,
+                 "jacobi_small: operands of at most small_max limbs, or one of at most two");
     an = norm(aa, an);
     bn = norm(bb, bn);
     if (std::min(an, bn) <= 2)

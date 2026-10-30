@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// The GCD on the products (docs/design/gcd.md sections 4 and 8). To core::gcd::small_max limbs (or an operand of at
-// most two limbs) the small GCD (core/gcd/small.hpp) without a frame; above, GNU MP's structure through libsbn v3: an
-// unbalanced pair's first remainder by the division (plan/div.hpp), then while the pair is above gcd_finish limbs the
-// HGCD of its top half and that matrix's inverse on the whole pair (or one exact division step where the HGCD makes no
-// progress), then the small GCD. The HGCD: Lehmer head matrices to gcd_leaf limbs, above two half-size recursions,
-// the matrices adjusting the low parts and composed by products (mul_by_rule).
+// The GCD, extended GCD and Jacobi symbol on the products (docs/design/gcd.md sections 4-6, 8). To
+// core::gcd::small_max limbs (or an operand of at most two limbs) the GCD and the symbol take the small kernels
+// (core/gcd/small.hpp) without a frame; above, GNU MP's structure through libsbn v3: an unbalanced pair's first
+// remainder by the division (plan/div.hpp), then while the pair is above the finish the HGCD of a top part and that
+// matrix's inverse on the whole pair (or one exact division step where the HGCD makes no progress), then the small
+// kernels. The HGCD: Lehmer head matrices to the leaf, above two half-size recursions, the matrices adjusting the low
+// parts and composed by products (mul_by_rule). The extended GCD keeps one row of cofactors (updated by each outer
+// matrix, GMP's mpn_gcdext) and finishes by Lehmer steps with cofactors; the symbol is the same reduction observed by
+// Moller's quotient-direction state (core/gcd/jacobi.hpp), every committed quotient in order.
 //
 // Storage (contract 05: the query is pure and quotes exactly, execution never fails): the recursion's takes are quoted
 // at each depth's size bound (a node at depth k has at most n_k limbs, n_{k+1} = ceil(n_k / 2)); every product site
@@ -20,43 +23,91 @@ namespace sbn4::plan {
 
 // The switches (v3's measured, experiments/results/gcd_hgcd: leaf 48 +0.6 %, 192 +5.1 %; finish 1024 within 1 %).
 inline constexpr size_t gcd_leaf = 96, gcd_finish = 768;
-// The one-call path without a frame: either operand at most two limbs, or both at most this.
+// The one-call path without a frame (GCD, symbol): either operand at most two limbs, or both at most this.
 inline constexpr size_t gcd_small_max = core::gcd::small_max;
+// The extended GCD: Lehmer steps with cofactors to gcdext_small_max limbs, above the HGCD with its Lehmer finish at
+// gcdext_finish (scratchpad probe on one CPU: the HGCD 0.92 of Lehmer at 128 limbs, 0.49 at 768; finish 64 and 96
+// within 1 %, 32 +3-7 %).
+inline constexpr size_t gcdext_small_max = 112, gcdext_finish = 64;
 
 enum class gcd_method : uint8_t {
-    small = 0,   // core::gcd::gcd_small (no frame)
+    small = 0,   // core::gcd (gcd_small, jacobi_small; the extended GCD's Lehmer steps)
     hgcd = 1,    // the HGCD loop above
 };
+enum class gcd_kind : uint8_t { gcd = 0, gcdext = 1, jacobi = 2 };
+// The extended GCD's cofactors wanted (x of a, y of b).
+inline constexpr unsigned gcdext_x = 1, gcdext_y = 2;
 
 // The plan value (contract 05: typed, fixed size, every byte defined).
 struct gcd_plan {
-    uint64_t na, nb;               // as queried (top limbs nonzero)
+    uint64_t na, nb;               // as queried (top limbs nonzero; jacobi: nb the denominator)
     uint64_t frame_bytes;          // value-stack bytes execution takes: an exact upper bound, alignment included
     uint64_t worker_stack_bytes;   // the stack every team worker needs (0 without a team)
     uint32_t threads;              // the widest team the products may use
     uint16_t leaf, finish;         // the switches (gates force smaller ones)
     uint8_t method;                // gcd_method
-    uint8_t reserved[7];
+    uint8_t kind;                  // gcd_kind
+    uint8_t want;                  // gcdext: gcdext_x | gcdext_y
+    uint8_t reserved[5];
 };
 static_assert(std::is_trivially_copyable_v<gcd_plan>);
 
+// A signed result on caller storage: the magnitude's limbs at p, its length n and sign written.
+struct signed_limbs {
+    core::limb *p;
+    size_t n;
+    bool negative;
+};
+
+// ---- GCD ----
+
 // The query (contracts 02, 05): pure, no allocation. a, b of na, nb >= 1 limbs, top limbs nonzero. ok; insufficient
 // (subject::memory_bytes, needed = the quote) when limits.memory_bytes is below it; unsupported beyond the products.
-// gcd_query_forced: the method and the switches forced (gates; hgcd at any size, leaf >= 4, finish >= 8).
+// The _forced queries: the method and the switches forced (gates; hgcd at any size, leaf >= 4, 8 <= finish <= 1024).
 status gcd_query(size_t na, size_t nb, const mul_limits &, gcd_plan &, const tuning &tu = default_tuning()) noexcept;
 status gcd_query_forced(size_t na, size_t nb, gcd_method, size_t leaf, size_t finish, const mul_limits &, gcd_plan &,
                         const tuning &tu = default_tuning()) noexcept;
-
 // g = gcd(a, b) by the plan, its limbs returned: a, b of the queried limbs; g has room for min(na, nb) limbs and
 // overlaps neither. e.stack has plan.frame_bytes of room (rewound before return), e.team at least plan.threads ranks
 // when it is above 1. Never fails.
 size_t gcd_execute(const gcd_plan &, const exec &e, core::limb *g, const core::limb *a, const core::limb *b,
                    const tuning &tu = default_tuning()) noexcept;
-
 // One call (api/gcd.hpp): a, b of any na, nb limbs (top zeros allowed; gcd(0, 0) = 0, gn = 0); g has room for
 // min(na, nb) limbs when both are nonzero, else max(na, nb). The small GCD without a frame (machine stack), above by the
 // query with e.stack's room and the team's width. Fails only as the query does (g untouched).
 status gcd_one(const exec &e, core::limb *g, size_t &gn, const core::limb *a, size_t na, const core::limb *b,
                size_t nb, const tuning &tu = default_tuning()) noexcept;
+
+// ---- extended GCD ----
+
+// The query as gcd_query's, with the cofactors wanted (gcdext_x | gcdext_y, possibly 0).
+status gcdext_query(size_t na, size_t nb, unsigned want, const mul_limits &, gcd_plan &,
+                    const tuning &tu = default_tuning()) noexcept;
+status gcdext_query_forced(size_t na, size_t nb, unsigned want, gcd_method, size_t leaf, size_t finish,
+                           const mul_limits &, gcd_plan &, const tuning &tu = default_tuning()) noexcept;
+// g = gcd(a, b) = x a + y b by the plan, g's limbs returned. The cofactors as GMP's mpz_gcdext gives them: |x| <=
+// b / (2g), |y| <= a / (2g), except x = 0, y = 1 for a = b and x = 1 when b = 2g, y = 1 when a = 2g (on the queried a,
+// b, both nonzero). x (when wanted) has room for nb limbs, y for na; g for min(na, nb); no overlaps. Never fails.
+size_t gcdext_execute(const gcd_plan &, const exec &e, core::limb *g, signed_limbs *x, signed_limbs *y,
+                      const core::limb *a, const core::limb *b, const tuning &tu = default_tuning()) noexcept;
+// One call (api/gcd.hpp): a, b of any lengths (top zeros allowed). x, y may be null. Zeros: a = b = 0 gives g = x = y
+// = 0; one zero gives g = the other, its cofactor 1 and the zero's 0. x has room for max(nb, 1) limbs, y for
+// max(na, 1). Fails only as the query does (outputs untouched).
+status gcdext_one(const exec &e, core::limb *g, size_t &gn, signed_limbs *x, signed_limbs *y, const core::limb *a,
+                  size_t na, const core::limb *b, size_t nb, const tuning &tu = default_tuning()) noexcept;
+
+// ---- Jacobi symbol ----
+
+// The query: a (na >= 1 limbs) over the odd n (nn >= 1 limbs), top limbs nonzero.
+status jacobi_query(size_t na, size_t nn, const mul_limits &, gcd_plan &, const tuning &tu = default_tuning()) noexcept;
+status jacobi_query_forced(size_t na, size_t nn, gcd_method, size_t leaf, size_t finish, const mul_limits &, gcd_plan &,
+                           const tuning &tu = default_tuning()) noexcept;
+// (a/n) by the plan. Never fails.
+int jacobi_execute(const gcd_plan &, const exec &e, const core::limb *a, const core::limb *n,
+                   const tuning &tu = default_tuning()) noexcept;
+// One call (api/gcd.hpp): (a/n) for a of any length (top zeros allowed, a_negative its sign) and the odd n (nn >= 1,
+// top zeros allowed). The small kernels without a frame, above by the query. Fails only as the query does.
+status jacobi_one(const exec &e, int &symbol, const core::limb *a, size_t na, bool a_negative, const core::limb *n,
+                  size_t nn, const tuning &tu = default_tuning()) noexcept;
 
 }  // namespace sbn4::plan

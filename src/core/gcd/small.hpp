@@ -46,8 +46,8 @@ size_t small_work(size_t an, size_t bn) noexcept;
 size_t gcd_small(limb *g, const limb *a, size_t an, const limb *b, size_t bn, limb *work) noexcept;
 
 // The Jacobi symbol of the pair (a, b) in state s (jacobi_state::initial for (a/b) itself): the reduction's quotients
-// feed s and the terminal is the symbol of the numerator over the odd denominator that s names. an, bn <= small_max;
-// the denominator odd; work: small_work(an, bn) limbs.
+// feed s and the terminal is the symbol of the numerator over the odd denominator that s names. an, bn <= small_max,
+// or either at most two (the other any length); the denominator odd; work: small_work(an, bn) limbs.
 int jacobi_small(const limb *a, size_t an, const limb *b, size_t bn, limb *work, jacobi_state s) noexcept;
 
 // (a/b), b odd and nonzero.

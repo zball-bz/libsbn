@@ -294,6 +294,30 @@
    ]
   },
   {
+   "name": "gcdext_gate",
+   "sources": [
+    {
+     "path": "tests/gate/gcdext_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "jacobi_gate",
+   "sources": [
+    {
+     "path": "tests/gate/jacobi_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
    "name": "fp_sqrt_large_gate",
    "sources": [
     {
