@@ -113,7 +113,7 @@ status ntt48_query(size_t an, size_t bn, bool square, const ntt48_limits &limits
     }
     uint64_t smallest = UINT64_MAX;
     for (unsigned k = 0; k < count; ++k) {
-        const uint64_t need = limits.frame_takes ? ntt48_frame_takes(ranked[k]) + limits.frame_extra
+        const uint64_t need = limits.frame_takes ? ntt48_frame_takes(ranked[k])
                                                  : ranked[k].work_bytes + ranked[k].table_bytes;
         if (!limits.memory_bytes || need <= limits.memory_bytes) {
             out = ranked[k];
@@ -234,7 +234,7 @@ const void *ntt48_prepare(const ntt48_plan &p, frame &tables, team_view team) no
 
 void ntt48_execute(const ntt48_plan &p, const void *tables, core::limb *r, const core::limb *a, const core::limb *b,
                    void *work, team_view team) noexcept {
-    SBN4_REQUIRE(p.middle || (uintptr_t(r) & 63) == 0, "ntt48 output 64-byte aligned");
+    SBN4_REQUIRE((uintptr_t(r) & 7) == 0, "ntt48 output limb aligned");
     of(p.np).execute(p, tables, r, a, b, work, team, nullptr);
 }
 

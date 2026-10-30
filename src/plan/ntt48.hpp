@@ -12,15 +12,13 @@
 namespace sbn4::plan {
 
 // The caller's limits (contract 02). memory_bytes = 0: no limit. threads: the widest team a Bailey plan may take.
-// frame_takes: the caller takes the tables (64-byte aligned) and the work (at the plan's work_alignment) from one frame
-// with frame_extra bytes of its own beside them (plan/mul.cpp: the output copy); the ladder then compares each
-// candidate's frame, ntt48_frame_takes + frame_extra, with memory_bytes (an exact quote at every candidate's own
-// alignment), else its tables + work.
+// frame_takes: the caller takes the tables (64-byte aligned) and the work (at the plan's work_alignment) from one frame;
+// the ladder then compares each candidate's frame, ntt48_frame_takes, with memory_bytes (an exact quote at every
+// candidate's own alignment), else its tables + work.
 struct ntt48_limits {
     uint64_t memory_bytes = 0;
     unsigned threads = 1;
     bool frame_takes = false;
-    uint64_t frame_extra = 0;
 };
 
 // The widest team a Bailey plan takes (a team of SMT pairs on 16 cores; ntt48_plan::width is one byte).
@@ -103,9 +101,9 @@ uint64_t ntt48_team_handover(unsigned threads, bool square) noexcept;
 // its computed root towers on the first plan.width ranks of `team` (called by its leader), else on the caller.
 const void *ntt48_prepare(const ntt48_plan &, frame &tables, team_view team = {}) noexcept;
 
-// r[0 .. an+bn) = a * b (b ignored for a square). r is 64-byte aligned and disjoint from a,
-// b and the workspace; work holds plan.work_bytes bytes at plan.work_alignment. No failure. A middle plan writes
-// r[0 .. an-bn+1) (its window; r need not be aligned). A plan of width > 1
+// r[0 .. an+bn) = a * b (b ignored for a square). r is disjoint from a, b and the workspace and need not be 64-byte
+// aligned (the emits store lines through the line assembler or unaligned; 2026-10-31); work holds plan.work_bytes
+// bytes at plan.work_alignment. No failure. A middle plan writes r[0 .. an-bn+1) (its window). A plan of width > 1
 // runs on the first plan.width ranks of `team` (called by its leader; the view holds at least that many).
 void ntt48_execute(const ntt48_plan &, const void *tables, core::limb *r, const core::limb *a,
                    const core::limb *b, void *work, team_view team = {}) noexcept;

@@ -94,9 +94,14 @@ bool product(size_t an, size_t bn, bool square, unsigned pattern, size_t *stack 
     const void *handle = sbn4::plan::ntt48_prepare(p, tf, sbn4::team_view{stack ? nullptr : team_now, 0, width_now});
     CHECK(allocation_watch_stop() == 0);
     CHECK(tf.used() <= p.table_bytes);
-    std::vector<limb> r_store(an + bn + 8);
+    // Outputs at a line and 16, 40, 8 bytes past it in turn (malloc's large blocks: 16 bytes past a page), the words
+    // around them untouched: the L tier writes any r (2026-10-31; before, mul.cpp copied unaligned outputs).
+    static constexpr unsigned shifts[] = {0, 2, 5, 1};
+    static unsigned turn = 0;
+    std::vector<limb> r_store(an + bn + 16, 0x5a5a5a5a5a5a5a5aull);
     limb *r = r_store.data();
-    while (uintptr_t(r) & 63) ++r;   // the L tier writes a 64-byte aligned output
+    while (uintptr_t(r) & 63) ++r;
+    r += shifts[turn++ % 4];
     if (stack) {
         const size_t base = gate::on_guarded_stack(1 << 20, [] {});
         *stack = gate::on_guarded_stack(1 << 20, [&] { sbn4::plan::ntt48_execute(p, handle, r, a.data(), b.data(), wbase); }) - base;
@@ -113,6 +118,8 @@ bool product(size_t an, size_t bn, bool square, unsigned pattern, size_t *stack 
               p.streamed, p.borrow_output, p.width);
     CHECK(bailey_np || flat_np ? p.width == width_now : p.width >= 1 && p.width <= width_now);
     CHECK(a == keep_a && b == keep_b && tables.intact());
+    for (const limb *w = r_store.data(); w < r_store.data() + r_store.size(); ++w)
+        if (w < r || w >= r + an + bn) CHECK_MSG(*w == 0x5a5a5a5a5a5a5a5aull, "a word around the output %zu x %zu", an, bn);
     return ok;
 }
 

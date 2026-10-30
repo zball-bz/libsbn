@@ -299,11 +299,11 @@ namespace {
 
 // ---- The L tier (NTT48; Bailey plans on a team): its quote with this entry's takes ----
 
-// The frame bytes ntt48_run takes for a plan: tables, work, and the copy of an output that is not 64-byte aligned
-// (the L tier writes aligned; a query does not see r, so the quote holds it).
+// The frame bytes ntt48_run takes for a plan: tables and work (the L tier writes any r: no output copy since
+// 2026-10-31, before it held 16 bytes per limb in every quote for outputs that are not 64-byte aligned).
 // A fold-back plan (p.ring): the mullo of the excess runs first and rewinds, then the ring; the larger of the two.
 uint64_t ntt48_frame(const ntt48_plan &p) noexcept {
-    const uint64_t ring = ntt48_frame_takes(p) + take_bytes((p.ring ? ntt48_ring_limbs(p) : p.an + p.bn) * sizeof(limb));
+    const uint64_t ring = ntt48_frame_takes(p);
     if (!p.ring) return ring;
     const size_t k = p.an + p.bn - ntt48_ring_limbs(p);
     return std::max(ring, mullo_need(p.an, p.bn, k, p.square, mul_rule{&default_tuning(), 1, false}).frame);
@@ -322,7 +322,7 @@ unsigned ntt48_fold_np(uint64_t total) noexcept {
 }
 
 // The L tier's query within a frame budget (0: none) and a team width: its own ladder prices each candidate as
-// ntt48_run's frame (ntt48_frame: the tables, the work at the candidate's alignment and the output copy), so a budget
+// ntt48_run's frame (ntt48_frame: the tables and the work at the candidate's alignment), so a budget
 // equal to a plan's quote gets that plan (before 2026-10-24 the ladder had the budget less the worst work padding,
 // 2 MiB, and refused a limit of its own quote wherever the work was 64 or 4096 aligned).
 status ntt48_quote(size_t an, size_t bn, bool square, uint64_t budget, ntt48_plan &p, unsigned threads = 1) noexcept {
@@ -340,7 +340,6 @@ status ntt48_quote(size_t an, size_t bn, bool square, uint64_t budget, ntt48_pla
     limits.threads = threads;
     limits.memory_bytes = budget;
     limits.frame_takes = true;
-    limits.frame_extra = take_bytes((uint64_t(an) + bn) * sizeof(limb));
     status s = ntt48_query(an, bn, square, limits, p);
     if (s.c == code::insufficient && ring_need && ring_need < s.needed) s.needed = ring_need;
     return s;
@@ -355,10 +354,7 @@ void ntt48_fold_run(const exec &e, const ntt48_plan &p, limb *r, const limb *a, 
         frame tables(e.stack.take(p.table_bytes, 64), p.table_bytes);
         const void *h = ntt48_prepare(p, tables);
         void *work = e.stack.take(p.work_bytes, p.work_alignment < 64 ? 64 : p.work_alignment);
-        limb *out = r;
-        if (uintptr_t(r) & 63) out = e.stack.take<limb>(c);
-        ntt48_execute(p, h, out, a, p.square ? nullptr : b, work);
-        if (out != r) std::memcpy(r, out, c * sizeof(limb));
+        ntt48_execute(p, h, r, a, p.square ? nullptr : b, work);
     }
     fold_bnm1(r, r, c, r + c, k);
 }
@@ -373,13 +369,7 @@ void ntt48_run(const exec &e, const ntt48_plan &p, limb *r, const limb *a, const
     frame tables(e.stack.take(p.table_bytes, 64), p.table_bytes);
     const void *h = ntt48_prepare(p, tables, e.team);
     void *work = e.stack.take(p.work_bytes, p.work_alignment < 64 ? 64 : p.work_alignment);
-    const size_t n = p.an + p.bn;
-    limb *out = r;
-    if (uintptr_t(r) & 63) out = e.stack.take<limb>(n);
-    ntt48_execute(p, h, out, a, p.square ? nullptr : b, work, e.team);
-    // an output that is not 64-byte aligned (malloc's large blocks: 16 bytes past a page) through the frame: its copy on
-    // the team (2026-10-30: on the caller it was 10-19 % of a 180K x 180K product on 8 ranks)
-    if (out != r) exec_copy(e, r, out, n);
+    ntt48_execute(p, h, r, a, p.square ? nullptr : b, work, e.team);
 }
 
 // An NTT48 product inside a composite: its query without a budget (the composite's quote holds it), so the same plan
