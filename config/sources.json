@@ -483,6 +483,12 @@
    ]
   },
   {
+   "path": "src/plan/gcd.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan"
+  },
+  {
    "path": "src/plan/radix_powers.cpp",
    "language": "cxx",
    "group": "native",

@@ -40,9 +40,9 @@ u128 gcd_2(u128 a, u128 b) noexcept;
 // at most two limbs.
 size_t small_work(size_t an, size_t bn) noexcept;
 
-// g = gcd(a, b): an, bn <= small_max limbs (top zeros allowed), the gcd's limbs returned (0 for gcd(0, 0)); g has
-// room for min(an, bn) limbs when both are nonzero, else max(an, bn); only the returned limbs are written. work:
-// small_work(an, bn) limbs. g, work and the inputs do not overlap (a and b may).
+// g = gcd(a, b): an, bn <= small_max limbs, or either at most two (the other any length); top zeros allowed. The gcd's
+// limbs returned (0 for gcd(0, 0)); g has room for min(an, bn) limbs when both are nonzero, else max(an, bn); only the
+// returned limbs are written. work: small_work(an, bn) limbs. g, work and the inputs do not overlap (a and b may).
 size_t gcd_small(limb *g, const limb *a, size_t an, const limb *b, size_t bn, limb *work) noexcept;
 
 // The Jacobi symbol of the pair (a, b) in state s (jacobi_state::initial for (a/b) itself): the reduction's quotients

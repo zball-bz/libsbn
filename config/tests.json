@@ -282,6 +282,18 @@
    ]
   },
   {
+   "name": "gcd_gate",
+   "sources": [
+    {
+     "path": "tests/gate/gcd_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
    "name": "fp_sqrt_large_gate",
    "sources": [
     {

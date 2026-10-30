@@ -461,7 +461,8 @@ size_t small_work(size_t an, size_t bn) noexcept {
 }
 
 size_t gcd_small(limb *out, const limb *aa, size_t an, const limb *bb, size_t bn, limb *work) noexcept {
-    SBN4_REQUIRE(an <= small_max && bn <= small_max, "gcd_small: operands of at most small_max limbs");
+    SBN4_REQUIRE((an <= small_max && bn <= small_max) || std::min(an, bn) <= 2,
+                 "gcd_small: operands of at most small_max limbs, or one of at most two");
     an = norm(aa, an);
     bn = norm(bb, bn);
     if (!an || !bn) {
