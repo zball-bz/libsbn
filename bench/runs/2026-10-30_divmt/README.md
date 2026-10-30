@@ -58,3 +58,16 @@ execute), median of 5 rounds of at least 100 us. No binaries kept.
 - Smoothness (`curves/`, performance_metrics.py): W1 long divrem ratio 3 adjacent max 0.10 (old 0.11); divrem W16 ratio
   2 adjacent p95 0.16, max 0.29, ripple 0.34 (old 0.31, 0.40, 0.54): the steps at 96785 -> 101070 (PQ16 ring -> NTT48
   ring) and 162K, 185K, 298K, 355K (the NTT48 rings' lengths on a team).
+
+## 继续: W16 against W8 (v4-1030f, f6b70c18, code 6183a22322b984f3)
+
+- `fpw.cpp` (fpw1..5.tsv): fdiv / inv and their products on 8 and 16 ranks of one team, interleaved; the modes ran on a
+  temporary library knob (`FPW_PROBE_KNOB`, removed): Bailey's routes on Bailey's stored spectrum (1), on Flat's at 8 ranks
+  (3). Below k 262144 the products stay on 8 workers on 16 ranks (W16 = W8 is the product layer's); from 365K the middle
+  products are Bailey's and the fp levels lost their stored spectrum (inv W16 1.16-1.25 of W8 at 393K-524K).
+- bh: `run_fp_1030f.sh` (inv, fdiv, fsqrt, rsqrt; 16, 8, 4 ranks; 1030e and 1030f interleaved, the 1030e timers rebuilt:
+  same archive); `specs/*-v4-1030f-mt.json`. 1030f / 1030e: fp 16K-1M 0.96-0.99, 1M-4M 0.90-0.98 at every width (no band
+  above 1.003); inv W16 / W8 at 380K-660K 1.167 -> 1.014. div ratio 2 (one fdiv) 0.97-0.99 at 65K-623K.
+- divrem 1030f / 1030e looked +2-3.6 % at 262K-623K across sessions; adjacent A/B (`specs/divrem-v4-1030{e,f}-ab.json`, order
+  e f f e, the 1030e driver rebuilt: same archive): 0.989-1.011, i.e. drift. One run (1030e W16 of the second pair) tagged
+  invalid (sibling 14-18 %); parse_fraction 1030f W16 re-timed (siblings 10-19 %).

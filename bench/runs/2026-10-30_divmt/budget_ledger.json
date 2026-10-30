@@ -36,6 +36,12 @@
     "spec": "div-v4-1030d-w16-retime",
     "spent_s": 56.63,
     "t": 1793317859.3545363
+   },
+   {
+    "done": true,
+    "spec": "div-v4-1030f-mt",
+    "spent_s": 71.63,
+    "t": 1793328849.4702709
    }
   ],
   "total_s": 3600.0
@@ -71,6 +77,36 @@
     "spec": "divrem-v4-1030d-w4-retime",
     "spent_s": 67.75,
     "t": 1793317056.5665162
+   },
+   {
+    "done": true,
+    "spec": "divrem-v4-1030f-mt",
+    "spent_s": 78.02,
+    "t": 1793328710.9448555
+   },
+   {
+    "done": true,
+    "spec": "divrem-v4-1030e-ab",
+    "spent_s": 58.62,
+    "t": 1793329515.4239914
+   },
+   {
+    "done": true,
+    "spec": "divrem-v4-1030f-ab",
+    "spent_s": 58.6,
+    "t": 1793329634.44173
+   },
+   {
+    "done": true,
+    "spec": "divrem-v4-1030f-ab",
+    "spent_s": 58.67,
+    "t": 1793329754.0807014
+   },
+   {
+    "done": true,
+    "spec": "divrem-v4-1030e-ab",
+    "spent_s": 58.61,
+    "t": 1793329873.150823
    }
   ],
   "total_s": 3600.0
@@ -121,6 +157,12 @@
     "spec": "format_int-v4-1030e-mt",
     "spent_s": 150.22,
     "t": 1793316302.706889
+   },
+   {
+    "done": true,
+    "spec": "format_int-v4-1030f-mt",
+    "spent_s": 97.19,
+    "t": 1793329116.8037913
    }
   ],
   "total_s": 1800.0
@@ -155,6 +197,18 @@
     "spec": "parse_fraction-v4-1030e-mt",
     "spent_s": 120.25,
     "t": 1793316778.7937832
+   },
+   {
+    "done": true,
+    "spec": "parse_fraction-v4-1030f-mt",
+    "spent_s": 74.82,
+    "t": 1793328981.554227
+   },
+   {
+    "done": true,
+    "spec": "parse_fraction-v4-1030f-w16-retime",
+    "spent_s": 36.4,
+    "t": 1793329331.6777625
    }
   ],
   "total_s": 1800.0
