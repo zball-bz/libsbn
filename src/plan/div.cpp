@@ -183,10 +183,11 @@ status single_quote(div_plan &p, const tuning &tu, int force) noexcept {
     return ok_status();
 }
 
-// blocks: Y (s + 3), then Z (s + 2) and the fp inverse or, after them, W (s + nb, at least L: the residue's product in
-// its place), P (2 s + 6), Qe (s + 3), X (L), R (nb), the ring's hold and the largest of its forward, a block's product
-// (the top block's and the others'; none for the S kernel's high product) and the residue step. (P scoped to the estimate, on top of the ring's hold, saved 2 s + 6
-// limbs but moved the products and the residue step: W16 divrem 2n / n +5-9 % at 100K-230K, bench/runs/2026-10-30_mem.)
+// blocks: Y (s + 3), then Z (s + 2) and the fp inverse or, after them, W (s + nb), P (2 s + 6), Qe (s + 3), X (L), R
+// (nb), the ring's hold and the largest of its forward, a block's product (the top block's and the others'; none for the
+// S kernel's high product) and the residue step. Both savings that moved these takes cost W16 divrem 2n / n in the same
+// band (bench/runs/2026-10-30_mem): P scoped to the estimate, on top of the ring's hold (2 s + 6 limbs, +5-9 % at
+// 100K-230K), and the residue's product in the spent W (residue_of's spare, L limbs; +3-7 % at 110K-230K).
 status blocks_quote(div_plan &p, const tuning &tu, int force) noexcept {
     const size_t nb = size_t(p.nb), qn = size_t(p.na - p.nb + 1), s = size_t(p.s), t = size_t(p.t);
     const size_t s0 = qn - (t - 1) * s;
@@ -200,8 +201,8 @@ status blocks_quote(div_plan &p, const tuning &tu, int force) noexcept {
                           : p.yspec ? p.ysp.apply_bytes
                           : std::max(mul_need_of(s + 3, s + 2, false, rule).frame, mul_need_of(s + 3, s0 + 2, false, rule).frame);
     const uint64_t step = std::max(std::max<uint64_t>(residue_prepare_bytes(p.res), p.yspec ? p.ysp.forward_bytes : 0),
-                                   std::max(prod, residue_step_bytes(p.res, s + 1, nb, rule, false, true)));
-    const uint64_t res = limbs_bytes(std::max<uint64_t>(s + nb, residue_limbs(p.res))) + limbs_bytes(2 * s + 6) + limbs_bytes(s + 3) + limbs_bytes(residue_limbs(p.res)) +
+                                   std::max(prod, residue_step_bytes(p.res, s + 1, nb, rule)));
+    const uint64_t res = limbs_bytes(s + nb) + limbs_bytes(2 * s + 6) + limbs_bytes(s + 3) + limbs_bytes(residue_limbs(p.res)) +
                          limbs_bytes(nb) + residue_hold_bytes(p.res) +
                          (p.yspec ? p.ysp.table_bytes + take_bytes(p.ysp.spectrum_bytes) : 0) + step;
     p.frame_bytes = limbs_bytes(s + 3) + std::max(limbs_bytes(s + 2) + fpb, res);
@@ -334,8 +335,7 @@ void run_blocks(const div_plan &p, const exec &e, limb *q, limb *r, const limb *
         (void)st;
         grid_limbs(e, Y, s + 3, Z, o, gy);
     }
-    // W: the dividend's window, then the residue's product in its place (residue_of's spare)
-    limb *W = e.stack.take<limb>(std::max<size_t>(s + nb, size_t(residue_limbs(p.res)))), *P = e.stack.take<limb>(2 * s + 6);
+    limb *W = e.stack.take<limb>(s + nb), *P = e.stack.take<limb>(2 * s + 6);
     limb *Qe = e.stack.take<limb>(s + 3);
     limb *X = e.stack.take<limb>(size_t(residue_limbs(p.res))), *R = e.stack.take<limb>(nb);
     // the estimate by the S kernel's high product where it runs inline (s + 3 <= fp_inline_max: about half the full
@@ -386,7 +386,7 @@ void run_blocks(const div_plan &p, const exec &e, limb *q, limb *r, const limb *
             exec_copy(e, q + (pos - sj), qc, sj);
             break;
         }
-        residue_of(eng, e, X, W, sj + nb, qc, s + 1, b, nb, rule, tu, W);
+        residue_of(eng, e, X, W, sj + nb, qc, s + 1, b, nb, rule, tu);
         settle_residue(e, qc, s + 1, R, X, eng, certain, b, nb);
         exec_copy(e, q + (pos - sj), qc, sj);
         pos -= sj;

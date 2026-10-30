@@ -179,18 +179,17 @@ uint64_t residue_prepare_bytes(const residue_plan &p) noexcept {
     return residue_kind(p.kind) == residue_kind::ring && !p.square ? p.sp.forward_bytes : 0;
 }
 
-uint64_t residue_step_bytes(const residue_plan &p, size_t un, size_t vn, const mul_rule &rule, bool square, bool spare) noexcept {
+uint64_t residue_step_bytes(const residue_plan &p, size_t un, size_t vn, const mul_rule &rule, bool square) noexcept {
     const size_t L = size_t(p.ring);
-    const uint64_t P = spare && !p.square ? 0 : limbs_bytes(L);   // the product's buffer, or the caller's spare
     if (p.low) {   // the low limbs held, the mullo (rewound), then the ring's product
-        const uint64_t ring = P + p.nt.work_bytes + (p.nt.work_alignment > 64 ? p.nt.work_alignment : 64) - 1;
+        const uint64_t ring = limbs_bytes(L) + p.nt.work_bytes + (p.nt.work_alignment > 64 ? p.nt.work_alignment : 64) - 1;
         return limbs_bytes(p.low) + std::max<uint64_t>(mullo_need(un, vn, p.low, false, rule).frame, ring);
     }
-    if (residue_kind(p.kind) == residue_kind::low) return P + mullo_need(un, vn, L, square, rule).frame;
+    if (residue_kind(p.kind) == residue_kind::low) return limbs_bytes(L) + mullo_need(un, vn, L, square, rule).frame;
     if (residue_kind(p.kind) == residue_kind::ntt48_ring)
-        return P + p.nt.work_bytes + (p.nt.work_alignment > 64 ? p.nt.work_alignment : 64) - 1;
-    if (p.square) return P + take_bytes(square_scratch(p.sp, team_width_for(uint64_t(un) + vn, rule.threads), rule.lean));
-    return P + p.sp.apply_bytes;
+        return limbs_bytes(L) + p.nt.work_bytes + (p.nt.work_alignment > 64 ? p.nt.work_alignment : 64) - 1;
+    if (p.square) return limbs_bytes(L) + take_bytes(square_scratch(p.sp, team_width_for(uint64_t(un) + vn, rule.threads), rule.lean));
+    return limbs_bytes(L) + p.sp.apply_bytes;
 }
 
 residue_engine residue_prepare(const residue_plan &p, const exec &e, const limb *v, size_t vn) noexcept {
@@ -217,10 +216,9 @@ residue_engine residue_prepare(const residue_plan &p, const exec &e, const limb 
 }
 
 void residue_of(const residue_engine &R, const exec &e, limb *X, const limb *W, size_t wn, const limb *u, size_t un,
-                const limb *v, size_t vn, const mul_rule &rule, const tuning &tu, limb *spare) noexcept {
+                const limb *v, size_t vn, const mul_rule &rule, const tuning &tu) noexcept {
     const size_t L = R.L;
     frame_scope scope(e.stack);
-    if (R.square) spare = nullptr;
     if (R.k) {   // a split ring: the low k limbs, the ring's c, joined (fold_bnm1: either zero of the ring)
         const size_t c = R.c, k = R.k;
         SBN4_REQUIRE(wn >= k && un <= c, "residue_of: a split ring's W holds its low limbs, u fits its ring");
@@ -231,25 +229,24 @@ void residue_of(const residue_engine &R, const exec &e, limb *X, const limb *W, 
         }
         (void)core::sub_n(Xl, W, Xl, k);
         SBN4_REQUIRE(R.kind == residue_kind::ntt48_ring, "residue_of: a split ring is an NTT48 one");
-        fold_ring(e, X, W, wn, c);   // W read: the spare is free
-        limb *P = spare ? spare : e.stack.take<limb>(c);
+        limb *P = e.stack.take<limb>(c);
+        fold_ring(e, X, W, wn, c);
         void *work = e.stack.take(R.nt->work_bytes, R.nt->work_alignment < 64 ? 64 : R.nt->work_alignment);
         ntt48_execute(*R.nt, R.tab, P, u, R.vf, work, e.team);
         if (core::sub_n(X, X, P, c)) (void)core::sub_1(X, c, 1);
         fold_bnm1(X, X, c, Xl, k);
         return;
     }
+    limb *P = e.stack.take<limb>(L);
     if (R.kind == residue_kind::low) {
-        const size_t w = std::min(wn, L);
-        exec_copy(e, X, W, w);   // W read first: the spare is free
-        if (w < L) exec_zero(e, X + w, L - w);
-        limb *P = spare ? spare : e.stack.take<limb>(L);
         mullo(e, P, u, un, v, vn, L, u == v && un == vn, rule);
+        const size_t w = std::min(wn, L);
+        exec_copy(e, X, W, w);
+        if (w < L) exec_zero(e, X + w, L - w);
         (void)core::sub_n(X, X, P, L);
         return;
     }
-    fold_ring(e, X, W, wn, L);   // W read: the spare is free
-    limb *P = spare ? spare : e.stack.take<limb>(L);
+    fold_ring(e, X, W, wn, L);
     if (R.kind == residue_kind::ntt48_ring) {
         void *work = e.stack.take(R.nt->work_bytes, R.nt->work_alignment < 64 ? 64 : R.nt->work_alignment);
         ntt48_execute(*R.nt, R.tab, P, u, v, work, e.team);
