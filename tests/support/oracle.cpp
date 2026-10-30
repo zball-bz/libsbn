@@ -2,6 +2,7 @@
 #include "oracle.hpp"
 #include <cstring>
 #include <initializer_list>
+#include <utility>
 #include <vector>
 
 namespace oracle {
@@ -194,6 +195,103 @@ void convolve(const int64_t *a, size_t na, const int64_t *b, size_t nb, int64_t 
     for (size_t k = 0; k < na + nb - 1; ++k) {
         const uint64_t v = mont(x[k]);   // out of Montgomery form
         out[k] = v > P / 2 ? -int64_t(P - v) : int64_t(v);
+    }
+}
+
+namespace {
+
+struct num {
+    std::vector<uint64_t> w;   // little endian, no top zeros
+    void trim() { while (!w.empty() && !w.back()) w.pop_back(); }
+    bool zero() const { return w.empty(); }
+};
+
+num make(const uint64_t *a, size_t n) {
+    num x{std::vector<uint64_t>(a, a + n)};
+    x.trim();
+    return x;
+}
+
+int cmp(const num &a, const num &b) {
+    if (a.w.size() != b.w.size()) return a.w.size() > b.w.size() ? 1 : -1;
+    for (size_t i = a.w.size(); i-- > 0;)
+        if (a.w[i] != b.w[i]) return a.w[i] > b.w[i] ? 1 : -1;
+    return 0;
+}
+
+void sub_in(num &a, const num &b) {   // a -= b, a >= b
+    uint64_t c = 0;
+    for (size_t i = 0; i < a.w.size(); ++i) {
+        const uint64_t y = i < b.w.size() ? b.w[i] : 0;
+        const uint64_t t = a.w[i] - y - c;
+        c = (a.w[i] < y) || (a.w[i] - y < c);
+        a.w[i] = t;
+    }
+    a.trim();
+}
+
+size_t low_zero_bits(const num &a) {
+    size_t i = 0;
+    while (!a.w[i]) ++i;
+    return 64 * i + size_t(__builtin_ctzll(a.w[i]));
+}
+
+void shift_down(num &a, size_t bits) {
+    const size_t q = bits / 64;
+    const unsigned r = bits % 64;
+    a.w.erase(a.w.begin(), a.w.begin() + long(q));
+    if (r)
+        for (size_t i = 0; i < a.w.size(); ++i)
+            a.w[i] = (a.w[i] >> r) | (i + 1 < a.w.size() ? a.w[i + 1] << (64 - r) : 0);
+    a.trim();
+}
+
+}  // namespace
+
+size_t gcd(uint64_t *g, const uint64_t *ap, size_t an, const uint64_t *bp, size_t bn) {
+    num a = make(ap, an), b = make(bp, bn);
+    if (a.zero() || b.zero()) {
+        const num &v = a.zero() ? b : a;
+        for (size_t i = 0; i < v.w.size(); ++i) g[i] = v.w[i];
+        return v.w.size();
+    }
+    const size_t za = low_zero_bits(a), zb = low_zero_bits(b), common = za < zb ? za : zb;
+    shift_down(a, za);
+    shift_down(b, zb);
+    for (;;) {   // both odd
+        const int c = cmp(a, b);
+        if (!c) break;
+        if (c < 0) std::swap(a, b);
+        sub_in(a, b);
+        shift_down(a, low_zero_bits(a));
+    }
+    // g = a << common
+    const size_t q = common / 64;
+    const unsigned r = common % 64;
+    for (size_t i = 0; i < q; ++i) g[i] = 0;
+    uint64_t carry = 0;
+    size_t n = q;
+    for (size_t i = 0; i < a.w.size(); ++i) {
+        g[n++] = r ? (a.w[i] << r) | carry : a.w[i];
+        carry = r ? a.w[i] >> (64 - r) : 0;
+    }
+    if (carry) g[n++] = carry;
+    return n;
+}
+
+int jacobi(const uint64_t *ap, size_t an, const uint64_t *np, size_t nn) {
+    num a = make(ap, an), n = make(np, nn);
+    int result = 1;
+    for (;;) {
+        if (a.zero()) return n.w.size() == 1 && n.w[0] == 1 ? result : 0;
+        const size_t z = low_zero_bits(a);
+        if ((z & 1) && ((n.w[0] & 7) == 3 || (n.w[0] & 7) == 5)) result = -result;
+        shift_down(a, z);
+        if (cmp(a, n) < 0) {
+            std::swap(a, n);
+            if ((a.w[0] & 3) == 3 && (n.w[0] & 3) == 3) result = -result;
+        }
+        sub_in(a, n);
     }
 }
 
