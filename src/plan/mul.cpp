@@ -377,7 +377,9 @@ void ntt48_run(const exec &e, const ntt48_plan &p, limb *r, const limb *a, const
     limb *out = r;
     if (uintptr_t(r) & 63) out = e.stack.take<limb>(n);
     ntt48_execute(p, h, out, a, p.square ? nullptr : b, work, e.team);
-    if (out != r) std::memcpy(r, out, n * sizeof(limb));
+    // an output that is not 64-byte aligned (malloc's large blocks: 16 bytes past a page) through the frame: its copy on
+    // the team (2026-10-30: on the caller it was 10-19 % of a 180K x 180K product on 8 ranks)
+    if (out != r) exec_copy(e, r, out, n);
 }
 
 // An NTT48 product inside a composite: its query without a budget (the composite's quote holds it), so the same plan
