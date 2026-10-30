@@ -60,6 +60,18 @@
     "spec": "div-v4-1030g-w16-retime",
     "spent_s": 35.42,
     "t": 1793336934.451238
+   },
+   {
+    "done": true,
+    "spec": "div-v4-1030g-mt",
+    "spent_s": 70.68,
+    "t": 1793338554.9224625
+   },
+   {
+    "done": true,
+    "spec": "div-v4-1030h-mt",
+    "spent_s": 70.6,
+    "t": 1793338686.1441016
    }
   ],
   "total_s": 3600.0
@@ -137,6 +149,48 @@
     "spec": "divrem-v4-1030g-mt-retime",
     "spent_s": 77.33,
     "t": 1793336543.3012052
+   },
+   {
+    "done": true,
+    "spec": "divrem-v4-1030g-mt",
+    "spent_s": 77.08,
+    "t": 1793338279.99202
+   },
+   {
+    "done": true,
+    "spec": "divrem-v4-1030h-mt",
+    "spent_s": 76.83,
+    "t": 1793338417.6281297
+   },
+   {
+    "done": true,
+    "spec": "divrem-v4-1030g-long",
+    "spent_s": 156.3,
+    "t": 1793338817.2172883
+   },
+   {
+    "done": true,
+    "spec": "divrem-v4-1030h-long",
+    "spent_s": 153.93,
+    "t": 1793339033.9056163
+   },
+   {
+    "done": true,
+    "spec": "divrem-v4-1030g-w16-retime",
+    "spent_s": 39.06,
+    "t": 1793339327.772808
+   },
+   {
+    "done": true,
+    "spec": "divrem-v4-1030h-w16-retime",
+    "spent_s": 38.86,
+    "t": 1793339427.2458615
+   },
+   {
+    "done": true,
+    "spec": "divrem-v4-1030g-w16-retime",
+    "spent_s": 38.95,
+    "t": 1793339594.618959
    }
   ],
   "total_s": 3600.0

@@ -71,3 +71,15 @@ execute), median of 5 rounds of at least 100 us. No binaries kept.
 - divrem 1030f / 1030e looked +2-3.6 % at 262K-623K across sessions; adjacent A/B (`specs/divrem-v4-1030{e,f}-ab.json`, order
   e f f e, the 1030e driver rebuilt: same archive): 0.989-1.011, i.e. drift. One run (1030e W16 of the second pair) tagged
   invalid (sibling 14-18 %); parse_fraction 1030f W16 re-timed (siblings 10-19 %).
+
+## 台阶吧: the team curves' steps (v4-1030g ea4e7e37+ca91bb55, v4-1030h 20c6f0db)
+
+- `probe.cpp` steps (divrem ratio 2: plan, residue ring, the call and its pieces; steps1/2.tsv), rings (the residue on
+  each prime count's NTT48 ring, rings1.tsv), mulw (n x n by sbn4::mul with its route; aligned and unaligned outputs),
+  splitab (residue_of on the full against the split ring, splitab1.tsv), resk (the residue kinds forced, resk1.tsv).
+- The team fold (ca91bb55, foldab1-3.tsv, reverted 86fed8ee): its probe gain was the unaligned output (std::vector's large
+  blocks; the linear plan copied 2n limbs on the caller); bh (aligned) mul/sqr 1030g / 1030f 0.98-1.03 per band.
+- bh specs `specs/*-v4-1030{f,g,h}-*.json`, `run_1030.sh`; several W16 runs tagged invalid for siblings above 10 % while the
+  host was in use (the 1030g W16 divrem three times; its latest valid run is two hours older than 1030h's).
+- Smoothness (`curves/divrem_v4-1030{f,h}_*`, n >= 65536): adjacent p95 W8 0.29 -> 0.08 (ratio 2), 0.22 -> 0.06 (ratio 3);
+  W16 0.23 -> 0.15, 0.18 -> 0.10; ripple W8 0.37 -> 0.20, W16 0.32 -> 0.29.
