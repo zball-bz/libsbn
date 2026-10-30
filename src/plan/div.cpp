@@ -166,8 +166,8 @@ size_t halves_split(size_t qn, size_t nb) noexcept {
 
 // ---- the methods' quotes ----
 
-// single: Z (k), Qe (qn + 2), then the fp division or, after it, X (L), R (nb, when the caller has none), the ring's
-// hold and the larger of its forward and the residue step.
+// single: Qe (qn + 2), then Z (k) and the fp division or, after them, X (L), R (nb, when the caller has none), the
+// ring's hold and the larger of its forward and the residue step.
 status single_quote(div_plan &p, const tuning &tu, int force) noexcept {
     const size_t nb = size_t(p.nb), qn = size_t(p.na - p.nb + 1);
     const int64_t k = int64_t(qn) + 1;
@@ -179,13 +179,13 @@ status single_quote(div_plan &p, const tuning &tu, int force) noexcept {
     const uint64_t res = limbs_bytes(residue_limbs(p.res)) + limbs_bytes(nb) + residue_hold_bytes(p.res) +
                          std::max<uint64_t>(residue_prepare_bytes(p.res),
                                             residue_step_bytes(p.res, qn + 1, nb, rule));
-    p.frame_bytes = limbs_bytes(uint64_t(k)) + limbs_bytes(qn + 2) + std::max(fpb, res);
+    p.frame_bytes = limbs_bytes(qn + 2) + std::max(limbs_bytes(uint64_t(k)) + fpb, res);
     return ok_status();
 }
 
-// blocks: Z (s + 2), Y (s + 3), then the fp inverse or, after it, W (s + nb), P (2 s + 6), Qe (s + 3), X (L), R (nb),
-// the ring's hold and the largest of its forward, a block's product (the top block's and the others'; none for the S
-// kernel's high product) and the residue step.
+// blocks: Y (s + 3), then Z (s + 2) and the fp inverse or, after them, W (s + nb), Qe (s + 3), X (L), R (nb), the ring's
+// hold and the largest of its forward, P (2 s + 6) and a block's product (the top block's and the others'; none for the
+// S kernel's high product), and the residue step.
 status blocks_quote(div_plan &p, const tuning &tu, int force) noexcept {
     const size_t nb = size_t(p.nb), qn = size_t(p.na - p.nb + 1), s = size_t(p.s), t = size_t(p.t);
     const size_t s0 = qn - (t - 1) * s;
@@ -196,15 +196,13 @@ status blocks_quote(div_plan &p, const tuning &tu, int force) noexcept {
     const mul_rule rule{&tu, p.threads, false};
     estimate_plan(p, s0, tu);
     const uint64_t prod = s + 3 <= size_t(fp_inline_max) ? 0   // the S kernel's high product (machine stack)
-                          : p.yspec ? std::max(p.ysp.forward_bytes, p.ysp.apply_bytes)
+                          : p.yspec ? p.ysp.apply_bytes
                           : std::max(mul_need_of(s + 3, s + 2, false, rule).frame, mul_need_of(s + 3, s0 + 2, false, rule).frame);
-    const uint64_t step = std::max(std::max<uint64_t>(residue_prepare_bytes(p.res),
-                                                      prod),
-                                   residue_step_bytes(p.res, s + 1, nb, rule));
-    const uint64_t res = limbs_bytes(s + nb) + limbs_bytes(2 * s + 6) + limbs_bytes(s + 3) + limbs_bytes(residue_limbs(p.res)) +
-                         limbs_bytes(nb) + residue_hold_bytes(p.res) +
-                         (p.yspec ? p.ysp.table_bytes + take_bytes(p.ysp.spectrum_bytes) : 0) + step;
-    p.frame_bytes = limbs_bytes(s + 2) + limbs_bytes(s + 3) + std::max(fpb, res);
+    const uint64_t step = std::max(std::max<uint64_t>(residue_prepare_bytes(p.res), p.yspec ? p.ysp.forward_bytes : 0),
+                                   std::max(limbs_bytes(2 * s + 6) + prod, residue_step_bytes(p.res, s + 1, nb, rule)));
+    const uint64_t res = limbs_bytes(s + nb) + limbs_bytes(s + 3) + limbs_bytes(residue_limbs(p.res)) + limbs_bytes(nb) +
+                         residue_hold_bytes(p.res) + (p.yspec ? p.ysp.table_bytes + take_bytes(p.ysp.spectrum_bytes) : 0) + step;
+    p.frame_bytes = limbs_bytes(s + 3) + std::max(limbs_bytes(s + 2) + fpb, res);
     return ok_status();
 }
 
@@ -245,12 +243,16 @@ void run_single(const div_plan &p, const exec &e, limb *q, limb *r, const limb *
     const size_t na = size_t(p.na), nb = size_t(p.nb), qn = na - nb + 1;
     const residue_want want = residue_want(p.want);
     frame_scope scope(e.stack);
-    limb *Z = e.stack.take<limb>(qn + 1), *Qe = e.stack.take<limb>(qn + 2);
-    fxr o{};
-    const status st = fp::div(e, o, Z, fx{a, int64_t(na), uint64_t(na)}, fx{b, int64_t(nb), uint64_t(nb)}, guard_leps, tu);
-    SBN4_INVARIANT(st.ok(), "div single: the fp division within the plan's quote");
-    (void)st;
-    grid_limbs(e, Qe, qn + 2, Z, o, -1);
+    limb *Qe = e.stack.take<limb>(qn + 2);
+    {
+        frame_scope division(e.stack);   // Z, released for the residue
+        limb *Z = e.stack.take<limb>(qn + 1);
+        fxr o{};
+        const status st = fp::div(e, o, Z, fx{a, int64_t(na), uint64_t(na)}, fx{b, int64_t(nb), uint64_t(nb)}, guard_leps, tu);
+        SBN4_INVARIANT(st.ok(), "div single: the fp division within the plan's quote");
+        (void)st;
+        grid_limbs(e, Qe, qn + 2, Z, o, -1);
+    }
     const bool certain = guard_settle(Qe, qn);
     limb *qc = Qe + 1;
     if (want == residue_want::exact || (want == residue_want::quotient && certain)) {
@@ -323,14 +325,18 @@ void run_blocks(const div_plan &p, const exec &e, limb *q, limb *r, const limb *
     const mul_rule rule{&tu, p.threads, false};
     frame_scope scope(e.stack);
     // Y = B^(nb + s + 1) / b within 4 (s + 3 limbs: at most B^(s + 2) + 3): 1/b at grid -(nb + s + 1)
-    limb *Z = e.stack.take<limb>(s + 2), *Y = e.stack.take<limb>(s + 3);
-    fxr o{};
+    limb *Y = e.stack.take<limb>(s + 3);
     const int64_t gy = -int64_t(nb + s + 1);
-    const status st = fp::inv(e, o, Z, fx{b, int64_t(nb), uint64_t(nb)}, 64 * gy + 2, tu);
-    SBN4_INVARIANT(st.ok(), "div blocks: the fp inverse within the plan's quote");
-    (void)st;
-    grid_limbs(e, Y, s + 3, Z, o, gy);
-    limb *W = e.stack.take<limb>(s + nb), *P = e.stack.take<limb>(2 * s + 6), *Qe = e.stack.take<limb>(s + 3);
+    {
+        frame_scope inverse(e.stack);   // Z, released for the blocks
+        limb *Z = e.stack.take<limb>(s + 2);
+        fxr o{};
+        const status st = fp::inv(e, o, Z, fx{b, int64_t(nb), uint64_t(nb)}, 64 * gy + 2, tu);
+        SBN4_INVARIANT(st.ok(), "div blocks: the fp inverse within the plan's quote");
+        (void)st;
+        grid_limbs(e, Y, s + 3, Z, o, gy);
+    }
+    limb *W = e.stack.take<limb>(s + nb), *Qe = e.stack.take<limb>(s + 3);
     limb *X = e.stack.take<limb>(size_t(residue_limbs(p.res))), *R = e.stack.take<limb>(nb);
     // the estimate by the S kernel's high product where it runs inline (s + 3 <= fp_inline_max: about half the full
     // product, no frame), Y at its grid
@@ -357,22 +363,26 @@ void run_blocks(const div_plan &p, const exec &e, limb *q, limb *r, const limb *
         exec_copy(e, W + sj, R, nb);
         // the estimate W Y / B^(nb + s + 1) at grid -1 into Qe (s + 3 limbs: the guard, the queried s + 1 and a carry):
         // the S kernel's high product of W and Y; else W's top sj + 2 limbs (W / B^(nb - 2)) times Y, its limbs from
-        // s + 2 (zero above a short top block's product)
-        if (high) {
-            size_t wl = sj + nb;
-            while (wl && !W[wl - 1]) --wl;
-            if (!wl) {
-                std::memset(Qe, 0, (s + 3) * sizeof(limb));
+        // s + 2 (zero above a short top block's product); P released for the residue step
+        {
+            frame_scope estimate(e.stack);
+            limb *P = e.stack.take<limb>(2 * s + 6);
+            if (high) {
+                size_t wl = sj + nb;
+                while (wl && !W[wl - 1]) --wl;
+                if (!wl) {
+                    std::memset(Qe, 0, (s + 3) * sizeof(limb));
+                } else {
+                    const fx wf{W, int64_t(wl), uint64_t(wl)};
+                    const fxr po = sbn4_fp_mul(P, &wf, &yf, guard_leps);
+                    grid_limbs(Qe, s + 3, P, po, -1);
+                }
             } else {
-                const fx wf{W, int64_t(wl), uint64_t(wl)};
-                const fxr po = sbn4_fp_mul(P, &wf, &yf, guard_leps);
-                grid_limbs(Qe, s + 3, P, po, -1);
+                if (p.yspec) spectrum_apply(p.ysp, ytab, e, P, W + (nb - 2), sj + 2, ys, Y, s + 3, spectrum_mode::linear, tu);
+                else mul_by_rule(e, P, Y, s + 3, W + (nb - 2), sj + 2, false, rule);
+                if (sj < s) exec_zero(e, P + (s + sj + 5), s - sj);
+                exec_copy(e, Qe, P + (s + 2), s + 3);
             }
-        } else {
-            if (p.yspec) spectrum_apply(p.ysp, ytab, e, P, W + (nb - 2), sj + 2, ys, Y, s + 3, spectrum_mode::linear, tu);
-            else mul_by_rule(e, P, Y, s + 3, W + (nb - 2), sj + 2, false, rule);
-            if (sj < s) exec_zero(e, P + (s + sj + 5), s - sj);
-            exec_copy(e, Qe, P + (s + 2), s + 3);
         }
         const bool certain = guard_settle(Qe, s + 1);
         limb *qc = Qe + 1;

@@ -102,11 +102,11 @@ namespace {
 // The ranks a fold's parts may take: the rule's width for its total.
 unsigned fold_width(size_t an, size_t bn, const mul_rule &rule) noexcept { return team_width_for(uint64_t(an) + bn, rule.threads); }
 
-// The ring's scratch: its own, or the team's unless lean.
-size_t ring_scratch(core::pq16_shape shape, unsigned width, bool lean) noexcept {
-    const size_t sb = core::pq16_cyclic_scratch_bytes(shape);
+// The ring's scratch (a square's: one spectrum): its own, or the team's unless lean.
+size_t ring_scratch(core::pq16_shape shape, bool square, unsigned width, bool lean) noexcept {
+    const size_t sb = core::pq16_cyclic_scratch_bytes(shape, square);
     if (width < 2 || lean) return sb;
-    const size_t want = core::pq16_cyclic_team_scratch_bytes(shape, width);
+    const size_t want = core::pq16_cyclic_team_scratch_bytes(shape, width, square);
     return want > sb ? want : sb;
 }
 
@@ -138,7 +138,7 @@ void mul_folded(const exec &ex, limb *r, const limb *a, size_t an, const limb *b
     frame tables(stack.take(tb, 128), tb);
     const auto *pt = core::pq16_prepare(tables, shape);
     limb *R = t >= c ? r : stack.take<limb>(c);
-    const size_t sb = ring_scratch(shape, w, rule.lean);
+    const size_t sb = ring_scratch(shape, square, w, rule.lean);
     void *ws = stack.take(sb, 64);
     if (w <= 1 || !core::mul_pq16_cyclic_team(R, x, xn, square ? x : b, square ? xn : bn, *pt, ws, sb, v))
         core::mul_pq16_cyclic(R, x, xn, square ? x : b, square ? xn : bn, *pt, ws, sb);
@@ -155,7 +155,7 @@ mul_need folded_need(size_t an, size_t bn, bool square, core::pq16_shape shape, 
     const unsigned w = fold_width(an, bn, rule);
     const mul_need low = k ? mullo_need(an, bn, k, square, rule) : mul_need{};
     const uint64_t ring = (an > c ? take_bytes(c * sizeof(limb)) : 0) + take_bytes(core::pq16_table_bytes(shape), 128) +
-                         (t >= c ? 0 : take_bytes(c * sizeof(limb))) + take_bytes(ring_scratch(shape, w, rule.lean));
+                         (t >= c ? 0 : take_bytes(c * sizeof(limb))) + take_bytes(ring_scratch(shape, square, w, rule.lean));
     const unsigned ring_width = w > 1 && core::pq16_team_splits(shape, w) ? w : 1;
     const unsigned assembly_width = w > 1 && k >= fold_team_low ? w : 1;
     const unsigned width = ring_width > assembly_width ? ring_width : assembly_width;

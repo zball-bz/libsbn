@@ -73,7 +73,7 @@ void ring(pq16_shape s, const sbn4::core::pq16::Tables *t, size_t an, size_t bn,
     vec ref(limbs), got(limbs);
     std::vector<uint8_t> scratch(sbn4::core::pq16_cyclic_team_scratch_bytes(s, 8));
     sbn4::core::mul_pq16_cyclic(ref.data(), a.data(), an, bp, bn, *t, scratch.data(),
-                                sbn4::core::pq16_cyclic_scratch_bytes(s));
+                                sbn4::core::pq16_cyclic_scratch_bytes(s, square));
     std::vector<uint8_t> big(sbn4::core::pq16_mt_check_bytes(s, an, bn));
     for (unsigned w : {2u, 4u, 8u}) {
         got.assign(limbs, 0);
@@ -88,11 +88,12 @@ void ring(pq16_shape s, const sbn4::core::pq16::Tables *t, size_t an, size_t bn,
                   s.nfull, s.radix, s.bits, int(s.balanced), an, bn, square ? " sqr" : "", bad);
         if (!teams[w]) continue;
         vec r(limbs, 0x5a5a5a5a5a5a5a5aull);
-        const unsigned mode = sbn4::core::pq16_team_mode(*t, an, bn, scratch.data(),
-                                                         sbn4::core::pq16_cyclic_team_scratch_bytes(s, w), w, true);
+        const size_t quote = sbn4::core::pq16_cyclic_team_scratch_bytes(s, w, square);   // a square's: one spectrum
+        const unsigned mode = sbn4::core::pq16_team_mode(*t, an, bn, scratch.data(), quote, w, true, square);
         CHECK(sbn4::core::pq16_team_splits(s, w) == (mode != 0));
-        const bool ran = sbn4::core::mul_pq16_cyclic_team(r.data(), a.data(), an, bp, bn, *t, scratch.data(),
-                                                          sbn4::core::pq16_cyclic_team_scratch_bytes(s, w), sbn4::team_view{teams[w], 0, w});
+        CHECK(mode == sbn4::core::pq16_team_mode(*t, an, bn, scratch.data(), scratch.size(), w, true));   // as with two
+        const bool ran = sbn4::core::mul_pq16_cyclic_team(r.data(), a.data(), an, bp, bn, *t, scratch.data(), quote,
+                                                          sbn4::team_view{teams[w], 0, w});
         CHECK_MSG(ran == (mode != 0), "ring w%u N=%u M=%u bits=%u: mode %u, team ring %d\n", w, s.nfull, s.radix, s.bits,
                   mode, int(ran));
         if (ran) {
@@ -121,11 +122,12 @@ void product(pq16_shape s, const sbn4::core::pq16::Tables *t, size_t an, size_t 
     vec ref(an + bn), got(an + bn);
     std::vector<uint8_t> scratch(sbn4::core::pq16_team_scratch_bytes(s, an, bn, 8));
     sbn4::core::mul_pq16(ref.data(), a.data(), an, bp, bn, *t, scratch.data(),
-                         sbn4::core::pq16_scratch_bytes(s, an, bn));
+                         sbn4::core::pq16_scratch_bytes(s, an, bn, square));
     std::vector<uint8_t> big(sbn4::core::pq16_mt_check_bytes(s, an, bn));
     for (unsigned w : {2u, 4u, 8u}) {
-        const unsigned dflt = sbn4::core::pq16_team_mode(*t, an, bn, scratch.data(),
-                                                         sbn4::core::pq16_team_scratch_bytes(s, an, bn, w), w);
+        // a square's quote (one spectrum) and mode
+        const size_t quote = sbn4::core::pq16_team_scratch_bytes(s, an, bn, w, square);
+        const unsigned dflt = sbn4::core::pq16_team_mode(*t, an, bn, scratch.data(), quote, w, false, square);
         CHECK_MSG(sbn4::core::pq16_team_splits(s, w) == (dflt != 0), "pq16_team_splits w%u N=%u M=%u bits=%u bal=%d: mode %u\n",
                   w, s.nfull, s.radix, s.bits, int(s.balanced), dflt);
         if (!dflt) {
@@ -150,8 +152,8 @@ void product(pq16_shape s, const sbn4::core::pq16::Tables *t, size_t an, size_t 
         }
         if (w <= 8 && teams[w]) {
             vec r(an + bn, 0x5a5a5a5a5a5a5a5aull);
-            if (sbn4::core::mul_pq16_team(r.data(), a.data(), an, bp, bn, *t, scratch.data(),
-                                          sbn4::core::pq16_team_scratch_bytes(s, an, bn, w), sbn4::team_view{teams[w], 0, w})) {
+            if (sbn4::core::mul_pq16_team(r.data(), a.data(), an, bp, bn, *t, scratch.data(), quote,
+                                          sbn4::team_view{teams[w], 0, w})) {
                 ++team_products;
                 CHECK_MSG(r == ref, "team w%u N=%u bits=%u bal=%d %zu x %zu%s differs from mul_pq16\n", w, s.nfull,
                           s.bits, int(s.balanced), an, bn, square ? " sqr" : "");

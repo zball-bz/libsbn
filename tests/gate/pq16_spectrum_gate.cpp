@@ -5,7 +5,8 @@
 // pq16_supported) bit for bit against mul_pq16 of the same shape, and ring products (where the ring admits the pair) bit
 // for bit against mul_pq16_cyclic; the stored spectrum unchanged by every application, scratch of exactly
 // pq16_apply_scratch_bytes (guarded), nothing allocated. On the shapes a team of 2 or 4 splits: the team's forward bit
-// for bit the serial one, its applications (linear and ring) bit for bit the serial ones.
+// for bit the serial one (scratch of pq16_forward_team_scratch_bytes), its applications (linear and ring) bit for bit
+// the serial ones, each on the split the two-spectrum quote takes.
 #include "core/pq16.hpp"
 #include "gen/pq16_envelope.hpp"
 #include "support/gate.hpp"
@@ -123,7 +124,7 @@ void one_shape(const sbn4::gen::pq16_admitted &w, unsigned seed) {
     // the team's forward and applications
     for (unsigned w = 2; w <= 4; w *= 2) {
         if (!teams[w] || !sbn4::core::pq16_team_splits(s, w)) continue;
-        const size_t fb = sbn4::core::pq16_team_scratch_bytes(s, bn, bn, w);
+        const size_t fb = sbn4::core::pq16_forward_team_scratch_bytes(s, w);
         gate::guarded<uint8_t> fs(fb), spec2(sb);
         const sbn4::team_view tv{teams[w], 0, w};
         CHECK(sbn4::core::pq16_forward_team(spec2.data(), b.data(), bn, *tables, fs.data(), fb, tv) && fs.intact() &&
@@ -150,6 +151,11 @@ void one_shape(const sbn4::gen::pq16_admitted &w, unsigned seed) {
                 const bool ran = sbn4::core::pq16_apply_team(r2.data(), a.data(), ar, spec2.data(), bn, ring, *tables,
                                                              ts.data(), tbytes, tv);
                 CHECK(ran && r2.intact() && ts.intact());
+                // the one-spectrum quote takes the split the two-spectrum one did (the mode reads no scratch)
+                std::vector<uint8_t> two(ring ? sbn4::core::pq16_cyclic_team_scratch_bytes(s, w)
+                                              : sbn4::core::pq16_team_scratch_bytes(s, ar, bn, w));
+                CHECK(sbn4::core::pq16_team_mode(*tables, ar, bn, ts.data(), tbytes, w, ring, true) ==
+                      sbn4::core::pq16_team_mode(*tables, ar, bn, two.data(), two.size(), w, ring));
                 CHECK_MSG(!ran || !std::memcmp(r1.data(), r2.data(), rn * 8), "team w%u %s: shape N %u M %u bits %u, %zu x %zu",
                           w, ring ? "ring" : "linear", s.nfull, s.radix, s.bits, ar, bn);
                 team_applies += ran;

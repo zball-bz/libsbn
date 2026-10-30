@@ -811,11 +811,12 @@ mul_route route_first(size_t an, size_t bn, bool square, const mul_rule &rule, u
     return rt;
 }
 
-// A linear PQ16 product's scratch: its own, or the team's (the rows split's parallel emit) unless lean.
-uint64_t linear_scratch(core::pq16_shape s, size_t an, size_t bn, unsigned width, bool lean) noexcept {
-    const size_t sb = core::pq16_scratch_bytes(s, an, bn);
+// A linear PQ16 product's scratch (a square's: one spectrum): its own, or the team's (the rows split's parallel emit)
+// unless lean.
+uint64_t linear_scratch(core::pq16_shape s, size_t an, size_t bn, bool square, unsigned width, bool lean) noexcept {
+    const size_t sb = core::pq16_scratch_bytes(s, an, bn, square);
     if (width < 2 || lean) return sb;
-    const size_t want = core::pq16_team_scratch_bytes(s, an, bn, width);
+    const size_t want = core::pq16_team_scratch_bytes(s, an, bn, width, square);
     return want > sb ? want : sb;
 }
 
@@ -836,7 +837,7 @@ mul_need routed_need(size_t an, size_t bn, bool square, const mul_route &rt, con
     switch (rt.tier) {
     case mul_tier::pq16:
         return {take_bytes(core::pq16_table_bytes(rt.shape), 128) +
-                    take_bytes(linear_scratch(rt.shape, an, bn, rt.width, rule.lean)),
+                    take_bytes(linear_scratch(rt.shape, an, bn, square, rt.width, rule.lean)),
                 rt.width, rt.width > 1 ? mul_worker_stack_bytes : 0};
     case mul_tier::pq16_fold:
         return folded_need(an, bn, square, rt.shape, rule);
@@ -862,7 +863,7 @@ void run_route(const exec &e, limb *r, const limb *a, size_t an, const limb *b, 
         return;
     case mul_tier::pq16:
         linear_run(e, r, a, an, b, bn, rt.shape, rt.width, core::pq16_table_bytes(rt.shape),
-                   linear_scratch(rt.shape, an, bn, rt.width, rule.lean));
+                   linear_scratch(rt.shape, an, bn, square, rt.width, rule.lean));
         return;
     case mul_tier::pq16_fold:
         if (rt.width > 1) team_wake(team_part(e.team, 0, rt.width));
@@ -927,9 +928,10 @@ status mul_query(size_t an, size_t bn, bool square, const mul_limits &limits, mu
             p.bits = uint8_t(s.bits);
             p.balanced = s.balanced;
             p.table_bytes = core::pq16_table_bytes(s);
-            if (rt.tier == mul_tier::pq16) p.scratch_bytes = linear_scratch(s, an, bn, rt.width, rule.lean);
+            if (rt.tier == mul_tier::pq16) p.scratch_bytes = linear_scratch(s, an, bn, square, rt.width, rule.lean);
             else {
-                const size_t sb = core::pq16_cyclic_scratch_bytes(s), team = core::pq16_cyclic_team_scratch_bytes(s, rt.width);
+                const size_t sb = core::pq16_cyclic_scratch_bytes(s, square),
+                             team = core::pq16_cyclic_team_scratch_bytes(s, rt.width, square);
                 p.scratch_bytes = rt.width > 1 && !rule.lean && team > sb ? team : sb;
             }
         }
@@ -1041,7 +1043,7 @@ status mul_fresh(const exec &e, limb *r, const limb *a, size_t an, const limb *b
         run_route(e, r, a, an, b, bn, square, rt, rule);
         return ok_status();
     case mul_tier::pq16: {
-        const size_t tb = core::pq16_table_bytes(rt.shape), sb = linear_scratch(rt.shape, an, bn, rt.width, false);
+        const size_t tb = core::pq16_table_bytes(rt.shape), sb = linear_scratch(rt.shape, an, bn, square, rt.width, false);
         if (take_bytes(tb, 128) + take_bytes(sb) > room) break;
         linear_run(e, r, a, an, b, bn, rt.shape, rt.width, tb, sb);
         return ok_status();

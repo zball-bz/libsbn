@@ -200,7 +200,7 @@ void fill_plan(const gen::pq16_admitted &w, uint64_t deficit, const spectrum_use
         q.apply_bytes = std::max(q.apply_bytes, apply_need(s, uses[j], d, width, rule));
         bn = std::max(bn, uses[j].bn);
     }
-    if (width > 1) q.forward_bytes = take_bytes(core::pq16_team_scratch_bytes(s, size_t(bn), size_t(bn), width));
+    if (width > 1) q.forward_bytes = take_bytes(core::pq16_forward_team_scratch_bytes(s, width));
     p = q;
 }
 

@@ -460,10 +460,11 @@ bool inv_spec(int64_t n, int64_t np, int64_t nb, unsigned width, spectrum_plan &
 void window_floor(limb *r, int64_t len) noexcept {
     if (r[len - 1] == ~limb(0)) std::memset(r, 0, size_t(len) * 8);
 }
-// Its frame: the tables, the spectrum, the correction's product (K limbs) and the forward's or one application's scratch
-// (each one take).
+// Its frame: the tables, the spectrum, the correction's product (K limbs; PQ16: in A, spent by then) and the forward's or
+// one application's scratch (each one take).
+bool spec_product_in_a(const spectrum_plan &sp) noexcept { return sp.kind != uint8_t(spectrum_kind::ntt48); }
 uint64_t spec_level_bytes(const spectrum_plan &sp, int64_t K) noexcept {
-    return sp.table_bytes + take_bytes(sp.spectrum_bytes) + take_bytes(uint64_t(K) * sizeof(limb)) +
+    return sp.table_bytes + take_bytes(sp.spectrum_bytes) + (spec_product_in_a(sp) ? 0 : take_bytes(uint64_t(K) * sizeof(limb))) +
            std::max(sp.apply_bytes, sp.forward_bytes);
 }
 
@@ -576,7 +577,7 @@ status inv_run(const exec &e, fxr &out, limb *z, const fx &b, int64_t k, fp_meth
             frame_scope level(e.stack);
             const void *tab = spectrum_tables(sp, e.stack, e.team);
             void *spec = e.stack.take(size_t(sp.spectrum_bytes), 64);
-            limb *R = e.stack.take<limb>(size_t(K));
+            limb *R = spec_product_in_a(sp) ? A : e.stack.take<limb>(size_t(K));   // A: spent when R is written
             spectrum_forward(sp, tab, e, spec, xn, size_t(n));
             if (nb >= K) {   // [b_K, 0] (b_K the top K limbs, zero-padded below a shorter b)
                 exec_copy(e, A, bd + (nb - K), size_t(K));
@@ -1140,14 +1141,14 @@ limb sub_from(limb *r, const limb *a, int64_t na, int64_t j0, int64_t len) noexc
 }
 
 // div's sizes: h = ceil((k + 3) / 2) (the reciprocal's and q0's limbs), K = k + 2 (b's window), kt = k + 3 - h; buffers
-// Y, Q0 (h), A ([b_K, 0], K + 1, or the exact product q0 b, h + nb), W (the residual, K - h + 2; also a's padded top),
-// H (kt), Q (k + 1: q at the guard limb).
+// Y, Q0 (h), A ([b_K, 0], K + 1, or the exact product q0 b, h + nb; then Q, k + 1: q at the guard limb), W (the
+// residual, K - h + 2; also a's padded top), H (kt; none with y's spectrum: its products' buffer holds it).
 struct div_bufs {
     int64_t h, kt, y, q0, a, w, hh, q;
 };
-div_bufs div_sizes(int64_t k, int64_t nb) noexcept {
+div_bufs div_sizes(int64_t k, int64_t nb, bool spec = false) noexcept {
     const int64_t h = (k + 4) / 2, K = k + 2, kt = k + 3 - h;
-    return {h, kt, h, h, nb <= h ? nb + h : K + 1, K - h + 2, kt, k + 1};
+    return {h, kt, h, h, std::max(nb <= h ? nb + h : K + 1, k + 1), K - h + 2, spec ? 0 : kt, 0};
 }
 uint64_t div_own_bytes(const div_bufs &s) noexcept {
     return opt_take(s.y) + opt_take(s.q0) + opt_take(s.a) + opt_take(s.w) + opt_take(s.hh) + opt_take(s.q);
@@ -1169,9 +1170,20 @@ bool km_spec_plan(int64_t h, const int64_t *kts, unsigned nkt, unsigned width, s
 int64_t km_spec_limbs(const spectrum_plan &sp, int64_t h) noexcept {
     return sp.kind == uint8_t(spectrum_kind::ntt48) ? 3 * h + 3 : 2 * h;
 }
-// What the spectrum holds through the level (the tables, the spectrum, the products' buffer), each one take.
-uint64_t spec_hold_bytes(const spectrum_plan &sp, int64_t h) noexcept {
-    return sp.table_bytes + take_bytes(sp.spectrum_bytes) + take_bytes(uint64_t(km_spec_limbs(sp, h)) * sizeof(limb));
+// What the spectrum holds through the level (the tables and the spectrum, each one take), and the products' buffer,
+// taken around each application (the residual's product runs in its place).
+uint64_t spec_hold_bytes(const spectrum_plan &sp) noexcept { return sp.table_bytes + take_bytes(sp.spectrum_bytes); }
+uint64_t spec_products_bytes(const spectrum_plan &sp, int64_t h) noexcept {
+    return take_bytes(uint64_t(km_spec_limbs(sp, h)) * sizeof(limb));
+}
+// The level's need beyond the hold: the forward, an application with its products' buffer, or the residual's `bytes`.
+uint64_t spec_level_need(const spectrum_plan &sp, int64_t h, uint64_t bytes) noexcept {
+    return std::max(std::max(spec_products_bytes(sp, h) + sp.apply_bytes, sp.forward_bytes), bytes);
+}
+// Whether div / sqrt by m on `width` ranks hold y's spectrum (sp its plan).
+bool div_spec(fp_method m, int64_t k, int64_t nb, unsigned width, spectrum_plan &sp, const tuning &tu) noexcept {
+    const div_bufs sz = div_sizes(k, nb);
+    return m == fp_method::km_spec && km_spec_plan(sz.h, &sz.kt, 1, width, sp, tu);
 }
 // y times f (fn <= h limbs): the top limbs from h of the product (PQ16: the linear product's, RP + h; NTT48: the middle
 // product of [f, 0^(2h + 1 - fn)] by y, its window's limbs from 1, the window floored). Returns them.
@@ -1191,7 +1203,7 @@ const limb *km_spec_top(const spectrum_plan &sp, const void *tab, const exec &e,
 // A km level's products with y's spectrum held: the residual's product (`residual` adds it to a quote) on what the hold
 // leaves, the level's need the hold and the larger of an application and the residual's frame (or smallest step).
 template <class R> void add_held(quotes &q, const spectrum_plan &sp, int64_t h, const mul_limits &rest, R &&residual) noexcept {
-    const uint64_t hold = spec_hold_bytes(sp, h);
+    const uint64_t hold = spec_hold_bytes(sp);
     const bool short_room = rest.memory_bytes && rest.memory_bytes <= hold;
     const mul_limits rest2{!rest.memory_bytes ? 0 : short_room ? 1 : rest.memory_bytes - hold, rest.threads};
     quotes r;
@@ -1200,11 +1212,12 @@ template <class R> void add_held(quotes &q, const spectrum_plan &sp, int64_t h, 
         q.add(r.st, 0);
         return;
     }
-    const uint64_t need = hold + std::max(std::max(sp.apply_bytes, sp.forward_bytes), r.bytes);
+    const uint64_t need = hold + spec_level_need(sp, h, r.bytes);
     q.add(rest.memory_bytes && need > rest.memory_bytes ? insufficient(need, rest.memory_bytes) : ok_status(), need);
 }
 
-status div_quote(fp_method m, int64_t k, int64_t nb, unsigned width, const mul_limits &rest, uint64_t &bytes,
+// spec, sp: div_spec's (the query plans y's spectrum once).
+status div_quote(int64_t k, int64_t nb, bool spec, const spectrum_plan &sp, const mul_limits &rest, uint64_t &bytes,
                  const tuning &tu) noexcept {
     const div_bufs sz = div_sizes(k, nb);
     quotes q;
@@ -1213,8 +1226,7 @@ status div_quote(fp_method m, int64_t k, int64_t nb, unsigned width, const mul_l
         if (nb <= sz.h) add_mul(r, uint64_t(sz.h), uint64_t(nb), false, lim, tu);
         else add_mulmid(r, uint64_t(k + 3), uint64_t(sz.h), lim, tu);
     };
-    spectrum_plan sp;
-    if (m == fp_method::km_spec && km_spec_plan(sz.h, &sz.kt, 1, width, sp, tu)) {
+    if (spec) {
         add_held(q, sp, sz.h, rest, residual);
     } else {
         add_high(q, sz.h, rest, tu);
@@ -1227,13 +1239,17 @@ status div_quote(fp_method m, int64_t k, int64_t nb, unsigned width, const mul_l
 
 status div_run(const exec &e, fxr &out, limb *z, const fx &a, const fx &b, int64_t k, fp_method m, const tuning &tu) noexcept {
     const int64_t na = fp::len(a.ns), nbf = fp::len(b.ns), nb = nbf < k + 2 ? nbf : k + 2, e_q = a.e - b.e + 1;
-    const div_bufs sz = div_sizes(k, nb);
+    // km_spec: y's spectrum held through the correction (Q0, H: the top limbs of the linear products by it)
+    spectrum_plan sp;
+    const div_bufs s0 = div_sizes(k, nb);
+    const bool spec = m == fp_method::km_spec && km_spec_plan(s0.h, &s0.kt, 1, e.team.t ? e.team.width : 1, sp, tu);
+    const div_bufs sz = div_sizes(k, nb, spec);
     const int64_t h = sz.h, kt = sz.kt, K = k + 2, len = K - h + 2;
     const limb *bd = b.d + (nbf - nb);   // b's top k + 2 limbs
     if (e.stack.room(1) < div_own_bytes(sz)) return insufficient(0, 0);
     frame_scope scope(e.stack);
     limb *Y = opt_take(e.stack, sz.y), *Q0 = opt_take(e.stack, sz.q0), *A = opt_take(e.stack, sz.a);
-    limb *W = opt_take(e.stack, sz.w), *H = opt_take(e.stack, sz.hh), *Q = opt_take(e.stack, sz.q);
+    limb *W = opt_take(e.stack, sz.w), *H = opt_take(e.stack, sz.hh), *Q = A;   // A is spent when Q is written
     status st = inv_into(e, Y, b, h, tu);   // y = 1/|b| at grid 1 - eb - h
     if (!st.ok()) return st;
     const limb *at = a.d + (na - h);         // q0 = high(a's top h limbs, y): grid e_q - h
@@ -1242,19 +1258,16 @@ status div_run(const exec &e, fxr &out, limb *z, const fx &a, const fx &b, int64
         exec_copy(e, W + (h - na), a.d, size_t(na));
         at = W;
     }
-    // km_spec: y's spectrum held through the correction (Q0, H: the top limbs of the linear products by it)
-    spectrum_plan sp;
-    const bool spec = m == fp_method::km_spec && km_spec_plan(h, &kt, 1, e.team.t ? e.team.width : 1, sp, tu);
     const void *tab = nullptr;
     void *ys = nullptr;
-    limb *RP = nullptr;
     frame_scope hold(e.stack);
     if (spec) {
-        if (e.stack.room(1) < spec_hold_bytes(sp, h) + std::max(sp.apply_bytes, sp.forward_bytes)) return insufficient(0, 0);
+        if (e.stack.room(1) < spec_hold_bytes(sp) + spec_level_need(sp, h, 0)) return insufficient(0, 0);
         tab = spectrum_tables(sp, e.stack, e.team);
         ys = e.stack.take(size_t(sp.spectrum_bytes), 64);
-        RP = e.stack.take<limb>(size_t(km_spec_limbs(sp, h)));
         spectrum_forward(sp, tab, e, ys, Y, size_t(h));
+        frame_scope products(e.stack);   // the products' buffer, released for the residual's product
+        limb *RP = e.stack.take<limb>(size_t(km_spec_limbs(sp, h)));
         exec_copy(e, Q0, km_spec_top(sp, tab, e, RP, at, h, ys, Y, h, tu), size_t(h));   // a_h y: Q0 its top h limbs
     } else {
         st = high_fresh(high_method(h, tu), e, Q0, at, Y, h, tu);
@@ -1284,8 +1297,8 @@ status div_run(const exec &e, fxr &out, limb *z, const fx &a, const fx &b, int64
     const bool pos = !(W[len - 1] >> 63);
     if (!pos) negate(W, len);
     const limb *Ht = H;
-    if (spec) {   // R_w y: H its top kt limbs
-        Ht = km_spec_top(sp, tab, e, RP, W + (len - kt), kt, ys, Y, h, tu);
+    if (spec) {   // R_w y: H its top kt limbs, in the products' buffer (held to the end)
+        Ht = km_spec_top(sp, tab, e, e.stack.take<limb>(size_t(km_spec_limbs(sp, h))), W + (len - kt), kt, ys, Y, h, tu);
     } else {
         st = high_fresh(high_method(kt, tu), e, H, Y + (h - kt), W + (len - kt), kt, tu);
         if (!st.ok()) return st;
@@ -1303,25 +1316,30 @@ status div_run(const exec &e, fxr &out, limb *z, const fx &a, const fx &b, int64
 
 // sqrt's sizes: h = ceil((k + 5) / 2) (the inverse root's and s0's limbs), L = h + 3 (the residual's window), kt =
 // k + 2 + c0 - h (c0 = ex + 2 e_top_r: 1 for odd exponents, 2 for even; the buffers for 2); Y, S0 (h), P (S0^2, 2h; also
-// x's padded top), W (L), H (kt), Q (k + 2: s at the guard limb, a zero top limb for c0 = 1).
+// x's padded top; then Q, k + 2 <= 2h: s at the guard limb, a zero top limb for c0 = 1), W (L), H (kt; none with y's
+// spectrum: its products' buffer holds it).
 struct sqrt_bufs {
     int64_t h, y, s0, p, w, hh, q;
 };
-sqrt_bufs sqrt_sizes(int64_t k) noexcept {
+sqrt_bufs sqrt_sizes(int64_t k, bool spec = false) noexcept {
     const int64_t h = (k + 6) / 2;
-    return {h, h, h, 2 * h, h + 3, k + 4 - h, k + 2};
+    return {h, h, h, 2 * h, h + 3, spec ? 0 : k + 4 - h, 0};
 }
 uint64_t sqrt_own_bytes(const sqrt_bufs &s) noexcept {
     return opt_take(s.y) + opt_take(s.s0) + opt_take(s.p) + opt_take(s.w) + opt_take(s.hh) + opt_take(s.q);
 }
-status sqrt_quote(fp_method m, int64_t k, int64_t nx, unsigned width, const mul_limits &rest, uint64_t &bytes,
+bool sqrt_spec(fp_method m, int64_t k, unsigned width, spectrum_plan &sp, const tuning &tu) noexcept {
+    const int64_t h = sqrt_sizes(k).h, kts[2] = {k + 3 - h, k + 4 - h};   // kt for odd and even exponents
+    return m == fp_method::km_spec && km_spec_plan(h, kts, 2, width, sp, tu);
+}
+// spec, sp: sqrt_spec's (the query plans y's spectrum once).
+status sqrt_quote(int64_t k, int64_t nx, bool spec, const spectrum_plan &sp, const mul_limits &rest, uint64_t &bytes,
                   const tuning &tu) noexcept {
     const sqrt_bufs sz = sqrt_sizes(k);
     const int64_t kts[2] = {k + 3 - sz.h, k + 4 - sz.h};   // kt for odd and even exponents
     quotes q;
     add_rsqrt(q, sz.h, nx, rest, tu);
-    spectrum_plan sp;
-    if (m == fp_method::km_spec && km_spec_plan(sz.h, kts, 2, width, sp, tu)) {
+    if (spec) {
         add_held(q, sp, sz.h, rest, [&](quotes &r, const mul_limits &lim) { add_mul(r, uint64_t(sz.h), uint64_t(sz.h), true, lim, tu); });
     } else {
         add_high(q, sz.h, rest, tu);
@@ -1335,12 +1353,15 @@ status sqrt_quote(fp_method m, int64_t k, int64_t nx, unsigned width, const mul_
 
 status sqrt_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, fp_method m, const tuning &tu) noexcept {
     const int64_t nxf = fp::len(x.ns), e_s = (x.e + 1) >> 1, e_r = (2 - x.e) >> 1, c0 = x.e + 2 * e_r;
-    const sqrt_bufs sz = sqrt_sizes(k);
-    const int64_t h = sz.h, L = h + 3, kt = k + 2 + c0 - h, w = k + c0 - h;
+    // km_spec: y's spectrum held through the correction (S0, H: the top limbs of the linear products by it)
+    spectrum_plan sp;
+    const int64_t h = sqrt_sizes(k).h, L = h + 3, kt = k + 2 + c0 - h, w = k + c0 - h, kts[2] = {k + 3 - h, k + 4 - h};
+    const bool spec = m == fp_method::km_spec && km_spec_plan(h, kts, 2, e.team.t ? e.team.width : 1, sp, tu);
+    const sqrt_bufs sz = sqrt_sizes(k, spec);
     if (e.stack.room(1) < sqrt_own_bytes(sz)) return insufficient(0, 0);
     frame_scope scope(e.stack);
     limb *Y = opt_take(e.stack, sz.y), *S0 = opt_take(e.stack, sz.s0), *P = opt_take(e.stack, sz.p);
-    limb *W = opt_take(e.stack, sz.w), *H = opt_take(e.stack, sz.hh), *Q = opt_take(e.stack, sz.q);
+    limb *W = opt_take(e.stack, sz.w), *H = opt_take(e.stack, sz.hh), *Q = P;   // P is spent when Q is written
     status st = rsqrt_into(e, Y, x, h, tu);   // y = 1/sqrt(x) at grid e_r - h
     if (!st.ok()) return st;
     const limb *xt = x.d + (nxf - h);         // s0 = high(x's top h limbs, y): grid e_s + c0 - 1 - h
@@ -1349,20 +1370,16 @@ status sqrt_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, fp_met
         exec_copy(e, P + (h - nxf), x.d, size_t(nxf));
         xt = P;
     }
-    // km_spec: y's spectrum held through the correction (S0, H: the top limbs of the linear products by it)
-    const int64_t kts[2] = {k + 3 - h, k + 4 - h};
-    spectrum_plan sp;
-    const bool spec = m == fp_method::km_spec && km_spec_plan(h, kts, 2, e.team.t ? e.team.width : 1, sp, tu);
     const void *tab = nullptr;
     void *ys = nullptr;
-    limb *RP = nullptr;
     frame_scope hold(e.stack);
     if (spec) {
-        if (e.stack.room(1) < spec_hold_bytes(sp, h) + std::max(sp.apply_bytes, sp.forward_bytes)) return insufficient(0, 0);
+        if (e.stack.room(1) < spec_hold_bytes(sp) + spec_level_need(sp, h, 0)) return insufficient(0, 0);
         tab = spectrum_tables(sp, e.stack, e.team);
         ys = e.stack.take(size_t(sp.spectrum_bytes), 64);
-        RP = e.stack.take<limb>(size_t(km_spec_limbs(sp, h)));
         spectrum_forward(sp, tab, e, ys, Y, size_t(h));
+        frame_scope products(e.stack);   // the products' buffer, released for the square
+        limb *RP = e.stack.take<limb>(size_t(km_spec_limbs(sp, h)));
         exec_copy(e, S0, km_spec_top(sp, tab, e, RP, xt, h, ys, Y, h, tu), size_t(h));   // x_h y: S0 its top h limbs
     } else {
         st = high_fresh(high_method(h, tu), e, S0, xt, Y, h, tu);
@@ -1375,8 +1392,9 @@ status sqrt_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, fp_met
     (void)sub_from(W, x.d, nxf, nxf + c0 - 2 * h, L);
     const bool pos = !(W[L - 1] >> 63);
     if (!pos) negate(W, L);
-    if (spec) {   // R_w y: H its top kt limbs
-        exec_copy(e, H, km_spec_top(sp, tab, e, RP, W + (h + 2 - c0 - kt), kt, ys, Y, h, tu), size_t(kt));
+    if (spec) {   // R_w y: H its top kt limbs, in the products' buffer (held to the end)
+        limb *RP = e.stack.take<limb>(size_t(km_spec_limbs(sp, h)));
+        H = const_cast<limb *>(km_spec_top(sp, tab, e, RP, W + (h + 2 - c0 - kt), kt, ys, Y, h, tu));
     } else {
         st = high_fresh(high_method(kt, tu), e, H, Y + (h - kt), W + (h + 2 - c0 - kt), kt, tu);
         if (!st.ok()) return st;
@@ -1536,8 +1554,10 @@ status fp_div_query_method(int64_t k, int64_t nb, fp_method m, const mul_limits 
     }
     const int64_t kb = nb < k + 2 ? nb : k + 2;
     const unsigned width = lim.threads ? lim.threads : 1;
-    return km_query(fp_route_op::div, k, kb, m, lim, p, k > 0 ? div_own_bytes(div_sizes(k, kb)) : 0,
-                    [&](const mul_limits &rest, uint64_t &bytes) { return div_quote(m, k, kb, width, rest, bytes, tu); });
+    spectrum_plan sp;
+    const bool spec = k > 0 && div_spec(m, k, kb, width, sp, tu);
+    return km_query(fp_route_op::div, k, kb, m, lim, p, k > 0 ? div_own_bytes(div_sizes(k, kb, spec)) : 0,
+                    [&](const mul_limits &rest, uint64_t &bytes) { return div_quote(k, kb, spec, sp, rest, bytes, tu); });
 }
 
 status fp_div_query(int64_t k, int64_t nb, const mul_limits &lim, fp_plan &p, const tuning &tu) noexcept {
@@ -1615,8 +1635,10 @@ status fp_sqrt_query_method(int64_t k, int64_t nx, fp_method m, const mul_limits
                         [&](const mul_limits &rest, uint64_t &bytes) { return sqrt_ext_quote(k, rest, bytes, tu); });
     }
     const unsigned width = lim.threads ? lim.threads : 1;
-    return km_query(fp_route_op::sqrt, k, kb, m, lim, p, k > 0 ? sqrt_own_bytes(sqrt_sizes(k)) : 0,
-                    [&](const mul_limits &rest, uint64_t &bytes) { return sqrt_quote(m, k, kb, width, rest, bytes, tu); });
+    spectrum_plan sp;
+    const bool spec = k > 0 && sqrt_spec(m, k, width, sp, tu);
+    return km_query(fp_route_op::sqrt, k, kb, m, lim, p, k > 0 ? sqrt_own_bytes(sqrt_sizes(k, spec)) : 0,
+                    [&](const mul_limits &rest, uint64_t &bytes) { return sqrt_quote(k, kb, spec, sp, rest, bytes, tu); });
 }
 
 status fp_sqrt_query(int64_t k, int64_t nx, const mul_limits &lim, fp_plan &p, const tuning &tu) noexcept {
@@ -1683,10 +1705,11 @@ fp_info fp_describe(const fp_plan &p, const tuning &tu) noexcept {
     } else if (d.method == fp_method::km || d.method == fp_method::km_root || d.method == fp_method::km_spec) {
         // the residual's product; km_spec: whether y's spectrum runs (its hold left out of the residual's limits)
         if (p.op == uint8_t(fp_route_op::div)) {
-            const div_bufs sz = div_sizes(p.k, p.kb);
             spectrum_plan sp;
-            d.spectra = d.method == fp_method::km_spec && km_spec_plan(sz.h, &sz.kt, 1, p.threads, sp, tu) ? sp.kind : 0;
-            const uint64_t own2 = div_own_bytes(sz) + (d.spectra ? spec_hold_bytes(sp, sz.h) : 0);
+            const bool spec = div_spec(fp_method(d.method), p.k, p.kb, p.threads, sp, tu);
+            const div_bufs sz = div_sizes(p.k, p.kb, spec);
+            d.spectra = spec ? sp.kind : 0;
+            const uint64_t own2 = div_own_bytes(sz) + (spec ? spec_hold_bytes(sp) : 0);
             const mul_limits rest2{p.frame_bytes > own2 ? p.frame_bytes - own2 : 1, p.threads};
             if (p.kb <= sz.h) {
                 mul_plan mp;
@@ -1709,11 +1732,11 @@ fp_info fp_describe(const fp_plan &p, const tuning &tu) noexcept {
                 d.c_min = mi.c_min, d.c_max = mi.c_max;
             }
         } else {
-            const sqrt_bufs sz = sqrt_sizes(p.k);
-            const int64_t kts[2] = {p.k + 3 - sz.h, p.k + 4 - sz.h};
             spectrum_plan sp;
-            d.spectra = d.method == fp_method::km_spec && km_spec_plan(sz.h, kts, 2, p.threads, sp, tu) ? sp.kind : 0;
-            const uint64_t own2 = sqrt_own_bytes(sz) + (d.spectra ? spec_hold_bytes(sp, sz.h) : 0);
+            const bool spec = sqrt_spec(fp_method(d.method), p.k, p.threads, sp, tu);
+            const sqrt_bufs sz = sqrt_sizes(p.k, spec);
+            d.spectra = spec ? sp.kind : 0;
+            const uint64_t own2 = sqrt_own_bytes(sz) + (spec ? spec_hold_bytes(sp) : 0);
             const mul_limits rest2{p.frame_bytes > own2 ? p.frame_bytes - own2 : 1, p.threads};
             mul_plan mp;
             if (mul_query(uint64_t(sz.h), uint64_t(sz.h), true, rest2, mp, tu).ok()) d.product = mul_describe(mp);

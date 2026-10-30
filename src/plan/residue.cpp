@@ -30,9 +30,9 @@ void fold_ring(const exec &e, limb *x, const limb *w, size_t wn, size_t L) noexc
 // A square ring's scratch (plan/fold.cpp's ring_scratch): the cyclic product's own, or the team's unless lean.
 size_t square_scratch(const spectrum_plan &sp, unsigned width, bool lean) noexcept {
     const core::pq16_shape shape = spectrum_shape(sp);
-    const size_t sb = core::pq16_cyclic_scratch_bytes(shape);
+    const size_t sb = core::pq16_cyclic_scratch_bytes(shape, true);   // one spectrum
     if (width < 2 || lean) return sb;
-    const size_t want = core::pq16_cyclic_team_scratch_bytes(shape, width);
+    const size_t want = core::pq16_cyclic_team_scratch_bytes(shape, width, true);
     return want > sb ? want : sb;
 }
 
