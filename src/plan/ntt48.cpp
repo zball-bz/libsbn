@@ -143,13 +143,13 @@ status ntt48_query_candidate(size_t an, size_t bn, bool square, unsigned np, boo
     return ok_status();
 }
 
-status ntt48_query_fold(size_t an, size_t bn, bool square, unsigned np, ntt48_plan &out, unsigned width) noexcept {
+status ntt48_query_fold(size_t an, size_t bn, bool square, unsigned np, ntt48_plan &out) noexcept {
     uint32_t limit = ntt48_limit_root_order;
     if (np >= 4 && np <= 10) {
         const size_t t = an + (square ? an : bn), longer = std::max(an, square ? an : bn);
         for (int l = 26; l >= 4; --l) {
             ntt48_plan p;
-            if (!of(np).query(an, bn, square, p, &limit, 64 + l, width < 1 ? 1 : width)) {
+            if (!of(np).query(an, bn, square, p, &limit, 64 + l, 1)) {
                 // T <= 232 bits: c <= 29 * 2^l; below the longer operand no smaller ring fits either
                 if (limit == ntt48_limit_crt || (size_t(29) << l) < longer) break;
                 continue;   // too large a ring (beyond the Flat length): the next

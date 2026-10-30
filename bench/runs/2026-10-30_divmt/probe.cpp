@@ -306,6 +306,10 @@ int main(int argc, char **argv) {
             const bool ok = plan::mul_query(n, n, false, plan::mul_limits{0, tm ? w : 1u}, mp).ok();
             const plan::mul_info d = ok ? plan::mul_describe(mp) : plan::mul_info{};
             const double t = bench([&] { if (!mul(ex, z.data(), a.data(), n, b.data(), n).ok()) std::abort(); });
+            std::vector<limb> za(2 * n + 8);   // a 64-byte aligned output (std::vector's large blocks are not)
+            limb *zal = reinterpret_cast<limb *>((reinterpret_cast<uintptr_t>(za.data()) + 63) & ~uintptr_t(63));
+            const double ta = bench([&] { if (!mul(ex, zal, a.data(), n, b.data(), n).ok()) std::abort(); });
+            std::printf("mulw aligned %.0f (output %% 64 = %u)\t", ta, unsigned(reinterpret_cast<uintptr_t>(z.data()) & 63));
             std::printf("mulw\t%u\t%zu\t%s x%u np %u ring %llu bits %u slots %u (%.3f n) cols %u\t%.0f\n", w, n,
                         plan::mul_algorithm_name(d.algorithm), d.width, d.np, (unsigned long long)d.ring, d.bits, d.transform,
                         double(d.transform) * d.bits / 64.0 / double(2 * n), d.columns, t);
