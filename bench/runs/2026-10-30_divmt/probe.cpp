@@ -188,7 +188,7 @@ int main(int argc, char **argv) {
             const plan::div_info di = plan::div_describe(dp);
             const double t_all = bench([&] { plan::div_execute(dp, ex, q.data(), r.data(), a.data(), b.data()); });
             const size_t s = size_t(di.s);
-            std::vector<limb> zz(4 * nb + 64), X(size_t(dp.res.ring) + 8), W(s + nb + 8);
+            std::vector<limb> zz(4 * nb + 64), X(size_t(plan::residue_limbs(dp.res)) + 8), W(s + nb + 8);
             for (auto &v : W) v = rnd();
             double t_res = 0;
             {
@@ -208,9 +208,10 @@ int main(int argc, char **argv) {
                 frame_scope scope(reg.stack());
                 (void)plan::residue_prepare(dp.res, ex, b.data(), nb);
             });
-            std::printf("steps\t%u\t%zu\t%s s %llu t %llu yspec %d res %u ring %llu (%.3f nb)", w, nb,
+            std::printf("steps\t%u\t%zu\t%s s %llu t %llu yspec %d res %u ring %llu low %u (%.3f nb)", w, nb,
                         plan::div_method_name(plan::div_method(dp.method)), (unsigned long long)di.s, (unsigned long long)di.t,
-                        int(di.yspec), unsigned(di.residue), (unsigned long long)di.ring, double(di.ring) / double(nb));
+                        int(di.yspec), unsigned(di.residue), (unsigned long long)di.ring, unsigned(dp.res.low),
+                        double(di.ring + dp.res.low) / double(nb));
             if (di.residue == plan::residue_kind::ntt48_ring)
                 std::printf(" np %u row_log %u trunk %u", unsigned(dp.res.nt.np), unsigned(dp.res.nt.row_log), unsigned(dp.res.nt.trunk_bits));
             std::printf("\tall %.0f\tresidue %.0f\tinv %.0f\test %.0f\test_by_rule %.0f\tprepare %.0f\n", t_all, t_res, t_inv, t_est,
@@ -305,14 +306,51 @@ int main(int argc, char **argv) {
             plan::mul_plan mp;
             const bool ok = plan::mul_query(n, n, false, plan::mul_limits{0, tm ? w : 1u}, mp).ok();
             const plan::mul_info d = ok ? plan::mul_describe(mp) : plan::mul_info{};
-            const double t = bench([&] { if (!mul(ex, z.data(), a.data(), n, b.data(), n).ok()) std::abort(); });
             std::vector<limb> za(2 * n + 8);   // a 64-byte aligned output (std::vector's large blocks are not)
             limb *zal = reinterpret_cast<limb *>((reinterpret_cast<uintptr_t>(za.data()) + 63) & ~uintptr_t(63));
-            const double ta = bench([&] { if (!mul(ex, zal, a.data(), n, b.data(), n).ok()) std::abort(); });
+            double t = 0, ta = 0;
+            for (int pass = 0; pass < 5; ++pass) {   // interleaved, the best of each
+                const double u1 = bench([&] { if (!mul(ex, z.data(), a.data(), n, b.data(), n).ok()) std::abort(); });
+                const double u2 = bench([&] { if (!mul(ex, zal, a.data(), n, b.data(), n).ok()) std::abort(); });
+                if (!pass || u1 < t) t = u1;
+                if (!pass || u2 < ta) ta = u2;
+            }
             std::printf("mulw aligned %.0f (output %% 64 = %u)\t", ta, unsigned(reinterpret_cast<uintptr_t>(z.data()) & 63));
             std::printf("mulw\t%u\t%zu\t%s x%u np %u ring %llu bits %u slots %u (%.3f n) cols %u\t%.0f\n", w, n,
                         plan::mul_algorithm_name(d.algorithm), d.width, d.np, (unsigned long long)d.ring, d.bits, d.transform,
                         double(d.transform) * d.bits / 64.0 / double(2 * n), d.columns, t);
+            std::fflush(stdout);
+        }
+        if (tm) team_destroy(tm);
+        return 0;
+    }
+    if (std::string(argv[1]) == "splitab") {   // probe splitab W NB...: residue_of of (nb / 2 + 2) x nb, the full NTT48 ring against the split one
+        const plan::mul_rule rule{&plan::default_tuning(), tm ? w : 1u, false};
+        for (int i = 3; i < argc; ++i) {
+            const size_t nb = size_t(std::strtoull(argv[i], nullptr, 10)), s = (nb + 1) / 2, un = s + 1;
+            std::vector<limb> b(nb), u(un), W(s + nb + 8);
+            for (auto &v : b) v = rnd();
+            for (auto &v : u) v = rnd();
+            for (auto &v : W) v = rnd();
+            b[nb - 1] |= limb(1) << 63;
+            plan::residue_plan full{}, split{};
+            if (!plan::residue_ntt48_ring(full, un, nb, false, tm ? w : 1u)) continue;
+            const bool has = plan::residue_split(split, un, nb, tm ? w : 1u, true);
+            double t[2] = {0, 0};
+            for (int pass = 0; pass < 3; ++pass)
+                for (int m = 0; m < (has ? 2 : 1); ++m) {
+                    const plan::residue_plan &rp = m ? split : full;
+                    std::vector<limb> X(size_t(plan::residue_limbs(rp)) + 8);
+                    frame_scope scope(reg.stack());
+                    const plan::residue_engine eng = plan::residue_prepare(rp, ex, b.data(), nb);
+                    const double v = bench([&] { plan::residue_of(eng, ex, X.data(), W.data(), s + nb, u.data(), un, b.data(), nb, rule, plan::default_tuning()); });
+                    if (!pass || v < t[m]) t[m] = v;
+                }
+            std::printf("splitab\t%u\t%zu\tfull np %u r %u ring %llu %.0f", w, nb, unsigned(full.nt.np), unsigned(full.nt.row_log),
+                        (unsigned long long)full.ring, t[0]);
+            if (has) std::printf("\tsplit np %u r %u ring %llu low %u %.0f\t%.3f", unsigned(split.nt.np), unsigned(split.nt.row_log),
+                                 (unsigned long long)split.ring, split.low, t[1], t[1] / t[0]);
+            std::printf("\n");
             std::fflush(stdout);
         }
         if (tm) team_destroy(tm);

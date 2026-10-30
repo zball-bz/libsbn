@@ -39,11 +39,15 @@ struct residue_plan {
     uint64_t ring;            // L: the modulus' limbs (low: B^L; a ring: the shape's ring)
     uint8_t kind;             // residue_kind
     uint8_t square;           // the rings: u is v (un = vn), the product a square
-    uint8_t reserved[6];
+    uint8_t reserved[2];
+    uint32_t low;             // a ring shorter than v: the residue mod B^low (B^ring - 1) (residue_split); else 0
     spectrum_plan sp;         // ring: the spectrum plan
     ntt48_plan nt;            // ntt48_ring: the Flat ring
 };
 static_assert(std::is_trivially_copyable_v<residue_plan>);
+
+// The residue's limbs: the ring's, and the low ones of a split ring.
+constexpr uint64_t residue_limbs(const residue_plan &p) noexcept { return p.ring + p.low; }
 
 // The low product on L limbs.
 void residue_low(residue_plan &, size_t L) noexcept;
@@ -60,6 +64,15 @@ bool residue_ring(residue_plan &, size_t un, size_t vn, const tuning &tu, bool s
 // transform work by the prime count's measured unit cost, over the ranks whole primes per rank give it; with the L tier
 // rule's primes alone the ring doubled at some lengths); false where none. square as residue_ring's.
 bool residue_ntt48_ring(residue_plan &, size_t un, size_t vn, bool square = false, unsigned threads = 1) noexcept;
+// A ring of c < vn limbs (v folded onto it once, mod B^c - 1) and the low k = vn + 1 - c limbs (W's less the mullo of u
+// and v), joined by fold_bnm1: the residue mod B^k (B^c - 1), c + k > vn (owner 2026-10-30 "台阶吧": a ring that must
+// hold v doubles at each of its capacities). The rings: each prime count's NTT48 ring one row below the one holding v,
+// k at most c / 2. Replaces p (an NTT48 ring, not a square) where one costs less by the rings' measured model
+// (ntt48_ring_cost; the mullo at the NTT48 ring holding 2k). force: the cheapest split, whatever the full ring's cost.
+// Measured (bench/runs/2026-10-30_divmt/splitab1.tsv, residue_of of (nb/2 + 2) x nb, 101K-623K): against the full ring
+// geomean 0.940 on one rank, 0.857 on 8 (0.61-0.74 at 193571, 370728-440871), 0.915 on 16. A PQ16 ring split this way
+// never runs on these shapes: PQ16's rings wrap only to 1.5 c, so u above c / 2 (two blocks of nb / 2) is not admitted.
+bool residue_split(residue_plan &p, size_t un, size_t vn, unsigned threads, bool force = false) noexcept;
 
 // What the engine holds while its uses run (tables, v's spectrum), what preparing it takes on top (the forward), and
 // what one residue_of takes (P, the product's frame; square: u is v), alignment included.
@@ -72,16 +85,19 @@ uint64_t residue_step_bytes(const residue_plan &, size_t un, size_t vn, const mu
 struct residue_engine {
     residue_kind kind;
     bool square;
-    size_t L;
+    size_t L;                 // the residue's limbs (c + k for a split ring)
     const spectrum_plan *sp;
     const void *tab;
     void *vs;
     const ntt48_plan *nt;
+    size_t c, k;              // a split ring: its limbs and the low ones (k = 0: none)
+    const core::limb *vf;     // a split ring: v mod (B^c - 1)
 };
 residue_engine residue_prepare(const residue_plan &, const exec &e, const core::limb *v, size_t vn) noexcept;
 
-// X[0 .. L) = (W - u v) mod M, canonical (M = B^L, resp. B^L - 1: zero as zero): W of wn limbs, u of un limbs (un <= L on
-// a ring), v of vn limbs (the engine's v). A square when u is v (un = vn); a square plan's engine requires it.
+// X[0 .. L) = (W - u v) mod M, canonical (M = B^L, resp. B^L - 1: zero as zero; a split ring B^k (B^c - 1), in [0, M)):
+// W of wn limbs, u of un limbs (un <= L on a ring), v of vn limbs (the engine's v). A square when u is v (un = vn); a
+// square plan's engine requires it.
 void residue_of(const residue_engine &, const exec &e, core::limb *X, const core::limb *W, size_t wn, const core::limb *u,
                 size_t un, const core::limb *v, size_t vn, const mul_rule &, const tuning &tu) noexcept;
 

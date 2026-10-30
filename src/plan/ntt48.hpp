@@ -81,6 +81,9 @@ inline size_t ntt48_ring_limbs(const ntt48_plan &p) noexcept { return (size_t(1)
 // the first that may hold min_ring. square: a square (bn = an; execution with b = a).
 status ntt48_query_ring(size_t an, size_t bn, size_t min_ring, unsigned np, ntt48_plan &, unsigned width = 1,
                         bool square = false) noexcept;
+// The Flat ring of exactly 2^row_log slots per prime (its limbs ntt48_ring_limbs), where it holds both operands.
+status ntt48_query_ring_at(size_t an, size_t bn, unsigned np, unsigned row_log, ntt48_plan &, unsigned width = 1,
+                           bool square = false) noexcept;
 
 // The middle product by the transposed truncated transforms (v3's SBN3_PRODUCT_TMP; docs/design/mulmid.md), an >= bn
 // (a the long side): r[0 .. an-bn+1) = floor(a*b / B^(bn-1)) + c mod B^(an-bn+1), c = -1 or 0. np primes; Flat on

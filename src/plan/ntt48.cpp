@@ -192,6 +192,23 @@ status ntt48_query_ring(size_t an, size_t bn, size_t min_ring, unsigned np, ntt4
     return s;
 }
 
+status ntt48_query_ring_at(size_t an, size_t bn, unsigned np, unsigned row_log, ntt48_plan &out, unsigned width,
+                           bool square) noexcept {
+    uint32_t limit = ntt48_limit_root_order;
+    ntt48_plan p;
+    if (np >= 4 && np <= 10 && row_log >= 4 && row_log <= 26 &&
+        of(np).query(an, bn, square, p, &limit, 64 + int(row_log), width < 1 ? 1 : width) &&
+        ntt48_ring_limbs(p) >= std::max(an, bn)) {
+        out = p;
+        return ok_status();
+    }
+    status s;
+    s.c = code::unsupported;
+    s.about = subject::size_limit;
+    s.value = limit;
+    return s;
+}
+
 status ntt48_query_middle(size_t an, size_t bn, unsigned np, ntt48_plan &out, unsigned width, bool bailey) noexcept {
     uint32_t limit = ntt48_limit_root_order;
     if (np >= 4 && np <= 10 && an >= bn && bn >= 1 && of(np).query(an, bn, false, out, &limit, bailey ? 33 : 32, width < 1 ? 1 : width))

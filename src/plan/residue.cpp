@@ -116,10 +116,57 @@ bool residue_ntt48_ring(residue_plan &p, size_t un, size_t vn, bool square, unsi
     return true;
 }
 
+namespace {
+// The cheapest NTT48 ring of at least `ring` limbs for un x vn on `threads` ranks, by ntt48_ring_cost (UINT64_MAX: none).
+uint64_t ntt48_best_cost(size_t un, size_t vn, size_t ring, unsigned threads) noexcept {
+    uint64_t best = UINT64_MAX;
+    for (unsigned np = 4; np <= 10; ++np) {
+        ntt48_plan q{};
+        if (ntt48_query_ring(un, vn, ring, np, q, threads >= 2 ? threads : 1, false).ok())
+            best = std::min(best, ntt48_ring_cost(q, threads));
+    }
+    return best;
+}
+}  // namespace
+
+bool residue_split(residue_plan &p, size_t un, size_t vn, unsigned threads, bool force) noexcept {
+    if (p.square && !force) return false;
+    const unsigned w = threads >= 2 ? threads : 1;
+    uint64_t best = UINT64_MAX;   // forced: the cheapest split
+    if (!force) {
+        if (residue_kind(p.kind) != residue_kind::ntt48_ring || p.low) return false;
+        best = ntt48_ring_cost(p.nt, threads);
+    }
+    residue_plan out{};
+    for (unsigned np = 4; np <= 10; ++np) {   // each prime count's ring one row below the ring holding v
+        ntt48_plan full{}, probe{}, q{};
+        if (!ntt48_query_ring(un, vn, std::max(un, vn), np, full, w, false).ok() || full.row_log <= 4) continue;
+        if (!ntt48_query_ring_at(un, un, np, full.row_log - 1u, probe, w).ok()) continue;   // its length for u
+        const size_t c = ntt48_ring_limbs(probe), k = vn + 1 - c;
+        if (c < un || c > vn || 2 * k > c || !ntt48_query_ring_at(un, c, np, full.row_log - 1u, q, w).ok()) continue;
+        const uint64_t ring = ntt48_ring_cost(q, threads);
+        if (ring >= best) continue;
+        // the mullo of the low k limbs: the NTT48 ring holding k x k (0.7 of it took up to 1.24 times the full ring on 16
+        // ranks, low parts of 0.4 c; bench/runs/2026-10-30_divmt/splitab1.tsv)
+        const uint64_t low = ntt48_best_cost(k, k, 2 * k, threads);
+        if (low == UINT64_MAX || ring + low >= best) continue;
+        best = ring + low;
+        out = residue_plan{};
+        out.kind = uint8_t(residue_kind::ntt48_ring);
+        out.ring = c;
+        out.low = uint32_t(k);
+        out.nt = q;
+    }
+    if (!out.low) return false;
+    p = out;
+    return true;
+}
+
 uint64_t residue_hold_bytes(const residue_plan &p) noexcept {
-    if (residue_kind(p.kind) == residue_kind::ntt48_ring) return take_bytes(p.nt.table_bytes);
+    const uint64_t vf = p.low ? limbs_bytes(p.ring) : 0;   // a split ring: v mod (B^c - 1)
+    if (residue_kind(p.kind) == residue_kind::ntt48_ring) return take_bytes(p.nt.table_bytes) + vf;
     if (residue_kind(p.kind) != residue_kind::ring) return 0;
-    return p.sp.table_bytes + (p.square ? 0 : take_bytes(p.sp.spectrum_bytes));
+    return p.sp.table_bytes + (p.square ? 0 : take_bytes(p.sp.spectrum_bytes)) + vf;
 }
 
 uint64_t residue_prepare_bytes(const residue_plan &p) noexcept {
@@ -128,6 +175,10 @@ uint64_t residue_prepare_bytes(const residue_plan &p) noexcept {
 
 uint64_t residue_step_bytes(const residue_plan &p, size_t un, size_t vn, const mul_rule &rule, bool square) noexcept {
     const size_t L = size_t(p.ring);
+    if (p.low) {   // the low limbs held, the mullo (rewound), then the ring's product
+        const uint64_t ring = limbs_bytes(L) + p.nt.work_bytes + (p.nt.work_alignment > 64 ? p.nt.work_alignment : 64) - 1;
+        return limbs_bytes(p.low) + std::max<uint64_t>(mullo_need(un, vn, p.low, false, rule).frame, ring);
+    }
     if (residue_kind(p.kind) == residue_kind::low) return limbs_bytes(L) + mullo_need(un, vn, L, square, rule).frame;
     if (residue_kind(p.kind) == residue_kind::ntt48_ring)
         return limbs_bytes(L) + p.nt.work_bytes + (p.nt.work_alignment > 64 ? p.nt.work_alignment : 64) - 1;
@@ -136,7 +187,13 @@ uint64_t residue_step_bytes(const residue_plan &p, size_t un, size_t vn, const m
 }
 
 residue_engine residue_prepare(const residue_plan &p, const exec &e, const limb *v, size_t vn) noexcept {
-    residue_engine R{residue_kind(p.kind), p.square != 0, size_t(p.ring), nullptr, nullptr, nullptr, nullptr};
+    residue_engine R{residue_kind(p.kind), p.square != 0, size_t(residue_limbs(p)), nullptr, nullptr, nullptr, nullptr,
+                     size_t(p.ring), size_t(p.low), nullptr};
+    if (p.low) {   // v mod (B^c - 1), held: the ring's factor
+        limb *vf = e.stack.take<limb>(size_t(p.ring));
+        fold_ring(e, vf, v, vn, size_t(p.ring));
+        R.vf = vf, v = vf, vn = size_t(p.ring);
+    }
     if (R.kind == residue_kind::ntt48_ring) {
         R.nt = &p.nt;
         frame tables(e.stack.take(size_t(p.nt.table_bytes), 64), size_t(p.nt.table_bytes));
@@ -156,6 +213,24 @@ void residue_of(const residue_engine &R, const exec &e, limb *X, const limb *W, 
                 const limb *v, size_t vn, const mul_rule &rule, const tuning &tu) noexcept {
     const size_t L = R.L;
     frame_scope scope(e.stack);
+    if (R.k) {   // a split ring: the low k limbs, the ring's c, joined (fold_bnm1: either zero of the ring)
+        const size_t c = R.c, k = R.k;
+        SBN4_REQUIRE(wn >= k && un <= c, "residue_of: a split ring's W holds its low limbs, u fits its ring");
+        limb *Xl = e.stack.take<limb>(k);
+        {
+            frame_scope low(e.stack);
+            mullo(e, Xl, u, un, v, vn, k, false, rule);
+        }
+        (void)core::sub_n(Xl, W, Xl, k);
+        SBN4_REQUIRE(R.kind == residue_kind::ntt48_ring, "residue_of: a split ring is an NTT48 one");
+        limb *P = e.stack.take<limb>(c);
+        fold_ring(e, X, W, wn, c);
+        void *work = e.stack.take(R.nt->work_bytes, R.nt->work_alignment < 64 ? 64 : R.nt->work_alignment);
+        ntt48_execute(*R.nt, R.tab, P, u, R.vf, work, e.team);
+        if (core::sub_n(X, X, P, c)) (void)core::sub_1(X, c, 1);
+        fold_bnm1(X, X, c, Xl, k);
+        return;
+    }
     limb *P = e.stack.take<limb>(L);
     if (R.kind == residue_kind::low) {
         mullo(e, P, u, un, v, vn, L, u == v && un == vn, rule);

@@ -132,7 +132,7 @@ status single_quote(sqrt_plan &p, const tuning &tu, int force) noexcept {
     } else {
         residue_plan_for(p, tu, force);
         const mul_rule rule{&tu, p.threads, false};
-        res = limbs_bytes(p.res.ring) + residue_hold_bytes(p.res) +
+        res = limbs_bytes(residue_limbs(p.res)) + residue_hold_bytes(p.res) +
               std::max<uint64_t>(residue_prepare_bytes(p.res), residue_step_bytes(p.res, sn, sn, rule, true));
     }
     p.frame_bytes = limbs_bytes(sn) + limbs_bytes(m + 2) + std::max(fpb, res);
@@ -162,7 +162,7 @@ void run_single(const sqrt_plan &p, const exec &e, limb *s, limb *r, const limb 
         exec_copy(e, s, sc, m);
         return;
     }
-    limb *X = e.stack.take<limb>(size_t(p.res.ring));
+    limb *X = e.stack.take<limb>(size_t(residue_limbs(p.res)));
     const residue_engine eng = residue_prepare(p.res, e, sc, sn);
     residue_of(eng, e, X, a, na, sc, sn, sc, sn, mul_rule{&tu, p.threads, false}, tu);
     settle_root(e, sc, sn, r, X, eng.L, certain, eng.kind);

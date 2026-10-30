@@ -98,7 +98,8 @@ div_method div_method_for(size_t na, size_t nb, residue_want) noexcept;
 // The query (contracts 02, 05): pure, no allocation. a of na limbs, its top limb nonzero, na >= nb. ok; insufficient
 // (subject::memory_bytes, needed = the quote) when limits.memory_bytes is below the quote; unsupported as the products.
 // div_query_method: one method, forced (gates, the bench); s = 0 takes the dispatch's block length; residue -1 the
-// rule's residue, 0 low, 1 a ring (low where no PQ16 shape runs it). halves: s = 0 takes the dispatch's split (half
+// rule's residue, 0 low, 1 a ring (low where no PQ16 shape runs it), 2 a split NTT48 ring (plan/residue.hpp
+// residue_split; low where none runs). halves: s = 0 takes the dispatch's split (half
 // outside the dispatch's range), else min(s, qn) Hensel limbs; halves and hensel: residue_want::exact only.
 status div_query(size_t na, size_t nb, residue_want, const mul_limits &, div_plan &,
                  const tuning &tu = default_tuning()) noexcept;
