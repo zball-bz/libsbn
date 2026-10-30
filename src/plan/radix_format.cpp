@@ -398,9 +398,11 @@ void flush_all(part &q) noexcept {
     for (unsigned j = 0; j < q.sh.t.batches; ++j) flush(q, j);
 }
 
-// The middle product's frame of class k on w ranks (a part of one rank applies a stored spectrum).
+// The middle product's frame of class k on w ranks (a part of one rank applies a stored spectrum). An application is
+// held at the full product's quote (one spectrum spare, as before 2026-10-30): with the exact one the parts' frames
+// moved and W16 format_fraction ran 5-10 % slower in bands at 100K-210K (bench/runs/2026-10-30_mem).
 uint64_t middle_bytes(const tree_shape &t, const node_class &k, unsigned w, const mul_rule &rule) noexcept {
-    if (w == 1 && t.stored[k.power]) return t.sp[k.power].apply_bytes;
+    if (w == 1 && t.stored[k.power]) return t.sp[k.power].apply_bytes + 16 * uint64_t(t.sp[k.power].nfull);
     mulmid_plan mp;
     (void)mulmid_query(k.an, k.p, mul_limits{0, w}, mp, *rule.tu);
     return mp.frame_bytes;

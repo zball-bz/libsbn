@@ -557,10 +557,7 @@ void pq16_forward(void *storage, const limb *b, size_t bn, const pq16::Tables &t
 }
 
 size_t pq16_apply_scratch_bytes(pq16_shape s, size_t an, size_t bn, bool ring) noexcept {
-    // The engine takes a's spectrum only; the quote keeps the full product's (one spectrum spare): with the exact one the
-    // frames after an application move, and the radix trees' parts on a team ran 5-10 % slower in bands (W16
-    // format_fraction 100K-210K, bench/runs/2026-10-30_mem).
-    return ring ? pq16_cyclic_scratch_bytes(s) : pq16_scratch_bytes(s, an, bn);
+    return ring ? pq16_cyclic_scratch_bytes(s, true) : pq16_scratch_bytes(s, an, bn, true);   // a's spectrum only
 }
 
 void pq16_apply(limb *r, const limb *a, size_t an, const void *storage, size_t bn, bool ring, const pq16::Tables &t,
