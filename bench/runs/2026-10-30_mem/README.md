@@ -130,3 +130,114 @@ The same data in two places:
 
 Not waste: parse's z (added at an offset that overlaps the low part), P(F) in the format root (not one of the tree's
 powers), stored spectra and powers held for later uses (memory for speed), team fork parts (concurrent).
+
+## Doing both (2026-10-31, owner: "把这两种都试着做掉吧")
+
+Library 55914ae3 (lifetimes), ad18b519 (duplicates), 89e548dd (NTT48 output), fab1c027 and efd1c1be (fixes, below)
+on 3a74f95e; bh v4-1031b (fab1c027, code 4962304d635513eb) and v4-1031c (efd1c1be, code 587133ca0f48fd17: divrem,
+div, sqrtrem, the methods whose code efd1c1be changed). All gates pass, TSAN clean on the team, division and radix
+gates.
+
+Buffers taken when they start to live (55914ae3):
+- fdiv / fsqrt: only Y before the reciprocal / inverse root, the rest after it; the quote is two phases (`add_after`:
+  the later phase within what the first leaves, insufficient when it alone exceeds the limit).
+- rsqrt: Y, F and one work area whose parts follow each level's phases (Halley's C, Q, PF, H in the places of the
+  buffers its middle product no longer needs).
+- inv: H only around a level's high product (stored-spectrum levels take none).
+- div / sqrt single method, format_int's root: the fp result written where the integer result goes and zero-filled
+  above it (no z, no grid copy).
+
+The same data in two places (ad18b519):
+- A middle product may overwrite a spare: the caller's own copy of the long operand ([b_K, 0], [x_K, 0^(n+2)], S
+  zero-extended), two limbs longer. The fold's folded operand and the NTT48 ring's result go there
+  (`mulmid_query / execute / fresh` spare). Used by fp mul's middle method, inv, fdiv, rsqrt, km_root and stored
+  spectra's middle uses.
+- A direct PQ16 ring writes its result into its scratch's dead second spectrum (`pq16_cyclic_out_in_scratch`; CT and
+  wide-codec shapes).
+- Division blocks: the residue product in the spent window W (taken back in efd1c1be: W16, below).
+
+NTT48 output (89e548dd): every store into r already handled any alignment, so outputs that are not 64-byte aligned
+(malloc's large blocks start 16 bytes past a page) are written directly; the copy and its an + bn limbs left every
+NTT48 quote. Same plans at W1 / W8 / W16 (checked with a plan dump). Unaligned outputs timed directly (probe
+`mulalign.cpp`, pinned clock, ABBA): before, the copy cost W1 +1-5 % from 262K limbs, W8 +10-30 %; now unaligned =
+aligned within noise.
+
+Quotes (B per limb, `audit_both_w1.tsv` / `_w4.tsv`; v4-1031a -> v4-1031b / c (efd1c1be), one number where unchanged), W1:
+
+| op | 1000 | 3001 | 12007 | 50021 | 200003 | 1000003 |
+|---|---|---|---|---|---|---|
+| mul | 109 | 135 | 132 | 126 | 81 -> 65 | 77 -> 61 |
+| sqr | 60 | 69 | 66 | 63 | 71 -> 55 | 68 -> 52 |
+| mulmid | 158 | 151 -> 135 | 148 | 158 -> 143 | 73 | 85 |
+| divrem | 155 | 152 | 152 | 160 | 81 | 86 -> 83 |
+| div | 135 | 143 -> 126 | 144 -> 136 | 147 | 100 -> 92 | 101 -> 93 |
+| sqrtrem | 109 -> 101 | 113 -> 96 | 111 -> 103 | 113 -> 99 | 100 -> 92 | 101 -> 93 |
+| inv | 109 -> 105 | 99 -> 95 | 95 -> 91 | 99 -> 80 | 80 -> 76 | 81 -> 77 |
+| fdiv | 109 | 126 -> 118 | 128 | 131 -> 115 | 84 | 85 |
+| fsqrt | 93 | 97 -> 88 | 95 | 97 -> 91 | 84 | 85 |
+| rsqrt | 170 -> 133 | 150 -> 126 | 147 -> 123 | 154 -> 108 | 92 -> 68 | 89 -> 65 |
+| format_int | 171 -> 163 | 183 -> 166 | 195 -> 187 | 194 -> 170 | 148 -> 140 | 126 -> 118 |
+| parse | 63 | 64 | 82 | 98 | 84 -> 77 | 57 -> 51 |
+
+Against the true base (v4-1030i), W1: sqr 0.50-0.77, inv 0.57-0.95, sqrtrem 0.66-0.82, fsqrt 0.68-0.88, rsqrt
+0.71-0.84, div 0.71-0.80, divrem 0.80-0.95, fdiv 0.76-0.93, mul 0.79-1.00, format 0.79-0.91, mulmid 0.89-1.00, parse
+0.90-1.00. W4: the same direction (`audit_both_w4.tsv`; teams' quotes 0.59-1.00 of the base).
+
+Speed, W1 (`bench/ab/ab.py`, paired random layouts, 5 rounds, pinned 4.55 GHz, CPU 3; arms mem-fin3-* = v4-1031a
+against mem-t3-* / mem-t4-radix): mul 0.994, sqr 0.994, div 0.994, divrem 0.995, sqrt 0.996, sqrtrem 0.994, mulmid
+0.997 (bn 65 .. 1.2M, set `req_mulmid` on a quarter-octave grid), format_int 0.995, format_fraction 0.998,
+parse_int 1.003, parse_fraction 1.001; no route family flagged, no size band beyond 2.3 % (format_int 1025-2048
+0.977: faster). The first radix arm (89e548dd) had format_int at 1.012, +3.5 / +4.7 / +2.2 % at 513-1024 / 1025-2048
+/ 2049-4096 limbs (+10 % at 1448): `root_room` called `int_root_of`, which queries the fp division for every operand
+pair, so the query and the run planned the root a second time (the trap from 2026-10-30: queries must not plan
+more). fab1c027 gives the room and the run the sizes alone (`int_root_of(t, rule, false)`); the run no longer
+re-plans the root at all.
+
+
+bh (CROSS against v4-1031a, every run's hygiene clean; a rejected run tagged invalid and re-timed by `retime.py`,
+`run_both.sh` / `run_divfix.sh`). Time = band geomeans, memory = bh's `mem` (the quote):
+
+| method | mode | time | memory |
+|---|---|---|---|
+| mul / sqr | fresh | 1.001-1.004 / 0.998-1.004 | 1.00 to 65K, 0.78-0.79 / 0.76 above |
+| mul / sqr | fresh-w8 | 0.998-1.003 / 0.993-1.003 | 1.00 to 8K, 0.92 to 65K, 0.87 above |
+| mul / sqr | fresh-w16 | 0.995-1.004 / 0.996-1.000 | 1.00 to 8K, 0.92 / 0.95 to 65K, 0.87 / 0.84 above |
+| divrem 2n / n (v4-1031c) | fresh / -w8 / -w16 | 0.992-1.002 / 0.998-1.005 / 0.999-1.003 | 1.00, 0.95-0.98 above 65K |
+| div (v4-1031c) | fresh | 0.993-0.998 | 0.90-0.99 |
+| sqrtrem (v4-1031c) | fresh | 0.994-0.998 | 0.83-0.90 |
+| format_int | fresh / -w16 | 0.990-1.000 / 0.977-0.995 | 0.91-0.97 / 0.93-0.96 |
+| format_fraction | fresh / -w16 | 0.999-1.002 / 0.999-1.004 | 1.00, 0.89-0.94 above 65K / 0.96-0.99 |
+| parse_int | fresh / -w16 | 0.997-1.001 / 1.000-1.005 | 1.00, 0.89 above 262K / 1.00 |
+| parse_fraction | fresh / -w16 | 0.998-1.007 / 0.990-1.000 | 0.93-0.99 / 0.97-1.00 |
+| inv / fdiv / fsqrt | hot | 0.999-1.006 / 0.999-1.006 / 0.998-1.004 | (fpbench records none) |
+| inv / fdiv / fsqrt | hot-w16 | 1.000-1.003 / 0.983-1.007 / 0.980-1.005 | |
+
+Taken back on 16 ranks (the lesson again): v4-1031b had divrem 2n / n fresh-w16 at 1.031 in 65K-262K (points +7-8 %
+at 110K, 170K, 194K), W1 and W8 neutral. A 16-rank probe (`remprobe`, ABBA, after 24 quiet windows, plans identical
+but the quote) reproduced it (+7.2 % at 110218, +5.8 % at 169979, +2.5-4 % at 135K-230K) and a variant with only
+the division blocks' residue spare reverted gave 0.989-0.998 of v4-1031a: efd1c1be takes it back (residue.cpp as in
+v4-1031a). v4-1031c: fresh-w16 65K-262K 1.002.
+
+What is left above v3 (W1 memory, v4-1031b / c over main-1008, bands 100-300, ~1K, ~3K, ~12K, ~50K, ~200K, 0.5-1M;
+the table above for v4-1031a):
+
+| method | 100-300 | 1K | 3K | 12K | 50K | 200K | 0.5-1M |
+|---|---|---|---|---|---|---|---|
+| mul | 1.04 | 0.93 | 0.97 | 0.92 | 0.92 | 1.31 | 0.66 |
+| sqr | 1.16 | 0.96 | 1.01 | 0.92 | 0.85 | 1.15 | 1.03 |
+| divrem (ratio 2) | 0.27 | 1.26 | 1.26 | 1.27 | 1.58 | 0.69 | 1.03 |
+| format_int | 1.01 | 0.90 | 0.86 | 0.94 | 1.32 | 1.49 | 1.42 |
+| format_fraction | 1.26 | 1.13 | 1.21 | 1.40 | 1.55 | 1.45 | 1.58 |
+| parse_int | 0.30 | 0.63 | 0.68 | 0.89 | 0.99 | 0.72 | 0.67 |
+| parse_fraction | 0.29 | 0.66 | 0.63 | 0.62 | 0.64 | 0.92 | 0.67 |
+
+Not done from the survey: the division blocks' estimate P and residue product (both cost W16; memory for speed
+now), divrem's split ring holding b mod ring over the blocks (7.5 B/limb at W4 200K), Y after its forward in fdiv /
+fsqrt with y's spectrum (4), and the zero-padded window copies A / XA themselves (now the middle products' spares,
+so they replace the ring's own buffer rather than add to it). divrem and format above 50K stay above v3 for the
+held spectra (b's ring, Y's, the powers'), which is memory for speed.
+
+Tools added: `mulalign.cpp` (aligned / unaligned outputs), `req_mulmid.tsv` (ab.py mulmid set to bn 1.2M: the driver's
+600 s per process ends before 2.1M), `run_both.sh`, `run_divfix.sh`, specs v4-1031b / v4-1031c. The 16-rank probe ran
+directly under both locks after `QUIET_N=24 quiet.py` (`ab.py pinned` refuses 16 physical cores: no housekeeping
+CPU outside them).

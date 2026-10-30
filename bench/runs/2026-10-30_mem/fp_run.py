@@ -9,7 +9,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from retime import BH, LOCKED, rejected  # noqa: E402
 
-SIDES = {'v4-1030i': '105f1074a967c135', 'v4-1030j': '696ff9570d1a1e1f', 'v4-1031a': 'c1b7a2f92366e718'}
+SIDES = {'v4-1030i': '105f1074a967c135', 'v4-1030j': '696ff9570d1a1e1f', 'v4-1031a': 'c1b7a2f92366e718',
+         'v4-1031b': '4962304d635513eb'}
 
 
 def main():

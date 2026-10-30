@@ -1,0 +1,110 @@
+{
+ "name": "divrem-v4-1031c",
+ "operations": [
+  "divrem"
+ ],
+ "driver": "/tmp/claude-1000/-home-dev-bigint-libsbn-v3-u52/fb056836-322c-4d49-ad98-05a81dc42c9b/scratchpad/drv-t5/perf_div_v4",
+ "impls": {
+  "v4.divrem": {
+   "lib": "libsbn",
+   "ver": "v4-1031c",
+   "code": "587133ca0f48fd17",
+   "desc": "libsbn v4, branch radix efd1c1be (code 587133ca0f48fd17): v4-1031b with the division blocks' residue product back in its own take (the residue spare cost W16 divrem 3-7 % at 110K-230K); the other methods' code is v4-1031b's (bench/runs/2026-10-30_mem)",
+   "arena": false,
+   "min": 64,
+   "max": 623487,
+   "model": [
+    [
+     1,
+     3e-08
+    ],
+    [
+     16,
+     3e-07
+    ],
+    [
+     64,
+     1.4e-06
+    ],
+    [
+     256,
+     1e-05
+    ],
+    [
+     1024,
+     2.5e-05
+    ],
+    [
+     4096,
+     0.00012
+    ],
+    [
+     16384,
+     0.00055
+    ],
+    [
+     65536,
+     0.0026
+    ],
+    [
+     262144,
+     0.012
+    ],
+    [
+     1048576,
+     0.055
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1",
+   "impls": [
+    "v4.divrem"
+   ]
+  }
+ ],
+ "grid": {
+  "min": 64,
+  "max": 623487,
+  "octave_steps": 16
+ },
+ "x2": {
+  "kind": "ratio",
+  "values": [
+   [
+    3,
+    2
+   ],
+   [
+    2,
+    1
+   ],
+   [
+    3,
+    1
+   ]
+  ],
+  "main": [
+   2,
+   1
+  ],
+  "max_x1": 623487
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261017,
+ "budget_s": 1200,
+ "method_key": "divrem-v4-1029d",
+ "method_budget_s": 1200,
+ "tags": [
+  "mem-1030"
+ ],
+ "oracle": "residue",
+ "point_procs": 3,
+ "layouts": 8
+}

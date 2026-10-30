@@ -1,0 +1,91 @@
+{
+ "name": "mul-v4-1031b-w16",
+ "operations": [
+  "mul",
+  "sqr"
+ ],
+ "driver": "/tmp/claude-1000/-home-dev-bigint-libsbn-v3-u52/fb056836-322c-4d49-ad98-05a81dc42c9b/scratchpad/drv-t3/perf_mul_v4",
+ "impls": {
+  "v4.mul": {
+   "lib": "libsbn",
+   "ver": "v4-1031b",
+   "code": "4962304d635513eb",
+   "desc": "libsbn v4, branch radix fab1c027 (code 4962304d635513eb): v4-1031a plus buffers taken when they start to live (fp roots / divisions, rsqrt phases, single methods' grid in place, format's root), middle products and residues without duplicate buffers (spare operand, PQ16 ring in the scratch) and NTT48 writing unaligned outputs directly (no 16 B/limb copy in its quotes) (bench/runs/2026-10-30_mem)",
+   "arena": false,
+   "min": 724,
+   "max": 262144,
+   "model": [
+    [
+     724,
+     6.3e-06
+    ],
+    [
+     1024,
+     6.8e-06
+    ],
+    [
+     4096,
+     1.34e-05
+    ],
+    [
+     16384,
+     4.5e-05
+    ],
+    [
+     65536,
+     0.00019
+    ],
+    [
+     131072,
+     0.00036
+    ],
+    [
+     262144,
+     0.00072
+    ],
+    [
+     1048576,
+     0.0033
+    ],
+    [
+     2097152,
+     0.0064
+    ],
+    [
+     8388608,
+     0.028
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh-w16",
+   "protocol": "fresh_operation",
+   "workers": 16,
+   "cpuset": "w16",
+   "impls": [
+    "v4.mul"
+   ]
+  }
+ ],
+ "driver_cpus_env": true,
+ "grid": {
+  "min": 724,
+  "max": 262144,
+  "octave_steps": 16
+ },
+ "facts_tool": "/home/dev/bigint/libsbn_v4-api/bench/runs/2026-10-24_api/facts.sh",
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261017,
+ "budget_s": 3600,
+ "method_key": "mul-v4-ref-v4-1024u-w16",
+ "method_budget_s": 1200,
+ "tags": [
+  "mem-1030"
+ ],
+ "oracle": "residue",
+ "point_procs": 3,
+ "layouts": 8
+}
