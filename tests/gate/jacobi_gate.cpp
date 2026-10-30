@@ -3,12 +3,15 @@
 // Jacobi with the HGCD forced at small switches (leaf 4, 8, 16; finish 8..40) and the small method: random, a sharing
 // a factor with n (0), a = n, a = 0, n = 1, a longer than n, a shorter than n (its twos and reciprocity first), even
 // a, a negative numerator; above 1024 limbs the default plan by multiplicativity, (a b / n) = (a/n) (b/n), and
-// (a/n) = ((a mod n) / n), and forced and default plans agree; frames of exactly the quote at a PROT_NONE page.
+// (a/n) = ((a mod n) / n), and forced and default plans agree; frames of exactly the quote at a PROT_NONE page; on a
+// team of 2..4 ranks the one-rank symbol.
 #include "api/div.hpp"
 #include "api/gcd.hpp"
 #include "support/gate.hpp"
 #include "support/oracle.hpp"
+#include "team/team.hpp"
 #include <algorithm>
+#include <sched.h>
 #include <sys/mman.h>
 #include <vector>
 
@@ -51,11 +54,11 @@ static vec modv(const vec &a, const vec &n) {
     return trimmed(r);
 }
 
-static int run(const gcd_plan &p, const vec &a, const vec &n) {
+static int run(const gcd_plan &p, const vec &a, const vec &n, team_view tv = {}) {
     const vec a0 = a, n0 = n;
     CHECK(p.frame_bytes <= guard_room);
     frame f(guard + guard_room - p.frame_bytes, p.frame_bytes);
-    const int j = jacobi_execute(p, exec{f}, a.data(), n.data());
+    const int j = jacobi_execute(p, exec{f, tv}, a.data(), n.data());
     CHECK(f.used() == 0 && f.peak() <= p.frame_bytes && a == a0 && n == n0);
     return j;
 }
@@ -99,6 +102,49 @@ static void make(unsigned kind, size_t na, size_t nn, vec &a, vec &n) {
         break;
     }
     a = trimmed(a), n = trimmed(n);
+}
+
+
+// A team of 2..4 ranks on the process's CPUs (the caller on the first), or null.
+static team *make_team(unsigned &w, team_options &to, std::vector<uint8_t> &store, std::vector<int> &cpus, cpu_set_t &set) {
+    CPU_ZERO(&set);
+    if (sched_getaffinity(0, sizeof set, &set) == 0)
+        for (int c = 0; c < CPU_SETSIZE; ++c)
+            if (CPU_ISSET(c, &set)) cpus.push_back(c);
+    w = cpus.size() >= 4 ? 4 : cpus.size() >= 2 ? 2 : 0;
+    if (!w) return nullptr;
+    cpu_set_t self;
+    CPU_ZERO(&self);
+    CPU_SET(cpus[0], &self);
+    CHECK(sched_setaffinity(0, sizeof self, &self) == 0);
+    to.cpus = cpus.data();
+    to.width = w;
+    store.resize(team_storage_bytes(to));
+    team *t = nullptr;
+    CHECK(team_prepare(&t, to, store.data(), store.size()).ok());
+    return t;
+}
+
+// On the team: the one-rank symbol (sanitizers: the first shape alone).
+static void team_checks() {
+    unsigned w = 0;
+    team_options to;
+    std::vector<uint8_t> store;
+    std::vector<int> cpus;
+    cpu_set_t set;
+    team *t = make_team(w, to, store, cpus, set);
+    if (!t) return;
+    const bool slow = gate::asan || gate::tsan;
+    for (size_t n : {5000, 20000}) {
+        const vec m = odd(random_vec(n)), a = random_vec(n + 40);
+        gcd_plan pw{};
+        CHECK(jacobi_query(a.size(), m.size(), mul_limits{0, w}, pw).ok() && pw.worker_stack_bytes <= to.stack_bytes);
+        const int j1 = run(plan_of(a.size(), m.size(), -1, 0, 0), a, m), jw = run(pw, a, m, team_view{t, 0, w});
+        CHECK_MSG(jw == j1, "team of %u: %zu limbs", w, n);
+        if (slow) break;
+    }
+    team_destroy(t);
+    CHECK(sched_setaffinity(0, sizeof set, &set) == 0);
 }
 
 int main() {
@@ -171,6 +217,9 @@ int main() {
             CHECK(j == (neg && (v[0] & 2) ? -ref : ref));
         }
     }
-    std::printf("jacobi_gate: small and forced %.2f s, default %.2f s\n", t1 - t0, gate::seconds() - t1);
+    const double t2 = gate::seconds();
+    team_checks();
+    std::printf("jacobi_gate: small and forced %.2f s, default %.2f s, team %.2f s\n", t1 - t0, t2 - t1,
+                gate::seconds() - t2);
     return gate::finish("jacobi_gate");
 }

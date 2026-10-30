@@ -201,7 +201,10 @@ struct engine {
     unsigned depths = 0;
     level lv[max_depth];
 
-    engine(const exec &ex, const mul_rule &r, size_t leaf_, size_t top) noexcept : e(ex), rule(r), leaf(leaf_) {
+    // levels false: no HGCD (the small methods' division steps and products alone).
+    engine(const exec &ex, const mul_rule &r, size_t leaf_, size_t top, bool levels = true) noexcept
+        : e(ex), rule(r), leaf(leaf_) {
+        if (!levels) return;
         size_t n = top;
         for (;;) {
             SBN4_INVARIANT(depths < max_depth, "gcd: the recursion's depth");
@@ -964,9 +967,14 @@ ext_shape ext_of(size_t na, size_t nb) noexcept {
 struct ext_slots {
     slot adj, vec, blocks, small_blocks, lehmer_mul, combine, other;
 };
-ext_slots ext_slots_of(const ext_shape &o, size_t finish, const mul_rule &rule) noexcept {
+ext_slots ext_slots_of(const ext_shape &o, size_t finish, const mul_rule &rule, bool small = false) noexcept {
     const size_t f = std::min(o.N, finish);
     ext_slots s;
+    if (small) {   // the Lehmer method: its block products and the other cofactor's alone
+        s.small_blocks = slot_of((f + 3) / 2, (f + 3) / 2, rule);
+        s.other = slot_of(o.N, o.L, rule);
+        return s;
+    }
     s.adj = slot_of(o.N / 2, matrix_limbs(o.top), rule);
     s.vec = slot_of(o.N + 2, matrix_limbs(o.top), rule);
     s.blocks = slot_of((o.N + 3) / 2, (o.N + 3) / 2, rule);
@@ -1178,8 +1186,9 @@ size_t gcdext_execute(const gcd_plan &p, const exec &e, limb *g, signed_limbs *x
     frame_scope scope(e.stack);
     const ext_shape o = ext_of(p.na, p.nb);
     const mul_rule rule = rule_of(p, tu);
-    const engine E(e, rule, p.leaf, o.top);
-    const ext_slots S = ext_slots_of(o, p.finish, rule);
+    const bool small = gcd_method(p.method) == gcd_method::small;
+    const engine E(e, rule, p.leaf, o.top, !small);
+    const ext_slots S = ext_slots_of(o, p.finish, rule, small);
     limb *s = e.stack.take<limb>(o.N + 3);
     ptrdiff_t ssize;
     size_t gn;
@@ -1221,6 +1230,27 @@ status gcdext_one(const exec &e, limb *g, size_t &gn, signed_limbs *x, signed_li
         return ok_status();
     }
     const unsigned want = (x ? gcdext_x : 0) | (y ? gcdext_y : 0);
+    if (na == 1 && nb == 1) {   // mpn_gcdext on one word: s = u of gcdext_1 (0 for a = b), t = (g - s a) / b
+        int64_t u = 0, v = 1;
+        g[0] = a[0] == b[0] ? a[0] : gcdext_1(u, v, a[0], b[0]);
+        gn = 1;
+        if (a[0] == b[0]) u = 0;
+        const __int128 t = (__int128(g[0]) - __int128(u) * __int128(a[0])) / __int128(b[0]);
+        const limb um = limb(u < 0 ? -u : u), tm = limb(t < 0 ? -t : t);
+        put(x, &um, um ? 1 : 0, u < 0);
+        put(y, &tm, tm ? 1 : 0, t < 0);
+        return ok_status();
+    }
+    if (std::max(na, nb) <= gcdext_small_max) {   // the Lehmer method in a frame on the machine stack
+        gcd_plan p{};
+        p.na = na, p.nb = nb, p.threads = 1, p.leaf = uint16_t(gcd_leaf), p.finish = uint16_t(gcd_small_max);
+        p.method = uint8_t(gcd_method::small), p.kind = uint8_t(gcd_kind::gcdext), p.want = uint8_t(want);
+        alignas(64) unsigned char room[gcdext_small_frame];
+        frame f(room, sizeof room);
+        p.frame_bytes = sizeof room;
+        gn = gcdext_execute(p, exec{f}, g, x, y, a, b, tu);
+        return ok_status();
+    }
     gcd_plan p;
     const uint64_t room = e.stack.room(1);
     const status st = gcdext_query(na, nb, want, mul_limits{room ? room : 1, e.team.t ? e.team.width : 1u}, p, tu);

@@ -29,6 +29,9 @@ inline constexpr size_t gcd_small_max = core::gcd::small_max;
 // gcdext_finish (scratchpad probe on one CPU: the HGCD 0.92 of Lehmer at 128 limbs, 0.49 at 768; finish 64 and 96
 // within 1 %, 32 +3-7 %).
 inline constexpr size_t gcdext_small_max = 112, gcdext_finish = 64;
+// The one call's frame on the machine stack for operands of at most gcdext_small_max limbs (the Lehmer method's quote
+// is below it for every such shape: gcdext_gate).
+inline constexpr size_t gcdext_small_frame = 48 << 10;
 
 enum class gcd_method : uint8_t {
     small = 0,   // core::gcd (gcd_small, jacobi_small; the extended GCD's Lehmer steps)
@@ -92,7 +95,8 @@ size_t gcdext_execute(const gcd_plan &, const exec &e, core::limb *g, signed_lim
                       const core::limb *a, const core::limb *b, const tuning &tu = default_tuning()) noexcept;
 // One call (api/gcd.hpp): a, b of any lengths (top zeros allowed). x, y may be null. Zeros: a = b = 0 gives g = x = y
 // = 0; one zero gives g = the other, its cofactor 1 and the zero's 0. x has room for max(nb, 1) limbs, y for
-// max(na, 1). Fails only as the query does (outputs untouched).
+// max(na, 1). One word each: gcdext_1; both at most gcdext_small_max limbs: the Lehmer method without the query, in a
+// frame on the machine stack; above, the query (fails only as it does, outputs untouched).
 status gcdext_one(const exec &e, core::limb *g, size_t &gn, signed_limbs *x, signed_limbs *y, const core::limb *a,
                   size_t na, const core::limb *b, size_t nb, const tuning &tu = default_tuning()) noexcept;
 

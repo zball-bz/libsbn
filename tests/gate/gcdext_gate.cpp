@@ -5,11 +5,14 @@
 // (to 768 limbs by default), the HGCD forced at small switches (leaf 4, 8, 16; finish 8..40), the default plan above
 // 768 limbs; random, common factors, Fibonacci neighbours, equal, near-equal, multiples, unbalanced either way, long
 // quotients inside, powers of two; every want (x, y, both, neither: the wanted cofactors equal both's); frames of
-// exactly the quote at a PROT_NONE page; inputs preserved; the one call's zeros.
+// exactly the quote at a PROT_NONE page; inputs preserved; the one call's zeros; on a team of 2..4 ranks the one-rank
+// cofactors.
 #include "api/gcd.hpp"
 #include "support/gate.hpp"
 #include "support/oracle.hpp"
+#include "team/team.hpp"
 #include <algorithm>
+#include <sched.h>
 #include <sys/mman.h>
 #include <vector>
 
@@ -76,14 +79,14 @@ struct result {
 };
 
 // By the plan in a frame of exactly its quote; the outputs' untouched limbs and the inputs checked.
-static result run(const gcd_plan &p, const vec &a, const vec &b) {
+static result run(const gcd_plan &p, const vec &a, const vec &b, team_view tv = {}) {
     result r;
     vec g(std::min(a.size(), b.size()) + 2, canary), x(b.size() + 2, canary), y(a.size() + 2, canary);
     signed_limbs xs{x.data(), 0, false}, ys{y.data(), 0, false};
     const vec a0 = a, b0 = b;
     CHECK(p.frame_bytes <= guard_room);
     frame f(guard + guard_room - p.frame_bytes, p.frame_bytes);
-    const size_t gn = gcdext_execute(p, exec{f}, g.data(), &xs, &ys, a.data(), b.data());
+    const size_t gn = gcdext_execute(p, exec{f, tv}, g.data(), &xs, &ys, a.data(), b.data());
     CHECK(f.used() == 0 && f.peak() <= p.frame_bytes && a == a0 && b == b0);
     CHECK(std::all_of(g.begin() + long(gn), g.end(), [](limb v) { return v == canary; }));
     r.g.assign(g.begin(), g.begin() + long(gn));
@@ -196,6 +199,51 @@ static void case_of(const vec &a, const vec &b, int forced, size_t leaf, size_t 
     if (w & gcdext_y) CHECK(s.y == r.y && s.yneg == r.yneg);
 }
 
+
+// A team of 2..4 ranks on the process's CPUs (the caller on the first), or null.
+static team *make_team(unsigned &w, team_options &to, std::vector<uint8_t> &store, std::vector<int> &cpus, cpu_set_t &set) {
+    CPU_ZERO(&set);
+    if (sched_getaffinity(0, sizeof set, &set) == 0)
+        for (int c = 0; c < CPU_SETSIZE; ++c)
+            if (CPU_ISSET(c, &set)) cpus.push_back(c);
+    w = cpus.size() >= 4 ? 4 : cpus.size() >= 2 ? 2 : 0;
+    if (!w) return nullptr;
+    cpu_set_t self;
+    CPU_ZERO(&self);
+    CPU_SET(cpus[0], &self);
+    CHECK(sched_setaffinity(0, sizeof self, &self) == 0);
+    to.cpus = cpus.data();
+    to.width = w;
+    store.resize(team_storage_bytes(to));
+    team *t = nullptr;
+    CHECK(team_prepare(&t, to, store.data(), store.size()).ok());
+    return t;
+}
+
+// On the team: the one-rank cofactors (sanitizers: the first shape alone).
+static void team_checks() {
+    unsigned w = 0;
+    team_options to;
+    std::vector<uint8_t> store;
+    std::vector<int> cpus;
+    cpu_set_t set;
+    team *t = make_team(w, to, store, cpus, set);
+    if (!t) return;
+    const bool slow = gate::asan || gate::tsan;
+    for (size_t n : {4000, 16000}) {
+        vec a, b;
+        make(n == 4000 ? 1 : 0, n, n - 5, a, b);
+        gcd_plan pw{};
+        CHECK(gcdext_query(a.size(), b.size(), 3, mul_limits{0, w}, pw).ok() && pw.worker_stack_bytes <= to.stack_bytes);
+        const result r1 = run(plan_of(a.size(), b.size(), 3, -1, 0, 0), a, b), rw = run(pw, a, b, team_view{t, 0, w});
+        CHECK_MSG(rw.g == r1.g && rw.x == r1.x && rw.y == r1.y && rw.xneg == r1.xneg && rw.yneg == r1.yneg,
+                  "team of %u: %zu limbs", w, n);
+        if (slow) break;
+    }
+    team_destroy(t);
+    CHECK(sched_setaffinity(0, sizeof set, &set) == 0);
+}
+
 int main() {
     guard = static_cast<uint8_t *>(mmap(nullptr, guard_room + 4096, PROT_READ | PROT_WRITE,
                                         MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
@@ -218,6 +266,7 @@ int main() {
     // The default plan above the Lehmer method; unbalanced either way.
     for (size_t n : {800, 1500, 3000})
         for (unsigned kind : {0u, 1u, 3u, 5u, 7u}) {
+            if (gate::tsan && n == 3000) break;   // ThreadSanitizer: the budget
             vec a, b;
             make(kind, n, kind == 0 ? n - 100 : n, a, b);
             case_of(a, b, -1, 0, 0, n <= 1500);
@@ -238,6 +287,28 @@ int main() {
               ys.n == 1 && y[0] == 1);
         CHECK(sbn4::gcdext(e, g.data(), gn, &xs, &ys, a.data(), 3, a.data(), 3).ok() && gn == 3 && xs.n == 0 &&
               ys.n == 1 && y[0] == 1 && !ys.negative);
+        // The one call's machine-stack frame holds the Lehmer method's quote for every shape to gcdext_small_max.
+        uint64_t worst = 0;
+        for (size_t m1 = 1; m1 <= gcdext_small_max; m1 += m1 < 8 ? 1 : 7)
+            for (size_t m2 = 1; m2 <= gcdext_small_max; m2 += m2 < 8 ? 1 : 5) {
+                gcd_plan q{};
+                CHECK(gcdext_query_forced(m1, m2, 3, gcd_method::small, gcd_leaf, gcd_finish, mul_limits{}, q).ok());
+                worst = std::max(worst, q.frame_bytes);
+            }
+        CHECK_MSG(worst <= gcdext_small_frame, "the small frame %zu below the quote %llu", gcdext_small_frame,
+                  (unsigned long long)worst);
+        for (size_t m : {2, 3, 7, 50, 112})   // the one call's small path against the plan's
+            for (unsigned t = 0; t < 4; ++t) {
+                vec u, v;
+                make(t, m, m > t ? m - t : 1, u, v);
+                if (u.empty() || v.empty() || std::max(u.size(), v.size()) > gcdext_small_max) continue;
+                vec g1(u.size() + 2), x1(v.size() + 2), y1(u.size() + 2);
+                signed_limbs a1{x1.data(), 0, false}, b1{y1.data(), 0, false};
+                CHECK(sbn4::gcdext(e, g1.data(), gn, &a1, &b1, u.data(), u.size(), v.data(), v.size()).ok());
+                const result r = run(plan_of(u.size(), v.size(), 3, 0, gcd_leaf, gcd_finish), u, v);
+                CHECK(vec(g1.begin(), g1.begin() + long(gn)) == r.g && vec(x1.begin(), x1.begin() + long(a1.n)) == r.x &&
+                      vec(y1.begin(), y1.begin() + long(b1.n)) == r.y && a1.negative == r.xneg && b1.negative == r.yneg);
+            }
         for (unsigned t = 0; t < 200; ++t) {
             vec u{R() >> R.below(63)}, v{R() >> R.below(63)};
             u = trimmed(u), v = trimmed(v);
@@ -251,6 +322,9 @@ int main() {
             check(u, v, r, &ref, "word");
         }
     }
-    std::printf("gcdext_gate: small and forced %.2f s, default %.2f s\n", t1 - t0, gate::seconds() - t1);
+    const double t2 = gate::seconds();
+    team_checks();
+    std::printf("gcdext_gate: small and forced %.2f s, default %.2f s, team %.2f s\n", t1 - t0, t2 - t1,
+                gate::seconds() - t2);
     return gate::finish("gcdext_gate");
 }

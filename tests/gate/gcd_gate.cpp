@@ -8,12 +8,15 @@
 //   small switches agree;
 // - every call in a frame of exactly its quote ending at a PROT_NONE page; the quote is exact (a byte less:
 //   insufficient, needed = the quote); inputs preserved; only g's limbs written;
-// - the one call (sbn4::gcd): zeros, top zeros, one- and two-limb operands at any length, the small path.
+// - the one call (sbn4::gcd): zeros, top zeros, one- and two-limb operands at any length, the small path;
+// - on a team of 2..4 ranks the results of one rank (5000 and 24000 limbs; the sanitizers the first).
 #include "api/div.hpp"
 #include "api/gcd.hpp"
 #include "support/gate.hpp"
 #include "support/oracle.hpp"
+#include "team/team.hpp"
 #include <algorithm>
+#include <sched.h>
 #include <sys/mman.h>
 #include <vector>
 
@@ -69,13 +72,14 @@ static vec modv(const vec &a, const vec &b) {
     return trimmed(r);
 }
 
-// g = gcd(a, b) by the plan p in a frame of exactly its quote; checks the frame, inputs, untouched limbs of g.
-static vec run(const gcd_plan &p, const vec &a, const vec &b) {
+// g = gcd(a, b) by the plan p in a frame of exactly its quote (on the first ranks of a team when given); checks the
+// frame, inputs, untouched limbs of g.
+static vec run(const gcd_plan &p, const vec &a, const vec &b, team_view tv = {}) {
     vec g(std::min(a.size(), b.size()) + 4, canary);
     const vec a0 = a, b0 = b;
     CHECK(p.frame_bytes <= guard_room);
     frame f(guard + guard_room - p.frame_bytes, p.frame_bytes);
-    const size_t gn = gcd_execute(p, exec{f}, g.data(), a.data(), b.data());
+    const size_t gn = gcd_execute(p, exec{f, tv}, g.data(), a.data(), b.data());
     CHECK(f.used() == 0 && f.peak() <= p.frame_bytes);
     CHECK(a == a0 && b == b0);
     CHECK(std::all_of(g.begin() + long(gn), g.end(), [](limb x) { return x == canary; }));
@@ -181,7 +185,8 @@ static void make(unsigned kind, size_t n, size_t m, vec &a, vec &b) {
 static void forced_checks() {
     static constexpr size_t sizes[] = {9, 17, 33, 64, 100, 200, 400, 800};
     static constexpr size_t switches[][2] = {{4, 8}, {8, 16}, {16, 40}};
-    for (size_t n : sizes)
+    for (size_t n : sizes) {
+        if (gate::tsan && n >= 400) break;   // ThreadSanitizer: the budget
         for (unsigned kind = 0; kind < 8; ++kind)
             for (const auto &sw : switches) {
                 vec a, b;
@@ -193,6 +198,7 @@ static void forced_checks() {
                 CHECK_MSG(g == reference(a, b), "forced leaf %zu finish %zu kind %u: %zu x %zu", sw[0], sw[1], kind,
                           a.size(), b.size());
             }
+    }
     // Fibonacci neighbours (the most steps) and g times them.
     for (size_t n : {40, 150, 600}) {
         vec f1, f0;
@@ -267,6 +273,41 @@ static void one_call_checks() {
     CHECK(vec(out.begin(), out.begin() + long(gn)) == run(p, x, y));
 }
 
+// On a team of 2..4 ranks (the process's CPUs, the caller on the first): the HGCD's products on the team's ranks give
+// the one-rank results (sanitizers: the first shape alone).
+static void team_checks() {
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    std::vector<int> cpus;
+    if (sched_getaffinity(0, sizeof set, &set) == 0)
+        for (int c = 0; c < CPU_SETSIZE; ++c)
+            if (CPU_ISSET(c, &set)) cpus.push_back(c);
+    const unsigned w = cpus.size() >= 4 ? 4 : cpus.size() >= 2 ? 2 : 0;
+    if (!w) return;
+    cpu_set_t self;
+    CPU_ZERO(&self);
+    CPU_SET(cpus[0], &self);
+    CHECK(sched_setaffinity(0, sizeof self, &self) == 0);
+    team_options to;
+    to.cpus = cpus.data();
+    to.width = w;
+    std::vector<uint8_t> store(team_storage_bytes(to));
+    team *t = nullptr;
+    CHECK(team_prepare(&t, to, store.data(), store.size()).ok());
+    const bool slow = gate::asan || gate::tsan;
+    for (size_t n : {5000, 24000}) {
+        const vec g = random_vec(1 + R.below(9)), a = mulv(random_vec(n), g), b = mulv(random_vec(n - 3), g);
+        gcd_plan pw{};
+        CHECK(gcd_query(a.size(), b.size(), mul_limits{0, w}, pw).ok() && pw.threads == w);
+        CHECK(pw.worker_stack_bytes <= to.stack_bytes);
+        const vec g1 = run(plan_default(a.size(), b.size()), a, b), gw = run(pw, a, b, team_view{t, 0, w});
+        CHECK_MSG(gw == g1 && !g1.empty() && modv(g1, g).empty(), "team of %u: %zu limbs", w, n);
+        if (slow) break;
+    }
+    team_destroy(t);
+    CHECK(sched_setaffinity(0, sizeof set, &set) == 0);
+}
+
 int main() {
     guard = static_cast<uint8_t *>(mmap(nullptr, guard_room + 4096, PROT_READ | PROT_WRITE,
                                         MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
@@ -277,6 +318,9 @@ int main() {
     known_checks();
     const double t2 = gate::seconds();
     one_call_checks();
-    std::printf("gcd_gate: forced %.2f s, known %.2f s, one call %.2f s\n", t1 - t0, t2 - t1, gate::seconds() - t2);
+    const double t3 = gate::seconds();
+    team_checks();
+    std::printf("gcd_gate: forced %.2f s, known %.2f s, one call %.2f s, team %.2f s\n", t1 - t0, t2 - t1, t3 - t2,
+                gate::seconds() - t3);
     return gate::finish("gcd_gate");
 }
