@@ -65,13 +65,10 @@ struct mt_unit {
 // Rows mode: the logical limbs of the parallel emit (N B / 32 limbs in all, B <= 20, one page-aligned share per rank),
 // each rank's staging tiles (M = 1: C = 8 tiles of every (quarter, eighth), 32 KiB; M > 1: C = 4 tiles of every
 // (branch, quarter, eighth), 16 KiB a branch), its segment summaries, transfers and chains (32 M of each), and their
-// scratch bytes. The logical limbs sit in the second spectrum D where the product has one of its own (two operands:
-// no phase reads D after the units' barrier, and the emit writes them after it) and it holds them; else their own
-// take (`logical`; the forward alone emits nothing and takes none).
+// scratch bytes (`logical`: the forward alone emits nothing and takes none). (The logical limbs in the dead second
+// spectrum D saved them on products of two operands, but the moved takes cost W16 parse_int 5-10 % in bands,
+// bench/runs/2026-10-30_mem.)
 inline constexpr size_t mt_logical_limbs(unsigned N, unsigned T) { return (size_t(N) * 20 / 32 / T + 511) / 512 * 512; }
-inline constexpr bool mt_logical_in_d_fits(unsigned N, unsigned T) {
-    return 8 * size_t(T) * mt_logical_limbs(N, T) + 4096 <= 16 * size_t(N);   // D's 2N doubles from its first page
-}
 inline constexpr size_t mt_stage_doubles(unsigned M) { return M == 1 ? 32 * 8 * 16 : size_t(M) * 32 * 4 * 16; }
 inline constexpr size_t mt_rank_segments(unsigned N, unsigned n) { return 32 * size_t(N / n); }
 inline constexpr size_t mt_rows_bytes(unsigned N, unsigned n, unsigned T, bool logical = true) {
@@ -796,8 +793,7 @@ template <unsigned B, bool S> static bool vx_mt_setup_forward(vx_mt<B, S> &c, do
 template <unsigned B, bool S> static bool vx_mt_split(vx_mt<B, S> &c, const CtTables &t, frame &f, unsigned T,
                                                      mt_mode want) {
     const unsigned M = t.shape.radix, N = t.shape.nfull;
-    const bool in_d = !c.skip_d && !c.fwd_only && mt_logical_in_d_fits(N, T), own = !c.fwd_only && !in_d;
-    const bool rows_room = T > 1 && f.room(4096) >= mt_rows_bytes(N, c.n, T, own) - 4096;  // the alignments, a spare page
+    const bool rows_room = T > 1 && f.room(4096) >= mt_rows_bytes(N, c.n, T, !c.fwd_only) - 4096;  // the alignments, a spare page
     if (vx_mt_plan(c, T, rows_room, want) == mt_mode::none) return false;
     if (c.mode == mt_mode::rows) {
         c.F = M == 1 ? 4 : M;
@@ -807,8 +803,7 @@ template <unsigned B, bool S> static bool vx_mt_split(vx_mt<B, S> &c, const CtTa
         c.tr = static_cast<segcarry::transfer *>(f.take(sizeof(segcarry::transfer) * segments, 64));
         c.chains = static_cast<q_chain *>(f.take(sizeof(q_chain) * segments, 64));
         c.logical_rank = mt_logical_limbs(N, T);
-        c.logical = own ? static_cast<uint64_t *>(f.take(8 * c.logical_rank * T, 4096))
-                    : in_d ? reinterpret_cast<uint64_t *>((uintptr_t(c.D) + 4095) & ~uintptr_t(4095)) : nullptr;
+        c.logical = c.fwd_only ? nullptr : static_cast<uint64_t *>(f.take(8 * c.logical_rank * T, 4096));
         // staged while the runs are short. M = 1: 0.77-0.81x of in place at L 4-8, 0.93-0.99x at 16, 1.04-1.09x from 32
         // (claude/mtmul/sweep-staged-1.txt); M > 1: 0.72-0.80x at L 8, 1.00-1.07x at 16 (sweep-radix-staged-1.txt)
         bool staged = c.L <= (M == 1 ? 16u : 8u);
@@ -866,7 +861,7 @@ template <unsigned B, bool S> static mt_mode vx_mt_mode_for(const CtTables &t, v
     c.cyclic = cyclic;
     f.take((one ? 16 : 32) * size_t(N) + PQ16_SPECTRA_SLACK);
     if (S && !cyclic) f.template take<uint64_t>(vx_tail_limbs(t.shape));
-    const bool rows_room = T > 1 && f.room(4096) >= mt_rows_bytes(N, c.n, T, one || !mt_logical_in_d_fits(N, T)) - 4096;
+    const bool rows_room = T > 1 && f.room(4096) >= mt_rows_bytes(N, c.n, T) - 4096;
     return vx_mt_plan(c, T, rows_room);
 }
 

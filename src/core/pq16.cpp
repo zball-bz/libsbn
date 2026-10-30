@@ -557,7 +557,10 @@ void pq16_forward(void *storage, const limb *b, size_t bn, const pq16::Tables &t
 }
 
 size_t pq16_apply_scratch_bytes(pq16_shape s, size_t an, size_t bn, bool ring) noexcept {
-    return ring ? pq16_cyclic_scratch_bytes(s, true) : pq16_scratch_bytes(s, an, bn, true);   // a's spectrum only
+    // The engine takes a's spectrum only; the quote keeps the full product's (one spectrum spare): with the exact one the
+    // frames after an application move, and the radix trees' parts on a team ran 5-10 % slower in bands (W16
+    // format_fraction 100K-210K, bench/runs/2026-10-30_mem).
+    return ring ? pq16_cyclic_scratch_bytes(s) : pq16_scratch_bytes(s, an, bn);
 }
 
 void pq16_apply(limb *r, const limb *a, size_t an, const void *storage, size_t bn, bool ring, const pq16::Tables &t,
@@ -683,7 +686,7 @@ pq16_shape pq16_team_shape(size_t an, size_t bn, unsigned width) noexcept {
 size_t pq16_cyclic_team_scratch_bytes(pq16_shape s, unsigned width, bool one) noexcept {
     const size_t serial = pq16_cyclic_scratch_bytes(s, one);
     if (width < 2 || !(s.bits > 16 || s.balanced) || s.recipe != pq16::Recipe::CooleyTukeyPQ) return serial;
-    return serial + pq16::mt_rows_bytes(s.nfull, s.branch, width, one || !pq16::mt_logical_in_d_fits(s.nfull, width));
+    return serial + pq16::mt_rows_bytes(s.nfull, s.branch, width);
 }
 
 bool mul_pq16_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &t, void *scratch,
@@ -693,7 +696,7 @@ bool mul_pq16_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn, 
 size_t pq16_team_scratch_bytes(pq16_shape s, size_t an, size_t bn, unsigned width, bool one) noexcept {
     const size_t serial = pq16_scratch_bytes(s, an, bn, one);
     if (width < 2 || !(s.bits > 16 || s.balanced) || s.recipe != pq16::Recipe::CooleyTukeyPQ) return serial;
-    return serial + pq16::mt_rows_bytes(s.nfull, s.branch, width, one || !pq16::mt_logical_in_d_fits(s.nfull, width));
+    return serial + pq16::mt_rows_bytes(s.nfull, s.branch, width);
 }
 
 size_t pq16_mt_check_bytes(pq16_shape s, size_t an, size_t bn) noexcept {
