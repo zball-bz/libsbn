@@ -1,0 +1,115 @@
+{
+ "repeats": 3,
+ "target_ns": 1000000,
+ "warm_ns": 2000000,
+ "large_s": 0.02,
+ "proc_s": 10,
+ "proc_cases": 400,
+ "ram_budget": 34359738368,
+ "seed": 20261017,
+ "harness": "perfrun-v2",
+ "gate": [
+  70,
+  58
+ ],
+ "tags": [
+  "v4-gcd",
+  "pinned-reference"
+ ],
+ "calib": 2.2,
+ "cool_s": 4.0,
+ "cool_mt_s": 5.0,
+ "query_s": 1.0,
+ "name": "exgcd-libsbn-pinned",
+ "operations": [
+  "exgcd"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v3-u52/experiments/results/libsbn_bench_2026-10-17/build/int/drivers/perf_gcd_gmpzen3",
+ "impls": {
+  "v3.exgcd": {
+   "lib": "libsbn",
+   "ver": "main-1008",
+   "code": "c92ff6a9f5314663",
+   "arena": false,
+   "mem": true,
+   "model": [
+    [
+     1,
+     6e-08
+    ],
+    [
+     16,
+     2e-06
+    ],
+    [
+     128,
+     3e-05
+    ],
+    [
+     1024,
+     0.0005
+    ],
+    [
+     4096,
+     0.0032
+    ],
+    [
+     16384,
+     0.015
+    ],
+    [
+     65536,
+     0.07
+    ],
+    [
+     262144,
+     0.32
+    ],
+    [
+     1048576,
+     1.52
+    ]
+   ],
+   "max": 92682
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1"
+  }
+ ],
+ "grid": {
+  "min": 1,
+  "max": 92682,
+  "octave_steps": 16
+ },
+ "budget_s": 300,
+ "oracle_model": [
+  [
+   1,
+   5e-08
+  ],
+  [
+   64,
+   1e-05
+  ],
+  [
+   1024,
+   0.0015
+  ],
+  [
+   65536,
+   0.35
+  ],
+  [
+   1048576,
+   8.11
+  ]
+ ],
+ "inputs": 1,
+ "method_key": "exgcd-libsbn-pinned",
+ "method_budget_s": 300
+}

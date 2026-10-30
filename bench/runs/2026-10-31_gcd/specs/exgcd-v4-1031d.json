@@ -1,0 +1,46 @@
+{
+ "name": "exgcd-v4-1031d",
+ "operations": [
+  "exgcd"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-gcd/build/native/bench/perf_gcd_v4",
+ "impls": {
+  "v4.exgcd": {
+   "lib": "libsbn",
+   "ver": "v4-1031d",
+   "code": "7a5a86910fcddc6d",
+   "desc": "libsbn v4, branch gcd (code 7a5a86910fcddc6d): sbn4::gcdext, both cofactors (GMP mpz_gcdext normalization): Lehmer with cofactors to 112 limbs, above GMP mpn_gcdext's structure (one cofactor row, HGCD with Lehmer finish 64) on v4 products, the other cofactor by an exact division; docs/design/gcd.md",
+   "arena": false,
+   "min": 1,
+   "max": 92682
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1",
+   "impls": [
+    "v4.exgcd"
+   ]
+  }
+ ],
+ "grid": {
+  "min": 1,
+  "max": 92682,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261017,
+ "budget_s": 900,
+ "method_key": "exgcd-v4-1031d",
+ "method_budget_s": 900,
+ "tags": [
+  "v4-gcd"
+ ],
+ "oracle": "residue",
+ "point_procs": 3,
+ "layouts": 8
+}
