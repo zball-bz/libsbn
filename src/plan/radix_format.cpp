@@ -562,7 +562,10 @@ struct int_root {
     int64_t leps, k;
     uint64_t fp_frame;
 };
-int_root int_root_of(const tree_shape &t, const mul_rule &rule) noexcept {
+// frames: the fp divisions' quotes too (fp_frame: one query per operand pair, the quote's part); the sizes alone for
+// the room and the run (2026-10-31: root_room planning them a second time cost fresh format_int 1-4 %, 10 % at 1448
+// limbs).
+int_root int_root_of(const tree_shape &t, const mul_rule &rule, bool frames = true) noexcept {
     const node_class &root = t.c[0];
     int_root q;
     q.pc = cr::power_limbs(t.b, t.F);
@@ -582,7 +585,7 @@ int_root int_root_of(const tree_shape &t, const mul_rule &rule) noexcept {
             const fp::fx A{nullptr, int64_t(na), uint64_t(na)}, Bv{nullptr, int64_t(nb), uint64_t(nb)};
             const int64_t k = fp::div_need(A, Bv, q.leps);
             q.k = std::max(q.k, k);
-            if (k > fp_inline_max && int64_t(nb) > fp_short_limbs) {
+            if (frames && k > fp_inline_max && int64_t(nb) > fp_short_limbs) {
                 fp_plan fpp{};
                 if (fp_div_query(k, int64_t(nb), mul_limits{0, rule.threads}, fpp, *rule.tu).ok())
                     q.fp_frame = std::max(q.fp_frame, fpp.frame_bytes);
@@ -619,7 +622,7 @@ void recip_root_run(const exec &e, limb *Y, const tree_shape &t, const limb *a, 
 // top limb the integer B^(tF) above it): k limbs from one below Y.
 size_t root_room(const tree_shape &t, const mul_rule &rule) noexcept {
     const size_t L = t.c[0].L;
-    return recip_root(t) ? L : std::max(L + 1, size_t(int_root_of(t, rule).k));
+    return recip_root(t) ? L : std::max(L + 1, size_t(int_root_of(t, rule, false).k));
 }
 uint64_t int_root_bytes(const tree_shape &t, size_t an, const mul_rule &rule) noexcept {
     if (recip_root(t)) return recip_root_bytes(t, an, rule);
@@ -633,7 +636,7 @@ limb *int_root_run(const exec &e, limb *room, const tree_shape &t, const limb *a
         return room;
     }
     const node_class &root = t.c[0];
-    const int_root q = int_root_of(t, rule);
+    const int_root q = int_root_of(t, rule, false);
     const size_t off = size_t(t.b.twos) * t.F;
     SBN4_INVARIANT(an <= off + q.pc, "radix format: a below b^(64F)");
     frame_scope scope(e.stack);
