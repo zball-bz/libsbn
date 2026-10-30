@@ -56,8 +56,9 @@ void residue_low(residue_plan &, size_t L) noexcept;
 // (1.5K limbs) 1.04-1.07.
 inline constexpr size_t residue_team_min = 4096;
 bool residue_ring(residue_plan &, size_t un, size_t vn, const tuning &tu, bool square = false, unsigned threads = 1) noexcept;
-// An NTT48 Flat ring of at least max(un, vn) limbs, of the primes whose ring costs least (primes times slots: with the L
-// tier rule's primes alone the ring doubled at some lengths); false where none. square as residue_ring's.
+// An NTT48 Flat ring of at least max(un, vn) limbs, of the primes whose ring costs least on `threads` ranks (its
+// transform work by the prime count's measured unit cost, over the ranks whole primes per rank give it; with the L tier
+// rule's primes alone the ring doubled at some lengths); false where none. square as residue_ring's.
 bool residue_ntt48_ring(residue_plan &, size_t un, size_t vn, bool square = false, unsigned threads = 1) noexcept;
 
 // What the engine holds while its uses run (tables, v's spectrum), what preparing it takes on top (the forward), and

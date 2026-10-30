@@ -82,6 +82,19 @@ bool residue_ring(residue_plan &p, size_t un, size_t vn, const tuning &tu, bool 
     return true;
 }
 
+// An NTT48 ring's cost: its transform work np 2^r r (r = row_log) times the prime count's unit cost on one rank (CRT
+// and codecs grow with np; ns / 1000 per unit, bench/runs/2026-10-30_divmt/rings1.tsv: 2.04-2.26 to 8 primes, 2.43-2.45
+// for 9 and 10), over the ranks a team gives it (whole primes per rank: np / ceil(np / width)). np 2^r alone tied 4
+// primes at row 2^(r+1) with 8 at 2^r and took the 4 (1.06-1.10 of the best on one rank, up to 2.1 on 8 ranks);
+// against each point's best ring, geomean 1.048 -> 1.009 on one rank, 1.212 -> 1.012 on 8, 1.139 -> 1.008 on 16.
+namespace {
+constexpr uint16_t ntt48_ring_unit[11] = {0, 0, 0, 0, 226, 204, 213, 218, 222, 245, 243};
+uint64_t ntt48_ring_cost(const ntt48_plan &q, unsigned threads) noexcept {
+    const unsigned np = q.np, w = threads >= 2 ? threads : 1, rounds = (np + w - 1) / w;
+    return (uint64_t(q.row_log) * ntt48_ring_unit[np] * rounds) << q.row_log;   // np 2^r r unit / (np / rounds)
+}
+}  // namespace
+
 bool residue_ntt48_ring(residue_plan &p, size_t un, size_t vn, bool square, unsigned threads) noexcept {
     SBN4_REQUIRE(!square || un == vn, "residue_ntt48_ring: a square of un = vn limbs");
     const uint64_t c0 = std::max<uint64_t>(vn, un);
@@ -90,7 +103,7 @@ bool residue_ntt48_ring(residue_plan &p, size_t un, size_t vn, bool square, unsi
     for (unsigned np = 4; np <= 10; ++np) {
         ntt48_plan q{};
         if (!ntt48_query_ring(un, vn, size_t(c0), np, q, threads >= 2 ? threads : 1, square).ok()) continue;
-        const uint64_t cost = uint64_t(np) << q.row_log;
+        const uint64_t cost = ntt48_ring_cost(q, threads);
         if (cost >= best) continue;
         best = cost;
         out.kind = uint8_t(residue_kind::ntt48_ring);

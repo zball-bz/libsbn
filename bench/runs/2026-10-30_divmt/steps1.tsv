@@ -1,0 +1,36 @@
+steps	16	92682	blocks s 46342 t 2 res 1 ring 98304 (1.061 nb)	all 965519	residue 140695	inv 327410	est 138136
+steps	16	96785	blocks s 48393 t 2 res 1 ring 98304 (1.016 nb)	all 1036626	residue 141715	inv 368358	est 156395
+steps	16	101070	blocks s 50536 t 2 res 2 ring 106496 (1.054 nb) np 9 row_log 12 trunk 208	all 1380166	residue 276261	inv 383268	est 160555
+steps	16	105545	blocks s 52773 t 2 res 2 ring 106496 (1.009 nb) np 9 row_log 12 trunk 208	all 1329617	residue 253192	inv 387537	est 165334
+steps	16	155871	blocks s 77936 t 2 res 2 ring 163840 (1.051 nb) np 7 row_log 13 trunk 160	all 1851861	residue 420167	inv 525383	est 230443
+steps	16	162773	blocks s 81387 t 2 res 2 ring 163840 (1.007 nb) np 7 row_log 13 trunk 160	all 1848761	residue 427306	inv 552273	est 239353
+steps	16	169979	blocks s 84990 t 2 res 2 ring 180224 (1.060 nb) np 4 row_log 14 trunk 88	all 2392663	residue 640380	inv 564122	est 255092
+steps	16	177504	blocks s 88753 t 2 res 2 ring 188416 (1.061 nb) np 8 row_log 13 trunk 184	all 2025545	residue 446656	inv 581541	est 265902
+steps	16	185364	blocks s 92683 t 2 res 2 ring 188416 (1.016 nb) np 8 row_log 13 trunk 184	all 2056664	residue 451646	inv 589601	est 266171
+steps	16	193571	blocks s 96786 t 2 res 2 ring 212992 (1.100 nb) np 9 row_log 13 trunk 208	all 2575057	residue 509083	inv 675709	est 302600
+steps	16	285870	blocks s 142936 t 2 res 2 ring 311296 (1.089 nb) np 7 row_log 14 trunk 152	all 4030260	residue 787425	inv 893611	est 439466
+steps	16	298527	blocks s 149264 t 2 res 2 ring 311296 (1.043 nb) np 7 row_log 14 trunk 152	all 4044640	residue 804334	inv 937050	est 456696
+steps	16	311744	blocks s 155873 t 2 res 2 ring 344064 (1.104 nb) np 4 row_log 15 trunk 84	all 5752325	residue 1448664	inv 968769	est 484745
+steps	16	339959	blocks s 169980 t 2 res 2 ring 344064 (1.012 nb) np 4 row_log 15 trunk 84	all 6638127	residue 1405775	inv 1040567	est 598991
+steps	16	355010	blocks s 177506 t 2 res 2 ring 360448 (1.015 nb) np 8 row_log 14 trunk 176	all 5819254	residue 1069716	inv 1268919	est 713847
+steps	16	370728	blocks s 185365 t 2 res 2 ring 409600 (1.105 nb) np 9 row_log 14 trunk 200	all 6754113	residue 1088255	inv 1256290	est 700847
+steps	16	597053	blocks s 298527 t 2 res 2 ring 622592 (1.043 nb) np 7 row_log 15 trunk 152	all 10582800	residue 2268317	inv 1861770	est 1051596
+steps	16	623487	blocks s 311744 t 2 res 2 ring 688128 (1.104 nb) np 4 row_log 16 trunk 84	all 13308992	residue 3887775	inv 1938218	est 1056897
+steps	1	92682	blocks s 46342 t 2 res 1 ring 98304 (1.061 nb)	all 3835507	residue 570401	inv 1095654	est 735167
+steps	1	96785	blocks s 48393 t 2 res 1 ring 98304 (1.016 nb)	all 3829417	residue 573722	inv 1091335	est 730766
+steps	1	101070	blocks s 50536 t 2 res 2 ring 106496 (1.054 nb) np 9 row_log 12 trunk 208	all 5116295	residue 1221571	inv 1199612	est 807794
+steps	1	105545	blocks s 52773 t 2 res 2 ring 106496 (1.009 nb) np 9 row_log 12 trunk 208	all 5369508	residue 1235160	inv 1316608	est 859093
+steps	1	155871	blocks s 77936 t 2 res 2 ring 163840 (1.051 nb) np 7 row_log 13 trunk 160	all 8681622	residue 1724194	inv 1960047	est 1562810
+steps	1	162773	blocks s 81387 t 2 res 2 ring 163840 (1.007 nb) np 7 row_log 13 trunk 160	all 8780228	residue 1749784	inv 1975167	est 1573879
+steps	1	169979	blocks s 84990 t 2 res 2 ring 180224 (1.060 nb) np 4 row_log 14 trunk 88	all 10155834	residue 2157631	inv 2211989	est 1681316
+steps	1	177504	blocks s 88753 t 2 res 2 ring 188416 (1.061 nb) np 8 row_log 13 trunk 184	all 10119655	residue 1971707	inv 2390083	est 1774693
+steps	1	185364	blocks s 92683 t 2 res 2 ring 188416 (1.016 nb) np 8 row_log 13 trunk 184	all 10198793	residue 1991586	inv 2397713	est 1806572
+steps	1	193571	blocks s 96786 t 2 res 2 ring 212992 (1.100 nb) np 9 row_log 13 trunk 208	all 11350185	residue 2457091	inv 2391153	est 1918758
+steps	1	285870	blocks s 142936 t 2 res 2 ring 311296 (1.089 nb) np 7 row_log 14 trunk 152	all 18720659	residue 3592424	inv 4414728	est 3050193
+steps	1	298527	blocks s 149264 t 2 res 2 ring 311296 (1.043 nb) np 7 row_log 14 trunk 152	all 18994760	residue 3611514	inv 4609682	est 3158899
+steps	1	311744	blocks s 155873 t 2 res 2 ring 344064 (1.104 nb) np 4 row_log 15 trunk 84	all 21610566	residue 4499666	inv 4699059	est 3390161
+steps	1	339959	blocks s 169980 t 2 res 2 ring 344064 (1.012 nb) np 4 row_log 15 trunk 84	all 22980652	residue 4578693	inv 5152634	est 3679952
+steps	1	355010	blocks s 177506 t 2 res 2 ring 360448 (1.015 nb) np 8 row_log 14 trunk 176	all 22791019	residue 4169356	inv 5559122	est 3790128
+steps	1	370728	blocks s 185365 t 2 res 2 ring 409600 (1.105 nb) np 9 row_log 14 trunk 200	all 25669396	residue 5164385	inv 5565371	est 4089269
+steps	1	597053	blocks s 298527 t 2 res 2 ring 622592 (1.043 nb) np 7 row_log 15 trunk 152	all 43606750	residue 8402230	inv 10206662	est 7009525
+steps	1	623487	blocks s 311744 t 2 res 2 ring 688128 (1.104 nb) np 4 row_log 16 trunk 84	all 48387907	residue 9851903	inv 11079794	est 7414522

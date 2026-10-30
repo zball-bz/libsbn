@@ -7,6 +7,7 @@
 #include "api/div.hpp"
 #include "api/fp.hpp"
 #include "plan/fold.hpp"
+#include "plan/residue.hpp"
 #include "api/mul.hpp"
 #include "region/region.hpp"
 #include "team/team.hpp"
@@ -168,6 +169,100 @@ int main(int argc, char **argv) {
                     std::fflush(stdout);
                 }
             }
+        }
+        if (tm) team_destroy(tm);
+        return 0;
+    }
+    if (std::string(argv[1]) == "steps") {   // probe steps W NB...: divrem ratio 2: plan, the residue ring, time of the call and pieces
+        for (int i = 3; i < argc; ++i) {
+            const size_t nb = size_t(std::strtoull(argv[i], nullptr, 10)), na = 2 * nb, qn = na - nb + 1;
+            std::vector<limb> a(na), b(nb), q(qn + 1), r(nb);
+            for (auto &v : a) v = rnd();
+            for (auto &v : b) v = rnd();
+            b[nb - 1] |= limb(1) << 63;
+            plan::div_plan dp;
+            if (!plan::div_query(na, nb, plan::residue_want::remainder, plan::mul_limits{0, tm ? w : 1u}, dp).ok()) return 6;
+            const plan::div_info di = plan::div_describe(dp);
+            const double t_all = bench([&] { plan::div_execute(dp, ex, q.data(), r.data(), a.data(), b.data()); });
+            const size_t s = size_t(di.s);
+            std::vector<limb> zz(4 * nb + 64), X(size_t(dp.res.ring) + 8), W(s + nb + 8);
+            for (auto &v : W) v = rnd();
+            double t_res = 0;
+            {
+                frame_scope scope(reg.stack());
+                const plan::residue_engine eng = plan::residue_prepare(dp.res, ex, b.data(), nb);
+                const plan::mul_rule rule{&plan::default_tuning(), tm ? w : 1u, false};
+                t_res = bench([&] { plan::residue_of(eng, ex, X.data(), W.data(), s + nb, a.data(), s + 1, b.data(), nb, rule, plan::default_tuning()); });
+            }
+            const double t_inv = bench([&] {
+                fp::fxr o{};
+                if (!fp::inv(ex, o, zz.data(), fp::fx{b.data(), int64_t(nb), uint64_t(nb)}, -64 * int64_t(nb + s + 2)).ok()) std::abort();
+            });
+            const double t_est = bench([&] { if (!mul(ex, zz.data(), a.data(), s + 3, b.data(), s + 2).ok()) std::abort(); });
+            std::printf("steps\t%u\t%zu\t%s s %llu t %llu res %u ring %llu (%.3f nb)", w, nb, plan::div_method_name(plan::div_method(dp.method)),
+                        (unsigned long long)di.s, (unsigned long long)di.t, unsigned(di.residue), (unsigned long long)di.ring,
+                        double(di.ring) / double(nb));
+            if (di.residue == plan::residue_kind::ntt48_ring)
+                std::printf(" np %u row_log %u trunk %u", unsigned(dp.res.nt.np), unsigned(dp.res.nt.row_log), unsigned(dp.res.nt.trunk_bits));
+            std::printf("\tall %.0f\tresidue %.0f\tinv %.0f\test %.0f\n", t_all, t_res, t_inv, t_est);
+            std::fflush(stdout);
+        }
+        if (tm) team_destroy(tm);
+        return 0;
+    }
+    if (std::string(argv[1]) == "rings") {   // probe rings W NB...: the residue (s + 1) x nb (s = nb / 2) on an NTT48 ring of each np
+        const plan::mul_rule rule{&plan::default_tuning(), tm ? w : 1u, false};
+        for (int i = 3; i < argc; ++i) {
+            const size_t nb = size_t(std::strtoull(argv[i], nullptr, 10)), s = (nb + 1) / 2, un = s + 1;
+            std::vector<limb> b(nb), u(un), W(s + nb + 8);
+            for (auto &v : b) v = rnd();
+            for (auto &v : u) v = rnd();
+            for (auto &v : W) v = rnd();
+            b[nb - 1] |= limb(1) << 63;
+            plan::residue_plan chosen{};
+            (void)plan::residue_ntt48_ring(chosen, un, nb, false, tm ? w : 1u);
+            std::printf("rings\t%u\t%zu\tchosen np %u r %u", w, nb, unsigned(chosen.nt.np), unsigned(chosen.nt.row_log));
+            for (unsigned np = 4; np <= 10; ++np) {
+                plan::residue_plan rp{};
+                if (!plan::ntt48_query_ring(un, nb, nb, np, rp.nt, tm ? w : 1u, false).ok()) continue;
+                rp.kind = uint8_t(plan::residue_kind::ntt48_ring);
+                rp.ring = plan::ntt48_ring_limbs(rp.nt);
+                std::vector<limb> X(size_t(rp.ring) + 8);
+                double t;
+                {
+                    frame_scope scope(reg.stack());
+                    const plan::residue_engine eng = plan::residue_prepare(rp, ex, b.data(), nb);
+                    t = bench([&] { plan::residue_of(eng, ex, X.data(), W.data(), s + nb, u.data(), un, b.data(), nb, rule, plan::default_tuning()); });
+                }
+                std::printf("\tnp%u r%u %.2f %.0f", np, unsigned(rp.nt.row_log), double(rp.ring) / double(nb), t);
+            }
+            std::printf("\n");
+            std::fflush(stdout);
+        }
+        if (tm) team_destroy(tm);
+        return 0;
+    }
+    if (std::string(argv[1]) == "resk") {   // probe resk W NB...: divrem ratio 2 by the default plan, forced to the low product, to a ring
+        for (int i = 3; i < argc; ++i) {
+            const size_t nb = size_t(std::strtoull(argv[i], nullptr, 10)), na = 2 * nb, qn = na - nb + 1;
+            std::vector<limb> a(na), b(nb), q(qn + 1), r(nb);
+            for (auto &v : a) v = rnd();
+            for (auto &v : b) v = rnd();
+            b[nb - 1] |= limb(1) << 63;
+            std::printf("resk\t%u\t%zu", w, nb);
+            for (int res : {-1, 0, 1}) {
+                plan::div_plan dp;
+                if (!plan::div_query_method(na, nb, plan::residue_want::remainder, plan::div_method::blocks, 0, plan::mul_limits{0, tm ? w : 1u}, dp,
+                                            plan::default_tuning(), res).ok()) {
+                    std::printf("\tres%d -", res);
+                    continue;
+                }
+                const plan::div_info di = plan::div_describe(dp);
+                const double t = bench([&] { plan::div_execute(dp, ex, q.data(), r.data(), a.data(), b.data()); });
+                std::printf("\tres%d kind %u ring %llu %.0f", res, unsigned(di.residue), (unsigned long long)di.ring, t);
+            }
+            std::printf("\n");
+            std::fflush(stdout);
         }
         if (tm) team_destroy(tm);
         return 0;
