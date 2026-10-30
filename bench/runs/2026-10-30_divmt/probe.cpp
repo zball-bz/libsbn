@@ -8,6 +8,7 @@
 #include "api/fp.hpp"
 #include "plan/fold.hpp"
 #include "plan/residue.hpp"
+#include "plan/ntt48.hpp"
 #include "api/mul.hpp"
 #include "region/region.hpp"
 #include "team/team.hpp"
@@ -350,6 +351,38 @@ int main(int argc, char **argv) {
                         (unsigned long long)full.ring, t[0]);
             if (has) std::printf("\tsplit np %u r %u ring %llu low %u %.0f\t%.3f", unsigned(split.nt.np), unsigned(split.nt.row_log),
                                  (unsigned long long)split.ring, split.low, t[1], t[1] / t[0]);
+            std::printf("\n");
+            std::fflush(stdout);
+        }
+        if (tm) team_destroy(tm);
+        return 0;
+    }
+    if (std::string(argv[1]) == "cands") {   // probe cands W N...: n x n on every NTT48 candidate (Flat / Bailey, np 5..10) on W ranks
+        const team_view tv{tm, 0, tm ? w : 1u};
+        for (int i = 3; i < argc; ++i) {
+            const size_t n = size_t(std::strtoull(argv[i], nullptr, 10));
+            std::vector<limb> a(n), b(n);
+            for (auto &v : a) v = rnd();
+            for (auto &v : b) v = rnd();
+            plan::mul_plan mp;
+            (void)plan::mul_query(n, n, false, plan::mul_limits{0, tm ? w : 1u}, mp);
+            const plan::mul_info d = plan::mul_describe(mp);
+            std::printf("cands\t%u\t%zu\troute %s np %u x%u", w, n, plan::mul_algorithm_name(d.algorithm), d.np, d.width);
+            for (int flat = 1; flat >= 0; --flat)
+                for (unsigned np = 5; np <= 10; ++np) {
+                    plan::ntt48_plan p;
+                    if (!plan::ntt48_query_candidate(n, n, false, np, flat != 0, p, tm ? w : 1u).ok()) continue;
+                    frame &fs = reg.stack();
+                    const double t = bench([&] {
+                        frame_scope scope(fs);
+                        frame tables(fs.take(size_t(p.table_bytes), 64), size_t(p.table_bytes));
+                        const void *h = plan::ntt48_prepare(p, tables, tv);
+                        void *work = fs.take(size_t(p.work_bytes), p.work_alignment < 64 ? 64 : size_t(p.work_alignment));
+                        limb *out = fs.take<limb>(2 * n);
+                        plan::ntt48_execute(p, h, out, a.data(), b.data(), work, tv);
+                    });
+                    std::printf("\t%s%u r%u x%u %.0f", flat ? "F" : "B", np, unsigned(p.row_log), unsigned(p.width), t / 1000);
+                }
             std::printf("\n");
             std::fflush(stdout);
         }
