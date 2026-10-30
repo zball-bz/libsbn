@@ -209,7 +209,7 @@ void fresh(const fx &b, int64_t leps) {
 
 // A team (width 4, or 2 with fewer CPUs; none with one) for the forced plans of a team's width.
 sbn4::team *team_t = nullptr;
-unsigned team_w = 0, team_runs = 0, team_spectra = 0;
+unsigned team_w = 0, team_runs = 0, team_spectra = 0, team_bailey = 0;
 std::vector<uint8_t> team_store;
 void team_make() {
     cpu_set_t set;
@@ -248,6 +248,7 @@ void team_planned(const fx &b, int64_t leps, fp_method m) {
     const fp_info d = fp_describe(p);
     ++team_runs;
     team_spectra += d.spectra && (d.product.width > 1 || d.spectra == uint8_t(sbn4::plan::spectrum_kind::ntt48));
+    team_bailey += d.spectra == uint8_t(sbn4::plan::spectrum_kind::ntt48) && d.product.algorithm == sbn4::plan::mul_algorithm::ntt48_bailey;
 }
 
 void one(int64_t k, int64_t nb, unsigned pattern, bool all_methods) {
@@ -309,7 +310,8 @@ int main() {
     // the stored spectra on a team: forced plans of the team's width
     team_make();
     if (team_t)
-        for (int64_t k : {int64_t(3001), int64_t(8193), int64_t(20000), int64_t(65537)}) {
+        // 2097153: the middle products on Bailey's layout at 4 ranks (theirs from about 1-2M limbs), its stored spectrum there
+        for (int64_t k : {int64_t(3001), int64_t(8193), int64_t(20000), int64_t(65537), int64_t(2097153)}) {
             if (slow && k > 8193) continue;
             for (unsigned pattern = 0; pattern < 2; ++pattern) {
                 const operand B = make(size_t(k + 2), 0, pattern, pattern & 1);
@@ -343,9 +345,10 @@ int main() {
                 "worst |z - 1/b| %.3f units; %.2f s\n", ran[unsigned(fp_method::s_kernel)], ran[unsigned(fp_method::newton)],
                 ran[unsigned(fp_method::newton_spec)], spectra, ran[unsigned(fp_method::short_div)], worst, gate::seconds() - t0);
     CHECK(!team_t || team_spectra > 0);
+    CHECK(slow || team_w != 4 || team_bailey > 0);
     if (team_t) {
-        std::printf("fp_inv_large_gate: on a team of %u: %u plans, %u with the stored spectra on the team\n", team_w, team_runs,
-                    team_spectra);
+        std::printf("fp_inv_large_gate: on a team of %u: %u plans, %u with the stored spectra on the team (%u on Bailey's layout)\n",
+                    team_w, team_runs, team_spectra, team_bailey);
         sbn4::team_destroy(team_t);
     }
     return gate::finish("fp_inv_large_gate");
