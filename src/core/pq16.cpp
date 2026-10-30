@@ -222,6 +222,9 @@ void cyclic_multiply(uint64_t *out,const uint64_t *a,size_t an,const uint64_t *b
         ok=pq16_conv_emit_w(out,int64_t(r),work,other,n,M,s.nfull,cyc,const_cast<pq16_plan *>(&t.plan),nullptr,1);
     }
     SBN4_INVARIANT(ok, "pq16 cyclic numerical emit invariant");
+    // out may lie in the scratch's dead second spectrum (pq16_cyclic_out_in_scratch), which the branch's frame scope
+    // has just released (poisoned under AddressSanitizer); the caller still owns it.
+    SBN4_UNPOISON(out,8*r);
     uint64_t all=UINT64_MAX;for(size_t j=0;j<r;++j)all&=out[j];
     if(all==UINT64_MAX)memset(out,0,8*r);
 }
@@ -610,6 +613,7 @@ bool mul_pq16_cyclic_team(limb *r, const limb *a, size_t an, const limb *b, size
     if (!(t.shape.bits > 16 || t.shape.balanced)) return false;  // the wide codecs' ring (cyclic_multiply's branch)
     if (!vx_team(r, a, an, b, bn, t, scratch, scratch_bytes, tm, true)) return false;
     const size_t ring = pq16_ring_limbs(t.shape);
+    SBN4_UNPOISON(r, 8 * ring);   // as cyclic_multiply: r may lie in the released scratch
     uint64_t all = UINT64_MAX;
     for (size_t j = 0; j < ring; ++j) all &= r[j];
     if (all == UINT64_MAX) memset(r, 0, 8 * ring);
