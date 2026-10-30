@@ -29,7 +29,8 @@ struct mulmid_plan {
     uint64_t frame_bytes;          // value-stack bytes execution takes: an exact upper bound, alignment included
     uint8_t tier;                  // mulmid_tier
     int8_t c_min, c_max;           // the window error of this plan's tier
-    uint8_t reserved[5];
+    uint8_t spare;                 // 1: the quote leaves the ring's result to a's spare (mulmid_execute's spare)
+    uint8_t reserved[4];
 };
 static_assert(sizeof(mulmid_plan) <= 256 && std::is_trivially_copyable_v<mulmid_plan> &&
               std::has_unique_object_representations_v<mulmid_plan>);
@@ -38,19 +39,24 @@ static_assert(sizeof(mulmid_plan) <= 256 && std::is_trivially_copyable_v<mulmid_
 // team's scratch, the serial scratch on the team, the caller alone (a full product: its own ladder within what the
 // window's buffer leaves). ok with the first step within limits.memory_bytes; else insufficient (subject::memory_bytes,
 // needed = the smallest step); the full product fails as mul_query does.
-status mulmid_query(size_t an, size_t bn, const mul_limits &, mulmid_plan &, const tuning &tu = default_tuning()) noexcept;
+// spare_room (plan-internal callers: the fp ladders' residuals): a's buffer has that many limbs, is 64-byte aligned and
+// may be overwritten (a copy the caller made); where the route's ring result needs a buffer of its own (the PQ16 fold: an + 2 limbs; the
+// NTT48 ring: its limbs) and the spare holds it, the quote leaves it out (plan.spare) and the execution takes the spare.
+status mulmid_query(size_t an, size_t bn, const mul_limits &, mulmid_plan &, const tuning &tu = default_tuning(),
+                    size_t spare_room = 0) noexcept;
 
 // r[0 .. an-bn+1) by the plan: a and b as queried, r overlapping neither. e.stack has plan.frame_bytes of room
 // (rewound before return); e.team has at least plan.product.threads ranks when the plan's width is above 1, their
-// workers' stacks plan.product.worker_stack_bytes; tu is the query's. No failure.
+// workers' stacks plan.product.worker_stack_bytes; tu is the query's. No failure. spare: a's buffer of the query's
+// spare_room limbs (required when plan.spare; a then unspecified after).
 void mulmid_execute(const mulmid_plan &, const exec &e, core::limb *r, const core::limb *a, const core::limb *b,
-                    const tuning &tu = default_tuning()) noexcept;
+                    const tuning &tu = default_tuning(), core::limb *spare = nullptr) noexcept;
 
 // The one-call path (api/mulmid.hpp): the decision mulmid_query makes with the frame's room and the team's width as
 // the limits, then its execution; the S tier and a ring that fits the room run without a plan value. Fails only as
-// the query does; r is then untouched.
+// the query does; r is then untouched. spare, spare_room: as mulmid_query's and mulmid_execute's (a == spare).
 status mulmid_fresh(const exec &e, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
-                    const tuning &tu = default_tuning()) noexcept;
+                    const tuning &tu = default_tuning(), core::limb *spare = nullptr, size_t spare_room = 0) noexcept;
 
 // One method, forced (offline: gates, the tuner, the bench driver; contract 05): the tier, for pq16_ring the shape (its
 // ring at least an + 1 limbs, an + bn within its fold range), for ntt48_ring and ntt48_middle the primes, at most
@@ -72,13 +78,15 @@ bool mulmid_pq16_runs(core::pq16_shape, size_t an, size_t bn) noexcept;
 bool mulmid_pq16_fold_runs(core::pq16_shape, size_t an, size_t bn) noexcept;
 
 // The fold's assembly (plan-internal: the PQ16 fold, the stored spectra of plan/spectrum.hpp) with the ring product
-// supplied: ring(ctx, e, V, x) writes V[0 .. c) = x b mod (B^c - 1) for x = a mod (B^c - 1) (c limbs), its own takes
-// from e.stack; then r[0 .. an - bn + 1) is the window with c in [-1, 1] (mulmid_pq16_fold_runs' conditions on c).
+// supplied: ring(ctx, e, V, x) writes V[0 .. c) = x b mod (B^c - 1) for x = a mod (B^c - 1) (c limbs, x == V: a ring that
+// reads x before it writes V, as every PQ16 product does), its own takes from e.stack; then r[0 .. an - bn + 1) is the
+// window with c in [-1, 1] (mulmid_pq16_fold_runs' conditions on c).
 // mulmid_fold_window_need: its takes, `ring` the callback's own.
+// spare: a's buffer of an + 2 limbs the fold may overwrite (V in it: a folded in place, the ring's result over it).
 using mulmid_ring_fn = void (*)(void *ctx, const exec &e, core::limb *V, const core::limb *x) noexcept;
 void mulmid_fold_window(const exec &e, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
-                        size_t c, mulmid_ring_fn ring, void *ctx, const mul_rule &rule) noexcept;
-mul_need mulmid_fold_window_need(size_t an, size_t bn, size_t c, mul_need ring, const mul_rule &rule) noexcept;
+                        size_t c, mulmid_ring_fn ring, void *ctx, const mul_rule &rule, core::limb *spare = nullptr) noexcept;
+mul_need mulmid_fold_window_need(size_t an, size_t bn, size_t c, mul_need ring, const mul_rule &rule, bool spare = false) noexcept;
 
 // What a plan runs (contract 05's explanation; bh's per-point facts). full: product names the product's algorithm.
 enum class mulmid_algorithm : uint8_t { basecase, u52, pq16_ring, ntt48_ring, full, ntt48_middle, ntt48_middle_bailey,

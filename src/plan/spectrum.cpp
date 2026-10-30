@@ -17,8 +17,10 @@ size_t scratch_of(core::pq16_shape s, size_t an, size_t bn, bool ring, unsigned 
     return width > 1 ? core::pq16_apply_team_scratch_bytes(s, an, bn, ring, width) : core::pq16_apply_scratch_bytes(s, an, bn, ring);
 }
 
-// The bytes one application of the use takes (its own takes, alignment included; deficit as spectrum_admits).
-uint64_t apply_need(core::pq16_shape s, const spectrum_use &u, uint64_t deficit, unsigned width, const mul_rule &rule) noexcept {
+// The bytes one application of the use takes (its own takes, alignment included; deficit as spectrum_admits; a middle
+// use's ring result or fold assembly in a's spare where spare_room holds it).
+uint64_t apply_need(core::pq16_shape s, const spectrum_use &u, uint64_t deficit, unsigned width, const mul_rule &rule,
+                    size_t spare_room = 0) noexcept {
     const uint64_t c = core::pq16_ring_limbs(s);
     const uint64_t ring = take_bytes(scratch_of(s, size_t(u.an), size_t(u.bn), true, width));
     switch (u.mode) {
@@ -28,10 +30,10 @@ uint64_t apply_need(core::pq16_shape s, const spectrum_use &u, uint64_t deficit,
     case spectrum_mode::ring:
         return ring;
     case spectrum_mode::middle:   // the ring's result, then the window; or the fold's assembly
-        if (!deficit) return take_bytes(c * sizeof(limb)) + ring;
+        if (!deficit) return (spare_room >= c ? 0 : take_bytes(c * sizeof(limb))) + ring;
         return mulmid_fold_window_need(size_t(u.an), size_t(u.bn), size_t(c),
                                        mul_need{take_bytes(scratch_of(s, size_t(c), size_t(u.bn), true, width)), width, 0},
-                                       rule).frame;
+                                       rule, spare_room >= u.an + 2).frame;
     }
     return 0;
 }
@@ -225,6 +227,15 @@ status spectrum_query_ntt48_middle(uint64_t an, uint64_t bn, unsigned np, unsign
     return ok_status();
 }
 
+uint64_t spectrum_use_bytes(const spectrum_plan &p, const spectrum_use &u, size_t spare_room, const tuning &tu) noexcept {
+    if (p.kind == uint8_t(spectrum_kind::ntt48)) return p.apply_bytes;
+    const core::pq16_shape s = spectrum_shape(p);
+    uint64_t deficit = 0;
+    (void)admits(s, u, deficit, true);
+    const unsigned w = p.width ? p.width : 1u;
+    return apply_need(s, u, deficit, w, mul_rule{&tu, w, false}, spare_room);
+}
+
 mul_info spectrum_describe(const spectrum_plan &p) noexcept {
     mul_info d{};
     if (p.kind == uint8_t(spectrum_kind::ntt48)) {
@@ -282,7 +293,8 @@ void spectrum_forward(const spectrum_plan &p, const void *tables, const exec &e,
 }
 
 void spectrum_apply(const spectrum_plan &p, const void *tables, const exec &e, limb *r, const limb *a, size_t an,
-                    const void *spec, const limb *b, size_t bn, spectrum_mode mode, const tuning &tu) noexcept {
+                    const void *spec, const limb *b, size_t bn, spectrum_mode mode, const tuning &tu, limb *spare,
+                    size_t spare_room) noexcept {
     if (p.kind == uint8_t(spectrum_kind::ntt48)) {
         SBN4_REQUIRE(mode == spectrum_mode::middle && an == p.ntt.an && bn == p.ntt.bn, "ntt48 stored spectrum: its middle product");
         frame_scope scope(e.stack);
@@ -307,13 +319,13 @@ void spectrum_apply(const spectrum_plan &p, const void *tables, const exec &e, l
         return;
     case spectrum_mode::middle: {
         if (an + 1 <= c) {   // the window of the ring's result (its wrap below the window: c in {0, 1})
-            limb *R = e.stack.take<limb>(c);
+            limb *R = spare && spare_room >= c ? spare : e.stack.take<limb>(c);   // a's spare: read before written
             apply_into(p, t, e, R, a, an, spec, bn, true);
             std::memcpy(r, R + (bn - 1), (an - bn + 1) * sizeof(limb));
             return;
         }
         fold_ring q{&p, t, spec, bn};
-        mulmid_fold_window(e, r, a, an, b, bn, c, fold_ring_product, &q, rule);
+        mulmid_fold_window(e, r, a, an, b, bn, c, fold_ring_product, &q, rule, spare && spare_room >= an + 2 ? spare : nullptr);
         return;
     }
     }

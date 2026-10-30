@@ -72,16 +72,23 @@ bool pq16_ring_rest(pq16_shape, uint64_t &rest_hi) noexcept;
 size_t pq16_cyclic_scratch_bytes(pq16_shape, bool one = false) noexcept;
 
 // r[0 .. ring) = a * b mod (2^(64 ring) - 1), canonical (zero as zero, never all ones);
-// pq16_cyclic_code_supported(shape, an, bn) within its envelope; r disjoint from a and b; a == b
+// pq16_cyclic_code_supported(shape, an, bn) within its envelope; r disjoint from b, and from a or equal to it (every
+// path reads a in its forward transform before its emit writes r: the middle product's fold keeps x in V); a == b
 // with an == bn is a square. The shape's tables are those of pq16_prepare.
 void mul_pq16_cyclic(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &, void *scratch,
                      size_t scratch_bytes) noexcept;
+// Where a ring product of two operands (not a square, not a stored spectrum's application) may write r inside its own
+// scratch (mul_pq16_cyclic's or mul_pq16_cyclic_team's, the full quote): the second spectrum's place, which the CT and
+// wide-codec paths read last in the pointwise product, before their emit; nullptr for the classic and PFA recipes, whose
+// emit reads it.
+limb *pq16_cyclic_out_in_scratch(pq16_shape, void *scratch) noexcept;
 
 // Stored spectra (docs/design/spectrum.md; v3 forward_spectrum / apply_spectrum, one worker): b's forward transform in
 // caller storage of pq16_spectrum_bytes, then any number of products a x b with it as the preserved operand, each
 // bit-identical to mul_pq16 (linear: pq16_supported(shape, an, bn), r of an + bn limbs) or mul_pq16_cyclic (ring: the
 // ring's admission for (an, bn), r of the ring's limbs) of the same shape. bn <= the ring's limbs (a balanced wide codec
-// used linearly: below them). The storage is not changed by pq16_apply; scratch of pq16_apply_scratch_bytes.
+// used linearly: below them). The storage is not changed by pq16_apply; scratch of pq16_apply_scratch_bytes. A ring's r
+// may be a, as mul_pq16_cyclic's (and on a team).
 size_t pq16_spectrum_bytes(pq16_shape) noexcept;
 const double *pq16_spectrum_at(const void *storage) noexcept;
 void pq16_forward(void *storage, const limb *b, size_t bn, const pq16::Tables &) noexcept;

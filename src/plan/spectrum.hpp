@@ -84,10 +84,14 @@ void spectrum_forward(const spectrum_plan &, const void *tables, const exec &e, 
 
 // One of the queried uses (or one the plan admits): r as spectrum_mode says, b's spectrum in spec (unchanged), b its
 // limbs (a fold's short products read them); the scratch from e.stack (at most apply_bytes, rewound). r overlaps no
-// operand. tu: the query's.
+// operand. tu: the query's. spare, spare_room: a's buffer (64-byte aligned) the application may overwrite; a middle
+// use's ring result or fold assembly in it where it holds them (spectrum_use_bytes with the same room).
 void spectrum_apply(const spectrum_plan &, const void *tables, const exec &e, core::limb *r, const core::limb *a,
                     size_t an, const void *spec, const core::limb *b, size_t bn, spectrum_mode mode,
-                    const tuning &tu = default_tuning()) noexcept;
+                    const tuning &tu = default_tuning(), core::limb *spare = nullptr, size_t spare_room = 0) noexcept;
+// What one application of a use takes with a's spare of spare_room limbs (apply_bytes is the plan's largest without).
+uint64_t spectrum_use_bytes(const spectrum_plan &, const spectrum_use &, size_t spare_room,
+                            const tuning &tu = default_tuning()) noexcept;
 
 // What the plan's products run (mul_describe's terms: PQ16 fold, its ring, its width).
 mul_info spectrum_describe(const spectrum_plan &) noexcept;

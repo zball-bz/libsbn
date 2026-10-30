@@ -78,10 +78,11 @@ bool residue_ntt48_ring(residue_plan &, size_t un, size_t vn, bool square = fals
 bool residue_split(residue_plan &p, size_t un, size_t vn, unsigned threads, bool force = false) noexcept;
 
 // What the engine holds while its uses run (tables, v's spectrum), what preparing it takes on top (the forward), and
-// what one residue_of takes (P, the product's frame; square: u is v), alignment included.
+// what one residue_of takes (P, the product's frame; square: u is v; spare: P in the caller's spare), alignment included.
 uint64_t residue_hold_bytes(const residue_plan &) noexcept;
 uint64_t residue_prepare_bytes(const residue_plan &) noexcept;
-uint64_t residue_step_bytes(const residue_plan &, size_t un, size_t vn, const mul_rule &, bool square = false) noexcept;
+uint64_t residue_step_bytes(const residue_plan &, size_t un, size_t vn, const mul_rule &, bool square = false,
+                            bool spare = false) noexcept;
 
 // The engine of one plan for one v: its tables and v's spectrum (a ring, not a square) on e.stack (the caller's scope
 // keeps them).
@@ -100,8 +101,10 @@ residue_engine residue_prepare(const residue_plan &, const exec &e, const core::
 
 // X[0 .. L) = (W - u v) mod M, canonical (M = B^L, resp. B^L - 1: zero as zero; a split ring B^k (B^c - 1), in [0, M)):
 // W of wn limbs, u of un limbs (un <= L on a ring), v of vn limbs (the engine's v). A square when u is v (un = vn); a
-// square plan's engine requires it.
+// square plan's engine requires it. spare: W's buffer when the caller lets the step overwrite it (at least the
+// engine's L limbs, 64-byte aligned): the product u v then takes its place once W is read (no P of its own; not for a
+// square).
 void residue_of(const residue_engine &, const exec &e, core::limb *X, const core::limb *W, size_t wn, const core::limb *u,
-                size_t un, const core::limb *v, size_t vn, const mul_rule &, const tuning &tu) noexcept;
+                size_t un, const core::limb *v, size_t vn, const mul_rule &, const tuning &tu, core::limb *spare = nullptr) noexcept;
 
 }  // namespace sbn4::plan

@@ -29,10 +29,13 @@ constexpr int64_t rule_s_rsqrt = 512;
 constexpr int64_t rule_s_div = 512, rule_s_sqrt = 512;
 
 // The method's own buffers, each a 64-byte aligned take (plan/mul.hpp take_bytes: its alignment included): the high
-// shape's product (full), the zero-extended long window and the window (middle).
+// shape's product (full), the zero-extended long window (two limbs more: the middle product's spare, its ring's result
+// in it) and the window (middle).
+constexpr int64_t middle_room(int64_t k) noexcept { return 2 * k + 2; }
 uint64_t own_bytes(const fp::mulshape &s, fp_method m) noexcept {
     if (m == fp_method::full) return s.full ? 0 : take_bytes(uint64_t(2 * s.k) * sizeof(limb));
-    if (m == fp_method::middle) return take_bytes(uint64_t(2 * s.k) * sizeof(limb)) + take_bytes(uint64_t(s.k + 1) * sizeof(limb));
+    if (m == fp_method::middle)
+        return take_bytes(uint64_t(middle_room(s.k)) * sizeof(limb)) + take_bytes(uint64_t(s.k + 1) * sizeof(limb));
     return 0;
 }
 
@@ -142,7 +145,7 @@ status fp_mul_query_method(const fp::mulshape &s, bool square, fp_method m, cons
         sub = mp.frame_bytes;
     } else {
         mulmid_plan mp;
-        r = mulmid_query(uint64_t(2 * s.k), uint64_t(s.k), rest, mp, tu);
+        r = mulmid_query(uint64_t(2 * s.k), uint64_t(s.k), rest, mp, tu, size_t(middle_room(s.k)));
         sub = mp.frame_bytes;
     }
     if (r.c == code::insufficient) return insufficient(own + r.needed, lim.memory_bytes);
@@ -188,10 +191,10 @@ fxr fp_mul_execute(const fp_plan &p, const exec &e, limb *z, const fx &a, const 
         const uint64_t sign = (a.ns ^ b.ns) & fp::sign_bit;
         const limb *A = a.d + (na - p.k), *B = b.d + (nb - p.k);
         frame_scope scope(e.stack);
-        limb *X = e.stack.take<limb>(size_t(2 * p.k)), *W = e.stack.take<limb>(size_t(p.k + 1));
+        limb *X = e.stack.take<limb>(size_t(middle_room(p.k))), *W = e.stack.take<limb>(size_t(p.k + 1));
         exec_copy(e, X, A, size_t(p.k));
         exec_zero(e, X + p.k, size_t(p.k));
-        const status st = sbn4::mulmid(e, W, X, size_t(2 * p.k), B, size_t(p.k), tu);
+        const status st = mulmid_fresh(e, W, X, size_t(2 * p.k), B, size_t(p.k), tu, X, size_t(middle_room(p.k)));
         SBN4_INVARIANT(st.ok(), "fp mul: the middle product within the plan's quote");
         (void)st;
         exec_copy(e, z, W + 1, size_t(p.k));
@@ -249,10 +252,10 @@ status fp_mul_fresh(const exec &e, fxr &out, limb *z, const fx &a, const fx &b, 
     }
     const uint64_t sign = (a.ns ^ b.ns) & fp::sign_bit;
     const limb *A = a.d + (na - s.k), *B = b.d + (nb - s.k);
-    limb *X = e.stack.take<limb>(size_t(2 * s.k)), *W = e.stack.take<limb>(size_t(s.k + 1));
+    limb *X = e.stack.take<limb>(size_t(middle_room(s.k))), *W = e.stack.take<limb>(size_t(s.k + 1));
     exec_copy(e, X, A, size_t(s.k));
     exec_zero(e, X + s.k, size_t(s.k));
-    status st = sbn4::mulmid(e, W, X, size_t(2 * s.k), B, size_t(s.k), tu);
+    status st = mulmid_fresh(e, W, X, size_t(2 * s.k), B, size_t(s.k), tu, X, size_t(middle_room(s.k)));
     if (!st.ok()) {
         if (st.c == code::insufficient) st.needed += own_bytes(s, m);
         return st;
@@ -294,10 +297,10 @@ status high_fresh(fp_method m, const exec &e, limb *h, const limb *A, const limb
         exec_copy(e, h, P + k, size_t(k));
         return ok_status();
     }
-    limb *X = e.stack.take<limb>(size_t(2 * k)), *W = e.stack.take<limb>(size_t(k + 1));
+    limb *X = e.stack.take<limb>(size_t(middle_room(k))), *W = e.stack.take<limb>(size_t(k + 1));
     exec_copy(e, X, A, size_t(k));
     exec_zero(e, X + k, size_t(k));
-    const status st = sbn4::mulmid(e, W, X, size_t(2 * k), B, size_t(k), tu);
+    const status st = mulmid_fresh(e, W, X, size_t(2 * k), B, size_t(k), tu, X, size_t(middle_room(k)));
     if (!st.ok()) return st;
     if (W[k] == ~limb(0)) {
         int64_t i = 0;
@@ -365,9 +368,9 @@ quotes &add_mul(quotes &q, uint64_t an, uint64_t bn, bool square, const mul_limi
     q.add(r, mp.frame_bytes);
     return q;
 }
-quotes &add_mulmid(quotes &q, uint64_t an, uint64_t bn, const mul_limits &rest, const tuning &tu) noexcept {
+quotes &add_mulmid(quotes &q, uint64_t an, uint64_t bn, const mul_limits &rest, const tuning &tu, size_t spare_room = 0) noexcept {
     mulmid_plan mp{};
-    const status r = mulmid_query(an, bn, rest, mp, tu);
+    const status r = mulmid_query(an, bn, rest, mp, tu, spare_room);
     q.add(r, mp.frame_bytes);
     return q;
 }
@@ -401,7 +404,7 @@ inv_bufs inv_sizes(const int64_t *ns, int L, int64_t nb) noexcept {
     inv_bufs s{ns[L - 1], 0, 0, 0};
     for (int i = 1; i <= L; ++i) {
         const int64_t n = ns[i - 1], np = ns[i], w = np - n;
-        s.a = std::max(s.a, nb <= n ? n + nb : np + 3);
+        s.a = std::max(s.a, nb <= n ? n + nb : np + 5);   // [b_K, 0] and two limbs: the middle product's spare
         s.f = std::max(s.f, w + 4);
         s.h = std::max(s.h, w + 2);
     }
@@ -473,11 +476,15 @@ void window_floor(limb *r, int64_t len) noexcept {
     if (r[len - 1] == ~limb(0)) std::memset(r, 0, size_t(len) * 8);
 }
 // Its frame: the tables, the spectrum, the correction's product (K limbs; PQ16: in A, spent by then) and the forward's or
-// one application's scratch (each one take).
+// an application's scratch (each one take; the window's middle use with A as its spare).
 bool spec_product_in_a(const spectrum_plan &sp) noexcept { return sp.kind != uint8_t(spectrum_kind::ntt48); }
-uint64_t spec_level_bytes(const spectrum_plan &sp, int64_t K) noexcept {
-    return sp.table_bytes + take_bytes(sp.spectrum_bytes) + (spec_product_in_a(sp) ? 0 : take_bytes(uint64_t(K) * sizeof(limb))) +
-           std::max(sp.apply_bytes, sp.forward_bytes);
+uint64_t spec_level_bytes(const spectrum_plan &sp, int64_t n, int64_t np, const tuning &tu) noexcept {
+    const int64_t K = np + 2, kt = np - n + 2;
+    const uint64_t uses = spec_product_in_a(sp)
+                              ? std::max(spectrum_use_bytes(sp, {uint64_t(K + 1), uint64_t(n), spectrum_mode::middle}, size_t(K + 3), tu),
+                                         spectrum_use_bytes(sp, {uint64_t(kt), uint64_t(n), spectrum_mode::linear}, 0, tu))
+                              : take_bytes(uint64_t(K) * sizeof(limb)) + sp.apply_bytes;
+    return sp.table_bytes + take_bytes(sp.spectrum_bytes) + std::max(uses, sp.forward_bytes);
 }
 
 // A level's products within `rest` (quotes: ok, insufficient or another failure; bytes as quotes::bytes).
@@ -485,12 +492,12 @@ status inv_level_quote(fp_method t, int64_t n, int64_t np, int64_t nb, unsigned 
                        uint64_t &bytes, const tuning &tu) noexcept {
     spectrum_plan sp;
     if (t == fp_method::newton_spec && inv_spec(n, np, nb, width, sp, tu)) {
-        bytes = spec_level_bytes(sp, np + 2);
+        bytes = spec_level_bytes(sp, n, np, tu);
         return rest.memory_bytes && bytes > rest.memory_bytes ? insufficient(bytes, rest.memory_bytes) : ok_status();
     }
     quotes q;
     if (nb <= n) add_mul(q, uint64_t(n), uint64_t(nb), false, rest, tu);
-    else add_mulmid(q, uint64_t(np + 3), uint64_t(n), rest, tu);
+    else add_mulmid(q, uint64_t(np + 3), uint64_t(n), rest, tu, size_t(np + 5));   // A its spare
     const uint64_t hb = take_bytes(uint64_t(np - n + 2) * sizeof(limb));   // H, around the high product
     quotes r;
     add_high(r, np - n + 2, later_limits(rest, hb), tu);
@@ -588,7 +595,7 @@ status inv_run(const exec &e, fxr &out, limb *z, const fx &b, int64_t k, fp_meth
         limb *xp = i == L ? z : X + (sz.x - np);   // the top level writes z (untouched until here)
         spectrum_plan sp;
         if (ty[i] == fp_method::newton_spec && inv_spec(n, np, nb, width, sp, tu)) {
-            if (e.stack.room(1) < spec_level_bytes(sp, K)) return insufficient(0, 0);
+            if (e.stack.room(1) < spec_level_bytes(sp, n, np, tu)) return insufficient(0, 0);
             frame_scope level(e.stack);
             const void *tab = spectrum_tables(sp, e.stack, e.team);
             void *spec = e.stack.take(size_t(sp.spectrum_bytes), 64);
@@ -601,7 +608,8 @@ status inv_run(const exec &e, fxr &out, limb *z, const fx &b, int64_t k, fp_meth
                 exec_copy(e, A + (K - nb), bd, size_t(nb));
             }
             A[K] = 0;
-            spectrum_apply(sp, tab, e, F, A, size_t(K + 1), spec, xn, size_t(n), spectrum_mode::middle, tu);   // the window
+            spectrum_apply(sp, tab, e, F, A, size_t(K + 1), spec, xn, size_t(n), spectrum_mode::middle, tu, A,
+                           size_t(K + 3));   // the window (A: its spare)
             const bool pos = residual_window(F, w + 4);
             const limb *Hk = R + n;   // H: the top kt limbs of X_n F_w
             if (sp.kind == uint8_t(spectrum_kind::ntt48)) {   // the same middle product: [F_w, 0^(K + 1 - kt)] X_n
@@ -632,7 +640,7 @@ status inv_run(const exec &e, fxr &out, limb *z, const fx &b, int64_t k, fp_meth
                 exec_copy(e, A + (K - nb), bd, size_t(nb));
             }
             A[K] = 0;
-            st = sbn4::mulmid(e, F, A, size_t(K + 1), xn, size_t(n), tu);
+            st = mulmid_fresh(e, F, A, size_t(K + 1), xn, size_t(n), tu, A, size_t(K + 3));   // A: its spare
             if (!st.ok()) return st;
             pos = residual_window(F, w + 4);
         }
@@ -829,11 +837,11 @@ rsqrt_parts rsqrt_parts_of(fp_method ty, int64_t n, int64_t np, int64_t nx) noex
     const int64_t w = np - n, K = np + 3;
     rsqrt_parts r{};
     if (ty == fp_method::halley) {
-        const int64_t len = K - n + 3, lt = len - n + 3, second = nx <= n ? 2 * n + nx : K + n + 2;
+        const int64_t len = K - n + 3, lt = len - n + 3, second = nx <= n ? 2 * n + nx : K + n + 4;   // XA: and a spare
         r.at[0] = 0, r.at[1] = up8(2 * n), r.at[2] = 0, r.at[3] = up8(len), r.at[4] = 0;   // H: w + 4 <= len
         r.need = std::max(r.at[1] + second, r.at[3] + std::max(2 * lt + 1, n + len - 1));
     } else {
-        const int64_t sn = nx <= n ? 2 * n : n + np + 4, second = nx <= n ? 2 * n + nx : nx < K ? K : 0;
+        const int64_t sn = nx <= n ? 2 * n : n + np + 6, second = nx <= n ? 2 * n + nx : nx < K ? K : 0;   // S: a spare
         r.at[0] = 0, r.at[1] = up8(sn), r.at[2] = r.at[3] = 0, r.at[4] = 0;   // H: w + 2 <= sn
         r.need = r.at[1] + second;
         (void)w;
@@ -860,13 +868,13 @@ status rsqrt_level_quote(fp_method t, int64_t n, int64_t np, int64_t nx, const m
     if (t == fp_method::halley) {
         const int64_t K = np + 3, len = K - n + 3, lt = len - n + 3;
         if (nx <= n) add_mul(q, uint64_t(2 * n), uint64_t(nx), false, rest, tu);
-        else add_mulmid(q, uint64_t(K + n + 2), uint64_t(2 * n), rest, tu);
+        else add_mulmid(q, uint64_t(K + n + 2), uint64_t(2 * n), rest, tu, size_t(K + n + 4));   // XA its spare
         add_mul(q, uint64_t(lt), uint64_t(lt), true, rest, tu);
         add_mul(q, uint64_t(len - 1), uint64_t(n), false, rest, tu);   // C's window for odd and even exponents
         add_mul(q, uint64_t(len - 2), uint64_t(n), false, rest, tu);
     } else {
         if (nx <= n) add_mul(q, uint64_t(2 * n), uint64_t(nx), false, rest, tu);
-        else add_mulmid(q, uint64_t(n + np + 4), uint64_t(np + 3), rest, tu);
+        else add_mulmid(q, uint64_t(n + np + 4), uint64_t(np + 3), rest, tu, size_t(n + np + 6));   // S its spare
         add_high(q, np - n + 2, rest, tu);
     }
     bytes = q.bytes;
@@ -905,7 +913,7 @@ status halley_level(const exec &e, const limb *yn, int64_t n, int64_t np, int64_
             exec_copy(e, XA + (K - nx), xd, size_t(nx));
         }
         exec_zero(e, XA + K, size_t(n + 2));
-        st = sbn4::mulmid(e, F, XA, size_t(K + n + 2), S, size_t(2 * n), tu);
+        st = mulmid_fresh(e, F, XA, size_t(K + n + 2), S, size_t(2 * n), tu, XA, size_t(K + n + 4));   // XA: its spare
         if (!st.ok()) return st;
         pos = residual_window(F, len);
     }
@@ -992,7 +1000,7 @@ status rsqrt_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, fp_me
                     exec_copy(e, XA + (K - nx), xd, size_t(nx));
                     xk = XA;
                 }
-                st = sbn4::mulmid(e, F, S, size_t(an), xk, size_t(K), tu);
+                st = mulmid_fresh(e, F, S, size_t(an), xk, size_t(K), tu, S, size_t(an + 2));   // S: its spare
                 if (!st.ok()) return st;
                 pos = residual_window(F, n + 2);
             }
@@ -1169,9 +1177,9 @@ limb sub_from(limb *r, const limb *a, int64_t na, int64_t j0, int64_t len) noexc
 struct div_bufs {
     int64_t h, kt, y, q0, a, w, hh, q;
 };
-div_bufs div_sizes(int64_t k, int64_t nb, bool spec = false) noexcept {
+div_bufs div_sizes(int64_t k, int64_t nb, bool spec = false) noexcept {   // A: [b_K, 0] and the middle product's spare
     const int64_t h = (k + 4) / 2, K = k + 2, kt = k + 3 - h;
-    return {h, kt, h, h, std::max(nb <= h ? nb + h : K + 1, k + 1), K - h + 2, spec ? 0 : kt, 0};
+    return {h, kt, h, h, std::max(nb <= h ? nb + h : K + 3, k + 1), K - h + 2, spec ? 0 : kt, 0};
 }
 // Y before the reciprocal (its result); the rest after it.
 uint64_t div_first_bytes(const div_bufs &s) noexcept { return opt_take(s.y); }
@@ -1250,7 +1258,7 @@ status div_quote(int64_t k, int64_t nb, bool spec, const spectrum_plan &sp, cons
     add_inv(q, sz.h, nb, rest, tu);   // on Y alone
     auto residual = [&](quotes &r, const mul_limits &lim) {
         if (nb <= sz.h) add_mul(r, uint64_t(sz.h), uint64_t(nb), false, lim, tu);
-        else add_mulmid(r, uint64_t(k + 3), uint64_t(sz.h), lim, tu);
+        else add_mulmid(r, uint64_t(k + 3), uint64_t(sz.h), lim, tu, size_t(sz.a));   // A its spare
     };
     const uint64_t later = div_later_bytes(sz);
     const mul_limits rest2 = later_limits(rest, later);
@@ -1321,7 +1329,7 @@ status div_run(const exec &e, fxr &out, limb *z, const fx &a, const fx &b, int64
             exec_copy(e, A + (K - nb), bd, size_t(nb));
         }
         A[K] = 0;
-        st = sbn4::mulmid(e, W, A, size_t(K + 1), Q0, size_t(h), tu);
+        st = mulmid_fresh(e, W, A, size_t(K + 1), Q0, size_t(h), tu, A, size_t(sz.a));   // A: its spare (then Q)
         if (!st.ok()) return st;
     }
     // the residual r = a - b q0 at the window (a's limbs from na - K), signed; its top kt limbs times y
@@ -1465,7 +1473,7 @@ struct sqrt_ext_bufs {
 };
 sqrt_ext_bufs sqrt_ext_sizes(int64_t k) noexcept {
     const int64_t h0 = fp_sqrt_root_seed, hy = k + 5 - h0;
-    return {h0, hy, k + 5, hy + 1, 2 * hy + 1, k + 1};
+    return {h0, hy, k + 7, hy + 1, 2 * hy + 1, k + 1};   // A: and the middle product's spare
 }
 uint64_t sqrt_ext_own_bytes(const sqrt_ext_bufs &s) noexcept {
     return opt_take(s.s0) + opt_take(s.y) + opt_take(s.a) + opt_take(s.w) + opt_take(s.pr) + opt_take(s.q);
@@ -1473,7 +1481,7 @@ uint64_t sqrt_ext_own_bytes(const sqrt_ext_bufs &s) noexcept {
 status sqrt_ext_quote(int64_t k, const mul_limits &rest, uint64_t &bytes, const tuning &tu) noexcept {
     const int64_t h0 = fp_sqrt_root_seed, hy = k + 5 - h0;
     quotes q;
-    add_mulmid(q, uint64_t(k + 5), uint64_t(h0), rest, tu);
+    add_mulmid(q, uint64_t(k + 5), uint64_t(h0), rest, tu, size_t(k + 7));   // A its spare
     add_mul(q, uint64_t(hy + 1), uint64_t(hy), false, rest, tu);
     bytes = q.bytes;
     return q.st;
@@ -1494,7 +1502,7 @@ status sqrt_ext_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, co
     exec_zero(e, A, size_t(sa));
     exec_copy(e, A + sa, S0, size_t(h0));
     A[sa + h0] = A[sa + h0 + 1] = 0;
-    status st = sbn4::mulmid(e, W, A, size_t(k + 5), S0, size_t(h0), tu);
+    status st = mulmid_fresh(e, W, A, size_t(k + 5), S0, size_t(h0), tu, A, size_t(k + 7));   // A: its spare
     if (!st.ok()) return st;
     // r = x - s0^2 there: x's limbs from nx - k - 2 - c0 (x at s0^2's grid is x B^(2 h0 + c0 - 2 - nx)), signed
     (void)sub_from(W, x.d, nxf, nxf - k - 2 - c0, L);

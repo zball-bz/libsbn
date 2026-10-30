@@ -546,6 +546,13 @@ void mul_pq16_cyclic(limb *r, const limb *a, size_t an, const limb *b, size_t bn
     pq16::cyclic_multiply(r, a, an, b, bn, t, space);
 }
 
+limb *pq16_cyclic_out_in_scratch(pq16_shape s, void *scratch) noexcept {
+    if (!(s.recipe == pq16::Recipe::CooleyTukeyPQ || s.bits > 16 || s.balanced)) return nullptr;   // cyclic_multiply's branches
+    double *A, *D;   // the engine's first take: its frame on the scratch, 64-byte aligned (pq16_spectra)
+    pq16::pq16_spectra(reinterpret_cast<void *>((uintptr_t(scratch) + 63) & ~uintptr_t(63)), s.nfull, false, &A, &D);
+    return reinterpret_cast<limb *>(D);
+}
+
 size_t pq16_spectrum_bytes(pq16_shape s) noexcept { return 16 * size_t(s.nfull) + 4096 + 64; }
 
 const double *pq16_spectrum_at(const void *storage) noexcept {
