@@ -166,8 +166,8 @@ size_t halves_split(size_t qn, size_t nb) noexcept {
 
 // ---- the methods' quotes ----
 
-// single: Qe (qn + 2), then Z (k) and the fp division or, after them, X (L), R (nb, when the caller has none), the
-// ring's hold and the larger of its forward and the residue step.
+// single: Qe (qn + 2: the fp division's result, at its grid in place), then the fp division or, after it, X (L), R (nb,
+// when the caller has none), the ring's hold and the larger of its forward and the residue step.
 status single_quote(div_plan &p, const tuning &tu, int force) noexcept {
     const size_t nb = size_t(p.nb), qn = size_t(p.na - p.nb + 1);
     const int64_t k = int64_t(qn) + 1;
@@ -179,7 +179,7 @@ status single_quote(div_plan &p, const tuning &tu, int force) noexcept {
     const uint64_t res = limbs_bytes(residue_limbs(p.res)) + limbs_bytes(nb) + residue_hold_bytes(p.res) +
                          std::max<uint64_t>(residue_prepare_bytes(p.res),
                                             residue_step_bytes(p.res, qn + 1, nb, rule));
-    p.frame_bytes = limbs_bytes(qn + 2) + std::max(limbs_bytes(uint64_t(k)) + fpb, res);
+    p.frame_bytes = limbs_bytes(qn + 2) + std::max(fpb, res);
     return ok_status();
 }
 
@@ -245,16 +245,12 @@ void run_single(const div_plan &p, const exec &e, limb *q, limb *r, const limb *
     const size_t na = size_t(p.na), nb = size_t(p.nb), qn = na - nb + 1;
     const residue_want want = residue_want(p.want);
     frame_scope scope(e.stack);
-    limb *Qe = e.stack.take<limb>(qn + 2);
-    {
-        frame_scope division(e.stack);   // Z, released for the residue
-        limb *Z = e.stack.take<limb>(qn + 1);
-        fxr o{};
-        const status st = fp::div(e, o, Z, fx{a, int64_t(na), uint64_t(na)}, fx{b, int64_t(nb), uint64_t(nb)}, guard_leps, tu);
-        SBN4_INVARIANT(st.ok(), "div single: the fp division within the plan's quote");
-        (void)st;
-        grid_limbs(e, Qe, qn + 2, Z, o, -1);
-    }
+    limb *Qe = e.stack.take<limb>(qn + 2);   // the fp division's qn + 1 limbs at grid -1, a zero limb above
+    fxr o{};
+    const status st = fp::div(e, o, Qe, fx{a, int64_t(na), uint64_t(na)}, fx{b, int64_t(nb), uint64_t(nb)}, guard_leps, tu);
+    SBN4_INVARIANT(st.ok(), "div single: the fp division within the plan's quote");
+    (void)st;
+    grid_in_place(e, Qe, qn + 2, o, -1);
     const bool certain = guard_settle(Qe, qn);
     limb *qc = Qe + 1;
     if (want == residue_want::exact || (want == residue_want::quotient && certain)) {

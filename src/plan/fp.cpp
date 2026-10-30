@@ -371,6 +371,19 @@ quotes &add_mulmid(quotes &q, uint64_t an, uint64_t bn, const mul_limits &rest, 
     q.add(r, mp.frame_bytes);
     return q;
 }
+// A later phase's quotes r on what `later` bytes of its buffers (taken after the earlier phase) leave: the phase needs
+// both. lim: the limits the earlier phase had; later_limits: the phase's.
+mul_limits later_limits(const mul_limits &lim, uint64_t later) noexcept {
+    return {!lim.memory_bytes ? 0 : lim.memory_bytes > later ? lim.memory_bytes - later : 1, lim.threads};
+}
+void add_after(quotes &q, uint64_t later, const quotes &r, const mul_limits &lim) noexcept {
+    if (r.hard) {
+        q.add(r.st, 0);
+        return;
+    }
+    const uint64_t need = later + r.bytes;
+    q.add(r.st.ok() && !(lim.memory_bytes && need > lim.memory_bytes) ? ok_status() : insufficient(need, lim.memory_bytes), need);
+}
 quotes &add_high(quotes &q, int64_t kt, const mul_limits &rest, const tuning &tu) noexcept {
     fp_plan hp{};
     const status r = fp_mul_query_method(fp::mulshape{kt, kt, kt, false}, false, high_method(kt, tu), rest, hp, tu);
@@ -379,8 +392,8 @@ quotes &add_high(quotes &q, int64_t kt, const mul_limits &rest, const tuning &tu
 }
 
 // The ladder's own buffers in limbs, each one take: X (the levels below the top, top-aligned), A (the residual's
-// operand: the divisor's window with a zero limb on top, or the exact product X b), F (the residual, w + 4 limbs), H
-// (the correction, w + 2 limbs).
+// operand: the divisor's window with a zero limb on top, or the exact product X b), F (the residual, w + 4 limbs). H
+// (the correction, w + 2 limbs) is a level's own, taken around its high product (a stored-spectrum level has none).
 struct inv_bufs {
     int64_t x, a, f, h;
 };
@@ -395,8 +408,7 @@ inv_bufs inv_sizes(const int64_t *ns, int L, int64_t nb) noexcept {
     return s;
 }
 uint64_t inv_own_bytes(const inv_bufs &s) noexcept {
-    return take_bytes(uint64_t(s.x) * 8) + take_bytes(uint64_t(s.a) * 8) + take_bytes(uint64_t(s.f) * 8) +
-           take_bytes(uint64_t(s.h) * 8);
+    return take_bytes(uint64_t(s.x) * 8) + take_bytes(uint64_t(s.a) * 8) + take_bytes(uint64_t(s.f) * 8);
 }
 
 // The shape the plain product's route measured best for these operands (its PQ16 ring or fold; false for another tier):
@@ -479,7 +491,10 @@ status inv_level_quote(fp_method t, int64_t n, int64_t np, int64_t nb, unsigned 
     quotes q;
     if (nb <= n) add_mul(q, uint64_t(n), uint64_t(nb), false, rest, tu);
     else add_mulmid(q, uint64_t(np + 3), uint64_t(n), rest, tu);
-    add_high(q, np - n + 2, rest, tu);
+    const uint64_t hb = take_bytes(uint64_t(np - n + 2) * sizeof(limb));   // H, around the high product
+    quotes r;
+    add_high(r, np - n + 2, later_limits(rest, hb), tu);
+    add_after(q, hb, r, rest);
     bytes = q.bytes;
     return q.st;
 }
@@ -562,7 +577,7 @@ status inv_run(const exec &e, fxr &out, limb *z, const fx &b, int64_t k, fp_meth
     if (e.stack.room(1) < inv_own_bytes(sz)) return insufficient(0, 0);
     frame_scope scope(e.stack);
     limb *X = e.stack.take<limb>(size_t(sz.x)), *A = e.stack.take<limb>(size_t(sz.a));
-    limb *F = e.stack.take<limb>(size_t(sz.f)), *H = e.stack.take<limb>(size_t(sz.h));
+    limb *F = e.stack.take<limb>(size_t(sz.f));
     // The seed: the S kernel at ns[0] limbs (grid e_top - ns[0]), top-aligned in X; its stripped top limb 0, its short
     // route's B^e_top clamped to B^n - 1.
     int64_t n = ns[0];
@@ -621,6 +636,8 @@ status inv_run(const exec &e, fxr &out, limb *z, const fx &b, int64_t k, fp_meth
             if (!st.ok()) return st;
             pos = residual_window(F, w + 4);
         }
+        frame_scope correction(e.stack);
+        limb *H = e.stack.take<limb>(size_t(kt));
         st = high_fresh(high_method(kt, tu), e, H, xn + (n - kt), F + 2, kt, tu);
         if (!st.ok()) return st;
         if (i == L) exec_copy(e, z + w, xn, size_t(n));
@@ -793,42 +810,47 @@ int rsqrt_ladder(int64_t k, fp_method top, const tuning &tu, int64_t *ns, fp_met
     return c - 1;
 }
 
-// The ladder's own buffers in limbs (0: not taken): Y (the levels below the top, top-aligned), S (Y^2; a Newton level's
-// zero-extended to its residual's long operand n + n' + 4), P (an exact residual's product S x, 2n + nx, for x of at most
-// n limbs), XA (x's window: a Newton level's zero-padded below, n' + 3; a Halley level's with n + 2 zero limbs above,
-// n' + n + 5), F (the residual: Newton n + 2, Halley n' - n + 6), Q (Halley: the residual's top squared, and its triple),
-// C (Halley: 4 F +- 3 F^2), PF (Halley: Y x C's window), H (the correction).
+// The ladder's own buffers in limbs (0: not taken): Y (the levels below the top, top-aligned), F (the residual: Newton
+// n + 2, Halley n' - n + 6) and a level's work area, its parts at 64-byte offsets in two phases (the residual's buffers
+// are spent when the correction's are written): first S (Y^2; a Newton level's zero-extended to its residual's long
+// operand n + n' + 4) and after it P (an exact residual's product S x, 2n + nx, for x of at most n limbs) or XA (x's
+// window: a Newton level's zero-padded below, n' + 3; a Halley level's with n + 2 zero limbs above, n' + n + 5); then
+// Halley's C (4 F +- 3 F^2, len limbs) and after it Q (the residual's top squared and its triple), PF (Y x C's window)
+// in Q's place once C is made, H (the correction) in C's place once PF is; a Newton level's H in S's place.
 struct rsqrt_bufs {
-    int64_t y, s, p, xa, f, q, c, pf, h;
+    int64_t y, f, work;
 };
+constexpr int64_t up8(int64_t n) noexcept { return (n + 7) & ~int64_t(7); }   // a limb offset at 64 bytes
+// A level's work parts: [0] S, [1] P or XA (after S), [2] C, [3] Q / PF (after C), [4] H.
+struct rsqrt_parts {
+    int64_t at[5], need;
+};
+rsqrt_parts rsqrt_parts_of(fp_method ty, int64_t n, int64_t np, int64_t nx) noexcept {
+    const int64_t w = np - n, K = np + 3;
+    rsqrt_parts r{};
+    if (ty == fp_method::halley) {
+        const int64_t len = K - n + 3, lt = len - n + 3, second = nx <= n ? 2 * n + nx : K + n + 2;
+        r.at[0] = 0, r.at[1] = up8(2 * n), r.at[2] = 0, r.at[3] = up8(len), r.at[4] = 0;   // H: w + 4 <= len
+        r.need = std::max(r.at[1] + second, r.at[3] + std::max(2 * lt + 1, n + len - 1));
+    } else {
+        const int64_t sn = nx <= n ? 2 * n : n + np + 4, second = nx <= n ? 2 * n + nx : nx < K ? K : 0;
+        r.at[0] = 0, r.at[1] = up8(sn), r.at[2] = r.at[3] = 0, r.at[4] = 0;   // H: w + 2 <= sn
+        r.need = r.at[1] + second;
+        (void)w;
+    }
+    return r;
+}
 rsqrt_bufs rsqrt_sizes(const int64_t *ns, const fp_method *ty, int L, int64_t nx) noexcept {
-    rsqrt_bufs b{ns[L - 1], 0, 0, 0, 0, 0, 0, 0, 0};
+    rsqrt_bufs b{ns[L - 1], 0, 0};
     for (int i = 1; i <= L; ++i) {
-        const int64_t n = ns[i - 1], np = ns[i], w = np - n, K = np + 3;
-        if (nx <= n) b.p = std::max(b.p, 2 * n + nx);
-        if (ty[i] == fp_method::halley) {
-            const int64_t len = K - n + 3, lt = len - n + 3;
-            b.s = std::max(b.s, 2 * n);
-            if (nx > n) b.xa = std::max(b.xa, K + n + 2);
-            b.f = std::max(b.f, len);
-            b.q = std::max(b.q, 2 * lt + 1);
-            b.c = std::max(b.c, len);
-            b.pf = std::max(b.pf, n + len - 1);
-            b.h = std::max(b.h, w + 4);
-        } else {
-            b.s = std::max(b.s, nx <= n ? 2 * n : n + np + 4);
-            if (nx > n && nx < K) b.xa = std::max(b.xa, K);
-            b.f = std::max(b.f, n + 2);
-            b.h = std::max(b.h, w + 2);
-        }
+        const int64_t n = ns[i - 1], np = ns[i], K = np + 3;
+        b.f = std::max(b.f, ty[i] == fp_method::halley ? K - n + 3 : n + 2);
+        b.work = std::max(b.work, rsqrt_parts_of(ty[i], n, np, nx).need);
     }
     return b;
 }
 uint64_t opt_take(int64_t limbs) noexcept { return limbs ? take_bytes(uint64_t(limbs) * 8) : 0; }
-uint64_t rsqrt_own_bytes(const rsqrt_bufs &b) noexcept {
-    return opt_take(b.y) + opt_take(b.s) + opt_take(b.p) + opt_take(b.xa) + opt_take(b.f) + opt_take(b.q) + opt_take(b.c) +
-           opt_take(b.pf) + opt_take(b.h);
-}
+uint64_t rsqrt_own_bytes(const rsqrt_bufs &b) noexcept { return opt_take(b.y) + opt_take(b.f) + opt_take(b.work); }
 limb *opt_take(frame &f, int64_t limbs) noexcept { return limbs ? f.take<limb>(size_t(limbs)) : nullptr; }
 
 status rsqrt_level_quote(fp_method t, int64_t n, int64_t np, int64_t nx, const mul_limits &rest, uint64_t &bytes,
@@ -937,14 +959,15 @@ status rsqrt_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, fp_me
     const rsqrt_bufs sz = rsqrt_sizes(ns, ty, L, nx);
     if (e.stack.room(1) < rsqrt_own_bytes(sz)) return insufficient(0, 0);
     frame_scope scope(e.stack);
-    limb *Y = opt_take(e.stack, sz.y), *S = opt_take(e.stack, sz.s), *P = opt_take(e.stack, sz.p);
-    limb *XA = opt_take(e.stack, sz.xa), *F = opt_take(e.stack, sz.f), *Q = opt_take(e.stack, sz.q);
-    limb *C = opt_take(e.stack, sz.c), *PF = opt_take(e.stack, sz.pf), *H = opt_take(e.stack, sz.h);
+    limb *Y = opt_take(e.stack, sz.y), *F = opt_take(e.stack, sz.f), *work = opt_take(e.stack, sz.work);
     int64_t n = ns[0];
     limb *yn = Y + (sz.y - n);
     place_seed(yn, n, sbn4_fp_rsqrt(yn, &x, 64 * (e_top - n) + 2), e_top);
     for (int i = 1; i <= L; ++i) {
         const int64_t np = ns[i], w = np - n, K = np + 3, kt = w + 2;
+        const rsqrt_parts pt = rsqrt_parts_of(ty[i], n, np, nx);
+        limb *S = work + pt.at[0], *P = work + pt.at[1], *XA = P, *C = work + pt.at[2], *Q = work + pt.at[3], *PF = Q;
+        limb *H = work + pt.at[4];
         bool pos;
         status st;
         if (ty[i] == fp_method::halley) {
@@ -1150,9 +1173,12 @@ div_bufs div_sizes(int64_t k, int64_t nb, bool spec = false) noexcept {
     const int64_t h = (k + 4) / 2, K = k + 2, kt = k + 3 - h;
     return {h, kt, h, h, std::max(nb <= h ? nb + h : K + 1, k + 1), K - h + 2, spec ? 0 : kt, 0};
 }
-uint64_t div_own_bytes(const div_bufs &s) noexcept {
-    return opt_take(s.y) + opt_take(s.q0) + opt_take(s.a) + opt_take(s.w) + opt_take(s.hh) + opt_take(s.q);
+// Y before the reciprocal (its result); the rest after it.
+uint64_t div_first_bytes(const div_bufs &s) noexcept { return opt_take(s.y); }
+uint64_t div_later_bytes(const div_bufs &s) noexcept {
+    return opt_take(s.q0) + opt_take(s.a) + opt_take(s.w) + opt_take(s.hh) + opt_take(s.q);
 }
+uint64_t div_own_bytes(const div_bufs &s) noexcept { return div_first_bytes(s) + div_later_bytes(s); }
 // km_spec (docs/proofs/fp-large.md §4.1, §5.1): y's (h limbs) stored spectrum for the two linear products y A (A: h limbs)
 // and y R (R: kt limbs, each of kts), on the h x h product's route's shape (directly or folded) and ranks, else (the
 // caller alone) the query's; false where none runs them (on a team: where the route is not PQ16).
@@ -1219,20 +1245,24 @@ template <class R> void add_held(quotes &q, const spectrum_plan &sp, int64_t h, 
 // spec, sp: div_spec's (the query plans y's spectrum once).
 status div_quote(int64_t k, int64_t nb, bool spec, const spectrum_plan &sp, const mul_limits &rest, uint64_t &bytes,
                  const tuning &tu) noexcept {
-    const div_bufs sz = div_sizes(k, nb);
+    const div_bufs sz = div_sizes(k, nb, spec);
     quotes q;
-    add_inv(q, sz.h, nb, rest, tu);
+    add_inv(q, sz.h, nb, rest, tu);   // on Y alone
     auto residual = [&](quotes &r, const mul_limits &lim) {
         if (nb <= sz.h) add_mul(r, uint64_t(sz.h), uint64_t(nb), false, lim, tu);
         else add_mulmid(r, uint64_t(k + 3), uint64_t(sz.h), lim, tu);
     };
+    const uint64_t later = div_later_bytes(sz);
+    const mul_limits rest2 = later_limits(rest, later);
+    quotes r;
     if (spec) {
-        add_held(q, sp, sz.h, rest, residual);
+        add_held(r, sp, sz.h, rest2, residual);
     } else {
-        add_high(q, sz.h, rest, tu);
-        residual(q, rest);
-        add_high(q, sz.kt, rest, tu);
+        add_high(r, sz.h, rest2, tu);
+        residual(r, rest2);
+        add_high(r, sz.kt, rest2, tu);
     }
+    add_after(q, later, r, rest);
     bytes = q.bytes;
     return q.st;
 }
@@ -1246,12 +1276,14 @@ status div_run(const exec &e, fxr &out, limb *z, const fx &a, const fx &b, int64
     const div_bufs sz = div_sizes(k, nb, spec);
     const int64_t h = sz.h, kt = sz.kt, K = k + 2, len = K - h + 2;
     const limb *bd = b.d + (nbf - nb);   // b's top k + 2 limbs
-    if (e.stack.room(1) < div_own_bytes(sz)) return insufficient(0, 0);
+    if (e.stack.room(1) < div_first_bytes(sz)) return insufficient(0, 0);
     frame_scope scope(e.stack);
-    limb *Y = opt_take(e.stack, sz.y), *Q0 = opt_take(e.stack, sz.q0), *A = opt_take(e.stack, sz.a);
-    limb *W = opt_take(e.stack, sz.w), *H = opt_take(e.stack, sz.hh), *Q = A;   // A is spent when Q is written
+    limb *Y = opt_take(e.stack, sz.y);
     status st = inv_into(e, Y, b, h, tu);   // y = 1/|b| at grid 1 - eb - h
     if (!st.ok()) return st;
+    if (e.stack.room(1) < div_later_bytes(sz)) return insufficient(0, 0);   // the buffers the reciprocal does not need
+    limb *Q0 = opt_take(e.stack, sz.q0), *A = opt_take(e.stack, sz.a);
+    limb *W = opt_take(e.stack, sz.w), *H = opt_take(e.stack, sz.hh), *Q = A;   // A is spent when Q is written
     const limb *at = a.d + (na - h);         // q0 = high(a's top h limbs, y): grid e_q - h
     if (na < h) {
         exec_zero(e, W, size_t(h - na));
@@ -1325,9 +1357,12 @@ sqrt_bufs sqrt_sizes(int64_t k, bool spec = false) noexcept {
     const int64_t h = (k + 6) / 2;
     return {h, h, h, 2 * h, h + 3, spec ? 0 : k + 4 - h, 0};
 }
-uint64_t sqrt_own_bytes(const sqrt_bufs &s) noexcept {
-    return opt_take(s.y) + opt_take(s.s0) + opt_take(s.p) + opt_take(s.w) + opt_take(s.hh) + opt_take(s.q);
+// Y before the inverse root (its result); the rest after it.
+uint64_t sqrt_first_bytes(const sqrt_bufs &s) noexcept { return opt_take(s.y); }
+uint64_t sqrt_later_bytes(const sqrt_bufs &s) noexcept {
+    return opt_take(s.s0) + opt_take(s.p) + opt_take(s.w) + opt_take(s.hh) + opt_take(s.q);
 }
+uint64_t sqrt_own_bytes(const sqrt_bufs &s) noexcept { return sqrt_first_bytes(s) + sqrt_later_bytes(s); }
 bool sqrt_spec(fp_method m, int64_t k, unsigned width, spectrum_plan &sp, const tuning &tu) noexcept {
     const int64_t h = sqrt_sizes(k).h, kts[2] = {k + 3 - h, k + 4 - h};   // kt for odd and even exponents
     return m == fp_method::km_spec && km_spec_plan(h, kts, 2, width, sp, tu);
@@ -1335,18 +1370,22 @@ bool sqrt_spec(fp_method m, int64_t k, unsigned width, spectrum_plan &sp, const 
 // spec, sp: sqrt_spec's (the query plans y's spectrum once).
 status sqrt_quote(int64_t k, int64_t nx, bool spec, const spectrum_plan &sp, const mul_limits &rest, uint64_t &bytes,
                   const tuning &tu) noexcept {
-    const sqrt_bufs sz = sqrt_sizes(k);
+    const sqrt_bufs sz = sqrt_sizes(k, spec);
     const int64_t kts[2] = {k + 3 - sz.h, k + 4 - sz.h};   // kt for odd and even exponents
     quotes q;
-    add_rsqrt(q, sz.h, nx, rest, tu);
+    add_rsqrt(q, sz.h, nx, rest, tu);   // on Y alone
+    const uint64_t later = sqrt_later_bytes(sz);
+    const mul_limits rest2 = later_limits(rest, later);
+    quotes r;
     if (spec) {
-        add_held(q, sp, sz.h, rest, [&](quotes &r, const mul_limits &lim) { add_mul(r, uint64_t(sz.h), uint64_t(sz.h), true, lim, tu); });
+        add_held(r, sp, sz.h, rest2, [&](quotes &u, const mul_limits &lim) { add_mul(u, uint64_t(sz.h), uint64_t(sz.h), true, lim, tu); });
     } else {
-        add_high(q, sz.h, rest, tu);
-        add_mul(q, uint64_t(sz.h), uint64_t(sz.h), true, rest, tu);
-        add_high(q, kts[0], rest, tu);
-        add_high(q, kts[1], rest, tu);
+        add_high(r, sz.h, rest2, tu);
+        add_mul(r, uint64_t(sz.h), uint64_t(sz.h), true, rest2, tu);
+        add_high(r, kts[0], rest2, tu);
+        add_high(r, kts[1], rest2, tu);
     }
+    add_after(q, later, r, rest);
     bytes = q.bytes;
     return q.st;
 }
@@ -1358,12 +1397,14 @@ status sqrt_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, fp_met
     const int64_t h = sqrt_sizes(k).h, L = h + 3, kt = k + 2 + c0 - h, w = k + c0 - h, kts[2] = {k + 3 - h, k + 4 - h};
     const bool spec = m == fp_method::km_spec && km_spec_plan(h, kts, 2, e.team.t ? e.team.width : 1, sp, tu);
     const sqrt_bufs sz = sqrt_sizes(k, spec);
-    if (e.stack.room(1) < sqrt_own_bytes(sz)) return insufficient(0, 0);
+    if (e.stack.room(1) < sqrt_first_bytes(sz)) return insufficient(0, 0);
     frame_scope scope(e.stack);
-    limb *Y = opt_take(e.stack, sz.y), *S0 = opt_take(e.stack, sz.s0), *P = opt_take(e.stack, sz.p);
-    limb *W = opt_take(e.stack, sz.w), *H = opt_take(e.stack, sz.hh), *Q = P;   // P is spent when Q is written
+    limb *Y = opt_take(e.stack, sz.y);
     status st = rsqrt_into(e, Y, x, h, tu);   // y = 1/sqrt(x) at grid e_r - h
     if (!st.ok()) return st;
+    if (e.stack.room(1) < sqrt_later_bytes(sz)) return insufficient(0, 0);   // the buffers the inverse root does not need
+    limb *S0 = opt_take(e.stack, sz.s0), *P = opt_take(e.stack, sz.p);
+    limb *W = opt_take(e.stack, sz.w), *H = opt_take(e.stack, sz.hh), *Q = P;   // P is spent when Q is written
     const limb *xt = x.d + (nxf - h);         // s0 = high(x's top h limbs, y): grid e_s + c0 - 1 - h
     if (nxf < h) {
         exec_zero(e, P, size_t(h - nxf));
@@ -1556,7 +1597,7 @@ status fp_div_query_method(int64_t k, int64_t nb, fp_method m, const mul_limits 
     const unsigned width = lim.threads ? lim.threads : 1;
     spectrum_plan sp;
     const bool spec = k > 0 && div_spec(m, k, kb, width, sp, tu);
-    return km_query(fp_route_op::div, k, kb, m, lim, p, k > 0 ? div_own_bytes(div_sizes(k, kb, spec)) : 0,
+    return km_query(fp_route_op::div, k, kb, m, lim, p, k > 0 ? div_first_bytes(div_sizes(k, kb, spec)) : 0,
                     [&](const mul_limits &rest, uint64_t &bytes) { return div_quote(k, kb, spec, sp, rest, bytes, tu); });
 }
 
@@ -1637,7 +1678,7 @@ status fp_sqrt_query_method(int64_t k, int64_t nx, fp_method m, const mul_limits
     const unsigned width = lim.threads ? lim.threads : 1;
     spectrum_plan sp;
     const bool spec = k > 0 && sqrt_spec(m, k, width, sp, tu);
-    return km_query(fp_route_op::sqrt, k, kb, m, lim, p, k > 0 ? sqrt_own_bytes(sqrt_sizes(k, spec)) : 0,
+    return km_query(fp_route_op::sqrt, k, kb, m, lim, p, k > 0 ? sqrt_first_bytes(sqrt_sizes(k, spec)) : 0,
                     [&](const mul_limits &rest, uint64_t &bytes) { return sqrt_quote(k, kb, spec, sp, rest, bytes, tu); });
 }
 

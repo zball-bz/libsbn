@@ -615,20 +615,29 @@ void recip_root_run(const exec &e, limb *Y, const tree_shape &t, const limb *a, 
     SBN4_INVARIANT(s + L + 1 > tn || !(T[s + L] >> 2), "radix format: the root below B^L");
 }
 
+// The root's room: Y (L limbs); the fp division's result is written into it in place (its guard limb one below Y, its
+// top limb the integer B^(tF) above it): k limbs from one below Y.
+size_t root_room(const tree_shape &t, const mul_rule &rule) noexcept {
+    const size_t L = t.c[0].L;
+    return recip_root(t) ? L : std::max(L + 1, size_t(int_root_of(t, rule).k));
+}
 uint64_t int_root_bytes(const tree_shape &t, size_t an, const mul_rule &rule) noexcept {
     if (recip_root(t)) return recip_root_bytes(t, an, rule);
     const int_root q = int_root_of(t, rule);
-    return limbs_bytes(q.ab) + limbs_bytes(q.pc + 1) + limbs_bytes(uint64_t(q.k)) +
-           std::max(radix_power_bytes(t.b, t.F, rule), q.fp_frame);
+    return limbs_bytes(q.ab) + limbs_bytes(q.pc + 1) + std::max(radix_power_bytes(t.b, t.F, rule), q.fp_frame);
 }
-void int_root_run(const exec &e, limb *Y, const tree_shape &t, const limb *a, size_t an, const mul_rule &rule) noexcept {
-    if (recip_root(t)) return recip_root_run(e, Y, t, a, an, rule);
+// Y (in room, root_room limbs) = the root; returns Y.
+limb *int_root_run(const exec &e, limb *room, const tree_shape &t, const limb *a, size_t an, const mul_rule &rule) noexcept {
+    if (recip_root(t)) {
+        recip_root_run(e, room, t, a, an, rule);
+        return room;
+    }
     const node_class &root = t.c[0];
     const int_root q = int_root_of(t, rule);
     const size_t off = size_t(t.b.twos) * t.F;
     SBN4_INVARIANT(an <= off + q.pc, "radix format: a below b^(64F)");
     frame_scope scope(e.stack);
-    limb *A = e.stack.take<limb>(q.ab), *Bp = e.stack.take<limb>(q.pc + 1), *z = e.stack.take<limb>(size_t(q.k));
+    limb *A = e.stack.take<limb>(q.ab), *Bp = e.stack.take<limb>(q.pc + 1);
     radix_power(e, Bp, t.b, t.F, rule);
     std::memcpy(A, a, an * sizeof(limb));
     std::memset(A + an, 0, (q.ab - an) * sizeof(limb));
@@ -642,11 +651,15 @@ void int_root_run(const exec &e, limb *Y, const tree_shape &t, const limb *a, si
     while (nb > 1 && !Bp[nb - 1]) --nb;
     SBN4_INVARIANT(na >= q.na_lo && na <= q.na_hi && nb >= q.nb_lo, "radix format: the integer root's operands within the quote");
     fp::fxr o{};
-    const status st = fp::div(e, o, z, fp::fx{A, int64_t(na), uint64_t(na)}, fp::fx{Bp, int64_t(nb), uint64_t(nb)}, q.leps,
+    const status st = fp::div(e, o, room, fp::fx{A, int64_t(na), uint64_t(na)}, fp::fx{Bp, int64_t(nb), uint64_t(nb)}, q.leps,
                               *rule.tu);
     SBN4_INVARIANT(st.ok(), "radix format: the integer root's division within the quote");
     (void)st;
-    grid_limbs(e, Y, root.L, z, o, -int64_t(root.L - size_t(t.b.twos) * t.F));
+    // the result's lowest limb at grid L2 = -(L - tF) - 1, one below Y (grid -(L - tF)); above its length zero
+    const int64_t zn = fp::len(o.ns);
+    SBN4_INVARIANT(!zn || o.e - zn == -int64_t(root.L - size_t(t.b.twos) * t.F) - 1, "radix format: the root's grid");
+    if (size_t(zn) < root.L + 1) exec_zero(e, room + zn, root.L + 1 - size_t(zn));
+    return room + 1;
 }
 
 }  // namespace
@@ -698,7 +711,7 @@ uint64_t radix_format_int_bytes(unsigned base, size_t an, const mul_rule &rule) 
     shape_of(t, base, radix_int_fragments(base, an), rule);
     uint64_t kept, transient;
     tree_bytes(t, rule, kept, transient);
-    return kept + limbs_bytes(t.c[0].L) + padded_bytes(t) + std::max(transient, int_root_bytes(t, an, rule));
+    return kept + limbs_bytes(root_room(t, rule)) + padded_bytes(t) + std::max(transient, int_root_bytes(t, an, rule));
 }
 
 size_t radix_format_int(const exec &e, uint8_t *out, const limb *a, size_t an, const cr::DigitPlan &dp,
@@ -707,14 +720,12 @@ size_t radix_format_int(const exec &e, uint8_t *out, const limb *a, size_t an, c
     frame_scope scope(e.stack);
     tree_shape t;
     shape_of(t, dp.base, radix_int_fragments(dp.base, an), rule);
-    const node_class &root = t.c[0];
     uint8_t *to = t.F > t.asked ? e.stack.take<uint8_t>(size_t(64 * t.F)) : out;   // a padded tree: leading zeros first
     shared sh(t, dp, rule.tu, to);
     part root_part(e, sh);
     root_part.rule = rule;
     tree_setup(sh, root_part);
-    limb *Y = e.stack.take<limb>(root.L);
-    int_root_run(e, Y, t, a, an, rule);
+    limb *Y = int_root_run(e, e.stack.take<limb>(root_room(t, rule)), t, a, an, rule);
     const uint64_t b8 = dp.b8;
     (void)tree_digits(root_part, Y, true, [&] { return 3 * b8 / 4; });   // frac((a + 3/4) / b^(64F) b^(64F)) = 3/4 exactly
     const size_t count = size_t(64 * t.asked), lead = size_t(64 * (t.F - t.asked));
@@ -744,7 +755,8 @@ uint64_t radix_format_int_serial_bytes(unsigned base, size_t an, const mul_rule 
     tree_shape t;
     root_shape(t, base, an);
     const size_t L = t.c[0].L;
-    return limbs_bytes(L) + std::max(int_root_bytes(t, an, rule), limbs_bytes(cr::serial_fraction_words(L, 64 * t.F, base)));
+    return limbs_bytes(root_room(t, rule)) +
+           std::max(int_root_bytes(t, an, rule), limbs_bytes(cr::serial_fraction_words(L, 64 * t.F, base)));
 }
 
 size_t radix_format_int_serial(const exec &e, uint8_t *out, const limb *a, size_t an, const cr::DigitPlan &dp,
@@ -754,8 +766,7 @@ size_t radix_format_int_serial(const exec &e, uint8_t *out, const limb *a, size_
     tree_shape t;
     root_shape(t, dp.base, an);
     const size_t L = t.c[0].L, count = size_t(64 * t.F);
-    limb *Y = e.stack.take<limb>(L);
-    int_root_run(e, Y, t, a, an, rule);
+    limb *Y = int_root_run(e, e.stack.take<limb>(root_room(t, rule)), t, a, an, rule);
     limb *work = e.stack.take<limb>(cr::serial_fraction_words(L, count, dp.base));
     cr::serial_fraction_emit(out, nullptr, Y, L, count, 0, dp, work);
     size_t first = 0;

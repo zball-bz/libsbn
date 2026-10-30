@@ -26,6 +26,9 @@ inline constexpr int64_t guard_leps = -62;
 // (exec_copy).
 void grid_limbs(core::limb *dst, size_t n, const core::limb *z, const fp::fxr &o, int64_t g) noexcept;
 void grid_limbs(const exec &e, core::limb *dst, size_t n, const core::limb *z, const fp::fxr &o, int64_t g) noexcept;
+// The same in place: z (of n limbs' room) already at grid g (an fp result's lowest limb sits at its e - len whatever
+// top zeros it trimmed): the limbs above its length zeroed.
+void grid_in_place(const exec &e, core::limb *z, size_t n, const fp::fxr &o, int64_t g) noexcept;
 
 // The verdict on an estimate Qe[0 .. m + 2) (Qe[0] the guard limb, the integer part above it, its top limb free for a
 // carry): true when the guard limb decides the floor (the integer part); else Qe's integer part becomes the nearest

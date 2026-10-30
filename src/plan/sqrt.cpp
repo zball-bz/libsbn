@@ -135,7 +135,7 @@ status single_quote(sqrt_plan &p, const tuning &tu, int force) noexcept {
         res = limbs_bytes(residue_limbs(p.res)) + residue_hold_bytes(p.res) +
               std::max<uint64_t>(residue_prepare_bytes(p.res), residue_step_bytes(p.res, sn, sn, rule, true));
     }
-    p.frame_bytes = limbs_bytes(sn) + limbs_bytes(m + 2) + std::max(fpb, res);
+    p.frame_bytes = limbs_bytes(m + 2) + std::max(fpb, res);   // Qe: the fp root's sn limbs at grid -1, in place
     return ok_status();
 }
 
@@ -150,12 +150,12 @@ void run_single(const sqrt_plan &p, const exec &e, limb *s, limb *r, const limb 
     const size_t na = size_t(p.na), m = (na + 1) / 2, sn = m + 1;
     const root_want want = root_want(p.want);
     frame_scope scope(e.stack);
-    limb *Z = e.stack.take<limb>(sn), *Qe = e.stack.take<limb>(m + 2);
+    limb *Qe = e.stack.take<limb>(m + 2);   // the fp root's sn limbs at grid -1, a zero limb above
     fxr o{};
-    const status st = fp::sqrt(e, o, Z, fx{a, int64_t(na), uint64_t(na)}, guard_leps, tu);
+    const status st = fp::sqrt(e, o, Qe, fx{a, int64_t(na), uint64_t(na)}, guard_leps, tu);
     SBN4_INVARIANT(st.ok(), "sqrt single: the fp root within the plan's quote");
     (void)st;
-    grid_limbs(e, Qe, m + 2, Z, o, -1);
+    grid_in_place(e, Qe, m + 2, o, -1);
     const bool certain = guard_settle(Qe, m);
     limb *sc = Qe + 1;   // sn limbs: the nearest integer is B^m for sqrt(a) within guard_margin / B below it
     if (want == root_want::exact || (want == root_want::root && certain)) {

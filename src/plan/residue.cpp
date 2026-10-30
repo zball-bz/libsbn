@@ -49,6 +49,12 @@ void grid_limbs(const exec &e, limb *dst, size_t n, const limb *z, const fp::fxr
     exec_zero(e, dst + (hi - g), size_t(g + int64_t(n) - hi));
 }
 
+void grid_in_place(const exec &e, limb *z, size_t n, const fp::fxr &o, int64_t g) noexcept {
+    const int64_t zn = fp::len(o.ns);
+    SBN4_INVARIANT(!zn || (o.e - zn == g && zn <= int64_t(n)), "grid_in_place: the result at the grid");
+    exec_zero(e, z + zn, n - size_t(zn));
+}
+
 void grid_limbs(limb *dst, size_t n, const limb *z, const fp::fxr &o, int64_t g) noexcept {
     frame none;
     grid_limbs(exec{none}, dst, n, z, o, g);
