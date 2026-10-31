@@ -6,9 +6,8 @@ def rep(old, new, count=1):
     n = src.count(old)
     assert n == count, (old[:70], n)
     src = src.replace(old, new)
-rep('#include <algorithm>\n#include <cstring>\n',
-'''#include <algorithm>
-#include <cstring>
+rep('#include <cstring>\n',
+'''#include <cstring>
 #include <cstdio>
 #include <x86intrin.h>
 namespace sbn4::plan {
