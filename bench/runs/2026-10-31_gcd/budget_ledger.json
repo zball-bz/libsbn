@@ -131,6 +131,17 @@
   ],
   "total_s": 1200.0
  },
+ "exgcd-v4-1031j": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "exgcd-v4-1031j",
+    "spent_s": 68.23,
+    "t": 1793442560.1405485
+   }
+  ],
+  "total_s": 1200.0
+ },
  "gcd-gmp-pinned": {
   "runs": [
    {
@@ -280,6 +291,17 @@
   ],
   "total_s": 1200.0
  },
+ "gcd-v4-1031j": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "gcd-v4-1031j",
+    "spent_s": 355.32,
+    "t": 1793442128.963436
+   }
+  ],
+  "total_s": 1200.0
+ },
  "jacobi-gmp-pinned": {
   "runs": [
    {
@@ -397,6 +419,17 @@
     "spec": "jacobi-v4-1031i",
     "spent_s": 82.85,
     "t": 1793431577.1499484
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "jacobi-v4-1031j": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "jacobi-v4-1031j",
+    "spent_s": 60.43,
+    "t": 1793442704.1175058
    }
   ],
   "total_s": 1200.0
