@@ -1,0 +1,17 @@
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun mulmid-v4-fill-v4-1025l-w4: W4 (w4): modes fresh-w4, 79 cases, x (1069,)..(31379,), estimated timed work 0.4 s
+method budget mulmid-v4-fill-v4-1025l-w4: 0 s of 3600 s used by earlier specs; this spec may use 3600 s (spec 3600 s)
+clock pinned at pin 4.55 GHz (cpus 12-15,28-31): harness perfrun-v3
+run ab993296-ed54-473f-b140-815db495210c: W4 on cpu 12,13,14,15; files /home/dev/.local/share/bh/runs/ab993296-ed54-473f-b140-815db495210c
+view http://dev-nucboxevox2:8711/#run=ab993296-ed54-473f-b140-815db495210c
+query: 79 cases, 79 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/6 exit 0 wall 0.28 s (est 0.2, calib 1.00) T 41.5 -> 49.25 C wait 0 s points 40 timed 40
+p2/6 exit 0 wall 0.27 s (est 0.2, calib 1.00) T 48.875 -> 54.75 C wait 0 s points 39 timed 39
+p3/6 exit 0 wall 0.28 s (est 0.2, calib 1.00) T 53.75 -> 58.75 C wait 0 s points 40 timed 40
+p4/6 exit 0 wall 0.27 s (est 0.2, calib 1.00) T 57.375 -> 61.5 C wait 0 s points 39 timed 39
+p5/6 exit 0 wall 0.27 s (est 0.2, calib 1.00) T 59.875 -> 63.5 C wait 0 s points 40 timed 40
+p6/6 exit 0 wall 0.27 s (est 0.2, calib 1.00) T 61.75 -> 64.875 C wait 0 s points 39 timed 39
+p0 final: 0 skip records, 0 points not timed; 7 process files queued for the upload after the last run
+run ab993296-ed54-473f-b140-815db495210c done in 4.6 s; view http://dev-nucboxevox2:8711/#run=ab993296-ed54-473f-b140-815db495210c
+bh: 7 process files of 1 run(s) uploaded

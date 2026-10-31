@@ -1,0 +1,161 @@
+{
+ "name": "mulmid-v4-fill-v4-1025l-w8",
+ "operations": [
+  "mulmid"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-mulmid/build/native/bench/perf_mulmid_v4",
+ "impls": {
+  "v4.mulmid": {
+   "lib": "libsbn",
+   "ver": "v4-1025l",
+   "code": "b02aaaab0029f751",
+   "desc": "libsbn v4 middle product (branch mulmid 5dee066f): sbn4::mulmid, the window of a (2n-1) x n product within +-1 at its bottom: scalar register windows, u52 (window path in registers to band digit 40), PQ16 minus rings (folded below an + 1 too), NTT48 transposed TFT (v3 TMP with the v4 kernels: Flat, teams by primes, packed, W16 on 8 ranks; Bailey, teams by items) or Flat rings, the full product; routes by tune_mulmid (tables 2026-10-25v, widths 2/4/8/16); one team per process; algorithm in facts",
+   "arena": false,
+   "min": 1069,
+   "max": 31379,
+   "model": [
+    [
+     512,
+     6e-06
+    ],
+    [
+     1024,
+     6.8e-06
+    ],
+    [
+     4096,
+     1.34e-05
+    ],
+    [
+     16384,
+     4.5e-05
+    ],
+    [
+     65536,
+     0.00019
+    ],
+    [
+     262144,
+     0.001
+    ],
+    [
+     1048576,
+     0.0054
+    ],
+    [
+     4194304,
+     0.025
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh-w8",
+   "protocol": "fresh_operation",
+   "workers": 8,
+   "cpuset": "w8",
+   "impls": [
+    "v4.mulmid"
+   ]
+  }
+ ],
+ "driver_cpus_env": true,
+ "grid": {
+  "points": [
+   1069,
+   1117,
+   1166,
+   1218,
+   1272,
+   1328,
+   1387,
+   1448,
+   1512,
+   1579,
+   1649,
+   1722,
+   1798,
+   1878,
+   1961,
+   2048,
+   2139,
+   2233,
+   2332,
+   2435,
+   2543,
+   2656,
+   2774,
+   2896,
+   3025,
+   3158,
+   3298,
+   3444,
+   3597,
+   3756,
+   3922,
+   4096,
+   4277,
+   4467,
+   4664,
+   4871,
+   5087,
+   5312,
+   5547,
+   5793,
+   6049,
+   6317,
+   6597,
+   6889,
+   7194,
+   7512,
+   7845,
+   8192,
+   8555,
+   8933,
+   9329,
+   9742,
+   10173,
+   10624,
+   11094,
+   11585,
+   12098,
+   12634,
+   13193,
+   13777,
+   14387,
+   15024,
+   15689,
+   16384,
+   17109,
+   17867,
+   18658,
+   19484,
+   20347,
+   21247,
+   22188,
+   23170,
+   24196,
+   25268,
+   26386,
+   27554,
+   28774,
+   30048,
+   31379
+  ]
+ },
+ "facts_tool": "/home/dev/bigint/libsbn_v4-mulmid/bench/runs/2026-10-25_mulmid-z/facts.sh",
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261025,
+ "budget_s": 3600,
+ "method_key": "mulmid-v4-fill-v4-1025l-w8",
+ "method_budget_s": 3600,
+ "tags": [
+  "v4-reference",
+  "mulmid"
+ ],
+ "oracle": "window",
+ "point_procs": 3,
+ "layouts": 8
+}
