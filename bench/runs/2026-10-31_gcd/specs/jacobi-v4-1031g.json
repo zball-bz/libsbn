@@ -1,0 +1,72 @@
+{
+  "name": "jacobi-v4-1031g",
+  "operations": [
+    "jacobi"
+  ],
+  "driver": "/home/dev/bigint/libsbn_v4-gcd/build/native/bench/perf_gcd_v4",
+  "impls": {
+    "v4.jacobi": {
+      "lib": "libsbn",
+      "ver": "v4-1031g",
+      "code": "fbbbd0576e5cd35b",
+      "desc": "libsbn v4, branch gcd ddd9b1e5 (code fbbbd0576e5cd35b): sbn4::jacobi; v4-1031f + each outer step as GMP's hgcd_reduce at the recursion level of its own size (was: every step in the first step's slots, later steps' products padded to the first's shape, no approximate HGCD at the top) + slot needs over the bound's shapes from 32768 limbs; the same code as v4-1031f to 1024 limbs (not re-timed)",
+      "arena": false,
+      "min": 1,
+      "max": 262144,
+      "model": [
+        [
+          1,
+          5e-08
+        ],
+        [
+          1024,
+          0.0004
+        ],
+        [
+          16384,
+          0.011
+        ],
+        [
+          65536,
+          0.052
+        ],
+        [
+          262144,
+          0.28
+        ],
+        [
+          1048576,
+          1.4
+        ]
+      ]
+    }
+  },
+  "modes": [
+    {
+      "mode": "fresh",
+      "protocol": "fresh_operation",
+      "workers": 1,
+      "cpuset": "w1",
+      "impls": [
+        "v4.jacobi"
+      ]
+    }
+  ],
+  "grid": {
+    "min": 1069,
+    "max": 262144,
+    "octave_steps": 16
+  },
+  "repeats": 3,
+  "harness": "perfrun-v2",
+  "seed": 20261017,
+  "budget_s": 900,
+  "method_key": "jacobi-v4-1031g",
+  "method_budget_s": 900,
+  "tags": [
+    "v4-gcd"
+  ],
+  "oracle": "residue",
+  "point_procs": 3,
+  "layouts": 8
+}

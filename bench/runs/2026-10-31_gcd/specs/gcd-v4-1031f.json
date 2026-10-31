@@ -1,0 +1,72 @@
+{
+ "name": "gcd-v4-1031f",
+ "operations": [
+  "gcd"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-gcd/build/native/bench/perf_gcd_v4",
+ "impls": {
+  "v4.gcd": {
+   "lib": "libsbn",
+   "ver": "v4-1031f",
+   "code": "40b485bae04793e0",
+   "desc": "libsbn v4, branch gcd ad610c51 (code 40b485bae04793e0): sbn4::gcd; v4-1031d + the HGCD's compositions and adjustments as dots on stored spectra (PQ16, both sides from 192 limbs, ring to 98304 limbs) + GMP's approximate HGCD for the first half from nodes of 256 limbs (matrix-only, applied on the minus ring by two ring dots); docs/design/gcd.md",
+   "arena": false,
+   "min": 1,
+   "max": 262144,
+   "model": [
+    [
+     1,
+     5e-08
+    ],
+    [
+     1024,
+     0.0004
+    ],
+    [
+     16384,
+     0.011
+    ],
+    [
+     65536,
+     0.052
+    ],
+    [
+     262144,
+     0.28
+    ],
+    [
+     1048576,
+     1.4
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1",
+   "impls": [
+    "v4.gcd"
+   ]
+  }
+ ],
+ "grid": {
+  "min": 1,
+  "max": 262144,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261017,
+ "budget_s": 900,
+ "method_key": "gcd-v4-1031f",
+ "method_budget_s": 900,
+ "tags": [
+  "v4-gcd"
+ ],
+ "oracle": "residue",
+ "point_procs": 3,
+ "layouts": 8
+}
