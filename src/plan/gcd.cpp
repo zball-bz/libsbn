@@ -268,6 +268,14 @@ struct engine {
     unsigned depths = 0;
     level lv[max_depth];
 
+    // A child level's room above half its parent's size: a second half absorbs its first half's shortfall, about a
+    // limb per approximate level below (hgcd: 2 n - 2 s - 1 limbs where the shortfall leaves n above 3n / 4).
+    static size_t slack(size_t c) noexcept {
+        size_t levels = 0;
+        while (c > (gcd_leaf << levels)) ++levels;
+        return levels ? 2 * (levels + 2) : 0;
+    }
+
     // levels false: no HGCD (the small methods' division steps and products alone). reduce_min 0: never.
     engine(const exec &ex, const mul_rule &r, size_t leaf_, size_t top, bool levels = true,
            size_t dot_min_ = gcd_dot_min, size_t reduce_min_ = gcd_reduce_min) noexcept
@@ -277,7 +285,7 @@ struct engine {
         for (;;) {
             SBN4_INVARIANT(depths < max_depth, "gcd: the recursion's depth");
             level &L = lv[depths++];
-            const size_t s = n / 2 + 1, c = n - n / 2;
+            const size_t s = n / 2 + 1, c = n - n / 2 + slack(n - n / 2);
             const bool pair = depths == 1;   // level 0: the outer loop's first step alone
             L.n = n;
             // The pair's adjustment by products and its first half by the HGCD: its dots and the ring on the whole pair
@@ -823,7 +831,11 @@ struct engine {
                 n = nn;
                 success = true;
             }
-            while (n > n2) {
+            // GMP steps down to n2 here; only as far as the second half's top part (2 n - 2 s - 1 limbs) needs to fit
+            // the child level: the second half absorbs the rest (its formula holds for any n), where each step is a
+            // pass over the whole node and an approximate first half falls short by about a limb per level below it
+            // (libsbn v3 src/gcd/middle.cpp: compensate instead of propagating; 2026-10-31).
+            while (n > n2 && 2 * n - 2 * s - 1 > lv[k + 1].n) {
                 nn = step(n, a, b, s, M, k, obs);
                 if (!nn) return success ? n : 0;
                 n = nn;
@@ -928,7 +940,7 @@ struct engine {
         const size_t n2 = (3 * n) / 4 + 1;
         size_t nn = reduce(a, b, n, n / 2, M, k, obs);
         if (nn) n = nn, success = true;
-        while (n > n2) {
+        while (n > n2 && 2 * n - 2 * s - 1 > lv[k + 1].n) {   // as hgcd's: the second half absorbs the rest
             nn = step(n, a, b, s, M, k, obs);
             if (!nn) return success;
             n = nn;
