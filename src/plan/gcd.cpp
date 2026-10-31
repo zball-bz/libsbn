@@ -47,6 +47,7 @@ see https://www.gnu.org/licenses/.  */
 #include "plan/div.hpp"
 #include "plan/spectrum.hpp"
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 
 namespace sbn4::plan {
@@ -341,6 +342,31 @@ void mac_tasks_run(void *ctx, unsigned rank, unsigned width) {
     for (unsigned i = rank; i < j.nd; i += width) ntt48_mac(*j.p, j.tables, j.r[i], j.a0[i], j.s0[i], j.a1[i], j.s1[i], w);
 }
 
+// ---- the leaves' matrix on a second rank (owner 2026-11-01, the GCD on threads: the serial leaves) ----
+// A leaf (an HGCD node of at most gcd_leaf limbs, its Lehmer steps) on a team: the caller computes each step's head and
+// reduces the pair, the team's second rank composes the leaf's matrix with the heads (mul_1, a third of a step) in order
+// from a queue of their word matrices. Every other update of that matrix (a division step's quotient) first waits for
+// the queue to empty. The leaf's products and divisions are of at most gcd_leaf limbs: on the caller alone.
+struct matrix;
+struct leaf_ring {
+    static constexpr unsigned cap = 64;
+    alignas(64) std::atomic<uint64_t> head{0};   // pushed (the caller)
+    alignas(64) std::atomic<uint64_t> tail{0};   // composed (the second rank)
+    alignas(64) std::atomic<uint32_t> stop{0};
+    alignas(64) word_matrix rec[cap];
+    matrix *M = nullptr;
+    void push(const word_matrix &H) noexcept {
+        const uint64_t h = head.load(std::memory_order_relaxed);
+        while (h - tail.load(std::memory_order_acquire) >= cap) __builtin_ia32_pause();
+        rec[h % cap] = H;
+        head.store(h + 1, std::memory_order_release);
+    }
+    void drain() const noexcept {
+        const uint64_t h = head.load(std::memory_order_relaxed);
+        while (tail.load(std::memory_order_acquire) != h) __builtin_ia32_pause();
+    }
+};
+
 struct engine {
     const exec &e;
     mul_rule rule;
@@ -589,8 +615,16 @@ struct engine {
 
     // ---- the matrices ----
 
-    // M = M H (a Lehmer head from the right): each row (x, y) <- (x h00 + y h10, x h01 + y h11).
+    // The leaf's queue while a leaf runs on two ranks (with_leaf_rank), else null.
+    mutable leaf_ring *ring = nullptr;
+
+    // M = M H (a Lehmer head from the right): each row (x, y) <- (x h00 + y h10, x h01 + y h11); a leaf's matrix on a
+    // team through its queue.
     void mul_1(matrix &M, const word_matrix &H) const noexcept {
+        if (ring && ring->M == &M) return ring->push(H);
+        mul_1_now(M, H);
+    }
+    static void mul_1_now(matrix &M, const word_matrix &H) noexcept {
         SBN4_INVARIANT(M.n + 1 <= M.cap, "gcd: a head's composition within the matrix");
         const size_t n = M.n + 1;
         for (unsigned i = 0; i < 2; ++i)
@@ -600,6 +634,7 @@ struct engine {
 
     // Column col += q column (1 - col) (GMP hgcd_matrix_update_q).
     void update_q(matrix &M, const limb *q, size_t qn, unsigned col, const slot &s) const noexcept {
+        if (ring && ring->M == &M) ring->drain();
         if (qn == 1) {
             const limb c0 = core::addmul_1(M.u[0][col], M.u[0][1 - col], M.n, q[0]);
             const limb c1 = core::addmul_1(M.u[1][col], M.u[1][1 - col], M.n, q[0]);
@@ -998,6 +1033,40 @@ struct engine {
         void found(const limb *, size_t, int, const limb *, size_t) const noexcept {}
     };
 
+    // body() (a leaf's steps on M) on the caller with M's compositions on the team's second rank, where there is one
+    // (and no leaf is running yet); else body() alone.
+    template <class F>
+    void with_leaf_rank(matrix &M, F &&body) const noexcept {
+        if (ring || rule.threads < 2 || !e.team.t || e.team.width < 2) return body();
+        leaf_ring r;
+        r.M = &M;
+        struct ctx {
+            leaf_ring *r;
+            F *body;
+        } c{&r, &body};
+        ring = &r;
+        team_fork(team_part(e.team, 0, 2), 1, [](void *p, unsigned part, team_view) {
+            auto &x = *static_cast<ctx *>(p);
+            if (part == 0) {
+                (*x.body)();
+                x.r->stop.store(1, std::memory_order_release);
+                return;
+            }
+            uint64_t t = 0;
+            for (;;) {
+                const uint64_t h = x.r->head.load(std::memory_order_acquire);
+                if (t == h) {
+                    if (x.r->stop.load(std::memory_order_acquire) && t == x.r->head.load(std::memory_order_acquire)) break;
+                    __builtin_ia32_pause();
+                    continue;
+                }
+                for (; t < h; ++t) mul_1_now(*x.r->M, x.r->rec[t % leaf_ring::cap]);
+                x.r->tail.store(t, std::memory_order_release);
+            }
+        }, &c);
+        ring = nullptr;
+    }
+
     // One step of the HGCD at depth k (GMP hgcd_step): a Lehmer head on the top two limbs, else subdiv.
     template <class Obs>
     size_t step(size_t n, limb *a, limb *b, size_t s, matrix &M, unsigned k, Obs obs) const noexcept {
@@ -1066,6 +1135,17 @@ struct engine {
                 }
             }
         }
+        if (n <= leaf) {   // a leaf (its matrix on the team's second rank where there is one)
+            with_leaf_rank(M, [&] {
+                for (;;) {
+                    nn = step(n, a, b, s, M, k, obs);
+                    if (!nn) break;
+                    n = nn;
+                    success = true;
+                }
+            });
+            return success ? n : 0;
+        }
         for (;;) {
             nn = step(n, a, b, s, M, k, obs);
             if (!nn) return success ? n : 0;
@@ -1109,6 +1189,10 @@ struct engine {
         size_t s = n / 2 + 1;
         bool success = false;
         if (n <= leaf || k + 1 >= depths) {
+            if (n <= leaf && !ring && rule.threads >= 2 && e.team.t && e.team.width >= 2) {
+                with_leaf_rank(M, [&] { success = appr(a, b, n, M, k, obs); });
+                return success;
+            }
             // Aim at 64 s - extra_bits bits; the low p limbs go when n <= 2 s - p (one bit for the truncation).
             unsigned extra_bits = 0;
             while (n > 2) {
