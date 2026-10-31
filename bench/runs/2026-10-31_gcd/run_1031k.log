@@ -1,0 +1,9 @@
+quiet after 120 s
+gcd-v4-1031k-mt try 1: 338cc05b-8265-4268-bcc1-b8cd255260e8 ok (hygiene: busy on a timing cpu at start: t3code 10%; busy on a timing cpu at start: herdr 10%)
+quiet after 220 s
+exgcd-v4-1031k-mt try 1: 8001ee42-86bd-47cc-b94f-ebc687f90374 ok (hygiene: busy on a timing cpu at start: t3code 10%)
+quiet after 120 s
+jacobi-v4-1031k-mt try 1: 60bc49c7-ea82-4e42-9869-fb7a74181229 ok (hygiene: ok)
+quiet after 15 s
+gcd-v4-1031k try 1: 12ffd38b-5e05-4cd0-9004-beeace3d2fbc ok (hygiene: p1 599 involuntary context switches; p2 604 involuntary context switches; p3 604 involuntary context switches; p4 571 involuntary context switches; p5 624 involuntary context switches; p6 583 involuntary context switches)
+== all done
