@@ -383,6 +383,18 @@
    ]
   },
   {
+   "name": "dot_gate",
+   "sources": [
+    {
+     "path": "tests/gate/dot_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
    "name": "spectrum_gate",
    "sources": [
     {

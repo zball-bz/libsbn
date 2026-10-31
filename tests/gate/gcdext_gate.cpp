@@ -3,7 +3,8 @@
 // tests/support/oracle's schoolbook products, g against the oracle's binary GCD, and GMP mpz_gcdext's bounds |x| <=
 // b / (2g), |y| <= a / (2g) (1 for the exceptions a = b, b = 2g, a = 2g), which make (x, y) unique. The Lehmer method
 // (to 768 limbs by default), the HGCD forced at small switches (leaf 4, 8, 16; finish 8..40), the default plan above
-// 768 limbs; random, common factors, Fibonacci neighbours, equal, near-equal, multiples, unbalanced either way, long
+// 768 limbs (and forced with the matrix products by dots from 16 limbs); random, common factors, Fibonacci
+// neighbours, equal, near-equal, multiples, unbalanced either way, long
 // quotients inside, powers of two; every want (x, y, both, neither: the wanted cofactors equal both's); frames of
 // exactly the quote at a PROT_NONE page; inputs preserved; the one call's zeros; on a team of 2..4 ranks the one-rank
 // cofactors.
@@ -171,16 +172,18 @@ static void make(unsigned kind, size_t n, size_t m, vec &a, vec &b) {
     a = trimmed(a), b = trimmed(b);
 }
 
+static size_t dots = gcd_dot_min;   // the forced plans' dots threshold
 static gcd_plan plan_of(size_t na, size_t nb, unsigned want, int forced, size_t leaf, size_t finish) {
     gcd_plan p{};
     const status st = forced < 0 ? gcdext_query(na, nb, want, mul_limits{}, p)
-                                 : gcdext_query_forced(na, nb, want, gcd_method(forced), leaf, finish, mul_limits{}, p);
+                                 : gcdext_query_forced(na, nb, want, gcd_method(forced), leaf, finish, mul_limits{}, p,
+                                                       default_tuning(), dots);
     CHECK(st.ok());
     if (st.ok() && p.frame_bytes) {
         gcd_plan q{};
         const status s = forced < 0 ? gcdext_query(na, nb, want, mul_limits{p.frame_bytes - 1, 1}, q)
                                     : gcdext_query_forced(na, nb, want, gcd_method(forced), leaf, finish,
-                                                          mul_limits{p.frame_bytes - 1, 1}, q);
+                                                          mul_limits{p.frame_bytes - 1, 1}, q, default_tuning(), dots);
         CHECK(s.c == code::insufficient && s.needed == p.frame_bytes);
     }
     return p;
@@ -261,6 +264,11 @@ int main() {
             case_of(b, a, 0, gcd_leaf, gcd_finish, true);
             if (n >= 9)
                 for (const auto &sw : switches) case_of(a, b, 1, sw[0], sw[1], true);
+            if (n >= 130) {   // the matrix products by dots from 16 limbs
+                dots = 16;
+                case_of(a, b, 1, 8, 16, true);
+                dots = gcd_dot_min;
+            }
         }
     const double t1 = gate::seconds();
     // The default plan above the Lehmer method; unbalanced either way.

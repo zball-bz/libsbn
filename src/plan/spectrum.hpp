@@ -70,6 +70,17 @@ status spectrum_query_on(core::pq16_shape s, const spectrum_use *uses, unsigned 
 status spectrum_query_ntt48_middle(uint64_t an, uint64_t bn, unsigned np, unsigned width, bool bailey,
                                    spectrum_plan &) noexcept;
 
+// The dot of two products on stored spectra (2026-10-31, docs/design/gcd.md: the HGCD's matrix products): r[0 .. rn) =
+// a0 b0 + a1 b1, a0 and a1 of at most the queried an limbs, b0 and b1 of at most bn, each stored by spectrum_forward;
+// rn <= an + bn + 1 (the sum's limbs). spectrum_query_dot: the cheapest admitted PQ16 shape whose ring holds an + bn + 1
+// limbs without a fold and whose envelope runs the sum (core::pq16_dot_admits on the shorter side); one rank;
+// unsupported where none. spectrum_dot: its scratch from e.stack (spectrum_dot_bytes, rewound); terms: the shorter
+// operand's limbs of the larger pair; consume: a0's and a1's storages are the work (no spectrum after; no copies).
+status spectrum_query_dot(uint64_t an, uint64_t bn, spectrum_plan &, const tuning &tu = default_tuning()) noexcept;
+uint64_t spectrum_dot_bytes(const spectrum_plan &, bool consume = false) noexcept;
+void spectrum_dot(const spectrum_plan &, const void *tables, const exec &e, core::limb *r, size_t rn, void *a0,
+                  const void *b0, void *a1, const void *b1, size_t terms, bool consume = false) noexcept;
+
 // True if the shape runs the use (the query's admission); deficit: the limbs it folds (0: none).
 bool spectrum_admits(core::pq16_shape, const spectrum_use &, uint64_t &deficit) noexcept;
 

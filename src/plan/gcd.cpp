@@ -44,6 +44,7 @@ see https://www.gnu.org/licenses/.  */
 #include "core/gcd/rows.hpp"
 #include "core/word.hpp"
 #include "plan/div.hpp"
+#include "plan/spectrum.hpp"
 #include <algorithm>
 #include <cstring>
 
@@ -103,10 +104,12 @@ limb sub(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noexcept {
 
 // ---- product slots ----
 
-// A product site: its shape bound (an x bn, either order) and the need of that shape's route.
+// A product site: its shape bound (an x bn, either order) and the need of that shape's route; where its products may
+// run as dots (engine::dot_room: a composition's or an adjustment's), their room, else 0.
 struct slot {
     size_t an = 0, bn = 0;
     mul_need need{};
+    uint64_t dot = 0;
 };
 
 slot slot_of(size_t an, size_t bn, const mul_rule &rule) noexcept {
@@ -184,11 +187,19 @@ uint64_t matrix_bytes(size_t cap) noexcept { return limbs_bytes(4 * cap); }
 
 constexpr unsigned max_depth = 40;
 
-// Depth k: nominal size n (a node there has at most n limbs), its slots.
+// Depth k: nominal size n (a node there has at most n limbs), its slots (the composition's dots' room for both
+// entries at the child's bound + 1/16: a composition is about that, 2026-10-31 profile; a larger one takes the
+// products).
 struct level {
     size_t n;
     slot adj1, adj2, upd, mul;
 };
+
+// The HGCD's matrix products by dots (one rank; both sides from gcd_dot_min limbs): the dot's ring at most gcd_dot_ring
+// limbs (above it the products' routes are as fast; compcost 2026-10-31). Not the outer loops' adjustment: its dots
+// gain under 1 % for half again the quote (2026-10-31 probe dot).
+constexpr uint64_t gcd_dot_ring = 32768;
+static_assert(sizeof(gcd_plan) == 48);
 
 // The no-op observer (the GCD and the extended GCD) and the Jacobi state's.
 using core::gcd::jacobi_observer;
@@ -198,12 +209,14 @@ struct engine {
     const exec &e;
     mul_rule rule;
     size_t leaf;
+    size_t dot_min;
     unsigned depths = 0;
     level lv[max_depth];
 
     // levels false: no HGCD (the small methods' division steps and products alone).
-    engine(const exec &ex, const mul_rule &r, size_t leaf_, size_t top, bool levels = true) noexcept
-        : e(ex), rule(r), leaf(leaf_) {
+    engine(const exec &ex, const mul_rule &r, size_t leaf_, size_t top, bool levels = true,
+           size_t dot_min_ = gcd_dot_min) noexcept
+        : e(ex), rule(r), leaf(leaf_), dot_min(dot_min_) {
         if (!levels) return;
         size_t n = top;
         for (;;) {
@@ -211,10 +224,11 @@ struct engine {
             level &L = lv[depths++];
             const size_t s = n / 2 + 1, c = n - n / 2;
             L.n = n;
-            L.adj1 = slot_of(n / 2, matrix_limbs(c), rule);
-            L.adj2 = slot_of(s > 2 ? s - 2 : 1, matrix_limbs(c), rule);
+            L.adj1 = adjust_slot(n / 2, matrix_limbs(c));
+            L.adj2 = adjust_slot(s > 2 ? s - 2 : 1, matrix_limbs(c));
             L.upd = slot_of(n > s ? n - s : 1, matrix_limbs(n), rule);
             L.mul = slot_of(matrix_limbs(n), matrix_limbs(c), rule);
+            L.mul.dot = dot_room(std::min(matrix_limbs(n), matrix_limbs(c) + matrix_limbs(c) / 16), matrix_limbs(c), true);
             if (n <= leaf) break;
             n = c;
         }
@@ -232,14 +246,47 @@ struct engine {
         const uint64_t update = result_bytes(lv[k].upd) + slot_bytes(lv[k].upd);
         return std::max(divide_bytes(n), limbs_bytes(n + 2) + update);
     }
-    static uint64_t adjust_bytes(const slot &s) noexcept { return 2 * result_bytes(s) + slot_bytes(s); }
-    static uint64_t mul_bytes(const slot &s) noexcept { return 3 * result_bytes(s) + slot_bytes(s); }
+    static uint64_t adjust_bytes(const slot &s) noexcept { return std::max(2 * result_bytes(s) + slot_bytes(s), s.dot); }
+    static uint64_t mul_bytes(const slot &s) noexcept { return std::max(3 * result_bytes(s) + slot_bytes(s), s.dot); }
+    // The composition by dots: the tables, M1's four spectra and a row's two, then a dot's scratch (the first copies).
+    static uint64_t compose_dot_bytes(const spectrum_plan &p) noexcept {
+        return take_bytes(p.table_bytes, 128) + 6 * take_bytes(p.spectrum_bytes) +
+               std::max(spectrum_dot_bytes(p), take_bytes(p.forward_bytes));
+    }
+    // The adjustment of an x bn by dots: the tables, four spectra, the two sums, a complement, a copy of a's low part,
+    // then a forward's or a consuming dot's scratch.
+    static uint64_t adjust_dot_bytes(const spectrum_plan &p, size_t an, size_t bn) noexcept {
+        return take_bytes(p.table_bytes, 128) + 4 * take_bytes(p.spectrum_bytes) + 2 * limbs_bytes(an + bn + 1) +
+               limbs_bytes(bn) + limbs_bytes(an) + std::max(spectrum_dot_bytes(p, true), take_bytes(p.forward_bytes));
+    }
+    // The dots' plan for an x bn: one rank, both sides from dot_min, the ring at most gcd_dot_ring.
+    bool dot_plan(size_t an, size_t bn, spectrum_plan &p) const noexcept {
+        return rule.threads <= 1 && std::min(an, bn) >= dot_min && an + bn < gcd_dot_ring &&
+               spectrum_query_dot(an, bn, p, *rule.tu).ok() && p.ring <= gcd_dot_ring;
+    }
+    // A site's dots' room for products of at most an x bn (scaled down to the ring's cap; 0: none). The execution runs
+    // the dots of its actual shape only when their bytes fit it.
+    uint64_t dot_room(size_t an, size_t bn, bool compose) const noexcept {
+        if (an + bn + 1 > gcd_dot_ring) {
+            const size_t b2 = size_t((gcd_dot_ring - 1) * uint64_t(bn) / (an + bn));
+            an = size_t(gcd_dot_ring - 1) - b2, bn = b2;
+        }
+        spectrum_plan p{};
+        if (!dot_plan(an, bn, p)) return 0;
+        return compose ? compose_dot_bytes(p) : adjust_dot_bytes(p, an, bn);
+    }
+    slot adjust_slot(size_t an, size_t bn) const noexcept {
+        slot s = slot_of(an, bn, rule);
+        s.dot = dot_room(an, bn, false);
+        return s;
+    }
+    uint64_t compose_bytes(const level &L) const noexcept { return mul_bytes(L.mul); }
     uint64_t node_bytes(unsigned k) const noexcept {
         const level &L = lv[k];
         if (L.n <= leaf || k + 1 >= depths) return step_bytes(k);
         const uint64_t child = node_bytes(k + 1);
         const uint64_t second = matrix_bytes(matrix_limbs(lv[k + 1].n)) +
-                                std::max({child, adjust_bytes(L.adj2), mul_bytes(L.mul)});
+                                std::max({child, adjust_bytes(L.adj2), compose_bytes(L)});
         return std::max({child, adjust_bytes(L.adj1), step_bytes(k), second});
     }
     uint64_t stack_need() const noexcept {
@@ -315,27 +362,104 @@ struct engine {
         M.n = n + 1;
     }
 
+    // M = M M1 by dots (spectrum_dot) on the plan for the entries' lengths, when it fits the room (else false: the
+    // products): M1's entries' spectra stored, each row's two forwarded, the row's two new entries the dots of that row
+    // with M1's columns (written over the row: its spectra hold it). Each spectrum's last dot consumes it: the first
+    // row's second dot its own, the second row's dots M1's.
+    bool mul_dot(matrix &M, const matrix &M1, uint64_t room) const noexcept {
+        spectrum_plan p{};
+        if (!room || !dot_plan(M.n, M1.n, p) || compose_dot_bytes(p) > room) return false;
+        const size_t k = M.n + M1.n;
+        SBN4_INVARIANT(k + 1 < M.cap && k + 1 <= p.ring, "gcd: a composed matrix within its room and the dot's ring");
+        frame_scope scope(e.stack);
+        const void *tables = spectrum_tables(p, e.stack);
+        void *s1[4], *sa[2];
+        for (auto &x : s1) x = e.stack.take(p.spectrum_bytes, 64);
+        for (auto &x : sa) x = e.stack.take(p.spectrum_bytes, 64);
+        for (unsigned j = 0; j < 4; ++j) spectrum_forward(p, tables, e, s1[j], M1.u[j / 2][j % 2], M1.n);
+        const size_t terms = std::min(M.n, M1.n);
+        spectrum_forward(p, tables, e, sa[0], M.u[0][0], M.n);
+        spectrum_forward(p, tables, e, sa[1], M.u[0][1], M.n);
+        spectrum_dot(p, tables, e, M.u[0][0], k + 1, sa[0], s1[0], sa[1], s1[2], terms);
+        spectrum_dot(p, tables, e, M.u[0][1], k + 1, sa[0], s1[1], sa[1], s1[3], terms, true);
+        spectrum_forward(p, tables, e, sa[0], M.u[1][0], M.n);
+        spectrum_forward(p, tables, e, sa[1], M.u[1][1], M.n);
+        spectrum_dot(p, tables, e, M.u[1][0], k + 1, s1[0], sa[0], s1[2], sa[1], terms, true);
+        spectrum_dot(p, tables, e, M.u[1][1], k + 1, s1[1], sa[0], s1[3], sa[1], terms, true);
+        size_t n = k;
+        for (unsigned j = 0; j < 3 && n; ++j)
+            if (!(M.u[0][0][n] | M.u[0][1][n] | M.u[1][0][n] | M.u[1][1][n])) --n;
+        M.n = n + 1;
+        return true;
+    }
+
+    // The adjustment below by dots, when the plan of p x M.n fits the room (else false): with m = M.n and the
+    // complements u01' = B^m - 1 - u01, u10' (m limbs), the unsigned dots X = u11 a_lo + u01' b_lo (= u11 a_lo -
+    // u01 b_lo + b_lo (B^m - 1)) and Y = u00 b_lo + u10' a_lo; a becomes its top B^p + X + b_lo - b_lo B^m, b its top
+    // B^p + Y + a_lo - a_lo B^m. a_lo's and b_lo's spectra stored, each entry's consumed by its dot. ah, bh: the
+    // carries above n limbs.
+    bool adjust_dot(const matrix &M, size_t n, limb *a, limb *b, size_t p, uint64_t room, limb &ah,
+                    limb &bh) const noexcept {
+        const size_t m = M.n;
+        spectrum_plan q{};
+        if (!room || !dot_plan(p, m, q) || adjust_dot_bytes(q, p, m) > room) return false;
+        frame_scope scope(e.stack);
+        const void *tables = spectrum_tables(q, e.stack);
+        void *sa = e.stack.take(q.spectrum_bytes, 64), *sb = e.stack.take(q.spectrum_bytes, 64);
+        void *s0 = e.stack.take(q.spectrum_bytes, 64), *s1 = e.stack.take(q.spectrum_bytes, 64);
+        limb *X = e.stack.take<limb>(p + m + 1), *Y = e.stack.take<limb>(p + m + 1);
+        limb *c = e.stack.take<limb>(m), *alo = e.stack.take<limb>(p);
+        const size_t terms = std::min(p, m);
+        spectrum_forward(q, tables, e, sa, a, p);
+        spectrum_forward(q, tables, e, sb, b, p);
+        spectrum_forward(q, tables, e, s0, M.u[1][1], m);
+        for (size_t i = 0; i < m; ++i) c[i] = ~M.u[0][1][i];
+        spectrum_forward(q, tables, e, s1, c, m);
+        spectrum_dot(q, tables, e, X, p + m + 1, s0, sa, s1, sb, terms, true);
+        spectrum_forward(q, tables, e, s0, M.u[0][0], m);
+        for (size_t i = 0; i < m; ++i) c[i] = ~M.u[1][0][i];
+        spectrum_forward(q, tables, e, s1, c, m);
+        spectrum_dot(q, tables, e, Y, p + m + 1, s0, sb, s1, sa, terms, true);
+        std::memcpy(alo, a, p * sizeof(limb));
+        std::memcpy(a, X, p * sizeof(limb));
+        ah = add(a + p, a + p, n - p, X + p, m + 1);
+        ah += add(a, a, n, b, p);
+        limb cy = sub(a + m, a + m, n - m, b, p);
+        SBN4_INVARIANT(cy <= ah, "gcd: an adjusted a stays nonnegative");
+        ah -= cy;
+        std::memcpy(b, Y, p * sizeof(limb));
+        bh = add(b + p, b + p, n - p, Y + p, m + 1);
+        bh += add(b, b, n, alo, p);
+        cy = sub(b + m, b + m, n - m, alo, p);
+        SBN4_INVARIANT(cy <= bh, "gcd: an adjusted b stays nonnegative");
+        bh -= cy;
+        return true;
+    }
+
     // (a; b) <- M^-1 (a; b) on n limbs whose top n - p are already reduced (GMP hgcd_matrix_adjust): the low p limbs
     // become u11 a - u01 b, u00 b - u10 a. The new length (a[n], b[n] written when it grows).
     size_t adjust(const matrix &M, size_t n, limb *a, limb *b, size_t p, const slot &s) const noexcept {
         SBN4_INVARIANT(p + M.n < n, "gcd: an adjustment's low part below the reduced top");
-        frame_scope scope(e.stack);
-        const size_t room = s.an + s.bn + 1;
-        limb *t0 = e.stack.take<limb>(room), *t1 = e.stack.take<limb>(room);
-        product(e, t0, a, p, M.u[1][1], M.n, s, rule);
-        product(e, t1, a, p, M.u[1][0], M.n, s, rule);
-        std::memcpy(a, t0, p * sizeof(limb));
-        limb ah = add(a + p, a + p, n - p, t0 + p, M.n);
-        product(e, t0, b, p, M.u[0][1], M.n, s, rule);
-        limb cy = sub(a, a, n, t0, p + M.n);
-        SBN4_INVARIANT(cy <= ah, "gcd: an adjusted a stays nonnegative");
-        ah -= cy;
-        product(e, t0, b, p, M.u[0][0], M.n, s, rule);
-        std::memcpy(b, t0, p * sizeof(limb));
-        limb bh = add(b + p, b + p, n - p, t0 + p, M.n);
-        cy = sub(b, b, n, t1, p + M.n);
-        SBN4_INVARIANT(cy <= bh, "gcd: an adjusted b stays nonnegative");
-        bh -= cy;
+        limb ah, bh;
+        if (!adjust_dot(M, n, a, b, p, s.dot, ah, bh)) {
+            frame_scope scope(e.stack);
+            const size_t room = s.an + s.bn + 1;
+            limb *t0 = e.stack.take<limb>(room), *t1 = e.stack.take<limb>(room);
+            product(e, t0, a, p, M.u[1][1], M.n, s, rule);
+            product(e, t1, a, p, M.u[1][0], M.n, s, rule);
+            std::memcpy(a, t0, p * sizeof(limb));
+            ah = add(a + p, a + p, n - p, t0 + p, M.n);
+            product(e, t0, b, p, M.u[0][1], M.n, s, rule);
+            limb cy = sub(a, a, n, t0, p + M.n);
+            SBN4_INVARIANT(cy <= ah, "gcd: an adjusted a stays nonnegative");
+            ah -= cy;
+            product(e, t0, b, p, M.u[0][0], M.n, s, rule);
+            std::memcpy(b, t0, p * sizeof(limb));
+            bh = add(b + p, b + p, n - p, t0 + p, M.n);
+            cy = sub(b, b, n, t1, p + M.n);
+            SBN4_INVARIANT(cy <= bh, "gcd: an adjusted b stays nonnegative");
+            bh -= cy;
+        }
         if (ah | bh) {
             a[n] = ah;
             b[n] = bh;
@@ -516,7 +640,7 @@ struct engine {
                 nn = hgcd(a + p2, b + p2, n - p2, M1, k + 1, obs);
                 if (nn) {
                     n = adjust(M1, p2 + nn, a, b, p2, lv[k].adj2);
-                    mul(M, M1, lv[k].mul);
+                    if (!mul_dot(M, M1, lv[k].mul.dot)) mul(M, M1, lv[k].mul);
                     success = true;
                 }
             }
@@ -593,13 +717,14 @@ uint64_t gcd_loop_bytes(const engine &g, const slot &adj, size_t N, size_t finis
 }  // namespace
 
 static status quote_gcd(size_t na, size_t nb, gcd_method m, size_t leaf, size_t finish, const mul_limits &lim,
-                        gcd_plan &out, const tuning &tu) noexcept {
+                        gcd_plan &out, const tuning &tu, size_t dot_min) noexcept {
     if (!na || !nb) return unsupported();
     gcd_plan p{};
     p.na = na, p.nb = nb;
     p.threads = lim.threads ? lim.threads : 1;
     p.leaf = uint16_t(leaf), p.finish = uint16_t(finish);
     p.method = uint8_t(m), p.kind = uint8_t(gcd_kind::gcd);
+    p.dot_min = uint32_t(std::min<size_t>(dot_min, UINT32_MAX));
     if (m == gcd_method::small) {
         if (std::max(na, nb) > gcd_small_max && std::min(na, nb) > 2) return unsupported();
         p.frame_bytes = limbs_bytes(core::gcd::small_work(na, nb));
@@ -608,7 +733,7 @@ static status quote_gcd(size_t na, size_t nb, gcd_method m, size_t leaf, size_t 
         const mul_rule rule = rule_of(p, tu);
         frame none;
         const exec ex{none};   // a query's engine: its exec is never used
-        const engine g(ex, rule, leaf, top);
+        const engine g(ex, rule, leaf, top, true, p.dot_min);
         const slot adj = slot_of(N / 2, matrix_limbs(top), rule);
         p.frame_bytes = 2 * limbs_bytes(N + 2) +
                         std::max(first_remainder_bytes(na, nb, p.threads, tu), gcd_loop_bytes(g, adj, N, finish));
@@ -621,13 +746,14 @@ static status quote_gcd(size_t na, size_t nb, gcd_method m, size_t leaf, size_t 
 
 status gcd_query(size_t na, size_t nb, const mul_limits &lim, gcd_plan &p, const tuning &tu) noexcept {
     const bool small = std::max(na, nb) <= gcd_small_max || std::min(na, nb) <= 2;
-    return quote_gcd(na, nb, small ? gcd_method::small : gcd_method::hgcd, gcd_leaf, gcd_finish, lim, p, tu);
+    return quote_gcd(na, nb, small ? gcd_method::small : gcd_method::hgcd, gcd_leaf, gcd_finish, lim, p, tu,
+                     gcd_dot_min);
 }
 
 status gcd_query_forced(size_t na, size_t nb, gcd_method m, size_t leaf, size_t finish, const mul_limits &lim,
-                        gcd_plan &p, const tuning &tu) noexcept {
+                        gcd_plan &p, const tuning &tu, size_t dot_min) noexcept {
     if (leaf < 4 || finish < 8 || finish > gcd_small_max || leaf > 0xffff) return unsupported();
-    return quote_gcd(na, nb, m, leaf, finish, lim, p, tu);
+    return quote_gcd(na, nb, m, leaf, finish, lim, p, tu, dot_min);
 }
 
 size_t gcd_execute(const gcd_plan &p, const exec &e, limb *g, const limb *a, const limb *b,
@@ -650,7 +776,7 @@ size_t gcd_execute(const gcd_plan &p, const exec &e, limb *g, const limb *a, con
     const size_t PN = std::min(p.na, p.nb), top = std::max<size_t>(PN - PN / 2, 1);
     limb *A = e.stack.take<limb>(PN + 2), *B = e.stack.take<limb>(PN + 2);
     const mul_rule rule = rule_of(p, tu);
-    const engine eng(e, rule, p.leaf, top);
+    const engine eng(e, rule, p.leaf, top, true, p.dot_min);
     const slot adj = slot_of(PN / 2, matrix_limbs(top), rule);
     std::memcpy(B, b, nb * sizeof(limb));
     if (na > nb) {
@@ -1180,20 +1306,21 @@ void put(signed_limbs *out, const limb *v, size_t n, bool negative) noexcept {
 }  // namespace
 
 static status quote_gcdext(size_t na, size_t nb, unsigned want, gcd_method m, size_t leaf, size_t finish,
-                           const mul_limits &lim, gcd_plan &out, const tuning &tu) noexcept {
+                           const mul_limits &lim, gcd_plan &out, const tuning &tu, size_t dot_min) noexcept {
     if (!na || !nb || want > 3) return unsupported();
     gcd_plan p{};
     p.na = na, p.nb = nb;
     p.threads = lim.threads ? lim.threads : 1;
     p.leaf = uint16_t(leaf), p.finish = uint16_t(m == gcd_method::small ? gcd_small_max : finish);
     p.method = uint8_t(m), p.kind = uint8_t(gcd_kind::gcdext), p.want = uint8_t(want);
+    p.dot_min = uint32_t(std::min<size_t>(dot_min, UINT32_MAX));
     const ext_shape o = ext_of(na, nb);
     if (m == gcd_method::small && o.N > gcd_small_max) return unsupported();
     const mul_rule rule = rule_of(p, tu);
     frame none;
     const exec ex{none};
     const bool small = m == gcd_method::small;
-    const engine g(ex, rule, leaf, o.top, !small);
+    const engine g(ex, rule, leaf, o.top, !small, p.dot_min);
     const ext_slots S = ext_slots_of(o, p.finish, rule, small);
     // The first quotient (kept for y when the operands differ in length), the pair, then the first remainder or the
     // pair's GCD, then y's product.
@@ -1215,13 +1342,13 @@ static status quote_gcdext(size_t na, size_t nb, unsigned want, gcd_method m, si
 status gcdext_query(size_t na, size_t nb, unsigned want, const mul_limits &lim, gcd_plan &p,
                     const tuning &tu) noexcept {
     return quote_gcdext(na, nb, want, std::min(na, nb) <= gcdext_small_max ? gcd_method::small : gcd_method::hgcd,
-                        gcd_leaf, gcdext_finish, lim, p, tu);
+                        gcd_leaf, gcdext_finish, lim, p, tu, gcd_dot_min);
 }
 
 status gcdext_query_forced(size_t na, size_t nb, unsigned want, gcd_method m, size_t leaf, size_t finish,
-                           const mul_limits &lim, gcd_plan &p, const tuning &tu) noexcept {
+                           const mul_limits &lim, gcd_plan &p, const tuning &tu, size_t dot_min) noexcept {
     if (leaf < 4 || finish < 8 || finish > gcd_small_max || leaf > 0xffff) return unsupported();
-    return quote_gcdext(na, nb, want, m, leaf, finish, lim, p, tu);
+    return quote_gcdext(na, nb, want, m, leaf, finish, lim, p, tu, dot_min);
 }
 
 size_t gcdext_execute(const gcd_plan &p, const exec &e, limb *g, signed_limbs *x, signed_limbs *y, const limb *a,
@@ -1238,7 +1365,7 @@ size_t gcdext_execute(const gcd_plan &p, const exec &e, limb *g, signed_limbs *x
     const ext_shape o = ext_of(p.na, p.nb);
     const mul_rule rule = rule_of(p, tu);
     const bool small = gcd_method(p.method) == gcd_method::small;
-    const engine E(e, rule, p.leaf, o.top, !small);
+    const engine E(e, rule, p.leaf, o.top, !small, p.dot_min);
     const ext_slots S = ext_slots_of(o, p.finish, rule, small);
     limb *q = na > nb ? f.take<limb>(o.L - o.N + 2) : nullptr;
     limb *A = f.take<limb>(o.N + 2), *B = f.take<limb>(o.N + 2);
@@ -1317,6 +1444,7 @@ status gcdext_one(const exec &e, limb *g, size_t &gn, signed_limbs *x, signed_li
         gcd_plan p{};
         p.na = na, p.nb = nb, p.threads = 1, p.leaf = uint16_t(gcd_leaf), p.finish = uint16_t(gcd_small_max);
         p.method = uint8_t(gcd_method::small), p.kind = uint8_t(gcd_kind::gcdext), p.want = uint8_t(want);
+        p.dot_min = uint32_t(gcd_dot_min);
         alignas(64) unsigned char room[gcdext_small_frame];
         frame f(room, sizeof room);
         p.frame_bytes = sizeof room;
@@ -1355,9 +1483,9 @@ uint64_t jacobi_extra_bytes(size_t na, size_t nn) noexcept { return na < nn ? li
 }  // namespace
 
 static status quote_jacobi(size_t na, size_t nn, gcd_method m, size_t leaf, size_t finish, const mul_limits &lim,
-                           gcd_plan &out, const tuning &tu) noexcept {
+                           gcd_plan &out, const tuning &tu, size_t dot_min) noexcept {
     gcd_plan p;
-    const status st = quote_gcd(na, nn, m, leaf, finish, mul_limits{0, lim.threads}, p, tu);
+    const status st = quote_gcd(na, nn, m, leaf, finish, mul_limits{0, lim.threads}, p, tu, dot_min);
     if (!st.ok()) return st;
     p.kind = uint8_t(gcd_kind::jacobi);
     p.frame_bytes += jacobi_extra_bytes(na, nn);
@@ -1368,13 +1496,14 @@ static status quote_jacobi(size_t na, size_t nn, gcd_method m, size_t leaf, size
 
 status jacobi_query(size_t na, size_t nn, const mul_limits &lim, gcd_plan &p, const tuning &tu) noexcept {
     const bool small = std::max(na, nn) <= gcd_small_max || std::min(na, nn) <= 2;
-    return quote_jacobi(na, nn, small ? gcd_method::small : gcd_method::hgcd, gcd_leaf, gcd_finish, lim, p, tu);
+    return quote_jacobi(na, nn, small ? gcd_method::small : gcd_method::hgcd, gcd_leaf, gcd_finish, lim, p, tu,
+                        gcd_dot_min);
 }
 
 status jacobi_query_forced(size_t na, size_t nn, gcd_method m, size_t leaf, size_t finish, const mul_limits &lim,
-                           gcd_plan &p, const tuning &tu) noexcept {
+                           gcd_plan &p, const tuning &tu, size_t dot_min) noexcept {
     if (leaf < 4 || finish < 8 || finish > gcd_small_max || leaf > 0xffff) return unsupported();
-    return quote_jacobi(na, nn, m, leaf, finish, lim, p, tu);
+    return quote_jacobi(na, nn, m, leaf, finish, lim, p, tu, dot_min);
 }
 
 int jacobi_execute(const gcd_plan &p, const exec &e, const limb *a, const limb *n, const tuning &tu) noexcept {
@@ -1417,7 +1546,7 @@ int jacobi_execute(const gcd_plan &p, const exec &e, const limb *a, const limb *
     if (!norm(A, N)) return N == 1 && B[0] == 1 ? 1 - 2 * int(sign) : 0;
     core::gcd::jacobi_state state = core::gcd::jacobi_state::initial(A[0], B[0], sign);
     const mul_rule rule = rule_of(p, tu);
-    const engine eng(e, rule, p.leaf, top);
+    const engine eng(e, rule, p.leaf, top, true, p.dot_min);
     const slot adj = slot_of(PN / 2, matrix_limbs(top), rule);
     size_t m = N;
     while (m > p.finish) {

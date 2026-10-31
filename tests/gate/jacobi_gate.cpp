@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The Jacobi symbol (plan/gcd.hpp jacobi_*, docs/design/gcd.md step 6): (a/n) against tests/support/oracle's binary
-// Jacobi with the HGCD forced at small switches (leaf 4, 8, 16; finish 8..40) and the small method: random, a sharing
+// Jacobi with the HGCD forced at small switches (leaf 4, 8, 16; finish 8..40; and the matrix products by dots from
+// 16 limbs) and the small method: random, a sharing
 // a factor with n (0), a = n, a = 0, n = 1, a longer than n, a shorter than n (its twos and reciprocity first), even
 // a, a negative numerator; above 1024 limbs the default plan by multiplicativity, (a b / n) = (a/n) (b/n), and
 // (a/n) = ((a mod n) / n), and forced and default plans agree; frames of exactly the quote at a PROT_NONE page; on a
@@ -62,16 +63,18 @@ static int run(const gcd_plan &p, const vec &a, const vec &n, team_view tv = {})
     CHECK(f.used() == 0 && f.peak() <= p.frame_bytes && a == a0 && n == n0);
     return j;
 }
+static size_t dots = gcd_dot_min;   // the forced plans' dots threshold
 static gcd_plan plan_of(size_t na, size_t nn, int forced, size_t leaf, size_t finish) {
     gcd_plan p{};
     const status st = forced < 0 ? jacobi_query(na, nn, mul_limits{}, p)
-                                 : jacobi_query_forced(na, nn, gcd_method(forced), leaf, finish, mul_limits{}, p);
+                                 : jacobi_query_forced(na, nn, gcd_method(forced), leaf, finish, mul_limits{}, p,
+                                                       default_tuning(), dots);
     CHECK(st.ok());
     if (st.ok() && p.frame_bytes) {
         gcd_plan q{};
         const status s = forced < 0 ? jacobi_query(na, nn, mul_limits{p.frame_bytes - 1, 1}, q)
                                     : jacobi_query_forced(na, nn, gcd_method(forced), leaf, finish,
-                                                          mul_limits{p.frame_bytes - 1, 1}, q);
+                                                          mul_limits{p.frame_bytes - 1, 1}, q, default_tuning(), dots);
         CHECK(s.c == code::insufficient && s.needed == p.frame_bytes);
     }
     return p;
@@ -169,6 +172,12 @@ int main() {
                 for (const auto &sw : switches)
                     CHECK_MSG(run(plan_of(a.size(), m.size(), 1, sw[0], sw[1]), a, m) == ref,
                               "forced %zu/%zu kind %u: %zu / %zu", sw[0], sw[1], kind, a.size(), m.size());
+                if (n >= 130) {   // the matrix products by dots from 16 limbs
+                    dots = 16;
+                    CHECK_MSG(run(plan_of(a.size(), m.size(), 1, 8, 16), a, m) == ref, "dots kind %u: %zu / %zu", kind,
+                              a.size(), m.size());
+                    dots = gcd_dot_min;
+                }
             }
     CHECK(zeros >= 20);
     const double t1 = gate::seconds();
