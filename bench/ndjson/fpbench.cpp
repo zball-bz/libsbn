@@ -26,6 +26,7 @@
 #if FPB_COMP
 #include "fpcomp.h"
 #endif
+#include "fpb_ext.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -60,6 +61,10 @@ FPB_V3REF fxr sbn3f_sqrt(limb *, const fx *, int64_t) noexcept;
 FPB_V3REF fxr sbn3f_rsqrt(limb *, const fx *, int64_t) noexcept;
 fxr fpb_nop(limb *, const fx *, int64_t) noexcept;
 fxr fpb_nop2(limb *, const fx *, const fx *, int64_t) noexcept;
+// An adapter's rows (fpb_ext.h): null when none is linked.
+[[gnu::weak]] const fpb_ext_row *fpb_ext_rows(int *count);
+[[gnu::weak]] bool fpb_ext_prepare(int op, int64_t k, const fx *a, const fx *b, const int64_t *leps, int slots, char *why,
+                                   size_t why_bytes);
 }
 asm(".text\n.p2align 6\n.globl fpb_nop\n.globl fpb_nop2\nfpb_nop:\nfpb_nop2:\n\txorl %eax, %eax\n\txorl %edx, %edx\n\tret\n");
 
@@ -126,6 +131,14 @@ int cop_of(Op op) {
     for (int i = 0; i < 6; ++i)
         if (!strcmp(s, comp_series[i])) return i;
     return -1;
+}
+// An external row of this series and operation (fpb_ext.h), else null.
+const fpb_ext_row *ext_of(const char *s, int op) {
+    int n = 0;
+    const fpb_ext_row *x = fpb_ext_rows ? fpb_ext_rows(&n) : nullptr;
+    for (int i = 0; i < n; ++i)
+        if (x[i].op == op && !strcmp(x[i].series, s)) return &x[i];
+    return nullptr;
 }
 const Row ROWS[] = {
     {"v4", ADD, nullptr, sbn4_fp_add, 1 << 30}, {"v4", SUB, nullptr, sbn4_fp_sub, 1 << 30},
@@ -288,6 +301,10 @@ void emit(const char *s, Op op, const char *mode, int64_t k, double cyc, double 
           double cost) {
     const bool lib = !strcmp(s, "v4") || !strcmp(s, "v3");
     std::printf("{\"t\":\"m\",\"s\":\"%s\",\"mode\":\"%s\",\"a\":{", s, mode);
+    if (const fpb_ext_row *x = ext_of(s, op))
+        std::printf("\"op\":\"%s\",\"lib\":\"%s\",\"ver\":\"%s\",\"code\":\"%s\",\"shape\":\"%s.same\"", method[op], x->lib,
+                    x->ver, x->code, op_name[op]);
+    else
 #if FPB_COMP
     if (const int c = comp_index(s); c >= 0)
         std::printf("\"op\":\"%s\",\"lib\":\"%s\",\"ver\":\"%s\",\"shape\":\"%s.same\"", method[op], comp_lib_label(c),
@@ -329,6 +346,12 @@ void emit(const char *s, Op op, const char *mode, int64_t k, double cyc, double 
     std::printf("],\"cost_s\":%.6f}\n", cost);
 }
 void emit_skip(const char *s, Op op, const char *mode, int64_t k, const char *why) {
+    if (const fpb_ext_row *x = ext_of(s, op)) {
+        std::printf("{\"t\":\"m\",\"s\":\"%s\",\"mode\":\"%s\",\"a\":{\"op\":\"%s\",\"lib\":\"%s\",\"ver\":\"%s\",\"code\":\"%s\","
+                    "\"shape\":\"%s.same\"},\"x\":[%lld],\"skip\":\"%s\"}\n",
+                    s, mode, method[op], x->lib, x->ver, x->code, op_name[op], (long long)k, why);
+        return;
+    }
     std::printf("{\"t\":\"m\",\"s\":\"%s\",\"mode\":\"%s\",\"a\":{\"op\":\"%s\",\"lib\":\"libsbn\",\"ver\":\"%s\",\"code\":\"%s\","
                 "\"shape\":\"%s.same\"},\"x\":[%lld],\"skip\":\"%s\"}\n",
                 s, mode, method[op], env_or(s[1] == '4' ? "V4_VER" : "V3_VER", s[1] == '4' ? "v4-fp" : "u52-head"),
@@ -474,6 +497,23 @@ void time_op(Pool &p, Op op, int64_t k, bool hot, bool cold) {
             if (hot) emit_skip(r.s, op, g_hot_mode, k, why.c_str());
             if (cold) emit_skip(r.s, op, "cold", k, why.c_str());
         }
+    }
+    std::vector<Row> ext_rows;   // this point's external rows (fpb_ext.h), prepared outside the timer
+    if (fpb_ext_rows) {
+        int n = 0;
+        const fpb_ext_row *x = fpb_ext_rows(&n);
+        for (int i = 0; i < n; ++i)
+            if (x[i].op == op && want_list("ROWS", x[i].series) && k <= x[i].kmax)
+                ext_rows.push_back(Row{x[i].series, op, x[i].f, x[i].f2, x[i].kmax});
+        char why[256] = "";
+        if (!ext_rows.empty() && fpb_ext_prepare && !fpb_ext_prepare(int(op), k, p.a, p.b, p.leps, P, why, sizeof why)) {
+            for (const Row &r : ext_rows) {
+                if (hot) emit_skip(r.s, op, g_hot_mode, k, why);
+                if (cold) emit_skip(r.s, op, "cold", k, why);
+            }
+            ext_rows.clear();
+        }
+        for (const Row &r : ext_rows) rows.push_back(&r);
     }
 #if FPB_COMP
     std::vector<Row> comp_rows;   // this point's competitors (fpcomp: the pool converted once, outside the timer)
