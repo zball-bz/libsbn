@@ -236,6 +236,17 @@
   ],
   "total_s": 1800.0
  },
+ "gcd-libsbn-pinned-mt-ext": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "gcd-libsbn-pinned-mt-ext",
+    "spent_s": 396.81,
+    "t": 1793452491.0200176
+   }
+  ],
+  "total_s": 1800.0
+ },
  "gcd-v4-1031d": {
   "runs": [
    {
@@ -331,6 +342,17 @@
     "spec": "gcd-v4-1031k-mt",
     "spent_s": 119.02,
     "t": 1793449566.7505429
+   }
+  ],
+  "total_s": 1800.0
+ },
+ "gcd-v4-1031k-mt-ext": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "gcd-v4-1031k-mt-ext",
+    "spent_s": 395.34,
+    "t": 1793452083.1904056
    }
   ],
   "total_s": 1800.0
