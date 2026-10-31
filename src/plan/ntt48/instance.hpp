@@ -220,7 +220,9 @@ bool geometry(const ntt48_plan &p, Plan &g) {
         return g.lgC == p.column_log && g.M2 == (size_t(1) << p.row_log);
     }
     const size_t bn = p.square ? p.an : p.bn;
-    if (p.flat && p.ring) return plan_flat(g, ARM_CYC, p.an, bn, p.trunk_bits, 0, 0, (size_t(1) << p.row_log) * p.trunk_bits / 8);
+    if (p.flat && p.ring)
+        return plan_flat(g, ARM_CYC, p.an, bn, p.trunk_bits, p.mac ? mac_terms(p.an, bn, p.trunk_bits) : 0, 0,
+                         (size_t(1) << p.row_log) * p.trunk_bits / 8);
     if (p.flat) return plan_flat(g, ARM_LIN, p.an, bn, p.trunk_bits, p.mac ? mac_terms(p.an, bn, p.trunk_bits) : 0);
     const int outer = p.column_log + p.row_log;
     if (!plan_make(g, ARM_LIN, p.an, bn, p.trunk_bits, 8, outer, p.row_log, 8, 0, 0, 0, 1, 0)) return false;
@@ -529,7 +531,8 @@ void flat_team_rank(void *ptr, unsigned w, unsigned) {
 // forced: -1 the rule's default (Flat while each operand is at most 2^19 limbs), 0 Bailey,
 // 1 Flat (offline candidate measurement, contract 05); 64 + l: the Flat ring of 2^l slots (fold-back,
 // ntt48_query_fold): P mod (2^(64c) - 1), c = 2^l T / 8 limbs, an, bn <= c, full length. 34: the linear Flat plan of a
-// two-term dot (ntt48_query_mac), the widest trunk whose CRT range holds twice the terms.
+// two-term dot (ntt48_query_mac), the widest trunk whose CRT range holds twice the terms; 96 + l: the same on the Flat
+// ring of 2^l slots (ntt48_query_mac_ring).
 bool query_middle(size_t an, size_t bn, ntt48_plan &p, uint32_t *limit, unsigned width, bool bailey);
 
 bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, int forced, unsigned width) {
@@ -537,7 +540,8 @@ bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, in
     std::memset(&p, 0, sizeof p);
     if (square) bn = an;
     p.an = an; p.bn = bn; p.np = uint8_t(PN); p.square = square;
-    const bool mac = forced == 34 && !square;
+    const bool mac = (forced == 34 || forced >= 96) && !square;
+    const int ring_log = forced >= 96 ? forced - 96 : forced >= 64 ? forced - 64 : -1;
     p.flat = forced < 0 ? std::max(an, bn) <= (size_t(1) << 19) : forced == 1 || mac || forced >= 64;
     p.mac = mac;
     int T = mac ? mac_T(an, bn) : plan_T_auto(an, bn);
@@ -547,9 +551,12 @@ bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, in
 #endif
     if (!plan_T_ok(T, (an * 64 + size_t(T) - 1) / size_t(T), (bn * 64 + size_t(T) - 1) / size_t(T))) { *limit = ntt48_limit_crt; return false; }
     Plan g{};
-    if (forced >= 64) {
-        const size_t rn = (size_t(1) << (forced - 64)) * size_t(T) / 8;
-        if (an > rn || bn > rn || !plan_flat(g, ARM_CYC, an, bn, T, 0, 0, rn)) { *limit = ntt48_limit_root_order; return false; }
+    if (ring_log >= 0) {
+        const size_t rn = (size_t(1) << ring_log) * size_t(T) / 8;
+        if (an > rn || bn > rn || !plan_flat(g, ARM_CYC, an, bn, T, mac ? mac_terms(an, bn, T) : 0, 0, rn)) {
+            *limit = ntt48_limit_root_order;
+            return false;
+        }
         p.ring = 1;
     }
     if (p.flat && !p.ring) {
@@ -1177,7 +1184,8 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
 // padded), as packed 48-byte slots: PN planes of lbw slots, each 64-byte aligned. 0: the plan has none (Bailey, not a
 // middle product).
 // A plan whose short side can be stored: a middle plan, or a linear Flat product (not a square, not a ring).
-bool storable(const ntt48_plan &p) { return p.middle || (p.flat && !p.square && !p.ring); }
+// A two-term dot's plan, a ring's too (its operands' spectra are stored).
+bool storable(const ntt48_plan &p) { return p.middle || (p.flat && !p.square && (!p.ring || p.mac)); }
 
 size_t middle_spectrum_bytes(const ntt48_plan &p) {
     Plan g{};
@@ -1317,11 +1325,11 @@ void middle_forward(const ntt48_plan &p, const void *tables, void *storage, cons
 
 // The two-term dot (v3's MAC2): per prime flat_product_fn<3> with both stored spectra in the a slots (packed, as
 // middle_forward stores them) and a0, a1 decoded in the b slots, the two pointwise products summed, one inverse; then
-// the linear emit, on the caller alone.
+// the emit (a ring's carry out of 2^(64c) wrapped), on the caller alone.
 void mac(const ntt48_plan &p, const void *tables, core::limb *r, const core::limb *a0, const void *s0,
          const core::limb *a1, const void *s1, void *work) {
     Plan g{};
-    SBN4_INVARIANT(p.mac && p.flat && !p.ring && !p.middle && geometry(p, g), "ntt48 mac: a linear Flat plan of two terms");
+    SBN4_INVARIANT(p.mac && p.flat && !p.middle && geometry(p, g), "ntt48 mac: a Flat plan of two terms");
     const auto &t = *static_cast<const Tables *>(tables);
     const layout l = work_layout(p, g);
     auto *base = static_cast<uint8_t *>(work);
@@ -1358,6 +1366,7 @@ void mac(const ntt48_plan &p, const void *tables, core::limb *r, const core::lim
     };
     run(0, uint64_t(tasks), 1, false, emit, &e, worker);
     emit_join(e);
+    if (g.ring_rn) fold_cyc(r, g.ring_rn, tail, g.nl - g.outcap);
 }
 
 }  // namespace sbn4::ntt48::SBN4_P48_NS

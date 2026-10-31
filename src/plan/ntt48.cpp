@@ -232,6 +232,29 @@ status ntt48_query_mac(size_t an, size_t bn, unsigned np, ntt48_plan &out) noexc
     return s;
 }
 
+status ntt48_query_mac_ring(size_t an, size_t bn, size_t min_ring, unsigned np, ntt48_plan &out) noexcept {
+    uint32_t limit = ntt48_limit_root_order;
+    if (np >= 4 && np <= 10 && an >= 1 && bn >= 1 && min_ring >= an && min_ring >= bn) {
+        int l = 4;   // T <= 232 bits: a ring of 2^l slots holds at most 29 * 2^l limbs
+        while (l < 26 && (size_t(29) << l) < min_ring) ++l;
+        for (; l <= 26; ++l) {
+            ntt48_plan p;
+            if (!of(np).query(an, bn, false, p, &limit, 96 + l, 1)) {
+                if (limit == ntt48_limit_crt) break;
+                continue;   // the ring is below an operand (the next one doubles), or beyond the Flat length
+            }
+            if (ntt48_ring_limbs(p) < min_ring) continue;
+            out = p;
+            return ok_status();
+        }
+    }
+    status s;
+    s.c = code::unsupported;
+    s.about = subject::size_limit;
+    s.value = limit;
+    return s;
+}
+
 uint64_t ntt48_team_handover(unsigned threads, bool square) noexcept {
     if (threads < 2) return UINT64_MAX;
     unsigned c = 0;

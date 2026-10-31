@@ -8,7 +8,8 @@
 // sweep admits it, a full-ring a by b of half the ring (or the range's end) and a third, against the products folded
 // mod B^c - 1, both modes; spectrum_query_dot_ring over a sweep. NTT48's two-term dot (ntt48_mac): each prime count's
 // plan over the GCD's top shapes, the b's with a zero top limb (the sum below B^(an + bn)), all ones and random,
-// against two products and an addition; the stored spectra unchanged.
+// against two products and an addition; the stored spectra unchanged; on its rings (ntt48_query_mac_ring: the GCD's
+// application, a folded pair by matrix entries) against the sum folded mod B^c - 1.
 #include "api/mul.hpp"
 #include "core/pq16.hpp"
 #include "gen/pq16_envelope.hpp"
@@ -177,6 +178,54 @@ static void run_mac(const ntt48_plan &p, bool ones) {
     ++macs;
 }
 
+// The same on a ring plan: a's of p.an limbs, b's of p.bn (the stored side), (a0 b0 + a1 b1) mod B^c - 1.
+static unsigned mac_rings = 0;
+static void run_mac_ring(const ntt48_plan &p, bool ones) {
+    const size_t an = p.an, bn = p.bn, c = ntt48_ring_limbs(p);
+    vec a0(an), a1(an), b0(bn), b1(bn);
+    for (vec *v : {&a0, &a1, &b0, &b1})
+        for (auto &x : *v) x = ones ? ~limb(0) : R();
+    frame f(scratch.data(), scratch.size());
+    frame tf(f.take(p.table_bytes), p.table_bytes);
+    const void *tables = ntt48_prepare(p, tf);
+    void *work = f.take(p.work_bytes, std::max<uint64_t>(p.work_alignment, 64));
+    const size_t sb = ntt48_spectrum_bytes(p);
+    std::vector<uint8_t> st(2 * sb);
+    ntt48_forward(p, tables, st.data(), b0.data(), work);
+    ntt48_forward(p, tables, st.data() + sb, b1.data(), work);
+    limb *out = f.take<limb>(c + 1);
+    out[c] = 0x5a5a5a5a5a5a5a5aull;
+    ntt48_mac(p, tables, out, a0.data(), st.data(), a1.data(), st.data() + sb, work);
+    vec r(out, out + c + 1);
+    vec x = product(a0, b0), y = product(a1, b1), z(c, 0);
+    x.push_back(0), y.push_back(0);
+    limb carry = 0;
+    for (size_t i = 0; i < x.size(); ++i) {
+        const limb t = x[i] + carry;
+        carry = t < carry;
+        x[i] = t + y[i];
+        carry += x[i] < t;
+    }
+    for (size_t i = 0; i < x.size(); ++i) {   // fold: z += x[i] B^(i mod c), end-around
+        size_t j = i % c;
+        limb v = x[i];
+        while (v) {
+            const limb t = z[j] + v;
+            v = t < v;
+            z[j] = t;
+            if (++j == c) j = 0;
+        }
+    }
+    auto canonical = [&](limb *w) {
+        if (std::all_of(w, w + c, [](limb q) { return q == ~limb(0); })) std::fill(w, w + c, 0);
+    };
+    canonical(z.data());
+    canonical(r.data());
+    CHECK_MSG(std::equal(z.begin(), z.end(), r.begin()) && r[c] == 0x5a5a5a5a5a5a5a5aull,
+              "ntt48 ring mac np %u T %u c %zu: %zu x %zu %s", p.np, p.trunk_bits, c, an, bn, ones ? "ones" : "random");
+    ++mac_rings;
+}
+
 // The longest n <= cap the shape runs as a dot of n x m (m = n or n / 2).
 static size_t longest(core::pq16_shape s, size_t ring, bool half) {
     size_t n = half ? (2 * (ring - 1)) / 3 : (ring - 1) / 2;
@@ -273,8 +322,22 @@ int main() {
             }
     }
     CHECK(mac_plans >= 12);
+    // Its rings: the GCD's application, the folded pair (the stored side, up to the ring) by the matrix entries.
+    unsigned mac_ring_plans = 0;
+    for (size_t n : {40000, 98305, 200000}) {
+        if (slow && n > 40000) break;
+        for (unsigned np = 5; np <= 9; np += 2) {
+            ntt48_plan p{};
+            if (!ntt48_query_mac_ring(n / 4 + 3, n, n + 1, np, p).ok()) continue;
+            CHECK(p.mac && p.ring && ntt48_ring_limbs(p) >= n + 1);
+            ++mac_ring_plans;
+            run_mac_ring(p, (np & 2) != 0);
+            if (!slow && n <= 98305) run_mac_ring(p, (np & 2) == 0);
+        }
+    }
+    CHECK(mac_ring_plans >= (slow ? 2u : 4u));   // slow: n = 40000 alone (three prime counts)
     std::printf("dot_gate: %u shapes, %u dots, %u queried sizes; ring %u shapes, %u dots, %u queried; ntt48 %u plans, "
-                "%u dots; %.2f s\n", shapes, sums, found, ring_shapes, rings, ring_found, mac_plans, macs,
-                gate::seconds() - t0);
+                "%u dots, rings %u plans, %u dots; %.2f s\n", shapes, sums, found, ring_shapes, rings, ring_found, mac_plans,
+                macs, mac_ring_plans, mac_rings, gate::seconds() - t0);
     return gate::finish("dot_gate");
 }
