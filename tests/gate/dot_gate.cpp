@@ -15,7 +15,9 @@
 #include "gen/pq16_envelope.hpp"
 #include "plan/spectrum.hpp"
 #include "support/gate.hpp"
+#include "team/team.hpp"
 #include <algorithm>
+#include <sched.h>
 #include <cstring>
 #include <sys/mman.h>
 #include <utility>
@@ -145,7 +147,7 @@ static void run_ring(const spectrum_plan &p, size_t an, size_t bn, bool ones) {
 
 // NTT48's two-term dot on the plan p: a's of p.an limbs, b's of p.bn with a zero top limb, all ones or random.
 static unsigned macs = 0;
-static void run_mac(const ntt48_plan &p, bool ones) {
+static void run_mac(const ntt48_plan &p, bool ones, team_view tv = {}) {
     const size_t an = p.an, bn = p.bn;
     vec a0(an), a1(an), b0(bn), b1(bn);
     for (vec *v : {&a0, &a1, &b0, &b1})
@@ -153,17 +155,17 @@ static void run_mac(const ntt48_plan &p, bool ones) {
     b0[bn - 1] = b1[bn - 1] = 0;
     frame f(scratch.data(), scratch.size());
     frame tf(f.take(p.table_bytes), p.table_bytes);
-    const void *tables = ntt48_prepare(p, tf);
+    const void *tables = ntt48_prepare(p, tf, tv);
     void *work = f.take(p.work_bytes, std::max<uint64_t>(p.work_alignment, 64));
     const size_t sb = ntt48_spectrum_bytes(p);
     CHECK(sb > 0);
     std::vector<uint8_t> st(2 * sb);
-    ntt48_forward(p, tables, st.data(), b0.data(), work);
-    ntt48_forward(p, tables, st.data() + sb, b1.data(), work);
+    ntt48_forward(p, tables, st.data(), b0.data(), work, tv);
+    ntt48_forward(p, tables, st.data() + sb, b1.data(), work, tv);
     const std::vector<uint8_t> before = st;
     limb *out = f.take<limb>(an + bn + 1);
     out[an + bn] = 0x5a5a5a5a5a5a5a5aull;
-    ntt48_mac(p, tables, out, a0.data(), st.data(), a1.data(), st.data() + sb, work);
+    ntt48_mac(p, tables, out, a0.data(), st.data(), a1.data(), st.data() + sb, work, tv);
     const vec r(out, out + an + bn + 1);   // out on the scratch the products below take
     vec ref = product(a0, b0), t = product(a1, b1);
     limb c = 0;
@@ -322,6 +324,41 @@ int main() {
             }
     }
     CHECK(mac_plans >= 12);
+    // The two-term dot on a team of up to four ranks (the process's CPUs, the caller on the first): the GCD's top levels.
+    {
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        std::vector<int> cpus;
+        if (sched_getaffinity(0, sizeof set, &set) == 0)
+            for (int c = 0; c < CPU_SETSIZE && cpus.size() < 4; ++c)
+                if (CPU_ISSET(c, &set)) cpus.push_back(c);
+        if (cpus.size() >= 2) {
+            cpu_set_t self;
+            CPU_ZERO(&self);
+            CPU_SET(cpus[0], &self);
+            CHECK(sched_setaffinity(0, sizeof self, &self) == 0);
+            team_options to;
+            to.cpus = cpus.data();
+            to.width = unsigned(cpus.size());
+            std::vector<uint8_t> store(team_storage_bytes(to));
+            team *t = nullptr;
+            CHECK(team_prepare(&t, to, store.data(), store.size()).ok());
+            unsigned team_macs = 0;
+            for (size_t m : {24577, 49153}) {
+                if (slow && m > 24577) break;
+                for (unsigned np : {5u, 8u}) {
+                    ntt48_plan p{};
+                    if (!ntt48_query_mac(m, m + 1, np, p, to.width).ok()) continue;
+                    CHECK(p.mac && p.width == to.width);
+                    run_mac(p, false, team_all(t));
+                    ++team_macs;
+                }
+            }
+            CHECK(team_macs >= 2);
+            team_destroy(t);
+            CHECK(sched_setaffinity(0, sizeof set, &set) == 0);
+        }
+    }
     // Its rings: the GCD's application, the folded pair (the stored side, up to the ring) by the matrix entries.
     unsigned mac_ring_plans = 0;
     for (size_t n : {40000, 98305, 200000}) {

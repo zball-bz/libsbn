@@ -123,16 +123,18 @@ void ntt48_apply(const ntt48_plan &, const void *tables, core::limb *r, const co
                  void *work, team_view team = {}) noexcept;
 
 // The two-term dot (libsbn v3's MAC2, the Flat recipe's fourth kind): a linear Flat plan of np primes whose CRT range
-// holds twice the product's terms (the widest such trunk), on the caller alone. Unsupported where none fits.
-status ntt48_query_mac(size_t an, size_t bn, unsigned np, ntt48_plan &) noexcept;
+// holds twice the product's terms (the widest such trunk); width > 1: on up to that many ranks of a team (each rank
+// a work span; the primes' products, then the emit's chunks, claimed by the ranks as a Flat product's on a team).
+// Unsupported where none fits.
+status ntt48_query_mac(size_t an, size_t bn, unsigned np, ntt48_plan &, unsigned width = 1) noexcept;
 // The same on the Flat ring of the smallest 2^l slots with c >= min_ring limbs (min_ring >= an, bn):
 // (a0 b0 + a1 b1) mod (2^(64c) - 1).
-status ntt48_query_mac_ring(size_t an, size_t bn, size_t min_ring, unsigned np, ntt48_plan &) noexcept;
+status ntt48_query_mac_ring(size_t an, size_t bn, size_t min_ring, unsigned np, ntt48_plan &, unsigned width = 1) noexcept;
 // r[0 .. an + bn) = a0 b0 + a1 b1 for the stored spectra s0, s1 of b0, b1 (ntt48_forward of this plan, bn limbs) and
 // a0, a1 of an limbs; the sum below B^(an + bn). A ring plan's r: c = ntt48_ring_limbs limbs, the sum mod B^c - 1 (not
 // necessarily canonical). Per prime both pointwise products summed, one inverse, one emit. r 64-byte aligned, disjoint
 // from the operands and the work; work as an execution's.
 void ntt48_mac(const ntt48_plan &, const void *tables, core::limb *r, const core::limb *a0, const void *s0,
-               const core::limb *a1, const void *s1, void *work) noexcept;
+               const core::limb *a1, const void *s1, void *work, team_view team = {}) noexcept;
 
 }  // namespace sbn4::plan

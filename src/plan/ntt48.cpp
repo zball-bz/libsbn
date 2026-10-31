@@ -31,7 +31,7 @@ struct instance {
     size_t (*middle_spectrum_bytes)(const ntt48_plan &);
     void (*middle_forward)(const ntt48_plan &, const void *, void *, const core::limb *, void *, team_view);
     void (*mac)(const ntt48_plan &, const void *, core::limb *, const core::limb *, const void *, const core::limb *,
-                const void *, void *);
+                const void *, void *, team_view);
 };
 #define SBN4_NTT48_ENTRY(N)                                                                                            \
     {ntt48::p48_np##N::query, ntt48::p48_np##N::volume, ntt48::p48_np##N::prepare, ntt48::p48_np##N::execute,           \
@@ -222,9 +222,10 @@ status ntt48_query_middle(size_t an, size_t bn, unsigned np, ntt48_plan &out, un
     return s;
 }
 
-status ntt48_query_mac(size_t an, size_t bn, unsigned np, ntt48_plan &out) noexcept {
+status ntt48_query_mac(size_t an, size_t bn, unsigned np, ntt48_plan &out, unsigned width) noexcept {
     uint32_t limit = ntt48_limit_root_order;
-    if (np >= 4 && np <= 10 && an >= 1 && bn >= 1 && of(np).query(an, bn, false, out, &limit, 34, 1)) return ok_status();
+    if (np >= 4 && np <= 10 && an >= 1 && bn >= 1 && of(np).query(an, bn, false, out, &limit, 34, width ? width : 1))
+        return ok_status();
     status s;
     s.c = code::unsupported;
     s.about = subject::size_limit;
@@ -232,14 +233,14 @@ status ntt48_query_mac(size_t an, size_t bn, unsigned np, ntt48_plan &out) noexc
     return s;
 }
 
-status ntt48_query_mac_ring(size_t an, size_t bn, size_t min_ring, unsigned np, ntt48_plan &out) noexcept {
+status ntt48_query_mac_ring(size_t an, size_t bn, size_t min_ring, unsigned np, ntt48_plan &out, unsigned width) noexcept {
     uint32_t limit = ntt48_limit_root_order;
     if (np >= 4 && np <= 10 && an >= 1 && bn >= 1 && min_ring >= an && min_ring >= bn) {
         int l = 4;   // T <= 232 bits: a ring of 2^l slots holds at most 29 * 2^l limbs
         while (l < 26 && (size_t(29) << l) < min_ring) ++l;
         for (; l <= 26; ++l) {
             ntt48_plan p;
-            if (!of(np).query(an, bn, false, p, &limit, 96 + l, 1)) {
+            if (!of(np).query(an, bn, false, p, &limit, 96 + l, width ? width : 1)) {
                 if (limit == ntt48_limit_crt) break;
                 continue;   // the ring is below an operand (the next one doubles), or beyond the Flat length
             }
@@ -288,9 +289,9 @@ void ntt48_apply(const ntt48_plan &p, const void *tables, core::limb *r, const c
 }
 
 void ntt48_mac(const ntt48_plan &p, const void *tables, core::limb *r, const core::limb *a0, const void *s0,
-               const core::limb *a1, const void *s1, void *work) noexcept {
+               const core::limb *a1, const void *s1, void *work, team_view team) noexcept {
     SBN4_REQUIRE(p.mac && (uintptr_t(r) & 63) == 0, "ntt48_mac: a two-term plan, r 64-byte aligned");
-    of(p.np).mac(p, tables, r, a0, s0, a1, s1, work);
+    of(p.np).mac(p, tables, r, a0, s0, a1, s1, work, team);
 }
 
 }  // namespace sbn4::plan

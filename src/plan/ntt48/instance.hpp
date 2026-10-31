@@ -1327,7 +1327,7 @@ void middle_forward(const ntt48_plan &p, const void *tables, void *storage, cons
 // middle_forward stores them) and a0, a1 decoded in the b slots, the two pointwise products summed, one inverse; then
 // the emit (a ring's carry out of 2^(64c) wrapped), on the caller alone.
 void mac(const ntt48_plan &p, const void *tables, core::limb *r, const core::limb *a0, const void *s0,
-         const core::limb *a1, const void *s1, void *work) {
+         const core::limb *a1, const void *s1, void *work, team_view team) {
     Plan g{};
     SBN4_INVARIANT(p.mac && p.flat && !p.middle && geometry(p, g), "ntt48 mac: a Flat plan of two terms");
     const auto &t = *static_cast<const Tables *>(tables);
@@ -1353,6 +1353,28 @@ void mac(const ntt48_plan &p, const void *tables, core::limb *r, const core::lim
     }
     for (unsigned k = 0; k < PN; ++k) c.output[k] = planes[k];
     auto fn = t.scaled ? flat_product_fn<3, true> : flat_product_fn<3, false>;
+    if (const unsigned fw = std::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1); fw > 1) {
+        // on a team (2026-11-01, the GCD's top levels): the ranks claim the primes' products, then the emit's chunks
+        EmitCtx e{};
+        e.pl = &g; e.PS = t.primes; e.G = &t.garner; e.rp = r; e.tail = tail; e.spill = spill;
+        e.och = emit_och(g, p);
+        e.nch = int((g.ntp + e.och - 1) / e.och); e.EK = &t.emit.EK; e.RG = &t.emit.RG; e.reversed = 0; e.vlim = g.Zw;
+        for (unsigned k = 0; k < PN; ++k) e.plane[k] = planes[k];
+        EmitMap map;
+        e.map = &map;
+        FlatTeamRun s{};
+        s.view = team_part(team, 0, fw);
+        s.spans = base + l.worker_at;
+        s.span = l.per_worker;
+        s.c = &c;
+        s.product = fn;
+        s.e = &e;
+        s.tasks = uint64_t(emit_tasks(map, g, e.nch, 0));
+        team_run(s.view, flat_team_rank, &s);
+        emit_join(e);
+        if (g.ring_rn) fold_cyc(r, g.ring_rn, tail, g.nl - g.outcap);
+        return;
+    }
     run(0, PN, 1, false, fn, &c, worker);
     EmitCtx e{};
     e.pl = &g; e.PS = t.primes; e.G = &t.garner; e.rp = r; e.tail = tail; e.spill = spill;

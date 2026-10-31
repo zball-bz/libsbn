@@ -225,7 +225,7 @@ struct level {
 // limbs, about where the admitted PQ16 dot shapes end (32768 instead: gcd 524288 1.09 of v3, not 1.04; the quote
 // 67 B/limb, not 77; 2026-10-31). Not the outer loops' adjustment: its dots gain under 1 % for half again the quote.
 constexpr uint64_t gcd_dot_ring = 98304;
-// Beyond it the dots are NTT48's two-term dots (ntt48_mac, libsbn v3's MAC2 on the Flat recipe; one rank): a
+// Beyond it the dots are NTT48's two-term dots (ntt48_mac, libsbn v3's MAC2 on the Flat recipe; on a team its ranks): a
 // composition's four as M1's four stored spectra and M's entries forwarded in each dot, an adjustment's two as the
 // low parts' two stored spectra, an application's two on the Flat ring (ntt48_query_mac_ring) where no PQ16 ring holds
 // the level: the approximate HGCD there too, one application per node as libsbn v3's cyclic application and middle
@@ -316,30 +316,6 @@ void dot_tasks_run(void *ctx, unsigned rank, unsigned width) {
     frame f(j.scratch + size_t(rank) * j.scratch_bytes, j.scratch_bytes);
     const exec own{f};
     for (unsigned i = rank; i < j.nt; i += width) spectrum_dot_tail(*j.p, j.tables, own, j.r[i], j.rn, j.ta[i], j.terms, j.ring);
-}
-
-// NTT48's two-term dots the same way (ntt48_mac runs on its caller alone): the forwards, then the dots, each rank with
-// its own work.
-struct mac_tasks {
-    const ntt48_plan *p = nullptr;
-    const void *tables = nullptr;
-    team_view v{};
-    unsigned nf = 0, nd = 0;
-    void *spec[4]{};
-    const limb *src[4]{};
-    limb *r[4]{};
-    const limb *a0[4]{}, *a1[4]{};
-    const void *s0[4]{}, *s1[4]{};
-    uint8_t *work = nullptr;   // work_stride per rank
-    size_t work_stride = 0;
-};
-
-void mac_tasks_run(void *ctx, unsigned rank, unsigned width) {
-    auto &j = *static_cast<mac_tasks *>(ctx);
-    void *w = j.work + size_t(rank) * j.work_stride;
-    for (unsigned i = rank; i < j.nf; i += width) ntt48_forward(*j.p, j.tables, j.spec[i], j.src[i], w);
-    team_barrier(j.v, rank);
-    for (unsigned i = rank; i < j.nd; i += width) ntt48_mac(*j.p, j.tables, j.r[i], j.a0[i], j.s0[i], j.a1[i], j.s1[i], w);
 }
 
 // ---- the leaves' matrix on a second rank (owner 2026-11-01, the GCD on threads: the serial leaves) ----
@@ -486,40 +462,29 @@ struct engine {
         lim.threads = 1;
         if (!ntt48_query(an, bn, false, lim, q).ok()) return false;
         for (unsigned np = q.np; np <= q.np + 1 && np <= 10; ++np)
-            if (ntt48_query_mac(an, bn, np, p).ok()) return true;
+            if (ntt48_query_mac(an, bn, np, p, mac_width()).ok()) return true;
         return false;
     }
-    // The NTT48 dots' ranks for `tasks` dots (1: the caller alone) and the works they take, one per rank.
-    unsigned mac_ranks(unsigned tasks) const noexcept { return std::min(dot_ranks(), tasks); }
-    static size_t work_stride(const ntt48_plan &q) noexcept {
-        const size_t al = std::max<size_t>(q.work_alignment, 64);
-        return (size_t(q.work_bytes) + al - 1) / al * al;
+    // The NTT48 dots' plans on a team: up to gcd_team_ranks (one CCD) of its ranks, each dot's primes' products and
+    // its emit's chunks claimed by them (ntt48_query_mac with a width). 12 ranks across both CCDs ran 1 % slower than
+    // 8: the products are claimed per prime (4-10 of them), 2026-11-01.
+    unsigned mac_width() const noexcept { return rule.threads > 1 ? std::min(rule.threads, gcd_team_ranks) : 1u; }
+    team_view mac_team(const ntt48_plan &p) const noexcept {
+        return team_part(e.team, 0, std::min<unsigned>(p.width > 1 ? p.width : 1, e.team.t ? e.team.width : 1));
     }
-    static uint64_t works_bytes(const ntt48_plan &q, unsigned ranks) noexcept {
-        return ranks * uint64_t(work_stride(q)) + std::max<uint64_t>(q.work_alignment, 64);
-    }
-    static uint64_t mac_common_bytes(const ntt48_plan &q, unsigned spectra, unsigned works = 1) noexcept {
-        return take_bytes(q.table_bytes) + spectra * take_bytes(ntt48_spectrum_bytes(q)) + works_bytes(q, works);
+    static uint64_t mac_common_bytes(const ntt48_plan &q, unsigned spectra) noexcept {
+        return take_bytes(q.table_bytes) + spectra * take_bytes(ntt48_spectrum_bytes(q)) +
+               take_bytes(q.work_bytes, std::max<uint64_t>(q.work_alignment, 64));
     }
     // The composition by NTT48 dots of M (m limbs) by M1 (stored with a zero limb above, q limbs): the tables, M1's
-    // four spectra, the work, a row's two results; on a team a work per rank (up to four) and the four results.
-    uint64_t compose_mac_bytes(const ntt48_plan &p) const noexcept {
-        if (mac_ranks(4) > 1) return mac_common_bytes(p, 4, mac_ranks(4)) + 4 * limbs_bytes(p.an + p.bn);
+    // four spectra, the work (a team plan's: a span per rank), a row's two results.
+    static uint64_t compose_mac_bytes(const ntt48_plan &p) noexcept {
         return mac_common_bytes(p, 4) + 2 * limbs_bytes(p.an + p.bn);
     }
     // The adjustment of p x M (m limbs, each dot's operand with a zero limb above) by NTT48 dots: the tables, the low
-    // parts' two spectra, the work (on a team one per rank, up to two), the two sums, two complements, a copy of a's
-    // low part.
-    uint64_t adjust_mac_bytes(const ntt48_plan &q) const noexcept {
-        return mac_common_bytes(q, 2, mac_ranks(2)) + 2 * limbs_bytes(q.an + q.bn) + 2 * limbs_bytes(q.an) +
-               limbs_bytes(q.bn);
-    }
-    void run_macs(mac_tasks &j) const noexcept {
-        j.v = team_part(e.team, 0, std::min(mac_ranks(std::max(j.nf, j.nd)), e.team.t ? e.team.width : 1u));
-        team_run(j.v, mac_tasks_run, &j);
-    }
-    uint8_t *take_works(const ntt48_plan &q, unsigned ranks) const noexcept {
-        return static_cast<uint8_t *>(e.stack.take(ranks * work_stride(q), std::max<size_t>(q.work_alignment, 64)));
+    // parts' two spectra, the work, the two sums, two complements, a copy of a's low part.
+    static uint64_t adjust_mac_bytes(const ntt48_plan &q) noexcept {
+        return mac_common_bytes(q, 2) + 2 * limbs_bytes(q.an + q.bn) + 2 * limbs_bytes(q.an) + limbs_bytes(q.bn);
     }
     // A site's dots' room for products of at most an x bn (0: none): above the PQ16 dots' ring NTT48's, and PQ16's at
     // the shape scaled down to that ring. The execution runs the dots of its actual shape only when their bytes fit it.
@@ -568,7 +533,7 @@ struct engine {
             uint64_t best = UINT64_MAX;
             for (unsigned np = 4; np <= 10; ++np) {
                 ntt48_plan q{};
-                if (!ntt48_query_mac_ring(m, L, std::max({min_ring, m, L}), np, q).ok()) continue;
+                if (!ntt48_query_mac_ring(m, L, std::max({min_ring, m, L}), np, q, mac_width()).ok()) continue;
                 const uint64_t cost = uint64_t(np) << q.row_log;
                 if (cost < best) best = cost, p = q, ok = true;
             }
@@ -579,10 +544,10 @@ struct engine {
         }
         return false;
     }
-    // The application by NTT48 ring dots: the tables, the pair's two spectra, the work (on a team one per rank, up to
-    // two), the two sums, two complements, the pair's zero-padded copies (the level's plan for a shorter pair).
-    uint64_t apply_mac_bytes(const ntt48_plan &q) const noexcept {
-        return mac_common_bytes(q, 2, mac_ranks(2)) + 2 * limbs_bytes(ntt48_ring_limbs(q)) + 2 * limbs_bytes(q.an) +
+    // The application by NTT48 ring dots: the tables, the pair's two spectra, the work, the two sums, two complements,
+    // the pair's zero-padded copies (the level's plan for a shorter pair).
+    static uint64_t apply_mac_bytes(const ntt48_plan &q) noexcept {
+        return mac_common_bytes(q, 2) + 2 * limbs_bytes(ntt48_ring_limbs(q)) + 2 * limbs_bytes(q.an) +
                2 * limbs_bytes(q.bn);
     }
     // What a node at depth k takes above its pair (the HGCD's, the approximate HGCD's; from the leaves up).
@@ -752,33 +717,16 @@ struct engine {
         SBN4_INVARIANT(k + 1 < M.cap && M1.n + 1 < M1.cap, "gcd: a composed matrix within its room");
         frame_scope scope(e.stack);
         frame tf(e.stack.take(p.table_bytes), p.table_bytes);
-        const void *tables = ntt48_prepare(p, tf);
+        const team_view tv = mac_team(p);
+        const void *tables = ntt48_prepare(p, tf, tv);
         void *s1[4];
         for (auto &x : s1) x = e.stack.take(ntt48_spectrum_bytes(p));
-        if (mac_ranks(4) > 1) {   // as tasks: M1's four forwards, then the four dots
-            mac_tasks j;
-            j.p = &p, j.tables = tables, j.nf = 4, j.nd = 4;
-            j.work_stride = work_stride(p), j.work = take_works(p, mac_ranks(4));
-            for (unsigned t = 0; t < 4; ++t) {
-                j.spec[t] = s1[t], j.src[t] = M1.u[t / 2][t % 2];
-                const unsigned i = t / 2, c = t % 2;
-                j.r[t] = e.stack.take<limb>(k + 1);
-                j.a0[t] = M.u[i][0], j.s0[t] = s1[c], j.a1[t] = M.u[i][1], j.s1[t] = s1[2 + c];
-            }
-            run_macs(j);
-            for (unsigned t = 0; t < 4; ++t) std::memcpy(M.u[t / 2][t % 2], j.r[t], (k + 1) * sizeof(limb));
-            size_t n = k;
-            for (unsigned t = 0; t < 3 && n; ++t)
-                if (!(M.u[0][0][n] | M.u[0][1][n] | M.u[1][0][n] | M.u[1][1][n])) --n;
-            M.n = n + 1;
-            return true;
-        }
         void *work = e.stack.take(p.work_bytes, std::max<uint64_t>(p.work_alignment, 64));
         limb *r0 = e.stack.take<limb>(k + 1), *r1 = e.stack.take<limb>(k + 1);
-        for (unsigned j = 0; j < 4; ++j) ntt48_forward(p, tables, s1[j], M1.u[j / 2][j % 2], work);
+        for (unsigned j = 0; j < 4; ++j) ntt48_forward(p, tables, s1[j], M1.u[j / 2][j % 2], work, tv);
         for (unsigned i = 0; i < 2; ++i) {
-            ntt48_mac(p, tables, r0, M.u[i][0], s1[0], M.u[i][1], s1[2], work);
-            ntt48_mac(p, tables, r1, M.u[i][0], s1[1], M.u[i][1], s1[3], work);
+            ntt48_mac(p, tables, r0, M.u[i][0], s1[0], M.u[i][1], s1[2], work, tv);
+            ntt48_mac(p, tables, r1, M.u[i][0], s1[1], M.u[i][1], s1[3], work, tv);
             std::memcpy(M.u[i][0], r0, (k + 1) * sizeof(limb));
             std::memcpy(M.u[i][1], r1, (k + 1) * sizeof(limb));
         }
@@ -858,20 +806,18 @@ struct engine {
         SBN4_INVARIANT(m < M.cap, "gcd: an entry's zero limb above its length");
         frame_scope scope(e.stack);
         frame tf(e.stack.take(q.table_bytes), q.table_bytes);
-        const void *tables = ntt48_prepare(q, tf);
+        const team_view tv = mac_team(q);
+        const void *tables = ntt48_prepare(q, tf, tv);
         void *sa = e.stack.take(ntt48_spectrum_bytes(q)), *sb = e.stack.take(ntt48_spectrum_bytes(q));
-        mac_tasks j;
-        j.work_stride = work_stride(q), j.work = take_works(q, mac_ranks(2));
+        void *work = e.stack.take(q.work_bytes, std::max<uint64_t>(q.work_alignment, 64));
         limb *X = e.stack.take<limb>(p + m + 1), *Y = e.stack.take<limb>(p + m + 1);
         limb *c01 = e.stack.take<limb>(m + 1), *c10 = e.stack.take<limb>(m + 1), *alo = e.stack.take<limb>(p);
         for (size_t i = 0; i < m; ++i) c01[i] = ~M.u[0][1][i], c10[i] = ~M.u[1][0][i];
         c01[m] = c10[m] = 0;
-        // the forwards of a_lo and b_lo, then X = u11 a_lo + u01' b_lo, Y = u00 b_lo + u10' a_lo (as tasks on a team)
-        j.p = &q, j.tables = tables, j.nf = 2, j.nd = 2;
-        j.spec[0] = sa, j.src[0] = a, j.spec[1] = sb, j.src[1] = b;
-        j.r[0] = X, j.a0[0] = M.u[1][1], j.s0[0] = sa, j.a1[0] = c01, j.s1[0] = sb;
-        j.r[1] = Y, j.a0[1] = M.u[0][0], j.s0[1] = sb, j.a1[1] = c10, j.s1[1] = sa;
-        run_macs(j);
+        ntt48_forward(q, tables, sa, a, work, tv);
+        ntt48_forward(q, tables, sb, b, work, tv);
+        ntt48_mac(q, tables, X, M.u[1][1], sa, c01, sb, work, tv);
+        ntt48_mac(q, tables, Y, M.u[0][0], sb, c10, sa, work, tv);
         std::memcpy(alo, a, p * sizeof(limb));
         std::memcpy(a, X, p * sizeof(limb));
         ah = add(a + p, a + p, n - p, X + p, m + 1);
@@ -1355,10 +1301,10 @@ struct engine {
         const size_t c = ntt48_ring_limbs(q);
         frame_scope scope(e.stack);
         frame tf(e.stack.take(q.table_bytes), q.table_bytes);
-        const void *tables = ntt48_prepare(q, tf);
+        const team_view tv = mac_team(q);
+        const void *tables = ntt48_prepare(q, tf, tv);
         void *sa = e.stack.take(ntt48_spectrum_bytes(q)), *sb = e.stack.take(ntt48_spectrum_bytes(q));
-        mac_tasks j;
-        j.work_stride = work_stride(q), j.work = take_works(q, mac_ranks(2));
+        void *work = e.stack.take(q.work_bytes, std::max<uint64_t>(q.work_alignment, 64));
         limb *X = e.stack.take<limb>(c), *Y = e.stack.take<limb>(c);
         limb *t0 = e.stack.take<limb>(q.an), *t1 = e.stack.take<limb>(q.an);
         limb *pa = e.stack.take<limb>(q.bn), *pb = e.stack.take<limb>(q.bn);
@@ -1371,12 +1317,10 @@ struct engine {
             fa = pa, fb = pb;
         }
         for (size_t i = 0; i < q.an; ++i) t0[i] = i < m ? ~M.u[0][1][i] : 0, t1[i] = i < m ? ~M.u[1][0][i] : 0;
-        // the folded pair's forwards, then the two ring dots (as tasks on a team)
-        j.p = &q, j.tables = tables, j.nf = 2, j.nd = 2;
-        j.spec[0] = sa, j.src[0] = fa, j.spec[1] = sb, j.src[1] = fb;
-        j.r[0] = X, j.a0[0] = M.u[1][1], j.s0[0] = sa, j.a1[0] = t0, j.s1[0] = sb;
-        j.r[1] = Y, j.a0[1] = M.u[0][0], j.s0[1] = sb, j.a1[1] = t1, j.s1[1] = sa;
-        run_macs(j);
+        ntt48_forward(q, tables, sa, fa, work, tv);
+        ntt48_forward(q, tables, sb, fb, work, tv);
+        ntt48_mac(q, tables, X, M.u[1][1], sa, t0, sb, work, tv);
+        ntt48_mac(q, tables, Y, M.u[0][0], sb, t1, sa, work, tv);
         return apply_finish(X, Y, a, b, la, lb, c, m, nn);
     }
 };
