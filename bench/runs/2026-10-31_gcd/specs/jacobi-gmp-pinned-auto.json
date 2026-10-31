@@ -1,0 +1,98 @@
+{
+ "repeats": 3,
+ "target_ns": 1000000,
+ "warm_ns": 2000000,
+ "large_s": 0.02,
+ "proc_s": 10,
+ "proc_cases": 400,
+ "ram_budget": 34359738368,
+ "seed": 20261017,
+ "harness": "perfrun-v2",
+ "gate": [
+  70,
+  58
+ ],
+ "tags": [
+  "v4-gcd",
+  "pinned-reference"
+ ],
+ "calib": 2.2,
+ "cool_s": 4.0,
+ "cool_mt_s": 5.0,
+ "query_s": 1.0,
+ "name": "jacobi-gmp-pinned-auto",
+ "operations": [
+  "jacobi"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v3-u52/experiments/results/libsbn_bench_2026-10-17/build/int/drivers/perf_jacobi_gmpzen3",
+ "impls": {
+  "gmp.jacobi": {
+   "lib": "gmp/mpz",
+   "ver": "6.3.0-zen3",
+   "code": "ea7e418c6060daf8",
+   "arena": false,
+   "model": [
+    [
+     1,
+     5e-08
+    ],
+    [
+     64,
+     1e-05
+    ],
+    [
+     1024,
+     0.0015
+    ],
+    [
+     65536,
+     0.35
+    ],
+    [
+     1048576,
+     8.11
+    ]
+   ],
+   "max": 23170
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1"
+  }
+ ],
+ "grid": {
+  "min": 1,
+  "max": 23170,
+  "octave_steps": 16
+ },
+ "budget_s": 60,
+ "oracle_model": [
+  [
+   1,
+   5e-08
+  ],
+  [
+   64,
+   1e-05
+  ],
+  [
+   1024,
+   0.0015
+  ],
+  [
+   65536,
+   0.35
+  ],
+  [
+   1048576,
+   8.11
+  ]
+ ],
+ "generator": "perf-jacobi-odd-v1",
+ "method_key": "jacobi-gmp-pinned-auto",
+ "method_budget_s": 60
+}
