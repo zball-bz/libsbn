@@ -40,7 +40,8 @@ struct ntt48_plan {
     uint8_t width;                   // the team ranks execute runs on (Bailey; Flat and rings 1); work holds their spans
     uint8_t middle;                  // the middle product (ntt48_query_middle): an the long side, bn the short
     uint8_t lead, top;               // middle: zero limbs below and above the long side (the window's guard and reach)
-    uint8_t reserved[6];
+    uint8_t mac;                     // a two-term dot (ntt48_query_mac): the CRT range of twice the product's terms
+    uint8_t reserved[5];
 };
 static_assert(sizeof(ntt48_plan) <= 128);
 
@@ -120,5 +121,14 @@ void ntt48_forward(const ntt48_plan &, const void *tables, void *storage, const 
                    team_view team = {}) noexcept;
 void ntt48_apply(const ntt48_plan &, const void *tables, core::limb *r, const core::limb *a, const void *storage,
                  void *work, team_view team = {}) noexcept;
+
+// The two-term dot (libsbn v3's MAC2, the Flat recipe's fourth kind): a linear Flat plan of np primes whose CRT range
+// holds twice the product's terms (the widest such trunk), on the caller alone. Unsupported where none fits.
+status ntt48_query_mac(size_t an, size_t bn, unsigned np, ntt48_plan &) noexcept;
+// r[0 .. an + bn) = a0 b0 + a1 b1 for the stored spectra s0, s1 of b0, b1 (ntt48_forward of this plan, bn limbs) and
+// a0, a1 of an limbs; the sum below B^(an + bn). Per prime both pointwise products summed, one inverse, one emit. r
+// 64-byte aligned, disjoint from the operands and the work; work as an execution's.
+void ntt48_mac(const ntt48_plan &, const void *tables, core::limb *r, const core::limb *a0, const void *s0,
+               const core::limb *a1, const void *s1, void *work) noexcept;
 
 }  // namespace sbn4::plan

@@ -199,6 +199,18 @@ size_t table_bytes(const Plan &g, bool flat) {
     return t.ok ? up(t.at, 64) : 0;
 }
 
+// A two-term dot's CRT terms: twice the product's (each output coefficient a sum of both products' terms).
+size_t mac_terms(size_t an, size_t bn, int T) {
+    const size_t nat = (an * 64 + size_t(T) - 1) / size_t(T), nyt = (bn * 64 + size_t(T) - 1) / size_t(T);
+    return 2 * std::min(nat, nyt);
+}
+// The widest trunk whose CRT range holds a two-term dot of an x bn; -1: none.
+int mac_T(size_t an, size_t bn) {
+    for (int T = plan_T_max(); T >= plan_T_min(); T -= plan_T_step())
+        if (plan_T_ok(T, mac_terms(an, bn, T), mac_terms(an, bn, T))) return T;
+    return -1;
+}
+
 // The full geometry from the plan's pins (the same pure rules as the query).
 bool geometry(const ntt48_plan &p, Plan &g) {
     if (p.middle) {
@@ -209,7 +221,7 @@ bool geometry(const ntt48_plan &p, Plan &g) {
     }
     const size_t bn = p.square ? p.an : p.bn;
     if (p.flat && p.ring) return plan_flat(g, ARM_CYC, p.an, bn, p.trunk_bits, 0, 0, (size_t(1) << p.row_log) * p.trunk_bits / 8);
-    if (p.flat) return plan_flat(g, ARM_LIN, p.an, bn, p.trunk_bits);
+    if (p.flat) return plan_flat(g, ARM_LIN, p.an, bn, p.trunk_bits, p.mac ? mac_terms(p.an, bn, p.trunk_bits) : 0);
     const int outer = p.column_log + p.row_log;
     if (!plan_make(g, ARM_LIN, p.an, bn, p.trunk_bits, 8, outer, p.row_log, 8, 0, 0, 0, 1, 0)) return false;
     return g.lgC == p.column_log && g.M2 == (size_t(1) << p.row_log);
@@ -237,8 +249,9 @@ layout work_layout(const ntt48_plan &p, const Plan &g) {
     if (!p.flat && !(l.plane_pitch & 64)) l.plane_pitch += 64;
     const size_t slots = p.flat ? PN : PN * (p.square ? 1 : 2) + (row_major ? l.prime_batch : 0);
     l.pool = l.plane_pitch * slots;
-    if (p.flat)
-        l.per_worker = up(std::max(flat_transform_bytes(g, p.square, p.width > 1, p.middle, p.width), size_t(PN) * (OCH / 8 + 3) * 64), 64);
+    // A two-term dot (flat_product_fn<3>): both b slots' transform buffers, the a slots stored.
+    const size_t transform = p.mac ? 2 * (g.M2 + 16) * 64 : flat_transform_bytes(g, p.square, p.width > 1, p.middle, p.width);
+    if (p.flat) l.per_worker = up(std::max(transform, size_t(PN) * (OCH / 8 + 3) * 64), 64);
     else l.per_worker = worker_bytes(g, p.fused, xl, p.codec_mode, p.streamed);
     // A team plan: one span per rank (page-aligned, so no two ranks share a page) and one journal row per item.
     const size_t width = p.width > 1 ? p.width : 1;
@@ -515,7 +528,8 @@ void flat_team_rank(void *ptr, unsigned w, unsigned) {
 // beyond a mathematical limit of this instance (*limit says which).
 // forced: -1 the rule's default (Flat while each operand is at most 2^19 limbs), 0 Bailey,
 // 1 Flat (offline candidate measurement, contract 05); 64 + l: the Flat ring of 2^l slots (fold-back,
-// ntt48_query_fold): P mod (2^(64c) - 1), c = 2^l T / 8 limbs, an, bn <= c, full length.
+// ntt48_query_fold): P mod (2^(64c) - 1), c = 2^l T / 8 limbs, an, bn <= c, full length. 34: the linear Flat plan of a
+// two-term dot (ntt48_query_mac), the widest trunk whose CRT range holds twice the terms.
 bool query_middle(size_t an, size_t bn, ntt48_plan &p, uint32_t *limit, unsigned width, bool bailey);
 
 bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, int forced, unsigned width) {
@@ -523,8 +537,11 @@ bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, in
     std::memset(&p, 0, sizeof p);
     if (square) bn = an;
     p.an = an; p.bn = bn; p.np = uint8_t(PN); p.square = square;
-    p.flat = forced < 0 ? std::max(an, bn) <= (size_t(1) << 19) : forced == 1 || forced >= 64;
-    int T = plan_T_auto(an, bn);
+    const bool mac = forced == 34 && !square;
+    p.flat = forced < 0 ? std::max(an, bn) <= (size_t(1) << 19) : forced == 1 || mac || forced >= 64;
+    p.mac = mac;
+    int T = mac ? mac_T(an, bn) : plan_T_auto(an, bn);
+    if (T < 0) { *limit = ntt48_limit_crt; return false; }
 #ifdef SBN4_NTT48_TEAM_TRACE
     if (!p.flat && width > 1 && sbn4_ntt48_knob[4]) T = sbn4_ntt48_knob[4];
 #endif
@@ -536,8 +553,8 @@ bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, in
         p.ring = 1;
     }
     if (p.flat && !p.ring) {
-        if (!plan_flat(g, ARM_LIN, an, bn, T)) {
-            if (forced == 1) { *limit = ntt48_limit_root_order; return false; }
+        if (!plan_flat(g, ARM_LIN, an, bn, T, mac ? mac_terms(an, bn, T) : 0)) {
+            if (forced == 1 || mac) { *limit = ntt48_limit_root_order; return false; }
             p.flat = 0;
         }
     }
@@ -1296,6 +1313,51 @@ void middle_forward(const ntt48_plan &p, const void *tables, void *storage, cons
         frame_scope s(f);
         middle_forward_prime(m, q, f);
     }
+}
+
+// The two-term dot (v3's MAC2): per prime flat_product_fn<3> with both stored spectra in the a slots (packed, as
+// middle_forward stores them) and a0, a1 decoded in the b slots, the two pointwise products summed, one inverse; then
+// the linear emit, on the caller alone.
+void mac(const ntt48_plan &p, const void *tables, core::limb *r, const core::limb *a0, const void *s0,
+         const core::limb *a1, const void *s1, void *work) {
+    Plan g{};
+    SBN4_INVARIANT(p.mac && p.flat && !p.ring && !p.middle && geometry(p, g), "ntt48 mac: a linear Flat plan of two terms");
+    const auto &t = *static_cast<const Tables *>(tables);
+    const layout l = work_layout(p, g);
+    auto *base = static_cast<uint8_t *>(work);
+    uint8_t *pool = base + l.pool_at;
+    auto *tail = reinterpret_cast<uint64_t *>(base + l.tail_at);
+    auto *spill = l.spill ? reinterpret_cast<uint64_t (*)[8]>(base + l.spill_at) : nullptr;
+    frame worker(base + l.worker_at, l.per_worker);
+    std::memset(tail, 0, l.tail);
+    uint8_t *planes[PN];
+    for (unsigned k = 0; k < PN; ++k) planes[k] = pool + k * l.plane_pitch;
+    FlatCtx c{};
+    c.pl = &g; c.primes = t.primes; c.constants = t.flat;
+    const void *stored[2] = {s0, s1};
+    const core::limb *x[2] = {a0, a1};
+    for (unsigned term = 0; term < 2; ++term) {
+        const uint8_t *sp = middle_planes(stored[term]);
+        for (unsigned k = 0; k < PN; ++k) c.cached[term][k] = reinterpret_cast<const V *>(sp + k * middle_spectrum_plane(g));
+        c.packed_cache[term] = true;
+        c.a[term] = nullptr; c.an[term] = p.bn; c.b[term] = x[term]; c.bn[term] = p.an;
+        c.k[term] = t.k[term]; c.rec[term] = t.kr[term];
+    }
+    for (unsigned k = 0; k < PN; ++k) c.output[k] = planes[k];
+    auto fn = t.scaled ? flat_product_fn<3, true> : flat_product_fn<3, false>;
+    run(0, PN, 1, false, fn, &c, worker);
+    EmitCtx e{};
+    e.pl = &g; e.PS = t.primes; e.G = &t.garner; e.rp = r; e.tail = tail; e.spill = spill;
+    e.nch = int((g.ntp + OCH - 1) / OCH); e.EK = &t.emit.EK; e.RG = &t.emit.RG; e.reversed = 0; e.vlim = g.Zw;
+    for (unsigned k = 0; k < PN; ++k) e.plane[k] = planes[k];
+    EmitMap map;
+    e.map = &map;
+    const int tasks = emit_tasks(map, g, e.nch, 0);
+    auto emit = [](void *ctx, uint64_t lo, uint64_t hi, int w, frame *f) {
+        for (uint64_t i = lo; i < hi; ++i) { frame_scope m(*f); emit_fn<8>(ctx, int(i), w, f); }
+    };
+    run(0, uint64_t(tasks), 1, false, emit, &e, worker);
+    emit_join(e);
 }
 
 }  // namespace sbn4::ntt48::SBN4_P48_NS

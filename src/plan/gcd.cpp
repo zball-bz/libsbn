@@ -223,6 +223,9 @@ struct level {
 // limbs, about where the admitted PQ16 dot shapes end (32768 instead: gcd 524288 1.09 of v3, not 1.04; the quote
 // 67 B/limb, not 77; 2026-10-31). Not the outer loops' adjustment: its dots gain under 1 % for half again the quote.
 constexpr uint64_t gcd_dot_ring = 98304;
+// Beyond it the dots are NTT48's two-term dots (ntt48_mac, libsbn v3's MAC2 on the Flat recipe; one rank): a
+// composition's four as M1's four stored spectra and M's entries forwarded in each dot, an adjustment's two as the
+// low parts' two stored spectra.
 static_assert(sizeof(gcd_plan) == 48);
 
 // Bit helpers of the approximate HGCD's leaf.
@@ -338,16 +341,46 @@ struct engine {
         return rule.threads <= 1 && std::min(an, bn) >= dot_min && an + bn < gcd_dot_ring &&
                spectrum_query_dot(an, bn, p, *rule.tu).ok() && p.ring <= gcd_dot_ring;
     }
-    // A site's dots' room for products of at most an x bn (scaled down to the ring's cap; 0: none). The execution runs
-    // the dots of its actual shape only when their bytes fit it.
+    // The NTT48 dots' plan for an (each dot's operands) x bn (the stored side) beyond the PQ16 dots' ring: the primes
+    // of the product's one-thread plan at that shape, else one more.
+    bool mac_plan(size_t an, size_t bn, ntt48_plan &p) const noexcept {
+        if (rule.threads > 1 || an + bn < gcd_dot_ring || std::min(an, bn) < dot_min) return false;
+        ntt48_plan q{};
+        ntt48_limits lim;
+        lim.threads = 1;
+        if (!ntt48_query(an, bn, false, lim, q).ok()) return false;
+        for (unsigned np = q.np; np <= q.np + 1 && np <= 10; ++np)
+            if (ntt48_query_mac(an, bn, np, p).ok()) return true;
+        return false;
+    }
+    static uint64_t mac_common_bytes(const ntt48_plan &q, unsigned spectra) noexcept {
+        return take_bytes(q.table_bytes) + spectra * take_bytes(ntt48_spectrum_bytes(q)) +
+               take_bytes(q.work_bytes, std::max<uint64_t>(q.work_alignment, 64));
+    }
+    // The composition by NTT48 dots of M (m limbs) by M1 (stored with a zero limb above, q limbs): the tables, M1's
+    // four spectra, the work, a row's two results.
+    static uint64_t compose_mac_bytes(const ntt48_plan &p) noexcept {
+        return mac_common_bytes(p, 4) + 2 * limbs_bytes(p.an + p.bn);
+    }
+    // The adjustment of p x M (m limbs, each dot's operand with a zero limb above) by NTT48 dots: the tables, the low
+    // parts' two spectra, the work, the two sums, two complements, a copy of a's low part.
+    static uint64_t adjust_mac_bytes(const ntt48_plan &q) noexcept {
+        return mac_common_bytes(q, 2) + 2 * limbs_bytes(q.an + q.bn) + 2 * limbs_bytes(q.an) + limbs_bytes(q.bn);
+    }
+    // A site's dots' room for products of at most an x bn (0: none): above the PQ16 dots' ring NTT48's, and PQ16's at
+    // the shape scaled down to that ring. The execution runs the dots of its actual shape only when their bytes fit it.
     uint64_t dot_room(size_t an, size_t bn, bool compose) const noexcept {
+        uint64_t room = 0;
         if (an + bn + 1 > gcd_dot_ring) {
+            ntt48_plan q{};
+            if (compose ? mac_plan(an, bn + 1, q) : mac_plan(bn + 1, an, q))
+                room = compose ? compose_mac_bytes(q) : adjust_mac_bytes(q);
             const size_t b2 = size_t((gcd_dot_ring - 1) * uint64_t(bn) / (an + bn));
             an = size_t(gcd_dot_ring - 1) - b2, bn = b2;
         }
         spectrum_plan p{};
-        if (!dot_plan(an, bn, p)) return 0;
-        return compose ? compose_dot_bytes(p) : adjust_dot_bytes(p, an, bn);
+        if (dot_plan(an, bn, p)) room = std::max(room, compose ? compose_dot_bytes(p) : adjust_dot_bytes(p, an, bn));
+        return room;
     }
     slot adjust_slot(size_t an, size_t bn) const noexcept {
         slot s = slot_of(an, bn, rule);
@@ -490,6 +523,35 @@ struct engine {
         return true;
     }
 
+    // M = M M1 by NTT48 dots (beyond the PQ16 dots' ring) when the plan fits the room (else false): M1's entries
+    // stored (q = M1.n + 1 limbs, the top one zero: the sum's carry stays inside the dot's limbs), each new entry of a
+    // row the dot of that row's entries with M1's column.
+    bool mul_mac(matrix &M, const matrix &M1, uint64_t room) const noexcept {
+        ntt48_plan p{};
+        const size_t k = M.n + M1.n;
+        if (!room || !mac_plan(M.n, M1.n + 1, p) || compose_mac_bytes(p) > room) return false;
+        SBN4_INVARIANT(k + 1 < M.cap && M1.n + 1 < M1.cap, "gcd: a composed matrix within its room");
+        frame_scope scope(e.stack);
+        frame tf(e.stack.take(p.table_bytes), p.table_bytes);
+        const void *tables = ntt48_prepare(p, tf);
+        void *s1[4];
+        for (auto &x : s1) x = e.stack.take(ntt48_spectrum_bytes(p));
+        void *work = e.stack.take(p.work_bytes, std::max<uint64_t>(p.work_alignment, 64));
+        limb *r0 = e.stack.take<limb>(k + 1), *r1 = e.stack.take<limb>(k + 1);
+        for (unsigned j = 0; j < 4; ++j) ntt48_forward(p, tables, s1[j], M1.u[j / 2][j % 2], work);
+        for (unsigned i = 0; i < 2; ++i) {
+            ntt48_mac(p, tables, r0, M.u[i][0], s1[0], M.u[i][1], s1[2], work);
+            ntt48_mac(p, tables, r1, M.u[i][0], s1[1], M.u[i][1], s1[3], work);
+            std::memcpy(M.u[i][0], r0, (k + 1) * sizeof(limb));
+            std::memcpy(M.u[i][1], r1, (k + 1) * sizeof(limb));
+        }
+        size_t n = k;
+        for (unsigned j = 0; j < 3 && n; ++j)
+            if (!(M.u[0][0][n] | M.u[0][1][n] | M.u[1][0][n] | M.u[1][1][n])) --n;
+        M.n = n + 1;
+        return true;
+    }
+
     // The adjustment below by dots, when the plan of p x M.n fits the room (else false): with m = M.n and the
     // complements u01' = B^m - 1 - u01, u10' (m limbs), the unsigned dots X = u11 a_lo + u01' b_lo (= u11 a_lo -
     // u01 b_lo + b_lo (B^m - 1)) and Y = u00 b_lo + u10' a_lo; a becomes its top B^p + X + b_lo - b_lo B^m, b its top
@@ -533,12 +595,49 @@ struct engine {
         return true;
     }
 
+    // The same by NTT48 dots (beyond the PQ16 dots' ring): a_lo's and b_lo's spectra stored, each dot's operands the
+    // entry and the complement with a zero limb above (m + 1 limbs: the sum's carry stays inside the dot's limbs).
+    bool adjust_mac(const matrix &M, size_t n, limb *a, limb *b, size_t p, uint64_t room, limb &ah,
+                    limb &bh) const noexcept {
+        const size_t m = M.n;
+        ntt48_plan q{};
+        if (!room || !mac_plan(m + 1, p, q) || adjust_mac_bytes(q) > room) return false;
+        SBN4_INVARIANT(m < M.cap, "gcd: an entry's zero limb above its length");
+        frame_scope scope(e.stack);
+        frame tf(e.stack.take(q.table_bytes), q.table_bytes);
+        const void *tables = ntt48_prepare(q, tf);
+        void *sa = e.stack.take(ntt48_spectrum_bytes(q)), *sb = e.stack.take(ntt48_spectrum_bytes(q));
+        void *work = e.stack.take(q.work_bytes, std::max<uint64_t>(q.work_alignment, 64));
+        limb *X = e.stack.take<limb>(p + m + 1), *Y = e.stack.take<limb>(p + m + 1);
+        limb *c01 = e.stack.take<limb>(m + 1), *c10 = e.stack.take<limb>(m + 1), *alo = e.stack.take<limb>(p);
+        ntt48_forward(q, tables, sa, a, work);
+        ntt48_forward(q, tables, sb, b, work);
+        for (size_t i = 0; i < m; ++i) c01[i] = ~M.u[0][1][i], c10[i] = ~M.u[1][0][i];
+        c01[m] = c10[m] = 0;
+        ntt48_mac(q, tables, X, M.u[1][1], sa, c01, sb, work);
+        ntt48_mac(q, tables, Y, M.u[0][0], sb, c10, sa, work);
+        std::memcpy(alo, a, p * sizeof(limb));
+        std::memcpy(a, X, p * sizeof(limb));
+        ah = add(a + p, a + p, n - p, X + p, m + 1);
+        ah += add(a, a, n, b, p);
+        limb cy = sub(a + m, a + m, n - m, b, p);
+        SBN4_INVARIANT(cy <= ah, "gcd: an adjusted a stays nonnegative");
+        ah -= cy;
+        std::memcpy(b, Y, p * sizeof(limb));
+        bh = add(b + p, b + p, n - p, Y + p, m + 1);
+        bh += add(b, b, n, alo, p);
+        cy = sub(b + m, b + m, n - m, alo, p);
+        SBN4_INVARIANT(cy <= bh, "gcd: an adjusted b stays nonnegative");
+        bh -= cy;
+        return true;
+    }
+
     // (a; b) <- M^-1 (a; b) on n limbs whose top n - p are already reduced (GMP hgcd_matrix_adjust): the low p limbs
     // become u11 a - u01 b, u00 b - u10 a. The new length (a[n], b[n] written when it grows).
     size_t adjust(const matrix &M, size_t n, limb *a, limb *b, size_t p, const slot &s) const noexcept {
         SBN4_INVARIANT(p + M.n < n, "gcd: an adjustment's low part below the reduced top");
         limb ah, bh;
-        if (!adjust_dot(M, n, a, b, p, s.dot, ah, bh)) {
+        if (!adjust_dot(M, n, a, b, p, s.dot, ah, bh) && !adjust_mac(M, n, a, b, p, s.dot, ah, bh)) {
             frame_scope scope(e.stack);
             const size_t room = s.an + s.bn + 1;
             limb *t0 = e.stack.take<limb>(room), *t1 = e.stack.take<limb>(room);
@@ -737,7 +836,7 @@ struct engine {
                 nn = hgcd(a + p2, b + p2, n - p2, M1, k + 1, obs);
                 if (nn) {
                     n = adjust(M1, p2 + nn, a, b, p2, lv[k].adj2);
-                    if (!mul_dot(M, M1, lv[k].mul.dot)) mul(M, M1, lv[k].mul);
+                    if (!mul_dot(M, M1, lv[k].mul.dot) && !mul_mac(M, M1, lv[k].mul.dot)) mul(M, M1, lv[k].mul);
                     success = true;
                 }
             }
@@ -840,7 +939,7 @@ struct engine {
             frame_scope scope(e.stack);
             matrix M1 = new_matrix(e.stack, matrix_limbs(lv[k + 1].n));
             if (appr(a + p, b + p, n - p, M1, k + 1, obs)) {
-                if (!mul_dot(M, M1, lv[k].mul.dot)) mul(M, M1, lv[k].mul);
+                if (!mul_dot(M, M1, lv[k].mul.dot) && !mul_mac(M, M1, lv[k].mul.dot)) mul(M, M1, lv[k].mul);
                 return true;
             }
         }
