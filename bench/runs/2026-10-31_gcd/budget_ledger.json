@@ -153,6 +153,17 @@
   ],
   "total_s": 1800.0
  },
+ "exgcd-v4-1101l-mt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "exgcd-v4-1101l-mt",
+    "spent_s": 114.02,
+    "t": 1793455717.3543599
+   }
+  ],
+  "total_s": 2400.0
+ },
  "gcd-gmp-pinned": {
   "runs": [
    {
@@ -357,6 +368,17 @@
   ],
   "total_s": 1800.0
  },
+ "gcd-v4-1101l-mt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "gcd-v4-1101l-mt",
+    "spent_s": 453.15,
+    "t": 1793455251.3836334
+   }
+  ],
+  "total_s": 2400.0
+ },
  "jacobi-gmp-pinned": {
   "runs": [
    {
@@ -499,5 +521,16 @@
    }
   ],
   "total_s": 1800.0
+ },
+ "jacobi-v4-1101l-mt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "jacobi-v4-1101l-mt",
+    "spent_s": 118.48,
+    "t": 1793455844.0976098
+   }
+  ],
+  "total_s": 2400.0
  }
 }
