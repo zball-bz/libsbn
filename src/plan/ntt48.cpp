@@ -30,10 +30,12 @@ struct instance {
                     const void *);
     size_t (*middle_spectrum_bytes)(const ntt48_plan &);
     void (*middle_forward)(const ntt48_plan &, const void *, void *, const core::limb *, void *, team_view);
+    void (*mac)(const ntt48_plan &, const void *, core::limb *, const core::limb *, const void *, const core::limb *,
+                const void *, void *);
 };
 #define SBN4_NTT48_ENTRY(N)                                                                                            \
     {ntt48::p48_np##N::query, ntt48::p48_np##N::volume, ntt48::p48_np##N::prepare, ntt48::p48_np##N::execute,           \
-     ntt48::p48_np##N::middle_spectrum_bytes, ntt48::p48_np##N::middle_forward}
+     ntt48::p48_np##N::middle_spectrum_bytes, ntt48::p48_np##N::middle_forward, ntt48::p48_np##N::mac}
 constexpr instance instances[] = {SBN4_NTT48_ENTRY(4), SBN4_NTT48_ENTRY(5), SBN4_NTT48_ENTRY(6), SBN4_NTT48_ENTRY(7),
                                   SBN4_NTT48_ENTRY(8), SBN4_NTT48_ENTRY(9), SBN4_NTT48_ENTRY(10)};
 #undef SBN4_NTT48_ENTRY
@@ -220,6 +222,16 @@ status ntt48_query_middle(size_t an, size_t bn, unsigned np, ntt48_plan &out, un
     return s;
 }
 
+status ntt48_query_mac(size_t an, size_t bn, unsigned np, ntt48_plan &out) noexcept {
+    uint32_t limit = ntt48_limit_root_order;
+    if (np >= 4 && np <= 10 && an >= 1 && bn >= 1 && of(np).query(an, bn, false, out, &limit, 34, 1)) return ok_status();
+    status s;
+    s.c = code::unsupported;
+    s.about = subject::size_limit;
+    s.value = limit;
+    return s;
+}
+
 uint64_t ntt48_team_handover(unsigned threads, bool square) noexcept {
     if (threads < 2) return UINT64_MAX;
     unsigned c = 0;
@@ -250,6 +262,12 @@ void ntt48_apply(const ntt48_plan &p, const void *tables, core::limb *r, const c
     SBN4_REQUIRE(p.middle || ((uintptr_t(r) & 63) == 0 && ntt48_spectrum_bytes(p)),
                  "ntt48 stored spectrum: a middle plan, or a linear Flat product into 64-byte aligned r");
     of(p.np).execute(p, tables, r, a, nullptr, work, team, storage);
+}
+
+void ntt48_mac(const ntt48_plan &p, const void *tables, core::limb *r, const core::limb *a0, const void *s0,
+               const core::limb *a1, const void *s1, void *work) noexcept {
+    SBN4_REQUIRE(p.mac && (uintptr_t(r) & 63) == 0, "ntt48_mac: a two-term plan, r 64-byte aligned");
+    of(p.np).mac(p, tables, r, a0, s0, a1, s1, work);
 }
 
 }  // namespace sbn4::plan

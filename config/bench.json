@@ -64,6 +64,17 @@
    "layouts": 8
   },
   {
+   "name": "perf_gcd_v4",
+   "group": "native",
+   "sources": [
+    "bench/perf/harness.cpp",
+    "bench/ops/gcd.cpp",
+    "tests/support/allocation_watch.cpp"
+   ],
+   "wrap_allocations": true,
+   "layouts": 8
+  },
+  {
    "name": "perf_radix_v4",
    "group": "native",
    "sources": [

@@ -270,6 +270,54 @@
    ]
   },
   {
+   "name": "gcd_leaf_gate",
+   "sources": [
+    {
+     "path": "tests/gate/gcd_leaf_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "gcd_gate",
+   "sources": [
+    {
+     "path": "tests/gate/gcd_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "gcdext_gate",
+   "sources": [
+    {
+     "path": "tests/gate/gcdext_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "jacobi_gate",
+   "sources": [
+    {
+     "path": "tests/gate/jacobi_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
    "name": "fp_sqrt_large_gate",
    "sources": [
     {
@@ -327,6 +375,18 @@
    "sources": [
     {
      "path": "tests/gate/pq16_spectrum_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "dot_gate",
+   "sources": [
+    {
+     "path": "tests/gate/dot_gate.cpp"
     }
    ],
    "support": [

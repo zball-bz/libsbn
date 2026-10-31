@@ -1,0 +1,46 @@
+{
+ "name": "gcd-v4-1031d",
+ "operations": [
+  "gcd"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4-gcd/build/native/bench/perf_gcd_v4",
+ "impls": {
+  "v4.gcd": {
+   "lib": "libsbn",
+   "ver": "v4-1031d",
+   "code": "7a5a86910fcddc6d",
+   "desc": "libsbn v4, branch gcd (code 7a5a86910fcddc6d): sbn4::gcd: the small GCD (v3 kernels: Lehmer heads, IFMA / persistent u52 rows) to 1024 limbs, above GNU MP's HGCD structure on v4 products (leaf 96, finish 768, plain products, no spectral composition yet); docs/design/gcd.md",
+   "arena": false,
+   "min": 1,
+   "max": 92682
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1",
+   "impls": [
+    "v4.gcd"
+   ]
+  }
+ ],
+ "grid": {
+  "min": 1,
+  "max": 92682,
+  "octave_steps": 16
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261017,
+ "budget_s": 900,
+ "method_key": "gcd-v4-1031d",
+ "method_budget_s": 900,
+ "tags": [
+  "v4-gcd"
+ ],
+ "oracle": "residue",
+ "point_procs": 3,
+ "layouts": 8
+}

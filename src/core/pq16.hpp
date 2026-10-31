@@ -95,6 +95,21 @@ void pq16_forward(void *storage, const limb *b, size_t bn, const pq16::Tables &)
 size_t pq16_apply_scratch_bytes(pq16_shape, size_t an, size_t bn, bool ring) noexcept;
 void pq16_apply(limb *r, const limb *a, size_t an, const void *storage, size_t bn, bool ring, const pq16::Tables &,
                 void *scratch, size_t scratch_bytes) noexcept;
+// The dot of two products on stored spectra (2026-10-31, docs/design/gcd.md: the HGCD's matrix products): r = a0 b0 +
+// a1 b1 from four storages of pq16_forward (b0, b1 unchanged; a0, a1 too unless consume: then they are the work and
+// hold no spectrum after), each pair's pointwise product summed before one inverse and emit; linear (r[0 .. rn), rn at
+// least the longer pair's an + bn and at most the ring's limbs) or on the minus ring (r of the ring's limbs). terms: the
+// shorter operand's limbs of the larger pair. pq16_dot_admits: the shape's measured worst error at most 0.125 (the
+// sum's at most twice a product's, below the envelope's 0.25) and the summed coefficient within the emit's exact range
+// (CT's narrow pack: at most 2^16 digit products). Scratch of pq16_dot_scratch_bytes (consume: no copies).
+bool pq16_dot_admits(pq16_shape, size_t terms) noexcept;
+// The dot on the minus ring (ring true: r = a0 b0 + a1 b1 mod B^c - 1, c the ring's limbs) of a's of at most an limbs
+// and b's of at most bn (both at most c): within the linear envelope as pq16_dot_admits when an + bn <= c, else the
+// shape's fold sweep (gen/pq16_fold.hpp: the total in its range, its worst error at most 0.125) and the emit's range.
+bool pq16_dot_ring_admits(pq16_shape, size_t an, size_t bn) noexcept;
+size_t pq16_dot_scratch_bytes(pq16_shape, bool consume = false) noexcept;
+void pq16_dot(limb *r, size_t rn, void *a0, const void *b0, void *a1, const void *b1, size_t terms, bool ring,
+              bool consume, const pq16::Tables &, void *scratch, size_t scratch_bytes) noexcept;
 
 
 // v3's candidate search over digit widths, radices and recipes (about 64 shapes priced by

@@ -1,0 +1,123 @@
+{
+ "repeats": 3,
+ "target_ns": 1000000,
+ "warm_ns": 2000000,
+ "large_s": 0.02,
+ "proc_s": 10,
+ "proc_cases": 400,
+ "ram_budget": 34359738368,
+ "seed": 20261017,
+ "harness": "perfrun-v2",
+ "gate": [
+  70,
+  58
+ ],
+ "tags": [
+  "v4-gcd",
+  "pinned-reference"
+ ],
+ "calib": 2.2,
+ "cool_s": 4.0,
+ "cool_mt_s": 5.0,
+ "query_s": 1.0,
+ "name": "jacobi-libsbn-pinned-mt",
+ "operations": [
+  "jacobi"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v3-u52/experiments/results/libsbn_bench_2026-10-17/build/int/drivers/perf_jacobi_mt",
+ "impls": {
+  "v3.jacobi": {
+   "lib": "libsbn",
+   "ver": "main-1008",
+   "code": "c92ff6a9f5314663",
+   "arena": false,
+   "arena_mt": true,
+   "mem": true,
+   "model": [
+    [
+     1,
+     3.846153846153846e-08
+    ],
+    [
+     16,
+     1.1538461538461538e-06
+    ],
+    [
+     128,
+     1.5384615384615384e-05
+    ],
+    [
+     1024,
+     0.0003153846153846154
+    ],
+    [
+     4096,
+     0.002046153846153846
+    ],
+    [
+     16384,
+     0.009846153846153846
+    ],
+    [
+     65536,
+     0.046
+    ],
+    [
+     262144,
+     0.21307692307692308
+    ],
+    [
+     1048576,
+     1.0769230769230769
+    ]
+   ],
+   "max": 262144
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh-w16",
+   "protocol": "fresh_operation",
+   "workers": 16,
+   "cpuset": "w16"
+  },
+  {
+   "mode": "fresh-w8",
+   "protocol": "fresh_operation",
+   "workers": 8,
+   "cpuset": "w8"
+  }
+ ],
+ "grid": {
+  "min": 4096,
+  "max": 262144,
+  "octave_steps": 16
+ },
+ "budget_s": 1800,
+ "oracle_model": [
+  [
+   1,
+   5e-08
+  ],
+  [
+   64,
+   1e-05
+  ],
+  [
+   1024,
+   0.0015
+  ],
+  [
+   65536,
+   0.35
+  ],
+  [
+   1048576,
+   8.11
+  ]
+ ],
+ "generator": "perf-jacobi-odd-v1",
+ "driver_cpus_env": true,
+ "method_key": "jacobi-libsbn-pinned-mt",
+ "method_budget_s": 1800
+}

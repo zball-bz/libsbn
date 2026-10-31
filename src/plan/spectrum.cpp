@@ -162,6 +162,71 @@ status spectrum_query(uint64_t ring, const spectrum_use *uses, unsigned nuses, s
     return ok_status();
 }
 
+status spectrum_query_dot(uint64_t an, uint64_t bn, spectrum_plan &p, const tuning &tu) noexcept {
+    status u;
+    u.c = code::unsupported;
+    if (!an || !bn) return u;
+    const uint64_t ring = an + bn + 1;
+    const spectrum_use use{an, bn, spectrum_mode::linear};
+    int pick = -1;
+    double best = 0;
+    uint32_t direct_n = UINT32_MAX;
+    for (unsigned i = envelope_from((ring * 8 + 4) / 5); i < gen::pq16_envelope_count; ++i) {
+        const auto &w = gen::pq16_envelope_worst[i];
+        if (w.nfull > direct_n) break;   // the first shape that runs it and its points' peers, as query_pick
+        const core::pq16_shape s{w.nfull, w.branch, w.radix, false, core::pq16::Recipe(w.recipe), w.bits, w.balanced};
+        double cost = 0;
+        uint64_t deficit = 0;
+        if (!plan_on(w, ring, &use, 1, &cost, deficit) || deficit) continue;
+        if (!core::pq16_dot_admits(s, size_t(std::min(an, bn)))) continue;
+        if (direct_n == UINT32_MAX) direct_n = w.nfull;
+        if (pick < 0 || cost < best) pick = int(i), best = cost;
+    }
+    if (pick < 0) return u;
+    fill_plan(gen::pq16_envelope_worst[pick], 0, &use, 1, p, tu, 1);
+    return ok_status();
+}
+
+status spectrum_query_dot_ring(uint64_t min_ring, uint64_t an, uint64_t bn, spectrum_plan &p, const tuning &tu) noexcept {
+    status u;
+    u.c = code::unsupported;
+    if (!an || !bn || !min_ring) return u;
+    int pick = -1;
+    double best = 0;
+    uint32_t direct_n = UINT32_MAX;
+    for (unsigned i = envelope_from((min_ring * 8 + 4) / 5); i < gen::pq16_envelope_count; ++i) {
+        const auto &w = gen::pq16_envelope_worst[i];
+        if (w.nfull > direct_n) break;   // the first shape that runs it and its points' peers, as query_pick
+        const core::pq16_shape s{w.nfull, w.branch, w.radix, false, core::pq16::Recipe(w.recipe), w.bits, w.balanced};
+        const uint64_t c = core::pq16_ring_limbs(s), a = std::min(an, c);
+        if (c < min_ring || !core::pq16_dot_ring_admits(s, size_t(a), size_t(bn))) continue;
+        if (direct_n == UINT32_MAX) direct_n = w.nfull;
+        const double cost = core::pq16::native_cost_of(s, size_t(a), size_t(bn));
+        if (pick < 0 || cost < best) pick = int(i), best = cost;
+    }
+    if (pick < 0) return u;
+    const auto &w = gen::pq16_envelope_worst[pick];
+    const core::pq16_shape s{w.nfull, w.branch, w.radix, false, core::pq16::Recipe(w.recipe), w.bits, w.balanced};
+    const spectrum_use use{std::min(an, core::pq16_ring_limbs(s)), bn, spectrum_mode::ring};
+    fill_plan(w, 0, &use, 1, p, tu, 1);
+    return ok_status();
+}
+
+uint64_t spectrum_dot_bytes(const spectrum_plan &p, bool consume) noexcept {
+    return take_bytes(core::pq16_dot_scratch_bytes(spectrum_shape(p), consume));
+}
+
+void spectrum_dot(const spectrum_plan &p, const void *tables, const exec &e, limb *r, size_t rn, void *a0, const void *b0,
+                  void *a1, const void *b1, size_t terms, bool consume, bool ring) noexcept {
+    SBN4_REQUIRE(p.kind == uint8_t(spectrum_kind::pq16) && (ring ? rn == p.ring : rn <= p.ring),
+                 "spectrum_dot: a PQ16 plan, r within its ring");
+    frame_scope scope(e.stack);
+    const size_t bytes = core::pq16_dot_scratch_bytes(spectrum_shape(p), consume);
+    void *w = e.stack.take(bytes, 64);
+    core::pq16_dot(r, rn, a0, b0, a1, b1, terms, ring, consume, *static_cast<const core::pq16::Tables *>(tables), w,
+                   bytes);
+}
+
 status spectrum_query_on(core::pq16_shape s, const spectrum_use *uses, unsigned nuses, spectrum_plan &p,
                          const tuning &tu, unsigned width) noexcept {
     status u;

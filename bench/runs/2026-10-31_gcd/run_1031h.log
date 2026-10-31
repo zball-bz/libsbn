@@ -1,0 +1,7 @@
+quiet after 15 s
+gcd-v4-1031h try 1: 9f5ec641-5d64-4b9d-a8cf-77da379b0b26 ok (hygiene: p1 325 involuntary context switches; p2 367 involuntary context switches; p3 379 involuntary context switches; p4 409 involuntary context switches; p5 328 involuntary context switches; p6 345 involuntary context switches; p7 377 involuntary context switches; p8 392 involuntary context switches; p9 405 involuntary context switches; p10 335 involuntary context switches; p11 355 involuntary context switches; p12 368 involuntary context switches; p13 375 involuntary context switches; p14 387 involuntary context switches; p15 330 involuntary context switches)
+quiet after 15 s
+gcd-libsbn-pinned-ext2 try 1: 8925f14e-b772-4b18-8c4e-4bd26c18a42e invalid (server 6 32%)
+quiet after 15 s
+gcd-libsbn-pinned-ext2 try 2: 7c049569-d1ab-4fa4-921a-0376377e2aef ok (hygiene: p1 102 involuntary context switches; p2 126 involuntary context switches; p4 121 involuntary context switches; p5 123 involuntary context switches; p6 140 involuntary context switches; p11 foreign cpu 9.0% on set+siblings; p13 107 involuntary context switches; p14 121 involuntary context switches; p15 124 involuntary context switches; p16 115 involuntary context switches; p17 130 involuntary context switches; p18 151 involuntary context switches; p19 139 involuntary context switches; p20 157 involuntary context switches; p21 160 involuntary context switches; p22 180 involuntary context switches; p23 181 involuntary context switches; p24 180 involuntary context switches)
+== all done

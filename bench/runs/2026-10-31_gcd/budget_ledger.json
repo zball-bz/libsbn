@@ -1,0 +1,371 @@
+{
+ "exgcd-gmp-pinned": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "exgcd-gmp-pinned",
+    "spent_s": 21.36,
+    "t": 1793403733.3413541
+   }
+  ],
+  "total_s": 60.0
+ },
+ "exgcd-gmp-pinned-auto": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "exgcd-gmp-pinned-auto",
+    "spent_s": 23.42,
+    "t": 1793404911.3252316
+   }
+  ],
+  "total_s": 60.0
+ },
+ "exgcd-libsbn-pinned": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "exgcd-libsbn-pinned",
+    "spent_s": 27.7,
+    "t": 1793403425.715191
+   }
+  ],
+  "total_s": 300.0
+ },
+ "exgcd-libsbn-pinned-auto": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "exgcd-libsbn-pinned-auto",
+    "spent_s": 29.51,
+    "t": 1793404602.9387743
+   }
+  ],
+  "total_s": 300.0
+ },
+ "exgcd-libsbn-pinned-ext": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "exgcd-libsbn-pinned-ext",
+    "spent_s": 48.0,
+    "t": 1793412554.9829133
+   }
+  ],
+  "total_s": 600.0
+ },
+ "exgcd-libsbn-pinned-mt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "exgcd-libsbn-pinned-mt",
+    "spent_s": 64.37,
+    "t": 1793414522.905194
+   }
+  ],
+  "total_s": 1800.0
+ },
+ "exgcd-v4-1031d": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "exgcd-v4-1031d",
+    "spent_s": 60.15,
+    "t": 1793403055.5000098
+   }
+  ],
+  "total_s": 900.0
+ },
+ "exgcd-v4-1031e": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "exgcd-v4-1031e",
+    "spent_s": 60.5,
+    "t": 1793404352.9459245
+   }
+  ],
+  "total_s": 900.0
+ },
+ "exgcd-v4-1031f": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "exgcd-v4-1031f",
+    "spent_s": 112.23,
+    "t": 1793412048.8565018
+   }
+  ],
+  "total_s": 900.0
+ },
+ "exgcd-v4-1031f-mt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "exgcd-v4-1031f-mt",
+    "spent_s": 181.03,
+    "t": 1793414006.2525418
+   }
+  ],
+  "total_s": 1800.0
+ },
+ "exgcd-v4-1031g": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "exgcd-v4-1031g",
+    "spent_s": 107.44,
+    "t": 1793417157.7273788
+   }
+  ],
+  "total_s": 900.0
+ },
+ "gcd-gmp-pinned": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "gcd-gmp-pinned",
+    "spent_s": 16.82,
+    "t": 1793403641.1738837
+   }
+  ],
+  "total_s": 60.0
+ },
+ "gcd-gmp-pinned-auto": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "gcd-gmp-pinned-auto",
+    "spent_s": 17.22,
+    "t": 1793404818.644444
+   }
+  ],
+  "total_s": 60.0
+ },
+ "gcd-libsbn-pinned": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "gcd-libsbn-pinned",
+    "spent_s": 37.54,
+    "t": 1793403312.7375073
+   }
+  ],
+  "total_s": 300.0
+ },
+ "gcd-libsbn-pinned-auto": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "gcd-libsbn-pinned-auto",
+    "spent_s": 38.33,
+    "t": 1793404489.1197727
+   }
+  ],
+  "total_s": 300.0
+ },
+ "gcd-libsbn-pinned-ext": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "gcd-libsbn-pinned-ext",
+    "spent_s": 67.2,
+    "t": 1793412412.3566284
+   }
+  ],
+  "total_s": 600.0
+ },
+ "gcd-libsbn-pinned-ext2": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "gcd-libsbn-pinned-ext2",
+    "spent_s": 332.47,
+    "t": 1793418859.3943079
+   },
+   {
+    "done": true,
+    "spec": "gcd-libsbn-pinned-ext2",
+    "spent_s": 321.09,
+    "t": 1793419267.7348714
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "gcd-libsbn-pinned-mt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "gcd-libsbn-pinned-mt",
+    "spent_s": 102.4,
+    "t": 1793413318.260077
+   }
+  ],
+  "total_s": 1800.0
+ },
+ "gcd-v4-1031d": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "gcd-v4-1031d",
+    "spent_s": 48.25,
+    "t": 1793402931.8366628
+   }
+  ],
+  "total_s": 900.0
+ },
+ "gcd-v4-1031f": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "gcd-v4-1031f",
+    "spent_s": 102.12,
+    "t": 1793411871.1923623
+   }
+  ],
+  "total_s": 900.0
+ },
+ "gcd-v4-1031f-mt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "gcd-v4-1031f-mt",
+    "spent_s": 175.0,
+    "t": 1793412962.621323
+   }
+  ],
+  "total_s": 1800.0
+ },
+ "gcd-v4-1031g": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "gcd-v4-1031g",
+    "spent_s": 100.07,
+    "t": 1793416982.077028
+   }
+  ],
+  "total_s": 900.0
+ },
+ "gcd-v4-1031h": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "gcd-v4-1031h",
+    "spent_s": 419.63,
+    "t": 1793418364.2857993
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "jacobi-gmp-pinned": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "jacobi-gmp-pinned",
+    "spent_s": 14.65,
+    "t": 1793403830.1879709
+   }
+  ],
+  "total_s": 60.0
+ },
+ "jacobi-gmp-pinned-auto": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "jacobi-gmp-pinned-auto",
+    "spent_s": 17.16,
+    "t": 1793405010.3733435
+   }
+  ],
+  "total_s": 60.0
+ },
+ "jacobi-libsbn-pinned": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "jacobi-libsbn-pinned",
+    "spent_s": 36.76,
+    "t": 1793403528.9663885
+   }
+  ],
+  "total_s": 300.0
+ },
+ "jacobi-libsbn-pinned-auto": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "jacobi-libsbn-pinned-auto",
+    "spent_s": 35.09,
+    "t": 1793404707.9731536
+   }
+  ],
+  "total_s": 300.0
+ },
+ "jacobi-libsbn-pinned-ext": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "jacobi-libsbn-pinned-ext",
+    "spent_s": 68.57,
+    "t": 1793412678.4969761
+   }
+  ],
+  "total_s": 600.0
+ },
+ "jacobi-libsbn-pinned-mt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "jacobi-libsbn-pinned-mt",
+    "spent_s": 105.71,
+    "t": 1793415125.343984
+   }
+  ],
+  "total_s": 1800.0
+ },
+ "jacobi-v4-1031d": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "jacobi-v4-1031d",
+    "spent_s": 46.03,
+    "t": 1793403191.081875
+   }
+  ],
+  "total_s": 900.0
+ },
+ "jacobi-v4-1031f": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "jacobi-v4-1031f",
+    "spent_s": 100.27,
+    "t": 1793412236.5899928
+   }
+  ],
+  "total_s": 900.0
+ },
+ "jacobi-v4-1031f-mt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "jacobi-v4-1031f-mt",
+    "spent_s": 177.09,
+    "t": 1793414767.6784258
+   }
+  ],
+  "total_s": 1800.0
+ },
+ "jacobi-v4-1031g": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "jacobi-v4-1031g",
+    "spent_s": 95.15,
+    "t": 1793417340.5559604
+   }
+  ],
+  "total_s": 900.0
+ }
+}

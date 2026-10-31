@@ -1,0 +1,15 @@
+quiet after 15 s
+exgcd-v4-1031e try 1: aac068bf-7280-45b5-a9cc-58e3d04ac971 ok (hygiene: p1 940 involuntary context switches; p1 foreign cpu 2.8% on set+siblings; p2 972 involuntary context switches; p3 1024 involuntary context switches; p4 937 involuntary context switches; p5 960 involuntary context switches; p6 487 involuntary context switches)
+quiet after 15 s
+gcd-libsbn-pinned-auto try 1: 5dd75ea3-6431-4b09-adc8-1d24970bd43e ok (hygiene: p1 foreign cpu 3.3% on set+siblings)
+quiet after 15 s
+exgcd-libsbn-pinned-auto try 1: 2454ce65-84f3-4edc-8ef1-30517faff010 ok (hygiene: ok)
+quiet after 15 s
+jacobi-libsbn-pinned-auto try 1: 4fcd5f15-4ff1-480d-8a91-45871ba46dee ok (hygiene: p1 134 involuntary context switches)
+quiet after 15 s
+gcd-gmp-pinned-auto try 1: 36fcba48-17bb-432f-902a-19ad1f21e4f8 ok (hygiene: ok)
+quiet after 15 s
+exgcd-gmp-pinned-auto try 1: 34e52533-62e3-4b5e-aa9c-6ec94a456102 ok (hygiene: p1 123 involuntary context switches)
+quiet after 15 s
+jacobi-gmp-pinned-auto try 1: a17309fc-7f0d-46bd-b93c-622c94861797 ok (hygiene: p1 119 involuntary context switches)
+== all done

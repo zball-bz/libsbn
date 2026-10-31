@@ -1,0 +1,19 @@
+quiet after 20 s
+gcd-v4-1031d try 1: 9054adbb-8047-422b-9359-a00dc5732e40 ok (hygiene: p1 foreign cpu 2.3% on set+siblings; p2 foreign cpu 2.0% on set+siblings)
+quiet after 15 s
+exgcd-v4-1031d try 1: 78e9523a-6e41-49f1-8aff-0bda65b454bc ok (hygiene: p10 1358 involuntary context switches; p11 1778 involuntary context switches; p12 1576 involuntary context switches)
+quiet after 15 s
+jacobi-v4-1031d try 1: d97a9e67-1e4e-4603-80be-1108ddc790bf ok (hygiene: ok)
+quiet after 15 s
+gcd-libsbn-pinned try 1: f4185a65-c79e-4a8a-b1ad-3761ac51bc92 ok (hygiene: p1 103 involuntary context switches)
+quiet after 15 s
+exgcd-libsbn-pinned try 1: cb66d153-97d5-4171-87fd-f37e8c7708b7 ok (hygiene: ok)
+quiet after 15 s
+jacobi-libsbn-pinned try 1: e52f3de6-faf9-45cf-a7f0-f862b2a7d3cd ok (hygiene: p1 103 involuntary context switches)
+quiet after 15 s
+gcd-gmp-pinned try 1: 2f2a8e13-c161-49d4-a2e4-47db75e15b29 ok (hygiene: p1 3061 involuntary context switches; p1 foreign cpu 3.5% on set+siblings; busy on a timing cpu at start: kwin_wayland 10%)
+quiet after 15 s
+exgcd-gmp-pinned try 1: 1dddca7f-8a2b-43cf-87b5-a57ea6d51158 ok (hygiene: p1 108 involuntary context switches)
+quiet after 15 s
+jacobi-gmp-pinned try 1: 2869c696-de69-4678-bcc1-4c286c041a7a ok (hygiene: ok)
+== all done

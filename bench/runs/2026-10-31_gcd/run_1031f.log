@@ -1,0 +1,25 @@
+quiet after 15 s
+gcd-v4-1031f try 1: 833d407d-4280-4707-938a-ca8405394097 ok (hygiene: p1 108 involuntary context switches; p2 118 involuntary context switches; p3 116 involuntary context switches; p5 108 involuntary context switches; p6 118 involuntary context switches; p7 124 involuntary context switches; p8 105 involuntary context switches; p9 110 involuntary context switches; p10 109 involuntary context switches; p11 116 involuntary context switches)
+quiet after 15 s
+exgcd-v4-1031f try 1: 09ea8bc0-a0d5-4814-ad63-1b41f7f4a030 ok (hygiene: p1 119 involuntary context switches; p2 123 involuntary context switches; p3 122 involuntary context switches; p4 106 involuntary context switches; p5 128 involuntary context switches; p6 123 involuntary context switches; p7 131 involuntary context switches; p8 113 involuntary context switches; p9 118 involuntary context switches; p10 122 involuntary context switches; p11 120 involuntary context switches)
+quiet after 15 s
+jacobi-v4-1031f try 1: 5ffd6551-c9a2-4127-a00f-120535765303 ok (hygiene: p1 104 involuntary context switches; p2 109 involuntary context switches; p3 125 involuntary context switches; p5 102 involuntary context switches; p6 112 involuntary context switches; p7 128 involuntary context switches; p9 111 involuntary context switches; p10 112 involuntary context switches; p11 118 involuntary context switches; p12 105 involuntary context switches)
+quiet after 15 s
+gcd-libsbn-pinned-ext try 1: 0c9e7723-2249-4b65-8176-9b7096f63ff0 ok (hygiene: p1 105 involuntary context switches; p2 129 involuntary context switches; p3 113 involuntary context switches; p4 122 involuntary context switches)
+quiet after 15 s
+exgcd-libsbn-pinned-ext try 1: 52bdfa4e-99b7-4c1d-82df-e2ffcadc549f ok (hygiene: ok)
+quiet after 15 s
+jacobi-libsbn-pinned-ext try 1: 1b5314a6-5277-4cff-8100-ee17038310dd ok (hygiene: p1 124 involuntary context switches; p2 124 involuntary context switches; p3 124 involuntary context switches; p4 143 involuntary context switches)
+quiet after 155 s
+gcd-v4-1031f-mt try 1: e895bc3c-3c68-4775-84d4-5af98890d167 ok (hygiene: ok)
+quiet after 120 s
+gcd-libsbn-pinned-mt try 1: 1a03bd56-6891-43a5-b472-0c6afbfe938d ok (hygiene: busy on a timing cpu at start: kworker/u128:3+mt76 10%; busy on a timing cpu at start: claude 10%; busy on a timing cpu at start: plasmashell 10%)
+quiet after 525 s
+exgcd-v4-1031f-mt try 1: 4dba9f3c-a515-403e-8d78-d51f375b77e4 ok (hygiene: p5 foreign cpu 3.1% on set+siblings; busy on a timing cpu at start: tailscaled 10%; busy on a timing cpu at start: systemd-journal 10%)
+quiet after 275 s
+exgcd-libsbn-pinned-mt try 1: 18b0d386-20a4-44f5-9913-3ba1cba14adb ok (hygiene: ok)
+quiet after 120 s
+jacobi-v4-1031f-mt try 1: e8c0c691-6832-4220-9ed4-608cd0cc0bfa ok (hygiene: p5 foreign cpu 4.4% on set+siblings; busy on a timing cpu at start: qq 10%; busy on a timing cpu at start: claude 10%)
+quiet after 120 s
+jacobi-libsbn-pinned-mt try 1: 8ee932b1-f047-45ad-acaa-57c430830c55 ok (hygiene: busy on a timing cpu at start: claude 10%; busy on a timing cpu at start: claude 10%; busy on a timing cpu at start: kwin_wayland 10%)
+== all done

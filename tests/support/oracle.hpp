@@ -41,4 +41,9 @@ bool product_matches(const uint64_t *a, size_t an, const uint64_t *b, size_t bn,
 // have |out[k]| < 2^58). Independent of the library: plain scalar code.
 void convolve(const int64_t *a, size_t na, const int64_t *b, size_t nb, int64_t *out);
 
+// g = gcd(a, b) by the binary algorithm (gcd(0, 0) = 0); returns g's limbs. g has room for max(an, bn) limbs. Plain
+// scalar, quadratic: about 0.1 s at 1024 limbs.
+size_t gcd(uint64_t *g, const uint64_t *a, size_t an, const uint64_t *b, size_t bn);
+// The Jacobi symbol (a/n) by the binary algorithm, n odd (nonzero).
+int jacobi(const uint64_t *a, size_t an, const uint64_t *n, size_t nn);
 }  // namespace oracle

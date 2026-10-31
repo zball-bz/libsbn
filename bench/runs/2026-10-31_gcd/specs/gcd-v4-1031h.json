@@ -1,0 +1,72 @@
+{
+  "name": "gcd-v4-1031h",
+  "operations": [
+    "gcd"
+  ],
+  "driver": "/home/dev/bigint/libsbn_v4-gcd/build/native/bench/perf_gcd_v4",
+  "impls": {
+    "v4.gcd": {
+      "lib": "libsbn",
+      "ver": "v4-1031h",
+      "code": "c8b890b3a838f1b3",
+      "desc": "libsbn v4, branch gcd 419bd20f (code c8b890b3a838f1b3): sbn4::gcd; v4-1031g + NTT48 two-term dots (v3's MAC2, the Flat recipe's fourth kind) for the HGCD's compositions and adjustments beyond the PQ16 dots' ring (98304 limbs); the same code as v4-1031g where no node reaches that ring (timed from 131072)",
+      "arena": false,
+      "min": 1,
+      "max": 1048576,
+      "model": [
+        [
+          1,
+          5e-08
+        ],
+        [
+          1024,
+          0.0004
+        ],
+        [
+          16384,
+          0.011
+        ],
+        [
+          65536,
+          0.052
+        ],
+        [
+          262144,
+          0.28
+        ],
+        [
+          1048576,
+          1.4
+        ]
+      ]
+    }
+  },
+  "modes": [
+    {
+      "mode": "fresh",
+      "protocol": "fresh_operation",
+      "workers": 1,
+      "cpuset": "w1",
+      "impls": [
+        "v4.gcd"
+      ]
+    }
+  ],
+  "grid": {
+    "min": 131072,
+    "max": 1048576,
+    "octave_steps": 16
+  },
+  "repeats": 3,
+  "harness": "perfrun-v2",
+  "seed": 20261017,
+  "budget_s": 1200,
+  "method_key": "gcd-v4-1031h",
+  "method_budget_s": 1200,
+  "tags": [
+    "v4-gcd"
+  ],
+  "oracle": "residue",
+  "point_procs": 3,
+  "layouts": 8
+}
