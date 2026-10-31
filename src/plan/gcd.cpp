@@ -304,11 +304,15 @@ struct engine {
             L.mul.dot = dot_room(std::min(matrix_limbs(n), matrix_limbs(c) + matrix_limbs(c) / 16), matrix_limbs(c), true);
             L.apply = 0;
             L.apply48 = false;
-            if (!pair && n > leaf && n >= reduce_min && rule.threads <= 1) {
+            // Level 0 too where no PQ16 ring holds the pair (its outer steps were the HGCD's exact chains with the
+            // adjustment by products; NTT48's ring there 0.95 of their time from 262144 limbs, the quote about 1.7x;
+            // 2026-10-31); a PQ16 ring there stays out (2-2.5 % for 1.7x the quote at 16384-65536 limbs).
+            if (n > leaf && n >= reduce_min && rule.threads <= 1) {
                 spectrum_plan q{};
                 ntt48_plan r{};
-                if (apply_plan(n + 1, n, matrix_limbs(c), q)) L.apply = apply_bytes(q, matrix_limbs(c));
-                else if (apply_mac_plan(n + 1, n, matrix_limbs(c), r)) L.apply = apply_mac_bytes(r), L.apply48 = true;
+                const bool pq16 = apply_plan(n + 1, n, matrix_limbs(c), q);
+                if (pq16 && !pair) L.apply = apply_bytes(q, matrix_limbs(c));
+                else if (!pq16 && apply_mac_plan(n + 1, n, matrix_limbs(c), r)) L.apply = apply_mac_bytes(r), L.apply48 = true;
             }
             if (n <= leaf) break;
             n = c;
