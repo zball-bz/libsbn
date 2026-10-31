@@ -113,17 +113,32 @@ struct slot {
     uint64_t dot = 0;
 };
 
+// From slot_envelope_min limbs (an + bn) a slot's need is the most of its bound's and of the shapes down to a quarter
+// of it on either side, by eighths: mul_need_of is not monotone there (131072 x 65539 takes NTT48's 4.3 MB, 98305 x
+// 49151 PQ16's 7.4 MB), and a product of a larger need ran at the bound on padded copies, 1.8-10x its area (11 % of
+// the GCD at 262144-524288 limbs, 2026-10-31). Below, the GCDs to 65536 limbs padded none.
+constexpr size_t slot_envelope_min = 32768;
+
 slot slot_of(size_t an, size_t bn, const mul_rule &rule) noexcept {
     slot s;
     s.an = an, s.bn = bn;
-    if (an && bn) s.need = mul_need_of(an, bn, false, rule);
+    if (!an || !bn) return s;
+    s.need = mul_need_of(an, bn, false, rule);
+    if (an + bn >= slot_envelope_min)
+        for (size_t i = 2; i <= 8; ++i)
+            for (size_t j = 2; j <= 8; ++j)
+                if (i < 8 || j < 8)
+                    s.need = max_need(s.need, mul_need_of(std::max<size_t>(an * i / 8, 1), std::max<size_t>(bn * j / 8, 1),
+                                                          false, rule));
     return s;
 }
 
 // What a slot takes: the bound's need and the zero-padded copies of its operands.
 uint64_t slot_bytes(const slot &s) noexcept { return s.need.frame + limbs_bytes(s.an) + limbs_bytes(s.bn); }
 
-// r[0 .. an + bn) = a b, an <= s.an, bn <= s.bn; r has room for s.an + s.bn limbs (the padded shape's product).
+// r[0 .. an + bn) = a b, an <= s.an, bn <= s.bn; r has room for s.an + s.bn limbs (the padded shape's product). A
+// shape whose need is above the slot's (between the envelope's samples) runs as it is where the frame has its room
+// (the speed alone depends on it), else at the bound on padded copies.
 void product(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn, const slot &s,
              const mul_rule &rule) noexcept {
     SBN4_INVARIANT(an <= s.an && bn <= s.bn, "gcd: a product within its slot's shape");
@@ -132,7 +147,8 @@ void product(const exec &e, limb *r, const limb *a, size_t an, const limb *b, si
         return;
     }
     const mul_need need = mul_need_of(an, bn, false, rule);
-    if (need.frame <= s.need.frame && need.stack <= s.need.stack) return mul_by_rule(e, r, a, an, b, bn, false, rule);
+    if (need.stack <= s.need.stack && (need.frame <= s.need.frame || need.frame <= e.stack.room(1)))
+        return mul_by_rule(e, r, a, an, b, bn, false, rule);
     frame_scope scope(e.stack);
     limb *A = e.stack.take<limb>(s.an), *B = e.stack.take<limb>(s.bn);
     std::memcpy(A, a, an * sizeof(limb));
@@ -147,6 +163,10 @@ void product(const exec &e, limb *r, const limb *a, size_t an, const limb *b, si
 void product_blocks(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn, const slot &s,
                     const mul_rule &rule) noexcept {
     if (an < bn) std::swap(a, b), std::swap(an, bn);
+    if (!bn) {   // a cofactor still 0 times an outer division step's long matrix (blocks of 0 limbs would never end)
+        std::memset(r, 0, an * sizeof(limb));
+        return;
+    }
     if (an <= s.an && bn <= s.bn) return product(e, r, a, an, b, bn, s, rule);
     SBN4_INVARIANT(bn <= s.an && bn <= s.bn, "gcd: a block product's shorter side within its slot");
     frame_scope scope(e.stack);
@@ -196,6 +216,7 @@ struct level {
     slot adj1, adj2, upd, mul;
     uint64_t apply;        // the first half by the approximate HGCD: the matrix's application's room (0: the HGCD)
     uint64_t node, appr;   // what a node takes above its pair: the HGCD's, the approximate HGCD's
+    uint64_t first;        // what its first half (reduce) takes above the pair and the matrix
 };
 
 // The HGCD's matrix products by dots (one rank; both sides from gcd_dot_min limbs): the dot's ring at most gcd_dot_ring
@@ -254,14 +275,17 @@ struct engine {
             SBN4_INVARIANT(depths < max_depth, "gcd: the recursion's depth");
             level &L = lv[depths++];
             const size_t s = n / 2 + 1, c = n - n / 2;
+            const bool pair = depths == 1;   // level 0: the outer loop's first step alone
             L.n = n;
-            L.adj1 = adjust_slot(n / 2, matrix_limbs(c));
+            // The pair's adjustment by products and its first half by the HGCD: its dots and the ring on the whole pair
+            // would set the quote (16384-65536 limbs: 141-155 B/limb against 183-258) for 2-2.5 % (2026-10-31).
+            L.adj1 = pair ? slot_of(n / 2, matrix_limbs(c), rule) : adjust_slot(n / 2, matrix_limbs(c));
             L.adj2 = adjust_slot(s > 2 ? s - 2 : 1, matrix_limbs(c));
             L.upd = slot_of(n > s ? n - s : 1, matrix_limbs(n), rule);
             L.mul = slot_of(matrix_limbs(n), matrix_limbs(c), rule);
             L.mul.dot = dot_room(std::min(matrix_limbs(n), matrix_limbs(c) + matrix_limbs(c) / 16), matrix_limbs(c), true);
             L.apply = 0;
-            if (n > leaf && n >= reduce_min && rule.threads <= 1) {
+            if (!pair && n > leaf && n >= reduce_min && rule.threads <= 1) {
                 spectrum_plan q{};
                 if (apply_plan(n + 1, n, matrix_limbs(c), q)) L.apply = apply_bytes(q, matrix_limbs(c));
             }
@@ -271,13 +295,14 @@ struct engine {
         for (unsigned k = depths; k-- > 0;) {
             level &L = lv[k];
             if (L.n <= leaf || k + 1 >= depths) {
-                L.node = L.appr = step_bytes(k);
+                L.node = L.appr = L.first = step_bytes(k);
                 continue;
             }
             const level &C = lv[k + 1];
             const uint64_t child = matrix_bytes(matrix_limbs(C.n));
             uint64_t first = std::max(C.node, adjust_bytes(L.adj1));
             if (L.apply) first = std::max({first, 2 * limbs_bytes(C.n + 1) + C.appr, L.apply});
+            L.first = first;
             L.node = std::max({first, step_bytes(k), child + std::max({C.node, adjust_bytes(L.adj2), compose_bytes(L)})});
             L.appr = std::max({first, step_bytes(k), child + std::max(C.appr, compose_bytes(L))});
         }
@@ -342,6 +367,25 @@ struct engine {
     }
     // What a node at depth k takes above its pair (the HGCD's, the approximate HGCD's; from the leaves up).
     uint64_t node_bytes(unsigned k) const noexcept { return lv[k].node; }
+
+    // The outer loops' steps (GMP mpn_gcd's mpn_hgcd_reduce): level 0 is the pair's, and a step on n limbs whose top
+    // n - p reduce runs as reduce at the deepest level whose nodes hold n limbs and children n - p, so its products
+    // take slots of about its own shape and its first half the approximate HGCD where that level has the ring. (Each
+    // step at the first's depth took the first step's slots: later steps' products padded to the first's shape, and no
+    // approximate HGCD at the top; 2026-10-31.)
+    unsigned outer_depth(size_t n, size_t p) const noexcept {
+        SBN4_INVARIANT(depths >= 2 && n <= lv[0].n && n - p <= lv[1].n, "gcd: an outer step within the pair's level");
+        unsigned k = 0;
+        while (k + 2 < depths && lv[k + 1].n >= n && lv[k + 2].n >= n - p) ++k;
+        return k;
+    }
+    // An outer step at level k: its matrix and its reduce; the most of every level's.
+    uint64_t outer_bytes(unsigned k) const noexcept { return matrix_bytes(matrix_limbs(lv[k + 1].n)) + lv[k].first; }
+    uint64_t outer_max() const noexcept {
+        uint64_t b = 0;
+        for (unsigned k = 0; k + 1 < depths; ++k) b = std::max(b, outer_bytes(k));
+        return b;
+    }
     uint64_t stack_need() const noexcept {
         uint64_t s = 0;
         for (unsigned k = 0; k < depths; ++k)
@@ -918,13 +962,12 @@ struct gcd_found {
     void found(const limb *gp, size_t n, int, const limb *, size_t) noexcept { g = gp, gn = n; }
 };
 
-// The loop on the pair A, B (N limbs) to the finish: the top half's HGCD (prefix N - N / 2) and its adjustment, an
-// exact step where it fails; the takes above the pair.
-uint64_t gcd_loop_bytes(const engine &g, const slot &adj, size_t N, size_t finish) noexcept {
+// The loop on the pair A, B (N limbs, the engine's level 0) to the finish: the reduction of the top half (prefix
+// n - n / 2) at its level, an exact step where it fails; the takes above the pair.
+uint64_t gcd_loop_bytes(const engine &g, size_t N, size_t finish) noexcept {
     const uint64_t terminal = limbs_bytes(core::gcd::small_work(std::min(N, finish), std::min(N, finish)));
     if (N <= finish) return terminal;
-    const uint64_t body = matrix_bytes(matrix_limbs(N - N / 2)) + std::max(g.node_bytes(0), engine::adjust_bytes(adj));
-    return std::max({body, engine::divide_bytes(N), terminal});
+    return std::max({g.outer_max(), engine::divide_bytes(N), terminal});
 }
 
 }  // namespace
@@ -942,15 +985,14 @@ static status quote_gcd(size_t na, size_t nb, gcd_method m, size_t leaf, size_t 
         if (std::max(na, nb) > gcd_small_max && std::min(na, nb) > 2) return unsupported();
         p.frame_bytes = limbs_bytes(core::gcd::small_work(na, nb));
     } else {
-        const size_t N = std::min(na, nb), top = std::max<size_t>(N - N / 2, 1);
+        const size_t N = std::min(na, nb);
         const mul_rule rule = rule_of(p, tu);
         frame none;
         const exec ex{none};   // a query's engine: its exec is never used
-        const engine g(ex, rule, leaf, top, true, p.dot_min, p.reduce_min);
-        const slot adj = slot_of(N / 2, matrix_limbs(top), rule);
+        const engine g(ex, rule, leaf, N, true, p.dot_min, p.reduce_min);
         p.frame_bytes = 2 * limbs_bytes(N + 2) +
-                        std::max(first_remainder_bytes(na, nb, p.threads, tu), gcd_loop_bytes(g, adj, N, finish));
-        p.worker_stack_bytes = std::max(g.stack_need(), adj.need.stack);
+                        std::max(first_remainder_bytes(na, nb, p.threads, tu), gcd_loop_bytes(g, N, finish));
+        p.worker_stack_bytes = g.stack_need();
     }
     if (lim.memory_bytes && p.frame_bytes > lim.memory_bytes) return insufficient(p.frame_bytes, lim.memory_bytes);
     out = p;
@@ -986,11 +1028,10 @@ size_t gcd_execute(const gcd_plan &p, const exec &e, limb *g, const limb *a, con
     }
     if (na < nb) std::swap(a, b), std::swap(na, nb);
     // The recursion's sizes and slots from the queried shape (the quote's): a smaller actual shape stays within them.
-    const size_t PN = std::min(p.na, p.nb), top = std::max<size_t>(PN - PN / 2, 1);
+    const size_t PN = std::min(p.na, p.nb);
     limb *A = e.stack.take<limb>(PN + 2), *B = e.stack.take<limb>(PN + 2);
     const mul_rule rule = rule_of(p, tu);
-    const engine eng(e, rule, p.leaf, top, true, p.dot_min, p.reduce_min);
-    const slot adj = slot_of(PN / 2, matrix_limbs(top), rule);
+    const engine eng(e, rule, p.leaf, PN, true, p.dot_min, p.reduce_min);
     std::memcpy(B, b, nb * sizeof(limb));
     if (na > nb) {
         first_remainder(e, A, a, na, b, nb, tu);
@@ -1002,12 +1043,13 @@ size_t gcd_execute(const gcd_plan &p, const exec &e, limb *g, const limb *a, con
     while (n > p.finish) {
         if (std::min(norm(A, n), norm(B, n)) <= 2) break;
         const size_t pl = n / 2;
+        const unsigned k = eng.outer_depth(n, pl);
         size_t nn;
         {
             frame_scope body(e.stack);
-            matrix M = new_matrix(e.stack, matrix_limbs(top));
-            nn = eng.hgcd(A + pl, B + pl, n - pl, M, 0, no_observer{});
-            if (nn) n = eng.adjust(M, pl + nn, A, B, pl, adj);
+            matrix M = new_matrix(e.stack, matrix_limbs(eng.lv[k + 1].n));
+            nn = eng.reduce(A, B, n, pl, M, k, no_observer{});
+            if (nn) n = nn;
         }
         if (!nn) {
             gcd_found f;
@@ -1281,11 +1323,13 @@ ext_shape ext_of(size_t na, size_t nb) noexcept {
     const size_t L = std::max(na, nb), N = std::min(na, nb);
     return {L, N, std::max<size_t>(N - N / 3, 1)};   // the first step's top N - N / 2, then n - n / 3
 }
+// The engine's level 0 (engine::outer_depth): twice the steps' top bound, so level 1 is that bound.
+size_t ext_levels(const ext_shape &o) noexcept { return 2 * o.top; }
 
-// The slots of an extended GCD of shape o: the outer adjustment, a matrix on the cofactor vector, a long quotient's
-// update of an outer step's matrix, the Lehmer finish's block products and compute_v, the first quotient times x.
+// The slots of an extended GCD of shape o: a matrix on the cofactor vector, a long quotient's update of an outer
+// step's matrix, the Lehmer finish's block products and compute_v, the first quotient times x.
 struct ext_slots {
-    slot adj, vec, vblocks, outer_q, small_blocks, lehmer_mul, first;
+    slot vec, vblocks, outer_q, small_blocks, lehmer_mul, first;
 };
 ext_slots ext_slots_of(const ext_shape &o, size_t finish, const mul_rule &rule, bool small = false) noexcept {
     const size_t f = std::min(o.N, finish);
@@ -1294,7 +1338,6 @@ ext_slots ext_slots_of(const ext_shape &o, size_t finish, const mul_rule &rule, 
     s.lehmer_mul = slot_of(f + 3, f + 3, rule);
     s.first = slot_of(o.L - o.N + 1, o.N + 1, rule);
     if (small) return s;
-    s.adj = slot_of(o.N / 2, matrix_limbs(o.top), rule);
     s.vec = slot_of(o.N + 2, matrix_limbs(o.top), rule);
     // An outer division step's matrix can be long; a matrix and the row then add up to at most N + 2 history_max + 2
     // limbs (history_bytes): by blocks of the shorter.
@@ -1406,8 +1449,8 @@ void row_unit(row &v, bool b_side, bool &negative) noexcept {
 // The extended GCD of the pair A, B (n limbs; A the reduced longer operand) into g and the cofactor row of the pair as
 // it was given: x of A in (X, sigma), y of B in Y; A and B become X and Y (their room: the pair's limbs + 2). The GCD's
 // limbs returned. The quotes: gcdext_pair_bytes.
-size_t gcdext_pair(const engine &E, const ext_slots &S, size_t finish, size_t top, limb *gp, limb *A, limb *B, size_t n,
-                   row &v, bool &negative) noexcept {
+size_t gcdext_pair(const engine &E, const ext_slots &S, size_t finish, limb *gp, limb *A, limb *B, size_t n, row &v,
+                   bool &negative) noexcept {
     frame &f = E.e.stack;
     history h;
     const size_t N = n;
@@ -1417,11 +1460,12 @@ size_t gcdext_pair(const engine &E, const ext_slots &S, size_t finish, size_t to
     while (n > finish) {
         const size_t pl = first ? n / 2 : n / 3;
         first = false;
+        const unsigned k = E.outer_depth(n, pl);
         const frame::mark mark = f.save();
-        matrix M = new_matrix(f, matrix_limbs(top));
-        size_t nn = E.hgcd(A + pl, B + pl, n - pl, M, 0, no_observer{});
+        matrix M = new_matrix(f, matrix_limbs(E.lv[k + 1].n));
+        size_t nn = E.reduce(A, B, n, pl, M, k, no_observer{});
         if (nn) {
-            n = E.adjust(M, pl + nn, A, B, pl, S.adj);
+            n = nn;
             keep(f, mark, M, h);
             continue;
         }
@@ -1499,8 +1543,7 @@ uint64_t gcdext_pair_bytes(const engine &E, const ext_slots &S, size_t N, size_t
     const uint64_t tail = 3 * limbs_bytes(f + 2) + limbs_bytes(f + 3) +
                           std::max(lehmer, compute_v_bytes(f, S.lehmer_mul));
     if (N <= finish) return tail;
-    const uint64_t hgcd_step = matrix_bytes(matrix_limbs(E.lv[0].n)) +
-                               std::max(E.node_bytes(0), engine::adjust_bytes(S.adj));
+    const uint64_t hgcd_step = E.outer_max();
     const uint64_t subdiv_step = matrix_bytes(N + 4) +
                                  std::max(engine::divide_bytes(N),
                                           limbs_bytes(N + 2) + engine::result_bytes(S.outer_q) + slot_bytes(S.outer_q));
@@ -1533,7 +1576,7 @@ static status quote_gcdext(size_t na, size_t nb, unsigned want, gcd_method m, si
     frame none;
     const exec ex{none};
     const bool small = m == gcd_method::small;
-    const engine g(ex, rule, leaf, o.top, !small, p.dot_min, p.reduce_min);
+    const engine g(ex, rule, leaf, ext_levels(o), !small, p.dot_min, p.reduce_min);
     const ext_slots S = ext_slots_of(o, p.finish, rule, small);
     // The first quotient (kept for y when the operands differ in length), the pair, then the first remainder or the
     // pair's GCD, then y's product.
@@ -1544,7 +1587,7 @@ static status quote_gcdext(size_t na, size_t nb, unsigned want, gcd_method m, si
     const uint64_t y = o.L > o.N ? limbs_bytes(o.L + 3) + engine::result_bytes(S.first) + slot_bytes(S.first) : 0;
     p.frame_bytes = q + 2 * limbs_bytes(o.N + 2) + std::max({first, gcdext_pair_bytes(g, S, o.N, p.finish), y});
     uint64_t stack = small ? 0 : g.stack_need();
-    for (const slot *s : {&S.adj, &S.vec, &S.vblocks, &S.outer_q, &S.small_blocks, &S.lehmer_mul, &S.first})
+    for (const slot *s : {&S.vec, &S.vblocks, &S.outer_q, &S.small_blocks, &S.lehmer_mul, &S.first})
         stack = std::max(stack, s->need.stack);
     p.worker_stack_bytes = stack;
     if (lim.memory_bytes && p.frame_bytes > lim.memory_bytes) return insufficient(p.frame_bytes, lim.memory_bytes);
@@ -1578,7 +1621,7 @@ size_t gcdext_execute(const gcd_plan &p, const exec &e, limb *g, signed_limbs *x
     const ext_shape o = ext_of(p.na, p.nb);
     const mul_rule rule = rule_of(p, tu);
     const bool small = gcd_method(p.method) == gcd_method::small;
-    const engine E(e, rule, p.leaf, o.top, !small, p.dot_min, p.reduce_min);
+    const engine E(e, rule, p.leaf, ext_levels(o), !small, p.dot_min, p.reduce_min);
     const ext_slots S = ext_slots_of(o, p.finish, rule, small);
     limb *q = na > nb ? f.take<limb>(o.L - o.N + 2) : nullptr;
     limb *A = f.take<limb>(o.N + 2), *B = f.take<limb>(o.N + 2);
@@ -1608,7 +1651,7 @@ size_t gcdext_execute(const gcd_plan &p, const exec &e, limb *g, signed_limbs *x
         row_unit(v, true, negative);
         qn = 0;   // y = 1 - q 0
     } else {
-        gn = gcdext_pair(E, S, p.finish, o.top, g, A, B, nb, v, negative);
+        gn = gcdext_pair(E, S, p.finish, g, A, B, nb, v, negative);
     }
     // x = sigma X; y = -sigma (Y + q X).
     if (ty) {
@@ -1746,7 +1789,7 @@ int jacobi_execute(const gcd_plan &p, const exec &e, const limb *a, const limb *
         sign ^= unsigned((s[0] & 3) == 3 && (n[0] & 3) == 3);
         num = n, numn = nn, den = s, denn = sn;
     }
-    const size_t PN = std::min(p.na, p.nb), top = std::max<size_t>(PN - PN / 2, 1);
+    const size_t PN = std::min(p.na, p.nb);
     limb *A = e.stack.take<limb>(PN + 2), *B = e.stack.take<limb>(PN + 2);
     std::memcpy(B, den, denn * sizeof(limb));
     if (numn > denn) {
@@ -1759,18 +1802,18 @@ int jacobi_execute(const gcd_plan &p, const exec &e, const limb *a, const limb *
     if (!norm(A, N)) return N == 1 && B[0] == 1 ? 1 - 2 * int(sign) : 0;
     core::gcd::jacobi_state state = core::gcd::jacobi_state::initial(A[0], B[0], sign);
     const mul_rule rule = rule_of(p, tu);
-    const engine eng(e, rule, p.leaf, top, true, p.dot_min, p.reduce_min);
-    const slot adj = slot_of(PN / 2, matrix_limbs(top), rule);
+    const engine eng(e, rule, p.leaf, PN, true, p.dot_min, p.reduce_min);
     size_t m = N;
     while (m > p.finish) {
         if (std::min(norm(A, m), norm(B, m)) <= 2) break;
         const size_t pl = m / 2;
+        const unsigned k = eng.outer_depth(m, pl);
         size_t nn2;
         {
             frame_scope body(e.stack);
-            matrix M = new_matrix(e.stack, matrix_limbs(top));
-            nn2 = eng.hgcd(A + pl, B + pl, m - pl, M, 0, jacobi_observer{&state});
-            if (nn2) m = eng.adjust(M, pl + nn2, A, B, pl, adj);
+            matrix M = new_matrix(e.stack, matrix_limbs(eng.lv[k + 1].n));
+            nn2 = eng.reduce(A, B, m, pl, M, k, jacobi_observer{&state});
+            if (nn2) m = nn2;
         }
         if (!nn2) {
             jacobi_hook hook{state};

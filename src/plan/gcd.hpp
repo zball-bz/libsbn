@@ -11,9 +11,11 @@
 //
 // Storage (contract 05: the query is pure and quotes exactly, execution never fails): the recursion's takes are quoted
 // at each depth's size bound (a node at depth k has at most n_k limbs, n_{k+1} = ceil(n_k / 2)); every product site
-// has a slot quoted at its shape bound, need included. A product whose own need exceeds its slot (the routes' needs
-// are not monotone in the shape) runs at the slot's shape on zero-padded copies, which the slot holds. A long
-// quotient's division takes plan::fdiv_residue where the frame's room holds its plan, else the schoolbook.
+// has a slot quoted at its shape bound, need included (from 32768 limbs the most over the shapes down to a quarter of
+// it: the routes' needs are not monotone in the shape). A product whose own need still exceeds its slot runs as it is
+// where the frame has the room, else at the slot's shape on zero-padded copies, which the slot holds. The outer
+// loop's steps run at the recursion's level of their own size. A long quotient's division takes plan::fdiv_residue
+// where the frame's room holds its plan, else the schoolbook.
 #pragma once
 #include "core/gcd/small.hpp"
 #include "plan/mul.hpp"
