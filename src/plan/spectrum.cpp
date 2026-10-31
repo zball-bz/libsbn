@@ -227,6 +227,38 @@ void spectrum_dot(const spectrum_plan &p, const void *tables, const exec &e, lim
                    bytes);
 }
 
+void spectrum_dot_rows(const spectrum_plan &p, const void *tables, const exec &e, limb *const r[2][2], size_t rn,
+                       void *const a[2][2], const void *const b[2][2], unsigned rows, unsigned cols, size_t terms,
+                       bool ring) noexcept {
+    SBN4_REQUIRE(p.kind == uint8_t(spectrum_kind::pq16) && (ring ? rn == p.ring : rn <= p.ring) && rows >= 1 && rows <= 2 &&
+                     cols >= 1 && cols <= 2,
+                 "spectrum_dot_rows: a PQ16 plan, r within its ring, a 2 x 2 matrix's rows");
+    frame_scope scope(e.stack);
+    const size_t bytes = core::pq16_dot_scratch_bytes(spectrum_shape(p), true);
+    void *w = e.stack.take(bytes, 64);
+    core::pq16_dot_rows(r, rn, a, b, rows, cols, terms, ring, *static_cast<const core::pq16::Tables *>(tables), w, bytes);
+}
+
+void spectrum_dot_rows_pointwise(const spectrum_plan &p, const void *tables, void *const a[2][2], const void *const b[2][2],
+                                 unsigned rows, unsigned cols) noexcept {
+    SBN4_REQUIRE(p.kind == uint8_t(spectrum_kind::pq16), "spectrum_dot_rows_pointwise: a PQ16 plan");
+    core::pq16_dot_rows_pointwise(a, b, rows, cols, *static_cast<const core::pq16::Tables *>(tables));
+}
+
+uint64_t spectrum_dot_tail_bytes(const spectrum_plan &p) noexcept {
+    return take_bytes(core::pq16_dot_scratch_bytes(spectrum_shape(p), true), 64);
+}
+
+void spectrum_dot_tail(const spectrum_plan &p, const void *tables, const exec &e, limb *r, size_t rn, void *a,
+                       size_t terms, bool ring) noexcept {
+    SBN4_REQUIRE(p.kind == uint8_t(spectrum_kind::pq16) && (ring ? rn == p.ring : rn <= p.ring),
+                 "spectrum_dot_tail: a PQ16 plan, r within its ring");
+    frame_scope scope(e.stack);
+    const size_t bytes = core::pq16_dot_scratch_bytes(spectrum_shape(p), true);
+    void *w = e.stack.take(bytes, 64);
+    core::pq16_dot_tail(r, rn, a, terms, ring, *static_cast<const core::pq16::Tables *>(tables), w, bytes);
+}
+
 status spectrum_query_on(core::pq16_shape s, const spectrum_use *uses, unsigned nuses, spectrum_plan &p,
                          const tuning &tu, unsigned width) noexcept {
     status u;

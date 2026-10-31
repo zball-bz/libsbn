@@ -2182,6 +2182,228 @@ static inline void pq16_pointwise2_cross_ileaves(double *DL, double *DR, const d
 }
 
 // ------------------------------------------------------------------
+// v4 (2026-10-31): the rows of a matrix product on stored spectra in one pass (libsbn v3's FFT matrix episode,
+// src/backend/pq16/matrix.hpp): row r of R has the spectra A[r][0], A[r][1]; D_rc = A_r0 B_0c + A_r1 B_1c for c < C
+// (C = 1: a matrix times a vector), written over A_rc (C = 1: over A_r0, A_r1 read only), B read only, each group of
+// every input read once and every output's inverse leaves fused. Every slot's loads precede its stores. A composition's
+// four dots read 16 spectra and wrote 4; its rows read 8 (an application's or adjustment's two dots 8, their rows 6).
+// lo, hi: the branch offsets of a cross pair (the self branch: 0).
+// ------------------------------------------------------------------
+template<unsigned C> static inline void q_pwr_head(double *const A[2], const double *const B[2][2], const pq16_plan *pl,
+                                                   sb_dvec sc, sb_dvec qsc){
+    const sb_vec P8 = PQ16_P8();
+    const __m256i COL = PQ16_COL();
+    const qcv w = q_pq_head_w(pl, 1.0, 0.0);
+    qcv x[2], z[C];
+    for(unsigned k = 0; k < 2; ++k){
+        x[k].re = sb__fn(i32gather_pd)(COL, A[k], 8); x[k].im = sb__fn(i32gather_pd)(COL, A[k] + 8, 8);
+    }
+    for(unsigned c = 0; c < C; ++c)
+        for(unsigned k = 0; k < 2; ++k){
+            qcv y;
+            y.re = sb__fn(i32gather_pd)(COL, B[k][c], 8); y.im = sb__fn(i32gather_pd)(COL, B[k][c] + 8, 8);
+            const qcv t = q_pq_eval(x[k], q_perm8(x[k], P8), y, q_perm8(y, P8), w, sc, qsc);
+            z[c] = k ? q_add(z[c], t) : t;
+        }
+    q_gsel gs = q_pq_gsel(pl->pq);
+    qcv outl[C][4], outr[C][4];
+    for(uint32_t q = 0; q < 4; ++q){
+        size_t vl = q, vr = 7u - q;
+        const qcv wq = q_pq_w(&gs, q);
+        qcv xa[2], xn[2];
+        for(unsigned k = 0; k < 2; ++k) xa[k] = q_ld(A[k] + 16u * vl), xn[k] = q_perm8(q_ld(A[k] + 16u * vr), P8);
+        for(unsigned c = 0; c < C; ++c){
+            qcv sl, sr;
+            for(unsigned k = 0; k < 2; ++k){
+                qcv l, r;
+                q_pq_pair(&l, &r, xa[k], xn[k], q_ld(B[k][c] + 16u * vl), q_perm8(q_ld(B[k][c] + 16u * vr), P8), wq, sc, qsc);
+                sl = k ? q_add(sl, l) : l, sr = k ? q_add(sr, r) : r;
+            }
+            outl[c][q] = sl, outr[c][q] = q_perm8(sr, P8);
+        }
+    }
+    for(unsigned c = 0; c < C; ++c){
+        double *D = A[c];
+        sb__fn(i32scatter_pd)(D, COL, z[c].re, 8);
+        sb__fn(i32scatter_pd)(D + 8, COL, z[c].im, 8);
+        for(uint32_t q = 0; q < 4; ++q){
+            size_t vl = q, vr = 7u - q;
+            sb__fn(mask_store_pd)(D + 16u * vl,     sb_k8(0xFE), outl[c][q].re);
+            sb__fn(mask_store_pd)(D + 16u * vl + 8, sb_k8(0xFE), outl[c][q].im);
+            sb__fn(mask_store_pd)(D + 16u * vr,     sb_k8(0xFE), outr[c][q].re);
+            sb__fn(mask_store_pd)(D + 16u * vr + 8, sb_k8(0xFE), outr[c][q].im);
+        }
+    }
+}
+template<unsigned C> static inline void q_pwr_groups(double *const A[2], const double *const B[2][2], uint32_t gl,
+                                                     uint32_t gr, const pq16_plan *pl, sb_dvec sc, sb_dvec qsc){
+    uint32_t qe = gl == gr ? 4u : 8u;
+    q_gsel gs = q_pq_gsel(pl->pq + 32u * (size_t)gl);
+    for(uint32_t q = 0; q < qe; ++q){
+        size_t vl = (size_t)gl * 8u + q, vr = (size_t)gr * 8u + 7u - q;
+        const qcv w = q_pq_w(&gs, q);
+        qcv xa[2], xn[2], sl[C], sr[C];
+        for(unsigned k = 0; k < 2; ++k) xa[k] = q_ld(A[k] + 16u * vl), xn[k] = q_rev(q_ld(A[k] + 16u * vr));
+        for(unsigned c = 0; c < C; ++c)
+            for(unsigned k = 0; k < 2; ++k){
+                qcv l, r;
+                q_pq_pair(&l, &r, xa[k], xn[k], q_ld(B[k][c] + 16u * vl), q_rev(q_ld(B[k][c] + 16u * vr)), w, sc, qsc);
+                sl[c] = k ? q_add(sl[c], l) : l, sr[c] = k ? q_add(sr[c], r) : r;
+            }
+        for(unsigned c = 0; c < C; ++c){
+            q_st(A[c] + 16u * vl, sl[c]);
+            q_st(A[c] + 16u * vr, q_rev(sr[c]));
+        }
+    }
+}
+// The self branch (as pq16_pointwise2_ileaves; the branch at offset 0).
+template<unsigned C> static inline void pq16_pointwise_rows_ileaves(double *const (*A)[2], const double *const B[2][2],
+                                                                    unsigned R, uint32_t n, double sc_d, uint32_t leaf,
+                                                                    const pq16_plan *pl){
+    const sb_dvec sc = sb_set1_d(sc_d), qsc = sb_set1_d(0.25 * sc_d);
+    for(unsigned r = 0; r < R; ++r) q_pwr_head<C>(A[r], B, pl, sc, qsc);           // group 0
+    for(unsigned r = 0; r < R; ++r) q_pwr_groups<C>(A[r], B, 1, 1, pl, sc, qsc);   // base 64: in-group mirror
+    for(unsigned r = 0; r < R; ++r)
+        for(unsigned c = 0; c < C; ++c){
+            if(leaf == 128u) pq16_ileaf128_run(A[r][c], 128u, pl);
+            else { q_ileaf_group(A[r][c], 0, leaf, pl); q_ileaf_group(A[r][c], 1, leaf, pl); }
+        }
+    for(uint32_t base = 128; base < n; base <<= 1){
+        const uint32_t g0 = base / 64u;
+        for(uint32_t gl = g0; gl < g0 + base / 128u; ++gl){   // as pq16_pw_rng
+            uint32_t gr = 3u * g0 - 1u - gl;
+            for(unsigned r = 0; r < R; ++r) q_pwr_groups<C>(A[r], B, gl, gr, pl, sc, qsc);
+            for(unsigned r = 0; r < R; ++r)
+                for(unsigned c = 0; c < C; ++c){
+                    double *D = A[r][c];
+                    if(leaf != 128u){
+                        q_ileaf_group(D, gl, leaf, pl);
+                        q_ileaf_group(D, gr, leaf, pl);
+                    }else if(base == 128u){
+                        pq16_ileaf128_run(D + 256u * (size_t)(gl >> 1), 128u, pl);
+                    }else if(gl & 1u){
+                        pq16_ileaf128_run(D + 256u * (size_t)((gl - 1u) >> 1), 128u, pl);
+                        pq16_ileaf128_run(D + 256u * (size_t)(gr >> 1), 128u, pl);
+                    }
+                }
+        }
+    }
+}
+// The cross pairs (branches at lo, hi of every spectrum), as q_pw2_head_cross / q_pw2_groups_cross.
+template<unsigned C> static inline void q_pwr_head_cross(double *const A[2], const double *const B[2][2], size_t lo,
+                                                         size_t hi, const pq16_plan *pl, double w3r, double w3i,
+                                                         sb_dvec sc, sb_dvec qsc){
+    const sb_vec P8 = PQ16_P8();
+    const __m256i COL = PQ16_COL();
+    const qcv wl = q_pq_head_w(pl, w3r, w3i), wr = q_pq_head_w(pl, w3r, -w3i);
+    qcv zl[C], zr[C];
+    for(unsigned c = 0; c < C; ++c)
+        for(unsigned k = 0; k < 2; ++k){
+            const double *L = A[k] + lo, *R = A[k] + hi, *oL = B[k][c] + lo, *oR = B[k][c] + hi;
+            qcv xl, yl, xr, yr;
+            xl.re = sb__fn(i32gather_pd)(COL, L, 8);  xl.im = sb__fn(i32gather_pd)(COL, L + 8, 8);
+            xr.re = sb__fn(i32gather_pd)(COL, R, 8);  xr.im = sb__fn(i32gather_pd)(COL, R + 8, 8);
+            yl.re = sb__fn(i32gather_pd)(COL, oL, 8); yl.im = sb__fn(i32gather_pd)(COL, oL + 8, 8);
+            yr.re = sb__fn(i32gather_pd)(COL, oR, 8); yr.im = sb__fn(i32gather_pd)(COL, oR + 8, 8);
+            const qcv l = q_pq_eval(xl, q_perm8(xr, P8), yl, q_perm8(yr, P8), wl, sc, qsc);
+            const qcv r = q_pq_eval(xr, q_perm8(xl, P8), yr, q_perm8(yl, P8), wr, sc, qsc);
+            zl[c] = k ? q_add(zl[c], l) : l, zr[c] = k ? q_add(zr[c], r) : r;
+        }
+    q_gsel gs = q_pq_gsel_rot(pl->pq, w3r, w3i);
+    qcv outl[C][8], outr[C][8];
+    for(uint32_t q = 0; q < 8; ++q){
+        size_t vl = q, vr = 7u - q;
+        const qcv w = q_pq_w(&gs, q);
+        qcv xl[2], xr[2];
+        for(unsigned k = 0; k < 2; ++k) xl[k] = q_ld(A[k] + lo + 16u * vl), xr[k] = q_perm8(q_ld(A[k] + hi + 16u * vr), P8);
+        for(unsigned c = 0; c < C; ++c){
+            qcv sl, sr;
+            for(unsigned k = 0; k < 2; ++k){
+                qcv l, r;
+                q_pq_pair(&l, &r, xl[k], xr[k], q_ld(B[k][c] + lo + 16u * vl), q_perm8(q_ld(B[k][c] + hi + 16u * vr), P8),
+                          w, sc, qsc);
+                sl = k ? q_add(sl, l) : l, sr = k ? q_add(sr, r) : r;
+            }
+            outl[c][q] = sl, outr[c][q] = q_perm8(sr, P8);
+        }
+    }
+    for(unsigned c = 0; c < C; ++c){
+        double *DL = A[c] + lo, *DR = A[c] + hi;
+        sb__fn(i32scatter_pd)(DL, COL, zl[c].re, 8);
+        sb__fn(i32scatter_pd)(DL + 8, COL, zl[c].im, 8);
+        sb__fn(i32scatter_pd)(DR, COL, zr[c].re, 8);
+        sb__fn(i32scatter_pd)(DR + 8, COL, zr[c].im, 8);
+        for(uint32_t q = 0; q < 8; ++q){
+            size_t vl = q, vr = 7u - q;
+            sb__fn(mask_store_pd)(DL + 16u * vl,     sb_k8(0xFE), outl[c][q].re);
+            sb__fn(mask_store_pd)(DL + 16u * vl + 8, sb_k8(0xFE), outl[c][q].im);
+            sb__fn(mask_store_pd)(DR + 16u * vr,     sb_k8(0xFE), outr[c][q].re);
+            sb__fn(mask_store_pd)(DR + 16u * vr + 8, sb_k8(0xFE), outr[c][q].im);
+        }
+    }
+}
+template<unsigned C> static inline void q_pwr_groups_cross(double *const A[2], const double *const B[2][2], size_t lo,
+                                                           size_t hi, uint32_t gl, uint32_t gr, const pq16_plan *pl,
+                                                           double w3r, double w3i, sb_dvec sc, sb_dvec qsc){
+    q_gsel gs = q_pq_gsel_rot(pl->pq + 32u * (size_t)gl, w3r, w3i);
+    for(uint32_t q = 0; q < 8; ++q){
+        size_t vl = (size_t)gl * 8u + q, vr = (size_t)gr * 8u + 7u - q;
+        const qcv w = q_pq_w(&gs, q);
+        qcv xl[2], xr[2], sl[C], sr[C];
+        for(unsigned k = 0; k < 2; ++k) xl[k] = q_ld(A[k] + lo + 16u * vl), xr[k] = q_rev(q_ld(A[k] + hi + 16u * vr));
+        for(unsigned c = 0; c < C; ++c)
+            for(unsigned k = 0; k < 2; ++k){
+                qcv l, r;
+                q_pq_pair(&l, &r, xl[k], xr[k], q_ld(B[k][c] + lo + 16u * vl), q_rev(q_ld(B[k][c] + hi + 16u * vr)), w,
+                          sc, qsc);
+                sl[c] = k ? q_add(sl[c], l) : l, sr[c] = k ? q_add(sr[c], r) : r;
+            }
+        for(unsigned c = 0; c < C; ++c){
+            q_st(A[c] + lo + 16u * vl, sl[c]);
+            q_st(A[c] + hi + 16u * vr, q_rev(sr[c]));
+        }
+    }
+}
+// As pq16_pointwise2_cross_ileaves on every output's branches at lo, hi.
+template<unsigned C> static inline void pq16_pointwise_rows_cross_ileaves(double *const (*A)[2], const double *const B[2][2],
+                                                                          unsigned R, size_t lo, size_t hi, uint32_t n,
+                                                                          double sc_d, double w3r, double w3i,
+                                                                          uint32_t leaf, const pq16_plan *pl){
+    const sb_dvec sc = sb_set1_d(sc_d), qsc = sb_set1_d(0.25 * sc_d);
+    for(unsigned r = 0; r < R; ++r) q_pwr_head_cross<C>(A[r], B, lo, hi, pl, w3r, w3i, sc, qsc);
+    for(unsigned r = 0; r < R; ++r) q_pwr_groups_cross<C>(A[r], B, lo, hi, 1, 1, pl, w3r, w3i, sc, qsc);
+    for(unsigned r = 0; r < R; ++r)
+        for(unsigned c = 0; c < C; ++c){
+            double *DL = A[r][c] + lo, *DR = A[r][c] + hi;
+            if(leaf == 128u){
+                pq16_ileaf128_run(DL, 128u, pl);
+                pq16_ileaf128_run(DR, 128u, pl);
+            }else{
+                q_ileaf_group(DL, 0, leaf, pl); q_ileaf_group(DL, 1, leaf, pl);
+                q_ileaf_group(DR, 0, leaf, pl); q_ileaf_group(DR, 1, leaf, pl);
+            }
+        }
+    for(uint32_t base = 128; base < n; base <<= 1){
+        uint32_t g0 = base / 64u;
+        for(uint32_t gl = g0; gl < 2u * g0; ++gl){
+            uint32_t gr = 3u * g0 - 1u - gl;
+            for(unsigned r = 0; r < R; ++r) q_pwr_groups_cross<C>(A[r], B, lo, hi, gl, gr, pl, w3r, w3i, sc, qsc);
+            for(unsigned r = 0; r < R; ++r)
+                for(unsigned c = 0; c < C; ++c){
+                    double *DL = A[r][c] + lo, *DR = A[r][c] + hi;
+                    if(leaf != 128u){
+                        q_ileaf_group(DL, gl, leaf, pl);
+                        q_ileaf_group(DR, gr, leaf, pl);
+                    }else if(gl & 1u){
+                        pq16_ileaf128_run(DL + 256u * (size_t)((gl - 1u) >> 1), 128u, pl);
+                        pq16_ileaf128_run(DR + 256u * (size_t)(gr >> 1), 128u, pl);
+                    }
+                }
+        }
+    }
+}
+
+// ------------------------------------------------------------------
 // emit layer: round, pack 2 tiles -> 8 limbs (lo/hi), SWAR carry chain.
 // ------------------------------------------------------------------
 // unsigned magic-bias round (clips negatives to 0): x in [0, 2^51)

@@ -306,19 +306,15 @@ static bool dot_vx_tail(uint64_t *r, size_t rn, double *W, const CtTables &t, fr
     if (S && !cyclic) tail = f.template take<uint64_t>(vx_tail_limbs(t.shape));
     return vx_emit<B, S>(r, cyclic ? size_t(N) * B / 32 : rn, W, t, tail, unsigned(2 * T), cyclic);
 }
-static bool dot_classic(uint64_t *r, size_t rl, double *W0, const double *A0, const double *B0, const double *A1,
-                        const double *B1, size_t T, bool cyclic, const Tables &t) noexcept {
+// The classic recipe's pointwise of a dot: D (W0) = A0 B0 + A1 B1 with the inverse leaves.
+static void dot_classic_pointwise(double *W0, const double *A0, const double *B0, const double *A1, const double *B1,
+                                  const Tables &t) noexcept {
     const auto s = t.shape;
     const uint32_t n = s.branch, M = s.radix, N = s.nfull;
     pq16_plan *pl = const_cast<pq16_plan *>(&t.plan);
-    const bool narrow = 2 * T <= (size_t(1) << 16);   // as pq16_conv_emit: every coefficient at most 2^16 digit products
-    const int cyc = cyclic ? 1 : 0;
     if (M == 1) {
-        const uint32_t leaf = pq16_shape_of(n).leaf;
-        pq16_pointwise2_ileaves(W0, A0, B0, A1, B1, n, 1.0 / double(n), leaf, pl);
-        pq16_inv_r8_only(W0, n, pl);
-        return narrow ? pq16_inv_final_emit<true>(r, int64_t(rl), W0, n, pl, cyc)
-                      : pq16_inv_final_emit(r, int64_t(rl), W0, n, pl, cyc);
+        pq16_pointwise2_ileaves(W0, A0, B0, A1, B1, n, 1.0 / double(n), pq16_shape_of(n).leaf, pl);
+        return;
     }
     const double sc = 1.0 / double(N);
     const double *wrt = M == 3 ? PQ16_W3_RE : M == 5 ? PQ16_W5_RE : PQ16_W7_RE;
@@ -330,24 +326,42 @@ static bool dot_classic(uint64_t *r, size_t rl, double *W0, const double *A0, co
         const double *const S[8] = {A0 + lo, A0 + hi, B0 + lo, B0 + hi, A1 + lo, A1 + hi, B1 + lo, B1 + hi};
         pq16_pointwise2_cross_ileaves(W0 + lo, W0 + hi, S, n, sc, wrt[b], wit[b], leaf, pl);
     }
-    for (uint32_t b = 0; b < M; ++b) pq16_odd_inv(W0 + 2u * size_t(n) * b, n, pl);
-    return narrow ? pq16_pfa_emit<true>(r, int64_t(rl), W0, n, M, pl, cyc) : pq16_pfa_emit(r, int64_t(rl), W0, n, M, pl, cyc);
 }
-// r = a0 b0 + a1 b1 (ring: mod B^c - 1 into the ring's limbs; else r[0 .. rn)), from the four stored spectra; terms: the
-// shorter operand's limbs of the larger pair. consume: A0 is the work (overwritten), else a spectrum of the scratch.
-void dot_spectra(uint64_t *r, size_t rn, const double *A0, const double *B0, const double *A1, const double *B1,
-                 size_t terms, bool cyclic, bool consume, const Tables &t, frame &f) noexcept {
+// The rows of a matrix product's pointwise (core/pq16/engine.hpp pq16_pointwise_rows_ileaves): D_rc over A_rc.
+template <unsigned C>
+static void rows_pointwise(double *const (*A)[2], const double *const B[2][2], unsigned R, const Tables &t) noexcept {
     const auto s = t.shape;
-    const size_t N = s.nfull, T = (64 * terms + s.bits - 1) / s.bits + 1;
-    frame_scope mark(f);
-    double *W0 = const_cast<double *>(A0);
-    if (!consume) {
-        double *unused;
-        pq16_spectra(f.take(16 * N + PQ16_SPECTRA_SLACK), uint32_t(N), true, &W0, &unused);
+    if (t.ct) {
+        switch (s.radix) {
+        case 1: ct_pointwise_rows<1, C>(A, B, R, *t.ct); return;
+        case 3: ct_pointwise_rows<3, C>(A, B, R, *t.ct); return;
+        case 5: ct_pointwise_rows<5, C>(A, B, R, *t.ct); return;
+        default: ct_pointwise_rows<7, C>(A, B, R, *t.ct); return;
+        }
     }
+    const uint32_t n = s.branch, M = s.radix, N = s.nfull;
+    pq16_plan *pl = const_cast<pq16_plan *>(&t.plan);
+    if (M == 1) {
+        pq16_pointwise_rows_ileaves<C>(A, B, R, n, 1.0 / double(n), pq16_shape_of(n).leaf, pl);
+        return;
+    }
+    const double sc = 1.0 / double(N);
+    const double *wrt = M == 3 ? PQ16_W3_RE : M == 5 ? PQ16_W5_RE : PQ16_W7_RE;
+    const double *wit = M == 3 ? PQ16_W3_IM : M == 5 ? PQ16_W5_IM : PQ16_W7_IM;
+    const uint32_t leaf = pq16_odd_leaf(n);
+    pq16_pointwise_rows_ileaves<C>(A, B, R, n, sc, leaf, pl);
+    for (uint32_t b = 1; b <= M / 2u; ++b)
+        pq16_pointwise_rows_cross_ileaves<C>(A, B, R, 2u * size_t(n) * b, 2u * size_t(n) * (M - b), n, sc, wrt[b], wit[b],
+                                             leaf, pl);
+}
+// A dot after its pointwise (W0: the summed spectrum, the inverse leaves done): the rest of the inverse and the emit on
+// the multiply's own kernels (ring: into the ring's limbs, canonical).
+static void dot_tail(uint64_t *r, size_t rn, double *W0, size_t T, bool cyclic, const Tables &t, frame &f) noexcept {
+    const auto s = t.shape;
+    const size_t N = s.nfull;
+    frame_scope mark(f);
     bool ok = false;
     if (t.ct) {
-        ct_pointwise2_any(W0, A0, B0, A1, B1, *t.ct);
         if (s.bits > 16 || s.balanced) {
 #define DOT_VX(Bits, Signed) dot_vx_tail<Bits, Signed>(r, rn, W0, *t.ct, f, T, cyclic)
             switch (s.bits) {
@@ -368,7 +382,18 @@ void dot_spectra(uint64_t *r, size_t rn, const double *A0, const double *B0, con
             }
         }
     } else {
-        ok = dot_classic(r, cyclic ? cyclic_period(s) : rn, W0, A0, B0, A1, B1, T, cyclic, t);
+        const uint32_t n = s.branch, M = s.radix;
+        pq16_plan *pl = const_cast<pq16_plan *>(&t.plan);
+        const bool narrow = 2 * T <= (size_t(1) << 16);   // as pq16_conv_emit: every coefficient at most 2^16 digit products
+        const int cyc = cyclic ? 1 : 0;
+        const int64_t rl = int64_t(cyclic ? cyclic_period(s) : rn);
+        if (M == 1) {
+            pq16_inv_r8_only(W0, n, pl);
+            ok = narrow ? pq16_inv_final_emit<true>(r, rl, W0, n, pl, cyc) : pq16_inv_final_emit(r, rl, W0, n, pl, cyc);
+        } else {
+            for (uint32_t b = 0; b < M; ++b) pq16_odd_inv(W0 + 2u * size_t(n) * b, n, pl);
+            ok = narrow ? pq16_pfa_emit<true>(r, rl, W0, n, M, pl, cyc) : pq16_pfa_emit(r, rl, W0, n, M, pl, cyc);
+        }
     }
     SBN4_INVARIANT(ok, "pq16 dot numerical emit invariant");
     if (cyclic) {
@@ -377,6 +402,32 @@ void dot_spectra(uint64_t *r, size_t rn, const double *A0, const double *B0, con
         for (size_t j = 0; j < rp; ++j) all &= r[j];
         if (all == UINT64_MAX) memset(r, 0, 8 * rp);
     }
+}
+// r = a0 b0 + a1 b1 (ring: mod B^c - 1 into the ring's limbs; else r[0 .. rn)), from the four stored spectra; terms: the
+// shorter operand's limbs of the larger pair. consume: A0 is the work (overwritten), else a spectrum of the scratch.
+void dot_spectra(uint64_t *r, size_t rn, const double *A0, const double *B0, const double *A1, const double *B1,
+                 size_t terms, bool cyclic, bool consume, const Tables &t, frame &f) noexcept {
+    const auto s = t.shape;
+    const size_t N = s.nfull, T = (64 * terms + s.bits - 1) / s.bits + 1;
+    frame_scope mark(f);
+    double *W0 = const_cast<double *>(A0);
+    if (!consume) {
+        double *unused;
+        pq16_spectra(f.take(16 * N + PQ16_SPECTRA_SLACK), uint32_t(N), true, &W0, &unused);
+    }
+    if (t.ct) ct_pointwise2_any(W0, A0, B0, A1, B1, *t.ct);
+    else dot_classic_pointwise(W0, A0, B0, A1, B1, t);
+    dot_tail(r, rn, W0, T, cyclic, t, f);
+}
+// The rows of a matrix product (rows <= 2, cols 1 or 2): r[i][j] = A_i0 B_0j + A_i1 B_1j over A_ij, the pointwise of all
+// of them in one pass, then each one's inverse and emit as dot_spectra's.
+void dot_rows(uint64_t *const r[2][2], size_t rn, double *const A[2][2], const double *const B[2][2], unsigned rows,
+              unsigned cols, size_t terms, bool cyclic, const Tables &t, frame &f) noexcept {
+    const size_t T = (64 * terms + t.shape.bits - 1) / t.shape.bits + 1;
+    if (cols == 2) rows_pointwise<2>(A, B, rows, t);
+    else rows_pointwise<1>(A, B, rows, t);
+    for (unsigned i = 0; i < rows; ++i)
+        for (unsigned j = 0; j < cols; ++j) dot_tail(r[i][j], rn, A[i][j], T, cyclic, t, f);
 }
 
 // ---- v4: the measured envelope (contract 03: worst-case empirical) ----
@@ -714,6 +765,42 @@ void pq16_dot(limb *r, size_t rn, void *a0, const void *b0, void *a1, const void
     frame space(scratch, scratch_bytes);
     pq16::dot_spectra(r, rn, pq16_spectrum_at(a0), pq16_spectrum_at(b0), pq16_spectrum_at(a1), pq16_spectrum_at(b1), terms,
                       ring, consume, t, space);
+}
+
+void pq16_dot_rows(limb *const r[2][2], size_t rn, void *const a[2][2], const void *const b[2][2], unsigned rows,
+                   unsigned cols, size_t terms, bool ring, const pq16::Tables &t, void *scratch,
+                   size_t scratch_bytes) noexcept {
+    SBN4_INVARIANT(rows >= 1 && rows <= 2 && cols >= 1 && cols <= 2, "pq16 dot rows: a 2 x 2 matrix's rows");
+    frame space(scratch, scratch_bytes);
+    double *A[2][2] = {};
+    const double *B[2][2] = {};
+    for (unsigned i = 0; i < 2; ++i)
+        for (unsigned j = 0; j < 2; ++j) {
+            if (i < rows) A[i][j] = const_cast<double *>(pq16_spectrum_at(a[i][j]));
+            if (j < cols) B[i][j] = pq16_spectrum_at(b[i][j]);
+        }
+    pq16::dot_rows(r, rn, A, B, rows, cols, terms, ring, t, space);
+}
+
+void pq16_dot_rows_pointwise(void *const a[2][2], const void *const b[2][2], unsigned rows, unsigned cols,
+                             const pq16::Tables &t) noexcept {
+    SBN4_INVARIANT(rows >= 1 && rows <= 2 && cols >= 1 && cols <= 2, "pq16 dot rows: a 2 x 2 matrix's rows");
+    double *A[2][2] = {};
+    const double *B[2][2] = {};
+    for (unsigned i = 0; i < 2; ++i)
+        for (unsigned j = 0; j < 2; ++j) {
+            if (i < rows) A[i][j] = const_cast<double *>(pq16_spectrum_at(a[i][j]));
+            if (j < cols) B[i][j] = pq16_spectrum_at(b[i][j]);
+        }
+    if (cols == 2) pq16::rows_pointwise<2>(A, B, rows, t);
+    else pq16::rows_pointwise<1>(A, B, rows, t);
+}
+
+void pq16_dot_tail(limb *r, size_t rn, void *a, size_t terms, bool ring, const pq16::Tables &t, void *scratch,
+                   size_t scratch_bytes) noexcept {
+    frame space(scratch, scratch_bytes);
+    const size_t T = (64 * terms + t.shape.bits - 1) / t.shape.bits + 1;
+    pq16::dot_tail(r, rn, const_cast<double *>(pq16_spectrum_at(a)), T, ring, t, space);
 }
 
 // ---- v4: products on a team (bench/runs/2026-10-22_mt/PLAN.md P1a; core/pq16/mt.hpp) ----

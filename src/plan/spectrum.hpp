@@ -83,6 +83,19 @@ status spectrum_query_dot(uint64_t an, uint64_t bn, spectrum_plan &, const tunin
 status spectrum_query_dot_ring(uint64_t min_ring, uint64_t an, uint64_t bn, spectrum_plan &,
                                const tuning &tu = default_tuning()) noexcept;
 uint64_t spectrum_dot_bytes(const spectrum_plan &, bool consume = false) noexcept;
+// The rows of a matrix product by dots in one pass (core::pq16_dot_rows): r[i][j] (rn limbs; ring: rn = plan.ring, the
+// sum mod B^ring - 1, canonical) = a[i][0] b[0][j] + a[i][1] b[1][j] for i < rows, j < cols (1 or 2), each a[i][j]
+// consumed (cols 1: a[i][0]), b unchanged; terms as spectrum_dot's; its scratch spectrum_dot_bytes(p, true) from e.stack.
+void spectrum_dot_rows(const spectrum_plan &, const void *tables, const exec &e, core::limb *const r[2][2], size_t rn,
+                       void *const a[2][2], const void *const b[2][2], unsigned rows, unsigned cols, size_t terms,
+                       bool ring = false) noexcept;
+// Its two parts for a team (core::pq16_dot_rows_pointwise, pq16_dot_tail): the rows' pointwise (no scratch), then
+// each result's tail (r as spectrum_dot_rows', a[i][j] consumed; scratch of spectrum_dot_tail_bytes from e.stack).
+void spectrum_dot_rows_pointwise(const spectrum_plan &, const void *tables, void *const a[2][2], const void *const b[2][2],
+                                 unsigned rows, unsigned cols) noexcept;
+uint64_t spectrum_dot_tail_bytes(const spectrum_plan &) noexcept;
+void spectrum_dot_tail(const spectrum_plan &, const void *tables, const exec &e, core::limb *r, size_t rn, void *a,
+                       size_t terms, bool ring = false) noexcept;
 void spectrum_dot(const spectrum_plan &, const void *tables, const exec &e, core::limb *r, size_t rn, void *a0,
                   const void *b0, void *a1, const void *b1, size_t terms, bool consume = false, bool ring = false) noexcept;
 

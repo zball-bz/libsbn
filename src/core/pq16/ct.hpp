@@ -139,6 +139,19 @@ template<unsigned M>static inline void ct_pointwise2(double *D,const double *A0,
             else if(gl&1){pq16_ileaf128_run(L+128*size_t(gl-1),128,pl);pq16_ileaf128_run(R+128*size_t(gr),128,pl);}}
     }
 }
+// v4 (2026-10-31): the rows of a matrix product as ct_pointwise2 runs one dot (core/pq16/engine.hpp
+// pq16_pointwise_rows_ileaves): D_rc = A_r0 B_0c + A_r1 B_1c over A_rc, every input's group read once.
+template<unsigned M,unsigned C>static inline void ct_pointwise_rows(double *const (*A)[2],const double *const B[2][2],unsigned R,const CtTables &t){
+    const unsigned n=t.shape.branch,N=t.shape.nfull,leaf=M==1?pq16_shape_of(n).leaf:pq16_odd_leaf(n);const auto *pl=t.core;
+    pq16_pointwise_rows_ileaves<C>(A,B,R,n,1./N,leaf,pl);const auto sc=sb_set1_d(1./N),qsc=sb_set1_d(.25/N);
+    for(unsigned b=1;b<=M/2;++b){const size_t lo=2*size_t(b)*n,hi=2*size_t(M-b)*n;
+        for(unsigned gl=0;gl<n/64;++gl){unsigned gr=n/64-1-gl;
+            for(unsigned r=0;r<R;++r)q_pwr_groups_cross<C>(A[r],B,lo,hi,gl,gr,pl,t.phase_re[b],t.phase_im[b],sc,qsc);
+            for(unsigned r=0;r<R;++r)for(unsigned c=0;c<C;++c){double *L=A[r][c]+lo,*Rb=A[r][c]+hi;
+                if(leaf!=128){q_ileaf_group(L,gl,leaf,pl);q_ileaf_group(Rb,gr,leaf,pl);}
+                else if(gl&1){pq16_ileaf128_run(L+128*size_t(gl-1),128,pl);pq16_ileaf128_run(Rb+128*size_t(gr),128,pl);}}}
+    }
+}
 template<unsigned M>static inline bool ct_emit(uint64_t *r,size_t size,double *data,const CtTables &t,bool cyclic){
     const unsigned n=t.shape.branch;q_chain chains[M]{};
     for(unsigned j=0;j<n;j+=16){alignas(64) double stage[M][32];
