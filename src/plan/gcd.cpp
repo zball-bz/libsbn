@@ -193,13 +193,43 @@ constexpr unsigned max_depth = 40;
 struct level {
     size_t n;
     slot adj1, adj2, upd, mul;
+    uint64_t apply;        // the first half by the approximate HGCD: the matrix's application's room (0: the HGCD)
+    uint64_t node, appr;   // what a node takes above its pair: the HGCD's, the approximate HGCD's
 };
 
 // The HGCD's matrix products by dots (one rank; both sides from gcd_dot_min limbs): the dot's ring at most gcd_dot_ring
-// limbs (above it the products' routes are as fast; compcost 2026-10-31). Not the outer loops' adjustment: its dots
-// gain under 1 % for half again the quote (2026-10-31 probe dot).
-constexpr uint64_t gcd_dot_ring = 32768;
+// limbs, about where the admitted PQ16 dot shapes end (32768 instead: gcd 524288 1.09 of v3, not 1.04; the quote
+// 67 B/limb, not 77; 2026-10-31). Not the outer loops' adjustment: its dots gain under 1 % for half again the quote.
+constexpr uint64_t gcd_dot_ring = 98304;
 static_assert(sizeof(gcd_plan) == 48);
+
+// Bit helpers of the approximate HGCD's leaf.
+bool zero(const limb *a, size_t n) noexcept {
+    for (size_t i = 0; i < n; ++i)
+        if (a[i]) return false;
+    return true;
+}
+// a[0 .. n) >>= sh (0 < sh < 64) in place; the bits shifted out, at the top of the result (GMP mpn_rshift).
+limb shift_down(limb *a, size_t n, unsigned sh) noexcept {
+    const limb out = a[0] << (64 - sh);
+    for (size_t i = 0; i + 1 < n; ++i) a[i] = (a[i] >> sh) | (a[i + 1] << (64 - sh));
+    a[n - 1] >>= sh;
+    return out;
+}
+// x = x + y (yn <= c limbs) mod B^c - 1, the carry around; x = x - y (c limbs) the same.
+void ring_add(limb *x, const limb *y, size_t yn, size_t c) noexcept {
+    limb cy = add(x, x, c, y, yn);
+    while (cy) cy = core::add_1(x, c, cy);
+}
+void ring_sub(limb *x, const limb *y, size_t c) noexcept {
+    limb bw = core::sub_n(x, x, y, c);
+    while (bw) bw = core::sub_1(x, c, bw);
+}
+// a (n limbs, in place) mod B^c - 1: its length then, at most c.
+size_t ring_fold(limb *a, size_t n, size_t c) noexcept {
+    for (size_t off = c; off < n; off += c) ring_add(a, a + off, std::min(c, n - off), c);
+    return std::min(n, c);
+}
 
 // The no-op observer (the GCD and the extended GCD) and the Jacobi state's.
 using core::gcd::jacobi_observer;
@@ -209,14 +239,14 @@ struct engine {
     const exec &e;
     mul_rule rule;
     size_t leaf;
-    size_t dot_min;
+    size_t dot_min, reduce_min;
     unsigned depths = 0;
     level lv[max_depth];
 
-    // levels false: no HGCD (the small methods' division steps and products alone).
+    // levels false: no HGCD (the small methods' division steps and products alone). reduce_min 0: never.
     engine(const exec &ex, const mul_rule &r, size_t leaf_, size_t top, bool levels = true,
-           size_t dot_min_ = gcd_dot_min) noexcept
-        : e(ex), rule(r), leaf(leaf_), dot_min(dot_min_) {
+           size_t dot_min_ = gcd_dot_min, size_t reduce_min_ = gcd_reduce_min) noexcept
+        : e(ex), rule(r), leaf(leaf_), dot_min(dot_min_), reduce_min(reduce_min_ ? reduce_min_ : SIZE_MAX) {
         if (!levels) return;
         size_t n = top;
         for (;;) {
@@ -229,8 +259,26 @@ struct engine {
             L.upd = slot_of(n > s ? n - s : 1, matrix_limbs(n), rule);
             L.mul = slot_of(matrix_limbs(n), matrix_limbs(c), rule);
             L.mul.dot = dot_room(std::min(matrix_limbs(n), matrix_limbs(c) + matrix_limbs(c) / 16), matrix_limbs(c), true);
+            L.apply = 0;
+            if (n > leaf && n >= reduce_min && rule.threads <= 1) {
+                spectrum_plan q{};
+                if (apply_plan(n + 1, n, matrix_limbs(c), q)) L.apply = apply_bytes(q, matrix_limbs(c));
+            }
             if (n <= leaf) break;
             n = c;
+        }
+        for (unsigned k = depths; k-- > 0;) {
+            level &L = lv[k];
+            if (L.n <= leaf || k + 1 >= depths) {
+                L.node = L.appr = step_bytes(k);
+                continue;
+            }
+            const level &C = lv[k + 1];
+            const uint64_t child = matrix_bytes(matrix_limbs(C.n));
+            uint64_t first = std::max(C.node, adjust_bytes(L.adj1));
+            if (L.apply) first = std::max({first, 2 * limbs_bytes(C.n + 1) + C.appr, L.apply});
+            L.node = std::max({first, step_bytes(k), child + std::max({C.node, adjust_bytes(L.adj2), compose_bytes(L)})});
+            L.appr = std::max({first, step_bytes(k), child + std::max(C.appr, compose_bytes(L))});
         }
     }
 
@@ -281,14 +329,18 @@ struct engine {
         return s;
     }
     uint64_t compose_bytes(const level &L) const noexcept { return mul_bytes(L.mul); }
-    uint64_t node_bytes(unsigned k) const noexcept {
-        const level &L = lv[k];
-        if (L.n <= leaf || k + 1 >= depths) return step_bytes(k);
-        const uint64_t child = node_bytes(k + 1);
-        const uint64_t second = matrix_bytes(matrix_limbs(lv[k + 1].n)) +
-                                std::max({child, adjust_bytes(L.adj2), compose_bytes(L)});
-        return std::max({child, adjust_bytes(L.adj1), step_bytes(k), second});
+    // The application of a matrix of m limbs on the minus ring of p: the tables, four spectra, the two sums and a
+    // rotation, a complement, then a forward's or a consuming dot's scratch.
+    static uint64_t apply_bytes(const spectrum_plan &p, size_t m) noexcept {
+        return take_bytes(p.table_bytes, 128) + 4 * take_bytes(p.spectrum_bytes) + 3 * limbs_bytes(p.ring) +
+               limbs_bytes(m) + std::max(spectrum_dot_bytes(p, true), take_bytes(p.forward_bytes));
     }
+    // The application's ring dot: a ring of at least min_ring limbs for the pair of n limbs (folded) by m.
+    bool apply_plan(size_t min_ring, size_t n, size_t m, spectrum_plan &p) const noexcept {
+        return spectrum_query_dot_ring(min_ring, n, m, p, *rule.tu).ok();
+    }
+    // What a node at depth k takes above its pair (the HGCD's, the approximate HGCD's; from the leaves up).
+    uint64_t node_bytes(unsigned k) const noexcept { return lv[k].node; }
     uint64_t stack_need() const noexcept {
         uint64_t s = 0;
         for (unsigned k = 0; k < depths; ++k)
@@ -622,9 +674,9 @@ struct engine {
         size_t nn;
         if (n > leaf && k + 1 < depths) {
             const size_t n2 = (3 * n) / 4 + 1, p = n / 2;
-            nn = hgcd(a + p, b + p, n - p, M, k + 1, obs);
+            nn = reduce(a, b, n, p, M, k, obs);
             if (nn) {
-                n = adjust(M, p + nn, a, b, p, lv[k].adj1);
+                n = nn;
                 success = true;
             }
             while (n > n2) {
@@ -651,6 +703,166 @@ struct engine {
             n = nn;
             success = true;
         }
+    }
+
+    // ---- the approximate HGCD (GMP mpn_hgcd_reduce, mpn_hgcd_appr, hgcd_matrix_apply; 2026-10-31) ----
+
+    // GMP mpn_hgcd_reduce at depth k: M (identity) from the top n - p limbs of a, b (n limbs), then (a; b) <- M^-1
+    // (a; b); the new length, 0 when none. From reduce_min limbs where the level has the application's room: the
+    // approximate HGCD of a copy of the top and the matrix applied to the whole pair; else the top's HGCD in place and
+    // the adjustment.
+    template <class Obs>
+    size_t reduce(limb *a, limb *b, size_t n, size_t p, matrix &M, unsigned k, Obs obs) const noexcept {
+        const level &L = lv[k];
+        if (!L.apply || n < reduce_min) {
+            const size_t nn = hgcd(a + p, b + p, n - p, M, k + 1, obs);
+            return nn ? adjust(M, p + nn, a, b, p, L.adj1) : 0;
+        }
+        {
+            frame_scope scope(e.stack);
+            const size_t c = n - p;
+            limb *A = e.stack.take<limb>(c + 1), *B = e.stack.take<limb>(c + 1);
+            std::memcpy(A, a + p, c * sizeof(limb));
+            std::memcpy(B, b + p, c * sizeof(limb));
+            A[c] = B[c] = 0;
+            if (!appr(A, B, c, M, k + 1, obs)) return 0;
+        }
+        return apply(M, a, b, n, k);
+    }
+
+    // GMP mpn_hgcd_appr at depth k: M (the caller's) accumulates a reduction of a, b (n limbs, destroyed) as the HGCD's
+    // but the reduced pair is not computed: the first half by reduce, the second matrix-only, the leaf on truncated
+    // operands (each dropped limb costs a bit of the target, so the matrix may reduce a little less). Every quotient
+    // is one of the pair's (obs sees them). True when some reduction was found.
+    template <class Obs>
+    bool appr(limb *a, limb *b, size_t n, matrix &M, unsigned k, Obs obs) const noexcept {
+        if (n <= 2) return false;
+        size_t s = n / 2 + 1;
+        bool success = false;
+        if (n <= leaf || k + 1 >= depths) {
+            // Aim at 64 s - extra_bits bits; the low p limbs go when n <= 2 s - p (one bit for the truncation).
+            unsigned extra_bits = 0;
+            while (n > 2) {
+                const size_t nn = step(n, a, b, s, M, k, obs);
+                if (!nn) break;
+                n = nn;
+                success = true;
+                if (64 * (n + 1) + 2 * extra_bits <= 128 * s) {
+                    const size_t p = (64 * (2 * s - n) - 2 * extra_bits) / 64;
+                    if (!extra_bits) {
+                        // Crossing a limb boundary bumps s: not when min(a, b) would fall below 64 s bits.
+                        if (s + 1 == n || zero(a + s + 1, n - s - 1) || zero(b + s + 1, n - s - 1)) continue;
+                        extra_bits = 63;
+                        ++s;
+                    } else {
+                        --extra_bits;
+                    }
+                    a += p, b += p, n -= p, s -= p;
+                }
+            }
+            if (extra_bits) {
+                // A limb was dropped: the one below takes the extra bits (a shifted left by them).
+                --a, --b;
+                a[0] = shift_down(a + 1, n, 64 - extra_bits);
+                b[0] = shift_down(b + 1, n, 64 - extra_bits);
+                n += (a[n] | b[n]) != 0;
+                while (n > 2) {
+                    const size_t nn = step(n, a, b, s, M, k, obs);
+                    if (!nn) return true;
+                    n = nn;
+                }
+            }
+            if (n == 2) {
+                word_matrix H;
+                if (core::gcd::head_matrix<33>(a[1], a[0], b[1], b[0], &H, obs)) {
+                    mul_1(M, H);
+                    success = true;
+                }
+            }
+            return success;
+        }
+        const size_t n2 = (3 * n) / 4 + 1;
+        size_t nn = reduce(a, b, n, n / 2, M, k, obs);
+        if (nn) n = nn, success = true;
+        while (n > n2) {
+            nn = step(n, a, b, s, M, k, obs);
+            if (!nn) return success;
+            n = nn;
+            success = true;
+        }
+        if (n > s + 2) {
+            const size_t p = 2 * s - n + 1;
+            frame_scope scope(e.stack);
+            matrix M1 = new_matrix(e.stack, matrix_limbs(lv[k + 1].n));
+            if (appr(a + p, b + p, n - p, M1, k + 1, obs)) {
+                if (!mul_dot(M, M1, lv[k].mul.dot)) mul(M, M1, lv[k].mul);
+                return true;
+            }
+        }
+        for (;;) {
+            nn = step(n, a, b, s, M, k, obs);
+            if (!nn) return success;
+            n = nn;
+            success = true;
+        }
+    }
+
+    // GMP hgcd_matrix_apply at depth k: (a; b) <- M^-1 (a; b) on all n limbs (M from the approximate HGCD of their top);
+    // the new length. A = m00 alpha + m01 beta bounds alpha by A / m00 (and B / m10), so the reduced pair fits nn
+    // limbs and its value mod B^c - 1 (c >= nn + 1) is the value: the pair folded to c limbs, then as adjust's dots on
+    // the ring with the complements u01' = B^m - 1 - u01, u10' (m = M.n): alpha = u11 a + u01' b - b (B^m - 1),
+    // beta = u00 b + u10' a - a (B^m - 1), the last terms a rotation by m and an addition. The ring of the actual nn
+    // where its bytes fit the level's room, else the room's (the node's worst, nn <= n).
+    size_t apply(const matrix &M, limb *a, limb *b, size_t n, unsigned k) const noexcept {
+        const size_t m = M.n, an = norm(a, n), bn = norm(b, n);
+        size_t un = SIZE_MAX, vn = SIZE_MAX;
+        auto bound = [&](size_t &x, unsigned i, unsigned j) {
+            const size_t l = norm(M.u[i][j], m), v = i ? bn : an;
+            if (l) x = std::min(x, (v >= l ? v - l : 0) + 1);
+        };
+        bound(un, 0, 0), bound(un, 1, 0), bound(vn, 0, 1), bound(vn, 1, 1);
+        size_t nn = std::min(std::max(un, vn), n);
+        spectrum_plan q{};
+        if (!apply_plan(nn + 1, n, m, q) || apply_bytes(q, m) > lv[k].apply) {
+            const bool ok = apply_plan(lv[k].n + 1, lv[k].n, matrix_limbs(lv[k + 1].n), q);
+            SBN4_INVARIANT(ok && apply_bytes(q, m) <= lv[k].apply, "gcd: an application within its level's room");
+        }
+        const size_t c = q.ring;
+        frame_scope scope(e.stack);
+        const void *tables = spectrum_tables(q, e.stack);
+        void *sa = e.stack.take(q.spectrum_bytes, 64), *sb = e.stack.take(q.spectrum_bytes, 64);
+        void *s0 = e.stack.take(q.spectrum_bytes, 64), *s1 = e.stack.take(q.spectrum_bytes, 64);
+        limb *X = e.stack.take<limb>(c), *Y = e.stack.take<limb>(c), *R = e.stack.take<limb>(c);
+        limb *t = e.stack.take<limb>(m);
+        const size_t la = ring_fold(a, n, c), lb = ring_fold(b, n, c), terms = std::min(std::max(la, lb), m);
+        spectrum_forward(q, tables, e, sa, a, la);
+        spectrum_forward(q, tables, e, sb, b, lb);
+        spectrum_forward(q, tables, e, s0, M.u[1][1], m);
+        for (size_t i = 0; i < m; ++i) t[i] = ~M.u[0][1][i];
+        spectrum_forward(q, tables, e, s1, t, m);
+        spectrum_dot(q, tables, e, X, c, s0, sa, s1, sb, terms, true, true);
+        spectrum_forward(q, tables, e, s0, M.u[0][0], m);
+        for (size_t i = 0; i < m; ++i) t[i] = ~M.u[1][0][i];
+        spectrum_forward(q, tables, e, s1, t, m);
+        spectrum_dot(q, tables, e, Y, c, s0, sb, s1, sa, terms, true, true);
+        // x <- x + v - v B^m (mod B^c - 1), v of lv limbs: R is v rotated by m.
+        auto correct = [&](limb *x, const limb *v, size_t l) {
+            ring_add(x, v, l, c);
+            const size_t r = m % c, h = std::min(l, c - r);   // v[0 .. h) to R[r ..), the rest wraps to R[0 ..)
+            std::memset(R, 0, c * sizeof(limb));
+            std::memcpy(R + r, v, h * sizeof(limb));
+            std::memcpy(R, v + h, (l - h) * sizeof(limb));
+            ring_sub(x, R, c);
+            if (std::all_of(x, x + c, [](limb w) { return w == ~limb(0); })) std::memset(x, 0, c * sizeof(limb));
+        };
+        correct(X, b, lb);
+        correct(Y, a, la);
+        SBN4_INVARIANT(nn < c && norm(X, c) <= nn && norm(Y, c) <= nn, "gcd: an applied pair within its bound");
+        std::memcpy(a, X, nn * sizeof(limb));
+        std::memcpy(b, Y, nn * sizeof(limb));
+        while (nn && !(a[nn - 1] | b[nn - 1])) --nn;
+        SBN4_INVARIANT(nn, "gcd: an applied pair nonzero");
+        return nn;
     }
 };
 
@@ -717,14 +929,14 @@ uint64_t gcd_loop_bytes(const engine &g, const slot &adj, size_t N, size_t finis
 }  // namespace
 
 static status quote_gcd(size_t na, size_t nb, gcd_method m, size_t leaf, size_t finish, const mul_limits &lim,
-                        gcd_plan &out, const tuning &tu, size_t dot_min) noexcept {
+                        gcd_plan &out, const tuning &tu, size_t dot_min, size_t reduce_min) noexcept {
     if (!na || !nb) return unsupported();
     gcd_plan p{};
     p.na = na, p.nb = nb;
     p.threads = lim.threads ? lim.threads : 1;
     p.leaf = uint16_t(leaf), p.finish = uint16_t(finish);
     p.method = uint8_t(m), p.kind = uint8_t(gcd_kind::gcd);
-    p.dot_min = uint32_t(std::min<size_t>(dot_min, UINT32_MAX));
+    p.dot_min = uint16_t(std::min<size_t>(dot_min, 0xffff)), p.reduce_min = uint16_t(std::min<size_t>(reduce_min, 0xffff));
     if (m == gcd_method::small) {
         if (std::max(na, nb) > gcd_small_max && std::min(na, nb) > 2) return unsupported();
         p.frame_bytes = limbs_bytes(core::gcd::small_work(na, nb));
@@ -733,7 +945,7 @@ static status quote_gcd(size_t na, size_t nb, gcd_method m, size_t leaf, size_t 
         const mul_rule rule = rule_of(p, tu);
         frame none;
         const exec ex{none};   // a query's engine: its exec is never used
-        const engine g(ex, rule, leaf, top, true, p.dot_min);
+        const engine g(ex, rule, leaf, top, true, p.dot_min, p.reduce_min);
         const slot adj = slot_of(N / 2, matrix_limbs(top), rule);
         p.frame_bytes = 2 * limbs_bytes(N + 2) +
                         std::max(first_remainder_bytes(na, nb, p.threads, tu), gcd_loop_bytes(g, adj, N, finish));
@@ -747,13 +959,13 @@ static status quote_gcd(size_t na, size_t nb, gcd_method m, size_t leaf, size_t 
 status gcd_query(size_t na, size_t nb, const mul_limits &lim, gcd_plan &p, const tuning &tu) noexcept {
     const bool small = std::max(na, nb) <= gcd_small_max || std::min(na, nb) <= 2;
     return quote_gcd(na, nb, small ? gcd_method::small : gcd_method::hgcd, gcd_leaf, gcd_finish, lim, p, tu,
-                     gcd_dot_min);
+                     gcd_dot_min, gcd_reduce_min);
 }
 
 status gcd_query_forced(size_t na, size_t nb, gcd_method m, size_t leaf, size_t finish, const mul_limits &lim,
-                        gcd_plan &p, const tuning &tu, size_t dot_min) noexcept {
+                        gcd_plan &p, const tuning &tu, size_t dot_min, size_t reduce_min) noexcept {
     if (leaf < 4 || finish < 8 || finish > gcd_small_max || leaf > 0xffff) return unsupported();
-    return quote_gcd(na, nb, m, leaf, finish, lim, p, tu, dot_min);
+    return quote_gcd(na, nb, m, leaf, finish, lim, p, tu, dot_min, reduce_min);
 }
 
 size_t gcd_execute(const gcd_plan &p, const exec &e, limb *g, const limb *a, const limb *b,
@@ -776,7 +988,7 @@ size_t gcd_execute(const gcd_plan &p, const exec &e, limb *g, const limb *a, con
     const size_t PN = std::min(p.na, p.nb), top = std::max<size_t>(PN - PN / 2, 1);
     limb *A = e.stack.take<limb>(PN + 2), *B = e.stack.take<limb>(PN + 2);
     const mul_rule rule = rule_of(p, tu);
-    const engine eng(e, rule, p.leaf, top, true, p.dot_min);
+    const engine eng(e, rule, p.leaf, top, true, p.dot_min, p.reduce_min);
     const slot adj = slot_of(PN / 2, matrix_limbs(top), rule);
     std::memcpy(B, b, nb * sizeof(limb));
     if (na > nb) {
@@ -1306,21 +1518,21 @@ void put(signed_limbs *out, const limb *v, size_t n, bool negative) noexcept {
 }  // namespace
 
 static status quote_gcdext(size_t na, size_t nb, unsigned want, gcd_method m, size_t leaf, size_t finish,
-                           const mul_limits &lim, gcd_plan &out, const tuning &tu, size_t dot_min) noexcept {
+                           const mul_limits &lim, gcd_plan &out, const tuning &tu, size_t dot_min, size_t reduce_min) noexcept {
     if (!na || !nb || want > 3) return unsupported();
     gcd_plan p{};
     p.na = na, p.nb = nb;
     p.threads = lim.threads ? lim.threads : 1;
     p.leaf = uint16_t(leaf), p.finish = uint16_t(m == gcd_method::small ? gcd_small_max : finish);
     p.method = uint8_t(m), p.kind = uint8_t(gcd_kind::gcdext), p.want = uint8_t(want);
-    p.dot_min = uint32_t(std::min<size_t>(dot_min, UINT32_MAX));
+    p.dot_min = uint16_t(std::min<size_t>(dot_min, 0xffff)), p.reduce_min = uint16_t(std::min<size_t>(reduce_min, 0xffff));
     const ext_shape o = ext_of(na, nb);
     if (m == gcd_method::small && o.N > gcd_small_max) return unsupported();
     const mul_rule rule = rule_of(p, tu);
     frame none;
     const exec ex{none};
     const bool small = m == gcd_method::small;
-    const engine g(ex, rule, leaf, o.top, !small, p.dot_min);
+    const engine g(ex, rule, leaf, o.top, !small, p.dot_min, p.reduce_min);
     const ext_slots S = ext_slots_of(o, p.finish, rule, small);
     // The first quotient (kept for y when the operands differ in length), the pair, then the first remainder or the
     // pair's GCD, then y's product.
@@ -1342,13 +1554,13 @@ static status quote_gcdext(size_t na, size_t nb, unsigned want, gcd_method m, si
 status gcdext_query(size_t na, size_t nb, unsigned want, const mul_limits &lim, gcd_plan &p,
                     const tuning &tu) noexcept {
     return quote_gcdext(na, nb, want, std::min(na, nb) <= gcdext_small_max ? gcd_method::small : gcd_method::hgcd,
-                        gcd_leaf, gcdext_finish, lim, p, tu, gcd_dot_min);
+                        gcd_leaf, gcdext_finish, lim, p, tu, gcd_dot_min, gcd_reduce_min);
 }
 
 status gcdext_query_forced(size_t na, size_t nb, unsigned want, gcd_method m, size_t leaf, size_t finish,
-                           const mul_limits &lim, gcd_plan &p, const tuning &tu, size_t dot_min) noexcept {
+                           const mul_limits &lim, gcd_plan &p, const tuning &tu, size_t dot_min, size_t reduce_min) noexcept {
     if (leaf < 4 || finish < 8 || finish > gcd_small_max || leaf > 0xffff) return unsupported();
-    return quote_gcdext(na, nb, want, m, leaf, finish, lim, p, tu, dot_min);
+    return quote_gcdext(na, nb, want, m, leaf, finish, lim, p, tu, dot_min, reduce_min);
 }
 
 size_t gcdext_execute(const gcd_plan &p, const exec &e, limb *g, signed_limbs *x, signed_limbs *y, const limb *a,
@@ -1365,7 +1577,7 @@ size_t gcdext_execute(const gcd_plan &p, const exec &e, limb *g, signed_limbs *x
     const ext_shape o = ext_of(p.na, p.nb);
     const mul_rule rule = rule_of(p, tu);
     const bool small = gcd_method(p.method) == gcd_method::small;
-    const engine E(e, rule, p.leaf, o.top, !small, p.dot_min);
+    const engine E(e, rule, p.leaf, o.top, !small, p.dot_min, p.reduce_min);
     const ext_slots S = ext_slots_of(o, p.finish, rule, small);
     limb *q = na > nb ? f.take<limb>(o.L - o.N + 2) : nullptr;
     limb *A = f.take<limb>(o.N + 2), *B = f.take<limb>(o.N + 2);
@@ -1444,7 +1656,7 @@ status gcdext_one(const exec &e, limb *g, size_t &gn, signed_limbs *x, signed_li
         gcd_plan p{};
         p.na = na, p.nb = nb, p.threads = 1, p.leaf = uint16_t(gcd_leaf), p.finish = uint16_t(gcd_small_max);
         p.method = uint8_t(gcd_method::small), p.kind = uint8_t(gcd_kind::gcdext), p.want = uint8_t(want);
-        p.dot_min = uint32_t(gcd_dot_min);
+        p.dot_min = uint16_t(gcd_dot_min), p.reduce_min = uint16_t(gcd_reduce_min);
         alignas(64) unsigned char room[gcdext_small_frame];
         frame f(room, sizeof room);
         p.frame_bytes = sizeof room;
@@ -1483,9 +1695,9 @@ uint64_t jacobi_extra_bytes(size_t na, size_t nn) noexcept { return na < nn ? li
 }  // namespace
 
 static status quote_jacobi(size_t na, size_t nn, gcd_method m, size_t leaf, size_t finish, const mul_limits &lim,
-                           gcd_plan &out, const tuning &tu, size_t dot_min) noexcept {
+                           gcd_plan &out, const tuning &tu, size_t dot_min, size_t reduce_min) noexcept {
     gcd_plan p;
-    const status st = quote_gcd(na, nn, m, leaf, finish, mul_limits{0, lim.threads}, p, tu, dot_min);
+    const status st = quote_gcd(na, nn, m, leaf, finish, mul_limits{0, lim.threads}, p, tu, dot_min, reduce_min);
     if (!st.ok()) return st;
     p.kind = uint8_t(gcd_kind::jacobi);
     p.frame_bytes += jacobi_extra_bytes(na, nn);
@@ -1497,13 +1709,13 @@ static status quote_jacobi(size_t na, size_t nn, gcd_method m, size_t leaf, size
 status jacobi_query(size_t na, size_t nn, const mul_limits &lim, gcd_plan &p, const tuning &tu) noexcept {
     const bool small = std::max(na, nn) <= gcd_small_max || std::min(na, nn) <= 2;
     return quote_jacobi(na, nn, small ? gcd_method::small : gcd_method::hgcd, gcd_leaf, gcd_finish, lim, p, tu,
-                        gcd_dot_min);
+                        gcd_dot_min, gcd_reduce_min);
 }
 
 status jacobi_query_forced(size_t na, size_t nn, gcd_method m, size_t leaf, size_t finish, const mul_limits &lim,
-                           gcd_plan &p, const tuning &tu, size_t dot_min) noexcept {
+                           gcd_plan &p, const tuning &tu, size_t dot_min, size_t reduce_min) noexcept {
     if (leaf < 4 || finish < 8 || finish > gcd_small_max || leaf > 0xffff) return unsupported();
-    return quote_jacobi(na, nn, m, leaf, finish, lim, p, tu, dot_min);
+    return quote_jacobi(na, nn, m, leaf, finish, lim, p, tu, dot_min, reduce_min);
 }
 
 int jacobi_execute(const gcd_plan &p, const exec &e, const limb *a, const limb *n, const tuning &tu) noexcept {
@@ -1546,7 +1758,7 @@ int jacobi_execute(const gcd_plan &p, const exec &e, const limb *a, const limb *
     if (!norm(A, N)) return N == 1 && B[0] == 1 ? 1 - 2 * int(sign) : 0;
     core::gcd::jacobi_state state = core::gcd::jacobi_state::initial(A[0], B[0], sign);
     const mul_rule rule = rule_of(p, tu);
-    const engine eng(e, rule, p.leaf, top, true, p.dot_min);
+    const engine eng(e, rule, p.leaf, top, true, p.dot_min, p.reduce_min);
     const slot adj = slot_of(PN / 2, matrix_limbs(top), rule);
     size_t m = N;
     while (m > p.finish) {

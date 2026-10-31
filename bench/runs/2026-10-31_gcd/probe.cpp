@@ -4,6 +4,7 @@
 //   probe v3 OP N...        v4 against libsbn v3 (sbn3_gcd, sbn3_int_exgcd with both cofactors, sbn3_jacobi); OP gcd,
 //                           exgcd or jacobi; prints v4 us, v3 us, ratio, both quotes, whether the results agree
 //   probe dot OP D... -- N...  v4's plan with the composition's dot threshold D (0: never), the first D the base
+//   probe reduce OP R... -- N...  v4's plan with the approximate HGCD from nodes of R limbs (0: never), the first the base
 // Build (scratch, not kept): clang++ -O2 -std=c++20 -march=x86-64-v4 -I<v4>/src -I<v3>/include probe.cpp
 // <v4>/build/native/libsbn4.a <v3>/build/native/libsbn_v3.a -pthread -lm
 #include "api/gcd.hpp"
@@ -124,18 +125,18 @@ static void against_v3(op o, size_t n) {
     if (sink == 42) std::puts("");
 }
 
-static void dots(op o, const std::vector<size_t> &ds, size_t n) {
+static void dots(op o, const std::vector<size_t> &ds, size_t n, bool reduce) {
     using namespace sbn4::plan;
     const unsigned K = 4;
     inputs in(n, K);
     std::vector<gcd_plan> plans(ds.size());
     std::vector<v4run *> runs;
     for (size_t i = 0; i < ds.size(); ++i) {
-        const size_t d = ds[i] ? ds[i] : size_t(1) << 40;
-        if (o == op::gcd) gcd_query_forced(n, n, gcd_method::hgcd, gcd_leaf, gcd_finish, {}, plans[i], default_tuning(), d);
+        const size_t d = reduce ? gcd_dot_min : ds[i] ? ds[i] : size_t(1) << 40, r = reduce ? ds[i] : gcd_reduce_min;
+        if (o == op::gcd) gcd_query_forced(n, n, gcd_method::hgcd, gcd_leaf, gcd_finish, {}, plans[i], default_tuning(), d, r);
         else if (o == op::exgcd)
-            gcdext_query_forced(n, n, 3, gcd_method::hgcd, gcd_leaf, gcdext_finish, {}, plans[i], default_tuning(), d);
-        else jacobi_query_forced(n, n, gcd_method::hgcd, gcd_leaf, gcd_finish, {}, plans[i], default_tuning(), d);
+            gcdext_query_forced(n, n, 3, gcd_method::hgcd, gcd_leaf, gcdext_finish, {}, plans[i], default_tuning(), d, r);
+        else jacobi_query_forced(n, n, gcd_method::hgcd, gcd_leaf, gcd_finish, {}, plans[i], default_tuning(), d, r);
         runs.push_back(new v4run(o, &plans[i], n, plans[i].frame_bytes));
     }
     std::vector<std::vector<double>> t(ds.size());
@@ -148,7 +149,7 @@ static void dots(op o, const std::vector<size_t> &ds, size_t n) {
         std::sort(t[i].begin(), t[i].end());
         const double m = t[i][t[i].size() / 2];
         if (!i) base = m;
-        std::printf("\tD%zu %.1f us %.3f (%.0f B/limb)", ds[i], m, m / base, double(plans[i].frame_bytes) / n);
+        std::printf("\t%s%zu %.1f us %.3f (%.0f B/limb)", reduce ? "R" : "D", ds[i], m, m / base, double(plans[i].frame_bytes) / n);
     }
     std::printf("\n");
     for (auto *r : runs) delete r;
@@ -164,6 +165,6 @@ int main(int argc, char **argv) {
         std::vector<size_t> ds;
         int i = 3;
         for (; i < argc && strcmp(argv[i], "--"); ++i) ds.push_back(std::strtoull(argv[i], nullptr, 10));
-        for (++i; i < argc; ++i) dots(o, ds, std::strtoull(argv[i], nullptr, 10));
+        for (++i; i < argc; ++i) dots(o, ds, std::strtoull(argv[i], nullptr, 10), mode == "reduce");
     }
 }

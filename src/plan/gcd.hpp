@@ -42,6 +42,9 @@ enum class gcd_kind : uint8_t { gcd = 0, gcdext = 1, jacobi = 2 };
 inline constexpr unsigned gcdext_x = 1, gcdext_y = 2;
 // The HGCD's matrix products by dots (one rank) where both sides have at least this many limbs (2026-10-31 probe dot).
 inline constexpr size_t gcd_dot_min = 192;
+// The HGCD's first half by the approximate HGCD of a copy and the matrix applied to the whole node (GMP
+// mpn_hgcd_reduce) from nodes of this many limbs (one rank; 0: never).
+inline constexpr size_t gcd_reduce_min = 256;
 
 // The plan value (contract 05: typed, fixed size, every byte defined).
 struct gcd_plan {
@@ -54,7 +57,8 @@ struct gcd_plan {
     uint8_t kind;                  // gcd_kind
     uint8_t want;                  // gcdext: gcdext_x | gcdext_y
     uint8_t reserved;
-    uint32_t dot_min;              // the matrix products by dots from this many limbs (gcd_dot_min; forced queries)
+    uint16_t dot_min;              // the matrix products by dots from this many limbs (gcd_dot_min; forced queries)
+    uint16_t reduce_min;           // the approximate HGCD from nodes of this many limbs (gcd_reduce_min; 0: never)
 };
 static_assert(std::is_trivially_copyable_v<gcd_plan>);
 
@@ -70,10 +74,11 @@ struct signed_limbs {
 // The query (contracts 02, 05): pure, no allocation. a, b of na, nb >= 1 limbs, top limbs nonzero. ok; insufficient
 // (subject::memory_bytes, needed = the quote) when limits.memory_bytes is below it; unsupported beyond the products.
 // The _forced queries: the method and the switches forced (gates; hgcd at any size, leaf >= 4, 8 <= finish <= 1024),
-// and the dots' threshold (gates: small ones run them at small sizes).
+// and the dots' and the approximate HGCD's thresholds (gates: small ones run them at small sizes; above 65535: 65535,
+// reduce_min 0: never).
 status gcd_query(size_t na, size_t nb, const mul_limits &, gcd_plan &, const tuning &tu = default_tuning()) noexcept;
 status gcd_query_forced(size_t na, size_t nb, gcd_method, size_t leaf, size_t finish, const mul_limits &, gcd_plan &,
-                        const tuning &tu = default_tuning(), size_t dot_min = gcd_dot_min) noexcept;
+                        const tuning &tu = default_tuning(), size_t dot_min = gcd_dot_min, size_t reduce_min = gcd_reduce_min) noexcept;
 // g = gcd(a, b) by the plan, its limbs returned: a, b of the queried limbs; g has room for min(na, nb) limbs and
 // overlaps neither. e.stack has plan.frame_bytes of room (rewound before return), e.team at least plan.threads ranks
 // when it is above 1. Never fails.
@@ -92,7 +97,7 @@ status gcdext_query(size_t na, size_t nb, unsigned want, const mul_limits &, gcd
                     const tuning &tu = default_tuning()) noexcept;
 status gcdext_query_forced(size_t na, size_t nb, unsigned want, gcd_method, size_t leaf, size_t finish,
                            const mul_limits &, gcd_plan &, const tuning &tu = default_tuning(),
-                           size_t dot_min = gcd_dot_min) noexcept;
+                           size_t dot_min = gcd_dot_min, size_t reduce_min = gcd_reduce_min) noexcept;
 // g = gcd(a, b) = x a + y b by the plan, g's limbs returned. The cofactors as GMP's mpz_gcdext gives them: |x| <=
 // b / (2g), |y| <= a / (2g), except x = 0, y = 1 for a = b and x = 1 when b = 2g, y = 1 when a = 2g (on the queried a,
 // b, both nonzero). x (when wanted) has room for nb limbs, y for na; g for min(na, nb); no overlaps. Never fails.
@@ -110,7 +115,7 @@ status gcdext_one(const exec &e, core::limb *g, size_t &gn, signed_limbs *x, sig
 // The query: a (na >= 1 limbs) over the odd n (nn >= 1 limbs), top limbs nonzero.
 status jacobi_query(size_t na, size_t nn, const mul_limits &, gcd_plan &, const tuning &tu = default_tuning()) noexcept;
 status jacobi_query_forced(size_t na, size_t nn, gcd_method, size_t leaf, size_t finish, const mul_limits &, gcd_plan &,
-                           const tuning &tu = default_tuning(), size_t dot_min = gcd_dot_min) noexcept;
+                           const tuning &tu = default_tuning(), size_t dot_min = gcd_dot_min, size_t reduce_min = gcd_reduce_min) noexcept;
 // (a/n) by the plan. Never fails.
 int jacobi_execute(const gcd_plan &, const exec &e, const core::limb *a, const core::limb *n,
                    const tuning &tu = default_tuning()) noexcept;

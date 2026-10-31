@@ -103,6 +103,10 @@ void pq16_apply(limb *r, const limb *a, size_t an, const void *storage, size_t b
 // sum's at most twice a product's, below the envelope's 0.25) and the summed coefficient within the emit's exact range
 // (CT's narrow pack: at most 2^16 digit products). Scratch of pq16_dot_scratch_bytes (consume: no copies).
 bool pq16_dot_admits(pq16_shape, size_t terms) noexcept;
+// The dot on the minus ring (ring true: r = a0 b0 + a1 b1 mod B^c - 1, c the ring's limbs) of a's of at most an limbs
+// and b's of at most bn (both at most c): within the linear envelope as pq16_dot_admits when an + bn <= c, else the
+// shape's fold sweep (gen/pq16_fold.hpp: the total in its range, its worst error at most 0.125) and the emit's range.
+bool pq16_dot_ring_admits(pq16_shape, size_t an, size_t bn) noexcept;
 size_t pq16_dot_scratch_bytes(pq16_shape, bool consume = false) noexcept;
 void pq16_dot(limb *r, size_t rn, void *a0, const void *b0, void *a1, const void *b1, size_t terms, bool ring,
               bool consume, const pq16::Tables &, void *scratch, size_t scratch_bytes) noexcept;

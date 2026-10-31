@@ -690,9 +690,8 @@ void pq16_apply(limb *r, const limb *a, size_t an, const void *storage, size_t b
     pq16::apply_spectrum(r, a, an, pq16_spectrum_at(storage), bn, ring, t, space);
 }
 
-bool pq16_dot_admits(pq16_shape s, size_t terms) noexcept {
-    const auto *w = pq16::envelope_entry(s);
-    if (!w || w->max_error > 0.125) return false;   // the sum's error at most twice the product's, below the 0.25
+// The summed coefficient of `terms` limbs' digit products within the emit's exact range.
+static bool dot_range(pq16_shape s, size_t terms) noexcept {
     using u128 = unsigned __int128;
     const unsigned B = s.bits;
     const u128 two = 2 * u128((64 * terms + B - 1) / B + 1);   // digit products of the summed coefficient
@@ -700,6 +699,21 @@ bool pq16_dot_admits(pq16_shape s, size_t terms) noexcept {
     if (s.balanced) return (two << (2 * B - 2)) < (u128(1) << 50);   // the bias and the value within the exact range
     const u128 D = (u128(1) << B) - 1;
     return two * D * D < (u128(1) << 51);
+}
+
+bool pq16_dot_admits(pq16_shape s, size_t terms) noexcept {
+    const auto *w = pq16::envelope_entry(s);
+    // The sum's error at most twice the product's, below the 0.25.
+    return w && w->max_error <= 0.125 && dot_range(s, terms);
+}
+
+bool pq16_dot_ring_admits(pq16_shape s, size_t an, size_t bn) noexcept {
+    const uint64_t c = pq16_ring_limbs(s), t = uint64_t(an) + bn;
+    if (!an || !bn || an > c || bn > c || !pq16::cyclic_supported(s, an, bn)) return false;
+    if (t <= c) return pq16_code_supported(s, an, bn) && pq16_dot_admits(s, std::min(an, bn));   // no wrap
+    // The fold sweep's worst over its range (both splits; the error falls with the shorter support), as mulmid's ring.
+    const auto *f = pq16::fold_admitted(s);
+    return f && f->max_error <= 0.125 && t >= f->lo && t <= f->hi && dot_range(s, std::min(an, bn));
 }
 
 size_t pq16_dot_scratch_bytes(pq16_shape s, bool consume) noexcept {

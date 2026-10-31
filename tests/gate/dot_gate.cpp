@@ -4,7 +4,9 @@
 // its largest; and random), and 2:1 operands on every other shape: r = a0 b0 + a1 b1 limb by limb against two library
 // products and an addition; the scratch in a frame of exactly spectrum_dot_bytes ending at a PROT_NONE page; the
 // stored spectra unchanged; again consuming a0's and a1's storages (b0's, b1's unchanged); spectrum_query_dot over a
-// size sweep returns admitted shapes whose ring holds the sum.
+// size sweep returns admitted shapes whose ring holds the sum. The minus ring (2026-10-31): every shape whose fold
+// sweep admits it, a full-ring a by b of half the ring (or the range's end) and a third, against the products folded
+// mod B^c - 1, both modes; spectrum_query_dot_ring over a sweep.
 #include "api/mul.hpp"
 #include "core/pq16.hpp"
 #include "gen/pq16_envelope.hpp"
@@ -82,6 +84,61 @@ static void run(const spectrum_plan &p, size_t an, size_t bn, bool ones) {
     ++sums;
 }
 
+// The same on the minus ring: a's of an limbs, b's of bn (r = the sum mod B^c - 1, c the ring's limbs, canonical),
+// copying and consuming.
+static unsigned rings = 0;
+static void run_ring(const spectrum_plan &p, size_t an, size_t bn, bool ones) {
+    const size_t c = p.ring;
+    vec a0(an), a1(an), b0(bn), b1(bn);
+    for (vec *v : {&a0, &a1, &b0, &b1})
+        for (auto &x : *v) x = ones ? ~limb(0) : R();
+    frame f(scratch.data(), scratch.size());
+    const void *tables = spectrum_tables(p, f);
+    const size_t sb = p.spectrum_bytes + 64;
+    std::vector<uint8_t> st(4 * sb);
+    void *sp[4];
+    for (unsigned k = 0; k < 4; ++k) sp[k] = st.data() + k * sb;
+    const vec *ops[4] = {&a0, &b0, &a1, &b1};
+    for (unsigned k = 0; k < 4; ++k) spectrum_forward(p, tables, exec{f}, sp[k], ops[k]->data(), ops[k]->size());
+    vec r(c + 1, 0x5a5a5a5a5a5a5a5aull), r2(c + 1, 0x5a5a5a5a5a5a5a5aull);
+    for (bool consume : {false, true}) {
+        const uint64_t bytes = spectrum_dot_bytes(p, consume);
+        frame g(guard + guard_room - bytes, bytes);
+        spectrum_dot(p, tables, exec{g}, (consume ? r2 : r).data(), c, sp[0], sp[1], sp[2], sp[3], std::min(an, bn),
+                     consume, true);
+        CHECK(g.used() == 0 && g.peak() <= bytes);
+    }
+    // The reference: the two products summed, folded mod B^c - 1, canonical.
+    frame h(scratch.data(), scratch.size());
+    vec x = product(a0, b0), y = product(a1, b1), z(c + 1, 0);
+    x.resize(an + bn + 1, 0), y.resize(an + bn + 1, 0);
+    limb carry = 0;
+    for (size_t i = 0; i < x.size(); ++i) {
+        const limb t = x[i] + carry;
+        carry = t < carry;
+        x[i] = t + y[i];
+        carry += x[i] < t;
+    }
+    for (size_t i = 0; i < x.size(); ++i) {   // fold: z += x[i] B^(i mod c), end-around
+        size_t j = i % c;
+        limb v = x[i];
+        while (v) {
+            const limb t = z[j] + v;
+            v = t < v;
+            z[j] = t;
+            if (++j == c) j = 0;
+        }
+    }
+    bool ones_all = true;
+    for (size_t i = 0; i < c; ++i) ones_all &= z[i] == ~limb(0);
+    if (ones_all) std::fill(z.begin(), z.begin() + long(c), 0);
+    CHECK_MSG(std::equal(z.begin(), z.begin() + long(c), r.begin()) && r[c] == 0x5a5a5a5a5a5a5a5aull &&
+                  std::equal(r.begin(), r.end(), r2.begin()),
+              "ring dot on N %u radix %u recipe %u bits %u%s: %zu x %zu %s", p.nfull, p.radix, p.recipe, p.bits,
+              p.balanced ? " balanced" : "", an, bn, ones ? "ones" : "random");
+    ++rings;
+}
+
 // The longest n <= cap the shape runs as a dot of n x m (m = n or n / 2).
 static size_t longest(core::pq16_shape s, size_t ring, bool half) {
     size_t n = half ? (2 * (ring - 1)) / 3 : (ring - 1) / 2;
@@ -118,6 +175,39 @@ int main() {
         }
     }
     CHECK(shapes >= 120);
+    // The minus ring: every shape the ring dot admits with a full-ring a and b of half the ring (or the fold range's
+    // end), and a third.
+    unsigned ring_shapes = 0;
+    for (unsigned i = 0; i < gen::pq16_envelope_count; ++i) {
+        const auto &w = gen::pq16_envelope_worst[i];
+        const core::pq16_shape s{w.nfull, w.branch, w.radix, false, core::pq16::Recipe(w.recipe), w.bits, w.balanced};
+        if (slow && w.nfull > 8192) continue;
+        uint64_t lo = 0, hi = 0;
+        if (!core::pq16_fold_range(s, lo, hi)) continue;
+        const size_t c = core::pq16_ring_limbs(s);
+        for (size_t bn : {std::min<size_t>(c / 2, size_t(hi) - c), c / 3}) {
+            if (!bn || !core::pq16_dot_ring_admits(s, c, bn)) continue;
+            const spectrum_use use{c, bn, spectrum_mode::ring};
+            spectrum_plan p{};
+            if (!spectrum_query_on(s, &use, 1, p).ok()) continue;
+            run_ring(p, c, bn, (i & 1) != 0);
+            if (w.nfull <= 4096) run_ring(p, c, bn, (i & 1) == 0);
+            ++ring_shapes;
+        }
+    }
+    CHECK(ring_shapes >= 100);
+    // spectrum_query_dot_ring: a ring of at least the asked limbs whose shape admits the full ring by bn.
+    unsigned ring_found = 0;
+    for (size_t m = 40; m <= 120000; m += m / 3 + 1)
+        for (size_t bn : {m / 3 + 1, m / 2}) {
+            spectrum_plan p{};
+            if (!spectrum_query_dot_ring(m, m + 5, bn, p).ok()) continue;
+            ++ring_found;
+            const core::pq16_shape s = spectrum_shape(p);
+            CHECK(p.ring >= m && core::pq16_dot_ring_admits(s, std::min<size_t>(m + 5, p.ring), bn));
+            if (m <= 3000 && (ring_found & 3) == 0) run_ring(p, std::min<size_t>(m + 5, p.ring), bn, false);
+        }
+    CHECK(ring_found >= 20);
     // spectrum_query_dot: an admitted shape whose ring holds the sum, across sizes.
     unsigned found = 0;
     for (size_t an = 16; an <= 120000; an += an / 3 + 1)
@@ -130,6 +220,7 @@ int main() {
             if (an <= 3000 && (found & 3) == 0) run(p, an, bn, false);
         }
     CHECK(found >= 20);
-    std::printf("dot_gate: %u shapes, %u dots, %u queried sizes; %.2f s\n", shapes, sums, found, gate::seconds() - t0);
+    std::printf("dot_gate: %u shapes, %u dots, %u queried sizes; ring %u shapes, %u dots, %u queried; %.2f s\n", shapes,
+                sums, found, ring_shapes, rings, ring_found, gate::seconds() - t0);
     return gate::finish("dot_gate");
 }

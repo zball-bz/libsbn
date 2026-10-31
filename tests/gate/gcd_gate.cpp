@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The GCD on the products (plan/gcd.hpp, docs/design/gcd.md step 3):
-// - the HGCD forced at small switches (leaf 4..16, finish 8..40; and the matrix products by dots from 16 limbs)
-//   against tests/support/oracle's binary GCD from 9 to
+// - the HGCD forced at small switches (leaf 4..16, finish 8..40; the matrix products by dots from 16 limbs; the
+//   approximate HGCD from nodes of 12 limbs) against tests/support/oracle's binary GCD from 9 to
 //   800 limbs: random, common factors, a common power of two, equal, near-equal, Fibonacci neighbours, unbalanced, a
 //   long first quotient, a long quotient inside a balanced pair (b = Q u + v, a = b + u), powers of two;
 // - the default plan from 1025 limbs on known GCDs: g x and g y (the result r: g | r, r | a, r | b, r / g one limb
@@ -88,9 +88,11 @@ static vec run(const gcd_plan &p, const vec &a, const vec &b, team_view tv = {})
     return g;
 }
 
-static gcd_plan plan_forced(size_t na, size_t nb, size_t leaf, size_t finish, size_t dot = gcd_dot_min) {
+static gcd_plan plan_forced(size_t na, size_t nb, size_t leaf, size_t finish, size_t dot = gcd_dot_min,
+                            size_t reduce = gcd_reduce_min) {
     gcd_plan p{};
-    const status st = gcd_query_forced(na, nb, gcd_method::hgcd, leaf, finish, mul_limits{}, p, default_tuning(), dot);
+    const status st = gcd_query_forced(na, nb, gcd_method::hgcd, leaf, finish, mul_limits{}, p, default_tuning(), dot,
+                                       reduce);
     CHECK(st.ok());
     return p;
 }
@@ -185,8 +187,11 @@ static void make(unsigned kind, size_t n, size_t m, vec &a, vec &b) {
 
 static void forced_checks() {
     static constexpr size_t sizes[] = {9, 17, 33, 64, 100, 200, 400, 800};
-    // {leaf, finish, dots from}: the last runs the matrix products by dots from 16 limbs.
-    static constexpr size_t switches[][3] = {{4, 8, gcd_dot_min}, {8, 16, gcd_dot_min}, {16, 40, gcd_dot_min}, {8, 16, 16}};
+    // {leaf, finish, dots from, approximate HGCD from}: the last two run the matrix products by dots from 16 limbs,
+    // the last the approximate HGCD from nodes of 12 limbs.
+    static constexpr size_t switches[][4] = {{4, 8, gcd_dot_min, gcd_reduce_min}, {8, 16, gcd_dot_min, gcd_reduce_min},
+                                             {16, 40, gcd_dot_min, gcd_reduce_min}, {8, 16, 16, gcd_reduce_min},
+                                             {8, 16, 16, 12}};
     for (size_t n : sizes) {
         if (gate::tsan && n >= 400) break;   // ThreadSanitizer: the budget
         for (unsigned kind = 0; kind < 8; ++kind)
@@ -196,9 +201,9 @@ static void forced_checks() {
                 make(kind, n, m, a, b);
                 a = trimmed(a), b = trimmed(b);
                 if (a.empty() || b.empty()) continue;
-                const vec g = run(plan_forced(a.size(), b.size(), sw[0], sw[1], sw[2]), a, b);
-                CHECK_MSG(g == reference(a, b), "forced leaf %zu finish %zu dots %zu kind %u: %zu x %zu", sw[0], sw[1],
-                          sw[2], kind, a.size(), b.size());
+                const vec g = run(plan_forced(a.size(), b.size(), sw[0], sw[1], sw[2], sw[3]), a, b);
+                CHECK_MSG(g == reference(a, b), "forced leaf %zu finish %zu dots %zu reduce %zu kind %u: %zu x %zu",
+                          sw[0], sw[1], sw[2], sw[3], kind, a.size(), b.size());
             }
     }
     // Fibonacci neighbours (the most steps) and g times them.
@@ -206,10 +211,10 @@ static void forced_checks() {
         vec f1, f0;
         fibonacci(n, f1, f0);
         for (const auto &sw : switches) {
-            CHECK(run(plan_forced(f1.size(), f0.size(), sw[0], sw[1], sw[2]), f1, f0) == vec{1});
+            CHECK(run(plan_forced(f1.size(), f0.size(), sw[0], sw[1], sw[2], sw[3]), f1, f0) == vec{1});
             const vec g = random_vec(1 + R.below(30));
             const vec a = mulv(f1, g), b = mulv(f0, g);
-            CHECK(run(plan_forced(a.size(), b.size(), sw[0], sw[1], sw[2]), a, b) == g);
+            CHECK(run(plan_forced(a.size(), b.size(), sw[0], sw[1], sw[2], sw[3]), a, b) == g);
         }
     }
 }
@@ -227,6 +232,8 @@ static void known_checks() {
             // The forced small switches agree.
             if (n <= 3000) CHECK(run(plan_forced(a.size(), b.size(), 16, 40), a, b) == r);
             if (n <= 3000) CHECK(run(plan_forced(a.size(), b.size(), 16, 40, 16), a, b) == r);
+            if (n <= 3000) CHECK(run(plan_forced(a.size(), b.size(), 16, 40, 16, 0), a, b) == r);
+            if (n <= 3000) CHECK(run(plan_forced(a.size(), b.size(), 16, 40, 16, 24), a, b) == r);
         }
     // g times Fibonacci neighbours, and a long quotient inside: gcd(q b + r, b) = gcd(b, r).
     vec f1, f0;
