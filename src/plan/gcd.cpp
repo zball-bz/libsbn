@@ -1,4 +1,4 @@
-/* hgcd.c, hgcd_matrix.c, hgcd_step.c, gcd_subdiv_step.c, gcd.c
+/* hgcd.c, hgcd_appr.c, hgcd_reduce.c, hgcd_matrix.c, hgcd_step.c, gcd_subdiv_step.c, gcd.c
 
    THE FUNCTIONS IN THESE FILES ARE INTERNAL WITH MUTABLE INTERFACES.  IT IS
    ONLY SAFE TO REACH THEM THROUGH DOCUMENTED INTERFACES.  IN FACT, IT IS
@@ -35,8 +35,9 @@ GNU Lesser General Public License along with the GNU MP Library.  If not,
 see https://www.gnu.org/licenses/.  */
 
 // The GCD on the products (plan/gcd.hpp, docs/design/gcd.md section 4): the control structure of GNU MP's mpn_hgcd,
-// mpn_hgcd_step, mpn_gcd_subdiv_step, mpn_hgcd_matrix_{adjust,update_q,mul,mul_1} and mpn_gcd (through libsbn v3,
-// src/gcd/hgcd.cpp, leaf.cpp), on libsbn's kernels (core/gcd), products (mul_by_rule) and division (plan/div.hpp), with
+// mpn_hgcd_appr, mpn_hgcd_reduce, hgcd_matrix_apply, mpn_hgcd_step, mpn_gcd_subdiv_step,
+// mpn_hgcd_matrix_{adjust,update_q,mul,mul_1} and mpn_gcd (through libsbn v3, src/gcd/hgcd.cpp, leaf.cpp), on
+// libsbn's kernels (core/gcd), products (mul_by_rule, dots on stored spectra) and division (plan/div.hpp), with
 // libsbn's storage quotes (each depth's size bound, product slots).
 #include "plan/gcd.hpp"
 #include "core/div_school.hpp"
