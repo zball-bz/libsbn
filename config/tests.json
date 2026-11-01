@@ -529,6 +529,17 @@
      "path": "tests/gate/mulmid_team_gate.cpp"
     }
    ]
+  },
+  {
+   "name": "primes_gate",
+   "sources": [
+    {
+     "path": "tests/gate/primes_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch"
+   ]
   }
  ]
 }
