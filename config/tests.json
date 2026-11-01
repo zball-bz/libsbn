@@ -581,6 +581,14 @@
    "support": [
     "allocation_watch"
    ]
+  },
+  {
+   "name": "linear_gate",
+   "sources": [
+    {
+     "path": "tests/gate/linear_gate.cpp"
+    }
+   ]
   }
  ]
 }

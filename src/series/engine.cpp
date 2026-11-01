@@ -4,6 +4,7 @@
 #include "series/ops.hpp"
 #include "api/mul.hpp"
 #include "common/check.hpp"
+#include "plan/linear.hpp"
 #include "plan/ntt48.hpp"
 #include "plan/spectrum.hpp"
 #include <algorithm>
@@ -88,11 +89,14 @@ struct ctx {
     }
 };
 
-// r = x + y aligned by the exponents (r's room: max(x, y shifted) + 2 limbs); r overlaps neither
-void add(value &r, const value &x, const value &y) noexcept {
+// r = x + y aligned by the exponents (r's room: max(x, y shifted) + 2 limbs); r overlaps neither. With an exec the
+// long passes (the shifted copy, the sum or difference) run on its team (plan/linear.hpp; the caller alone below
+// exec_copy_min limbs), the same results.
+void add(value &r, const value &x, const value &y, const exec *e = nullptr) noexcept {
     if (!x.n || !y.n) {
         const value &s = x.n ? x : y;
-        std::memcpy(r.p, s.p, s.n * 8);
+        if (e) exec_copy(*e, r.p, s.p, s.n);
+        else std::memcpy(r.p, s.p, s.n * 8);
         r.n = s.n, r.e2 = s.e2, r.neg = s.neg;
         return;
     }
@@ -100,17 +104,23 @@ void add(value &r, const value &x, const value &y) noexcept {
     const bool x_hi = x.e2 >= y.e2;
     const value &A = x_hi ? x : y, &B = x_hi ? y : x;
     const uint64_t s = uint64_t(A.e2 - B.e2), sw = s / 64, sb = s % 64;
-    std::memset(r.p, 0, sw * 8);
+    if (e) exec_zero(*e, r.p, sw);
+    else std::memset(r.p, 0, sw * 8);
     uint64_t n = sw + A.n;
     if (sb) {
-        limb c = 0;
-        for (uint64_t i = 0; i < A.n; ++i) {
-            const limb v = A.p[i];
-            r.p[sw + i] = v << sb | c;
-            c = v >> (64 - sb);
+        if (e) r.p[n++] = plan::exec_lshift_on(*e, r.p + sw, A.p, A.n, unsigned(sb));
+        else {
+            limb c = 0;
+            for (uint64_t i = 0; i < A.n; ++i) {
+                const limb v = A.p[i];
+                r.p[sw + i] = v << sb | c;
+                c = v >> (64 - sb);
+            }
+            r.p[n++] = c;
         }
-        r.p[n++] = c;
-    } else
+    } else if (e)
+        exec_copy(*e, r.p + sw, A.p, A.n);
+    else
         std::memcpy(r.p + sw, A.p, A.n * 8);
     r.e2 = B.e2;
     while (n && !r.p[n - 1]) --n;
@@ -118,8 +128,11 @@ void add(value &r, const value &x, const value &y) noexcept {
     const uint64_t m = std::max(n, B.n);
     for (uint64_t i = n; i < m; ++i) r.p[i] = 0;
     if (A.neg == B.neg) {
-        const limb c = core::add_n(r.p, r.p, B.p, B.n);
-        r.p[m] = B.n < m ? core::add_1(r.p + B.n, m - B.n, c) : c;
+        if (e) r.p[m] = plan::exec_add_on(*e, r.p, m, B.p, B.n);
+        else {
+            const limb c = core::add_n(r.p, r.p, B.p, B.n);
+            r.p[m] = B.n < m ? core::add_1(r.p + B.n, m - B.n, c) : c;
+        }
         r.n = m + 1, r.neg = A.neg;
     } else {
         // compare |A 2^s| (r.p, m limbs) with |B| (B.n limbs, zero-extended)
@@ -129,11 +142,15 @@ void add(value &r, const value &x, const value &y) noexcept {
             if (r.p[i] != bi) cmp = r.p[i] < bi ? -1 : 1;
         }
         if (cmp >= 0) {
-            const limb b = core::sub_n(r.p, r.p, B.p, B.n);
-            if (B.n < m) core::sub_1(r.p + B.n, m - B.n, b);
+            if (e) plan::exec_sub_on(*e, r.p, m, B.p, B.n);
+            else {
+                const limb b = core::sub_n(r.p, r.p, B.p, B.n);
+                if (B.n < m) core::sub_1(r.p + B.n, m - B.n, b);
+            }
             r.neg = A.neg;
         } else {   // r = B - r over m = B.n limbs
-            core::sub_n(r.p, B.p, r.p, m);
+            if (e) plan::exec_rsub_on(*e, r.p, B.p, m);
+            else core::sub_n(r.p, B.p, r.p, m);
             r.neg = B.neg;
         }
         r.n = m;
@@ -615,7 +632,7 @@ void merge(ctx &c, const node_value &L, const node_value &R, uint64_t a, uint64_
             second = &p1;
         } else
             second = &operand_value(L, R, o.plus);
-        if (c.e) add(r, p0, *second);
+        if (c.e) add(r, p0, *second, c.e);
         else r.n = std::max(p0.n, second->n) + 2;
         c.restore(mk);
     }
@@ -788,7 +805,7 @@ struct resident {
         resident &r = of(p);
         const value a = r.s[x.id].v, b = r.s[y.id].v;
         value &o = r.fresh(out);
-        if (r.c.e) sbn4::series::add(o, a, b);
+        if (r.c.e) sbn4::series::add(o, a, b, r.c.e);
         else o.n = std::max(a.n, b.n) + 2;
     }
     static void scale(void *p, series_handle h, int64_t e) noexcept {

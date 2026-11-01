@@ -40,6 +40,7 @@ see https://www.gnu.org/licenses/.  */
 // libsbn's kernels (core/gcd), products (mul_by_rule, dots on stored spectra) and division (plan/div.hpp), with
 // libsbn's storage quotes (each depth's size bound, product slots).
 #include "plan/gcd.hpp"
+#include "plan/linear.hpp"
 #include "core/div_school.hpp"
 #include "core/div_short.hpp"
 #include "core/gcd/rows.hpp"
@@ -246,60 +247,14 @@ limb shift_down(limb *a, size_t n, unsigned sh) noexcept {
     a[n - 1] >>= sh;
     return out;
 }
-// ---- the linear passes around the large dots, on the team (owner 2026-11-01) ----
+// ---- the linear passes around the large dots, on the team (owner 2026-11-01; plan/linear.hpp since 2026-11-02) ----
 // The copies, complements and sums of the NTT48 dots and of the applications: from exec_copy_min limbs on the first
 // exec_copy_width ranks of e's team (exec_copy's rule: they are memory-bound), each rank a contiguous part of whole
 // cache lines; a sum's carries between the parts then on the caller, each stopping at its part's first limb that does
 // not overflow. On the caller alone they took 104 of the NTT48 dots' 718 ms in a 4M-limb GCD on 8 ranks, as on one.
-struct lin_job {
-    limb *r;
-    const limb *b;
-    size_t n, part;
-    unsigned op;   // 0: r += b, 1: r -= b, 2: r = ~b
-    limb out[exec_copy_width];
-};
-void lin_part(void *p, unsigned rank, unsigned) {
-    auto &j = *static_cast<lin_job *>(p);
-    const size_t lo = std::min(j.n, rank * j.part), hi = std::min(j.n, lo + j.part);
-    limb c = 0;
-    if (j.op == 0) c = core::add_n(j.r + lo, j.r + lo, j.b + lo, hi - lo);
-    else if (j.op == 1) c = core::sub_n(j.r + lo, j.r + lo, j.b + lo, hi - lo);
-    else for (size_t i = lo; i < hi; ++i) j.r[i] = ~j.b[i];
-    j.out[rank] = c;
-}
-// The parts on the team; false (nothing done) below its length or without one.
-bool lin_run(const exec &e, lin_job &j) noexcept {
-    const unsigned w = e.team.t ? std::min(e.team.width, exec_copy_width) : 1u;
-    if (j.n < exec_copy_min || w < 2) return false;
-    j.part = ((j.n + w - 1) / w + 7) & ~size_t(7);
-    team_run(team_part(e.team, 0, w), lin_part, &j);
-    return true;
-}
-// r[0 .. rn) += b[0 .. bn) (bn <= rn, apart): the carry out. A part's sum plus a carry in stays below 2 B^len: one
-// carry out of each part at most.
-limb add_on(const exec &e, limb *r, size_t rn, const limb *b, size_t bn) noexcept {
-    lin_job j{r, b, bn, 0, 0, {}};
-    if (!lin_run(e, j)) return add(r, r, rn, b, bn);
-    limb cy = 0;
-    for (size_t k = 0, lo = 0; lo < bn; ++k, lo += j.part)
-        cy = j.out[k] + (cy ? core::add_1(r + lo, std::min(j.part, bn - lo), cy) : 0);
-    return cy && rn > bn ? core::add_1(r + bn, rn - bn, cy) : cy;
-}
-// r[0 .. rn) -= b[0 .. bn) (bn <= rn, apart): the borrow out (one from each part at most, as the carries).
-limb sub_on(const exec &e, limb *r, size_t rn, const limb *b, size_t bn) noexcept {
-    lin_job j{r, b, bn, 0, 1, {}};
-    if (!lin_run(e, j)) return sub(r, r, rn, b, bn);
-    limb bw = 0;
-    for (size_t k = 0, lo = 0; lo < bn; ++k, lo += j.part)
-        bw = j.out[k] + (bw ? core::sub_1(r + lo, std::min(j.part, bn - lo), bw) : 0);
-    return bw && rn > bn ? core::sub_1(r + bn, rn - bn, bw) : bw;
-}
-// d[0 .. n) = ~s[0 .. n) (apart).
-void complement_on(const exec &e, limb *d, const limb *s, size_t n) noexcept {
-    lin_job j{d, s, n, 0, 2, {}};
-    if (!lin_run(e, j))
-        for (size_t i = 0; i < n; ++i) d[i] = ~s[i];
-}
+limb add_on(const exec &e, limb *r, size_t rn, const limb *b, size_t bn) noexcept { return exec_add_on(e, r, rn, b, bn); }
+limb sub_on(const exec &e, limb *r, size_t rn, const limb *b, size_t bn) noexcept { return exec_sub_on(e, r, rn, b, bn); }
+void complement_on(const exec &e, limb *d, const limb *s, size_t n) noexcept { exec_complement_on(e, d, s, n); }
 // The stored spectra of a dot's two sides (a into sa, b into sb), then the first dot on them, r = x0 a + x1 b (on a
 // team in one region: the dot's products as their sides are stored).
 void forward_mac2(const ntt48_plan &q, const void *tables, void *sa, const limb *a, void *sb, const limb *b, limb *r,
