@@ -31,6 +31,22 @@ struct ctx {
     unsigned width = 1;
     merge_route route = merge_route::automatic;
     void need_scratch(uint64_t bytes) noexcept { peak = std::max(peak, at + bytes); }   // a callee's own takes
+    // an upper bound of one leaf's bits of any part at k <= kmax (the constants, the factors and a(k) at kmax): cheap
+    uint64_t term_bits(uint64_t kmax) const noexcept {
+        const series_term &t = F.term;
+        uint64_t best = 0;
+        const unsigned cb[3] = {F.bits_cp, F.bits_cq, F.bits_cr};
+        unsigned i = 0;
+        for (const product *x : {&t.P, &t.Q, &t.R}) {
+            uint64_t b = cb[i++] + (x == &t.P ? 128 : 0);
+            for (unsigned j = 0; j < x->nf; ++j) {
+                const u128 v = u128(x->f[j].alpha) * kmax + (x->f[j].beta > 0 ? uint64_t(x->f[j].beta) : 0);
+                b += uint64_t(x->f[j].power) * (128 - (v >> 64 ? __builtin_clzll(uint64_t(v >> 64)) : 64 + __builtin_clzll(uint64_t(v) | 1)));
+            }
+            best = std::max(best, b);
+        }
+        return best;
+    }
 
     limb *take(uint64_t limbs) noexcept {
         const uint64_t bytes = align64(limbs * 8);
@@ -259,7 +275,7 @@ struct fused_product {
 bool merge_fused(ctx &c, const node_value &L, const node_value &R, uint64_t a, uint64_t mid, uint64_t b, unsigned need,
                  node_value &out) noexcept {
     const uint64_t len_r = b - mid;
-    if (c.route == merge_route::products) return false;
+    if (c.route == merge_route::products || c.route == merge_route::automatic) return false;   // measured: below
     const merge_program &m = c.prog;
     bool needed[4] = {};
     for (unsigned x = 0; x < 3; ++x)
@@ -282,6 +298,9 @@ bool merge_fused(ctx &c, const node_value &L, const node_value &R, uint64_t a, u
     for (unsigned x = 0; x < 3; ++x)
         if ((need >> x & 1) && m.out[x].prod[1] >= 0) dot = true;
     if (!shared && !dot) return false;
+    // a deterministic first look (a function of the range only): fresh and stored sides each at most the node's terms
+    // times a leaf's bits; far below series_pq16_min the merge runs its products without the exact bounds' sweeps
+    if (2 * (b - a) * c.term_bits(b) / 64 + 64 < series_pq16_min) return false;
     auto val = [&](operand o) -> const value & { return operand_value(L, R, o); };
     if (c.e)
         for (unsigned q = 0; q < m.nprod; ++q)
@@ -307,8 +326,18 @@ bool merge_fused(ctx &c, const node_value &L, const node_value &R, uint64_t a, u
         const unsigned i = unsigned(o);
         x = i < 3 ? a : mid, y = i < 3 ? mid : b, pt = part(i % 3);
     };
-    auto bits_of = [&](operand o) { uint64_t x, y; part pt; range_of(o, x, y, pt); return series_bits(c.F, pt, x, y); };
-    auto twos_of_op = [&](operand o) { uint64_t x, y; part pt; range_of(o, x, y, pt); return series_twos(c.F, pt, x, y); };
+    uint64_t bits_cache[6], twos_cache[6];
+    bool cached[6] = {};
+    auto fill = [&](operand o) {
+        const unsigned i = unsigned(o);
+        if (cached[i]) return;
+        uint64_t x, y;
+        part pt;
+        range_of(o, x, y, pt);
+        bits_cache[i] = series_bits(c.F, pt, x, y), twos_cache[i] = series_twos(c.F, pt, x, y), cached[i] = true;
+    };
+    auto bits_of = [&](operand o) { fill(o); return bits_cache[unsigned(o)]; };
+    auto twos_of_op = [&](operand o) { fill(o); return twos_cache[unsigned(o)]; };
     auto exact_twos = [&](operand o) { return unsigned(o) % 3 != 0; };   // D and U
     uint64_t A = 0, Bn = 0, fb[4] = {}, sb[4] = {};   // per product: its fresh and stored sides' bounds (limbs)
     for (unsigned q = 0; q < m.nprod; ++q) {
@@ -337,8 +366,7 @@ bool merge_fused(ctx &c, const node_value &L, const node_value &R, uint64_t a, u
             }
     const uint64_t ring = A + Bn;
     merge_route route = c.route;   // a forced route: the transform it names wherever a merge runs one at all
-    if (ring < series_pq16_min) route = merge_route::products;
-    else if (route == merge_route::automatic) route = ring <= series_pq16_max ? merge_route::pq16 : merge_route::ntt48;
+    if (ring < series_pq16_min || route == merge_route::automatic) route = merge_route::products;
     if (route == merge_route::products) return false;
     // PQ16's dots and applications are run (the GCD's dots) to rings of series_pq16_max limbs: no larger even forced
     if (route == merge_route::pq16 && ring > series_pq16_max) return false;
@@ -543,11 +571,13 @@ bool merge_fused(ctx &c, const node_value &L, const node_value &R, uint64_t a, u
 }
 
 // out (need) = L o R for L = [a, mid), R = [mid, b)
+// fused: may run on one transform (a leaf batch's merges, one-term right children, never do: by structure, not size)
 void merge(ctx &c, const node_value &L, const node_value &R, uint64_t a, uint64_t mid, uint64_t b, unsigned need,
-           node_value &out) noexcept {
+           node_value &out, bool fused = true) noexcept {
     const merge_program &m = c.prog;
     const uint64_t len_r = b - mid;
-    if (c.e) {
+    if (!fused) {
+    } else if (c.e) {
         if (merge_fused(c, L, R, a, mid, b, need, out)) return;
     } else {   // the account: the fused merge and the products both (a run falls back on a zero operand)
         const auto mk = c.save();
@@ -641,7 +671,7 @@ void batch(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out) noexc
     unsigned cur = 0;
     for (uint64_t k = a + 1; k < b; ++k) {
         leaf_of(k, one);
-        merge(c, acc[cur], one, a, k, k + 1, k + 1 == b ? need : full, acc[cur ^ 1]);
+        merge(c, acc[cur], one, a, k, k + 1, k + 1 == b ? need : full, acc[cur ^ 1], false);
         cur ^= 1;
     }
     if (c.e)

@@ -23,9 +23,13 @@ namespace sbn4::series {
 //     side (the stored sides never change, so they stay shared). PQ16: spectrum_dot and spectrum_apply on one shape;
 //     NTT48: one Flat two-term plan (ntt48_mac, ntt48_apply on its spectra). A merge the route cannot run (sizes outside
 //     the transform's range, a zero operand) runs its products.
-//   automatic: by the merge's size (ring = fresh + stored limbs): products below series_pq16_min, PQ16 to
-//     series_pq16_max, NTT48 above where its Flat plan runs. A forced pq16 or ntt48 route names the transform of the
-//     merges from series_pq16_min (pq16: to series_pq16_max, the rings its dots are run to); smaller ones run products.
+//   automatic: products. Measured 2026-11-02 (bench/runs/2026-11-02_series): on Chudnovsky's 10^5 and 3 10^5 terms the
+//     fused merges ran slower than v4's tuned products, PQ16 by 3-6 %, NTT48 by 15-25 % (the merges they ran,
+//     the top seven levels, 10-27 % slower), with or without the powers of two stripped: one shape for four products of
+//     different sizes, PQ16's dot shape from the kernel's cost model instead of the measured routes, NTT48's two-term
+//     CRT range and its tables per merge outweigh the one inverse a dot saves. A forced pq16 or ntt48 route runs the
+//     transform it names for the merges from series_pq16_min (pq16: to series_pq16_max, the rings its dots are run to);
+//     smaller merges run products. They stay as switches (the gates check them bit for bit) for a better pick.
 enum class merge_route : uint8_t { automatic = 0, products = 1, pq16 = 2, ntt48 = 3 };
 inline constexpr uint64_t series_pq16_min = 1536, series_pq16_max = 98304;
 
