@@ -44,6 +44,26 @@ constexpr uint64_t powmod(uint64_t a, uint64_t e, uint64_t m) noexcept {
     return r;
 }
 
+// n prime: trial division by the primes to 37, then Miller-Rabin to the bases 2 .. 37 (deterministic below 3.3e24).
+constexpr bool is_prime(uint64_t n) noexcept {
+    if (n < 2) return false;
+    constexpr uint64_t bases[12] = {2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37};
+    for (uint64_t q : bases)
+        if (n % q == 0) return n == q;
+    uint64_t d = n - 1;
+    unsigned s = 0;
+    while (!(d & 1)) d >>= 1, ++s;
+    for (uint64_t a : bases) {
+        uint64_t x = powmod(a, d, n);
+        if (x == 1 || x == n - 1) continue;
+        bool composite = true;
+        for (unsigned r = 1; r < s && composite; ++r)
+            if ((x = mulmod(x, x, n)) == n - 1) composite = false;
+        if (composite) return false;
+    }
+    return true;
+}
+
 // a^-1 mod m for gcd(a, m) = 1, m < 2^63 (extended Euclid); 0 when a is not invertible.
 constexpr uint64_t invmod(uint64_t a, uint64_t m) noexcept {
     int64_t t = 0, nt = 1;

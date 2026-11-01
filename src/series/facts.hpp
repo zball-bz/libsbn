@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// The binary-splitting library's analysis (docs/design/bsplit.md section 3.2): pure facts of a term, at plan time.
+//   - Normalization: equal factors and primes merged, factors and constant parts common to P, Q, R (common) or to
+//     P, Q (binary) cancelled at definition (bsplit.md section 4.1; a hyper series has none to cancel).
+//   - Capacity: an upper bound of the bit length of T, D, U of any node [a, b), from exact sums of the factors' bit
+//     lengths (they step at powers of two): for allocation.
+//   - Contribution: a root-anchored lower bound of -log2 |U(begin, a) / D(begin, a)|, the weight of an error at a node
+//     starting at a, and a lower bound of -log2 |sum_{k >= n} term_k|, from interval bounds of sum log2 (alpha k + beta)
+//     (the log-Gamma difference with one Stirling correction, libsbn v3's LogProductEstimator): for the number of
+//     terms, the words each node keeps and the tail. Lower bounds for certificates, upper bounds for capacity; never a
+//     midpoint.
+//   - Convergence from the structure alone: the terms must decay geometrically (deg R < deg Q, or equal degrees with
+//     lim |R(k)/Q(k)| < 1; a binary series always does): otherwise the term is refused (libsbn v3's review found a
+//     divergent series taken for convergent).
+// Costs in nanoseconds belong to the plan (bsplit.md section 3.5): they need measured product costs, not a model.
+#pragma once
+#include "common/status.hpp"
+#include "series/term.hpp"
+#include <cstdint>
+
+namespace sbn4::series {
+
+enum class part : uint32_t { t = 0, d = 1, u = 2 };
+
+// status{unsupported, size_limit, value}: the term is outside these limits
+enum : uint32_t {
+    series_limit_shape = 1,       // a count, power, alpha, sign, degree or first leaf outside the representation;
+                                  // binary with R != 1 or with a first leaf; a constant above 2^4096
+    series_limit_positive = 2,    // a linear factor below 1 at the first factored index
+    series_limit_prime = 3,       // a constant's p is not a prime
+    series_limit_divergent = 4,   // the terms do not decay geometrically
+};
+
+// The facts (a fixed-size value).
+struct series_facts {
+    series_term term;               // normalized
+    recipe kind;
+    uint32_t deg_p, deg_q, deg_r;   // polynomial degrees (sums of the powers; deg_p with a(k))
+    uint64_t factored;              // the first factored index: begin + first.present
+    uint32_t bits_cp, bits_cq, bits_cr;   // bit lengths of the constants
+    uint32_t twos_cp, twos_cq, twos_cr;   // their exponents of 2
+    double log2_cp, log2_cq, log2_cr;     // log2 of the constants
+    double log2_rho;                // log2 lim |R(k) / Q(k)|: < 0; -1e300 when deg R < deg Q (superexponential decay)
+};
+
+status series_analyze(const series_term &, series_facts &) noexcept;
+
+// An upper bound of the bit length of part x of the node [a, b), begin <= a < b < 2^62 (exact integer arithmetic).
+uint64_t series_bits(const series_facts &, part x, uint64_t a, uint64_t b) noexcept;
+
+// A lower bound of -log2 |U(begin, a) / D(begin, a)| for a >= begin (common, hyper; 0 at begin): an error e at a node
+// starting at a moves the sum by at most e 2^-attenuation(a) / D of the node. Binary: stride a - shift (its terms'
+// scale from a on).
+double series_attenuation(const series_facts &, uint64_t a) noexcept;
+
+// A lower bound of -log2 |sum_{k >= n} term_k| for n >= the first factored index; -1e300 when n is too small for the
+// geometric bound.
+double series_tail_bits(const series_facts &, uint64_t n) noexcept;
+
+// The smallest n found with series_tail_bits(n) >= bits: the terms [begin, n) carry the sum to within 2^-bits; 0 when
+// there is none below 2^62.
+uint64_t series_terms(const series_facts &, double bits) noexcept;
+
+// sum_{k in [a, b)} log2(alpha k + beta) within [lo, hi] (alpha >= 1, alpha a + beta >= 1, b < 2^62).
+struct log_interval {
+    double lo, hi;
+};
+log_interval log2_linear_sum(uint64_t alpha, int64_t beta, uint64_t a, uint64_t b) noexcept;
+
+}  // namespace sbn4::series

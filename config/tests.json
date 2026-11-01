@@ -551,6 +551,14 @@
    "support": [
     "allocation_watch"
    ]
+  },
+  {
+   "name": "series_facts_gate",
+   "sources": [
+    {
+     "path": "tests/gate/series_facts_gate.cpp"
+    }
+   ]
   }
  ]
 }
