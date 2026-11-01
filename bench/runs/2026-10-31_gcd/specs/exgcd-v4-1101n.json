@@ -1,0 +1,72 @@
+{
+  "name": "exgcd-v4-1101n",
+  "operations": [
+    "exgcd"
+  ],
+  "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_gcd_v4",
+  "impls": {
+    "v4.exgcd": {
+      "lib": "libsbn",
+      "ver": "v4-1101n",
+      "code": "e98d0ae6a4ea53a2",
+      "desc": "libsbn v4, branch gcd-mt c6a6c3f4 (code e98d0ae6a4ea53a2): sbn4::gcdext; v4-1101m + the NTT48 applications' room for the usual reduced pair (nn <= 3n/4 + n/64), by pieces beyond it, no padded copies (W1 1M quote 144 -> 94 MB); ring plans on teams by ceil(primes / ranks)",
+      "arena": false,
+      "min": 1,
+      "max": 262144,
+      "model": [
+        [
+          1,
+          6e-08
+        ],
+        [
+          1024,
+          0.0005
+        ],
+        [
+          16384,
+          0.012
+        ],
+        [
+          65536,
+          0.058
+        ],
+        [
+          262144,
+          0.3
+        ],
+        [
+          1048576,
+          1.6
+        ]
+      ]
+    }
+  },
+  "modes": [
+    {
+      "mode": "fresh",
+      "protocol": "fresh_operation",
+      "workers": 1,
+      "cpuset": "w1",
+      "impls": [
+        "v4.exgcd"
+      ]
+    }
+  ],
+  "grid": {
+    "min": 98304,
+    "max": 262144,
+    "octave_steps": 16
+  },
+  "repeats": 3,
+  "harness": "perfrun-v2",
+  "seed": 20261017,
+  "budget_s": 1200,
+  "method_key": "exgcd-v4-1101n",
+  "method_budget_s": 1200,
+  "tags": [
+    "v4-gcd"
+  ],
+  "oracle": "residue",
+  "point_procs": 3,
+  "layouts": 8
+}
