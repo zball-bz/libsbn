@@ -8,6 +8,7 @@
 #include "support/gate.hpp"
 #include "support/series_ref.hpp"
 #include "team/team.hpp"
+#include <cmath>
 #include <sched.h>
 #include <vector>
 
@@ -103,6 +104,43 @@ int main() {
                 ++nodes;
             }
         }
+    }
+    // the sums themselves: T / D of enough terms against the constants (long double)
+    {
+        auto ld = [](const value &v) {
+            long double x = 0;
+            for (uint64_t i = v.n; i-- > 0;) x = x * 18446744073709551616.0L + (long double)v.p[i];
+            return (v.neg ? -x : x) * std::pow(2.0L, (long double)v.e2);
+        };
+        struct known { series_term t; uint64_t a, b; long double want; };
+        const long double pi = 3.14159265358979323846264338327950288L;
+        const known ks[] = {
+            {e_minus_one(), 1, 25, 1.71828182845904523536028747135266250L},
+            {chudnovsky(), 0, 3, 426880.0L * std::sqrt(10005.0L) / pi},
+            {zeta3(), 0, 8, 64 * 1.20205690315959428539973816151144999L},
+            {acoth(26), 0, 10, std::atanh(1.0L / 26) / 26},
+            {log2_binary(), 1, 70, 0.693147180559945309417232121458176568L},
+        };
+        bool vok = true;
+        for (const known &k : ks) {
+            series_facts F{};
+            CHECK(series_analyze(k.t, F).ok());
+            const uint64_t qb = series_exact_bytes(F, k.a, k.b, need_t | need_d, 4);
+            std::vector<uint8_t>(qb).swap(room);
+            frame f(room.data(), qb);
+            tbuf.assign(series_exact_room(F, part::t, k.a, k.b), 0);
+            dbuf.assign(series_exact_room(F, part::d, k.a, k.b), 0);
+            node_value out{};
+            out.t.p = tbuf.data(), out.d.p = dbuf.data();
+            series_exact(F, k.a, k.b, need_t | need_d, 4, exec{f}, out);
+            long double v = ld(out.t) / ld(out.d);
+            if (F.kind == recipe::binary) v *= std::pow(2.0L, (long double)(F.term.shift - int64_t(F.term.stride) * int64_t(k.b - 1)));
+            const long double rel = std::fabs(v / k.want - 1);
+            if (rel > 1e-17L) std::fprintf(stderr, "sum [%llu, %llu): %.21Lg against %.21Lg\n", (unsigned long long)k.a,
+                                           (unsigned long long)k.b, v, k.want);
+            vok = vok && rel <= 1e-17L;
+        }
+        CHECK(vok);
     }
     CHECK(ok);
     CHECK(mt_ok);
