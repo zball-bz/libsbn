@@ -42,5 +42,27 @@
    }
   ],
   "total_s": 1200.0
+ },
+ "primes-v4-1102c": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "primes-v4-1102c",
+    "spent_s": 100.01,
+    "t": 1793543126.898059
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "primes-v4-1102c-mt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "primes-v4-1102c-mt",
+    "spent_s": 122.72,
+    "t": 1793543227.5564172
+   }
+  ],
+  "total_s": 1200.0
  }
 }
