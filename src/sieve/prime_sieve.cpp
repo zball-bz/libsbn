@@ -59,6 +59,15 @@ struct residues {
     }
 };
 constexpr residues rs{};
+// bit b of a 64-bit sieve word stands for 30 (b / 8) + wheel_offset[b % 8] past the word's first number
+struct word_offsets {
+    uint8_t v[64];
+    constexpr word_offsets() noexcept : v{} {
+        for (unsigned b = 0; b < 64; ++b) v[b] = uint8_t(30 * (b / 8) + wheel_offset[b % 8]);
+    }
+    constexpr uint8_t operator[](unsigned b) const noexcept { return v[b]; }
+};
+constexpr word_offsets word_offset{};
 
 struct small_entry {
     uint32_t s, i;
@@ -183,33 +192,27 @@ struct erat {
     }
     // A sieving prime p (first_sieving_prime <= p, p^2 < stop), added in increasing order while the segment that
     // holds p^2 (or a later one) is the current one.
-    void add(uint64_t p) noexcept {
+    [[gnu::always_inline]] void add(uint64_t p) noexcept {
         const uint64_t start = std::max(p * p, low + 7);
-        uint64_t m = start / p + (start % p != 0);
-        const unsigned c = rs.cls[p % 30];
-        const uint64_t s = p / 30;
-        if (p <= max_small) {
-            m += rs.next30[m % 30];
+        uint64_t m = (start - 1) / p + 1;   // the first multiplier: one division (start >= 7)
+        if (p > max_medium) {   // big: most fall past the range (a window high up), so that test first
+            const unsigned r = unsigned(m % 210), d = rs.next210[r];
+            m += d;
             const u128 q = u128(m) * p;
             if (q >= stop) return;
             const uint64_t byte = uint64_t(q - low - 7) / 30;   // q - low < 2^64: a 64-bit division
-            small[nsmall++] = {uint32_t(s), uint32_t(byte), rs.pos30[m % 30], uint8_t(c), {0, 0}};
+            const uint32_t w = rs.cls[p % 30] * 48 + rs.pos210[(r + d) % 210];
+            push(ring_base + (byte >> log2_bytes), {uint32_t(p / 30), uint32_t((byte & (bytes - 1)) << 9 | w)});
             return;
         }
-        if (p <= max_medium) {
-            m += rs.next30[m % 30];
-            const u128 q = u128(m) * p;
-            if (q >= stop) return;
-            const uint64_t byte = uint64_t(q - low - 7) / 30;   // q - low < 2^64: a 64-bit division
-            medium[nmedium++] = {uint32_t(s), uint32_t(byte), rs.pos30[m % 30], uint8_t(c), {0, 0}};
-            return;
-        }
-        m += rs.next210[m % 210];
+        const unsigned r = unsigned(m % 30), d = rs.next30[r];
+        m += d;
         const u128 q = u128(m) * p;
         if (q >= stop) return;
-        const uint64_t byte = uint64_t(q - low - 7) / 30;   // q - low < 2^64: a 64-bit division
-        const uint32_t w = c * 48 + rs.pos210[m % 210];
-        push(ring_base + (byte >> log2_bytes), {uint32_t(s), uint32_t((byte & (bytes - 1)) << 9 | w)});
+        const small_entry e{uint32_t(p / 30), uint32_t(uint64_t(q - low - 7) / 30), rs.pos30[(r + d) % 30],
+                            uint8_t(rs.cls[p % 30]), {0, 0}};
+        if (p <= max_small) small[nsmall++] = e;
+        else medium[nmedium++] = e;
     }
     void cross_segment(uint64_t n) noexcept {   // the current segment's first n bytes
         for (uint64_t c0 = 0; c0 < n; c0 += chunk) {
@@ -288,11 +291,10 @@ struct source {
         word = 0;
         bits = load(0);
     }
-    void mask(uint64_t n) noexcept {   // clear the bits >= stop and the bytes past n (up to the next word)
-        for (uint64_t i = 0; i < n; ++i)
+    void mask(uint64_t n) noexcept {   // clear the bits >= stop (in the last two bytes) and the bytes past n to the next word
+        for (uint64_t i = n >= 2 ? n - 2 : 0; i < n; ++i)
             for (unsigned b = 0; b < 8; ++b)
-                if (i + 1 == n || i + 2 == n)
-                    if (e.low + 30 * i + wheel_offset[b] >= e.stop) e.sieve[i] &= uint8_t(~(1u << b));
+                if (e.low + 30 * i + wheel_offset[b] >= e.stop) e.sieve[i] &= uint8_t(~(1u << b));
         for (uint64_t i = n; i % 8; ++i) e.sieve[i] = 0;
     }
     uint64_t load(uint64_t w) const noexcept { uint64_t x; std::memcpy(&x, e.sieve + 8 * w, 8); return x; }
@@ -397,14 +399,34 @@ uint64_t sieve_range(const prime_sieve_plan &p, uint8_t *mem, uint64_t from, uin
         const uint64_t n = std::min<uint64_t>(E.bytes, (high - 1 - E.low - 7) / 30 + 1);
         E.cross_segment(n);
         if (out) {
-            // generation: clear the edges, then decode
+            // generation: clear the edges and the bytes past n to the next word, then decode a word at a time (bit b
+            // of the word at byte 8 w: low + 240 w + word_offset[b])
             count_bits(E.sieve, n, E.low, from, to);
-            for (uint64_t i = 0; i < n; ++i)
-                for (uint8_t x = E.sieve[i]; x; x &= uint8_t(x - 1)) {
-                    const uint64_t v = E.low + 30 * i + wheel_offset[__builtin_ctz(x)];
-                    if (written < cap) out[written] = v;
-                    ++written, ++total;
-                }
+            for (uint64_t i = n; i % 8; ++i) E.sieve[i] = 0;
+            const uint64_t words = ceil_div(n, 8);
+            const __m512i offsets = _mm512_loadu_si512(word_offset.v);
+            for (uint64_t w = 0; w < words; ++w) {
+                uint64_t x;
+                std::memcpy(&x, E.sieve + 8 * w, 8);
+                const uint64_t base = E.low + 240 * w;
+                if (written + 64 <= cap) {
+                    // the set bits' offsets compressed to the front (VBMI2), 8 at a time widened and added to the base
+                    // (stores past the count land in the room the next word overwrites)
+                    const __m512i picked = _mm512_maskz_compress_epi8(x, offsets);
+                    const unsigned c = unsigned(__builtin_popcountll(x));
+                    const __m512i vb = _mm512_set1_epi64(int64_t(base));
+                    alignas(64) uint8_t lane[64];
+                    _mm512_store_si512(lane, picked);
+                    for (unsigned k = 0; k < c; k += 8) {
+                        const __m512i v = _mm512_cvtepu8_epi64(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(lane + k)));
+                        _mm512_storeu_si512(out + written + k, _mm512_add_epi64(v, vb));
+                    }
+                    written += c;
+                } else
+                    for (; x; x &= x - 1, ++written)
+                        if (written < cap) out[written] = base + word_offset[__builtin_ctzll(x)];
+            }
+            total = written;
         } else total += count_bits(E.sieve, n, E.low, from, to);
         E.advance();
     }
@@ -452,7 +474,7 @@ status prime_sieve_query(uint64_t a, uint64_t b, const prime_limits &lim, prime_
     p.segment_bytes = g.bytes, p.chunk_bytes = g.chunk, p.max_small = g.max_small, p.max_medium = g.max_medium;
     p.ring_slots = g.ring_slots, p.pool_blocks = g.pool_blocks;
     p.rank_bytes = align64(g.frame);
-    const uint64_t span = p.b - p.a, per_rank_min = uint64_t(1) << 26;
+    const uint64_t span = p.b - p.a, per_rank_min = uint64_t(1) << 22;   // a rank: a few segments at least
     unsigned w = std::max(1u, std::min(lim.threads, 64u));
     if (span / per_rank_min < w) w = unsigned(std::max<uint64_t>(1, span / per_rank_min));
     p.width = w;
