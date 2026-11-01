@@ -10,7 +10,8 @@
 // - every call in a frame of exactly its quote ending at a PROT_NONE page; the quote is exact (a byte less:
 //   insufficient, needed = the quote); inputs preserved; only g's limbs written;
 // - the one call (sbn4::gcd): zeros, top zeros, one- and two-limb operands at any length, the small path;
-// - on a team of 2..4 ranks the results of one rank (5000 and 24000 limbs; the sanitizers the first);
+// - on a team of 2..4 ranks the results of one rank (5000, 24000 and 50000 limbs: from 50000 the applications' sums
+//   on the team's ranks; the sanitizers the first);
 // - beyond the sanitizers, the NTT48 levels: g x and g y at 140000 limbs, and at 262144 a pair whose top has a matrix
 //   of little reduction (the application by pieces; gcd exactly g), one rank and the team.
 #include "api/div.hpp"
@@ -327,7 +328,7 @@ static void team_checks() {
     team *t = nullptr;
     CHECK(team_prepare(&t, to, store.data(), store.size()).ok());
     const bool slow = gate::asan || gate::tsan;
-    for (size_t n : {5000, 24000}) {
+    for (size_t n : {5000, 24000, 50000}) {
         const vec g = random_vec(1 + R.below(9)), a = mulv(random_vec(n), g), b = mulv(random_vec(n - 3), g);
         gcd_plan pw{};
         CHECK(gcd_query(a.size(), b.size(), mul_limits{0, w}, pw).ok() && pw.threads == w);

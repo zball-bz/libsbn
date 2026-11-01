@@ -73,6 +73,16 @@ status ntt48_query_candidate(size_t an, size_t bn, bool square, unsigned np, boo
 status ntt48_query_fold(size_t an, size_t bn, bool square, unsigned np, ntt48_plan &) noexcept;
 inline size_t ntt48_ring_limbs(const ntt48_plan &p) noexcept { return (size_t(1) << p.row_log) * p.trunk_bits / 8; }
 
+// A Flat plan's cost (a ring's or a linear product's, 2^row_log slots per prime): its transform work np 2^r r (r =
+// row_log) times the prime count's unit cost on one rank (CRT and codecs grow with np; ns / 1000 per unit,
+// bench/runs/2026-10-30_divmt/rings1.tsv: 2.04-2.26 to 8 primes, 2.43-2.45 for 9 and 10), over the ranks a team gives
+// it (whole primes per rank: np / ceil(np / width)).
+inline constexpr uint16_t ntt48_flat_unit[11] = {0, 0, 0, 0, 226, 204, 213, 218, 222, 245, 243};
+inline uint64_t ntt48_flat_cost(const ntt48_plan &q, unsigned threads) noexcept {
+    const unsigned np = q.np, w = threads >= 2 ? threads : 1, rounds = (np + w - 1) / w;
+    return (uint64_t(q.row_log) * ntt48_flat_unit[np] * rounds) << q.row_log;   // np 2^r r unit / (np / rounds)
+}
+
 // The middle product's ring (docs/design/mulmid.md): the smallest Flat ring of np primes with c >= min_ring limbs
 // (min_ring >= an, bn): P mod (2^(64c) - 1) at full length, on `width` team ranks (whole primes per rank, then the emit
 // chunks; 1: the caller alone). Unsupported when none fits (the CRT bound of np primes for these operands, or the Flat

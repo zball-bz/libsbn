@@ -246,21 +246,74 @@ limb shift_down(limb *a, size_t n, unsigned sh) noexcept {
     a[n - 1] >>= sh;
     return out;
 }
+// ---- the linear passes around the large dots, on the team (owner 2026-11-01) ----
+// The copies, complements and sums of the NTT48 dots and of the applications: from exec_copy_min limbs on the first
+// exec_copy_width ranks of e's team (exec_copy's rule: they are memory-bound), each rank a contiguous part of whole
+// cache lines; a sum's carries between the parts then on the caller, each stopping at its part's first limb that does
+// not overflow. On the caller alone they took 104 of the NTT48 dots' 718 ms in a 4M-limb GCD on 8 ranks, as on one.
+struct lin_job {
+    limb *r;
+    const limb *b;
+    size_t n, part;
+    unsigned op;   // 0: r += b, 1: r -= b, 2: r = ~b
+    limb out[exec_copy_width];
+};
+void lin_part(void *p, unsigned rank, unsigned) {
+    auto &j = *static_cast<lin_job *>(p);
+    const size_t lo = std::min(j.n, rank * j.part), hi = std::min(j.n, lo + j.part);
+    limb c = 0;
+    if (j.op == 0) c = core::add_n(j.r + lo, j.r + lo, j.b + lo, hi - lo);
+    else if (j.op == 1) c = core::sub_n(j.r + lo, j.r + lo, j.b + lo, hi - lo);
+    else for (size_t i = lo; i < hi; ++i) j.r[i] = ~j.b[i];
+    j.out[rank] = c;
+}
+// The parts on the team; false (nothing done) below its length or without one.
+bool lin_run(const exec &e, lin_job &j) noexcept {
+    const unsigned w = e.team.t ? std::min(e.team.width, exec_copy_width) : 1u;
+    if (j.n < exec_copy_min || w < 2) return false;
+    j.part = ((j.n + w - 1) / w + 7) & ~size_t(7);
+    team_run(team_part(e.team, 0, w), lin_part, &j);
+    return true;
+}
+// r[0 .. rn) += b[0 .. bn) (bn <= rn, apart): the carry out. A part's sum plus a carry in stays below 2 B^len: one
+// carry out of each part at most.
+limb add_on(const exec &e, limb *r, size_t rn, const limb *b, size_t bn) noexcept {
+    lin_job j{r, b, bn, 0, 0, {}};
+    if (!lin_run(e, j)) return add(r, r, rn, b, bn);
+    limb cy = 0;
+    for (size_t k = 0, lo = 0; lo < bn; ++k, lo += j.part)
+        cy = j.out[k] + (cy ? core::add_1(r + lo, std::min(j.part, bn - lo), cy) : 0);
+    return cy && rn > bn ? core::add_1(r + bn, rn - bn, cy) : cy;
+}
+// r[0 .. rn) -= b[0 .. bn) (bn <= rn, apart): the borrow out (one from each part at most, as the carries).
+limb sub_on(const exec &e, limb *r, size_t rn, const limb *b, size_t bn) noexcept {
+    lin_job j{r, b, bn, 0, 1, {}};
+    if (!lin_run(e, j)) return sub(r, r, rn, b, bn);
+    limb bw = 0;
+    for (size_t k = 0, lo = 0; lo < bn; ++k, lo += j.part)
+        bw = j.out[k] + (bw ? core::sub_1(r + lo, std::min(j.part, bn - lo), bw) : 0);
+    return bw && rn > bn ? core::sub_1(r + bn, rn - bn, bw) : bw;
+}
+// d[0 .. n) = ~s[0 .. n) (apart).
+void complement_on(const exec &e, limb *d, const limb *s, size_t n) noexcept {
+    lin_job j{d, s, n, 0, 2, {}};
+    if (!lin_run(e, j))
+        for (size_t i = 0; i < n; ++i) d[i] = ~s[i];
+}
 // x = x + y (yn <= c limbs) mod B^c - 1, the carry around.
-void ring_add(limb *x, const limb *y, size_t yn, size_t c) noexcept {
-    limb cy = add(x, x, c, y, yn);
+void ring_add(const exec &e, limb *x, const limb *y, size_t yn, size_t c) noexcept {
+    limb cy = add_on(e, x, c, y, yn);
     while (cy) cy = core::add_1(x, c, cy);
 }
 // x = x - y B^off mod B^c - 1 (y of yn limbs, off + yn <= c), the borrow around.
-void ring_sub_at(limb *x, size_t c, size_t off, const limb *y, size_t yn) noexcept {
+void ring_sub_at(const exec &e, limb *x, size_t c, size_t off, const limb *y, size_t yn) noexcept {
     if (!yn) return;
-    limb bw = core::sub_n(x + off, x + off, y, yn);
-    if (bw && off + yn < c) bw = core::sub_1(x + off + yn, c - off - yn, bw);
+    limb bw = sub_on(e, x + off, c - off, y, yn);
     while (bw) bw = core::sub_1(x, c, bw);
 }
 // a (n limbs, in place) mod B^c - 1: its length then, at most c.
-size_t ring_fold(limb *a, size_t n, size_t c) noexcept {
-    for (size_t off = c; off < n; off += c) ring_add(a, a + off, std::min(c, n - off), c);
+size_t ring_fold(const exec &e, limb *a, size_t n, size_t c) noexcept {
+    for (size_t off = c; off < n; off += c) ring_add(e, a, a + off, std::min(c, n - off), c);
     return std::min(n, c);
 }
 
@@ -451,17 +504,24 @@ struct engine {
         return std::min(an, bn) >= dot_min && an + bn < gcd_dot_ring &&
                spectrum_query_dot(an, bn, p, *rule.tu).ok() && p.ring <= gcd_dot_ring;
     }
-    // The NTT48 dots' plan for an (each dot's operands) x bn (the stored side) beyond the PQ16 dots' ring: the primes
-    // of the product's one-thread plan at that shape, else one more.
+    // The NTT48 dots' plan for an (each dot's operands) x bn (the stored side) beyond the PQ16 dots' ring: of every
+    // prime count's plan on the dots' ranks the least ntt48_flat_cost there, the fewer primes on a tie. (The product's
+    // one-rank primes, else one more, took 5 primes on 2^14 slots where 6 held 2^13, twice the work. Where 9-10 primes
+    // hold the fewest slots, 5-6 on twice as many cost 0.88 by the model on 8 ranks (one round, not two) and take 1.3x
+    // the bytes: against the plans within 1/16 of the fewest bytes 0.995-0.996 on one rank and on 8 at 512K-1M limbs,
+    // 0.998 on 8 at 2M-4M, the quote the same at 256K-10M limbs on 1, 4 and 8 ranks: these rooms never set it.
+    // 2026-11-01.)
     bool mac_plan(size_t an, size_t bn, ntt48_plan &p) const noexcept {
         if (an + bn < gcd_dot_ring || std::min(an, bn) < dot_min) return false;
-        ntt48_plan q{};
-        ntt48_limits lim;
-        lim.threads = 1;
-        if (!ntt48_query(an, bn, false, lim, q).ok()) return false;
-        for (unsigned np = q.np; np <= q.np + 1 && np <= 10; ++np)
-            if (ntt48_query_mac(an, bn, np, p, mac_width()).ok()) return true;
-        return false;
+        const unsigned w = mac_width();
+        uint64_t best = UINT64_MAX;
+        for (unsigned np = 4; np <= 10; ++np) {
+            ntt48_plan q{};
+            if (!ntt48_query_mac(an, bn, np, q, w).ok()) continue;
+            const uint64_t cost = ntt48_flat_cost(q, w);
+            if (cost < best) best = cost, p = q;
+        }
+        return best != UINT64_MAX;
     }
     // The NTT48 dots' plans on a team: up to gcd_team_ranks (one CCD) of its ranks, each dot's primes' products and
     // its emit's chunks claimed by them (ntt48_query_mac with a width). 12 ranks across both CCDs ran 1 % slower than
@@ -753,8 +813,8 @@ struct engine {
         for (unsigned i = 0; i < 2; ++i) {
             ntt48_mac(p, tables, r0, M.u[i][0], s1[0], M.u[i][1], s1[2], work, tv);
             ntt48_mac(p, tables, r1, M.u[i][0], s1[1], M.u[i][1], s1[3], work, tv);
-            std::memcpy(M.u[i][0], r0, (k + 1) * sizeof(limb));
-            std::memcpy(M.u[i][1], r1, (k + 1) * sizeof(limb));
+            exec_copy(e, M.u[i][0], r0, k + 1);
+            exec_copy(e, M.u[i][1], r1, k + 1);
         }
         size_t n = k;
         for (unsigned j = 0; j < 3 && n; ++j)
@@ -806,20 +866,27 @@ struct engine {
             spectrum_forward(q, tables, e, s1, c, m);
             spectrum_dot(q, tables, e, Y, p + m + 1, s0, sb, s1, sa, terms, true);
         }
-        std::memcpy(alo, a, p * sizeof(limb));
-        std::memcpy(a, X, p * sizeof(limb));
-        ah = add(a + p, a + p, n - p, X + p, m + 1);
-        ah += add(a, a, n, b, p);
-        limb cy = sub(a + m, a + m, n - m, b, p);
+        adjust_finish(X, Y, alo, n, a, b, p, m, ah, bh);
+        return true;
+    }
+
+    // The adjustments' end: a <- a_top B^p + X + b_lo - b_lo B^m, b <- b_top B^p + Y + a_lo - a_lo B^m (X, Y of p + m + 1
+    // limbs; alo: room for a_lo), the carries above n limbs in ah, bh; on the team as the dots.
+    void adjust_finish(const limb *X, const limb *Y, limb *alo, size_t n, limb *a, limb *b, size_t p, size_t m, limb &ah,
+                       limb &bh) const noexcept {
+        exec_copy(e, alo, a, p);
+        exec_copy(e, a, X, p);
+        ah = add_on(e, a + p, n - p, X + p, m + 1);
+        ah += add_on(e, a, n, b, p);
+        limb cy = sub_on(e, a + m, n - m, b, p);
         SBN4_INVARIANT(cy <= ah, "gcd: an adjusted a stays nonnegative");
         ah -= cy;
-        std::memcpy(b, Y, p * sizeof(limb));
-        bh = add(b + p, b + p, n - p, Y + p, m + 1);
-        bh += add(b, b, n, alo, p);
-        cy = sub(b + m, b + m, n - m, alo, p);
+        exec_copy(e, b, Y, p);
+        bh = add_on(e, b + p, n - p, Y + p, m + 1);
+        bh += add_on(e, b, n, alo, p);
+        cy = sub_on(e, b + m, n - m, alo, p);
         SBN4_INVARIANT(cy <= bh, "gcd: an adjusted b stays nonnegative");
         bh -= cy;
-        return true;
     }
 
     // The same by NTT48 dots (beyond the PQ16 dots' ring): a_lo's and b_lo's spectra stored, each dot's operands the
@@ -838,25 +905,14 @@ struct engine {
         void *work = e.stack.take(q.work_bytes, std::max<uint64_t>(q.work_alignment, 64));
         limb *X = e.stack.take<limb>(p + m + 1), *Y = e.stack.take<limb>(p + m + 1);
         limb *c01 = e.stack.take<limb>(m + 1), *c10 = e.stack.take<limb>(m + 1), *alo = e.stack.take<limb>(p);
-        for (size_t i = 0; i < m; ++i) c01[i] = ~M.u[0][1][i], c10[i] = ~M.u[1][0][i];
+        complement_on(e, c01, M.u[0][1], m);
+        complement_on(e, c10, M.u[1][0], m);
         c01[m] = c10[m] = 0;
         ntt48_forward(q, tables, sa, a, work, tv);
         ntt48_forward(q, tables, sb, b, work, tv);
         ntt48_mac(q, tables, X, M.u[1][1], sa, c01, sb, work, tv);
         ntt48_mac(q, tables, Y, M.u[0][0], sb, c10, sa, work, tv);
-        std::memcpy(alo, a, p * sizeof(limb));
-        std::memcpy(a, X, p * sizeof(limb));
-        ah = add(a + p, a + p, n - p, X + p, m + 1);
-        ah += add(a, a, n, b, p);
-        limb cy = sub(a + m, a + m, n - m, b, p);
-        SBN4_INVARIANT(cy <= ah, "gcd: an adjusted a stays nonnegative");
-        ah -= cy;
-        std::memcpy(b, Y, p * sizeof(limb));
-        bh = add(b + p, b + p, n - p, Y + p, m + 1);
-        bh += add(b, b, n, alo, p);
-        cy = sub(b + m, b + m, n - m, alo, p);
-        SBN4_INVARIANT(cy <= bh, "gcd: an adjusted b stays nonnegative");
-        bh -= cy;
+        adjust_finish(X, Y, alo, n, a, b, p, m, ah, bh);
         return true;
     }
 
@@ -1260,7 +1316,7 @@ struct engine {
         void *s0 = e.stack.take(q.spectrum_bytes, 64), *s1 = e.stack.take(q.spectrum_bytes, 64);
         limb *X = e.stack.take<limb>(c), *Y = e.stack.take<limb>(c);
         limb *t = e.stack.take<limb>(m);
-        const size_t la = ring_fold(a, n, c), lb = ring_fold(b, n, c), terms = std::min(std::max(la, lb), m);
+        const size_t la = ring_fold(e, a, n, c), lb = ring_fold(e, b, n, c), terms = std::min(std::max(la, lb), m);
         if (team_dot(q)) {   // as tasks: six forwards, the rows of X, Y, two tails
             void *s2 = e.stack.take(q.spectrum_bytes, 64), *s3 = e.stack.take(q.spectrum_bytes, 64);
             limb *t2 = e.stack.take<limb>(m);
@@ -1297,17 +1353,17 @@ struct engine {
                         size_t nn) const noexcept {
         // x <- x + v - v B^m (mod B^c - 1), v of l limbs: v B^m is v rotated by m, v[0 .. h) at r, the rest at 0.
         auto correct = [&](limb *x, const limb *v, size_t l) {
-            ring_add(x, v, l, c);
+            ring_add(e, x, v, l, c);
             const size_t r = m % c, h = std::min(l, c - r);
-            ring_sub_at(x, c, r, v, h);
-            ring_sub_at(x, c, 0, v + h, l - h);
+            ring_sub_at(e, x, c, r, v, h);
+            ring_sub_at(e, x, c, 0, v + h, l - h);
             if (std::all_of(x, x + c, [](limb w) { return w == ~limb(0); })) std::memset(x, 0, c * sizeof(limb));
         };
         correct(X, b, lb);
         correct(Y, a, la);
         SBN4_INVARIANT(nn < c && norm(X, c) <= nn && norm(Y, c) <= nn, "gcd: an applied pair within its bound");
-        std::memcpy(a, X, nn * sizeof(limb));
-        std::memcpy(b, Y, nn * sizeof(limb));
+        exec_copy(e, a, X, nn);
+        exec_copy(e, b, Y, nn);
         while (nn && !(a[nn - 1] | b[nn - 1])) --nn;
         SBN4_INVARIANT(nn, "gcd: an applied pair nonzero");
         return nn;
@@ -1329,9 +1385,12 @@ struct engine {
         void *work = e.stack.take(q.work_bytes, std::max<uint64_t>(q.work_alignment, 64));
         limb *X = e.stack.take<limb>(c), *Y = e.stack.take<limb>(c);
         limb *t0 = e.stack.take<limb>(q.an), *t1 = e.stack.take<limb>(q.an);
-        const size_t la = ring_fold(a, n, c), lb = ring_fold(b, n, c);
+        const size_t la = ring_fold(e, a, n, c), lb = ring_fold(e, b, n, c);
         SBN4_INVARIANT(la == lb && la == q.bn, "gcd: a folded pair the dot's stored side");
-        for (size_t i = 0; i < q.an; ++i) t0[i] = i < m ? ~M.u[0][1][i] : 0, t1[i] = i < m ? ~M.u[1][0][i] : 0;
+        complement_on(e, t0, M.u[0][1], m);
+        complement_on(e, t1, M.u[1][0], m);
+        std::memset(t0 + m, 0, (q.an - m) * sizeof(limb));
+        std::memset(t1 + m, 0, (q.an - m) * sizeof(limb));
         ntt48_forward(q, tables, sa, a, work, tv);
         ntt48_forward(q, tables, sb, b, work, tv);
         ntt48_mac(q, tables, X, M.u[1][1], sa, t0, sb, work, tv);
@@ -1358,8 +1417,8 @@ struct engine {
                        "gcd: an application by pieces within its level's room");
         frame_scope scope(e.stack);
         limb *X = e.stack.take<limb>(w), *Y = e.stack.take<limb>(w);
-        std::memset(X, 0, w * sizeof(limb));
-        std::memset(Y, 0, w * sizeof(limb));
+        exec_zero(e, X, w);
+        exec_zero(e, Y, w);
         // The pieces of one plan (the full ones, then the last): its tables once.
         auto run = [&](const ntt48_plan &q, size_t o0, size_t o1) {
             const size_t c = ntt48_ring_limbs(q), l = q.bn;
@@ -1371,30 +1430,33 @@ struct engine {
             void *work = e.stack.take(q.work_bytes, std::max<uint64_t>(q.work_alignment, 64));
             limb *T = e.stack.take<limb>(c);
             limb *t0 = e.stack.take<limb>(q.an), *t1 = e.stack.take<limb>(q.an);
-            for (size_t i = 0; i < q.an; ++i) t0[i] = i < m ? ~M.u[0][1][i] : 0, t1[i] = i < m ? ~M.u[1][0][i] : 0;
+            complement_on(e, t0, M.u[0][1], m);
+            complement_on(e, t1, M.u[1][0], m);
+            std::memset(t0 + m, 0, (q.an - m) * sizeof(limb));
+            std::memset(t1 + m, 0, (q.an - m) * sizeof(limb));
             SBN4_INVARIANT(l + m + 2 <= c, "gcd: a piece's sums within its ring");
             for (size_t o = o0; o < o1; o += l) {
                 ntt48_forward(q, tables, sa, a + o, work, tv);
                 ntt48_forward(q, tables, sb, b + o, work, tv);
                 ntt48_mac(q, tables, T, M.u[1][1], sa, t0, sb, work, tv);
                 SBN4_INVARIANT(zero(T + l + m + 1, c - l - m - 1), "gcd: a piece's sum exact");
-                limb cy = add(X + o, X + o, w - o, T, l + m + 1);
+                limb cy = add_on(e, X + o, w - o, T, l + m + 1);
                 ntt48_mac(q, tables, T, M.u[0][0], sb, t1, sa, work, tv);
                 SBN4_INVARIANT(zero(T + l + m + 1, c - l - m - 1), "gcd: a piece's sum exact");
-                cy |= add(Y + o, Y + o, w - o, T, l + m + 1);
+                cy |= add_on(e, Y + o, w - o, T, l + m + 1);
                 SBN4_INVARIANT(!cy, "gcd: the pieces' sums within the pair's");
             }
         };
         run(qh, 0, n - r);
         run(qr, n - r, n);
         // X + b - b B^m and Y + a - a B^m: nonnegative, the reduced pair (a, b read last here).
-        limb cy = add(X, X, w, b, n);
-        cy |= sub(X + m, X + m, w - m, b, n);
-        cy |= add(Y, Y, w, a, n);
-        cy |= sub(Y + m, Y + m, w - m, a, n);
+        limb cy = add_on(e, X, w, b, n);
+        cy |= sub_on(e, X + m, w - m, b, n);
+        cy |= add_on(e, Y, w, a, n);
+        cy |= sub_on(e, Y + m, w - m, a, n);
         SBN4_INVARIANT(!cy && norm(X, w) <= nn && norm(Y, w) <= nn, "gcd: an applied pair within its bound");
-        std::memcpy(a, X, nn * sizeof(limb));
-        std::memcpy(b, Y, nn * sizeof(limb));
+        exec_copy(e, a, X, nn);
+        exec_copy(e, b, Y, nn);
         while (nn && !(a[nn - 1] | b[nn - 1])) --nn;
         SBN4_INVARIANT(nn, "gcd: an applied pair nonzero");
         return nn;
