@@ -1,0 +1,12 @@
+chud    N   4194304 hybrid DC 3.5 E 0.0 TH 0.20: products 0.696, + removal 0.919
+chud    N   4194304 hybrid DC 3.5 E 0.0 TH 0.40: products 0.823, + removal 0.921
+chud    N   4194304 hybrid DC 2.0 E 0.0 TH 0.00: products 0.618, + removal 0.871
+chud    N   4194304 hybrid DC 2.0 E 0.0 TH 0.20: products 0.696, + removal 0.823
+chud    N   4194304 hybrid DC 2.0 E 3.0 TH 0.20: products 0.696, + removal 0.842
+chud    N   4194304 hybrid DC 1.5 E 0.0 TH 0.00: products 0.618, + removal 0.807
+zeta3   N   4194304 hybrid DC 3.5 E 0.0 TH 0.20: products 0.586, + removal 0.880
+zeta3   N   4194304 hybrid DC 3.5 E 0.0 TH 0.40: products 0.705, + removal 0.875
+zeta3   N   4194304 hybrid DC 2.0 E 0.0 TH 0.00: products 0.537, + removal 0.777
+zeta3   N   4194304 hybrid DC 2.0 E 0.0 TH 0.20: products 0.586, + removal 0.754
+zeta3   N   4194304 hybrid DC 2.0 E 3.0 TH 0.20: products 0.586, + removal 0.783
+zeta3   N   4194304 hybrid DC 1.5 E 0.0 TH 0.00: products 0.537, + removal 0.717
