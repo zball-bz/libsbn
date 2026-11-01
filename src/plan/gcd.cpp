@@ -384,10 +384,9 @@ struct engine {
             // 2026-10-31); a PQ16 ring there stays out (2-2.5 % for 1.7x the quote at 16384-65536 limbs).
             if (n > leaf && n >= reduce_min) {
                 spectrum_plan q{};
-                ntt48_plan r{};
                 const bool pq16 = apply_plan(n + 1, n, matrix_limbs(c), q);
                 if (pq16 && !pair) L.apply = apply_bytes(q, matrix_limbs(c));
-                else if (!pq16 && apply_mac_plan(n + 1, n, matrix_limbs(c), r)) L.apply = apply_mac_bytes(r), L.apply48 = true;
+                else if (!pq16 && apply_mac_room(n, matrix_limbs(c), L.apply)) L.apply48 = true;
             }
             if (n <= leaf) break;
             n = c;
@@ -525,16 +524,19 @@ struct engine {
     // operands; the primes of the product's plan at that shape, else one more.
     bool apply_mac_plan(size_t min_ring, size_t n, size_t m, ntt48_plan &p) const noexcept {
         size_t L = std::min(n, min_ring);
+        const unsigned w = mac_width();
         for (unsigned i = 0; i < 4; ++i) {
             // The ring's slots are a power of two, its limbs 2^l T / 8: of all prime counts the least primes x slots
-            // (about the same per limb for every count, so the ring nearest above min_ring).
+            // (about the same per limb for every count, so the ring nearest above min_ring); on a team of w ranks
+            // (each taking whole primes, a work span of a prime's plane each) the least ceil(primes / w) x slots, the
+            // fewer bytes on a tie (W8: 4 primes on 2^16 slots took 1.7x the work of 8 on 2^15, half the ranks idle).
             bool ok = false;
-            uint64_t best = UINT64_MAX;
+            uint64_t best = UINT64_MAX, best_bytes = UINT64_MAX;
             for (unsigned np = 4; np <= 10; ++np) {
                 ntt48_plan q{};
-                if (!ntt48_query_mac_ring(m, L, std::max({min_ring, m, L}), np, q, mac_width()).ok()) continue;
-                const uint64_t cost = uint64_t(np) << q.row_log;
-                if (cost < best) best = cost, p = q, ok = true;
+                if (!ntt48_query_mac_ring(m, L, std::max({min_ring, m, L}), np, q, w).ok()) continue;
+                const uint64_t cost = uint64_t(w > 1 ? (np + w - 1) / w : np) << q.row_log, bytes = apply_mac_bytes(q);
+                if (cost < best || (cost == best && bytes < best_bytes)) best = cost, best_bytes = bytes, p = q, ok = true;
             }
             if (!ok) return false;
             const size_t c = ntt48_ring_limbs(p);
@@ -543,11 +545,36 @@ struct engine {
         }
         return false;
     }
-    // The application by NTT48 ring dots: the tables, the pair's two spectra, the work, the two sums, two complements,
-    // the pair's zero-padded copies (the level's plan for a shorter pair).
+    // The application by NTT48 ring dots on a plan for the pair's own length (its stored side the folded pair): the
+    // tables, the pair's two spectra, the work, the two sums, two complements.
     static uint64_t apply_mac_bytes(const ntt48_plan &q) noexcept {
-        return mac_common_bytes(q, 2) + 2 * limbs_bytes(ntt48_ring_limbs(q)) + 2 * limbs_bytes(q.an) +
-               2 * limbs_bytes(q.bn);
+        return mac_common_bytes(q, 2) + 2 * limbs_bytes(ntt48_ring_limbs(q)) + 2 * limbs_bytes(q.an);
+    }
+    // The same by pieces of the pair (q: a piece's plan, its stored side the piece): a piece's dots as above with one
+    // ring sum at a time, and the whole pair's two sums (n + m + 2 limbs each).
+    static uint64_t apply_pieces_bytes(const ntt48_plan &q, size_t n, size_t m) noexcept {
+        return mac_common_bytes(q, 2) + limbs_bytes(ntt48_ring_limbs(q)) + 2 * limbs_bytes(q.an) +
+               2 * limbs_bytes(n + m + 2);
+    }
+    // The pieces of a pair of n limbs: P of h limbs, the last r (0 < r <= h).
+    static void pieces_of(size_t n, size_t P, size_t &h, size_t &r) noexcept {
+        h = (n + P - 1) / P;
+        r = n - (P - 1) * h;
+    }
+    // The reduced pair the room of a level's NTT48 applications is for (n limbs, entries of at most m): the approximate
+    // HGCD of the top half gives entries of about n / 4 limbs (0.75 n + 15 at 1048576, 2026-11-01). The room: that
+    // pair's ring, and pieces of a quarter for the longest entries; an application whose ring would not fit (a matrix
+    // of little reduction) runs by pieces (the room of every nn <= n: 1.6-1.7x the quote at 262144-1048576 limbs).
+    static size_t apply_usual(size_t n) noexcept { return n - n / 4 + n / 64; }
+    bool apply_mac_room(size_t n, size_t m, uint64_t &room) const noexcept {
+        ntt48_plan q{}, ph{}, pr{};
+        size_t h, r;
+        pieces_of(n, 4, h, r);
+        if (!apply_mac_plan(apply_usual(n) + 1, n, m, q) || !apply_mac_plan(h + m + 2, h, m, ph) ||
+            !apply_mac_plan(r + m + 2, r, m, pr))
+            return false;
+        room = std::max({apply_mac_bytes(q), apply_pieces_bytes(ph, n, m), apply_pieces_bytes(pr, n, m)});
+        return true;
     }
     // What a node at depth k takes above its pair (the HGCD's, the approximate HGCD's; from the leaves up).
     uint64_t node_bytes(unsigned k) const noexcept { return lv[k].node; }
@@ -1286,17 +1313,13 @@ struct engine {
         return nn;
     }
 
-    // The application by NTT48 ring dots (a level without a PQ16 ring for it): a, b folded and stored (zero-padded to
-    // the plan's bn where the level's plan serves a shorter pair), the entries and complements as each dot's
-    // operands (zero above m).
+    // The application by NTT48 ring dots (a level without a PQ16 ring for it): a, b folded and stored, the entries and
+    // complements as each dot's operands (zero above m); by pieces where the actual nn's ring does not fit the room.
     size_t apply_mac(const matrix &M, limb *a, limb *b, size_t n, unsigned k, size_t nn) const noexcept {
         const size_t m = M.n;
         ntt48_plan q{};
-        if (!apply_mac_plan(nn + 1, n, m, q) || apply_mac_bytes(q) > lv[k].apply) {
-            const bool ok = apply_mac_plan(lv[k].n + 1, lv[k].n, matrix_limbs(lv[k + 1].n), q);
-            SBN4_INVARIANT(ok && apply_mac_bytes(q) <= lv[k].apply && m <= q.an && q.an <= M.cap,
-                           "gcd: an application within its level's room");
-        }
+        if (!apply_mac_plan(nn + 1, n, m, q) || apply_mac_bytes(q) > lv[k].apply) return apply_mac_pieces(M, a, b, n, k, nn);
+        SBN4_INVARIANT(m <= q.an && q.an <= M.cap, "gcd: an application's entries within its plan");
         const size_t c = ntt48_ring_limbs(q);
         frame_scope scope(e.stack);
         frame tf(e.stack.take(q.table_bytes), q.table_bytes);
@@ -1306,21 +1329,75 @@ struct engine {
         void *work = e.stack.take(q.work_bytes, std::max<uint64_t>(q.work_alignment, 64));
         limb *X = e.stack.take<limb>(c), *Y = e.stack.take<limb>(c);
         limb *t0 = e.stack.take<limb>(q.an), *t1 = e.stack.take<limb>(q.an);
-        limb *pa = e.stack.take<limb>(q.bn), *pb = e.stack.take<limb>(q.bn);
         const size_t la = ring_fold(a, n, c), lb = ring_fold(b, n, c);
-        SBN4_INVARIANT(la == lb && la <= q.bn, "gcd: a folded pair within the dot's stored side");
-        const limb *fa = a, *fb = b;
-        if (la < q.bn) {
-            std::memcpy(pa, a, la * sizeof(limb)), std::memset(pa + la, 0, (q.bn - la) * sizeof(limb));
-            std::memcpy(pb, b, lb * sizeof(limb)), std::memset(pb + lb, 0, (q.bn - lb) * sizeof(limb));
-            fa = pa, fb = pb;
-        }
+        SBN4_INVARIANT(la == lb && la == q.bn, "gcd: a folded pair the dot's stored side");
         for (size_t i = 0; i < q.an; ++i) t0[i] = i < m ? ~M.u[0][1][i] : 0, t1[i] = i < m ? ~M.u[1][0][i] : 0;
-        ntt48_forward(q, tables, sa, fa, work, tv);
-        ntt48_forward(q, tables, sb, fb, work, tv);
+        ntt48_forward(q, tables, sa, a, work, tv);
+        ntt48_forward(q, tables, sb, b, work, tv);
         ntt48_mac(q, tables, X, M.u[1][1], sa, t0, sb, work, tv);
         ntt48_mac(q, tables, Y, M.u[0][0], sb, t1, sa, work, tv);
         return apply_finish(X, Y, a, b, la, lb, c, m, nn);
+    }
+
+    // The application by pieces (a matrix of little reduction: the actual nn's ring beyond the room): the pair in P
+    // pieces (h limbs, the last r), each piece's dots X_i = u11 a_i + u01' b_i, Y_i = u00 b_i + u10' a_i on a ring above
+    // their sums (exact: below 2 B^(l + m)), added into the whole sums X, Y at the piece's offset; then alpha = X + b -
+    // b B^m, beta = Y + a - a B^m exactly (nn limbs), written over a, b. The fewest pieces whose plans fit the room.
+    size_t apply_mac_pieces(const matrix &M, limb *a, limb *b, size_t n, unsigned k, size_t nn) const noexcept {
+        const size_t m = M.n, w = n + m + 2;
+        ntt48_plan qh{}, qr{};
+        size_t h = 0, r = 0;
+        for (size_t P : {2, 3, 4, 6, 8, 12, 16}) {
+            pieces_of(n, P, h, r);
+            if (apply_mac_plan(h + m + 2, h, m, qh) && apply_pieces_bytes(qh, n, m) <= lv[k].apply &&
+                apply_mac_plan(r + m + 2, r, m, qr) && apply_pieces_bytes(qr, n, m) <= lv[k].apply)
+                break;
+            h = 0;
+        }
+        SBN4_INVARIANT(h && m <= qh.an && m <= qr.an && qh.an <= M.cap && qr.an <= M.cap,
+                       "gcd: an application by pieces within its level's room");
+        frame_scope scope(e.stack);
+        limb *X = e.stack.take<limb>(w), *Y = e.stack.take<limb>(w);
+        std::memset(X, 0, w * sizeof(limb));
+        std::memset(Y, 0, w * sizeof(limb));
+        // The pieces of one plan (the full ones, then the last): its tables once.
+        auto run = [&](const ntt48_plan &q, size_t o0, size_t o1) {
+            const size_t c = ntt48_ring_limbs(q), l = q.bn;
+            frame_scope piece(e.stack);
+            frame tf(e.stack.take(q.table_bytes), q.table_bytes);
+            const team_view tv = mac_team(q);
+            const void *tables = ntt48_prepare(q, tf, tv);
+            void *sa = e.stack.take(ntt48_spectrum_bytes(q)), *sb = e.stack.take(ntt48_spectrum_bytes(q));
+            void *work = e.stack.take(q.work_bytes, std::max<uint64_t>(q.work_alignment, 64));
+            limb *T = e.stack.take<limb>(c);
+            limb *t0 = e.stack.take<limb>(q.an), *t1 = e.stack.take<limb>(q.an);
+            for (size_t i = 0; i < q.an; ++i) t0[i] = i < m ? ~M.u[0][1][i] : 0, t1[i] = i < m ? ~M.u[1][0][i] : 0;
+            SBN4_INVARIANT(l + m + 2 <= c, "gcd: a piece's sums within its ring");
+            for (size_t o = o0; o < o1; o += l) {
+                ntt48_forward(q, tables, sa, a + o, work, tv);
+                ntt48_forward(q, tables, sb, b + o, work, tv);
+                ntt48_mac(q, tables, T, M.u[1][1], sa, t0, sb, work, tv);
+                SBN4_INVARIANT(zero(T + l + m + 1, c - l - m - 1), "gcd: a piece's sum exact");
+                limb cy = add(X + o, X + o, w - o, T, l + m + 1);
+                ntt48_mac(q, tables, T, M.u[0][0], sb, t1, sa, work, tv);
+                SBN4_INVARIANT(zero(T + l + m + 1, c - l - m - 1), "gcd: a piece's sum exact");
+                cy |= add(Y + o, Y + o, w - o, T, l + m + 1);
+                SBN4_INVARIANT(!cy, "gcd: the pieces' sums within the pair's");
+            }
+        };
+        run(qh, 0, n - r);
+        run(qr, n - r, n);
+        // X + b - b B^m and Y + a - a B^m: nonnegative, the reduced pair (a, b read last here).
+        limb cy = add(X, X, w, b, n);
+        cy |= sub(X + m, X + m, w - m, b, n);
+        cy |= add(Y, Y, w, a, n);
+        cy |= sub(Y + m, Y + m, w - m, a, n);
+        SBN4_INVARIANT(!cy && norm(X, w) <= nn && norm(Y, w) <= nn, "gcd: an applied pair within its bound");
+        std::memcpy(a, X, nn * sizeof(limb));
+        std::memcpy(b, Y, nn * sizeof(limb));
+        while (nn && !(a[nn - 1] | b[nn - 1])) --nn;
+        SBN4_INVARIANT(nn, "gcd: an applied pair nonzero");
+        return nn;
     }
 };
 
