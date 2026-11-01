@@ -1,0 +1,24 @@
+{
+ "polysieve-v4-1102d": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "polysieve-v4-1102d",
+    "spent_s": 444.02,
+    "t": 1793548327.5332956
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "polysieve-v4-1102d-mt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "polysieve-v4-1102d-mt",
+    "spent_s": 904.9,
+    "t": 1793548771.9284515
+   }
+  ],
+  "total_s": 1200.0
+ }
+}

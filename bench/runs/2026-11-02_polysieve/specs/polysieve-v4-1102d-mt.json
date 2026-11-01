@@ -1,0 +1,71 @@
+{
+  "operations": [
+    "polysieve"
+  ],
+  "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_polysieve_v4",
+  "repeats": 3,
+  "harness": "perfrun-v2",
+  "seed": 20261102,
+  "budget_s": 1200,
+  "method_budget_s": 1200,
+  "tags": [
+    "v4-sieve"
+  ],
+  "oracle": "residue",
+  "point_procs": 3,
+  "layouts": 8,
+  "forms": "chud4",
+  "name": "polysieve-v4-1102d-mt",
+  "method_key": "polysieve-v4-1102d-mt",
+  "driver_cpus_env": true,
+  "impls": {
+    "v4.polysieve": {
+      "lib": "libsbn",
+      "ver": "v4-1102d",
+      "code": "355ec9263ca9596b",
+      "desc": "libsbn v4, branch sieve a9d77684 (code 355ec9263ca9596b): sbn4::sieve::poly_sieve_query + prepare + run, the factorizations of k, 6k-5, 2k-1, 6k-1 at k = 1..x (joint roots per prime, exponents at the hit by 2-adic inverses, chunk loop for small primes, buckets for larger ones; docs/design/sieve.md section 5), consumed into a checksum",
+      "arena": false,
+      "min": 16384,
+      "max": 268435456,
+      "model": [
+        [
+          16384,
+          0.0001
+        ],
+        [
+          1048576,
+          0.003
+        ],
+        [
+          268435456,
+          0.4
+        ]
+      ]
+    }
+  },
+  "modes": [
+    {
+      "mode": "fresh-w16",
+      "protocol": "fresh_operation",
+      "workers": 16,
+      "cpuset": "w16",
+      "impls": [
+        "v4.polysieve"
+      ]
+    },
+    {
+      "mode": "fresh-w8",
+      "protocol": "fresh_operation",
+      "workers": 8,
+      "cpuset": "w8",
+      "impls": [
+        "v4.polysieve"
+      ]
+    }
+  ],
+  "grid": {
+    "min": 16384,
+    "max": 268435456,
+    "octave_steps": 16
+  }
+}
