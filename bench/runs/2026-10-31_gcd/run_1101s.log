@@ -1,0 +1,16 @@
+quiet after 5 s
+gcd-v4-1101p-fill try 1: a2956ecc-8b02-4434-84d9-5e297432f51f ok (hygiene: p9 foreign cpu 2.2% on set+siblings)
+quiet after 5 s
+exgcd-v4-1101p-fill try 1: a9131087-fa4c-45b6-84aa-a3d8b40be813 ok (hygiene: ok)
+quiet after 5 s
+jacobi-v4-1101p-fill try 1: 9cd2d0ef-59fa-46a1-9b9c-a5a5e4ace2cd ok (hygiene: ok)
+quiet after 10 s
+gcd-v4-1101p-mt-fill try 1: 04b04636-8835-4f0f-beb1-3e294515c197 ok (hygiene: busy on a timing cpu at start: claude 10%)
+gcd-v4-1101p-mt-fill try 1: 70cdaad5-eb77-457e-9566-d593e29b9212 ok (hygiene: busy on a timing cpu at start: kworker/u128:3-mt76 10%)
+quiet after 10 s
+exgcd-v4-1101p-mt-fill try 1: a3efc5c3-cca3-4e51-bf32-2557a0bd4bf1 ok (hygiene: ok)
+exgcd-v4-1101p-mt-fill try 1: 3455f674-37ae-4bc9-944b-1beb0d7c1acd ok (hygiene: ok)
+quiet after 10 s
+jacobi-v4-1101p-mt-fill try 1: 723dca11-29c1-41e0-a549-328588e01e1e ok (hygiene: busy on a timing cpu at start: kworker/u129:0-events_unbound 10%; busy on a timing cpu at start: t3code 10%)
+jacobi-v4-1101p-mt-fill try 1: b6e942f5-ab07-4773-9734-f6e66619df0d ok (hygiene: ok)
+== all done
