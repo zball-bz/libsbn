@@ -1,0 +1,72 @@
+{
+  "name": "gcd-v4-1101o",
+  "operations": [
+    "gcd"
+  ],
+  "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_gcd_v4",
+  "impls": {
+    "v4.gcd": {
+      "lib": "libsbn",
+      "ver": "v4-1101o",
+      "code": "9189041de43e7cb9",
+      "desc": "libsbn v4, branch gcd-mt 3270eeb0 (code 9189041de43e7cb9): sbn4::gcd; v4-1101n + the NTT48 dots' and the applications' copies, complements and sums on the team's first 8 ranks from 8192 limbs (W8 4M: 104 -> 51 ms of the NTT48 dots' 718); the NTT48 dots' primes by the least flat cost on their ranks",
+      "arena": false,
+      "min": 1,
+      "max": 1048576,
+      "model": [
+        [
+          1,
+          5e-08
+        ],
+        [
+          1024,
+          0.0004
+        ],
+        [
+          16384,
+          0.011
+        ],
+        [
+          65536,
+          0.052
+        ],
+        [
+          262144,
+          0.28
+        ],
+        [
+          1048576,
+          1.4
+        ]
+      ]
+    }
+  },
+  "modes": [
+    {
+      "mode": "fresh",
+      "protocol": "fresh_operation",
+      "workers": 1,
+      "cpuset": "w1",
+      "impls": [
+        "v4.gcd"
+      ]
+    }
+  ],
+  "grid": {
+    "min": 98304,
+    "max": 1048576,
+    "octave_steps": 16
+  },
+  "repeats": 3,
+  "harness": "perfrun-v2",
+  "seed": 20261017,
+  "budget_s": 1200,
+  "method_key": "gcd-v4-1101o",
+  "method_budget_s": 1200,
+  "tags": [
+    "v4-gcd"
+  ],
+  "oracle": "residue",
+  "point_procs": 3,
+  "layouts": 8
+}
