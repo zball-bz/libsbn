@@ -240,9 +240,9 @@ void spectrum_dot_rows(const spectrum_plan &p, const void *tables, const exec &e
 }
 
 void spectrum_dot_rows_pointwise(const spectrum_plan &p, const void *tables, void *const a[2][2], const void *const b[2][2],
-                                 unsigned rows, unsigned cols) noexcept {
-    SBN4_REQUIRE(p.kind == uint8_t(spectrum_kind::pq16), "spectrum_dot_rows_pointwise: a PQ16 plan");
-    core::pq16_dot_rows_pointwise(a, b, rows, cols, *static_cast<const core::pq16::Tables *>(tables));
+                                 unsigned rows, unsigned cols, unsigned part, unsigned parts) noexcept {
+    SBN4_REQUIRE(p.kind == uint8_t(spectrum_kind::pq16) && part < parts, "spectrum_dot_rows_pointwise: a PQ16 plan");
+    core::pq16_dot_rows_pointwise(a, b, rows, cols, *static_cast<const core::pq16::Tables *>(tables), part, parts);
 }
 
 uint64_t spectrum_dot_tail_bytes(const spectrum_plan &p) noexcept {

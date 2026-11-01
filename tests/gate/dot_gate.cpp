@@ -9,7 +9,8 @@
 // mod B^c - 1, both modes; spectrum_query_dot_ring over a sweep. NTT48's two-term dot (ntt48_mac): each prime count's
 // plan over the GCD's top shapes, the b's with a zero top limb (the sum below B^(an + bn)), all ones and random,
 // against two products and an addition; the stored spectra unchanged; on its rings (ntt48_query_mac_ring: the GCD's
-// application, a folded pair by matrix entries) against the sum folded mod B^c - 1.
+// application, a folded pair by matrix entries) against the sum folded mod B^c - 1. A matrix product's rows
+// (spectrum_dot_rows_pointwise by shares of the frequencies, then each entry's spectrum_dot_tail) on the 2:1 shapes.
 #include "api/mul.hpp"
 #include "core/pq16.hpp"
 #include "gen/pq16_envelope.hpp"
@@ -88,6 +89,70 @@ static void run(const spectrum_plan &p, size_t an, size_t bn, bool ones) {
               "dot on N %u radix %u recipe %u bits %u%s: %zu x %zu %s", p.nfull, p.radix, p.recipe, p.bits,
               p.balanced ? " balanced" : "", an, bn, ones ? "ones" : "random");
     ++sums;
+}
+
+// x0 y0 + x1 y1 (an + bn + 1 limbs) by two library products and an addition.
+static vec dot_of(const vec &x0, const vec &y0, const vec &x1, const vec &y1) {
+    vec ref = product(x0, y0), t = product(x1, y1);
+    ref.push_back(0);
+    t.push_back(0);
+    limb c = 0;
+    for (size_t i = 0; i < ref.size(); ++i) {
+        const limb x = ref[i] + c;
+        c = x < c;
+        ref[i] = x + t[i];
+        c += ref[i] < x;
+    }
+    return ref;
+}
+
+// A matrix product's rows by their two team parts (spectrum_dot_rows_pointwise, spectrum_dot_tail; the GCD's dot tasks,
+// 2026-11-01): A (2 x 2, an limbs) times B (2 x cols, bn limbs), the pointwise as parts shares of the frequencies one
+// after another (every part's units once), each result's tail in a frame of exactly spectrum_dot_tail_bytes, against
+// two products and an addition per entry.
+static unsigned row_runs = 0;
+static void run_rows(const spectrum_plan &p, size_t an, size_t bn, unsigned cols, unsigned parts) {
+    vec A[2][2], B[2][2];
+    for (unsigned i = 0; i < 2; ++i)
+        for (unsigned j = 0; j < 2; ++j) {
+            A[i][j].resize(an), B[i][j].resize(bn);
+            for (auto &x : A[i][j]) x = R();
+            for (auto &x : B[i][j]) x = R();
+        }
+    frame f(scratch.data(), scratch.size());
+    const void *tables = spectrum_tables(p, f);
+    void *a[2][2]{};
+    const void *b[2][2]{};
+    for (unsigned i = 0; i < 2; ++i)
+        for (unsigned j = 0; j < 2; ++j) {
+            a[i][j] = f.take(p.spectrum_bytes, 64);
+            spectrum_forward(p, tables, exec{f}, a[i][j], A[i][j].data(), an);
+            if (j < cols) {
+                void *x = f.take(p.spectrum_bytes, 64);
+                spectrum_forward(p, tables, exec{f}, x, B[i][j].data(), bn);
+                b[i][j] = x;
+            }
+        }
+    for (unsigned k = 0; k < parts; ++k) spectrum_dot_rows_pointwise(p, tables, a, b, 2, cols, k, parts);
+    const size_t rn = an + bn + 1;
+    const uint64_t bytes = spectrum_dot_tail_bytes(p);
+    CHECK(bytes <= guard_room);
+    vec r[2][2];
+    for (unsigned i = 0; i < 2; ++i)
+        for (unsigned c = 0; c < cols; ++c) {
+            r[i][c].assign(rn + 1, 0x5a5a5a5a5a5a5a5aull);
+            frame g(guard + guard_room - bytes, bytes);
+            spectrum_dot_tail(p, tables, exec{g}, r[i][c].data(), rn, a[i][c], std::min(an, bn));
+            CHECK(g.used() == 0);
+        }
+    for (unsigned i = 0; i < 2; ++i)   // the products after the tails (they take the scratch the spectra are in)
+        for (unsigned c = 0; c < cols; ++c) {
+            const vec ref = dot_of(A[i][0], B[0][c], A[i][1], B[1][c]);
+            CHECK_MSG(std::equal(ref.begin(), ref.end(), r[i][c].begin()) && r[i][c][rn] == 0x5a5a5a5a5a5a5a5aull,
+                      "rows on N %u radix %u recipe %u bits %u%s: %zu x %zu, %u columns, %u parts: entry %u %u", p.nfull,
+                      p.radix, p.recipe, p.bits, p.balanced ? " balanced" : "", an, bn, cols, parts, i, c);
+        }
+    ++row_runs;
 }
 
 // The same on the minus ring: a's of an limbs, b's of bn (r = the sum mod B^c - 1, c the ring's limbs, canonical),
@@ -260,10 +325,13 @@ int main() {
             if (!spectrum_query_on(s, &use, 1, p).ok()) continue;
             run(p, n, m, !half);
             if (!half && w.nfull <= 16384) run(p, n, m, false);
+            // The rows by parts: two columns or one, one part, three (uneven shares) or eight (the GCD's ranks).
+            if (half && w.nfull <= (slow ? 2048u : 16384u))
+                for (unsigned parts : {1u, 3u, 8u}) run_rows(p, n, m, 1 + ((i / 2 + parts) & 1), parts);
             ++shapes;
         }
     }
-    CHECK(shapes >= 120);
+    CHECK(shapes >= 120 && row_runs >= (slow ? 30u : 90u));
     // The minus ring: every shape the ring dot admits with a full-ring a and b of half the ring (or the fold range's
     // end), and a third.
     unsigned ring_shapes = 0;
@@ -373,8 +441,8 @@ int main() {
         }
     }
     CHECK(mac_ring_plans >= (slow ? 2u : 4u));   // slow: n = 40000 alone (three prime counts)
-    std::printf("dot_gate: %u shapes, %u dots, %u queried sizes; ring %u shapes, %u dots, %u queried; ntt48 %u plans, "
-                "%u dots, rings %u plans, %u dots; %.2f s\n", shapes, sums, found, ring_shapes, rings, ring_found, mac_plans,
-                macs, mac_ring_plans, mac_rings, gate::seconds() - t0);
+    std::printf("dot_gate: %u shapes, %u dots, %u rows, %u queried sizes; ring %u shapes, %u dots, %u queried; ntt48 %u "
+                "plans, %u dots, rings %u plans, %u dots; %.2f s\n", shapes, sums, row_runs, found, ring_shapes, rings,
+                ring_found, mac_plans, macs, mac_ring_plans, mac_rings, gate::seconds() - t0);
     return gate::finish("dot_gate");
 }

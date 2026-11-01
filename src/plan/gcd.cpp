@@ -270,9 +270,11 @@ using core::gcd::no_observer;
 
 // ---- the dots on a team (owner 2026-10-31, the GCD on threads, step 2) ----
 // A dot's independent parts as tasks on the team's first gcd_team_ranks ranks (one CCD: a dot has at most eight
-// forwards), each rank running one-rank kernels: the forwards, then each row's pointwise (spectrum_dot_rows_pointwise:
-// libsbn v3's FFT matrix episode, the inputs read once), then each result's tail (spectrum_dot_tail) on the rank's own
-// scratch, a barrier between. From gcd_team_dot_nfull points of the dot's shape; smaller ones on the caller alone.
+// forwards), each rank running one-rank kernels: the forwards, then the rows' pointwise (spectrum_dot_rows_pointwise:
+// libsbn v3's FFT matrix episode, the inputs read once), each rank a share of the frequencies (by rows the two of a
+// matrix had only two ranks for about a third of the work, 2026-11-01), then each result's tail (spectrum_dot_tail) on
+// the rank's own scratch, a barrier between. From gcd_team_dot_nfull points of the dot's shape; smaller ones on the
+// caller alone.
 constexpr unsigned gcd_team_ranks = 8;
 constexpr uint32_t gcd_team_dot_nfull = 512;
 
@@ -308,10 +310,7 @@ void dot_tasks_run(void *ctx, unsigned rank, unsigned width) {
         spectrum_forward(*j.p, j.tables, alone, j.spec[i], x, j.srcn[i]);
     }
     team_barrier(j.v, rank);
-    for (unsigned i = rank; i < j.nr; i += width) {
-        void *const a[2][2] = {{j.a[i][0], j.a[i][1]}, {nullptr, nullptr}};
-        spectrum_dot_rows_pointwise(*j.p, j.tables, a, j.b, 1, j.cols);
-    }
+    spectrum_dot_rows_pointwise(*j.p, j.tables, j.a, j.b, j.nr, j.cols, rank, width);   // every rank its frequencies
     team_barrier(j.v, rank);
     frame f(j.scratch + size_t(rank) * j.scratch_bytes, j.scratch_bytes);
     const exec own{f};

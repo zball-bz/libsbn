@@ -89,10 +89,11 @@ uint64_t spectrum_dot_bytes(const spectrum_plan &, bool consume = false) noexcep
 void spectrum_dot_rows(const spectrum_plan &, const void *tables, const exec &e, core::limb *const r[2][2], size_t rn,
                        void *const a[2][2], const void *const b[2][2], unsigned rows, unsigned cols, size_t terms,
                        bool ring = false) noexcept;
-// Its two parts for a team (core::pq16_dot_rows_pointwise, pq16_dot_tail): the rows' pointwise (no scratch), then
-// each result's tail (r as spectrum_dot_rows', a[i][j] consumed; scratch of spectrum_dot_tail_bytes from e.stack).
+// Its two parts for a team (core::pq16_dot_rows_pointwise, pq16_dot_tail): the rows' pointwise (no scratch; part of
+// parts: that share of the frequencies, the parts at once on different ranks), then each result's tail (r as
+// spectrum_dot_rows', a[i][j] consumed; scratch of spectrum_dot_tail_bytes from e.stack).
 void spectrum_dot_rows_pointwise(const spectrum_plan &, const void *tables, void *const a[2][2], const void *const b[2][2],
-                                 unsigned rows, unsigned cols) noexcept;
+                                 unsigned rows, unsigned cols, unsigned part = 0, unsigned parts = 1) noexcept;
 uint64_t spectrum_dot_tail_bytes(const spectrum_plan &) noexcept;
 void spectrum_dot_tail(const spectrum_plan &, const void *tables, const exec &e, core::limb *r, size_t rn, void *a,
                        size_t terms, bool ring = false) noexcept;

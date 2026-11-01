@@ -2188,7 +2188,20 @@ static inline void pq16_pointwise2_cross_ileaves(double *DL, double *DR, const d
 // every input read once and every output's inverse leaves fused. Every slot's loads precede its stores. A composition's
 // four dots read 16 spectra and wrote 4; its rows read 8 (an application's or adjustment's two dots 8, their rows 6).
 // lo, hi: the branch offsets of a cross pair (the self branch: 0).
+// A team's part (v4 2026-11-01): every part runs the passes' units (a group pair's slots and the leaves of its groups,
+// of every row and column) in the same order and takes those whose first group's position (in groups, all branches
+// in order: N / 64 of them) lies in [lo, hi); a unit's groups are its own, so the parts write disjoint groups.
+// nullptr: every unit.
 // ------------------------------------------------------------------
+struct q_part {
+    uint32_t lo, hi, at;
+};
+static inline bool q_take(q_part *pt, uint32_t groups){
+    if(!pt) return true;
+    const bool own = pt->at >= pt->lo && pt->at < pt->hi;
+    pt->at += groups;
+    return own;
+}
 template<unsigned C> static inline void q_pwr_head(double *const A[2], const double *const B[2][2], const pq16_plan *pl,
                                                    sb_dvec sc, sb_dvec qsc){
     const sb_vec P8 = PQ16_P8();
@@ -2259,18 +2272,24 @@ template<unsigned C> static inline void q_pwr_groups(double *const A[2], const d
 // The self branch (as pq16_pointwise2_ileaves; the branch at offset 0).
 template<unsigned C> static inline void pq16_pointwise_rows_ileaves(double *const (*A)[2], const double *const B[2][2],
                                                                     unsigned R, uint32_t n, double sc_d, uint32_t leaf,
-                                                                    const pq16_plan *pl){
+                                                                    const pq16_plan *pl, q_part *pt = nullptr){
     const sb_dvec sc = sb_set1_d(sc_d), qsc = sb_set1_d(0.25 * sc_d);
-    for(unsigned r = 0; r < R; ++r) q_pwr_head<C>(A[r], B, pl, sc, qsc);           // group 0
-    for(unsigned r = 0; r < R; ++r) q_pwr_groups<C>(A[r], B, 1, 1, pl, sc, qsc);   // base 64: in-group mirror
-    for(unsigned r = 0; r < R; ++r)
-        for(unsigned c = 0; c < C; ++c){
-            if(leaf == 128u) pq16_ileaf128_run(A[r][c], 128u, pl);
-            else { q_ileaf_group(A[r][c], 0, leaf, pl); q_ileaf_group(A[r][c], 1, leaf, pl); }
-        }
+    if(q_take(pt, 2u)){   // groups 0, 1
+        for(unsigned r = 0; r < R; ++r) q_pwr_head<C>(A[r], B, pl, sc, qsc);           // group 0
+        for(unsigned r = 0; r < R; ++r) q_pwr_groups<C>(A[r], B, 1, 1, pl, sc, qsc);   // base 64: in-group mirror
+        for(unsigned r = 0; r < R; ++r)
+            for(unsigned c = 0; c < C; ++c){
+                if(leaf == 128u) pq16_ileaf128_run(A[r][c], 128u, pl);
+                else { q_ileaf_group(A[r][c], 0, leaf, pl); q_ileaf_group(A[r][c], 1, leaf, pl); }
+            }
+    }
     for(uint32_t base = 128; base < n; base <<= 1){
-        const uint32_t g0 = base / 64u;
-        for(uint32_t gl = g0; gl < g0 + base / 128u; ++gl){   // as pq16_pw_rng
+        const uint32_t g0 = base / 64u, ge = g0 + base / 128u;
+        for(uint32_t gl = g0; gl < ge; ++gl){   // as pq16_pw_rng; units of two pairs (a 128-leaf's two groups)
+            if((gl - g0) % 2u == 0u && !q_take(pt, ge - gl >= 2u ? 4u : 2u)){
+                ++gl;
+                continue;
+            }
             uint32_t gr = 3u * g0 - 1u - gl;
             for(unsigned r = 0; r < R; ++r) q_pwr_groups<C>(A[r], B, gl, gr, pl, sc, qsc);
             for(unsigned r = 0; r < R; ++r)
@@ -2368,24 +2387,31 @@ template<unsigned C> static inline void q_pwr_groups_cross(double *const A[2], c
 template<unsigned C> static inline void pq16_pointwise_rows_cross_ileaves(double *const (*A)[2], const double *const B[2][2],
                                                                           unsigned R, size_t lo, size_t hi, uint32_t n,
                                                                           double sc_d, double w3r, double w3i,
-                                                                          uint32_t leaf, const pq16_plan *pl){
+                                                                          uint32_t leaf, const pq16_plan *pl,
+                                                                          q_part *pt = nullptr){
     const sb_dvec sc = sb_set1_d(sc_d), qsc = sb_set1_d(0.25 * sc_d);
-    for(unsigned r = 0; r < R; ++r) q_pwr_head_cross<C>(A[r], B, lo, hi, pl, w3r, w3i, sc, qsc);
-    for(unsigned r = 0; r < R; ++r) q_pwr_groups_cross<C>(A[r], B, lo, hi, 1, 1, pl, w3r, w3i, sc, qsc);
-    for(unsigned r = 0; r < R; ++r)
-        for(unsigned c = 0; c < C; ++c){
-            double *DL = A[r][c] + lo, *DR = A[r][c] + hi;
-            if(leaf == 128u){
-                pq16_ileaf128_run(DL, 128u, pl);
-                pq16_ileaf128_run(DR, 128u, pl);
-            }else{
-                q_ileaf_group(DL, 0, leaf, pl); q_ileaf_group(DL, 1, leaf, pl);
-                q_ileaf_group(DR, 0, leaf, pl); q_ileaf_group(DR, 1, leaf, pl);
+    if(q_take(pt, 4u)){   // groups 0, 1 of both branches
+        for(unsigned r = 0; r < R; ++r) q_pwr_head_cross<C>(A[r], B, lo, hi, pl, w3r, w3i, sc, qsc);
+        for(unsigned r = 0; r < R; ++r) q_pwr_groups_cross<C>(A[r], B, lo, hi, 1, 1, pl, w3r, w3i, sc, qsc);
+        for(unsigned r = 0; r < R; ++r)
+            for(unsigned c = 0; c < C; ++c){
+                double *DL = A[r][c] + lo, *DR = A[r][c] + hi;
+                if(leaf == 128u){
+                    pq16_ileaf128_run(DL, 128u, pl);
+                    pq16_ileaf128_run(DR, 128u, pl);
+                }else{
+                    q_ileaf_group(DL, 0, leaf, pl); q_ileaf_group(DL, 1, leaf, pl);
+                    q_ileaf_group(DR, 0, leaf, pl); q_ileaf_group(DR, 1, leaf, pl);
+                }
             }
-        }
+    }
     for(uint32_t base = 128; base < n; base <<= 1){
         uint32_t g0 = base / 64u;
-        for(uint32_t gl = g0; gl < 2u * g0; ++gl){
+        for(uint32_t gl = g0; gl < 2u * g0; ++gl){   // units of two (a 128-leaf's two groups)
+            if((gl - g0) % 2u == 0u && !q_take(pt, 2u * g0 - gl >= 2u ? 4u : 2u)){
+                ++gl;
+                continue;
+            }
             uint32_t gr = 3u * g0 - 1u - gl;
             for(unsigned r = 0; r < R; ++r) q_pwr_groups_cross<C>(A[r], B, lo, hi, gl, gr, pl, w3r, w3i, sc, qsc);
             for(unsigned r = 0; r < R; ++r)

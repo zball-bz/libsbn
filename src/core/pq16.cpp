@@ -328,31 +328,33 @@ static void dot_classic_pointwise(double *W0, const double *A0, const double *B0
     }
 }
 // The rows of a matrix product's pointwise (core/pq16/engine.hpp pq16_pointwise_rows_ileaves): D_rc over A_rc.
+// pt: a team's part of it (engine.hpp q_part), nullptr: all of it.
 template <unsigned C>
-static void rows_pointwise(double *const (*A)[2], const double *const B[2][2], unsigned R, const Tables &t) noexcept {
+static void rows_pointwise(double *const (*A)[2], const double *const B[2][2], unsigned R, const Tables &t,
+                           q_part *pt = nullptr) noexcept {
     const auto s = t.shape;
     if (t.ct) {
         switch (s.radix) {
-        case 1: ct_pointwise_rows<1, C>(A, B, R, *t.ct); return;
-        case 3: ct_pointwise_rows<3, C>(A, B, R, *t.ct); return;
-        case 5: ct_pointwise_rows<5, C>(A, B, R, *t.ct); return;
-        default: ct_pointwise_rows<7, C>(A, B, R, *t.ct); return;
+        case 1: ct_pointwise_rows<1, C>(A, B, R, *t.ct, pt); return;
+        case 3: ct_pointwise_rows<3, C>(A, B, R, *t.ct, pt); return;
+        case 5: ct_pointwise_rows<5, C>(A, B, R, *t.ct, pt); return;
+        default: ct_pointwise_rows<7, C>(A, B, R, *t.ct, pt); return;
         }
     }
     const uint32_t n = s.branch, M = s.radix, N = s.nfull;
     pq16_plan *pl = const_cast<pq16_plan *>(&t.plan);
     if (M == 1) {
-        pq16_pointwise_rows_ileaves<C>(A, B, R, n, 1.0 / double(n), pq16_shape_of(n).leaf, pl);
+        pq16_pointwise_rows_ileaves<C>(A, B, R, n, 1.0 / double(n), pq16_shape_of(n).leaf, pl, pt);
         return;
     }
     const double sc = 1.0 / double(N);
     const double *wrt = M == 3 ? PQ16_W3_RE : M == 5 ? PQ16_W5_RE : PQ16_W7_RE;
     const double *wit = M == 3 ? PQ16_W3_IM : M == 5 ? PQ16_W5_IM : PQ16_W7_IM;
     const uint32_t leaf = pq16_odd_leaf(n);
-    pq16_pointwise_rows_ileaves<C>(A, B, R, n, sc, leaf, pl);
+    pq16_pointwise_rows_ileaves<C>(A, B, R, n, sc, leaf, pl, pt);
     for (uint32_t b = 1; b <= M / 2u; ++b)
         pq16_pointwise_rows_cross_ileaves<C>(A, B, R, 2u * size_t(n) * b, 2u * size_t(n) * (M - b), n, sc, wrt[b], wit[b],
-                                             leaf, pl);
+                                             leaf, pl, pt);
 }
 // A dot after its pointwise (W0: the summed spectrum, the inverse leaves done): the rest of the inverse and the emit on
 // the multiply's own kernels (ring: into the ring's limbs, canonical).
@@ -783,8 +785,9 @@ void pq16_dot_rows(limb *const r[2][2], size_t rn, void *const a[2][2], const vo
 }
 
 void pq16_dot_rows_pointwise(void *const a[2][2], const void *const b[2][2], unsigned rows, unsigned cols,
-                             const pq16::Tables &t) noexcept {
-    SBN4_INVARIANT(rows >= 1 && rows <= 2 && cols >= 1 && cols <= 2, "pq16 dot rows: a 2 x 2 matrix's rows");
+                             const pq16::Tables &t, unsigned part, unsigned parts) noexcept {
+    SBN4_INVARIANT(rows >= 1 && rows <= 2 && cols >= 1 && cols <= 2 && part < parts,
+                   "pq16 dot rows: a 2 x 2 matrix's rows, a part of them");
     double *A[2][2] = {};
     const double *B[2][2] = {};
     for (unsigned i = 0; i < 2; ++i)
@@ -792,8 +795,12 @@ void pq16_dot_rows_pointwise(void *const a[2][2], const void *const b[2][2], uns
             if (i < rows) A[i][j] = const_cast<double *>(pq16_spectrum_at(a[i][j]));
             if (j < cols) B[i][j] = pq16_spectrum_at(b[i][j]);
         }
-    if (cols == 2) pq16::rows_pointwise<2>(A, B, rows, t);
-    else pq16::rows_pointwise<1>(A, B, rows, t);
+    // The part's share of the spectrum's N / 64 groups (the last part to the end).
+    const uint64_t groups = t.shape.nfull / 64u;
+    pq16::q_part own{uint32_t(groups * part / parts), part + 1 == parts ? UINT32_MAX : uint32_t(groups * (part + 1) / parts), 0};
+    pq16::q_part *pt = parts > 1 ? &own : nullptr;
+    if (cols == 2) pq16::rows_pointwise<2>(A, B, rows, t, pt);
+    else pq16::rows_pointwise<1>(A, B, rows, t, pt);
 }
 
 void pq16_dot_tail(limb *r, size_t rn, void *a, size_t terms, bool ring, const pq16::Tables &t, void *scratch,

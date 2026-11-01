@@ -119,10 +119,11 @@ void pq16_dot_rows(limb *const r[2][2], size_t rn, void *const a[2][2], const vo
                    unsigned cols, size_t terms, bool ring, const pq16::Tables &, void *scratch,
                    size_t scratch_bytes) noexcept;
 // The two parts of pq16_dot_rows, for a team: the pointwise of the rows (each D_ij over a[i][j], its inverse leaves
-// done; rows of different calls may run at once), then the tail of each D_ij (the rest of the inverse and the emit
-// into r, rn limbs or the ring's; scratch of pq16_dot_scratch_bytes(s, true); tails of different spectra at once).
+// done; rows of different calls may run at once; part of parts: that share of the spectrum's frequencies, the parts
+// at once), then the tail of each D_ij (the rest of the inverse and the emit into r, rn limbs or the ring's; scratch of
+// pq16_dot_scratch_bytes(s, true); tails of different spectra at once).
 void pq16_dot_rows_pointwise(void *const a[2][2], const void *const b[2][2], unsigned rows, unsigned cols,
-                             const pq16::Tables &) noexcept;
+                             const pq16::Tables &, unsigned part = 0, unsigned parts = 1) noexcept;
 void pq16_dot_tail(limb *r, size_t rn, void *a, size_t terms, bool ring, const pq16::Tables &, void *scratch,
                    size_t scratch_bytes) noexcept;
 
