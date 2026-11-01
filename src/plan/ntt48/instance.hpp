@@ -1337,22 +1337,32 @@ void middle_forward(const ntt48_plan &p, const void *tables, void *const *storag
 
 // The two-term dot (v3's MAC2): per prime flat_product_fn<3> with both stored spectra in the a slots (packed, as
 // middle_forward stores them) and a0, a1 decoded in the b slots, the two pointwise products summed, one inverse; then
-// the emit (a ring's carry out of 2^(64c) wrapped), on the caller alone.
-void mac(const ntt48_plan &p, const void *tables, core::limb *r, const core::limb *a0, const void *s0,
-         const core::limb *a1, const void *s1, void *work, team_view team) {
+// the emit (a ring's carry out of 2^(64c) wrapped); on a team (2026-11-01, the GCD's top levels) the ranks claim the
+// primes' products, then the emit's chunks.
+namespace {
+// A dot's execution state: its products' context (the pool's planes, the tail cleared) and its emit's.
+struct MacRun {
     Plan g{};
-    SBN4_INVARIANT(p.mac && p.flat && !p.middle && geometry(p, g), "ntt48 mac: a Flat plan of two terms");
-    const auto &t = *static_cast<const Tables *>(tables);
-    const layout l = work_layout(p, g);
-    auto *base = static_cast<uint8_t *>(work);
-    uint8_t *pool = base + l.pool_at;
-    auto *tail = reinterpret_cast<uint64_t *>(base + l.tail_at);
-    auto *spill = l.spill ? reinterpret_cast<uint64_t (*)[8]>(base + l.spill_at) : nullptr;
-    frame worker(base + l.worker_at, l.per_worker);
-    std::memset(tail, 0, l.tail);
-    uint8_t *planes[PN];
-    for (unsigned k = 0; k < PN; ++k) planes[k] = pool + k * l.plane_pitch;
+    layout l{};
+    uint8_t *base = nullptr;
     FlatCtx c{};
+    void (*product)(void *, uint64_t, uint64_t, int, scratch *) = nullptr;
+    EmitCtx e{};
+    EmitMap map;
+    int tasks = 0;
+};
+void mac_setup(MacRun &m, const ntt48_plan &p, const Tables &t, core::limb *r, const core::limb *a0, const void *s0,
+               const core::limb *a1, const void *s1, void *work, bool team) {
+    SBN4_INVARIANT(p.mac && p.flat && !p.middle && geometry(p, m.g), "ntt48 mac: a Flat plan of two terms");
+    const Plan &g = m.g;
+    m.l = work_layout(p, g);
+    m.base = static_cast<uint8_t *>(work);
+    uint8_t *pool = m.base + m.l.pool_at;
+    auto *tail = reinterpret_cast<uint64_t *>(m.base + m.l.tail_at);
+    std::memset(tail, 0, m.l.tail);
+    uint8_t *planes[PN];
+    for (unsigned k = 0; k < PN; ++k) planes[k] = pool + k * m.l.plane_pitch;
+    FlatCtx &c = m.c;
     c.pl = &g; c.primes = t.primes; c.constants = t.flat;
     const void *stored[2] = {s0, s1};
     const core::limb *x[2] = {a0, a1};
@@ -1364,43 +1374,155 @@ void mac(const ntt48_plan &p, const void *tables, core::limb *r, const core::lim
         c.k[term] = t.k[term]; c.rec[term] = t.kr[term];
     }
     for (unsigned k = 0; k < PN; ++k) c.output[k] = planes[k];
-    auto fn = t.scaled ? flat_product_fn<3, true> : flat_product_fn<3, false>;
-    if (const unsigned fw = std::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1); fw > 1) {
-        // on a team (2026-11-01, the GCD's top levels): the ranks claim the primes' products, then the emit's chunks
-        EmitCtx e{};
-        e.pl = &g; e.PS = t.primes; e.G = &t.garner; e.rp = r; e.tail = tail; e.spill = spill;
-        e.och = emit_och(g, p);
-        e.nch = int((g.ntp + e.och - 1) / e.och); e.EK = &t.emit.EK; e.RG = &t.emit.RG; e.reversed = 0; e.vlim = g.Zw;
-        for (unsigned k = 0; k < PN; ++k) e.plane[k] = planes[k];
-        EmitMap map;
-        e.map = &map;
-        FlatTeamRun s{};
-        s.view = team_part(team, 0, fw);
-        s.spans = base + l.worker_at;
-        s.span = l.per_worker;
-        s.c = &c;
-        s.product = fn;
-        s.e = &e;
-        s.tasks = uint64_t(emit_tasks(map, g, e.nch, 0));
-        team_run(s.view, flat_team_rank, &s);
-        emit_join(e);
-        if (g.ring_rn) fold_cyc(r, g.ring_rn, tail, g.nl - g.outcap);
-        return;
-    }
-    run(0, PN, 1, false, fn, &c, worker);
-    EmitCtx e{};
-    e.pl = &g; e.PS = t.primes; e.G = &t.garner; e.rp = r; e.tail = tail; e.spill = spill;
-    e.nch = int((g.ntp + OCH - 1) / OCH); e.EK = &t.emit.EK; e.RG = &t.emit.RG; e.reversed = 0; e.vlim = g.Zw;
+    m.product = t.scaled ? flat_product_fn<3, true> : flat_product_fn<3, false>;
+    EmitCtx &e = m.e;
+    e.pl = &g; e.PS = t.primes; e.G = &t.garner; e.rp = r; e.tail = tail;
+    e.spill = m.l.spill ? reinterpret_cast<uint64_t (*)[8]>(m.base + m.l.spill_at) : nullptr;
+    e.och = team ? emit_och(g, p) : OCH;
+    e.nch = int((g.ntp + e.och - 1) / e.och); e.EK = &t.emit.EK; e.RG = &t.emit.RG; e.reversed = 0; e.vlim = g.Zw;
     for (unsigned k = 0; k < PN; ++k) e.plane[k] = planes[k];
-    EmitMap map;
-    e.map = &map;
-    const int tasks = emit_tasks(map, g, e.nch, 0);
-    auto emit = [](void *ctx, uint64_t lo, uint64_t hi, int w, frame *f) {
-        for (uint64_t i = lo; i < hi; ++i) { frame_scope m(*f); emit_fn<8>(ctx, int(i), w, f); }
+    e.map = &m.map;
+    m.tasks = emit_tasks(m.map, g, e.nch, 0);
+}
+void mac_join(MacRun &m, core::limb *r) {
+    emit_join(m.e);
+    if (m.g.ring_rn) fold_cyc(r, m.g.ring_rn, m.e.tail, m.g.nl - m.g.outcap);
+}
+unsigned mac_width(const ntt48_plan &p, team_view team) {
+    return std::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1);
+}
+void mac_team(MacRun &m, team_view team, unsigned fw) {
+    FlatTeamRun s{};
+    s.view = team_part(team, 0, fw);
+    s.spans = m.base + m.l.worker_at;
+    s.span = m.l.per_worker;
+    s.c = &m.c;
+    s.product = m.product;
+    s.e = &m.e;
+    s.tasks = uint64_t(m.tasks);
+    team_run(s.view, flat_team_rank, &s);
+}
+
+// The stored sides' forwards and the first dot on them in one team region (2026-11-01): the forwards in claim order
+// (the dot's two sides first, prime-major, then the others'), a flag per (side, prime) when stored; a free rank
+// takes the dot's next prime product once both its sides' forwards of that prime are done, else the next forward;
+// the forwards all claimed, the remaining products (each waiting for its sides); a barrier, the emit's chunks.
+struct ForwardMacRun {
+    team_view view;
+    uint8_t *spans;
+    size_t span;
+    const MiddleForward *m;
+    uint8_t order[plan::ntt48_forward_max * PN][2];   // (side, prime) by claim
+    uint64_t forwards;
+    unsigned j0, j1;
+    FlatCtx *c;
+    void (*product)(void *, uint64_t, uint64_t, int, scratch *);
+    EmitCtx *e;
+    uint64_t tasks;
+    TeamCounter next[3];   // claims: forwards, products, emit chunks
+    std::atomic<uint32_t> stored[plan::ntt48_forward_max][PN];
+};
+void forward_mac_rank(void *ptr, unsigned w, unsigned) {
+    auto &s = *static_cast<ForwardMacRun *>(ptr);
+    frame f(s.spans + size_t(w) * s.span, s.span);
+    auto ready = [&](uint64_t q) {
+        return s.stored[s.j0][q].load(std::memory_order_acquire) && s.stored[s.j1][q].load(std::memory_order_acquire);
     };
-    run(0, uint64_t(tasks), 1, false, emit, &e, worker);
-    emit_join(e);
-    if (g.ring_rn) fold_cyc(r, g.ring_rn, tail, g.nl - g.outcap);
+    auto product = [&](uint64_t q) {
+        frame_scope m(f);
+        s.product(s.c, q, q + 1, int(w), &f);
+    };
+    NTT48_STAMP(w, 0);
+    for (;;) {
+        uint64_t q = s.next[1].v.load(std::memory_order_relaxed);
+        if (q < PN && ready(q)) {
+            if (s.next[1].v.compare_exchange_weak(q, q + 1, std::memory_order_relaxed)) product(q);
+            continue;
+        }
+        const uint64_t i = claim(s.next[0], 1);
+        if (i >= s.forwards) break;
+        {
+            frame_scope m(f);
+            middle_forward_prime(*s.m, s.order[i][0], s.order[i][1], f);
+        }
+        _mm_sfence();
+        s.stored[s.order[i][0]][s.order[i][1]].store(1, std::memory_order_release);
+    }
+    for (uint64_t q = claim(s.next[1], 1); q < PN; q = claim(s.next[1], 1)) {
+        for (unsigned k = 0; !ready(q); ++k) {   // the backoff of team::wait_at_least
+            if (k >= 4096) _mm_pause();
+            if (k >= (1u << 20)) team::yield();
+        }
+        product(q);
+    }
+    NTT48_STAMP(w, 1);
+    team_barrier(s.view, w);
+    NTT48_STAMP(w, 4);
+    for (uint64_t i = claim(s.next[2], 1); i < s.tasks; i = claim(s.next[2], 1)) {
+        frame_scope m(f);
+        emit_fn<8>(s.e, int(i), int(w), &f);
+    }
+    NTT48_STAMP(w, 5);
+}
+}  // namespace
+
+void mac(const ntt48_plan &p, const void *tables, core::limb *r, const core::limb *a0, const void *s0,
+         const core::limb *a1, const void *s1, void *work, team_view team) {
+    const unsigned fw = mac_width(p, team);
+    MacRun m;
+    mac_setup(m, p, *static_cast<const Tables *>(tables), r, a0, s0, a1, s1, work, fw > 1);
+    if (fw > 1) {
+        mac_team(m, team, fw);
+    } else {
+        frame worker(m.base + m.l.worker_at, m.l.per_worker);
+        run(0, PN, 1, false, m.product, &m.c, worker);
+        auto emit = [](void *ctx, uint64_t lo, uint64_t hi, int w, frame *f) {
+            for (uint64_t i = lo; i < hi; ++i) { frame_scope s(*f); emit_fn<8>(ctx, int(i), w, f); }
+        };
+        run(0, uint64_t(m.tasks), 1, false, emit, &m.e, worker);
+    }
+    mac_join(m, r);
+}
+
+// middle_forward of the count sides, then mac(r, a0, storage[j0], a1, storage[j1]) (the same results); on a team in
+// one region (ForwardMacRun).
+void forward_mac(const ntt48_plan &p, const void *tables, void *const *storage, const core::limb *const *b,
+                 unsigned count, core::limb *r, const core::limb *a0, unsigned j0, const core::limb *a1, unsigned j1,
+                 void *work, team_view team) {
+    const unsigned fw = mac_width(p, team);
+    SBN4_INVARIANT(j0 < count && j1 < count, "ntt48 forward_mac: the dot's sides among the forwarded");
+    if (fw <= 1) {
+        middle_forward(p, tables, storage, b, count, work, team);
+        return mac(p, tables, r, a0, storage[j0], a1, storage[j1], work, team);
+    }
+    SBN4_INVARIANT(count >= 1 && count <= plan::ntt48_forward_max, "ntt48 stored spectra: 1 .. ntt48_forward_max sides");
+    const auto &t = *static_cast<const Tables *>(tables);
+    MacRun m;
+    mac_setup(m, p, t, r, a0, storage[j0], a1, storage[j1], work, true);
+    SBN4_INVARIANT(storable(p), "ntt48 stored spectrum: a linear Flat product");
+    MiddleForward fwd{&m.g, &t, {}, p.bn, {}, count, m.base + m.l.worker_at, m.l.per_worker, {}};
+    for (unsigned j = 0; j < count; ++j) fwd.b[j] = b[j], fwd.planes[j] = const_cast<uint8_t *>(middle_planes(storage[j]));
+    ForwardMacRun s{};
+    s.view = team_part(team, 0, fw);
+    s.spans = m.base + m.l.worker_at;
+    s.span = m.l.per_worker;
+    s.m = &fwd;
+    unsigned n = 0;
+    for (unsigned q = 0; q < PN; ++q) {
+        s.order[n][0] = uint8_t(j0), s.order[n++][1] = uint8_t(q);
+        if (j1 != j0) s.order[n][0] = uint8_t(j1), s.order[n++][1] = uint8_t(q);
+    }
+    for (unsigned q = 0; q < PN; ++q)
+        for (unsigned j = 0; j < count; ++j)
+            if (j != j0 && j != j1) s.order[n][0] = uint8_t(j), s.order[n++][1] = uint8_t(q);
+    s.forwards = n;
+    s.j0 = j0, s.j1 = j1;
+    s.c = &m.c;
+    s.product = m.product;
+    s.e = &m.e;
+    s.tasks = uint64_t(m.tasks);
+    team_run(s.view, forward_mac_rank, &s);
+    mac_join(m, r);
 }
 
 }  // namespace sbn4::ntt48::SBN4_P48_NS

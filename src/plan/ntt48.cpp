@@ -33,10 +33,13 @@ struct instance {
                            team_view);
     void (*mac)(const ntt48_plan &, const void *, core::limb *, const core::limb *, const void *, const core::limb *,
                 const void *, void *, team_view);
+    void (*forward_mac)(const ntt48_plan &, const void *, void *const *, const core::limb *const *, unsigned,
+                        core::limb *, const core::limb *, unsigned, const core::limb *, unsigned, void *, team_view);
 };
 #define SBN4_NTT48_ENTRY(N)                                                                                            \
     {ntt48::p48_np##N::query, ntt48::p48_np##N::volume, ntt48::p48_np##N::prepare, ntt48::p48_np##N::execute,           \
-     ntt48::p48_np##N::middle_spectrum_bytes, ntt48::p48_np##N::middle_forward, ntt48::p48_np##N::mac}
+     ntt48::p48_np##N::middle_spectrum_bytes, ntt48::p48_np##N::middle_forward, ntt48::p48_np##N::mac,                 \
+     ntt48::p48_np##N::forward_mac}
 constexpr instance instances[] = {SBN4_NTT48_ENTRY(4), SBN4_NTT48_ENTRY(5), SBN4_NTT48_ENTRY(6), SBN4_NTT48_ENTRY(7),
                                   SBN4_NTT48_ENTRY(8), SBN4_NTT48_ENTRY(9), SBN4_NTT48_ENTRY(10)};
 #undef SBN4_NTT48_ENTRY
@@ -299,6 +302,15 @@ void ntt48_mac(const ntt48_plan &p, const void *tables, core::limb *r, const cor
                const core::limb *a1, const void *s1, void *work, team_view team) noexcept {
     SBN4_REQUIRE(p.mac && (uintptr_t(r) & 63) == 0, "ntt48_mac: a two-term plan, r 64-byte aligned");
     of(p.np).mac(p, tables, r, a0, s0, a1, s1, work, team);
+}
+
+void ntt48_forward_mac(const ntt48_plan &p, const void *tables, void *const *storage, const core::limb *const *b,
+                       unsigned count, core::limb *r, const core::limb *a0, unsigned j0, const core::limb *a1,
+                       unsigned j1, void *work, team_view team) noexcept {
+    SBN4_REQUIRE(count >= 1 && count <= ntt48_forward_max && j0 < count && j1 < count,
+                 "ntt48_forward_mac: 1 .. ntt48_forward_max sides, the dot's among them");
+    SBN4_REQUIRE(p.mac && (uintptr_t(r) & 63) == 0, "ntt48_forward_mac: a two-term plan, r 64-byte aligned");
+    of(p.np).forward_mac(p, tables, storage, b, count, r, a0, j0, a1, j1, work, team);
 }
 
 }  // namespace sbn4::plan

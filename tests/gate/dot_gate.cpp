@@ -9,7 +9,8 @@
 // mod B^c - 1, both modes; spectrum_query_dot_ring over a sweep. NTT48's two-term dot (ntt48_mac): each prime count's
 // plan over the GCD's top shapes, the b's with a zero top limb (the sum below B^(an + bn)), all ones and random,
 // against two products and an addition; the stored spectra unchanged; both sides stored at once (ntt48_forward_n;
-// on the team also three) bit-identical to one forward each; on its rings (ntt48_query_mac_ring: the GCD's
+// on the team also three) bit-identical to one forward each, and with the dot at once (ntt48_forward_mac) the same
+// dot; on its rings (ntt48_query_mac_ring: the GCD's
 // application, a folded pair by matrix entries) against the sum folded mod B^c - 1. A matrix product's rows
 // (spectrum_dot_rows_pointwise by shares of the frequencies, then each entry's spectrum_dot_tail) on the 2:1 shapes.
 #include "api/mul.hpp"
@@ -226,6 +227,10 @@ static void run_mac(const ntt48_plan &p, bool ones, team_view tv = {}) {
     const size_t sb = ntt48_spectrum_bytes(p);
     CHECK(sb > 0);
     std::vector<uint8_t> st(2 * sb), one(2 * sb);
+    // a Flat spectrum: its planes from the storage's first 64-byte boundary, sb - 64 bytes
+    auto same = [&](const uint8_t *x, const uint8_t *y) {
+        return std::memcmp(x + (-uintptr_t(x) & 63), y + (-uintptr_t(y) & 63), sb - 64) == 0;
+    };
     {   // both sides at once (ntt48_forward_n; on a team its ranks claim both sides' primes), each side's spectrum
         // bit-identical to its own forward on the caller; on a team also three sides (b1, b0, b1) at once
         void *const s2[2] = {st.data(), st.data() + sb};
@@ -233,10 +238,6 @@ static void run_mac(const ntt48_plan &p, bool ones, team_view tv = {}) {
         ntt48_forward_n(p, tables, s2, in2, 2, work, tv);
         ntt48_forward(p, tables, one.data(), b0.data(), work);
         ntt48_forward(p, tables, one.data() + sb, b1.data(), work);
-        // a Flat spectrum: its planes from the storage's first 64-byte boundary, sb - 64 bytes
-        auto same = [&](const uint8_t *x, const uint8_t *y) {
-            return std::memcmp(x + (-uintptr_t(x) & 63), y + (-uintptr_t(y) & 63), sb - 64) == 0;
-        };
         CHECK_MSG(same(st.data(), one.data()) && same(st.data() + sb, one.data() + sb),
                   "ntt48 forward_n np %u: %zu x %zu, two sides", p.np, an, bn);
         if (tv.t) {
@@ -254,6 +255,24 @@ static void run_mac(const ntt48_plan &p, bool ones, team_view tv = {}) {
     out[an + bn] = 0x5a5a5a5a5a5a5a5aull;
     ntt48_mac(p, tables, out, a0.data(), st.data(), a1.data(), st.data() + sb, work, tv);
     const vec r(out, out + an + bn + 1);   // out on the scratch the products below take
+    {   // the forwards and the dot at once (ntt48_forward_mac; on a team one region): the dot's and the spectra the
+        // same; on a team also three sides (b1, b0, b1), the dot on the second and the third
+        std::vector<uint8_t> fm(3 * sb);
+        void *const s3[3] = {fm.data(), fm.data() + sb, fm.data() + 2 * sb};
+        const limb *const in2[2] = {b0.data(), b1.data()}, *const in3[3] = {b1.data(), b0.data(), b1.data()};
+        std::memset(out, 0, (an + bn) * sizeof(limb));
+        ntt48_forward_mac(p, tables, s3, in2, 2, out, a0.data(), 0, a1.data(), 1, work, tv);
+        CHECK_MSG(std::equal(r.begin(), r.end(), out) && same(fm.data(), one.data()) &&
+                      same(fm.data() + sb, one.data() + sb),
+                  "ntt48 forward_mac np %u: %zu x %zu, two sides", p.np, an, bn);
+        if (tv.t) {
+            std::memset(out, 0, (an + bn) * sizeof(limb));
+            ntt48_forward_mac(p, tables, s3, in3, 3, out, a0.data(), 1, a1.data(), 2, work, tv);
+            CHECK_MSG(std::equal(r.begin(), r.end(), out) && same(fm.data(), one.data() + sb) &&
+                          same(fm.data() + sb, one.data()) && same(fm.data() + 2 * sb, one.data() + sb),
+                      "ntt48 forward_mac np %u: %zu x %zu, three sides on a team", p.np, an, bn);
+        }
+    }
     vec ref = product(a0, b0), t = product(a1, b1);
     limb c = 0;
     for (size_t i = 0; i < ref.size(); ++i) {

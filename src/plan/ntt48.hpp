@@ -152,5 +152,12 @@ status ntt48_query_mac_ring(size_t an, size_t bn, size_t min_ring, unsigned np, 
 // from the operands and the work; work as an execution's.
 void ntt48_mac(const ntt48_plan &, const void *tables, core::limb *r, const core::limb *a0, const void *s0,
                const core::limb *a1, const void *s1, void *work, team_view team = {}) noexcept;
+// ntt48_forward_n of the count sides, then ntt48_mac(r, a0, storage[j0], a1, storage[j1]): the same results. On a team
+// in one region: a free rank takes the dot's next prime product once both its sides' forwards of that prime are stored,
+// else the next forward (the dot's sides first), so the products' rounds of 9 or 10 primes on 8 ranks fill with the
+// other forwards; then the emit. No memory more than the forwards' and the dot's.
+void ntt48_forward_mac(const ntt48_plan &, const void *tables, void *const *storage, const core::limb *const *b,
+                       unsigned count, core::limb *r, const core::limb *a0, unsigned j0, const core::limb *a1,
+                       unsigned j1, void *work, team_view team = {}) noexcept;
 
 }  // namespace sbn4::plan
