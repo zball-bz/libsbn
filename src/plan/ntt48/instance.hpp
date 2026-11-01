@@ -1198,32 +1198,35 @@ size_t middle_spectrum_bytes(const ntt48_plan &p) {
 }
 
 namespace {
+// count short sides (b[j] -> planes[j]); the (prime, side) forwards are claimed prime-major.
 struct MiddleForward {
     const Plan *g;
     const Tables *t;
-    const core::limb *b;
+    const core::limb *b[plan::ntt48_forward_max];
     size_t bn;
-    uint8_t *planes;
+    uint8_t *planes[plan::ntt48_forward_max];
+    unsigned count;
     uint8_t *spans;
     size_t span;
     TeamCounter next;
 };
-void middle_forward_prime(const MiddleForward &m, unsigned q, frame &f) {
+void middle_forward_prime(const MiddleForward &m, unsigned j, unsigned q, frame &f) {
     const Plan &g = *m.g;
     V *x = f.template take<V>(g.M2 + 16);
-    flat_decode(x, m.b, m.bn, m.t->flat->a, g, q);
+    flat_decode(x, m.b[j], m.bn, m.t->flat->a, g, q);
     flat_forward(x, g, flat_input_vectors(m.bn, g.T), m.t->primes->P[q], m.t->primes->V[q]);
     flat_pad_frequency(x, g);
     const Pk52 pack = pk52_mk();
-    uint8_t *out = m.planes + q * middle_spectrum_plane(g);
+    uint8_t *out = m.planes[j] + q * middle_spectrum_plane(g);
     for (size_t v = 0; v < g.lbw; ++v) stslot<48>(out + 48 * v, x[v], pack, m.t->primes->V[q]);
 }
 void middle_forward_rank(void *ptr, unsigned w, unsigned) {
     auto &m = *static_cast<MiddleForward *>(ptr);
     frame f(m.spans + size_t(w) * m.span, m.span);
-    for (uint64_t q = claim(m.next, 1); q < PN; q = claim(m.next, 1)) {
+    const uint64_t all = uint64_t(PN) * m.count;
+    for (uint64_t i = claim(m.next, 1); i < all; i = claim(m.next, 1)) {
         frame_scope s(f);
-        middle_forward_prime(m, unsigned(q), f);
+        middle_forward_prime(m, unsigned(i % m.count), unsigned(i / m.count), f);
     }
 }
 // Bailey on a team: the short side's row strips, a barrier, then A's column items (acol_fn4).
@@ -1301,26 +1304,35 @@ void bailey_middle_forward(const ntt48_plan &p, const Plan &g, const Tables &t, 
 }
 }  // namespace
 
-// The short side b (p.bn limbs) into storage (middle_spectrum_bytes); work as execute's (its worker spans); on the
-// plan's ranks of team (whole primes per rank).
-void middle_forward(const ntt48_plan &p, const void *tables, void *storage, const core::limb *b, void *work, team_view team) {
+// The short sides b[j] (p.bn limbs each, j < count) into storage[j] (middle_spectrum_bytes each); work as execute's
+// (its worker spans); on the plan's ranks of team: Flat, the ranks claim whole (prime, side) forwards, count x PN of
+// them (2026-11-01: count sides at once, the primes' rounds of one side no longer idle the team between them);
+// Bailey, one side after the other.
+void middle_forward(const ntt48_plan &p, const void *tables, void *const *storage, const core::limb *const *b,
+                    unsigned count, void *work, team_view team) {
     Plan g{};
     SBN4_INVARIANT(storable(p) && geometry(p, g), "ntt48 stored spectrum: a middle plan or a linear Flat product");
-    if (!p.flat) return bailey_middle_forward(p, g, *static_cast<const Tables *>(tables), storage, b, work, team);
+    SBN4_INVARIANT(count >= 1 && count <= plan::ntt48_forward_max, "ntt48 stored spectra: 1 .. ntt48_forward_max sides");
+    if (!p.flat) {
+        for (unsigned j = 0; j < count; ++j)
+            bailey_middle_forward(p, g, *static_cast<const Tables *>(tables), storage[j], b[j], work, team);
+        return;
+    }
     const layout l = work_layout(p, g);
     auto *base = static_cast<uint8_t *>(work);
-    MiddleForward m{&g, static_cast<const Tables *>(tables), b, p.bn, const_cast<uint8_t *>(middle_planes(storage)),
-                    base + l.worker_at, l.per_worker, {}};
+    MiddleForward m{&g, static_cast<const Tables *>(tables), {}, p.bn, {}, count, base + l.worker_at, l.per_worker, {}};
+    for (unsigned j = 0; j < count; ++j) m.b[j] = b[j], m.planes[j] = const_cast<uint8_t *>(middle_planes(storage[j]));
     const unsigned fw = std::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1);
     if (fw > 1) {
         team_run(team_part(team, 0, fw), middle_forward_rank, &m);
         return;
     }
     frame f(base + l.worker_at, l.per_worker);
-    for (unsigned q = 0; q < PN; ++q) {
-        frame_scope s(f);
-        middle_forward_prime(m, q, f);
-    }
+    for (unsigned j = 0; j < count; ++j)
+        for (unsigned q = 0; q < PN; ++q) {
+            frame_scope s(f);
+            middle_forward_prime(m, j, q, f);
+        }
 }
 
 // The two-term dot (v3's MAC2): per prime flat_product_fn<3> with both stored spectra in the a slots (packed, as

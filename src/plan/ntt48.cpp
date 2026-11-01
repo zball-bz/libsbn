@@ -29,7 +29,8 @@ struct instance {
     void (*execute)(const ntt48_plan &, const void *, core::limb *, const core::limb *, const core::limb *, void *, team_view,
                     const void *);
     size_t (*middle_spectrum_bytes)(const ntt48_plan &);
-    void (*middle_forward)(const ntt48_plan &, const void *, void *, const core::limb *, void *, team_view);
+    void (*middle_forward)(const ntt48_plan &, const void *, void *const *, const core::limb *const *, unsigned, void *,
+                           team_view);
     void (*mac)(const ntt48_plan &, const void *, core::limb *, const core::limb *, const void *, const core::limb *,
                 const void *, void *, team_view);
 };
@@ -278,7 +279,13 @@ uint64_t ntt48_spectrum_bytes(const ntt48_plan &p) noexcept { return of(p.np).mi
 
 void ntt48_forward(const ntt48_plan &p, const void *tables, void *storage, const core::limb *b, void *work,
                    team_view team) noexcept {
-    of(p.np).middle_forward(p, tables, storage, b, work, team);
+    of(p.np).middle_forward(p, tables, &storage, &b, 1, work, team);
+}
+
+void ntt48_forward_n(const ntt48_plan &p, const void *tables, void *const *storage, const core::limb *const *b,
+                     unsigned count, void *work, team_view team) noexcept {
+    SBN4_REQUIRE(count >= 1 && count <= ntt48_forward_max, "ntt48_forward_n: 1 .. ntt48_forward_max sides");
+    of(p.np).middle_forward(p, tables, storage, b, count, work, team);
 }
 
 void ntt48_apply(const ntt48_plan &p, const void *tables, core::limb *r, const core::limb *a, const void *storage,

@@ -12,8 +12,8 @@
     void execute(const plan::ntt48_plan &p, const void *tables, core::limb *r, const core::limb *a, \
                  const core::limb *b, void *work, team_view team, const void *cached);           \
     size_t middle_spectrum_bytes(const plan::ntt48_plan &p);                                     \
-    void middle_forward(const plan::ntt48_plan &p, const void *tables, void *storage, const core::limb *b, \
-                        void *work, team_view team);                                             \
+    void middle_forward(const plan::ntt48_plan &p, const void *tables, void *const *storage,     \
+                        const core::limb *const *b, unsigned count, void *work, team_view team); \
     void mac(const plan::ntt48_plan &p, const void *tables, core::limb *r, const core::limb *a0, const void *s0, \
              const core::limb *a1, const void *s1, void *work, team_view team);                  \
     }

@@ -300,6 +300,13 @@ void complement_on(const exec &e, limb *d, const limb *s, size_t n) noexcept {
     if (!lin_run(e, j))
         for (size_t i = 0; i < n; ++i) d[i] = ~s[i];
 }
+// The stored spectra of a dot's two sides at once (on a team its ranks claim both sides' primes).
+void forward2(const ntt48_plan &q, const void *tables, void *sa, const limb *a, void *sb, const limb *b, void *work,
+              team_view tv) noexcept {
+    void *const s[2] = {sa, sb};
+    const limb *const in[2] = {a, b};
+    ntt48_forward_n(q, tables, s, in, 2, work, tv);
+}
 // x = x + y (yn <= c limbs) mod B^c - 1, the carry around.
 void ring_add(const exec &e, limb *x, const limb *y, size_t yn, size_t c) noexcept {
     limb cy = add_on(e, x, c, y, yn);
@@ -809,7 +816,8 @@ struct engine {
         for (auto &x : s1) x = e.stack.take(ntt48_spectrum_bytes(p));
         void *work = e.stack.take(p.work_bytes, std::max<uint64_t>(p.work_alignment, 64));
         limb *r0 = e.stack.take<limb>(k + 1), *r1 = e.stack.take<limb>(k + 1);
-        for (unsigned j = 0; j < 4; ++j) ntt48_forward(p, tables, s1[j], M1.u[j / 2][j % 2], work, tv);
+        const limb *const in[4] = {M1.u[0][0], M1.u[0][1], M1.u[1][0], M1.u[1][1]};
+        ntt48_forward_n(p, tables, s1, in, 4, work, tv);
         for (unsigned i = 0; i < 2; ++i) {
             ntt48_mac(p, tables, r0, M.u[i][0], s1[0], M.u[i][1], s1[2], work, tv);
             ntt48_mac(p, tables, r1, M.u[i][0], s1[1], M.u[i][1], s1[3], work, tv);
@@ -908,8 +916,7 @@ struct engine {
         complement_on(e, c01, M.u[0][1], m);
         complement_on(e, c10, M.u[1][0], m);
         c01[m] = c10[m] = 0;
-        ntt48_forward(q, tables, sa, a, work, tv);
-        ntt48_forward(q, tables, sb, b, work, tv);
+        forward2(q, tables, sa, a, sb, b, work, tv);
         ntt48_mac(q, tables, X, M.u[1][1], sa, c01, sb, work, tv);
         ntt48_mac(q, tables, Y, M.u[0][0], sb, c10, sa, work, tv);
         adjust_finish(X, Y, alo, n, a, b, p, m, ah, bh);
@@ -1391,8 +1398,7 @@ struct engine {
         complement_on(e, t1, M.u[1][0], m);
         std::memset(t0 + m, 0, (q.an - m) * sizeof(limb));
         std::memset(t1 + m, 0, (q.an - m) * sizeof(limb));
-        ntt48_forward(q, tables, sa, a, work, tv);
-        ntt48_forward(q, tables, sb, b, work, tv);
+        forward2(q, tables, sa, a, sb, b, work, tv);
         ntt48_mac(q, tables, X, M.u[1][1], sa, t0, sb, work, tv);
         ntt48_mac(q, tables, Y, M.u[0][0], sb, t1, sa, work, tv);
         return apply_finish(X, Y, a, b, la, lb, c, m, nn);
@@ -1436,8 +1442,7 @@ struct engine {
             std::memset(t1 + m, 0, (q.an - m) * sizeof(limb));
             SBN4_INVARIANT(l + m + 2 <= c, "gcd: a piece's sums within its ring");
             for (size_t o = o0; o < o1; o += l) {
-                ntt48_forward(q, tables, sa, a + o, work, tv);
-                ntt48_forward(q, tables, sb, b + o, work, tv);
+                forward2(q, tables, sa, a + o, sb, b + o, work, tv);
                 ntt48_mac(q, tables, T, M.u[1][1], sa, t0, sb, work, tv);
                 SBN4_INVARIANT(zero(T + l + m + 1, c - l - m - 1), "gcd: a piece's sum exact");
                 limb cy = add_on(e, X + o, w - o, T, l + m + 1);

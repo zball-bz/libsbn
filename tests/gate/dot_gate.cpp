@@ -8,7 +8,8 @@
 // sweep admits it, a full-ring a by b of half the ring (or the range's end) and a third, against the products folded
 // mod B^c - 1, both modes; spectrum_query_dot_ring over a sweep. NTT48's two-term dot (ntt48_mac): each prime count's
 // plan over the GCD's top shapes, the b's with a zero top limb (the sum below B^(an + bn)), all ones and random,
-// against two products and an addition; the stored spectra unchanged; on its rings (ntt48_query_mac_ring: the GCD's
+// against two products and an addition; the stored spectra unchanged; both sides stored at once (ntt48_forward_n;
+// on the team also three) bit-identical to one forward each; on its rings (ntt48_query_mac_ring: the GCD's
 // application, a folded pair by matrix entries) against the sum folded mod B^c - 1. A matrix product's rows
 // (spectrum_dot_rows_pointwise by shares of the frequencies, then each entry's spectrum_dot_tail) on the 2:1 shapes.
 #include "api/mul.hpp"
@@ -224,9 +225,30 @@ static void run_mac(const ntt48_plan &p, bool ones, team_view tv = {}) {
     void *work = f.take(p.work_bytes, std::max<uint64_t>(p.work_alignment, 64));
     const size_t sb = ntt48_spectrum_bytes(p);
     CHECK(sb > 0);
-    std::vector<uint8_t> st(2 * sb);
-    ntt48_forward(p, tables, st.data(), b0.data(), work, tv);
-    ntt48_forward(p, tables, st.data() + sb, b1.data(), work, tv);
+    std::vector<uint8_t> st(2 * sb), one(2 * sb);
+    {   // both sides at once (ntt48_forward_n; on a team its ranks claim both sides' primes), each side's spectrum
+        // bit-identical to its own forward on the caller; on a team also three sides (b1, b0, b1) at once
+        void *const s2[2] = {st.data(), st.data() + sb};
+        const limb *const in2[2] = {b0.data(), b1.data()};
+        ntt48_forward_n(p, tables, s2, in2, 2, work, tv);
+        ntt48_forward(p, tables, one.data(), b0.data(), work);
+        ntt48_forward(p, tables, one.data() + sb, b1.data(), work);
+        // a Flat spectrum: its planes from the storage's first 64-byte boundary, sb - 64 bytes
+        auto same = [&](const uint8_t *x, const uint8_t *y) {
+            return std::memcmp(x + (-uintptr_t(x) & 63), y + (-uintptr_t(y) & 63), sb - 64) == 0;
+        };
+        CHECK_MSG(same(st.data(), one.data()) && same(st.data() + sb, one.data() + sb),
+                  "ntt48 forward_n np %u: %zu x %zu, two sides", p.np, an, bn);
+        if (tv.t) {
+            std::vector<uint8_t> s3v(3 * sb);
+            void *const s3[3] = {s3v.data(), s3v.data() + sb, s3v.data() + 2 * sb};
+            const limb *const in3[3] = {b1.data(), b0.data(), b1.data()};
+            ntt48_forward_n(p, tables, s3, in3, 3, work, tv);
+            CHECK_MSG(same(s3v.data(), one.data() + sb) && same(s3v.data() + sb, one.data()) &&
+                          same(s3v.data() + 2 * sb, one.data() + sb),
+                      "ntt48 forward_n np %u: %zu x %zu, three sides on a team", p.np, an, bn);
+        }
+    }
     const std::vector<uint8_t> before = st;
     limb *out = f.take<limb>(an + bn + 1);
     out[an + bn] = 0x5a5a5a5a5a5a5a5aull;

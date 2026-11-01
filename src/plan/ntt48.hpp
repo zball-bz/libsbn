@@ -131,6 +131,12 @@ void ntt48_forward(const ntt48_plan &, const void *tables, void *storage, const 
                    team_view team = {}) noexcept;
 void ntt48_apply(const ntt48_plan &, const void *tables, core::limb *r, const core::limb *a, const void *storage,
                  void *work, team_view team = {}) noexcept;
+// count (1 .. ntt48_forward_max) short sides at once, b[j] into storage[j], each bit-identical to ntt48_forward's; a
+// Flat plan on a team: its ranks claim the count x np (prime, side) forwards (no idle ranks between one side's rounds of
+// primes and the next's). Work as one forward's.
+inline constexpr unsigned ntt48_forward_max = 4;
+void ntt48_forward_n(const ntt48_plan &, const void *tables, void *const *storage, const core::limb *const *b,
+                     unsigned count, void *work, team_view team = {}) noexcept;
 
 // The two-term dot (libsbn v3's MAC2, the Flat recipe's fourth kind): a linear Flat plan of np primes whose CRT range
 // holds twice the product's terms (the widest such trunk); width > 1: on up to that many ranks of a team (each rank
