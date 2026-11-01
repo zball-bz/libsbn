@@ -125,6 +125,15 @@ IO 是确切的：MUL 读 I+3P、写 3P+O（P 是一族平面的载荷），每�
 - **异步：** 提交和完成分开（io_uring 的完成队列），由专门的 IO 线程处理。不占计算 team 的 rank，校验也放在 IO 线程上。
 - **IO 线程不属于计算 team：** 计算 team 的宽度和 IO 线程数分开报价（契约 02 的"线程"一项加 IO 线程）。
 - **设备档案：** 每块盘的带宽、每请求延迟、并行度，由一次测量生成，和调优表一样是数据、可替换。v3 写死的 4 B/ns、15 µs 由此取代。
+- **平台（主人 2026-11-01 问 Windows 用什么）：** IO 服务是一个小接口：提交一批对齐的读写（登记过的缓冲和文件），再取完成。下面接平台实现：
+  - **Linux：** io_uring（v3 已有）。
+  - **Windows：**
+    - 基线是 IOCP（I/O 完成端口），文件用 `FILE_FLAG_OVERLAPPED | FILE_FLAG_NO_BUFFERING` 打开，相当于 O_DIRECT。偏移和长度是扇区大小的整数倍，缓冲按物理扇区对齐，用 `IOCTL_STORAGE_QUERY_PROPERTY` 查；`VirtualAlloc` 的页对齐缓冲即可。
+    - Windows 11（build 22000 起）有 IoRing，结构和 io_uring 相同，可以登记缓冲和句柄。第一版只有读，写和 flush 是后来加的，具体版本没查实，运行时用 `IsIoRingOpSupported` 判断。
+    - memfd 的对应物是带 `FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE` 的临时文件。
+  - **其他平台和测试：** 线程池加 pread/pwrite。
+  对齐取 max(4 KiB, 设备的物理扇区)。存储层往上只看"对齐的区段"，不知道平台。
+  出处：[windows-internals: One Year to I/O Ring](https://windows-internals.com/one-year-to-i-o-ring-what-changed/)、[ioringapi](https://learn.microsoft.com/en-us/windows/win32/api/ioringapi/)、[File Buffering](https://learn.microsoft.com/en-us/windows/win32/fileio/file-buffering)。
 
 ### 3.3 S1 值引用
 
@@ -240,9 +249,9 @@ bsplit.md 3.9 的"后端"不需要写外存版：
 5. **S4 的线性运算、div/Newton、radix 的外存版。**
 6. **S5 作业计划、检查点、进度日志。** 然后把级数作业接上（4.3）。
 
-## 6. 要主人定的
+## 6. 主人定的（2026-11-01："就这样吧"）
 
-1. **外存乘法归乘法后端（3 节的结论）：** 一个 product_query 覆盖所有放置，调用方只给放置和限额。倾向：是。
-2. **外存运算属于作业层（会返回 io/integrity/cancelled），常驻运算计划保持不失败：** 倾向：是，和契约 02 的分层一致。
-3. **IO 用独立的 IO 线程，不占计算 team：** 倾向：是（v3 占 lane 的代价是计算宽度变小，校验也在 lane 上）。
-4. **平面提供者的改写时机：** 外存项目开始时（倾向），还是现在先做。
+1. 外存乘法归乘法后端，一个 product_query 覆盖所有放置，调用方只给放置和限额。
+2. 外存运算属于作业层（返回 io/integrity/cancelled），常驻运算计划保持不失败。
+3. IO 用独立的 IO 线程，不占计算 team。
+4. 平面提供者的改写在外存项目开始时做。
