@@ -540,6 +540,17 @@
    "support": [
     "allocation_watch"
    ]
+  },
+  {
+   "name": "polysieve_gate",
+   "sources": [
+    {
+     "path": "tests/gate/polysieve_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch"
+   ]
   }
  ]
 }

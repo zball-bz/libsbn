@@ -550,6 +550,18 @@
    "language": "cxx",
    "group": "native",
    "layer": "plan"
+  },
+  {
+   "path": "src/sieve/word.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan"
+  },
+  {
+   "path": "src/sieve/poly_sieve.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan"
   }
  ],
  "generators": [

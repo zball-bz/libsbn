@@ -3,6 +3,8 @@
 #include "sieve/prime_sieve.hpp"
 #include "common/check.hpp"
 #include "gen/sieve_wheel.hpp"
+#include "sieve/buckets.hpp"
+#include "sieve/word.hpp"
 #include <algorithm>
 #include <cstring>
 #include <immintrin.h>
@@ -10,16 +12,9 @@
 namespace sbn4::sieve {
 namespace {
 using namespace gen;
-using u128 = unsigned __int128;
 
 constexpr uint64_t align64(uint64_t n) noexcept { return (n + 63) & ~uint64_t(63); }
 constexpr uint64_t ceil_div(uint64_t a, uint64_t b) noexcept { return a / b + (a % b != 0); }
-uint64_t isqrt(uint64_t n) noexcept {
-    uint64_t r = uint64_t(__builtin_sqrt(double(n)));
-    while (r && u128(r) * r > n) --r;
-    while (u128(r + 1) * (r + 1) <= n) ++r;
-    return r;
-}
 uint64_t pow2_at_least(uint64_t n) noexcept { uint64_t p = 1; while (p < n) p <<= 1; return p; }
 unsigned log2_of(uint64_t p) noexcept { return unsigned(__builtin_ctzll(p)); }
 
@@ -79,29 +74,15 @@ struct big_entry {   // a big prime's (and, iw = i << 6 | case, a medium prime's
     uint32_t s;
     uint32_t iw;   // byte index within its segment << 9 | wheel 210 entry
 };
-// The buckets: blocks aligned to their size (8 KiB for the big primes, 2 KiB for the medium ones), the first entry's
-// room their link to the block filled before (or the free list's next); a list head holds its newest block's next
-// free entry, so an empty list (nullptr) and a full block (the pointer at the block's end) are both a multiple of the
-// block size (primesieve's Bucket test by alignment). The big primes' lists: a ring of segments ahead; the medium
-// primes': one per kernel case (primesieve's EratMedium), so a list's dispatch repeats (the small primes' unrolled
-// kernel: measured faster than single steps at [0, 10^8 .. 10^10) and equal or faster in windows 10^12 .. 10^18).
-constexpr uint64_t block_bytes = 8192;
-constexpr uint32_t bucket_entries = block_bytes / sizeof(big_entry) - 1;   // 1023
+// The buckets (sieve/buckets.hpp): the big primes' lists on a ring of segments ahead (8 KiB blocks); the medium
+// primes' lists one per kernel case (primesieve's EratMedium, 2 KiB blocks), so a list's dispatch repeats (the small
+// primes' unrolled kernel: measured faster than single steps at [0, 10^8 .. 10^10) and equal or faster in windows
+// 10^12 .. 10^18).
+using detail::block_link;
+using big_ring = detail::bucket_ring<big_entry, 8192>;
+constexpr uint32_t bucket_entries = big_ring::block_entries;   // 1023
 constexpr uint64_t medium_block_bytes = 2048;
 constexpr uint32_t medium_bucket_entries = medium_block_bytes / sizeof(big_entry) - 1;   // 255
-struct block_link {
-    block_link *next;
-};
-static_assert(sizeof(block_link) == sizeof(big_entry));
-// A list's next block from the free list (the block filled before linked behind it).
-template <uint64_t B>
-big_entry *take_block(block_link *&free, big_entry *head) noexcept {
-    block_link *b = free;
-    SBN4_INVARIANT(b, "prime sieve: a bucket block within the quoted pool");
-    free = b->next;
-    b->next = head ? reinterpret_cast<block_link *>(reinterpret_cast<uint8_t *>(head) - B) : nullptr;
-    return reinterpret_cast<big_entry *>(b) + 1;
-}
 
 // The geometry of one rank's sieve and its byte layout in a frame (the query's quote, the rank's takes).
 struct geometry {
@@ -149,8 +130,9 @@ geometry layout(uint64_t sqrt_b, uint64_t span) noexcept {
     g.src_bytes = 32 << 10;
     g.src_small = g.tiny_count;
     g.frame = align64(g.bytes) + align64(g.nsmall * sizeof(small_entry)) +
-              (g.medium_blocks ? (g.medium_blocks + 1) * medium_block_bytes : 0) + (g.ring_slots ? align64((g.ring_slots + 1) * sizeof(void *)) + (g.pool_blocks + 1) * block_bytes : 0) +
-              block_bytes + align64(g.src_bytes) + align64(g.src_small * sizeof(small_entry)) +
+              (g.medium_blocks ? (g.medium_blocks + 1) * medium_block_bytes : 0) +
+              (g.ring_slots ? big_ring::frame_bytes(g.ring_slots, g.pool_blocks) : 0) + align64(g.src_bytes) +
+              align64(g.src_small * sizeof(small_entry)) +
               align64(g.tiny_count * sizeof(uint32_t)) + align64(g.tiny_max / 8 + 8) +
               align64((g.src_buffer + 64) * sizeof(uint32_t)) + 9 * 64;
     return g;
@@ -196,30 +178,14 @@ struct erat {
     big_entry *medium[64] = {};   // the medium primes by kernel case 8 c + j (each list's newest block's next free entry)
     block_link *medium_free = nullptr;
     bool has_medium = false;
-    big_entry **ring = nullptr;   // ring_mask + 1 slots of segments ahead, then the sink
-    uint64_t ring_mask = 0, ring_base = 0;
-    uint64_t sink = 0, last_slot = 0;   // the sink's index; the last segment's (absolute) index
-    big_entry *sink_first = nullptr;    // the sink's block: entries past the range land there, overwritten
-    block_link *free_list = nullptr;
+    big_ring ring;   // the big primes (when has_big): their segments ahead, the sink past the last
+    bool has_big = false;
 
-    [[gnu::noinline]] big_entry *refill(uint64_t k, big_entry *c) noexcept {
-        return k == sink ? sink_first : take_block<block_bytes>(free_list, c);
-    }
     void push_medium(unsigned k, big_entry e) noexcept {
         big_entry *&c = medium[k];
         if ((uintptr_t(c) & (medium_block_bytes - 1)) == 0) [[unlikely]]   // empty, or its block full
-            c = take_block<medium_block_bytes>(medium_free, c);
+            c = detail::take_block<medium_block_bytes>(medium_free, c);
         *c++ = e;
-    }
-    // ring[k] (a slot, or the sink): entries past the last segment go to the sink without a branch on it
-    void push_at(uint64_t k, big_entry e) noexcept {
-        big_entry *&c = ring[k];
-        if ((uintptr_t(c) & (block_bytes - 1)) == 0) [[unlikely]]   // empty, or its block full
-            c = refill(k, c);
-        *c++ = e;
-    }
-    uint64_t slot_or_sink(uint64_t slot) const noexcept {
-        return __builtin_unpredictable(slot <= last_slot) ? slot & ring_mask : sink;
     }
     // A sieving prime p (first_sieving_prime <= p < 2^32, p^2 < stop), added in increasing order while the segment
     // that holds p^2 (or a later one) is the current one. The first multiple q stays below 2^64: q < start + 11 p,
@@ -233,9 +199,9 @@ struct erat {
             const uint64_t q = (m + (st & 255)) * p;
             const uint64_t byte = (q - low - 7) / 30;
             const uint32_t w = rs.cls[p % 30] * 48 + (st >> 8);
-            const uint64_t slot = ring_base + (byte >> log2_bytes);
-            push_at(__builtin_unpredictable(q < stop) ? slot & ring_mask : sink,
-                    {uint32_t(p / 30), uint32_t((byte & (bytes - 1)) << 9 | w)});
+            const uint64_t slot = ring.base + (byte >> log2_bytes);
+            ring.push_at(__builtin_unpredictable(q < stop) ? slot & ring.mask : ring.sink,
+                         {uint32_t(p / 30), uint32_t((byte & (bytes - 1)) << 9 | w)});
             return;
         }
         const unsigned r = unsigned(m % 30), d = rs.next30[r];
@@ -263,45 +229,28 @@ struct erat {
             std::memcpy(heads, medium, sizeof heads);
             std::fill(medium, medium + 64, nullptr);
             for (unsigned k = 0; k < 64; ++k)
-                for (big_entry *c = heads[k]; c;) {
-                    auto *b = reinterpret_cast<block_link *>((uintptr_t(c) - 1) & ~uintptr_t(medium_block_bytes - 1));
-                    for (const big_entry *e = reinterpret_cast<big_entry *>(b) + 1; e != c; ++e) {
-                        size_t i = e->iw >> 6;
-                        unsigned j = k & 7;
-                        small_cross(sieve, n, e->s, i, j, k >> 3);
-                        const unsigned k2 = (k & ~7u) | j;
-                        push_medium(k2, {e->s, uint32_t(i << 6 | k2)});
-                    }
-                    block_link *prev = b->next;
-                    b->next = medium_free, medium_free = b;
-                    c = prev ? reinterpret_cast<big_entry *>(reinterpret_cast<uint8_t *>(prev) + medium_block_bytes) : nullptr;
-                }
+                detail::drain_list<medium_block_bytes>(heads[k], medium_free, [&](const big_entry &e) {
+                    size_t i = e.iw >> 6;
+                    unsigned j = k & 7;
+                    small_cross(sieve, n, e.s, i, j, k >> 3);
+                    const unsigned k2 = (k & ~7u) | j;
+                    push_medium(k2, {e.s, uint32_t(i << 6 | k2)});
+                });
         }
-        if (ring) {
-            big_entry *&head = ring[ring_base & ring_mask];
-            while (big_entry *c = head) {
-                head = nullptr;   // entries landing in this segment again start a new list
-                while (c) {
-                    auto *b = reinterpret_cast<block_link *>((uintptr_t(c) - 1) & ~uintptr_t(block_bytes - 1));
-                    for (const big_entry *e = reinterpret_cast<big_entry *>(b) + 1; e != c; ++e) {
-                        const uint64_t i = e->iw >> 9;
-                        const uint32_t w = e->iw & 511;
-                        const auto &t = wheel210[w];
-                        sieve[i] &= t.mask;
-                        const uint64_t next = i + t.gap * uint64_t(e->s) + t.correct;
-                        push_at(slot_or_sink(ring_base + (next >> log2_bytes)),
-                                {e->s, uint32_t((next & (bytes - 1)) << 9 | t.next)});
-                    }
-                    block_link *prev = b->next;   // a full block: its next free entry is its end
-                    b->next = free_list, free_list = b;
-                    c = prev ? reinterpret_cast<big_entry *>(reinterpret_cast<uint8_t *>(prev) + block_bytes) : nullptr;
-                }
-            }
-        }
+        if (has_big)
+            ring.drain([&](const big_entry &e) {
+                const uint64_t i = e.iw >> 9;
+                const uint32_t w = e.iw & 511;
+                const auto &t = wheel210[w];
+                sieve[i] &= t.mask;
+                const uint64_t next = i + t.gap * uint64_t(e.s) + t.correct;
+                ring.push_at(ring.slot_or_sink(ring.base + (next >> log2_bytes)),
+                             {e.s, uint32_t((next & (bytes - 1)) << 9 | t.next)});
+            });
     }
     void advance() noexcept {
         low += 30 * bytes;
-        ++ring_base;
+        ring.advance();
     }
 };
 
@@ -407,18 +356,10 @@ uint64_t sieve_range(const prime_sieve_plan &p, uint8_t *mem, uint64_t from, uin
         }
         E.has_medium = true;
     }
-    if (g.ring_slots) {
-        E.ring = static_cast<big_entry **>(f.take(align64((g.ring_slots + 1) * sizeof(void *)), 64));
-        std::fill(E.ring, E.ring + g.ring_slots, nullptr);
-        E.ring_mask = g.ring_slots - 1;
-        auto *pool = static_cast<uint8_t *>(f.take((g.pool_blocks + 1) * block_bytes, block_bytes));
-        E.sink_first = reinterpret_cast<big_entry *>(pool) + 1;   // the sink's block: never linked, rewritten
-        E.ring[g.ring_slots] = E.sink_first;
-        pool += block_bytes;
-        for (uint64_t k = g.pool_blocks; k-- > 0;) {
-            auto *b = reinterpret_cast<block_link *>(pool + k * block_bytes);
-            b->next = E.free_list, E.free_list = b;
-        }
+    if (g.ring_slots) {   // the last segment: the one holding the byte of to - 1
+        const uint64_t last = to - 1 >= E.low + 7 ? ((to - 1 - E.low - 7) / 30) >> E.log2_bytes : 0;
+        E.ring.init(f, g.ring_slots, g.pool_blocks, last);
+        E.has_big = true;
     }
     // the source of sieving primes [first_sieving_prime, sqrt_to]
     source S;
@@ -445,10 +386,6 @@ uint64_t sieve_range(const prime_sieve_plan &p, uint8_t *mem, uint64_t from, uin
         S.e.sieve[0] &= uint8_t(0xff << 3);   // the first byte holds 157, 161, 163 (low 150): below first_sieving_prime
     } else S.done = true;
     uint64_t pn = 0, pk = 0;   // pbuf[pk .. pn): the decoded sieving primes not added yet
-    if (g.ring_slots) {
-        E.sink = g.ring_slots;
-        E.last_slot = to - 1 >= E.low + 7 ? ((to - 1 - E.low - 7) / 30) >> E.log2_bytes : 0;
-    }
     uint64_t total = 0;
     while (E.low < to) {
         const uint64_t high = std::min<uint64_t>(to, E.low + 30 * E.bytes + 2);
