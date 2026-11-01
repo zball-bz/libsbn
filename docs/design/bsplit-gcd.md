@@ -229,6 +229,20 @@ v3 / y-cruncher 的 CommonP2B3 也是这三个量。左 [a, m)、右 [m, b) 合�
   - 所以叶块的表是稀疏的。
 - **线程：** 按超块边界切区间，每个线程有自己的余数缓冲和"下一个命中"数组，开始时按 primesieve 的做法初始化（第一个 ≥ k0 的 k ≡ r_t）。没有共享的可变状态，按区间顺序拼接输出，结果确定。
 
+**联合多项式筛**（主人 2026-11-01："这个东西理论上可以筛任意的多项式，不需要一个个因式去筛。高次多项式和低次唯一的区别在于，一个周期内可能有更多的根。所以也许直接筛高次多项式会更快"）：
+- **一遍筛完分子和分母：** p(k)、q(k) 的全部线性因子放进同一遍筛。每个质数 ℓ 存它的根表：每个根 −β·α⁻¹ mod ℓ 带一个标签（哪一侧、哪个因子、指数），一个周期里最多 d 个根，就是 YAFU/msieve 每个质数两个根的推广。
+- **省在哪里：** 命中次数和按因子筛一样。省的是每个质数的固定开销（取质数、起点、循环、跨超块记位置），从 d 遍变成 1 遍。
+  - 粗估 Chudnovsky：4 个线性因子，P ≈ 3.2×10^5，超块 3 万项。固定开销从每项约 3.4 次质数循环降到约 1，而命中约 11 次/项，估计快 20–30 %，待测。
+- **余数仍按线性因子分开：** "余数 < P² 即 1 或质数"只对单个线性因子成立（P = √(该因子的最大值)）。整个多项式的值是 N^d 量级，除完 ≤ √(6N) 的质数后，余数可能是 d 个大质数的积。
+  - 所以命中按标签落到那个因子自己的格子；每项的 d 个余数放在一起，一条缓存行装下一项。
+- **不可约的高次因子：** 常数公式里少见，因为超几何级数的参数是有理数。遇到时：
+  - 求根用模 p 开方（二次）或 Cantor–Zassenhaus（一般），每个周期 0 到次数个根；
+  - 余数法要筛到 √(值) ~ N^{次数/2}，所以次数 ≥ 2 时改成大质数桶，只跟踪到 L，超过 L 的不记。
+- **从二次筛再借的两点：**
+  - 质数幂的根由 ℓ 的根经 Hensel 提升，单独成等差数列，免去命中处的反复试除；
+  - 命中时把 ℓ^e 乘进这一项这一因子的累积量，筛完用一次除法（值 ÷ 累积量）得到大质数，乘比除便宜。
+  - 筛法探针要比较"命中时除""命中时乘、最后除""试除"三种写法。
+
 出处：
 - [primesieve ALGORITHMS.md](https://github.com/kimwalisch/primesieve/blob/master/doc/ALGORITHMS.md)、[EratBig.cpp](https://github.com/kimwalisch/primesieve/blob/master/src/EratBig.cpp)、[Bucket.hpp](https://github.com/kimwalisch/primesieve/blob/master/src/Bucket.hpp)；
 - YAFU 的 [mpqs/sieve.c](https://github.com/bbuhrow/yafu/blob/master/mpqs/sieve.c)、[sieve_core.c](https://github.com/bbuhrow/yafu/blob/master/mpqs/sieve_core.c)、[poly.c](https://github.com/bbuhrow/yafu/blob/master/mpqs/poly.c)（和 msieve 的 mpqs 同一份实现）。
