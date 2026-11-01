@@ -15,9 +15,9 @@ struct gprof_t { uint64_t t[16][48]; uint64_t c[16][48]; };
 gprof_t gprof{};
 uint64_t g_steps[48];
 enum { PH_LEAF_E, PH_LEAF_A, PH_STEP_E, PH_STEP_A, PH_ADJ1, PH_ADJ2, PH_APPLY, PH_COMP_E, PH_COMP_A, PH_COPY, PH_OUTER, PH_FIRST, PH_TRAIL_E, PH_N };
-struct gtm { unsigned ph, bin; uint64_t t0;
-  gtm(unsigned p, size_t n) : ph(p), bin(63 - unsigned(__builtin_clzll(n | 1))), t0(__rdtsc()) {}
-  ~gtm() { gprof.t[ph][bin] += __rdtsc() - t0; gprof.c[ph][bin]++; } };
+struct gtm { unsigned ph, bin; uint64_t t0; bool on;
+  gtm(unsigned p, size_t n, bool on_ = true) : ph(p), bin(63 - unsigned(__builtin_clzll(n | 1))), t0(__rdtsc()), on(on_) {}
+  ~gtm() { if (on) gprof.t[ph][bin] += __rdtsc() - t0, gprof.c[ph][bin]++; } };
 }
 ''')
 rep('''        bool success = false;
@@ -71,6 +71,11 @@ rep('''        for (;;) {
             success = true;
         }
     }''')
+rep('''        if (n <= leaf) {   // a leaf (its matrix on the team's second rank where there is one)
+            with_leaf_rank(M, [&] {''',
+'''        if (n <= leaf) {   // a leaf (its matrix on the team's second rank where there is one)
+            gtm T_(PH_LEAF_E, n_node);
+            with_leaf_rank(M, [&] {''')
 rep('''            const size_t nn = hgcd(a + p, b + p, n - p, M, k + 1, obs);
             return nn ? adjust(M, p + nn, a, b, p, L.adj1) : 0;''',
 '''            const size_t nn = hgcd(a + p, b + p, n - p, M, k + 1, obs);
@@ -92,7 +97,7 @@ rep('''        size_t s = n / 2 + 1;
         bool success = false;
         const size_t n_node = n;
         if (n <= leaf || k + 1 >= depths) {
-            gtm T_(PH_LEAF_A, n_node);''')
+            gtm T_(PH_LEAF_A, n_node, !ring);''')
 rep('''        while (n > n2 && 2 * n - 2 * s - 1 > lv[k + 1].n) {   // as hgcd's: the second half absorbs the rest
             nn = step(n, a, b, s, M, k, obs);
             if (!nn) return success;

@@ -1,0 +1,82 @@
+{
+  "name": "jacobi-v4-1101m-mt",
+  "operations": [
+    "jacobi"
+  ],
+  "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_gcd_v4",
+  "impls": {
+    "v4.jacobi": {
+      "lib": "libsbn",
+      "ver": "v4-1101m",
+      "code": "d7d06419d8aff77e",
+      "desc": "libsbn v4, branch gcd-mt 567726a6 (code d7d06419d8aff77e): sbn4::jacobi; v4-1101l + the dot tasks' pointwise (the rows of a matrix product on stored spectra) by frequency shares on every rank instead of by rows on two",
+      "arena": false,
+      "min": 4096,
+      "max": 1048576,
+      "model": [
+        [
+          1,
+          5e-08
+        ],
+        [
+          1024,
+          0.0004
+        ],
+        [
+          16384,
+          0.011
+        ],
+        [
+          65536,
+          0.052
+        ],
+        [
+          262144,
+          0.28
+        ],
+        [
+          1048576,
+          1.4
+        ]
+      ]
+    }
+  },
+  "modes": [
+    {
+      "mode": "fresh-w16",
+      "protocol": "fresh_operation",
+      "workers": 16,
+      "cpuset": "w16",
+      "impls": [
+        "v4.jacobi"
+      ]
+    },
+    {
+      "mode": "fresh-w8",
+      "protocol": "fresh_operation",
+      "workers": 8,
+      "cpuset": "w8",
+      "impls": [
+        "v4.jacobi"
+      ]
+    }
+  ],
+  "grid": {
+    "min": 4096,
+    "max": 1048576,
+    "octave_steps": 16
+  },
+  "repeats": 3,
+  "harness": "perfrun-v2",
+  "seed": 20261017,
+  "budget_s": 2400,
+  "method_key": "jacobi-v4-1101m-mt",
+  "method_budget_s": 2400,
+  "tags": [
+    "v4-gcd"
+  ],
+  "oracle": "residue",
+  "point_procs": 3,
+  "layouts": 8,
+  "driver_cpus_env": true
+}
