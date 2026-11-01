@@ -544,6 +544,24 @@
    "language": "cxx",
    "group": "native",
    "layer": "plan"
+  },
+  {
+   "path": "src/sieve/prime_sieve.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan"
+  },
+  {
+   "path": "src/sieve/word.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan"
+  },
+  {
+   "path": "src/sieve/poly_sieve.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan"
   }
  ],
  "generators": [
@@ -565,6 +583,7 @@
   "tools/gen_ntt48_team_rule.py",
   "tools/gen_route.py",
   "tools/generate_full_fixed.py",
-  "tools/gen_tuning_default.py"
+  "tools/gen_tuning_default.py",
+  "tools/generate_sieve_wheel.py"
  ]
 }

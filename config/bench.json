@@ -84,6 +84,31 @@
    ],
    "wrap_allocations": true,
    "layouts": 8
+  },
+  {
+   "name": "perf_primes_v4",
+   "group": "native",
+   "sources": [
+    "bench/perf/harness.cpp",
+    "bench/ops/primes.cpp",
+    "tests/support/allocation_watch.cpp"
+   ],
+   "wrap_allocations": true,
+   "layouts": 8,
+   "link_flags": [
+    "-l:libprimesieve.so.12"
+   ]
+  },
+  {
+   "name": "perf_polysieve_v4",
+   "group": "native",
+   "sources": [
+    "bench/perf/harness.cpp",
+    "bench/ops/polysieve.cpp",
+    "tests/support/allocation_watch.cpp"
+   ],
+   "wrap_allocations": true,
+   "layouts": 8
   }
  ],
  "ndjson": [
