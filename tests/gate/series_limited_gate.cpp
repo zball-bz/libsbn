@@ -5,6 +5,7 @@
 // printed (how much tighter than asked the chain came out). Frames of exactly the quote, no allocation, a team.
 #include "series/catalog.hpp"
 #include "series/engine.hpp"
+#include "series/ops.hpp"
 #include "support/gate.hpp"
 #include "support/series_ref.hpp"
 #include "team/team.hpp"
@@ -23,6 +24,117 @@ static big mantissa(const value &v) {
     b.trim();
     return b;
 }
+
+// The test backend: every value in two separately allocated pieces (its low and high halves), each operation run by
+// the resident engine's value operations on contiguous copies.
+struct test_backend {
+    const series_facts *F;
+    std::vector<uint8_t> &scratch;   // shared by every chain of the gate
+    struct item {
+        std::vector<uint64_t> lo, hi;   // the mantissa's two pieces
+        uint64_t n = 0, room = 0;
+        int64_t e2 = 0;
+        uint32_t neg = 0;
+    };
+    std::vector<item> items;
+    bool ok = true;   // every result within its room, handles released in order
+    test_backend(const series_facts *f, std::vector<uint8_t> &s) : F(f), scratch(s) {}
+
+    std::vector<uint64_t> gather(const item &v) const {
+        std::vector<uint64_t> x(v.lo);
+        x.insert(x.end(), v.hi.begin(), v.hi.end());
+        return x;
+    }
+    void scatter(item &v, const value &x) {
+        ok = ok && x.n <= v.room;
+        const uint64_t h = x.n / 2;
+        v.lo.assign(x.p, x.p + h), v.hi.assign(x.p + h, x.p + x.n);
+        v.n = x.n, v.e2 = x.e2, v.neg = x.neg;
+    }
+    static test_backend &of(void *p) { return *static_cast<test_backend *>(p); }
+    static series_handle make(void *p, uint64_t room) {
+        auto &b = of(p);
+        b.items.push_back(item{});
+        b.items.back().room = room;
+        return {uint32_t(b.items.size() - 1)};
+    }
+    static void release(void *p, series_handle h) {
+        auto &b = of(p);
+        b.ok = b.ok && h.id + 1 == b.items.size();
+        b.items.pop_back();
+    }
+    static series_meta meta(void *p, series_handle h) {
+        const item &v = of(p).items[h.id];
+        series_meta m{v.n, v.e2, v.neg, 0, 0};
+        if (v.n) {
+            std::vector<uint64_t> x = of(p).gather(v);
+            const value t{x.data(), v.n, v.e2, v.neg, 0};
+            m.top = series_top(t);
+        }
+        return m;
+    }
+    static void node(void *p, uint64_t a, uint64_t b, unsigned need, series_handle t, series_handle d, series_handle u) {
+        auto &B = of(p);
+        std::vector<uint64_t> tb(series_exact_room(*B.F, part::t, a, b)), db(series_exact_room(*B.F, part::d, a, b)),
+            ub(series_exact_room(*B.F, part::u, a, b));
+        node_value o{};
+        o.t.p = tb.data(), o.d.p = db.data(), o.u.p = ub.data();
+        frame f(B.scratch.data(), B.scratch.size());
+        series_exact(*B.F, a, b, need, 16, exec{f}, o);
+        if (need & need_t) B.scatter(B.items[t.id], o.t);
+        if (need & need_d) B.scatter(B.items[d.id], o.d);
+        if (need & need_u) B.scatter(B.items[u.id], o.u);
+    }
+    value view(std::vector<uint64_t> &x, const item &v) const { return value{x.data(), v.n, v.e2, v.neg, 0}; }
+    static void mul(void *p, series_handle r, series_handle x, series_handle y) {
+        auto &B = of(p);
+        std::vector<uint64_t> a = B.gather(B.items[x.id]), b = B.gather(B.items[y.id]), out(a.size() + b.size() + 1);
+        value o{out.data(), 0, 0, 0, 0};
+        frame f(B.scratch.data(), B.scratch.size());
+        series_value_mul(exec{f}, o, B.view(a, B.items[x.id]), B.view(b, B.items[y.id]));
+        B.scatter(B.items[r.id], o);
+    }
+    static void add(void *p, series_handle r, series_handle x, series_handle y) {
+        auto &B = of(p);
+        const item &X = B.items[x.id], &Y = B.items[y.id];
+        std::vector<uint64_t> a = B.gather(X), b = B.gather(Y);
+        const uint64_t room = std::max(X.n, Y.n) + uint64_t(std::llabs(X.e2 - Y.e2)) / 64 + 4;
+        std::vector<uint64_t> out(room);
+        value o{out.data(), 0, 0, 0, 0};
+        series_value_add(o, B.view(a, X), B.view(b, Y));
+        B.scatter(B.items[r.id], o);
+    }
+    static void scale(void *p, series_handle h, int64_t e) {
+        item &v = of(p).items[h.id];
+        if (v.n) v.e2 += e;
+    }
+    static void window(void *p, series_handle h, int64_t cut) {
+        auto &B = of(p);
+        item &v = B.items[h.id];
+        std::vector<uint64_t> x = B.gather(v);
+        value t = B.view(x, v);
+        series_window(t, cut);
+        const uint64_t room = v.room;
+        B.scatter(v, t);
+        v.room = room;
+    }
+    static void truncate(void *p, series_handle h, uint64_t keep) {
+        auto &B = of(p);
+        item &v = B.items[h.id];
+        std::vector<uint64_t> x = B.gather(v);
+        value t = B.view(x, v);
+        series_truncate(t, keep);
+        B.scatter(v, t);
+    }
+    static void read(void *p, series_handle h, value &out) {
+        auto &B = of(p);
+        const item &v = B.items[h.id];
+        std::vector<uint64_t> x = B.gather(v);
+        std::copy(x.begin(), x.end(), out.p);
+        out.n = v.n, out.e2 = v.e2, out.neg = v.neg;
+    }
+    series_backend backend() { return {this, make, release, meta, node, mul, add, scale, window, truncate, read}; }
+};
 
 int main() {
     const double t0 = gate::seconds();
@@ -63,7 +175,9 @@ int main() {
     }
     std::vector<uint8_t> room;
     std::vector<uint64_t> nb, db, tb, eb;
-    bool ok = true, alloc_ok = true;
+    std::vector<uint8_t> shared_scratch(uint64_t(64) << 20);
+    bool ok = true, alloc_ok = true, backend_ok = true;
+    unsigned backend_runs = 0;
     double worst = -1e300;   // log2(|error| / 2^-bits): <= 0 required
     unsigned runs = 0;
     for (const series_term &st : terms) {
@@ -121,11 +235,31 @@ int main() {
                 ok = ok && within;
                 if (!X.w.empty()) worst = std::max(worst, X.log2() - C.log2());
                 ++runs;
+                // the same chain on the test backend: bit for bit
+                if (q % 2 == 0) {
+                    test_backend tb2(&F, shared_scratch);
+                    const series_backend B = tb2.backend();
+                    const uint64_t room = series_chain_room(F, cut.data(), mb, bits);
+                    const series_handle hn = B.make(&tb2, room), hd = B.make(&tb2, room);
+                    series_chain(F, B, cut.data(), mb, bits, hn, hd);
+                    std::vector<uint64_t> n2(room + 8), d2(room + 8);
+                    value vn{n2.data(), 0, 0, 0, 0}, vd{d2.data(), 0, 0, 0, 0};
+                    B.read(&tb2, hn, vn), B.read(&tb2, hd, vd);
+                    B.release(&tb2, hd), B.release(&tb2, hn);
+                    auto same = [](const value &x, const value &y) {
+                        return x.n == y.n && x.e2 == y.e2 && x.neg == y.neg && std::equal(x.p, x.p + x.n, y.p);
+                    };
+                    const bool bit = tb2.ok && tb2.items.empty() && same(vn, out.t) && same(vd, out.d);
+                    if (!bit) std::fprintf(stderr, "test backend: recipe %u, %u blocks, %.0f bits: differs\n", unsigned(F.kind), mb, bits);
+                    backend_ok = backend_ok && bit;
+                    ++backend_runs;
+                }
             }
         }
     }
     CHECK(ok);
     CHECK(alloc_ok);
+    CHECK(backend_ok && backend_runs > (slow ? 10u : 50u));
     CHECK(runs > (slow ? 20u : 100u));
     if (tm) team_destroy(tm);
     std::printf("series_limited_gate: %u chains (1 .. 8 blocks, 300 .. 20000 bits) within 2^-bits of the exact sums, the "

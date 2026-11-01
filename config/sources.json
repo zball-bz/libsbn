@@ -580,6 +580,12 @@
    "language": "cxx",
    "group": "native",
    "layer": "plan"
+  },
+  {
+   "path": "src/series/chain.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan"
   }
  ],
  "generators": [

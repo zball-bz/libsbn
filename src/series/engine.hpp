@@ -44,6 +44,13 @@ void series_exact(const series_facts &, uint64_t a, uint64_t b, unsigned need, u
 
 // v truncated to its top w limbs: the window and the exponent change, no data moves (bsplit.md 3.4).
 void series_truncate(value &v, uint64_t w) noexcept;
+// The resident engine's value operations, for other backends (series/ops.hpp): r = x y (r's room x.n + y.n, r apart,
+// temporaries from e.stack), r = x + y aligned by the exponents (room: the larger operand shifted onto the other's
+// exponent + 2), v without its limbs wholly below bit cut, the position past v's top bit (0 for zero).
+void series_value_mul(const exec &e, value &r, const value &x, const value &y) noexcept;
+void series_value_add(value &r, const value &x, const value &y) noexcept;
+void series_window(value &v, int64_t cut) noexcept;
+int64_t series_top(const value &v) noexcept;
 
 // The precision-limited chain (bsplit.md 3.4, 3.5; libsbn v3's PSR) over the blocks [cut[i], cut[i + 1]), i < m
 // (cut increasing): each block exact, merged from the tail with its recipe's program (common: N = T_b D_t + U_b N_t,

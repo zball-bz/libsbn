@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The binary-splitting library's exact engine (series/engine.hpp).
 #include "series/engine.hpp"
+#include "series/ops.hpp"
 #include "api/mul.hpp"
 #include "common/check.hpp"
 #include "plan/ntt48.hpp"
@@ -721,98 +722,104 @@ void window_from(value &v, int64_t cut) noexcept {
     v.p += k, v.n -= k, v.e2 += int64_t(64 * k);
 }
 
-// out.t, out.d = the block L merged with the tail R (the recipe's program, need T and D): each product exact, a sum's
-// two terms cut to the window of w + 2 words below the larger one's top, then N and D truncated to w words
-// (series_kept_words' four truncations). L = [a, mid), R = [mid, b).
-void merge_limited(ctx &c, const node_value &L, const node_value &R, uint64_t mid, uint64_t b, uint64_t w,
-                   node_value &out) noexcept {
-    const merge_program &m = c.prog;
-    const uint64_t len_r = b - mid;
-    value *outs[2] = {&out.t, &out.d};
-    for (unsigned x = 0; x < 2; ++x) {
-        const merge_output &o = m.out[x];
-        value &r = *outs[x];
-        auto product_into = [&](int8_t q, value &dst) {
-            const merge_product &mp = m.prod[q];
-            c.mul(dst, operand_value(L, R, mp.a), operand_value(L, R, mp.b));
-            if (mp.scaled && dst.n) dst.e2 += int64_t(c.F.term.stride) * int64_t(len_r);
-        };
-        if (o.prod[1] < 0 && o.plus == operand::none) {   // one product (D): exact, truncated
-            product_into(o.prod[0], r);
-            if (c.e) series_truncate(r, w);
-            else r.n = std::min(r.n, w);
-            continue;
+// The resident backend (series/ops.hpp): handles are slots of frame storage taken in LIFO order (an account when the
+// context has no exec: sizes only, the bounds it is given).
+struct resident {
+    ctx &c;
+    struct slot {
+        value v;
+        limb *base;
+        uint64_t room;
+        ctx::mark mk;
+    };
+    slot s[32];
+    unsigned count = 0;
+
+    explicit resident(ctx &cc) noexcept : c(cc), s{} {}
+    static resident &of(void *p) noexcept { return *static_cast<resident *>(p); }
+    static series_handle make(void *p, uint64_t room) noexcept {
+        resident &r = of(p);
+        SBN4_INVARIANT(r.count < 32, "series: the resident backend's handles");
+        slot &k = r.s[r.count];
+        k.mk = r.c.save();
+        k.base = r.c.take(room), k.room = room;
+        k.v = value{k.base, r.c.e ? 0 : room, 0, 0, 0};
+        return {r.count++};
+    }
+    static void release(void *p, series_handle h) noexcept {
+        resident &r = of(p);
+        SBN4_INVARIANT(h.id + 1 == r.count, "series: handles released in the reverse order of their making");
+        r.c.restore(r.s[h.id].mk);
+        --r.count;
+    }
+    static series_meta meta(void *p, series_handle h) noexcept {
+        const value &v = of(p).s[h.id].v;
+        series_meta m{v.n, v.e2, v.neg, 0, 0};
+        if (of(p).c.e && v.n) m.top = top_bit(v);
+        return m;
+    }
+    value &fresh(series_handle h) noexcept {   // an output: written from its room's base
+        slot &k = s[h.id];
+        k.v.p = k.base;
+        return k.v;
+    }
+    static void node(void *p, uint64_t a, uint64_t b, unsigned need, series_handle t, series_handle d, series_handle u) noexcept {
+        resident &r = of(p);
+        node_value nv{};
+        if (need & need_t) nv.t = r.fresh(t);
+        if (need & need_d) nv.d = r.fresh(d);
+        if (need & need_u) nv.u = r.fresh(u);
+        sbn4::series::node(r.c, a, b, need, nv);
+        if (!r.c.e) {   // the account: the bounds
+            if (need & need_t) nv.t.n = r.s[t.id].room;
+            if (need & need_d) nv.d.n = r.s[d.id].room;
+            if (need & need_u) nv.u.n = r.s[u.id].room;
         }
-        const auto mk = c.save();
-        value p0{}, p1{}, second{};
-        const value &a0 = operand_value(L, R, m.prod[o.prod[0]].a), &b0 = operand_value(L, R, m.prod[o.prod[0]].b);
-        p0.p = c.take(a0.n + b0.n + 1);
-        product_into(o.prod[0], p0);
-        if (o.prod[1] >= 0) {
-            const value &a1 = operand_value(L, R, m.prod[o.prod[1]].a), &b1 = operand_value(L, R, m.prod[o.prod[1]].b);
-            p1.p = c.take(a1.n + b1.n + 1);
-            product_into(o.prod[1], p1);
-            second = p1;
-        } else
-            second = operand_value(L, R, o.plus);
-        if (c.e) {
-            int64_t top = INT64_MIN;
-            if (p0.n) top = top_bit(p0);
-            if (second.n) top = std::max(top, top_bit(second));
-            if (top != INT64_MIN) {
-                const int64_t cut = top - int64_t(64 * (w + 2));
-                window_from(p0, cut), window_from(second, cut);
-            }
-            add(r, p0, second);
-            series_truncate(r, w);
-        } else
-            r.n = w;
-        c.restore(mk);
+        if (need & need_t) r.s[t.id].v = nv.t;
+        if (need & need_d) r.s[d.id].v = nv.d;
+        if (need & need_u) r.s[u.id].v = nv.u;
     }
-}
-
-// the chain's kept words at block i: the rule, at most the exact tail's length (truncation past it does nothing)
-uint64_t chain_words(const series_facts &F, const uint64_t *cut, unsigned m, double bits, unsigned i) noexcept {
-    return std::min(series_kept_words(F, bits, cut[i], m), series_exact_room(F, part::t, cut[i], cut[m]));
-}
-void chain_rooms(const series_facts &F, const uint64_t *cut, unsigned m, double bits, uint64_t &nroom, uint64_t &droom) noexcept {
-    nroom = series_exact_room(F, part::t, cut[m - 1], cut[m]), droom = series_exact_room(F, part::d, cut[m - 1], cut[m]);
-    for (unsigned i = 0; i + 1 < m; ++i) {
-        const uint64_t dt = std::min(chain_words(F, cut, m, bits, i + 1), series_exact_room(F, part::d, cut[i + 1], cut[m]));
-        nroom = std::max(nroom, chain_words(F, cut, m, bits, i) + 6);
-        droom = std::max(droom, series_exact_room(F, part::d, cut[i], cut[i + 1]) + dt + 1);
+    static void mul(void *p, series_handle out, series_handle x, series_handle y) noexcept {
+        resident &r = of(p);
+        const value a = r.s[x.id].v, b = r.s[y.id].v;
+        r.c.mul(r.fresh(out), a, b);
     }
-}
+    static void add(void *p, series_handle out, series_handle x, series_handle y) noexcept {
+        resident &r = of(p);
+        const value a = r.s[x.id].v, b = r.s[y.id].v;
+        value &o = r.fresh(out);
+        if (r.c.e) sbn4::series::add(o, a, b);
+        else o.n = std::max(a.n, b.n) + 2;
+    }
+    static void scale(void *p, series_handle h, int64_t e) noexcept {
+        value &v = of(p).s[h.id].v;
+        if (of(p).c.e && v.n) v.e2 += e;
+    }
+    static void window(void *p, series_handle h, int64_t cut) noexcept {
+        if (of(p).c.e) window_from(of(p).s[h.id].v, cut);
+    }
+    static void truncate(void *p, series_handle h, uint64_t keep) noexcept {
+        value &v = of(p).s[h.id].v;
+        if (of(p).c.e) series_truncate(v, keep);
+        else v.n = std::min(v.n, keep);
+    }
+    static void read(void *p, series_handle h, value &out) noexcept {
+        if (of(p).c.e) copy(out, of(p).s[h.id].v);
+    }
+    series_backend backend() noexcept {
+        return {this, make, release, meta, node, mul, add, scale, window, truncate, read};
+    }
+};
 
+// the chain on the resident backend into out.t, out.d
 void chain(ctx &c, const uint64_t *cut, unsigned m, double bits, node_value &out) noexcept {
-    const series_facts &F = c.F;
-    uint64_t nroom, droom;
-    chain_rooms(F, cut, m, bits, nroom, droom);
-    node_value tail[2]{};
-    limb *tbase[2], *dbase[2];   // the rooms (a truncated value's p moves inside its room: reset before reuse)
-    for (unsigned i = 0; i < 2; ++i) tail[i].t.p = tbase[i] = c.take(nroom), tail[i].d.p = dbase[i] = c.take(droom);
-    // the last block, exact, then truncated
-    node(c, cut[m - 1], cut[m], need_t | need_d, tail[0]);
-    {
-        const uint64_t w = chain_words(F, cut, m, bits, m - 1);
-        if (c.e) series_truncate(tail[0].t, w), series_truncate(tail[0].d, w);
-        else tail[0].t.n = std::min(series_exact_room(F, part::t, cut[m - 1], cut[m]), w),
-             tail[0].d.n = std::min(series_exact_room(F, part::d, cut[m - 1], cut[m]), w);
-    }
-    unsigned cur = 0;
-    const unsigned nb = F.kind == recipe::common ? (need_t | need_d | need_u) : (need_t | need_d);
-    for (unsigned i = m - 1; i-- > 0;) {
-        const auto mk = c.save();
-        node_value blk{};
-        blk.t = room_value(c, part::t, cut[i], cut[i + 1]), blk.d = room_value(c, part::d, cut[i], cut[i + 1]);
-        if (nb & need_u) blk.u = room_value(c, part::u, cut[i], cut[i + 1]);
-        node(c, cut[i], cut[i + 1], nb, blk);
-        tail[cur ^ 1].t.p = tbase[cur ^ 1], tail[cur ^ 1].d.p = dbase[cur ^ 1];
-        merge_limited(c, blk, tail[cur], cut[i + 1], cut[m], chain_words(F, cut, m, bits, i), tail[cur ^ 1]);
-        c.restore(mk);
-        cur ^= 1;
-    }
-    if (c.e) copy(out.t, tail[cur].t), copy(out.d, tail[cur].d);
+    resident r{c};
+    const series_backend B = r.backend();
+    const uint64_t room = series_chain_room(c.F, cut, m, bits);
+    const series_handle n = B.make(&r, room), d = B.make(&r, room);
+    series_chain(c.F, B, cut, m, bits, n, d);
+    B.read(&r, n, out.t), B.read(&r, d, out.d);
+    B.release(&r, d), B.release(&r, n);
 }
 
 }  // namespace
@@ -824,10 +831,23 @@ void series_truncate(value &v, uint64_t w) noexcept {
 }
 
 uint64_t series_limited_room(const series_facts &F, const uint64_t *cut, unsigned m, double bits) noexcept {
-    uint64_t nroom, droom;
-    chain_rooms(F, cut, m, bits, nroom, droom);
-    return std::max(nroom, droom);
+    return series_chain_room(F, cut, m, bits);
 }
+
+// the value operations of the resident engine, for other backends (the gate's test backend)
+void series_value_mul(const exec &e, value &r, const value &x, const value &y) noexcept {
+    if (!x.n || !y.n) {
+        r.n = 0, r.neg = 0, r.e2 = 0;
+        return;
+    }
+    const status st = sbn4::mul(e, r.p, x.p, x.n, y.p, y.n);
+    SBN4_INVARIANT(st.ok(), "series: a product within its frame");
+    r.n = x.n + y.n, r.e2 = x.e2 + y.e2, r.neg = x.neg ^ y.neg;
+    trim(r);
+}
+void series_value_add(value &r, const value &x, const value &y) noexcept { add(r, x, y); }
+void series_window(value &v, int64_t cut) noexcept { window_from(v, cut); }
+int64_t series_top(const value &v) noexcept { return v.n ? top_bit(v) : 0; }
 
 uint64_t series_limited_bytes(const series_facts &F, const uint64_t *cut, unsigned m, double bits, uint64_t leaf,
                               unsigned width) noexcept {
