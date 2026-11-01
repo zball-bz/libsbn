@@ -3,6 +3,8 @@
 #include "series/engine.hpp"
 #include "api/mul.hpp"
 #include "common/check.hpp"
+#include "plan/ntt48.hpp"
+#include "plan/spectrum.hpp"
 #include <algorithm>
 #include <cstring>
 
@@ -10,6 +12,10 @@ namespace sbn4::series {
 namespace {
 
 using u128 = unsigned __int128;
+using plan::ntt48_plan;
+using plan::spectrum_mode;
+using plan::spectrum_plan;
+using plan::spectrum_use;
 constexpr uint64_t align64(uint64_t n) noexcept { return (n + 63) & ~uint64_t(63); }
 
 void trim(value &v) noexcept {
@@ -23,6 +29,8 @@ struct ctx {
     const exec *e;   // nullptr: accounting only
     uint64_t at = 0, peak = 0;
     unsigned width = 1;
+    merge_route route = merge_route::automatic;
+    void need_scratch(uint64_t bytes) noexcept { peak = std::max(peak, at + bytes); }   // a callee's own takes
 
     limb *take(uint64_t limbs) noexcept {
         const uint64_t bytes = align64(limbs * 8);
@@ -214,9 +222,339 @@ const value &operand_value(const node_value &L, const node_value &R, operand o) 
     }
 }
 
-// out (need) = L o R, len_r the right child's terms (binary's scale)
-void merge(ctx &c, const node_value &L, const node_value &R, uint64_t len_r, unsigned need, node_value &out) noexcept {
+// ------------------------------------------------------------------ merges on one transform (shared spectra, dots)
+
+// r[0 .. n) = x's magnitude shifted left by s bits, zero above (n >= x.n + ceil(s / 64) + 1)
+void shifted_copy(limb *r, uint64_t n, const value &x, uint64_t s) noexcept {
+    const uint64_t sw = s / 64, sb = s % 64;
+    std::memset(r, 0, n * 8);
+    if (!sb) {
+        std::memcpy(r + sw, x.p, x.n * 8);
+        return;
+    }
+    limb carry = 0;
+    for (uint64_t i = 0; i < x.n; ++i) {
+        r[sw + i] = x.p[i] << sb | carry;
+        carry = x.p[i] >> (64 - sb);
+    }
+    r[sw + x.n] = carry;
+}
+void store_result(value &dst, const limb *r, uint64_t n, int64_t e2, uint32_t neg) noexcept {
+    while (n && !r[n - 1]) --n;
+    std::memcpy(dst.p, r, n * 8);
+    dst.n = n, dst.e2 = n ? e2 : 0, dst.neg = n ? neg : 0;
+}
+
+// A product of the merge on the shared transform: its fresh side (transformed in its application, or for a dot's
+// side forwarded there), its stored side (forwarded once, read by every product that names it).
+struct fused_product {
+    operand fresh, stored;
+    uint8_t scaled;
+    uint64_t shift;   // a dot's: the fresh side's left shift (bits) onto the other product's exponent
+    int64_t e2;       // the product's exponent of two
+    uint32_t neg;
+};
+
+// The merge on one transform where the route runs it (true), else false (the caller runs the products).
+bool merge_fused(ctx &c, const node_value &L, const node_value &R, uint64_t a, uint64_t mid, uint64_t b, unsigned need,
+                 node_value &out) noexcept {
+    const uint64_t len_r = b - mid;
+    if (c.route == merge_route::products) return false;
     const merge_program &m = c.prog;
+    bool needed[4] = {};
+    for (unsigned x = 0; x < 3; ++x)
+        if (need >> x & 1)
+            for (int8_t q : m.out[x].prod)
+                if (q >= 0) needed[q] = true;
+    unsigned uses[6] = {};
+    for (unsigned q = 0; q < m.nprod; ++q)
+        if (needed[q]) ++uses[unsigned(m.prod[q].a)], ++uses[unsigned(m.prod[q].b)];
+    fused_product fp[4]{};
+    bool stored[6] = {}, shared = false, dot = false;
+    for (unsigned q = 0; q < m.nprod; ++q) {
+        if (!needed[q]) continue;
+        const merge_product &mp = m.prod[q];
+        const operand st = uses[unsigned(mp.b)] >= 2 ? mp.b : uses[unsigned(mp.a)] >= 2 ? mp.a : mp.b;
+        fp[q] = {st == mp.b ? mp.a : mp.b, st, mp.scaled, 0, 0, 0};
+        stored[unsigned(st)] = true;
+        shared = shared || uses[unsigned(st)] >= 2;
+    }
+    for (unsigned x = 0; x < 3; ++x)
+        if ((need >> x & 1) && m.out[x].prod[1] >= 0) dot = true;
+    if (!shared && !dot) return false;
+    auto val = [&](operand o) -> const value & { return operand_value(L, R, o); };
+    if (c.e)
+        for (unsigned q = 0; q < m.nprod; ++q)
+            if (needed[q] && (!val(fp[q].fresh).n || !val(fp[q].stored).n)) return false;   // a zero: the products
+    // exponents, signs and the dots' shifts (accounting: a fresh side may grow by its stored side's limbs)
+    const int64_t scale = int64_t(c.F.term.stride) * int64_t(len_r);
+    for (unsigned q = 0; q < m.nprod; ++q)
+        if (needed[q]) {
+            fp[q].e2 = val(fp[q].fresh).e2 + val(fp[q].stored).e2 + (fp[q].scaled ? scale : 0);
+            fp[q].neg = val(fp[q].fresh).neg ^ val(fp[q].stored).neg;
+        }
+    for (unsigned x = 0; x < 3; ++x) {
+        if (!(need >> x & 1) || m.out[x].prod[1] < 0) continue;
+        fused_product &p0 = fp[m.out[x].prod[0]], &p1 = fp[m.out[x].prod[1]];
+        const int64_t lo = std::min(p0.e2, p1.e2);
+        p0.shift = uint64_t(p0.e2 - lo), p1.shift = uint64_t(p1.e2 - lo);
+    }
+    // The transform's sizes from the plan-time bounds only (the same in the account and the run): an operand of part x
+    // of its child's range has at most series_bits - series_twos mantissa bits (series_twos exact for D and U, 0 for
+    // T); a dot's fresh side shifted onto the other product's exponent at most bits(f0) + max(0, E0 - E1 - e_lo(f1))
+    // bits (E: the stored side's exact exponent and the scale; the fresh exponents are at least e_lo).
+    auto range_of = [&](operand o, uint64_t &x, uint64_t &y, part &pt) {
+        const unsigned i = unsigned(o);
+        x = i < 3 ? a : mid, y = i < 3 ? mid : b, pt = part(i % 3);
+    };
+    auto bits_of = [&](operand o) { uint64_t x, y; part pt; range_of(o, x, y, pt); return series_bits(c.F, pt, x, y); };
+    auto twos_of_op = [&](operand o) { uint64_t x, y; part pt; range_of(o, x, y, pt); return series_twos(c.F, pt, x, y); };
+    auto exact_twos = [&](operand o) { return unsigned(o) % 3 != 0; };   // D and U
+    uint64_t A = 0, Bn = 0, fb[4] = {}, sb[4] = {};   // per product: its fresh and stored sides' bounds (limbs)
+    for (unsigned q = 0; q < m.nprod; ++q) {
+        if (!needed[q]) continue;
+        uint64_t fbits = bits_of(fp[q].fresh) - twos_of_op(fp[q].fresh);
+        for (unsigned x = 0; x < 3; ++x) {
+            const merge_output &mo = m.out[x];
+            if (!(need >> x & 1) || mo.prod[1] < 0) continue;
+            const int other = mo.prod[0] == int8_t(q) ? mo.prod[1] : mo.prod[1] == int8_t(q) ? mo.prod[0] : -1;
+            if (other < 0) continue;
+            const fused_product &o = fp[other];
+            if (!exact_twos(fp[q].stored) || !exact_twos(o.stored)) return false;   // not a shape of the programs
+            const int64_t E0 = int64_t(twos_of_op(fp[q].stored)) + (fp[q].scaled ? scale : 0);
+            const int64_t E1 = int64_t(twos_of_op(o.stored)) + (o.scaled ? scale : 0) + int64_t(twos_of_op(o.fresh));
+            fbits = bits_of(fp[q].fresh) + uint64_t(std::max<int64_t>(0, E0 - E1));
+        }
+        fb[q] = fbits / 64 + 2, sb[q] = (bits_of(fp[q].stored) - twos_of_op(fp[q].stored)) / 64 + 1;
+        A = std::max(A, fb[q] + 1);   // + the dot's spare limb
+        Bn = std::max(Bn, sb[q]);
+    }
+    if (c.e)   // the run's operands within the bounds
+        for (unsigned q = 0; q < m.nprod; ++q)
+            if (needed[q]) {
+                SBN4_INVARIANT(val(fp[q].fresh).n + (fp[q].shift + 63) / 64 + 1 < A + 1 && val(fp[q].stored).n <= Bn,
+                               "series: a merge's operands within their plan-time bounds");
+            }
+    const uint64_t ring = A + Bn;
+    merge_route route = c.route;   // a forced route: the transform it names wherever a merge runs one at all
+    if (ring < series_pq16_min) route = merge_route::products;
+    else if (route == merge_route::automatic) route = ring <= series_pq16_max ? merge_route::pq16 : merge_route::ntt48;
+    if (route == merge_route::products) return false;
+    // PQ16's dots and applications are run (the GCD's dots) to rings of series_pq16_max limbs: no larger even forced
+    if (route == merge_route::pq16 && ring > series_pq16_max) return false;
+    const uint64_t rn = A + Bn + 1;   // a dot's result: the sum's carry inside
+    const auto mk = c.save();
+    value *outs[3] = {&out.t, &out.d, &out.u};
+    // the fresh sides of the dots: shifted, one complemented where the products' signs differ (over A limbs)
+    auto fresh_side = [&](unsigned q, uint64_t width, bool complement) -> limb * {
+        limb *t = c.take(width);
+        if (!c.e) return t;
+        shifted_copy(t, width, val(fp[q].fresh), fp[q].shift);
+        if (complement)
+            for (uint64_t i = 0; i < A; ++i) t[i] = ~t[i];
+        return t;
+    };
+    // after a dot: the complemented pair's correction r += b1 - b1 B^A, then the sign
+    auto finish_dot = [&](unsigned x, limb *r, bool opposite) {
+        const fused_product &p0 = fp[m.out[x].prod[0]], &p1 = fp[m.out[x].prod[1]];
+        uint32_t neg = p0.neg;
+        if (opposite) {
+            const value &b1 = val(p1.stored);
+            const limb cy = core::add_n(r, r, b1.p, b1.n);
+            if (cy) core::add_1(r + b1.n, rn - b1.n, cy);
+            const limb bw = core::sub_n(r + A, r + A, b1.p, b1.n);
+            const bool below = bw && rn > A + b1.n ? core::sub_1(r + A + b1.n, rn - A - b1.n, bw) : bw != 0;
+            if (below) {   // |p0| < |p1|: the magnitude -r mod B^rn, the second product's sign
+                for (uint64_t i = 0; i < rn; ++i) r[i] = ~r[i];
+                core::add_1(r, rn, 1);
+                neg = p1.neg;
+            }
+        }
+        store_result(*outs[x], r, rn, std::min(p0.e2, p1.e2), neg);
+    };
+    if (route == merge_route::pq16) {
+        spectrum_plan p{};
+        const spectrum_use use{A, Bn, spectrum_mode::linear};
+        if (!(dot ? plan::spectrum_query_dot(A, Bn, p) : plan::spectrum_query(ring, &use, 1, p)).ok()) {
+            c.restore(mk);
+            return false;
+        }
+        for (unsigned q = 0; q < m.nprod; ++q) {   // every application on this shape, directly
+            if (!needed[q]) continue;
+            uint64_t deficit = 0;
+            const spectrum_use u{fb[q], sb[q], spectrum_mode::linear};   // the bounds: the same in the account
+            if (!plan::spectrum_admits(plan::spectrum_shape(p), u, deficit) || deficit) {
+                c.restore(mk);
+                return false;
+            }
+        }
+        const void *tables = nullptr;
+        if (c.e) tables = plan::spectrum_tables(p, c.e->stack);
+        else c.take((p.table_bytes + 7) / 8);
+        void *spec[6] = {};
+        for (unsigned o = 0; o < 6; ++o) {
+            if (!stored[o]) continue;
+            spec[o] = c.take((p.spectrum_bytes + 7) / 8);
+            if (c.e) plan::spectrum_forward(p, tables, *c.e, spec[o], val(operand(o)).p, val(operand(o)).n);
+            else c.need_scratch(p.forward_bytes);
+        }
+        for (unsigned x = 0; x < 3; ++x) {
+            if (!(need >> x & 1)) continue;
+            const merge_output &mo = m.out[x];
+            if (mo.prod[1] >= 0) {   // a dot: both fresh sides forwarded too (consumed by it)
+                const unsigned q0 = unsigned(mo.prod[0]), q1 = unsigned(mo.prod[1]);
+                const bool opposite = fp[q0].neg != fp[q1].neg;
+                const auto mk2 = c.save();
+                limb *a0 = fresh_side(q0, A, false), *a1 = fresh_side(q1, A, opposite);
+                void *s0 = c.take((p.spectrum_bytes + 7) / 8), *s1 = c.take((p.spectrum_bytes + 7) / 8);
+                limb *r = c.take(rn);
+                if (c.e) {
+                    plan::spectrum_forward(p, tables, *c.e, s0, a0, A);
+                    plan::spectrum_forward(p, tables, *c.e, s1, a1, A);
+                    plan::spectrum_dot(p, tables, *c.e, r, rn, s0, spec[unsigned(fp[q0].stored)], s1,
+                                       spec[unsigned(fp[q1].stored)], std::min(A, Bn), true);
+                    finish_dot(x, r, opposite);
+                } else
+                    c.need_scratch(std::max(p.forward_bytes, plan::spectrum_dot_bytes(p, true)));
+                c.restore(mk2);
+                continue;
+            }
+            const unsigned q = unsigned(mo.prod[0]);
+            const value &f = val(fp[q].fresh), &st = val(fp[q].stored);
+            if (mo.plus == operand::none) {   // one product: straight into the output
+                value &r = *outs[x];
+                if (c.e) {
+                    plan::spectrum_apply(p, tables, *c.e, r.p, f.p, f.n, spec[unsigned(fp[q].stored)], st.p, st.n,
+                                         spectrum_mode::linear);
+                    r.n = f.n + st.n, r.e2 = fp[q].e2, r.neg = fp[q].neg;
+                    trim(r);
+                } else {
+                    c.need_scratch(p.apply_bytes);
+                    r.n = f.n + st.n;
+                }
+                continue;
+            }
+            // a product plus an operand (hyper's T)
+            const auto mk2 = c.save();
+            value t{};
+            t.p = c.take(f.n + st.n + 1);
+            if (c.e) {
+                plan::spectrum_apply(p, tables, *c.e, t.p, f.p, f.n, spec[unsigned(fp[q].stored)], st.p, st.n,
+                                     spectrum_mode::linear);
+                t.n = f.n + st.n, t.e2 = fp[q].e2, t.neg = fp[q].neg;
+                trim(t);
+                add(*outs[x], t, val(mo.plus));
+            } else
+                c.need_scratch(p.apply_bytes), outs[x]->n = std::max(f.n + st.n, val(mo.plus).n) + 2;
+            c.restore(mk2);
+        }
+        c.restore(mk);
+        return true;
+    }
+    // NTT48: one Flat two-term plan of fresh sides of A + 1 limbs (a dot's carry) and stored sides of Bn
+    ntt48_plan q{};
+    {
+        const unsigned w = std::min(c.width, 8u);
+        uint64_t best = UINT64_MAX;
+        for (unsigned np = 4; np <= 10; ++np) {
+            ntt48_plan t{};
+            if (!plan::ntt48_query_mac(A + 1, Bn, np, t, w).ok()) continue;
+            const uint64_t cost = plan::ntt48_flat_cost(t, w);
+            if (cost < best) best = cost, q = t;
+        }
+        if (best == UINT64_MAX) {
+            c.restore(mk);
+            return false;
+        }
+    }
+    const team_view tv = c.e ? team_part(c.e->team, 0, std::min<unsigned>(q.width > 1 ? q.width : 1,
+                                                                            c.e->team.t ? c.e->team.width : 1))
+                             : team_view{};
+    const void *tables = nullptr;
+    {
+        limb *tb = c.take((q.table_bytes + 7) / 8);
+        if (c.e) {
+            frame tf(tb, q.table_bytes);
+            tables = plan::ntt48_prepare(q, tf, tv);
+        }
+    }
+    void *work = nullptr;
+    if (c.e) work = c.e->stack.take(q.work_bytes, std::max<uint64_t>(q.work_alignment, 64));
+    else c.at += q.work_bytes + std::max<uint64_t>(q.work_alignment, 64), c.peak = std::max(c.peak, c.at);
+    const uint64_t qa = q.an, qb = q.bn;   // A + 1, Bn
+    void *spec[6] = {};
+    {
+        void *st[4];
+        const limb *src[4];
+        unsigned count = 0;
+        const auto mk2 = c.save();
+        for (unsigned o = 0; o < 6; ++o) {
+            if (!stored[o]) continue;
+            spec[o] = c.take((plan::ntt48_spectrum_bytes(q) + 7) / 8);
+            st[count] = spec[o];
+            limb *pad = c.take(qb);   // the stored side at the plan's bn limbs
+            if (c.e) {
+                std::memset(pad, 0, qb * 8);
+                std::memcpy(pad, val(operand(o)).p, val(operand(o)).n * 8);
+            }
+            src[count++] = pad;
+        }
+        if (c.e) plan::ntt48_forward_n(q, tables, st, src, count, work, tv);
+        // the padded copies are dead now, but the spectra above them are not: keep the takes (LIFO frame)
+        (void)mk2;
+    }
+    for (unsigned x = 0; x < 3; ++x) {
+        if (!(need >> x & 1)) continue;
+        const merge_output &mo = m.out[x];
+        const auto mk2 = c.save();
+        limb *r = c.take(std::max(rn, qa + qb));
+        if (mo.prod[1] >= 0) {
+            const unsigned q0 = unsigned(mo.prod[0]), q1 = unsigned(mo.prod[1]);
+            const bool opposite = fp[q0].neg != fp[q1].neg;
+            limb *a0 = fresh_side(q0, qa, false), *a1 = fresh_side(q1, qa, opposite);
+            if (c.e) {
+                plan::ntt48_mac(q, tables, r, a0, spec[unsigned(fp[q0].stored)], a1, spec[unsigned(fp[q1].stored)], work, tv);
+                if (rn > qa + qb) std::memset(r + qa + qb, 0, (rn - qa - qb) * 8);
+                finish_dot(x, r, opposite);
+            }
+        } else {
+            const unsigned qq = unsigned(mo.prod[0]);
+            limb *a = c.take(qa);
+            if (c.e) {
+                std::memset(a, 0, qa * 8);
+                std::memcpy(a, val(fp[qq].fresh).p, val(fp[qq].fresh).n * 8);
+                plan::ntt48_apply(q, tables, r, a, spec[unsigned(fp[qq].stored)], work, tv);
+                if (mo.plus == operand::none) {
+                    store_result(*outs[x], r, qa + qb, fp[qq].e2, fp[qq].neg);
+                } else {
+                    value t{};
+                    t.p = r, t.n = qa + qb, t.e2 = fp[qq].e2, t.neg = fp[qq].neg;
+                    trim(t);
+                    // the sum into the output (its room holds it; r is apart)
+                    add(*outs[x], t, val(mo.plus));
+                }
+            } else
+                outs[x]->n = qa + qb;
+        }
+        c.restore(mk2);
+    }
+    c.restore(mk);
+    return true;
+}
+
+// out (need) = L o R for L = [a, mid), R = [mid, b)
+void merge(ctx &c, const node_value &L, const node_value &R, uint64_t a, uint64_t mid, uint64_t b, unsigned need,
+           node_value &out) noexcept {
+    const merge_program &m = c.prog;
+    const uint64_t len_r = b - mid;
+    if (c.e) {
+        if (merge_fused(c, L, R, a, mid, b, need, out)) return;
+    } else {   // the account: the fused merge and the products both (a run falls back on a zero operand)
+        const auto mk = c.save();
+        node_value o2 = out;
+        merge_fused(c, L, R, a, mid, b, need, o2);
+        c.restore(mk);
+    }
     value *outs[3] = {&out.t, &out.d, &out.u};
     for (unsigned x = 0; x < 3; ++x) {
         if (!(need >> x & 1)) continue;
@@ -303,7 +641,7 @@ void batch(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out) noexc
     unsigned cur = 0;
     for (uint64_t k = a + 1; k < b; ++k) {
         leaf_of(k, one);
-        merge(c, acc[cur], one, 1, k + 1 == b ? need : full, acc[cur ^ 1]);
+        merge(c, acc[cur], one, a, k, k + 1, k + 1 == b ? need : full, acc[cur ^ 1]);
         cur ^= 1;
     }
     if (c.e)
@@ -333,29 +671,29 @@ void node(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out) noexce
     if (nr & need_u) R.u = room_value(c, part::u, m, b);
     node(c, a, m, nl, L);
     node(c, m, b, nr, R);
-    merge(c, L, R, b - m, need, out);
+    merge(c, L, R, a, m, b, need, out);
     c.restore(mk);
 }
 
 }  // namespace
 
 uint64_t series_exact_room(const series_facts &F, part x, uint64_t a, uint64_t b) noexcept {
-    return series_bits(F, x, a, b) / 64 + 4;
+    return (series_bits(F, x, a, b) - series_twos(F, x, a, b)) / 64 + 4;
 }
 
 uint64_t series_exact_bytes(const series_facts &F, uint64_t a, uint64_t b, unsigned need, uint64_t leaf,
-                            unsigned width) noexcept {
+                            unsigned width, merge_route route) noexcept {
     ctx c{F, merge_program_of(F.kind), std::max<uint64_t>(leaf, 1), nullptr};
-    c.width = std::max(width, 1u);
+    c.width = std::max(width, 1u), c.route = route;
     node_value out{};
     node(c, a, b, need, out);
     return c.peak + 64;
 }
 
 void series_exact(const series_facts &F, uint64_t a, uint64_t b, unsigned need, uint64_t leaf, const exec &e,
-                  node_value &out) noexcept {
+                  node_value &out, merge_route route) noexcept {
     ctx c{F, merge_program_of(F.kind), std::max<uint64_t>(leaf, 1), &e};
-    c.width = e.team.t ? e.team.width : 1;
+    c.width = e.team.t ? e.team.width : 1, c.route = route;
     frame_scope scope(e.stack);
     node(c, a, b, need, out);
 }

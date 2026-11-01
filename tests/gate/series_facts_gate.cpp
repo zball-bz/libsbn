@@ -110,6 +110,21 @@ int main() {
                              (unsigned long long)a, (unsigned long long)b, n.T.bits(), (unsigned long long)bt, n.D.bits(),
                              (unsigned long long)bd, n.U.bits(), (unsigned long long)bu);
             cap_ok = cap_ok && ok;
+            {   // the exponents of two: exact for D and U
+                auto ctz = [](const big &v) {
+                    uint64_t z = 0;
+                    for (uint64_t w : v.w) {
+                        if (w) return z + uint64_t(__builtin_ctzll(w));
+                        z += 64;
+                    }
+                    return z;
+                };
+                const bool tok = ctz(n.D) == series_twos(F, part::d, a, b) &&
+                                 (F.kind != recipe::common || ctz(n.U) == series_twos(F, part::u, a, b));
+                if (!tok) std::fprintf(stderr, "twos [%llu, %llu): D %llu / %llu\n", (unsigned long long)a, (unsigned long long)b,
+                                       (unsigned long long)ctz(n.D), (unsigned long long)series_twos(F, part::d, a, b));
+                cap_ok = cap_ok && tok;
+            }
             worst_slack = std::max(worst_slack, double(bd - n.D.bits()) / double(n.D.bits() + 64));
             if (F.kind != recipe::binary) {   // attenuation of [begin, b) against the exact node from begin
                 const node r = exact(F, F.term.begin, b);

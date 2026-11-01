@@ -48,6 +48,11 @@ status series_analyze(const series_term &, series_facts &) noexcept;
 // An upper bound of the bit length of part x of the node [a, b), begin <= a < b < 2^62 (exact integer arithmetic).
 uint64_t series_bits(const series_facts &, part x, uint64_t a, uint64_t b) noexcept;
 
+// The exponent of two of part x of the node [a, b): exact for D and U (sums of 2-adic valuations of their leaves:
+// per linear factor a closed form over the residue classes mod 2^t); a lower bound (0) for T, whose sums can cancel
+// any number of low bits. A value's mantissa then has at most series_bits - series_twos bits.
+uint64_t series_twos(const series_facts &, part x, uint64_t a, uint64_t b) noexcept;
+
 // A lower bound of -log2 |U(begin, a) / D(begin, a)| for a >= begin (common, hyper; 0 at begin): an error e at a node
 // starting at a moves the sum by at most e 2^-attenuation(a) / D of the node. Binary: stride a - shift (its terms'
 // scale from a on).

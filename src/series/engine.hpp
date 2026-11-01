@@ -13,13 +13,29 @@
 
 namespace sbn4::series {
 
+// How a merge runs its products (bsplit.md section 4.3):
+//   products: each product by sbn4::mul (8 forwards and 4 inverses for common in transform terms);
+//   pq16, ntt48: on one transform for the whole merge: every operand two of the needed products read stored once (the
+//     shared spectra: common's D_R and U_L, hyper's D_R, binary's D_R and D_L), the other products' fresh sides
+//     transformed in their applications, an output that sums two products (common's and binary's T) one two-term dot
+//     with one inverse (6 forwards and 3 inverses for common). Opposite signs by the complement of one fresh side
+//     (a' = B^m - 1 - a, then a linear correction), unequal exponents of two by shifting the higher product's fresh
+//     side (the stored sides never change, so they stay shared). PQ16: spectrum_dot and spectrum_apply on one shape;
+//     NTT48: one Flat two-term plan (ntt48_mac, ntt48_apply on its spectra). A merge the route cannot run (sizes outside
+//     the transform's range, a zero operand) runs its products.
+//   automatic: by the merge's size (ring = fresh + stored limbs): products below series_pq16_min, PQ16 to
+//     series_pq16_max, NTT48 above where its Flat plan runs. A forced pq16 or ntt48 route names the transform of the
+//     merges from series_pq16_min (pq16: to series_pq16_max, the rings its dots are run to); smaller ones run products.
+enum class merge_route : uint8_t { automatic = 0, products = 1, pq16 = 2, ntt48 = 3 };
+inline constexpr uint64_t series_pq16_min = 1536, series_pq16_max = 98304;
+
 // The limbs a value of part x of [a, b) can need (series_bits plus the alignment slack of a sum).
 uint64_t series_exact_room(const series_facts &, part x, uint64_t a, uint64_t b) noexcept;
 // The frame series_exact takes from e.stack at most (the parts in need of [a, b), products on up to width ranks).
 uint64_t series_exact_bytes(const series_facts &, uint64_t a, uint64_t b, unsigned need, uint64_t leaf,
-                            unsigned width = 1) noexcept;
+                            unsigned width = 1, merge_route route = merge_route::automatic) noexcept;
 // out.t / .d / .u (as need says; their p with room, the rest untouched) = the node [a, b) (begin <= a < b).
 void series_exact(const series_facts &, uint64_t a, uint64_t b, unsigned need, uint64_t leaf, const exec &e,
-                  node_value &out) noexcept;
+                  node_value &out, merge_route route = merge_route::automatic) noexcept;
 
 }  // namespace sbn4::series

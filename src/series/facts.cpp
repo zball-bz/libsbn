@@ -401,6 +401,53 @@ uint64_t series_bits(const series_facts &F, part x, uint64_t a, uint64_t b) noex
     return bp + around + scale + ceil_log2(len);
 }
 
+namespace {
+// sum_{k in [a, b)} v2(alpha k + beta) of a factor >= 1 on the range (values below 2^127)
+uint64_t twos_sum(const linear_factor &f, uint64_t a, uint64_t b) noexcept {
+    const unsigned s = unsigned(__builtin_ctzll(f.alpha));
+    const uint64_t odd = f.alpha >> s, len = b - a;
+    uint64_t sum = 0;
+    i128 beta = f.beta;
+    if (s) {   // alpha = 2^s odd: v2(beta) < s gives v2(beta) at every k, else s + v2(odd k + beta / 2^s)
+        const unsigned vb = beta == 0 ? 128 : unsigned(__builtin_ctzll(uint64_t(beta < 0 ? -beta : beta)));
+        if (vb < s) return uint64_t(vb) * len;
+        sum = uint64_t(s) * len;
+        beta /= i128(1) << s;   // exact
+    }
+    // odd k + beta = 0 mod 2^t exactly for k = -beta / odd mod 2^t: one class mod 2^t for every t
+    u128 inv = sieve::binvert(odd);
+    inv *= 2 - u128(odd) * inv;   // the inverse mod 2^128
+    const u128 r_full = u128(-beta) * inv;
+    const u128 top = u128(odd) * (b - 1) + (beta > 0 ? u128(beta) : 0);   // the largest value
+    for (unsigned t = 1; t < 128; ++t) {
+        const u128 mod = u128(1) << t, mask = mod - 1;
+        if (mod > top) break;
+        const u128 r = r_full & mask;
+        auto upto = [&](u128 x) { return (x >> t) + ((x & mask) > r ? 1 : 0); };   // #{k < x: k = r mod 2^t}
+        sum += uint64_t(upto(b) - upto(a));
+    }
+    return sum;
+}
+uint64_t product_twos(const product &x, unsigned twos_c, uint64_t a, uint64_t b) noexcept {
+    uint64_t s = uint64_t(twos_c) * (b - a);
+    for (unsigned i = 0; i < x.nf; ++i) s += x.f[i].power * twos_sum(x.f[i], a, b);
+    return s;
+}
+}  // namespace
+
+uint64_t series_twos(const series_facts &F, part x, uint64_t a, uint64_t b) noexcept {
+    const series_term &t = F.term;
+    if (a >= b || x == part::t) return 0;
+    if (x == part::u && F.kind != recipe::common) return 0;
+    uint64_t s = 0;
+    if (t.first.present && a == t.begin) {
+        s = unsigned(__builtin_ctzll(x == part::d ? t.first.d : t.first.u));
+        ++a;
+        if (a >= b) return s;
+    }
+    return s + (x == part::d ? product_twos(t.Q, F.twos_cq, a, b) : product_twos(t.R, F.twos_cr, a, b));
+}
+
 double series_attenuation(const series_facts &F, uint64_t a) noexcept {
     const series_term &t = F.term;
     if (F.kind == recipe::binary) return double(t.stride) * double(a) - double(t.shift);
