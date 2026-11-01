@@ -73,6 +73,16 @@ status ntt48_query_candidate(size_t an, size_t bn, bool square, unsigned np, boo
 status ntt48_query_fold(size_t an, size_t bn, bool square, unsigned np, ntt48_plan &) noexcept;
 inline size_t ntt48_ring_limbs(const ntt48_plan &p) noexcept { return (size_t(1) << p.row_log) * p.trunk_bits / 8; }
 
+// A Flat plan's cost (a ring's or a linear product's, 2^row_log slots per prime): its transform work np 2^r r (r =
+// row_log) times the prime count's unit cost on one rank (CRT and codecs grow with np; ns / 1000 per unit,
+// bench/runs/2026-10-30_divmt/rings1.tsv: 2.04-2.26 to 8 primes, 2.43-2.45 for 9 and 10), over the ranks a team gives
+// it (whole primes per rank: np / ceil(np / width)).
+inline constexpr uint16_t ntt48_flat_unit[11] = {0, 0, 0, 0, 226, 204, 213, 218, 222, 245, 243};
+inline uint64_t ntt48_flat_cost(const ntt48_plan &q, unsigned threads) noexcept {
+    const unsigned np = q.np, w = threads >= 2 ? threads : 1, rounds = (np + w - 1) / w;
+    return (uint64_t(q.row_log) * ntt48_flat_unit[np] * rounds) << q.row_log;   // np 2^r r unit / (np / rounds)
+}
+
 // The middle product's ring (docs/design/mulmid.md): the smallest Flat ring of np primes with c >= min_ring limbs
 // (min_ring >= an, bn): P mod (2^(64c) - 1) at full length, on `width` team ranks (whole primes per rank, then the emit
 // chunks; 1: the caller alone). Unsupported when none fits (the CRT bound of np primes for these operands, or the Flat
@@ -121,14 +131,33 @@ void ntt48_forward(const ntt48_plan &, const void *tables, void *storage, const 
                    team_view team = {}) noexcept;
 void ntt48_apply(const ntt48_plan &, const void *tables, core::limb *r, const core::limb *a, const void *storage,
                  void *work, team_view team = {}) noexcept;
+// count (1 .. ntt48_forward_max) short sides at once, b[j] into storage[j], each bit-identical to ntt48_forward's; a
+// Flat plan on a team: its ranks claim the count x np (prime, side) forwards (no idle ranks between one side's rounds of
+// primes and the next's). Work as one forward's.
+inline constexpr unsigned ntt48_forward_max = 4;
+void ntt48_forward_n(const ntt48_plan &, const void *tables, void *const *storage, const core::limb *const *b,
+                     unsigned count, void *work, team_view team = {}) noexcept;
 
 // The two-term dot (libsbn v3's MAC2, the Flat recipe's fourth kind): a linear Flat plan of np primes whose CRT range
-// holds twice the product's terms (the widest such trunk), on the caller alone. Unsupported where none fits.
-status ntt48_query_mac(size_t an, size_t bn, unsigned np, ntt48_plan &) noexcept;
+// holds twice the product's terms (the widest such trunk); width > 1: on up to that many ranks of a team (each rank
+// a work span; the primes' products, then the emit's chunks, claimed by the ranks as a Flat product's on a team).
+// Unsupported where none fits.
+status ntt48_query_mac(size_t an, size_t bn, unsigned np, ntt48_plan &, unsigned width = 1) noexcept;
+// The same on the Flat ring of the smallest 2^l slots with c >= min_ring limbs (min_ring >= an, bn):
+// (a0 b0 + a1 b1) mod (2^(64c) - 1).
+status ntt48_query_mac_ring(size_t an, size_t bn, size_t min_ring, unsigned np, ntt48_plan &, unsigned width = 1) noexcept;
 // r[0 .. an + bn) = a0 b0 + a1 b1 for the stored spectra s0, s1 of b0, b1 (ntt48_forward of this plan, bn limbs) and
-// a0, a1 of an limbs; the sum below B^(an + bn). Per prime both pointwise products summed, one inverse, one emit. r
-// 64-byte aligned, disjoint from the operands and the work; work as an execution's.
+// a0, a1 of an limbs; the sum below B^(an + bn). A ring plan's r: c = ntt48_ring_limbs limbs, the sum mod B^c - 1 (not
+// necessarily canonical). Per prime both pointwise products summed, one inverse, one emit. r 64-byte aligned, disjoint
+// from the operands and the work; work as an execution's.
 void ntt48_mac(const ntt48_plan &, const void *tables, core::limb *r, const core::limb *a0, const void *s0,
-               const core::limb *a1, const void *s1, void *work) noexcept;
+               const core::limb *a1, const void *s1, void *work, team_view team = {}) noexcept;
+// ntt48_forward_n of the count sides, then ntt48_mac(r, a0, storage[j0], a1, storage[j1]): the same results. On a team
+// in one region: a free rank takes the dot's next prime product once both its sides' forwards of that prime are stored,
+// else the next forward (the dot's sides first), so the products' rounds of 9 or 10 primes on 8 ranks fill with the
+// other forwards; then the emit. No memory more than the forwards' and the dot's.
+void ntt48_forward_mac(const ntt48_plan &, const void *tables, void *const *storage, const core::limb *const *b,
+                       unsigned count, core::limb *r, const core::limb *a0, unsigned j0, const core::limb *a1,
+                       unsigned j1, void *work, team_view team = {}) noexcept;
 
 }  // namespace sbn4::plan

@@ -1,0 +1,7 @@
+quiet after 10 s
+gcd-v4-1031k-mt-ext try 1: 6198f75c-2206-4542-bfe8-7871ae4c85c9 ok (hygiene: ok)
+gcd-v4-1031k-mt-ext try 1: 7af3ea68-b31d-41b4-b1db-f734f083c4e9 ok (hygiene: ok)
+quiet after 10 s
+gcd-libsbn-pinned-mt-ext try 1: 53c5d53f-d09a-4f7b-9b0b-25c50d0b6479 ok (hygiene: busy on a timing cpu at start: herdr 10%)
+gcd-libsbn-pinned-mt-ext try 1: 3d2f0ff4-699a-49bb-80f1-3f4676bcd03d ok (hygiene: ok)
+== all done

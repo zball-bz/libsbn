@@ -1,0 +1,13 @@
+quiet after 10 s
+exgcd-v4-1101l-mt-ext try 1: 9cb9cbfc-b5c2-4bd5-9f3b-6b25e26f6a01 ok (hygiene: busy on a timing cpu at start: claude 10%; busy on a timing cpu at start: herdr 10%; busy on a timing cpu at start: tailscaled 10%)
+exgcd-v4-1101l-mt-ext try 1: 6babdaf3-2f84-4750-9e46-4f3724265169 ok (hygiene: ok)
+quiet after 13 s
+exgcd-libsbn-pinned-mt-ext try 1: 8694fdf9-00a3-47dd-ac60-232cefd4931b ok (hygiene: ok)
+exgcd-libsbn-pinned-mt-ext try 1: 008aaba4-abd5-433f-982e-fa7369409481 ok (hygiene: ok)
+quiet after 10 s
+jacobi-v4-1101l-mt-ext try 1: b7321227-048f-42d2-ac85-b850d1f9282e ok (hygiene: busy on a timing cpu at start: t3code 10%)
+jacobi-v4-1101l-mt-ext try 1: 4249a728-eb09-4e45-97ae-6dbf091abd0e ok (hygiene: ok)
+quiet after 10 s
+jacobi-libsbn-pinned-mt-ext try 1: 3e9047b2-6f71-4148-8a8f-ae57a3ab8f65 ok (hygiene: busy on a timing cpu at start: claude 19%)
+jacobi-libsbn-pinned-mt-ext try 1: b1d8a625-4e03-40e0-b8c3-382dde4472d6 ok (hygiene: ok)
+== all done

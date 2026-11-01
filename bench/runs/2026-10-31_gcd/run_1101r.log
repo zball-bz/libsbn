@@ -1,0 +1,5 @@
+quiet after 5 s
+gcd-v4-1101p-again try 1: 0daac332-d4b8-4563-a6e1-f5b3a5743bef ok (hygiene: p1 334 involuntary context switches; p2 265 involuntary context switches; p3 271 involuntary context switches; p4 301 involuntary context switches; p5 )
+quiet after 10 s
+exgcd-v4-1101p-mt-again try 1: ee4f6c6b-985b-4fee-a658-e2639582ed55 ok (hygiene: busy on a timing cpu at start: t3code 10%)
+== all done

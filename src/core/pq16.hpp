@@ -110,6 +110,22 @@ bool pq16_dot_ring_admits(pq16_shape, size_t an, size_t bn) noexcept;
 size_t pq16_dot_scratch_bytes(pq16_shape, bool consume = false) noexcept;
 void pq16_dot(limb *r, size_t rn, void *a0, const void *b0, void *a1, const void *b1, size_t terms, bool ring,
               bool consume, const pq16::Tables &, void *scratch, size_t scratch_bytes) noexcept;
+// The rows of a 2 x 2 matrix product by dots (rows 1 or 2; cols 2, or 1: a matrix times a vector): r[i][j] = a[i][0]
+// b[0][j] + a[i][1] b[1][j] for i < rows, j < cols, each as pq16_dot of those two pairs (terms, ring the same; one
+// admission covers them all) consuming a[i][j] (cols 1: a[i][0]; a[i][1] unchanged), b unchanged; the pointwise of all
+// of them in one pass (each input's frequency group read once, libsbn v3's FFT matrix episode), then each one's inverse
+// and emit. Scratch of pq16_dot_scratch_bytes(s, true).
+void pq16_dot_rows(limb *const r[2][2], size_t rn, void *const a[2][2], const void *const b[2][2], unsigned rows,
+                   unsigned cols, size_t terms, bool ring, const pq16::Tables &, void *scratch,
+                   size_t scratch_bytes) noexcept;
+// The two parts of pq16_dot_rows, for a team: the pointwise of the rows (each D_ij over a[i][j], its inverse leaves
+// done; rows of different calls may run at once; part of parts: that share of the spectrum's frequencies, the parts
+// at once), then the tail of each D_ij (the rest of the inverse and the emit into r, rn limbs or the ring's; scratch of
+// pq16_dot_scratch_bytes(s, true); tails of different spectra at once).
+void pq16_dot_rows_pointwise(void *const a[2][2], const void *const b[2][2], unsigned rows, unsigned cols,
+                             const pq16::Tables &, unsigned part = 0, unsigned parts = 1) noexcept;
+void pq16_dot_tail(limb *r, size_t rn, void *a, size_t terms, bool ring, const pq16::Tables &, void *scratch,
+                   size_t scratch_bytes) noexcept;
 
 
 // v3's candidate search over digit widths, radices and recipes (about 64 shapes priced by

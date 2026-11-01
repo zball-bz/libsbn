@@ -1,0 +1,10 @@
+quiet after 10 s
+gcd-v4-1101l-mt try 1: 6e7418ff-5159-482c-846e-a50a83847344 ok (hygiene: ok)
+gcd-v4-1101l-mt try 1: 083921d5-7644-4307-90de-13d358b5516e ok (hygiene: busy on a timing cpu at start: t3code 10%)
+quiet after 10 s
+exgcd-v4-1101l-mt try 1: 62256ab6-89da-40c6-9fa3-0d1f19e8189a ok (hygiene: ok)
+exgcd-v4-1101l-mt try 1: ed72e906-8702-4b81-9c62-35b56b032878 ok (hygiene: ok)
+quiet after 10 s
+jacobi-v4-1101l-mt try 1: c03a5dd8-6c27-4af5-911e-cdb6160594e0 ok (hygiene: busy on a timing cpu at start: herdr 10%)
+jacobi-v4-1101l-mt try 1: 4ca88779-76f3-493f-b35a-7ca7e989308c ok (hygiene: ok)
+== all done

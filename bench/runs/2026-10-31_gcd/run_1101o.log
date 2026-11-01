@@ -1,0 +1,16 @@
+quiet after 5 s
+gcd-v4-1101n try 1: 5f19ceef-c641-4b59-874a-5b8d52e7d1c0 ok (hygiene: p1 1148 involuntary context switches; p2 939 involuntary context switches; p3 411 involuntary context switches; p4 457 involuntary context switches; p5)
+quiet after 5 s
+exgcd-v4-1101n try 1: 812d24d9-dec7-4082-95cb-080835b99688 ok (hygiene: p1 325 involuntary context switches; p2 333 involuntary context switches; p3 315 involuntary context switches)
+quiet after 5 s
+jacobi-v4-1101n try 1: c81f8d0d-6472-43f1-b9b2-f0288fb50fac ok (hygiene: p1 290 involuntary context switches; p2 281 involuntary context switches; p3 633 involuntary context switches)
+quiet after 10 s
+gcd-v4-1101n-mt try 1: 4960f5cd-160d-4a20-9e3b-100a055944d2 ok (hygiene: ok)
+gcd-v4-1101n-mt try 1: 0250d557-8e92-4a1f-bba6-54d0e607e02d ok (hygiene: ok)
+quiet after 10 s
+exgcd-v4-1101n-mt try 1: 8715db84-b92e-41b7-ab55-024345dacb1e ok (hygiene: ok)
+exgcd-v4-1101n-mt try 1: aedf7b44-90f3-4e21-bcc8-6d10066cce9c ok (hygiene: p9 997 involuntary context switches (8 threads))
+quiet after 10 s
+jacobi-v4-1101n-mt try 1: aeb7ab82-a035-49ee-a72b-afa48ee01496 ok (hygiene: ok)
+jacobi-v4-1101n-mt try 1: b246e8d7-5fe0-45fa-a5f3-ed5e7d359bb1 ok (hygiene: ok)
+== all done

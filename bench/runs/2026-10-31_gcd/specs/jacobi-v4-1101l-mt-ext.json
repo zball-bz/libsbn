@@ -1,0 +1,116 @@
+{
+  "name": "jacobi-v4-1101l-mt-ext",
+  "operations": [
+    "jacobi"
+  ],
+  "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_gcd_v4",
+  "impls": {
+    "v4.jacobi": {
+      "lib": "libsbn",
+      "ver": "v4-1101l",
+      "code": "fc4543ca41effa5e",
+      "desc": "libsbn v4, branch gcd-mt 62f2301f (code fc4543ca41effa5e): sbn4::jacobi; v4-1031k + the leaves' matrix on a second rank (the caller's heads and rows, the matrix's compositions from a queue), NTT48's two-term dots on up to 8 ranks of the team (primes, then emit chunks) instead of 2-4 tasks",
+      "arena": false,
+      "min": 4096,
+      "max": 1048576,
+      "model": [
+        [
+          1,
+          5e-08
+        ],
+        [
+          1024,
+          0.0004
+        ],
+        [
+          16384,
+          0.011
+        ],
+        [
+          65536,
+          0.052
+        ],
+        [
+          262144,
+          0.28
+        ],
+        [
+          1048576,
+          1.4
+        ]
+      ]
+    }
+  },
+  "modes": [
+    {
+      "mode": "fresh-w16",
+      "protocol": "fresh_operation",
+      "workers": 16,
+      "cpuset": "w16",
+      "impls": [
+        "v4.jacobi"
+      ]
+    },
+    {
+      "mode": "fresh-w8",
+      "protocol": "fresh_operation",
+      "workers": 8,
+      "cpuset": "w8",
+      "impls": [
+        "v4.jacobi"
+      ]
+    }
+  ],
+  "grid": {
+    "min": 273750,
+    "max": 1048576,
+    "octave_steps": 16,
+    "points": [
+      273750,
+      285870,
+      298527,
+      311744,
+      325546,
+      339959,
+      355010,
+      370728,
+      387141,
+      404281,
+      422180,
+      440872,
+      460391,
+      480774,
+      502060,
+      524288,
+      547500,
+      571740,
+      597053,
+      623487,
+      651091,
+      679917,
+      710020,
+      741455,
+      774282,
+      808563,
+      844361,
+      881744,
+      920782,
+      961548,
+      1004120,
+      1048576
+    ]
+  },
+  "repeats": 3,
+  "harness": "perfrun-v2",
+  "seed": 20261017,
+  "budget_s": 2400,
+  "method_key": "jacobi-v4-1101l-mt-ext",
+  "method_budget_s": 2400,
+  "tags": [
+    "v4-gcd"
+  ],
+  "oracle": "residue",
+  "point_procs": 3,
+  "layouts": 8,
+  "driver_cpus_env": true
+}

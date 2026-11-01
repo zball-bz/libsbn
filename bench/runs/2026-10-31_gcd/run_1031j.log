@@ -1,0 +1,7 @@
+quiet after 15 s
+gcd-v4-1031j try 1: 20f19200-3a6e-42f0-9c82-b8ded7b6e12b ok (hygiene: p1 250 involuntary context switches; p2 264 involuntary context switches; p3 279 involuntary context switches; p4 302 involuntary context switches; p5 333 involuntary context switches; p6 280 involuntary context switches; p7 274 involuntary context switches; p8 305 involuntary context switches; p9 299 involuntary context switches; p10 332 involuntary context switches; p11 269 involuntary context switches; p12 287 involuntary context switches; p13 290 involuntary context switches; p14 312 involuntary context switches; p15 343 involuntary context switches)
+quiet after 15 s
+exgcd-v4-1031j try 1: 642cf441-032d-4a44-8d3d-e72b6e204632 ok (hygiene: p1 283 involuntary context switches; p2 282 involuntary context switches; p3 288 involuntary context switches)
+quiet after 15 s
+jacobi-v4-1031j try 1: f558a878-661e-4089-9e18-f1b89c7529a3 ok (hygiene: p1 252 involuntary context switches; p2 256 involuntary context switches; p3 258 involuntary context switches)
+== all done

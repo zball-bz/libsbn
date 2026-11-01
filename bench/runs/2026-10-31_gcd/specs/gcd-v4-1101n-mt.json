@@ -1,0 +1,82 @@
+{
+  "name": "gcd-v4-1101n-mt",
+  "operations": [
+    "gcd"
+  ],
+  "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_gcd_v4",
+  "impls": {
+    "v4.gcd": {
+      "lib": "libsbn",
+      "ver": "v4-1101n",
+      "code": "e98d0ae6a4ea53a2",
+      "desc": "libsbn v4, branch gcd-mt c6a6c3f4 (code e98d0ae6a4ea53a2): sbn4::gcd; v4-1101m + the NTT48 applications' room for the usual reduced pair (nn <= 3n/4 + n/64), by pieces beyond it, no padded copies (W1 1M quote 144 -> 94 MB); ring plans on teams by ceil(primes / ranks)",
+      "arena": false,
+      "min": 4096,
+      "max": 1048576,
+      "model": [
+        [
+          1,
+          5e-08
+        ],
+        [
+          1024,
+          0.0004
+        ],
+        [
+          16384,
+          0.011
+        ],
+        [
+          65536,
+          0.052
+        ],
+        [
+          262144,
+          0.28
+        ],
+        [
+          1048576,
+          1.4
+        ]
+      ]
+    }
+  },
+  "modes": [
+    {
+      "mode": "fresh-w16",
+      "protocol": "fresh_operation",
+      "workers": 16,
+      "cpuset": "w16",
+      "impls": [
+        "v4.gcd"
+      ]
+    },
+    {
+      "mode": "fresh-w8",
+      "protocol": "fresh_operation",
+      "workers": 8,
+      "cpuset": "w8",
+      "impls": [
+        "v4.gcd"
+      ]
+    }
+  ],
+  "grid": {
+    "min": 98304,
+    "max": 1048576,
+    "octave_steps": 16
+  },
+  "repeats": 3,
+  "harness": "perfrun-v2",
+  "seed": 20261017,
+  "budget_s": 2400,
+  "method_key": "gcd-v4-1101n-mt",
+  "method_budget_s": 2400,
+  "tags": [
+    "v4-gcd"
+  ],
+  "oracle": "residue",
+  "point_procs": 3,
+  "layouts": 8,
+  "driver_cpus_env": true
+}

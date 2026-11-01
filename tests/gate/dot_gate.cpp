@@ -8,13 +8,19 @@
 // sweep admits it, a full-ring a by b of half the ring (or the range's end) and a third, against the products folded
 // mod B^c - 1, both modes; spectrum_query_dot_ring over a sweep. NTT48's two-term dot (ntt48_mac): each prime count's
 // plan over the GCD's top shapes, the b's with a zero top limb (the sum below B^(an + bn)), all ones and random,
-// against two products and an addition; the stored spectra unchanged.
+// against two products and an addition; the stored spectra unchanged; both sides stored at once (ntt48_forward_n;
+// on the team also three) bit-identical to one forward each, and with the dot at once (ntt48_forward_mac) the same
+// dot; on its rings (ntt48_query_mac_ring: the GCD's
+// application, a folded pair by matrix entries) against the sum folded mod B^c - 1. A matrix product's rows
+// (spectrum_dot_rows_pointwise by shares of the frequencies, then each entry's spectrum_dot_tail) on the 2:1 shapes.
 #include "api/mul.hpp"
 #include "core/pq16.hpp"
 #include "gen/pq16_envelope.hpp"
 #include "plan/spectrum.hpp"
 #include "support/gate.hpp"
+#include "team/team.hpp"
 #include <algorithm>
+#include <sched.h>
 #include <cstring>
 #include <sys/mman.h>
 #include <utility>
@@ -87,6 +93,70 @@ static void run(const spectrum_plan &p, size_t an, size_t bn, bool ones) {
     ++sums;
 }
 
+// x0 y0 + x1 y1 (an + bn + 1 limbs) by two library products and an addition.
+static vec dot_of(const vec &x0, const vec &y0, const vec &x1, const vec &y1) {
+    vec ref = product(x0, y0), t = product(x1, y1);
+    ref.push_back(0);
+    t.push_back(0);
+    limb c = 0;
+    for (size_t i = 0; i < ref.size(); ++i) {
+        const limb x = ref[i] + c;
+        c = x < c;
+        ref[i] = x + t[i];
+        c += ref[i] < x;
+    }
+    return ref;
+}
+
+// A matrix product's rows by their two team parts (spectrum_dot_rows_pointwise, spectrum_dot_tail; the GCD's dot tasks,
+// 2026-11-01): A (2 x 2, an limbs) times B (2 x cols, bn limbs), the pointwise as parts shares of the frequencies one
+// after another (every part's units once), each result's tail in a frame of exactly spectrum_dot_tail_bytes, against
+// two products and an addition per entry.
+static unsigned row_runs = 0;
+static void run_rows(const spectrum_plan &p, size_t an, size_t bn, unsigned cols, unsigned parts) {
+    vec A[2][2], B[2][2];
+    for (unsigned i = 0; i < 2; ++i)
+        for (unsigned j = 0; j < 2; ++j) {
+            A[i][j].resize(an), B[i][j].resize(bn);
+            for (auto &x : A[i][j]) x = R();
+            for (auto &x : B[i][j]) x = R();
+        }
+    frame f(scratch.data(), scratch.size());
+    const void *tables = spectrum_tables(p, f);
+    void *a[2][2]{};
+    const void *b[2][2]{};
+    for (unsigned i = 0; i < 2; ++i)
+        for (unsigned j = 0; j < 2; ++j) {
+            a[i][j] = f.take(p.spectrum_bytes, 64);
+            spectrum_forward(p, tables, exec{f}, a[i][j], A[i][j].data(), an);
+            if (j < cols) {
+                void *x = f.take(p.spectrum_bytes, 64);
+                spectrum_forward(p, tables, exec{f}, x, B[i][j].data(), bn);
+                b[i][j] = x;
+            }
+        }
+    for (unsigned k = 0; k < parts; ++k) spectrum_dot_rows_pointwise(p, tables, a, b, 2, cols, k, parts);
+    const size_t rn = an + bn + 1;
+    const uint64_t bytes = spectrum_dot_tail_bytes(p);
+    CHECK(bytes <= guard_room);
+    vec r[2][2];
+    for (unsigned i = 0; i < 2; ++i)
+        for (unsigned c = 0; c < cols; ++c) {
+            r[i][c].assign(rn + 1, 0x5a5a5a5a5a5a5a5aull);
+            frame g(guard + guard_room - bytes, bytes);
+            spectrum_dot_tail(p, tables, exec{g}, r[i][c].data(), rn, a[i][c], std::min(an, bn));
+            CHECK(g.used() == 0);
+        }
+    for (unsigned i = 0; i < 2; ++i)   // the products after the tails (they take the scratch the spectra are in)
+        for (unsigned c = 0; c < cols; ++c) {
+            const vec ref = dot_of(A[i][0], B[0][c], A[i][1], B[1][c]);
+            CHECK_MSG(std::equal(ref.begin(), ref.end(), r[i][c].begin()) && r[i][c][rn] == 0x5a5a5a5a5a5a5a5aull,
+                      "rows on N %u radix %u recipe %u bits %u%s: %zu x %zu, %u columns, %u parts: entry %u %u", p.nfull,
+                      p.radix, p.recipe, p.bits, p.balanced ? " balanced" : "", an, bn, cols, parts, i, c);
+        }
+    ++row_runs;
+}
+
 // The same on the minus ring: a's of an limbs, b's of bn (r = the sum mod B^c - 1, c the ring's limbs, canonical),
 // copying and consuming.
 static unsigned rings = 0;
@@ -144,7 +214,7 @@ static void run_ring(const spectrum_plan &p, size_t an, size_t bn, bool ones) {
 
 // NTT48's two-term dot on the plan p: a's of p.an limbs, b's of p.bn with a zero top limb, all ones or random.
 static unsigned macs = 0;
-static void run_mac(const ntt48_plan &p, bool ones) {
+static void run_mac(const ntt48_plan &p, bool ones, team_view tv = {}) {
     const size_t an = p.an, bn = p.bn;
     vec a0(an), a1(an), b0(bn), b1(bn);
     for (vec *v : {&a0, &a1, &b0, &b1})
@@ -152,18 +222,57 @@ static void run_mac(const ntt48_plan &p, bool ones) {
     b0[bn - 1] = b1[bn - 1] = 0;
     frame f(scratch.data(), scratch.size());
     frame tf(f.take(p.table_bytes), p.table_bytes);
-    const void *tables = ntt48_prepare(p, tf);
+    const void *tables = ntt48_prepare(p, tf, tv);
     void *work = f.take(p.work_bytes, std::max<uint64_t>(p.work_alignment, 64));
     const size_t sb = ntt48_spectrum_bytes(p);
     CHECK(sb > 0);
-    std::vector<uint8_t> st(2 * sb);
-    ntt48_forward(p, tables, st.data(), b0.data(), work);
-    ntt48_forward(p, tables, st.data() + sb, b1.data(), work);
+    std::vector<uint8_t> st(2 * sb), one(2 * sb);
+    // a Flat spectrum: its planes from the storage's first 64-byte boundary, sb - 64 bytes
+    auto same = [&](const uint8_t *x, const uint8_t *y) {
+        return std::memcmp(x + (-uintptr_t(x) & 63), y + (-uintptr_t(y) & 63), sb - 64) == 0;
+    };
+    {   // both sides at once (ntt48_forward_n; on a team its ranks claim both sides' primes), each side's spectrum
+        // bit-identical to its own forward on the caller; on a team also three sides (b1, b0, b1) at once
+        void *const s2[2] = {st.data(), st.data() + sb};
+        const limb *const in2[2] = {b0.data(), b1.data()};
+        ntt48_forward_n(p, tables, s2, in2, 2, work, tv);
+        ntt48_forward(p, tables, one.data(), b0.data(), work);
+        ntt48_forward(p, tables, one.data() + sb, b1.data(), work);
+        CHECK_MSG(same(st.data(), one.data()) && same(st.data() + sb, one.data() + sb),
+                  "ntt48 forward_n np %u: %zu x %zu, two sides", p.np, an, bn);
+        if (tv.t) {
+            std::vector<uint8_t> s3v(3 * sb);
+            void *const s3[3] = {s3v.data(), s3v.data() + sb, s3v.data() + 2 * sb};
+            const limb *const in3[3] = {b1.data(), b0.data(), b1.data()};
+            ntt48_forward_n(p, tables, s3, in3, 3, work, tv);
+            CHECK_MSG(same(s3v.data(), one.data() + sb) && same(s3v.data() + sb, one.data()) &&
+                          same(s3v.data() + 2 * sb, one.data() + sb),
+                      "ntt48 forward_n np %u: %zu x %zu, three sides on a team", p.np, an, bn);
+        }
+    }
     const std::vector<uint8_t> before = st;
     limb *out = f.take<limb>(an + bn + 1);
     out[an + bn] = 0x5a5a5a5a5a5a5a5aull;
-    ntt48_mac(p, tables, out, a0.data(), st.data(), a1.data(), st.data() + sb, work);
+    ntt48_mac(p, tables, out, a0.data(), st.data(), a1.data(), st.data() + sb, work, tv);
     const vec r(out, out + an + bn + 1);   // out on the scratch the products below take
+    {   // the forwards and the dot at once (ntt48_forward_mac; on a team one region): the dot's and the spectra the
+        // same; on a team also three sides (b1, b0, b1), the dot on the second and the third
+        std::vector<uint8_t> fm(3 * sb);
+        void *const s3[3] = {fm.data(), fm.data() + sb, fm.data() + 2 * sb};
+        const limb *const in2[2] = {b0.data(), b1.data()}, *const in3[3] = {b1.data(), b0.data(), b1.data()};
+        std::memset(out, 0, (an + bn) * sizeof(limb));
+        ntt48_forward_mac(p, tables, s3, in2, 2, out, a0.data(), 0, a1.data(), 1, work, tv);
+        CHECK_MSG(std::equal(r.begin(), r.end(), out) && same(fm.data(), one.data()) &&
+                      same(fm.data() + sb, one.data() + sb),
+                  "ntt48 forward_mac np %u: %zu x %zu, two sides", p.np, an, bn);
+        if (tv.t) {
+            std::memset(out, 0, (an + bn) * sizeof(limb));
+            ntt48_forward_mac(p, tables, s3, in3, 3, out, a0.data(), 1, a1.data(), 2, work, tv);
+            CHECK_MSG(std::equal(r.begin(), r.end(), out) && same(fm.data(), one.data() + sb) &&
+                          same(fm.data() + sb, one.data()) && same(fm.data() + 2 * sb, one.data() + sb),
+                      "ntt48 forward_mac np %u: %zu x %zu, three sides on a team", p.np, an, bn);
+        }
+    }
     vec ref = product(a0, b0), t = product(a1, b1);
     limb c = 0;
     for (size_t i = 0; i < ref.size(); ++i) {
@@ -175,6 +284,54 @@ static void run_mac(const ntt48_plan &p, bool ones) {
     CHECK_MSG(!c && std::equal(ref.begin(), ref.end(), r.begin()) && r[an + bn] == 0x5a5a5a5a5a5a5a5aull && st == before,
               "ntt48 mac np %u T %u: %zu x %zu %s", p.np, p.trunk_bits, an, bn, ones ? "ones" : "random");
     ++macs;
+}
+
+// The same on a ring plan: a's of p.an limbs, b's of p.bn (the stored side), (a0 b0 + a1 b1) mod B^c - 1.
+static unsigned mac_rings = 0;
+static void run_mac_ring(const ntt48_plan &p, bool ones) {
+    const size_t an = p.an, bn = p.bn, c = ntt48_ring_limbs(p);
+    vec a0(an), a1(an), b0(bn), b1(bn);
+    for (vec *v : {&a0, &a1, &b0, &b1})
+        for (auto &x : *v) x = ones ? ~limb(0) : R();
+    frame f(scratch.data(), scratch.size());
+    frame tf(f.take(p.table_bytes), p.table_bytes);
+    const void *tables = ntt48_prepare(p, tf);
+    void *work = f.take(p.work_bytes, std::max<uint64_t>(p.work_alignment, 64));
+    const size_t sb = ntt48_spectrum_bytes(p);
+    std::vector<uint8_t> st(2 * sb);
+    ntt48_forward(p, tables, st.data(), b0.data(), work);
+    ntt48_forward(p, tables, st.data() + sb, b1.data(), work);
+    limb *out = f.take<limb>(c + 1);
+    out[c] = 0x5a5a5a5a5a5a5a5aull;
+    ntt48_mac(p, tables, out, a0.data(), st.data(), a1.data(), st.data() + sb, work);
+    vec r(out, out + c + 1);
+    vec x = product(a0, b0), y = product(a1, b1), z(c, 0);
+    x.push_back(0), y.push_back(0);
+    limb carry = 0;
+    for (size_t i = 0; i < x.size(); ++i) {
+        const limb t = x[i] + carry;
+        carry = t < carry;
+        x[i] = t + y[i];
+        carry += x[i] < t;
+    }
+    for (size_t i = 0; i < x.size(); ++i) {   // fold: z += x[i] B^(i mod c), end-around
+        size_t j = i % c;
+        limb v = x[i];
+        while (v) {
+            const limb t = z[j] + v;
+            v = t < v;
+            z[j] = t;
+            if (++j == c) j = 0;
+        }
+    }
+    auto canonical = [&](limb *w) {
+        if (std::all_of(w, w + c, [](limb q) { return q == ~limb(0); })) std::fill(w, w + c, 0);
+    };
+    canonical(z.data());
+    canonical(r.data());
+    CHECK_MSG(std::equal(z.begin(), z.end(), r.begin()) && r[c] == 0x5a5a5a5a5a5a5a5aull,
+              "ntt48 ring mac np %u T %u c %zu: %zu x %zu %s", p.np, p.trunk_bits, c, an, bn, ones ? "ones" : "random");
+    ++mac_rings;
 }
 
 // The longest n <= cap the shape runs as a dot of n x m (m = n or n / 2).
@@ -209,10 +366,13 @@ int main() {
             if (!spectrum_query_on(s, &use, 1, p).ok()) continue;
             run(p, n, m, !half);
             if (!half && w.nfull <= 16384) run(p, n, m, false);
+            // The rows by parts: two columns or one, one part, three (uneven shares) or eight (the GCD's ranks).
+            if (half && w.nfull <= (slow ? 2048u : 16384u))
+                for (unsigned parts : {1u, 3u, 8u}) run_rows(p, n, m, 1 + ((i / 2 + parts) & 1), parts);
             ++shapes;
         }
     }
-    CHECK(shapes >= 120);
+    CHECK(shapes >= 120 && row_runs >= (slow ? 30u : 90u));
     // The minus ring: every shape the ring dot admits with a full-ring a and b of half the ring (or the fold range's
     // end), and a third.
     unsigned ring_shapes = 0;
@@ -273,8 +433,57 @@ int main() {
             }
     }
     CHECK(mac_plans >= 12);
-    std::printf("dot_gate: %u shapes, %u dots, %u queried sizes; ring %u shapes, %u dots, %u queried; ntt48 %u plans, "
-                "%u dots; %.2f s\n", shapes, sums, found, ring_shapes, rings, ring_found, mac_plans, macs,
-                gate::seconds() - t0);
+    // The two-term dot on a team of up to four ranks (the process's CPUs, the caller on the first): the GCD's top levels.
+    {
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        std::vector<int> cpus;
+        if (sched_getaffinity(0, sizeof set, &set) == 0)
+            for (int c = 0; c < CPU_SETSIZE && cpus.size() < 4; ++c)
+                if (CPU_ISSET(c, &set)) cpus.push_back(c);
+        if (cpus.size() >= 2) {
+            cpu_set_t self;
+            CPU_ZERO(&self);
+            CPU_SET(cpus[0], &self);
+            CHECK(sched_setaffinity(0, sizeof self, &self) == 0);
+            team_options to;
+            to.cpus = cpus.data();
+            to.width = unsigned(cpus.size());
+            std::vector<uint8_t> store(team_storage_bytes(to));
+            team *t = nullptr;
+            CHECK(team_prepare(&t, to, store.data(), store.size()).ok());
+            unsigned team_macs = 0;
+            for (size_t m : {24577, 49153}) {
+                if (slow && m > 24577) break;
+                for (unsigned np : {5u, 8u}) {
+                    ntt48_plan p{};
+                    if (!ntt48_query_mac(m, m + 1, np, p, to.width).ok()) continue;
+                    CHECK(p.mac && p.width == to.width);
+                    run_mac(p, false, team_all(t));
+                    ++team_macs;
+                }
+            }
+            CHECK(team_macs >= 2);
+            team_destroy(t);
+            CHECK(sched_setaffinity(0, sizeof set, &set) == 0);
+        }
+    }
+    // Its rings: the GCD's application, the folded pair (the stored side, up to the ring) by the matrix entries.
+    unsigned mac_ring_plans = 0;
+    for (size_t n : {40000, 98305, 200000}) {
+        if (slow && n > 40000) break;
+        for (unsigned np = 5; np <= 9; np += 2) {
+            ntt48_plan p{};
+            if (!ntt48_query_mac_ring(n / 4 + 3, n, n + 1, np, p).ok()) continue;
+            CHECK(p.mac && p.ring && ntt48_ring_limbs(p) >= n + 1);
+            ++mac_ring_plans;
+            run_mac_ring(p, (np & 2) != 0);
+            if (!slow && n <= 98305) run_mac_ring(p, (np & 2) == 0);
+        }
+    }
+    CHECK(mac_ring_plans >= (slow ? 2u : 4u));   // slow: n = 40000 alone (three prime counts)
+    std::printf("dot_gate: %u shapes, %u dots, %u rows, %u queried sizes; ring %u shapes, %u dots, %u queried; ntt48 %u "
+                "plans, %u dots, rings %u plans, %u dots; %.2f s\n", shapes, sums, row_runs, found, ring_shapes, rings,
+                ring_found, mac_plans, macs, mac_ring_plans, mac_rings, gate::seconds() - t0);
     return gate::finish("dot_gate");
 }

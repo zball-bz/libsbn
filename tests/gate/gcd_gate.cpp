@@ -10,7 +10,10 @@
 // - every call in a frame of exactly its quote ending at a PROT_NONE page; the quote is exact (a byte less:
 //   insufficient, needed = the quote); inputs preserved; only g's limbs written;
 // - the one call (sbn4::gcd): zeros, top zeros, one- and two-limb operands at any length, the small path;
-// - on a team of 2..4 ranks the results of one rank (5000 and 24000 limbs; the sanitizers the first).
+// - on a team of 2..4 ranks the results of one rank (5000, 24000 and 50000 limbs: from 50000 the applications' sums
+//   on the team's ranks; the sanitizers the first);
+// - beyond the sanitizers, the NTT48 levels: g x and g y at 140000 limbs, and at 262144 a pair whose top has a matrix
+//   of little reduction (the application by pieces; gcd exactly g), one rank and the team.
 #include "api/div.hpp"
 #include "api/gcd.hpp"
 #include "support/gate.hpp"
@@ -219,6 +222,15 @@ static void forced_checks() {
     }
 }
 
+// A pair whose top has a matrix of little reduction: a = 2x + u, b = x + u, x = Q u + g, u = g u' (Q of half the
+// pair): the top half's approximate HGCD finds one quotient (the NTT48 levels' application by pieces); gcd(a, b) = g.
+static void little(size_t n, vec &a, vec &b, vec &g) {
+    g = random_vec(n / 16);
+    const vec u = mulv(random_vec(n / 2 - n / 16), g), x = addv(mulv(random_vec(n / 2 - 2), u), g);
+    a = addv(addv(x, x), u);
+    b = addv(x, u);
+}
+
 // The large checks: r = gcd(a, b) for a = g x, b = g y: g | r, r | a, r | b, and r / g a word dividing x and y.
 static void known_checks() {
     static constexpr size_t sizes[] = {1025, 1600, 3000, 7000, 20000};
@@ -247,6 +259,17 @@ static void known_checks() {
         const vec r = run(plan_default(aa.size(), bb.size()), aa, bb);
         CHECK(!r.empty() && modv(r, gg).empty() && modv(aa, r).empty() && modv(bb, r).empty());
         CHECK(run(plan_default(bb.size(), rr.size()), bb, rr) == r);
+    }
+    // The NTT48 levels (from 98304 limbs; not under the sanitizers): g x and g y, and a matrix of little reduction at
+    // the top.
+    if (!(gate::asan || gate::tsan)) {
+        const size_t n = 140000;
+        const vec gg = random_vec(9), aa = mulv(random_vec(n), gg), bb = mulv(random_vec(n - 5), gg);
+        const vec r = run(plan_default(aa.size(), bb.size()), aa, bb);
+        CHECK(!r.empty() && modv(r, gg).empty() && modv(aa, r).empty() && modv(bb, r).empty());
+        vec la, lb, lg;
+        little(262144, la, lb, lg);   // where the pair's ring is beyond the room (at 140000 it fits)
+        CHECK(run(plan_default(la.size(), lb.size()), la, lb) == lg);
     }
 }
 
@@ -305,7 +328,7 @@ static void team_checks() {
     team *t = nullptr;
     CHECK(team_prepare(&t, to, store.data(), store.size()).ok());
     const bool slow = gate::asan || gate::tsan;
-    for (size_t n : {5000, 24000}) {
+    for (size_t n : {5000, 24000, 50000}) {
         const vec g = random_vec(1 + R.below(9)), a = mulv(random_vec(n), g), b = mulv(random_vec(n - 3), g);
         gcd_plan pw{};
         CHECK(gcd_query(a.size(), b.size(), mul_limits{0, w}, pw).ok() && pw.threads == w);
@@ -313,6 +336,13 @@ static void team_checks() {
         const vec g1 = run(plan_default(a.size(), b.size()), a, b), gw = run(pw, a, b, team_view{t, 0, w});
         CHECK_MSG(gw == g1 && !g1.empty() && modv(g1, g).empty(), "team of %u: %zu limbs", w, n);
         if (slow) break;
+    }
+    if (!slow) {   // the NTT48 levels' application by pieces on the team
+        vec a, b, g;
+        little(262144, a, b, g);
+        gcd_plan pw{};
+        CHECK(gcd_query(a.size(), b.size(), mul_limits{0, w}, pw).ok());
+        CHECK_MSG(run(pw, a, b, team_view{t, 0, w}) == g, "team of %u: a matrix of little reduction", w);
     }
     team_destroy(t);
     CHECK(sched_setaffinity(0, sizeof set, &set) == 0);
