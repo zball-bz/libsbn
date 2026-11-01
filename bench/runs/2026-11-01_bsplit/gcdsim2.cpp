@@ -6,7 +6,9 @@
 // Cost proxy of a product with an r-bit result: r log2 r (the units of P1, P6). Trees: exact (the whole tree) and
 // hybrid (a node [a, b) whose sizes exceed prec(a) = (N - a) decay + 128 bits becomes a mantissa of prec(a) bits;
 // nothing above it is removed).
-// usage: gcdsim2 FORMULA N [DC E TH]   FORMULA: chud | zeta3 | log2 | catalan; DC (3.5), E (7), TH (0: every merge)
+// usage: gcdsim2 FORMULA N [DC E TH FREE ABOVE]   FORMULA: chud | zeta3 | log2 | catalan; DC (3.5), E (7), TH (0: every
+// merge); FREE: removal is free in nodes of at most FREE terms (the factored-form bottom, integers formed from the
+// remaining prime powers by word products; 0: none); ABOVE (1): larger nodes remove by division per TH, 0: not at all
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -93,6 +95,8 @@ struct sim {
     u64 N;
     bool hybrid, remove;
     double DC, E, TH;
+    u64 FREE = 0;
+    bool ABOVE = true;
     double mul = 0, div = 0, gbits = 0, book_ns = 0;
     std::vector<double> lv_ops, lv_g;
     fset tmp;
@@ -130,9 +134,10 @@ struct sim {
         if (n.exact && remove) {
             double g = common_bits(L.U, R.D);
             lv_ops[level] += ul + dr, lv_g[level] += 2 * g;
-            if (g > 0 && 2 * g >= TH * (ul + dr)) {
+            const bool free_here = b - a <= FREE;
+            if (g > 0 && (free_here || (ABOVE && 2 * g >= TH * (ul + dr)))) {
                 g = take_common(L.U, R.D);
-                div += DC * (cost(ul) + cost(dr)) + E * cost(g);
+                if (!free_here) div += DC * (cost(ul) + cost(dr)) + E * cost(g);
                 gbits += g;
                 ul -= g, dr -= g;
             }
@@ -160,6 +165,8 @@ int main(int argc, char **argv) {
     const std::string fname = argv[1];
     const u64 N = strtoull(argv[2], 0, 0);
     const double DC = argc > 3 ? atof(argv[3]) : 3.5, E = argc > 4 ? atof(argv[4]) : 7.0, TH = argc > 5 ? atof(argv[5]) : 0;
+    const u64 FREE = argc > 6 ? strtoull(argv[6], 0, 0) : 0;
+    const bool ABOVE = argc > 7 ? atoi(argv[7]) != 0 : true;
     const formula F = make(fname);
     u64 maxv = 0;
     for (auto f : F.p) maxv = std::max<u64>(maxv, f.a * N + std::max<int64_t>(f.b, 0));
@@ -176,11 +183,12 @@ int main(int argc, char **argv) {
         base.run(F.begin, F.begin + N, 0);
         const double wb = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         sim s{F, N, bool(hybrid), true, DC, E, TH};
+        s.FREE = FREE, s.ABOVE = ABOVE;
         t0 = std::chrono::steady_clock::now();
         s.run(F.begin, F.begin + N, 0);
         const double ws = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-        printf("%-7s N %9llu %s DC %.1f E %.1f TH %.2f: products %.3f, + removal %.3f; bookkeeping %.0f ns/term (wall %.1f s)\n",
-               fname.c_str(), (unsigned long long)N, hybrid ? "hybrid" : "exact ", DC, E, TH, s.mul / base.mul,
+        printf("%-7s N %9llu %s DC %.1f E %.1f TH %.2f FREE %llu%s: products %.3f, + removal %.3f; bookkeeping %.0f ns/term (wall %.1f s)\n",
+               fname.c_str(), (unsigned long long)N, hybrid ? "hybrid" : "exact ", DC, E, TH, (unsigned long long)FREE, ABOVE ? "" : " only", s.mul / base.mul,
                (s.mul + s.div) / base.mul, (ws - wb) * 1e9 / double(N), ws);
         if (!hybrid) {
             printf("  share removed per level (left num + right den):");

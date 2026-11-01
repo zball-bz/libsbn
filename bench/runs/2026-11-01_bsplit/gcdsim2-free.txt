@@ -1,0 +1,32 @@
+chud    N   4194304 hybrid DC 3.5 E 7.0 TH 0.00 FREE 64 only: products 0.873, + removal 0.873
+chud    N   4194304 hybrid DC 3.5 E 7.0 TH 0.00 FREE 1024 only: products 0.771, + removal 0.771
+chud    N   4194304 hybrid DC 3.5 E 7.0 TH 0.20 FREE 64: products 0.675, + removal 0.883
+chud    N   4194304 hybrid DC 3.5 E 7.0 TH 0.20 FREE 1024: products 0.655, + removal 0.820
+zeta3   N   4194304 hybrid DC 3.5 E 7.0 TH 0.00 FREE 64 only: products 0.839, + removal 0.839
+zeta3   N   4194304 hybrid DC 3.5 E 7.0 TH 0.00 FREE 1024 only: products 0.708, + removal 0.708
+zeta3   N   4194304 hybrid DC 3.5 E 7.0 TH 0.20 FREE 64: products 0.564, + removal 0.857
+zeta3   N   4194304 hybrid DC 3.5 E 7.0 TH 0.20 FREE 1024: products 0.552, + removal 0.756
+log2    N   4194304 hybrid DC 3.5 E 7.0 TH 0.00 FREE 64 only: products 0.886, + removal 0.886
+log2    N   4194304 hybrid DC 3.5 E 7.0 TH 0.00 FREE 1024 only: products 0.770, + removal 0.770
+log2    N   4194304 hybrid DC 3.5 E 7.0 TH 0.20 FREE 64: products 0.648, + removal 0.931
+log2    N   4194304 hybrid DC 3.5 E 7.0 TH 0.20 FREE 1024: products 0.630, + removal 0.850
+catalan N   4194304 hybrid DC 3.5 E 7.0 TH 0.00 FREE 64 only: products 0.861, + removal 0.861
+catalan N   4194304 hybrid DC 3.5 E 7.0 TH 0.00 FREE 1024 only: products 0.737, + removal 0.737
+catalan N   4194304 hybrid DC 3.5 E 7.0 TH 0.20 FREE 64: products 0.632, + removal 0.931
+catalan N   4194304 hybrid DC 3.5 E 7.0 TH 0.20 FREE 1024: products 0.614, + removal 0.824
+chud    N   4194304 hybrid DC 3.5 E 7.0 TH 0.00 FREE 16 only: products 0.919, + removal 0.919
+chud    N   4194304 hybrid DC 3.5 E 7.0 TH 0.00 FREE 32 only: products 0.897, + removal 0.897
+chud    N   4194304 hybrid DC 3.5 E 7.0 TH 0.00 FREE 128 only: products 0.847, + removal 0.847
+chud    N   4194304 hybrid DC 3.5 E 7.0 TH 0.00 FREE 256 only: products 0.821, + removal 0.821
+zeta3   N   4194304 hybrid DC 3.5 E 7.0 TH 0.00 FREE 16 only: products 0.908, + removal 0.908
+zeta3   N   4194304 hybrid DC 3.5 E 7.0 TH 0.00 FREE 32 only: products 0.874, + removal 0.874
+zeta3   N   4194304 hybrid DC 3.5 E 7.0 TH 0.00 FREE 128 only: products 0.804, + removal 0.804
+zeta3   N   4194304 hybrid DC 3.5 E 7.0 TH 0.00 FREE 256 only: products 0.771, + removal 0.771
+log2    N   4194304 hybrid DC 3.5 E 7.0 TH 0.00 FREE 16 only: products 0.940, + removal 0.940
+log2    N   4194304 hybrid DC 3.5 E 7.0 TH 0.00 FREE 32 only: products 0.914, + removal 0.914
+log2    N   4194304 hybrid DC 3.5 E 7.0 TH 0.00 FREE 128 only: products 0.856, + removal 0.856
+log2    N   4194304 hybrid DC 3.5 E 7.0 TH 0.00 FREE 256 only: products 0.826, + removal 0.826
+catalan N   4194304 hybrid DC 3.5 E 7.0 TH 0.00 FREE 16 only: products 0.925, + removal 0.925
+catalan N   4194304 hybrid DC 3.5 E 7.0 TH 0.00 FREE 32 only: products 0.893, + removal 0.893
+catalan N   4194304 hybrid DC 3.5 E 7.0 TH 0.00 FREE 128 only: products 0.828, + removal 0.828
+catalan N   4194304 hybrid DC 3.5 E 7.0 TH 0.00 FREE 256 only: products 0.796, + removal 0.796
