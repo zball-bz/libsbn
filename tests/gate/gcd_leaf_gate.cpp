@@ -306,8 +306,10 @@ static void small_case(const operands &o) {
 
 static void small_checks(double &big_seconds) {
     static constexpr size_t sizes[] = {1, 2, 3, 4, 5, 8, 13, 31, 47, 48, 49, 64, 97, 128, 159, 160, 161, 200, 333, 512};
+    // tsan (a gate without threads: the other variants keep every case): to 200 limbs and one 1024-limb case, the
+    // binary reference's quadratic time (7.5 s of 5 with all of them).
     for (size_t n : sizes)
-        for (unsigned kind = 0; kind < 8; ++kind)
+        for (unsigned kind = 0; kind < 8 && !(gate::tsan && n > 200); ++kind)
             for (unsigned t = 0; t < 3; ++t) {
                 const size_t m = t == 0 ? n : t == 1 ? 1 + R.below(n) : std::min<size_t>(small_max, n + R.below(4));
                 if (kind == 3 || kind == 4 || kind == 5) {
@@ -323,18 +325,22 @@ static void small_checks(double &big_seconds) {
                 small_case(make(t & 1 ? 2 : 0, n, m));
     const double t0 = gate::seconds();
     for (unsigned kind : {0u, 1u, 5u})
-        small_case(make(kind, small_max, kind == 1 ? small_max - 7 : small_max));
+        if (!gate::tsan || kind == 0) small_case(make(kind, small_max, kind == 1 ? small_max - 7 : small_max));
     big_seconds = gate::seconds() - t0;
 }
 
 int main() {
     const double t0 = gate::seconds();
     head_checks();
+    const double t1 = gate::seconds();
     rows_checks();
+    const double t2 = gate::seconds();
     word_checks();
+    const double t3 = gate::seconds();
     double big = 0;
     small_checks(big);
-    std::printf("gcd_leaf_gate: %.2f s (the 1024-limb cases %.2f s, mostly the binary reference)\n",
-                gate::seconds() - t0, big);
+    std::printf("gcd_leaf_gate: %.2f s (heads %.2f, rows %.2f, words %.2f, small %.2f of which the 1024-limb cases %.2f, "
+                "mostly the binary reference)\n",
+                gate::seconds() - t0, t1 - t0, t2 - t1, t3 - t2, gate::seconds() - t3, big);
     return gate::finish("gcd_leaf_gate");
 }
