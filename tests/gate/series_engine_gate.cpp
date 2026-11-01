@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// The binary-splitting exact engine (series/engine.hpp): T, D, U of random nodes of the catalog's series and of random
+// terms against exact nodes (support/series_ref.hpp), every value as (-1)^neg m 2^e2; leaves of 1, 3 and 16 terms;
+// need masks (the root's T and D: U untouched); a frame of exactly series_exact_bytes, no allocation; on a team of up
+// to 4 ranks the same values.
+#include "series/catalog.hpp"
+#include "series/engine.hpp"
+#include "support/gate.hpp"
+#include "support/series_ref.hpp"
+#include "team/team.hpp"
+#include <sched.h>
+#include <vector>
+
+using namespace sbn4;
+using namespace sbn4::series;
+using namespace series_ref;
+
+static big as_big(const value &v) {
+    big b;
+    b.w.assign(v.p, v.p + v.n);
+    b.neg = v.neg;
+    b.trim();
+    return shl(b, unsigned(v.e2));
+}
+static bool same(const big &x, const big &y) { return x.neg == y.neg && x.w == y.w; }
+
+int main() {
+    const double t0 = gate::seconds();
+    const bool slow = gate::asan || gate::tsan;
+    gate::rng g(20261103);
+    team *tm = nullptr;
+    std::vector<uint8_t> ts;
+    unsigned width = 1;
+    {
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        std::vector<int> cpus;
+        if (sched_getaffinity(0, sizeof set, &set) == 0)
+            for (int c = 0; c < CPU_SETSIZE && cpus.size() < 4; ++c)
+                if (CPU_ISSET(c, &set)) cpus.push_back(c);
+        if (cpus.size() >= 2) {
+            cpu_set_t self;
+            CPU_ZERO(&self);
+            CPU_SET(cpus[0], &self);
+            sched_setaffinity(0, sizeof self, &self);
+            team_options o;
+            o.cpus = cpus.data();
+            o.width = unsigned(cpus.size());
+            ts.resize(team_storage_bytes(o));
+            CHECK(team_prepare(&tm, o, ts.data(), ts.size()).ok());
+            width = o.width;
+        }
+    }
+    std::vector<series_term> terms = {e_minus_one(), chudnovsky(), zeta3(), acoth(26), acoth(4801), log2_binary()};
+    for (int t = 0; t < 8; ++t) {
+        series_term r = acoth(2 + g.below(50));
+        r.R.nf = 0, r.Q.nf = 0;
+        const unsigned dq = 1 + unsigned(g.below(3));
+        for (unsigned i = 0; i < dq; ++i) r.Q.f[r.Q.nf++] = lin(1 + g.below(t % 2 ? 3 : 4000), int64_t(g.below(5)));
+        for (unsigned i = 0; i < dq; ++i) r.R.f[r.R.nf++] = lin(1 + g.below(3), int64_t(g.below(5)));
+        r.R.sign1 = unsigned(g.below(2)), r.P.sign1 = unsigned(g.below(2));
+        r.P.f[r.P.nf++] = lin(1 + g.below(9), int64_t(g.below(9)));
+        r.a[1] = int64_t(g.below(7)) - 3, r.a_degree = 1;
+        if (r.a[0] + r.a[1] * int64_t(r.begin) == 0) r.a[0] = 2;
+        terms.push_back(r);
+    }
+    std::vector<uint8_t> room;
+    std::vector<uint64_t> tbuf, dbuf, ubuf;
+    bool ok = true, sizes_ok = true, mt_ok = true;
+    uint64_t nodes = 0;
+    for (const series_term &st : terms) {
+        series_facts F{};
+        if (!series_analyze(st, F).ok()) continue;
+        for (int q = 0; q < (slow ? 4 : 12) && ok; ++q) {
+            uint64_t a = F.term.begin + (q % 3 ? g.below(200) : 0);
+            const uint64_t b = a + 1 + g.below(q % 4 ? 300 : (slow ? 400 : 1500));
+            const uint64_t leaf = q % 3 == 0 ? 1 : q % 3 == 1 ? 3 : 16;
+            const unsigned need = (q % 5 == 4 || F.kind != recipe::common) ? (need_t | need_d) : (need_t | need_d | need_u);
+            const node want = exact(F, a, b);
+            for (unsigned w : {1u, width}) {
+                if (w > 1 && (!tm || q % 2)) continue;
+                const uint64_t qb = series_exact_bytes(F, a, b, need, leaf, w);
+                std::vector<uint8_t>(qb).swap(room);
+                frame f(room.data(), qb);
+                const exec e{f, w > 1 ? team_view{tm, 0, w} : team_view{}};
+                tbuf.assign(series_exact_room(F, part::t, a, b), 0);
+                dbuf.assign(series_exact_room(F, part::d, a, b), 0);
+                ubuf.assign(series_exact_room(F, part::u, a, b), 0);
+                node_value out{};
+                out.t.p = tbuf.data(), out.d.p = dbuf.data(), out.u.p = ubuf.data();
+                out.u.n = 12345;   // untouched unless asked
+                allocation_watch_start();
+                series_exact(F, a, b, need, leaf, e, out);
+                sizes_ok = sizes_ok && allocation_watch_stop() == 0;
+                const bool good = same(as_big(out.t), want.T) && same(as_big(out.d), want.D) &&
+                                  (need & need_u ? same(as_big(out.u), want.U) : out.u.n == 12345);
+                if (!good)
+                    std::fprintf(stderr, "node [%llu, %llu) leaf %llu need %u width %u: T %d D %d U %d\n",
+                                 (unsigned long long)a, (unsigned long long)b, (unsigned long long)leaf, need, w,
+                                 same(as_big(out.t), want.T), same(as_big(out.d), want.D),
+                                 need & need_u ? int(same(as_big(out.u), want.U)) : -1);
+                (w > 1 ? mt_ok : ok) = (w > 1 ? mt_ok : ok) && good;
+                ++nodes;
+            }
+        }
+    }
+    CHECK(ok);
+    CHECK(mt_ok);
+    CHECK(sizes_ok);
+    CHECK(nodes > (slow ? 30u : 100u));
+    if (tm) team_destroy(tm);
+    std::printf("series_engine_gate: %llu nodes of the catalog's series and random terms against exact ones (leaves 1, "
+                "3, 16; need masks; exact frames; team %u); %.2f s\n",
+                (unsigned long long)nodes, width, gate::seconds() - t0);
+    return gate::finish("series_engine_gate");
+}
