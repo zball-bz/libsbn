@@ -62,6 +62,20 @@ double series_attenuation(const series_facts &, uint64_t a) noexcept;
 // geometric bound.
 double series_tail_bits(const series_facts &, uint64_t n) noexcept;
 
+// An upper bound of log2 sum_{k >= a} |term_k| for a >= begin (the first leaf's term included at begin; where the
+// geometric bound starts later, the terms' own bounds up to there); 1e300 when none is found within 4096 terms.
+double series_abs_tail_log2(const series_facts &, uint64_t a) noexcept;
+
+// The precision rule (bsplit.md 3.4: the one place it is decided): a block-tail chain of `blocks` blocks keeps, at a
+// block starting at a, this many words of N and D, so that the chain's N / D is within 2^-bits of the exact sum of its
+// terms. A merge there truncates N and D to w words and its two products to a common window of w + 2 words below the
+// larger one's top: each moves N / D by a relative 2^(-64 (w - 1)) at most of the quantity it truncates, every one of
+// them at most the absolute tail from a over the weight at a (the block's terms and the tail's), so it weighs on the
+// sum as at most tail(a) 2^(-64 (w - 1)) with tail(a) = sum_{k >= a} |term_k|. With
+// w = ceil((bits + log2 tail(a) + log2(16 blocks)) / 64) + 1 the four truncations of each block contribute at most
+// 2^-bits / (4 blocks), and the merges' (1 + delta) factors stay below 2 in all.
+uint64_t series_kept_words(const series_facts &, double bits, uint64_t a, unsigned blocks) noexcept;
+
 // The smallest n found with series_tail_bits(n) >= bits: the terms [begin, n) carry the sum to within 2^-bits; 0 when
 // there is none below 2^62.
 uint64_t series_terms(const series_facts &, double bits) noexcept;

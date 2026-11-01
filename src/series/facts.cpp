@@ -487,6 +487,41 @@ double series_tail_bits(const series_facts &F, uint64_t n) noexcept {
     return v - unit * (std::fabs(head) + std::fabs(lm) + 1);
 }
 
+double series_abs_tail_log2(const series_facts &F, uint64_t a) noexcept {
+    const series_term &t = F.term;
+    if (a < t.begin) a = t.begin;
+    double first = none;   // log2 |t / d| of the first leaf at begin
+    if (t.first.present && a == t.begin) {
+        first = t.first.t ? std::log2(double(t.first.t)) - std::log2(double(t.first.d)) + 1e-9 : none;
+        a = F.factored;
+    }
+    // the geometric bound from n0 on, the terms' own bounds (2^(log2 |P/Q|(k) - attenuation(k))) on [a, n0)
+    uint64_t n0 = std::max<uint64_t>(a, 1);
+    double tail = series_tail_bits(F, n0);
+    for (uint64_t step = 1; tail <= none / 2 && n0 - a <= 4096; step *= 2) n0 = a + step, tail = series_tail_bits(F, n0);
+    if (tail <= none / 2) return 1e300;
+    auto add = [](double x, double y) {   // log2(2^x + 2^y), rounded up
+        if (x < y) std::swap(x, y);
+        if (y <= none / 2) return x;
+        return x + std::log2(1 + std::exp2(y - x)) + 1e-12 * (std::fabs(x) + 1);
+    };
+    double sum = -tail;
+    for (uint64_t k = a; k < n0; ++k) {   // at k = 0 every factor is >= 1 (a first leaf at 0 moved a past it)
+        const double la = poly_log2_upper(t, k);
+        if (la == none) continue;
+        const double lm = product_log2_edge(t.P, F.log2_cp, k, true) + la - product_log2_edge(t.Q, F.log2_cq, k, false);
+        sum = add(sum, lm - series_attenuation(F, k));
+    }
+    return add(sum, first);
+}
+
+uint64_t series_kept_words(const series_facts &F, double bits, uint64_t a, unsigned blocks) noexcept {
+    const double tail = series_abs_tail_log2(F, a);
+    if (tail >= 1e299) return UINT64_MAX;   // no bound: keep everything
+    const double need = bits + tail + std::log2(16.0 * std::max(blocks, 1u)) + 1e-6 * (std::fabs(bits) + 1);
+    return need <= 0 ? 2 : uint64_t(std::ceil(need / 64)) + 1;
+}
+
 uint64_t series_terms(const series_facts &F, double bits) noexcept {
     const uint64_t k1 = std::max<uint64_t>(F.factored, 1), limit = uint64_t(1) << 62;
     if (series_tail_bits(F, k1) >= bits) return k1;

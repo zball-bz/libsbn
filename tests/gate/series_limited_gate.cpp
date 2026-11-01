@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// The precision-limited chain (series/engine.hpp series_limited; the rule series_kept_words): for the catalog's series
+// and random terms, at 300 .. 20000 bits, random cuts into 1 .. 8 blocks: N / D within 2^-bits of the exact T / D of
+// the same terms (series_exact), checked exactly (|N D' - T D| 2^bits <= |D D'| as integers); the worst margin is
+// printed (how much tighter than asked the chain came out). Frames of exactly the quote, no allocation, a team.
+#include "series/catalog.hpp"
+#include "series/engine.hpp"
+#include "support/gate.hpp"
+#include "support/series_ref.hpp"
+#include "team/team.hpp"
+#include <cmath>
+#include <sched.h>
+#include <vector>
+
+using namespace sbn4;
+using namespace sbn4::series;
+using namespace series_ref;
+
+static big mantissa(const value &v) {
+    big b;
+    b.w.assign(v.p, v.p + v.n);
+    b.neg = v.neg;
+    b.trim();
+    return b;
+}
+
+int main() {
+    const double t0 = gate::seconds();
+    const bool slow = gate::asan || gate::tsan;
+    gate::rng g(20261104);
+    team *tm = nullptr;
+    std::vector<uint8_t> ts;
+    unsigned width = 1;
+    {
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        std::vector<int> cpus;
+        if (sched_getaffinity(0, sizeof set, &set) == 0)
+            for (int c = 0; c < CPU_SETSIZE && cpus.size() < 4; ++c)
+                if (CPU_ISSET(c, &set)) cpus.push_back(c);
+        if (cpus.size() >= 2) {
+            cpu_set_t self;
+            CPU_ZERO(&self);
+            CPU_SET(cpus[0], &self);
+            sched_setaffinity(0, sizeof self, &self);
+            team_options o;
+            o.cpus = cpus.data();
+            o.width = unsigned(cpus.size());
+            ts.resize(team_storage_bytes(o));
+            CHECK(team_prepare(&tm, o, ts.data(), ts.size()).ok());
+            width = o.width;
+        }
+    }
+    std::vector<series_term> terms = {e_minus_one(), chudnovsky(), zeta3(), acoth(26), acoth(4801), log2_binary()};
+    for (int t = 0; t < 6; ++t) {   // random common terms with signs
+        series_term r = acoth(2 + g.below(50));
+        r.R.nf = 0, r.Q.nf = 0;
+        for (unsigned i = 0; i < 2; ++i) r.Q.f[r.Q.nf++] = lin(1 + g.below(4000), int64_t(g.below(5)));
+        for (unsigned i = 0; i < 2; ++i) r.R.f[r.R.nf++] = lin(1 + g.below(3), int64_t(g.below(5)));
+        r.R.sign1 = unsigned(g.below(2)), r.P.sign1 = unsigned(g.below(2));
+        r.P.f[r.P.nf++] = lin(1 + g.below(9), int64_t(g.below(9)));
+        terms.push_back(r);
+    }
+    std::vector<uint8_t> room;
+    std::vector<uint64_t> nb, db, tb, eb;
+    bool ok = true, alloc_ok = true;
+    double worst = -1e300;   // log2(|error| / 2^-bits): <= 0 required
+    unsigned runs = 0;
+    for (const series_term &st : terms) {
+        series_facts F{};
+        if (!series_analyze(st, F).ok()) continue;
+        for (double bits : {300.0, 3000.0, slow ? 6000.0 : 20000.0}) {
+            const uint64_t a = F.term.begin, n = series_terms(F, bits + 16);
+            if (!n) continue;
+            for (int q = 0; q < (slow ? 2 : 4); ++q) {
+                // cuts: 1 .. 8 blocks
+                const unsigned m = std::min<unsigned>(1 + unsigned(g.below(8)), unsigned(n - a));
+                std::vector<uint64_t> cut = {a};
+                for (unsigned i = 1; i < m; ++i) cut.push_back(a + 1 + g.below(n - a - 1));
+                cut.push_back(n);
+                std::sort(cut.begin(), cut.end());
+                cut.erase(std::unique(cut.begin(), cut.end()), cut.end());
+                const unsigned mb = unsigned(cut.size() - 1);
+                const unsigned w = (q % 2 && tm) ? width : 1;
+                const uint64_t qb = series_limited_bytes(F, cut.data(), mb, bits, 16, w);
+                std::vector<uint8_t>(qb).swap(room);
+                frame f(room.data(), qb);
+                const exec e{f, w > 1 ? team_view{tm, 0, w} : team_view{}};
+                const uint64_t lr = series_limited_room(F, cut.data(), mb, bits);
+                nb.assign(lr, 0), db.assign(lr, 0);
+                node_value out{};
+                out.t.p = nb.data(), out.d.p = db.data();
+                allocation_watch_start();
+                series_limited(F, cut.data(), mb, bits, 16, e, out);
+                alloc_ok = alloc_ok && allocation_watch_stop() == 0;
+                // the exact sum of the same terms
+                tb.assign(series_exact_room(F, part::t, a, n), 0), eb.assign(series_exact_room(F, part::d, a, n), 0);
+                node_value ex{};
+                ex.t.p = tb.data(), ex.d.p = eb.data();
+                const uint64_t xb = series_exact_bytes(F, a, n, need_t | need_d, 16);
+                std::vector<uint8_t> xroom(xb);
+                frame xf(xroom.data(), xb);
+                series_exact(F, a, n, need_t | need_d, 16, exec{xf}, ex);
+                // the sums are 2^scale N / D' and 2^scale T / D (binary: scale = shift - stride (n - 1), else 0):
+                // |N / D' - T / D| 2^scale <= 2^-bits  <=>  |N D - T D'| <= 2^(-bits - scale) |D D'|, values m 2^e
+                const int64_t scale = F.kind == recipe::binary ? F.term.shift - int64_t(F.term.stride) * int64_t(n - 1) : 0;
+                const int64_t e1 = out.t.e2 + ex.d.e2, e2v = ex.t.e2 + out.d.e2,
+                              e3 = out.d.e2 + ex.d.e2 - int64_t(bits) - scale;
+                const int64_t lo = std::min({e1, e2v, e3});
+                const big A = shl(mul(mantissa(out.t), mantissa(ex.d)), unsigned(e1 - lo));
+                const big B = shl(mul(mantissa(ex.t), mantissa(out.d)), unsigned(e2v - lo));
+                big Bn = B;
+                Bn.neg = !B.neg;
+                if (Bn.w.empty()) Bn.neg = false;
+                const big X = add(A, Bn);
+                const big C = shl(mul(mantissa(out.d), mantissa(ex.d)), unsigned(e3 - lo));
+                const bool within = cmp_mag(X, C) <= 0;
+                if (!within)
+                    std::fprintf(stderr, "chain: recipe %u, %u blocks, %.0f bits, [%llu, %llu): error above 2^-bits\n", unsigned(F.kind), mb, bits,
+                                 (unsigned long long)a, (unsigned long long)n);
+                ok = ok && within;
+                if (!X.w.empty()) worst = std::max(worst, X.log2() - C.log2());
+                ++runs;
+            }
+        }
+    }
+    CHECK(ok);
+    CHECK(alloc_ok);
+    CHECK(runs > (slow ? 20u : 100u));
+    if (tm) team_destroy(tm);
+    std::printf("series_limited_gate: %u chains (1 .. 8 blocks, 300 .. 20000 bits) within 2^-bits of the exact sums, the "
+                "worst at 2^%.1f of the bound; %.2f s\n",
+                runs, worst, gate::seconds() - t0);
+    return gate::finish("series_limited_gate");
+}

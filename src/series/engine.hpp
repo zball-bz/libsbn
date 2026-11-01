@@ -42,4 +42,18 @@ uint64_t series_exact_bytes(const series_facts &, uint64_t a, uint64_t b, unsign
 void series_exact(const series_facts &, uint64_t a, uint64_t b, unsigned need, uint64_t leaf, const exec &e,
                   node_value &out, merge_route route = merge_route::automatic) noexcept;
 
+// v truncated to its top w limbs: the window and the exponent change, no data moves (bsplit.md 3.4).
+void series_truncate(value &v, uint64_t w) noexcept;
+
+// The precision-limited chain (bsplit.md 3.4, 3.5; libsbn v3's PSR) over the blocks [cut[i], cut[i + 1]), i < m
+// (cut increasing): each block exact, merged from the tail with its recipe's program (common: N = T_b D_t + U_b N_t,
+// D = D_b D_t), the two products cut to a common window and N and D truncated to series_kept_words(bits, cut[i], m)
+// words. out.t, out.d (rooms of series_limited_room limbs each) = N, D with N / D within 2^-bits of the exact sum of
+// [cut[0], cut[m]). Temporaries from e.stack, at most series_limited_bytes.
+uint64_t series_limited_room(const series_facts &, const uint64_t *cut, unsigned m, double bits) noexcept;
+uint64_t series_limited_bytes(const series_facts &, const uint64_t *cut, unsigned m, double bits, uint64_t leaf,
+                              unsigned width = 1) noexcept;
+void series_limited(const series_facts &, const uint64_t *cut, unsigned m, double bits, uint64_t leaf, const exec &e,
+                    node_value &out) noexcept;
+
 }  // namespace sbn4::series

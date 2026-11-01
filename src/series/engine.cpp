@@ -705,7 +705,146 @@ void node(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out) noexce
     c.restore(mk);
 }
 
+// ------------------------------------------------------------------------------------- the limited chain
+
+int64_t top_bit(const value &v) noexcept {   // the position past the top bit (v nonzero)
+    return v.e2 + int64_t(64 * (v.n - 1)) + int64_t(64 - __builtin_clzll(v.p[v.n - 1]));
+}
+// v without its limbs wholly below bit `cut` (a view: the window and the exponent)
+void window_from(value &v, int64_t cut) noexcept {
+    if (!v.n || cut <= v.e2) return;
+    const uint64_t k = uint64_t(cut - v.e2) / 64;
+    if (k >= v.n) {
+        v.n = 0, v.e2 = 0, v.neg = 0;
+        return;
+    }
+    v.p += k, v.n -= k, v.e2 += int64_t(64 * k);
+}
+
+// out.t, out.d = the block L merged with the tail R (the recipe's program, need T and D): each product exact, a sum's
+// two terms cut to the window of w + 2 words below the larger one's top, then N and D truncated to w words
+// (series_kept_words' four truncations). L = [a, mid), R = [mid, b).
+void merge_limited(ctx &c, const node_value &L, const node_value &R, uint64_t mid, uint64_t b, uint64_t w,
+                   node_value &out) noexcept {
+    const merge_program &m = c.prog;
+    const uint64_t len_r = b - mid;
+    value *outs[2] = {&out.t, &out.d};
+    for (unsigned x = 0; x < 2; ++x) {
+        const merge_output &o = m.out[x];
+        value &r = *outs[x];
+        auto product_into = [&](int8_t q, value &dst) {
+            const merge_product &mp = m.prod[q];
+            c.mul(dst, operand_value(L, R, mp.a), operand_value(L, R, mp.b));
+            if (mp.scaled && dst.n) dst.e2 += int64_t(c.F.term.stride) * int64_t(len_r);
+        };
+        if (o.prod[1] < 0 && o.plus == operand::none) {   // one product (D): exact, truncated
+            product_into(o.prod[0], r);
+            if (c.e) series_truncate(r, w);
+            else r.n = std::min(r.n, w);
+            continue;
+        }
+        const auto mk = c.save();
+        value p0{}, p1{}, second{};
+        const value &a0 = operand_value(L, R, m.prod[o.prod[0]].a), &b0 = operand_value(L, R, m.prod[o.prod[0]].b);
+        p0.p = c.take(a0.n + b0.n + 1);
+        product_into(o.prod[0], p0);
+        if (o.prod[1] >= 0) {
+            const value &a1 = operand_value(L, R, m.prod[o.prod[1]].a), &b1 = operand_value(L, R, m.prod[o.prod[1]].b);
+            p1.p = c.take(a1.n + b1.n + 1);
+            product_into(o.prod[1], p1);
+            second = p1;
+        } else
+            second = operand_value(L, R, o.plus);
+        if (c.e) {
+            int64_t top = INT64_MIN;
+            if (p0.n) top = top_bit(p0);
+            if (second.n) top = std::max(top, top_bit(second));
+            if (top != INT64_MIN) {
+                const int64_t cut = top - int64_t(64 * (w + 2));
+                window_from(p0, cut), window_from(second, cut);
+            }
+            add(r, p0, second);
+            series_truncate(r, w);
+        } else
+            r.n = w;
+        c.restore(mk);
+    }
+}
+
+// the chain's kept words at block i: the rule, at most the exact tail's length (truncation past it does nothing)
+uint64_t chain_words(const series_facts &F, const uint64_t *cut, unsigned m, double bits, unsigned i) noexcept {
+    return std::min(series_kept_words(F, bits, cut[i], m), series_exact_room(F, part::t, cut[i], cut[m]));
+}
+void chain_rooms(const series_facts &F, const uint64_t *cut, unsigned m, double bits, uint64_t &nroom, uint64_t &droom) noexcept {
+    nroom = series_exact_room(F, part::t, cut[m - 1], cut[m]), droom = series_exact_room(F, part::d, cut[m - 1], cut[m]);
+    for (unsigned i = 0; i + 1 < m; ++i) {
+        const uint64_t dt = std::min(chain_words(F, cut, m, bits, i + 1), series_exact_room(F, part::d, cut[i + 1], cut[m]));
+        nroom = std::max(nroom, chain_words(F, cut, m, bits, i) + 6);
+        droom = std::max(droom, series_exact_room(F, part::d, cut[i], cut[i + 1]) + dt + 1);
+    }
+}
+
+void chain(ctx &c, const uint64_t *cut, unsigned m, double bits, node_value &out) noexcept {
+    const series_facts &F = c.F;
+    uint64_t nroom, droom;
+    chain_rooms(F, cut, m, bits, nroom, droom);
+    node_value tail[2]{};
+    limb *tbase[2], *dbase[2];   // the rooms (a truncated value's p moves inside its room: reset before reuse)
+    for (unsigned i = 0; i < 2; ++i) tail[i].t.p = tbase[i] = c.take(nroom), tail[i].d.p = dbase[i] = c.take(droom);
+    // the last block, exact, then truncated
+    node(c, cut[m - 1], cut[m], need_t | need_d, tail[0]);
+    {
+        const uint64_t w = chain_words(F, cut, m, bits, m - 1);
+        if (c.e) series_truncate(tail[0].t, w), series_truncate(tail[0].d, w);
+        else tail[0].t.n = std::min(series_exact_room(F, part::t, cut[m - 1], cut[m]), w),
+             tail[0].d.n = std::min(series_exact_room(F, part::d, cut[m - 1], cut[m]), w);
+    }
+    unsigned cur = 0;
+    const unsigned nb = F.kind == recipe::common ? (need_t | need_d | need_u) : (need_t | need_d);
+    for (unsigned i = m - 1; i-- > 0;) {
+        const auto mk = c.save();
+        node_value blk{};
+        blk.t = room_value(c, part::t, cut[i], cut[i + 1]), blk.d = room_value(c, part::d, cut[i], cut[i + 1]);
+        if (nb & need_u) blk.u = room_value(c, part::u, cut[i], cut[i + 1]);
+        node(c, cut[i], cut[i + 1], nb, blk);
+        tail[cur ^ 1].t.p = tbase[cur ^ 1], tail[cur ^ 1].d.p = dbase[cur ^ 1];
+        merge_limited(c, blk, tail[cur], cut[i + 1], cut[m], chain_words(F, cut, m, bits, i), tail[cur ^ 1]);
+        c.restore(mk);
+        cur ^= 1;
+    }
+    if (c.e) copy(out.t, tail[cur].t), copy(out.d, tail[cur].d);
+}
+
 }  // namespace
+
+void series_truncate(value &v, uint64_t w) noexcept {
+    if (v.n <= w) return;
+    const uint64_t d = v.n - w;
+    v.p += d, v.n = w, v.e2 += int64_t(64 * d);
+}
+
+uint64_t series_limited_room(const series_facts &F, const uint64_t *cut, unsigned m, double bits) noexcept {
+    uint64_t nroom, droom;
+    chain_rooms(F, cut, m, bits, nroom, droom);
+    return std::max(nroom, droom);
+}
+
+uint64_t series_limited_bytes(const series_facts &F, const uint64_t *cut, unsigned m, double bits, uint64_t leaf,
+                              unsigned width) noexcept {
+    ctx c{F, merge_program_of(F.kind), std::max<uint64_t>(leaf, 1), nullptr};
+    c.width = std::max(width, 1u);
+    node_value out{};
+    chain(c, cut, m, bits, out);
+    return c.peak + 64;
+}
+
+void series_limited(const series_facts &F, const uint64_t *cut, unsigned m, double bits, uint64_t leaf, const exec &e,
+                    node_value &out) noexcept {
+    ctx c{F, merge_program_of(F.kind), std::max<uint64_t>(leaf, 1), &e};
+    c.width = e.team.t ? e.team.width : 1;
+    frame_scope scope(e.stack);
+    chain(c, cut, m, bits, out);
+}
 
 uint64_t series_exact_room(const series_facts &F, part x, uint64_t a, uint64_t b) noexcept {
     return (series_bits(F, x, a, b) - series_twos(F, x, a, b)) / 64 + 4;
