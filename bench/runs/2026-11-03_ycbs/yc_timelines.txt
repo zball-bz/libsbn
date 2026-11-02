@@ -1,0 +1,73 @@
+== yc_pi_log.txt
+  0.002	Working Memory
+  0.839	Working Memory: 4.71 GiB  (locked, spread: 100%/1)
+  0.839	Twiddle Tables
+  0.860	Twiddle Tables: 11.2 MiB  (locked, spread: 100%/1)
+  0.860	Begin Computation
+  0.860	Series CommonP2B3...  70,513,681 terms  (Expansion Factor = 2.699)
+  12.005	Finishing Series
+  12.040	Large Division
+  12.756	InvSqrt(10005)...
+  13.299	Large Multiply
+  13.563	Processing Hexadecimal Digits
+  13.583	Base Converting
+  14.579	Processing Decimal Digits
+  14.604	End Computation
+== yc_pi8w1_log.txt
+  0.001	Working Memory
+  0.102	Working Memory:  442 MiB  (locked, spread: 100%/1)
+  0.102	Twiddle Tables
+  0.122	Twiddle Tables: 11.2 MiB  (locked, spread: 100%/1)
+  0.122	Begin Computation
+  0.123	Series CommonP2B3...  7,051,378 terms  (Expansion Factor = 2.488)
+  7.175	Finishing Series
+  7.188	Large Division
+  7.619	InvSqrt(10005)...
+  7.891	Large Multiply
+  8.091	Processing Hexadecimal Digits
+  8.102	Base Converting
+  8.824	Processing Decimal Digits
+  8.842	End Computation
+== yc_pi9w1_log.txt
+  0.001	Working Memory
+  0.817	Working Memory: 4.29 GiB  (locked, spread: 100%/1)
+  0.817	Twiddle Tables
+  0.837	Twiddle Tables: 11.2 MiB  (locked, spread: 100%/1)
+  0.837	Begin Computation
+  0.837	Series CommonP2B3...  70,513,681 terms  (Expansion Factor = 2.699)
+  108.447	Finishing Series
+  108.588	Large Division
+  113.887	InvSqrt(10005)...
+  117.248	Large Multiply
+  119.651	Processing Hexadecimal Digits
+  119.754	Base Converting
+  128.898	Processing Decimal Digits
+  129.079	End Computation
+== yc_pi8_log.txt
+  0.002	Working Memory
+  0.099	Working Memory:  468 MiB  (locked, spread: 100%/1)
+  0.099	Twiddle Tables
+  0.119	Twiddle Tables: 11.2 MiB  (locked, spread: 100%/1)
+  0.119	Begin Computation
+  0.119	Series CommonP2B3...  7,051,378 terms  (Expansion Factor = 2.488)
+  1.101	Finishing Series
+  1.106	Large Division
+  1.208	InvSqrt(10005)...
+  1.278	Large Multiply
+  1.319	Processing Hexadecimal Digits
+  1.321	Base Converting
+  1.446	Processing Decimal Digits
+  1.451	End Computation
+== yc_e_log.txt
+  0.002	Working Memory
+  0.696	Working Memory: 4.13 GiB  (locked, spread: 100%/1)
+  0.696	Twiddle Tables
+  0.716	Twiddle Tables: 11.2 MiB  (locked, spread: 100%/1)
+  0.716	Begin Computation
+  0.716	Series Hyperdescent...  130,202,828 terms  (Expansion Factor = 1.000)
+  2.756	Finishing Series
+  2.756	Large Division
+  3.473	Processing Hexadecimal Digits
+  3.489	Base Converting
+  4.387	Processing Decimal Digits
+  4.407	End Computation

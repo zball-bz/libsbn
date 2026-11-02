@@ -1,0 +1,79 @@
+clock pin 4.55 GHz on cpus 0-31
+pi 1e9 w16: terms [0, 70513670), 21 blocks, n_room 51905187 d_room 51905187, frame 8.11 GB, est 23.826 s
+[lo 0 bailey 18446744073709551615 forced 0] series 14.732 s
+  width  1: merges     0, sum 0.000 s (/16 = 0.000 wall); forks 0.000 s; serial sum 159.356 s, max 3.064 s
+  width  2: merges   168, sum 4.745 s (/8 = 0.593 wall); forks 80.225 s; serial sum 0.000 s, max 0.000 s
+  width  4: merges    84, sum 2.547 s (/4 = 0.637 wall); forks 42.956 s; serial sum 0.000 s, max 0.000 s
+  width  8: merges    42, sum 1.382 s (/2 = 0.691 wall); forks 22.958 s; serial sum 0.000 s, max 0.000 s
+  width 16: merges    21, sum 0.801 s (/1 = 0.801 wall); forks 12.376 s; serial sum 0.000 s, max 0.000 s
+  chain block trees       13.214 s
+  chain N first product   0.451 s
+  chain compact           0.085 s
+  chain D product         0.425 s
+  chain assign D          0.057 s
+  chain N second product  0.371 s
+  chain window+sum        0.110 s
+  chain truncate+release  0.000 s
+  prod w1  total 2^1 :  414717 calls, 0.010 s summed (0.001 wall), DRAM reads 0.00 GB = 0.00 x output
+  prod w1  total 2^2 : 136699293 calls, 3.437 s summed (0.215 wall), DRAM reads 0.00 GB = 0.00 x output
+  prod w1  total 2^3 : 99126224 calls, 2.860 s summed (0.179 wall), DRAM reads 0.00 GB = 0.00 x output
+  prod w1  total 2^4 : 23887685 calls, 1.392 s summed (0.087 wall), DRAM reads 0.00 GB = 0.00 x output
+  prod w1  total 2^5 : 11329865 calls, 1.067 s summed (0.067 wall), DRAM reads 0.00 GB = 0.00 x output
+  prod w1  total 2^6 : 5424128 calls, 2.037 s summed (0.127 wall), DRAM reads 0.01 GB = 0.00 x output
+  prod w1  total 2^7 : 2599561 calls, 1.762 s summed (0.110 wall), DRAM reads 0.02 GB = 0.00 x output
+  prod w1  total 2^8 : 1287008 calls, 2.093 s summed (0.131 wall), DRAM reads 0.05 GB = 0.01 x output
+  prod w1  total 2^9 :  643418 calls, 2.094 s summed (0.131 wall), DRAM reads 0.06 GB = 0.02 x output
+  prod w1  total 2^10:  321477 calls, 2.148 s summed (0.134 wall), DRAM reads 0.13 GB = 0.03 x output
+  prod w1  total 2^11:  160656 calls, 2.230 s summed (0.139 wall), DRAM reads 0.44 GB = 0.11 x output
+  prod w1  total 2^12:   80294 calls, 2.442 s summed (0.153 wall), DRAM reads 1.31 GB = 0.33 x output
+  prod w1  total 2^13:   40140 calls, 2.660 s summed (0.166 wall), DRAM reads 3.12 GB = 0.79 x output
+  prod w1  total 2^14:   19943 calls, 2.984 s summed (0.186 wall), DRAM reads 5.99 GB = 1.53 x output
+  prod w1  total 2^15:    9899 calls, 3.599 s summed (0.225 wall), DRAM reads 9.83 GB = 2.53 x output
+  prod w1  total 2^16:    4886 calls, 5.131 s summed (0.321 wall), DRAM reads 22.17 GB = 5.77 x output
+  prod w1  total 2^17:    2354 calls, 5.992 s summed (0.374 wall), DRAM reads 22.50 GB = 6.08 x output
+  prod w1  total 2^18:    1106 calls, 6.961 s summed (0.435 wall), DRAM reads 28.17 GB = 8.10 x output
+  prod w1  total 2^19:     488 calls, 7.108 s summed (0.444 wall), DRAM reads 22.16 GB = 7.22 x output
+  prod w1  total 2^20:     173 calls, 5.040 s summed (0.315 wall), DRAM reads 15.28 GB = 7.02 x output
+  prod w1  total 2^21:      12 calls, 0.580 s summed (0.036 wall), DRAM reads 1.63 GB = 5.41 x output
+  prod w2  total 2^12:      31 calls, 0.001 s summed (0.000 wall), DRAM reads 0.00 GB = 0.88 x output
+  prod w2  total 2^14:     128 calls, 0.015 s summed (0.002 wall), DRAM reads 0.01 GB = 0.22 x output
+  prod w2  total 2^15:      72 calls, 0.017 s summed (0.002 wall), DRAM reads 0.02 GB = 0.59 x output
+  prod w2  total 2^16:      64 calls, 0.040 s summed (0.005 wall), DRAM reads 0.09 GB = 1.79 x output
+  prod w2  total 2^17:      88 calls, 0.114 s summed (0.014 wall), DRAM reads 0.27 GB = 1.97 x output
+  prod w2  total 2^18:      72 calls, 0.257 s summed (0.032 wall), DRAM reads 0.81 GB = 3.58 x output
+  prod w2  total 2^19:      64 calls, 0.477 s summed (0.060 wall), DRAM reads 1.53 GB = 3.81 x output
+  prod w2  total 2^20:      72 calls, 1.031 s summed (0.129 wall), DRAM reads 3.29 GB = 3.64 x output
+  prod w2  total 2^21:      74 calls, 2.299 s summed (0.287 wall), DRAM reads 6.73 GB = 3.61 x output
+  prod w2  total 2^22:       6 calls, 0.281 s summed (0.035 wall), DRAM reads 0.81 GB = 2.68 x output
+  prod w4  total 2^13:      15 calls, 0.001 s summed (0.000 wall), DRAM reads 0.00 GB = 0.38 x output
+  prod w4  total 2^15:      64 calls, 0.009 s summed (0.002 wall), DRAM reads 0.00 GB = 0.15 x output
+  prod w4  total 2^16:      36 calls, 0.010 s summed (0.003 wall), DRAM reads 0.01 GB = 0.37 x output
+  prod w4  total 2^17:      32 calls, 0.019 s summed (0.005 wall), DRAM reads 0.02 GB = 0.45 x output
+  prod w4  total 2^18:      44 calls, 0.072 s summed (0.018 wall), DRAM reads 0.18 GB = 1.32 x output
+  prod w4  total 2^19:      36 calls, 0.144 s summed (0.036 wall), DRAM reads 0.46 GB = 2.01 x output
+  prod w4  total 2^20:      32 calls, 0.248 s summed (0.062 wall), DRAM reads 0.78 GB = 1.93 x output
+  prod w4  total 2^21:      36 calls, 0.554 s summed (0.138 wall), DRAM reads 1.68 GB = 1.85 x output
+  prod w4  total 2^22:      37 calls, 1.208 s summed (0.302 wall), DRAM reads 3.38 GB = 1.82 x output
+  prod w4  total 2^23:       3 calls, 0.141 s summed (0.035 wall), DRAM reads 0.41 GB = 1.37 x output
+  prod w8  total 2^14:       7 calls, 0.000 s summed (0.000 wall), DRAM reads 0.00 GB = 0.26 x output
+  prod w8  total 2^16:      32 calls, 0.006 s summed (0.003 wall), DRAM reads 0.00 GB = 0.05 x output
+  prod w8  total 2^17:      18 calls, 0.006 s summed (0.003 wall), DRAM reads 0.00 GB = 0.12 x output
+  prod w8  total 2^18:      16 calls, 0.013 s summed (0.006 wall), DRAM reads 0.01 GB = 0.26 x output
+  prod w8  total 2^19:      22 calls, 0.044 s summed (0.022 wall), DRAM reads 0.11 GB = 0.80 x output
+  prod w8  total 2^20:      18 calls, 0.076 s summed (0.038 wall), DRAM reads 0.24 GB = 1.04 x output
+  prod w8  total 2^21:      16 calls, 0.131 s summed (0.066 wall), DRAM reads 0.40 GB = 0.99 x output
+  prod w8  total 2^22:      18 calls, 0.291 s summed (0.146 wall), DRAM reads 0.85 GB = 0.93 x output
+  prod w8  total 2^23:      19 calls, 0.664 s summed (0.332 wall), DRAM reads 1.80 GB = 0.94 x output
+  prod w8  total 2^24:       1 calls, 0.055 s summed (0.028 wall), DRAM reads 0.14 GB = 0.69 x output
+  prod w16 total 2^15:       3 calls, 0.000 s summed (0.000 wall), DRAM reads 0.00 GB = 0.19 x output
+  prod w16 total 2^17:      18 calls, 0.007 s summed (0.007 wall), DRAM reads 0.00 GB = 0.07 x output
+  prod w16 total 2^18:      17 calls, 0.011 s summed (0.011 wall), DRAM reads 0.02 GB = 0.38 x output
+  prod w16 total 2^19:      15 calls, 0.018 s summed (0.018 wall), DRAM reads 0.04 GB = 0.47 x output
+  prod w16 total 2^20:      18 calls, 0.039 s summed (0.039 wall), DRAM reads 0.11 GB = 0.49 x output
+  prod w16 total 2^21:      16 calls, 0.070 s summed (0.070 wall), DRAM reads 0.21 GB = 0.53 x output
+  prod w16 total 2^22:      15 calls, 0.132 s summed (0.132 wall), DRAM reads 0.38 GB = 0.51 x output
+  prod w16 total 2^23:      16 calls, 0.288 s summed (0.288 wall), DRAM reads 0.81 GB = 0.50 x output
+  prod w16 total 2^24:      16 calls, 0.603 s summed (0.603 wall), DRAM reads 1.63 GB = 0.51 x output
+  prod w16 total 2^25:       7 calls, 0.537 s summed (0.537 wall), DRAM reads 1.36 GB = 0.48 x output
+  prod w16 total 2^26:       2 calls, 0.246 s summed (0.246 wall), DRAM reads 0.60 GB = 0.37 x output
+# exit 0, 15.5 s wall, cooled 0.0 s, busiest outside the set: cpu16 3%, cpu22 3%, cpu21 2%, cpu17 2%
