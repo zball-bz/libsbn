@@ -592,6 +592,12 @@
    "language": "cxx",
    "group": "native",
    "layer": "plan"
+  },
+  {
+   "path": "src/plan/slot.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan"
   }
  ],
  "generators": [
