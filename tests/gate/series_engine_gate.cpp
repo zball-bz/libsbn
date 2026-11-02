@@ -230,6 +230,41 @@ int main() {
         CHECK(!tm || slow || forks > 0);
         CHECK(stack_ok);
     }
+    // one merge (series_merge, the routes' measurement): the children's merge by products and by PQ16 equals the
+    // node computed whole, on frames of exactly series_merge_bytes
+    {
+        bool mok = true;
+        for (const series_term &st : {chudnovsky(), zeta3(), e_minus_one(), log2_binary()}) {
+            series_facts F{};
+            CHECK(series_analyze(st, F).ok());
+            const uint64_t a = F.term.begin + 1000, b = a + (slow ? 3000 : 12000), m = a + (b - a) / 2;
+            const unsigned need = F.kind == recipe::common ? 7u : 3u;
+            const merge_program prog = merge_program_of(F.kind);
+            std::vector<uint64_t> buf[9];
+            node_value L{}, R{}, want{};
+            value *vs[9] = {&L.t, &L.d, &L.u, &R.t, &R.d, &R.u, &want.t, &want.d, &want.u};
+            const uint64_t lo[3] = {a, m, a}, hi[3] = {m, b, b};
+            for (unsigned k = 0; k < 9; ++k) buf[k].assign(series_exact_room(F, part(k % 3), lo[k / 3], hi[k / 3]), 0), vs[k]->p = buf[k].data();
+            for (unsigned side = 0; side < 3; ++side) {
+                const unsigned nd = side == 2 ? need : child_need(prog, need, side == 1);
+                std::vector<uint8_t>(series_exact_bytes(F, lo[side], hi[side], nd, 16)).swap(room);
+                frame f(room.data(), room.size());
+                series_exact(F, lo[side], hi[side], nd, 16, exec{f}, side == 0 ? L : side == 1 ? R : want);
+            }
+            for (merge_route rt : {merge_route::products, merge_route::pq16}) {
+                std::vector<uint64_t> ob[3];
+                node_value out{};
+                value *os[3] = {&out.t, &out.d, &out.u};
+                for (unsigned x = 0; x < 3; ++x) ob[x].assign(series_exact_room(F, part(x), a, b), 0), os[x]->p = ob[x].data();
+                std::vector<uint8_t>(series_merge_bytes(F, a, m, b, need, rt, 1)).swap(room);
+                frame f(room.data(), room.size());
+                series_merge(F, L, R, a, m, b, need, rt, exec{f}, out);
+                for (unsigned x = 0; x < 3; ++x)
+                    if (need >> x & 1) mok = mok && same(as_big(*os[x]), as_big(*vs[6 + x]));
+            }
+        }
+        CHECK(mok);
+    }
     // the product slots' run at the bound (plan/slot.hpp): a shape whose own need is above its bound's, on a frame of
     // the bound's need alone, runs at the bound on its operands padded in their rooms: the same product
     {

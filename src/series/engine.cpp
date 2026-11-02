@@ -1416,6 +1416,47 @@ void series_exact(const series_facts &F, uint64_t a, uint64_t b, unsigned need, 
     tree(c, a, b, need, out);
 }
 
+namespace {
+// a merge at the top node [a, b) of the children's own rooms (the account when the exec is null)
+void one_merge(ctx &c, const node_value &L, const node_value &R, uint64_t a, uint64_t mid, uint64_t b, unsigned need,
+               node_value &out) noexcept {
+    uint64_t lr[3], rr[3], orr[3];
+    for (unsigned x = 0; x < 3; ++x)
+        lr[x] = level_room(c, part(x), a, mid, 0, 0, true), rr[x] = level_room(c, part(x), mid, b, 0, 0, true),
+        orr[x] = level_room(c, part(x), a, b, 0, 0, true);
+    merge(c, L, R, a, mid, b, need, out, orr, slots_of(c, lr, rr), true);
+}
+}  // namespace
+
+uint64_t series_merge_bytes(const series_facts &F, uint64_t a, uint64_t mid, uint64_t b, unsigned need, merge_route rt,
+                            unsigned threads) noexcept {
+    series_tree t;
+    t.route = rt;
+    ctx c(F, t, nullptr, threads);
+    need_cache cache{};
+    c.cache = &cache;
+    need &= F.kind == recipe::common ? need_t | need_d | need_u : need_t | need_d;
+    node_value L{}, R{}, out{};
+    const unsigned nl = child_need(c.prog, need, false), nr = child_need(c.prog, need, true);
+    value *lp[3] = {&L.t, &L.d, &L.u}, *rp[3] = {&R.t, &R.d, &R.u};
+    for (unsigned x = 0; x < 3; ++x) {
+        if (nl >> x & 1) lp[x]->n = level_room(c, part(x), a, mid, 0, 0, true);
+        if (nr >> x & 1) rp[x]->n = level_room(c, part(x), mid, b, 0, 0, true);
+    }
+    one_merge(c, L, R, a, mid, b, need, out);
+    return c.peak + 64;
+}
+
+void series_merge(const series_facts &F, const node_value &L, const node_value &R, uint64_t a, uint64_t mid, uint64_t b,
+                  unsigned need, merge_route rt, const exec &e, node_value &out) noexcept {
+    series_tree t;
+    t.route = rt;
+    ctx c(F, t, &e, e.team.t ? e.team.width : 1);
+    need &= F.kind == recipe::common ? need_t | need_d | need_u : need_t | need_d;
+    frame_scope scope(e.stack);
+    one_merge(c, L, R, a, mid, b, need, out);
+}
+
 double series_product_ns(uint64_t an, uint64_t bn, unsigned threads) noexcept {
     return product_ns(plan::default_tuning(), an, bn, threads);
 }

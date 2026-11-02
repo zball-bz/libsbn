@@ -70,6 +70,12 @@ void series_exact(const series_facts &, uint64_t a, uint64_t b, unsigned need, c
 // at a fixed rate. For the plan's choices only (forks, blocks), never for a bound.
 double series_tree_ns(const series_facts &, uint64_t a, uint64_t b, unsigned need, const series_tree &,
                       unsigned threads) noexcept;
+// One merge of given children (L = [a, mid), R = [mid, b), out: rooms of series_exact_room) by a route: the routes'
+// measurement (bench/runs/2026-11-02_plan) and the gates. Temporaries from e.stack, at most series_merge_bytes.
+uint64_t series_merge_bytes(const series_facts &, uint64_t a, uint64_t mid, uint64_t b, unsigned need, merge_route,
+                            unsigned threads) noexcept;
+void series_merge(const series_facts &, const node_value &L, const node_value &R, uint64_t a, uint64_t mid, uint64_t b,
+                  unsigned need, merge_route, const exec &e, node_value &out) noexcept;
 // A product's predicted time (ns) on up to `threads` ranks, the estimate's (for the chain's merges).
 double series_product_ns(uint64_t an, uint64_t bn, unsigned threads) noexcept;
 // The same with the leaf and route alone (no forks; the step-2 interface the gates and probes use).
