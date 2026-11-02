@@ -146,6 +146,22 @@ int main() {
     }
     CHECK(cap_ok);
     CHECK(att_ok);
+    {   // the absolute tail from begin is a bound (finite: an acoth's first factor 2k + 1 is 1 at k = 0, and the edge
+        // bound had taken it for 0, 2026-11-02) at least the first term's magnitude, for every series of the catalog
+        bool tail_ok = true;
+        for (const series_term &t : {e_minus_one(), chudnovsky(), zeta3(), acoth(26), acoth(4801), log2_binary()}) {
+            CHECK(series_analyze(t, F).ok());
+            const uint64_t a = F.term.begin;
+            const double v = series_abs_tail_log2(F, a);
+            const node one = exact(F, a, a + 1);
+            double first = one.T.log2() - one.D.log2();   // binary: the recipe's scale 2^(shift - stride a)
+            if (F.kind == recipe::binary) first += double(F.term.shift) - double(F.term.stride) * double(a);
+            const bool good = v < 1e299 && first <= v + 1e-9 && series_kept_words(F, 1000, a, 1) != UINT64_MAX;
+            if (!good) std::fprintf(stderr, "abs tail at begin: recipe %u, %.3f against the first term's %.3f\n", unsigned(F.kind), v, first);
+            tail_ok = tail_ok && good;
+        }
+        CHECK(tail_ok);
+    }
     {   // series_twos_min is not vacuous: e's Q = k over 1000 terms (sum_t floor(1000 / 2^t) = 1000 - popcount(1000))
         CHECK(series_analyze(e_minus_one(), F).ok());
         CHECK(series_twos_min(F, part::d, 1000) == 1000 - 6);

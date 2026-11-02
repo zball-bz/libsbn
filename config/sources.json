@@ -588,6 +588,12 @@
    "layer": "plan"
   },
   {
+   "path": "src/series/plan.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan"
+  },
+  {
    "path": "src/plan/linear.cpp",
    "language": "cxx",
    "group": "native",

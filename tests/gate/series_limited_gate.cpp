@@ -5,6 +5,7 @@
 // printed (how much tighter than asked the chain came out). Frames of exactly the quote, no allocation, a team.
 #include "series/catalog.hpp"
 #include "series/engine.hpp"
+#include "series/plan.hpp"
 #include "series/ops.hpp"
 #include "support/gate.hpp"
 #include "support/series_ref.hpp"
@@ -127,6 +128,14 @@ struct test_backend {
         series_truncate(t, keep);
         B.scatter(v, t);
     }
+    static void assign(void *p, series_handle r, series_handle h, uint64_t keep) {
+        auto &B = of(p);
+        std::vector<uint64_t> x = B.gather(B.items[h.id]);
+        value t = B.view(x, B.items[h.id]);
+        series_truncate(t, keep);
+        CHECK(t.n <= B.items[r.id].room);
+        B.scatter(B.items[r.id], t);
+    }
     static void read(void *p, series_handle h, value &out) {
         auto &B = of(p);
         const item &v = B.items[h.id];
@@ -134,7 +143,7 @@ struct test_backend {
         std::copy(x.begin(), x.end(), out.p);
         out.n = v.n, out.e2 = v.e2, out.neg = v.neg;
     }
-    series_backend backend() { return {this, make, release, meta, node, mul, add, scale, window, truncate, read}; }
+    series_backend backend() { return {this, make, release, meta, node, mul, add, scale, window, truncate, assign, read}; }
 };
 
 int main() {
@@ -258,13 +267,82 @@ int main() {
             }
         }
     }
+    // plans (series/plan.hpp): the rule's blocks (floors of 1 limb, fractions 1 and 0.5, the exact suffix on and off,
+    // forks on the team), executed on a frame of exactly the quote: N / D within 2^-(bits + 1) of the exact sum of the
+    // plan's terms (the tail below the rest by series_terms)
+    unsigned plans = 0, multi = 0, ladders = 0;
+    bool plan_ok = true;
+    for (const series_term &st : terms) {
+        series_facts F{};
+        if (!series_analyze(st, F).ok()) continue;
+        for (double bits : {300.0, 3000.0, slow ? 6000.0 : 20000.0})
+            for (int q = 0; q < 4; ++q) {
+                series_switches sw;
+                sw.block_min_limbs = q < 3 ? 1 : 16384;
+                sw.block_fraction = q % 2 ? 0.5 : 1.0;
+                sw.exact_suffix = q != 2;
+                series_limits lim;
+                lim.threads = (q % 2 && tm) ? width : 1;
+                series_plan pl;
+                if (!series_query(F, bits, lim, sw, pl).ok()) {
+                    plan_ok = false;
+                    continue;
+                }
+                std::vector<uint8_t>(pl.frame_bytes).swap(room);
+                frame f(room.data(), pl.frame_bytes);
+                const exec e{f, lim.threads > 1 ? team_view{tm, 0, lim.threads} : team_view{}};
+                nb.assign(pl.n_room, 0), db.assign(pl.d_room, 0);
+                value vn{nb.data(), 0, 0, 0, 0}, vd{db.data(), 0, 0, 0, 0};
+                allocation_watch_start();
+                series_execute(pl, e, vn, vd);
+                alloc_ok = alloc_ok && allocation_watch_stop() == 0;
+                const uint64_t a = F.term.begin, n = pl.end;
+                tb.assign(series_exact_room(F, part::t, a, n), 0), eb.assign(series_exact_room(F, part::d, a, n), 0);
+                node_value ex{};
+                ex.t.p = tb.data(), ex.d.p = eb.data();
+                const uint64_t xb = series_exact_bytes(F, a, n, need_t | need_d, 16);
+                std::vector<uint8_t> xroom(xb);
+                frame xf(xroom.data(), xb);
+                series_exact(F, a, n, need_t | need_d, 16, exec{xf}, ex);
+                const double cb = bits + 1;
+                const int64_t scale = F.kind == recipe::binary ? F.term.shift - int64_t(F.term.stride) * int64_t(n - 1) : 0;
+                const int64_t e1 = vn.e2 + ex.d.e2, e2v = ex.t.e2 + vd.e2, e3 = vd.e2 + ex.d.e2 - int64_t(cb) - scale;
+                const int64_t lo = std::min({e1, e2v, e3});
+                const big A = shl(mul(mantissa(vn), mantissa(ex.d)), unsigned(e1 - lo));
+                big B = shl(mul(mantissa(ex.t), mantissa(vd)), unsigned(e2v - lo));
+                B.neg = !B.neg;
+                if (B.w.empty()) B.neg = false;
+                const big X = add(A, B);
+                const big C = shl(mul(mantissa(vd), mantissa(ex.d)), unsigned(e3 - lo));
+                const bool within = cmp_mag(X, C) <= 0 && series_tail_bits(F, n) >= cb;
+                if (!within)
+                    std::fprintf(stderr, "plan: recipe %u, %.0f bits, %u blocks (q %d): error above 2^-(bits + 1)\n",
+                                 unsigned(F.kind), bits, pl.blocks, q);
+                plan_ok = plan_ok && within;
+                ++plans, multi += pl.blocks > 1;
+                // a limit below the quote: the ladder's next plan within it, or insufficient with the least quote
+                if (q == 0 && pl.blocks > 1) {
+                    series_limits tight = lim;
+                    tight.memory_bytes = pl.frame_bytes - 1;
+                    series_plan p2;
+                    const status st = series_query(F, bits, tight, sw, p2);
+                    const bool good = st.ok() ? p2.frame_bytes <= tight.memory_bytes
+                                              : st.c == code::insufficient && st.needed > tight.memory_bytes;
+                    plan_ok = plan_ok && good;
+                    ladders += st.ok();
+                }
+            }
+    }
+    CHECK(plan_ok);
+    CHECK(plans > 50 && multi > 10);
+    CHECK(ladders > 0);
     CHECK(ok);
     CHECK(alloc_ok);
     CHECK(backend_ok && backend_runs > (slow ? 10u : 50u));
     CHECK(runs > (slow ? 20u : 100u));
     if (tm) team_destroy(tm);
     std::printf("series_limited_gate: %u chains (1 .. 8 blocks, 300 .. 20000 bits) within 2^-bits of the exact sums, the "
-                "worst at 2^%.1f of the bound; %.2f s\n",
-                runs, worst, gate::seconds() - t0);
+                "worst at 2^%.1f of the bound; %u plans (%u of several blocks) within 2^-(bits + 1); %.2f s\n",
+                runs, worst, plans, multi, gate::seconds() - t0);
     return gate::finish("series_limited_gate");
 }

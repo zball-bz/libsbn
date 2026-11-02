@@ -42,13 +42,17 @@ struct series_backend {
     void (*scale)(void *ctx, series_handle v, int64_t e);
     void (*window)(void *ctx, series_handle v, int64_t cut);
     void (*truncate)(void *ctx, series_handle v, uint64_t keep);
+    // r = v's top keep limbs (a copy, the exponent adjusted; r's room at least keep; r and v distinct)
+    void (*assign)(void *ctx, series_handle r, series_handle v, uint64_t keep);
     // v into caller storage (out.p with room)
     void (*read)(void *ctx, series_handle v, value &out);
 };
 
 // The block-tail chain on a backend (bsplit.md 3.4, 3.5): blocks [cut[i], cut[i + 1]), i < m, each exact (the backend's
 // node), merged from the tail by the recipe's program with the products cut to a common window and N and D truncated
-// to series_kept_words(bits, cut[i], m) words. Results into handles n and d (rooms of series_chain_room limbs).
+// to series_kept_words(bits, cut[i], m) words. One N and one D, the results' handles n and d (rooms of
+// series_chain_room limbs): a merge's products that read the tail's D first, then D its truncated new value (the old
+// one dead), then the products that read the tail's N, then N the sum.
 uint64_t series_chain_room(const series_facts &, const uint64_t *cut, unsigned m, double bits) noexcept;
 void series_chain(const series_facts &, const series_backend &, const uint64_t *cut, unsigned m, double bits,
                   series_handle n, series_handle d) noexcept;

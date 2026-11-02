@@ -194,6 +194,18 @@ double product_log2_edge(const product &x, double log2_c, uint64_t n, bool upper
     const double a = unit * (std::fabs(v) + 1);
     return upper ? v + a : v - a;
 }
+// log2 of the product's magnitude at k itself (its factors' values, >= 1 at factored indices), rounded up or down
+double product_log2_at(const product &x, double log2_c, uint64_t k, bool upper) noexcept {
+    double v = log2_c;
+    for (unsigned i = 0; i < x.nf; ++i) {
+        const linear_factor &f = x.f[i];
+        const u128 base = u128(f.alpha) * k;
+        const u128 e = f.beta < 0 ? base - (u128(uint64_t(-(f.beta + 1))) + 1) : base + uint64_t(f.beta);
+        v += f.power * std::log2(as_real(e));
+    }
+    const double a = unit * (std::fabs(v) + 1);
+    return upper ? v + a : v - a;
+}
 // log2 of an upper bound of |a(k)| at n (sum |a_i| n^i), which bounds |a(k)| (k / n)^deg for k >= n
 double poly_log2_upper(const series_term &t, uint64_t n) noexcept {
     long double s = 0, p = 1;
@@ -529,7 +541,9 @@ double series_abs_tail_log2(const series_facts &F, uint64_t a) noexcept {
     for (uint64_t k = a; k < n0; ++k) {   // at k = 0 every factor is >= 1 (a first leaf at 0 moved a past it)
         const double la = poly_log2_upper(t, k);
         if (la == none) continue;
-        const double lm = product_log2_edge(t.P, F.log2_cp, k, true) + la - product_log2_edge(t.Q, F.log2_cq, k, false);
+        // the term's own factors (the edge bounds hold for all k past n and drop a positive beta of Q: at k = 0 an
+        // acoth's 2k + 1 became 0 and the tail no bound, 2026-11-02)
+        const double lm = product_log2_at(t.P, F.log2_cp, k, true) + la - product_log2_at(t.Q, F.log2_cq, k, false);
         sum = add(sum, lm - series_attenuation(F, k));
     }
     return add(sum, first);

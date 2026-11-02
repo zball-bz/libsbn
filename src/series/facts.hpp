@@ -29,6 +29,8 @@ enum : uint32_t {
     series_limit_positive = 2,    // a linear factor below 1 at the first factored index
     series_limit_prime = 3,       // a constant's p is not a prime
     series_limit_divergent = 4,   // the terms do not decay geometrically
+    series_limit_terms = 5,       // (series_query) no number of terms below 2^62 carries the sum to 2^-bits, or bits
+                                  // outside (0, 2^50]
 };
 
 // The facts (a fixed-size value).

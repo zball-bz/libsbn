@@ -866,13 +866,12 @@ double line_at(const plan::key_table<uint32_t, plan::cost_line> &t, uint64_t T) 
     const plan::cost_line &l = plan::query(t, T);
     return double(l.base) + double(l.per_limb) * double(T);
 }
-double product_ns(const ctx &c, uint64_t an, uint64_t bn, unsigned threads) noexcept {
+double product_ns(const plan::tuning &tu, uint64_t an, uint64_t bn, unsigned threads) noexcept {
     if (!an || !bn) return 0;
     if (an < bn) std::swap(an, bn);
-    if (an > 3 * bn) return double((an + 3 * bn - 1) / (3 * bn)) * product_ns(c, 3 * bn, bn, threads);
+    if (an > 3 * bn) return double((an + 3 * bn - 1) / (3 * bn)) * product_ns(tu, 3 * bn, bn, threads);
     const uint64_t T = an + bn;
     const unsigned w = plan::team_width_for(T, threads);
-    const plan::tuning &tu = *c.tu;
     const auto *tab = &tu.bcost.total;
     const unsigned wc = threads > 8 && T >= plan::ntt48_team_handover(threads, false) ? 16 : w;
     if (wc > 1 && tu.bcost_w[plan::unbal_width_index(wc)].total.count) tab = &tu.bcost_w[plan::unbal_width_index(wc)].total;
@@ -900,7 +899,7 @@ double merge_ns(const ctx &c, const uint64_t *lr, const uint64_t *rr, unsigned n
             if (q >= 0) {
                 const merge_product &mp = c.prog.prod[q];
                 const uint64_t an = operand_room(mp.a, lr, rr), bn = operand_room(mp.b, lr, rr);
-                ns += product_ns(c, an, bn, threads), sum = std::max(sum, an + bn);
+                ns += product_ns(*c.tu, an, bn, threads), sum = std::max(sum, an + bn);
             }
         if (o.prod[1] >= 0 || o.plus != operand::none) ns += pass_ns(2 * sum, threads);
     }
@@ -945,8 +944,11 @@ double serial_ns(const ctx &c, uint64_t a, uint64_t b, unsigned need, unsigned t
 
 // ------------------------------------------------------------------------------------- top nodes and forks
 
-// A fork's own cost (two regions on the team, the parts' accounts) and the least serial cost worth a fork.
-constexpr double fork_ns = 20000, fork_min_ns = 200000;
+// A fork's own cost (two regions on the team, the parts' accounts) and the least serial estimate worth a fork
+// (2026-11-02, W8 pinned, forks against the serial subtree on the whole team: from an estimate of 50 us, about 0.17 ms
+// measured, every fork won: Chudnovsky 1000 terms 0.23 -> 0.17 ms, 2000 0.49 -> 0.24, e 10^4 0.54 -> 0.22, log 2 10^4
+// 0.68 -> 0.19, zeta(3) 3000 0.67 -> 0.21; from 10 us the smaller ones lost: Chudnovsky 600 terms 0.13 -> 0.16 ms).
+constexpr double fork_ns = 20000, fork_min_ns = 50000;
 // The stack a fork part's leader runs on (a worker's): the recursion, the level tables, the products' leader code.
 constexpr uint64_t part_stack = 128 << 10;
 
@@ -968,16 +970,30 @@ uint64_t split_point(const ctx &c, uint64_t a, uint64_t b, double theta) noexcep
     return lo;
 }
 
-struct top_choice {
-    bool fork = false;
-    uint64_t mid = 0;
-    unsigned w0 = 0;
+// The forks of a tree, decided once at its root and accounted once (each part's frame and workers' stack): nodes in
+// preorder, a fork's two parts after it; a part that does not fork is a serial subtree.
+constexpr unsigned max_fork_nodes = 2 * team_max_width;
+struct fork_node {
+    uint64_t a, b, mid;
+    uint64_t bytes[2], stack[2];   // a fork's parts' accounts
+    unsigned need, width, w0;
+    int child[2];
+    bool fork;
 };
+struct fork_plan {
+    fork_node n[max_fork_nodes];
+    unsigned count = 0;
+};
+
 // The least estimate of [a, b) on `threads` ranks over the serial subtree and the forks (each part again either);
-// the choice at this node into *out.
-double best_ns(const ctx &c, uint64_t a, uint64_t b, unsigned need, unsigned threads, top_choice *out) noexcept {
+// with a plan, the decisions of the least into it (node *idx, the parts after it).
+double best_ns(const ctx &c, uint64_t a, uint64_t b, unsigned need, unsigned threads, fork_plan *fp, int *idx) noexcept {
     const double ser = serial_ns(c, a, b, need, threads);
-    if (out) *out = {};
+    if (fp) {
+        SBN4_INVARIANT(fp->count < max_fork_nodes, "series: a tree's fork nodes");
+        *idx = int(fp->count);
+        fp->n[fp->count++] = fork_node{a, b, 0, {0, 0}, {0, 0}, need, threads, 0, {-1, -1}, false};
+    }
     if (!c.opt.forks || threads < 2 || b - a < 4 * c.leaf || ser < fork_min_ns) return ser;
     const unsigned w0 = threads / 2, w1 = threads - w0;
     const uint64_t m = split_point(c, a, b, double(w0) / double(threads));
@@ -985,36 +1001,43 @@ double best_ns(const ctx &c, uint64_t a, uint64_t b, unsigned need, unsigned thr
     const unsigned nl = child_need(c.prog, need, false), nr = child_need(c.prog, need, true);
     uint64_t lr[3], rr[3];
     for (unsigned x = 0; x < 3; ++x) lr[x] = level_room(c, part(x), a, m, 0, 0, true), rr[x] = level_room(c, part(x), m, b, 0, 0, true);
+    const unsigned mark = fp ? fp->count : 0;
+    int i0 = -1, i1 = -1;
     const double f = merge_ns(c, lr, rr, need, threads) + fork_ns +
-                     std::max(best_ns(c, a, m, nl, w0, nullptr), best_ns(c, m, b, nr, w1, nullptr));
-    if (f >= ser) return ser;
-    if (out) *out = {true, m, w0};
+                     std::max(best_ns(c, a, m, nl, w0, fp, &i0), best_ns(c, m, b, nr, w1, fp, &i1));
+    if (f >= ser) {
+        if (fp) fp->count = mark;
+        return ser;
+    }
+    if (fp) {
+        fork_node &N = fp->n[*idx];
+        N.fork = true, N.mid = m, N.w0 = w0, N.child[0] = i0, N.child[1] = i1;
+    }
     return f;
 }
 
-void top(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out) noexcept;
+void top(ctx &c, fork_plan &fp, int idx, node_value &out) noexcept;
 
 struct fork_job {
     const ctx *parent;
-    uint64_t a, m, b;
-    unsigned need[2];
+    fork_plan *fp;
+    int child[2];
     node_value *out[2];
 };
 void fork_part(void *p, unsigned part, const exec &pe) {
     const fork_job &j = *static_cast<const fork_job *>(p);
     const ctx &P = *j.parent;
     ctx c(P.F, P.opt, &pe, pe.team.t ? pe.team.width : 1, *P.tu);
-    top(c, part ? j.m : j.a, part ? j.b : j.m, j.need[part], *j.out[part]);
+    top(c, *j.fp, j.child[part], *j.out[part]);
 }
 
-// A top node (out's rooms: series_exact_room): a serial subtree, or a fork: the two children at once on parts of the
-// team (exec_fork; each part's frame its own account), then the merge on the whole of it.
-void top(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out) noexcept {
-    top_choice ch;
-    best_ns(c, a, b, need, c.width, &ch);
-    if (!ch.fork) return serial_root(c, a, b, need, out);
-    const uint64_t m = ch.mid;
-    const unsigned w0 = ch.w0, w1 = c.width - w0;
+// A top node (out's rooms: series_exact_room): a serial subtree, or a fork: the two parts at once on parts of the team
+// (exec_fork; each part's frame its account, into the plan by the account), then the merge on the whole of it.
+void top(ctx &c, fork_plan &fp, int idx, node_value &out) noexcept {
+    const fork_node &N = fp.n[idx];
+    if (!N.fork) return serial_root(c, N.a, N.b, N.need, out);
+    const uint64_t a = N.a, m = N.mid, b = N.b;
+    const unsigned need = N.need, w0 = N.w0, w1 = c.width - w0;
     const unsigned nl = child_need(c.prog, need, false), nr = child_need(c.prog, need, true);
     uint64_t lr[3], rr[3], orr[3];
     for (unsigned x = 0; x < 3; ++x)
@@ -1027,22 +1050,35 @@ void top(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out) noexcep
         if (nl >> x & 1) lp[x]->p = c.take(lr[x]), lp[x]->n = c.e ? 0 : lr[x];
         if (nr >> x & 1) rp[x]->p = c.take(rr[x]), rp[x]->n = c.e ? 0 : rr[x];
     }
-    // the parts' quotes: an account of each on its width
-    ctx c0(c.F, c.opt, nullptr, w0, *c.tu), c1(c.F, c.opt, nullptr, w1, *c.tu);
-    {
+    if (!c.e) {   // the parts' accounts on their widths, into the plan
+        ctx c0(c.F, c.opt, nullptr, w0, *c.tu), c1(c.F, c.opt, nullptr, w1, *c.tu);
         node_value t0{}, t1{};
-        top(c0, a, m, nl, t0);
-        top(c1, m, b, nr, t1);
-    }
-    const uint64_t b0 = c0.peak + 64, b1 = c1.peak + 64;
-    c.stack = std::max({c.stack, c0.stack, c1.stack, part_stack});
-    if (!c.e) c.need_scratch(b0 + b1 + 128);
-    else {
-        fork_job j{&c, a, m, b, {nl, nr}, {&L, &R}};
-        exec_fork(*c.e, w0, b0, b1, fork_part, &j);
+        top(c0, fp, N.child[0], t0);
+        top(c1, fp, N.child[1], t1);
+        fork_node &W = fp.n[idx];
+        W.bytes[0] = c0.peak + 64, W.bytes[1] = c1.peak + 64, W.stack[0] = c0.stack, W.stack[1] = c1.stack;
+        c.need_scratch(W.bytes[0] + W.bytes[1] + 128);
+        c.stack = std::max({c.stack, c0.stack, c1.stack, part_stack});
+    } else {
+        fork_job j{&c, &fp, {N.child[0], N.child[1]}, {&L, &R}};
+        exec_fork(*c.e, w0, N.bytes[0], N.bytes[1], fork_part, &j);
     }
     merge(c, L, R, a, m, b, need, out, orr, slots_of(c, lr, rr), true);
     c.restore(mk);
+}
+
+// The tree of [a, b) on c's width: its forks decided, the parts accounted (the account of a run's), then run or
+// accounted.
+void tree(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out) noexcept {
+    fork_plan fp;
+    int root = 0;
+    best_ns(c, a, b, need, c.width, &fp, &root);
+    if (c.e && fp.n[0].fork) {
+        ctx acc(c.F, c.opt, nullptr, c.width, *c.tu);
+        node_value t{};
+        top(acc, fp, 0, t);
+    }
+    top(c, fp, 0, out);
 }
 
 // ------------------------------------------------------------------------------------- the limited chain
@@ -1108,7 +1144,7 @@ struct resident {
         if (need & need_t) nv.t = r.fresh(t);
         if (need & need_d) nv.d = r.fresh(d);
         if (need & need_u) nv.u = r.fresh(u);
-        top(r.c, a, b, need, nv);
+        tree(r.c, a, b, need, nv);
         if (!r.c.e) {   // the account: the bounds
             if (need & need_t) nv.t.n = r.s[t.id].room;
             if (need & need_d) nv.d.n = r.s[d.id].room;
@@ -1148,11 +1184,25 @@ struct resident {
         if (of(p).c.e) series_truncate(v, keep);
         else v.n = std::min(v.n, keep);
     }
+    static void assign(void *p, series_handle r, series_handle h, uint64_t keep) noexcept {
+        resident &x = of(p);
+        value v = x.s[h.id].v;
+        value &o = x.fresh(r);
+        if (!x.c.e) {
+            o.n = std::min(v.n, keep);
+            return;
+        }
+        series_truncate(v, keep);
+        SBN4_INVARIANT(v.n <= x.s[r.id].room, "series: an assignment within its room");
+        if (v.n >= exec_copy_min) exec_copy(*x.c.e, o.p, v.p, v.n);
+        else std::memcpy(o.p, v.p, v.n * 8);
+        o.n = v.n, o.e2 = v.e2, o.neg = v.neg;
+    }
     static void read(void *p, series_handle h, value &out) noexcept {
         if (of(p).c.e) copy(out, of(p).s[h.id].v);
     }
     series_backend backend() noexcept {
-        return {this, make, release, meta, node, mul, add, scale, window, truncate, read};
+        return {this, make, release, meta, node, mul, add, scale, window, truncate, assign, read};
     }
 };
 
@@ -1218,7 +1268,7 @@ uint64_t series_exact_bytes(const series_facts &F, uint64_t a, uint64_t b, unsig
                             unsigned threads, uint64_t *worker_stack) noexcept {
     ctx c(F, t, nullptr, threads);
     node_value out{};
-    top(c, a, b, need, out);
+    tree(c, a, b, need, out);
     if (worker_stack) *worker_stack = c.stack;
     return c.peak + 64;
 }
@@ -1227,13 +1277,17 @@ void series_exact(const series_facts &F, uint64_t a, uint64_t b, unsigned need, 
                   node_value &out) noexcept {
     ctx c(F, t, &e, e.team.t ? e.team.width : 1);
     frame_scope scope(e.stack);
-    top(c, a, b, need, out);
+    tree(c, a, b, need, out);
+}
+
+double series_product_ns(uint64_t an, uint64_t bn, unsigned threads) noexcept {
+    return product_ns(plan::default_tuning(), an, bn, threads);
 }
 
 double series_tree_ns(const series_facts &F, uint64_t a, uint64_t b, unsigned need, const series_tree &t,
                       unsigned threads) noexcept {
     const ctx c(F, t, nullptr, threads);
-    return best_ns(c, a, b, need, c.width, nullptr);
+    return best_ns(c, a, b, need, c.width, nullptr, nullptr);
 }
 
 }  // namespace sbn4::series

@@ -33,8 +33,10 @@ namespace sbn4::series {
 enum class merge_route : uint8_t { automatic = 0, products = 1, pq16 = 2, ntt48 = 3 };
 inline constexpr uint64_t series_pq16_min = 1536, series_pq16_max = 98304;
 
-// The cut of a top node (bsplit.md 3.5): the term midpoint, or the point that splits the node's mass (the bounds of its
-// parts' bits) in the ratio of the parts' team widths (libsbn v3's smooth cut: a fork's parts finish together).
+// The cut of a fork (bsplit.md 3.5): the terms, or the node's mass (the bounds of its parts' bits), in the ratio of the
+// parts' team widths (libsbn v3's smooth cut). Measured 2026-11-02 (W8 pinned, Chudnovsky, e, zeta(3), log 2, 10^3 ..
+// 10^6 terms): the mass cut was never faster, 2-20 % slower below 10^4 terms (its bisection of bounds) and about 5 %
+// at 10^5 (Chudnovsky 6.84 against 6.46 ms, log 2 1.71 against 1.59 ms); the default cuts the terms.
 enum class tree_split : uint8_t { midpoint = 0, mass = 1 };
 
 // An exact tree's plan parameters (bsplit.md 3.5; defaults by measurement). The tree has two kinds of nodes:
@@ -48,7 +50,7 @@ enum class tree_split : uint8_t { midpoint = 0, mass = 1 };
 struct series_tree {
     uint32_t leaf = 16;                           // leaf batch terms (>= 1)
     merge_route route = merge_route::automatic;
-    tree_split split = tree_split::mass;          // the forks' cut
+    tree_split split = tree_split::midpoint;      // the forks' cut
     uint8_t forks = 1;                            // 0: never fork (one serial subtree on the whole team)
     uint8_t reserved[2] = {};
 };
@@ -68,6 +70,8 @@ void series_exact(const series_facts &, uint64_t a, uint64_t b, unsigned need, c
 // at a fixed rate. For the plan's choices only (forks, blocks), never for a bound.
 double series_tree_ns(const series_facts &, uint64_t a, uint64_t b, unsigned need, const series_tree &,
                       unsigned threads) noexcept;
+// A product's predicted time (ns) on up to `threads` ranks, the estimate's (for the chain's merges).
+double series_product_ns(uint64_t an, uint64_t bn, unsigned threads) noexcept;
 // The same with the leaf and route alone (no forks; the step-2 interface the gates and probes use).
 inline uint64_t series_exact_bytes(const series_facts &F, uint64_t a, uint64_t b, unsigned need, uint64_t leaf,
                                    unsigned width = 1, merge_route route = merge_route::automatic) noexcept {
