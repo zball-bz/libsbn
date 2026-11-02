@@ -1,0 +1,98 @@
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun constants-v4-1102e: W1 (w1): modes fresh, 970 cases, x (1000,)..(4194304,), estimated timed work 293.7 s
+method budget constants-v4-1102e: 0 s of 240 s used by earlier specs; this spec may use 240 s (spec 1200 s)
+clock pinned at pin 4.55 GHz (cpus 3,19): harness perfrun-v3
+run a17d718d-925d-473b-b6fe-91b53b1479ff: W1 on cpu 3; files /home/dev/.local/share/bh/runs/a17d718d-925d-473b-b6fe-91b53b1479ff
+view http://dev-nucboxevox2:8711/#run=a17d718d-925d-473b-b6fe-91b53b1479ff
+query: 970 cases, 970 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/63 exit 0 wall 10.74 s (est 14.1, calib 1.00) T 55.125 -> 97.875 C wait 0 s points 47 timed 47
+bh: cooling, 97.8 C > 95
+p2/63 exit 0 wall 11.26 s (est 14.8, calib 1.00) T 63.5 -> 97.875 C wait 2 s points 47 timed 47
+bh: cooling, 97.8 C > 95
+p3/63 exit 0 wall 11.79 s (est 15.6, calib 1.00) T 63.5 -> 98.0 C wait 2 s points 47 timed 47
+bh: cooling, 97.8 C > 95
+p4/63 exit 0 wall 12.45 s (est 16.4, calib 1.00) T 64.375 -> 98.0 C wait 2 s points 47 timed 47
+bh: cooling, 97.9 C > 95
+p5/63 exit 0 wall 8.13 s (est 14.2, calib 1.00) T 63.75 -> 95.25 C wait 2 s points 46 timed 46
+p6/63 exit 0 wall 7.60 s (est 11.9, calib 1.00) T 95.25 -> 96.0 C wait 0 s points 46 timed 46
+p7/63 exit 0 wall 7.95 s (est 12.5, calib 1.00) T 95.875 -> 96.125 C wait 0 s points 46 timed 46
+bh: cooling, 96.1 C > 95
+p8/63 exit 0 wall 8.35 s (est 13.2, calib 1.00) T 62.75 -> 96.25 C wait 2 s points 46 timed 46
+bh: cooling, 96.1 C > 95
+p9/63 exit 0 wall 8.75 s (est 13.9, calib 1.00) T 62.75 -> 96.25 C wait 2 s points 46 timed 46
+bh: cooling, 96.1 C > 95
+p10/63 exit 0 wall 9.21 s (est 14.6, calib 1.00) T 62.75 -> 96.25 C wait 2 s points 46 timed 46
+bh: cooling, 96.1 C > 95
+p11/63 exit 0 wall 9.24 s (est 12.3, calib 1.00) T 63.25 -> 96.375 C wait 2 s points 46 timed 46
+bh: cooling, 96.4 C > 95
+p12/63 exit 0 wall 9.72 s (est 12.9, calib 1.00) T 62.625 -> 96.5 C wait 2 s points 46 timed 46
+bh: cooling, 96.4 C > 95
+p13/63 exit 0 wall 10.18 s (est 13.6, calib 1.00) T 62.875 -> 97.125 C wait 2 s points 46 timed 46
+bh: cooling, 97.0 C > 95
+p14/63 exit 0 wall 10.68 s (est 14.3, calib 1.00) T 62.875 -> 98.0 C wait 2 s points 46 timed 46
+bh: cooling, 98.0 C > 95
+p15/63 exit 0 wall 11.34 s (est 15.1, calib 1.00) T 63.125 -> 97.375 C wait 2 s points 46 timed 46
+bh: cooling, 97.4 C > 95
+p16/63 exit 0 wall 10.29 s (est 12.8, calib 1.00) T 63.0 -> 96.625 C wait 2 s points 46 timed 46
+bh: cooling, 96.5 C > 95
+p17/63 exit 0 wall 10.81 s (est 13.4, calib 1.00) T 64.625 -> 97.375 C wait 2 s points 46 timed 46
+bh: cooling, 97.4 C > 95
+p18/63 exit 0 wall 11.34 s (est 14.1, calib 1.00) T 63.125 -> 96.875 C wait 2 s points 46 timed 46
+bh: cooling, 96.8 C > 95
+p19/63 exit 0 wall 11.91 s (est 14.9, calib 1.00) T 62.75 -> 97.5 C wait 2 s points 46 timed 46
+p0 final: 0 skip records, 92 points not timed (92 method budget; bh need lists them); 20 process files queued for the upload after the last run
+run a17d718d-925d-473b-b6fe-91b53b1479ff done in 225.9 s; view http://dev-nucboxevox2:8711/#run=a17d718d-925d-473b-b6fe-91b53b1479ff
+bh: upload failed (POST /api/ingest: ValueError: series 'v4.digits': desc label longer than 500 characters)
+bh: 20 process files of 1 run(s) upload failed: kept local
+bh: records kept local. Upload with:
+  bh push --server http://127.0.0.1:8711 /home/dev/.local/share/bh/runs/a17d718d-925d-473b-b6fe-91b53b1479ff/p1.ndjson /home/dev/.local/share/bh/runs/a17d718d-925d-473b-b6fe-91b53b1479ff/p2.ndjson /home/dev/.local/share/bh/runs/a17d718d-925d-473b-b6fe-91b53b1479ff/p3.ndjson /home/dev/.local/share/bh/runs/a17d718d-925d-473b-b6fe-91b53b1479ff/p4.ndjson /home/dev/.local/share/bh/runs/a17d718d-925d-473b-b6fe-91b53b1479ff/p5.ndjson /home/dev/.local/share/bh/runs/a17d718d-925d-473b-b6fe-91b53b1479ff/p6.ndjson /home/dev/.local/share/bh/runs/a17d718d-925d-473b-b6fe-91b53b1479ff/p7.ndjson /home/dev/.local/share/bh/runs/a17d718d-925d-473b-b6fe-91b53b1479ff/p8.ndjson /home/dev/.local/share/bh/runs/a17d718d-925d-473b-b6fe-91b53b1479ff/p9.ndjson /home/dev/.local/share/bh/runs/a17d718d-925d-473b-b6fe-91b53b1479ff/p10.ndjson /home/dev/.local/share/bh/runs/a17d718d-925d-473b-b6fe-91b53b1479ff/p11.ndjson /home/dev/.local/share/bh/runs/a17d718d-925d-473b-b6fe-91b53b1479ff/p12.ndjson /home/dev/.local/share/bh/runs/a17d718d-925d-473b-b6fe-91b53b1479ff/p13.ndjson /home/dev/.local/share/bh/runs/a17d718d-925d-473b-b6fe-91b53b1479ff/p14.ndjson /home/dev/.local/share/bh/runs/a17d718d-925d-473b-b6fe-91b53b1479ff/p15.ndjson /home/dev/.local/share/bh/runs/a17d718d-925d-473b-b6fe-91b53b1479ff/p16.ndjson /home/dev/.local/share/bh/runs/a17d718d-925d-473b-b6fe-91b53b1479ff/p17.ndjson /home/dev/.local/share/bh/runs/a17d718d-925d-473b-b6fe-91b53b1479ff/p18.ndjson /home/dev/.local/share/bh/runs/a17d718d-925d-473b-b6fe-91b53b1479ff/p19.ndjson /home/dev/.local/share/bh/runs/a17d718d-925d-473b-b6fe-91b53b1479ff/p0.ndjson
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun constants-v4-1102e-mt: W16 (w16): modes fresh-w16, 805 cases, x (16384,)..(16777216,), estimated timed work 288.1 s; W8 (w8): modes fresh-w8, 805 cases, x (16384,)..(16777216,), estimated timed work 288.1 s
+method budget constants-v4-1102e-mt: 0 s of 240 s used by earlier specs; this spec may use 240 s (spec 1200 s)
+clock pinned at pin 4.55 GHz (cpus 0-31): harness perfrun-v3
+run dae7ae0c-6a51-4e67-b1c7-6a4826a72596: W16 on cpu 12,13,14,15,8,9,10,11,0,1,2,3,4,5,6,7; files /home/dev/.local/share/bh/runs/dae7ae0c-6a51-4e67-b1c7-6a4826a72596
+view http://dev-nucboxevox2:8711/#run=dae7ae0c-6a51-4e67-b1c7-6a4826a72596
+query: 805 cases, 805 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/63 exit 0 wall 7.06 s (est 12.6, calib 1.00) T 58.375 -> 83.625 C wait 0 s points 39 timed 39
+p2/63 exit 0 wall 8.21 s (est 13.2, calib 1.00) T 80.5 -> 79.125 C wait 0 s points 39 timed 39
+p3/63 exit 0 wall 8.62 s (est 13.8, calib 1.00) T 76.5 -> 80.625 C wait 0 s points 39 timed 39
+p4/63 exit 0 wall 9.01 s (est 14.5, calib 1.00) T 77.875 -> 81.875 C wait 0 s points 39 timed 39
+p5/63 exit 0 wall 9.44 s (est 15.1, calib 1.00) T 79.125 -> 82.875 C wait 0 s points 39 timed 39
+p6/63 exit 0 wall 9.89 s (est 15.8, calib 1.00) T 80.125 -> 83.625 C wait 0 s points 39 timed 39
+p7/63 exit 0 wall 10.43 s (est 16.6, calib 1.00) T 80.875 -> 84.75 C wait 0 s points 39 timed 39
+p8/63 exit 0 wall 6.98 s (est 12.0, calib 1.00) T 81.875 -> 89.25 C wait 0 s points 38 timed 38
+p9/63 exit 0 wall 7.36 s (est 12.6, calib 1.00) T 86.25 -> 90.0 C wait 0 s points 38 timed 38
+p10/63 exit 0 wall 7.69 s (est 13.2, calib 1.00) T 87.0 -> 90.375 C wait 0 s points 38 timed 38
+p11/63 exit 0 wall 8.08 s (est 13.7, calib 1.00) T 87.5 -> 90.875 C wait 0 s points 38 timed 38
+p12/63 exit 0 wall 8.43 s (est 14.4, calib 1.00) T 87.875 -> 91.375 C wait 0 s points 38 timed 38
+p13/63 exit 0 wall 8.83 s (est 15.1, calib 1.00) T 88.375 -> 91.625 C wait 0 s points 38 timed 38
+p14/63 exit 0 wall 9.36 s (est 15.8, calib 1.00) T 88.625 -> 92.25 C wait 0 s points 38 timed 38
+p15/63 exit 0 wall 6.68 s (est 11.1, calib 1.00) T 89.25 -> 92.25 C wait 0 s points 38 timed 38
+p16/63 exit 0 wall 7.00 s (est 11.7, calib 1.00) T 89.25 -> 91.5 C wait 0 s points 38 timed 38
+p17/63 exit 0 wall 7.24 s (est 12.2, calib 1.00) T 88.5 -> 92.25 C wait 0 s points 38 timed 38
+p18/63 exit 0 wall 7.59 s (est 12.7, calib 1.00) T 89.25 -> 92.5 C wait 0 s points 38 timed 38
+p19/63 exit 0 wall 7.94 s (est 13.3, calib 1.00) T 89.5 -> 92.375 C wait 0 s points 38 timed 38
+p20/63 exit 0 wall 8.32 s (est 14.0, calib 1.00) T 89.375 -> 92.375 C wait 0 s points 38 timed 38
+p21/63 exit 0 wall 8.74 s (est 14.6, calib 1.00) T 89.375 -> 92.125 C wait 0 s points 38 timed 38
+p22/63 exit 0 wall 7.95 s (est 12.6, calib 1.00) T 89.125 -> 90.25 C wait 0 s points 39 timed 39
+p23/63 exit 0 wall 8.30 s (est 13.2, calib 1.00) T 87.375 -> 92.25 C wait 0 s points 39 timed 39
+p24/63 exit 0 wall 8.66 s (est 13.8, calib 1.00) T 89.25 -> 92.0 C wait 0 s points 39 timed 39
+p25/63 exit 0 wall 9.07 s (est 14.5, calib 1.00) T 89.125 -> 92.125 C wait 0 s points 39 timed 39
+p26/63 exit 0 wall 9.53 s (est 15.1, calib 1.00) T 89.125 -> 91.875 C wait 0 s points 39 timed 39
+p29/63 exit 0 wall 7.05 s (est 12.0, calib 1.00) T 89.0 -> 95.875 C wait 0 s points 38 timed 38
+p0 final: 0 skip records, 0 points not timed; 28 process files queued for the upload after the last run
+run dae7ae0c-6a51-4e67-b1c7-6a4826a72596 done in 232.5 s; view http://dev-nucboxevox2:8711/#run=dae7ae0c-6a51-4e67-b1c7-6a4826a72596
+clock pinned at pin 4.55 GHz (cpus 8-15,24-31): harness perfrun-v3
+run f315eac9-0b7c-4e21-bf54-72634fdd8219: W8 on cpu 12,13,14,15,8,9,10,11; files /home/dev/.local/share/bh/runs/f315eac9-0b7c-4e21-bf54-72634fdd8219
+view http://dev-nucboxevox2:8711/#run=f315eac9-0b7c-4e21-bf54-72634fdd8219
+query: 805 cases, 805 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p0 final: 0 skip records, 805 points not timed (805 method budget; bh need lists them); 1 process files queued for the upload after the last run
+run f315eac9-0b7c-4e21-bf54-72634fdd8219 done in 235.4 s; view http://dev-nucboxevox2:8711/#run=f315eac9-0b7c-4e21-bf54-72634fdd8219
+bh: upload failed (POST /api/ingest: ValueError: series 'v4.digits': desc label longer than 500 characters)
+bh: 29 process files of 2 run(s) upload failed: kept local
+bh: records kept local. Upload with:
+  bh push --server http://127.0.0.1:8711 /home/dev/.local/share/bh/runs/dae7ae0c-6a51-4e67-b1c7-6a4826a72596/p1.ndjson /home/dev/.local/share/bh/runs/dae7ae0c-6a51-4e67-b1c7-6a4826a72596/p2.ndjson /home/dev/.local/share/bh/runs/dae7ae0c-6a51-4e67-b1c7-6a4826a72596/p3.ndjson /home/dev/.local/share/bh/runs/dae7ae0c-6a51-4e67-b1c7-6a4826a72596/p4.ndjson /home/dev/.local/share/bh/runs/dae7ae0c-6a51-4e67-b1c7-6a4826a72596/p5.ndjson /home/dev/.local/share/bh/runs/dae7ae0c-6a51-4e67-b1c7-6a4826a72596/p6.ndjson /home/dev/.local/share/bh/runs/dae7ae0c-6a51-4e67-b1c7-6a4826a72596/p7.ndjson /home/dev/.local/share/bh/runs/dae7ae0c-6a51-4e67-b1c7-6a4826a72596/p8.ndjson /home/dev/.local/share/bh/runs/dae7ae0c-6a51-4e67-b1c7-6a4826a72596/p9.ndjson /home/dev/.local/share/bh/runs/dae7ae0c-6a51-4e67-b1c7-6a4826a72596/p10.ndjson /home/dev/.local/share/bh/runs/dae7ae0c-6a51-4e67-b1c7-6a4826a72596/p11.ndjson /home/dev/.local/share/bh/runs/dae7ae0c-6a51-4e67-b1c7-6a4826a72596/p12.ndjson /home/dev/.local/share/bh/runs/dae7ae0c-6a51-4e67-b1c7-6a4826a72596/p13.ndjson /home/dev/.local/share/bh/runs/dae7ae0c-6a51-4e67-b1c7-6a4826a72596/p14.ndjson /home/dev/.local/share/bh/runs/dae7ae0c-6a51-4e67-b1c7-6a4826a72596/p15.ndjson /home/dev/.local/share/bh/runs/dae7ae0c-6a51-4e67-b1c7-6a4826a72596/p16.ndjson /home/dev/.local/share/bh/runs/dae7ae0c-6a51-4e67-b1c7-6a4826a72596/p17.ndjson /home/dev/.local/share/bh/runs/dae7ae0c-6a51-4e67-b1c7-6a4826a72596/p18.ndjson /home/dev/.local/share/bh/runs/dae7ae0c-6a51-4e67-b1c7-6a4826a72596/p19.ndjson /home/dev/.local/share/bh/runs/dae7ae0c-6a51-4e67-b1c7-6a4826a72596/p20.ndjson /home/dev/.local/share/bh/runs/dae7ae0c-6a51-4e67-b1c7-6a4826a72596/p21.ndjson /home/dev/.local/share/bh/runs/dae7ae0c-6a51-4e67-b1c7-6a4826a72596/p22.ndjson /home/dev/.local/share/bh/runs/dae7ae0c-6a51-4e67-b1c7-6a4826a72596/p23.ndjson /home/dev/.local/share/bh/runs/dae7ae0c-6a51-4e67-b1c7-6a4826a72596/p24.ndjson /home/dev/.local/share/bh/runs/dae7ae0c-6a51-4e67-b1c7-6a4826a72596/p25.ndjson /home/dev/.local/share/bh/runs/dae7ae0c-6a51-4e67-b1c7-6a4826a72596/p26.ndjson /home/dev/.local/share/bh/runs/dae7ae0c-6a51-4e67-b1c7-6a4826a72596/p29.ndjson /home/dev/.local/share/bh/runs/dae7ae0c-6a51-4e67-b1c7-6a4826a72596/p0.ndjson /home/dev/.local/share/bh/runs/f315eac9-0b7c-4e21-bf54-72634fdd8219/p0.ndjson
+== all done

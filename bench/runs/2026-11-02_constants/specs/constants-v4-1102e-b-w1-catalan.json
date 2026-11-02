@@ -1,0 +1,78 @@
+{
+  "operations": [
+    "const_catalan"
+  ],
+  "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_constants_v4",
+  "repeats": 3,
+  "harness": "perfrun-v2",
+  "seed": 20261102,
+  "budget_s": 1200,
+  "method_budget_s": 40,
+  "tags": [
+    "v4-bsplit"
+  ],
+  "oracle": "residue",
+  "point_procs": 3,
+  "layouts": 8,
+  "name": "constants-v4-1102e-b-w1-catalan",
+  "method_key": "constants-v4-1102e-b-w1-catalan",
+  "impls": {
+    "v4.digits": {
+      "lib": "libsbn",
+      "ver": "v4-1102e",
+      "code": "8d06628544f4b93e",
+      "desc": "libsbn v4, branch bsplit 7110f007 (code 8d06628544f4b93e): sbn4::series::constant_digits, x fraction digits each proven (binary splitting: forks, one bound a level, word leaf batches, PSR blocks; v4 fp division, rsqrt, products; radix ENCLOSED); pi Chudnovsky, e, log 2 Zuniga 2024-ii, zeta(3) Zuniga 2023-vi, Catalan Pilehrood; checked against y-cruncher's check digits",
+      "arena": false,
+      "min": 1000,
+      "max": 4194304,
+      "model": [
+        [
+          1000,
+          3e-05
+        ],
+        [
+          1000000,
+          0.17
+        ],
+        [
+          4194304,
+          0.9
+        ]
+      ]
+    }
+  },
+  "modes": [
+    {
+      "mode": "fresh",
+      "protocol": "fresh_operation",
+      "workers": 1,
+      "cpuset": "w1",
+      "impls": [
+        "v4.digits"
+      ]
+    }
+  ],
+  "grid": {
+    "points": [
+      1000,
+      2332,
+      2435,
+      5793,
+      6049,
+      14387,
+      15024,
+      35734,
+      37316,
+      88752,
+      92682,
+      220436,
+      230195,
+      547500,
+      571740,
+      1359835,
+      1420040,
+      3377443,
+      3526975
+    ]
+  }
+}

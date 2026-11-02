@@ -1,0 +1,196 @@
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun constants-v4-1102e-b-w1-pi: W1 (w1): modes fresh, 18 cases, x (2233,)..(3377443,), estimated timed work 6.7 s
+method budget constants-v4-1102e-b-w1-pi: 0 s of 40 s used by earlier specs; this spec may use 40 s (spec 1200 s)
+clock pinned at pin 4.55 GHz (cpus 3,19): harness perfrun-v3
+run 2bf8d03a-d0b9-4da7-9d03-0818fecae83d: W1 on cpu 3; files /home/dev/.local/share/bh/runs/2bf8d03a-d0b9-4da7-9d03-0818fecae83d
+view http://dev-nucboxevox2:8711/#run=2bf8d03a-d0b9-4da7-9d03-0818fecae83d
+query: 18 cases, 18 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/3 exit 0 wall 2.21 s (est 6.7, calib 1.00) T 45.625 -> 89.75 C wait 0 s points 18 timed 18
+p2/3 exit 0 wall 2.19 s (est 6.7, calib 1.00) T 89.5 -> 95.25 C wait 0 s points 18 timed 18
+p3/3 exit 0 wall 2.18 s (est 6.7, calib 1.00) T 95.125 -> 96.75 C wait 0 s points 18 timed 18
+p0 final: 0 skip records, 0 points not timed; 4 process files queued for the upload after the last run
+run 2bf8d03a-d0b9-4da7-9d03-0818fecae83d done in 8.3 s; view http://dev-nucboxevox2:8711/#run=2bf8d03a-d0b9-4da7-9d03-0818fecae83d
+bh: 4 process files of 1 run(s) uploaded
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun constants-v4-1102e-b-w1-e: W1 (w1): modes fresh, 18 cases, x (1798,)..(2719670,), estimated timed work 5.2 s
+method budget constants-v4-1102e-b-w1-e: 0 s of 40 s used by earlier specs; this spec may use 40 s (spec 1200 s)
+clock pinned at pin 4.55 GHz (cpus 3,19): harness perfrun-v3
+run e8250886-bb68-439d-b471-cb7768f95887: W1 on cpu 3; files /home/dev/.local/share/bh/runs/e8250886-bb68-439d-b471-cb7768f95887
+view http://dev-nucboxevox2:8711/#run=e8250886-bb68-439d-b471-cb7768f95887
+query: 18 cases, 18 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/3 exit 0 wall 0.74 s (est 5.2, calib 1.00) T 63.625 -> 79.0 C wait 0 s points 18 timed 18
+p2/3 exit 0 wall 0.74 s (est 5.2, calib 1.00) T 79.0 -> 87.0 C wait 0 s points 18 timed 18
+p3/3 exit 0 wall 0.74 s (est 5.2, calib 1.00) T 87.0 -> 91.125 C wait 0 s points 18 timed 18
+p0 final: 0 skip records, 0 points not timed; 4 process files queued for the upload after the last run
+run e8250886-bb68-439d-b471-cb7768f95887 done in 3.9 s; view http://dev-nucboxevox2:8711/#run=e8250886-bb68-439d-b471-cb7768f95887
+bh: 4 process files of 1 run(s) uploaded
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun constants-v4-1102e-b-w1-log2: W1 (w1): modes fresh, 18 cases, x (1448,)..(2190001,), estimated timed work 4.1 s
+method budget constants-v4-1102e-b-w1-log2: 0 s of 40 s used by earlier specs; this spec may use 40 s (spec 1200 s)
+clock pinned at pin 4.55 GHz (cpus 3,19): harness perfrun-v3
+run 7752e697-fb18-4bcc-ba40-b2249ef89bed: W1 on cpu 3; files /home/dev/.local/share/bh/runs/7752e697-fb18-4bcc-ba40-b2249ef89bed
+view http://dev-nucboxevox2:8711/#run=7752e697-fb18-4bcc-ba40-b2249ef89bed
+query: 18 cases, 18 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/3 exit 0 wall 2.03 s (est 4.1, calib 1.00) T 62.25 -> 92.375 C wait 0 s points 18 timed 18
+p2/3 exit 0 wall 2.03 s (est 4.1, calib 1.00) T 92.375 -> 96.875 C wait 0 s points 18 timed 18
+bh: cooling, 96.9 C > 95
+p3/3 exit 0 wall 2.05 s (est 4.1, calib 1.00) T 63.625 -> 92.75 C wait 2 s points 18 timed 18
+p0 final: 0 skip records, 0 points not timed; 4 process files queued for the upload after the last run
+run 7752e697-fb18-4bcc-ba40-b2249ef89bed done in 9.8 s; view http://dev-nucboxevox2:8711/#run=7752e697-fb18-4bcc-ba40-b2249ef89bed
+bh: 4 process files of 1 run(s) uploaded
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun constants-v4-1102e-b-w1-zeta3: W1 (w1): modes fresh, 19 cases, x (1166,)..(4194304,), estimated timed work 6.0 s
+method budget constants-v4-1102e-b-w1-zeta3: 0 s of 40 s used by earlier specs; this spec may use 40 s (spec 1200 s)
+clock pinned at pin 4.55 GHz (cpus 3,19): harness perfrun-v3
+run 21d163f0-0db5-4840-a9e8-893b4474e3bf: W1 on cpu 3; files /home/dev/.local/share/bh/runs/21d163f0-0db5-4840-a9e8-893b4474e3bf
+view http://dev-nucboxevox2:8711/#run=21d163f0-0db5-4840-a9e8-893b4474e3bf
+query: 19 cases, 19 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/3 exit 0 wall 6.03 s (est 6.0, calib 1.00) T 61.875 -> 97.625 C wait 0 s points 19 timed 19
+bh: cooling, 97.5 C > 95
+p2/3 exit 0 wall 6.06 s (est 6.0, calib 1.00) T 63.75 -> 97.5 C wait 2 s points 19 timed 19
+bh: cooling, 97.5 C > 95
+p3/3 exit 0 wall 6.06 s (est 6.0, calib 1.00) T 64.125 -> 97.375 C wait 2 s points 19 timed 19
+p0 final: 0 skip records, 0 points not timed; 4 process files queued for the upload after the last run
+run 21d163f0-0db5-4840-a9e8-893b4474e3bf done in 23.8 s; view http://dev-nucboxevox2:8711/#run=21d163f0-0db5-4840-a9e8-893b4474e3bf
+bh: 4 process files of 1 run(s) uploaded
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun constants-v4-1102e-b-w1-catalan: W1 (w1): modes fresh, 19 cases, x (1000,)..(3526975,), estimated timed work 7.0 s
+method budget constants-v4-1102e-b-w1-catalan: 0 s of 40 s used by earlier specs; this spec may use 40 s (spec 1200 s)
+clock pinned at pin 4.55 GHz (cpus 3,19): harness perfrun-v3
+run cdd84256-97cc-4e27-984b-04ebc5f37e37: W1 on cpu 3; files /home/dev/.local/share/bh/runs/cdd84256-97cc-4e27-984b-04ebc5f37e37
+view http://dev-nucboxevox2:8711/#run=cdd84256-97cc-4e27-984b-04ebc5f37e37
+query: 19 cases, 19 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/3 exit 0 wall 11.58 s (est 7.0, calib 1.29) T 63.75 -> 97.625 C wait 0 s points 19 timed 19
+bh: cooling, 97.5 C > 95
+p2/3 exit 0 wall 11.68 s (est 7.0, calib 1.44) T 63.625 -> 96.25 C wait 2 s points 19 timed 19
+bh: cooling, 96.2 C > 95
+p3/3 exit 0 wall 11.71 s (est 7.0, calib 1.52) T 63.25 -> 96.125 C wait 2 s points 19 timed 19
+p0 final: 0 skip records, 0 points not timed; 4 process files queued for the upload after the last run
+run cdd84256-97cc-4e27-984b-04ebc5f37e37 done in 40.7 s; view http://dev-nucboxevox2:8711/#run=cdd84256-97cc-4e27-984b-04ebc5f37e37
+bh: 4 process files of 1 run(s) uploaded
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun constants-v4-1102e-b-w16-pi: W16 (w16): modes fresh-w16, 7 cases, x (31379,)..(7366255,), estimated timed work 1.8 s
+method budget constants-v4-1102e-b-w16-pi: 0 s of 40 s used by earlier specs; this spec may use 40 s (spec 1200 s)
+clock pinned at pin 4.55 GHz (cpus 0-31): harness perfrun-v3
+run 0c5f73ba-3189-4c63-ae7a-cfa6e254f91d: W16 on cpu 12,13,14,15,8,9,10,11,0,1,2,3,4,5,6,7; files /home/dev/.local/share/bh/runs/0c5f73ba-3189-4c63-ae7a-cfa6e254f91d
+view http://dev-nucboxevox2:8711/#run=0c5f73ba-3189-4c63-ae7a-cfa6e254f91d
+query: 7 cases, 7 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/3 exit 0 wall 0.50 s (est 1.8, calib 1.00) T 58.375 -> 62.375 C wait 0 s points 7 timed 7
+p2/3 exit 0 wall 0.49 s (est 1.8, calib 1.00) T 61.25 -> 64.875 C wait 0 s points 7 timed 7
+p3/3 exit 0 wall 0.49 s (est 1.8, calib 1.00) T 63.5 -> 66.5 C wait 0 s points 7 timed 7
+p0 final: 0 skip records, 0 points not timed; 4 process files queued for the upload after the last run
+run 0c5f73ba-3189-4c63-ae7a-cfa6e254f91d done in 3.8 s; view http://dev-nucboxevox2:8711/#run=0c5f73ba-3189-4c63-ae7a-cfa6e254f91d
+bh: 4 process files of 1 run(s) uploaded
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun constants-v4-1102e-b-w16-e: W16 (w16): modes fresh-w16, 8 cases, x (17109,)..(9975792,), estimated timed work 2.4 s
+method budget constants-v4-1102e-b-w16-e: 0 s of 40 s used by earlier specs; this spec may use 40 s (spec 1200 s)
+clock pinned at pin 4.55 GHz (cpus 0-31): harness perfrun-v3
+run c0967a26-c114-4d16-907f-b9990dd342f9: W16 on cpu 12,13,14,15,8,9,10,11,0,1,2,3,4,5,6,7; files /home/dev/.local/share/bh/runs/c0967a26-c114-4d16-907f-b9990dd342f9
+view http://dev-nucboxevox2:8711/#run=c0967a26-c114-4d16-907f-b9990dd342f9
+query: 8 cases, 8 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/3 exit 0 wall 0.32 s (est 2.4, calib 1.00) T 52.125 -> 54.625 C wait 0 s points 8 timed 8
+p2/3 exit 0 wall 0.32 s (est 2.4, calib 1.00) T 54.0 -> 56.625 C wait 0 s points 8 timed 8
+p3/3 exit 0 wall 0.32 s (est 2.4, calib 1.00) T 55.875 -> 58.25 C wait 0 s points 8 timed 8
+p0 final: 0 skip records, 0 points not timed; 4 process files queued for the upload after the last run
+run c0967a26-c114-4d16-907f-b9990dd342f9 done in 3.2 s; view http://dev-nucboxevox2:8711/#run=c0967a26-c114-4d16-907f-b9990dd342f9
+bh: 4 process files of 1 run(s) uploaded
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun constants-v4-1102e-b-w16-log2: W16 (w16): modes fresh-w16, 8 cases, x (23170,)..(13509772,), estimated timed work 3.3 s
+method budget constants-v4-1102e-b-w16-log2: 0 s of 40 s used by earlier specs; this spec may use 40 s (spec 1200 s)
+clock pinned at pin 4.55 GHz (cpus 0-31): harness perfrun-v3
+run f37f20b6-e0b7-411e-b573-10a0bbb95aad: W16 on cpu 12,13,14,15,8,9,10,11,0,1,2,3,4,5,6,7; files /home/dev/.local/share/bh/runs/f37f20b6-e0b7-411e-b573-10a0bbb95aad
+view http://dev-nucboxevox2:8711/#run=f37f20b6-e0b7-411e-b573-10a0bbb95aad
+query: 8 cases, 8 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/3 exit 0 wall 1.30 s (est 3.3, calib 1.00) T 49.75 -> 70.875 C wait 0 s points 8 timed 8
+p2/3 exit 0 wall 1.30 s (est 3.3, calib 1.00) T 69.25 -> 77.625 C wait 0 s points 8 timed 8
+p3/3 exit 0 wall 1.30 s (est 3.3, calib 1.00) T 75.5 -> 80.0 C wait 0 s points 8 timed 8
+p0 final: 0 skip records, 0 points not timed; 4 process files queued for the upload after the last run
+run f37f20b6-e0b7-411e-b573-10a0bbb95aad done in 6.2 s; view http://dev-nucboxevox2:8711/#run=f37f20b6-e0b7-411e-b573-10a0bbb95aad
+bh: 4 process files of 1 run(s) uploaded
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun constants-v4-1102e-b-w16-zeta3: W16 (w16): modes fresh-w16, 7 cases, x (31379,)..(7366255,), estimated timed work 1.8 s
+method budget constants-v4-1102e-b-w16-zeta3: 0 s of 40 s used by earlier specs; this spec may use 40 s (spec 1200 s)
+clock pinned at pin 4.55 GHz (cpus 0-31): harness perfrun-v3
+run df8d6b72-5e5c-45e8-8310-47af3315a26d: W16 on cpu 12,13,14,15,8,9,10,11,0,1,2,3,4,5,6,7; files /home/dev/.local/share/bh/runs/df8d6b72-5e5c-45e8-8310-47af3315a26d
+view http://dev-nucboxevox2:8711/#run=df8d6b72-5e5c-45e8-8310-47af3315a26d
+query: 7 cases, 7 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/3 exit 0 wall 1.37 s (est 1.8, calib 1.00) T 56.25 -> 72.5 C wait 0 s points 7 timed 7
+p2/3 exit 0 wall 1.35 s (est 1.8, calib 1.00) T 70.75 -> 77.75 C wait 0 s points 7 timed 7
+p3/3 exit 0 wall 1.35 s (est 1.8, calib 1.00) T 75.625 -> 79.875 C wait 0 s points 7 timed 7
+p0 final: 0 skip records, 0 points not timed; 4 process files queued for the upload after the last run
+run df8d6b72-5e5c-45e8-8310-47af3315a26d done in 6.4 s; view http://dev-nucboxevox2:8711/#run=df8d6b72-5e5c-45e8-8310-47af3315a26d
+bh: 4 process files of 1 run(s) uploaded
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun constants-v4-1102e-b-w16-catalan: W16 (w16): modes fresh-w16, 8 cases, x (17109,)..(9975792,), estimated timed work 2.4 s
+method budget constants-v4-1102e-b-w16-catalan: 0 s of 40 s used by earlier specs; this spec may use 40 s (spec 1200 s)
+clock pinned at pin 4.55 GHz (cpus 0-31): harness perfrun-v3
+run 84745816-e9dd-4013-b167-1e3ad9fddd1e: W16 on cpu 12,13,14,15,8,9,10,11,0,1,2,3,4,5,6,7; files /home/dev/.local/share/bh/runs/84745816-e9dd-4013-b167-1e3ad9fddd1e
+view http://dev-nucboxevox2:8711/#run=84745816-e9dd-4013-b167-1e3ad9fddd1e
+query: 8 cases, 8 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/3 exit 0 wall 2.60 s (est 2.4, calib 1.00) T 57.125 -> 83.625 C wait 0 s points 8 timed 8
+p2/3 exit 0 wall 2.80 s (est 2.4, calib 1.00) T 81.125 -> 84.75 C wait 0 s points 8 timed 8
+p3/3 exit 0 wall 3.09 s (est 2.4, calib 1.04) T 81.75 -> 83.5 C wait 0 s points 8 timed 8
+p0 final: 0 skip records, 0 points not timed; 4 process files queued for the upload after the last run
+run 84745816-e9dd-4013-b167-1e3ad9fddd1e done in 10.8 s; view http://dev-nucboxevox2:8711/#run=84745816-e9dd-4013-b167-1e3ad9fddd1e
+bh: 4 process files of 1 run(s) uploaded
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun constants-v4-1102e-b-w8: W8 (w8): modes fresh-w8, 725 cases, x (16384,)..(8388608,), estimated timed work 139.7 s
+method budget constants-v4-1102e-b-w8: 0 s of 200 s used by earlier specs; this spec may use 200 s (spec 1200 s)
+clock pinned at pin 4.55 GHz (cpus 8-15,24-31): harness perfrun-v3
+run f155e511-7ab1-4398-9ae2-c5949b249d01: W8 on cpu 12,13,14,15,8,9,10,11; files /home/dev/.local/share/bh/runs/f155e511-7ab1-4398-9ae2-c5949b249d01
+view http://dev-nucboxevox2:8711/#run=f155e511-7ab1-4398-9ae2-c5949b249d01
+query: 725 cases, 725 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/39 exit 0 wall 6.79 s (est 11.2, calib 1.00) T 71.25 -> 97.375 C wait 0 s points 56 timed 56
+bh: cooling, 97.0 C > 95
+p2/39 exit 0 wall 7.18 s (est 11.7, calib 1.00) T 64.375 -> 97.5 C wait 2 s points 56 timed 56
+bh: cooling, 97.5 C > 95
+p3/39 exit 0 wall 7.08 s (est 10.9, calib 1.00) T 64.875 -> 97.625 C wait 2 s points 56 timed 56
+bh: cooling, 97.6 C > 95
+p4/39 exit 0 wall 7.43 s (est 11.5, calib 1.00) T 65.125 -> 97.75 C wait 2 s points 56 timed 56
+bh: cooling, 97.6 C > 95
+p5/39 exit 0 wall 7.62 s (est 10.7, calib 1.00) T 65.25 -> 97.875 C wait 2 s points 56 timed 56
+bh: cooling, 97.8 C > 95
+p6/39 exit 0 wall 8.12 s (est 11.2, calib 1.00) T 65.5 -> 97.875 C wait 2 s points 56 timed 56
+bh: cooling, 97.8 C > 95
+p7/39 exit 0 wall 7.73 s (est 10.4, calib 1.00) T 66.0 -> 97.875 C wait 2 s points 56 timed 56
+bh: cooling, 97.8 C > 95
+p8/39 exit 0 wall 8.15 s (est 10.9, calib 1.00) T 66.0 -> 97.875 C wait 2 s points 56 timed 56
+bh: cooling, 97.8 C > 95
+p9/39 exit 0 wall 7.27 s (est 10.1, calib 1.00) T 65.875 -> 97.875 C wait 2 s points 56 timed 56
+bh: cooling, 97.8 C > 95
+p10/39 exit 0 wall 7.67 s (est 10.6, calib 1.00) T 65.625 -> 97.875 C wait 2 s points 56 timed 56
+bh: cooling, 97.8 C > 95
+p11/39 exit 0 wall 5.94 s (est 9.7, calib 1.00) T 66.0 -> 97.75 C wait 2 s points 55 timed 55
+bh: cooling, 97.8 C > 95
+p12/39 exit 0 wall 6.26 s (est 10.2, calib 1.00) T 66.0 -> 97.75 C wait 2 s points 55 timed 55
+bh: cooling, 97.8 C > 95
+p13/39 exit 0 wall 6.55 s (est 10.7, calib 1.00) T 66.875 -> 97.875 C wait 2 s points 55 timed 55
+bh: cooling, 97.9 C > 95
+p14/39 exit 0 wall 6.93 s (est 11.2, calib 1.00) T 66.25 -> 98.0 C wait 2 s points 56 timed 56
+bh: cooling, 97.9 C > 95
+p15/39 exit 0 wall 7.22 s (est 11.7, calib 1.00) T 66.5 -> 98.0 C wait 2 s points 56 timed 56
+bh: cooling, 97.9 C > 95
+p16/39 exit 0 wall 7.20 s (est 10.9, calib 1.00) T 66.375 -> 98.0 C wait 2 s points 56 timed 56
+bh: cooling, 98.0 C > 95
+p17/39 exit 0 wall 7.50 s (est 11.5, calib 1.00) T 66.625 -> 98.0 C wait 2 s points 56 timed 56
+bh: cooling, 98.0 C > 95
+p18/39 exit 0 wall 7.68 s (est 10.7, calib 1.00) T 66.5 -> 98.0 C wait 2 s points 56 timed 56
+bh: cooling, 98.0 C > 95
+p19/39 exit 0 wall 8.06 s (est 11.2, calib 1.00) T 66.5 -> 98.0 C wait 2 s points 56 timed 56
+bh: cooling, 98.0 C > 95
+p20/39 exit 0 wall 7.80 s (est 10.4, calib 1.00) T 67.0 -> 98.0 C wait 2 s points 56 timed 56
+p0 final: 0 skip records, 0 points not timed; 21 process files queued for the upload after the last run
+run f155e511-7ab1-4398-9ae2-c5949b249d01 done in 190.8 s; view http://dev-nucboxevox2:8711/#run=f155e511-7ab1-4398-9ae2-c5949b249d01
+bh: 21 process files of 1 run(s) uploaded
+== all done

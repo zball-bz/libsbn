@@ -1,0 +1,145 @@
+{
+ "constants-v4-1102e": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "constants-v4-1102e",
+    "spent_s": 225.92,
+    "t": 1793593143.259434
+   }
+  ],
+  "total_s": 240.0
+ },
+ "constants-v4-1102e-b-w1-catalan": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "constants-v4-1102e-b-w1-catalan",
+    "spent_s": 40.66,
+    "t": 1793593906.1712244
+   }
+  ],
+  "total_s": 40.0
+ },
+ "constants-v4-1102e-b-w1-e": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "constants-v4-1102e-b-w1-e",
+    "spent_s": 3.92,
+    "t": 1793593866.5305068
+   }
+  ],
+  "total_s": 40.0
+ },
+ "constants-v4-1102e-b-w1-log2": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "constants-v4-1102e-b-w1-log2",
+    "spent_s": 9.79,
+    "t": 1793593871.1573532
+   }
+  ],
+  "total_s": 40.0
+ },
+ "constants-v4-1102e-b-w1-pi": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "constants-v4-1102e-b-w1-pi",
+    "spent_s": 8.28,
+    "t": 1793593857.6375763
+   }
+  ],
+  "total_s": 40.0
+ },
+ "constants-v4-1102e-b-w1-zeta3": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "constants-v4-1102e-b-w1-zeta3",
+    "spent_s": 23.85,
+    "t": 1793593881.7136815
+   }
+  ],
+  "total_s": 40.0
+ },
+ "constants-v4-1102e-b-w16-catalan": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "constants-v4-1102e-b-w16-catalan",
+    "spent_s": 10.83,
+    "t": 1793593969.981444
+   }
+  ],
+  "total_s": 40.0
+ },
+ "constants-v4-1102e-b-w16-e": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "constants-v4-1102e-b-w16-e",
+    "spent_s": 3.25,
+    "t": 1793593952.043828
+   }
+  ],
+  "total_s": 40.0
+ },
+ "constants-v4-1102e-b-w16-log2": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "constants-v4-1102e-b-w16-log2",
+    "spent_s": 6.23,
+    "t": 1793593955.9678233
+   }
+  ],
+  "total_s": 40.0
+ },
+ "constants-v4-1102e-b-w16-pi": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "constants-v4-1102e-b-w16-pi",
+    "spent_s": 3.81,
+    "t": 1793593947.6124718
+   }
+  ],
+  "total_s": 40.0
+ },
+ "constants-v4-1102e-b-w16-zeta3": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "constants-v4-1102e-b-w16-zeta3",
+    "spent_s": 6.42,
+    "t": 1793593962.8899548
+   }
+  ],
+  "total_s": 40.0
+ },
+ "constants-v4-1102e-b-w8": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "constants-v4-1102e-b-w8",
+    "spent_s": 190.82,
+    "t": 1793593981.5285826
+   }
+  ],
+  "total_s": 200.0
+ },
+ "constants-v4-1102e-mt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "constants-v4-1102e-mt",
+    "spent_s": 235.37,
+    "t": 1793593369.4268138
+   }
+  ],
+  "total_s": 240.0
+ }
+}
