@@ -1,0 +1,41 @@
+clock pin 4.55 GHz on cpus 3,19
+  part 0 ns/term: direct  54.68  fd1   8.90  fd8   2.80  (steps  2.14)
+  part 1 ns/term: direct  45.93  fd1  12.38  fd8   4.03  (steps  3.29)
+  part 2 ns/term: direct  37.00  fd1  12.27  fd8   3.99  (steps  2.73)
+  all    ns/term: direct 137.61  fd1  33.55  fd8  10.82  (steps  8.16)   (sum 189)
+# exit 0, 0.4 s wall, cooled 0.0 s, busiest outside the set: cpu0 3%, cpu5 3%, cpu6 3%, cpu7 3%
+  part 0 ns/term: direct  55.91  fd1  10.40  fd8   3.45  (steps  2.60)
+  part 1 ns/term: direct  47.78  fd1  16.93  fd8   5.78  (steps  3.87)
+  part 2 ns/term: direct  36.45  fd1  17.44  fd8   6.45  (steps  3.87)
+  all    ns/term: direct 140.13  fd1  44.78  fd8  15.68  (steps 10.34)   (sum 138)
+# exit 0, 0.4 s wall, cooled 0.0 s, busiest outside the set: cpu12 3%, cpu2 2%, cpu11 2%, cpu16 2%
+  part 0 ns/term: direct   9.75  fd1   2.02  fd8   1.28  (steps  0.44)
+  part 1 ns/term: direct   6.53  fd1   3.06  fd8   1.18  (steps  0.45)
+  part 2 ns/term: direct   6.52  fd1   3.29  fd8   1.43  (steps  0.45)
+  all    ns/term: direct  22.80  fd1   8.37  fd8   3.89  (steps  1.34)   (sum 119)
+# exit 0, 0.1 s wall, cooled 0.0 s, busiest outside the set: cpu0 0%, cpu1 0%, cpu2 0%, cpu4 0%
+  part 0 ns/term: direct  12.05  fd1   2.70  fd8   1.57  (steps  0.52)
+  part 1 ns/term: direct   7.25  fd1   3.35  fd8   1.34  (steps  0.63)
+  part 2 ns/term: direct   6.55  fd1   3.32  fd8   1.44  (steps  0.45)
+  all    ns/term: direct  25.85  fd1   9.37  fd8   4.35  (steps  1.59)   (sum 163)
+# exit 0, 0.1 s wall, cooled 0.0 s, busiest outside the set: cpu0 0%, cpu1 0%, cpu2 0%, cpu4 0%
+  part 0 ns/term: direct   5.62  fd1   2.28  fd8   0.99  (steps  0.37)
+  part 1 ns/term: direct  10.85  fd1   2.00  fd8   1.09  (steps  0.44)
+  part 2 ns/term: direct  10.88  fd1   2.00  fd8   1.08  (steps  0.44)
+  all    ns/term: direct  27.35  fd1   6.28  fd8   3.15  (steps  1.25)   (sum 251)
+# exit 0, 0.1 s wall, cooled 0.3 s, busiest outside the set: cpu0 12%, cpu7 12%, cpu1 0%, cpu2 0%
+  part 0 ns/term: direct   6.69  fd1   2.73  fd8   1.19  (steps  0.43)
+  part 1 ns/term: direct  10.48  fd1   2.67  fd8   1.29  (steps  0.51)
+  part 2 ns/term: direct  10.90  fd1   2.01  fd8   1.08  (steps  0.44)
+  all    ns/term: direct  28.08  fd1   7.40  fd8   3.55  (steps  1.38)   (sum 106)
+# exit 0, 0.1 s wall, cooled 0.0 s, busiest outside the set: cpu0 0%, cpu1 0%, cpu2 0%, cpu4 0%
+  part 0 ns/term: direct   6.59  fd1   1.33  fd8   0.69  (steps  0.36)
+  part 1 ns/term: direct   6.85  fd1   2.27  fd8   0.99  (steps  0.37)
+  part 2 ns/term: direct   5.48  fd1   2.28  fd8   0.98  (steps  0.37)
+  all    ns/term: direct  18.92  fd1   5.89  fd8   2.67  (steps  1.10)   (sum 0)
+# exit 0, 0.1 s wall, cooled 0.3 s, busiest outside the set: cpu0 0%, cpu1 0%, cpu2 0%, cpu4 0%
+  part 0 ns/term: direct   6.60  fd1   1.33  fd8   0.70  (steps  0.36)
+  part 1 ns/term: direct   6.64  fd1   2.72  fd8   1.19  (steps  0.43)
+  part 2 ns/term: direct   5.47  fd1   2.27  fd8   1.00  (steps  0.37)
+  all    ns/term: direct  18.71  fd1   6.33  fd8   2.89  (steps  1.16)   (sum 0)
+# exit 0, 0.1 s wall, cooled 0.0 s, busiest outside the set: cpu0 0%, cpu1 0%, cpu2 0%, cpu4 0%
