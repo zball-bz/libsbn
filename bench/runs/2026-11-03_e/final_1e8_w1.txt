@@ -1,0 +1,19 @@
+clock pin 4.55 GHz on cpus 3,19
+v4 w1 e 1e+08 digits (5190513 limbs): constant 2.002 s = series 1.643 + terminal 0.359 (query 1.2 ms, 10 blocks, frame 0.67 GB)
+# exit 0, 3.7 s wall, cooled 0.0 s, busiest outside the set: cpu6 2%, cpu7 2%, cpu11 1%, cpu0 1%
+v4 w1 e 1e+08 digits (5190513 limbs): constant 1.743 s = series 1.386 + terminal 0.358 (query 1.2 ms, 10 blocks, frame 0.59 GB)
+# exit 0, 3.2 s wall, cooled 2.5 s, busiest outside the set: cpu0 2%, cpu7 2%, cpu16 2%, cpu6 2%
+yc e 100000000 digits threads 1: Total Computation Time: 2.830 seconds
+  0.118	Begin Computation
+  0.118	Series Hyperdescent...  14,842,928 terms  (Expansion Factor = 1.000)
+  1.797	Finishing Series
+  1.797	Large Division
+  2.227	Processing Hexadecimal Digits
+  2.236	Base Converting
+  2.958	Processing Decimal Digits
+  2.976	End Computation
+# exit 0, 3.5 s wall, cooled 2.5 s, busiest outside the set: cpu7 6%, cpu1 5%, cpu6 3%, cpu31 1%
+v4 w1 e 1e+08 digits (5190513 limbs): constant 2.002 s = series 1.640 + terminal 0.362 (query 1.2 ms, 10 blocks, frame 0.67 GB)
+# exit 0, 3.7 s wall, cooled 2.0 s, busiest outside the set: cpu4 2%, cpu7 2%, cpu5 1%, cpu6 1%
+v4 w1 e 1e+08 digits (5190513 limbs): constant 1.747 s = series 1.396 + terminal 0.351 (query 1.2 ms, 10 blocks, frame 0.59 GB)
+# exit 0, 3.2 s wall, cooled 2.5 s, busiest outside the set: cpu6 2%, cpu5 2%, cpu16 2%, cpu7 2%
