@@ -1,0 +1,6 @@
+w16 pi 1e+08 digits: 0.7649 s (query 11.24 ms) frame 835.3 MB, 12 blocks, proven 100000000 ok@100000 ok@1000000 ok@10000000 ok@100000000 
+w16 log2 1e+08 digits: 1.2833 s (query 13.40 ms) frame 1032.6 MB, 23 blocks, proven 100000000 ok@100000 ok@1000000 ok@10000000 ok@100000000 
+w16 zeta3 1e+08 digits: 2.3806 s (query 48.04 ms) frame 1105.6 MB, 40 blocks, proven 100000000 ok@100000 ok@1000000 ok@10000000 ok@100000000 
+w16 catalan 1e+08 digits: 3.8780 s (query 32.26 ms) frame 1131.6 MB, 63 blocks, proven 100000000 ok@100000 ok@1000000 ok@10000000 ok@100000000 
+w1 pi 1e+07 digits: 0.4864 s (query 1.58 ms) frame 62.3 MB, 13 blocks, proven 10000000 ok@100000 ok@1000000 ok@10000000 
+w1 zeta3 1e+07 digits: 1.5018 s (query 8.16 ms) frame 77.8 MB, 39 blocks, proven 10000000 ok@100000 ok@1000000 ok@10000000 

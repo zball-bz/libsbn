@@ -31,6 +31,7 @@ int main(int argc, char **argv) {
     if (getenv("LOADED")) sw.tree.loaded = uint8_t(atoi(getenv("LOADED")));
     if (getenv("GCD")) sw.tree.gcd = uint8_t(atoi(getenv("GCD")));
     if (getenv("LEAF")) sw.tree.leaf = uint32_t(atoi(getenv("LEAF")));
+    if (getenv("GCD_RULE")) sw.tree.gcd_rule = uint8_t(atoi(getenv("GCD_RULE")));
     series_limits lim; lim.threads = w;
     constant_plan cp;
     const double q0 = now();
