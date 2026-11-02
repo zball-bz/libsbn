@@ -27,6 +27,16 @@ void trim(value &v) noexcept {
     while (v.n && !v.p[v.n - 1]) --v.n;
     if (!v.n) v.neg = 0, v.e2 = 0;
 }
+// The account's envelope samples (site) on a grid of 1/8 octave in each side, shared by an account's sites of similar
+// shapes: a direct-mapped cache of their needs by (width, grid indices).
+struct need_cache {
+    static constexpr unsigned size = 1024;
+    struct entry {
+        uint32_t key;   // 0: empty
+        plan::mul_need need;
+    } e[size];
+};
+
 struct ctx {
     const series_facts &F;
     merge_program prog;
@@ -39,6 +49,8 @@ struct ctx {
     unsigned width;         // rule.threads
     uint64_t at = 0, peak = 0;
     uint64_t stack = 0;     // the account: the stack every team worker needs (the products', the fork parts')
+    double ns = 0;          // the account: the estimate of its trees and the chain's products
+    need_cache *cache = nullptr;   // the account's envelope samples (nullptr: none kept)
     ctx(const series_facts &f, const series_tree &o, const exec *ex, unsigned threads,
         const plan::tuning &t = plan::default_tuning()) noexcept
         : F(f), prog(merge_program_of(f.kind)), opt(o), e(ex), tu(&t), rule{&t, std::max(threads, 1u), false},
@@ -256,11 +268,49 @@ uint64_t operand_room(operand o, const uint64_t *lr, const uint64_t *rr) noexcep
     const unsigned i = unsigned(o);
     return i < 3 ? lr[i] : rr[i - 3];
 }
+// A product site's slot. The account (the quote) takes the most need of the bound and of the shapes down to half of it
+// on either side by eighths (from plan::slot_envelope_min limbs): a level's or a chain merge's operands hold more than
+// half their rooms but near the first leaf (smaller ones run at the bound, padded). A run needs the bound's alone: the
+// frame holds the envelope there by the quote, so a shape of a larger need runs as it is wherever it fits the frame
+// (plan::slot_runs_as_is), and the bound's fits it always (2026-11-02: the envelopes' 48 queries a site were most of
+// the query and of a run's planning: zeta(3), 10^7 digits, 8 ranks, a query of 14.3 ms).
+// The samples sit on the grid round(2^(k / 8)) of each side within [x / 2, x], so sites of similar shapes share them
+// (the account's cache); the bound itself besides.
+constexpr double grid_fraction[8] = {1.0, 1.0905077326652577, 1.189207115002721, 1.2968395546510096,
+                                     1.4142135623730951, 1.5422108254079407, 1.6817928305074290, 1.8340080864093424};
+uint64_t grid_point(unsigned k) noexcept {   // round(2^(k / 8))
+    return uint64_t(double(uint64_t(1) << (k >> 3)) * grid_fraction[k & 7] + 0.5);
+}
+unsigned grid_first(uint64_t x) noexcept {   // the least k with grid_point(k) >= x / 2 (x >= 2)
+    const uint64_t h = x / 2;
+    unsigned k = 8 * (63 - unsigned(__builtin_clzll(h)));
+    while (grid_point(k) < h) ++k;
+    return k;
+}
+plan::mul_need sample_need(const ctx &c, unsigned ka, unsigned kb) noexcept {
+    const uint32_t key = (uint32_t(c.rule.threads) << 18 | uint32_t(ka) << 9 | uint32_t(kb)) + 1;
+    need_cache::entry *x = c.cache ? &c.cache->e[(key * 2654435761u) >> 22] : nullptr;
+    if (x && x->key == key) return x->need;
+    const plan::mul_need n = plan::mul_need_of(grid_point(ka), grid_point(kb), false, c.rule);
+    if (x) x->key = key, x->need = n;
+    return n;
+}
+plan::slot site(const ctx &c, uint64_t an, uint64_t bn) noexcept {
+    plan::slot s;
+    s.an = an, s.bn = bn;
+    if (!an || !bn) return s;
+    s.need = plan::mul_need_of(an, bn, false, c.rule);
+    if (c.e || an + bn < plan::slot_envelope_min || an < 2 || bn < 2) return s;
+    for (unsigned ka = grid_first(an); grid_point(ka) <= an; ++ka)
+        for (unsigned kb = grid_first(bn); grid_point(kb) <= bn; ++kb)
+            s.need = plan::max_need(s.need, sample_need(c, ka, kb));
+    return s;
+}
 merge_slots slots_of(const ctx &c, const uint64_t *lr, const uint64_t *rr) noexcept {
     merge_slots m{};
     for (unsigned q = 0; q < c.prog.nprod; ++q) {
         const merge_product &mp = c.prog.prod[q];
-        m.s[q] = plan::slot_of(operand_room(mp.a, lr, rr), operand_room(mp.b, lr, rr), c.rule);
+        m.s[q] = site(c, operand_room(mp.a, lr, rr), operand_room(mp.b, lr, rr));
     }
     return m;
 }
@@ -1052,6 +1102,7 @@ void top(ctx &c, fork_plan &fp, int idx, node_value &out) noexcept {
     }
     if (!c.e) {   // the parts' accounts on their widths, into the plan
         ctx c0(c.F, c.opt, nullptr, w0, *c.tu), c1(c.F, c.opt, nullptr, w1, *c.tu);
+        c0.cache = c1.cache = c.cache;
         node_value t0{}, t1{};
         top(c0, fp, N.child[0], t0);
         top(c1, fp, N.child[1], t1);
@@ -1072,9 +1123,12 @@ void top(ctx &c, fork_plan &fp, int idx, node_value &out) noexcept {
 void tree(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out) noexcept {
     fork_plan fp;
     int root = 0;
-    best_ns(c, a, b, need, c.width, &fp, &root);
+    const double est = best_ns(c, a, b, need, c.width, &fp, &root);
+    if (!c.e) c.ns += est;
     if (c.e && fp.n[0].fork) {
         ctx acc(c.F, c.opt, nullptr, c.width, *c.tu);
+        need_cache cache{};
+        acc.cache = &cache;
         node_value t{};
         top(acc, fp, 0, t);
     }
@@ -1162,7 +1216,8 @@ struct resident {
             SBN4_INVARIANT(a.n <= xb && b.n <= yb && r.s[x.id].base + r.s[x.id].room >= a.p + xb &&
                                r.s[y.id].base + r.s[y.id].room >= b.p + yb,
                            "series: a product's operands within their bounds and rooms");
-        const plan::slot sl = plan::slot_of(xb, yb, r.c.rule);
+        const plan::slot sl = site(r.c, xb, yb);
+        if (!r.c.e) r.c.ns += product_ns(*r.c.tu, xb, yb, r.c.width);
         product(r.c, r.fresh(out), r.s[out.id].room, a, b, sl);
     }
     static void add(void *p, series_handle out, series_handle x, series_handle y) noexcept {
@@ -1245,11 +1300,14 @@ void series_window(value &v, int64_t cut) noexcept { window_from(v, cut); }
 int64_t series_top(const value &v) noexcept { return v.n ? top_bit(v) : 0; }
 
 uint64_t series_limited_bytes(const series_facts &F, const uint64_t *cut, unsigned m, double bits, const series_tree &t,
-                              unsigned threads, uint64_t *worker_stack) noexcept {
+                              unsigned threads, uint64_t *worker_stack, double *ns) noexcept {
     ctx c(F, t, nullptr, threads);
+    need_cache cache{};
+    c.cache = &cache;
     node_value out{};
     chain(c, cut, m, bits, out);
     if (worker_stack) *worker_stack = c.stack;
+    if (ns) *ns = c.ns;
     return c.peak + 64;
 }
 
@@ -1267,6 +1325,8 @@ uint64_t series_exact_room(const series_facts &F, part x, uint64_t a, uint64_t b
 uint64_t series_exact_bytes(const series_facts &F, uint64_t a, uint64_t b, unsigned need, const series_tree &t,
                             unsigned threads, uint64_t *worker_stack) noexcept {
     ctx c(F, t, nullptr, threads);
+    need_cache cache{};
+    c.cache = &cache;
     node_value out{};
     tree(c, a, b, need, out);
     if (worker_stack) *worker_stack = c.stack;

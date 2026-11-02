@@ -100,10 +100,11 @@ int64_t series_top(const value &v) noexcept;
 // (cut increasing): each block exact, merged from the tail with its recipe's program (common: N = T_b D_t + U_b N_t,
 // D = D_b D_t), the two products cut to a common window and N and D truncated to series_kept_words(bits, cut[i], m)
 // words. out.t, out.d (rooms of series_limited_room limbs each) = N, D with N / D within 2^-bits of the exact sum of
-// [cut[0], cut[m]). Temporaries from e.stack, at most series_limited_bytes.
+// [cut[0], cut[m]). Temporaries from e.stack, at most series_limited_bytes (and *ns: the estimate of its trees and the
+// chain's products, series_tree_ns's).
 uint64_t series_limited_room(const series_facts &, const uint64_t *cut, unsigned m, double bits) noexcept;
 uint64_t series_limited_bytes(const series_facts &, const uint64_t *cut, unsigned m, double bits, const series_tree &,
-                              unsigned threads, uint64_t *worker_stack = nullptr) noexcept;
+                              unsigned threads, uint64_t *worker_stack = nullptr, double *ns = nullptr) noexcept;
 void series_limited(const series_facts &, const uint64_t *cut, unsigned m, double bits, const series_tree &,
                     const exec &e, node_value &out) noexcept;
 inline uint64_t series_limited_bytes(const series_facts &F, const uint64_t *cut, unsigned m, double bits, uint64_t leaf,

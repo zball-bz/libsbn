@@ -63,30 +63,15 @@ unsigned blocks_of(const series_plan &p, uint64_t *cut) noexcept {
     return m;
 }
 
-// the quote, the rooms and the estimate of the plan's blocks
+// the quote, the rooms and the estimate of the plan's blocks (the estimate from the account's own decisions)
 void quote(series_plan &p, const uint64_t *cut) noexcept {
     const unsigned m = p.blocks;
     const double cb = chain_bits(p);
     uint64_t stack = 0;
-    p.frame_bytes = (m + 1) * 8 + 128 + series_limited_bytes(p.F, cut, m, cb, p.sw.tree, p.threads, &stack);
+    double ns = 0;
+    p.frame_bytes = (m + 1) * 8 + 128 + series_limited_bytes(p.F, cut, m, cb, p.sw.tree, p.threads, &stack, &ns);
     p.worker_stack_bytes = stack;
     p.n_room = p.d_room = series_limited_room(p.F, cut, m, cb);
-    // the estimate: every block's tree, and the chain's merges at their bounds (the block's values times the tail's
-    // kept words)
-    const bool common = p.F.kind == recipe::common;
-    double ns = 0;
-    for (unsigned i = 0; i < m; ++i) {
-        const bool last = i + 1 == m;
-        const unsigned need = !last && common ? (need_t | need_d | need_u) : (need_t | need_d);
-        ns += series_tree_ns(p.F, cut[i], cut[i + 1], need, p.sw.tree, p.threads);
-        if (last) continue;
-        const uint64_t w = std::min(series_kept_words(p.F, cb, cut[i + 1], m), exact_limbs(p.F, cut[i + 1], cut[m]));
-        const uint64_t bt = series_exact_room(p.F, part::t, cut[i], cut[i + 1]);
-        const uint64_t bd = series_exact_room(p.F, part::d, cut[i], cut[i + 1]);
-        const uint64_t bu = common ? series_exact_room(p.F, part::u, cut[i], cut[i + 1]) : 0;
-        ns += series_product_ns(bt, w, p.threads) + series_product_ns(bd, w, p.threads);
-        if (common) ns += series_product_ns(bu, w, p.threads);
-    }
     p.ns = ns;
 }
 
