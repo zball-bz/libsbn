@@ -200,9 +200,38 @@ y-cruncher 这边：
    - `product()` 的临时区拷回改成直接写进房间，或在团队上拷。
    - 估计 W16 −2–3 %。
 3. **满载下的能耗**：同样的乘积少执行指令、少搬数据，比单核更快更重要。路线表可以考虑在满载规则（`mul_rule::loaded`）里按"满载时测的时间"选，现在的满载规则只换了 W1 的 Bailey 分界。
-4. **待主人决定的实验**：功耗模式 performance 下两边各跑一次，量出功耗上限占了多少差距（会改机器的测量条件，所以没有做）。
+4. 功耗模式 performance 的实验见第 9 节：功耗上限占比值约 2.5 个点。
 
-## 9. 文件
+## 9. 功耗模式 performance（主人："你先切换功耗模式测一遍吧"）
+
+- 做法：同一次会话（`longpin.py`，时钟钉 4.55 GHz，风扇 level 2）里按 balanced → performance → balanced 的顺序跑，每次都用 `meas.sh` 同时采 PPT/Tctl 和 task-clock/cycles/instructions。
+- 模式用 `mode.sh` 写 `/sys/class/ec_su_axb35/apu/power_mode` 并读回，最后写回 balanced 并确认。
+- 10^9 W16，级数段：
+
+  | 运行 | 模式 | 级数（s） | GHz（含 MWAITX） | IPC | 指令 | PPT 平均 / p90（W） | Tctl 起 / 最高（°C） |
+  |---|---|---|---|---|---|---|---|
+  | y-cruncher π | balanced | 11.288 | 4.18 | 2.30 | 1.377e12 | 91.2 / 109.0 | 44 / 87 |
+  | 我们 π | balanced | 10.076 | 3.48 | 3.43 | 1.905e12 | 87.6 / 104.1 | 56 / 85 |
+  | y-cruncher π | performance | 10.301 | 4.43 | 2.29 | 1.380e12 | 108.4 / 128.0 | 52 / 97 |
+  | 我们 π | performance | 8.832 | 4.09 | 3.30 | 1.901e12 | 121.8 / 137.0 | 57 / 98 |
+  | 我们 π | balanced | 9.814 | 3.66 | 3.37 | 1.905e12 | 93.7 / 115.0 | 47 / 91 |
+  | y-cruncher π | balanced | 11.254 | 4.06 | 2.31 | 1.381e12 | 86.3 / 104.0 | 60 / 90 |
+  | y-cruncher e | balanced | 2.050 | 4.29 | 2.37 | 3.109e11 | 75.3 / 102.0 | 58 / 84 |
+  | 我们 e | balanced | 2.021（不算数：采样进程所在的 CPU 31 是 CPU 15 的兄弟核，忙 20 %） | 3.81 | 3.11 | 3.806e11 | 75.0 / 100.0 | 57 / 82 |
+  | y-cruncher e | performance | 1.997 | 4.41 | 2.41 | 3.085e11 | 80.0 / 109.1 | 60 / 90 |
+  | 我们 e | performance | 1.878 | 4.07 | 3.10 | 3.778e11 | 82.4 / 113.0 | 57 / 90 |
+
+- **π**：
+  - y-cruncher 11.27 → 10.30 s（−8.6 %），我们 9.95 → 8.83 s（−11.2 %）；
+  - 比值 0.883 → 0.857；
+  - 时钟比（我们 ÷ y-cruncher）0.866 → 0.923。
+- **e**：y-cruncher 2.05 → 2.00 s，我们 1.92（第 2 节那两次不带采样的运行：1.924 / 1.919 s）→ 1.88 s；比值 0.94 → 0.94。e 的级数短，功耗模式的影响小。
+- **结论：**
+  - balanced 的功耗上限对我们的影响确实比对 y-cruncher 大：π 慢 11 % 对 8.6 %，占比值约 2.5 个点。
+  - performance 下两边都到了 97–98 °C（风扇 level 2），温度又成了限制。我们仍然比 y-cruncher 低 8 % 的时钟，指令多 38 % 这一点不变。
+  - 第 8 节的方向不变：减少指令（叶批、merge 的串行趟）比换功耗模式更重要。功耗模式只是放宽限制，我们每单位工作的能耗仍然更高。
+
+## 10. 文件
 
 不留二进制、perf 数据和反汇编，都在 `build/scratch/ycbs`，用完删。
 
@@ -210,7 +239,8 @@ y-cruncher 这边：
 - 运行：
   - `ycrun.sh`：y-cruncher 加 `PERFOUT` / `IPCOUT` / `DRAMOUT` / `KEEPLOG`，`PERFEV` / `PERFC` 选事件；
   - `longpin.py`：钉频、两把锁、冷却，来自 `2026-11-03_series`；
-  - `dram.sh`、`ipc.sh`、`powsamp.py`。
+  - `dram.sh`、`ipc.sh`、`powsamp.py`；
+  - `mode.sh`（功耗模式，读回确认）、`meas.sh`（一次运行同时采功耗和计数器）。
 - 分析：`thrprof.py`、`cats.py`。
 - 探针：
   - `pser.cpp`：级数单独，`GCD`、`SHARED`、`LEAF`、`FORKS`、`LOADED` 开关，打印 perf 用的时间窗；
