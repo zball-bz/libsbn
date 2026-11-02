@@ -56,8 +56,11 @@ struct ctx {
     double ns = 0;          // the account: the estimate of its trees and the chain's products
     need_cache *cache = nullptr;   // the account's envelope samples (nullptr: none kept)
     const cancel_plan *cp = nullptr;      // the tree's cancellation (series/cancel.hpp; nullptr: none)
-    const cancel_tables *ct = nullptr;    // its tables (a run's)
-    cancel_feed *feed = nullptr;          // the serial subtree's terms' factors (a run's)
+    const cancel_prog *ct = nullptr;      // its progressions (a run's)
+    bool cancel_on = false;               // the serial subtree cancels (its feed and scratch taken)
+    cancel_feed *feed = nullptr;          // the serial subtree's exponent sieve (a run's)
+    uint8_t *rows_q = nullptr, *rows_r = nullptr;   // a cancelling node's rows (a run's)
+    uint16_t *rec = nullptr;              // its records (a run's)
     ctx(const series_facts &f, const series_tree &o, const exec *ex, unsigned threads,
         const plan::tuning &t = plan::default_tuning()) noexcept
         : F(f), prog(merge_program_of(f.kind)), opt(o), e(ex), tu(&t), rule{&t, std::max(threads, 1u), false},
@@ -908,71 +911,48 @@ uint32_t word_mac(limb *r, uint64_t m, const limb *x, uint64_t xn, uint32_t xs, 
     }
     return xs;
 }
-// ---- The cancellation's vectors (series/cancel.hpp): a node's tracked exponents, U's then D's (2 primes entries) ----
+// ---- The cancellation's simulation (series/cancel.hpp): a cancelling node's tree on the tracked primes' vectors ----
 
-uint64_t vec_limbs(const ctx &c) noexcept { return (4 * uint64_t(c.cp->primes) + 7) / 8; }
-// A merge's meeting of its children's vectors l, r (U then D, np each): g = min(U_L, D_R) into g, U_L and D_R less it,
-// the node's vectors (U_L + U_R, D_L + D_R) into v (when given): nonzero when g is.
-// The blocks of 32 lanes where g is nonzero: bit i of the returned flags' word i / 64 (np at most 64 * 64 lanes per word
-// of flags: blocks[0 .. np / 2048]).
-unsigned cancel_meet(uint16_t *__restrict l, uint16_t *__restrict r, uint16_t *__restrict g, uint16_t *__restrict v,
-                     uint32_t np, uint64_t *__restrict blocks) noexcept {
-    uint16_t *__restrict ul = l, *__restrict dr = r + np;
-    unsigned any = 0;
-    for (uint32_t b = 0; b < np / 32; ++b) {
-        uint16_t o = 0;
-        for (uint32_t i = 32 * b; i < 32 * b + 32; ++i) {
-            const uint16_t x = std::min(ul[i], dr[i]);
-            ul[i] = uint16_t(ul[i] - x), dr[i] = uint16_t(dr[i] - x), g[i] = x;
-            o |= x;
-        }
-        if (o) blocks[b / 64] |= uint64_t(1) << (b % 64), any = 1;
+// The tree [a, b) as snode runs it (halves at the term midpoint, leaf batches of at most c.leaf terms), on vectors of
+// c.cp->lanes uint16: each leaf's chain (rows eq, er from term a0, lanes bytes a term) and each merge; their g's (a
+// chain's: the sum of its steps') into rec[at ..] in post-order, as snode meets them; u, d the node's U and D.
+void simulate(const ctx &c, uint64_t a, uint64_t b, uint64_t a0, const uint8_t *eq, const uint8_t *er, uint16_t *u,
+              uint16_t *d, uint16_t *rec, uint32_t &at) noexcept {
+    const uint32_t L = c.cp->lanes;
+    if (b - a <= c.leaf) {
+        const uint64_t skip = a < c.F.factored ? std::min(b, c.F.factored) - a : 0;   // the explicit first leaf
+        cancel_chain(*c.cp, eq + (a - a0) * L, er + (a - a0) * L, uint32_t(b - a), uint32_t(skip), u, d,
+                     rec + uint64_t(at++) * L);
+        return;
     }
-    if (v) {
-        const uint16_t *__restrict ur = r, *__restrict dl = l + np;
-        for (uint32_t i = 0; i < np; ++i) v[i] = uint16_t(ul[i] + ur[i]);
-        for (uint32_t i = 0; i < np; ++i) v[np + i] = uint16_t(dl[i] + dr[i]);
-    }
-    return any;
+    const uint64_t m = a + (b - a) / 2;
+    alignas(64) uint16_t ul[cancel_lanes], dl[cancel_lanes];
+    simulate(c, a, m, a0, eq, er, ul, dl, rec, at);
+    simulate(c, m, b, a0, eq, er, u, d, rec, at);
+    cancel_merge(L, ul, dl, u, d, u, d, rec + uint64_t(at++) * L);
 }
-// A chain's step at k (a >= factored): Q(k)'s exponents against the chain's U (v[0 .. np)): g's odd words into w (their
-// count), the rest of Q(k) into D (v[np ..)), R(k)'s into U (kept for after the merge: R(k) joins U at k + 1).
-struct chain_step {
-    uint16_t qi[cancel_max_list], qe[cancel_max_list], ri[cancel_max_list], re[cancel_max_list];
-    unsigned nq, nr;
+// The records a cancelling node of at most `rows` terms leaves at most (its leaves of at least (leaf + 1) / 2 terms but
+// for one, and their merges).
+uint64_t cancel_records(uint64_t rows, uint64_t leaf) noexcept { return 2 * (2 * rows / (leaf + 1) + 2); }
+// The cursor of a cancelling node's records (nullptr: not inside one; rec nullptr at the account).
+struct cancel_cursor {
+    const uint16_t *rec;
+    uint32_t at;
 };
-unsigned chain_take(const ctx &c, uint16_t *v, uint64_t k, limb *w, chain_step &st) noexcept {
-    cancel_lists(c.feed, k, st.qi, st.qe, &st.nq, st.ri, st.re, &st.nr);
-    const uint32_t np = c.cp->primes, *prime = c.ct->prime;
-    unsigned nw = 0;
-    limb cur = 1;
-    for (unsigned i = 0; i < st.nq; ++i) {
-        const uint16_t x = st.qi[i];
-        const uint16_t m = std::min(v[x], st.qe[i]);
-        v[x] = uint16_t(v[x] - m), v[np + x] = uint16_t(v[np + x] + st.qe[i] - m);
-        for (uint16_t r = m; r; --r) {
-            if (cur > UINT64_MAX / prime[x]) w[nw++] = cur, cur = 1;
-            cur *= prime[x];
-        }
-    }
-    if (cur > 1) w[nw++] = cur;
-    return nw;
-}
-void chain_add(uint16_t *v, const chain_step &st) noexcept {
-    for (unsigned i = 0; i < st.nr; ++i) v[st.ri[i]] = uint16_t(v[st.ri[i]] + st.re[i]);
-}
-// a chain's first term: its Q whole into D, its R into U
-void chain_first(const ctx &c, uint16_t *v, uint64_t k) noexcept {
-    chain_step st;
-    cancel_lists(c.feed, k, st.qi, st.qe, &st.nq, st.ri, st.re, &st.nr);
-    const uint32_t np = c.cp->primes;
-    for (unsigned i = 0; i < st.nq; ++i) v[np + st.qi[i]] = uint16_t(v[np + st.qi[i]] + st.qe[i]);
-    chain_add(v, st);
+// v /= the record's g where it has one (g's limbs in gl, its room).
+void divide_by(const ctx &c, const uint16_t *g, limb *gl, value *const *v, unsigned n) noexcept {
+    bool any = false;
+    for (uint32_t i = 0; i < c.cp->lanes && !any; ++i) any = g[i] != 0;
+    if (!any) return;
+    const uint64_t gn = cancel_expand(gl, *c.cp, g);
+    if (gn == 1 && gl[0] == 1) return;
+    for (unsigned i = 0; i < n; ++i)
+        if (v[i]->n) v[i]->n = cancel_div(v[i]->p, v[i]->n, gl, gn);
 }
 
 // The batch [a, b) on words where its level allows it (level::words): T' = T d + U t, D' = D d, U' = U u per term
 // (hyper: U = 1), exact integers to the batch's end, then stripped into the outputs. The frame's takes are batch's.
-void word_batch(ctx &c, const uint64_t *rooms, uint64_t a, uint64_t b, unsigned need, node_value &out, uint16_t *vec) noexcept {
+void word_batch(ctx &c, const uint64_t *rooms, uint64_t a, uint64_t b, unsigned need, node_value &out) noexcept {
     const uint64_t lr = leaf_room(c.F);
     const bool common = c.F.kind == recipe::common;
     const uint64_t accr[3] = {rooms[0], rooms[1], common ? rooms[2] : lr};
@@ -994,25 +974,8 @@ void word_batch(ctx &c, const uint64_t *rooms, uint64_t a, uint64_t b, unsigned 
     buf[0][2][0] = w.u, n[0][2] = 1, sg[0][2] = w.un;
     unsigned cur = 0;
     const limb one = 1;
-    // the chain's common factors (series/cancel.hpp): before the step at k, U and d by g; the node's vectors into vec
-    const bool cancel = vec && common;
-    chain_step st;
-    if (cancel) {
-        std::fill(vec, vec + 2 * c.cp->primes, uint16_t(0));
-        if (a >= c.F.factored) chain_first(c, vec, a);
-    }
     for (uint64_t k = a + 1; k < b; ++k) {
         SBN4_INVARIANT(leaf_words(c.F, k, w), "series: a word batch's leaf");
-        if (cancel && k >= c.F.factored) {
-            limb g[cancel_max_list];
-            const unsigned ng = chain_take(c, vec, k, g, st);
-            for (unsigned i = 0; i < ng; ++i) {
-                n[cur][2] = cancel_divexact(buf[cur][2], n[cur][2], g[i]);
-                limb inv = (3 * g[i]) ^ 2;
-                for (int s = 0; s < 4; ++s) inv *= 2 - g[i] * inv;
-                w.d *= inv;   // exact: g divides d
-            }
-        }
         limb *const *X = buf[cur], *const *Y = buf[cur ^ 1];
         const uint64_t *xn = n[cur];
         uint64_t *yn = n[cur ^ 1];
@@ -1032,7 +995,6 @@ void word_batch(ctx &c, const uint64_t *rooms, uint64_t a, uint64_t b, unsigned 
             yn[2] = xn[2] + (cu ? 1 : 0), Y[2][xn[2]] = cu, ys[2] = xs[2] ^ w.un;
         }
         cur ^= 1;
-        if (cancel && k >= c.F.factored) chain_add(vec, st);
     }
     value *outs[3] = {&out.t, &out.d, &out.u};
     for (unsigned x = 0; x < 3; ++x)
@@ -1044,7 +1006,7 @@ void word_batch(ctx &c, const uint64_t *rooms, uint64_t a, uint64_t b, unsigned 
 // computed, the intermediate nodes complete: a chain of left children needs them all; the last merge only what `need`
 // asks). rooms: the node's (its level's: the accumulators' too), S: the merges' slots (an accumulator times one leaf).
 void batch(ctx &c, const uint64_t *rooms, const merge_slots &S, uint64_t a, uint64_t b, unsigned need,
-           node_value &out, uint16_t *vec) noexcept {
+           node_value &out) noexcept {
     const series_term &t = c.F.term;
     const uint64_t lr = leaf_room(c.F);
     const unsigned full = c.F.kind == recipe::common ? need_t | need_d | need_u : need_t | need_d;
@@ -1079,26 +1041,11 @@ void batch(ctx &c, const uint64_t *rooms, const merge_slots &S, uint64_t a, uint
     };
     leaf_of(a, one);   // in the leaf rooms (a 128-bit factor needs their slack), then into the accumulator
     if (c.e) copy(acc[0].t, one.t), copy(acc[0].d, one.d), copy(acc[0].u, one.u);
-    // the chain's common factors (series/cancel.hpp): before the merge at k, U_acc and Q(k) by g; the node's vectors
-    const bool cancel = c.e && vec && c.F.kind == recipe::common;
-    chain_step st;
-    if (cancel) {
-        std::fill(vec, vec + 2 * c.cp->primes, uint16_t(0));
-        if (a >= c.F.factored) chain_first(c, vec, a);
-    }
     unsigned cur = 0;
     for (uint64_t k = a + 1; k < b; ++k) {
         leaf_of(k, one);
-        if (cancel && k >= c.F.factored) {
-            limb g[cancel_max_list];
-            const unsigned ng = chain_take(c, vec, k, g, st);
-            for (unsigned i = 0; i < ng; ++i)
-                acc[cur].u.n = cancel_divexact(acc[cur].u.p, acc[cur].u.n, g[i]),
-                one.d.n = cancel_divexact(one.d.p, one.d.n, g[i]);
-        }
         merge(c, acc[cur], one, a, k, k + 1, k + 1 == b ? need : full, acc[cur ^ 1], accr, S, false);
         cur ^= 1;
-        if (cancel && k >= c.F.factored) chain_add(vec, st);
     }
     if (c.e)
         for (unsigned x = 0; x < 3; ++x) {
@@ -1207,8 +1154,11 @@ unsigned levels_of(const ctx &c, uint64_t a, uint64_t b, level *lv, bool slots) 
 // node.
 // With the tree's cancellation (c.feed at a run, c.cp at the account), a node of at most span terms writes its vectors
 // into vec (2 primes entries); a merge of two such children cancels g = min(U_L, D_R) first.
+// With the serial subtree's cancellation, a node of at most cp->rows terms not inside such a node cancels: at a run its
+// rows come from the feed and its tree is simulated first (its g's recorded); inside it each leaf divides its values by
+// its chain's G, each merge U_L and D_R by its g, as the records say in post-order (series/cancel.hpp).
 void snode(ctx &c, const level *lv, unsigned l, uint64_t a, uint64_t b, unsigned need, node_value &out,
-           uint64_t *memo, uint16_t *vec) noexcept {
+           uint64_t *memo, cancel_cursor *cc) noexcept {
     const level &L = lv[l];
     const bool leafy = b - a <= c.leaf;
     uint64_t *k = nullptr, at0 = 0, peak0 = 0;
@@ -1220,11 +1170,40 @@ void snode(ctx &c, const level *lv, unsigned l, uint64_t a, uint64_t b, unsigned
         }
         at0 = c.at, peak0 = c.peak, c.peak = c.at;
     }
-    if (leafy && L.words && c.opt.words) word_batch(c, L.room, a, b, need, out, vec);
-    else if (leafy) {
-        uint64_t accr[3], oner[3];
-        batch_rooms(c, L.room, accr, oner);
-        batch(c, L.room, slots_at(c, accr, oner, L.leaf), a, b, need, out, vec);
+    cancel_cursor root{nullptr, 0};
+    if (c.cancel_on && !cc && b - a <= c.cp->rows) {   // a cancelling node
+        if (c.e) {
+            const uint32_t Ln = c.cp->lanes;
+            const uint64_t f0 = std::min(std::max(a, c.F.factored), b), z = f0 - a;
+            std::memset(c.rows_q, 0, z * Ln), std::memset(c.rows_r, 0, z * Ln);
+            if (b > f0) cancel_rows(c.feed, uint32_t(b - f0), c.rows_q + z * Ln, c.rows_r + z * Ln);
+            alignas(64) uint16_t u[cancel_lanes], d[cancel_lanes];
+            uint32_t at = 0;
+            simulate(c, a, b, a, c.rows_q, c.rows_r, u, d, c.rec, at);
+            root.rec = c.rec;
+        }
+        cc = &root;
+    }
+    if (leafy) {
+        if (L.words && c.opt.words) word_batch(c, L.room, a, b, need, out);
+        else {
+            uint64_t accr[3], oner[3];
+            batch_rooms(c, L.room, accr, oner);
+            batch(c, L.room, slots_at(c, accr, oner, L.leaf), a, b, need, out);
+        }
+        if (cc) {   // the chain's G (it divides the leaf's D: the room of D's limbs)
+            const auto mk = c.save();
+            limb *gl = c.take(L.room[1] + 2);
+            if (c.e) {
+                value *v[3] = {&out.t, &out.d, &out.u};
+                value *sel[3];
+                unsigned n = 0;
+                for (unsigned x = 0; x < 3; ++x)
+                    if (need >> x & 1) sel[n++] = v[x];
+                divide_by(c, cc->rec + uint64_t(cc->at++) * c.cp->lanes, gl, sel, n);
+            }
+            c.restore(mk);
+        }
     } else {
         const uint64_t m = a + (b - a) / 2;
         const unsigned nl = child_need(c.prog, need, false), nr = child_need(c.prog, need, true);
@@ -1236,26 +1215,12 @@ void snode(ctx &c, const level *lv, unsigned l, uint64_t a, uint64_t b, unsigned
             if (nl >> x & 1) lp[x]->p = c.take(C.room[x]), lp[x]->n = c.e ? 0 : C.room[x];
             if (nr >> x & 1) rp[x]->p = c.take(C.room[x]), rp[x]->n = c.e ? 0 : C.room[x];
         }
-        // the children's vectors where they carry them (each of at most span terms), and g's room (at most D_R)
-        const bool cancel = c.cp && b - a <= 2 * uint64_t(c.cp->span) && (!c.e || c.feed);
-        uint16_t *vl = nullptr, *vr = nullptr, *ge = nullptr;
-        limb *gl = nullptr;
-        if (cancel) {
-            vl = reinterpret_cast<uint16_t *>(c.take(vec_limbs(c))), vr = reinterpret_cast<uint16_t *>(c.take(vec_limbs(c)));
-            ge = reinterpret_cast<uint16_t *>(c.take(vec_limbs(c) / 2 + 1));
-            gl = c.take(C.room[1] + 2);
-        }
-        snode(c, lv, l + 1, a, m, nl, Lv, memo, vl);
-        snode(c, lv, l + 1, m, b, nr, Rv, memo, vr);
-        if (cancel && c.e) {
-            const uint32_t np = c.cp->primes;
-            uint64_t blocks[cancel_max_blocks / 64] = {};
-            const unsigned any = cancel_meet(vl, vr, ge, vec, np, blocks);
-            if (any) {
-                const uint64_t gn = cancel_expand(gl, c.ct->prime, ge, np, blocks);
-                Lv.u.n = cancel_div(Lv.u.p, Lv.u.n, gl, gn);
-                Rv.d.n = cancel_div(Rv.d.p, Rv.d.n, gl, gn);
-            }
+        limb *gl = cc ? c.take(C.room[1] + 2) : nullptr;   // g's limbs (g divides D_R)
+        snode(c, lv, l + 1, a, m, nl, Lv, memo, cc);
+        snode(c, lv, l + 1, m, b, nr, Rv, memo, cc);
+        if (cc && c.e) {
+            value *sel[2] = {&Lv.u, &Rv.d};
+            divide_by(c, cc->rec + uint64_t(cc->at++) * c.cp->lanes, gl, sel, 2);
         }
         merge(c, Lv, Rv, a, m, b, need, out, L.room, slots_at(c, C.room, C.room, L.merge), true);
         c.restore(mk);
@@ -1263,16 +1228,27 @@ void snode(ctx &c, const level *lv, unsigned l, uint64_t a, uint64_t b, unsigned
     if (memo) *k = c.peak - at0, c.peak = std::max(peak0, c.peak);
 }
 
-// With the tree's cancellation, the subtree's feed (its factored terms in order, as its leaves come).
+// With the tree's cancellation, the subtree's feed (its factored terms in order, as its leaves come) and the scratch
+// of its cancelling nodes (their rows and records).
 void serial_root(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out) noexcept {
     level lv[max_levels];
     levels_of(c, a, b, lv, true);
     const auto mk = c.save();
+    const bool on0 = c.cancel_on;
     cancel_feed *const feed0 = c.feed;
-    c.feed = nullptr;
+    uint8_t *const q0 = c.rows_q, *const r0 = c.rows_r;
+    uint16_t *const rec0 = c.rec;
+    c.cancel_on = false, c.feed = nullptr;
     if (const uint64_t from = std::max(a, c.F.factored); c.cp && from < b) {
-        limb *fs = c.take(c.cp->feed_bytes / 8);
-        if (c.e) c.feed = cancel_open(*c.cp, *c.ct, from, b, fs);
+        const uint64_t rows = uint64_t(c.cp->rows) * c.cp->lanes;
+        limb *fs = c.take(c.cp->feed_bytes / 8), *rq = c.take((rows + 7) / 8), *rr = c.take((rows + 7) / 8);
+        limb *rc = c.take((cancel_records(c.cp->rows, c.leaf) * c.cp->lanes * 2 + 7) / 8);
+        c.cancel_on = true;
+        if (c.e) {
+            c.feed = cancel_open(*c.cp, c.ct, from, fs);
+            c.rows_q = reinterpret_cast<uint8_t *>(rq), c.rows_r = reinterpret_cast<uint8_t *>(rr);
+            c.rec = reinterpret_cast<uint16_t *>(rc);
+        }
     }
     const bool replay = !c.e && (c.route == merge_route::automatic || c.route == merge_route::products);
     if (!replay) snode(c, lv, 0, a, b, need, out, nullptr, nullptr);
@@ -1281,7 +1257,7 @@ void serial_root(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out)
         std::fill(memo, memo + max_levels * 16, UINT64_MAX);
         snode(c, lv, 0, a, b, need, out, memo, nullptr);
     }
-    c.feed = feed0;
+    c.cancel_on = on0, c.feed = feed0, c.rows_q = q0, c.rows_r = r0, c.rec = rec0;
     c.restore(mk);
 }
 
@@ -1510,17 +1486,15 @@ void tree(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out) noexce
     // the leaf chains' cancellation: the plan over the tree's factored terms, its root tables before the forks (their
     // parts read them), each serial subtree's feed in its own frame (serial_root), the vectors in snode
     cancel_plan cpl;
-    cancel_tables ctb{};
     const auto mk = c.save();
     const cancel_plan *const cp0 = c.cp;
-    const cancel_tables *const ct0 = c.ct;
-    const bool by_rule = !c.opt.gcd_rule || (c.width >= cancel_min_width && b - a >= cancel_min_tree);
+    const cancel_prog *const ct0 = c.ct;
+    const bool by_rule = !c.opt.gcd_rule || series_exact_room(c.F, part::d, a, b) >= cancel_min_limbs;
     if (c.opt.gcd && c.opt.gcd < 32 && by_rule && !c.cp &&
         cancel_query(c.F, std::max(a, c.F.factored), b, uint32_t(1) << c.opt.gcd, cpl)) {
         limb *st = c.take(cpl.table_bytes / 8);
-        c.need_scratch(cpl.prepare_bytes + 64);
-        if (c.e) ctb = cancel_prepare(cpl, *c.e, st);
-        c.cp = &cpl, c.ct = &ctb;
+        c.ct = c.e ? cancel_prepare(cpl, st) : nullptr;
+        c.cp = &cpl;
     }
     tree_body(c, a, b, need, out);
     c.cp = cp0, c.ct = ct0;

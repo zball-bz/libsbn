@@ -5,217 +5,232 @@
 #include "core/bdiv.hpp"
 #include <algorithm>
 #include <cstring>
+#include <immintrin.h>
 #include <numeric>
 
 namespace sbn4::series {
 
 namespace {
 
-constexpr uint64_t align64(uint64_t n) noexcept { return (n + 63) & ~uint64_t(63); }
 using i128 = __int128;
+using u128 = unsigned __int128;
 
-// the odd primes up to n at most (pi(n) - 1 < 1.26 n / ln n for n >= 17; the small ones counted)
-uint64_t odd_primes_upper(uint64_t n) noexcept {
-    if (n < 17) return 6;
-    double l = 0;
-    for (uint64_t x = n; x > 1; x >>= 1) l += 1;
-    return uint64_t(1.26 * double(n) / ((l - 1) * 0.6931471805599453)) + 1;
+constexpr uint64_t align64(uint64_t n) noexcept { return (n + 63) & ~uint64_t(63); }
+
+bool odd_prime(uint64_t n) noexcept {
+    if (n < 3 || !(n & 1)) return false;
+    for (uint64_t d = 3; d * d <= n; d += 2)
+        if (n % d == 0) return false;
+    return true;
+}
+// x^-1 mod m (m >= 2, gcd(x, m) = 1)
+uint64_t inverse_mod(uint64_t x, uint64_t m) noexcept {
+    int64_t a = int64_t(x % m), b = int64_t(m), u = 1, v = 0;
+    while (b) {
+        const int64_t q = a / b;
+        a -= q * b, std::swap(a, b);
+        u -= q * v, std::swap(u, v);
+    }
+    return uint64_t((u % int64_t(m) + int64_t(m)) % int64_t(m));
+}
+// The progressions in order, lane by lane: each form's prime powers p^t up to the cap and its largest value, a side's
+// powers taken while the lane's exponent a term (the constant's included) stays within the budget (the rows' bytes, the
+// vectors' uint16 over a node's rows): fn(form, m, power, side). Past the budget the higher powers are left out (an
+// under-count).
+template <class Fn> void each_progression(const cancel_plan &p, Fn fn) noexcept {
+    const uint32_t budget = std::min<uint32_t>(255, 65535 / std::max<uint32_t>(p.rows, 1));
+    for (uint32_t l = 0; l < p.primes; ++l) {
+        uint32_t used[2] = {p.qconst[l], p.rconst[l]};
+        for (uint32_t f = 0; f < p.nforms; ++f) {
+            if (!(p.alpha[f] % p.prime[l])) continue;   // p | alpha: p divides no value (the form is primitive)
+            for (uint64_t m = p.prime[l]; m <= cancel_power_cap && m <= p.largest[f]; m *= p.prime[l])
+                for (unsigned side = 0; side < 2; ++side) {
+                    const uint32_t power = side ? p.pr[f] : p.pq[f];
+                    if (!power || used[side] + power > budget) continue;
+                    used[side] += power;
+                    fn(f, l, m, power, side);
+                }
+        }
+    }
 }
 
 }  // namespace
 
 struct cancel_feed {
     const cancel_plan *p;
-    const cancel_tables *t;
-    sieve::poly_cursor *cur[cancel_max_groups];
-    sieve::poly_chunk ch[cancel_max_groups];
-    bool have[cancel_max_groups];
+    const cancel_prog *prog;
+    uint64_t pos;
+    uint32_t *next;   // per progression: its next hit's offset from pos
 };
 
 bool cancel_query(const series_facts &F, uint64_t k0, uint64_t k1, uint32_t span, cancel_plan &p) noexcept {
     std::memset(&p, 0, sizeof p);
     const series_term &t = F.term;
     if (!series_cancels(F) || k0 < F.factored || k1 < k0 + cancel_min_terms || span < 2) return false;
-    // the tracked primes' bound: max |a c d + b c - a e| over Q's factors a k + b, R's c j + e, 1 <= d < 2 span (linear
-    // in d: its ends), none where it vanishes inside
+    // the cancelling primes' bound: max |a c d + b c - a e| over Q's factors a k + b, R's c j + e, 1 <= d < 2 span
+    // (linear in d: its ends); a pair where it vanishes for some d leaves every prime open
     i128 B = 2;
+    bool open = false;
     const i128 dmax = 2 * i128(span) - 1;
     for (unsigned i = 0; i < t.Q.nf; ++i)
         for (unsigned j = 0; j < t.R.nf; ++j) {
             const i128 a = t.Q.f[i].alpha, b = t.Q.f[i].beta, c = t.R.f[j].alpha, e = t.R.f[j].beta;
             const i128 s = a * c, r = b * c - a * e, x1 = s + r, x2 = s * dmax + r;
-            if ((x1 <= 0 && x2 >= 0) || (x1 >= 0 && x2 <= 0)) {   // a zero for some real d in [1, dmax]: an integer one?
-                if (r % s == 0 && -r / s >= 1 && -r / s <= dmax) return false;
-            }
+            if (((x1 <= 0 && x2 >= 0) || (x1 >= 0 && x2 <= 0)) && r % s == 0 && -r / s >= 1 && -r / s <= dmax) open = true;
             B = std::max({B, x1 < 0 ? -x1 : x1, x2 < 0 ? -x2 : x2});
         }
-    if (B > i128(cancel_max_bound)) return false;
-    p.bound = uint64_t(B);
-    uint64_t sieve_bound = p.bound;
-    p.q_nf = t.Q.nf, p.r_nf = t.R.nf;
-    for (unsigned i = 0; i < t.Q.nf; ++i) p.q_power[i] = t.Q.f[i].power;
-    for (unsigned i = 0; i < t.R.nf; ++i) p.r_power[i] = t.R.f[i].power;
-    uint32_t extra = 0;   // the constants' primes above the bound
-    for (unsigned i = 0; i < t.Q.nc; ++i)
-        if (t.Q.c[i].p != 2) p.q_c[p.q_nc++] = t.Q.c[i];
-    for (unsigned i = 0; i < t.R.nc; ++i)
-        if (t.R.c[i].p != 2) p.r_c[p.r_nc++] = t.R.c[i];
-    for (unsigned i = 0; i < p.q_nc; ++i) extra += p.q_c[i].p > p.bound, sieve_bound = std::max(sieve_bound, p.q_c[i].p);
-    for (unsigned i = 0; i < p.r_nc; ++i) extra += p.r_c[i].p > p.bound, sieve_bound = std::max(sieve_bound, p.r_c[i].p);
-    if (sieve_bound > cancel_max_bound) return false;
-    p.sieve_bound = sieve_bound;
-    // the distinct forms, each primitive (a common factor of alpha and beta would be the constant's)
-    sieve::poly_form forms[2 * max_factors];
-    unsigned nforms = 0;
-    auto form_of = [&](const linear_factor &f) -> int {
-        const uint64_t b = f.beta < 0 ? uint64_t(-(f.beta + 1)) + 1 : uint64_t(f.beta);
-        if (std::gcd(f.alpha, b) != 1) return -1;
-        for (unsigned i = 0; i < nforms; ++i)
-            if (forms[i].c[1] == int64_t(f.alpha) && forms[i].c[0] == f.beta) return int(i);
-        forms[nforms] = sieve::linear_form(int64_t(f.alpha), f.beta);
-        return int(nforms++);
+    p.bound = open ? UINT64_MAX : uint64_t(std::min<i128>(B, i128(UINT64_MAX)));
+    // the lanes: the constants' odd primes, then the odd primes in order up to the bound
+    auto add = [&](uint64_t q) {
+        if (q > UINT32_MAX) return;
+        for (uint32_t i = 0; i < p.primes; ++i)
+            if (p.prime[i] == q) return;
+        if (p.primes < cancel_lanes) p.prime[p.primes++] = uint32_t(q);
     };
-    int qi[max_factors], ri[max_factors];
-    for (unsigned i = 0; i < t.Q.nf; ++i)
-        if ((qi[i] = form_of(t.Q.f[i])) < 0) return false;
-    for (unsigned i = 0; i < t.R.nf; ++i)
-        if ((ri[i] = form_of(t.R.f[i])) < 0) return false;
-    p.groups = (nforms + sieve::poly_max_forms - 1) / sieve::poly_max_forms;
-    SBN4_INVARIANT(p.groups <= cancel_max_groups, "cancel: the forms' groups");
-    for (unsigned i = 0; i < t.Q.nf; ++i)
-        p.q_group[i] = uint8_t(unsigned(qi[i]) / sieve::poly_max_forms), p.q_form[i] = uint8_t(unsigned(qi[i]) % sieve::poly_max_forms);
-    for (unsigned i = 0; i < t.R.nf; ++i)
-        p.r_group[i] = uint8_t(unsigned(ri[i]) / sieve::poly_max_forms), p.r_form[i] = uint8_t(unsigned(ri[i]) % sieve::poly_max_forms);
-    for (unsigned i = 0; i < t.Q.nf; ++i) p.form_q[p.q_group[i]][p.q_form[i]] += t.Q.f[i].power;
-    for (unsigned i = 0; i < t.R.nf; ++i) p.form_r[p.r_group[i]][p.r_form[i]] += t.R.f[i].power;
-    p.k0 = k0, p.k1 = k1, p.span = span;
-    uint64_t roots = 0;
-    for (unsigned g = 0; g < p.groups; ++g) {
-        const unsigned first = g * sieve::poly_max_forms, count = std::min(nforms - first, sieve::poly_max_forms);
-        const sieve::poly_sieve_spec spec{forms + first, count, k0, k1, sieve_bound};
-        if (!sieve::poly_sieve_query(spec, sieve::poly_sieve_limits{}, p.sp[g]).ok()) return false;
-        roots += align64(p.sp[g].table_bytes);
-        p.prepare_bytes = std::max(p.prepare_bytes, p.sp[g].prepare_bytes);
-        p.feed_bytes += align64(p.sp[g].cursor_bytes);
-    }
-    uint32_t ql = p.q_nc, rl = p.r_nc;
-    for (unsigned i = 0; i < t.Q.nf; ++i) ql += p.sp[p.q_group[i]].cap + 1;
-    for (unsigned i = 0; i < t.R.nf; ++i) rl += p.sp[p.r_group[i]].cap + 1;
-    p.list = std::max(ql, rl);
-    if (p.list > cancel_max_list) return false;
-    p.primes = (uint32_t(odd_primes_upper(p.bound)) + extra + 31) & ~31u;   // whole vectors of 32 lanes
-    if (p.primes >= 0xffff || p.primes / 32 > cancel_max_blocks) return false;
-    const uint64_t odd = sieve_bound / 2 + 1;   // the index by (p - 3) / 2 for odd p <= sieve_bound
-    p.table_bytes = roots + align64(4ull * p.primes) + align64(2 * odd);
-    p.prepare_bytes = std::max(p.prepare_bytes, align64(p.bound / 2 + 2) + 64);   // the odd numbers' sieve
-    p.feed_bytes += align64(sizeof(cancel_feed));
+    for (unsigned i = 0; i < t.Q.nc; ++i)
+        if (t.Q.c[i].p != 2) add(t.Q.c[i].p);
+    for (unsigned i = 0; i < t.R.nc; ++i)
+        if (t.R.c[i].p != 2) add(t.R.c[i].p);
+    for (uint64_t q = 3; p.primes < cancel_lanes && q <= p.bound; q += 2)
+        if (odd_prime(q)) add(q);
+    if (!p.primes) return false;
+    p.lanes = (p.primes + 31) & ~31u;
+    for (uint32_t i = p.primes; i < p.lanes; ++i) p.prime[i] = 1;
+    auto lane_of = [&](uint64_t q) -> int {
+        for (uint32_t i = 0; i < p.primes; ++i)
+            if (p.prime[i] == q) return int(i);
+        return -1;
+    };
+    for (unsigned i = 0; i < t.Q.nc; ++i)
+        if (const int l = t.Q.c[i].p == 2 ? -1 : lane_of(t.Q.c[i].p); l >= 0) p.qconst[l] = uint16_t(p.qconst[l] + t.Q.c[i].e);
+    for (unsigned i = 0; i < t.R.nc; ++i)
+        if (const int l = t.R.c[i].p == 2 ? -1 : lane_of(t.R.c[i].p); l >= 0) p.rconst[l] = uint16_t(p.rconst[l] + t.R.c[i].e);
+    // the forms: Q's and R's distinct linear factors, primitive ones (a common factor of alpha and beta would be the
+    // constant's: such a form is left out, an under-count)
+    auto form = [&](const linear_factor &f, bool q) {
+        const uint64_t b = f.beta < 0 ? uint64_t(-(f.beta + 1)) + 1 : uint64_t(f.beta);
+        if (std::gcd(f.alpha, b) != 1) return;
+        uint32_t i = 0;
+        while (i < p.nforms && !(p.alpha[i] == f.alpha && p.beta[i] == f.beta)) ++i;
+        if (i == p.nforms) {
+            p.alpha[i] = f.alpha, p.beta[i] = f.beta, ++p.nforms;
+            const u128 v = u128(f.alpha) * (k1 - 1) + (f.beta < 0 ? 0 : uint64_t(f.beta));
+            p.largest[i] = v >> 64 ? UINT64_MAX : uint64_t(v);
+        }
+        const uint32_t e = (q ? p.pq[i] : p.pr[i]) + f.power;
+        (q ? p.pq[i] : p.pr[i]) = uint8_t(std::min<uint32_t>(e, 255));
+    };
+    for (unsigned i = 0; i < t.Q.nf; ++i) form(t.Q.f[i], true);
+    for (unsigned i = 0; i < t.R.nf; ++i) form(t.R.f[i], false);
+    p.k0 = k0, p.k1 = k1, p.span = span, p.rows = 2 * span;
+    const uint32_t budget = std::min<uint32_t>(255, 65535 / p.rows);
+    for (uint32_t l = 0; l < p.primes; ++l)   // a constant past the budget: not tracked
+        if (p.qconst[l] > budget || p.rconst[l] > budget) p.qconst[l] = p.rconst[l] = 0;
+    each_progression(p, [&](uint32_t, uint32_t, uint64_t, uint32_t, unsigned) { ++p.progressions; });
+    p.table_bytes = align64(uint64_t(p.progressions) * sizeof(cancel_prog) + 8);
+    p.feed_bytes = align64(sizeof(cancel_feed)) + align64(4ull * p.progressions + 8);
     return true;
 }
 
-cancel_tables cancel_prepare(const cancel_plan &p, const exec &e, void *storage) noexcept {
-    cancel_tables r{};
-    auto *at = static_cast<uint8_t *>(storage);
-    for (unsigned g = 0; g < p.groups; ++g) {
-        r.r[g] = sieve::poly_sieve_prepare(p.sp[g], exec{e.stack}, at);
-        at += align64(p.sp[g].table_bytes);
-    }
-    auto *prime = reinterpret_cast<uint32_t *>(at);
-    at += align64(4ull * p.primes);
-    auto *index = reinterpret_cast<uint16_t *>(at);
-    std::memset(index, 0xff, 2 * (p.sieve_bound / 2 + 1));
-    // the odd primes up to the bound: Eratosthenes on the odd numbers (composite[i]: 2 i + 3)
-    frame_scope scope(e.stack);
-    const uint64_t m = p.bound >= 3 ? (p.bound - 3) / 2 + 1 : 0;
-    auto *composite = static_cast<uint8_t *>(e.stack.take(m + 1, 64));
-    std::memset(composite, 0, m + 1);
+const cancel_prog *cancel_prepare(const cancel_plan &p, void *storage) noexcept {
+    auto *out = static_cast<cancel_prog *>(storage);
     uint32_t n = 0;
-    for (uint64_t i = 0; i < m; ++i) {
-        if (composite[i]) continue;
-        const uint64_t q = 2 * i + 3;
-        SBN4_INVARIANT(n < p.primes, "cancel: the tracked primes' room");
-        index[i] = uint16_t(n), prime[n++] = uint32_t(q);
-        for (uint64_t j = (q * q - 3) / 2; j < m; j += q) composite[j] = 1;
-    }
-    auto constant = [&](uint64_t q) {
-        if (q <= p.bound || index[(q - 3) / 2] != 0xffff) return;
-        SBN4_INVARIANT(n < p.primes, "cancel: the tracked primes' room");
-        index[(q - 3) / 2] = uint16_t(n), prime[n++] = uint32_t(q);
-    };
-    for (unsigned i = 0; i < p.q_nc; ++i) constant(p.q_c[i].p);
-    for (unsigned i = 0; i < p.r_nc; ++i) constant(p.r_c[i].p);
-    for (uint32_t i = n; i < p.primes; ++i) prime[i] = 1;   // unused slots: a factor of 1
-    r.prime = prime, r.index = index;
-    for (unsigned i = 0; i < p.q_nc; ++i) r.qc_idx[r.qc] = index[(p.q_c[i].p - 3) / 2], r.qc_exp[r.qc++] = uint16_t(p.q_c[i].e);
-    for (unsigned i = 0; i < p.r_nc; ++i) r.rc_idx[r.rc] = index[(p.r_c[i].p - 3) / 2], r.rc_exp[r.rc++] = uint16_t(p.r_c[i].e);
-    return r;
+    each_progression(p, [&](uint32_t f, uint32_t l, uint64_t m, uint32_t power, unsigned side) {
+        const uint64_t bm = uint64_t(((p.beta[f] % int64_t(m)) + int64_t(m)) % int64_t(m));
+        const uint64_t r = uint64_t((u128((m - bm) % m) * inverse_mod(p.alpha[f], m)) % m);
+        out[n++] = {uint32_t(m), uint32_t(r), uint16_t(l), uint8_t(power), uint8_t(side)};
+    });
+    SBN4_INVARIANT(n == p.progressions, "cancel: the progressions' count");
+    return out;
 }
 
-cancel_feed *cancel_open(const cancel_plan &p, const cancel_tables &t, uint64_t from, uint64_t to, void *storage) noexcept {
-    SBN4_REQUIRE(p.k0 <= from && from < to && to <= p.k1, "cancel_open: terms within the plan's");
-    auto *at = static_cast<uint8_t *>(storage);
-    auto *f = reinterpret_cast<cancel_feed *>(at);
-    at += align64(sizeof(cancel_feed));
-    f->p = &p, f->t = &t;
-    for (unsigned g = 0; g < p.groups; ++g) {
-        f->cur[g] = sieve::poly_cursor_open(p.sp[g], t.r[g], from, to, at);
-        f->have[g] = false;
-        at += align64(p.sp[g].cursor_bytes);
+cancel_feed *cancel_open(const cancel_plan &p, const cancel_prog *prog, uint64_t from, void *storage) noexcept {
+    SBN4_REQUIRE(p.k0 <= from && from <= p.k1, "cancel_open: a start within the plan's terms");
+    auto *f = static_cast<cancel_feed *>(storage);
+    f->p = &p, f->prog = prog, f->pos = from;
+    f->next = reinterpret_cast<uint32_t *>(static_cast<uint8_t *>(storage) + align64(sizeof(cancel_feed)));
+    for (uint32_t i = 0; i < p.progressions; ++i) {
+        const uint64_t m = prog[i].m;
+        f->next[i] = uint32_t((prog[i].root + m - from % m) % m);
     }
     return f;
 }
 
-namespace {
-
-const sieve::poly_chunk &chunk_at(cancel_feed *f, unsigned g, uint64_t k) noexcept {
-    sieve::poly_chunk &c = f->ch[g];
-    while (!f->have[g] || k >= c.k + c.terms) {
-        f->have[g] = sieve::poly_cursor_next(f->cur[g], c);
-        SBN4_INVARIANT(f->have[g], "cancel: a feed read past its terms");
+void cancel_rows(cancel_feed *f, uint32_t n, uint8_t *eq, uint8_t *er) noexcept {
+    const cancel_plan &p = *f->p;
+    SBN4_REQUIRE(n <= p.rows && f->pos + n <= p.k1, "cancel_rows: a run within the plan's");
+    const size_t L = p.lanes;
+    std::memset(eq, 0, size_t(n) * L);
+    std::memset(er, 0, size_t(n) * L);
+    const cancel_prog *g = f->prog;
+    uint32_t *next = f->next;
+    for (uint32_t i = 0; i < p.progressions; ++i) {
+        uint8_t *base = (g[i].side ? er : eq) + g[i].lane;
+        const uint32_t m = g[i].m, power = g[i].power;
+        uint32_t j = next[i];
+        for (; j < n; j += m) base[size_t(j) * L] = uint8_t(base[size_t(j) * L] + power);
+        next[i] = j - n;
     }
-    SBN4_INVARIANT(k >= c.k, "cancel: a feed read in increasing order");
-    return c;
+    f->pos += n;
 }
 
-}  // namespace
+void cancel_chain(const cancel_plan &p, const uint8_t *eq, const uint8_t *er, uint32_t n, uint32_t skip, uint16_t *u,
+                  uint16_t *d, uint16_t *g) noexcept {
+    const size_t L = p.lanes;
+    for (size_t b = 0; b < L; b += 32) {
+        const __m512i qc = _mm512_loadu_si512(p.qconst + b), rc = _mm512_loadu_si512(p.rconst + b);
+        __m512i U = _mm512_setzero_si512(), D = U, G = U;
+        for (uint32_t j = 0; j < n; ++j) {
+            __m512i q = _mm512_cvtepu8_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(eq + j * L + b)));
+            __m512i r = _mm512_cvtepu8_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(er + j * L + b)));
+            if (j >= skip) q = _mm512_add_epi16(q, qc), r = _mm512_add_epi16(r, rc);
+            const __m512i c = _mm512_min_epu16(U, q);   // the first term: U = 0, no cancellation
+            U = _mm512_add_epi16(_mm512_sub_epi16(U, c), r);
+            D = _mm512_sub_epi16(_mm512_add_epi16(D, q), c);
+            G = _mm512_add_epi16(G, c);
+        }
+        _mm512_storeu_si512(u + b, U), _mm512_storeu_si512(d + b, D), _mm512_storeu_si512(g + b, G);
+    }
+}
 
-void cancel_lists(cancel_feed *f, uint64_t k, uint16_t *qi, uint16_t *qe, unsigned *nq, uint16_t *ri, uint16_t *re,
-                  unsigned *nr) noexcept {
-    const cancel_plan &p = *f->p;
-    const cancel_tables &t = *f->t;
-    const uint16_t *index = t.index;
-    const uint64_t lim = p.sieve_bound;
-    unsigned a = t.qc, b = t.rc;
-    for (unsigned i = 0; i < a; ++i) qi[i] = t.qc_idx[i], qe[i] = t.qc_exp[i];
-    for (unsigned i = 0; i < b; ++i) ri[i] = t.rc_idx[i], re[i] = t.rc_exp[i];
-    for (unsigned g = 0; g < p.groups; ++g) {
-        const sieve::poly_chunk &c = chunk_at(f, g, k);
-        const uint32_t j = uint32_t(k - c.k), forms = c.forms, rb = c.record_bytes, prime_at = (9 + c.cap + 3) & ~3u;
-        const uint8_t *rec = c.records + uint64_t(j) * forms * rb;
-        for (uint32_t form = 0; form < forms; ++form, rec += rb) {
-            const uint32_t pq = p.form_q[g][form], pr = p.form_r[g][form];
-            const unsigned m = rec[8];
-            for (unsigned s = 0; s < m; ++s) {
-                uint32_t pr32;
-                std::memcpy(&pr32, rec + prime_at + 4 * s, 4);
-                if (pr32 == 2) continue;
-                const uint16_t x = index[(pr32 - 3) / 2];
-                if (x == 0xffff) continue;
-                const uint16_t e = rec[9 + s];
-                if (pq) qi[a] = x, qe[a++] = uint16_t(e * pq);
-                if (pr) ri[b] = x, re[b++] = uint16_t(e * pr);
-            }
-            uint64_t cof;
-            std::memcpy(&cof, rec, 8);
-            if (cof > 1 && cof <= lim) {   // a prime: every prime up to the sieve's bound was divided out
-                const uint16_t x = index[(cof - 3) / 2];
-                if (x != 0xffff) {
-                    if (pq) qi[a] = x, qe[a++] = uint16_t(pq);
-                    if (pr) ri[b] = x, re[b++] = uint16_t(pr);
-                }
+bool cancel_merge(uint32_t lanes, const uint16_t *ul, const uint16_t *dl, const uint16_t *ur, const uint16_t *dr,
+                  uint16_t *u, uint16_t *d, uint16_t *g) noexcept {
+    __mmask32 any = 0;
+    for (size_t b = 0; b < lanes; b += 32) {
+        const __m512i UL = _mm512_loadu_si512(ul + b), DL = _mm512_loadu_si512(dl + b), UR = _mm512_loadu_si512(ur + b),
+                      DR = _mm512_loadu_si512(dr + b);
+        const __m512i c = _mm512_min_epu16(UL, DR);
+        _mm512_storeu_si512(u + b, _mm512_add_epi16(_mm512_sub_epi16(UL, c), UR));
+        _mm512_storeu_si512(d + b, _mm512_sub_epi16(_mm512_add_epi16(DL, DR), c));
+        _mm512_storeu_si512(g + b, c);
+        any |= _mm512_test_epi16_mask(c, c);
+    }
+    return any != 0;
+}
+
+uint64_t cancel_expand(core::limb *out, const cancel_plan &p, const uint16_t *g) noexcept {
+    out[0] = 1;
+    uint64_t n = 1;
+    core::limb w = 1;
+    auto flush = [&] {
+        if (w == 1) return;
+        const core::limb c = core::mul_1(out, out, n, w);
+        if (c) out[n++] = c;
+        w = 1;
+    };
+    for (size_t b = 0; b < p.lanes; b += 32) {
+        const __m512i c = _mm512_loadu_si512(g + b);
+        for (uint32_t m = _mm512_test_epi16_mask(c, c); m; m &= m - 1) {
+            const size_t l = b + unsigned(__builtin_ctz(m));
+            const core::limb q = p.prime[l];
+            for (uint32_t e = g[l]; e; --e) {
+                if (w > UINT64_MAX / q) flush();
+                w *= q;
             }
         }
     }
-    *nq = a, *nr = b;
+    flush();
+    return n;
 }
 
 uint64_t cancel_div(core::limb *u, uint64_t n, const core::limb *g, uint64_t m) noexcept {
@@ -229,34 +244,6 @@ uint64_t cancel_div(core::limb *u, uint64_t n, const core::limb *g, uint64_t m) 
     while (r && !u[r - 1]) --r;
     for (uint64_t i = r; i < n; ++i) u[i] = 0;
     return r;
-}
-
-uint64_t cancel_expand(core::limb *g, const uint32_t *prime, const uint16_t *e, uint32_t n, const uint64_t *blocks) noexcept {
-    g[0] = 1;
-    uint64_t gn = 1;
-    core::limb w = 1;
-    auto flush = [&] {
-        if (w == 1) return;
-        const core::limb c = core::mul_1(g, g, gn, w);
-        if (c) g[gn++] = c;
-        w = 1;
-    };
-    for (uint32_t b0 = 0; b0 < n / 32; b0 += 64)
-        for (uint64_t m = blocks[b0 / 64]; m; m &= m - 1) {
-            const uint32_t b = b0 + unsigned(__builtin_ctzll(m));
-            for (uint32_t i = 32 * b; i < 32 * b + 32; i += 4) {   // four exponents at a time: most are zero
-                uint64_t q;
-                std::memcpy(&q, e + i, 8);
-                if (!q) continue;
-                for (uint32_t j = i; j < i + 4; ++j)
-                    for (uint32_t k = e[j]; k; --k) {
-                        if (w > UINT64_MAX / prime[j]) flush();
-                        w *= prime[j];
-                    }
-            }
-        }
-    flush();
-    return gn;
 }
 
 }  // namespace sbn4::series

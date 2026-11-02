@@ -56,8 +56,8 @@ struct series_tree {
     uint8_t loaded = 1;                           // fork parts' products by the loaded rule (bsplit.md 3.10); 0: unloaded
     uint8_t gcd = 8;                              // common factors cancelled in the nodes of up to 2^gcd terms
                                                   // (series/cancel.hpp; the leaf chains and the merges there); 0: none
-    uint8_t gcd_rule = 1;                         // 1: in the trees series/cancel.hpp's measured rule takes; 0: in
-                                                  // every tree that can (gates)
+    uint8_t gcd_rule = 1;                         // 1: in the trees series/cancel.hpp's measured rule takes (D of
+                                                  // cancel_min_limbs); 0: in every tree that can (gates)
     uint8_t reserved = 0;
 };
 
@@ -72,7 +72,7 @@ uint64_t series_exact_bytes(const series_facts &, uint64_t a, uint64_t b, unsign
 // cancellation, series/cancel.hpp: every ratio of them the exact node's). G follows from the leaves and the merges of
 // nodes of at most 2^(gcd + 1) terms: the same wherever those are the serial subtree's (forks cut at the term midpoint
 // on teams of even width split as the serial subtree does, and with parts of more than 2^gcd terms they cut no such
-// merge: the rule's trees, of 2^19 terms on 4 ranks or more, always have such parts).
+// merge: the rule's trees, of cancel_min_limbs of D, have parts of thousands of terms on 16 ranks).
 void series_exact(const series_facts &, uint64_t a, uint64_t b, unsigned need, const series_tree &, const exec &e,
                   node_value &out) noexcept;
 // The predicted time of series_exact (ns, on `threads` ranks): the tuning's measured product costs (plan/tuning.hpp

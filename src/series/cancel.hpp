@@ -3,94 +3,96 @@
 // factorization" without a GCD). At a merge of L = [a, m) and R = [m, b), g = gcd(U_L, D_R) (the left numerator
 // product prod R(j), the right denominator product prod Q(k)) divides both:
 //     U = (U_L / g) U_R,  D = D_L (D_R / g),  T = T_L (D_R / g) + (U_L / g) T_R
-// (the merge's three values each over g, so every ratio above stays). g comes from factorizations, not from a GCD: the
-// polynomial value sieve (sieve/poly_sieve.hpp) gives the linear factors' values at each k as primes and exponents, and
-// every node of at most `span` terms carries the exponents of the tracked primes of its U and D (dense vectors);
-// g's exponents are min(U_L, D_R). A leaf batch is a merge of one term at a time (a chain): there g = gcd(U_acc, Q(k)).
-// The divisions are exact (Hensel's): by an odd word in a chain, by g's limbs at a node.
+// (the merge's three values each over g, so every ratio above stays). A leaf batch is a chain of one-term merges; its
+// cancelled values are the uncancelled chain's over G = prod of its steps' g (each step divides its three values by its
+// g, and a merge of values over G is the merge over G), so a chain runs uncancelled and divides by G once.
 //
-// Which primes can cancel: p | R(j) = c j + e and p | Q(k) = a k + b with k = j + d need p | a c d + b c - a e (from
-// the two congruences; p dividing a or c divides no value, the forms being primitive), so within a node of at most 2
-// span terms (d < 2 span) only the primes up to max |a c d + b c - a e| over the pairs of factors, and the constants'
-// primes (a constant's prime meets every value it divides). Those are tracked; the sieve finds primes up to that bound
-// only. A pair with a c d + b c - a e = 0 for some d (shifted copies of one factor) leaves every prime open: no
-// cancellation then. Powers of two are the values' exponents already (2 is never tracked); the constants' unfactored
-// cofactors and the explicit first leaf are left out (the vectors may under-count the values' exponents, never
-// over-count: g always divides).
-//
-// Per tree (series_exact's [a, b)): one plan over its factored terms (the distinct linear factors of Q and R as sieve
-// forms, in groups of at most sieve::poly_max_forms), its tables prepared once on the tree's team and read by every
-// fork part; per serial subtree a feed (one sieve cursor per group) that walks the terms in order, as the leaves come.
+// The bookkeeping is by prime, not by term (2026-11-03; the term-major lists of the first version cost 50-300 ns a term):
+//   - The tracked primes: the first odd primes (at most cancel_lanes, the constants' among them), those that can cancel
+//     within a node of 2 span terms only: p | R(j) = c j + e and p | Q(j + d) = a (j + d) + b need p | a c d + b c - a e,
+//     so primes past max |a c d + b c - a e| over the factors' pairs and d < 2 span never cancel (bench/runs/
+//     2026-11-02_loaded: pi's primes to 1000 give 16.8 of its 17.4 % smaller nodes).
+//   - The exponent sieve: p^t | alpha k + beta exactly when k = -beta / alpha mod p^t (p not dividing alpha), so every
+//     (prime power, factor) is an arithmetic progression of k; a hit adds the factor's power to that term's byte of the
+//     prime, in Q's row or R's. No values, no divisions. Powers up to cancel_power_cap (an under-count above).
+//   - The simulation: before a node of at most 2 span terms runs, the same tree is run on vectors (uint16 lanes, one a
+//     prime): U and D of each leaf chain and merge, g = min(U_L, D_R) at each merge; the g's are recorded in the order the
+//     engine meets them (post-order), which then divides by them: nothing per term but the rows' sieve.
+// Powers of two are the values' exponents already (2 is never tracked); the constants' unfactored cofactors, the
+// explicit first leaf and the primes past the lanes are left out: the vectors may under-count the values' exponents,
+// never over-count, so g always divides.
 #pragma once
 #include "core/word.hpp"
-#include "plan/exec.hpp"
 #include "series/facts.hpp"
-#include "sieve/poly_sieve.hpp"
 
 namespace sbn4::series {
 
-inline constexpr unsigned cancel_max_groups = 2;      // 2 x 16 forms: Q and R have at most 16 factors each
-inline constexpr uint32_t cancel_span = 256;           // the nodes carrying exponent vectors: at most this many terms
+inline constexpr uint32_t cancel_span = 256;           // the nodes merged with cancellation: at most 2 span terms
 inline constexpr uint64_t cancel_min_terms = 16;       // a tree's factored terms from which it can cancel
-// The rule (series_tree::gcd_rule; measured 2026-11-02, bench/runs/2026-11-02_loaded): the bookkeeping costs a fixed
-// 50-300 ns a term (the sieve and the lists of tracked primes: pi 53, zeta(3) 313 alone), the products save 15-25 % of
-// their cost, which grows with the size and the load. pi, log 2, zeta(3), Catalan cancelling against not: 10^7 digits on
-// one rank +10 .. +24 %, 3 10^7 +3 .. +9 %; 10^7 on 16 ranks 0 .. +5.5 % (trees to 190K terms); 10^8 on 8 and 16 ranks
-// -1 .. -7 % (the largest trees 1.9M terms); 10^9 on 16 ranks -6 .. -13 %. So a tree cancels from cancel_min_tree terms
-// on at least cancel_min_width ranks (its fork parts then run with the rest of the machine busy).
-inline constexpr uint64_t cancel_min_tree = uint64_t(1) << 19;
-inline constexpr unsigned cancel_min_width = 4;
-inline constexpr uint64_t cancel_max_bound = 1 << 20;  // the tracked primes' bound at most (else no cancellation)
-inline constexpr unsigned cancel_max_list = 256;       // a term's tracked primes in Q or R at most
+inline constexpr unsigned cancel_lanes = 128;          // tracked primes at most (four vectors of 32 uint16 lanes)
+inline constexpr uint32_t cancel_power_cap = 4096;     // the sieve's prime powers up to this
+// The rule (series_tree::gcd_rule; measured 2026-11-03 on this bookkeeping, bench/runs/2026-11-03_series): a tree
+// cancels where its D can reach cancel_min_limbs (series_exact_room): the products' saving grows with the sizes, the
+// bookkeeping is a fixed cost a term. One rank alone, cancelling against not on nodes of 2^14 .. 2^19 terms: pi (about
+// 1.8 limbs of D a term) 1.08, 0.99, 0.96, 0.95, 0.93; log 2 (1.1) 1.06, 0.97, 0.94, 0.89, 0.85; Catalan (2.0) 1.00,
+// 0.94, 0.91, 0.88, 0.86; zeta(3) (6) 0.93, 0.86, 0.85, 0.83, 0.82: even from 70-130K limbs; loaded (fork parts on 16
+// ranks) from smaller trees still.
+inline constexpr uint64_t cancel_min_limbs = uint64_t(1) << 17;
 
 // Whether F can cancel at all (the common recipe, linear factors in Q and R).
 inline bool series_cancels(const series_facts &F) noexcept {
     return F.kind == recipe::common && F.term.Q.nf && F.term.R.nf;
 }
 
-struct cancel_plan {
-    unsigned groups;
-    sieve::poly_sieve_plan sp[cancel_max_groups];
-    uint8_t q_group[max_factors], q_form[max_factors];   // Q's factor i: its group and form there
-    uint8_t r_group[max_factors], r_form[max_factors];
-    uint32_t q_power[max_factors], r_power[max_factors];
-    uint32_t form_q[cancel_max_groups][16], form_r[cancel_max_groups][16];   // per form: its power in Q, in R (0: none)
-    uint32_t q_nf, r_nf, q_nc, r_nc;
-    prime_power q_c[max_constant_primes], r_c[max_constant_primes];   // the constants' odd prime powers
-    uint64_t k0, k1;               // the sieved terms
-    uint32_t span;                 // the nodes carrying vectors: at most this many terms
-    uint64_t bound;                // the tracked primes: the odd primes up to it and the constants'
-    uint64_t sieve_bound;          // the primes the sieve finds: up to the bound and the constants' largest
-    uint32_t primes;               // their room (the vectors' length: a multiple of 32, unused slots of exponent 0)
-    uint32_t list;                 // a term's list (cancel_q, cancel_r) at most this long
-    uint64_t table_bytes;          // cancel_prepare's storage: the root tables, the primes, the index by prime
-    uint64_t prepare_bytes;        // cancel_prepare's frame
-    uint64_t feed_bytes;           // one feed's storage
+// One progression of the exponent sieve: k = root mod m adds `power` to the prime's byte of Q's row (side 0) or R's.
+struct cancel_prog {
+    uint32_t m, root;
+    uint16_t lane;
+    uint8_t power, side;
 };
 
-// The plan for the terms [k0, k1) of F (k0 >= F.factored), nodes of at most `span` terms: false where nothing can
-// cancel (series_cancels; fewer than cancel_min_terms terms; a pair of factors open to every prime; the bound past
-// cancel_max_bound) or the sieve cannot take the factors (a form outside its limits).
+struct cancel_plan {
+    uint32_t lanes;                          // a multiple of 32
+    uint32_t primes;                         // the tracked primes (lanes past them: prime 1, exponent 0)
+    uint32_t prime[cancel_lanes];
+    uint16_t qconst[cancel_lanes], rconst[cancel_lanes];   // the constants' exponents a term
+    uint32_t nforms;
+    uint64_t alpha[2 * max_factors];
+    int64_t beta[2 * max_factors];
+    uint8_t pq[2 * max_factors], pr[2 * max_factors];      // each form's power in Q and in R
+    uint64_t largest[2 * max_factors];
+    uint32_t progressions;
+    uint64_t k0, k1;                         // the factored terms
+    uint32_t span;
+    uint64_t bound;                          // max |a c d + b c - a e|: no prime past it cancels
+    uint64_t table_bytes;                    // cancel_prepare's storage: the progressions
+    uint64_t feed_bytes;                     // one feed: its next hits
+    uint32_t rows;                           // a cancelling node's terms at most (2 span)
+};
+
+// The plan for the factored terms [k0, k1) of F, nodes of at most 2 span terms merged with cancellation: false where
+// nothing can cancel (series_cancels; fewer than cancel_min_terms terms; no tracked prime).
 bool cancel_query(const series_facts &, uint64_t k0, uint64_t k1, uint32_t span, cancel_plan &) noexcept;
 
-struct cancel_tables {
-    sieve::poly_roots r[cancel_max_groups];
-    const uint32_t *prime;         // the tracked primes by index
-    const uint16_t *index;         // by (p - 3) / 2 for odd p <= sieve_bound: its index, 0xffff: not tracked
-    uint16_t qc_idx[max_constant_primes], qc_exp[max_constant_primes], rc_idx[max_constant_primes], rc_exp[max_constant_primes];
-    uint32_t qc, rc;               // the constants' tracked primes (index, exponent): Q's, R's
-};
-// The tables into storage (plan.table_bytes, 64-byte aligned); e.stack holds plan.prepare_bytes.
-cancel_tables cancel_prepare(const cancel_plan &, const exec &e, void *storage) noexcept;
+// The progressions into storage (plan.table_bytes, 8-byte aligned); immutable afterwards, read by every feed.
+const cancel_prog *cancel_prepare(const cancel_plan &, void *storage) noexcept;
 
-// A feed on the terms [from, to) of the plan (storage: plan.feed_bytes, 64-byte aligned), read in increasing k.
+// A feed on the terms from `from` (storage: plan.feed_bytes, 8-byte aligned), read in increasing runs.
 struct cancel_feed;
-cancel_feed *cancel_open(const cancel_plan &, const cancel_tables &, uint64_t from, uint64_t to, void *storage) noexcept;
+cancel_feed *cancel_open(const cancel_plan &, const cancel_prog *, uint64_t from, void *storage) noexcept;
+// The rows of the next n terms (n <= plan.rows): eq, er of n x plan.lanes bytes each (term-major), every byte the
+// term's exponent of the lane's prime in Q, in R (the constants not included).
+void cancel_rows(cancel_feed *, uint32_t n, uint8_t *eq, uint8_t *er) noexcept;
 
-// The tracked primes of Q(k) and R(k) as (index, exponent) pairs, the constants' included: Q's into qi, qe (*nq of
-// them), R's into ri, re (*nr), each at most plan.list. An index may repeat (one prime in two factors).
-void cancel_lists(cancel_feed *, uint64_t k, uint16_t *qi, uint16_t *qe, unsigned *nq, uint16_t *ri, uint16_t *re,
-                  unsigned *nr) noexcept;
+// Vectors (plan.lanes uint16 each). A chain over n consecutive terms (rows eq, er; the first `skip` of them unfactored:
+// zero, no constants): its U, D (R and Q summed less the steps' cancellation) and G (the steps' g summed).
+void cancel_chain(const cancel_plan &, const uint8_t *eq, const uint8_t *er, uint32_t n, uint32_t skip, uint16_t *u,
+                  uint16_t *d, uint16_t *g) noexcept;
+// A merge: g = min(ul, dr), u = ul + ur - g, d = dl + dr - g (u, d may be l's); whether g is nonzero.
+bool cancel_merge(uint32_t lanes, const uint16_t *ul, const uint16_t *dl, const uint16_t *ur, const uint16_t *dr,
+                  uint16_t *u, uint16_t *d, uint16_t *g) noexcept;
+// out[0 .. ) = prod prime[i]^g[i]: its limbs (room: the product's, at least 1; 1 for a zero g).
+uint64_t cancel_expand(core::limb *out, const cancel_plan &, const uint16_t *g) noexcept;
 
 // u[0 .. n) /= d in place, d odd and dividing it (Hensel's exact division a limb at a time); the top zero limbs trimmed:
 // the new length.
@@ -109,10 +111,5 @@ inline uint64_t cancel_divexact(core::limb *u, uint64_t n, core::limb d) noexcep
 
 // u[0 .. n) /= g[0 .. m) in place (g odd, dividing u, m <= n): Hensel's exact division (core/bdiv.hpp); the new length.
 uint64_t cancel_div(core::limb *u, uint64_t n, const core::limb *g, uint64_t m) noexcept;
-
-// g[0 .. ) = prod prime[i]^e[i] over the nonzero e[i] (i < n, a multiple of 32; blocks: bit b set where e[32 b ..
-// 32 b + 32) has a nonzero exponent): its limbs (room: the product's, at least 1).
-inline constexpr uint32_t cancel_max_blocks = 2048;   // the vectors' blocks of 32 lanes at most (65536 primes)
-uint64_t cancel_expand(core::limb *g, const uint32_t *prime, const uint16_t *e, uint32_t n, const uint64_t *blocks) noexcept;
 
 }  // namespace sbn4::series
