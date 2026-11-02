@@ -97,6 +97,11 @@ inv/rsqrt/fdiv/fsqrt implementation. However, we need to extend the range to FFT
 - sqrt：y = rsqrt(h)，s₀ = 高半(x·y)，r = x − s₀² 的窗口，z = s₀ + y·r/2。和 S 级 `sqrt_km.cpp` 同一个推导。
 - 分界：sqrt 的块根（S 级，二次，但只要 N²/4 个数字积）和 KM 的交点实测（估计 ~2K）；超出 512 的块根要么进帧（M 级），
   要么就停在 512——§6.4 问主人。
+- 大 k、team 上（2026-11-03，`bench/runs/2026-11-03_div`）：10^9 位的终端除法（k = 52M，W16）原来是 3.30 M(k)。原因：
+  中间积表外走整个乘积（1.55 M(n)，见 `mulmid.md` §5），残差的 sub_from 和取负在调用者一个线程上，商经 Q 拷回 z。改后 2.73 M(k)
+  （−17 %），W2–W16 的 1M–8M 快 1–9 %。Bailey 中间积存下的谱只在 2–8 个 rank 上用（W16、单线程都比不存慢）。顺带修了 team
+  取反的分块（n / width 向下取整漏掉最后几个 limb，newton_update 取负的分支一直在用）。离 2.1 M 还差的：倒数顶层的拷贝和
+  中间积比乘积慢约 5 %、[b_K, 0] 的拷贝、高半积从整个积里拷上半；只存行的 Bailey 中间积谱估计再省约 0.1 M(k)。
 
 ## 5. 优化（4.x 都过了之后；每项先量上界，再做）
 
