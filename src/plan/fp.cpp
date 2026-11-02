@@ -3,6 +3,7 @@
 #include "plan/fp.hpp"
 #include "api/mul.hpp"
 #include "api/mulmid.hpp"
+#include "plan/linear.hpp"
 #include "plan/spectrum.hpp"
 #include "core/div_short.hpp"
 #include "core/u52.hpp"
@@ -444,12 +445,17 @@ bool mul_route_shape(int64_t an, int64_t bn, unsigned threads, const tuning &tu,
 // ranks ran 1.16-1.25 times its time on 8 at 393K-524K. With it (2026-10-30, bench/runs/2026-10-30_divmt fpw4/fpw5.tsv,
 // one process, 5 passes, against the plain levels): inv 0.86-0.91 at 393K-655K on 16 ranks, 0.96-1.05 above; 0.87-0.95
 // on 8 ranks, 0.96-1.0 on 4; fdiv 0.95-1.07 on 16 (geomean 1.0), 0.93-1.03 on 8, 0.98-1.03 on 4.
+// Bailey's layout only on 2 .. 8 ranks: its stored spectrum (the rows and their columns written back, read again by each
+// tile) saved more than it cost there and lost on one rank and across the two CCDs (2026-11-03, bench/runs/2026-11-03_div,
+// divisions without : with it: W8 at 4M limbs 62.7 : 56.9 ms, W4 at 2M 42.5 : 41.5; W16 at 8M 73.7 : 78.0, at 52M
+// 479 : 506; one rank at 16M, past the tables, 1.242 : 1.255 s).
 bool mulmid_route_ntt48(int64_t an, int64_t bn, unsigned threads, const tuning &tu, spectrum_plan &sp) noexcept {
     mulmid_plan mp;
     if (!mulmid_query(uint64_t(an), uint64_t(bn), mul_limits{0, threads}, mp, tu).ok()) return false;
     const bool bailey = mp.tier == uint8_t(mulmid_tier::ntt48_middle_bailey);
     if (!bailey && mp.tier != uint8_t(mulmid_tier::ntt48_middle)) return false;
     const unsigned w = mp.product.ntt.width > 1 ? mp.product.ntt.width : 1;
+    if (bailey && (w < 2 || w > 8)) return false;
     return spectrum_query_ntt48_middle(uint64_t(an), uint64_t(bn), mp.product.ntt.np, w, bailey, sp).ok();
 }
 
@@ -514,9 +520,10 @@ void negate(limb *x, int64_t n) noexcept {
 
 // The residual from the window W = mulmid([b_K, 0], X) (len = w + 4 limbs): F = -signed(W) (docs/proofs/fp-large.md
 // §2.2). |F| in place; returns F > 0 (x below 1 / b).
-bool residual_window(limb *W, int64_t len) noexcept {
+void negate_on(const exec &e, limb *x, int64_t n) noexcept;
+bool residual_window(const exec &e, limb *W, int64_t len) noexcept {
     const bool pos = W[len - 1] >> 63;
-    if (pos) negate(W, len);
+    if (pos) negate_on(e, W, len);
     return pos;
 }
 
@@ -545,7 +552,8 @@ struct not_job {
 };
 void not_part(void *p, unsigned rank, unsigned width) {
     const auto &j = *static_cast<const not_job *>(p);
-    const size_t chunk = (j.n / width + 7) & ~size_t(7), begin = rank * chunk;
+    // (n / width rounded up: rounded down, a multiple of 8 left the last n % width limbs to nobody; 2026-11-03)
+    const size_t chunk = ((j.n + width - 1) / width + 7) & ~size_t(7), begin = rank * chunk;
     for (size_t i = begin; i < j.n && i < begin + chunk; ++i) j.d[i] = ~j.s[i];
 }
 void not_copy(const exec &e, limb *d, const limb *s, size_t n) noexcept {
@@ -553,6 +561,13 @@ void not_copy(const exec &e, limb *d, const limb *s, size_t n) noexcept {
     not_job j{d, s, n};
     if (n < exec_copy_min || !e.team.t || w < 2) not_part(&j, 0, 1);
     else team_run(team_part(e.team, 0, w), not_part, &j);
+}
+
+// negate on e's team (the complement in place by parts, then the one's carry, which stops at its first limb that does
+// not overflow): 26M limbs on the caller took 9 ms of a 16-rank division at 52M limbs (bench/runs/2026-11-03_div)
+void negate_on(const exec &e, limb *x, int64_t n) noexcept {
+    not_copy(e, x, x, size_t(n));   // (elementwise: in place)
+    (void)core::add_1(x, size_t(n), 1);
 }
 
 void newton_update(const exec &e, limb *xp, int64_t n, int64_t w, const limb *H, bool pos) noexcept {
@@ -610,7 +625,7 @@ status inv_run(const exec &e, fxr &out, limb *z, const fx &b, int64_t k, fp_meth
             A[K] = 0;
             spectrum_apply(sp, tab, e, F, A, size_t(K + 1), spec, xn, size_t(n), spectrum_mode::middle, tu, A,
                            size_t(K + 3));   // the window (A: its spare)
-            const bool pos = residual_window(F, w + 4);
+            const bool pos = residual_window(e, F, w + 4);
             const limb *Hk = R + n;   // H: the top kt limbs of X_n F_w
             if (sp.kind == uint8_t(spectrum_kind::ntt48)) {   // the same middle product: [F_w, 0^(K + 1 - kt)] X_n
                 exec_copy(e, A, F + 2, size_t(kt));
@@ -642,7 +657,7 @@ status inv_run(const exec &e, fxr &out, limb *z, const fx &b, int64_t k, fp_meth
             A[K] = 0;
             st = mulmid_fresh(e, F, A, size_t(K + 1), xn, size_t(n), tu, A, size_t(K + 3));   // A: its spare
             if (!st.ok()) return st;
-            pos = residual_window(F, w + 4);
+            pos = residual_window(e, F, w + 4);
         }
         frame_scope correction(e.stack);
         limb *H = e.stack.take<limb>(size_t(kt));
@@ -915,7 +930,7 @@ status halley_level(const exec &e, const limb *yn, int64_t n, int64_t np, int64_
         exec_zero(e, XA + K, size_t(n + 2));
         st = mulmid_fresh(e, F, XA, size_t(K + n + 2), S, size_t(2 * n), tu, XA, size_t(K + n + 4));   // XA: its spare
         if (!st.ok()) return st;
-        pos = residual_window(F, len);
+        pos = residual_window(e, F, len);
     }
     // F2 = floor(Ft^2 / B^sh2), Ft = |F| without its low n - 3 limbs (e^2 at F's scale); Q = Ft^2, then 3 F2 in place
     st = sbn4::sqr(e, Q, F + (n - 3), size_t(lt), tu);
@@ -1002,7 +1017,7 @@ status rsqrt_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, fp_me
                 }
                 st = mulmid_fresh(e, F, S, size_t(an), xk, size_t(K), tu, S, size_t(an + 2));   // S: its spare
                 if (!st.ok()) return st;
-                pos = residual_window(F, n + 2);
+                pos = residual_window(e, F, n + 2);
             }
             st = high_fresh(high_method(kt, tu), e, H, yn + (n - kt), F + (n - c0 + 1 - w), kt, tu);
             if (!st.ok()) return st;
@@ -1165,6 +1180,23 @@ limb sub_from(limb *r, const limb *a, int64_t na, int64_t j0, int64_t len) noexc
         const int64_t j = j0 + i;
         const limb ai = j >= 0 && j < na ? a[j] : 0, t = ai - r[i];
         const limb b1 = ai < r[i];
+        r[i] = t - borrow;
+        borrow = b1 | (t < borrow);
+    }
+    return borrow;
+}
+// sub_from on e's team (a 26M-limb residual on the caller took 14 ms of a 16-rank division at 52M limbs,
+// bench/runs/2026-11-03_div): the head below a (its zeros) and the tail above it on the caller, a's limbs by
+// exec_rsub_on and the head's borrow carried into them (a - r and a borrow in: a borrow out of one of the two at most).
+limb sub_from_on(const exec &e, limb *r, const limb *a, int64_t na, int64_t j0, int64_t len) noexcept {
+    const int64_t i0 = std::clamp<int64_t>(-j0, 0, len), i1 = std::clamp<int64_t>(na - j0, i0, len);   // a: r[i0 .. i1)
+    if (!e.team.t || i1 - i0 < int64_t(exec_copy_min)) return sub_from(r, a, na, j0, len);
+    limb borrow = sub_from(r, a, na, j0, i0);
+    const limb bm = exec_rsub_on(e, r + i0, a + (j0 + i0), size_t(i1 - i0));
+    const limb b2 = borrow ? core::sub_1(r + i0, size_t(i1 - i0), 1) : 0;
+    borrow = bm | b2;
+    for (int64_t i = i1; i < len; ++i) {   // above a: 0 - r - borrow
+        const limb t = 0 - r[i], b1 = r[i] != 0;
         r[i] = t - borrow;
         borrow = b1 | (t < borrow);
     }
@@ -1333,9 +1365,9 @@ status div_run(const exec &e, fxr &out, limb *z, const fx &a, const fx &b, int64
         if (!st.ok()) return st;
     }
     // the residual r = a - b q0 at the window (a's limbs from na - K), signed; its top kt limbs times y
-    (void)sub_from(W, a.d, na, na - K, len);
+    (void)sub_from_on(e, W, a.d, na, na - K, len);
     const bool pos = !(W[len - 1] >> 63);
-    if (!pos) negate(W, len);
+    if (!pos) negate_on(e, W, len);
     const limb *Ht = H;
     if (spec) {   // R_w y: H its top kt limbs, in the products' buffer (held to the end)
         Ht = km_spec_top(sp, tab, e, e.stack.take<limb>(size_t(km_spec_limbs(sp, h))), W + (len - kt), kt, ys, Y, h, tu);
@@ -1343,11 +1375,25 @@ status div_run(const exec &e, fxr &out, limb *z, const fx &a, const fx &b, int64
         st = high_fresh(high_method(kt, tu), e, H, Y + (h - kt), W + (len - kt), kt, tu);
         if (!st.ok()) return st;
     }
-    // q = Q0 B^(k + 1 - h) +- H at grid L2 - 1; z its top k limbs (z untouched until here)
+    // q = Q0 B^(k + 1 - h) +- H at grid L2 - 1; z its top k limbs (z untouched until here), assembled in z: Q's limbs
+    // from 1 (its guard limb Q[0] dropped) as newton_update makes them (2026-11-03: through Q and a copy into z, two
+    // full-length copies, 23 ms of a 16-rank division at 52M limbs)
     const int64_t w = k + 1 - h;
-    exec_copy(e, Q + w, Q0, size_t(h));
-    newton_update(e, Q, h, w, Ht, pos);
-    exec_copy(e, z, Q + 1, size_t(k));
+    (void)Q;
+    exec_copy(e, z + (w - 1), Q0, size_t(h));   // Q[w .. w + h) = Q0
+    if (pos) {   // Q = Q0 B^w + H: Q[1 .. w) = H[1 .. w), H's top two limbs added at w; an overflow clamps to all ones
+        exec_copy(e, z, Ht + 1, size_t(w - 1));
+        limb c = core::add_n(z + (w - 1), z + (w - 1), Ht + w, 2);
+        c = core::add_1(z + (w + 1), size_t(h - 2), c);
+        if (c) std::memset(z, 0xff, size_t(k) * 8);
+    } else {     // Q = Q0 B^w - H: the low w limbs ~H + 1 (Q[0]'s carry: H[0] = 0), the borrow 1 - their carry out
+        not_copy(e, z, Ht + 1, size_t(w - 1));
+        const limb borrow = 1 - core::add_1(z, size_t(w - 1), Ht[0] == 0 ? 1 : 0);
+        limb bw = core::sub_n(z + (w - 1), z + (w - 1), Ht + w, 2, borrow);
+        bw = core::sub_1(z + (w + 1), size_t(h - 2), bw);
+        SBN4_INVARIANT(!bw, "fp div: the quotient stays positive");
+        (void)bw;
+    }
     int64_t zn = k, ze = e_q;
     while (zn && !z[zn - 1]) --zn, --ze;
     out = zn ? fxr{ze, uint64_t(zn) | ((a.ns ^ b.ns) & fp::sign_bit)} : fxr{0, 0};
@@ -1438,9 +1484,9 @@ status sqrt_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, fp_met
     if (!st.ok()) return st;
     // the residual r = x - s0^2 at S0^2's positions [0, L) (x's limbs from nx + c0 - 2h), signed; |r|'s top kt limbs
     exec_copy(e, W, P, size_t(L));
-    (void)sub_from(W, x.d, nxf, nxf + c0 - 2 * h, L);
+    (void)sub_from_on(e, W, x.d, nxf, nxf + c0 - 2 * h, L);
     const bool pos = !(W[L - 1] >> 63);
-    if (!pos) negate(W, L);
+    if (!pos) negate_on(e, W, L);
     if (spec) {   // R_w y: H its top kt limbs, in the products' buffer (held to the end)
         limb *RP = e.stack.take<limb>(size_t(km_spec_limbs(sp, h)));
         H = const_cast<limb *>(km_spec_top(sp, tab, e, RP, W + (h + 2 - c0 - kt), kt, ys, Y, h, tu));
@@ -1505,9 +1551,9 @@ status sqrt_ext_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, co
     status st = mulmid_fresh(e, W, A, size_t(k + 5), S0, size_t(h0), tu, A, size_t(k + 7));   // A: its spare
     if (!st.ok()) return st;
     // r = x - s0^2 there: x's limbs from nx - k - 2 - c0 (x at s0^2's grid is x B^(2 h0 + c0 - 2 - nx)), signed
-    (void)sub_from(W, x.d, nxf, nxf - k - 2 - c0, L);
+    (void)sub_from_on(e, W, x.d, nxf, nxf - k - 2 - c0, L);
     const bool pos = !(W[L - 1] >> 63);
-    if (!pos) negate(W, L);
+    if (!pos) negate_on(e, W, L);
     // t = floor(Y |R| / B^(hy + 2)) / 2, w + 2 limbs
     st = sbn4::mul(e, PR, W, size_t(L), Y, size_t(hy), tu);
     if (!st.ok()) return st;
