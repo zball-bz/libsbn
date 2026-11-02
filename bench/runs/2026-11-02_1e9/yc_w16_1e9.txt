@@ -1,0 +1,82 @@
+yc pi 1000000000 digits threads 16: Total Computation Time: 13.877 seconds
+  0.002	Working Memory
+  0.901	Working Memory: 4.71 GiB  (locked, spread: 100%/1)
+  0.901	Twiddle Tables
+  0.921	Twiddle Tables: 11.2 MiB  (locked, spread: 100%/1)
+  0.921	Begin Computation
+  0.921	Series CommonP2B3...  70,513,681 terms  (Expansion Factor = 2.699)
+  12.195	Finishing Series
+  12.237	Large Division
+  13.061	InvSqrt(10005)...
+  13.511	Large Multiply
+  13.787	Processing Hexadecimal Digits
+  13.804	Base Converting
+  14.815	Processing Decimal Digits
+  14.837	End Computation
+Memory:
+    Usable Memory:     132,569,051,136 ( 123 GiB)
+    Total Memory:      Unable to Detect
+yc e 1000000000 digits threads 16: Total Computation Time: 3.814 seconds
+  0.002	Working Memory
+  0.812	Working Memory: 4.13 GiB  (locked, spread: 100%/1)
+  0.812	Twiddle Tables
+  0.832	Twiddle Tables: 11.2 MiB  (locked, spread: 100%/1)
+  0.832	Begin Computation
+  0.832	Series Hyperdescent...  130,202,828 terms  (Expansion Factor = 1.000)
+  2.909	Finishing Series
+  2.909	Large Division
+  3.655	Processing Hexadecimal Digits
+  3.663	Base Converting
+  4.654	Processing Decimal Digits
+  4.679	End Computation
+Memory:
+    Usable Memory:     132,569,051,136 ( 123 GiB)
+    Total Memory:      Unable to Detect
+yc log2 1000000000 digits threads 16: Total Computation Time: 26.148 seconds
+  0.002	Working Memory
+  0.979	Working Memory: 5.09 GiB  (locked, spread: 100%/1)
+  0.979	Twiddle Tables
+  0.999	Twiddle Tables: 11.2 MiB  (locked, spread: 100%/1)
+  0.999	Begin Computation
+  0.999	Series CommonP2B3...  278,572,818 terms  (Expansion Factor = 5.458)
+  25.344	Finishing Series
+  25.351	Large Division
+  26.138	Processing Hexadecimal Digits
+  26.147	Base Converting
+  27.156	Processing Decimal Digits
+  27.178	End Computation
+Memory:
+    Usable Memory:     132,569,051,136 ( 123 GiB)
+    Total Memory:      Unable to Detect
+yc zeta3 1000000000 digits threads 16: Total Computation Time: 48.820 seconds
+  0.002	Working Memory
+  1.013	Working Memory: 5.24 GiB  (locked, spread: 100%/1)
+  1.013	Twiddle Tables
+  1.033	Twiddle Tables: 11.2 MiB  (locked, spread: 100%/1)
+  1.033	Begin Computation
+  1.033	Series CommonP2B3...  84,346,995 terms  (Expansion Factor = 10.236)
+  48.113	Finishing Series
+  48.119	Large Division
+  48.835	Processing Hexadecimal Digits
+  48.846	Base Converting
+  49.864	Processing Decimal Digits
+  49.887	End Computation
+Memory:
+    Usable Memory:     132,569,051,136 ( 123 GiB)
+    Total Memory:      Unable to Detect
+yc catalan 1000000000 digits threads 16: Total Computation Time: 78.875 seconds
+  0.002	Working Memory
+  1.051	Working Memory: 5.44 GiB  (locked, spread: 100%/1)
+  1.051	Twiddle Tables
+  1.072	Twiddle Tables: 11.2 MiB  (locked, spread: 100%/1)
+  1.072	Begin Computation
+  1.072	Series CommonP2B3...  442,347,285 terms  (Expansion Factor = 16.328)
+  78.106	Finishing Series
+  78.113	Large Division
+  78.907	Processing Hexadecimal Digits
+  78.917	Base Converting
+  79.957	Processing Decimal Digits
+  79.982	End Computation
+Memory:
+    Usable Memory:     132,569,051,136 ( 123 GiB)
+    Total Memory:      Unable to Detect
