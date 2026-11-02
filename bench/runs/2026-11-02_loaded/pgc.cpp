@@ -19,7 +19,7 @@ int main(int argc, char **argv) {
     if (!series_analyze(t, F).ok()) return 1;
     const uint64_t a = argc > 5 ? strtoull(argv[5], 0, 10) : F.term.begin, b = a + strtoull(argv[2], 0, 10);
     series_tree tr;
-    tr.leaf = uint32_t(atoi(argv[3])), tr.gcd = uint8_t(atoi(argv[4])), tr.forks = 0;
+    tr.leaf = uint32_t(atoi(argv[3])), tr.gcd = uint8_t(atoi(argv[4])), tr.forks = 0, tr.gcd_rule = 0;   // (cancel at any width)
     const unsigned need = need_t | need_d | need_u;
     const uint64_t qb = series_exact_bytes(F, a, b, need, tr, 1);
     auto *room = static_cast<uint8_t *>(mmap(nullptr, qb + 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
