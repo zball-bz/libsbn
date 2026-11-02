@@ -288,6 +288,7 @@ int main() {
         for (double bits : {300.0, 3000.0, slow ? 6000.0 : 20000.0})
             for (int q = 0; q < 4; ++q) {
                 series_switches sw;
+                sw.tree.gcd_rule = q % 2 ? 0 : 1;   // half the plans cancel in every tree (series/cancel.hpp)
                 sw.block_min_limbs = q < 3 ? 1 : 16384;
                 sw.block_fraction = q % 2 ? 0.5 : 1.0;
                 sw.exact_suffix = q != 2;

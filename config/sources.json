@@ -582,6 +582,12 @@
    "layer": "plan"
   },
   {
+   "path": "src/series/cancel.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan"
+  },
+  {
    "path": "src/series/chain.cpp",
    "language": "cxx",
    "group": "native",
@@ -629,6 +635,7 @@
   "tools/gen_pq16_envelope.py",
   "tools/gen_ntt48_rule.py",
   "tools/gen_ntt48_team_rule.py",
+  "tools/gen_ntt48_loaded_rule.py",
   "tools/gen_route.py",
   "tools/generate_full_fixed.py",
   "tools/gen_tuning_default.py",

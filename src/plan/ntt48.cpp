@@ -14,6 +14,7 @@
 // candidate instead; when it names the serial tier the whole ladder is the one-thread one.
 #include "plan/ntt48.hpp"
 #include "gen/ntt48_rule.hpp"
+#include "gen/ntt48_loaded_rule.hpp"
 #include "gen/ntt48_team_rule.hpp"
 #include "plan/ntt48/instances.hpp"
 #include <algorithm>
@@ -258,6 +259,23 @@ status ntt48_query_mac_ring(size_t an, size_t bn, size_t min_ring, unsigned np, 
     s.about = subject::size_limit;
     s.value = limit;
     return s;
+}
+
+bool ntt48_loaded_candidate(uint64_t total, unsigned threads, unsigned &np, bool &flat, unsigned &width) noexcept {
+    unsigned c = 0;
+    while (c + 1 < gen::ntt48_loaded_classes && threads >= gen::ntt48_loaded_class_threads[c + 1]) ++c;
+    unsigned lo = gen::ntt48_loaded_start[c], hi = gen::ntt48_loaded_start[c + 1];
+    if (lo == hi || total < gen::ntt48_loaded_rule[lo].first_total) return false;
+    --hi;
+    while (lo < hi) {   // the last run starting at or below total (past the measured totals the last run holds)
+        const unsigned mid = (lo + hi + 1) / 2;
+        if (gen::ntt48_loaded_rule[mid].first_total <= total) lo = mid;
+        else hi = mid - 1;
+    }
+    const auto &r = gen::ntt48_loaded_rule[lo];
+    if (!r.np) return false;
+    np = r.np, flat = r.flat, width = r.width;
+    return true;
 }
 
 uint64_t ntt48_team_handover(unsigned threads, bool square) noexcept {

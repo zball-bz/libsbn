@@ -195,7 +195,7 @@ int main() {
             for (tree_split sp : {tree_split::mass, tree_split::midpoint}) {
                 if (!tm) break;
                 series_tree tr;
-                tr.split = sp;
+                tr.split = sp, tr.gcd = 0;   // the exact nodes (the cancellation's own check below)
                 series_tree serial = tr;
                 serial.forks = 0;
                 const bool forked = series_tree_ns(F, a, b, need, tr, width) < series_tree_ns(F, a, b, need, serial, width);
@@ -229,6 +229,80 @@ int main() {
         CHECK(rok);
         CHECK(!tm || slow || forks > 0);
         CHECK(stack_ok);
+    }
+    // the leaf chains' cancellation (series_tree::gcd, series/cancel.hpp): every ratio the exact node's (T D' = T' D,
+    // U D' = U' D against the exact T', D', U'), D at most the exact one's and smaller somewhere; forks at the
+    // midpoint on a team of even width with parts of more than the span the serial subtree's values bit for bit, else
+    // (and at the mass) the exact ratios
+    {
+        struct cnode { series_term t; uint64_t n; };
+        const cnode cn[] = {{chudnovsky(), 3000}, {zeta3(), 2000}, {acoth(26), 3000}, {log2_zuniga(), 4000},
+                            {catalan_pilehrood(), 3000}, {zeta3_zuniga(), 1500}};
+        bool cok = true;
+        unsigned reduced = 0, cnodes = 0;
+        auto run = [&](const series_facts &F, uint64_t a, uint64_t b, unsigned need, const series_tree &tr, unsigned w,
+                       std::vector<uint64_t> *got, big *bg) {
+            const uint64_t qb = series_exact_bytes(F, a, b, need, tr, w);
+            std::vector<uint8_t>(qb).swap(room);
+            frame f(room.data(), qb);
+            tbuf.assign(series_exact_room(F, part::t, a, b), 0);
+            dbuf.assign(series_exact_room(F, part::d, a, b), 0);
+            ubuf.assign(series_exact_room(F, part::u, a, b), 0);
+            node_value out{};
+            out.t.p = tbuf.data(), out.d.p = dbuf.data(), out.u.p = ubuf.data();
+            allocation_watch_start();
+            series_exact(F, a, b, need, tr, exec{f, w > 1 ? team_view{tm, 0, w} : team_view{}}, out);
+            sizes_ok = sizes_ok && allocation_watch_stop() == 0 && f.peak() <= qb;
+            const value *vs[3] = {&out.t, &out.d, &out.u};
+            for (unsigned i = 0; i < 3; ++i) {
+                got[i].assign(vs[i]->p, vs[i]->p + vs[i]->n);
+                got[i].push_back(uint64_t(vs[i]->e2)), got[i].push_back(vs[i]->neg);
+                bg[i] = as_big(*vs[i]);
+            }
+        };
+        for (const cnode &x : cn) {
+            series_facts F{};
+            CHECK(series_analyze(x.t, F).ok());
+            for (int q = 0; q < (slow ? 1 : 3); ++q) {
+                const uint64_t a = F.term.begin + (q ? g.below(5000) : 0), b = a + (slow ? x.n / 4 : x.n) + g.below(100);
+                const unsigned need = need_t | need_d | need_u;
+                const node want = exact(F, a, b);
+                for (uint32_t leaf : {8u, 32u}) {
+                    series_tree tr;
+                    tr.leaf = leaf, tr.forks = 0, tr.gcd = leaf == 8 ? 6 : 8, tr.gcd_rule = 0;
+                    std::vector<uint64_t> got[3], ser[3];
+                    big bg[3];
+                    run(F, a, b, need, tr, 1, ser, bg);
+                    const bool ratio = same(mul(bg[0], want.D), mul(want.T, bg[1])) &&
+                                       same(mul(bg[2], want.D), mul(want.U, bg[1])) && bg[1].bits() <= want.D.bits();
+                    reduced += bg[1].bits() < want.D.bits();
+                    ++cnodes;
+                    if (!ratio)
+                        std::fprintf(stderr, "cancel: %s [%llu, %llu) leaf %u: not the exact node's ratios\n",
+                                     x.t.Q.nf > 2 ? "zeta3 Zuniga" : "?", (unsigned long long)a, (unsigned long long)b, leaf);
+                    cok = cok && ratio;
+                    if (!tm || width % 2 || leaf != 32) continue;
+                    for (tree_split sp : {tree_split::midpoint, tree_split::mass}) {
+                        series_tree ft = tr;
+                        ft.forks = 1, ft.split = sp;
+                        run(F, a, b, need, ft, width, got, bg);
+                        // (parts of more than the span terms: no merge that cancels is a fork's)
+                        const bool exact = sp == tree_split::midpoint && (b - a) / width > (uint64_t(1) << tr.gcd);
+                        const bool fine = exact ? got[0] == ser[0] && got[1] == ser[1] && got[2] == ser[2]
+                                              : same(mul(bg[0], want.D), mul(want.T, bg[1])) &&
+                                                    same(mul(bg[2], want.D), mul(want.U, bg[1]));
+                        if (!fine)
+                            std::fprintf(stderr, "cancel: forks (split %u) [%llu, %llu): differ\n", unsigned(sp),
+                                         (unsigned long long)a, (unsigned long long)b);
+                        cok = cok && fine;
+                    }
+                }
+            }
+        }
+        if (cok && reduced < cnodes / 2)
+            std::fprintf(stderr, "cancel: %u of %u nodes reduced\n", reduced, cnodes);
+        CHECK(cok);
+        CHECK(reduced >= cnodes / 2);
     }
     // one merge (series_merge, the routes' measurement): the children's merge by products and by PQ16 equals the
     // node computed whole, on frames of exactly series_merge_bytes

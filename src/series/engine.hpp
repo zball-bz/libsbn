@@ -53,6 +53,11 @@ struct series_tree {
     tree_split split = tree_split::midpoint;      // the forks' cut
     uint8_t forks = 1;                            // 0: never fork (one serial subtree on the whole team)
     uint8_t words = 1;                            // leaf batches on words where every leaf part is one (bsplit.md 4.4)
+    uint8_t loaded = 1;                           // fork parts' products by the loaded rule (bsplit.md 3.10); 0: unloaded
+    uint8_t gcd = 8;                              // common factors cancelled in the nodes of up to 2^gcd terms
+                                                  // (series/cancel.hpp; the leaf chains and the merges there); 0: none
+    uint8_t gcd_rule = 1;                         // 1: in the trees series/cancel.hpp's measured rule takes; 0: in
+                                                  // every tree that can (gates)
     uint8_t reserved = 0;
 };
 
@@ -63,7 +68,11 @@ uint64_t series_exact_room(const series_facts &, part x, uint64_t a, uint64_t b)
 uint64_t series_exact_bytes(const series_facts &, uint64_t a, uint64_t b, unsigned need, const series_tree &,
                             unsigned threads, uint64_t *worker_stack = nullptr) noexcept;
 // out.t / .d / .u (as need says; their p with rooms of series_exact_room, the rest untouched) = the node [a, b)
-// (begin <= a < b).
+// (begin <= a < b); with series_tree::gcd its three values over a common factor G of the exact node's (the leaf chains'
+// cancellation, series/cancel.hpp: every ratio of them the exact node's). G follows from the leaves and the merges of
+// nodes of at most 2^(gcd + 1) terms: the same wherever those are the serial subtree's (forks cut at the term midpoint
+// on teams of even width split as the serial subtree does, and with parts of more than 2^gcd terms they cut no such
+// merge: the rule's trees, of 2^19 terms on 4 ranks or more, always have such parts).
 void series_exact(const series_facts &, uint64_t a, uint64_t b, unsigned need, const series_tree &, const exec &e,
                   node_value &out) noexcept;
 // The predicted time of series_exact (ns, on `threads` ranks): the tuning's measured product costs (plan/tuning.hpp
@@ -82,17 +91,18 @@ void series_merge(const series_facts &, const node_value &L, const node_value &R
 bool series_words_fit(const series_facts &, uint64_t b) noexcept;
 // A product's predicted time (ns) on up to `threads` ranks, the estimate's (for the chain's merges).
 double series_product_ns(uint64_t an, uint64_t bn, unsigned threads) noexcept;
-// The same with the leaf and route alone (no forks; the step-2 interface the gates and probes use).
+// The same with the leaf and route alone (no forks, no cancellation: the exact node; the step-2 interface the gates and
+// probes use).
 inline uint64_t series_exact_bytes(const series_facts &F, uint64_t a, uint64_t b, unsigned need, uint64_t leaf,
                                    unsigned width = 1, merge_route route = merge_route::automatic) noexcept {
     series_tree t;
-    t.leaf = uint32_t(leaf), t.route = route, t.forks = 0;
+    t.leaf = uint32_t(leaf), t.route = route, t.forks = 0, t.gcd = 0;
     return series_exact_bytes(F, a, b, need, t, width);
 }
 inline void series_exact(const series_facts &F, uint64_t a, uint64_t b, unsigned need, uint64_t leaf, const exec &e,
                          node_value &out, merge_route route = merge_route::automatic) noexcept {
     series_tree t;
-    t.leaf = uint32_t(leaf), t.route = route, t.forks = 0;
+    t.leaf = uint32_t(leaf), t.route = route, t.forks = 0, t.gcd = 0;
     series_exact(F, a, b, need, t, e, out);
 }
 
@@ -120,13 +130,13 @@ void series_limited(const series_facts &, const uint64_t *cut, unsigned m, doubl
 inline uint64_t series_limited_bytes(const series_facts &F, const uint64_t *cut, unsigned m, double bits, uint64_t leaf,
                                      unsigned width = 1) noexcept {
     series_tree t;
-    t.leaf = uint32_t(leaf), t.forks = 0;
+    t.leaf = uint32_t(leaf), t.forks = 0, t.gcd = 0;
     return series_limited_bytes(F, cut, m, bits, t, width);
 }
 inline void series_limited(const series_facts &F, const uint64_t *cut, unsigned m, double bits, uint64_t leaf,
                            const exec &e, node_value &out) noexcept {
     series_tree t;
-    t.leaf = uint32_t(leaf), t.forks = 0;
+    t.leaf = uint32_t(leaf), t.forks = 0, t.gcd = 0;
     series_limited(F, cut, m, bits, t, e, out);
 }
 

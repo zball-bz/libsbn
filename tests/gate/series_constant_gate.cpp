@@ -4,7 +4,8 @@
 // integer parts), every value's fp result against an independent formula (pi by Machin's 16 acot 5 - 4 acot 239, log 2
 // by 18 acoth 26 - 2 acoth 4801 + 8 acoth 8749, zeta(3) by Amdeberhan and Zeilberger's series) to the bound at several
 // precisions, on frames of exactly the quotes and
-// without allocation, alone and on a team of up to 4 ranks (the same digits).
+// without allocation, alone and on a team of up to 4 ranks (the same digits), with the leaf chains' cancellation in
+// every tree as well (the same digits).
 #include "series/constant.hpp"
 #include "support/gate.hpp"
 #include "team/team.hpp"
@@ -36,11 +37,13 @@ struct digits_out {
     std::string integer, fraction;
     uint64_t proven = 0;
 };
-digits_out run_digits(constant_id id, uint64_t digits, team_view tv, bool &frame_ok) {
+digits_out run_digits(constant_id id, uint64_t digits, team_view tv, bool &frame_ok, bool cancel_everywhere = false) {
     series_limits lim;
     lim.threads = tv.t ? tv.width : 1;
     digits_plan d;
-    CHECK(constant_digits_query(id, digits, lim, series_switches{}, d).ok());
+    series_switches sw;
+    sw.tree.gcd_rule = cancel_everywhere ? 0 : 1;   // (the rule cancels from trees of 2^19 terms only)
+    CHECK(constant_digits_query(id, digits, lim, sw, d).ok());
     std::vector<uint8_t> room(d.frame_bytes), out(d.layout.bytes);
     frame f(room.data(), room.size());
     allocation_watch_start();
@@ -82,7 +85,7 @@ int main() {
             width = o.width;
         }
     }
-    bool digits_ok = true, frame_ok = true, team_ok = true;
+    bool digits_ok = true, frame_ok = true, team_ok = true, cancel_ok = true;
     for (const check &c : checks) {
         for (uint64_t n : {uint64_t(120), uint64_t(slow ? 2000 : 10010)}) {
             const digits_out o = run_digits(c.id, n, team_view{}, frame_ok);
@@ -97,6 +100,12 @@ int main() {
             if (tm && n > 1000) {
                 const digits_out t = run_digits(c.id, n, team_view{tm, 0, width}, frame_ok);
                 team_ok = team_ok && t.fraction == o.fraction && t.integer == o.integer;
+            }
+            // the leaf chains' cancellation in every tree (series/cancel.hpp), alone and on the team: the same digits
+            for (bool on_team : {false, true}) {
+                if (on_team && !tm) continue;
+                const digits_out x = run_digits(c.id, n, on_team ? team_view{tm, 0, width} : team_view{}, frame_ok, true);
+                cancel_ok = cancel_ok && x.fraction == o.fraction && x.integer == o.integer;
             }
         }
     }
@@ -136,6 +145,7 @@ int main() {
     CHECK(cross_ok && crosses == 12);
     CHECK(frame_ok);
     CHECK(team_ok);
+    CHECK(cancel_ok);
     if (tm) team_destroy(tm);
     std::printf("series_constant_gate: pi, e, log 2, zeta(3), Catalan against y-cruncher's check digits to %u digits, "
                 "pi, log 2 and zeta(3) against independent formulas at 4 precisions, team %u; %.2f s\n",

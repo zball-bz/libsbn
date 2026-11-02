@@ -197,10 +197,14 @@ void sqr_s(core::limb *r, const core::limb *a, size_t n) noexcept;
 // The rule inputs the products of one call share (contract 05: a composite plan keeps its own decisions; its
 // products' are recomputed at execution by these same pure rules): the tuning table, the widest team the products
 // may take, and the budget ladder's step (lean: team products with the serial scratch, their split emitting serially).
+// loaded: the product runs while every other rank of the machine runs work of its own (a fork part of a binary
+// splitting tree, docs/design/bsplit.md 3.10): its L-tier plans by the loaded rule (plan/ntt48.hpp
+// ntt48_loaded_candidate), measured under full load; every other choice as unloaded.
 struct mul_rule {
     const tuning *tu;
     unsigned threads;
     bool lean;
+    bool loaded = false;
 };
 
 // What a part takes: value-stack bytes (each take at its worst alignment), the most team ranks at once and the stack
