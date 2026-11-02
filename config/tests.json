@@ -583,6 +583,17 @@
    ]
   },
   {
+   "name": "series_constant_gate",
+   "sources": [
+    {
+     "path": "tests/gate/series_constant_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch"
+   ]
+  },
+  {
    "name": "linear_gate",
    "sources": [
     {

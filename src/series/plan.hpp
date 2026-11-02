@@ -27,8 +27,11 @@ struct series_limits {
 // acoth(26), zeta(3), e (bench/runs/2026-11-02_plan): on one rank every rule within 2 % (half blocks 16-33 % less
 // memory); on 8 ranks the defaults fastest, a floor of 1024 limbs 1-2 % and half blocks 2-8 % slower (30-37 % less
 // memory), the floor and the exact suffix off (blocks of the kept words alone) 3 % slower.
+// The leaf (tree.leaf 0: automatic): 32 terms where the leaves are words (their batches on words), else 8 (2026-11-02,
+// 10^6 and 10^7 digits, one rank: words e 32 -2 % against 16, log 2 -1.4 % (48 worse, 64 off words); else pi 8 -1.5 %,
+// Catalan -4 % at 10^6, zeta(3) 4 and 8 within 1.2 %).
 struct series_switches {
-    series_tree tree;
+    series_tree tree = {0};
     double block_fraction = 1.0;       // libsbn v3's candidates p and p / 2: 1 and 0.5
     uint64_t block_min_limbs = 16384;  // per rank (libsbn v3: 5B digits of pi 51 -> 27 blocks, 9-73 % faster)
     uint8_t exact_suffix = 1;

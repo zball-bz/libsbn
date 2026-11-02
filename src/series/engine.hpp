@@ -52,7 +52,8 @@ struct series_tree {
     merge_route route = merge_route::automatic;
     tree_split split = tree_split::midpoint;      // the forks' cut
     uint8_t forks = 1;                            // 0: never fork (one serial subtree on the whole team)
-    uint8_t reserved[2] = {};
+    uint8_t words = 1;                            // leaf batches on words where every leaf part is one (bsplit.md 4.4)
+    uint8_t reserved = 0;
 };
 
 // The limbs a value of part x of [a, b) can need (series_bits plus the alignment slack of a sum).
@@ -76,6 +77,9 @@ uint64_t series_merge_bytes(const series_facts &, uint64_t a, uint64_t mid, uint
                             unsigned threads) noexcept;
 void series_merge(const series_facts &, const node_value &L, const node_value &R, uint64_t a, uint64_t mid, uint64_t b,
                   unsigned need, merge_route, const exec &e, node_value &out) noexcept;
+// Whether every leaf part of the terms below b is one word (its powers of two folded in): the leaf batches of such a
+// series run on words (series_tree::words) and take longer leaves (series/plan.hpp's automatic leaf).
+bool series_words_fit(const series_facts &, uint64_t b) noexcept;
 // A product's predicted time (ns) on up to `threads` ranks, the estimate's (for the chain's merges).
 double series_product_ns(uint64_t an, uint64_t bn, unsigned threads) noexcept;
 // The same with the leaf and route alone (no forks; the step-2 interface the gates and probes use).

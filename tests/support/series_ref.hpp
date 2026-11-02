@@ -110,9 +110,12 @@ inline big eval(const product &x, uint64_t k) {
     return v;
 }
 inline big eval_p(const series_term &t, uint64_t k) {
-    __int128 a = 0;
-    for (int i = int(t.a_degree); i >= 0; --i) a = a * __int128(k) + t.a[i];
-    return mul(eval(t.P, k), big::of(u128(a < 0 ? -a : a), a < 0));
+    big a = big::of(0);
+    for (int i = int(t.a_degree); i >= 0; --i) {
+        const int64_t c = t.a[i];
+        a = add(mul(a, big::of(k)), big::of(c < 0 ? u128(uint64_t(-(c + 1))) + 1 : u128(c), c < 0));
+    }
+    return mul(eval(t.P, k), a);
 }
 struct node {
     big T, D, U;

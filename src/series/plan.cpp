@@ -81,11 +81,11 @@ status series_query(const series_facts &F, double bits, const series_limits &lim
                     series_plan &p) noexcept {
     p = series_plan{};
     p.F = F, p.sw = sw, p.bits = bits, p.threads = std::max(lim.threads, 1u);
-    p.sw.tree.leaf = std::max<uint32_t>(p.sw.tree.leaf, 1);
     if (!(bits > 0) || bits > double(uint64_t(1) << 50)) return unsupported_terms();
     p.end = series_terms(F, chain_bits(p));
     if (!p.end) return unsupported_terms();
     p.end = std::max(p.end, F.term.begin + 1);
+    if (!p.sw.tree.leaf) p.sw.tree.leaf = p.sw.tree.words && series_words_fit(F, p.end) ? 32 : 8;
     // the ladder within the memory limit: the switches as given, then half blocks, then no forks, then both
     // (bsplit.md 4.2's memory allowance: the faster plan where the memory holds it; 2026-11-02 at 10^7 digits half
     // blocks took 16-37 % less and 2-8 % longer on 8 ranks, no forks a quarter less on 8 ranks and 3.6-3.9x longer)

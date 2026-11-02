@@ -37,6 +37,9 @@ struct need_cache {
     } e[size];
 };
 
+// the bits of |a(k)| at most (k < 2^62): the leaf's room and the first look's bound
+constexpr uint64_t a_bits(const series_term &t) noexcept { return 128 + 64 * uint64_t(t.a_degree); }
+
 struct ctx {
     const series_facts &F;
     merge_program prog;
@@ -63,7 +66,7 @@ struct ctx {
         const unsigned cb[3] = {F.bits_cp, F.bits_cq, F.bits_cr};
         unsigned i = 0;
         for (const product *x : {&t.P, &t.Q, &t.R}) {
-            uint64_t b = cb[i++] + (x == &t.P ? 128 : 0);
+            uint64_t b = cb[i++] + (x == &t.P ? a_bits(t) : 0);
             for (unsigned j = 0; j < x->nf; ++j) {
                 const u128 v = u128(x->f[j].alpha) * kmax + (x->f[j].beta > 0 ? uint64_t(x->f[j].beta) : 0);
                 b += uint64_t(x->f[j].power) * (128 - (v >> 64 ? __builtin_clzll(uint64_t(v >> 64)) : 64 + __builtin_clzll(uint64_t(v) | 1)));
@@ -273,14 +276,43 @@ void leaf_value(const series_term &t, const product &X, bool is_p, uint64_t k, v
         for (uint32_t e = 0; e < f.power; ++e) times(w);
     }
     if (is_p) {
-        __int128 a = 0;
-        for (int i = int(t.a_degree); i >= 0; --i) a = a * __int128(k) + t.a[i];
-        if (a < 0) v.neg ^= 1, a = -a;
-        if (!a) {
+        // a(k) by Horner, signed, on a few limbs (|a(k)| < 2^(67 + 63 deg) for k < 2^62)
+        limb A[max_a_degree + 3];
+        uint64_t an = 0;
+        bool aneg = false;
+        for (int i = int(t.a_degree); i >= 0; --i) {
+            if (an) {
+                const limb c = core::mul_1(A, A, an, k);
+                if (c) A[an++] = c;
+                while (an && !A[an - 1]) --an;
+            }
+            const int64_t ci = t.a[i];
+            const limb m = ci < 0 ? limb(-(ci + 1)) + 1 : limb(ci);
+            const bool s = ci < 0;
+            if (!m) continue;
+            if (!an) A[an++] = m, aneg = s;
+            else if (aneg == s) {
+                if (core::add_1(A, an, m)) A[an++] = 1;
+            } else if (an > 1 || A[0] >= m) {
+                core::sub_1(A, an, m);
+                while (an && !A[an - 1]) --an;
+            } else
+                A[0] = m - A[0], aneg = s;
+        }
+        if (!an) {
             v.n = 0, v.e2 = 0, v.neg = 0;
             return;
         }
-        times(u128(a));
+        if (aneg) v.neg ^= 1;
+        if (an <= 2) times(u128(A[0]) | (an > 1 ? u128(A[1]) << 64 : 0));
+        else {   // v *= A: v's copy above it in its room (leaf_room)
+            limb *tmp = v.p + v.n + 2;
+            std::memcpy(tmp, v.p, v.n * 8);
+            if (v.n >= an) core::mul_basecase(v.p, tmp, v.n, A, an);
+            else core::mul_basecase(v.p, A, an, tmp, v.n);
+            v.n += an;
+            while (v.n > 1 && !v.p[v.n - 1]) --v.n;
+        }
     }
     // strip the trailing zeros into the exponent
     uint64_t z = 0;
@@ -302,7 +334,7 @@ uint64_t leaf_room(const series_facts &F) noexcept {
     const unsigned cb[3] = {F.bits_cp, F.bits_cq, F.bits_cr};
     unsigned i = 0;
     for (const product *x : {&t.P, &t.Q, &t.R}) {
-        uint64_t b = cb[i++] + (x == &t.P ? 128 : 0);
+        uint64_t b = cb[i++] + (x == &t.P ? a_bits(t) : 0);
         for (unsigned j = 0; j < x->nf; ++j) b += 128ull * x->f[j].power;
         bits = std::max(bits, b);
     }
@@ -791,6 +823,139 @@ void merge(ctx &c, const node_value &L, const node_value &R, uint64_t a, uint64_
     }
 }
 
+// ---- The leaf batch on words (bsplit.md 4.4, libsbn v3's mul_1 batch) ----
+
+// A leaf's parts at k as signed words, their powers of two folded in: false where one needs more than a word
+struct word_leaf {
+    limb t, d, u;
+    uint32_t tn, dn, un;
+};
+bool product_word(const struct product &x, uint64_t k, limb &w, uint32_t &neg) noexcept {
+    u128 v = x.cofactor;
+    for (unsigned i = 0; i < x.nc; ++i)
+        for (uint32_t e = 0; e < x.c[i].e; ++e)
+            if ((v *= x.c[i].p) >> 64) return false;
+    for (unsigned i = 0; i < x.nf; ++i) {
+        const linear_factor &f = x.f[i];
+        const u128 base = u128(f.alpha) * k;
+        const u128 m = f.beta < 0 ? base - (u128(uint64_t(-(f.beta + 1))) + 1) : base + uint64_t(f.beta);
+        if (m >> 64) return false;
+        for (uint32_t e = 0; e < f.power; ++e)
+            if ((v *= m) >> 64) return false;
+    }
+    w = limb(v), neg = (x.sign0 + x.sign1 * (k & 1)) & 1;
+    return true;
+}
+bool leaf_words(const series_facts &F, uint64_t k, word_leaf &o) noexcept {
+    const series_term &t = F.term;
+    if (t.first.present && k == t.begin) {
+        o = {t.first.t, t.first.d, t.first.u, t.first.t ? t.first.t_negative : 0u, 0, 0};
+        return true;
+    }
+    uint32_t sp = 0;
+    limb p = 0;
+    if (!product_word(t.P, k, p, sp) || !product_word(t.Q, k, o.d, o.dn)) return false;
+    if (F.kind == recipe::common) {
+        if (!product_word(t.R, k, o.u, o.un)) return false;
+    } else
+        o.u = 1, o.un = 0;
+    __int128 a = 0;   // a(k): within 2^100 by the bound's check before (poly_bits_upper <= 64 at the batch's last k)
+    for (int i = int(t.a_degree); i >= 0; --i) {
+        a = a * __int128(k) + t.a[i];
+        if (a > (__int128(1) << 100) || a < -(__int128(1) << 100)) return false;
+    }
+    const u128 am = u128(a < 0 ? -a : a), v = u128(p) * am;
+    if (v >> 64) return false;
+    o.t = limb(v), o.tn = v ? (sp ^ (a < 0 ? 1u : 0u)) : 0;
+    return true;
+}
+// v's trailing zeros into its exponent (an integer of the word batch into a value)
+void strip_into(value &dst, const limb *p, uint64_t n, uint32_t neg) noexcept {
+    while (n && !p[n - 1]) --n;
+    if (!n) {
+        dst.n = 0, dst.e2 = 0, dst.neg = 0;
+        return;
+    }
+    uint64_t z = 0;
+    while (!p[z]) ++z;
+    const unsigned b = unsigned(__builtin_ctzll(p[z]));
+    const uint64_t m = n - z;
+    for (uint64_t i = 0; i < m; ++i) dst.p[i] = b ? (p[i + z] >> b) | (i + z + 1 < n ? p[i + z + 1] << (64 - b) : 0) : p[i + z];
+    dst.n = m;
+    while (dst.n && !dst.p[dst.n - 1]) --dst.n;
+    dst.e2 = int64_t(64 * z + b), dst.neg = neg;
+}
+// r[0 .. m) = |x| d +- |y| w over m limbs (m > max(xn, yn) + 1), the sign by the larger magnitude: returns its sign
+uint32_t word_mac(limb *r, uint64_t m, const limb *x, uint64_t xn, uint32_t xs, limb d, const limb *y, uint64_t yn,
+                  uint32_t ys, limb w) noexcept {
+    for (uint64_t i = 0; i < m; ++i) r[i] = 0;
+    if (xn) r[xn] = core::mul_1(r, x, xn, d);
+    if (!yn || !w) return xn ? xs : 0;
+    if (!xn || xs == ys) {
+        const limb c = core::addmul_1(r, y, yn, w);
+        core::add_1(r + yn, m - yn, c);
+        return xn ? xs : ys;
+    }
+    const limb bw = core::submul_1(r, y, yn, w);
+    if (core::sub_1(r + yn, m - yn, bw)) {   // below zero: the magnitude, y's sign
+        for (uint64_t i = 0; i < m; ++i) r[i] = ~r[i];
+        core::add_1(r, m, 1);
+        return ys;
+    }
+    return xs;
+}
+// The batch [a, b) on words where its level allows it (level::words): T' = T d + U t, D' = D d, U' = U u per term
+// (hyper: U = 1), exact integers to the batch's end, then stripped into the outputs. The frame's takes are batch's.
+void word_batch(ctx &c, const uint64_t *rooms, uint64_t a, uint64_t b, unsigned need, node_value &out) noexcept {
+    const uint64_t lr = leaf_room(c.F);
+    const bool common = c.F.kind == recipe::common;
+    const uint64_t accr[3] = {rooms[0], rooms[1], common ? rooms[2] : lr};
+    const auto mk = c.save();
+    limb *buf[2][3];
+    for (auto &v : buf)
+        for (unsigned x = 0; x < 3; ++x) v[x] = c.take(accr[x]);
+    for (unsigned x = 0; x < 3; ++x) c.take(lr);   // (batch's leaf rooms: the same account)
+    if (!c.e) {
+        c.restore(mk);
+        return;
+    }
+    uint64_t n[2][3] = {};
+    uint32_t sg[2][3] = {};
+    word_leaf w{};
+    SBN4_INVARIANT(leaf_words(c.F, a, w), "series: a word batch's leaf");
+    buf[0][0][0] = w.t, n[0][0] = w.t ? 1 : 0, sg[0][0] = w.tn;
+    buf[0][1][0] = w.d, n[0][1] = 1, sg[0][1] = w.dn;
+    buf[0][2][0] = w.u, n[0][2] = 1, sg[0][2] = w.un;
+    unsigned cur = 0;
+    const limb one = 1;
+    for (uint64_t k = a + 1; k < b; ++k) {
+        SBN4_INVARIANT(leaf_words(c.F, k, w), "series: a word batch's leaf");
+        limb *const *X = buf[cur], *const *Y = buf[cur ^ 1];
+        const uint64_t *xn = n[cur];
+        uint64_t *yn = n[cur ^ 1];
+        const uint32_t *xs = sg[cur];
+        uint32_t *ys = sg[cur ^ 1];
+        const uint64_t m = std::max(xn[0], common ? xn[2] : 1) + 2;
+        SBN4_INVARIANT(m <= accr[0] && xn[1] + 1 <= accr[1] && (!common || xn[2] + 1 <= accr[2]), "series: a word batch in its rooms");
+        if (common) ys[0] = word_mac(Y[0], m, X[0], xn[0], xs[0] ^ w.dn, w.d, X[2], xn[2], xs[2] ^ w.tn, w.t);
+        else ys[0] = word_mac(Y[0], m, X[0], xn[0], xs[0] ^ w.dn, w.d, &one, 1, w.tn, w.t);
+        yn[0] = m;
+        while (yn[0] && !Y[0][yn[0] - 1]) --yn[0];
+        if (!yn[0]) ys[0] = 0;
+        const limb cd = core::mul_1(Y[1], X[1], xn[1], w.d);
+        yn[1] = xn[1] + (cd ? 1 : 0), Y[1][xn[1]] = cd, ys[1] = xs[1] ^ w.dn;
+        if (common) {
+            const limb cu = core::mul_1(Y[2], X[2], xn[2], w.u);
+            yn[2] = xn[2] + (cu ? 1 : 0), Y[2][xn[2]] = cu, ys[2] = xs[2] ^ w.un;
+        }
+        cur ^= 1;
+    }
+    value *outs[3] = {&out.t, &out.d, &out.u};
+    for (unsigned x = 0; x < 3; ++x)
+        if (need >> x & 1) strip_into(*outs[x], buf[cur][x], n[cur][x], sg[cur][x]);
+    c.restore(mk);
+}
+
 // [a, b) term by term (b - a <= leaf): the first term's leaf, then merges with one-term right children (every leaf part
 // computed, the intermediate nodes complete: a chain of left children needs them all; the last merge only what `need`
 // asks). rooms: the node's (its level's: the accumulators' too), S: the merges' slots (an accumulator times one leaf).
@@ -861,6 +1026,8 @@ struct level {
     plan::mul_need leaf[4];    // of its leaf batches' (an accumulator in this level's rooms times one leaf)
     uint64_t hi;               // the longer of its two lengths
     uint8_t merges, batches;   // nodes of more than `leaf` terms here; of at most `leaf`
+    uint8_t words;             // its batches on words (word_batch): every leaf part of the subtree a word, the rooms
+                               // holding the batches' values with their powers of two
 };
 uint64_t level_room(const ctx &c, part x, uint64_t a, uint64_t b, uint64_t hi, uint64_t lo, bool root) noexcept {
     if (x == part::u && c.F.kind != recipe::common) return 1;   // unused (U = 1)
@@ -887,6 +1054,21 @@ void batch_rooms(const ctx &c, const uint64_t *room, uint64_t *accr, uint64_t *o
     accr[0] = room[0], accr[1] = room[1], accr[2] = c.F.kind == recipe::common ? room[2] : lr;
     oner[0] = oner[1] = oner[2] = lr;
 }
+// every leaf of a subtree ending at b on words: the parts at k = b - 1 bound the rest (the factors and the polynomial's
+// bound grow with k) and the first leaf's words
+bool words_fit(const ctx &c, uint64_t b) noexcept {
+    if (b <= c.F.term.begin + (c.F.term.first.present ? 1 : 0)) return true;
+    word_leaf w{};
+    const series_term &t = c.F.term;
+    if (!product_word(t.Q, b - 1, w.d, w.dn) || (c.F.kind == recipe::common && !product_word(t.R, b - 1, w.u, w.un)))
+        return false;
+    limb p = 0;
+    uint32_t sp = 0;
+    if (!product_word(t.P, b - 1, p, sp)) return false;
+    long double am = 0, kk = 1;   // sum |a_i| k^i
+    for (unsigned i = 0; i <= t.a_degree; ++i, kk *= (long double)(b - 1)) am += std::fabs((long double)t.a[i]) * kk;
+    return am * (long double)p < 1.8e19L;
+}
 unsigned levels_of(const ctx &c, uint64_t a, uint64_t b, level *lv, bool slots) noexcept {
     const uint64_t len = b - a;
     unsigned n = 0;
@@ -894,7 +1076,11 @@ unsigned levels_of(const ctx &c, uint64_t a, uint64_t b, level *lv, bool slots) 
         level &L = lv[n];
         const uint64_t hi = level_hi(len, n), lo = level_lo(len, n);
         for (unsigned x = 0; x < 3; ++x) L.room[x] = level_room(c, part(x), a, b, hi, lo, n == 0);
-        L.hi = hi, L.merges = hi > c.leaf, L.batches = lo <= c.leaf;
+        L.hi = hi, L.merges = hi > c.leaf, L.batches = lo <= c.leaf, L.words = 0;
+        if (L.batches && c.F.kind != recipe::binary && words_fit(c, b)) {
+            const uint64_t twd = series_twos_min(c.F, part::d, lo), twu = series_twos_min(c.F, part::u, lo);
+            L.words = twd <= 128 && twu <= 128;   // the rooms' slack (4 limbs) holds the working limbs and the twos
+        }
         ++n;
         if (!L.merges) break;
         SBN4_INVARIANT(n < max_levels, "series: a serial subtree's levels");
@@ -933,7 +1119,8 @@ void snode(ctx &c, const level *lv, unsigned l, uint64_t a, uint64_t b, unsigned
         }
         at0 = c.at, peak0 = c.peak, c.peak = c.at;
     }
-    if (leafy) {
+    if (leafy && L.words && c.opt.words) word_batch(c, L.room, a, b, need, out);
+    else if (leafy) {
         uint64_t accr[3], oner[3];
         batch_rooms(c, L.room, accr, oner);
         batch(c, L.room, slots_at(c, accr, oner, L.leaf), a, b, need, out);
@@ -1455,6 +1642,11 @@ void series_merge(const series_facts &F, const node_value &L, const node_value &
     need &= F.kind == recipe::common ? need_t | need_d | need_u : need_t | need_d;
     frame_scope scope(e.stack);
     one_merge(c, L, R, a, mid, b, need, out);
+}
+
+bool series_words_fit(const series_facts &F, uint64_t b) noexcept {
+    const ctx c(F, series_tree{}, nullptr, 1);
+    return F.kind != recipe::binary && words_fit(c, b);
 }
 
 double series_product_ns(uint64_t an, uint64_t bn, unsigned threads) noexcept {

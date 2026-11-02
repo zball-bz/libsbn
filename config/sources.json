@@ -594,6 +594,12 @@
    "layer": "plan"
   },
   {
+   "path": "src/series/constant.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan"
+  },
+  {
    "path": "src/plan/linear.cpp",
    "language": "cxx",
    "group": "native",

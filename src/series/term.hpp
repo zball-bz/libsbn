@@ -18,7 +18,8 @@
 
 namespace sbn4::series {
 
-constexpr unsigned max_factors = 8, max_constant_primes = 12, max_a_degree = 4;
+// (16 factors and degree 11: Zuniga's zeta(3), 2023-vi, has 14 factors in Q and a(k) of degree 11.)
+constexpr unsigned max_factors = 16, max_constant_primes = 12, max_a_degree = 11;
 
 struct linear_factor {
     uint64_t alpha;    // >= 1 (constants belong to c)
