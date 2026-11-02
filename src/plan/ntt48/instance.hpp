@@ -1069,7 +1069,7 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
             for (unsigned k = 0; k < PN; ++k) c.fp[k] = b_planes[k];
             s.rows[0] = StreamRows{c, transpose_shape(g, p.an)};
             s.rows[0].shape.a = a;
-            c.frontier[0] = 1;
+            c.frontier[0] = !p.rows_stored;   // rows alone: the tile transforms A's columns
         } else if (!p.square) {
             c.dsc = nullptr;
             for (unsigned k = 0; k < PN; ++k) c.fp[k] = b_planes[k];
@@ -1151,7 +1151,7 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
     if (cached) {   // b's stored spectrum (rows and columns) in the A planes: a's rows into the y planes, the tile skips A's
         for (unsigned k = 0; k < PN; ++k) a_planes[k] = const_cast<uint8_t *>(bailey_planes(cached, l)) + k * l.plane_pitch;
         rows(a, p.an, b_planes, nullptr);
-        c.frontier[0] = 1;
+        c.frontier[0] = !p.rows_stored;   // rows alone: the tile transforms A's columns
     } else {
         rows(a, p.an, a_planes, t.scale_a);
         if (!p.square) rows(y, bn, b_planes, nullptr);
@@ -1304,7 +1304,7 @@ void bailey_middle_forward(const ntt48_plan &p, const Plan &g, const Tables &t, 
         s.rows = StreamRows{ca, xs};
         s.strips = g.C / stream_row_grain;
         s.c = &c;
-        s.items = uint64_t(PN) * g.nblk;
+        s.items = p.rows_stored ? 0 : uint64_t(PN) * g.nblk;   // rows alone: no column pass
         team_wake(s.view);
         team_run(s.view, bailey_forward_rank, &s);
         return;
@@ -1318,7 +1318,7 @@ void bailey_middle_forward(const ntt48_plan &p, const Plan &g, const Tables &t, 
         ca.a = b; ca.an = xs.an; ca.natv = xs.natv; ca.xp = xs.xp; ca.xrs = xs.xrs; ca.xs = xs.xs; ca.xp_row0 = 0;
         run(0, xs.C, UR, false, rows_fn<8, 0>, &ca, worker);
     }
-    run(0, uint64_t(PN) * g.nblk, 8, true, acol_fn4<8>, &c, worker);
+    if (!p.rows_stored) run(0, uint64_t(PN) * g.nblk, 8, true, acol_fn4<8>, &c, worker);
 }
 }  // namespace
 

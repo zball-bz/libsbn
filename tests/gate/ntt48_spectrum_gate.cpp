@@ -104,14 +104,17 @@ void linear(size_t an, size_t bn, unsigned np) {
     CHECK_MSG(!std::memcmp(storage.data(), keep.data(), sb) && tables.intact(), "linear np %u: the stored spectrum changed", np);
 }
 
-// A linear Bailey product (2026-11-03, the series merges' shared operands): b's rows and columns stored once, two products
-// with different a (one into r one limb past a 64-byte boundary), each bit for bit ntt48_execute's, alone and on the
-// team, the stored spectrum unchanged.
-unsigned bailey_linear_plans = 0, bailey_linear_team = 0;
-void linear_bailey(size_t an, size_t bn, unsigned np, unsigned width) {
+// A linear Bailey product (2026-11-03, the series merges' shared operands): b's rows and columns stored once (rows: its
+// rows alone, ntt48_plan::rows_stored, the tile transforming their columns at each application), two products with
+// different a (one into r one limb past a 64-byte boundary), each bit for bit ntt48_execute's, alone and on the team,
+// the stored spectrum unchanged.
+unsigned bailey_linear_plans = 0, bailey_linear_team = 0, bailey_rows_plans = 0;
+void linear_bailey(size_t an, size_t bn, unsigned np, unsigned width, bool rows = false) {
     using namespace sbn4::plan;
     ntt48_plan p;
     if (!ntt48_query_candidate(an, bn, false, np, false, p, width).ok() || p.flat) return;
+    p.rows_stored = rows;
+    bailey_rows_plans += rows;
     const uint64_t sb = ntt48_spectrum_bytes(p);
     if (!sb) return;   // a plan that borrows its output for the transpose
     ++(width > 1 ? bailey_linear_team : bailey_linear_plans);
@@ -192,13 +195,17 @@ int main() {
             if (slow && an > 70001) continue;
             linear_bailey(an, bn, np, 1);
             if (team_t && np % 2 == 0) linear_bailey(an, bn, np, team_w);
+            if (np == 7 || np == 8) linear_bailey(an, bn, np, 1, true);
+            if (team_t && np == 8) linear_bailey(an, bn, np, team_w, true);
         }
     CHECK(plans >= (slow ? 10u : 40u) && applies >= 2 * plans && (!team_t || team_applies >= 8) && bailey_plans >= 4 &&
           linear_plans >= (slow ? 12u : 24u));
-    CHECK(bailey_linear_plans >= (slow ? 4u : 12u) && (!team_t || bailey_linear_team >= (slow ? 2u : 6u)));
+    CHECK(bailey_linear_plans >= (slow ? 4u : 12u) && (!team_t || bailey_linear_team >= (slow ? 2u : 6u)) &&
+          bailey_rows_plans >= (slow ? 4u : 8u));
     std::printf("ntt48_spectrum_gate: %u middle plans (%u Bailey), %u applications against ntt48_execute, %u on a team "
-                "of %u; %u linear Flat plans; linear Bailey %u alone, %u on the team; %.2f s\n", plans, bailey_plans, applies,
-                team_applies, team_w, linear_plans, bailey_linear_plans, bailey_linear_team, gate::seconds() - t0);
+                "of %u; %u linear Flat plans; linear Bailey %u alone, %u on the team (%u of rows alone); %.2f s\n", plans,
+                bailey_plans, applies, team_applies, team_w, linear_plans, bailey_linear_plans, bailey_linear_team,
+                bailey_rows_plans, gate::seconds() - t0);
     if (team_t) sbn4::team_destroy(team_t);
     return gate::finish("ntt48_spectrum_gate");
 }

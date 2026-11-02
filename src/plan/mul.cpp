@@ -1130,6 +1130,15 @@ mul_need mul_need_of(size_t an, size_t bn, bool square, const mul_rule &rule) no
     return routed_need(an, bn, square, rt, rule);
 }
 
+mul_tier mul_rule_route(size_t an, size_t bn, const mul_rule &rule, core::pq16_shape &shape, ntt48_plan &ntt) noexcept {
+    SBN4_REQUIRE(an >= bn && bn > 8, "mul_rule_route: past the inline shapes");
+    const mul_route rt = route_rule(an, bn, false, rule);
+    shape = rt.shape, ntt = ntt48_plan{};
+    if (team_ntt48(an, bn, false, rule, rt, ntt)) return mul_tier::ntt48;   // a team's L tier (its handover included)
+    if (rt.tier == mul_tier::ntt48) ntt = ntt48_inner(an, bn, false, rule.loaded);
+    return rt.tier;
+}
+
 void mul_by_rule(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn, bool square,
                  const mul_rule &rule) noexcept {
     SBN4_REQUIRE(!square || (a == b && an == bn), "a square's operands are one");

@@ -29,7 +29,8 @@ struct series_limits {
 // memory), the floor and the exact suffix off (blocks of the kept words alone) 3 % slower.
 // The leaf (tree.leaf 0: automatic): 32 terms where the leaves are words (their batches on words), else 8 (2026-11-02,
 // 10^6 and 10^7 digits, one rank: words e 32 -2 % against 16, log 2 -1.4 % (48 worse, 64 off words); else pi 8 -1.5 %,
-// Catalan -4 % at 10^6, zeta(3) 4 and 8 within 1.2 %).
+// Catalan -4 % at 10^6, zeta(3) 4 and 8 within 1.2 %); 64 for a positive hyper series, whose batches combine terms
+// (2026-11-03, e: 10^8 digits one rank -1.7 %, 10^9 on 16 ranks -1 % against 32; 128 no better).
 struct series_switches {
     series_tree tree = {0};
     double block_fraction = 1.0;       // libsbn v3's candidates p and p / 2: 1 and 0.5

@@ -60,6 +60,9 @@ struct series_tree {
                                                   // cancel_min_limbs); 0: in every tree that can (gates)
     uint8_t gcd_vectors = 4;                      // the cancellation's vectors at most (64 bytes each: 32 primes of
                                                   // uint16 or 64 of uint8; 1 .. cancel_max_vectors)
+    uint8_t shared = 1;                           // a hyper merge's two products on D_R's spectrum stored once where
+                                                  // the route runs both on one transform (PQ16 directly, NTT48 Flat)
+    uint8_t reserved[3] = {};
 };
 
 // The limbs a value of part x of [a, b) can need (series_bits plus the alignment slack of a sum).
@@ -90,6 +93,9 @@ void series_merge(const series_facts &, const node_value &L, const node_value &R
 // Whether every leaf part of the terms below b is one word (its powers of two folded in): the leaf batches of such a
 // series run on words (series_tree::words) and take longer leaves (series/plan.hpp's automatic leaf).
 bool series_words_fit(const series_facts &, uint64_t b) noexcept;
+// A hyper series of positive terms (P and Q unsigned, a(k) a positive constant): its word batches combine consecutive
+// terms into one pass over T and D (series/engine.cpp word_batch) and take longer leaves (series/plan.hpp).
+bool series_positive_hyper(const series_facts &) noexcept;
 // A product's predicted time (ns) on up to `threads` ranks, the estimate's (for the chain's merges).
 double series_product_ns(uint64_t an, uint64_t bn, unsigned threads) noexcept;
 // The same with the leaf and route alone (no forks, no cancellation: the exact node; the step-2 interface the gates and

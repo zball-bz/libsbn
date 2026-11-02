@@ -300,12 +300,14 @@ uint64_t ntt48_spectrum_bytes(const ntt48_plan &p) noexcept { return of(p.np).mi
 
 void ntt48_forward(const ntt48_plan &p, const void *tables, void *storage, const core::limb *b, void *work,
                    team_view team) noexcept {
+    SBN4_REQUIRE(!p.rows_stored || (!p.middle && !p.flat), "ntt48 stored rows: a linear Bailey product");
     of(p.np).middle_forward(p, tables, &storage, &b, 1, work, team);
 }
 
 void ntt48_forward_n(const ntt48_plan &p, const void *tables, void *const *storage, const core::limb *const *b,
                      unsigned count, void *work, team_view team) noexcept {
     SBN4_REQUIRE(count >= 1 && count <= ntt48_forward_max, "ntt48_forward_n: 1 .. ntt48_forward_max sides");
+    SBN4_REQUIRE(!p.rows_stored || (!p.middle && !p.flat), "ntt48 stored rows: a linear Bailey product");
     of(p.np).middle_forward(p, tables, storage, b, count, work, team);
 }
 
@@ -314,6 +316,7 @@ void ntt48_apply(const ntt48_plan &p, const void *tables, core::limb *r, const c
     SBN4_REQUIRE(p.middle || (ntt48_spectrum_bytes(p) && (!p.flat || (uintptr_t(r) & 63) == 0)),
                  "ntt48 stored spectrum: a middle plan, a linear Bailey product, or a linear Flat product into 64-byte "
                  "aligned r");
+    SBN4_REQUIRE(!p.rows_stored || (!p.middle && !p.flat), "ntt48 stored rows: a linear Bailey product");
     of(p.np).execute(p, tables, r, a, nullptr, work, team, storage);
 }
 

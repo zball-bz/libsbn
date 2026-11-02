@@ -61,6 +61,7 @@ struct ctx {
     cancel_feed *feed = nullptr;          // the serial subtree's exponent sieve (a run's)
     uint8_t *rows_q = nullptr, *rows_r = nullptr;   // a cancelling node's rows (a run's)
     uint8_t *rec = nullptr;               // its records (a run's)
+    bool own_root = false;                // the serial subtree's root rooms are store_room's (a fork's child)
     ctx(const series_facts &f, const series_tree &o, const exec *ex, unsigned threads,
         const plan::tuning &t = plan::default_tuning()) noexcept
         : F(f), prog(merge_program_of(f.kind)), opt(o), e(ex), tu(&t), rule{&t, std::max(threads, 1u), false},
@@ -780,20 +781,135 @@ bool merge_fused(ctx &c, const node_value &L, const node_value &R, uint64_t a, u
     return true;
 }
 
+// ---- A hyper merge's shared operand (2026-11-03, bench/runs/2026-11-03_e) ----
+
+// T_L D_R and D_L D_R with D_R's spectrum stored once: its forward once instead of twice, each product an application,
+// on the transform the route of the longer product runs (mul_rule_route): on one rank PQ16 on its shape (a fold: on its
+// ring, each application folding as the route's product does), NTT48 on the rule's plan (one rank or the merge's
+// team): Flat's packed spectrum, Bailey's rows alone (ntt48_plan::rows_stored). Measured (bench/runs/2026-11-03_e):
+// alone on one rank PQ16 0.86, Flat 0.91-0.94, Bailey 0.92 of the two products; under full load Bailey 0.93 (the
+// rows and columns stored: 1.00-1.03).
+struct shared_plan {
+    plan::mul_tier tier = plan::mul_tier::basecase;   // pq16 or ntt48
+    plan::spectrum_plan sp{};
+    ntt48_plan q{};
+    uint64_t bytes = 0;                               // the frame it takes (temporaries, tables, spectrum, scratch)
+};
+// The shared run of fresh sides an0 (T_L), an1 (D_L) on a stored bn (D_R): false where the route runs none, or an
+// NTT48 plan's where D's room is not the engine's (wide: store_room's, where its product of an + bn limbs, an =
+// max(an0, an1), lands directly; through a temporary and its copy, 25M limbs at a 16-rank block root of e at 10^9
+// digits, it cost more than the forward saved)
+bool shared_of(const ctx &c, uint64_t an0, uint64_t an1, uint64_t bn, bool wide, shared_plan &s) noexcept {
+    s = shared_plan{};
+    const uint64_t an = std::max(an0, an1), hi = std::max(an, bn), lo = std::min(an, bn);
+    if (lo <= 8 || plan::mul_inline_s(hi, lo, c.tu == &plan::default_tuning() && c.width <= 1)) return false;
+    core::pq16_shape shape{};
+    ntt48_plan q{};
+    const plan::mul_tier t = plan::mul_rule_route(hi, lo, c.rule, shape, q);
+    constexpr uint64_t slack = 64;   // per take: its alignment
+    if ((t == plan::mul_tier::pq16 || t == plan::mul_tier::pq16_fold) && c.width <= 1) {   // a fold: on its ring
+        const plan::spectrum_use uses[2] = {{an0, bn, plan::spectrum_mode::linear}, {an1, bn, plan::spectrum_mode::linear}};
+        if (!plan::spectrum_query_on(shape, uses, 2, s.sp, *c.tu, 1).ok()) return false;
+        s.tier = plan::mul_tier::pq16;
+        s.bytes = align64((an0 + bn + 1) * 8) + s.sp.table_bytes + align64(s.sp.spectrum_bytes) +
+                  std::max(s.sp.forward_bytes, s.sp.apply_bytes) + 4 * slack;
+        return true;
+    }
+    // NTT48: the route's plan (np, Flat or Bailey, its width) at fresh an and stored bn; Bailey's stored spectrum b's
+    // rows alone (rows_stored: the column pass written back cost under load what it saved; rows alone 0.92-0.95)
+    if (t != plan::mul_tier::ntt48 || !wide || q.ring || q.square || q.middle || q.mac) return false;
+    if (!plan::ntt48_query_candidate(an, bn, false, q.np, q.flat, s.q, q.width > 1 ? q.width : 1).ok()) return false;
+    s.q.rows_stored = !s.q.flat;
+    if (!plan::ntt48_spectrum_bytes(s.q)) return false;
+    s.tier = t;
+    s.bytes = align64((an + bn + 1) * 8) + align64((an + bn) * 8) + align64(an * 8) + align64(s.q.table_bytes) +
+              align64(plan::ntt48_spectrum_bytes(s.q)) + s.q.work_bytes + std::max<uint64_t>(s.q.work_alignment, 64) +
+              4 * slack;
+    return true;
+}
+// The merge so where it runs (true); the account (no exec) quotes it at the slots' shapes and returns false (the
+// products' account follows: a run takes either). A run takes it where the plan at its operands' sizes fits that quote.
+bool merge_shared(ctx &c, const node_value &L, const node_value &R, unsigned need, node_value &out,
+                  const uint64_t *orooms, const merge_slots &S, bool wide) noexcept {
+    if (!c.opt.shared || c.F.kind != recipe::hyper || need != (need_t | need_d)) return false;
+    const plan::slot &s0 = S.s[0], &s1 = S.s[1];   // hyper's T_L D_R, D_L D_R (merge_program_of)
+    shared_plan bound{};
+    if (!shared_of(c, s0.an, s1.an, s0.bn, wide, bound)) return false;
+    if (!c.e) {
+        c.need_scratch(bound.bytes);
+        return false;
+    }
+    const value &TL = L.t, &DL = L.d, &TR = R.t, &DR = R.d;
+    if (!TL.n || !DL.n || !DR.n) return false;
+    shared_plan s{};
+    if (!shared_of(c, TL.n, DL.n, DR.n, wide, s) || s.bytes > bound.bytes) return false;
+    const auto mk = c.save();
+    value p0{};
+    if (s.tier == plan::mul_tier::pq16) {
+        p0.p = c.take(TL.n + DR.n + 1);
+        const void *tables = plan::spectrum_tables(s.sp, c.e->stack);
+        void *spec = c.take((s.sp.spectrum_bytes + 7) / 8);
+        plan::spectrum_forward(s.sp, tables, *c.e, spec, DR.p, DR.n);
+        plan::spectrum_apply(s.sp, tables, *c.e, p0.p, TL.p, TL.n, spec, DR.p, DR.n, plan::spectrum_mode::linear, *c.tu);
+        plan::spectrum_apply(s.sp, tables, *c.e, out.d.p, DL.p, DL.n, spec, DR.p, DR.n, plan::spectrum_mode::linear,
+                             *c.tu);
+        p0.n = TL.n + DR.n, out.d.n = DL.n + DR.n;
+    } else {   // the plan of an = max(T_L, D_L) and bn = D_R limbs: the shorter fresh side zero-padded apart
+        const uint64_t an = s.q.an, bn = s.q.bn, rn = an + bn;
+        const team_view tv = s.q.width > 1 ? team_part(c.e->team, 0, s.q.width) : team_view{};
+        if (s.q.width > 1) team_wake(tv);   // parked workers come up while the frame is taken (as ntt48_run)
+        p0.p = c.take(rn + 1);
+        limb *rd = c.take(rn), *pad = c.take(an);   // rd: D's product where D's room does not hold it (the quote's)
+        limb *tb = c.take((s.q.table_bytes + 7) / 8);
+        frame tf(tb, s.q.table_bytes);
+        const void *tables = plan::ntt48_prepare(s.q, tf, tv);
+        void *spec = c.take((plan::ntt48_spectrum_bytes(s.q) + 7) / 8);
+        void *work = c.e->stack.take(s.q.work_bytes, std::max<uint64_t>(s.q.work_alignment, 64));
+        auto fresh = [&](const value &v) -> const limb * {
+            if (v.n == an) return v.p;
+            if (an - v.n >= exec_copy_min || v.n >= exec_copy_min) {
+                exec_copy(*c.e, pad, v.p, v.n);
+                exec_zero(*c.e, pad + v.n, an - v.n);
+            } else {
+                std::memcpy(pad, v.p, v.n * 8);
+                std::memset(pad + v.n, 0, (an - v.n) * 8);
+            }
+            return pad;
+        };
+        plan::ntt48_forward(s.q, tables, spec, DR.p, work, tv);
+        plan::ntt48_apply(s.q, tables, p0.p, fresh(TL), spec, work, tv);
+        const bool direct = orooms[1] >= rn && (!s.q.flat || !(uintptr_t(out.d.p) & 63));   // Flat: 64-byte aligned
+        plan::ntt48_apply(s.q, tables, direct ? out.d.p : rd, fresh(DL), spec, work, tv);
+        if (!direct) exec_copy(*c.e, out.d.p, rd, DL.n + DR.n);   // (the product's limbs past D_L + D_R: zero)
+        p0.n = rn;
+        out.d.n = DL.n + DR.n;
+    }
+    out.d.e2 = DL.e2 + DR.e2, out.d.neg = DL.neg ^ DR.neg;
+    trim(out.d);
+    p0.e2 = TL.e2 + DR.e2, p0.neg = TL.neg ^ DR.neg;
+    trim(p0);
+    add(out.t, p0, TR, c.e);   // T = T_L D_R + T_R (its passes on the team)
+    c.restore(mk);
+    return true;
+}
+
 // out (need) = L o R for L = [a, mid), R = [mid, b): out's rooms orooms (limbs), the products at the slots S
 // fused: may run on one transform (a leaf batch's merges, one-term right children, never do: by structure, not size)
+// wide: out's D room is the engine's own (store_room's: merge_shared's NTT48 products write D there)
 void merge(ctx &c, const node_value &L, const node_value &R, uint64_t a, uint64_t mid, uint64_t b, unsigned need,
-           node_value &out, const uint64_t *orooms, const merge_slots &S, bool fused = true) noexcept {
+           node_value &out, const uint64_t *orooms, const merge_slots &S, bool fused = true, bool wide = false) noexcept {
     const merge_program &m = c.prog;
     const uint64_t len_r = b - mid;
     if (!fused) {
     } else if (c.e) {
         if (merge_fused(c, L, R, a, mid, b, need, out)) return;
-    } else {   // the account: the fused merge and the products both (a run falls back on a zero operand)
+        if (merge_shared(c, L, R, need, out, orooms, S, wide)) return;
+    } else {   // the account: the fused merge, the shared one and the products all (a run falls back on a zero operand)
         const auto mk = c.save();
         node_value o2 = out;
         merge_fused(c, L, R, a, mid, b, need, o2);
         c.restore(mk);
+        merge_shared(c, L, R, need, o2, orooms, S, wide);
     }
     value *outs[3] = {&out.t, &out.d, &out.u};
     for (unsigned x = 0; x < 3; ++x) {
@@ -811,20 +927,21 @@ void merge(ctx &c, const node_value &L, const node_value &R, uint64_t a, uint64_
             product_into(o.prod[0], r, orooms[x]);
             continue;
         }
-        // a sum: the second term into the output (its product straight there, or the operand copied), the first
-        // product into a temporary of its slot's padded shape, then added into the output in place (the second
-        // temporary saved: lifetimes)
-        if (o.prod[1] >= 0) product_into(o.prod[1], r, orooms[x]);
-        else if (c.e) copy(r, operand_value(L, R, o.plus));
-        else r.n = operand_value(L, R, o.plus).n;
+        // a sum: the second product into the output and the first into a temporary of its slot's padded shape, then
+        // added into the output in place (the second temporary saved: lifetimes); a product plus an operand (hyper's
+        // T): the product into the temporary, then the sum of both into the output (add: its shift, zeros and sum on
+        // the team; add_into's shift in place ran on the caller, 25M limbs at a 16-rank merge of e at 10^9 digits)
+        const bool plus = o.prod[1] < 0;
+        if (!plus) product_into(o.prod[1], r, orooms[x]);
         const auto mk = c.save();
         value p0{};
         const plan::slot &s0 = S.s[o.prod[0]];
         const uint64_t r0 = uint64_t(s0.an) + s0.bn + 1;
         p0.p = c.take(r0);
         product_into(o.prod[0], p0, r0);
-        if (c.e) add_into(r, p0, c.e);
-        else r.n = std::max(p0.n, r.n) + 2;
+        if (!c.e) r.n = std::max(p0.n, plus ? operand_value(L, R, o.plus).n : r.n) + 2;
+        else if (plus) add(r, p0, operand_value(L, R, o.plus), c.e);
+        else add_into(r, p0, c.e);
         SBN4_INVARIANT(!c.e || r.n <= orooms[x], "series: a sum within its room");
         c.restore(mk);
     }
@@ -977,7 +1094,51 @@ void word_batch(ctx &c, const uint64_t *rooms, uint64_t a, uint64_t b, unsigned 
     buf[0][2][0] = w.u, n[0][2] = 1, sg[0][2] = w.un;
     unsigned cur = 0;
     const limb one = 1;
-    for (uint64_t k = a + 1; k < b; ++k) {
+    const series_term &st = c.F.term;
+    // A hyper series of positive terms (T' = T d + t, D' = D d): consecutive terms' words combined while they fit a
+    // word, (t1, d1) then (t2, d2) being (t1 d2 + t2, d1 d2), so a group takes one pass over T (t as mul_1's carry in)
+    // and one over D, in place, instead of a zeroing, a multiply, a one-limb multiply-add and its carry over T per term
+    // (the same exact integers; e: two terms a word at 10^9 digits). Signed terms take the general loop below.
+    const bool positive = series_positive_hyper(c.F) && !w.tn && !w.dn;
+    if (positive) {
+        limb *T = buf[0][0], *D = buf[0][1];
+        uint64_t tl = n[0][0], dl = 1, k = a + 1;
+        // the terms' words: a constant P and one linear factor in Q (e: t = 1, d = k) directly, t and Q's constant
+        // from the batch's first leaf (every part one word: the level's admission); else leaf_words per term
+        const bool simple = !st.first.present && !st.P.nf && st.Q.nf == 1 && st.Q.f[0].power == 1;
+        const linear_factor qf = st.Q.f[0];
+        const limb t0 = w.t, qc = simple ? limb(w.d / limb(u128(qf.alpha) * a + qf.beta)) : 0;
+        auto term = [&](uint64_t kk, word_leaf &x) {
+            if (simple) x.t = t0, x.d = qc * limb(qf.alpha * kk + uint64_t(qf.beta));
+            else SBN4_INVARIANT(leaf_words(c.F, kk, x), "series: a word batch's leaf");
+        };
+        word_leaf x{};
+        bool pending = false;   // x: the term k - 1, not yet applied
+        for (;;) {
+            if (!pending) {
+                if (k >= b) break;
+                term(k++, x);
+            }
+            u128 dd = x.d, tt = x.t;   // (|t| d + t' below 2^128: no wrap before the test)
+            pending = false;
+            while (k < b) {
+                term(k++, x);
+                const u128 d2 = dd * x.d, t2 = tt * x.d + x.t;
+                if ((d2 >> 64) || (t2 >> 64)) {
+                    pending = true;
+                    break;
+                }
+                dd = d2, tt = t2;
+            }
+            SBN4_INVARIANT(tl + 1 <= accr[0] && dl + 1 <= accr[1], "series: a word batch in its rooms");
+            const limb ct = core::mul_1(T, T, tl, limb(dd), limb(tt));   // tl 0: tt itself
+            if (ct) T[tl++] = ct;
+            const limb cd = core::mul_1(D, D, dl, limb(dd));
+            if (cd) D[dl++] = cd;
+        }
+        n[0][0] = tl, n[0][1] = dl, sg[0][0] = sg[0][1] = 0;
+    }
+    for (uint64_t k = a + 1; k < (positive ? a + 1 : b); ++k) {
         SBN4_INVARIANT(leaf_words(c.F, k, w), "series: a word batch's leaf");
         limb *const *X = buf[cur], *const *Y = buf[cur ^ 1];
         const uint64_t *xn = n[cur];
@@ -1087,6 +1248,16 @@ uint64_t level_room(const ctx &c, part x, uint64_t a, uint64_t b, uint64_t hi, u
     const uint64_t tw = std::min(bits, series_twos_min(c.F, x, first ? lo - 1 : lo));
     return (bits - tw) / 64 + 4;
 }
+// The room of a value the engine itself allocates (a fork's children, a serial subtree's levels below its root): a
+// hyper series whose merges share D_R (merge_shared) gives D its T's room too, so D's product on T's plan (an + bn
+// limbs, an = T_L's) lands there directly (2026-11-03, bench/runs/2026-11-03_e: through a temporary and a copy, 2.3 %
+// of e's series at 10^9 digits on 16 ranks; e's peak frame unchanged, the terminal's). The caller's rooms (the tree's
+// root: series_exact_room) stay as they are.
+uint64_t store_room(const ctx &c, part x, uint64_t a, uint64_t b, uint64_t hi, uint64_t lo, bool root) noexcept {
+    const uint64_t r = level_room(c, x, a, b, hi, lo, root);
+    if (x != part::d || c.F.kind != recipe::hyper || !c.opt.shared) return r;
+    return std::max(r, level_room(c, part::t, a, b, hi, lo, root));
+}
 merge_slots slots_at(const ctx &c, const uint64_t *lr, const uint64_t *rr, const plan::mul_need *need) noexcept {
     merge_slots m{};
     for (unsigned q = 0; q < c.prog.nprod; ++q) {
@@ -1118,13 +1289,14 @@ bool words_fit(const ctx &c, uint64_t b) noexcept {
     for (unsigned i = 0; i <= t.a_degree; ++i, kk *= (long double)(b - 1)) am += std::fabs((long double)t.a[i]) * kk;
     return am * (long double)p < 1.8e19L;
 }
-unsigned levels_of(const ctx &c, uint64_t a, uint64_t b, level *lv, bool slots) noexcept {
+unsigned levels_of(const ctx &c, uint64_t a, uint64_t b, level *lv, bool slots, bool own = false) noexcept {
     const uint64_t len = b - a;
     unsigned n = 0;
     for (;;) {
         level &L = lv[n];
         const uint64_t hi = level_hi(len, n), lo = level_lo(len, n);
-        for (unsigned x = 0; x < 3; ++x) L.room[x] = level_room(c, part(x), a, b, hi, lo, n == 0);
+        for (unsigned x = 0; x < 3; ++x)   // the root's: the caller's (own: a fork's, store_room's)
+            L.room[x] = n || own ? store_room(c, part(x), a, b, hi, lo, n == 0) : level_room(c, part(x), a, b, hi, lo, true);
         L.hi = hi, L.merges = hi > c.leaf, L.batches = lo <= c.leaf, L.words = 0;
         if (L.batches && c.F.kind != recipe::binary && words_fit(c, b)) {
             const uint64_t twd = series_twos_min(c.F, part::d, lo), twu = series_twos_min(c.F, part::u, lo);
@@ -1225,7 +1397,7 @@ void snode(ctx &c, const level *lv, unsigned l, uint64_t a, uint64_t b, unsigned
             value *sel[2] = {&Lv.u, &Rv.d};
             divide_by(c, cc->rec + uint64_t(cc->at++) * c.cp->vec_bytes, gl, sel, 2);
         }
-        merge(c, Lv, Rv, a, m, b, need, out, L.room, slots_at(c, C.room, C.room, L.merge), true);
+        merge(c, Lv, Rv, a, m, b, need, out, L.room, slots_at(c, C.room, C.room, L.merge), true, l || c.own_root);
         c.restore(mk);
     }
     if (memo) *k = c.peak - at0, c.peak = std::max(peak0, c.peak);
@@ -1233,9 +1405,11 @@ void snode(ctx &c, const level *lv, unsigned l, uint64_t a, uint64_t b, unsigned
 
 // With the tree's cancellation, the subtree's feed (its factored terms in order, as its leaves come) and the scratch
 // of its cancelling nodes (their rows and records).
-void serial_root(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out) noexcept {
+void serial_root(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out, bool own) noexcept {
     level lv[max_levels];
-    levels_of(c, a, b, lv, true);
+    levels_of(c, a, b, lv, true, own);
+    const bool own0 = c.own_root;
+    c.own_root = own;
     const auto mk = c.save();
     const bool on0 = c.cancel_on;
     cancel_feed *const feed0 = c.feed;
@@ -1262,6 +1436,7 @@ void serial_root(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out)
     }
     c.cancel_on = on0, c.feed = feed0, c.rows_q = q0, c.rows_r = r0, c.rec = rec0;
     c.restore(mk);
+    c.own_root = own0;
 }
 
 // ------------------------------------------------------------------------------------- the cost estimate
@@ -1408,7 +1583,7 @@ double best_ns(const ctx &c, uint64_t a, uint64_t b, unsigned need, unsigned thr
     if (m <= a || m >= b) return ser;
     const unsigned nl = child_need(c.prog, need, false), nr = child_need(c.prog, need, true);
     uint64_t lr[3], rr[3];
-    for (unsigned x = 0; x < 3; ++x) lr[x] = level_room(c, part(x), a, m, 0, 0, true), rr[x] = level_room(c, part(x), m, b, 0, 0, true);
+    for (unsigned x = 0; x < 3; ++x) lr[x] = store_room(c, part(x), a, m, 0, 0, true), rr[x] = store_room(c, part(x), m, b, 0, 0, true);
     const unsigned mark = fp ? fp->count : 0;
     int i0 = -1, i1 = -1;
     const double f = merge_ns(c, lr, rr, need, threads) + fork_ns +
@@ -1445,14 +1620,15 @@ void fork_part(void *p, unsigned part, const exec &pe) {
 // (exec_fork; each part's frame its account, into the plan by the account), then the merge on the whole of it.
 void top(ctx &c, fork_plan &fp, int idx, node_value &out) noexcept {
     const fork_node &N = fp.n[idx];
-    if (!N.fork) return serial_root(c, N.a, N.b, N.need, out);
+    const bool own = idx != 0;   // out's rooms: a parent fork's (store_room), else the caller's
+    if (!N.fork) return serial_root(c, N.a, N.b, N.need, out, own);
     const uint64_t a = N.a, m = N.mid, b = N.b;
     const unsigned need = N.need, w0 = N.w0, w1 = c.width - w0;
     const unsigned nl = child_need(c.prog, need, false), nr = child_need(c.prog, need, true);
     uint64_t lr[3], rr[3], orr[3];
     for (unsigned x = 0; x < 3; ++x)
-        lr[x] = level_room(c, part(x), a, m, 0, 0, true), rr[x] = level_room(c, part(x), m, b, 0, 0, true),
-        orr[x] = level_room(c, part(x), a, b, 0, 0, true);
+        lr[x] = store_room(c, part(x), a, m, 0, 0, true), rr[x] = store_room(c, part(x), m, b, 0, 0, true),
+        orr[x] = own ? store_room(c, part(x), a, b, 0, 0, true) : level_room(c, part(x), a, b, 0, 0, true);
     const auto mk = c.save();
     node_value L{}, R{};
     value *lp[3] = {&L.t, &L.d, &L.u}, *rp[3] = {&R.t, &R.d, &R.u};
@@ -1476,7 +1652,7 @@ void top(ctx &c, fork_plan &fp, int idx, node_value &out) noexcept {
         fork_job j{&c, &fp, {N.child[0], N.child[1]}, {&L, &R}};
         exec_fork(*c.e, w0, N.bytes[0], N.bytes[1], fork_part, &j);
     }
-    merge(c, L, R, a, m, b, need, out, orr, slots_of(c, lr, rr), true);
+    merge(c, L, R, a, m, b, need, out, orr, slots_of(c, lr, rr), true, own);
     c.restore(mk);
 }
 
@@ -1778,6 +1954,12 @@ void series_merge(const series_facts &F, const node_value &L, const node_value &
     need &= F.kind == recipe::common ? need_t | need_d | need_u : need_t | need_d;
     frame_scope scope(e.stack);
     one_merge(c, L, R, a, mid, b, need, out);
+}
+
+bool series_positive_hyper(const series_facts &F) noexcept {
+    const series_term &t = F.term;
+    return F.kind == recipe::hyper && !t.P.sign0 && !t.P.sign1 && !t.Q.sign0 && !t.Q.sign1 && t.a_degree == 0 &&
+           t.a[0] > 0 && !(t.first.present && t.first.t_negative);
 }
 
 bool series_words_fit(const series_facts &F, uint64_t b) noexcept {

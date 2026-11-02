@@ -149,8 +149,10 @@ int main() {
     // signed dots, exponent shifts), bit for bit, each on a frame of exactly its quote
     {
         struct big_node { series_term t; uint64_t n; bool large; };   // large: products and automatic only (NTT48 there)
+        // (e at 1.2M terms: its merges' shared D_R past PQ16, on NTT48 Flat and the team's plans, 2026-11-03)
         const big_node bn[] = {{chudnovsky(), 30000, false}, {zeta3(), 30000, false}, {e_minus_one(), 150000, false},
-                               {acoth(26), 100000, false}, {log2_binary(), 100000, false}, {chudnovsky(), 60000, true}};
+                               {acoth(26), 100000, false}, {log2_binary(), 100000, false}, {chudnovsky(), 60000, true},
+                               {e_minus_one(), 1200000, true}};
         bool rok = true;
         for (const big_node &x : bn) {
             series_facts F{};
@@ -162,7 +164,10 @@ int main() {
                 if (x.large && rt != merge_route::products && rt != merge_route::automatic) continue;
                 for (unsigned w : {1u, width}) {
                     if (w > 1 && (!tm || rt != (x.large ? merge_route::automatic : merge_route::ntt48))) continue;
-                    const uint64_t qb = series_exact_bytes(F, a, b, need, 16, w, rt);
+                    // the products' reference without a hyper merge's shared D_R (merge_shared), the routes with it
+                    series_tree tr;
+                    tr.leaf = 16, tr.route = rt, tr.forks = 0, tr.gcd = 0, tr.shared = rt != merge_route::products;
+                    const uint64_t qb = series_exact_bytes(F, a, b, need, tr, w);
                     std::vector<uint8_t>(qb).swap(room);
                     frame f(room.data(), qb);
                     const exec e{f, w > 1 ? team_view{tm, 0, w} : team_view{}};
@@ -172,7 +177,7 @@ int main() {
                     node_value out{};
                     out.t.p = tbuf.data(), out.d.p = dbuf.data(), out.u.p = ubuf.data();
                     allocation_watch_start();
-                    series_exact(F, a, b, need, 16, e, out, rt);
+                    series_exact(F, a, b, need, tr, e, out);
                     sizes_ok = sizes_ok && allocation_watch_stop() == 0;
                     std::vector<uint64_t> got[3];
                     const value *vs[3] = {&out.t, &out.d, &out.u};

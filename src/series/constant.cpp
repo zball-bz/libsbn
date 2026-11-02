@@ -147,7 +147,7 @@ status constant_query(constant_id id, int64_t leps, const series_limits &lim, co
         }
         p.room[1] = etop + 2 - g;   // a sum: its top and a carry above the components' grid
         p.limbs = p.room[1] + 1;
-        frame = 2 * take_bytes(p.room[1]) + comp_frame;
+        frame = (f.n == 1 ? 0 : 2 * take_bytes(p.room[1])) + comp_frame;   // one component: no sums (execute)
     } else {
         // pi = C R rsqrt(R) D / N: the series, rsqrt, the division q = D / N and r = q y each 2^(leps - 2), weighted by
         // their effect on the value v (v / S, v sqrt(R), v S = C sqrt(R), C R)
@@ -184,6 +184,35 @@ status constant_query(constant_id id, int64_t leps, const series_limits &lim, co
 fxr constant_execute(const constant_plan &p, const exec &e, limb *z) noexcept {
     frame_scope scope(e.stack);
     auto take = [&](int64_t limbs) { return e.stack.take<limb>(size_t(limbs)); };
+    if (p.kind == terminal::ratio && p.n == 1) {
+        // one component: the quotient straight into z (its room: p.limbs >= room[0]) and the offset added there, an
+        // exact sum on its own grid (fp::add's result: the same limbs), without the two copies of the general path
+        // (2026-11-03: 0.04 s of e's 2.85 s at 10^9 digits on 16 ranks)
+        const series_plan &c = p.comp[0];
+        value N{take(int64_t(c.n_room) + 3), 0, 0, 0, 0}, D{take(int64_t(c.d_room) + 3), 0, 0, 0, 0};
+        series_execute(c, e, N, D);
+        times(N, p.coeff[0]);
+        times(D, int64_t(p.divisor));
+        N.e2 += binary_scale(c);
+        const fx a = as_fx(N), b = as_fx(D);
+        fxr qr{};
+        const status st = fp::div(e, qr, z, a, b, p.op_leps[0]);
+        SBN4_INVARIANT(st.ok() && fp::len(qr.ns) <= p.room[0], "constant: a division within its quote");
+        if (!p.offset) return qr;
+        const int64_t n = fp::len(qr.ns), unit = n - qr.e;   // z[unit]: the limb of weight 1
+        if (!(qr.ns & fp::sign_bit) && p.offset > 0 && unit >= 0 && unit < n) {
+            if (core::add_1(z + unit, size_t(n - unit), limb(p.offset))) {
+                z[n] = 1;
+                return fxr{qr.e + 1, uint64_t(n + 1)};
+            }
+            return qr;
+        }
+        const limb o = limb(p.offset < 0 ? -p.offset : p.offset);
+        const fx ov{&o, 1, 1 | (p.offset < 0 ? fp::sign_bit : 0)};
+        limb *q = take(n);
+        std::memcpy(q, z, size_t(n) * 8);
+        return fp::add(z, fx{q, qr.e, qr.ns}, ov, p.op_leps[0] - 256);
+    }
     if (p.kind == terminal::ratio) {
         limb *acc[2] = {take(p.room[1]), take(p.room[1])};
         fx sum{acc[0], 0, 0};

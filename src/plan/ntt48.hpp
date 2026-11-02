@@ -41,7 +41,10 @@ struct ntt48_plan {
     uint8_t middle;                  // the middle product (ntt48_query_middle): an the long side, bn the short
     uint8_t lead, top;               // middle: zero limbs below and above the long side (the window's guard and reach)
     uint8_t mac;                     // a two-term dot (ntt48_query_mac): the CRT range of twice the product's terms
-    uint8_t reserved[5];
+    uint8_t rows_stored;             // a linear Bailey plan's stored spectrum holds b's rows alone (the caller's choice,
+                                     // the same for ntt48_forward and ntt48_apply): each application's tile transforms
+                                     // its columns (no column pass written back and read again; 2026-11-03)
+    uint8_t reserved[4];
 };
 static_assert(sizeof(ntt48_plan) <= 128);
 
