@@ -177,7 +177,9 @@ status poly_sieve_query(const poly_sieve_spec &s, const poly_sieve_limits &lim, 
     p.chunk_terms = std::min(pow2_at_most(std::clamp<uint64_t>((256 << 10) / term_bytes, 64, 1 << 16)),
                              pow2_at_least(s.k1 - s.k0));
     p.log2_chunk = uint32_t(__builtin_ctzll(p.chunk_terms));
-    p.small_max = std::min(p.prime_bound, p.chunk_terms);
+    // 2 always crosses chunks in the loop (its hits strip a power of two: the buckets' hits divide by an odd prime's
+    // inverse; a range of one term has chunks of one)
+    p.small_max = std::min(p.prime_bound, std::max<uint64_t>(p.chunk_terms, 2));
     const uint64_t small_room = p.prime_bound >= 2 ? prime_count_upper(p.small_max) : 0;
     if (p.prime_bound > p.small_max) {
         p.ring_slots = pow2_at_least(p.prime_bound / p.chunk_terms + 2);
@@ -448,11 +450,12 @@ bool poly_cursor_next(poly_cursor *c, poly_chunk &out) noexcept {
     if (c->has_big) {
         const uint64_t mask = c->chunk - 1;
         const unsigned lg = c->log2_chunk;
+        // (in the last chunk a hit can lie past the range's end, j >= n: a term the chunk holds no record of)
         c->ring.drain([&](const poly_entry &e) {
             const prime_info in = c->info[e.idx];
             const uint64_t j = e.of >> 4;
             const unsigned form = e.of & 15;
-            hit(c->records + j * term + uint64_t(form) * rb, in.p, in.inv, prime_at);
+            if (__builtin_expect(j < n, 1)) hit(c->records + j * term + uint64_t(form) * rb, in.p, in.inv, prime_at);
             const uint64_t nj = j + in.p;
             c->ring.push_at(c->ring.slot_or_sink(c->ring.base + (nj >> lg)), {e.idx, uint32_t((nj & mask) << 4 | form)});
         });

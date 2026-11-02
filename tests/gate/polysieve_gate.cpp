@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <numeric>
 #include <sched.h>
+#include <cstring>
 #include <vector>
 
 using namespace sbn4;
@@ -29,7 +30,7 @@ static bool sprp(uint64_t n, uint64_t a) {   // n odd > 2: a strong probable pri
         if ((x = mulmod(x, x, n)) == n - 1) return true;
     return false;
 }
-static bool is_prime(uint64_t n) {   // deterministic for n < 2^64 (bases 2 .. 37)
+static bool is_prime_ref(uint64_t n) {   // deterministic for n < 2^64 (bases 2 .. 37)
     if (n < 2) return false;
     for (uint64_t p : {2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37})
         if (n % p == 0) return n == p;
@@ -39,7 +40,7 @@ static bool is_prime(uint64_t n) {   // deterministic for n < 2^64 (bases 2 .. 3
 }
 static std::vector<uint8_t> composite_bits;   // up to 2^22
 static bool listed_prime(uint64_t l) {
-    return l < (uint64_t(8) << 19) ? !(composite_bits[l >> 3] >> (l & 7) & 1) : is_prime(l);
+    return l < (uint64_t(8) << 19) ? !(composite_bits[l >> 3] >> (l & 7) & 1) : is_prime_ref(l);
 }
 static std::vector<uint32_t> small_primes_upto(uint32_t n) {
     std::vector<uint8_t> c(n + 1, 0);
@@ -94,7 +95,7 @@ struct checker {
         good = good && uint64_t(prod) == v && (c == 1 || c > fb);
         if (good && c > 1) {
             // with the full bound a prime: a strong probable prime to base 2 each, every 64th record proven
-            if (full) good = (c == 2 || (c & 1)) && (c < 4 || sprp(c, 2)) && ((records & 63) || is_prime(c));
+            if (full) good = (c == 2 || (c & 1)) && (c < 4 || sprp(c, 2)) && ((records & 63) || is_prime_ref(c));
             else
                 for (uint32_t q : trial) {
                     if (q > fb) break;
@@ -317,6 +318,43 @@ int main() {
         const poly_form w[1] = {linear_form(1, 0)};
         const poly_sieve_spec s3{w, 1, 1000000000000000ull, 1000000000000000ull + 5000, 60000};
         if (R.prepare(s3)) R.check_all(trial, false);
+    }
+
+    // ranges of one and two terms (chunks of one or two: 2 must stay a small prime), even and odd values
+    for (uint64_t k : {uint64_t(1), uint64_t(6), uint64_t(1000), uint64_t(65536)})
+        for (uint64_t len : {uint64_t(1), uint64_t(2)}) {
+            const poly_sieve_spec s{chud, 4, k, k + len, 0};
+            if (R.prepare(s)) R.check_all(trial, false);
+        }
+
+    // cursors shorter than a chunk where big primes ride the buckets (a hit past the range's end in its last chunk
+    // was applied to a record the chunk does not hold: on zeroed storage a value 0 that never stops dividing), each on
+    // zeroed storage, against the whole range
+    {
+        const poly_form f[2] = {linear_form(1000, 7), linear_form(999, 1000)};
+        const poly_sieve_spec s{f, 2, 1000000000, 1000000000 + (slow ? 5000 : 20000), 0};
+        if (R.prepare(s)) {
+            const auto all = R.check_all(trial, true);
+            bool same = R.plan.prime_bound > R.plan.small_max;   // the buckets in use
+            std::vector<uint8_t> cs;
+            uint8_t *mem = storage::exact(cs, R.plan.cursor_bytes);
+            for (int t = 0; t < 16 && same; ++t) {
+                const uint64_t a = s.k0 + g.below(s.k1 - s.k0 - 1), b = std::min(s.k1, a + 1 + g.below(3000));
+                std::memset(mem, 0, R.plan.cursor_bytes);
+                poly_cursor *c = poly_cursor_open(R.plan, R.roots, a, b, mem);
+                poly_chunk ch;
+                uint64_t next = a;
+                while (same && poly_cursor_next(c, ch)) {
+                    same = ch.k == next;
+                    for (uint32_t j = 0; j < ch.terms && same; ++j)
+                        for (uint32_t i = 0; i < ch.forms && same; ++i)
+                            same = sorted_record(ch, j, i) == all[(ch.k + j - s.k0) * 2 + i];
+                    next += ch.terms;
+                }
+                same = same && next == b;
+            }
+            CHECK(same);
+        }
     }
 
     // cursors on random subranges against the whole range (as sorted factorizations), and the team against one rank
