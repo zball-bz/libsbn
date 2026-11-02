@@ -334,6 +334,28 @@ int main() {
                 CHECK_MSG(u == w, "bdiv_q_u52 against the schoolbook: h %zu bn %zu pattern %u", m, bn, pattern);
                 ++hensels;
             }
+    // the interleaved chains (two or three dividends of one divisor, lengths around and below the divisor's) against
+    // one at a time
+    for (size_t bn : {size_t(1), size_t(2), size_t(4), size_t(5), size_t(7), size_t(13), size_t(20), size_t(32)})
+        for (size_t m : {size_t(1), size_t(3), size_t(13), size_t(14), size_t(40), size_t(301)})
+            for (unsigned k = 2; k <= 3; ++k) {
+                const size_t hs[3] = {m, m > 6 ? m - 5 : m + 3, 2 * m + 1};
+                vec b(bn), in[3], one[3];
+                fill(b.data(), bn, unsigned(m + bn) % 8);
+                b[0] |= 1;
+                sbn4::core::limb *qs[3];
+                for (unsigned j = 0; j < k; ++j) {
+                    in[j].resize(hs[j]);
+                    fill(in[j].data(), hs[j], j + 1);
+                    one[j] = in[j];
+                    sbn4::core::bdiv_q_u52(one[j].data(), hs[j], b.data(), bn);
+                    qs[j] = in[j].data();
+                }
+                sbn4::core::bdiv_q_u52_many(qs, hs, k, b.data(), bn);
+                for (unsigned j = 0; j < k; ++j)
+                    CHECK_MSG(in[j] == one[j], "bdiv_q_u52_many: k %u chain %u h %zu bn %zu", k, j, hs[j], bn);
+                ++hensels;
+            }
     // small shapes: every method, every pattern
     for (size_t nb : {size_t(1), size_t(2), size_t(3), size_t(4), size_t(6), size_t(7), size_t(17), size_t(31), size_t(33), size_t(64),
                       size_t(192), size_t(193)})

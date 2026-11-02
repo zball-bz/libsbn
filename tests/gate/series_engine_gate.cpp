@@ -3,6 +3,7 @@
 // terms against exact nodes (support/series_ref.hpp), every value as (-1)^neg m 2^e2; leaves of 1, 3 and 16 terms;
 // need masks (the root's T and D: U untouched); a frame of exactly series_exact_bytes, no allocation; on a team of up
 // to 4 ranks the same values, forks included (cut at the mass and at the midpoint); a product slot's run at its bound.
+#include "series/cancel.hpp"
 #include "series/catalog.hpp"
 #include "series/engine.hpp"
 #include "plan/slot.hpp"
@@ -229,6 +230,47 @@ int main() {
         CHECK(rok);
         CHECK(!tm || slow || forks > 0);
         CHECK(stack_ok);
+    }
+    // the cancellation's exact divisions (cancel_div_many: divisors of 1 .. 40 limbs, the 64-bit and IFMA kernels, one
+    // to three values of one divisor, of lengths below, at and past the divisor's, zeros among them) against q g = u
+    {
+        bool dok = true;
+        unsigned divs = 0;
+        for (uint64_t m : {1, 2, 3, 4, 5, 7, 8, 9, 16, 32, 33, 40})
+            for (unsigned k = 1; k <= 3; ++k)
+                for (int rep = 0; rep < 3; ++rep) {
+                    big gb;
+                    gb.w.resize(m);
+                    for (auto &x : gb.w) x = g();
+                    gb.w[0] |= 1, gb.w[m - 1] |= uint64_t(1) << (g() % 64);
+                    big qs[3], us[3];
+                    std::vector<uint64_t> buf[3];
+                    limb *ps[3];
+                    uint64_t ns[3];
+                    for (unsigned j = 0; j < k; ++j) {
+                        const uint64_t qn = (rep == 2 && j == 1) ? 0 : 1 + g.below(j == 2 ? 3 * m + 20 : 2 * m + 5);
+                        qs[j].w.resize(qn);
+                        for (auto &x : qs[j].w) x = g();
+                        qs[j].trim();
+                        us[j] = mul(qs[j], gb);
+                        buf[j] = us[j].w;
+                        buf[j].push_back(~uint64_t(0));   // (past the value: untouched)
+                        ps[j] = buf[j].data(), ns[j] = us[j].w.size();
+                    }
+                    cancel_div_many(ps, ns, k, gb.w.data(), m);
+                    for (unsigned j = 0; j < k; ++j) {
+                        const bool fine = ns[j] == qs[j].w.size() &&
+                                          std::equal(qs[j].w.begin(), qs[j].w.end(), buf[j].begin()) &&
+                                          buf[j].back() == ~uint64_t(0);
+                        if (!fine)
+                            std::fprintf(stderr, "cancel_div_many: m %llu k %u value %u (%llu limbs): wrong\n",
+                                         (unsigned long long)m, k, j, (unsigned long long)us[j].w.size());
+                        dok = dok && fine;
+                    }
+                    ++divs;
+                }
+        CHECK(dok);
+        std::printf("cancel_div_many: %u divisions\n", divs);
     }
     // the leaf chains' cancellation (series_tree::gcd, series/cancel.hpp): every ratio the exact node's (T D' = T' D,
     // U D' = U' D against the exact T', D', U'), D at most the exact one's and smaller somewhere; forks at the

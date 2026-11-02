@@ -58,7 +58,8 @@ struct series_tree {
                                                   // (series/cancel.hpp; the leaf chains and the merges there); 0: none
     uint8_t gcd_rule = 1;                         // 1: in the trees series/cancel.hpp's measured rule takes (D of
                                                   // cancel_min_limbs); 0: in every tree that can (gates)
-    uint8_t reserved = 0;
+    uint8_t gcd_vectors = 4;                      // the cancellation's vectors at most (64 bytes each: 32 primes of
+                                                  // uint16 or 64 of uint8; 1 .. cancel_max_vectors)
 };
 
 // The limbs a value of part x of [a, b) can need (series_bits plus the alignment slack of a sum).

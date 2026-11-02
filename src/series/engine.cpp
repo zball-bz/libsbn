@@ -60,7 +60,7 @@ struct ctx {
     bool cancel_on = false;               // the serial subtree cancels (its feed and scratch taken)
     cancel_feed *feed = nullptr;          // the serial subtree's exponent sieve (a run's)
     uint8_t *rows_q = nullptr, *rows_r = nullptr;   // a cancelling node's rows (a run's)
-    uint16_t *rec = nullptr;              // its records (a run's)
+    uint8_t *rec = nullptr;               // its records (a run's)
     ctx(const series_facts &f, const series_tree &o, const exec *ex, unsigned threads,
         const plan::tuning &t = plan::default_tuning()) noexcept
         : F(f), prog(merge_program_of(f.kind)), opt(o), e(ex), tu(&t), rule{&t, std::max(threads, 1u), false},
@@ -914,40 +914,43 @@ uint32_t word_mac(limb *r, uint64_t m, const limb *x, uint64_t xn, uint32_t xs, 
 // ---- The cancellation's simulation (series/cancel.hpp): a cancelling node's tree on the tracked primes' vectors ----
 
 // The tree [a, b) as snode runs it (halves at the term midpoint, leaf batches of at most c.leaf terms), on vectors of
-// c.cp->lanes uint16: each leaf's chain (rows eq, er from term a0, lanes bytes a term) and each merge; their g's (a
+// c.cp->vec_bytes: each leaf's chain (rows eq, er from term a0, lanes bytes a term) and each merge; their g's (a
 // chain's: the sum of its steps') into rec[at ..] in post-order, as snode meets them; u, d the node's U and D.
-void simulate(const ctx &c, uint64_t a, uint64_t b, uint64_t a0, const uint8_t *eq, const uint8_t *er, uint16_t *u,
-              uint16_t *d, uint16_t *rec, uint32_t &at) noexcept {
-    const uint32_t L = c.cp->lanes;
+void simulate(const ctx &c, uint64_t a, uint64_t b, uint64_t a0, const uint8_t *eq, const uint8_t *er, uint8_t *u,
+              uint8_t *d, uint8_t *rec, uint32_t &at) noexcept {
+    const uint64_t L = c.cp->lanes, V = c.cp->vec_bytes;
     if (b - a <= c.leaf) {
         const uint64_t skip = a < c.F.factored ? std::min(b, c.F.factored) - a : 0;   // the explicit first leaf
         cancel_chain(*c.cp, eq + (a - a0) * L, er + (a - a0) * L, uint32_t(b - a), uint32_t(skip), u, d,
-                     rec + uint64_t(at++) * L);
+                     rec + uint64_t(at++) * V);
         return;
     }
     const uint64_t m = a + (b - a) / 2;
-    alignas(64) uint16_t ul[cancel_lanes], dl[cancel_lanes];
+    alignas(64) uint8_t ul[cancel_vec_bytes], dl[cancel_vec_bytes];
     simulate(c, a, m, a0, eq, er, ul, dl, rec, at);
     simulate(c, m, b, a0, eq, er, u, d, rec, at);
-    cancel_merge(L, ul, dl, u, d, u, d, rec + uint64_t(at++) * L);
+    cancel_merge(*c.cp, ul, dl, u, d, u, d, rec + uint64_t(at++) * V);
 }
 // The records a cancelling node of at most `rows` terms leaves at most (its leaves of at least (leaf + 1) / 2 terms but
 // for one, and their merges).
 uint64_t cancel_records(uint64_t rows, uint64_t leaf) noexcept { return 2 * (2 * rows / (leaf + 1) + 2); }
 // The cursor of a cancelling node's records (nullptr: not inside one; rec nullptr at the account).
 struct cancel_cursor {
-    const uint16_t *rec;
+    const uint8_t *rec;
     uint32_t at;
 };
 // v /= the record's g where it has one (g's limbs in gl, its room).
-void divide_by(const ctx &c, const uint16_t *g, limb *gl, value *const *v, unsigned n) noexcept {
-    bool any = false;
-    for (uint32_t i = 0; i < c.cp->lanes && !any; ++i) any = g[i] != 0;
-    if (!any) return;
-    const uint64_t gn = cancel_expand(gl, *c.cp, g);
-    if (gn == 1 && gl[0] == 1) return;
-    for (unsigned i = 0; i < n; ++i)
-        if (v[i]->n) v[i]->n = cancel_div(v[i]->p, v[i]->n, gl, gn);
+void divide_by(const ctx &c, const uint8_t *g, limb *gl, value *const *v, unsigned n) noexcept {
+    if (!cancel_any(*c.cp, g)) return;
+    uint32_t gn[cancel_max_chunks];
+    const unsigned chunks = cancel_expand(gl, *c.cp, g, gn);
+    limb *u[3];
+    uint64_t len[3];
+    for (unsigned i = 0; i < n; ++i) u[i] = v[i]->p, len[i] = v[i]->n;
+    const limb *f = gl;
+    for (unsigned k = 0; k < chunks; f += gn[k++])   // g's factors one after another (one divisor's chains interleaved)
+        if (gn[k] > 1 || f[0] != 1) cancel_div_many(u, len, n, f, gn[k]);
+    for (unsigned i = 0; i < n; ++i) v[i]->n = len[i];
 }
 
 // The batch [a, b) on words where its level allows it (level::words): T' = T d + U t, D' = D d, U' = U u per term
@@ -1177,7 +1180,7 @@ void snode(ctx &c, const level *lv, unsigned l, uint64_t a, uint64_t b, unsigned
             const uint64_t f0 = std::min(std::max(a, c.F.factored), b), z = f0 - a;
             std::memset(c.rows_q, 0, z * Ln), std::memset(c.rows_r, 0, z * Ln);
             if (b > f0) cancel_rows(c.feed, uint32_t(b - f0), c.rows_q + z * Ln, c.rows_r + z * Ln);
-            alignas(64) uint16_t u[cancel_lanes], d[cancel_lanes];
+            alignas(64) uint8_t u[cancel_vec_bytes], d[cancel_vec_bytes];
             uint32_t at = 0;
             simulate(c, a, b, a, c.rows_q, c.rows_r, u, d, c.rec, at);
             root.rec = c.rec;
@@ -1193,14 +1196,14 @@ void snode(ctx &c, const level *lv, unsigned l, uint64_t a, uint64_t b, unsigned
         }
         if (cc) {   // the chain's G (it divides the leaf's D: the room of D's limbs)
             const auto mk = c.save();
-            limb *gl = c.take(L.room[1] + 2);
+            limb *gl = c.take(L.room[1] + 2 + cancel_max_chunks);   // (G divides the leaf's D; its factors' tops)
             if (c.e) {
                 value *v[3] = {&out.t, &out.d, &out.u};
                 value *sel[3];
                 unsigned n = 0;
                 for (unsigned x = 0; x < 3; ++x)
                     if (need >> x & 1) sel[n++] = v[x];
-                divide_by(c, cc->rec + uint64_t(cc->at++) * c.cp->lanes, gl, sel, n);
+                divide_by(c, cc->rec + uint64_t(cc->at++) * c.cp->vec_bytes, gl, sel, n);
             }
             c.restore(mk);
         }
@@ -1215,12 +1218,12 @@ void snode(ctx &c, const level *lv, unsigned l, uint64_t a, uint64_t b, unsigned
             if (nl >> x & 1) lp[x]->p = c.take(C.room[x]), lp[x]->n = c.e ? 0 : C.room[x];
             if (nr >> x & 1) rp[x]->p = c.take(C.room[x]), rp[x]->n = c.e ? 0 : C.room[x];
         }
-        limb *gl = cc ? c.take(C.room[1] + 2) : nullptr;   // g's limbs (g divides D_R)
+        limb *gl = cc ? c.take(C.room[1] + 2 + cancel_max_chunks) : nullptr;   // g's factors (g divides D_R)
         snode(c, lv, l + 1, a, m, nl, Lv, memo, cc);
         snode(c, lv, l + 1, m, b, nr, Rv, memo, cc);
         if (cc && c.e) {
             value *sel[2] = {&Lv.u, &Rv.d};
-            divide_by(c, cc->rec + uint64_t(cc->at++) * c.cp->lanes, gl, sel, 2);
+            divide_by(c, cc->rec + uint64_t(cc->at++) * c.cp->vec_bytes, gl, sel, 2);
         }
         merge(c, Lv, Rv, a, m, b, need, out, L.room, slots_at(c, C.room, C.room, L.merge), true);
         c.restore(mk);
@@ -1237,17 +1240,17 @@ void serial_root(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out)
     const bool on0 = c.cancel_on;
     cancel_feed *const feed0 = c.feed;
     uint8_t *const q0 = c.rows_q, *const r0 = c.rows_r;
-    uint16_t *const rec0 = c.rec;
+    uint8_t *const rec0 = c.rec;
     c.cancel_on = false, c.feed = nullptr;
     if (const uint64_t from = std::max(a, c.F.factored); c.cp && from < b) {
         const uint64_t rows = uint64_t(c.cp->rows) * c.cp->lanes;
         limb *fs = c.take(c.cp->feed_bytes / 8), *rq = c.take((rows + 7) / 8), *rr = c.take((rows + 7) / 8);
-        limb *rc = c.take((cancel_records(c.cp->rows, c.leaf) * c.cp->lanes * 2 + 7) / 8);
+        limb *rc = c.take((cancel_records(c.cp->rows, c.leaf) * c.cp->vec_bytes + 7) / 8);
         c.cancel_on = true;
         if (c.e) {
             c.feed = cancel_open(*c.cp, c.ct, from, fs);
             c.rows_q = reinterpret_cast<uint8_t *>(rq), c.rows_r = reinterpret_cast<uint8_t *>(rr);
-            c.rec = reinterpret_cast<uint16_t *>(rc);
+            c.rec = reinterpret_cast<uint8_t *>(rc);
         }
     }
     const bool replay = !c.e && (c.route == merge_route::automatic || c.route == merge_route::products);
@@ -1491,7 +1494,7 @@ void tree(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out) noexce
     const cancel_prog *const ct0 = c.ct;
     const bool by_rule = !c.opt.gcd_rule || series_exact_room(c.F, part::d, a, b) >= cancel_min_limbs;
     if (c.opt.gcd && c.opt.gcd < 32 && by_rule && !c.cp &&
-        cancel_query(c.F, std::max(a, c.F.factored), b, uint32_t(1) << c.opt.gcd, cpl)) {
+        cancel_query(c.F, std::max(a, c.F.factored), b, uint32_t(1) << c.opt.gcd, c.opt.gcd_vectors, cpl)) {
         limb *st = c.take(cpl.table_bytes / 8);
         c.ct = c.e ? cancel_prepare(cpl, st) : nullptr;
         c.cp = &cpl;
