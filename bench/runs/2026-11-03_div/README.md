@@ -117,7 +117,45 @@
 - 10^9 W16 新旧对比：e 2.435 / 2.436 对 2.445 / 2.441 s，π 9.99 / 10.06 对 10.00 / 9.97 s，都在噪声以内。
 - 撤掉，存成 `archive/fused-sums-2026-11-03`。
 
-## 5. 文件
+## 5. 共享谱扩到 common 配方的合并（主人："先做这部分"，不收）
+
+common 的合并 T = T_L·D_R + U_L·T_R、D = D_L·D_R、U = U_L·U_R 有两对共用操作数的乘积（D_R、U_L）。做法和 e 的一样：按合并程序找出两个乘积共用一个操作数的对，D 的房间放大到 T 的界，执行时只让长短相近（较短 ÷ 较长 ≥ 0.875）的对共享，按界的计划按层缓存。
+
+- **π 根本配不上对。**
+  - π 的 T_L 实际比 D_L 长 14 % 以上；
+  - U 约是 T 的 0.58（每项约 84 位对 127 位），短乘积会被放到长乘积的变换上；
+  - 一开始按界判断长短时没挡住，10^9 W16 的 π 慢了 2.7 %，帧 8.12 → 10.25 GB（U 的房间也放大了）。
+- **log 2、ζ(3)、Catalan 配得上 D_R 那一对。** 单核 3×10^7 位、同一个二进制、开关对比：
+
+  | 常数 | 不共享 | 共享 |
+  |---|---|---|
+  | ζ(3) | 5.261 s | 5.179 s |
+  | Catalan | 9.085 s | 9.063 s |
+  | log 2 | 2.601 s | 2.574 s |
+
+  但每次合并按界和按实际长度各规划一次，这份开销约 1.5 %（只规划不跑：Catalan 9.238 s）。
+- **最终版对只有 hyper 共享的引擎（单核）：**
+
+  | 常数 | 只有 hyper 共享 | 扩到 common |
+  |---|---|---|
+  | π | 1.649 s | 1.663 s |
+  | log 2 | 2.674 s | 2.666 s |
+  | ζ(3) | 5.288 s | 5.276 s |
+  | Catalan | 8.981 s | 9.112 s |
+  | e | 1.738 s | 1.741 s |
+
+  都在噪声以内或略慢。存成 `archive/common-shared-2026-11-03`。
+- e 能赚，是因为它的合并只有这两个乘积，而且 T_L 和 D_L 几乎一样长（0.96）。
+
+## 6. y-cruncher 做不做"三进两出"（主人："你可以看看 y-cruncher 有没有做这部分工作"）
+
+y-cruncher 的内部文档（[Large Multiplication](https://www.numberworld.org/y-cruncher/internals/multiplication.html)、[Inverse Square Root](https://www.numberworld.org/y-cruncher/internals/invsqrt.html)、[Hybrid NTT](https://www.numberworld.org/y-cruncher/internals/multiplication/hybrid-ntt.html)）：
+- 它做的是**变换复用**（v0.6.1 起的只做变换的接口）。A·B、A·C 共用 F(A)，"5 次变换（3 正 2 逆），省 1 次"。文档说它用在"大多数二进制分裂的递归、牛顿迭代和进制转换"。这就是我们 e 合并里的 D_R 共享。
+- 文档说长度不对等时会亏："If the transform lengths are too different, nothing will be gained. It may even backfire." 和 π 的结果一致。
+- 减少内存遍历的地方，文档写的是单个变换内部把几步合成一遍（原来给外存的 Swap Mode，现在也用来省内存访问）。没有提到把几个乘积放进同一趟遍历，也没有提到频域里的点积。
+- 结论：y-cruncher 没有公开做三进两出的融合 tile。加上它会增大 tile 的驻留集（多一份 Y 列和一份图像），按主人的判断不做。
+
+## 7. 文件
 
 - 探针（编到 `build/scratch/div`，用完删）：
   - `pfdiv.cpp`：除法各步，插桩的 fp.cpp；
