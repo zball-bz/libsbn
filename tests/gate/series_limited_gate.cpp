@@ -136,6 +136,16 @@ struct test_backend {
         CHECK(t.n <= B.items[r.id].room);
         B.scatter(B.items[r.id], t);
     }
+    static void compact(void *p, series_handle h, uint64_t keep) {
+        auto &B = of(p);
+        CHECK(h.id + 1 == B.items.size());
+        item &v = B.items[h.id];
+        std::vector<uint64_t> x = B.gather(v);
+        value t = B.view(x, v);
+        series_truncate(t, keep);
+        v.room = keep;
+        B.scatter(v, t);
+    }
     static void read(void *p, series_handle h, value &out) {
         auto &B = of(p);
         const item &v = B.items[h.id];
@@ -143,7 +153,7 @@ struct test_backend {
         std::copy(x.begin(), x.end(), out.p);
         out.n = v.n, out.e2 = v.e2, out.neg = v.neg;
     }
-    series_backend backend() { return {this, make, release, meta, node, mul, add, scale, window, truncate, assign, read}; }
+    series_backend backend() { return {this, make, release, meta, node, mul, add, scale, window, truncate, assign, compact, read}; }
 };
 
 int main() {

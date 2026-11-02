@@ -44,6 +44,8 @@ struct series_backend {
     void (*truncate)(void *ctx, series_handle v, uint64_t keep);
     // r = v's top keep limbs (a copy, the exponent adjusted; r's room at least keep; r and v distinct)
     void (*assign)(void *ctx, series_handle r, series_handle v, uint64_t keep);
+    // v (the last handle made) keeps its top keep limbs and its room shrinks to keep: the storage past it is free
+    void (*compact)(void *ctx, series_handle v, uint64_t keep);
     // v into caller storage (out.p with room)
     void (*read)(void *ctx, series_handle v, value &out);
 };

@@ -20,7 +20,7 @@ uint64_t tail_n(const series_facts &F, const uint64_t *cut, unsigned m, double b
 uint64_t tail_d(const series_facts &F, const uint64_t *cut, unsigned m, double bits, unsigned i) noexcept {
     return std::min(words(F, cut, m, bits, i), series_exact_room(F, part::d, cut[i], cut[m]));
 }
-// N's room: the last block's exact T, a merge's sum (w + 2 words of window, + 2) and its spare; D's: the last block's
+// N's room: the last block's exact T, a merge's sum (w + 3 limbs of window, + 2) and its spare; D's: the last block's
 // exact D and the kept words
 void rooms(const series_facts &F, const uint64_t *cut, unsigned m, double bits, uint64_t &nroom, uint64_t &droom) noexcept {
     nroom = series_exact_room(F, part::t, cut[m - 1], cut[m]), droom = series_exact_room(F, part::d, cut[m - 1], cut[m]);
@@ -80,8 +80,11 @@ void series_chain(const series_facts &F, const series_backend &B, const uint64_t
             if (mp.scaled) B.scale(X, r, int64_t(F.term.stride) * int64_t(hi - mid));
             return r;
         };
-        // the products that read the tail's D, then D: its truncated new value (the old one dead)
+        // the products that read the tail's D, then D: its truncated new value (the old one dead). N's first term is
+        // kept to its top w + 3 limbs at once (the window of the sum below keeps no more of it: its cut lies at most
+        // w + 2 words below the larger top), so its full product is gone before D's runs
         const series_handle p0 = product(oN.prod[0]);
+        B.compact(X, p0, w + 3);
         {
             const series_handle df = product(oD.prod[0]);
             B.assign(X, d, df, w);

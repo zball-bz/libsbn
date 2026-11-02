@@ -91,6 +91,16 @@ struct ctx {
     uint64_t room(part x, uint64_t a, uint64_t b) const noexcept { return series_exact_room(F, x, a, b); }
 };
 
+// r[0 .. rn) += b[0 .. bn) and -= (bn <= rn): the carry or borrow out (on the caller)
+limb add_short(limb *r, uint64_t rn, const limb *b, uint64_t bn) noexcept {
+    const limb c = core::add_n(r, r, b, bn);
+    return bn < rn ? core::add_1(r + bn, rn - bn, c) : c;
+}
+limb sub_short(limb *r, uint64_t rn, const limb *b, uint64_t bn) noexcept {
+    const limb c = core::sub_n(r, r, b, bn);
+    return bn < rn ? core::sub_1(r + bn, rn - bn, c) : c;
+}
+
 // r = x + y aligned by the exponents (r's room: max(x, y shifted) + 2 limbs); r overlaps neither. With an exec the
 // long passes (the shifted copy, the sum or difference) run on its team (plan/linear.hpp; the caller alone below
 // exec_copy_min limbs), the same results.
@@ -162,6 +172,59 @@ void add(value &r, const value &x, const value &y, const exec *e = nullptr) noex
 void copy(value &r, const value &x) noexcept {
     std::memcpy(r.p, x.p, x.n * 8);
     r.n = x.n, r.e2 = x.e2, r.neg = x.neg;
+}
+
+// r = r + y aligned by the exponents, in r's room (the sum's: max(r, y shifted onto the lower exponent) + 2 limbs, as
+// add's); y a temporary whose room holds y.n + 1 limbs, shifted in place (destroyed). A merge's sum without a second
+// temporary (bsplit.md 4.2's lifetimes: one product straight into the output, the other added into it). The shifts in
+// place on the caller; the sum or difference on e's team (plan/linear.hpp).
+void add_into(value &r, value &y, const exec *e) noexcept {
+    if (!y.n) return;
+    if (!r.n) {
+        copy(r, y);
+        return;
+    }
+    if (r.e2 > y.e2) {   // r up onto y's exponent: r[sw ..) = r << sb, from the top down; r[0 .. sw) = 0
+        const uint64_t s = uint64_t(r.e2 - y.e2), sw = s / 64, sb = s % 64, n = r.n;
+        if (sb) {
+            r.p[n + sw] = r.p[n - 1] >> (64 - sb);
+            for (uint64_t i = n; i-- > 1;) r.p[i + sw] = r.p[i] << sb | r.p[i - 1] >> (64 - sb);
+            r.p[sw] = r.p[0] << sb;
+        } else
+            std::memmove(r.p + sw, r.p, n * 8);
+        std::memset(r.p, 0, sw * 8);
+        r.n = n + sw + (sb ? 1 : 0), r.e2 = y.e2;
+        while (r.n && !r.p[r.n - 1]) --r.n;
+    }
+    // y onto r's exponent: at word sw, its bits shifted in place
+    const uint64_t s = uint64_t(y.e2 - r.e2), sw = s / 64, sb = s % 64;
+    uint64_t yn = y.n;
+    if (sb) {
+        limb c = 0;
+        for (uint64_t i = 0; i < yn; ++i) {
+            const limb v = y.p[i];
+            y.p[i] = v << sb | c;
+            c = v >> (64 - sb);
+        }
+        y.p[yn++] = c;
+    }
+    while (yn && !y.p[yn - 1]) --yn;
+    const uint64_t m = std::max(r.n, sw + yn);
+    for (uint64_t i = r.n; i < m; ++i) r.p[i] = 0;
+    if (r.neg == y.neg) {
+        const limb c = e ? plan::exec_add_on(*e, r.p + sw, m - sw, y.p, yn) : add_short(r.p + sw, m - sw, y.p, yn);
+        r.p[m] = c;
+        r.n = m + 1;
+    } else {   // |r| - |y| B^sw; below zero: its magnitude, y's sign
+        const limb b = e ? plan::exec_sub_on(*e, r.p + sw, m - sw, y.p, yn) : sub_short(r.p + sw, m - sw, y.p, yn);
+        if (b) {
+            for (uint64_t i = 0; i < m; ++i) r.p[i] = ~r.p[i];
+            core::add_1(r.p, m, 1);
+            r.neg = y.neg;
+        }
+        r.n = m;
+    }
+    trim(r);
 }
 
 // The constant of a product (odd part) as limbs into buf: returns the limbs
@@ -704,28 +767,25 @@ void merge(ctx &c, const node_value &L, const node_value &R, uint64_t a, uint64_
             if (mp.scaled && dst.n) dst.e2 += int64_t(c.F.term.stride) * int64_t(len_r);
         };
         const unsigned terms = (o.prod[0] >= 0) + (o.prod[1] >= 0) + (o.plus != operand::none);
+        if (!terms) continue;   // no such output (U of hyper and binary series: 1)
         if (terms == 1 && o.prod[0] >= 0) {
             product_into(o.prod[0], r, orooms[x]);
             continue;
         }
-        // a sum: the products into temporaries of their slots' padded shapes, then aligned
+        // a sum: the second term into the output (its product straight there, or the operand copied), the first
+        // product into a temporary of its slot's padded shape, then added into the output in place (the second
+        // temporary saved: lifetimes)
+        if (o.prod[1] >= 0) product_into(o.prod[1], r, orooms[x]);
+        else if (c.e) copy(r, operand_value(L, R, o.plus));
+        else r.n = operand_value(L, R, o.plus).n;
         const auto mk = c.save();
-        value p0{}, p1{};
+        value p0{};
         const plan::slot &s0 = S.s[o.prod[0]];
         const uint64_t r0 = uint64_t(s0.an) + s0.bn + 1;
         p0.p = c.take(r0);
         product_into(o.prod[0], p0, r0);
-        const value *second;
-        if (o.prod[1] >= 0) {
-            const plan::slot &s1 = S.s[o.prod[1]];
-            const uint64_t r1 = uint64_t(s1.an) + s1.bn + 1;
-            p1.p = c.take(r1);
-            product_into(o.prod[1], p1, r1);
-            second = &p1;
-        } else
-            second = &operand_value(L, R, o.plus);
-        if (c.e) add(r, p0, *second, c.e);
-        else r.n = std::max(p0.n, second->n) + 2;
+        if (c.e) add_into(r, p0, c.e);
+        else r.n = std::max(p0.n, r.n) + 2;
         SBN4_INVARIANT(!c.e || r.n <= orooms[x], "series: a sum within its room");
         c.restore(mk);
     }
@@ -1121,6 +1181,7 @@ void top(ctx &c, fork_plan &fp, int idx, node_value &out) noexcept {
 // The tree of [a, b) on c's width: its forks decided, the parts accounted (the account of a run's), then run or
 // accounted.
 void tree(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out) noexcept {
+    need &= c.F.kind == recipe::common ? need_t | need_d | need_u : need_t | need_d;   // the recipe's outputs (U = 1)
     fork_plan fp;
     int root = 0;
     const double est = best_ns(c, a, b, need, c.width, &fp, &root);
@@ -1253,11 +1314,26 @@ struct resident {
         else std::memcpy(o.p, v.p, v.n * 8);
         o.n = v.n, o.e2 = v.e2, o.neg = v.neg;
     }
+    static void compact(void *p, series_handle h, uint64_t keep) noexcept {
+        resident &x = of(p);
+        SBN4_INVARIANT(h.id + 1 == x.count, "series: the last handle made compacts");
+        slot &k = x.s[h.id];
+        value v = k.v;
+        if (x.c.e) {
+            series_truncate(v, keep);
+            std::memmove(k.base, v.p, v.n * 8);
+        }
+        limb *const base = k.base;
+        x.c.restore(k.mk);   // the room again from the same mark: the same base, keep limbs
+        k.base = x.c.take(keep), k.room = keep;
+        SBN4_INVARIANT(!x.c.e || k.base == base, "series: a compacted handle keeps its base");
+        k.v = x.c.e ? value{k.base, v.n, v.e2, v.neg, 0} : value{nullptr, std::min(v.n, keep), 0, 0, 0};
+    }
     static void read(void *p, series_handle h, value &out) noexcept {
         if (of(p).c.e) copy(out, of(p).s[h.id].v);
     }
     series_backend backend() noexcept {
-        return {this, make, release, meta, node, mul, add, scale, window, truncate, assign, read};
+        return {this, make, release, meta, node, mul, add, scale, window, truncate, assign, compact, read};
     }
 };
 
@@ -1347,6 +1423,7 @@ double series_product_ns(uint64_t an, uint64_t bn, unsigned threads) noexcept {
 double series_tree_ns(const series_facts &F, uint64_t a, uint64_t b, unsigned need, const series_tree &t,
                       unsigned threads) noexcept {
     const ctx c(F, t, nullptr, threads);
+    need &= F.kind == recipe::common ? need_t | need_d | need_u : need_t | need_d;
     return best_ns(c, a, b, need, c.width, nullptr, nullptr);
 }
 
