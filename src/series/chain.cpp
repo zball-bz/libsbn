@@ -70,7 +70,7 @@ void series_chain(const series_facts &F, const series_backend &B, const uint64_t
             const merge_output &mo = prog.out[x];
             auto product = [&](int8_t q, series_handle r) {
                 const merge_product &mp = prog.prod[q];
-                B.mul(X, r, op(mp.a), op(mp.b));
+                B.mul(X, r, op(mp.a), op(mp.b), bound(mp.a), bound(mp.b));
                 if (mp.scaled) B.scale(X, r, int64_t(F.term.stride) * int64_t(hi - mid));
             };
             if (mo.prod[1] < 0 && mo.plus == operand::none) {   // one product (D): exact, truncated

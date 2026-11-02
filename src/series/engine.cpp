@@ -5,9 +5,12 @@
 #include "api/mul.hpp"
 #include "common/check.hpp"
 #include "plan/linear.hpp"
+#include "plan/slot.hpp"
 #include "plan/ntt48.hpp"
 #include "plan/spectrum.hpp"
+#include "plan/tune.hpp"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace sbn4::series {
@@ -27,11 +30,19 @@ void trim(value &v) noexcept {
 struct ctx {
     const series_facts &F;
     merge_program prog;
+    series_tree opt;
+    const exec *e;          // nullptr: accounting only
+    const plan::tuning *tu;
+    plan::mul_rule rule;    // the products' (threads: the exec's team width)
     uint64_t leaf;
-    const exec *e;   // nullptr: accounting only
+    merge_route route;
+    unsigned width;         // rule.threads
     uint64_t at = 0, peak = 0;
-    unsigned width = 1;
-    merge_route route = merge_route::automatic;
+    uint64_t stack = 0;     // the account: the stack every team worker needs (the products', the fork parts')
+    ctx(const series_facts &f, const series_tree &o, const exec *ex, unsigned threads,
+        const plan::tuning &t = plan::default_tuning()) noexcept
+        : F(f), prog(merge_program_of(f.kind)), opt(o), e(ex), tu(&t), rule{&t, std::max(threads, 1u), false},
+          leaf(std::max<uint64_t>(o.leaf, 1)), route(o.route), width(std::max(threads, 1u)) {}
     void need_scratch(uint64_t bytes) noexcept { peak = std::max(peak, at + bytes); }   // a callee's own takes
     // an upper bound of one leaf's bits of any part at k <= kmax (the constants, the factors and a(k) at kmax): cheap
     uint64_t term_bits(uint64_t kmax) const noexcept {
@@ -66,27 +77,6 @@ struct ctx {
         at = k.at;
     }
     uint64_t room(part x, uint64_t a, uint64_t b) const noexcept { return series_exact_room(F, x, a, b); }
-
-    // r = x y (r's room at least x.n + y.n)
-    void mul(value &r, const value &x, const value &y) noexcept {
-        if (!e) {   // accounting: the product's quote at these sizes
-            if (x.n && y.n) {
-                plan::mul_plan mp{};
-                const uint64_t an = std::max(x.n, y.n), bn = std::min(x.n, y.n);
-                if (mul_query(an, bn, false, plan::mul_limits{0, width}, mp).ok()) peak = std::max(peak, at + mp.frame_bytes);
-            }
-            r.n = x.n + y.n;
-            return;
-        }
-        if (!x.n || !y.n) {
-            r.n = 0, r.neg = 0, r.e2 = 0;
-            return;
-        }
-        const status s = sbn4::mul(*e, r.p, x.p, x.n, y.p, y.n);
-        SBN4_INVARIANT(s.ok(), "series: a product within its quoted frame");
-        r.n = x.n + y.n, r.e2 = x.e2 + y.e2, r.neg = x.neg ^ y.neg;
-        trim(r);
-    }
 };
 
 // r = x + y aligned by the exponents (r's room: max(x, y shifted) + 2 limbs); r overlaps neither. With an exec the
@@ -254,6 +244,56 @@ const value &operand_value(const node_value &L, const node_value &R, operand o) 
         case operand::rd: return R.d;
         default: return R.u;
     }
+}
+
+// ------------------------------------------------------------------------------------- products at slots
+
+// The slots of a merge's products (program order): each product's shape bound is its operands' rooms.
+struct merge_slots {
+    plan::slot s[4];
+};
+uint64_t operand_room(operand o, const uint64_t *lr, const uint64_t *rr) noexcept {
+    const unsigned i = unsigned(o);
+    return i < 3 ? lr[i] : rr[i - 3];
+}
+merge_slots slots_of(const ctx &c, const uint64_t *lr, const uint64_t *rr) noexcept {
+    merge_slots m{};
+    for (unsigned q = 0; q < c.prog.nprod; ++q) {
+        const merge_product &mp = c.prog.prod[q];
+        m.s[q] = plan::slot_of(operand_room(mp.a, lr, rr), operand_room(mp.b, lr, rr), c.rule);
+    }
+    return m;
+}
+
+// dst = x y at a product site of slot s: x and y within its shape (x's room from x.p at least s.an limbs, y's s.bn: a
+// product run at the shape zeroes their tops), dst's room dst_room limbs (at least x.n + y.n). Where the product runs at
+// the slot's shape and dst cannot hold s.an + s.bn limbs, it goes through a temporary of that size (the account
+// takes it there).
+void product(ctx &c, value &dst, uint64_t dst_room, const value &x, const value &y, const plan::slot &s) noexcept {
+    const uint64_t padded = uint64_t(s.an) + s.bn;
+    if (!c.e) {
+        c.need_scratch(plan::slot_room_bytes(s) + (dst_room < padded ? align64(padded * 8) : 0));
+        c.stack = std::max(c.stack, s.need.stack);
+        dst.n = x.n + y.n;
+        return;
+    }
+    if (!x.n || !y.n) {
+        dst.n = 0, dst.neg = 0, dst.e2 = 0;
+        return;
+    }
+    SBN4_INVARIANT(x.n <= s.an && y.n <= s.bn && x.n + y.n <= dst_room, "series: a product within its slot and room");
+    if (x.n <= 8 && y.n <= 8) plan::mul_by_rule(*c.e, dst.p, x.p, x.n, y.p, y.n, false, c.rule);   // inline, no frame
+    else if (dst_room >= padded || plan::slot_runs_as_is(*c.e, x.n, y.n, s, c.rule))
+        plan::slot_product_in_rooms(*c.e, dst.p, x.p, x.n, y.p, y.n, s, c.rule);
+    else {
+        const auto mk = c.save();
+        limb *t = c.take(padded);
+        plan::slot_product_in_rooms(*c.e, t, x.p, x.n, y.p, y.n, s, c.rule);
+        std::memcpy(dst.p, t, (x.n + y.n) * 8);
+        c.restore(mk);
+    }
+    dst.n = x.n + y.n, dst.e2 = x.e2 + y.e2, dst.neg = x.neg ^ y.neg;
+    trim(dst);
 }
 
 // ------------------------------------------------------------------ merges on one transform (shared spectra, dots)
@@ -588,10 +628,10 @@ bool merge_fused(ctx &c, const node_value &L, const node_value &R, uint64_t a, u
     return true;
 }
 
-// out (need) = L o R for L = [a, mid), R = [mid, b)
+// out (need) = L o R for L = [a, mid), R = [mid, b): out's rooms orooms (limbs), the products at the slots S
 // fused: may run on one transform (a leaf batch's merges, one-term right children, never do: by structure, not size)
 void merge(ctx &c, const node_value &L, const node_value &R, uint64_t a, uint64_t mid, uint64_t b, unsigned need,
-           node_value &out, bool fused = true) noexcept {
+           node_value &out, const uint64_t *orooms, const merge_slots &S, bool fused = true) noexcept {
     const merge_program &m = c.prog;
     const uint64_t len_r = b - mid;
     if (!fused) {
@@ -608,58 +648,53 @@ void merge(ctx &c, const node_value &L, const node_value &R, uint64_t a, uint64_
         if (!(need >> x & 1)) continue;
         const merge_output &o = m.out[x];
         value &r = *outs[x];
-        auto product_into = [&](int8_t q, value &dst) {
+        auto product_into = [&](int8_t q, value &dst, uint64_t room) {
             const merge_product &mp = m.prod[q];
-            c.mul(dst, operand_value(L, R, mp.a), operand_value(L, R, mp.b));
+            product(c, dst, room, operand_value(L, R, mp.a), operand_value(L, R, mp.b), S.s[q]);
             if (mp.scaled && dst.n) dst.e2 += int64_t(c.F.term.stride) * int64_t(len_r);
         };
         const unsigned terms = (o.prod[0] >= 0) + (o.prod[1] >= 0) + (o.plus != operand::none);
         if (terms == 1 && o.prod[0] >= 0) {
-            product_into(o.prod[0], r);
+            product_into(o.prod[0], r, orooms[x]);
             continue;
         }
-        // a sum: the products into temporaries, then aligned
+        // a sum: the products into temporaries of their slots' padded shapes, then aligned
         const auto mk = c.save();
         value p0{}, p1{};
-        const value &a0 = operand_value(L, R, m.prod[o.prod[0]].a), &b0 = operand_value(L, R, m.prod[o.prod[0]].b);
-        p0.p = c.take(a0.n + b0.n + 1);
-        product_into(o.prod[0], p0);
+        const plan::slot &s0 = S.s[o.prod[0]];
+        const uint64_t r0 = uint64_t(s0.an) + s0.bn + 1;
+        p0.p = c.take(r0);
+        product_into(o.prod[0], p0, r0);
         const value *second;
         if (o.prod[1] >= 0) {
-            const value &a1 = operand_value(L, R, m.prod[o.prod[1]].a), &b1 = operand_value(L, R, m.prod[o.prod[1]].b);
-            p1.p = c.take(a1.n + b1.n + 1);
-            product_into(o.prod[1], p1);
+            const plan::slot &s1 = S.s[o.prod[1]];
+            const uint64_t r1 = uint64_t(s1.an) + s1.bn + 1;
+            p1.p = c.take(r1);
+            product_into(o.prod[1], p1, r1);
             second = &p1;
         } else
             second = &operand_value(L, R, o.plus);
         if (c.e) add(r, p0, *second, c.e);
         else r.n = std::max(p0.n, second->n) + 2;
+        SBN4_INVARIANT(!c.e || r.n <= orooms[x], "series: a sum within its room");
         c.restore(mk);
     }
 }
 
-value room_value(ctx &c, part x, uint64_t a, uint64_t b) noexcept {
-    value v{};
-    const uint64_t n = c.room(x, a, b);
-    v.p = c.take(n);
-    v.n = n;   // accounting: the capacity
-    return v;
-}
-
-void node(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out) noexcept;
-
-// [a, b) term by term: the first term's leaf, then merges with one-term right children (every leaf part computed, the
-// intermediate nodes complete: a chain of left children needs them all; the last merge only what `need` asks)
-void batch(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out) noexcept {
+// [a, b) term by term (b - a <= leaf): the first term's leaf, then merges with one-term right children (every leaf part
+// computed, the intermediate nodes complete: a chain of left children needs them all; the last merge only what `need`
+// asks). rooms: the node's (its level's: the accumulators' too), S: the merges' slots (an accumulator times one leaf).
+void batch(ctx &c, const uint64_t *rooms, const merge_slots &S, uint64_t a, uint64_t b, unsigned need,
+           node_value &out) noexcept {
     const series_term &t = c.F.term;
     const uint64_t lr = leaf_room(c.F);
     const unsigned full = c.F.kind == recipe::common ? need_t | need_d | need_u : need_t | need_d;
+    const uint64_t accr[3] = {rooms[0], rooms[1], c.F.kind == recipe::common ? rooms[2] : lr};
     const auto mk = c.save();
     node_value acc[2], one{};
     for (node_value &v : acc) {
-        v.t = room_value(c, part::t, a, b), v.d = room_value(c, part::d, a, b);
-        v.u = c.F.kind == recipe::common ? room_value(c, part::u, a, b) : value{};
-        if (c.F.kind != recipe::common) v.u.p = c.take(lr);
+        v.t.p = c.take(accr[0]), v.d.p = c.take(accr[1]), v.u.p = c.take(accr[2]);
+        if (!c.e) v.t.n = accr[0], v.d.n = accr[1], v.u.n = accr[2];
     }
     one.t.p = c.take(lr), one.d.p = c.take(lr), one.u.p = c.take(lr);
     auto leaf_of = [&](uint64_t k, node_value &v) {
@@ -685,11 +720,10 @@ void batch(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out) noexc
     };
     leaf_of(a, one);   // in the leaf rooms (a 128-bit factor needs their slack), then into the accumulator
     if (c.e) copy(acc[0].t, one.t), copy(acc[0].d, one.d), copy(acc[0].u, one.u);
-    else acc[0].t.n = acc[0].d.n = acc[0].u.n = lr / 2;
     unsigned cur = 0;
     for (uint64_t k = a + 1; k < b; ++k) {
         leaf_of(k, one);
-        merge(c, acc[cur], one, a, k, k + 1, k + 1 == b ? need : full, acc[cur ^ 1], false);
+        merge(c, acc[cur], one, a, k, k + 1, k + 1 == b ? need : full, acc[cur ^ 1], accr, S, false);
         cur ^= 1;
     }
     if (c.e)
@@ -702,24 +736,312 @@ void batch(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out) noexc
     c.restore(mk);
 }
 
-void node(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out) noexcept {
-    if (b - a <= c.leaf) {
-        batch(c, a, b, need, out);
-        return;
+// ------------------------------------------------------------------------------------- serial subtrees
+
+// A serial subtree [a, b) halves at the term midpoint, so its level l has nodes of floor(len / 2^l) and
+// ceil(len / 2^l) terms only; one bound per level serves them all (bsplit.md 3.5, libsbn v3's stage shape per depth).
+// A level's rooms bound every node there: series_bits grows with the node's position and length (every factor and |a|
+// grow with k), so the rightmost node of the longer length bounds the others' bits; the node holding the explicit first
+// leaf (the leftmost, at begin) separately; the mantissa's exponent of two at least series_twos_min of the shorter
+// length (exact series_exact_room for the root). The products' slots per level from those rooms.
+constexpr unsigned max_levels = 64;
+struct level {
+    uint64_t room[3];
+    plan::mul_need merge[4];   // the needs of its merges' products (their shapes: the next level's rooms)
+    plan::mul_need leaf[4];    // of its leaf batches' (an accumulator in this level's rooms times one leaf)
+    uint64_t hi;               // the longer of its two lengths
+    uint8_t merges, batches;   // nodes of more than `leaf` terms here; of at most `leaf`
+};
+uint64_t level_room(const ctx &c, part x, uint64_t a, uint64_t b, uint64_t hi, uint64_t lo, bool root) noexcept {
+    if (x == part::u && c.F.kind != recipe::common) return 1;   // unused (U = 1)
+    if (root) return series_exact_room(c.F, x, a, b);
+    uint64_t bits = series_bits(c.F, x, b - hi, b);
+    const bool first = c.F.term.first.present && a == c.F.term.begin;
+    if (first) bits = std::max(bits, series_bits(c.F, x, a, a + hi));
+    const uint64_t tw = std::min(bits, series_twos_min(c.F, x, first ? lo - 1 : lo));
+    return (bits - tw) / 64 + 4;
+}
+merge_slots slots_at(const ctx &c, const uint64_t *lr, const uint64_t *rr, const plan::mul_need *need) noexcept {
+    merge_slots m{};
+    for (unsigned q = 0; q < c.prog.nprod; ++q) {
+        const merge_product &mp = c.prog.prod[q];
+        m.s[q].an = operand_room(mp.a, lr, rr), m.s[q].bn = operand_room(mp.b, lr, rr), m.s[q].need = need[q];
     }
-    const uint64_t m = a + (b - a) / 2;
+    return m;
+}
+uint64_t level_lo(uint64_t len, unsigned l) noexcept { return std::max<uint64_t>(len >> l, 1); }
+uint64_t level_hi(uint64_t len, unsigned l) noexcept { return (len >> l) + ((len & ((uint64_t(1) << l) - 1)) != 0); }
+// the batch's operand rooms: the accumulator's (non-common U a leaf's), one leaf's
+void batch_rooms(const ctx &c, const uint64_t *room, uint64_t *accr, uint64_t *oner) noexcept {
+    const uint64_t lr = leaf_room(c.F);
+    accr[0] = room[0], accr[1] = room[1], accr[2] = c.F.kind == recipe::common ? room[2] : lr;
+    oner[0] = oner[1] = oner[2] = lr;
+}
+unsigned levels_of(const ctx &c, uint64_t a, uint64_t b, level *lv, bool slots) noexcept {
+    const uint64_t len = b - a;
+    unsigned n = 0;
+    for (;;) {
+        level &L = lv[n];
+        const uint64_t hi = level_hi(len, n), lo = level_lo(len, n);
+        for (unsigned x = 0; x < 3; ++x) L.room[x] = level_room(c, part(x), a, b, hi, lo, n == 0);
+        L.hi = hi, L.merges = hi > c.leaf, L.batches = lo <= c.leaf;
+        ++n;
+        if (!L.merges) break;
+        SBN4_INVARIANT(n < max_levels, "series: a serial subtree's levels");
+    }
+    if (slots)
+        for (unsigned l = 0; l < n; ++l) {
+            level &L = lv[l];
+            if (L.merges) {
+                const merge_slots m = slots_of(c, lv[l + 1].room, lv[l + 1].room);
+                for (unsigned q = 0; q < 4; ++q) L.merge[q] = m.s[q].need;
+            }
+            if (L.batches) {
+                uint64_t accr[3], oner[3];
+                batch_rooms(c, L.room, accr, oner);
+                const merge_slots m = slots_of(c, accr, oner);
+                for (unsigned q = 0; q < 4; ++q) L.leaf[q] = m.s[q].need;
+            }
+        }
+    return n;
+}
+
+// The account visits one node per (level, need, length) and replays the rest: a node's subtree is a function of its
+// length, and every node of a level takes the same (its rooms, its children's, its products' slots: all its level's).
+// The fused routes size their transforms by each merge's own bounds, so with a forced one the account visits every
+// node.
+void snode(ctx &c, const level *lv, unsigned l, uint64_t a, uint64_t b, unsigned need, node_value &out,
+           uint64_t *memo) noexcept {
+    const level &L = lv[l];
+    const bool leafy = b - a <= c.leaf;
+    uint64_t *k = nullptr, at0 = 0, peak0 = 0;
+    if (memo) {
+        k = &memo[(uint64_t(l) * 8 + need) * 2 + (b - a == L.hi)];
+        if (*k != UINT64_MAX) {
+            c.peak = std::max(c.peak, c.at + *k);
+            return;
+        }
+        at0 = c.at, peak0 = c.peak, c.peak = c.at;
+    }
+    if (leafy) {
+        uint64_t accr[3], oner[3];
+        batch_rooms(c, L.room, accr, oner);
+        batch(c, L.room, slots_at(c, accr, oner, L.leaf), a, b, need, out);
+    } else {
+        const uint64_t m = a + (b - a) / 2;
+        const unsigned nl = child_need(c.prog, need, false), nr = child_need(c.prog, need, true);
+        const level &C = lv[l + 1];
+        const auto mk = c.save();
+        node_value Lv{}, Rv{};
+        value *lp[3] = {&Lv.t, &Lv.d, &Lv.u}, *rp[3] = {&Rv.t, &Rv.d, &Rv.u};
+        for (unsigned x = 0; x < 3; ++x) {
+            if (nl >> x & 1) lp[x]->p = c.take(C.room[x]), lp[x]->n = c.e ? 0 : C.room[x];
+            if (nr >> x & 1) rp[x]->p = c.take(C.room[x]), rp[x]->n = c.e ? 0 : C.room[x];
+        }
+        snode(c, lv, l + 1, a, m, nl, Lv, memo);
+        snode(c, lv, l + 1, m, b, nr, Rv, memo);
+        merge(c, Lv, Rv, a, m, b, need, out, L.room, slots_at(c, C.room, C.room, L.merge), true);
+        c.restore(mk);
+    }
+    if (memo) *k = c.peak - at0, c.peak = std::max(peak0, c.peak);
+}
+
+void serial_root(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out) noexcept {
+    level lv[max_levels];
+    levels_of(c, a, b, lv, true);
+    const bool replay = !c.e && (c.route == merge_route::automatic || c.route == merge_route::products);
+    if (!replay) return snode(c, lv, 0, a, b, need, out, nullptr);
+    uint64_t memo[max_levels * 16];
+    std::fill(memo, memo + max_levels * 16, UINT64_MAX);
+    snode(c, lv, 0, a, b, need, out, memo);
+}
+
+// ------------------------------------------------------------------------------------- the cost estimate
+
+// A product's time (ns) on up to `threads` ranks: the tuning's measured route by the total at the width the rule
+// takes (tuning::bcost.total serial, bcost_w[class].total on a team: lines per 1/8 octave, timed at an = 3 bn), an
+// unbalanced shape as chunks of 3 bn x bn; below the measured totals (3 tune_bcost_bn_lo) quadratic from there, above
+// the last measured piece (the tuner's cost_an) n log n from there. Choices only (bsplit.md 3.2).
+double line_at(const plan::key_table<uint32_t, plan::cost_line> &t, uint64_t T) noexcept {
+    const plan::cost_line &l = plan::query(t, T);
+    return double(l.base) + double(l.per_limb) * double(T);
+}
+double product_ns(const ctx &c, uint64_t an, uint64_t bn, unsigned threads) noexcept {
+    if (!an || !bn) return 0;
+    if (an < bn) std::swap(an, bn);
+    if (an > 3 * bn) return double((an + 3 * bn - 1) / (3 * bn)) * product_ns(c, 3 * bn, bn, threads);
+    const uint64_t T = an + bn;
+    const unsigned w = plan::team_width_for(T, threads);
+    const plan::tuning &tu = *c.tu;
+    const auto *tab = &tu.bcost.total;
+    const unsigned wc = threads > 8 && T >= plan::ntt48_team_handover(threads, false) ? 16 : w;
+    if (wc > 1 && tu.bcost_w[plan::unbal_width_index(wc)].total.count) tab = &tu.bcost_w[plan::unbal_width_index(wc)].total;
+    if (!tab->count) return 0.4 * double(T) * std::log2(double(T));
+    constexpr uint64_t lo = 3 * plan::tune_bcost_bn_lo;
+    if (T < lo) return std::max(line_at(*tab, lo), 1.0) * double(T) * double(T) / double(lo * lo);
+    const uint64_t hi = tab->count >= 2 ? tab->key[tab->count - 2] : lo;   // the last finite key
+    if (T > hi && hi > lo)
+        return line_at(*tab, hi) * double(T) / double(hi) * std::log2(double(T)) / std::log2(double(hi));
+    return std::max(line_at(*tab, T), 1.0);
+}
+// the sums' and copies' passes: about 0.5 ns a limb on one rank, on up to exec_copy_width from exec_copy_min
+double pass_ns(uint64_t limbs, unsigned threads) noexcept {
+    const unsigned w = limbs >= exec_copy_min ? std::min(threads, exec_copy_width) : 1;
+    return 0.5 * double(limbs) / double(w);
+}
+// a merge's products and sums at children's rooms lr, rr
+double merge_ns(const ctx &c, const uint64_t *lr, const uint64_t *rr, unsigned need, unsigned threads) noexcept {
+    double ns = 0;
+    for (unsigned x = 0; x < 3; ++x) {
+        if (!(need >> x & 1)) continue;
+        const merge_output &o = c.prog.out[x];
+        uint64_t sum = 0;
+        for (int8_t q : o.prod)
+            if (q >= 0) {
+                const merge_product &mp = c.prog.prod[q];
+                const uint64_t an = operand_room(mp.a, lr, rr), bn = operand_room(mp.b, lr, rr);
+                ns += product_ns(c, an, bn, threads), sum = std::max(sum, an + bn);
+            }
+        if (o.prod[1] >= 0 || o.plus != operand::none) ns += pass_ns(2 * sum, threads);
+    }
+    return ns;
+}
+// a serial subtree on `threads` ranks: per level its merges (its nodes of more than leaf terms) at the next level's
+// rooms, its leaf batches' merges (a batch of L terms: L - 1) at about half the level's rooms times one leaf. A level
+// has nodes of two consecutive lengths at most (the halves of k and k + 1 are k / 2 or k / 2 + 1 rounded).
+double serial_ns(const ctx &c, uint64_t a, uint64_t b, unsigned need, unsigned threads) noexcept {
+    level lv[max_levels];
+    const unsigned n = levels_of(c, a, b, lv, false);
+    const uint64_t lr = leaf_room(c.F);
+    uint64_t len[2] = {b - a, 0}, cnt[2] = {1, 0};   // the level's lengths and their node counts
+    double ns = 0;
+    for (unsigned l = 0; l < n; ++l) {
+        uint64_t merges = 0, batch_merges = 0, nlen[2] = {0, 0}, ncnt[2] = {0, 0};
+        for (unsigned i = 0; i < 2; ++i) {
+            if (!cnt[i]) continue;
+            if (len[i] <= c.leaf) {
+                batch_merges += cnt[i] * (len[i] - 1);
+                continue;
+            }
+            merges += cnt[i];
+            for (const uint64_t h : {len[i] / 2, len[i] - len[i] / 2}) {   // the children
+                unsigned j = 0;
+                while (j < 2 && ncnt[j] && nlen[j] != h) ++j;
+                SBN4_INVARIANT(j < 2, "series: two lengths a level");
+                nlen[j] = h, ncnt[j] += cnt[i];
+            }
+        }
+        const unsigned nd = l == 0 ? need : need_t | need_d | need_u;
+        if (merges && l + 1 < n) ns += double(merges) * merge_ns(c, lv[l + 1].room, lv[l + 1].room, nd, threads);
+        if (batch_merges) {
+            uint64_t half[3], one[3];
+            for (unsigned x = 0; x < 3; ++x) half[x] = lv[l].room[x] / 2 + 1, one[x] = lr / 2;
+            ns += double(batch_merges) * merge_ns(c, half, one, need_t | need_d | need_u, 1);
+        }
+        len[0] = nlen[0], len[1] = nlen[1], cnt[0] = ncnt[0], cnt[1] = ncnt[1];
+    }
+    return ns;
+}
+
+// ------------------------------------------------------------------------------------- top nodes and forks
+
+// A fork's own cost (two regions on the team, the parts' accounts) and the least serial cost worth a fork.
+constexpr double fork_ns = 20000, fork_min_ns = 200000;
+// The stack a fork part's leader runs on (a worker's): the recursion, the level tables, the products' leader code.
+constexpr uint64_t part_stack = 128 << 10;
+
+// The cut of [a, b) for a fork of parts in the ratio theta : 1 - theta (bsplit.md 3.5)
+uint64_t split_point(const ctx &c, uint64_t a, uint64_t b, double theta) noexcept {
+    if (c.opt.split == tree_split::midpoint) return a + uint64_t(double(b - a) * theta);
+    auto mass = [&](uint64_t x, uint64_t y) {
+        double s = double(series_bits(c.F, part::t, x, y)) + double(series_bits(c.F, part::d, x, y));
+        if (c.F.kind == recipe::common) s += double(series_bits(c.F, part::u, x, y));
+        return s;
+    };
+    const double target = theta * mass(a, b);
+    uint64_t lo = a + 1, hi = b - 1;   // the least m with mass(a, m) >= target
+    while (lo < hi) {
+        const uint64_t m = lo + (hi - lo) / 2;
+        if (mass(a, m) >= target) hi = m;
+        else lo = m + 1;
+    }
+    return lo;
+}
+
+struct top_choice {
+    bool fork = false;
+    uint64_t mid = 0;
+    unsigned w0 = 0;
+};
+// The least estimate of [a, b) on `threads` ranks over the serial subtree and the forks (each part again either);
+// the choice at this node into *out.
+double best_ns(const ctx &c, uint64_t a, uint64_t b, unsigned need, unsigned threads, top_choice *out) noexcept {
+    const double ser = serial_ns(c, a, b, need, threads);
+    if (out) *out = {};
+    if (!c.opt.forks || threads < 2 || b - a < 4 * c.leaf || ser < fork_min_ns) return ser;
+    const unsigned w0 = threads / 2, w1 = threads - w0;
+    const uint64_t m = split_point(c, a, b, double(w0) / double(threads));
+    if (m <= a || m >= b) return ser;
     const unsigned nl = child_need(c.prog, need, false), nr = child_need(c.prog, need, true);
+    uint64_t lr[3], rr[3];
+    for (unsigned x = 0; x < 3; ++x) lr[x] = level_room(c, part(x), a, m, 0, 0, true), rr[x] = level_room(c, part(x), m, b, 0, 0, true);
+    const double f = merge_ns(c, lr, rr, need, threads) + fork_ns +
+                     std::max(best_ns(c, a, m, nl, w0, nullptr), best_ns(c, m, b, nr, w1, nullptr));
+    if (f >= ser) return ser;
+    if (out) *out = {true, m, w0};
+    return f;
+}
+
+void top(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out) noexcept;
+
+struct fork_job {
+    const ctx *parent;
+    uint64_t a, m, b;
+    unsigned need[2];
+    node_value *out[2];
+};
+void fork_part(void *p, unsigned part, const exec &pe) {
+    const fork_job &j = *static_cast<const fork_job *>(p);
+    const ctx &P = *j.parent;
+    ctx c(P.F, P.opt, &pe, pe.team.t ? pe.team.width : 1, *P.tu);
+    top(c, part ? j.m : j.a, part ? j.b : j.m, j.need[part], *j.out[part]);
+}
+
+// A top node (out's rooms: series_exact_room): a serial subtree, or a fork: the two children at once on parts of the
+// team (exec_fork; each part's frame its own account), then the merge on the whole of it.
+void top(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out) noexcept {
+    top_choice ch;
+    best_ns(c, a, b, need, c.width, &ch);
+    if (!ch.fork) return serial_root(c, a, b, need, out);
+    const uint64_t m = ch.mid;
+    const unsigned w0 = ch.w0, w1 = c.width - w0;
+    const unsigned nl = child_need(c.prog, need, false), nr = child_need(c.prog, need, true);
+    uint64_t lr[3], rr[3], orr[3];
+    for (unsigned x = 0; x < 3; ++x)
+        lr[x] = level_room(c, part(x), a, m, 0, 0, true), rr[x] = level_room(c, part(x), m, b, 0, 0, true),
+        orr[x] = level_room(c, part(x), a, b, 0, 0, true);
     const auto mk = c.save();
     node_value L{}, R{};
-    if (nl & need_t) L.t = room_value(c, part::t, a, m);
-    if (nl & need_d) L.d = room_value(c, part::d, a, m);
-    if (nl & need_u) L.u = room_value(c, part::u, a, m);
-    if (nr & need_t) R.t = room_value(c, part::t, m, b);
-    if (nr & need_d) R.d = room_value(c, part::d, m, b);
-    if (nr & need_u) R.u = room_value(c, part::u, m, b);
-    node(c, a, m, nl, L);
-    node(c, m, b, nr, R);
-    merge(c, L, R, a, m, b, need, out);
+    value *lp[3] = {&L.t, &L.d, &L.u}, *rp[3] = {&R.t, &R.d, &R.u};
+    for (unsigned x = 0; x < 3; ++x) {
+        if (nl >> x & 1) lp[x]->p = c.take(lr[x]), lp[x]->n = c.e ? 0 : lr[x];
+        if (nr >> x & 1) rp[x]->p = c.take(rr[x]), rp[x]->n = c.e ? 0 : rr[x];
+    }
+    // the parts' quotes: an account of each on its width
+    ctx c0(c.F, c.opt, nullptr, w0, *c.tu), c1(c.F, c.opt, nullptr, w1, *c.tu);
+    {
+        node_value t0{}, t1{};
+        top(c0, a, m, nl, t0);
+        top(c1, m, b, nr, t1);
+    }
+    const uint64_t b0 = c0.peak + 64, b1 = c1.peak + 64;
+    c.stack = std::max({c.stack, c0.stack, c1.stack, part_stack});
+    if (!c.e) c.need_scratch(b0 + b1 + 128);
+    else {
+        fork_job j{&c, a, m, b, {nl, nr}, {&L, &R}};
+        exec_fork(*c.e, w0, b0, b1, fork_part, &j);
+    }
+    merge(c, L, R, a, m, b, need, out, orr, slots_of(c, lr, rr), true);
     c.restore(mk);
 }
 
@@ -786,7 +1108,7 @@ struct resident {
         if (need & need_t) nv.t = r.fresh(t);
         if (need & need_d) nv.d = r.fresh(d);
         if (need & need_u) nv.u = r.fresh(u);
-        sbn4::series::node(r.c, a, b, need, nv);
+        top(r.c, a, b, need, nv);
         if (!r.c.e) {   // the account: the bounds
             if (need & need_t) nv.t.n = r.s[t.id].room;
             if (need & need_d) nv.d.n = r.s[d.id].room;
@@ -796,10 +1118,16 @@ struct resident {
         if (need & need_d) r.s[d.id].v = nv.d;
         if (need & need_u) r.s[u.id].v = nv.u;
     }
-    static void mul(void *p, series_handle out, series_handle x, series_handle y) noexcept {
+    // the product at the slot of the generic code's bounds xb, yb (the operands' rooms from their windows hold them)
+    static void mul(void *p, series_handle out, series_handle x, series_handle y, uint64_t xb, uint64_t yb) noexcept {
         resident &r = of(p);
         const value a = r.s[x.id].v, b = r.s[y.id].v;
-        r.c.mul(r.fresh(out), a, b);
+        if (r.c.e)
+            SBN4_INVARIANT(a.n <= xb && b.n <= yb && r.s[x.id].base + r.s[x.id].room >= a.p + xb &&
+                               r.s[y.id].base + r.s[y.id].room >= b.p + yb,
+                           "series: a product's operands within their bounds and rooms");
+        const plan::slot sl = plan::slot_of(xb, yb, r.c.rule);
+        product(r.c, r.fresh(out), r.s[out.id].room, a, b, sl);
     }
     static void add(void *p, series_handle out, series_handle x, series_handle y) noexcept {
         resident &r = of(p);
@@ -866,19 +1194,18 @@ void series_value_add(value &r, const value &x, const value &y) noexcept { add(r
 void series_window(value &v, int64_t cut) noexcept { window_from(v, cut); }
 int64_t series_top(const value &v) noexcept { return v.n ? top_bit(v) : 0; }
 
-uint64_t series_limited_bytes(const series_facts &F, const uint64_t *cut, unsigned m, double bits, uint64_t leaf,
-                              unsigned width) noexcept {
-    ctx c{F, merge_program_of(F.kind), std::max<uint64_t>(leaf, 1), nullptr};
-    c.width = std::max(width, 1u);
+uint64_t series_limited_bytes(const series_facts &F, const uint64_t *cut, unsigned m, double bits, const series_tree &t,
+                              unsigned threads, uint64_t *worker_stack) noexcept {
+    ctx c(F, t, nullptr, threads);
     node_value out{};
     chain(c, cut, m, bits, out);
+    if (worker_stack) *worker_stack = c.stack;
     return c.peak + 64;
 }
 
-void series_limited(const series_facts &F, const uint64_t *cut, unsigned m, double bits, uint64_t leaf, const exec &e,
-                    node_value &out) noexcept {
-    ctx c{F, merge_program_of(F.kind), std::max<uint64_t>(leaf, 1), &e};
-    c.width = e.team.t ? e.team.width : 1;
+void series_limited(const series_facts &F, const uint64_t *cut, unsigned m, double bits, const series_tree &t,
+                    const exec &e, node_value &out) noexcept {
+    ctx c(F, t, &e, e.team.t ? e.team.width : 1);
     frame_scope scope(e.stack);
     chain(c, cut, m, bits, out);
 }
@@ -887,21 +1214,26 @@ uint64_t series_exact_room(const series_facts &F, part x, uint64_t a, uint64_t b
     return (series_bits(F, x, a, b) - series_twos(F, x, a, b)) / 64 + 4;
 }
 
-uint64_t series_exact_bytes(const series_facts &F, uint64_t a, uint64_t b, unsigned need, uint64_t leaf,
-                            unsigned width, merge_route route) noexcept {
-    ctx c{F, merge_program_of(F.kind), std::max<uint64_t>(leaf, 1), nullptr};
-    c.width = std::max(width, 1u), c.route = route;
+uint64_t series_exact_bytes(const series_facts &F, uint64_t a, uint64_t b, unsigned need, const series_tree &t,
+                            unsigned threads, uint64_t *worker_stack) noexcept {
+    ctx c(F, t, nullptr, threads);
     node_value out{};
-    node(c, a, b, need, out);
+    top(c, a, b, need, out);
+    if (worker_stack) *worker_stack = c.stack;
     return c.peak + 64;
 }
 
-void series_exact(const series_facts &F, uint64_t a, uint64_t b, unsigned need, uint64_t leaf, const exec &e,
-                  node_value &out, merge_route route) noexcept {
-    ctx c{F, merge_program_of(F.kind), std::max<uint64_t>(leaf, 1), &e};
-    c.width = e.team.t ? e.team.width : 1, c.route = route;
+void series_exact(const series_facts &F, uint64_t a, uint64_t b, unsigned need, const series_tree &t, const exec &e,
+                  node_value &out) noexcept {
+    ctx c(F, t, &e, e.team.t ? e.team.width : 1);
     frame_scope scope(e.stack);
-    node(c, a, b, need, out);
+    top(c, a, b, need, out);
+}
+
+double series_tree_ns(const series_facts &F, uint64_t a, uint64_t b, unsigned need, const series_tree &t,
+                      unsigned threads) noexcept {
+    const ctx c(F, t, nullptr, threads);
+    return best_ns(c, a, b, need, c.width, nullptr);
 }
 
 }  // namespace sbn4::series

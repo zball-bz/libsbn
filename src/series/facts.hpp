@@ -52,6 +52,10 @@ uint64_t series_bits(const series_facts &, part x, uint64_t a, uint64_t b) noexc
 // per linear factor a closed form over the residue classes mod 2^t); a lower bound (0) for T, whose sums can cancel
 // any number of low bits. A value's mantissa then has at most series_bits - series_twos bits.
 uint64_t series_twos(const series_facts &, part x, uint64_t a, uint64_t b) noexcept;
+// A lower bound of series_twos(x, a, a + len) over every a at or past the first factored index (len factored terms):
+// per linear factor at least floor(len / 2^t) of any len consecutive values are divisible by 2^t (one residue class of
+// k), the constants' twos every term. For the rooms one bound serves for every node of a tree level (series/engine.cpp).
+uint64_t series_twos_min(const series_facts &, part x, uint64_t len) noexcept;
 
 // A lower bound of -log2 |U(begin, a) / D(begin, a)| for a >= begin (common, hyper; 0 at begin): an error e at a node
 // starting at a moves the sum by at most e 2^-attenuation(a) / D of the node. Binary: stride a - shift (its terms'

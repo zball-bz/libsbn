@@ -2,12 +2,14 @@
 // The binary-splitting exact engine (series/engine.hpp): T, D, U of random nodes of the catalog's series and of random
 // terms against exact nodes (support/series_ref.hpp), every value as (-1)^neg m 2^e2; leaves of 1, 3 and 16 terms;
 // need masks (the root's T and D: U untouched); a frame of exactly series_exact_bytes, no allocation; on a team of up
-// to 4 ranks the same values.
+// to 4 ranks the same values, forks included (cut at the mass and at the midpoint); a product slot's run at its bound.
 #include "series/catalog.hpp"
 #include "series/engine.hpp"
+#include "plan/slot.hpp"
 #include "support/gate.hpp"
 #include "support/series_ref.hpp"
 #include "team/team.hpp"
+#include <algorithm>
 #include <cmath>
 #include <sched.h>
 #include <vector>
@@ -67,8 +69,8 @@ int main() {
     }
     std::vector<uint8_t> room;
     std::vector<uint64_t> tbuf, dbuf, ubuf;
-    bool ok = true, sizes_ok = true, mt_ok = true;
-    uint64_t nodes = 0;
+    bool ok = true, sizes_ok = true, mt_ok = true, stack_ok = true;
+    uint64_t nodes = 0, forks = 0;
     for (const series_term &st : terms) {
         series_facts F{};
         if (!series_analyze(st, F).ok()) continue;
@@ -188,8 +190,72 @@ int main() {
                     rok = rok && same_all;
                 }
             }
+            // forks (top nodes on parts of the team, each part's frame its account), cut at the mass and at the
+            // midpoint: the same values, within the quote, workers' stacks within the quoted need
+            for (tree_split sp : {tree_split::mass, tree_split::midpoint}) {
+                if (!tm) break;
+                series_tree tr;
+                tr.split = sp;
+                series_tree serial = tr;
+                serial.forks = 0;
+                const bool forked = series_tree_ns(F, a, b, need, tr, width) < series_tree_ns(F, a, b, need, serial, width);
+                forks += forked;
+                uint64_t stack = 0;
+                const uint64_t qb = series_exact_bytes(F, a, b, need, tr, width, &stack);
+                stack_ok = stack_ok && stack <= (256u << 10);
+                std::vector<uint8_t>(qb).swap(room);
+                frame f(room.data(), qb);
+                tbuf.assign(series_exact_room(F, part::t, a, b), 0);
+                dbuf.assign(series_exact_room(F, part::d, a, b), 0);
+                ubuf.assign(series_exact_room(F, part::u, a, b), 0);
+                node_value out{};
+                out.t.p = tbuf.data(), out.d.p = dbuf.data(), out.u.p = ubuf.data();
+                allocation_watch_start();
+                series_exact(F, a, b, need, tr, exec{f, team_view{tm, 0, width}}, out);
+                sizes_ok = sizes_ok && allocation_watch_stop() == 0;
+                std::vector<uint64_t> got[3];
+                const value *vs[3] = {&out.t, &out.d, &out.u};
+                for (unsigned i = 0; i < 3; ++i)
+                    if (need >> i & 1) {
+                        got[i].assign(vs[i]->p, vs[i]->p + vs[i]->n);
+                        got[i].push_back(uint64_t(vs[i]->e2)), got[i].push_back(vs[i]->neg);
+                    }
+                const bool same_all = got[0] == ref[0] && got[1] == ref[1] && got[2] == ref[2];
+                if (!same_all) std::fprintf(stderr, "forks (split %u, forked %d) [%llu, %llu): differ from the products\n",
+                                            unsigned(sp), int(forked), (unsigned long long)a, (unsigned long long)b);
+                rok = rok && same_all;
+            }
         }
         CHECK(rok);
+        CHECK(!tm || slow || forks > 0);
+        CHECK(stack_ok);
+    }
+    // the product slots' run at the bound (plan/slot.hpp): a shape whose own need is above its bound's, on a frame of
+    // the bound's need alone, runs at the bound on its operands padded in their rooms: the same product
+    {
+        const plan::mul_rule rule{&plan::default_tuning(), 1, false};
+        bool found = false, pok = true;
+        for (size_t T = 4000; T < plan::slot_envelope_min && !found; T += T / 16)
+            for (size_t t = T / 2; t < T && !found; t += t / 32 + 1) {
+                const size_t an = T - T / 2, bn = T / 2, xa = t - t / 2, xb = t / 2;
+                const plan::slot sl = plan::slot_of(an, bn, rule);
+                if (plan::mul_need_of(xa, xb, false, rule).frame <= sl.need.frame) continue;
+                found = true;
+                std::vector<core::limb> A(an), B(bn), r(an + bn), want(xa + xb);
+                for (auto &v : A) v = g();
+                for (auto &v : B) v = g();   // garbage above xa, xb: the padded run zeroes it
+                std::vector<uint8_t> fr(sl.need.frame + 64), big(plan::mul_need_of(xa, xb, false, rule).frame + 64);
+                frame f1(fr.data(), fr.size()), f2(big.data(), big.size());
+                plan::slot_product_in_rooms(exec{f1}, r.data(), A.data(), xa, B.data(), xb, sl, rule);
+                plan::mul_by_rule(exec{f2}, want.data(), A.data(), xa, B.data(), xb, false, rule);
+                pok = std::equal(want.begin(), want.end(), r.begin()) &&
+                      std::all_of(r.begin() + long(xa + xb), r.end(), [](core::limb v) { return v == 0; });
+                std::printf("series_engine_gate: slot %zu x %zu (need %llu B) ran %zu x %zu (need %llu B) at the bound\n", an, bn,
+                            (unsigned long long)sl.need.frame, xa, xb,
+                            (unsigned long long)plan::mul_need_of(xa, xb, false, rule).frame);
+            }
+        CHECK(found);
+        CHECK(pok);
     }
     CHECK(ok);
     CHECK(mt_ok);

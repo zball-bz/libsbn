@@ -448,6 +448,26 @@ uint64_t series_twos(const series_facts &F, part x, uint64_t a, uint64_t b) noex
     return s + (x == part::d ? product_twos(t.Q, F.twos_cq, a, b) : product_twos(t.R, F.twos_cr, a, b));
 }
 
+uint64_t series_twos_min(const series_facts &F, part x, uint64_t len) noexcept {
+    if (!len || x == part::t) return 0;
+    if (x == part::u && F.kind != recipe::common) return 0;
+    const product &y = x == part::d ? F.term.Q : F.term.R;
+    uint64_t s = uint64_t(x == part::d ? F.twos_cq : F.twos_cr) * len;
+    const uint64_t odd_classes = len - uint64_t(__builtin_popcountll(len));   // sum_{t >= 1} floor(len / 2^t)
+    for (unsigned i = 0; i < y.nf; ++i) {
+        const linear_factor &f = y.f[i];
+        const unsigned sa = unsigned(__builtin_ctzll(f.alpha));
+        uint64_t m = odd_classes;
+        if (sa) {   // as twos_sum: v2(beta) < s gives v2(beta) at every k, else s + the odd part's classes
+            const uint64_t ab = f.beta < 0 ? uint64_t(-(f.beta + 1)) + 1 : uint64_t(f.beta);
+            const unsigned vb = ab == 0 ? 128 : unsigned(__builtin_ctzll(ab));
+            m = vb < sa ? uint64_t(vb) * len : uint64_t(sa) * len + odd_classes;
+        }
+        s += uint64_t(f.power) * m;
+    }
+    return s;
+}
+
 double series_attenuation(const series_facts &F, uint64_t a) noexcept {
     const series_term &t = F.term;
     if (F.kind == recipe::binary) return double(t.stride) * double(a) - double(t.shift);

@@ -86,8 +86,9 @@ struct test_backend {
         if (need & need_u) B.scatter(B.items[u.id], o.u);
     }
     value view(std::vector<uint64_t> &x, const item &v) const { return value{x.data(), v.n, v.e2, v.neg, 0}; }
-    static void mul(void *p, series_handle r, series_handle x, series_handle y) {
+    static void mul(void *p, series_handle r, series_handle x, series_handle y, uint64_t xb, uint64_t yb) {
         auto &B = of(p);
+        CHECK(B.items[x.id].n <= xb && B.items[y.id].n <= yb);   // the generic code's bounds hold
         std::vector<uint64_t> a = B.gather(B.items[x.id]), b = B.gather(B.items[y.id]), out(a.size() + b.size() + 1);
         value o{out.data(), 0, 0, 0, 0};
         frame f(B.scratch.data(), B.scratch.size());

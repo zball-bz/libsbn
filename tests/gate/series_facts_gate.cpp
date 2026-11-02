@@ -124,6 +124,14 @@ int main() {
                 if (!tok) std::fprintf(stderr, "twos [%llu, %llu): D %llu / %llu\n", (unsigned long long)a, (unsigned long long)b,
                                        (unsigned long long)ctz(n.D), (unsigned long long)series_twos(F, part::d, a, b));
                 cap_ok = cap_ok && tok;
+                // series_twos_min of the node's factored length: a lower bound at every position (the engine's rooms
+                // of a whole tree level rest on it)
+                const uint64_t fl = b - a - (F.term.first.present && a == F.term.begin ? 1 : 0);
+                const bool mok = series_twos_min(F, part::d, fl) <= ctz(n.D) &&
+                                 (F.kind != recipe::common || series_twos_min(F, part::u, fl) <= ctz(n.U));
+                if (!mok) std::fprintf(stderr, "twos_min [%llu, %llu): D %llu / %llu\n", (unsigned long long)a, (unsigned long long)b,
+                                       (unsigned long long)series_twos_min(F, part::d, fl), (unsigned long long)ctz(n.D));
+                cap_ok = cap_ok && mok;
             }
             worst_slack = std::max(worst_slack, double(bd - n.D.bits()) / double(n.D.bits() + 64));
             if (F.kind != recipe::binary) {   // attenuation of [begin, b) against the exact node from begin
@@ -138,6 +146,13 @@ int main() {
     }
     CHECK(cap_ok);
     CHECK(att_ok);
+    {   // series_twos_min is not vacuous: e's Q = k over 1000 terms (sum_t floor(1000 / 2^t) = 1000 - popcount(1000))
+        CHECK(series_analyze(e_minus_one(), F).ok());
+        CHECK(series_twos_min(F, part::d, 1000) == 1000 - 6);
+        uint64_t worst = UINT64_MAX;
+        for (uint64_t a = 1; a < 3000; a += 7) worst = std::min(worst, series_twos(F, part::d, a, a + 1000));
+        CHECK(worst >= 994 && worst <= 1000);
+    }
     CHECK(worst_slack < 0.6);   // D's bound within 60 % (+ a word) of the true length
 
     // tails and term counts

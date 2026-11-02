@@ -33,9 +33,11 @@ struct series_backend {
     series_meta (*meta)(void *ctx, series_handle);
     // the exact node [a, b) (the parts in need) by the backend's resident engine (a resident subtree)
     void (*node)(void *ctx, uint64_t a, uint64_t b, unsigned need, series_handle t, series_handle d, series_handle u);
-    // r = x y; r = x + y aligned by the exponents (room: the larger operand's limbs + 2 once both lie within 64 bits
-    // of a common window); v's exponent += e; v without its limbs wholly below bit cut; v's top keep limbs
-    void (*mul)(void *ctx, series_handle r, series_handle x, series_handle y);
+    // r = x y, x and y of at most xb and yb limbs (the site's shape bound: the backend's product plan and quote; r's
+    // room at least xb + yb + 1); r = x + y aligned by the exponents (room: the larger operand's limbs + 2 once both
+    // lie within 64 bits of a common window); v's exponent += e; v without its limbs wholly below bit cut; v's top
+    // keep limbs
+    void (*mul)(void *ctx, series_handle r, series_handle x, series_handle y, uint64_t xb, uint64_t yb);
     void (*add)(void *ctx, series_handle r, series_handle x, series_handle y);
     void (*scale)(void *ctx, series_handle v, int64_t e);
     void (*window)(void *ctx, series_handle v, int64_t cut);

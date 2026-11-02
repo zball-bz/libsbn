@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// The binary-splitting library's exact engine (docs/design/bsplit.md sections 3.3, 3.4, 3.6; step 2): the values T, D,
-// U of a node [a, b), every merge by the recipe's merge program (series/merge.hpp), leaves included (a leaf batch is
-// the same merges with one-term right children), products by sbn4::mul on the exec (its team included), sums aligned
-// by the exponents of two. The tree halves down to leaves of at most `leaf` terms; the plan (step 3) will choose
-// splits, leaf batches, lifetimes, shared spectra and dot products on top of the same programs.
+// The binary-splitting library's exact engine (docs/design/bsplit.md sections 3.3-3.6): the values T, D, U of a node
+// [a, b), every merge by the recipe's merge program (series/merge.hpp), leaves included (a leaf batch is the same
+// merges with one-term right children), products by the product rule (plan::mul_by_rule on the exec's team) at product
+// slots (plan/slot.hpp: a site's shape bound and its enveloped need, a product of a larger need run at the bound on its
+// operands padded in their rooms), sums aligned by the exponents of two on the team.
 // Storage: out's values point at caller rooms of at least series_exact_room limbs; temporaries from e.stack, at most
-// series_exact_bytes (an exact account of the same takes, products by their mul_query quotes).
+// series_exact_bytes (an account of the same takes at the bounds' sizes, products by their slots' needs).
 #pragma once
 #include "plan/exec.hpp"
 #include "series/facts.hpp"
@@ -33,14 +33,54 @@ namespace sbn4::series {
 enum class merge_route : uint8_t { automatic = 0, products = 1, pq16 = 2, ntt48 = 3 };
 inline constexpr uint64_t series_pq16_min = 1536, series_pq16_max = 98304;
 
+// The cut of a top node (bsplit.md 3.5): the term midpoint, or the point that splits the node's mass (the bounds of its
+// parts' bits) in the ratio of the parts' team widths (libsbn v3's smooth cut: a fork's parts finish together).
+enum class tree_split : uint8_t { midpoint = 0, mass = 1 };
+
+// An exact tree's plan parameters (bsplit.md 3.5; defaults by measurement). The tree has two kinds of nodes:
+//   - top nodes, each decided by itself (its own bounds, its products' slots): a fork runs its two children at once on
+//     disjoint parts of the team (exec_fork), each part's frame its quote; a top node that does not fork is
+//   - a serial subtree: halved at the term midpoint down to leaf batches, every level's nodes sharing one set of rooms
+//     and product slots (libsbn v3's stage shape per depth: one bound computation per level instead of per node, which
+//     took 30 % of a 10^4-term Chudnovsky node), its products on the whole of its part's team by the product rule.
+// A node forks where the cost estimate (series_tree_ns: the tuning's measured product costs) of its parts at once is
+// below the serial subtree's on the whole width.
+struct series_tree {
+    uint32_t leaf = 16;                           // leaf batch terms (>= 1)
+    merge_route route = merge_route::automatic;
+    tree_split split = tree_split::mass;          // the forks' cut
+    uint8_t forks = 1;                            // 0: never fork (one serial subtree on the whole team)
+    uint8_t reserved[2] = {};
+};
+
 // The limbs a value of part x of [a, b) can need (series_bits plus the alignment slack of a sum).
 uint64_t series_exact_room(const series_facts &, part x, uint64_t a, uint64_t b) noexcept;
-// The frame series_exact takes from e.stack at most (the parts in need of [a, b), products on up to width ranks).
-uint64_t series_exact_bytes(const series_facts &, uint64_t a, uint64_t b, unsigned need, uint64_t leaf,
-                            unsigned width = 1, merge_route route = merge_route::automatic) noexcept;
-// out.t / .d / .u (as need says; their p with room, the rest untouched) = the node [a, b) (begin <= a < b).
-void series_exact(const series_facts &, uint64_t a, uint64_t b, unsigned need, uint64_t leaf, const exec &e,
-                  node_value &out, merge_route route = merge_route::automatic) noexcept;
+// The frame series_exact takes from e.stack at most (the parts in need of [a, b), products on up to `threads` ranks:
+// the exec's team width at the run), and the stack every team worker needs (worker_stack, when given).
+uint64_t series_exact_bytes(const series_facts &, uint64_t a, uint64_t b, unsigned need, const series_tree &,
+                            unsigned threads, uint64_t *worker_stack = nullptr) noexcept;
+// out.t / .d / .u (as need says; their p with rooms of series_exact_room, the rest untouched) = the node [a, b)
+// (begin <= a < b).
+void series_exact(const series_facts &, uint64_t a, uint64_t b, unsigned need, const series_tree &, const exec &e,
+                  node_value &out) noexcept;
+// The predicted time of series_exact (ns, on `threads` ranks): the tuning's measured product costs (plan/tuning.hpp
+// tuning::bcost, bcost_w: the route by the total at each width) over the tree's products, the sums' and leaves' passes
+// at a fixed rate. For the plan's choices only (forks, blocks), never for a bound.
+double series_tree_ns(const series_facts &, uint64_t a, uint64_t b, unsigned need, const series_tree &,
+                      unsigned threads) noexcept;
+// The same with the leaf and route alone (no forks; the step-2 interface the gates and probes use).
+inline uint64_t series_exact_bytes(const series_facts &F, uint64_t a, uint64_t b, unsigned need, uint64_t leaf,
+                                   unsigned width = 1, merge_route route = merge_route::automatic) noexcept {
+    series_tree t;
+    t.leaf = uint32_t(leaf), t.route = route, t.forks = 0;
+    return series_exact_bytes(F, a, b, need, t, width);
+}
+inline void series_exact(const series_facts &F, uint64_t a, uint64_t b, unsigned need, uint64_t leaf, const exec &e,
+                         node_value &out, merge_route route = merge_route::automatic) noexcept {
+    series_tree t;
+    t.leaf = uint32_t(leaf), t.route = route, t.forks = 0;
+    series_exact(F, a, b, need, t, e, out);
+}
 
 // v truncated to its top w limbs: the window and the exponent change, no data moves (bsplit.md 3.4).
 void series_truncate(value &v, uint64_t w) noexcept;
@@ -58,9 +98,21 @@ int64_t series_top(const value &v) noexcept;
 // words. out.t, out.d (rooms of series_limited_room limbs each) = N, D with N / D within 2^-bits of the exact sum of
 // [cut[0], cut[m]). Temporaries from e.stack, at most series_limited_bytes.
 uint64_t series_limited_room(const series_facts &, const uint64_t *cut, unsigned m, double bits) noexcept;
-uint64_t series_limited_bytes(const series_facts &, const uint64_t *cut, unsigned m, double bits, uint64_t leaf,
-                              unsigned width = 1) noexcept;
-void series_limited(const series_facts &, const uint64_t *cut, unsigned m, double bits, uint64_t leaf, const exec &e,
-                    node_value &out) noexcept;
+uint64_t series_limited_bytes(const series_facts &, const uint64_t *cut, unsigned m, double bits, const series_tree &,
+                              unsigned threads, uint64_t *worker_stack = nullptr) noexcept;
+void series_limited(const series_facts &, const uint64_t *cut, unsigned m, double bits, const series_tree &,
+                    const exec &e, node_value &out) noexcept;
+inline uint64_t series_limited_bytes(const series_facts &F, const uint64_t *cut, unsigned m, double bits, uint64_t leaf,
+                                     unsigned width = 1) noexcept {
+    series_tree t;
+    t.leaf = uint32_t(leaf), t.forks = 0;
+    return series_limited_bytes(F, cut, m, bits, t, width);
+}
+inline void series_limited(const series_facts &F, const uint64_t *cut, unsigned m, double bits, uint64_t leaf,
+                           const exec &e, node_value &out) noexcept {
+    series_tree t;
+    t.leaf = uint32_t(leaf), t.forks = 0;
+    series_limited(F, cut, m, bits, t, e, out);
+}
 
 }  // namespace sbn4::series
