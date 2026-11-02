@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <type_traits>
 
 namespace sbn4::series {
 namespace {
@@ -1166,6 +1167,587 @@ void word_batch(ctx &c, const uint64_t *rooms, uint64_t a, uint64_t b, unsigned 
     c.restore(mk);
 }
 
+// ---- The exact leaf batch (2026-11-03, bench/runs/2026-11-03_leaf; bsplit.md 4.4) ----
+//
+// A batch [a, b) is a chain of merges with one-term right children. Here every merge runs by the recipe's merge program
+// (data: products of a left operand and a right one, summed, an operand added) on exact signed integers: no slots,
+// routes, exponent alignment or trims per term, the leaves' constants once per batch, the powers of two kept inside
+// the integers until the batch's end (strip_into). Any series_term (constants, linear factors, a(k)) and any merge
+// program (common, hyper, binary: its scaled product as the leaf's operand times 2^stride) run here unchanged; a new
+// constant or a larger program (Euler's gamma, bsplit.md 4.4) needs no new leaf code. The same exact integers as
+// batch()'s (the gate's differential: series_tree::words 2 against 0).
+
+// a signed integer of the executor: |v| = p[0 .. n) (n = 0: zero, top limb nonzero), its sign
+struct sint {
+    limb *p;
+    uint64_t n;
+    uint32_t neg;
+};
+inline void sint_trim(sint &r) noexcept {
+    while (r.n && !r.p[r.n - 1]) --r.n;
+    if (!r.n) r.neg = 0;
+}
+// r = x y (r overlaps neither; its room x.n + y.n)
+inline void sint_mul(sint &r, const sint &x, const sint &y) noexcept {
+    if (!x.n || !y.n) {
+        r.n = 0, r.neg = 0;
+        return;
+    }
+    if (y.n == 1) r.p[x.n] = core::mul_1(r.p, x.p, x.n, y.p[0]), r.n = x.n + 1;
+    else if (x.n == 1) r.p[y.n] = core::mul_1(r.p, y.p, y.n, x.p[0]), r.n = y.n + 1;
+    else core::mul_basecase(r.p, x.p, x.n, y.p, y.n), r.n = x.n + y.n;
+    r.neg = x.neg ^ y.neg;
+    sint_trim(r);
+}
+inline void sint_copy(sint &r, const sint &x) noexcept {
+    for (uint64_t i = 0; i < x.n; ++i) r.p[i] = x.p[i];
+    r.n = x.n, r.neg = x.neg;
+}
+// r += s (r's room max(r.n, s.n) + 1; s overlaps r not): magnitudes compared first, so no complement pass
+inline void sint_add(sint &r, const sint &s) noexcept {
+    if (!s.n) return;
+    if (!r.n) {
+        sint_copy(r, s);
+        return;
+    }
+    const uint64_t rn = r.n, sn = s.n;
+    if (r.neg == s.neg) {
+        if (rn >= sn) {
+            limb c = core::add_n(r.p, r.p, s.p, sn);
+            if (rn > sn) c = core::add_1(r.p + sn, rn - sn, c);
+            r.p[rn] = c, r.n = rn + (c ? 1 : 0);
+        } else {
+            for (uint64_t i = rn; i < sn; ++i) r.p[i] = s.p[i];
+            const limb c = core::add_1(r.p + rn, sn - rn, core::add_n(r.p, r.p, s.p, rn));
+            r.p[sn] = c, r.n = sn + (c ? 1 : 0);
+        }
+        return;
+    }
+    int cmp = rn > sn ? 1 : rn < sn ? -1 : 0;
+    for (uint64_t i = rn; !cmp && i-- > 0;)
+        if (r.p[i] != s.p[i]) cmp = r.p[i] > s.p[i] ? 1 : -1;
+    if (!cmp) {
+        r.n = 0, r.neg = 0;
+        return;
+    }
+    if (cmp > 0) {   // |r| - |s|
+        const limb b = core::sub_n(r.p, r.p, s.p, sn);
+        if (rn > sn) core::sub_1(r.p + sn, rn - sn, b);
+    } else {   // |s| - |r|, s's sign
+        for (uint64_t i = rn; i < sn; ++i) r.p[i] = s.p[i];
+        const limb b = core::sub_n(r.p, s.p, r.p, rn);
+        if (sn > rn) core::sub_1(r.p + rn, sn - rn, b);
+        r.n = sn, r.neg = s.neg;
+    }
+    sint_trim(r);
+}
+// r += x y, signed (r overlaps neither; r's room max(r.n, x.n + y.n) + 2): one pass of the shorter operand's limbs
+// into r (word_mac's for any length), the difference by borrows mod B^m and one complement where it goes below zero
+inline void sint_addmul(sint &r, const sint &x0, const sint &y0) noexcept {
+    if (!x0.n || !y0.n) return;
+    if (!r.n) {
+        sint_mul(r, x0, y0);
+        return;
+    }
+    const sint &x = x0.n >= y0.n ? x0 : y0, &y = x0.n >= y0.n ? y0 : x0;
+    const uint32_t s = x.neg ^ y.neg;
+    const uint64_t m = std::max(r.n, x.n + y.n) + 1;
+    r.p[r.n] = 0, r.p[r.n + 1] = 0;   // (m - r.n is 1 or 2 but for a short r: no memset call per term)
+    for (uint64_t i = r.n + 2; i < m; ++i) r.p[i] = 0;
+    if (s == r.neg) {
+        for (uint64_t j = 0; j < y.n; ++j) {
+            const limb c = core::addmul_1(r.p + j, x.p, x.n, y.p[j]);
+            if (c) core::add_1(r.p + j + x.n, m - j - x.n, c);
+        }
+    } else {
+        limb under = 0;
+        for (uint64_t j = 0; j < y.n; ++j) {
+            const limb b = core::submul_1(r.p + j, x.p, x.n, y.p[j]);
+            if (b) under |= core::sub_1(r.p + j + x.n, m - j - x.n, b);
+        }
+        if (under) {   // below zero: the magnitude, the product's sign
+            for (uint64_t i = 0; i < m; ++i) r.p[i] = ~r.p[i];
+            core::add_1(r.p, m, 1);
+            r.neg = s;
+        }
+    }
+    r.n = m;
+    sint_trim(r);
+}
+// r <<= s bits (r's room r.n + s / 64 + 1)
+inline void sint_shl(sint &r, uint64_t s) noexcept {
+    if (!r.n || !s) return;
+    const uint64_t sw = s / 64, sb = s % 64;
+    if (sb) {
+        r.p[r.n] = r.p[r.n - 1] >> (64 - sb);
+        for (uint64_t i = r.n - 1; i > 0; --i) r.p[i] = r.p[i] << sb | r.p[i - 1] >> (64 - sb);
+        r.p[0] <<= sb;
+        ++r.n;
+    }
+    if (sw) {
+        for (uint64_t i = r.n; i-- > 0;) r.p[i + sw] = r.p[i];
+        for (uint64_t i = 0; i < sw; ++i) r.p[i] = 0;
+        r.n += sw;
+    }
+    sint_trim(r);
+}
+// A one-word leaf part (the batch's every part a word: exact_batch's word instance, word_mac's passes for any program)
+struct wint {
+    limb v;   // 0: zero
+    uint32_t neg;
+};
+inline void sint_copy(sint &r, const wint &y) noexcept { r.p[0] = y.v, r.n = y.v ? 1 : 0, r.neg = y.v ? y.neg : 0; }
+inline void sint_mul(sint &r, const sint &x, const wint &y) noexcept {
+    if (!x.n || !y.v) {
+        r.n = 0, r.neg = 0;
+        return;
+    }
+    const limb c = core::mul_1(r.p, x.p, x.n, y.v);
+    r.p[x.n] = c, r.n = x.n + (c ? 1 : 0), r.neg = x.neg ^ y.neg;
+}
+inline void sint_addmul(sint &r, const sint &x, const wint &y) noexcept {
+    if (!x.n || !y.v) return;
+    if (!r.n) {
+        sint_mul(r, x, y);
+        return;
+    }
+    const uint32_t s = x.neg ^ y.neg;
+    const uint64_t m = std::max(r.n, x.n + 1) + 1;
+    r.p[r.n] = 0, r.p[r.n + 1] = 0;   // (m - r.n is 1 or 2 but for a short r: no memset call per term)
+    for (uint64_t i = r.n + 2; i < m; ++i) r.p[i] = 0;
+    if (s == r.neg) {
+        const limb c = core::addmul_1(r.p, x.p, x.n, y.v);
+        if (c) core::add_1(r.p + x.n, m - x.n, c);
+    } else {
+        const limb b = core::submul_1(r.p, x.p, x.n, y.v);
+        if (b && core::sub_1(r.p + x.n, m - x.n, b)) {   // below zero: the magnitude, the product's sign
+            for (uint64_t i = 0; i < m; ++i) r.p[i] = ~r.p[i];
+            core::add_1(r.p, m, 1);
+            r.neg = s;
+        }
+    }
+    r.n = m;
+    sint_trim(r);
+}
+inline void sint_add(sint &r, const wint &y) noexcept {
+    limb v = y.v;
+    const sint w{&v, y.v ? 1u : 0u, y.neg};
+    sint_add(r, w);
+}
+// |the product's constant| as an exact integer (its powers of two included) into buf: limbs
+uint64_t exact_constant(const struct product &x, limb *buf) noexcept {
+    uint64_t n = constant_limbs(x, buf);
+    sint v{buf, n, 0};
+    sint_shl(v, twos_of(x));
+    return v.n;
+}
+// r[0 .. n) *= w (r's room n + 2; small n inline)
+inline void times_u128(limb *r, uint64_t &n, u128 w, limb *scratch) noexcept {
+    const limb lo = limb(w), hi = limb(w >> 64);
+    if (!hi) {
+        limb c = 0;
+        if (n <= 8)
+            for (uint64_t i = 0; i < n; ++i) {
+                const u128 p = u128(r[i]) * lo + c;
+                r[i] = limb(p), c = limb(p >> 64);
+            }
+        else
+            c = core::mul_1(r, r, n, lo);
+        r[n++] = c;
+    } else if (n <= 8) {
+        limb t[10];
+        limb c = 0;
+        for (uint64_t i = 0; i < n; ++i) {   // r lo, then r hi one limb up
+            const u128 p = u128(r[i]) * lo + c;
+            t[i] = limb(p), c = limb(p >> 64);
+        }
+        t[n] = c, c = 0;
+        for (uint64_t i = 0; i < n; ++i) {
+            const u128 p = u128(r[i]) * hi + t[i + 1] + c;
+            t[i + 1] = limb(p), c = limb(p >> 64);
+        }
+        t[n + 1] = c;
+        for (uint64_t i = 0; i < n + 2; ++i) r[i] = t[i];
+        n += 2;
+    } else {
+        for (uint64_t i = 0; i < n; ++i) scratch[i] = r[i];
+        const limb ww[2] = {lo, hi};
+        core::mul_basecase(r, scratch, n, ww, 2);
+        n += 2;
+    }
+    while (n > 1 && !r[n - 1]) --n;
+}
+// A batch's plan of one part (exact_part): its factors' values all below 2^64 at the batch's last k (groups then
+// close on g >= 2^64 alone), its constant one, a(k) within 2^125 there (Horner in 128 bits unchecked).
+struct part_plan {
+    bool narrow, unit, small_a;
+};
+part_plan part_plan_of(const series_term &t, const struct product &X, const limb *cx, uint64_t cn, bool is_p,
+                       uint64_t kmax) noexcept {
+    part_plan pl{true, cn == 1 && cx[0] == 1, true};
+    for (unsigned i = 0; i < X.nf; ++i) {
+        const u128 v = u128(X.f[i].alpha) * kmax + (X.f[i].beta > 0 ? uint64_t(X.f[i].beta) : 0);
+        if (v >> 64) pl.narrow = false;
+    }
+    if (is_p) {
+        long double am = 0, kk = 1;
+        for (unsigned i = 0; i <= t.a_degree; ++i, kk *= (long double)kmax) am += std::fabs((long double)t.a[i]) * kk;
+        pl.small_a = am < 4.25e37L;   // 2^125
+    }
+    return pl;
+}
+// the leaf's part X at k, exact (its constant cx[0 .. cn), P: times a(k)): into r (room leaf_room); scratch: leaf_room
+void exact_part(const series_term &t, const struct product &X, const limb *cx, uint64_t cn, const part_plan &pl,
+                bool is_p, uint64_t k, sint &r, limb *scratch) noexcept {
+    r.neg = (X.sign0 + X.sign1 * (k & 1)) & 1;
+    bool started = false;   // r holds a value (else it is 1)
+    auto times = [&](u128 w) {
+        if (!started) {
+            r.p[0] = limb(w), r.p[1] = limb(w >> 64), r.n = (w >> 64) ? 2 : 1;
+            started = true;
+            return;
+        }
+        times_u128(r.p, r.n, w, scratch);
+    };
+    // the factors' values grouped while their product fits 128 bits, each group one pass over r
+    u128 g = 1;
+    for (unsigned i = 0; i < X.nf; ++i) {
+        const linear_factor &f = X.f[i];
+        const u128 base = u128(f.alpha) * k;
+        const u128 m = f.beta < 0 ? base - (u128(uint64_t(-(f.beta + 1))) + 1) : base + uint64_t(f.beta);
+        for (uint32_t e = 0; e < f.power; ++e) {
+            if (pl.narrow) {   // g < 2^64 and m < 2^64: no overflow
+                if (g >> 64) times(g), g = m;
+                else g *= m;
+            } else {
+                u128 gm;
+                if (__builtin_mul_overflow(g, m, &gm)) times(g), g = m;
+                else g = gm;
+            }
+        }
+    }
+    if (is_p) {
+        // a(k) by Horner, signed: in 128 bits where it stays there, else on limbs (leaf_value's)
+        __int128 a = 0;
+        bool wide = false;
+        if (pl.small_a)
+            for (int i = int(t.a_degree); i >= 0; --i) a = a * __int128(k) + t.a[i];
+        else
+            for (int i = int(t.a_degree); i >= 0 && !wide; --i) {
+                __int128 y;
+                if (__builtin_mul_overflow(a, __int128(k), &y) || __builtin_add_overflow(y, __int128(t.a[i]), &a)) wide = true;
+            }
+        if (!wide) {
+            if (!a) {
+                r.n = 0, r.neg = 0;
+                return;
+            }
+            if (a < 0) r.neg ^= 1;
+            const u128 am = u128(a < 0 ? -a : a);
+            u128 gm;
+            if (!(g >> 64) && !(am >> 64)) g *= am;
+            else if (!__builtin_mul_overflow(g, am, &gm)) g = gm;
+            else times(g), g = am;
+        } else {
+            if (g != 1) times(g);
+            g = 1;
+            limb A[max_a_degree + 3];
+            uint64_t an = 0;
+            bool aneg = false;
+            for (int i = int(t.a_degree); i >= 0; --i) {
+                if (an) {   // A *= k, inline (a few limbs)
+                    limb c = 0;
+                    for (uint64_t i2 = 0; i2 < an; ++i2) {
+                        const u128 p = u128(A[i2]) * k + c;
+                        A[i2] = limb(p), c = limb(p >> 64);
+                    }
+                    if (c) A[an++] = c;
+                }
+                const int64_t ci = t.a[i];
+                const limb m = ci < 0 ? limb(-(ci + 1)) + 1 : limb(ci);
+                const bool s = ci < 0;
+                if (!m) continue;
+                if (!an) A[an++] = m, aneg = s;
+                else if (aneg == s) {
+                    if (core::add_1(A, an, m)) A[an++] = 1;
+                } else if (an > 1 || A[0] >= m) {
+                    core::sub_1(A, an, m);
+                    while (an && !A[an - 1]) --an;
+                } else
+                    A[0] = m - A[0], aneg = s;
+            }
+            if (!an) {
+                r.n = 0, r.neg = 0;
+                return;
+            }
+            if (aneg) r.neg ^= 1;
+            if (!started) {
+                for (uint64_t i = 0; i < an; ++i) r.p[i] = A[i];
+                r.n = an, started = true;
+            } else {
+                for (uint64_t i = 0; i < r.n; ++i) scratch[i] = r.p[i];
+                if (r.n >= an) core::mul_basecase(r.p, scratch, r.n, A, an);
+                else core::mul_basecase(r.p, A, an, scratch, r.n);
+                r.n += an;
+                while (r.n > 1 && !r.p[r.n - 1]) --r.n;
+            }
+        }
+    }
+    if (g != 1 || !started) times(g);
+    if (!pl.unit) {   // times the constant
+        if (cn == 1) times_u128(r.p, r.n, cx[0], scratch);
+        else {
+            for (uint64_t i = 0; i < r.n; ++i) scratch[i] = r.p[i];
+            if (r.n >= cn) core::mul_basecase(r.p, scratch, r.n, cx, cn);
+            else core::mul_basecase(r.p, cx, cn, scratch, r.n);
+            r.n += cn;
+            while (r.n > 1 && !r.p[r.n - 1]) --r.n;
+        }
+    }
+    sint_trim(r);
+}
+
+bool words_fit(const ctx &c, uint64_t b) noexcept;
+
+// Output X of a one-term merge by recipe K's program, expanded at compile time (O: the outputs, L: the accumulator's
+// T, D, U, R: the leaf's): the program's products, sums and added operand as straight code.
+template <recipe K, unsigned X, class V>
+inline void exact_out(sint *O, const sint *L, const V *R) noexcept {
+    constexpr merge_program pg = merge_program_of(K);
+    constexpr merge_output o = pg.out[X];
+    sint &r = O[X];
+    if constexpr (o.prod[0] >= 0) {
+        constexpr merge_product m0 = pg.prod[o.prod[0]];
+        static_assert(!m0.scaled && unsigned(m0.a) < 3 && unsigned(m0.b) >= 3, "a left operand times a right one");
+        sint_mul(r, L[unsigned(m0.a)], R[unsigned(m0.b) - 3]);
+        if constexpr (o.prod[1] >= 0) {
+            constexpr merge_product m1 = pg.prod[o.prod[1]];
+            static_assert(!m1.scaled && unsigned(m1.a) < 3 && unsigned(m1.b) >= 3, "a left operand times a right one");
+            sint_addmul(r, L[unsigned(m1.a)], R[unsigned(m1.b) - 3]);
+        }
+        if constexpr (o.plus != operand::none) {
+            constexpr unsigned pi = unsigned(o.plus);
+            if constexpr (pi < 3) sint_add(r, L[pi]);
+            else sint_add(r, R[pi - 3]);
+        }
+    } else if constexpr (o.plus != operand::none) {
+        constexpr unsigned pi = unsigned(o.plus);
+        if constexpr (pi < 3) sint_copy(r, L[pi]);
+        else sint_copy(r, R[pi - 3]);
+    } else
+        r.n = 0, r.neg = 0;
+}
+
+// The merge of two one-word nodes by recipe K's program in 128 bits (g = g o x, x one more term): false where a product
+// or a sum leaves 127 bits, or a result a word; g unchanged then. The word instance groups consecutive terms so (e's
+// positive hyper batches combined terms this way, 2026-11-03; now every recipe but binary, whose scale grows with the
+// group).
+template <recipe K>
+inline bool word_group(wint *g, const wint *x) noexcept {
+    constexpr merge_program pg = merge_program_of(K);
+    __int128 v[3] = {0, 0, 0};
+    auto sv = [](const wint &w) { return w.neg ? -__int128(w.v) : __int128(w.v); };
+    for (unsigned o = 0; o < 3; ++o) {
+        const merge_output &out = pg.out[o];
+        if (out.prod[0] < 0 && out.plus == operand::none) {
+            v[o] = 1;   // (U = 1 of hyper)
+            continue;
+        }
+        __int128 acc = 0;
+        for (int8_t q : out.prod) {
+            if (q < 0) continue;
+            const merge_product &mp = pg.prod[q];
+            const u128 m = u128(g[unsigned(mp.a)].v) * x[unsigned(mp.b) - 3].v;
+            if (m >> 127) return false;
+            const __int128 t = (g[unsigned(mp.a)].neg ^ x[unsigned(mp.b) - 3].neg) ? -__int128(m) : __int128(m);
+            if (__builtin_add_overflow(acc, t, &acc)) return false;
+        }
+        if (out.plus != operand::none) {
+            const unsigned pi = unsigned(out.plus);
+            if (__builtin_add_overflow(acc, sv(pi < 3 ? g[pi] : x[pi - 3]), &acc)) return false;
+        }
+        const u128 mag = u128(acc < 0 ? -acc : acc);
+        if (mag >> 64) return false;
+        v[o] = acc;
+    }
+    for (unsigned o = 0; o < 3; ++o) g[o] = wint{limb(v[o] < 0 ? -v[o] : v[o]), v[o] < 0 ? 1u : 0u};
+    return true;
+}
+
+// The batch [a, b) exactly (level::exact; work: the level's working limbs per part, the integers with their powers of
+// two). The frame's takes: the account's too (the same at every node of the level).
+void exact_batch(ctx &c, const uint64_t *work, uint64_t a, uint64_t b, unsigned need, node_value &out) noexcept {
+    const series_term &t = c.F.term;
+    const merge_program &pg = c.prog;
+    const bool common = c.F.kind == recipe::common;
+    const unsigned full = common ? need_t | need_d | need_u : need_t | need_d;
+    const uint64_t lr = leaf_room(c.F), wmax = std::max({work[0], work[1], work[2]});
+    const auto mk = c.save();
+    limb *acc[2][3], *lf[4], *cst[3], *scr = c.take(std::max(wmax, lr) + 4);
+    for (auto &v : acc)
+        for (unsigned x = 0; x < 3; ++x) v[x] = c.take(work[x] + 2);
+    for (limb *&p : lf) p = c.take(lr + (t.stride ? uint64_t(t.stride) / 64 + 2 : 0));
+    for (limb *&p : cst) p = c.take(lr);
+    if (!c.e) {
+        c.restore(mk);
+        return;
+    }
+    sint A[2][3];
+    for (unsigned s = 0; s < 2; ++s)
+        for (unsigned x = 0; x < 3; ++x) A[s][x] = sint{acc[s][x], 0, 0};
+    // The chain by the merge program, one instance per leaf type (R: the leaf's T, D, U and the scaled operand) and per
+    // recipe (the program a constant there: its loops and branches folded; any other program by the same code at run
+    // time)
+    unsigned cur = 0;
+    auto chain_of = [&](const merge_program &pg, auto *R, auto &&leaf_at) {
+        leaf_at(a);
+        for (unsigned x = 0; x < 3; ++x) sint_copy(A[0][x], R[x]);
+        for (uint64_t k = a + 1; k < b; ++k) {
+            leaf_at(k);
+            bool scaled = false;   // R[3] = the scaled operand's 2^stride times (binary: one-term right children)
+            const unsigned mask = k + 1 == b ? need : full;
+            sint *L = A[cur], *O = A[cur ^ 1];
+            for (unsigned x = 0; x < 3; ++x) {
+                if (!(mask >> x & 1)) continue;
+                const merge_output &o = pg.out[x];
+                sint &r = O[x];
+                bool first = true;
+                for (int8_t q : o.prod) {
+                    if (q < 0) continue;
+                    const merge_product &mp = pg.prod[q];
+                    const sint &l = L[unsigned(mp.a)];
+                    const auto *rr = &R[unsigned(mp.b) - 3];
+                    if constexpr (std::is_same_v<std::remove_cv_t<std::remove_pointer_t<decltype(rr)>>, sint>) {
+                        if (mp.scaled) {
+                            if (!scaled) sint_copy(R[3], *rr), sint_shl(R[3], t.stride), scaled = true;
+                            rr = &R[3];
+                        }
+                    }
+                    if (first) sint_mul(r, l, *rr), first = false;
+                    else sint_addmul(r, l, *rr);
+                }
+                if (o.plus != operand::none) {
+                    const unsigned pi = unsigned(o.plus);
+                    if (pi < 3) {
+                        if (first) sint_copy(r, L[pi]), first = false;
+                        else sint_add(r, L[pi]);
+                    } else {
+                        if (first) sint_copy(r, R[pi - 3]), first = false;
+                        else sint_add(r, R[pi - 3]);
+                    }
+                }
+                if (first) r.n = 0, r.neg = 0;   // (an output without terms: U = 1 of hyper and binary, unused)
+                SBN4_CHECKED_INVARIANT(r.n + 2 <= work[x], "series: an exact batch in its work");
+            }
+            cur ^= 1;
+        }
+    };
+    auto chain_k = [&](auto kc, auto *R, auto &&leaf_at) {   // recipe K's program at compile time
+        constexpr recipe K = decltype(kc)::value;
+        leaf_at(a);
+        for (unsigned x = 0; x < 3; ++x) sint_copy(A[0][x], R[x]);
+        for (uint64_t k = a + 1; k < b; ++k) {
+            leaf_at(k);
+            const unsigned mask = k + 1 == b ? need : full;
+            sint *L = A[cur], *O = A[cur ^ 1];
+            if (mask & 1) exact_out<K, 0>(O, L, R);
+            if (mask & 2) exact_out<K, 1>(O, L, R);
+            if constexpr (K == recipe::common)
+                if (mask & 4) exact_out<K, 2>(O, L, R);
+            for (unsigned x = 0; x < 3; ++x)   // (the passes write up to n + 2 limbs: the level's bound holds them)
+                SBN4_CHECKED_INVARIANT(!(mask >> x & 1) || O[x].n + 2 <= work[x], "series: an exact batch in its work");
+            cur ^= 1;
+        }
+    };
+    // the word instance with groups: each step's right child the longest run of terms whose node stays a word
+    auto chain_grouped = [&](auto kc, wint *W, auto &&leaf_at) {
+        constexpr recipe K = decltype(kc)::value;
+        wint G[3], X[3];
+        uint64_t k = a;
+        bool started = false, pending = false;   // pending: X, the term that ended the last group, starts the next
+        while (k < b || pending) {
+            if (pending) {
+                for (unsigned x = 0; x < 3; ++x) G[x] = X[x];
+                pending = false;
+            } else {
+                leaf_at(k++);
+                for (unsigned x = 0; x < 3; ++x) G[x] = W[x];
+            }
+            while (k < b) {
+                leaf_at(k++);
+                for (unsigned x = 0; x < 3; ++x) X[x] = W[x];
+                if (!word_group<K>(G, X)) {
+                    pending = true;
+                    break;
+                }
+            }
+            if (!started) {
+                for (unsigned x = 0; x < 3; ++x) sint_copy(A[0][x], G[x]);
+                started = true;
+                continue;
+            }
+            const unsigned mask = k == b && !pending ? need : full;
+            sint *L = A[cur], *O = A[cur ^ 1];
+            if (mask & 1) exact_out<K, 0>(O, L, G);
+            if (mask & 2) exact_out<K, 1>(O, L, G);
+            if constexpr (K == recipe::common)
+                if (mask & 4) exact_out<K, 2>(O, L, G);
+            for (unsigned x = 0; x < 3; ++x)
+                SBN4_CHECKED_INVARIANT(!(mask >> x & 1) || O[x].n + 2 <= work[x], "series: an exact batch in its work");
+            cur ^= 1;
+        }
+    };
+    auto chain = [&](auto *R, auto &&leaf_at) {
+        if constexpr (std::is_same_v<std::remove_pointer_t<decltype(R)>, wint>)
+            if (c.opt.words >= 3) switch (c.F.kind) {   // (switch 3: groups, measured before they become 2's)
+                    case recipe::common: return chain_grouped(std::integral_constant<recipe, recipe::common>{}, R, leaf_at);
+                    case recipe::hyper: return chain_grouped(std::integral_constant<recipe, recipe::hyper>{}, R, leaf_at);
+                    default: break;
+                }
+        switch (c.F.kind) {
+            case recipe::common: return chain_k(std::integral_constant<recipe, recipe::common>{}, R, leaf_at);
+            case recipe::hyper: return chain_k(std::integral_constant<recipe, recipe::hyper>{}, R, leaf_at);
+            default: return chain_of(pg, R, leaf_at);
+        }
+    };
+    // every part of the batch a word (at its last k, the parts' bound; no binary scale): the word instance
+    if (c.F.kind != recipe::binary && words_fit(c, b)) {
+        wint W[4] = {};
+        word_leaf w{};
+        chain(W, [&](uint64_t k) {
+            SBN4_INVARIANT(leaf_words(c.F, k, w), "series: an exact batch's word leaf");
+            W[0] = wint{w.t, w.tn}, W[1] = wint{w.d, w.dn}, W[2] = common ? wint{w.u, w.un} : wint{1, 0};
+        });
+    } else {
+        uint64_t cn[3] = {0, 0, 0};
+        const struct product *X[3] = {&t.P, &t.Q, &t.R};
+        part_plan pl[3]{};
+        for (unsigned x = 0; x < 3; ++x)
+            if (x < 2 || common) cn[x] = exact_constant(*X[x], cst[x]), pl[x] = part_plan_of(t, *X[x], cst[x], cn[x], x == 0, b - 1);
+        sint R[4];
+        for (unsigned x = 0; x < 4; ++x) R[x] = sint{lf[x], 0, 0};
+        chain(R, [&](uint64_t k) {   // R[0..2] = T, D, U of the leaf at k
+            if (t.first.present && k == t.begin) {
+                R[0].p[0] = t.first.t, R[0].n = t.first.t ? 1 : 0, R[0].neg = t.first.t ? t.first.t_negative : 0;
+                R[1].p[0] = t.first.d, R[1].n = 1, R[1].neg = 0;
+                R[2].p[0] = t.first.u, R[2].n = 1, R[2].neg = 0;
+                return;
+            }
+            exact_part(t, t.P, cst[0], cn[0], pl[0], true, k, R[0], scr);
+            exact_part(t, t.Q, cst[1], cn[1], pl[1], false, k, R[1], scr);
+            if (common) exact_part(t, t.R, cst[2], cn[2], pl[2], false, k, R[2], scr);
+            else R[2].p[0] = 1, R[2].n = 1, R[2].neg = 0;
+        });
+    }
+    value *outs[3] = {&out.t, &out.d, &out.u};
+    for (unsigned x = 0; x < 3; ++x)
+        if (need >> x & 1) {
+            if (x == 2 && !common) outs[x]->p[0] = 1, outs[x]->n = 1, outs[x]->e2 = 0, outs[x]->neg = 0;
+            else strip_into(*outs[x], A[cur][x].p, A[cur][x].n, A[cur][x].neg);
+        }
+    c.restore(mk);
+}
+
 // [a, b) term by term (b - a <= leaf): the first term's leaf, then merges with one-term right children (every leaf part
 // computed, the intermediate nodes complete: a chain of left children needs them all; the last merge only what `need`
 // asks). rooms: the node's (its level's: the accumulators' too), S: the merges' slots (an accumulator times one leaf).
@@ -1238,6 +1820,7 @@ struct level {
     uint8_t merges, batches;   // nodes of more than `leaf` terms here; of at most `leaf`
     uint8_t words;             // its batches on words (word_batch): every leaf part of the subtree a word, the rooms
                                // holding the batches' values with their powers of two
+    uint64_t work[3];          // its batches' working limbs on exact integers (exact_batch: their powers of two in)
 };
 uint64_t level_room(const ctx &c, part x, uint64_t a, uint64_t b, uint64_t hi, uint64_t lo, bool root) noexcept {
     if (x == part::u && c.F.kind != recipe::common) return 1;   // unused (U = 1)
@@ -1298,6 +1881,13 @@ unsigned levels_of(const ctx &c, uint64_t a, uint64_t b, level *lv, bool slots, 
         for (unsigned x = 0; x < 3; ++x)   // the root's: the caller's (own: a fork's, store_room's)
             L.room[x] = n || own ? store_room(c, part(x), a, b, hi, lo, n == 0) : level_room(c, part(x), a, b, hi, lo, true);
         L.hi = hi, L.merges = hi > c.leaf, L.batches = lo <= c.leaf, L.words = 0;
+        for (unsigned x = 0; x < 3; ++x) {   // the exact batches' integers: the level's longest batch at its end bounds
+            L.work[x] = 1;                   // every node there (the leftmost with the first leaf apart)
+            if (!L.batches || (x == 2 && c.F.kind != recipe::common)) continue;
+            uint64_t bits = series_bits(c.F, part(x), b - std::min(hi, b - a), b);
+            if (c.F.term.first.present && a == c.F.term.begin) bits = std::max(bits, series_bits(c.F, part(x), a, a + std::min(hi, b - a)));
+            L.work[x] = bits / 64 + 3;
+        }
         if (L.batches && c.F.kind != recipe::binary && words_fit(c, b)) {
             const uint64_t twd = series_twos_min(c.F, part::d, lo), twu = series_twos_min(c.F, part::u, lo);
             L.words = twd <= 128 && twu <= 128;   // the rooms' slack (4 limbs) holds the working limbs and the twos
@@ -1360,7 +1950,9 @@ void snode(ctx &c, const level *lv, unsigned l, uint64_t a, uint64_t b, unsigned
         cc = &root;
     }
     if (leafy) {
-        if (L.words && c.opt.words) word_batch(c, L.room, a, b, need, out);
+        if (L.words && c.opt.words && (c.opt.words < 2 || (c.opt.words == 2 && series_positive_hyper(c.F))))
+            word_batch(c, L.room, a, b, need, out);
+        else if (c.opt.words >= 2) exact_batch(c, L.work, a, b, need, out);
         else {
             uint64_t accr[3], oner[3];
             batch_rooms(c, L.room, accr, oner);
@@ -1965,6 +2557,18 @@ bool series_positive_hyper(const series_facts &F) noexcept {
 bool series_words_fit(const series_facts &F, uint64_t b) noexcept {
     const ctx c(F, series_tree{}, nullptr, 1);
     return F.kind != recipe::binary && words_fit(c, b);
+}
+uint32_t series_auto_leaf(const series_facts &F, uint64_t b, uint8_t words) noexcept {
+    const bool fit = words && series_words_fit(F, b);
+    if (fit && series_positive_hyper(F)) return 64;
+    if (words < 2) return fit ? 32 : 8;
+    const uint64_t k = std::max(b, F.factored + 1) - 1;   // the last term's parts (factored)
+    uint64_t bits = 0;
+    for (unsigned x = 0; x < 3; ++x) bits = std::max(bits, series_bits(F, part(x), k, k + 1));
+    const uint64_t w = std::max<uint64_t>((bits + 63) / 64, 1);
+    uint32_t leaf = 32;
+    while (leaf > 8 && uint64_t(leaf) * w > 64) leaf /= 2;
+    return leaf;
 }
 
 double series_product_ns(uint64_t an, uint64_t bn, unsigned threads) noexcept {

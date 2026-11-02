@@ -52,7 +52,11 @@ struct series_tree {
     merge_route route = merge_route::automatic;
     tree_split split = tree_split::midpoint;      // the forks' cut
     uint8_t forks = 1;                            // 0: never fork (one serial subtree on the whole team)
-    uint8_t words = 1;                            // leaf batches on words where every leaf part is one (bsplit.md 4.4)
+    uint8_t words = 2;                            // the leaf batches (bsplit.md 4.4): 2 exact_batch (the merge program on
+                                                  // exact integers, any recipe; positive hyper on words), 3 the same
+                                                  // with word groups for every recipe but binary (e 13 % slower than
+                                                  // 2's, acot(5) -2.7 %: a switch), 1 on words where every leaf part
+                                                  // is one, else merges; 0 merges
     uint8_t loaded = 1;                           // fork parts' products by the loaded rule (bsplit.md 3.10); 0: unloaded
     uint8_t gcd = 8;                              // common factors cancelled in the nodes of up to 2^gcd terms
                                                   // (series/cancel.hpp; the leaf chains and the merges there); 0: none
@@ -93,6 +97,11 @@ void series_merge(const series_facts &, const node_value &L, const node_value &R
 // Whether every leaf part of the terms below b is one word (its powers of two folded in): the leaf batches of such a
 // series run on words (series_tree::words) and take longer leaves (series/plan.hpp's automatic leaf).
 bool series_words_fit(const series_facts &, uint64_t b) noexcept;
+// The automatic leaf of a tree ending at b (series/plan.hpp; series_tree::leaf 0): a positive hyper series on words
+// 64 (word_batch's combined terms); words 2 (exact_batch): clamp(2^floor(log2(64 / w)), 8, 32) with w the longest leaf
+// part's limbs at b - 1 (2026-11-03, bench/runs/2026-11-03_leaf: the best of 8, 16, 32 at 3e7 digits were pi 16-32
+// (3 limbs), log 2 32 (1), Catalan 16-32 (2), Zuniga's zeta(3) 8 (6)); words 1: on words 32, else 8.
+uint32_t series_auto_leaf(const series_facts &, uint64_t b, uint8_t words) noexcept;
 // A hyper series of positive terms (P and Q unsigned, a(k) a positive constant): its word batches combine consecutive
 // terms into one pass over T and D (series/engine.cpp word_batch) and take longer leaves (series/plan.hpp).
 bool series_positive_hyper(const series_facts &) noexcept;

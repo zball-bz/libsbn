@@ -27,6 +27,19 @@ static big as_big(const value &v) {
     return shl(b, unsigned(v.e2));
 }
 static bool same(const big &x, const big &y) { return x.neg == y.neg && x.w == y.w; }
+// v canonical (mantissa odd, its trailing zeros in e2), then e2 and the sign: the value's one representation. The exact
+// leaf batches (series_tree::words 2) strip their outputs, a merge's sum keeps the low zeros of equal exponents, so
+// trees of other shapes (forks, routes' shared transforms) give the same value in other (m, e2) pairs (2026-11-03).
+static std::vector<uint64_t> canonical(const value &v) {
+    std::vector<uint64_t> c;
+    uint64_t z = 0;
+    while (z < v.n && !v.p[z]) ++z;
+    const unsigned b = z < v.n ? unsigned(__builtin_ctzll(v.p[z])) : 0;
+    for (uint64_t j = z; j < v.n; ++j) c.push_back(b ? (v.p[j] >> b) | (j + 1 < v.n ? v.p[j + 1] << (64 - b) : 0) : v.p[j]);
+    while (!c.empty() && !c.back()) c.pop_back();
+    c.push_back(c.empty() ? 0 : uint64_t(v.e2 + int64_t(64 * z + b))), c.push_back(c.size() > 1 ? v.neg : 0);
+    return c;
+}
 
 int main() {
     const double t0 = gate::seconds();
@@ -55,7 +68,10 @@ int main() {
             width = o.width;
         }
     }
-    std::vector<series_term> terms = {e_minus_one(), chudnovsky(), zeta3(), acoth(26), acoth(4801), log2_binary()};
+    // (log 2, Catalan and Zuniga's zeta(3) since the exact leaf batches, 2026-11-03: multi-limb leaves, a(k) of degree
+    // 1 .. 11, every recipe through exact_batch, series_tree::words 0, 1, 2, 3 (word groups) each against the exact node)
+    std::vector<series_term> terms = {e_minus_one(), chudnovsky(), zeta3(), acoth(26), acoth(4801), log2_binary(),
+                                      log2_zuniga(), catalan_pilehrood(), zeta3_zuniga(), acot(239)};
     for (int t = 0; t < 8; ++t) {
         series_term r = acoth(2 + g.below(50));
         r.R.nf = 0, r.Q.nf = 0;
@@ -81,9 +97,12 @@ int main() {
             const uint64_t leaf = q % 3 == 0 ? 1 : q % 3 == 1 ? 3 : 16;
             const unsigned need = (q % 5 == 4 || F.kind != recipe::common) ? (need_t | need_d) : (need_t | need_d | need_u);
             const node want = exact(F, a, b);
-            for (unsigned w : {1u, width}) {
+            for (unsigned w : {1u, width})
+            for (uint8_t words : {uint8_t(0), uint8_t(1), uint8_t(2), uint8_t(3)}) {
                 if (w > 1 && (!tm || q % 2)) continue;
-                const uint64_t qb = series_exact_bytes(F, a, b, need, leaf, w);
+                series_tree tr;
+                tr.leaf = uint32_t(leaf), tr.forks = 0, tr.gcd = 0, tr.words = words;
+                const uint64_t qb = series_exact_bytes(F, a, b, need, tr, w);
                 std::vector<uint8_t>(qb).swap(room);
                 frame f(room.data(), qb);
                 const exec e{f, w > 1 ? team_view{tm, 0, w} : team_view{}};
@@ -94,13 +113,13 @@ int main() {
                 out.t.p = tbuf.data(), out.d.p = dbuf.data(), out.u.p = ubuf.data();
                 out.u.n = 12345;   // untouched unless asked
                 allocation_watch_start();
-                series_exact(F, a, b, need, leaf, e, out);
+                series_exact(F, a, b, need, tr, e, out);
                 sizes_ok = sizes_ok && allocation_watch_stop() == 0;
                 const bool good = same(as_big(out.t), want.T) && same(as_big(out.d), want.D) &&
                                   (need & need_u ? same(as_big(out.u), want.U) : out.u.n == 12345);
                 if (!good)
-                    std::fprintf(stderr, "node [%llu, %llu) leaf %llu need %u width %u: T %d D %d U %d\n",
-                                 (unsigned long long)a, (unsigned long long)b, (unsigned long long)leaf, need, w,
+                    std::fprintf(stderr, "node [%llu, %llu) leaf %llu need %u width %u words %u: T %d D %d U %d\n",
+                                 (unsigned long long)a, (unsigned long long)b, (unsigned long long)leaf, need, w, words,
                                  same(as_big(out.t), want.T), same(as_big(out.d), want.D),
                                  need & need_u ? int(same(as_big(out.u), want.U)) : -1);
                 (w > 1 ? mt_ok : ok) = (w > 1 ? mt_ok : ok) && good;
@@ -146,7 +165,7 @@ int main() {
         CHECK(vok);
     }
     // the routes: large nodes (top merges of 10^4 .. 10^5 limbs) by products, on PQ16 and on NTT48 (shared spectra,
-    // signed dots, exponent shifts), bit for bit, each on a frame of exactly its quote
+    // signed dots, exponent shifts), the same values (canonical()), each on a frame of exactly its quote
     {
         struct big_node { series_term t; uint64_t n; bool large; };   // large: products and automatic only (NTT48 there)
         // (e at 1.2M terms: its merges' shared D_R past PQ16, on NTT48 Flat and the team's plans, 2026-11-03)
@@ -182,10 +201,7 @@ int main() {
                     std::vector<uint64_t> got[3];
                     const value *vs[3] = {&out.t, &out.d, &out.u};
                     for (unsigned i = 0; i < 3; ++i)
-                        if (need >> i & 1) {
-                            got[i].assign(vs[i]->p, vs[i]->p + vs[i]->n);
-                            got[i].push_back(uint64_t(vs[i]->e2)), got[i].push_back(vs[i]->neg);
-                        }
+                        if (need >> i & 1) got[i] = canonical(*vs[i]);
                     if (rt == merge_route::products) {
                         for (unsigned i = 0; i < 3; ++i) ref[i] = got[i];
                         continue;
@@ -222,10 +238,7 @@ int main() {
                 std::vector<uint64_t> got[3];
                 const value *vs[3] = {&out.t, &out.d, &out.u};
                 for (unsigned i = 0; i < 3; ++i)
-                    if (need >> i & 1) {
-                        got[i].assign(vs[i]->p, vs[i]->p + vs[i]->n);
-                        got[i].push_back(uint64_t(vs[i]->e2)), got[i].push_back(vs[i]->neg);
-                    }
+                    if (need >> i & 1) got[i] = canonical(*vs[i]);
                 const bool same_all = got[0] == ref[0] && got[1] == ref[1] && got[2] == ref[2];
                 if (!same_all) std::fprintf(stderr, "forks (split %u, forked %d) [%llu, %llu): differ from the products\n",
                                             unsigned(sp), int(forked), (unsigned long long)a, (unsigned long long)b);
@@ -279,7 +292,7 @@ int main() {
     }
     // the leaf chains' cancellation (series_tree::gcd, series/cancel.hpp): every ratio the exact node's (T D' = T' D,
     // U D' = U' D against the exact T', D', U'), D at most the exact one's and smaller somewhere; forks at the
-    // midpoint on a team of even width with parts of more than the span the serial subtree's values bit for bit, else
+    // midpoint on a team of even width with parts of more than the span the serial subtree's values (canonical()), else
     // (and at the mass) the exact ratios
     {
         struct cnode { series_term t; uint64_t n; };
@@ -301,11 +314,7 @@ int main() {
             series_exact(F, a, b, need, tr, exec{f, w > 1 ? team_view{tm, 0, w} : team_view{}}, out);
             sizes_ok = sizes_ok && allocation_watch_stop() == 0 && f.peak() <= qb;
             const value *vs[3] = {&out.t, &out.d, &out.u};
-            for (unsigned i = 0; i < 3; ++i) {
-                got[i].assign(vs[i]->p, vs[i]->p + vs[i]->n);
-                got[i].push_back(uint64_t(vs[i]->e2)), got[i].push_back(vs[i]->neg);
-                bg[i] = as_big(*vs[i]);
-            }
+            for (unsigned i = 0; i < 3; ++i) got[i] = canonical(*vs[i]), bg[i] = as_big(*vs[i]);
         };
         for (const cnode &x : cn) {
             series_facts F{};
