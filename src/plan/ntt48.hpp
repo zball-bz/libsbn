@@ -131,8 +131,9 @@ void ntt48_execute(const ntt48_plan &, const void *tables, core::limb *r, const 
 // columns, which the tile then skips), then any number of middle products of the plan's shape with it (a: plan.an
 // limbs, r: the window), each bit-identical to ntt48_execute's. A linear Flat product (not a square, not a ring;
 // docs/design/unbalanced.md) stores its b the same way, and its products (r: an + bn limbs, 64-byte aligned) are
-// ntt48_execute's. Both take work as an execution does (plan.work_bytes at plan.work_alignment) and run on the plan's
-// ranks of team.
+// ntt48_execute's; so does a linear Bailey product (2026-11-03: b's rows and columns in the A planes; r any limb
+// alignment), alone or on its team, unless its plan borrows the output for the transpose (spectrum bytes 0). All take
+// work as an execution does (plan.work_bytes at plan.work_alignment) and run on the plan's ranks of team.
 uint64_t ntt48_spectrum_bytes(const ntt48_plan &) noexcept;
 void ntt48_forward(const ntt48_plan &, const void *tables, void *storage, const core::limb *b, void *work,
                    team_view team = {}) noexcept;

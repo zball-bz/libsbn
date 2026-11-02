@@ -1063,7 +1063,14 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         s.rows[0] = StreamRows{c, transpose_shape(g, p.an)};
         s.rows[0].shape.a = a;
         s.operands = 1;
-        if (!p.square) {
+        if (cached) {   // b's stored spectrum (rows and columns) in the A planes: a's rows into the y planes alone
+            for (unsigned k = 0; k < PN; ++k) a_planes[k] = const_cast<uint8_t *>(bailey_planes(cached, l)) + k * l.plane_pitch;
+            c.dsc = nullptr;
+            for (unsigned k = 0; k < PN; ++k) c.fp[k] = b_planes[k];
+            s.rows[0] = StreamRows{c, transpose_shape(g, p.an)};
+            s.rows[0].shape.a = a;
+            c.frontier[0] = 1;
+        } else if (!p.square) {
             c.dsc = nullptr;
             for (unsigned k = 0; k < PN; ++k) c.fp[k] = b_planes[k];
             s.rows[1] = StreamRows{c, transpose_shape(g, bn)};
@@ -1141,8 +1148,14 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         }
         c.xp = nullptr;
     };
-    rows(a, p.an, a_planes, t.scale_a);
-    if (!p.square) rows(y, bn, b_planes, nullptr);
+    if (cached) {   // b's stored spectrum (rows and columns) in the A planes: a's rows into the y planes, the tile skips A's
+        for (unsigned k = 0; k < PN; ++k) a_planes[k] = const_cast<uint8_t *>(bailey_planes(cached, l)) + k * l.plane_pitch;
+        rows(a, p.an, b_planes, nullptr);
+        c.frontier[0] = 1;
+    } else {
+        rows(a, p.an, a_planes, t.scale_a);
+        if (!p.square) rows(y, bn, b_planes, nullptr);
+    }
     for (unsigned k = 0; k < PN; ++k) { c.hp[k] = a_planes[k]; c.fp[k] = b_planes[k]; c.op[k] = nullptr; }
     auto tile = p.square ? (t.scaled ? block_fn4<8, 0, 0, 1, true> : block_fn4<8, 0, 0, 1, false>)
                          : (t.scaled ? block_fn4<8, 0, 0, 0, true> : block_fn4<8, 0, 0, 0, false>);
@@ -1184,8 +1197,13 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
 // padded), as packed 48-byte slots: PN planes of lbw slots, each 64-byte aligned. 0: the plan has none (Bailey, not a
 // middle product).
 // A plan whose short side can be stored: a middle plan, or a linear Flat product (not a square, not a ring).
-// A two-term dot's plan, a ring's too (its operands' spectra are stored).
-bool storable(const ntt48_plan &p) { return p.middle || (p.flat && !p.square && (!p.ring || p.mac)); }
+// A two-term dot's plan, a ring's too (its operands' spectra are stored). A linear Bailey product (2026-11-03, the
+// series merges' shared operands): b's rows and columns in the A planes, as a middle plan's short side (a plan that
+// borrows its output for the transpose has no room for the forward's: not storable).
+bool storable(const ntt48_plan &p) {
+    return p.middle || (p.flat && !p.square && (!p.ring || p.mac)) ||
+           (!p.flat && !p.square && !p.ring && !p.mac && (p.streamed || !p.borrow_output));
+}
 
 size_t middle_spectrum_bytes(const ntt48_plan &p) {
     Plan g{};

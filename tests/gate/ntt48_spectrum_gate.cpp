@@ -104,6 +104,44 @@ void linear(size_t an, size_t bn, unsigned np) {
     CHECK_MSG(!std::memcmp(storage.data(), keep.data(), sb) && tables.intact(), "linear np %u: the stored spectrum changed", np);
 }
 
+// A linear Bailey product (2026-11-03, the series merges' shared operands): b's rows and columns stored once, two products
+// with different a (one into r one limb past a 64-byte boundary), each bit for bit ntt48_execute's, alone and on the
+// team, the stored spectrum unchanged.
+unsigned bailey_linear_plans = 0, bailey_linear_team = 0;
+void linear_bailey(size_t an, size_t bn, unsigned np, unsigned width) {
+    using namespace sbn4::plan;
+    ntt48_plan p;
+    if (!ntt48_query_candidate(an, bn, false, np, false, p, width).ok() || p.flat) return;
+    const uint64_t sb = ntt48_spectrum_bytes(p);
+    if (!sb) return;   // a plan that borrows its output for the transpose
+    ++(width > 1 ? bailey_linear_team : bailey_linear_plans);
+    const sbn4::team_view tv = width > 1 ? sbn4::team_view{team_t, 0, width} : sbn4::team_view{};
+    const size_t page = gate::page_bytes(), align = p.work_alignment > page ? p.work_alignment : page;
+    gate::guarded<uint8_t> tables(p.table_bytes), storage(sb);
+    aligned_span work(p.work_bytes, align);
+    sbn4::frame tf(tables.data(), p.table_bytes);
+    const void *h = ntt48_prepare(p, tf, tv);
+    vec b(bn);
+    fill(b.data(), bn, np);
+    allocation_watch_start();
+    ntt48_forward(p, h, storage.data(), b.data(), work.data, tv);
+    CHECK(allocation_watch_stop() == 0 && storage.intact());
+    const std::vector<uint8_t> keep(storage.data(), storage.data() + sb);
+    for (unsigned j = 0; j < 2; ++j) {
+        vec a(an), ref(an + bn), out(an + bn + 9);
+        fill(a.data(), an, np + 1 + j);
+        ntt48_execute(p, h, ref.data(), a.data(), b.data(), work.data, tv);
+        limb *r = reinterpret_cast<limb *>((reinterpret_cast<uintptr_t>(out.data()) + 63) & ~uintptr_t(63)) + j;
+        allocation_watch_start();
+        ntt48_apply(p, h, r, a.data(), storage.data(), work.data, tv);
+        CHECK(allocation_watch_stop() == 0);
+        CHECK_MSG(!std::memcmp(r, ref.data(), (an + bn) * 8), "linear Bailey np %u width %u: %zu x %zu (apply %u)", np,
+                  width, an, bn, j);
+    }
+    CHECK_MSG(!std::memcmp(storage.data(), keep.data(), sb) && tables.intact(),
+              "linear Bailey np %u: the stored spectrum changed", np);
+}
+
 }  // namespace
 
 int main() {
@@ -149,11 +187,18 @@ int main() {
             linear(2 * bn + 1, bn, np);
             linear(4 * bn - 3, bn, np);
         }
+    for (const auto [an, bn] : {std::pair<size_t, size_t>{20000, 20000}, {70001, 50000}, {150000, 230001}, {262144, 262144}})
+        for (unsigned np : {6u, 7u, 8u, 9u}) {
+            if (slow && an > 70001) continue;
+            linear_bailey(an, bn, np, 1);
+            if (team_t && np % 2 == 0) linear_bailey(an, bn, np, team_w);
+        }
     CHECK(plans >= (slow ? 10u : 40u) && applies >= 2 * plans && (!team_t || team_applies >= 8) && bailey_plans >= 4 &&
           linear_plans >= (slow ? 12u : 24u));
+    CHECK(bailey_linear_plans >= (slow ? 4u : 12u) && (!team_t || bailey_linear_team >= (slow ? 2u : 6u)));
     std::printf("ntt48_spectrum_gate: %u middle plans (%u Bailey), %u applications against ntt48_execute, %u on a team "
-                "of %u; %u linear Flat plans; %.2f s\n", plans, bailey_plans, applies, team_applies, team_w, linear_plans,
-                gate::seconds() - t0);
+                "of %u; %u linear Flat plans; linear Bailey %u alone, %u on the team; %.2f s\n", plans, bailey_plans, applies,
+                team_applies, team_w, linear_plans, bailey_linear_plans, bailey_linear_team, gate::seconds() - t0);
     if (team_t) sbn4::team_destroy(team_t);
     return gate::finish("ntt48_spectrum_gate");
 }
