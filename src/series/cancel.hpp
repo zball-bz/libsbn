@@ -14,7 +14,8 @@
 //     2026-11-02_loaded: pi's primes to 1000 give 16.8 of its 17.4 % smaller nodes).
 //   - The exponent sieve: p^t | alpha k + beta exactly when k = -beta / alpha mod p^t (p not dividing alpha), so every
 //     (prime power, factor) is an arithmetic progression of k; a hit adds the factor's power to that term's byte of the
-//     prime, in Q's row or R's. No values, no divisions. Powers up to cancel_power_cap (an under-count above).
+//     prime, in Q's row or R's. No values, no divisions. Powers up to cancel_power_cap (an under-count above), a lane's
+//     byte a term at most 255; the vectors add with saturation (a clamped U or D under-counts as well).
 //   - The simulation: before a node of at most 2 span terms runs, the same tree is run on vectors (uint16 lanes, one a
 //     prime): U and D of each leaf chain and merge, g = min(U_L, D_R) at each merge; the g's are recorded in the order the
 //     engine meets them (post-order), which then divides by them: nothing per term but the rows' sieve.

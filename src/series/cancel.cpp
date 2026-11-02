@@ -34,11 +34,11 @@ uint64_t inverse_mod(uint64_t x, uint64_t m) noexcept {
     return uint64_t((u % int64_t(m) + int64_t(m)) % int64_t(m));
 }
 // The progressions in order, lane by lane: each form's prime powers p^t up to the cap and its largest value, a side's
-// powers taken while the lane's exponent a term (the constant's included) stays within the budget (the rows' bytes, the
-// vectors' uint16 over a node's rows): fn(form, m, power, side). Past the budget the higher powers are left out (an
-// under-count).
+// powers taken while the lane's exponent a term (the constant's included) stays within a row's byte: fn(form, m,
+// power, side). Past it the higher powers are left out (an under-count). (The vectors add with saturation: a clamped
+// U or D is an under-count too, and min(U, D) stays a valid cancellation.)
 template <class Fn> void each_progression(const cancel_plan &p, Fn fn) noexcept {
-    const uint32_t budget = std::min<uint32_t>(255, 65535 / std::max<uint32_t>(p.rows, 1));
+    const uint32_t budget = 255;
     for (uint32_t l = 0; l < p.primes; ++l) {
         uint32_t used[2] = {p.qconst[l], p.rconst[l]};
         for (uint32_t f = 0; f < p.nforms; ++f) {
@@ -123,9 +123,8 @@ bool cancel_query(const series_facts &F, uint64_t k0, uint64_t k1, uint32_t span
     for (unsigned i = 0; i < t.Q.nf; ++i) form(t.Q.f[i], true);
     for (unsigned i = 0; i < t.R.nf; ++i) form(t.R.f[i], false);
     p.k0 = k0, p.k1 = k1, p.span = span, p.rows = 2 * span;
-    const uint32_t budget = std::min<uint32_t>(255, 65535 / p.rows);
-    for (uint32_t l = 0; l < p.primes; ++l)   // a constant past the budget: not tracked
-        if (p.qconst[l] > budget || p.rconst[l] > budget) p.qconst[l] = p.rconst[l] = 0;
+    for (uint32_t l = 0; l < p.primes; ++l)   // a constant past a row's byte: not tracked
+        if (p.qconst[l] > 255 || p.rconst[l] > 255) p.qconst[l] = p.rconst[l] = 0;
     each_progression(p, [&](uint32_t, uint32_t, uint64_t, uint32_t, unsigned) { ++p.progressions; });
     p.table_bytes = align64(uint64_t(p.progressions) * sizeof(cancel_prog) + 8);
     p.feed_bytes = align64(sizeof(cancel_feed)) + align64(4ull * p.progressions + 8);
@@ -183,11 +182,11 @@ void cancel_chain(const cancel_plan &p, const uint8_t *eq, const uint8_t *er, ui
         for (uint32_t j = 0; j < n; ++j) {
             __m512i q = _mm512_cvtepu8_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(eq + j * L + b)));
             __m512i r = _mm512_cvtepu8_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(er + j * L + b)));
-            if (j >= skip) q = _mm512_add_epi16(q, qc), r = _mm512_add_epi16(r, rc);
+            if (j >= skip) q = _mm512_add_epi16(q, qc), r = _mm512_add_epi16(r, rc);   // (within 2 x 255)
             const __m512i c = _mm512_min_epu16(U, q);   // the first term: U = 0, no cancellation
-            U = _mm512_add_epi16(_mm512_sub_epi16(U, c), r);
-            D = _mm512_sub_epi16(_mm512_add_epi16(D, q), c);
-            G = _mm512_add_epi16(G, c);
+            U = _mm512_adds_epu16(_mm512_sub_epi16(U, c), r);
+            D = _mm512_sub_epi16(_mm512_adds_epu16(D, q), c);   // (D + q >= q >= c)
+            G = _mm512_adds_epu16(G, c);
         }
         _mm512_storeu_si512(u + b, U), _mm512_storeu_si512(d + b, D), _mm512_storeu_si512(g + b, G);
     }
@@ -200,8 +199,8 @@ bool cancel_merge(uint32_t lanes, const uint16_t *ul, const uint16_t *dl, const 
         const __m512i UL = _mm512_loadu_si512(ul + b), DL = _mm512_loadu_si512(dl + b), UR = _mm512_loadu_si512(ur + b),
                       DR = _mm512_loadu_si512(dr + b);
         const __m512i c = _mm512_min_epu16(UL, DR);
-        _mm512_storeu_si512(u + b, _mm512_add_epi16(_mm512_sub_epi16(UL, c), UR));
-        _mm512_storeu_si512(d + b, _mm512_sub_epi16(_mm512_add_epi16(DL, DR), c));
+        _mm512_storeu_si512(u + b, _mm512_adds_epu16(_mm512_sub_epi16(UL, c), UR));
+        _mm512_storeu_si512(d + b, _mm512_sub_epi16(_mm512_adds_epu16(DL, DR), c));   // (DL + DR >= DR >= c)
         _mm512_storeu_si512(g + b, c);
         any |= _mm512_test_epi16_mask(c, c);
     }
