@@ -3,7 +3,7 @@
 """Generate the scalar short high-half kernels (MULX/ADCX/ADOX, BMI2 and ADX at run time).
 
 Ported from libsbn v3-u52 tools/generate_high_half.py (docs/design/fp-port.md): symbol prefix sbn4_, namespace
-sbn4::core::l0, the inline kernels in src/gen/mulhigh_l0.hpp; the kernels' code is unchanged.
+sbn4::core::l0, the inline kernels in src/core/x86_64/gen/mulhigh_l0.hpp; the kernels' code is unchanged.
 
 Contract, n u64 limbs: 0 <= floor(A*B / 2^(64n)) - r <= 1 (squares: B = A).
 Kept terms: every product a_i b_j with i+j >= n-1, plus the high limb of each product with
@@ -21,7 +21,7 @@ previous row's pending high (r8). Squares sum the cross triangle first, then one
 each column with ADCX (t + t + CF) and adds the diagonal with ADOX; no operand is doubled.
 Only caller-saved registers.
 
-src/gen/mulhigh_l0.hpp, namespace sbn4::core::l0, n = 1..8, inlinable (L0):
+src/core/x86_64/gen/mulhigh_l0.hpp, namespace sbn4::core::l0, n = 1..8, inlinable (L0):
   mulhigh_asm<n>, sqrhigh_asm<n>   n = 3..8, GNU extended asm; operands are the exact r/a/b
     arrays, no memory clobber.
   mulhigh_u128<n>, sqrhigh_u128<n> n = 1..4, portable C++: column sums of 64-bit halves in a
@@ -52,7 +52,7 @@ Aliasing: r must not overlap a or b; a may equal b.
 import argparse
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
-HPP = ROOT / 'src/gen/mulhigh_l0.hpp'
+HPP = ROOT / 'src/core/x86_64/gen/mulhigh_l0.hpp'
 ASM = ROOT / 'src/core/x86_64/high_fixed.S'
 MUL, SQR, REGM, REGQ = tuple(range(5, 15)), tuple(range(5, 21)), 10, 11   # out of line; register columns to REGM / REGQ
 # the fp kernel's red-zone slots (tools/generate_fp_mul.py and the shared bodies here): ns, e_top, the callee-saved column

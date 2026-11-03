@@ -128,20 +128,20 @@ static inline uint64_t u52_add_carry(sb_pvec r, sb_cpvec a, sb_cpvec b, uint64_t
 
 #define flex_add(r, a, b) r = sb_add((a), (b))
 #define _MPN_ADDSUB_N add_nc_52
-#include "core/u52/addsub_nc.inc"
+#include "core/u52/avx512/addsub_nc.inc"
 #undef flex_add
 #undef _MPN_ADDSUB_N
 
 #define flex_add(r, a, b) r = sb_sub((a), (b))
 #define _MPN_ADDSUB_N sub_nc_52
-#include "core/u52/addsub_nc.inc"
+#include "core/u52/avx512/addsub_nc.inc"
 #undef flex_add
 #undef _MPN_ADDSUB_N
 
 // r = a - 2*b, lanewise non-canonical (toom interpolation step v2 -= 2*vinf)
 #define flex_add(r, a, b) r = sb_sub((a), sb_slli((b), 1))
 #define _MPN_ADDSUB_N sublsh1_nc_52
-#include "core/u52/addsub_nc.inc"
+#include "core/u52/avx512/addsub_nc.inc"
 #undef flex_add
 #undef _MPN_ADDSUB_N
 

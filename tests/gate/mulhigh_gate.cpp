@@ -4,7 +4,7 @@
 // then the 1/16-octave grid to mulhigh_max; random, all-ones (the largest omission) and sparse digits; products and
 // squares (b == a); the output guarded, the inputs unchanged, the same words twice and, within one kernel family, for
 // products of equal values; no allocation, the stack within the declared bound.
-#include "core/u52.hpp"
+#include "core/u52/u52.hpp"
 #include "gen/entries.hpp"
 #include "support/gate.hpp"
 #include "support/guard.hpp"

@@ -50,7 +50,7 @@ X1_INLINE = 16                 # one-limb windows: the leaf mul_1 loop to this l
 ZERO = '.Lfz(%rip)'
 
 
-def mulhigh_u52_scratch_bytes(n, square):   # src/core/u52.hpp
+def mulhigh_u52_scratch_bytes(n, square):   # src/core/u52/u52.hpp
     d = (64 * n + 51) // 52
     v = (d + 7) // 8
     return 64 * ((1 if square else 2) * v + (2 * d + 7) // 8) + 64

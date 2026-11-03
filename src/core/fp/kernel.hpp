@@ -22,7 +22,7 @@
 #pragma once
 #include "common/check.hpp"
 #include "core/fp/format.hpp"
-#include "core/u52.hpp"
+#include "core/u52/u52.hpp"
 #include <cstddef>
 #include <cstdint>
 

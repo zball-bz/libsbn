@@ -12,8 +12,8 @@
 // insufficient with r untouched; mulmid_describe names the tier.
 #include "api/mul.hpp"
 #include "api/mulmid.hpp"
-#include "core/pq16.hpp"
-#include "core/u52.hpp"
+#include "core/pq16/pq16.hpp"
+#include "core/u52/u52.hpp"
 #include "core/word.hpp"
 #include "gen/entries.hpp"
 #include "gen/pq16_envelope.hpp"

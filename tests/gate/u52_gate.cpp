@@ -3,7 +3,7 @@
 // whole declared range (every shape up to 120 limbs, squares to 300, random shapes and
 // the algorithm boundaries to 2048), guarded outputs, unchanged inputs, no allocation,
 // and the measured stack peak within u52_scratch_bytes + the declared constant.
-#include "core/u52.hpp"
+#include "core/u52/u52.hpp"
 #include "gen/entries.hpp"
 #include "support/gate.hpp"
 #include "support/guard.hpp"

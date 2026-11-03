@@ -9,7 +9,7 @@
 #include "plan/mulmid.hpp"
 #include "plan/radix_powers.hpp"
 #include "plan/spectrum.hpp"
-#include "gen/radix_recip10.hpp"
+#include "core/radix/gen/radix_recip10.hpp"
 #include <algorithm>
 #include <type_traits>
 #include <cstring>

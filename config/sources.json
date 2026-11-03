@@ -108,7 +108,7 @@
    ]
   },
   {
-   "path": "src/core/u52.cpp",
+   "path": "src/core/u52/avx512/u52.cpp",
    "language": "cxx",
    "group": "native",
    "layer": "core",
@@ -135,7 +135,7 @@
    ]
   },
   {
-   "path": "src/core/radix/leaf.cpp",
+   "path": "src/core/radix/avx512/leaf.cpp",
    "language": "cxx",
    "group": "native",
    "layer": "core"
@@ -156,13 +156,22 @@
    ]
   },
   {
-   "path": "src/core/gcd/small.cpp",
+   "path": "src/core/u52/avx512/bdiv.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "core",
+   "extra_flags": [
+    "-fno-slp-vectorize"
+   ]
+  },
+  {
+   "path": "src/core/gcd/avx512/small.cpp",
    "language": "cxx",
    "group": "native",
    "layer": "core"
   },
   {
-   "path": "src/core/gcd/rows.cpp",
+   "path": "src/core/gcd/avx512/rows.cpp",
    "language": "cxx",
    "group": "native",
    "layer": "core"
@@ -289,7 +298,7 @@
    ]
   },
   {
-   "path": "src/core/pq16.cpp",
+   "path": "src/core/pq16/avx512/pq16.cpp",
    "language": "cxx",
    "group": "native",
    "layer": "core",

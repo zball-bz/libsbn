@@ -16,7 +16,7 @@ v3 的上限不能直接当证据（2026-10-19 调研，读 v3 代码、测试�
 
 ## 2. 方法
 
-工具：`tests/gate/pq16_envelope.cpp`。它把生产单元 `src/core/pq16.cpp` 连同三个系数观测钩子一起编译：
+工具：`tests/gate/pq16_envelope.cpp`。它把生产单元 `src/core/pq16/avx512/pq16.cpp` 连同三个系数观测钩子一起编译：
 
 | 钩子 | 位置 | 覆盖 |
 |---|---|---|

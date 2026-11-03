@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include "plan/mulmid.hpp"
-#include "core/pq16.hpp"
-#include "core/u52.hpp"
+#include "core/pq16/pq16.hpp"
+#include "core/u52/u52.hpp"
 #include "core/word.hpp"
 #include "plan/fold.hpp"
 #include "plan/ntt48.hpp"

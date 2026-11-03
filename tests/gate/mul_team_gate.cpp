@@ -15,7 +15,7 @@
 // limbs: random parts, differences zero across segment boundaries (borrows passing whole segments), an all-ones
 // residue, and a borrow that wraps past the ring. The loaded rule's products (a composite's, mul_by_rule) equal the
 // unloaded ones, alone and on the teams, within their quotes.
-#include "core/pq16.hpp"
+#include "core/pq16/pq16.hpp"
 #include "plan/fold.hpp"
 #include "api/mul.hpp"
 #include "region/region.hpp"

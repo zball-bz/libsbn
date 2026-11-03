@@ -3,9 +3,9 @@
 // forced roots and without the long-side streaming mode (outside the S-tier range). The
 // algorithm choice is mul_u52_dispatch / sqr_u52_dispatch in core/u52/mul.hpp.
 #include "common/machine.hpp"
-#include "core/u52.hpp"
+#include "core/u52/u52.hpp"
 #include "common/frame.hpp"
-#include "gen/mulhigh_l0.hpp"
+#include "core/x86_64/gen/mulhigh_l0.hpp"
 #include <cstring>
 #include <immintrin.h>
 
@@ -16,16 +16,16 @@ using scratch = ::sbn4::frame;
 #define SBN4_U52_CAT(a, b) SBN4_U52_CAT0(a, b)
 #define SCRATCH(s) ::sbn4::frame_scope SBN4_U52_CAT(mark_, __LINE__)(*(s))
 #define SALLOC(s, T, n) (s)->template take<T>(n)
-#include "core/u52/lane.hpp"
+#include "core/u52/avx512/lane.hpp"
 #include "core/u52/mparam.hpp"
-#include "core/u52/canon.hpp"
-#include "core/u52/interp.hpp"
-#include "core/u52/mul.hpp"
-#include "core/u52/cvt.hpp"
-#include "core/u52/mulmid.hpp"
-#include "core/u52/mulmid_kara.hpp"
-#include "core/u52/mulmid_win.hpp"
-#include "core/u52/mulhigh.hpp"
+#include "core/u52/avx512/canon.hpp"
+#include "core/u52/avx512/interp.hpp"
+#include "core/u52/avx512/mul.hpp"
+#include "core/u52/avx512/cvt.hpp"
+#include "core/u52/avx512/mulmid.hpp"
+#include "core/u52/avx512/mulmid_kara.hpp"
+#include "core/u52/avx512/mulmid_win.hpp"
+#include "core/u52/avx512/mulhigh.hpp"
 #undef SCRATCH
 #undef SALLOC
 static_assert(MULMID_KARA_THRESHOLD == sbn4::core::mulmid_u52_kara_threshold, "the middle product's scratch formula");

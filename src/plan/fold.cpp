@@ -2,7 +2,7 @@
 #include "plan/fold.hpp"
 #include "common/machine.hpp"
 #include "common/check.hpp"
-#include "core/u52.hpp"
+#include "core/u52/u52.hpp"
 #include "plan/mul.hpp"
 #include "team/team.hpp"
 #include <algorithm>

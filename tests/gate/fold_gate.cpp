@@ -7,7 +7,7 @@
 // half for every k to 300 and some larger, unbalanced and short operands; mul_folded on every
 // 9th shape of the fold table and the largest, at its range ends, the ring and past it, split
 // evenly, with the longer operand past the ring, and squares.
-#include "core/pq16.hpp"
+#include "core/pq16/pq16.hpp"
 #include "gen/pq16_fold.hpp"
 #include "plan/fold.hpp"
 #include "region/region.hpp"

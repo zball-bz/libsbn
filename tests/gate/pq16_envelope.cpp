@@ -31,7 +31,7 @@ static void observe_pairs(size_t limb, const double *o0, const double *o1);
 static void observe_one(size_t k, double x);
 #define PQ16_COEFFICIENT_OBSERVER ::observe_pairs
 #define VX_COEFFICIENT_OBSERVER ::observe_one
-#include "core/pq16.cpp"
+#include "core/pq16/avx512/pq16.cpp"
 #include "gen/pq16_envelope.hpp"
 #include "gen/pq16_fold.hpp"
 #include "gen/pq16_rest.hpp"

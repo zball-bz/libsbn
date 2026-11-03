@@ -8,7 +8,7 @@
 // team of the gate's CPUs the product (the default mode) is byte-identical to mul_pq16; a shape or width without a
 // split returns false and writes nothing. The minus ring (mul_pq16_cyclic) of the same shapes the same way, where the
 // code runs it (pq16_cyclic_code_supported), against mul_pq16_cyclic.
-#include "core/pq16.hpp"
+#include "core/pq16/pq16.hpp"
 #include "support/gate.hpp"
 #include "team/team.hpp"
 #include <cstdlib>

@@ -10,8 +10,8 @@
 #pragma once
 #include "common/frame.hpp"
 #include "common/status.hpp"
-#include "core/pq16.hpp"
-#include "core/u52.hpp"
+#include "core/pq16/pq16.hpp"
+#include "core/u52/u52.hpp"
 #include "core/word.hpp"
 #include "gen/route_mul.hpp"
 #include "team/exec.hpp"

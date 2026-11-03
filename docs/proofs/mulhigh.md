@@ -6,7 +6,7 @@
 
 ## 1. 标量内核（n ≤ 4 内联，乘积到 14、平方到 20 的生成体）
 
-`tools/generate_high_half.py`（`src/gen/mulhigh_l0.hpp`、`src/core/x86_64/high_fixed.S`）。
+`tools/generate_high_half.py`（`src/core/x86_64/gen/mulhigh_l0.hpp`、`src/core/x86_64/high_fixed.S`）。
 
 保留的项：所有 a_i b_j，i + j ≥ n − 1；再加 i + j = n − 2 的每个乘积的高 limb（进到第 n − 1 列）。保留的和 S 是精确的。
 
@@ -23,7 +23,7 @@
 
 ## 2. u52 内核（其余的 n）
 
-`src/core/u52/mulhigh.hpp`。数字基 β = 2⁵²，q = 64n = 52t + s（0 ≤ s < 52）。内核保留所有数字乘积 a_i b_j，i + j ≥ K，
+`src/core/u52/avx512/mulhigh.hpp`。数字基 β = 2⁵²，q = 64n = 52t + s（0 ≤ s < 52）。内核保留所有数字乘积 a_i b_j，i + j ≥ K，
 以及 i + j = K − 1 的每个乘积的高半（落在第 K 列）；保留的和 S 是精确的。和标量内核同样的几何和（n − 1 换成 K）给出
 
   E ≤ (2K − 1) β^K − 2K β^(K−1) + 1 < (2K − 1) 2^(52K)。

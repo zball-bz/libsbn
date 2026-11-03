@@ -154,11 +154,11 @@ src/
       gen/                mulfull.hpp、mulhigh_l0.hpp（← src/gen/）
     u52/                  u52.hpp（← core/u52.hpp）、mparam.hpp、PORTS.json
       avx512/             其余全部（lane、mul、mul_small、mulhigh、mulmid*、canon、cvt、interp、addsub_nc.inc、u52.cpp）
-                          + bdiv 的 u52 链（← core/bdiv.cpp）
-    pq16/                 pq16.hpp、pq16.cpp（← core/）、engine、roots、root_bank、…（可移植，自动向量化）
-      avx512/             vx.hpp（← variable.hpp 的 intrinsics 部分）、ct_lanes.hpp（← ct.hpp 的）
-    gcd/                  head、jacobi、odd、small、rows 的可移植部分
-      avx512/             rows.hpp、small.hpp（向量的归约和合成）
+                          + bdiv.cpp（bdiv 的 u52 链，← core/bdiv.cpp）
+    pq16/                 pq16.hpp（← core/）、cost_model、kernels、numeric_domain、roots、root_bank、segcarry
+      avx512/             pq16.cpp（← core/）、engine、ct、variable、mt
+    gcd/                  head、jacobi、odd、rows.hpp、small.hpp
+      avx512/             rows.cpp、small.cpp
     radix/                geometry、decimal、word_base、leaf.hpp（接口）、leaf_constants、leaf_limb、leaf_parse
       avx512/             leaf.cpp、leaf_bits、leaf_decimal、leaf_emit、leaf_serial、leaf_tree、decimal_tiny、decimal_words
       gen/                radix_recip10.hpp（← src/gen/）
@@ -282,9 +282,9 @@ tools/
 
 ### 4.4 core 的家族
 
-- **u52**：`core/u52.hpp`、`core/u52.cpp` 和 `core/u52/` 合并成 `core/u52/`。除 `mparam.hpp`（参数）和接口外全部进 `avx512/`。`core/bdiv.cpp` 里的 u52 链（digit52、u52_chain 等）进 `core/u52/avx512/bdiv_chain.hpp`，`bdiv.cpp` 留下可移植部分。
-- **PQ16**：`core/pq16.hpp/.cpp` 进 `core/pq16/`。`variable.hpp`、`ct.hpp` 里用 intrinsics 的函数（vx_gather 一类、根的置换）进 `pq16/avx512/`，其余可移植。
-- **gcd**：`rows.cpp`、`small.cpp` 的向量部分进 `gcd/avx512/`。`odd.hpp` 的 `divq` 已改用 `machine::div_2by1`（L2）。
+- **u52**：`core/u52.hpp` → `core/u52/u52.hpp`（接口），`core/u52.cpp` 和其余头文件进 `core/u52/avx512/`，`mparam.hpp`、`PORTS.json` 留在 `core/u52/`。`core/bdiv.cpp` 里的 u52 链和 `bdiv_q_u52`、`bdiv_q_u52_many` 进 `core/u52/avx512/bdiv.cpp`，`bdiv.cpp` 留下 `bdiv_q_school`（L5）。
+- **PQ16**：`core/pq16.hpp` → `core/pq16/pq16.hpp`（接口）。引擎按 8 道 double 排布（512 位），intrinsics 只在几处，但换到 AVX2 要改的是道宽和排布，不只是这几处；所以按整个家族处理：`pq16.cpp`、`engine.hpp`、`ct.hpp`、`variable.hpp`、`mt.hpp` 进 `core/pq16/avx512/`，代价模型、根、`kernels.hpp`、`numeric_domain.hpp`、`segcarry.hpp` 留在 `core/pq16/`（L5）。
+- **gcd**：`rows.cpp`、`small.cpp`（向量和它们的标量尾巴）整个进 `gcd/avx512/`，接口 `rows.hpp`、`small.hpp` 留下。`odd.hpp` 的 `divq` 已改用 `machine::div_2by1`（L2）。
 - **radix**：叶子一族和 `decimal_tiny`、`decimal_words` 进 `radix/avx512/`；`geometry.hpp` 的 `divq` 同上；`radix_recip10.hpp` 进 `radix/gen/`。
 - **标量汇编**：`core/x86_64/` 不变；`src/gen/mulhigh_l0.hpp`（生成的内联汇编）进 `core/x86_64/gen/`。
 

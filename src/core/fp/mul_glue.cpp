@@ -4,7 +4,7 @@
 // basecase to 8 limbs, squares to 12, or a side of at most 2 limbs; u52 beyond, its scratch on the machine stack;
 // windows above route_mul_u52_max stay u52 here: the fp kernels are S tier). The u52 high product is called from the
 // assembly directly (sbn4_mulhigh_u52). Ported from libsbn v3-u52 src/fp/x86_64/mul_glue.cpp without its M entries.
-#include "core/u52.hpp"
+#include "core/u52/u52.hpp"
 #include "core/word.hpp"
 #include "core/fp/kernel.hpp"
 #include "gen/route_mul.hpp"

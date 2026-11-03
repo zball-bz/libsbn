@@ -6,7 +6,7 @@
 #include "plan/linear.hpp"
 #include "plan/spectrum.hpp"
 #include "core/div_short.hpp"
-#include "core/u52.hpp"
+#include "core/u52/u52.hpp"
 #include "core/word.hpp"
 #include <algorithm>
 #include <cstring>

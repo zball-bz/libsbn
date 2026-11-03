@@ -4,7 +4,7 @@
 // src/kernels/x86v4ifma/radix_leaf_group.hpp, without its fragment-group emitter).
 #include "core/radix/leaf.hpp"
 #include <immintrin.h>
-#include "core/radix/leaf_decimal.hpp"
+#include "core/radix/avx512/leaf_decimal.hpp"
 namespace sbn4::core::radix::leaf_detail {
 [[gnu::always_inline]] inline void transpose(__m512i (&x)[8]) {
     const __m512i a0=_mm512_unpacklo_epi64(x[0],x[1]),a1=_mm512_unpackhi_epi64(x[0],x[1]);

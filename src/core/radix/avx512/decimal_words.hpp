@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #pragma once
-#include "core/radix/decimal_tiny.hpp"
+#include "core/radix/avx512/decimal_tiny.hpp"
 #include <cstring>
 
 namespace sbn4::core::radix::tiny_decimal {

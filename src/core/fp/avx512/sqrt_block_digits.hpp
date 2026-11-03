@@ -14,11 +14,11 @@
 #include <cstring>
 #include <utility>
 // the u52 headers are not self-contained: lane first, in core/u52.cpp's order
-#include "core/u52/lane.hpp"
+#include "core/u52/avx512/lane.hpp"
 #include "core/u52/mparam.hpp"
-#include "core/u52/canon.hpp"
-#include "core/u52/interp.hpp"
-#include "core/u52/cvt.hpp"
+#include "core/u52/avx512/canon.hpp"
+#include "core/u52/avx512/interp.hpp"
+#include "core/u52/avx512/cvt.hpp"
 
 namespace sbn4::fp::qv::blk {
 using namespace ::sbn4::core::u52;

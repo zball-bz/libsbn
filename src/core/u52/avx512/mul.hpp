@@ -2,7 +2,7 @@
  * Ported from libsbn v3 src/backend/u52/mul.hpp: namespace, include paths and checks only. */
 /* Imported from libsbn/include/sbn/detail/u52/mul.h; arithmetic preserved, private namespace and prepared Frame adapter. */
 #pragma once
-#include "core/u52/mul_small.hpp"
+#include "core/u52/avx512/mul_small.hpp"
 namespace sbn4::core::u52 {
 
 

@@ -41,9 +41,9 @@ inline void sqr_u52(limb *r, const limb *a, size_t n) noexcept { mul_u52(r, a, n
 
 // r[0 .. n) with 0 <= floor(a b / 2^(64 n)) - r <= 1; 1 <= n <= mulhigh_max; r disjoint from a and b; b == a takes the
 // square kernels (the same words as a product of equal values but at n 15 .. 20, where the square stays scalar and the
-// product takes u52: both within the bound). n <= 4: the inline L0 kernels (src/gen/mulhigh_l0.hpp); products to 14 limbs,
+// product takes u52: both within the bound). n <= 4: the inline L0 kernels (src/core/x86_64/gen/mulhigh_l0.hpp); products to 14 limbs,
 // squares to 20: the generated scalar bodies (src/core/x86_64/high_fixed.S); beyond: the u52 truncated product
-// (src/core/u52/mulhigh.hpp), mulhigh_u52_scratch_bytes on the machine stack.
+// (src/core/u52/avx512/mulhigh.hpp), mulhigh_u52_scratch_bytes on the machine stack.
 void mulhigh(limb *r, const limb *a, const limb *b, size_t n) noexcept;
 inline constexpr size_t mulhigh_rows_max = 14, sqrhigh_rows_max = 20;
 // The range: the u52 kernel sums one output lane over the whole d x d digit square (no recursion), d low and d high
@@ -56,7 +56,7 @@ constexpr size_t mulhigh_u52_scratch_bytes(size_t n, bool square) noexcept {
     return 64 * ((square ? 1 : 2) * v + (2 * d + 7) / 8) + 64;
 }
 
-// ---- The u52 middle product (docs/design/mulmid.md): v3's guarded middle (src/core/u52/mulmid.hpp, mulmid_kara.hpp:
+// ---- The u52 middle product (docs/design/mulmid.md): v3's guarded middle (src/core/u52/avx512/mulmid.hpp, mulmid_kara.hpp:
 // the IFMA band, the row stream for short sides over long bands, Harvey's Karatsuba middle product) ----
 
 // The digits of n limbs, and the domain of v3's guarded middle: the long side up to 8192 limbs, the short side from 4

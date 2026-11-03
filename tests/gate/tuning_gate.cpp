@@ -8,7 +8,7 @@
 // tables frame, a u52 low-kernel entry past its range and a Mulders beta outside 50..95 are refused. The width
 // routes (tuning::mul_w / sqr_w) round-trip and query the same, start at team_min_total, end in NTT48, and route_mul
 // at a width takes them from their first total (below it, and where a width has none, the serial route).
-#include "core/u52.hpp"
+#include "core/u52/u52.hpp"
 #include "gen/tuning_default.hpp"
 #include "plan/mul.hpp"
 #include "plan/tuning.hpp"

@@ -2,7 +2,7 @@
 // Integer square root by fsqrt_residue (plan/sqrt.hpp, docs/design/sqrt.md).
 #include "plan/sqrt.hpp"
 #include "api/fp.hpp"
-#include "core/u52.hpp"
+#include "core/u52/u52.hpp"
 #include "plan/fold.hpp"
 #include <algorithm>
 #include <cmath>

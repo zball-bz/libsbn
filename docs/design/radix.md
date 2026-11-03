@@ -93,7 +93,7 @@ v3 的上层窗口全部精确、只有截断，所以是单侧的 {−1, 0}；�
   两侧各留 1/4）。`b^(64F) = B^(tF) · P(F)`，所以根是 `(4a + 3) B^(L − tF) / (4 P(F))`：一次 fp 除法（api/fp.hpp `fp::div`，
   leps 取到 L(F) 个 limb 的末位，误差 < 4 个末位单位），P(F) 由幂的阶梯相乘得到。同一形状反复转换时，P(F) 的倒数
   （`fp::inv`）可以留在计划里，每次只付一次乘法。十进制 F ≤ 40（约 133 limb）时倒数来自生成的表（主人 2026-10-30：
-  "22KB完全合理"；`tools/gen_radix_recip.py` → `src/gen/radix_recip10.hpp`，R_F = ⌊B^E / 5^(64F)⌋，2933 limb、23 KB），
+  "22KB完全合理"；`tools/gen_radix_recip.py` → `src/core/radix/gen/radix_recip10.hpp`，R_F = ⌊B^E / 5^(64F)⌋，2933 limb、23 KB），
   根是一次乘积 ⌊(4a+3) R_F / (4 B^(E−k))⌋，比 fp 除法在 32 limb 时省约 250 ns。最后一个片段因 3/4 的偏移而精确（保护字落在 3b^8/4 附近，离两侧各 b^8/4）。
 
 ### 3.6 认证

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LGPL-3.0-or-later
-"""Generate src/gen/radix_recip10.hpp: the decimal integer roots' reciprocals (docs/design/radix.md section 3.5; owner
+"""Generate src/core/radix/gen/radix_recip10.hpp: the decimal integer roots' reciprocals (docs/design/radix.md section 3.5; owner
 2026-10-30: a 22 KB table is fine). For F = 1..40 fragments, R_F = floor(B^E_F / 5^(64 F)), B = 2^64, so that the
 integer root (4a + 3) B^k / (4 P(F)) of plan/radix_format.cpp is one product floor((4a + 3) R_F / (4 B^(E_F - k))),
 within 2 units below, when E_F - k >= an (a < B^an). E_F takes upper bounds of k = node_limbs(F) - F and of the
@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / 'src/gen/radix_recip10.hpp'
+OUT = ROOT / 'src/core/radix/gen/radix_recip10.hpp'
 MAX_F = 40
 LOG2_10 = math.log2(10)
 

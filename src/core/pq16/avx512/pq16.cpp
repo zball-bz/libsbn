@@ -4,14 +4,14 @@
 // multiply, supported) and src/backend/pq16/island.hpp. The team adapter runs serially:
 // the M tier is single-threaded in the pilot, and every parallel path in the engine is
 // guarded by a team pointer that this entry never passes.
-#include "core/pq16.hpp"
+#include "core/pq16/pq16.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <immintrin.h>
 #include <initializer_list>
 #include <new>
-#include "core/u52/lane.hpp"
+#include "core/u52/avx512/lane.hpp"
 #include "gen/pq16_envelope.hpp"
 #include "gen/pq16_fold.hpp"
 #include "gen/pq16_rest.hpp"
@@ -32,10 +32,10 @@ using TaskFn = void (*)(void *, int, int, scratch *);
 }  // namespace sbn4::core::pq16
 #define SCRATCH(s) ::sbn4::frame_scope pq16_mark(*(s))
 #define SALLOC(s, T, n) (s)->template take<T>(n)
-#include "core/pq16/engine.hpp"
-#include "core/pq16/ct.hpp"
-#include "core/pq16/variable.hpp"
-#include "core/pq16/mt.hpp"
+#include "core/pq16/avx512/engine.hpp"
+#include "core/pq16/avx512/ct.hpp"
+#include "core/pq16/avx512/variable.hpp"
+#include "core/pq16/avx512/mt.hpp"
 #include "core/pq16/cost_model.hpp"
 #include "core/pq16/numeric_domain.hpp"
 #undef SCRATCH

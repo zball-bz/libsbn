@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include "plan/mul.hpp"
-#include "core/pq16.hpp"
-#include "core/u52.hpp"
+#include "core/pq16/pq16.hpp"
+#include "core/u52/u52.hpp"
 #include "gen/ntt48_rule.hpp"
 #include "gen/pq16_envelope.hpp"
 #include "gen/route_mul.hpp"

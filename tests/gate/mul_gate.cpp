@@ -8,8 +8,8 @@
 // exactly the quoted bytes ending at a PROT_NONE page holds the execution; the same query twice gives the same bytes;
 // one byte below the quote either picks a smaller plan within it or is insufficient with a need above it that then
 // succeeds; the fresh call (sbn4::mul, sbn4::sqr) runs in that same exact frame; mul_describe names the plan's tier.
-#include "core/u52.hpp"
-#include "core/pq16.hpp"
+#include "core/u52/u52.hpp"
+#include "core/pq16/pq16.hpp"
 #include "gen/ntt48_rule.hpp"
 #include "gen/route_mul.hpp"
 #include "api/mul.hpp"
