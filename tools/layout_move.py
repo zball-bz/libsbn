@@ -58,7 +58,7 @@ def rewrite(pairs, dirs, dry):
     targets += list(text_files(['docs/design', 'docs/proofs', 'docs/contracts', 'docs'], ('.md',)))
     seen = set()
     for t in targets:
-        if t in seen or t == 'tools/layout_map.json':
+        if t in seen or t in ('tools/layout_map.json', 'docs/design/layout.md'):   # (layout.md names the old paths)
             continue
         seen.add(t)
         p = os.path.join(ROOT, t)

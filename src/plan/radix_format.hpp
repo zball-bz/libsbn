@@ -8,7 +8,7 @@
 // certifies the digits (section 3.6, EXACT: the rare undecided guard settled by the exact low product).
 #pragma once
 #include "core/radix/leaf.hpp"
-#include "plan/exec.hpp"
+#include "team/exec.hpp"
 #include "plan/mul.hpp"
 
 namespace sbn4::plan {

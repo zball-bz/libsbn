@@ -7,7 +7,7 @@
 // codecs). Temporaries from e.stack (rewound before return; radix_parse_int_bytes quotes them); products by the rule.
 #pragma once
 #include "core/radix/leaf.hpp"
-#include "plan/exec.hpp"
+#include "team/exec.hpp"
 #include "plan/mul.hpp"
 
 namespace sbn4::plan {

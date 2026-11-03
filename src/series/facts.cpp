@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The binary-splitting library's analysis (series/facts.hpp; docs/design/bsplit.md section 3.2).
 #include "series/facts.hpp"
-#include "sieve/word.hpp"
+#include "nt/word.hpp"
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -167,7 +167,7 @@ bool check_product(const product &x, uint64_t k1, uint32_t &why) noexcept {
     }
     for (unsigned i = 0; i < x.nc; ++i) {
         if (x.c[i].e < 1) { why = series_limit_shape; return false; }
-        if (!sieve::is_prime(x.c[i].p)) { why = series_limit_prime; return false; }
+        if (!nt::is_prime(x.c[i].p)) { why = series_limit_prime; return false; }
     }
     return true;
 }
@@ -427,7 +427,7 @@ uint64_t twos_sum(const linear_factor &f, uint64_t a, uint64_t b) noexcept {
         beta /= i128(1) << s;   // exact
     }
     // odd k + beta = 0 mod 2^t exactly for k = -beta / odd mod 2^t: one class mod 2^t for every t
-    u128 inv = sieve::binvert(odd);
+    u128 inv = nt::binvert(odd);
     inv *= 2 - u128(odd) * inv;   // the inverse mod 2^128
     const u128 r_full = u128(-beta) * inv;
     const u128 top = u128(odd) * (b - 1) + (beta > 0 ? u128(beta) : 0);   // the largest value

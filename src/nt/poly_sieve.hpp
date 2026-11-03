@@ -16,11 +16,11 @@
 #pragma once
 #include "common/frame.hpp"
 #include "common/status.hpp"
-#include "plan/exec.hpp"
+#include "team/exec.hpp"
 #include <cstdint>
 #include <cstring>
 
-namespace sbn4::sieve {
+namespace sbn4::nt {
 
 constexpr unsigned poly_max_forms = 16, poly_max_degree = 4;
 
@@ -131,4 +131,4 @@ bool poly_cursor_next(poly_cursor *, poly_chunk &) noexcept;
 using poly_chunk_fn = void (*)(void *ctx, unsigned rank, const poly_chunk &);
 void poly_sieve_run(const poly_sieve_plan &, poly_roots, const exec &e, poly_chunk_fn fn, void *ctx) noexcept;
 
-}  // namespace sbn4::sieve
+}  // namespace sbn4::nt

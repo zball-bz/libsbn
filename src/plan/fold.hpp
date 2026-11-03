@@ -11,7 +11,7 @@
 #include "common/status.hpp"
 #include "core/word.hpp"
 #include "plan/mul.hpp"
-#include "plan/exec.hpp"
+#include "team/exec.hpp"
 #include "plan/tuning.hpp"
 
 namespace sbn4::plan {

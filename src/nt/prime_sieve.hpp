@@ -3,17 +3,17 @@
 // Eratosthenes on a wheel 30 bit array (8 numbers per byte), the multiples of 7 .. 163 pre-sieved from patterns, and
 // the sieving primes in three classes by their hits per segment: small (the unrolled kernel per L1 chunk), medium
 // (the wheel 210 per segment), big (buckets of the segments their next multiple falls in). The layout and the three
-// classes follow primesieve (Kim Walisch, BSD-2-Clause); the code and its tables (src/gen/sieve_wheel.hpp) are our own.
+// classes follow primesieve (Kim Walisch, BSD-2-Clause); the code and its tables (src/nt/gen/sieve_wheel.hpp) are our own.
 // The sieving primes come from a nested sieve of the same kind as the segments need them, so memory stays about
 // pi(sqrt(b)) x 8 bytes per rank (the big primes' entries) plus the segment.
 // Contract 05: the query is pure and quotes the frame exactly; counting and generation never fail.
 #pragma once
 #include "common/frame.hpp"
 #include "common/status.hpp"
-#include "plan/exec.hpp"
+#include "team/exec.hpp"
 #include <cstdint>
 
-namespace sbn4::sieve {
+namespace sbn4::nt {
 
 struct prime_limits {
     uint64_t memory_bytes = 0;   // frame bytes the call may take; 0: no limit
@@ -50,4 +50,4 @@ uint64_t prime_sieve_generate(const prime_sieve_plan &, const exec &e, uint64_t 
 // An upper bound of pi(x) (Rosser and Schoenfeld: pi(x) < 1.25506 x / ln x for x > 1), for quotes.
 uint64_t prime_count_upper(uint64_t x) noexcept;
 
-}  // namespace sbn4::sieve
+}  // namespace sbn4::nt

@@ -5,7 +5,7 @@
 // limbs from (a - q0 b) / B^h1 times x. b odd; only the low limbs of a and b take part. Temporaries from ex.stack (rewound
 // before return; the _bytes functions quote them), products on ex.team under the rule. Own code.
 #pragma once
-#include "plan/exec.hpp"
+#include "team/exec.hpp"
 #include "plan/mul.hpp"
 
 namespace sbn4::plan {

@@ -6,7 +6,7 @@
 #pragma once
 #include <cstdint>
 
-namespace sbn4::sieve {
+namespace sbn4::nt {
 
 using u128 = unsigned __int128;
 
@@ -117,4 +117,4 @@ uint64_t sqrtmod32(uint64_t a, const barrett32 &F) noexcept;
 // split with gcd(., (x + a)^((p - 1) / 2) - 1) (Cantor and Zassenhaus); residues by Barrett's reduction.
 unsigned poly_roots_mod(const int64_t *c, unsigned degree, uint64_t p, uint32_t *roots) noexcept;
 
-}  // namespace sbn4::sieve
+}  // namespace sbn4::nt

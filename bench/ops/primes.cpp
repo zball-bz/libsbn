@@ -2,7 +2,7 @@
 // libsbn v4 prime sieve adapter for the bh perfrun-v2 driver protocol (bench/perf; docs/design/sieve.md): operation
 // primes = the number of primes below x (bh's x, the request's n), protocol fresh_operation (every timed call is one
 // complete library call):
-//   v4.primes         sbn4::sieve::prime_sieve_query + prime_sieve_count on the region's value stack and the
+//   v4.primes         sbn4::nt::prime_sieve_query + prime_sieve_count on the region's value stack and the
 //                     process team's first `workers` ranks (the exec made once before timing)
 //   primesieve.count  primesieve_count_primes(0, x - 1): primesieve 12.12 (the system's libprimesieve.so.12; its C API
 //                     declared here), primesieve_set_num_threads(workers); with workers > 1 the calling thread takes the
@@ -12,7 +12,7 @@
 // count.
 #include "../perf/perf.hpp"
 #include "region/region.hpp"
-#include "sieve/prime_sieve.hpp"
+#include "nt/prime_sieve.hpp"
 #include "team/team.hpp"
 #include <cstring>
 #include <optional>
@@ -41,10 +41,10 @@ struct Primes : Case {
     static void batch_v4(void *p, size_t calls) {
         auto &c = *static_cast<Primes *>(p);
         for (size_t i = 0; i < calls; ++i) {
-            sbn4::sieve::prime_sieve_plan plan{};
-            const sbn4::status s = sbn4::sieve::prime_sieve_query(0, c.x, {region_bytes, c.request.workers}, plan);
+            sbn4::nt::prime_sieve_plan plan{};
+            const sbn4::status s = sbn4::nt::prime_sieve_query(0, c.x, {region_bytes, c.request.workers}, plan);
             if (!s.ok()) fail("v4.primes refused", s.needed, s.limit);
-            c.got = sbn4::sieve::prime_sieve_count(plan, *c.ex);
+            c.got = sbn4::nt::prime_sieve_count(plan, *c.ex);
         }
     }
     static void batch_primesieve(void *p, size_t calls) {
@@ -64,8 +64,8 @@ struct Primes : Case {
             a.output = 8;
             if (sel.name == "v4.primes") {
                 j.batch = batch_v4;
-                sbn4::sieve::prime_sieve_plan plan{};
-                if (!sbn4::sieve::prime_sieve_query(0, x, {region_bytes, r.workers}, plan).ok()) {
+                sbn4::nt::prime_sieve_plan plan{};
+                if (!sbn4::nt::prime_sieve_query(0, x, {region_bytes, r.workers}, plan).ok()) {
                     a.status = "unsupported";
                     a.reason = "the query refused within the driver's region";
                 }
@@ -105,9 +105,9 @@ struct Primes : Case {
             spread = CPU_COUNT(&driver_cpus) > 1;
         }
         // the reference: both sieves, outside timing
-        sbn4::sieve::prime_sieve_plan plan{};
-        if (!sbn4::sieve::prime_sieve_query(0, x, {region_bytes, request.workers}, plan).ok()) fail("primes reference query");
-        want = sbn4::sieve::prime_sieve_count(plan, *ex);
+        sbn4::nt::prime_sieve_plan plan{};
+        if (!sbn4::nt::prime_sieve_query(0, x, {region_bytes, request.workers}, plan).ok()) fail("primes reference query");
+        want = sbn4::nt::prime_sieve_count(plan, *ex);
         batch_primesieve(this, 1);
         if (got != want) fail("primes: v4 and primesieve disagree", want, got);
     }

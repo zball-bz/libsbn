@@ -7,7 +7,7 @@
 // GCD on 8 ranks), shared with the binary-splitting library's merges (2026-11-02).
 #pragma once
 #include "core/word.hpp"
-#include "plan/exec.hpp"
+#include "team/exec.hpp"
 
 namespace sbn4::plan {
 

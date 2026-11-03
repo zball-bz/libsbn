@@ -7,7 +7,7 @@
 // Storage: out's values point at caller rooms of at least series_exact_room limbs; temporaries from e.stack, at most
 // series_exact_bytes (an account of the same takes at the bounds' sizes, products by their slots' needs).
 #pragma once
-#include "plan/exec.hpp"
+#include "team/exec.hpp"
 #include "series/facts.hpp"
 #include "series/merge.hpp"
 

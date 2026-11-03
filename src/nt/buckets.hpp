@@ -12,7 +12,7 @@
 #include <algorithm>
 #include <cstdint>
 
-namespace sbn4::sieve::detail {
+namespace sbn4::nt::detail {
 
 struct block_link {
     block_link *next;
@@ -96,4 +96,4 @@ struct bucket_ring {
     void advance() noexcept { ++base; }
 };
 
-}  // namespace sbn4::sieve::detail
+}  // namespace sbn4::nt::detail

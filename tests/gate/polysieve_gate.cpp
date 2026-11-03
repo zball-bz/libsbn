@@ -7,8 +7,8 @@
 // cursors on random subranges against the whole range; poly_sieve_run on a team against one rank; the query's limits;
 // every call on storage of exactly the quote, no allocation in cursors and runs. Also the word arithmetic's roots and
 // square roots against brute force.
-#include "sieve/poly_sieve.hpp"
-#include "sieve/word.hpp"
+#include "nt/poly_sieve.hpp"
+#include "nt/word.hpp"
 #include "support/gate.hpp"
 #include "team/team.hpp"
 #include <algorithm>
@@ -18,7 +18,7 @@
 #include <vector>
 
 using namespace sbn4;
-using namespace sbn4::sieve;
+using namespace sbn4::nt;
 
 static bool sprp(uint64_t n, uint64_t a) {   // n odd > 2: a strong probable prime to base a
     uint64_t d = n - 1;

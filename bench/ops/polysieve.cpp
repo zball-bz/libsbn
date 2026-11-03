@@ -4,7 +4,7 @@
 // bh's forms chud4) at the terms k = 1 .. x (bh's terms, the request's n), protocol fresh_operation (every timed call
 // is one complete computation), each consumed into a checksum: the sum over the values of sum p e over their
 // factorization p^e (the cofactor a prime of its own):
-//   v4.polysieve  sbn4::sieve::poly_sieve_query + poly_sieve_prepare + poly_sieve_run on the region's value stack and
+//   v4.polysieve  sbn4::nt::poly_sieve_query + poly_sieve_prepare + poly_sieve_run on the region's value stack and
 //                 the process team's first `workers` ranks (the exec made once before timing)
 //   ref.spf       a smallest-prime-factor table over [0, the largest value] (uint32 per number, in the region), then
 //                 each value by its table entries; serial
@@ -14,8 +14,8 @@
 // at initialization; the references are independent algorithms).
 #include "../perf/perf.hpp"
 #include "region/region.hpp"
-#include "sieve/poly_sieve.hpp"
-#include "sieve/word.hpp"
+#include "nt/poly_sieve.hpp"
+#include "nt/word.hpp"
 #include "team/team.hpp"
 #include <optional>
 #include <string>
@@ -26,7 +26,7 @@ namespace perf {
 namespace {
 
 constexpr uint64_t region_bytes = uint64_t(2) << 30;
-using namespace sbn4::sieve;
+using namespace sbn4::nt;
 
 const poly_form chud4[4] = {linear_form(1, 0), linear_form(6, -5), linear_form(2, -1), linear_form(6, -1)};
 

@@ -3,7 +3,7 @@
 // sieve; the known pi(10^k) for k <= 10 and pi(2^32) (the 10^10 one also on a team of up to 4 ranks); windows near
 // 2^40 and 2^50 against deterministic Miller-Rabin; every call on a frame of exactly the quote, no allocation during
 // counting or generation.
-#include "sieve/prime_sieve.hpp"
+#include "nt/prime_sieve.hpp"
 #include "support/gate.hpp"
 #include "team/team.hpp"
 #include <algorithm>
@@ -11,7 +11,7 @@
 #include <vector>
 
 using namespace sbn4;
-using namespace sbn4::sieve;
+using namespace sbn4::nt;
 using u128 = unsigned __int128;
 
 static std::vector<uint8_t> room;

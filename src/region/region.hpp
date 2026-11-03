@@ -12,7 +12,7 @@
 #include <cstdint>
 
 #include "common/frame.hpp"
-#include "plan/exec.hpp"
+#include "team/exec.hpp"
 #include "team/team.hpp"
 
 namespace sbn4 {

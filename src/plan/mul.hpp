@@ -14,7 +14,7 @@
 #include "core/u52.hpp"
 #include "core/word.hpp"
 #include "gen/route_mul.hpp"
-#include "plan/exec.hpp"
+#include "team/exec.hpp"
 #include "plan/ntt48.hpp"
 #include "plan/tuning.hpp"
 #include <type_traits>

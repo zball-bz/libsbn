@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The prime sieve (sieve/prime_sieve.hpp; docs/design/sieve.md section 4).
-#include "sieve/prime_sieve.hpp"
+#include "nt/prime_sieve.hpp"
 #include "common/check.hpp"
-#include "gen/sieve_wheel.hpp"
-#include "sieve/buckets.hpp"
-#include "sieve/word.hpp"
+#include "nt/gen/sieve_wheel.hpp"
+#include "nt/buckets.hpp"
+#include "nt/word.hpp"
 #include <algorithm>
 #include <cstring>
 #include <immintrin.h>
 
-namespace sbn4::sieve {
+namespace sbn4::nt {
 namespace {
 using namespace gen;
 
@@ -524,4 +524,4 @@ uint64_t prime_sieve_generate(const prime_sieve_plan &p, const exec &e, uint64_t
     return written;
 }
 
-}  // namespace sbn4::sieve
+}  // namespace sbn4::nt

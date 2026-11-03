@@ -83,7 +83,7 @@ bh：`primes` 方法，参照 primesieve，看计数 [0, x) 和生成。
 
 ## 5. 多项式值筛
 
-实现：`src/sieve/poly_sieve.{hpp,cpp}`，字运算 `src/sieve/word.{hpp,cpp}`，桶 `src/sieve/buckets.hpp`（和素数筛共用），门 `tests/gate/polysieve_gate.cpp`。2026-11-02 第一版。
+实现：`src/nt/poly_sieve.{hpp,cpp}`，字运算 `src/nt/word.{hpp,cpp}`，桶 `src/nt/buckets.hpp`（和素数筛共用），门 `tests/gate/polysieve_gate.cpp`。2026-11-02 第一版。
 
 **输入：**
 - 一组形式（至多 16 个），每个是次数 1–4 的整系数多项式 f(k)；

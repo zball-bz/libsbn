@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The polynomial value sieve (sieve/poly_sieve.hpp; docs/design/sieve.md section 5).
-#include "sieve/poly_sieve.hpp"
+#include "nt/poly_sieve.hpp"
 #include "common/check.hpp"
-#include "sieve/buckets.hpp"
-#include "sieve/prime_sieve.hpp"
-#include "sieve/word.hpp"
+#include "nt/buckets.hpp"
+#include "nt/prime_sieve.hpp"
+#include "nt/word.hpp"
 #include <algorithm>
 #include <new>
 
-namespace sbn4::sieve {
+namespace sbn4::nt {
 namespace {
 
 using i128 = __int128;
@@ -500,4 +500,4 @@ void poly_sieve_run(const poly_sieve_plan &p, poly_roots roots, const exec &e, p
     else team_run(team_part(e.team, 0, width), run_rank, &j);
 }
 
-}  // namespace sbn4::sieve
+}  // namespace sbn4::nt

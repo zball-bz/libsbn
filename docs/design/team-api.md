@@ -189,7 +189,7 @@
 
 主人（2026-10-22）问三条决定的必要性，听完后说“可以，改吧”：第 1、2 条现在做，第 3 条等需要时再做。
 
-**执行上下文**（`src/plan/exec.hpp`）
+**执行上下文**（`src/team/exec.hpp`）
 - `exec{frame &stack; team_view team;}`：计划层入口收 `const exec &`，代替原来的 `frame&` 加尾部默认参数 `team_use`。嵌套调用不会再因为漏传 team 而悄悄串行。
 - `exec_fork(e, split, bytes0, bytes1, fn, ctx)`：同时拆分 team 视图和帧，两部分各用自己的帧（后进先出的帧不能同时服务两个部分）。第二部分跑在 worker 的栈上。
 - `region` 可以持有 team：`region_options.team` 给出宽度、CPU、栈和等待参数；team 的控制块和栈放在表段之后，和区域一起创建、一起销毁；`region::exec()` 返回值栈加整个 team。创建 team 失败时，区域按 team_prepare 的状态失败，不留下任何东西。

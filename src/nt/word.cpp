@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Word arithmetic for the sieves (sieve/word.hpp).
-#include "sieve/word.hpp"
+#include "nt/word.hpp"
 #include <algorithm>
 #include <utility>
 
-namespace sbn4::sieve {
+namespace sbn4::nt {
 
 uint64_t sqrtmod(uint64_t a, uint64_t p) noexcept {
     a %= p;
@@ -216,4 +216,4 @@ unsigned poly_roots_mod(const int64_t *c, unsigned degree, uint64_t p, uint32_t 
     return n;
 }
 
-}  // namespace sbn4::sieve
+}  // namespace sbn4::nt

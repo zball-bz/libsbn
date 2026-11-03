@@ -546,19 +546,19 @@
    "layer": "plan"
   },
   {
-   "path": "src/sieve/prime_sieve.cpp",
+   "path": "src/nt/prime_sieve.cpp",
    "language": "cxx",
    "group": "native",
    "layer": "plan"
   },
   {
-   "path": "src/sieve/word.cpp",
+   "path": "src/nt/word.cpp",
    "language": "cxx",
    "group": "native",
    "layer": "plan"
   },
   {
-   "path": "src/sieve/poly_sieve.cpp",
+   "path": "src/nt/poly_sieve.cpp",
    "language": "cxx",
    "group": "native",
    "layer": "plan"
@@ -639,6 +639,6 @@
   "tools/gen_route.py",
   "tools/generate_full_fixed.py",
   "tools/gen_tuning_default.py",
-  "tools/generate_sieve_wheel.py"
+  "tools/nt/gen_sieve_wheel.py"
  ]
 }
