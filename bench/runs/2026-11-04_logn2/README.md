@@ -155,7 +155,47 @@ v2 ÷ 对方（小于 1 表示 v2 快）：
 | `plog.cpp`、`plog.sh`、`v1_formulas.txt` | 按 v2 或 v1 的公式计时 |
 | `ycl.sh`、`yclc.sh` | y-cruncher 的 Machin 型公式和 Custom Formula |
 | `run_cmp.sh`、`report.py`、`cmp_*.jsonl`、`cmp.busy` | 第 5 节 |
+| `specs/`、`run_bh.sh`、`run_bh_b.sh`、`run_bh*.log`、`budget_ledger.json` | 第 7 节 |
 
-## 7. bh 曲线
+## 7. bh 曲线（`specs/`、`run_bh.sh`、`run_bh_b.sh`、`run_bh*.log`、`budget_ledger.json`）
 
-（见下）
+- **驱动** `perf_constants_v4` 新增操作 `const_log`（`bench/ops/constants.cpp`）：
+  - 参数 m 放在请求的第二个尺寸字段；harness 原来限制这个字段 ≤ 2^40，对 const_log 放开；
+  - 每次计时调用都是一次完整计算：公式查询、log_constant、位数查询、十进制位数；
+  - 校验在计时窗口外，每个点主公式的位数都要等于副公式的（两者没有共同的级数）。
+- **bh 这边**：分支 `logn`（从没合并的 `constants` 开出，worktree `bh-logn`，提交 af714f6）。const_log 对应方法 logn（常数组），x 是小数位数，属性 arg 按 m 分开条件。计时用那个 worktree 的 `bin/bh`。
+- **版本 v4-1104a**（代码 8e5cfce4b1940bf7，logn d2341c98）。每 1/16 倍频程一个点，每点 3 个进程，每个规格 30 秒，方法合计 120 秒：
+  - W1：arg = 3、999999937、2^64 − 59，1000 到 2^20 位；
+  - W16：arg = 999999937，到 2^22 位。
+- **第一轮有两个规格一开始就停了**：
+  - 2^64 − 59：harness 拒绝了超过 2^40 的第二尺寸字段；
+  - W16：规格缺 `driver_cpus_env`。
+
+  这两次运行只有跳过记录，已标 invalid。改好后第二轮（`run_bh_b.sh`）测完。
+- **hygiene**：
+  - arg 3 和 W16 那两次开始时 t3code 在计时 CPU 上占 10 % 和 19 %；
+  - arg 999999937 那次有 2.2 % 的外来占用；
+  - 2^64 − 59 那次有一个进程 106 次非自愿切换（bh 的提示阈值是 100）。
+
+  都不在作废条件里。
+
+| arg | 模式 | 10^3 位 | 10^4 位 | 10^5 位 | 10^6 位 | 4·10^6 位 |
+|---|---|---|---|---|---|---|
+| 3 | W1 | 0.106 ms | 0.345 ms | 3.96 ms | 56.3 ms | |
+| 999999937 | W1 | 1.40 ms | 1.77 ms | 6.17 ms | 71.0 ms | |
+| 2^64 − 59 | W1 | 3.05 ms | 3.79 ms | 13.0 ms | 149.5 ms | |
+| 999999937 | W16 | 1.38 ms | 1.73 ms | 3.63 ms | 13.8 ms | 55.9 ms |
+
+（每格是从该位数起约 1/7 倍频程内各点的几何平均，例如 1000–1100。）
+
+- 大素数参数在 10^5 位以下时，时间大部分花在公式查询上：999999937 约 1.3 ms，2^64 − 59 约 3 ms。原因有两个：
+  - 查询同时求主、副两个公式，计时调用只用得到主公式；
+  - 近光滑搜索每个大素数约 1 ms。
+
+  这是下一步可以做的：只求主公式的查询，以及更快的近光滑搜索。
+- bh 的 `cmp` 对一条曲线只取最新一次运行的条件，`--where arg=…` 选不到更早的 arg。所以下面给每次运行的页面：
+  - arg 3、W1：http://dev-nucboxevox2:8711/#spec=%7B%22run%22%3A%22b233c227-0dc5-4e8e-80bb-d26562258036%22%7D
+  - arg 999999937、W1：http://dev-nucboxevox2:8711/#spec=%7B%22run%22%3A%22277499f5-c6cb-4b1b-adb3-7c2ac8b4adde%22%7D
+  - arg 2^64 − 59、W1：http://dev-nucboxevox2:8711/#spec=%7B%22run%22%3A%2241bb3d22-df62-4ede-9003-6ec7a332e6af%22%7D
+  - arg 999999937、W16：http://dev-nucboxevox2:8711/#spec=%7B%22run%22%3A%22a4921ba7-26e1-4697-8c83-6457a111e5af%22%7D
+- bh 里还没有 y-cruncher 的 log(n)：常数这一组本来就没有 YC 的驱动。对比见第 5 节。

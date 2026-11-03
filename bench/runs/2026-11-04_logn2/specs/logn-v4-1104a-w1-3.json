@@ -1,0 +1,61 @@
+{
+  "operations": [
+    "const_log"
+  ],
+  "arg": 3,
+  "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_constants_v4",
+  "repeats": 3,
+  "harness": "perfrun-v2",
+  "seed": 20261104,
+  "budget_s": 600,
+  "method_budget_s": 30,
+  "tags": [
+    "v4-logn"
+  ],
+  "oracle": "residue",
+  "point_procs": 3,
+  "layouts": 8,
+  "name": "logn-v4-1104a-w1-3",
+  "method_key": "logn-v4-1104a-w1-3",
+  "impls": {
+    "v4.digits": {
+      "lib": "libsbn",
+      "ver": "v4-1104a",
+      "code": "8e5cfce4b1940bf7",
+      "desc": "libsbn v4, branch logn d2341c98 (code 8e5cfce4b1940bf7): log(arg) to x fraction digits, each proven, by series/logn.hpp v2 (pairs u/v by Zuniga's log(u/v) series or acoth, a basis on 2..11, near-smooth pairs; the formula's query, the constant layer, the digits); checked per point: the primary's digits equal the secondary formula's (no series in common)",
+      "arena": false,
+      "min": 1000,
+      "max": 1048576,
+      "model": [
+        [
+          1000,
+          5e-05
+        ],
+        [
+          1000000,
+          0.075
+        ],
+        [
+          1048576,
+          0.07920473835584883
+        ]
+      ]
+    }
+  },
+  "modes": [
+    {
+      "mode": "fresh",
+      "protocol": "fresh_operation",
+      "workers": 1,
+      "cpuset": "w1",
+      "impls": [
+        "v4.digits"
+      ]
+    }
+  ],
+  "grid": {
+    "min": 1000,
+    "max": 1048576,
+    "octave_steps": 16
+  }
+}
