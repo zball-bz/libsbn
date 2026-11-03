@@ -82,3 +82,25 @@
 | `ab_*.jsonl` | 各开关的 ABBA |
 | `tune_b1*.jsonl` | B1 扫描（全范围；33–44 位更小的值；去掉小第一轮后的 41–52 位） |
 | `a_* b_* c_* final_*` | 全程计时和剖析 |
+
+## bh：v4-1103b
+
+- spec `specs/factor-v4-1103b.json`：只有 libsbn，库 e2fec2c8b23efc9b，其余设置同 v4-1103a。驱动 `perf_factor_v4` 跑完已删除。
+- 运行：所有点都计时了，退出码 0。hygiene 报了 117–132 次非自愿上下文切换（每个进程），和 v4-1103a 一样，属 bh 暂定的阈值。日志 `perfrun_factor-v4-1103b.log`，预算 `budget_ledger.json`。
+- 页面：
+  - 随机数：http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22factor_random%3Alibsbn%3Av4-1103b%22%2C%22base%22%3Atrue%7D%2C%7B%22k%22%3A%22factor_random%3Alibsbn%3Av4-1103a%22%7D%2C%7B%22k%22%3A%22factor_random%3Aepr%3Aa1dfea9%22%7D%2C%7B%22k%22%3A%22factor_random%3Aflint%3A3.7.0-dev-gmpzen3%22%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22fresh%22%5D%2C%22bands%22%3A%5B%5B16%2C31%5D%2C%5B32%2C47%5D%2C%5B48%2C63%5D%2C%5B64%2C79%5D%2C%5B80%2C95%5D%2C%5B96%2C104%5D%5D%2C%22rel%22%3Atrue%7D
+  - 半素数：http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22factor_semiprime%3Alibsbn%3Av4-1103b%22%2C%22base%22%3Atrue%7D%2C%7B%22k%22%3A%22factor_semiprime%3Alibsbn%3Av4-1103a%22%7D%2C%7B%22k%22%3A%22factor_semiprime%3Aepr%3Aa1dfea9%22%7D%2C%7B%22k%22%3A%22factor_semiprime%3Aflint%3A3.7.0-dev-gmpzen3%22%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22fresh%22%5D%2C%22bands%22%3A%5B%5B16%2C31%5D%2C%5B32%2C47%5D%2C%5B48%2C63%5D%2C%5B64%2C79%5D%2C%5B80%2C95%5D%2C%5B96%2C104%5D%5D%2C%22rel%22%3Atrue%7D
+
+`bh cmp`（v4-1103b ÷ 对方；跨次比较，各段是各 x 比值的几何平均；横轴是 n 的位长）：
+
+| 位数段 | 16–31 | 32–47 | 48–63 | 64–79 | 80–95 | 96–104 |
+|---|---|---|---|---|---|---|
+| 随机数 ÷ v4-1103a | 0.498 | 0.729 | 0.828 | 0.855 | 0.941 | 0.956 |
+| 随机数 ÷ EPR | 0.343 | 0.464 | 0.591 | 0.558 | 0.270 | 0.236 |
+| 随机数 ÷ FLINT | 0.526 | 0.426 | 0.319 | | | |
+| 半素数 ÷ v4-1103a | 0.614 | 0.560 | 0.883 | 0.970 | 0.962 | 1.093 |
+| 半素数 ÷ EPR | 0.057 | 0.466 | 0.716 | 0.313 | 0.235 | 0.298 |
+| 半素数 ÷ FLINT | 0.186 | 0.186 | 0.156 | | | |
+
+- 半素数 96–104 位的 1.093 来自 x = 99 一个点（1.236）。窗口 25 ms 时，bh 在这里只平均前约 36 个输入，ECM 的时间又是重尾的。相邻的 95、103 位是 0.98、1.03；0.5 位探针每点 1024 个输入，90–101.5 位是 0.95–1.00。
+- 随机数 x = 16、17（n 是 16、17 位，比探针的最低点还小）：÷ FLINT 1.53、1.24。剩下的是固定开销（√ 的停止表、广播、掩码），FLINT 在这里是一个很短的标量循环。可能的做法：2^16 以下用一张最小素因子表（32 KB）。没有做。
