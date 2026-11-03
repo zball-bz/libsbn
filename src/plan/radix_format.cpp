@@ -2,7 +2,7 @@
 // Fraction formatting by the scaled remainder tree (plan/radix_format.hpp, docs/design/radix.md section 3).
 #include "plan/radix_format.hpp"
 #include "core/word.hpp"
-#include "api/fp.hpp"
+#include "plan/fp.hpp"
 #include "plan/fold.hpp"
 #include "plan/fp.hpp"
 #include "plan/residue.hpp"
@@ -654,7 +654,7 @@ limb *int_root_run(const exec &e, limb *room, const tree_shape &t, const limb *a
     while (nb > 1 && !Bp[nb - 1]) --nb;
     SBN4_INVARIANT(na >= q.na_lo && na <= q.na_hi && nb >= q.nb_lo, "radix format: the integer root's operands within the quote");
     fp::fxr o{};
-    const status st = fp::div(e, o, room, fp::fx{A, int64_t(na), uint64_t(na)}, fp::fx{Bp, int64_t(nb), uint64_t(nb)}, q.leps,
+    const status st = fp_div_call(e, o, room, fp::fx{A, int64_t(na), uint64_t(na)}, fp::fx{Bp, int64_t(nb), uint64_t(nb)}, q.leps,
                               *rule.tu);
     SBN4_INVARIANT(st.ok(), "radix format: the integer root's division within the quote");
     (void)st;

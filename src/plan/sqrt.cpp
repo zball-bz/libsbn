@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Integer square root by fsqrt_residue (plan/sqrt.hpp, docs/design/sqrt.md).
 #include "plan/sqrt.hpp"
-#include "api/fp.hpp"
+#include "plan/fp.hpp"
 #include "core/u52/u52.hpp"
 #include "plan/fold.hpp"
 #include <algorithm>
@@ -152,7 +152,7 @@ void run_single(const sqrt_plan &p, const exec &e, limb *s, limb *r, const limb 
     frame_scope scope(e.stack);
     limb *Qe = e.stack.take<limb>(m + 2);   // the fp root's sn limbs at grid -1, a zero limb above
     fxr o{};
-    const status st = fp::sqrt(e, o, Qe, fx{a, int64_t(na), uint64_t(na)}, guard_leps, tu);
+    const status st = fp_sqrt_call(e, o, Qe, fx{a, int64_t(na), uint64_t(na)}, guard_leps, tu);
     SBN4_INVARIANT(st.ok(), "sqrt single: the fp root within the plan's quote");
     (void)st;
     grid_in_place(e, Qe, m + 2, o, -1);

@@ -32,37 +32,12 @@ using plan::default_tuning;
 // unsupported (beyond the L tier's limits): r is then untouched. Products that fit the S tier never fail.
 [[nodiscard]] inline status mul(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn,
                                 const tuning &tu = default_tuning()) noexcept {
-    // The smallest shapes take one table jump (the route sends them to the basecase: static_assert in mul.cpp).
-    if (an <= 8 && bn <= 8) {
-        if (a == b && an == bn) {
-            core::sqr_fixed[an - 1](r, a);
-            return ok_status();
-        }
-        if (an < bn) {
-            std::swap(a, b);
-            std::swap(an, bn);
-        }
-        core::mul_small[core::small_index(an, bn)](r, a, b, bn);
-        return ok_status();
-    }
-    if (plan::mul_inline_s(an, bn, &tu == &plan::default_tuning() && (!e.team.t || e.team.width <= 1))) {
-        plan::mul_s(r, a, an, b, bn);
-        return ok_status();
-    }
-    return plan::mul_fresh(e, r, a, an, b, bn, a == b && an == bn, tu);
+    return plan::mul_call(e, r, a, an, b, bn, tu);
 }
 
 // r[0 .. 2n) = a^2 for n >= 1; r does not overlap a. Fails as mul does.
 [[nodiscard]] inline status sqr(const exec &e, limb *r, const limb *a, size_t n, const tuning &tu = default_tuning()) noexcept {
-    if (n <= 8) {
-        core::sqr_fixed[n - 1](r, a);
-        return ok_status();
-    }
-    if (n <= gen::route_sqr_u52_max) {
-        plan::sqr_s(r, a, n);
-        return ok_status();
-    }
-    return plan::mul_fresh(e, r, a, n, a, n, true, tu);
+    return plan::sqr_call(e, r, a, n, tu);
 }
 
 // Plan once, run many (the plan layer's own functions, so a call is the same entity whichever namespace finds it):

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The fp operations above the inline S range (plan/fp.hpp, docs/design/fp-large.md, docs/proofs/fp-large.md).
 #include "plan/fp.hpp"
-#include "api/mul.hpp"
-#include "api/mulmid.hpp"
 #include "plan/linear.hpp"
 #include "plan/spectrum.hpp"
 #include "core/div_short.hpp"
@@ -181,7 +179,7 @@ fxr fp_mul_execute(const fp_plan &p, const exec &e, limb *z, const fx &a, const 
         limb *P = p.full ? z : e.stack.take<limb>(size_t(2 * p.k));
         const size_t hi = size_t(p.ka > p.kb ? p.ka : p.kb), lo = size_t(p.ka > p.kb ? p.kb : p.ka);
         const limb *H = p.ka >= p.kb ? A : B, *L = p.ka >= p.kb ? B : A;
-        const status st = square ? sbn4::sqr(e, P, A, size_t(p.ka), tu) : sbn4::mul(e, P, H, hi, L, lo, tu);
+        const status st = square ? sqr_call(e, P, A, size_t(p.ka), tu) : mul_call(e, P, H, hi, L, lo, tu);
         SBN4_INVARIANT(st.ok(), "fp mul: the product within the plan's quote");
         (void)st;
         if (p.full) return finish(z, p.ka + p.kb, top, sign);
@@ -238,7 +236,7 @@ status fp_mul_fresh(const exec &e, fxr &out, limb *z, const fx &a, const fx &b, 
         limb *P = s.full ? z : e.stack.take<limb>(size_t(2 * s.k));
         const size_t hi = size_t(s.ka > s.kb ? s.ka : s.kb), lo = size_t(s.ka > s.kb ? s.kb : s.ka);
         const limb *H = s.ka >= s.kb ? A : B, *L = s.ka >= s.kb ? B : A;
-        status st = square ? sbn4::sqr(e, P, A, size_t(s.ka), tu) : sbn4::mul(e, P, H, hi, L, lo, tu);
+        status st = square ? sqr_call(e, P, A, size_t(s.ka), tu) : mul_call(e, P, H, hi, L, lo, tu);
         if (!st.ok()) {
             if (st.c == code::insufficient) st.needed += own_bytes(s, m);
             return st;
@@ -293,7 +291,7 @@ status high_fresh(fp_method m, const exec &e, limb *h, const limb *A, const limb
     frame_scope scope(e.stack);
     if (m == fp_method::full) {
         limb *P = e.stack.take<limb>(size_t(2 * k));
-        const status st = sbn4::mul(e, P, A, size_t(k), B, size_t(k), tu);
+        const status st = mul_call(e, P, A, size_t(k), B, size_t(k), tu);
         if (!st.ok()) return st;
         exec_copy(e, h, P + k, size_t(k));
         return ok_status();
@@ -644,7 +642,7 @@ status inv_run(const exec &e, fxr &out, limb *z, const fx &b, int64_t k, fp_meth
         bool pos;
         status st;
         if (nb <= n) {   // e exact: X b
-            st = sbn4::mul(e, A, xn, size_t(n), bd, size_t(nb), tu);
+            st = mul_call(e, A, xn, size_t(n), bd, size_t(nb), tu);
             if (!st.ok()) return st;
             pos = residual_exact(F, A, nb, w);
         } else {         // the window of [b_K, 0] X (b_K the top K limbs, zero-padded below a shorter b)
@@ -909,11 +907,11 @@ status halley_level(const exec &e, const limb *yn, int64_t n, int64_t np, int64_
                     limb *S, limb *P, limb *XA, limb *F, limb *Q, limb *C, limb *PF, limb *H, bool &pc,
                     const tuning &tu) noexcept {
     const int64_t K = np + 3, len = K - n + 3, lt = len - n + 3, sh2 = K + 7 - c0 - 2 * n, w = np - n;
-    status st = sbn4::sqr(e, S, yn, size_t(n), tu);   // S = Y^2 exact
+    status st = sqr_call(e, S, yn, size_t(n), tu);   // S = Y^2 exact
     if (!st.ok()) return st;
     bool pos;
     if (nx <= n) {   // e exact: E0 = -signed(S x mod B^(n+nx+1)), F = E0 B^(K + 1 - 2n - nx)
-        st = sbn4::mul(e, P, S, size_t(2 * n), xd, size_t(nx), tu);
+        st = mul_call(e, P, S, size_t(2 * n), xd, size_t(nx), tu);
         if (!st.ok()) return st;
         const int64_t m = n + nx + 1, o = K + 1 - 2 * n - nx;
         pos = P[m - 1] >> 63;
@@ -933,7 +931,7 @@ status halley_level(const exec &e, const limb *yn, int64_t n, int64_t np, int64_
         pos = residual_window(e, F, len);
     }
     // F2 = floor(Ft^2 / B^sh2), Ft = |F| without its low n - 3 limbs (e^2 at F's scale); Q = Ft^2, then 3 F2 in place
-    st = sbn4::sqr(e, Q, F + (n - 3), size_t(lt), tu);
+    st = sqr_call(e, Q, F + (n - 3), size_t(lt), tu);
     if (!st.ok()) return st;
     const int64_t l2 = 2 * lt - sh2;
     Q[sh2 + l2] = core::mul_1(Q + sh2, Q + sh2, size_t(l2), 3);
@@ -965,7 +963,7 @@ status halley_level(const exec &e, const limb *yn, int64_t n, int64_t np, int64_
     }
     // T = floor(Y |C|_w / (8 B^(n+1))), |C|_w = |C| without its low d = 3 - c0 limbs: H[0 .. w + 2)
     const int64_t d = 3 - c0, cw = len - d, tl = cw - 1;
-    st = sbn4::mul(e, PF, C + d, size_t(cw), yn, size_t(n), tu);
+    st = mul_call(e, PF, C + d, size_t(cw), yn, size_t(n), tu);
     if (!st.ok()) return st;
     const limb *T = PF + (n + 1);
     for (int64_t i = 0; i < tl; ++i) H[i] = (T[i] >> 3) | (i + 1 < tl ? T[i + 1] << 61 : 0);
@@ -997,10 +995,10 @@ status rsqrt_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, fp_me
             st = halley_level(e, yn, n, np, c0, xd, nx, S, P, XA, F, Q, C, PF, H, pos, tu);
             if (!st.ok()) return st;
         } else {
-            st = sbn4::sqr(e, S, yn, size_t(n), tu);
+            st = sqr_call(e, S, yn, size_t(n), tu);
             if (!st.ok()) return st;
             if (nx <= n) {   // e exact: S x; E0 = -signed(S x mod B^(n+nx+1)), F its limbs from nx - 1
-                st = sbn4::mul(e, P, S, size_t(2 * n), xd, size_t(nx), tu);
+                st = mul_call(e, P, S, size_t(2 * n), xd, size_t(nx), tu);
                 if (!st.ok()) return st;
                 const int64_t m = n + nx + 1;
                 pos = P[m - 1] >> 63;
@@ -1346,7 +1344,7 @@ status div_run(const exec &e, fxr &out, limb *z, const fx &a, const fx &b, int64
         if (!st.ok()) return st;
     }
     if (nb <= h) {   // b q0 exact; its window [h - 1, K + 1) at P = (b q0) B^(K - nb)
-        st = sbn4::mul(e, A, Q0, size_t(h), bd, size_t(nb), tu);
+        st = mul_call(e, A, Q0, size_t(h), bd, size_t(nb), tu);
         if (!st.ok()) return st;
         const int64_t off = h - 1 - (K - nb);
         for (int64_t i = 0; i < len; ++i) {
@@ -1480,7 +1478,7 @@ status sqrt_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, fp_met
         st = high_fresh(high_method(h, tu), e, S0, xt, Y, h, tu);
         if (!st.ok()) return st;
     }
-    st = sbn4::sqr(e, P, S0, size_t(h), tu);   // S0^2 exact
+    st = sqr_call(e, P, S0, size_t(h), tu);   // S0^2 exact
     if (!st.ok()) return st;
     // the residual r = x - s0^2 at S0^2's positions [0, L) (x's limbs from nx + c0 - 2h), signed; |r|'s top kt limbs
     exec_copy(e, W, P, size_t(L));
@@ -1555,7 +1553,7 @@ status sqrt_ext_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, co
     const bool pos = !(W[L - 1] >> 63);
     if (!pos) negate_on(e, W, L);
     // t = floor(Y |R| / B^(hy + 2)) / 2, w + 2 limbs
-    st = sbn4::mul(e, PR, W, size_t(L), Y, size_t(hy), tu);
+    st = mul_call(e, PR, W, size_t(L), Y, size_t(hy), tu);
     if (!st.ok()) return st;
     limb *T = PR + (hy + 2);   // 2 hy + 1 - (hy + 2) = hy - 1 = w + 3 limbs, the top one zero
     SBN4_CHECKED_INVARIANT(!T[w + 2], "fp sqrt: the extension's correction within w + 2 limbs");

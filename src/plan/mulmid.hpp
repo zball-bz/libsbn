@@ -10,6 +10,7 @@
 // before it returns, and never fails. Callers use api/mulmid.hpp.
 #pragma once
 #include "plan/mul.hpp"
+#include <cstring>
 
 namespace sbn4::plan {
 
@@ -101,5 +102,20 @@ struct mulmid_info {
 mulmid_info mulmid_describe(const mulmid_plan &) noexcept;
 const char *mulmid_algorithm_name(mulmid_algorithm) noexcept;   // "basecase", "u52", "PQ16 ring", "NTT48 ring", "full",
                                                                  // "NTT48 middle"
+
+// The one call (api/mulmid.hpp's sbn4::mulmid forwards here; docs/design/layout.md 2.1).
+[[nodiscard]] inline status mulmid_call(const exec &e, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
+                                   const tuning &tu = default_tuning()) noexcept {
+    if (bn == 1) {   // the window is a * b0 mod B^an (exact)
+        if (an == 1) r[0] = a[0] * b[0];
+        else (void)core::mul_1(r, a, an, b[0]);
+        return ok_status();
+    }
+    if (an <= 16) {   // the S tier's basecase for every route (plan/mulmid.cpp small_tier)
+        core::mulmid_basecase(r, a, an, b, bn);
+        return ok_status();
+    }
+    return mulmid_fresh(e, r, a, an, b, bn, tu);
+}
 
 }  // namespace sbn4::plan

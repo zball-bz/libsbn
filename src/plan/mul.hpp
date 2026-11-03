@@ -233,4 +233,39 @@ mul_need mul_need_of(size_t an, size_t bn, bool square, const mul_rule &) noexce
 // would take.
 mul_tier mul_rule_route(size_t an, size_t bn, const mul_rule &, core::pq16_shape &shape, ntt48_plan &ntt) noexcept;
 
+// The one call of any size (api/mul.hpp's sbn4::mul / sbn4::sqr forward here; the plan layer's own products call these,
+// docs/design/layout.md 2.1): the smallest shapes by one table jump, the S tier by a tail call, else mul_fresh.
+[[nodiscard]] inline status mul_call(const exec &e, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
+                                const tuning &tu = default_tuning()) noexcept {
+    // The smallest shapes take one table jump (the route sends them to the basecase: static_assert in mul.cpp).
+    if (an <= 8 && bn <= 8) {
+        if (a == b && an == bn) {
+            core::sqr_fixed[an - 1](r, a);
+            return ok_status();
+        }
+        if (an < bn) {
+            std::swap(a, b);
+            std::swap(an, bn);
+        }
+        core::mul_small[core::small_index(an, bn)](r, a, b, bn);
+        return ok_status();
+    }
+    if (mul_inline_s(an, bn, &tu == &default_tuning() && (!e.team.t || e.team.width <= 1))) {
+        mul_s(r, a, an, b, bn);
+        return ok_status();
+    }
+    return mul_fresh(e, r, a, an, b, bn, a == b && an == bn, tu);
+}
+[[nodiscard]] inline status sqr_call(const exec &e, core::limb *r, const core::limb *a, size_t n, const tuning &tu = default_tuning()) noexcept {
+    if (n <= 8) {
+        core::sqr_fixed[n - 1](r, a);
+        return ok_status();
+    }
+    if (n <= gen::route_sqr_u52_max) {
+        sqr_s(r, a, n);
+        return ok_status();
+    }
+    return mul_fresh(e, r, a, n, a, n, true, tu);
+}
+
 }  // namespace sbn4::plan

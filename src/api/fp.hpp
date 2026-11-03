@@ -32,77 +32,37 @@ namespace sbn4::fp {
 // out, z = a * b within 2^leps; z has room for mul_need(a, b, leps) limbs.
 [[nodiscard]] inline status mul(const exec &e, fxr &out, limb *z, const fx &a, const fx &b, int64_t leps,
                                 const plan::tuning &tu = plan::default_tuning()) noexcept {
-    SBN4_REQUIRE(detail::valid(a) && detail::valid(b) && leps <= max_leps && leps >= -max_leps, "fp mul: inputs and leps");
-    SBN4_REQUIRE(detail::disjoint(z, mul_need(a, b, leps), a) && detail::disjoint(z, mul_need(a, b, leps), b),
-                 "fp mul: z disjoint from the inputs");
-    if (mul_shape(a, b, leps).k <= plan::fp_inline_max) {
-        out = sbn4_fp_mul(z, &a, &b, leps);
-        return ok_status();
-    }
-    return plan::fp_mul_fresh(e, out, z, a, b, leps, false, tu);
+    return plan::fp_mul_call(e, out, z, a, b, leps, tu);
 }
 
 // out, z = a^2 within 2^leps; z has room for mul_need(a, a, leps) limbs.
 [[nodiscard]] inline status sqr(const exec &e, fxr &out, limb *z, const fx &a, int64_t leps,
                                 const plan::tuning &tu = plan::default_tuning()) noexcept {
-    SBN4_REQUIRE(detail::valid(a) && leps <= max_leps && leps >= -max_leps, "fp sqr: input and leps");
-    SBN4_REQUIRE(detail::disjoint(z, mul_need(a, a, leps), a), "fp sqr: z disjoint from the input");
-    if (mul_shape(a, a, leps).k <= plan::fp_inline_max) {
-        out = sbn4_fp_sqr(z, &a, leps);
-        return ok_status();
-    }
-    return plan::fp_mul_fresh(e, out, z, a, a, leps, true, tu);
+    return plan::fp_sqr_call(e, out, z, a, leps, tu);
 }
 
 // out, z = 1 / b within 2^leps; z has room for inv_need(b, leps) limbs.
 [[nodiscard]] inline status inv(const exec &e, fxr &out, limb *z, const fx &b, int64_t leps,
                                 const plan::tuning &tu = plan::default_tuning()) noexcept {
-    SBN4_REQUIRE(detail::valid(b) && leps <= max_leps && leps >= -max_leps, "fp inv: input and leps");
-    SBN4_REQUIRE(detail::disjoint(z, inv_need(b, leps), b), "fp inv: z disjoint from the input");
-    if (const int64_t k = inv_need(b, leps); k <= plan::fp_inline_max) {
-        out = len(b.ns) <= plan::fp_short_limbs && k >= plan::fp_short_div_min ? plan::fp_inv_short(z, b, k)
-                                                                              : sbn4_fp_inv(z, &b, leps);
-        return ok_status();
-    }
-    return plan::fp_inv_fresh(e, out, z, b, leps, tu);
+    return plan::fp_inv_call(e, out, z, b, leps, tu);
 }
 
 // out, z = 1 / sqrt(x) within 2^leps, x > 0; z has room for rsqrt_need(x, leps) limbs.
 [[nodiscard]] inline status rsqrt(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,
                                   const plan::tuning &tu = plan::default_tuning()) noexcept {
-    SBN4_REQUIRE(detail::valid(x) && !(x.ns & sign_bit) && leps <= max_leps && leps >= -max_leps, "fp rsqrt: x > 0 and leps");
-    SBN4_REQUIRE(detail::disjoint(z, rsqrt_need(x, leps), x), "fp rsqrt: z disjoint from the input");
-    if (rsqrt_need(x, leps) <= plan::fp_inline_max) {
-        out = sbn4_fp_rsqrt(z, &x, leps);
-        return ok_status();
-    }
-    return plan::fp_rsqrt_fresh(e, out, z, x, leps, tu);
+    return plan::fp_rsqrt_call(e, out, z, x, leps, tu);
 }
 
 // out, z = a / b within 2^leps; z has room for div_need(a, b, leps) limbs.
 [[nodiscard]] inline status div(const exec &e, fxr &out, limb *z, const fx &a, const fx &b, int64_t leps,
                                 const plan::tuning &tu = plan::default_tuning()) noexcept {
-    SBN4_REQUIRE(detail::valid(a) && detail::valid(b) && leps <= max_leps && leps >= -max_leps, "fp div: inputs and leps");
-    SBN4_REQUIRE(detail::disjoint(z, div_need(a, b, leps), a) && detail::disjoint(z, div_need(a, b, leps), b),
-                 "fp div: z disjoint from the inputs");
-    if (const int64_t k = div_need(a, b, leps); k <= plan::fp_inline_max) {
-        out = len(b.ns) <= plan::fp_short_limbs && k >= plan::fp_short_div_min ? plan::fp_div_short(z, a, b, k)
-                                                                              : sbn4_fp_div(z, &a, &b, leps);
-        return ok_status();
-    }
-    return plan::fp_div_fresh(e, out, z, a, b, leps, tu);
+    return plan::fp_div_call(e, out, z, a, b, leps, tu);
 }
 
 // out, z = sqrt(x) within 2^leps, x > 0; z has room for sqrt_need(x, leps) limbs.
 [[nodiscard]] inline status sqrt(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,
                                  const plan::tuning &tu = plan::default_tuning()) noexcept {
-    SBN4_REQUIRE(detail::valid(x) && !(x.ns & sign_bit) && leps <= max_leps && leps >= -max_leps, "fp sqrt: x > 0 and leps");
-    SBN4_REQUIRE(detail::disjoint(z, sqrt_need(x, leps), x), "fp sqrt: z disjoint from the input");
-    if (sqrt_need(x, leps) <= plan::fp_inline_max) {
-        out = sbn4_fp_sqrt(z, &x, leps);
-        return ok_status();
-    }
-    return plan::fp_sqrt_fresh(e, out, z, x, leps, tu);
+    return plan::fp_sqrt_call(e, out, z, x, leps, tu);
 }
 
 }  // namespace sbn4::fp

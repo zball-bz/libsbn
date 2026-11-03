@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Integer division by fdiv_residue (plan/div.hpp, docs/design/div.md).
 #include "plan/div.hpp"
-#include "api/fp.hpp"
+#include "plan/fp.hpp"
 #include "core/div_school.hpp"
 #include "core/bdiv.hpp"
 #include "core/div_short.hpp"
@@ -248,7 +248,7 @@ void run_single(const div_plan &p, const exec &e, limb *q, limb *r, const limb *
     frame_scope scope(e.stack);
     limb *Qe = e.stack.take<limb>(qn + 2);   // the fp division's qn + 1 limbs at grid -1, a zero limb above
     fxr o{};
-    const status st = fp::div(e, o, Qe, fx{a, int64_t(na), uint64_t(na)}, fx{b, int64_t(nb), uint64_t(nb)}, guard_leps, tu);
+    const status st = fp_div_call(e, o, Qe, fx{a, int64_t(na), uint64_t(na)}, fx{b, int64_t(nb), uint64_t(nb)}, guard_leps, tu);
     SBN4_INVARIANT(st.ok(), "div single: the fp division within the plan's quote");
     (void)st;
     grid_in_place(e, Qe, qn + 2, o, -1);
@@ -308,7 +308,7 @@ void run_halves(const div_plan &p, const exec &e, limb *q, const limb *a, const 
     const size_t m = qn - h;
     limb *Z = e.stack.take<limb>(m + 1), *Qt = e.stack.take<limb>(m + 2);
     fxr o{};
-    const status st = fp::div(e, o, Z, fx{a, int64_t(na), uint64_t(na)}, fx{b, int64_t(nb), uint64_t(nb)},
+    const status st = fp_div_call(e, o, Z, fx{a, int64_t(na), uint64_t(na)}, fx{b, int64_t(nb), uint64_t(nb)},
                               guard_leps + 64 * int64_t(h), tu);
     SBN4_INVARIANT(st.ok(), "div halves: the fp division within the plan's quote");
     (void)st;
@@ -330,7 +330,7 @@ void run_blocks(const div_plan &p, const exec &e, limb *q, limb *r, const limb *
         frame_scope inverse(e.stack);   // Z, released for the blocks
         limb *Z = e.stack.take<limb>(s + 2);
         fxr o{};
-        const status st = fp::inv(e, o, Z, fx{b, int64_t(nb), uint64_t(nb)}, 64 * gy + 2, tu);
+        const status st = fp_inv_call(e, o, Z, fx{b, int64_t(nb), uint64_t(nb)}, 64 * gy + 2, tu);
         SBN4_INVARIANT(st.ok(), "div blocks: the fp inverse within the plan's quote");
         (void)st;
         grid_limbs(e, Y, s + 3, Z, o, gy);
