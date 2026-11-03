@@ -9,7 +9,7 @@ shift
 mkdir -p $O
 taskset -c 2-5 clang++ -O2 -g -Isrc -std=c++20 -fno-exceptions -fno-rtti -march=x86-64-v4 -madx -mavx512ifma \
   -mavx512vbmi -mavx512vbmi2 -mavx512vpopcntdq -mpclmul -mvpclmulqdq -mtune=znver5 -fuse-ld=lld \
-  bench/runs/2026-11-05_gamma_g2/pB.cpp build/native/libsbn4.a -pthread -lm -o $O/pB
+  bench/runs/2026-11-04_gamma_g2/pB.cpp build/native/libsbn4.a -pthread -lm -o $O/pB
 grep '^cpu[0-9]' /proc/stat > $O/stat0
 taskset -c 3 $O/pB "$@" >> $out
 grep '^cpu[0-9]' /proc/stat > $O/stat1

@@ -4,7 +4,7 @@
 // for k >= 1, term_k = P(k) / Q(k) prod_{j < k} R(j) / Q(j) with P = R = n^2 (constants) and Q = k^2, begin 1; B to
 // relative precision 10^-digits (the absolute bits digits log2 10 - log2 B): series_query and series_execute (N / D),
 // timed once after the frame is prefaulted; log2(N / D) against the asymptotic expansion of I_0(2n). Probe G2
-// (docs/design/gamma.md 10, 2026-11-05): with the range bound (series_range_log2) the chain truncates; EXACT=1 forces
+// (docs/design/gamma.md 10, 2026-11-04): with the range bound (series_range_log2) the chain truncates; EXACT=1 forces
 // one block (block_min_limbs 2^40: the exact tree, y-cruncher's way). One JSON line per n.
 //   [EXACT=1] pB <digits> <n,n,...>
 #include "nt/factor.hpp"
