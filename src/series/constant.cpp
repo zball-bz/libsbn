@@ -148,7 +148,7 @@ status constant_query(const constant_formula &f, int64_t leps, const series_limi
             const series_plan &c = p.comp[i];
             // |q_i| <= |c_i| / divisor sum |term_k|: its top limb
             const double lq = lc + series_abs_tail_log2(F, F.term.begin);
-            if (!(lq < 1e6)) return unsupported();
+            if (!(lq < 0x1p40)) return unsupported();   // (a sum of growing terms can be large: gamma.md 3)
             const int64_t et = int64_t(std::floor(lq / 64)) + 2, k = et - g;
             etop = std::max(etop, et);
             p.room[0] = std::max(p.room[0], k + 2);

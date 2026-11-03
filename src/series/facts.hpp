@@ -69,8 +69,13 @@ double series_attenuation(const series_facts &, uint64_t a) noexcept;
 double series_tail_bits(const series_facts &, uint64_t n) noexcept;
 
 // An upper bound of log2 sum_{k >= a} |term_k| for a >= begin (the first leaf's term included at begin; where the
-// geometric bound starts later, the terms' own bounds up to there); 1e300 when none is found within 4096 terms.
+// geometric bound starts later, the terms' own bounds up to there, past 4096 terms series_range_log2's; a finite
+// sum: its range bound); 1e300 when no geometric bound is found below 2^62.
 double series_abs_tail_log2(const series_facts &, uint64_t a) noexcept;
+
+// An upper bound of log2 sum_{k in [a, b)} |term_k| for a >= the first factored index, with no geometric tail
+// (growing terms, a finite sum): chunks of relative width 1/64, each bounded by its ends' factor values.
+double series_range_log2(const series_facts &, uint64_t a, uint64_t b) noexcept;
 
 // The precision rule (bsplit.md 3.4: the one place it is decided): a block-tail chain of `blocks` blocks keeps, at a
 // block starting at a, this many words of N and D, so that the chain's N / D is within 2^-bits of the exact sum of its

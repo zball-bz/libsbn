@@ -400,6 +400,7 @@ status series_analyze(const series_term &in, series_facts &out) noexcept {
         cancel_common(xs, 3);
     }
     if (t.stride == 0) t.shift = 0;
+    if (t.end && t.end <= k1) return refuse(series_limit_shape);   // a finite sum past its first leaf
     out.term = t;
     out.factored = k1;
     out.deg_p = degree(t.P) + t.a_degree, out.deg_q = degree(t.Q), out.deg_r = degree(t.R);
@@ -410,7 +411,7 @@ status series_analyze(const series_term &in, series_facts &out) noexcept {
     out.log2_cp = log2_constant(t.P), out.log2_cq = log2_constant(t.Q), out.log2_cr = log2_constant(t.R);
     // convergence: geometric decay of R / Q (binary: 2^-stride)
     out.log2_rho = none;
-    if (out.kind != recipe::binary) {
+    if (out.kind != recipe::binary && !t.end) {   // (a finite sum needs no decay)
         if (out.deg_r > out.deg_q) return refuse(series_limit_divergent);
         if (out.deg_r == out.deg_q) {
             double lr = out.log2_cr - out.log2_cq;
@@ -540,9 +541,49 @@ double series_attenuation(const series_facts &F, uint64_t a) noexcept {
     return v - unit * (std::fabs(q.lo) + std::fabs(r.hi));
 }
 
+namespace {
+double log2_add(double x, double y) noexcept {   // log2(2^x + 2^y), rounded up
+    if (x < y) std::swap(x, y);
+    if (y <= none / 2) return x;
+    return x + std::log2(1 + std::exp2(y - x)) + 1e-12 * (std::fabs(x) + 1);
+}
+}  // namespace
+
+// An upper bound of log2 sum_{k in [a, b)} |term_k| (a >= the first factored index) without a geometric tail:
+// chunks [x, y) of relative width 1/64 (single terms below 64), in each the largest term at most
+//     2^-attenuation(x) |P a|(y - 1) / |Q|(x) max(1, |R|(y - 1) / |Q|(x))^(y - 1 - x)
+// (the factors are >= 1 and grow with k from the first factored index on, so their values at the chunk's ends bound
+// them inside it; binary: the step 2^-stride), times the chunk's terms. The terms may grow (Brent-McMillan's B, the
+// incomplete gamma, gamma.md 3) or the sum be finite and its ratio past 1 (the refinement C).
+double series_range_log2(const series_facts &F, uint64_t a, uint64_t b) noexcept {
+    const series_term &t = F.term;
+    if (a >= b) return none;
+    double sum = none;
+    for (uint64_t x = a; x < b;) {
+        const uint64_t y = std::min<uint64_t>(b, x + std::max<uint64_t>(1, x / 64));
+        const double la = poly_log2_upper(t, y - 1);
+        if (la > none / 2) {
+            double lm = product_log2_at(t.P, F.log2_cp, y - 1, true) + la - product_log2_at(t.Q, F.log2_cq, x, false);
+            double step;
+            if (F.kind == recipe::binary) step = -double(t.stride);
+            else if (F.kind == recipe::hyper) step = -product_log2_at(t.Q, F.log2_cq, x, false);
+            else step = product_log2_at(t.R, F.log2_cr, y - 1, true) - product_log2_at(t.Q, F.log2_cq, x, false);
+            lm += std::max(0.0, step) * double(y - 1 - x) - series_attenuation(F, x) + std::log2(double(y - x));
+            sum = log2_add(sum, lm + unit * (std::fabs(lm) + 1));
+        }
+        x = y;
+    }
+    return sum;
+}
+
 double series_tail_bits(const series_facts &F, uint64_t n) noexcept {
     const series_term &t = F.term;
     if (n < F.factored || n == 0) return none;
+    if (t.end) {   // a finite sum: what is left of it
+        if (n >= t.end) return 1e300;
+        const double r = series_range_log2(F, n, t.end);
+        return r <= none / 2 ? 1e300 : -r;
+    }
     // the amplitude: |P(k) / Q(k)| <= M (k / n)^(deg P - deg Q) for k >= n
     const double la = poly_log2_upper(t, n);
     if (la == none) return 1e300;   // a(k) = 0: no tail
@@ -573,16 +614,27 @@ double series_abs_tail_log2(const series_facts &F, uint64_t a) noexcept {
         first = t.first.t ? std::log2(double(t.first.t)) - std::log2(double(t.first.d)) + 1e-9 : none;
         a = F.factored;
     }
-    // the geometric bound from n0 on, the terms' own bounds (2^(log2 |P/Q|(k) - attenuation(k))) on [a, n0)
+    auto add = log2_add;
+    if (t.end) return add(series_range_log2(F, a, t.end), first);   // a finite sum: its range
+    // the geometric bound from n0 on, the terms' own bounds (2^(log2 |P/Q|(k) - attenuation(k))) on [a, n0); where the
+    // geometric bound starts past 4096 terms (the terms grow first: gamma.md 3), the range bound up to there
     uint64_t n0 = std::max<uint64_t>(a, 1);
     double tail = series_tail_bits(F, n0);
     for (uint64_t step = 1; tail <= none / 2 && n0 - a <= 4096; step *= 2) n0 = a + step, tail = series_tail_bits(F, n0);
-    if (tail <= none / 2) return 1e300;
-    auto add = [](double x, double y) {   // log2(2^x + 2^y), rounded up
-        if (x < y) std::swap(x, y);
-        if (y <= none / 2) return x;
-        return x + std::log2(1 + std::exp2(y - x)) + 1e-12 * (std::fabs(x) + 1);
-    };
+    if (tail <= none / 2) {
+        for (uint64_t step = 8192; tail <= none / 2 && step < (uint64_t(1) << 62); step *= 2)
+            n0 = a + step, tail = series_tail_bits(F, n0);
+        if (tail <= none / 2) return 1e300;
+        // the least such n0 by bisection (the geometric bound holds from there on), then [a, n0) by ranges
+        uint64_t lo = n0 - (n0 - a) / 2, hi = n0;
+        while (hi - lo > 1) {
+            const uint64_t mid = lo + (hi - lo) / 2;
+            if (series_tail_bits(F, mid) > none / 2) hi = mid;
+            else lo = mid;
+        }
+        n0 = hi, tail = series_tail_bits(F, n0);
+        return add(add(-tail, series_range_log2(F, a, n0)), first);
+    }
     double sum = -tail;
     for (uint64_t k = a; k < n0; ++k) {   // at k = 0 every factor is >= 1 (a first leaf at 0 moved a past it)
         const double la = poly_log2_upper(t, k);
@@ -610,6 +662,10 @@ uint64_t series_terms(const series_facts &F, double bits) noexcept {
     uint64_t lo = k1, step = 1, hi;
     for (;;) {
         hi = k1 + step;
+        if (F.term.end && hi >= F.term.end) {   // a finite sum: all of it at most
+            hi = F.term.end;
+            break;
+        }
         if (hi >= limit) return 0;
         if (series_tail_bits(F, hi) >= bits) break;
         lo = hi, step *= 2;

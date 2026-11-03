@@ -67,6 +67,8 @@ struct series_term {
     uint32_t stride;               // binary series: term_k times 2^(shift - stride k); 0: not binary
     int64_t shift;
     first_leaf first;
+    uint64_t end;                  // > the first factored index: the finite sum of the terms [begin, end), its terms
+                                   // free to grow (Brent-McMillan's refinement, docs/design/gamma.md 5); 0: infinite
 };
 
 enum class recipe : uint32_t { hyper = 1, common = 2, binary = 3 };
