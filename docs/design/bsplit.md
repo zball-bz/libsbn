@@ -340,7 +340,7 @@ v3 没做成是因为符号：MAC2 只做非负。v4 的 GCD 调整已经用"补
   - NTT48 Flat 的 decode 慢 6 倍；
   - 每边 1M limb 的单核乘积慢 3.6 倍；
   - 每边 512K 时，所有排法的吞吐都封顶在 1.3–1.4 ms 一个。
-- **满载规则**（`gen/ntt48_loaded_rule.hpp`，`tools/gen_ntt48_loaded_rule.py`）：每个宽度类（W1×16、W2×8、W4×4、W8×2）在整机并发下测 NTT48 的候选（np 6–9，Flat 或 Bailey）和不满载时的计划，选最快的。
+- **满载规则**（`gen/znver5/ntt48_loaded_rule.hpp`，`tools/gen_ntt48_loaded_rule.py`）：每个宽度类（W1×16、W2×8、W4×4、W8×2）在整机并发下测 NTT48 的候选（np 6–9，Flat 或 Bailey）和不满载时的计划，选最快的。
   - 只在不满载时本来就走 NTT48 的地方细化；PQ16 区间不动（在级数里强制改 NTT48 没有赢）。
   - 单核每边 512K–2M 时，Bailey 只要默认 Flat 的 0.35–0.56。
 - **接口：** `plan::mul_rule::loaded`，NTT48 的报价按它取候选。引擎的 fork 部分打开它（`series_tree::loaded`），记账也一样。`need_cache` 的键带上这一位。

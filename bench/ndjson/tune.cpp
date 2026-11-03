@@ -30,7 +30,7 @@
 //                               'default': the library's own)
 // The library's default tables are such a blob from the reference machine, timed under bh
 // (bench/rules/tuning-<date>.bin, tools/gen_tuning_default.py).
-#include "gen/pq16_envelope.hpp"
+#include "gen/znver5/pq16_envelope.hpp"
 #include "plan/tune.hpp"
 #include "plan/tuning.hpp"
 #include "region/region.hpp"

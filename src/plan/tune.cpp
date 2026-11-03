@@ -3,7 +3,7 @@
 #include "plan/fp.hpp"
 #include "core/u52/u52.hpp"
 #include "core/word.hpp"
-#include "gen/pq16_envelope.hpp"
+#include "gen/znver5/pq16_envelope.hpp"
 #include "plan/fold.hpp"
 #include "plan/mul.hpp"
 #include "plan/mulmid.hpp"

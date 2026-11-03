@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LGPL-3.0-or-later
-"""Generate src/gen/ntt48_loaded_rule.hpp from NTT48 candidates measured under full load (contract 05;
+"""Generate src/gen/znver5/ntt48_loaded_rule.hpp from NTT48 candidates measured under full load (contract 05;
 docs/design/bsplit.md 3.10).
 
 Input: bench/rules/ntt48-loaded-candidates-*.json (the newest; bench/runs/2026-11-02_loaded/extract.py writes it): per
@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / 'src/gen/ntt48_loaded_rule.hpp'
+OUT = ROOT / 'src/gen/znver5/ntt48_loaded_rule.hpp'
 CLASSES = (1, 2, 4, 8)
 TOLERANCE = 0.02
 
@@ -95,7 +95,7 @@ def main():
     text = render(source())
     if args.check:
         if not OUT.exists() or OUT.read_text() != text:
-            sys.exit('src/gen/ntt48_loaded_rule.hpp is stale: run tools/gen_ntt48_loaded_rule.py')
+            sys.exit('src/gen/znver5/ntt48_loaded_rule.hpp is stale: run tools/gen_ntt48_loaded_rule.py')
         print('OK: ntt48 loaded rule')
         return
     OUT.write_text(text)

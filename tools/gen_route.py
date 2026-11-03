@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LGPL-3.0-or-later
-"""Generate src/gen/route_mul.hpp: the tier thresholds of the mul/sqr route (contract 05).
+"""Generate src/gen/znver5/route_mul.hpp: the tier thresholds of the mul/sqr route (contract 05).
 
 basecase -> u52: from bench/rules/route-mul-*.json (the newest), fresh-call times of each v4 tier
 entry at balanced sizes n, measured on bh. The threshold is the stable crossover: the smallest
@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / 'src/gen/route_mul.hpp'
+OUT = ROOT / 'src/gen/znver5/route_mul.hpp'
 sys.path.insert(0, str(ROOT / 'tools'))
 from gen_tuning_default import parse, RULES, TIERS, UNBAL_KERNELS  # noqa: E402
 
@@ -143,7 +143,7 @@ def main():
     text = render(files[-1], blobs[-1], files2d[-1])
     if args.check:
         if not OUT.exists() or OUT.read_text() != text:
-            sys.exit('src/gen/route_mul.hpp is stale: run tools/gen_route.py')
+            sys.exit('src/gen/znver5/route_mul.hpp is stale: run tools/gen_route.py')
         print('OK: route thresholds')
         return
     OUT.write_text(text)

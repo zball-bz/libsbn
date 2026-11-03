@@ -12,9 +12,9 @@
 #include <initializer_list>
 #include <new>
 #include "core/u52/avx512/lane.hpp"
-#include "gen/pq16_envelope.hpp"
-#include "gen/pq16_fold.hpp"
-#include "gen/pq16_rest.hpp"
+#include "gen/znver5/pq16_envelope.hpp"
+#include "gen/znver5/pq16_fold.hpp"
+#include "gen/znver5/pq16_rest.hpp"
 
 namespace sbn4::core::pq16 {
 using namespace sbn4::core::u52;
@@ -433,7 +433,7 @@ void dot_rows(uint64_t *const r[2][2], size_t rn, double *const A[2][2], const d
 }
 
 // ---- v4: the measured envelope (contract 03: worst-case empirical) ----
-// A shape runs only if the sweep admitted it (src/gen/pq16_envelope.hpp, sorted by
+// A shape runs only if the sweep admitted it (src/gen/znver5/pq16_envelope.hpp, sorted by
 // (N, radix, recipe, bits, balanced)); v3's caps alone are not evidence.
 static const gen::pq16_admitted *envelope_entry(Shape s) noexcept {
     auto less = [](const gen::pq16_admitted &a, const Shape &b) {
@@ -459,7 +459,7 @@ static const gen::pq16_admitted *envelope_entry(Shape s) noexcept {
 }
 static bool admitted(Shape s) noexcept { return envelope_entry(s) != nullptr; }
 
-// The fold range of a shape's minus ring (src/gen/pq16_fold.hpp, same order), or null.
+// The fold range of a shape's minus ring (src/gen/znver5/pq16_fold.hpp, same order), or null.
 static const gen::pq16_fold_admitted *fold_admitted(Shape s) noexcept {
     auto less = [](const gen::pq16_fold_admitted &a, const Shape &b) {
         if (a.nfull != b.nfull) return a.nfull < b.nfull;
@@ -481,7 +481,7 @@ static const gen::pq16_fold_admitted *fold_admitted(Shape s) noexcept {
            a.balanced == s.balanced && a.branch == s.branch ? &a : nullptr;
 }
 
-// The (ring, rest) bound of a shape's minus ring (src/gen/pq16_rest.hpp, same order), or null.
+// The (ring, rest) bound of a shape's minus ring (src/gen/znver5/pq16_rest.hpp, same order), or null.
 static const gen::pq16_rest_admitted *rest_admitted(Shape s) noexcept {
     auto less = [](const gen::pq16_rest_admitted &a, const Shape &b) {
         if (a.nfull != b.nfull) return a.nfull < b.nfull;

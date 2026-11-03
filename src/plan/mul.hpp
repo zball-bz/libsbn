@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The multiplication route (contract 05), its query and execution, and the fresh call above the S tier. The route is
-// a pure O(1) function of the shape and a tuning table: the S tier by generated thresholds (src/gen/route_mul.hpp,
+// a pure O(1) function of the shape and a tuning table: the S tier by generated thresholds (src/gen/znver5/route_mul.hpp,
 // measured on bh), everything above by the measured tables of plan/tuning.hpp (an+bn picks u52, a PQ16 shape or
 // NTT48; a short side goes back to the small dispatch; an unbalanced shape, by its shorter side and ratio, runs in
 // chunks of the longer one: docs/design/unbalanced.md). With a team the rule also decides the width (contract 05: the
@@ -13,7 +13,7 @@
 #include "core/pq16/pq16.hpp"
 #include "core/u52/u52.hpp"
 #include "core/word.hpp"
-#include "gen/route_mul.hpp"
+#include "gen/znver5/route_mul.hpp"
 #include "team/exec.hpp"
 #include "plan/ntt48.hpp"
 #include "plan/tuning.hpp"

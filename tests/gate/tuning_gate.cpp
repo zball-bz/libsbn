@@ -9,7 +9,7 @@
 // routes (tuning::mul_w / sqr_w) round-trip and query the same, start at team_min_total, end in NTT48, and route_mul
 // at a width takes them from their first total (below it, and where a width has none, the serial route).
 #include "core/u52/u52.hpp"
-#include "gen/tuning_default.hpp"
+#include "gen/znver5/tuning_default.hpp"
 #include "plan/mul.hpp"
 #include "plan/tuning.hpp"
 #include "support/gate.hpp"

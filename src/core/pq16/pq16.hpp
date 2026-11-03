@@ -60,11 +60,11 @@ bool pq16_cyclic_code_supported(pq16_shape, size_t an, size_t bn) noexcept;
 
 // The totals an + bn of the products the shape's minus ring runs by folding (plan/fold.hpp):
 // false if none, else every total in [lo, hi], each split evenly or with the longer operand
-// reduced to the ring (measured: src/gen/pq16_fold.hpp, docs/proofs/pq16-envelope.md section 7).
+// reduced to the ring (measured: src/gen/znver5/pq16_fold.hpp, docs/proofs/pq16-envelope.md section 7).
 bool pq16_fold_range(pq16_shape, uint64_t &lo, uint64_t &hi) noexcept;
 
 // The longest short operand of a product by the shape's minus ring whose long operand is a full ring (reduced mod
-// 2^(64 ring) - 1): the middle product's fold (plan/mulmid.cpp). false if none (measured: src/gen/pq16_rest.hpp,
+// 2^(64 ring) - 1): the middle product's fold (plan/mulmid.cpp). false if none (measured: src/gen/znver5/pq16_rest.hpp,
 // docs/proofs/pq16-envelope.md section 8).
 bool pq16_ring_rest(pq16_shape, uint64_t &rest_hi) noexcept;
 

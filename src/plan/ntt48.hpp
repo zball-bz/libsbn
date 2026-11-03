@@ -68,7 +68,7 @@ status ntt48_query_ring_at(size_t an, size_t bn, unsigned np, unsigned row_log, 
 // transposed rows by items, then the emit chunks).
 status ntt48_query_middle(size_t an, size_t bn, unsigned np, ntt48_plan &, unsigned width = 1, bool bailey = false) noexcept;
 
-// The loaded rule (src/gen/ntt48_loaded_rule.hpp; docs/design/bsplit.md 3.10): for a product that runs while every
+// The loaded rule (src/gen/znver5/ntt48_loaded_rule.hpp; docs/design/bsplit.md 3.10): for a product that runs while every
 // other rank of the machine runs work of its own (a fork part of a binary-splitting tree), the NTT48 candidate measured
 // fastest under full load (16 / w copies of it at once, each on its own w ranks) for a caller of `threads` ranks (the
 // classes 1, 2, 4, 8: the widest at most threads) at this total: np primes, Flat (on a team by whole primes) or

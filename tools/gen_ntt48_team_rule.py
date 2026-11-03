@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LGPL-3.0-or-later
-"""Generate src/gen/ntt48_team_rule.hpp from measured NTT48 team candidates (contract 05).
+"""Generate src/gen/znver5/ntt48_team_rule.hpp from measured NTT48 team candidates (contract 05).
 
 Input: bench/rules/ntt48-team-candidates-*.json (the newest; bench/runs/2026-10-24_ntt48mt/extract.py writes it):
 fresh-call ns per team width and balanced size x on the 1/16-octave grid, measured on bh: Bailey np5..10 on W ranks
@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / 'src/gen/ntt48_team_rule.hpp'
+OUT = ROOT / 'src/gen/znver5/ntt48_team_rule.hpp'
 CLASSES = (2, 4, 8, 16, 32)
 
 

@@ -7,7 +7,7 @@
 #include "core/u52/u52.hpp"
 #include "core/word.hpp"
 #include "core/fp/kernel.hpp"
-#include "gen/route_mul.hpp"
+#include "gen/znver5/route_mul.hpp"
 
 extern "C" void sbn4_fp_full(sbn4::fp::limb *z, const sbn4::fp::limb *a, int64_t an, const sbn4::fp::limb *b, int64_t bn) noexcept {
     const bool square = a == b && an == bn;

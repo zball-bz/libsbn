@@ -8,7 +8,7 @@
 // for bit the serial one (scratch of pq16_forward_team_scratch_bytes), its applications (linear and ring) bit for bit
 // the serial ones, each on the split the two-spectrum quote takes.
 #include "core/pq16/pq16.hpp"
-#include "gen/pq16_envelope.hpp"
+#include "gen/znver5/pq16_envelope.hpp"
 #include "support/gate.hpp"
 #include "support/guard.hpp"
 #include "team/team.hpp"

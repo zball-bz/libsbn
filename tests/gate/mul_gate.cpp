@@ -10,8 +10,8 @@
 // succeeds; the fresh call (sbn4::mul, sbn4::sqr) runs in that same exact frame; mul_describe names the plan's tier.
 #include "core/u52/u52.hpp"
 #include "core/pq16/pq16.hpp"
-#include "gen/ntt48_rule.hpp"
-#include "gen/route_mul.hpp"
+#include "gen/znver5/ntt48_rule.hpp"
+#include "gen/znver5/route_mul.hpp"
 #include "api/mul.hpp"
 #include "region/region.hpp"
 #include "support/gate.hpp"

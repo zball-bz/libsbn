@@ -4,7 +4,7 @@
 // sqr) of intervals of totals, each with one choice (u52, a PQ16 shape, NTT48); a shorter side
 // up to a bound, itself a table over the longer side, goes back to the small dispatch. The
 // tables come from measurement on the machine (plan/tune.hpp), never from a fitted cost model.
-// The library carries a default (src/gen/tuning_default.hpp, measured on the reference
+// The library carries a default (src/gen/znver5/tuning_default.hpp, measured on the reference
 // machine); a blob made by the tuner on another machine replaces it at run time without a
 // rebuild (tuning_install, tuning_load). A blob is checked before use: it can change which
 // correct kernel runs, never a result.
@@ -348,7 +348,7 @@ inline const unbal_table &tune_unbal_table(const tuning &t, unsigned width) noex
     return i >= 0 && t.unbal_w[i].row.count ? t.unbal_w[i] : t.unbal;
 }
 
-// The library's default tables: the reference machine's measurement (src/gen/tuning_default.hpp). Inline: sbn4::mul
+// The library's default tables: the reference machine's measurement (src/gen/znver5/tuning_default.hpp). Inline: sbn4::mul
 // takes it as a default argument, and a call per product cost the 1-8 limb products a few per cent.
 namespace detail {
 extern const tuning default_tables;

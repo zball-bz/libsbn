@@ -2,20 +2,20 @@
 // NTT48 query, prepare and execute over the prime-count instances.
 //
 // Rule (contract 05): inside the measured range of an+bn (2^15 .. 2^24), the threshold table
-// measured on bh (src/gen/ntt48_rule.hpp: the fastest of primes 4..10 x Flat/Bailey per 1/16
+// measured on bh (src/gen/znver5/ntt48_rule.hpp: the fastest of primes 4..10 x Flat/Bailey per 1/16
 // octave) names the first candidate. The others (primes 4..8) follow by transform volume, primes
 // times live slots, an analytic score with ties to fewer primes; outside the measured range that
 // ranking alone decides. Each candidate's geometry comes from the v3 rules (widest legal trunk;
 // Flat up to 2^19 limbs per operand, Bailey above, unless the table names the layout). Budget
 // ladder (contract 02): the ranked candidates in order, the first whose quote fits the memory
 // limit; none fits: insufficient with the smallest quote of them. With a thread limit of 2 or more
-// the team rule (src/gen/ntt48_team_rule.hpp: the fastest of Bailey and Flat by whole primes, primes
+// the team rule (src/gen/znver5/ntt48_team_rule.hpp: the fastest of Bailey and Flat by whole primes, primes
 // 5..10 on 2..32 ranks, and the serial tier, per thread class and 1/16 octave) names the first
 // candidate instead; when it names the serial tier the whole ladder is the one-thread one.
 #include "plan/ntt48.hpp"
-#include "gen/ntt48_rule.hpp"
-#include "gen/ntt48_loaded_rule.hpp"
-#include "gen/ntt48_team_rule.hpp"
+#include "gen/znver5/ntt48_rule.hpp"
+#include "gen/znver5/ntt48_loaded_rule.hpp"
+#include "gen/znver5/ntt48_team_rule.hpp"
 #include "core/ntt48/instances.hpp"
 #include <algorithm>
 
