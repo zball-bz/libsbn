@@ -5,6 +5,7 @@
 #include "common/check.hpp"
 #include "core/word.hpp"
 #include "series/catalog.hpp"
+#include "series/logn.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -113,17 +114,37 @@ uint64_t mul_frame_k(int64_t k, unsigned threads) noexcept {
 // output rooms: a product up to its full shape, a quotient k, a sum k + 1
 constexpr int64_t mul_room(int64_t k) noexcept { return 2 * k; }
 
+// Brent-McMillan's n (gamma.md 8): the least c 2^j at or above the bound's for each odd c to 15, the one whose terms
+// cost the least: N (harmonic_terms(n, P + 5)) times 1 + odd_cost + odd_bit_cost log2 c for c > 1 (U's odd part: two
+// more products a merge, U_L T_R no longer a shift), or the switch's n. Measured W1 (bench/runs/2026-11-04_gamma_n):
+// a term costs 1.07-1.29 times 2^m's with c > 1; at 10^6 digits (2^19 1.82 times the bound's) 9 2^15 0.949 and 5 2^16
+// 0.944 of 2^19, at 3 10^5 and 3 10^6 digits 2^m the fastest; the model picks within 0.5 % of the fastest at all three.
+// Below 2^17 bits only 2^m: the log formula's search (35-90 us) and the odd powers' plan outweigh the terms saved.
+constexpr double odd_cost = 0.10, odd_bit_cost = 0.04, odd_min_bits = 131072;
+uint64_t gamma_n_of(double P, uint64_t forced) noexcept {
+    const double nmin = (P + 3 + std::log2(24.0)) / (8 * log2e);   // 24 e^-8n <= 2^(leps - 3)
+    if (forced) return double(forced) >= nmin ? forced : 0;
+    uint64_t best = 0;
+    double best_cost = 0;
+    for (uint64_t c = 1; c <= (P < odd_min_bits ? 1 : 15); c += 2) {
+        uint64_t n = c;
+        while (double(n) < nmin) n *= 2;
+        const double cost = double(harmonic_terms(n, P + 5)) * (c > 1 ? 1 + odd_cost + odd_bit_cost * std::log2(double(c)) : 1);
+        if (!best || cost < best_cost) best = n, best_cost = cost;
+    }
+    return best;
+}
+
 status gamma_query(int64_t leps, const series_limits &lim, const series_switches &sw, constant_plan &p) noexcept {
     p = constant_plan{};
     if (leps > -64 || leps < -(int64_t(1) << 40)) return unsupported();
-    p.id = constant_id::gamma, p.kind = terminal::gamma, p.n = 2, p.leps = leps, p.divisor = 2;
+    p.id = constant_id::gamma, p.kind = terminal::gamma, p.leps = leps;
     p.log2_value = log2_value[unsigned(constant_id::gamma)];
     p.threads = std::max(lim.threads, 1u);
     const double P = double(-leps);
-    // n = 2^m with 24 e^-8n <= 2^(leps - 3)
-    unsigned m = 0;
-    while (8 * double(uint64_t(1) << m) * log2e < P + 3 + std::log2(24.0)) ++m;
-    const uint64_t n = uint64_t(1) << m;
+    const uint64_t n = gamma_n_of(P, sw.gamma_n);
+    if (!n || n >= (uint64_t(1) << 31)) return unsupported();
+    const unsigned m = unsigned(__builtin_ctzll(n));
     p.bm_n = n, p.bm_m = m;
     series_limits sl = lim;
     sl.memory_bytes = 0;   // the whole quote is checked below
@@ -134,28 +155,53 @@ status gamma_query(int64_t leps, const series_limits &lim, const series_switches
     series_facts F{};
     if (const status s = series_analyze(bm_refinement(n), F); !s.ok()) return s;
     if (const status s = series_query(F, bits_c, sl, sw, p.comp[0]); !s.ok()) return s;
-    // ln n = m S / 2: S within 2^(leps - 7) / m
-    const double bits_l = P + 7 + std::log2(double(std::max(m, 1u)));
-    if (const status s = series_analyze(log2_zuniga(), F); !s.ok()) return s;
-    if (const status s = series_query(F, bits_l, sl, sw, p.comp[1]); !s.ok()) return s;
-    p.coeff[0] = 1, p.coeff[1] = int64_t(m);
+    p.coeff[0] = 1;
+    // ln n = sum_i c_i S_i / divisor (series/logn.hpp; n = 2^m: m log 2, Zuniga's 2 / 1, without the search): each
+    // component's series within 2^(leps - 8 - L) and its division 2^(leps - 6 - L), L = ceil log2 of their count
+    log_formula lf{};
+    if (n >> m == 1) {
+        lf.n = n, lf.count = 1, lf.d = 1, lf.term[0] = log_term{2, 1, int64_t(m), 0, 0};
+    } else {
+        log_formula other{};
+        if (const status s = log_formula_query(n, lf, other); !s.ok()) return s;
+    }
+    const constant_formula f = log_constant(lf);
+    if (f.n + 1 > constant_max_components) return unsupported();
+    p.n = 1 + f.n, p.divisor = f.divisor;
+    unsigned L = 0;
+    while ((1u << L) < f.n) ++L;
+    const int64_t dl = leps - 6 - int64_t(L), gl = grid_of(dl);
+    p.op_leps[1] = dl, p.op_leps[2] = dl - 256;   // the components' divisions, their sums (exact)
+    int64_t etop = 1, kl = 0;
+    for (unsigned i = 0; i < f.n; ++i) {
+        if (const status s = series_analyze(f.term[i], F); !s.ok()) return s;
+        const double lc = std::log2(double(std::abs(f.coeff[i]))) - std::log2(double(f.divisor));
+        if (const status s = series_query(F, P + 8 + L + lc, sl, sw, p.comp[1 + i]); !s.ok()) return s;
+        p.coeff[1 + i] = f.coeff[i];
+        const double lq = lc + series_abs_tail_log2(F, F.term.begin);
+        if (!(lq < 0x1p40)) return unsupported();
+        const int64_t et = int64_t(std::floor(lq / 64)) + 2;
+        etop = std::max(etop, et), kl = std::max(kl, et - gl + 2);
+    }
     // C / B^2 <= 1.07 / (4n B^2)
     const double lcb = std::log2(1.07 / (4.0 * double(n))) - 2 * lb;
     p.rel_c = int32_t(std::max(64.0, std::ceil(lcb + P + 12)));
     const int64_t kx = rel_limbs(-leps + 16), kc = rel_limbs(p.rel_c);
     const int64_t kq = 2 - ((leps - 8) >> 6);   // a quotient below 2^5 at 2^(leps - 6): e_top <= 2
-    p.room[0] = kx, p.room[1] = kc, p.room[2] = kq;
+    const int64_t ks = etop + 2 - gl;           // ln n's sums: their top and a carry above the components' grid
+    p.room[0] = kx, p.room[1] = kc, p.room[2] = kq, p.room[3] = std::max(ks, kl);
     p.op_leps[0] = leps - 1;
-    p.limbs = kq + 2;   // gamma = s1 - ln n at 2^(leps - 1): s1, ln n < 2^5
-    // the frame: ln n and C kept; the series one at a time (their values and quotients); then A and B's roots and the
-    // terminal's values
+    p.limbs = std::max(kq, p.room[3]) + 2;   // gamma = s1 - ln n at 2^(leps - 1)
+    // the frame: ln n (two sums) and C kept; the series one at a time (their values and quotients); then A and B's
+    // roots and the terminal's values
     uint64_t f1 = 0;
-    for (unsigned i = 0; i < 2; ++i) {
+    for (unsigned i = 0; i < p.n; ++i) {
         const series_plan &c = p.comp[i];
-        const uint64_t rooms = take_bytes(int64_t(c.n_room) + 3) + take_bytes(int64_t(c.d_room) + 3);
-        f1 = std::max(f1, rooms + std::max(c.frame_bytes, div_frame(i ? kq : kc, int64_t(c.d_room) + 2, p.threads)));
+        const int64_t kd = i ? kl : kc;
+        const uint64_t rooms = take_bytes(int64_t(c.n_room) + 3) + take_bytes(int64_t(c.d_room) + 3) + take_bytes(kd);
+        f1 = std::max(f1, rooms + std::max(c.frame_bytes, div_frame(kd, int64_t(c.d_room) + 2, p.threads)));
     }
-    const uint64_t kept = take_bytes(kq) + take_bytes(kc);
+    const uint64_t kept = 2 * take_bytes(p.room[3]) + take_bytes(kc);
     const uint64_t roots = take_bytes(int64_t(p.h.room[0]) + 1) + take_bytes(int64_t(p.h.room[1]) + 1) +
                            take_bytes(int64_t(p.h.room[2]) + 1);
     // dx tx ex d2 y zz q ib x cb s1
@@ -165,7 +211,8 @@ status gamma_query(int64_t leps, const series_limits &lim, const series_switches
                                    div_frame(kq, kx, p.threads), div_frame(kq, kx - 1, p.threads),
                                    div_frame(kc, kx, p.threads), div_frame(kc, kx + 1, p.threads)});
     p.frame_bytes = kept + std::max(f1, roots + std::max(p.h.frame_bytes, temps + ops)) + 256;
-    p.worker_stack_bytes = std::max({p.comp[0].worker_stack_bytes, p.comp[1].worker_stack_bytes, p.h.worker_stack_bytes});
+    p.worker_stack_bytes = p.h.worker_stack_bytes;
+    for (unsigned i = 0; i < p.n; ++i) p.worker_stack_bytes = std::max(p.worker_stack_bytes, p.comp[i].worker_stack_bytes);
     if (lim.memory_bytes && p.frame_bytes > lim.memory_bytes) return insufficient(p.frame_bytes, lim.memory_bytes);
     return ok_status();
 }
@@ -186,23 +233,38 @@ fxr gamma_execute(const constant_plan &p, const exec &e, limb *z) noexcept {
     frame_scope scope(e.stack);
     auto take = [&](int64_t limbs) { return e.stack.take<limb>(size_t(limbs)); };
     const int64_t leps = p.leps, kx = p.room[0], kc = p.room[1], kq = p.room[2];
-    limb *lz = take(kq), *cz = take(kc);
-    fxr lr{}, cr{};
-    for (unsigned i = 0; i < 2; ++i) {
+    // C = S_C / (4n) at kc limbs; ln n = sum_i c_i S_i / divisor (each quotient at op_leps[1], the sums exact)
+    limb *acc[2] = {take(p.room[3]), take(p.room[3])}, *cz = take(kc);
+    fx Lsum{acc[0], 0, 0};
+    unsigned cur = 0;
+    fxr cr{};
+    for (unsigned i = 0; i < p.n; ++i) {
         const auto mk = e.stack.save();
         const series_plan &c = p.comp[i];
         value N{take(int64_t(c.n_room) + 3), 0, 0, 0, 0}, D{take(int64_t(c.d_room) + 3), 0, 0, 0, 0};
         series_execute(c, e, N, D);
-        if (i) {   // ln n = m S / 2 within 2^(leps - 6)
-            times(N, p.coeff[1]);
-            times(D, 2);
-            const fx a = as_fx(N), b = as_fx(D);
-            SBN4_INVARIANT(fp::div_need(a, b, leps - 6) <= kq && fp::div(e, lr, lz, a, b, leps - 6).ok(),
-                           "gamma: ln n within its quote");
-        } else {   // C = S_C / (4n) at kc limbs
+        if (!i) {
             times(D, int64_t(4 * p.bm_n));
             const fx a = as_fx(N), b = as_fx(D);
             SBN4_INVARIANT(fp::div(e, cr, cz, a, b, div_grid(a, b, kc)).ok(), "gamma: C within its quote");
+        } else {
+            times(N, p.coeff[i]);
+            times(D, int64_t(p.divisor));
+            N.e2 += binary_scale(c);
+            const fx a = as_fx(N), b = as_fx(D);
+            limb *q = take(p.room[3]);
+            fxr qr{};
+            SBN4_INVARIANT(fp::div_need(a, b, p.op_leps[1]) <= p.room[3] && fp::div(e, qr, q, a, b, p.op_leps[1]).ok(),
+                           "gamma: a component of ln n within its quote");
+            if (i == 1) {
+                std::memcpy(acc[cur], q, size_t(fp::len(qr.ns)) * 8);
+                Lsum = fx{acc[cur], qr.e, qr.ns};
+            } else {
+                const fx qv{q, qr.e, qr.ns};
+                SBN4_INVARIANT(fp::addsub_need(Lsum, qv, p.op_leps[2]) <= p.room[3], "gamma: ln n's sum within its room");
+                const fxr s = core::fp::add(acc[cur ^ 1], Lsum, qv, p.op_leps[2]);
+                cur ^= 1, Lsum = fx{acc[cur], s.e, s.ns};
+            }
         }
         e.stack.rewind(mk);
     }
@@ -230,7 +292,7 @@ fxr gamma_execute(const constant_plan &p, const exec &e, limb *z) noexcept {
     SBN4_INVARIANT(fp::mul(e, r, x, Cv, IB, mul_grid(Cv, IB, kc)).ok(), "gamma: C / B");
     const fx X{x, r.e, r.ns};
     SBN4_INVARIANT(fp::mul(e, r, cb, X, IB, mul_grid(X, IB, kc)).ok(), "gamma: C / B^2");
-    const fx CB{cb, r.e, r.ns | fp::sign_bit}, L{lz, lr.e, lr.ns | fp::sign_bit};
+    const fx CB{cb, r.e, r.ns | fp::sign_bit}, L{Lsum.d, Lsum.e, Lsum.ns ^ fp::sign_bit};
     SBN4_INVARIANT(fp::addsub_need(Q, CB, leps - 4) <= kq + 1, "gamma: q - C / B^2 within its room");
     r = core::fp::add(s1, Q, CB, leps - 4);
     return core::fp::add(z, fx{s1, r.e, r.ns}, L, p.op_leps[0]);

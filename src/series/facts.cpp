@@ -558,19 +558,38 @@ double log2_add(double x, double y) noexcept {   // log2(2^x + 2^y), rounded up
 double series_range_log2(const series_facts &F, uint64_t a, uint64_t b) noexcept {
     const series_term &t = F.term;
     if (a >= b) return none;
-    double sum = none;
-    for (uint64_t x = a; x < b;) {
-        const uint64_t y = std::min<uint64_t>(b, x + std::max<uint64_t>(1, x / 64));
+    // chunks of relative width 1/64 (one term below 64), each bounded by its first term's weight times the most growth
+    // over it (R at its end over Q at its start) and its count. A chunk 48 bits below the sum so far doubles the next
+    // one's width (falling terms: O(log) chunks); a wide chunk not that far below (its growth bound loosens with the
+    // width) is taken again at 1/64, so every chunk kept wide adds below 2^-48 of the sum.
+    auto chunk = [&](uint64_t x, uint64_t y) {
         const double la = poly_log2_upper(t, y - 1);
-        if (la > none / 2) {
-            double lm = product_log2_at(t.P, F.log2_cp, y - 1, true) + la - product_log2_at(t.Q, F.log2_cq, x, false);
-            double step;
-            if (F.kind == recipe::binary) step = -double(t.stride);
-            else if (F.kind == recipe::hyper) step = -product_log2_at(t.Q, F.log2_cq, x, false);
-            else step = product_log2_at(t.R, F.log2_cr, y - 1, true) - product_log2_at(t.Q, F.log2_cq, x, false);
-            lm += std::max(0.0, step) * double(y - 1 - x) - series_attenuation(F, x) + std::log2(double(y - x));
-            sum = log2_add(sum, lm + unit * (std::fabs(lm) + 1));
+        if (!(la > none / 2)) return none;
+        double lm = product_log2_at(t.P, F.log2_cp, y - 1, true) + la - product_log2_at(t.Q, F.log2_cq, x, false);
+        double step;
+        if (F.kind == recipe::binary) step = -double(t.stride);
+        else if (F.kind == recipe::hyper) step = -product_log2_at(t.Q, F.log2_cq, x, false);
+        else step = product_log2_at(t.R, F.log2_cr, y - 1, true) - product_log2_at(t.Q, F.log2_cq, x, false);
+        lm += std::max(0.0, step) * double(y - 1 - x) - series_attenuation(F, x) + std::log2(double(y - x));
+        return lm + unit * (std::fabs(lm) + 1);
+    };
+    double sum = none;
+    uint64_t widen = 1;
+    for (uint64_t x = a; x < b;) {
+        const uint64_t w = std::max<uint64_t>(1, x / 64);
+        uint64_t y;
+        double c;
+        for (;;) {
+            y = b - x <= w * widen ? b : x + w * widen;
+            c = chunk(x, y);
+            if (widen > 1 && c > none / 2 && c >= sum - 48) {
+                widen = 1;
+                continue;
+            }
+            break;
         }
+        if (c > none / 2) sum = log2_add(sum, c);
+        widen = c < sum - 48 ? std::min<uint64_t>(widen * 2, uint64_t(1) << 40) : 1;
         x = y;
     }
     return sum;

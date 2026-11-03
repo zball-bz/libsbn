@@ -1,0 +1,97 @@
+clock pin 4.55 GHz on cpus 3,19
+gamma 300000 digits W1: query 0.0058 s execute 0.148 s (harmonic alone 0.000 s) n 131072 N 532759 blocks 19 frame 5.8 MiB e 0
+# exit 0, 0.2 s wall, cooled 0.0 s, busiest outside the set: cpu4 19%, cpu0 16%, cpu1 0%, cpu2 0%
+gamma 300000 digits W1: query 0.0074 s execute 0.151 s (harmonic alone 0.000 s) n 98304 N 458219 blocks 16 frame 6.1 MiB e 0
+# exit 0, 0.2 s wall, cooled 0.0 s, busiest outside the set: cpu5 6%, cpu21 6%, cpu0 0%, cpu1 0%
+gamma 300000 digits W1: query 0.0045 s execute 0.185 s (harmonic alone 0.000 s) n 163840 N 602115 blocks 21 frame 6.1 MiB e 0
+# exit 0, 0.2 s wall, cooled 0.0 s, busiest outside the set: cpu6 10%, cpu0 5%, cpu2 5%, cpu14 5%
+gamma 300000 digits W1: query 0.0071 s execute 0.163 s (harmonic alone 0.000 s) n 114688 N 496275 blocks 17 frame 6.2 MiB e 0
+# exit 0, 0.2 s wall, cooled 0.0 s, busiest outside the set: cpu8 6%, cpu0 0%, cpu1 0%, cpu2 0%
+gamma 300000 digits W1: query 0.0043 s execute 0.180 s (harmonic alone 0.000 s) n 147456 N 567968 blocks 20 frame 6.1 MiB e 0
+# exit 0, 0.2 s wall, cooled 0.0 s, busiest outside the set: cpu0 10%, cpu5 5%, cpu31 5%, cpu4 5%
+gamma 300000 digits W1: query 0.0083 s execute 0.158 s (harmonic alone 0.000 s) n 90112 N 438475 blocks 15 frame 6.2 MiB e 0
+# exit 0, 0.2 s wall, cooled 0.5 s, busiest outside the set: cpu5 17%, cpu4 6%, cpu6 6%, cpu30 6%
+gamma 300000 digits W1: query 0.0070 s execute 0.166 s (harmonic alone 0.000 s) n 106496 N 477466 blocks 17 frame 6.2 MiB e 0
+# exit 0, 0.2 s wall, cooled 0.3 s, busiest outside the set: cpu0 0%, cpu1 0%, cpu2 0%, cpu4 0%
+gamma 300000 digits W1: query 0.0061 s execute 0.170 s (harmonic alone 0.000 s) n 122880 N 514693 blocks 18 frame 6.2 MiB e 0
+# exit 0, 0.2 s wall, cooled 0.3 s, busiest outside the set: cpu0 5%, cpu4 5%, cpu16 5%, cpu1 0%
+gamma 1000000 digits W1: query 0.0090 s execute 0.701 s (harmonic alone 0.000 s) n 524288 N 1961864 blocks 38 frame 18.9 MiB e 0
+# exit 0, 0.7 s wall, cooled 0.5 s, busiest outside the set: cpu31 6%, cpu0 3%, cpu2 1%, cpu4 1%
+gamma 1000000 digits W1: query 0.0199 s execute 0.693 s (harmonic alone 0.000 s) n 393216 N 1678914 blocks 33 frame 19.9 MiB e 0
+# exit 0, 0.7 s wall, cooled 1.0 s, busiest outside the set: cpu0 7%, cpu16 1%, cpu1 1%, cpu2 1%
+gamma 1000000 digits W1: query 0.0247 s execute 0.661 s (harmonic alone 0.000 s) n 327680 N 1527358 blocks 30 frame 20.0 MiB e 0
+# exit 0, 0.7 s wall, cooled 1.0 s, busiest outside the set: cpu0 12%, cpu14 4%, cpu11 3%, cpu15 3%
+gamma 1000000 digits W1: query 0.0146 s execute 0.758 s (harmonic alone 0.000 s) n 458752 N 1823232 blocks 35 frame 19.9 MiB e 0
+# exit 0, 0.8 s wall, cooled 1.0 s, busiest outside the set: cpu22 5%, cpu5 4%, cpu4 3%, cpu6 3%
+gamma 1000000 digits W1: query 0.0270 s execute 0.666 s (harmonic alone 0.000 s) n 294912 N 1448163 blocks 28 frame 20.1 MiB e 0
+# exit 0, 0.7 s wall, cooled 1.0 s, busiest outside the set: cpu7 1%, cpu0 1%, cpu4 1%, cpu5 1%
+gamma 1000000 digits W1: query 0.0226 s execute 0.699 s (harmonic alone 0.000 s) n 360448 N 1604165 blocks 31 frame 20.0 MiB e 0
+# exit 0, 0.7 s wall, cooled 1.0 s, busiest outside the set: cpu0 4%, cpu8 3%, cpu6 1%, cpu7 1%
+gamma 1000000 digits W1: query 0.0177 s execute 0.765 s (harmonic alone 0.000 s) n 425984 N 1751866 blocks 34 frame 20.0 MiB e 0
+# exit 0, 0.8 s wall, cooled 1.0 s, busiest outside the set: cpu0 4%, cpu16 3%, cpu7 1%, cpu6 1%
+gamma 1000000 digits W1: query 0.0136 s execute 0.801 s (harmonic alone 0.000 s) n 491520 N 1893184 blocks 37 frame 20.0 MiB e 0
+# exit 0, 0.8 s wall, cooled 1.0 s, busiest outside the set: cpu0 12%, cpu11 4%, cpu6 4%, cpu4 1%
+gamma 3000000 digits W1: query 0.0460 s execute 2.319 s (harmonic alone 0.000 s) n 1048576 N 4736382 blocks 44 frame 48.2 MiB e 0
+# exit 0, 2.4 s wall, cooled 1.0 s, busiest outside the set: cpu0 6%, cpu16 3%, cpu6 2%, cpu14 2%
+gamma 3000000 digits W1: query 0.0240 s execute 3.077 s (harmonic alone 0.000 s) n 1572864 N 5885554 blocks 54 frame 50.6 MiB e 0
+# exit 0, 3.1 s wall, cooled 1.8 s, busiest outside the set: cpu0 5%, cpu6 3%, cpu5 2%, cpu7 1%
+gamma 3000000 digits W1: query 0.0421 s execute 2.846 s (harmonic alone 0.000 s) n 1310720 N 5327429 blocks 49 frame 50.9 MiB e 0
+# exit 0, 2.9 s wall, cooled 1.8 s, busiest outside the set: cpu0 3%, cpu7 3%, cpu30 1%, cpu6 1%
+gamma 3000000 digits W1: query 0.0538 s execute 2.584 s (harmonic alone 0.000 s) n 917504 N 4424519 blocks 42 frame 51.3 MiB e 0
+# exit 0, 2.6 s wall, cooled 1.8 s, busiest outside the set: cpu0 4%, cpu6 2%, cpu4 1%, cpu5 1%
+gamma 3000000 digits W1: query 0.0467 s execute 2.777 s (harmonic alone 0.000 s) n 1179648 N 5036706 blocks 47 frame 51.2 MiB e 0
+# exit 0, 2.8 s wall, cooled 1.8 s, busiest outside the set: cpu0 3%, cpu6 2%, cpu4 2%, cpu5 2%
+gamma 3000000 digits W1: query 0.0352 s execute 3.090 s (harmonic alone 0.000 s) n 1441792 N 5610005 blocks 52 frame 51.1 MiB e 0
+# exit 0, 3.1 s wall, cooled 1.8 s, busiest outside the set: cpu4 2%, cpu6 2%, cpu0 2%, cpu2 2%
+gamma 3000000 digits W1: query 0.0153 s execute 3.407 s (harmonic alone 0.000 s) n 1703936 N 6154964 blocks 56 frame 50.9 MiB e 0
+# exit 0, 3.4 s wall, cooled 1.8 s, busiest outside the set: cpu0 4%, cpu6 3%, cpu22 1%, cpu18 1%
+gamma 3000000 digits W1: query 0.0543 s execute 2.669 s (harmonic alone 0.000 s) n 983040 N 4582039 blocks 43 frame 51.5 MiB e 0
+# exit 0, 2.7 s wall, cooled 1.8 s, busiest outside the set: cpu0 3%, cpu31 2%, cpu4 1%, cpu5 1%
+gamma 3000000 digits W1: query 0.0520 s execute 2.669 s (harmonic alone 0.000 s) n 983040 N 4582039 blocks 43 frame 51.5 MiB e 0
+# exit 0, 2.7 s wall, cooled 1.8 s, busiest outside the set: cpu0 10%, cpu5 2%, cpu4 1%, cpu21 1%
+gamma 3000000 digits W1: query 0.0154 s execute 3.405 s (harmonic alone 0.000 s) n 1703936 N 6154964 blocks 56 frame 50.9 MiB e 0
+# exit 0, 3.4 s wall, cooled 1.8 s, busiest outside the set: cpu5 3%, cpu6 3%, cpu0 3%, cpu4 2%
+gamma 3000000 digits W1: query 0.0354 s execute 3.085 s (harmonic alone 0.000 s) n 1441792 N 5610005 blocks 52 frame 51.1 MiB e 0
+# exit 0, 3.1 s wall, cooled 1.8 s, busiest outside the set: cpu0 5%, cpu4 2%, cpu6 2%, cpu21 2%
+gamma 3000000 digits W1: query 0.0467 s execute 2.774 s (harmonic alone 0.000 s) n 1179648 N 5036706 blocks 47 frame 51.2 MiB e 0
+# exit 0, 2.8 s wall, cooled 1.8 s, busiest outside the set: cpu22 3%, cpu0 3%, cpu6 2%, cpu21 1%
+gamma 3000000 digits W1: query 0.0536 s execute 2.587 s (harmonic alone 0.000 s) n 917504 N 4424519 blocks 42 frame 51.3 MiB e 0
+# exit 0, 2.6 s wall, cooled 1.8 s, busiest outside the set: cpu0 4%, cpu22 2%, cpu21 2%, cpu5 2%
+gamma 3000000 digits W1: query 0.0421 s execute 2.849 s (harmonic alone 0.000 s) n 1310720 N 5327429 blocks 49 frame 50.9 MiB e 0
+# exit 0, 2.9 s wall, cooled 1.8 s, busiest outside the set: cpu0 4%, cpu5 2%, cpu21 2%, cpu22 2%
+gamma 3000000 digits W1: query 0.0240 s execute 3.079 s (harmonic alone 0.000 s) n 1572864 N 5885554 blocks 54 frame 50.6 MiB e 0
+# exit 0, 3.1 s wall, cooled 1.8 s, busiest outside the set: cpu0 4%, cpu23 2%, cpu21 2%, cpu4 2%
+gamma 3000000 digits W1: query 0.0462 s execute 2.316 s (harmonic alone 0.000 s) n 1048576 N 4736382 blocks 44 frame 48.2 MiB e 0
+# exit 0, 2.4 s wall, cooled 1.8 s, busiest outside the set: cpu0 6%, cpu6 2%, cpu21 2%, cpu18 2%
+gamma 1000000 digits W1: query 0.0132 s execute 0.801 s (harmonic alone 0.000 s) n 491520 N 1893184 blocks 37 frame 20.0 MiB e 0
+# exit 0, 0.8 s wall, cooled 1.5 s, busiest outside the set: cpu0 2%, cpu15 1%, cpu6 1%, cpu11 1%
+gamma 1000000 digits W1: query 0.0177 s execute 0.765 s (harmonic alone 0.000 s) n 425984 N 1751866 blocks 34 frame 20.0 MiB e 0
+# exit 0, 0.8 s wall, cooled 1.0 s, busiest outside the set: cpu0 4%, cpu6 2%, cpu7 2%, cpu22 1%
+gamma 1000000 digits W1: query 0.0226 s execute 0.699 s (harmonic alone 0.000 s) n 360448 N 1604165 blocks 31 frame 20.0 MiB e 0
+# exit 0, 0.7 s wall, cooled 1.0 s, busiest outside the set: cpu14 10%, cpu18 7%, cpu20 7%, cpu23 6%
+gamma 1000000 digits W1: query 0.0280 s execute 0.664 s (harmonic alone 0.000 s) n 294912 N 1448163 blocks 28 frame 20.1 MiB e 0
+# exit 0, 0.7 s wall, cooled 1.0 s, busiest outside the set: cpu4 4%, cpu18 3%, cpu2 1%, cpu6 1%
+gamma 1000000 digits W1: query 0.0146 s execute 0.758 s (harmonic alone 0.000 s) n 458752 N 1823232 blocks 35 frame 19.9 MiB e 0
+# exit 0, 0.8 s wall, cooled 1.0 s, busiest outside the set: cpu21 4%, cpu7 3%, cpu22 1%, cpu0 1%
+gamma 1000000 digits W1: query 0.0248 s execute 0.662 s (harmonic alone 0.000 s) n 327680 N 1527358 blocks 30 frame 20.0 MiB e 0
+# exit 0, 0.7 s wall, cooled 1.0 s, busiest outside the set: cpu22 1%, cpu6 1%, cpu21 1%, cpu7 1%
+gamma 1000000 digits W1: query 0.0199 s execute 0.692 s (harmonic alone 0.000 s) n 393216 N 1678914 blocks 33 frame 19.9 MiB e 0
+# exit 0, 0.7 s wall, cooled 1.0 s, busiest outside the set: cpu6 3%, cpu4 1%, cpu5 1%, cpu7 1%
+gamma 1000000 digits W1: query 0.0094 s execute 0.700 s (harmonic alone 0.000 s) n 524288 N 1961864 blocks 38 frame 18.9 MiB e 0
+# exit 0, 0.7 s wall, cooled 1.0 s, busiest outside the set: cpu8 6%, cpu22 3%, cpu0 3%, cpu4 3%
+gamma 300000 digits W1: query 0.0062 s execute 0.170 s (harmonic alone 0.000 s) n 122880 N 514693 blocks 18 frame 6.2 MiB e 0
+# exit 0, 0.2 s wall, cooled 1.0 s, busiest outside the set: cpu22 5%, cpu0 0%, cpu1 0%, cpu2 0%
+gamma 300000 digits W1: query 0.0070 s execute 0.166 s (harmonic alone 0.000 s) n 106496 N 477466 blocks 17 frame 6.2 MiB e 0
+# exit 0, 0.2 s wall, cooled 0.3 s, busiest outside the set: cpu4 6%, cpu11 5%, cpu22 5%, cpu0 0%
+gamma 300000 digits W1: query 0.0083 s execute 0.157 s (harmonic alone 0.000 s) n 90112 N 438475 blocks 15 frame 6.2 MiB e 0
+# exit 0, 0.2 s wall, cooled 0.3 s, busiest outside the set: cpu5 6%, cpu6 6%, cpu22 6%, cpu7 5%
+gamma 300000 digits W1: query 0.0044 s execute 0.180 s (harmonic alone 0.000 s) n 147456 N 567968 blocks 20 frame 6.1 MiB e 0
+# exit 0, 0.2 s wall, cooled 0.3 s, busiest outside the set: cpu6 5%, cpu22 5%, cpu0 0%, cpu1 0%
+gamma 300000 digits W1: query 0.0072 s execute 0.164 s (harmonic alone 0.000 s) n 114688 N 496275 blocks 17 frame 6.2 MiB e 0
+# exit 0, 0.2 s wall, cooled 0.3 s, busiest outside the set: cpu0 0%, cpu1 0%, cpu2 0%, cpu4 0%
+gamma 300000 digits W1: query 0.0045 s execute 0.185 s (harmonic alone 0.000 s) n 163840 N 602115 blocks 21 frame 6.1 MiB e 0
+# exit 0, 0.2 s wall, cooled 0.5 s, busiest outside the set: cpu0 5%, cpu17 5%, cpu31 5%, cpu1 0%
+gamma 300000 digits W1: query 0.0075 s execute 0.151 s (harmonic alone 0.000 s) n 98304 N 458219 blocks 16 frame 6.1 MiB e 0
+# exit 0, 0.2 s wall, cooled 0.3 s, busiest outside the set: cpu0 6%, cpu21 6%, cpu1 0%, cpu2 0%
+gamma 300000 digits W1: query 0.0058 s execute 0.148 s (harmonic alone 0.000 s) n 131072 N 532759 blocks 19 frame 5.8 MiB e 0
+# exit 0, 0.2 s wall, cooled 0.3 s, busiest outside the set: cpu6 11%, cpu0 0%, cpu1 0%, cpu2 0%

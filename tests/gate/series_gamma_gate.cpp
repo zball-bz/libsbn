@@ -3,7 +3,9 @@
 // (Binaries/Digits/Euler's Constant.txt: the ten digits ending at fraction digit 50, 100 and 10,000), alone and on a team
 // of up to 4 ranks (the same digits); its fp value against gamma to 8448 bits (mpmath, below) at ~900 precisions to the
 // bound, on frames of exactly the quotes and without allocation; and the harmonic sums A, B (series/harmonic.hpp) of the
-// chain of truncated blocks against the exact tree (one block) to their relative bound, alone and on the team.
+// chain of truncated blocks against the exact tree (one block) to their relative bound, alone and on the team, for n = 2^m
+// and n = c 2^m (U's odd powers); the digits again with Brent-McMillan's n forced to 7 2^9 and 13 2^8 (ln n by two and
+// four series).
 #include "api/fp.hpp"
 #include "series/constant.hpp"
 #include "support/gate.hpp"
@@ -47,11 +49,13 @@ struct digits_out {
     std::string integer, fraction;
     uint64_t proven = 0;
 };
-digits_out run_digits(uint64_t digits, team_view tv, bool &frame_ok) {
+digits_out run_digits(uint64_t digits, team_view tv, bool &frame_ok, uint64_t n = 0) {
     series_limits lim;
     lim.threads = tv.t ? tv.width : 1;
     digits_plan d;
-    CHECK(constant_digits_query(constant_id::gamma, digits, lim, series_switches{}, d).ok());
+    series_switches sw;
+    sw.gamma_n = n;
+    CHECK(constant_digits_query(constant_id::gamma, digits, lim, sw, d).ok() && (!n || d.value.bm_n == n));
     std::vector<uint8_t> room(d.frame_bytes), out(d.layout.bytes);
     frame f(room.data(), room.size());
     allocation_watch_start();
@@ -187,6 +191,18 @@ int main() {
             const digits_out t = run_digits(n, team_view{tm, 0, width}, frame_ok);
             team_ok = team_ok && t.fraction == o.fraction && t.integer == o.integer;
         }
+        // Brent-McMillan's n forced odd (gamma.md 8: U's odd powers; ln n by two and four series): the same digits
+        if (n > 1000)
+            for (uint64_t forced : {uint64_t(7) << (slow ? 7 : 9), uint64_t(13) << (slow ? 6 : 8)}) {
+                const digits_out x = run_digits(n, team_view{}, frame_ok, forced);
+                const bool same = x.fraction == o.fraction && x.integer == o.integer;
+                if (!same) std::fprintf(stderr, "gamma: %llu digits with n %llu differ\n", (unsigned long long)n, (unsigned long long)forced);
+                digits_ok = digits_ok && same;
+                if (tm) {
+                    const digits_out t = run_digits(n, team_view{tm, 0, width}, frame_ok, forced);
+                    team_ok = team_ok && t.fraction == o.fraction && t.integer == o.integer;
+                }
+            }
     }
     // fp values against floor(gamma 2^8448) = g: |z - g| < 2^leps on g's grid gives |z - gamma| < 2^leps
     std::vector<fp::limb> g(132, 0);
@@ -215,8 +231,9 @@ int main() {
     // plus the gate's roundings 2^(top - bits - 8) each, below 2^(top - bits))
     bool harmonic_ok = true;
     unsigned chains = 0, blocks = 0;
-    const std::pair<uint64_t, double> runs[] = {{16, 300}, {64, 500}, {256, 3000}, {1024, 1000}, {1024, 12000},
-                                                {4096, 3000}, {4096, 48000}, {16384, 2000}, {32768, 4000}};
+    const std::pair<uint64_t, double> runs[] = {{16, 300},    {64, 500},    {256, 3000},   {1024, 1000},  {1024, 12000},
+                                                {4096, 3000}, {4096, 48000}, {16384, 2000}, {32768, 4000},
+                                                {48, 600},    {112, 2000},  {1536, 4000},  {3840, 9000},  {15360, 3000}};
     for (const auto &[n, bits] : runs) {
         if (slow && n > 4096) continue;
         const uint64_t terms = harmonic_terms(n, bits);

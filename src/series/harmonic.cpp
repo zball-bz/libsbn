@@ -80,10 +80,10 @@ double share_log2(uint64_t n, uint64_t a) noexcept {
 struct slot_cache {
     static constexpr unsigned size = 512;
     struct entry {
-        uint64_t an = 0, bn = 0;
+        uint64_t an = 0, bn = 0;   // a square's envelope: bn = 0
         unsigned threads = 0;
         bool loaded = false;
-        plan::slot s;
+        plan::slot s;              // a square's envelope: s.need
     } e[size];
 };
 // A block's forks (gamma.md 4.2): the top nodes of its tree halved at the term midpoint onto halves of the team down to
@@ -103,6 +103,7 @@ struct hctx {
     unsigned m;
     slot_cache *cache = nullptr;   // the account's
     fork_table *forks = nullptr;   // the block's: written by its account, read by its run
+    const struct upow_table *up = nullptr;   // the block's odd powers (n's odd part above 1), read-only
     uint64_t at = 0, peak = 0, stack = 0;
 
     limb *take(uint64_t limbs) noexcept {
@@ -134,6 +135,24 @@ struct hctx {
         if (x.an != an || x.bn != bn || x.threads != rule.threads || x.loaded != rule.loaded)
             x.an = an, x.bn = bn, x.threads = rule.threads, x.loaded = rule.loaded, x.s = plan::slot_of(an, bn, rule);
         return x.s;
+    }
+    // the account of a square at room xr: the most need of the room's square and of the shapes down to a quarter of it
+    // by eighths (cached as bn = 0)
+    plan::mul_need square_need(uint64_t xr) noexcept {
+        auto envelope = [&] {
+            plan::mul_need q = plan::mul_need_of(xr, xr, true, rule);
+            for (double f = 0.25; f < 1; f *= 1.0905077326652577) {
+                const uint64_t k = std::max<uint64_t>(1, uint64_t(double(xr) * f));
+                const plan::mul_need r = plan::mul_need_of(k, k, true, rule);
+                q.frame = std::max(q.frame, r.frame), q.stack = std::max(q.stack, r.stack);
+            }
+            return q;
+        };
+        if (!cache) return envelope();
+        slot_cache::entry &x = cache->e[((xr * 0x9e3779b97f4a7c15ull) ^ (uint64_t(rule.threads) << 40) ^ 0x5bd1e995ull) >> 55];
+        if (x.an != xr || x.bn != 0 || x.threads != rule.threads || x.loaded != rule.loaded)
+            x.an = xr, x.bn = 0, x.threads = rule.threads, x.loaded = rule.loaded, x.s.need = envelope();
+        return x.s.need;
     }
 };
 
@@ -180,14 +199,9 @@ void product(hctx &c, value &dst, uint64_t dr, value &x, uint64_t xr, value &y, 
         // the account: the most need of the room's square and of the shapes down to a quarter of it by eighths; a run
         // as it is where its own need fits the frame, else at the room on the zero-padded operand
         if (!c.e) {
-            uint64_t need = plan::mul_need_of(xr, xr, true, c.rule).frame, st = plan::mul_need_of(xr, xr, true, c.rule).stack;
-            for (double f = 0.25; f < 1; f *= 1.0905077326652577) {
-                const plan::mul_need q = plan::mul_need_of(std::max<uint64_t>(1, uint64_t(double(xr) * f)),
-                                                           std::max<uint64_t>(1, uint64_t(double(xr) * f)), true, c.rule);
-                need = std::max(need, q.frame), st = std::max(st, q.stack);
-            }
-            c.peak = std::max(c.peak, c.at + need + (dr < padded ? plan::take_bytes(padded * 8) : 0));
-            c.stack = std::max(c.stack, st);
+            const plan::mul_need q = c.square_need(xr);
+            c.peak = std::max(c.peak, c.at + q.frame + (dr < padded ? plan::take_bytes(padded * 8) : 0));
+            c.stack = std::max(c.stack, q.stack);
             return;
         }
         if (!x.n) {
@@ -293,25 +307,72 @@ void keep_top(value &v, uint64_t w) noexcept {
     if (w && v.n > w) cut_below(v, v.e2 + int64_t(64 * (v.n - w)));
 }
 
-// U_L's odd part u = odd^(2 len) into u (room), exact
+// ---- U's odd parts (gamma.md 2.3): u(len) = odd^(2 len) for n = odd 2^m ----
+
+// the room of u(len): its bits rounded up
+uint64_t u_room(uint64_t odd, uint64_t len) noexcept {
+    return limbs_of(2.0 * double(len) * std::log2(double(odd)) * (1 + 1e-12));
+}
+// u = (odd^2)^len exact into u (room limbs, zero-padded to all of them: n = room, so a product reads it in place and
+// never pads it, and a fork's parts share it): squarings from the top bit of len, odd^2 a word (odd < 2^16)
 void odd_power(hctx &c, value &u, uint64_t room, uint64_t odd, uint64_t len) noexcept {
+    const auto k = c.save();
+    const uint64_t half = grid_up(room / 2 + 2);   // the base of the last squaring at most (on the rooms' grid)
+    const uint64_t br = std::max(room, 2 * half) + 8;
+    value x = make(c, br), y = make(c, br);
     if (!c.e) {
-        // squarings into temporaries of up to the room: the account takes two of them
-        (void)room;
+        product(c, y, br, x, half, x, half);   // the squares' account (the envelope from a quarter of it)
+        c.restore(k);
         return;
     }
-    u.p[0] = 1, u.n = 1, u.e2 = 0;
-    // u = odd^(2 len) by multiplying words of odd^k (k as large as fits a limb)
-    uint64_t k = 1, w = odd;
-    while (k < 2 * len && w <= ~uint64_t(0) / odd) w *= odd, ++k;
-    uint64_t left = 2 * len;
-    while (left) {
-        uint64_t f = 1, j = 0;
-        while (j < left && j < k) f *= odd, ++j;
-        const limb carry = core::mul_1(u.p, u.p, u.n, f);
-        if (carry) u.p[u.n++] = carry;
-        left -= j;
+    const limb o2 = limb(odd * odd);
+    x.p[0] = 1, x.n = 1, x.e2 = 0;
+    for (int bit = 63 - __builtin_clzll(len); bit >= 0; --bit) {
+        if (x.n > 1 || x.p[0] > 1) {
+            product(c, y, br, x, half, x, half);
+            std::swap(x, y);
+        }
+        if (len >> bit & 1) {
+            const limb cy = core::mul_1(x.p, x.p, x.n, o2);
+            if (cy) x.p[x.n++] = cy;
+        }
     }
+    SBN4_INVARIANT(x.n <= room, "harmonic: u within its room");
+    std::memcpy(u.p, x.p, x.n * 8);
+    std::memset(u.p + x.n, 0, (room - x.n) * 8);
+    u.n = room, u.e2 = 0;
+    c.restore(k);
+}
+// The odd powers a block's merges take: a merge at depth d has a left child of floor(len / 2) terms, len in
+// {q, q + 1}, q = floor((b - a) / 2^d) (midpoint halving): two lengths a level at most, built before the block's tree
+struct upow_level {
+    uint64_t len[2], room[2];
+    value v[2];
+    unsigned count;
+};
+struct upow_table {
+    upow_level l[max_depth];
+};
+void upow_build(hctx &c, uint64_t a, uint64_t b, unsigned depth, upow_table &t) noexcept {
+    for (unsigned d = 0; d < depth; ++d) {
+        upow_level &L = t.l[d];
+        L.count = 0;
+        const uint64_t q = (b - a) >> d;
+        for (uint64_t len : {q / 2, (q + 1) / 2}) {
+            if (!len || (L.count && L.len[0] == len)) continue;
+            L.len[L.count] = len, L.room[L.count] = u_room(c.odd, len), L.v[L.count] = make(c, L.room[L.count]);
+            odd_power(c, L.v[L.count], L.room[L.count], c.odd, len);
+            ++L.count;
+        }
+    }
+}
+const upow_level *upow_at(const hctx &c, unsigned d) noexcept { return &c.up->l[d]; }
+value &upow_of(const hctx &c, unsigned d, uint64_t len, uint64_t &room) noexcept {
+    const upow_level *L = upow_at(c, d);
+    for (unsigned i = 0; i + 1 < L->count; ++i)
+        if (L->len[i] == len) return room = L->room[i], const_cast<value &>(L->v[i]);
+    SBN4_INVARIANT(L->count && L->len[L->count - 1] == len, "harmonic: a merge's odd power in the block's table");
+    return room = L->room[L->count - 1], const_cast<value &>(L->v[L->count - 1]);
 }
 
 // ---- a leaf batch: [a, b) term by term from the left (the merge with a one-term right child (n^2, k, n^2, 1, n^2)):
@@ -419,19 +480,15 @@ void leaf_batch(hctx &c, uint64_t a, uint64_t b, hval &out) noexcept {
 // ---- merges ----
 
 // out = L o R exact (gamma.md 2.2), [a, mid) o [mid, b); out's rooms; the temporaries in the frame
-void merge_exact(hctx &c, uint64_t a, uint64_t mid, hval &L, hval &R, hval &out) noexcept {
+void merge_exact(hctx &c, uint64_t a, uint64_t mid, hval &L, hval &R, hval &out, unsigned d) noexcept {
     const auto k = c.save();
     const uint64_t lenL = mid - a;
     const uint64_t ush = 2 * uint64_t(c.m) * lenL;   // U_L's power of two
     const uint64_t rd = R.room[D], ld = L.room[D];
-    // U_L's odd part
-    value u{};
+    // U_L's odd part: the block's table (depth d)
+    value none{};
     uint64_t ur = 0;
-    if (c.odd > 1) {
-        ur = limbs_of(2.0 * double(lenL) * std::log2(double(c.odd))) + 1;
-        u = make(c, ur);
-        odd_power(c, u, ur, c.odd, lenL);
-    }
+    value &u = c.odd > 1 ? upow_of(c, d, lenL, ur) : none;
     // S = D_R^2, X = D_R^3
     value S = make(c, 2 * rd), X = make(c, 3 * rd);
     product(c, S, 2 * rd, R.v[D], rd, R.v[D], rd);
@@ -510,7 +567,7 @@ void fork_part(void *p, unsigned part, const exec &pe) {
     const fork_job &j = *static_cast<const fork_job *>(p);
     const hctx &P = *j.parent;
     hctx c{&pe, plan::mul_rule{P.rule.tu, pe.team.t ? pe.team.width : 1, false, true}, P.n, P.odd, P.m};
-    c.forks = P.forks;
+    c.forks = P.forks, c.up = P.up;
     tree(c, j.x[part], j.x[part + 1], j.leaf, *j.lv, j.d + 1, *j.out[part]);
 }
 void tree(hctx &c, uint64_t a, uint64_t b, unsigned leaf, const level_rooms &lv, unsigned d, hval &out) noexcept {
@@ -530,7 +587,7 @@ void tree(hctx &c, uint64_t a, uint64_t b, unsigned leaf, const level_rooms &lv,
             uint64_t bytes = 0;
             for (unsigned part = 0; part < 2; ++part) {
                 hctx pc{nullptr, plan::mul_rule{c.rule.tu, wp[part], false, true}, c.n, c.odd, c.m};
-                pc.cache = c.cache, pc.forks = c.forks;
+                pc.cache = c.cache, pc.forks = c.forks, pc.up = c.up;
                 hval t{};
                 tree(pc, x[part], x[part + 1], leaf, lv, d + 1, t);
                 uint64_t &e = c.forks->part_bytes[d + 1][wp[part]];
@@ -547,7 +604,7 @@ void tree(hctx &c, uint64_t a, uint64_t b, unsigned leaf, const level_rooms &lv,
         if (c.e) tree(c, a, mid, leaf, lv, d + 1, L);
         tree(c, mid, b, leaf, lv, d + 1, R);   // (the account: the right child, the larger)
     }
-    merge_exact(c, a, mid, L, R, out);
+    merge_exact(c, a, mid, L, R, out, d);
     c.restore(k);
 }
 
@@ -556,16 +613,11 @@ void tree(hctx &c, uint64_t a, uint64_t b, unsigned leaf, const level_rooms &lv,
 // new tail = block o tail, truncated to w limbs each: the block's exact values (rooms B.room), the tail's in rooms tr.
 // Every product's operands and the powers of D_t cut to their top w + 2 limbs first (positive values: relative errors
 // below 2^-64(w + 1) each, against the window's 2^-64(w - 1)), so no product is longer than (w + 2) + (w + 2).
-void merge_chain(hctx &c, uint64_t a, uint64_t mid, hval &B, value *tl, uint64_t tr, value *out, uint64_t w) noexcept {
+void merge_chain(hctx &c, uint64_t a, uint64_t mid, hval &B, value *tl, uint64_t tr, value *out, uint64_t w, value &u,
+                 uint64_t ur) noexcept {
     const auto k = c.save();
     const uint64_t lenL = mid - a, ush = 2 * uint64_t(c.m) * lenL, wk = w + 2;
-    value u{};
-    uint64_t ur = 0;
-    if (c.odd > 1) {
-        ur = limbs_of(2.0 * double(lenL) * std::log2(double(c.odd))) + 1;
-        u = make(c, ur);
-        odd_power(c, u, ur, c.odd, lenL);
-    }
+    if (c.odd > 1 && ur > wk) keep_top(u, wk), ur = wk;   // U_b: the same cut
     value &Dt = tl[0], &Tt = tl[1], &Et = tl[2];
     // the block's values cut (D_b and C_b multiply the tail's values only: the same cut)
     const uint64_t bd = std::min(B.room[D], wk), bt = std::min(B.room[T], wk), bc = std::min(B.room[C], wk),
@@ -665,12 +717,24 @@ void run(hctx &c, const harmonic_plan &p, harmonic_value *res) noexcept {
         const auto k = c.save();
         const level_rooms lv = block_levels(c, a, b, p.leaf);
         hval B = make4(c, lv.r[0]);
+        // the odd powers: the tree's per level, the chain's U_b = odd^(2 (b - a))
+        upow_table ut;
+        value ub{};
+        uint64_t ubr = 0;
+        if (c.odd > 1) {
+            upow_build(c, a, b, lv.depth, ut);
+            c.up = &ut;
+            if (i + 1 < p.blocks) {
+                ubr = u_room(c.odd, b - a), ub = make(c, ubr);
+                odd_power(c, ub, ubr, c.odd, b - a);
+            }
+        }
         if (forked) {   // the block's forks: its account at the run's width fills the table (the account: its own)
             fork_table *t = ft;
             std::memset(t, 0, sizeof(fork_table));
             if (c.e) {
                 hctx ac{nullptr, c.rule, c.n, c.odd, c.m};
-                ac.cache = cache, ac.forks = t;
+                ac.cache = cache, ac.forks = t, ac.up = c.up;
                 hval tmp{};
                 tree(ac, a, b, p.leaf, lv, 0, tmp);
             }
@@ -685,9 +749,10 @@ void run(hctx &c, const harmonic_plan &p, harmonic_value *res) noexcept {
                 if (c.e) std::memcpy(tails[cur][x].p, src.p, src.n * 8), tails[cur][x].n = src.n, tails[cur][x].e2 = src.e2;
             }
         } else {
-            merge_chain(c, a, b, B, tails[cur], tr, tails[cur ^ 1], p.keep[i]);
+            merge_chain(c, a, b, B, tails[cur], tr, tails[cur ^ 1], p.keep[i], ub, ubr);
             cur ^= 1;
         }
+        c.up = nullptr;
         c.restore(k);
     }
     if (res && c.e) {
@@ -747,8 +812,8 @@ status harmonic_query(uint64_t n, uint64_t terms, double bits, const series_limi
     p = harmonic_plan{};
     if (n < 1 || n >= (uint64_t(1) << 31) || terms < 2 || terms >= (uint64_t(1) << 40) || !(bits >= 64)) return unsupported();
     p.n = n, p.m = unsigned(__builtin_ctzll(n)), p.odd = n >> p.m, p.terms = terms, p.bits = bits;
-    // (n = c 2^m with c > 1 needs U's odd powers cached by length, gamma.md 2.3: not yet; the leaf's k^2 a word)
-    if (p.odd != 1 || terms >= (uint64_t(1) << 32)) return unsupported();
+    // n = odd 2^m: the odd part a word's square (the leaf batches' powers, upow), k^2 a word (the leaves)
+    if (p.odd >= (uint64_t(1) << 16) || terms >= (uint64_t(1) << 32)) return unsupported();
     p.threads = std::max(lim.threads, 1u);
     p.leaf = 16;
     // the blocks from the tail: each the longest whose exact T stays within the limbs kept at its start, and at least

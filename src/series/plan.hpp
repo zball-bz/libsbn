@@ -39,6 +39,8 @@ struct series_switches {
     uint64_t block_min_limbs = 16384;  // per rank (libsbn v3: 5B digits of pi 51 -> 27 blocks, 9-73 % faster)
     uint8_t exact_suffix = 1;
     uint8_t reserved[7] = {};
+    uint64_t gamma_n = 0;              // Euler's constant: Brent-McMillan's n (0: by the cost model, gamma.md 8; else
+                                       // at least the error bound's, odd part below 2^16)
 };
 
 // The largest chain the plan cuts: past it the rule's floor doubles until the chain fits (the cut table is a bounded

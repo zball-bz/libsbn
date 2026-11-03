@@ -63,8 +63,9 @@ struct constant_plan {
     uint64_t frame_bytes;                      // value-stack bytes execution takes at most
     uint64_t worker_stack_bytes;
     uint32_t threads;
-    // gamma = A / B - C / B^2 - ln n (gamma.md 1, 6): Brent-McMillan's n = 2^bm_m, A and B (harmonic), comp[0] C's
-    // sum (4n C), comp[1] log 2 (Zuniga's: S = 2 log 2); room[0] / room[1] the terminal's limbs (A / B's path, C's)
+    // gamma = A / B - C / B^2 - ln n (gamma.md 1, 6, 8): Brent-McMillan's n = c 2^bm_m (c odd), A and B (harmonic),
+    // comp[0] C's sum (4n C), comp[1 .. n) ln n's (series/logn.hpp: sum c_i S_i / divisor); room[0] / room[1] the
+    // terminal's limbs (A / B's path, C's), room[2] its last sums', room[3] ln n's
     harmonic_plan h;
     uint64_t bm_n;
     uint32_t bm_m;
