@@ -22,9 +22,11 @@ struct factor_plans {
     uint8_t rho_bits;                 // Pollard-Brent rho for parts of up to this many bits (if it finds nothing: ECM)
     uint8_t vectors;                  // ECM curves a round, in 8-lane vectors (1 .. 4)
     ecm_stage1 stage1;
-    uint8_t ramp_min, ramp_start, ramp_step;   // parts of at least ramp_min bits: round r takes the class of
-                                               // min(bits, ramp_start + ramp_step r) bits (B1 rising from small
-                                               // factors' to balanced ones'); else (or ramp_step 0) their own class
+    uint8_t ramp_min, ramp_start, ramp_step;   // round r takes the class of min(bits, ramp_start + step r) bits (B1
+    uint8_t ramp_step_small;                   // rising from small factors' to balanced ones), step = ramp_step for
+                                               // parts of at least ramp_min bits, ramp_step_small below (0: none)
+    bool first_likely;                         // the first primality test after trial division in the order for
+                                               // likely primes (nt::is_prime's likely_prime)
     uint8_t classes;                  // ECM classes in use
     uint8_t bits[ecm_class_max];      // class c for parts of up to bits[c] bits (the last class takes the rest)
     ecm_plan ecm[ecm_class_max];

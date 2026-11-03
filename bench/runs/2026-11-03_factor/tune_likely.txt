@@ -1,0 +1,16 @@
+clang++ -O2 -g -Wall -Wextra -Werror -Isrc -ffunction-sections -march=x86-64-v4 -madx -mavx512ifma -mavx512vbmi -mavx512vbmi2 -mavx512vpopcntdq -mpclmul -mvpclmulqdq -mtune=znver5 -std=c++20 -fno-exceptions -fno-rtti -MD -MF /home/dev/bigint/libsbn_v4/build/native/obj/src/nt/factor_word.cpp.o.d -c src/nt/factor_word.cpp -o /home/dev/bigint/libsbn_v4/build/native/obj/src/nt/factor_word.cpp.o
+clang++ -O2 -g -Wall -Wextra -Werror -Isrc -ffunction-sections -march=x86-64-v4 -madx -mavx512ifma -mavx512vbmi -mavx512vbmi2 -mavx512vpopcntdq -mpclmul -mvpclmulqdq -mtune=znver5 -std=c++20 -fno-exceptions -fno-rtti -Itests -MD -MF /home/dev/bigint/libsbn_v4/build/native/obj/tests/tests/gate/factor_word_gate.cpp.o.d -c tests/gate/factor_word_gate.cpp -o /home/dev/bigint/libsbn_v4/build/native/obj/tests/tests/gate/factor_word_gate.cpp.o
+gate factor_word_gate: ok (0.11 s of 5 s, exit 0)
+bits  first_likely  semiprime_us  random_us
+  24             0         0.722      0.143
+  24             1         0.776      0.132
+  32             0         1.152      0.405
+  32             1         1.192      0.375
+  40             0         1.627      0.739
+  40             1         1.718      0.716
+  48             0         2.704      1.069
+  48             1         2.869      1.079
+  56             0        12.701      1.870
+  56             1        12.892      1.913
+  64             0        25.662      3.532
+  64             1        25.932      3.607

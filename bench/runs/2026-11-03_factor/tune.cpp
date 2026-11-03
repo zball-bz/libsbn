@@ -62,6 +62,37 @@ int main(int argc, char **argv) {
         }
         return 0;
     }
+    if (argc > 1 && !strcmp(argv[1], "likely")) {   // the first primality test's order
+        std::printf("bits  first_likely  semiprime_us  random_us\n");
+        for (unsigned b = 24; b <= 64; b += 8) {
+            const auto sv = semis(b, 2000);
+            std::vector<u128> rv(20000);
+            for (auto &x : rv) x = bits(b);
+            for (int fl = 0; fl < 2; ++fl) {
+                factor_plans p = d;
+                p.first_likely = fl;
+                std::printf("%4u  %12d  %12.3f  %9.3f\n", b, fl, mean_us(sv, p, 3), mean_us(rv, p, 3));
+                std::fflush(stdout);
+            }
+        }
+        return 0;
+    }
+    if (argc > 1 && !strcmp(argv[1], "first")) {   // below 76 bits: one small first round (class 40), then the target
+        std::printf("bits  first round  semiprime_us  random_us\n");
+        for (unsigned b = 40; b <= 72; b += 8) {
+            const auto sv = semis(b, b <= 56 ? 2000 : 600);
+            std::vector<u128> rv(b <= 56 ? 16000 : 4000);
+            for (auto &x : rv) x = bits(b);
+            for (unsigned start : {0u, 32u, 36u, 40u, 44u}) {
+                factor_plans p = d;
+                p.ramp_step_small = start ? 64 : 0;
+                if (start) p.ramp_start = uint8_t(start);
+                std::printf("%4u  %11u  %12.3f  %9.3f\n", b, start, mean_us(sv, p, 2), mean_us(rv, p, 2));
+                std::fflush(stdout);
+            }
+        }
+        return 0;
+    }
     const unsigned b = argc > 2 ? unsigned(atoi(argv[2])) : 64;
     unsigned c = 0;
     while (c + 1 < d.classes && b > d.bits[c]) ++c;

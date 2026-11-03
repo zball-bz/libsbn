@@ -55,6 +55,50 @@ constexpr auto td_p = [] {
     return t;
 }();
 
+// the 64-bit trial division in groups of 8 primes (nt/backend.hpp trial_mask8): lanes past the last prime hold
+// inv = 1, lim = 0 (x <= 0 never holds for x >= 1)
+constexpr unsigned td_groups = (td_count + 7) / 8;
+struct td64_tables {
+    alignas(64) uint64_t inv[td_groups][8];
+    alignas(64) uint64_t lim[td_groups][8];
+    uint64_t first_sq[td_groups];   // the square of each group's smallest prime
+};
+constexpr td64_tables td64 = [] {
+    td64_tables t{};
+    for (unsigned g = 0; g < td_groups; ++g) {
+        for (unsigned l = 0; l < 8; ++l) {
+            const unsigned i = 8 * g + l;
+            t.inv[g][l] = i < td_count ? uint64_t(td_table[i].inv) : 1;
+            t.lim[g][l] = i < td_count ? td_table[i].lim64 : 0;
+        }
+        t.first_sq[g] = uint64_t(td_p[8 * g]) * td_p[8 * g];
+    }
+    return t;
+}();
+
+// the odd primes to td_bound out of x < 2^64 into F; returns the cofactor
+template <class Add>
+uint64_t trial64(uint64_t x, Add add) noexcept {
+    for (unsigned g = 0; g < td_groups && x > 1; ++g) {
+        if (td64.first_sq[g] > x) break;
+#if SBN4_NT_TRIAL_KERNEL
+        uint8_t m = kernel::trial_mask8(x, td64.inv[g], td64.lim[g]);
+#else
+        uint8_t m = 0;
+        for (unsigned l = 0; l < 8; ++l) m |= uint8_t(x * td64.inv[g][l] <= td64.lim[g][l]) << l;
+#endif
+        while (m) {
+            const unsigned l = unsigned(__builtin_ctz(m));
+            m &= uint8_t(m - 1);
+            const uint64_t inv = td64.inv[g][l], lim = td64.lim[g][l];
+            unsigned e = 0;
+            for (uint64_t q; (q = x * inv) <= lim;) x = q, ++e;
+            add(td_p[8 * g + l], e);
+        }
+    }
+    return x;
+}
+
 // ECM plans (nt/factor_tune.hpp): the defaults by n's bit length (measured, bench/runs/2026-11-03_factor), B2 = 25 B1
 constexpr unsigned babies = 8;
 constexpr uint8_t baby[babies] = {1, 7, 11, 13, 17, 19, 23, 29};   // below 30, prime to 60
@@ -69,6 +113,10 @@ constexpr factor_plans defaults_plans = [] {
     // the ramp from 76 bits (tune_ramp2.txt, start 40 step 12 against none: random n 0.45-0.63 of the time, balanced
     // semiprimes 0.97-1.14; below 76 bits semiprimes lost 29-34 % for random n's 33-39 %)
     p.ramp_min = 76, p.ramp_start = 40, p.ramp_step = 12;
+    // below 76 bits one small first round (tune_first.txt: random n 0.63-0.94, semiprimes 0.93 at 48 bits, 1.11-1.17
+    // at 56-72)
+    p.ramp_step_small = 64;
+    p.first_likely = false;
     for (unsigned c = 0; c < sizeof bits; ++c) p.bits[c] = bits[c], p.ecm[c] = {b1[c], 25u * b1[c]};
     return p;
 }();
@@ -227,7 +275,8 @@ u128 ecm(u128 n, const factor_plans &P, uint32_t &sigma) noexcept {
     const unsigned bits = bit_length(n);
     const ecm_stage1 stage1 = P.stage1;
     for (unsigned round = 0; round < ecm_max_rounds / V; ++round) {
-        const unsigned rb = P.ramp_step && bits >= P.ramp_min ? P.ramp_start + P.ramp_step * round : bits;
+        const unsigned step = bits >= P.ramp_min ? P.ramp_step : P.ramp_step_small;
+        const unsigned rb = step ? P.ramp_start + step * round : bits;
         const ecm_plan &e = ecm_class(P, rb < bits ? rb : bits);
         const unsigned B1 = e.b1 < gen::prac_max ? e.b1 : gen::prac_max,
                        B2 = e.b2 < 60 * gen::stage2_j_max ? e.b2 : 60 * gen::stage2_j_max;
@@ -332,7 +381,7 @@ struct factors {
 // n > 1 odd without a factor up to td_bound, to the power e
 void split(u128 n, unsigned e, factors &out, bool first, const factor_plans &P) noexcept {
     proof how;
-    if (n < u128(1031) * 1031 || is_prime_word(n, &how, !first)) {
+    if (n < u128(1031) * 1031 || is_prime_word(n, &how, !first || P.first_likely)) {
         out.add(n, e, n < u128(1031) * 1031 ? proof::proven : how);
         return;
     }
@@ -362,17 +411,9 @@ unsigned factor_word_with(u128 n, word_factor *out, const factor_plans &P) noexc
     }
     factors F;
     if (const unsigned z = ctz128(n)) F.add(2, z, proof::proven), n >>= z;
+    auto add_small = [&](unsigned p, unsigned e) { F.add(p, e, proof::proven); };
     if (n >> 64 == 0) {
-        uint64_t x = uint64_t(n);
-        for (unsigned i = 0; i < td_count && x > 1; ++i) {
-            const uint64_t p = td_p[i];
-            if (p * p > x) break;
-            const uint64_t inv = uint64_t(td_table[i].inv), lim = td_table[i].lim64;
-            unsigned e = 0;
-            for (uint64_t q; (q = x * inv) <= lim;) x = q, ++e;
-            if (e) F.add(p, e, proof::proven);
-        }
-        n = x;
+        n = trial64(uint64_t(n), add_small);
     } else {
         for (unsigned i = 0; i < td_count; ++i) {
             const td_prime &t = td_table[i];
