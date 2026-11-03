@@ -35,6 +35,11 @@ struct factor_plans {
     ecm_plan ecm[ecm_class_max];
 };
 
+// is_prime_word's path below 2^64: nt::is_prime (the order likely_prime picks), or the base set in the lanes of one
+// vector in one pass (word_mr::lanes); for probes and gates
+enum class word_mr : uint8_t { scalar, lanes };
+bool is_prime_word_path(u128 n, proof *how, bool likely_prime, word_mr path) noexcept;
+
 // the defaults factor_word runs
 const factor_plans &factor_defaults() noexcept;
 

@@ -21,6 +21,8 @@ inline constexpr u128 word_limit = u128(1) << 104;
 inline constexpr u128 psi_13 = (u128(179817) << 64) | 5885577656943027709ull;
 
 // n prime, for n < 2^104 (larger n: false, how composite_unfactored):
+//   2^35 <= n < 2^52 with likely_prime: trial division to 53, then Miller-Rabin to the whole deterministic base set
+//     (at most 8 bases) in the lanes of one vector, one pass;
 //   n < 2^64: nt::is_prime (likely_prime picks its order);
 //   otherwise trial division to 53, Miller-Rabin to the first 16 primes in two interleaved 8-lane vectors (one
 //   chain's latency; deterministic below psi_13), above psi_13 also the extra strong Lucas test (Baillie-PSW, how

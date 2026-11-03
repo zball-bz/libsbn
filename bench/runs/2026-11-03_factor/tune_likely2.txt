@@ -1,0 +1,21 @@
+clang++ -O2 -g -Wall -Wextra -Werror -Isrc -ffunction-sections -march=x86-64-v4 -madx -mavx512ifma -mavx512vbmi -mavx512vbmi2 -mavx512vpopcntdq -mpclmul -mvpclmulqdq -mtune=znver5 -std=c++20 -fno-exceptions -fno-rtti -MD -MF /home/dev/bigint/libsbn_v4/build/native/obj/src/nt/prime_word.cpp.o.d -c src/nt/prime_word.cpp -o /home/dev/bigint/libsbn_v4/build/native/obj/src/nt/prime_word.cpp.o
+clang++ -O2 -g -Wall -Wextra -Werror -Isrc -ffunction-sections -march=x86-64-v4 -madx -mavx512ifma -mavx512vbmi -mavx512vbmi2 -mavx512vpopcntdq -mpclmul -mvpclmulqdq -mtune=znver5 -std=c++20 -fno-exceptions -fno-rtti -MD -MF /home/dev/bigint/libsbn_v4/build/native/obj/src/nt/factor_word.cpp.o.d -c src/nt/factor_word.cpp -o /home/dev/bigint/libsbn_v4/build/native/obj/src/nt/factor_word.cpp.o
+clang++ -O2 -g -Wall -Wextra -Werror -Isrc -ffunction-sections -march=x86-64-v4 -madx -mavx512ifma -mavx512vbmi -mavx512vbmi2 -mavx512vpopcntdq -mpclmul -mvpclmulqdq -mtune=znver5 -std=c++20 -fno-exceptions -fno-rtti -Itests -MD -MF /home/dev/bigint/libsbn_v4/build/native/obj/tests/tests/gate/prime_word_gate.cpp.o.d -c tests/gate/prime_word_gate.cpp -o /home/dev/bigint/libsbn_v4/build/native/obj/tests/tests/gate/prime_word_gate.cpp.o
+gate prime_word_gate: ok (0.06 s of 5 s, exit 0)
+clang++ -O2 -g -Wall -Wextra -Werror -Isrc -ffunction-sections -march=x86-64-v4 -madx -mavx512ifma -mavx512vbmi -mavx512vbmi2 -mavx512vpopcntdq -mpclmul -mvpclmulqdq -mtune=znver5 -std=c++20 -fno-exceptions -fno-rtti -Itests -MD -MF /home/dev/bigint/libsbn_v4/build/native/obj/tests/tests/gate/factor_word_gate.cpp.o.d -c tests/gate/factor_word_gate.cpp -o /home/dev/bigint/libsbn_v4/build/native/obj/tests/tests/gate/factor_word_gate.cpp.o
+gate factor_word_gate: ok (0.16 s of 5 s, exit 0)
+bits  first_likely  semiprime_us  random_us
+  24             0         0.039      0.053
+  24             1         0.041      0.053
+  32             0         1.081      0.124
+  32             1         1.131      0.112
+  40             0         1.590      0.357
+  40             1         1.641      0.322
+  48             0         2.429      0.653
+  48             1         2.487      0.590
+  56             0        12.428      1.364
+  56             1        12.631      1.316
+  64             0        25.644      2.858
+  64             1        25.897      2.848
+  72             0        49.090      5.542
+  72             1        49.162      5.544

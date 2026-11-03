@@ -64,7 +64,7 @@ int main(int argc, char **argv) {
     }
     if (argc > 1 && !strcmp(argv[1], "likely")) {   // the first primality test's order
         std::printf("bits  first_likely  semiprime_us  random_us\n");
-        for (unsigned b = 24; b <= 64; b += 8) {
+        for (unsigned b = 24; b <= 72; b += 8) {
             const auto sv = semis(b, 2000);
             std::vector<u128> rv(20000);
             for (auto &x : rv) x = bits(b);

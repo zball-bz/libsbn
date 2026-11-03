@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // is_prime_word and is_prime_words (nt/factor.hpp; docs/design/factor.md 4.2) on the 8-lane rings (nt/lanes.hpp).
 #include "nt/factor.hpp"
+#include "nt/factor_tune.hpp"
 #include "nt/prime_lanes.hpp"
+#include <initializer_list>
 
 namespace sbn4::nt {
 namespace {
@@ -186,10 +188,73 @@ void words_block(const u128 *n, unsigned m, uint8_t *prime, proof *how, words_re
     }
 }
 
+// n odd below 2^64 without a factor to 53 and above 59^2: Miller-Rabin to a deterministic set of at most 8 bases,
+// all in the lanes of one vector modulo n (one pass over the exponent's bits: one chain's latency); the bases in
+// Montgomery form b R mod n from mont64 (b 2^64, times R mod n), the spare lanes base 2 again
+template <unsigned D, bool Lazy>
+bool word_prime_lanes(uint64_t n, const uint64_t (&base)[8]) noexcept {
+    using Ring = ring8<D, Lazy>;
+    lane_moduli<D> c;
+    lane_setup_same<D, Lazy>(n, c);
+    const Ring R(c, false);
+    const mont64 M(n);
+    uint64_t one = 0;   // R mod n
+    for (unsigned j = 0; j < D; ++j) one |= c.one[j][0] << (52 * j);
+    uint64_t dig[D * 8];
+    for (unsigned l = 0; l < 8; ++l) {
+        const uint64_t v = M.mul(M.to(base[l]), one);
+        for (unsigned j = 0; j < D; ++j) dig[8 * j + l] = (v >> (52 * j)) & digit_mask;
+    }
+    const typename Ring::value b[1] = {Ring::load(dig)};
+    uint64_t d = n - 1;
+    const unsigned s = unsigned(__builtin_ctzll(d));
+    d >>= s;
+    return sprp_same(R, b, d, s) == 0xff;
+}
+
+bool word_prime_one_pass(uint64_t n) noexcept {
+    uint64_t b[8] = {2, 2, 2, 2, 2, 2, 2, 2};
+    auto set = [&](std::initializer_list<uint64_t> v) {
+        unsigned i = 0;
+        for (uint64_t x : v) b[i++] = x;
+    };
+    if (n < 2047) set({2});
+    else if (n < 1373653) set({2, 3});
+    else if (n < 25326001) set({2, 3, 5});
+    else if (n < 4759123141ull) set({2, 7, 61});
+    else if (n < 2152302898747ull) set({2, 3, 5, 7, 11});
+    else if (n < 3474749660383ull) set({2, 3, 5, 7, 11, 13});
+    else set({2, 325, 9375, 28178, 450775, 9780504, 1795265022});
+    if (n >> 50 == 0) return word_prime_lanes<1, true>(n, b);
+    if (n >> 52 == 0) return word_prime_lanes<1, false>(n, b);
+    return word_prime_lanes<2, true>(n, b);
+}
+
 }  // namespace
+
+bool is_prime_word_path(u128 n, proof *how, bool likely_prime, word_mr path) noexcept {
+    if (how) *how = proof::proven;
+    if (n >> 64 == 0 && path != word_mr::scalar) {
+        const uint64_t x = uint64_t(n);
+        if (x < 2 || !(x & 1)) return x == 2;
+        if (x < 59 * 59) {
+            for (unsigned j = 1; j < 16; ++j)
+                if (x % first_primes[j] == 0) return x == first_primes[j];
+            return true;
+        }
+        if (odd_factor_to_53(x % odd_product)) return false;
+        return word_prime_one_pass(x);
+    }
+    if (n >> 64 == 0) return is_prime(uint64_t(n), likely_prime);
+    return is_prime_word(n, how, likely_prime);
+}
 
 bool is_prime_word(u128 n, proof *how, bool likely_prime) noexcept {
     if (how) *how = proof::proven;
+    // from 2^35 to 2^52 a likely prime takes the lanes' one pass (mr_lanes.txt: 0.67-0.83 of nt::is_prime's likely
+    // order at 40-52 bits, 1.03-1.06 at 24-32; composites stop sooner in nt::is_prime's base-2-first order, 1.46-1.8x
+    // faster); from 2^52 the two-digit lanes lose (1.46x): nt::is_prime
+    if (likely_prime && n >> 52 == 0 && n >> 35) return is_prime_word_path(n, how, true, word_mr::lanes);
     if (n >> 64 == 0) return is_prime(uint64_t(n), likely_prime);
     if (n >= word_limit) {
         if (how) *how = proof::composite_unfactored;

@@ -8,8 +8,12 @@
 // sprp_lanes the same on the kernel and the portable ring; is_prime_word against deterministic Miller-Rabin to 13
 // bases below psi_13 and Baillie-PSW above, on random n of 65 .. 104 bits, random primes, balanced semiprimes,
 // Chernick Carmichael numbers, psi_12 and psi_13 (their factors checked), a strong pseudoprime to the first 17
-// primes that only the Lucas test rejects, prime squares, n >= 2^104; the proof value; is_prime_words = is_prime_word on mixed arrays of every length to 200 (n below and above 2^64).
+// primes that only the Lucas test rejects, prime squares, n >= 2^104; the proof value; below 2^64 both orders and
+// both paths (nt::is_prime; the base set in the lanes of one vector, one pass) against the reference, with
+// pseudoprimes; is_prime_words (every rest mode) = is_prime_word on mixed arrays of every length to 200 (n below
+// and above 2^64, strong pseudoprimes among them).
 #include "nt/factor.hpp"
+#include "nt/factor_tune.hpp"
 #include "nt/prime_lanes.hpp"
 #include "support/gate.hpp"
 #include <vector>
@@ -305,6 +309,33 @@ int main() {
         }
         st_car = car, st_primes = primes, st_probable = probable;
         CHECK(ok && car >= 30 && primes > 30 && probable > 5);
+    }
+    // below 2^64 both orders and both paths (nt::is_prime; the base set in the lanes of one vector, one pass, on
+    // one- and two-digit rings) against the reference, with pseudoprimes
+    {
+        const uint64_t tricky64[] = {2047, 3277, 4033, 4681, 8321, 15841, 29341, 42799, 49141, 52633, 65281, 74665,
+                                     80581, 1373653, 25326001, 3215031751ull, 2152302898747ull, 3474749660383ull,
+                                     341550071728321ull, 3825123056546413051ull, 4759123141ull, 561, 1105, 1729, 41041,
+                                     825265, 321197185, 9999999967ull, 18446744073709551557ull};
+        bool ok = true;
+        auto one = [&](uint64_t x) {
+            const bool want = ref_prime(x);
+            for (int likely = 0; likely < 2; ++likely)
+                for (word_mr path : {word_mr::scalar, word_mr::lanes}) {
+                    proof h = proof::probable;
+                    ok = ok && is_prime_word_path(x, &h, likely != 0, path) == want && h == proof::proven;
+                }
+            proof h = proof::probable;
+            ok = ok && is_prime_word(x, &h, true) == want && is_prime_word(x, &h, false) == want && h == proof::proven;
+        };
+        for (uint64_t x : tricky64) one(x);
+        for (uint64_t x = 0; x < 5000; ++x) one(x);
+        for (unsigned b = 13; b <= 64; ++b)
+            for (int i = 0; i < 60; ++i) {
+                const uint64_t x = uint64_t(rnd_bits(g, b));
+                one(x | 1), one(uint64_t(rnd_prime(g, b)));
+            }
+        CHECK(ok);
     }
     // is_prime_words = is_prime_word on mixed arrays, with strong pseudoprimes to base 2 and to the first t primes
     {

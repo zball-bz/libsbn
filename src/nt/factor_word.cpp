@@ -182,7 +182,9 @@ constexpr factor_plans defaults_plans = [] {
     // below 76 bits one small first round (tune_first.txt: random n 0.63-0.94, semiprimes 0.93 at 48 bits, 1.11-1.17
     // at 56-72)
     p.ramp_step_small = 64;
-    p.first_likely = false;
+    // the first test after trial division in the likely order (tune_likely2.txt: random n 0.90 at 32-48 bits, 0.96
+    // at 56; balanced semiprimes 1.02-1.05 there): the cofactor of a random n is mostly prime by now
+    p.first_likely = true;
     // trial division to 16381 (trial_bounds2.txt, against the primes to 1021: random n 0.39 at 32 bits, 0.56 at 40,
     // 0.67 at 48, 0.83 at 64, 0.89 at 72, 0.96-0.99 above; balanced semiprimes 1.03-1.04 at 32-40 bits, 1.00 above)
     p.td_primes = 1899;
