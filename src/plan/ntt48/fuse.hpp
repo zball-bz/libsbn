@@ -49,7 +49,7 @@ struct Pack8 {
     void init(int T_, int WD_){
         T = T_; WD = WD_;
         byte = (T % 8 == 0);
-        if(WD >= 3 && !byte) ::sbn4::detail::fail("invariant", "p48 Pack8 digit width", __FILE__, __LINE__);
+        if(WD >= 3 && !byte) ::sbn4::detail::fail("invariant", "p48 Pack8 digit width", SBN4_WHERE);
         if(byte){
             nvo = (T + 63) / 64; const int tb = T / 8;
             for(int v = 0; v < nvo; ++v){

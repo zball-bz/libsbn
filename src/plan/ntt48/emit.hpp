@@ -91,7 +91,7 @@ struct Garner {
                 for(int t = 0; t < n; ++t){ const u128 x = (u128)dg[t] * PR[k] + cy; dg[t] = (uint64_t)x & M52; cy = x >> 52; }
                 while(cy){ dg[n++] = (uint64_t)cy & M52; cy >>= 52; }
             }
-            if(n != cr_ndig(i)) ::sbn4::detail::fail("invariant", "p48 Garner digits", __FILE__, __LINE__);
+            if(n != cr_ndig(i)) ::sbn4::detail::fail("invariant", "p48 Garner digits", SBN4_WHERE);
             for(int t = 0; t < n; ++t) W[i][t] = dg[t];
         }
     }

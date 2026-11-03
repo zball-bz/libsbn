@@ -91,7 +91,7 @@ void bf(V &lo, V &hi, V c, V rec, const PrimeV &pv){
  * (fold_sched: every ~6 levels instead of 2 ops per pair per level). */
 #ifdef CR_P48_CHECK
 inline void p48_chk(V x, V lim, const char *what){
-    if(_mm512_cmpge_epu64_mask(x, lim)) ::sbn4::detail::fail("invariant", what, __FILE__, __LINE__);
+    if(_mm512_cmpge_epu64_mask(x, lim)) ::sbn4::detail::fail("invariant", what, SBN4_WHERE);
 }
 #define P48_CHK(x, lim, what) p48_chk((x), (lim), (what))
 #else

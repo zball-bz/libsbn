@@ -47,11 +47,23 @@ def sections(obj):
         s = stro + i
         return obj[s:obj.index(b'\0', s)].decode()
 
+    # the symbol table: each symbol's section, so a relocation into a string pool drops its addend (the strings'
+    # offsets shift when a path or a check's line changes; the strings themselves are not code)
+    symsec = []
+    for nm, typ, flags, _addr, off, size, link, info, _al, entsize in sh:
+        if typ == 2:   # SHT_SYMTAB
+            for j in range(size // 24):
+                _n, _info, _other, shndx, _v, _s = struct.unpack_from('<IBBHQQ', obj, off + 24 * j)
+                symsec.append(shndx)
     out, rel = {}, collections.defaultdict(list)
     for i, (nm, typ, flags, _addr, off, size, link, info, _al, entsize) in enumerate(sh):
         if typ == SHT_RELA:
             for j in range(size // 24):
                 r_off, r_info, r_add = struct.unpack_from('<QQq', obj, off + 24 * j)
+                sym = r_info >> 32
+                tsec = symsec[sym] if sym < len(symsec) else 0
+                if 0 < tsec < len(sh) and name(sh[tsec][0]).startswith('.rodata.str'):
+                    r_add = 0
                 rel[info].append((r_off, r_info & 0xffffffff, r_add))
     for i, (nm, typ, flags, _addr, off, size, link, info, _al, entsize) in enumerate(sh):
         if typ != SHT_PROGBITS or not size:

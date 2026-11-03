@@ -3,7 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 
-[[noreturn]] void sbn4::detail::fail(const char *kind, const char *what, const char *file, int line) noexcept {
-    std::fprintf(stderr, "libsbn4 %s violated: %s (%s:%d)\n", kind, what, file, line);
+[[noreturn]] void sbn4::detail::fail(const char *kind, const char *what, const char *where) noexcept {
+    std::fprintf(stderr, "libsbn4 %s violated: %s (%s)\n", kind, what, where);
     std::abort();
 }

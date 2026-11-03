@@ -498,7 +498,7 @@ void block_fn(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
      * region inside the product loop (acol = 0, cached handles: the DRAM stream
      * overlaps the conv8 ALU; labs/cr/NOTES.md §12.10). */
     const int acol = SPEC ? 0 : !pl.hspec;
-    if(!SPEC && !pl.hspec && !acol) ::sbn4::detail::fail("invariant", "p48 column frontier", __FILE__, __LINE__);
+    if(!SPEC && !pl.hspec && !acol) ::sbn4::detail::fail("invariant", "p48 column frontier", SBN4_WHERE);
     for(; lo < hi; ++lo){
         const int q = (int)(lo / nblk);
         const size_t blk = (size_t)(lo % nblk);
