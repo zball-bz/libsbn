@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// fp sqrt / rsqrt (src/fp/kernel.hpp, contract 04 "fp", spec/entries.json fp_sqrt / fp_rsqrt, docs/proofs/fp-sqrt.md,
+// fp sqrt / rsqrt (src/core/fp/kernel.hpp, contract 04 "fp", spec/entries.json fp_sqrt / fp_rsqrt, docs/proofs/fp-sqrt.md,
 // fp-rsqrt.md): against exact values from the reference integer kernels, |z - sqrt(x)| < 2^leps decided exactly by
 // (z + 2^leps)^2 > x and (z - 2^leps <= 0 or (z - 2^leps)^2 < x), |z - 1 / sqrt(x)| < 2^leps by (z + 2^leps)^2 x > 1 and
 // (z - 2^leps <= 0 or (z - 2^leps)^2 x < 1); z normalized within need, no write past need (a guard page) or below z
@@ -9,7 +9,7 @@
 // of x's top limb and both exponent parities (the routes branch on s = lzcnt / 2 + 32 [e odd]); powers of two, near
 // powers, all ones, carry runs, near squares (sqrt), short and long operands; a climb toward the worst error; checked
 // builds stop k > 512 and x < 0 (contract 03).
-#include "fp/kernel.hpp"
+#include "core/fp/kernel.hpp"
 #include "gen/entries.hpp"
 #include "support/fp_exact.hpp"
 #include "support/gate.hpp"
@@ -190,7 +190,7 @@ void sqrt_near(int64_t k, unsigned reps) {
 }
 
 // rsqrt at every IFMA schedule (n, u): T = 64 k - 64 + s, n = floor((T + 52) / 52), sh = 52 n - T, u = [sh >= 4]
-// (rsqrt_qv.S's .Lrc_words): the chain of levels, and so every level shape, table row and Karatsuba entry the engine
+// (rsqrt_ifma.S's .Lrc_words): the chain of levels, and so every level shape, table row and Karatsuba entry the engine
 // takes, is a function of (n, u). s = c / 2 + 32 [e odd] with c = lzcnt(x's top limb) & ~1.
 void rsqrt_every_nu() {
     for (int64_t n = 13; n <= 631; ++n)
@@ -258,7 +258,7 @@ void stack_and_allocation() {
 
 #ifdef FP_ROOT_FORCED
 // tests/gate/fp_sqrt_forced_gate.cpp: this file with sqrt_km.cpp linked as built with KM_FORCE (s0 raised by 3 units, inside
-// its bound's slack, so r < 0 is common) and KM_COUNT (its path counters), and sqrt_qv.cpp as built with QV_FORCE (the
+// its bound's slack, so r < 0 is common) and KM_COUNT (its path counters), and sqrt_block.cpp as built with QV_FORCE (the
 // low-bias decrement below a fraction of 1/4: q one low in about a quarter of the steps, inside the estimate lemma) and
 // QV_COUNT, ahead of the archive's copies: the Karp-Markstein root's rare paths (r < 0, the clamps), which natural inputs
 // reach seldom or never (s0 = x y lands at or below sqrt x), and the block root's extra digit at every L (k 63..512).

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LGPL-3.0-or-later
 # Ported from libsbn v3-u52 (tools/generate_fp_rsqrt_engine.py, 1a431a5; docs/design/fp-port.md): the v4 symbol names (sbn4_fp_*, sbn4_*) only.
-"""Generate src/fp/x86_64/rsqrt_engine.S: the IFMA level engine of the fp reciprocal square root (sbn4_fp_rsqrt_chain_cu, the
-chain entry called by sbn4_fp_rsqrt_qv in src/fp/x86_64/rsqrt_qv.S; contract: src/fp/kernel.hpp).
+"""Generate src/core/fp/avx512/gen/rsqrt_chain.S: the IFMA level engine of the fp reciprocal square root (sbn4_fp_rsqrt_chain_cu, the
+chain entry called by sbn4_fp_rsqrt_qv in src/core/fp/avx512/rsqrt_ifma.S; contract: src/core/fp/kernel.hpp).
   usage: generate_fp_rsqrt_engine.py [--check] [OUT.S] [options]; without options it writes the shipped engine (PROD below)
-  to OUT (default src/fp/x86_64/rsqrt_engine.S); --check generates in memory and compares with OUT (exit status 1 if they
+  to OUT (default src/core/fp/avx512/gen/rsqrt_chain.S); --check generates in memory and compares with OUT (exit status 1 if they
   differ).
 
 The shipped engine is the research kernel G's (experiments/results/fpk_2026-10-12/rsqrt_s4x/joint/x512g_claude, OVH2-RSQRT,
@@ -41,8 +41,8 @@ original addresses (the new code is appended after the sections, before .Lend, s
     all disp32 already, so no instruction changes size); the block loop's slots follow; FRAME 3328 B;
   - .Lsf_tab runs to NV 40 (NV 21..40: .Lxsfbig) and moves behind every original .rodata item (its old place: 84 zero
     bytes), so no original table moves either; .Lst_tab stays at NV 20 (only P-first levels, NV < sf_min, index it).
-Generate src/fp/x86_64/inv_engine.S: the IFMA level engine of the fp reciprocal (sbn4_fp_inv_chain, called by
-sbn4_fp_inv_qv in src/fp/x86_64/inv_qv.cpp). usage: generate_fp_inv_engine.py [OUT.S] [options]; without options it
+Generate src/core/fp/avx512/gen/inv_chain.S: the IFMA level engine of the fp reciprocal (sbn4_fp_inv_chain, called by
+sbn4_fp_inv_qv in src/core/fp/avx512/inv_ifma.cpp). usage: generate_fp_inv_engine.py [OUT.S] [options]; without options it
 writes the shipped engine (PROD below: S4X of experiments/results/fpk_2026-10-12, frozen/inv_s4x_v1).
 
 One shared register level body for the Newton levels of the reciprocal (research origin: newton_inv/bitprec/claude_impl,
@@ -106,7 +106,7 @@ big stub) keep .Lexact / .Lcanon_mem.
 
 RSQRT (joint rsqrt, Claude IFMA side, task IFMA-BENCH, 2026-10-14; experiments/results/fpk_2026-10-12/rsqrt_s4x/joint/
 claude_ifma/bench): copy of tools/generate_fp_inv_engine.py (SHA-256 f7905bde..). Without --rsqrt / --force-pexact it writes
-byte for byte what the original writes (checked: PROD regenerates src/fp/x86_64/inv_engine.S). --rsqrt adds the P-first
+byte for byte what the original writes (checked: PROD regenerates src/core/fp/avx512/gen/inv_chain.S). --rsqrt adds the P-first
 rsqrt level of rsqrt_s4x/claude/DESIGN.md section 3 (ifma/IFMA.md sections 1.3, 2.1): before inv's per-level setup, the
 P stage forms P' = D_h X_h (D_h = floor(t beta^(n+1) / 2), the halved radicand in D's layout), every product
 D_h[i] X[n - q] (rows q = 0..h, X[n] = 1) with P' index j = i - q >= ilo = n - 8 NV - h kept whole, the rest dropped
@@ -237,7 +237,7 @@ ap.add_argument('--kl-cplan', default='')             # KARA-L1: correction plan
 ap.add_argument('--kl-export', action='store_true')   # KARA-L1 test build: global entries NAME_kl_node / NAME_kl_leaf (unit test)
 ap.add_argument('--xs-mem', action='store_true')       # FIX-RSQRT: .Lxs as one memory pass (spill, .Lcanon_mem, reload) instead of the unrolled register chain
 ap.add_argument('--nv-keep', default='')              # SLIM-RSQRT: window widths NV whose stub / band entry is emitted (e.g. 1-7,9); '' = all
-ap.add_argument('--kit', action='store_true')         # MULSHARE T1: the sections shared with the reciprocal engine (tools/fp_qv/kit.py) from qv_kit.S
+ap.add_argument('--kit', action='store_true')         # MULSHARE T1: the sections shared with the reciprocal engine (tools/fp_qv/kit.py) from ifma_kit.S
 ROOT = __import__('pathlib').Path(__file__).resolve().parents[1]
 FPRS = ROOT / 'tools/fp_rsqrt'
 __import__('sys').path.insert(0, str(ROOT / 'tools/fp_qv'))
@@ -247,14 +247,14 @@ PROD = ['--name', 'sbn4_fp_rsqrt_chain', '--fixsym', 'sbn4_fp_rsqrt_fix', '--cha
         '--U', '4', '--gmap', '4,2,2', '--duff', '--small', '2', '--mpinit', '--xs',
         '--pfuse', '3', '--sqfirst', '--sq-groups', '8', '--sq-win', '--sf-min', '9', '--sq-local', '332', '--nvmax2', '40', '--fw-dyn',
         '--cubic', 'sbn4_fp_rsqrt_chain_cu', '--kl', '--kl-plan', str(FPRS / 'kl_plan.txt'), '--kl-cplan', str(FPRS / 'kl_cplan.txt'),
-        '--nv-keep', '1-7,9', '--xs-mem', '--kit']   # the shipped engine (G: gensrc_fx.sh's PROD, V3, --cubic, KL and ENGX), shared sections in qv_kit.S
+        '--nv-keep', '1-7,9', '--xs-mem', '--kit']   # the shipped engine (G: gensrc_fx.sh's PROD, V3, --cubic, KL and ENGX), shared sections in ifma_kit.S
 argv = __import__('sys').argv[1:]
 CHECK = '--check' in argv
 KITEMIT = '--kit-emit' in argv                        # MULSHARE: print only the kit (tools/generate_fp_qv_kit.py)
 argv = [x for x in argv if x not in ('--check', '--kit-emit')]
 LIB = not any(x.startswith('-') for x in argv)
 if LIB:
-    argv = (argv or [str(ROOT / 'src/fp/x86_64/rsqrt_engine.S')]) + PROD
+    argv = (argv or [str(ROOT / 'src/core/fp/avx512/gen/rsqrt_chain.S')]) + PROD
 a = ap.parse_args(argv)
 assert not (a.mpinit and a.small_mp), '--mpinit with the small stubs own MP loop: not built'
 assert not (a.xreg and a.tabstub), '--xreg with --tabstub: not built'
@@ -1972,7 +1972,7 @@ if a.xreg:                      # S4X: header names this generator and the regis
         hdr = hdr.replace(' */\n', f', xreg {a.xreg} */\n', 1)
 if a.prod_header and a.xs and a.name == 'sbn4_fp_inv_chain':     # the library's engine: its own header
     hdr = (f'/* Generated by tools/generate_fp_inv_engine.py; do not edit. {a.name}: the IFMA level engine of the fp\n'
-           ' * reciprocal (sbn4_fp_inv_qv, src/fp/x86_64/inv_qv.cpp).\n'
+           ' * reciprocal (sbn4_fp_inv_qv, src/core/fp/avx512/inv_ifma.cpp).\n'
            f' * Options: U {U}, row groups {GM}, duff {a.duff}, small {a.small}, mpinit {a.mpinit}, exact pass in registers (--xs).\n'
            ' *\n'
            f' * void {a.name}(uint64_t *X, const uint64_t *D, uint64_t *G, unsigned n, const unsigned *lv, unsigned L):\n'
@@ -1980,7 +1980,7 @@ if a.prod_header and a.xs and a.name == 'sbn4_fp_inv_chain':     # the library's
            ' * X_m has its digit 0 at X[n - m] and its leading digit at X[n]), reading D (y in n + 1 digits) and using G as\n'
            ' * scratch. Level h -> nn: MP of X_h by D over NV = (nn - h + 10) >> 3 vectors, canon, G = complement, correction\n'
            ' * X_h G_hi, X[n - nn ..] += C (-2 at the bottom kept digit below the last level), fix() when a digit leaves\n'
-           ' * [0, 2^52); the partial products of every lane sum are those of the error proof in inv_qv.cpp.\n'
+           ' * [0, 2^52); the partial products of every lane sum are those of the error proof in inv_ifma.cpp.\n'
            ' *\n'
            ' * Preconditions (every level h -> nn), established by sbn4_fp_inv_qv (its zero stores of X and the seed digits) and\n'
            ' * kept by every level (which changes only X[n - nn .. n]): X[i] = 0 for i < n - h (the level reads up to 9 digits\n'
@@ -2034,16 +2034,16 @@ if NV2 > 20:                    # EXT512: own header line
 if LIB:                         # the library's engine: its own first lines, then the research header
     hdr = ('/* Generated by tools/generate_fp_rsqrt_engine.py; do not edit. The IFMA level engine of the fp reciprocal square\n'
            ' * root: sbn4_fp_rsqrt_chain_cu (the chain with 1 or 2 cubic top levels; the only entry the driver sbn4_fp_rsqrt_qv,\n'
-           ' * src/fp/x86_64/rsqrt_qv.S, calls) and sbn4_fp_rsqrt_chain (the quadratic chain entry; no caller in the library, the\n'
+           ' * src/core/fp/avx512/rsqrt_ifma.S, calls) and sbn4_fp_rsqrt_chain (the quadratic chain entry; no caller in the library, the\n'
            ' * level sections that follow it in .text serve both entries);\n'
-           ' * fix: sbn4_fp_rsqrt_fix (rsqrt_qv.S). Research kernel G (experiments/results/fpk_2026-10-12/rsqrt_s4x/joint/\n'
+           ' * fix: sbn4_fp_rsqrt_fix (rsqrt_ifma.S). Research kernel G (experiments/results/fpk_2026-10-12/rsqrt_s4x/joint/\n'
            ' * x512g_claude/engine.S, OVH2-RSQRT; this file is that engine.S with the library\'s symbol names and these lines).\n'
            ' * The research generator\'s header (its paths relative to experiments/results/fpk_2026-10-12/rsqrt_s4x/joint):\n'
            ' *\n' + hdr.replace('/* ', ' * ', 1))
 if a.kit:                                             # MULSHARE: where the shared sections are
     assert hdr.endswith(' */\n')
     hdr = hdr[:-4] + (' *\n * Shared kit (MULSHARE): the sections Z, SEG (with the group sums SX), RCP, RC, GZ, UPD, and the exact pass\n'
-                      ' * (.Lexact / .Lcanon_mem) are src/fp/x86_64/qv_kit.S (tools/generate_fp_qv_kit.py), one copy\n'
+                      ' * (.Lexact / .Lcanon_mem) are src/core/fp/avx512/gen/ifma_kit.S (tools/generate_fp_qv_kit.py), one copy\n'
                       ' * for this engine and the reciprocal\'s engine; this file calls their hidden entries sbn4_fp_qvk_<name> (the same call /\n'
                       ' * ret protocol and registers; the labels above keep their research names).\n */\n')
 if CHECK:

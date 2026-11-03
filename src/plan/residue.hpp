@@ -9,7 +9,7 @@
 // picks L and the kind (its own rule; a ring holds L >= max(un, vn) limbs) and settles the sign. Temporaries from
 // e.stack, rewound before return; the _bytes functions quote them.
 #pragma once
-#include "fp/kernel.hpp"
+#include "core/fp/kernel.hpp"
 #include "team/exec.hpp"
 #include "plan/mul.hpp"
 #include "plan/ntt48.hpp"

@@ -1,11 +1,11 @@
 # fp inv：误差界
 
-内核：`src/fp/x86_64/inv.S`（`tools/generate_fp_inv.py`，两 limb 种子 `tools/fp_inv/fix_w3.py`），IFMA 一侧
-`src/fp/x86_64/inv_qv.cpp` + 引擎 `src/fp/x86_64/inv_engine.S`（`tools/generate_fp_inv_engine.py`，层的公共段
-`src/fp/x86_64/qv_kit.S`，`tools/generate_fp_qv_kit.py`；层的计划 `src/fp/x86_64/inv_sched.hpp`，Karatsuba 策略
+内核：`src/core/fp/avx512/gen/inv_entry.S`（`tools/generate_fp_inv.py`，两 limb 种子 `tools/fp_inv/fix_w3.py`），IFMA 一侧
+`src/core/fp/avx512/inv_ifma.cpp` + 引擎 `src/core/fp/avx512/gen/inv_chain.S`（`tools/generate_fp_inv_engine.py`，层的公共段
+`src/core/fp/avx512/gen/ifma_kit.S`，`tools/generate_fp_qv_kit.py`；层的计划 `src/core/fp/avx512/inv_sched.hpp`，Karatsuba 策略
 `tools/fp_inv/`），k ≤ 4 的一部分在 `sbn4_fp_inv_base`（`docs/proofs/fp-div.md` §4）。从 libsbn v3-u52 移植，机器码只改了
 符号名（研究内核 oz，主人 2026-10-16 接受；同样的输入给出同样的位，`docs/proofs/fp-div.md` §6）。契约：
-`src/fp/kernel.hpp`、契约 04。
+`src/core/fp/kernel.hpp`、契约 04。
 
 ## 记号
 
@@ -16,11 +16,11 @@ k = e_top − L2，单位 = B^L2。ld = lzcnt(b 的最高 limb)，y = |b| 2^ld /
 
 | k | 路线 |
 |---|---|
-| ≤ 3；4 且 ld > 60 | `sbn4_fp_inv_base`（div.S 的标量倒数） |
-| 4 且 ld ≤ 60；5..16；17 且 ld ≤ 61 | limb 上的 Newton 步（inv.S，§1） |
-| 17 且 ld ≥ 62；18..512 | β 数字上的 IFMA Newton 层（inv_qv.cpp + 引擎，§2） |
+| ≤ 3；4 且 ld > 60 | `sbn4_fp_inv_base`（div_entry.S 的标量倒数） |
+| 4 且 ld ≤ 60；5..16；17 且 ld ≤ 61 | limb 上的 Newton 步（inv_entry.S，§1） |
+| 17 且 ld ≥ 62；18..512 | β 数字上的 IFMA Newton 层（inv_ifma.cpp + 引擎，§2） |
 
-## 1. 标量路线（inv.S）
+## 1. 标量路线（inv_entry.S）
 
 ### 1.1 一步 Newton（版本 A 的单边层）
 
@@ -64,9 +64,9 @@ d·2^(T − 64n) + 1 个单位；要 < 4，即 d·2^(T − 64n) < 3。这决定�
 - **s26g12（k = 12）**：n = 2m 时 Y Δ² 可达 1.3e5，所以总走三次（G' = G + ⌊Gt²/B⁴⌋）：Newton 余项 ~ Y³Δ³/B⁶ < 1e−30，平方的
   截断 / B¹² < 2·363/B²，平方的输入误差 < 2·363/B⁶；三次路线的界（< 6.1，偏置 3，d ≤ 3.1）在每个 ld 成立。
 
-## 2. IFMA 一侧（inv_qv.cpp，k = 18..512 和 k = 17 且 ld ≥ 62）
+## 2. IFMA 一侧（inv_ifma.cpp，k = 18..512 和 k = 17 且 ld ≥ 62）
 
-（推导在 `src/fp/x86_64/inv_qv.cpp` 的文件头，这里是结构和结论。）n = ⌈(T + 1)/52⌉ 个分数数字，D = ⌊y β^(n+1)⌋（精确，
+（推导在 `src/core/fp/avx512/inv_ifma.cpp` 的文件头，这里是结构和结论。）n = ⌈(T + 1)/52⌉ 个分数数字，D = ⌊y β^(n+1)⌋（精确，
 解码读 b 的位），Y = D / β^(n+1)，y − β^(−n−1) < Y ≤ y。每层都逼近 exact_m = β^m / Y。
 
 - **种子**：标量内核的隐藏入口 `sbn4_fp_inv_seed`，ns = 5..8 个 limb：Zs = X_ns + c，|Zs − B^ns / y| < d（ns = 5、7 带保护
@@ -90,7 +90,7 @@ d·2^(T − 64n) + 1 个单位；要 < 4，即 d·2^(T − 64n) < 3。这决定�
 
 ## 3. 栈
 
-所有帧固定（没有 alloca）。标量（k ≤ 16，和 k = 17 且 ld ≤ 61）：inv.S 的帧 1,096 B 加压栈，门禁量 1,232 B；IFMA 一侧：
+所有帧固定（没有 alloca）。标量（k ≤ 16，和 k = 17 且 ld ≤ 61）：inv_entry.S 的帧 1,096 B 加压栈，门禁量 1,232 B；IFMA 一侧：
 `sbn4_fp_inv_qv` 的帧 16,832 B 加引擎的帧（小层 2,048 B，Karatsuba 路径 21,056 B）和对齐，门禁量 19,008 B（k ≤ 150 附近）
 到 40,064 B。声明（`spec/entries.json` fp_inv：常数 256 加 `inv_stack_bytes(k)`）：k ≤ 16 是 1,536 B，k ≥ 17 是 41,216 B。
 
@@ -103,4 +103,4 @@ T = 52n − 4 − {0..48}（u = 1），k = ⌊T/64⌋ + 1、ld = T mod 64（层�
 决定，所以每个 (n, u) 一次就走遍了引擎会走的代码）；爬山；|z b − 1| < 2^leps |b| 精确判定。门禁打印每段的最大
 |误差| / 2^leps（2026-10-25：k ≤ 3 是 0.26，4..16 是 0.75，17..256 是 0.52，257..512 是 0.50）。
 变异：研究门禁的 k6r（k = 6 的 s26 路线放宽到 ld ≤ 61）被抓住（808 个失败；放宽到 63：1,347 个）；IFMA 引擎和 qv_kit 的
-算术变异全被抓住；入口的 k = 4 / ld > 60 交接放宽是等价的（inv.S 自己的 k = 4 路线在 ld > 60 时走 4 → 5，也满足界）。
+算术变异全被抓住；入口的 k = 4 / ld > 60 交接放宽是等价的（inv_entry.S 自己的 k = 4 路线在 ld > 60 时走 4 → 5，也满足界）。

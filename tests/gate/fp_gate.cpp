@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// The fp kernels (src/fp/kernel.hpp, contract 04 "fp", spec/entries.json fp_*): against exact values from the reference
+// The fp kernels (src/core/fp/kernel.hpp, contract 04 "fp", spec/entries.json fp_*): against exact values from the reference
 // integer kernels (tests/support/oracle), |result - exact| < 2^leps, the result normalized on the limb grid, bit-exact
 // where the entry's exactness test holds, no write past need (a guard page), inputs unchanged, the same bits twice, no
 // allocation, the stack within the entry's declared bound. add / sub: lengths on the 1/16-octave grid to 2048 limbs,
@@ -7,7 +7,7 @@
 // and to a few low limbs, leps from below both grids to above both tops. mul / sqr: every k to 64, the 1/16-octave grid
 // to 512 and 234 / 235 (v3-u52's table end), the high-product and full shapes, four digit patterns; checked builds stop
 // a call with k > 512 (contract 03).
-#include "fp/kernel.hpp"
+#include "core/fp/kernel.hpp"
 #include "gen/entries.hpp"
 #include "support/fp_exact.hpp"
 #include "support/gate.hpp"

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Ported from libsbn v3-u52 (src/fp/x86_64/inv_sched.hpp, 1a431a5; docs/design/fp-port.md): the v4 symbol names (sbn4_fp_*, sbn4_*) only.
-// fp reciprocal, IFMA side: the level schedule, per-n data of sbn4_fp_inv_qv (src/fp/x86_64/inv_qv.cpp; included only
+// fp reciprocal, IFMA side: the level schedule, per-n data of sbn4_fp_inv_qv (src/core/fp/avx512/inv_ifma.cpp; included only
 // there, and read by tools/fp_inv/ksched.py, which enumerates the levels for the engine's Karatsuba policy).
 // qv_chain[n][u] for n = 20..316 fraction digits (beta = 2^52; k = 18..256 limbs),
 // u = 1 when the last level may be unguarded (sh = 52 n - T >= 4): bits 0..3 = L, the number of levels; then one 4-bit
@@ -9,13 +9,13 @@
 // qv_top[n - 317] for n = 317..631 (k = 257..512): the guarded levels above the table, h1 | h2 << 10 | h3 << 20 | .. from
 // the top (n <- h1 <- h2 ..), a zero field ends the list; every level has 1 <= t - h <= 157 (windows of at most 20
 // vectors) and h >= floor(t/2) + 1 (guarded); the first h <= 316 continues in qv_chain[h][1].
-// inv_qv.cpp's static_asserts check every entry against the seed's range, the engine's window range (NV 1..20) and the
+// inv_ifma.cpp's static_asserts check every entry against the seed's range, the engine's window range (NV 1..20) and the
 // error recurrence.
 // Data, not tuning: qv_chain was chosen by a dynamic program over measured level and chain-start costs (Zen 5) in
 // experiments/results/fpk_2026-10-12/newton_inv/bitprec/claude_impl/f4_sched (table F4c; frozen/inv_s4x_v1 is the measured
 // kernel); qv_top by ext512/inv/model/model.py table (a DP over the M2 level prices, variant dpc; EXT512-INV, 2026-10-15).
 // The research repository keeps their generators and inputs. The outputs depend on them: a changed table needs the
-// reciprocal's gates again (and regenerating src/fp/x86_64/inv_engine.S, whose Karatsuba levels follow the schedule).
+// reciprocal's gates again (and regenerating src/core/fp/avx512/gen/inv_chain.S, whose Karatsuba levels follow the schedule).
 #pragma once
 #include <stdint.h>
 

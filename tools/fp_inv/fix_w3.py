@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 # Ported from libsbn v3-u52 (tools/fp_inv/fix_w3.py, 1a431a5; docs/design/fp-port.md): the v4 symbol names (sbn4_fp_*, sbn4_*) only.
-"""The two-limb seed X_2 of the scalar reciprocal (src/fp/x86_64/inv.S) without invert_pi1's 3/2 adjustment: w3 of FIX-INV
+"""The two-limb seed X_2 of the scalar reciprocal (src/core/fp/avx512/gen/inv_entry.S) without invert_pi1's 3/2 adjustment: w3 of FIX-INV
 (Claude, 2026-10-16; experiments/results/fpk_2026-10-12/fix_inv, gen/fix_w3.py there). One instruction list, used by
 tools/generate_fp_inv.py (FIX w3: replaces the invert_pi1 port + v0 step + "W - 5"); the research gate's standalone copy of
 the sequence (fix_inv/gen/gen_w3_test.py) is built from the same list, so that gate tests exactly the production sequence.

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Ported from libsbn v3-u52 (src/fp/x86_64/inv_qv.cpp, 1a431a5; docs/design/fp-port.md): the v4 symbol names (sbn4_fp_*, sbn4_*) only.
 // fp kernel reciprocal, IFMA side: sbn4_fp_inv_qv, k = 18..512 limbs (and k = 17 at ld >= 62; the entry sbn4_fp_inv,
-// src/fp/x86_64/inv.S, hands these over unchanged; contract: src/fp/kernel.hpp). Seeded by the scalar kernel's hidden entry
+// src/core/fp/avx512/gen/inv_entry.S, hands these over unchanged; contract: src/core/fp/kernel.hpp). Seeded by the scalar kernel's hidden entry
 // sbn4_fp_inv_seed at ns = 5..8 limbs, which writes X_m0's digits into X itself, then one-sided Newton levels in beta = 2^52
-// digits: one conversion in (D), the levels (the generated engine sbn4_fp_inv_chain, src/fp/x86_64/inv_engine.S), one
+// digits: one conversion in (D), the levels (the generated engine sbn4_fp_inv_chain, src/core/fp/avx512/gen/inv_chain.S), one
 // conversion out. The schedule of levels is per-n data (inv_sched.hpp).
 // Research record: experiments/results/fpk_2026-10-12: newton_inv (versions A..C), bitprec/claude_impl (frozen/inv_s4x_v1,
 // k <= 256), ext512 (k 257..512: qv_top), slim_inv (the 32-bit tables), fix_inv (fd), ovh2_inv (this driver: oz, accepted
@@ -61,8 +61,8 @@
 // 4 KB 0x540 and 0x40). This layout is load-bearing for speed: a layout with X 8 KB above D made the D windows and the X digits 4K-alias
 // (store / load false dependencies; ovh2_inv/RESULTS.md section 2.1).
 #include "common/machine.hpp"
-#include "fp/kernel.hpp"
-#include "inv_sched.hpp"
+#include "core/fp/kernel.hpp"
+#include "core/fp/avx512/inv_sched.hpp"
 #include <immintrin.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -71,10 +71,10 @@
 using sbn4::fp::fx;
 using sbn4::fp::fxr;
 using sbn4::fp::limb;
-// the scalar kernel's hidden seed entry (inv.S), ns = 5..8: x[0 .. m0] = the digits of X_m0 (floor(Zs / 2^sh0) - 2 at digit 0);
+// the scalar kernel's hidden seed entry (inv_entry.S), ns = 5..8: x[0 .. m0] = the digits of X_m0 (floor(Zs / 2^sh0) - 2 at digit 0);
 // m0 = 0: x[0 .. ns] = Zs (the research gate's seed checks)
 extern "C" __attribute__((visibility("hidden"))) void sbn4_fp_inv_seed(uint64_t *, const fx *, int64_t, int64_t) noexcept;
-// the generated level engine (inv_engine.S): the levels lv[L-1] = m0 -> lv[L-2] -> .. -> lv[0] = n on X, D, G
+// the generated level engine (inv_chain.S): the levels lv[L-1] = m0 -> lv[L-2] -> .. -> lv[0] = n on X, D, G
 extern "C" __attribute__((visibility("hidden"))) void sbn4_fp_inv_chain(uint64_t *X, const uint64_t *D, uint64_t *G, unsigned n,
                                                                    const unsigned *lv, unsigned L) noexcept;
 extern "C" __attribute__((visibility("hidden"))) void sbn4_fp_inv_fix(uint64_t *X, unsigned lo, unsigned n);

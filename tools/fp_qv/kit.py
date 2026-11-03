@@ -8,10 +8,10 @@ group sums .Lsx), RCP (.Lrcp9..0), RC (.Lrc9..0), GZ (.Lgz9..0), UPD (.Lupd9..0)
 .Lcanon_mem). Each generator records where it emitted those lines (spans of its line list L, its own emission unchanged)
 and:
   --kit        leaves them out and refers to the kit's hidden global entries sbn4_fp_qvk_<name> instead of .L<name>: the same
-               instructions (call rel32), now relocated against src/fp/x86_64/qv_kit.S. The tables that point into the
+               instructions (call rel32), now relocated against src/core/fp/avx512/gen/ifma_kit.S. The tables that point into the
                sections (.Ldtab: the Duff row entries; .Lbig_tab: the section entries) stay in each engine's .rodata,
                next to .Lst_tab, which a level reads right before them (a kit holding its own copies measured no better);
-  --kit-emit   prints only the kit (body()); tools/generate_fp_qv_kit.py writes src/fp/x86_64/qv_kit.S from the reciprocal
+  --kit-emit   prints only the kit (body()); tools/generate_fp_qv_kit.py writes src/core/fp/avx512/gen/ifma_kit.S from the reciprocal
                generator's output after checking that the rsqrt generator prints the same text.
 Inside the kit every reference stays a local label (.L<name>: short jumps and loop branches keep their encodings); each
 exported entry gets its global label at the same address."""

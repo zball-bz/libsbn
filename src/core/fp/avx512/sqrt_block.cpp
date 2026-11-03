@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Ported from libsbn v3-u52 (src/fp/x86_64/div_qv.cpp, 1a431a5; docs/design/fp-port.md): the v4 symbol names, the u52
-// block primitives from sqrt_qv_blocks.hpp (v3-u52's division core, the functions this file calls) instead of the v3 u52
-// backend, and this file's name (sqrt_qv.cpp: the block square root is all that is left of v3-u52's div_qv.cpp).
-// fp kernel IFMA block square root, sbn4_fp_sqrt_qv (k 63..512, called from src/fp/x86_64/sqrt.S; its derivation is
+// block primitives from sqrt_block_digits.hpp (v3-u52's division core, the functions this file calls) instead of the v3 u52
+// backend, and this file's name (sqrt_qv.cpp at the port, sqrt_block.cpp since 2026-11-03: the block square root is all that is left of v3-u52's div_qv.cpp).
+// fp kernel IFMA block square root, sbn4_fp_sqrt_qv (k 63..512, called from src/core/fp/avx512/gen/sqrt_entry.S; its derivation is
 // at the root below), on the machinery of the IFMA short division of the research prototype
 // (experiments/results/fp_roots_2026-10-09/src/divqs.hpp, div_qv, 2026-10-09 .. 11). The division itself (sbn4_fp_div_qv,
 // k 35..230) was removed 2026-10-18: the quotient k >= 22 is Karp-Markstein (div_km.cpp), and the reciprocal entry it
@@ -57,13 +57,13 @@
 // Result: Q = (N + E - R_last) / D with 0 <= R_last < 2D (1 + 2^-400), E = sum E_j < (qb/2 + 1) B8^(dn-1), so
 //   Q - Q* in (-2.01, 2^-400]. z = floor(Q / 2^sh), sh = 416 qb - p - 1 + [X >= Y] >= 8: |z - v| < 1 + 2^-6.9 < 2,
 //   clamped into [2^(p-1), 2^p - 1] (error after clamping <= max(error, 1)): err 2.
-#include "fp/kernel.hpp"
-#include "sqrt_qv_blocks.hpp"
+#include "core/fp/kernel.hpp"
+#include "core/fp/avx512/sqrt_block_digits.hpp"
 #include <algorithm>
 #include <cstring>
 #include <utility>
 
-// The reciprocal of the divisor's top 1024 bits (src/fp/x86_64/recip_u1024.s).
+// The reciprocal of the divisor's top 1024 bits (src/core/fp/x86_64/recip_u1024.s).
 extern "C" __attribute__((visibility("hidden"))) void sbn4_fp_recip_u1024(const uint64_t *, uint64_t *);
 
 // QV_COUNT builds (the forced gate's coverage of the rare paths): calls, low-bias decrements, extra digits (cold rebuild,
@@ -361,7 +361,7 @@ template<unsigned K> [[gnu::always_inline]] inline void low_dec_v(sb_limb *qd) {
 //   means S_m was one low: R -= (D_m + 1) B8^(2(L-m)), D_m + 2, q' kept (cold). The update R -= q D' B8^(2j), D' = [q,
 //   D_m] (S blocks from j), from N block o = max(2j, c), then q -> 2q in D. V18 from the seed: |u - sqrt(Nbar) / B8^L| <
 //   6 2^-r + 2^-2114 (r >= 993) with u = min(1, (a + 3) 2^-r); |V - 2^935 / u| < 2 (recip_u1024's contract).
-//   Seed: the schoolbook root (sqrt.S, k = 16 <= KSB) of x's own top 34 limbs, a ~ sigma 2^r, r = 1024 - c/2, within 3 by
+//   Seed: the schoolbook root (sqrt_entry.S, k = 16 <= KSB) of x's own top 34 limbs, a ~ sigma 2^r, r = 1024 - c/2, within 3 by
 //   that root's internal bound (not just the fp contract's 4); S_2 = floor((a - 3) / 2^(r - 832)): deficit in [0, 1 +
 //   2^-158) without an exact fix (S_2 may be one low), R = Nbar - S_2^2 B8^(2L-4) by one 2-block update with D' = [S_2]
 //   (no borrow out: S_2^2 B8^(2L-4) <= Nbar). The step 2 -> 3 on the canonical remainder, then the division's lazy

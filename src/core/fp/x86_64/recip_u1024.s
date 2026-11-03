@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 # sbn4_fp_recip_u1024(top, R): R (16 limbs) = the reciprocal of the 1024-bit value top[0..16) (normalized: top bit
-# set), |V - 2^935 / u| < 2 in the block root's terms (sqrt_qv.cpp, which states the contract it relies on and
+# set), |V - 2^935 / u| < 2 in the block root's terms (sqrt_block.cpp, which states the contract it relies on and
 # reads R's digits); hidden, the IFMA block square root is its only caller. Ported from libsbn v3-u52
 # (src/core/x86_64/recip_u1024.s, 1a431a5; imported there from libsbn v2 src/avx512/recip_u1024_mono.s, project
 # code): the symbol name and its visibility only (docs/design/fp-port.md).

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// fp div / inv (src/fp/kernel.hpp, contract 04 "fp", spec/entries.json fp_div / fp_inv, docs/proofs/fp-div.md, fp-inv.md):
+// fp div / inv (src/core/fp/kernel.hpp, contract 04 "fp", spec/entries.json fp_div / fp_inv, docs/proofs/fp-div.md, fp-inv.md):
 // against exact values from the reference integer kernels, |z b - a| < 2^leps |b| (a = 1 for inv), z normalized on the
 // limb grid within need, no write past need (a guard page) or below z (canaries), inputs unchanged, the same bits twice,
 // no allocation, the stack within the entry's declared bound. Every k to 64, the 1/16-octave grid to 512 and the routes'
 // edges (inv: k 3 / 4 / 17 / 18 / 256 / 257; div: k 21 / 22), every schedule (n, u) of the IFMA side for inv and every n
 // for div; every bit length of the divisor's top limb at small k (the routes branch on it), the near powers B^j (1 + t) on
 // both sides, all-ones, short and long operands, a = b q +- 1, a climb; checked builds stop a call with k > 512 (contract 03).
-#include "fp/kernel.hpp"
+#include "core/fp/kernel.hpp"
 #include "gen/entries.hpp"
 #include "support/fp_exact.hpp"
 #include "support/gate.hpp"
@@ -208,7 +208,7 @@ void climb(bool inv, int64_t k, unsigned ld, unsigned evals) {
     }
 }
 
-// Every schedule of the IFMA side: T = 64 k - 64 + ld, n = ceil((T + 1) / 52), sh = 52 n - T, u = [sh >= 4] (inv_qv.cpp,
+// Every schedule of the IFMA side: T = 64 k - 64 + ld, n = ceil((T + 1) / 52), sh = 52 n - T, u = [sh >= 4] (inv_ifma.cpp,
 // inv_sched.hpp: the chain of levels, and with it every level shape and Karatsuba entry the engine takes, is a function of
 // (n, u)); div's Karp-Markstein runs the reciprocal's chain at h = floor(n / 2) + 1 and one quotient level of its own: every
 // n once more for div.

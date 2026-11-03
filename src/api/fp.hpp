@@ -14,7 +14,7 @@
 // Plan once, run many: plan::fp_mul_query / fp_mul_execute, fp_inv_query / fp_inv_execute, fp_rsqrt_query /
 // fp_rsqrt_execute, fp_div_query / fp_div_execute, fp_sqrt_query / fp_sqrt_execute, fp_describe (plan/fp.hpp).
 #pragma once
-#include "fp/kernel.hpp"
+#include "core/fp/kernel.hpp"
 #include "plan/fp.hpp"
 
 namespace sbn4::fp {

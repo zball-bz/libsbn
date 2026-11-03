@@ -109,7 +109,7 @@ void mulmid_u52(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noe
 }  // namespace sbn4::core
 
 extern "C" {
-// The u52 high product for assembly callers (the fp kernels' mul, src/fp/x86_64/mul.S): n >= 9, the caller's 64-byte
+// The u52 high product for assembly callers (the fp kernels' mul, src/core/fp/x86_64/gen/mul.S): n >= 9, the caller's 64-byte
 // aligned scratch of mulhigh_u52_scratch_bytes(n, a == b) - 64 bytes.
 void sbn4_mulhigh_u52(uint64_t *r, const uint64_t *a, const uint64_t *b, size_t n, void *scratch) noexcept;
 // src/core/x86_64/high_fixed.S (tools/generate_high_half.py): n limbs r with 0 <= floor(A*B / 2^(64n)) - r <= 1.

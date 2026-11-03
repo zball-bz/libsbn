@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// The u52 block primitives of the IFMA block square root (sqrt_qv.cpp; included only there): canonical 8-digit blocks
+// The u52 block primitives of the IFMA block square root (sqrt_block.cpp; included only there): canonical 8-digit blocks
 // (beta = 2^416) added and subtracted with a borrow, the fused streaming submul by one block (block_submul_vec) and by two
 // (blk_submul16), the u64 -> u52 decode with a left shift and the u52 right shift, and the upper band of the 18 x 18
 // digit estimate product (dc_estimate_*). Ported from libsbn v3-u52 (1a431a5; docs/design/fp-port.md): the functions the
 // block root calls, verbatim, from src/backend/u52/division_core.hpp (imported there from libsbn v2 detail/div/div2b.h,
 // core and attribution retained) and src/backend/u52/division_estimate.hpp; the namespace is this file's and the
 // positive streaming canonicalize, division_core.hpp's own copy, is qv_canonize (v4's core/u52/canon.hpp defines
-// canonize); sqrt_qv.cpp uses qv_canonize and the D2B_ macros too.
+// canonize); sqrt_block.cpp uses qv_canonize and the D2B_ macros too.
 #pragma once
 #include <immintrin.h>
 #include <cstddef>

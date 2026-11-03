@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 # One step of the source layout's migration (docs/design/layout.md 4.9): moves files with git mv and rewrites every
 # reference to them, then records the moves in tools/layout_map.json (old -> new, appended).
-#   - #include "x" (paths relative to src/) in src/, tests/, bench/ops/;
+#   - #include "x" (paths relative to src/) in src/, tests/, bench/ (not bench/runs/);
 #   - "src/x" paths in config/*.json, tools/*.py and tools/*/*.py (the generators' outputs), src/ comments and
 #     docs/{design,proofs,contracts}; in the docs also "x" alone where it stands as a path (after a space, a quote,
 #     a backtick or an opening parenthesis);
@@ -52,7 +52,7 @@ def rewrite(pairs, dirs, dry):
     full = {o: n for o, n in pairs}
     changed = 0
     code_exts = ('.cpp', '.hpp', '.h', '.inc', '.c', '.s', '.S')
-    targets = list(text_files(['src', 'tests', 'bench/ops'], code_exts))
+    targets = list(text_files(['src', 'tests', 'bench'], code_exts))   # (bench/runs is skipped: history)
     targets += list(text_files(['config', 'spec'], ('.json',)))
     targets += list(text_files(['tools'], ('.py', '.json', '.txt')))
     targets += list(text_files(['docs/design', 'docs/proofs', 'docs/contracts', 'docs'], ('.md',)))
@@ -64,6 +64,8 @@ def rewrite(pairs, dirs, dry):
         p = os.path.join(ROOT, t)
         s = open(p, errors='replace').read()
         s0 = s
+        # lines that name another tree's paths (provenance: "Ported from libsbn v3-u52 (src/...)") stay as they are
+        keep = {i: l for i, l in enumerate(s.split('\n')) if re.search(r'v3-u52|libsbn v[23]\b|v3 (src|tools)/', l)}
         for o, n in sorted(inc.items(), key=lambda x: -len(x[0])):
             s = s.replace(f'#include "{o}"', f'#include "{n}"')
         for o, n in sorted(full.items(), key=lambda x: -len(x[0])):
@@ -73,6 +75,12 @@ def rewrite(pairs, dirs, dry):
         if t.startswith('docs'):
             for o, n in sorted(inc.items(), key=lambda x: -len(x[0])):
                 s = re.sub(r'(?<=[\s`"(（])' + re.escape(o) + r'(?![\w/])', n, s)
+        if keep:
+            lines = s.split('\n')
+            if len(lines) == len(s0.split('\n')):
+                for i, l in keep.items():
+                    lines[i] = l
+                s = '\n'.join(lines)
         if s != s0:
             changed += 1
             if not dry:

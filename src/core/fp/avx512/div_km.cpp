@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Ported from libsbn v3-u52 (src/fp/x86_64/div_km.cpp, 1a431a5; docs/design/fp-port.md): the v4 symbol names (sbn4_fp_*, sbn4_*) only.
-// fp kernel division, IFMA side: sbn4_fp_div_km, k = 22..512 quotient limbs (called from sbn4_fp_div, src/fp/x86_64/div.S,
-// with the operands' full limb arrays; contract: src/fp/kernel.hpp). Karp-Markstein on the reciprocal's Newton levels:
+// fp kernel division, IFMA side: sbn4_fp_div_km, k = 22..512 quotient limbs (called from sbn4_fp_div, src/core/fp/avx512/gen/div_entry.S,
+// with the operands' full limb arrays; contract: src/core/fp/kernel.hpp). Karp-Markstein on the reciprocal's Newton levels:
 // the reciprocal X_h of the divisor to h = floor(n/2) + 1 digits (the seed and the level engine of sbn4_fp_inv_qv,
-// src/fp/x86_64/inv_qv.cpp, run for n = h), the quotient's top Q_h = floor(A X_h) - 1 (a high product), then one
+// src/core/fp/avx512/inv_ifma.cpp, run for n = h), the quotient's top Q_h = floor(A X_h) - 1 (a high product), then one
 // quotient level h -> n: the residual's window A - D Q_h (a middle product; by one Karatsuba step from 18 window vectors),
 // G its top w + 1 digits, Q_n = Q_h beta^w + X_h G / beta^h (a high product), z = floor(Q_n / 2^sh). Cost (Zen 5, hot):
 // about 1.4 x sbn4_fp_inv at the same k above 64 limbs (the quotient's products are n^2 / 16 vector rows for any h; the
@@ -20,7 +20,7 @@
 // X_h. sbn4_fp_inv_qv's sequence for n = h on D_h = D's top h + 1 digits (Y_h = D_h / beta^(h+1), Y - beta^(-h-1) < Y_h <=
 // Y), with a guarded last level: the table's chain with u = 0 for h >= 20, the seed's m0 = ceil((h + 1) / 2) -> h for h
 // 10..17, 6 -> 10 -> h for h 18, 19 (every level guarded, its base the seed or a guarded level). Then beta^h / Y_h - X_h is
-// in (-2(h + 1.01) / beta, 3.01) (inv_qv.cpp's header), so eps_x = beta^h / Y - X_h in (-(2h + 6.04) / beta, 3.01).
+// in (-2(h + 1.01) / beta, 3.01) (inv_ifma.cpp's header), so eps_x = beta^h / Y - X_h in (-(2h + 6.04) / beta, 3.01).
 // Q_h. Ã = floor(alpha beta^d) (A's top d = h + 3 digits); S = the halves of Ã X_h landing in columns >= K = d - 2 (the
 // others, < 2d beta^K, dropped); Q_h = floor(S / beta^d) - 1. With q_h* = alpha beta^h / Y: Q_h < q_h* (S / beta^d <=
 // alpha (beta^h / Y + (2h + 6.04) / beta) and (2h + 6.04) / beta < 1), and q_h* - Q_h = delta < 3.01 + 2 + tiny < 5.03
@@ -40,8 +40,8 @@
 // |Q_n - alpha beta^n / Y| < 3.02, so z = floor(Q_n / 2^sh) lies in (v - 3.02 / 2^sh - 1 - 2^-53, v + 2^-53]: |z - v| < 2.52.
 // z overflows k limbs only when Q_n >= 2^(64k + sh), i.e. ld = 63 and Q_n's top digit >= 2: then v > 2^(64k) - 3.6, and
 // z = B^k - 1 is within the contract.
-#include "fp/kernel.hpp"
-#include "inv_sched.hpp"
+#include "core/fp/kernel.hpp"
+#include "core/fp/avx512/inv_sched.hpp"
 #ifndef KM_FORCE_EXACT
 #define KM_FORCE_EXACT 0                                        // test builds: the canon's serial pass every time
 #endif
@@ -87,7 +87,7 @@ constexpr uint64_t M52 = (uint64_t(1) << 52) - 1;
 constexpr unsigned NMAX = 632;                                  // digits: n <= 631 (k <= 512)
 constexpr unsigned PAD = 64;                                    // zero digits on both sides of a vector operand (wprod)
 
-// D[i] = bits [base + 52i, +52) of a[0 .. an) (zero outside), i < 8 nblk (inv_qv.cpp's decode_desc)
+// D[i] = bits [base + 52i, +52) of a[0 .. an) (zero outside), i < 8 nblk (inv_ifma.cpp's decode_desc)
 KM_OUTL void decode_desc(uint64_t *D, unsigned nblk, const uint64_t *a, int64_t an, int64_t base) {
     alignas(64) static constexpr uint8_t p0[64] = {0,  1,  2,  3,  4,  5,  6,  7,  6,  7,  8,  9,  10, 11, 12, 13,
                                                    13, 14, 15, 16, 17, 18, 19, 20, 19, 20, 21, 22, 23, 24, 25, 26,
@@ -117,7 +117,7 @@ KM_OUTL void decode_desc(uint64_t *D, unsigned nblk, const uint64_t *a, int64_t 
 #pragma clang loop unroll(disable)
     for (; b >= 0; --b, byte -= 52) put(_mm512_maskz_loadu_epi8(~_bzhi_u64(~uint64_t(0), unsigned(-byte < 64 ? -byte : 64)), ab + byte));
 }
-// z[0 .. k) = bits [sh + 64i, +64) of the digits X (zero padded above) (inv_qv.cpp's encode)
+// z[0 .. k) = bits [sh + 64i, +64) of the digits X (zero padded above) (inv_ifma.cpp's encode)
 inline void encode(uint64_t *z, const uint64_t *X, uint64_t sh, uint64_t k) {
     const V iota = _mm512_set_epi64(448, 384, 320, 256, 192, 128, 64, 0), c1261 = _mm512_set1_epi64(1261);
     const V one = _mm512_set1_epi64(1), c52 = _mm512_set1_epi64(52), c104 = _mm512_set1_epi64(104);

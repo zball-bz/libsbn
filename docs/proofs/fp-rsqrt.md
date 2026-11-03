@@ -1,11 +1,11 @@
 # fp rsqrt：误差界
 
-内核：公开入口和 k ≤ 6 `src/fp/x86_64/rsqrt.S`（手写维护）；k 6（s 61..63）、k 7..10 和 IFMA 一侧的种子 ns 7 / 8
-`src/fp/x86_64/rsqrt_rsp.S`（`tools/generate_fp_rsqrt_rsp.py`，R2 核 `tools/fp_rsqrt/gen_r2_hybrid.py`）；k 11..512 的驱动和
-冷路径 fix `src/fp/x86_64/rsqrt_qv.S`（手写维护），层引擎 `src/fp/x86_64/rsqrt_engine.S`（`tools/generate_fp_rsqrt_engine.py`，
-Karatsuba 带 `tools/fp_rsqrt/kl_part.py`、计划 `kl_plan.txt` / `kl_cplan.txt`），和倒数共用的层段 `src/fp/x86_64/qv_kit.S`。
+内核：公开入口和 k ≤ 6 `src/core/fp/avx512/rsqrt_entry.S`（手写维护）；k 6（s 61..63）、k 7..10 和 IFMA 一侧的种子 ns 7 / 8
+`src/core/fp/avx512/gen/rsqrt_mid.S`（`tools/generate_fp_rsqrt_rsp.py`，R2 核 `tools/fp_rsqrt/gen_r2_hybrid.py`）；k 11..512 的驱动和
+冷路径 fix `src/core/fp/avx512/rsqrt_ifma.S`（手写维护），层引擎 `src/core/fp/avx512/gen/rsqrt_chain.S`（`tools/generate_fp_rsqrt_engine.py`，
+Karatsuba 带 `tools/fp_rsqrt/kl_part.py`、计划 `kl_plan.txt` / `kl_cplan.txt`），和倒数共用的层段 `src/core/fp/avx512/gen/ifma_kit.S`。
 从 libsbn v3-u52（1a431a5）移植，机器码只改了符号名（研究内核 G，`x512g_claude`，主人 2026-10-16 接受；同样的输入给出同样
-的位）。契约：`src/fp/kernel.hpp` 的 sqrt / rsqrt 段、契约 04。
+的位）。契约：`src/core/fp/kernel.hpp` 的 sqrt / rsqrt 段、契约 04。
 
 研究记录（只读）的路径相对 v3-u52 的 `experiments/results/fpk_2026-10-12/rsqrt_s4x/`，写作 `rs/…`；`rs/joint/…` 是联合
 轮次。标记：**[推导]** 有书面推导（这里重写或给出处）；**[脚本]** 推导出的公式由脚本在整个有限定义域上逐个求值（不是抽样，
@@ -13,19 +13,19 @@ Karatsuba 带 `tools/fp_rsqrt/kl_part.py`、计划 `kl_plan.txt` / `kl_cplan.txt
 
 ## 记号
 
-B = 2⁶⁴，β = 2⁵²，u = 2⁻⁵³（double 的单位舍入）。x = (dX, e, nb) 精确、规范、x > 0（入口清掉符号位，`rsqrt.S:37-38`；
+B = 2⁶⁴，β = 2⁵²，u = 2⁻⁵³（double 的单位舍入）。x = (dX, e, nb) 精确、规范、x > 0（入口清掉符号位，`rsqrt_entry.S:37-38`；
 nb = 0 给零）。x = X·B^(e−nb)，X 的最高 limb 非零。e_top = ⌊(2 − e)/2⌋（1/√x ≤ B^e_top，只在 x = B^(e−1) 且 e 奇时相等），
-L2 = ⌊(leps − 2)/64⌋，k = e_top − L2，单位 = B^L2（`rsqrt.S:39-50`，`kernel.hpp` 的 `rsqrt_need`）。
+L2 = ⌊(leps − 2)/64⌋，k = e_top − L2，单位 = B^L2（`rsqrt_entry.S:39-50`，`kernel.hpp` 的 `rsqrt_need`）。
 
-c = lzcnt(X 的最高 limb) & ~1（偶），s = c/2 + 32·[e 奇] ∈ [0, 63]（`rsqrt.S:53-60`，`rsqrt_qv.S:32-39`），
+c = lzcnt(X 的最高 limb) & ~1（偶），s = c/2 + 32·[e 奇] ∈ [0, 63]（`rsqrt_entry.S:53-60`，`rsqrt_ifma.S:32-39`），
 t = X·2^c / B^nb ∈ [1/4, 1)，r = 1/√t ∈ (1, 2]，T = 64(k − 1) + s。x = t·2^−c·B^e，e 偶时 e_top = 1 − e/2，e 奇时
 e_top = (1 − e)/2，两种情况 1/√x 以单位计都是
 
   f = 2^T·r = 2^T / √t ∈ (2^T, 2^(T+1)]，
 
 契约是 |z − f| < 4（= 2^(64 L2 + 2) ≤ 2^leps）。f ≤ 2^(T+1) ≤ B^k，等号只在 s = 63 且 t = 1/4（x = B^(e−1)，e 奇）。
-k ≤ 0：1/√x ≤ B^e_top ≤ B^L2 ≤ 2^(leps−2)，结果为零（`rsqrt.S:50`、`394-397`）。S 级 k ≤ 512（`root_max_limbs`），入口
-在 checked 构建里断言；内核里 k > 512 的 ud2（`rsqrt_qv.S:31`、`408-409`）在合法输入上不可达。结果是 k 个 limb、(e_top, k)，
+k ≤ 0：1/√x ≤ B^e_top ≤ B^L2 ≤ 2^(leps−2)，结果为零（`rsqrt_entry.S:50`、`394-397`）。S 级 k ≤ 512（`root_max_limbs`），入口
+在 checked 构建里断言；内核里 k > 512 的 ud2（`rsqrt_ifma.S:31`、`408-409`）在合法输入上不可达。结果是 k 个 limb、(e_top, k)，
 最高 limb 非零（每条路线的下夹或下界都保证 z ≥ 2^T ≥ B^(k−1)，见各节）。
 
 亏损 Δ_m = exact_m − X_m（每层都从下面逼近同一个参照）。t_D 是解码截断后的 t（t_D ≤ t，t_D < 1），η 是各节自己定义的
@@ -48,21 +48,21 @@ k ≤ 0：1/√x ≤ B^e_top ≤ B^L2 ≤ 2^(leps−2)，结果为零（`rsqrt.S
 | 7..10 | 全部 | rsp：R2 → 2→4（−2）→ 末步按 (k, s) 类（§4 的表） |
 | 11..512 | 全部 | IFMA：种子 → 二次层链（→ 0..2 个三次顶层），按 (n, u) 查表（§5） |
 
-分派：`rsqrt.S:51-52`（k > 10 → `sbn4_fp_rsqrt_qv`，不建帧），`61`（k ≤ 2 → `.Lrs_k12`，`118-121`），`86-90`（k > 6，或 k = 6
-且 s > 60 → `sbn4_fp_rsqrt_rsp_k7`），其余进梯子帧，路线表下标 2(k − 2) + [s = 0]（`rsqrt.S:108-117`，表 `1983-2027`）。路线
+分派：`rsqrt_entry.S:51-52`（k > 10 → `sbn4_fp_rsqrt_qv`，不建帧），`61`（k ≤ 2 → `.Lrs_k12`，`118-121`），`86-90`（k > 6，或 k = 6
+且 s > 60 → `sbn4_fp_rsqrt_rsp_k7`），其余进梯子帧，路线表下标 2(k − 2) + [s = 0]（`rsqrt_entry.S:108-117`，表 `1983-2027`）。路线
 记录的字节：解码 limb 数 N、`64 | n`（终步，n = 目标 limb 数）、有符号偏置 b、0；`n = k` 时 pack，`n = k − 1`（只在 s = 0）
-时 copy（`rsqrt.S:157-200`）；第二字节的位 7 不被读。k 3、s 0 的记录是 `3,0`（只有 R2，`.Lrs_r2only`）。
+时 copy（`rsqrt_entry.S:157-200`）；第二字节的位 7 不被读。k 3、s 0 的记录是 `3,0`（只有 R2，`.Lrs_r2only`）。
 
-IFMA 一侧的种子（hidden `sbn4_fp_rsqrt_seed(zs, x, nb, c, ns)`，`rsqrt.S:131-156`）：ns 5 = R2 → prefix25 − 1，ns 6 = R2 →
-prefix26 − 1（记录 `.Lrs_seedroute5/6`，`rsqrt.S:2024-2027`），ns 7 / 8 尾跳 `sbn4_fp_rsqrt_rsp_seed`：ns 7 = 4→7 + 2，ns 8 =
-4→8 不加偏置，都是 copy o = 0（`rsqrt_rsp.S:18-46`）。
+IFMA 一侧的种子（hidden `sbn4_fp_rsqrt_seed(zs, x, nb, c, ns)`，`rsqrt_entry.S:131-156`）：ns 5 = R2 → prefix25 − 1，ns 6 = R2 →
+prefix26 − 1（记录 `.Lrs_seedroute5/6`，`rsqrt_entry.S:2024-2027`），ns 7 / 8 尾跳 `sbn4_fp_rsqrt_rsp_seed`：ns 7 = 4→7 + 2，ns 8 =
+4→8 不加偏置，都是 copy o = 0（`rsqrt_mid.S:18-46`）。
 
 ## 1. k ≤ 2：捐赠核（v3-u52 早期 rsqrt，GMP 声明见 `src/core/scalar-donor-notice.txt`）
 
 ### 1.1 FP 初值：vrsqrt14 + 两步 Newton
 
 **[假设]** vrsqrt14sd 的相对误差 < 2⁻¹⁴（Intel SDM 的架构界）；MXCSR 是默认值（就近舍入、异常屏蔽；内核不设 MXCSR，
-v4 的契约里还没有写这条前提）；vcvttsd2usi 越界给 2⁶⁴ − 1。H = X·2^c 的最高 64 位（`rsqrt.S:405-416`），d = fl(H) =
+v4 的契约里还没有写这条前提）；vcvttsd2usi 越界给 2⁶⁴ − 1。H = X·2^c 的最高 64 位（`rsqrt_entry.S:405-416`），d = fl(H) =
 H(1 + δa)，xh = d/2（精确），y₀ = d^(−1/2)(1 + ε₀)，|ε₀| < 2⁻¹⁴。一步（`vmulsd; vfnmadd231sd; vfmadd231sd`）：
 p = fl(xh·y) = xh y (1 + δ₁)，ρ = fl(1/2 − p y) = (−ε − ε²/2 − (1 + ε)² δ₁/2)(1 + δ₂)，y' = fl(y + ρ y) = y (1 + ρ)(1 + δ₃)，
 |δᵢ| ≤ u。于是 1 + ε' = (1 + ε)(1 + ρ)(1 + δ₃)，(1 + ε)(1 − ε − ε²/2) = 1 − 3ε²/2 − ε³/2：
@@ -74,31 +74,31 @@ u/2 和 H 对完整 t 的截断（t·2⁶⁴ = H + f'，f' < 1，H ≥ 2⁶²：
 **[推导，本稿给出]** 捐赠方只声明 "< 2⁻⁵⁰"（v3-u52 git 616a225 `tools/generate_fp_sqrt.py` 文件头第 21-23、264、274 行），
 研究记录里没有逐项推导；上面是逐项的界，**还没有像 `rs/joint/fix_rsqrt/proof/r2v2_bound.py` 那样用有理数机械核对**（缺口 1）。
 
-### 1.2 k = 1，s ≤ 46（`rsqrt.S:400-443`）
+### 1.2 k = 1，s ≤ 46（`rsqrt_entry.S:400-443`）
 
 y = fl(y₂·2^(32+s))（乘 2 的幂，精确），f = 2^s/√t = 2^(32+s)/√(H + f')，f < 2^(s+1) ≤ 2⁴⁷：|y − f| < 2⁴⁷·2⁻⁵¹·⁶ < 2⁻⁴·⁶。
 z = ⌊y⌋，下夹到 2^s（f > 2^s，下夹只向 f 移动）：z − f ∈ (−1.05, 0.05)。
 
-### 1.3 薄核 rsq2_core：k = 1（s ≥ 47）和 k = 2（`rsqrt.S:444-668`）
+### 1.3 薄核 rsq2_core：k = 1（s ≥ 47）和 k = 2（`rsqrt_entry.S:444-668`）
 
 A = X·2^c 的前两个 limb（A ∈ [2¹²⁶, 2¹²⁸)，t_A = A/2¹²⁸ ≤ t < t_A + B⁻²；第三个 limb 解码了但不用）。z0 = ⌊y·2⁹⁵⌋，
 y 是 §1.1 对 A 的最高 limb 的初值：|z0/(2¹²⁷/√A) − 1| < ρ_y + 2⁻⁶³，e0 = 1 − A z0²/2²⁵⁴：|e0| < 2ρ + ρ² < 4.9u < 2⁻⁴⁸·⁹，
 正是原型分析要的前提。原型的级数（研究原型 `fp_roots_2026-10-09/src/fpdiv.hpp:743-791`，**[推导]**）：R'' = ⌊(2²⁵⁴ − A z0²)/2¹²⁰⌋
 精确，c1 = ⌊z0 R''/2⁶³⌋，c2 = (3/8) e0² z0 2⁷² 的 double，以 u' = 2⁻⁸ 为单位：c1 的截断 < 2u' + 1u'，c2 的输入舍入 < 2⁻¹³u'、
 乘积 < 2⁻¹⁴u'、转换 < 1u'，三次以上 < 2⁻¹¹u'，最后一次 floor：Z − 2¹⁹¹/√A ∈ (−1 − 5u', 2⁻¹⁰)，|·| < 33/32；夹到
-[2¹²⁷, 2¹²⁸ − 1]（`.Lrs_thincores/u`、`.Lrs_r1cs/u`，`rsqrt.S:1965-1980`；夹只把 Z 推向目标，上夹误差 < 1）。R = 2Z：
+[2¹²⁷, 2¹²⁸ − 1]（`.Lrs_thincores/u`、`.Lrs_r1cs/u`，`rsqrt_entry.S:1965-1980`；夹只把 Z 推向目标，上夹误差 < 1）。R = 2Z：
 0 ≤ B²(1/√t_A − 1/√t) < 4，所以 R − rB² ∈ (−33/16, 97/16)（`rs/codex/SEED_REVISIT.md` P0，**[推导]**）。
 
-- k = 2：z = ⌊R·2^s/B⌋ = Z >> (63 − s)（`rsqrt.S:653-660`），α = 2^(s−64) ≤ 1/2：z − f ∈ (−1 − (33/16)α, (97/16)α) ⊂
+- k = 2：z = ⌊R·2^s/B⌋ = Z >> (63 − s)（`rsqrt_entry.S:653-660`），α = 2^(s−64) ≤ 1/2：z − f ∈ (−1 − (33/16)α, (97/16)α) ⊂
   (−2.03125, 3.03125)（`rs/joint/j07_codex/proof/ROUTE_PROOF.md` §2.1）。
-- k = 1，s ≥ 47：z = Zh >> (63 − s) = ⌊Z/2^(127−s)⌋ = ⌊R·2^(s−128)⌋：z − f ∈ (−1 − 2⁻⁶³, 2⁻⁶²)（`rsqrt.S:542-554`）。
+- k = 1，s ≥ 47：z = Zh >> (63 − s) = ⌊Z/2^(127−s)⌋ = ⌊R·2^(s−128)⌋：z − f ∈ (−1 − 2⁻⁶³, 2⁻⁶²)（`rsqrt_entry.S:542-554`）。
 - 边：Z ≥ 2¹²⁷ 给 z ≥ 2^(64(k−1)+s)（最高 limb 非零）；s = 63、t = 1/4：Z ≤ 2¹²⁸ − 1，z = B^k − 1，f = B^k，误差 1。
 - 帧：没有，只写红区（k 1 s ≤ 46 写 −8、−16；其余写到 −40）。
 
 ## 2. 混合 R2（k 3..10 和种子 ns 5..8 的第一段）
 
-FP 部分在入口算一次（公开入口 `rsqrt.S:62-85`，驱动 `rsqrt_qv.S:42-60`；R2 v3 = FIX-RSQRT 的 `emit_fp_v3`），整数部分在
-`rsqrt.S:232-328`、`rsqrt_rsp.S:133-226`（`emit_core_v3`），两者之间不写 xmm1。
+FP 部分在入口算一次（公开入口 `rsqrt_entry.S:62-85`，驱动 `rsqrt_ifma.S:42-60`；R2 v3 = FIX-RSQRT 的 `emit_fp_v3`），整数部分在
+`rsqrt_entry.S:232-328`、`rsqrt_mid.S:133-226`（`emit_core_v3`），两者之间不写 xmm1。
 
 - **FP 初值**（vrsqrt14 y₀，e = 1 − d y₀²，一步四阶 Y = Y₀(1 + e/2 + e²/2·(3/4 + 5e/8))，Y₀ = y₀·2⁹⁵，vcvttsd2usi，下夹到
   2⁶³）：|Y/Y* − 1| ≤ 3.55u，|e0| = |1 − t(Y/2⁶³)²| ≤ 7.10u = 2⁻⁵⁰·¹⁷ < (9/8)2⁻⁴⁹，Y* = 2⁶³/√t 对完整 t
@@ -111,9 +111,9 @@ FP 部分在入口算一次（公开入口 `rsqrt.S:62-85`，驱动 `rsqrt_qv.S:
   （HYBRID.md 引 a1 的宽界 < 0.000306），其余 < 2⁻²⁸：floor 之前合计 < 0.422304；floor < 1，再减 1：
   **0 < Δ₂ = rB² − A < 2.43**（C2）。不夹时下界余量 0.578 > 4/B（前三 limb 对完整 t 的根差），所以对完整 t 也严格下偏；
   下夹到 B² 总在根之下（t < 1），上夹到 2B² − 1 只在 r 接近 2 时。
-- **k 3，s 0**：z = A（`rsqrt.S:388-393`），f = rB²：z − f ∈ (−2.43, 0)。A ≥ B²：最高 limb 是 1。
+- **k 3，s 0**：z = A（`rsqrt_entry.S:388-393`），f = rB²：z − f ∈ (−2.43, 0)。A ≥ B²：最高 limb 是 1。
 
-## 3. 前缀步（k 3..6，种子 ns 5 / 6；`rsqrt.S:692-1960`）
+## 3. 前缀步（k 3..6，种子 ns 5 / 6；`rsqrt_entry.S:692-1960`）
 
 （F3 小步，推导在 `rs/joint/j07_codex/proof/small/PROOF.md`（2→3、2→4、2⇒5）和 `rs/joint/j13_codex/proof/k6/PROOF.md` §2
 （2⇒6，针对现有机器码的保留集），**[推导]**。）输入 D = ⌊t·B^(n+2)⌋（n + 2 个 limb，路线记录的 N 字节；短 x 补零，是完整 t
@@ -135,8 +135,8 @@ FP 部分在入口算一次（公开入口 `rsqrt.S:62-85`，驱动 `rsqrt_qv.S:
   理想更新的亏损用多项式恒等式给出（不丢高阶项）：二次 ≤ 1.5C2²B^(n−4)，三次 (δ³/r²)(5/2 − 15v/8 + 3v²/8)·B^(n−6) < 2.5C2³B^(n−6)；
   H 的误差乘 A/B² < 2，修正的 floor < 1；三次的舍入常数是 5（自己的 floor 要计）。2⇒6 的短平方（u 只留 3 个 limb）多亏
   < 3C2(1 + 1/B²)，乘 A/B² 得 6C2。
-- **偏置、夹、输出：** V = clamp(U + b, B^n, 2B^n − 1)（`rsqrt.S:877-886` 等四处；夹向根移动，上夹最多多 [−1, 0]，都在区间内），
-  V − rB^n ∈ (b − hi, b + 2η)。pack（n = k）：z = ⌊V·2^s/B⌋（`rsqrt.S:897-905` 等），q = 2^s/B ≤ 1/2：
+- **偏置、夹、输出：** V = clamp(U + b, B^n, 2B^n − 1)（`rsqrt_entry.S:877-886` 等四处；夹向根移动，上夹最多多 [−1, 0]，都在区间内），
+  V − rB^n ∈ (b − hi, b + 2η)。pack（n = k）：z = ⌊V·2^s/B⌋（`rsqrt_entry.S:897-905` 等），q = 2^s/B ≤ 1/2：
   z − f ∈ (q(b − hi) − 1, q(b + 2η)]；copy（n = k − 1，s = 0）：z = V，z − f = V − rB^n。
 
 | k, s | 步, b | z − f |
@@ -155,11 +155,11 @@ FP 部分在入口算一次（公开入口 `rsqrt.S:62-85`，驱动 `rsqrt_qv.S:
 - **[经验]**（实现与保留集一致）：`model_small.py` 按保留集精确算（每步 1,072 例），`isa_small.py` 解释生成的指令（每步 2,144 例）；
   `model_k6.py` 700 个状态、42,000 次 pack 精确检查（k6 PROOF.md §5）。
 
-## 4. rsp：P 先的标量步（k 6 s 61..63，k 7..10，种子 ns 7 / 8；`rsqrt_rsp.S`）
+## 4. rsp：P 先的标量步（k 6 s 61..63，k 7..10，种子 ns 7 / 8；`rsqrt_mid.S`）
 
 （推导在 `rs/joint/claude_scalar/design/DESIGN.md` §5 和生成器文件头，`tools/generate_fp_rsqrt_rsp.py:1-60`，**[推导]**；生成器
 按这些界重算每类的偏置和 k 8 的门限并断言 |z − f| < 4，`generate_fp_rsqrt_rsp.py` 的 `level`、`zf`、`valid_c`、`build_table`。）
-解码 N = k + 2 个 limb（种子 ns + 3，`rsqrt_rsp.S:28`、`93`），R2（§2），中间步 2→4，末步一体 m → n。
+解码 N = k + 2 个 limb（种子 ns + 3，`rsqrt_mid.S:28`、`93`），R2（§2），中间步 2→4，末步一体 m → n。
 
 - **一步 m → n**（R_m = B^m + a，ρ = R_m/B^m，基 0 < Δ_m < Dmax，R_m ∈ [B^m, 2B^m)）：
   1. P = tρ ≤ t r = √t < 1；算出的 P~ 只丢非负项，在第 n + 2 列下面不到 m 个单位。
@@ -173,10 +173,10 @@ FP 部分在入口算一次（公开入口 `rsqrt.S:62-85`，驱动 `rsqrt_qv.S:
   6. 修正（inv 的两个进位列）：ρG'' − C ∈ [0, 1 + m/B²)。
   合起来：二次 exact_n − X_n ∈ (−ε, 3 + 1.5Δ²B^(n−2m) + ε)，三次 (−ε, 5 + 2.5Δ³B^(n−3m) + 3Δ B^(n−2m+1−q) + ε)，ε < 10⁻¹²
   （含解码截断：exact_n(t_D) − exact_n(t) ∈ [0, 4B^(n−N))，每条路线 N ≥ n + 1；k 6 的 4→7 读 d₉，入口把它置零，
-  `rsqrt_rsp.S:63`）。
-- **中间步 2→4**（`rsqrt_rsp.S:367-380`）：hi₄ = 3 + 1.5·2.43² + ε = 11.8574，减 2，下夹到 B⁴：Δ₄ ∈ (2 − ε, 13.8674)。
+  `rsqrt_mid.S:63`）。
+- **中间步 2→4**（`rsqrt_mid.S:367-380`）：hi₄ = 3 + 1.5·2.43² + ε = 11.8574，减 2，下夹到 B⁴：Δ₄ ∈ (2 − ε, 13.8674)。
 - **终步**：Y = X_n + c，z = ⌊Y·2^s/B^o⌋，o = n + 1 − k（pack；copy 是 s = 0 时取 Y 的第 o..n 个 limb，同一个式子），
-  q = 2^s/B^o：z − f ∈ ((c − hi)q − 1, (c + ε)q]。路由 `rsqrt_rsp.S:65-89`，偏置 `674`（+2）、`1103`（48(%rsp)：178 或 3）、
+  q = 2^s/B^o：z − f ∈ ((c − hi)q − 1, (c + ε)q]。路由 `rsqrt_mid.S:65-89`，偏置 `674`（+2）、`1103`（48(%rsp)：178 或 3）、
   `1693`（+3）。研究表 `rs/joint/x512g_claude/source/rsp_table.txt`（生成器 `--table` 的输出，**[脚本]**）：
 
 | k | s | 末步 | hi | c | 出口 | z − f |
@@ -193,15 +193,15 @@ FP 部分在入口算一次（公开入口 `rsqrt.S:62-85`，驱动 `rsqrt_qv.S:
 | 10 | 1..63 | 4⇒10 | 5.0000 | 3 | pack o 1 | (−2, 1.5] |
 
   zf 的两端对 q 线性、q 随 s 增，生成器只在类的最小和最大 s 上求值（v4 的改动，`generate_fp_rsqrt_rsp.py` 文件头）。
-- **溢出**：pack 前测 Y 的最高 limb > 1（Y ≥ 2B^n），只在 s = 63 时写全 1（`rsqrt_rsp.S:1776-1795`）；此时 exact_n > 2B^n − c − ε，
+- **溢出**：pack 前测 Y 的最高 limb > 1（Y ≥ 2B^n），只在 s = 63 时写全 1（`rsqrt_mid.S:1776-1795`）；此时 exact_n > 2B^n − c − ε，
   f > 2^(T+1) − (c + ε)q 且 f ≤ 2^(T+1) = B^k，z = B^k − 1：z − f ∈ [−1, 0.5)（最大 cq = 1.5）。s ≤ 62 时 Y < 3B^n，pack 放得下。
   X_n ≥ R_m B^w ≥ B^n 给最高 limb 非零。
-- **种子**（`rsqrt_rsp.S:18-46`，PP = 1 走 copy，KK = ns + 1）：ns 7 = 4→7 + 2，d ∈ (−2 − ε, 1 + ε)；ns 8 = 4→8 二次、偏置 0，
+- **种子**（`rsqrt_mid.S:18-46`，PP = 1 走 copy，KK = ns + 1）：ns 7 = 4→7 + 2，d ∈ (−2 − ε, 1 + ε)；ns 8 = 4→8 二次、偏置 0，
   d ∈ (−ε, 291.46)。生成器对种子契约 v2 断言（`SEEDCV2`，`generate_fp_rsqrt_rsp.py` 中 `build_table` 之后）。
 - **[经验]**：DESIGN §5 的精确整数模型（`model_level.py`：10 种步形状 × 3,000 次，36 个路线类 × 3,000 次，都在解析区间内；
   4→8 观测 292.95 对当时的界 294.49）；asm 对模型逐 limb 的一致性由门禁和 gencheck 给出（研究门禁 `gate5f` 的 level / hand-off 类）。
 
-## 5. IFMA 一侧（k 11..512；`rsqrt_qv.S` + `rsqrt_engine.S`）
+## 5. IFMA 一侧（k 11..512；`rsqrt_ifma.S` + `rsqrt_chain.S`）
 
 （层的推导：P 先层 `rs/claude/ifma/IFMA.md` §1.3-1.4、`rs/claude/DESIGN.md` §1.3-1.5，它是 inv 的层（`docs/proofs/fp-inv.md` §2）
 换了三处；平方先层 `rs/joint/claude_ifma/r2/square/tools/model_sf.py` 文件头 "Math"；三次层 `rs/joint/cubic512/MODEL.md` §4；
@@ -211,13 +211,13 @@ Karatsuba 带 `rs/joint/karal1/MODEL.md` §2-3、`rs/joint/karal1/RESULTS.md` §
 
 ### 5.1 解码和格点
 
-n = ⌈(T + 1)/52⌉ = ⌊(T + 52)/52⌋（乘 1321528399 右移 36，T < 32768 上逐个核对，**[脚本]**；`rsqrt_qv.S:81-88`），
-sh = 52n − T ∈ [1, 52]，u = [sh ≥ 4]（`rsqrt_qv.S:86-94`）。D_h = ⌊t·β^(n+1)/2⌋：X 的位从 64nb − c − 52(n + 1) + 1 起，
-每 8 个数字一次字节读（出了 x 的字节读零，`.Lrc_dmask`），精确（`rsqrt_qv.S:106-113`、`152-190`）。T_D = 2D_h/β^(n+1)：
+n = ⌈(T + 1)/52⌉ = ⌊(T + 52)/52⌋（乘 1321528399 右移 36，T < 32768 上逐个核对，**[脚本]**；`rsqrt_ifma.S:81-88`），
+sh = 52n − T ∈ [1, 52]，u = [sh ≥ 4]（`rsqrt_ifma.S:86-94`）。D_h = ⌊t·β^(n+1)/2⌋：X 的位从 64nb − c − 52(n + 1) + 1 起，
+每 8 个数字一次字节读（出了 x 的字节读零，`.Lrc_dmask`），精确（`rsqrt_ifma.S:106-113`、`152-190`）。T_D = 2D_h/β^(n+1)：
 T_D ≤ t < T_D + 2β^−(n+1)。每层逼近 exact_m = β^m/√T_D；f·2^sh ∈ (exact_n − 8/β, exact_n]。
 
 表 `.Lrc_words`（n 13..631 × u，32 位：位 0..2 L，位 3 / 7 顶上 1 / 2 层三次，位 4 起每 4 位一个码（& 7），位 28..31 m0；
-`rsqrt_qv.S:464` 起）。层 lv[0] = n，二次 lv[i+1] = ⌊lv[i]/2⌋ + code，三次 lv[i+1] = ⌊lv[i]/3⌋ + 1 + code（`rsqrt_qv.S:118-139`、
+`rsqrt_ifma.S:464` 起）。层 lv[0] = n，二次 lv[i+1] = ⌊lv[i]/2⌋ + code，三次 lv[i+1] = ⌊lv[i]/3⌋ + 1 + code（`rsqrt_ifma.S:118-139`、
 `355-378`）。解码出来（**[脚本]**，本稿重算）：
 
 | k | 链 |
@@ -228,9 +228,9 @@ T_D ≤ t < T_D + 2β^−(n+1)。每层逼近 exact_m = β^m/√T_D；f·2^sh �
 
 Karatsuba 带用在 h ≥ 96 的三次层（`kl_plan.txt`：h 96..215，m0 96..192，深 2；h ≥ 190 深 3），即 k ≥ 231（深 3 从 k 451）；
 修正的 Karatsuba 在 h 148、152..215（`kl_cplan.txt`），即 k ≥ 352。没有"不带保护叠不带保护"的行。二次层的 NV 只有 1..7 和 9
-（其余 NV 的入口指向 `.Lre_nv_dead`，ud2，`rsqrt_engine.S:4390`、表 `4648-4660`）。
+（其余 NV 的入口指向 `.Lre_nv_dead`，ud2，`rsqrt_chain.S:4390`、表 `4648-4660`）。
 
-### 5.2 种子（`rsqrt_qv.S:97-117`、`191-266`）
+### 5.2 种子（`rsqrt_ifma.S:97-117`、`191-266`）
 
 m0 是字的位 28..31，ns = ⌊(52m0 + 64)/64⌋，sh0 = 64ns − 52m0，S = 2^sh0，B^ns = β^m0·S。出现的 (m0, ns, sh0)：(5, 5, 60)、
 (6, 5, 8)、(7, 6, 20)、(8, 7, 32)、(9, 8, 44)。驱动先算 R2 的 FP 部分（xmm1 经过调用保留），再调种子：A = 种子的 ns + 1 个 limb，
@@ -240,9 +240,9 @@ d = rB^ns − A。**种子契约 v2**（`rs/joint/shared/INTERFACE.md` 2026-10-1
 
 转换：X_m0 = ⌊A/S⌋ − 1（数字 0 减 1，X[n] = A[ns]）。ρ = rβ^m0，0 ≤ exact_m0 − ρ < η₀ = 8β^(m0−n−1)：
 Δ_m0 = (exact_m0 − ρ) + d/S + frac(A/S) + 1，frac ∈ [0, 1 − 1/S]。d > −S ⇒ Δ_m0 > 0；d < C ⇒
-Δ_m0 < 2 + (C − 1)/S + η₀ < 5.01（m0 6 最紧：2 + 770/256）。A[ns] = 0 或减 1 借位时调 fix（`rsqrt_qv.S:261-266`、`410-418`）：
+Δ_m0 < 2 + (C − 1)/S + η₀ < 5.01（m0 6 最紧：2 + 770/256）。A[ns] = 0 或减 1 借位时调 fix（`rsqrt_ifma.S:261-266`、`410-418`）：
 A[ns] = 2 时 A < 2B^ns + S，低 m0 个数字全零，减 1 必借位，fix 后 X = 2β^m0 − 1（最高数字 1）；A[ns] = 0 时夹到 β^m0 <
-exact_m0（T_D < 1）。引擎的前提（i < n − m0 时 X[i] = 0，X[n] = 1，X 在 n 之上为零）由驱动清零（`rsqrt_qv.S:140-151`）和
+exact_m0（T_D < 1）。引擎的前提（i < n − m0 时 X[i] = 0，X[n] = 1，X 在 n 之上为零）由驱动清零（`rsqrt_ifma.S:140-151`）和
 "m0 之上的通道读零 limb"给出。
 
 ### 5.3 二次层 h → nn（w = nn − h ≤ h，NV = ⌈(w + 3)/8⌉，e = 8NV − w − 1 ∈ [2, 9]）
@@ -261,7 +261,7 @@ exact_m0（T_D < 1）。引擎的前提（i < n − m0 时 X[i] = 0，X[n] = 1�
   Δ < 42.651。夹只把 X 抬到 β^nn ≤ exact，Δ 保持 > 0。**[脚本]** 全表最大：带保护 / 三次之后 5.0000，不带保护之后 42.6501，
   最负的层下端 −2.96·10⁻¹³。
 
-### 5.4 三次层 h → nn（nn > 2h，nn ≤ 3h − 1，h ≥ 16；`rsqrt_engine.S:2226-` 起的 `sbn4_fp_rsqrt_chain_cu`）
+### 5.4 三次层 h → nn（nn > 2h，nn ≤ 3h − 1，h ≥ 16；`rsqrt_chain.S:2226-` 起的 `sbn4_fp_rsqrt_chain_cu`）
 
 （`rs/joint/cubic512/MODEL.md` §2、§4，**[推导]**。）e = 1 − Y x² 算到 3h 个数字，理想 x' = x(1 + e/2 + 3e²/8)，
 exact − 理想 ≤ A1c = 2.5Δ_h³β^(nn−3h)/r²。S1 = X_h² 精确（平方先的 S 段），带 W = D_h × S（行 0..2h），G_full = β^(8NV) − 1 − W
@@ -269,10 +269,10 @@ exact − 理想 ≤ A1c = 2.5Δ_h³β^(nn−3h)/r²。S1 = X_h² 精确（平�
 ⌊3Q/2⌋ 丢 < 1；H = G + ⌊3Q/2⌋，e 以下通道清零：理想 − H_hi ∈ (−tiny, 1 + tiny)（lane-e 单位）；修正 X_h 的行 q ≤ h：x(理想 − H_hi)
 < 2(1 + tiny)，截断和 ⌊·/β^e⌋ < 1 + tiny。**层区间 (−2.1(h + 8NV)/β, 3 + A1c + (3R + h + 8)/β + 2β⁻²)**，和带保护的二次层同形；
 Δ < 42.66 时 A1c < 4.4·10⁻¹¹。三次层下面的二次链作为嵌套调用跑完（它的顶层在嵌套链里是"最后一层"，不减 2），然后
-`chain_cu` 在 X[n − h] 上减 2，借位就调 fix（`subq $2, (%r15,%rsi,8)`，`rsqrt_engine.S:2282-2286`）。表里
+`chain_cu` 在 X[n − h] 上减 2，借位就调 fix（`subq $2, (%r15,%rsi,8)`，`rsqrt_chain.S:2282-2286`）。表里
 "三次层下面至少两个二次层"**[脚本]**。是否三次由链本身决定（nn > 2h），和字的标志一致 **[脚本]**。
 
-### 5.5 Karatsuba 带（`rsqrt_engine.S:2853` `.Lre_kl_b`、`3364` `.Lre_kl_node`、`3100-3110` 叶、`3869` `.Lre_kl_c`）
+### 5.5 Karatsuba 带（`rsqrt_chain.S:2853` `.Lre_kl_b`、`3364` `.Lre_kl_node`、`3100-3110` 叶、`3869` `.Lre_kl_c`）
 
 三次层的带（行 0..2h × 通道 0..8NV − 1）和修正（行 q ≤ h）是完整矩形的中间积：阶梯丢的乘积都读 D_h 在 n 之上（为零）或 H
 在 8NV − 1 之上（为零）的位置，所以矩形用补零的操作数精确求值，就是阶梯的窗口整数（karal1/MODEL.md §2，**[推导]**）。节点
@@ -291,7 +291,7 @@ DS/2 + 1, h + 8)；全表最大 438 行（k 510，s 28，215 → 628），438·2
 Pbuf 717 个数字，G 352；三次部分 664 / 664 / 664 / 512）、各段读写范围（ilo ≥ −10，填充 16；Pbuf 写到 n + 7；X 更新最低 −9）、S 段窗口数 ≤ 332（平方先层至多 92，三次层至多 228）：ckbound
 **[脚本]**。
 
-### 5.7 输出（`rsqrt_qv.S:279-341`、`419-425`）
+### 5.7 输出（`rsqrt_ifma.S:279-341`、`419-425`）
 
 z = ⌊X_n/2^sh⌋：每 8 个 limb 两次读、三次双源置换；q = ⌊t/52⌋ 用 (t·1261) >> 16，t < 500 时精确（**[脚本]**）。
 
@@ -302,10 +302,10 @@ z = ⌊X_n/2^sh⌋：每 8 个 limb 两次读、三次双源置换；q = ⌊t/52
 链 [18, 9]），三次 2.5000（k 219 s 35）。
 
 - **溢出：** z ≥ B^k ⟺ X_n ≥ 2^(64k+sh)；s ≤ 62 时 X_n < 2β^n + 3.01 给 z < 2^(T+2) ≤ B^k。s = 63 且 X[n] ≥ 2 时写全 1
-  （`rsqrt_qv.S:279-282`、`419-425`）：exact_n > 2β^n − tiny，f > 2^(T+1) − tiny = B^k − tiny，z = B^k − 1，误差 < 1 + tiny。
+  （`rsqrt_ifma.S:279-282`、`419-425`）：exact_n > 2β^n − tiny，f > 2^(T+1) − tiny = B^k − tiny，z = B^k − 1，误差 < 1 + tiny。
   t = 1/4 精确（x = B^(e−1)，e 奇）就是这一种，误差 1。
 - **最高 limb 非零：** X_n ≥ β^n ⇒ z ≥ 2^T。
-- **fix**（`sbn4_fp_rsqrt_fix`，`rsqrt_qv.S:622-662`）：X[lo..n) 的有符号数字传进位 / 借位，X[n] ≤ 0 时 X = β^(n−lo)。只用来规范
+- **fix**（`sbn4_fp_rsqrt_fix`，`rsqrt_ifma.S:622-662`）：X[lo..n) 的有符号数字传进位 / 借位，X[n] ≤ 0 时 X = β^(n−lo)。只用来规范
   数字或把 X 抬到 β^m ≤ exact，不改上面的任何界。
 
 ## 6. 栈
@@ -314,14 +314,14 @@ z = ⌊X_n/2^sh⌋：每 8 个 limb 两次读、三次双源置换；q = ⌊t/52
 
 | 路线 | 帧 |
 |---|---|
-| k ≤ 2 | 没有帧，红区：k 1 s ≤ 46 16 B，其余 40 B（`rsqrt.S:403-404`、`445-448`、`556-559`） |
-| k 3..6（不含 k 6 s ≥ 61） | 6 次压栈 + `subq $2040` = 2,088 B（`rsqrt.S:91-98`）；前缀步是跳过去的，不加帧 |
-| k 6 s ≥ 61，k 7..10 | 6 次压栈 + `subq $344` = 392 B（`rsqrt_rsp.S:49-55`） |
-| k 11..512 驱动 | 6 次压栈 + `andq $-64`（a ∈ {8, 24, 40, 56}，因 E − 48 ≡ 8 mod 16）+ `subq $20288`（`rsqrt_qv.S:67-75`） |
+| k ≤ 2 | 没有帧，红区：k 1 s ≤ 46 16 B，其余 40 B（`rsqrt_entry.S:403-404`、`445-448`、`556-559`） |
+| k 3..6（不含 k 6 s ≥ 61） | 6 次压栈 + `subq $2040` = 2,088 B（`rsqrt_entry.S:91-98`）；前缀步是跳过去的，不加帧 |
+| k 6 s ≥ 61，k 7..10 | 6 次压栈 + `subq $344` = 392 B（`rsqrt_mid.S:49-55`） |
+| k 11..512 驱动 | 6 次压栈 + `andq $-64`（a ∈ {8, 24, 40, 56}，因 E − 48 ≡ 8 mod 16）+ `subq $20288`（`rsqrt_ifma.S:67-75`） |
 | 种子（在链之前） | 调用 8 + ns 5/6 的梯子帧 2,088，或 ns 7/8 的 rsp 帧 392 |
-| 链 `sbn4_fp_rsqrt_chain` / `_cu` | `subq $16` + 调用 8 + 6 次压栈 + 对齐（驱动帧 64 对齐，所以总是 56）+ `subq $2048`：在驱动帧下 2,176 B（`rsqrt_qv.S:275-278`，`rsqrt_engine.S:126-135`、`2233-2241`）；三次入口的嵌套二次链再加 2,176 B（`2272-2276`） |
-| 冷的精确遍 `.Lre_xs` | 调用 8 + `subq $704` + 调用 8 + `canon_mem` 两次压栈 = 引擎帧下 736 B（`rsqrt_engine.S:4356-4387`，`qv_kit.S:1513`） |
-| 平方先 S 段（NV 9 层；三次层的 S1 和 G×G） | `subq $21248`（332 个 64 B 窗口，`rsqrt_engine.S:1869`） |
+| 链 `sbn4_fp_rsqrt_chain` / `_cu` | `subq $16` + 调用 8 + 6 次压栈 + 对齐（驱动帧 64 对齐，所以总是 56）+ `subq $2048`：在驱动帧下 2,176 B（`rsqrt_ifma.S:275-278`，`rsqrt_chain.S:126-135`、`2233-2241`）；三次入口的嵌套二次链再加 2,176 B（`2272-2276`） |
+| 冷的精确遍 `.Lre_xs` | 调用 8 + `subq $704` + 调用 8 + `canon_mem` 两次压栈 = 引擎帧下 736 B（`rsqrt_chain.S:4356-4387`，`ifma_kit.S:1513`） |
+| 平方先 S 段（NV 9 层；三次层的 S1 和 G×G） | `subq $21248`（332 个 64 B 窗口，`rsqrt_chain.S:1869`） |
 | 三次层 | F 区 `subq $3840`（`2353`、`2614`、`2891`、`3907`） |
 | Karatsuba 带 / 修正 | 拷贝 `subq $15232`（`2893`、`4050`）；节点 `subq 72m + 568`（可变：m 是节点半宽，`3364-3368`），每层加调用 8；叶 `subq $128`（`3100-3110`）+ 调用 8 + 段调用 8 |
 

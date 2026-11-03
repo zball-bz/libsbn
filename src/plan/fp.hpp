@@ -7,7 +7,7 @@
 // a plan holds this level's decision only (the products are planned again at execution by the same rules); execution
 // never fails. Callers use api/fp.hpp.
 #pragma once
-#include "fp/kernel.hpp"
+#include "core/fp/kernel.hpp"
 #include "plan/mulmid.hpp"
 
 namespace sbn4::plan {

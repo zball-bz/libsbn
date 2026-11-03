@@ -9,7 +9,7 @@
 // them: |z - value| < 2^leps (fp/kernel.hpp's contract). Decimal digits: the value's enclosure on a binary grid
 // formatted ENCLOSED (plan/radix.hpp): only digits every value in it shares are returned (the guard separation).
 #pragma once
-#include "fp/kernel.hpp"
+#include "core/fp/kernel.hpp"
 #include "plan/fp.hpp"
 #include "plan/radix.hpp"
 #include "series/plan.hpp"

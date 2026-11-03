@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: LGPL-3.0-or-later
    fp kernel add / sub, x86-64 (Zen 5, AVX-512). Ported from libsbn v3-u52 src/fp/x86_64/addsub.S (616a225,
    2026-10-17): symbol prefix only. The algorithm and its region names (R1 / R2 / R3) are derived in
-   docs/proofs/fp-addsub.md; the contract is src/fp/kernel.hpp's (contract 04).
+   docs/proofs/fp-addsub.md; the contract is src/core/fp/kernel.hpp's (contract 04).
 
    fxr sbn4_fp_add(limb *z, const fx *a, const fx *b, int64_t leps)    rdi z, rsi a, rdx b, rcx leps
    fxr sbn4_fp_sub(limb *z, const fx *a, const fx *b, int64_t leps)    result: rax e, rdx ns

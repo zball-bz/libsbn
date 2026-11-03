@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LGPL-3.0-or-later
 # Ported from libsbn v3-u52 (tools/generate_fp_div.py, 1a431a5; docs/design/fp-port.md): the v4 symbol names (sbn4_fp_*, sbn4_*) only.
-"""Generate src/fp/x86_64/div.S: the fp kernel division and reciprocal (contract: src/fp/kernel.hpp).
+"""Generate src/core/fp/avx512/gen/div_entry.S: the fp kernel division and reciprocal (contract: src/core/fp/kernel.hpp).
 
   fxr sbn4_fp_div(limb *z, const fx *a, const fx *b, int64_t leps)   rdi z, rsi a, rdx b, rcx leps
   fxr sbn4_fp_inv_base(limb *z, const fx *b, int64_t leps)           rdi z, rsi b, rdx leps (hidden: the reciprocal
-      sbn4_fp_inv, src/fp/x86_64/inv.S, hands over k <= 3, k = 4 at ld > 60 and k > 512; precondition k <= 512)
+      sbn4_fp_inv, src/core/fp/avx512/gen/inv_entry.S, hands over k <= 3, k = 4 at ld > 60 and k > 512; precondition k <= 512)
   result: rax e, rdx ns
 
 The research prototype's scalar division (experiments/results/fp_roots_2026-10-09/src/gen_fpdiv_s.py, 2026-10-10 .. 11)
@@ -16,7 +16,7 @@ division (divsw.hpp there, Bounds (1)-(6)).
 
 Shape. e_top = ea - eb + 1 (the quotient a / b is below B^e_top), k = e_top - floor((leps - 2) / 64) quotient limbs at
 grid L(2) (k <= 0: zero; precondition k <= 512). The division from k = KMIN = 22 is sbn4_fp_div_km
-(src/fp/x86_64/div_km.cpp: Karp-Markstein on the reciprocal's IFMA levels, the operands' whole arrays; its header has the
+(src/core/fp/avx512/div_km.cpp: Karp-Markstein on the reciprocal's IFMA levels, the operands' whole arrays; its header has the
 derivation); below, and for the reciprocal entry (an = 0, k <= NMAX), the cores here. The top k + 1 limbs of a and of b (zero below an operand that is
 shorter) are shifted left together by ld = lzcnt(b's top limb) (k <= 5: in registers by mulx with 2^ld; k <= NMAX: a
 VPSHLDVQ funnel into the frame):
@@ -44,7 +44,7 @@ inverse's). k = 3..5 and 6..NMAX: the division's cores on this X (registers, dir
 """
 import sys
 
-OUT = 'src/fp/x86_64/div.S'
+OUT = 'src/core/fp/avx512/gen/div_entry.S'
 NMAX = 34                         # the scalar cores' largest n (the prototype's measured cut 34 / 35)
 KMAX = 512                        # the precondition's largest k (Karp-Markstein's range)
 KMIN = 22                         # the division's k from which Karp-Markstein (div_km.cpp) beats the register-window cores
@@ -988,7 +988,7 @@ def entries():
     e('\tjmp\t.Lleps')
     e('\t.size\tSYM(div), .-SYM(div)')
     e('')
-    e('\t.globl\tSYM(inv_base)')                  # the reciprocal's base path: sbn4_fp_inv (inv.S) hands over
+    e('\t.globl\tSYM(inv_base)')                  # the reciprocal's base path: sbn4_fp_inv (inv_entry.S) hands over
     e('\t.hidden\tSYM(inv_base)')                 # k <= 3, k = 4 at ld > 60 and k > 256
     e('\t.type\tSYM(inv_base), @function')
     e('\t.p2align\t5')

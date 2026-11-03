@@ -1,7 +1,7 @@
 # fp mul / sqr：误差界和精确条件
 
 内核：`src/fp/x86_64/mul.S`（`tools/generate_fp_mul.py`，从 libsbn v3-u52 移植，表扩到 k = 512）、`src/fp/mul_glue.cpp`；
-高半乘积：`sbn4::core::mulhigh` 的各个内核（`docs/proofs/mulhigh.md`）；契约：`src/fp/kernel.hpp`、契约 04。
+高半乘积：`sbn4::core::mulhigh` 的各个内核（`docs/proofs/mulhigh.md`）；契约：`src/core/fp/kernel.hpp`、契约 04。
 
 ## 记号
 

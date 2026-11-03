@@ -54,7 +54,7 @@ inv/rsqrt/fdiv/fsqrt implementation. However, we need to extend the range to FFT
 的 137 KB 下限，pthread_create 失败；给够了栈，tsan 的插桩帧又超过本机的界），改成和 asan 一样不量（b6a9dbc6）。tsan 下
 `ntt48_gate` 用了 9.4 s（预算 5 s，结果通过）：fp 没碰 NTT48，是 mulmid 合并带进来的，记在这里，没改。合并提交 60669d19
 （`git diff fp main` 为空）；★ 按 §6.1 移了（`~/.local/share/bh/methods.json`）。
-5. 顺带（不阻塞合并，进 fp-large 的第一个提交）：生成器的研究选项（引擎生成器 38 / 54 个）删掉；`rsqrt_engine.S`
+5. 顺带（不阻塞合并，进 fp-large 的第一个提交）：生成器的研究选项（引擎生成器 38 / 54 个）删掉；`rsqrt_chain.S`
    过时的文件头；契约 04 写上 MXCSR 前提（§6.2）。
 
 ## 4. 实现（每步：门禁 → 计时 → 提交；每步一个 bh 版本）
