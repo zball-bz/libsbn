@@ -542,6 +542,14 @@
    ]
   },
   {
+   "name": "factor_gate",
+   "sources": [
+    {
+     "path": "tests/gate/factor_gate.cpp"
+    }
+   ]
+  },
+  {
    "name": "polysieve_gate",
    "sources": [
     {
