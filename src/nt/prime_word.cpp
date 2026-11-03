@@ -9,10 +9,6 @@ namespace {
 constexpr uint32_t first_primes[16] = {2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53};
 constexpr uint64_t odd_product = 16294579238595022365ull;   // 3 * 5 * ... * 53, below 2^64
 
-unsigned ctz128(u128 x) noexcept {
-    return uint64_t(x) ? unsigned(__builtin_ctzll(uint64_t(x))) : 64 + unsigned(__builtin_ctzll(uint64_t(x >> 64)));
-}
-
 // r = n mod 3 * 5 * ... * 53 has a factor in common with that product (constant divisors: multiplications)
 bool odd_factor_to_53(uint64_t r) noexcept {
     return r % 3 == 0 || r % 5 == 0 || r % 7 == 0 || r % 11 == 0 || r % 13 == 0 || r % 17 == 0 || r % 19 == 0 ||

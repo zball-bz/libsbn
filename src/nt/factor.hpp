@@ -40,4 +40,23 @@ enum class words_rest : uint8_t { automatic, pairs, scalar };
 void is_prime_words(const u128 *n, size_t count, uint8_t *prime, proof *how = nullptr,
                     words_rest rest = words_rest::automatic) noexcept;
 
+// One prime of a factorization: p^e, how p is known to be prime
+struct word_factor {
+    u128 p;
+    uint32_t e;
+    proof how;
+};
+// distinct primes of n < 2^104: at most 22 (the first 23 primes multiply to more)
+inline constexpr unsigned word_factor_max = 22;
+
+// The factorization of n (1 <= n < 2^104) into out[0 .. returned), ascending primes with exponents; n = 1: none;
+// n = 0: none; n >= 2^104: one entry {n, 1, composite_unfactored}. Trial division to 1021, then is_prime_word,
+// perfect powers, Pollard-Brent rho for small parts and ECM (8 curves to a vector, Suyama's parametrization, stage 1 by
+// the Montgomery ladder, stage 2 baby step giant step with D = 60) for the rest; a part ECM leaves after its effort
+// enters as composite_unfactored (not expected below 2^104).
+unsigned factor_word(u128 n, word_factor *out) noexcept;
+
+// factor_word for n[0 .. count): word i's entries at out[word_factor_max i ..), their count in counts[i]
+void factor_words(const u128 *n, size_t count, word_factor *out, unsigned *counts) noexcept;
+
 }  // namespace sbn4::nt

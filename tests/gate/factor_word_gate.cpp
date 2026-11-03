@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Factorization of words below 2^104 (nt/factor.hpp; docs/design/factor.md 4, 5): every result checked on its own:
+// the entries' product is n (no overflow), the primes ascend and differ, each is prime by an independent reference
+// (Horner products modulo n: deterministic Miller-Rabin to 13 bases below psi_13, Baillie-PSW above), the proof
+// value matches (proven below psi_13, probable above, never composite_unfactored). Inputs: every n to 20000; random n
+// of every bit length to 104; balanced semiprimes of every size (rho below 2^40, every ECM class above); prime powers
+// (squares, cubes, fifth and seventh powers of primes above 1031, p^2 q); products of three and four primes of
+// similar size; smooth numbers times a large prime; Chernick Carmichael numbers; 2^k; random primes; n = 0 and
+// n >= 2^104; factor_words = factor_word on arrays.
+#include "nt/factor.hpp"
+#include "support/gate.hpp"
+#include <vector>
+
+using namespace sbn4::nt;
+using u128 = unsigned __int128;
+
+namespace {
+
+u128 ref_mul(u128 a, u128 b, u128 n) {
+    if (n >> 64 == 0) return u128(uint64_t(a)) * uint64_t(b) % n;
+    u128 r = 0;
+    for (int i = 4; i >= 0; --i) r = ((r << 23) + a * ((b >> (23 * i)) & ((1u << 23) - 1))) % n;
+    return r;
+}
+u128 ref_pow(u128 a, u128 e, u128 n) {
+    u128 r = 1 % n;
+    for (a %= n; e; e >>= 1, a = ref_mul(a, a, n))
+        if (e & 1) r = ref_mul(r, a, n);
+    return r;
+}
+bool ref_sprp(u128 n, u128 a) {
+    u128 d = n - 1;
+    unsigned s = 0;
+    while (!(d & 1)) d >>= 1, ++s;
+    u128 x = ref_pow(a, d, n);
+    if (x == 1 || x == n - 1) return true;
+    for (unsigned i = 1; i < s; ++i)
+        if ((x = ref_mul(x, x, n)) == n - 1) return true;
+    return false;
+}
+int ref_jacobi(u128 a, u128 n) {
+    a %= n;
+    int t = 1;
+    while (a != 0) {
+        while (!(a & 1)) {
+            a >>= 1;
+            const unsigned r = unsigned(n % 8);
+            if (r == 3 || r == 5) t = -t;
+        }
+        const u128 tmp = a;
+        a = n, n = tmp;
+        if (a % 4 == 3 && n % 4 == 3) t = -t;
+        a %= n;
+    }
+    return n == 1 ? t : 0;
+}
+bool ref_lucas(u128 n) {   // extra strong, U and V by doubling
+    uint64_t q = uint64_t(__builtin_sqrt(double(n)));
+    while (u128(q) * q > n) --q;
+    while (u128(q + 1) * (q + 1) <= n) ++q;
+    if (u128(q) * q == n) return false;
+    uint32_t P = 3;
+    for (;; ++P) {
+        const int j = ref_jacobi(u128(P) * P - 4, n);
+        if (j == -1) break;
+        if (j == 0) return false;
+    }
+    const u128 D = (u128(P) * P - 4) % n, inv2 = (n + 1) / 2;
+    u128 d = n + 1;
+    unsigned s = 0;
+    while (!(d & 1)) d >>= 1, ++s;
+    u128 U = 0, V = 2;
+    for (int i = 127; i >= 0; --i) {
+        if (!(d >> i)) continue;
+        const u128 U2 = ref_mul(U, V, n), V2 = (ref_mul(V, V, n) + n - 2) % n;
+        U = U2, V = V2;
+        if (d >> i & 1) {
+            const u128 Un = ref_mul((ref_mul(P % n, U, n) + V) % n, inv2, n);
+            const u128 Vn = ref_mul((ref_mul(D, U, n) + ref_mul(P % n, V, n)) % n, inv2, n);
+            U = Un, V = Vn;
+        }
+    }
+    if (U == 0 && (V == 2 || V == n - 2)) return true;
+    for (unsigned r = 0; r + 1 < s; ++r) {
+        if (V == 0) return true;
+        V = (ref_mul(V, V, n) + n - 2) % n;
+    }
+    return false;
+}
+bool ref_prime(u128 n) {
+    if (n < 2) return false;
+    for (u128 p = 2; p <= 53; ++p)
+        if (n % p == 0) return n == p;
+    if (n < 59 * 59) return true;
+    if (n < psi_13) {
+        for (u128 a : {2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41})
+            if (!ref_sprp(n, a)) return false;
+        return true;
+    }
+    return ref_sprp(n, 2) && ref_lucas(n);
+}
+
+u128 rnd_bits(gate::rng &g, unsigned b) {   // exactly b bits
+    const u128 x = (u128(g()) << 64) | g();
+    return b >= 128 ? x : (x & ((u128(1) << (b - 1)) - 1)) | (u128(1) << (b - 1));
+}
+u128 rnd_prime(gate::rng &g, unsigned b) {
+    if (b < 2) b = 2;
+    for (;;) {
+        const u128 x = b == 2 ? 2 + g.below(2) : rnd_bits(g, b) | 1;
+        if (ref_prime(x)) return x;
+    }
+}
+
+unsigned checked = 0;
+bool check(u128 n) {
+    word_factor f[word_factor_max + 1];
+    const unsigned k = factor_word(n, f);
+    ++checked;
+    if (n == 0) return k == 0;
+    if (n >> 104) return k == 1 && f[0].p == n && f[0].e == 1 && f[0].how == proof::composite_unfactored;
+    if (k > word_factor_max) return false;
+    u128 prod = 1;
+    for (unsigned i = 0; i < k; ++i) {
+        if (i && f[i - 1].p >= f[i].p) return false;
+        if (f[i].e == 0 || !ref_prime(f[i].p)) return false;
+        if (f[i].how != (f[i].p < psi_13 ? proof::proven : proof::probable)) return false;
+        for (uint32_t e = 0; e < f[i].e; ++e) {
+            if (prod > n / f[i].p) return false;
+            prod *= f[i].p;
+        }
+    }
+    return prod == n;
+}
+
+}  // namespace
+
+int main() {
+    const double t0 = gate::seconds();
+    gate::rng g(0xfac7'0004);
+    bool ok = true;
+    // every n to 20000, n = 0, the domain's edge
+    for (u128 n = 0; n <= 20000; ++n) ok = ok && check(n);
+    ok = ok && check(u128(1) << 104) && check(~u128(0)) && check((u128(1) << 104) - 1) && check(u128(1) << 103);
+    CHECK(ok);
+    // random n of every bit length
+    ok = true;
+    for (unsigned b = 2; b <= 104; ++b)
+        for (int i = 0; i < 6; ++i) ok = ok && check(rnd_bits(g, b));
+    CHECK(ok);
+    // balanced semiprimes
+    ok = true;
+    for (unsigned b = 22; b <= 104; b += 2) {
+        const int reps = b <= 64 ? 6 : b <= 88 ? 3 : 2;
+        for (int i = 0; i < reps; ++i) ok = ok && check(rnd_prime(g, b / 2) * rnd_prime(g, b - b / 2));
+    }
+    CHECK(ok);
+    // prime powers, p^2 q, products of three and four primes, smooth times a prime, Carmichael numbers, 2^k, primes
+    ok = true;
+    for (int i = 0; i < 20; ++i) {
+        const u128 p = rnd_prime(g, 11 + unsigned(g.below(42)));
+        for (unsigned k : {2u, 3u, 5u, 7u}) {
+            u128 x = 1;
+            bool fits = true;
+            for (unsigned j = 0; j < k && fits; ++j) fits = x <= (u128(1) << 104) / p, x *= p;
+            if (fits && !(x >> 104)) ok = ok && check(x);
+        }
+        const u128 q = rnd_prime(g, 11 + unsigned(g.below(30)));
+        if (!((p * p) >> 104) && p * p <= ((u128(1) << 104) - 1) / q) ok = ok && check(p * p * q);
+    }
+    for (int i = 0; i < 6; ++i) {
+        ok = ok && check(rnd_prime(g, 34) * rnd_prime(g, 34) * rnd_prime(g, 34));
+        ok = ok && check(rnd_prime(g, 26) * rnd_prime(g, 26) * rnd_prime(g, 26) * rnd_prime(g, 25));
+        u128 smooth = 1;
+        while (smooth < (u128(1) << 40)) smooth *= 2 + g.below(1000);
+        ok = ok && check(smooth * rnd_prime(g, 50));
+    }
+    unsigned car = 0;
+    for (int i = 0; i < 200000 && car < 10; ++i) {
+        const u128 k = u128(g() >> (64 - 10 - g.below(20))) + 1;
+        const u128 a = 6 * k + 1, b = 12 * k + 1, c = 18 * k + 1, n = a * b * c;
+        if (n >> 104 || !ref_prime(a) || !ref_prime(b) || !ref_prime(c)) continue;
+        ++car, ok = ok && check(n);
+    }
+    for (unsigned k = 1; k < 104; ++k) ok = ok && check(u128(1) << k);
+    for (unsigned b = 60; b <= 104; b += 4) ok = ok && check(rnd_prime(g, b));
+    CHECK(ok && car == 10);
+    // factor_words = factor_word
+    ok = true;
+    {
+        std::vector<u128> v(37);
+        for (auto &x : v) x = g.below(3) ? rnd_bits(g, 1 + unsigned(g.below(80))) : rnd_prime(g, 30) * rnd_prime(g, 30);
+        std::vector<word_factor> out(v.size() * word_factor_max);
+        std::vector<unsigned> counts(v.size());
+        factor_words(v.data(), v.size(), out.data(), counts.data());
+        for (size_t i = 0; i < v.size(); ++i) {
+            word_factor f[word_factor_max];
+            const unsigned k = factor_word(v[i], f);
+            ok = ok && counts[i] == k;
+            for (unsigned j = 0; j < k && ok; ++j)
+                ok = out[word_factor_max * i + j].p == f[j].p && out[word_factor_max * i + j].e == f[j].e &&
+                     out[word_factor_max * i + j].how == f[j].how;
+        }
+    }
+    CHECK(ok);
+    std::printf("factor_word_gate: %u factorizations (every n to 20000, random, semiprimes 22..104 bits, prime powers, "
+                "three and four primes, smooth, Carmichael, 2^k, primes), factor_words; %.2f s\n",
+                checked, gate::seconds() - t0);
+    return gate::finish("factor_word_gate");
+}

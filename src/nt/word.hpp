@@ -183,6 +183,28 @@ constexpr int jacobi(uint64_t a, u128 n) noexcept {
     return a == 1 ? t : t * jacobi(uint64_t(n % a), a);
 }
 
+// trailing zeros of x > 0
+constexpr unsigned ctz128(u128 x) noexcept {
+    return uint64_t(x) ? unsigned(__builtin_ctzll(uint64_t(x))) : 64 + unsigned(__builtin_ctzll(uint64_t(x >> 64)));
+}
+
+// gcd(a, b) (binary: Stein)
+constexpr u128 gcd(u128 a, u128 b) noexcept {
+    if (!a) return b;
+    if (!b) return a;
+    const unsigned z = ctz128(a | b);
+    a >>= ctz128(a);
+    do {
+        b >>= ctz128(b);
+        if (a > b) {
+            const u128 t = a;
+            a = b, b = t;
+        }
+        b -= a;
+    } while (b);
+    return a << z;
+}
+
 // floor(sqrt(n)) for n < 2^104 (the double's root is within one of it)
 inline uint64_t isqrt(u128 n) noexcept {
     uint64_t r = uint64_t(__builtin_sqrt(double(n)));
