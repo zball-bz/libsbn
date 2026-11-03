@@ -5,9 +5,9 @@
 #include "nt/gen/sieve_wheel.hpp"
 #include "nt/buckets.hpp"
 #include "nt/word.hpp"
+#include "nt/backend.hpp"
 #include <algorithm>
 #include <cstring>
-#include <immintrin.h>
 
 namespace sbn4::nt {
 namespace {
@@ -142,29 +142,14 @@ geometry layout(uint64_t sqrt_b, uint64_t span) noexcept {
 // own pre-sieve rewrites, or the array's slack), the numbers from low + 7 (low a multiple of 30): the AND of the pattern
 // tables, 64 bytes at a time from each table's offset (every table holds its period plus 64 bytes, every period is
 // above 64: one wrap per step), in two passes of half the tables (their offsets stay in registers).
-template <unsigned K0, unsigned K1>
-[[gnu::always_inline]] inline void presieve_pass(uint8_t *sieve, size_t blocks, const uint32_t *off0) noexcept {
-    uint32_t off[K1 - K0];
-    for (unsigned k = 0; k < K1 - K0; ++k) off[k] = off0[K0 + k];
-    for (size_t b = 0; b < blocks; ++b) {
-        __m512i v = K0 == 0 ? _mm512_set1_epi8(-1) : _mm512_load_si512(sieve + 64 * b);
-#pragma clang loop unroll(full)
-        for (unsigned k = 0; k < K1 - K0; ++k) {
-            v = _mm512_and_si512(v, _mm512_loadu_si512(presieve_table[K0 + k] + off[k]));
-            const uint32_t next = off[k] + 64, period = presieve_period[K0 + k];
-            off[k] = next >= period ? next - period : next;
-        }
-        _mm512_store_si512(sieve + 64 * b, v);
-    }
-}
 void presieve(uint8_t *sieve, size_t n, uint64_t low) noexcept {
     const uint64_t at = low / 30;
     uint32_t off[presieve_tables];
     for (unsigned k = 0; k < presieve_tables; ++k) off[k] = uint32_t(at % presieve_period[k]);
     const size_t blocks = (n + 63) / 64;
     constexpr unsigned half = presieve_tables / 2;
-    presieve_pass<0, half>(sieve, blocks, off);
-    presieve_pass<half, presieve_tables>(sieve, blocks, off);
+    kernel::presieve_pass<0, half>(sieve, blocks, off);
+    kernel::presieve_pass<half, presieve_tables>(sieve, blocks, off);
 }
 
 // One segmented sieve: [low, stop) in segments of g.bytes bytes (low a multiple of 30).
@@ -283,7 +268,7 @@ struct source {
     // widened 16 at a time (stores past the count land in the slack).
     uint64_t fill(uint32_t *buf, uint64_t cap) noexcept {
         uint64_t n = 0;
-        const __m512i offsets = _mm512_loadu_si512(word_offset.v);
+        const kernel::bit_offsets offsets(word_offset.v);
         while (!done && n < cap) {
             if (word == nwords) {
                 e.advance();
@@ -292,15 +277,7 @@ struct source {
             }
             uint64_t x;
             std::memcpy(&x, e.sieve + 8 * word, 8);
-            const __m512i picked = _mm512_maskz_compress_epi8(x, offsets);
-            const __m512i vb = _mm512_set1_epi32(int32_t(uint32_t(e.low + 240 * word)));   // exact below 2^32
-            const unsigned c = unsigned(__builtin_popcountll(x));
-            alignas(64) uint8_t lane[64];
-            _mm512_store_si512(lane, picked);
-            for (unsigned k = 0; k < c; k += 16)
-                _mm512_storeu_si512(buf + n + k, _mm512_add_epi32(_mm512_cvtepu8_epi32(_mm_load_si128(
-                                                                       reinterpret_cast<const __m128i *>(lane + k))), vb));
-            n += c;
+            n += offsets.put32(x, [&] { return uint32_t(e.low + 240 * word); }, buf + n);   // (exact below 2^32)
             ++word;
         }
         return n;
@@ -316,12 +293,7 @@ uint64_t count_bits(uint8_t *sieve, uint64_t n, uint64_t low, uint64_t from, uin
     for (uint64_t i = n >= 2 ? n - 2 : 0; i < n; ++i)
         for (unsigned b = 0; b < 8; ++b)
             if (low + 30 * i + wheel_offset[b] >= to) sieve[i] &= uint8_t(~(1u << b));
-    // 64 bytes at a time (VPOPCNTDQ), the tail's bytes masked in
-    __m512i acc = _mm512_setzero_si512();
-    uint64_t i = 0;
-    for (; i + 64 <= n; i += 64) acc = _mm512_add_epi64(acc, _mm512_popcnt_epi64(_mm512_loadu_si512(sieve + i)));
-    if (i < n) acc = _mm512_add_epi64(acc, _mm512_popcnt_epi64(_mm512_maskz_loadu_epi8(~0ull >> (64 - (n - i)), sieve + i)));
-    return uint64_t(_mm512_reduce_add_epi64(acc));
+    return kernel::popcount_bytes(sieve, n);
 }
 
 // One rank: [from, to) with to <= b of the plan (the sieving primes up to isqrt(to - 1)).
@@ -404,25 +376,14 @@ uint64_t sieve_range(const prime_sieve_plan &p, uint8_t *mem, uint64_t from, uin
             count_bits(E.sieve, n, E.low, from, to);
             for (uint64_t i = n; i % 8; ++i) E.sieve[i] = 0;
             const uint64_t words = ceil_div(n, 8);
-            const __m512i offsets = _mm512_loadu_si512(word_offset.v);
+            const kernel::bit_offsets offsets(word_offset.v);
             for (uint64_t w = 0; w < words; ++w) {
                 uint64_t x;
                 std::memcpy(&x, E.sieve + 8 * w, 8);
                 const uint64_t base = E.low + 240 * w;
-                if (written + 64 <= cap) {
-                    // the set bits' offsets compressed to the front (VBMI2), 8 at a time widened and added to the base
-                    // (stores past the count land in the room the next word overwrites)
-                    const __m512i picked = _mm512_maskz_compress_epi8(x, offsets);
-                    const unsigned c = unsigned(__builtin_popcountll(x));
-                    const __m512i vb = _mm512_set1_epi64(int64_t(base));
-                    alignas(64) uint8_t lane[64];
-                    _mm512_store_si512(lane, picked);
-                    for (unsigned k = 0; k < c; k += 8) {
-                        const __m512i v = _mm512_cvtepu8_epi64(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(lane + k)));
-                        _mm512_storeu_si512(out + written + k, _mm512_add_epi64(v, vb));
-                    }
-                    written += c;
-                } else
+                if (written + 64 <= cap)   // (stores past the count land in the room the next word overwrites)
+                    written += offsets.put64(x, base, out + written);
+                else
                     for (; x; x &= x - 1, ++written)
                         if (written < cap) out[written] = base + word_offset[__builtin_ctzll(x)];
             }

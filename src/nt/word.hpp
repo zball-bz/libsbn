@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// Word arithmetic for the sieves (docs/design/sieve.md section 3): the 2-adic inverse and exact division by it
+// Number theory on words (docs/design/layout.md 4.1; the sieves' arithmetic, docs/design/sieve.md section 3): the 2-adic inverse and exact division by it
 // (Granlund and Montgomery), divisibility by one multiplication more; residues modulo a word modulus: products,
 // powers, inverses, square roots (Tonelli and Shanks); the distinct roots of a small integer polynomial modulo a prime
 // (Cantor and Zassenhaus).
