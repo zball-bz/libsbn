@@ -302,6 +302,23 @@ void add_into(hctx &c, value &r, value &y) noexcept {
     const limb carry = core::add_n(r.p, r.p, y.p, y.n);
     if (carry && core::add_1(r.p + y.n, r.n - y.n, carry)) r.p[r.n++] = 1;
 }
+// r += y aligned by the exponents, y read only: where y's exponent is the larger, y enters r at its offset (r's limbs
+// above r.n zeroed first), else r is shifted up in place first. Rooms bound the full integers and every exponent is
+// >= 0, so r's room (a bound of the sum) holds either: no temporary carries U_L's power of two as limbs.
+void addshift_into(value &r, const limb *y, uint64_t yn, uint64_t s) noexcept;
+void add_at(hctx &c, value &r, const value &y) noexcept {
+    if (!c.e || !y.n) return;
+    if (!r.n) {
+        std::memcpy(r.p, y.p, y.n * 8);
+        r.n = y.n, r.e2 = y.e2;
+        return;
+    }
+    if (r.e2 > y.e2) {
+        shift_up(r, uint64_t(r.e2 - y.e2));
+        r.e2 = y.e2;
+    }
+    addshift_into(r, y.p, y.n, uint64_t(y.e2 - r.e2));
+}
 // the top `w` limbs of v (w 0: all)
 void keep_top(value &v, uint64_t w) noexcept {
     if (w && v.n > w) cut_below(v, v.e2 + int64_t(64 * (v.n - w)));
@@ -379,19 +396,29 @@ value &upow_of(const hctx &c, unsigned d, uint64_t len, uint64_t &room) noexcept
 //   T' = T k^2 + U n^2,  C' = C k + D,  E' = E k^3 + U n^2 C',  D' = D k,  U' = U n^2,
 // with U n^2 = odd^(2 (len + 1)) 2^(2m (len + 1)): plain integers, the powers of two added where they fall ----
 void addshift_into(value &r, const limb *y, uint64_t yn, uint64_t s) noexcept {   // r += y 2^s (plain integers)
+    if (!yn) return;
     const uint64_t q = s / 64, b = s % 64, top = q + yn + 1;
     if (r.n < top) {
         std::memset(r.p + r.n, 0, (top - r.n) * 8);
         r.n = top;
     }
-    limb prev = 0;
-    unsigned char cy = 0;
-    for (uint64_t i = 0; i <= yn; ++i) {
-        const limb cur = i < yn ? y[i] : 0;
-        cy = machine::addc(cy, r.p[q + i], b ? (cur << b | prev >> (64 - b)) : cur, r.p[q + i]);
-        prev = cur;
+    limb cy = 0, hi = 0;
+    if (!b) cy = core::add_n(r.p + q, r.p + q, y, yn);
+    else {   // y's chunks shifted into a buffer (no carried dependency: vectorized), each added with the carry
+        constexpr uint64_t chunk = 256;
+        limb buf[chunk];
+        for (uint64_t i = 0; i < yn; i += chunk) {
+            const uint64_t m = std::min(chunk, yn - i);
+            buf[0] = y[i] << b | (i ? y[i - 1] >> (64 - b) : 0);
+            for (uint64_t j = 1; j < m; ++j) buf[j] = y[i + j] << b | y[i + j - 1] >> (64 - b);
+            cy = core::add_n(r.p + q + i, r.p + q + i, buf, m, cy);
+        }
+        hi = y[yn - 1] >> (64 - b);
     }
-    if (cy && core::add_1(r.p + top, r.n - top, 1)) r.p[r.n++] = 1;
+    // the top limb (q + yn): the shifted-out bits and the carry, then upwards
+    const unsigned char c1 = machine::addc(0, r.p[q + yn], hi, r.p[q + yn]);
+    const unsigned char c2 = machine::addc(0, r.p[q + yn], cy, r.p[q + yn]);
+    if ((c1 | c2) && core::add_1(r.p + top, r.n - top, 1)) r.p[r.n++] = 1;
     trim(r);
 }
 void leaf_batch(hctx &c, uint64_t a, uint64_t b, hval &out) noexcept {
@@ -479,7 +506,8 @@ void leaf_batch(hctx &c, uint64_t a, uint64_t b, hval &out) noexcept {
 
 // ---- merges ----
 
-// out = L o R exact (gamma.md 2.2), [a, mid) o [mid, b); out's rooms; the temporaries in the frame
+// out = L o R exact (gamma.md 2.2), [a, mid) o [mid, b); out's rooms; the temporaries in the frame, each released
+// after its last use (gamma.md 13.4: D; S and X, then T and E_L X; CD, then C and U_L's terms of E)
 void merge_exact(hctx &c, uint64_t a, uint64_t mid, hval &L, hval &R, hval &out, unsigned d) noexcept {
     const auto k = c.save();
     const uint64_t lenL = mid - a;
@@ -489,48 +517,70 @@ void merge_exact(hctx &c, uint64_t a, uint64_t mid, hval &L, hval &R, hval &out,
     value none{};
     uint64_t ur = 0;
     value &u = c.odd > 1 ? upow_of(c, d, lenL, ur) : none;
-    // S = D_R^2, X = D_R^3
-    value S = make(c, 2 * rd), X = make(c, 3 * rd);
-    product(c, S, 2 * rd, R.v[D], rd, R.v[D], rd);
-    product(c, X, 3 * rd, S, 2 * rd, R.v[D], rd);
     // D = D_L D_R
     product(c, out.v[D], out.room[D], L.v[D], ld, R.v[D], rd);
+    // X = D_R^3 and S = D_R^2 (S taken last: released after T)
+    value X = make(c, 3 * rd);
+    const auto ks = c.save();
+    value S = make(c, 2 * rd);
+    product(c, S, 2 * rd, R.v[D], rd, R.v[D], rd);
+    product(c, X, 3 * rd, S, 2 * rd, R.v[D], rd);
     // T = T_L S + U_L T_R
     product(c, out.v[T], out.room[T], L.v[T], L.room[T], S, 2 * rd);
-    {
-        const uint64_t yr = R.room[T] + ur + 2 + ush / 64 + 1;
+    if (c.odd > 1) {
+        const uint64_t yr = R.room[T] + ur;
         value y = make(c, yr);
-        if (c.odd > 1) product(c, y, yr, R.v[T], R.room[T], u, ur);
-        else if (c.e) std::memcpy(y.p, R.v[T].p, R.v[T].n * 8), y.n = R.v[T].n, y.e2 = R.v[T].e2;
+        product(c, y, yr, R.v[T], R.room[T], u, ur);
         y.e2 += int64_t(ush);
-        add_into(c, out.v[T], y);
+        add_at(c, out.v[T], y);
+    } else {
+        value y = R.v[T];   // T_R itself at U_L's exponent
+        y.e2 += int64_t(ush);
+        add_at(c, out.v[T], y);
     }
+    c.restore(ks);
+    // E = E_L X + ...
+    product(c, out.v[E], out.room[E], L.v[E], L.room[E], X, 3 * rd);
+    c.restore(k);
     // CD = C_L D_R; C = CD + D_L C_R
     const uint64_t cdr = L.room[C] + rd;
     value CD = make(c, cdr);
     product(c, CD, cdr, L.v[C], L.room[C], R.v[D], rd);
     if (c.e) std::memcpy(out.v[C].p, CD.p, CD.n * 8), out.v[C].n = CD.n, out.v[C].e2 = CD.e2;
     {
-        const uint64_t yr = std::max(ld + R.room[C], out.room[C]);
+        const auto ky = c.save();
+        const uint64_t yr = ld + R.room[C];
         value y = make(c, yr);
         product(c, y, yr, L.v[D], ld, R.v[C], R.room[C]);
-        add_into(c, out.v[C], y);
+        add_at(c, out.v[C], y);
+        c.restore(ky);
     }
-    // E = E_L X + U_L (CD T_R + D_L E_R)
-    product(c, out.v[E], out.room[E], L.v[E], L.room[E], X, 3 * rd);
-    {
-        const uint64_t yr = std::max(cdr + R.room[T], ld + R.room[E]) + ur + 2 + ush / 64 + 1;
-        value y = make(c, yr), z = make(c, std::max(ld + R.room[E], yr));
+    // E += U_L (CD T_R + D_L E_R): with U_L's odd part their sum times u, else each at U_L's exponent
+    if (c.odd > 1) {
+        const uint64_t yr = std::max(cdr + R.room[T], ld + R.room[E]) + 1;
+        value y = make(c, yr), z = make(c, ld + R.room[E]);
         product(c, y, yr, CD, cdr, R.v[T], R.room[T]);
-        product(c, z, std::max(ld + R.room[E], yr), L.v[D], ld, R.v[E], R.room[E]);
-        add_into(c, y, z);
-        if (c.odd > 1) {
-            value w = make(c, yr);
-            product(c, w, yr, y, yr, u, ur);
-            if (c.e) std::memcpy(y.p, w.p, w.n * 8), y.n = w.n, y.e2 = w.e2;
+        product(c, z, ld + R.room[E], L.v[D], ld, R.v[E], R.room[E]);
+        add_at(c, y, z);
+        value w = make(c, yr + ur);
+        product(c, w, yr + ur, y, yr, u, ur);
+        w.e2 += int64_t(ush);
+        add_at(c, out.v[E], w);
+    } else {
+        {
+            const auto ky = c.save();
+            const uint64_t yr = cdr + R.room[T];
+            value y = make(c, yr);
+            product(c, y, yr, CD, cdr, R.v[T], R.room[T]);
+            y.e2 += int64_t(ush);
+            add_at(c, out.v[E], y);
+            c.restore(ky);
         }
-        y.e2 += int64_t(ush);
-        add_into(c, out.v[E], y);
+        const uint64_t zr = ld + R.room[E];
+        value z = make(c, zr);
+        product(c, z, zr, L.v[D], ld, R.v[E], R.room[E]);
+        z.e2 += int64_t(ush);
+        add_at(c, out.v[E], z);
     }
     c.restore(k);
 }
@@ -610,10 +660,11 @@ void tree(hctx &c, uint64_t a, uint64_t b, unsigned leaf, const level_rooms &lv,
 
 // ---- the chain: blocks from the tail, the tail (D, T, E) truncated (gamma.md 3.3) ----
 
-// new tail = block o tail, truncated to w limbs each: the block's exact values (rooms B.room), the tail's in rooms tr.
-// Every product's operands and the powers of D_t cut to their top w + 2 limbs first (positive values: relative errors
-// below 2^-64(w + 1) each, against the window's 2^-64(w - 1)), so no product is longer than (w + 2) + (w + 2).
-void merge_chain(hctx &c, uint64_t a, uint64_t mid, hval &B, value *tl, uint64_t tr, value *out, uint64_t w, value &u,
+// tail = block o tail, truncated to w limbs each, in the tail's own rooms (tr limbs): the block's exact values (rooms
+// B.room), each of the tail's values overwritten after its last use (D_t after S, X, CD and D; E_t after D_b E_t; T_t
+// last). Every product's operands and the powers of D_t cut to their top w + 2 limbs first (positive values: relative
+// errors below 2^-64(w + 1) each, against the window's 2^-64(w - 1)), so no product is longer than (w + 2) + (w + 2).
+void merge_chain(hctx &c, uint64_t a, uint64_t mid, hval &B, value *tl, uint64_t tr, uint64_t w, value &u,
                  uint64_t ur) noexcept {
     const auto k = c.save();
     const uint64_t lenL = mid - a, ush = 2 * uint64_t(c.m) * lenL, wk = w + 2;
@@ -625,22 +676,8 @@ void merge_chain(hctx &c, uint64_t a, uint64_t mid, hval &B, value *tl, uint64_t
     for (unsigned x : {D, T, C, E}) keep_top(B.v[x], wk);
     const uint64_t dt = std::min(tr, wk);
     keep_top(Dt, wk), keep_top(Tt, wk), keep_top(Et, wk);
-    // S = D_t^2, X = S D_t, each cut to w + 2
-    value S = make(c, 2 * dt), X = make(c, wk + dt);
-    product(c, S, 2 * dt, Dt, dt, Dt, dt);
-    keep_top(S, wk);
-    product(c, X, wk + dt, S, wk, Dt, dt);
-    keep_top(X, wk);
-    // D = D_b D_t
-    {
-        const uint64_t r = bd + dt;
-        value p = make(c, r);
-        product(c, p, r, B.v[D], bd, Dt, dt);
-        keep_top(p, w);
-        if (c.e) std::memcpy(out[0].p, p.p, p.n * 8), out[0].n = p.n, out[0].e2 = p.e2;
-    }
-    // T = T_b S + U_b T_t, cut to w + 2 limbs below the larger top before the sum
-    auto windowed = [&](value &x, value &y, value &dst) {   // dst = x + y within the top w + 2 limbs, then w
+    // dst = x + y within the top w + 2 limbs of their sum, then w (x and y destroyed; y may be dst's own value)
+    auto windowed = [&](value &x, value &y, value &dst) {
         if (c.e) {
             const int64_t top = std::max(top_of(x), top_of(y)), floor = top - int64_t(64 * (w + 2));
             cut_below(x, floor), cut_below(y, floor);
@@ -649,21 +686,28 @@ void merge_chain(hctx &c, uint64_t a, uint64_t mid, hval &B, value *tl, uint64_t
         keep_top(x, w);
         if (c.e) std::memcpy(dst.p, x.p, x.n * 8), dst.n = x.n, dst.e2 = x.e2;
     };
+    // S = D_t^2 (until T), then X = S D_t and CD = C_b D_t (until E), each cut to w + 2
+    value S = make(c, 2 * dt);
+    product(c, S, 2 * dt, Dt, dt, Dt, dt);
+    keep_top(S, wk);
+    const auto ks = c.save();
+    value X = make(c, wk + dt), CD = make(c, bc + dt);
+    product(c, X, wk + dt, S, wk, Dt, dt);
+    keep_top(X, wk);
+    product(c, CD, bc + dt, B.v[C], bc, Dt, dt);
+    keep_top(CD, wk);
+    // D = D_b D_t: D_t's last use
     {
-        const uint64_t xr = bt + wk + 4, yr = dt + ur + 4 + ush / 64;
-        value x = make(c, std::max(xr, w + 4)), y = make(c, std::max(yr, w + 4));
-        product(c, x, std::max(xr, w + 4), B.v[T], bt, S, wk);
-        if (c.odd > 1) product(c, y, yr, Tt, dt, u, ur);
-        else if (c.e) std::memcpy(y.p, Tt.p, Tt.n * 8), y.n = Tt.n, y.e2 = Tt.e2;
-        y.e2 += int64_t(ush);
-        windowed(x, y, out[1]);
+        const auto kp = c.save();
+        const uint64_t r = bd + dt;
+        value p = make(c, r);
+        product(c, p, r, B.v[D], bd, Dt, dt);
+        keep_top(p, w);
+        if (c.e) std::memcpy(Dt.p, p.p, p.n * 8), Dt.n = p.n, Dt.e2 = p.e2;
+        c.restore(kp);
     }
-    // E = E_b X + U_b (C_b D_t T_t + D_b E_t)
+    // E = E_b X + U_b (C_b D_t T_t + D_b E_t): E_t's last use
     {
-        const uint64_t cdr = bc + dt;
-        value CD = make(c, cdr);
-        product(c, CD, cdr, B.v[C], bc, Dt, dt);
-        keep_top(CD, wk);
         const uint64_t yr = std::max(wk, bd) + dt + 4;
         value y = make(c, yr), z = make(c, yr);
         product(c, y, yr, CD, wk, Tt, dt);
@@ -684,7 +728,25 @@ void merge_chain(hctx &c, uint64_t a, uint64_t mid, hval &B, value *tl, uint64_t
         const uint64_t xr = be + wk + 4;
         value x = make(c, std::max(xr, w + 4));
         product(c, x, std::max(xr, w + 4), B.v[E], be, X, wk);
-        windowed(x, y, out[2]);
+        windowed(x, y, Et);
+    }
+    c.restore(ks);
+    // T = T_b S + U_b T_t: T_t's last use (T_t itself the second term: in its room, tr >= w + 4)
+    {
+        const uint64_t xr = bt + wk + 4;
+        value x = make(c, std::max(xr, w + 4));
+        product(c, x, std::max(xr, w + 4), B.v[T], bt, S, wk);
+        if (c.odd > 1) {
+            const uint64_t yr = dt + ur + 4;
+            value y = make(c, yr);
+            product(c, y, yr, Tt, dt, u, ur);
+            y.e2 += int64_t(ush);
+            windowed(x, y, Tt);
+        } else {
+            value y = Tt;
+            y.e2 += int64_t(ush);
+            windowed(x, y, Tt);
+        }
     }
     c.restore(k);
 }
@@ -693,11 +755,9 @@ void run(hctx &c, const harmonic_plan &p, harmonic_value *res) noexcept {
     uint64_t wmax = 0;
     for (unsigned i = 0; i < p.blocks; ++i) wmax = std::max(wmax, p.keep[i]);
     const uint64_t tr = wmax + 4;
-    // two tail sets (D, T, E), the current and the next
-    value tails[2][3];
-    for (auto &set : tails)
-        for (value &v : set) v = make(c, tr);
-    unsigned cur = 0;
+    // the tail (D, T, E): each chain merge overwrites it in place
+    value tails[3];
+    for (value &v : tails) v = make(c, tr);
     // the forks' table and, for a run on a team, the cache of its accounts (in the frame)
     const bool forked = c.rule.threads >= 2;
     fork_table *ft = nullptr, account_table;
@@ -746,11 +806,10 @@ void run(hctx &c, const harmonic_plan &p, harmonic_value *res) noexcept {
             for (unsigned x = 0; x < 3; ++x) {
                 value &src = B.v[x == 0 ? D : x == 1 ? T : E];
                 keep_top(src, p.keep[i]);
-                if (c.e) std::memcpy(tails[cur][x].p, src.p, src.n * 8), tails[cur][x].n = src.n, tails[cur][x].e2 = src.e2;
+                if (c.e) std::memcpy(tails[x].p, src.p, src.n * 8), tails[x].n = src.n, tails[x].e2 = src.e2;
             }
         } else {
-            merge_chain(c, a, b, B, tails[cur], tr, tails[cur ^ 1], p.keep[i], ub, ubr);
-            cur ^= 1;
+            merge_chain(c, a, b, B, tails, tr, p.keep[i], ub, ubr);
         }
         c.up = nullptr;
         c.restore(k);
@@ -758,7 +817,7 @@ void run(hctx &c, const harmonic_plan &p, harmonic_value *res) noexcept {
     if (res && c.e) {
         value *outs[3] = {&res->d, &res->t, &res->e};
         for (unsigned x = 0; x < 3; ++x) {
-            const value &v = tails[cur][x];
+            const value &v = tails[x];
             SBN4_INVARIANT(v.n <= p.room[x], "harmonic: the root within its rooms");
             std::memcpy(outs[x]->p, v.p, v.n * 8);
             outs[x]->n = v.n, outs[x]->e2 = v.e2, outs[x]->neg = 0;
