@@ -25,7 +25,8 @@ struct factor_plans {
     ecm_stage1 stage1;
     uint8_t ramp_min, ramp_start, ramp_step;   // round r takes the class of min(bits, ramp_start + step r) bits (B1
     uint8_t ramp_step_small;                   // rising from small factors' to balanced ones), step = ramp_step for
-                                               // parts of at least ramp_min bits, ramp_step_small below (0: none)
+                                               // parts of at least ramp_min bits, ramp_step_small for parts of at
+    uint8_t ramp_small_max;                    // most ramp_small_max bits (0: none), else none
     bool first_likely;                         // the first primality test after trial division in the order for
                                                // likely primes (nt::is_prime's likely_prime)
     uint16_t td_primes;                        // trial division by the first td_primes odd primes (171 .. 1899:

@@ -87,7 +87,7 @@ int main(int argc, char **argv) {
             for (auto &x : rv) x = bits(b);
             for (unsigned start : {0u, 32u, 36u, 40u, 44u}) {
                 factor_plans p = d;
-                p.ramp_step_small = start ? 64 : 0;
+                p.ramp_step_small = start ? 64 : 0, p.ramp_small_max = 75;
                 if (start) p.ramp_start = uint8_t(start);
                 std::printf("%4u  %11u  %12.3f  %9.3f\n", b, start, mean_us(sv, p, 2), mean_us(rv, p, 2));
                 std::fflush(stdout);

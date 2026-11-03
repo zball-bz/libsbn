@@ -180,9 +180,10 @@ constexpr factor_plans defaults_plans = [] {
     // the ramp from 76 bits (tune_ramp2.txt, start 40 step 12 against none: random n 0.45-0.63 of the time, balanced
     // semiprimes 0.97-1.14; below 76 bits semiprimes lost 29-34 % for random n's 33-39 %)
     p.ramp_min = 76, p.ramp_start = 40, p.ramp_step = 12;
-    // below 76 bits one small first round (tune_first.txt: random n 0.63-0.94, semiprimes 0.93 at 48 bits, 1.11-1.17
-    // at 56-72)
-    p.ramp_step_small = 64;
+    // one small first round for parts to 52 bits only (one-digit rings; tune_first2.txt: both inputs gained at 48
+    // bits), none from 53 to 75 bits (owner 2026-11-03, "不需要": it took random n to 0.75-0.86 at 56-72 bits for
+    // semiprimes' 1.11-1.17)
+    p.ramp_step_small = 64, p.ramp_small_max = 52;
     // the first test after trial division in the likely order (tune_likely2.txt: random n 0.90 at 32-48 bits, 0.96
     // at 56; balanced semiprimes 1.02-1.05 there): the cofactor of a random n is mostly prime by now
     p.first_likely = true;
@@ -347,7 +348,7 @@ u128 ecm(u128 n, const factor_plans &P, uint32_t &sigma) noexcept {
     const unsigned bits = bit_length(n);
     const ecm_stage1 stage1 = P.stage1;
     for (unsigned round = 0; round < ecm_max_rounds / V; ++round) {
-        const unsigned step = bits >= P.ramp_min ? P.ramp_step : P.ramp_step_small;
+        const unsigned step = bits >= P.ramp_min ? P.ramp_step : bits <= P.ramp_small_max ? P.ramp_step_small : 0;
         const unsigned rb = step ? P.ramp_start + step * round : bits;
         const ecm_plan &e = ecm_class(P, rb < bits ? rb : bits);
         const unsigned B1 = e.b1 < gen::prac_max ? e.b1 : gen::prac_max,
