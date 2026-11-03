@@ -30,17 +30,6 @@ def b1_of(bits, rounds=1):
     return out
 
 
-INLINE = """
-.viz-root, :root[data-theme] .viz-root { --surface-1: var(--card); --page: transparent; --text-primary: var(--foreground);
-  --text-secondary: var(--muted-foreground); --muted: var(--muted-foreground); --grid: var(--border); --axis: var(--border);
-  --ring: var(--border); --s1: var(--chart-1); --s2: var(--chart-2); --s3: var(--chart-3); --s4: var(--chart-4);
-  --s5: var(--chart-5); --s6: var(--chart-6); background: none; padding: 0; min-height: 0; font-family: var(--font-sans); }
-.viz-root h1, .theme { display: none; }
-.viz-root h2:first-of-type { margin-top: 0; }
-.card { border-radius: var(--radius); }
-"""
-
-
 def load(name):
     p = D / name
     return {(d['s'], d['input']): d for d in map(json.loads, p.open())} if p.exists() else {}
@@ -109,13 +98,10 @@ def main():
             f.write('\t'.join('' if r.get(c) is None else ('%.4g' % r[c] if isinstance(r[c], float) else str(r[c]))
                               for c in cols) + '\n')
     html = (D / 'template.html').read_text()
-    # the page's data by columns, 3 significant digits (s exact); the inline page only what its charts take
+    # the page's data by columns, 3 significant digits (s exact)
     full = ('s', 'v4', 'epr', 'flint', 'profile_total', 'td', 'tests', 'pp', 'rho', 'ecm_stage1', 'ecm_stage2',
             'ecm_curves', 'ecm_checks', 'other', 'ecm_fixed', 'rest', 'rounds_per_call', 'ns_per_round', 'stage1_share',
             'b1', 'n')
-    small = ('s', 'v4', 'epr', 'flint', 'profile_total', 'td', 'tests', 'pp', 'ecm_stage1', 'ecm_stage2', 'ecm_checks',
-             'ecm_fixed', 'rest', 'rounds_per_call', 'ns_per_round', 'b1')
-
     def g(a, v):
         if a == 's' or not isinstance(v, float):
             return v
@@ -128,8 +114,25 @@ def main():
                                                        ensure_ascii=False))
     (D / 'halfbit.html').write_text(page(full).replace('/*INLINE*/', ''))
     print('wrote halfbit.tsv, halfbit.html: %d points' % len(rows))
-    if len(sys.argv) > 2 and sys.argv[1] == '--inline':   # the same page on a host's theme variables (no page frame)
-        Path(sys.argv[2]).write_text(page(small).replace('/*INLINE*/', INLINE))
+    if len(sys.argv) > 2 and sys.argv[1] == '--inline':   # inline.html: a host's theme variables, no page frame
+        # the two charts that say where (ratios) and why (shares), compact: ratios to 3 digits, shares in 1/1000
+        def r3(v):
+            return None if v is None else float('%.3g' % v)
+        comp = {'s': [r['s'] for r in data['random']], 'parts': [n for _, n in PART_NAMES]}
+        for k, rs in data.items():
+            sh = []
+            for a, _ in PART_NAMES:
+                sh.append([])
+            tot = []
+            for r in rs:
+                v = [max(0.0, r.get(a) or 0.0) for a, _ in PART_NAMES]
+                t = sum(v) or 1
+                for j, x in enumerate(v):
+                    sh[j].append(round(1000 * x / t))
+                tot.append(r3(r['profile_total']))
+            comp[k] = {'e': [r3(r['v4_epr']) for r in rs], 'f': [r3(r['v4_flint']) for r in rs], 'p': sh, 't': tot}
+        Path(sys.argv[2]).write_text((D / 'inline.html').read_text().replace(
+            '/*DATA*/null', json.dumps(comp, separators=(',', ':'), ensure_ascii=False)))
 
 
 if __name__ == '__main__':

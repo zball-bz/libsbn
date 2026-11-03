@@ -102,5 +102,5 @@ libsbn ÷ 对手（几何平均，括号里是最大值；小于 1 = 我们快�
 | `time.jsonl`、`time_again.jsonl` | 三家的计时（ns / n）；重测的点 |
 | `profile.jsonl` | 剖析：各部分 ns / n、每个 n 的计数、ECM 各阶段的周期数和事件数 |
 | `*.busy` | 每次运行时 CPU 3、19、6、7、22、23 的忙碌比例 |
-| `report.py`、`template.html` | 生成 `halfbit.tsv` 和 `halfbit.html`（`--inline` 另写一份用宿主主题色的页面） |
+| `report.py`、`template.html`、`inline.html` | 生成 `halfbit.tsv` 和 `halfbit.html`；`--inline` 用 `inline.html` 另写一份只含比值和份额、用宿主主题色的小页面 |
 | `halfbit.tsv`、`halfbit.html` | 合并后的表和页面 |
