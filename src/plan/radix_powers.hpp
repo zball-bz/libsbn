@@ -5,7 +5,7 @@
 // products. Temporaries from e.stack (rewound before return; radix_power_bytes quotes them).
 #pragma once
 #include "core/radix/geometry.hpp"
-#include "plan/exec.hpp"
+#include "team/exec.hpp"
 #include "plan/mul.hpp"
 
 namespace sbn4::plan {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// The fp kernels (src/fp/kernel.hpp, contract 04 "fp", spec/entries.json fp_*): against exact values from the reference
+// The fp kernels (src/core/fp/kernel.hpp, contract 04 "fp", spec/entries.json fp_*): against exact values from the reference
 // integer kernels (tests/support/oracle), |result - exact| < 2^leps, the result normalized on the limb grid, bit-exact
 // where the entry's exactness test holds, no write past need (a guard page), inputs unchanged, the same bits twice, no
 // allocation, the stack within the entry's declared bound. add / sub: lengths on the 1/16-octave grid to 2048 limbs,
@@ -7,7 +7,7 @@
 // and to a few low limbs, leps from below both grids to above both tops. mul / sqr: every k to 64, the 1/16-octave grid
 // to 512 and 234 / 235 (v3-u52's table end), the high-product and full shapes, four digit patterns; checked builds stop
 // a call with k > 512 (contract 03).
-#include "fp/kernel.hpp"
+#include "core/fp/kernel.hpp"
 #include "gen/entries.hpp"
 #include "support/fp_exact.hpp"
 #include "support/gate.hpp"
@@ -54,8 +54,8 @@ void one(int op, const fx &a, const fx &b, int64_t leps, const char *what) {
     const int64_t need = std::max<int64_t>(sbn4::fp::addsub_need(a, b, leps), 0);
     limb *z = place(out1, need), *z2 = place(out2, need);
     const vec keep_a(a.d, a.d + sbn4::fp::len(a.ns)), keep_b(b.d, b.d + sbn4::fp::len(b.ns));
-    const fxr r = op ? sbn4::fp::sub(z, a, b, leps) : sbn4::fp::add(z, a, b, leps);
-    const fxr r2 = op ? sbn4::fp::sub(z2, a, b, leps) : sbn4::fp::add(z2, a, b, leps);
+    const fxr r = op ? sbn4::core::fp::sub(z, a, b, leps) : sbn4::core::fp::add(z, a, b, leps);
+    const fxr r2 = op ? sbn4::core::fp::sub(z2, a, b, leps) : sbn4::core::fp::add(z2, a, b, leps);
     const int64_t n = sbn4::fp::len(r.ns);
     ++cases;
     CHECK_MSG(n >= 0 && n <= need && below_intact(z) && below_intact(z2), "%s %s: n %lld need %lld", op ? "sub" : "add",
@@ -103,8 +103,8 @@ void one_mul(bool sq, const fx &a, const fx &b, int64_t leps, const char *what) 
     const int64_t need = std::max<int64_t>(sbn4::fp::mul_need(a, sq ? a : b, leps), 0);
     limb *z = place(out1, need), *z2 = place(out2, need);
     const vec keep_a(a.d, a.d + sbn4::fp::len(a.ns)), keep_b(b.d, b.d + sbn4::fp::len(b.ns));
-    const fxr r = sq ? sbn4::fp::sqr(z, a, leps) : sbn4::fp::mul(z, a, b, leps);
-    const fxr r2 = sq ? sbn4::fp::sqr(z2, a, leps) : sbn4::fp::mul(z2, a, b, leps);
+    const fxr r = sq ? sbn4::core::fp::sqr(z, a, leps) : sbn4::core::fp::mul(z, a, b, leps);
+    const fxr r2 = sq ? sbn4::core::fp::sqr(z2, a, leps) : sbn4::core::fp::mul(z2, a, b, leps);
     const int64_t n = sbn4::fp::len(r.ns);
     ++mul_cases;
     const char *op = sq ? "sqr" : "mul";
@@ -179,14 +179,14 @@ void mul_stack() {
             const fx a{da.data(), 5, uint64_t(na)}, b{db.data(), 7, uint64_t(nb)};
             const int64_t leps = 64 * (12 - k) + 2;
             allocation_watch_start();
-            sbn4::fp::mul(z.data(), a, b, leps);
-            sbn4::fp::sqr(z.data(), b, 64 * (14 - k) + 2);
+            sbn4::core::fp::mul(z.data(), a, b, leps);
+            sbn4::core::fp::sqr(z.data(), b, 64 * (14 - k) + 2);
             CHECK(allocation_watch_stop() == 0);
             if (gate::asan || gate::tsan) continue;   // stack peaks: not meaningful under either sanitizer
-            const size_t bound = sbn4::spec::fp_mul.stack_const + sbn4::fp::mul_stack_bytes(k);
+            const size_t bound = sbn4::spec::fp_mul.stack_const + sbn4::core::fp::mul_stack_bytes(k);
             const size_t base = gate::on_guarded_stack(1 << 20, [] {});
-            const size_t pm = gate::on_guarded_stack(bound, [&] { sbn4::fp::mul(z.data(), a, b, leps); });
-            const size_t ps = gate::on_guarded_stack(bound, [&] { sbn4::fp::sqr(z.data(), b, 64 * (14 - k) + 2); });
+            const size_t pm = gate::on_guarded_stack(bound, [&] { sbn4::core::fp::mul(z.data(), a, b, leps); });
+            const size_t ps = gate::on_guarded_stack(bound, [&] { sbn4::core::fp::sqr(z.data(), b, 64 * (14 - k) + 2); });
             CHECK_MSG(pm - base <= bound && ps - base <= bound, "mul / sqr k %lld %s: stack %zu / %zu > %zu", (long long)k,
                       full ? "full" : "high", pm - base, ps - base, bound);
             if (k == 512) std::printf("fp_gate: mul k 512 %s stack %zu B, sqr %zu B, bound %zu B\n", full ? "full" : "high",
@@ -196,8 +196,8 @@ void mul_stack() {
 #if SBN4_CHECKED
     // contract 03: a call beyond the S tier (k > 512) is stopped by the precondition, not sent into the table
     const fx a{da.data(), 300, 600}, b{db.data(), 300, 600};
-    CHECK(gate::dies([&] { sbn4::fp::mul(z.data(), a, b, 64 * (600 - 513) + 2); }));
-    CHECK(gate::dies([&] { sbn4::fp::sqr(z.data(), a, 64 * (600 - 513) + 2); }));
+    CHECK(gate::dies([&] { sbn4::core::fp::mul(z.data(), a, b, 64 * (600 - 513) + 2); }));
+    CHECK(gate::dies([&] { sbn4::core::fp::sqr(z.data(), a, 64 * (600 - 513) + 2); }));
 #endif
 }
 
@@ -209,15 +209,15 @@ void stack_and_allocation() {
     vec z(8192);
     allocation_watch_start();
     for (int64_t leps : {int64_t(64 * 900), int64_t(64 * 2000), int64_t(64 * 2900 + 7)}) {
-        sbn4::fp::add(z.data(), a, b, leps);
-        sbn4::fp::sub(z.data(), a, b, leps);
+        sbn4::core::fp::add(z.data(), a, b, leps);
+        sbn4::core::fp::sub(z.data(), a, b, leps);
     }
     CHECK(allocation_watch_stop() == 0);
     if (gate::asan || gate::tsan) return;   // stack peaks: not meaningful under either sanitizer
     const size_t base = gate::on_guarded_stack(1 << 20, [] {});
     for (int64_t leps : {int64_t(64 * 900), int64_t(64 * 2900 + 7)}) {
-        const size_t add = gate::on_guarded_stack(sbn4::spec::fp_add.stack_const, [&] { sbn4::fp::add(z.data(), a, b, leps); });
-        const size_t sub = gate::on_guarded_stack(sbn4::spec::fp_sub.stack_const, [&] { sbn4::fp::sub(z.data(), a, b, leps); });
+        const size_t add = gate::on_guarded_stack(sbn4::spec::fp_add.stack_const, [&] { sbn4::core::fp::add(z.data(), a, b, leps); });
+        const size_t sub = gate::on_guarded_stack(sbn4::spec::fp_sub.stack_const, [&] { sbn4::core::fp::sub(z.data(), a, b, leps); });
         CHECK_MSG(add - base <= sbn4::spec::fp_add.stack_const && sub - base <= sbn4::spec::fp_sub.stack_const,
                   "add / sub stack %zu / %zu > %llu", add - base, sub - base, (unsigned long long)sbn4::spec::fp_add.stack_const);
     }

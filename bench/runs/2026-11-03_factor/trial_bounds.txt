@@ -1,0 +1,60 @@
+clang++ -O2 -g -Wall -Wextra -Werror -Isrc -ffunction-sections -march=x86-64-v4 -madx -mavx512ifma -mavx512vbmi -mavx512vbmi2 -mavx512vpopcntdq -mpclmul -mvpclmulqdq -mtune=znver5 -std=c++20 -fno-exceptions -fno-rtti -MD -MF /home/dev/bigint/libsbn_v4/build/native/obj/src/nt/prime_sieve.cpp.o.d -c src/nt/prime_sieve.cpp -o /home/dev/bigint/libsbn_v4/build/native/obj/src/nt/prime_sieve.cpp.o
+clang++ -O2 -g -Wall -Wextra -Werror -Isrc -ffunction-sections -march=x86-64-v4 -madx -mavx512ifma -mavx512vbmi -mavx512vbmi2 -mavx512vpopcntdq -mpclmul -mvpclmulqdq -mtune=znver5 -std=c++20 -fno-exceptions -fno-rtti -MD -MF /home/dev/bigint/libsbn_v4/build/native/obj/src/nt/prime_word.cpp.o.d -c src/nt/prime_word.cpp -o /home/dev/bigint/libsbn_v4/build/native/obj/src/nt/prime_word.cpp.o
+clang++ -O2 -g -Wall -Wextra -Werror -Isrc -ffunction-sections -march=x86-64-v4 -madx -mavx512ifma -mavx512vbmi -mavx512vbmi2 -mavx512vpopcntdq -mpclmul -mvpclmulqdq -mtune=znver5 -std=c++20 -fno-exceptions -fno-rtti -MD -MF /home/dev/bigint/libsbn_v4/build/native/obj/src/nt/factor_word.cpp.o.d -c src/nt/factor_word.cpp -o /home/dev/bigint/libsbn_v4/build/native/obj/src/nt/factor_word.cpp.o
+clang++ -O2 -g -Wall -Wextra -Werror -Isrc -ffunction-sections -march=x86-64-v4 -madx -mavx512ifma -mavx512vbmi -mavx512vbmi2 -mavx512vpopcntdq -mpclmul -mvpclmulqdq -mtune=znver5 -std=c++20 -fno-exceptions -fno-rtti -Itests -MD -MF /home/dev/bigint/libsbn_v4/build/native/obj/tests/tests/gate/factor_word_gate.cpp.o.d -c tests/gate/factor_word_gate.cpp -o /home/dev/bigint/libsbn_v4/build/native/obj/tests/tests/gate/factor_word_gate.cpp.o
+gate factor_word_gate: ok (0.11 s of 5 s, exit 0)
+bits  td_primes  prime:factor_word  prime:is_prime_word  difference  random  semiprime
+  24        171              189.1                179.1        10.0    94.0      621.6
+  24        309              192.0                179.1        12.8    69.4      622.8
+  24        563               22.7                179.1      -156.4    53.1       36.8
+  24        750               25.3                179.1      -153.8    56.7       41.0
+  24        900               28.2                179.1      -151.0    60.3       42.9
+  24       1028               30.4                179.1      -148.8    62.5       45.6
+  32        171              248.8                240.0         8.7   312.2     1035.6
+  32        309              249.6                240.0         9.5   249.4     1038.5
+  32        563              253.1                240.0        13.1   195.8     1042.7
+  32        750              255.9                240.0        15.9   174.9     1061.8
+  32        900              258.1                240.0        18.1   164.5     1065.1
+  32       1028              259.8                240.0        19.7   158.0     1069.2
+  40        171              340.9                326.7        14.2   644.4     1544.9
+  40        309              344.3                326.7        17.6   556.5     1545.2
+  40        563              351.9                326.7        25.2   479.0     1554.6
+  40        750              356.5                326.7        29.8   445.6     1560.4
+  40        900              363.0                326.7        36.3   427.0     1564.8
+  40       1028              365.7                326.7        39.0   414.0     1569.3
+  48        171              462.8                450.1        12.7   980.9     2603.3
+  48        309              467.2                450.1        17.1   882.9     2609.4
+  48        563              475.6                450.1        25.4   791.8     2360.7
+  48        750              482.0                450.1        31.9   751.3     2365.1
+  48        900              487.2                450.1        37.1   733.9     2371.1
+  48       1028              491.0                450.1        40.9   718.1     2374.7
+  56        171              535.5                520.2        15.3  1800.9    11802.2
+  56        309              542.3                520.2        22.2  1672.2    11816.0
+  56        563              554.5                520.2        34.4  1552.2    11840.0
+  56        750              561.9                520.2        41.7  1502.2    11848.3
+  56        900              569.7                520.2        49.5  1476.3    11856.2
+  56       1028              575.4                520.2        55.3  1457.1    11859.8
+  64        171              605.3                592.8        12.5  3367.1    24620.2
+  64        309              613.2                592.8        20.4  3191.4    24645.9
+  64        563              625.1                592.8        32.3  3032.7    24642.1
+  64        750              633.0                592.8        40.2  2959.7    24660.4
+  64        900              638.8                592.8        46.0  2922.8    24655.7
+  64       1028              643.8                592.8        50.9  2892.7    24665.6
+  72        171              788.0                767.5        20.4  6232.4    52969.0
+  72        309              802.7                767.5        35.2  6034.1    52919.5
+  72        563              819.7                767.5        52.2  5838.1    52983.2
+  72        750              832.0                767.5        64.5  5750.2    53013.1
+  72        900              842.5                767.5        74.9  5701.9    53185.5
+  72       1028              853.2                767.5        85.7  5685.2    53097.1
+  88        171             1826.6               1795.7        30.9  17212.0   196524.0
+  88        309             1840.2               1795.7        44.5  16998.9   196579.5
+  88        563             1860.8               1795.7        65.1  16798.2   196531.7
+  88        750             1872.9               1795.7        77.2  16694.5   196556.7
+  88        900             1888.7               1795.7        92.9  16647.7   196662.2
+  88       1028             1899.0               1795.7       103.3  16612.5   196485.0
+ 104        171             2609.6               2583.8        25.8  49778.8  1027851.6
+ 104        309             2622.6               2583.8        38.8  49551.3  1027922.6
+ 104        563             2650.5               2583.8        66.8  49357.7  1027412.8
+ 104        750             2665.6               2583.8        81.8  49246.2  1027616.8
+ 104        900             2679.8               2583.8        96.0  49208.4  1027659.3
+ 104       1028             2692.6               2583.8       108.8  49159.5  1027461.1

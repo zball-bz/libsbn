@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include "plan/tuning.hpp"
-#include "core/u52.hpp"
-#include "gen/pq16_envelope.hpp"
-#include "gen/pq16_fold.hpp"
-#include "gen/tuning_default.hpp"
+#include "core/u52/u52.hpp"
+#include "gen/znver5/pq16_envelope.hpp"
+#include "gen/znver5/pq16_fold.hpp"
+#include "gen/znver5/tuning_default.hpp"
 #include <cstring>
 #include <fcntl.h>
 #include <sys/stat.h>

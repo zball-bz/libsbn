@@ -3,7 +3,7 @@
 // search picks, tables prepared into a tables frame, caller scratch of exactly
 // pq16_scratch_bytes (guarded), results checked against the independent oracle, inputs
 // unchanged, no allocation during the product, and the stack peak within the bound.
-#include "core/pq16.hpp"
+#include "core/pq16/pq16.hpp"
 #include "gen/entries.hpp"
 #include "support/gate.hpp"
 #include "support/guard.hpp"

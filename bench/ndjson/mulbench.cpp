@@ -17,7 +17,7 @@
 //                               n x n, mulu52 = core::mul_u52 n x n
 // Mode hot: calls on 16 operand sets in turn; per n a 0.4 ms warm-up, then 7 samples of about
 // 50 us; ns = median ns per call, reps = the samples. Only libsbn4.a is linked.
-#include "core/u52.hpp"
+#include "core/u52/u52.hpp"
 #include "core/word.hpp"
 #include "api/mul.hpp"
 #include "api/mulmid.hpp"

@@ -1,0 +1,68 @@
+{
+ "primes-v4-1102a": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "primes-v4-1102a",
+    "spent_s": 188.49,
+    "t": 1793540624.03026
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "primes-v4-1102a-mt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "primes-v4-1102a-mt",
+    "spent_s": 251.72,
+    "t": 1793540839.8960233
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "primes-v4-1102b": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "primes-v4-1102b",
+    "spent_s": 110.01,
+    "t": 1793541256.134038
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "primes-v4-1102b-mt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "primes-v4-1102b-mt",
+    "spent_s": 130.58,
+    "t": 1793541366.770691
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "primes-v4-1102c": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "primes-v4-1102c",
+    "spent_s": 100.01,
+    "t": 1793543126.898059
+   }
+  ],
+  "total_s": 1200.0
+ },
+ "primes-v4-1102c-mt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "primes-v4-1102c-mt",
+    "spent_s": 122.72,
+    "t": 1793543227.5564172
+   }
+  ],
+  "total_s": 1200.0
+ }
+}

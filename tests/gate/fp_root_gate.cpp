@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// fp sqrt / rsqrt (src/fp/kernel.hpp, contract 04 "fp", spec/entries.json fp_sqrt / fp_rsqrt, docs/proofs/fp-sqrt.md,
+// fp sqrt / rsqrt (src/core/fp/kernel.hpp, contract 04 "fp", spec/entries.json fp_sqrt / fp_rsqrt, docs/proofs/fp-sqrt.md,
 // fp-rsqrt.md): against exact values from the reference integer kernels, |z - sqrt(x)| < 2^leps decided exactly by
 // (z + 2^leps)^2 > x and (z - 2^leps <= 0 or (z - 2^leps)^2 < x), |z - 1 / sqrt(x)| < 2^leps by (z + 2^leps)^2 x > 1 and
 // (z - 2^leps <= 0 or (z - 2^leps)^2 x < 1); z normalized within need, no write past need (a guard page) or below z
@@ -9,7 +9,7 @@
 // of x's top limb and both exponent parities (the routes branch on s = lzcnt / 2 + 32 [e odd]); powers of two, near
 // powers, all ones, carry runs, near squares (sqrt), short and long operands; a climb toward the worst error; checked
 // builds stop k > 512 and x < 0 (contract 03).
-#include "fp/kernel.hpp"
+#include "core/fp/kernel.hpp"
 #include "gen/entries.hpp"
 #include "support/fp_exact.hpp"
 #include "support/gate.hpp"
@@ -85,7 +85,7 @@ unsigned band(bool sq, int64_t k) {
     return sq ? (k <= 2 ? 0 : k <= 54 ? 1 : k <= 62 ? 2 : 3) : (k <= 6 ? 0 : k <= 10 ? 1 : k <= 90 ? 2 : 3);
 }
 int64_t need_of(bool sq, const fx &x, int64_t leps) { return sq ? sbn4::fp::sqrt_need(x, leps) : sbn4::fp::rsqrt_need(x, leps); }
-fxr call(bool sq, limb *z, const fx &x, int64_t leps) { return sq ? sbn4::fp::sqrt(z, x, leps) : sbn4::fp::rsqrt(z, x, leps); }
+fxr call(bool sq, limb *z, const fx &x, int64_t leps) { return sq ? sbn4::core::fp::sqrt(z, x, leps) : sbn4::core::fp::rsqrt(z, x, leps); }
 int64_t e_top(bool sq, int64_t e) { return sq ? (e + 1) >> 1 : (2 - e) >> 1; }
 
 // One call checked exactly; last_ratio = |error| / 2^leps approximately (sqrt: |z^2 - x| / (2 z); rsqrt: |z^2 x - 1| z / 2,
@@ -184,20 +184,20 @@ void sqrt_near(int64_t k, unsigned reps) {
         while (!dx.empty() && dx.back() == 0) dx.pop_back();
         if (dx.empty()) continue;
         const int64_t gs = int64_t(R.below(20)) - 10, e = 2 * gs + int64_t(dx.size());   // x's grid 2 gs: s on grid gs
-        if (e_top(true, e) - gs > sbn4::fp::root_max_limbs) continue;
+        if (e_top(true, e) - gs > sbn4::core::fp::root_max_limbs) continue;
         one(true, fx{dx.data(), e, uint64_t(dx.size())}, 64 * gs + 2 + int64_t(R.below(64)), "near square");
     }
 }
 
 // rsqrt at every IFMA schedule (n, u): T = 64 k - 64 + s, n = floor((T + 52) / 52), sh = 52 n - T, u = [sh >= 4]
-// (rsqrt_qv.S's .Lrc_words): the chain of levels, and so every level shape, table row and Karatsuba entry the engine
+// (rsqrt_ifma.S's .Lrc_words): the chain of levels, and so every level shape, table row and Karatsuba entry the engine
 // takes, is a function of (n, u). s = c / 2 + 32 [e odd] with c = lzcnt(x's top limb) & ~1.
 void rsqrt_every_nu() {
     for (int64_t n = 13; n <= 631; ++n)
         for (int u = 0; u < 2; ++u) {
             const int64_t T = u ? 52 * n - 4 - int64_t(R.below(49)) : 52 * n - 1 - int64_t(R.below(3));
             const int64_t k = T / 64 + 1, sv = T % 64;
-            if (k < 11 || k > sbn4::fp::root_max_limbs) continue;
+            if (k < 11 || k > sbn4::core::fp::root_max_limbs) continue;
             const int64_t e = 2 * (int64_t(R.below(20)) - 10) + (sv >= 32);
             const unsigned c = unsigned(2 * (sv % 32) + R.below(2));
             root_case(false, k, size_t(k) + 1 + R.below(3), c, unsigned(R.below(6)), e);
@@ -235,8 +235,8 @@ void stack_and_allocation() {
             call(sq, z, x, leps);
             CHECK(allocation_watch_stop() == 0);
             if (gate::asan || gate::tsan) continue;   // stack peaks: not meaningful under either sanitizer
-            const size_t bound = sq ? sbn4::spec::fp_sqrt.stack_const + sbn4::fp::sqrt_stack_bytes(k)
-                                    : sbn4::spec::fp_rsqrt.stack_const + sbn4::fp::rsqrt_stack_bytes(k);
+            const size_t bound = sq ? sbn4::spec::fp_sqrt.stack_const + sbn4::core::fp::sqrt_stack_bytes(k)
+                                    : sbn4::spec::fp_rsqrt.stack_const + sbn4::core::fp::rsqrt_stack_bytes(k);
             const size_t base = gate::on_guarded_stack(1 << 20, [] {});
             const size_t p = gate::on_guarded_stack(bound, [&] { call(sq, z, x, leps); });
             CHECK_MSG(p - base <= bound, "%s k %lld: stack %zu > %zu", name[sq], (long long)k, p - base, bound);
@@ -247,10 +247,10 @@ void stack_and_allocation() {
     vec d = digits(1100, top_with(61), 0);
 #if SBN4_CHECKED
     const fx x{d.data(), 0, 600}, neg{d.data(), 0, 600 | sbn4::fp::sign_bit};
-    CHECK(gate::dies([&] { sbn4::fp::rsqrt(out1.data(), x, 64 * (1 - 513) + 2); }));   // k > 512 (contract 03)
-    CHECK(gate::dies([&] { sbn4::fp::sqrt(out1.data(), x, 64 * (0 - 513) + 2); }));
-    CHECK(gate::dies([&] { sbn4::fp::rsqrt(out1.data(), neg, 64 * (1 - 20) + 2); }));  // x < 0
-    CHECK(gate::dies([&] { sbn4::fp::sqrt(out1.data(), neg, 64 * (0 - 20) + 2); }));
+    CHECK(gate::dies([&] { sbn4::core::fp::rsqrt(out1.data(), x, 64 * (1 - 513) + 2); }));   // k > 512 (contract 03)
+    CHECK(gate::dies([&] { sbn4::core::fp::sqrt(out1.data(), x, 64 * (0 - 513) + 2); }));
+    CHECK(gate::dies([&] { sbn4::core::fp::rsqrt(out1.data(), neg, 64 * (1 - 20) + 2); }));  // x < 0
+    CHECK(gate::dies([&] { sbn4::core::fp::sqrt(out1.data(), neg, 64 * (0 - 20) + 2); }));
 #endif
 }
 
@@ -258,14 +258,14 @@ void stack_and_allocation() {
 
 #ifdef FP_ROOT_FORCED
 // tests/gate/fp_sqrt_forced_gate.cpp: this file with sqrt_km.cpp linked as built with KM_FORCE (s0 raised by 3 units, inside
-// its bound's slack, so r < 0 is common) and KM_COUNT (its path counters), and sqrt_qv.cpp as built with QV_FORCE (the
+// its bound's slack, so r < 0 is common) and KM_COUNT (its path counters), and sqrt_block.cpp as built with QV_FORCE (the
 // low-bias decrement below a fraction of 1/4: q one low in about a quarter of the steps, inside the estimate lemma) and
 // QV_COUNT, ahead of the archive's copies: the Karp-Markstein root's rare paths (r < 0, the clamps), which natural inputs
 // reach seldom or never (s0 = x y lands at or below sqrt x), and the block root's extra digit at every L (k 63..512).
 extern "C" long sbn4_fp_sqrt_km_cnt[10], sbn4_fp_sqrt_qv_cnt[8];
 int main() {
     const double t0 = gate::seconds();
-    for (int64_t k = 55; k <= sbn4::fp::root_max_limbs; ++k) {
+    for (int64_t k = 55; k <= sbn4::core::fp::root_max_limbs; ++k) {
         root_case(true, k, 2 * size_t(k) + 1 + R.below(4), unsigned(R.below(64)), unsigned(R.below(6)), int64_t(R.below(40)) - 20);
         root_case(true, k, size_t(k) + R.below(4), unsigned(R.below(64)), unsigned(R.below(6)), int64_t(R.below(40)) - 20);
         if (k % 8 == 0 || (k >= 55 && k <= 63)) edges_k(true, k);
@@ -306,7 +306,7 @@ int main() {
     const double t1 = gate::seconds();
     if (!slow) {
         rsqrt_every_nu();
-        for (int64_t k = 1; k <= sbn4::fp::root_max_limbs; ++k)
+        for (int64_t k = 1; k <= sbn4::core::fp::root_max_limbs; ++k)
             root_case(true, k, 2 * size_t(k) + 1 + R.below(4), unsigned(R.below(64)), unsigned(R.below(6)), int64_t(R.below(40)) - 20);
     }
     const double t2 = gate::seconds();

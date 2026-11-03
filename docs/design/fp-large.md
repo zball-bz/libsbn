@@ -54,7 +54,7 @@ inv/rsqrt/fdiv/fsqrt implementation. However, we need to extend the range to FFT
 的 137 KB 下限，pthread_create 失败；给够了栈，tsan 的插桩帧又超过本机的界），改成和 asan 一样不量（b6a9dbc6）。tsan 下
 `ntt48_gate` 用了 9.4 s（预算 5 s，结果通过）：fp 没碰 NTT48，是 mulmid 合并带进来的，记在这里，没改。合并提交 60669d19
 （`git diff fp main` 为空）；★ 按 §6.1 移了（`~/.local/share/bh/methods.json`）。
-5. 顺带（不阻塞合并，进 fp-large 的第一个提交）：生成器的研究选项（引擎生成器 38 / 54 个）删掉；`rsqrt_engine.S`
+5. 顺带（不阻塞合并，进 fp-large 的第一个提交）：生成器的研究选项（引擎生成器 38 / 54 个）删掉；`rsqrt_chain.S`
    过时的文件头；契约 04 写上 MXCSR 前提（§6.2）。
 
 ## 4. 实现（每步：门禁 → 计时 → 提交；每步一个 bh 版本）
@@ -97,6 +97,11 @@ inv/rsqrt/fdiv/fsqrt implementation. However, we need to extend the range to FFT
 - sqrt：y = rsqrt(h)，s₀ = 高半(x·y)，r = x − s₀² 的窗口，z = s₀ + y·r/2。和 S 级 `sqrt_km.cpp` 同一个推导。
 - 分界：sqrt 的块根（S 级，二次，但只要 N²/4 个数字积）和 KM 的交点实测（估计 ~2K）；超出 512 的块根要么进帧（M 级），
   要么就停在 512——§6.4 问主人。
+- 大 k、team 上（2026-11-03，`bench/runs/2026-11-03_div`）：10^9 位的终端除法（k = 52M，W16）原来是 3.30 M(k)。原因：
+  中间积表外走整个乘积（1.55 M(n)，见 `mulmid.md` §5），残差的 sub_from 和取负在调用者一个线程上，商经 Q 拷回 z。改后 2.73 M(k)
+  （−17 %），W2–W16 的 1M–8M 快 1–9 %。Bailey 中间积存下的谱只在 2–8 个 rank 上用（W16、单线程都比不存慢）。顺带修了 team
+  取反的分块（n / width 向下取整漏掉最后几个 limb，newton_update 取负的分支一直在用）。离 2.1 M 还差的：倒数顶层的拷贝和
+  中间积比乘积慢约 5 %、[b_K, 0] 的拷贝、高半积从整个积里拷上半；只存行的 Bailey 中间积谱估计再省约 0.1 M(k)。
 
 ## 5. 优化（4.x 都过了之后；每项先量上界，再做）
 
@@ -133,7 +138,7 @@ inv/rsqrt/fdiv/fsqrt implementation. However, we need to extend the range to FFT
 | 2 | inv | 完成（v4-1026e）：Newton 阶梯（每级残差用 mulmid、修正用 fmul 路由的高半积，n' ≤ 2n − 2，误差 < 3 + 23/B，不要保护 limb）；÷ M(k) 1.27（512）、1.54–1.84（1K–4M）；对手 2.2–6 倍；W16 到 6.5 倍 |
 | 3 | rsqrt | 完成（v4-1026h）：同样的阶梯（n' ≤ 2n − 3：平方 + (3n, 2n) 的 mulmid + 半个修正，每级约 3.4 M(n)，误差 < 2 + 4.6/B）；÷ M 2.6–3.1；512 → 535 +31 %；中间积的路由给放不下的形状取更大的环（10880253） |
 | 4 | div、sqrt（KM） | 完成（fdiv v4-1026g、fsqrt v4-1026h）：倒数 / 平方根倒数在一半多一点的 limb 上一级 KM，一个保护 limb，误差 < 1 + 6.1/B；÷ M fdiv 1.98–2.35、fsqrt 2.33–2.75；fsqrt 512 → 535 +52 %（块根只到 512，§4.4 问主人） |
-| 5 | 谱接口（`spectrum.md`，PQ16、NTT48 Flat / Bailey，基例和 u52 兜底），阶梯改用谱 | 进行中。5a 完成（v4-1026j）：PQ16 存下的谱（`core/pq16.hpp` `pq16_forward` / `pq16_apply`，`plan/spectrum.hpp`），inv 的 newton_spec 级（X 的谱给环上的残差和线性的修正，证明 §2.8），路由按每级尺寸实测选；inv W1 0.91–0.95（1K–64K），fdiv 0.97–0.98，W16 不变；2^m 之上的带里 newton 的折回环更小，路由取 newton（`spectrum.md` §6）。5b 完成（v4-1026k）：div / sqrt 的 km_spec（y 的谱给 q₀ / s₀ 和修正，§4.1、§5.1）：fdiv 0.96–0.98、fsqrt 0.97–0.98（1K–128K） |
+| 5 | 谱接口（`spectrum.md`，PQ16、NTT48 Flat / Bailey，基例和 u52 兜底），阶梯改用谱 | 进行中。5a 完成（v4-1026j）：PQ16 存下的谱（`core/pq16/pq16.hpp` `pq16_forward` / `pq16_apply`，`plan/spectrum.hpp`），inv 的 newton_spec 级（X 的谱给环上的残差和线性的修正，证明 §2.8），路由按每级尺寸实测选；inv W1 0.91–0.95（1K–64K），fdiv 0.97–0.98，W16 不变；2^m 之上的带里 newton 的折回环更小，路由取 newton（`spectrum.md` §6）。5b 完成（v4-1026k）：div / sqrt 的 km_spec（y 的谱给 q₀ / s₀ 和修正，§4.1、§5.1）：fdiv 0.96–0.98、fsqrt 0.97–0.98（1K–128K） |
 | 6 | 优化 §5.1、5.3–5.5 | 每项一个 bh 优化轮（`bh try`） |
 | — | 之后（主人定的顺序）：建在 fp 上的整数 div、sqrt | — |
 

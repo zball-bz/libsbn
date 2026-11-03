@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include "plan/mulmid.hpp"
-#include "core/pq16.hpp"
-#include "core/u52.hpp"
+#include "core/pq16/pq16.hpp"
+#include "core/u52/u52.hpp"
 #include "core/word.hpp"
 #include "plan/fold.hpp"
 #include "plan/ntt48.hpp"
@@ -123,6 +123,16 @@ mid_route route_rule(size_t an, size_t bn, const mul_rule &rule) noexcept {
     case mulmid_tune_tier::ntt48_middle_bailey:   // on Bailey's layout (on a team: rows, tile and transposed rows by items)
         return {mulmid_tier::ntt48_middle_bailey, {}, e.np, e.width ? e.width : w};
     case mulmid_tune_tier::full:
+        // Past the table's last measured key (the tuner's range, 2^23): its open end said the full product, 1.47-1.55
+        // M(n) at the fp ladders' (2n + 3) x n from n 6.5M to 26M (one rank and 16), Bailey's middle 1.02-1.06 M(n)
+        // (bench/runs/2026-11-03_div: np 9 on one rank, 10 on a team, the others within 2 %). Where the last measured
+        // entry is an NTT48 middle tier, its Bailey layout; its query falls back to the full product where the primes
+        // cannot run it.
+        if (r->key.count >= 2 && &e == r->key.data + (r->key.count - 1) && k > r->key.key[r->key.count - 2]) {
+            const mulmid_tune_tier last = mulmid_tune_tier(r->key.data[r->key.count - 2].tier);
+            if (last == mulmid_tune_tier::ntt48_middle || last == mulmid_tune_tier::ntt48_middle_bailey)
+                return {mulmid_tier::ntt48_middle_bailey, {}, w > 1 ? 10u : 9u, w};
+        }
         break;
     }
     return full;

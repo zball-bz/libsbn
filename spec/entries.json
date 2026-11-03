@@ -441,7 +441,7 @@
   },
   {
    "name": "fp_add",
-   "function": "sbn4::fp::add",
+   "function": "sbn4::core::fp::add",
    "tier": "S",
    "sizes": {
     "na": [
@@ -472,7 +472,7 @@
   },
   {
    "name": "fp_sub",
-   "function": "sbn4::fp::sub",
+   "function": "sbn4::core::fp::sub",
    "tier": "S",
    "sizes": {
     "na": [
@@ -503,7 +503,7 @@
   },
   {
    "name": "fp_mul",
-   "function": "sbn4::fp::mul",
+   "function": "sbn4::core::fp::mul",
    "tier": "S",
    "sizes": {
     "na": [
@@ -539,7 +539,7 @@
   },
   {
    "name": "fp_sqr",
-   "function": "sbn4::fp::sqr",
+   "function": "sbn4::core::fp::sqr",
    "tier": "S",
    "sizes": {
     "na": [
@@ -570,7 +570,7 @@
   },
   {
    "name": "fp_mul_x",
-   "function": "sbn4::fp::mul (exec)",
+   "function": "sbn4::fp::mul",
    "tier": "L",
    "sizes": {
     "na": [
@@ -609,7 +609,7 @@
   },
   {
    "name": "fp_sqr_x",
-   "function": "sbn4::fp::sqr (exec)",
+   "function": "sbn4::fp::sqr",
    "tier": "L",
    "sizes": {
     "n": [
@@ -643,7 +643,7 @@
   },
   {
    "name": "fp_inv_x",
-   "function": "sbn4::fp::inv (exec)",
+   "function": "sbn4::fp::inv",
    "tier": "L",
    "sizes": {
     "nb": [
@@ -676,7 +676,7 @@
   },
   {
    "name": "fp_rsqrt_x",
-   "function": "sbn4::fp::rsqrt (exec)",
+   "function": "sbn4::fp::rsqrt",
    "tier": "L",
    "sizes": {
     "n": [
@@ -709,7 +709,7 @@
   },
   {
    "name": "fp_div_x",
-   "function": "sbn4::fp::div (exec)",
+   "function": "sbn4::fp::div",
    "tier": "L",
    "sizes": {
     "na": [
@@ -747,7 +747,7 @@
   },
   {
    "name": "fp_sqrt_x",
-   "function": "sbn4::fp::sqrt (exec)",
+   "function": "sbn4::fp::sqrt",
    "tier": "L",
    "sizes": {
     "n": [
@@ -780,7 +780,7 @@
   },
   {
    "name": "fp_div",
-   "function": "sbn4::fp::div",
+   "function": "sbn4::core::fp::div",
    "tier": "S",
    "sizes": {
     "na": [
@@ -815,7 +815,7 @@
   },
   {
    "name": "fp_inv",
-   "function": "sbn4::fp::inv",
+   "function": "sbn4::core::fp::inv",
    "tier": "S",
    "sizes": {
     "nb": [
@@ -845,7 +845,7 @@
   },
   {
    "name": "fp_sqrt",
-   "function": "sbn4::fp::sqrt",
+   "function": "sbn4::core::fp::sqrt",
    "tier": "S",
    "sizes": {
     "n": [
@@ -875,7 +875,7 @@
   },
   {
    "name": "fp_rsqrt",
-   "function": "sbn4::fp::rsqrt",
+   "function": "sbn4::core::fp::rsqrt",
    "tier": "S",
    "sizes": {
     "n": [

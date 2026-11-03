@@ -134,7 +134,10 @@ class Builder:
         for gen in manifest.get('generators', []):   # contract 03: products match their generators
             if subprocess.run([sys.executable, '-B', gen, '--check'], cwd=ROOT).returncode:
                 raise SystemExit(f'stale generated code: {gen}')
-        entries = manifest['entries']
+        if subprocess.run([sys.executable, '-B', 'tools/check_layout.py', '--strict', '--quiet'], cwd=ROOT).returncode:
+            raise SystemExit('the source layout is violated: tools/check_layout.py (docs/design/layout.md 2.5)')
+        # the entries the target's ISA set covers (docs/design/layout.md 2.2; one target today: every entry)
+        entries = [e for e in manifest['entries'] if e['isa'] in self.cfg['groups'][e['group']].get('isa', [e['isa']])]
         objs = self.compile_all([(e['path'], e['language'], e['group'], '', tuple(e.get('extra_flags', [])))
                                  for e in entries])
         self.check_tls([o for o, e in zip(objs, entries) if e['layer'] in NO_TLS_LAYERS])

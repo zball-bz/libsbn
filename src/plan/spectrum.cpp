@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Products with one operand stored as its spectrum (plan/spectrum.hpp, docs/design/spectrum.md).
 #include "plan/spectrum.hpp"
-#include "gen/pq16_envelope.hpp"
+#include "gen/znver5/pq16_envelope.hpp"
 #include "plan/fold.hpp"
 #include "plan/mulmid.hpp"
 #include <cstring>

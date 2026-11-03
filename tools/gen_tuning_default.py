@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LGPL-3.0-or-later
-"""Generate src/gen/tuning_default.hpp, the library's default tuning tables (plan/tuning.hpp),
+"""Generate src/gen/znver5/tuning_default.hpp, the library's default tuning tables (plan/tuning.hpp),
 from the newest bench/rules/tuning-*.bin: a blob the tuner wrote on the reference machine
 (bench/ndjson/tune.cpp run, under bh). The blob's format, checksum and arrays are read here;
 its vocabulary against the build and every entry against the envelope are checked by
@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / 'src/gen/tuning_default.hpp'
+OUT = ROOT / 'src/gen/znver5/tuning_default.hpp'
 RULES = ROOT / 'bench/rules'
 MAGIC, VERSION, HEADER = b'SBN4TUNE', 17, 128
 SLOTS = ('mul_w2', 'sqr_w2', 'mul_w4', 'sqr_w4', 'mul_w8', 'sqr_w8')   # version 5: the width routes, blob order
@@ -394,7 +394,7 @@ def main():
     text = render(files[-1] if files else None)
     if args.check:
         if not OUT.exists() or OUT.read_text() != text:
-            sys.exit('src/gen/tuning_default.hpp is stale: run tools/gen_tuning_default.py')
+            sys.exit('src/gen/znver5/tuning_default.hpp is stale: run tools/gen_tuning_default.py')
         print('OK: default tuning tables')
         return
     OUT.write_text(text)

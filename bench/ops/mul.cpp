@@ -6,8 +6,8 @@
 // (c = 59, 83, 95), from the operands' residues once per input outside the timed window, against the output's
 // residues after every sample. A wrong product passes only if its error is a multiple of all three (~2^192).
 #include "../perf/perf.hpp"
-#include "core/pq16.hpp"
-#include "core/u52.hpp"
+#include "core/pq16/pq16.hpp"
+#include "core/u52/u52.hpp"
 #include "api/mul.hpp"
 #include "plan/mul.hpp"
 #include "plan/fold.hpp"

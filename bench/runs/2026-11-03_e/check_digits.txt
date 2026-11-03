@@ -1,0 +1,14 @@
+w1 e 1e+07 digits: 0.1560 s (query 0.70 ms) frame 60.0 MB, 7 blocks, proven 10000000 ok@100000 ok@1000000 ok@10000000 
+# exit 0, 0.2 s wall, cooled 0.0 s, busiest outside the set: cpu2 11%, cpu5 5%, cpu0 0%, cpu1 0%
+w1 e 1e+08 digits: 2.3640 s (query 1.26 ms) frame 630.1 MB, 10 blocks, proven 100000000 ok@100000 ok@1000000 ok@10000000 ok@100000000 
+# exit 0, 2.5 s wall, cooled 0.0 s, busiest outside the set: cpu4 3%, cpu6 2%, cpu0 2%, cpu5 1%
+w16 e 1e+08 digits: 0.2890 s (query 2.94 ms) frame 653.5 MB, 6 blocks, proven 100000000 ok@100000 ok@1000000 ok@10000000 ok@100000000 
+# exit 0, 0.4 s wall, cooled 0.0 s, busiest outside the set: cpu30 22%, cpu16 16%, cpu19 13%, cpu23 11%
+w16 pi 1e+08 digits: 0.7726 s (query 12.66 ms) frame 836.9 MB, 12 blocks, proven 100000000 ok@100000 ok@1000000 ok@10000000 ok@100000000 
+# exit 0, 1.0 s wall, cooled 0.0 s, busiest outside the set: cpu21 5%, cpu23 4%, cpu31 3%, cpu20 3%
+w16 log2 1e+08 digits: 1.2548 s (query 13.79 ms) frame 951.1 MB, 23 blocks, proven 100000000 ok@100000 ok@1000000 ok@10000000 ok@100000000 
+# exit 0, 1.5 s wall, cooled 0.8 s, busiest outside the set: cpu20 5%, cpu23 4%, cpu22 2%, cpu16 1%
+w16 zeta3 1e+08 digits: 2.3446 s (query 49.14 ms) frame 1024.3 MB, 40 blocks, proven 100000000 ok@100000 ok@1000000 ok@10000000 ok@100000000 
+# exit 0, 2.6 s wall, cooled 1.5 s, busiest outside the set: cpu21 6%, cpu23 5%, cpu20 5%, cpu22 3%
+w16 catalan 1e+08 digits: 3.9081 s (query 33.13 ms) frame 1050.1 MB, 63 blocks, proven 100000000 ok@100000 ok@1000000 ok@10000000 ok@100000000 
+# exit 0, 4.2 s wall, cooled 1.8 s, busiest outside the set: cpu21 4%, cpu17 3%, cpu23 3%, cpu16 2%

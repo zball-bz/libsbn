@@ -1,0 +1,42 @@
+{"n":2,"digits":1000000,"threads":1,"compute_s":0.0460,"total_s":0.048,"series":1,"formula":""}
+{"n":3,"digits":1000000,"threads":1,"compute_s":0.0840,"total_s":0.087,"series":1,"formula":""}
+{"n":3,"digits":1000000,"threads":1,"compute_s":0.0800,"total_s":0.083,"series":2,"formula":"Log(3) - Zuniga (2025).cfg"}
+{"n":7,"digits":1000000,"threads":1,"compute_s":0.0910,"total_s":0.094,"series":4,"formula":"Algorithm:             Primary Machin-like Formula (4 terms)"}
+{"n":7,"digits":1000000,"threads":1,"compute_s":0.0820,"total_s":0.084,"series":2,"formula":"Log(7) - Zuniga (2025).cfg"}
+{"n":11,"digits":1000000,"threads":1,"compute_s":0.0970,"total_s":0.099,"series":4,"formula":"Algorithm:             Primary Machin-like Formula (4 terms)"}
+{"n":11,"digits":1000000,"threads":1,"compute_s":0.0790,"total_s":0.082,"series":2,"formula":"Log(11) - Zuniga (2025).cfg"}
+{"n":13,"digits":1000000,"threads":1,"compute_s":0.1080,"total_s":0.111,"series":5,"formula":"Algorithm:             Primary Machin-like Formula (5 terms)"}
+{"n":13,"digits":1000000,"threads":1,"compute_s":0.0880,"total_s":0.091,"series":2,"formula":"Log(13) - Zuniga (2025).cfg"}
+{"n":97,"digits":1000000,"threads":1,"compute_s":0.1110,"total_s":0.114,"series":5,"formula":"Algorithm:             Primary Machin-like Formula (5 terms)"}
+{"n":65537,"digits":1000000,"threads":1,"compute_s":0.0930,"total_s":0.095,"series":4,"formula":"Algorithm:             Primary Machin-like Formula (4 terms)"}
+{"n":1000003,"digits":1000000,"threads":1,"compute_s":0.1210,"total_s":0.124,"series":6,"formula":"Algorithm:             Primary Machin-like Formula (6 terms)"}
+{"n":999999937,"digits":1000000,"threads":1,"compute_s":0.1460,"total_s":0.148,"series":8,"formula":"Algorithm:             Primary Machin-like Formula (8 terms)"}
+{"n":2147483647,"digits":1000000,"threads":1,"compute_s":0.0900,"total_s":0.092,"series":4,"formula":"Algorithm:             Primary Machin-like Formula (4 terms)"}
+{"n":2,"digits":10000000,"threads":1,"compute_s":0.8630,"total_s":0.909,"series":1,"formula":""}
+{"n":3,"digits":10000000,"threads":1,"compute_s":1.5260,"total_s":1.572,"series":1,"formula":""}
+{"n":3,"digits":10000000,"threads":1,"compute_s":1.4390,"total_s":1.486,"series":2,"formula":"Log(3) - Zuniga (2025).cfg"}
+{"n":7,"digits":10000000,"threads":1,"compute_s":1.5820,"total_s":1.628,"series":4,"formula":"Algorithm:             Primary Machin-like Formula (4 terms)"}
+{"n":7,"digits":10000000,"threads":1,"compute_s":1.4450,"total_s":1.492,"series":2,"formula":"Log(7) - Zuniga (2025).cfg"}
+{"n":11,"digits":10000000,"threads":1,"compute_s":1.7360,"total_s":1.783,"series":4,"formula":"Algorithm:             Primary Machin-like Formula (4 terms)"}
+{"n":11,"digits":10000000,"threads":1,"compute_s":1.4200,"total_s":1.467,"series":2,"formula":"Log(11) - Zuniga (2025).cfg"}
+{"n":13,"digits":10000000,"threads":1,"compute_s":1.9210,"total_s":1.969,"series":5,"formula":"Algorithm:             Primary Machin-like Formula (5 terms)"}
+{"n":13,"digits":10000000,"threads":1,"compute_s":1.5520,"total_s":1.598,"series":2,"formula":"Log(13) - Zuniga (2025).cfg"}
+{"n":97,"digits":10000000,"threads":1,"compute_s":1.9040,"total_s":1.951,"series":5,"formula":"Algorithm:             Primary Machin-like Formula (5 terms)"}
+{"n":65537,"digits":10000000,"threads":1,"compute_s":1.6540,"total_s":1.700,"series":4,"formula":"Algorithm:             Primary Machin-like Formula (4 terms)"}
+{"n":1000003,"digits":10000000,"threads":1,"compute_s":2.1300,"total_s":2.176,"series":6,"formula":"Algorithm:             Primary Machin-like Formula (6 terms)"}
+{"n":999999937,"digits":10000000,"threads":1,"compute_s":2.5340,"total_s":2.579,"series":8,"formula":"Algorithm:             Primary Machin-like Formula (8 terms)"}
+{"n":2147483647,"digits":10000000,"threads":1,"compute_s":1.6080,"total_s":1.655,"series":4,"formula":"Algorithm:             Primary Machin-like Formula (4 terms)"}
+{"n":2,"digits":100000000,"threads":16,"compute_s":2.2890,"total_s":2.379,"series":1,"formula":""}
+{"n":3,"digits":100000000,"threads":16,"compute_s":3.8500,"total_s":3.971,"series":1,"formula":""}
+{"n":3,"digits":100000000,"threads":16,"compute_s":2.7360,"total_s":2.822,"series":2,"formula":"Log(3) - Zuniga (2025).cfg"}
+{"n":7,"digits":100000000,"threads":16,"compute_s":3.8890,"total_s":3.983,"series":4,"formula":"Algorithm:             Primary Machin-like Formula (4 terms)"}
+{"n":7,"digits":100000000,"threads":16,"compute_s":2.7460,"total_s":2.830,"series":2,"formula":"Log(7) - Zuniga (2025).cfg"}
+{"n":11,"digits":100000000,"threads":16,"compute_s":4.2820,"total_s":4.373,"series":4,"formula":"Algorithm:             Primary Machin-like Formula (4 terms)"}
+{"n":11,"digits":100000000,"threads":16,"compute_s":2.7020,"total_s":2.779,"series":2,"formula":"Log(11) - Zuniga (2025).cfg"}
+{"n":13,"digits":100000000,"threads":16,"compute_s":4.7290,"total_s":4.863,"series":5,"formula":"Algorithm:             Primary Machin-like Formula (5 terms)"}
+{"n":13,"digits":100000000,"threads":16,"compute_s":2.9480,"total_s":3.031,"series":2,"formula":"Log(13) - Zuniga (2025).cfg"}
+{"n":97,"digits":100000000,"threads":16,"compute_s":4.7220,"total_s":4.848,"series":5,"formula":"Algorithm:             Primary Machin-like Formula (5 terms)"}
+{"n":65537,"digits":100000000,"threads":16,"compute_s":3.9600,"total_s":4.087,"series":4,"formula":"Algorithm:             Primary Machin-like Formula (4 terms)"}
+{"n":1000003,"digits":100000000,"threads":16,"compute_s":5.1630,"total_s":5.274,"series":6,"formula":"Algorithm:             Primary Machin-like Formula (6 terms)"}
+{"n":999999937,"digits":100000000,"threads":16,"compute_s":6.3800,"total_s":6.467,"series":8,"formula":"Algorithm:             Primary Machin-like Formula (8 terms)"}
+{"n":2147483647,"digits":100000000,"threads":16,"compute_s":3.7230,"total_s":3.847,"series":4,"formula":"Algorithm:             Primary Machin-like Formula (4 terms)"}

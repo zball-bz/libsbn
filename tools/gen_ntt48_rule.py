@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LGPL-3.0-or-later
-"""Generate src/gen/ntt48_rule.hpp from measured NTT48 candidates (contract 05).
+"""Generate src/gen/znver5/ntt48_rule.hpp from measured NTT48 candidates (contract 05).
 
 Input: bench/rules/ntt48-candidates-*.json (the newest), fresh-call times of every forced
 candidate (primes 4..10, Flat or Bailey) at balanced sizes x on the 1/16-octave grid, measured on
@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / 'src/gen/ntt48_rule.hpp'
+OUT = ROOT / 'src/gen/znver5/ntt48_rule.hpp'
 # The fastest candidate wins, fold included (no margin). The 3 % margin of 2026-10-23 compensated linear candidates
 # measured on 4K pages against huge-page fold; with both on huge pages the 15 totals it moved A/B'd mul 0.983,
 # sqr 0.982 for the fold (bench/runs/2026-10-23_ntt48audit, ab_fold100).
@@ -83,7 +83,7 @@ def main():
     text = render(source())
     if args.check:
         if not OUT.exists() or OUT.read_text() != text:
-            sys.exit('src/gen/ntt48_rule.hpp is stale: run tools/gen_ntt48_rule.py')
+            sys.exit('src/gen/znver5/ntt48_rule.hpp is stale: run tools/gen_ntt48_rule.py')
         print('OK: ntt48 rule')
         return
     OUT.write_text(text)

@@ -1,0 +1,10 @@
+v4 w16 pi 1e9 digits loaded 1 gcd 8 leaf 8: 10.203 s (query 24.8 ms, 21 blocks, frame 8.12 GB, top 0000000000000003)
+# exit 0, 10.7 s wall, cooled 0.0 s, busiest outside the set: cpu16 4%, cpu23 3%, cpu17 3%, cpu20 2%
+v4 w16 e 1e9 digits loaded 1 gcd 8 leaf 32: 2.856 s (query 4.7 ms, 9 blocks, frame 7.09 GB, top 0000000000000002)
+# exit 0, 3.3 s wall, cooled 1.8 s, busiest outside the set: cpu16 4%, cpu22 4%, cpu23 4%, cpu20 2%
+v4 w16 log2 1e9 digits loaded 1 gcd 8 leaf 8: 22.044 s (query 32.2 ms, 40 blocks, frame 10.13 GB, top b17217f7d1cf79ab)
+# exit 0, 22.6 s wall, cooled 1.8 s, busiest outside the set: cpu16 3%, cpu19 3%, cpu18 2%, cpu22 2%
+v4 w16 zeta3 1e9 digits loaded 1 gcd 8 leaf 8: 38.730 s (query 100.2 ms, 71 blocks, frame 10.98 GB, top 0000000000000001)
+# exit 0, 39.4 s wall, cooled 2.0 s, busiest outside the set: cpu20 3%, cpu21 2%, cpu19 2%, cpu18 2%
+v4 w16 catalan 1e9 digits loaded 1 gcd 8 leaf 8: 61.782 s (query 75.9 ms, 112 blocks, frame 11.27 GB, top ea7cb89f409ae845)
+# exit 0, 62.5 s wall, cooled 2.3 s, busiest outside the set: cpu19 3%, cpu16 3%, cpu23 3%, cpu21 2%

@@ -1,0 +1,74 @@
+ 33  optimum    11.1  fit    10.1
+ 34  optimum    11.5  fit    11.1
+ 35  optimum    12.1  fit    12.2
+ 36  optimum    12.3  fit    13.4
+ 37  optimum    15.2  fit    14.7
+ 38  optimum    16.1  fit    16.0
+ 39  optimum    17.6  fit    17.5
+ 40  optimum    18.7  fit    19.2
+ 41  optimum    19.3  fit    21.0  (not fitted)
+ 42  optimum    22.1  fit    22.9  (not fitted)
+ 43  optimum    24.3  fit    25.0  (not fitted)
+ 44  optimum    29.0  fit    27.3  (not fitted)
+ 45  optimum    30.0  fit    29.7
+ 46  optimum    30.0  fit    32.4
+ 47  optimum    30.0  fit    35.3
+ 48  optimum    40.2  fit    38.4
+ 49  optimum    43.8  fit    41.8
+ 50  optimum    45.6  fit    45.4
+ 51  optimum    48.5  fit    49.4
+ 52  optimum    50.7  fit    53.7
+ 53  optimum    58.1  fit    58.3
+ 54  optimum    64.2  fit    63.2
+ 55  optimum    69.2  fit    68.6
+ 56  optimum    74.9  fit    74.4
+ 57  optimum    82.5  fit    80.6
+ 58  optimum    89.7  fit    87.3
+ 59  optimum    99.0  fit    94.5
+ 60  optimum   104.8  fit   102.3
+ 61  optimum   107.8  fit   110.6
+ 62  optimum   119.8  fit   119.6
+ 63  optimum   129.4  fit   129.2
+ 64  optimum   140.6  fit   139.6
+ 65  optimum   152.6  fit   150.7
+ 66  optimum   166.3  fit   162.7
+ 67  optimum   184.1  fit   175.5
+ 68  optimum   192.0  fit   189.2
+ 69  optimum   209.8  fit   203.9
+ 70  optimum   226.2  fit   219.7
+ 71  optimum   229.5  fit   236.6
+ 72  optimum   251.9  fit   254.7
+ 73  optimum   299.5  fit   274.1
+ 74  optimum   292.2  fit   294.8
+ 75  optimum   341.3  fit   316.9
+ 76  optimum   349.1  fit   340.6
+ 77  optimum   352.6  fit   365.9
+ 78  optimum   381.7  fit   393.0
+ 79  optimum   409.2  fit   421.9
+ 80  optimum   480.2  fit   452.7
+ 81  optimum   410.0  fit   485.6
+ 82  optimum   410.0  fit   520.8
+ 83  optimum   583.6  fit   558.2
+ 84  optimum   607.9  fit   598.2
+ 85  optimum   654.1  fit   640.8
+ 86  optimum   743.0  fit   686.1
+ 87  optimum   772.2  fit   734.5
+ 88  optimum   785.8  fit   786.0
+ 89  optimum   787.6  fit   840.8
+ 90  optimum   838.7  fit   899.1
+ 91  optimum   923.9  fit   961.2
+ 92  optimum  1099.8  fit  1027.3
+ 93  optimum  1109.9  fit  1097.5
+ 94  optimum  1233.4  fit  1172.2
+ 95  optimum  1178.6  fit  1251.6
+ 96  optimum  1415.6  fit  1336.0
+ 97  optimum  1437.8  fit  1425.6
+ 98  optimum  1727.3  fit  1520.9
+ 99  optimum  1573.8  fit  1622.0
+100  optimum  1606.1  fit  1729.4
+101  optimum  1748.8  fit  1843.4
+102  optimum  1956.3  fit  1964.3
+103  optimum  2163.3  fit  2092.7
+104  optimum  2262.6  fit  2228.9
+coefficients 5.24279 2.70541 -0.27625 0.03729
+table 10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,11,12,13,15,16,18,19,21,23,25,27,30,32,35,38,42,45,49,54,58,63,69,74,81,87,94,102,111,120,129,140,151,163,175,189,204,220,237,255,274,295,317,341,366,393,422,453,486,521,558,598,641,686,734,786,841,899,961,1027,1098,1172,1252,1336,1426,1521,1622,1729,1843,1964,2093,2229

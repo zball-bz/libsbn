@@ -6,8 +6,8 @@
 // ending at a PROT_NONE page; nothing allocated; a limit of exactly the quote the same plan, one byte less
 // insufficient; the one-call path on a region the same product; describe naming the kernel and the chunk.
 #include "api/mul.hpp"
-#include "core/pq16.hpp"
-#include "gen/pq16_envelope.hpp"
+#include "core/pq16/pq16.hpp"
+#include "gen/znver5/pq16_envelope.hpp"
 #include "plan/mul.hpp"
 #include "region/region.hpp"
 #include "support/gate.hpp"

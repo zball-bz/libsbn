@@ -1,0 +1,25 @@
+clock pin 4.55 GHz on cpus 0-31
+v4 w16 pi 1e+09 digits: series 8.122 s (21 blocks, 70513670 terms, frame 8.12 GB) window 3859.515507 3867.637042 (from main 0.490 8.611)
+# exit 0, 8.6 s wall, cooled 0.0 s, busiest outside the set: cpu17 7%, cpu18 6%, cpu16 4%, cpu20 4%
+v4 w16 pi 1e+09 digits: series 8.350 s (21 blocks, 70513670 terms, frame 8.12 GB) window 3870.165545 3878.515740 (from main 0.495 8.845)
+# exit 0, 8.9 s wall, cooled 2.0 s, busiest outside the set: cpu19 5%, cpu22 4%, cpu17 4%, cpu23 3%
+v4 w16 pi 1e+09 digits: series 8.335 s (21 blocks, 70513670 terms, frame 8.12 GB) window 3881.046412 3889.381826 (from main 0.493 8.828)
+# exit 0, 8.9 s wall, cooled 2.0 s, busiest outside the set: cpu21 8%, cpu22 4%, cpu16 4%, cpu23 3%
+v4 w16 pi 1e+09 digits: series 8.777 s (21 blocks, 70513670 terms, frame 8.12 GB) window 3892.164940 3900.941658 (from main 0.498 9.274)
+# exit 0, 9.3 s wall, cooled 2.3 s, busiest outside the set: cpu26 27%, cpu18 10%, cpu20 3%, cpu22 2%
+v4 w16 pi 1e+09 digits: series 8.446 s (21 blocks, 70513670 terms, frame 8.12 GB) window 3903.489116 3911.935069 (from main 0.498 8.944)
+# exit 0, 9.0 s wall, cooled 2.0 s, busiest outside the set: cpu22 3%, cpu18 3%, cpu25 2%, cpu20 2%
+v4 w16 pi 1e+09 digits: series 8.335 s (21 blocks, 70513670 terms, frame 8.12 GB) window 3914.481250 3922.815861 (from main 0.502 8.837)
+# exit 0, 8.9 s wall, cooled 2.0 s, busiest outside the set: cpu24 11%, cpu26 2%, cpu23 2%, cpu19 2%
+v4 w16 pi 1e+09 digits: series 8.464 s (21 blocks, 70513670 terms, frame 8.12 GB) window 3925.368032 3933.832154 (from main 0.499 8.963)
+# exit 0, 9.0 s wall, cooled 2.0 s, busiest outside the set: cpu24 22%, cpu31 3%, cpu19 2%, cpu18 2%
+v4 w16 pi 1e+09 digits: series 8.446 s (21 blocks, 70513670 terms, frame 8.12 GB) window 3936.382164 3944.827891 (from main 0.499 8.945)
+# exit 0, 9.0 s wall, cooled 2.0 s, busiest outside the set: cpu22 2%, cpu21 1%, cpu23 1%, cpu31 1%
+v4 w16 pi 1e+09 digits: series 8.420 s (21 blocks, 70513670 terms, frame 8.12 GB) window 3947.386462 3955.806852 (from main 0.505 8.925)
+# exit 0, 9.0 s wall, cooled 2.0 s, busiest outside the set: cpu22 2%, cpu17 1%, cpu31 1%, cpu18 1%
+v4 w16 pi 1e+09 digits: series 8.262 s (21 blocks, 70513670 terms, frame 8.12 GB) window 3958.361661 3966.624101 (from main 0.504 8.766)
+# exit 0, 8.8 s wall, cooled 2.0 s, busiest outside the set: cpu22 2%, cpu27 2%, cpu31 1%, cpu17 1%
+v4 w16 pi 1e+09 digits: series 8.263 s (21 blocks, 70513670 terms, frame 8.12 GB) window 3969.177706 3977.441007 (from main 0.501 8.764)
+# exit 0, 8.8 s wall, cooled 2.0 s, busiest outside the set: cpu22 2%, cpu19 1%, cpu27 1%, cpu17 1%
+v4 w16 pi 1e+09 digits: series 8.419 s (21 blocks, 70513670 terms, frame 8.12 GB) window 3979.996475 3988.415132 (from main 0.505 8.923)
+# exit 0, 9.0 s wall, cooled 2.0 s, busiest outside the set: cpu22 2%, cpu19 2%, cpu26 1%, cpu25 1%

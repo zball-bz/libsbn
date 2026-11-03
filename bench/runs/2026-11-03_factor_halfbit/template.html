@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>libsbn 字分解：0.5 位粒度（n &lt; 2^102）</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --surface-1: #fcfcfb; --page: #f9f9f7; --text-primary: #0b0b0b; --text-secondary: #52514e; --muted: #898781;
+  --grid: #e1e0d9; --axis: #c3c2b7; --ring: rgba(11,11,11,0.10);
+  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100; --s5: #e87ba4; --s6: #008300; --s7: #6250d6; --s8: #e34948;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --surface-1: #1a1a19; --page: #0d0d0d; --text-primary: #f0efec; --text-secondary: #c3c2b7; --muted: #898781;
+    --grid: #2c2c2a; --axis: #383835; --ring: rgba(255,255,255,0.10);
+    --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #008300; --s7: #9085e9; --s8: #e66767;
+  }
+}
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --surface-1: #1a1a19; --page: #0d0d0d; --text-primary: #f0efec; --text-secondary: #c3c2b7; --muted: #898781;
+  --grid: #2c2c2a; --axis: #383835; --ring: rgba(255,255,255,0.10);
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #008300; --s7: #9085e9; --s8: #e66767;
+}
+body { margin: 0; }
+.viz-root { background: var(--page); color: var(--text-primary); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  padding: 20px 24px 40px; min-height: 100vh; box-sizing: border-box; }
+h1 { font-size: 20px; font-weight: 600; margin: 0 0 4px; }
+h2 { font-size: 16px; font-weight: 600; margin: 28px 0 4px; }
+p.sub { color: var(--text-secondary); margin: 0 0 12px; max-width: 980px; }
+.row { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 16px; }
+.card { background: var(--surface-1); border-radius: 8px; box-shadow: 0 0 0 1px var(--ring); padding: 12px 14px 8px; position: relative; }
+.card h3 { font-size: 14px; font-weight: 600; margin: 0 0 2px; }
+.card .note { color: var(--text-secondary); font-size: 12px; margin: 0 0 6px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--text-secondary); margin: 0 0 4px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { display: inline-block; width: 14px; height: 2px; border-radius: 1px; }
+.legend i.box { height: 10px; width: 10px; border-radius: 2px; }
+svg { width: 100%; height: auto; display: block; overflow: visible; }
+svg:focus { outline: 2px solid var(--s1); outline-offset: 2px; border-radius: 4px; }
+.tick { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.mark-label { fill: var(--muted); font-size: 10px; }
+.end-label { fill: var(--text-secondary); font-size: 11px; }
+.tip { position: absolute; pointer-events: none; background: var(--surface-1); color: var(--text-primary);
+  box-shadow: 0 0 0 1px var(--ring), 0 4px 14px rgba(0,0,0,0.12); border-radius: 6px; padding: 6px 9px; font-size: 12px;
+  white-space: nowrap; display: none; z-index: 2; }
+.tip .x { color: var(--text-secondary); margin-bottom: 3px; }
+.tip .r { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.tip .r b { font-weight: 600; min-width: 64px; text-align: right; }
+.tip .r em { font-style: normal; color: var(--text-secondary); }
+.tip .r i { width: 10px; height: 2px; display: inline-block; }
+details { margin-top: 28px; }
+summary { cursor: pointer; color: var(--text-secondary); }
+table { border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; margin-top: 8px; }
+th, td { padding: 2px 8px; text-align: right; border-bottom: 1px solid var(--grid); }
+th { color: var(--text-secondary); font-weight: 600; position: sticky; top: 0; background: var(--page); }
+.theme { position: absolute; top: 18px; right: 24px; font-size: 12px; color: var(--text-secondary); }
+.theme button { font: inherit; color: inherit; background: var(--surface-1); border: 0; box-shadow: 0 0 0 1px var(--ring);
+  border-radius: 4px; padding: 2px 8px; cursor: pointer; }
+/*INLINE*/
+</style>
+</head>
+<body>
+<div class="viz-root">
+<div class="theme"><button id="theme">切换深浅色</button></div>
+<h1>libsbn 字分解：0.5 位粒度（n &lt; 2^102）</h1>
+<p class="sub">横轴 s：随机数 n 在 [2^s, 2^(s+½)) 内均匀；半素数 p·q，p、q 是 [2^(s/2), 2^(s/2+¼)) 内均匀的素数。每点一组固定输入，三家相同；一次调用 = 完整分解一个 n 并求因子之积（同 bh 的 perf_factor_v4）。CPU 3 单核，2026-11-03。</p>
+
+<h2>每个 n 的平均时间</h2>
+<div class="row"><div class="card" id="t_random"></div><div class="card" id="t_semiprime"></div></div>
+<h2>libsbn ÷ 对手（小于 1 = libsbn 快）</h2>
+<div class="row"><div class="card" id="r_random"></div><div class="card" id="r_semiprime"></div></div>
+<h2>libsbn 的时间花在哪（份额）</h2>
+<p class="sub">剖析版本（同一源文件带 ECM 阶段钩子）：每个 n 的步骤先记录下来，再按种类分别重放计时；ECM 内部按 rdtsc 分段的比例拆分。“其他”= 总时间减去各部分（因子表、排序、递归，以及重放把交错拆开后的差）。</p>
+<div class="row"><div class="card" id="p_random"></div><div class="card" id="p_semiprime"></div></div>
+<h2>半素数的 ECM</h2>
+<div class="row"><div class="card" id="e_rounds"></div><div class="card" id="e_round_ns"></div></div>
+<details><summary>数据表（所有点）</summary><div id="table"></div></details>
+</div>
+<script>
+const DATA = /*DATA*/null;
+const C = n => getComputedStyle(document.querySelector('.viz-root')).getPropertyValue(n).trim();
+const MARKS = [[28, '16381²'], [32, '2^32'], [50, '严格环'], [52, '两位环'], [64, '2^64'], [75, 'B1 爬升']];
+const fmtNs = v => v == null ? '–' : v >= 1e6 ? (v / 1e6).toFixed(2) + ' ms' : v >= 1e3 ? (v / 1e3).toFixed(v >= 1e4 ? 1 : 2) + ' µs' : v.toFixed(v >= 100 ? 0 : 1) + ' ns';
+const fmtRatio = v => v == null ? '–' : v.toFixed(3);
+const fmtPct = v => v == null ? '–' : (100 * v).toFixed(1) + ' %';
+const fmtNum = v => v == null ? '–' : v.toFixed(2);
+
+function el(tag, attrs, parent) {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function niceLogTicks(lo, hi) {
+  const t = [];
+  for (let e = Math.floor(Math.log10(lo)); e <= Math.ceil(Math.log10(hi)); e++)
+    for (const m of [1, 2, 5]) { const v = m * 10 ** e; if (v >= lo * 0.999 && v <= hi * 1.001) t.push(v); }
+  return t;
+}
+function niceLinTicks(lo, hi, n) {
+  const step0 = (hi - lo) / n, p = 10 ** Math.floor(Math.log10(step0));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * p).find(s => s >= step0);
+  const t = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) t.push(+v.toFixed(10));
+  return t;
+}
+
+// opt: title, note, xs, series [{name, color, ys, box}], ylog, fmt, ref, stack, yfmt
+function chart(id, opt) {
+  const host = document.getElementById(id);
+  host.innerHTML = '';
+  const h3 = document.createElement('h3'); h3.textContent = opt.title; host.appendChild(h3);
+  if (opt.note) { const p = document.createElement('p'); p.className = 'note'; p.textContent = opt.note; host.appendChild(p); }
+  if (opt.series.length > 1) {
+    const lg = document.createElement('div'); lg.className = 'legend';
+    for (const s of opt.series) {
+      const sp = document.createElement('span'), i = document.createElement('i');
+      if (opt.stack) i.className = 'box';
+      i.style.background = C(s.color); sp.appendChild(i); sp.appendChild(document.createTextNode(s.name)); lg.appendChild(sp);
+    }
+    host.appendChild(lg);
+  }
+  const W = 640, H = opt.height || 280, m = {l: 54, r: opt.stack ? 12 : 64, t: 16, b: 30};
+  const svg = el('svg', {viewBox: `0 0 ${W} ${H}`, tabindex: 0, role: 'img', 'aria-label': opt.title});
+  host.appendChild(svg);
+  const xs = opt.xs, x0 = xs[0], x1 = xs[xs.length - 1];
+  const X = v => m.l + (v - x0) / (x1 - x0) * (W - m.l - m.r);
+  let ys = opt.series;
+  if (opt.stack) {   // shares
+    ys = opt.series.map(s => ({...s, raw: s.ys}));
+    const tot = xs.map((_, i) => opt.series.reduce((a, s) => a + Math.max(0, s.ys[i] || 0), 0));
+    ys.forEach(s => s.ys = s.raw.map((v, i) => Math.max(0, v || 0) / (tot[i] || 1)));
+  }
+  let lo = Infinity, hi = -Infinity;
+  for (const s of ys) for (const v of s.ys) if (v != null && v > 0) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  if (opt.ref != null) { lo = Math.min(lo, opt.ref); hi = Math.max(hi, opt.ref); }
+  if (opt.stack) { lo = 0; hi = 1; }
+  if (opt.ylo != null) lo = opt.ylo;
+  const ylog = opt.ylog;
+  if (ylog) { lo = lo / 1.15; hi = hi * 1.15; } else if (!opt.stack) { lo = 0; hi = hi * 1.08; }
+  const Y = ylog ? v => m.t + (Math.log(hi) - Math.log(v)) / (Math.log(hi) - Math.log(lo)) * (H - m.t - m.b)
+                 : v => m.t + (hi - v) / (hi - lo) * (H - m.t - m.b);
+  const g = el('g', {}, svg);
+  const yt = opt.stack ? [0, 0.25, 0.5, 0.75, 1] : ylog ? niceLogTicks(lo, hi) : niceLinTicks(lo, hi, 5);
+  for (const v of yt) {
+    el('line', {x1: m.l, x2: W - m.r, y1: Y(v), y2: Y(v), stroke: C('--grid'), 'stroke-width': 1}, g);
+    const t = el('text', {x: m.l - 6, y: Y(v) + 4, 'text-anchor': 'end', class: 'tick'}, g);
+    t.textContent = opt.stack ? (v * 100) + '%' : (opt.yfmt || fmtNs)(v);
+  }
+  for (let v = Math.ceil(x0 / 8) * 8; v <= x1; v += 8) {
+    const t = el('text', {x: X(v), y: H - m.b + 16, 'text-anchor': 'middle', class: 'tick'}, g); t.textContent = v;
+  }
+  el('line', {x1: m.l, x2: W - m.r, y1: H - m.b, y2: H - m.b, stroke: C('--axis'), 'stroke-width': 1}, g);
+  const xl = el('text', {x: W - m.r, y: H - 2, 'text-anchor': 'end', class: 'tick'}, g); xl.textContent = 's（位）';
+  MARKS.forEach(([v, label], k) => {
+    if (v <= x0 || v >= x1) return;
+    el('line', {x1: X(v), x2: X(v), y1: m.t, y2: H - m.b, stroke: C('--axis'), 'stroke-width': 1}, g);
+    const t = el('text', {x: X(v) + 3, y: m.t + 8 + 11 * (k % 2), class: 'mark-label'}, g); t.textContent = label;
+  });
+  if (opt.ref != null) el('line', {x1: m.l, x2: W - m.r, y1: Y(opt.ref), y2: Y(opt.ref), stroke: C('--muted'), 'stroke-width': 1}, g);
+  if (opt.stack) {
+    let base = xs.map(() => 0);
+    for (const s of ys) {
+      const top = base.map((b, i) => b + s.ys[i]);
+      const pts = xs.map((x, i) => `${X(x)},${Y(top[i])}`).concat(xs.map((x, i) => `${X(x)},${Y(base[i])}`).reverse());
+      el('polygon', {points: pts.join(' '), fill: C(s.color), stroke: C('--surface-1'), 'stroke-width': 1.5, 'stroke-linejoin': 'round'}, g);
+      base = top;
+    }
+  } else {
+    for (const s of ys) {
+      let d = '', pen = false;
+      s.ys.forEach((v, i) => {
+        if (v == null || !(v > 0)) { pen = false; return; }
+        d += (pen ? 'L' : 'M') + X(xs[i]).toFixed(1) + ',' + Y(v).toFixed(1); pen = true;
+      });
+      el('path', {d, fill: 'none', stroke: C(s.color), 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round'}, g);
+      let li = s.ys.length - 1; while (li >= 0 && s.ys[li] == null) li--;
+      if (li >= 0 && opt.series.length <= 4) {
+        el('circle', {cx: X(xs[li]), cy: Y(s.ys[li]), r: 4, fill: C(s.color), stroke: C('--surface-1'), 'stroke-width': 2}, g);
+        const t = el('text', {x: X(xs[li]) + 8, y: Y(s.ys[li]) + 4, class: 'end-label'}, g); t.textContent = s.short || s.name;
+      }
+    }
+  }
+  // crosshair and tooltip
+  const cross = el('line', {y1: m.t, y2: H - m.b, stroke: C('--muted'), 'stroke-width': 1, visibility: 'hidden'}, svg);
+  const tip = document.createElement('div'); tip.className = 'tip'; host.appendChild(tip);
+  const fmt = opt.stack ? null : (opt.fmt || fmtNs);
+  let cur = -1;
+  function show(i) {
+    cur = i; const x = X(xs[i]);
+    cross.setAttribute('x1', x); cross.setAttribute('x2', x); cross.setAttribute('visibility', 'visible');
+    tip.innerHTML = '';
+    const hx = document.createElement('div'); hx.className = 'x';
+    hx.textContent = (opt.xlabel || (v => `s = ${v}`))(xs[i]); tip.appendChild(hx);
+    const order = opt.stack ? [...ys].reverse() : ys;
+    for (const s of order) {
+      const r = document.createElement('div'); r.className = 'r';
+      const k = document.createElement('i'); k.style.background = C(s.color);
+      const b = document.createElement('b');
+      b.textContent = opt.stack ? `${fmtNs(s.raw[i])} · ${(100 * s.ys[i]).toFixed(1)}%` : fmt(s.ys[i]);
+      const n = document.createElement('em'); n.textContent = s.name;
+      r.append(k, b, n); tip.appendChild(r);
+    }
+    if (opt.extra) for (const line of opt.extra(i)) { const r = document.createElement('div'); r.className = 'x'; r.textContent = line; tip.appendChild(r); }
+    tip.style.display = 'block';
+    const box = svg.getBoundingClientRect(), hb = host.getBoundingClientRect(), sc = box.width / W;
+    let left = box.left - hb.left + x * sc + 12;
+    if (left + tip.offsetWidth > hb.width - 4) left = box.left - hb.left + x * sc - tip.offsetWidth - 12;
+    tip.style.left = left + 'px'; tip.style.top = (box.top - hb.top + m.t * sc) + 'px';
+  }
+  function hide() { cross.setAttribute('visibility', 'hidden'); tip.style.display = 'none'; }
+  svg.addEventListener('pointermove', e => {
+    const box = svg.getBoundingClientRect(), x = (e.clientX - box.left) / box.width * W;
+    let best = 0; xs.forEach((v, i) => { if (Math.abs(X(v) - x) < Math.abs(X(xs[best]) - x)) best = i; });
+    show(best);
+  });
+  svg.addEventListener('pointerleave', hide);
+  svg.addEventListener('blur', hide);
+  svg.addEventListener('keydown', e => {
+    if (e.key === 'ArrowRight') show(Math.min(xs.length - 1, cur + 1));
+    else if (e.key === 'ArrowLeft') show(Math.max(0, cur < 0 ? 0 : cur - 1));
+    else return;
+    e.preventDefault();
+  });
+  svg.addEventListener('focus', () => show(cur < 0 ? 0 : cur));
+}
+
+function render() {
+  const R = {}, name = {random: '随机数', semiprime: '平衡半素数'};
+  for (const k in DATA.rows) {
+    const c = DATA.rows[k];
+    R[k] = c.s.map((_, i) => {
+      const r = {input: k};
+      for (const a in c) r[a] = c[a][i];
+      r.v4_epr = r.v4 / r.epr; r.v4_flint = r.flint ? r.v4 / r.flint : null;
+      return r;
+    });
+  }
+  for (const k of ['random', 'semiprime']) {
+    const rows = R[k], xs = rows.map(r => r.s);
+    chart('t_' + k, {title: name[k], note: 'ns / n，对数纵轴', xs, ylog: true, series: [
+      {name: 'libsbn v4', short: 'libsbn', color: '--s1', ys: rows.map(r => r.v4)},
+      {name: k === 'random' ? 'EPR（任意因子模式）' : 'EPR（大因子模式）', short: 'EPR', color: '--s2', ys: rows.map(r => r.epr)},
+      {name: 'FLINT n_factor（< 2^64）', short: 'FLINT', color: '--s3', ys: rows.map(r => r.flint)}]});
+    chart('r_' + k, {title: name[k], note: 'libsbn 时间 ÷ 对手时间，对数纵轴，灰线 = 1', xs, ylog: true, ref: 1, fmt: fmtRatio, yfmt: v => v.toString(), series: [
+      {name: '÷ EPR', color: '--s2', ys: rows.map(r => r.v4_epr)},
+      {name: '÷ FLINT', color: '--s3', ys: rows.map(r => r.v4_flint)}]});
+    const cols = ['--s1', '--s2', '--s3', '--s4', '--s5', '--s6'];
+    chart('p_' + k, {title: name[k], note: '各部分占剖析总时间的份额；提示框给出 ns / n', xs, stack: true, height: 300,
+      series: DATA.parts.map(([a, n], i) => ({name: n, color: cols[i], ys: rows.map(r => r[a])})),
+      extra: i => [`其中完全幂 ${fmtNs(rows[i].pp)}，gcd 检查 ${fmtNs(rows[i].ecm_checks)}`,
+                   `剖析总时间 ${fmtNs(rows[i].profile_total)}（库 ${fmtNs(rows[i].v4)}）`]});
+  }
+  const rows = R.semiprime.filter(r => r.rounds_per_call > 0), xs = rows.map(r => r.s);
+  chart('e_rounds', {title: '每次 ECM 调用的轮数（每轮 8 条曲线）', note: '半素数；提示框给出前两轮的 B1', xs, fmt: fmtNum, yfmt: v => v.toString(),
+    series: [{name: '轮数', color: '--s1', ys: rows.map(r => r.rounds_per_call)}],
+    extra: i => [`B1：${rows[i].b1.join(' → ')}；第 1 阶段找到 ${fmtPct(rows[i].stage1_share)}`]});
+  chart('e_round_ns', {title: '每轮的时间', note: '半素数，ns / 轮，对数纵轴', xs, ylog: true,
+    series: [{name: '每轮', color: '--s1', ys: rows.map(r => r.ns_per_round)}],
+    extra: i => [`B1：${rows[i].b1.join(' → ')}`]});
+  // table
+  const cols = [['s', 's', v => v.toFixed(1)], ['input', '输入', v => name[v]], ['n', '个数', v => v], ['v4', 'libsbn', fmtNs], ['epr', 'EPR', fmtNs],
+    ['flint', 'FLINT', fmtNs], ['v4_epr', '÷EPR', fmtRatio], ['v4_flint', '÷FLINT', fmtRatio], ['profile_total', '剖析总', fmtNs],
+    ['td', '试除', fmtNs], ['tests', '素性', fmtNs], ['pp', '完全幂', fmtNs], ['rho', 'ρ', fmtNs], ['ecm_curves', 'ECM 曲线', fmtNs],
+    ['ecm_stage1', '第 1 阶段', fmtNs], ['ecm_stage2', '第 2 阶段', fmtNs], ['ecm_checks', 'gcd 检查', fmtNs], ['other', '其余', fmtNs],
+    ['rounds_per_call', 'ECM 轮/次', fmtNum], ['ns_per_round', 'ns/轮', fmtNs]];
+  const t = document.createElement('table'), hr = document.createElement('tr');
+  for (const [, n] of cols) { const th = document.createElement('th'); th.textContent = n; hr.appendChild(th); }
+  t.appendChild(hr);
+  for (const k of ['random', 'semiprime']) for (const r of R[k]) {
+    const tr = document.createElement('tr');
+    for (const [a, , f] of cols) { const td = document.createElement('td'); td.textContent = r[a] == null ? '–' : f(r[a]); tr.appendChild(td); }
+    t.appendChild(tr);
+  }
+  const host = document.getElementById('table'); host.innerHTML = ''; host.appendChild(t);
+}
+document.getElementById('theme').addEventListener('click', () => {
+  const dark = getComputedStyle(document.querySelector('.viz-root')).colorScheme === 'dark';
+  document.documentElement.setAttribute('data-theme', dark ? 'light' : 'dark');
+  render();
+});
+render();
+</script>
+</body>
+</html>

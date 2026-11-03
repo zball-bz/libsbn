@@ -3,7 +3,6 @@
 // workers' wait.
 #include "team/team.hpp"
 #include "common/check.hpp"
-#include <cpuid.h>
 #include <ctime>
 #include <linux/futex.h>
 #include <new>
@@ -11,7 +10,6 @@
 #include <sched.h>
 #include <sys/syscall.h>
 #include <unistd.h>
-#include <x86intrin.h>
 
 namespace sbn4 {
 namespace {
@@ -38,71 +36,30 @@ void futex_wake(std::atomic<uint32_t> *word, uint32_t bits) {
 }
 uint32_t rank_bits(uint64_t ranks) { return uint32_t(ranks) | uint32_t(ranks >> 32); }
 
-bool has_mwaitx() {
-    unsigned a, b, c, d;
-    if (__get_cpuid_max(0x80000000u, nullptr) < 0x80000001u) return false;
-    __cpuid(0x80000001u, a, b, c, d);
-    return (c >> 29) & 1;  // MONITORX / MWAITX (user mode on AMD)
-}
-
 double tsc_per_ns() {
     timespec a, b;
     clock_gettime(CLOCK_MONOTONIC_RAW, &a);
-    const uint64_t c0 = __rdtsc();
+    const uint64_t c0 = machine::cycles();
     do clock_gettime(CLOCK_MONOTONIC_RAW, &b);
     while ((b.tv_sec - a.tv_sec) * 1000000000ll + (b.tv_nsec - a.tv_nsec) < 1000000);
-    const uint64_t c1 = __rdtsc();
+    const uint64_t c1 = machine::cycles();
     return double(c1 - c0) / double((b.tv_sec - a.tv_sec) * 1000000000ll + (b.tv_nsec - a.tv_nsec));
 }
 
-// An idle worker's wait for its next region: spin, then MWAITX on the mailbox line (pause loops without it), then
-// park on the team's futex word. The parked handshake: the worker sets its bit of `parked` (a full barrier), reads
-// the word, then rereads the token; the leader stores the token, fences, then reads `parked` (team::run), so one of
-// them sees the other; a wake bumps the word before the call, so a worker that read the old word and has not slept
-// yet returns at once.
-[[gnu::target("mwaitx")]] uint64_t wait_region(team &t, unsigned r, uint64_t seen) {
-    detail::team_mailbox &m = t.mail[r];
-    uint64_t e = m.token.load(std::memory_order_acquire);
-    if (e != seen) return e;
-    const uint64_t t0 = __rdtsc();
-    while (__rdtsc() - t0 < t.spin_ticks) {
-        _mm_pause();
-        if ((e = m.token.load(std::memory_order_acquire)) != seen) return e;
-    }
-    uint64_t idle0 = __rdtsc();
-    for (;;) {
-        if (t.mwaitx) {
-            _mm_monitorx(&m.token, 0, 0);
-            if ((e = m.token.load(std::memory_order_acquire)) != seen) return e;
-            _mm_mwaitx(2, 0, 200000);  // C1 hint, timer on: rechecks the park clock every ~67 us
-        } else {
-            for (int i = 0; i < 64; ++i) _mm_pause();
-        }
-        if ((e = m.token.load(std::memory_order_acquire)) != seen) return e;
-        if (t.park_ticks && __rdtsc() - idle0 > t.park_ticks) {
-            const uint64_t bit = uint64_t(1) << r;
-            t.parked.fetch_or(bit, std::memory_order_seq_cst);
-            const uint32_t word = t.park_word.load(std::memory_order_seq_cst);
-            if (m.token.load(std::memory_order_seq_cst) == seen) futex_wait(&t.park_word, word, rank_bits(bit));
-            t.parked.fetch_and(~bit, std::memory_order_relaxed);
-            if ((e = m.token.load(std::memory_order_acquire)) != seen) return e;
-            idle0 = __rdtsc();
-        }
-    }
-}
+#include "team/x86_64/wait.inc"   // wait_region
 
 void *worker_main(void *arg) {
     detail::team_rank *self = static_cast<detail::team_rank *>(arg);
     team &t = *self->owner;
     const unsigned r = self->self;
-    uint32_t csr = _mm_getcsr();
+    uint32_t csr = machine::fp_control();
     uint64_t seen = 0;
     for (;;) {
         const uint64_t token = wait_region(t, r, seen);
         if (token == stop_token) return nullptr;
         seen = token;
         detail::team_mailbox &m = t.mail[r];
-        if (m.mxcsr != csr) _mm_setcsr(csr = m.mxcsr);
+        if (m.mxcsr != csr) machine::set_fp_control(csr = m.mxcsr);
         self->id = token & id_mask;
         self->index = 0;
         self->base = m.base;
@@ -174,7 +131,7 @@ void team::run(team_view v, team_fn fn, void *ctx) noexcept {
     const unsigned lo = v.base, hi = v.base + v.width;
     const uint64_t id = ++rank[lo].count;
     const uint64_t token = (uint64_t(lo) << 48) + id;
-    const uint32_t csr = _mm_getcsr();
+    const uint32_t csr = machine::fp_control();
     for (unsigned r = lo + 1; r < hi; ++r) {
         detail::team_mailbox &m = mail[r];
         m.fn = fn;
@@ -208,7 +165,7 @@ void team::fork(team_view v, unsigned split, team_fork_fn fn, void *ctx) noexcep
     m.ctx = &job;
     m.base = leader;
     m.width = 1;
-    m.mxcsr = _mm_getcsr();
+    m.mxcsr = machine::fp_control();
     m.token.store(token, std::memory_order_release);
     if (park_ticks) {  // both parts are about to use their ranks: one wake for all of them
         std::atomic_thread_fence(std::memory_order_seq_cst);
@@ -235,7 +192,7 @@ status team_prepare(team **out, const team_options &o, void *storage, size_t byt
     const double f = tsc_per_ns();
     t->spin_ticks = uint64_t(double(o.spin_ns) * f);
     t->park_ticks = uint64_t(double(o.park_us) * 1000.0 * f);
-    t->mwaitx = has_mwaitx();
+    t->mwaitx = machine::has_monitorx();
     t->stack_bytes = stack_size(o);
     t->stacks = base + round_up(sizeof(team), page);
     t->painted = o.paint_stacks;

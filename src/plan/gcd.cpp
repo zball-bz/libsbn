@@ -39,7 +39,10 @@ see https://www.gnu.org/licenses/.  */
 // mpn_hgcd_matrix_{adjust,update_q,mul,mul_1} and mpn_gcd (through libsbn v3, src/gcd/hgcd.cpp, leaf.cpp), on
 // libsbn's kernels (core/gcd), products (mul_by_rule, dots on stored spectra) and division (plan/div.hpp), with
 // libsbn's storage quotes (each depth's size bound, product slots).
+#include "common/machine.hpp"
 #include "plan/gcd.hpp"
+#include "plan/linear.hpp"
+#include "plan/slot.hpp"
 #include "core/div_school.hpp"
 #include "core/div_short.hpp"
 #include "core/gcd/rows.hpp"
@@ -104,83 +107,7 @@ limb sub(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noexcept {
     return c;
 }
 
-// ---- product slots ----
-
-// A product site: its shape bound (an x bn, either order) and the need of that shape's route; where its products may
-// run as dots (engine::dot_room: a composition's or an adjustment's), their room, else 0.
-struct slot {
-    size_t an = 0, bn = 0;
-    mul_need need{};
-    uint64_t dot = 0;
-};
-
-// From slot_envelope_min limbs (an + bn) a slot's need is the most of its bound's and of the shapes down to a quarter
-// of it on either side, by eighths: mul_need_of is not monotone there (131072 x 65539 takes NTT48's 4.3 MB, 98305 x
-// 49151 PQ16's 7.4 MB), and a product of a larger need ran at the bound on padded copies, 1.8-10x its area (11 % of
-// the GCD at 262144-524288 limbs, 2026-10-31). Below, the GCDs to 65536 limbs padded none.
-constexpr size_t slot_envelope_min = 32768;
-
-slot slot_of(size_t an, size_t bn, const mul_rule &rule) noexcept {
-    slot s;
-    s.an = an, s.bn = bn;
-    if (!an || !bn) return s;
-    s.need = mul_need_of(an, bn, false, rule);
-    if (an + bn >= slot_envelope_min)
-        for (size_t i = 2; i <= 8; ++i)
-            for (size_t j = 2; j <= 8; ++j)
-                if (i < 8 || j < 8)
-                    s.need = max_need(s.need, mul_need_of(std::max<size_t>(an * i / 8, 1), std::max<size_t>(bn * j / 8, 1),
-                                                          false, rule));
-    return s;
-}
-
-// What a slot takes: the bound's need and the zero-padded copies of its operands.
-uint64_t slot_bytes(const slot &s) noexcept { return s.need.frame + limbs_bytes(s.an) + limbs_bytes(s.bn); }
-
-// r[0 .. an + bn) = a b, an <= s.an, bn <= s.bn; r has room for s.an + s.bn limbs (the padded shape's product). A
-// shape whose need is above the slot's (between the envelope's samples) runs as it is where the frame has its room
-// (the speed alone depends on it), else at the bound on padded copies.
-void product(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn, const slot &s,
-             const mul_rule &rule) noexcept {
-    SBN4_INVARIANT(an <= s.an && bn <= s.bn, "gcd: a product within its slot's shape");
-    if (!an || !bn) {
-        std::memset(r, 0, (an + bn) * sizeof(limb));
-        return;
-    }
-    const mul_need need = mul_need_of(an, bn, false, rule);
-    if (need.stack <= s.need.stack && (need.frame <= s.need.frame || need.frame <= e.stack.room(1)))
-        return mul_by_rule(e, r, a, an, b, bn, false, rule);
-    frame_scope scope(e.stack);
-    limb *A = e.stack.take<limb>(s.an), *B = e.stack.take<limb>(s.bn);
-    std::memcpy(A, a, an * sizeof(limb));
-    std::memset(A + an, 0, (s.an - an) * sizeof(limb));
-    std::memcpy(B, b, bn * sizeof(limb));
-    std::memset(B + bn, 0, (s.bn - bn) * sizeof(limb));
-    mul_by_rule(e, r, A, s.an, B, s.bn, false, rule);
-}
-
-// r[0 .. an + bn) = a b by blocks of the longer operand as long as the shorter (each block's shape within s), for a
-// long quotient times a cofactor whose lengths add up to the pair's: r has room for an + bn + 1 limbs.
-void product_blocks(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn, const slot &s,
-                    const mul_rule &rule) noexcept {
-    if (an < bn) std::swap(a, b), std::swap(an, bn);
-    if (!bn) {   // a cofactor still 0 times an outer division step's long matrix (blocks of 0 limbs would never end)
-        std::memset(r, 0, an * sizeof(limb));
-        return;
-    }
-    if (an <= s.an && bn <= s.bn) return product(e, r, a, an, b, bn, s, rule);
-    SBN4_INVARIANT(bn <= s.an && bn <= s.bn, "gcd: a block product's shorter side within its slot");
-    frame_scope scope(e.stack);
-    limb *t = e.stack.take<limb>(s.an + s.bn + 1);
-    std::memset(r, 0, (an + bn) * sizeof(limb));
-    for (size_t j = 0; j < an; j += bn) {
-        const size_t l = std::min(bn, an - j);
-        product(e, t, a + j, l, b, bn, s, rule);
-        const limb c = core::add_n(r + j, r + j, t, l + bn);
-        SBN4_INVARIANT(!c || j + l + bn < an + bn, "gcd: a block product's carry within the result");
-        if (c) core::add_1(r + j + l + bn, an + bn - j - l - bn, c);
-    }
-}
+// ---- product slots: plan/slot.hpp ----
 
 // ---- reduction matrices ----
 
@@ -246,60 +173,14 @@ limb shift_down(limb *a, size_t n, unsigned sh) noexcept {
     a[n - 1] >>= sh;
     return out;
 }
-// ---- the linear passes around the large dots, on the team (owner 2026-11-01) ----
+// ---- the linear passes around the large dots, on the team (owner 2026-11-01; plan/linear.hpp since 2026-11-02) ----
 // The copies, complements and sums of the NTT48 dots and of the applications: from exec_copy_min limbs on the first
 // exec_copy_width ranks of e's team (exec_copy's rule: they are memory-bound), each rank a contiguous part of whole
 // cache lines; a sum's carries between the parts then on the caller, each stopping at its part's first limb that does
 // not overflow. On the caller alone they took 104 of the NTT48 dots' 718 ms in a 4M-limb GCD on 8 ranks, as on one.
-struct lin_job {
-    limb *r;
-    const limb *b;
-    size_t n, part;
-    unsigned op;   // 0: r += b, 1: r -= b, 2: r = ~b
-    limb out[exec_copy_width];
-};
-void lin_part(void *p, unsigned rank, unsigned) {
-    auto &j = *static_cast<lin_job *>(p);
-    const size_t lo = std::min(j.n, rank * j.part), hi = std::min(j.n, lo + j.part);
-    limb c = 0;
-    if (j.op == 0) c = core::add_n(j.r + lo, j.r + lo, j.b + lo, hi - lo);
-    else if (j.op == 1) c = core::sub_n(j.r + lo, j.r + lo, j.b + lo, hi - lo);
-    else for (size_t i = lo; i < hi; ++i) j.r[i] = ~j.b[i];
-    j.out[rank] = c;
-}
-// The parts on the team; false (nothing done) below its length or without one.
-bool lin_run(const exec &e, lin_job &j) noexcept {
-    const unsigned w = e.team.t ? std::min(e.team.width, exec_copy_width) : 1u;
-    if (j.n < exec_copy_min || w < 2) return false;
-    j.part = ((j.n + w - 1) / w + 7) & ~size_t(7);
-    team_run(team_part(e.team, 0, w), lin_part, &j);
-    return true;
-}
-// r[0 .. rn) += b[0 .. bn) (bn <= rn, apart): the carry out. A part's sum plus a carry in stays below 2 B^len: one
-// carry out of each part at most.
-limb add_on(const exec &e, limb *r, size_t rn, const limb *b, size_t bn) noexcept {
-    lin_job j{r, b, bn, 0, 0, {}};
-    if (!lin_run(e, j)) return add(r, r, rn, b, bn);
-    limb cy = 0;
-    for (size_t k = 0, lo = 0; lo < bn; ++k, lo += j.part)
-        cy = j.out[k] + (cy ? core::add_1(r + lo, std::min(j.part, bn - lo), cy) : 0);
-    return cy && rn > bn ? core::add_1(r + bn, rn - bn, cy) : cy;
-}
-// r[0 .. rn) -= b[0 .. bn) (bn <= rn, apart): the borrow out (one from each part at most, as the carries).
-limb sub_on(const exec &e, limb *r, size_t rn, const limb *b, size_t bn) noexcept {
-    lin_job j{r, b, bn, 0, 1, {}};
-    if (!lin_run(e, j)) return sub(r, r, rn, b, bn);
-    limb bw = 0;
-    for (size_t k = 0, lo = 0; lo < bn; ++k, lo += j.part)
-        bw = j.out[k] + (bw ? core::sub_1(r + lo, std::min(j.part, bn - lo), bw) : 0);
-    return bw && rn > bn ? core::sub_1(r + bn, rn - bn, bw) : bw;
-}
-// d[0 .. n) = ~s[0 .. n) (apart).
-void complement_on(const exec &e, limb *d, const limb *s, size_t n) noexcept {
-    lin_job j{d, s, n, 0, 2, {}};
-    if (!lin_run(e, j))
-        for (size_t i = 0; i < n; ++i) d[i] = ~s[i];
-}
+limb add_on(const exec &e, limb *r, size_t rn, const limb *b, size_t bn) noexcept { return exec_add_on(e, r, rn, b, bn); }
+limb sub_on(const exec &e, limb *r, size_t rn, const limb *b, size_t bn) noexcept { return exec_sub_on(e, r, rn, b, bn); }
+void complement_on(const exec &e, limb *d, const limb *s, size_t n) noexcept { exec_complement_on(e, d, s, n); }
 // The stored spectra of a dot's two sides (a into sa, b into sb), then the first dot on them, r = x0 a + x1 b (on a
 // team in one region: the dot's products as their sides are stored).
 void forward_mac2(const ntt48_plan &q, const void *tables, void *sa, const limb *a, void *sb, const limb *b, limb *r,
@@ -393,13 +274,13 @@ struct leaf_ring {
     matrix *M = nullptr;
     void push(const word_matrix &H) noexcept {
         const uint64_t h = head.load(std::memory_order_relaxed);
-        while (h - tail.load(std::memory_order_acquire) >= cap) __builtin_ia32_pause();
+        while (h - tail.load(std::memory_order_acquire) >= cap) machine::pause();
         rec[h % cap] = H;
         head.store(h + 1, std::memory_order_release);
     }
     void drain() const noexcept {
         const uint64_t h = head.load(std::memory_order_relaxed);
-        while (tail.load(std::memory_order_acquire) != h) __builtin_ia32_pause();
+        while (tail.load(std::memory_order_acquire) != h) machine::pause();
     }
 };
 
@@ -711,7 +592,7 @@ struct engine {
         limb *t = e.stack.take<limb>(s.an + s.bn + 1);
         limb c[2];
         for (unsigned row = 0; row < 2; ++row) {
-            product(e, t, q, qn, M.u[row][1 - col], n, s, rule);
+            slot_product(e, t, q, qn, M.u[row][1 - col], n, s, rule);
             c[row] = add(M.u[row][col], t, n + qn, M.u[row][col], M.n);
         }
         n += qn;
@@ -734,11 +615,11 @@ struct engine {
         const size_t room = s.an + s.bn + 1;
         limb *t0 = e.stack.take<limb>(room), *t1 = e.stack.take<limb>(room), *t2 = e.stack.take<limb>(room);
         for (unsigned i = 0; i < 2; ++i) {
-            product(e, t0, M.u[i][0], M.n, M1.u[0][0], M1.n, s, rule);
-            product(e, t2, M.u[i][0], M.n, M1.u[0][1], M1.n, s, rule);
-            product(e, t1, M.u[i][1], M.n, M1.u[1][0], M1.n, s, rule);
+            slot_product(e, t0, M.u[i][0], M.n, M1.u[0][0], M1.n, s, rule);
+            slot_product(e, t2, M.u[i][0], M.n, M1.u[0][1], M1.n, s, rule);
+            slot_product(e, t1, M.u[i][1], M.n, M1.u[1][0], M1.n, s, rule);
             M.u[i][0][k] = core::add_n(M.u[i][0], t0, t1, k);
-            product(e, t1, M.u[i][1], M.n, M1.u[1][1], M1.n, s, rule);
+            slot_product(e, t1, M.u[i][1], M.n, M1.u[1][1], M1.n, s, rule);
             M.u[i][1][k] = core::add_n(M.u[i][1], t2, t1, k);
         }
         size_t n = k;
@@ -933,15 +814,15 @@ struct engine {
             frame_scope scope(e.stack);
             const size_t room = s.an + s.bn + 1;
             limb *t0 = e.stack.take<limb>(room), *t1 = e.stack.take<limb>(room);
-            product(e, t0, a, p, M.u[1][1], M.n, s, rule);
-            product(e, t1, a, p, M.u[1][0], M.n, s, rule);
+            slot_product(e, t0, a, p, M.u[1][1], M.n, s, rule);
+            slot_product(e, t1, a, p, M.u[1][0], M.n, s, rule);
             std::memcpy(a, t0, p * sizeof(limb));
             ah = add(a + p, a + p, n - p, t0 + p, M.n);
-            product(e, t0, b, p, M.u[0][1], M.n, s, rule);
+            slot_product(e, t0, b, p, M.u[0][1], M.n, s, rule);
             limb cy = sub(a, a, n, t0, p + M.n);
             SBN4_INVARIANT(cy <= ah, "gcd: an adjusted a stays nonnegative");
             ah -= cy;
-            product(e, t0, b, p, M.u[0][0], M.n, s, rule);
+            slot_product(e, t0, b, p, M.u[0][0], M.n, s, rule);
             std::memcpy(b, t0, p * sizeof(limb));
             bh = add(b + p, b + p, n - p, t0 + p, M.n);
             cy = sub(b, b, n, t1, p + M.n);
@@ -1093,7 +974,7 @@ struct engine {
                 const uint64_t h = x.r->head.load(std::memory_order_acquire);
                 if (t == h) {
                     if (x.r->stop.load(std::memory_order_acquire) && t == x.r->head.load(std::memory_order_acquire)) break;
-                    __builtin_ia32_pause();
+                    machine::pause();
                     continue;
                 }
                 for (; t < h; ++t) mul_1_now(*x.r->M, x.r->rec[t % leaf_ring::cap]);
@@ -1687,7 +1568,7 @@ struct gcdext_hook {
         } else {
             size_t u1n = norm(u1, un);
             if (!u1n) return;
-            product_blocks(E.e, tp, q, qn, u1, u1n, blocks, E.rule);
+            slot_product_blocks(E.e, tp, q, qn, u1, u1n, blocks, E.rule);
             u1n += qn;
             u1n -= tp[u1n - 1] == 0;
             if (u1n >= un) {
@@ -1852,7 +1733,7 @@ size_t compute_v(const engine &E, limb *vp, const limb *ap, const limb *bp, size
     size_t size = size_t(usize < 0 ? -usize : usize);
     const size_t an = norm(ap, n), bn = norm(bp, n);
     limb *tp = E.e.stack.take<limb>(compute_v_room(n, s));
-    product(E.e, tp, ap, an, up, size, s, E.rule);
+    slot_product(E.e, tp, ap, an, up, size, s, E.rule);
     size += an;
     if (usize > 0) {   // |v| = (u a - g) / b
         SBN4_INVARIANT(!sub(tp, tp, size, gp, gn), "gcdext: u a >= g");
@@ -1955,8 +1836,8 @@ void column_update(const engine &E, row &v, const history::entry &m, const slot 
     const size_t k = std::max(v.xn, v.yn) + m.n;
     SBN4_INVARIANT(k + 1 <= room, "gcdext: a row step within its room");
     auto term = [&](limb *t, const limb *z, size_t zn, const limb *u) {
-        if (zn <= s.an && m.n <= s.bn) product(E.e, t, z, zn, u, m.n, s, E.rule);
-        else product_blocks(E.e, t, z, zn, u, m.n, b, E.rule);
+        if (zn <= s.an && m.n <= s.bn) slot_product(E.e, t, z, zn, u, m.n, s, E.rule);
+        else slot_product_blocks(E.e, t, z, zn, u, m.n, b, E.rule);
         std::memset(t + zn + m.n, 0, (k - zn - m.n + 1) * sizeof(limb));
     };
     term(t0, v.X, v.xn, m.u[1][1]);
@@ -2214,7 +2095,7 @@ size_t gcdext_execute(const gcd_plan &p, const exec &e, limb *g, signed_limbs *x
         if (qn && v.xn) {
             frame_scope yscope(f);
             limb *t = f.take<limb>(S.first.an + S.first.bn + 1);   // at least the pair's limbs + 3 (y' fits N + 1)
-            product(e, t, q, qn, v.X, v.xn, S.first, rule);
+            slot_product(e, t, q, qn, v.X, v.xn, S.first, rule);
             size_t tn = qn + v.xn;
             const limb c = tn >= v.yn ? add(t, t, tn, v.Y, v.yn) : add(t, v.Y, v.yn, t, tn);
             tn = std::max(tn, v.yn);

@@ -54,7 +54,7 @@
 #pragma once
 #include "common/frame.hpp"
 #include "common/status.hpp"
-#include "core/pq16.hpp"
+#include "core/pq16/pq16.hpp"
 #include "plan/tuning.hpp"
 #include "team/team.hpp"
 

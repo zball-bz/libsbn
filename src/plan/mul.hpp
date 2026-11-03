@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The multiplication route (contract 05), its query and execution, and the fresh call above the S tier. The route is
-// a pure O(1) function of the shape and a tuning table: the S tier by generated thresholds (src/gen/route_mul.hpp,
+// a pure O(1) function of the shape and a tuning table: the S tier by generated thresholds (src/gen/znver5/route_mul.hpp,
 // measured on bh), everything above by the measured tables of plan/tuning.hpp (an+bn picks u52, a PQ16 shape or
 // NTT48; a short side goes back to the small dispatch; an unbalanced shape, by its shorter side and ratio, runs in
 // chunks of the longer one: docs/design/unbalanced.md). With a team the rule also decides the width (contract 05: the
@@ -10,11 +10,11 @@
 #pragma once
 #include "common/frame.hpp"
 #include "common/status.hpp"
-#include "core/pq16.hpp"
-#include "core/u52.hpp"
+#include "core/pq16/pq16.hpp"
+#include "core/u52/u52.hpp"
 #include "core/word.hpp"
-#include "gen/route_mul.hpp"
-#include "plan/exec.hpp"
+#include "gen/znver5/route_mul.hpp"
+#include "team/exec.hpp"
 #include "plan/ntt48.hpp"
 #include "plan/tuning.hpp"
 #include <type_traits>
@@ -197,10 +197,14 @@ void sqr_s(core::limb *r, const core::limb *a, size_t n) noexcept;
 // The rule inputs the products of one call share (contract 05: a composite plan keeps its own decisions; its
 // products' are recomputed at execution by these same pure rules): the tuning table, the widest team the products
 // may take, and the budget ladder's step (lean: team products with the serial scratch, their split emitting serially).
+// loaded: the product runs while every other rank of the machine runs work of its own (a fork part of a binary
+// splitting tree, docs/design/bsplit.md 3.10): its L-tier plans by the loaded rule (plan/ntt48.hpp
+// ntt48_loaded_candidate), measured under full load; every other choice as unloaded.
 struct mul_rule {
     const tuning *tu;
     unsigned threads;
     bool lean;
+    bool loaded = false;
 };
 
 // What a part takes: value-stack bytes (each take at its worst alignment), the most team ranks at once and the stack
@@ -222,5 +226,46 @@ constexpr mul_need max_need(mul_need x, mul_need y) noexcept {
 void mul_by_rule(const exec &e, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
                  bool square, const mul_rule &) noexcept;
 mul_need mul_need_of(size_t an, size_t bn, bool square, const mul_rule &) noexcept;
+// The route of mul_by_rule for a product past the S tier (an >= bn > 8, not a square): its tier, the PQ16 shape a PQ16
+// tier runs (on the rule's width where the shape splits) and the NTT48 plan the L tier runs (a ring: the fold-back; on
+// a team the team's plan, its PQ16 handover included). For a caller that runs the route's transform itself on a stored
+// spectrum (the binary-splitting merges' shared operand, series/engine/merge.cpp): the same shape and plan the product
+// would take.
+mul_tier mul_rule_route(size_t an, size_t bn, const mul_rule &, core::pq16_shape &shape, ntt48_plan &ntt) noexcept;
+
+// The one call of any size (api/mul.hpp's sbn4::mul / sbn4::sqr forward here; the plan layer's own products call these,
+// docs/design/layout.md 2.1): the smallest shapes by one table jump, the S tier by a tail call, else mul_fresh.
+[[nodiscard]] inline status mul_call(const exec &e, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
+                                const tuning &tu = default_tuning()) noexcept {
+    // The smallest shapes take one table jump (the route sends them to the basecase: static_assert in mul.cpp).
+    if (an <= 8 && bn <= 8) {
+        if (a == b && an == bn) {
+            core::sqr_fixed[an - 1](r, a);
+            return ok_status();
+        }
+        if (an < bn) {
+            std::swap(a, b);
+            std::swap(an, bn);
+        }
+        core::mul_small[core::small_index(an, bn)](r, a, b, bn);
+        return ok_status();
+    }
+    if (mul_inline_s(an, bn, &tu == &default_tuning() && (!e.team.t || e.team.width <= 1))) {
+        mul_s(r, a, an, b, bn);
+        return ok_status();
+    }
+    return mul_fresh(e, r, a, an, b, bn, a == b && an == bn, tu);
+}
+[[nodiscard]] inline status sqr_call(const exec &e, core::limb *r, const core::limb *a, size_t n, const tuning &tu = default_tuning()) noexcept {
+    if (n <= 8) {
+        core::sqr_fixed[n - 1](r, a);
+        return ok_status();
+    }
+    if (n <= gen::route_sqr_u52_max) {
+        sqr_s(r, a, n);
+        return ok_status();
+    }
+    return mul_fresh(e, r, a, n, a, n, true, tu);
+}
 
 }  // namespace sbn4::plan

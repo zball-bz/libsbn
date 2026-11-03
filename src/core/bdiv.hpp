@@ -27,5 +27,9 @@ void bdiv_q_school(limb *q, limb *r, const limb *b, size_t bn, size_t h, limb di
 // bn. No memory but the machine stack's digit copy of b.
 inline constexpr size_t bdiv_u52_bn = 32;
 void bdiv_q_u52(limb *q, size_t h, const limb *b, size_t bn) noexcept;
+// The same for k = 1 .. 3 dividends of one divisor at once, q[j][0 .. h[j]) in place (h[j] >= 1; distinct): their chains
+// interleaved (three: 0.80-0.87 of the time one after another; about 4.5-5 ns a limb a chain whatever bn, so a 64-bit
+// schoolbook with the divisor in registers is 2-4x faster to 8 limbs: series/cancel.cpp).
+void bdiv_q_u52_many(limb *const *q, const size_t *h, unsigned k, const limb *b, size_t bn) noexcept;
 
 }  // namespace sbn4::core

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The small decimal entries (core/radix/decimal.hpp; libsbn v3 src/kernels/x86v4ifma/decimal_small.cpp).
 #include "core/radix/decimal.hpp"
-#include "core/radix/decimal_words.hpp"
+#include "core/radix/avx512/decimal_words.hpp"
 #include "common/check.hpp"
 
 namespace sbn4::core::radix {

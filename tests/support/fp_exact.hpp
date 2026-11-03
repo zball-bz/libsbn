@@ -2,7 +2,7 @@
 // Exact signed values on the limb grid for the fp gates (tests/gate/fp_gate.cpp, fp_newton_gate.cpp): an fp value's exact
 // meaning, sums, products, powers of two and comparisons, all by the reference integer kernels (tests/support/oracle).
 #pragma once
-#include "fp/kernel.hpp"
+#include "core/fp/kernel.hpp"
 #include "support/oracle.hpp"
 #include <algorithm>
 #include <cstdint>

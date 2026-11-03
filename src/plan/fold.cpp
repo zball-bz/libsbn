@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include "plan/fold.hpp"
+#include "common/machine.hpp"
 #include "common/check.hpp"
-#include "core/u52.hpp"
+#include "core/u52/u52.hpp"
 #include "plan/mul.hpp"
 #include "team/team.hpp"
 #include <algorithm>
 #include <cstring>
-#include <immintrin.h>
 
 namespace sbn4::plan {
 
@@ -27,8 +27,8 @@ void fold_bnm1(limb *r, const limb *R, size_t c, const limb *lo, size_t k) noexc
     unsigned char b = 0;
     for (size_t i = 0; i < k; ++i) {
         const limb l = lo[i];
-        unsigned long long d;
-        b = _subborrow_u64(b, R[i], l, &d);
+        uint64_t d;
+        b = machine::subb(b, R[i], l, d);
         q[i] = d;
         r[i] = l;
     }
@@ -45,8 +45,8 @@ unsigned char fold_segment(limb *r, limb *q, size_t i0, size_t i1, bool *zero) n
     limb any = 0;
     for (size_t i = i0; i < i1; ++i) {
         const limb l = q[i];
-        unsigned long long d;
-        b = _subborrow_u64(b, r[i], l, &d);
+        uint64_t d;
+        b = machine::subb(b, r[i], l, d);
         q[i] = d;
         r[i] = l;
         any |= d;

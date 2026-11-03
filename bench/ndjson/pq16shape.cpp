@@ -15,8 +15,8 @@
 // Mode hot: per total and op, every candidate is checked against the first candidate's output,
 // calibrated to about 20 us per sample (at least one call), then 7 rounds over all candidates
 // in rotated order; ns = median ns per call. Only libsbn4.a is linked.
-#include "core/pq16.hpp"
-#include "core/u52.hpp"
+#include "core/pq16/pq16.hpp"
+#include "core/u52/u52.hpp"
 #include "plan/ntt48.hpp"
 #include "region/region.hpp"
 #include <algorithm>

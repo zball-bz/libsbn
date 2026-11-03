@@ -29,11 +29,11 @@
 //    for its mailbox's token to change and acknowledges with it, whoever leads; barrier ids are (id << 16) + index,
 //    monotonic per slot, so no barrier state is reset.
 #pragma once
+#include "common/machine.hpp"
 #include "common/status.hpp"
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <immintrin.h>
 
 namespace sbn4 {
 
@@ -145,7 +145,7 @@ public:
             bool all = true;
             for (unsigned q = lo; q < hi; ++q) all &= flags[q].v.load(std::memory_order_acquire) == v;
             if (all) return;
-            if (i >= 4096) _mm_pause();
+            if (i >= 4096) machine::pause();
             if (i >= (1u << 20)) yield();
         }
     }
@@ -154,7 +154,7 @@ public:
     // rank that shares its CPU with another (a caller off cpus[0], an oversubscribed machine) still gets to run.
     static void wait_at_least(const std::atomic<uint64_t> &x, uint64_t v) noexcept {
         for (unsigned i = 0; x.load(std::memory_order_acquire) < v; ++i) {
-            if (i >= 4096) _mm_pause();
+            if (i >= 4096) machine::pause();
             if (i >= (1u << 20)) yield();
         }
     }

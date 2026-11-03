@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include "plan/mul.hpp"
-#include "core/pq16.hpp"
-#include "core/u52.hpp"
-#include "gen/ntt48_rule.hpp"
-#include "gen/pq16_envelope.hpp"
-#include "gen/route_mul.hpp"
+#include "core/pq16/pq16.hpp"
+#include "core/u52/u52.hpp"
+#include "gen/znver5/ntt48_rule.hpp"
+#include "gen/znver5/pq16_envelope.hpp"
+#include "gen/znver5/route_mul.hpp"
 #include "plan/fold.hpp"
 #include "plan/ntt48.hpp"
 #include "plan/spectrum.hpp"
@@ -325,7 +325,17 @@ unsigned ntt48_fold_np(uint64_t total) noexcept {
 // ntt48_run's frame (ntt48_frame: the tables and the work at the candidate's alignment), so a budget
 // equal to a plan's quote gets that plan (before 2026-10-24 the ladder had the budget less the worst work padding,
 // 2 MiB, and refused a limit of its own quote wherever the work was 64 or 4096 aligned).
-status ntt48_quote(size_t an, size_t bn, bool square, uint64_t budget, ntt48_plan &p, unsigned threads = 1) noexcept {
+// loaded (mul_rule::loaded): the loaded rule's candidate first, where it names one and it fits.
+status ntt48_quote(size_t an, size_t bn, bool square, uint64_t budget, ntt48_plan &p, unsigned threads = 1,
+                   bool loaded = false) noexcept {
+    if (loaded) {
+        unsigned np = 0, width = 1;
+        bool flat = false;
+        if (ntt48_loaded_candidate(uint64_t(an) + (square ? an : bn), threads, np, flat, width) &&
+            ntt48_query_candidate(an, bn, square, np, flat, p, width > threads ? threads : width).ok() &&
+            (!budget || ntt48_frame(p) <= budget))
+            return ok_status();
+    }
     // The fold table first (measured on one thread; its ring is Flat): its ring when one fits the operands and the
     // budget, else the linear plans; none fits: insufficient with the smaller need of the ring and the linear ladder
     // (2026-10-26: the ladder's alone was reported, above the ring's own quote, so its quote less one byte asked for
@@ -374,9 +384,9 @@ void ntt48_run(const exec &e, const ntt48_plan &p, limb *r, const limb *a, const
 
 // An NTT48 product inside a composite: its query without a budget (the composite's quote holds it), so the same plan
 // at the query and at the execution. Its sizes are within the tier's limits: the composite's own are.
-ntt48_plan ntt48_inner(size_t an, size_t bn, bool square) noexcept {
+ntt48_plan ntt48_inner(size_t an, size_t bn, bool square, bool loaded = false) noexcept {
     ntt48_plan p;
-    const status s = ntt48_quote(an, bn, square, 0, p);
+    const status s = ntt48_quote(an, bn, square, 0, p, 1, loaded);
     SBN4_INVARIANT(s.ok(), "an NTT48 product inside a composite within the tier's limits");
     return p;
 }
@@ -832,7 +842,7 @@ mul_need routed_need(size_t an, size_t bn, bool square, const mul_route &rt, con
     case mul_tier::pq16_fold:
         return folded_need(an, bn, square, rt.shape, rule);
     case mul_tier::ntt48:
-        return {ntt48_frame(ntt48_inner(an, bn, square)), 1};
+        return {ntt48_frame(ntt48_inner(an, bn, square, rule.loaded)), 1};
     case mul_tier::blocked:
         return blocked_need(bn, rt.blk);
     default:
@@ -860,7 +870,7 @@ void run_route(const exec &e, limb *r, const limb *a, size_t an, const limb *b, 
         mul_folded(e, r, a, an, b, bn, rt.shape, rule);
         return;
     case mul_tier::ntt48:
-        ntt48_run(e, ntt48_inner(an, bn, square), r, a, b);
+        ntt48_run(e, ntt48_inner(an, bn, square, rule.loaded), r, a, b);
         return;
     case mul_tier::blocked:
         blocked_run(e, r, a, an, b, bn, rt.blk, *rule.tu);
@@ -1108,7 +1118,7 @@ bool team_ntt48(size_t an, size_t bn, bool square, const mul_rule &rule, const m
     const bool pq = rt.tier == mul_tier::pq16 || rt.tier == mul_tier::pq16_fold;
     if (rt.tier != mul_tier::ntt48 && !(pq && uint64_t(an) + bn >= ntt48_team_handover(rule.threads, square))) return false;
     const unsigned threads = rule.threads > ntt48_max_width ? ntt48_max_width : rule.threads;
-    return ntt48_quote(an, bn, square, 0, p, threads).ok();
+    return ntt48_quote(an, bn, square, 0, p, threads, rule.loaded).ok();
 }
 
 mul_need mul_need_of(size_t an, size_t bn, bool square, const mul_rule &rule) noexcept {
@@ -1118,6 +1128,15 @@ mul_need mul_need_of(size_t an, size_t bn, bool square, const mul_rule &rule) no
     if (ntt48_plan np; team_ntt48(an, bn, square, rule, rt, np))
         return {ntt48_frame(np), np.width > 1 ? unsigned(np.width) : 1u, np.width > 1 ? np.stack_bytes : 0};
     return routed_need(an, bn, square, rt, rule);
+}
+
+mul_tier mul_rule_route(size_t an, size_t bn, const mul_rule &rule, core::pq16_shape &shape, ntt48_plan &ntt) noexcept {
+    SBN4_REQUIRE(an >= bn && bn > 8, "mul_rule_route: past the inline shapes");
+    const mul_route rt = route_rule(an, bn, false, rule);
+    shape = rt.shape, ntt = ntt48_plan{};
+    if (team_ntt48(an, bn, false, rule, rt, ntt)) return mul_tier::ntt48;   // a team's L tier (its handover included)
+    if (rt.tier == mul_tier::ntt48) ntt = ntt48_inner(an, bn, false, rule.loaded);
+    return rt.tier;
 }
 
 void mul_by_rule(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn, bool square,

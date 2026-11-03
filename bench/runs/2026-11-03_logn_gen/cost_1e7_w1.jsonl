@@ -1,0 +1,9 @@
+{"x":3,"digits":10000000,"threads":1,"terms":10479510,"series_s":1.4105,"constant_s":1.4368,"predicted_ns":1585030592,"query_s":0.002073}
+{"x":7,"digits":10000000,"threads":1,"terms":5916470,"series_s":0.8204,"constant_s":0.8457,"predicted_ns":915470532,"query_s":0.001473}
+{"x":26,"digits":10000000,"threads":1,"terms":3533633,"series_s":0.5075,"constant_s":0.5316,"predicted_ns":558115142,"query_s":0.001133}
+{"x":251,"digits":10000000,"threads":1,"terms":2083615,"series_s":0.3386,"constant_s":0.3610,"predicted_ns":370761280,"query_s":0.000955}
+{"x":4801,"digits":10000000,"threads":1,"terms":1358203,"series_s":0.2475,"constant_s":0.2706,"predicted_ns":279132668,"query_s":0.000875}
+{"x":65537,"digits":10000000,"threads":1,"terms":1038101,"series_s":0.2104,"constant_s":0.2340,"predicted_ns":236794474,"query_s":0.000838}
+{"x":1048577,"digits":10000000,"threads":1,"terms":830482,"series_s":0.1872,"constant_s":0.2107,"predicted_ns":241851865,"query_s":0.000812}
+{"x":67108879,"digits":10000000,"threads":1,"terms":638832,"series_s":0.1760,"constant_s":0.1994,"predicted_ns":202784067,"query_s":0.000759}
+{"x":4294967291,"digits":10000000,"threads":1,"terms":519051,"series_s":0.1596,"constant_s":0.1820,"predicted_ns":184706462,"query_s":0.000742}

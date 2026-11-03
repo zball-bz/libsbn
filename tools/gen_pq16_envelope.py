@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LGPL-3.0-or-later
-"""Generate src/gen/pq16_envelope.hpp and docs/proofs/pq16-envelope/summary.md from the sweep, and
-src/gen/pq16_fold.hpp and docs/proofs/pq16-envelope/cyclic-summary.md from the cyclic sweep.
+"""Generate src/gen/znver5/pq16_envelope.hpp and docs/proofs/pq16-envelope/summary.md from the sweep, and
+src/gen/znver5/pq16_fold.hpp and docs/proofs/pq16-envelope/cyclic-summary.md from the cyclic sweep.
 
 Input: docs/proofs/pq16-envelope/sweep.jsonl.gz, one JSON line per run of
 tests/gate/pq16_envelope.cpp --sweep (shape, lengths, pattern, worst coefficient error), and
@@ -15,7 +15,7 @@ lowest swept one up to the last before the first total with a failing run (same 
 none if the lowest fails. The header lists each with its worst run in that range.
 Ring and rest (cyclic-rest.jsonl.gz from --cyclic-rest, 2026-10-25): per admitted shape, the longest short operand
 (rest, every ring/64) whose product with a full-ring long operand runs, every smaller rest passing too: the middle
-product's fold (plan/mulmid.cpp). src/gen/pq16_rest.hpp and cyclic-rest-summary.md.
+product's fold (plan/mulmid.cpp). src/gen/znver5/pq16_rest.hpp and cyclic-rest-summary.md.
 --check: fail if any output differs from what the records give.
 """
 import argparse
@@ -27,13 +27,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SWEEP = ROOT / 'docs/proofs/pq16-envelope/sweep.jsonl.gz'
 GRID = ROOT / 'docs/proofs/pq16-envelope/grid.jsonl.gz'
-HEADER = ROOT / 'src/gen/pq16_envelope.hpp'
+HEADER = ROOT / 'src/gen/znver5/pq16_envelope.hpp'
 SUMMARY = ROOT / 'docs/proofs/pq16-envelope/summary.md'
 CYCLIC = ROOT / 'docs/proofs/pq16-envelope/cyclic.jsonl.gz'
-FOLD_HEADER = ROOT / 'src/gen/pq16_fold.hpp'
+FOLD_HEADER = ROOT / 'src/gen/znver5/pq16_fold.hpp'
 CYCLIC_SUMMARY = ROOT / 'docs/proofs/pq16-envelope/cyclic-summary.md'
 REST = ROOT / 'docs/proofs/pq16-envelope/cyclic-rest.jsonl.gz'
-REST_HEADER = ROOT / 'src/gen/pq16_rest.hpp'
+REST_HEADER = ROOT / 'src/gen/znver5/pq16_rest.hpp'
 REST_SUMMARY = ROOT / 'docs/proofs/pq16-envelope/cyclic-rest-summary.md'
 RECIPE = {'pfa': 0, 'ct': 1}   # right-angle ('rac') dropped 2026-10-20: its records stay as history, never admitted
 THRESHOLD = 0.25

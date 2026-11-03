@@ -1,0 +1,65 @@
+clock pin 4.55 GHz on cpus 3,19
+zeta3 3e7 part 0: degree 11, 285 bits -> 5 limbs
+zeta3 3e7 part 1: degree 14, 353 bits -> 6 limbs
+zeta3 3e7 part 2: degree 14, 314 bits -> 5 limbs
+  part 0 ns/term: direct  54.57  fd1   8.81  fd8   5.04
+  part 1 ns/term: direct  45.76  fd1  12.40  fd8   7.20
+  part 2 ns/term: direct  36.97  fd1  10.38  fd8   6.80
+  all    ns/term: direct 137.31  fd1  31.59  fd8  19.04   (sum 32)
+# exit 0, 0.1 s wall, cooled 0.0 s, busiest outside the set: cpu6 10%, cpu0 0%, cpu1 0%, cpu2 0%
+zeta3 1e9 part 0: degree 11, 341 bits -> 6 limbs
+zeta3 1e9 part 1: degree 14, 424 bits -> 7 limbs
+zeta3 1e9 part 2: degree 14, 384 bits -> 7 limbs
+  part 0 ns/term: direct  55.89  fd1  10.41  fd8   5.96
+  part 1 ns/term: direct  50.77  fd1  16.83  fd8   8.56
+  part 2 ns/term: direct  36.30  fd1  17.34  fd8   9.38
+  all    ns/term: direct 142.95  fd1  44.58  fd8  23.90   (sum 180)
+# exit 0, 0.1 s wall, cooled 0.0 s, busiest outside the set: cpu7 9%, cpu0 0%, cpu1 0%, cpu2 0%
+pi 3e7 part 0: degree 4, 120 bits -> 2 limbs
+pi 3e7 part 1: degree 3, 117 bits -> 2 limbs
+pi 3e7 part 2: degree 3, 70 bits -> 2 limbs
+  part 0 ns/term: direct   9.64  fd1   2.06  fd8   1.29
+  part 1 ns/term: direct   6.43  fd1   3.24  fd8   1.20
+  part 2 ns/term: direct   6.46  fd1   3.42  fd8   1.47
+  all    ns/term: direct  22.53  fd1   8.72  fd8   3.96   (sum 3)
+# exit 0, 0.0 s wall, cooled 0.0 s, busiest outside the set: cpu0 0%, cpu1 0%, cpu2 0%, cpu4 0%
+pi 1e9 part 0: degree 4, 140 bits -> 3 limbs
+pi 1e9 part 1: degree 3, 132 bits -> 3 limbs
+pi 1e9 part 2: degree 3, 85 bits -> 2 limbs
+  part 0 ns/term: direct  12.12  fd1   2.82  fd8   2.03
+  part 1 ns/term: direct   7.17  fd1   3.51  fd8   1.66
+  part 2 ns/term: direct   6.44  fd1   3.42  fd8   1.46
+  all    ns/term: direct  25.73  fd1   9.75  fd8   5.15   (sum 129)
+# exit 0, 0.0 s wall, cooled 0.0 s, busiest outside the set: cpu0 0%, cpu1 0%, cpu2 0%, cpu4 0%
+catalan 3e7 part 0: degree 2, 57 bits -> 1 limbs
+catalan 3e7 part 1: degree 4, 109 bits -> 2 limbs
+catalan 3e7 part 2: degree 4, 101 bits -> 2 limbs
+  part 0 ns/term: direct   5.66  fd1   2.25  fd8   1.02
+  part 1 ns/term: direct  10.85  fd1   1.93  fd8   1.10
+  part 2 ns/term: direct  10.85  fd1   1.92  fd8   1.09
+  all    ns/term: direct  27.35  fd1   6.10  fd8   3.22   (sum 113)
+# exit 0, 0.0 s wall, cooled 0.0 s, busiest outside the set: cpu0 0%, cpu1 0%, cpu2 0%, cpu4 0%
+catalan 1e9 part 0: degree 2, 67 bits -> 2 limbs
+catalan 1e9 part 1: degree 4, 129 bits -> 3 limbs
+catalan 1e9 part 2: degree 4, 121 bits -> 2 limbs
+  part 0 ns/term: direct   6.72  fd1   2.85  fd8   1.28
+  part 1 ns/term: direct  10.54  fd1   2.79  fd8   1.67
+  part 2 ns/term: direct  10.85  fd1   2.29  fd8   1.07
+  all    ns/term: direct  28.11  fd1   7.93  fd8   4.02   (sum 170)
+# exit 0, 0.0 s wall, cooled 0.0 s, busiest outside the set: cpu0 33%, cpu1 0%, cpu2 0%, cpu4 0%
+log2 3e7 part 0: degree 1, 34 bits -> 1 limbs
+log2 3e7 part 1: degree 2, 59 bits -> 1 limbs
+log2 3e7 part 2: degree 2, 47 bits -> 1 limbs
+  part 0 ns/term: direct   6.62  fd1   1.33  fd8   0.70
+  part 1 ns/term: direct   6.77  fd1   2.26  fd8   1.03
+  part 2 ns/term: direct   5.38  fd1   2.27  fd8   1.04
+  all    ns/term: direct  18.77  fd1   5.86  fd8   2.78   (sum 0)
+# exit 0, 0.0 s wall, cooled 0.0 s, busiest outside the set: cpu0 0%, cpu1 0%, cpu2 0%, cpu4 0%
+log2 1e9 part 0: degree 1, 39 bits -> 1 limbs
+log2 1e9 part 1: degree 2, 70 bits -> 2 limbs
+log2 1e9 part 2: degree 2, 58 bits -> 1 limbs
+  part 0 ns/term: direct   6.59  fd1   1.55  fd8   0.72
+  part 1 ns/term: direct   6.57  fd1   2.82  fd8   1.22
+  part 2 ns/term: direct   5.39  fd1   2.26  fd8   1.04
+  all    ns/term: direct  18.55  fd1   6.63  fd8   2.97   (sum 0)
+# exit 0, 0.0 s wall, cooled 0.0 s, busiest outside the set: cpu0 0%, cpu1 0%, cpu2 0%, cpu4 0%

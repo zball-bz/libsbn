@@ -1,0 +1,6 @@
+{"x":0,"digits":1000000,"threads":1,"terms":278573,"series_s":0.0404,"constant_s":0.0419,"predicted_ns":44213967,"query_s":0.000489}
+{"x":1,"digits":1000000,"threads":1,"terms":353362,"series_s":0.0322,"constant_s":0.0670,"predicted_ns":33175001,"query_s":0.000574}
+{"x":26,"digits":1000000,"threads":1,"terms":353362,"series_s":0.0323,"constant_s":0.0338,"predicted_ns":33174225,"query_s":0.000254}
+{"x":0,"digits":10000000,"threads":1,"terms":2785727,"series_s":0.6250,"constant_s":0.6491,"predicted_ns":765278929,"query_s":0.001600}
+{"x":1,"digits":10000000,"threads":1,"terms":3533634,"series_s":0.5072,"constant_s":1.0636,"predicted_ns":558115708,"query_s":0.002605}
+{"x":26,"digits":10000000,"threads":1,"terms":3533633,"series_s":0.5074,"constant_s":0.5308,"predicted_ns":558115142,"query_s":0.001122}

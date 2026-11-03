@@ -12,12 +12,12 @@
 // insufficient with r untouched; mulmid_describe names the tier.
 #include "api/mul.hpp"
 #include "api/mulmid.hpp"
-#include "core/pq16.hpp"
-#include "core/u52.hpp"
+#include "core/pq16/pq16.hpp"
+#include "core/u52/u52.hpp"
 #include "core/word.hpp"
 #include "gen/entries.hpp"
-#include "gen/pq16_envelope.hpp"
-#include "gen/pq16_rest.hpp"
+#include "gen/znver5/pq16_envelope.hpp"
+#include "gen/znver5/pq16_rest.hpp"
 #include "region/region.hpp"
 #include "support/gate.hpp"
 #include "support/guard.hpp"
@@ -370,6 +370,24 @@ int main() {
                 seen[0][2], seen[1][0], seen[1][1], seen[1][2]);
     const double t3 = gate::seconds();
     plan_layer();
+    // Past the tables' last key (2^23, the tuner's range): the route's Bailey middle (2026-11-03; the open end was the
+    // full product), one rank, against the exact window within the plan's error
+    if (!gate::asan && !gate::tsan) {
+        using namespace sbn4::plan;
+        const size_t an = (size_t(1) << 23) + 1001, bn = an / 2;
+        mulmid_plan p{};
+        CHECK(mulmid_query(an, bn, {}, p).ok() && p.tier == uint8_t(mulmid_tier::ntt48_middle_bailey));
+        std::vector<uint8_t> room(p.frame_bytes + 64);
+        vec a(an), b(bn), t(an - bn + 1), r(an - bn + 1);
+        fill(a.data(), an, 3);
+        fill(b.data(), bn, 4);
+        truth(t.data(), a.data(), an, b.data(), bn);
+        sbn4::frame f(room.data(), room.size());
+        mulmid_execute(p, sbn4::exec{f}, r.data(), a.data(), b.data());
+        const int c = window_error(r.data(), t.data(), an - bn + 1);
+        CHECK_MSG(c >= p.c_min && c <= p.c_max, "Bailey middle past the tables %zu x %zu: c %d outside [%d, %d]", an, bn,
+                  c, p.c_min, p.c_max);
+    }
     std::printf("mulmid_gate: plans basecase %u, u52 %u, PQ16 ring %u, NTT48 ring %u, full %u, NTT48 middle %u, Bailey %u, "
                 "PQ16 fold %u; %.2f s\n", planned[0], planned[1], planned[2], planned[3], planned[4], planned[5], planned[6],
                 planned[7], gate::seconds() - t3);

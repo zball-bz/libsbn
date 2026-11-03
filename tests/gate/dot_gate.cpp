@@ -14,8 +14,8 @@
 // application, a folded pair by matrix entries) against the sum folded mod B^c - 1. A matrix product's rows
 // (spectrum_dot_rows_pointwise by shares of the frequencies, then each entry's spectrum_dot_tail) on the 2:1 shapes.
 #include "api/mul.hpp"
-#include "core/pq16.hpp"
-#include "gen/pq16_envelope.hpp"
+#include "core/pq16/pq16.hpp"
+#include "gen/znver5/pq16_envelope.hpp"
 #include "plan/spectrum.hpp"
 #include "support/gate.hpp"
 #include "team/team.hpp"

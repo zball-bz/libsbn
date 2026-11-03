@@ -1,0 +1,70 @@
+{
+ "operations": [
+  "factor_random",
+  "factor_semiprime"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_factor_v4",
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261103,
+ "budget_s": 240,
+ "method_budget_s": 120,
+ "tags": [
+  "v4-factor",
+  "v4-factor-round7"
+ ],
+ "oracle": "residue",
+ "point_procs": 3,
+ "layouts": 8,
+ "inputs": 1,
+ "target_ns": 25000000,
+ "warm_ns": 2000000,
+ "large_s": 1000,
+ "name": "factor-v4-1103b",
+ "method_key": "factor-v4-1103b",
+ "impls": {
+  "v4.factor_word": {
+   "lib": "libsbn",
+   "ver": "v4-1103b",
+   "code": "e2fec2c8b23efc9b",
+   "desc": "libsbn v4, branch factor 2633eb37 (code e2fec2c8b23efc9b): sbn4::nt::factor_word, round 7 (owner's seven points): trial division with a table stop and to the square root below 2^32, perfect powers by residues and a size bound, one Montgomery context a part for its test, rho and ECM, B1 per bit length (fitted), no small first round, stage 2 by the mask's set bits into two running products, lane checks by rotations and a branch-free gcd; one call = one n, the mean over a fixed seeded set",
+   "arena": false,
+   "min": 16,
+   "max": 104,
+   "model": [
+    [
+     16,
+     3e-08
+    ],
+    [
+     32,
+     1e-06
+    ],
+    [
+     64,
+     2e-05
+    ],
+    [
+     104,
+     0.00135
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1",
+   "impls": [
+    "v4.factor_word"
+   ]
+  }
+ ],
+ "grid": {
+  "min": 16,
+  "max": 104,
+  "octave_steps": 16
+ }
+}

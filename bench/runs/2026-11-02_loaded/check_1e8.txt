@@ -1,0 +1,10 @@
+w16 pi 1e+08 digits: 0.8094 s (query 11.41 ms) frame 837.4 MB, 12 blocks, proven 100000000 ok@100000 ok@1000000 ok@10000000 ok@100000000 
+# exit 0, 1.0 s wall, cooled 0.0 s, busiest outside the set: cpu24 4%, cpu23 3%, cpu22 3%, cpu20 3%
+w16 e 1e+08 digits: 0.3089 s (query 2.97 ms) frame 736.6 MB, 6 blocks, proven 100000000 ok@100000 ok@1000000 ok@10000000 ok@100000000 
+# exit 0, 0.5 s wall, cooled 1.5 s, busiest outside the set: cpu23 8%, cpu22 7%, cpu19 4%, cpu21 4%
+w16 log2 1e+08 digits: 1.4345 s (query 13.38 ms) frame 1036.1 MB, 23 blocks, proven 100000000 ok@100000 ok@1000000 ok@10000000 ok@100000000 
+# exit 0, 1.7 s wall, cooled 0.8 s, busiest outside the set: cpu20 4%, cpu23 4%, cpu17 3%, cpu16 2%
+w16 zeta3 1e+08 digits: 2.7585 s (query 50.15 ms) frame 1114.7 MB, 40 blocks, proven 100000000 ok@100000 ok@1000000 ok@10000000 ok@100000000 
+# exit 0, 3.0 s wall, cooled 2.3 s, busiest outside the set: cpu30 10%, cpu17 9%, cpu21 8%, cpu23 8%
+w16 catalan 1e+08 digits: 4.1987 s (query 31.98 ms) frame 1134.4 MB, 63 blocks, proven 100000000 ok@100000 ok@1000000 ok@10000000 ok@100000000 
+# exit 0, 4.5 s wall, cooled 2.5 s, busiest outside the set: cpu18 4%, cpu17 3%, cpu16 3%, cpu29 2%

@@ -6,10 +6,10 @@
 // signed tail [size, tail_end), not the partly unwritten shadow [tail_base,size).
 // Unsigned B16/B20 synthetic pack cases are reported separately: B20u has no
 // admitted production shape, and B16u does not use the production vx driver.
-#include "core/pq16.cpp"
+#include "core/pq16/avx512/pq16.cpp"
 #include "core/pq16/segcarry.hpp"
-#include "gen/pq16_envelope.hpp"
-#include "gen/pq16_fold.hpp"
+#include "gen/znver5/pq16_envelope.hpp"
+#include "gen/znver5/pq16_fold.hpp"
 #include "support/gate.hpp"
 #include "support/guard.hpp"
 #include <algorithm>

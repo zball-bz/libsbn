@@ -1,0 +1,58 @@
+--- src/series/chain.cpp
++++ chain_probe.cpp
+@@ -6,7 +6,10 @@
+ #include "series/ops.hpp"
+ #include <algorithm>
+ 
++#include <ctime>
+ namespace sbn4::series {
++uint64_t probe_chain[8];   // node, p0, compact, df, assign, second, sum, rest
++static uint64_t cnow() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return uint64_t(t.tv_sec) * 1000000000ull + uint64_t(t.tv_nsec); }
+ namespace {
+ 
+ // the kept words at block i: the rule, at most the exact tail's length (truncation past it does nothing)
+@@ -69,7 +72,10 @@
+         const uint64_t bt = series_exact_room(F, part::t, lo, mid), bd = series_exact_room(F, part::d, lo, mid);
+         const uint64_t bu = nb & need_u ? series_exact_room(F, part::u, lo, mid) : 1;
+         const series_handle T = B.make(X, bt), D = B.make(X, bd), U = B.make(X, bu);
++        uint64_t tq = cnow();
++        auto lap = [&](unsigned k) { const uint64_t t = cnow(); probe_chain[k] += t - tq; tq = t; };
+         B.node(X, lo, mid, nb, T, D, U);
++        lap(0);
+         const uint64_t tnb = tail_n(F, cut, m, bits, i + 1), tdb = tail_d(F, cut, m, bits, i + 1);
+         auto op = [&](operand o) { return o == operand::lt ? T : o == operand::ld ? D : o == operand::lu ? U : o == operand::rt ? n : d; };
+         auto bound = [&](operand o) { return o == operand::lt ? bt : o == operand::ld ? bd : o == operand::lu ? bu : o == operand::rt ? tnb : tdb; };
+@@ -84,16 +90,21 @@
+         // kept to its top w + 3 limbs at once (the window of the sum below keeps no more of it: its cut lies at most
+         // w + 2 words below the larger top), so its full product is gone before D's runs
+         const series_handle p0 = product(oN.prod[0]);
++        lap(1);
+         B.compact(X, p0, w + 3);
++        lap(2);
+         {
+             const series_handle df = product(oD.prod[0]);
++            lap(3);
+             B.assign(X, d, df, w);
+             B.release(X, df);
++            lap(4);
+         }
+         // the products that read the tail's N, then N: the sum of the terms cut to the window of w + 2 words below the
+         // larger one's top (the tail's N dead once its product is taken)
+         const bool two = oN.prod[1] >= 0;
+         const series_handle second = two ? product(oN.prod[1]) : n;
++        lap(5);
+         const series_meta a0 = B.meta(X, p0), a1 = B.meta(X, second);
+         if (a0.n || a1.n) {
+             const int64_t top = std::max(a0.n ? a0.top : INT64_MIN, a1.n ? a1.top : INT64_MIN);
+@@ -109,9 +120,11 @@
+             B.assign(X, n, s, w + 6);
+             B.release(X, s);
+         }
++        lap(6);
+         B.truncate(X, n, w);
+         B.release(X, p0);
+         B.release(X, U), B.release(X, D), B.release(X, T);
++        lap(7);
+     }
+ }
+ 

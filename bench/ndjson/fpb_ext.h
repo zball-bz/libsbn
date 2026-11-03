@@ -4,7 +4,7 @@
 // fpbench runs inside y-cruncher's process (bench/runs/2026-10-26_yc_fp). Without an adapter the weak references stay
 // null and fpbench is unchanged.
 #pragma once
-#include "fp/kernel.hpp"
+#include "core/fp/kernel.hpp"
 #include <cstddef>
 #include <cstdint>
 

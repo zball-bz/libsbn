@@ -12,7 +12,7 @@
 //                                       balanced, radix and recipe the smallest shape the code supports
 //                                       (admitted or not; bench/ndjson/pq16shape.cpp codec mode times them)
 //   pq16_envelope --cyclic [first last] the minus ring (folding) of every admitted shape that has
-//                                       one (indices into src/gen/pq16_envelope.hpp): totals from
+//                                       one (indices into src/gen/znver5/pq16_envelope.hpp): totals from
 //                                       2/64 below the ring to 32/64 above it in steps of 1/64 ring,
 //                                       split evenly and as (ring, rest); stops after the first total
 //                                       with a failing run. One JSON line per run.
@@ -22,19 +22,19 @@
 //   pq16_envelope --worst               every admitted shape and fold range on its recorded worst run:
 //                                       one JSON line each with the recorded and the current error
 //                                       (a quick look at a kernel change before the full sweeps)
-//   pq16_envelope                       gate: the admitted shapes (src/gen/pq16_envelope.hpp)
+//   pq16_envelope                       gate: the admitted shapes (src/gen/znver5/pq16_envelope.hpp)
 //                                       on their worst recorded patterns, then the fold ranges
-//                                       (src/gen/pq16_fold.hpp) on theirs, within 5 s
+//                                       (src/gen/znver5/pq16_fold.hpp) on theirs, within 5 s
 // Admission rule: worst error < 0.25 over every run of the shape (v3's rule, applied strictly).
 #include <cstddef>
 static void observe_pairs(size_t limb, const double *o0, const double *o1);
 static void observe_one(size_t k, double x);
 #define PQ16_COEFFICIENT_OBSERVER ::observe_pairs
 #define VX_COEFFICIENT_OBSERVER ::observe_one
-#include "core/pq16.cpp"
-#include "gen/pq16_envelope.hpp"
-#include "gen/pq16_fold.hpp"
-#include "gen/pq16_rest.hpp"
+#include "core/pq16/avx512/pq16.cpp"
+#include "gen/znver5/pq16_envelope.hpp"
+#include "gen/znver5/pq16_fold.hpp"
+#include "gen/znver5/pq16_rest.hpp"
 #include "support/gate.hpp"
 #include "support/oracle.hpp"
 #include <cmath>

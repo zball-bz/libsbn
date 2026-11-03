@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LGPL-3.0-or-later
 # Ported from libsbn v3-u52 (tools/generate_fp_rsqrt_rsp.py, 1a431a5; docs/design/fp-port.md): the v4 symbol names (sbn4_fp_*, sbn4_*) only.
-"""Generate src/fp/x86_64/rsqrt_rsp.S: the P-first scalar part of the fp reciprocal square root (contract: src/fp/kernel.hpp):
-sbn4_fp_rsqrt_rsp_k7, the public k 7..10 and k 6 at s 61..63 (tail jumps from sbn4_fp_rsqrt, src/fp/x86_64/rsqrt.S), and
-sbn4_fp_rsqrt_rsp_seed, the IFMA side's seeds of ns 7 / 8 limbs (tail jump from sbn4_fp_rsqrt_seed, rsqrt.S).
+"""Generate src/core/fp/avx512/gen/rsqrt_mid.S: the P-first scalar part of the fp reciprocal square root (contract: src/core/fp/kernel.hpp):
+sbn4_fp_rsqrt_rsp_k7, the public k 7..10 and k 6 at s 61..63 (tail jumps from sbn4_fp_rsqrt, src/core/fp/avx512/rsqrt_entry.S), and
+sbn4_fp_rsqrt_rsp_seed, the IFMA side's seeds of ns 7 / 8 limbs (tail jump from sbn4_fp_rsqrt_seed, rsqrt_entry.S).
   usage: generate_fp_rsqrt_rsp.py [--check] [OUT.S] [options]; without options it writes the shipped file (SHIPPED below) to
-  OUT (default src/fp/x86_64/rsqrt_rsp.S); --check generates in memory and compares with OUT (exit status 1 if they differ).
+  OUT (default src/core/fp/avx512/gen/rsqrt_mid.S); --check generates in memory and compares with OUT (exit status 1 if they differ).
 
 The shipped file is the research kernel G's rsp.S (experiments/results/fpk_2026-10-12/rsqrt_s4x/joint/x512g_claude,
 OVH2-RSQRT, accepted by the owner 2026-10-16) with the library's symbol names: its machine code is rsp.o's. This file is that
@@ -74,12 +74,12 @@ CHECK = '--check' in ARGV
 ARGV = [x for x in ARGV if x != '--check']
 LIB = not any(x.startswith('-') for x in ARGV)
 if LIB:
-    ARGV = (ARGV or [str(ROOT / 'src/fp/x86_64/rsqrt_rsp.S')]) + SHIPPED
+    ARGV = (ARGV or [str(ROOT / 'src/core/fp/avx512/gen/rsqrt_mid.S')]) + SHIPPED
 NO_B47 = '--no-b47' in ARGV   # SLIM-RSQRT: k 7 and k 8 s 0 through 4 -> 8 (no 4 -> 7 body)
 R2V2 = '--r2v2' in ARGV     # FIX-RSQRT: R2 v2 (gen_r2_hybrid.emit_core_v2, top limb in r14 from the decode)
 R2V3 = '--r2v3' in ARGV     # FIX-RSQRT: R2 v3 (gen_r2_hybrid.emit_core_v3: xmm1 = y1 from the caller's emit_fp_v3; no decode change)
 SEED = '--seed' in ARGV       # SLIM-RSQRT: the seed entry PREFIXrsp_seed (PREFIXseed's interface, ns 7 / 8, 4 -> 8 quadratic)
-K6HI = '--k6hi' in ARGV       # OVH2-RSQRT: public k 6 at s 61..63 (from rsqrt.S) through 2 -> 4 -> 7, pack from limb 2
+K6HI = '--k6hi' in ARGV       # OVH2-RSQRT: public k 6 at s 61..63 (from rsqrt_entry.S) through 2 -> 4 -> 7, pack from limb 2
 SEED47 = '--seed47' in ARGV   # OVH2-RSQRT: ns 7 seeds through the 4 -> 7 body (its copy exit, o = 0; its bias C47), ns 8 as before
 
 POOL = ['rcx', 'rsi', 'rdi', 'rbp', 'r8', 'r9', 'r10', 'r11', 'r12', 'r13', 'r14', 'r15']

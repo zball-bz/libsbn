@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// The fp S kernels (contract 03's S tier, k <= 512; contract 04 "fp"; ported from libsbn v3-u52 src/fp/kernel.hpp,
+// docs/design/fp-port.md), namespace sbn4::core::fp: no exec, the machine stack only, never fail. The format and the
+// result sizes: core/fp/format.hpp. The entries at any size: api/fp.hpp (sbn4::fp::mul (exec, ...) and the rest); the
+// library's methods above the S tier: plan/fp/.
+//
+// Each operation's paths by k (the result's limbs; docs/design/layout.md 4.2):
+//   add / sub   avx512/addsub.S                                   every k
+//   mul / sqr   x86_64/gen/mul.S (+ mul_glue.cpp)                 register columns and rows, then the u52 products
+//   inv         avx512/gen/inv_entry.S                            k <= 17 (scalar Newton; k <= 3 the division's reciprocal)
+//               avx512/inv_ifma.cpp + gen/inv_chain.S, gen/ifma_kit.S   k 18..512 (IFMA Newton levels)
+//   div         avx512/gen/div_entry.S                            k <= 21 (scalar division)
+//               avx512/div_km.cpp                                 k 22..512 (Karp-Markstein on inv's IFMA levels)
+//   sqrt        avx512/gen/sqrt_entry.S (+ x86_64/sqrt_fix.cpp)   k <= 54 (schoolbook)
+//               sqrt_km.cpp                                       k 55..62 (Karp-Markstein on rsqrt)
+//               avx512/sqrt_block.cpp (+ x86_64/recip_u1024.s)    k 63..512 (the IFMA block root)
+//   rsqrt       avx512/rsqrt_entry.S                              k <= 6 and the seeds
+//               avx512/gen/rsqrt_mid.S                            k 7..10
+//               avx512/rsqrt_ifma.S + gen/rsqrt_chain.S           k 11..512 (IFMA Newton levels)
+// Open (layout.md 4.2): recip_u1024 is a second reciprocal at this tier (the block root's 16 limbs).
+// The entries' bounds as data: spec/entries.json (fp_add, fp_sub, ...).
+#pragma once
+#include "common/check.hpp"
+#include "core/fp/format.hpp"
+#include "core/u52/u52.hpp"
+#include <cstddef>
+#include <cstdint>
+
+extern "C" {
+sbn4::fp::fxr sbn4_fp_add(sbn4::fp::limb *z, const sbn4::fp::fx *a, const sbn4::fp::fx *b, int64_t leps) noexcept;
+sbn4::fp::fxr sbn4_fp_sub(sbn4::fp::limb *z, const sbn4::fp::fx *a, const sbn4::fp::fx *b, int64_t leps) noexcept;
+sbn4::fp::fxr sbn4_fp_mul(sbn4::fp::limb *z, const sbn4::fp::fx *a, const sbn4::fp::fx *b, int64_t leps) noexcept;
+sbn4::fp::fxr sbn4_fp_sqr(sbn4::fp::limb *z, const sbn4::fp::fx *a, int64_t leps) noexcept;
+sbn4::fp::fxr sbn4_fp_div(sbn4::fp::limb *z, const sbn4::fp::fx *a, const sbn4::fp::fx *b, int64_t leps) noexcept;
+sbn4::fp::fxr sbn4_fp_inv(sbn4::fp::limb *z, const sbn4::fp::fx *b, int64_t leps) noexcept;
+sbn4::fp::fxr sbn4_fp_rsqrt(sbn4::fp::limb *z, const sbn4::fp::fx *x, int64_t leps) noexcept;
+sbn4::fp::fxr sbn4_fp_sqrt(sbn4::fp::limb *z, const sbn4::fp::fx *x, int64_t leps) noexcept;
+}
+
+
+namespace sbn4::core::fp {
+
+using sbn4::fp::fx;
+using sbn4::fp::fxr;
+using sbn4::fp::limb;
+using namespace sbn4::fp;   // the format, the sizes (sbn4::fp::mul_need ...), detail::valid / disjoint
+
+inline constexpr int64_t mul_max_limbs = 512;
+// The machine stack of mul / sqr at k (spec/entries.json fp_mul's const plus this): the u52 high product's
+// reservation (40k + 256 bytes) or the full product's u52 scratch, whichever is larger.
+constexpr size_t mul_stack_bytes(int64_t k) noexcept {
+    if (k <= 0) return 0;
+    const size_t high = size_t(40 * k + 256), full = core::u52_scratch_bytes(size_t(k), size_t(k));
+    return high > full ? high : full;
+}
+inline constexpr int64_t div_max_limbs = 512;
+// The machine stack of div / inv at k (spec/entries.json fp_div / fp_inv: the entry's const plus this). Every frame is
+// fixed (docs/proofs/fp-div.md, fp-inv.md: the deepest call chains); the gate measures 1,616 B (div k <= 21), 86,464 B
+// (div k >= 22: div_km's frame and the reciprocal chain's), 1,232 B (inv k <= 16), 40,064 B (inv k >= 17 on the IFMA side).
+constexpr size_t div_stack_bytes(int64_t k) noexcept { return k <= 0 ? 0 : k <= 21 ? 1536 : 87040; }
+constexpr size_t inv_stack_bytes(int64_t k) noexcept { return k <= 0 ? 0 : k <= 16 ? 1280 : 40960; }
+inline constexpr int64_t root_max_limbs = 512;
+// The machine stack of sqrt at k (spec/entries.json fp_sqrt: the entry's const plus this; docs/proofs/fp-sqrt.md), measured
+// with the schoolbook root's cold fix-up taken: 16 k + 953 B (k 3..54); k 55..62 Karp-Markstein's own 2,880 B plus its
+// rsqrt(h), h <= 33, at that rsqrt's declared bound (23,552 B with its cold exact pass; the gate's inputs measure 25,408 B
+// in all); 19,193 B (k 63..512: the block root's 86-block buffers and its k = 16 seed).
+constexpr size_t sqrt_stack_bytes(int64_t k) noexcept {
+    return k <= 0 ? 0 : k <= 54 ? 2048 : k <= 62 ? 26624 : 19456;
+}
+// The machine stack of rsqrt at k (spec/entries.json fp_rsqrt: the entry's const plus this; docs/proofs/fp-rsqrt.md): 2,088 B
+// (k <= 10), 23,264 B (k 11..90, with the engine's cold exact pass; 22,528 B without it, the gate's inputs), up to 67,656 B
+// (k 91..512: the Karatsuba band's frame grows with k), measured with every cold path of the engine forced.
+constexpr size_t rsqrt_stack_bytes(int64_t k) noexcept { return k <= 0 ? 0 : k <= 10 ? 2048 : k <= 90 ? 23296 : 67840; }
+
+
+
+// z = a + b, z = a - b within 2^leps (avx512/addsub.S); z has room for addsub_need(a, b, leps) limbs.
+inline fxr add(limb *z, const fx &a, const fx &b, int64_t leps) noexcept {
+    SBN4_REQUIRE(sbn4::fp::detail::valid(a) && sbn4::fp::detail::valid(b) && leps <= max_leps && leps >= -max_leps, "fp add: inputs and leps");
+    SBN4_REQUIRE(sbn4::fp::detail::disjoint(z, addsub_need(a, b, leps), a) && sbn4::fp::detail::disjoint(z, addsub_need(a, b, leps), b),
+                 "fp add: z disjoint from the inputs");
+    return sbn4_fp_add(z, &a, &b, leps);
+}
+inline fxr sub(limb *z, const fx &a, const fx &b, int64_t leps) noexcept {
+    SBN4_REQUIRE(sbn4::fp::detail::valid(a) && sbn4::fp::detail::valid(b) && leps <= max_leps && leps >= -max_leps, "fp sub: inputs and leps");
+    SBN4_REQUIRE(sbn4::fp::detail::disjoint(z, addsub_need(a, b, leps), a) && sbn4::fp::detail::disjoint(z, addsub_need(a, b, leps), b),
+                 "fp sub: z disjoint from the inputs");
+    return sbn4_fp_sub(z, &a, &b, leps);
+}
+
+// z = a * b, z = a^2 within 2^leps (x86_64/gen/mul.S); z has room for mul_need limbs; k <= mul_max_limbs.
+inline fxr mul(limb *z, const fx &a, const fx &b, int64_t leps) noexcept {
+    SBN4_REQUIRE(sbn4::fp::detail::valid(a) && sbn4::fp::detail::valid(b) && leps <= max_leps && leps >= -max_leps, "fp mul: inputs and leps");
+    SBN4_REQUIRE(mul_shape(a, b, leps).k <= mul_max_limbs, "fp mul: k <= 512 (the S tier)");
+    SBN4_REQUIRE(sbn4::fp::detail::disjoint(z, mul_need(a, b, leps), a) && sbn4::fp::detail::disjoint(z, mul_need(a, b, leps), b),
+                 "fp mul: z disjoint from the inputs");
+    return sbn4_fp_mul(z, &a, &b, leps);
+}
+inline fxr sqr(limb *z, const fx &a, int64_t leps) noexcept {
+    SBN4_REQUIRE(sbn4::fp::detail::valid(a) && leps <= max_leps && leps >= -max_leps, "fp sqr: input and leps");
+    SBN4_REQUIRE(mul_shape(a, a, leps).k <= mul_max_limbs, "fp sqr: k <= 512 (the S tier)");
+    SBN4_REQUIRE(sbn4::fp::detail::disjoint(z, mul_need(a, a, leps), a), "fp sqr: z disjoint from the input");
+    return sbn4_fp_sqr(z, &a, leps);
+}
+
+// z = a / b, z = 1 / b within 2^leps (avx512/gen/div_entry.S, avx512/gen/inv_entry.S); z has room for div_need / inv_need limbs; k <= 512.
+inline fxr div(limb *z, const fx &a, const fx &b, int64_t leps) noexcept {
+    SBN4_REQUIRE(sbn4::fp::detail::valid(a) && sbn4::fp::detail::valid(b) && leps <= max_leps && leps >= -max_leps, "fp div: inputs and leps");
+    SBN4_REQUIRE(div_need(a, b, leps) <= div_max_limbs, "fp div: k <= 512 (the S tier)");
+    SBN4_REQUIRE(sbn4::fp::detail::disjoint(z, div_need(a, b, leps), a) && sbn4::fp::detail::disjoint(z, div_need(a, b, leps), b),
+                 "fp div: z disjoint from the inputs");
+    return sbn4_fp_div(z, &a, &b, leps);
+}
+inline fxr inv(limb *z, const fx &b, int64_t leps) noexcept {
+    SBN4_REQUIRE(sbn4::fp::detail::valid(b) && leps <= max_leps && leps >= -max_leps, "fp inv: input and leps");
+    SBN4_REQUIRE(inv_need(b, leps) <= div_max_limbs, "fp inv: k <= 512 (the S tier)");
+    SBN4_REQUIRE(sbn4::fp::detail::disjoint(z, inv_need(b, leps), b), "fp inv: z disjoint from the input");
+    return sbn4_fp_inv(z, &b, leps);
+}
+
+// z = sqrt(x) within 2^leps, x > 0 (avx512/gen/sqrt_entry.S); z has room for sqrt_need limbs; k <= 512.
+inline fxr sqrt(limb *z, const fx &x, int64_t leps) noexcept {
+    SBN4_REQUIRE(sbn4::fp::detail::valid(x) && !(x.ns & sign_bit) && leps <= max_leps && leps >= -max_leps, "fp sqrt: x > 0 and leps");
+    SBN4_REQUIRE(sqrt_need(x, leps) <= root_max_limbs, "fp sqrt: k <= 512 (the S tier)");
+    SBN4_REQUIRE(sbn4::fp::detail::disjoint(z, sqrt_need(x, leps), x), "fp sqrt: z disjoint from the input");
+    return sbn4_fp_sqrt(z, &x, leps);
+}
+// z = 1 / sqrt(x) within 2^leps, x > 0 (avx512/rsqrt_entry.S); z has room for rsqrt_need limbs; k <= 512.
+inline fxr rsqrt(limb *z, const fx &x, int64_t leps) noexcept {
+    SBN4_REQUIRE(sbn4::fp::detail::valid(x) && !(x.ns & sign_bit) && leps <= max_leps && leps >= -max_leps, "fp rsqrt: x > 0 and leps");
+    SBN4_REQUIRE(rsqrt_need(x, leps) <= root_max_limbs, "fp rsqrt: k <= 512 (the S tier)");
+    SBN4_REQUIRE(sbn4::fp::detail::disjoint(z, rsqrt_need(x, leps), x), "fp rsqrt: z disjoint from the input");
+    return sbn4_fp_rsqrt(z, &x, leps);
+}
+
+}  // namespace sbn4::core::fp

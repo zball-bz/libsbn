@@ -1,0 +1,35 @@
+{
+ "factor-epr-a1dfea9": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "factor-epr-a1dfea9",
+    "spent_s": 27.45,
+    "t": 1793694672.3993635
+   }
+  ],
+  "total_s": 30.0
+ },
+ "factor-flint-3.7.0-dev-gmpzen3": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "factor-flint-3.7.0-dev-gmpzen3",
+    "spent_s": 25.71,
+    "t": 1793694824.1590648
+   }
+  ],
+  "total_s": 30.0
+ },
+ "factor-v4-1103a": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "factor-v4-1103a",
+    "spent_s": 63.79,
+    "t": 1793694608.188299
+   }
+  ],
+  "total_s": 120.0
+ }
+}

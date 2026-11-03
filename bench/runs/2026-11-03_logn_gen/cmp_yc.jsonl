@@ -1,0 +1,24 @@
+{"n":2,"digits":1000000,"threads":1,"compute_s":0.0460,"total_s":0.049,"series":1,"formula":""}
+{"n":7,"digits":1000000,"threads":1,"compute_s":0.0890,"total_s":0.092,"series":4,"formula":"Algorithm:             Primary Machin-like Formula (4 terms)"}
+{"n":11,"digits":1000000,"threads":1,"compute_s":0.0970,"total_s":0.099,"series":4,"formula":"Algorithm:             Primary Machin-like Formula (4 terms)"}
+{"n":97,"digits":1000000,"threads":1,"compute_s":0.1070,"total_s":0.110,"series":5,"formula":"Algorithm:             Primary Machin-like Formula (5 terms)"}
+{"n":65537,"digits":1000000,"threads":1,"compute_s":0.0940,"total_s":0.097,"series":4,"formula":"Algorithm:             Primary Machin-like Formula (4 terms)"}
+{"n":1000003,"digits":1000000,"threads":1,"compute_s":0.1200,"total_s":0.123,"series":6,"formula":"Algorithm:             Primary Machin-like Formula (6 terms)"}
+{"n":999999937,"digits":1000000,"threads":1,"compute_s":0.1430,"total_s":0.146,"series":8,"formula":"Algorithm:             Primary Machin-like Formula (8 terms)"}
+{"n":2147483647,"digits":1000000,"threads":1,"compute_s":0.0900,"total_s":0.092,"series":4,"formula":"Algorithm:             Primary Machin-like Formula (4 terms)"}
+{"n":2,"digits":10000000,"threads":1,"compute_s":0.8660,"total_s":0.912,"series":1,"formula":""}
+{"n":7,"digits":10000000,"threads":1,"compute_s":1.5840,"total_s":1.630,"series":4,"formula":"Algorithm:             Primary Machin-like Formula (4 terms)"}
+{"n":11,"digits":10000000,"threads":1,"compute_s":1.7270,"total_s":1.774,"series":4,"formula":"Algorithm:             Primary Machin-like Formula (4 terms)"}
+{"n":97,"digits":10000000,"threads":1,"compute_s":1.9040,"total_s":1.951,"series":5,"formula":"Algorithm:             Primary Machin-like Formula (5 terms)"}
+{"n":65537,"digits":10000000,"threads":1,"compute_s":1.6510,"total_s":1.698,"series":4,"formula":"Algorithm:             Primary Machin-like Formula (4 terms)"}
+{"n":1000003,"digits":10000000,"threads":1,"compute_s":2.1230,"total_s":2.170,"series":6,"formula":"Algorithm:             Primary Machin-like Formula (6 terms)"}
+{"n":999999937,"digits":10000000,"threads":1,"compute_s":2.5320,"total_s":2.579,"series":8,"formula":"Algorithm:             Primary Machin-like Formula (8 terms)"}
+{"n":2147483647,"digits":10000000,"threads":1,"compute_s":1.5850,"total_s":1.632,"series":4,"formula":"Algorithm:             Primary Machin-like Formula (4 terms)"}
+{"n":2,"digits":100000000,"threads":16,"compute_s":2.2340,"total_s":2.354,"series":1,"formula":""}
+{"n":7,"digits":100000000,"threads":16,"compute_s":3.9930,"total_s":4.124,"series":4,"formula":"Algorithm:             Primary Machin-like Formula (4 terms)"}
+{"n":11,"digits":100000000,"threads":16,"compute_s":4.1950,"total_s":4.331,"series":4,"formula":"Algorithm:             Primary Machin-like Formula (4 terms)"}
+{"n":97,"digits":100000000,"threads":16,"compute_s":4.6510,"total_s":4.779,"series":5,"formula":"Algorithm:             Primary Machin-like Formula (5 terms)"}
+{"n":65537,"digits":100000000,"threads":16,"compute_s":4.1820,"total_s":4.270,"series":4,"formula":"Algorithm:             Primary Machin-like Formula (4 terms)"}
+{"n":1000003,"digits":100000000,"threads":16,"compute_s":5.2870,"total_s":5.408,"series":6,"formula":"Algorithm:             Primary Machin-like Formula (6 terms)"}
+{"n":999999937,"digits":100000000,"threads":16,"compute_s":6.0280,"total_s":6.118,"series":8,"formula":"Algorithm:             Primary Machin-like Formula (8 terms)"}
+{"n":2147483647,"digits":100000000,"threads":16,"compute_s":3.8240,"total_s":3.920,"series":4,"formula":"Algorithm:             Primary Machin-like Formula (4 terms)"}

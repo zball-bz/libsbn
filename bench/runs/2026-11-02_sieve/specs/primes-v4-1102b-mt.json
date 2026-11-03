@@ -1,0 +1,74 @@
+{
+  "operations": [
+    "primes"
+  ],
+  "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_primes_v4",
+  "repeats": 3,
+  "harness": "perfrun-v2",
+  "seed": 20261102,
+  "budget_s": 1200,
+  "method_budget_s": 1200,
+  "tags": [
+    "v4-sieve"
+  ],
+  "oracle": "residue",
+  "point_procs": 3,
+  "layouts": 8,
+  "name": "primes-v4-1102b-mt",
+  "method_key": "primes-v4-1102b-mt",
+  "impls": {
+    "v4.primes": {
+      "lib": "libsbn",
+      "ver": "v4-1102b",
+      "code": "b1c934a2f24c2dd3",
+      "desc": "libsbn v4, branch sieve 48f8164d (code b1c934a2f24c2dd3): sbn4::sieve::prime_sieve_count; v4-1102a + ranks from 2^22 numbers, add inlined (the big primes' range test first), the nested sieve's tail mask",
+      "arena": false,
+      "min": 1048576,
+      "max": 17179869184,
+      "model": [
+        [
+          1024,
+          2e-06
+        ],
+        [
+          1048576,
+          0.0001
+        ],
+        [
+          1073741824,
+          0.012
+        ],
+        [
+          17179869184,
+          0.2
+        ]
+      ]
+    }
+  },
+  "modes": [
+    {
+      "mode": "fresh-w16",
+      "protocol": "fresh_operation",
+      "workers": 16,
+      "cpuset": "w16",
+      "impls": [
+        "v4.primes"
+      ]
+    },
+    {
+      "mode": "fresh-w8",
+      "protocol": "fresh_operation",
+      "workers": 8,
+      "cpuset": "w8",
+      "impls": [
+        "v4.primes"
+      ]
+    }
+  ],
+  "grid": {
+    "min": 1048576,
+    "max": 17179869184,
+    "octave_steps": 16
+  },
+  "driver_cpus_env": true
+}

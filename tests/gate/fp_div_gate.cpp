@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// fp div / inv (src/fp/kernel.hpp, contract 04 "fp", spec/entries.json fp_div / fp_inv, docs/proofs/fp-div.md, fp-inv.md):
+// fp div / inv (src/core/fp/kernel.hpp, contract 04 "fp", spec/entries.json fp_div / fp_inv, docs/proofs/fp-div.md, fp-inv.md):
 // against exact values from the reference integer kernels, |z b - a| < 2^leps |b| (a = 1 for inv), z normalized on the
 // limb grid within need, no write past need (a guard page) or below z (canaries), inputs unchanged, the same bits twice,
 // no allocation, the stack within the entry's declared bound. Every k to 64, the 1/16-octave grid to 512 and the routes'
 // edges (inv: k 3 / 4 / 17 / 18 / 256 / 257; div: k 21 / 22), every schedule (n, u) of the IFMA side for inv and every n
 // for div; every bit length of the divisor's top limb at small k (the routes branch on it), the near powers B^j (1 + t) on
 // both sides, all-ones, short and long operands, a = b q +- 1, a climb; checked builds stop a call with k > 512 (contract 03).
-#include "fp/kernel.hpp"
+#include "core/fp/kernel.hpp"
 #include "gen/entries.hpp"
 #include "support/fp_exact.hpp"
 #include "support/gate.hpp"
@@ -86,8 +86,8 @@ void one(const fx *a, const fx &b, int64_t leps, const char *what) {
     const int64_t need = inv ? sbn4::fp::inv_need(b, leps) : sbn4::fp::div_need(*a, b, leps);
     limb *z = place(out1, need), *z2 = place(out2, need);
     const vec keep_a = inv ? vec() : vec(a->d, a->d + sbn4::fp::len(a->ns)), keep_b(b.d, b.d + sbn4::fp::len(b.ns));
-    const fxr r = inv ? sbn4::fp::inv(z, b, leps) : sbn4::fp::div(z, *a, b, leps);
-    const fxr r2 = inv ? sbn4::fp::inv(z2, b, leps) : sbn4::fp::div(z2, *a, b, leps);
+    const fxr r = inv ? sbn4::core::fp::inv(z, b, leps) : sbn4::core::fp::div(z, *a, b, leps);
+    const fxr r2 = inv ? sbn4::core::fp::inv(z2, b, leps) : sbn4::core::fp::div(z2, *a, b, leps);
     const int64_t n = sbn4::fp::len(r.ns);
     const char *op = inv ? "inv" : "div";
     ++cases[!inv];
@@ -177,7 +177,7 @@ void div_near(int64_t k, unsigned reps) {
         if (da.empty()) continue;
         const int64_t ea = int64_t(R.below(40)) - 20, eb = int64_t(R.below(40)) - 20;
         const int64_t L2 = (ea - int64_t(da.size())) - (eb - int64_t(nb));
-        if (ea - eb + 1 - L2 > sbn4::fp::div_max_limbs) continue;
+        if (ea - eb + 1 - L2 > sbn4::core::fp::div_max_limbs) continue;
         const fx a{da.data(), ea, uint64_t(da.size()) | (R.below(2) ? sbn4::fp::sign_bit : 0)};
         const fx b{db.data(), eb, uint64_t(nb) | (R.below(2) ? sbn4::fp::sign_bit : 0)};
         one(&a, b, 64 * L2 + 2 + int64_t(R.below(64)), "near exact");
@@ -208,7 +208,7 @@ void climb(bool inv, int64_t k, unsigned ld, unsigned evals) {
     }
 }
 
-// Every schedule of the IFMA side: T = 64 k - 64 + ld, n = ceil((T + 1) / 52), sh = 52 n - T, u = [sh >= 4] (inv_qv.cpp,
+// Every schedule of the IFMA side: T = 64 k - 64 + ld, n = ceil((T + 1) / 52), sh = 52 n - T, u = [sh >= 4] (inv_ifma.cpp,
 // inv_sched.hpp: the chain of levels, and with it every level shape and Karatsuba entry the engine takes, is a function of
 // (n, u)); div's Karp-Markstein runs the reciprocal's chain at h = floor(n / 2) + 1 and one quotient level of its own: every
 // n once more for div.
@@ -218,7 +218,7 @@ void every_nu() {
             const int64_t T = u == 1 ? 52 * n - 4 - int64_t(R.below(49)) : 52 * n - 1 - int64_t(R.below(u == 0 ? 3 : 52));
             const int64_t k = T / 64 + 1;
             const unsigned ld = unsigned(T % 64);
-            if (k < 17 || k > sbn4::fp::div_max_limbs || (u == 2 && k < 22)) continue;
+            if (k < 17 || k > sbn4::core::fp::div_max_limbs || (u == 2 && k < 22)) continue;
             const size_t nb = size_t(k) + 1 + R.below(3);
             const vec db = digits(nb, (limb(1) << (63 - ld)) | (R() >> (ld + 1)), unsigned(R.below(6)));
             const int64_t eb = int64_t(R.below(40)) - 20;
@@ -244,15 +244,15 @@ void stack_and_allocation() {
         const int64_t li = 64 * (1 - 4 - k) + 2, ld = 64 * (9 - 4 + 1 - k) + 2;
         limb *z = out1.data();
         allocation_watch_start();
-        sbn4::fp::inv(z, b, li);
-        sbn4::fp::div(z, a, b, ld);
+        sbn4::core::fp::inv(z, b, li);
+        sbn4::core::fp::div(z, a, b, ld);
         CHECK(allocation_watch_stop() == 0);
         if (gate::asan || gate::tsan) continue;   // stack peaks: not meaningful under either sanitizer
-        const size_t bi = sbn4::spec::fp_inv.stack_const + sbn4::fp::inv_stack_bytes(k);
-        const size_t bd = sbn4::spec::fp_div.stack_const + sbn4::fp::div_stack_bytes(k);
+        const size_t bi = sbn4::spec::fp_inv.stack_const + sbn4::core::fp::inv_stack_bytes(k);
+        const size_t bd = sbn4::spec::fp_div.stack_const + sbn4::core::fp::div_stack_bytes(k);
         const size_t base = gate::on_guarded_stack(1 << 20, [] {});
-        const size_t pi = gate::on_guarded_stack(bi, [&] { sbn4::fp::inv(z, b, li); });
-        const size_t pd = gate::on_guarded_stack(bd, [&] { sbn4::fp::div(z, a, b, ld); });
+        const size_t pi = gate::on_guarded_stack(bi, [&] { sbn4::core::fp::inv(z, b, li); });
+        const size_t pd = gate::on_guarded_stack(bd, [&] { sbn4::core::fp::div(z, a, b, ld); });
         CHECK_MSG(pi - base <= bi && pd - base <= bd, "k %lld: stack inv %zu > %zu or div %zu > %zu", (long long)k, pi - base,
                   bi, pd - base, bd);
         if (k == 17 || k == 21 || k == 512)
@@ -262,8 +262,8 @@ void stack_and_allocation() {
 #if SBN4_CHECKED
     // contract 03: a call beyond the S tier (k > 512) is stopped by the precondition
     const fx b{db.data(), 0, 600}, a{da.data(), 0, 600};
-    CHECK(gate::dies([&] { sbn4::fp::inv(out1.data(), b, 64 * (1 - 513) + 2); }));
-    CHECK(gate::dies([&] { sbn4::fp::div(out1.data(), a, b, 64 * (1 - 513) + 2); }));
+    CHECK(gate::dies([&] { sbn4::core::fp::inv(out1.data(), b, 64 * (1 - 513) + 2); }));
+    CHECK(gate::dies([&] { sbn4::core::fp::div(out1.data(), a, b, 64 * (1 - 513) + 2); }));
 #endif
 }
 

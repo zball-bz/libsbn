@@ -2,14 +2,14 @@
 # Ported from libsbn v3-u52 (tools/fp_inv/ksched.py, 1a431a5; docs/design/fp-port.md): the v4 symbol names (sbn4_fp_*, sbn4_*) only.
 """The reciprocal's schedule enumeration and the Karatsuba level plan (KARA512, Claude, 2026-10-15; used by
 tools/fp_inv/kara_emit.py for tools/generate_fp_inv_engine.py). The chains as sbn4_fp_inv_qv decodes them: n <= 316
-qv_chain[n][u], n > 316 qv_top above qv_chain[t][1] (both in src/fp/x86_64/inv_sched.hpp).
+qv_chain[n][u], n > 316 qv_top above qv_chain[t][1] (both in src/core/fp/avx512/inv_sched.hpp).
 plan(h, NV, padmax) is the runtime plan of the engine's Karatsuba path (MODEL.md section 2): V = ceil(NV/2), V' = NV - V,
 C = 8 V, P pairs of 2C rows aligned at the top row i = h, then either Lr plain rows at the bottom or one more pair padded
 with pad <= padmax zero rows below X_h[0]."""
 import re
 from pathlib import Path
 
-SCHED = Path(__file__).resolve().parents[2] / 'src/fp/x86_64/inv_sched.hpp'
+SCHED = Path(__file__).resolve().parents[2] / 'src/core/fp/avx512/inv_sched.hpp'
 
 
 def read_chain(path=SCHED):

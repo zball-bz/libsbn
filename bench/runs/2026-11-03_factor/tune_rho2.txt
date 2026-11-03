@@ -1,0 +1,13 @@
+clang++ -O2 -g -Wall -Wextra -Werror -Isrc -ffunction-sections -march=x86-64-v4 -madx -mavx512ifma -mavx512vbmi -mavx512vbmi2 -mavx512vpopcntdq -mpclmul -mvpclmulqdq -mtune=znver5 -std=c++20 -fno-exceptions -fno-rtti -MD -MF /home/dev/bigint/libsbn_v4/build/native/obj/src/nt/factor_word.cpp.o.d -c src/nt/factor_word.cpp -o /home/dev/bigint/libsbn_v4/build/native/obj/src/nt/factor_word.cpp.o
+archive build/native/libsbn4.a sha256 a839c4248aefc75b
+bits  rho_us  ecm_us
+  20    0.08    0.08
+  24    0.73    0.99
+  28    1.20    1.07
+  32    1.98    1.26
+  36    3.11    1.61
+  40    5.37    1.98
+  44    9.91    2.63
+  48   18.82    3.40
+  52   36.60    5.05
+  56   71.42   12.41

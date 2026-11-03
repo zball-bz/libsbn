@@ -2,20 +2,21 @@
 // NTT48 query, prepare and execute over the prime-count instances.
 //
 // Rule (contract 05): inside the measured range of an+bn (2^15 .. 2^24), the threshold table
-// measured on bh (src/gen/ntt48_rule.hpp: the fastest of primes 4..10 x Flat/Bailey per 1/16
+// measured on bh (src/gen/znver5/ntt48_rule.hpp: the fastest of primes 4..10 x Flat/Bailey per 1/16
 // octave) names the first candidate. The others (primes 4..8) follow by transform volume, primes
 // times live slots, an analytic score with ties to fewer primes; outside the measured range that
 // ranking alone decides. Each candidate's geometry comes from the v3 rules (widest legal trunk;
 // Flat up to 2^19 limbs per operand, Bailey above, unless the table names the layout). Budget
 // ladder (contract 02): the ranked candidates in order, the first whose quote fits the memory
 // limit; none fits: insufficient with the smallest quote of them. With a thread limit of 2 or more
-// the team rule (src/gen/ntt48_team_rule.hpp: the fastest of Bailey and Flat by whole primes, primes
+// the team rule (src/gen/znver5/ntt48_team_rule.hpp: the fastest of Bailey and Flat by whole primes, primes
 // 5..10 on 2..32 ranks, and the serial tier, per thread class and 1/16 octave) names the first
 // candidate instead; when it names the serial tier the whole ladder is the one-thread one.
 #include "plan/ntt48.hpp"
-#include "gen/ntt48_rule.hpp"
-#include "gen/ntt48_team_rule.hpp"
-#include "plan/ntt48/instances.hpp"
+#include "gen/znver5/ntt48_rule.hpp"
+#include "gen/znver5/ntt48_loaded_rule.hpp"
+#include "gen/znver5/ntt48_team_rule.hpp"
+#include "core/ntt48/instances.hpp"
 #include <algorithm>
 
 namespace sbn4::plan {
@@ -260,6 +261,23 @@ status ntt48_query_mac_ring(size_t an, size_t bn, size_t min_ring, unsigned np, 
     return s;
 }
 
+bool ntt48_loaded_candidate(uint64_t total, unsigned threads, unsigned &np, bool &flat, unsigned &width) noexcept {
+    unsigned c = 0;
+    while (c + 1 < gen::ntt48_loaded_classes && threads >= gen::ntt48_loaded_class_threads[c + 1]) ++c;
+    unsigned lo = gen::ntt48_loaded_start[c], hi = gen::ntt48_loaded_start[c + 1];
+    if (lo == hi || total < gen::ntt48_loaded_rule[lo].first_total) return false;
+    --hi;
+    while (lo < hi) {   // the last run starting at or below total (past the measured totals the last run holds)
+        const unsigned mid = (lo + hi + 1) / 2;
+        if (gen::ntt48_loaded_rule[mid].first_total <= total) lo = mid;
+        else hi = mid - 1;
+    }
+    const auto &r = gen::ntt48_loaded_rule[lo];
+    if (!r.np) return false;
+    np = r.np, flat = r.flat, width = r.width;
+    return true;
+}
+
 uint64_t ntt48_team_handover(unsigned threads, bool square) noexcept {
     if (threads < 2) return UINT64_MAX;
     unsigned c = 0;
@@ -282,19 +300,23 @@ uint64_t ntt48_spectrum_bytes(const ntt48_plan &p) noexcept { return of(p.np).mi
 
 void ntt48_forward(const ntt48_plan &p, const void *tables, void *storage, const core::limb *b, void *work,
                    team_view team) noexcept {
+    SBN4_REQUIRE(!p.rows_stored || (!p.middle && !p.flat), "ntt48 stored rows: a linear Bailey product");
     of(p.np).middle_forward(p, tables, &storage, &b, 1, work, team);
 }
 
 void ntt48_forward_n(const ntt48_plan &p, const void *tables, void *const *storage, const core::limb *const *b,
                      unsigned count, void *work, team_view team) noexcept {
     SBN4_REQUIRE(count >= 1 && count <= ntt48_forward_max, "ntt48_forward_n: 1 .. ntt48_forward_max sides");
+    SBN4_REQUIRE(!p.rows_stored || (!p.middle && !p.flat), "ntt48 stored rows: a linear Bailey product");
     of(p.np).middle_forward(p, tables, storage, b, count, work, team);
 }
 
 void ntt48_apply(const ntt48_plan &p, const void *tables, core::limb *r, const core::limb *a, const void *storage,
                  void *work, team_view team) noexcept {
-    SBN4_REQUIRE(p.middle || ((uintptr_t(r) & 63) == 0 && ntt48_spectrum_bytes(p)),
-                 "ntt48 stored spectrum: a middle plan, or a linear Flat product into 64-byte aligned r");
+    SBN4_REQUIRE(p.middle || (ntt48_spectrum_bytes(p) && (!p.flat || (uintptr_t(r) & 63) == 0)),
+                 "ntt48 stored spectrum: a middle plan, a linear Bailey product, or a linear Flat product into 64-byte "
+                 "aligned r");
+    SBN4_REQUIRE(!p.rows_stored || (!p.middle && !p.flat), "ntt48 stored rows: a linear Bailey product");
     of(p.np).execute(p, tables, r, a, nullptr, work, team, storage);
 }
 

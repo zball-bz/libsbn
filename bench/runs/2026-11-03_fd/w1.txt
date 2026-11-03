@@ -1,0 +1,51 @@
+clock pin 4.55 GHz on cpus 3,19
+v4 w1 pi 3e+07 digits: series 1.268 s (16 blocks, 2115411 terms, frame 0.19 GB) window 3203.661685 3204.930092 (from main 0.015 1.283)
+# exit 0, 1.3 s wall, cooled 0.0 s, busiest outside the set: cpu0 5%, cpu4 2%, cpu5 2%, cpu6 2%
+v4 w1 pi 3e+07 digits: series 1.226 s (16 blocks, 2115411 terms, frame 0.19 GB) window 3205.704758 3206.930683 (from main 0.015 1.241)
+# exit 0, 1.2 s wall, cooled 0.8 s, busiest outside the set: cpu7 3%, cpu6 2%, cpu5 2%, cpu0 1%
+v4 w1 pi 3e+07 digits: series 1.223 s (16 blocks, 2115411 terms, frame 0.19 GB) window 3208.204898 3209.428292 (from main 0.015 1.238)
+# exit 0, 1.2 s wall, cooled 1.3 s, busiest outside the set: cpu6 4%, cpu7 2%, cpu0 2%, cpu18 2%
+v4 w1 pi 3e+07 digits: series 1.267 s (16 blocks, 2115411 terms, frame 0.19 GB) window 3210.700689 3211.967641 (from main 0.015 1.282)
+# exit 0, 1.3 s wall, cooled 1.3 s, busiest outside the set: cpu5 3%, cpu0 3%, cpu6 2%, cpu18 2%
+v4 w1 pi 3e+07 digits: series 1.240 s (16 blocks, 2115411 terms, frame 0.19 GB) window 3213.240791 3214.480388 (from main 0.015 1.254)
+# exit 0, 1.3 s wall, cooled 1.3 s, busiest outside the set: cpu5 4%, cpu6 3%, cpu2 2%, cpu7 2%
+v4 w1 log2 3e+07 digits: series 2.618 s (30 blocks, 8357184 terms, frame 0.19 GB) window 3215.754330 3218.372680 (from main 0.016 2.634)
+# exit 0, 2.6 s wall, cooled 1.3 s, busiest outside the set: cpu0 3%, cpu7 3%, cpu5 3%, cpu6 2%
+v4 w1 log2 3e+07 digits: series 2.531 s (30 blocks, 8357184 terms, frame 0.19 GB) window 3219.896817 3222.427984 (from main 0.016 2.547)
+# exit 0, 2.6 s wall, cooled 1.5 s, busiest outside the set: cpu6 2%, cpu5 2%, cpu2 1%, cpu20 1%
+v4 w1 log2 3e+07 digits: series 2.528 s (30 blocks, 8357184 terms, frame 0.19 GB) window 3223.954473 3226.482114 (from main 0.016 2.544)
+# exit 0, 2.6 s wall, cooled 1.5 s, busiest outside the set: cpu0 5%, cpu23 3%, cpu5 2%, cpu2 2%
+v4 w1 log2 3e+07 digits: series 2.615 s (30 blocks, 8357184 terms, frame 0.19 GB) window 3228.006460 3230.621320 (from main 0.016 2.631)
+# exit 0, 2.6 s wall, cooled 1.5 s, busiest outside the set: cpu0 5%, cpu5 3%, cpu7 2%, cpu20 2%
+v4 w1 log2 3e+07 digits: series 2.551 s (30 blocks, 8357184 terms, frame 0.19 GB) window 3232.145379 3234.696090 (from main 0.016 2.567)
+# exit 0, 2.6 s wall, cooled 1.5 s, busiest outside the set: cpu23 3%, cpu0 3%, cpu4 2%, cpu5 2%
+v4 w1 zeta3 3e+07 digits: series 4.994 s (53 blocks, 2530410 terms, frame 0.20 GB) window 3236.230051 3241.223945 (from main 0.026 5.019)
+# exit 0, 5.0 s wall, cooled 1.5 s, busiest outside the set: cpu0 4%, cpu6 3%, cpu5 2%, cpu4 1%
+v4 w1 zeta3 3e+07 digits: series 4.638 s (53 blocks, 2530410 terms, frame 0.20 GB) window 3242.758387 3247.396533 (from main 0.025 4.664)
+# exit 0, 4.7 s wall, cooled 1.5 s, busiest outside the set: cpu5 3%, cpu4 3%, cpu0 2%, cpu6 2%
+v4 w1 zeta3 3e+07 digits: series 4.657 s (53 blocks, 2530410 terms, frame 0.20 GB) window 3249.181057 3253.837769 (from main 0.026 4.682)
+# exit 0, 4.7 s wall, cooled 1.8 s, busiest outside the set: cpu0 5%, cpu2 4%, cpu5 3%, cpu11 3%
+v4 w1 zeta3 3e+07 digits: series 5.034 s (53 blocks, 2530410 terms, frame 0.20 GB) window 3255.622339 3260.656101 (from main 0.026 5.059)
+# exit 0, 5.1 s wall, cooled 1.8 s, busiest outside the set: cpu6 5%, cpu0 5%, cpu5 4%, cpu28 3%
+v4 w1 zeta3 3e+07 digits: series 4.687 s (53 blocks, 2530410 terms, frame 0.20 GB) window 3262.442136 3267.129045 (from main 0.025 4.712)
+# exit 0, 4.7 s wall, cooled 1.8 s, busiest outside the set: cpu0 11%, cpu5 2%, cpu21 2%, cpu23 2%
+v4 w1 catalan 3e+07 digits: series 8.142 s (84 blocks, 13270417 terms, frame 0.20 GB) window 3268.907906 3277.049538 (from main 0.020 8.162)
+# exit 0, 8.2 s wall, cooled 1.8 s, busiest outside the set: cpu0 5%, cpu21 3%, cpu5 2%, cpu7 1%
+v4 w1 catalan 3e+07 digits: series 7.833 s (84 blocks, 13270417 terms, frame 0.20 GB) window 3278.829202 3286.662191 (from main 0.020 7.853)
+# exit 0, 7.9 s wall, cooled 1.8 s, busiest outside the set: cpu0 3%, cpu5 2%, cpu21 2%, cpu7 1%
+v4 w1 catalan 3e+07 digits: series 7.828 s (84 blocks, 13270417 terms, frame 0.20 GB) window 3288.442468 3296.270631 (from main 0.020 7.849)
+# exit 0, 7.9 s wall, cooled 1.8 s, busiest outside the set: cpu0 2%, cpu7 2%, cpu5 2%, cpu21 2%
+v4 w1 catalan 3e+07 digits: series 8.145 s (84 blocks, 13270417 terms, frame 0.20 GB) window 3298.049930 3306.194601 (from main 0.020 8.165)
+# exit 0, 8.2 s wall, cooled 1.8 s, busiest outside the set: cpu0 3%, cpu5 2%, cpu21 1%, cpu6 1%
+v4 w1 catalan 3e+07 digits: series 7.881 s (84 blocks, 13270417 terms, frame 0.20 GB) window 3307.974085 3315.854844 (from main 0.020 7.901)
+# exit 0, 7.9 s wall, cooled 1.8 s, busiest outside the set: cpu18 2%, cpu5 2%, cpu6 2%, cpu4 1%
+v4 w1 e 3e+07 digits: series 0.342 s (8 blocks, 4802193 terms, frame 0.17 GB) window 3317.627011 3317.969383 (from main 0.013 0.355)
+# exit 0, 0.4 s wall, cooled 1.8 s, busiest outside the set: cpu14 8%, cpu5 5%, cpu0 3%, cpu4 3%
+v4 w1 e 3e+07 digits: series 0.344 s (8 blocks, 4802193 terms, frame 0.17 GB) window 3318.489938 3318.833442 (from main 0.013 0.356)
+# exit 0, 0.4 s wall, cooled 0.5 s, busiest outside the set: cpu5 6%, cpu6 3%, cpu7 3%, cpu19 3%
+v4 w1 e 3e+07 digits: series 0.342 s (8 blocks, 4802193 terms, frame 0.17 GB) window 3319.603767 3319.946032 (from main 0.013 0.355)
+# exit 0, 0.4 s wall, cooled 0.8 s, busiest outside the set: cpu6 5%, cpu5 3%, cpu16 3%, cpu17 3%
+v4 w1 e 3e+07 digits: series 0.343 s (8 blocks, 4802193 terms, frame 0.17 GB) window 3320.715107 3321.057616 (from main 0.013 0.355)
+# exit 0, 0.4 s wall, cooled 0.8 s, busiest outside the set: cpu14 14%, cpu5 5%, cpu11 5%, cpu21 5%
+v4 w1 e 3e+07 digits: series 0.342 s (8 blocks, 4802193 terms, frame 0.17 GB) window 3321.829358 3322.171801 (from main 0.012 0.355)
+# exit 0, 0.4 s wall, cooled 0.8 s, busiest outside the set: cpu5 5%, cpu0 3%, cpu4 3%, cpu6 3%

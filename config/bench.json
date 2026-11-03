@@ -84,6 +84,53 @@
    ],
    "wrap_allocations": true,
    "layouts": 8
+  },
+  {
+   "name": "perf_primes_v4",
+   "group": "native",
+   "sources": [
+    "bench/perf/harness.cpp",
+    "bench/ops/primes.cpp",
+    "tests/support/allocation_watch.cpp"
+   ],
+   "wrap_allocations": true,
+   "layouts": 8,
+   "link_flags": [
+    "-l:libprimesieve.so.12"
+   ]
+  },
+  {
+   "name": "perf_polysieve_v4",
+   "group": "native",
+   "sources": [
+    "bench/perf/harness.cpp",
+    "bench/ops/polysieve.cpp",
+    "tests/support/allocation_watch.cpp"
+   ],
+   "wrap_allocations": true,
+   "layouts": 8
+  },
+  {
+   "name": "perf_factor_v4",
+   "group": "native",
+   "sources": [
+    "bench/perf/harness.cpp",
+    "bench/ops/factor.cpp", {"path": "bench/ops/factor_comp.cpp", "includes": ["build/ext/hurchalla-factoring/include", "build/ext/hurchalla-modular_arithmetic/modular_arithmetic/include", "build/ext/hurchalla-modular_arithmetic/montgomery_arithmetic/include", "build/ext/hurchalla-util/include", "/home/dev/bigint/libsbn_v3/experiments/.work/flint37_gmpzen3_2026-10-07/install/include", "/home/dev/bigint/libsbn_v3/experiments/.work/gmp630_zen3_2026-10-07/install/include"]},
+    "tests/support/allocation_watch.cpp"
+   ],
+   "wrap_allocations": true,
+   "layouts": 8
+  , "link_archives": ["/home/dev/bigint/libsbn_v3/experiments/.work/flint37_gmpzen3_2026-10-07/install/lib/libflint.a", "/usr/lib/x86_64-linux-gnu/libmpfr.a", "/home/dev/bigint/libsbn_v3/experiments/.work/gmp630_zen3_2026-10-07/install/lib/libgmp.a"]},
+  {
+   "name": "perf_constants_v4",
+   "group": "native",
+   "sources": [
+    "bench/perf/harness.cpp",
+    "bench/ops/constants.cpp",
+    "tests/support/allocation_watch.cpp"
+   ],
+   "wrap_allocations": true,
+   "layouts": 8
   }
  ],
  "ndjson": [

@@ -8,7 +8,7 @@
 // apply_bytes ending at a PROT_NONE page, the frame rewound, nothing allocated, the stored spectrum unchanged. On the
 // shapes a team of 4 (or 2) splits, the plans on the team's width too (its forward, applications and folds there).
 #include "api/mul.hpp"
-#include "gen/pq16_envelope.hpp"
+#include "gen/znver5/pq16_envelope.hpp"
 #include "plan/spectrum.hpp"
 #include "region/region.hpp"
 #include "support/gate.hpp"

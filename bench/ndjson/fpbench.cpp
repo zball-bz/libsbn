@@ -21,7 +21,7 @@
 //          bit, on the pools: the port's receipt); env OPS, MODES (hot,cold), BEST (3), WARM (1), TMIN (50000), ROUNDS (2),
 //          BH_SEED (the shuffle; unset: off).
 #include "api/fp.hpp"
-#include "fp/kernel.hpp"
+#include "core/fp/kernel.hpp"
 #include "region/region.hpp"
 #if FPB_COMP
 #include "fpcomp.h"

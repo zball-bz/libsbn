@@ -8,7 +8,7 @@
 // execution recomputes every decision by the same rules and never fails.
 #pragma once
 #include "core/radix/leaf.hpp"
-#include "plan/exec.hpp"
+#include "team/exec.hpp"
 #include "plan/mul.hpp"
 #include "plan/radix_format.hpp"
 #include "plan/tuning.hpp"

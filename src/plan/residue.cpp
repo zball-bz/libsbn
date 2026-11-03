@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // An estimate's verdict and residue (plan/residue.hpp; moved from plan/div.cpp, 2026-10-29).
 #include "plan/residue.hpp"
-#include "core/pq16.hpp"
+#include "core/pq16/pq16.hpp"
 #include "plan/fold.hpp"
 #include <algorithm>
 #include <cstring>

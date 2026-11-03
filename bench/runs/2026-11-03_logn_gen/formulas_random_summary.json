@@ -1,0 +1,32 @@
+{
+ "command": "pformula random 2000 7 (build/native/libsbn4.a of the commit, CPU 3)",
+ "n": 2000,
+ "primary_series": {
+  "mean": 7.862,
+  "max": 14,
+  "histogram": {
+   "5": 1,
+   "6": 68,
+   "7": 696,
+   "8": 863,
+   "9": 242,
+   "10": 87,
+   "11": 33,
+   "12": 6,
+   "13": 3,
+   "14": 1
+  }
+ },
+ "primary_cost": {
+  "mean": 19.218,
+  "max": 29.173
+ },
+ "secondary_missing": 0,
+ "query_us": {
+  "median": 653,
+  "p99": 2735,
+  "max": 4053
+ },
+ "max_d": 9,
+ "max_abs_a": 19973
+}

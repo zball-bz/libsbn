@@ -1,0 +1,34 @@
+log(3) machin-primary: machin-primary | terms:  Exception Encountered: InvalidParametersException
+log(3) machin-secondary: machin-secondary | terms:  Exception Encountered: InvalidParametersException
+log(5) machin-primary: machin-primary | terms:  Exception Encountered: InvalidParametersException
+log(5) machin-secondary: machin-secondary | terms:  Exception Encountered: InvalidParametersException
+log(7) machin-primary: Primary Machin-like Formula (4 terms) | terms: 2117 1916 1381 1289  
+log(7) machin-secondary: Primary Machin-like Formula (4 terms) | terms: 2117 1916 1381 1289  
+log(10) machin-primary: machin-primary | terms:  Exception Encountered: InvalidParametersException
+log(10) machin-secondary: machin-secondary | terms:  Exception Encountered: InvalidParametersException
+log(11) machin-primary: Primary Machin-like Formula (4 terms) | terms: 2802 1892 1761 1184  
+log(11) machin-secondary: Primary Machin-like Formula (4 terms) | terms: 2802 1892 1761 1184  
+log(13) machin-primary: Primary Machin-like Formula (5 terms) | terms: 2117 1916 1381 1299 1289  
+log(13) machin-secondary: Primary Machin-like Formula (5 terms) | terms: 2117 1916 1381 1299 1289  
+log(17) machin-primary: Primary Machin-like Formula (5 terms) | terms: 2117 1916 1381 1289 1250  
+log(17) machin-secondary: Primary Machin-like Formula (5 terms) | terms: 2117 1916 1381 1289 1250  
+log(97) machin-primary: Primary Machin-like Formula (5 terms) | terms: 2117 1916 1381 1289 1189  
+log(97) machin-secondary: Primary Machin-like Formula (5 terms) | terms: 2117 1916 1381 1289 1189  
+log(101) machin-primary: Primary Machin-like Formula (5 terms) | terms: 2117 1916 1691 1381 1289  
+log(101) machin-secondary: Primary Machin-like Formula (5 terms) | terms: 2117 1916 1691 1381 1289  
+log(1009) machin-primary: Primary Machin-like Formula (5 terms) | terms: 2117 1916 1538 1381 1289  
+log(1009) machin-secondary: Primary Machin-like Formula (5 terms) | terms: 2117 1916 1538 1381 1289  
+log(65537) machin-primary: Primary Machin-like Formula (4 terms) | terms: 3589 1381 1289 993  
+log(65537) machin-secondary: Primary Machin-like Formula (4 terms) | terms: 3589 1381 1289 993  
+log(1000003) machin-primary: Primary Machin-like Formula (6 terms) | terms: 2117 1916 1381 1289 892 807  
+log(1000003) machin-secondary: Primary Machin-like Formula (6 terms) | terms: 2117 1916 1381 1289 892 807  
+log(999999937) machin-primary: Primary Machin-like Formula (8 terms) | terms: 2117 1916 1381 1289 688 636 592 566  
+log(999999937) machin-secondary: Primary Machin-like Formula (8 terms) | terms: 2117 1916 1381 1289 688 636 592 566  
+log(2147483647) machin-primary: Primary Machin-like Formula (4 terms) | terms: 3589 1381 1289 529  
+log(2147483647) machin-secondary: Primary Machin-like Formula (4 terms) | terms: 3589 1381 1289 529  
+log(4294967291) machin-primary:  | terms:  Exception Encountered: InvalidParametersException
+log(4294967291) machin-secondary:  | terms:  Exception Encountered: InvalidParametersException
+log(4292870399) machin-primary:  | terms:  Exception Encountered: InvalidParametersException
+log(4292870399) machin-secondary:  | terms:  Exception Encountered: InvalidParametersException
+log(3000000019) machin-primary:  | terms:  Exception Encountered: InvalidParametersException
+log(3000000019) machin-secondary:  | terms:  Exception Encountered: InvalidParametersException

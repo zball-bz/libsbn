@@ -36,6 +36,7 @@ see https://www.gnu.org/licenses/.  */
 // through libsbn v3 (src/kernels/x86v4ifma/gcd_odd_reduce.hpp). Its four independent equal-length chunks and their
 // recombination by powers of B are libsbn's (v3): one chain is a serial multiply chain of about 8 cycles per limb.
 #pragma once
+#include "common/machine.hpp"
 #include <cstddef>
 #include <cstdint>
 
@@ -50,9 +51,9 @@ inline uint64_t odd_step(uint64_t x, uint64_t c, uint64_t d, uint64_t inverse) n
 
 // x mod d for x < d B (the hardware quotient fits one word).
 inline uint64_t reduce_product(unsigned __int128 x, uint64_t d) noexcept {
-    uint64_t lo = uint64_t(x), hi = uint64_t(x >> 64);
-    __asm__("divq %2" : "+a"(lo), "+d"(hi) : "r"(d) : "cc");
-    return hi;
+    uint64_t r;
+    machine::div_2by1(uint64_t(x >> 64), uint64_t(x), d, r);
+    return r;
 }
 
 // B^exponent mod d.

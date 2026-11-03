@@ -1,7 +1,7 @@
 # fp div（和倒数的标量基 inv_base）：误差界
 
 内核：`src/fp/x86_64/div.S`（`tools/generate_fp_div.py`）、`src/fp/x86_64/div_km.cpp`（k ≥ 22），从 libsbn v3-u52 移植
-（`docs/design/fp-port.md`，机器码只改了符号名：同样的输入给出同样的位，见 §6）；契约：`src/fp/kernel.hpp`、契约 04。
+（`docs/design/fp-port.md`，机器码只改了符号名：同样的输入给出同样的位，见 §6）；契约：`src/core/fp/kernel.hpp`、契约 04。
 倒数的入口 `sbn4_fp_inv`（`docs/proofs/fp-inv.md`）把 k ≤ 3、k = 4 且 ld > 60 交给这里的 `sbn4_fp_inv_base`（§4）。
 
 ## 记号
@@ -71,7 +71,7 @@ z − a/b ∈ (−1 − 19/B, 3 + 2k/B²)：|误差| < 4 单位。X < Y 时 z �
 
 ## 2. k = 22..512：Karp-Markstein（`div_km.cpp`）
 
-（推导在 `src/fp/x86_64/div_km.cpp` 的文件头，这里是它的结构和结论。）y = |b| 2^ld / B^eb ∈ [1/2, 1)，
+（推导在 `src/core/fp/avx512/div_km.cpp` 的文件头，这里是它的结构和结论。）y = |b| 2^ld / B^eb ∈ [1/2, 1)，
 α = |a| / B^ea ∈ [B^−1, 1)，T = 64k − 64 + ld：v = |a/b| B^−L2 = α 2^T / y，契约是 |z − v| < 4。
 n = ⌈(T + 1) / 52⌉ 个分数数字，sh = 52n − T ∈ [1, 52]；D = ⌊y β^(n+1)⌋（取自 b 的整个数组），Y = D / β^(n+1)，
 y − β^(−n−1) < Y ≤ y；A = α 的数字到 β^−(n+9)。
@@ -106,7 +106,7 @@ k = 1 一次 divq ⟨2^ld, 0⟩；k = 2 用两 limb 的逆 v = invert_pi1(Y)、r
 
 ## 5. 栈
 
-所有帧都是固定的（没有 alloca）。k ≤ 21：div.S 的帧（1,560 B 加压栈），门禁量 1,616 B；k ≥ 22：`sbn4_fp_div_km` 的
+所有帧都是固定的（没有 alloca）。k ≤ 21：div_entry.S 的帧（1,560 B 加压栈），门禁量 1,616 B；k ≥ 22：`sbn4_fp_div_km` 的
 帧 63,168 B 加倒数链的帧（Karatsuba 路径 21,056 B）和对齐，门禁量 86,464 B。声明（`spec/entries.json` fp_div：常数
 256 加 `div_stack_bytes(k)`）：k ≤ 21 是 1,792 B，k ≥ 22 是 87,296 B。
 

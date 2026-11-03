@@ -1,0 +1,76 @@
+--- src/series/engine.cpp
++++ engine_probe.cpp
+@@ -13,7 +13,15 @@
+ #include <cmath>
+ #include <cstring>
+ 
++#include <atomic>
++#include <sys/mman.h>
++#include "plan/ntt48.hpp"
++#include <ctime>
+ namespace sbn4::series {
++std::atomic<uint64_t> probe_merge_ns[17], probe_serial_ns[17], probe_serial_max[17], probe_fork_ns[17], probe_merge_cnt[17];
++uint64_t probe_lo = 0, probe_bailey = UINT64_MAX;   // W1 products from probe_lo total by NTT48 (Bailey from probe_bailey)
++std::atomic<uint64_t> probe_forced{0};
++static uint64_t probe_now() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return uint64_t(t.tv_sec) * 1000000000ull + uint64_t(t.tv_nsec); }
+ namespace {
+ 
+ using u128 = unsigned __int128;
+@@ -427,7 +435,28 @@
+         return;
+     }
+     SBN4_INVARIANT(x.n <= s.an && y.n <= s.bn && x.n + y.n <= dst_room, "series: a product within its slot and room");
+-    if (x.n <= 8 && y.n <= 8) plan::mul_by_rule(*c.e, dst.p, x.p, x.n, y.p, y.n, false, c.rule);   // inline, no frame
++    if (probe_lo && c.width == 1 && x.n + y.n >= probe_lo && x.n > 8 && y.n > 8) {
++        thread_local uint8_t *buf = nullptr;
++        thread_local size_t cap = 0;
++        plan::ntt48_plan p;
++        SBN4_INVARIANT(plan::ntt48_query(x.n, y.n, false, plan::ntt48_limits{}, p).ok(), "probe: ntt48");
++        if (x.n + y.n >= probe_bailey && p.flat) {
++            plan::ntt48_plan q;
++            if (plan::ntt48_query_candidate(x.n, y.n, false, p.np, false, q).ok()) p = q;
++        }
++        const size_t need = plan::ntt48_frame_takes(p) + 4096;
++        if (cap < need) {
++            if (buf) munmap(buf, cap);
++            cap = need + need / 4;
++            buf = static_cast<uint8_t *>(mmap(nullptr, cap, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
++            madvise(buf, cap, MADV_HUGEPAGE);
++        }
++        frame f(buf, cap);
++        const void *tab = plan::ntt48_prepare(p, f);
++        void *work = f.take(p.work_bytes, p.work_alignment);
++        plan::ntt48_execute(p, tab, dst.p, x.p, y.p, work);
++        ++probe_forced;
++    } else if (x.n <= 8 && y.n <= 8) plan::mul_by_rule(*c.e, dst.p, x.p, x.n, y.p, y.n, false, c.rule);   // inline, no frame
+     else if (dst_room >= padded || plan::slot_runs_as_is(*c.e, x.n, y.n, s, c.rule))
+         plan::slot_product_in_rooms(*c.e, dst.p, x.p, x.n, y.p, y.n, s, c.rule);
+     else {
+@@ -1332,7 +1361,12 @@
+ // (exec_fork; each part's frame its account, into the plan by the account), then the merge on the whole of it.
+ void top(ctx &c, fork_plan &fp, int idx, node_value &out) noexcept {
+     const fork_node &N = fp.n[idx];
+-    if (!N.fork) return serial_root(c, N.a, N.b, N.need, out);
++    if (!N.fork) {
++        const uint64_t t0 = probe_now();
++        serial_root(c, N.a, N.b, N.need, out);
++        if (c.e) { const uint64_t d = probe_now() - t0; probe_serial_ns[c.width] += d; uint64_t m = probe_serial_max[c.width]; while (d > m && !probe_serial_max[c.width].compare_exchange_weak(m, d)) {} }
++        return;
++    }
+     const uint64_t a = N.a, m = N.mid, b = N.b;
+     const unsigned need = N.need, w0 = N.w0, w1 = c.width - w0;
+     const unsigned nl = child_need(c.prog, need, false), nr = child_need(c.prog, need, true);
+@@ -1359,9 +1393,13 @@
+         c.stack = std::max({c.stack, c0.stack, c1.stack, part_stack});
+     } else {
+         fork_job j{&c, &fp, {N.child[0], N.child[1]}, {&L, &R}};
++        const uint64_t t0 = probe_now();
+         exec_fork(*c.e, w0, N.bytes[0], N.bytes[1], fork_part, &j);
++        probe_fork_ns[c.width] += probe_now() - t0;
+     }
++    const uint64_t t1 = probe_now();
+     merge(c, L, R, a, m, b, need, out, orr, slots_of(c, lr, rr), true);
++    if (c.e) probe_merge_ns[c.width] += probe_now() - t1, probe_merge_cnt[c.width] += 1;
+     c.restore(mk);
+ }
+ 

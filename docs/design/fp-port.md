@@ -1,5 +1,7 @@
 # fp 内核的移植（v3-u52 → v4）
 
+（2026-11-03 起 v4 的 fp 文件按 `docs/design/layout.md` 4.2 换了位置和名字，对照在 `tools/layout_map.json`；本文记的是移植时的名字。）
+
 主人（2026-10-25）："please go with v3-u52's fp kernels; I think the interface should match as we designed v4 fp interface
 upon v3-u52"。顺序（主人 2026-10-25）：mulmid（已合并）→ fp → 建在 fp 上的整数 div、sqrt。
 

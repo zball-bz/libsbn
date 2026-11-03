@@ -4,17 +4,17 @@
 // sqr) of intervals of totals, each with one choice (u52, a PQ16 shape, NTT48); a shorter side
 // up to a bound, itself a table over the longer side, goes back to the small dispatch. The
 // tables come from measurement on the machine (plan/tune.hpp), never from a fitted cost model.
-// The library carries a default (src/gen/tuning_default.hpp, measured on the reference
+// The library carries a default (src/gen/znver5/tuning_default.hpp, measured on the reference
 // machine); a blob made by the tuner on another machine replaces it at run time without a
 // rebuild (tuning_install, tuning_load). A blob is checked before use: it can change which
 // correct kernel runs, never a result.
 #pragma once
 #include "common/frame.hpp"
 #include "common/status.hpp"
-#include "core/pq16.hpp"
+#include "core/pq16/pq16.hpp"
 #include <cstddef>
 #include <cstdint>
-#include <immintrin.h>
+#include "plan/backend.hpp"
 
 namespace sbn4::plan {
 
@@ -66,9 +66,7 @@ template <class T> inline const T &query(const key_table<uint32_t, T> &t, uint64
 
 template <class T> inline const T &query(const key_table<uint64_t, T> &t, uint64_t k) noexcept {
     const unsigned p = t.prefix[key_index(t.offset, t.len, k)];
-    const __m512i keys = _mm512_loadu_si512(t.key + p);
-    const unsigned n = unsigned(__builtin_popcount(_mm512_cmplt_epu64_mask(keys, _mm512_set1_epi64(int64_t(k)))));
-    return t.data[p + n];
+    return t.data[p + kernel::count_below8(t.key + p, k)];
 }
 
 // The reference: the first interval whose bound reaches k (gates).
@@ -350,7 +348,7 @@ inline const unbal_table &tune_unbal_table(const tuning &t, unsigned width) noex
     return i >= 0 && t.unbal_w[i].row.count ? t.unbal_w[i] : t.unbal;
 }
 
-// The library's default tables: the reference machine's measurement (src/gen/tuning_default.hpp). Inline: sbn4::mul
+// The library's default tables: the reference machine's measurement (src/gen/znver5/tuning_default.hpp). Inline: sbn4::mul
 // takes it as a default argument, and a call per product cost the 1-8 limb products a few per cent.
 namespace detail {
 extern const tuning default_tables;

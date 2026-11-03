@@ -14,7 +14,7 @@ out the details, but you can reference y-cruncher for this." 计划的第 5 步�
 - **v3**：PQ16 有 `forward_spectrum` / `apply_spectrum`（缓存的谱当保留的操作数）、环的缓存谱、低位前缀和尾部窗口
   （`libsbn_v3/src/instances/x86v4ifma/pq16.cpp`），NTT48 有拆开的 Flat 辅助函数和 MAC2；公开接口是一整套请求 / 描述符
   （`sbn3/product.h`：MUL/SQR/TMP/MAC2/LOW/HIGH、谱描述符、代、印章、绑定）。v4 移植时把这些都去掉了
-  （`core/pq16.cpp`："no cached spectrum, no prefix or tail mode"；`plan/ntt48/instance.hpp`），v3 的问题之一正是接口太重。
+  （`core/pq16/avx512/pq16.cpp`："no cached spectrum, no prefix or tail mode"；`core/ntt48/avx512/instance.hpp`），v3 的问题之一正是接口太重。
 - **v4 的现状**（2026-10-26 读码）：PQ16 三条路径（`pq16_mul_core` + `pq16_conv_emit`、`ct_multiply`、`vx_multiply`，以及它们的环
   `cyclic_multiply`）都是"b 的正变换 → a 的正变换 → 点乘（吃掉 a、保留 b，融合在逆变换的叶子里）→ 逆变换 → emit"；正变换只依赖
   形状和操作数，线性积和环积用同一个正变换。NTT48 的正变换依赖整个计划（T、np、长度、折进一侧的比例），Flat 每个素数在 cache 里
@@ -25,7 +25,7 @@ out the details, but you can reference y-cruncher for this." 计划的第 5 步�
 只做 y-cruncher 意义上最小的那一种：**一个操作数存成谱，另一个操作数每次新算**（v3 的 apply_spectrum），线性积或环积，
 emit 整个结果或者一个窗口。不做谱上的累加（PQ16 的点乘融合在逆变换里、包络没量过；NTT48 要另算 CRT 容量），不做三元乘积。
 
-实现（`src/plan/spectrum.hpp`；核心 `src/core/pq16.hpp` 的 `pq16_forward` / `pq16_apply`）：
+实现（`src/plan/spectrum.hpp`；核心 `src/core/pq16/pq16.hpp` 的 `pq16_forward` / `pq16_apply`）：
 
 ```cpp
 namespace sbn4::plan {
@@ -109,7 +109,7 @@ mul_info spectrum_describe(const spectrum_plan &);   // mul_describe 的说法�
   存下的谱给）。形状不靠代价模型选（第一次试了一个模型：小尺寸的折回拼装被低估，<5K 全输），而是**取朴素积的路由在这个尺寸
   量出来的形状**（`mulmid_query` / `mul_query` 的 PQ16 环或折回）：调优已经比过"折回到小环"和"大一号的环"，谱沿用它的选择；
   路由不是 PQ16 时才用不折回的通用查询。门禁 `spectrum_gate`：环边界两侧每种用法、直接和折回，和参照积精确比较。
-- **团队（5d，v4-1026m）**：PQ16 的团队路径（`core/pq16/mt.hpp` 的相位：skip_d 跳过 b 的正变换、D 用存下的谱；fwd_only 只做
+- **团队（5d，v4-1026m）**：PQ16 的团队路径（`core/pq16/avx512/mt.hpp` 的相位：skip_d 跳过 b 的正变换、D 用存下的谱；fwd_only 只做
   b 的正变换）给出 `pq16_forward_team`、`pq16_apply_team`，和单线程的逐位相同（`pq16_spectrum_gate`）。计划带宽度：取路由在
   这个宽度上的形状和 rank（形状在这个宽度上能拆时），团队上路由不是 PQ16 就不用谱。
 - **bh（W1 hot，v4-1026m ÷ 步 5 之前的 v4-1026e / g / i）**：

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh"><head><meta charset="utf-8"><style>
+.v{font-family:var(--font-sans);color:var(--foreground)}
+.v h3{font-size:14px;font-weight:600;margin:14px 0 2px}.v h3:first-child{margin-top:0}
+.v .n{font-size:12px;color:var(--muted-foreground);margin:0 0 4px}
+.lg{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:12px;color:var(--muted-foreground);margin:0 0 2px}
+.lg span{display:inline-flex;align-items:center;gap:5px}.lg i{display:inline-block;width:14px;height:2px}.lg i.b{width:10px;height:10px;border-radius:2px}
+.c{position:relative}.c svg{display:block}
+.t{fill:var(--muted-foreground);font-size:11px;font-variant-numeric:tabular-nums}.m{fill:var(--muted-foreground);font-size:10px}
+.tip{position:absolute;pointer-events:none;background:var(--popover);color:var(--popover-foreground);border:1px solid var(--border);
+border-radius:var(--radius);padding:5px 8px;font-size:12px;white-space:nowrap;display:none;z-index:2}
+.tip div{display:flex;gap:6px;align-items:center;font-variant-numeric:tabular-nums}.tip b{font-weight:600;min-width:52px;text-align:right}
+.tip em{font-style:normal;color:var(--muted-foreground)}.tip i{width:10px;height:2px;display:inline-block}
+</style></head><body><div class="v" id="v"></div><script>
+const D=/*DATA*/null;
+const V=document.getElementById('v'),css=n=>getComputedStyle(V).getPropertyValue(n).trim();
+const MK=[[28,'16381²'],[32,'2^32'],[50,'严格环'],[52,'两位环'],[64,'2^64'],[75,'B1 爬升']];
+const NS=v=>v>=1e6?(v/1e6).toFixed(2)+' ms':v>=1e3?(v/1e3).toFixed(v>=1e4?1:2)+' µs':v.toFixed(v>=100?0:1)+' ns';
+function E(t,a,p){const e=document.createElementNS('http://www.w3.org/2000/svg',t);for(const k in a)e.setAttribute(k,a[k]);p&&p.appendChild(e);return e}
+function H(t,c,txt,p){const e=document.createElement(t);if(c)e.className=c;if(txt!=null)e.textContent=txt;p&&p.appendChild(e);return e}
+function chart(title,note,ser,stack,extra){
+  H('h3','',title,V);H('p','n',note,V);
+  const lg=H('div','lg',null,V);
+  for(const s of ser){const sp=H('span','',null,lg),i=H('i',stack?'b':'',null,sp);i.style.background=css(s.c);sp.appendChild(document.createTextNode(s.name))}
+  const box=H('div','c',null,V),W=V.clientWidth||700,Hh=stack?250:220,m={l:46,r:10,t:22,b:24};
+  const svg=E('svg',{width:W,height:Hh},box);
+  const xs=D.s,x0=xs[0],x1=xs[xs.length-1],X=v=>m.l+(v-x0)/(x1-x0)*(W-m.l-m.r);
+  let lo,hi,Y;
+  if(stack){lo=0;hi=1000;Y=v=>m.t+(hi-v)/(hi-lo)*(Hh-m.t-m.b)}
+  else{lo=Infinity;hi=-Infinity;for(const s of ser)for(const v of s.y)if(v){lo=Math.min(lo,v);hi=Math.max(hi,v)}
+    lo=Math.min(lo,1)/1.15;hi=Math.max(hi,1)*1.15;Y=v=>m.t+(Math.log(hi)-Math.log(v))/(Math.log(hi)-Math.log(lo))*(Hh-m.t-m.b)}
+  const ticks=stack?[0,250,500,750,1000]:[0.05,0.1,0.2,0.5,1,2].filter(v=>v>=lo&&v<=hi);
+  for(const v of ticks){E('line',{x1:m.l,x2:W-m.r,y1:Y(v),y2:Y(v),stroke:css('--border')},svg);
+    E('text',{x:m.l-5,y:Y(v)+4,'text-anchor':'end',class:'t'},svg).textContent=stack?v/10+'%':v}
+  for(let v=24;v<=x1-6;v+=8)E('text',{x:X(v),y:Hh-m.b+15,'text-anchor':'middle',class:'t'},svg).textContent=v;
+  E('text',{x:W-m.r,y:Hh-1,'text-anchor':'end',class:'t'},svg).textContent='s（位）';
+  if(stack){let base=xs.map(()=>0);for(const s of ser){const top=base.map((b,i)=>b+s.y[i]);
+    E('polygon',{points:xs.map((x,i)=>X(x)+','+Y(top[i])).concat(xs.map((x,i)=>X(x)+','+Y(base[i])).reverse()).join(' '),fill:css(s.c),stroke:css('--card'),'stroke-width':1.2},svg);base=top}}
+  MK.forEach(([v,l],k)=>{E('line',{x1:X(v),x2:X(v),y1:m.t-4,y2:Hh-m.b,stroke:css(stack?'--card':'--border'),'stroke-width':1,opacity:stack?0.7:1},svg);
+    E('text',{x:X(v)+2,y:m.t-12+9*(k%2),class:'m'},svg).textContent=l});
+  if(!stack){E('line',{x1:m.l,x2:W-m.r,y1:Y(1),y2:Y(1),stroke:css('--muted-foreground')},svg);
+    for(const s of ser){let d='',p=false;s.y.forEach((v,i)=>{if(!v){p=false;return}d+=(p?'L':'M')+X(xs[i]).toFixed(1)+','+Y(v).toFixed(1);p=true});
+      E('path',{d,fill:'none',stroke:css(s.c),'stroke-width':2,'stroke-linejoin':'round'},svg)}}
+  const cr=E('line',{y1:m.t,y2:Hh-m.b,stroke:css('--muted-foreground'),visibility:'hidden'},svg),tip=H('div','tip',null,box);
+  svg.addEventListener('pointermove',e=>{const r=svg.getBoundingClientRect(),x=e.clientX-r.left;let i=Math.round((x-m.l)/(W-m.l-m.r)*(xs.length-1));
+    i=Math.max(0,Math.min(xs.length-1,i));const px=X(xs[i]);cr.setAttribute('x1',px);cr.setAttribute('x2',px);cr.setAttribute('visibility','visible');
+    tip.textContent='';H('div','','s = '+xs[i],tip).style.color=css('--muted-foreground');
+    for(const s of stack?[...ser].reverse():ser){const row=H('div','',null,tip),k=H('i','',null,row);k.style.background=css(s.c);
+      H('b','',s.y[i]==null?'–':stack?(s.y[i]/10).toFixed(1)+'%':s.y[i].toFixed(3),row);H('em','',s.name,row)}
+    if(extra)H('div','',extra(i),tip).style.color=css('--muted-foreground');
+    tip.style.display='block';let left=px+12;if(left+tip.offsetWidth>W)left=px-tip.offsetWidth-12;tip.style.left=left+'px';tip.style.top=m.t+'px'});
+  svg.addEventListener('pointerleave',()=>{cr.setAttribute('visibility','hidden');tip.style.display='none'});
+}
+const nm={random:'随机数',semiprime:'平衡半素数'};
+for(const k of ['random','semiprime'])chart('libsbn ÷ 对手：'+nm[k],'时间之比，对数纵轴，灰线 = 1，低于 1 = libsbn 快',
+  [{name:'÷ EPR',c:'--chart-2',y:D[k].e},{name:'÷ FLINT（< 2^64）',c:'--chart-3',y:D[k].f}],false);
+for(const k of ['random','semiprime'])chart('libsbn 的时间花在哪：'+nm[k],'各部分占剖析总时间的份额',
+  D.parts.map((p,j)=>({name:p,c:'--chart-'+(j+1),y:D[k].p[j]})),true,i=>'总 '+NS(D[k].t[i]));
+</script></body></html>

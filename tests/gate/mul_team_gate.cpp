@@ -13,8 +13,9 @@
 // low product for random and all-ones operands, products and squares, k from 1 to its maximum, within its frame
 // quote. The fold's assembly on a team (plan::fold_bnm1_team) gives fold_bnm1's
 // limbs: random parts, differences zero across segment boundaries (borrows passing whole segments), an all-ones
-// residue, and a borrow that wraps past the ring.
-#include "core/pq16.hpp"
+// residue, and a borrow that wraps past the ring. The loaded rule's products (a composite's, mul_by_rule) equal the
+// unloaded ones, alone and on the teams, within their quotes.
+#include "core/pq16/pq16.hpp"
 #include "plan/fold.hpp"
 #include "api/mul.hpp"
 #include "region/region.hpp"
@@ -204,6 +205,30 @@ void fold_case(size_t c, size_t k, unsigned kind) {
     }
 }
 
+// The loaded rule (plan::mul_rule::loaded, plan/ntt48.hpp ntt48_loaded_candidate): a composite's product at sizes the
+// rule covers, alone and on teams of 2 and 4, by mul_by_rule in a frame of exactly its mul_need_of quote (a guard page
+// after it), byte-identical to the unloaded product; the loaded plans differ from the unloaded ones somewhere (their
+// quotes).
+unsigned loaded_checked, loaded_differs;
+void loaded_case(size_t an, size_t bn, unsigned w, unsigned pattern) {
+    if (w > 1 && !teams[w]) return;
+    std::vector<limb> a(an), b(bn), want(an + bn), got(an + bn + 1);
+    fill(a.data(), an, pattern);
+    fill(b.data(), bn, pattern + 1);
+    CHECK(sbn4::mul(reg.exec(), want.data(), a.data(), an, b.data(), bn).ok());
+    const sbn4::plan::mul_rule lr{&sbn4::plan::default_tuning(), w, false, true}, ur{&sbn4::plan::default_tuning(), w, false, false};
+    const sbn4::plan::mul_need n = sbn4::plan::mul_need_of(an, bn, false, lr), u = sbn4::plan::mul_need_of(an, bn, false, ur);
+    loaded_differs += n.frame != u.frame;
+    CHECK(n.frame <= guard_room && n.width <= w);
+    sbn4::frame f(guard + guard_room - n.frame, n.frame);
+    got[an + bn] = 0x1234;
+    sbn4::plan::mul_by_rule(sbn4::exec{f, w > 1 ? sbn4::team_view{teams[w], 0, w} : sbn4::team_view{}}, got.data(), a.data(),
+                            an, b.data(), bn, false, lr);
+    CHECK_MSG(!std::memcmp(got.data(), want.data(), (an + bn) * sizeof(limb)), "loaded %zu x %zu on %u", an, bn, w);
+    CHECK(got[an + bn] == 0x1234 && f.used() == 0);
+    ++loaded_checked;
+}
+
 int main() {
     const double t0 = gate::seconds();
     std::vector<int> cpus = allowed_cpus();
@@ -252,6 +277,10 @@ int main() {
             quoted(n, n, true, w, pattern++);
         }
     }
+    for (unsigned w : {1u, 2u, 4u})
+        for (const auto [an, bn] : {std::pair<size_t, size_t>{90000, 90000}, {160000, 140000}, {300000, 300000}, {700000, 400000}})
+            loaded_case(an, bn, w, pattern += 2);
+    CHECK(loaded_checked >= 4 && loaded_differs > 0);
     munmap(guard, guard_room + 4096);
     for (size_t n : {4096ul, 9329ul, 27554ul}) forked(n, pattern += 4);
     for (unsigned w = 2; w <= 4; w *= 2)
@@ -274,8 +303,8 @@ int main() {
     CHECK(part_failures.load() == 0);
     std::printf("mul_team_gate: %u cpus, %u team products byte-identical (routes: pq16 %u, fold %u, blocked %u, others %u; "
                 "ran regions: pq16 %u, fold %u, blocked %u); %u quotes (%u on a team, %u lean steps); %u row-block low "
-                "products; worker stack %zu bytes; %.2f s\n",
+                "products; %u loaded products (%u other plans); worker stack %zu bytes; %.2f s\n",
                 unsigned(cpus.size()), checked, routes[2], routes[4], routes[5], routes[0] + routes[1] + routes[3], on_team[2],
-                on_team[4], on_team[5], quotes, wider, leaner, rows_checked, stack_used, gate::seconds() - t0);
+                on_team[4], on_team[5], quotes, wider, leaner, rows_checked, loaded_checked, loaded_differs, stack_used, gate::seconds() - t0);
     return gate::finish("mul_team_gate");
 }

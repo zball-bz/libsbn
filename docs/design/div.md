@@ -227,7 +227,7 @@ Newton 近似商 yc.divide：被除数 n+1、除数 n limb，n+1 limb 的定点�
   - PQ16 环在能拆到团队上的形状里挑（`spectrum_query` 的 width）。最便宜的形状常常是 PFA，团队拆不了；这一项
     在 nb 16384 上快 38–43 %。从 un + vn ≥ 4096 起才这样做（nb 1024 时团队的环慢 4–7 %）。
 - **调用者的串行拷贝**：fdiv 在 1M、W16 上调用者约 27 % 的时间在 memcpy/memset，块的 residue_of、run_blocks
-  也一样。大块拷贝改用 `exec_copy` / `exec_zero`（plan/exec.hpp）：从 8192 个 limb 起，在团队的前 8 个 rank 上
+  也一样。大块拷贝改用 `exec_copy` / `exec_zero`（team/exec.hpp）：从 8192 个 limb 起，在团队的前 8 个 rank 上
   分段拷贝。16 个 rank 会跨到另一个 CCD，数据被拉过 fabric 再留在那边，fp inv 在 262K–1M 上反而慢 6–20 %。
 - **大除数的块长**（W1 也受益）：nb ≥ 131072 时 PQ16 环装不下余数，只能走 NTT48 环（估计短于 nb/2 时用低积），
   每块的代价高，块要更少、更长：

@@ -1,14 +1,14 @@
 # fp sqrt：误差界
 
-内核：`src/fp/x86_64/sqrt.S`（`tools/generate_fp_sqrt.py`；它的冷修正 `src/fp/x86_64/sqrt.cpp`）、IFMA 块根
-`src/fp/x86_64/sqrt_qv.cpp`（u52 块原语 `sqrt_qv_blocks.hpp`，倒数 `recip_u1024.s`）、Karp-Markstein `src/fp/x86_64/sqrt_km.cpp`。
+内核：`src/core/fp/avx512/gen/sqrt_entry.S`（`tools/generate_fp_sqrt.py`；它的冷修正 `src/core/fp/x86_64/sqrt_fix.cpp`）、IFMA 块根
+`src/core/fp/avx512/sqrt_block.cpp`（u52 块原语 `sqrt_block_digits.hpp`，倒数 `recip_u1024.s`）、Karp-Markstein `src/core/fp/sqrt_km.cpp`。
 从 libsbn v3-u52（1a431a5）移植（`docs/design/fp-port.md`）：块根的文件从 v3 的 `div_qv.cpp` 改名，块原语从 v3 的除法核心
 逐字搬来；`sqrt_km.cpp` 的乘积全走 fp 的 S 入口（v3 在 234 limb 以上走 M 入口）。移植时同样的输入给出同样的位（§9）。
 2026-10-26 改了路线（`bench/runs/2026-10-25_fp-port` §6、§7）：Karp-Markstein 只管 k 55..62，块根管 63..512；块根到 L = 79
 的界在 §4.1、§4.4 重推（**本稿新写**）。
-契约：`src/fp/kernel.hpp` 的 sqrt / rsqrt 段、契约 04。
+契约：`src/core/fp/kernel.hpp` 的 sqrt / rsqrt 段、契约 04。
 
-引用：`gen` = `tools/generate_fp_sqrt.py`，`qv` = `sqrt_qv.cpp`，`km` = `sqrt_km.cpp`，行号是写这份证明时（2026-10-25）v4 树
+引用：`gen` = `tools/generate_fp_sqrt.py`，`qv` = `sqrt_block.cpp`，`km` = `sqrt_km.cpp`，行号是写这份证明时（2026-10-25）v4 树
 里的，之后的小改动可能让它们偏几行。研究副本 = v3-u52 的 `experiments/`（`results/…`、`docs/fp-kernel-2026-10-12/…`）。
 **本稿新写**的推导（研究记录里没有）单独标出，需要独立复核；**经验**标的是采样或观测，不是推导。
 
@@ -97,7 +97,7 @@ v = invert_limb(s1)；rem = 2s1 时取 B − 1），R = rem B² + N[2k−3]B + N
 设 d 是 ⌊√(N 的最高四个 limb)⌋ 的第二位：(s1B + d)² ≤ N4 ⇒ 2s1 d < rem B + N3 + 1 ⇒ d ≤ s2；R(s2 − 1) ≥ −s2² + 2s1B + 2s2 − 1 > 0
 （2s1 ≥ B）⇒ d ≥ s2 − 1：加回至多一次；rem = 2s1 时 R(B − 1) = 2s1B + N3B + N4 − (B − 1)² > 0 ⇒ d = B − 1。所以
 S_2 = ⌊√N4⌋ 精确，0 ≤ R ≤ 2S_2，S_2 ≥ B²/2。估计用的 V = inv_window(E)，E = ⟨s1, s2⟩ + 1：
-B⁴/E − B² − 2 ≤ V ≤ B⁴/E − B²，E = B² 时 V = 0（推导在原型 `fp_roots_2026-10-09/src/divsw.hpp:94-98`，div.S 用同一段算术）。
+B⁴/E − B² − 2 ≤ V ≤ B⁴/E − B²，E = B² 时 V = 0（推导在原型 `fp_roots_2026-10-09/src/divsw.hpp:94-98`，div_entry.S 用同一段算术）。
 
 ### 3.3 每一步的估计（**本稿新写**；j = 2 .. k − 1，求第 j + 1 位）
 
@@ -125,11 +125,11 @@ d + d²/(D_j B) ≤ ρ < d + 1 + (d + 1)²/(D_j B)，后一项 < 4/B（j ≥ 2�
   一步后 S_(j+1) ∈ [S* − 1, S* + 1]，所以 −3B^pt < R < 4B^pt，R[pt+1] ∈ {0, B − 1}：这个检查就是 0 ≤ R < 2B^pt；
   否则冷修正（`.Lsbc`，δ 先走过窗口）。丢掉的窗口顶 limb（位置 pt + 1）在 R ≥ 0 时为 0、R < 0 时是符号扩展：补码表示
   一直有效。
-- **冷修正**（`sqrt.cpp:27-66`）：R < 0 → S_j − 1（R += (D_j − 1)B^b0，D_j −= 2）；R ≥ (D_j + 1)B^b0（只比较 cg 以上）→
+- **冷修正**（`sqrt_fix.cpp:27-66`）：R < 0 → S_j − 1（R += (D_j − 1)B^b0，D_j −= 2）；R ≥ (D_j + 1)B^b0（只比较 cg 以上）→
   S_j + 1（R −= (D_j + 1)B^b0，D_j += 2）；直到都不成立。终止：从 R < 0 出发，S − 1 使 R 增加 (D_j − 1)B^b0，第一次
   R ≥ 0 时 R < (D_new + 1)B^b0，停；从 R 过大出发，S + 1 保持 R ≥ 0 并使 R 减小，停。次数：R < 0 只来自上一步 q = d + 1，
   一次 S − 1 回到 S_jB + d；R 过大只来自 S_j = S* − 1，一次 S + 1。（移动在 cg 以下的截断理论上可多要一次；本稿没有排除。）
-- **上端**（`sqrt.cpp:49-55`）：S_j = B^j − 1 时不再加一，R 置为它能取的最大值 D_j B^b0 + B^b0 − 1。这时 R ≥ (D_j + 1)B^b0
+- **上端**（`sqrt_fix.cpp:49-55`）：S_j = B^j − 1 时不再加一，R 置为它能取的最大值 D_j B^b0 + B^b0 − 1。这时 R ≥ (D_j + 1)B^b0
   只能是 N + Ω ≥ B^(2k)，即 N > B^(2k) − kB^cut（x 刚好在 B^e 下方）：T 2^s > B^k − 2^−120，之后各位都是 B − 1，
   S_k = B^k − 1，T 2^s − S_k ∈ (0, 1)。没有这个钳位时 S 会到 B^k（门禁抓到的 bug，`NOTES.md:226`）。
 - **S_j ≥ B^j/2**（Db[k] = 1；热路径的顶部把 q·Db[k] 直接写成 q，`gen:597`；输出的最高 limb 也靠它）：S_2 ≥ B²/2；
@@ -304,7 +304,7 @@ x；x = s² + δ（δ = −1, 0, 1）；爬山；(z ± 2^leps)² 与 x 的精确
 55..62 是 0.25，63..512 是 0.25（单位的 1.0）。`tests/gate/fp_sqrt_forced_gate.cpp`：`sqrt_km.cpp` 按 `KM_FORCE`（s0 加 3 个单位，在界的
 余量里，r < 0 就常走）和 `KM_COUNT` 编译、链在归档之前，k 55..62 加 63..512 的每个 k（2026-10-26 之前 KM 是 231..512：r < 0
 1,286 次、最高 limb 为零 146 次）：r < 0 走了 222 次、最高 limb 为零的钳位 32 次，over / under 0 次（over 要 s0 ≥ 1，不出现；
-精确残差会把强制的偏移修回去）。同一个门禁里 `sqrt_qv.cpp` 按 `QV_FORCE` 和 `QV_COUNT` 编译（2026-10-26）：低偏测试放宽到
+精确残差会把强制的偏移修回去）。同一个门禁里 `sqrt_block.cpp` 按 `QV_FORCE` 和 `QV_COUNT` 编译（2026-10-26）：低偏测试放宽到
 "估计的小数 < 1/4"（估计引理取 τ = 1/4：μ + ε < τ、ε + τ < 1，所以仍有 q* − 1 ≤ q ≤ q*，余数 < (1 + 1/4 + ε) D H^j < 2 D H^j），
 q 在约四分之一的步上低一，多一位的冷路径就常走；k 63..512 的每个 k（L 10..79）：低偏递减 26,500 次，多一位的冷重建 12,806 次，
 最后两块步多一位 624 次、最后一块步 616 次，D 顶块为 0 的钳位 734 次，≥ 2 的 0 次（防御性）。
@@ -341,11 +341,11 @@ KM 的 under 钳位（不可达）；82 块的数组只有 ASan 构建抓得到�
 
 ## 11. 代码和注释、报告不一致的地方
 
-已改（2026-10-25）：栈声明（§8）；`gen`、`sqrt.cpp`、`km` 里的 `div_qv.cpp`（现在是 `sqrt_qv.cpp`）和 `sqrt.cpp` 的
+已改（2026-10-25）：栈声明（§8）；`gen`、`sqrt_fix.cpp`、`km` 里的 `div_qv.cpp`（现在是 `sqrt_block.cpp`）和 `sqrt_fix.cpp` 的
 "k > 54 is the IFMA root"（k > 230 走 KM）；`gen` 里 k = 1 的 "< 2^-3 absolute"（< 0.19）；`km` 的 "within the S tier's 512"
-（s0² 现在在 k = n0 + 1 上）；`sqrt.cpp` 的 `T[2 * 256]`。没改的（只是注释，结论不受影响）：
+（s0² 现在在 k = n0 + 1 上）；`sqrt_fix.cpp` 的 `T[2 * 256]`。没改的（只是注释，结论不受影响）：
 
 - `gen:289-290`："S ends within 1 + 2^-60 of sqrt(N)"：热检查允许 S 比底根低一，能保证的是 < 2（§3.5；括号里已写 2）。
 - `qv:162`：惰性 lane 的下界 2^61.9 推不出（约 2^60.7；只需要正）。
 - `qv:49-50`：除法笔记假设 recip_u1024 是精确 floor（"high by a relative < 2^-1020"），实测 R − floor ∈ [−189,390, +17]；根不用这句。
-- `sqrt.S`：`.Lbias`（2^−10）没被用到（原型 sqrt1 的偏置留下的）。
+- `sqrt_entry.S`：`.Lbias`（2^−10）没被用到（原型 sqrt1 的偏置留下的）。
