@@ -1,0 +1,120 @@
+bits  input      implementation                             us/input
+  32  semiprime  libsbn factor_word                      1.148
+  32  semiprime  libsbn factor_words (loop)              1.151
+  32  semiprime  EPR factorize (large factors)           0.990
+  32  semiprime  EPR factorize (arbitrary)               0.963
+  32  semiprime  FLINT n_factor                          1.581
+  32  semiprime  micro-ECM getfactor_uecm (split)        1.000
+  32  semiprime  micro-ECM x8 list (split)               0.430
+  32  semiprime  tinyecm getfactor_tecm (split)          9.576
+  32  semiprime  tinyecm x8 list (split)                 2.067
+  32  random     libsbn factor_word                      0.124
+  32  random     libsbn factor_words (loop)              0.115
+  32  random     EPR factorize (arbitrary)               0.238
+  32  random     FLINT n_factor                          0.163
+  40  semiprime  libsbn factor_word                      1.648
+  40  semiprime  libsbn factor_words (loop)              1.644
+  40  semiprime  EPR factorize (large factors)           1.993
+  40  semiprime  EPR factorize (arbitrary)               3.413
+  40  semiprime  FLINT n_factor                          5.734
+  40  semiprime  micro-ECM getfactor_uecm (split)        2.131
+  40  semiprime  micro-ECM x8 list (split)               0.862
+  40  semiprime  tinyecm getfactor_tecm (split)         13.330
+  40  semiprime  tinyecm x8 list (split)                 3.870
+  40  random     libsbn factor_word                      0.337
+  40  random     libsbn factor_words (loop)              0.329
+  40  random     EPR factorize (arbitrary)               0.500
+  40  random     FLINT n_factor                          0.558
+  48  semiprime  libsbn factor_word                      2.421
+  48  semiprime  libsbn factor_words (loop)              2.422
+  48  semiprime  EPR factorize (large factors)           4.502
+  48  semiprime  EPR factorize (arbitrary)               6.100
+  48  semiprime  FLINT n_factor                         15.289
+  48  semiprime  micro-ECM getfactor_uecm (split)        4.939
+  48  semiprime  micro-ECM x8 list (split)               1.746
+  48  semiprime  tinyecm getfactor_tecm (split)         28.679
+  48  semiprime  tinyecm x8 list (split)                 8.127
+  48  random     libsbn factor_word                      0.613
+  48  random     libsbn factor_words (loop)              0.606
+  48  random     EPR factorize (arbitrary)               1.019
+  48  random     FLINT n_factor                          1.594
+  56  semiprime  libsbn factor_word                     12.925
+  56  semiprime  libsbn factor_words (loop)             12.944
+  56  semiprime  EPR factorize (large factors)          11.043
+  56  semiprime  EPR factorize (arbitrary)              14.946
+  56  semiprime  FLINT n_factor                         53.094
+  56  semiprime  micro-ECM getfactor_uecm (split)       12.861
+  56  semiprime  tinyecm getfactor_tecm (split)         68.947
+  56  semiprime  tinyecm x8 list (split)                18.456
+  56  random     libsbn factor_word                      1.383
+  56  random     libsbn factor_words (loop)              1.369
+  56  random     EPR factorize (arbitrary)               1.995
+  56  random     FLINT n_factor                          3.645
+  64  semiprime  libsbn factor_word                     25.203
+  64  semiprime  libsbn factor_words (loop)             25.339
+  64  semiprime  EPR factorize (large factors)          26.604
+  64  semiprime  EPR factorize (arbitrary)              34.318
+  64  semiprime  FLINT n_factor                        260.058
+  64  semiprime  micro-ECM getfactor_uecm (split)       29.972
+  64  semiprime  tinyecm getfactor_tecm (split)        170.365
+  64  semiprime  tinyecm x8 list (split)                46.224
+  64  random     libsbn factor_word                      2.738
+  64  random     libsbn factor_words (loop)              2.731
+  64  random     EPR factorize (arbitrary)               3.859
+  64  random     FLINT n_factor                          9.158
+  72  semiprime  libsbn factor_word                     46.405
+  72  semiprime  libsbn factor_words (loop)             46.974
+  72  semiprime  EPR factorize (large factors)         168.667
+  72  semiprime  EPR factorize (arbitrary)             214.322
+  72  semiprime  FLINT fmpz_factor                    1635.950
+  72  semiprime  tinyecm getfactor_tecm (split)        440.636   gave up on 5.8 %
+  72  semiprime  tinyecm x8 list (split)               120.570   gave up on 4.0 %
+  72  random     libsbn factor_word                      5.665
+  72  random     libsbn factor_words (loop)              5.649
+  72  random     EPR factorize (arbitrary)              13.222
+  72  random     FLINT fmpz_factor                     127.260
+  80  semiprime  libsbn factor_word                    106.709
+  80  semiprime  libsbn factor_words (loop)            107.998
+  80  semiprime  EPR factorize (large factors)         437.198
+  80  semiprime  EPR factorize (arbitrary)             492.677
+  80  semiprime  FLINT fmpz_factor                    1684.508
+  80  semiprime  tinyecm getfactor_tecm (split)        882.627   gave up on 39.5 %
+  80  semiprime  tinyecm x8 list (split)               236.323   gave up on 40.8 %
+  80  random     libsbn factor_word                      9.397
+  80  random     libsbn factor_words (loop)              9.389
+  80  random     EPR factorize (arbitrary)              33.414
+  80  random     FLINT fmpz_factor                     201.542
+  88  semiprime  libsbn factor_word                    258.352
+  88  semiprime  libsbn factor_words (loop)            260.659
+  88  semiprime  EPR factorize (large factors)         917.228
+  88  semiprime  EPR factorize (arbitrary)             967.864
+  88  semiprime  FLINT fmpz_factor                    1269.060
+  88  semiprime  tinyecm getfactor_tecm (split)       1159.002   gave up on 75.8 %
+  88  semiprime  tinyecm x8 list (split)               339.593   gave up on 82.8 %
+  88  random     libsbn factor_word                     15.965
+  88  random     libsbn factor_words (loop)             15.959
+  88  random     EPR factorize (arbitrary)              46.391
+  88  random     FLINT fmpz_factor                     316.013
+  96  semiprime  libsbn factor_word                    433.796
+  96  semiprime  libsbn factor_words (loop)            436.029
+  96  semiprime  EPR factorize (large factors)        1792.768
+  96  semiprime  EPR factorize (arbitrary)            1916.112
+  96  semiprime  FLINT fmpz_factor                    1815.576
+  96  semiprime  tinyecm getfactor_tecm (split)       1322.831   gave up on 95.3 %
+  96  semiprime  tinyecm x8 list (split)               359.489   gave up on 95.3 %
+  96  random     libsbn factor_word                     29.458
+  96  random     libsbn factor_words (loop)             29.464
+  96  random     EPR factorize (arbitrary)             107.841
+  96  random     FLINT fmpz_factor                     394.706
+ 104  semiprime  libsbn factor_word                   1057.153
+ 104  semiprime  libsbn factor_words (loop)           1060.012
+ 104  semiprime  EPR factorize (large factors)        4532.837
+ 104  semiprime  EPR factorize (arbitrary)            5105.454
+ 104  semiprime  FLINT fmpz_factor                    2551.884
+ 104  semiprime  tinyecm getfactor_tecm (split)       1367.175   gave up on 100.0 %
+ 104  semiprime  tinyecm x8 list (split)               362.573   gave up on 93.8 %
+ 104  random     libsbn factor_word                     86.209
+ 104  random     libsbn factor_words (loop)             86.060
+ 104  random     EPR factorize (arbitrary)             314.004
+ 104  random     FLINT fmpz_factor                     634.760
+wrong answers: 0

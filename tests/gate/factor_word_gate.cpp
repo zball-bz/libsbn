@@ -7,7 +7,8 @@
 // (squares, cubes, fifth and seventh powers of primes above 1031, p^2 q); products of three and four primes of
 // similar size; smooth numbers times a large prime; Chernick Carmichael numbers; 2^k; random primes; n = 0 and
 // n >= 2^104; factor_words = factor_word on arrays; PRAC = the ladder for every prime of the chain table on every
-// ring kind; the switches (the ladder, 1 .. 4 vectors, rho or ECM only, no ramp or a slow one) factor correctly;
+// ring kind; the switches (the ladder, 1 .. 4 vectors, rho or ECM only, rho on lanes, no ramp or a slow one) factor
+// correctly;
 // trial division with every odd prime below 16384 in every lane and every chunk count, at the default and the largest
 // bound.
 #include "nt/ecm_lanes.hpp"
@@ -226,10 +227,11 @@ int main() {
     ok = ok && prac_matches<portable::ring8<2, true>>(rnd_bits(g, 80) | 1, g);
     CHECK(ok);
     ok = true;
-    for (unsigned variant = 0; variant < 8; ++variant) {
+    for (unsigned variant = 0; variant < 9; ++variant) {
         factor_plans p = factor_defaults();
         if (variant == 6) p.ramp_step = 0;
         if (variant == 7) p.ramp_min = 0, p.ramp_start = 24, p.ramp_step = 4;
+        if (variant == 8) p.rho_bits = 0, p.rho_lanes_bits = 50;
         if (variant == 0) p.stage1 = ecm_stage1::ladder;
         if (variant >= 1 && variant <= 3) p.vectors = uint8_t(variant + 1);
         if (variant == 4) p.rho_bits = 0;

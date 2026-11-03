@@ -20,6 +20,7 @@ inline constexpr unsigned ecm_class_max = 16;
 
 struct factor_plans {
     uint8_t rho_bits;                 // Pollard-Brent rho for parts of up to this many bits (if it finds nothing: ECM)
+    uint8_t rho_lanes_bits;           // then rho on 8 lanes (8 sequences) for parts of up to this many bits (<= 50)
     uint8_t vectors;                  // ECM curves a round, in 8-lane vectors (1 .. 4)
     ecm_stage1 stage1;
     uint8_t ramp_min, ramp_start, ramp_step;   // round r takes the class of min(bits, ramp_start + step r) bits (B1

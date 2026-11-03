@@ -176,6 +176,7 @@ constexpr factor_plans defaults_plans = [] {
     constexpr uint8_t bits[] = {32, 36, 44, 52, 56, 64, 72, 76, 80, 88, 96, 100, 104};
     constexpr uint16_t b1[] = {25, 35, 33, 60, 90, 128, 250, 347, 495, 820, 1000, 2000, 2200};
     p.rho_bits = 26, p.vectors = 1, p.stage1 = ecm_stage1::prac, p.classes = sizeof bits;   // tune_rho2.txt
+    p.rho_lanes_bits = 0;   // rho on lanes: 0.51-0.77 of scalar rho, but ECM ahead at every size from 30 bits (tune_rho3.txt)
     // the ramp from 76 bits (tune_ramp2.txt, start 40 step 12 against none: random n 0.45-0.63 of the time, balanced
     // semiprimes 0.97-1.14; below 76 bits semiprimes lost 29-34 % for random n's 33-39 %)
     p.ramp_min = 76, p.ramp_start = 40, p.ramp_step = 12;
@@ -421,12 +422,49 @@ u128 ecm_v(u128 n, const factor_plans &P, uint32_t &sigma) noexcept {
     }
 }
 
-// a factor of the odd composite n (no factor up to 1031, not a perfect power), strictly between 1 and n; 0 if none
-// was found within the effort
+// Pollard-Brent rho on the lanes: 8 sequences y <- y^2 + c (c = 1 .. 8 per lane) modulo the same n < 2^50, each
+// lane's product of x - y over blocks of 128 steps, one gcd per block on the lanes' product (lane_factor); a lane
+// whose product reached 0 modulo n is replayed step by step from the block's start. The first of 8 sequences to meet
+// takes about 1 / sqrt(8) of one sequence's steps, at about one scalar step's latency each.
+template <class Ring>
+u128 rho_lanes(u128 n) noexcept {
+    using value = typename Ring::value;
+    lane_moduli<Ring::digits> c;
+    lane_setup_same<Ring::digits, Ring::lazy>(n, c);
+    const Ring r(c, false);
+    const uint32_t cs[8] = {1, 2, 3, 4, 5, 6, 7, 8}, twos[8] = {2, 2, 2, 2, 2, 2, 2, 2};
+    const value cm = small_multiple(r, cs, 4);
+    auto f = [&](const value &y) { return r.add(r.sqr(y), cm); };
+    value y = small_multiple(r, twos, 2), x = y, ys = y, q = r.one;
+    constexpr unsigned m = 128;
+    for (uint64_t len = 1; len < (uint64_t(1) << 24); len *= 2) {
+        x = y;
+        for (uint64_t i = 0; i < len; ++i) y = f(y);
+        for (uint64_t k = 0; k < len; k += m) {
+            ys = y;
+            const uint64_t steps = len - k < m ? len - k : m;
+            for (uint64_t i = 0; i < steps; ++i) y = f(y), q = r.mul(q, r.sub(x, y));
+            if (const u128 g = lane_factor(r, q, n)) return g;
+            if (r.is_zero(q)) {   // some lane met modulo every prime of n at once in this block: replay it
+                for (uint64_t i = 0; i < steps; ++i) {
+                    ys = f(ys);
+                    if (const u128 g = lane_factor(r, r.sub(x, ys), n)) return g;
+                }
+                return 0;   // the meeting is exact modulo n in some lane: ECM takes over
+            }
+        }
+    }
+    return 0;
+}
+
+// a factor of the odd composite n (no factor in the trial division, not a perfect power), strictly between 1 and n;
+// 0 if none was found within the effort
 u128 find_factor(u128 n, const factor_plans &P) noexcept {
     const unsigned b = bit_length(n);
     if (b <= P.rho_bits)
         if (const uint64_t g = rho(uint64_t(n))) return g;
+    if (b <= P.rho_lanes_bits && b <= 50)
+        if (const u128 g = rho_lanes<ring8<1, true>>(n)) return g;
     uint32_t sigma = 11;
     if (n >> 50 == 0) return ecm_v<1, true>(n, P, sigma);
     if (n >> 52 == 0) return ecm_v<1, false>(n, P, sigma);

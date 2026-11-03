@@ -35,12 +35,14 @@ static double mean_us(const std::vector<u128> &v, const factor_plans &p, int pas
 int main(int argc, char **argv) {
     const factor_plans &d = factor_defaults();
     if (argc > 1 && !strcmp(argv[1], "rho")) {
-        std::printf("bits  rho_us  ecm_us\n");
-        for (unsigned b = 20; b <= 56; b += 4) {
-            const auto v = semis(b, b <= 40 ? 2000 : 500);
-            factor_plans pr = d, pe = d;
-            pr.rho_bits = 64, pe.rho_bits = 0;
-            std::printf("%4u  %6.2f  %6.2f\n", b, mean_us(v, pr), mean_us(v, pe));
+        std::printf("bits  rho_us  rho_lanes_us  ecm_us   (balanced semiprimes)\n");
+        for (unsigned b = 28; b <= 48; b += 2) {
+            const auto v = semis(b, b <= 40 ? 3000 : 1000);
+            factor_plans pr = d, pl = d, pe = d;
+            pr.rho_bits = 64, pr.rho_lanes_bits = 0;
+            pl.rho_bits = 0, pl.rho_lanes_bits = 64;
+            pe.rho_bits = 0, pe.rho_lanes_bits = 0;
+            std::printf("%4u  %6.2f  %12.2f  %6.2f\n", b, mean_us(v, pr), mean_us(v, pl), mean_us(v, pe));
             std::fflush(stdout);
         }
         return 0;
