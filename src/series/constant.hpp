@@ -28,7 +28,8 @@ enum class constant_id : uint8_t {
 };
 inline constexpr unsigned constant_count = 8;
 enum class terminal : uint8_t { ratio = 0, root_ratio = 1 };
-inline constexpr unsigned constant_max_components = 3;
+// (16: log(n)'s Machin-type formulas, series/logn.hpp, take a basis of four and one series per large prime)
+inline constexpr unsigned constant_max_components = 16;
 
 struct constant_formula {
     terminal kind;
@@ -38,12 +39,13 @@ struct constant_formula {
     uint64_t divisor;                          // ratio: >= 1, below 2^63
     int64_t offset;                            // ratio: an integer added after the division
     uint64_t scale, root;                      // root_ratio: C, R
+    double log2_value;                         // log2 |value| rounded up (the result's top limb)
 };
 const char *constant_name(constant_id) noexcept;
 constant_formula constant_of(constant_id) noexcept;
 
 struct constant_plan {
-    constant_id id;
+    constant_id id;                            // the catalog's (a formula's own: constant_id::pi, unused)
     terminal kind;
     unsigned n;
     int64_t leps;                              // |z - value| < 2^leps
@@ -52,6 +54,7 @@ struct constant_plan {
     uint64_t divisor;
     int64_t offset;
     uint64_t scale, root;
+    double log2_value;
     int64_t op_leps[4];                        // ratio: the divisions'; root_ratio: rsqrt, division, product
     int64_t room[4];                           // the terminal's buffers (limbs)
     series_plan comp[constant_max_components];
@@ -63,6 +66,10 @@ struct constant_plan {
 // The query (contracts 02, 05): pure, no allocation. leps in [-2^40, 0]. ok; insufficient (subject::memory_bytes,
 // needed = the quote) when limits.memory_bytes is below it; unsupported as series_query.
 status constant_query(constant_id, int64_t leps, const series_limits &, const series_switches &,
+                      constant_plan &) noexcept;
+// The same for a formula of the caller's (log(n), series/logn.hpp): at most constant_max_components series; ratio
+// terminals only (root_ratio is pi's)
+status constant_query(const constant_formula &, int64_t leps, const series_limits &, const series_switches &,
                       constant_plan &) noexcept;
 // z (room plan.limbs) = the constant within 2^plan.leps; e.stack plan.frame_bytes (rewound), e.team plan.threads
 // ranks (none for 1). Never fails.
@@ -78,6 +85,8 @@ struct digits_plan {
 };
 status constant_digits_query(constant_id, uint64_t digits, const series_limits &, const series_switches &,
                              digits_plan &) noexcept;
+status constant_digits_query(const constant_formula &, uint64_t digits, const series_limits &,
+                             const series_switches &, digits_plan &) noexcept;
 // out (layout.bytes) = the integer area and the fraction digits (ASCII); the fraction digits proven: at least
 // `digits` but for a value within 2^-66 of a digit boundary there (then fewer: ask for more).
 plan::format_result constant_digits(const digits_plan &, const exec &e, uint8_t *out) noexcept;

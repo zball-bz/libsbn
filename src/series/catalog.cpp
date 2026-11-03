@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The formula catalog's series (series/catalog.hpp).
 #include "series/catalog.hpp"
+#include "nt/factor.hpp"
 #include <initializer_list>
 #include <utility>
 
@@ -13,15 +14,12 @@ series_term blank() noexcept {
     t.a[0] = 1;
     return t;
 }
-// the prime powers of m into x's constant (exponent e each), the rest as the cofactor
+// the prime powers of m into x's constant (exponent e each), by nt::factor_word (log(n)'s x reach 2^32: dividing by
+// every p to sqrt(m) took 65536 steps there)
 void constant_of(product &x, uint64_t m, uint32_t e) noexcept {
-    for (uint64_t p = 2; p * p <= m; ++p)
-        if (m % p == 0) {
-            uint32_t k = 0;
-            while (m % p == 0) m /= p, ++k;
-            x.c[x.nc++] = pp(p, k * e);
-        }
-    if (m > 1) x.c[x.nc++] = pp(m, e);
+    nt::word_factor f[nt::word_factor_max];
+    const unsigned k = nt::factor_word(m, f);
+    for (unsigned i = 0; i < k; ++i) x.c[x.nc++] = pp(uint64_t(f[i].p), f[i].e * e);
 }
 
 }  // namespace

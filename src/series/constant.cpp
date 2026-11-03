@@ -89,6 +89,7 @@ const char *constant_name(constant_id id) noexcept {
 constant_formula constant_of(constant_id id) noexcept {
     constant_formula f{};
     f.kind = terminal::ratio, f.n = 1, f.coeff[0] = 1, f.divisor = 1;
+    f.log2_value = unsigned(id) < constant_count ? log2_value[unsigned(id)] : 0;
     switch (id) {
         case constant_id::pi:
             f.kind = terminal::root_ratio, f.term[0] = chudnovsky(), f.scale = 426880, f.root = 10005;
@@ -111,10 +112,20 @@ constant_formula constant_of(constant_id id) noexcept {
 
 status constant_query(constant_id id, int64_t leps, const series_limits &lim, const series_switches &sw,
                       constant_plan &p) noexcept {
+    if (unsigned(id) >= constant_count) return p = constant_plan{}, unsupported();
+    const status s = constant_query(constant_of(id), leps, lim, sw, p);
+    p.id = id;
+    return s;
+}
+
+status constant_query(const constant_formula &f, int64_t leps, const series_limits &lim, const series_switches &sw,
+                      constant_plan &p) noexcept {
     p = constant_plan{};
-    if (unsigned(id) >= constant_count || leps > 0 || leps < -(int64_t(1) << 40)) return unsupported();
-    const constant_formula f = constant_of(id);
-    p.id = id, p.kind = f.kind, p.n = f.n, p.leps = leps, p.divisor = f.divisor, p.offset = f.offset;
+    if (f.n < 1 || f.n > constant_max_components || leps > 0 || leps < -(int64_t(1) << 40) || !f.divisor ||
+        f.divisor >> 63)
+        return unsupported();
+    p.kind = f.kind, p.n = f.n, p.leps = leps, p.divisor = f.divisor, p.offset = f.offset;
+    p.log2_value = f.log2_value;
     p.scale = f.scale, p.root = f.root, p.threads = std::max(lim.threads, 1u);
     std::copy(f.coeff, f.coeff + constant_max_components, p.coeff);
     series_limits sl = lim;
@@ -122,7 +133,8 @@ status constant_query(constant_id id, int64_t leps, const series_limits &lim, co
     uint64_t frame = 0, stack = 0;
     if (f.kind == terminal::ratio) {
         // each component: its series and its division 2^(leps - 1 - L) each (n 2^(leps - L) <= 2^leps, L = ceil log2 n)
-        const unsigned L = f.n <= 1 ? 0 : f.n <= 2 ? 1 : 2;
+        unsigned L = 0;
+        while ((1u << L) < f.n) ++L;
         const int64_t dleps = leps - 1 - int64_t(L), g = grid_of(dleps);
         p.op_leps[0] = dleps;
         int64_t etop = 1;   // the sum's (the offset's limb included)
@@ -151,7 +163,7 @@ status constant_query(constant_id id, int64_t leps, const series_limits &lim, co
     } else {
         // pi = C R rsqrt(R) D / N: the series, rsqrt, the division q = D / N and r = q y each 2^(leps - 2), weighted by
         // their effect on the value v (v / S, v sqrt(R), v S = C sqrt(R), C R)
-        const double lv = log2_value[unsigned(id)], lr = 0.5 * std::log2(double(f.root)), lc = std::log2(double(f.scale));
+        const double lv = f.log2_value, lr = 0.5 * std::log2(double(f.root)), lc = std::log2(double(f.scale));
         const double bits = double(-leps) + 2 + 2 * lv - (lc + lr);
         // y and q two limbs past r's grid besides: r = q y is then the high product (k limbs at its grid L2)
         p.op_leps[2] = leps - 2 - int64_t(std::ceil(lc + 2 * lr));                                // r (C R)
@@ -293,19 +305,27 @@ int64_t result_grid(const constant_plan &p) noexcept {
     return grid_of(p.kind == terminal::ratio ? p.op_leps[0] : p.op_leps[2]);
 }
 int64_t result_top(const constant_plan &p) noexcept {   // z's limb exponent at most
-    return int64_t(std::floor(log2_value[unsigned(p.id)] / 64)) + 2;
+    return int64_t(std::floor(p.log2_value / 64)) + 2;
 }
 constexpr uint8_t ascii_digits[64] = {'0', '1', '2', '3', '4', '5', '6', '7', '8', '9'};
 }  // namespace
 
 status constant_digits_query(constant_id id, uint64_t digits, const series_limits &lim, const series_switches &sw,
                              digits_plan &d) noexcept {
+    if (unsigned(id) >= constant_count) return d = digits_plan{}, unsupported();
+    const status s = constant_digits_query(constant_of(id), digits, lim, sw, d);
+    d.value.id = id;
+    return s;
+}
+
+status constant_digits_query(const constant_formula &f, uint64_t digits, const series_limits &lim,
+                             const series_switches &sw, digits_plan &d) noexcept {
     d = digits_plan{};
     d.digits = digits;
     const int64_t leps = -int64_t(std::ceil(double(digits) * 3.3219280948873623)) - digits_guard_bits;
     series_limits vl = lim;
     vl.memory_bytes = 0;
-    if (const status s = constant_query(id, leps, vl, sw, d.value); !s.ok()) return s;
+    if (const status s = constant_query(f, leps, vl, sw, d.value); !s.ok()) return s;
     const int64_t g = result_grid(d.value), top = result_top(d.value), t = std::max<int64_t>(0, leps - 64 * g);
     d.layout = plan::format_layout_of(digits_shape(d, g, t + 1, top));
     uint64_t fmt = 0;

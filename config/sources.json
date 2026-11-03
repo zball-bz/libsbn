@@ -795,6 +795,13 @@
    "isa": "any"
   },
   {
+   "path": "src/series/logn.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
    "path": "src/plan/linear.cpp",
    "language": "cxx",
    "group": "native",
@@ -831,6 +838,7 @@
   "tools/generate_full_fixed.py",
   "tools/gen_tuning_default.py",
   "tools/nt/gen_sieve_wheel.py",
-  "tools/nt/gen_ecm_tables.py"
+  "tools/nt/gen_ecm_tables.py",
+  "tools/series/gen_log_relations.py"
  ]
 }

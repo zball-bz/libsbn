@@ -626,6 +626,17 @@
    ]
   },
   {
+   "name": "series_logn_gate",
+   "sources": [
+    {
+     "path": "tests/gate/series_logn_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch"
+   ]
+  },
+  {
    "name": "linear_gate",
    "sources": [
     {
