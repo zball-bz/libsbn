@@ -1480,7 +1480,7 @@ tune_kind fp_kind(fp_route_op op) {
 // The ladders' grid ends where their methods stop competing: the S kernels' end 512 (a key of its own), and one key
 // past it (the ladder only).
 constexpr uint64_t fp_ladder_key_hi = 512;
-static_assert(fp_ladder_key_hi == uint64_t(fp::div_max_limbs) && fp_ladder_key_hi == uint64_t(fp::root_max_limbs));
+static_assert(fp_ladder_key_hi == uint64_t(core::fp::div_max_limbs) && fp_ladder_key_hi == uint64_t(core::fp::root_max_limbs));
 bool fp_ladder(fp_route_op op) { return op == fp_route_op::inv || op == fp_route_op::rsqrt; }
 // The operations whose S kernel competes up to 512 (the grid's end there).
 bool fp_s_end(fp_route_op op) { return op != fp_route_op::mul && op != fp_route_op::sqr; }

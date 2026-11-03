@@ -86,8 +86,8 @@ void one(const fx *a, const fx &b, int64_t leps, const char *what) {
     const int64_t need = inv ? sbn4::fp::inv_need(b, leps) : sbn4::fp::div_need(*a, b, leps);
     limb *z = place(out1, need), *z2 = place(out2, need);
     const vec keep_a = inv ? vec() : vec(a->d, a->d + sbn4::fp::len(a->ns)), keep_b(b.d, b.d + sbn4::fp::len(b.ns));
-    const fxr r = inv ? sbn4::fp::inv(z, b, leps) : sbn4::fp::div(z, *a, b, leps);
-    const fxr r2 = inv ? sbn4::fp::inv(z2, b, leps) : sbn4::fp::div(z2, *a, b, leps);
+    const fxr r = inv ? sbn4::core::fp::inv(z, b, leps) : sbn4::core::fp::div(z, *a, b, leps);
+    const fxr r2 = inv ? sbn4::core::fp::inv(z2, b, leps) : sbn4::core::fp::div(z2, *a, b, leps);
     const int64_t n = sbn4::fp::len(r.ns);
     const char *op = inv ? "inv" : "div";
     ++cases[!inv];
@@ -177,7 +177,7 @@ void div_near(int64_t k, unsigned reps) {
         if (da.empty()) continue;
         const int64_t ea = int64_t(R.below(40)) - 20, eb = int64_t(R.below(40)) - 20;
         const int64_t L2 = (ea - int64_t(da.size())) - (eb - int64_t(nb));
-        if (ea - eb + 1 - L2 > sbn4::fp::div_max_limbs) continue;
+        if (ea - eb + 1 - L2 > sbn4::core::fp::div_max_limbs) continue;
         const fx a{da.data(), ea, uint64_t(da.size()) | (R.below(2) ? sbn4::fp::sign_bit : 0)};
         const fx b{db.data(), eb, uint64_t(nb) | (R.below(2) ? sbn4::fp::sign_bit : 0)};
         one(&a, b, 64 * L2 + 2 + int64_t(R.below(64)), "near exact");
@@ -218,7 +218,7 @@ void every_nu() {
             const int64_t T = u == 1 ? 52 * n - 4 - int64_t(R.below(49)) : 52 * n - 1 - int64_t(R.below(u == 0 ? 3 : 52));
             const int64_t k = T / 64 + 1;
             const unsigned ld = unsigned(T % 64);
-            if (k < 17 || k > sbn4::fp::div_max_limbs || (u == 2 && k < 22)) continue;
+            if (k < 17 || k > sbn4::core::fp::div_max_limbs || (u == 2 && k < 22)) continue;
             const size_t nb = size_t(k) + 1 + R.below(3);
             const vec db = digits(nb, (limb(1) << (63 - ld)) | (R() >> (ld + 1)), unsigned(R.below(6)));
             const int64_t eb = int64_t(R.below(40)) - 20;
@@ -244,15 +244,15 @@ void stack_and_allocation() {
         const int64_t li = 64 * (1 - 4 - k) + 2, ld = 64 * (9 - 4 + 1 - k) + 2;
         limb *z = out1.data();
         allocation_watch_start();
-        sbn4::fp::inv(z, b, li);
-        sbn4::fp::div(z, a, b, ld);
+        sbn4::core::fp::inv(z, b, li);
+        sbn4::core::fp::div(z, a, b, ld);
         CHECK(allocation_watch_stop() == 0);
         if (gate::asan || gate::tsan) continue;   // stack peaks: not meaningful under either sanitizer
-        const size_t bi = sbn4::spec::fp_inv.stack_const + sbn4::fp::inv_stack_bytes(k);
-        const size_t bd = sbn4::spec::fp_div.stack_const + sbn4::fp::div_stack_bytes(k);
+        const size_t bi = sbn4::spec::fp_inv.stack_const + sbn4::core::fp::inv_stack_bytes(k);
+        const size_t bd = sbn4::spec::fp_div.stack_const + sbn4::core::fp::div_stack_bytes(k);
         const size_t base = gate::on_guarded_stack(1 << 20, [] {});
-        const size_t pi = gate::on_guarded_stack(bi, [&] { sbn4::fp::inv(z, b, li); });
-        const size_t pd = gate::on_guarded_stack(bd, [&] { sbn4::fp::div(z, a, b, ld); });
+        const size_t pi = gate::on_guarded_stack(bi, [&] { sbn4::core::fp::inv(z, b, li); });
+        const size_t pd = gate::on_guarded_stack(bd, [&] { sbn4::core::fp::div(z, a, b, ld); });
         CHECK_MSG(pi - base <= bi && pd - base <= bd, "k %lld: stack inv %zu > %zu or div %zu > %zu", (long long)k, pi - base,
                   bi, pd - base, bd);
         if (k == 17 || k == 21 || k == 512)
@@ -262,8 +262,8 @@ void stack_and_allocation() {
 #if SBN4_CHECKED
     // contract 03: a call beyond the S tier (k > 512) is stopped by the precondition
     const fx b{db.data(), 0, 600}, a{da.data(), 0, 600};
-    CHECK(gate::dies([&] { sbn4::fp::inv(out1.data(), b, 64 * (1 - 513) + 2); }));
-    CHECK(gate::dies([&] { sbn4::fp::div(out1.data(), a, b, 64 * (1 - 513) + 2); }));
+    CHECK(gate::dies([&] { sbn4::core::fp::inv(out1.data(), b, 64 * (1 - 513) + 2); }));
+    CHECK(gate::dies([&] { sbn4::core::fp::div(out1.data(), a, b, 64 * (1 - 513) + 2); }));
 #endif
 }
 

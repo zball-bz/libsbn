@@ -211,7 +211,7 @@ fxr constant_execute(const constant_plan &p, const exec &e, limb *z) noexcept {
         const fx ov{&o, 1, 1 | (p.offset < 0 ? fp::sign_bit : 0)};
         limb *q = take(n);
         std::memcpy(q, z, size_t(n) * 8);
-        return fp::add(z, fx{q, qr.e, qr.ns}, ov, p.op_leps[0] - 256);
+        return core::fp::add(z, fx{q, qr.e, qr.ns}, ov, p.op_leps[0] - 256);
     }
     if (p.kind == terminal::ratio) {
         limb *acc[2] = {take(p.room[1]), take(p.room[1])};
@@ -236,7 +236,7 @@ fxr constant_execute(const constant_plan &p, const exec &e, limb *z) noexcept {
                 std::memcpy(acc[cur], q, size_t(fp::len(qr.ns)) * 8);
                 sum = fx{acc[cur], qr.e, qr.ns};
             } else {
-                const fxr s = fp::add(acc[cur ^ 1], sum, qv, add_leps);
+                const fxr s = core::fp::add(acc[cur ^ 1], sum, qv, add_leps);
                 SBN4_INVARIANT(fp::len(s.ns) <= p.room[1], "constant: a sum within its room");
                 cur ^= 1, sum = fx{acc[cur], s.e, s.ns};
             }
@@ -245,7 +245,7 @@ fxr constant_execute(const constant_plan &p, const exec &e, limb *z) noexcept {
         if (p.offset) {
             const limb o = limb(p.offset < 0 ? -p.offset : p.offset);
             const fx ov{&o, 1, 1 | (p.offset < 0 ? fp::sign_bit : 0)};
-            return fp::add(z, sum, ov, add_leps);
+            return core::fp::add(z, sum, ov, add_leps);
         }
         std::memcpy(z, sum.d, size_t(fp::len(sum.ns)) * 8);
         return fxr{sum.e, sum.ns};

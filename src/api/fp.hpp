@@ -1,38 +1,33 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The fp operations at any size (docs/design/fp-large.md; contract 04's fp: internal to the library, the ball layer's
-// midpoints and the library's own algorithms): the one header for them. The S kernels (fp/kernel.hpp: sbn4::fp::mul,
-// sqr, ... without an exec, k <= 512, the machine stack only) stay available as they are; these entries take an exec
-// and reach every k:
-// - k <= plan::fp_inline_max (200): the S kernel, inline (no frame, never fails); inv and div by a divisor of at most
-//   plan::fp_short_limbs limbs: the linear short division from k = plan::fp_short_div_min (plan/fp.hpp short_div);
-// - above, the operation's measured route (plan/tuning.hpp fp_route; owner 2026-10-26: by measurement above 200
-//   limbs, as the integer products): the S kernel where it runs and wins, else a method on the integer layer's
-//   products, its temporaries from e.stack (rewound before return) and its products on e.team.
+// midpoints and the library's own algorithms): the one header for them, sbn4::fp::{mul, sqr, inv, rsqrt, div, sqrt}
+// with an exec. The format and the result sizes: core/fp/format.hpp; the S kernels themselves (no exec, k <= 512, the
+// machine stack only, never fail): core/fp/kernel.hpp, sbn4::core::fp.
+//
+// Which path a call takes (k = the result's limbs; docs/design/layout.md 4.2):
+//   k <= plan::fp_inline_max (200)          the S kernel, inline: no frame, never fails
+//   above                                   the operation's measured route (plan/tuning.hpp fp_route; owner 2026-10-26:
+//                                           by measurement above 200 limbs, as the integer products): the S kernel
+//                                           where it runs (k <= 512) and wins, else a method on the integer products
+//                                           (plan/fp.hpp: newton, km, halley, ...), its temporaries from e.stack
+//                                           (rewound before return), its products on e.team
+//   inv, div with a divisor of at most      the linear short division (plan/fp.hpp short_div), by the operand's length
+//   plan::fp_short_limbs limbs, from        and not by the route, the inline range included
+//   k = plan::fp_short_div_min
+//   sqrt of an x of at most fp_short_limbs  the short root (plan/fp.hpp short_root)
+//   limbs, from k = fp_short_root_min
 // Same contract as the S kernels: |z - exact| < 2^leps, z normalized within its need, z disjoint from the inputs.
 // Failure (contract 02) only above the inline range: insufficient (subject::memory_bytes: e.stack's room is below the
 // smallest plan, needed = its quote) or unsupported (beyond the products' limits); z and out are then untouched.
 // Plan once, run many: plan::fp_mul_query / fp_mul_execute, fp_inv_query / fp_inv_execute, fp_rsqrt_query /
-// fp_rsqrt_execute, fp_div_query / fp_div_execute, fp_sqrt_query / fp_sqrt_execute, fp_describe (plan/fp.hpp).
+// fp_rsqrt_execute, fp_div_query / fp_div_execute, fp_sqrt_query / fp_sqrt_execute, fp_describe (plan/fp.hpp; one
+// name each, in sbn4::plan).
 #pragma once
 #include "core/fp/kernel.hpp"
 #include "plan/fp.hpp"
 
 namespace sbn4::fp {
 
-using plan::fp_describe;
-using plan::fp_info;
-using plan::fp_inv_execute;
-using plan::fp_inv_query;
-using plan::fp_rsqrt_execute;
-using plan::fp_rsqrt_query;
-using plan::fp_div_execute;
-using plan::fp_div_query;
-using plan::fp_sqrt_execute;
-using plan::fp_sqrt_query;
-using plan::fp_method;
-using plan::fp_mul_execute;
-using plan::fp_mul_query;
-using plan::fp_plan;
 
 // out, z = a * b within 2^leps; z has room for mul_need(a, b, leps) limbs.
 [[nodiscard]] inline status mul(const exec &e, fxr &out, limb *z, const fx &a, const fx &b, int64_t leps,

@@ -85,7 +85,7 @@ unsigned band(bool sq, int64_t k) {
     return sq ? (k <= 2 ? 0 : k <= 54 ? 1 : k <= 62 ? 2 : 3) : (k <= 6 ? 0 : k <= 10 ? 1 : k <= 90 ? 2 : 3);
 }
 int64_t need_of(bool sq, const fx &x, int64_t leps) { return sq ? sbn4::fp::sqrt_need(x, leps) : sbn4::fp::rsqrt_need(x, leps); }
-fxr call(bool sq, limb *z, const fx &x, int64_t leps) { return sq ? sbn4::fp::sqrt(z, x, leps) : sbn4::fp::rsqrt(z, x, leps); }
+fxr call(bool sq, limb *z, const fx &x, int64_t leps) { return sq ? sbn4::core::fp::sqrt(z, x, leps) : sbn4::core::fp::rsqrt(z, x, leps); }
 int64_t e_top(bool sq, int64_t e) { return sq ? (e + 1) >> 1 : (2 - e) >> 1; }
 
 // One call checked exactly; last_ratio = |error| / 2^leps approximately (sqrt: |z^2 - x| / (2 z); rsqrt: |z^2 x - 1| z / 2,
@@ -184,7 +184,7 @@ void sqrt_near(int64_t k, unsigned reps) {
         while (!dx.empty() && dx.back() == 0) dx.pop_back();
         if (dx.empty()) continue;
         const int64_t gs = int64_t(R.below(20)) - 10, e = 2 * gs + int64_t(dx.size());   // x's grid 2 gs: s on grid gs
-        if (e_top(true, e) - gs > sbn4::fp::root_max_limbs) continue;
+        if (e_top(true, e) - gs > sbn4::core::fp::root_max_limbs) continue;
         one(true, fx{dx.data(), e, uint64_t(dx.size())}, 64 * gs + 2 + int64_t(R.below(64)), "near square");
     }
 }
@@ -197,7 +197,7 @@ void rsqrt_every_nu() {
         for (int u = 0; u < 2; ++u) {
             const int64_t T = u ? 52 * n - 4 - int64_t(R.below(49)) : 52 * n - 1 - int64_t(R.below(3));
             const int64_t k = T / 64 + 1, sv = T % 64;
-            if (k < 11 || k > sbn4::fp::root_max_limbs) continue;
+            if (k < 11 || k > sbn4::core::fp::root_max_limbs) continue;
             const int64_t e = 2 * (int64_t(R.below(20)) - 10) + (sv >= 32);
             const unsigned c = unsigned(2 * (sv % 32) + R.below(2));
             root_case(false, k, size_t(k) + 1 + R.below(3), c, unsigned(R.below(6)), e);
@@ -235,8 +235,8 @@ void stack_and_allocation() {
             call(sq, z, x, leps);
             CHECK(allocation_watch_stop() == 0);
             if (gate::asan || gate::tsan) continue;   // stack peaks: not meaningful under either sanitizer
-            const size_t bound = sq ? sbn4::spec::fp_sqrt.stack_const + sbn4::fp::sqrt_stack_bytes(k)
-                                    : sbn4::spec::fp_rsqrt.stack_const + sbn4::fp::rsqrt_stack_bytes(k);
+            const size_t bound = sq ? sbn4::spec::fp_sqrt.stack_const + sbn4::core::fp::sqrt_stack_bytes(k)
+                                    : sbn4::spec::fp_rsqrt.stack_const + sbn4::core::fp::rsqrt_stack_bytes(k);
             const size_t base = gate::on_guarded_stack(1 << 20, [] {});
             const size_t p = gate::on_guarded_stack(bound, [&] { call(sq, z, x, leps); });
             CHECK_MSG(p - base <= bound, "%s k %lld: stack %zu > %zu", name[sq], (long long)k, p - base, bound);
@@ -247,10 +247,10 @@ void stack_and_allocation() {
     vec d = digits(1100, top_with(61), 0);
 #if SBN4_CHECKED
     const fx x{d.data(), 0, 600}, neg{d.data(), 0, 600 | sbn4::fp::sign_bit};
-    CHECK(gate::dies([&] { sbn4::fp::rsqrt(out1.data(), x, 64 * (1 - 513) + 2); }));   // k > 512 (contract 03)
-    CHECK(gate::dies([&] { sbn4::fp::sqrt(out1.data(), x, 64 * (0 - 513) + 2); }));
-    CHECK(gate::dies([&] { sbn4::fp::rsqrt(out1.data(), neg, 64 * (1 - 20) + 2); }));  // x < 0
-    CHECK(gate::dies([&] { sbn4::fp::sqrt(out1.data(), neg, 64 * (0 - 20) + 2); }));
+    CHECK(gate::dies([&] { sbn4::core::fp::rsqrt(out1.data(), x, 64 * (1 - 513) + 2); }));   // k > 512 (contract 03)
+    CHECK(gate::dies([&] { sbn4::core::fp::sqrt(out1.data(), x, 64 * (0 - 513) + 2); }));
+    CHECK(gate::dies([&] { sbn4::core::fp::rsqrt(out1.data(), neg, 64 * (1 - 20) + 2); }));  // x < 0
+    CHECK(gate::dies([&] { sbn4::core::fp::sqrt(out1.data(), neg, 64 * (0 - 20) + 2); }));
 #endif
 }
 
@@ -265,7 +265,7 @@ void stack_and_allocation() {
 extern "C" long sbn4_fp_sqrt_km_cnt[10], sbn4_fp_sqrt_qv_cnt[8];
 int main() {
     const double t0 = gate::seconds();
-    for (int64_t k = 55; k <= sbn4::fp::root_max_limbs; ++k) {
+    for (int64_t k = 55; k <= sbn4::core::fp::root_max_limbs; ++k) {
         root_case(true, k, 2 * size_t(k) + 1 + R.below(4), unsigned(R.below(64)), unsigned(R.below(6)), int64_t(R.below(40)) - 20);
         root_case(true, k, size_t(k) + R.below(4), unsigned(R.below(64)), unsigned(R.below(6)), int64_t(R.below(40)) - 20);
         if (k % 8 == 0 || (k >= 55 && k <= 63)) edges_k(true, k);
@@ -306,7 +306,7 @@ int main() {
     const double t1 = gate::seconds();
     if (!slow) {
         rsqrt_every_nu();
-        for (int64_t k = 1; k <= sbn4::fp::root_max_limbs; ++k)
+        for (int64_t k = 1; k <= sbn4::core::fp::root_max_limbs; ++k)
             root_case(true, k, 2 * size_t(k) + 1 + R.below(4), unsigned(R.below(64)), unsigned(R.below(6)), int64_t(R.below(40)) - 20);
     }
     const double t2 = gate::seconds();

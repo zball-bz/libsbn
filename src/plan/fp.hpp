@@ -64,7 +64,7 @@ inline constexpr int64_t fp_short_limbs = 2, fp_short_div_min = 3, fp_short_root
 // resp. div_need limbs (k >= 1), b of at most fp_short_limbs limbs; z has room for k limbs and overlaps neither.
 fp::fxr fp_inv_short(fp::limb *z, const fp::fx &b, int64_t k) noexcept;
 fp::fxr fp_div_short(fp::limb *z, const fp::fx &a, const fp::fx &b, int64_t k) noexcept;
-inline constexpr int64_t fp_sqrt_root_seed = fp::root_max_limbs;            // s0's limbs
+inline constexpr int64_t fp_sqrt_root_seed = core::fp::root_max_limbs;            // s0's limbs
 inline constexpr int64_t fp_sqrt_root_max = 2 * fp_sqrt_root_seed - 5;      // y at k + 5 - 512 <= 512 limbs (the S kernel)
 
 // The plan value (contract 05: typed, fixed size, every byte defined; the products' plans are not kept).

@@ -129,7 +129,7 @@ int main() {
             }
             std::vector<fp::limb> dz(size_t(std::max(fp::len(r[0].ns), fp::len(r[1].ns)) + 4));
             const fp::fx a{z[0].data(), r[0].e, r[0].ns}, b{z[1].data(), r[1].e, r[1].ns};
-            const fp::fxr d = fp::sub(dz.data(), a, b, leps - 128);
+            const fp::fxr d = core::fp::sub(dz.data(), a, b, leps - 128);
             // |d| < 2^(leps + 1): its top limb at most at exponent floor((leps + 1) / 64) + 1, and below 2^(leps + 1)
             bool good = true;
             if (fp::len(d.ns)) {

@@ -64,21 +64,21 @@ bool fp_entry_runs(fp_route_op op, const fp_entry &e, uint32_t last) noexcept {
     case fp_route_op::mul:
     case fp_route_op::sqr:
         switch (fp_method(e.method)) {
-        case fp_method::s_kernel: return last <= uint32_t(fp::mul_max_limbs);
+        case fp_method::s_kernel: return last <= uint32_t(core::fp::mul_max_limbs);
         case fp_method::full: return true;
         case fp_method::middle: return op == fp_route_op::mul;
         default: return false;
         }
     case fp_route_op::inv:
         switch (fp_method(e.method)) {
-        case fp_method::s_kernel: return last <= uint32_t(fp::div_max_limbs);
+        case fp_method::s_kernel: return last <= uint32_t(core::fp::div_max_limbs);
         case fp_method::newton:
         case fp_method::newton_spec: return true;
         default: return false;
         }
     case fp_route_op::rsqrt:
         switch (fp_method(e.method)) {
-        case fp_method::s_kernel: return last <= uint32_t(fp::root_max_limbs);
+        case fp_method::s_kernel: return last <= uint32_t(core::fp::root_max_limbs);
         case fp_method::newton:
         case fp_method::halley: return true;
         default: return false;
@@ -86,7 +86,7 @@ bool fp_entry_runs(fp_route_op op, const fp_entry &e, uint32_t last) noexcept {
     case fp_route_op::div:
     case fp_route_op::sqrt:
         switch (fp_method(e.method)) {
-        case fp_method::s_kernel: return last <= uint32_t(op == fp_route_op::div ? fp::div_max_limbs : fp::root_max_limbs);
+        case fp_method::s_kernel: return last <= uint32_t(op == fp_route_op::div ? core::fp::div_max_limbs : core::fp::root_max_limbs);
         case fp_method::km:
         case fp_method::km_spec: return true;
         case fp_method::km_root: return op == fp_route_op::sqrt && last <= uint32_t(fp_sqrt_root_max);
@@ -125,7 +125,7 @@ status fp_mul_query_method(const fp::mulshape &s, bool square, fp_method m, cons
         return ok_status();
     }
     if (m == fp_method::s_kernel) {
-        if (s.k > fp::mul_max_limbs) return u;
+        if (s.k > core::fp::mul_max_limbs) return u;
         p = q;
         return ok_status();
     }
@@ -160,7 +160,7 @@ status fp_mul_query_method(const fp::mulshape &s, bool square, fp_method m, cons
 status fp_mul_query(const fp::mulshape &s, bool square, const mul_limits &lim, fp_plan &p, const tuning &tu) noexcept {
     fp_method m = fp_route_method(square ? fp_route_op::sqr : fp_route_op::mul, s.k, tu);
     if (m == fp_method::middle && s.full) m = fp_method::full;   // the window needs the high shape
-    if (m == fp_method::s_kernel && s.k > fp::mul_max_limbs) m = fp_method::full;
+    if (m == fp_method::s_kernel && s.k > core::fp::mul_max_limbs) m = fp_method::full;
     return fp_mul_query_method(s, square, m, lim, p, tu);
 }
 
@@ -217,7 +217,7 @@ status fp_mul_fresh(const exec &e, fxr &out, limb *z, const fx &a, const fx &b, 
     }
     fp_method m = fp_route_method(square ? fp_route_op::sqr : fp_route_op::mul, s.k, tu);
     if (m == fp_method::middle && s.full) m = fp_method::full;
-    if (m == fp_method::s_kernel && s.k > fp::mul_max_limbs) m = fp_method::full;
+    if (m == fp_method::s_kernel && s.k > core::fp::mul_max_limbs) m = fp_method::full;
     if (m == fp_method::s_kernel) {
         out = square ? sbn4_fp_sqr(z, &a, leps) : sbn4_fp_mul(z, &a, &b, leps);
         return ok_status();
@@ -275,7 +275,7 @@ constexpr int inv_levels_max = 64;
 // The high product's method at k: the fmul route's (its methods are the high shape's).
 fp_method high_method(int64_t k, const tuning &tu) noexcept {
     const fp_method m = fp_route_method(fp_route_op::mul, k, tu);
-    return m == fp_method::s_kernel && k > fp::mul_max_limbs ? fp_method::full : m;
+    return m == fp_method::s_kernel && k > core::fp::mul_max_limbs ? fp_method::full : m;
 }
 
 // The high product of two k-limb integers of any values (top limbs may be zero): h[0 .. k) with A B / B^k - h in
@@ -726,7 +726,7 @@ status fp_inv_query_method(int64_t k, int64_t nb, fp_method m, const mul_limits 
         return ok_status();
     }
     if (m == fp_method::s_kernel || m == fp_method::short_div) {
-        if (m == fp_method::s_kernel ? k > fp::div_max_limbs : nb > fp_short_limbs) return u;
+        if (m == fp_method::s_kernel ? k > core::fp::div_max_limbs : nb > fp_short_limbs) return u;
         p = q;
         return ok_status();
     }
@@ -766,7 +766,7 @@ status fp_inv_query_method(int64_t k, int64_t nb, fp_method m, const mul_limits 
 
 status fp_inv_query(int64_t k, int64_t nb, const mul_limits &lim, fp_plan &p, const tuning &tu) noexcept {
     fp_method m = nb <= fp_short_limbs && k >= fp_short_div_min ? fp_method::short_div : fp_route_method(fp_route_op::inv, k, tu);
-    if (m == fp_method::s_kernel && k > fp::div_max_limbs) m = fp_method::newton;
+    if (m == fp_method::s_kernel && k > core::fp::div_max_limbs) m = fp_method::newton;
     return fp_inv_query_method(k, nb, m, lim, p, tu);
 }
 
@@ -793,7 +793,7 @@ status fp_inv_fresh(const exec &e, fxr &out, limb *z, const fx &b, int64_t leps,
         return ok_status();
     }
     fp_method m = fp_route_method(fp_route_op::inv, k, tu);
-    if (m == fp_method::s_kernel && k > fp::div_max_limbs) m = fp_method::newton;
+    if (m == fp_method::s_kernel && k > core::fp::div_max_limbs) m = fp_method::newton;
     if (m == fp_method::s_kernel) {
         out = sbn4_fp_inv(z, &b, leps);
         return ok_status();
@@ -1053,7 +1053,7 @@ status fp_rsqrt_query_method(int64_t k, int64_t nx, fp_method m, const mul_limit
         return ok_status();
     }
     if (m == fp_method::s_kernel) {
-        if (k > fp::root_max_limbs) return u;
+        if (k > core::fp::root_max_limbs) return u;
         p = q;
         return ok_status();
     }
@@ -1091,7 +1091,7 @@ status fp_rsqrt_query_method(int64_t k, int64_t nx, fp_method m, const mul_limit
 
 status fp_rsqrt_query(int64_t k, int64_t nx, const mul_limits &lim, fp_plan &p, const tuning &tu) noexcept {
     fp_method m = fp_route_method(fp_route_op::rsqrt, k, tu);
-    if (m == fp_method::s_kernel && k > fp::root_max_limbs) m = fp_method::newton;
+    if (m == fp_method::s_kernel && k > core::fp::root_max_limbs) m = fp_method::newton;
     return fp_rsqrt_query_method(k, nx, m, lim, p, tu);
 }
 
@@ -1113,7 +1113,7 @@ status fp_rsqrt_fresh(const exec &e, fxr &out, limb *z, const fx &x, int64_t lep
         return ok_status();
     }
     fp_method m = fp_route_method(fp_route_op::rsqrt, k, tu);
-    if (m == fp_method::s_kernel && k > fp::root_max_limbs) m = fp_method::newton;
+    if (m == fp_method::s_kernel && k > core::fp::root_max_limbs) m = fp_method::newton;
     if (m == fp_method::s_kernel) {
         out = sbn4_fp_rsqrt(z, &x, leps);
         return ok_status();
@@ -1138,7 +1138,7 @@ status inv_into(const exec &e, limb *Y, const fx &b, int64_t h, const tuning &tu
     const int64_t e_top = 1 - b.e;
     fxr s{};
     const fp_method m = fp_route_method(fp_route_op::inv, h, tu);
-    if (h <= fp::div_max_limbs && m == fp_method::s_kernel) {
+    if (h <= core::fp::div_max_limbs && m == fp_method::s_kernel) {
         s = sbn4_fp_inv(Y, &b, 64 * (e_top - h) + 2);
     } else {
         const status st = inv_run(e, s, Y, b, h, m == fp_method::s_kernel ? fp_method::newton : m, tu);
@@ -1151,7 +1151,7 @@ status rsqrt_into(const exec &e, limb *Y, const fx &x, int64_t h, const tuning &
     const int64_t e_top = (2 - x.e) >> 1;
     fxr s{};
     const fp_method m = fp_route_method(fp_route_op::rsqrt, h, tu);
-    if (h <= fp::root_max_limbs && m == fp_method::s_kernel) {
+    if (h <= core::fp::root_max_limbs && m == fp_method::s_kernel) {
         s = sbn4_fp_rsqrt(Y, &x, 64 * (e_top - h) + 2);
     } else {
         const status st = rsqrt_run(e, s, Y, x, h, m == fp_method::s_kernel ? fp_method::newton : m, tu);
@@ -1616,7 +1616,7 @@ status km_query(fp_route_op op, int64_t k, int64_t kb, fp_method m, const mul_li
         return ok_status();
     }
     if (m == fp_method::s_kernel || m == fp_method::short_div) {
-        if (m == fp_method::s_kernel ? k > (op == fp_route_op::div ? fp::div_max_limbs : fp::root_max_limbs)
+        if (m == fp_method::s_kernel ? k > (op == fp_route_op::div ? core::fp::div_max_limbs : core::fp::root_max_limbs)
                                      : op != fp_route_op::div || kb > fp_short_limbs)
             return u;
         p = q;
@@ -1657,7 +1657,7 @@ status fp_div_query_method(int64_t k, int64_t nb, fp_method m, const mul_limits 
 
 status fp_div_query(int64_t k, int64_t nb, const mul_limits &lim, fp_plan &p, const tuning &tu) noexcept {
     fp_method m = nb <= fp_short_limbs && k >= fp_short_div_min ? fp_method::short_div : fp_route_method(fp_route_op::div, k, tu);
-    if (m == fp_method::s_kernel && k > fp::div_max_limbs) m = fp_method::km;
+    if (m == fp_method::s_kernel && k > core::fp::div_max_limbs) m = fp_method::km;
     return fp_div_query_method(k, nb, m, lim, p, tu);
 }
 
@@ -1684,7 +1684,7 @@ status fp_div_fresh(const exec &e, fxr &out, limb *z, const fx &a, const fx &b, 
         return ok_status();
     }
     fp_method m = fp_route_method(fp_route_op::div, k, tu);
-    if (m == fp_method::s_kernel && k > fp::div_max_limbs) m = fp_method::km;
+    if (m == fp_method::s_kernel && k > core::fp::div_max_limbs) m = fp_method::km;
     if (m == fp_method::s_kernel) {
         out = sbn4_fp_div(z, &a, &b, leps);
         return ok_status();
@@ -1738,7 +1738,7 @@ status fp_sqrt_query_method(int64_t k, int64_t nx, fp_method m, const mul_limits
 
 status fp_sqrt_query(int64_t k, int64_t nx, const mul_limits &lim, fp_plan &p, const tuning &tu) noexcept {
     fp_method m = nx <= fp_short_limbs && k >= fp_short_root_min ? fp_method::short_root : fp_route_method(fp_route_op::sqrt, k, tu);
-    if (m == fp_method::s_kernel && k > fp::root_max_limbs) m = fp_method::km;
+    if (m == fp_method::s_kernel && k > core::fp::root_max_limbs) m = fp_method::km;
     return fp_sqrt_query_method(k, nx, m, lim, p, tu);
 }
 
@@ -1762,7 +1762,7 @@ status fp_sqrt_fresh(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps
         return ok_status();
     }
     fp_method m = fp_route_method(fp_route_op::sqrt, k, tu);
-    if (m == fp_method::s_kernel && k > fp::root_max_limbs) m = fp_method::km;
+    if (m == fp_method::s_kernel && k > core::fp::root_max_limbs) m = fp_method::km;
     if (m == fp_method::s_kernel) {
         out = sbn4_fp_sqrt(z, &x, leps);
         return ok_status();
