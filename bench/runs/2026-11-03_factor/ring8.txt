@@ -1,0 +1,6 @@
+ns per squaring (ring8: per vector of 8 lanes)       1 chain   2 chains  4 chains  8 chains
+mont64, 64-bit n                                         2.53      1.27      0.70      0.42
+ring8 D=1 strict, 52-bit n                               4.31      2.15      1.08      0.54
+ring8 D=1 lazy, 50-bit n                                 3.50      1.75      0.88      0.44
+ring8 D=2 strict, 104-bit n                             10.91      5.44      3.55      3.12
+ring8 D=2 lazy, 102-bit n                                8.01      4.00      2.67      2.19

@@ -550,6 +550,14 @@
    ]
   },
   {
+   "name": "lanes_gate",
+   "sources": [
+    {
+     "path": "tests/gate/lanes_gate.cpp"
+    }
+   ]
+  },
+  {
    "name": "polysieve_gate",
    "sources": [
     {
