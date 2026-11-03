@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// factor_word and factor_words (nt/factor.hpp; docs/design/factor.md 4): trial division to 1021, Miller-Rabin /
+// factor_word and factor_words (nt/factor.hpp; docs/design/factor.md 4): trial division to 16381, Miller-Rabin /
 // Baillie-PSW (is_prime_word), perfect powers, Pollard-Brent rho for small parts, ECM on the 8-lane rings for the
 // rest (stage 1 by PRAC chains, stage 2 baby step giant step), the parts split again until every one is prime; the
 // plans and switches in nt/factor_tune.hpp.
@@ -9,6 +9,12 @@
 #include "nt/gen/ecm_tables.hpp"
 #include "nt/prime_lanes.hpp"
 #include <array>
+
+// ECM's phase hooks for probes (bench/runs/2026-11-03_factor_halfbit/halfbit.cpp includes this file with them defined;
+// D and Lazy are in scope where they stand): nothing in the library
+#ifndef SBN4_NT_ECM_PROBE
+#define SBN4_NT_ECM_PROBE(event) ((void)0)
+#endif
 
 namespace sbn4::nt {
 namespace {
@@ -342,11 +348,13 @@ template <unsigned D, bool Lazy, unsigned V>
 u128 ecm(u128 n, const factor_plans &P, uint32_t &sigma) noexcept {
     using Ring = ring8<D, Lazy>;
     using value = typename Ring::value;
+    SBN4_NT_ECM_PROBE(begin);
     lane_moduli<D> c;
     lane_setup_same<D, Lazy>(n, c);
     const Ring r(c, false);
     const unsigned bits = bit_length(n);
     const ecm_stage1 stage1 = P.stage1;
+    SBN4_NT_ECM_PROBE(setup);
     for (unsigned round = 0; round < ecm_max_rounds / V; ++round) {
         const unsigned step = bits >= P.ramp_min ? P.ramp_step : bits <= P.ramp_small_max ? P.ramp_step_small : 0;
         const unsigned rb = step ? P.ramp_start + step * round : bits;
@@ -361,6 +369,7 @@ u128 ecm(u128 n, const factor_plans &P, uint32_t &sigma) noexcept {
             for (unsigned l = 0; l < 8; ++l) s[l] = sigma++;
             suyama(r, s, Q[v], A24[v], C24[v]);
         }
+        SBN4_NT_ECM_PROBE(curves);
         // stage 1: Q <- [q]Q for the largest power q <= B1 of every prime
         for (unsigned q = 2; q <= B1; q *= 2)
             for (unsigned v = 0; v < V; ++v) Q[v] = xdbl(r, Q[v], A24[v], C24[v]);
@@ -377,9 +386,11 @@ u128 ecm(u128 n, const factor_plans &P, uint32_t &sigma) noexcept {
                 }
             }
         }
+        SBN4_NT_ECM_PROBE(stage1);
         // a check here too (measured: without it random n took 2-4x as long, their small factors fall out of stage 1)
         for (unsigned v = 0; v < V; ++v)
-            if (const u128 g = lane_factor(r, Q[v].Z, n)) return g;
+            if (const u128 g = lane_factor(r, Q[v].Z, n)) return SBN4_NT_ECM_PROBE(found1), g;
+        SBN4_NT_ECM_PROBE(check1);
         // stage 2: babies [i]Q for i prime to 60 below 30, giants [60 j]Q; prod over (j, i) of X_G Z_b - X_b Z_G
         xpoint<Ring> B[V][babies], G0[V], G1[V], S[V];
         value acc[V];
@@ -397,6 +408,7 @@ u128 ecm(u128 n, const factor_plans &P, uint32_t &sigma) noexcept {
             const uint64_t jk[1] = {j_lo};
             ladder(r, G0, G1, S, A24, C24, jk, unsigned(bit_length(j_lo)));
         }
+        SBN4_NT_ECM_PROBE(prep2);
         for (unsigned j = j_lo; j <= j_hi; ++j) {
             const uint8_t m = gen::stage2_mask[j];
             for (unsigned v = 0; v < V; ++v) {
@@ -407,9 +419,12 @@ u128 ecm(u128 n, const factor_plans &P, uint32_t &sigma) noexcept {
                 G0[v] = G1[v], G1[v] = next;
             }
         }
+        SBN4_NT_ECM_PROBE(stage2);
         for (unsigned v = 0; v < V; ++v)
-            if (const u128 g = lane_factor(r, acc[v], n)) return g;
+            if (const u128 g = lane_factor(r, acc[v], n)) return SBN4_NT_ECM_PROBE(found2), g;
+        SBN4_NT_ECM_PROBE(check2);
     }
+    SBN4_NT_ECM_PROBE(fail);
     return 0;
 }
 
