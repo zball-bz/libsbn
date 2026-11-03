@@ -61,14 +61,26 @@ int main(int argc, char **argv) {
     if (!constant_query(constant_id::gamma, leps, lim, series_switches{}, p).ok()) { std::printf("refused\n"); return 1; }
     const double qt = now() - q0;
     uint8_t *room = room_of(p.frame_bytes);
-    double th = 0;
-    if (getenv("PARTS")) {
-        frame f(room, p.frame_bytes);
-        harmonic_value hv{{f.take<fp::limb>(p.h.room[0] + 1), 0, 0, 0, 0}, {f.take<fp::limb>(p.h.room[1] + 1), 0, 0, 0, 0},
-                          {f.take<fp::limb>(p.h.room[2] + 1), 0, 0, 0, 0}};
-        const double a = now();
-        harmonic_execute(p.h, exec{f, tv}, hv);
-        th = now() - a;
+    double th = 0, tser[2] = {0, 0};
+    if (getenv("PARTS")) {   // the harmonic sums, C's series and ln n's series alone, each on the whole team
+        {
+            frame f(room, p.frame_bytes);
+            harmonic_value hv{{f.take<fp::limb>(p.h.room[0] + 1), 0, 0, 0, 0}, {f.take<fp::limb>(p.h.room[1] + 1), 0, 0, 0, 0},
+                              {f.take<fp::limb>(p.h.room[2] + 1), 0, 0, 0, 0}};
+            const double a = now();
+            harmonic_execute(p.h, exec{f, tv}, hv);
+            th = now() - a;
+        }
+        for (unsigned c = 0; c < 2; ++c) {
+            frame f(room, p.frame_bytes);
+            const series_plan &sp = p.comp[c];
+            value N{f.take<fp::limb>(sp.n_room + 3), 0, 0, 0, 0}, D{f.take<fp::limb>(sp.d_room + 3), 0, 0, 0, 0};
+            const double a = now();
+            series_execute(sp, exec{f, tv}, N, D);
+            tser[c] = now() - a;
+        }
+        std::printf("parts: harmonic %.3f s, C %.3f s (%llu terms), ln n %.3f s\n", th, tser[0],
+                    (unsigned long long)p.comp[0].end, tser[1]);
     }
     std::vector<fp::limb> z(size_t(p.limbs) + 4);
     frame f(room, p.frame_bytes);

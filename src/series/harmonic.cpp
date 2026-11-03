@@ -553,10 +553,12 @@ void tree(hctx &c, uint64_t a, uint64_t b, unsigned leaf, const level_rooms &lv,
 
 // ---- the chain: blocks from the tail, the tail (D, T, E) truncated (gamma.md 3.3) ----
 
-// new tail = block o tail, truncated to w limbs each: the block's exact values (rooms B.room), the tail's in rooms tr
+// new tail = block o tail, truncated to w limbs each: the block's exact values (rooms B.room), the tail's in rooms tr.
+// Every product's operands and the powers of D_t cut to their top w + 2 limbs first (positive values: relative errors
+// below 2^-64(w + 1) each, against the window's 2^-64(w - 1)), so no product is longer than (w + 2) + (w + 2).
 void merge_chain(hctx &c, uint64_t a, uint64_t mid, hval &B, value *tl, uint64_t tr, value *out, uint64_t w) noexcept {
     const auto k = c.save();
-    const uint64_t lenL = mid - a, ush = 2 * uint64_t(c.m) * lenL;
+    const uint64_t lenL = mid - a, ush = 2 * uint64_t(c.m) * lenL, wk = w + 2;
     value u{};
     uint64_t ur = 0;
     if (c.odd > 1) {
@@ -565,15 +567,23 @@ void merge_chain(hctx &c, uint64_t a, uint64_t mid, hval &B, value *tl, uint64_t
         odd_power(c, u, ur, c.odd, lenL);
     }
     value &Dt = tl[0], &Tt = tl[1], &Et = tl[2];
-    // S = D_t^2, X = D_t^3
-    value S = make(c, 2 * tr), X = make(c, 3 * tr);
-    product(c, S, 2 * tr, Dt, tr, Dt, tr);
-    product(c, X, 3 * tr, S, 2 * tr, Dt, tr);
+    // the block's values cut (D_b and C_b multiply the tail's values only: the same cut)
+    const uint64_t bd = std::min(B.room[D], wk), bt = std::min(B.room[T], wk), bc = std::min(B.room[C], wk),
+                   be = std::min(B.room[E], wk);
+    for (unsigned x : {D, T, C, E}) keep_top(B.v[x], wk);
+    const uint64_t dt = std::min(tr, wk);
+    keep_top(Dt, wk), keep_top(Tt, wk), keep_top(Et, wk);
+    // S = D_t^2, X = S D_t, each cut to w + 2
+    value S = make(c, 2 * dt), X = make(c, wk + dt);
+    product(c, S, 2 * dt, Dt, dt, Dt, dt);
+    keep_top(S, wk);
+    product(c, X, wk + dt, S, wk, Dt, dt);
+    keep_top(X, wk);
     // D = D_b D_t
     {
-        const uint64_t r = B.room[D] + tr;
+        const uint64_t r = bd + dt;
         value p = make(c, r);
-        product(c, p, r, B.v[D], B.room[D], Dt, tr);
+        product(c, p, r, B.v[D], bd, Dt, dt);
         keep_top(p, w);
         if (c.e) std::memcpy(out[0].p, p.p, p.n * 8), out[0].n = p.n, out[0].e2 = p.e2;
     }
@@ -588,23 +598,24 @@ void merge_chain(hctx &c, uint64_t a, uint64_t mid, hval &B, value *tl, uint64_t
         if (c.e) std::memcpy(dst.p, x.p, x.n * 8), dst.n = x.n, dst.e2 = x.e2;
     };
     {
-        const uint64_t xr = B.room[T] + 2 * tr + 4, yr = tr + ur + 4 + ush / 64;
+        const uint64_t xr = bt + wk + 4, yr = dt + ur + 4 + ush / 64;
         value x = make(c, std::max(xr, w + 4)), y = make(c, std::max(yr, w + 4));
-        product(c, x, std::max(xr, w + 4), B.v[T], B.room[T], S, 2 * tr);
-        if (c.odd > 1) product(c, y, yr, Tt, tr, u, ur);
+        product(c, x, std::max(xr, w + 4), B.v[T], bt, S, wk);
+        if (c.odd > 1) product(c, y, yr, Tt, dt, u, ur);
         else if (c.e) std::memcpy(y.p, Tt.p, Tt.n * 8), y.n = Tt.n, y.e2 = Tt.e2;
         y.e2 += int64_t(ush);
         windowed(x, y, out[1]);
     }
     // E = E_b X + U_b (C_b D_t T_t + D_b E_t)
     {
-        const uint64_t cdr = B.room[C] + tr;
+        const uint64_t cdr = bc + dt;
         value CD = make(c, cdr);
-        product(c, CD, cdr, B.v[C], B.room[C], Dt, tr);
-        const uint64_t yr = std::max(cdr + tr, B.room[D] + tr) + 4;
+        product(c, CD, cdr, B.v[C], bc, Dt, dt);
+        keep_top(CD, wk);
+        const uint64_t yr = std::max(wk, bd) + dt + 4;
         value y = make(c, yr), z = make(c, yr);
-        product(c, y, yr, CD, cdr, Tt, tr);
-        product(c, z, yr, B.v[D], B.room[D], Et, tr);
+        product(c, y, yr, CD, wk, Tt, dt);
+        product(c, z, yr, B.v[D], bd, Et, dt);
         {   // y + z within the window of their own top (their sum's), then times U_b
             if (c.e) {
                 const int64_t top = std::max(top_of(y), top_of(z)), floor = top - int64_t(64 * (w + 2));
@@ -618,9 +629,9 @@ void merge_chain(hctx &c, uint64_t a, uint64_t mid, hval &B, value *tl, uint64_t
             if (c.e) std::memcpy(y.p, v.p, v.n * 8), y.n = v.n, y.e2 = v.e2;
         }
         y.e2 += int64_t(ush);
-        const uint64_t xr = B.room[E] + 3 * tr + 4;
+        const uint64_t xr = be + wk + 4;
         value x = make(c, std::max(xr, w + 4));
-        product(c, x, std::max(xr, w + 4), B.v[E], B.room[E], X, 3 * tr);
+        product(c, x, std::max(xr, w + 4), B.v[E], be, X, wk);
         windowed(x, y, out[2]);
     }
     c.restore(k);

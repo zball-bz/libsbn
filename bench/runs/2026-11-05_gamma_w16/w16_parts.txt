@@ -1,0 +1,46 @@
+clock pin 4.55 GHz on cpus 0-31
+parts: harmonic 17.895 s, C 1.264 s (23368392 terms), ln n 1.276 s
+gamma 100000000 digits W16: query 0.1979 s execute 21.713 s (harmonic alone 17.895 s) n 2^25 N 154597859 blocks 63 frame 2409.6 MiB e 0
+# exit 0, 42.5 s wall, cooled 0.0 s, busiest outside the set: cpu17 6%, cpu23 4%, cpu20 4%, cpu21 4%
+yc gamma 100000000 digits threads 16: Total Computation Time: 27.200 seconds
+  0.002	Working Memory
+  0.151	Working Memory:  788 MiB  (locked, spread: 100%/1)
+  0.151	Twiddle Tables
+  0.171	Twiddle Tables: 11.2 MiB  (locked, spread: 100%/1)
+  0.171	Begin Computation
+  0.171	Series A and B...  154,597,951 terms  (Expansion Factor = 36.258)
+  23.543	Large Division
+  23.613	Squaring...
+  23.629	Series C...  23,368,504 terms  (Expansion Factor = 13.161)
+  23.629	Series: A ( 13 ) 0.000%
+  23.639	Series: A ( 12 ) 1.202%
+  23.698	Series: A ( 11 ) 8.669%
+  23.772	Series: A ( 10 ) 16.147%
+  23.887	Series: A ( 9 ) 23.637%
+  24.004	Series: A ( 8 ) 31.141%
+  24.127	Series: A ( 7 ) 38.660%
+  24.251	Series: A ( 6 ) 46.196%
+  24.372	Series: A ( 5 ) 53.752%
+  24.490	Series: A ( 4 ) 61.330%
+  24.610	Series: A ( 3 ) 68.936%
+  24.738	Series: A ( 2 ) 76.577%
+  24.873	Series: A ( 1 ) 84.266%
+  25.007	Series: E ( 0 ) 92.029%
+  25.167	Large Division
+  25.209	Log(2) - Zuniga (2024-ii):
+  25.209	Series CommonP2B3...  27,857,322 terms  (Expansion Factor = 4.901)
+  25.209	Series: A ( 18 ) 0.000%
+  25.211	Series: A ( 17 ) 0.110%
+  25.234	Series: A ( 16 ) 1.937%
+  25.267	Series: A ( 15 ) 3.765%
+  25.297	Series: A ( 14 ) 5.595%
+  25.337	Series: A ( 13 ) 7.427%
+  25.381	Series: E ( 12 ) 9.260%
+  25.417	Series: E ( 11 ) 11.095%
+  25.470	Series: E ( 10 ) 13.266%
+  25.522	Series: E ( 9 ) 15.864%
+  25.575	Series: E ( 8 ) 18.977%
+  25.638	Series: E ( 7 ) 22.707%
+  25.721	Series: E ( 6 ) 27.183%
+  25.816	Series: E ( 5 ) 32.558%
+# exit 0, 27.9 s wall, cooled 2.0 s, busiest outside the set: cpu22 4%, cpu23 3%, cpu21 3%, cpu20 2%

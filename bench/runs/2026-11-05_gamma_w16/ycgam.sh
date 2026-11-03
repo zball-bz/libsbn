@@ -25,5 +25,5 @@ CFG
 V=$(ls -t *" - "*.txt 2>/dev/null | head -1)
 printf "yc gamma %s digits threads %s: " "$1" "$2"
 grep -a -h -E 'Total Computation Time' "$V" | tr -s ' ' | tr -d '\r'
-grep -a -E '^\S+ \S+ +[0-9]+ [0-9:]+ [0-9]+	[0-9.]+	' "$V" | tr -d '\r' | awk -F'\t' '{print "  " $2 "\t" $3}' | head -40
+grep -a -E '^\S+ \S+ +[0-9]+ [0-9:]+ [0-9]+	[0-9.]+	' "$V" | tr -d '\r' | awk -F'\t' '{print "  " $2 "\t" $3}' | grep -v -E 'Series A and B: [A-Z] \(' | head -40
 rm -f *.txt run.cfg
