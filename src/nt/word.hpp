@@ -44,7 +44,8 @@ constexpr uint64_t powmod(uint64_t a, uint64_t e, uint64_t m) noexcept {
     return r;
 }
 
-// n prime: trial division by the primes to 37, then Miller-Rabin to the bases 2 .. 37 (deterministic below 3.3e24).
+// n prime: trial division by the primes to 37, then Miller-Rabin to the bases 2 .. 37 (deterministic below
+// 3.19e23, Sorenson and Webster's psi_12; every uint64_t is below it).
 constexpr bool is_prime(uint64_t n) noexcept {
     if (n < 2) return false;
     constexpr uint64_t bases[12] = {2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37};
