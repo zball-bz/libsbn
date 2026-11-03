@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Common factors cancelled in the lower tree (series/cancel.hpp).
 #include "series/cancel.hpp"
+#include "nt/word.hpp"
 #include "common/check.hpp"
 #include "core/bdiv.hpp"
 #include <algorithm>
@@ -17,22 +18,6 @@ using u128 = unsigned __int128;
 
 constexpr uint64_t align64(uint64_t n) noexcept { return (n + 63) & ~uint64_t(63); }
 
-bool odd_prime(uint64_t n) noexcept {
-    if (n < 3 || !(n & 1)) return false;
-    for (uint64_t d = 3; d * d <= n; d += 2)
-        if (n % d == 0) return false;
-    return true;
-}
-// x^-1 mod m (m >= 2, gcd(x, m) = 1)
-uint64_t inverse_mod(uint64_t x, uint64_t m) noexcept {
-    int64_t a = int64_t(x % m), b = int64_t(m), u = 1, v = 0;
-    while (b) {
-        const int64_t q = a / b;
-        a -= q * b, std::swap(a, b);
-        u -= q * v, std::swap(u, v);
-    }
-    return uint64_t((u % int64_t(m) + int64_t(m)) % int64_t(m));
-}
 // The progressions in order, lane by lane: each form's prime powers p^t up to the cap and its largest value, a side's
 // powers taken while the lane's exponent a term (the constant's included) stays within a row's byte: fn(form, m,
 // power, side). Past it the higher powers are left out (an under-count). (The vectors add with saturation: a clamped
@@ -116,7 +101,7 @@ bool cancel_query(const series_facts &F, uint64_t k0, uint64_t k1, uint32_t span
     nconst = nc;
     const uint32_t most = 64 * vectors;   // all narrow
     for (uint64_t q = 3; nc < most && q <= p.bound; q += 2)
-        if (odd_prime(q)) add(q);
+        if (q != 2 && nt::is_prime(q)) add(q);
     if (!nc) return false;
     // wide: the constants and the primes whose expected exponent sum over a node's rows reaches cancel_wide_sum (a
     // prefix: it falls with p); groups of 32 wide and 64 narrow lanes within cancel_max_vectors
@@ -162,7 +147,7 @@ const cancel_prog *cancel_prepare(const cancel_plan &p, void *storage) noexcept 
     uint32_t n = 0;
     each_progression(p, [&](uint32_t f, uint32_t l, uint64_t m, uint32_t power, unsigned side) {
         const uint64_t bm = uint64_t(((p.beta[f] % int64_t(m)) + int64_t(m)) % int64_t(m));
-        const uint64_t r = uint64_t((u128((m - bm) % m) * inverse_mod(p.alpha[f], m)) % m);
+        const uint64_t r = uint64_t((u128((m - bm) % m) * nt::invmod(p.alpha[f] % m, m)) % m);
         out[n++] = {uint32_t(m), uint32_t(r), uint16_t(l), uint8_t(power), uint8_t(side)};
     });
     SBN4_INVARIANT(n == p.progressions, "cancel: the progressions' count");
