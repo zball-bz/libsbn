@@ -1,0 +1,69 @@
+{
+  "operations": [
+    "factor_random",
+    "factor_semiprime"
+  ],
+  "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_factor_v4",
+  "repeats": 3,
+  "harness": "perfrun-v2",
+  "seed": 20261103,
+  "budget_s": 60,
+  "method_budget_s": 30,
+  "tags": [
+    "v4-factor"
+  ],
+  "oracle": "residue",
+  "point_procs": 3,
+  "layouts": 8,
+  "inputs": 1,
+  "target_ns": 15000000,
+  "warm_ns": 2000000,
+  "large_s": 1000,
+  "name": "factor-flint-3.7.0-dev-gmpzen3",
+  "method_key": "factor-flint-3.7.0-dev-gmpzen3",
+  "impls": {
+    "flint.factor": {
+      "lib": "flint",
+      "ver": "3.7.0-dev-gmpzen3",
+      "code": "flint-3.7.0-dev-657a283-gmpzen3",
+      "desc": "FLINT 3.7.0-dev (657a283) linked with GMP 6.3.0 zen3: n_factor(n, 0) (words to 64 bits; above, FLINT has only the general fmpz_factor, 3-40x behind and not a word routine)",
+      "arena": false,
+      "min": 16,
+      "max": 64,
+      "model": [
+        [
+          16,
+          4e-08
+        ],
+        [
+          32,
+          1.5e-06
+        ],
+        [
+          48,
+          1.6e-05
+        ],
+        [
+          64,
+          0.00026
+        ]
+      ]
+    }
+  },
+  "modes": [
+    {
+      "mode": "fresh",
+      "protocol": "fresh_operation",
+      "workers": 1,
+      "cpuset": "w1",
+      "impls": [
+        "flint.factor"
+      ]
+    }
+  ],
+  "grid": {
+    "min": 16,
+    "max": 64,
+    "octave_steps": 16
+  }
+}

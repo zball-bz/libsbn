@@ -1,0 +1,18 @@
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun factor-v4-1103a: W1 (w1): modes fresh, 88 cases, x (16,)..(104,), estimated timed work 6.8 s
+method budget factor-v4-1103a: 0 s of 120 s used by earlier specs; this spec may use 120 s (spec 240 s)
+clock pinned at pin 4.55 GHz (cpus 3,19): harness perfrun-v3
+run 8b32040d-b9d5-4991-8731-7ab0c41d8f3e: W1 on cpu 3; files /home/dev/.local/share/bh/runs/8b32040d-b9d5-4991-8731-7ab0c41d8f3e
+view http://dev-nucboxevox2:8711/#run=8b32040d-b9d5-4991-8731-7ab0c41d8f3e
+query: 88 cases, 88 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/6 exit 0 wall 11.77 s (est 3.4, calib 2.15) T 40.625 -> 75.25 C wait 0 s points 44 timed 44
+p2/6 exit 0 wall 8.99 s (est 3.4, calib 2.32) T 75.25 -> 76.0 C wait 0 s points 44 timed 44
+p3/6 exit 0 wall 11.40 s (est 3.4, calib 2.75) T 76.0 -> 75.25 C wait 0 s points 44 timed 44
+p4/6 exit 0 wall 9.14 s (est 3.4, calib 2.64) T 75.25 -> 76.875 C wait 0 s points 44 timed 44
+p5/6 exit 0 wall 11.79 s (est 3.4, calib 2.97) T 76.875 -> 75.25 C wait 0 s points 44 timed 44
+p6/6 exit 0 wall 9.00 s (est 3.4, calib 2.73) T 75.25 -> 75.875 C wait 0 s points 44 timed 44
+p0 final: 0 skip records, 0 points not timed; 7 process files queued for the upload after the last run
+run 8b32040d-b9d5-4991-8731-7ab0c41d8f3e done in 63.8 s; view http://dev-nucboxevox2:8711/#run=8b32040d-b9d5-4991-8731-7ab0c41d8f3e
+bh: 7 process files of 1 run(s) uploaded
+exit 0

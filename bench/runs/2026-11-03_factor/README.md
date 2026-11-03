@@ -633,6 +633,59 @@ profile（perf，随机输入，`factor_word`）：
 
 80–88 位的随机数也受影响，因为它们分出来的 53–75 位部分不再跑这一轮。
 
+# bh：两条曲线（主人："拆成两条曲线吧，随机数、半素数都用总长bit length测量"）
+
+## 运算和驱动
+
+- bh（bh 仓库 647f531，`perfrun`）新增两个运算：
+  - `factor_random`：x 位的均匀随机数；
+  - `factor_semiprime`：x/2 和 x − x/2 位的两个素数之积。
+  - 形状 {word_bits: x}，单位是每个数的 ns，属于数论组。
+- 驱动 `perf_factor_v4`（`config/bench.json`）：
+  - 适配器 `bench/ops/factor.cpp`：一次调用分解一个 n。
+  - 每个用例有一组固定的输入：64 位以下 4096 个，以上 1024 个，由种子、运算和 x 生成，所有实现相同。
+  - 每个计时窗口从第 0 个输入依次往后取，所以同一实现的各次重复看到的是同一组输入。
+  - 每 64 次调用核对一次乘积；计时前对每个实现核对 8 个输入。
+- 对手在 `bench/ops/factor_comp.cpp`（单独的头文件目录）：
+  - EPR：随机数用默认模式，半素数用大因子模式；
+  - FLINT 的 `n_factor`：只到 64 位。64 位以上 FLINT 只有通用的 `fmpz_factor`，第一次运行时它慢于成本模型好几倍、进程超时，所以那一段不测。
+  - EPR 的源码用 `bench/ops/fetch_factor_competitors.sh` 按固定提交取到 `build/ext`。
+
+## spec
+
+在 `specs/` 下。libsbn、EPR、FLINT 各一个 spec，各用各的方法预算（120 s / 30 s / 30 s），都是 3 次重复，每点 3 个进程，8 种代码布局。
+
+## 前两次运行作废
+
+两次都已在 bh 里标了 invalid，原因是进程超过时限（退出码 75），方法预算也用完了：
+- 准备阶段的代价没算进估计：生成输入，以及每个实现预检 64 个输入；
+- 三个实现共用一个预算。
+
+修正：预检降到 8 个，64 位以上只生成 1024 个输入，三个实现分开成三个 spec。
+
+## 有效的运行
+
+库代码 51bce47f7568ee5f，ver `v4-1103a`：
+- libsbn：所有点都计时了，退出码都是 0。hygiene 报了每个进程 101–138 次非自愿上下文切换，这是 bh 暂定的阈值（每个进程 100 次）。以前采纳过的 polysieve W1 运行（v4-1102d）每个进程约 300 次，同样被标记。
+- EPR：同上，106–122 次。
+- FLINT（到 64 位）：hygiene ok。
+
+页面：
+- 随机数：http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22factor_random%3Alibsbn%3Av4-1103a%22%2C%22base%22%3Atrue%7D%2C%7B%22k%22%3A%22factor_random%3Aepr%3Aa1dfea9%22%7D%2C%7B%22k%22%3A%22factor_random%3Aflint%3A3.7.0-dev-gmpzen3%22%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22fresh%22%5D%2C%22bands%22%3A%5B%5B16%2C31%5D%2C%5B32%2C63%5D%2C%5B64%2C104%5D%5D%2C%22rel%22%3Atrue%7D
+- 半素数：http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22factor_semiprime%3Alibsbn%3Av4-1103a%22%2C%22base%22%3Atrue%7D%2C%7B%22k%22%3A%22factor_semiprime%3Aepr%3Aa1dfea9%22%7D%2C%7B%22k%22%3A%22factor_semiprime%3Aflint%3A3.7.0-dev-gmpzen3%22%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22fresh%22%5D%2C%22bands%22%3A%5B%5B16%2C31%5D%2C%5B32%2C63%5D%2C%5B64%2C104%5D%5D%2C%22rel%22%3Atrue%7D
+
+`bh cmp`（libsbn ÷ 对手；跨次比较，每段是各 x 比值的几何平均）：
+
+| 位数段 | 16–31 | 32–47 | 48–63 | 64–79 | 80–95 | 96–104 |
+|---|---|---|---|---|---|---|
+| 随机数 ÷ EPR | 0.690 | 0.637 | 0.714 | 0.653 | 0.287 | 0.247 |
+| 随机数 ÷ FLINT | 1.058 | 0.584 | 0.386 | 0.363 | | |
+| 半素数 ÷ EPR（大因子模式） | 0.092 | 0.832 | 0.810 | 0.323 | 0.244 | 0.272 |
+| 半素数 ÷ FLINT | 0.304 | 0.332 | 0.176 | 0.076 | | |
+
+- 16–31 位的半素数，两个因子都在 2^16 以下，被我们的试除（到 16381）直接拿走了。
+- FLINT 在 16–31 位的随机数上快 6%。
+
 ## 留给后面
 - PARI（本机没有，NOT_MEASURED）；上 bh。
 - 批量的 ECM：8 道放 8 个不同的 n，找到因子的道换下一个 n（micro-ECM 的 x8 列表就是这样做的，52 位以下快 1.7–2.7 倍）。

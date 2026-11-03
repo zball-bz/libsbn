@@ -1,0 +1,15 @@
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun factor-flint-3.7.0-dev-gmpzen3: W1 (w1): modes fresh, 64 cases, x (16,)..(64,), estimated timed work 3.0 s
+method budget factor-flint-3.7.0-dev-gmpzen3: 0 s of 30 s used by earlier specs; this spec may use 30 s (spec 60 s)
+clock pinned at pin 4.55 GHz (cpus 3,19): harness perfrun-v3
+run f8f88f39-0d0d-4440-9d30-9772854a0c06: W1 on cpu 3; files /home/dev/.local/share/bh/runs/f8f88f39-0d0d-4440-9d30-9772854a0c06
+view http://dev-nucboxevox2:8711/#run=f8f88f39-0d0d-4440-9d30-9772854a0c06
+query: 64 cases, 64 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/3 exit 0 wall 7.61 s (est 3.0, calib 1.67) T 37.125 -> 66.875 C wait 0 s points 64 timed 64
+p2/3 exit 0 wall 8.10 s (est 3.0, calib 2.08) T 66.75 -> 66.375 C wait 0 s points 64 timed 64
+p3/3 exit 0 wall 8.32 s (est 3.0, calib 2.33) T 66.375 -> 66.875 C wait 0 s points 64 timed 64
+p0 final: 0 skip records, 0 points not timed; 4 process files queued for the upload after the last run
+run f8f88f39-0d0d-4440-9d30-9772854a0c06 done in 25.7 s; view http://dev-nucboxevox2:8711/#run=f8f88f39-0d0d-4440-9d30-9772854a0c06
+bh: 4 process files of 1 run(s) uploaded
+exit 0
