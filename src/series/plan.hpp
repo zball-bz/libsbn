@@ -41,6 +41,9 @@ struct series_switches {
     uint8_t reserved[7] = {};
     uint64_t gamma_n = 0;              // Euler's constant: Brent-McMillan's n (0: by the cost model, gamma.md 8; else
                                        // at least the error bound's, odd part below 2^16)
+    uint8_t harmonic_balance = 0;      // its harmonic sums on a team: the forks cut by the ranks' measured speeds
+                                       // (gamma.md 13.5: no gain where the speeds differ by a power cap; 0: by the
+                                       // cost bounds at equal speeds)
 };
 
 // The largest chain the plan cuts: past it the rule's floor doubles until the chain fits (the cut table is a bounded

@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <ctime>
 
 namespace sbn4::series {
 namespace {
@@ -86,15 +87,6 @@ struct slot_cache {
         plan::slot s;              // a square's envelope: s.need
     } e[size];
 };
-// A block's forks (gamma.md 4.2): the top nodes of its tree halved at the term midpoint onto halves of the team down to
-// single ranks, while a node has fork_min_terms; part_bytes[d][w]: the frame a part rooted at depth d on w ranks takes
-// (the most over the block's parts: the account of the block at its width, before it runs)
-constexpr unsigned fork_depths = 8;
-constexpr uint64_t fork_min_terms = 2048;
-constexpr uint64_t part_stack = 128 << 10;   // a part's leader on a worker's stack: the recursion, leaf batches
-struct fork_table {
-    uint64_t part_bytes[fork_depths][team_max_width + 1];
-};
 
 struct hctx {
     const exec *e;
@@ -102,7 +94,6 @@ struct hctx {
     uint64_t n, odd;
     unsigned m;
     slot_cache *cache = nullptr;   // the account's
-    fork_table *forks = nullptr;   // the block's: written by its account, read by its run
     const struct upow_table *up = nullptr;   // the block's odd powers (n's odd part above 1), read-only
     uint64_t at = 0, peak = 0, stack = 0;
 
@@ -508,15 +499,12 @@ void leaf_batch(hctx &c, uint64_t a, uint64_t b, hval &out) noexcept {
 
 // out = L o R exact (gamma.md 2.2), [a, mid) o [mid, b); out's rooms; the temporaries in the frame, each released
 // after its last use (gamma.md 13.4: D; S and X, then T and E_L X; CD, then C and U_L's terms of E)
-void merge_exact(hctx &c, uint64_t a, uint64_t mid, hval &L, hval &R, hval &out, unsigned d) noexcept {
+// u: U_L's odd part odd^(2 (mid - a)) in a room of ur limbs (n's odd part above 1)
+void merge_exact(hctx &c, uint64_t a, uint64_t mid, hval &L, hval &R, hval &out, value &u, uint64_t ur) noexcept {
     const auto k = c.save();
     const uint64_t lenL = mid - a;
     const uint64_t ush = 2 * uint64_t(c.m) * lenL;   // U_L's power of two
     const uint64_t rd = R.room[D], ld = L.room[D];
-    // U_L's odd part: the block's table (depth d)
-    value none{};
-    uint64_t ur = 0;
-    value &u = c.odd > 1 ? upow_of(c, d, lenL, ur) : none;
     // D = D_L D_R
     product(c, out.v[D], out.room[D], L.v[D], ld, R.v[D], rd);
     // X = D_R^3 and S = D_R^2 (S taken last: released after T)
@@ -605,21 +593,6 @@ level_rooms block_levels(const hctx &c, uint64_t a, uint64_t b, unsigned leaf) n
     return L;
 }
 
-void tree(hctx &c, uint64_t a, uint64_t b, unsigned leaf, const level_rooms &lv, unsigned d, hval &out) noexcept;
-struct fork_job {
-    const hctx *parent;
-    uint64_t x[3];   // a, mid, b
-    unsigned leaf, d;
-    const level_rooms *lv;
-    hval *out[2];
-};
-void fork_part(void *p, unsigned part, const exec &pe) {
-    const fork_job &j = *static_cast<const fork_job *>(p);
-    const hctx &P = *j.parent;
-    hctx c{&pe, plan::mul_rule{P.rule.tu, pe.team.t ? pe.team.width : 1, false, true}, P.n, P.odd, P.m};
-    c.forks = P.forks, c.up = P.up;
-    tree(c, j.x[part], j.x[part + 1], j.leaf, *j.lv, j.d + 1, *j.out[part]);
-}
 void tree(hctx &c, uint64_t a, uint64_t b, unsigned leaf, const level_rooms &lv, unsigned d, hval &out) noexcept {
     if (b - a <= leaf || d == lv.depth) {
         leaf_batch(c, a, b, out);
@@ -628,46 +601,218 @@ void tree(hctx &c, uint64_t a, uint64_t b, unsigned leaf, const level_rooms &lv,
     const uint64_t mid = (a + b) / 2;
     const auto k = c.save();
     hval L = make4(c, lv.r[d + 1]), R = make4(c, lv.r[d + 1]);
-    const unsigned w = c.rule.threads;
-    if (w >= 2 && b - a >= fork_min_terms && d + 1 < fork_depths && c.forks) {
-        // a fork: the halves at once on [0, w0) and [w0, w) of the team, each in its own part of the frame
-        const unsigned wp[2] = {w / 2, w - w / 2};
-        const uint64_t x[3] = {a, mid, b};
-        if (!c.e) {   // the parts' accounts on their widths (loaded products), the table's entries the most of them
-            uint64_t bytes = 0;
-            for (unsigned part = 0; part < 2; ++part) {
-                hctx pc{nullptr, plan::mul_rule{c.rule.tu, wp[part], false, true}, c.n, c.odd, c.m};
-                pc.cache = c.cache, pc.forks = c.forks, pc.up = c.up;
-                hval t{};
-                tree(pc, x[part], x[part + 1], leaf, lv, d + 1, t);
-                uint64_t &e = c.forks->part_bytes[d + 1][wp[part]];
-                e = std::max(e, pc.peak + 64);
-                bytes += plan::take_bytes(e);
-                c.stack = std::max({c.stack, pc.stack, part_stack});
-            }
-            c.peak = std::max(c.peak, c.at + bytes);
-        } else {
-            fork_job j{&c, {x[0], x[1], x[2]}, leaf, d, &lv, {&L, &R}};
-            exec_fork(*c.e, wp[0], c.forks->part_bytes[d + 1][wp[0]], c.forks->part_bytes[d + 1][wp[1]], fork_part, &j);
-        }
-    } else {
-        if (c.e) tree(c, a, mid, leaf, lv, d + 1, L);
-        tree(c, mid, b, leaf, lv, d + 1, R);   // (the account: the right child, the larger)
-    }
-    merge_exact(c, a, mid, L, R, out, d);
+    if (c.e) tree(c, a, mid, leaf, lv, d + 1, L);
+    tree(c, mid, b, leaf, lv, d + 1, R);   // (the account: the right child, the larger)
+    value none{};
+    uint64_t ur = 0;
+    value &u = c.odd > 1 ? upow_of(c, d, mid - a, ur) : none;
+    merge_exact(c, a, mid, L, R, out, u, ur);
     c.restore(k);
+}
+
+// ---- a block on a team (gamma.md 13.4 items 2 and 3) ----
+// The block's top nodes fork onto halves of the team down to single ranks while a node has fork_min_terms: the fork
+// tree, whose leaves (parts) run the serial tree on their ranks. Each node's output lies in the region of its depth's
+// parity, in its leaves' columns: two nodes of one parity overlap only where one holds the other, and the inner one is
+// consumed (by its parent, of the other parity) before the outer one is written. The parts' frames and the fork
+// nodes' merges lie in the work region, a node's area holding its children's areas or its merge's frame (its children
+// are done by then). No level's L and R rooms are held while the parts run (13.3).
+// The cuts: a node's two subtrees take equal predicted times, the cost of [x, y) (its root's T and E bits by the
+// bounds, times log2 of its terms) over the summed speeds of each half's ranks (each part's cost per second and rank
+// on the blocks before; equal at first and in the query's account), within [0.35, 0.65] of the node (13.2: on this
+// host's balanced power mode the second CCD ran at 0.80 of the first's clock under sustained load).
+constexpr unsigned fork_depths = 8;
+constexpr uint64_t fork_min_terms = 2048;
+constexpr uint64_t part_stack = 128 << 10;   // a part's leader on a worker's stack: the recursion, leaf batches
+constexpr unsigned fork_max_nodes = 2 * team_max_width;
+struct fork_node {
+    uint64_t x, y, mid;
+    unsigned base, width, depth;
+    int child[2];             // -1: a part
+    rooms4 rooms;             // its output's
+    uint64_t out_off;         // its output in its parity's region (limbs)
+    uint64_t col[2];          // a part: its columns' limbs in the two regions
+    uint64_t own;             // a part: its tree's frame; a fork: its merge's (bytes)
+    uint64_t work_off, work;  // its area in the work region (bytes)
+};
+struct fork_plan {
+    fork_node node[fork_max_nodes];
+    unsigned count;
+    uint64_t region[2];       // limbs
+    uint64_t work;            // bytes
+    uint64_t stack;           // a worker's stack need
+};
+uint64_t round8(uint64_t x) noexcept { return (x + 7) & ~uint64_t(7); }
+uint64_t out_limbs(const rooms4 &r) noexcept { return round8(r.d) + round8(r.t) + round8(r.c) + round8(r.e); }
+hval out_at(limb *p, const rooms4 &r) noexcept {
+    hval h;
+    const uint64_t rr[4] = {r.d, r.t, r.c, r.e};
+    for (unsigned i = 0; i < 4; ++i) h.room[i] = rr[i], h.v[i] = value{p, 0, 0, 0, 0}, p += round8(rr[i]);
+    return h;
+}
+double fork_cost(uint64_t n, uint64_t x, uint64_t y) noexcept {
+    const bits4 b = node_bits(n, x, y);
+    return (b.t + b.e) * std::log2(double(y - x) + 1);
+}
+// the cut of [x, y) between halves of speeds s0 and s1: the least m in the clamp with cost(x, m) s1 >= cost(m, y) s0
+uint64_t fork_cut(uint64_t n, uint64_t x, uint64_t y, double s0, double s1) noexcept {
+    const uint64_t len = y - x;
+    uint64_t lo = x + std::max<uint64_t>(1, uint64_t(0.35 * double(len))), hi = x + uint64_t(0.65 * double(len));
+    auto f = [&](uint64_t m) { return fork_cost(n, x, m) * s1 - fork_cost(n, m, y) * s0; };   // increasing in m
+    if (f(lo) >= 0) return lo;
+    if (f(hi) <= 0) return hi;
+    while (hi - lo > 1) {
+        const uint64_t m = lo + (hi - lo) / 2;
+        (f(m) >= 0 ? hi : lo) = m;
+    }
+    return hi;
+}
+int fork_build(fork_plan &P, uint64_t n, const double *speed, uint64_t x, uint64_t y, unsigned base, unsigned width,
+               unsigned depth) noexcept {
+    const unsigned i = P.count++;
+    fork_node &N = P.node[i];
+    N = fork_node{};
+    N.x = x, N.y = y, N.base = base, N.width = width, N.depth = depth, N.child[0] = N.child[1] = -1;
+    N.rooms = rooms_of(n, x, y);
+    if (width >= 2 && y - x >= fork_min_terms && depth + 1 < fork_depths && P.count + 2 <= fork_max_nodes) {
+        const unsigned w0 = width / 2;
+        double s0 = 0, s1 = 0;
+        for (unsigned r = 0; r < width; ++r) (r < w0 ? s0 : s1) += speed[base + r];
+        const uint64_t mid = fork_cut(n, x, y, s0, s1);
+        const int c0 = fork_build(P, n, speed, x, mid, base, w0, depth + 1);
+        const int c1 = fork_build(P, n, speed, mid, y, base + w0, width - w0, depth + 1);
+        P.node[i].mid = mid, P.node[i].child[0] = c0, P.node[i].child[1] = c1;
+    }
+    return int(i);
+}
+// the columns (dens: the most limbs per term over the ancestors of each parity), the regions' offsets and sizes
+void fork_columns(fork_plan &P, unsigned i, double d0, double d1) noexcept {
+    fork_node &N = P.node[i];
+    const double dn = double(out_limbs(N.rooms)) / double(N.y - N.x);
+    (N.depth % 2 ? d1 : d0) = std::max(N.depth % 2 ? d1 : d0, dn);
+    N.out_off = P.region[N.depth % 2];   // its first leaf's column (filled below, left to right)
+    if (N.child[0] < 0) {
+        const double t = double(N.y - N.x);
+        N.col[0] = d0 > 0 ? round8(uint64_t(std::ceil(d0 * t)) + 8) : 0;
+        N.col[1] = d1 > 0 ? round8(uint64_t(std::ceil(d1 * t)) + 8) : 0;
+        P.region[0] += N.col[0], P.region[1] += N.col[1];
+        return;
+    }
+    fork_columns(P, unsigned(N.child[0]), d0, d1);
+    fork_columns(P, unsigned(N.child[1]), d0, d1);
+}
+uint64_t round64(uint64_t x) noexcept { return (x + 63) & ~uint64_t(63); }
+// the frames: a part's tree, a fork's merge (with U_L's odd power), each an account at its width (loaded products below
+// the root: other parts run at once); the work areas bottom-up, their offsets top-down
+void fork_accounts(fork_plan &P, const hctx &c, unsigned leaf, unsigned i) noexcept {
+    fork_node &N = P.node[i];
+    hctx ac{nullptr, plan::mul_rule{c.rule.tu, N.width, false, N.depth > 0}, c.n, c.odd, c.m};
+    ac.cache = c.cache;
+    if (N.child[0] < 0) {
+        const level_rooms lv = block_levels(ac, N.x, N.y, leaf);
+        upow_table ut;
+        if (c.odd > 1) upow_build(ac, N.x, N.y, lv.depth, ut), ac.up = &ut;
+        hval out = out_at(nullptr, N.rooms);
+        tree(ac, N.x, N.y, leaf, lv, 0, out);
+        N.own = ac.peak + 64;
+        N.work = round64(N.own);
+        P.stack = std::max({P.stack, ac.stack, part_stack});
+        return;
+    }
+    fork_accounts(P, c, leaf, unsigned(N.child[0]));
+    fork_accounts(P, c, leaf, unsigned(N.child[1]));
+    const fork_node &C0 = P.node[N.child[0]], &C1 = P.node[N.child[1]];
+    hval L = out_at(nullptr, C0.rooms), R = out_at(nullptr, C1.rooms), out = out_at(nullptr, N.rooms);
+    value u{};
+    uint64_t ur = 0;
+    if (c.odd > 1) {
+        ur = u_room(c.odd, N.mid - N.x), u = make(ac, ur);
+        odd_power(ac, u, ur, c.odd, N.mid - N.x);
+    }
+    merge_exact(ac, N.x, N.mid, L, R, out, u, ur);
+    N.own = ac.peak + 64;
+    N.work = std::max(C0.work + C1.work, round64(N.own));
+    P.stack = std::max(P.stack, ac.stack);
+}
+void fork_offsets(fork_plan &P, unsigned i, uint64_t off) noexcept {
+    fork_node &N = P.node[i];
+    N.work_off = off;
+    if (N.child[0] < 0) return;
+    fork_offsets(P, unsigned(N.child[0]), off);
+    fork_offsets(P, unsigned(N.child[1]), off + P.node[N.child[0]].work);
+}
+void fork_plan_of(fork_plan &P, const hctx &c, uint64_t a, uint64_t b, unsigned leaf, const double *speed) noexcept {
+    P.count = 0, P.region[0] = P.region[1] = 0, P.stack = 0;
+    fork_build(P, c.n, speed, a, b, 0, c.rule.threads, 0);
+    fork_columns(P, 0, 0, 0);
+    fork_accounts(P, c, leaf, 0);
+    fork_offsets(P, 0, 0);
+    P.work = P.node[0].work;
+}
+struct fork_exec {
+    const fork_plan *P;
+    const hctx *root;
+    unsigned leaf;
+    limb *region[2];
+    uint8_t *work;
+    double *seconds;   // per node: a part's time
+    hval *outs;        // per node: its output (each written by its node's leader, read by its parent's after the fork)
+};
+double seconds_now() noexcept {
+    timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return double(t.tv_sec) + 1e-9 * double(t.tv_nsec);
+}
+void fork_node_run(const fork_exec &X, unsigned i, team_view tv) noexcept;
+struct fork_pair {
+    const fork_exec *X;
+    int child[2];
+};
+void fork_pair_part(void *p, unsigned part, team_view v) {
+    const fork_pair &j = *static_cast<const fork_pair *>(p);
+    fork_node_run(*j.X, unsigned(j.child[part]), v);
+}
+void fork_node_run(const fork_exec &X, unsigned i, team_view tv) noexcept {
+    const fork_node &N = X.P->node[i];
+    frame f(X.work + N.work_off, N.work);
+    const exec e{f, tv};
+    const hctx &P = *X.root;
+    hctx c{&e, plan::mul_rule{P.rule.tu, tv.t ? tv.width : 1, false, N.depth > 0}, P.n, P.odd, P.m};
+    hval &out = X.outs[i];
+    out = out_at(X.region[N.depth % 2] + N.out_off, N.rooms);
+    if (N.child[0] < 0) {
+        const double t0 = seconds_now();
+        const level_rooms lv = block_levels(c, N.x, N.y, X.leaf);
+        upow_table ut;
+        if (c.odd > 1) upow_build(c, N.x, N.y, lv.depth, ut), c.up = &ut;
+        tree(c, N.x, N.y, X.leaf, lv, 0, out);
+        X.seconds[i] = seconds_now() - t0;
+        return;
+    }
+    fork_pair j{&X, {N.child[0], N.child[1]}};
+    team_fork(tv, X.P->node[N.child[0]].width, fork_pair_part, &j);
+    hval &L = X.outs[N.child[0]], &R = X.outs[N.child[1]];
+    value u{};
+    uint64_t ur = 0;
+    if (c.odd > 1) {
+        ur = u_room(c.odd, N.mid - N.x), u = make(c, ur);
+        odd_power(c, u, ur, c.odd, N.mid - N.x);
+    }
+    merge_exact(c, N.x, N.mid, L, R, out, u, ur);
 }
 
 // ---- the chain: blocks from the tail, the tail (D, T, E) truncated (gamma.md 3.3) ----
 
 // tail = block o tail, truncated to w limbs each, in the tail's own rooms (tr limbs): the block's exact values (rooms
-// B.room), each of the tail's values overwritten after its last use (D_t after S, X, CD and D; E_t after D_b E_t; T_t
-// last). Every product's operands and the powers of D_t cut to their top w + 2 limbs first (positive values: relative
-// errors below 2^-64(w + 1) each, against the window's 2^-64(w - 1)), so no product is longer than (w + 2) + (w + 2).
+// B.room), each of the tail's values overwritten after its last use (E_t, then D_t, then T_t). Every product's operands
+// and the powers of D_t cut to their top w + 2 limbs first (positive values: relative errors below 2^-64(w + 1) each,
+// against the window's 2^-64(w - 1)), so no product is longer than (w + 2) + (w + 2). Each product runs into a transient
+// room and keeps its top limbs only (w + 3 of a window's operand: a superset of the window's, the same sums as cutting
+// the whole product), so at most four kept values and one product live at once (gamma.md 13.4 item 1).
 void merge_chain(hctx &c, uint64_t a, uint64_t mid, hval &B, value *tl, uint64_t tr, uint64_t w, value &u,
                  uint64_t ur) noexcept {
     const auto k = c.save();
-    const uint64_t lenL = mid - a, ush = 2 * uint64_t(c.m) * lenL, wk = w + 2;
+    const uint64_t lenL = mid - a, ush = 2 * uint64_t(c.m) * lenL, wk = w + 2, wr = w + 5;
     if (c.odd > 1 && ur > wk) keep_top(u, wk), ur = wk;   // U_b: the same cut
     value &Dt = tl[0], &Tt = tl[1], &Et = tl[2];
     // the block's values cut (D_b and C_b multiply the tail's values only: the same cut)
@@ -676,66 +821,73 @@ void merge_chain(hctx &c, uint64_t a, uint64_t mid, hval &B, value *tl, uint64_t
     for (unsigned x : {D, T, C, E}) keep_top(B.v[x], wk);
     const uint64_t dt = std::min(tr, wk);
     keep_top(Dt, wk), keep_top(Tt, wk), keep_top(Et, wk);
-    // dst = x + y within the top w + 2 limbs of their sum, then w (x and y destroyed; y may be dst's own value)
-    auto windowed = [&](value &x, value &y, value &dst) {
+    // dst = the top `keep` limbs of x y (x, y in rooms xr, yr; &x == &y: the square), through a transient room
+    auto kept = [&](value &dst, value &x, uint64_t xr, value &y, uint64_t yr, uint64_t keep) {
+        const auto kt = c.save();
+        value t = make(c, xr + yr);
+        product(c, t, xr + yr, x, xr, y, yr);
         if (c.e) {
-            const int64_t top = std::max(top_of(x), top_of(y)), floor = top - int64_t(64 * (w + 2));
-            cut_below(x, floor), cut_below(y, floor);
+            const uint64_t drop = t.n > keep ? t.n - keep : 0;
+            std::memcpy(dst.p, t.p + drop, (t.n - drop) * 8);
+            dst.n = t.n - drop, dst.e2 = t.e2 + int64_t(64 * drop), dst.neg = 0;
+            trim(dst);
         }
+        c.restore(kt);
+    };
+    // x and y cut below the top w + 2 limbs of their larger top
+    auto window = [&](value &x, value &y) {
+        if (!c.e) return;
+        const int64_t top = std::max(top_of(x), top_of(y)), floor = top - int64_t(64 * (w + 2));
+        cut_below(x, floor), cut_below(y, floor);
+    };
+    // dst = x + y within the window, then w (x and y destroyed; y may be dst's own value; x's room holds the sum)
+    auto windowed = [&](value &x, value &y, value &dst) {
+        window(x, y);
         add_into(c, x, y);
         keep_top(x, w);
         if (c.e) std::memcpy(dst.p, x.p, x.n * 8), dst.n = x.n, dst.e2 = x.e2;
     };
-    // S = D_t^2 (until T), then X = S D_t and CD = C_b D_t (until E), each cut to w + 2
-    value S = make(c, 2 * dt);
-    product(c, S, 2 * dt, Dt, dt, Dt, dt);
-    keep_top(S, wk);
+    // S = D_t^2 (until T)
+    value S = make(c, wr);
+    kept(S, Dt, dt, Dt, dt, wk);
     const auto ks = c.save();
-    value X = make(c, wk + dt), CD = make(c, bc + dt);
-    product(c, X, wk + dt, S, wk, Dt, dt);
-    keep_top(X, wk);
-    product(c, CD, bc + dt, B.v[C], bc, Dt, dt);
-    keep_top(CD, wk);
-    // D = D_b D_t: D_t's last use
+    // E = E_b S D_t + U_b (C_b D_t T_t + D_b E_t): E_t's last use
     {
-        const auto kp = c.save();
-        const uint64_t r = bd + dt;
-        value p = make(c, r);
-        product(c, p, r, B.v[D], bd, Dt, dt);
-        keep_top(p, w);
-        if (c.e) std::memcpy(Dt.p, p.p, p.n * 8), Dt.n = p.n, Dt.e2 = p.e2;
-        c.restore(kp);
-    }
-    // E = E_b X + U_b (C_b D_t T_t + D_b E_t): E_t's last use
-    {
-        const uint64_t yr = std::max(wk, bd) + dt + 4;
-        value y = make(c, yr), z = make(c, yr);
-        product(c, y, yr, CD, wk, Tt, dt);
-        product(c, z, yr, B.v[D], bd, Et, dt);
-        {   // y + z within the window of their own top (their sum's), then times U_b
-            if (c.e) {
-                const int64_t top = std::max(top_of(y), top_of(z)), floor = top - int64_t(64 * (w + 2));
-                cut_below(y, floor), cut_below(z, floor);
-            }
-            add_into(c, y, z);
+        value Y = make(c, wr);
+        {
+            const auto kc = c.save();
+            value CD = make(c, wr), Z = make(c, wr);
+            kept(CD, B.v[C], bc, Dt, dt, wk);
+            kept(Y, CD, wk, Tt, dt, w + 3);
+            kept(Z, B.v[D], bd, Et, dt, w + 3);
+            window(Y, Z);
+            add_into(c, Y, Z);
+            c.restore(kc);
         }
+        value *y = &Y, Yu{};
         if (c.odd > 1) {
-            value v = make(c, yr + ur);
-            product(c, v, yr + ur, y, yr, u, ur);
-            if (c.e) std::memcpy(y.p, v.p, v.n * 8), y.n = v.n, y.e2 = v.e2;
+            Yu = make(c, wr + ur);
+            product(c, Yu, wr + ur, Y, wr, u, ur);
+            y = &Yu;
         }
-        y.e2 += int64_t(ush);
-        const uint64_t xr = be + wk + 4;
-        value x = make(c, std::max(xr, w + 4));
-        product(c, x, std::max(xr, w + 4), B.v[E], be, X, wk);
-        windowed(x, y, Et);
+        y->e2 += int64_t(ush);
+        value x = make(c, wr);
+        {
+            const auto kx = c.save();
+            value X = make(c, wr);
+            kept(X, S, wk, Dt, dt, wk);
+            kept(x, B.v[E], be, X, wk, w + 3);
+            c.restore(kx);
+        }
+        windowed(x, *y, Et);
     }
     c.restore(ks);
+    // D = D_b D_t: D_t's last use
+    kept(Dt, B.v[D], bd, Dt, dt, w);
     // T = T_b S + U_b T_t: T_t's last use (T_t itself the second term: in its room, tr >= w + 4)
     {
-        const uint64_t xr = bt + wk + 4;
-        value x = make(c, std::max(xr, w + 4));
-        product(c, x, std::max(xr, w + 4), B.v[T], bt, S, wk);
+        value x = make(c, wr);
+        kept(x, B.v[T], bt, S, wk, w + 3);
         if (c.odd > 1) {
             const uint64_t yr = dt + ur + 4;
             value y = make(c, yr);
@@ -751,6 +903,13 @@ void merge_chain(hctx &c, uint64_t a, uint64_t mid, hval &B, value *tl, uint64_t
     c.restore(k);
 }
 
+// the frame a forked block takes: the regions and the work area, then (after the work area and the second region are
+// released) the chain merge's
+uint64_t fork_block_bytes(const fork_plan &P, uint64_t chain) noexcept {
+    const uint64_t r0 = plan::take_bytes(P.region[0] * 8);
+    return std::max(r0 + plan::take_bytes(P.region[1] * 8) + plan::take_bytes(P.work), r0 + chain);
+}
+
 void run(hctx &c, const harmonic_plan &p, harmonic_value *res) noexcept {
     uint64_t wmax = 0;
     for (unsigned i = 0; i < p.blocks; ++i) wmax = std::max(wmax, p.keep[i]);
@@ -758,50 +917,78 @@ void run(hctx &c, const harmonic_plan &p, harmonic_value *res) noexcept {
     // the tail (D, T, E): each chain merge overwrites it in place
     value tails[3];
     for (value &v : tails) v = make(c, tr);
-    // the forks' table and, for a run on a team, the cache of its accounts (in the frame)
+    // a run on a team: the cache of its blocks' accounts (in the frame), the ranks' measured speeds
     const bool forked = c.rule.threads >= 2;
-    fork_table *ft = nullptr, account_table;
     slot_cache *cache = c.cache;
     if (forked) {
-        ft = reinterpret_cast<fork_table *>(c.take((sizeof(fork_table) + 7) / 8));
         limb *cp = c.take((sizeof(slot_cache) + 7) / 8);
         if (c.e) {
             cache = reinterpret_cast<slot_cache *>(cp);
             for (auto &x : cache->e) x = slot_cache::entry{};
-        } else {
-            ft = &account_table;
         }
     }
+    double equal[team_max_width], speed[team_max_width], seconds[fork_max_nodes];
+    hval outs[fork_max_nodes];
+    bool measured = false;
+    for (unsigned r = 0; r < team_max_width; ++r) equal[r] = speed[r] = 1;
+    fork_plan P;
     for (unsigned i = p.blocks; i-- > 0;) {
         const uint64_t a = p.cut[i], b = p.cut[i + 1];
         const auto k = c.save();
         const level_rooms lv = block_levels(c, a, b, p.leaf);
-        hval B = make4(c, lv.r[0]);
-        // the odd powers: the tree's per level, the chain's U_b = odd^(2 (b - a))
+        // the chain's U_b = odd^(2 (b - a)); the serial tree's odd powers per level
         upow_table ut;
         value ub{};
         uint64_t ubr = 0;
-        if (c.odd > 1) {
-            upow_build(c, a, b, lv.depth, ut);
-            c.up = &ut;
-            if (i + 1 < p.blocks) {
-                ubr = u_room(c.odd, b - a), ub = make(c, ubr);
-                odd_power(c, ub, ubr, c.odd, b - a);
-            }
+        if (c.odd > 1 && i + 1 < p.blocks) {
+            ubr = u_room(c.odd, b - a), ub = make(c, ubr);
+            odd_power(c, ub, ubr, c.odd, b - a);
         }
-        if (forked) {   // the block's forks: its account at the run's width fills the table (the account: its own)
-            fork_table *t = ft;
-            std::memset(t, 0, sizeof(fork_table));
+        hval B;
+        if (!forked) {
+            B = make4(c, lv.r[0]);
+            if (c.odd > 1) upow_build(c, a, b, lv.depth, ut), c.up = &ut;
+            tree(c, a, b, p.leaf, lv, 0, B);
+        } else {
+            // the plan at the measured speeds where its frame fits, else at equal ones (the query's: it fits)
+            hctx ac{nullptr, c.rule, c.n, c.odd, c.m};
+            ac.cache = cache;
+            uint64_t chain = 0;
+            if (c.e && i + 1 < p.blocks) {   // the chain merge's frame (after the regions' work)
+                hctx cc{nullptr, c.rule, c.n, c.odd, c.m};
+                cc.cache = cache;
+                hval Bx = out_at(nullptr, lv.r[0]);
+                value tx[3];
+                for (value &v : tx) v = value{nullptr, 0, 0, 0, 0};
+                value ux{};
+                merge_chain(cc, a, b, Bx, tx, tr, p.keep[i], ux, ubr);
+                chain = cc.peak;
+                c.stack = std::max(c.stack, cc.stack);
+            }
+            const bool balance = c.e && p.balance && measured;
+            fork_plan_of(P, ac, a, b, p.leaf, balance ? speed : equal);
+            if (balance && fork_block_bytes(P, chain) > c.e->stack.room()) fork_plan_of(P, ac, a, b, p.leaf, equal);
+            c.stack = std::max(c.stack, P.stack);
+            limb *r0 = c.take(P.region[0]);
+            const auto k1 = c.save();
+            limb *r1 = c.take(P.region[1]);
+            uint8_t *w = reinterpret_cast<uint8_t *>(c.take((P.work + 7) / 8));
             if (c.e) {
-                hctx ac{nullptr, c.rule, c.n, c.odd, c.m};
-                ac.cache = cache, ac.forks = t, ac.up = c.up;
-                hval tmp{};
-                tree(ac, a, b, p.leaf, lv, 0, tmp);
+                for (unsigned x = 0; x < P.count; ++x) seconds[x] = 0;
+                const fork_exec X{&P, &c, p.leaf, {r0, r1}, w, seconds, outs};
+                fork_node_run(X, 0, c.e->team);
+                // the parts' speeds (cost per second and rank), averaged with the blocks' before
+                for (unsigned x = 0; x < P.count; ++x) {
+                    const fork_node &N = P.node[x];
+                    if (N.child[0] >= 0 || !(seconds[x] > 0)) continue;
+                    const double v = fork_cost(c.n, N.x, N.y) / seconds[x] / double(N.width);
+                    for (unsigned r = N.base; r < N.base + N.width; ++r) speed[r] = measured ? 0.5 * speed[r] + 0.5 * v : v;
+                }
+                measured = measured || P.count > 1;
             }
-            c.forks = t;
+            c.restore(k1);
+            B = c.e ? outs[0] : out_at(r0, lv.r[0]);   // the root's output: the block's values, at region 0's start
         }
-        tree(c, a, b, p.leaf, lv, 0, B);
-        c.forks = nullptr;
         if (i + 1 == p.blocks) {   // the last block: its values, truncated
             for (unsigned x = 0; x < 3; ++x) {
                 value &src = B.v[x == 0 ? D : x == 1 ? T : E];
@@ -874,6 +1061,7 @@ status harmonic_query(uint64_t n, uint64_t terms, double bits, const series_limi
     // n = odd 2^m: the odd part a word's square (the leaf batches' powers, upow), k^2 a word (the leaves)
     if (p.odd >= (uint64_t(1) << 16) || terms >= (uint64_t(1) << 32)) return unsupported();
     p.threads = std::max(lim.threads, 1u);
+    p.balance = sw.harmonic_balance ? 1 : 0;
     p.leaf = 16;
     // the blocks from the tail: each the longest whose exact T stays within the limbs kept at its start, and at least
     // the switches' floor per rank (gamma.md 4.3)

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Euler's constant (series/constant.hpp, docs/design/gamma.md): its decimal digits against y-cruncher's check digits
 // (Binaries/Digits/Euler's Constant.txt: the ten digits ending at fraction digit 50, 100 and 10,000), alone and on a team
-// of up to 4 ranks (the same digits); its fp value against gamma to 8448 bits (mpmath, below) at ~900 precisions to the
+// of up to 4 ranks (the same digits; its forks cut at equal speeds and by the ranks' measured ones); its fp value against gamma to 8448 bits (mpmath, below) at ~900 precisions to the
 // bound, on frames of exactly the quotes and without allocation; and the harmonic sums A, B (series/harmonic.hpp) of the
 // chain of truncated blocks against the exact tree (one block) to their relative bound, alone and on the team, for n = 2^m
 // and n = c 2^m (U's odd powers); the digits again with Brent-McMillan's n forced to 7 2^9 and 13 2^8 (ln n by two and
@@ -49,12 +49,13 @@ struct digits_out {
     std::string integer, fraction;
     uint64_t proven = 0;
 };
-digits_out run_digits(uint64_t digits, team_view tv, bool &frame_ok, uint64_t n = 0) {
+digits_out run_digits(uint64_t digits, team_view tv, bool &frame_ok, uint64_t n = 0, bool balance = false) {
     series_limits lim;
     lim.threads = tv.t ? tv.width : 1;
     digits_plan d;
     series_switches sw;
     sw.gamma_n = n;
+    sw.harmonic_balance = balance;   // the forks cut by the ranks' measured speeds (gamma.md 13.4 item 3)
     CHECK(constant_digits_query(constant_id::gamma, digits, lim, sw, d).ok() && (!n || d.value.bm_n == n));
     std::vector<uint8_t> room(d.frame_bytes), out(d.layout.bytes);
     frame f(room.data(), room.size());
@@ -187,10 +188,11 @@ int main() {
             std::fprintf(stderr, "gamma: %llu digits: integer %s, proven %llu, %s\n", (unsigned long long)n,
                          o.integer.c_str(), (unsigned long long)o.proven, o.fraction.substr(0, 100).c_str());
         digits_ok = digits_ok && good;
-        if (tm && n > 1000) {
-            const digits_out t = run_digits(n, team_view{tm, 0, width}, frame_ok);
-            team_ok = team_ok && t.fraction == o.fraction && t.integer == o.integer;
-        }
+        if (tm && n > 1000)
+            for (bool balance : {false, true}) {
+                const digits_out t = run_digits(n, team_view{tm, 0, width}, frame_ok, 0, balance);
+                team_ok = team_ok && t.fraction == o.fraction && t.integer == o.integer;
+            }
         // Brent-McMillan's n forced odd (gamma.md 8: U's odd powers; ln n by two and four series): the same digits
         if (n > 1000)
             for (uint64_t forced : {uint64_t(7) << (slow ? 7 : 9), uint64_t(13) << (slow ? 6 : 8)}) {
@@ -199,7 +201,7 @@ int main() {
                 if (!same) std::fprintf(stderr, "gamma: %llu digits with n %llu differ\n", (unsigned long long)n, (unsigned long long)forced);
                 digits_ok = digits_ok && same;
                 if (tm) {
-                    const digits_out t = run_digits(n, team_view{tm, 0, width}, frame_ok, forced);
+                    const digits_out t = run_digits(n, team_view{tm, 0, width}, frame_ok, forced, forced % 2 == 1);
                     team_ok = team_ok && t.fraction == o.fraction && t.integer == o.integer;
                 }
             }

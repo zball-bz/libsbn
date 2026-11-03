@@ -1,0 +1,17 @@
+# step 2 (fork layout: two parity regions + work areas; chain products through transient rooms; harmonic_balance)
+# against 46c35beb's harmonic.cpp (pgam_old), same library otherwise; longpin.py pinned 4.55 GHz, interleaved; execute s
+# frames: 1e6 W1 20.1 -> 14.1 MiB, 1e7 W1 159.9 -> 110.8, 1e7 W16 196.9 -> 130.8, 1e8 W16 1859.5 -> 1183.1
+# values bit-identical to 46c35beb's (hash of the fp result: W1 3e5 1e6, W4 1e6 with n 2^19, 7 2^16, 13 2^15, W16 3e6)
+size  width  old                    new (balance off)
+1e6   W1     0.653 0.655            0.650 0.649
+1e7   W1     10.899 10.900          10.761 10.750
+1e7   W16    1.281 1.292 1.285      1.242 1.240 1.237
+1e8   W16    19.648 20.012          19.342 19.248 (same session as the old ones)
+
+# harmonic_balance at 1e8 W16 (cuts by the ranks' measured speeds), interleaved, runs with a sibling > 10 % dropped:
+#   on  18.988 19.160 (and 19.510 19.459 in the first session)
+#   off 18.952 19.129 18.952 (and 19.342 19.248)
+# The leaves' critical path does shrink (harmonic_bal_probe.cpp: per block the two sides' slowest part; summed over the
+# blocks 6.79 / 6.83 s on, 6.30 / 7.62 s off), but the whole is no faster: under the power cap a side that finishes
+# early hands its power to the other (CCD1's measured speed 2.74-2.83 on, 2.82-2.90 off; CCD0 3.38-3.62 on,
+# 3.46-3.58 off, cost units per second). Default off.
