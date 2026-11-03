@@ -111,9 +111,15 @@ inline big eval(const product &x, uint64_t k) {
 }
 inline big eval_p(const series_term &t, uint64_t k) {
     big a = big::of(0);
-    for (int i = int(t.a_degree); i >= 0; --i) {
-        const int64_t c = t.a[i];
-        a = add(mul(a, big::of(k)), big::of(c < 0 ? u128(uint64_t(-(c + 1))) + 1 : u128(c), c < 0));
+    for (int i = int(t.a_degree); i >= 0; --i) {   // (wide coefficients: their limbs)
+        uint64_t w[max_a_limbs];
+        bool neg = false;
+        const unsigned n = a_coefficient(t, unsigned(i), w, neg);
+        big c;
+        c.w.assign(w, w + n);
+        c.neg = neg;
+        c.trim();
+        a = add(mul(a, big::of(k)), c);
     }
     return mul(eval(t.P, k), a);
 }

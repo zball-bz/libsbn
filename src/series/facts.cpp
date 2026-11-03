@@ -95,7 +95,7 @@ void canonical(product &x) noexcept {
     std::sort(x.c, x.c + x.nc, [](const prime_power &l, const prime_power &r) { return l.p < r.p; });
     m = 0;
     for (unsigned i = 0; i < x.nc; ++i)
-        if (m && x.c[m - 1].p == x.c[i].p) x.c[m - 1].e += x.c[i].e;
+        if (m && x.c[m - 1].p == x.c[i].p) x.c[m - 1].e += x.c[i].e, x.c[m - 1].unfactored &= x.c[i].unfactored;
         else x.c[m++] = x.c[i];
     x.nc = m;
     for (unsigned i = x.nf; i < max_factors; ++i) x.f[i] = {};
@@ -166,8 +166,11 @@ bool check_product(const product &x, uint64_t k1, uint32_t &why) noexcept {
         if (v < 1) { why = series_limit_positive; return false; }
     }
     for (unsigned i = 0; i < x.nc; ++i) {
-        if (x.c[i].e < 1) { why = series_limit_shape; return false; }
-        if (!nt::is_prime(x.c[i].p)) { why = series_limit_prime; return false; }
+        if (x.c[i].e < 1 || x.c[i].unfactored > 1) { why = series_limit_shape; return false; }
+        if (x.c[i].unfactored ? x.c[i].p < 3 || !(x.c[i].p & 1) : !nt::is_prime(x.c[i].p)) {
+            why = series_limit_prime;
+            return false;
+        }
     }
     return true;
 }
@@ -209,14 +212,14 @@ double product_log2_at(const product &x, double log2_c, uint64_t k, bool upper) 
 // log2 of an upper bound of |a(k)| at n (sum |a_i| n^i), which bounds |a(k)| (k / n)^deg for k >= n
 double poly_log2_upper(const series_term &t, uint64_t n) noexcept {
     long double s = 0, p = 1;
-    for (unsigned i = 0; i <= t.a_degree; ++i, p *= (long double)n) s += std::fabs((long double)t.a[i]) * p;
+    for (unsigned i = 0; i <= t.a_degree; ++i, p *= (long double)n) s += a_magnitude(t, i) * p;
     if (s <= 0) return none;
     const double v = double(std::log2(s));
     return v + unit * (std::fabs(v) + 1);
 }
 unsigned poly_bits_upper(const series_term &t, uint64_t k) noexcept {   // bit length of sum |a_i| k^i (saturating)
     u128 s = 0, p = 1;
-    bool big = false;
+    bool big = t.a_words >= 2;   // wide: through logarithms
     for (unsigned i = 0; i <= t.a_degree && !big; ++i) {
         const uint64_t c = t.a[i] < 0 ? uint64_t(-(t.a[i] + 1)) + 1 : uint64_t(t.a[i]);
         const u128 term = p * c;
@@ -337,8 +340,51 @@ status series_analyze(const series_term &in, series_facts &out) noexcept {
     uint32_t why = 0;
     for (product *x : {&t.P, &t.Q, &t.R})
         if (!check_product(*x, k1, why)) return refuse(why);
+    // a(k): wide coefficients within the limbs, narrowed where they all fit int64; the unused entries zero (terms
+    // compare by their bytes)
+    if (t.a_words == 1 || (t.a_words >= 2 && uint64_t(t.a_degree + 1) * t.a_words > max_a_limbs) || t.reserved)
+        return refuse(series_limit_shape);
+    if (t.a_words >= 2) {
+        bool narrow = true;
+        for (unsigned i = 0; i <= t.a_degree; ++i) {
+            uint64_t w[max_a_limbs];
+            bool neg;
+            const unsigned n = a_coefficient(t, i, w, neg);
+            if (n > 1 || (n == 1 && w[0] > (neg ? uint64_t(1) << 63 : (uint64_t(1) << 63) - 1))) narrow = false;
+        }
+        if (narrow) {
+            for (unsigned i = 0; i <= t.a_degree; ++i) {
+                uint64_t w[max_a_limbs];
+                bool neg;
+                const unsigned n = a_coefficient(t, i, w, neg);
+                t.a[i] = !n ? 0 : neg ? int64_t(uint64_t(0) - w[0]) : int64_t(w[0]);
+            }
+            t.a_words = 0;
+        } else {
+            for (unsigned i = 0; i <= max_a_degree; ++i) t.a[i] = 0;
+            for (unsigned i = (t.a_degree + 1) * t.a_words; i < max_a_limbs; ++i) t.a_wide[i] = 0;
+            t.a_negative &= (2u << t.a_degree) - 1;
+            for (unsigned i = 0; i <= t.a_degree; ++i) {   // a zero coefficient's sign cleared
+                uint64_t w[max_a_limbs];
+                bool neg;
+                if (!a_coefficient(t, i, w, neg)) t.a_negative &= ~(1u << i);
+            }
+        }
+    }
+    if (t.a_words < 2) {
+        for (unsigned i = 0; i < max_a_limbs; ++i) t.a_wide[i] = 0;
+        t.a_negative = 0;
+    }
     for (unsigned i = t.a_degree + 1; i <= max_a_degree; ++i) t.a[i] = 0;
-    if (t.a_degree == 0 && t.a[0] == 0) return refuse(series_limit_shape);   // a zero multiplier
+    {   // a zero multiplier
+        bool zero = true;
+        for (unsigned i = 0; i <= t.a_degree; ++i) {
+            uint64_t w[max_a_limbs];
+            bool neg;
+            if (a_coefficient(t, i, w, neg)) zero = false;
+        }
+        if (zero) return refuse(series_limit_shape);
+    }
     for (product *x : {&t.P, &t.Q, &t.R}) canonical(*x);
     // the recipe
     if (t.stride) {

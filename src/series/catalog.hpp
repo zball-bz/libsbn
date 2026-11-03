@@ -19,6 +19,15 @@
 //                   Q = 270 (9k-8)(9k-7)(9k-5)(9k-4)(9k-2)(9k-1)(10k-9)(10k-7)(10k-3)(10k-1)(12k-11)(12k-7)(12k-5)(12k-1),
 //                   R = -k^5 (2k-1)^3 (3k-2)(3k-1)(4k-3)(4k-1)(6k-5)(6k-1): 39.4 bits a term (Zuniga 2023-vi;
 //                   y-cruncher's default for zeta(3), "Zeta(3) - Zuniga (2023-vi)")                    (common)
+//   zuniga_log(u, v)  S = sum_{k >= 1} P(k) / Q(k) prod_{j < k} R(j) / Q(j) = 2 log(u / v) / (u - v), u > v >= 1
+//                   coprime, P = A k + B with A = -2u^5 + 18u^4v + 128u^3v^2 + 128u^2v^3 + 18uv^4 - 2v^5 and
+//                   B = u^5 - 5u^4v - 20u^3v^2 - 20u^2v^3 - 5uv^4 + v^5, Q = 6 u^2 v^2 (u + v)^2 (6k - 1)(6k - 5),
+//                   R = (u - v)^6 k (2k - 1): (u - v)^6 / (108 u^2 v^2 (u + v)^2) a term (Zuniga 2025: y-cruncher's
+//                   Custom Formulas "Log(n) - Zuniga (2025)" are this series for u / v = 128 / 121, 16 / 13, 17 / 16,
+//                   19 / 16, 23 / 16, 32 / 29, 32 / 31, 256 / 243, 8 / 7, up to a common factor of P, Q, R; A and B
+//                   fitted to them exactly, bench/runs/2026-11-04_logn2); log2_zuniga is u / v = 2. u, v < 2^64: A
+//                   and B wide (6 limbs) past u ~ 1950; the constant's primes past the entries in unfactored words;
+//                   u + v a prime past 2^64 refused (by series_analyze)                            (common)
 // (The formulas and their values checked against mpmath to 50 digits, 2026-11-02.)
 #pragma once
 #include "series/term.hpp"
@@ -34,5 +43,8 @@ series_term log2_binary() noexcept;
 series_term log2_zuniga() noexcept;
 series_term catalan_pilehrood() noexcept;
 series_term zeta3_zuniga() noexcept;
+series_term zuniga_log(uint64_t u, uint64_t v) noexcept;   // u > v >= 1 coprime
+// t with P's constant times m (S times m: log(n)'s coefficients past 2^62 move there; m's primes into the constant)
+series_term times_constant(series_term t, uint64_t m) noexcept;
 
 }  // namespace sbn4::series

@@ -93,10 +93,10 @@ bool cancel_query(const series_facts &F, uint64_t k0, uint64_t k1, uint32_t span
             if (cand[i] == q) return;
         if (nc < cancel_lanes) cand[nc++] = uint32_t(q);
     };
-    for (unsigned i = 0; i < t.Q.nc; ++i)
-        if (t.Q.c[i].p != 2) add(t.Q.c[i].p);
+    for (unsigned i = 0; i < t.Q.nc; ++i)   // (an unfactored entry is no prime: left out, as the cofactor)
+        if (t.Q.c[i].p != 2 && !t.Q.c[i].unfactored) add(t.Q.c[i].p);
     for (unsigned i = 0; i < t.R.nc; ++i)
-        if (t.R.c[i].p != 2) add(t.R.c[i].p);
+        if (t.R.c[i].p != 2 && !t.R.c[i].unfactored) add(t.R.c[i].p);
     nconst = nc;
     const uint32_t most = 64 * vectors;   // all narrow
     for (uint64_t q = 3; nc < most && q <= p.bound; q += 2)
@@ -122,9 +122,11 @@ bool cancel_query(const series_facts &F, uint64_t k0, uint64_t k1, uint32_t span
         return -1;
     };
     for (unsigned i = 0; i < t.Q.nc; ++i)
-        if (const int l = t.Q.c[i].p == 2 ? -1 : lane_of(t.Q.c[i].p); l >= 0) p.qconst[l] = uint16_t(p.qconst[l] + t.Q.c[i].e);
+        if (const int l = t.Q.c[i].p == 2 || t.Q.c[i].unfactored ? -1 : lane_of(t.Q.c[i].p); l >= 0)
+            p.qconst[l] = uint16_t(p.qconst[l] + t.Q.c[i].e);
     for (unsigned i = 0; i < t.R.nc; ++i)
-        if (const int l = t.R.c[i].p == 2 ? -1 : lane_of(t.R.c[i].p); l >= 0) p.rconst[l] = uint16_t(p.rconst[l] + t.R.c[i].e);
+        if (const int l = t.R.c[i].p == 2 || t.R.c[i].unfactored ? -1 : lane_of(t.R.c[i].p); l >= 0)
+            p.rconst[l] = uint16_t(p.rconst[l] + t.R.c[i].e);
     for (uint32_t l = 0; l < p.lanes; ++l) {   // (unused lanes: prime 1, exponent 0, never expanded)
         uint64_t x = 1;
         uint8_t e = 0;

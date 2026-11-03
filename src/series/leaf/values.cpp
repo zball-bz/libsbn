@@ -51,29 +51,10 @@ void leaf_value(const series_term &t, const struct product &X, bool is_p, uint64
         for (uint32_t e = 0; e < f.power; ++e) times(w);
     }
     if (is_p) {
-        // a(k) by Horner, signed, on a few limbs (|a(k)| < 2^(67 + 63 deg) for k < 2^62)
-        limb A[max_a_degree + 3];
-        uint64_t an = 0;
+        // a(k) by Horner, signed, on a few limbs (|a(k)| < 2^(67 + 63 deg) for k < 2^62, wide: a_words limbs more)
+        limb A[a_room];
         bool aneg = false;
-        for (int i = int(t.a_degree); i >= 0; --i) {
-            if (an) {
-                const limb c = core::mul_1(A, A, an, k);
-                if (c) A[an++] = c;
-                while (an && !A[an - 1]) --an;
-            }
-            const int64_t ci = t.a[i];
-            const limb m = ci < 0 ? limb(-(ci + 1)) + 1 : limb(ci);
-            const bool s = ci < 0;
-            if (!m) continue;
-            if (!an) A[an++] = m, aneg = s;
-            else if (aneg == s) {
-                if (core::add_1(A, an, m)) A[an++] = 1;
-            } else if (an > 1 || A[0] >= m) {
-                core::sub_1(A, an, m);
-                while (an && !A[an - 1]) --an;
-            } else
-                A[0] = m - A[0], aneg = s;
-        }
+        const uint64_t an = a_value_limbs(t, k, A, aneg);
         if (!an) {
             v.n = 0, v.e2 = 0, v.neg = 0;
             return;

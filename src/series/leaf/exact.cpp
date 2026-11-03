@@ -32,8 +32,8 @@ part_plan part_plan_of(const series_term &t, const struct product &X, const limb
     }
     if (is_p) {
         long double am = 0, kk = 1;
-        for (unsigned i = 0; i <= t.a_degree; ++i, kk *= (long double)kmax) am += std::fabs((long double)t.a[i]) * kk;
-        pl.small_a = am < 4.25e37L;   // 2^125
+        for (unsigned i = 0; i <= t.a_degree; ++i, kk *= (long double)kmax) am += a_magnitude(t, i) * kk;
+        pl.small_a = am < 4.25e37L && t.a_words < 2;   // 2^125
     }
     return pl;
 }
@@ -70,7 +70,7 @@ void exact_part(const series_term &t, const struct product &X, const limb *cx, u
     if (is_p) {
         // a(k) by Horner, signed: in 128 bits where it stays there, else on limbs (leaf_value's)
         __int128 a = 0;
-        bool wide = false;
+        bool wide = t.a_words >= 2;
         if (pl.small_a)
             for (int i = int(t.a_degree); i >= 0; --i) a = a * __int128(k) + t.a[i];
         else
@@ -92,31 +92,9 @@ void exact_part(const series_term &t, const struct product &X, const limb *cx, u
         } else {
             if (g != 1) times(g);
             g = 1;
-            limb A[max_a_degree + 3];
-            uint64_t an = 0;
+            limb A[a_room];
             bool aneg = false;
-            for (int i = int(t.a_degree); i >= 0; --i) {
-                if (an) {   // A *= k, inline (a few limbs)
-                    limb c = 0;
-                    for (uint64_t i2 = 0; i2 < an; ++i2) {
-                        const u128 p = u128(A[i2]) * k + c;
-                        A[i2] = limb(p), c = limb(p >> 64);
-                    }
-                    if (c) A[an++] = c;
-                }
-                const int64_t ci = t.a[i];
-                const limb m = ci < 0 ? limb(-(ci + 1)) + 1 : limb(ci);
-                const bool s = ci < 0;
-                if (!m) continue;
-                if (!an) A[an++] = m, aneg = s;
-                else if (aneg == s) {
-                    if (core::add_1(A, an, m)) A[an++] = 1;
-                } else if (an > 1 || A[0] >= m) {
-                    core::sub_1(A, an, m);
-                    while (an && !A[an - 1]) --an;
-                } else
-                    A[0] = m - A[0], aneg = s;
-            }
+            const uint64_t an = a_value_limbs(t, k, A, aneg);
             if (!an) {
                 r.n = 0, r.neg = 0;
                 return;

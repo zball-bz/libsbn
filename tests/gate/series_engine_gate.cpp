@@ -72,7 +72,10 @@ int main() {
     // 1 .. 11, every recipe through exact_batch, series_tree::words 0, 1, 2, 3 (word groups) each against the exact node;
     // since the leaf parts by differences, 2026-11-03: words 2 with diffs 0, 1, 2 and words 3 with diffs 0, 2)
     std::vector<series_term> terms = {e_minus_one(), chudnovsky(), zeta3(), acoth(26), acoth(4801), log2_binary(),
-                                      log2_zuniga(), catalan_pilehrood(), zeta3_zuniga(), acot(239)};
+                                      log2_zuniga(), catalan_pilehrood(), zeta3_zuniga(), acot(239),
+                                      // Zuniga's log(u / v): wide a(k) (6 limbs), unfactored constant entries
+                                      zuniga_log(2147483648, 2147483647), zuniga_log(18446744073709551557ull, 18446744073709551555ull),
+                                      zuniga_log(614889782588491410ull, 614889782588491409ull), zuniga_log(144115188075855873ull, 144115188075855871ull)};
     for (int t = 0; t < 8; ++t) {
         series_term r = acoth(2 + g.below(50));
         r.R.nf = 0, r.Q.nf = 0;
@@ -84,6 +87,15 @@ int main() {
         r.a[1] = int64_t(g.below(7)) - 3, r.a_degree = 1;
         if (r.a[0] + r.a[1] * int64_t(r.begin) == 0) r.a[0] = 2;
         terms.push_back(r);
+    }
+    {   // the Zuniga terms analyze: wide a(k) (narrowed at u = 128), an unfactored entry in the third's Q
+        series_facts F{};
+        CHECK(series_analyze(zuniga_log(128, 121), F).ok() && F.term.a_words == 0 && F.term.a[1] > 0);
+        CHECK(series_analyze(zuniga_log(2147483648, 2147483647), F).ok() && F.term.a_words == 6);
+        CHECK(series_analyze(zuniga_log(614889782588491410ull, 614889782588491409ull), F).ok() && F.term.a_words == 6);
+        unsigned unf = 0;
+        for (unsigned i = 0; i < F.term.Q.nc; ++i) unf += F.term.Q.c[i].unfactored;
+        CHECK(unf > 0);
     }
     std::vector<uint8_t> room;
     std::vector<uint64_t> tbuf, dbuf, ubuf;
@@ -143,6 +155,8 @@ int main() {
             {zeta3(), 0, 8, 64 * 1.20205690315959428539973816151144999L},
             {acoth(26), 0, 10, std::atanh(1.0L / 26) / 26},
             {log2_binary(), 1, 70, 0.693147180559945309417232121458176568L},
+            {zuniga_log(128, 121), 1, 12, 2 * std::log(128.0L / 121) / 7},
+            {zuniga_log(2147483648, 2147483647), 1, 4, 2 * std::log1p(1.0L / 2147483647)},
         };
         bool vok = true;
         for (const known &k : ks) {
@@ -298,7 +312,8 @@ int main() {
     {
         struct cnode { series_term t; uint64_t n; };
         const cnode cn[] = {{chudnovsky(), 3000}, {zeta3(), 2000}, {acoth(26), 3000}, {log2_zuniga(), 4000},
-                            {catalan_pilehrood(), 3000}, {zeta3_zuniga(), 1500}};
+                            {catalan_pilehrood(), 3000}, {zeta3_zuniga(), 1500}, {zuniga_log(128, 121), 3000},
+                            {zuniga_log(614889782588491410ull, 614889782588491409ull), 1500}};
         bool cok = true;
         unsigned reduced = 0, cnodes = 0;
         auto run = [&](const series_facts &F, uint64_t a, uint64_t b, unsigned need, const series_tree &tr, unsigned w,

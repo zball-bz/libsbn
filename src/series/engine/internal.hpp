@@ -40,8 +40,10 @@ struct need_cache {
         plan::mul_need need;
     } e[size];
 };
-// the bits of |a(k)| at most (k < 2^62): the leaf's room and the first look's bound
-inline constexpr uint64_t a_bits(const series_term &t) noexcept { return 128 + 64 * uint64_t(t.a_degree); }
+// the bits of |a(k)| at most (k < 2^62): the leaf's room and the first look's bound (wide: a_words limbs a coefficient)
+inline constexpr uint64_t a_bits(const series_term &t) noexcept {
+    return 128 + 64 * uint64_t(t.a_degree) + (t.a_words >= 2 ? 64 * uint64_t(t.a_words) : 0);
+}
 struct diff_gen;
 struct ctx {
     const series_facts &F;
@@ -168,7 +170,7 @@ inline void strip_into(value &dst, const limb *p, uint64_t n, uint32_t neg) noex
 inline bool positive_hyper(const series_facts &F) noexcept {
     const series_term &t = F.term;
     return F.kind == recipe::hyper && !t.P.sign0 && !t.P.sign1 && !t.Q.sign0 && !t.Q.sign1 && t.a_degree == 0 &&
-           t.a[0] > 0 && !(t.first.present && t.first.t_negative);
+           t.a_words < 2 && t.a[0] > 0 && !(t.first.present && t.first.t_negative);
 }
 
 // ---- the functions the engine's files call across one another ----

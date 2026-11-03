@@ -33,7 +33,23 @@ void diff_coeffs(const series_term &t, const struct product &X, bool is_p, const
     if (!is_p) return;
     std::memset(y, 0, uint64_t(d + 1) * W * 8);
     for (unsigned r = 0; r <= deg; ++r)
-        for (unsigned i = 0; i <= t.a_degree; ++i) tc_addmul(y + uint64_t(r + i) * W, co + uint64_t(r) * W, W, t.a[i], tmp);
+        for (unsigned i = 0; i <= t.a_degree; ++i) {
+            if (t.a_words < 2) {
+                tc_addmul(y + uint64_t(r + i) * W, co + uint64_t(r) * W, W, t.a[i], tmp);
+                continue;
+            }
+            // wide: a limb at a time, limb j shifted j limbs (mod 2^(64 W))
+            uint64_t w[max_a_limbs];
+            bool neg;
+            const unsigned n = a_coefficient(t, i, w, neg);
+            for (unsigned j = 0; j < n && j < W; ++j) {
+                if (!w[j]) continue;
+                tc_mul(tmp, co + uint64_t(r) * W, W - j, w[j]);
+                limb *dst = y + uint64_t(r + i) * W + j;
+                if (neg) tc_sub(dst, tmp, W - j);
+                else tc_add(dst, tmp, W - j);
+            }
+        }
     std::memcpy(co, y, uint64_t(d + 1) * W * 8);
 }
 // part p's table at k0 (lanes of step `lanes`) from its coefficients co; y: (d + 1) W limbs
@@ -78,7 +94,7 @@ uint64_t diff_part_bits(const series_facts &F, unsigned x, uint64_t kmax) noexce
     }
     if (x == 0) {   // |a(k)| <= sum |a_i| kmax^i (2 bits for the long double's rounding)
         long double am = 0, kk = 1;
-        for (unsigned i = 0; i <= t.a_degree; ++i, kk *= (long double)kmax) am += std::fabs((long double)t.a[i]) * kk;
+        for (unsigned i = 0; i <= t.a_degree; ++i, kk *= (long double)kmax) am += a_magnitude(t, i) * kk;
         bits += uint64_t(std::log2(am + 1)) + 2;
     }
     return bits;

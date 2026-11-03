@@ -87,7 +87,7 @@ bool words_fit(const ctx &c, uint64_t b) noexcept {
     uint32_t sp = 0;
     if (!product_word(t.P, b - 1, p, sp)) return false;
     long double am = 0, kk = 1;   // sum |a_i| k^i
-    for (unsigned i = 0; i <= t.a_degree; ++i, kk *= (long double)(b - 1)) am += std::fabs((long double)t.a[i]) * kk;
+    for (unsigned i = 0; i <= t.a_degree; ++i, kk *= (long double)(b - 1)) am += a_magnitude(t, i) * kk;
     return am * (long double)p < 1.8e19L;
 }
 unsigned levels_of(const ctx &c, uint64_t a, uint64_t b, level *lv, bool slots, bool own) noexcept {
