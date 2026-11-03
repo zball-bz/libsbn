@@ -9,6 +9,7 @@
 #include "common/machine.hpp"
 #include "plan/slot.hpp"
 #include "series/facts.hpp"
+#include "team/exec.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -80,8 +81,19 @@ struct slot_cache {
     static constexpr unsigned size = 512;
     struct entry {
         uint64_t an = 0, bn = 0;
+        unsigned threads = 0;
+        bool loaded = false;
         plan::slot s;
     } e[size];
+};
+// A block's forks (gamma.md 4.2): the top nodes of its tree halved at the term midpoint onto halves of the team down to
+// single ranks, while a node has fork_min_terms; part_bytes[d][w]: the frame a part rooted at depth d on w ranks takes
+// (the most over the block's parts: the account of the block at its width, before it runs)
+constexpr unsigned fork_depths = 8;
+constexpr uint64_t fork_min_terms = 2048;
+constexpr uint64_t part_stack = 128 << 10;   // a part's leader on a worker's stack: the recursion, leaf batches
+struct fork_table {
+    uint64_t part_bytes[fork_depths][team_max_width + 1];
 };
 
 struct hctx {
@@ -90,6 +102,7 @@ struct hctx {
     uint64_t n, odd;
     unsigned m;
     slot_cache *cache = nullptr;   // the account's
+    fork_table *forks = nullptr;   // the block's: written by its account, read by its run
     uint64_t at = 0, peak = 0, stack = 0;
 
     limb *take(uint64_t limbs) noexcept {
@@ -116,8 +129,10 @@ struct hctx {
             s.an = an, s.bn = bn, s.need = plan::mul_need_of(an, bn, false, rule);
             return s;
         }
-        slot_cache::entry &x = cache->e[((an * 0x9e3779b97f4a7c15ull) ^ (bn * 0xc2b2ae3d27d4eb4full)) >> 55];
-        if (x.an != an || x.bn != bn) x.an = an, x.bn = bn, x.s = plan::slot_of(an, bn, rule);
+        slot_cache::entry &x =
+            cache->e[((an * 0x9e3779b97f4a7c15ull) ^ (bn * 0xc2b2ae3d27d4eb4full) ^ (uint64_t(rule.threads) << 40)) >> 55];
+        if (x.an != an || x.bn != bn || x.threads != rule.threads || x.loaded != rule.loaded)
+            x.an = an, x.bn = bn, x.threads = rule.threads, x.loaded = rule.loaded, x.s = plan::slot_of(an, bn, rule);
         return x.s;
     }
 };
@@ -483,6 +498,21 @@ level_rooms block_levels(const hctx &c, uint64_t a, uint64_t b, unsigned leaf) n
     return L;
 }
 
+void tree(hctx &c, uint64_t a, uint64_t b, unsigned leaf, const level_rooms &lv, unsigned d, hval &out) noexcept;
+struct fork_job {
+    const hctx *parent;
+    uint64_t x[3];   // a, mid, b
+    unsigned leaf, d;
+    const level_rooms *lv;
+    hval *out[2];
+};
+void fork_part(void *p, unsigned part, const exec &pe) {
+    const fork_job &j = *static_cast<const fork_job *>(p);
+    const hctx &P = *j.parent;
+    hctx c{&pe, plan::mul_rule{P.rule.tu, pe.team.t ? pe.team.width : 1, false, true}, P.n, P.odd, P.m};
+    c.forks = P.forks;
+    tree(c, j.x[part], j.x[part + 1], j.leaf, *j.lv, j.d + 1, *j.out[part]);
+}
 void tree(hctx &c, uint64_t a, uint64_t b, unsigned leaf, const level_rooms &lv, unsigned d, hval &out) noexcept {
     if (b - a <= leaf || d == lv.depth) {
         leaf_batch(c, a, b, out);
@@ -491,8 +521,32 @@ void tree(hctx &c, uint64_t a, uint64_t b, unsigned leaf, const level_rooms &lv,
     const uint64_t mid = (a + b) / 2;
     const auto k = c.save();
     hval L = make4(c, lv.r[d + 1]), R = make4(c, lv.r[d + 1]);
-    if (c.e) tree(c, a, mid, leaf, lv, d + 1, L);
-    tree(c, mid, b, leaf, lv, d + 1, R);   // (the account: the right child, the larger)
+    const unsigned w = c.rule.threads;
+    if (w >= 2 && b - a >= fork_min_terms && d + 1 < fork_depths && c.forks) {
+        // a fork: the halves at once on [0, w0) and [w0, w) of the team, each in its own part of the frame
+        const unsigned wp[2] = {w / 2, w - w / 2};
+        const uint64_t x[3] = {a, mid, b};
+        if (!c.e) {   // the parts' accounts on their widths (loaded products), the table's entries the most of them
+            uint64_t bytes = 0;
+            for (unsigned part = 0; part < 2; ++part) {
+                hctx pc{nullptr, plan::mul_rule{c.rule.tu, wp[part], false, true}, c.n, c.odd, c.m};
+                pc.cache = c.cache, pc.forks = c.forks;
+                hval t{};
+                tree(pc, x[part], x[part + 1], leaf, lv, d + 1, t);
+                uint64_t &e = c.forks->part_bytes[d + 1][wp[part]];
+                e = std::max(e, pc.peak + 64);
+                bytes += plan::take_bytes(e);
+                c.stack = std::max({c.stack, pc.stack, part_stack});
+            }
+            c.peak = std::max(c.peak, c.at + bytes);
+        } else {
+            fork_job j{&c, {x[0], x[1], x[2]}, leaf, d, &lv, {&L, &R}};
+            exec_fork(*c.e, wp[0], c.forks->part_bytes[d + 1][wp[0]], c.forks->part_bytes[d + 1][wp[1]], fork_part, &j);
+        }
+    } else {
+        if (c.e) tree(c, a, mid, leaf, lv, d + 1, L);
+        tree(c, mid, b, leaf, lv, d + 1, R);   // (the account: the right child, the larger)
+    }
     merge_exact(c, a, mid, L, R, out);
     c.restore(k);
 }
@@ -581,12 +635,38 @@ void run(hctx &c, const harmonic_plan &p, harmonic_value *res) noexcept {
     for (auto &set : tails)
         for (value &v : set) v = make(c, tr);
     unsigned cur = 0;
+    // the forks' table and, for a run on a team, the cache of its accounts (in the frame)
+    const bool forked = c.rule.threads >= 2;
+    fork_table *ft = nullptr, account_table;
+    slot_cache *cache = c.cache;
+    if (forked) {
+        ft = reinterpret_cast<fork_table *>(c.take((sizeof(fork_table) + 7) / 8));
+        limb *cp = c.take((sizeof(slot_cache) + 7) / 8);
+        if (c.e) {
+            cache = reinterpret_cast<slot_cache *>(cp);
+            for (auto &x : cache->e) x = slot_cache::entry{};
+        } else {
+            ft = &account_table;
+        }
+    }
     for (unsigned i = p.blocks; i-- > 0;) {
         const uint64_t a = p.cut[i], b = p.cut[i + 1];
         const auto k = c.save();
         const level_rooms lv = block_levels(c, a, b, p.leaf);
         hval B = make4(c, lv.r[0]);
+        if (forked) {   // the block's forks: its account at the run's width fills the table (the account: its own)
+            fork_table *t = ft;
+            std::memset(t, 0, sizeof(fork_table));
+            if (c.e) {
+                hctx ac{nullptr, c.rule, c.n, c.odd, c.m};
+                ac.cache = cache, ac.forks = t;
+                hval tmp{};
+                tree(ac, a, b, p.leaf, lv, 0, tmp);
+            }
+            c.forks = t;
+        }
         tree(c, a, b, p.leaf, lv, 0, B);
+        c.forks = nullptr;
         if (i + 1 == p.blocks) {   // the last block: its values, truncated
             for (unsigned x = 0; x < 3; ++x) {
                 value &src = B.v[x == 0 ? D : x == 1 ? T : E];
