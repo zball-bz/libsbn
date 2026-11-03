@@ -110,7 +110,7 @@ bool series_words_fit(const series_facts &, uint64_t b) noexcept;
 // (3 limbs), log 2 32 (1), Catalan 16-32 (2), Zuniga's zeta(3) 8 (6)); words 1: on words 32, else 8.
 uint32_t series_auto_leaf(const series_facts &, uint64_t b, uint8_t words) noexcept;
 // A hyper series of positive terms (P and Q unsigned, a(k) a positive constant): its word batches combine consecutive
-// terms into one pass over T and D (series/engine.cpp word_batch) and take longer leaves (series/plan.hpp).
+// terms into one pass over T and D (series/leaf/words.cpp word_batch) and take longer leaves (series/plan.hpp).
 bool series_positive_hyper(const series_facts &) noexcept;
 // A product's predicted time (ns) on up to `threads` ranks, the estimate's (for the chain's merges).
 double series_product_ns(uint64_t an, uint64_t bn, unsigned threads) noexcept;

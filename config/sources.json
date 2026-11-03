@@ -576,13 +576,85 @@
    "layer": "plan"
   },
   {
-   "path": "src/series/engine.cpp",
+   "path": "src/series/engine/values.cpp",
    "language": "cxx",
    "group": "native",
    "layer": "plan"
   },
   {
-   "path": "src/series/cancel.cpp",
+   "path": "src/series/engine/product.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan"
+  },
+  {
+   "path": "src/series/engine/merge.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan"
+  },
+  {
+   "path": "src/series/engine/serial.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan"
+  },
+  {
+   "path": "src/series/engine/account.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan"
+  },
+  {
+   "path": "src/series/engine/tree.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan"
+  },
+  {
+   "path": "src/series/engine/limited.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan"
+  },
+  {
+   "path": "src/series/leaf/values.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan"
+  },
+  {
+   "path": "src/series/leaf/words.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan"
+  },
+  {
+   "path": "src/series/leaf/exact.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan"
+  },
+  {
+   "path": "src/series/leaf/diff.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan"
+  },
+  {
+   "path": "src/series/leaf/batch.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan"
+  },
+  {
+   "path": "src/series/cancel/cancel.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan"
+  },
+  {
+   "path": "src/series/cancel/avx512/vectors.cpp",
    "language": "cxx",
    "group": "native",
    "layer": "plan"

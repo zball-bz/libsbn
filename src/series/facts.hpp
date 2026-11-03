@@ -56,7 +56,7 @@ uint64_t series_bits(const series_facts &, part x, uint64_t a, uint64_t b) noexc
 uint64_t series_twos(const series_facts &, part x, uint64_t a, uint64_t b) noexcept;
 // A lower bound of series_twos(x, a, a + len) over every a at or past the first factored index (len factored terms):
 // per linear factor at least floor(len / 2^t) of any len consecutive values are divisible by 2^t (one residue class of
-// k), the constants' twos every term. For the rooms one bound serves for every node of a tree level (series/engine.cpp).
+// k), the constants' twos every term. For the rooms one bound serves for every node of a tree level (series/engine/serial.cpp).
 uint64_t series_twos_min(const series_facts &, part x, uint64_t len) noexcept;
 
 // A lower bound of -log2 |U(begin, a) / D(begin, a)| for a >= begin (common, hyper; 0 at begin): an error e at a node

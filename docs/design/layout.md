@@ -191,11 +191,11 @@ src/
     gen/                  sieve_wheel.hpp（← src/gen/）
   series/
     term.hpp、facts、catalog、merge.hpp（合并程序）、ops.hpp、plan、constant、chain.cpp、engine.hpp（引擎接口）
-    engine/               ctx.hpp、values.cpp、product.cpp、merge.cpp、tree.cpp、account.cpp、limited.cpp
-    leaf/                 leaf.hpp（对树的接口）、values.hpp、exact.hpp/.cpp、words.cpp、batch.cpp、diff.hpp/.cpp、backend.hpp
+    engine/               internal.hpp、values.cpp、product.cpp、merge.cpp、serial.cpp、tree.cpp、account.cpp、limited.cpp
+    leaf/                 values.hpp/.cpp、exact.hpp/.cpp、words.cpp、batch.cpp、diff.hpp/.cpp、backend.hpp
       avx512/             diff.hpp（8 道差分步进）
-    cancel/               cancel.hpp/.cpp（查询、行、精确除法；判素和模逆改用 nt）、backend.hpp
-      avx512/             vectors.hpp（指数向量的链、合并、展开）
+    cancel/               cancel.hpp/.cpp（查询、行、精确除法；判素和模逆用 nt）
+      avx512/             vectors.cpp（指数向量的链、合并、展开）
 tools/
   build.py、check_layout.py、same_code.py
   core/、fp/、plan/、nt/  各自的生成器（gen_*.py）和输入
@@ -257,25 +257,28 @@ tools/
 
 | 新文件 | 内容（来自 engine.cpp 的段） |
 |---|---|
-| `engine/ctx.hpp` | ctx、need 缓存、房间（leaf_room、level_room、store_room）、值的辅助（trim、add_short、sub_short） |
-| `engine/values.cpp` | add、copy、add_into、strip_into |
-| `engine/product.cpp` | 乘积槽位：merge_slots、网格、sample_need、site、slots_of、product |
-| `engine/merge.cpp` | merge_fused（一次变换上的合并）、共享操作数（shared_of、merge_shared）、merge、one_merge、series_merge* |
-| `engine/tree.cpp` | 层（level、levels_of、slots_at、batch_rooms）、约分的模拟和除（simulate、cancel_cursor、divide_by）、snode、serial_root、fork 树（split_point、fork_plan、best_ns、fork_part、top、tree、tree_body）、series_exact* |
-| `engine/account.cpp` | 代价估计（product_ns、pass_ns、merge_ns、serial_ns） |
-| `engine/limited.cpp` | resident 后端、chain、series_truncate、series_limited*、series_value_mul |
-| `leaf/leaf.hpp` | 叶层对树的接口：word_batch、exact_batch、batch、words_fit、差分生成器的开表 |
-| `leaf/values.hpp` | 叶子的值：constant_limbs、twos_of、leaf_value、word_leaf、product_word、leaf_words |
-| `leaf/exact.hpp`、`exact.cpp` | sint、wint、times_u128、part_plan、exact_part、exact_out、word_group、exact_batch |
-| `leaf/words.cpp` | word_batch、word_mac（正项 hyper 的字路径） |
+| `engine/internal.hpp` | ctx、need 缓存、房间（leaf_room 之外）、层和约分游标的类型、值的小运算（trim、add_short、sub_short、strip_into，内联）、`positive_hyper`（内联），以及各文件之间调用的函数声明 |
+| `engine/values.cpp` | add、copy、shifted_copy、store_result、top_bit、window_from |
+| `engine/product.cpp` | 乘积槽位：operand_room、网格、sample_need、site、slots_of、product |
+| `engine/merge.cpp` | operand_value、add_into、merge_fused（一次变换上的合并）、共享操作数（shared_of、merge_shared）、merge、one_merge、series_merge* |
+| `engine/serial.cpp` | 串行子树：层（level_room、store_room、slots_at、batch_rooms、words_fit、levels_of）、约分的模拟和除（simulate、divide_by）、snode、serial_root（开差分表） |
+| `engine/tree.cpp` | fork 树（split_point、fork_plan、best_ns、fork_part、top、tree、tree_body）、series_exact*、series_positive_hyper、series_auto_leaf、series_tree_ns |
+| `engine/account.cpp` | 代价估计（line_at、product_ns、pass_ns、merge_ns、serial_ns、series_product_ns） |
+| `engine/limited.cpp` | resident 后端、chain、series_truncate、series_limited*、series_value_* |
+| `leaf/values.hpp` | product_word、leaf_words（每项都调，内联） |
+| `leaf/values.cpp` | constant_limbs、twos_of、leaf_value、leaf_room、word_mac、series_words_fit |
+| `leaf/words.cpp` | word_batch（正项 hyper 的字路径） |
+| `leaf/exact.hpp`、`exact.cpp` | sint、wint、times_u128、part_plan、exact_out、word_group（头文件）；exact_constant、part_plan_of、exact_part、exact_batch |
+| `leaf/diff.hpp`、`diff.cpp` | 差分生成器：常数和类型、tc_*、diff_lane、diff_out、diff_word（头文件）；系数、起表、diff_start、diff_open |
+| `leaf/backend.hpp` | 叶层内核的接口；diff_fill1（一道，可移植） |
+| `leaf/avx512/diff.hpp` | diff_step8（8 道） |
 | `leaf/batch.cpp` | batch（逐项走通用合并，`words` 0、1） |
-| `leaf/diff.hpp`、`diff.cpp` | 差分生成器的可移植部分：系数、起表、取项、输出 |
-| `leaf/backend.hpp` | 叶层内核的接口：道数（现在 8）、W 字的步进或填充函数表 |
-| `leaf/avx512/diff.hpp` | diff_step8 |
+| `cancel/cancel.hpp`、`cancel.cpp` | 约分的查询、行、精确除法（判素和模逆用 nt） |
+| `cancel/avx512/vectors.cpp` | cancel_chain、cancel_merge、cancel_any、cancel_expand（指数向量；目标提供的四个入口） |
 
 - 标量的一道填充（diff_fill1）和补码运算（tc_*）改调 `machine::addc`、`machine::subb`（L2），算可移植。
-- 约分：`series/cancel.*` → `series/cancel/`。链、合并、cancel_any、展开这几个 AVX-512 函数（cancel.cpp 第 202–323 行）进 `cancel/avx512/vectors.hpp`。向量字节数（64）是后端常数。
-- 拆成几个翻译单元后，叶批不再内联进 snode（每批一次调用，不是每项）。merge、product 本来就是大函数。这一步的计时见第 5 节。
+- 拆成几个翻译单元后，叶批不再内联进 snode（每批一次调用，不是每项）；merge、product 本来就是大函数。
+- 第一次拆完，单核 3·10^7 慢了 0.2–1 %：跨文件后没再内联的小函数（strip_into、add_into、operand_value、diff_out、series_positive_hyper）。改成内联或放到调用它的文件里之后，π 1.001、log 2 0.998、ζ(3) 0.999、Catalan 0.997、e 1.004（0.344 对 0.3427 s，6 对；剩下的落在代码布局的分辨率以下）。
 
 ### 4.4 core 的家族
 

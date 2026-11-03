@@ -229,7 +229,7 @@ mul_need mul_need_of(size_t an, size_t bn, bool square, const mul_rule &) noexce
 // The route of mul_by_rule for a product past the S tier (an >= bn > 8, not a square): its tier, the PQ16 shape a PQ16
 // tier runs (on the rule's width where the shape splits) and the NTT48 plan the L tier runs (a ring: the fold-back; on
 // a team the team's plan, its PQ16 handover included). For a caller that runs the route's transform itself on a stored
-// spectrum (the binary-splitting merges' shared operand, series/engine.cpp): the same shape and plan the product
+// spectrum (the binary-splitting merges' shared operand, series/engine/merge.cpp): the same shape and plan the product
 // would take.
 mul_tier mul_rule_route(size_t an, size_t bn, const mul_rule &, core::pq16_shape &shape, ntt48_plan &ntt) noexcept;
 

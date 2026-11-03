@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Product slots (contract 05: the query quotes exactly, execution never fails) for the composites whose products are
 // known at plan time only by a bound of their shapes: the GCD's recursion (plan/gcd.cpp), the binary-splitting trees
-// (series/engine.cpp). A slot is a product site's shape bound and the need of that shape's route under the call's rule,
+// (series/engine/product.cpp). A slot is a product site's shape bound and the need of that shape's route under the call's rule,
 // enveloped over the smaller shapes the site can run: mul_need_of is not monotone in the shape (131072 x 65539 takes
 // NTT48's 4.3 MB, 98305 x 49151 PQ16's 7.4 MB). A product at the site runs as it is where its own need is within the
 // slot's or the frame has its room (the speed alone depends on it), else at the slot's shape on zero-padded operands:

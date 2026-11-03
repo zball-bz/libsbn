@@ -100,6 +100,8 @@ cancel_feed *cancel_open(const cancel_plan &, const cancel_prog *, uint64_t from
 // The rows of the next n terms (n <= plan.rows): eq, er of n x plan.lanes bytes each (term-major), every byte the
 // term's exponent of the lane's prime in Q, in R (the constants not included).
 void cancel_rows(cancel_feed *, uint32_t n, uint8_t *eq, uint8_t *er) noexcept;
+// (cancel_chain, cancel_merge, cancel_any and cancel_expand are the target's: series/cancel/avx512/vectors.cpp;
+// docs/design/layout.md 4.3.)
 
 // Vectors (plan.vec_bytes each, 64-byte aligned; sums with saturation). A chain over n consecutive terms (rows eq, er;
 // the first `skip` of them unfactored: zero, no constants): its U, D (R and Q summed less the steps' cancellation) and

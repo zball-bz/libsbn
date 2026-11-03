@@ -126,5 +126,13 @@
 [
 "src/fp/x86_64/sqrt_qv_blocks.hpp",
 "src/core/fp/avx512/sqrt_block_digits.hpp"
+],
+[
+"src/series/cancel.hpp",
+"src/series/cancel/cancel.hpp"
+],
+[
+"src/series/cancel.cpp",
+"src/series/cancel/cancel.cpp"
 ]
 ]

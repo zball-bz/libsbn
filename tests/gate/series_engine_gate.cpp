@@ -3,7 +3,7 @@
 // terms against exact nodes (support/series_ref.hpp), every value as (-1)^neg m 2^e2; leaves of 1, 3 and 16 terms;
 // need masks (the root's T and D: U untouched); a frame of exactly series_exact_bytes, no allocation; on a team of up
 // to 4 ranks the same values, forks included (cut at the mass and at the midpoint); a product slot's run at its bound.
-#include "series/cancel.hpp"
+#include "series/cancel/cancel.hpp"
 #include "series/catalog.hpp"
 #include "series/engine.hpp"
 #include "plan/slot.hpp"

@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// The limited chain (bits instead of exact nodes): the resident backend of series/ops.hpp and its entries.
+#include "series/engine/internal.hpp"
+
+namespace sbn4::series::engine {
+
+// The resident backend (series/ops.hpp): handles are slots of frame storage taken in LIFO order (an account when the
+// context has no exec: sizes only, the bounds it is given).
+struct resident {
+    ctx &c;
+    struct slot {
+        value v;
+        limb *base;
+        uint64_t room;
+        ctx::mark mk;
+    };
+    slot s[32];
+    unsigned count = 0;
+
+    explicit resident(ctx &cc) noexcept : c(cc), s{} {}
+    static resident &of(void *p) noexcept { return *static_cast<resident *>(p); }
+    static series_handle make(void *p, uint64_t room) noexcept {
+        resident &r = of(p);
+        SBN4_INVARIANT(r.count < 32, "series: the resident backend's handles");
+        slot &k = r.s[r.count];
+        k.mk = r.c.save();
+        k.base = r.c.take(room), k.room = room;
+        k.v = value{k.base, r.c.e ? 0 : room, 0, 0, 0};
+        return {r.count++};
+    }
+    static void release(void *p, series_handle h) noexcept {
+        resident &r = of(p);
+        SBN4_INVARIANT(h.id + 1 == r.count, "series: handles released in the reverse order of their making");
+        r.c.restore(r.s[h.id].mk);
+        --r.count;
+    }
+    static series_meta meta(void *p, series_handle h) noexcept {
+        const value &v = of(p).s[h.id].v;
+        series_meta m{v.n, v.e2, v.neg, 0, 0};
+        if (of(p).c.e && v.n) m.top = top_bit(v);
+        return m;
+    }
+    value &fresh(series_handle h) noexcept {   // an output: written from its room's base
+        slot &k = s[h.id];
+        k.v.p = k.base;
+        return k.v;
+    }
+    static void node(void *p, uint64_t a, uint64_t b, unsigned need, series_handle t, series_handle d, series_handle u) noexcept {
+        resident &r = of(p);
+        node_value nv{};
+        if (need & need_t) nv.t = r.fresh(t);
+        if (need & need_d) nv.d = r.fresh(d);
+        if (need & need_u) nv.u = r.fresh(u);
+        tree(r.c, a, b, need, nv);
+        if (!r.c.e) {   // the account: the bounds
+            if (need & need_t) nv.t.n = r.s[t.id].room;
+            if (need & need_d) nv.d.n = r.s[d.id].room;
+            if (need & need_u) nv.u.n = r.s[u.id].room;
+        }
+        if (need & need_t) r.s[t.id].v = nv.t;
+        if (need & need_d) r.s[d.id].v = nv.d;
+        if (need & need_u) r.s[u.id].v = nv.u;
+    }
+    // the product at the slot of the generic code's bounds xb, yb (the operands' rooms from their windows hold them)
+    static void mul(void *p, series_handle out, series_handle x, series_handle y, uint64_t xb, uint64_t yb) noexcept {
+        resident &r = of(p);
+        const value a = r.s[x.id].v, b = r.s[y.id].v;
+        if (r.c.e)
+            SBN4_INVARIANT(a.n <= xb && b.n <= yb && r.s[x.id].base + r.s[x.id].room >= a.p + xb &&
+                               r.s[y.id].base + r.s[y.id].room >= b.p + yb,
+                           "series: a product's operands within their bounds and rooms");
+        const plan::slot sl = site(r.c, xb, yb);
+        if (!r.c.e) r.c.ns += product_ns(*r.c.tu, xb, yb, r.c.width);
+        product(r.c, r.fresh(out), r.s[out.id].room, a, b, sl);
+    }
+    static void add(void *p, series_handle out, series_handle x, series_handle y) noexcept {
+        resident &r = of(p);
+        const value a = r.s[x.id].v, b = r.s[y.id].v;
+        value &o = r.fresh(out);
+        if (r.c.e) sbn4::series::engine::add(o, a, b, r.c.e);
+        else o.n = std::max(a.n, b.n) + 2;
+    }
+    static void scale(void *p, series_handle h, int64_t e) noexcept {
+        value &v = of(p).s[h.id].v;
+        if (of(p).c.e && v.n) v.e2 += e;
+    }
+    static void window(void *p, series_handle h, int64_t cut) noexcept {
+        if (of(p).c.e) window_from(of(p).s[h.id].v, cut);
+    }
+    static void truncate(void *p, series_handle h, uint64_t keep) noexcept {
+        value &v = of(p).s[h.id].v;
+        if (of(p).c.e) series_truncate(v, keep);
+        else v.n = std::min(v.n, keep);
+    }
+    static void assign(void *p, series_handle r, series_handle h, uint64_t keep) noexcept {
+        resident &x = of(p);
+        value v = x.s[h.id].v;
+        value &o = x.fresh(r);
+        if (!x.c.e) {
+            o.n = std::min(v.n, keep);
+            return;
+        }
+        series_truncate(v, keep);
+        SBN4_INVARIANT(v.n <= x.s[r.id].room, "series: an assignment within its room");
+        if (v.n >= exec_copy_min) exec_copy(*x.c.e, o.p, v.p, v.n);
+        else std::memcpy(o.p, v.p, v.n * 8);
+        o.n = v.n, o.e2 = v.e2, o.neg = v.neg;
+    }
+    static void compact(void *p, series_handle h, uint64_t keep) noexcept {
+        resident &x = of(p);
+        SBN4_INVARIANT(h.id + 1 == x.count, "series: the last handle made compacts");
+        slot &k = x.s[h.id];
+        value v = k.v;
+        if (x.c.e) {
+            series_truncate(v, keep);
+            std::memmove(k.base, v.p, v.n * 8);
+        }
+        limb *const base = k.base;
+        x.c.restore(k.mk);   // the room again from the same mark: the same base, keep limbs
+        k.base = x.c.take(keep), k.room = keep;
+        SBN4_INVARIANT(!x.c.e || k.base == base, "series: a compacted handle keeps its base");
+        k.v = x.c.e ? value{k.base, v.n, v.e2, v.neg, 0} : value{nullptr, std::min(v.n, keep), 0, 0, 0};
+    }
+    static void read(void *p, series_handle h, value &out) noexcept {
+        if (of(p).c.e) copy(out, of(p).s[h.id].v);
+    }
+    series_backend backend() noexcept {
+        return {this, make, release, meta, node, mul, add, scale, window, truncate, assign, compact, read};
+    }
+};
+// the chain on the resident backend into out.t, out.d
+void chain(ctx &c, const uint64_t *cut, unsigned m, double bits, node_value &out) noexcept {
+    resident r{c};
+    const series_backend B = r.backend();
+    const uint64_t room = series_chain_room(c.F, cut, m, bits);
+    const series_handle n = B.make(&r, room), d = B.make(&r, room);
+    series_chain(c.F, B, cut, m, bits, n, d);
+    B.read(&r, n, out.t), B.read(&r, d, out.d);
+    B.release(&r, d), B.release(&r, n);
+}
+
+}  // namespace sbn4::series::engine
+
+namespace sbn4::series {
+
+using namespace engine;
+
+void series_truncate(value &v, uint64_t w) noexcept {
+    if (v.n <= w) return;
+    const uint64_t d = v.n - w;
+    v.p += d, v.n = w, v.e2 += int64_t(64 * d);
+}
+uint64_t series_limited_room(const series_facts &F, const uint64_t *cut, unsigned m, double bits) noexcept {
+    return series_chain_room(F, cut, m, bits);
+}
+// the value operations of the resident engine, for other backends (the gate's test backend)
+void series_value_mul(const exec &e, value &r, const value &x, const value &y) noexcept {
+    if (!x.n || !y.n) {
+        r.n = 0, r.neg = 0, r.e2 = 0;
+        return;
+    }
+    const status st = sbn4::mul(e, r.p, x.p, x.n, y.p, y.n);
+    SBN4_INVARIANT(st.ok(), "series: a product within its frame");
+    r.n = x.n + y.n, r.e2 = x.e2 + y.e2, r.neg = x.neg ^ y.neg;
+    trim(r);
+}
+void series_value_add(value &r, const value &x, const value &y) noexcept { add(r, x, y); }
+void series_window(value &v, int64_t cut) noexcept { window_from(v, cut); }
+int64_t series_top(const value &v) noexcept { return v.n ? top_bit(v) : 0; }
+uint64_t series_limited_bytes(const series_facts &F, const uint64_t *cut, unsigned m, double bits, const series_tree &t,
+                              unsigned threads, uint64_t *worker_stack, double *ns) noexcept {
+    ctx c(F, t, nullptr, threads);
+    need_cache cache{};
+    c.cache = &cache;
+    node_value out{};
+    chain(c, cut, m, bits, out);
+    if (worker_stack) *worker_stack = c.stack;
+    if (ns) *ns = c.ns;
+    return c.peak + 64;
+}
+void series_limited(const series_facts &F, const uint64_t *cut, unsigned m, double bits, const series_tree &t,
+                    const exec &e, node_value &out) noexcept {
+    ctx c(F, t, &e, e.team.t ? e.team.width : 1);
+    frame_scope scope(e.stack);
+    chain(c, cut, m, bits, out);
+}
+
+}  // namespace sbn4::series
