@@ -185,7 +185,7 @@ enum find_kind { k_rho, k_d1l, k_d1s, k_d2l, k_d2s, k_count };
 const char *find_names[k_count] = {"rho", "ecm_d1_lazy", "ecm_d1_strict", "ecm_d2_lazy", "ecm_d2_strict"};
 struct trace {
     std::vector<u128> test[2][2];   // [first test, part test][composite, prime]
-    std::vector<u128> pp;           // perfect power checks
+    std::vector<std::pair<u128, uint32_t>> pp;   // perfect power checks (n, q0)
     std::vector<u128> find[k_count];
     size_t cut = 0, pp_hits = 0, unfactored = 0;
 };
@@ -194,44 +194,50 @@ find_kind kind_of(u128 n, const factor_plans &P) {
     if (b <= P.rho_bits) return k_rho;
     return n >> 50 == 0 ? k_d1l : n >> 52 == 0 ? k_d1s : n >> 102 == 0 ? k_d2l : k_d2s;
 }
-void tsplit(u128 n, unsigned e, factors &out, bool first, const factor_plans &P, u128 cutoff, trace &T) {
+void tsplit(u128 n, unsigned e, factors &out, bool first, const factor_plans &P, const td_bound &B, trace &T) {
     proof how = proof::proven;
     bool prime;
-    if (n < cutoff) {
+    if (n < B.cutoff) {
         prime = true, ++T.cut;
     } else {
-        prime = is_prime_word(n, &how, !first || P.first_likely);
+        prime = n >> 64 ? is_prime_word(n, &how, !first || P.first_likely)
+                        : is_prime_word_mont(mont64(uint64_t(n)), !first || P.first_likely);
         T.test[first ? 0 : 1][prime].push_back(n);
     }
     if (prime) return out.add(n, e, how);
     u128 m;
     unsigned k;
-    T.pp.push_back(n);
-    if (perfect_power(n, m, k)) return ++T.pp_hits, tsplit(m, e * k, out, false, P, cutoff, T);
+    T.pp.push_back({n, B.q0});
+    if (P.pp_filter ? perfect_power(n, B.q0, m, k) : perfect_power_rooted(n, m, k))
+        return ++T.pp_hits, tsplit(m, e * k, out, false, P, B, T);
     T.find[kind_of(n, P)].push_back(n);
-    const u128 d = find_factor(n, P);
+    const mont64 M(n >> 64 ? 1 : uint64_t(n));
+    const u128 d = find_factor(n, P, n >> 64 ? nullptr : &M);
     if (!d) return ++T.unfactored, out.add(n, e, proof::composite_unfactored);
-    tsplit(d, e, out, false, P, cutoff, T);
-    tsplit(n / d, e, out, false, P, cutoff, T);
+    tsplit(d, e, out, false, P, B, T);
+    tsplit(n / d, e, out, false, P, B, T);
 }
-// factor_word_with's trial division: the odd cofactor and its cutoff
-u128 td_part(u128 n, u128 &cutoff, unsigned &sink) {
+// factor_word_with's trial division: the odd cofactor and what it leaves
+u128 td_part(u128 n, td_bound &B, unsigned &sink) {
     const factor_plans &P = defaults_plans;
     if (const unsigned z = ctz128(n)) sink += z, n >>= z;
     auto add = [&](unsigned p, unsigned e) { sink += p * e; };
     const unsigned count = td_count < P.td_primes ? td_count : P.td_primes < 171 ? 171 : P.td_primes;
-    const unsigned taken = trial_count(n, count);
+    const bool whole = P.td_sqrt && n >> 32 == 0;
+    const unsigned taken = whole ? td1_count : trial_count(n, count);
     n = n >> 64 ? trial(n, 0, taken, add) : u128(trial(uint64_t(n), 0, taken, add));
-    cutoff = u128(td_p[taken]) * td_p[taken];
+    const uint32_t q0 = td_next(taken);
+    B = {q0, whole ? u128(1) << 64 : u128(q0) * q0};
     return n;
 }
 void record(u128 n0, trace &T) {
     const factor_plans &P = defaults_plans;
-    factors F;
-    u128 cutoff;
+    word_factor buf[word_factor_max];
+    factors F{buf};
+    td_bound B;
     unsigned sink = 0;
-    const u128 n = td_part(n0, cutoff, sink);
-    if (n > 1) tsplit(n, 1, F, true, P, cutoff, T);
+    const u128 n = td_part(n0, B, sink);
+    if (n > 1) tsplit(n, 1, F, true, P, B, T);
     // the copy against factor_word: the same parts (the product of the parts found here times trial division's)
     word_factor f[word_factor_max];
     const unsigned k = factor_word(n0, f);
@@ -284,7 +290,7 @@ int main(int argc, char **argv) {
             unsigned sink = 0;
             num("td", ns_per(N, [&] {
                     for (u128 x : v) {
-                        u128 c;
+                        td_bound c;
                         sink += unsigned(td_part(x, c, sink));
                     }
                 }));
@@ -294,20 +300,27 @@ int main(int argc, char **argv) {
                     const auto &w = T.test[a][r];
                     const double ns = ns_per(w.size(), [&] {
                         proof how;
-                        for (u128 x : w) sink += is_prime_word(x, &how, a == 1 || P.first_likely);
+                        for (u128 x : w)
+                            sink += x >> 64 ? is_prime_word(x, &how, a == 1 || P.first_likely)
+                                            : is_prime_word_mont(mont64(uint64_t(x)), a == 1 || P.first_likely);
                     });
                     num(tn[a][r], ns * double(w.size()) / double(N));
                 }
             num("pp", ns_per(T.pp.size(), [&] {
                     u128 m;
                     unsigned k;
-                    for (u128 x : T.pp) sink += perfect_power(x, m, k);
+                    for (const auto &x : T.pp)
+                        sink += defaults_plans.pp_filter ? perfect_power(x.first, x.second, m, k)
+                                                         : perfect_power_rooted(x.first, m, k);
                 }) * double(T.pp.size()) / double(N));
             double find_ns[k_count];
             for (int k = 0; k < k_count; ++k) {
                 const auto &w = T.find[k];
                 find_ns[k] = ns_per(w.size(), [&] {
-                    for (u128 x : w) sink += unsigned(find_factor(x, P));
+                    for (u128 x : w) {
+                        const mont64 M(x >> 64 ? 1 : uint64_t(x));
+                        sink += unsigned(find_factor(x, P, x >> 64 ? nullptr : &M));
+                    }
                 }) * double(w.size()) / double(N);
                 num(find_names[k], find_ns[k]);
             }
@@ -329,7 +342,10 @@ int main(int argc, char **argv) {
             std::memset(halfbit::acc, 0, sizeof halfbit::acc);
             halfbit::on = true;
             for (int k = k_d1l; k <= k_d2s; ++k)
-                for (u128 x : T.find[k]) sink += unsigned(find_factor(x, P));
+                for (u128 x : T.find[k]) {
+                    const mont64 M(x >> 64 ? 1 : uint64_t(x));
+                    sink += unsigned(find_factor(x, P, x >> 64 ? nullptr : &M));
+                }
             halfbit::on = false;
             static const char *ev_names[halfbit::ev_count] = {"begin", "setup", "curves", "stage1", "found1", "check1",
                                                               "prep2", "stage2", "found2", "check2", "fail"};

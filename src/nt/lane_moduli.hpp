@@ -63,14 +63,15 @@ bool lane_setup(const u128 *n, lane_moduli<D> &c) noexcept {
     return true;
 }
 
-// every lane modulo the same odd n below 2^(52 D) (Lazy: 2^(52 D - 2)): one lane's constants, copied
+// every lane modulo the same odd n below 2^(52 D) (Lazy: 2^(52 D - 2)): one lane's constants, copied; inv = n^-1 mod
+// 2^64 when the caller has it (its low 52 bits are n^-1 mod 2^52), else 0 (computed here)
 template <unsigned D, bool Lazy>
-bool lane_setup_same(u128 n, lane_moduli<D> &c) noexcept {
+bool lane_setup_same(u128 n, lane_moduli<D> &c, uint64_t inv = 0) noexcept {
     constexpr unsigned bits = 52 * D - (Lazy ? 2 : 0);
     if (!(n & 1) || (n >> bits)) return false;
     const u128 twice = Lazy ? 2 * n : n;
     const u128 one = r_mod<D>(n);
-    const uint64_t ninv = (uint64_t(0) - binvert(uint64_t(n))) & digit_mask;
+    const uint64_t ninv = (uint64_t(0) - (inv ? inv : binvert(uint64_t(n)))) & digit_mask;
     for (unsigned l = 0; l < 8; ++l) {
         for (unsigned j = 0; j < D; ++j) {
             c.n[j][l] = uint64_t(n >> (52 * j)) & digit_mask;
@@ -80,6 +81,18 @@ bool lane_setup_same(u128 n, lane_moduli<D> &c) noexcept {
         c.ninv[l] = ninv;
     }
     return true;
+}
+
+// R^2 mod n for R = 2^(52 D) from n's 64-bit Montgomery constants (n < 2^64; M.r2 = 2^128 mod n): mul(x, y) = x y
+// 2^-64, so 2^104 = mul(2^128, 2^40) and 2^208 = mul(mul(2^128, 2^128), mul(2^128, 2^16)); three products instead of
+// the ring's squarings
+template <unsigned D>
+inline uint64_t r_squared_mont(const mont64 &M) noexcept {
+    if constexpr (D == 1) {
+        return M.mul(M.r2, M.n >> 40 ? uint64_t(1) << 40 : (uint64_t(1) << 40) % M.n);   // 2^104
+    } else {
+        return M.mul(M.mul(M.r2, M.r2), M.mul(M.r2, uint64_t(1) << 16));   // 2^192 2^80 2^-64
+    }
 }
 
 // R^2 mod n in every lane, canonical: 2^(52 D) in Montgomery form, from 2 = one + one by squarings and doublings

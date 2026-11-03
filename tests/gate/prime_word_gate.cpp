@@ -311,7 +311,7 @@ int main() {
         CHECK(ok && car >= 30 && primes > 30 && probable > 5);
     }
     // below 2^64 both orders and both paths (nt::is_prime; the base set in the lanes of one vector, one pass, on
-    // one- and two-digit rings) against the reference, with pseudoprimes
+    // one- and two-digit rings) and the entry from given Montgomery constants against the reference, with pseudoprimes
     {
         const uint64_t tricky64[] = {2047, 3277, 4033, 4681, 8321, 15841, 29341, 42799, 49141, 52633, 65281, 74665,
                                      80581, 1373653, 25326001, 3215031751ull, 2152302898747ull, 3474749660383ull,
@@ -327,6 +327,11 @@ int main() {
                 }
             proof h = proof::probable;
             ok = ok && is_prime_word(x, &h, true) == want && is_prime_word(x, &h, false) == want && h == proof::proven;
+            // from given Montgomery constants (factor_word's parts): odd, above 59^2, no prime factor below 59
+            bool small = x < 59 * 59 || !(x & 1);
+            for (uint64_t q = 3; q < 59 && !small; q += 2) small = x % q == 0;
+            if (!small)
+                ok = ok && is_prime_word_mont(mont64(x), true) == want && is_prime_word_mont(mont64(x), false) == want;
         };
         for (uint64_t x : tricky64) one(x);
         for (uint64_t x = 0; x < 5000; ++x) one(x);

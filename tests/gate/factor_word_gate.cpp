@@ -7,10 +7,11 @@
 // (squares, cubes, fifth and seventh powers of primes above 1031, p^2 q); products of three and four primes of
 // similar size; smooth numbers times a large prime; Chernick Carmichael numbers; 2^k; random primes; n = 0 and
 // n >= 2^104; factor_words = factor_word on arrays; PRAC = the ladder for every prime of the chain table on every
-// ring kind; the switches (the ladder, 1 .. 4 vectors, rho or ECM only, rho on lanes, no ramp or a slow one) factor
-// correctly;
+// ring kind; the switches (the ladder, 1 .. 4 vectors, rho or ECM only, rho on lanes, no ramp or a slow one, stage 2
+// with a branch per baby) factor correctly;
 // trial division with every odd prime below 16384 in every lane and every chunk count, at the default and the largest
-// bound.
+// bound; words below 2^32 to their square root and perfect powers by residues, each on and off, on products of
+// primes above 16381 and on powers at the size bounds.
 #include "nt/ecm_lanes.hpp"
 #include "nt/factor.hpp"
 #include "nt/factor_tune.hpp"
@@ -124,7 +125,7 @@ template <class Ring>
 bool prac_matches(u128 n, gate::rng &g) {
     lane_moduli<Ring::digits> c;
     if (!lane_setup_same<Ring::digits, Ring::lazy>(n, c)) return false;
-    const Ring r(c, false);
+    const Ring r(c, true);
     uint32_t s[8];
     for (auto &x : s) x = 11 + uint32_t(g.below(100000));
     xpoint<Ring> P[1];
@@ -227,8 +228,11 @@ int main() {
     ok = ok && prac_matches<portable::ring8<2, true>>(rnd_bits(g, 80) | 1, g);
     CHECK(ok);
     ok = true;
-    for (unsigned variant = 0; variant < 9; ++variant) {
+    for (unsigned variant = 0; variant < 12; ++variant) {
         factor_plans p = factor_defaults();
+        if (variant == 11) p.mont_once = false;
+        if (variant == 9) p.stage2 = ecm_stage2::branch;
+        if (variant == 10) p.stage2 = ecm_stage2::branch, p.vectors = 2;
         if (variant == 6) p.ramp_step = 0;
         if (variant == 7) p.ramp_min = 0, p.ramp_start = 24, p.ramp_step = 4;
         if (variant == 8) p.rho_bits = 0, p.rho_lanes_bits = 50;
@@ -263,6 +267,72 @@ int main() {
         }
         plans = nullptr;
     }
+    CHECK(ok);
+    // round 7: words below 2^32 to their square root (td_sqrt) and perfect powers by residues (pp_filter), each on and
+    // off: products of two primes in (16381, 65536) (their own squares too) and of a small prime and a large one below
+    // 2^32; powers m^k (k = 2 .. 7, m prime or a product of two primes above 16381) at the size bounds 2^28, 2^42,
+    // 2^70, 2^98 and near misses m^k +- 2
+    ok = true;
+    for (unsigned variant = 0; variant < 4; ++variant) {
+        factor_plans p = factor_defaults();
+        p.td_sqrt = !(variant & 1), p.pp_filter = !(variant & 2);
+        plans = &p;
+        auto prime_in = [&](uint64_t lo, uint64_t hi) {
+            for (;;) {
+                const u128 x = (lo + g.below(hi - lo)) | 1;
+                if (x < hi && ref_prime(x)) return x;
+            }
+        };
+        for (int i = 0; i < 60; ++i) {
+            const u128 a = prime_in(16384, 65536), b = prime_in(16384, (uint64_t(1) << 32) / uint64_t(a));
+            ok = ok && check(a * b) && check(a * a);
+            ok = ok && check(prime_in(3, 16384) * prime_in(16384, 262144));
+        }
+        ok = ok && check(u128(65521) * 65519) && check(u128(65521) * 65521) && check(u128(16411) * 16411) &&
+             check(u128(16381) * 16411);
+        for (unsigned k = 2; k <= 7; ++k)
+            for (int i = 0; i < 4; ++i) {
+                const u128 m = i < 2 ? prime_in(16384, 20000) : prime_in(16384, 1u << 20) * (i == 3 ? 1 : 3);
+                u128 x = 1;
+                bool fits = true;
+                for (unsigned j = 0; j < k && fits; ++j) fits = x <= ((u128(1) << 104) - 1) / m, x *= m;
+                if (!fits) continue;
+                ok = ok && check(x) && check(x + 2) && (x < 3 || check(x - 2));
+            }
+        plans = nullptr;
+    }
+    CHECK(ok);
+    // the perfect power test itself (ECM would factor a missed power too): m^k for every k = 2 .. 7 with m above q0 is
+    // found (as a prime k dividing k, the root to the power giving n), at both filters; m^k +- 2, products of two
+    // primes and primes are not
+    ok = true;
+    for (uint32_t q0 : {16411u, 1031u, 13109u})
+        for (unsigned k = 2; k <= 7; ++k)
+            for (int i = 0; i < 12; ++i) {
+                // m prime in [q0, 2^(104 / k)) (half of them below 2^(104 / k - 2), more room), or that times a prime
+                // of 17 .. 24 bits when it fits
+                const uint64_t top = uint64_t(__builtin_pow(2.0, 104.0 / k - (i & 2 ? 2 : 0)));
+                u128 m = 0;
+                while (!m) {
+                    const u128 c = (q0 + g.below(top - q0)) | 1;
+                    if (ref_prime(c)) m = c;
+                }
+                if (i & 1) m *= rnd_prime(g, 17 + unsigned(g.below(8)));
+                u128 x = 1;
+                bool fits = true;
+                for (unsigned j = 0; j < k && fits; ++j) fits = x <= ((u128(1) << 104) - 1) / m, x *= m;
+                if (!fits) continue;
+                for (bool filter : {true, false}) {
+                    u128 r;
+                    unsigned e;
+                    bool found = word_perfect_power(x, q0, r, e, filter);
+                    u128 back = 1;
+                    for (unsigned j = 0; found && j < e; ++j) back *= r;
+                    ok = ok && found && k % e == 0 && back == x;
+                    for (const u128 y : {x + 2, x - 2, rnd_prime(g, 30) * rnd_prime(g, 30), rnd_prime(g, 60)})
+                        ok = ok && !((y & 1) && word_perfect_power(y, q0, r, e, filter));
+                }
+            }
     CHECK(ok);
     // factor_words = factor_word
     ok = true;

@@ -192,12 +192,12 @@ void words_block(const u128 *n, unsigned m, uint8_t *prime, proof *how, words_re
 // all in the lanes of one vector modulo n (one pass over the exponent's bits: one chain's latency); the bases in
 // Montgomery form b R mod n from mont64 (b 2^64, times R mod n), the spare lanes base 2 again
 template <unsigned D, bool Lazy>
-bool word_prime_lanes(uint64_t n, const uint64_t (&base)[8]) noexcept {
+bool word_prime_lanes(const mont64 &M, const uint64_t (&base)[8]) noexcept {
     using Ring = ring8<D, Lazy>;
+    const uint64_t n = M.n;
     lane_moduli<D> c;
-    lane_setup_same<D, Lazy>(n, c);
+    lane_setup_same<D, Lazy>(n, c, M.inv);
     const Ring R(c, false);
-    const mont64 M(n);
     uint64_t one = 0;   // R mod n
     for (unsigned j = 0; j < D; ++j) one |= c.one[j][0] << (52 * j);
     uint64_t dig[D * 8];
@@ -212,7 +212,8 @@ bool word_prime_lanes(uint64_t n, const uint64_t (&base)[8]) noexcept {
     return sprp_same(R, b, d, s) == 0xff;
 }
 
-bool word_prime_one_pass(uint64_t n) noexcept {
+bool word_prime_one_pass(const mont64 &M) noexcept {
+    const uint64_t n = M.n;
     uint64_t b[8] = {2, 2, 2, 2, 2, 2, 2, 2};
     auto set = [&](std::initializer_list<uint64_t> v) {
         unsigned i = 0;
@@ -225,9 +226,9 @@ bool word_prime_one_pass(uint64_t n) noexcept {
     else if (n < 2152302898747ull) set({2, 3, 5, 7, 11});
     else if (n < 3474749660383ull) set({2, 3, 5, 7, 11, 13});
     else set({2, 325, 9375, 28178, 450775, 9780504, 1795265022});
-    if (n >> 50 == 0) return word_prime_lanes<1, true>(n, b);
-    if (n >> 52 == 0) return word_prime_lanes<1, false>(n, b);
-    return word_prime_lanes<2, true>(n, b);
+    if (n >> 50 == 0) return word_prime_lanes<1, true>(M, b);
+    if (n >> 52 == 0) return word_prime_lanes<1, false>(M, b);
+    return word_prime_lanes<2, true>(M, b);
 }
 
 }  // namespace
@@ -243,10 +244,16 @@ bool is_prime_word_path(u128 n, proof *how, bool likely_prime, word_mr path) noe
             return true;
         }
         if (odd_factor_to_53(x % odd_product)) return false;
-        return word_prime_one_pass(x);
+        return word_prime_one_pass(mont64(x));
     }
     if (n >> 64 == 0) return is_prime(uint64_t(n), likely_prime);
     return is_prime_word(n, how, likely_prime);
+}
+
+bool is_prime_word_mont(const mont64 &M, bool likely_prime) noexcept {
+    const uint64_t n = M.n;
+    if (likely_prime && n >> 52 == 0 && n >> 35) return word_prime_one_pass(M);
+    return is_prime_mont(M, likely_prime);
 }
 
 bool is_prime_word(u128 n, proof *how, bool likely_prime) noexcept {

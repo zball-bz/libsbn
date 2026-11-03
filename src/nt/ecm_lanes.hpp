@@ -9,7 +9,8 @@
 //   ladder: [k]P for k given by its bits (top first), (R0, R1) = ([m]P, [m + 1]P) with difference P;
 //   prac: [p]P for an odd prime p by Montgomery's PRAC chain (0.75 of the ladder's operations, tools/nt/gen_ecm_tables.py);
 //   suyama: the curve and point of Suyama's parametrization for sigma per lane: u = sigma^2 - 5, v = 4 sigma,
-//     (X : Z) = (u^3 : v^3), (A + 2) / 4 = (v - u)^3 (3 u + v) / (16 u^3 v) as (A24 : C24).
+//     (X : Z) = (u^3 : v^3), (A + 2) / 4 = (v - u)^3 (3 u + v) / (16 u^3 v) as (A24 : C24) (the ring with R^2 mod n:
+//     sigma enters by one product, not by doublings of one).
 // V vectors run interleaved (independent curves, for the pipelines).
 #pragma once
 #include "nt/lanes.hpp"
@@ -130,10 +131,12 @@ void prac(const Ring &r, xpoint<Ring> (&A)[V], unsigned n, unsigned r0, const ty
 template <class Ring>
 void suyama(const Ring &r, const uint32_t (&sigma)[8], xpoint<Ring> &P, typename Ring::value &A24,
             typename Ring::value &C24) noexcept {
-    uint32_t five[8], four_s[8];
-    for (unsigned l = 0; l < 8; ++l) five[l] = 5, four_s[l] = 4 * sigma[l];
-    const auto s = small_multiple(r, sigma), u = r.sub(r.sqr(s), small_multiple(r, five, 3)),
-               v = small_multiple(r, four_s);
+    // sigma into Montgomery form by one product with R^2 mod n (the ring needs it), 4 sigma by two doublings
+    uint64_t raw[Ring::digits * 8] = {};
+    uint32_t five[8];
+    for (unsigned l = 0; l < 8; ++l) raw[l] = sigma[l], five[l] = 5;
+    const auto s = r.to(Ring::load(raw)), s2 = r.add(s, s);
+    const auto u = r.sub(r.sqr(s), small_multiple(r, five, 3)), v = r.add(s2, s2);
     const auto u3 = r.mul(r.sqr(u), u), v3 = r.mul(r.sqr(v), v), vu = r.sub(v, u);
     P = {u3, v3};
     A24 = r.mul(r.mul(r.sqr(vu), vu), r.add(r.add(r.add(u, u), u), v));

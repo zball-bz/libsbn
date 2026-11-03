@@ -5,7 +5,7 @@
 // mul, sqr, add, sub, select, canonical, to, from, is_zero, equal over random programs on per-lane moduli of every
 // size (1, 3, 2^k +- small, the largest allowed, around 2^52 and 2^64), with raw inputs at the ends of [0, N) (N = n,
 // lazy 2 n) and with zero low digits (m = 0); every value's digits below 2^52 and the value below N; lane_setup
-// refusing even and too large moduli.
+// refusing even and too large moduli; rotate on raw digits.
 #include "nt/lanes.hpp"
 #include "support/gate.hpp"
 #include <cstring>
@@ -225,6 +225,21 @@ bool run(gate::rng &g, unsigned rings, unsigned ops, unsigned &done) {
     return ok;
 }
 
+// rotate<K>: lane l takes lane (l + K) mod 8, digits as they are, in the kernel and the reference
+template <unsigned D, unsigned K>
+bool rotates(gate::rng &g) {
+    using KR = kernel::ring8<D, false>;
+    using PR = portable::ring8<D, false>;
+    uint64_t a[8 * D], kb[8 * D], pb[8 * D];
+    for (auto &x : a) x = g() & digit_mask;
+    KR::store(KR::template rotate<K>(KR::load(a)), kb);
+    PR::store(PR::template rotate<K>(PR::load(a)), pb);
+    bool ok = true;
+    for (unsigned j = 0; j < D; ++j)
+        for (unsigned l = 0; l < 8; ++l) ok = ok && kb[8 * j + l] == a[8 * j + ((l + K) & 7)] && pb[8 * j + l] == kb[8 * j + l];
+    return ok;
+}
+
 }  // namespace
 
 int main() {
@@ -235,6 +250,8 @@ int main() {
     CHECK((run<1, true>(g, 300, 200, done)));
     CHECK((run<2, false>(g, 200, 150, done)));
     CHECK((run<2, true>(g, 200, 150, done)));
+    CHECK((rotates<1, 1>(g) && rotates<1, 2>(g) && rotates<1, 4>(g) && rotates<2, 1>(g) && rotates<2, 2>(g) &&
+           rotates<2, 4>(g)));
     std::printf("lanes_gate: ring8 D = 1, 2, strict and lazy, kernel = reference = residues over %u operations; "
                 "%.2f s\n",
                 done, gate::seconds() - t0);

@@ -133,13 +133,10 @@ constexpr bool sprp_rest(const mont64 &M, uint64_t d, unsigned s) noexcept {
 // second pass (1.38x). likely_prime runs every base in one pass: the better order when more than about 0.34 (32-bit),
 // 0.49 (40-bit), 0.58 (64-bit) of the n reaching Miller-Rabin are prime, such as factors split off a composite;
 // random odd n that pass trial division are prime with probability about 9.4 / bits.
-constexpr bool is_prime(uint64_t n, bool likely_prime = false) noexcept {
-    if (n < 2) return false;
-    constexpr uint64_t small[12] = {2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37};
-    for (uint64_t q : small)
-        if (n % q == 0) return n == q;
-    if (n < 41 * 41) return true;
-    const mont64 M(n);
+// is_prime's Miller-Rabin for odd n >= 41^2 without a prime factor to 37, from its Montgomery constants M (built once
+// by the caller: factor_word's parts share them with rho and ECM)
+constexpr bool is_prime_mont(const mont64 &M, bool likely_prime = false) noexcept {
+    const uint64_t n = M.n;
     uint64_t d = n - 1;
     unsigned s = 0;
     while (!(d & 1)) d >>= 1, ++s;
@@ -154,6 +151,15 @@ constexpr bool is_prime(uint64_t n, bool likely_prime = false) noexcept {
     }
     if (!strong_probable_prime<1>(M, {2}, d, s)) return false;
     return sprp_rest(M, d, s);
+}
+
+constexpr bool is_prime(uint64_t n, bool likely_prime = false) noexcept {
+    if (n < 2) return false;
+    constexpr uint64_t small[12] = {2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37};
+    for (uint64_t q : small)
+        if (n % q == 0) return n == q;
+    if (n < 41 * 41) return true;
+    return is_prime_mont(mont64(n), likely_prime);
 }
 
 // The Jacobi symbol (a / n) for odd n (binary algorithm: (2 / n) = -1 for n = 3, 5 mod 8, reciprocity flips the sign

@@ -10,6 +10,7 @@
 // it); value (D digits per lane); load / store
 // (p[j * 8 + l]), zero; mul, sqr, add, sub (inputs in [0, N): canonical for strict rings, below 2 n for lazy ones);
 // canonical (into [0, n)); select(m, a, b) (a where bit l of m is set); is_zero, equal (masks, bit l for lane l);
+// rotate<K> (lane l takes lane (l + K) mod 8);
 // to (x R mod n for any digits x < R), from (canonical x / R mod n); one (1 in Montgomery form), r2 (R^2 mod n).
 #pragma once
 #include "nt/backend.hpp"
@@ -51,6 +52,13 @@ struct ring8 {
             for (unsigned l = 0; l < 8; ++l) p[8 * j + l] = x.d[j][l];
     }
     static value zero() noexcept { return value{}; }
+    template <unsigned K>
+    static value rotate(const value &x) noexcept {
+        value r;
+        for (unsigned j = 0; j < D; ++j)
+            for (unsigned l = 0; l < 8; ++l) r.d[j][l] = x.d[j][(l + K) & 7];
+        return r;
+    }
 
     value mul(const value &a, const value &b) const noexcept {
         value r;

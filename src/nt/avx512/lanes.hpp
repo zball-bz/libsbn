@@ -56,6 +56,13 @@ struct ring8 {
         for (unsigned j = 0; j < D; ++j) x.d[j] = _mm512_setzero_si512();
         return x;
     }
+    // lane l takes lane (l + K) mod 8 (valignq per digit)
+    template <unsigned K>
+    [[gnu::always_inline]] static value rotate(const value &x) noexcept {
+        value r;
+        for (unsigned j = 0; j < D; ++j) r.d[j] = _mm512_alignr_epi64(x.d[j], x.d[j], K);
+        return r;
+    }
 
     [[gnu::always_inline]] value mul(const value &a, const value &b) const noexcept {
         const __m512i z = _mm512_setzero_si512();

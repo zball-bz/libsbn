@@ -51,4 +51,26 @@ inline unsigned trial_scan16(const uint32_t *d, unsigned g0, unsigned g1, const 
     return g1;
 }
 
+// the hit lanes of groups g0 .. g0 + c - 1 (c <= 4) at once, group g0 + i's in bits 16 i .. 16 i + 15: no branch per
+// group (a word with few groups to take pays one mispredicted exit per hit in trial_scan16)
+template <unsigned K>
+inline uint64_t trial_masks16(const uint32_t *d, unsigned g0, unsigned c, const trial_tables &t) noexcept {
+    static_assert(K >= 1 && K <= 7);
+    __m512i v[K];
+    for (unsigned j = 0; j < K; ++j) v[j] = _mm512_set1_epi32(int32_t(d[j]));
+    uint64_t m = 0;
+    for (unsigned i = 0; i < c; ++i) {
+        const size_t g = g0 + i;
+        __m512i s = v[0];
+        for (unsigned j = 1; j < K; ++j) {
+            const __m512i w = _mm512_cvtepu16_epi32(
+                _mm256_load_si256(reinterpret_cast<const __m256i *>(t.w + (j - 1) * t.w_stride + 16 * g)));
+            s = _mm512_add_epi32(s, _mm512_mullo_epi32(v[j], w));
+        }
+        const __m512i q = _mm512_mullo_epi32(s, _mm512_load_si512(t.inv + 16 * g));
+        m |= uint64_t(_mm512_cmple_epu32_mask(q, _mm512_load_si512(t.lim + 16 * g))) << (16 * i);
+    }
+    return m;
+}
+
 }  // namespace sbn4::nt::kernel
