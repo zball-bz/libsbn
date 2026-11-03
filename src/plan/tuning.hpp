@@ -14,7 +14,7 @@
 #include "core/pq16.hpp"
 #include <cstddef>
 #include <cstdint>
-#include <immintrin.h>
+#include "plan/backend.hpp"
 
 namespace sbn4::plan {
 
@@ -66,9 +66,7 @@ template <class T> inline const T &query(const key_table<uint32_t, T> &t, uint64
 
 template <class T> inline const T &query(const key_table<uint64_t, T> &t, uint64_t k) noexcept {
     const unsigned p = t.prefix[key_index(t.offset, t.len, k)];
-    const __m512i keys = _mm512_loadu_si512(t.key + p);
-    const unsigned n = unsigned(__builtin_popcount(_mm512_cmplt_epu64_mask(keys, _mm512_set1_epi64(int64_t(k)))));
-    return t.data[p + n];
+    return t.data[p + kernel::count_below8(t.key + p, k)];
 }
 
 // The reference: the first interval whose bound reaches k (gates).

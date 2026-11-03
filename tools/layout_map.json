@@ -38,5 +38,9 @@
 [
 "src/plan/exec.hpp",
 "src/team/exec.hpp"
+],
+[
+"src/cpu/cpu.cpp",
+"src/cpu/x86_64/cpu.cpp"
 ]
 ]

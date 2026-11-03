@@ -3,6 +3,7 @@
 // log2_bounds.hpp, digit_bounds.hpp, bits.hpp): words of eight digits, fragments of 64, the logarithm bounds every size
 // derives from, and bit windows of dyadic mantissas. Pure functions of the base and the counts.
 #pragma once
+#include "common/machine.hpp"
 #include "common/check.hpp"
 #include <stddef.h>
 #include <stdint.h>
@@ -191,9 +192,6 @@ inline uint64_t trailing_zero_bits(const uint64_t *m, size_t count, uint64_t hig
 }
 // (hi:lo) / d with hi < d: quotient and remainder of one schoolbook step.
 inline uint64_t divide_step(uint64_t hi, uint64_t lo, uint64_t d, uint64_t &remainder) noexcept {
-    uint64_t q, r;
-    __asm__("divq %4" : "=a"(q), "=d"(r) : "0"(lo), "1"(hi), "r"(d) : "cc");
-    remainder = r;
-    return q;
+    return machine::div_2by1(hi, lo, d, remainder);
 }
 }  // namespace sbn4::core::radix

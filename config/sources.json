@@ -9,7 +9,7 @@
    "layer": "common"
   },
   {
-   "path": "src/cpu/cpu.cpp",
+   "path": "src/cpu/x86_64/cpu.cpp",
    "language": "cxx",
    "group": "baseline",
    "layer": "cpu"

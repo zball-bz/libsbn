@@ -39,6 +39,7 @@ see https://www.gnu.org/licenses/.  */
 // mpn_hgcd_matrix_{adjust,update_q,mul,mul_1} and mpn_gcd (through libsbn v3, src/gcd/hgcd.cpp, leaf.cpp), on
 // libsbn's kernels (core/gcd), products (mul_by_rule, dots on stored spectra) and division (plan/div.hpp), with
 // libsbn's storage quotes (each depth's size bound, product slots).
+#include "common/machine.hpp"
 #include "plan/gcd.hpp"
 #include "plan/linear.hpp"
 #include "plan/slot.hpp"
@@ -273,13 +274,13 @@ struct leaf_ring {
     matrix *M = nullptr;
     void push(const word_matrix &H) noexcept {
         const uint64_t h = head.load(std::memory_order_relaxed);
-        while (h - tail.load(std::memory_order_acquire) >= cap) __builtin_ia32_pause();
+        while (h - tail.load(std::memory_order_acquire) >= cap) machine::pause();
         rec[h % cap] = H;
         head.store(h + 1, std::memory_order_release);
     }
     void drain() const noexcept {
         const uint64_t h = head.load(std::memory_order_relaxed);
-        while (tail.load(std::memory_order_acquire) != h) __builtin_ia32_pause();
+        while (tail.load(std::memory_order_acquire) != h) machine::pause();
     }
 };
 
@@ -973,7 +974,7 @@ struct engine {
                 const uint64_t h = x.r->head.load(std::memory_order_acquire);
                 if (t == h) {
                     if (x.r->stop.load(std::memory_order_acquire) && t == x.r->head.load(std::memory_order_acquire)) break;
-                    __builtin_ia32_pause();
+                    machine::pause();
                     continue;
                 }
                 for (; t < h; ++t) mul_1_now(*x.r->M, x.r->rec[t % leaf_ring::cap]);

@@ -5,6 +5,7 @@
 #include "series/ops.hpp"
 #include "api/mul.hpp"
 #include "common/check.hpp"
+#include "common/machine.hpp"
 #include "plan/linear.hpp"
 #include "plan/slot.hpp"
 #include "plan/ntt48.hpp"
@@ -1634,7 +1635,7 @@ void diff_fill1(limb *tab, limb *cur, unsigned d) noexcept {
             const limb *s = r + W;
             unsigned char c = 0;
             [&]<unsigned... J>(std::integer_sequence<unsigned, J...>) {
-                ((c = _addcarry_u64(c, r[J], s[J], reinterpret_cast<unsigned long long *>(&r[J]))), ...);
+                ((c = machine::addc(c, r[J], s[J], r[J])), ...);
             }(std::make_integer_sequence<unsigned, W>{});
         }
     }
@@ -1653,11 +1654,11 @@ inline void tc_mul(limb *r, const limb *x, unsigned W, uint64_t m) noexcept {
 }
 inline void tc_add(limb *r, const limb *x, unsigned W) noexcept {
     unsigned char c = 0;
-    for (unsigned j = 0; j < W; ++j) c = _addcarry_u64(c, r[j], x[j], reinterpret_cast<unsigned long long *>(&r[j]));
+    for (unsigned j = 0; j < W; ++j) c = machine::addc(c, r[j], x[j], r[j]);
 }
 inline void tc_sub(limb *r, const limb *x, unsigned W) noexcept {
     unsigned char c = 0;
-    for (unsigned j = 0; j < W; ++j) c = _subborrow_u64(c, r[j], x[j], reinterpret_cast<unsigned long long *>(&r[j]));
+    for (unsigned j = 0; j < W; ++j) c = machine::subb(c, r[j], x[j], r[j]);
 }
 inline void tc_neg(limb *r, unsigned W) noexcept {
     limb c = 1;

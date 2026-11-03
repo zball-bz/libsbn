@@ -2,6 +2,7 @@
 // The u52 product entry. The conversion wrapper (multiply_buffers) is ported from libsbn v3 src/instances/x86v4ifma/u52.cpp, without
 // forced roots and without the long-side streaming mode (outside the S-tier range). The
 // algorithm choice is mul_u52_dispatch / sqr_u52_dispatch in core/u52/mul.hpp.
+#include "common/machine.hpp"
 #include "core/u52.hpp"
 #include "common/frame.hpp"
 #include "gen/mulhigh_l0.hpp"
@@ -57,7 +58,7 @@ void multiply_buffers(uint64_t *out, const uint64_t *a, size_t an, const uint64_
     if (size_t j = na + nb; j < need) {   // the digits up to the encode's last vector: a masked store, then whole vectors
         _mm512_mask_store_epi64(digits + (j & ~size_t(7)), __mmask8(0xffu << (j & 7)), _mm512_setzero_si512());
         for (j = (j | 7) + 1; j < need; j += 8) {
-            asm("" : "+r"(j));
+            SBN4_OPAQUE(j);
             _mm512_store_si512(digits + j, _mm512_setzero_si512());
         }
     }
@@ -131,7 +132,7 @@ __attribute__((noinline)) void mul_u52_small(limb *r, const limb *a, size_t an, 
     if (size_t j = na + nb; j < need) {
         _mm512_mask_store_epi64(digits + (j & ~size_t(7)), __mmask8(0xffu << (j & 7)), _mm512_setzero_si512());
         for (j = (j | 7) + 1; j < need; j += 8) {
-            asm("" : "+r"(j));
+            SBN4_OPAQUE(j);
             _mm512_store_si512(digits + j, _mm512_setzero_si512());
         }
     }
@@ -155,7 +156,7 @@ namespace {
 // vector). A few stores: the empty asm keeps the loop from becoming a memset call.
 inline void zero_words(uint64_t *p, size_t from, size_t to) noexcept {
     for (size_t i = from; i < to; i += 8) {
-        asm("" : "+r"(i));
+        SBN4_OPAQUE(i);
         _mm512_store_si512(p + i, _mm512_setzero_si512());
     }
 }

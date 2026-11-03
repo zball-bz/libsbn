@@ -51,7 +51,7 @@
 
 | 层 | 目录 | 内容 |
 |---|---|---|
-| 基础 | `common/` | 状态、帧、检查、可移植的字原语 |
+| 基础 | `common/` | 状态、帧、检查、机器原语的可移植接口（`machine.hpp`） |
 | 运行时 | `cpu/`、`team/`、`region/` | CPU 检查、团队、内存区域 |
 | 内核 | `core/` | S、M、L 三级内核（契约 03），按家族分子目录；内核执行的计划值类型和内核放在一起 |
 | 规划 | `plan/` | 规则、查询、计划值、内核之上的方法（Newton 等）、调优器 |
@@ -84,10 +84,10 @@
 **规则：**
 - 汇编文件（`.s`、`.S`）、intrinsics（`<immintrin.h>`）、带指令的内联汇编、ISA 专有内建函数（`_addcarry_u64`、`_mm_pause`、`__rdtsc` 等）、`[[gnu::target]]`，只许出现在 ISA 目录里。
 - 可移植代码用：
-  - 可移植的内建函数：`__builtin_addcll`、`__builtin_subcll`、`unsigned __int128`、`__builtin_ctzll`；
-  - `common/word_ops.hpp` 的原语；
+  - 可移植的内建函数：`unsigned __int128`、`__builtin_ctzll`、`__builtin_popcountll`；
+  - `common/machine.hpp` 的原语（pause、周期计数、浮点控制字、带进位加减、128/64 位除法）；
   - 家族的后端接口。
-- 不含指令的编译器屏障 `asm("" : "+r"(x))` 不算目标相关，统一写成 `SBN4_OPAQUE(x)`（`common/check.hpp`）。
+- 不含指令的编译器屏障 `asm("" : "+r"(x))` 不算目标相关，统一写成 `SBN4_OPAQUE(x)`（`common/machine.hpp`）。
 - 可移植源码由编译器自动向量化成 AVX-512 的（例如 PQ16 的大部分），算可移植。
 
 **家族和后端：**
@@ -141,13 +141,13 @@
 
 ```
 src/
-  common/                 check（含 SBN4_OPAQUE）、frame、status、word_ops.hpp（可移植的字原语接口）
-    x86_64/               word_ops.hpp：128/64 位除法（divq）、pause
+  common/                 check、frame、status、machine.hpp（机器原语的接口，含 SBN4_OPAQUE）
+    x86_64/               machine.hpp：pause、rdtsc、MXCSR、addc/subb（ADX）、divq、has_monitorx（cpuid）
   cpu/                    cpu.hpp（目标需要的特性）
     x86_64/               cpu.cpp（cpuid；构建组 baseline）
   region/
   team/                   team.hpp、team.cpp（可移植部分）
-    x86_64/               wait.hpp（pause、monitorx/mwaitx 的等待）
+    x86_64/               wait.inc（MONITORX/MWAITX 的空闲等待；team.cpp 在固定位置包含）
   core/
     word.hpp、div_word.hpp、div_school、div_short、bdiv、basecase.cpp
     x86_64/               标量汇编（不变）
@@ -273,7 +273,7 @@ tools/
 | `leaf/backend.hpp` | 叶层内核的接口：道数（现在 8）、W 字的步进或填充函数表 |
 | `leaf/avx512/diff.hpp` | diff_step8 |
 
-- 标量的一道填充（diff_fill1）和补码运算（tc_*）改用 `__builtin_addcll`、`__builtin_subcll`，算可移植。
+- 标量的一道填充（diff_fill1）和补码运算（tc_*）改调 `machine::addc`、`machine::subb`（L2），算可移植。
 - 约分：`series/cancel.*` → `series/cancel/`。链、合并、cancel_any、展开这几个 AVX-512 函数（cancel.cpp 第 202–323 行）进 `cancel/avx512/vectors.hpp`。向量字节数（64）是后端常数。
 - 拆成几个翻译单元后，叶批不再内联进 snode（每批一次调用，不是每项）。merge、product 本来就是大函数。这一步的计时见第 5 节。
 
@@ -281,7 +281,7 @@ tools/
 
 - **u52**：`core/u52.hpp`、`core/u52.cpp` 和 `core/u52/` 合并成 `core/u52/`。除 `mparam.hpp`（参数）和接口外全部进 `avx512/`。`core/bdiv.cpp` 里的 u52 链（digit52、u52_chain 等）进 `core/u52/avx512/bdiv_chain.hpp`，`bdiv.cpp` 留下可移植部分。
 - **PQ16**：`core/pq16.hpp/.cpp` 进 `core/pq16/`。`variable.hpp`、`ct.hpp` 里用 intrinsics 的函数（vx_gather 一类、根的置换）进 `pq16/avx512/`，其余可移植。
-- **gcd**：`rows.cpp`、`small.cpp` 的向量部分进 `gcd/avx512/`。`odd.hpp` 的 `divq` 改用 `common/word_ops.hpp`。
+- **gcd**：`rows.cpp`、`small.cpp` 的向量部分进 `gcd/avx512/`。`odd.hpp` 的 `divq` 已改用 `machine::div_2by1`（L2）。
 - **radix**：叶子一族和 `decimal_tiny`、`decimal_words` 进 `radix/avx512/`；`geometry.hpp` 的 `divq` 同上；`radix_recip10.hpp` 进 `radix/gen/`。
 - **标量汇编**：`core/x86_64/` 不变；`src/gen/mulhigh_l0.hpp`（生成的内联汇编）进 `core/x86_64/gen/`。
 
@@ -294,7 +294,7 @@ tools/
 
 ### 4.6 运行时
 
-- `team.hpp` 的 `_mm_pause`、`team.cpp` 的 monitorx/mwaitx（`[[gnu::target("mwaitx")]]`）进 `team/x86_64/wait.hpp`。可移植部分只调 `wait_region`、`spin_pause`。
+- `team.hpp` 的 `_mm_pause`、`team.cpp` 的 rdtsc、MXCSR 改用 `machine::` 原语；monitorx/mwaitx 的 `wait_region`（`[[gnu::target("mwaitx")]]`）整个进 `team/x86_64/wait.inc`；cpuid 查 MONITORX 成为 `machine::has_monitorx`。
 - `cpu.cpp` 进 `cpu/x86_64/`（构建组 baseline 不变）。
 - `basecase.cpp`、`u52.cpp`、`inv_qv.cpp` 里的 `asm("" : "+r"(x))` 改成 `SBN4_OPAQUE(x)`。
 
@@ -304,7 +304,7 @@ tools/
   - `plan/div.cpp`、`plan/sqrt.cpp`、`plan/radix_format.cpp`、`plan/fp.cpp` 改调 `plan::*_call`，不再包含 `api/`。
   - 内联后机器码相同，用 `same_code.py` 确认。
 - **路线查表**：`tuning.hpp` 的 AVX-512 查键（`_mm512_cmplt_epu64_mask`，在每次乘法的一次调用路径上）进 `plan/avx512/route_lookup.hpp`。
-- **ADX**：`fold.cpp` 的 `_subborrow_u64` 改成 `__builtin_subcll`。机器码应当相同，用 `same_code.py` 确认。
+- **ADX**：`fold.cpp`、`engine.cpp` 的 `_subborrow_u64`、`_addcarry_u64` 改调 `machine::subb`、`machine::addc`（L2）。
 
 ### 4.8 生成器和测出来的表
 
@@ -331,7 +331,7 @@ tools/
 |---|---|---|---|
 | L0 | `check_layout.py`（先只报告）、`same_code.py`、`layout_map.json` | — | — |
 | L1 | nt（4.1，不含 factor） | 预筛搬家相同；约分去重会变 | 去重：约分的那几个常数单核 3·10^7 |
-| L2 | 运行时、字原语、`SBN4_OPAQUE`、ADX 内建（4.6、4.7 后两条） | 应当相同 | 不同的话按受影响的运算计时 |
+| L2 | 运行时、机器原语、`SBN4_OPAQUE`、ADX 内建、路线查表（4.6、4.7 后两条） | 应当相同 | 不同的话按受影响的运算计时 |
 | L3 | fp 搬家、改名、gen 目录、tools/fp、S 级命名空间（4.2 除 plan/fp 拆分） | 相同 | — |
 | L4 | plan/fp 拆分、短除数内核进 core/fp | 可能变 | fp 的 inv、div、sqrt、rsqrt 大尺寸（bench/ab/ab.py） |
 | L5 | core 的家族（4.4） | 相同 | — |

@@ -60,6 +60,7 @@
 // Frame: D, X, G in one struct (frame_t) with fixed relative offsets (Xbuf - Dbuf = 0x1540 B, Gbuf - Xbuf = 0x2040 B: mod
 // 4 KB 0x540 and 0x40). This layout is load-bearing for speed: a layout with X 8 KB above D made the D windows and the X digits 4K-alias
 // (store / load false dependencies; ovh2_inv/RESULTS.md section 2.1).
+#include "common/machine.hpp"
 #include "fp/kernel.hpp"
 #include "inv_sched.hpp"
 #include <immintrin.h>
@@ -313,7 +314,7 @@ extern "C" fxr sbn4_fp_inv_qv(limb *z, const fx *bp, int64_t leps) noexcept {
         while (p != Xbuf) {
             p -= 8;
             _mm512_store_si512(p, zero);
-            asm("" : "+r"(p));
+            SBN4_OPAQUE(p);
         }
     }
     if (X[n - m0] > M52 || X[n] == 0) sbn4_fp_inv_fix(X, n - m0, n);

@@ -3,6 +3,7 @@
 // src/core/x86_64/word.cpp. The generic row loop (mul_1 first, then addmul_2 rows) is
 // adapted from libsbn's scalar.h, itself a port of GNU MP's generic mul_basecase; its
 // notice is kept in src/core/scalar-donor-notice.txt.
+#include "common/machine.hpp"
 #include "core/word.hpp"
 #include "core/x86_64/gen/mulfull.hpp"
 #include <array>
@@ -170,7 +171,7 @@ void mulmid_basecase(limb *r, const limb *a, size_t an, const limb *b, size_t bn
         if (an <= 8) mul_small[small_index(an, 2)](t, a, b, 2);
         else mul_basecase(t, a, an, b, bn);
         for (size_t j = 0; j < len; ++j) {   // at most 15 limbs; the empty asm keeps it from becoming a memcpy call
-            asm("" : "+r"(j));
+            SBN4_OPAQUE(j);
             r[j] = t[j + 1];
         }
         return;
