@@ -1,0 +1,1 @@
+recursion: 90 random trees, every node exact (B = 1 + T/D^2, A = E/D^3)
