@@ -1,0 +1,33 @@
+clang++ -O2 -g -Wall -Wextra -Werror -Isrc -ffunction-sections -march=x86-64-v4 -madx -mavx512ifma -mavx512vbmi -mavx512vbmi2 -mavx512vpopcntdq -mpclmul -mvpclmulqdq -mtune=znver5 -std=c++20 -fno-exceptions -fno-rtti -MD -MF /home/dev/bigint/libsbn_v4/build/native/obj/src/nt/factor_word.cpp.o.d -c src/nt/factor_word.cpp -o /home/dev/bigint/libsbn_v4/build/native/obj/src/nt/factor_word.cpp.o
+clang++ -O2 -g -Wall -Wextra -Werror -Isrc -ffunction-sections -march=x86-64-v4 -madx -mavx512ifma -mavx512vbmi -mavx512vbmi2 -mavx512vpopcntdq -mpclmul -mvpclmulqdq -mtune=znver5 -std=c++20 -fno-exceptions -fno-rtti -Itests -MD -MF /home/dev/bigint/libsbn_v4/build/native/obj/tests/tests/gate/factor_word_gate.cpp.o.d -c tests/gate/factor_word_gate.cpp -o /home/dev/bigint/libsbn_v4/build/native/obj/tests/tests/gate/factor_word_gate.cpp.o
+gate factor_word_gate: ok (0.06 s of 5 s, exit 0)
+bits 96 (class 8, default B1 820 B2 20500, 200 semiprimes)
+   B1    B2  vectors  stage1   us
+  900  22500        1    prac    402.94
+ 1300  32500        1    prac    412.21
+ 1800  45000        1    prac    416.74
+ 2200  55000        1    prac    449.68
+ 2700  67500        1    prac    505.91
+ 3300  82500        1    prac    549.74
+ 4000 100000        1    prac    577.27
+ 5000 125000        1    prac    617.15
+bits 100 (class 9, default B1 900 B2 22500, 200 semiprimes)
+   B1    B2  vectors  stage1   us
+  900  22500        1    prac    723.61
+ 1300  32500        1    prac    641.97
+ 1800  45000        1    prac    607.45
+ 2200  55000        1    prac    584.32
+ 2700  67500        1    prac    619.47
+ 3300  82500        1    prac    656.17
+ 4000 100000        1    prac    681.49
+ 5000 125000        1    prac    775.86
+bits 104 (class 9, default B1 900 B2 22500, 200 semiprimes)
+   B1    B2  vectors  stage1   us
+  900  22500        1    prac   1425.08
+ 1300  32500        1    prac   1161.27
+ 1800  45000        1    prac   1079.94
+ 2200  55000        1    prac   1099.14
+ 2700  67500        1    prac   1122.90
+ 3300  82500        1    prac   1100.24
+ 4000 100000        1    prac   1190.96
+ 5000 125000        1    prac   1291.75

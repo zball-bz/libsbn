@@ -830,6 +830,7 @@
   "tools/gen_route.py",
   "tools/generate_full_fixed.py",
   "tools/gen_tuning_default.py",
-  "tools/nt/gen_sieve_wheel.py"
+  "tools/nt/gen_sieve_wheel.py",
+  "tools/nt/gen_ecm_tables.py"
  ]
 }

@@ -6,8 +6,12 @@
 // of every bit length to 104; balanced semiprimes of every size (rho below 2^40, every ECM class above); prime powers
 // (squares, cubes, fifth and seventh powers of primes above 1031, p^2 q); products of three and four primes of
 // similar size; smooth numbers times a large prime; Chernick Carmichael numbers; 2^k; random primes; n = 0 and
-// n >= 2^104; factor_words = factor_word on arrays.
+// n >= 2^104; factor_words = factor_word on arrays; PRAC = the ladder for every prime of the chain table on every
+// ring kind; the switches (the ladder, 1 .. 4 vectors, rho or ECM only, no ramp or a slow one) factor correctly.
+#include "nt/ecm_lanes.hpp"
 #include "nt/factor.hpp"
+#include "nt/factor_tune.hpp"
+#include "nt/gen/ecm_tables.hpp"
 #include "support/gate.hpp"
 #include <vector>
 
@@ -112,10 +116,34 @@ u128 rnd_prime(gate::rng &g, unsigned b) {
     }
 }
 
+// [p]P by PRAC = by the ladder (projectively) for every prime in the table, on 8 curves modulo n, ring R
+template <class Ring>
+bool prac_matches(u128 n, gate::rng &g) {
+    lane_moduli<Ring::digits> c;
+    if (!lane_setup_same<Ring::digits, Ring::lazy>(n, c)) return false;
+    const Ring r(c, false);
+    uint32_t s[8];
+    for (auto &x : s) x = 11 + uint32_t(g.below(100000));
+    xpoint<Ring> P[1];
+    typename Ring::value A24[1], C24[1];
+    suyama(r, s, P[0], A24[0], C24[0]);
+    bool ok = true;
+    for (unsigned i = 0; i < gen::prac_count; ++i) {
+        const unsigned p = gen::prac_p[i];
+        xpoint<Ring> A[1] = {P[0]}, R0[1], R1[1];
+        prac(r, A, p, gen::prac_r[i], A24, C24);
+        const uint64_t k[1] = {p};
+        ladder(r, R0, R1, P, A24, C24, k, 32 - unsigned(__builtin_clz(p)));
+        ok = ok && r.equal(r.mul(A[0].X, R0[0].Z), r.mul(R0[0].X, A[0].Z)) == 0xff;
+    }
+    return ok;
+}
+
 unsigned checked = 0;
+const factor_plans *plans = nullptr;
 bool check(u128 n) {
     word_factor f[word_factor_max + 1];
-    const unsigned k = factor_word(n, f);
+    const unsigned k = plans ? factor_word_with(n, f, *plans) : factor_word(n, f);
     ++checked;
     if (n == 0) return k == 0;
     if (n >> 104) return k == 1 && f[0].p == n && f[0].e == 1 && f[0].how == proof::composite_unfactored;
@@ -185,6 +213,30 @@ int main() {
     for (unsigned k = 1; k < 104; ++k) ok = ok && check(u128(1) << k);
     for (unsigned b = 60; b <= 104; b += 4) ok = ok && check(rnd_prime(g, b));
     CHECK(ok && car == 10);
+    // PRAC = the ladder on every ring kind; the switches: the ladder, 1 .. 4 vectors, rho or ECM only
+    ok = true;
+    for (int i = 0; i < 3; ++i) {
+        ok = ok && prac_matches<kernel::ring8<1, true>>(rnd_bits(g, 49) | 1, g);
+        ok = ok && prac_matches<kernel::ring8<1, false>>(rnd_bits(g, 52) | 1, g);
+        ok = ok && prac_matches<kernel::ring8<2, true>>(rnd_bits(g, 90) | 1, g);
+        ok = ok && prac_matches<kernel::ring8<2, false>>(rnd_bits(g, 104) | 1, g);
+    }
+    ok = ok && prac_matches<portable::ring8<2, true>>(rnd_bits(g, 80) | 1, g);
+    CHECK(ok);
+    ok = true;
+    for (unsigned variant = 0; variant < 8; ++variant) {
+        factor_plans p = factor_defaults();
+        if (variant == 6) p.ramp_step = 0;
+        if (variant == 7) p.ramp_min = 0, p.ramp_start = 24, p.ramp_step = 4;
+        if (variant == 0) p.stage1 = ecm_stage1::ladder;
+        if (variant >= 1 && variant <= 3) p.vectors = uint8_t(variant + 1);
+        if (variant == 4) p.rho_bits = 0;
+        if (variant == 5) p.rho_bits = 52;
+        plans = &p;
+        for (unsigned b = 24; b <= 104; b += 8) ok = ok && check(rnd_prime(g, b / 2) * rnd_prime(g, b - b / 2));
+        plans = nullptr;
+    }
+    CHECK(ok);
     // factor_words = factor_word
     ok = true;
     {

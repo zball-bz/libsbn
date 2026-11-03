@@ -7,6 +7,7 @@
 //   xadd: P + Q from P - Q = (X1 : Z1), 4M + 2S: U = (X2 - Z2)(X3 + Z3), W = (X2 + Z2)(X3 - Z3), X = Z1 (U + W)^2,
 //     Z = X1 (U - W)^2;
 //   ladder: [k]P for k given by its bits (top first), (R0, R1) = ([m]P, [m + 1]P) with difference P;
+//   prac: [p]P for an odd prime p by Montgomery's PRAC chain (0.75 of the ladder's operations, tools/nt/gen_ecm_tables.py);
 //   suyama: the curve and point of Suyama's parametrization for sigma per lane: u = sigma^2 - 5, v = 4 sigma,
 //     (X : Z) = (u^3 : v^3), (A + 2) / 4 = (v - u)^3 (3 u + v) / (16 u^3 v) as (A24 : C24).
 // V vectors run interleaved (independent curves, for the pipelines).
@@ -51,6 +52,79 @@ void ladder(const Ring &r, xpoint<Ring> (&R0)[V], xpoint<Ring> (&R1)[V], const x
             else R0[v] = xdbl(r, R0[v], A24[v], C24[v]), R1[v] = s;
         }
     }
+}
+
+// [n]A in place for an odd prime n by Montgomery's PRAC chain from the start r (nt/gen/ecm_tables.hpp): points A, B,
+// C = A - B, n = d a + e b; each step one of nine rules (the first that applies), every addition's difference known
+// (tools/nt/gen_ecm_tables.py checks every chain).
+template <class Ring, unsigned V>
+void prac(const Ring &r, xpoint<Ring> (&A)[V], unsigned n, unsigned r0, const typename Ring::value (&A24)[V],
+          const typename Ring::value (&C24)[V]) noexcept {
+    xpoint<Ring> B[V], C[V], T[V], T2[V];
+    unsigned d = n - r0, e = 2 * r0 - n;
+    for (unsigned v = 0; v < V; ++v) B[v] = A[v], C[v] = A[v], A[v] = xdbl(r, A[v], A24[v], C24[v]);
+    while (d != e) {
+        if (d < e) {
+            const unsigned t = d;
+            d = e, e = t;
+            for (unsigned v = 0; v < V; ++v) {
+                const xpoint<Ring> s = A[v];
+                A[v] = B[v], B[v] = s;
+            }
+        }
+        if (4 * d <= 5 * e && (d + e) % 3 == 0) {   // 1
+            const unsigned t = (2 * d - e) / 3;
+            e = (2 * e - d) / 3, d = t;
+            for (unsigned v = 0; v < V; ++v) {
+                T[v] = xadd(r, A[v], B[v], C[v]);
+                T2[v] = xadd(r, T[v], A[v], B[v]);
+                B[v] = xadd(r, B[v], T[v], A[v]);
+                A[v] = T2[v];
+            }
+        } else if (4 * d <= 5 * e && (d - e) % 6 == 0) {   // 2
+            d = (d - e) / 2;
+            for (unsigned v = 0; v < V; ++v) B[v] = xadd(r, A[v], B[v], C[v]), A[v] = xdbl(r, A[v], A24[v], C24[v]);
+        } else if (d <= 4 * e) {   // 3
+            d -= e;
+            for (unsigned v = 0; v < V; ++v) T[v] = xadd(r, B[v], A[v], C[v]), C[v] = B[v], B[v] = T[v];
+        } else if ((d + e) % 2 == 0) {   // 4
+            d = (d - e) / 2;
+            for (unsigned v = 0; v < V; ++v) B[v] = xadd(r, B[v], A[v], C[v]), A[v] = xdbl(r, A[v], A24[v], C24[v]);
+        } else if (d % 2 == 0) {   // 5
+            d /= 2;
+            for (unsigned v = 0; v < V; ++v) C[v] = xadd(r, C[v], A[v], B[v]), A[v] = xdbl(r, A[v], A24[v], C24[v]);
+        } else if (d % 3 == 0) {   // 6
+            d = d / 3 - e;
+            for (unsigned v = 0; v < V; ++v) {
+                T[v] = xdbl(r, A[v], A24[v], C24[v]);
+                T2[v] = xadd(r, A[v], B[v], C[v]);
+                A[v] = xadd(r, T[v], A[v], A[v]);
+                T[v] = xadd(r, T[v], T2[v], C[v]);
+                C[v] = B[v], B[v] = T[v];
+            }
+        } else if ((d + e) % 3 == 0) {   // 7
+            d = (d - 2 * e) / 3;
+            for (unsigned v = 0; v < V; ++v) {
+                T[v] = xadd(r, A[v], B[v], C[v]);
+                B[v] = xadd(r, T[v], A[v], B[v]);
+                T[v] = xdbl(r, A[v], A24[v], C24[v]);
+                A[v] = xadd(r, A[v], T[v], A[v]);
+            }
+        } else if ((d - e) % 3 == 0) {   // 8
+            d = (d - e) / 3;
+            for (unsigned v = 0; v < V; ++v) {
+                T[v] = xadd(r, A[v], B[v], C[v]);
+                C[v] = xadd(r, C[v], A[v], B[v]);
+                B[v] = T[v];
+                T[v] = xdbl(r, A[v], A24[v], C24[v]);
+                A[v] = xadd(r, A[v], T[v], A[v]);
+            }
+        } else {   // 9: e even
+            e /= 2;
+            for (unsigned v = 0; v < V; ++v) C[v] = xadd(r, C[v], B[v], A[v]), B[v] = xdbl(r, B[v], A24[v], C24[v]);
+        }
+    }
+    for (unsigned v = 0; v < V; ++v) A[v] = xadd(r, A[v], B[v], C[v]);
 }
 
 template <class Ring>

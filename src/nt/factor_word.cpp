@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // factor_word and factor_words (nt/factor.hpp; docs/design/factor.md 4): trial division to 1021, Miller-Rabin /
-// Baillie-PSW (is_prime_word), perfect powers, Pollard-Brent rho below rho_bits, ECM on the 8-lane rings above, the
-// parts split again until every one is prime.
+// Baillie-PSW (is_prime_word), perfect powers, Pollard-Brent rho for small parts, ECM on the 8-lane rings for the
+// rest (stage 1 by PRAC chains, stage 2 baby step giant step), the parts split again until every one is prime; the
+// plans and switches in nt/factor_tune.hpp.
 #include "nt/ecm_lanes.hpp"
 #include "nt/factor.hpp"
+#include "nt/factor_tune.hpp"
+#include "nt/gen/ecm_tables.hpp"
 #include "nt/prime_lanes.hpp"
 #include <array>
 
@@ -52,67 +55,22 @@ constexpr auto td_p = [] {
     return t;
 }();
 
-// ECM classes by n's bit length: B1, B2 = 25 B1 (micro-ECM's sizes as the start; docs/design/factor.md 4.4)
-constexpr unsigned ecm_classes = 8;
-constexpr uint8_t ecm_bits[ecm_classes] = {52, 58, 64, 72, 80, 88, 96, 104};
-constexpr uint16_t ecm_b1[ecm_classes] = {47, 70, 85, 125, 165, 205, 250, 300};
-constexpr unsigned b2_ratio = 25;
-constexpr unsigned b2_max = 300 * b2_ratio + 60;
+// ECM plans (nt/factor_tune.hpp): the defaults by n's bit length (measured, bench/runs/2026-11-03_factor), B2 = 25 B1
 constexpr unsigned babies = 8;
 constexpr uint8_t baby[babies] = {1, 7, 11, 13, 17, 19, 23, 29};   // below 30, prime to 60
-constexpr unsigned giant_max = b2_max / 60 + 2;
 
-constexpr auto small_sieve = [] {
-    std::array<bool, b2_max + 64> s{};
-    for (unsigned i = 2; i < s.size(); ++i) s[i] = true;
-    for (unsigned i = 2; i * i < s.size(); ++i)
-        if (s[i])
-            for (unsigned j = i * i; j < s.size(); j += i) s[j] = false;
-    return s;
-}();
-constexpr bool small_is_prime(unsigned x) { return x < small_sieve.size() && small_sieve[x]; }
-
-struct ecm_plan {
-    uint64_t k[8];             // the stage-1 multiplier: the largest power of every prime up to B1
-    uint16_t kbits;
-    uint16_t j_lo, j_hi;       // giants 60 j for j in [j_lo, j_hi]
-    uint8_t mask[giant_max];   // bit b: 60 j - baby[b] or 60 j + baby[b] a prime in (B1, B2] (index j - j_lo)
-};
-constexpr auto ecm_plans = [] {
-    std::array<ecm_plan, ecm_classes> t{};
-    for (unsigned c = 0; c < ecm_classes; ++c) {
-        ecm_plan &e = t[c];
-        const unsigned B1 = ecm_b1[c], B2 = B1 * b2_ratio;
-        for (auto &w : e.k) w = 0;
-        e.k[0] = 1;
-        for (unsigned p = 2; p <= B1; ++p) {
-            if (!small_is_prime(p)) continue;
-            unsigned q = p;
-            while (q * p <= B1) q *= p;
-            uint64_t carry = 0;   // k *= q
-            for (auto &w : e.k) {
-                const u128 x = u128(w) * q + carry;
-                w = uint64_t(x), carry = uint64_t(x >> 64);
-            }
-        }
-        unsigned bits = 0;
-        for (unsigned i = 0; i < 8; ++i)
-            for (unsigned b = 0; b < 64; ++b)
-                if (e.k[i] >> b & 1) bits = 64 * i + b + 1;
-        e.kbits = uint16_t(bits);
-        e.j_lo = uint16_t(B1 + 1 > 29 + 60 ? (B1 + 1 - 29 + 59) / 60 : 1);
-        e.j_hi = uint16_t((B2 + 29) / 60);
-        for (unsigned j = e.j_lo; j <= e.j_hi; ++j) {
-            uint8_t m = 0;
-            for (unsigned b = 0; b < babies; ++b) {
-                const unsigned lo = 60 * j - baby[b], hi = 60 * j + baby[b];
-                if ((lo > B1 && lo <= B2 && small_is_prime(lo)) || (hi > B1 && hi <= B2 && small_is_prime(hi)))
-                    m |= uint8_t(1u << b);
-            }
-            e.mask[j - e.j_lo] = m;
-        }
-    }
-    return t;
+constexpr factor_plans defaults_plans = [] {
+    factor_plans p{};
+    // B1 by the parts' bit length (tune_b1.txt, tune_big.txt: the means are flat within ~5 % around these; 25 B2 beat
+    // 50 B2 at every size, one vector beat two to 96 bits and tied above, PRAC beat the ladder by 10-14 % from 64 bits)
+    constexpr uint8_t bits[] = {32, 36, 44, 52, 56, 64, 72, 76, 80, 88, 96, 100, 104};
+    constexpr uint16_t b1[] = {25, 35, 33, 60, 90, 128, 250, 347, 495, 820, 1000, 2000, 2200};
+    p.rho_bits = 26, p.vectors = 1, p.stage1 = ecm_stage1::prac, p.classes = sizeof bits;   // tune_rho2.txt
+    // the ramp from 76 bits (tune_ramp2.txt, start 40 step 12 against none: random n 0.45-0.63 of the time, balanced
+    // semiprimes 0.97-1.14; below 76 bits semiprimes lost 29-34 % for random n's 33-39 %)
+    p.ramp_min = 76, p.ramp_start = 40, p.ramp_step = 12;
+    for (unsigned c = 0; c < sizeof bits; ++c) p.bits[c] = bits[c], p.ecm[c] = {b1[c], 25u * b1[c]};
+    return p;
 }();
 
 // ---- small helpers ----
@@ -224,48 +182,89 @@ void lanes_of(const Ring &r, const typename Ring::value &x, u128 (&out)[8]) noex
         out[l] = v;
     }
 }
-// a factor of n in common with some lane of x (strictly between 1 and n), else 0
+// a factor of n in common with some lane of x (strictly between 1 and n), else 0: one gcd of the lanes' product (each
+// lane broadcast, the eight multiplied in the ring), the lanes one by one only when that product is 0 modulo n
 template <class Ring>
 u128 lane_factor(const Ring &r, const typename Ring::value &x, u128 n) noexcept {
+    constexpr unsigned D = Ring::digits;
+    uint64_t d[D * 8], b[D * 8];
+    Ring::store(r.canonical(x), d);
+    typename Ring::value prod = r.one;
+    for (unsigned l = 0; l < 8; ++l) {
+        for (unsigned j = 0; j < D; ++j)
+            for (unsigned k = 0; k < 8; ++k) b[8 * j + k] = d[8 * j + l];
+        prod = r.mul(prod, Ring::load(b));
+    }
+    u128 p[8];
+    lanes_of(r, prod, p);
+    const u128 g = gcd(p[0], n);
+    if (g != n) return g == 1 ? 0 : g;
     u128 v[8];
     lanes_of(r, x, v);
     for (unsigned l = 0; l < 8; ++l) {
-        const u128 g = gcd(v[l], n);
-        if (g != 1 && g != n) return g;
+        const u128 h = gcd(v[l], n);
+        if (h != 1 && h != n) return h;
     }
     return 0;
 }
 
-constexpr unsigned ecm_v = 2;          // vectors of curves interleaved
 constexpr unsigned ecm_max_rounds = 4096;
 
-template <unsigned D, bool Lazy>
-u128 ecm(u128 n, const ecm_plan &e, uint32_t &sigma) noexcept {
+// the plan of the class for parts of the given bit length
+const ecm_plan &ecm_class(const factor_plans &P, unsigned bits) noexcept {
+    unsigned c = 0;
+    while (c + 1 < P.classes && bits > P.bits[c]) ++c;
+    return P.ecm[c];
+}
+
+template <unsigned D, bool Lazy, unsigned V>
+u128 ecm(u128 n, const factor_plans &P, uint32_t &sigma) noexcept {
     using Ring = ring8<D, Lazy>;
     using value = typename Ring::value;
-    constexpr unsigned V = ecm_v;
     lane_moduli<D> c;
     lane_setup_same<D, Lazy>(n, c);
     const Ring r(c, false);
-    for (unsigned round = 0; round < ecm_max_rounds; ++round) {
-        xpoint<Ring> P[V], R0[V], R1[V];
+    const unsigned bits = bit_length(n);
+    const ecm_stage1 stage1 = P.stage1;
+    for (unsigned round = 0; round < ecm_max_rounds / V; ++round) {
+        const unsigned rb = P.ramp_step && bits >= P.ramp_min ? P.ramp_start + P.ramp_step * round : bits;
+        const ecm_plan &e = ecm_class(P, rb < bits ? rb : bits);
+        const unsigned B1 = e.b1 < gen::prac_max ? e.b1 : gen::prac_max,
+                       B2 = e.b2 < 60 * gen::stage2_j_max ? e.b2 : 60 * gen::stage2_j_max;
+        const unsigned j_lo = B1 + 1 > 29 + 60 ? (B1 + 1 - 29 + 59) / 60 : 1, j_hi = (B2 + 29) / 60;
+        xpoint<Ring> Q[V];
         value A24[V], C24[V];
         for (unsigned v = 0; v < V; ++v) {
             uint32_t s[8];
             for (unsigned l = 0; l < 8; ++l) s[l] = sigma++;
-            suyama(r, s, P[v], A24[v], C24[v]);
+            suyama(r, s, Q[v], A24[v], C24[v]);
         }
-        // stage 1: Q = [k]P
-        ladder(r, R0, R1, P, A24, C24, e.k, e.kbits);
+        // stage 1: Q <- [q]Q for the largest power q <= B1 of every prime
+        for (unsigned q = 2; q <= B1; q *= 2)
+            for (unsigned v = 0; v < V; ++v) Q[v] = xdbl(r, Q[v], A24[v], C24[v]);
+        for (unsigned i = 0; i < gen::prac_count && gen::prac_p[i] <= B1; ++i) {
+            const unsigned p = gen::prac_p[i];
+            for (unsigned q = p; q <= B1; q *= p) {
+                if (stage1 == ecm_stage1::prac) {
+                    prac(r, Q, p, gen::prac_r[i], A24, C24);
+                } else {
+                    xpoint<Ring> R0[V], R1[V];
+                    const uint64_t k[1] = {p};
+                    ladder(r, R0, R1, Q, A24, C24, k, 32 - unsigned(__builtin_clz(p)));
+                    for (unsigned v = 0; v < V; ++v) Q[v] = R0[v];
+                }
+            }
+        }
+        // a check here too (measured: without it random n took 2-4x as long, their small factors fall out of stage 1)
         for (unsigned v = 0; v < V; ++v)
-            if (const u128 g = lane_factor(r, R0[v].Z, n)) return g;
+            if (const u128 g = lane_factor(r, Q[v].Z, n)) return g;
         // stage 2: babies [i]Q for i prime to 60 below 30, giants [60 j]Q; prod over (j, i) of X_G Z_b - X_b Z_G
         xpoint<Ring> B[V][babies], G0[V], G1[V], S[V];
         value acc[V];
         for (unsigned v = 0; v < V; ++v) {
-            const xpoint<Ring> Q = R0[v], Q2 = xdbl(r, Q, A24[v], C24[v]);
+            const xpoint<Ring> Q2 = xdbl(r, Q[v], A24[v], C24[v]);
             xpoint<Ring> odd[15];   // [1]Q, [3]Q, ..., [29]Q
-            odd[0] = Q, odd[1] = xadd(r, Q2, Q, Q);
+            odd[0] = Q[v], odd[1] = xadd(r, Q2, Q[v], Q[v]);
             for (unsigned i = 2; i < 15; ++i) odd[i] = xadd(r, odd[i - 1], Q2, odd[i - 2]);
             for (unsigned b = 0; b < babies; ++b) B[v][b] = odd[baby[b] / 2];
             const xpoint<Ring> Q30 = xdbl(r, odd[7], A24[v], C24[v]);   // [30]Q = 2 [15]Q
@@ -273,11 +272,11 @@ u128 ecm(u128 n, const ecm_plan &e, uint32_t &sigma) noexcept {
             acc[v] = r.one;
         }
         {
-            uint64_t jk[1] = {e.j_lo};
-            ladder(r, G0, G1, S, A24, C24, jk, unsigned(bit_length(e.j_lo)));
+            const uint64_t jk[1] = {j_lo};
+            ladder(r, G0, G1, S, A24, C24, jk, unsigned(bit_length(j_lo)));
         }
-        for (unsigned j = e.j_lo; j <= e.j_hi; ++j) {
-            const uint8_t m = e.mask[j - e.j_lo];
+        for (unsigned j = j_lo; j <= j_hi; ++j) {
+            const uint8_t m = gen::stage2_mask[j];
             for (unsigned v = 0; v < V; ++v) {
                 for (unsigned b = 0; b < babies; ++b)
                     if (m >> b & 1)
@@ -292,27 +291,27 @@ u128 ecm(u128 n, const ecm_plan &e, uint32_t &sigma) noexcept {
     return 0;
 }
 
-unsigned ecm_class(u128 n) noexcept {
-    const unsigned b = bit_length(n);
-    unsigned c = 0;
-    while (c + 1 < ecm_classes && b > ecm_bits[c]) ++c;
-    return c;
+template <unsigned D, bool Lazy>
+u128 ecm_v(u128 n, const factor_plans &P, uint32_t &sigma) noexcept {
+    switch (P.vectors) {
+    case 2: return ecm<D, Lazy, 2>(n, P, sigma);
+    case 3: return ecm<D, Lazy, 3>(n, P, sigma);
+    case 4: return ecm<D, Lazy, 4>(n, P, sigma);
+    default: return ecm<D, Lazy, 1>(n, P, sigma);
+    }
 }
-
-constexpr unsigned rho_bits = 40;   // Pollard-Brent rho below 2^rho_bits, ECM above (to be measured)
 
 // a factor of the odd composite n (no factor up to 1031, not a perfect power), strictly between 1 and n; 0 if none
 // was found within the effort
-u128 find_factor(u128 n) noexcept {
-    if (bit_length(n) <= rho_bits) {
+u128 find_factor(u128 n, const factor_plans &P) noexcept {
+    const unsigned b = bit_length(n);
+    if (b <= P.rho_bits)
         if (const uint64_t g = rho(uint64_t(n))) return g;
-    }
-    const ecm_plan &e = ecm_plans[ecm_class(n)];
     uint32_t sigma = 11;
-    if (n >> 50 == 0) return ecm<1, true>(n, e, sigma);
-    if (n >> 52 == 0) return ecm<1, false>(n, e, sigma);
-    if (n >> 102 == 0) return ecm<2, true>(n, e, sigma);
-    return ecm<2, false>(n, e, sigma);
+    if (n >> 50 == 0) return ecm_v<1, true>(n, P, sigma);
+    if (n >> 52 == 0) return ecm_v<1, false>(n, P, sigma);
+    if (n >> 102 == 0) return ecm_v<2, true>(n, P, sigma);
+    return ecm_v<2, false>(n, P, sigma);
 }
 
 // ---- assembling the factorization ----
@@ -331,7 +330,7 @@ struct factors {
 };
 
 // n > 1 odd without a factor up to td_bound, to the power e
-void split(u128 n, unsigned e, factors &out, bool first) noexcept {
+void split(u128 n, unsigned e, factors &out, bool first, const factor_plans &P) noexcept {
     proof how;
     if (n < u128(1031) * 1031 || is_prime_word(n, &how, !first)) {
         out.add(n, e, n < u128(1031) * 1031 ? proof::proven : how);
@@ -339,19 +338,23 @@ void split(u128 n, unsigned e, factors &out, bool first) noexcept {
     }
     u128 m;
     unsigned k;
-    if (perfect_power(n, m, k)) return split(m, e * k, out, false);
-    const u128 d = find_factor(n);
+    if (perfect_power(n, m, k)) return split(m, e * k, out, false, P);
+    const u128 d = find_factor(n, P);
     if (!d) {
         out.add(n, e, proof::composite_unfactored);
         return;
     }
-    split(d, e, out, false);
-    split(n / d, e, out, false);
+    split(d, e, out, false, P);
+    split(n / d, e, out, false, P);
 }
 
 }  // namespace
 
-unsigned factor_word(u128 n, word_factor *out) noexcept {
+const factor_plans &factor_defaults() noexcept { return defaults_plans; }
+
+unsigned factor_word(u128 n, word_factor *out) noexcept { return factor_word_with(n, out, defaults_plans); }
+
+unsigned factor_word_with(u128 n, word_factor *out, const factor_plans &P) noexcept {
     if (n == 0) return 0;
     if (n >= word_limit) {
         out[0] = {n, 1, proof::composite_unfactored};
@@ -391,7 +394,7 @@ unsigned factor_word(u128 n, word_factor *out) noexcept {
             }
         }
     }
-    if (n > 1) split(n, 1, F, true);
+    if (n > 1) split(n, 1, F, true, P);
     // ascending by prime (insertion sort; at most 22 distinct)
     for (unsigned i = 1; i < F.k; ++i)
         for (unsigned j = i; j > 0 && F.f[j - 1].p > F.f[j].p; --j) {

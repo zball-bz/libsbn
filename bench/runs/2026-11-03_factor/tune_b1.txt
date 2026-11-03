@@ -1,0 +1,260 @@
+bits 32 (class 0, default B1 35 B2 875, 1000 semiprimes)
+   B1    B2  vectors  stage1   us
+  (wrong count 1999)
+   18   450        1    prac      1.32
+  (wrong count 1999)
+   18   900        1    prac      1.34
+  (wrong count 1999)
+   25   625        1    prac      1.25
+  (wrong count 1999)
+   25  1250        1    prac      1.27
+  (wrong count 1999)
+   35   875        1    prac      1.34
+  (wrong count 1999)
+   35  1750        1    prac      1.35
+  (wrong count 1999)
+   49  1225        1    prac      1.67
+  (wrong count 1999)
+   49  2450        1    prac      1.67
+  (wrong count 1999)
+   70  1750        1    prac      2.06
+  (wrong count 1999)
+   70  3500        1    prac      2.06
+  (wrong count 1999)
+   98  2450        1    prac      2.70
+  (wrong count 1999)
+   98  4900        1    prac      2.69
+bits 36 (class 0, default B1 35 B2 875, 1000 semiprimes)
+   B1    B2  vectors  stage1   us
+   18   450        1    prac      1.74
+   18   900        1    prac      1.76
+   25   625        1    prac      1.61
+   25  1250        1    prac      1.69
+   35   875        1    prac      1.60
+   35  1750        1    prac      1.66
+   49  1225        1    prac      1.86
+   49  2450        1    prac      1.93
+   70  1750        1    prac      2.20
+   70  3500        1    prac      2.24
+   98  2450        1    prac      2.80
+   98  4900        1    prac      2.82
+bits 40 (class 1, default B1 47 B2 1175, 1000 semiprimes)
+   B1    B2  vectors  stage1   us
+   24   600        1    prac      2.05
+   24  1200        1    prac      2.09
+   33   825        1    prac      1.94
+   33  1650        1    prac      2.06
+   47  1175        1    prac      2.06
+   47  2350        1    prac      2.14
+   66  1650        1    prac      2.29
+   66  3300        1    prac      2.36
+   94  2350        1    prac      2.82
+   94  4700        1    prac      2.87
+  132  3300        1    prac      3.76
+  132  6600        1    prac      3.78
+bits 44 (class 1, default B1 47 B2 1175, 1000 semiprimes)
+   B1    B2  vectors  stage1   us
+   24   600        1    prac      3.26
+   24  1200        1    prac      3.02
+   33   825        1    prac      2.66
+   33  1650        1    prac      2.77
+   47  1175        1    prac      2.73
+   47  2350        1    prac      2.86
+   66  1650        1    prac      2.92
+   66  3300        1    prac      3.09
+   94  2350        1    prac      3.36
+   94  4700        1    prac      3.50
+  132  3300        1    prac      4.24
+  132  6600        1    prac      4.34
+bits 48 (class 2, default B1 60 B2 1500, 1000 semiprimes)
+   B1    B2  vectors  stage1   us
+   30   750        1    prac      4.33
+   30  1500        1    prac      3.83
+   42  1050        1    prac      3.50
+   42  2100        1    prac      3.51
+   60  1500        1    prac      3.41
+   60  3000        1    prac      3.60
+   84  2100        1    prac      3.76
+   84  4200        1    prac      4.03
+  120  3000        1    prac      4.38
+  120  6000        1    prac      4.62
+  168  4200        1    prac      5.34
+  168  8400        1    prac      5.54
+bits 52 (class 2, default B1 60 B2 1500, 1000 semiprimes)
+   B1    B2  vectors  stage1   us
+   30   750        1    prac      8.94
+   30  1500        1    prac      6.95
+   42  1050        1    prac      5.88
+   42  2100        1    prac      5.44
+   60  1500        1    prac      4.99
+   60  3000        1    prac      5.11
+   84  2100        1    prac      5.10
+   84  4200        1    prac      5.45
+  120  3000        1    prac      5.79
+  120  6000        1    prac      6.26
+  168  4200        1    prac      6.99
+  168  8400        1    prac      7.48
+bits 56 (class 3, default B1 90 B2 2250, 1000 semiprimes)
+   B1    B2  vectors  stage1   us
+   45  1125        1    prac     16.07
+   45  2250        1    prac     15.60
+   63  1575        1    prac     13.24
+   63  3150        1    prac     13.69
+   90  2250        1    prac     12.37
+   90  4500        1    prac     14.17
+  126  3150        1    prac     13.70
+  126  6300        1    prac     15.80
+  180  4500        1    prac     16.42
+  180  9000        1    prac     19.21
+  252  6300        1    prac     20.15
+  252 12600        1    prac     23.17
+bits 60 (class 4, default B1 128 B2 3200, 1000 semiprimes)
+   B1    B2  vectors  stage1   us
+   64  1600        1    prac     21.43
+   64  3200        1    prac     20.72
+   90  2250        1    prac     17.34
+   90  4500        1    prac     18.37
+  128  3200        1    prac     17.17
+  128  6400        1    prac     19.48
+  179  4475        1    prac     19.25
+  179  8950        1    prac     22.36
+  256  6400        1    prac     23.21
+  256 12800        1    prac     26.94
+  358  8950        1    prac     28.46
+  358 17900        1    prac     32.94
+bits 64 (class 4, default B1 128 B2 3200, 1000 semiprimes)
+   B1    B2  vectors  stage1   us
+   64  1600        1    prac     42.92
+   64  3200        1    prac     39.36
+   90  2250        1    prac     28.90
+   90  4500        1    prac     28.66
+  128  3200        1    prac     24.37
+  128  6400        1    prac     25.76
+  179  4475        1    prac     25.18
+  179  8950        1    prac     27.70
+  256  6400        1    prac     26.86
+  256 12800        1    prac     31.09
+  358  8950        1    prac     32.34
+  358 17900        1    prac     37.95
+bits 68 (class 5, default B1 250 B2 6250, 300 semiprimes)
+   B1    B2  vectors  stage1   us
+  125  3125        1    prac     42.62
+  125  6250        1    prac     41.37
+  175  4375        1    prac     35.41
+  175  8750        1    prac     37.44
+  250  6250        1    prac     34.36
+  250 12500        1    prac     38.79
+  350  8750        1    prac     38.79
+  350 17500        1    prac     44.52
+  500 12500        1    prac     46.47
+  500 25000        1    prac     54.30
+  700 17500        1    prac     57.55
+  700 35000        1    prac     66.51
+bits 72 (class 5, default B1 250 B2 6250, 300 semiprimes)
+   B1    B2  vectors  stage1   us
+  125  3125        1    prac     64.86
+  125  6250        1    prac     64.01
+  175  4375        1    prac     56.81
+  175  8750        1    prac     56.66
+  250  6250        1    prac     49.94
+  250 12500        1    prac     51.99
+  350  8750        1    prac     52.41
+  350 17500        1    prac     57.03
+  500 12500        1    prac     58.08
+  500 25000        1    prac     66.07
+  700 17500        1    prac     69.49
+  700 35000        1    prac     79.55
+bits 76 (class 6, default B1 495 B2 12375, 300 semiprimes)
+   B1    B2  vectors  stage1   us
+  248  6200        1    prac     68.00
+  248 12400        1    prac     73.99
+  347  8675        1    prac     64.68
+  347 17350        1    prac     71.39
+  495 12375        1    prac     69.08
+  495 24750        1    prac     77.25
+  693 17325        1    prac     77.67
+  693 34650        1    prac     90.22
+  990 24750        1    prac     94.36
+  990 49500        1    prac    111.84
+ 1386 34650        1    prac    116.30
+bits 80 (class 6, default B1 495 B2 12375, 300 semiprimes)
+   B1    B2  vectors  stage1   us
+  248  6200        1    prac    114.12
+  248 12400        1    prac    121.83
+  347  8675        1    prac    101.54
+  347 17350        1    prac    108.03
+  495 12375        1    prac     95.78
+  495 24750        1    prac    106.46
+  693 17325        1    prac     96.88
+  693 34650        1    prac    110.55
+  990 24750        1    prac    111.98
+  990 49500        1    prac    126.52
+ 1386 34650        1    prac    135.65
+bits 84 (class 7, default B1 820 B2 20500, 120 semiprimes)
+   B1    B2  vectors  stage1   us
+  410 10250        1    prac    142.86
+  410 20500        1    prac    140.66
+  574 14350        1    prac    135.77
+  574 28700        1    prac    147.03
+  820 20500        1    prac    133.29
+  820 41000        1    prac    153.81
+ 1148 28700        1    prac    153.98
+ 1148 57400        1    prac    171.63
+ 1640 41000        1    prac    182.43
+ 2296 57400        1    prac    224.22
+bits 88 (class 7, default B1 820 B2 20500, 120 semiprimes)
+   B1    B2  vectors  stage1   us
+  410 10250        1    prac    272.80
+  410 20500        1    prac    257.44
+  574 14350        1    prac    215.36
+  574 28700        1    prac    222.59
+  820 20500        1    prac    194.55
+  820 41000        1    prac    219.69
+ 1148 28700        1    prac    208.95
+ 1148 57400        1    prac    232.41
+ 1640 41000        1    prac    243.07
+ 2296 57400        1    prac    278.10
+bits 92 (class 8, default B1 820 B2 20500, 120 semiprimes)
+   B1    B2  vectors  stage1   us
+  410 10250        1    prac    395.89
+  410 20500        1    prac    376.65
+  574 14350        1    prac    337.59
+  574 28700        1    prac    345.94
+  820 20500        1    prac    288.25
+  820 41000        1    prac    306.33
+ 1148 28700        1    prac    272.82
+ 1148 57400        1    prac    307.35
+ 1640 41000        1    prac    288.53
+ 2296 57400        1    prac    343.54
+bits 96 (class 8, default B1 820 B2 20500, 60 semiprimes)
+   B1    B2  vectors  stage1   us
+  410 10250        1    prac    575.84
+  410 20500        1    prac    603.55
+  574 14350        1    prac    526.62
+  574 28700        1    prac    526.17
+  820 20500        1    prac    447.21
+  820 41000        1    prac    492.55
+ 1148 28700        1    prac    466.90
+ 1148 57400        1    prac    479.99
+ 1640 41000        1    prac    473.97
+ 2296 57400        1    prac    548.62
+bits 100 (class 9, default B1 900 B2 22500, 60 semiprimes)
+   B1    B2  vectors  stage1   us
+  450 11250        1    prac   1102.73
+  450 22500        1    prac   1074.49
+  630 15750        1    prac    972.14
+  630 31500        1    prac    908.67
+  900 22500        1    prac    695.21
+  900 45000        1    prac    701.95
+ 1260 31500        1    prac    593.52
+ 1800 45000        1    prac    583.78
+bits 104 (class 9, default B1 900 B2 22500, 60 semiprimes)
+   B1    B2  vectors  stage1   us
+  450 11250        1    prac   2420.84
+  450 22500        1    prac   2474.12
+  630 15750        1    prac   1834.26
+  630 31500        1    prac   1979.99
+  900 22500        1    prac   1468.21
+  900 45000        1    prac   1551.00
+ 1260 31500        1    prac   1246.77
+ 1800 45000        1    prac   1166.87
