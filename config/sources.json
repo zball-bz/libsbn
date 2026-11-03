@@ -1,102 +1,118 @@
 {
  "schema": 1,
- "note": "Every library translation unit, explicitly. layer: common/core/plan objects must carry no thread-local state (contract 01); cpu is the explicit CPU check (contract 03), built for baseline x86-64; region is the memory region (allocation-needs §8); team is the thread runtime (team.hpp: caller-owned workers, contract 02).",
+ "note": "Every library translation unit, explicitly. layer: common/core/plan objects must carry no thread-local state (contract 01); cpu is the explicit CPU check (contract 03), built for baseline x86-64; region is the memory region (allocation-needs §8); team is the thread runtime (team.hpp: caller-owned workers, contract 02). isa: the instruction set a file needs (docs/design/layout.md 2.2: its ISA directory, or any); a build group compiles the entries whose isa is in its set.",
  "entries": [
   {
    "path": "src/common/check.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "common"
+   "layer": "common",
+   "isa": "any"
   },
   {
    "path": "src/cpu/x86_64/cpu.cpp",
    "language": "cxx",
    "group": "baseline",
-   "layer": "cpu"
+   "layer": "cpu",
+   "isa": "x86_64"
   },
   {
    "path": "src/region/region.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "region"
+   "layer": "region",
+   "isa": "any"
   },
   {
    "path": "src/team/team.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "team"
+   "layer": "team",
+   "isa": "any"
   },
   {
    "path": "src/core/x86_64/add_n.s",
    "language": "asm",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "x86_64"
   },
   {
    "path": "src/core/x86_64/sub_n.s",
    "language": "asm",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "x86_64"
   },
   {
    "path": "src/core/x86_64/mul_1.s",
    "language": "asm",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "x86_64"
   },
   {
    "path": "src/core/x86_64/addmul_1.s",
    "language": "asm",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "x86_64"
   },
   {
    "path": "src/core/x86_64/submul_1.s",
    "language": "asm",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "x86_64"
   },
   {
    "path": "src/core/x86_64/addmul_2.s",
    "language": "asm",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "x86_64"
   },
   {
    "path": "src/core/x86_64/mul_basecase_le16.S",
    "language": "asm",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "x86_64"
   },
   {
    "path": "src/core/x86_64/mul_rows.S",
    "language": "asm",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "x86_64"
   },
   {
    "path": "src/core/x86_64/mulmid_rows.S",
    "language": "asm",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "x86_64"
   },
   {
    "path": "src/core/x86_64/sqr_small.S",
    "language": "asm",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "x86_64"
   },
   {
    "path": "src/core/x86_64/sqr_2_3.s",
    "language": "asm",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "x86_64"
   },
   {
    "path": "src/core/x86_64/high_fixed.S",
    "language": "asm",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "x86_64"
   },
   {
    "path": "src/core/basecase.cpp",
@@ -105,7 +121,8 @@
    "layer": "core",
    "extra_flags": [
     "-falign-functions=64"
-   ]
+   ],
+   "isa": "any"
   },
   {
    "path": "src/core/u52/avx512/u52.cpp",
@@ -114,7 +131,8 @@
    "layer": "core",
    "extra_flags": [
     "-falign-functions=64"
-   ]
+   ],
+   "isa": "avx512"
   },
   {
    "path": "src/core/div_short.cpp",
@@ -123,7 +141,8 @@
    "layer": "core",
    "extra_flags": [
     "-fno-slp-vectorize"
-   ]
+   ],
+   "isa": "any"
   },
   {
    "path": "src/core/div_school.cpp",
@@ -132,19 +151,22 @@
    "layer": "core",
    "extra_flags": [
     "-fno-slp-vectorize"
-   ]
+   ],
+   "isa": "any"
   },
   {
    "path": "src/core/radix/avx512/leaf.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "avx512"
   },
   {
    "path": "src/core/radix/decimal.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "any"
   },
   {
    "path": "src/core/bdiv.cpp",
@@ -153,7 +175,8 @@
    "layer": "core",
    "extra_flags": [
     "-fno-slp-vectorize"
-   ]
+   ],
+   "isa": "any"
   },
   {
    "path": "src/core/u52/avx512/bdiv.cpp",
@@ -162,103 +185,120 @@
    "layer": "core",
    "extra_flags": [
     "-fno-slp-vectorize"
-   ]
+   ],
+   "isa": "avx512"
   },
   {
    "path": "src/core/gcd/avx512/small.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "avx512"
   },
   {
    "path": "src/core/gcd/avx512/rows.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "avx512"
   },
   {
    "path": "src/core/fp/avx512/addsub.S",
    "language": "asm",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "avx512"
   },
   {
    "path": "src/core/fp/x86_64/gen/mul.S",
    "language": "asm",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "x86_64"
   },
   {
    "path": "src/core/fp/mul_glue.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "any"
   },
   {
    "path": "src/core/fp/avx512/gen/div_entry.S",
    "language": "asm",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "avx512"
   },
   {
    "path": "src/core/fp/avx512/div_km.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "avx512"
   },
   {
    "path": "src/core/fp/avx512/gen/inv_entry.S",
    "language": "asm",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "avx512"
   },
   {
    "path": "src/core/fp/avx512/inv_ifma.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "avx512"
   },
   {
    "path": "src/core/fp/avx512/gen/inv_chain.S",
    "language": "asm",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "avx512"
   },
   {
    "path": "src/core/fp/avx512/gen/ifma_kit.S",
    "language": "asm",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "avx512"
   },
   {
    "path": "src/core/fp/avx512/rsqrt_entry.S",
    "language": "asm",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "avx512"
   },
   {
    "path": "src/core/fp/avx512/gen/rsqrt_mid.S",
    "language": "asm",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "avx512"
   },
   {
    "path": "src/core/fp/avx512/rsqrt_ifma.S",
    "language": "asm",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "avx512"
   },
   {
    "path": "src/core/fp/avx512/gen/rsqrt_chain.S",
    "language": "asm",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "avx512"
   },
   {
    "path": "src/core/fp/avx512/gen/sqrt_entry.S",
    "language": "asm",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "avx512"
   },
   {
    "path": "src/core/fp/x86_64/sqrt_fix.cpp",
@@ -268,25 +308,29 @@
    "extra_flags": [
     "-fno-vectorize",
     "-fno-slp-vectorize"
-   ]
+   ],
+   "isa": "x86_64"
   },
   {
    "path": "src/core/fp/avx512/sqrt_block.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "avx512"
   },
   {
    "path": "src/core/fp/x86_64/recip_u1024.s",
    "language": "asm",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "x86_64"
   },
   {
    "path": "src/core/fp/sqrt_km.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "core"
+   "layer": "core",
+   "isa": "any"
   },
   {
    "path": "src/core/pq16/root_bank.cpp",
@@ -295,7 +339,8 @@
    "layer": "core",
    "extra_flags": [
     "-fconstexpr-steps=32000000"
-   ]
+   ],
+   "isa": "any"
   },
   {
    "path": "src/core/pq16/avx512/pq16.cpp",
@@ -306,7 +351,8 @@
     "-O3",
     "-Wno-unused-function",
     "-Wno-unneeded-internal-declaration"
-   ]
+   ],
+   "isa": "avx512"
   },
   {
    "path": "src/core/ntt48/root_bank.cpp",
@@ -315,7 +361,8 @@
    "layer": "plan",
    "extra_flags": [
     "-fconstexpr-steps=100000000"
-   ]
+   ],
+   "isa": "any"
   },
   {
    "path": "src/core/ntt48/avx512/np4.cpp",
@@ -330,7 +377,8 @@
     "-Wno-vla-cxx-extension",
     "-Wno-deprecated-anon-enum-enum-conversion",
     "-Wno-constant-logical-operand"
-   ]
+   ],
+   "isa": "avx512"
   },
   {
    "path": "src/core/ntt48/avx512/np5.cpp",
@@ -345,7 +393,8 @@
     "-Wno-vla-cxx-extension",
     "-Wno-deprecated-anon-enum-enum-conversion",
     "-Wno-constant-logical-operand"
-   ]
+   ],
+   "isa": "avx512"
   },
   {
    "path": "src/core/ntt48/avx512/np6.cpp",
@@ -360,7 +409,8 @@
     "-Wno-vla-cxx-extension",
     "-Wno-deprecated-anon-enum-enum-conversion",
     "-Wno-constant-logical-operand"
-   ]
+   ],
+   "isa": "avx512"
   },
   {
    "path": "src/core/ntt48/avx512/np7.cpp",
@@ -375,7 +425,8 @@
     "-Wno-vla-cxx-extension",
     "-Wno-deprecated-anon-enum-enum-conversion",
     "-Wno-constant-logical-operand"
-   ]
+   ],
+   "isa": "avx512"
   },
   {
    "path": "src/core/ntt48/avx512/np8.cpp",
@@ -390,7 +441,8 @@
     "-Wno-vla-cxx-extension",
     "-Wno-deprecated-anon-enum-enum-conversion",
     "-Wno-constant-logical-operand"
-   ]
+   ],
+   "isa": "avx512"
   },
   {
    "path": "src/core/ntt48/avx512/np9.cpp",
@@ -405,7 +457,8 @@
     "-Wno-vla-cxx-extension",
     "-Wno-deprecated-anon-enum-enum-conversion",
     "-Wno-constant-logical-operand"
-   ]
+   ],
+   "isa": "avx512"
   },
   {
    "path": "src/core/ntt48/avx512/np10.cpp",
@@ -420,13 +473,15 @@
     "-Wno-vla-cxx-extension",
     "-Wno-deprecated-anon-enum-enum-conversion",
     "-Wno-constant-logical-operand"
-   ]
+   ],
+   "isa": "avx512"
   },
   {
    "path": "src/plan/ntt48.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/plan/mul.cpp",
@@ -435,7 +490,8 @@
    "layer": "plan",
    "extra_flags": [
     "-falign-functions=64"
-   ]
+   ],
+   "isa": "any"
   },
   {
    "path": "src/plan/mulmid.cpp",
@@ -444,7 +500,8 @@
    "layer": "plan",
    "extra_flags": [
     "-falign-functions=64"
-   ]
+   ],
+   "isa": "any"
   },
   {
    "path": "src/plan/fp.cpp",
@@ -453,7 +510,8 @@
    "layer": "plan",
    "extra_flags": [
     "-falign-functions=64"
-   ]
+   ],
+   "isa": "any"
   },
   {
    "path": "src/plan/bdiv.cpp",
@@ -462,7 +520,8 @@
    "layer": "plan",
    "extra_flags": [
     "-falign-functions=64"
-   ]
+   ],
+   "isa": "any"
   },
   {
    "path": "src/plan/div.cpp",
@@ -471,7 +530,8 @@
    "layer": "plan",
    "extra_flags": [
     "-falign-functions=64"
-   ]
+   ],
+   "isa": "any"
   },
   {
    "path": "src/plan/residue.cpp",
@@ -480,7 +540,8 @@
    "layer": "plan",
    "extra_flags": [
     "-falign-functions=64"
-   ]
+   ],
+   "isa": "any"
   },
   {
    "path": "src/plan/sqrt.cpp",
@@ -489,43 +550,50 @@
    "layer": "plan",
    "extra_flags": [
     "-falign-functions=64"
-   ]
+   ],
+   "isa": "any"
   },
   {
    "path": "src/plan/gcd.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/plan/radix_powers.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/plan/radix_format.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/plan/radix_parse.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/plan/radix.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/plan/radix_small.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/plan/spectrum.cpp",
@@ -534,169 +602,197 @@
    "layer": "plan",
    "extra_flags": [
     "-falign-functions=64"
-   ]
+   ],
+   "isa": "any"
   },
   {
    "path": "src/plan/tuning.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/plan/tune.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/plan/fold.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/nt/prime_sieve.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/nt/word.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/nt/poly_sieve.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/series/facts.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/series/catalog.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/series/engine/values.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/series/engine/product.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/series/engine/merge.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/series/engine/serial.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/series/engine/account.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/series/engine/tree.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/series/engine/limited.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/series/leaf/values.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/series/leaf/words.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/series/leaf/exact.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/series/leaf/diff.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/series/leaf/batch.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/series/cancel/cancel.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/series/cancel/avx512/vectors.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "avx512"
   },
   {
    "path": "src/series/chain.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/series/plan.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/series/constant.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/plan/linear.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   },
   {
    "path": "src/plan/slot.cpp",
    "language": "cxx",
    "group": "native",
-   "layer": "plan"
+   "layer": "plan",
+   "isa": "any"
   }
  ],
  "generators": [

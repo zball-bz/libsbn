@@ -13,16 +13,20 @@
   "cxx_flags": ["-std=c++20", "-fno-exceptions", "-fno-rtti"],
   "groups": {
     "native": {
-      "note": "Single build target (contract 03): Zen 5, x86-64-v4 plus IFMA, VBMI, VBMI2, VPOPCNTDQ, VPCLMULQDQ.",
+      "note": "Single build target (contract 03): Zen 5, x86-64-v4 plus IFMA, VBMI, VBMI2, VPOPCNTDQ, VPCLMULQDQ. ISA set any, x86_64, avx512; measured tables: src/gen/znver5 (docs/design/layout.md 2.2, 2.3).",
+      "isa": ["any", "x86_64", "avx512"],
+      "profile": "znver5",
       "flags": ["-march=x86-64-v4", "-madx", "-mavx512ifma", "-mavx512vbmi", "-mavx512vbmi2",
                 "-mavx512vpopcntdq", "-mpclmul", "-mvpclmulqdq", "-mtune=znver5"]
     },
     "baseline": {
       "note": "Code that must run on any x86-64 CPU: the explicit CPU check (contract 03).",
+      "isa": ["any", "x86_64"],
       "flags": ["-march=x86-64"]
     },
     "reference": {
       "note": "Test-only reference arithmetic, kept independent of the library's code generation.",
+      "isa": ["any"],
       "flags": ["-march=x86-64", "-fno-vectorize", "-fno-slp-vectorize"]
     }
   },

@@ -72,6 +72,13 @@ def check():
                     to = inc.split('/')[0]
                     if me in RANK and to in RANK and RANK[to] > RANK[me] and (me, to) not in ALLOWED_UP:
                         out.append((rel, f'include upwards ({me} -> {to}): {inc}'))
+    # the build table's isa matches each file's directory
+    import json
+    for e in json.load(open(os.path.join(ROOT, 'config', 'sources.json')))['entries']:
+        parts = e['path'].split('/')[:-1]
+        want = next((d for d in ('avx512', 'avx2', 'x86_64') if d in parts), 'any')
+        if e.get('isa') != want:
+            out.append((e['path'], f"config/sources.json isa {e.get('isa')!r}, the directory says {want!r}"))
     return out
 
 
