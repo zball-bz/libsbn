@@ -76,13 +76,170 @@ int64_t binary_scale(const series_plan &c) noexcept {
     return c.F.kind == recipe::binary ? c.F.term.shift - int64_t(c.F.term.stride) * int64_t(c.end - 1) : 0;
 }
 
-constexpr double log2_value[constant_count] = {1.6517, 1.4427, -0.5288, 0.2655, -0.1266, 1.6517, -0.5288, 0.2655};   // upper
+constexpr double log2_value[constant_count] = {1.6517, 1.4427, -0.5288, 0.2655, -0.1266, 1.6517, -0.5288, 0.2655,
+                                               -0.7927};   // upper
 
+
+// ---- gamma = A / B - C / B^2 - ln n (docs/design/gamma.md 1, 6) ----
+// The bound in units of 2^leps (P = -leps): Brent-McMillan 24 e^-8n <= 1/8 (n = 2^m); A and B each relative
+// 2^-(P + 10), A / B < 2^5: 1/16; q = E / (D^3 + D T) to 2^(leps - 6) after D^2, Y = D^2 + T, Z = D Y relative 2^-(P + 16):
+// < 1/64 + 1/512; C / B^2 (its series to 2^(leps - 6), five relative operations 2^-rel_c with rel_c 12 bits past it):
+// < 3/128; ln n (its series 2^(leps - 8), its quotient 2^(leps - 6)): < 1/32; the two sums 2^(leps - 4) and 2^(leps - 1);
+// the terms of A and B past the precision's need (Brent-Johansson's N cut to harmonic_terms(n, P + 5)): 1/32.
+// Total < 0.88.
+//
+// Every operation of the A / B path runs at a fixed shape: the operands padded or cut to kx limbs (normalized) and each
+// result's grid set so that it has kx limbs, the relative error then below 2^(130 - 64 kx) (gamma_grid); C's path the
+// same at kc limbs.
+constexpr double log2e = 1.4426950408889634074;
+int64_t rel_limbs(int64_t rel) noexcept { return (rel + 130 + 63) / 64; }
+// leps for a product of k limbs: L2 = ea + eb - k (mul_shape), for a quotient of k limbs: L2 = ea - eb + 1 - k (div_need)
+int64_t mul_grid(const fx &a, const fx &b, int64_t k) noexcept { return 64 * (a.e + b.e - k) + 2; }
+int64_t div_grid(const fx &a, const fx &b, int64_t k) noexcept { return 64 * (a.e - b.e + 1 - k) + 2; }
+// a sum of two positive numbers to k limbs below its top: L1 = max(ea, eb) - k, relative 2^(65 - 64 k)
+int64_t add_grid(const fx &a, const fx &b, int64_t k) noexcept { return 64 * (std::max(a.e, b.e) - k) + 1; }
+// log2 B >= log2 t_n = 2n log2 n - 2 log2 n!
+double gamma_lb(uint64_t n) noexcept {
+    return 2 * double(n) * std::log2(double(n)) - 2 * log2_linear_sum(1, 0, 1, n + 1).hi - 1e-6 * double(n);
+}
+// the frames of a k-limb product whose operands may each have a zero top limb (k - 1 limbs)
+uint64_t mul_frame_k(int64_t k, unsigned threads) noexcept {
+    uint64_t f = 0;
+    for (const fp::mulshape s : {fp::mulshape{k, k, k, false}, fp::mulshape{k, k - 1, k, true},
+                                 fp::mulshape{k, k, k - 1, true}, fp::mulshape{k, k - 1, k - 1, true}})
+        f = std::max(f, mul_frame(s, threads));
+    return f;
+}
+// output rooms: a product up to its full shape, a quotient k, a sum k + 1
+constexpr int64_t mul_room(int64_t k) noexcept { return 2 * k; }
+
+status gamma_query(int64_t leps, const series_limits &lim, const series_switches &sw, constant_plan &p) noexcept {
+    p = constant_plan{};
+    if (leps > -64 || leps < -(int64_t(1) << 40)) return unsupported();
+    p.id = constant_id::gamma, p.kind = terminal::gamma, p.n = 2, p.leps = leps, p.divisor = 2;
+    p.log2_value = log2_value[unsigned(constant_id::gamma)];
+    p.threads = std::max(lim.threads, 1u);
+    const double P = double(-leps);
+    // n = 2^m with 24 e^-8n <= 2^(leps - 3)
+    unsigned m = 0;
+    while (8 * double(uint64_t(1) << m) * log2e < P + 3 + std::log2(24.0)) ++m;
+    const uint64_t n = uint64_t(1) << m;
+    p.bm_n = n, p.bm_m = m;
+    series_limits sl = lim;
+    sl.memory_bytes = 0;   // the whole quote is checked below
+    if (const status s = harmonic_query(n, harmonic_terms(n, P + 5), P + 10, sl, sw, p.h); !s.ok()) return s;
+    // C = S_C / (4n), S_C in [1, 1.07]: S_C within 2^(leps - 6) 4n B^2
+    const double lb = gamma_lb(n);
+    const double bits_c = std::max(64.0, P + 6 - std::log2(4.0 * double(n)) - 2 * lb);
+    series_facts F{};
+    if (const status s = series_analyze(bm_refinement(n), F); !s.ok()) return s;
+    if (const status s = series_query(F, bits_c, sl, sw, p.comp[0]); !s.ok()) return s;
+    // ln n = m S / 2: S within 2^(leps - 7) / m
+    const double bits_l = P + 7 + std::log2(double(std::max(m, 1u)));
+    if (const status s = series_analyze(log2_zuniga(), F); !s.ok()) return s;
+    if (const status s = series_query(F, bits_l, sl, sw, p.comp[1]); !s.ok()) return s;
+    p.coeff[0] = 1, p.coeff[1] = int64_t(m);
+    // C / B^2 <= 1.07 / (4n B^2)
+    const double lcb = std::log2(1.07 / (4.0 * double(n))) - 2 * lb;
+    p.rel_c = int32_t(std::max(64.0, std::ceil(lcb + P + 12)));
+    const int64_t kx = rel_limbs(-leps + 16), kc = rel_limbs(p.rel_c);
+    const int64_t kq = 2 - ((leps - 8) >> 6);   // a quotient below 2^5 at 2^(leps - 6): e_top <= 2
+    p.room[0] = kx, p.room[1] = kc, p.room[2] = kq;
+    p.op_leps[0] = leps - 1;
+    p.limbs = kq + 2;   // gamma = s1 - ln n at 2^(leps - 1): s1, ln n < 2^5
+    // the frame: ln n and C kept; the series one at a time (their values and quotients); then A and B's roots and the
+    // terminal's values
+    uint64_t f1 = 0;
+    for (unsigned i = 0; i < 2; ++i) {
+        const series_plan &c = p.comp[i];
+        const uint64_t rooms = take_bytes(int64_t(c.n_room) + 3) + take_bytes(int64_t(c.d_room) + 3);
+        f1 = std::max(f1, rooms + std::max(c.frame_bytes, div_frame(i ? kq : kc, int64_t(c.d_room) + 2, p.threads)));
+    }
+    const uint64_t kept = take_bytes(kq) + take_bytes(kc);
+    const uint64_t roots = take_bytes(int64_t(p.h.room[0]) + 1) + take_bytes(int64_t(p.h.room[1]) + 1) +
+                           take_bytes(int64_t(p.h.room[2]) + 1);
+    // dx tx ex d2 y zz q ib x cb s1
+    const uint64_t temps = 3 * take_bytes(kx) + 2 * take_bytes(mul_room(kx)) + take_bytes(kx + 1) + take_bytes(kq) +
+                           take_bytes(kc) + 2 * take_bytes(mul_room(kc)) + take_bytes(kq + 1);
+    const uint64_t ops = std::max({mul_frame_k(kx, p.threads), mul_frame_k(kc, p.threads),
+                                   div_frame(kq, kx, p.threads), div_frame(kq, kx - 1, p.threads),
+                                   div_frame(kc, kx, p.threads), div_frame(kc, kx + 1, p.threads)});
+    p.frame_bytes = kept + std::max(f1, roots + std::max(p.h.frame_bytes, temps + ops)) + 256;
+    p.worker_stack_bytes = std::max({p.comp[0].worker_stack_bytes, p.comp[1].worker_stack_bytes, p.h.worker_stack_bytes});
+    if (lim.memory_bytes && p.frame_bytes > lim.memory_bytes) return insufficient(p.frame_bytes, lim.memory_bytes);
+    return ok_status();
+}
+
+// x as exactly k limbs: its top k (cut) or zero-padded below, in z (k limbs)
+fx exactly(limb *z, const fx &x, int64_t k) noexcept {
+    const int64_t nx = fp::len(x.ns);
+    if (nx >= k) {
+        std::memcpy(z, x.d + (nx - k), size_t(k) * 8);
+    } else {
+        std::memset(z, 0, size_t(k - nx) * 8);
+        std::memcpy(z + (k - nx), x.d, size_t(nx) * 8);
+    }
+    return fx{z, x.e, uint64_t(k) | (x.ns & fp::sign_bit)};
+}
+
+fxr gamma_execute(const constant_plan &p, const exec &e, limb *z) noexcept {
+    frame_scope scope(e.stack);
+    auto take = [&](int64_t limbs) { return e.stack.take<limb>(size_t(limbs)); };
+    const int64_t leps = p.leps, kx = p.room[0], kc = p.room[1], kq = p.room[2];
+    limb *lz = take(kq), *cz = take(kc);
+    fxr lr{}, cr{};
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto mk = e.stack.save();
+        const series_plan &c = p.comp[i];
+        value N{take(int64_t(c.n_room) + 3), 0, 0, 0, 0}, D{take(int64_t(c.d_room) + 3), 0, 0, 0, 0};
+        series_execute(c, e, N, D);
+        if (i) {   // ln n = m S / 2 within 2^(leps - 6)
+            times(N, p.coeff[1]);
+            times(D, 2);
+            const fx a = as_fx(N), b = as_fx(D);
+            SBN4_INVARIANT(fp::div_need(a, b, leps - 6) <= kq && fp::div(e, lr, lz, a, b, leps - 6).ok(),
+                           "gamma: ln n within its quote");
+        } else {   // C = S_C / (4n) at kc limbs
+            times(D, int64_t(4 * p.bm_n));
+            const fx a = as_fx(N), b = as_fx(D);
+            SBN4_INVARIANT(fp::div(e, cr, cz, a, b, div_grid(a, b, kc)).ok(), "gamma: C within its quote");
+        }
+        e.stack.rewind(mk);
+    }
+    // A and B: the root's D, T, E
+    value hd{take(int64_t(p.h.room[0]) + 1), 0, 0, 0, 0}, ht{take(int64_t(p.h.room[1]) + 1), 0, 0, 0, 0},
+        he{take(int64_t(p.h.room[2]) + 1), 0, 0, 0, 0};
+    harmonic_value hv{hd, ht, he};
+    harmonic_execute(p.h, e, hv);
+    const fx D = exactly(take(kx), as_fx(hv.d), kx), T = exactly(take(kx), as_fx(hv.t), kx),
+             E = exactly(take(kx), as_fx(hv.e), kx);
+    limb *d2 = take(mul_room(kx)), *y = take(kx + 1), *zz = take(mul_room(kx)), *q = take(kq), *ib = take(kc),
+         *x = take(mul_room(kc)), *cb = take(mul_room(kc)), *s1 = take(kq + 1);
+    // D2 = D^2, Y = D2 + T, Z = D Y: q = E / Z = A / B; 1 / B = D2 / Y; C / B^2 = (C / B) / B
+    fxr r{};
+    SBN4_INVARIANT(fp::mul(e, r, d2, D, D, mul_grid(D, D, kx)).ok(), "gamma: D^2");
+    const fx D2{d2, r.e, r.ns};
+    r = core::fp::add(y, D2, T, add_grid(D2, T, kx));
+    const fx Y{y, r.e, r.ns};
+    SBN4_INVARIANT(fp::mul(e, r, zz, D, Y, mul_grid(D, Y, kx)).ok(), "gamma: D Y");
+    const fx Z{zz, r.e, r.ns};
+    SBN4_INVARIANT(fp::div_need(E, Z, leps - 6) <= kq && fp::div(e, r, q, E, Z, leps - 6).ok(), "gamma: A / B");
+    const fx Q{q, r.e, r.ns};
+    SBN4_INVARIANT(fp::div(e, r, ib, D2, Y, div_grid(D2, Y, kc)).ok(), "gamma: 1 / B");
+    const fx IB{ib, r.e, r.ns}, Cv{cz, cr.e, cr.ns};
+    SBN4_INVARIANT(fp::mul(e, r, x, Cv, IB, mul_grid(Cv, IB, kc)).ok(), "gamma: C / B");
+    const fx X{x, r.e, r.ns};
+    SBN4_INVARIANT(fp::mul(e, r, cb, X, IB, mul_grid(X, IB, kc)).ok(), "gamma: C / B^2");
+    const fx CB{cb, r.e, r.ns | fp::sign_bit}, L{lz, lr.e, lr.ns | fp::sign_bit};
+    SBN4_INVARIANT(fp::addsub_need(Q, CB, leps - 4) <= kq + 1, "gamma: q - C / B^2 within its room");
+    r = core::fp::add(s1, Q, CB, leps - 4);
+    return core::fp::add(z, fx{s1, r.e, r.ns}, L, p.op_leps[0]);
+}
 }  // namespace
 
 const char *constant_name(constant_id id) noexcept {
     static constexpr const char *names[constant_count] = {"pi", "e", "log2", "zeta3", "catalan", "pi_machin", "log2_machin",
-                                                          "zeta3_az"};
+                                                          "zeta3_az", "gamma"};
     return unsigned(id) < constant_count ? names[unsigned(id)] : "?";
 }
 
@@ -102,6 +259,7 @@ constant_formula constant_of(constant_id id) noexcept {
         case constant_id::pi_machin:   // pi = 16 acot(5) - 4 acot(239), acot(m) = m S_m
             f.n = 2, f.term[0] = acot(5), f.coeff[0] = 80, f.term[1] = acot(239), f.coeff[1] = -956;
             break;
+        case constant_id::gamma: f.n = 0; break;   // no formula of this kind: constant_query(id) plans it (gamma_query)
         case constant_id::log2_machin:   // log 2 = 18 acoth(26) - 2 acoth(4801) + 8 acoth(8749)
             f.n = 3, f.term[0] = acoth(26), f.coeff[0] = 468, f.term[1] = acoth(4801), f.coeff[1] = -9602;
             f.term[2] = acoth(8749), f.coeff[2] = 69992;
@@ -113,6 +271,7 @@ constant_formula constant_of(constant_id id) noexcept {
 status constant_query(constant_id id, int64_t leps, const series_limits &lim, const series_switches &sw,
                       constant_plan &p) noexcept {
     if (unsigned(id) >= constant_count) return p = constant_plan{}, unsupported();
+    if (id == constant_id::gamma) return gamma_query(leps, lim, sw, p);
     const status s = constant_query(constant_of(id), leps, lim, sw, p);
     p.id = id;
     return s;
@@ -194,6 +353,7 @@ status constant_query(const constant_formula &f, int64_t leps, const series_limi
 }
 
 fxr constant_execute(const constant_plan &p, const exec &e, limb *z) noexcept {
+    if (p.kind == terminal::gamma) return gamma_execute(p, e, z);
     frame_scope scope(e.stack);
     auto take = [&](int64_t limbs) { return e.stack.take<limb>(size_t(limbs)); };
     if (p.kind == terminal::ratio && p.n == 1) {
@@ -302,7 +462,9 @@ plan::format_shape digits_shape(const digits_plan &d, int64_t g, int64_t j, int6
     return s;
 }
 int64_t result_grid(const constant_plan &p) noexcept {
-    return grid_of(p.kind == terminal::ratio ? p.op_leps[0] : p.op_leps[2]);
+    // gamma's last operation: s1 - ln n (opposite signs, both below its grid): the add's L = floor(leps / 64)
+    if (p.kind == terminal::gamma) return p.op_leps[0] >> 6;
+    return grid_of(p.kind == terminal::root_ratio ? p.op_leps[2] : p.op_leps[0]);
 }
 int64_t result_top(const constant_plan &p) noexcept {   // z's limb exponent at most
     return int64_t(std::floor(p.log2_value / 64)) + 2;
@@ -310,9 +472,20 @@ int64_t result_top(const constant_plan &p) noexcept {   // z's limb exponent at 
 constexpr uint8_t ascii_digits[64] = {'0', '1', '2', '3', '4', '5', '6', '7', '8', '9'};
 }  // namespace
 
+status digits_layout(digits_plan &d, const series_limits &lim) noexcept;
+
 status constant_digits_query(constant_id id, uint64_t digits, const series_limits &lim, const series_switches &sw,
                              digits_plan &d) noexcept {
     if (unsigned(id) >= constant_count) return d = digits_plan{}, unsupported();
+    if (id == constant_id::gamma) {
+        d = digits_plan{};
+        d.digits = digits;
+        const int64_t leps = -int64_t(std::ceil(double(digits) * 3.3219280948873623)) - digits_guard_bits;
+        series_limits vl = lim;
+        vl.memory_bytes = 0;
+        if (const status s = gamma_query(leps, vl, sw, d.value); !s.ok()) return s;
+        return digits_layout(d, lim);
+    }
     const status s = constant_digits_query(constant_of(id), digits, lim, sw, d);
     d.value.id = id;
     return s;
@@ -326,6 +499,11 @@ status constant_digits_query(const constant_formula &f, uint64_t digits, const s
     series_limits vl = lim;
     vl.memory_bytes = 0;
     if (const status s = constant_query(f, leps, vl, sw, d.value); !s.ok()) return s;
+    return digits_layout(d, lim);
+}
+
+status digits_layout(digits_plan &d, const series_limits &lim) noexcept {
+    const int64_t leps = d.value.leps;
     const int64_t g = result_grid(d.value), top = result_top(d.value), t = std::max<int64_t>(0, leps - 64 * g);
     d.layout = plan::format_layout_of(digits_shape(d, g, t + 1, top));
     uint64_t fmt = 0;

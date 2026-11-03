@@ -12,6 +12,7 @@
 #include "core/fp/kernel.hpp"
 #include "plan/fp.hpp"
 #include "plan/radix.hpp"
+#include "series/harmonic.hpp"
 #include "series/plan.hpp"
 
 namespace sbn4::series {
@@ -25,9 +26,10 @@ enum class constant_id : uint8_t {
     pi_machin = 5,     // 16 acot(5) - 4 acot(239): an independent pi (the gates' check)
     log2_machin = 6,   // 18 acoth(26) - 2 acoth(4801) + 8 acoth(8749): an independent log 2
     zeta3_az = 7,      // Amdeberhan and Zeilberger: an independent zeta(3)
+    gamma = 8,         // Euler-Mascheroni: Brent-McMillan with the refinement (docs/design/gamma.md)
 };
-inline constexpr unsigned constant_count = 8;
-enum class terminal : uint8_t { ratio = 0, root_ratio = 1 };
+inline constexpr unsigned constant_count = 9;
+enum class terminal : uint8_t { ratio = 0, root_ratio = 1, gamma = 2 };
 // (16: log(n)'s Machin-type formulas, series/logn.hpp, take a basis of four and one series per large prime)
 inline constexpr unsigned constant_max_components = 16;
 
@@ -61,6 +63,12 @@ struct constant_plan {
     uint64_t frame_bytes;                      // value-stack bytes execution takes at most
     uint64_t worker_stack_bytes;
     uint32_t threads;
+    // gamma = A / B - C / B^2 - ln n (gamma.md 1, 6): Brent-McMillan's n = 2^bm_m, A and B (harmonic), comp[0] C's
+    // sum (4n C), comp[1] log 2 (Zuniga's: S = 2 log 2); room[0] / room[1] the terminal's limbs (A / B's path, C's)
+    harmonic_plan h;
+    uint64_t bm_n;
+    uint32_t bm_m;
+    int32_t rel_c;                             // C's path: relative bits
 };
 
 // The query (contracts 02, 05): pure, no allocation. leps in [-2^40, 0]. ok; insufficient (subject::memory_bytes,

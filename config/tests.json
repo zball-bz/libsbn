@@ -626,6 +626,17 @@
    ]
   },
   {
+   "name": "series_gamma_gate",
+   "sources": [
+    {
+     "path": "tests/gate/series_gamma_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch"
+   ]
+  },
+  {
    "name": "series_logn_gate",
    "sources": [
     {

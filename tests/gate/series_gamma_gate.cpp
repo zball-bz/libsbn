@@ -1,0 +1,249 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Euler's constant (series/constant.hpp, docs/design/gamma.md): its decimal digits against y-cruncher's check digits
+// (Binaries/Digits/Euler's Constant.txt: the ten digits ending at fraction digit 50, 100 and 10,000), alone and on a team
+// of up to 4 ranks (the same digits); its fp value against gamma to 8448 bits (mpmath, below) at ~900 precisions to the
+// bound, on frames of exactly the quotes and without allocation; and the harmonic sums A, B (series/harmonic.hpp) of the
+// chain of truncated blocks against the exact tree (one block) to their relative bound, alone and on the team.
+#include "api/fp.hpp"
+#include "series/constant.hpp"
+#include "support/gate.hpp"
+#include "team/team.hpp"
+#include <cmath>
+#include <cstring>
+#include <sched.h>
+#include <string>
+#include <vector>
+
+using namespace sbn4;
+using namespace sbn4::series;
+
+namespace {
+// floor(gamma 2^8448), hex (mpmath 1.3, prec 9000)
+const char *gamma_hex =
+    "93c467e37db0c7a4d1be3f810152cb56a1cecc3af65cc0190c03df34709affbd8e4b59fa03a9f0eed0649ccb621057d1"
+    "1056ae9132135a08e43b4673d74bafea58deb878cc86d733dbe7bf38154b36cf8a96d1567899aaae0c09d4c8b6b7b86f"
+    "d2a1ea1de62ff8643ec7c271827977225e6ac2f0bd61c746961542a3ce3bea5db54fe70e63e6d09f8fc28658e80567a4"
+    "7cfde60ee741e5d85a7bd46931ced8220365594964b839896fcaabccc9b31959c083f22ad3ee591c32fab2c7448f2a05"
+    "7db2db49ee52e0182741e53865f004cc8e704b7c5c40bf304c4d8c4f13edf6047c555302d2238d8ce11df2424f1b66c2"
+    "c5d238d0744db679af2890487031f9c0aea1c4bb6fe9554ee528fdf1b05e5b256223b2f09215f3719f9c7ccc69ddf172"
+    "d0d6234217fcc0037f18b93ef5389130b7a661e5c26e54214068bbcafea32a67818bd3075ad1f5c7e9cc3d1737fb2817"
+    "1baf84dbb6612b7881c1a48e439cd03a92bf52225a2b38e6542e9f722bce15a381b5753ea842763381ccae83512b3051"
+    "1b32e5e8d80362149ad030aaba5f3a5798bb22aa7ec1b6d0f17903f4e1f3a06731072b10e04218380c3f5be7d44c6937"
+    "b6e79cf67655f07230456f98340336e1166330fbef5f3cdbe29b7929c3bfbcf4298c94ecfa77dbb06ab26c11890ea9e6"
+    "3440b10921fb25361b34c7b9342a13e3fb6a91c35f67b95163a91f916aa7b253cc82ee520ec006866584424e7cdce3c3"
+    "dd186ce34a330da9ee7b7082ea72531701cc5965f761e1ceadaf207f9827b4505add7b66ebb244716840db4b294b8d99"
+    "d0ca6d322da7905c98033652dc225eb36b89901c13c9c15380ccb048b15be0a613d075ec0fbc158250e9bd629d799c0e"
+    "15a205caeead2c1a2aa22b0e2c64fa51a68ed7f17d46555745acbd84a03cbaf369df9900a8755a7b92ab850232acb764"
+    "1db7b5c77161f3c043d2d05cbf9ea7b79fb513153cdfe5aa6f2b5f81b3fb9dbf4381b493981ce589f4ca5a7305592647"
+    "909dfd95feeeb0fcbe2adfbd5e3efe4997aee382c6bac9124b87d32ec33e16eeb45be4ee4f90ab666fbdbcf99671af23"
+    "dc68b6ae362b362a64b2ae8549ca937b743a8758575b0bdedd6a46a78962ef8b4e1369ca581fa022577752f2c2ece38d"
+    "34a71698e114d7dea29660ac422c5959744adc8b56aac32c422ff6c41c4a60c1825e4ad88dd5cdac37a8e22aed95e82c"
+    "b52cd4e753ae38e1880bc1e8c174ca7b8b9cd9556e6553c4dc59812942ca1a60fb1f30f8ac1b0d1212ec32bb8e1351c2"
+    "9ae3872d9035d70f65cf9b0ce2e7917c79cea3d8fe9eab290c504ebdeec14cac9419838543547083c37eddcaaf790438"
+    "21d8b08c5ef1d180e7239f5061704d51fed0ab5fbc2402ee3f91e011a17155f9e4c0c0d5a797dea26198df2127915f3a"
+    "71883c116e1169ec775d7f36778fb170521ccde7887b82873a318dbac628ebd3715902aa0d19ddee5afbcd16b78ec3eb";
+
+struct digits_out {
+    std::string integer, fraction;
+    uint64_t proven = 0;
+};
+digits_out run_digits(uint64_t digits, team_view tv, bool &frame_ok) {
+    series_limits lim;
+    lim.threads = tv.t ? tv.width : 1;
+    digits_plan d;
+    CHECK(constant_digits_query(constant_id::gamma, digits, lim, series_switches{}, d).ok());
+    std::vector<uint8_t> room(d.frame_bytes), out(d.layout.bytes);
+    frame f(room.data(), room.size());
+    allocation_watch_start();
+    const plan::format_result r = constant_digits(d, exec{f, tv}, out.data());
+    frame_ok = frame_ok && allocation_watch_stop() == 0 && f.peak() <= d.frame_bytes;
+    digits_out o;
+    std::string all(out.begin(), out.begin() + long(d.layout.integer_digits));
+    const size_t first = all.find_first_not_of("0\x00", 0, 2);
+    o.integer = first == std::string::npos ? "0" : all.substr(first);
+    o.fraction.assign(out.begin() + long(d.layout.integer_digits), out.begin() + long(d.layout.integer_digits + r.fraction_digits));
+    o.proven = r.fraction_digits;
+    return o;
+}
+
+// the bit above |x|'s top (x nonzero): |x| < 2^top_bit(x)
+int64_t top_bit(const fp::fx &x) {
+    const int64_t n = fp::len(x.ns);
+    return 64 * (x.e - 1) + (64 - __builtin_clzll(x.d[n - 1]));
+}
+
+// a series value as fp on its own limbs (its room one more limb): aligned to a limb exponent
+fp::fx as_fx(value &v) {
+    const int64_t s = ((v.e2 % 64) + 64) % 64, q = (v.e2 - s) / 64;
+    if (s) {
+        const fp::limb top = v.p[v.n - 1] >> (64 - s);
+        for (uint64_t i = v.n - 1; i > 0; --i) v.p[i] = v.p[i] << s | v.p[i - 1] >> (64 - s);
+        v.p[0] <<= s;
+        if (top) v.p[v.n++] = top;
+        v.e2 -= s;
+    }
+    return fp::fx{v.p, q + int64_t(v.n), v.n};
+}
+
+// A and B of a harmonic run each to 2^-rel of its top (the gate's own arithmetic, on a large frame)
+struct ab {
+    std::vector<fp::limb> a, b;
+    fp::fxr ra{}, rb{};
+};
+ab ratios(harmonic_value &hv, int64_t rel) {
+    std::vector<uint8_t> room(size_t(64) << 20);
+    frame f(room.data(), room.size());
+    const exec e{f};
+    const fp::fx D = as_fx(hv.d), T = as_fx(hv.t), E = as_fx(hv.e);
+    const int64_t exact = -(int64_t(1) << 60);
+    std::vector<fp::limb> d2(size_t(fp::mul_need(D, D, exact))), d3(size_t(2 * fp::len(D.ns) + d2.size()));
+    fp::fxr r2{}, r3{}, rt{};
+    CHECK(fp::mul(e, r2, d2.data(), D, D, exact).ok());
+    const fp::fx D2{d2.data(), r2.e, r2.ns};
+    CHECK(fp::mul(e, r3, d3.data(), D2, D, exact).ok());
+    const fp::fx D3{d3.data(), r3.e, r3.ns};
+    ab o;
+    // B = 1 + T / D^2, A = E / D^3: each quotient within 2^(its top - rel - 8)
+    const int64_t lb = top_bit(T) - top_bit(D2) + 1 - rel - 8, la = top_bit(E) - top_bit(D3) + 1 - rel - 8;
+    std::vector<fp::limb> t(size_t(fp::div_need(T, D2, lb)));
+    CHECK(fp::div(e, rt, t.data(), T, D2, lb).ok());
+    const fp::limb one = 1;
+    const fp::fx tq{t.data(), rt.e, rt.ns}, onex{&one, 1, 1};
+    o.b.resize(size_t(fp::addsub_need(tq, onex, lb)));
+    o.rb = core::fp::add(o.b.data(), tq, onex, lb);
+    o.a.resize(size_t(fp::div_need(E, D3, la)));
+    CHECK(fp::div(e, o.ra, o.a.data(), E, D3, la).ok());
+    return o;
+}
+// |x - y| < 2^bound
+bool within(const std::vector<fp::limb> &x, fp::fxr rx, const std::vector<fp::limb> &y, fp::fxr ry, int64_t bound) {
+    const fp::fx a{x.data(), rx.e, rx.ns}, b{y.data(), ry.e, ry.ns};
+    std::vector<fp::limb> dz(size_t(fp::addsub_need(a, b, bound - 64)));
+    const fp::fxr d = core::fp::sub(dz.data(), a, b, bound - 64);
+    return !fp::len(d.ns) || top_bit(fp::fx{dz.data(), d.e, d.ns}) <= bound;
+}
+// |x - y| < 2^-bits y (relative), rounding of both 2^-(bits + 8)
+bool near(const std::vector<fp::limb> &x, fp::fxr rx, const std::vector<fp::limb> &y, fp::fxr ry, double bits) {
+    const int64_t ty = top_bit(fp::fx{y.data(), ry.e, ry.ns});
+    return within(x, rx, y, ry, ty - 1 - int64_t(std::floor(bits)) + 1);
+}
+// one harmonic run of n, N, bits (exact: one block)
+bool harmonic_run(uint64_t n, uint64_t terms, double bits, bool exact, team_view tv, harmonic_plan &p,
+                  std::vector<fp::limb> (&rooms)[3], harmonic_value &hv) {
+    series_limits lim;
+    lim.threads = tv.t ? tv.width : 1;
+    series_switches sw;
+    sw.block_min_limbs = exact ? uint64_t(1) << 40 : 1;   // one block, or blocks down to the kept limbs
+    CHECK(harmonic_query(n, terms, bits, lim, sw, p).ok());
+    for (unsigned x = 0; x < 3; ++x) rooms[x].assign(size_t(p.room[x] + 1), 0);
+    hv = harmonic_value{{rooms[0].data(), 0, 0, 0, 0}, {rooms[1].data(), 0, 0, 0, 0}, {rooms[2].data(), 0, 0, 0, 0}};
+    std::vector<uint8_t> room(p.frame_bytes);
+    frame f(room.data(), room.size());
+    allocation_watch_start();
+    harmonic_execute(p, exec{f, tv}, hv);
+    return allocation_watch_stop() == 0 && f.peak() <= p.frame_bytes;
+}
+}  // namespace
+
+int main() {
+    const double t0 = gate::seconds();
+    const bool slow = gate::asan || gate::tsan;
+    team *tm = nullptr;
+    std::vector<uint8_t> ts;
+    unsigned width = 1;
+    {
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        std::vector<int> cpus;
+        if (sched_getaffinity(0, sizeof set, &set) == 0)
+            for (int c = 0; c < CPU_SETSIZE && cpus.size() < 4; ++c)
+                if (CPU_ISSET(c, &set)) cpus.push_back(c);
+        if (cpus.size() >= 2) {
+            cpu_set_t self;
+            CPU_ZERO(&self);
+            CPU_SET(cpus[0], &self);
+            sched_setaffinity(0, sizeof self, &self);
+            team_options o;
+            o.cpus = cpus.data();
+            o.width = unsigned(cpus.size());
+            ts.resize(team_storage_bytes(o));
+            CHECK(team_prepare(&tm, o, ts.data(), ts.size()).ok());
+            width = o.width;
+        }
+    }
+    bool digits_ok = true, frame_ok = true, team_ok = true;
+    // y-cruncher v0.8.7 Binaries/Digits/Euler's Constant.txt
+    for (uint64_t n : {uint64_t(1), uint64_t(20), uint64_t(120), uint64_t(slow ? 2000 : 10010)}) {
+        const digits_out o = run_digits(n, team_view{}, frame_ok);
+        bool good = o.integer == "0" && o.proven >= n && o.fraction.substr(0, std::min<uint64_t>(n, 20)) ==
+                    std::string("57721566490153286060").substr(0, std::min<uint64_t>(n, 20));
+        if (n >= 100) good = good && o.fraction.substr(40, 10) == "5933593992" && o.fraction.substr(90, 10) == "2917467495";
+        if (n > 10000) good = good && o.fraction.substr(9990, 10) == "4679858165";
+        if (!good)
+            std::fprintf(stderr, "gamma: %llu digits: integer %s, proven %llu, %s\n", (unsigned long long)n,
+                         o.integer.c_str(), (unsigned long long)o.proven, o.fraction.substr(0, 100).c_str());
+        digits_ok = digits_ok && good;
+        if (tm && n > 1000) {
+            const digits_out t = run_digits(n, team_view{tm, 0, width}, frame_ok);
+            team_ok = team_ok && t.fraction == o.fraction && t.integer == o.integer;
+        }
+    }
+    // fp values against floor(gamma 2^8448) = g: |z - g| < 2^leps on g's grid gives |z - gamma| < 2^leps
+    std::vector<fp::limb> g(132, 0);
+    for (unsigned i = 0; i < 2112; ++i) {
+        const char c = gamma_hex[2111 - i];
+        g[i / 16] |= fp::limb(c <= '9' ? c - '0' : c - 'a' + 10) << (4 * (i % 16));
+    }
+    const fp::fxr rg{0, 132};   // gamma < 1: e = 0, 132 limbs at grid -132
+    bool value_ok = true;
+    unsigned values = 0;
+    for (int64_t leps = -64; leps >= -8192; leps -= leps > -400 ? 1 : 13) {
+        constant_plan p;
+        CHECK(constant_query(constant_id::gamma, leps, series_limits{}, series_switches{}, p).ok());
+        std::vector<uint8_t> room(p.frame_bytes);
+        frame f(room.data(), room.size());
+        std::vector<fp::limb> z(size_t(p.limbs), 0);
+        allocation_watch_start();
+        const fp::fxr r = constant_execute(p, exec{f}, z.data());
+        frame_ok = frame_ok && allocation_watch_stop() == 0 && f.peak() <= p.frame_bytes;
+        const bool good = within(z, r, g, rg, leps - 1) || within(z, r, g, rg, leps);   // (leps: the bound itself)
+        if (!good) std::fprintf(stderr, "gamma at leps %lld: off its bound\n", (long long)leps);
+        value_ok = value_ok && good;
+        ++values;
+    }
+    // the chain against the exact tree: A and B within relative 2^-bits (y >= 2^(top - 1): |x - y| < 2^(top - 1 - bits)
+    // plus the gate's roundings 2^(top - bits - 8) each, below 2^(top - bits))
+    bool harmonic_ok = true;
+    unsigned chains = 0, blocks = 0;
+    const std::pair<uint64_t, double> runs[] = {{16, 300}, {64, 500}, {256, 3000}, {1024, 1000}, {1024, 12000},
+                                                {4096, 3000}, {4096, 48000}, {16384, 2000}, {32768, 4000}};
+    for (const auto &[n, bits] : runs) {
+        if (slow && n > 4096) continue;
+        const uint64_t terms = harmonic_terms(n, bits);
+        harmonic_plan px, pc;
+        std::vector<fp::limb> rx[3], rc[3];
+        harmonic_value hx, hc;
+        frame_ok = harmonic_run(n, terms, bits, true, team_view{}, px, rx, hx) && frame_ok;
+        const ab x = ratios(hx, int64_t(bits) + 8);
+        for (bool on_team : {false, true}) {
+            if (on_team && !tm) continue;
+            frame_ok = harmonic_run(n, terms, bits, false, on_team ? team_view{tm, 0, width} : team_view{}, pc, rc, hc) && frame_ok;
+            const ab c = ratios(hc, int64_t(bits) + 8);
+            const bool good = px.blocks == 1 && near(c.a, c.ra, x.a, x.ra, bits) && near(c.b, c.rb, x.b, x.rb, bits);
+            if (!good) std::fprintf(stderr, "harmonic n %llu bits %.0f (%u blocks%s): off the exact tree\n", (unsigned long long)n,
+                                    bits, pc.blocks, on_team ? ", team" : "");
+            harmonic_ok = harmonic_ok && good;
+            ++chains, blocks += pc.blocks;
+        }
+    }
+    CHECK(digits_ok);
+    CHECK(value_ok && values > 800);
+    CHECK(harmonic_ok && blocks > chains);
+    CHECK(frame_ok);
+    CHECK(team_ok);
+    if (tm) team_destroy(tm);
+    std::printf("series_gamma_gate: gamma against y-cruncher's check digits to %u digits and to its bound at %u "
+                "precisions, %u harmonic chains (%u blocks) against the exact tree, team %u; %.2f s\n",
+                slow ? 2000u : 10010u, values, chains, blocks, width, gate::seconds() - t0);
+    return gate::finish("series_gamma_gate");
+}

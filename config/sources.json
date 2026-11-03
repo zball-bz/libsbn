@@ -802,6 +802,13 @@
    "isa": "any"
   },
   {
+   "path": "src/series/harmonic.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
    "path": "src/plan/linear.cpp",
    "language": "cxx",
    "group": "native",

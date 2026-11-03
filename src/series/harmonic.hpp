@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Brent-McMillan's A and B by the harmonic binary splitting (docs/design/gamma.md 2-4): for t_k = (n^k / k!)^2 and
+// H_k = sum_{j <= k} 1 / j, the node [a, b) holds
+//     U = n^(2 (b - a))   D = prod j   T = sum_k [prod_{a..k} n^2] [prod_{k+1..b-1} j^2]   C = D sum_j 1 / j
+//     E = D sum_k [prod_{a..k} n^2] [prod_{k+1..b-1} j^2] H(a, k)
+// (Q = D^2 not kept; U an exponent and the powers of n's odd part), the leaf (n^2, k, n^2, 1, n^2) and the merge
+//     D = D_L D_R   T = T_L D_R^2 + U_L T_R   C = C_L D_R + D_L C_R   E = E_L D_R^3 + U_L (C_L D_R T_R + D_L E_R);
+// for [1, N): B = 1 + T / D^2 and A = E / D^3 (k = 0: t_0 = 1, H_0 = 0). The terms [1, N) run as a chain of exact
+// blocks from the tail (gamma.md 3.4, 4.3): a block's tail is the right operand, so the tail keeps D, T and E only,
+// each truncated to the limbs its share of B needs (all terms positive: an error relative to the share).
+#pragma once
+#include "series/merge.hpp"
+#include "series/plan.hpp"
+
+namespace sbn4::series {
+
+inline constexpr unsigned harmonic_max_blocks = 512;
+
+struct harmonic_plan {
+    uint64_t n, odd;               // Brent-McMillan's n = odd 2^m
+    uint32_t m, threads;
+    uint64_t terms;                // N: the terms [0, N) (Brent-Johansson's condition)
+    double bits;                   // the root's relative precision
+    uint32_t blocks, leaf;         // the chain's blocks, a leaf batch's terms
+    uint64_t cut[harmonic_max_blocks + 1];   // 1 = cut[0] < ... < cut[blocks] = N
+    uint64_t keep[harmonic_max_blocks];      // limbs each of D, T, E of the suffix [cut[i], N) keeps
+    uint64_t room[3];                        // the root's D, T, E (limbs)
+    uint64_t frame_bytes, worker_stack_bytes;
+};
+// the root's values: B = 1 + T / D^2, A = E / D^3, each within a relative 2^-bits
+struct harmonic_value {
+    value d, t, e;
+};
+
+// The least N >= 4n with 2 n^(2N) H_N / (N!)^2 < e^-6n / (sqrt(4 pi n) (1 + H_N)) (Brent and Johansson, 2015,
+// Theorem 1: then |A / B - C / B^2 - ln n - gamma| < 24 e^-8n with C to 2n - 1), by bounds rounded the safe way.
+uint64_t harmonic_terms(uint64_t n) noexcept;
+// The least M <= harmonic_terms(n) with |A_N / B_N - A_M / B_M| < 2^-bits for N = harmonic_terms(n): n rounded up (to a
+// power of two) leaves Brent-McMillan's bound below the precision, and the terms past the precision's need are dropped.
+uint64_t harmonic_terms(uint64_t n, double bits) noexcept;
+
+// The plan (pure, no allocation): n >= 1, N > 1, bits >= 64; limits.threads the team's width the products take.
+// insufficient (memory_bytes) when the quote exceeds limits.memory_bytes.
+status harmonic_query(uint64_t n, uint64_t terms, double bits, const series_limits &, const series_switches &,
+                      harmonic_plan &) noexcept;
+
+// The root's D, T, E into out (rooms plan.room); e.stack plan.frame_bytes (rewound), e.team plan.threads ranks.
+void harmonic_execute(const harmonic_plan &, const exec &e, harmonic_value &out) noexcept;
+
+}  // namespace sbn4::series
