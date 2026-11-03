@@ -66,7 +66,14 @@ struct series_tree {
                                                   // uint16 or 64 of uint8; 1 .. cancel_max_vectors)
     uint8_t shared = 1;                           // a hyper merge's two products on D_R's spectrum stored once where
                                                   // the route runs both on one transform (PQ16 directly, NTT48 Flat)
-    uint8_t reserved[3] = {};
+    uint8_t diffs = 2;                            // exact_batch's leaf parts (bsplit.md 4.4): 2 by finite differences
+                                                  // on eight lanes (AVX-512, a step eight terms), 1 by differences
+                                                  // on one table, 0 each directly; in a serial subtree long enough
+                                                  // for its tables (diff_min_terms), parts of at most 8 limbs and
+                                                  // degree 32. Measured 2026-11-03 (bench/runs/2026-11-03_fd), 2
+                                                  // over 0: 3e7 one rank zeta(3) 0.929, Catalan 0.961, pi 0.965,
+                                                  // log 2 0.967; 1e9 W16 zeta(3) 0.974, Catalan 0.983, log 2 0.992
+    uint8_t reserved[2] = {};
 };
 
 // The limbs a value of part x of [a, b) can need (series_bits plus the alignment slack of a sum).

@@ -13,7 +13,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <immintrin.h>
 #include <type_traits>
+#include <utility>
 
 namespace sbn4::series {
 namespace {
@@ -42,6 +44,8 @@ struct need_cache {
 // the bits of |a(k)| at most (k < 2^62): the leaf's room and the first look's bound
 constexpr uint64_t a_bits(const series_term &t) noexcept { return 128 + 64 * uint64_t(t.a_degree); }
 
+struct diff_gen;
+
 struct ctx {
     const series_facts &F;
     merge_program prog;
@@ -63,6 +67,7 @@ struct ctx {
     uint8_t *rows_q = nullptr, *rows_r = nullptr;   // a cancelling node's rows (a run's)
     uint8_t *rec = nullptr;               // its records (a run's)
     bool own_root = false;                // the serial subtree's root rooms are store_room's (a fork's child)
+    diff_gen *gen = nullptr;              // the serial subtree's leaf parts by differences (exact_batch; a run's)
     ctx(const series_facts &f, const series_tree &o, const exec *ex, unsigned threads,
         const plan::tuning &t = plan::default_tuning()) noexcept
         : F(f), prog(merge_program_of(f.kind)), opt(o), e(ex), tu(&t), rule{&t, std::max(threads, 1u), false},
@@ -1574,6 +1579,247 @@ inline bool word_group(wint *g, const wint *x) noexcept {
     return true;
 }
 
+// ---- Leaf parts by finite differences (series_tree::diffs; bsplit.md 4.4) ----
+// A leaf part (-1)^sign0 c prod (alpha k + beta)^power (P: times a(k)) is a polynomial of degree d in k, so from its
+// difference table each next value takes d additions. In W-limb two's complement every addition is exact mod
+// 2^(64 W): the rows may wrap, only the value itself must fit (W from the part's bound at the serial subtree's last k
+// and a sign bit). diffs 2: eight lanes, lane j the table of p(k0 + j + 8 t), limb j of a row's eight lanes one 512-bit
+// word, a step the next eight terms (the carry of s = a + b + c is bit 63 of (a & b) | ((a | b) & ~s): ternlog 0xD4);
+// diffs 1: one table, eight scalar steps a fill. (-1)^(sign1 k) and the sign-magnitude form at the output. The tables
+// start from the polynomial's coefficients (mod 2^(64 W)) at the subtree's first leaf, then follow its leaves in order
+// across its batches; a leaf out of that order starts them again. Measured 2026-11-03 (bench/runs/2026-11-03_fd): per
+// term zeta(3) 137.6 ns directly, 33.6 on one table, 10.8 on eight lanes.
+constexpr unsigned diff_max_degree = 32, diff_max_limbs = 8;
+using diff_fill_fn = void (*)(limb *, limb *, unsigned) noexcept;
+struct diff_part {
+    limb *tab = nullptr;   // rows (d + 1) x W x lanes
+    limb *cur = nullptr;   // the values at [kb, kb + 8): W x 8 (eight lanes: the table's row 0)
+    diff_fill_fn fill = nullptr;   // cur = the next eight values
+    unsigned d = 0, W = 0;
+    uint32_t s1 = 0;
+};
+struct diff_gen {
+    diff_part p[3];
+    limb *scratch = nullptr;              // the start's: the constant (leaf_room), coefficients, values, products
+    uint64_t kb = 0, next = UINT64_MAX;   // cur's first k, the next leaf (UINT64_MAX: not started)
+    unsigned lanes = 8, parts = 0;        // parts: bit x, part x by differences
+};
+// the terms a subtree needs for a part's table to pay (its start: about 8 (d + 1) evaluations of d steps a lane)
+constexpr uint64_t diff_min_terms(unsigned d, unsigned lanes) noexcept { return uint64_t(lanes == 8 ? 16 : 4) * (d + 1); }
+
+template <unsigned W>
+void diff_step8(limb *tab, limb *, unsigned d) noexcept {
+    for (unsigned i = 0; i < d; ++i) {
+        limb *r = tab + uint64_t(i) * (8 * W);
+        const limb *s = r + 8 * W;
+        [[maybe_unused]] __m512i c = _mm512_setzero_si512();
+        [&]<unsigned... J>(std::integer_sequence<unsigned, J...>) {
+            ((void)[&] {
+                constexpr unsigned j = J;
+                const __m512i x = _mm512_load_si512(r + 8 * j), y = _mm512_load_si512(s + 8 * j);
+                __m512i z = _mm512_add_epi64(x, y);
+                if constexpr (j > 0) z = _mm512_add_epi64(z, c);
+                if constexpr (j + 1 < W) c = _mm512_srli_epi64(_mm512_ternarylogic_epi64(x, y, z, 0xD4), 63);
+                _mm512_store_si512(r + 8 * j, z);
+            }(), ...);
+        }(std::make_integer_sequence<unsigned, W>{});
+    }
+}
+template <unsigned W>
+void diff_fill1(limb *tab, limb *cur, unsigned d) noexcept {
+    for (unsigned l = 0; l < 8; ++l) {
+        for (unsigned j = 0; j < W; ++j) cur[8 * j + l] = tab[j];
+        for (unsigned i = 0; i < d; ++i) {
+            limb *r = tab + uint64_t(i) * W;
+            const limb *s = r + W;
+            unsigned char c = 0;
+            [&]<unsigned... J>(std::integer_sequence<unsigned, J...>) {
+                ((c = _addcarry_u64(c, r[J], s[J], reinterpret_cast<unsigned long long *>(&r[J]))), ...);
+            }(std::make_integer_sequence<unsigned, W>{});
+        }
+    }
+}
+constexpr diff_fill_fn diff_fills[2][diff_max_limbs] = {
+    {diff_fill1<1>, diff_fill1<2>, diff_fill1<3>, diff_fill1<4>, diff_fill1<5>, diff_fill1<6>, diff_fill1<7>, diff_fill1<8>},
+    {diff_step8<1>, diff_step8<2>, diff_step8<3>, diff_step8<4>, diff_step8<5>, diff_step8<6>, diff_step8<7>, diff_step8<8>}};
+
+// W-limb two's complement (mod 2^(64 W)): r = x m (r may be x), r += x, r -= x, r = -r
+inline void tc_mul(limb *r, const limb *x, unsigned W, uint64_t m) noexcept {
+    limb c = 0;
+    for (unsigned j = 0; j < W; ++j) {
+        const u128 p = u128(x[j]) * m + c;
+        r[j] = limb(p), c = limb(p >> 64);
+    }
+}
+inline void tc_add(limb *r, const limb *x, unsigned W) noexcept {
+    unsigned char c = 0;
+    for (unsigned j = 0; j < W; ++j) c = _addcarry_u64(c, r[j], x[j], reinterpret_cast<unsigned long long *>(&r[j]));
+}
+inline void tc_sub(limb *r, const limb *x, unsigned W) noexcept {
+    unsigned char c = 0;
+    for (unsigned j = 0; j < W; ++j) c = _subborrow_u64(c, r[j], x[j], reinterpret_cast<unsigned long long *>(&r[j]));
+}
+inline void tc_neg(limb *r, unsigned W) noexcept {
+    limb c = 1;
+    for (unsigned j = 0; j < W; ++j) {
+        const limb x = ~r[j] + c;
+        c &= x == 0;
+        r[j] = x;
+    }
+}
+// r += x s (s signed); tmp: W limbs
+inline void tc_addmul(limb *r, const limb *x, unsigned W, int64_t s, limb *tmp) noexcept {
+    if (!s) return;
+    tc_mul(tmp, x, W, s < 0 ? uint64_t(0) - uint64_t(s) : uint64_t(s));
+    if (s < 0) tc_sub(r, tmp, W);
+    else tc_add(r, tmp, W);
+}
+// co (rows of W limbs, degree d) = part X's polynomial: (-1)^sign0 c, times each factor's (alpha k + beta) power
+// times, P: then times a(k); cx: |c| (cn limbs); y: (d + 1) W limbs, tmp: W
+void diff_coeffs(const series_term &t, const struct product &X, bool is_p, const limb *cx, uint64_t cn, unsigned W,
+                 unsigned d, limb *co, limb *y, limb *tmp) noexcept {
+    std::memset(co, 0, uint64_t(d + 1) * W * 8);
+    for (unsigned j = 0; j < W && j < cn; ++j) co[j] = cx[j];
+    if (X.sign0) tc_neg(co, W);
+    unsigned deg = 0;
+    for (unsigned i = 0; i < X.nf; ++i)
+        for (uint32_t e = 0; e < X.f[i].power; ++e, ++deg) {   // co(k) *= alpha k + beta: from the top
+            const uint64_t al = X.f[i].alpha;
+            const int64_t be = X.f[i].beta;
+            for (unsigned r = deg + 2; r-- > 0;) {   // rows deg + 1 .. 0
+                limb *cr = co + uint64_t(r) * W;
+                tc_mul(cr, cr, W, be < 0 ? uint64_t(0) - uint64_t(be) : uint64_t(be));
+                if (be < 0) tc_neg(cr, W);
+                if (r) tc_mul(tmp, cr - W, W, al), tc_add(cr, tmp, W);
+            }
+        }
+    if (!is_p) return;
+    std::memset(y, 0, uint64_t(d + 1) * W * 8);
+    for (unsigned r = 0; r <= deg; ++r)
+        for (unsigned i = 0; i <= t.a_degree; ++i) tc_addmul(y + uint64_t(r + i) * W, co + uint64_t(r) * W, W, t.a[i], tmp);
+    std::memcpy(co, y, uint64_t(d + 1) * W * 8);
+}
+// part p's table at k0 (lanes of step `lanes`) from its coefficients co; y: (d + 1) W limbs
+void diff_table(diff_part &p, const limb *co, uint64_t k0, unsigned lanes, limb *y) noexcept {
+    const unsigned W = p.W, d = p.d;
+    for (unsigned l = 0; l < lanes; ++l) {
+        for (unsigned i = 0; i <= d; ++i) {   // the value at k0 + l + lanes i by Horner
+            limb *v = y + uint64_t(i) * W;
+            const uint64_t k = k0 + l + uint64_t(lanes) * i;
+            std::memcpy(v, co + uint64_t(d) * W, W * 8);
+            for (unsigned r = d; r-- > 0;) tc_mul(v, v, W, k), tc_add(v, co + uint64_t(r) * W, W);
+        }
+        for (unsigned r = 1; r <= d; ++r)
+            for (unsigned i = d; i >= r; --i) tc_sub(y + uint64_t(i) * W, y + uint64_t(i - 1) * W, W);
+        for (unsigned i = 0; i <= d; ++i)
+            for (unsigned j = 0; j < W; ++j) p.tab[(uint64_t(i) * W + j) * lanes + l] = y[uint64_t(i) * W + j];
+    }
+}
+// the tables at k0: cur holds [k0, k0 + 8)
+[[gnu::noinline]] void diff_start(const ctx &c, diff_gen &g, uint64_t k0) noexcept {
+    const series_term &t = c.F.term;
+    const struct product *X[3] = {&t.P, &t.Q, &t.R};
+    limb *const cx = g.scratch, *const co = cx + leaf_room(c.F);
+    for (unsigned x = 0; x < 3; ++x) {
+        if (!(g.parts >> x & 1)) continue;
+        diff_part &p = g.p[x];
+        limb *const y = co + uint64_t(p.d + 1) * p.W, *const tmp = y + uint64_t(p.d + 1) * p.W;
+        diff_coeffs(t, *X[x], x == 0, cx, exact_constant(*X[x], cx), p.W, p.d, co, y, tmp);
+        diff_table(p, co, k0, g.lanes, y);
+        if (g.lanes == 1) p.fill(p.tab, p.cur, p.d);
+    }
+    g.kb = k0, g.next = k0;
+}
+// the lane of leaf k in cur (the next eight values, or the tables started at k, as needed)
+[[gnu::always_inline]] inline unsigned diff_lane(const ctx &c, diff_gen &g, uint64_t k) noexcept {
+    if (k != g.next) diff_start(c, g, k);
+    else if (k - g.kb == 8) {
+        for (unsigned x = 0; x < 3; ++x)
+            if (g.parts >> x & 1) g.p[x].fill(g.p[x].tab, g.p[x].cur, g.p[x].d);
+        g.kb += 8;
+    }
+    g.next = k + 1;
+    return unsigned(k - g.kb);
+}
+// part p's value at lane l (leaf k) into r: sign-magnitude, trimmed (r's room W)
+template <unsigned W>
+[[gnu::always_inline]] inline void diff_out_w(const diff_part &p, unsigned l, uint64_t k, sint &r) noexcept {
+    const limb *v = p.cur + l;
+    const bool neg = v[8 * (W - 1)] >> 63;
+    if (!neg)
+        for (unsigned j = 0; j < W; ++j) r.p[j] = v[8 * j];
+    else {
+        limb cy = 1;
+        for (unsigned j = 0; j < W; ++j) {
+            const limb x = ~v[8 * j] + cy;
+            cy &= x == 0;
+            r.p[j] = x;
+        }
+    }
+    uint64_t n = W;
+    while (n && !r.p[n - 1]) --n;
+    r.n = n, r.neg = n ? (uint32_t(neg) ^ (p.s1 & uint32_t(k))) & 1 : 0;
+}
+inline void diff_out(const diff_part &p, unsigned l, uint64_t k, sint &r) noexcept {
+    switch (p.W) {
+        case 1: return diff_out_w<1>(p, l, k, r);
+        case 2: return diff_out_w<2>(p, l, k, r);
+        case 3: return diff_out_w<3>(p, l, k, r);
+        case 4: return diff_out_w<4>(p, l, k, r);
+        case 5: return diff_out_w<5>(p, l, k, r);
+        case 6: return diff_out_w<6>(p, l, k, r);
+        case 7: return diff_out_w<7>(p, l, k, r);
+        default: return diff_out_w<8>(p, l, k, r);
+    }
+}
+// the same value as a word (it is one: words_fit at the batch's last k)
+inline wint diff_word(const diff_part &p, unsigned l, uint64_t k) noexcept {
+    const limb *v = p.cur + l;
+    const bool neg = v[8 * (p.W - 1)] >> 63;
+    const limb m = neg ? limb(0) - v[0] : v[0];
+    return wint{m, m ? (uint32_t(neg) ^ (p.s1 & uint32_t(k))) & 1 : 0u};
+}
+// part x's bits at k <= kmax at most: its constant's, its factors' at kmax, P: |a(k)| <= sum |a_i| kmax^i
+uint64_t diff_part_bits(const series_facts &F, unsigned x, uint64_t kmax) noexcept {
+    const series_term &t = F.term;
+    const struct product &X = x == 0 ? t.P : x == 1 ? t.Q : t.R;
+    uint64_t bits = x == 0 ? F.bits_cp : x == 1 ? F.bits_cq : F.bits_cr;
+    for (unsigned i = 0; i < X.nf; ++i) {
+        const u128 v = u128(X.f[i].alpha) * kmax + (X.f[i].beta > 0 ? uint64_t(X.f[i].beta) : 0);
+        bits += uint64_t(X.f[i].power) * (128 - (v >> 64 ? __builtin_clzll(uint64_t(v >> 64)) : 64 + __builtin_clzll(uint64_t(v) | 1)));
+    }
+    if (x == 0) {   // |a(k)| <= sum |a_i| kmax^i (2 bits for the long double's rounding)
+        long double am = 0, kk = 1;
+        for (unsigned i = 0; i <= t.a_degree; ++i, kk *= (long double)kmax) am += std::fabs((long double)t.a[i]) * kk;
+        bits += uint64_t(std::log2(am + 1)) + 2;
+    }
+    return bits;
+}
+// The serial subtree [a, b)'s tables (g; their takes the account's too): each part of degree <= diff_max_degree whose
+// bound at b - 1 takes <= diff_max_limbs limbs with its sign bit, in a subtree of at least diff_min_terms leaves on
+// the factored form
+void diff_open(ctx &c, uint64_t a, uint64_t b, diff_gen &g) noexcept {
+    const series_term &t = c.F.term;
+    const uint64_t a1 = t.first.present && a == t.begin ? a + 1 : a;
+    if (b <= a1) return;
+    g.lanes = c.opt.diffs >= 2 ? 8 : 1;
+    const struct product *X[3] = {&t.P, &t.Q, &t.R};
+    uint64_t dmax = 0, wmax = 0;
+    for (unsigned x = 0; x < (c.F.kind == recipe::common ? 3u : 2u); ++x) {
+        uint64_t d = x == 0 ? t.a_degree : 0;
+        for (unsigned i = 0; i < X[x]->nf; ++i) d += X[x]->f[i].power;
+        const uint64_t W = (diff_part_bits(c.F, x, b - 1) + 64) / 64;
+        if (d > diff_max_degree || W > diff_max_limbs || b - a1 < diff_min_terms(unsigned(d), g.lanes)) continue;
+        diff_part &p = g.p[x];
+        p.d = unsigned(d), p.W = unsigned(W), p.s1 = X[x]->sign1, p.fill = diff_fills[g.lanes == 8][W - 1];
+        p.tab = c.take((d + 1) * W * g.lanes);
+        p.cur = g.lanes == 8 ? p.tab : c.take(8 * W);
+        g.parts |= 1u << x;
+        dmax = std::max(dmax, d), wmax = std::max(wmax, W);
+    }
+    if (g.parts) g.scratch = c.take(leaf_room(c.F) + 2 * (dmax + 1) * wmax + wmax);
+}
+
 // The batch [a, b) exactly (level::exact; work: the level's working limbs per part, the integers with their powers of
 // two). The frame's takes: the account's too (the same at every node of the level).
 void exact_batch(ctx &c, const uint64_t *work, uint64_t a, uint64_t b, unsigned need, node_value &out) noexcept {
@@ -1714,7 +1960,14 @@ void exact_batch(ctx &c, const uint64_t *work, uint64_t a, uint64_t b, unsigned 
     if (c.F.kind != recipe::binary && words_fit(c, b)) {
         wint W[4] = {};
         word_leaf w{};
+        diff_gen *const g = c.gen && c.gen->parts == (common ? 7u : 3u) ? c.gen : nullptr;   // (every part's table)
         chain(W, [&](uint64_t k) {
+            if (g && !(t.first.present && k == t.begin)) {
+                const unsigned l = diff_lane(c, *g, k);
+                W[0] = diff_word(g->p[0], l, k), W[1] = diff_word(g->p[1], l, k);
+                W[2] = common ? diff_word(g->p[2], l, k) : wint{1, 0};
+                return;
+            }
             SBN4_INVARIANT(leaf_words(c.F, k, w), "series: an exact batch's word leaf");
             W[0] = wint{w.t, w.tn}, W[1] = wint{w.d, w.dn}, W[2] = common ? wint{w.u, w.un} : wint{1, 0};
         });
@@ -1722,8 +1975,10 @@ void exact_batch(ctx &c, const uint64_t *work, uint64_t a, uint64_t b, unsigned 
         uint64_t cn[3] = {0, 0, 0};
         const struct product *X[3] = {&t.P, &t.Q, &t.R};
         part_plan pl[3]{};
-        for (unsigned x = 0; x < 3; ++x)
-            if (x < 2 || common) cn[x] = exact_constant(*X[x], cst[x]), pl[x] = part_plan_of(t, *X[x], cst[x], cn[x], x == 0, b - 1);
+        diff_gen *const g = c.gen;
+        for (unsigned x = 0; x < 3; ++x)   // (the direct parts')
+            if ((x < 2 || common) && !(g && g->parts >> x & 1))
+                cn[x] = exact_constant(*X[x], cst[x]), pl[x] = part_plan_of(t, *X[x], cst[x], cn[x], x == 0, b - 1);
         sint R[4];
         for (unsigned x = 0; x < 4; ++x) R[x] = sint{lf[x], 0, 0};
         chain(R, [&](uint64_t k) {   // R[0..2] = T, D, U of the leaf at k
@@ -1731,6 +1986,14 @@ void exact_batch(ctx &c, const uint64_t *work, uint64_t a, uint64_t b, unsigned 
                 R[0].p[0] = t.first.t, R[0].n = t.first.t ? 1 : 0, R[0].neg = t.first.t ? t.first.t_negative : 0;
                 R[1].p[0] = t.first.d, R[1].n = 1, R[1].neg = 0;
                 R[2].p[0] = t.first.u, R[2].n = 1, R[2].neg = 0;
+                return;
+            }
+            if (g) {   // the parts with tables by differences, the rest directly
+                const unsigned l = diff_lane(c, *g, k);
+                for (unsigned x = 0; x < (common ? 3u : 2u); ++x)
+                    if (g->parts >> x & 1) diff_out(g->p[x], l, k, R[x]);
+                    else exact_part(t, *X[x], cst[x], cn[x], pl[x], x == 0, k, R[x], scr);
+                if (!common) R[2].p[0] = 1, R[2].n = 1, R[2].neg = 0;
                 return;
             }
             exact_part(t, t.P, cst[0], cn[0], pl[0], true, k, R[0], scr);
@@ -2003,6 +2266,13 @@ void serial_root(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out,
     const bool own0 = c.own_root;
     c.own_root = own;
     const auto mk = c.save();
+    diff_gen dg;   // exact_batch's leaf parts by differences (their tables for this subtree's leaves)
+    diff_gen *const gen0 = c.gen;
+    c.gen = nullptr;
+    if (c.opt.diffs && c.opt.words >= 2 && !(c.opt.words == 2 && series_positive_hyper(c.F))) {
+        diff_open(c, a, b, dg);
+        if (dg.parts && c.e) c.gen = &dg;
+    }
     const bool on0 = c.cancel_on;
     cancel_feed *const feed0 = c.feed;
     uint8_t *const q0 = c.rows_q, *const r0 = c.rows_r;
@@ -2027,6 +2297,7 @@ void serial_root(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out,
         snode(c, lv, 0, a, b, need, out, memo, nullptr);
     }
     c.cancel_on = on0, c.feed = feed0, c.rows_q = q0, c.rows_r = r0, c.rec = rec0;
+    c.gen = gen0;
     c.restore(mk);
     c.own_root = own0;
 }

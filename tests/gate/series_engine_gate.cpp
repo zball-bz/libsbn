@@ -69,7 +69,8 @@ int main() {
         }
     }
     // (log 2, Catalan and Zuniga's zeta(3) since the exact leaf batches, 2026-11-03: multi-limb leaves, a(k) of degree
-    // 1 .. 11, every recipe through exact_batch, series_tree::words 0, 1, 2, 3 (word groups) each against the exact node)
+    // 1 .. 11, every recipe through exact_batch, series_tree::words 0, 1, 2, 3 (word groups) each against the exact node;
+    // since the leaf parts by differences, 2026-11-03: words 2 with diffs 0, 1, 2 and words 3 with diffs 0, 2)
     std::vector<series_term> terms = {e_minus_one(), chudnovsky(), zeta3(), acoth(26), acoth(4801), log2_binary(),
                                       log2_zuniga(), catalan_pilehrood(), zeta3_zuniga(), acot(239)};
     for (int t = 0; t < 8; ++t) {
@@ -98,10 +99,10 @@ int main() {
             const unsigned need = (q % 5 == 4 || F.kind != recipe::common) ? (need_t | need_d) : (need_t | need_d | need_u);
             const node want = exact(F, a, b);
             for (unsigned w : {1u, width})
-            for (uint8_t words : {uint8_t(0), uint8_t(1), uint8_t(2), uint8_t(3)}) {
+            for (const auto [words, diffs] : {std::pair{0, 0}, {1, 0}, {2, 0}, {2, 1}, {2, 2}, {3, 0}, {3, 2}}) {
                 if (w > 1 && (!tm || q % 2)) continue;
                 series_tree tr;
-                tr.leaf = uint32_t(leaf), tr.forks = 0, tr.gcd = 0, tr.words = words;
+                tr.leaf = uint32_t(leaf), tr.forks = 0, tr.gcd = 0, tr.words = uint8_t(words), tr.diffs = uint8_t(diffs);
                 const uint64_t qb = series_exact_bytes(F, a, b, need, tr, w);
                 std::vector<uint8_t>(qb).swap(room);
                 frame f(room.data(), qb);
@@ -118,8 +119,8 @@ int main() {
                 const bool good = same(as_big(out.t), want.T) && same(as_big(out.d), want.D) &&
                                   (need & need_u ? same(as_big(out.u), want.U) : out.u.n == 12345);
                 if (!good)
-                    std::fprintf(stderr, "node [%llu, %llu) leaf %llu need %u width %u words %u: T %d D %d U %d\n",
-                                 (unsigned long long)a, (unsigned long long)b, (unsigned long long)leaf, need, w, words,
+                    std::fprintf(stderr, "node [%llu, %llu) leaf %llu need %u width %u words %d diffs %d: T %d D %d U %d\n",
+                                 (unsigned long long)a, (unsigned long long)b, (unsigned long long)leaf, need, w, words, diffs,
                                  same(as_big(out.t), want.T), same(as_big(out.d), want.D),
                                  need & need_u ? int(same(as_big(out.u), want.U)) : -1);
                 (w > 1 ? mt_ok : ok) = (w > 1 ? mt_ok : ok) && good;
