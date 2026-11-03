@@ -1,0 +1,351 @@
+# 源码布局
+
+状态：2026-11-03 起草，随后按第 5 节逐步迁移。
+
+主人 2026-11-03：
+- "整理一下binary splitting的代码，让它的架构更合理；并且我们可以将低层（叶层）的抽象抽出，因为里面有AVX512的部分，所以理应也backend化。（不过这个东西支持AVX2之类显然比乘法要简单多了，逻辑几乎没变只是宽度和一些调教上需要有调整）"
+- "是不是最好先给integer factorization建个subdirectory? 或者让我们将所有的number theoretic的kernel放在一个子subdirectory中？"
+- "fp的入口和代码存放，我瞄了一眼感觉也有点困惑"
+- "除此之外，特别是architecture-dependent的实现请帮我factor出来；然后你写清楚这份布局文档，之后做refactor。"
+
+这份文档定下目标结构和规则，然后列出每处的迁移。迁移只改位置、名字和依赖方向，不改算法、调优和数值结果。
+
+## 1. 现在的问题
+
+**目标相关的代码到处都是。** 2026-11-03 盘点 `src/`：
+- 约 70 个文件、6.5 万行含汇编、intrinsics、带指令的内联汇编或 ISA 专有内建函数，分布在 14 个目录里。
+- 只有 `core/x86_64` 和 `fp/x86_64` 是按目标起名的目录。
+- 其余混在可移植代码里：
+  - u52、NTT48、radix 叶子整个家族都是 AVX-512；
+  - gcd、bdiv、素数筛、约分、叶批、路线查表是在可移植文件里夹着几个 AVX-512 函数；
+  - `odd.hpp`、`geometry.hpp` 里各有一句 `divq`；
+  - team 里有 `mwaitx`、`pause`；
+  - `fold.cpp`、`engine.cpp` 里用 `_addcarry_u64`。
+- 要加一个目标（例如 AVX2），没法知道要补哪些东西。
+
+**fp 让人困惑**（详见 4.2）：
+- 两套同名入口在同一个命名空间里；
+- 选路径的边界有四套；
+- 内核不在 `core/` 下；
+- 文件按技术代号命名，一个运算散在 3–5 个文件里；
+- 生成的和手写的混在一起；
+- `plan/fp.cpp` 一个文件 1897 行。
+
+**层的方向有反的：**
+- `plan/div.cpp`、`plan/sqrt.cpp`、`plan/radix_format.cpp` 包含 `api/fp.hpp`；`plan/fp.cpp` 包含 `api/mul.hpp`、`api/mulmid.hpp`。规划层反过来依赖接口层。
+- NTT48 的内核放在 `plan/ntt48/`，PQ16、u52 的内核放在 `core/`。
+
+**binary splitting：** `series/engine.cpp` 一个文件 2856 行，装着下面这些东西，叶层里还有 AVX-512：
+- 值的运算、乘积槽位；
+- 一次变换上的融合合并；
+- 三种叶批、差分生成器；
+- 约分的模拟、串行子树、fork 树、代价估计、有限链。
+
+**数论代码挂在筛法名下：** 字的数论（模乘、Miller–Rabin、模开方、多项式求根）在 `sieve/word.hpp` 里；`series/cancel.cpp` 又各写了一份判素和模逆。违反契约 03 的"一种函数一份实现"。
+
+## 2. 规则
+
+### 2.1 层与依赖
+
+自下而上：
+
+| 层 | 目录 | 内容 |
+|---|---|---|
+| 基础 | `common/` | 状态、帧、检查、可移植的字原语 |
+| 运行时 | `cpu/`、`team/`、`region/` | CPU 检查、团队、内存区域 |
+| 内核 | `core/` | S、M、L 三级内核（契约 03），按家族分子目录；内核执行的计划值类型和内核放在一起 |
+| 规划 | `plan/` | 规则、查询、计划值、内核之上的方法（Newton 等）、调优器 |
+| 接口 | `api/` | 对外的头文件，每个运算一个 |
+| 领域库 | `nt/`、`series/` | 数论、binary splitting |
+
+依赖只能向下：
+- `core` 不包含 `plan`、`api`、`nt`、`series`；
+- `plan` 不包含 `api`、`series`；
+- `nt` 只用 `common` 和 `core`；
+- `series` 可以用 `nt`、`plan` 和 `api`；
+- `api` 只被 `api`、`series`、测试和基准包含。
+
+"一次调用"的分派（例如 `sbn4::mul` 里的小尺寸跳表、S 级尾调用）放在 `plan/` 的内联函数里，`api/` 只做一层内联转发。这样规划层自己要做乘积时，调的是规划层的函数，机器码与现在相同。
+
+### 2.2 目标相关的代码
+
+**目标** = 一组 ISA 加一个机器档案。现在唯一的目标是 `znver5`：
+- `x86_64` 加 `avx512`；
+- 机器档案 `znver5`（测出来的表）。
+
+**ISA 目录**：
+
+| 目录 | 允许的指令 |
+|---|---|
+| `x86_64/` | x86-64 加 BMI2、ADX、LZCNT（SSE2、VEX 编码的标量浮点可以）；不许 zmm、k 掩码、EVEX 专有指令 |
+| `avx512/` | 构建组 `native` 的全集：AVX-512 F/CD/BW/DQ/VL，加 IFMA、VBMI、VBMI2、VPOPCNTDQ、VPCLMULQDQ |
+| 以后 `avx2/` 等 | 新目标时再加 |
+
+**规则：**
+- 汇编文件（`.s`、`.S`）、intrinsics（`<immintrin.h>`）、带指令的内联汇编、ISA 专有内建函数（`_addcarry_u64`、`_mm_pause`、`__rdtsc` 等）、`[[gnu::target]]`，只许出现在 ISA 目录里。
+- 可移植代码用：
+  - 可移植的内建函数：`__builtin_addcll`、`__builtin_subcll`、`unsigned __int128`、`__builtin_ctzll`；
+  - `common/word_ops.hpp` 的原语；
+  - 家族的后端接口。
+- 不含指令的编译器屏障 `asm("" : "+r"(x))` 不算目标相关，统一写成 `SBN4_OPAQUE(x)`（`common/check.hpp`）。
+- 可移植源码由编译器自动向量化成 AVX-512 的（例如 PQ16 的大部分），算可移植。
+
+**家族和后端：**
+- 有目标相关部分的家族，目录下放：
+  - `backend.hpp`：目标无关的声明，包括内核签名和宽度这类常数（例如差分生成器的道数 8、约分向量的 64 字节）；
+  - 按目标选出的实现，在 `x86_64/`、`avx512/` 子目录里。
+- 可移植部分只包含 `backend.hpp`。
+- 宽度和调教参数是后端的常数，可移植代码不写死。将来 AVX2 的叶层只要换宽度和几个内核，主人说的"逻辑几乎没变"就落在这里。
+- 后端放成头文件，由同一个翻译单元包含，所以这次搬家机器码不变。
+
+**整个家族都依赖 AVX-512 的**（u52、NTT48、radix 叶子、fp 的 IFMA 引擎）：
+- 可移植部分留在 `<家族>/`：接口、参数、几何、界、计划值类型；
+- 内核整体放进 `<家族>/avx512/`。
+- 没有这个后端的目标上，规划规则不选它（契约 03："规划规则按目标各有一份"）。
+
+**构建表：**
+- `config/sources.json` 每一项加 `"isa"`：`any`、`x86_64` 或 `avx512`。
+- `config/toolchain.json` 的构建组写明目标的 ISA 集合和机器档案。
+- 构建只编译目标 ISA 集合内的文件。
+
+### 2.3 生成的代码和测出来的表
+
+| 种类 | 放哪 | 例子 |
+|---|---|---|
+| 生成的代码 | 所属目录下的 `gen/` | `core/x86_64/gen/`、`core/fp/avx512/gen/` |
+| 按机器档案测出来的规划表 | `src/gen/<档案>/` | `src/gen/znver5/tuning_default.hpp`、NTT48 规则、路线、PQ16 包络 |
+| 由规格生成的数据 | `src/gen/` | `entries.hpp` |
+| 生成器和它的全部输入 | `tools/<领域>/`，统一叫 `gen_<产物>.py` | `tools/fp/gen_inv_entry.py`，输入 `tools/fp/inputs/` |
+
+构建前的 `--check` 和现在一样。
+
+### 2.4 入口与命名
+
+- 对外的名字只有 `api/` 里的一份。内部的同名实现放在别的命名空间：S 级 fp 内核叫 `sbn4::core::fp::mul`，接口仍是 `sbn4::fp::mul(exec, ...)`。
+- `api/` 不用 `using` 把 `plan::` 的名字导进自己的命名空间：同一个函数只有一个名字。
+- 文件按"运算_角色"命名（`inv_entry`、`inv_ifma`、`inv_chain`、`sqrt_block`），不用 qv、km、rsp、kit 这类代号。代号和算法的对应写在家族的头文件里。
+- 每个运算的尺寸分级（哪个 k 走哪个文件）写在家族头文件开头的一张表里，不只写在汇编文件头。
+
+### 2.5 检查
+
+- **`tools/check_layout.py`**（`build.py check` 时运行，小于 1 s）：
+  - 第 2.2 节的指令规则：ISA 目录外没有汇编和 intrinsics；`x86_64/` 里没有 zmm、k 掩码和 EVEX 专有指令；
+  - 第 2.1 节的包含方向；
+  - `sources.json` 的 `isa` 和目录一致。
+- **`tools/same_code.py`**：比较两个库归档的机器码。
+  - 每个对象文件按函数一个段（`-ffunction-sections`），比较全部 `.text.*` 段内容的多重集合。名字、路径、调试信息不算，重定位不在字节里。
+  - 纯搬家的一步必须完全相同；不相同的函数逐个列出。
+- 机器码有变化的一步（拆翻译单元改变了内联、换了内建函数），按受影响的运算做计时 A/B，见第 5 节。
+
+## 3. 目标结构
+
+```
+src/
+  common/                 check（含 SBN4_OPAQUE）、frame、status、word_ops.hpp（可移植的字原语接口）
+    x86_64/               word_ops.hpp：128/64 位除法（divq）、pause
+  cpu/                    cpu.hpp（目标需要的特性）
+    x86_64/               cpu.cpp（cpuid；构建组 baseline）
+  region/
+  team/                   team.hpp、team.cpp（可移植部分）
+    x86_64/               wait.hpp（pause、monitorx/mwaitx 的等待）
+  core/
+    word.hpp、div_word.hpp、div_school、div_short、bdiv、basecase.cpp
+    x86_64/               标量汇编（不变）
+      gen/                mulfull.hpp、mulhigh_l0.hpp（← src/gen/）
+    u52/                  u52.hpp（← core/u52.hpp）、mparam.hpp、PORTS.json
+      avx512/             其余全部（lane、mul、mul_small、mulhigh、mulmid*、canon、cvt、interp、addsub_nc.inc、u52.cpp）
+                          + bdiv 的 u52 链（← core/bdiv.cpp）
+    pq16/                 pq16.hpp、pq16.cpp（← core/）、engine、roots、root_bank、…（可移植，自动向量化）
+      avx512/             vx.hpp（← variable.hpp 的 intrinsics 部分）、ct_lanes.hpp（← ct.hpp 的）
+    gcd/                  head、jacobi、odd、small、rows 的可移植部分
+      avx512/             rows.hpp、small.hpp（向量的归约和合成）
+    radix/                geometry、decimal、word_base、leaf.hpp（接口）、leaf_constants、leaf_limb、leaf_parse
+      avx512/             leaf.cpp、leaf_bits、leaf_decimal、leaf_emit、leaf_serial、leaf_tree、decimal_tiny、decimal_words
+      gen/                radix_recip10.hpp（← src/gen/）
+    ntt48/                ← plan/ntt48/：geom、geometry_policy、coefficient_bound、build_contract、instances、
+                          root_bank、PORTS.json，计划值类型 plan.hpp（← plan/ntt48.hpp 的 ntt48_limits、ntt48_plan）
+      avx512/             arith、codec、col、emit、engine、flat、fuse、instance、rows、tables、tile、np4..np10.cpp
+    fp/                   ← src/fp/
+      format.hpp          fx、fxr、上限（命名空间 sbn4::fp，契约 04 的值类型）
+      kernel.hpp          S 级内核 sbn4::core::fp::{add, sub, mul, sqr, div, inv, sqrt, rsqrt}、need/exact、
+                          栈界（来自 gen/entries.hpp）、每个运算的分级表
+      short.hpp/.cpp      短除数内核（← plan/fp.cpp 的 fp_inv_short、fp_div_short）
+      x86_64/             recip_1024.s（← recip_u1024.s）
+        gen/              mul.S
+      avx512/             addsub.S、div_km.cpp、inv_ifma.cpp（← inv_qv.cpp）、inv_sched.hpp、rsqrt_entry.S（← rsqrt.S）、
+                          rsqrt_ifma.S（← rsqrt_qv.S）、sqrt_km.cpp、sqrt_block.cpp（← sqrt_qv.cpp）、
+                          sqrt_block_digits.hpp（← sqrt_qv_blocks.hpp）、sqrt_fix.cpp（← sqrt.cpp）
+        gen/              div_entry.S、inv_entry.S、inv_chain.S（← inv_engine.S）、ifma_kit.S（← qv_kit.S）、
+                          rsqrt_mid.S（← rsqrt_rsp.S）、rsqrt_chain.S（← rsqrt_engine.S）、sqrt_entry.S
+  plan/
+    exec、slot、linear、fold、mul、mulmid、div、sqrt、residue、gcd、bdiv、radix*、spectrum、ntt48（查询）、tune、tuning
+    fp/                   ← plan/fp.cpp 按运算拆：route.cpp（查询、描述、一次调用）、mul.cpp、inv.cpp（Newton 阶梯）、
+                          rsqrt.cpp（Newton、Halley）、km.cpp（div、sqrt 的 Karp–Markstein）、root.cpp（km_root、short_root）
+    avx512/               route_lookup.hpp（← tuning.hpp 的向量查键）
+  api/                    每个运算一个头文件；只做转发
+  gen/                    entries.hpp
+    znver5/               tuning_default、route_mul、pq16_envelope、pq16_fold、pq16_rest、ntt48_rule、ntt48_team_rule、
+                          ntt48_loaded_rule
+  nt/                     ← src/sieve/：word.hpp/.cpp、prime_sieve、poly_sieve、buckets；新的 factor.hpp/.cpp
+    avx512/               presieve.hpp（← prime_sieve.cpp 的向量预筛）
+    gen/                  sieve_wheel.hpp（← src/gen/）
+  series/
+    term.hpp、facts、catalog、merge.hpp（合并程序）、ops.hpp、plan、constant、chain.cpp、engine.hpp（引擎接口）
+    engine/               ctx.hpp、values.cpp、product.cpp、merge.cpp、tree.cpp、account.cpp、limited.cpp
+    leaf/                 leaf.hpp（对树的接口）、values.hpp、exact.hpp/.cpp、words.cpp、batch.cpp、diff.hpp/.cpp、backend.hpp
+      avx512/             diff.hpp（8 道差分步进）
+    cancel/               cancel.hpp/.cpp（查询、行、精确除法；判素和模逆改用 nt）、backend.hpp
+      avx512/             vectors.hpp（指数向量的链、合并、展开）
+tools/
+  build.py、check_layout.py、same_code.py
+  core/、fp/、plan/、nt/  各自的生成器（gen_*.py）和输入
+```
+
+## 4. 各处的迁移
+
+### 4.1 nt（数论）
+
+- `src/sieve/*` → `src/nt/`，命名空间 `sieve` → `nt`。
+- 要改的地方：
+  - 11 个文件的 include；
+  - `config/sources.json` 的 3 条路径；
+  - `tools/generate_sieve_wheel.py` 的输出路径和命名空间（→ `tools/nt/gen_sieve_wheel.py`，产物 `nt/gen/sieve_wheel.hpp`）；
+  - `docs/design/sieve.md` 的路径。
+- `prime_sieve.cpp` 的 AVX-512 预筛循环 → `nt/avx512/presieve.hpp`，同一翻译单元包含。
+- `series/cancel.cpp` 自己的 `odd_prime`、`inverse_mod` 删掉，改调 `nt::is_prime`、`nt::invmod`。这一步机器码会变，按约分的运算计时。
+- 新的 `nt/factor`：
+  - 字以内的分解（试除、Miller–Rabin、带 Montgomery 的 Pollard–Brent ρ，到 128 位）；
+  - B-光滑判定。
+  
+  这是 log(n) 生成器的第一步，不在这次搬家里。
+
+### 4.2 fp
+
+**入口：**
+- S 级内核从 `sbn4::fp` 移到 `sbn4::core::fp`。`sbn4::fp` 里只剩接口（`api/fp.hpp`）和值类型（`core/fp/format.hpp`）。
+- `api/fp.hpp` 去掉 `using plan::fp_*`。plan 的查询、执行函数只叫 `sbn4::plan::fp_*`。
+- 选路径的规则集中写在 `api/fp.hpp` 开头的一张表里：
+  - 内联到 `plan::fp_inline_max`；
+  - 以上按路线表；
+  - 短操作数按长度另走。
+- 每个运算的 S 级内部分级写在 `core/fp/kernel.hpp` 的表里：
+
+  | 运算 | 分级（limb） |
+  |---|---|
+  | inv | 标量 ≤ 17；IFMA 18–512 |
+  | div | 标量 ≤ 21；Karp–Markstein 22 起 |
+  | sqrt | 学校法 ≤ 54；Karp–Markstein 55–62；块根 63–512 |
+  | rsqrt | ≤ 6 自己算；7–10 中段；11–512 IFMA |
+
+**存放：**
+- 按第 3 节的树搬，并按 ISA 分开。实测（扫寄存器和 EVEX 专有指令）：
+  - 只有 `mul.S`、`recip_u1024.s` 是纯 x86-64 加 BMI2/ADX；
+  - `addsub.S`、`div.S`、`inv.S` 用 zmm 或 k 掩码；
+  - `rsqrt.S`、`sqrt.S`、`rsqrt_rsp.S` 用 EVEX 标量浮点（vrsqrt14sd 等）；
+  - 其余是 IFMA。
+  
+  所以除那两个外都进 `avx512/`。
+- 生成的 8 个进各自的 `gen/`；改名见第 3 节。
+- 生成器 → `tools/fp/`。三个输入目录 `tools/fp_inv`、`tools/fp_qv`、`tools/fp_rsqrt` 并进 `tools/fp/inputs/`。
+- `kernel.hpp` 拆成 `format.hpp`（值类型）和 `kernel.hpp`（S 级）。栈界的公式进 `spec/entries.json`，由 `gen_entries.py` 生成，头文件不再手写（契约 03"界作为数据"）。
+- `plan/fp.cpp` 按运算拆成 `plan/fp/*.cpp`。拆开后跨文件的调用（div 的 Karp–Markstein 用 inv 的路线）可能改变内联，所以这一步要比较机器码，变了的话计时。
+- `recip_u1024`（只给 sqrt 的块根用的 16 limb 倒数）和 inv 在同一级里是两份倒数。这次只搬家改名，在 `kernel.hpp` 里标出这一处待定，合并与否另行测量后定。
+
+### 4.3 series（binary splitting）
+
+**目标：** `engine.cpp` 按职责拆开；叶层成为独立的一层，有自己的后端；约分的向量运算也有后端。
+
+| 新文件 | 内容（来自 engine.cpp 的段） |
+|---|---|
+| `engine/ctx.hpp` | ctx、need 缓存、房间（leaf_room、level_room、store_room）、值的辅助（trim、add_short、sub_short） |
+| `engine/values.cpp` | add、copy、add_into、strip_into |
+| `engine/product.cpp` | 乘积槽位：merge_slots、网格、sample_need、site、slots_of、product |
+| `engine/merge.cpp` | merge_fused（一次变换上的合并）、共享操作数（shared_of、merge_shared）、merge、one_merge、series_merge* |
+| `engine/tree.cpp` | 层（level、levels_of、slots_at、batch_rooms）、约分的模拟和除（simulate、cancel_cursor、divide_by）、snode、serial_root、fork 树（split_point、fork_plan、best_ns、fork_part、top、tree、tree_body）、series_exact* |
+| `engine/account.cpp` | 代价估计（product_ns、pass_ns、merge_ns、serial_ns） |
+| `engine/limited.cpp` | resident 后端、chain、series_truncate、series_limited*、series_value_mul |
+| `leaf/leaf.hpp` | 叶层对树的接口：word_batch、exact_batch、batch、words_fit、差分生成器的开表 |
+| `leaf/values.hpp` | 叶子的值：constant_limbs、twos_of、leaf_value、word_leaf、product_word、leaf_words |
+| `leaf/exact.hpp`、`exact.cpp` | sint、wint、times_u128、part_plan、exact_part、exact_out、word_group、exact_batch |
+| `leaf/words.cpp` | word_batch、word_mac（正项 hyper 的字路径） |
+| `leaf/batch.cpp` | batch（逐项走通用合并，`words` 0、1） |
+| `leaf/diff.hpp`、`diff.cpp` | 差分生成器的可移植部分：系数、起表、取项、输出 |
+| `leaf/backend.hpp` | 叶层内核的接口：道数（现在 8）、W 字的步进或填充函数表 |
+| `leaf/avx512/diff.hpp` | diff_step8 |
+
+- 标量的一道填充（diff_fill1）和补码运算（tc_*）改用 `__builtin_addcll`、`__builtin_subcll`，算可移植。
+- 约分：`series/cancel.*` → `series/cancel/`。链、合并、cancel_any、展开这几个 AVX-512 函数（cancel.cpp 第 202–323 行）进 `cancel/avx512/vectors.hpp`。向量字节数（64）是后端常数。
+- 拆成几个翻译单元后，叶批不再内联进 snode（每批一次调用，不是每项）。merge、product 本来就是大函数。这一步的计时见第 5 节。
+
+### 4.4 core 的家族
+
+- **u52**：`core/u52.hpp`、`core/u52.cpp` 和 `core/u52/` 合并成 `core/u52/`。除 `mparam.hpp`（参数）和接口外全部进 `avx512/`。`core/bdiv.cpp` 里的 u52 链（digit52、u52_chain 等）进 `core/u52/avx512/bdiv_chain.hpp`，`bdiv.cpp` 留下可移植部分。
+- **PQ16**：`core/pq16.hpp/.cpp` 进 `core/pq16/`。`variable.hpp`、`ct.hpp` 里用 intrinsics 的函数（vx_gather 一类、根的置换）进 `pq16/avx512/`，其余可移植。
+- **gcd**：`rows.cpp`、`small.cpp` 的向量部分进 `gcd/avx512/`。`odd.hpp` 的 `divq` 改用 `common/word_ops.hpp`。
+- **radix**：叶子一族和 `decimal_tiny`、`decimal_words` 进 `radix/avx512/`；`geometry.hpp` 的 `divq` 同上；`radix_recip10.hpp` 进 `radix/gen/`。
+- **标量汇编**：`core/x86_64/` 不变；`src/gen/mulhigh_l0.hpp`（生成的内联汇编）进 `core/x86_64/gen/`。
+
+### 4.5 NTT48
+
+- `plan/ntt48/*` → `core/ntt48/`。
+- 内核用到的计划值类型（ntt48_limits、ntt48_plan、ntt48_frame_takes、几个上限常数）从 `plan/ntt48.hpp` 移到 `core/ntt48/plan.hpp`，`plan/ntt48.hpp` 包含它。命名空间暂时不变（`sbn4::plan`），所以机器码和调用处不变。
+- 内核本来就在 `sbn4::ntt48` 里。
+- `engine.hpp`、`emit.hpp` 里的 `cr_tsc`（cpuid/rdtsc 计时）是调试遗留：没有调用就删，有调用就进 `avx512/`。
+
+### 4.6 运行时
+
+- `team.hpp` 的 `_mm_pause`、`team.cpp` 的 monitorx/mwaitx（`[[gnu::target("mwaitx")]]`）进 `team/x86_64/wait.hpp`。可移植部分只调 `wait_region`、`spin_pause`。
+- `cpu.cpp` 进 `cpu/x86_64/`（构建组 baseline 不变）。
+- `basecase.cpp`、`u52.cpp`、`inv_qv.cpp` 里的 `asm("" : "+r"(x))` 改成 `SBN4_OPAQUE(x)`。
+
+### 4.7 plan
+
+- **一次调用的分派**：`api/mul.hpp`（sbn4::mul、sqr 的小尺寸跳表和 S 级尾调用）、`api/mulmid.hpp`、`api/fp.hpp` 的内联函数体，移进 `plan/` 对应头文件，叫 `plan::mul_call`、`plan::sqr_call`、`plan::mulmid_call`、`plan::fp_*_call`。`api/` 只转发。
+  - `plan/div.cpp`、`plan/sqrt.cpp`、`plan/radix_format.cpp`、`plan/fp.cpp` 改调 `plan::*_call`，不再包含 `api/`。
+  - 内联后机器码相同，用 `same_code.py` 确认。
+- **路线查表**：`tuning.hpp` 的 AVX-512 查键（`_mm512_cmplt_epu64_mask`，在每次乘法的一次调用路径上）进 `plan/avx512/route_lookup.hpp`。
+- **ADX**：`fold.cpp` 的 `_subborrow_u64` 改成 `__builtin_subcll`。机器码应当相同，用 `same_code.py` 确认。
+
+### 4.8 生成器和测出来的表
+
+- 测出来的表 → `src/gen/znver5/`：`tuning_default`、`route_mul`、`pq16_envelope`、`pq16_fold`、`pq16_rest`、`ntt48_rule`、`ntt48_team_rule`、`ntt48_loaded_rule`。
+- 生成器按领域进 `tools/core/`、`tools/fp/`、`tools/plan/`、`tools/nt/`，改名 `gen_*.py`。`config/sources.json` 的 generators 列表跟着改。
+- `--check` 不变：产物与生成器一致。
+
+### 4.9 文档、规格、构建表
+
+- `docs/design`、`docs/proofs`、`docs/contracts` 里的路径按一张旧→新对照表替换（`tools/layout_map.json`，每步追加）。
+- `bench/runs/` 下的历史记录不改：它们记的是当时的路径。
+- `spec/entries.json` 的入口名跟着命名空间改（例如 `"sbn4::fp::mul"` 的 S 级入口 → `"sbn4::core::fp::mul"`）。
+- `config/sources.json` 每项加 `isa`，构建按目标过滤。
+- `tests/`、`bench/ops/` 的 include 跟着改。基准驱动重编后代码相同，bh 的记录不受影响。
+
+## 5. 顺序与验证
+
+每一步一个提交，提交前：
+- 编 native 库并跑全部 native 门；
+- 搬过的区域再跑 checked、asan、tsan；
+- `same_code.py` 对比上一步的库。
+
+| 步 | 内容 | 机器码 | 计时 |
+|---|---|---|---|
+| L0 | `check_layout.py`（先只报告）、`same_code.py`、`layout_map.json` | — | — |
+| L1 | nt（4.1，不含 factor） | 预筛搬家相同；约分去重会变 | 去重：约分的那几个常数单核 3·10^7 |
+| L2 | 运行时、字原语、`SBN4_OPAQUE`、ADX 内建（4.6、4.7 后两条） | 应当相同 | 不同的话按受影响的运算计时 |
+| L3 | fp 搬家、改名、gen 目录、tools/fp、S 级命名空间（4.2 除 plan/fp 拆分） | 相同 | — |
+| L4 | plan/fp 拆分、短除数内核进 core/fp | 可能变 | fp 的 inv、div、sqrt、rsqrt 大尺寸（bench/ab/ab.py） |
+| L5 | core 的家族（4.4） | 相同 | — |
+| L6 | NTT48（4.5） | 相同 | — |
+| L7 | plan 的一次调用分派和路线查表（4.7） | 相同 | — |
+| L8 | 生成的表和生成器（4.8） | 相同 | — |
+| L9 | series（4.3） | 变 | pser：3·10^7 单核五个常数、10^9 W16 ζ(3) 和 π，按 0 1 1 0 交替 |
+| L10 | `check_layout.py` 改为失败即停；`sources.json` 的 `isa`；文档路径；entries 名字 | 相同 | — |
+
+**验收：** 机器码相同的步不计时；变了的步按上表计时，不得变慢（超过运行间噪声要查原因）。
+
+## 6. 不做的
+
+- 不写 AVX2 或任何新目标的实现，只把位置和接口留好。
+- 不改算法、调优表的内容和数值结果。
+- 不改 `bench/runs/` 的历史记录，不改 bh 的记录。
+- 不合并到 main，不 push：合并是主人的决定。这个分支从 bsplit 出发，筛法和 binary splitting 还没进 main。
