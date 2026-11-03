@@ -2,7 +2,7 @@
  * Ported from libsbn v3 src/backend/ntt_p48/arith.hpp: namespace, include paths, checks and the frame adapter. */
 /* Imported from labs/cr/cr_arith.hpp; source hash in planning/imports-2026-09-06.json. */
 #pragma once
-#include "plan/ntt48/build_contract.hpp"
+#include "core/ntt48/build_contract.hpp"
 #ifndef SBN4_P48_NS
 #define SBN4_P48_NS p48_np6
 #endif

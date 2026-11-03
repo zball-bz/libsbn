@@ -17,9 +17,9 @@
  *   emitted as ntp = roundup(nwtp + 2, OT) trunks = nl limbs;
  *   cert obits = T·t0, hbits = T·nwt (nwt = 8Zv − nat + 1),
  *   ebits = T + 1 + clog2(nat). */
-#include "plan/ntt48/tables.hpp"
-#include "plan/ntt48/coefficient_bound.hpp"
-#include "plan/ntt48/geometry_policy.hpp"
+#include "core/ntt48/avx512/tables.hpp"
+#include "core/ntt48/coefficient_bound.hpp"
+#include "core/ntt48/geometry_policy.hpp"
 /* product-plane slot bytes of the fused LIN path (NOTES §21 hybrid: packed input planes for the
  * tile's sweeps, 64-bit product planes for the fused gather); default = SLOT (in place) */
 /* Blocked planes (NOTES §12): block j = slots [j·TB, (j+1)·TB) of every

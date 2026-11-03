@@ -16,7 +16,7 @@
 #include "gen/ntt48_rule.hpp"
 #include "gen/ntt48_loaded_rule.hpp"
 #include "gen/ntt48_team_rule.hpp"
-#include "plan/ntt48/instances.hpp"
+#include "core/ntt48/instances.hpp"
 #include <algorithm>
 
 namespace sbn4::plan {

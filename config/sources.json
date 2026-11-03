@@ -309,7 +309,7 @@
    ]
   },
   {
-   "path": "src/plan/ntt48/root_bank.cpp",
+   "path": "src/core/ntt48/root_bank.cpp",
    "language": "cxx",
    "group": "native",
    "layer": "plan",
@@ -318,7 +318,7 @@
    ]
   },
   {
-   "path": "src/plan/ntt48/np4.cpp",
+   "path": "src/core/ntt48/avx512/np4.cpp",
    "language": "cxx",
    "group": "native",
    "layer": "plan",
@@ -333,7 +333,7 @@
    ]
   },
   {
-   "path": "src/plan/ntt48/np5.cpp",
+   "path": "src/core/ntt48/avx512/np5.cpp",
    "language": "cxx",
    "group": "native",
    "layer": "plan",
@@ -348,7 +348,7 @@
    ]
   },
   {
-   "path": "src/plan/ntt48/np6.cpp",
+   "path": "src/core/ntt48/avx512/np6.cpp",
    "language": "cxx",
    "group": "native",
    "layer": "plan",
@@ -363,7 +363,7 @@
    ]
   },
   {
-   "path": "src/plan/ntt48/np7.cpp",
+   "path": "src/core/ntt48/avx512/np7.cpp",
    "language": "cxx",
    "group": "native",
    "layer": "plan",
@@ -378,7 +378,7 @@
    ]
   },
   {
-   "path": "src/plan/ntt48/np8.cpp",
+   "path": "src/core/ntt48/avx512/np8.cpp",
    "language": "cxx",
    "group": "native",
    "layer": "plan",
@@ -393,7 +393,7 @@
    ]
   },
   {
-   "path": "src/plan/ntt48/np9.cpp",
+   "path": "src/core/ntt48/avx512/np9.cpp",
    "language": "cxx",
    "group": "native",
    "layer": "plan",
@@ -408,7 +408,7 @@
    ]
   },
   {
-   "path": "src/plan/ntt48/np10.cpp",
+   "path": "src/core/ntt48/avx512/np10.cpp",
    "language": "cxx",
    "group": "native",
    "layer": "plan",

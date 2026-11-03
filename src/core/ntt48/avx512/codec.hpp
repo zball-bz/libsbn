@@ -16,8 +16,8 @@
  * natural vector (tL + s)/8, lane (tL + s) % 8.
  *
  * Packed planes: 8 canonical residues < 2^48 → 48 bytes (SLOT = 48); blocked layout (cr_geom). */
-#include "plan/ntt48/geom.hpp"
-#include "plan/ntt48/scratch_adapter.hpp"
+#include "core/ntt48/geom.hpp"
+#include "core/ntt48/scratch_adapter.hpp"
 
 namespace sbn4::ntt48::SBN4_P48_NS {
 

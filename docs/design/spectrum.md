@@ -14,7 +14,7 @@ out the details, but you can reference y-cruncher for this." 计划的第 5 步�
 - **v3**：PQ16 有 `forward_spectrum` / `apply_spectrum`（缓存的谱当保留的操作数）、环的缓存谱、低位前缀和尾部窗口
   （`libsbn_v3/src/instances/x86v4ifma/pq16.cpp`），NTT48 有拆开的 Flat 辅助函数和 MAC2；公开接口是一整套请求 / 描述符
   （`sbn3/product.h`：MUL/SQR/TMP/MAC2/LOW/HIGH、谱描述符、代、印章、绑定）。v4 移植时把这些都去掉了
-  （`core/pq16/avx512/pq16.cpp`："no cached spectrum, no prefix or tail mode"；`plan/ntt48/instance.hpp`），v3 的问题之一正是接口太重。
+  （`core/pq16/avx512/pq16.cpp`："no cached spectrum, no prefix or tail mode"；`core/ntt48/avx512/instance.hpp`），v3 的问题之一正是接口太重。
 - **v4 的现状**（2026-10-26 读码）：PQ16 三条路径（`pq16_mul_core` + `pq16_conv_emit`、`ct_multiply`、`vx_multiply`，以及它们的环
   `cyclic_multiply`）都是"b 的正变换 → a 的正变换 → 点乘（吃掉 a、保留 b，融合在逆变换的叶子里）→ 逆变换 → emit"；正变换只依赖
   形状和操作数，线性积和环积用同一个正变换。NTT48 的正变换依赖整个计划（T、np、长度、折进一侧的比例），Flat 每个素数在 cache 里

@@ -19,7 +19,7 @@
  *   convL / convLT<L> (leaf-L SoA rings x^L − w_t per lane t)
  *   lane levels (leaf-L): the 3 in-vector tree levels rooted at node
  *   v' (8M-leaf tower), lane_lv<IS,WI>. */
-#include "plan/ntt48/rows.hpp"
+#include "core/ntt48/avx512/rows.hpp"
 
 namespace sbn4::ntt48::xf {
 

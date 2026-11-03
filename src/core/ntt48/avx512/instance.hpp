@@ -4,9 +4,12 @@
  * Its structure follows v3 src/backend/ntt_p48/instance.hpp (query_impl, initialize_workspace,
  * owned_table_bytes, worker_bytes) and product_recipes.hpp (product_action) and flat_execute.hpp,
  * restricted to linear MUL and SQR without cached spectra, rings or windows. */
-#include "plan/ntt48.hpp"
-#include "plan/ntt48/engine.hpp"
-#include "plan/ntt48/flat.hpp"
+#include "core/ntt48/plan.hpp"
+#include "common/frame.hpp"
+#include "core/word.hpp"
+#include "team/team.hpp"
+#include "core/ntt48/avx512/engine.hpp"
+#include "core/ntt48/avx512/flat.hpp"
 #include <algorithm>
 #include <cstring>
 #include <new>

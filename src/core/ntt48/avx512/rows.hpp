@@ -22,8 +22,8 @@
  * unnormalized walk + one scale pass (FAST=1; transposed: scale first).
  *
  * Lazy ranges: inputs/outputs in [0, 4p); b52 accepts any a < 2^52. */
-#include "plan/ntt48/codec.hpp"
-#include "plan/ntt48/tables.hpp"
+#include "core/ntt48/avx512/codec.hpp"
+#include "core/ntt48/avx512/tables.hpp"
 
 namespace sbn4::ntt48::xf {
 

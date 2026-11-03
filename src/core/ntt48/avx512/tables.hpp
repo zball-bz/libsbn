@@ -33,9 +33,9 @@
  *     ez[8k − 1 − c] = M52 − rec(winv[2c]),  k in {1, 2, 4, 8}, c < k.
  * The level roots come from the constexpr z_32 of arith.hpp; tables are built
  * eight entries at a time with the exact rec derivation (vrec_of). */
-#include "plan/ntt48/arith.hpp"
-#include "plan/ntt48/scratch_adapter.hpp"
-#include "plan/ntt48/root_bank.hpp"
+#include "core/ntt48/avx512/arith.hpp"
+#include "core/ntt48/scratch_adapter.hpp"
+#include "core/ntt48/root_bank.hpp"
 #include <stdio.h>
 
 namespace sbn4::ntt48::SBN4_P48_NS {

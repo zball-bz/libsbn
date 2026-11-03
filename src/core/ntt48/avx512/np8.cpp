@@ -2,4 +2,4 @@
 // The NTT48 instance with 8 primes.
 #define CR_NP 8
 #define SBN4_P48_NS p48_np8
-#include "plan/ntt48/instance.hpp"
+#include "core/ntt48/avx512/instance.hpp"

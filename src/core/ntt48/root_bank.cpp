@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: LGPL-3.0-or-later
  * Ported from libsbn v3 src/backend/ntt_p48/root_bank.cpp: namespace, include paths, checks and the frame adapter. */
-#include "plan/ntt48/root_bank.hpp"
+#include "core/ntt48/root_bank.hpp"
 namespace sbn4::ntt48::root_bank {
 namespace {
 using Wide=__uint128_t;

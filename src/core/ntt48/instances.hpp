@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The per-prime-count NTT48 instances (np4.cpp .. np10.cpp), for the dispatcher.
 #pragma once
-#include "plan/ntt48.hpp"
+#include "core/ntt48/plan.hpp"
+#include "common/frame.hpp"
+#include "core/word.hpp"
+#include "team/team.hpp"
 
 #define SBN4_NTT48_DECLARE(N)                                                                    \
     namespace sbn4::ntt48::p48_np##N {                                                           \

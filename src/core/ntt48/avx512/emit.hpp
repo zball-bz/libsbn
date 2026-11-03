@@ -13,8 +13,8 @@
  * serves the non-fused arms and M2 > 8192; the LIN default emits inside cr_fuse.hpp with the same
  * digits + Pack8. NP = 4 keeps its hand-written compose (emit_digits), bit-identical to the
  * general emit_digits_gen (gated in cr_test.cpp). */
-#include "plan/ntt48/codec.hpp"
-#include "plan/ntt48/scratch_adapter.hpp"
+#include "core/ntt48/avx512/codec.hpp"
+#include "core/ntt48/scratch_adapter.hpp"
 
 
 #ifdef SBN4_NTT48_TEAM_TRACE

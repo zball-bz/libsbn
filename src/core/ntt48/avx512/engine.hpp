@@ -22,9 +22,9 @@
  * Every pass is a team task body (sbn_for_fn shape); the drivers run
  * them through sbn_parallel_for / sbn_run_tasks (width wio; wio <= 1 or
  * a NULL team runs inline). Phase times are recorded in Prof. */
-#include "plan/ntt48/emit.hpp"
-#include "plan/ntt48/col.hpp"
-#include "plan/ntt48/scratch_adapter.hpp"
+#include "core/ntt48/avx512/emit.hpp"
+#include "core/ntt48/avx512/col.hpp"
+#include "core/ntt48/scratch_adapter.hpp"
 #include <time.h>
 #include <sched.h>
 #include <atomic>
@@ -687,8 +687,8 @@ void block_fn(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
 }
 
 } // namespace sbn4::ntt48::SBN4_P48_NS
-#include "plan/ntt48/tile.hpp"
-#include "plan/ntt48/fuse.hpp"
+#include "core/ntt48/avx512/tile.hpp"
+#include "core/ntt48/avx512/fuse.hpp"
 namespace sbn4::ntt48::SBN4_P48_NS {
 
 /* ---- inverse / transposed-forward row pass: item = (q, IROW_G-row group) ---
