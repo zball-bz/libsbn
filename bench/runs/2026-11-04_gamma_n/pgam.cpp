@@ -64,6 +64,13 @@ int main(int argc, char **argv) {
     if (!constant_query(constant_id::gamma, leps, lim, sw, p).ok()) { std::printf("refused\n"); return 1; }
     const double qt = now() - q0;
     uint8_t *room = room_of(p.frame_bytes);
+    if (getenv("THPCHECK")) {   // the frame's huge pages after the prefault
+        FILE *f = std::fopen("/proc/self/smaps_rollup", "r");
+        char line[256];
+        while (f && std::fgets(line, sizeof line, f))
+            if (!std::strncmp(line, "AnonHugePages:", 14)) std::printf("frame %.1f MiB, %s", double(p.frame_bytes) / 1048576.0, line);
+        if (f) std::fclose(f);
+    }
     double th = 0, tser[2] = {0, 0};
     if (getenv("PARTS")) {   // the harmonic sums, C's series and ln n's series alone, each on the whole team
         {

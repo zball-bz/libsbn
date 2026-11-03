@@ -1,0 +1,46 @@
+{
+ "gamma-v4-1104b-w1": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "gamma-v4-1104b-w1",
+    "spent_s": 105.7,
+    "t": 1793724669.0220752
+   }
+  ],
+  "total_s": 120.0
+ },
+ "gamma-v4-1104b-w16": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "gamma-v4-1104b-w16",
+    "spent_s": 118.63,
+    "t": 1793724775.1129327
+   }
+  ],
+  "total_s": 120.0
+ },
+ "gamma-v4-1104c-w1": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "gamma-v4-1104c-w1",
+    "spent_s": 92.38,
+    "t": 1793726239.6983185
+   }
+  ],
+  "total_s": 120.0
+ },
+ "gamma-v4-1104c-w16": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "gamma-v4-1104c-w16",
+    "spent_s": 117.14,
+    "t": 1793726332.4694524
+   }
+  ],
+  "total_s": 120.0
+ }
+}
