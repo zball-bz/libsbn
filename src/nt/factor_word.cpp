@@ -13,90 +13,156 @@
 namespace sbn4::nt {
 namespace {
 
-// ---- tables (computed at compile time) ----
+// ---- trial division: tables at compile time for the odd primes below td_max, a plan takes the first td_primes ----
 
-constexpr unsigned td_bound = 1021;   // trial division to here: every later factor is above 1031
-
-struct td_prime {
-    u128 inv;            // p^-1 mod 2^128
-    u128 lim;            // floor((2^128 - 1) / p): p | x exactly when x p^-1 mod 2^128 <= lim
-    uint64_t lim64;      // floor((2^64 - 1) / p)
-};
+constexpr unsigned td_max = 16384;
 constexpr unsigned td_count = [] {
     unsigned c = 0;
-    for (unsigned p = 3; p <= td_bound; p += 2) {
+    for (unsigned p = 3; p < td_max; p += 2) {
         bool q = true;
         for (unsigned d = 3; d * d <= p; d += 2) q = q && p % d;
         c += q;
     }
     return c;
 }();
-constexpr auto td_table = [] {
-    std::array<td_prime, td_count> t{};
-    unsigned c = 0;
-    for (unsigned p = 3; p <= td_bound; p += 2) {
-        bool q = true;
-        for (unsigned d = 3; d * d <= p; d += 2) q = q && p % d;
-        if (!q) continue;
-        u128 x = p;   // Newton: x <- x (2 - p x), 3 bits to 192
-        for (int i = 0; i < 6; ++i) x *= 2 - u128(p) * x;
-        t[c++] = {x, ~u128(0) / p, ~uint64_t(0) / p};
-    }
-    return t;
-}();
+constexpr unsigned td_g16 = (td_count + 15) / 16, td_lanes = 16 * td_g16;
+constexpr unsigned td_chunks = 7;   // 16-bit chunks of x < 2^112
+// K chunks (K >= 2): d_0 + sum_{j >= 1} d_j w_j < 2^16 (1 + (K - 1) p) stays below 2^32 for p <= (2^16 - 1) / (K - 1)
+// (nt/avx512/trial.hpp); a word below 2^32 enters as itself, any p
+constexpr unsigned td_pmax(unsigned K) { return K <= 1 ? ~0u : 0xffffu / (K - 1); }
+constexpr bool td_is_prime(unsigned p) {
+    for (unsigned d = 3; d * d <= p; d += 2)
+        if (p % d == 0) return false;
+    return p > 2;
+}
+// the odd primes ascending and the prime after the last (cutoffs: every factor left after the first k primes is at
+// least td_p[k])
 constexpr auto td_p = [] {
-    std::array<uint16_t, td_count> t{};
+    std::array<uint16_t, td_count + 1> t{};
     unsigned c = 0;
-    for (unsigned p = 3; p <= td_bound; p += 2) {
-        bool q = true;
-        for (unsigned d = 3; d * d <= p; d += 2) q = q && p % d;
-        if (q) t[c++] = uint16_t(p);
-    }
+    for (unsigned p = 3; c <= td_count; p += 2)
+        if (td_is_prime(p)) t[c++] = uint16_t(p);
     return t;
 }();
-
-// the 64-bit trial division in groups of 8 primes (nt/backend.hpp trial_mask8): lanes past the last prime hold
-// inv = 1, lim = 0 (x <= 0 never holds for x >= 1)
-constexpr unsigned td_groups = (td_count + 7) / 8;
-struct td64_tables {
-    alignas(64) uint64_t inv[td_groups][8];
-    alignas(64) uint64_t lim[td_groups][8];
-    uint64_t first_sq[td_groups];   // the square of each group's smallest prime
+// per lane (16 primes a group): p^-1 mod 2^32, floor((2^32 - 1) / p), 2^(16 j) mod p for chunks j = 1 .. 6; lanes
+// past the last prime hold inv = 1, lim = 0, w = 0 (s inv <= 0 never holds for s >= 1) (nt/avx512/trial.hpp)
+struct td_tables {
+    alignas(64) uint32_t inv[td_lanes];
+    alignas(64) uint32_t lim[td_lanes];
+    alignas(64) uint16_t w[td_chunks - 1][td_lanes];
 };
-constexpr td64_tables td64 = [] {
-    td64_tables t{};
-    for (unsigned g = 0; g < td_groups; ++g) {
-        for (unsigned l = 0; l < 8; ++l) {
-            const unsigned i = 8 * g + l;
-            t.inv[g][l] = i < td_count ? uint64_t(td_table[i].inv) : 1;
-            t.lim[g][l] = i < td_count ? td_table[i].lim64 : 0;
+constexpr td_tables td = [] {
+    td_tables t{};
+    for (unsigned i = 0; i < td_lanes; ++i) {
+        if (i >= td_count) {
+            t.inv[i] = 1, t.lim[i] = 0;
+            continue;
         }
-        t.first_sq[g] = uint64_t(td_p[8 * g]) * td_p[8 * g];
+        const uint32_t p = td_p[i];
+        uint32_t x = p;   // Newton: x <- x (2 - p x), 3 bits to 48
+        for (int k = 0; k < 4; ++k) x *= 2 - p * x;
+        t.inv[i] = x, t.lim[i] = ~uint32_t(0) / p;
+        uint32_t w = 1;
+        for (unsigned j = 1; j < td_chunks; ++j) w = uint32_t(uint64_t(w) * 65536 % p), t.w[j - 1][i] = uint16_t(w);
     }
     return t;
 }();
 
-// the odd primes to td_bound out of x < 2^64 into F; returns the cofactor
-template <class Add>
-uint64_t trial64(uint64_t x, Add add) noexcept {
-    for (unsigned g = 0; g < td_groups && x > 1; ++g) {
-        if (td64.first_sq[g] > x) break;
+// the first group in [g0, g1) with a prime dividing x (chunks d, K of them; K = 1: d[0] = x < 2^32), its lanes in m
+template <unsigned K>
+[[gnu::always_inline]] inline unsigned trial_scan(const uint32_t *d, unsigned g0, unsigned g1, uint32_t &m) noexcept {
 #if SBN4_NT_TRIAL_KERNEL
-        uint8_t m = kernel::trial_mask8(x, td64.inv[g], td64.lim[g]);
+    const kernel::trial_tables t{td.inv, td.lim, &td.w[0][0], td_lanes};
+    return kernel::trial_scan16<K>(d, g0, g1, t, &m);
 #else
-        uint8_t m = 0;
-        for (unsigned l = 0; l < 8; ++l) m |= uint8_t(x * td64.inv[g][l] <= td64.lim[g][l]) << l;
-#endif
-        while (m) {
-            const unsigned l = unsigned(__builtin_ctz(m));
-            m &= uint8_t(m - 1);
-            const uint64_t inv = td64.inv[g][l], lim = td64.lim[g][l];
-            unsigned e = 0;
-            for (uint64_t q; (q = x * inv) <= lim;) x = q, ++e;
-            add(td_p[8 * g + l], e);
+    for (unsigned g = g0; g < g1; ++g) {
+        uint32_t a = 0;
+        for (unsigned l = 0; l < 16; ++l) {
+            const unsigned i = 16 * g + l;
+            uint32_t sum = d[0];
+            for (unsigned j = 1; j < K; ++j) sum += d[j] * td.w[j - 1][i];
+            a |= uint32_t(sum * td.inv[i] <= td.lim[i]) << l;
         }
+        if (a) return m = a, g;
+    }
+    return g1;
+#endif
+}
+
+// the groups [g, g1) whose smallest prime p0 has p0^2 <= x (binary search: the first one past them)
+template <class X>
+unsigned trial_stop(X x, unsigned g, unsigned g1) noexcept {
+    while (g < g1) {
+        const unsigned mid = (g + g1) / 2;
+        if (X(uint64_t(td_p[16 * mid]) * td_p[16 * mid]) > x) g1 = mid;
+        else g = mid + 1;
+    }
+    return g1;
+}
+
+// the primes a word of K chunks can take (the chunk sum below 2^32)
+template <unsigned K>
+constexpr unsigned td_cap = [] {
+    unsigned c = 0;
+    while (c < td_count && td_p[c] <= td_pmax(K)) ++c;
+    return c;
+}();
+// the primes trial division takes for x
+template <class X>
+unsigned trial_count(X x, unsigned count) noexcept {
+    if (x >> 32 == 0) return count;
+    const unsigned K = (top_bit(u128(x)) + 16) / 16;
+    const unsigned cap = K <= 5 ? td_cap<5> : K == 6 ? td_cap<6> : td_cap<7>;
+    return count < cap ? count : cap;
+}
+
+// the odd primes of index start .. count - 1 out of x (odd, < 2^104; X: uint64_t when x < 2^64, else u128), its
+// chunks d (K): a prime after the ones divided out divides the cofactor exactly when it divides x, so the chunks stay
+// and only the end of the scan follows the cofactor; returns the cofactor
+template <unsigned K, class X, class Add>
+X trial_k(X x, const uint32_t *d, unsigned start, unsigned count, Add add) noexcept {
+    if constexpr (K >= 2)   // the primes this chunk count can take (trial_count: the caller's cutoff follows it)
+        if (count > td_cap<K>) count = td_cap<K>;
+    unsigned g = start / 16, g1 = trial_stop(x, g, (count + 15) / 16);
+    while (g < g1) {
+        uint32_t m = 0;
+        const unsigned hit = trial_scan<K>(d, g, g1, m);
+        if (hit >= g1) break;
+        if (16 * hit < start) m &= ~uint32_t(0) << (start - 16 * hit);             // done before start
+        if (16 * (hit + 1) > count) m &= (uint32_t(1) << (count - 16 * hit)) - 1;   // past the plan's last prime
+        while (m) {   // divide out exactly: p^-1 mod 2^64 by one Newton step from the table's 2^32 inverse
+            const unsigned i = 16 * hit + unsigned(__builtin_ctz(m));
+            m &= m - 1;
+            const uint32_t p = td_p[i];
+            unsigned e = 0;
+            if constexpr (sizeof(X) == 8) {
+                const uint64_t inv = uint64_t(td.inv[i]) * (2 - uint64_t(p) * td.inv[i]);
+                for (uint64_t q; divides(x, p, inv, q);) x = q, ++e;
+            } else {
+                while (x % p == 0) x /= p, ++e;
+            }
+            add(p, e);
+        }
+        if (x == 1) break;
+        g = hit + 1, g1 = trial_stop(x, g, g1);
     }
     return x;
+}
+
+template <class X, class Add>
+X trial(X x, unsigned start, unsigned count, Add add) noexcept {
+    uint32_t d[td_chunks] = {};
+    if (x >> 32 == 0) return trial_k<1>(x, (d[0] = uint32_t(x), d), start, count, add);
+    const unsigned K = (top_bit(u128(x)) + 16) / 16;
+    for (unsigned j = 0; j < K; ++j) d[j] = uint32_t(x >> (16 * j)) & 0xffff;
+    switch (K) {
+    case 2: return trial_k<2>(x, d, start, count, add);
+    case 3: return trial_k<3>(x, d, start, count, add);
+    case 4: return trial_k<4>(x, d, start, count, add);
+    case 5: return trial_k<5>(x, d, start, count, add);
+    case 6: return trial_k<6>(x, d, start, count, add);
+    default: return trial_k<7>(x, d, start, count, add);
+    }
 }
 
 // ECM plans (nt/factor_tune.hpp): the defaults by n's bit length (measured, bench/runs/2026-11-03_factor), B2 = 25 B1
@@ -117,6 +183,9 @@ constexpr factor_plans defaults_plans = [] {
     // at 56-72)
     p.ramp_step_small = 64;
     p.first_likely = false;
+    // trial division to 16381 (trial_bounds2.txt, against the primes to 1021: random n 0.39 at 32 bits, 0.56 at 40,
+    // 0.67 at 48, 0.83 at 64, 0.89 at 72, 0.96-0.99 above; balanced semiprimes 1.03-1.04 at 32-40 bits, 1.00 above)
+    p.td_primes = 1899;
     for (unsigned c = 0; c < sizeof bits; ++c) p.bits[c] = bits[c], p.ecm[c] = {b1[c], 25u * b1[c]};
     return p;
 }();
@@ -378,23 +447,23 @@ struct factors {
     }
 };
 
-// n > 1 odd without a factor up to td_bound, to the power e
-void split(u128 n, unsigned e, factors &out, bool first, const factor_plans &P) noexcept {
+// n > 1 odd without a factor in the plan's trial division (below cutoff then prime), to the power e
+void split(u128 n, unsigned e, factors &out, bool first, const factor_plans &P, u128 cutoff) noexcept {
     proof how;
-    if (n < u128(1031) * 1031 || is_prime_word(n, &how, !first || P.first_likely)) {
-        out.add(n, e, n < u128(1031) * 1031 ? proof::proven : how);
+    if (n < cutoff || is_prime_word(n, &how, !first || P.first_likely)) {
+        out.add(n, e, n < cutoff ? proof::proven : how);
         return;
     }
     u128 m;
     unsigned k;
-    if (perfect_power(n, m, k)) return split(m, e * k, out, false, P);
+    if (perfect_power(n, m, k)) return split(m, e * k, out, false, P, cutoff);
     const u128 d = find_factor(n, P);
     if (!d) {
         out.add(n, e, proof::composite_unfactored);
         return;
     }
-    split(d, e, out, false, P);
-    split(n / d, e, out, false, P);
+    split(d, e, out, false, P, cutoff);
+    split(n / d, e, out, false, P, cutoff);
 }
 
 }  // namespace
@@ -412,30 +481,13 @@ unsigned factor_word_with(u128 n, word_factor *out, const factor_plans &P) noexc
     factors F;
     if (const unsigned z = ctz128(n)) F.add(2, z, proof::proven), n >>= z;
     auto add_small = [&](unsigned p, unsigned e) { F.add(p, e, proof::proven); };
-    if (n >> 64 == 0) {
-        n = trial64(uint64_t(n), add_small);
-    } else {
-        for (unsigned i = 0; i < td_count; ++i) {
-            const td_prime &t = td_table[i];
-            unsigned e = 0;
-            for (u128 q; (q = n * t.inv) <= t.lim;) n = q, ++e;
-            if (e) F.add(td_p[i], e, proof::proven);
-            if (n >> 64 == 0) {   // continue in 64-bit words
-                uint64_t x = uint64_t(n);
-                for (++i; i < td_count && x > 1; ++i) {
-                    const uint64_t p = td_p[i];
-                    if (p * p > x) break;
-                    const uint64_t inv = uint64_t(td_table[i].inv), lim = td_table[i].lim64;
-                    unsigned e2 = 0;
-                    for (uint64_t q; (q = x * inv) <= lim;) x = q, ++e2;
-                    if (e2) F.add(p, e2, proof::proven);
-                }
-                n = x;
-                break;
-            }
-        }
-    }
-    if (n > 1) split(n, 1, F, true, P);
+    const unsigned count = td_count < P.td_primes ? td_count : P.td_primes < 171 ? 171 : P.td_primes;
+    // the primes actually taken (words of 6 and 7 chunks stop earlier, td_pmax); a part below the next one's square
+    // without a factor among them is prime
+    const unsigned taken = trial_count(n, count);
+    n = n >> 64 ? trial(n, 0, taken, add_small) : u128(trial(uint64_t(n), 0, taken, add_small));
+    const u128 cutoff = u128(td_p[taken]) * td_p[taken];
+    if (n > 1) split(n, 1, F, true, P, cutoff);
     // ascending by prime (insertion sort; at most 22 distinct)
     for (unsigned i = 1; i < F.k; ++i)
         for (unsigned j = i; j > 0 && F.f[j - 1].p > F.f[j].p; --j) {

@@ -27,6 +27,9 @@ struct factor_plans {
                                                // parts of at least ramp_min bits, ramp_step_small below (0: none)
     bool first_likely;                         // the first primality test after trial division in the order for
                                                // likely primes (nt::is_prime's likely_prime)
+    uint16_t td_primes;                        // trial division by the first td_primes odd primes (171 .. 1899:
+                                               // the primes to 1021 .. 16381; words of 6 and 7 chunks stop at
+                                               // 13107 and 10922)
     uint8_t classes;                  // ECM classes in use
     uint8_t bits[ecm_class_max];      // class c for parts of up to bits[c] bits (the last class takes the rest)
     ecm_plan ecm[ecm_class_max];

@@ -7,7 +7,9 @@
 // (squares, cubes, fifth and seventh powers of primes above 1031, p^2 q); products of three and four primes of
 // similar size; smooth numbers times a large prime; Chernick Carmichael numbers; 2^k; random primes; n = 0 and
 // n >= 2^104; factor_words = factor_word on arrays; PRAC = the ladder for every prime of the chain table on every
-// ring kind; the switches (the ladder, 1 .. 4 vectors, rho or ECM only, no ramp or a slow one) factor correctly.
+// ring kind; the switches (the ladder, 1 .. 4 vectors, rho or ECM only, no ramp or a slow one) factor correctly;
+// trial division with every odd prime below 16384 in every lane and every chunk count, at the default and the largest
+// bound.
 #include "nt/ecm_lanes.hpp"
 #include "nt/factor.hpp"
 #include "nt/factor_tune.hpp"
@@ -234,6 +236,29 @@ int main() {
         if (variant == 5) p.rho_bits = 52;
         plans = &p;
         for (unsigned b = 24; b <= 104; b += 8) ok = ok && check(rnd_prime(g, b / 2) * rnd_prime(g, b - b / 2));
+        plans = nullptr;
+    }
+    CHECK(ok);
+    // trial division: every odd prime below 16384 (each lane of each group of 16), alone and to powers, times a large
+    // prime, so that every chunk count (words of 1 .. 7 16-bit chunks, 20 .. 104 bits) meets every lane; plans with
+    // the default bound and the largest
+    ok = true;
+    for (unsigned variant = 0; variant < 2; ++variant) {
+        factor_plans p = factor_defaults();
+        p.td_primes = variant ? 1899 : 171;
+        plans = &p;
+        unsigned b = 20;
+        for (u128 q = 3; q < 16384; q += 2) {
+            bool prime = true;
+            for (u128 d = 3; d * d <= q; d += 2) prime = prime && q % d;
+            if (!prime) continue;
+            u128 x = q;
+            if (g.below(3) == 0) x *= q;
+            const unsigned lb = 64 - unsigned(__builtin_clzll(uint64_t(x)));
+            b = b >= 104 ? 20 : b + 3;
+            if (b > lb + 2) x *= rnd_prime(g, b - lb);
+            ok = ok && check(x);
+        }
         plans = nullptr;
     }
     CHECK(ok);

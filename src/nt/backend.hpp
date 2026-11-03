@@ -9,7 +9,8 @@
 //   ring8<D, Lazy> (optional; SBN4_NT_RING8_KERNEL says whether there is one): the 8-lane Montgomery ring of
 //     nt/lanes.hpp (the contract there; without a kernel nt::ring8 is the portable reference);
 //   trial_mask8(x, inv, lim) (optional, SBN4_NT_TRIAL_KERNEL): bit l set when prime l of a group of 8 divides x
-//     (inv[l] = p^-1 mod 2^64, lim[l] = floor((2^64 - 1) / p), 64-byte aligned; x inv <= lim exactly when p | x).
+//     (inv[l] = p^-1 mod 2^64, lim[l] = floor((2^64 - 1) / p), 64-byte aligned; x inv <= lim exactly when p | x);
+//     trial_mask8_52 the same for x < 2^52 modulo 2^52 (IFMA), trial_mask16 for x < 2^32, 16 primes modulo 2^32.
 #pragma once
 #if defined(__AVX512F__) && defined(__AVX512BW__) && defined(__AVX512VBMI2__) && defined(__AVX512VPOPCNTDQ__)
 #include "nt/avx512/sieve.hpp"
@@ -22,7 +23,7 @@
 #else
 #define SBN4_NT_RING8_KERNEL 0
 #endif
-#if defined(__AVX512F__) && defined(__AVX512DQ__)
+#if defined(__AVX512F__) && defined(__AVX512DQ__) && defined(__AVX512IFMA__)
 #include "nt/avx512/trial.hpp"
 #define SBN4_NT_TRIAL_KERNEL 1
 #else
