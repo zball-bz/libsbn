@@ -20,6 +20,30 @@ struct lane_moduli {
     uint64_t one[D][8];   // R mod n: 1 in Montgomery form
 };
 
+// R mod n for odd n < R = 2^(52 D): the quotient's double estimate (within 5 of floor(R / n) for n >= 2^50: two
+// roundings of 2^-53 on a quotient below 2^54), the remainder from it corrected by whole n; small n (dummy lanes) by
+// division
+template <unsigned D>
+inline u128 r_mod(u128 n) noexcept {
+    if (n == 1) return 0;
+    if (D == 1 || n >> 50 == 0) {
+        if (D == 1) {
+            const uint64_t m = uint64_t(n), q = uint64_t(0x1p52 / double(m));
+            int64_t r = int64_t((uint64_t(1) << 52) - q * m);
+            while (r < 0) r += int64_t(m);
+            while (r >= int64_t(m)) r -= int64_t(m);
+            return u128(r);
+        }
+        return (u128(1) << 104) % n;
+    }
+    using i128 = __int128;
+    const uint64_t q = uint64_t(0x1p104 / double(n));
+    i128 r = i128(u128(1) << 104) - i128(u128(q) * n);
+    while (r < 0) r += i128(n);
+    while (r >= i128(n)) r -= i128(n);
+    return u128(r);
+}
+
 // n[0 .. 8) odd, below 2^(52 D) (Lazy: 2^(52 D - 2)); false (and nothing set) otherwise
 template <unsigned D, bool Lazy>
 bool lane_setup(const u128 *n, lane_moduli<D> &c) noexcept {
@@ -28,13 +52,32 @@ bool lane_setup(const u128 *n, lane_moduli<D> &c) noexcept {
         if (!(n[l] & 1) || (n[l] >> bits)) return false;
     for (unsigned l = 0; l < 8; ++l) {
         const u128 m = n[l], twice = Lazy ? 2 * m : m;
-        const u128 one = D == 1 ? u128((uint64_t(1) << 52) % uint64_t(m)) : (u128(1) << 104) % m;
+        const u128 one = r_mod<D>(m);
         for (unsigned j = 0; j < D; ++j) {
             c.n[j][l] = uint64_t(m >> (52 * j)) & digit_mask;
             c.N[j][l] = uint64_t(twice >> (52 * j)) & digit_mask;
             c.one[j][l] = uint64_t(one >> (52 * j)) & digit_mask;
         }
         c.ninv[l] = (uint64_t(0) - binvert(uint64_t(m))) & digit_mask;
+    }
+    return true;
+}
+
+// every lane modulo the same odd n below 2^(52 D) (Lazy: 2^(52 D - 2)): one lane's constants, copied
+template <unsigned D, bool Lazy>
+bool lane_setup_same(u128 n, lane_moduli<D> &c) noexcept {
+    constexpr unsigned bits = 52 * D - (Lazy ? 2 : 0);
+    if (!(n & 1) || (n >> bits)) return false;
+    const u128 twice = Lazy ? 2 * n : n;
+    const u128 one = r_mod<D>(n);
+    const uint64_t ninv = (uint64_t(0) - binvert(uint64_t(n))) & digit_mask;
+    for (unsigned l = 0; l < 8; ++l) {
+        for (unsigned j = 0; j < D; ++j) {
+            c.n[j][l] = uint64_t(n >> (52 * j)) & digit_mask;
+            c.N[j][l] = uint64_t(twice >> (52 * j)) & digit_mask;
+            c.one[j][l] = uint64_t(one >> (52 * j)) & digit_mask;
+        }
+        c.ninv[l] = ninv;
     }
     return true;
 }

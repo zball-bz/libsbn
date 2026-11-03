@@ -6,7 +6,8 @@
 // m_i, carries and subtractions), so both give the same digits, and the gate (tests/gate/lanes_gate.cpp) compares
 // them bit for bit.
 //
-// The contract (both): construct from lane_moduli<D> (lane_setup); value (D digits per lane); load / store
+// The contract (both): construct from lane_moduli<D> (lane_setup; r_squared false skips R^2 mod n, and to() with
+// it); value (D digits per lane); load / store
 // (p[j * 8 + l]), zero; mul, sqr, add, sub (inputs in [0, N): canonical for strict rings, below 2 n for lazy ones);
 // canonical (into [0, n)); select(m, a, b) (a where bit l of m is set); is_zero, equal (masks, bit l for lane l);
 // to (x R mod n for any digits x < R), from (canonical x / R mod n); one (1 in Montgomery form), r2 (R^2 mod n).
@@ -32,10 +33,11 @@ struct ring8 {
     lane_moduli<D> c;
     value one, r2;
 
-    explicit ring8(const lane_moduli<D> &m) noexcept : c(m) {
+    ring8() = default;
+    explicit ring8(const lane_moduli<D> &m, bool r_squared = true) noexcept : c(m) {
         for (unsigned j = 0; j < D; ++j)
             for (unsigned l = 0; l < 8; ++l) one.d[j][l] = m.one[j][l];
-        r2 = ring_r_squared(*this);
+        r2 = r_squared ? ring_r_squared(*this) : zero();
     }
 
     static value load(const uint64_t *p) noexcept {

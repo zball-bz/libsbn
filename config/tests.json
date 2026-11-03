@@ -558,6 +558,14 @@
    ]
   },
   {
+   "name": "prime_word_gate",
+   "sources": [
+    {
+     "path": "tests/gate/prime_word_gate.cpp"
+    }
+   ]
+  },
+  {
    "name": "polysieve_gate",
    "sources": [
     {

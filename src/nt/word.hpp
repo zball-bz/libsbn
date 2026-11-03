@@ -112,6 +112,17 @@ constexpr bool strong_probable_prime(const mont64 &M, const uint64_t (&a)[K], ui
     return all;
 }
 
+// The bases of is_prime's set after 2 for odd n >= 2047 (n - 1 = d 2^s), interleaved
+constexpr bool sprp_rest(const mont64 &M, uint64_t d, unsigned s) noexcept {
+    const uint64_t n = M.n;
+    if (n < 1373653) return strong_probable_prime<1>(M, {3}, d, s);
+    if (n < 25326001) return strong_probable_prime<2>(M, {3, 5}, d, s);
+    if (n < 4759123141ull) return strong_probable_prime<2>(M, {7, 61}, d, s);
+    if (n < 2152302898747ull) return strong_probable_prime<4>(M, {3, 5, 7, 11}, d, s);
+    if (n < 3474749660383ull) return strong_probable_prime<5>(M, {3, 5, 7, 11, 13}, d, s);
+    return strong_probable_prime<6>(M, {325, 9375, 28178, 450775, 9780504, 1795265022}, d, s);
+}
+
 // n prime: trial division by the primes to 37, then Miller-Rabin to a base set that is deterministic below a bound
 // (docs/design/factor.md 4): the first t primes below psi_t, the least strong pseudoprime to all of them (OEIS A014233:
 // psi_1 = 2047, psi_2 = 1373653, psi_3 = 25326001, psi_5 = 2152302898747, psi_6 = 3474749660383); 2, 7, 61 below
@@ -142,12 +153,42 @@ constexpr bool is_prime(uint64_t n, bool likely_prime = false) noexcept {
         return strong_probable_prime<7>(M, {2, 325, 9375, 28178, 450775, 9780504, 1795265022}, d, s);
     }
     if (!strong_probable_prime<1>(M, {2}, d, s)) return false;
-    if (n < 1373653) return strong_probable_prime<1>(M, {3}, d, s);
-    if (n < 25326001) return strong_probable_prime<2>(M, {3, 5}, d, s);
-    if (n < 4759123141ull) return strong_probable_prime<2>(M, {7, 61}, d, s);
-    if (n < 2152302898747ull) return strong_probable_prime<4>(M, {3, 5, 7, 11}, d, s);
-    if (n < 3474749660383ull) return strong_probable_prime<5>(M, {3, 5, 7, 11, 13}, d, s);
-    return strong_probable_prime<6>(M, {325, 9375, 28178, 450775, 9780504, 1795265022}, d, s);
+    return sprp_rest(M, d, s);
+}
+
+// The Jacobi symbol (a / n) for odd n (binary algorithm: (2 / n) = -1 for n = 3, 5 mod 8, reciprocity flips the sign
+// when both are 3 mod 4).
+constexpr int jacobi(uint64_t a, uint64_t n) noexcept {
+    int t = 1;
+    a %= n;
+    while (a) {
+        const unsigned z = unsigned(__builtin_ctzll(a));
+        a >>= z;
+        if ((z & 1) && ((n & 7) == 3 || (n & 7) == 5)) t = -t;
+        if ((a & 3) == 3 && (n & 3) == 3) t = -t;
+        const uint64_t r = n % a;
+        n = a, a = r;
+    }
+    return n == 1 ? t : 0;
+}
+// (a / n) for odd n < 2^128 and a < 2^64: a's twos by (2 / n), then reciprocity to (n mod a' / a')
+constexpr int jacobi(uint64_t a, u128 n) noexcept {
+    if (n >> 64 == 0) return jacobi(a, uint64_t(n));
+    if (!a) return 0;
+    int t = 1;
+    const unsigned z = unsigned(__builtin_ctzll(a));
+    a >>= z;
+    if ((z & 1) && ((n & 7) == 3 || (n & 7) == 5)) t = -t;
+    if ((a & 3) == 3 && (n & 3) == 3) t = -t;
+    return a == 1 ? t : t * jacobi(uint64_t(n % a), a);
+}
+
+// floor(sqrt(n)) for n < 2^104 (the double's root is within one of it)
+inline uint64_t isqrt(u128 n) noexcept {
+    uint64_t r = uint64_t(__builtin_sqrt(double(n)));
+    while (r && u128(r) * r > n) --r;
+    while (u128(r + 1) * (r + 1) <= n) ++r;
+    return r;
 }
 
 // a^-1 mod m for gcd(a, m) = 1, m < 2^63 (extended Euclid); 0 when a is not invertible.

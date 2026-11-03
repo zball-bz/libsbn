@@ -31,14 +31,16 @@ struct ring8 {
     __m512i n[D], N[D], ninv;
     value one, r2;
 
-    explicit ring8(const lane_moduli<D> &c) noexcept {
+    ring8() = default;
+    // r_squared false: no R^2 mod n (to() unusable; small multiples of one by small_multiple instead)
+    explicit ring8(const lane_moduli<D> &c, bool r_squared = true) noexcept {
         for (unsigned j = 0; j < D; ++j) {
             n[j] = _mm512_loadu_si512(c.n[j]);
             N[j] = _mm512_loadu_si512(c.N[j]);
             one.d[j] = _mm512_loadu_si512(c.one[j]);
         }
         ninv = _mm512_loadu_si512(c.ninv);
-        r2 = ring_r_squared(*this);
+        r2 = r_squared ? ring_r_squared(*this) : zero();
     }
 
     [[gnu::always_inline]] static value load(const uint64_t *p) noexcept {   // p[j * 8 + l]

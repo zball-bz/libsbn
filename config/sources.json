@@ -641,6 +641,13 @@
    "isa": "any"
   },
   {
+   "path": "src/nt/prime_word.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
    "path": "src/nt/poly_sieve.cpp",
    "language": "cxx",
    "group": "native",
