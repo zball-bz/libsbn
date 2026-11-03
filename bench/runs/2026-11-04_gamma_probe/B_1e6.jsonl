@@ -1,0 +1,15 @@
+{"n":524288,"odd_bits":0.00,"digits":1000000,"terms":1961842,"blocks":1,"log2_B":1512764.069,"series_s":0.2677,"n_limbs":1155442,"d_limbs":1131805,"predicted_ns":316655272,"query_s":0.000363,"value_ok":true}
+{"n":393216,"odd_bits":1.58,"digits":1000000,"terms":1678893,"blocks":1,"log2_B":1134570.428,"series_s":0.2544,"n_limbs":974508,"d_limbs":956781,"predicted_ns":312224367,"query_s":0.000479,"value_ok":true}
+{"n":327680,"odd_bits":2.32,"digits":1000000,"terms":1527338,"blocks":1,"log2_B":945473.635,"series_s":0.2369,"n_limbs":878669,"d_limbs":863897,"predicted_ns":292423374,"query_s":0.000456,"value_ok":true}
+{"n":294912,"odd_bits":3.17,"digits":1000000,"terms":1448144,"blocks":1,"log2_B":850925.249,"series_s":0.2267,"n_limbs":828922,"d_limbs":815627,"predicted_ns":283936013,"query_s":0.000480,"value_ok":true}
+{"n":287825,"odd_bits":18.13,"digits":1000000,"terms":1430663,"blocks":1,"log2_B":830476.507,"series_s":0.3099,"n_limbs":862682,"d_limbs":804998,"predicted_ns":354451092,"query_s":0.000301,"value_ok":true}
+{"n":524288,"odd_bits":0.00,"digits":1000000,"terms":1961842,"blocks":1,"log2_B":1512764.069,"series_s":0.2663,"n_limbs":1155442,"d_limbs":1131805,"predicted_ns":316655272,"query_s":0.000344,"value_ok":true}
+{"n":287825,"odd_bits":18.13,"digits":1000000,"terms":1430663,"blocks":1,"log2_B":830476.507,"series_s":0.3090,"n_limbs":862682,"d_limbs":804998,"predicted_ns":354451092,"query_s":0.000301,"value_ok":true}
+{"n":294912,"odd_bits":3.17,"digits":1000000,"terms":1448144,"blocks":1,"log2_B":850925.249,"series_s":0.2258,"n_limbs":828922,"d_limbs":815627,"predicted_ns":283936013,"query_s":0.000467,"value_ok":true}
+{"n":327680,"odd_bits":2.32,"digits":1000000,"terms":1527338,"blocks":1,"log2_B":945473.635,"series_s":0.2362,"n_limbs":878669,"d_limbs":863897,"predicted_ns":292423374,"query_s":0.000453,"value_ok":true}
+{"n":393216,"odd_bits":1.58,"digits":1000000,"terms":1678893,"blocks":1,"log2_B":1134570.428,"series_s":0.2541,"n_limbs":974508,"d_limbs":956781,"predicted_ns":312224367,"query_s":0.000471,"value_ok":true}
+{"n":294912,"odd_bits":3.17,"digits":1000000,"terms":1448144,"blocks":1,"log2_B":850925.249,"series_s":0.2254,"n_limbs":828922,"d_limbs":815627,"predicted_ns":283936013,"query_s":0.000494,"value_ok":true}
+{"n":287825,"odd_bits":18.13,"digits":1000000,"terms":1430663,"blocks":1,"log2_B":830476.507,"series_s":0.3095,"n_limbs":862682,"d_limbs":804998,"predicted_ns":354451092,"query_s":0.000292,"value_ok":true}
+{"n":524288,"odd_bits":0.00,"digits":1000000,"terms":1961842,"blocks":1,"log2_B":1512764.069,"series_s":0.2666,"n_limbs":1155442,"d_limbs":1131805,"predicted_ns":316655272,"query_s":0.000346,"value_ok":true}
+{"n":393216,"odd_bits":1.58,"digits":1000000,"terms":1678893,"blocks":1,"log2_B":1134570.428,"series_s":0.2539,"n_limbs":974508,"d_limbs":956781,"predicted_ns":312224367,"query_s":0.000477,"value_ok":true}
+{"n":327680,"odd_bits":2.32,"digits":1000000,"terms":1527338,"blocks":1,"log2_B":945473.635,"series_s":0.2370,"n_limbs":878669,"d_limbs":863897,"predicted_ns":292423374,"query_s":0.000458,"value_ok":true}
