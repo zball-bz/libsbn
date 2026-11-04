@@ -680,6 +680,18 @@ void addshift_into(value &r, const limb *y, uint64_t yn, uint64_t s) noexcept { 
         std::memset(r.p + r.n, 0, (top - r.n) * 8);
         r.n = top;
     }
+    if (yn <= 32) {   // short (the leaf batches' words): one scalar pass
+        limb prev = 0;
+        unsigned char cy = 0;
+        for (uint64_t i = 0; i <= yn; ++i) {
+            const limb cur = i < yn ? y[i] : 0;
+            cy = machine::addc(cy, r.p[q + i], b ? (cur << b | prev >> (64 - b)) : cur, r.p[q + i]);
+            prev = cur;
+        }
+        if (cy && core::add_1(r.p + top, r.n - top, 1)) r.p[r.n++] = 1;
+        trim(r);
+        return;
+    }
     limb cy = 0, hi = 0;
     if (!b) cy = core::add_n(r.p + q, r.p + q, y, yn);
     else {   // y's chunks shifted into a buffer (no carried dependency: vectorized), each added with the carry
@@ -1097,6 +1109,10 @@ struct fork_plan {
     uint64_t region[2];       // limbs
     uint64_t work;            // bytes
     uint64_t stack;           // a worker's stack need
+    // at equal speeds the cuts are the midpoints: the block's level rooms and odd powers serve every node (the parts'
+    // trees are the block's own subtrees); null: the parts' own, from their ranges
+    const struct level_rooms *lv;
+    const upow_table *up;
 };
 uint64_t round8(uint64_t x) noexcept { return (x + 7) & ~uint64_t(7); }
 uint64_t out_limbs(const rooms5 &r) noexcept {
@@ -1131,12 +1147,13 @@ int fork_build(fork_plan &P, uint64_t n, uint64_t lcm, const double *speed, uint
     fork_node &N = P.node[i];
     N = fork_node{};
     N.x = x, N.y = y, N.base = base, N.width = width, N.depth = depth, N.child[0] = N.child[1] = -1;
-    N.rooms = rooms_of(n, x, y, lcm);
+    N.rooms = P.lv ? P.lv->r[depth] : rooms_of(n, x, y, lcm);
     if (width >= 2 && y - x >= fork_min_terms && depth + 1 < fork_depths && P.count + 2 <= fork_max_nodes) {
         const unsigned w0 = width / 2;
         double s0 = 0, s1 = 0;
-        for (unsigned r = 0; r < width; ++r) (r < w0 ? s0 : s1) += speed[base + r];
-        const uint64_t mid = fork_cut(n, x, y, s0, s1);
+        if (speed)
+            for (unsigned r = 0; r < width; ++r) (r < w0 ? s0 : s1) += speed[base + r];
+        const uint64_t mid = speed ? fork_cut(n, x, y, s0, s1) : (x + y) / 2;
         const int c0 = fork_build(P, n, lcm, speed, x, mid, base, w0, depth + 1);
         const int c1 = fork_build(P, n, lcm, speed, mid, y, base + w0, width - w0, depth + 1);
         P.node[i].mid = mid, P.node[i].child[0] = c0, P.node[i].child[1] = c1;
@@ -1167,11 +1184,16 @@ void fork_accounts(fork_plan &P, const hctx &c, unsigned leaf, unsigned i) noexc
     hctx ac{nullptr, plan::mul_rule{c.rule.tu, N.width, false, N.depth > 0}, c.n, c.odd, c.m};
     ac.cache = c.cache, ac.lcm = c.lcm, ac.shared = c.shared;
     if (N.child[0] < 0) {
-        const level_rooms lv = block_levels(ac, N.x, N.y, leaf);
-        upow_table ut;
-        if (c.odd > 1) upow_build(ac, N.x, N.y, lv.depth, ut), ac.up = &ut;
         hval out = out_at(nullptr, N.rooms);
-        tree(ac, N.x, N.y, leaf, lv, 0, out);
+        if (P.lv) {
+            ac.up = P.up;
+            tree(ac, N.x, N.y, leaf, *P.lv, N.depth, out);
+        } else {
+            const level_rooms lv = block_levels(ac, N.x, N.y, leaf);
+            upow_table ut;
+            if (c.odd > 1) upow_build(ac, N.x, N.y, lv.depth, ut), ac.up = &ut;
+            tree(ac, N.x, N.y, leaf, lv, 0, out);
+        }
         N.own = ac.peak + 64;
         N.work = round64(N.own);
         P.stack = std::max({P.stack, ac.stack, part_stack});
@@ -1181,13 +1203,15 @@ void fork_accounts(fork_plan &P, const hctx &c, unsigned leaf, unsigned i) noexc
     fork_accounts(P, c, leaf, unsigned(N.child[1]));
     const fork_node &C0 = P.node[N.child[0]], &C1 = P.node[N.child[1]];
     hval L = out_at(nullptr, C0.rooms), R = out_at(nullptr, C1.rooms), out = out_at(nullptr, N.rooms);
-    value u{};
+    value none{};
     uint64_t ur = 0;
-    if (c.odd > 1) {
-        ur = u_room(c.odd, N.mid - N.x), u = make(ac, ur);
-        odd_power(ac, u, ur, c.odd, N.mid - N.x);
+    value *u = &none;
+    if (c.odd > 1 && P.lv) ac.up = P.up, u = &upow_of(ac, N.depth, N.mid - N.x, ur);
+    else if (c.odd > 1) {
+        ur = u_room(c.odd, N.mid - N.x), none = make(ac, ur);
+        odd_power(ac, none, ur, c.odd, N.mid - N.x);
     }
-    merge_node(ac, N.x, N.mid, N.y, L, R, out, u, ur);
+    merge_node(ac, N.x, N.mid, N.y, L, R, out, *u, ur);
     N.own = ac.peak + 64;
     N.work = std::max(C0.work + C1.work, round64(N.own));
     P.stack = std::max(P.stack, ac.stack);
@@ -1199,8 +1223,11 @@ void fork_offsets(fork_plan &P, unsigned i, uint64_t off) noexcept {
     fork_offsets(P, unsigned(N.child[0]), off);
     fork_offsets(P, unsigned(N.child[1]), off + P.node[N.child[0]].work);
 }
-void fork_plan_of(fork_plan &P, const hctx &c, uint64_t a, uint64_t b, unsigned leaf, const double *speed) noexcept {
+// speed null: the midpoints, with the block's level rooms lv and odd powers up
+void fork_plan_of(fork_plan &P, const hctx &c, uint64_t a, uint64_t b, unsigned leaf, const double *speed,
+                  const level_rooms *lv, const upow_table *up) noexcept {
     P.count = 0, P.region[0] = P.region[1] = 0, P.stack = 0;
+    P.lv = speed ? nullptr : lv, P.up = speed ? nullptr : up;
     fork_build(P, c.n, c.lcm, speed, a, b, 0, c.rule.threads, 0);
     fork_columns(P, 0, 0, 0);
     fork_accounts(P, c, leaf, 0);
@@ -1241,23 +1268,30 @@ void fork_node_run(const fork_exec &X, unsigned i, team_view tv) noexcept {
     out = out_at(X.region[N.depth % 2] + N.out_off, N.rooms);
     if (N.child[0] < 0) {
         const double t0 = seconds_now();
-        const level_rooms lv = block_levels(c, N.x, N.y, X.leaf);
-        upow_table ut;
-        if (c.odd > 1) upow_build(c, N.x, N.y, lv.depth, ut), c.up = &ut;
-        tree(c, N.x, N.y, X.leaf, lv, 0, out);
+        if (X.P->lv) {
+            c.up = X.P->up;
+            tree(c, N.x, N.y, X.leaf, *X.P->lv, N.depth, out);
+        } else {
+            const level_rooms lv = block_levels(c, N.x, N.y, X.leaf);
+            upow_table ut;
+            if (c.odd > 1) upow_build(c, N.x, N.y, lv.depth, ut), c.up = &ut;
+            tree(c, N.x, N.y, X.leaf, lv, 0, out);
+        }
         X.seconds[i] = seconds_now() - t0;
         return;
     }
     fork_pair j{&X, {N.child[0], N.child[1]}};
     team_fork(tv, X.P->node[N.child[0]].width, fork_pair_part, &j);
     hval &L = X.outs[N.child[0]], &R = X.outs[N.child[1]];
-    value u{};
+    value none{};
     uint64_t ur = 0;
-    if (c.odd > 1) {
-        ur = u_room(c.odd, N.mid - N.x), u = make(c, ur);
-        odd_power(c, u, ur, c.odd, N.mid - N.x);
+    value *u = &none;
+    if (c.odd > 1 && X.P->lv) c.up = X.P->up, u = &upow_of(c, N.depth, N.mid - N.x, ur);
+    else if (c.odd > 1) {
+        ur = u_room(c.odd, N.mid - N.x), none = make(c, ur);
+        odd_power(c, none, ur, c.odd, N.mid - N.x);
     }
-    merge_node(c, N.x, N.mid, N.y, L, R, out, u, ur);
+    merge_node(c, N.x, N.mid, N.y, L, R, out, *u, ur);
 }
 
 // ---- the chain: blocks from the tail, the tail (D, T, E) truncated (gamma.md 3.3) ----
@@ -1479,10 +1513,10 @@ void run(hctx &c, const harmonic_plan &p, harmonic_value *res) noexcept {
             for (auto &x : cache->e) x = slot_cache::entry{};
         }
     }
-    double equal[team_max_width], speed[team_max_width], seconds[fork_max_nodes];
+    double speed[team_max_width], seconds[fork_max_nodes];
     hval outs[fork_max_nodes];
     bool measured = false;
-    for (unsigned r = 0; r < team_max_width; ++r) equal[r] = speed[r] = 1;
+    for (unsigned r = 0; r < team_max_width; ++r) speed[r] = 1;
     fork_plan P;
     for (unsigned i = p.blocks; i-- > 0;) {
         const uint64_t a = p.cut[i], b = p.cut[i + 1];
@@ -1502,11 +1536,13 @@ void run(hctx &c, const harmonic_plan &p, harmonic_value *res) noexcept {
             if (c.odd > 1) upow_build(c, a, b, lv.depth, ut), c.up = &ut;
             tree(c, a, b, p.leaf, lv, 0, B);
         } else {
+            if (c.odd > 1) upow_build(c, a, b, lv.depth, ut), c.up = &ut;   // (the midpoints' plan's)
             // the plan at the measured speeds where its frame fits, else at equal ones (the query's: it fits)
             hctx ac{nullptr, c.rule, c.n, c.odd, c.m};
             ac.cache = cache, ac.lcm = c.lcm, ac.shared = c.shared;
             uint64_t chain = 0;
-            if (c.e && i + 1 < p.blocks) {   // the chain merge's frame (after the regions' work)
+            const bool balance = c.e && p.balance && measured;
+            if (balance && i + 1 < p.blocks) {   // the chain merge's frame (after the regions' work): the fit's check
                 hctx cc{nullptr, c.rule, c.n, c.odd, c.m};
                 cc.cache = cache, cc.lcm = c.lcm, cc.shared = c.shared;
                 hval Bx = out_at(nullptr, lv.r[0]);
@@ -1517,9 +1553,8 @@ void run(hctx &c, const harmonic_plan &p, harmonic_value *res) noexcept {
                 chain = cc.peak;
                 c.stack = std::max(c.stack, cc.stack);
             }
-            const bool balance = c.e && p.balance && measured;
-            fork_plan_of(P, ac, a, b, p.leaf, balance ? speed : equal);
-            if (balance && fork_block_bytes(P, chain) > c.e->stack.room()) fork_plan_of(P, ac, a, b, p.leaf, equal);
+            fork_plan_of(P, ac, a, b, p.leaf, balance ? speed : nullptr, &lv, c.up);
+            if (balance && fork_block_bytes(P, chain) > c.e->stack.room()) fork_plan_of(P, ac, a, b, p.leaf, nullptr, &lv, c.up);
             c.stack = std::max(c.stack, P.stack);
             limb *r0 = c.take(P.region[0]);
             const auto k1 = c.save();
