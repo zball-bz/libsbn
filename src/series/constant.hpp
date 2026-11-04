@@ -29,7 +29,8 @@ enum class constant_id : uint8_t {
     gamma = 8,         // Euler-Mascheroni: Brent-McMillan with the refinement (docs/design/gamma.md)
 };
 inline constexpr unsigned constant_count = 9;
-enum class terminal : uint8_t { ratio = 0, root_ratio = 1, gamma = 2 };
+// table: the catalog's table (series/gen/constant_tables.hpp; bsplit.md 9.3), no series
+enum class terminal : uint8_t { ratio = 0, root_ratio = 1, gamma = 2, table = 3 };
 // (16: log(n)'s Machin-type formulas, series/logn.hpp, take a basis of four and one series per large prime)
 inline constexpr unsigned constant_max_components = 16;
 

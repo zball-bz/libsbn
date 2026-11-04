@@ -88,7 +88,7 @@ void quote(series_plan &p, const uint64_t *cut, bounds_memo *mm) noexcept {
 
 status series_query(const series_facts &F, double bits, const series_limits &lim, const series_switches &sw,
                     series_plan &p) noexcept {
-    p = series_plan{};
+    reset_value(p);
     p.F = F, p.sw = sw, p.bits = bits, p.threads = std::max(lim.threads, 1u);
     if (!(bits > 0) || bits > double(uint64_t(1) << 50)) return unsupported_terms();
     bounds_memo memo;   // the node bounds and tails the terms, the ladder's steps and their accounts ask for again

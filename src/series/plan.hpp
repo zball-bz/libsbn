@@ -15,8 +15,17 @@
 #pragma once
 #include "common/status.hpp"
 #include "series/engine.hpp"
+#include <new>
+#include <type_traits>
 
 namespace sbn4::series {
+
+// x as T{} gives it, in place: a plan's `p = T{}` builds the value-initialized temporary and then copies it over p
+// (a constant_plan of 62 KB: a memset and a memmove, 93 % of a table query, bsplit.md 9.3)
+template <class T> inline void reset_value(T &x) noexcept {
+    static_assert(std::is_trivially_destructible_v<T>, "reset_value: a plan value");
+    ::new (static_cast<void *>(&x)) T{};
+}
 
 struct series_limits {
     uint64_t memory_bytes = 0;   // value-stack bytes execution may take (0: no limit)
@@ -40,7 +49,9 @@ struct series_switches {
     uint8_t exact_suffix = 1;
     uint8_t leaf_rule = 1;             // the automatic leaf (tree.leaf 0): 1 by the precision (bsplit.md 9.2 E), 0 the
                                        // 3e7-digit rule (series_auto_leaf)
-    uint8_t reserved[6] = {};
+    uint8_t tables = 1;                // the catalog's pi, e, log 2, zeta(3), Catalan, gamma from their tables to 8192
+                                       // fraction bits (series/gen/constant_tables.hpp, bsplit.md 9.3); 0: the series
+    uint8_t reserved[5] = {};
     uint64_t gamma_n = 0;              // Euler's constant: Brent-McMillan's n (0: by the cost model, gamma.md 8; else
                                        // at least the error bound's, odd part below 2^16)
     uint8_t harmonic_balance = 0;      // its harmonic sums on a team: the forks cut by the ranks' measured speeds

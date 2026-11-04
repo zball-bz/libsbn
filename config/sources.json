@@ -846,6 +846,7 @@
   "tools/gen_tuning_default.py",
   "tools/nt/gen_sieve_wheel.py",
   "tools/nt/gen_ecm_tables.py",
-  "tools/series/gen_log_relations.py"
+  "tools/series/gen_log_relations.py",
+  "tools/series/gen_constant_tables.py"
  ]
 }

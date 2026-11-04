@@ -37,12 +37,14 @@ struct digits_out {
     std::string integer, fraction;
     uint64_t proven = 0;
 };
-digits_out run_digits(constant_id id, uint64_t digits, team_view tv, bool &frame_ok, bool cancel_everywhere = false) {
+digits_out run_digits(constant_id id, uint64_t digits, team_view tv, bool &frame_ok, bool cancel_everywhere = false,
+                      bool tables = true) {
     series_limits lim;
     lim.threads = tv.t ? tv.width : 1;
     digits_plan d;
     series_switches sw;
     sw.tree.gcd_rule = cancel_everywhere ? 0 : 1;   // (the rule cancels from trees of 2^19 terms only)
+    sw.tables = tables ? 1 : 0;
     CHECK(constant_digits_query(id, digits, lim, sw, d).ok());
     std::vector<uint8_t> room(d.frame_bytes), out(d.layout.bytes);
     frame f(room.data(), room.size());
@@ -141,6 +143,57 @@ int main() {
             cross_ok = cross_ok && good;
             ++crosses;
         }
+    // the tables (series/gen/constant_tables.hpp, bsplit.md 9.3): every entry at its 8192 bits against the series (the
+    // tables off) at 2^-8256, |table - series| < 2^-8191; the digits from a table equal the series' (30 .. 2400
+    // digits); a table plan exactly where the table holds the precision, never for the independent formulas
+    bool table_ok = true;
+    const constant_id tabled[6] = {constant_id::pi, constant_id::e, constant_id::log2, constant_id::zeta3,
+                                   constant_id::catalan, constant_id::gamma};
+    for (constant_id id : tabled) {
+        fp::fxr r[2];
+        std::vector<fp::limb> z[2];
+        for (unsigned k = 0; k < 2; ++k) {
+            series_switches sw;
+            sw.tables = k ? 0 : 1;
+            constant_plan p;
+            CHECK(constant_query(id, k ? -8256 : 1 - 8192, series_limits{}, sw, p).ok());
+            table_ok = table_ok && (p.kind == terminal::table) == (k == 0);
+            std::vector<uint8_t> room(p.frame_bytes);
+            frame f(room.data(), room.size());
+            z[k].assign(size_t(p.limbs), 0);
+            r[k] = constant_execute(p, exec{f}, z[k].data());
+        }
+        std::vector<fp::limb> dz(size_t(std::max(fp::len(r[0].ns), fp::len(r[1].ns)) + 4));
+        const fp::fx a{z[0].data(), r[0].e, r[0].ns}, b{z[1].data(), r[1].e, r[1].ns};
+        const fp::fxr d = core::fp::sub(dz.data(), a, b, -8400);
+        bool good = true;
+        if (fp::len(d.ns)) {
+            const int64_t top = 64 * (d.e - 1) + (64 - __builtin_clzll(dz[size_t(fp::len(d.ns) - 1)]));
+            good = top <= -8191;
+        }
+        if (!good) std::fprintf(stderr, "%s: the table apart from the series\n", constant_name(id));
+        table_ok = table_ok && good;
+        for (uint64_t n : {uint64_t(30), uint64_t(120), uint64_t(1000), uint64_t(2400)}) {
+            const digits_out t = run_digits(id, n, team_view{}, frame_ok, false, true);
+            const digits_out s = run_digits(id, n, team_view{}, frame_ok, false, false);
+            const uint64_t m = std::min(t.proven, s.proven);
+            const bool same = t.integer == s.integer && m >= n && t.fraction.substr(0, m) == s.fraction.substr(0, m);
+            if (!same) std::fprintf(stderr, "%s: %llu digits from the table differ from the series'\n", constant_name(id), (unsigned long long)n);
+            table_ok = table_ok && same;
+        }
+        // the plan kinds at the table's edge (a digits plan's own guard: 2445 digits read it, 2460 do not)
+        digits_plan dp;
+        CHECK(constant_digits_query(id, 2445, series_limits{}, series_switches{}, dp).ok());
+        table_ok = table_ok && dp.value.kind == terminal::table;
+        CHECK(constant_digits_query(id, 2460, series_limits{}, series_switches{}, dp).ok());
+        table_ok = table_ok && dp.value.kind != terminal::table;
+    }
+    for (constant_id id : {constant_id::pi_machin, constant_id::log2_machin, constant_id::zeta3_az}) {
+        constant_plan p;
+        CHECK(constant_query(id, -100, series_limits{}, series_switches{}, p).ok());
+        table_ok = table_ok && p.kind != terminal::table;
+    }
+    CHECK(table_ok);
     CHECK(digits_ok);
     CHECK(cross_ok && crosses == 12);
     CHECK(frame_ok);
@@ -148,7 +201,8 @@ int main() {
     CHECK(cancel_ok);
     if (tm) team_destroy(tm);
     std::printf("series_constant_gate: pi, e, log 2, zeta(3), Catalan against y-cruncher's check digits to %u digits, "
-                "pi, log 2 and zeta(3) against independent formulas at 4 precisions, team %u; %.2f s\n",
+                "pi, log 2 and zeta(3) against independent formulas at 4 precisions, the six tables against the series, "
+                "team %u; %.2f s\n",
                 slow ? 2000u : 10010u, width, gate::seconds() - t0);
     return gate::finish("series_constant_gate");
 }

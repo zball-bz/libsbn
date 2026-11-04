@@ -5,6 +5,7 @@
 #include "common/check.hpp"
 #include "core/word.hpp"
 #include "series/catalog.hpp"
+#include "series/gen/constant_tables.hpp"
 #include "series/logn.hpp"
 #include <algorithm>
 #include <cmath>
@@ -136,7 +137,7 @@ uint64_t gamma_n_of(double P, uint64_t forced) noexcept {
 }
 
 status gamma_query(int64_t leps, const series_limits &lim, const series_switches &sw, constant_plan &p) noexcept {
-    p = constant_plan{};
+    reset_value(p);
     if (leps > -64 || leps < -(int64_t(1) << 40)) return unsupported();
     p.id = constant_id::gamma, p.kind = terminal::gamma, p.leps = leps;
     p.log2_value = log2_value[unsigned(constant_id::gamma)];
@@ -342,9 +343,48 @@ constant_formula constant_of(constant_id id) noexcept {
     return f;
 }
 
+namespace {
+// The catalog's tables (bsplit.md 9.3): pi, e, log 2, zeta(3), Catalan, gamma (not the independent formulas the gates
+// check against)
+const gen::constant_table *table_of(constant_id id) noexcept {
+    switch (id) {
+        case constant_id::pi: return &gen::table_pi;
+        case constant_id::e: return &gen::table_e;
+        case constant_id::log2: return &gen::table_log2;
+        case constant_id::zeta3: return &gen::table_zeta3;
+        case constant_id::catalan: return &gen::table_catalan;
+        case constant_id::gamma: return &gen::table_gamma;
+        default: return nullptr;
+    }
+}
+// A table plan where the table holds the precision: the value's top limbs on the grid g = floor((leps - 1) / 64), so
+// that their truncation (below 2^(64 g) <= 2^(leps - 1)) and the table's (below 2^-8192 <= 2^(leps - 1)) leave it
+// within 2^leps. op_leps[0] holds g, room[0] the limbs.
+bool table_query(constant_id id, int64_t leps, const series_limits &lim, const series_switches &sw,
+                 constant_plan &p) noexcept {
+    const gen::constant_table *t = sw.tables ? table_of(id) : nullptr;
+    constexpr int64_t frac_bits = 64 * int64_t(gen::constant_table_limbs);
+    if (!t || leps > 0 || leps < 1 - frac_bits) return false;
+    reset_value(p);
+    p.id = id, p.kind = terminal::table, p.leps = leps, p.n = 0;
+    p.log2_value = log2_value[unsigned(id)];
+    p.threads = std::max(lim.threads, 1u);
+    const int64_t g = (leps - 1) >> 6;   // (floor: leps <= 0)
+    p.op_leps[0] = g;
+    p.room[0] = -g + (t->units ? 1 : 0);
+    p.limbs = p.room[0] + 1;
+    p.frame_bytes = 128;
+    return true;
+}
+}  // namespace
+
 status constant_query(constant_id id, int64_t leps, const series_limits &lim, const series_switches &sw,
                       constant_plan &p) noexcept {
-    if (unsigned(id) >= constant_count) return p = constant_plan{}, unsupported();
+    if (unsigned(id) >= constant_count) return reset_value(p), unsupported();
+    if (table_query(id, leps, lim, sw, p)) {
+        if (lim.memory_bytes && p.frame_bytes > lim.memory_bytes) return insufficient(p.frame_bytes, lim.memory_bytes);
+        return ok_status();
+    }
     if (id == constant_id::gamma) return gamma_query(leps, lim, sw, p);
     constant_formula f;   // (its header and first n terms: formula_of)
     formula_of(id, f);
@@ -355,7 +395,7 @@ status constant_query(constant_id id, int64_t leps, const series_limits &lim, co
 
 status constant_query(const constant_formula &f, int64_t leps, const series_limits &lim, const series_switches &sw,
                       constant_plan &p) noexcept {
-    p = constant_plan{};
+    reset_value(p);
     if (f.n < 1 || f.n > constant_max_components || leps > 0 || leps < -(int64_t(1) << 40) || !f.divisor ||
         f.divisor >> 63)
         return unsupported();
@@ -430,6 +470,14 @@ status constant_query(const constant_formula &f, int64_t leps, const series_limi
 
 fxr constant_execute(const constant_plan &p, const exec &e, limb *z) noexcept {
     if (p.kind == terminal::gamma) return gamma_execute(p, e, z);
+    if (p.kind == terminal::table) {   // the fraction limbs from the grid up, then the units limb (c >= 1)
+        const gen::constant_table &t = *table_of(p.id);
+        const int64_t g = p.op_leps[0], L = gen::constant_table_limbs;
+        std::memcpy(z, t.frac + (L + g), size_t(-g) * 8);
+        int64_t n = -g;
+        if (t.units) z[n++] = t.units;
+        return fxr{g + n, uint64_t(n)};
+    }
     frame_scope scope(e.stack);
     auto take = [&](int64_t limbs) { return e.stack.take<limb>(size_t(limbs)); };
     if (p.kind == terminal::ratio && p.n == 1) {
@@ -540,6 +588,7 @@ plan::format_shape digits_shape(const digits_plan &d, int64_t g, int64_t j, int6
 int64_t result_grid(const constant_plan &p) noexcept {
     // gamma's last operation: s1 - ln n (opposite signs, both below its grid): the add's L = floor(leps / 64)
     if (p.kind == terminal::gamma) return p.op_leps[0] >> 6;
+    if (p.kind == terminal::table) return p.op_leps[0];
     return grid_of(p.kind == terminal::root_ratio ? p.op_leps[2] : p.op_leps[0]);
 }
 int64_t result_top(const constant_plan &p) noexcept {   // z's limb exponent at most
@@ -552,7 +601,16 @@ status digits_layout(digits_plan &d, const series_limits &lim) noexcept;
 
 status constant_digits_query(constant_id id, uint64_t digits, const series_limits &lim, const series_switches &sw,
                              digits_plan &d) noexcept {
-    if (unsigned(id) >= constant_count) return d = digits_plan{}, unsupported();
+    if (unsigned(id) >= constant_count) return reset_value(d), unsupported();
+    {
+        const int64_t leps = -int64_t(std::ceil(double(digits) * 3.3219280948873623)) - digits_guard_bits;
+        series_limits vl = lim;
+        vl.memory_bytes = 0;
+        if (table_query(id, leps, vl, sw, d.value)) {
+            d.layout = {}, d.frame_bytes = 0, d.digits = digits;
+            return digits_layout(d, lim);
+        }
+    }
     if (id == constant_id::gamma) {
         d.layout = {}, d.frame_bytes = 0;   // (the value's plan: gamma_query resets it; one 56 KB clear, not two)
         d.digits = digits;

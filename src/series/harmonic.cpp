@@ -1777,7 +1777,7 @@ uint64_t harmonic_terms(uint64_t n, double bits) noexcept {
 
 status harmonic_query(uint64_t n, uint64_t terms, double bits, const series_limits &lim, const series_switches &sw,
                       harmonic_plan &p) noexcept {
-    p = harmonic_plan{};
+    reset_value(p);
     if (n < 1 || n >= (uint64_t(1) << 31) || terms < 2 || terms >= (uint64_t(1) << 40) || !(bits >= 64)) return unsupported();
     p.n = n, p.m = unsigned(__builtin_ctzll(n)), p.odd = n >> p.m, p.terms = terms, p.bits = bits;
     // n = odd 2^m: the odd part a word's square (the leaf batches' powers, upow), k^2 a word (the leaves)
