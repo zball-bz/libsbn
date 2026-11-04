@@ -333,6 +333,13 @@
    "isa": "any"
   },
   {
+   "path": "src/core/fp/cbrt.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "core",
+   "isa": "any"
+  },
+  {
    "path": "src/core/pq16/root_bank.cpp",
    "language": "cxx",
    "group": "native",

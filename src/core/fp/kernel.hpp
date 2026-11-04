@@ -35,6 +35,7 @@ sbn4::fp::fxr sbn4_fp_div(sbn4::fp::limb *z, const sbn4::fp::fx *a, const sbn4::
 sbn4::fp::fxr sbn4_fp_inv(sbn4::fp::limb *z, const sbn4::fp::fx *b, int64_t leps) noexcept;
 sbn4::fp::fxr sbn4_fp_rsqrt(sbn4::fp::limb *z, const sbn4::fp::fx *x, int64_t leps) noexcept;
 sbn4::fp::fxr sbn4_fp_sqrt(sbn4::fp::limb *z, const sbn4::fp::fx *x, int64_t leps) noexcept;
+sbn4::fp::fxr sbn4_fp_cbrt(sbn4::fp::limb *z, const sbn4::fp::fx *x, int64_t leps) noexcept;
 }
 
 
@@ -45,6 +46,16 @@ using sbn4::fp::fxr;
 using sbn4::fp::limb;
 using namespace sbn4::fp;   // the format, the sizes (sbn4::fp::mul_need ...), detail::valid / disjoint
 
+inline constexpr int64_t cbrt_max_limbs = 512;   // cbrt (core/fp/cbrt.cpp)
+// The machine stack of cbrt at k (spec/entries.json fp_cbrt: the entry's const plus this; docs/proofs/fp-cbrt.md section 5):
+// the fixed paths 920 B (k <= 6); the general path's buffers grow with k (an alloca of 11 L + 5 NA + 15 limbs) under the
+// products' u52 scratch: measured at every k 1..512 (all-ones and random x, every exponent residue) at most 0.95 of
+// max(6144 + 104 k, 2048 + 168 k) (k 182), 81,556 B at k 512; the general path at k <= 6 (the seed refused) the same.
+constexpr size_t cbrt_stack_bytes(int64_t k) noexcept {
+    if (k <= 0) return 0;
+    const size_t a = size_t(6144 + 112 * k), b = size_t(2048 + 176 * k);
+    return a > b ? a : b;
+}
 inline constexpr int64_t mul_max_limbs = 512;
 // The machine stack of mul / sqr at k (spec/entries.json fp_mul's const plus this): the u52 high product's
 // reservation (40k + 256 bytes) or the full product's u52 scratch, whichever is larger.
@@ -124,6 +135,13 @@ inline fxr sqrt(limb *z, const fx &x, int64_t leps) noexcept {
     SBN4_REQUIRE(sqrt_need(x, leps) <= root_max_limbs, "fp sqrt: k <= 512 (the S tier)");
     SBN4_REQUIRE(sbn4::fp::detail::disjoint(z, sqrt_need(x, leps), x), "fp sqrt: z disjoint from the input");
     return sbn4_fp_sqrt(z, &x, leps);
+}
+// z = cbrt(x) within 2^leps, x of either sign (core/fp/cbrt.cpp); z has room for cbrt_need limbs; k <= 512.
+inline fxr cbrt(limb *z, const fx &x, int64_t leps) noexcept {
+    SBN4_REQUIRE(sbn4::fp::detail::valid(x) && leps <= max_leps && leps >= -max_leps, "fp cbrt: input and leps");
+    SBN4_REQUIRE(cbrt_need(x, leps) <= cbrt_max_limbs, "fp cbrt: k <= 512 (the S tier)");
+    SBN4_REQUIRE(sbn4::fp::detail::disjoint(z, cbrt_need(x, leps), x), "fp cbrt: z disjoint from the input");
+    return sbn4_fp_cbrt(z, &x, leps);
 }
 // z = 1 / sqrt(x) within 2^leps, x > 0 (avx512/rsqrt_entry.S); z has room for rsqrt_need limbs; k <= 512.
 inline fxr rsqrt(limb *z, const fx &x, int64_t leps) noexcept {

@@ -24,7 +24,7 @@ GUARANTEE = {'provable', 'worst_case_empirical'}
 FORMULA = {'none': 'none', 'u52_scratch': 'u52_scratch', 'mulmid_u52_scratch': 'mulmid_u52_scratch',
            'mulhigh_u52_scratch': 'mulhigh_u52_scratch', 'fp_mul_stack': 'fp_mul_stack', 'fp_inv_stack': 'fp_inv_stack',
            'fp_div_stack': 'fp_div_stack', 'fp_rsqrt_stack': 'fp_rsqrt_stack',
-           'fp_sqrt_stack': 'fp_sqrt_stack'}
+           'fp_sqrt_stack': 'fp_sqrt_stack', 'fp_cbrt_stack': 'fp_cbrt_stack'}
 SCRATCH = {'none': 'none', 'pq16_scratch': 'pq16_scratch'}
 
 
@@ -51,7 +51,7 @@ def render(spec):
            'enum class perm : uint8_t { keep, consume, overwrite };',
            '// A size-dependent part of the stack bound, added to stack_const (see the entry header).',
            'enum class stack_formula : uint8_t { none, u52_scratch, mulmid_u52_scratch, mulhigh_u52_scratch, fp_mul_stack, '
-           'fp_inv_stack, fp_div_stack, fp_rsqrt_stack, fp_sqrt_stack };',
+           'fp_inv_stack, fp_div_stack, fp_rsqrt_stack, fp_sqrt_stack, fp_cbrt_stack };',
            '// The M tier\'s caller scratch as a closed form (none for S entries).',
            'enum class scratch_formula : uint8_t { none, pq16_scratch };', '',
            'struct limit {', '    unsigned id;', '    const char *name;',

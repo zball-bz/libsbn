@@ -199,7 +199,7 @@ v3 的 `src/float/` 有根、exp/expm1、log/log1p、AGM、bit-burst、sin/cos�
 ## 7. 顺序
 
 1. **本文档和目标曲线**（2026-11-04，已做）。
-2. **cbrt**（主人 2026-11-04："先做cbrt，然后做各种超越函数，最后回来考虑general n-th root"）：
+2. **cbrt**（主人 2026-11-04："先做cbrt，然后做各种超越函数，最后回来考虑general n-th root"；2026-11-04 已做，结果见 §9）：
    - fp::cbrt：内联的 S 层，加上 200 limb 以上的计划；
    - 门；
    - bh 的 cbrt 方法和 FLINT/MPFR 对比行。
@@ -219,3 +219,20 @@ v3 的 `src/float/` 有根、exp/expm1、log/log1p、AGM、bit-burst、sin/cos�
 - **只读表的预算：** log(1 + 2^-i) 和 atan(2^-i) 两张表，每项 1 KB，存多少项？要在每次调用的速度和二进制大小之间按测量定。
 - **超大参数：** 参数到 2^59 以上的 exp 有意义吗（结果指数受 fp 格式的上限 2^55 limb 约束）？三角的超大参数要多少位 π？
 - **多线程：** 中精度的函数要不要上 team？bit-burst 的各段按 F 在 team 的几部分上并发。
+
+## 9. 结果
+
+### 9.1 cbrt（2026-11-04，`bench/runs/2026-11-04_cbrt/README.md`，证明 `docs/proofs/fp-cbrt.md`）
+
+- **S 核**（`src/core/fp/cbrt.cpp`，k ≤ 512）：
+  - 规约到 a ∈ [1/8, 1)，结果的位长 P = 64(k − 1) + u 定精度，不按整 limb 定；
+  - 倒数立方根的 Newton 级按 Ry = ⌈(P + 5)/2⌉ 倒推，种子是表加一次 Halley（约 52 位），第一步的余数认证它；
+  - 最后一步 Karp-Markstein，r = a − c0³ 从 H = 12 起用中间积；
+  - k ≤ 6（P ≤ 386）走定长路径（一步或两步，l0 内核，920 B 栈），以上的缓冲按 k 分配。
+- **k > 512**（`plan/fp.cpp` 的 `cbrt_run`）：S 核的根加除法的 Newton 级 c′ = c + (x − c³)/(3c²)，每级 c² 精确、c²c 的高
+  n′ + 3 个 limb、商 n′ − n + 5 个 limb，各走自己的路线；报价精确（`fp_cbrt_query`）。没有调优表。
+- **对比**（bh fcbrt v4-1104h，hot，对手 / v4）：MPFR 1.8–5.5×，FLINT arb 1.9–6.2×，mp_real 3.2–11×（最弱的一段是
+  k 17..64）。探针：FLINT root_ui 的 0.09–0.31（k ≤ 6 约 1/10，达到 4.1 的目标），v4 sqrt 的 2.0–3.3 倍（大精度端
+  3.1，略高于目标的 2–3 倍）。
+- **还没做**：k > 512 的调优表、k 17..64 的胶水、team。
+

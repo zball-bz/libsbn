@@ -71,6 +71,7 @@ void comp_setup(const comp_fx *a, const comp_fx *b, int slots, long nout_limbs) 
 }
 
 int comp_has(int lib, int op) {
+    if (op == COMP_CBRT) return lib == COMP_MPFR || lib == COMP_ARB || lib == COMP_MPREAL;
     if (lib == COMP_NFLOAT) return nok;
     if (lib == COMP_MPF) return op != COMP_RSQRT;
     return lib >= 0 && lib < COMP_NLIB;
@@ -100,6 +101,9 @@ U(arf_rsqrt_, arf_rsqrt(fz[i], fa[i], prec, ARF_RND_DOWN))
 U(nfloat_rsqrt_, nfloat_rsqrt(nz[i], na[i], nctx))
 U(arb_rsqrt_, arb_rsqrt(xz[i], xa[i], prec))
 U(mpreal_rsqrt_, mp_real_rsqrt(rz[i], ra[i], nout))
+U(mpfr_cbrt_, mpfr_cbrt(mz[i], ma[i], MPFR_RNDZ))
+U(arb_cbrt_, arb_root_ui(xz[i], xa[i], 3, prec))
+U(mpreal_cbrt_, mp_real_root_ui(rz[i], ra[i], 3, nout))
 U(mpfr_sqr_, mpfr_sqr(mz[i], ma[i], MPFR_RNDZ))
 U(arf_sqr_, arf_mul(fz[i], fa[i], fa[i], prec, ARF_RND_DOWN))
 U(nfloat_sqr_, nfloat_sqr(nz[i], na[i], nctx))
@@ -158,6 +162,9 @@ int comp_round(int lib, int op) {
     case COMP_RSQRT * 8 + COMP_NFLOAT: LOOP(nfloat_rsqrt(nz[i], na[i], nctx))
     case COMP_RSQRT * 8 + COMP_ARB: LOOP(arb_rsqrt(xz[i], xa[i], prec))
     case COMP_RSQRT * 8 + COMP_MPREAL: LOOP(mp_real_rsqrt(rz[i], ra[i], nout))
+    case COMP_CBRT * 8 + COMP_MPFR: LOOP(mpfr_cbrt(mz[i], ma[i], MPFR_RNDZ))
+    case COMP_CBRT * 8 + COMP_ARB: LOOP(arb_root_ui(xz[i], xa[i], 3, prec))
+    case COMP_CBRT * 8 + COMP_MPREAL: LOOP(mp_real_root_ui(rz[i], ra[i], 3, nout))
     case COMP_ADD * 8 + COMP_MPFR: LOOP(mpfr_add(mz[i], ma[i], mb[i], MPFR_RNDZ))
     case COMP_ADD * 8 + COMP_ARF: LOOP(arf_add(fz[i], fa[i], fb[i], prec, ARF_RND_DOWN))
     case COMP_ADD * 8 + COMP_NFLOAT: LOOP(nfloat_add(nz[i], na[i], nb[i], nctx))
@@ -187,12 +194,13 @@ int comp_round(int lib, int op) {
 }
 #undef LOOP
 comp_fn comp_fn_of(int lib, int op) {
-    static const comp_fn t[4][COMP_NLIB] = {
+    static const comp_fn t[5][COMP_NLIB] = {
         {mpfr_sqr_, arf_sqr_, nfloat_sqr_, mpf_sqr_, arb_sqr_, mpreal_sqr_},
         {mpfr_inv_, arf_inv_, nfloat_inv_, mpf_inv_, arb_inv_, mpreal_inv_},
         {mpfr_sqrt_, arf_sqrt_, nfloat_sqrt_, mpf_sqrt_, arb_sqrt_, mpreal_sqrt_},
-        {mpfr_rsqrt_, arf_rsqrt_, nfloat_rsqrt_, 0, arb_rsqrt_, mpreal_rsqrt_}};
-    const int r = op == COMP_SQR ? 0 : op == COMP_INV ? 1 : op == COMP_SQRT ? 2 : op == COMP_RSQRT ? 3 : -1;
+        {mpfr_rsqrt_, arf_rsqrt_, nfloat_rsqrt_, 0, arb_rsqrt_, mpreal_rsqrt_},
+        {mpfr_cbrt_, 0, 0, 0, arb_cbrt_, mpreal_cbrt_}};
+    const int r = op == COMP_SQR ? 0 : op == COMP_INV ? 1 : op == COMP_SQRT ? 2 : op == COMP_RSQRT ? 3 : op == COMP_CBRT ? 4 : -1;
     return r < 0 || lib < 0 || lib >= COMP_NLIB ? 0 : t[r][lib];
 }
 comp_fn2 comp_fn2_of(int lib, int op) {

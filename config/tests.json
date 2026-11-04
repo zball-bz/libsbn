@@ -359,6 +359,51 @@
    ]
   },
   {
+   "name": "fp_cbrt_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_cbrt_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "fp_cbrt_forced_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_cbrt_forced_gate.cpp",
+     "extra_flags": [
+      "-Wno-unused-function"
+     ]
+    },
+    {
+     "path": "src/core/fp/cbrt.cpp",
+     "extra_flags": [
+      "-DCBRT_FORCE"
+     ]
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "fp_cbrt_large_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_cbrt_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
    "name": "pq16_gate",
    "sources": [
     {

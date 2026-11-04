@@ -158,6 +158,19 @@ fp::fxr fp_sqrt_execute(const fp_plan &, const exec &e, fp::limb *z, const fp::f
 status fp_sqrt_fresh(const exec &e, fp::fxr &out, fp::limb *z, const fp::fx &x, int64_t leps,
                      const tuning &tu = default_tuning()) noexcept;
 
+// cbrt: cbrt(x), x of either sign, k = fp::cbrt_need(x, leps), nx = len(x) (docs/proofs/fp-cbrt.md section 7): the S kernel
+// to core::fp::cbrt_max_limbs, above it newton: the S kernel's root at about k / 2^L limbs, then L levels c' = c + (|x| -
+// c^3) / (3 c^2), n -> n' <= 2n - 3, each c^2 exactly, the top n' + 3 limbs of c^2 c (fp mul) and the quotient at
+// n' - n + 5 limbs (fp div), each on its route. The plan: method s_kernel or newton, kb = nx, op unused (no route table
+// yet; fp_describe does not describe it). fp_cbrt_query (ok, insufficient with needed = the quote, unsupported as the
+// products), fp_cbrt_execute (x of the queried k at any exponent with cbrt_need(x, leps) = k; never fails), fp_cbrt_fresh
+// (one call; on failure the query's status, z and out untouched).
+status fp_cbrt_query(int64_t k, int64_t nx, const mul_limits &, fp_plan &, const tuning &tu = default_tuning()) noexcept;
+fp::fxr fp_cbrt_execute(const fp_plan &, const exec &e, fp::limb *z, const fp::fx &x,
+                        const tuning &tu = default_tuning()) noexcept;
+status fp_cbrt_fresh(const exec &e, fp::fxr &out, fp::limb *z, const fp::fx &x, int64_t leps,
+                     const tuning &tu = default_tuning()) noexcept;
+
 // What a plan runs (newton, newton_spec: the top level's residual product; km: the residual's product).
 fp_info fp_describe(const fp_plan &, const tuning &tu = default_tuning()) noexcept;
 
@@ -226,6 +239,17 @@ fp_info fp_describe(const fp_plan &, const tuning &tu = default_tuning()) noexce
         return ok_status();
     }
     return fp_sqrt_fresh(e, out, z, x, leps, tu);
+}
+
+[[nodiscard]] inline status fp_cbrt_call(const exec &e, fp::fxr &out, fp::limb *z, const fp::fx &x, int64_t leps,
+                                 const tuning &tu = default_tuning()) noexcept {
+    SBN4_REQUIRE(fp::detail::valid(x) && leps <= fp::max_leps && leps >= -fp::max_leps, "fp cbrt: input and leps");
+    SBN4_REQUIRE(fp::detail::disjoint(z, fp::cbrt_need(x, leps), x), "fp cbrt: z disjoint from the input");
+    if (fp::cbrt_need(x, leps) <= fp_inline_max) {
+        out = sbn4_fp_cbrt(z, &x, leps);
+        return ok_status();
+    }
+    return fp_cbrt_fresh(e, out, z, x, leps, tu);
 }
 
 }  // namespace sbn4::plan

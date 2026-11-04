@@ -15,7 +15,7 @@
 //   cold: per (op, k) ROUNDS rounds over the 32 slots, a new set before each round; for each slot every row once in a shuffled
 //     order, before every call the eviction (128 KB of chained jumps and a 96 KB read, in one 2 MB huge page), then only the
 //     call timed; the median of the 32 x ROUNDS samples. The empty call (series "nop", no op) is a row too.
-// Output: NDJSON (bh's default format): series v4 / v3, labels op (fadd fsub fmul fsqr fdiv fsqrt inv rsqrt), lib libsbn, ver
+// Output: NDJSON (bh's default format): series v4 / v3, labels op (fadd fsub fmul fsqr fdiv fsqrt inv rsqrt fcbrt), lib libsbn, ver
 // and code from the environment (V4_VER V4_CODE V3_VER V3_CODE); points that are not timed carry a skip reason.
 //   usage: fpbench time [k ...] (default: the fp grid, 96 k from 1 to 512) | fpbench check [k ...] (v4 against v3, bit for
 //          bit, on the pools: the port's receipt); env OPS, MODES (hot,cold), BEST (3), WARM (1), TMIN (50000), ROUNDS (2),
@@ -72,10 +72,10 @@ namespace {
 
 constexpr int PMAX = 32;
 int P = 32;   // the pool's slots at the current point: 32 to k = 512, fewer above (make)
-enum Op { INV, DIV, SQRT, RSQRT, ADD, SUB, MUL, SQR };       // d6bench's values (they seed the pools)
-const char *op_name[] = {"inv", "div", "sqrt", "rsqrt", "add", "sub", "mul", "sqr"};
-const char *method[] = {"inv", "fdiv", "fsqrt", "rsqrt", "fadd", "fsub", "fmul", "fsqr"};   // bh's fp methods
-const Op op_order[] = {ADD, SUB, MUL, SQR, DIV, SQRT, INV, RSQRT};
+enum Op { INV, DIV, SQRT, RSQRT, ADD, SUB, MUL, SQR, CBRT };   // d6bench's values (they seed the pools); CBRT v4's own
+const char *op_name[] = {"inv", "div", "sqrt", "rsqrt", "add", "sub", "mul", "sqr", "cbrt"};
+const char *method[] = {"inv", "fdiv", "fsqrt", "rsqrt", "fadd", "fsub", "fmul", "fsqr", "fcbrt"};   // bh's fp methods
+const Op op_order[] = {ADD, SUB, MUL, SQR, DIV, SQRT, INV, RSQRT, CBRT};
 bool binop(Op op) { return op == DIV || op == ADD || op == SUB || op == MUL; }
 int which_of(Op op) { return op == INV ? 1 : binop(op) ? 2 : 0; }   // fresh bits: 0 a, 1 b, 2 a and b (b from set s + 32)
 
@@ -113,6 +113,11 @@ fxr v4_sqrt_x(limb *z, const fx *x, int64_t leps) noexcept {
     if (!sbn4::fp::sqrt(g_reg.exec(), r, z, *x, leps).ok()) std::abort();
     return r;
 }
+fxr v4_cbrt_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::cbrt(g_reg.exec(), r, z, *x, leps).ok()) std::abort();
+    return r;
+}
 
 // A row: the kernel (f / f2) to k = xfrom - 1, the exec entry (xf / xf2) from xfrom (0: none), to kmax; lib >= 0: a
 // competitor (fpcomp.h, made per point), its own copies of the operands and its own fresh bits.
@@ -123,7 +128,7 @@ const char *comp_series[] = {"mpfr", "arf", "nfloat", "mpf", "arb", "mp_real"};
 int64_t g_comp_kmax = 512;
 #if FPB_COMP
 int cop_of(Op op) {
-    static const int cop[] = {COMP_INV, COMP_DIV, COMP_SQRT, COMP_RSQRT, COMP_ADD, COMP_SUB, COMP_MUL, COMP_SQR};
+    static const int cop[] = {COMP_INV, COMP_DIV, COMP_SQRT, COMP_RSQRT, COMP_ADD, COMP_SUB, COMP_MUL, COMP_SQR, COMP_CBRT};
     return cop[op];
 }
 #endif
@@ -148,6 +153,7 @@ const Row ROWS[] = {
     {"v4", SQRT, sbn4_fp_sqrt, nullptr, int64_t(1) << 22, v4_sqrt_x, nullptr, sbn4::plan::fp_inline_max + 1},
     {"v4", INV, sbn4_fp_inv, nullptr, int64_t(1) << 22, v4_inv_x, nullptr, sbn4::plan::fp_inline_max + 1},
     {"v4", RSQRT, sbn4_fp_rsqrt, nullptr, int64_t(1) << 22, v4_rsqrt_x, nullptr, sbn4::plan::fp_inline_max + 1},
+    {"v4", CBRT, sbn4_fp_cbrt, nullptr, int64_t(1) << 22, v4_cbrt_x, nullptr, sbn4::plan::fp_inline_max + 1},
     {"v3", ADD, nullptr, sbn3f_add, 1 << 30},   {"v3", SUB, nullptr, sbn3f_sub, 1 << 30},
     {"v3", MUL, nullptr, sbn3f_mul, 234},       {"v3", SQR, sbn3f_sqr, nullptr, 234},   // v3-u52's S entries end at 234
     {"v3", DIV, nullptr, sbn3f_div, 512},       {"v3", SQRT, sbn3f_sqrt, nullptr, 512},
@@ -214,6 +220,9 @@ void make(Pool &p, Op op, int64_t n) {
             e = 1 + int64_t(rnd() & 1);
             const int64_t et = op == SQRT ? (e + 1) >> 1 : (2 - e) >> 1;
             p.leps[i] = 64 * (et - n) + 2;
+        } else if (op == CBRT) {   // every exponent residue mod 3 (x's top limb at the units, B or B^2: u = 22, 43, 64)
+            e = 1 + int64_t(rnd() % 3);
+            p.leps[i] = 64 * (1 - n) + 2;   // ceil(e / 3) = 1: n result limbs
         } else if (op == ADD || op == SUB) {
             p.leps[i] = 64 * -n;
         } else {
@@ -327,8 +336,15 @@ void emit(const char *s, Op op, const char *mode, int64_t k, double cyc, double 
             : op == RSQRT ? sbn4::plan::fp_rsqrt_query(k, k, {0, g_width}, pl).ok()
             : op == DIV ? sbn4::plan::fp_div_query(k, k, {0, g_width}, pl).ok()
             : op == SQRT ? sbn4::plan::fp_sqrt_query(k, k, {0, g_width}, pl).ok()
+            : op == CBRT ? sbn4::plan::fp_cbrt_query(k, k, {0, g_width}, pl).ok()
                           : sbn4::plan::fp_mul_query(sh, op == SQR, {0, g_width}, pl).ok()) {
             using sbn4::plan::fp_method;
+            if (op == CBRT) {   // (no route table: fp_describe does not describe its plans)
+                std::printf("\"facts\":{\"fp_method\":\"%s\",\"workers\":%u},",
+                            pl.method == uint8_t(fp_method::s_kernel) ? "S kernel" : "Newton levels on fp mul and fp div",
+                            unsigned(g_width));
+                goto done;
+            }
             const sbn4::plan::fp_info d = sbn4::plan::fp_describe(pl);
             const char *m = d.method == fp_method::s_kernel ? "S kernel" : d.method == fp_method::full ? "full product"
                           : d.method == fp_method::middle ? "middle product" : d.method == fp_method::newton ? "Newton ladder"
@@ -341,6 +357,7 @@ void emit(const char *s, Op op, const char *mode, int64_t k, double cyc, double 
                         sbn4::plan::mul_algorithm_name(d.product.algorithm), unsigned(d.product.width ? d.product.width : 1));
         }
     }
+done:
     std::printf("\"reps\":[");
     for (size_t i = 0; i < reps.size(); ++i) std::printf("%s%.2f", i ? "," : "", reps[i]);
     std::printf("],\"cost_s\":%.6f}\n", cost);
@@ -481,6 +498,7 @@ void time_op(Pool &p, Op op, int64_t k, bool hot, bool cold) {
                          : op == RSQRT ? sbn4::plan::fp_rsqrt_query(k, k, {0, g_width}, pl).ok()
                          : op == DIV ? sbn4::plan::fp_div_query(k, k, {0, g_width}, pl).ok()
                          : op == SQRT ? sbn4::plan::fp_sqrt_query(k, k, {0, g_width}, pl).ok()
+                         : op == CBRT ? sbn4::plan::fp_cbrt_query(k, k, {0, g_width}, pl).ok()
                                        : sbn4::plan::fp_mul_query(sh, op == SQR, {0, g_width}, pl).ok();
             if (!q || (budget && pool + pl.frame_bytes + (uint64_t(64) << 20) > budget)) {
                 char why[160];
@@ -518,7 +536,7 @@ void time_op(Pool &p, Op op, int64_t k, bool hot, bool cold) {
 #if FPB_COMP
     std::vector<Row> comp_rows;   // this point's competitors (fpcomp: the pool converted once, outside the timer)
     if (k <= g_comp_kmax) {
-        static const int cop[] = {COMP_INV, COMP_DIV, COMP_SQRT, COMP_RSQRT, COMP_ADD, COMP_SUB, COMP_MUL, COMP_SQR};
+        static const int cop[] = {COMP_INV, COMP_DIV, COMP_SQRT, COMP_RSQRT, COMP_ADD, COMP_SUB, COMP_MUL, COMP_SQR, COMP_CBRT};
         bool any = false;
         for (int c = 0; c < COMP_NLIB; ++c) any |= want_list("ROWS", comp_series[c]);
         if (any) {

@@ -103,6 +103,15 @@ constexpr int64_t rsqrt_need(const fx &x, int64_t leps) noexcept {
     return k > 0 ? k : 0;
 }
 
+// cbrt (docs/proofs/fp-cbrt.md), x of either sign: e_top = ceil(e / 3) (cbrt |x| < B^e_top, at least B^(e_top - 1));
+// k = e_top - L2 result limbs at grid L2, the top one nonzero; error < 4 units of grid L2 <= 2^leps. k <= 0: zero.
+// The S tier takes k <= core::fp::cbrt_max_limbs (contract 03).
+constexpr int64_t cbrt_need(const fx &x, int64_t leps) noexcept {
+    const int64_t et = x.e + 2 >= 0 ? (x.e + 2) / 3 : -((-(x.e + 2) + 2) / 3);   // floor((e + 2) / 3) = ceil(e / 3)
+    const int64_t k = et - ((leps - 2) >> 6);
+    return k > 0 ? k : 0;
+}
+
 namespace detail {
 // An input of every operation: normalized, nonzero, within contract 04's ranges.
 constexpr bool valid(const fx &x) noexcept {
