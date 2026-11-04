@@ -30,6 +30,10 @@ constexpr int MMAX = 32;      // the series' blocks at most
 constexpr int DEPTH = 26;     // the binary splitting's levels at most (N < 2^25 terms)
 constexpr int LEAF_L = 8;     // a word leaf's u at most this many limbs
 constexpr int64_t BURST_MAX = int64_t(1) << 22;   // the burst method's k at most (the fp operations' range)
+constexpr limb NFOLD = 15;    // burst: an integer part n <= NFOLD folded into the top limb's first chunk (else e^n;
+                              // measured 2026-11-05: 1 -9 %, 3 -8 %, 8 -3 %, 12 -4 %, 16 -0.7 / +1.3 % at 8192 / 4102)
+constexpr int NFOLD_BITS = 4; // ceil(log2(NFOLD + 1)): the folded chunk's x < 2^NFOLD_BITS
+constexpr int64_t NFOLD_EXTRA = 1;   // its T's extra limbs: e^x < 2^((NFOLD + 1) log2 e) = 2^23.1
 enum method_id : int { M_DIOPH = 1, M_BURST = 2 };
 
 int bitw(uint64_t v) noexcept { return 64 - __builtin_clzll(v | 1); }
@@ -37,11 +41,11 @@ int bitw(uint64_t v) noexcept { return 64 - __builtin_clzll(v | 1); }
 double lgfact_lb(double m) noexcept {
     return (m * std::log(m) - m + 0.5 * std::log(6.283185307179586 * m)) * 1.4426950408889634 * (1 - 1e-12) - 1;
 }
-// The terms N of exp(x), x < B^-D (x < 1 for D = 0): the smallest N with (N + 1) 64 D + lg((N + 1)!) >= 64 (Wd + 1) + 4,
+// The terms N of exp(x), x < 2^-db (x < 1 for db = 0): the smallest N with (N + 1) db + lg((N + 1)!) >= 64 (Wd + 1) + 4,
 // so sum_{j > N} x^j / j! < 2^(-64 (Wd + 1) - 4) (1 + 1/N) relative to exp(x) >= 1 (docs/proofs/fp-exp.md 12)
-uint64_t terms_for(int64_t D, int64_t Wd) noexcept {
+uint64_t terms_bits(int64_t db, int64_t Wd) noexcept {
     const double need = 64.0 * double(Wd + 1) + 4;
-    auto ok = [&](uint64_t N) { return double(N + 1) * 64.0 * double(D) + lgfact_lb(double(N + 1)) >= need; };
+    auto ok = [&](uint64_t N) { return double(N + 1) * double(db) + lgfact_lb(double(N + 1)) >= need; };
     uint64_t lo = 1, hi = 1;
     while (!ok(hi)) hi *= 2;
     while (lo < hi) {
@@ -51,6 +55,7 @@ uint64_t terms_for(int64_t D, int64_t Wd) noexcept {
     }
     return lo;
 }
+uint64_t terms_for(int64_t D, int64_t Wd) noexcept { return terms_bits(64 * D, Wd); }   // x < B^-D
 // Q of n consecutive factors at most N: below N^n (limbs)
 int64_t qb(uint64_t n, uint64_t N) noexcept { return int64_t((n * uint64_t(bitw(N)) + 63) / 64) + 1; }
 // The sinh series' terms for f < 2^-R at Wd limbs: the smallest N with (N + 1) 2R + lg((2N + 1)!) >= 64 Wd + 3
@@ -90,8 +95,8 @@ int64_t arena_of(int64_t Wd, int64_t cap) noexcept {
         }
         return sum;
     };
-    const uint64_t N0 = terms_for(0, Wd), N1 = terms_for(1, Wd);
-    int64_t a0 = stack(N0, [](uint64_t n, int) { return int64_t(n); });
+    const uint64_t N0 = terms_bits(-NFOLD_BITS, Wd), N1 = terms_for(1, Wd);   // (N0: the folded chunk's, the largest)
+    int64_t a0 = stack(N0, [](uint64_t n, int) { return int64_t(n) + NFOLD_EXTRA; });
     for (int i = 0; (uint64_t(1) << i) < N0; ++i) a0 += std::min(cap + 1, (int64_t(1) << i) + 1);
     int64_t a1 = stack(N1, [&](uint64_t, int d) { return d == 0 ? 2 * (Wd + 2) : (4 * (Wd + 2)) >> d; });
     for (int j = 0; (uint64_t(1) << j) < N1; ++j) a1 += std::min(cap + 1, ((Wd + 2) >> j) + 1);
@@ -299,6 +304,19 @@ void cut_to(val &x, int64_t cap) noexcept {
         x.n = cap, x.e += d;
     }
 }
+// v = v 2^bits (bits >= 0): the whole limbs into the exponent, the rest by one shift of the limbs (room v.n + 1)
+void shift_up(val &v, int64_t bits) noexcept {
+    v.e += bits >> 6;
+    const unsigned r = unsigned(bits & 63);
+    if (!r || !v.n) return;
+    limb hi = 0;
+    for (int64_t i = 0; i < v.n; ++i) {
+        const limb w = v.p[i];
+        v.p[i] = (w << r) | hi;
+        hi = w >> (64 - r);
+    }
+    if (hi) v.p[v.n++] = hi;
+}
 // dst = a b cut to the run's cut limbs (dst room cut + 1; dst may be a or b)
 void vmul(ctx &c, val &dst, const val &a, const val &b) noexcept {
     if (!a.n || !b.n) {
@@ -340,24 +358,27 @@ void vadd(ctx &c, val &dst, const val &a, const val &b, int64_t room = INT64_MAX
     cut_to(dst, c.cut);
 }
 
-// ---- the binary splitting of exp(u / B^s) - 1 = T / (Q B^(s N)) (docs/proofs/fp-exp.md 12) ----
+// ---- the binary splitting of exp(u 2^-sb) - 1 = T / (Q 2^(sb N)) (docs/proofs/fp-exp.md 12) ----
 struct bctx {
     ctx *c;
     val u;
-    int64_t s;          // the per-term shift in limbs
-    bool unit;          // u = 1, s = 0: e's series (no power table)
+    int64_t sb;         // the per-term shift in bits (a chunk of limbs: 64 (D + L))
+    bool unit;          // u = 1, sb = 0: e's series (no power table)
     uint64_t N;         // the chunk's terms (Q's factors at most N)
     const val *pw;      // pw[i] = u^(2^i) (cut)
     limb *top;          // the arena's free end: the pending left values
     const limb *end;    // the arena's end (checked builds: the bound of section 12 holds)
+    int64_t tx;         // T's extra limbs for x >= 1 (the folded chunk: T < Q 2^(sb n) e^x)
 };
+constexpr int64_t limbs_of_bits(int64_t b) noexcept { return (b + 63) >> 6; }
 // a word leaf's terms at most, by u's limbs
 uint64_t leaf_len(int64_t L) noexcept { return L == 1 ? 32 : L == 2 ? 16 : L <= 4 ? 8 : 4; }
 bool is_leaf(const bctx &B, uint64_t n) noexcept {   // (the leaf's integers within cap + 80 limbs)
     const int64_t L = B.u.n;
-    return L <= LEAF_L && n <= leaf_len(L) && int64_t(n) * (B.s + L + 1) + 16 <= B.c->g.cap + 64;
+    return L <= LEAF_L && n <= leaf_len(L) && int64_t(n) * (limbs_of_bits(B.sb) + L + 1) + 16 <= B.c->g.cap + 64;
 }
-// [a, b), u of at most LEAF_L limbs: Horner, T_i = u (Q_(i+1) B^(s len) + T_(i+1)), Q_i = (i + 1) Q_(i+1) (exact, then cut)
+// [a, b), u of at most LEAF_L limbs: Horner in place, T_i = u (Q_(i+1) 2^(sb len) + T_(i+1)), Q_i = (i + 1) Q_(i+1)
+// (exact, then cut)
 void leaf(bctx &B, val &T, val &Q, uint64_t a, uint64_t b, int64_t troom, int64_t qroom) noexcept {
     ctx &c = *B.c;
     limb *X = c.b.lx, *Tp = c.b.lt;
@@ -365,24 +386,35 @@ void leaf(bctx &B, val &T, val &Q, uint64_t a, uint64_t b, int64_t troom, int64_
     int64_t tn = 0, qn = 1;
     Q.p[0] = 1;
     uint64_t len = 0;
+    limb qs[24];   // Q 2^r (Q of at most 32 factors below 2^25: 13 limbs)
     for (uint64_t i = b; i-- > a;) {
-        const int64_t off = B.s * int64_t(len), xn = std::max(tn, qn + off) + 1;
-        SBN4_CHECKED_INVARIANT(xn + L <= leaf_limbs(c.g) && qn < qroom, "fp exp: a leaf within its rooms");
-        // X = T + Q B^off (xn limbs: one spare)
-        std::memcpy(X, Tp, size_t(tn) * 8);
-        for (int64_t j = tn; j < xn; ++j) X[j] = 0;
-        const limb cq = core::add_n(X + off, X + off, Q.p, size_t(qn));
-        if (cq) core::add_1(X + off + qn, size_t(xn - off - qn), cq);
+        const int64_t ob = B.sb * int64_t(len), o = ob >> 6;
+        const unsigned r = unsigned(ob & 63);
+        const int64_t qm = qn + (r ? 1 : 0), xn = std::max(tn, qm + o) + 1;
+        SBN4_CHECKED_INVARIANT(xn + L <= leaf_limbs(c.g) && qn < qroom && qm <= 24, "fp exp: a leaf within its rooms");
+        // T += Q 2^ob (xn limbs: one spare)
+        for (int64_t j = tn; j < xn; ++j) Tp[j] = 0;
+        const limb *qp = Q.p;
+        if (r) {
+            limb hi = 0;
+            for (int64_t j = 0; j < qn; ++j) {
+                qs[j] = (Q.p[j] << r) | hi;
+                hi = Q.p[j] >> (64 - r);
+            }
+            qs[qn] = hi;
+            qp = qs;
+        }
+        const limb cq = core::add_n(Tp + o, Tp + o, qp, size_t(qm));
+        if (cq) core::add_1(Tp + o + qm, size_t(xn - o - qm), cq);
         int64_t nn = xn;
-        while (nn && !X[nn - 1]) --nn;
+        while (nn && !Tp[nn - 1]) --nn;
         if (B.unit) {
-            std::swap(X, Tp);
         } else if (L == 1) {
-            const limb hi = core::mul_1(X, X, size_t(nn), B.u.p[0]);
-            if (hi) X[nn++] = hi;
+            const limb hi = core::mul_1(Tp, Tp, size_t(nn), B.u.p[0]);
+            if (hi) Tp[nn++] = hi;
+        } else {
+            core::mul_basecase(X, Tp, size_t(nn), B.u.p, size_t(L));
             std::swap(X, Tp);
-        } else {   // (Tp consumed: the product into it)
-            core::mul_basecase(Tp, X, size_t(nn), B.u.p, size_t(L));
             nn += L;
         }
         while (nn && !Tp[nn - 1]) --nn;
@@ -412,16 +444,17 @@ void bs(bctx &B, val &T, val &Q, uint64_t a, uint64_t b, int64_t troom, int64_t 
     }
     const unsigned i = 63 - unsigned(__builtin_clzll(b - a - 1));
     const uint64_t m = a + (uint64_t(1) << i), nl = m - a;
-    const int64_t q = qb(nl, B.N), tl = std::min(c.g.cap + 2, q + B.s * int64_t(nl) + 3), ql = std::min(c.g.cap + 2, q + 1);
+    const int64_t q = qb(nl, B.N), tl = std::min(c.g.cap + 2, q + limbs_of_bits(B.sb * int64_t(nl)) + 3 + B.tx);
+    const int64_t ql = std::min(c.g.cap + 2, q + 1);
     val TL{B.top, 0, 0}, QL{B.top + tl, 0, 0};
     B.top += tl + ql;
     SBN4_CHECKED_INVARIANT(B.top <= B.end, "fp exp: the burst arena within its bound");
     bs(B, TL, QL, a, m, tl, ql);
     bs(B, T, Q, m, b, troom, qroom);   // T, Q: the right part
-    // T = T_L Q_R B^(s (b - m)) + u^(m - a) T_R ; Q = Q_L Q_R
+    // T = T_L Q_R 2^(sb (b - m)) + u^(m - a) T_R ; Q = Q_L Q_R
     val A{c.b.lx, 0, 0}, Bv{c.b.lt, 0, 0};
     vmul(c, A, TL, Q);
-    A.e += B.s * int64_t(b - m);
+    shift_up(A, B.sb * int64_t(b - m));
     if (B.unit) {
         std::memcpy(Bv.p, T.p, size_t(T.n) * 8);
         Bv.n = T.n, Bv.e = T.e;
@@ -433,38 +466,63 @@ void bs(bctx &B, val &T, val &Q, uint64_t a, uint64_t b, int64_t troom, int64_t 
     SBN4_CHECKED_INVARIANT(Q.n <= qroom, "fp exp: Q within its room");
     B.top -= tl + ql;
 }
-// Chunks of f (Wd limbs, f < B^-D0): (D, L) = (D0, max(D0, 1)), then L = D (doubling), while D < Dend and fewer than J;
-// each exp(u B^-(D + L)) = num / den (den = Q B^(s N), num = den + T) multiplied into up and dn (cut); f's consumed
-// limbs zeroed; returns the depth reached (the rest below B^-D)
-int64_t burst(ctx &c, limb *f, int64_t Wd, int64_t D0, int J, int64_t Dend, val &up, val &dn) noexcept {
+// One chunk: exp(u 2^-sb) = num / den to N terms (den = Q 2^(sb N), num = den + T) multiplied into up and dn (cut)
+void chunk(ctx &c, const val &u, int64_t sb, uint64_t N, val &up, val &dn, int64_t tx = 0) noexcept {
+    val pw[DEPTH];
+    limb *a = c.b.ar;
+    const int64_t L = u.n;
+    pw[0] = val{a, L, 0};
+    std::memcpy(a, u.p, size_t(L) * 8);
+    a += std::min(c.g.cap + 1, L + 1);
+    int np = 1;
+    while ((uint64_t(1) << np) < N) {
+        pw[np] = val{a, 0, 0};
+        vmul(c, pw[np], pw[np - 1], pw[np - 1]);
+        a += std::min(c.g.cap + 1, (int64_t(1) << np) * L + 1);
+        ++np;
+    }
+    bctx B{&c, u, sb, false, N, pw, a, c.b.ar + c.g.arena, tx};
+    SBN4_CHECKED_INVARIANT(a <= B.end, "fp exp: the power table within the arena");
+    val T{c.b.cn, 0, 0}, Q{c.b.cd, 0, 0};
+    bs(B, T, Q, 0, N, c.g.cap + 2, c.g.cap + 2);
+    shift_up(Q, sb * int64_t(N));
+    cut_to(Q, c.cut);   // (a shift by sb N bits may add a limb: within the slot's shape again)
+    val S{c.b.cs, 0, 0};
+    vadd(c, S, Q, T);
+    vmul(c, up, up, S);
+    vmul(c, dn, dn, Q);
+}
+// The top limb's chunks when f has no zero top limb (D0 = 0), by bit widths from the top (summing to 64): piece i is
+// u_i 2^-(d_i + w_i), u_i < 2^w_i, x_i < 2^-d_i (measured 2026-11-05, bench/runs/2026-11-05_exp_burst)
+constexpr int TOP_SPLIT[] = {32, 32};
+static_assert(TOP_SPLIT[0] + NFOLD_BITS <= 64 && (NFOLD >> NFOLD_BITS) == 0 && (NFOLD + 1) * 1.4427 < 64 * NFOLD_EXTRA,
+              "fp exp: the folded integer part within the first chunk's word, its bounds");
+// Chunks of f (Wd limbs, f < B^-D0): (D, L) = (D0, max(D0, 1)) (D0 = 0: the top limb by TOP_SPLIT), then L = D
+// (doubling), while D < Dend and fewer than J; each exp(u B^-(D + L)) = num / den multiplied into up and dn; f's
+// consumed limbs zeroed; returns the depth reached (the rest below B^-D). nf (<= NFOLD): an integer part folded into
+// the top limb's first chunk (u = nf 2^w + its bits, x < nf + 1; D0 is then 0)
+int64_t burst(ctx &c, limb *f, int64_t Wd, int64_t D0, int J, int64_t Dend, val &up, val &dn, limb nf = 0) noexcept {
+    if (nf) D0 = 0;
     int64_t D = D0, L = D0 > 0 ? D0 : 1;
     for (int jc = 0; D < Wd && D < Dend && jc < J; ++jc) {
         if (D + L > Wd) L = Wd - D;
-        val u{f + (Wd - D - L), L, 0};
-        trim(u);
-        if (u.n) {
-            const uint64_t N = terms_for(D, Wd);
-            val pw[DEPTH];
-            limb *a = c.b.ar;
-            pw[0] = val{a, u.n, 0};
-            std::memcpy(a, u.p, size_t(u.n) * 8);
-            a += std::min(c.g.cap + 1, L + 1);
-            int np = 1;
-            while ((uint64_t(1) << np) < N) {
-                pw[np] = val{a, 0, 0};
-                vmul(c, pw[np], pw[np - 1], pw[np - 1]);
-                a += std::min(c.g.cap + 1, (int64_t(1) << np) * L + 1);
-                ++np;
+        if (D == 0) {   // L = 1: the top limb by bits
+            const limb t = f[Wd - 1];
+            int64_t d = 0;
+            for (int w : TOP_SPLIT) {
+                limb ui = (t >> (64 - d - w)) & (w == 64 ? ~limb(0) : (limb(1) << w) - 1);
+                if (d == 0 && nf) {   // (x < nf + 1 <= 2^bitw(nf) <= 2^NFOLD_BITS)
+                    ui |= nf << w;
+                    chunk(c, val{&ui, 1, 0}, w, terms_bits(-bitw(nf), Wd), up, dn, NFOLD_EXTRA);
+                } else if (ui) {
+                    chunk(c, val{&ui, 1, 0}, d + w, terms_bits(d, Wd), up, dn);
+                }
+                d += w;
             }
-            bctx B{&c, u, D + L, false, N, pw, a, c.b.ar + c.g.arena};
-            SBN4_CHECKED_INVARIANT(a <= B.end, "fp exp: the power table within the arena");
-            val T{c.b.cn, 0, 0}, Q{c.b.cd, 0, 0};
-            bs(B, T, Q, 0, N, c.g.cap + 2, c.g.cap + 2);
-            Q.e += B.s * int64_t(N);
-            val S{c.b.cs, 0, 0};
-            vadd(c, S, Q, T);
-            vmul(c, up, up, S);
-            vmul(c, dn, dn, Q);
+        } else {
+            val u{f + (Wd - D - L), L, 0};
+            trim(u);
+            if (u.n) chunk(c, u, 64 * (D + L), terms_for(D, Wd), up, dn);
         }
         for (int64_t i = Wd - D - L; i < Wd - D; ++i) f[i] = 0;
         D += L, L = D;
@@ -475,7 +533,7 @@ int64_t burst(ctx &c, limb *f, int64_t Wd, int64_t D0, int J, int64_t Dend, val 
 void econst(ctx &c, int64_t Wd, val &num, val &den) noexcept {
     const uint64_t N = terms_for(0, Wd);
     limb one = 1;
-    bctx B{&c, val{&one, 1, 0}, 0, true, N, nullptr, c.b.ar, c.b.ar + c.g.arena};
+    bctx B{&c, val{&one, 1, 0}, 0, true, N, nullptr, c.b.ar, c.b.ar + c.g.arena, 0};   // (sb = 0)
     val T{c.b.cn, 0, 0}, Q{c.b.cd, 0, 0};
     bs(B, T, Q, 0, N, c.g.cap + 2, c.g.cap + 2);
     num = val{c.b.cs, 0, 0};
@@ -638,12 +696,10 @@ status burst_exp(ctx &c, limb *z, const fx &x, int64_t L2, int64_t k, fxr &out) 
     val NUM{c.b.NUM, 1, 0}, DEN{c.b.DEN, 1, 0};
     NUM.p[0] = DEN.p[0] = 1;
     val &up = neg ? DEN : NUM, &dn = neg ? NUM : DEN;
-    if (n) {   // e^n, e = num / den: the fraction's powers to n = 3, above e by one division and its powers
+    if (n > NFOLD) {   // e^n, e = num / den: one division and its powers (n <= NFOLD: in the top chunk)
         val en, ed;
         econst(c, Wd, en, ed);
-        if (n <= 3) {
-            for (limb i = 0; i < n; ++i) vmul(c, up, up, en), vmul(c, dn, dn, ed);
-        } else {
+        {
             fxr re;
             const status st = divide(c, re, en, ed, c.cut + 1, c.g.cap + 1);
             if (!st.ok()) return st;
@@ -660,7 +716,7 @@ status burst_exp(ctx &c, limb *z, const fx &x, int64_t L2, int64_t k, fxr &out) 
             vmul(c, up, up, R);
         }
     }
-    (void)burst(c, f, Wd, lead_zeros(f, Wd) / 64, 64, burst_stop(Wd), up, dn);
+    (void)burst(c, f, Wd, lead_zeros(f, Wd) / 64, 64, burst_stop(Wd), up, dn, n <= NFOLD ? n : 0);
     status st = exp_sinh(c, f, Wd, c.b.y);
     if (!st.ok()) return st;
     {

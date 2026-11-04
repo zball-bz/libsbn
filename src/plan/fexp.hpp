@@ -5,8 +5,8 @@
 //          relation table (logs of the primes 2 .. 41: owner 2026-11-04, "Prime-log tables to 4096"): exp(x) = 2^(q +
 //          c_0) (P / Q) exp(t'), t' < 2^-100 or so; exp(t') by J bit-burst chunks (binary splitting of exp(u / B^s))
 //          and the sinh series of the rest (rectangular splitting) with one square root;
-//   burst  (above, to 2^22 limbs; owner 2026-11-04: no tables there): exp(x) = e^n exp(f), n = floor(|x|) (e by the
-//          series of exp(1), its powers), exp(f) by bit-burst chunks from f's top limb and the sinh series of the rest;
+//   burst  (above, to 2^22; no tables there): exp(x) = e^n exp(f), n = floor(|x|) (n <= 15 in the top chunk, else e's
+//          series and powers), exp(f) by bit-burst chunks from f's top word (32-bit halves), the sinh series of the rest;
 //          an expm1 plan above the prime logs runs dioph where exp on its grid is within them
 // every integer product on one product slot of (W + 4) x (W + 4) limbs (plan/slot.hpp), the square root and the
 // division on their fp routes. Contract 05: the query is pure and quotes exactly; execution never fails.

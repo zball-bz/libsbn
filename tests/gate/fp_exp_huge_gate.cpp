@@ -2,7 +2,7 @@
 // fp exp / expm1 above the prime logs (the burst method, plan/fexp.cpp; docs/proofs/fp-exp.md sections 18-20): against
 // the reference of tests/support/exp_ref.hpp with the checks of tests/support/exp_checks.hpp (exact quotes at
 // PROT_NONE frames, the one-call API). exp at k 4102 .. 8192 (16384: x in [1/2, 1) only): x in [1/2, 1) of both signs (n = 0), integer parts
-// 1 .. 3 (e^n as a fraction) and 4 .. 40 (e by one division, its powers) of both signs, exact integers (f = 0), f just
+// 1 .. 3 and 4 .. 40 (to 15 folded into the top chunk, above e by one division and its powers) of both signs, exact integers (f = 0), f just
 // below 1, f with zero top limbs (the chunks from a depth), x to 2^10, long x (3 k limbs); expm1 at 3075 .. 6144: x in
 // [1/2, 1) and x >= 1 (exp within the prime logs on the grid: dioph), small x with exp's limbs above them (burst), tiny
 // x. The method's boundaries (dioph to 4101, burst above) and its end (2^22; expm1 3145726): the query there, one more
@@ -45,9 +45,9 @@ int main() {
             operand a = make(uk, 0, R() | limb(1) << 63, sg);   // [1/2, 1): n = 0
             planned(false, a.v, leps_of(false, a.v, k), "[1/2, 1)");
             if (k > 8192) continue;   // (16384: the reference's 1024 squarings of 2^20 bits, 0.35 s a case)
-            operand b = make(uk + 1, 1, 1 + R.below(3), !sg);   // n 1 .. 3: e^n as a fraction
+            operand b = make(uk + 1, 1, 1 + R.below(3), !sg);   // n 1 .. 3: folded into the top chunk
             planned(false, b.v, leps_of(false, b.v, k), "n <= 3");
-            operand c = make(uk + 1, 1, 4 + R.below(37), sg);   // n 4 .. 40: e by one division, its powers
+            operand c = make(uk + 1, 1, 4 + R.below(37), sg);   // n 4 .. 40: folded to 15, above e^n
             planned(false, c.v, leps_of(false, c.v, k), "n 4 .. 40");
             {
                 operand d = make(1, 1, 1 + R.below(20), !sg);   // an integer: f = 0
