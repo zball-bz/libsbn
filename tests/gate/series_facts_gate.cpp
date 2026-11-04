@@ -177,6 +177,44 @@ int main() {
     }
     CHECK(worst_slack < 0.6);   // D's bound within 60 % (+ a word) of the true length
 
+    // T's sweep of max(R's, Q's bit lengths) over long ranges (the breakpoints merged in order; bsplit.md 9.2 H)
+    // against the direct sum: common terms with P = 1, so series_bits(t, a, b) - P's bits at b - 1 - ceil log2 (b - a)
+    // is the sweep, P's bits from the single term [b - 1, b)
+    {
+        bool ok = true;
+        for (int t = 0; t < 40 && ok; ++t) {
+            series_term x{};
+            x.begin = 1, x.end = uint64_t(1) << 40;   // (finite: no decay needed)
+            x.P.cofactor = x.Q.cofactor = x.R.cofactor = 1, x.a[0] = 1;
+            x.Q.c[x.Q.nc++] = pp(3, 1 + unsigned(g.below(3)));
+            const unsigned nq = 1 + unsigned(g.below(4)), nr = 1 + unsigned(g.below(4));
+            for (unsigned i = 0; i < nq; ++i) x.Q.f[x.Q.nf++] = lin(1 + g.below(t % 2 ? 7 : 1u << 30), int64_t(g.below(50)), 1 + unsigned(g.below(3)));
+            for (unsigned i = 0; i < nr; ++i) x.R.f[x.R.nf++] = lin(1 + g.below(t % 3 ? 9 : 1u << 20), int64_t(g.below(50)), 1 + unsigned(g.below(2)));
+            CHECK(series_analyze(x, F).ok() && F.kind == recipe::common);
+            auto wsum = [&](const product &y, unsigned cb, uint64_t k) {
+                uint64_t w = cb;
+                for (unsigned i = 0; i < y.nf; ++i) {
+                    const unsigned __int128 v = (unsigned __int128)y.f[i].alpha * k + uint64_t(y.f[i].beta);
+                    const uint64_t hi = uint64_t(v >> 64), lo = uint64_t(v);
+                    w += uint64_t(hi ? 128 - __builtin_clzll(hi) : 64 - __builtin_clzll(lo)) * y.f[i].power;
+                }
+                return w;
+            };
+            for (int r = 0; r < 6 && ok; ++r) {
+                const uint64_t a = 1 + g.below(r % 2 ? 100 : 100000000), len = 33 + g.below(r % 3 ? 300 : 4000), b = a + len;
+                uint64_t want = 0;
+                for (uint64_t k = a; k < b; ++k) want += std::max(wsum(F.term.R, F.bits_cr, k), wsum(F.term.Q, F.bits_cq, k));
+                const uint64_t one = std::max(wsum(F.term.R, F.bits_cr, b - 1), wsum(F.term.Q, F.bits_cq, b - 1));
+                const uint64_t bp = series_bits(F, part::t, b - 1, b) - one;
+                unsigned cl = 0;
+                while ((uint64_t(1) << cl) < len) ++cl;
+                const uint64_t got = series_bits(F, part::t, a, b) - bp - cl;
+                ok = got == want;
+                if (!ok) std::fprintf(stderr, "sweep [%llu, %llu): %llu, directly %llu\n", (unsigned long long)a, (unsigned long long)b, (unsigned long long)got, (unsigned long long)want);
+            }
+        }
+        CHECK(ok);
+    }
     // tails and term counts
     {
         CHECK(series_analyze(e_minus_one(), F).ok());
@@ -279,6 +317,49 @@ int main() {
         }
         CHECK(ok);
         CHECK(worst < 24);
+        // the guided terms search (bsplit.md 9.2 H) against the doubling and bisection it replaced: the same n wherever
+        // the tail bound is monotone (infinite series), at most the old one's for the finite sum, every n passing
+        {
+            auto old_terms = [](const series_facts &G, double b) -> uint64_t {
+                const uint64_t k1 = std::max<uint64_t>(G.factored, 1);
+                if (series_tail_bits(G, k1) >= b) return k1;
+                uint64_t lo = k1, step = 1, hi;
+                for (;;) {
+                    hi = k1 + step;
+                    if (G.term.end && hi >= G.term.end) { hi = G.term.end; break; }
+                    if (hi >= uint64_t(1) << 62) return 0;
+                    if (series_tail_bits(G, hi) >= b) break;
+                    lo = hi, step *= 2;
+                }
+                while (hi - lo > 1) {
+                    const uint64_t mid = lo + (hi - lo) / 2;
+                    (series_tail_bits(G, mid) >= b ? hi : lo) = mid;
+                }
+                return hi;
+            };
+            std::vector<series_term> st = {e_minus_one(), chudnovsky(), zeta3(), acoth(26), acoth(4801), log2_binary(),
+                                           bterm(40), bterm(3000)};
+            for (int t = 0; t < 6; ++t) st.push_back(terms[6 + t]);
+            bool same = true;
+            for (const series_term &x : st) {
+                if (!series_analyze(x, F).ok()) continue;   // (a random term may diverge)
+                for (double b : {64.0, 150.0, 333.0, 1000.0, 3400.0, 1e4, 1e5, 3e6}) {
+                    const uint64_t n = series_terms(F, b), o = old_terms(F, b);
+                    same = same && n == o && (!n || series_tail_bits(F, n) >= b);
+                    if (n != o) std::fprintf(stderr, "terms %g bits: %llu, the old search %llu\n", b, (unsigned long long)n, (unsigned long long)o);
+                }
+            }
+            CHECK(same);
+            bool fin = true;
+            for (uint64_t n : {40ull, 512ull, 3000ull, 40960ull})
+                for (double b : {64.0, 450.0, 3000.0, 2.0 * double(n), 20.0 * double(n)}) {
+                    CHECK(series_analyze(cterm(n), F).ok());
+                    const uint64_t c = series_terms(F, b), o = old_terms(F, b);
+                    fin = fin && c && c <= o && series_tail_bits(F, c) >= b;
+                    if (!(c && c <= o)) std::fprintf(stderr, "C n %llu %g bits: %llu, the old search %llu\n", (unsigned long long)n, b, (unsigned long long)c, (unsigned long long)o);
+                }
+            CHECK(fin);
+        }
         // the values through the constant layer: C (n = 10, 100) and B - 1 (n = 16, 64) against mpmath
         struct dref { bool c; uint64_t n; const char *integer, *fraction; };
         const dref refs[] = {

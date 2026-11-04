@@ -78,6 +78,7 @@ struct series_tree {
 
 // The limbs a value of part x of [a, b) can need (series_bits plus the alignment slack of a sum).
 uint64_t series_exact_room(const series_facts &, part x, uint64_t a, uint64_t b) noexcept;
+uint64_t series_exact_room(const series_facts &, part x, uint64_t a, uint64_t b, bounds_memo *) noexcept;
 // The frame series_exact takes from e.stack at most (the parts in need of [a, b), products on up to `threads` ranks:
 // the exec's team width at the run), and the stack every team worker needs (worker_stack, when given).
 uint64_t series_exact_bytes(const series_facts &, uint64_t a, uint64_t b, unsigned need, const series_tree &,
@@ -145,9 +146,11 @@ int64_t series_top(const value &v) noexcept;
 // words. out.t, out.d (rooms of series_limited_room limbs each) = N, D with N / D within 2^-bits of the exact sum of
 // [cut[0], cut[m]). Temporaries from e.stack, at most series_limited_bytes (and *ns: the estimate of its trees and the
 // chain's products, series_tree_ns's).
-uint64_t series_limited_room(const series_facts &, const uint64_t *cut, unsigned m, double bits) noexcept;
+uint64_t series_limited_room(const series_facts &, const uint64_t *cut, unsigned m, double bits,
+                             bounds_memo * = nullptr) noexcept;
 uint64_t series_limited_bytes(const series_facts &, const uint64_t *cut, unsigned m, double bits, const series_tree &,
-                              unsigned threads, uint64_t *worker_stack = nullptr, double *ns = nullptr) noexcept;
+                              unsigned threads, uint64_t *worker_stack = nullptr, double *ns = nullptr,
+                              bounds_memo * = nullptr) noexcept;
 void series_limited(const series_facts &, const uint64_t *cut, unsigned m, double bits, const series_tree &,
                     const exec &e, node_value &out) noexcept;
 inline uint64_t series_limited_bytes(const series_facts &F, const uint64_t *cut, unsigned m, double bits, uint64_t leaf,

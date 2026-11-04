@@ -35,10 +35,13 @@ inline void trim(value &v) noexcept {
 // shapes: a direct-mapped cache of their needs by (loaded, width, grid indices).
 struct need_cache {
     static constexpr unsigned size = 1024;
-    struct entry {
-        uint32_t key;   // 0: empty
-        plan::mul_need need;
-    } e[size];
+    struct raw {   // a mul_need without its initializers (valid where its key is set)
+        uint64_t frame, stack;
+        unsigned width;
+    };
+    uint32_t key[size];   // 0: empty
+    raw need[size];
+    need_cache() noexcept { std::memset(key, 0, sizeof key); }   // (the keys only: 4 KB an account, not 32)
 };
 // the bits of |a(k)| at most (k < 2^62): the leaf's room and the first look's bound (wide: a_words limbs a coefficient)
 inline constexpr uint64_t a_bits(const series_term &t) noexcept {
@@ -67,6 +70,8 @@ struct ctx {
     uint8_t *rec = nullptr;               // its records (a run's)
     bool own_root = false;                // the serial subtree's root rooms are store_room's (a fork's child)
     diff_gen *gen = nullptr;              // the serial subtree's leaf parts by differences (exact_batch; a run's)
+    mutable bounds_memo own_memo;         // the node bounds this context asked for (bsplit.md 9.2 D)
+    bounds_memo *memo = &own_memo;        // its own, or its caller's on the same thread (an account's parts)
     ctx(const series_facts &f, const series_tree &o, const exec *ex, unsigned threads,
         const plan::tuning &t = plan::default_tuning()) noexcept
         : F(f), prog(merge_program_of(f.kind)), opt(o), e(ex), tu(&t), rule{&t, std::max(threads, 1u), false},
@@ -104,7 +109,7 @@ struct ctx {
         if (e) e->stack.rewind(k.m);
         at = k.at;
     }
-    uint64_t room(part x, uint64_t a, uint64_t b) const noexcept { return series_exact_room(F, x, a, b); }
+    uint64_t room(part x, uint64_t a, uint64_t b) const noexcept { return series_exact_room(F, x, a, b, memo); }
 };
 // r[0 .. rn) += b[0 .. bn) and -= (bn <= rn): the carry or borrow out (on the caller)
 inline limb add_short(limb *r, uint64_t rn, const limb *b, uint64_t bn) noexcept {

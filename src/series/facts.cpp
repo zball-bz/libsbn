@@ -17,7 +17,10 @@ constexpr double ln2 = 0.693147180559945309417232121458176568;
 constexpr double unit = 16 * DBL_EPSILON;   // a short chain of binary64 operations, relative
 constexpr double none = -1e300;
 
-double as_real(u128 x) noexcept { return std::ldexp(double(uint64_t(x >> 64)), 64) + double(uint64_t(x)); }
+double as_real(u128 x) noexcept {   // (times 2^64 is exact; ldexp is a library call)
+    const uint64_t hi = uint64_t(x >> 64);
+    return hi ? double(hi) * 0x1p64 + double(uint64_t(x)) : double(uint64_t(x));
+}
 // alpha k + beta as an exact integer (the caller knows it is >= 1)
 u128 factor_at(const linear_factor &f, uint64_t k) noexcept {
     const u128 p = u128(f.alpha) * k;
@@ -211,6 +214,18 @@ double product_log2_at(const product &x, double log2_c, uint64_t k, bool upper) 
 }
 // log2 of an upper bound of |a(k)| at n (sum |a_i| n^i), which bounds |a(k)| (k / n)^deg for k >= n
 double poly_log2_upper(const series_term &t, uint64_t n) noexcept {
+    if (t.a_words < 2) {   // word coefficients (|a_i| <= 2^63, n^i <= 2^682): binary64, rounded up
+        // every term and partial sum is nonnegative, so the 3 (deg + 1) roundings of 2^-53 each leave the sum within a
+        // relative 3 (deg + 1) 2^-52 below the exact one (and the magnitudes' conversions are among them)
+        double s = 0, p = 1;
+        for (unsigned i = 0; i <= t.a_degree; ++i, p *= double(n)) {
+            const int64_t c = t.a[i];
+            s += (c < 0 ? double(uint64_t(-(c + 1)) + 1) : double(c)) * p;
+        }
+        if (s <= 0) return none;
+        const double v = std::log2(s * (1 + 3 * double(t.a_degree + 1) * 0x1p-52));
+        return v + unit * (std::fabs(v) + 1);
+    }
     long double s = 0, p = 1;
     for (unsigned i = 0; i <= t.a_degree; ++i, p *= (long double)n) s += a_magnitude(t, i) * p;
     if (s <= 0) return none;
@@ -238,12 +253,48 @@ unsigned poly_bits_upper(const series_term &t, uint64_t k) noexcept {   // bit l
     return bitlen(s);
 }
 
+// ceil(n / d), d >= 1: none for d = 1, a 64-bit division where n and d fit (u128 division is a library call; the
+// bit-length breakpoints take one each)
+inline u128 ceil_div(u128 n, uint64_t d) noexcept {
+    if (d == 1) return n;
+    if (!(n >> 63) && d < (uint64_t(1) << 63)) return (uint64_t(n) + d - 1) / d;
+    return (n + d - 1) / d;
+}
 // sum over [a, b) of the bit lengths: sides[0] the R factors, sides[1] the Q factors (each with its constant's bits
 // per term); mode 0: sum of side 1, mode 1: sum of side 0, mode 2: sum of max(side 0, side 1)
 uint64_t bit_sweep(const product &r, unsigned bits_cr, const product &q, unsigned bits_cq, uint64_t a, uint64_t b,
                    unsigned mode) noexcept {
     const product *sides[2] = {&r, &q};
     const unsigned cbits[2] = {bits_cr, bits_cq};
+    if (b - a <= 32) {   // short ranges term by term, each factor's values by steps of alpha (bsplit.md 9.2 H: below some
+                         // 32 terms the breakpoints' divisions and their order cost more than the terms)
+        if (mode < 2) {
+            const product &x = *sides[mode == 0 ? 1 : 0];
+            uint64_t s = uint64_t(cbits[mode == 0 ? 1 : 0]) * (b - a);
+            for (unsigned i = 0; i < x.nf; ++i) {
+                const linear_factor &f = x.f[i];
+                u128 v = factor_at(f, a);
+                uint64_t t = 0;
+                for (uint64_t k = a; k < b; ++k, v += f.alpha) t += bitlen(v);
+                s += t * f.power;
+            }
+            return s;
+        }
+        u128 v[2][max_factors];
+        for (unsigned side = 0; side < 2; ++side)
+            for (unsigned i = 0; i < sides[side]->nf; ++i) v[side][i] = factor_at(sides[side]->f[i], a);
+        uint64_t s = 0;
+        for (uint64_t k = a; k < b; ++k) {
+            uint64_t w[2] = {cbits[0], cbits[1]};
+            for (unsigned side = 0; side < 2; ++side)
+                for (unsigned i = 0; i < sides[side]->nf; ++i) {
+                    w[side] += uint64_t(bitlen(v[side][i])) * sides[side]->f[i].power;
+                    v[side][i] += sides[side]->f[i].alpha;
+                }
+            s += std::max(w[0], w[1]);
+        }
+        return s;
+    }
     if (mode < 2) {   // one side: per factor its exact bit-length sum
         const product &x = *sides[mode == 0 ? 1 : 0];
         uint64_t s = uint64_t(cbits[mode == 0 ? 1 : 0]) * (b - a);
@@ -255,7 +306,7 @@ uint64_t bit_sweep(const product &r, unsigned bits_cr, const product &q, unsigne
                 // the first k' > k with a longer value: alpha k' + beta >= 2^w
                 const u128 target = u128(1) << w;
                 const i128 num = i128(target) - f.beta;
-                u128 kn = num <= 0 ? 0 : (u128(num) + f.alpha - 1) / f.alpha;
+                u128 kn = num <= 0 ? 0 : ceil_div(u128(num), f.alpha);
                 const uint64_t next = kn >= b ? b : uint64_t(kn);
                 s += uint64_t(next - k) * w * f.power;
                 k = next;
@@ -264,34 +315,42 @@ uint64_t bit_sweep(const product &r, unsigned bits_cr, const product &q, unsigne
         }
         return s;
     }
-    // both sides: the breakpoints of every factor, then piecewise maxima
-    uint64_t cut[2 * max_factors * 130];
-    unsigned nc = 0;
-    cut[nc++] = a, cut[nc++] = b;
-    for (const product *x : sides)
-        for (unsigned i = 0; i < x->nf; ++i) {
-            const linear_factor &f = x->f[i];
-            unsigned w = bitlen(factor_at(f, a));
-            for (;;) {
-                const u128 target = u128(1) << w;
-                const i128 num = i128(target) - f.beta;
-                const u128 kn = num <= 0 ? 0 : (u128(num) + f.alpha - 1) / f.alpha;
-                if (kn >= b) break;
-                if (kn > a) cut[nc++] = uint64_t(kn);
-                ++w;
+    // both sides: every factor's next breakpoint (the first k with a longer value), merged in order; between two
+    // breakpoints the sides' sums are constant, at each one the factors there change by their new lengths
+    struct cursor {
+        const linear_factor *f;
+        u128 next;      // >= b: none before b
+        unsigned w, side;
+    };
+    cursor cur[2 * max_factors];
+    unsigned n = 0;
+    uint64_t w[2] = {cbits[0], cbits[1]};
+    auto next_of = [](const linear_factor &f, unsigned len) {
+        const i128 num = i128(u128(1) << len) - f.beta;
+        return num <= 0 ? u128(0) : ceil_div(u128(num), f.alpha);
+    };
+    for (unsigned side = 0; side < 2; ++side)
+        for (unsigned i = 0; i < sides[side]->nf; ++i) {
+            const linear_factor &f = sides[side]->f[i];
+            const unsigned len = bitlen(factor_at(f, a));
+            w[side] += uint64_t(len) * f.power;
+            cur[n++] = cursor{&f, next_of(f, len), len, side};
+        }
+    uint64_t s = 0, k = a;
+    for (;;) {
+        u128 m = b;
+        for (unsigned i = 0; i < n; ++i) m = std::min(m, cur[i].next);
+        const uint64_t kk = uint64_t(m);
+        s += (kk - k) * std::max(w[0], w[1]);
+        if (kk >= b) break;
+        for (unsigned i = 0; i < n; ++i)
+            if (cur[i].next == m) {
+                cursor &c = cur[i];
+                const unsigned len = bitlen(factor_at(*c.f, kk));   // (a large alpha can pass several lengths)
+                w[c.side] += uint64_t(len - c.w) * c.f->power;
+                c.w = len, c.next = next_of(*c.f, len);
             }
-        }
-    std::sort(cut, cut + nc);
-    nc = unsigned(std::unique(cut, cut + nc) - cut);
-    uint64_t s = 0;
-    for (unsigned c = 0; c + 1 < nc; ++c) {
-        const uint64_t k = cut[c], len = cut[c + 1] - k;
-        uint64_t w[2];
-        for (unsigned side = 0; side < 2; ++side) {
-            w[side] = cbits[side];
-            for (unsigned i = 0; i < sides[side]->nf; ++i) w[side] += uint64_t(bitlen(factor_at(sides[side]->f[i], k))) * sides[side]->f[i].power;
-        }
-        s += len * std::max(w[0], w[1]);
+        k = kk;
     }
     return s;
 }
@@ -305,10 +364,26 @@ log_interval log2_linear_sum(uint64_t alpha, int64_t beta, uint64_t a, uint64_t 
     uint64_t k = a;
     // z = k + beta / alpha from the exact integer alpha k + beta (a large negative beta cannot cancel against k)
     auto position = [&](uint64_t i) { return as_real(factor_at(f, i)) / double(alpha); };
-    // directly while z < 8 (8.5: the comparison is rounded) and for short ranges
-    while (k < b && (b - k <= 16 || position(k) < 8.5)) {
-        sum = sum + point(std::log2(as_real(factor_at(f, k))));
-        ++k;
+    // directly while z < 8 (8.5: the comparison is rounded) and for short ranges: one log2 of the values' product, its
+    // exponent kept apart (scaling by 2^-800 is exact; values below 2^127, so the product stays below 2^927). Each value
+    // converts within a relative 2^-51 (as_real: two roundings and a sum), each product rounds within 2^-53: the product
+    // is within a relative n 2^-50 of the exact one for these n <= 25 terms (at most 9 of z < 8.5, then at most the last
+    // 16), its log2 within 1.5 n 2^-50 of the exact sum, and point() covers log2's own rounding and the exponent's sum
+    // (bsplit.md 9.2 H: one libm call instead of one a term)
+    {
+        double m = 1;
+        int64_t ex = 0;
+        unsigned n = 0;
+        while (k < b && (b - k <= 16 || position(k) < 8.5)) {
+            m *= as_real(factor_at(f, k));
+            if (m > 0x1p800) m *= 0x1p-800, ex += 800;
+            ++k, ++n;
+        }
+        if (n) {
+            const log_interval v = point(double(ex) + std::log2(m));
+            const double r = 1.5 * double(n) * 0x1p-50;
+            sum = log_interval{v.lo - r, v.hi + r};
+        }
     }
     if (k == b) return sum;
     // ln Gamma(z + h) - ln Gamma(z) = h ln z + (z + h - 1/2) log1p(h / z) - h - h / (12 z (z + h)) + E,
@@ -424,31 +499,38 @@ status series_analyze(const series_term &in, series_facts &out) noexcept {
     return ok_status();
 }
 
-uint64_t series_bits(const series_facts &F, part x, uint64_t a, uint64_t b) noexcept {
+namespace {
+uint64_t bits_of(const series_facts &F, part x, uint64_t a, uint64_t b, bounds_memo *m) noexcept;
+}
+uint64_t series_bits(const series_facts &F, part x, uint64_t a, uint64_t b) noexcept { return bits_of(F, x, a, b, nullptr); }
+namespace {
+// series_bits; the first leaf's rest [factored, b) through the memo (its d, u, t parts: one each for all three parts)
+uint64_t bits_of(const series_facts &F, part x, uint64_t a, uint64_t b, bounds_memo *m) noexcept {
     const series_term &t = F.term;
     if (a >= b) return 0;
     if (t.first.present && a == t.begin) {   // the explicit first leaf, then [factored, b)
         const unsigned bt = bitlen(t.first.t), bd = bitlen(t.first.d), bu = bitlen(t.first.u);
         if (b == F.factored) return x == part::t ? bt : x == part::d ? bd : bu;
-        const uint64_t rd = series_bits(F, part::d, F.factored, b);
+        const uint64_t rd = series_bits(F, part::d, F.factored, b, m);
         if (x == part::d) return bd + rd;
-        const uint64_t ru = F.kind == recipe::common ? series_bits(F, part::u, F.factored, b) : 0;
+        const uint64_t ru = F.kind == recipe::common ? series_bits(F, part::u, F.factored, b, m) : 0;
         if (x == part::u) return bu + ru;
-        const uint64_t rt = series_bits(F, part::t, F.factored, b);
+        const uint64_t rt = series_bits(F, part::t, F.factored, b, m);
         return std::max<uint64_t>(bt + rd, bu + rt) + 1;   // T = t D_rest + u T_rest
     }
     const uint64_t len = b - a;
-    // D and U: the exact sums of the factors' bit lengths, or the interval log sum's upper bound + 1 when smaller
-    // (bitlen(prod x) <= floor(sum log2 x) + 1; the bit lengths round each factor up, about half a bit each)
-    auto by_logs = [&](const product &y, double log2_c, uint64_t sweep) {
+    // D and U: the interval log sum's upper bound + 1 (bitlen(prod x) <= floor(sum log2 x) + 1), the exact sums of the
+    // factors' bit lengths only where it fails (bsplit.md 9.2 H, 2026-11-04: before, the smaller of the two, which was
+    // the log bound but where nearly every value sits just below a power of two, then by a bit or two; the bit lengths
+    // round each factor up, about half a bit each)
+    auto by_logs = [&](const product &y, double log2_c, unsigned mode) {
         const log_interval l = product_log2_sum(y, log2_c, a, b);
         const double up = std::floor(l.hi) + 1;
-        return up >= 0 && up < double(sweep) ? uint64_t(up) : sweep;
+        return up >= 0 && up < 0x1p62 ? uint64_t(up) : bit_sweep(t.R, F.bits_cr, t.Q, F.bits_cq, a, b, mode);
     };
     switch (x) {
-        case part::d: return by_logs(t.Q, F.log2_cq, bit_sweep(t.R, F.bits_cr, t.Q, F.bits_cq, a, b, 0));
-        case part::u:
-            return F.kind == recipe::common ? by_logs(t.R, F.log2_cr, bit_sweep(t.R, F.bits_cr, t.Q, F.bits_cq, a, b, 1)) : 1;
+        case part::d: return by_logs(t.Q, F.log2_cq, 0);
+        case part::u: return F.kind == recipe::common ? by_logs(t.R, F.log2_cr, 1) : 1;
         case part::t: break;
     }
     // max_k bits P(k) (every factor and |a| grow with k: at b - 1), then the products around it
@@ -459,6 +541,7 @@ uint64_t series_bits(const series_facts &F, part x, uint64_t a, uint64_t b) noex
     const uint64_t scale = F.kind == recipe::binary ? uint64_t(t.stride) * (len - 1) : 0;
     return bp + around + scale + ceil_log2(len);
 }
+}  // namespace
 
 namespace {
 // sum_{k in [a, b)} v2(alpha k + beta) of a factor >= 1 on the range (values below 2^127)
@@ -666,35 +749,140 @@ double series_abs_tail_log2(const series_facts &F, uint64_t a) noexcept {
     return add(sum, first);
 }
 
+namespace {
+bounds_memo::entry &memo_slot(bounds_memo &m, uint32_t key, uint64_t a, uint64_t b) noexcept {
+    const uint64_t h = (a * 0x9e3779b97f4a7c15ull) ^ (b * 0xc2b2ae3d27d4eb4full) ^ (uint64_t(key) << 59);
+    bounds_memo::entry &x = m.e[(h ^ (h >> 29)) & (bounds_memo::size - 1)];
+    if (x.key != key || x.a != a || x.b != b) x.key = key, x.a = a, x.b = b, x.valid = 0;
+    return x;
+}
+}  // namespace
+
+uint64_t series_bits(const series_facts &F, part x, uint64_t a, uint64_t b, bounds_memo *m) noexcept {
+    if (!m) return bits_of(F, x, a, b, nullptr);
+    {
+        bounds_memo::entry &e = memo_slot(*m, uint32_t(x) + 1, a, b);
+        if (e.valid & 1) return e.bits;
+    }
+    const uint64_t v = bits_of(F, x, a, b, m);   // (its first-leaf parts may take other slots: the entry looked up again)
+    bounds_memo::entry &e = memo_slot(*m, uint32_t(x) + 1, a, b);
+    e.bits = v, e.valid |= 1;
+    return v;
+}
+uint64_t series_twos(const series_facts &F, part x, uint64_t a, uint64_t b, bounds_memo *m) noexcept {
+    if (!m) return series_twos(F, x, a, b);
+    bounds_memo::entry &e = memo_slot(*m, uint32_t(x) + 1, a, b);
+    if (!(e.valid & 2)) e.twos = series_twos(F, x, a, b), e.valid |= 2;
+    return e.twos;
+}
+double series_abs_tail_log2(const series_facts &F, uint64_t a, bounds_memo *m) noexcept {
+    if (!m) return series_abs_tail_log2(F, a);
+    bounds_memo::entry &e = memo_slot(*m, 4, a, 0);
+    double v;
+    if (!(e.valid & 1)) {
+        v = series_abs_tail_log2(F, a);
+        std::memcpy(&e.bits, &v, 8), e.valid |= 1;
+    } else {
+        std::memcpy(&v, &e.bits, 8);
+    }
+    return v;
+}
+
 uint64_t series_kept_words(const series_facts &F, double bits, uint64_t a, unsigned blocks) noexcept {
-    const double tail = series_abs_tail_log2(F, a);
+    return series_kept_words(F, bits, a, blocks, nullptr);
+}
+uint64_t series_kept_words(const series_facts &F, double bits, uint64_t a, unsigned blocks, bounds_memo *m) noexcept {
+    const double tail = series_abs_tail_log2(F, a, m);
     if (tail >= 1e299) return UINT64_MAX;   // no bound: keep everything
     const double need = bits + tail + std::log2(16.0 * std::max(blocks, 1u)) + 1e-6 * (std::fabs(bits) + 1);
     return need <= 0 ? 2 : uint64_t(std::ceil(need / 64)) + 1;
 }
 
-uint64_t series_terms(const series_facts &F, double bits) noexcept {
-    const uint64_t k1 = std::max<uint64_t>(F.factored, 1), limit = uint64_t(1) << 62;
-    if (series_tail_bits(F, k1) >= bits) return k1;
-    // double the distance until the bound holds, then the smallest such n by bisection (the bound is monotone once the
-    // ratio bound is below 1; any n returned satisfies it)
-    uint64_t lo = k1, step = 1, hi;
-    for (;;) {
-        hi = k1 + step;
-        if (F.term.end && hi >= F.term.end) {   // a finite sum: all of it at most
-            hi = F.term.end;
-            break;
+namespace {
+// The least n in (lo, cap] with f(n) >= 0, f monotone and f(lo) = flo < 0 (-1e300: the bound does not hold there yet):
+// from a guess, galloping up past it while f fails, then interpolation between the bracket's values (the tail bounds are
+// close to linear in n for geometric series, n log n for faster ones) with the Illinois correction (an end kept twice
+// in a row has its value halved for the next interpolation), bisection where a value is not finite. 0 when f(cap) < 0.
+// Any n returned satisfies f; the least where f is monotone.
+template <class Fn> uint64_t least_passing(Fn &&f, uint64_t lo, double flo, uint64_t cap, uint64_t guess) noexcept {
+    uint64_t n = std::min(std::max(guess, lo + 1), cap), hi = 0;
+    double fhi = 0, v = f(n);
+    if (v >= 0) {
+        hi = n, fhi = v;
+    } else {
+        uint64_t step = std::max<uint64_t>(1, (n - lo) / 8);
+        for (;;) {
+            lo = n, flo = v;
+            if (n == cap) return 0;
+            n = cap - n <= step ? cap : n + step;
+            step *= 2;
+            if ((v = f(n)) >= 0) {
+                hi = n, fhi = v;
+                break;
+            }
         }
-        if (hi >= limit) return 0;
-        if (series_tail_bits(F, hi) >= bits) break;
-        lo = hi, step *= 2;
     }
+    int kept = 0;   // the end kept by the last probe: -1 lo, 1 hi
+    double glo = flo, ghi = fhi;   // the values the interpolation uses
     while (hi - lo > 1) {
-        const uint64_t mid = lo + (hi - lo) / 2;
-        if (series_tail_bits(F, mid) >= bits) hi = mid;
-        else lo = mid;
+        uint64_t m = lo + (hi - lo) / 2;
+        if (glo > -1e299 && ghi < 1e299 && ghi > glo) {
+            const double x = double(lo) + double(hi - lo) * (-glo / (ghi - glo));
+            m = x >= double(hi) ? hi - 1 : std::max(lo + 1, std::min(hi - 1, uint64_t(std::ceil(x))));
+        }
+        v = f(m);
+        if (v >= 0) {
+            hi = m, fhi = ghi = v;
+            glo = kept == -1 ? glo / 2 : flo;   // lo kept twice: its weight halved
+            kept = -1;
+        } else {
+            lo = m, flo = glo = v;
+            ghi = kept == 1 ? ghi / 2 : fhi;
+            kept = 1;
+        }
     }
     return hi;
+}
+}  // namespace
+
+// The least n with series_tail_bits(n) >= bits (bsplit.md 9.2 H): a guess from the rate (binary: stride bits a term;
+// geometric: -log2 rho; faster: d log2 n! for d = deg Q - deg R with the constants and alphas' rate, a few Newton steps),
+// then least_passing on the tail bound itself, a few evaluations instead of a doubling and a bisection (2 log2 N). A
+// finite sum (gamma.md 5: its tail a range bound over [n, end), costly) is found first on its single terms' bounds (each
+// below the range's first chunk), then the range bound from there.
+uint64_t series_terms(const series_facts &F, double bits) noexcept {
+    const series_term &t = F.term;
+    const uint64_t k1 = std::max<uint64_t>(F.factored, 1), limit = (uint64_t(1) << 62) - 1;
+    const double f1 = series_tail_bits(F, k1) - bits;
+    if (f1 >= 0) return k1;
+    const uint64_t cap = t.end ? t.end : limit;
+    auto tail = [&](uint64_t n) { return series_tail_bits(F, n) - bits; };
+    uint64_t guess = k1 + 1;
+    if (t.end) {   // the single terms' bounds: the least n whose term is below 2^-bits
+        auto one = [&](uint64_t n) {
+            const double r = series_range_log2(F, n, n + 1);
+            return r <= none / 2 ? 1e300 : -r - bits;
+        };
+        guess = least_passing(one, k1, -1e300, cap - 1, k1 + 1);
+        if (!guess) guess = cap;
+    } else if (F.kind == recipe::binary) {
+        guess = uint64_t(std::max(1.0, std::ceil((bits + double(t.shift)) / double(t.stride)))) + 1;
+    } else if (F.log2_rho > none / 2) {
+        guess = k1 + uint64_t(std::min(double(limit / 2), std::ceil(bits / -F.log2_rho))) + 1;
+    } else if (F.deg_q > F.deg_r) {   // d (n log2 n - n log2 e) + c n = bits
+        double c = F.log2_cq - F.log2_cr;
+        for (unsigned i = 0; i < t.Q.nf; ++i) c += t.Q.f[i].power * std::log2(double(t.Q.f[i].alpha));
+        for (unsigned i = 0; i < t.R.nf; ++i) c -= t.R.f[i].power * std::log2(double(t.R.f[i].alpha));
+        const double d = double(F.deg_q - F.deg_r), log2e = 1.4426950408889634;
+        double n = std::max(4.0, bits / (d * std::log2(std::max(4.0, bits))));
+        for (int it = 0; it < 6; ++it) {
+            const double g = d * (n * std::log2(n) - n * log2e) + c * n - bits, dg = d * std::log2(n) + c;
+            if (!(dg > 0)) break;
+            n = std::max(2.0, n - g / dg);
+        }
+        guess = k1 + uint64_t(std::min(double(limit / 2), std::ceil(n)));
+    }
+    return least_passing(tail, k1, f1 > none / 2 ? f1 : -1e300, cap, guess);
 }
 
 }  // namespace sbn4::series

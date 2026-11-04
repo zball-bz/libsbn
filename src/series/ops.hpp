@@ -55,8 +55,9 @@ struct series_backend {
 // to series_kept_words(bits, cut[i], m) words. One N and one D, the results' handles n and d (rooms of
 // series_chain_room limbs): a merge's products that read the tail's D first, then D its truncated new value (the old
 // one dead), then the products that read the tail's N, then N the sum.
-uint64_t series_chain_room(const series_facts &, const uint64_t *cut, unsigned m, double bits) noexcept;
+uint64_t series_chain_room(const series_facts &, const uint64_t *cut, unsigned m, double bits,
+                           bounds_memo * = nullptr) noexcept;
 void series_chain(const series_facts &, const series_backend &, const uint64_t *cut, unsigned m, double bits,
-                  series_handle n, series_handle d) noexcept;
+                  series_handle n, series_handle d, bounds_memo * = nullptr) noexcept;
 
 }  // namespace sbn4::series

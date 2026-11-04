@@ -3,7 +3,8 @@
 //   - Normalization: equal factors and primes merged, factors and constant parts common to P, Q, R (common) or to
 //     P, Q (binary) cancelled at definition (bsplit.md section 4.1; a hyper series has none to cancel).
 //   - Capacity: an upper bound of the bit length of T, D, U of any node [a, b), from exact sums of the factors' bit
-//     lengths (they step at powers of two): for allocation.
+//     lengths (they step at powers of two; D and U from the interval log sums, the bit lengths where those fail): for
+//     allocation.
 //   - Contribution: a root-anchored lower bound of -log2 |U(begin, a) / D(begin, a)|, the weight of an error at a node
 //     starting at a, and a lower bound of -log2 |sum_{k >= n} term_k|, from interval bounds of sum log2 (alpha k + beta)
 //     (the log-Gamma difference with one Stirling correction, libsbn v3's LogProductEstimator): for the number of
@@ -90,6 +91,26 @@ uint64_t series_kept_words(const series_facts &, double bits, uint64_t a, unsign
 // The smallest n found with series_tail_bits(n) >= bits: the terms [begin, n) carry the sum to within 2^-bits; 0 when
 // there is none below 2^62.
 uint64_t series_terms(const series_facts &, double bits) noexcept;
+
+// A memo of node bounds for one query or one run (bsplit.md 9.2 D): series_bits and series_twos of (part, a, b) and
+// series_abs_tail_log2 of a, the same values the pure functions give, each computed once where a plan's rules ask for
+// the same node again (the chain's rooms, the block rule, the cancellation rule, a level's rooms and batches, the
+// merges' transform sizes). One per caller and thread (never shared: a fork part takes its own). nullptr: none.
+struct bounds_memo {
+    static constexpr unsigned size = 64;
+    struct entry {
+        uint64_t a, b, bits, twos;
+        uint32_t key;     // 0: empty; part + 1 (1 .. 3), or 4: the absolute tail at a (bits holds the double)
+        uint32_t valid;   // bit 0: bits, bit 1: twos
+    } e[size];
+    bounds_memo() noexcept {
+        for (entry &x : e) x.key = 0;
+    }
+};
+uint64_t series_bits(const series_facts &, part x, uint64_t a, uint64_t b, bounds_memo *) noexcept;
+uint64_t series_twos(const series_facts &, part x, uint64_t a, uint64_t b, bounds_memo *) noexcept;
+double series_abs_tail_log2(const series_facts &, uint64_t a, bounds_memo *) noexcept;
+uint64_t series_kept_words(const series_facts &, double bits, uint64_t a, unsigned blocks, bounds_memo *) noexcept;
 
 // sum_{k in [a, b)} log2(alpha k + beta) within [lo, hi] (alpha >= 1, alpha a + beta >= 1, b < 2^62).
 struct log_interval {

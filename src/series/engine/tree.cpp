@@ -17,8 +17,8 @@ constexpr uint64_t part_stack = 128 << 10;
 uint64_t split_point(const ctx &c, uint64_t a, uint64_t b, double theta) noexcept {
     if (c.opt.split == tree_split::midpoint) return a + uint64_t(double(b - a) * theta);
     auto mass = [&](uint64_t x, uint64_t y) {
-        double s = double(series_bits(c.F, part::t, x, y)) + double(series_bits(c.F, part::d, x, y));
-        if (c.F.kind == recipe::common) s += double(series_bits(c.F, part::u, x, y));
+        double s = double(series_bits(c.F, part::t, x, y, c.memo)) + double(series_bits(c.F, part::d, x, y, c.memo));
+        if (c.F.kind == recipe::common) s += double(series_bits(c.F, part::u, x, y, c.memo));
         return s;
     };
     const double target = theta * mass(a, b);
@@ -47,13 +47,15 @@ struct fork_plan {
 // The least estimate of [a, b) on `threads` ranks over the serial subtree and the forks (each part again either);
 // with a plan, the decisions of the least into it (node *idx, the parts after it).
 double best_ns(const ctx &c, uint64_t a, uint64_t b, unsigned need, unsigned threads, fork_plan *fp, int *idx) noexcept {
-    const double ser = serial_ns(c, a, b, need, threads);
     if (fp) {
         SBN4_INVARIANT(fp->count < max_fork_nodes, "series: a tree's fork nodes");
         *idx = int(fp->count);
         fp->n[fp->count++] = fork_node{a, b, 0, {0, 0}, {0, 0}, need, threads, 0, {-1, -1}, false};
     }
-    if (!c.opt.forks || threads < 2 || b - a < 4 * c.leaf || ser < fork_min_ns) return ser;
+    const bool can_fork = c.opt.forks && threads >= 2 && b - a >= 4 * c.leaf;
+    if (!can_fork && c.e) return 0;   // a run reads only the forks (bsplit.md 9.2 D: its level tables once, serial_root's)
+    const double ser = serial_ns(c, a, b, need, threads);
+    if (!can_fork || ser < fork_min_ns) return ser;
     const unsigned w0 = threads / 2, w1 = threads - w0;
     const uint64_t m = split_point(c, a, b, double(w0) / double(threads));
     if (m <= a || m >= b) return ser;
@@ -114,6 +116,7 @@ void top(ctx &c, fork_plan &fp, int idx, node_value &out) noexcept {
         c0.rule.loaded = c1.rule.loaded = c.opt.loaded != 0;   // as fork_part runs them
         c0.cp = c1.cp = c.cp;
         c0.cache = c1.cache = c.cache;
+        c0.memo = c1.memo = c.memo;   // (the account: one thread)
         node_value t0{}, t1{};
         top(c0, fp, N.child[0], t0);
         top(c1, fp, N.child[1], t1);
@@ -138,7 +141,7 @@ void tree(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out) noexce
     const auto mk = c.save();
     const cancel_plan *const cp0 = c.cp;
     const cancel_prog *const ct0 = c.ct;
-    const bool by_rule = !c.opt.gcd_rule || series_exact_room(c.F, part::d, a, b) >= cancel_min_limbs;
+    const bool by_rule = !c.opt.gcd_rule || series_exact_room(c.F, part::d, a, b, c.memo) >= cancel_min_limbs;
     if (c.opt.gcd && c.opt.gcd < 32 && by_rule && !c.cp &&
         cancel_query(c.F, std::max(a, c.F.factored), b, uint32_t(1) << c.opt.gcd, c.opt.gcd_vectors, cpl)) {
         limb *st = c.take(cpl.table_bytes / 8);
@@ -156,9 +159,10 @@ void tree_body(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out) n
     if (!c.e) c.ns += est;
     if (c.e && fp.n[0].fork) {
         ctx acc(c.F, c.opt, nullptr, c.width, *c.tu);
-        need_cache cache{};
+        need_cache cache;
         acc.cache = &cache;
         acc.cp = c.cp;
+        acc.memo = c.memo;   // (the leader's thread, before the forks)
         node_value t{};
         top(acc, fp, 0, t);
     }
@@ -174,10 +178,13 @@ using namespace engine;
 uint64_t series_exact_room(const series_facts &F, part x, uint64_t a, uint64_t b) noexcept {
     return (series_bits(F, x, a, b) - series_twos(F, x, a, b)) / 64 + 4;
 }
+uint64_t series_exact_room(const series_facts &F, part x, uint64_t a, uint64_t b, bounds_memo *m) noexcept {
+    return (series_bits(F, x, a, b, m) - series_twos(F, x, a, b, m)) / 64 + 4;
+}
 uint64_t series_exact_bytes(const series_facts &F, uint64_t a, uint64_t b, unsigned need, const series_tree &t,
                             unsigned threads, uint64_t *worker_stack) noexcept {
     ctx c(F, t, nullptr, threads);
-    need_cache cache{};
+    need_cache cache;
     c.cache = &cache;
     node_value out{};
     tree(c, a, b, need, out);

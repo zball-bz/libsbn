@@ -10,22 +10,23 @@ namespace sbn4::series {
 namespace {
 
 // the kept words at block i: the rule, at most the exact tail's length (truncation past it does nothing)
-uint64_t words(const series_facts &F, const uint64_t *cut, unsigned m, double bits, unsigned i) noexcept {
-    return std::min(series_kept_words(F, bits, cut[i], m), series_exact_room(F, part::t, cut[i], cut[m]));
+uint64_t words(const series_facts &F, const uint64_t *cut, unsigned m, double bits, unsigned i, bounds_memo *mm) noexcept {
+    return std::min(series_kept_words(F, bits, cut[i], m, mm), series_exact_room(F, part::t, cut[i], cut[m], mm));
 }
 // the tail's N and D at block i (the chain from cut[i]) at most these limbs
-uint64_t tail_n(const series_facts &F, const uint64_t *cut, unsigned m, double bits, unsigned i) noexcept {
-    return std::min(words(F, cut, m, bits, i), series_exact_room(F, part::t, cut[i], cut[m]));
+uint64_t tail_n(const series_facts &F, const uint64_t *cut, unsigned m, double bits, unsigned i, bounds_memo *mm) noexcept {
+    return std::min(words(F, cut, m, bits, i, mm), series_exact_room(F, part::t, cut[i], cut[m], mm));
 }
-uint64_t tail_d(const series_facts &F, const uint64_t *cut, unsigned m, double bits, unsigned i) noexcept {
-    return std::min(words(F, cut, m, bits, i), series_exact_room(F, part::d, cut[i], cut[m]));
+uint64_t tail_d(const series_facts &F, const uint64_t *cut, unsigned m, double bits, unsigned i, bounds_memo *mm) noexcept {
+    return std::min(words(F, cut, m, bits, i, mm), series_exact_room(F, part::d, cut[i], cut[m], mm));
 }
 // N's room: the last block's exact T, a merge's sum (w + 3 limbs of window, + 2) and its spare; D's: the last block's
 // exact D and the kept words
-void rooms(const series_facts &F, const uint64_t *cut, unsigned m, double bits, uint64_t &nroom, uint64_t &droom) noexcept {
-    nroom = series_exact_room(F, part::t, cut[m - 1], cut[m]), droom = series_exact_room(F, part::d, cut[m - 1], cut[m]);
+void rooms(const series_facts &F, const uint64_t *cut, unsigned m, double bits, uint64_t &nroom, uint64_t &droom,
+           bounds_memo *mm) noexcept {
+    nroom = series_exact_room(F, part::t, cut[m - 1], cut[m], mm), droom = series_exact_room(F, part::d, cut[m - 1], cut[m], mm);
     for (unsigned i = 0; i + 1 < m; ++i) {
-        const uint64_t w = words(F, cut, m, bits, i);
+        const uint64_t w = words(F, cut, m, bits, i, mm);
         nroom = std::max(nroom, w + 6), droom = std::max(droom, w);
     }
 }
@@ -43,14 +44,14 @@ bool tail_shape(const merge_program &p) noexcept {
 
 }  // namespace
 
-uint64_t series_chain_room(const series_facts &F, const uint64_t *cut, unsigned m, double bits) noexcept {
+uint64_t series_chain_room(const series_facts &F, const uint64_t *cut, unsigned m, double bits, bounds_memo *mm) noexcept {
     uint64_t nroom, droom;
-    rooms(F, cut, m, bits, nroom, droom);
+    rooms(F, cut, m, bits, nroom, droom, mm);
     return std::max(nroom, droom);
 }
 
 void series_chain(const series_facts &F, const series_backend &B, const uint64_t *cut, unsigned m, double bits,
-                  series_handle n, series_handle d) noexcept {
+                  series_handle n, series_handle d, bounds_memo *mm) noexcept {
     SBN4_REQUIRE(m >= 1, "series_chain: at least one block");
     const merge_program prog = merge_program_of(F.kind);
     SBN4_INVARIANT(tail_shape(prog), "series_chain: the recipe's tail merge");
@@ -58,19 +59,19 @@ void series_chain(const series_facts &F, const series_backend &B, const uint64_t
     // the last block into n and d
     B.node(X, cut[m - 1], cut[m], need_t | need_d, n, d, n);
     {
-        const uint64_t w = words(F, cut, m, bits, m - 1);
+        const uint64_t w = words(F, cut, m, bits, m - 1, mm);
         B.truncate(X, n, w), B.truncate(X, d, w);
     }
     const unsigned nb = F.kind == recipe::common ? (need_t | need_d | need_u) : (need_t | need_d);
     const merge_output &oN = prog.out[0], &oD = prog.out[1];
     for (unsigned i = m - 1; i-- > 0;) {
-        const uint64_t lo = cut[i], mid = cut[i + 1], hi = cut[m], w = words(F, cut, m, bits, i);
+        const uint64_t lo = cut[i], mid = cut[i + 1], hi = cut[m], w = words(F, cut, m, bits, i, mm);
         // the block (exact, a resident subtree) and its bounds; the tail's
-        const uint64_t bt = series_exact_room(F, part::t, lo, mid), bd = series_exact_room(F, part::d, lo, mid);
-        const uint64_t bu = nb & need_u ? series_exact_room(F, part::u, lo, mid) : 1;
+        const uint64_t bt = series_exact_room(F, part::t, lo, mid, mm), bd = series_exact_room(F, part::d, lo, mid, mm);
+        const uint64_t bu = nb & need_u ? series_exact_room(F, part::u, lo, mid, mm) : 1;
         const series_handle T = B.make(X, bt), D = B.make(X, bd), U = B.make(X, bu);
         B.node(X, lo, mid, nb, T, D, U);
-        const uint64_t tnb = tail_n(F, cut, m, bits, i + 1), tdb = tail_d(F, cut, m, bits, i + 1);
+        const uint64_t tnb = tail_n(F, cut, m, bits, i + 1, mm), tdb = tail_d(F, cut, m, bits, i + 1, mm);
         auto op = [&](operand o) { return o == operand::lt ? T : o == operand::ld ? D : o == operand::lu ? U : o == operand::rt ? n : d; };
         auto bound = [&](operand o) { return o == operand::lt ? bt : o == operand::ld ? bd : o == operand::lu ? bu : o == operand::rt ? tnb : tdb; };
         auto product = [&](int8_t q) {   // into a new handle of the product's room

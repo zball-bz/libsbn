@@ -44,10 +44,10 @@ void divide_by(const ctx &c, const uint8_t *g, limb *gl, value *const *v, unsign
 }
 uint64_t level_room(const ctx &c, part x, uint64_t a, uint64_t b, uint64_t hi, uint64_t lo, bool root) noexcept {
     if (x == part::u && c.F.kind != recipe::common) return 1;   // unused (U = 1)
-    if (root) return series_exact_room(c.F, x, a, b);
-    uint64_t bits = series_bits(c.F, x, b - hi, b);
+    if (root) return series_exact_room(c.F, x, a, b, c.memo);
+    uint64_t bits = series_bits(c.F, x, b - hi, b, c.memo);
     const bool first = c.F.term.first.present && a == c.F.term.begin;
-    if (first) bits = std::max(bits, series_bits(c.F, x, a, a + hi));
+    if (first) bits = std::max(bits, series_bits(c.F, x, a, a + hi, c.memo));
     const uint64_t tw = std::min(bits, series_twos_min(c.F, x, first ? lo - 1 : lo));
     return (bits - tw) / 64 + 4;
 }
@@ -92,20 +92,34 @@ bool words_fit(const ctx &c, uint64_t b) noexcept {
 }
 unsigned levels_of(const ctx &c, uint64_t a, uint64_t b, level *lv, bool slots, bool own) noexcept {
     const uint64_t len = b - a;
+    const bool first = c.F.term.first.present && a == c.F.term.begin, common = c.F.kind == recipe::common;
+    const bool shared = c.F.kind == recipe::hyper && c.opt.shared;
     unsigned n = 0;
     for (;;) {
         level &L = lv[n];
         const uint64_t hi = level_hi(len, n), lo = level_lo(len, n);
-        for (unsigned x = 0; x < 3; ++x)   // the root's: the caller's (own: a fork's, store_room's)
-            L.room[x] = n || own ? store_room(c, part(x), a, b, hi, lo, n == 0) : level_room(c, part(x), a, b, hi, lo, true);
-        L.hi = hi, L.merges = hi > c.leaf, L.batches = lo <= c.leaf, L.words = 0;
-        for (unsigned x = 0; x < 3; ++x) {   // the exact batches' integers: the level's longest batch at its end bounds
-            L.work[x] = 1;                   // every node there (the leftmost with the first leaf apart)
-            if (!L.batches || (x == 2 && c.F.kind != recipe::common)) continue;
-            uint64_t bits = series_bits(c.F, part(x), b - std::min(hi, b - a), b);
-            if (c.F.term.first.present && a == c.F.term.begin) bits = std::max(bits, series_bits(c.F, part(x), a, a + std::min(hi, b - a)));
-            L.work[x] = bits / 64 + 3;
+        // the level's bits of each part once (level_room's, store_room's and the batches' are the same bound: the
+        // rightmost node of the longer length, the leftmost with the first leaf; the root's [a, b) itself)
+        uint64_t bits[3] = {0, 0, 0};
+        for (unsigned x = 0; x < 3; ++x) {
+            if (x == 2 && !common) continue;
+            bits[x] = series_bits(c.F, part(x), b - hi, b, c.memo);
+            if (first && n) bits[x] = std::max(bits[x], series_bits(c.F, part(x), a, a + hi, c.memo));
         }
+        // the rooms as level_room / store_room give them (the root's: the caller's, exact; own: a fork's, store_room's)
+        for (unsigned x = 0; x < 3; ++x) {
+            if (x == 2 && !common) {
+                L.room[x] = 1;
+                continue;
+            }
+            const uint64_t tw = n == 0 ? series_twos(c.F, part(x), a, b, c.memo)
+                                       : std::min(bits[x], series_twos_min(c.F, part(x), first ? lo - 1 : lo));
+            L.room[x] = (bits[x] - tw) / 64 + 4;
+        }
+        if (shared && (n || own)) L.room[1] = std::max(L.room[1], L.room[0]);
+        L.hi = hi, L.merges = hi > c.leaf, L.batches = lo <= c.leaf, L.words = 0;
+        for (unsigned x = 0; x < 3; ++x)   // the exact batches' integers: the level's longest batch at its end bounds
+            L.work[x] = !L.batches || (x == 2 && !common) ? 1 : bits[x] / 64 + 3;   // every node there
         if (L.batches && c.F.kind != recipe::binary && words_fit(c, b)) {
             const uint64_t twd = series_twos_min(c.F, part::d, lo), twu = series_twos_min(c.F, part::u, lo);
             L.words = twd <= 128 && twu <= 128;   // the rooms' slack (4 limbs) holds the working limbs and the twos
