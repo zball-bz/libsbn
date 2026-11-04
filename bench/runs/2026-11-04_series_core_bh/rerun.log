@@ -1,0 +1,70 @@
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun series-core-v4-1104f-w1-e: W1 (w1): modes fresh, 230 cases, x (10,)..(262144,), estimated timed work 5.6 s
+method budget series-core-v4-1104f-w1-e: 6 s of 120 s used by earlier specs; this spec may use 114 s (spec 1200 s)
+clock pinned at pin 4.55 GHz (cpus 3,19): harness perfrun-v3
+run f50e2dd6-5049-48fc-bc65-365c2808b15a: W1 on cpu 3; files /home/dev/.local/share/bh/runs/f50e2dd6-5049-48fc-bc65-365c2808b15a
+view http://dev-nucboxevox2:8711/#run=f50e2dd6-5049-48fc-bc65-365c2808b15a
+query: 230 cases, 230 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/12 exit 0 wall 0.35 s (est 1.4, calib 1.00) T 43.5 -> 53.0 C wait 0 s points 58 timed 58
+p2/12 exit 0 wall 0.35 s (est 1.5, calib 1.00) T 53.125 -> 60.375 C wait 0 s points 58 timed 58
+p3/12 exit 0 wall 0.34 s (est 1.3, calib 1.00) T 60.5 -> 65.625 C wait 0 s points 57 timed 57
+p4/12 exit 0 wall 0.34 s (est 1.4, calib 1.00) T 65.75 -> 69.25 C wait 0 s points 57 timed 57
+p5/12 exit 0 wall 0.35 s (est 1.4, calib 1.00) T 69.25 -> 72.125 C wait 0 s points 58 timed 58
+p6/12 exit 0 wall 0.35 s (est 1.5, calib 1.00) T 72.125 -> 74.125 C wait 0 s points 58 timed 58
+p7/12 exit 0 wall 0.34 s (est 1.3, calib 1.00) T 74.25 -> 75.625 C wait 0 s points 57 timed 57
+p8/12 exit 0 wall 0.34 s (est 1.4, calib 1.00) T 75.625 -> 76.625 C wait 0 s points 57 timed 57
+p9/12 exit 0 wall 0.35 s (est 1.4, calib 1.00) T 76.625 -> 77.375 C wait 0 s points 58 timed 58
+p10/12 exit 0 wall 0.35 s (est 1.5, calib 1.00) T 77.375 -> 78.125 C wait 0 s points 58 timed 58
+p11/12 exit 0 wall 0.34 s (est 1.3, calib 1.00) T 78.0 -> 78.5 C wait 0 s points 57 timed 57
+p12/12 exit 0 wall 0.34 s (est 1.4, calib 1.00) T 78.5 -> 78.75 C wait 0 s points 57 timed 57
+p0 final: 0 skip records, 0 points not timed; 13 process files queued for the upload after the last run
+run f50e2dd6-5049-48fc-bc65-365c2808b15a done in 5.9 s; view http://dev-nucboxevox2:8711/#run=f50e2dd6-5049-48fc-bc65-365c2808b15a
+bh: 13 process files of 1 run(s) uploaded
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun series-core-v4-1104g-w1-log2: W1 (w1): modes fresh, 230 cases, x (10,)..(262144,), estimated timed work 5.6 s
+method budget series-core-v4-1104g-w1-log2: 8 s of 120 s used by earlier specs; this spec may use 112 s (spec 1200 s)
+clock pinned at pin 4.55 GHz (cpus 3,19): harness perfrun-v3
+run 391b4336-4882-4a70-9672-ca8a768f3bd8: W1 on cpu 3; files /home/dev/.local/share/bh/runs/391b4336-4882-4a70-9672-ca8a768f3bd8
+view http://dev-nucboxevox2:8711/#run=391b4336-4882-4a70-9672-ca8a768f3bd8
+query: 230 cases, 230 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/12 exit 0 wall 0.53 s (est 1.4, calib 1.00) T 54.25 -> 66.5 C wait 0 s points 58 timed 58
+p2/12 exit 0 wall 0.55 s (est 1.5, calib 1.00) T 66.625 -> 74.75 C wait 0 s points 58 timed 58
+p3/12 exit 0 wall 0.51 s (est 1.3, calib 1.00) T 74.875 -> 79.25 C wait 0 s points 57 timed 57
+p4/12 exit 0 wall 0.51 s (est 1.4, calib 1.00) T 79.375 -> 82.25 C wait 0 s points 57 timed 57
+p5/12 exit 0 wall 0.53 s (est 1.4, calib 1.00) T 82.125 -> 84.25 C wait 0 s points 58 timed 58
+p6/12 exit 0 wall 0.54 s (est 1.5, calib 1.00) T 84.25 -> 85.625 C wait 0 s points 58 timed 58
+p7/12 exit 0 wall 0.51 s (est 1.3, calib 1.00) T 85.625 -> 86.25 C wait 0 s points 57 timed 57
+p8/12 exit 0 wall 0.51 s (est 1.4, calib 1.00) T 86.125 -> 86.625 C wait 0 s points 57 timed 57
+p9/12 exit 0 wall 0.53 s (est 1.4, calib 1.00) T 86.625 -> 87.125 C wait 0 s points 58 timed 58
+p10/12 exit 0 wall 0.55 s (est 1.5, calib 1.00) T 87.125 -> 87.5 C wait 0 s points 58 timed 58
+p11/12 exit 0 wall 0.51 s (est 1.3, calib 1.00) T 87.5 -> 87.5 C wait 0 s points 57 timed 57
+p12/12 exit 0 wall 0.51 s (est 1.4, calib 1.00) T 87.5 -> 87.625 C wait 0 s points 57 timed 57
+p0 final: 0 skip records, 0 points not timed; 13 process files queued for the upload after the last run
+run 391b4336-4882-4a70-9672-ca8a768f3bd8 done in 8.2 s; view http://dev-nucboxevox2:8711/#run=391b4336-4882-4a70-9672-ca8a768f3bd8
+bh: 13 process files of 1 run(s) uploaded
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun series-core-v4-1104f-w1-catalan: W1 (w1): modes fresh, 214 cases, x (10,)..(131072,), estimated timed work 2.8 s
+method budget series-core-v4-1104f-w1-catalan: 10 s of 120 s used by earlier specs; this spec may use 110 s (spec 1200 s)
+clock pinned at pin 4.55 GHz (cpus 3,19): harness perfrun-v3
+run 604f2fbc-ddc9-448a-a349-fe2e1a288af7: W1 on cpu 3; files /home/dev/.local/share/bh/runs/604f2fbc-ddc9-448a-a349-fe2e1a288af7
+view http://dev-nucboxevox2:8711/#run=604f2fbc-ddc9-448a-a349-fe2e1a288af7
+query: 214 cases, 214 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/12 exit 0 wall 0.71 s (est 0.7, calib 1.00) T 58.0 -> 72.125 C wait 0 s points 54 timed 54
+p2/12 exit 0 wall 0.72 s (est 0.7, calib 1.00) T 72.125 -> 80.25 C wait 0 s points 54 timed 54
+p3/12 exit 0 wall 0.67 s (est 0.7, calib 1.00) T 80.25 -> 84.125 C wait 0 s points 53 timed 53
+p4/12 exit 0 wall 0.68 s (est 0.7, calib 1.00) T 84.125 -> 86.25 C wait 0 s points 53 timed 53
+p5/12 exit 0 wall 0.72 s (est 0.7, calib 1.00) T 86.25 -> 87.5 C wait 0 s points 54 timed 54
+p6/12 exit 0 wall 0.72 s (est 0.7, calib 1.00) T 87.375 -> 88.375 C wait 0 s points 54 timed 54
+p7/12 exit 0 wall 0.67 s (est 0.7, calib 1.00) T 88.375 -> 88.75 C wait 0 s points 53 timed 53
+p8/12 exit 0 wall 0.68 s (est 0.7, calib 1.00) T 88.75 -> 89.125 C wait 0 s points 53 timed 53
+p9/12 exit 0 wall 0.70 s (est 0.7, calib 1.00) T 89.0 -> 89.375 C wait 0 s points 54 timed 54
+p10/12 exit 0 wall 0.73 s (est 0.7, calib 1.00) T 89.25 -> 89.5 C wait 0 s points 54 timed 54
+p11/12 exit 0 wall 0.67 s (est 0.7, calib 1.00) T 89.5 -> 89.5 C wait 0 s points 53 timed 53
+p12/12 exit 0 wall 0.68 s (est 0.7, calib 1.00) T 89.375 -> 89.5 C wait 0 s points 53 timed 53
+p0 final: 0 skip records, 0 points not timed; 13 process files queued for the upload after the last run
+run 604f2fbc-ddc9-448a-a349-fe2e1a288af7 done in 10.1 s; view http://dev-nucboxevox2:8711/#run=604f2fbc-ddc9-448a-a349-fe2e1a288af7
+bh: 13 process files of 1 run(s) uploaded
+== all done

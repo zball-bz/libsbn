@@ -1,0 +1,60 @@
+{
+ "operations": [
+  "const_log2"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_constants_v4",
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261104,
+ "budget_s": 1200,
+ "method_budget_s": 120,
+ "tags": [
+  "v4-series-core"
+ ],
+ "oracle": "residue",
+ "point_procs": 3,
+ "layouts": 8,
+ "name": "series-core-v4-1104g-w1-log2",
+ "method_key": "series-core-v4-1104g-w1-log2",
+ "impls": {
+  "v4.digits": {
+   "lib": "libsbn",
+   "ver": "v4-1104g",
+   "code": "f53c1e3d43eab856",
+   "desc": "libsbn v4, branch series-core 5e39e638 (code f53c1e3d43eab856): sbn4::series::constant_digits, x fraction digits each proven; bsplit.md 9: tables to 8192 fraction bits (2445 digits) for pi, e, log 2, zeta(3), Catalan, gamma; above them the series with cheaper rigorous bounds, a per-call bounds memo, recorded one-block run decisions and the leaf by the precision",
+   "arena": false,
+   "min": 10,
+   "max": 262144,
+   "model": [
+    [
+     10,
+     1e-06
+    ],
+    [
+     1000,
+     2e-05
+    ],
+    [
+     100000,
+     0.02
+    ]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh",
+   "protocol": "fresh_operation",
+   "workers": 1,
+   "cpuset": "w1",
+   "impls": [
+    "v4.digits"
+   ]
+  }
+ ],
+ "grid": {
+  "min": 10,
+  "max": 262144,
+  "octave_steps": 16
+ }
+}

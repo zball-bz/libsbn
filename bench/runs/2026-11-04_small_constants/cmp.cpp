@@ -39,6 +39,7 @@ int main(int argc, char **argv) {
         const uint64_t digits = strtoull(argv[ci], nullptr, 10);
         for (unsigned c = 0; c < 6; ++c) {
             series_limits lim; lim.threads = 1; series_switches sw;
+            sw.tables = getenv("NOTABLES") ? 0 : 1;   // (bsplit.md 9.3: off = the series)
             const double bits = std::ceil(double(digits) * 3.3219280948873623) + 64;
             const int64_t leps = -int64_t(bits);
             constant_plan p; digits_plan d;
