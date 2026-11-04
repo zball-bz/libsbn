@@ -1,6 +1,7 @@
 # fp exp、expm1：误差界
 
-内核：`src/core/fp/exp.cpp`（`sbn4_fp_exp`、`sbn4_fp_expm1`）。表：`src/core/fp/gen/elem_tables.hpp`（`tools/gen_fp_elem_tables.py`，
+内核：`src/core/fp/exp.cpp`（`sbn4_fp_exp`、`sbn4_fp_expm1`；§1–§9）；512 limb 以上：`src/plan/fexp.cpp`（`plan::fp_exp_query`、
+`fp_exp_execute`、`fp_exp_fresh`，`plan/fexp.hpp`；公开的 `fp::exp`、`fp::expm1` 在 `api/fp.hpp`；§10–§17）。表：`src/core/fp/gen/elem_tables.hpp`（`tools/gen_fp_elem_tables.py`，
 每项是精确的下取整，生成器用整数级数并逐项计误差，`--check` 进构建）。契约：`src/core/fp/kernel.hpp` 的 exp 段、`format.hpp`
 的 `exp_need`、`expm1_need`、`expm1_tiny`，契约 04。设计：`docs/design/functions.md` 4.2、7 的第 3 步。2026-11-04 新写，全部推导
 都是**本稿新写**，需要独立复核；**经验**标的是采样或观测。
@@ -108,7 +109,7 @@ exp(u)，u < 2^−R，N 项：(N + 1)R + lg((N + 1)!) ≥ 64W + 3（lg 用下界
 ## 6. 无表路径（已删，2026-11-04）
 
 逐位表做到 520 limb 以后，S 层的每个 W（≤ k + 2 ≤ 514）都在表内，无表路径（u = t/2^h、级数、h 次平方）不再可达，删掉了
-（78bd3176 里有它和它的推导）。512 limb 以上的计划层另做（bit-burst）。
+（78bd3176 里有它和它的推导）。512 limb 以上见 §10。
 
 ## 7. 栈
 
@@ -140,4 +141,145 @@ y(1 + 2^−s) 不跨过 2：这段在现行参数下不可达；链只用到 W =
 - §3 的块误差 ε_b < 10.2 和合计 e_s < 13 是粗略的上界推导，没有逐项写满；门的最差观测是界的 0.25。
 - 补减循环和商的修正循环在正常输入上几乎不执行（门覆盖不到；正确性靠推导）。
 - div1 块边界的保存、shift_add 的高位进位：随机测试覆盖不到（见 §8），正确性靠推导。
+- 全部推导是新写的，需要独立复核。
+
+## 10. 512 limb 以上：多素数约化（`dioph_exp`，k ≤ 4101）
+
+计划的 k（exp：exp_need；expm1：§14 的 kmax）定下几何：WF = k + 3，g.Wd = k + 2，cap = g.Wd + 3。运行时：
+1. **模 log 2**：§1 的 `reduce_log2`（`exp_parts.hpp`，和 S 层同一份代码），LN 取 plog[0]（log 2 的下取整，4104 个小数 limb）的高 WF
+   个 limb：WF ≤ 4104 即 k ≤ 4101（`fp_exp_dioph_max`，以上 unsupported）。|q| < 2^62（max_leps = 2^61：L2 ≤ 2^55，e_top ≤ 2^55 + k，
+   x < 2^60.5）：t 和 x − q log 2 的差 < (1 + |q|)B^−WF < 2^62 B^−WF。
+2. s = q − 64 L2，s < −1 返回零；W = ⌈(s + 12)/64⌉ ≤ k + 1，Wd = W + 1 ≤ g.Wd（不变式）。W 可以小于 k：exp_top 的 2^−40 余量在
+   |x| ≳ 2^42 时多算一个以上的 limb（结果的高 limb 为零：§1），expm1 在它的网格上取 exp 的 limb 数（§14）。下面的误差都以运行时的
+   Wd 计，只要求 Wd ≤ g.Wd。
+3. t_w = t 的高 Wd 个小数 limb：|t_w − (x − q log 2)| < B^−Wd + 2^62 B^−WF < 1.25 B^−Wd（WF ≥ Wd + 1）。
+4. 多素数约化（§11）：t_w = t' + Σ_j c_j ℓ_j，ℓ_j = L_j B^−Wd，exp(x) = 2^(q + c_0)·(P/Q)·exp(t')·e^(δ0 − δ1)，P = Π_(c_j>0) p_j^c_j，
+   Q = Π_(c_j<0) p_j^−c_j（j ≥ 1，精确的整数），|δ0| < 1.25 B^−Wd，|δ1| < 2^19 B^−Wd。
+5. exp(|t'|) = Π_j (num_j/den_j)·exp(rest)：J = `chunks_of(W)` 个 bit-burst 块（§12），余下的 sinh 级数和一次开方（§13）。
+6. NUM = P·Y·Π num_j，DEN = Q·Π den_j（t' < 0：exp(|t'|) 的各部分换到另一边：NUM = P·Π den_j，DEN = Q·Y·Π num_j），每次乘积截到
+   cap 个 limb（向下，相对 < ρ = B^−(cap−1) ≤ B^−(Wd+2)）。DEN 在低端补零到 cap 个 limb（值不变：报价的除数形状）。
+7. 除法（§15 的形状）：leps = 64(A.e − B.e + 1 − (Wd + 2)) + 2，A、B 的最高 limb α B^(A.e−1)、β B^(B.e−1)（α、β ∈ [1, B)）：
+   |div − A/B| < 4 B^(A.e−B.e−1−Wd)，A/B > (α/β) B^(A.e−B.e−1)：相对 < 4 B^−Wd（α ≥ 1，β < B）。
+8. y = ⌊div·2^shb⌋，shb = 64(rq.e − n_q + W) + c_0：y = ⌊2^c_0·(NUM/DEN)·B^W⌋（W 个小数 limb，个位在 y[W]），再 `exp_cut`（§1）。
+
+**误差**：2^c_0·NUM/DEN = exp(t_w)(1 + ε)，|ε| < (1.25 + 2^19 + 36 + 4 + J·2^17 B^−2 + 2(J + 1)ρB^Wd + …)B^−Wd < 2^19.01 B^−Wd
+（36：Y 的绝对误差 / Y ≥ 1，§13；J·2^17 B^−2：块，§12）。exp(t_w) < 2.01：y 的误差 < 2.01·2^19.01 B^−Wd·B^W + 1（下取整）
+< 1 + 2^−44 个 B^−W 单位，即 §1 的 E < 1.001：|Z − Z_true| < 1.001/4096 + 1，加上夹住和 B^k − 1 的情形，< 1.01 个 L2 单位
+（< 2^leps/4；门的最差观测 0.125·2^leps）。
+
+## 11. 多素数约化（`reduce_primes`；arb 的 `_arb_log_reduce_fixed` 的做法，代码新写）
+
+- **表**（`tools/gen_fp_elem_tables.py`，`--check` 进构建）：p_j = 2, 3, 5, …, 41（13 个）。plog[j] = ⌊log p_j·B^4104⌋（4105 个 limb，
+  最高的是整数 limb），log p = k log 2 + 2 atanh((p − 2^k)/(p + 2^k))，log 2 由三项 atanh 的 Machin 式，都用二分，逐项计误差，
+  再按 floor_limbs 核验下取整（开发时对照 mpmath：0 个不符）。relation 表：86 行 d_i ∈ Z^13，|d_ij| < 2^15，ε_i = Σ_j d_ij log p_j
+  （生成器从 plog 重算，存成 double；第 0 行是 log 2 本身，max|ε_i| = log 2，末行 |ε_85| = 2^−184.8；**不单调**，后一个至多是前一个
+  的 6.3 倍，生成器核对 < 8 倍、末行 < 2^−180）。离线的精确有理 LLL（`tools/gen_exp_relations.py`，尺度 C^i，C = 4，系数到 2^15 为止），
+  结果在 `tools/data/exp_relations_13.txt`。
+- **贪心**：dx ≈ t_w − Σ c_j log p_j（double；每 8 行用高 6 个 limb 的精确点积重新同步）。第 i 行：k = round(dx/ε_i)，k ≠ 0 时
+  c' = c + k d_i，权 w = Σ_(j≥1)|c'_j| log₂ p_j，w > maxw = 64 Wd 时停（后面的行不再看），否则接受、dx −= k ε_i。double 只决定选哪个
+  c，不影响正确性：下面的恒等式对任何 c 都精确。
+- **残差**：acc = t_w B^Wd − Σ_j c_j L_j，L_j = plog[j] 的高 Wd 个小数 limb 加整数 limb（= ⌊log p_j·B^Wd⌋），Wd + 2 个 limb 的补码，
+  精确（|Σ c_j L_j| < 2^19·4 B^Wd：两个整数 limb 足够）。t' = acc B^−Wd，t_w − t' = Σ c_j ℓ_j，0 ≤ log p_j − ℓ_j < B^−Wd(1 + B^−(4104−Wd))：
+  δ1 = Σ c_j(log p_j − ℓ_j)，|δ1| < (Σ|c_j|)·1.001 B^−Wd。
+- **系数的界**：权给 Σ_(j≥1)|c_j| ≤ 64 Wd/log₂3 < 40.4 Wd，P·Q < 2^(64 Wd)（double 算的权至多多 2^−22 位：P、Q 各至多 Wd + 1 个 limb，
+  pm = Wd + 2 的空间）。|t'| < 0.7：一行也不接受时 t' = t_w < log 2 + 1.25 B^−Wd，接受的行之后 |残差| ≤ |ε_i|/2·(1 + 2^−40) ≤ log 2/2
+  （跟踪误差：同步时 2^−53 相对，8 行之间的舍入 < 2^−49 相对于同步时的量级）。所以 |c_0| ln 2 ≤ |t_w| + |t'| + Σ_(j≥1)|c_j| ln p_j
+  ≤ 1.4 + 64 Wd ln 2：|c_0| ≤ 64 Wd + 3，Σ|c_j| < 104.4 Wd + 3 < 2^19（Wd ≤ 4103）。
+- **负的残差**：acc 的符号位为 1 时取反（|t'|），exp(t') = 1/exp(|t'|)：§10 第 6 步换边。不做"提升"（再减一行使残差为正）：那一行
+  的系数会使权超出 maxw，P、Q 超出 pm 和乘积 slot 的形状（2026-11-04 原型里的不变式失败）。
+- **P、Q**（`prime_power`，FLINT 的向量求幂）：从最高的指数位起，每位平方一次，再乘上该位为 1 的那些素数之积（≤ 3·5·…·41 < 2^47.2：
+  一个字，mul_1）。中间值 ≤ 最终的 P：至多 Wd + 1 个 limb，平方在 slot 的形状之内（Wd + 1 ≤ cap）。
+- |t'| 的大小只影响速度：实测 2^−100 到 2^−150（Wd 小时权先到上限；arb 在 600..65536 limb 上是 2^−60..2^−186）。
+
+## 12. bit-burst 块（`burst`、`bs`、`leaf`）
+
+- **分块**：f = |t'|（Wd 个小数 limb），D0 = f 的高位零 limb 数。块 j（j < J）取 f 的 limb [Wd − D − L, Wd − D)：x_j = u_j B^−(D+L)，
+  u_j 是 L 个 limb 的整数；从 (D, L) = (D0, max(D0, 1)) 起，每块 D += L、L = D（翻倍），D + L 截到 Wd。取完的 limb 置零：余下
+  f_rest < B^−D。f = Σ x_j + f_rest 精确：exp(f) = Π exp(x_j)·exp(f_rest)。
+- **项数**：N 是使 (N + 1)·64D + lg((N + 1)!) ≥ 64(Wd + 1) + 4 的最小 N（lg 是 log₂ 的 double 和）：x_j < B^−D，余项
+  Σ_(n>N) x^n/n! < 2^(−64(Wd+1)−4)(1 + 1/N) 相对于 exp(x_j) ≥ 1。D ≥ 1 时 N ≤ Wd + 2 < 2^13。
+- **二分**：[a, b) 上 Σ_(n=a+1..b) x^(n−a) a!/n! = T/(Q B^(s(b−a)))，s = D + L，Q = Π_(i=a+1..b) i。合并（左段长 2^i，m = a + 2^i）：
+  T = T_L Q_R B^(s(b−m)) + u^(2^i) T_R，Q = Q_L Q_R；u^(2^i) 是平方表 pw[i]。叶子（u 一个 limb、b − a ≤ 32、33 s ≤ cap）：Horner
+  T_i = u(Q_(i+1) B^(s·len) + T_(i+1))、Q_i = (i + 1)Q_(i+1)，精确（X 至多 32 s + 14 + 2 ≤ cap + 80 个 limb：Q 在 32 项上 < 2^800），
+  最后截到 cap。exp(x_j) = num_j/den_j，den_j = Q B^(sN)，num_j = den_j + T。
+- **截断**：每个值是 m·B^e，乘积和和都截到 cap 个 limb（向下）：乘积相对 < ρ，和（两者非负，窗口低端 ≥ top − cap − 1：丢掉的
+  < 2 B^lo，和 ≥ B^(top−1)）< 2B^−cap，再截 < ρ。相对误差沿乘积相加，正数之和的相对误差不超过各项的最大值：对 n 项的节点
+  e_Q(n) ≤ (2n − 1)ρ、e_pw[i] ≤ (2^i − 1)ρ、e_T(n) ≤ 5nρ（归纳：max(5n_L + 2n_R − 1, n_L + 5n_R) + 3 ≤ 5n）。num/den 的相对误差
+  < (7N + 2)ρ < 2^16 B^−(Wd+2)，加上余项：每块 < 2^17 B^−(Wd+2)。
+- 空间：T、Q 的空间 cap + 2，每层两个挂起的左值（DEPTH = 26 层：N < 2^25），平方表 DEPTH × (cap + 1)，叶子两个 cap + 80，块的 num、den
+  各 JMAX = 6 个 cap + 2。乘积都在 slot（cap × cap）之内。
+- J 按 W 实测（`chunks_of`：W ≤ 1120 不用块，≤ 1360 两块，以上三块；2026-11-04，bench/runs/2026-11-04_exp_large README 3）；运行时
+  按运行的 W 选（expm1 的 W 可以小于计划的）。
+
+## 13. 余下的级数：sinh，exp = sinh + √(1 + sinh²)（`exp_sinh`）
+
+f = f_rest < 2^−R，R = f 的前导零位数（f = 0：y = 1 精确）。|t'| < 0.7（§11）：f < 0.7 < asinh 1，sinh f < 1（加法没有个位进位）。
+- s = hmul(f, f)（精确乘积的高 Wd 个 limb：下取整，< 1 个单位），s < 2^−2R。S = Σ_(n≤N) s^n/(2n + 1)!：`series_rect`（§3）以 2R 为它
+  的 R、mult(j) = (2j + 2)(2j + 3)，hmul 是精确的下取整（误差 < 1，§3 用的是 mulhigh 的 < 2），系数和 < 1.18（§3 的 1.72 更宽）：
+  e_s < 13 个 B^−Wd 单位；s 的误差经 dS/ds < 0.2 传上来 < 0.2。N 是使 (N + 1)·2R + lg((2N + 1)!) ≥ 64 Wd + 3 的最小 N：余项
+  < 2^(−64Wd−3)/12。块长 m = ⌊√(2N/3)⌋ 夹到 [4, 32]、≤ N + 1（m < 4 只在只有一块时：§3 的 Σ_(b≥1) 为空）。R = 0 也成立
+  （s < 1：误差不放大，块不缩）。
+- sh = f + hmul(f, S − 1)：sinh f = f S，误差 < 1 + 13.2 f。
+- r = √q，q = 1 + hmul(sh, sh)（误差 < 1 + 2 sh·err(sh)，√ 的导数 ≤ 1/2），fp sqrt 的 leps = −64 Wd + 2：< 4 个单位；补齐形状时
+  （§15）在 g.Wd 上算再丢掉 −Wd 以下的 limb：< 1 + 4/B。所以 r 的误差 < 5 + (1 + 2 err(sh))/2。
+- y = sh + r：∂(sh + √(1 + sh²))/∂sh < 1.71，err(y) < 1.71 err(sh) + 5.5 + err(sh) < 2.71(1 + 13.2·2^−R) + 5.5 < 36（R ≥ 0），R ≥ 64 时
+  < 8.3。
+
+## 14. expm1（`run`、`minus_one`、`tiny_expm1`）
+
+- **exp 的 limb 数**：expm1 的网格 L2 = expm1_top − k 上 exp 要 ke = exp_top − L2 个 limb。|x| ≥ 1：x > 0 时 ke = k，x < 0 时 ke ≤ k
+  （≤ 0：exp 为零，结果是 −1 的那种）。|x| < 1、不是 tiny：x > 0 时 ke = 1 − expm1_top + k ≤ 1 − x.e + k，x < 0 时 ke = −x.e + k；
+  不 tiny 即 4z < −64 L2 + 8（z ≥ −64 x.e）给 −x.e < (64k + 8)/192：ke ≤ ⌊4k/3⌋ + 2 < kmax = ⌊4k/3⌋ + 3（`expm1_exp_limbs`，不变式）。
+  计划按 kmax 的几何报价，运行在 ke（≤ kmax）上：exp 的误差（§10）< 1.01 个 L2 单位。
+- **减一**（`minus_one`，和 S 层 §5 相同）：1 = B^(−L2) 个单位（L2 > 0：1 在网格之下，直接用 exp 的值，再差 < 1）；减法精确，取反
+  的情形同 §5，超过 k 个 limb 时输出 B^k − 1（向真值移动）：合计 < 2.1 个单位。
+- **tiny**（`expm1_tiny`：x + x²/2 + x³/6，余项 |r| < 2^(64L2−8)/24，§5）：在网格 G = L2 − 1 上的整数运算，乘积在 slot 上精确；x 在乘积里截到
+  它的高 nt = min(n_x, k + 3) 个 limb（相对 < B^−(k+2)）：x² 的误差 < 2B^−(k+2) x² < 2B^(L2−2)（x² < B^(2 expm1_top)，expm1_top ≤ 0）；
+  x² 的网格 G 以下丢掉 < 1；x³ = (x² 的高 nt 个 limb)·x_t，网格 G 以下丢掉、div1 除以 6 的下取整：< 3；x 本身 G 以下丢掉 < 1：合计
+  < 5 B^G + |r|，再截到 L2：< 1.01 个 L2 单位。x < 0：|expm1 x| = |x| − x²/2 + |x|³/6 − …（x²/2 < |x|/2：没有借位溢出），结果的符号
+  是 x 的。
+
+## 15. 帧和报价（`needs`、`fp_exp_query`；契约 05）
+
+- **自有的缓冲**：`layout` 按顺序列出（T、t、acc、y、series_rect 的 ws、s、sh、q、root、slot 的输出、P、Q、平方表、挂起的左值、
+  叶子的两个、块的 num/den、NUM、DEN、商、expm1 的 exp 和 tiny 的 x²、x³），报价和执行用同一份列表（take_bytes 的对齐相同）。
+- **报价** = 自有 + max(slot_bytes(slot_of(cap, cap))，fp_sqrt_query(kk, kk)，fp_div_query(kk + 1, cap)：kk ∈ {g.Wd, g.Wd + 1})：
+  这两个 kk 是 W = k、k + 1 时开方的 limb 数（Wd + 1）和商的 limb 数减一（Wd + 2 − 1）。查询是纯的；限额 = 报价给同一个计划，少
+  一个字节 insufficient 且 needed = 报价（门核对）。
+- **乘积**：都在一个 cap × cap 的 slot 上（`slot_product`：形状在界内，自己的需求超出时补齐到界的形状，plan/slot.hpp）。
+- **开方和除法的形状**：运行的形状（Wd < g.Wd 时比报价的小）先原样跑（fresh：在帧剩下的房间里查询再执行）。路由的需求**不随形状
+  单调**（2026-11-04 探针，现行表：开方从 819 limb 起有 1287 个 k 的需求低于更小的 k；除数 518..4106 limb 时有 1486 个 cap 上更短的商
+  需要更多，最多 1.33 倍；expm1 的运行形状在 1619 个 (k, W) 上超出报价的房间，最早 k = 745、W = 923：除法要 133,005 B，房间
+  125,235 B），所以原样查询 insufficient（失败的调用什么都不取、什么都不写）时改用计划的形状：开方的 q 在低端补零到 g.Wd + 1 个
+  limb（值不变），leps = −64 g.Wd + 2，结果丢掉 −Wd 以下的 limb（§13：< 1 个单位）；除法的 leps 按 g.Wd 算（商 g.Wd + 2 个 limb，
+  更准）。两者都是报价里 kk = g.Wd + 1 的形状：需求 ≤ 报价 − 自有 = 房间。所以执行从不失败（`fp_exp_execute` 的不变式）。
+- **expm1**：几何按 kmax（§14），ke < kmax 时形状都比报价的小，同上。
+- **一次调用**（`fp_exp_fresh`）：need ≤ 512（且 expm1 时 exp_need ≤ 512）走 S 内核；否则在帧的房间里查询：insufficient（needed 在
+  (房间, 报价] 之内：限额不足时子查询提前返回，needed 是已经算到的部分）、unsupported（k 超过 4101，expm1 的 kmax 超过 4101 即
+  k > 3074），否则执行。z、out 在失败时不动。
+
+## 16. 门和变异（计划层）
+
+`tests/gate/fp_exp_large_gate.cpp`：参照是 §8 的门自己的大整数实现（`tests/support/exp_ref.hpp`，h = 10 与 √need 位中较大者，
+约 √need 项），核对 |z − f(x)| + 参照误差 < 2^leps，z 在 L2 上规范、至多 need 个 limb，expm1 的符号。k = 513、514、520、600、768、1021、
+1536、2049、3074、4096（expm1 到 3074，两者再上一个 unsupported）：[1/2, 1) 两种符号，短 x 到 40，长 x（3k 个 limb），x 到 2^10，log 2 的整数倍附近；expm1 的
+tiny 和略大于 tiny 的 x（exp 的 limb 到 4k/3）。每个计划在恰好报价大小、末端是 PROT_NONE 页的帧里执行；限额 = 报价给同一个计划，
+少一个字节 insufficient 且 needed = 报价；**计划形状的开方和除法**（§15）：门用公开的查询（和一份 geo_of 的副本）找第一个运行形状
+超出房间的 expm1 (k, W)（现行表：k 745、W 923），在那里执行；一次调用：不分配，半个报价的帧 insufficient 且 z 不动。153 个 exp、
+179 个 expm1 用例，0 失败，最差 0.125·2^leps，3.8 s；ASan 2.6 s（慢模式：k ≤ 1536，k ≤ 1024 每种用例两次）、checked 3.8 s 也过。
+
+变异（2026-11-04，32 个）。被抓到：权的上限不管、点积对负系数也减、负残差不换边、sinh 的比 (2k + 1)(2k + 3)、开方 2 + sinh²、
+块丢掉 B^(sN)、取完的 limb 不置零、块少一项 / 少三项、2^c_0 的移位差一、tiny 的 x³/5、tiny 对负 x 加 x²、不减一、值截到 cap − 5（和、
+积各一个）、sinh 少一项、P 的某个素数乘错、叶子少一项、除法粗 4 个 limb、开方粗 2 个 limb、**去掉计划形状的回退**（k 745 上不变式
+失败）；强制补齐时：补齐的开方少移一个 limb、补齐的除法粗 3 个 limb。存活的都不改变结果或只改变快慢：和的窗口少两个 limb（随后
+截到 cap：差一个进位，< ρ）；不用块（J = 0：只是慢）；不报开方的需求（现行表上开方的需求在全部 k 上都低于除法或 slot 的：报价不变）；
+DEN 不补齐（较小的除数在门的点上需求也在房间内：补齐保证的是形状，门里没有反例）；除法粗 2 个 limb、开方粗 1 个 limb（§10 的
+2^19 B^−Wd 之外还有一个守护 limb 和 W 的 12 位）；强制计划形状（总在 Wd < g.Wd 时补齐：正确，更准）；补齐的开方用运行时的 leps
+（值相同，只是形状不在报价里）。
+
+## 17. 缺口（计划层）
+
+- |x| ≳ 2^42（exp_top 多算 limb、W ≪ k）门里没有：参照的 F 覆盖 exp(x) 的位数，到 2^10 为止。代码路径和 expm1 的小 W 相同（门有）。
+- §11 的跟踪误差、§12 的归纳是粗略的上界推导；它们的量（2^19 B^−Wd、2^17 B^−(Wd+2)）离 B^−W 有 40 位以上，门量不到。
+- tiny 路径里 m > k 的截断不可达（expm1_top 的界），没有测试。
 - 全部推导是新写的，需要独立复核。

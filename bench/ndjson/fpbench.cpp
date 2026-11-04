@@ -118,6 +118,16 @@ fxr v4_cbrt_x(limb *z, const fx *x, int64_t leps) noexcept {
     if (!sbn4::fp::cbrt(g_reg.exec(), r, z, *x, leps).ok()) std::abort();
     return r;
 }
+fxr v4_exp_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::exp(g_reg.exec(), r, z, *x, leps).ok()) std::abort();
+    return r;
+}
+fxr v4_expm1_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::expm1(g_reg.exec(), r, z, *x, leps).ok()) std::abort();
+    return r;
+}
 
 // A row: the kernel (f / f2) to k = xfrom - 1, the exec entry (xf / xf2) from xfrom (0: none), to kmax; lib >= 0: a
 // competitor (fpcomp.h, made per point), its own copies of the operands and its own fresh bits.
@@ -154,8 +164,8 @@ const Row ROWS[] = {
     {"v4", INV, sbn4_fp_inv, nullptr, int64_t(1) << 22, v4_inv_x, nullptr, sbn4::plan::fp_inline_max + 1},
     {"v4", RSQRT, sbn4_fp_rsqrt, nullptr, int64_t(1) << 22, v4_rsqrt_x, nullptr, sbn4::plan::fp_inline_max + 1},
     {"v4", CBRT, sbn4_fp_cbrt, nullptr, int64_t(1) << 22, v4_cbrt_x, nullptr, sbn4::plan::fp_inline_max + 1},
-    {"v4", EXP, sbn4_fp_exp, nullptr, sbn4::core::fp::exp_max_limbs},   // (the S kernel; no plan above it yet)
-    {"v4", EXPM1, sbn4_fp_expm1, nullptr, sbn4::core::fp::exp_max_limbs},
+    {"v4", EXP, sbn4_fp_exp, nullptr, sbn4::plan::fp_exp_kmax(false), v4_exp_x, nullptr, sbn4::core::fp::exp_max_limbs + 1},
+    {"v4", EXPM1, sbn4_fp_expm1, nullptr, sbn4::plan::fp_exp_kmax(true), v4_expm1_x, nullptr, sbn4::core::fp::exp_max_limbs + 1},
     {"v3", ADD, nullptr, sbn3f_add, 1 << 30},   {"v3", SUB, nullptr, sbn3f_sub, 1 << 30},
     {"v3", MUL, nullptr, sbn3f_mul, 234},       {"v3", SQR, sbn3f_sqr, nullptr, 234},   // v3-u52's S entries end at 234
     {"v3", DIV, nullptr, sbn3f_div, 512},       {"v3", SQRT, sbn3f_sqrt, nullptr, 512},

@@ -203,7 +203,8 @@ v3 的 `src/float/` 有根、exp/expm1、log/log1p、AGM、bit-burst、sin/cos�
    - fp::cbrt：内联的 S 层，加上 200 limb 以上的计划；
    - 门；
    - bh 的 cbrt 方法和 FLINT/MPFR 对比行。
-3. **exp、expm1**（2026-11-04 小精度的 S 层已做，同日第二轮：FLINT 大小的表和优化，结果见 §9.2；512 limb 以上和接口未做）：
+3. **exp、expm1**（2026-11-04 小精度的 S 层已做，同日第二轮：FLINT 大小的表和优化；同日 512..4101 limb 的多素数约化和
+   `fp::exp`、`fp::expm1` 接口，结果见 §9.2；4096 limb 以上未做）：
    - 先做小精度：约化表的探针（逐位约化对多质数约化，表的大小）、矩形分裂、按长度展开的内核；
    - 再做中精度；
    - 最后做 bit-burst。
@@ -217,7 +218,9 @@ v3 的 `src/float/` 有根、exp/expm1、log/log1p、AGM、bit-burst、sin/cos�
 ## 8. 开放问题
 
 - **只读表的预算：** log(1 + 2^-i) 定了（owner 2026-11-04："先用和FLINT一样的表大小"）：320 项 × 520 limb = 1.33 MB，和 FLINT
-  在 512 limb 时的 TLS 表一样大（§9.2）。atan(2^-i) 还没定（三角函数那一步按测量定，同样以 FLINT 的大小为参照）。
+  在 512 limb 时的 TLS 表一样大（§9.2）。素数的 log 定了（owner 2026-11-04："Prime-log tables to 4096"）：2..41 的 13 个到
+  4104 个小数 limb，427 KB，加 86 行 relation（§9.2）；4096 limb 以上不用表。atan(2^-i) 还没定（三角函数那一步按测量定，同样以
+  FLINT 的大小为参照）。
 - **超大参数：** 参数到 2^59 以上的 exp 有意义吗（结果指数受 fp 格式的上限 2^55 limb 约束）？三角的超大参数要多少位 π？
 - **多线程：** 中精度的函数要不要上 team？bit-burst 的各段按 F 在 team 的几部分上并发。
 
@@ -252,5 +255,18 @@ v3 的 `src/float/` 有根、exp/expm1、log/log1p、AGM、bit-burst、sin/cos�
   （FLINT 的 recon_prod）、利用 P_i 高位零 limb 的短乘积、四链的 div1、按 W 实测的 (R, m, 形式) 和定长内核到 11 limb。bh 新 / 旧：
   3..72 limb 0.90–0.93，73..512 0.27；mp_real / v4 各段 1.02–2.38（13..24 最弱）。参数要按 fpbench 的条件（每次换参数）调：
   按 L1 常驻的条件调的那版在 bh 上慢（README §6.3）。
-- **还没做**：512 limb 以上（bit-burst）、`fp::exp` 接口；fexpm1 1..2 limb 1.02–1.06、k = 15 1.02 的残差。
+- **512 limb 以上**（同日，`bench/runs/2026-11-04_exp_large/README.md`，证明 §10–§17，bh v4-1104o；主人："ok，做512 limb以上的exp吧"，
+  表选 "Prime-log tables to 4096"）：`src/plan/fexp.cpp`（`plan::fp_exp_query` / `fp_exp_execute` / `fp_exp_fresh`；`fp::exp`、
+  `fp::expm1` 在 `api/fp.hpp`，内联的 S 核到 200，S 核到 512，以上这条路；exp 到 4101 limb，expm1 到 3074，再上 unsupported）：
+  - 模 log 2 的约化同 S 层，然后多素数约化（FLINT 的 Diophantine 做法：13 个素数的 log、离线 LLL 的 86 行 relation，贪心下降到
+    权 64 Wd 位为止，残差精确，负残差换到分母，|t'| 实测 2^−100..2^−150）；
+  - exp(|t'|)：W > 1120 时 2–3 个 bit-burst 块（二分，左段 2 的幂、平方表、字 Horner 叶子），余下 sinh 级数（矩形分裂）加一次开方；
+    NUM/DEN 一次除法；
+  - 乘积都在一个 slot 上（精确全乘积：形状确定，报价精确；原型里路由的高乘积没有更快）；开方、除法比报价的形状小时先原样跑，
+    房间不够改用计划的形状（路由的需求不单调：expm1 在 k 745、W 923 处除法要 133 KB 而房间 125 KB）；
+  - expm1 = exp − 1 在它的网格上（exp 至多 4k/3 + 3 limb），tiny 参数 x + x²/2 + x³/6。
+  - **对比**（bh hot，对手 / v4）：mp_real 513..560 1.50、561..1024 2.51、1025..2048 2.56、2049..4101 2.77；arb 3.7–4.0；MPFR 11–15；
+    fexpm1 相近。FLINT 3.7-dev 的 mp_real exp 在 k = 2774 的池输入上自己中止（"error bound 98 ulps"）：那一点 NOT_MEASURED。
+  - **台阶**：k 512 → 513 1.56 倍（S 核 89 µs，多素数约化 139 µs；FLINT 自己在 560 → 600 跳 2.0 倍）。
+- **还没做**：4096 limb 以上（bit-burst 加 e^n）；512 处的台阶；team；fexpm1 1..2 limb 1.02–1.06、k = 15 1.02 的残差。
 

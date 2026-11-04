@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The fp operations at any size (docs/design/fp-large.md; contract 04's fp: internal to the library, the ball layer's
-// midpoints and the library's own algorithms): the one header for them, sbn4::fp::{mul, sqr, inv, rsqrt, div, sqrt, cbrt}
+// midpoints and the library's own algorithms): the one header for them, sbn4::fp::{mul, sqr, inv, rsqrt, div, sqrt, cbrt,
+// exp, expm1}
 // with an exec. The format and the result sizes: core/fp/format.hpp; the S kernels themselves (no exec, k <= 512, the
 // machine stack only, never fail): core/fp/kernel.hpp, sbn4::core::fp.
 //
@@ -17,14 +18,17 @@
 //   sqrt of an x of at most fp_short_limbs  the short root (plan/fp.hpp short_root)
 //   limbs, from k = fp_short_root_min
 //   cbrt                                    the S kernel to 512 (no route table yet), Newton levels above (plan/fp.hpp)
+//   exp, expm1                              the S kernel to 512, the multi-prime reduction above to 4101 limbs (expm1:
+//                                           3074; plan/fexp.hpp), unsupported beyond
 // Same contract as the S kernels: |z - exact| < 2^leps, z normalized within its need, z disjoint from the inputs.
 // Failure (contract 02) only above the inline range: insufficient (subject::memory_bytes: e.stack's room is below the
 // smallest plan, needed = its quote) or unsupported (beyond the products' limits); z and out are then untouched.
 // Plan once, run many: plan::fp_mul_query / fp_mul_execute, fp_inv_query / fp_inv_execute, fp_rsqrt_query /
-// fp_rsqrt_execute, fp_div_query / fp_div_execute, fp_sqrt_query / fp_sqrt_execute, fp_cbrt_query / fp_cbrt_execute, fp_describe (plan/fp.hpp; one
+// fp_rsqrt_execute, fp_div_query / fp_div_execute, fp_sqrt_query / fp_sqrt_execute, fp_cbrt_query / fp_cbrt_execute, fp_exp_query / fp_exp_execute (plan/fexp.hpp), fp_describe (plan/fp.hpp; one
 // name each, in sbn4::plan).
 #pragma once
 #include "core/fp/kernel.hpp"
+#include "plan/fexp.hpp"
 #include "plan/fp.hpp"
 
 namespace sbn4::fp {
@@ -70,6 +74,17 @@ namespace sbn4::fp {
 [[nodiscard]] inline status cbrt(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,
                                  const plan::tuning &tu = plan::default_tuning()) noexcept {
     return plan::fp_cbrt_call(e, out, z, x, leps, tu);
+}
+
+// out, z = exp(x) within 2^leps; z has room for exp_need(x, leps) limbs.
+[[nodiscard]] inline status exp(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,
+                                const plan::tuning &tu = plan::default_tuning()) noexcept {
+    return plan::fp_exp_call(e, out, z, x, leps, tu);
+}
+// out, z = exp(x) - 1 within 2^leps; z has room for expm1_need(x, leps) limbs.
+[[nodiscard]] inline status expm1(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,
+                                  const plan::tuning &tu = plan::default_tuning()) noexcept {
+    return plan::fp_expm1_call(e, out, z, x, leps, tu);
 }
 
 }  // namespace sbn4::fp

@@ -30,6 +30,9 @@ INVF_LIMBS = 24
 INVF_COUNT = 48
 TANG_LIMBS = 24
 G = 128
+PRIMES = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41]
+PLOG_LIMBS = 4104   # the multi-prime reduction's W (k <= 4096: owner 2026-11-04, "Prime-log tables to 4096")
+RELATIONS = ROOT / 'tools/data/exp_relations_13.txt'   # tools/gen_exp_relations.py (offline LLL)
 
 
 def acoth(m, P):
@@ -57,6 +60,45 @@ def expm1_dyadic(a, sh, P):
     return s, j + 1
 
 
+def atanh_frac(a, b, P):
+    """atanh(a / b) 2^P (0 < a < b) floored, and its error bound in ulps: the series sum_k (a/b)^(2k+1) / (2k+1) to N
+    terms by binary splitting (exact: P, Q, B, T with S = T / (B Q)), its tail below one ulp, then one floor."""
+    import math
+    rate = 2 * math.log2(b / a)
+    N = int((P + 8) / rate) + 4
+
+    def bs(lo, hi):
+        if hi - lo <= 32:   # the leaves folded in a loop (the same products as the tree's)
+            p, q = (a * a, b * b) if lo else (a, b)
+            P1, Q1, B1, T1 = p, q, 2 * lo + 1, p
+            a2, b2 = a * a, b * b
+            for k in range(lo + 1, hi):
+                bk = 2 * k + 1
+                T1 = bk * b2 * T1 + B1 * P1 * a2
+                P1, Q1, B1 = P1 * a2, Q1 * b2, B1 * bk
+            return P1, Q1, B1, T1
+        m = (lo + hi) // 2
+        P1, Q1, B1, T1 = bs(lo, m)
+        P2, Q2, B2, T2 = bs(m, hi)
+        return P1 * P2, Q1 * Q2, B1 * B2, B2 * Q2 * T1 + B1 * P1 * T2
+    _, Q, B, T = bs(0, N)
+    # tail: sum_{k >= N} z^(2k+1) / (2k+1) < z^(2N+1) / (1 - z^2) < 2^-(rate N) 2 (z <= 1/2 here) < 2^-P / 4
+    if rate * N < P + 3:
+        raise SystemExit('atanh_frac: too few terms')
+    return (T << P) // (B * Q), 2
+
+
+def log_prime(p, P, log2_v, log2_e):
+    """log p 2^P and its error bound (ulps): k log 2 + 2 atanh((p - 2^k) / (p + 2^k)), k = round(log2 p)"""
+    import math
+    k = round(math.log2(p))
+    a, b = p - (1 << k), p + (1 << k)
+    if a == 0:
+        return k * log2_v, k * log2_e
+    s, e = atanh_frac(abs(a), b, P)
+    return k * log2_v + (2 * s if a > 0 else -2 * s), k * log2_e + 2 * e
+
+
 def floor_limbs(name, v, err, limbs):
     low = v & ((1 << G) - 1)
     if err >= (1 << 100) or low < err or low > (1 << G) - err:
@@ -75,6 +117,37 @@ def generate():
         s += c * v
         err += abs(c) * e
     ln2 = floor_limbs('log 2', s, err, LN2_LIMBS)
+    # the multi-prime reduction's logs: floor(log p B^PLOG_LIMBS), PLOG_LIMBS fraction limbs and the integer limb on top
+    PP = 64 * PLOG_LIMBS + G
+    l2, e2 = 0, 0
+    for c, m in [(18, 26), (-2, 4801), (8, 8749)]:
+        v, e = atanh_frac(1, m, PP)
+        l2 += c * v
+        e2 += abs(c) * e
+    plog, plog_exact = [], []
+    for p in PRIMES:
+        v, e = log_prime(p, PP, l2, e2)
+        plog.append(floor_limbs(f'log {p}', v, e, PLOG_LIMBS + 1))
+        plog_exact.append(v)
+    # the relations: every eps recomputed from these logs (at 2^-PP: |sum d_j v_j| within sum |d_j| e_j ulps), |eps|
+    # strictly decreasing, nonzero
+    rel = [[int(x) for x in line.split()] for line in RELATIONS.read_text().splitlines() if line.strip()]
+    eps = []
+    for r in rel:
+        if len(r) != len(PRIMES) or max(abs(x) for x in r) >= 1 << 15:
+            raise SystemExit('relations: a row of 13 coefficients below 2^15 each expected')
+        v = sum(d * w for d, w in zip(r, plog_exact))
+        if abs(v) < (1 << 40):
+            raise SystemExit('relations: an eps too small for the logs\' precision')
+        import math
+        bl = abs(v).bit_length()
+        eps.append(math.ldexp(float(abs(v) >> (bl - 64)), bl - 64 - PP) * (1 if v > 0 else -1))   # (rounded to a double)
+    for i in range(1, len(eps)):   # (LLL's first vector: now and then a row up to 6.3 times its predecessor; the greedy
+        # needs no monotone rows: the residual is exact at the end)
+        if not abs(eps[i]) < 8 * abs(eps[i - 1]):
+            raise SystemExit(f'relations: |eps| grows at row {i}')
+    if not abs(eps[-1]) < 2.0 ** -180:
+        raise SystemExit('relations: the table ends above 2^-180')
     P = 64 * LOG1P_LIMBS + G
     log1p = []
     for i in range(1, LOG1P_COUNT + 1):
@@ -112,6 +185,20 @@ def generate():
         out.append('    ' + ', '.join('0x%016x' % w for w in ln2[i:i + 4]) + ',')
     out += ['};', '', '// log1p2[i - 1] = floor(log(1 + 2^-i) B^n) (data in elem_tables.cpp)',
             'alignas(64) extern const uint64_t log1p2[log1p2_count][log1p2_limbs];',
+        '',
+        f'// the multi-prime reduction (exp above 512 limbs): plog[j] = floor(log p_j B^n), n = plog_limbs fraction limbs and the',
+        f'// integer limb on top (data in elem_tables.cpp); exp_rel[i] the integer relations of tools/gen_exp_relations.py,',
+        f'// exp_rel_eps[i] = sum_j exp_rel[i][j] log p_j rounded to a double (|eps| from log 2 down to 2^-180, not monotone)',
+        f'inline constexpr int plog_count = {len(PRIMES)}, plog_limbs = {PLOG_LIMBS};',
+        'inline constexpr uint64_t plog_primes[plog_count] = {' + ', '.join(map(str, PRIMES)) + '};',
+        'alignas(64) extern const uint64_t plog[plog_count][plog_limbs + 1];',
+        f'inline constexpr int exp_rel_count = {len(rel)};',
+        'inline constexpr int16_t exp_rel[exp_rel_count][plog_count] = {',
+    ] + ['    {' + ', '.join(map(str, r)) + '},' for r in rel] + [
+        '};',
+        'inline constexpr double exp_rel_eps[exp_rel_count] = {',
+    ] + ['    ' + ', '.join(e.hex() for e in eps[i:i + 4]) + ',' for i in range(0, len(eps), 4)] + [
+        '};',
 
             '', '// inv_fact[j] = floor(B^n / j!) (j = 0, 1: B^n - 1)',
             'alignas(64) inline constexpr uint64_t inv_fact[inv_fact_count][inv_fact_limbs] = {']
@@ -128,6 +215,12 @@ def generate():
     for i, limbs in enumerate(log1p, 1):
         cpp.append(f'    {{   // log(1 + 2^-{i})')
         for j in range(0, LOG1P_LIMBS, 4):
+            cpp.append('        ' + ', '.join('0x%016x' % w for w in limbs[j:j + 4]) + ',')
+        cpp.append('    },')
+    cpp += ['};', '', 'alignas(64) const uint64_t plog[plog_count][plog_limbs + 1] = {']
+    for p, limbs in zip(PRIMES, plog):
+        cpp.append(f'    {{   // log {p}')
+        for j in range(0, PLOG_LIMBS + 1, 4):
             cpp.append('        ' + ', '.join('0x%016x' % w for w in limbs[j:j + 4]) + ',')
         cpp.append('    },')
     cpp += ['};', '', '}  // namespace sbn4::core::fp::gen', '']

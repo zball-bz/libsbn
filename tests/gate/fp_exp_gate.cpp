@@ -20,6 +20,7 @@
 #include "region/region.hpp"
 #include "support/gate.hpp"
 #include "support/guard.hpp"
+#include "support/exp_ref.hpp"
 #include "support/oracle.hpp"
 #include <algorithm>
 #include <cmath>
@@ -37,126 +38,10 @@ using sbn4::fp::fx;
 using sbn4::fp::fxr;
 using sbn4::fp::limb;
 using big = std::vector<limb>;
+using namespace expref;
 gate::rng R(0x6a09e667);
 sbn4::region reg;
 
-// ---- naturals (low limb first, trimmed) ----
-void trim(big &a) {
-    while (!a.empty() && !a.back()) a.pop_back();
-}
-big mulb(const big &a, const big &b) {
-    if (a.empty() || b.empty()) return {};
-    big r(a.size() + b.size());
-    if (a.size() * b.size() <= 250000) oracle::mul(r.data(), a.data(), a.size(), b.data(), b.size());
-    else CHECK(sbn4::mul(reg.exec(), r.data(), a.data(), a.size(), b.data(), b.size()).ok());
-    trim(r);
-    return r;
-}
-big shr(const big &a, int64_t s) {   // floor(a / 2^s), s >= 0
-    const int64_t q = s >> 6, n = int64_t(a.size()) - q;
-    const unsigned b = unsigned(s & 63);
-    if (n <= 0) return {};
-    big r(static_cast<size_t>(n));
-    for (int64_t i = 0; i < n; ++i) {
-        const limb lo = a[size_t(i + q)], hi = i + q + 1 < int64_t(a.size()) ? a[size_t(i + q + 1)] : 0;
-        r[size_t(i)] = b ? (lo >> b) | (hi << (64 - b)) : lo;
-    }
-    trim(r);
-    return r;
-}
-big shl(const big &a, int64_t s) {   // a 2^s, s >= 0
-    if (a.empty()) return {};
-    const int64_t q = s >> 6;
-    const unsigned b = unsigned(s & 63);
-    big r(a.size() + size_t(q) + 1, 0);
-    for (size_t i = 0; i < a.size(); ++i) {
-        r[i + size_t(q)] |= b ? a[i] << b : a[i];
-        if (b) r[i + size_t(q) + 1] |= a[i] >> (64 - b);
-    }
-    trim(r);
-    return r;
-}
-big pow2(int64_t s) {
-    big r(size_t(s / 64) + 1, 0);
-    r[size_t(s / 64)] = limb(1) << (s % 64);
-    return r;
-}
-int cmpb(const big &a, const big &b) {
-    if (a.size() != b.size()) return a.size() < b.size() ? -1 : 1;
-    for (size_t i = a.size(); i-- > 0;)
-        if (a[i] != b[i]) return a[i] < b[i] ? -1 : 1;
-    return 0;
-}
-big addb(const big &a, const big &b) {
-    big r(std::max(a.size(), b.size()) + 1, 0);
-    limb c = 0;
-    for (size_t i = 0; i < r.size(); ++i) {
-        const unsigned __int128 s = (unsigned __int128)(i < a.size() ? a[i] : 0) + (i < b.size() ? b[i] : 0) + c;
-        r[i] = limb(s);
-        c = limb(s >> 64);
-    }
-    trim(r);
-    return r;
-}
-big subb(const big &a, const big &b) {   // a >= b
-    big r(a.size());
-    limb c = 0;
-    for (size_t i = 0; i < a.size(); ++i) {
-        const unsigned __int128 s = (unsigned __int128)a[i] - (i < b.size() ? b[i] : 0) - c;
-        r[i] = limb(s);
-        c = limb(s >> 64) & 1;
-    }
-    trim(r);
-    return r;
-}
-big divsmall(const big &a, limb d) {
-    big r(a.size());
-    unsigned __int128 rem = 0;
-    for (size_t i = a.size(); i-- > 0;) {
-        const unsigned __int128 cur = (rem << 64) | a[i];
-        r[i] = limb(cur / d);
-        rem = cur % d;
-    }
-    trim(r);
-    return r;
-}
-int64_t bitlen(const big &a) { return a.empty() ? 0 : 64 * int64_t(a.size() - 1) + 64 - __builtin_clzll(a.back()); }
-
-// exp(x) 2^F within err (both integers) at F fraction bits, F >= need_bits (the absolute precision asked: 2^-need_bits)
-struct refv {
-    big E, err;
-    int64_t F;
-};
-refv ref_exp(const fx &x, int64_t need_bits) {
-    const int64_t n = sbn4::fp::len(x.ns);
-    const bool neg = x.ns & sbn4::fp::sign_bit;
-    const int64_t bx = 64 * x.e - __builtin_clzll(x.d[n - 1]);   // |x| < 2^bx
-    const int64_t h = bx + 10 > 0 ? bx + 10 : 0;
-    const double xu = std::ldexp(double(x.d[n - 1]) + 2.0, int(64 * (x.e - 1)));   // > |x|
-    const int64_t range = neg ? int64_t(xu * 1.4426950408889634) + 2 : 0;           // exp(x) >= 2^-range
-    const int64_t mag = neg ? 0 : int64_t(xu * 1.4426950408889634) + 2;             // exp(x) < 2^mag
-    const int64_t F = need_bits + mag + range + h + 96;
-    // Y = floor(|x| 2^(F - h))
-    big X(x.d, x.d + n);
-    const int64_t sh = 64 * (x.e - n) + F - h;
-    big Y = sh >= 0 ? shl(X, sh) : shr(X, -sh);
-    big S = pow2(F), T = pow2(F), neg_sum;
-    int64_t N = 0;
-    for (int64_t j = 1;; ++j) {
-        T = divsmall(shr(mulb(T, Y), F), limb(j));
-        if (T.empty()) break;
-        N = j;
-        if (neg && (j & 1)) neg_sum = addb(neg_sum, T);
-        else S = addb(S, T);
-    }
-    if (!neg_sum.empty()) S = subb(S, neg_sum);
-    big E = S;
-    for (int64_t i = 0; i < h; ++i) E = shr(mulb(E, E), F);
-    // relative error <= 2^h (2N + 8) 2^-F + 2^(h+1) 2^(range - F): err = E 2^-(F - h - lg(2N + 8) - range - 2) + 2
-    const int64_t lg = 64 - __builtin_clzll(uint64_t(2 * N + 8));
-    big err = addb(shr(E, F - h - lg - range - 2), big{2});
-    return {E, err, F};
-}
 
 constexpr size_t out_cap = 2 * 4096;
 gate::guarded<limb> out1(out_cap), out2(out_cap);
@@ -378,6 +263,7 @@ int main() {
     sbn4::region_options o;
     o.bytes = uint64_t(1) << 31;
     CHECK(reg.create(o).ok());
+    exp_ref_region = &reg;
     const bool slow = gate::asan || gate::tsan;
     std::vector<int64_t> ks;
     for (int64_t k = 1; k <= 24; ++k) ks.push_back(k);
