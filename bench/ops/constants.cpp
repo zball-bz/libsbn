@@ -101,7 +101,9 @@ struct Constant : Case {
                     a.storage = d.frame_bytes;
                     a.output = d.layout.bytes;
                     const series_plan &c = d.value.comp[0];
-                    if (ref->id == constant_id::gamma)   // Brent-McMillan: n, the harmonic sums' terms and blocks
+                    if (d.value.kind == terminal::table)   // the catalog's table (series/gen/constant_tables.hpp)
+                        a.geometry = "{\"algorithm\":\"table\",\"limbs\":" + std::to_string(d.value.room[0]) + "}";
+                    else if (ref->id == constant_id::gamma)   // Brent-McMillan: n, the harmonic sums' terms and blocks
                         a.geometry = "{\"algorithm\":\"brent-mcmillan\",\"n\":" + std::to_string(d.value.bm_n) +
                                      ",\"terms\":" + std::to_string(d.value.h.terms) + ",\"blocks\":" +
                                      std::to_string(d.value.h.blocks) + ",\"leaf\":" + std::to_string(d.value.h.leaf) +

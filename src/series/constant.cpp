@@ -9,7 +9,9 @@
 #include "series/logn.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
+#include <type_traits>
 
 namespace sbn4::series {
 namespace {
@@ -136,8 +138,10 @@ uint64_t gamma_n_of(double P, uint64_t forced) noexcept {
     return best;
 }
 
+void reset_head(constant_plan &p) noexcept;
+
 status gamma_query(int64_t leps, const series_limits &lim, const series_switches &sw, constant_plan &p) noexcept {
-    reset_value(p);
+    reset_head(p);
     if (leps > -64 || leps < -(int64_t(1) << 40)) return unsupported();
     p.id = constant_id::gamma, p.kind = terminal::gamma, p.leps = leps;
     p.log2_value = log2_value[unsigned(constant_id::gamma)];
@@ -344,6 +348,12 @@ constant_formula constant_of(constant_id id) noexcept {
 }
 
 namespace {
+// The plan's fields before its parts (comp, h) as value-initialization gives them, zeros; the parts are their own
+// queries' (series_query, harmonic_query reset what they plan), the rest unspecified (constant.hpp)
+void reset_head(constant_plan &p) noexcept {
+    static_assert(std::is_standard_layout_v<constant_plan> && std::is_trivially_copyable_v<constant_plan>);
+    std::memset(static_cast<void *>(&p), 0, offsetof(constant_plan, comp));
+}
 // The catalog's tables (bsplit.md 9.3): pi, e, log 2, zeta(3), Catalan, gamma (not the independent formulas the gates
 // check against)
 const gen::constant_table *table_of(constant_id id) noexcept {
@@ -365,7 +375,7 @@ bool table_query(constant_id id, int64_t leps, const series_limits &lim, const s
     const gen::constant_table *t = sw.tables ? table_of(id) : nullptr;
     constexpr int64_t frac_bits = 64 * int64_t(gen::constant_table_limbs);
     if (!t || leps > 0 || leps < 1 - frac_bits) return false;
-    reset_value(p);
+    reset_head(p);
     p.id = id, p.kind = terminal::table, p.leps = leps, p.n = 0;
     p.log2_value = log2_value[unsigned(id)];
     p.threads = std::max(lim.threads, 1u);
@@ -380,7 +390,7 @@ bool table_query(constant_id id, int64_t leps, const series_limits &lim, const s
 
 status constant_query(constant_id id, int64_t leps, const series_limits &lim, const series_switches &sw,
                       constant_plan &p) noexcept {
-    if (unsigned(id) >= constant_count) return reset_value(p), unsupported();
+    if (unsigned(id) >= constant_count) return reset_head(p), unsupported();
     if (table_query(id, leps, lim, sw, p)) {
         if (lim.memory_bytes && p.frame_bytes > lim.memory_bytes) return insufficient(p.frame_bytes, lim.memory_bytes);
         return ok_status();
@@ -395,7 +405,7 @@ status constant_query(constant_id id, int64_t leps, const series_limits &lim, co
 
 status constant_query(const constant_formula &f, int64_t leps, const series_limits &lim, const series_switches &sw,
                       constant_plan &p) noexcept {
-    reset_value(p);
+    reset_head(p);
     if (f.n < 1 || f.n > constant_max_components || leps > 0 || leps < -(int64_t(1) << 40) || !f.divisor ||
         f.divisor >> 63)
         return unsupported();
@@ -595,24 +605,39 @@ int64_t result_top(const constant_plan &p) noexcept {   // z's limb exponent at 
     return int64_t(std::floor(p.log2_value / 64)) + 2;
 }
 constexpr uint8_t ascii_digits[64] = {'0', '1', '2', '3', '4', '5', '6', '7', '8', '9'};
+// The value Z (n limbs in z, zeros above them) lies in (Z - E, Z + E) units 2^(64 g), E = 2^t: z = lo = Z - E, and the
+// cut j: the cell of 2^j above lo holding lo + 2E - 1 (the digits format M = lo >> j)
+int64_t enclosure_cut(limb *z, uint64_t n, int64_t t) noexcept {
+    core::sub_1(z + t / 64, n - uint64_t(t / 64), limb(1) << (t % 64));
+    bool low_zero = true;   // lo mod 2^(t + 1) = 0
+    for (int64_t b = 0; b <= t && low_zero; ++b) low_zero = !(z[b / 64] >> (b % 64) & 1);
+    if (low_zero) return t + 1;
+    int64_t b = t + 1;   // the carry runs through the ones from bit t + 1: past the first zero
+    while (z[b / 64] >> (b % 64) & 1) ++b;
+    return b + 1;
+}
 }  // namespace
 
 status digits_layout(digits_plan &d, const series_limits &lim) noexcept;
 
 status constant_digits_query(constant_id id, uint64_t digits, const series_limits &lim, const series_switches &sw,
                              digits_plan &d) noexcept {
-    if (unsigned(id) >= constant_count) return reset_value(d), unsupported();
+    if (unsigned(id) >= constant_count) {
+        d.digits = 0, d.layout = {}, d.frame_bytes = 0, d.fmt_on = 0, d.fmt_cut = 0;
+        reset_head(d.value);
+        return unsupported();
+    }
     {
         const int64_t leps = -int64_t(std::ceil(double(digits) * 3.3219280948873623)) - digits_guard_bits;
         series_limits vl = lim;
         vl.memory_bytes = 0;
         if (table_query(id, leps, vl, sw, d.value)) {
-            d.layout = {}, d.frame_bytes = 0, d.digits = digits;
+            d.layout = {}, d.frame_bytes = 0, d.digits = digits, d.fmt_on = 0;
             return digits_layout(d, lim);
         }
     }
     if (id == constant_id::gamma) {
-        d.layout = {}, d.frame_bytes = 0;   // (the value's plan: gamma_query resets it; one 56 KB clear, not two)
+        d.layout = {}, d.frame_bytes = 0, d.fmt_on = 0;   // (the value's plan: gamma_query resets its head)
         d.digits = digits;
         const int64_t leps = -int64_t(std::ceil(double(digits) * 3.3219280948873623)) - digits_guard_bits;
         series_limits vl = lim;
@@ -629,7 +654,7 @@ status constant_digits_query(constant_id id, uint64_t digits, const series_limit
 
 status constant_digits_query(const constant_formula &f, uint64_t digits, const series_limits &lim,
                              const series_switches &sw, digits_plan &d) noexcept {
-    d.layout = {}, d.frame_bytes = 0;   // (the value's plan: constant_query resets it; one 56 KB clear, not two)
+    d.layout = {}, d.frame_bytes = 0, d.fmt_on = 0;   // (the value's plan: constant_query resets its head)
     d.digits = digits;
     const int64_t leps = -int64_t(std::ceil(double(digits) * 3.3219280948873623)) - digits_guard_bits;
     series_limits vl = lim;
@@ -642,6 +667,22 @@ status digits_layout(digits_plan &d, const series_limits &lim) noexcept {
     const int64_t leps = d.value.leps;
     const int64_t g = result_grid(d.value), top = result_top(d.value), t = std::max<int64_t>(0, leps - 64 * g);
     d.layout = plan::format_layout_of(digits_shape(d, g, t + 1, top));
+    d.fmt_on = 0, d.fmt_cut = 0;
+    if (d.value.kind == terminal::table) {   // the value known now: its cut and that one shape's plan (the run's)
+        limb z[gen::constant_table_limbs + 8] = {};
+        const gen::constant_table &tb = *table_of(d.value.id);
+        const int64_t L = gen::constant_table_limbs, n = -g + (tb.units ? 1 : 0);
+        std::memcpy(z, tb.frac + (L + g), size_t(-g) * 8);
+        if (tb.units) z[-g] = tb.units;
+        const int64_t j = enclosure_cut(z, uint64_t(n), t);
+        if (!plan::format_query(digits_shape(d, g, j, top), ascii_digits, plan::mul_limits{0, d.value.threads}, d.fmt).ok())
+            return unsupported();
+        d.fmt_on = 1, d.fmt_cut = j;
+        const int64_t mlimbs = std::max<int64_t>(d.value.limbs, int64_t(digits_shape(d, g, t + 1, top).limbs)) + 2;
+        d.frame_bytes = take_bytes(mlimbs) + std::max(d.value.frame_bytes, d.fmt.frame_bytes) + 128;
+        if (lim.memory_bytes && d.frame_bytes > lim.memory_bytes) return insufficient(d.frame_bytes, lim.memory_bytes);
+        return ok_status();
+    }
     uint64_t fmt = 0;
     for (int64_t j : {t + 1, t + 2, t + 8, t + 64, t + 128}) {
         plan::format_plan fp_{};
@@ -662,25 +703,15 @@ plan::format_result constant_digits(const digits_plan &d, const exec &e, uint8_t
     std::memset(z, 0, size_t(mlimbs) * 8);
     const fxr r = constant_execute(d.value, e, z);
     SBN4_INVARIANT(!(r.ns & fp::sign_bit) && r.e - fp::len(r.ns) == g, "constant: a positive value on its grid");
-    // the value lies in (Z - E, Z + E) units 2^(64 g), E = 2^t: lo = Z - E; the cell of 2^j above lo holding lo + 2E - 1
     const int64_t t = std::max<int64_t>(0, d.value.leps - 64 * g);
     const uint64_t n = uint64_t(fp::len(r.ns));
-    core::sub_1(z + t / 64, n - uint64_t(t / 64), limb(1) << (t % 64));
-    int64_t j = t + 1;
-    {
-        bool low_zero = true;   // lo mod 2^(t + 1) = 0
-        for (int64_t b = 0; b <= t && low_zero; ++b) low_zero = !(z[b / 64] >> (b % 64) & 1);
-        if (!low_zero) {   // the carry runs through the ones from bit t + 1: past the first zero
-            int64_t b = t + 1;
-            while (z[b / 64] >> (b % 64) & 1) ++b;
-            j = b + 1;
-        }
-    }
+    const int64_t j = enclosure_cut(z, n, t);
     // M = lo >> j, in place
     const uint64_t w = uint64_t(j / 64), s = uint64_t(j % 64), mn = n > w ? n - w : 0;
     for (uint64_t i = 0; i < mn; ++i)
         z[i] = s ? (z[i + w] >> s) | (i + w + 1 < n ? z[i + w + 1] << (64 - s) : 0) : z[i + w];
     for (uint64_t i = mn; i < uint64_t(mlimbs); ++i) z[i] = 0;
+    if (d.fmt_on && j == d.fmt_cut) return plan::format_execute(d.fmt, e, out, z);   // (a table's: its query's plan)
     const plan::format_shape shape = digits_shape(d, g, j, top);
     plan::format_result res{};
     const status st = plan::format_dyadic(e, out, res, z, shape, ascii_digits);

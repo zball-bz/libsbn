@@ -60,17 +60,19 @@ struct constant_plan {
     double log2_value;
     int64_t op_leps[4];                        // ratio: the divisions'; root_ratio: rsqrt, division, product
     int64_t room[4];                           // the terminal's buffers (limbs)
-    series_plan comp[constant_max_components];
     uint64_t frame_bytes;                      // value-stack bytes execution takes at most
     uint64_t worker_stack_bytes;
     uint32_t threads;
     // gamma = A / B - C / B^2 - ln n (gamma.md 1, 6, 8): Brent-McMillan's n = c 2^bm_m (c odd), A and B (harmonic),
     // comp[0] C's sum (4n C), comp[1 .. n) ln n's (series/logn.hpp: sum c_i S_i / divisor); room[0] / room[1] the
     // terminal's limbs (A / B's path, C's), room[2] its last sums', room[3] ln n's
-    harmonic_plan h;
     uint64_t bm_n;
     uint32_t bm_m;
     int32_t rel_c;                             // C's path: relative bits
+    // The parts a kind reads, last: comp[0 .. n) (n = 0 for a table), h for gamma; the rest unspecified (a query
+    // clears the fields above and each part it plans, not the 62 KB: bsplit.md 9.3, a table read's)
+    series_plan comp[constant_max_components];
+    harmonic_plan h;
 };
 
 // The query (contracts 02, 05): pure, no allocation. leps in [-2^40, 0]. ok; insufficient (subject::memory_bytes,
@@ -88,10 +90,15 @@ fp::fxr constant_execute(const constant_plan &, const exec &e, fp::limb *z) noex
 // Decimal digits: the constant's integer part and `digits` fraction digits, each proven (the fp value within 2^-(digits
 // log2 10 + 66) bits enclosed on a binary grid, formatted ENCLOSED).
 struct digits_plan {
-    constant_plan value;
     uint64_t digits;
     plan::format_layout layout;                // the output's (format_layout_of)
     uint64_t frame_bytes;
+    // a table's value is known to its query: the cut its enclosure takes (fmt_cut) and the format plan of that shape,
+    // which the run uses instead of querying again (fmt_on; a series' cut is its run's)
+    uint32_t fmt_on, reserved;
+    int64_t fmt_cut;
+    plan::format_plan fmt;
+    constant_plan value;
 };
 status constant_digits_query(constant_id, uint64_t digits, const series_limits &, const series_switches &,
                              digits_plan &) noexcept;
