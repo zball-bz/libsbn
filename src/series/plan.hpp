@@ -67,6 +67,7 @@ struct series_plan {
     uint64_t frame_bytes;         // value-stack bytes execution takes at most, alignment included
     uint64_t worker_stack_bytes;  // the stack every team worker needs (fork parts' leaders, team products)
     double ns;                    // the predicted time (the tuning's measured product costs; choices only)
+    series_small small;           // one block's run decisions, where they fit (series/engine.hpp; bsplit.md 9.2 D)
 };
 
 // The query (contracts 02, 05): pure, no allocation. ok; insufficient (subject::memory_bytes, needed = the least quote

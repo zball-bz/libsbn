@@ -98,7 +98,7 @@ bool words_fit(const ctx &c, uint64_t b) noexcept {
     for (unsigned i = 0; i <= t.a_degree; ++i, kk *= (long double)(b - 1)) am += a_magnitude(t, i) * kk;
     return am * (long double)p < 1.8e19L;
 }
-unsigned levels_of(const ctx &c, uint64_t a, uint64_t b, level *lv, bool slots, bool own) noexcept {
+unsigned levels_of(const ctx &c, uint64_t a, uint64_t b, level *lv, bool slots, bool own, const series_small *from) noexcept {
     const uint64_t len = b - a;
     const bool first = c.F.term.first.present && a == c.F.term.begin, common = c.F.kind == recipe::common;
     const bool shared = c.F.kind == recipe::hyper && c.opt.shared;
@@ -106,6 +106,14 @@ unsigned levels_of(const ctx &c, uint64_t a, uint64_t b, level *lv, bool slots, 
     for (;;) {
         level &L = *new (&lv[n]) level;   // (constructed here: the callers' tables are storage, level_table)
         const uint64_t hi = level_hi(len, n), lo = level_lo(len, n);
+        if (from) {   // the query's record (series_small): the same values, no bounds
+            for (unsigned x = 0; x < 3; ++x) L.room[x] = from->room[n][x], L.work[x] = from->work[n][x];
+            L.hi = hi, L.merges = hi > c.leaf, L.batches = lo <= c.leaf, L.words = from->words >> n & 1;
+            ++n;
+            if (!L.merges) break;
+            SBN4_INVARIANT(n < from->levels, "series: a recorded subtree's levels");
+            continue;
+        }
         // the level's bits of each part once (level_room's, store_room's and the batches' are the same bound: the
         // rightmost node of the longer length, the leftmost with the first leaf; the root's [a, b) itself)
         uint64_t bits[3] = {0, 0, 0};
@@ -238,7 +246,22 @@ void snode(ctx &c, const level *lv, unsigned l, uint64_t a, uint64_t b, unsigned
 void serial_root(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out, bool own) noexcept {
     level_table tab;
     level *const lv = tab.data();
-    const unsigned nlv = levels_of(c, a, b, lv, true, own);
+    const bool small = !own && c.small_root(a, b);   // the block's root (series_small)
+    const unsigned nlv = levels_of(c, a, b, lv, true, own, small && c.use ? c.use : nullptr);
+    if (small && c.record) {   // the account: the levels into the record, where they fit it
+        series_small &r = *c.record;
+        bool fits = nlv <= series_small_levels;
+        for (unsigned l = 0; l < nlv && fits; ++l)
+            for (unsigned x = 0; x < 3; ++x) fits = fits && lv[l].room[x] < (uint64_t(1) << 32) && lv[l].work[x] < (uint64_t(1) << 32);
+        if (fits) {
+            r.levels = uint8_t(nlv), r.words = 0;
+            for (unsigned l = 0; l < nlv; ++l) {
+                for (unsigned x = 0; x < 3; ++x) r.room[l][x] = uint32_t(lv[l].room[x]), r.work[l][x] = uint32_t(lv[l].work[x]);
+                r.words |= uint32_t(lv[l].words) << l;
+            }
+            r.on |= 2;   // (the levels recorded; the plan sets on once the chain's are too)
+        }
+    }
     const bool own0 = c.own_root;
     c.own_root = own;
     const auto mk = c.save();

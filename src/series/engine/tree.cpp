@@ -141,7 +141,10 @@ void tree(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out) noexce
     const auto mk = c.save();
     const cancel_plan *const cp0 = c.cp;
     const cancel_prog *const ct0 = c.ct;
-    const bool by_rule = !c.opt.gcd_rule || series_exact_room(c.F, part::d, a, b, c.memo) >= cancel_min_limbs;
+    const bool small = c.small_root(a, b);
+    const bool by_rule = small && c.use ? c.use->cancel != 0
+                                        : !c.opt.gcd_rule || series_exact_room(c.F, part::d, a, b, c.memo) >= cancel_min_limbs;
+    if (small && c.record) c.record->cancel = by_rule;
     if (c.opt.gcd && c.opt.gcd < 32 && by_rule && !c.cp &&
         cancel_query(c.F, std::max(a, c.F.factored), b, uint32_t(1) << c.opt.gcd, c.opt.gcd_vectors, cpl)) {
         limb *st = c.take(cpl.table_bytes / 8);
@@ -155,6 +158,12 @@ void tree(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out) noexce
 void tree_body(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out) noexcept {
     fork_plan fp;
     int root = 0;
+    if (c.use && c.small_root(a, b)) {   // recorded: one serial subtree (series_small), no fork to decide
+        fp.n[0] = fork_node{a, b, 0, {0, 0}, {0, 0}, need, c.width, 0, {-1, -1}, false};
+        fp.count = 1;
+        top(c, fp, 0, out);
+        return;
+    }
     const double est = best_ns(c, a, b, need, c.width, &fp, &root);
     if (!c.e) c.ns += est;
     if (c.e && fp.n[0].fork) {

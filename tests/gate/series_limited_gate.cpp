@@ -280,7 +280,7 @@ int main() {
     // plans (series/plan.hpp): the rule's blocks (floors of 1 limb, fractions 1 and 0.5, the exact suffix on and off,
     // forks on the team), executed on a frame of exactly the quote: N / D within 2^-(bits + 1) of the exact sum of the
     // plan's terms (the tail below the rest by series_terms)
-    unsigned plans = 0, multi = 0, ladders = 0;
+    unsigned plans = 0, multi = 0, ladders = 0, recorded = 0;
     bool plan_ok = true;
     for (const series_term &st : terms) {
         series_facts F{};
@@ -331,6 +331,24 @@ int main() {
                                  unsigned(F.kind), bits, pl.blocks, q);
                 plan_ok = plan_ok && within;
                 ++plans, multi += pl.blocks > 1;
+                // a recorded block (series_small): the run with the record equals the one recomputing every decision,
+                // value for value, on the same exact frame
+                if (pl.small.on) {
+                    ++recorded;
+                    series_plan pr = pl;
+                    pr.small.on = 0;
+                    std::vector<uint64_t> nb2(pl.n_room, 0), db2(pl.d_room, 0);
+                    frame f2(room.data(), pl.frame_bytes);
+                    const exec e2{f2, lim.threads > 1 ? team_view{tm, 0, lim.threads} : team_view{}};
+                    value wn{nb2.data(), 0, 0, 0, 0}, wd{db2.data(), 0, 0, 0, 0};
+                    series_execute(pr, e2, wn, wd);
+                    auto same = [](const value &x, const value &y) {
+                        return x.n == y.n && x.e2 == y.e2 && x.neg == y.neg && std::equal(x.p, x.p + x.n, y.p);
+                    };
+                    const bool eq = same(vn, wn) && same(vd, wd);
+                    if (!eq) std::fprintf(stderr, "plan: recipe %u, %.0f bits (q %d): the recorded run differs\n", unsigned(F.kind), bits, q);
+                    plan_ok = plan_ok && eq;
+                }
                 // a limit below the quote: the ladder's next plan within it, or insufficient with the least quote
                 if (q == 0 && pl.blocks > 1) {
                     series_limits tight = lim;
@@ -347,6 +365,7 @@ int main() {
     CHECK(plan_ok);
     CHECK(plans > 50 && multi > 10);
     CHECK(ladders > 0);
+    CHECK(recorded > 10);
     CHECK(ok);
     CHECK(alloc_ok);
     CHECK(backend_ok && backend_runs > (slow ? 10u : 50u));

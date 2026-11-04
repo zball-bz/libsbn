@@ -132,6 +132,14 @@ struct resident {
 void chain(ctx &c, const uint64_t *cut, unsigned m, double bits, node_value &out) noexcept {
     resident r{c};
     const series_backend B = r.backend();
+    if (m == 1 && c.use) {   // one recorded block (series_small): series_chain's one node and truncation
+        const series_handle n = B.make(&r, c.use->chain_room), d = B.make(&r, c.use->chain_room);
+        B.node(&r, cut[0], cut[1], need_t | need_d, n, d, n);
+        B.truncate(&r, n, c.use->chain_words), B.truncate(&r, d, c.use->chain_words);
+        B.read(&r, n, out.t), B.read(&r, d, out.d);
+        B.release(&r, d), B.release(&r, n);
+        return;
+    }
     const uint64_t room = series_chain_room(c.F, cut, m, bits, c.memo);
     const series_handle n = B.make(&r, room), d = B.make(&r, room);
     series_chain(c.F, B, cut, m, bits, n, d, c.memo);
@@ -168,11 +176,13 @@ void series_value_add(value &r, const value &x, const value &y) noexcept { add(r
 void series_window(value &v, int64_t cut) noexcept { window_from(v, cut); }
 int64_t series_top(const value &v) noexcept { return v.n ? top_bit(v) : 0; }
 uint64_t series_limited_bytes(const series_facts &F, const uint64_t *cut, unsigned m, double bits, const series_tree &t,
-                              unsigned threads, uint64_t *worker_stack, double *ns, bounds_memo *mm) noexcept {
+                              unsigned threads, uint64_t *worker_stack, double *ns, bounds_memo *mm,
+                              series_small *record) noexcept {
     ctx c(F, t, nullptr, threads);
     need_cache cache;
     c.cache = &cache;
     if (mm) c.memo = mm;   // (the query's, on its thread)
+    if (record && m == 1) *record = series_small{}, c.record = record, c.small_a = cut[0], c.small_b = cut[1];
     node_value out{};
     chain(c, cut, m, bits, out);
     if (worker_stack) *worker_stack = c.stack;
@@ -180,8 +190,9 @@ uint64_t series_limited_bytes(const series_facts &F, const uint64_t *cut, unsign
     return c.peak + 64;
 }
 void series_limited(const series_facts &F, const uint64_t *cut, unsigned m, double bits, const series_tree &t,
-                    const exec &e, node_value &out) noexcept {
+                    const exec &e, node_value &out, const series_small *use) noexcept {
     ctx c(F, t, &e, e.team.t ? e.team.width : 1);
+    if (use && use->on == 1 && m == 1) c.use = use, c.small_a = cut[0], c.small_b = cut[1];
     frame_scope scope(e.stack);
     chain(c, cut, m, bits, out);
 }

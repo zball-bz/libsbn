@@ -71,6 +71,10 @@ struct ctx {
     uint8_t *rec = nullptr;               // its records (a run's)
     bool own_root = false;                // the serial subtree's root rooms are store_room's (a fork's child)
     diff_gen *gen = nullptr;              // the serial subtree's leaf parts by differences (exact_batch; a run's)
+    series_small *record = nullptr;       // the one block's decisions: the account records them (bsplit.md 9.2 D)
+    const series_small *use = nullptr;    // or the run reads them
+    uint64_t small_a = 0, small_b = 0;    // the block they belong to (its tree's root)
+    bool small_root(uint64_t a, uint64_t b) const noexcept { return a == small_a && b == small_b; }
     mutable bounds_memo own_memo;         // the node bounds this context asked for (bsplit.md 9.2 D)
     bounds_memo *memo = &own_memo;        // its own, or its caller's on the same thread (an account's parts)
     ctx(const series_facts &f, const series_tree &o, const exec *ex, unsigned threads,
@@ -228,7 +232,8 @@ uint64_t store_room(const ctx &c, part x, uint64_t a, uint64_t b, uint64_t hi, u
 // (engine/serial.cpp)
 bool words_fit(const ctx &c, uint64_t b) noexcept;
 // (engine/serial.cpp)
-unsigned levels_of(const ctx &c, uint64_t a, uint64_t b, level *lv, bool slots, bool own = false) noexcept;
+unsigned levels_of(const ctx &c, uint64_t a, uint64_t b, level *lv, bool slots, bool own = false,
+                   const series_small *from = nullptr) noexcept;
 // (engine/serial.cpp)
 void serial_root(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out, bool own) noexcept;
 // (leaf/words.cpp)

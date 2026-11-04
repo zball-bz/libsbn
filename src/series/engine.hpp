@@ -76,6 +76,19 @@ struct series_tree {
     uint8_t reserved[2] = {};
 };
 
+// A one-block series' run decisions (bsplit.md 9.2 D): the query's account records them, the run reads them instead of
+// recomputing the bounds behind them (the chain's room and truncation, the cancellation rule, the root subtree's level
+// rooms, batch integers and word flags). Only where the block's tree is one serial subtree (no fork) of at most
+// series_small_levels levels with rooms below 2^32 limbs; on 0: none (the run recomputes everything).
+inline constexpr unsigned series_small_levels = 16;
+struct series_small {
+    uint8_t on, levels, cancel, reserved;
+    uint32_t words;                          // bit l: level l's batches on words
+    uint64_t chain_room, chain_words;        // the chain's N and D rooms, the block's truncation
+    uint32_t room[series_small_levels][3];   // levels_of's rooms
+    uint32_t work[series_small_levels][3];   // and its exact batches' integers
+};
+
 // The limbs a value of part x of [a, b) can need (series_bits plus the alignment slack of a sum).
 uint64_t series_exact_room(const series_facts &, part x, uint64_t a, uint64_t b) noexcept;
 uint64_t series_exact_room(const series_facts &, part x, uint64_t a, uint64_t b, bounds_memo *) noexcept;
@@ -150,9 +163,9 @@ uint64_t series_limited_room(const series_facts &, const uint64_t *cut, unsigned
                              bounds_memo * = nullptr) noexcept;
 uint64_t series_limited_bytes(const series_facts &, const uint64_t *cut, unsigned m, double bits, const series_tree &,
                               unsigned threads, uint64_t *worker_stack = nullptr, double *ns = nullptr,
-                              bounds_memo * = nullptr) noexcept;
+                              bounds_memo * = nullptr, series_small *record = nullptr) noexcept;
 void series_limited(const series_facts &, const uint64_t *cut, unsigned m, double bits, const series_tree &,
-                    const exec &e, node_value &out) noexcept;
+                    const exec &e, node_value &out, const series_small *use = nullptr) noexcept;
 inline uint64_t series_limited_bytes(const series_facts &F, const uint64_t *cut, unsigned m, double bits, uint64_t leaf,
                                      unsigned width = 1) noexcept {
     series_tree t;

@@ -69,9 +69,18 @@ void quote(series_plan &p, const uint64_t *cut, bounds_memo *mm) noexcept {
     const double cb = chain_bits(p);
     uint64_t stack = 0;
     double ns = 0;
-    p.frame_bytes = (m + 1) * 8 + 128 + series_limited_bytes(p.F, cut, m, cb, p.sw.tree, p.threads, &stack, &ns, mm);
+    p.frame_bytes =
+        (m + 1) * 8 + 128 + series_limited_bytes(p.F, cut, m, cb, p.sw.tree, p.threads, &stack, &ns, mm, &p.small);
     p.worker_stack_bytes = stack;
     p.n_room = p.d_room = series_limited_room(p.F, cut, m, cb, mm);
+    // one block whose levels the account recorded: the chain's room and the block's truncation (series_chain's, m = 1)
+    if (m == 1 && (p.small.on & 2)) {
+        p.small.chain_room = p.n_room;
+        p.small.chain_words = std::min(series_kept_words(p.F, cb, cut[0], 1, mm), series_exact_room(p.F, part::t, cut[0], cut[1], mm));
+        p.small.on = 1;
+    } else {
+        p.small = series_small{};
+    }
     p.ns = ns;
 }
 
@@ -121,7 +130,7 @@ void series_execute(const series_plan &p, const exec &e, value &n, value &d) noe
     else series_blocks(p, cut);
     node_value out{};
     out.t = n, out.d = d;
-    series_limited(p.F, cut, p.blocks, chain_bits(p), p.sw.tree, x, out);
+    series_limited(p.F, cut, p.blocks, chain_bits(p), p.sw.tree, x, out, &p.small);
     n = out.t, d = out.d;
 }
 
