@@ -24,6 +24,7 @@ struct harmonic_plan {
     uint32_t blocks, leaf;         // the chain's blocks, a leaf batch's terms
     uint32_t balance, lcm;         // series_switches::harmonic_balance: forks cut by the ranks' measured speeds;
                                    // harmonic_lcm: P0 (0: C, E normalized by D)
+    uint32_t shared, reserved;     // harmonic_shared: pairs of products on one operand's spectrum
     uint64_t cut[harmonic_max_blocks + 1];   // 1 = cut[0] < ... < cut[blocks] = N
     uint64_t keep[harmonic_max_blocks];      // limbs each of D, T, E of the suffix [cut[i], N) keeps
     uint64_t room[4];                        // the root's D, T, E, M (limbs; M with the lcm)

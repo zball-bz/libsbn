@@ -11,6 +11,7 @@
 #include "plan/bdiv.hpp"
 #include "plan/fold.hpp"
 #include "plan/slot.hpp"
+#include "plan/spectrum.hpp"
 #include "series/cancel/cancel.hpp"
 #include "series/facts.hpp"
 #include "team/exec.hpp"
@@ -159,6 +160,7 @@ struct hctx {
     slot_cache *cache = nullptr;   // the account's
     const struct upow_table *up = nullptr;   // the block's odd powers (n's odd part above 1), read-only
     uint64_t lcm = 0;                        // P0: C and E normalized by M (0: by D)
+    bool shared = false;                     // pairs of products on one operand's spectrum (gamma.md 13.4 item 4)
     uint64_t at = 0, peak = 0, stack = 0;
 
     limb *take(uint64_t limbs) noexcept {
@@ -302,6 +304,57 @@ void product(hctx &c, value &dst, uint64_t dr, value &x, uint64_t xr, value &y, 
     }
     dst.n = x.n + y.n, dst.e2 = x.e2 + y.e2;
     trim(dst);
+}
+
+// ---- shared transforms (gamma.md 13.4 item 4) ----
+// r0 = a0 b and r1 = a1 b with b's spectrum stored once: PQ16 on one rank (the route's shape of the longer product,
+// each application on it; a fold on its ring as the route's), as the engine's hyper merge (bsplit.md, the stored
+// spectra: alone on one rank 0.86 of the two products); NTT48 and teams run the products (bandwidth-bound there).
+struct pair_plan {
+    plan::spectrum_plan sp{};
+    uint64_t bytes = 0;
+};
+bool pair_of(const hctx &c, uint64_t an0, uint64_t an1, uint64_t bn, pair_plan &s) noexcept {
+    s = pair_plan{};
+    if (c.rule.threads > 1) return false;
+    const uint64_t an = std::max(an0, an1), hi = std::max(an, bn), lo = std::min({an0, an1, bn});
+    if (lo <= 8 || plan::mul_inline_s(hi, std::min(an, bn), c.rule.tu == &plan::default_tuning())) return false;
+    core::pq16_shape shape{};
+    plan::ntt48_plan q{};
+    const plan::mul_tier t = plan::mul_rule_route(hi, std::min(an, bn), c.rule, shape, q);
+    if (t != plan::mul_tier::pq16 && t != plan::mul_tier::pq16_fold) return false;
+    const plan::spectrum_use uses[2] = {{an0, bn, plan::spectrum_mode::linear}, {an1, bn, plan::spectrum_mode::linear}};
+    if (!plan::spectrum_query_on(shape, uses, 2, s.sp, *c.rule.tu, 1).ok()) return false;
+    s.bytes = (s.sp.table_bytes + 63) / 64 * 64 + (s.sp.spectrum_bytes + 63) / 64 * 64 +
+              std::max(s.sp.forward_bytes, s.sp.apply_bytes) + 4 * 64;
+    return true;
+}
+// The pair where it runs (true); the account (no exec) quotes it at the rooms and returns false (the products' account
+// follows: a run takes either). A run takes it where the plan at its operands' sizes fits that quote and the outputs'
+// rooms hold an + bn limbs.
+bool shared_pair(hctx &c, value &r0, uint64_t r0r, value &a0, uint64_t a0r, value &r1, uint64_t r1r, value &a1,
+                 uint64_t a1r, value &b, uint64_t br) noexcept {
+    if (!c.shared) return false;
+    pair_plan bound;
+    if (!pair_of(c, a0r, a1r, br, bound)) return false;
+    if (!c.e) {
+        c.peak = std::max(c.peak, c.at + bound.bytes);
+        return false;
+    }
+    if (!a0.n || !a1.n || !b.n || a0.n + b.n > r0r || a1.n + b.n > r1r) return false;
+    pair_plan s;
+    if (!pair_of(c, a0.n, a1.n, b.n, s) || s.bytes > bound.bytes || s.bytes > c.e->stack.room()) return false;
+    const auto k = c.save();
+    const void *tables = plan::spectrum_tables(s.sp, c.e->stack);
+    void *spec = c.e->stack.take(size_t(s.sp.spectrum_bytes), 64);
+    plan::spectrum_forward(s.sp, tables, *c.e, spec, b.p, b.n);
+    plan::spectrum_apply(s.sp, tables, *c.e, r0.p, a0.p, a0.n, spec, b.p, b.n, plan::spectrum_mode::linear, *c.rule.tu);
+    plan::spectrum_apply(s.sp, tables, *c.e, r1.p, a1.p, a1.n, spec, b.p, b.n, plan::spectrum_mode::linear, *c.rule.tu);
+    r0.n = a0.n + b.n, r0.e2 = a0.e2 + b.e2, r0.neg = 0;
+    r1.n = a1.n + b.n, r1.e2 = a1.e2 + b.e2, r1.neg = 0;
+    trim(r0), trim(r1);
+    c.restore(k);
+    return true;
 }
 
 // r <<= s bits in place (r's room holds the result)
@@ -784,16 +837,16 @@ void merge_exact(hctx &c, uint64_t a, uint64_t mid, hval &L, hval &R, hval &out,
     const uint64_t lenL = mid - a;
     const uint64_t ush = 2 * uint64_t(c.m) * lenL;   // U_L's power of two
     const uint64_t rd = R.room[D], ld = L.room[D];
-    // D = D_L D_R
-    product(c, out.v[D], out.room[D], L.v[D], ld, R.v[D], rd);
     // X = D_R^3 and S = D_R^2 (S taken last: released after T)
     value X = make(c, 3 * rd);
     const auto ks = c.save();
     value S = make(c, 2 * rd);
     product(c, S, 2 * rd, R.v[D], rd, R.v[D], rd);
-    product(c, X, 3 * rd, S, 2 * rd, R.v[D], rd);
-    // T = T_L S + U_L T_R
-    product(c, out.v[T], out.room[T], L.v[T], L.room[T], S, 2 * rd);
+    // X = D_R S and T = T_L S (a pair on S's spectrum where it runs) + U_L T_R
+    if (!shared_pair(c, X, 3 * rd, R.v[D], rd, out.v[T], out.room[T], L.v[T], L.room[T], S, 2 * rd)) {
+        product(c, X, 3 * rd, S, 2 * rd, R.v[D], rd);
+        product(c, out.v[T], out.room[T], L.v[T], L.room[T], S, 2 * rd);
+    }
     if (c.odd > 1) {
         const uint64_t yr = R.room[T] + ur;
         value y = make(c, yr);
@@ -809,10 +862,13 @@ void merge_exact(hctx &c, uint64_t a, uint64_t mid, hval &L, hval &R, hval &out,
     // E = E_L X + ...
     product(c, out.v[E], out.room[E], L.v[E], L.room[E], X, 3 * rd);
     c.restore(k);
-    // CD = C_L D_R; C = CD + D_L C_R
+    // D = D_L D_R and CD = C_L D_R (a pair on D_R's spectrum where it runs); C = CD + D_L C_R
     const uint64_t cdr = L.room[C] + rd;
     value CD = make(c, cdr);
-    product(c, CD, cdr, L.v[C], L.room[C], R.v[D], rd);
+    if (!shared_pair(c, out.v[D], out.room[D], L.v[D], ld, CD, cdr, L.v[C], L.room[C], R.v[D], rd)) {
+        product(c, out.v[D], out.room[D], L.v[D], ld, R.v[D], rd);
+        product(c, CD, cdr, L.v[C], L.room[C], R.v[D], rd);
+    }
     if (c.e) std::memcpy(out.v[C].p, CD.p, CD.n * 8), out.v[C].n = CD.n, out.v[C].e2 = CD.e2;
     {
         const auto ky = c.save();
@@ -921,13 +977,14 @@ void merge_lcm(hctx &c, uint64_t a, uint64_t mid, uint64_t b, hval &L, hval &R, 
     // E = E_L X + ...
     product(c, out.v[E], out.room[E], L.v[E], L.room[E], X, xr);
     c.restore(ka);
-    // M = M_L A_R, then A_L
-    product(c, out.v[M], out.room[M], L.v[M], lm, AR, rm);
-    div_in_place(c, AL, lm, gp, gn, gr);
-    // CA = C_L A_R; C = CA + C_R A_L
+    // M = M_L A_R and CA = C_L A_R (a pair on A_R's spectrum where it runs), then A_L; C = CA + C_R A_L
     const uint64_t car = L.room[C] + rm;
     value CA = make(c, car);
-    product(c, CA, car, L.v[C], L.room[C], AR, rm);
+    if (!shared_pair(c, out.v[M], out.room[M], L.v[M], lm, CA, car, L.v[C], L.room[C], AR, rm)) {
+        product(c, out.v[M], out.room[M], L.v[M], lm, AR, rm);
+        product(c, CA, car, L.v[C], L.room[C], AR, rm);
+    }
+    div_in_place(c, AL, lm, gp, gn, gr);
     if (c.e) std::memcpy(out.v[C].p, CA.p, CA.n * 8), out.v[C].n = CA.n, out.v[C].e2 = CA.e2;
     {
         const auto ky = c.save();
@@ -1108,7 +1165,7 @@ uint64_t round64(uint64_t x) noexcept { return (x + 63) & ~uint64_t(63); }
 void fork_accounts(fork_plan &P, const hctx &c, unsigned leaf, unsigned i) noexcept {
     fork_node &N = P.node[i];
     hctx ac{nullptr, plan::mul_rule{c.rule.tu, N.width, false, N.depth > 0}, c.n, c.odd, c.m};
-    ac.cache = c.cache, ac.lcm = c.lcm;
+    ac.cache = c.cache, ac.lcm = c.lcm, ac.shared = c.shared;
     if (N.child[0] < 0) {
         const level_rooms lv = block_levels(ac, N.x, N.y, leaf);
         upow_table ut;
@@ -1179,7 +1236,7 @@ void fork_node_run(const fork_exec &X, unsigned i, team_view tv) noexcept {
     const exec e{f, tv};
     const hctx &P = *X.root;
     hctx c{&e, plan::mul_rule{P.rule.tu, tv.t ? tv.width : 1, false, N.depth > 0}, P.n, P.odd, P.m};
-    c.lcm = P.lcm;
+    c.lcm = P.lcm, c.shared = P.shared;
     hval &out = X.outs[i];
     out = out_at(X.region[N.depth % 2] + N.out_off, N.rooms);
     if (N.child[0] < 0) {
@@ -1447,11 +1504,11 @@ void run(hctx &c, const harmonic_plan &p, harmonic_value *res) noexcept {
         } else {
             // the plan at the measured speeds where its frame fits, else at equal ones (the query's: it fits)
             hctx ac{nullptr, c.rule, c.n, c.odd, c.m};
-            ac.cache = cache, ac.lcm = c.lcm;
+            ac.cache = cache, ac.lcm = c.lcm, ac.shared = c.shared;
             uint64_t chain = 0;
             if (c.e && i + 1 < p.blocks) {   // the chain merge's frame (after the regions' work)
                 hctx cc{nullptr, c.rule, c.n, c.odd, c.m};
-                cc.cache = cache, cc.lcm = c.lcm;
+                cc.cache = cache, cc.lcm = c.lcm, cc.shared = c.shared;
                 hval Bx = out_at(nullptr, lv.r[0]);
                 value tx[4] = {};
                 value ux{};
@@ -1560,6 +1617,7 @@ status harmonic_query(uint64_t n, uint64_t terms, double bits, const series_limi
     p.threads = std::max(lim.threads, 1u);
     p.balance = sw.harmonic_balance ? 1 : 0;
     p.lcm = std::min<uint64_t>(sw.harmonic_lcm, 65535);   // the prime table's
+    p.shared = sw.harmonic_shared ? 1 : 0;
     p.leaf = 16;
     // the blocks from the tail: each the longest whose exact T stays within the limbs kept at its start, and at least
     // the switches' floor per rank (gamma.md 4.3)
@@ -1605,7 +1663,7 @@ status harmonic_query(uint64_t n, uint64_t terms, double bits, const series_limi
     static_assert(sizeof(slot_cache) < 65536, "the account's cache on the stack");
     slot_cache cache;
     hctx c{nullptr, plan::mul_rule{&plan::default_tuning(), p.threads, false}, n, p.odd, p.m};
-    c.cache = &cache, c.lcm = p.lcm;
+    c.cache = &cache, c.lcm = p.lcm, c.shared = p.shared != 0;
     run(c, p, nullptr);
     p.frame_bytes = c.peak + 4096;
     p.worker_stack_bytes = c.stack;
@@ -1620,7 +1678,7 @@ status harmonic_query(uint64_t n, uint64_t terms, double bits, const series_limi
 void harmonic_execute(const harmonic_plan &p, const exec &e, harmonic_value &out) noexcept {
     frame_scope scope(e.stack);
     hctx c{&e, plan::mul_rule{&plan::default_tuning(), p.threads, false}, p.n, p.odd, p.m};
-    c.lcm = p.lcm;
+    c.lcm = p.lcm, c.shared = p.shared != 0;
     run(c, p, &out);
 }
 

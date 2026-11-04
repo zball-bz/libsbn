@@ -46,6 +46,7 @@ struct series_switches {
                                        // cost bounds at equal speeds)
     uint32_t harmonic_lcm = 0;         // its C and E normalized by M: D with the odd primes up to this at their lcm
                                        // exponents (gamma.md 13.4 item 5; 0: by D; at most 65535)
+    uint8_t harmonic_shared = 0;       // its merges' pairs of products on one operand's spectrum (13.4 item 4)
 };
 
 // The largest chain the plan cuts: past it the rule's floor doubles until the chain fits (the cut table is a bounded

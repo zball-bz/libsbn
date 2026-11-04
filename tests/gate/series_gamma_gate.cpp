@@ -5,7 +5,8 @@
 // D and by M, the lcm); its fp value against gamma to 8448 bits (mpmath, below) at ~900 precisions to the bound (a third
 // with the lcm), on frames of exactly the quotes and without allocation; and the harmonic sums A, B (series/harmonic.hpp)
 // of the chain of truncated blocks against the exact tree (one block) to their relative bound, alone and on the team, for
-// n = 2^m and n = c 2^m (U's odd powers), normalized by D and by M (the lcm's exact tree too); the digits again with
+// n = 2^m and n = c 2^m (U's odd powers), normalized by D and by M (the lcm's exact tree too), the team's and the lcm's
+// exact tree with the shared spectra's pairs; the digits again with
 // Brent-McMillan's n forced to 7 2^9 and 13 2^8 (ln n by two and four series).
 #include "api/fp.hpp"
 #include "series/constant.hpp"
@@ -138,12 +139,13 @@ bool near(const std::vector<fp::limb> &x, fp::fxr rx, const std::vector<fp::limb
 }
 // one harmonic run of n, N, bits (exact: one block)
 bool harmonic_run(uint64_t n, uint64_t terms, double bits, bool exact, team_view tv, harmonic_plan &p,
-                  std::vector<fp::limb> (&rooms)[4], harmonic_value &hv, uint32_t lcm) {
+                  std::vector<fp::limb> (&rooms)[4], harmonic_value &hv, uint32_t lcm, bool shared = false) {
     series_limits lim;
     lim.threads = tv.t ? tv.width : 1;
     series_switches sw;
     sw.block_min_limbs = exact ? uint64_t(1) << 40 : 1;   // one block, or blocks down to the kept limbs
     sw.harmonic_lcm = lcm;
+    sw.harmonic_shared = shared;   // pairs on one operand's spectrum (13.4 item 4): the same values
     CHECK(harmonic_query(n, terms, bits, lim, sw, p).ok());
     for (unsigned x = 0; x < 4; ++x) rooms[x].assign(size_t(p.room[x] + 1), 0);
     hv = harmonic_value{{rooms[0].data(), 0, 0, 0, 0}, {rooms[1].data(), 0, 0, 0, 0}, {rooms[2].data(), 0, 0, 0, 0},
@@ -236,6 +238,7 @@ int main() {
         constant_plan p;
         series_switches sw;
         sw.harmonic_lcm = leps % 3 ? 0 : leps % 2 ? 1423 : 65535;   // a third with the lcm (the terminal's A = E / (M Y))
+        sw.harmonic_shared = leps % 2 == 0;                           // half with the shared pairs
         CHECK(constant_query(constant_id::gamma, leps, series_limits{}, sw, p).ok());
         std::vector<uint8_t> room(p.frame_bytes);
         frame f(room.data(), room.size());
@@ -270,7 +273,7 @@ int main() {
             harmonic_plan py;
             std::vector<fp::limb> ry[4];
             harmonic_value hy;
-            frame_ok = harmonic_run(n, terms, bits, true, team_view{}, py, ry, hy, P0) && frame_ok;
+            frame_ok = harmonic_run(n, terms, bits, true, team_view{}, py, ry, hy, P0, true) && frame_ok;
             const ab y = ratios(hy, int64_t(bits) + 8, true);
             const bool good = py.blocks == 1 && near(y.a, y.ra, x.a, x.ra, bits) && near(y.b, y.rb, x.b, x.rb, bits);
             if (!good) std::fprintf(stderr, "harmonic n %llu bits %.0f lcm %u: the exact trees differ\n", (unsigned long long)n, bits, P0);
@@ -280,7 +283,8 @@ int main() {
             const bool on_team = mode & 1;
             const uint32_t lcm = mode & 2 ? P0 : 0;
             if (on_team && !tm) continue;
-            frame_ok = harmonic_run(n, terms, bits, false, on_team ? team_view{tm, 0, width} : team_view{}, pc, rc, hc, lcm) &&
+            frame_ok = harmonic_run(n, terms, bits, false, on_team ? team_view{tm, 0, width} : team_view{}, pc, rc, hc, lcm,
+                                    on_team) &&
                        frame_ok;
             const ab c = ratios(hc, int64_t(bits) + 8, lcm != 0);
             const bool good = px.blocks == 1 && near(c.a, c.ra, x.a, x.ra, bits) && near(c.b, c.rb, x.b, x.rb, bits);
