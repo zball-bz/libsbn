@@ -38,7 +38,9 @@ struct series_switches {
     double block_fraction = 1.0;       // libsbn v3's candidates p and p / 2: 1 and 0.5
     uint64_t block_min_limbs = 16384;  // per rank (libsbn v3: 5B digits of pi 51 -> 27 blocks, 9-73 % faster)
     uint8_t exact_suffix = 1;
-    uint8_t reserved[7] = {};
+    uint8_t leaf_rule = 1;             // the automatic leaf (tree.leaf 0): 1 by the precision (bsplit.md 9.2 E), 0 the
+                                       // 3e7-digit rule (series_auto_leaf)
+    uint8_t reserved[6] = {};
     uint64_t gamma_n = 0;              // Euler's constant: Brent-McMillan's n (0: by the cost model, gamma.md 8; else
                                        // at least the error bound's, odd part below 2^16)
     uint8_t harmonic_balance = 0;      // its harmonic sums on a team: the forks cut by the ranks' measured speeds

@@ -216,14 +216,21 @@ void series_exact(const series_facts &F, uint64_t a, uint64_t b, unsigned need, 
     tree(c, a, b, need, out);
 }
 bool series_positive_hyper(const series_facts &F) noexcept { return positive_hyper(F); }
-uint32_t series_auto_leaf(const series_facts &F, uint64_t b, uint8_t words) noexcept {
+uint32_t series_auto_leaf(const series_facts &F, uint64_t b, uint8_t words, double precision, uint8_t rule) noexcept {
     const bool fit = words && series_words_fit(F, b);
-    if (fit && series_positive_hyper(F)) return 64;
+    if (fit && series_positive_hyper(F)) return rule ? 128 : 64;
     if (words < 2) return fit ? 32 : 8;
     const uint64_t k = std::max(b, F.factored + 1) - 1;   // the last term's parts (factored)
     uint64_t bits = 0;
     for (unsigned x = 0; x < 3; ++x) bits = std::max(bits, series_bits(F, part(x), k, k + 1));
     const uint64_t w = std::max<uint64_t>((bits + 63) / 64, 1);
+    if (rule) {   // by the precision (engine.hpp)
+        const double p = precision / 64;
+        const uint64_t K = p <= 128 ? 192 : p <= 1024 ? 128 : 64;
+        uint32_t leaf = 128;
+        while (leaf > 8 && uint64_t(leaf) * w > K) leaf /= 2;
+        return leaf;
+    }
     uint32_t leaf = 32;
     while (leaf > 8 && uint64_t(leaf) * w > 64) leaf /= 2;
     return leaf;
