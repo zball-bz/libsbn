@@ -47,6 +47,8 @@ struct series_switches {
     uint32_t harmonic_lcm = 0;         // its C and E normalized by M: D with the odd primes up to this at their lcm
                                        // exponents (gamma.md 13.4 item 5; 0: by D; at most 65535)
     uint8_t harmonic_shared = 0;       // its merges' pairs of products on one operand's spectrum (13.4 item 4)
+    uint8_t harmonic_tree = 2;         // its blocks merged by a tree over the team (gamma.md 14): 0 a chain from the tail,
+                                       // 1 the tree, 2 the tree from 8 ranks for 6000 .. 32768 limbs (measured)
 };
 
 // The largest chain the plan cuts: past it the rule's floor doubles until the chain fits (the cut table is a bounded

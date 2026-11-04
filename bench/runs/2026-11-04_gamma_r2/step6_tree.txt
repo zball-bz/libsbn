@@ -1,0 +1,28 @@
+# the blocks' tree over the team (series_switches::harmonic_tree, gamma.md 14): W1-sized blocks, a tree of groups cut
+# by cost onto parts of the team (each leaf a chain on its ranks; a lone expensive block forked on its group), the
+# forks' merges truncated to keep at their first block. pinned 4.55 GHz, tree_pparts.cpp (the least of 2-20 runs),
+# total = digits (series + C + ln n + terminal + decimal) + its query, ms; frames MiB
+size     W   chain total / frame       tree total / frame       tree / chain
+32768    8   2.85 / 7.7                3.24 / 6.7               1.14
+65536    16  5.35 / 11.2               5.60 / 11.7              1.05
+65536    8   6.38 / 10.3               6.28 / 11.3              0.98
+65536    4   9.66 / 10.4               9.92 / 9.7               1.03
+131072   16  10.46 / 21.0              8.82 / 24.9              0.84
+131072   8   13.29 / 20.3              11.99 / 20.2             0.90
+131072   4   19.60 / 15.3              20.73 / 12.3             1.06
+262144   16  21.88 / 48.7              16.76 / 47.9             0.77
+262144   8   26.47 / 29.0              23.98 / 27.8             0.91
+262144   4   42.36 / 15.9              40.05 / 14.4             0.95
+524288   16  43.2 / 57.5               38.3 / 78.3              0.89
+524288   8   56.13 / 31.6              52.15 / 45.8             0.93
+524288   4   91.73 / 15.8              88.18 / 24.7             0.96
+1048576  16  92.6 / 63.1               92.8 / 158.3             1.00
+1048576  4   203.5 / 17.6              204.4 / 51.0             1.00
+2097152  16  201.2 / 63.1              201.9 / 295.7            1.00
+1e7      16  1269 / 130.8              1415 / 1304.5            1.11
+# Past ~1M digits every block is at the full precision (the series' head, k < n): the tree runs 16 of them at once, each
+# with a full working set on one rank (1e8: 12.7 GB against 1.18 GB) and contending for L3 and the bus, where the chain
+# runs one at a time on all ranks. Below, the chain's blocks are its floor (16384 limbs a rank) 8-50 times the precision:
+# the tree's W1-sized blocks do less exact work. Automatic (2, the default): from 8 ranks for 6000 .. 32768 limbs
+# (~115K .. 630K digits). Digits with the tree: 262144 and 600000 at W16 the chain's; the gate's team chains, team digits
+# and forced odd n run it (4 mutations caught).

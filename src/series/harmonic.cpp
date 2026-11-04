@@ -152,6 +152,7 @@ struct slot_cache {
     } e[size];
 };
 
+struct fork_plan;
 struct hctx {
     const exec *e;
     plan::mul_rule rule;
@@ -161,6 +162,11 @@ struct hctx {
     const struct upow_table *up = nullptr;   // the block's odd powers (n's odd part above 1), read-only
     uint64_t lcm = 0;                        // P0: C and E normalized by M (0: by D)
     bool shared = false;                     // pairs of products on one operand's spectrum (gamma.md 13.4 item 4)
+    uint64_t *stack_max = nullptr;           // the query's worker stack (group accounts note theirs)
+    void stack_note(uint64_t s) const noexcept {
+        if (stack_max) *stack_max = std::max(*stack_max, s);
+    }
+    fork_plan *pscratch = nullptr;           // the account's forked blocks' plan (a run's in the frame)
     uint64_t at = 0, peak = 0, stack = 0;
 
     limb *take(uint64_t limbs) noexcept {
@@ -1302,12 +1308,15 @@ void fork_node_run(const fork_exec &X, unsigned i, team_view tv) noexcept {
 // against the window's 2^-64(w - 1)), so no product is longer than (w + 2) + (w + 2). Each product runs into a transient
 // room and keeps its top limbs only (w + 3 of a window's operand: a superset of the window's, the same sums as cutting
 // the whole product), so at most four kept values and one product live at once (gamma.md 13.4 item 1).
+// need_c (a left operand's chain, gamma.md 14): the tail carries C too, tl[3]: C = C_b D_t + D_b C_t (C_b D_t the E
+// part's CD; C_t's last use there)
 void merge_chain(hctx &c, uint64_t a, uint64_t mid, hval &B, value *tl, uint64_t tr, uint64_t w, value &u,
-                 uint64_t ur) noexcept {
+                 uint64_t ur, bool need_c = false) noexcept {
     const auto k = c.save();
     const uint64_t lenL = mid - a, ush = 2 * uint64_t(c.m) * lenL, wk = w + 2, wr = w + 5;
     if (c.odd > 1 && ur > wk) keep_top(u, wk), ur = wk;   // U_b: the same cut
     value &Dt = tl[0], &Tt = tl[1], &Et = tl[2];
+    if (need_c) keep_top(tl[3], wk);
     // the block's values cut (D_b and C_b multiply the tail's values only: the same cut)
     const uint64_t bd = std::min(B.room[D], wk), bt = std::min(B.room[T], wk), bc = std::min(B.room[C], wk),
                    be = std::min(B.room[E], wk);
@@ -1352,6 +1361,11 @@ void merge_chain(hctx &c, uint64_t a, uint64_t mid, hval &B, value *tl, uint64_t
             value CD = make(c, wr), Z = make(c, wr);
             kept(CD, B.v[C], bc, Dt, dt, wk);
             kept(Y, CD, wk, Tt, dt, w + 3);
+            if (need_c) {   // C = CD + D_b C_t (CD's last use)
+                value c2 = make(c, wr);
+                kept(c2, B.v[D], bd, tl[3], dt, w + 3);
+                windowed(CD, c2, tl[3]);
+            }
             kept(Z, B.v[D], bd, Et, dt, w + 3);
             window(Y, Z);
             add_into(c, Y, Z);
@@ -1495,30 +1509,31 @@ uint64_t fork_block_bytes(const fork_plan &P, uint64_t chain) noexcept {
     return std::max(r0 + plan::take_bytes(P.region[1] * 8) + plan::take_bytes(P.work), r0 + chain);
 }
 
-void run(hctx &c, const harmonic_plan &p, harmonic_value *res) noexcept {
-    uint64_t wmax = 0;
-    for (unsigned i = 0; i < p.blocks; ++i) wmax = std::max(wmax, p.keep[i]);
-    const uint64_t tr = wmax + 4;
-    // the tail (D, T, E and with the lcm M): each chain merge overwrites it in place
-    const unsigned nt = c.lcm ? 4 : 3;
-    value tails[4] = {};
-    for (unsigned x = 0; x < nt; ++x) tails[x] = make(c, tr);
-    // a run on a team: the cache of its blocks' accounts (in the frame), the ranks' measured speeds
+// The blocks [i0, j0) as a chain from j0 - 1 (gamma.md 3.3) into the tail tl (rooms tr; D, T, E, then M with the lcm or
+// C where need_c): each block's exact tree (one rank: serial; more: forked), merged into the tail. On a team the
+// forks' plan, the cache of its accounts and the parts' measured speeds lie in the frame.
+void chain_range(hctx &c, const harmonic_plan &p, unsigned i0, unsigned j0, value *tails, uint64_t tr, bool need_c) noexcept {
+    const unsigned nt = c.lcm || need_c ? 4 : 3;
     const bool forked = c.rule.threads >= 2;
     slot_cache *cache = c.cache;
+    fork_plan *Pp = nullptr;
+    hval *outs = nullptr;
+    double *speed = nullptr, *seconds = nullptr;
     if (forked) {
         limb *cp = c.take((sizeof(slot_cache) + 7) / 8);
+        limb *pp = c.take((sizeof(fork_plan) + 7) / 8), *op = c.take((sizeof(hval) * fork_max_nodes + 7) / 8);
+        limb *sp = c.take(team_max_width + fork_max_nodes);
         if (c.e) {
             cache = reinterpret_cast<slot_cache *>(cp);
             for (auto &x : cache->e) x = slot_cache::entry{};
+            Pp = reinterpret_cast<fork_plan *>(pp), outs = reinterpret_cast<hval *>(op);
+            speed = reinterpret_cast<double *>(sp), seconds = speed + team_max_width;
+            for (unsigned r = 0; r < team_max_width; ++r) speed[r] = 1;
         }
     }
-    double speed[team_max_width], seconds[fork_max_nodes];
-    hval outs[fork_max_nodes];
+    fork_plan &P = c.e && forked ? *Pp : *c.pscratch;
     bool measured = false;
-    for (unsigned r = 0; r < team_max_width; ++r) speed[r] = 1;
-    fork_plan P;
-    for (unsigned i = p.blocks; i-- > 0;) {
+    for (unsigned i = j0; i-- > i0;) {
         const uint64_t a = p.cut[i], b = p.cut[i + 1];
         const auto k = c.save();
         const level_rooms lv = block_levels(c, a, b, p.leaf);
@@ -1526,7 +1541,7 @@ void run(hctx &c, const harmonic_plan &p, harmonic_value *res) noexcept {
         upow_table ut;
         value ub{};
         uint64_t ubr = 0;
-        if (c.odd > 1 && i + 1 < p.blocks) {
+        if (c.odd > 1 && i + 1 < j0) {
             ubr = u_room(c.odd, b - a), ub = make(c, ubr);
             odd_power(c, ub, ubr, c.odd, b - a);
         }
@@ -1542,14 +1557,14 @@ void run(hctx &c, const harmonic_plan &p, harmonic_value *res) noexcept {
             ac.cache = cache, ac.lcm = c.lcm, ac.shared = c.shared;
             uint64_t chain = 0;
             const bool balance = c.e && p.balance && measured;
-            if (balance && i + 1 < p.blocks) {   // the chain merge's frame (after the regions' work): the fit's check
+            if (balance && i + 1 < j0) {   // the chain merge's frame (after the regions' work): the fit's check
                 hctx cc{nullptr, c.rule, c.n, c.odd, c.m};
                 cc.cache = cache, cc.lcm = c.lcm, cc.shared = c.shared;
                 hval Bx = out_at(nullptr, lv.r[0]);
                 value tx[4] = {};
                 value ux{};
                 if (c.lcm) merge_chain_lcm(cc, a, b, Bx, tx, tr, p.keep[i], ux, ubr);
-                else merge_chain(cc, a, b, Bx, tx, tr, p.keep[i], ux, ubr);
+                else merge_chain(cc, a, b, Bx, tx, tr, p.keep[i], ux, ubr, need_c);
                 chain = cc.peak;
                 c.stack = std::max(c.stack, cc.stack);
             }
@@ -1576,20 +1591,89 @@ void run(hctx &c, const harmonic_plan &p, harmonic_value *res) noexcept {
             c.restore(k1);
             B = c.e ? outs[0] : out_at(r0, lv.r[0]);   // the root's output: the block's values, at region 0's start
         }
-        if (i + 1 == p.blocks) {   // the last block: its values, truncated
+        if (i + 1 == j0) {   // the last block: its values, truncated
             for (unsigned x = 0; x < nt; ++x) {
-                value &src = B.v[x == 0 ? D : x == 1 ? T : x == 2 ? E : M];
+                value &src = B.v[x == 0 ? D : x == 1 ? T : x == 2 ? E : c.lcm ? M : C];
                 keep_top(src, p.keep[i]);
                 if (c.e) std::memcpy(tails[x].p, src.p, src.n * 8), tails[x].n = src.n, tails[x].e2 = src.e2;
             }
         } else if (c.lcm) {
             merge_chain_lcm(c, a, b, B, tails, tr, p.keep[i], ub, ubr);
         } else {
-            merge_chain(c, a, b, B, tails, tr, p.keep[i], ub, ubr);
+            merge_chain(c, a, b, B, tails, tr, p.keep[i], ub, ubr, need_c);
         }
         c.up = nullptr;
         c.restore(k);
     }
+}
+
+// ---- the blocks' tree over the team (gamma.md 14) ----
+// A group's output: D, T, E (and C where it needs it) in rooms of keep at its first block + 5 limbs.
+uint64_t group_room(const harmonic_plan &p, const harmonic_group &G) noexcept { return p.keep[G.i] + 5; }
+void group_node(hctx &c, const harmonic_plan &p, unsigned g, value *out) noexcept;
+struct group_job {
+    const hctx *parent;
+    const harmonic_plan *p;
+    unsigned child[2];
+    value *out[2];
+};
+void group_part(void *q, unsigned part, const exec &pe) {
+    const group_job &j = *static_cast<const group_job *>(q);
+    const hctx &P = *j.parent;
+    hctx c{&pe, plan::mul_rule{P.rule.tu, pe.team.t ? pe.team.width : 1, false, true}, P.n, P.odd, P.m};
+    c.lcm = P.lcm, c.shared = P.shared, c.pscratch = P.pscratch;
+    group_node(c, *j.p, j.child[part], j.out[part]);
+}
+// A group: a leaf's blocks as a chain on its ranks; a fork's halves at once on its two parts of the team (their frames
+// the query's accounts, harmonic_group::part), then left o right truncated to keep at its first block: the right's
+// values copied into the group's rooms (at least theirs), merged there as a chain's tail with the left as its block.
+void group_node(hctx &c, const harmonic_plan &p, unsigned g, value *out) noexcept {
+    const harmonic_group &G = p.group[g];
+    const uint64_t tr = group_room(p, G);
+    if (G.leaf) {
+        chain_range(c, p, G.i, G.j, out, tr, G.need_c);
+        return;
+    }
+    const harmonic_group &L = p.group[G.child[0]], &R = p.group[G.child[1]];
+    const uint64_t lr = group_room(p, L), rr = group_room(p, R);
+    const unsigned nr = R.need_c ? 4 : 3;
+    value lv[4], rv[4] = {};
+    for (unsigned x = 0; x < 4; ++x) lv[x] = make(c, lr);
+    for (unsigned x = 0; x < nr; ++x) rv[x] = make(c, rr);
+    if (!c.e) {   // the account: the parts' frames (the query's) at once
+        c.peak = std::max(c.peak, c.at + plan::take_bytes(G.part[0]) + plan::take_bytes(G.part[1]));
+    } else {
+        group_job j{&c, &p, {unsigned(G.child[0]), unsigned(G.child[1])}, {lv, rv}};
+        exec_fork(*c.e, L.width, G.part[0], G.part[1], group_part, &j);
+    }
+    // out = L o R: R's values into out, then the chain merge with L as the block
+    const auto k = c.save();
+    if (c.e)
+        for (unsigned x = 0; x < nr; ++x) std::memcpy(out[x].p, rv[x].p, rv[x].n * 8), out[x].n = rv[x].n, out[x].e2 = rv[x].e2;
+    hval B{};
+    B.v[D] = lv[0], B.v[T] = lv[1], B.v[E] = lv[2], B.v[C] = lv[3];
+    for (unsigned x : {D, T, C, E}) B.room[x] = lr;
+    const uint64_t a = p.cut[G.i], mid = p.cut[G.k];
+    value u{};
+    uint64_t ur = 0;
+    if (c.odd > 1) {
+        ur = u_room(c.odd, mid - a), u = make(c, ur);
+        odd_power(c, u, ur, c.odd, mid - a);
+    }
+    merge_chain(c, a, mid, B, out, tr, p.keep[G.i], u, ur, G.need_c);
+    c.restore(k);
+}
+
+void run(hctx &c, const harmonic_plan &p, harmonic_value *res) noexcept {
+    uint64_t wmax = 0;
+    for (unsigned i = 0; i < p.blocks; ++i) wmax = std::max(wmax, p.keep[i]);
+    const uint64_t tr = p.tree ? group_room(p, p.group[0]) : wmax + 4;
+    // the root's (D, T, E and with the lcm M)
+    const unsigned nt = c.lcm ? 4 : 3;
+    value tails[4] = {};
+    for (unsigned x = 0; x < nt; ++x) tails[x] = make(c, tr);
+    if (p.tree) group_node(c, p, 0, tails);
+    else chain_range(c, p, 0, p.blocks, tails, tr, false);
     if (res && c.e) {
         value *outs[4] = {&res->d, &res->t, &res->e, &res->m};
         for (unsigned x = 0; x < nt; ++x) {
@@ -1599,6 +1683,55 @@ void run(hctx &c, const harmonic_plan &p, harmonic_value *res) noexcept {
             outs[x]->n = v.n, outs[x]->e2 = v.e2, outs[x]->neg = 0;
         }
     }
+}
+
+// ---- the blocks' tree's plan (gamma.md 14) ----
+// a block's cost for the cuts only: its exact tree 2.6 T log2 T a level, its chain merge 4.5 (2w) log2 (2w) (limbs)
+double block_cost(const harmonic_plan &p, unsigned i) noexcept {
+    const uint64_t a = p.cut[i], b = p.cut[i + 1];
+    const double t = double(limbs_of(node_bits(p.n, a, b).t)), w = double(p.keep[i]);
+    const double levels = std::max(1.0, std::log2(double(b - a) / 16));
+    return 2.6 * t * std::log2(t + 2) * levels + 4.5 * 2 * w * std::log2(2 * w + 2);
+}
+// the group of blocks [i, j) on `width` ranks: halved where it has two blocks and two ranks, at the block and the ranks'
+// split that least the larger of the halves' costs per rank (prefix sums S)
+int group_build(harmonic_plan &p, const double *S, unsigned i, unsigned j, unsigned width, bool need_c, unsigned depth) noexcept {
+    const unsigned g = p.groups++;
+    harmonic_group G{};
+    G.i = i, G.j = j, G.width = uint16_t(width), G.leaf = 1, G.need_c = need_c, G.child[0] = G.child[1] = -1, G.depth = depth;
+    p.group[g] = G;
+    if (width < 2 || j - i < 2 || p.groups + 2 > harmonic_max_groups) return int(g);
+    const double total = S[j] - S[i];
+    double best = 1e300;
+    unsigned bk = i + 1, bw = width / 2;
+    for (unsigned k = i + 1; k < j; ++k) {
+        const double l = S[k] - S[i], r = S[j] - S[k];
+        const unsigned w0 = std::clamp(unsigned(std::lround(double(width) * l / total)), 1u, width - 1);
+        for (unsigned w : {w0, std::max(1u, w0 - 1), std::min(width - 1, w0 + 1)}) {
+            const double t = std::max(l / double(w), r / double(width - w));
+            if (t < best) best = t, bk = k, bw = w;
+        }
+    }
+    const int c0 = group_build(p, S, i, bk, bw, true, depth + 1);
+    const int c1 = group_build(p, S, bk, j, width - bw, need_c, depth + 1);
+    harmonic_group &H = p.group[g];
+    H.leaf = 0, H.k = bk, H.child[0] = int16_t(c0), H.child[1] = int16_t(c1);
+    return int(g);
+}
+// each group's frame beyond its output's rooms (bottom-up: a fork's parts first), the account of the code that runs it
+void group_account(harmonic_plan &p, unsigned g, const hctx &c0) noexcept {
+    harmonic_group &G = p.group[g];
+    if (!G.leaf) {
+        group_account(p, unsigned(G.child[0]), c0), group_account(p, unsigned(G.child[1]), c0);
+        G.part[0] = p.group[G.child[0]].bytes, G.part[1] = p.group[G.child[1]].bytes;
+    }
+    hctx ac{nullptr, plan::mul_rule{c0.rule.tu, G.width, false, G.depth > 0}, c0.n, c0.odd, c0.m};
+    ac.cache = c0.cache, ac.lcm = c0.lcm, ac.shared = c0.shared, ac.pscratch = c0.pscratch;
+    value out[4] = {};
+    group_node(ac, p, g, out);
+    G.bytes = ac.peak + 64;
+    // a fork's parts lead their parts on worker stacks: the recursion, a chain's locals, a forked block's plan's
+    c0.stack_note(std::max(ac.stack, part_stack + (G.width >= 2 ? (uint64_t(64) << 10) : 0)));
 }
 
 status unsupported() noexcept {
@@ -1653,6 +1786,12 @@ status harmonic_query(uint64_t n, uint64_t terms, double bits, const series_limi
     p.balance = sw.harmonic_balance ? 1 : 0;
     p.lcm = std::min<uint64_t>(sw.harmonic_lcm, 65535);   // the prime table's
     p.shared = sw.harmonic_shared ? 1 : 0;
+    // the blocks' tree (the lcm's chain carries M, not C: chains only). Automatic: where the chain's blocks are 8-50 times
+    // the precision (its floor per team) and enough W1-sized blocks share the ranks; pinned W16 (gamma.md 14.1) 131K
+    // .. 524K digits 0.77-0.89 of the chain, 65K 1.05, 1M 1.00 at 2.5x the frame; W8 0.90-0.93; W4 0.95-1.06
+    const uint64_t plimbs = uint64_t(std::ceil(bits / 64));
+    p.tree = !p.lcm && p.threads >= 2 &&
+             (sw.harmonic_tree == 1 || (sw.harmonic_tree == 2 && p.threads >= 8 && plimbs >= 6000 && plimbs <= 32768)) ? 1 : 0;
     p.leaf = 16;
     // the blocks from the tail: each the longest whose exact T stays within the limbs kept at its start, and at least
     // the switches' floor per rank (gamma.md 4.3)
@@ -1661,7 +1800,8 @@ status harmonic_query(uint64_t n, uint64_t terms, double bits, const series_limi
         const double need = bits + share_log2(n, a) + margin;
         return std::max<uint64_t>(2, uint64_t(std::ceil(std::max(need, 0.0) / 64)) + 2);
     };
-    uint64_t floor_limbs = std::max<uint64_t>(sw.block_min_limbs, 1) * p.threads;
+    // the floor per rank of a chain on the whole team; the tree's blocks as one rank's (its ranks share the blocks)
+    uint64_t floor_limbs = std::max<uint64_t>(sw.block_min_limbs, 1) * (p.tree ? 1 : p.threads);
     uint64_t cuts[harmonic_max_blocks + 1];
     unsigned nb = 0;
     uint64_t b = terms;
@@ -1695,13 +1835,25 @@ status harmonic_query(uint64_t n, uint64_t terms, double bits, const series_limi
     for (unsigned x = 0; x < 3; ++x) p.room[x] = p.keep[0] + 4;
     p.room[3] = p.lcm ? p.keep[0] + 4 : 0;
     // the account
-    static_assert(sizeof(slot_cache) < 65536, "the account's cache on the stack");
+    static_assert(sizeof(slot_cache) < 65536 && sizeof(fork_plan) < 32768, "the account's cache and plan on the stack");
     slot_cache cache;
+    fork_plan scratch;
     hctx c{nullptr, plan::mul_rule{&plan::default_tuning(), p.threads, false}, n, p.odd, p.m};
-    c.cache = &cache, c.lcm = p.lcm, c.shared = p.shared != 0;
+    c.cache = &cache, c.lcm = p.lcm, c.shared = p.shared != 0, c.pscratch = &scratch;
+    uint64_t stack = 0;
+    if (p.tree) {   // the blocks' tree: its cuts by the blocks' costs, its groups' frames bottom-up
+        double S[harmonic_max_blocks + 1];
+        S[0] = 0;
+        for (unsigned i = 0; i < nb; ++i) S[i + 1] = S[i] + block_cost(p, i);
+        p.groups = 0;
+        group_build(p, S, 0, nb, p.threads, false, 0);
+        c.stack_max = &stack;
+        group_account(p, 0, c);
+        c.stack_max = nullptr;
+    }
     run(c, p, nullptr);
     p.frame_bytes = c.peak + 4096;
-    p.worker_stack_bytes = c.stack;
+    p.worker_stack_bytes = std::max(c.stack, stack);
     if (lim.memory_bytes && p.frame_bytes > lim.memory_bytes) {
         status s;
         s.c = code::insufficient, s.about = subject::memory_bytes, s.needed = p.frame_bytes, s.limit = lim.memory_bytes;

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Euler's constant (series/constant.hpp, docs/design/gamma.md): its decimal digits against y-cruncher's check digits
 // (Binaries/Digits/Euler's Constant.txt: the ten digits ending at fraction digit 50, 100 and 10,000), alone and on a team
-// of up to 4 ranks (the same digits; its forks cut at equal speeds and by the ranks' measured ones; C and E normalized by
-// D and by M, the lcm); its fp value against gamma to 8448 bits (mpmath, below) at ~900 precisions to the bound (a third
+// of up to 4 ranks (the same digits; its forks cut at equal speeds and by the ranks' measured ones; the blocks as a chain
+// and as a tree over the team; C and E normalized by D and by M, the lcm); its fp value against gamma to 8448 bits (mpmath, below) at ~900 precisions to the bound (a third
 // with the lcm), on frames of exactly the quotes and without allocation; and the harmonic sums A, B (series/harmonic.hpp)
 // of the chain of truncated blocks against the exact tree (one block) to their relative bound, alone and on the team, for
 // n = 2^m and n = c 2^m (U's odd powers), normalized by D and by M (the lcm's exact tree too), the team's and the lcm's
@@ -52,12 +52,13 @@ struct digits_out {
     uint64_t proven = 0;
 };
 digits_out run_digits(uint64_t digits, team_view tv, bool &frame_ok, uint64_t n = 0, bool balance = false,
-                      uint32_t lcm = 0) {
+                      uint32_t lcm = 0, uint8_t tree = 2) {
     series_limits lim;
     lim.threads = tv.t ? tv.width : 1;
     digits_plan d;
     series_switches sw;
     sw.gamma_n = n;
+    sw.harmonic_tree = tree;   // the blocks' tree over the team (gamma.md 14)
     sw.harmonic_balance = balance;   // the forks cut by the ranks' measured speeds (gamma.md 13.4 item 3)
     sw.harmonic_lcm = lcm;           // C and E normalized by M (13.4 item 5)
     CHECK(constant_digits_query(constant_id::gamma, digits, lim, sw, d).ok() && (!n || d.value.bm_n == n));
@@ -139,12 +140,13 @@ bool near(const std::vector<fp::limb> &x, fp::fxr rx, const std::vector<fp::limb
 }
 // one harmonic run of n, N, bits (exact: one block)
 bool harmonic_run(uint64_t n, uint64_t terms, double bits, bool exact, team_view tv, harmonic_plan &p,
-                  std::vector<fp::limb> (&rooms)[4], harmonic_value &hv, uint32_t lcm, bool shared = false) {
+                  std::vector<fp::limb> (&rooms)[4], harmonic_value &hv, uint32_t lcm, bool shared = false, uint8_t tree = 0) {
     series_limits lim;
     lim.threads = tv.t ? tv.width : 1;
     series_switches sw;
     sw.block_min_limbs = exact ? uint64_t(1) << 40 : 1;   // one block, or blocks down to the kept limbs
     sw.harmonic_lcm = lcm;
+    sw.harmonic_tree = tree;
     sw.harmonic_shared = shared;   // pairs on one operand's spectrum (13.4 item 4): the same values
     CHECK(harmonic_query(n, terms, bits, lim, sw, p).ok());
     for (unsigned x = 0; x < 4; ++x) rooms[x].assign(size_t(p.room[x] + 1), 0);
@@ -197,10 +199,11 @@ int main() {
                          o.integer.c_str(), (unsigned long long)o.proven, o.fraction.substr(0, 100).c_str());
         digits_ok = digits_ok && good;
         if (tm && n > 1000)
-            for (bool balance : {false, true}) {
-                const digits_out t = run_digits(n, team_view{tm, 0, width}, frame_ok, 0, balance);
-                team_ok = team_ok && t.fraction == o.fraction && t.integer == o.integer;
-            }
+            for (bool balance : {false, true})
+                for (uint8_t tree : {uint8_t(0), uint8_t(1)}) {   // the chain and the blocks' tree
+                    const digits_out t = run_digits(n, team_view{tm, 0, width}, frame_ok, 0, balance, 0, tree);
+                    team_ok = team_ok && t.fraction == o.fraction && t.integer == o.integer;
+                }
         if (n > 100)   // the lcm's normalization: the same digits (alone; on the team at the largest)
             for (uint32_t lcm : {uint32_t(1423), uint32_t(65535)}) {
                 const digits_out x = run_digits(n, team_view{}, frame_ok, 0, false, lcm);
@@ -219,8 +222,8 @@ int main() {
                 const bool same = x.fraction == o.fraction && x.integer == o.integer;
                 if (!same) std::fprintf(stderr, "gamma: %llu digits with n %llu differ\n", (unsigned long long)n, (unsigned long long)forced);
                 digits_ok = digits_ok && same;
-                if (tm) {
-                    const digits_out t = run_digits(n, team_view{tm, 0, width}, frame_ok, forced, forced % 2 == 1);
+                if (tm) {   // (the tree with U's odd powers)
+                    const digits_out t = run_digits(n, team_view{tm, 0, width}, frame_ok, forced, forced % 2 == 1, 0, 1);
                     team_ok = team_ok && t.fraction == o.fraction && t.integer == o.integer;
                 }
             }
@@ -279,12 +282,12 @@ int main() {
             if (!good) std::fprintf(stderr, "harmonic n %llu bits %.0f lcm %u: the exact trees differ\n", (unsigned long long)n, bits, P0);
             harmonic_ok = harmonic_ok && good;
         }
-        for (unsigned mode = 0; mode < 4; ++mode) {   // alone, team; D, then M normalized
-            const bool on_team = mode & 1;
+        for (unsigned mode = 0; mode < 5; ++mode) {   // alone, team; D, then M normalized; the team's blocks' tree
+            const bool on_team = mode & 1 || mode == 4;
             const uint32_t lcm = mode & 2 ? P0 : 0;
             if (on_team && !tm) continue;
             frame_ok = harmonic_run(n, terms, bits, false, on_team ? team_view{tm, 0, width} : team_view{}, pc, rc, hc, lcm,
-                                    on_team) &&
+                                    on_team, mode == 4 ? 1 : 0) &&
                        frame_ok;
             const ab c = ratios(hc, int64_t(bits) + 8, lcm != 0);
             const bool good = px.blocks == 1 && near(c.a, c.ra, x.a, x.ra, bits) && near(c.b, c.rb, x.b, x.rb, bits);

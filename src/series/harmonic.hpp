@@ -15,6 +15,21 @@
 namespace sbn4::series {
 
 inline constexpr unsigned harmonic_max_blocks = 512;
+inline constexpr unsigned harmonic_max_groups = 128;
+
+// A node of the blocks' tree over the team (gamma.md 14): the blocks [i, j) on `width` ranks; a leaf runs them as a chain
+// from j - 1 (a single block on more ranks: its exact tree forked there); a fork runs [i, k) and [k, j) at once on its
+// first child's width and the rest, then merges them truncated to keep[i]. need_c: its output carries C (a left
+// operand, or a right one of a parent that needs it). bytes: the frame it takes beyond its output's rooms; part: a
+// fork's children's (exec_fork).
+struct harmonic_group {
+    uint32_t i, j, k;
+    uint16_t width;
+    uint8_t leaf, need_c;
+    int16_t child[2];
+    uint32_t depth;
+    uint64_t bytes, part[2];
+};
 
 struct harmonic_plan {
     uint64_t n, odd;               // Brent-McMillan's n = odd 2^m
@@ -24,7 +39,10 @@ struct harmonic_plan {
     uint32_t blocks, leaf;         // the chain's blocks, a leaf batch's terms
     uint32_t balance, lcm;         // series_switches::harmonic_balance: forks cut by the ranks' measured speeds;
                                    // harmonic_lcm: P0 (0: C, E normalized by D)
-    uint32_t shared, reserved;     // harmonic_shared: pairs of products on one operand's spectrum
+    uint32_t shared, tree;         // harmonic_shared: pairs of products on one operand's spectrum; harmonic_tree:
+                                   // the blocks merged by a tree over the team (gamma.md 14)
+    uint32_t groups, reserved;     // the tree's nodes (group[0] the root)
+    harmonic_group group[harmonic_max_groups];
     uint64_t cut[harmonic_max_blocks + 1];   // 1 = cut[0] < ... < cut[blocks] = N
     uint64_t keep[harmonic_max_blocks];      // limbs each of D, T, E of the suffix [cut[i], N) keeps
     uint64_t room[4];                        // the root's D, T, E, M (limbs; M with the lcm)
