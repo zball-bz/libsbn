@@ -112,6 +112,45 @@ constexpr int64_t cbrt_need(const fx &x, int64_t leps) noexcept {
     return k > 0 ? k : 0;
 }
 
+// exp / expm1 (docs/proofs/fp-exp.md section 1.1). e_top >= the limb exponent of the result (|f(x)| < B^e_top), O(1)
+// from x's top limb in binary64 with margins: at most one above the exact one (the result's top limb then zero,
+// stripped); k = e_top - L2 result limbs at grid L2 (L2 = floor((leps - 2) / 64)); error < 4 units of grid L2 <= 2^leps.
+// k <= 0: zero. x >= B: exp's e_top is a huge positive value (beyond the format; the S tier's k bound rejects it).
+// The S tier takes exp_need <= core::fp::exp_max_limbs (expm1 too: it runs exp on its grid).
+constexpr int64_t exp_top(const fx &x) noexcept {
+    const bool neg = x.ns & sign_bit;
+    if (x.e >= 2) return neg ? -(int64_t(1) << 60) : int64_t(1) << 60;
+    if (x.e <= 0) return neg ? 0 : 1;   // |x| < 1: exp(x) in (1/e, e)
+    constexpr double c = 1.0 / (64.0 * 0.6931471805599453);   // 1 / (64 log 2)
+    const double t = double(x.d[len(x.ns) - 1]);                // x.e = 1: |x| in [t, t + 1)
+    if (!neg) return int64_t((t + 2.0) * c * (1.0 + 0x1p-40)) + 1;
+    const double v = t * c * (1.0 - 0x1p-40);   // exp(x) <= exp(-t): e_top = floor(-v) + 1 = 1 - ceil(v)
+    const int64_t f = int64_t(v);
+    return 1 - (double(f) < v ? f + 1 : f);
+}
+constexpr int64_t exp_need(const fx &x, int64_t leps) noexcept {
+    const int64_t k = exp_top(x) - ((leps - 2) >> 6);
+    return k > 0 ? k : 0;
+}
+// expm1: |x| >= 1: exp's (x > 0) or 0 (x < 0: |expm1(x)| < 1); |x| < 1: |expm1(x)| < 1.72 |x|, so x.e, or x.e + 1 when
+// x's top limb is at least 2^63 and x > 0.
+constexpr int64_t expm1_top(const fx &x) noexcept {
+    const bool neg = x.ns & sign_bit;
+    if (x.e >= 1) return neg ? 0 : exp_top(x);
+    return x.e + (!neg && (x.d[len(x.ns) - 1] >> 63) ? 1 : 0);
+}
+constexpr int64_t expm1_need(const fx &x, int64_t leps) noexcept {
+    const int64_t k = expm1_top(x) - ((leps - 2) >> 6);
+    return k > 0 ? k : 0;
+}
+// expm1's tiny arguments (docs/proofs/fp-exp.md section 5): |x| < 2^-z with 4 z >= -64 L2 + 8, where x + x^2 / 2 +
+// x^3 / 6 is within 2^(64 L2 - 8) (the kernel takes them without exp)
+constexpr bool expm1_tiny(const fx &x, int64_t leps) noexcept {
+    if (x.e > 0) return false;
+    const int64_t z = -64 * x.e + int64_t(__builtin_clzll(x.d[len(x.ns) - 1]));
+    return 4 * z >= -64 * ((leps - 2) >> 6) + 8;
+}
+
 namespace detail {
 // An input of every operation: normalized, nonzero, within contract 04's ranges.
 constexpr bool valid(const fx &x) noexcept {

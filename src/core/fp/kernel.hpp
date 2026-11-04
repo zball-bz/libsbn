@@ -36,6 +36,8 @@ sbn4::fp::fxr sbn4_fp_inv(sbn4::fp::limb *z, const sbn4::fp::fx *b, int64_t leps
 sbn4::fp::fxr sbn4_fp_rsqrt(sbn4::fp::limb *z, const sbn4::fp::fx *x, int64_t leps) noexcept;
 sbn4::fp::fxr sbn4_fp_sqrt(sbn4::fp::limb *z, const sbn4::fp::fx *x, int64_t leps) noexcept;
 sbn4::fp::fxr sbn4_fp_cbrt(sbn4::fp::limb *z, const sbn4::fp::fx *x, int64_t leps) noexcept;
+sbn4::fp::fxr sbn4_fp_exp(sbn4::fp::limb *z, const sbn4::fp::fx *x, int64_t leps) noexcept;
+sbn4::fp::fxr sbn4_fp_expm1(sbn4::fp::limb *z, const sbn4::fp::fx *x, int64_t leps) noexcept;
 }
 
 
@@ -47,6 +49,12 @@ using sbn4::fp::limb;
 using namespace sbn4::fp;   // the format, the sizes (sbn4::fp::mul_need ...), detail::valid / disjoint
 
 inline constexpr int64_t cbrt_max_limbs = 512;   // cbrt (core/fp/cbrt.cpp)
+inline constexpr int64_t exp_max_limbs = 512;    // exp, expm1 (core/fp/exp.cpp): exp_need
+// The machine stack of exp / expm1 at k = exp_need (spec/entries.json fp_exp / fp_expm1: the entry's const plus this;
+// docs/proofs/fp-exp.md section 7): measured at every k 1..512 (exp and expm1, x below one and above): 2,960 B to 12
+// fraction limbs (the fixed kernels), then about 200 B per limb (the general path's alloca), 250 B per limb on the
+// table-free path (k >= 72), 129,452 B at k 512; at most 0.96 of this bound.
+constexpr size_t exp_stack_bytes(int64_t k) noexcept { return k <= 0 ? 0 : size_t(4096 + 264 * k); }
 // The machine stack of cbrt at k (spec/entries.json fp_cbrt: the entry's const plus this; docs/proofs/fp-cbrt.md section 5):
 // the fixed paths 920 B (k <= 6); the general path's buffers grow with k (an alloca of 11 L + 5 NA + 15 limbs) under the
 // products' u52 scratch: measured at every k 1..512 (all-ones and random x, every exponent residue) at most 0.95 of
@@ -142,6 +150,22 @@ inline fxr cbrt(limb *z, const fx &x, int64_t leps) noexcept {
     SBN4_REQUIRE(cbrt_need(x, leps) <= cbrt_max_limbs, "fp cbrt: k <= 512 (the S tier)");
     SBN4_REQUIRE(sbn4::fp::detail::disjoint(z, cbrt_need(x, leps), x), "fp cbrt: z disjoint from the input");
     return sbn4_fp_cbrt(z, &x, leps);
+}
+// z = exp(x), resp. exp(x) - 1, within 2^leps (core/fp/exp.cpp); z has room for exp_need, resp. expm1_need, limbs;
+// exp_need(x, leps) <= exp_max_limbs (expm1 too: it runs exp on its grid, except its tiny arguments, expm1_tiny, with
+// expm1_need <= exp_max_limbs).
+inline fxr exp(limb *z, const fx &x, int64_t leps) noexcept {
+    SBN4_REQUIRE(sbn4::fp::detail::valid(x) && leps <= max_leps && leps >= -max_leps, "fp exp: input and leps");
+    SBN4_REQUIRE(exp_need(x, leps) <= exp_max_limbs, "fp exp: k <= exp_max_limbs (the S tier)");
+    SBN4_REQUIRE(sbn4::fp::detail::disjoint(z, exp_need(x, leps), x), "fp exp: z disjoint from the input");
+    return sbn4_fp_exp(z, &x, leps);
+}
+inline fxr expm1(limb *z, const fx &x, int64_t leps) noexcept {
+    SBN4_REQUIRE(sbn4::fp::detail::valid(x) && leps <= max_leps && leps >= -max_leps, "fp expm1: input and leps");
+    SBN4_REQUIRE(exp_need(x, leps) <= exp_max_limbs || (expm1_tiny(x, leps) && expm1_need(x, leps) <= exp_max_limbs),
+                 "fp expm1: exp_need <= exp_max_limbs, or tiny (the S tier)");
+    SBN4_REQUIRE(sbn4::fp::detail::disjoint(z, expm1_need(x, leps), x), "fp expm1: z disjoint from the input");
+    return sbn4_fp_expm1(z, &x, leps);
 }
 // z = 1 / sqrt(x) within 2^leps, x > 0 (avx512/rsqrt_entry.S); z has room for rsqrt_need limbs; k <= 512.
 inline fxr rsqrt(limb *z, const fx &x, int64_t leps) noexcept {

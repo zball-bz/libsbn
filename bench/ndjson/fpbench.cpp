@@ -15,7 +15,7 @@
 //   cold: per (op, k) ROUNDS rounds over the 32 slots, a new set before each round; for each slot every row once in a shuffled
 //     order, before every call the eviction (128 KB of chained jumps and a 96 KB read, in one 2 MB huge page), then only the
 //     call timed; the median of the 32 x ROUNDS samples. The empty call (series "nop", no op) is a row too.
-// Output: NDJSON (bh's default format): series v4 / v3, labels op (fadd fsub fmul fsqr fdiv fsqrt inv rsqrt fcbrt), lib libsbn, ver
+// Output: NDJSON (bh's default format): series v4 / v3, labels op (fadd fsub fmul fsqr fdiv fsqrt inv rsqrt fcbrt fexp fexpm1), lib libsbn, ver
 // and code from the environment (V4_VER V4_CODE V3_VER V3_CODE); points that are not timed carry a skip reason.
 //   usage: fpbench time [k ...] (default: the fp grid, 96 k from 1 to 512) | fpbench check [k ...] (v4 against v3, bit for
 //          bit, on the pools: the port's receipt); env OPS, MODES (hot,cold), BEST (3), WARM (1), TMIN (50000), ROUNDS (2),
@@ -72,10 +72,10 @@ namespace {
 
 constexpr int PMAX = 32;
 int P = 32;   // the pool's slots at the current point: 32 to k = 512, fewer above (make)
-enum Op { INV, DIV, SQRT, RSQRT, ADD, SUB, MUL, SQR, CBRT };   // d6bench's values (they seed the pools); CBRT v4's own
-const char *op_name[] = {"inv", "div", "sqrt", "rsqrt", "add", "sub", "mul", "sqr", "cbrt"};
-const char *method[] = {"inv", "fdiv", "fsqrt", "rsqrt", "fadd", "fsub", "fmul", "fsqr", "fcbrt"};   // bh's fp methods
-const Op op_order[] = {ADD, SUB, MUL, SQR, DIV, SQRT, INV, RSQRT, CBRT};
+enum Op { INV, DIV, SQRT, RSQRT, ADD, SUB, MUL, SQR, CBRT, EXP, EXPM1 };   // d6bench's values (they seed the pools); CBRT.. v4's own
+const char *op_name[] = {"inv", "div", "sqrt", "rsqrt", "add", "sub", "mul", "sqr", "cbrt", "exp", "expm1"};
+const char *method[] = {"inv", "fdiv", "fsqrt", "rsqrt", "fadd", "fsub", "fmul", "fsqr", "fcbrt", "fexp", "fexpm1"};   // bh's fp methods
+const Op op_order[] = {ADD, SUB, MUL, SQR, DIV, SQRT, INV, RSQRT, CBRT, EXP, EXPM1};
 bool binop(Op op) { return op == DIV || op == ADD || op == SUB || op == MUL; }
 int which_of(Op op) { return op == INV ? 1 : binop(op) ? 2 : 0; }   // fresh bits: 0 a, 1 b, 2 a and b (b from set s + 32)
 
@@ -128,7 +128,7 @@ const char *comp_series[] = {"mpfr", "arf", "nfloat", "mpf", "arb", "mp_real"};
 int64_t g_comp_kmax = 512;
 #if FPB_COMP
 int cop_of(Op op) {
-    static const int cop[] = {COMP_INV, COMP_DIV, COMP_SQRT, COMP_RSQRT, COMP_ADD, COMP_SUB, COMP_MUL, COMP_SQR, COMP_CBRT};
+    static const int cop[] = {COMP_INV, COMP_DIV, COMP_SQRT, COMP_RSQRT, COMP_ADD, COMP_SUB, COMP_MUL, COMP_SQR, COMP_CBRT, COMP_EXP, COMP_EXPM1};
     return cop[op];
 }
 #endif
@@ -154,6 +154,8 @@ const Row ROWS[] = {
     {"v4", INV, sbn4_fp_inv, nullptr, int64_t(1) << 22, v4_inv_x, nullptr, sbn4::plan::fp_inline_max + 1},
     {"v4", RSQRT, sbn4_fp_rsqrt, nullptr, int64_t(1) << 22, v4_rsqrt_x, nullptr, sbn4::plan::fp_inline_max + 1},
     {"v4", CBRT, sbn4_fp_cbrt, nullptr, int64_t(1) << 22, v4_cbrt_x, nullptr, sbn4::plan::fp_inline_max + 1},
+    {"v4", EXP, sbn4_fp_exp, nullptr, sbn4::core::fp::exp_max_limbs},   // (the S kernel; no plan above it yet)
+    {"v4", EXPM1, sbn4_fp_expm1, nullptr, sbn4::core::fp::exp_max_limbs},
     {"v3", ADD, nullptr, sbn3f_add, 1 << 30},   {"v3", SUB, nullptr, sbn3f_sub, 1 << 30},
     {"v3", MUL, nullptr, sbn3f_mul, 234},       {"v3", SQR, sbn3f_sqr, nullptr, 234},   // v3-u52's S entries end at 234
     {"v3", DIV, nullptr, sbn3f_div, 512},       {"v3", SQRT, sbn3f_sqrt, nullptr, 512},
@@ -223,6 +225,9 @@ void make(Pool &p, Op op, int64_t n) {
         } else if (op == CBRT) {   // every exponent residue mod 3 (x's top limb at the units, B or B^2: u = 22, 43, 64)
             e = 1 + int64_t(rnd() % 3);
             p.leps[i] = 64 * (1 - n) + 2;   // ceil(e / 3) = 1: n result limbs
+        } else if (op == EXP || op == EXPM1) {   // x in [1/2, 1): exp(x) in [1.6, 2.8), expm1(x) in [0.6, 1.8): n limbs
+            e = 0;
+            p.leps[i] = 64 * (1 - n) + 2;
         } else if (op == ADD || op == SUB) {
             p.leps[i] = 64 * -n;
         } else {
@@ -329,7 +334,7 @@ void emit(const char *s, Op op, const char *mode, int64_t k, double cyc, double 
         std::printf("\"shape\":\"%s.same\"", op_name[op]);
     }
     std::printf("},\"x\":[%lld],\"cyc\":%.3f,\"ghz\":%.4f,\"clk\":\"aperf\",\"k\":%ld,", (long long)k, cyc, ghz, calls);
-    if (lib && s[1] == '4' && op != ADD && op != SUB && k > sbn4::plan::fp_inline_max) {   // the route's method, the product
+    if (lib && s[1] == '4' && op != ADD && op != SUB && op != EXP && op != EXPM1 && k > sbn4::plan::fp_inline_max) {   // the route's method, the product
         const sbn4::fp::mulshape sh{k, k, k, false};
         sbn4::plan::fp_plan pl;
         if (op == INV ? sbn4::plan::fp_inv_query(k, k, {0, g_width}, pl).ok()
@@ -490,7 +495,7 @@ void time_op(Pool &p, Op op, int64_t k, bool hot, bool cold) {
     std::vector<const Row *> rows;
     for (const Row &r : ROWS) {
         if (r.op != op || !linked(r) || !want_list("ROWS", r.s)) continue;
-        if (k <= r.kmax && k > 512 && op != ADD && op != SUB) {   // pool and frame within the RAM budget
+        if (k <= r.kmax && k > 512 && op != ADD && op != SUB && op != EXP && op != EXPM1) {   // pool and frame within the RAM budget
             sbn4::plan::fp_plan pl;
             const sbn4::fp::mulshape sh{k, k, k, false};
             const uint64_t pool = uint64_t(3) * uint64_t(P) * uint64_t(p.stride) * 8, budget = g_ram_budget;
@@ -536,7 +541,7 @@ void time_op(Pool &p, Op op, int64_t k, bool hot, bool cold) {
 #if FPB_COMP
     std::vector<Row> comp_rows;   // this point's competitors (fpcomp: the pool converted once, outside the timer)
     if (k <= g_comp_kmax) {
-        static const int cop[] = {COMP_INV, COMP_DIV, COMP_SQRT, COMP_RSQRT, COMP_ADD, COMP_SUB, COMP_MUL, COMP_SQR, COMP_CBRT};
+        static const int cop[] = {COMP_INV, COMP_DIV, COMP_SQRT, COMP_RSQRT, COMP_ADD, COMP_SUB, COMP_MUL, COMP_SQR, COMP_CBRT, COMP_EXP, COMP_EXPM1};
         bool any = false;
         for (int c = 0; c < COMP_NLIB; ++c) any |= want_list("ROWS", comp_series[c]);
         if (any) {

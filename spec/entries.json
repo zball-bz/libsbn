@@ -904,6 +904,66 @@
    }
   },
   {
+   "name": "fp_exp",
+   "function": "sbn4::core::fp::exp",
+   "tier": "S",
+   "sizes": {
+    "n": [
+     1,
+     "fp_length"
+    ],
+    "k": [
+     0,
+     512
+    ]
+   },
+   "stack_bytes": {
+    "const": 256,
+    "formula": "fp_exp_stack"
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/fp-exp.md",
+   "fp": {
+    "error": "2^leps"
+   }
+  },
+  {
+   "name": "fp_expm1",
+   "function": "sbn4::core::fp::expm1",
+   "tier": "S",
+   "sizes": {
+    "n": [
+     1,
+     "fp_length"
+    ],
+    "k": [
+     0,
+     512
+    ]
+   },
+   "stack_bytes": {
+    "const": 256,
+    "formula": "fp_exp_stack"
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/fp-exp.md",
+   "fp": {
+    "error": "2^leps"
+   }
+  },
+  {
    "name": "fp_rsqrt",
    "function": "sbn4::core::fp::rsqrt",
    "tier": "S",

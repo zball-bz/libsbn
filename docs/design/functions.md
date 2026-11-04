@@ -203,7 +203,7 @@ v3 的 `src/float/` 有根、exp/expm1、log/log1p、AGM、bit-burst、sin/cos�
    - fp::cbrt：内联的 S 层，加上 200 limb 以上的计划；
    - 门；
    - bh 的 cbrt 方法和 FLINT/MPFR 对比行。
-3. **exp、expm1：**
+3. **exp、expm1**（2026-11-04 小精度的 S 层已做，结果见 §9.2；512 limb 以上和接口未做）：
    - 先做小精度：约化表的探针（逐位约化对多质数约化，表的大小）、矩形分裂、按长度展开的内核；
    - 再做中精度；
    - 最后做 bit-burst。
@@ -217,6 +217,8 @@ v3 的 `src/float/` 有根、exp/expm1、log/log1p、AGM、bit-burst、sin/cos�
 ## 8. 开放问题
 
 - **只读表的预算：** log(1 + 2^-i) 和 atan(2^-i) 两张表，每项 1 KB，存多少项？要在每次调用的速度和二进制大小之间按测量定。
+  exp 的实测（§9.2）：现在约 135 KB（log1p 64 项 72 limb、两级表 24 limb、ln2 640 limb、1/j!），73..512 limb 走无表路径，是
+  FLINT 的 1.5–2.2 倍；log1p 做到 520 limb、128 项（532 KB）时是 0.53–0.75，192 项（800 KB）0.53–0.65。
 - **超大参数：** 参数到 2^59 以上的 exp 有意义吗（结果指数受 fp 格式的上限 2^55 limb 约束）？三角的超大参数要多少位 π？
 - **多线程：** 中精度的函数要不要上 team？bit-burst 的各段按 F 在 team 的几部分上并发。
 
@@ -235,4 +237,16 @@ v3 的 `src/float/` 有根、exp/expm1、log/log1p、AGM、bit-burst、sin/cos�
   k 17..64）。探针：FLINT root_ui 的 0.09–0.31（k ≤ 6 约 1/10，达到 4.1 的目标），v4 sqrt 的 2.0–3.3 倍（大精度端
   3.1，略高于目标的 2–3 倍）。
 - **还没做**：k > 512 的调优表、k 17..64 的胶水、team。
+
+### 9.2 exp、expm1（2026-11-04，`bench/runs/2026-11-04_exp/README.md`，证明 `docs/proofs/fp-exp.md`）
+
+- **S 核**（`src/core/fp/exp.cpp`，k ≤ 512）：
+  - 精确地模 log 2 约化（整数商，负数折叠），结果的位数 s + 1 定工作精度 W = ⌈(s + 12)/64⌉；
+  - W ≤ 12：定长内核（两级表 exp(a/2^8)、exp(b/2^16)，逐位约化 i = 16..R 无分支，渐缩 Horner，移位加还原）；
+  - W ≤ 72：表级（到 24 limb）加逐位约化，矩形分裂的级数用延迟的分母；
+  - 以上：无表路径（减半、级数、平方）；
+  - expm1 = exp − 1（绝对误差不变），极小参数直接 x + x²/2 + x³/6。
+- **对比**（同精度探针，v4 / FLINT mp_real）：1..71 limb 0.65–0.96（n = 6、16 处 1.10、1.15），73..512 limb 1.5–2.2（无表）；
+  MPFR 的 0.06–0.31。bh（fexp v4-1104i，fpbench 的约定）：mp_real / v4 0.64–2.0，arb 1.3–4.4，MPFR 4.5–22。
+- **还没做**：512 limb 以上（bit-burst）、`fp::exp` 接口、表预算（§8）、13..24 limb 的持平段。
 
