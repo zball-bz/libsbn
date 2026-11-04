@@ -645,15 +645,33 @@ double series_range_log2(const series_facts &F, uint64_t a, uint64_t b) noexcept
     // over it (R at its end over Q at its start) and its count. A chunk 48 bits below the sum so far doubles the next
     // one's width (falling terms: O(log) chunks); a wide chunk not that far below (its growth bound loosens with the
     // width) is taken again at 1/64, so every chunk kept wide adds below 2^-48 of the sum.
+    // The attenuation at a chunk's start is carried along the walk (bsplit.md 9.2 H): series_attenuation's sums from
+    // the first factored index to a once, then each chunk's span added (its direct product below 17 terms) instead of
+    // two Stirling sums from the first factored index a chunk; the same interval bounds, summed.
+    const double s0 = t.first.present ? std::log2(double(t.first.d)) - std::log2(double(t.first.u)) - unit * 64 : 0;
+    log_interval qa{0, 0}, ra{0, 0};
+    uint64_t cur = F.factored;
+    auto attenuation = [&](uint64_t x) {
+        if (F.kind == recipe::binary || x <= F.factored) return series_attenuation(F, x);
+        if (x > cur) {
+            qa = qa + product_log2_sum(t.Q, F.log2_cq, cur, x);
+            if (F.kind != recipe::hyper) ra = ra + product_log2_sum(t.R, F.log2_cr, cur, x);
+            cur = x;
+        }
+        if (F.kind == recipe::hyper) return s0 + qa.lo;
+        const double v = s0 + qa.lo - ra.hi;
+        return v - unit * (std::fabs(qa.lo) + std::fabs(ra.hi));
+    };
     auto chunk = [&](uint64_t x, uint64_t y) {
         const double la = poly_log2_upper(t, y - 1);
         if (!(la > none / 2)) return none;
-        double lm = product_log2_at(t.P, F.log2_cp, y - 1, true) + la - product_log2_at(t.Q, F.log2_cq, x, false);
+        const double qx = product_log2_at(t.Q, F.log2_cq, x, false);
+        double lm = product_log2_at(t.P, F.log2_cp, y - 1, true) + la - qx;
         double step;
         if (F.kind == recipe::binary) step = -double(t.stride);
-        else if (F.kind == recipe::hyper) step = -product_log2_at(t.Q, F.log2_cq, x, false);
-        else step = product_log2_at(t.R, F.log2_cr, y - 1, true) - product_log2_at(t.Q, F.log2_cq, x, false);
-        lm += std::max(0.0, step) * double(y - 1 - x) - series_attenuation(F, x) + std::log2(double(y - x));
+        else if (F.kind == recipe::hyper) step = -qx;
+        else step = product_log2_at(t.R, F.log2_cr, y - 1, true) - qx;
+        lm += std::max(0.0, step) * double(y - 1 - x) - attenuation(x) + std::log2(double(y - x));
         return lm + unit * (std::fabs(lm) + 1);
     };
     double sum = none;
@@ -718,7 +736,11 @@ double abs_tail_of(const series_facts &F, uint64_t a, bounds_memo *m) noexcept {
         a = F.factored;
     }
     auto add = log2_add;
-    if (t.end) return add(series_range_log2(F, a, t.end), first);   // a finite sum: its range
+    if (t.end) {   // a finite sum: its range (from the factored terms on: the tail bound's, which the memo shares)
+        if (a < F.factored) return add(series_range_log2(F, a, t.end), first);
+        const double tb = series_tail_bits(F, a, m);
+        return add(tb >= 1e299 ? none : -tb, first);
+    }
     // the geometric bound from n0 on, the terms' own bounds (2^(log2 |P/Q|(k) - attenuation(k))) on [a, n0); where the
     // geometric bound starts past 4096 terms (the terms grow first: gamma.md 3), the range bound up to there
     uint64_t n0 = std::max<uint64_t>(a, 1);
