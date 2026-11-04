@@ -203,7 +203,7 @@ v3 的 `src/float/` 有根、exp/expm1、log/log1p、AGM、bit-burst、sin/cos�
    - fp::cbrt：内联的 S 层，加上 200 limb 以上的计划；
    - 门；
    - bh 的 cbrt 方法和 FLINT/MPFR 对比行。
-3. **exp、expm1**（2026-11-04 小精度的 S 层已做，结果见 §9.2；512 limb 以上和接口未做）：
+3. **exp、expm1**（2026-11-04 小精度的 S 层已做，同日第二轮：FLINT 大小的表和优化，结果见 §9.2；512 limb 以上和接口未做）：
    - 先做小精度：约化表的探针（逐位约化对多质数约化，表的大小）、矩形分裂、按长度展开的内核；
    - 再做中精度；
    - 最后做 bit-burst。
@@ -216,9 +216,8 @@ v3 的 `src/float/` 有根、exp/expm1、log/log1p、AGM、bit-burst、sin/cos�
 
 ## 8. 开放问题
 
-- **只读表的预算：** log(1 + 2^-i) 和 atan(2^-i) 两张表，每项 1 KB，存多少项？要在每次调用的速度和二进制大小之间按测量定。
-  exp 的实测（§9.2）：现在约 135 KB（log1p 64 项 72 limb、两级表 24 limb、ln2 640 limb、1/j!），73..512 limb 走无表路径，是
-  FLINT 的 1.5–2.2 倍；log1p 做到 520 limb、128 项（532 KB）时是 0.53–0.75，192 项（800 KB）0.53–0.65。
+- **只读表的预算：** log(1 + 2^-i) 定了（owner 2026-11-04："先用和FLINT一样的表大小"）：320 项 × 520 limb = 1.33 MB，和 FLINT
+  在 512 limb 时的 TLS 表一样大（§9.2）。atan(2^-i) 还没定（三角函数那一步按测量定，同样以 FLINT 的大小为参照）。
 - **超大参数：** 参数到 2^59 以上的 exp 有意义吗（结果指数受 fp 格式的上限 2^55 limb 约束）？三角的超大参数要多少位 π？
 - **多线程：** 中精度的函数要不要上 team？bit-burst 的各段按 F 在 team 的几部分上并发。
 
@@ -248,5 +247,10 @@ v3 的 `src/float/` 有根、exp/expm1、log/log1p、AGM、bit-burst、sin/cos�
   - expm1 = exp − 1（绝对误差不变），极小参数直接 x + x²/2 + x³/6。
 - **对比**（同精度探针，v4 / FLINT mp_real）：1..71 limb 0.65–0.96（n = 6、16 处 1.10、1.15），73..512 limb 1.5–2.2（无表）；
   MPFR 的 0.06–0.31。bh（fexp v4-1104i，fpbench 的约定）：mp_real / v4 0.64–2.0，arb 1.3–4.4，MPFR 4.5–22。
-- **还没做**：512 limb 以上（bit-burst）、`fp::exp` 接口、表预算（§8）、13..24 limb 的持平段。
+- **第二轮**（同日，`bench/runs/2026-11-04_exp/README.md` §6，bh v4-1104n）：log1p 表 320 项 × 520 limb（1.33 MB，FLINT 的大小）
+  覆盖 S 层的每个 W，无表路径删掉；窗口约化（判定和贪心相同，整宽的减法按列求和推迟）、移位加的汇编、79 limb 起的乘积形式
+  （FLINT 的 recon_prod）、利用 P_i 高位零 limb 的短乘积、四链的 div1、按 W 实测的 (R, m, 形式) 和定长内核到 11 limb。bh 新 / 旧：
+  3..72 limb 0.90–0.93，73..512 0.27；mp_real / v4 各段 1.02–2.38（13..24 最弱）。参数要按 fpbench 的条件（每次换参数）调：
+  按 L1 常驻的条件调的那版在 bh 上慢（README §6.3）。
+- **还没做**：512 limb 以上（bit-burst）、`fp::exp` 接口；fexpm1 1..2 limb 1.02–1.06、k = 15 1.02 的残差。
 

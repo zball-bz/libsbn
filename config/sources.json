@@ -347,6 +347,20 @@
    "isa": "any"
   },
   {
+   "path": "src/core/fp/x86_64/shift_add.s",
+   "language": "asm",
+   "group": "native",
+   "layer": "core",
+   "isa": "x86_64"
+  },
+  {
+   "path": "src/core/fp/gen/elem_tables.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "core",
+   "isa": "any"
+  },
+  {
    "path": "src/core/pq16/root_bank.cpp",
    "language": "cxx",
    "group": "native",

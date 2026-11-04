@@ -7,11 +7,14 @@
 // series in fixed point at F fraction bits (every term floored: within 2N + 4 units), then h squarings E <- floor(E^2 /
 // 2^F); the bound 2^h (2N + 8) 2^-F relative plus the floors' 2^(h+1) 2^-F / exp(-|x|) (F covers exp's range), its
 // products by the reference kernels (tests/support/oracle) to 250000 limb^2, sbn4::mul above (its own gate).
-// Every k to 24, the 1/16-octave grid to 512 (the fixed kernels to 12 fraction limbs, the table levels to 24, the
-// bitwise table to 72, the table-free path above); x of every magnitude from 2^-4000 to the range's end, both signs,
-// short and long; x near multiples of log 2 (the quotient's corrections), exact zeros of exp - 1's 1 (tiny x),
-// expm1's tiny path (|x| < 2^-z, 4 z >= -64 L2 + 8) and the exp path; checked builds stop k > 512.
+// Every k to 24, the 1/16-octave grid to 512 (the fixed kernels to 11 fraction limbs, the table levels to 24, the
+// bitwise reduction above, the chain of shift-adds below 39 limbs and the product form above); x of every magnitude
+// from 2^-4000 to the range's end, both signs, short and long; x near multiples of log 2 (the quotient's corrections);
+// x = sums of two or three table entries (and one below): the windowed reduction's undecided steps, decided exactly;
+// exact zeros of exp - 1's 1 (tiny x), expm1's tiny path (|x| < 2^-z, 4 z >= -64 L2 + 8) and the exp path; checked
+// builds stop k > 512.
 #include "api/mul.hpp"
+#include "core/fp/gen/elem_tables.hpp"
 #include "core/fp/kernel.hpp"
 #include "gen/entries.hpp"
 #include "region/region.hpp"
@@ -22,6 +25,11 @@
 #include <cmath>
 #include <cstring>
 #include <vector>
+
+extern "C" {   // src/core/fp/x86_64/shift_add.s (exp's shifted additions)
+uint64_t sbn4_fp_addlsh_n(uint64_t *rp, const uint64_t *up, const uint64_t *vp, long n, unsigned cnt) noexcept;
+uint64_t sbn4_fp_addrsh_n(uint64_t *rp, const uint64_t *up, long n, unsigned cnt) noexcept;
+}
 
 namespace {
 
@@ -263,6 +271,75 @@ void near_log2(bool m1, int64_t k) {
     }
 }
 
+// x = L_a + L_b (+ L_c) on the kernel's own grid (the top W of exp_run's WF fraction limbs: t = x's top W limbs), and
+// one unit of B^-W below it, the limbs under W random: the greedy takes a, then meets u = L_b or L_b - 1 (in the pending
+// rows' slack: reduce_window decides those steps exactly; a wrong decision leaves u off by a whole L_b)
+void table_sums(bool m1, int64_t k) {
+    namespace tab = sbn4::core::fp::gen;
+    for (int rep = 0; rep < 4; ++rep) {
+        const int a = 2 + int(R.below(30)), b = a + 1 + int(R.below(uint64_t(tab::log1p2_count - a - 1)));
+        const int c = b < tab::log1p2_count ? b + 1 + int(R.below(uint64_t(tab::log1p2_count - b))) : 0;
+        const limb top0 = tab::log1p2[a - 1][tab::log1p2_limbs - 1];   // x's grid from its top limb
+        const fx X0{&top0, 0, 1};
+        const int64_t et = m1 ? sbn4::fp::expm1_top(X0) : sbn4::fp::exp_top(X0);
+        const int64_t leps = 64 * (et - k) + 2 + int64_t(R.below(64)), L2 = (leps - 2) >> 6;
+        const int64_t need = m1 ? sbn4::fp::expm1_need(X0, leps) : sbn4::fp::exp_need(X0, leps);
+        if (need < 1 || need > sbn4::core::fp::exp_max_limbs) continue;
+        const int64_t WF = need + 2, W = (-64 * L2 + 12 + 63) / 64;   // (q = 0: s = -64 L2)
+        if (W < 1 || W > WF) continue;
+        big S(size_t(W), 0);
+        for (int i : {a, b, (rep & 2) ? c : 0}) {
+            if (!i) continue;
+            const limb *L = tab::log1p2[i - 1] + (tab::log1p2_limbs - W);
+            S = addb(S, big(L, L + W));
+            S.resize(size_t(W));   // (the sum < log 2 < 1)
+        }
+        if (rep & 1) S = subb(S, big{1}), S.resize(size_t(W));
+        big x(static_cast<size_t>(WF));
+        for (int64_t i = 0; i < WF - W; ++i) x[size_t(i)] = R();
+        std::copy(S.begin(), S.end(), x.begin() + (WF - W));
+        if (!x.back()) continue;
+        const fx X{x.data(), 0, uint64_t(WF)};
+        if ((m1 ? sbn4::fp::expm1_need(X, leps) : sbn4::fp::exp_need(X, leps)) != need) continue;
+        one(m1, X, leps, "table sums");
+    }
+}
+
+// The shifted-addition kernels against plain loops: every count 1..63, lengths 1..19 (the four-limb blocks and the
+// rest), all-ones operands (the carries), addlsh in place (rp = up), addrsh in place at offsets 0..3 (the chain's use)
+void shift_kernels() {
+    using u128 = unsigned __int128;
+    for (long n = 1; n <= 19; ++n)
+        for (unsigned c = 1; c < 64; ++c)
+            for (int rep = 0; rep < 3; ++rep) {
+                big up(static_cast<size_t>(n)), vp(up), r(up), ref(up);
+                for (long i = 0; i < n; ++i) up[size_t(i)] = rep == 2 ? ~limb(0) : R(), vp[size_t(i)] = rep >= 1 ? ~limb(0) : R();
+                limb cy = 0, prev = 0;
+                for (long i = 0; i < n; ++i) {
+                    const u128 sm = u128(up[size_t(i)]) + ((vp[size_t(i)] << c) | (prev >> (64 - c))) + cy;
+                    ref[size_t(i)] = limb(sm), cy = limb(sm >> 64), prev = vp[size_t(i)];
+                }
+                const limb top = (prev >> (64 - c)) + cy;
+                CHECK(sbn4_fp_addlsh_n(r.data(), up.data(), vp.data(), n, c) == top && r == ref);
+                big ip = up;
+                CHECK(sbn4_fp_addlsh_n(ip.data(), ip.data(), vp.data(), n, c) == top && ip == ref);
+                for (long q = 0; q < 4 && q < n; ++q) {
+                    big y(static_cast<size_t>(n));
+                    for (auto &w : y) w = rep == 1 ? ~limb(0) : R();
+                    big yr = y;
+                    const big src(y.begin() + q, y.end());
+                    const long m = n - q;
+                    limb c2 = 0;
+                    for (long i = 0; i < m; ++i) {
+                        const limb w = (src[size_t(i)] >> c) | (i + 1 < m ? src[size_t(i) + 1] << (64 - c) : 0);
+                        const u128 sm = u128(yr[size_t(i)]) + w + c2;
+                        yr[size_t(i)] = limb(sm), c2 = limb(sm >> 64);
+                    }
+                    CHECK(sbn4_fp_addrsh_n(y.data(), y.data() + q, m, c) == c2 && y == yr);
+                }
+            }
+}
+
 void stack_and_allocation() {
     big d = digits(600, 0);
     for (int m1 = 0; m1 < 2; ++m1)
@@ -320,7 +397,10 @@ int main() {
                 case_k(m1, k, i % 4, i % 3 == 1, lens[R.below(5)], unsigned(R.below(4)));
             }
             if (k <= 72 || k == 511) near_log2(m1, k);
+            if ((k >= 10 && k <= 72) || k == 96 || k == 128 || k == 192 || k == 256 || k == 384 || k == 511)
+                table_sums(m1, k);
         }
+    shift_kernels();
     stack_and_allocation();
     std::printf("fp_exp_gate: exp %llu cases (%llu zero, worst |error| / 2^leps %.3f), expm1 %llu (%llu zero, %llu tiny, "
                 "worst %.3f), %.2f s\n", (unsigned long long)cases[0], (unsigned long long)zero_results[0], worst[0],
