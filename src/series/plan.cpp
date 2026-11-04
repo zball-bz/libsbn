@@ -82,7 +82,8 @@ status series_query(const series_facts &F, double bits, const series_limits &lim
     p = series_plan{};
     p.F = F, p.sw = sw, p.bits = bits, p.threads = std::max(lim.threads, 1u);
     if (!(bits > 0) || bits > double(uint64_t(1) << 50)) return unsupported_terms();
-    p.end = series_terms(F, chain_bits(p));
+    bounds_memo memo;   // the node bounds and tails the terms, the ladder's steps and their accounts ask for again
+    p.end = series_terms(F, chain_bits(p), &memo);
     if (!p.end) return unsupported_terms();
     p.end = std::max(p.end, F.term.begin + 1);
     if (!p.sw.tree.leaf) p.sw.tree.leaf = series_auto_leaf(F, p.end, p.sw.tree.words);
@@ -93,7 +94,6 @@ status series_query(const series_facts &F, double bits, const series_limits &lim
     const double fractions[2] = {sw.block_fraction, std::min(sw.block_fraction, 0.5)};
     const uint8_t forks[2] = {sw.tree.forks, 0};
     uint64_t least = UINT64_MAX;
-    bounds_memo memo;   // the node bounds the ladder's steps ask for again (bsplit.md 9.2 D)
     for (unsigned step = 0; step < 4; ++step) {
         p.sw.block_fraction = fractions[step & 1], p.sw.tree.forks = forks[step >> 1];
         if (step && p.sw.block_fraction == fractions[(step - 1) & 1] && p.sw.tree.forks == forks[(step - 1) >> 1]) continue;

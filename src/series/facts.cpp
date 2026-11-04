@@ -708,7 +708,8 @@ double series_tail_bits(const series_facts &F, uint64_t n) noexcept {
     return v - unit * (std::fabs(head) + std::fabs(lm) + 1);
 }
 
-double series_abs_tail_log2(const series_facts &F, uint64_t a) noexcept {
+namespace {
+double abs_tail_of(const series_facts &F, uint64_t a, bounds_memo *m) noexcept {
     const series_term &t = F.term;
     if (a < t.begin) a = t.begin;
     double first = none;   // log2 |t / d| of the first leaf at begin
@@ -721,20 +722,20 @@ double series_abs_tail_log2(const series_facts &F, uint64_t a) noexcept {
     // the geometric bound from n0 on, the terms' own bounds (2^(log2 |P/Q|(k) - attenuation(k))) on [a, n0); where the
     // geometric bound starts past 4096 terms (the terms grow first: gamma.md 3), the range bound up to there
     uint64_t n0 = std::max<uint64_t>(a, 1);
-    double tail = series_tail_bits(F, n0);
-    for (uint64_t step = 1; tail <= none / 2 && n0 - a <= 4096; step *= 2) n0 = a + step, tail = series_tail_bits(F, n0);
+    double tail = series_tail_bits(F, n0, m);
+    for (uint64_t step = 1; tail <= none / 2 && n0 - a <= 4096; step *= 2) n0 = a + step, tail = series_tail_bits(F, n0, m);
     if (tail <= none / 2) {
         for (uint64_t step = 8192; tail <= none / 2 && step < (uint64_t(1) << 62); step *= 2)
-            n0 = a + step, tail = series_tail_bits(F, n0);
+            n0 = a + step, tail = series_tail_bits(F, n0, m);
         if (tail <= none / 2) return 1e300;
         // the least such n0 by bisection (the geometric bound holds from there on), then [a, n0) by ranges
         uint64_t lo = n0 - (n0 - a) / 2, hi = n0;
         while (hi - lo > 1) {
             const uint64_t mid = lo + (hi - lo) / 2;
-            if (series_tail_bits(F, mid) > none / 2) hi = mid;
+            if (series_tail_bits(F, mid, m) > none / 2) hi = mid;
             else lo = mid;
         }
-        n0 = hi, tail = series_tail_bits(F, n0);
+        n0 = hi, tail = series_tail_bits(F, n0, m);
         return add(add(-tail, series_range_log2(F, a, n0)), first);
     }
     double sum = -tail;
@@ -748,6 +749,9 @@ double series_abs_tail_log2(const series_facts &F, uint64_t a) noexcept {
     }
     return add(sum, first);
 }
+}  // namespace
+
+double series_abs_tail_log2(const series_facts &F, uint64_t a) noexcept { return abs_tail_of(F, a, nullptr); }
 
 namespace {
 bounds_memo::entry &memo_slot(bounds_memo &m, uint32_t key, uint64_t a, uint64_t b) noexcept {
@@ -778,17 +782,30 @@ uint64_t series_twos(const series_facts &F, part x, uint64_t a, uint64_t b, boun
     if (!(e.valid & 2)) e.twos = series_twos(F, x, a, b), e.valid |= 2;
     return e.twos;
 }
-double series_abs_tail_log2(const series_facts &F, uint64_t a, bounds_memo *m) noexcept {
-    if (!m) return series_abs_tail_log2(F, a);
-    bounds_memo::entry &e = memo_slot(*m, 4, a, 0);
-    double v;
-    if (!(e.valid & 1)) {
-        v = series_abs_tail_log2(F, a);
-        std::memcpy(&e.bits, &v, 8), e.valid |= 1;
-    } else {
-        std::memcpy(&v, &e.bits, 8);
+namespace {
+// a double in a memo entry (key 4: the absolute tail at a; 5: the tail bound at n)
+double memo_double(bounds_memo &m, uint32_t key, uint64_t a, double (*f)(const series_facts &, uint64_t, bounds_memo *),
+                   const series_facts &F) noexcept {
+    {
+        const bounds_memo::entry &e = memo_slot(m, key, a, 0);
+        if (e.valid & 1) {
+            double v;
+            std::memcpy(&v, &e.bits, 8);
+            return v;
+        }
     }
+    const double v = f(F, a, &m);   // (its own lookups may take the slot: looked up again)
+    bounds_memo::entry &e = memo_slot(m, key, a, 0);
+    std::memcpy(&e.bits, &v, 8), e.valid |= 1;
     return v;
+}
+double tail_of(const series_facts &F, uint64_t n, bounds_memo *) noexcept { return series_tail_bits(F, n); }
+}  // namespace
+double series_abs_tail_log2(const series_facts &F, uint64_t a, bounds_memo *m) noexcept {
+    return m ? memo_double(*m, 4, a, abs_tail_of, F) : abs_tail_of(F, a, nullptr);
+}
+double series_tail_bits(const series_facts &F, uint64_t n, bounds_memo *m) noexcept {
+    return m ? memo_double(*m, 5, n, tail_of, F) : series_tail_bits(F, n);
 }
 
 uint64_t series_kept_words(const series_facts &F, double bits, uint64_t a, unsigned blocks) noexcept {
@@ -853,13 +870,14 @@ template <class Fn> uint64_t least_passing(Fn &&f, uint64_t lo, double flo, uint
 // then least_passing on the tail bound itself, a few evaluations instead of a doubling and a bisection (2 log2 N). A
 // finite sum (gamma.md 5: its tail a range bound over [n, end), costly) is found first on its single terms' bounds (each
 // below the range's first chunk), then the range bound from there.
-uint64_t series_terms(const series_facts &F, double bits) noexcept {
+uint64_t series_terms(const series_facts &F, double bits) noexcept { return series_terms(F, bits, nullptr); }
+uint64_t series_terms(const series_facts &F, double bits, bounds_memo *mm) noexcept {
     const series_term &t = F.term;
     const uint64_t k1 = std::max<uint64_t>(F.factored, 1), limit = (uint64_t(1) << 62) - 1;
-    const double f1 = series_tail_bits(F, k1) - bits;
+    const double f1 = series_tail_bits(F, k1, mm) - bits;
     if (f1 >= 0) return k1;
     const uint64_t cap = t.end ? t.end : limit;
-    auto tail = [&](uint64_t n) { return series_tail_bits(F, n) - bits; };
+    auto tail = [&](uint64_t n) { return series_tail_bits(F, n, mm) - bits; };
     uint64_t guess = k1 + 1;
     if (t.end) {   // the single terms' bounds: the least n whose term is below 2^-bits
         auto one = [&](uint64_t n) {

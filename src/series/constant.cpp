@@ -307,9 +307,13 @@ const char *constant_name(constant_id id) noexcept {
     return unsigned(id) < constant_count ? names[unsigned(id)] : "?";
 }
 
-constant_formula constant_of(constant_id id) noexcept {
-    constant_formula f{};
-    f.kind = terminal::ratio, f.n = 1, f.coeff[0] = 1, f.divisor = 1;
+namespace {
+// The catalog's formula into f: its header, every coefficient and the terms [0, n) (the rest of term[] untouched: the
+// queries read the first n; bsplit.md 9.2 D, a 38 KB formula cleared for one or three series)
+void formula_of(constant_id id, constant_formula &f) noexcept {
+    f.kind = terminal::ratio, f.n = 1, f.divisor = 1, f.offset = 0, f.scale = 0, f.root = 0;
+    for (int64_t &c : f.coeff) c = 0;
+    f.coeff[0] = 1;
     f.log2_value = unsigned(id) < constant_count ? log2_value[unsigned(id)] : 0;
     switch (id) {
         case constant_id::pi:
@@ -329,6 +333,12 @@ constant_formula constant_of(constant_id id) noexcept {
             f.term[2] = acoth(8749), f.coeff[2] = 69992;
             break;
     }
+}
+}  // namespace
+
+constant_formula constant_of(constant_id id) noexcept {
+    constant_formula f{};
+    formula_of(id, f);
     return f;
 }
 
@@ -336,7 +346,9 @@ status constant_query(constant_id id, int64_t leps, const series_limits &lim, co
                       constant_plan &p) noexcept {
     if (unsigned(id) >= constant_count) return p = constant_plan{}, unsupported();
     if (id == constant_id::gamma) return gamma_query(leps, lim, sw, p);
-    const status s = constant_query(constant_of(id), leps, lim, sw, p);
+    constant_formula f;   // (its header and first n terms: formula_of)
+    formula_of(id, f);
+    const status s = constant_query(f, leps, lim, sw, p);
     p.id = id;
     return s;
 }
@@ -550,7 +562,9 @@ status constant_digits_query(constant_id id, uint64_t digits, const series_limit
         if (const status s = gamma_query(leps, vl, sw, d.value); !s.ok()) return s;
         return digits_layout(d, lim);
     }
-    const status s = constant_digits_query(constant_of(id), digits, lim, sw, d);
+    constant_formula f;   // (its header and first n terms: formula_of)
+    formula_of(id, f);
+    const status s = constant_digits_query(f, digits, lim, sw, d);
     d.value.id = id;
     return s;
 }
