@@ -97,7 +97,7 @@ uint64_t series_terms(const series_facts &, double bits) noexcept;
 // the same node again (the chain's rooms, the block rule, the cancellation rule, a level's rooms and batches, the
 // merges' transform sizes). One per caller and thread (never shared: a fork part takes its own). nullptr: none.
 struct bounds_memo {
-    static constexpr unsigned size = 64;
+    static constexpr unsigned size = 256;   // (a W16 tree's fork search asks for some 1000 ranges, half of them twice)
     struct entry {
         uint64_t a, b, bits, twos;
         uint32_t key;     // 0: empty; part + 1 (1 .. 3); 4: the absolute tail at a, 5: the tail bound at a (bits holds

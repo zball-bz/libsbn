@@ -64,8 +64,11 @@ double best_ns(const ctx &c, uint64_t a, uint64_t b, unsigned need, unsigned thr
     for (unsigned x = 0; x < 3; ++x) lr[x] = store_room(c, part(x), a, m, 0, 0, true), rr[x] = store_room(c, part(x), m, b, 0, 0, true);
     const unsigned mark = fp ? fp->count : 0;
     int i0 = -1, i1 = -1;
-    const double f = merge_ns(c, lr, rr, need, threads) + fork_ns +
-                     std::max(best_ns(c, a, m, nl, w0, fp, &i0), best_ns(c, m, b, nr, w1, fp, &i1));
+    // the right part first: its levels' nodes (the rightmost of each length, ending at b) are this node's below its
+    // root, whose bounds serial_ns just asked for (the bounds memo still has them; bsplit.md 9.2 D)
+    const double fr = best_ns(c, m, b, nr, w1, fp, &i1);
+    const double fl = best_ns(c, a, m, nl, w0, fp, &i0);
+    const double f = merge_ns(c, lr, rr, need, threads) + fork_ns + std::max(fl, fr);
     if (f >= ser) {
         if (fp) fp->count = mark;
         return ser;
@@ -87,6 +90,8 @@ void fork_part(void *p, unsigned part, const exec &pe) {
     const fork_job &j = *static_cast<const fork_job *>(p);
     const ctx &P = *j.parent;
     ctx c(P.F, P.opt, &pe, pe.team.t ? pe.team.width : 1, *P.tu);
+    bounds_memo memo;   // (its own thread's)
+    c.memo = &memo;
     c.rule.loaded = P.opt.loaded != 0;   // the other part runs at once (bsplit.md 3.10)
     c.cp = P.cp, c.ct = P.ct;
     top(c, *j.fp, j.child[part], *j.out[part]);
@@ -195,6 +200,8 @@ uint64_t series_exact_bytes(const series_facts &F, uint64_t a, uint64_t b, unsig
     ctx c(F, t, nullptr, threads);
     need_cache cache;
     c.cache = &cache;
+    bounds_memo memo;
+    c.memo = &memo;
     node_value out{};
     tree(c, a, b, need, out);
     if (worker_stack) *worker_stack = c.stack;
@@ -203,6 +210,8 @@ uint64_t series_exact_bytes(const series_facts &F, uint64_t a, uint64_t b, unsig
 void series_exact(const series_facts &F, uint64_t a, uint64_t b, unsigned need, const series_tree &t, const exec &e,
                   node_value &out) noexcept {
     ctx c(F, t, &e, e.team.t ? e.team.width : 1);
+    bounds_memo memo;
+    c.memo = &memo;
     frame_scope scope(e.stack);
     tree(c, a, b, need, out);
 }
@@ -221,7 +230,9 @@ uint32_t series_auto_leaf(const series_facts &F, uint64_t b, uint8_t words) noex
 }
 double series_tree_ns(const series_facts &F, uint64_t a, uint64_t b, unsigned need, const series_tree &t,
                       unsigned threads) noexcept {
-    const ctx c(F, t, nullptr, threads);
+    ctx c(F, t, nullptr, threads);
+    bounds_memo memo;
+    c.memo = &memo;
     need &= F.kind == recipe::common ? need_t | need_d | need_u : need_t | need_d;
     return best_ns(c, a, b, need, c.width, nullptr, nullptr);
 }

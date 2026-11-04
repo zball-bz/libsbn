@@ -75,8 +75,8 @@ struct ctx {
     const series_small *use = nullptr;    // or the run reads them
     uint64_t small_a = 0, small_b = 0;    // the block they belong to (its tree's root)
     bool small_root(uint64_t a, uint64_t b) const noexcept { return a == small_a && b == small_b; }
-    mutable bounds_memo own_memo;         // the node bounds this context asked for (bsplit.md 9.2 D)
-    bounds_memo *memo = &own_memo;        // its own, or its caller's on the same thread (an account's parts)
+    bounds_memo *memo = nullptr;          // the node bounds asked for (bsplit.md 9.2 D): the entry point's, shared by the
+                                          // contexts of its thread (an account's parts); a fork part's its own
     ctx(const series_facts &f, const series_tree &o, const exec *ex, unsigned threads,
         const plan::tuning &t = plan::default_tuning()) noexcept
         : F(f), prog(merge_program_of(f.kind)), opt(o), e(ex), tu(&t), rule{&t, std::max(threads, 1u), false},

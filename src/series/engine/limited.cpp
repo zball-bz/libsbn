@@ -181,7 +181,8 @@ uint64_t series_limited_bytes(const series_facts &F, const uint64_t *cut, unsign
     ctx c(F, t, nullptr, threads);
     need_cache cache;
     c.cache = &cache;
-    if (mm) c.memo = mm;   // (the query's, on its thread)
+    bounds_memo own;
+    c.memo = mm ? mm : &own;   // (the query's, on its thread)
     if (record && m == 1) *record = series_small{}, c.record = record, c.small_a = cut[0], c.small_b = cut[1];
     node_value out{};
     chain(c, cut, m, bits, out);
@@ -192,6 +193,8 @@ uint64_t series_limited_bytes(const series_facts &F, const uint64_t *cut, unsign
 void series_limited(const series_facts &F, const uint64_t *cut, unsigned m, double bits, const series_tree &t,
                     const exec &e, node_value &out, const series_small *use) noexcept {
     ctx c(F, t, &e, e.team.t ? e.team.width : 1);
+    bounds_memo memo;
+    c.memo = &memo;
     if (use && use->on == 1 && m == 1) c.use = use, c.small_a = cut[0], c.small_b = cut[1];
     frame_scope scope(e.stack);
     chain(c, cut, m, bits, out);
