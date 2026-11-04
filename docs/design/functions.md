@@ -199,10 +199,10 @@ v3 的 `src/float/` 有根、exp/expm1、log/log1p、AGM、bit-burst、sin/cos�
 ## 7. 顺序
 
 1. **本文档和目标曲线**（2026-11-04，已做）。
-2. **根：**
-   - fp::root：内联的 S 层，加上 200 limb 以上的计划；
+2. **cbrt**（主人 2026-11-04："先做cbrt，然后做各种超越函数，最后回来考虑general n-th root"）：
+   - fp::cbrt：内联的 S 层，加上 200 limb 以上的计划；
    - 门；
-   - bh 的 root 方法和 FLINT/MPFR 对比行。
+   - bh 的 cbrt 方法和 FLINT/MPFR 对比行。
 3. **exp、expm1：**
    - 先做小精度：约化表的探针（逐位约化对多质数约化，表的大小）、矩形分裂、按长度展开的内核；
    - 再做中精度；
@@ -210,6 +210,7 @@ v3 的 `src/float/` 有根、exp/expm1、log/log1p、AGM、bit-burst、sin/cos�
 4. **log、log1p。**
 5. **sin、cos、tan，atan、asin、acos、atan2。**
 6. **双曲函数、pow。**
+7. **一般的 n 次根**（4.1 的 (n, k) 路线，exp/log 那条这时可以接上）。
 
 每一步：先探针，再按探针改设计、实现、门、bh，然后在本文后面补上结果。
 
