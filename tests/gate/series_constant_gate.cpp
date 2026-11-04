@@ -90,7 +90,7 @@ int main() {
     bool digits_ok = true, frame_ok = true, team_ok = true, cancel_ok = true;
     for (const check &c : checks) {
         for (uint64_t n : {uint64_t(120), uint64_t(slow ? 2000 : 10010)}) {
-            const digits_out o = run_digits(c.id, n, team_view{}, frame_ok);
+            const digits_out o = run_digits(c.id, n, team_view{}, frame_ok, false, false);   // (the series: the tables below)
             bool good = o.integer == c.integer && o.proven >= n && o.fraction.substr(40, 10) == c.at50 &&
                         o.fraction.substr(90, 10) == c.at100;
             if (n > 10000) good = good && o.fraction.substr(9990, 10) == c.at10000;
@@ -100,13 +100,13 @@ int main() {
                              o.fraction.substr(40, 10).c_str(), o.fraction.substr(90, 10).c_str());
             digits_ok = digits_ok && good;
             if (tm && n > 1000) {
-                const digits_out t = run_digits(c.id, n, team_view{tm, 0, width}, frame_ok);
+                const digits_out t = run_digits(c.id, n, team_view{tm, 0, width}, frame_ok, false, false);
                 team_ok = team_ok && t.fraction == o.fraction && t.integer == o.integer;
             }
             // the leaf chains' cancellation in every tree (series/cancel.hpp), alone and on the team: the same digits
             for (bool on_team : {false, true}) {
                 if (on_team && !tm) continue;
-                const digits_out x = run_digits(c.id, n, on_team ? team_view{tm, 0, width} : team_view{}, frame_ok, true);
+                const digits_out x = run_digits(c.id, n, on_team ? team_view{tm, 0, width} : team_view{}, frame_ok, true, false);
                 cancel_ok = cancel_ok && x.fraction == o.fraction && x.integer == o.integer;
             }
         }

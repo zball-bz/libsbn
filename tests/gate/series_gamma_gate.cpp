@@ -57,6 +57,7 @@ digits_out run_digits(uint64_t digits, team_view tv, bool &frame_ok, uint64_t n 
     lim.threads = tv.t ? tv.width : 1;
     digits_plan d;
     series_switches sw;
+    sw.tables = 0;   // Brent-McMillan itself (the table to 2445 digits: series_constant_gate)
     sw.gamma_n = n;
     sw.harmonic_tree = tree;   // the blocks' tree over the team (gamma.md 14)
     sw.harmonic_balance = balance;   // the forks cut by the ranks' measured speeds (gamma.md 13.4 item 3)
@@ -240,6 +241,7 @@ int main() {
     for (int64_t leps = -64; leps >= -8192; leps -= leps > -400 ? 1 : 13) {
         constant_plan p;
         series_switches sw;
+        sw.tables = 0;   // (the series, not the table)
         sw.harmonic_lcm = leps % 3 ? 0 : leps % 2 ? 1423 : 65535;   // a third with the lcm (the terminal's A = E / (M Y))
         sw.harmonic_shared = leps % 2 == 0;                           // half with the shared pairs
         CHECK(constant_query(constant_id::gamma, leps, series_limits{}, sw, p).ok());
