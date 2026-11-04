@@ -1,0 +1,38 @@
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun gamma-v4-1104e-w1: W1 (w1): modes fresh, 146 cases, x (1000,)..(524288,), estimated timed work 23.3 s
+method budget gamma-v4-1104e-w1: 0 s of 120 s used by earlier specs; this spec may use 120 s (spec 1200 s)
+clock pinned at pin 4.55 GHz (cpus 3,19): harness perfrun-v3
+run 12ef04a7-eb7b-4f5e-b4c7-98676193ffbe: W1 on cpu 3; files /home/dev/.local/share/bh/runs/12ef04a7-eb7b-4f5e-b4c7-98676193ffbe
+view http://dev-nucboxevox2:8711/#run=12ef04a7-eb7b-4f5e-b4c7-98676193ffbe
+query: 146 cases, 146 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/9 exit 0 wall 9.90 s (est 7.8, calib 1.10) T 57.75 -> 93.75 C wait 0 s points 49 timed 49
+p2/9 exit 0 wall 10.47 s (est 8.2, calib 1.16) T 93.625 -> 93.5 C wait 0 s points 49 timed 49
+p3/9 exit 0 wall 9.47 s (est 7.4, calib 1.19) T 93.5 -> 92.625 C wait 0 s points 48 timed 48
+p4/9 exit 0 wall 9.90 s (est 7.8, calib 1.20) T 92.625 -> 93.125 C wait 0 s points 49 timed 49
+p5/9 exit 0 wall 10.53 s (est 8.2, calib 1.21) T 92.75 -> 92.75 C wait 0 s points 49 timed 49
+p6/9 exit 0 wall 9.46 s (est 7.4, calib 1.21) T 92.75 -> 92.0 C wait 0 s points 48 timed 48
+p7/9 exit 0 wall 9.92 s (est 7.8, calib 1.21) T 91.75 -> 91.5 C wait 0 s points 49 timed 49
+p8/9 exit 0 wall 10.46 s (est 8.2, calib 1.21) T 91.375 -> 91.5 C wait 0 s points 49 timed 49
+p9/9 exit 0 wall 9.45 s (est 7.4, calib 1.21) T 91.5 -> 91.25 C wait 0 s points 48 timed 48
+p0 final: 0 skip records, 0 points not timed; 10 process files queued for the upload after the last run
+run 12ef04a7-eb7b-4f5e-b4c7-98676193ffbe done in 91.4 s; view http://dev-nucboxevox2:8711/#run=12ef04a7-eb7b-4f5e-b4c7-98676193ffbe
+bh: 10 process files of 1 run(s) uploaded
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh perfrun gamma-v4-1104e-w16: W16 (w16): modes fresh-w16, 129 cases, x (16384,)..(4194304,), estimated timed work 41.8 s
+method budget gamma-v4-1104e-w16: 0 s of 120 s used by earlier specs; this spec may use 120 s (spec 1200 s)
+clock pinned at pin 4.55 GHz (cpus 0-31): harness perfrun-v3
+run 6315cbad-8243-4a5d-999e-daff5db4fa92: W16 on cpu 12,13,14,15,8,9,10,11,0,1,2,3,4,5,6,7; files /home/dev/.local/share/bh/runs/6315cbad-8243-4a5d-999e-daff5db4fa92
+view http://dev-nucboxevox2:8711/#run=6315cbad-8243-4a5d-999e-daff5db4fa92
+query: 129 cases, 129 points admitted, 0 refused by the driver, 0 not admitted by the runner (memory admission 32 GiB, CPU set)
+p0 query: 0 skip records
+p1/9 exit 0 wall 16.57 s (est 13.3, calib 1.10) T 54.0 -> 76.0 C wait 0 s points 43 timed 43
+p2/9 exit 0 wall 18.40 s (est 13.9, calib 1.19) T 73.125 -> 78.375 C wait 0 s points 43 timed 43
+p3/9 exit 0 wall 19.64 s (est 14.5, calib 1.26) T 75.375 -> 80.0 C wait 0 s points 43 timed 43
+p4/9 exit 0 wall 17.66 s (est 13.3, calib 1.27) T 77.0 -> 80.5 C wait 0 s points 43 timed 43
+p5/9 exit 0 wall 18.45 s (est 13.9, calib 1.28) T 77.625 -> 82.25 C wait 0 s points 43 timed 43
+p6/9 exit 0 wall 19.67 s (est 14.5, calib 1.30) T 79.375 -> 83.0 C wait 0 s points 43 timed 43
+p0 final: 0 skip records, 0 points not timed; 7 process files queued for the upload after the last run
+run 6315cbad-8243-4a5d-999e-daff5db4fa92 done in 113.7 s; view http://dev-nucboxevox2:8711/#run=6315cbad-8243-4a5d-999e-daff5db4fa92
+bh: 7 process files of 1 run(s) uploaded
+== all done

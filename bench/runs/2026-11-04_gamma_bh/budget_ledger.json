@@ -42,5 +42,49 @@
    }
   ],
   "total_s": 120.0
+ },
+ "gamma-v4-1104d-w1": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "gamma-v4-1104d-w1",
+    "spent_s": 91.57,
+    "t": 1793752395.3273404
+   }
+  ],
+  "total_s": 120.0
+ },
+ "gamma-v4-1104d-w16": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "gamma-v4-1104d-w16",
+    "spent_s": 116.87,
+    "t": 1793752487.2854714
+   }
+  ],
+  "total_s": 120.0
+ },
+ "gamma-v4-1104e-w1": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "gamma-v4-1104e-w1",
+    "spent_s": 91.38,
+    "t": 1793753223.2547622
+   }
+  ],
+  "total_s": 120.0
+ },
+ "gamma-v4-1104e-w16": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "gamma-v4-1104e-w16",
+    "spent_s": 113.72,
+    "t": 1793753315.1428332
+   }
+  ],
+  "total_s": 120.0
  }
 }
