@@ -7,7 +7,11 @@
 // products share one slot (plan/slot.hpp) and the account walks one path per block, as the engine's (bsplit.md 3.5).
 #include "series/harmonic.hpp"
 #include "common/machine.hpp"
+#include "core/bdiv.hpp"
+#include "plan/bdiv.hpp"
+#include "plan/fold.hpp"
 #include "plan/slot.hpp"
+#include "series/cancel/cancel.hpp"
 #include "series/facts.hpp"
 #include "team/exec.hpp"
 #include <algorithm>
@@ -31,21 +35,79 @@ double lgsum(uint64_t a, uint64_t b) noexcept {   // log2 prod_{j = a}^{b - 1} j
 double lgsum_lo(uint64_t a, uint64_t b) noexcept {
     return a >= b ? 0.0 : log2_linear_sum(1, 0, a, b).lo;
 }
-struct bits4 {
-    double d, t, c, e;
+// ---- the lcm of the harmonic numbers' denominators (gamma.md 2.4, 13.4 item 5) ----
+// With series_switches::harmonic_lcm = P0 the nodes keep M besides D: D with its odd primes up to P0 at their exponents
+// in lcm(a .. b - 1) (2's and the larger primes' as in D), and C = M H(a, b - 1), E = M D^2 sum_k tau_k H(a, k) (C, E
+// normalized by M instead of D). The odd primes below 2^16 (6541):
+constexpr unsigned odd_prime_count = 6541;
+struct odd_prime_table {
+    uint16_t p[odd_prime_count];
+};
+constexpr odd_prime_table make_odd_primes() noexcept {
+    odd_prime_table t{};
+    bool composite[1 << 16] = {};
+    unsigned n = 0;
+    for (uint32_t i = 3; i < (1u << 16); i += 2) {
+        if (composite[i]) continue;
+        t.p[n++] = uint16_t(i);
+        for (uint32_t j = i * i; j < (1u << 16); j += 2 * i) composite[j] = true;
+    }
+    return t;
+}
+constexpr odd_prime_table odd_primes = make_odd_primes();
+static_assert(odd_primes.p[0] == 3 && odd_primes.p[odd_prime_count - 1] == 65521);
+// the odd primes up to x (x < 2^16 or all)
+uint64_t odd_primes_upto(uint64_t x) noexcept {
+    unsigned lo = 0, hi = odd_prime_count;
+    while (lo < hi) {
+        const unsigned m = (lo + hi) / 2;
+        (odd_primes.p[m] <= x ? lo : hi) = m + (odd_primes.p[m] <= x ? 1 : 0);
+    }
+    return lo;
+}
+// log2 p from below: its bit length's and the chord of log2 on [1, 2] (log2 x >= x - 1 there; at most 0.09 low)
+double log2_lo(uint64_t p) noexcept {
+    const int k = 63 - __builtin_clzll(p);
+    return double(k) + (double(p) / double(uint64_t(1) << k) - 1);
+}
+// A lower bound of log2 (D / M) over the nodes of at least len terms below y: sum over the odd primes p <= min(P0, len / 2)
+// of (sum_j floor(len / p^j) - floor(log_p (y - 1))) log2 p (the first: the fewest multiples any len terms hold; the
+// second: the most any exponent in lcm(.. y - 1) can be)
+double excess_lo(uint64_t len, uint64_t y, uint64_t P0) noexcept {
+    double s = 0;
+    for (unsigned i = 0; i < odd_prime_count; ++i) {
+        const uint64_t p = odd_primes.p[i];
+        if (p > P0 || 2 * p > len) break;
+        uint64_t cnt = len / p, emax = 1;
+        for (uint64_t q = p * p; q <= len; q *= p) cnt += len / q;
+        for (uint64_t q = p * p; q <= y - 1; q *= p) ++emax;
+        if (cnt > emax) s += double(cnt - emax) * log2_lo(p);
+    }
+    return s;
+}
+// An upper bound of log2 g, g = prod over the odd primes p <= min(P0, len) of p^(an exponent in lcm(.. y - 1)): each
+// power at most y - 1
+double gbits_hi(uint64_t len, uint64_t y, uint64_t P0) noexcept {
+    return double(odd_primes_upto(std::min(P0, len))) * (std::log2(double(y)) + 1e-9) + 1;
+}
+
+struct bits5 {
+    double d, t, c, e, m;
 };
 // [a, b): D = prod j; T <= (b - a) max_k n^(2 (k - a + 1)) prod_{k+1}^{b-1} j^2 (concave in k: the top at k = n - 1
-// clamped); C = D H(a, b - 1) <= D (1 + ln(b / a)); E <= C T (H(a, k) <= H(a, b - 1))
-bits4 node_bits(uint64_t n, uint64_t a, uint64_t b) noexcept {
+// clamped); C = D H(a, b - 1) <= D (1 + ln(b / a)); E <= C T (H(a, k) <= H(a, b - 1)). With the lcm (P0 > 0): M <= D
+// over the excess's lower bound (nodes one term shorter too: a level's), and C, E by M in D's place.
+bits5 node_bits(uint64_t n, uint64_t a, uint64_t b, uint64_t P0 = 0) noexcept {
     const double ln = std::log2(double(n)) + 1e-12;
-    bits4 r;
+    bits5 r;
     r.d = lgsum(a, b) + 1;
     double g = 0;
     const uint64_t top = std::min<uint64_t>(std::max<uint64_t>(n > 0 ? n - 1 : 0, a), b - 1);
     for (uint64_t k : {top > a ? top - 1 : top, top, top + 1 < b ? top + 1 : top})
         g = std::max(g, 2 * ln * double(k - a + 1) + 2 * lgsum(k + 1, b));
     r.t = std::log2(double(b - a)) + g + 2;
-    r.c = r.d + std::log2(1 + std::log(double(b) / double(a)) * (1 + 1e-12)) + 2;
+    r.m = P0 ? std::max(1.0, r.d - excess_lo(b - a - 1, b, P0)) : 0;
+    r.c = (P0 ? r.m : r.d) + std::log2(1 + std::log(double(b) / double(a)) * (1 + 1e-12)) + 2;
     r.e = r.t + r.c + 1;
     return r;
 }
@@ -58,12 +120,13 @@ uint64_t grid_up(uint64_t x) noexcept {
     while (g < x) ++g;
     return g;
 }
-struct rooms4 {
-    uint64_t d, t, c, e;
+struct rooms5 {
+    uint64_t d, t, c, e, m;   // m 0 without the lcm
 };
-rooms4 rooms_of(uint64_t n, uint64_t a, uint64_t b) noexcept {
-    const bits4 x = node_bits(n, a, b);
-    return {grid_up(limbs_of(x.d)), grid_up(limbs_of(x.t)), grid_up(limbs_of(x.c)), grid_up(limbs_of(x.e))};
+rooms5 rooms_of(uint64_t n, uint64_t a, uint64_t b, uint64_t P0) noexcept {
+    const bits5 x = node_bits(n, a, b, P0);
+    return {grid_up(limbs_of(x.d)), grid_up(limbs_of(x.t)), grid_up(limbs_of(x.c)), grid_up(limbs_of(x.e)),
+            P0 ? grid_up(limbs_of(x.m)) : 0};
 }
 
 // log2 t_k = 2 k log2 n - 2 log2 k!: bounds
@@ -95,6 +158,7 @@ struct hctx {
     unsigned m;
     slot_cache *cache = nullptr;   // the account's
     const struct upow_table *up = nullptr;   // the block's odd powers (n's odd part above 1), read-only
+    uint64_t lcm = 0;                        // P0: C and E normalized by M (0: by D)
     uint64_t at = 0, peak = 0, stack = 0;
 
     limb *take(uint64_t limbs) noexcept {
@@ -148,10 +212,10 @@ struct hctx {
 };
 
 struct hval {
-    value v[4];   // D T C E
-    uint64_t room[4];
+    value v[5];   // D T C E M (M: with the lcm)
+    uint64_t room[5];
 };
-enum : unsigned { D = 0, T = 1, C = 2, E = 3 };
+enum : unsigned { D = 0, T = 1, C = 2, E = 3, M = 4 };
 
 void trim(value &v) noexcept {
     while (v.n && !v.p[v.n - 1]) --v.n;
@@ -161,10 +225,10 @@ value make(hctx &c, uint64_t room) noexcept {
     value v{c.take(room), 0, 0, 0, 0};
     return v;
 }
-hval make4(hctx &c, const rooms4 &r) noexcept {
-    hval h;
-    const uint64_t rr[4] = {r.d, r.t, r.c, r.e};
-    for (unsigned i = 0; i < 4; ++i) h.room[i] = rr[i], h.v[i] = make(c, rr[i]);
+hval make4(hctx &c, const rooms5 &r) noexcept {
+    hval h{};
+    const uint64_t rr[5] = {r.d, r.t, r.c, r.e, r.m};
+    for (unsigned i = 0; i < 5; ++i) h.room[i] = rr[i], h.v[i] = rr[i] ? make(c, rr[i]) : value{};
     return h;
 }
 
@@ -315,6 +379,176 @@ void keep_top(value &v, uint64_t w) noexcept {
     if (w && v.n > w) cut_below(v, v.e2 + int64_t(64 * (v.n - w)));
 }
 
+// ---- the lcm's exact divisions (gamma.md 13.4 item 5) ----
+
+// q = a / g exactly (g odd, gn limbs, dividing a): q's room qr >= a's limbs; a unchanged. Hensel from the bottom: g of at
+// most core::bdiv_u52_bn limbs by the u52 digit-serial kernel (linear in a), else by blocks of gn limbs, each the low
+// limbs times g^-1 mod B^gn (a short product) and the block's product with g taken off the rest (linear in a too, against
+// Newton's O(M(a)) of plan::bdiv_q whatever gn).
+void div_exact(hctx &c, value &q, uint64_t qr, const value &a, uint64_t ar, const limb *g, uint64_t gn) noexcept {
+    const auto k = c.save();
+    const bool small = gn <= core::bdiv_u52_bn;
+    limb *r = c.take(small ? 0 : ar);   // the running remainder (small: in q itself)
+    if (!c.e) {
+        if (!small) {
+            c.take(gn);   // g^-1 mod B^gn
+            const auto kb = c.save();
+            const plan::mul_need bi{plan::binvert_bytes(gn, gn, c.rule), 1, 0};
+            c.peak = std::max(c.peak, c.at + bi.frame);
+            limb *pr = c.take(2 * gn);   // a block's product
+            (void)pr;
+            const plan::mul_need lo = plan::mullo_need(gn, gn, gn, false, c.rule), mu = plan::mul_need_of(gn, gn, false, c.rule);
+            c.peak = std::max(c.peak, c.at + std::max(lo.frame, mu.frame));
+            c.stack = std::max({c.stack, lo.stack, mu.stack});
+            c.restore(kb);
+        }
+        c.restore(k);
+        return;
+    }
+    SBN4_INVARIANT(a.n <= ar && a.n <= qr && gn >= 1 && (g[0] & 1), "harmonic: an exact division within its rooms");
+    q.e2 = a.e2, q.neg = 0;
+    if (!a.n) {
+        q.n = 0, q.e2 = 0;
+        c.restore(k);
+        return;
+    }
+    const uint64_t an = a.n;
+    if (small) {
+        std::memcpy(q.p, a.p, an * 8);
+        core::bdiv_q_u52(q.p, an, g, gn);
+        q.n = an;
+        trim(q);
+        c.restore(k);
+        return;
+    }
+    SBN4_INVARIANT(an >= gn, "harmonic: a dividend at least its divisor");
+    const uint64_t qn = an - gn + 1;
+    std::memcpy(r, a.p, an * 8);
+    limb *ginv = c.take(gn);
+    plan::binvert(*c.e, ginv, g, gn, gn, c.rule);
+    limb *pr = c.take(2 * gn);
+    for (uint64_t i = 0; i < qn; i += gn) {
+        const uint64_t kk = std::min(gn, qn - i);
+        plan::mullo(*c.e, q.p + i, r + i, kk, ginv, kk, kk, false, c.rule);   // the block: r's low limbs g^-1
+        if (i + kk >= qn) break;
+        // r -= q_i g B^i: the limbs from i + kk below qn (the rest only checks: exact)
+        plan::mul_by_rule(*c.e, pr, g, gn, q.p + i, kk, false, c.rule);
+        const uint64_t top = std::min(qn, i + kk + gn), m = top - (i + kk);
+        const limb bw = core::sub_n(r + i + kk, r + i + kk, pr + kk, m);
+        if (bw && top < qn) core::sub_1(r + top, qn - top, bw);
+    }
+    q.n = qn;
+    trim(q);
+    c.restore(k);
+}
+
+// g = prod over the odd primes p <= min(P0, b - a) of p^min(e_L, e_R) for the halves' lcm exponents (M_L's and M_R's:
+// both exact) into gp (room gr limbs, a bound by gbits_hi); its limbs. First a pass over the primes counting each half's
+// multiples by floor(x / p) = floor(x (1 / p) + 2^-17) (x < 2^32, p < 2^16: the product's error below 2^-20, a quotient's
+// fraction 0 or at least 2^-16; no branches: vectorized), then the flagged ones' higher powers (an interval of q terms
+// holds a multiple of q: only powers above the shorter half's length are counted). The prime powers (each below 2^32)
+// packed into words, the words multiplied as a binary counter: the top two runs of one level merged, so the runs stay
+// a compact stack of O(log) entries whose limbs never exceed the words'.
+// g of a merge of at most 64 terms: the odd primes to 61, constant divisors (g below 2^81: at most the odd part of
+// lcm(1 .. 32), 4.6e12, times each prime of (32, 64) once, 2.4e11)
+template <uint64_t... P> u128 lcm_g_short(uint64_t lim, uint64_t a, uint64_t mid, uint64_t b) noexcept {
+    const uint64_t shorter = std::min(mid - a, b - mid);
+    u128 g = 1;
+    auto one = [&](auto pc) {
+        constexpr uint64_t p = decltype(pc)::value;
+        if (p > lim) return;
+        if (!((mid - 1) / p > (a - 1) / p && (b - 1) / p > (mid - 1) / p)) return;
+        uint64_t pm = p;
+        for (uint64_t q = p * p; q < b; q *= p) {
+            if (q > shorter && !((mid - 1) / q > (a - 1) / q && (b - 1) / q > (mid - 1) / q)) break;
+            pm = q;
+            if (q > (b - 1) / p) break;
+        }
+        g *= pm;
+    };
+    (one(std::integral_constant<uint64_t, P>{}), ...);
+    return g;
+}
+uint64_t lcm_g(hctx &c, limb *gp, uint64_t gr, uint64_t a, uint64_t mid, uint64_t b) noexcept {
+    const uint64_t lim = std::min<uint64_t>(c.lcm, b - a), np = odd_primes_upto(lim), wn = np + 2;
+    if (b - a <= 64 && gr >= 2) {
+        if (!c.e) return 0;
+        const u128 g = lcm_g_short<3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61>(lim, a, mid, b);
+        gp[0] = limb(g), gp[1] = limb(g >> 64);
+        return gp[1] ? 2 : 1;
+    }
+    const auto k = c.save();
+    limb *buf = c.take(wn), *tmp = c.take(wn);
+    uint8_t *flag = reinterpret_cast<uint8_t *>(c.take((np + 7) / 8 + 1));
+    if (!c.e) {   // the account: the runs, a product's frame at most
+        c.peak = std::max(c.peak, c.at + plan::mul_need_of(wn, wn, false, c.rule).frame);
+        c.restore(k);
+        return 0;
+    }
+    const double xa = double(a - 1), xm = double(mid - 1), xb = double(b - 1);
+    for (uint64_t i = 0; i < np; ++i) {
+        const double r = 1.0 / double(odd_primes.p[i]), d = 0x1p-17;
+        const double fa = std::floor(xa * r + d), fm = std::floor(xm * r + d), fb = std::floor(xb * r + d);
+        flag[i] = (fm > fa) & (fb > fm);
+    }
+    struct run_t {
+        uint64_t off, n;
+        unsigned level;
+    } st[64];
+    unsigned sp = 0;
+    uint64_t end = 0;
+    auto merge_top = [&] {
+        const run_t x = st[sp - 2], y = st[sp - 1];
+        const limb *xp = buf + x.off, *yp = buf + y.off;
+        if (x.n >= y.n) plan::mul_by_rule(*c.e, tmp, xp, x.n, yp, y.n, false, c.rule);
+        else plan::mul_by_rule(*c.e, tmp, yp, y.n, xp, x.n, false, c.rule);
+        uint64_t rn = x.n + y.n;
+        while (rn > 1 && !tmp[rn - 1]) --rn;
+        std::memcpy(buf + x.off, tmp, rn * 8);
+        st[sp - 2] = {x.off, rn, x.level + 1};
+        --sp;
+        end = x.off + rn;
+    };
+    auto push = [&](limb w) {
+        buf[end] = w;
+        st[sp++] = {end, 1, 0};
+        ++end;
+        while (sp >= 2 && st[sp - 1].level == st[sp - 2].level) merge_top();
+    };
+    const uint64_t shorter = std::min(mid - a, b - mid);
+    limb acc = 1;
+    for (uint64_t i = 0; i < np; ++i) {
+        if (!flag[i]) continue;
+        const uint64_t p = odd_primes.p[i];
+        uint64_t pm = p;   // p^m, m = min(e_L, e_R) >= 1
+        for (uint64_t q = p * p; q < b; q *= p) {
+            if (q > shorter) {   // counted: both halves need a multiple of q (q < 2^16: as the first pass)
+                bool l, r;
+                if (q < (1u << 16)) {
+                    const double rq = 1.0 / double(q), d = 0x1p-17;
+                    const double fa = std::floor(xa * rq + d), fm = std::floor(xm * rq + d), fb = std::floor(xb * rq + d);
+                    l = fm > fa, r = fb > fm;
+                } else {
+                    l = (mid - 1) / q > (a - 1) / q, r = (b - 1) / q > (mid - 1) / q;
+                }
+                if (!(l && r)) break;
+            }
+            pm = q;
+            if (q > (b - 1) / p) break;
+        }
+        const u128 x = u128(acc) * pm;
+        if (x >> 64) push(acc), acc = pm;
+        else acc = limb(x);
+    }
+    push(acc);
+    while (sp >= 2) merge_top();
+    const uint64_t gn = st[0].n;
+    SBN4_INVARIANT(gn <= gr && end <= wn, "harmonic: g within its room");
+    std::memcpy(gp, buf, gn * 8);
+    c.restore(k);
+    return gn;
+}
+
 // ---- U's odd parts (gamma.md 2.3): u(len) = odd^(2 len) for n = odd 2^m ----
 
 // the room of u(len): its bits rounded up
@@ -412,6 +646,31 @@ void addshift_into(value &r, const limb *y, uint64_t yn, uint64_t s) noexcept { 
     if ((c1 | c2) && core::add_1(r.p + top, r.n - top, 1)) r.p[r.n++] = 1;
     trim(r);
 }
+// K *= p^(sum - max) of v_p over [a, b) (the batch's multiples of p only): constant divisors (multiplications) for the
+// primes a 16-term batch repeats, a generic one past them
+inline void leaf_excess_p(uint64_t p, uint64_t a, uint64_t b, u128 &K) noexcept {
+    uint64_t sum = 0, mx = 0;
+    for (uint64_t k = a + (p - a % p) % p; k < b; k += p) {
+        uint64_t v = 1, x = k / p;
+        while (x % p == 0) x /= p, ++v;
+        sum += v, mx = std::max(mx, v);
+    }
+    for (uint64_t j = mx; j < sum; ++j) K *= p;
+}
+template <uint64_t... P> inline void leaf_excess(uint64_t a, uint64_t b, u128 &K) noexcept {
+    auto one = [&](auto pc) {
+        constexpr uint64_t p = decltype(pc)::value;
+        if (p >= b - a) return;
+        uint64_t sum = 0, mx = 0;
+        for (uint64_t k = a + (p - a % p) % p; k < b; k += p) {
+            uint64_t v = 1, x = k / p;
+            while (x % p == 0) x /= p, ++v;
+            sum += v, mx = std::max(mx, v);
+        }
+        for (uint64_t j = mx; j < sum; ++j) K *= p;
+    };
+    (one(std::integral_constant<uint64_t, P>{}), ...);
+}
 void leaf_batch(hctx &c, uint64_t a, uint64_t b, hval &out) noexcept {
     if (!c.e) {   // the account: the odd power's word and nothing else (the outputs are the caller's)
         return;
@@ -493,6 +752,26 @@ void leaf_batch(hctx &c, uint64_t a, uint64_t b, hval &out) noexcept {
             trim(*v);
         }
     }
+    if (!c.lcm) return;
+    // the lcm's form (gamma.md 13.4 item 5): M = D / K, C / K, E / K for K the odd primes' excess over the batch's lcm
+    // (only primes below its length repeat: 3 .. 13 for 16 terms, K below 2^42 there)
+    u128 K = 1;
+    if (c.lcm >= 13) leaf_excess<3, 5, 7, 11, 13>(a, b, K);
+    for (unsigned i = 5; i < odd_prime_count && odd_primes.p[i] < b - a && odd_primes.p[i] <= c.lcm; ++i)
+        leaf_excess_p(odd_primes.p[i], a, b, K);   // (longer batches: a generic divisor)
+    if (c.lcm < 13)
+        for (unsigned i = 0; i < 5 && odd_primes.p[i] < b - a && odd_primes.p[i] <= c.lcm; ++i)
+            leaf_excess_p(odd_primes.p[i], a, b, K);
+    SBN4_INVARIANT(!(K >> 64), "harmonic: a leaf batch's excess a word");
+    value &mm = out.v[M];
+    std::memcpy(mm.p, d.p, d.n * 8), mm.n = d.n, mm.e2 = d.e2, mm.neg = 0;
+    if (K == 1) return;
+    const limb k1 = limb(K);
+    limb *vs[3] = {mm.p, cc.p, e.p};
+    uint64_t vn[3] = {mm.n, cc.n, e.n};
+    cancel_div_many(vs, vn, 3, &k1, 1);
+    mm.n = vn[0], cc.n = vn[1], e.n = vn[2];
+    trim(mm), trim(cc), trim(e);
 }
 
 // ---- merges ----
@@ -573,10 +852,130 @@ void merge_exact(hctx &c, uint64_t a, uint64_t mid, hval &L, hval &R, hval &out,
     c.restore(k);
 }
 
+// v /= g in place (room vr; v dead as itself after: a child's M): nothing where g = 1; to 32 limbs the cancellation's
+// kernels (series/cancel.hpp: a 64-bit schoolbook in registers to 8 limbs, IFMA's to 32); longer g by blocks into a
+// copy (div_exact). gr: g's room (the account's length).
+void div_in_place(hctx &c, value &v, uint64_t vr, const limb *g, uint64_t gn, uint64_t gr) noexcept {
+    if (!c.e) {   // the account: the block path's frame at g's room (the run's g at most that)
+        if (gr > core::bdiv_u52_bn) {
+            const auto k = c.save();
+            value q = make(c, vr);
+            div_exact(c, q, vr, v, vr, g, gr);
+            c.restore(k);
+        }
+        return;
+    }
+    if ((gn == 1 && g[0] == 1) || !v.n) return;
+    if (gn <= core::bdiv_u52_bn) {
+        v.n = cancel_div(v.p, v.n, g, gn);
+        trim(v);
+        return;
+    }
+    const auto k = c.save();
+    value q = make(c, vr);
+    div_exact(c, q, vr, v, vr, g, gn);
+    std::memcpy(v.p, q.p, q.n * 8), v.n = q.n;
+    c.restore(k);
+}
+
+// out = L o R exact with the lcm (gamma.md 13.4 item 5): g from the halves' lcm exponents, A_R = M_R / g, A_L = M_L / g,
+//   D = D_L D_R   T = T_L D_R^2 + U_L T_R   M = M_L A_R   C = C_L A_R + C_R A_L
+//   E = E_L D_R^2 A_R + U_L (C_L A_R T_R + A_L E_R)
+// (M = M_L M_R / g, and M / M_L = A_R, M / M_R = A_L carry each half's normalization over); the temporaries released after
+// their last use as merge_exact's
+void merge_lcm(hctx &c, uint64_t a, uint64_t mid, uint64_t b, hval &L, hval &R, hval &out, value &u, uint64_t ur) noexcept {
+    const auto k = c.save();
+    const uint64_t lenL = mid - a;
+    const uint64_t ush = 2 * uint64_t(c.m) * lenL;   // U_L's power of two
+    const uint64_t rd = R.room[D], ld = L.room[D], rm = R.room[M], lm = L.room[M];
+    // g, then A_R = M_R / g in M_R's room (M_R's last use); A_L = M_L / g in M_L's after M = M_L A_R
+    const uint64_t gr = limbs_of(gbits_hi(b - a, b, c.lcm));
+    limb *gp = c.take(gr);
+    const uint64_t gn = lcm_g(c, gp, gr, a, mid, b);
+    value &AR = R.v[M], &AL = L.v[M];
+    div_in_place(c, AR, rm, gp, gn, gr);
+    const auto ka = c.save();
+    // D = D_L D_R
+    product(c, out.v[D], out.room[D], L.v[D], ld, R.v[D], rd);
+    // X = D_R^2 A_R and S = D_R^2 (S taken last: released after T)
+    const uint64_t xr = 2 * rd + rm;
+    value X = make(c, xr);
+    const auto ks = c.save();
+    value S = make(c, 2 * rd);
+    product(c, S, 2 * rd, R.v[D], rd, R.v[D], rd);
+    product(c, X, xr, S, 2 * rd, AR, rm);
+    // T = T_L S + U_L T_R
+    product(c, out.v[T], out.room[T], L.v[T], L.room[T], S, 2 * rd);
+    if (c.odd > 1) {
+        const uint64_t yr = R.room[T] + ur;
+        value y = make(c, yr);
+        product(c, y, yr, R.v[T], R.room[T], u, ur);
+        y.e2 += int64_t(ush);
+        add_at(c, out.v[T], y);
+    } else {
+        value y = R.v[T];
+        y.e2 += int64_t(ush);
+        add_at(c, out.v[T], y);
+    }
+    c.restore(ks);
+    // E = E_L X + ...
+    product(c, out.v[E], out.room[E], L.v[E], L.room[E], X, xr);
+    c.restore(ka);
+    // M = M_L A_R, then A_L
+    product(c, out.v[M], out.room[M], L.v[M], lm, AR, rm);
+    div_in_place(c, AL, lm, gp, gn, gr);
+    // CA = C_L A_R; C = CA + C_R A_L
+    const uint64_t car = L.room[C] + rm;
+    value CA = make(c, car);
+    product(c, CA, car, L.v[C], L.room[C], AR, rm);
+    if (c.e) std::memcpy(out.v[C].p, CA.p, CA.n * 8), out.v[C].n = CA.n, out.v[C].e2 = CA.e2;
+    {
+        const auto ky = c.save();
+        const uint64_t yr = lm + R.room[C];
+        value y = make(c, yr);
+        product(c, y, yr, AL, lm, R.v[C], R.room[C]);
+        add_at(c, out.v[C], y);
+        c.restore(ky);
+    }
+    // E += U_L (CA T_R + A_L E_R): with U_L's odd part their sum times u, else each at U_L's exponent
+    if (c.odd > 1) {
+        const uint64_t yr = std::max(car + R.room[T], lm + R.room[E]) + 1;
+        value y = make(c, yr), z = make(c, lm + R.room[E]);
+        product(c, y, yr, CA, car, R.v[T], R.room[T]);
+        product(c, z, lm + R.room[E], AL, lm, R.v[E], R.room[E]);
+        add_at(c, y, z);
+        value w = make(c, yr + ur);
+        product(c, w, yr + ur, y, yr, u, ur);
+        w.e2 += int64_t(ush);
+        add_at(c, out.v[E], w);
+    } else {
+        {
+            const auto ky = c.save();
+            const uint64_t yr = car + R.room[T];
+            value y = make(c, yr);
+            product(c, y, yr, CA, car, R.v[T], R.room[T]);
+            y.e2 += int64_t(ush);
+            add_at(c, out.v[E], y);
+            c.restore(ky);
+        }
+        const uint64_t zr = lm + R.room[E];
+        value z = make(c, zr);
+        product(c, z, zr, AL, lm, R.v[E], R.room[E]);
+        z.e2 += int64_t(ush);
+        add_at(c, out.v[E], z);
+    }
+    c.restore(k);
+}
+// the merge of the context's normalization
+void merge_node(hctx &c, uint64_t a, uint64_t mid, uint64_t b, hval &L, hval &R, hval &out, value &u, uint64_t ur) noexcept {
+    if (c.lcm) merge_lcm(c, a, mid, b, L, R, out, u, ur);
+    else merge_exact(c, a, mid, L, R, out, u, ur);
+}
+
 // ---- the exact tree of a block ----
 
 struct level_rooms {
-    rooms4 r[max_depth];
+    rooms5 r[max_depth];
     unsigned depth;   // levels below the root to the leaf batches
 };
 // the rooms per level of [a, b)'s tree (midpoint cuts): the rightmost node of each level (the largest)
@@ -585,7 +984,7 @@ level_rooms block_levels(const hctx &c, uint64_t a, uint64_t b, unsigned leaf) n
     uint64_t x = a, y = b;
     unsigned d = 0;
     for (;;) {
-        L.r[d] = rooms_of(c.n, x, y);
+        L.r[d] = rooms_of(c.n, x, y, c.lcm);
         if (y - x <= leaf || d + 1 == max_depth) break;
         x = (x + y) / 2, ++d;
     }
@@ -606,7 +1005,7 @@ void tree(hctx &c, uint64_t a, uint64_t b, unsigned leaf, const level_rooms &lv,
     value none{};
     uint64_t ur = 0;
     value &u = c.odd > 1 ? upow_of(c, d, mid - a, ur) : none;
-    merge_exact(c, a, mid, L, R, out, u, ur);
+    merge_node(c, a, mid, b, L, R, out, u, ur);
     c.restore(k);
 }
 
@@ -629,7 +1028,7 @@ struct fork_node {
     uint64_t x, y, mid;
     unsigned base, width, depth;
     int child[2];             // -1: a part
-    rooms4 rooms;             // its output's
+    rooms5 rooms;             // its output's
     uint64_t out_off;         // its output in its parity's region (limbs)
     uint64_t col[2];          // a part: its columns' limbs in the two regions
     uint64_t own;             // a part: its tree's frame; a fork: its merge's (bytes)
@@ -643,15 +1042,17 @@ struct fork_plan {
     uint64_t stack;           // a worker's stack need
 };
 uint64_t round8(uint64_t x) noexcept { return (x + 7) & ~uint64_t(7); }
-uint64_t out_limbs(const rooms4 &r) noexcept { return round8(r.d) + round8(r.t) + round8(r.c) + round8(r.e); }
-hval out_at(limb *p, const rooms4 &r) noexcept {
-    hval h;
-    const uint64_t rr[4] = {r.d, r.t, r.c, r.e};
-    for (unsigned i = 0; i < 4; ++i) h.room[i] = rr[i], h.v[i] = value{p, 0, 0, 0, 0}, p += round8(rr[i]);
+uint64_t out_limbs(const rooms5 &r) noexcept {
+    return round8(r.d) + round8(r.t) + round8(r.c) + round8(r.e) + round8(r.m);
+}
+hval out_at(limb *p, const rooms5 &r) noexcept {
+    hval h{};
+    const uint64_t rr[5] = {r.d, r.t, r.c, r.e, r.m};
+    for (unsigned i = 0; i < 5; ++i) h.room[i] = rr[i], h.v[i] = value{rr[i] ? p : nullptr, 0, 0, 0, 0}, p += round8(rr[i]);
     return h;
 }
 double fork_cost(uint64_t n, uint64_t x, uint64_t y) noexcept {
-    const bits4 b = node_bits(n, x, y);
+    const bits5 b = node_bits(n, x, y);
     return (b.t + b.e) * std::log2(double(y - x) + 1);
 }
 // the cut of [x, y) between halves of speeds s0 and s1: the least m in the clamp with cost(x, m) s1 >= cost(m, y) s0
@@ -667,20 +1068,20 @@ uint64_t fork_cut(uint64_t n, uint64_t x, uint64_t y, double s0, double s1) noex
     }
     return hi;
 }
-int fork_build(fork_plan &P, uint64_t n, const double *speed, uint64_t x, uint64_t y, unsigned base, unsigned width,
-               unsigned depth) noexcept {
+int fork_build(fork_plan &P, uint64_t n, uint64_t lcm, const double *speed, uint64_t x, uint64_t y, unsigned base,
+               unsigned width, unsigned depth) noexcept {
     const unsigned i = P.count++;
     fork_node &N = P.node[i];
     N = fork_node{};
     N.x = x, N.y = y, N.base = base, N.width = width, N.depth = depth, N.child[0] = N.child[1] = -1;
-    N.rooms = rooms_of(n, x, y);
+    N.rooms = rooms_of(n, x, y, lcm);
     if (width >= 2 && y - x >= fork_min_terms && depth + 1 < fork_depths && P.count + 2 <= fork_max_nodes) {
         const unsigned w0 = width / 2;
         double s0 = 0, s1 = 0;
         for (unsigned r = 0; r < width; ++r) (r < w0 ? s0 : s1) += speed[base + r];
         const uint64_t mid = fork_cut(n, x, y, s0, s1);
-        const int c0 = fork_build(P, n, speed, x, mid, base, w0, depth + 1);
-        const int c1 = fork_build(P, n, speed, mid, y, base + w0, width - w0, depth + 1);
+        const int c0 = fork_build(P, n, lcm, speed, x, mid, base, w0, depth + 1);
+        const int c1 = fork_build(P, n, lcm, speed, mid, y, base + w0, width - w0, depth + 1);
         P.node[i].mid = mid, P.node[i].child[0] = c0, P.node[i].child[1] = c1;
     }
     return int(i);
@@ -707,7 +1108,7 @@ uint64_t round64(uint64_t x) noexcept { return (x + 63) & ~uint64_t(63); }
 void fork_accounts(fork_plan &P, const hctx &c, unsigned leaf, unsigned i) noexcept {
     fork_node &N = P.node[i];
     hctx ac{nullptr, plan::mul_rule{c.rule.tu, N.width, false, N.depth > 0}, c.n, c.odd, c.m};
-    ac.cache = c.cache;
+    ac.cache = c.cache, ac.lcm = c.lcm;
     if (N.child[0] < 0) {
         const level_rooms lv = block_levels(ac, N.x, N.y, leaf);
         upow_table ut;
@@ -729,7 +1130,7 @@ void fork_accounts(fork_plan &P, const hctx &c, unsigned leaf, unsigned i) noexc
         ur = u_room(c.odd, N.mid - N.x), u = make(ac, ur);
         odd_power(ac, u, ur, c.odd, N.mid - N.x);
     }
-    merge_exact(ac, N.x, N.mid, L, R, out, u, ur);
+    merge_node(ac, N.x, N.mid, N.y, L, R, out, u, ur);
     N.own = ac.peak + 64;
     N.work = std::max(C0.work + C1.work, round64(N.own));
     P.stack = std::max(P.stack, ac.stack);
@@ -743,7 +1144,7 @@ void fork_offsets(fork_plan &P, unsigned i, uint64_t off) noexcept {
 }
 void fork_plan_of(fork_plan &P, const hctx &c, uint64_t a, uint64_t b, unsigned leaf, const double *speed) noexcept {
     P.count = 0, P.region[0] = P.region[1] = 0, P.stack = 0;
-    fork_build(P, c.n, speed, a, b, 0, c.rule.threads, 0);
+    fork_build(P, c.n, c.lcm, speed, a, b, 0, c.rule.threads, 0);
     fork_columns(P, 0, 0, 0);
     fork_accounts(P, c, leaf, 0);
     fork_offsets(P, 0, 0);
@@ -778,6 +1179,7 @@ void fork_node_run(const fork_exec &X, unsigned i, team_view tv) noexcept {
     const exec e{f, tv};
     const hctx &P = *X.root;
     hctx c{&e, plan::mul_rule{P.rule.tu, tv.t ? tv.width : 1, false, N.depth > 0}, P.n, P.odd, P.m};
+    c.lcm = P.lcm;
     hval &out = X.outs[i];
     out = out_at(X.region[N.depth % 2] + N.out_off, N.rooms);
     if (N.child[0] < 0) {
@@ -798,7 +1200,7 @@ void fork_node_run(const fork_exec &X, unsigned i, team_view tv) noexcept {
         ur = u_room(c.odd, N.mid - N.x), u = make(c, ur);
         odd_power(c, u, ur, c.odd, N.mid - N.x);
     }
-    merge_exact(c, N.x, N.mid, L, R, out, u, ur);
+    merge_node(c, N.x, N.mid, N.y, L, R, out, u, ur);
 }
 
 // ---- the chain: blocks from the tail, the tail (D, T, E) truncated (gamma.md 3.3) ----
@@ -903,6 +1305,98 @@ void merge_chain(hctx &c, uint64_t a, uint64_t mid, hval &B, value *tl, uint64_t
     c.restore(k);
 }
 
+// The same with the lcm (gamma.md 13.4 item 5): the tail (D, T, E, M) with E normalized by M; across the chain no common
+// factor taken out (M = M_b M_t, so M / M_b = M_t and M / M_t = M_b):
+//   D = D_b D_t   T = T_b D_t^2 + U_b T_t   M = M_b M_t   E = E_b D_t^2 M_t + U_b (C_b M_t T_t + M_b E_t)
+// each tail value overwritten after its last use (E_t, then M_t, D_t, T_t)
+void merge_chain_lcm(hctx &c, uint64_t a, uint64_t mid, hval &B, value *tl, uint64_t tr, uint64_t w, value &u,
+                     uint64_t ur) noexcept {
+    const auto k = c.save();
+    const uint64_t lenL = mid - a, ush = 2 * uint64_t(c.m) * lenL, wk = w + 2, wr = w + 5;
+    if (c.odd > 1 && ur > wk) keep_top(u, wk), ur = wk;
+    value &Dt = tl[0], &Tt = tl[1], &Et = tl[2], &Mt = tl[3];
+    const uint64_t bd = std::min(B.room[D], wk), bt = std::min(B.room[T], wk), bc = std::min(B.room[C], wk),
+                   be = std::min(B.room[E], wk), bm = std::min(B.room[M], wk);
+    for (unsigned x : {D, T, C, E, M}) keep_top(B.v[x], wk);
+    const uint64_t dt = std::min(tr, wk);
+    keep_top(Dt, wk), keep_top(Tt, wk), keep_top(Et, wk), keep_top(Mt, wk);
+    auto kept = [&](value &dst, value &x, uint64_t xr, value &y, uint64_t yr, uint64_t keep) {
+        const auto kt = c.save();
+        value t = make(c, xr + yr);
+        product(c, t, xr + yr, x, xr, y, yr);
+        if (c.e) {
+            const uint64_t drop = t.n > keep ? t.n - keep : 0;
+            std::memcpy(dst.p, t.p + drop, (t.n - drop) * 8);
+            dst.n = t.n - drop, dst.e2 = t.e2 + int64_t(64 * drop), dst.neg = 0;
+            trim(dst);
+        }
+        c.restore(kt);
+    };
+    auto window = [&](value &x, value &y) {
+        if (!c.e) return;
+        const int64_t top = std::max(top_of(x), top_of(y)), floor = top - int64_t(64 * (w + 2));
+        cut_below(x, floor), cut_below(y, floor);
+    };
+    auto windowed = [&](value &x, value &y, value &dst) {
+        window(x, y);
+        add_into(c, x, y);
+        keep_top(x, w);
+        if (c.e) std::memcpy(dst.p, x.p, x.n * 8), dst.n = x.n, dst.e2 = x.e2;
+    };
+    value S = make(c, wr);
+    kept(S, Dt, dt, Dt, dt, wk);
+    const auto ks = c.save();
+    // E: E_t's last use
+    {
+        value Y = make(c, wr);
+        {
+            const auto kc = c.save();
+            value CA = make(c, wr), Z = make(c, wr);
+            kept(CA, B.v[C], bc, Mt, dt, wk);
+            kept(Y, CA, wk, Tt, dt, w + 3);
+            kept(Z, B.v[M], bm, Et, dt, w + 3);
+            window(Y, Z);
+            add_into(c, Y, Z);
+            c.restore(kc);
+        }
+        value *y = &Y, Yu{};
+        if (c.odd > 1) {
+            Yu = make(c, wr + ur);
+            product(c, Yu, wr + ur, Y, wr, u, ur);
+            y = &Yu;
+        }
+        y->e2 += int64_t(ush);
+        value x = make(c, wr);
+        {
+            const auto kx = c.save();
+            value X = make(c, wr);
+            kept(X, S, wk, Mt, dt, wk);
+            kept(x, B.v[E], be, X, wk, w + 3);
+            c.restore(kx);
+        }
+        windowed(x, *y, Et);
+    }
+    c.restore(ks);
+    kept(Mt, B.v[M], bm, Mt, dt, w);   // M_t's last use
+    kept(Dt, B.v[D], bd, Dt, dt, w);   // D_t's
+    {
+        value x = make(c, wr);
+        kept(x, B.v[T], bt, S, wk, w + 3);
+        if (c.odd > 1) {
+            const uint64_t yr = dt + ur + 4;
+            value y = make(c, yr);
+            product(c, y, yr, Tt, dt, u, ur);
+            y.e2 += int64_t(ush);
+            windowed(x, y, Tt);
+        } else {
+            value y = Tt;
+            y.e2 += int64_t(ush);
+            windowed(x, y, Tt);
+        }
+    }
+    c.restore(k);
+}
+
 // the frame a forked block takes: the regions and the work area, then (after the work area and the second region are
 // released) the chain merge's
 uint64_t fork_block_bytes(const fork_plan &P, uint64_t chain) noexcept {
@@ -914,9 +1408,10 @@ void run(hctx &c, const harmonic_plan &p, harmonic_value *res) noexcept {
     uint64_t wmax = 0;
     for (unsigned i = 0; i < p.blocks; ++i) wmax = std::max(wmax, p.keep[i]);
     const uint64_t tr = wmax + 4;
-    // the tail (D, T, E): each chain merge overwrites it in place
-    value tails[3];
-    for (value &v : tails) v = make(c, tr);
+    // the tail (D, T, E and with the lcm M): each chain merge overwrites it in place
+    const unsigned nt = c.lcm ? 4 : 3;
+    value tails[4] = {};
+    for (unsigned x = 0; x < nt; ++x) tails[x] = make(c, tr);
     // a run on a team: the cache of its blocks' accounts (in the frame), the ranks' measured speeds
     const bool forked = c.rule.threads >= 2;
     slot_cache *cache = c.cache;
@@ -952,16 +1447,16 @@ void run(hctx &c, const harmonic_plan &p, harmonic_value *res) noexcept {
         } else {
             // the plan at the measured speeds where its frame fits, else at equal ones (the query's: it fits)
             hctx ac{nullptr, c.rule, c.n, c.odd, c.m};
-            ac.cache = cache;
+            ac.cache = cache, ac.lcm = c.lcm;
             uint64_t chain = 0;
             if (c.e && i + 1 < p.blocks) {   // the chain merge's frame (after the regions' work)
                 hctx cc{nullptr, c.rule, c.n, c.odd, c.m};
-                cc.cache = cache;
+                cc.cache = cache, cc.lcm = c.lcm;
                 hval Bx = out_at(nullptr, lv.r[0]);
-                value tx[3];
-                for (value &v : tx) v = value{nullptr, 0, 0, 0, 0};
+                value tx[4] = {};
                 value ux{};
-                merge_chain(cc, a, b, Bx, tx, tr, p.keep[i], ux, ubr);
+                if (c.lcm) merge_chain_lcm(cc, a, b, Bx, tx, tr, p.keep[i], ux, ubr);
+                else merge_chain(cc, a, b, Bx, tx, tr, p.keep[i], ux, ubr);
                 chain = cc.peak;
                 c.stack = std::max(c.stack, cc.stack);
             }
@@ -990,11 +1485,13 @@ void run(hctx &c, const harmonic_plan &p, harmonic_value *res) noexcept {
             B = c.e ? outs[0] : out_at(r0, lv.r[0]);   // the root's output: the block's values, at region 0's start
         }
         if (i + 1 == p.blocks) {   // the last block: its values, truncated
-            for (unsigned x = 0; x < 3; ++x) {
-                value &src = B.v[x == 0 ? D : x == 1 ? T : E];
+            for (unsigned x = 0; x < nt; ++x) {
+                value &src = B.v[x == 0 ? D : x == 1 ? T : x == 2 ? E : M];
                 keep_top(src, p.keep[i]);
                 if (c.e) std::memcpy(tails[x].p, src.p, src.n * 8), tails[x].n = src.n, tails[x].e2 = src.e2;
             }
+        } else if (c.lcm) {
+            merge_chain_lcm(c, a, b, B, tails, tr, p.keep[i], ub, ubr);
         } else {
             merge_chain(c, a, b, B, tails, tr, p.keep[i], ub, ubr);
         }
@@ -1002,8 +1499,8 @@ void run(hctx &c, const harmonic_plan &p, harmonic_value *res) noexcept {
         c.restore(k);
     }
     if (res && c.e) {
-        value *outs[3] = {&res->d, &res->t, &res->e};
-        for (unsigned x = 0; x < 3; ++x) {
+        value *outs[4] = {&res->d, &res->t, &res->e, &res->m};
+        for (unsigned x = 0; x < nt; ++x) {
             const value &v = tails[x];
             SBN4_INVARIANT(v.n <= p.room[x], "harmonic: the root within its rooms");
             std::memcpy(outs[x]->p, v.p, v.n * 8);
@@ -1062,6 +1559,7 @@ status harmonic_query(uint64_t n, uint64_t terms, double bits, const series_limi
     if (p.odd >= (uint64_t(1) << 16) || terms >= (uint64_t(1) << 32)) return unsupported();
     p.threads = std::max(lim.threads, 1u);
     p.balance = sw.harmonic_balance ? 1 : 0;
+    p.lcm = std::min<uint64_t>(sw.harmonic_lcm, 65535);   // the prime table's
     p.leaf = 16;
     // the blocks from the tail: each the longest whose exact T stays within the limbs kept at its start, and at least
     // the switches' floor per rank (gamma.md 4.3)
@@ -1102,11 +1600,12 @@ status harmonic_query(uint64_t n, uint64_t terms, double bits, const series_limi
     for (unsigned i = 0; i < nb; ++i) p.cut[i + 1] = cuts[nb - 1 - i];
     for (unsigned i = 0; i < nb; ++i) p.keep[i] = keep_at(p.cut[i]);
     for (unsigned x = 0; x < 3; ++x) p.room[x] = p.keep[0] + 4;
+    p.room[3] = p.lcm ? p.keep[0] + 4 : 0;
     // the account
     static_assert(sizeof(slot_cache) < 65536, "the account's cache on the stack");
     slot_cache cache;
     hctx c{nullptr, plan::mul_rule{&plan::default_tuning(), p.threads, false}, n, p.odd, p.m};
-    c.cache = &cache;
+    c.cache = &cache, c.lcm = p.lcm;
     run(c, p, nullptr);
     p.frame_bytes = c.peak + 4096;
     p.worker_stack_bytes = c.stack;
@@ -1121,6 +1620,7 @@ status harmonic_query(uint64_t n, uint64_t terms, double bits, const series_limi
 void harmonic_execute(const harmonic_plan &p, const exec &e, harmonic_value &out) noexcept {
     frame_scope scope(e.stack);
     hctx c{&e, plan::mul_rule{&plan::default_tuning(), p.threads, false}, p.n, p.odd, p.m};
+    c.lcm = p.lcm;
     run(c, p, &out);
 }
 

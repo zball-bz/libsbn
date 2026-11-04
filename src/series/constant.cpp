@@ -203,10 +203,10 @@ status gamma_query(int64_t leps, const series_limits &lim, const series_switches
     }
     const uint64_t kept = 2 * take_bytes(p.room[3]) + take_bytes(kc);
     const uint64_t roots = take_bytes(int64_t(p.h.room[0]) + 1) + take_bytes(int64_t(p.h.room[1]) + 1) +
-                           take_bytes(int64_t(p.h.room[2]) + 1);
-    // dx tx ex d2 y zz q ib x cb s1
-    const uint64_t temps = 3 * take_bytes(kx) + 2 * take_bytes(mul_room(kx)) + take_bytes(kx + 1) + take_bytes(kq) +
-                           take_bytes(kc) + 2 * take_bytes(mul_room(kc)) + take_bytes(kq + 1);
+                           take_bytes(int64_t(p.h.room[2]) + 1) + (p.h.lcm ? take_bytes(int64_t(p.h.room[3]) + 1) : 0);
+    // dx tx ex (mx) d2 y zz q ib x cb s1
+    const uint64_t temps = (p.h.lcm ? 4 : 3) * take_bytes(kx) + 2 * take_bytes(mul_room(kx)) + take_bytes(kx + 1) +
+                           take_bytes(kq) + take_bytes(kc) + 2 * take_bytes(mul_room(kc)) + take_bytes(kq + 1);
     const uint64_t ops = std::max({mul_frame_k(kx, p.threads), mul_frame_k(kc, p.threads),
                                    div_frame(kq, kx, p.threads), div_frame(kq, kx - 1, p.threads),
                                    div_frame(kc, kx, p.threads), div_frame(kc, kx + 1, p.threads)});
@@ -268,22 +268,24 @@ fxr gamma_execute(const constant_plan &p, const exec &e, limb *z) noexcept {
         }
         e.stack.rewind(mk);
     }
-    // A and B: the root's D, T, E
+    // A and B: the root's D, T, E (and M with the lcm: A = E / (M D^2))
     value hd{take(int64_t(p.h.room[0]) + 1), 0, 0, 0, 0}, ht{take(int64_t(p.h.room[1]) + 1), 0, 0, 0, 0},
-        he{take(int64_t(p.h.room[2]) + 1), 0, 0, 0, 0};
-    harmonic_value hv{hd, ht, he};
+        he{take(int64_t(p.h.room[2]) + 1), 0, 0, 0, 0}, hm{};
+    if (p.h.lcm) hm = value{take(int64_t(p.h.room[3]) + 1), 0, 0, 0, 0};
+    harmonic_value hv{hd, ht, he, hm};
     harmonic_execute(p.h, e, hv);
     const fx D = exactly(take(kx), as_fx(hv.d), kx), T = exactly(take(kx), as_fx(hv.t), kx),
              E = exactly(take(kx), as_fx(hv.e), kx);
+    const fx Mn = p.h.lcm ? exactly(take(kx), as_fx(hv.m), kx) : D;   // A's normalization
     limb *d2 = take(mul_room(kx)), *y = take(kx + 1), *zz = take(mul_room(kx)), *q = take(kq), *ib = take(kc),
          *x = take(mul_room(kc)), *cb = take(mul_room(kc)), *s1 = take(kq + 1);
-    // D2 = D^2, Y = D2 + T, Z = D Y: q = E / Z = A / B; 1 / B = D2 / Y; C / B^2 = (C / B) / B
+    // D2 = D^2, Y = D2 + T, Z = Mn Y: q = E / Z = A / B; 1 / B = D2 / Y; C / B^2 = (C / B) / B
     fxr r{};
     SBN4_INVARIANT(fp::mul(e, r, d2, D, D, mul_grid(D, D, kx)).ok(), "gamma: D^2");
     const fx D2{d2, r.e, r.ns};
     r = core::fp::add(y, D2, T, add_grid(D2, T, kx));
     const fx Y{y, r.e, r.ns};
-    SBN4_INVARIANT(fp::mul(e, r, zz, D, Y, mul_grid(D, Y, kx)).ok(), "gamma: D Y");
+    SBN4_INVARIANT(fp::mul(e, r, zz, Mn, Y, mul_grid(Mn, Y, kx)).ok(), "gamma: D Y");
     const fx Z{zz, r.e, r.ns};
     SBN4_INVARIANT(fp::div_need(E, Z, leps - 6) <= kq && fp::div(e, r, q, E, Z, leps - 6).ok(), "gamma: A / B");
     const fx Q{q, r.e, r.ns};

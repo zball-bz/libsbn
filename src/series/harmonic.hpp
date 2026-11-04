@@ -22,15 +22,16 @@ struct harmonic_plan {
     uint64_t terms;                // N: the terms [0, N) (Brent-Johansson's condition)
     double bits;                   // the root's relative precision
     uint32_t blocks, leaf;         // the chain's blocks, a leaf batch's terms
-    uint32_t balance, reserved;    // series_switches::harmonic_balance: forks cut by the ranks' measured speeds
+    uint32_t balance, lcm;         // series_switches::harmonic_balance: forks cut by the ranks' measured speeds;
+                                   // harmonic_lcm: P0 (0: C, E normalized by D)
     uint64_t cut[harmonic_max_blocks + 1];   // 1 = cut[0] < ... < cut[blocks] = N
     uint64_t keep[harmonic_max_blocks];      // limbs each of D, T, E of the suffix [cut[i], N) keeps
-    uint64_t room[3];                        // the root's D, T, E (limbs)
+    uint64_t room[4];                        // the root's D, T, E, M (limbs; M with the lcm)
     uint64_t frame_bytes, worker_stack_bytes;
 };
-// the root's values: B = 1 + T / D^2, A = E / D^3, each within a relative 2^-bits
+// the root's values: B = 1 + T / D^2, A = E / D^3 (with the lcm A = E / (M D^2)), each within a relative 2^-bits
 struct harmonic_value {
-    value d, t, e;
+    value d, t, e, m;
 };
 
 // The least N >= 4n with 2 n^(2N) H_N / (N!)^2 < e^-6n / (sqrt(4 pi n) (1 + H_N)) (Brent and Johansson, 2015,
