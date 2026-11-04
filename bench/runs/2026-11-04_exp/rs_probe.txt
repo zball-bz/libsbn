@@ -1,0 +1,39 @@
+rs_split 72 128 256 511 (longpin.py 3, 4.55 GHz; mh = one core::mulhigh at Wg limbs)
+clock pin 4.55 GHz on cpus 3,19
+W   72  total     12523 ns =  97.7 mulhigh | default h 21 N 175 m 10: series     8998 (70.2 mh) squarings     3367 (26.3 mh) rest    158
+        best scan h 28 m 8 N 140: series+squarings    11608 (90.5 mh) vs default    12365: 0.939
+        if u < 2^-64 by tables: N   68, series     3956 (30.9 mh, m 6)
+        if u < 2^-128 by tables: N   35, series     2509 (19.6 mh, m 4)
+        if u < 2^-256 by tables: N   18, series     1504 (11.7 mh, m 4)
+        if u < 2^-320 by tables: N   14, series     1379 (10.8 mh, m 4)
+W  128  total     33092 ns = 109.7 mulhigh | default h 25 N 265 m 13: series    24254 (80.4 mh) squarings     8867 (29.4 mh) rest    -29
+        best scan h 40 m 8 N 180: series+squarings    30940 (102.5 mh) vs default    33120: 0.934
+        if u < 2^-64 by tables: N  119, series    11758 (39.0 mh, m 8)
+        if u < 2^-128 by tables: N   62, series     7176 (23.8 mh, m 6)
+        if u < 2^-256 by tables: N   31, series     4434 (14.7 mh, m 4)
+        if u < 2^-320 by tables: N   25, series     4013 (13.3 mh, m 4)
+W  256  total    119981 ns = 125.1 mulhigh | default h 32 N 423 m 16: series    86703 (90.4 mh) squarings    34072 (35.5 mh) rest   -794
+        best scan h 48 m 12 N 302: series+squarings   113991 (118.8 mh) vs default   120775: 0.944
+        if u < 2^-64 by tables: N  235, series    50363 (52.5 mh, m 10)
+        if u < 2^-128 by tables: N  123, series    31069 (32.4 mh, m 8)
+        if u < 2^-256 by tables: N   63, series    19082 (19.9 mh, m 6)
+        if u < 2^-320 by tables: N   50, series    16692 (17.4 mh, m 4)
+W  511  total    479732 ns = 140.2 mulhigh | default h 40 N 689 m 16: series   336913 (98.5 mh) squarings   143732 (42.0 mh) rest   -913
+        best scan h 52 m 16 N 553: series+squarings   460856 (134.7 mh) vs default   480646: 0.959
+        if u < 2^-64 by tables: N  462, series   236901 (69.2 mh, m 16)
+        if u < 2^-128 by tables: N  244, series   143843 (42.0 mh, m 10)
+        if u < 2^-256 by tables: N  125, series    91392 (26.7 mh, m 8)
+        if u < 2^-320 by tables: N  100, series    79334 (23.2 mh, m 6)
+# exit 0, 9.4 s wall, cooled 0.0 s, busiest outside the set: cpu11 1%, cpu14 1%, cpu6 1%, cpu0 1%
+
+rs_scalar
+clock pin 4.55 GHz on cpus 3,19
+W   72 N 175 m 10: scalar part     5022 ns (39.7 mh): addmul_1     2628 (20.8 mh), div1     2394 (18.9 mh, 17 calls, avg 43 limbs, 14.84 c/limb)
+W  128 N 265 m 13: scalar part    13736 ns (46.5 mh): addmul_1     7120 (24.1 mh), div1     6616 (22.4 mh, 28 calls, avg 74 limbs, 14.37 c/limb)
+W  256 N 423 m 16: scalar part    45836 ns (47.8 mh): addmul_1    22656 (23.6 mh), div1    23179 (24.2 mh, 51 calls, avg 145 limbs, 14.20 c/limb)
+W  511 N 689 m 16: scalar part   152653 ns (44.4 mh): addmul_1    73971 (21.5 mh), div1    78681 (22.9 mh, 92 calls, avg 281 limbs, 13.81 c/limb)
+W  13 R 32 N 23 m 3: exp_frac     634 ns (36.4 mh), series     451 (25.9 mh, 71 %); best m 4: series     413
+W  17 R 48 N 21 m 3: exp_frac     938 ns (34.6 mh), series     534 (19.7 mh, 57 %); best m 4: series     510
+W  21 R 48 N 26 m 4: exp_frac    1049 ns (27.2 mh), series     644 (16.7 mh, 61 %); best m 4: series     649
+W  25 R 64 N 23 m 3: exp_frac    1408 ns (31.1 mh), series     714 (15.8 mh, 51 %); best m 4: series     699
+# exit 0, 0.8 s wall, cooled 0.0 s, busiest outside the set: cpu0 1%, cpu18 1%, cpu1 0%, cpu2 0%
