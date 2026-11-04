@@ -416,6 +416,18 @@
    ]
   },
   {
+   "name": "fp_exp_huge_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_exp_huge_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
    "name": "fp_exp_gate",
    "sources": [
     {

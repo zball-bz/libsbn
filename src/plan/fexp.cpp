@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// exp and expm1 above the S tier (plan/fexp.hpp; docs/proofs/fp-exp.md sections 10-17).
+// exp and expm1 above the S tier (plan/fexp.hpp; docs/proofs/fp-exp.md sections 10-20).
 #include "plan/fexp.hpp"
 #include "core/fp/exp_parts.hpp"
 #include "core/fp/gen/elem_tables.hpp"
 #include "plan/slot.hpp"
+#include <climits>
 #include <cmath>
 
 namespace sbn4::plan {
@@ -27,41 +28,120 @@ status insufficient(uint64_t needed, uint64_t limit) noexcept {
 }
 constexpr int MMAX = 32;      // the series' blocks at most
 constexpr int DEPTH = 26;     // the binary splitting's levels at most (N < 2^25 terms)
-constexpr int JMAX = 6;       // bit-burst chunks before the series at most
+constexpr int LEAF_L = 8;     // a word leaf's u at most this many limbs
+constexpr int64_t BURST_MAX = int64_t(1) << 22;   // the burst method's k at most (the fp operations' range)
+enum method_id : int { M_DIOPH = 1, M_BURST = 2 };
 
-// ---- sizes (limbs) from k: the working fraction limbs W + 1 <= k + 2 (W <= k + 1, docs/proofs/fp-exp.md 1) ----
+int bitw(uint64_t v) noexcept { return 64 - __builtin_clzll(v | 1); }
+// lg(m!) from below: Stirling's m! >= sqrt(2 pi m) (m / e)^m, less a rounding margin (m >= 1)
+double lgfact_lb(double m) noexcept {
+    return (m * std::log(m) - m + 0.5 * std::log(6.283185307179586 * m)) * 1.4426950408889634 * (1 - 1e-12) - 1;
+}
+// The terms N of exp(x), x < B^-D (x < 1 for D = 0): the smallest N with (N + 1) 64 D + lg((N + 1)!) >= 64 (Wd + 1) + 4,
+// so sum_{j > N} x^j / j! < 2^(-64 (Wd + 1) - 4) (1 + 1/N) relative to exp(x) >= 1 (docs/proofs/fp-exp.md 12)
+uint64_t terms_for(int64_t D, int64_t Wd) noexcept {
+    const double need = 64.0 * double(Wd + 1) + 4;
+    auto ok = [&](uint64_t N) { return double(N + 1) * 64.0 * double(D) + lgfact_lb(double(N + 1)) >= need; };
+    uint64_t lo = 1, hi = 1;
+    while (!ok(hi)) hi *= 2;
+    while (lo < hi) {
+        const uint64_t mid = lo + (hi - lo) / 2;
+        if (ok(mid)) hi = mid;
+        else lo = mid + 1;
+    }
+    return lo;
+}
+// Q of n consecutive factors at most N: below N^n (limbs)
+int64_t qb(uint64_t n, uint64_t N) noexcept { return int64_t((n * uint64_t(bitw(N)) + 63) / 64) + 1; }
+// The sinh series' terms for f < 2^-R at Wd limbs: the smallest N with (N + 1) 2R + lg((2N + 1)!) >= 64 Wd + 3
+int sinh_terms(int64_t R, int64_t Wd) noexcept {
+    int N = 1;
+    double lf = 0;
+    for (;; ++N) {
+        lf += std::log2(double(2 * N)) + std::log2(double(2 * N + 1));
+        if (double(N + 1) * 2.0 * double(R) + lf >= 64.0 * double(Wd) + 3) return N;
+    }
+}
+// The rectangular splitting's block length for N terms (sqrt(2N / 3), within [4, MMAX] and N + 1)
+int blocks_of(int N) noexcept {
+    int m = 1;
+    while ((m + 1) * (m + 1) * 3 <= 2 * N) ++m;
+    m = m < 4 ? 4 : m > MMAX ? MMAX : m;
+    return m > N + 1 ? N + 1 : m;
+}
+// The burst method's chunks: from depth 0 until the rest is below B^-burst_stop(Wd), then the sinh series (measured
+// 2026-11-05 on this code, bench/runs/2026-11-05_exp_burst README 2: Wd / 128 ahead of Wd / 256 by 0.4-1.2 % and of
+// Wd / 64 by 1-2 % at 4102..32768)
+int64_t burst_stop(int64_t Wd) noexcept { return std::max<int64_t>(1, Wd >> 7); }
+
+// The burst arena (limbs, docs/proofs/fp-exp.md 12): the power table u^(2^i) (entry i at most 2^i L limbs, cap + 1) and
+// the recursion's pending left values T_L, Q_L (one pair per level on a stack), for any chunk a run takes. A node at
+// depth d >= 1 has at most 2N / 2^d terms; over n terms Q < N^n, T < 2 Q B^(s n). Chunk 0 (D = 0, one limb, s = 1; e
+// with s = 0 and no table) at N(0); a deeper chunk (D >= 1, L <= D: D N(D) < Wd + 2, so s n <= 2 (Wd + 2) n / N(D) and
+// entry i at most (Wd + 2) / 2^(np - 1 - i)) at N(1), the largest of theirs.
+int64_t arena_of(int64_t Wd, int64_t cap) noexcept {
+    auto stack = [&](uint64_t N, auto &&sn) {
+        int64_t sum = 0;
+        for (int d = 0; d < DEPTH; ++d) {
+            const uint64_t n = d == 0 ? N : std::min<uint64_t>(N, (2 * N) >> d);
+            if (n <= 1) break;
+            const int64_t q = qb(n, N);
+            sum += std::min(cap + 2, q + sn(n, d) + 3) + std::min(cap + 2, q + 1);
+        }
+        return sum;
+    };
+    const uint64_t N0 = terms_for(0, Wd), N1 = terms_for(1, Wd);
+    int64_t a0 = stack(N0, [](uint64_t n, int) { return int64_t(n); });
+    for (int i = 0; (uint64_t(1) << i) < N0; ++i) a0 += std::min(cap + 1, (int64_t(1) << i) + 1);
+    int64_t a1 = stack(N1, [&](uint64_t, int d) { return d == 0 ? 2 * (Wd + 2) : (4 * (Wd + 2)) >> d; });
+    for (int j = 0; (uint64_t(1) << j) < N1; ++j) a1 += std::min(cap + 1, ((Wd + 2) >> j) + 1);
+    return std::max(a0, a1);
+}
+
+// ---- sizes (limbs) from the plan's exp limbs k: the working limbs Wd = k + 2 (dioph: W + 1 <= k + 2, one guard limb,
+// docs/proofs/fp-exp.md 1, 10; burst: k + 2 relative, 18) ----
 struct geo {
-    int64_t WF, Wd, cap, pm;
+    int64_t k, WF, Wd, cap, pm, arena, ws;
+    int method;
 };
-geo geo_of(int64_t k) noexcept {
+geo geo_of(int64_t k, int method) noexcept {
     geo g;
-    g.WF = k + 3;        // x's fraction limbs (t's top Wd + 1 of them)
-    g.Wd = k + 2;        // the working limbs W + 1 (one guard limb)
-    g.cap = g.Wd + 3;    // a cut value's limbs (the bit-burst's values, the products' accumulators)
-    g.pm = g.Wd + 2;     // P and Q: below 2^(64 Wd) together (the weight bound)
+    g.k = k;
+    g.method = method;
+    g.Wd = k + 2;
+    g.cap = g.Wd + 3;    // a cut value's limbs at most (the bit-burst's values, the products' accumulators)
+    if (method == M_DIOPH) {
+        g.WF = k + 3;    // x's fraction limbs (t's top Wd + 1 of them)
+        g.pm = g.Wd + 2;   // P and Q: below 2^(64 Wd) together (the weight bound)
+        g.ws = int64_t(MMAX + 5) * (g.Wd + 3) + 8;
+    } else {
+        g.WF = g.Wd;     // f = frac(|x|) at Wd limbs
+        g.pm = 1;
+        const int64_t Ds = burst_stop(g.Wd);   // (the rest below B^-Ds: its series' blocks)
+        g.ws = Ds >= g.Wd ? 1 : int64_t(blocks_of(sinh_terms(64 * Ds, g.Wd)) + 5) * (g.Wd + 3) + 8;
+    }
+    g.arena = arena_of(g.Wd, g.cap);
     return g;
 }
 struct bufs {
-    limb *T, *t, *acc, *y, *ws, *s, *sh, *q, *root, *prod, *P, *Q, *pw, *stk, *lx, *lt, *num, *den, *NUM, *DEN, *div, *v;
+    limb *T, *t, *acc, *y, *ws, *s, *sh, *q, *root, *prod, *P, *Q, *ar, *lx, *lt, *cn, *cd, *cs, *NUM, *DEN, *div, *v;
 };
-// the burst arena: the power table (DEPTH values), the recursion's pending left results (two per level), the leaf's
-// two growing integers
-constexpr int64_t pw_limbs(const geo &g) noexcept { return int64_t(DEPTH) * (g.cap + 1); }
-constexpr int64_t stk_limbs(const geo &g) noexcept { return int64_t(DEPTH) * 2 * (g.cap + 2); }
 constexpr int64_t leaf_limbs(const geo &g) noexcept { return g.cap + 80; }
 template <class F>
 void layout(const geo &g, F &&take) noexcept {   // every buffer once, in order (the quote sums the same takes)
-    take(g.WF + 1);                               // T
-    take(g.WF);                                   // t
-    take(g.Wd + 2);                               // acc
+    const bool d = g.method == M_DIOPH;
+    take(g.WF + 1);                               // T: |x| B^WF (one integer limb)
+    take(d ? g.WF : 1);                           // t: dioph's reduced argument
+    take(d ? g.Wd + 2 : 1);                       // acc: its residual
     take(g.Wd + 3);                               // y
-    take(int64_t(MMAX + 5) * (g.Wd + 3) + 8);     // ws (series_rect)
+    take(g.ws);                                   // ws (series_rect)
     take(g.Wd + 4), take(g.Wd + 4), take(g.Wd + 4);   // s, sh, q
     take(g.Wd + 8);                               // root
     take(2 * g.cap + 2);                          // prod: the slot's output room
     take(g.pm), take(g.pm);                       // P, Q
-    take(pw_limbs(g)), take(stk_limbs(g)), take(leaf_limbs(g)), take(leaf_limbs(g));   // pw, stk, lx, lt
-    take(int64_t(JMAX) * (g.cap + 2)), take(int64_t(JMAX) * (g.cap + 2));   // num, den (the chunks')
+    take(g.arena);                                // ar: the power table and the pending left values
+    take(leaf_limbs(g)), take(leaf_limbs(g));     // lx, lt
+    take(g.cap + 2), take(g.cap + 2), take(g.cap + 2);   // cn, cd, cs: a chunk's T and Q, its numerator (e's)
     take(g.cap + 2), take(g.cap + 2);             // NUM, DEN
     take(g.cap + 8);                              // div: the quotient
     take(3 * g.cap + 16);                         // v: expm1's exp (w), the tiny path's x^2 and x^3
@@ -79,7 +159,7 @@ bufs take_bufs(const exec &e, const geo &g) noexcept {
                 p[15], p[16], p[17], p[18], p[19], p[20], p[21]};
 }
 
-// ---- the run's context: the exec, the product slot, the buffers ----
+// ---- the run's context: the exec, the product slot, the buffers, the cut (the run's cap: values at most cut limbs) ----
 struct ctx {
     const exec *e;
     mul_rule rule;
@@ -87,9 +167,17 @@ struct ctx {
     const tuning *tu;
     bufs b;
     geo g;
+    int64_t cut;
 };
-// r (an + bn limbs) = a b exactly on the slot (a, b at most cap limbs each)
+// r (an + bn limbs) = a b exactly on the slot (a, b at most cap limbs each); a square (the same operand) on the square
+// route where its need is within the slot's or the frame's room (squares are 0.69-0.72 of products at 2048-65536 limbs,
+// 2026-11-05), else on the slot as a product
 void mulx(ctx &c, limb *r, const limb *a, int64_t an, const limb *b, int64_t bn) noexcept {
+    if (a == b && an == bn && an > 0) {
+        const mul_need need = mul_need_of(size_t(an), size_t(an), true, c.rule);
+        if (need.stack <= c.S.need.stack && (need.frame <= c.S.need.frame || need.frame <= c.e->stack.room(1)))
+            return mul_by_rule(*c.e, r, a, size_t(an), a, size_t(an), true, c.rule);
+    }
     slot_product(*c.e, r, a, size_t(an), b, size_t(bn), c.S, c.rule);
 }
 // r (n limbs) = floor(a b / B^n) for n-limb fractions a, b: the exact product's top n limbs (the series' high product)
@@ -211,7 +299,7 @@ void cut_to(val &x, int64_t cap) noexcept {
         x.n = cap, x.e += d;
     }
 }
-// dst = a b cut to cap (dst room cap + 1; dst may be a or b)
+// dst = a b cut to the run's cut limbs (dst room cut + 1; dst may be a or b)
 void vmul(ctx &c, val &dst, const val &a, const val &b) noexcept {
     if (!a.n || !b.n) {
         dst.n = 0, dst.e = 0;
@@ -220,34 +308,36 @@ void vmul(ctx &c, val &dst, const val &a, const val &b) noexcept {
     mulx(c, c.b.prod, a.p, a.n, b.p, b.n);
     int64_t n = a.n + b.n, e = a.e + b.e;
     while (n && !c.b.prod[n - 1]) --n;
-    const int64_t d = n > c.g.cap ? n - c.g.cap : 0;
+    const int64_t d = n > c.cut ? n - c.cut : 0;
     std::memcpy(dst.p, c.b.prod + d, size_t(n - d) * 8);
     dst.n = n - d, dst.e = e + d;
 }
-// dst = a + b cut to cap (both nonnegative; the smaller's limbs below dst's window dropped; dst room cap + 2, distinct)
-void vadd(ctx &c, val &dst, const val &a, const val &b) noexcept {
+// dst = a + b cut to cut limbs (both nonnegative; limbs below dst's window dropped; dst room min(exact, cut) + 2, distinct)
+void vadd(ctx &c, val &dst, const val &a, const val &b, int64_t room = INT64_MAX) noexcept {
     if (!a.n || !b.n) {
         const val &s = a.n ? a : b;
         std::memmove(dst.p, s.p, size_t(s.n) * 8);
         dst.n = s.n, dst.e = s.e;
         return;
     }
-    const int64_t top = std::max(a.e + a.n, b.e + b.n), lo = std::max(std::min(a.e, b.e), top - c.g.cap - 1);
+    const int64_t top = std::max(a.e + a.n, b.e + b.n), lo = std::max(std::min(a.e, b.e), top - c.cut - 1);
     const int64_t n = top - lo + 1;
-    for (int64_t i = 0; i < n; ++i) dst.p[i] = 0;
-    for (const val *x : {&a, &b}) {
-        unsigned long long cy = 0;
-        int64_t i = 0;
-        for (; i < x->n; ++i) {
-            const int64_t at = x->e + i - lo;
-            if (at < 0) continue;
-            dst.p[at] = __builtin_addcll(dst.p[at], x->p[i], cy, &cy);
-        }
-        for (int64_t at = x->e + x->n - lo; cy && at < n; ++at) dst.p[at] = __builtin_addcll(dst.p[at], 0, cy, &cy);
+    SBN4_CHECKED_INVARIANT(n <= room, "fp exp: a sum within its room");
+    // dst = x's limbs from lo (x: the operand reaching top), then + y's from lo, the carry up to dst's spare top limb
+    const bool ax = a.e + a.n >= b.e + b.n;
+    const val &x = ax ? a : b, &y = ax ? b : a;
+    const int64_t xs = std::max<int64_t>(0, lo - x.e), xo = x.e + xs - lo;
+    for (int64_t i = 0; i < xo; ++i) dst.p[i] = 0;
+    std::memcpy(dst.p + xo, x.p + xs, size_t(x.n - xs) * 8);
+    dst.p[n - 1] = 0;
+    const int64_t ys = std::max<int64_t>(0, lo - y.e), yo = y.e + ys - lo, yc = y.n - ys;
+    if (yc > 0) {
+        const limb cy = core::add_n(dst.p + yo, dst.p + yo, y.p + ys, size_t(yc));
+        if (cy) core::add_1(dst.p + yo + yc, size_t(n - yo - yc), cy);
     }
     dst.n = n, dst.e = lo;
     trim(dst);
-    cut_to(dst, c.g.cap);
+    cut_to(dst, c.cut);
 }
 
 // ---- the binary splitting of exp(u / B^s) - 1 = T / (Q B^(s N)) (docs/proofs/fp-exp.md 12) ----
@@ -255,47 +345,65 @@ struct bctx {
     ctx *c;
     val u;
     int64_t s;          // the per-term shift in limbs
-    val *pw;            // pw[i] = u^(2^i) (cut)
-    limb *stk;          // the pending left values: two per level
+    bool unit;          // u = 1, s = 0: e's series (no power table)
+    uint64_t N;         // the chunk's terms (Q's factors at most N)
+    const val *pw;      // pw[i] = u^(2^i) (cut)
+    limb *top;          // the arena's free end: the pending left values
+    const limb *end;    // the arena's end (checked builds: the bound of section 12 holds)
 };
-// [a, b), u one limb: Horner, T_i = u (Q_(i+1) B^(s len) + T_(i+1)), Q_i = (i + 1) Q_(i+1) (exact, then cut)
-void leaf(bctx &B, val &T, val &Q, uint64_t a, uint64_t b) noexcept {
+// a word leaf's terms at most, by u's limbs
+uint64_t leaf_len(int64_t L) noexcept { return L == 1 ? 32 : L == 2 ? 16 : L <= 4 ? 8 : 4; }
+bool is_leaf(const bctx &B, uint64_t n) noexcept {   // (the leaf's integers within cap + 80 limbs)
+    const int64_t L = B.u.n;
+    return L <= LEAF_L && n <= leaf_len(L) && int64_t(n) * (B.s + L + 1) + 16 <= B.c->g.cap + 64;
+}
+// [a, b), u of at most LEAF_L limbs: Horner, T_i = u (Q_(i+1) B^(s len) + T_(i+1)), Q_i = (i + 1) Q_(i+1) (exact, then cut)
+void leaf(bctx &B, val &T, val &Q, uint64_t a, uint64_t b, int64_t troom, int64_t qroom) noexcept {
     ctx &c = *B.c;
-    limb *X = c.b.lx, *Y = c.b.lt;
-    const limb u = B.u.p[0];
+    limb *X = c.b.lx, *Tp = c.b.lt;
+    const int64_t L = B.u.n;
     int64_t tn = 0, qn = 1;
-    limb *Tp = Y;
     Q.p[0] = 1;
     uint64_t len = 0;
     for (uint64_t i = b; i-- > a;) {
         const int64_t off = B.s * int64_t(len), xn = std::max(tn, qn + off) + 1;
-        for (int64_t j = 0; j < xn; ++j) X[j] = 0;
-        std::memcpy(X + off, Q.p, size_t(qn) * 8);
-        unsigned long long cy = 0;
-        for (int64_t j = 0; j < tn; ++j) X[j] = __builtin_addcll(X[j], Tp[j], cy, &cy);
-        for (int64_t j = tn; cy && j < xn; ++j) X[j] = __builtin_addcll(X[j], 0, cy, &cy);
+        SBN4_CHECKED_INVARIANT(xn + L <= leaf_limbs(c.g) && qn < qroom, "fp exp: a leaf within its rooms");
+        // X = T + Q B^off (xn limbs: one spare)
+        std::memcpy(X, Tp, size_t(tn) * 8);
+        for (int64_t j = tn; j < xn; ++j) X[j] = 0;
+        const limb cq = core::add_n(X + off, X + off, Q.p, size_t(qn));
+        if (cq) core::add_1(X + off + qn, size_t(xn - off - qn), cq);
         int64_t nn = xn;
-        const limb hi = core::mul_1(X, X, size_t(nn), u);
-        if (hi) X[nn++] = hi;
         while (nn && !X[nn - 1]) --nn;
-        std::swap(X, Tp);
+        if (B.unit) {
+            std::swap(X, Tp);
+        } else if (L == 1) {
+            const limb hi = core::mul_1(X, X, size_t(nn), B.u.p[0]);
+            if (hi) X[nn++] = hi;
+            std::swap(X, Tp);
+        } else {   // (Tp consumed: the product into it)
+            core::mul_basecase(Tp, X, size_t(nn), B.u.p, size_t(L));
+            nn += L;
+        }
+        while (nn && !Tp[nn - 1]) --nn;
         tn = nn;
         const limb qh = core::mul_1(Q.p, Q.p, size_t(qn), limb(i + 1));
         if (qh) Q.p[qn++] = qh;
         ++len;
     }
     // T into its room (cut)
-    const int64_t d = tn > c.g.cap ? tn - c.g.cap : 0;
+    const int64_t d = tn > c.cut ? tn - c.cut : 0;
+    SBN4_CHECKED_INVARIANT(tn - d <= troom, "fp exp: a leaf's T within its room");
     std::memcpy(T.p, Tp + d, size_t(tn - d) * 8);
     T.n = tn - d, T.e = d;
     Q.n = qn, Q.e = 0;
     trim(T);
-    cut_to(Q, c.g.cap);
+    cut_to(Q, c.cut);
 }
-// [a, b): T, Q (rooms cap + 2 each) at stack level lv
-void bs(bctx &B, val &T, val &Q, uint64_t a, uint64_t b, int lv) noexcept {
+// [a, b): T, Q into the caller's rooms (min(cap + 2, the bounds of section 12)); the left part's on the arena's stack
+void bs(bctx &B, val &T, val &Q, uint64_t a, uint64_t b, int64_t troom, int64_t qroom) noexcept {
     ctx &c = *B.c;
-    if (B.u.n == 1 && b - a <= 32 && 33 * B.s <= c.g.cap) return leaf(B, T, Q, a, b);   // (the leaf's X within cap + 80)
+    if (is_leaf(B, b - a)) return leaf(B, T, Q, a, b, troom, qroom);
     if (b - a == 1) {   // T = u, Q = a + 1
         std::memcpy(T.p, B.u.p, size_t(B.u.n) * 8);
         T.n = B.u.n, T.e = B.u.e;
@@ -303,63 +411,76 @@ void bs(bctx &B, val &T, val &Q, uint64_t a, uint64_t b, int lv) noexcept {
         return;
     }
     const unsigned i = 63 - unsigned(__builtin_clzll(b - a - 1));
-    const uint64_t m = a + (uint64_t(1) << i);
-    val TL{B.stk + int64_t(lv) * 2 * (c.g.cap + 2), 0, 0}, QL{TL.p + (c.g.cap + 2), 0, 0};
-    bs(B, TL, QL, a, m, lv + 1);
-    bs(B, T, Q, m, b, lv + 1);   // T, Q: the right part
+    const uint64_t m = a + (uint64_t(1) << i), nl = m - a;
+    const int64_t q = qb(nl, B.N), tl = std::min(c.g.cap + 2, q + B.s * int64_t(nl) + 3), ql = std::min(c.g.cap + 2, q + 1);
+    val TL{B.top, 0, 0}, QL{B.top + tl, 0, 0};
+    B.top += tl + ql;
+    SBN4_CHECKED_INVARIANT(B.top <= B.end, "fp exp: the burst arena within its bound");
+    bs(B, TL, QL, a, m, tl, ql);
+    bs(B, T, Q, m, b, troom, qroom);   // T, Q: the right part
     // T = T_L Q_R B^(s (b - m)) + u^(m - a) T_R ; Q = Q_L Q_R
     val A{c.b.lx, 0, 0}, Bv{c.b.lt, 0, 0};
     vmul(c, A, TL, Q);
     A.e += B.s * int64_t(b - m);
-    vmul(c, Bv, B.pw[i], T);
-    vadd(c, T, A, Bv);
-    vmul(c, Q, QL, Q);
-}
-// the terms N of exp(x), x < B^-D (x < 1 for D = 0): sum_{k > N} x^k / k! < B^-(Wd + 1)
-uint64_t burst_terms(int64_t D, int64_t Wd) noexcept {
-    uint64_t N = 1;
-    double lf = 0;
-    for (;; ++N) {
-        lf += std::log2(double(N + 1));
-        if (double(N + 1) * 64.0 * double(D) + lf >= 64.0 * double(Wd + 1) + 4) return N;
+    if (B.unit) {
+        std::memcpy(Bv.p, T.p, size_t(T.n) * 8);
+        Bv.n = T.n, Bv.e = T.e;
+    } else {
+        vmul(c, Bv, B.pw[i], T);
     }
+    vadd(c, T, A, Bv, troom);
+    vmul(c, Q, QL, Q);
+    SBN4_CHECKED_INVARIANT(Q.n <= qroom, "fp exp: Q within its room");
+    B.top -= tl + ql;
 }
-// J chunks of f (Wd limbs, f < B^-D0): (D, L) = (D0, D0), (2 D0, 2 D0), ... their numerators Q B^(sN) + T and
-// denominators Q B^(sN) into num[j], den[j]; returns the depth reached (f's limbs above it are consumed: zeroed)
-int64_t burst(ctx &c, limb *f, int64_t Wd, int64_t D0, int J, val *num, val *den, int &nj) noexcept {
+// Chunks of f (Wd limbs, f < B^-D0): (D, L) = (D0, max(D0, 1)), then L = D (doubling), while D < Dend and fewer than J;
+// each exp(u B^-(D + L)) = num / den (den = Q B^(s N), num = den + T) multiplied into up and dn (cut); f's consumed
+// limbs zeroed; returns the depth reached (the rest below B^-D)
+int64_t burst(ctx &c, limb *f, int64_t Wd, int64_t D0, int J, int64_t Dend, val &up, val &dn) noexcept {
     int64_t D = D0, L = D0 > 0 ? D0 : 1;
-    nj = 0;
-    for (int jc = 0; D < Wd && jc < J; ++jc) {
+    for (int jc = 0; D < Wd && D < Dend && jc < J; ++jc) {
         if (D + L > Wd) L = Wd - D;
         val u{f + (Wd - D - L), L, 0};
         trim(u);
         if (u.n) {
-            const uint64_t N = burst_terms(D, Wd);
+            const uint64_t N = terms_for(D, Wd);
             val pw[DEPTH];
-            pw[0] = val{c.b.pw, u.n, 0};
-            std::memcpy(c.b.pw, u.p, size_t(u.n) * 8);
+            limb *a = c.b.ar;
+            pw[0] = val{a, u.n, 0};
+            std::memcpy(a, u.p, size_t(u.n) * 8);
+            a += std::min(c.g.cap + 1, L + 1);
             int np = 1;
             while ((uint64_t(1) << np) < N) {
-                pw[np] = val{c.b.pw + int64_t(np) * (c.g.cap + 1), 0, 0};
+                pw[np] = val{a, 0, 0};
                 vmul(c, pw[np], pw[np - 1], pw[np - 1]);
+                a += std::min(c.g.cap + 1, (int64_t(1) << np) * L + 1);
                 ++np;
             }
-            bctx B{&c, u, D + L, pw, c.b.stk};
-            val T{num[nj].p, 0, 0}, Q{den[nj].p, 0, 0};
-            bs(B, T, Q, 0, N, 0);
-            // den = Q B^(s N), num = den + T
+            bctx B{&c, u, D + L, false, N, pw, a, c.b.ar + c.g.arena};
+            SBN4_CHECKED_INVARIANT(a <= B.end, "fp exp: the power table within the arena");
+            val T{c.b.cn, 0, 0}, Q{c.b.cd, 0, 0};
+            bs(B, T, Q, 0, N, c.g.cap + 2, c.g.cap + 2);
             Q.e += B.s * int64_t(N);
-            val S{c.b.NUM, 0, 0};
+            val S{c.b.cs, 0, 0};
             vadd(c, S, Q, T);
-            std::memcpy(num[nj].p, S.p, size_t(S.n) * 8);
-            num[nj].n = S.n, num[nj].e = S.e;
-            den[nj] = Q;
-            ++nj;
+            vmul(c, up, up, S);
+            vmul(c, dn, dn, Q);
         }
         for (int64_t i = Wd - D - L; i < Wd - D; ++i) f[i] = 0;
         D += L, L = D;
     }
     return D;
+}
+// e = (Q + T) / Q, the series of exp(1) to N(0) terms at Wd: num into cs, den into cd
+void econst(ctx &c, int64_t Wd, val &num, val &den) noexcept {
+    const uint64_t N = terms_for(0, Wd);
+    limb one = 1;
+    bctx B{&c, val{&one, 1, 0}, 0, true, N, nullptr, c.b.ar, c.b.ar + c.g.arena};
+    val T{c.b.cn, 0, 0}, Q{c.b.cd, 0, 0};
+    bs(B, T, Q, 0, N, c.g.cap + 2, c.g.cap + 2);
+    num = val{c.b.cs, 0, 0};
+    vadd(c, num, Q, T);
+    den = Q;
 }
 
 // ---- the series on the rest: sinh, then exp = sinh + sqrt(1 + sinh^2) (docs/proofs/fp-exp.md 13) ----
@@ -377,18 +498,7 @@ status exp_sinh(ctx &c, const limb *f, int64_t Wd, limb *y) noexcept {
     if (R >= 64 * Wd) return ok_status();
     limb *s = c.b.s, *sh = c.b.sh, *q = c.b.q;
     hmul(c, s, f, f, Wd);   // s = f^2 < 2^-2R
-    int N = 1;
-    {
-        double lf = 0;
-        for (;; ++N) {
-            lf += std::log2(double(2 * N)) + std::log2(double(2 * N + 1));
-            if (double(N + 1) * 2.0 * R + lf >= 64.0 * double(Wd) + 3) break;
-        }
-    }
-    int m = 1;
-    while ((m + 1) * (m + 1) * 3 <= 2 * N) ++m;
-    m = m < 4 ? 4 : m > MMAX ? MMAX : m;
-    if (m > N + 1) m = N + 1;
+    const int N = sinh_terms(R, Wd), m = blocks_of(N);
     limb *Sg = c.b.root;   // (the root's buffer first holds the series)
     xp::series_rect(s, Wd, 2 * R, N, m, Sg, c.b.ws, [&](limb *r, const limb *a, const limb *b, int64_t n) {
         hmul(c, r, a, b, n); }, [](int k) { return limb(2 * k + 2) * limb(2 * k + 3); });
@@ -445,32 +555,25 @@ status dioph_exp(ctx &c, limb *z, const fx &x, int64_t L2, int64_t k, fxr &out) 
     const int64_t W = (s + 12 + 63) / 64, Wd = W + 1;
     SBN4_INVARIANT(Wd <= g.Wd, "fp exp: W within the plan's");
     const int J = chunks_of(W);   // (W below the plan's: expm1 at exp's limbs, exp_top one or more limbs high)
+    c.cut = Wd + 3;
     const limb *tw = c.b.t + (WF - Wd);
     int64_t cr[NP];
     const bool tneg = reduce_primes(tw, Wd, cr, c.b.acc);   // t' = -acc (exp(t') = 1 / exp(acc))
-    // exp(t') = (prod num_j / prod den_j) exp(rest)
-    val num[JMAX], den[JMAX];
-    for (int j = 0; j < JMAX; ++j)
-        num[j] = val{c.b.num + int64_t(j) * (g.cap + 2), 0, 0}, den[j] = val{c.b.den + int64_t(j) * (g.cap + 2), 0, 0};
-    int nj = 0;
-    if (J > 0) (void)burst(c, c.b.acc, Wd, lead_zeros(c.b.acc, Wd) / 64, J, num, den, nj);
-    status st = exp_sinh(c, c.b.acc, Wd, c.b.y);
-    if (!st.ok()) return st;
-    // NUM = y P prod num_j, DEN = Q prod den_j
+    // NUM = P prod num_j y, DEN = Q prod den_j: exp(|t'|)'s parts on DEN's side for a negative t'
     int64_t ep[NP] = {}, eq[NP] = {};
     for (int j = 1; j < NP; ++j) (cr[j] > 0 ? ep : eq)[j] = cr[j] > 0 ? cr[j] : -cr[j];
     const int64_t pn = prime_power(c, c.b.P, ep), qn = prime_power(c, c.b.Q, eq);
-    val NUM{c.b.NUM, 0, 0}, DEN{c.b.DEN, 0, 0};
-    {   // exp(|t'|)'s parts on NUM's side, or on DEN's for a negative t'
+    val NUM{c.b.NUM, pn, 0}, DEN{c.b.DEN, qn, 0};
+    std::memcpy(NUM.p, c.b.P, size_t(pn) * 8);
+    std::memcpy(DEN.p, c.b.Q, size_t(qn) * 8);
+    val &up = tneg ? DEN : NUM, &dn = tneg ? NUM : DEN;
+    if (J > 0) (void)burst(c, c.b.acc, Wd, lead_zeros(c.b.acc, Wd) / 64, J, Wd, up, dn);
+    status st = exp_sinh(c, c.b.acc, Wd, c.b.y);
+    if (!st.ok()) return st;
+    {
         val Y{c.b.y, Wd + 1, -Wd};
         trim(Y);
-        std::memcpy(NUM.p, c.b.P, size_t(pn) * 8);
-        NUM.n = pn, NUM.e = 0;
-        std::memcpy(DEN.p, c.b.Q, size_t(qn) * 8);
-        DEN.n = qn, DEN.e = 0;
-        val &up = tneg ? DEN : NUM, &dn = tneg ? NUM : DEN;
         vmul(c, up, up, Y);
-        for (int j = 0; j < nj; ++j) vmul(c, up, up, num[j]), vmul(c, dn, dn, den[j]);
     }
     // Yq = NUM / DEN within B^(top - Wd - 2) relative; DEN padded to cap limbs below (the quoted shape)
     if (DEN.n < g.cap) {
@@ -498,6 +601,89 @@ status dioph_exp(ctx &c, limb *z, const fx &x, int64_t L2, int64_t k, fxr &out) 
         y[i] = bb ? (a0 >> bb) | (a1 << (64 - bb)) : a0;
     }
     out = xp::exp_cut(z, y, W, s, L2, k);
+    return ok_status();
+}
+
+// rq, c.b.div = A / Bd within B^(A.e - Bd.e + 1 - kq) (kq quotient limbs; A.e, Bd.e the tops) on the fp route: as it is
+// where the frame has its room, else at the plan's kq_plan >= kq with Bd padded below to g.cap limbs (quoted: section 15)
+status divide(ctx &c, fxr &rq, const val &A, val &Bd, int64_t kq, int64_t kq_plan) noexcept {
+    if (kq <= 0 || !A.n) {
+        rq = fxr{0, 0};
+        return ok_status();
+    }
+    const fx a{A.p, A.e + A.n, uint64_t(A.n)};
+    const int64_t be = Bd.e + Bd.n;
+    status st = fp_div_call(*c.e, rq, c.b.div, a, fx{Bd.p, be, uint64_t(Bd.n)}, 64 * (a.e - be + 1 - kq) + 2, *c.tu);
+    if (st.c != code::insufficient) return st;   // (a failed call took nothing and wrote nothing)
+    SBN4_INVARIANT(kq <= kq_plan, "fp exp: a quotient within the plan's");
+    if (Bd.n < c.g.cap) {
+        const int64_t d = c.g.cap - Bd.n;
+        std::memmove(Bd.p + d, Bd.p, size_t(Bd.n) * 8);
+        for (int64_t i = 0; i < d; ++i) Bd.p[i] = 0;
+        Bd.n = c.g.cap, Bd.e -= d;
+    }
+    return fp_div_call(*c.e, rq, c.b.div, a, fx{Bd.p, be, uint64_t(Bd.n)}, 64 * (a.e - be + 1 - kq_plan) + 2, *c.tu);
+}
+
+// ---- exp(x) on grid L2 at k limbs above the prime logs: e^n exp(f), n = floor(|x|), f = |x| - n, exp(-|x|) =
+// 1 / exp(|x|); exp(f) by chunks from depth 0 and the sinh series of the rest (docs/proofs/fp-exp.md 18, 19) ----
+status burst_exp(ctx &c, limb *z, const fx &x, int64_t L2, int64_t k, fxr &out) noexcept {
+    const int64_t Wd = k + 2;
+    SBN4_INVARIANT(Wd <= c.g.Wd, "fp exp: the limbs within the plan's");
+    c.cut = Wd + 3;
+    const bool neg = x.ns & fp::sign_bit;
+    limb *f = c.b.T;
+    xp::scaled(f, x, Wd);   // |x| B^Wd: f its Wd fraction limbs, n the integer limb
+    const limb n = f[Wd];
+    val NUM{c.b.NUM, 1, 0}, DEN{c.b.DEN, 1, 0};
+    NUM.p[0] = DEN.p[0] = 1;
+    val &up = neg ? DEN : NUM, &dn = neg ? NUM : DEN;
+    if (n) {   // e^n, e = num / den: the fraction's powers to n = 3, above e by one division and its powers
+        val en, ed;
+        econst(c, Wd, en, ed);
+        if (n <= 3) {
+            for (limb i = 0; i < n; ++i) vmul(c, up, up, en), vmul(c, dn, dn, ed);
+        } else {
+            fxr re;
+            const status st = divide(c, re, en, ed, c.cut + 1, c.g.cap + 1);
+            if (!st.ok()) return st;
+            const int64_t ne = fp::len(re.ns);
+            val E{c.b.cn, ne, re.e - ne}, R{c.b.cs, ne, re.e - ne};
+            std::memcpy(E.p, c.b.div, size_t(ne) * 8);
+            std::memcpy(R.p, c.b.div, size_t(ne) * 8);
+            cut_to(E, c.cut);
+            cut_to(R, c.cut);
+            for (int b = 62 - __builtin_clzll(n); b >= 0; --b) {   // left to right below the top bit
+                vmul(c, R, R, R);
+                if (n >> b & 1) vmul(c, R, R, E);
+            }
+            vmul(c, up, up, R);
+        }
+    }
+    (void)burst(c, f, Wd, lead_zeros(f, Wd) / 64, 64, burst_stop(Wd), up, dn);
+    status st = exp_sinh(c, f, Wd, c.b.y);
+    if (!st.ok()) return st;
+    {
+        val Y{c.b.y, Wd + 1, -Wd};
+        trim(Y);
+        vmul(c, up, up, Y);
+    }
+    // exp(x) = NUM / DEN within 4 B^(L2 - 1) (as it is: on grid L2 - 1; the plan's shape below it), then cut to L2
+    fxr rq;
+    st = divide(c, rq, NUM, DEN, NUM.e + NUM.n - (DEN.e + DEN.n) + 2 - L2, c.g.k + 3);
+    if (!st.ok()) return st;
+    const int64_t nq = fp::len(rq.ns), G = rq.e - nq, nz = rq.e - L2;
+    if (!nq || nz <= 0) {
+        out = fxr{0, 0};
+        return ok_status();
+    }
+    if (nz > k) {   // (exp(x) < B^(L2 + k): within the errors of B^(L2 + k))
+        for (int64_t i = 0; i < k; ++i) z[i] = ~limb(0);
+        out = fxr{L2 + k, uint64_t(k)};
+        return ok_status();
+    }
+    std::memcpy(z, c.b.div + (L2 - G), size_t(nz) * 8);
+    out = fxr{L2 + nz, uint64_t(nz)};
     return ok_status();
 }
 
@@ -537,14 +723,25 @@ status needs(const geo &g, const mul_limits &rest, const tuning &tu, slot &S, mu
     rule = mul_rule{&tu, rest.threads ? rest.threads : 1u, false};
     S = slot_of(size_t(g.cap), size_t(g.cap), rule);
     uint64_t b = slot_bytes(S);
-    for (int64_t kk : {g.Wd, g.Wd + 1}) {   // (W = k or k + 1: the run's sqrt at Wd + 1, the division at Wd + 2 limbs)
-        fp_plan a{}, d{};
-        status st = fp_sqrt_query(kk, kk, rest, a, tu);
+    auto take = [&](status st, const fp_plan &f) {
+        if (st.ok()) b = std::max(b, f.frame_bytes);
+        return st;
+    };
+    fp_plan a{}, d{};
+    if (g.method == M_DIOPH) {
+        for (int64_t kk : {g.Wd, g.Wd + 1}) {   // (W = k or k + 1: the run's sqrt at Wd + 1, the division at Wd + 2 limbs)
+            status st = take(fp_sqrt_query(kk, kk, rest, a, tu), a);
+            if (!st.ok()) return st;
+            st = take(fp_div_query(kk + 1, g.cap, rest, d, tu), d);
+            if (!st.ok()) return st;
+        }
+    } else {   // burst: the sqrt at Wd + 1, the result's quotient at k + 3, e's at cap + 1 (each over cap)
+        status st = take(fp_sqrt_query(g.Wd + 1, g.Wd + 1, rest, a, tu), a);
         if (!st.ok()) return st;
-        b = std::max(b, a.frame_bytes);
-        st = fp_div_query(kk + 1, g.cap, rest, d, tu);
+        st = take(fp_div_query(g.k + 3, g.cap, rest, d, tu), d);
         if (!st.ok()) return st;
-        b = std::max(b, d.frame_bytes);
+        st = take(fp_div_query(g.cap + 1, g.cap, rest, d, tu), d);
+        if (!st.ok()) return st;
     }
     bytes = b;
     return ok_status();
@@ -610,15 +807,21 @@ status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, bool m1, co
     const int64_t top = m1 ? fp::expm1_top(x) : fp::exp_top(x), L2 = top - k;
     const bool tiny = m1 && fp::expm1_tiny(x, 64 * L2 + 2);
     const int64_t ke = m1 && !tiny ? fp::exp_top(x) - L2 : k;   // exp's limbs on the grid (expm1: may exceed k)
-    SBN4_INVARIANT(!m1 || tiny || ke <= expm1_exp_limbs(k), "fp expm1: exp's limbs within the plan's");
-    const geo g = geo_of(m1 ? expm1_exp_limbs(k) : k);
+    const int64_t kp = m1 ? expm1_exp_limbs(k) : k, dmax = fp_exp_dioph_max();   // the plan's exp limbs
+    SBN4_INVARIANT(!m1 || tiny || ke <= kp, "fp expm1: exp's limbs within the plan's");
+    // dioph where the run's exp is within the prime logs (an expm1 plan above them quotes both, section 15)
+    const bool dio = kp <= dmax || (m1 && !tiny && ke <= dmax);
+    const geo g = dio ? geo_of(std::min(kp, dmax), M_DIOPH) : geo_of(kp, M_BURST);
     if (e.stack.room(1) < own_bytes(g)) return insufficient(0, 0);
     frame_scope scope(e.stack);
-    ctx c{&e, mul_rule{&tu, e.team.t ? e.team.width : 1u, false}, {}, &tu, take_bufs(e, g), g};
+    ctx c{&e, mul_rule{&tu, e.team.t ? e.team.width : 1u, false}, {}, &tu, take_bufs(e, g), g, g.cap};
     uint64_t pb = 0;
     const status nq = needs(g, mul_limits{0, c.rule.threads}, tu, c.S, c.rule, pb);
     if (!nq.ok()) return nq;
-    if (!m1) return dioph_exp(c, z, x, L2, k, out);
+    auto expo = [&](limb *zz, int64_t kk, fxr &r) {
+        return dio ? dioph_exp(c, zz, x, L2, kk, r) : burst_exp(c, zz, x, L2, kk, r);
+    };
+    if (!m1) return expo(z, k, out);
     if (tiny) {
         out = tiny_expm1(c, z, x, L2, k);
         return ok_status();
@@ -626,7 +829,7 @@ status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, bool m1, co
     limb *w = c.b.v;
     fxr r{0, 0};
     if (ke > 0) {
-        const status st = dioph_exp(c, w, x, L2, ke, r);
+        const status st = expo(w, ke, r);
         if (!st.ok()) return st;
     }
     out = minus_one(z, w, r, L2, k, c.b.div);
@@ -637,9 +840,9 @@ status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, bool m1, co
 
 int64_t fp_exp_dioph_max() noexcept { return tb::plog_limbs - 3; }
 int64_t fp_exp_kmax(bool m1) noexcept {
-    if (!m1) return fp_exp_dioph_max();
-    int64_t k = (3 * fp_exp_dioph_max()) / 4;
-    while (expm1_exp_limbs(k) > fp_exp_dioph_max()) --k;
+    if (!m1) return BURST_MAX;
+    int64_t k = (3 * BURST_MAX) / 4;
+    while (expm1_exp_limbs(k) > BURST_MAX) --k;
     return k;
 }
 
@@ -662,18 +865,37 @@ status fp_exp_query(int64_t k, bool m1, const mul_limits &lim, fp_exp_plan &p, c
         r.limit = uint64_t(fp_exp_kmax(m1));
         return r;
     }
-    const int64_t kk = m1 ? expm1_exp_limbs(k) : k;
-    q.method = uint8_t(fp_exp_method::dioph);
-    const geo g = geo_of(kk);
-    q.J = uint8_t(chunks_of(g.Wd - 1));
-    const uint64_t own = own_bytes(g);
+    const int64_t kk = m1 ? expm1_exp_limbs(k) : k, dmax = fp_exp_dioph_max();
+    // the geometries a run may take: dioph within the prime logs; above them burst (and dioph for an expm1 whose exp
+    // is within them on the grid)
+    geo gs[2];
+    int ng = 0;
+    if (kk <= dmax) {
+        gs[ng++] = geo_of(kk, M_DIOPH);
+        q.method = uint8_t(fp_exp_method::dioph);
+        q.J = uint8_t(chunks_of(gs[0].Wd - 1));
+    } else {
+        gs[ng++] = geo_of(kk, M_BURST);
+        if (m1) gs[ng++] = geo_of(dmax, M_DIOPH);
+        q.method = uint8_t(fp_exp_method::burst);
+        int J = 0;
+        for (int64_t D = 0, L = 1, Ds = burst_stop(gs[0].Wd); D < gs[0].Wd && D < Ds; D += L, L = D) ++J;
+        q.J = uint8_t(J);
+    }
+    uint64_t own = 0;
+    for (int i = 0; i < ng; ++i) own = std::max(own, own_bytes(gs[i]));
     const bool short_room = lim.memory_bytes && lim.memory_bytes < own;
     const mul_limits rest{!lim.memory_bytes ? 0 : short_room ? 1 : lim.memory_bytes - own ? lim.memory_bytes - own : 1,
                                 lim.threads};
     slot S;
     mul_rule rule;
     uint64_t bytes = 0;
-    const status r = needs(g, rest, tu, S, rule, bytes);
+    status r = ok_status();
+    for (int i = 0; i < ng && r.ok(); ++i) {
+        uint64_t b = 0;
+        r = needs(gs[i], rest, tu, S, rule, b);
+        bytes = std::max(bytes, b);
+    }
     if (!r.ok() && r.c != code::insufficient) return r;
     if (short_room || !r.ok() || (lim.memory_bytes && lim.memory_bytes < own + bytes))
         return insufficient(own + bytes, lim.memory_bytes);

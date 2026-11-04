@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// exp and expm1 above the S tier (docs/design/functions.md 4.2, 7 step 3; docs/proofs/fp-exp.md sections 10-17; the
+// exp and expm1 above the S tier (docs/design/functions.md 4.2, 7 step 3; docs/proofs/fp-exp.md sections 10-20; the
 // public sbn4::fp::exp, expm1 in api/fp.hpp): the S kernel (core/fp/exp.cpp) to core::fp::exp_max_limbs, above it
 //   dioph  (k + 3 <= core::fp::gen::plog_limbs): the reduction mod log 2 and the multi-prime reduction by the
 //          relation table (logs of the primes 2 .. 41: owner 2026-11-04, "Prime-log tables to 4096"): exp(x) = 2^(q +
 //          c_0) (P / Q) exp(t'), t' < 2^-100 or so; exp(t') by J bit-burst chunks (binary splitting of exp(u / B^s))
 //          and the sinh series of the rest (rectangular splitting) with one square root;
-//   (above: not yet; fp_exp_kmax)
+//   burst  (above, to 2^22 limbs; owner 2026-11-04: no tables there): exp(x) = e^n exp(f), n = floor(|x|) (e by the
+//          series of exp(1), its powers), exp(f) by bit-burst chunks from f's top limb and the sinh series of the rest;
+//          an expm1 plan above the prime logs runs dioph where exp on its grid is within them
 // every integer product on one product slot of (W + 4) x (W + 4) limbs (plan/slot.hpp), the square root and the
 // division on their fp routes. Contract 05: the query is pure and quotes exactly; execution never fails.
 #pragma once
@@ -14,7 +16,7 @@
 
 namespace sbn4::plan {
 
-enum class fp_exp_method : uint8_t { s_kernel = 0, dioph = 1 };
+enum class fp_exp_method : uint8_t { s_kernel = 0, dioph = 1, burst = 2 };
 
 struct fp_exp_plan {
     int64_t k;               // the result's limbs: fp::exp_need, resp. fp::expm1_need (0: zero)
@@ -22,8 +24,8 @@ struct fp_exp_plan {
     uint32_t threads;        // the widest team the products may use
     uint8_t method;          // fp_exp_method
     uint8_t m1;              // expm1
-    uint8_t J;               // dioph: the bit-burst chunks before the series at the plan's W (a run at a smaller W:
-                             // that W's)
+    uint8_t J;               // the bit-burst chunks before the series at the plan's W (dioph: a run at a smaller W
+                             // takes that W's; burst: from f's top limb)
     uint8_t reserved;
 };
 static_assert(sizeof(fp_exp_plan) == 24 && std::is_trivially_copyable_v<fp_exp_plan> &&
@@ -31,8 +33,8 @@ static_assert(sizeof(fp_exp_plan) == 24 && std::is_trivially_copyable_v<fp_exp_p
 
 // The largest k of the dioph method (W + 1 working limbs and two more of x within the prime logs' limbs)
 int64_t fp_exp_dioph_max() noexcept;
-// The largest k a plan takes (unsupported above): exp's fp_exp_dioph_max(), expm1's where exp on its grid (4 k / 3 + 3
-// limbs) is within it (3074)
+// The largest k a plan takes (unsupported above): exp's 2^22, expm1's where exp on its grid (4 k / 3 + 3 limbs) is
+// within it
 int64_t fp_exp_kmax(bool m1) noexcept;
 
 // The query (pure, no allocation): ok; insufficient (subject::memory_bytes, needed = the quote) below the limits'

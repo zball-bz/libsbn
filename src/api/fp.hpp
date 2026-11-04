@@ -18,8 +18,8 @@
 //   sqrt of an x of at most fp_short_limbs  the short root (plan/fp.hpp short_root)
 //   limbs, from k = fp_short_root_min
 //   cbrt                                    the S kernel to 512 (no route table yet), Newton levels above (plan/fp.hpp)
-//   exp, expm1                              the S kernel to 512, the multi-prime reduction above to 4101 limbs (expm1:
-//                                           3074; plan/fexp.hpp), unsupported beyond
+//   exp, expm1                              the S kernel to 512, the multi-prime reduction to 4101 limbs (expm1: 3074),
+//                                           bit-burst with e^n above to 2^22 (plan/fexp.hpp), unsupported beyond
 // Same contract as the S kernels: |z - exact| < 2^leps, z normalized within its need, z disjoint from the inputs.
 // Failure (contract 02) only above the inline range: insufficient (subject::memory_bytes: e.stack's room is below the
 // smallest plan, needed = its quote) or unsupported (beyond the products' limits); z and out are then untouched.
