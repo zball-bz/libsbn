@@ -751,8 +751,11 @@ double series_abs_tail_log2(const series_facts &F, uint64_t a) noexcept {
 
 namespace {
 bounds_memo::entry &memo_slot(bounds_memo &m, uint32_t key, uint64_t a, uint64_t b) noexcept {
-    const uint64_t h = (a * 0x9e3779b97f4a7c15ull) ^ (b * 0xc2b2ae3d27d4eb4full) ^ (uint64_t(key) << 59);
-    bounds_memo::entry &x = m.e[(h ^ (h >> 29)) & (bounds_memo::size - 1)];
+    // (the top bits of the products: every bit of a, b and the key reaches them; the part must, or a node's three parts
+    // take one slot)
+    const uint64_t h = (a * 0x9e3779b97f4a7c15ull) ^ (b * 0xc2b2ae3d27d4eb4full) ^ (uint64_t(key) * 0xd6e8feb86659fd93ull);
+    static_assert(bounds_memo::size == 64, "the slot is the hash's top 6 bits");
+    bounds_memo::entry &x = m.e[h >> 58];
     if (x.key != key || x.a != a || x.b != b) x.key = key, x.a = a, x.b = b, x.valid = 0;
     return x;
 }

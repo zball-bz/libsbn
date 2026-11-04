@@ -55,7 +55,8 @@ double merge_ns(const ctx &c, const uint64_t *lr, const uint64_t *rr, unsigned n
 // rooms, its leaf batches' merges (a batch of L terms: L - 1) at about half the level's rooms times one leaf. A level
 // has nodes of two consecutive lengths at most (the halves of k and k + 1 are k / 2 or k / 2 + 1 rounded).
 double serial_ns(const ctx &c, uint64_t a, uint64_t b, unsigned need, unsigned threads) noexcept {
-    level lv[max_levels];
+    level_table tab;
+    level *const lv = tab.data();
     const unsigned n = levels_of(c, a, b, lv, false);
     const uint64_t lr = leaf_room(c.F);
     uint64_t len[2] = {b - a, 0}, cnt[2] = {1, 0};   // the level's lengths and their node counts

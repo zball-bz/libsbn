@@ -542,7 +542,7 @@ status constant_digits_query(constant_id id, uint64_t digits, const series_limit
                              digits_plan &d) noexcept {
     if (unsigned(id) >= constant_count) return d = digits_plan{}, unsupported();
     if (id == constant_id::gamma) {
-        d = digits_plan{};
+        d.layout = {}, d.frame_bytes = 0;   // (the value's plan: gamma_query resets it; one 56 KB clear, not two)
         d.digits = digits;
         const int64_t leps = -int64_t(std::ceil(double(digits) * 3.3219280948873623)) - digits_guard_bits;
         series_limits vl = lim;
@@ -557,7 +557,7 @@ status constant_digits_query(constant_id id, uint64_t digits, const series_limit
 
 status constant_digits_query(const constant_formula &f, uint64_t digits, const series_limits &lim,
                              const series_switches &sw, digits_plan &d) noexcept {
-    d = digits_plan{};
+    d.layout = {}, d.frame_bytes = 0;   // (the value's plan: constant_query resets it; one 56 KB clear, not two)
     d.digits = digits;
     const int64_t leps = -int64_t(std::ceil(double(digits) * 3.3219280948873623)) - digits_guard_bits;
     series_limits vl = lim;

@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <new>
 #include <type_traits>
 #include <utility>
 
@@ -150,6 +151,12 @@ struct level {
     uint8_t words;             // its batches on words (word_batch): every leaf part of the subtree a word, the rooms
                                // holding the batches' values with their powers of two
     uint64_t work[3];          // its batches' working limbs on exact integers (exact_batch: their powers of two in)
+};
+// A level table's storage: levels_of constructs the levels it fills (an array of max_levels default-constructed levels
+// wrote 12 KB of product needs a serial subtree, bsplit.md 9.2 D)
+struct level_table {
+    alignas(level) unsigned char raw[sizeof(level) * max_levels];
+    level *data() noexcept { return reinterpret_cast<level *>(raw); }
 };
 inline uint64_t level_lo(uint64_t len, unsigned l) noexcept { return std::max<uint64_t>(len >> l, 1); }
 inline uint64_t level_hi(uint64_t len, unsigned l) noexcept { return (len >> l) + ((len & ((uint64_t(1) << l) - 1)) != 0); }
