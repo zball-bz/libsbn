@@ -28,6 +28,9 @@
 //                                           unsupported for x.e > 512; asin, acos |x| > 1 and atan2 (0, 0):
 //                                           subject::domain; with a basis of the caller's (series/trig_basis.hpp)
 //                                           the reduction by Gaussian primes above 504
+//   sinh, cosh, tanh, asinh, acosh, atanh   exp, expm1, log, log1p and one division or root (plan/fhyp.hpp) at every
+//                                           size to fp_hyp_kmax; with an exp basis where those take it; acosh x < 1,
+//                                           atanh |x| >= 1: subject::domain
 //   log, log1p                              the S kernel to 511, the multi-prime reduction to 4101 limbs, bit-burst
 //                                           with e^n above to 3145726 (plan/flog.hpp), unsupported beyond; with a basis
 //                                           (exp's) its reduction above 4101; outside the domain (x <= 0, resp. x <= -1)
@@ -42,6 +45,7 @@
 #pragma once
 #include "core/fp/kernel.hpp"
 #include "plan/fexp.hpp"
+#include "plan/fhyp.hpp"
 #include "plan/flog.hpp"
 #include "plan/ftrig.hpp"
 #include "plan/fp.hpp"
@@ -181,6 +185,57 @@ namespace sbn4::fp {
 }
 [[nodiscard]] inline status atan2(const exec &e, fxr &out, limb *z, const fx &y, const fx &x, int64_t leps) noexcept {
     return plan::fp_atan2_call(e, out, z, y, x, leps);
+}
+// out, z = sinh x, cosh x, tanh x, asinh x, acosh x (x >= 1), atanh x (|x| < 1) within 2^leps; z has room for the need's
+// limbs (fp::sinh_need .. fp::atanh_need); outside the domain unsupported (subject::domain).
+[[nodiscard]] inline status sinh(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps) noexcept {
+    return plan::fp_hyp_call(e, out, z, x, leps, plan::fp_hyp_fn::sinh);
+}
+[[nodiscard]] inline status cosh(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps) noexcept {
+    return plan::fp_hyp_call(e, out, z, x, leps, plan::fp_hyp_fn::cosh);
+}
+[[nodiscard]] inline status tanh(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps) noexcept {
+    return plan::fp_hyp_call(e, out, z, x, leps, plan::fp_hyp_fn::tanh);
+}
+[[nodiscard]] inline status asinh(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps) noexcept {
+    return plan::fp_hyp_call(e, out, z, x, leps, plan::fp_hyp_fn::asinh);
+}
+[[nodiscard]] inline status acosh(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps) noexcept {
+    return plan::fp_hyp_call(e, out, z, x, leps, plan::fp_hyp_fn::acosh);
+}
+[[nodiscard]] inline status atanh(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps) noexcept {
+    return plan::fp_hyp_call(e, out, z, x, leps, plan::fp_hyp_fn::atanh);
+}
+// The same with an exp basis (series/exp_basis.hpp): taken by their exp, expm1, log, log1p where those take it
+[[nodiscard]] inline status sinh(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,
+                                 const plan::fp_exp_basis &basis) noexcept {
+    SBN4_REQUIRE(basis.head, "fp sinh: an open basis");
+    return plan::fp_hyp_call(e, out, z, x, leps, plan::fp_hyp_fn::sinh, plan::default_tuning(), &basis);
+}
+[[nodiscard]] inline status cosh(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,
+                                 const plan::fp_exp_basis &basis) noexcept {
+    SBN4_REQUIRE(basis.head, "fp cosh: an open basis");
+    return plan::fp_hyp_call(e, out, z, x, leps, plan::fp_hyp_fn::cosh, plan::default_tuning(), &basis);
+}
+[[nodiscard]] inline status tanh(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,
+                                 const plan::fp_exp_basis &basis) noexcept {
+    SBN4_REQUIRE(basis.head, "fp tanh: an open basis");
+    return plan::fp_hyp_call(e, out, z, x, leps, plan::fp_hyp_fn::tanh, plan::default_tuning(), &basis);
+}
+[[nodiscard]] inline status asinh(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,
+                                  const plan::fp_exp_basis &basis) noexcept {
+    SBN4_REQUIRE(basis.head, "fp asinh: an open basis");
+    return plan::fp_hyp_call(e, out, z, x, leps, plan::fp_hyp_fn::asinh, plan::default_tuning(), &basis);
+}
+[[nodiscard]] inline status acosh(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,
+                                  const plan::fp_exp_basis &basis) noexcept {
+    SBN4_REQUIRE(basis.head, "fp acosh: an open basis");
+    return plan::fp_hyp_call(e, out, z, x, leps, plan::fp_hyp_fn::acosh, plan::default_tuning(), &basis);
+}
+[[nodiscard]] inline status atanh(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,
+                                  const plan::fp_exp_basis &basis) noexcept {
+    SBN4_REQUIRE(basis.head, "fp atanh: an open basis");
+    return plan::fp_hyp_call(e, out, z, x, leps, plan::fp_hyp_fn::atanh, plan::default_tuning(), &basis);
 }
 // The same with a basis (as sin's): taken above the S tier where the first octant's angle is not below B^-1
 [[nodiscard]] inline status asin(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,

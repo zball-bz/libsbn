@@ -244,6 +244,62 @@ constexpr bool asin_domain(const fx &x) noexcept {   // |x| <= 1
         if (x.d[i]) return false;
     return true;
 }
+// sinh, cosh, tanh, asinh, acosh, atanh (docs/proofs/fp-hyp.md section 1). e_top >= the limb exponent of the result
+// (|f(x)| < B^e_top), at most one above the exact one: sinh |x| < 1: x.e, + 1 when sinh(1) |x| may reach B^x.e (sinh s <=
+// s sinh 1 on s < 1), else exp_top(|x|) (sinh s < e^s); cosh |x| < 1: 1 (cosh in [1, 1.55)), else exp_top(|x|); tanh x.e
+// for |x| < 1 (|tanh x| <= |x|), else 0 (|tanh x| < 1); asinh x.e for |x| < 1 (asinh s <= s), else 1 (asinh s <= log(3 s)
+// < B over the format); acosh (x >= 1) 1 from x >= 2 (acosh x <= log(2 x) < B), else x = 1 + t with j zero limbs under
+// the units, t < B^-j, acosh <= sqrt(2 t) < sqrt 2 B^(-j / 2): 1 - ceil(j / 2), x = 1: -2^60 (zero); atanh (|x| < 1)
+// x.e for x.e < 0 (+ 1 at the top limb's edge: atanh s <= s (1 + s^2)), x.e = 0: 1 from |x| >= 1/2, else 0 (atanh 1/2 <
+// 0.55). k = e_top - L2 result limbs on grid L2 = floor((leps - 2) / 64); error < 4 units of grid L2 <= 2^leps. k <= 0:
+// zero. Domains: acosh x >= 1, atanh |x| < 1 (else unsupported, subject::domain).
+constexpr int64_t sinh_top(const fx &x) noexcept {
+    if (x.e >= 1) return exp_top(fx{x.d, x.e, x.ns & ~sign_bit});
+    return x.e + (double(x.d[len(x.ns) - 1]) * 1.1752011936438014 * (1 + 0x1p-40) >= 0x1p64 ? 1 : 0);
+}
+constexpr int64_t cosh_top(const fx &x) noexcept { return x.e >= 1 ? exp_top(fx{x.d, x.e, x.ns & ~sign_bit}) : 1; }
+constexpr int64_t tanh_top(const fx &x) noexcept { return x.e <= 0 ? x.e : 0; }
+constexpr int64_t asinh_top(const fx &x) noexcept { return x.e <= 0 ? x.e : 1; }
+constexpr bool acosh_domain(const fx &x) noexcept { return !(x.ns & sign_bit) && x.e >= 1; }   // (x >= 1: x.e >= 1, x nonzero)
+constexpr int64_t acosh_top(const fx &x) noexcept {
+    const int64_t n = len(x.ns);
+    if (x.e >= 2 || x.d[n - 1] >= 2) return 1;
+    int64_t i = n - 2;
+    while (i >= 0 && !x.d[i]) --i;
+    if (i < 0) return -(int64_t(1) << 60);   // x = 1
+    const int64_t j = n - 2 - i;             // t >= B^-(j + 1)
+    return 1 - (j + 1) / 2;
+}
+constexpr bool atanh_domain(const fx &x) noexcept { return x.e <= 0; }   // |x| < 1
+constexpr int64_t atanh_top(const fx &x) noexcept {
+    const limb t = x.d[len(x.ns) - 1];
+    if (x.e == 0) return t >> 63 ? 1 : 0;
+    return x.e + (double(t) * (1 + 0x1p-40) >= 0x1p64 ? 1 : 0);
+}
+constexpr int64_t sinh_need(const fx &x, int64_t leps) noexcept {
+    const int64_t k = sinh_top(x) - ((leps - 2) >> 6);
+    return k > 0 ? k : 0;
+}
+constexpr int64_t cosh_need(const fx &x, int64_t leps) noexcept {
+    const int64_t k = cosh_top(x) - ((leps - 2) >> 6);
+    return k > 0 ? k : 0;
+}
+constexpr int64_t tanh_need(const fx &x, int64_t leps) noexcept {
+    const int64_t k = tanh_top(x) - ((leps - 2) >> 6);
+    return k > 0 ? k : 0;
+}
+constexpr int64_t asinh_need(const fx &x, int64_t leps) noexcept {
+    const int64_t k = asinh_top(x) - ((leps - 2) >> 6);
+    return k > 0 ? k : 0;
+}
+constexpr int64_t acosh_need(const fx &x, int64_t leps) noexcept {
+    const int64_t k = acosh_top(x) - ((leps - 2) >> 6);
+    return k > 0 ? k : 0;
+}
+constexpr int64_t atanh_need(const fx &x, int64_t leps) noexcept {
+    const int64_t k = atanh_top(x) - ((leps - 2) >> 6);
+    return k > 0 ? k : 0;
+}
 // sin's, atan's, tan's and asin's tiny arguments: |x| < 2^-z with 5 z >= -64 L2 + 8, where x -+ x^3 / 6 (resp. / 3) is within
 // 2^(64 L2 - 8) (the kernels take them without the reduction; their working limbs stay within 5 k / 4 + 2 above them)
 constexpr bool trig_tiny(const fx &x, int64_t leps) noexcept {

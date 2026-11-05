@@ -13,7 +13,7 @@ extern "C" {
 #endif
 #define COMP_PMAX 32
 enum { COMP_MPFR, COMP_ARF, COMP_NFLOAT, COMP_MPF, COMP_ARB, COMP_MPREAL, COMP_NLIB };
-enum { COMP_ADD, COMP_SUB, COMP_MUL, COMP_SQR, COMP_DIV, COMP_INV, COMP_SQRT, COMP_RSQRT, COMP_CBRT, COMP_EXP, COMP_EXPM1, COMP_LOG, COMP_LOG1P, COMP_SIN, COMP_COS, COMP_ATAN, COMP_TAN, COMP_ASIN, COMP_ACOS, COMP_ATAN2 };   /* INV: 1 / b; SQRT .. ACOS: of a; ATAN2: (a, b) = (y, x) */
+enum { COMP_ADD, COMP_SUB, COMP_MUL, COMP_SQR, COMP_DIV, COMP_INV, COMP_SQRT, COMP_RSQRT, COMP_CBRT, COMP_EXP, COMP_EXPM1, COMP_LOG, COMP_LOG1P, COMP_SIN, COMP_COS, COMP_ATAN, COMP_TAN, COMP_ASIN, COMP_ACOS, COMP_ATAN2, COMP_SINH, COMP_COSH, COMP_TANH, COMP_ASINH, COMP_ACOSH, COMP_ATANH };   /* INV: 1 / b; SQRT .. ACOS, SINH .. ATANH: of a; ATAN2: (a, b) = (y, x) */
 typedef struct { const uint64_t *d; int64_t e; uint64_t ns; } comp_fx;   /* = sbn4::fp::fx */
 typedef struct { int64_t e; uint64_t ns; } comp_fxr;                       /* = sbn4::fp::fxr (the wrappers return {0, 0}) */
 typedef comp_fxr (*comp_fn)(uint64_t *z, const comp_fx *v, int64_t leps);

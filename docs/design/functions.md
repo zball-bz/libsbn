@@ -391,3 +391,9 @@ v3 的 `src/float/` 有根、exp/expm1、log/log1p、AGM、bit-burst、sin/cos�
   高斯素数 1 + i、2 + i、3 + 2i… 的角 θ_j = 2 arg π_j 到 L = k + 8 个 limb（θ_0 = π/2 顺便替掉表外的 2 atan(1)）和 exp 同样的 LLL 层。
   sin、cos、tan：约化、折到 [0, π/4]、Babai 选 c、余量精确，bit-burst 从 i^(c_0) A²（A = Π π_j^c_j，N = |A|² 做分母）乘下去；atan：估计、
   Babai、向量乘 conj(A)²，从余量的深度读起。公开入口 `fp::sin(..., basis)` .. `fp::atan(..., basis)`。
+
+### 9.5 sinh、cosh、tanh、asinh、acosh、atanh（2026-11-06，`bench/runs/2026-11-06_hyp/README.md`，证明 `docs/proofs/fp-hyp.md`）
+
+- exp、expm1、log、log1p 加一次除法或开方的组合（`src/plan/fhyp.cpp`），每个中间量为正、没有相消，各块经它自己的调用（内联 S 核或
+  计划）；查询报"自己的缓冲 + 各块在 k + 1 .. k + 4 上最大的报价"；一次调用直接在帧里跑。带 exp 基的重载。
+- 64 limb 以上是 exp / log1p 的 1.04–1.5 倍；小 k 的开销（k = 1：sinh 9 倍于 exp）来自 k + 3 个 limb 的块：S 层定长核还没做。
