@@ -15,6 +15,7 @@ fl = ['-O2', '-g', '-Wall', '-Wextra', '-Werror', '-Isrc', '-ffunction-sections'
       '-mavx512vbmi', '-mavx512vbmi2', '-mavx512vpopcntdq', '-mpclmul', '-mvpclmulqdq', '-mtune=znver5', '-std=c++20',
       '-fno-exceptions', '-fno-rtti']
 scr = f'{root}/build/scratch/logbig'
+os.makedirs(scr, exist_ok=True)
 if os.path.exists(out): os.remove(out)
 objs = []
 for i, reps in enumerate(variants, 1):
