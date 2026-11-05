@@ -151,6 +151,47 @@ constexpr bool expm1_tiny(const fx &x, int64_t leps) noexcept {
     return 4 * z >= -64 * ((leps - 2) >> 6) + 8;
 }
 
+// log, x > 0, and log1p, x > -1 (docs/proofs/fp-log.md section 1). e_top >= the limb exponent of the result (|f(x)| <
+// B^e_top), at most one above the exact one (the result's top limb then zero, stripped); log x = 0 (x = 1): -2^60 (k <=
+// 0, the result zero). log: |log x| >= 1 outside [1/e, B) up to one limb, else from the closeness of x to 1: x = 1 + f
+// with j zero limbs under the units limb, f < B^-j, log x < f: -j; x = 1 - g below 1 with j all-ones limbs on top,
+// g <= B^-j, |log x| < 2 g: 0 for j = 0, 1 - j above (O(j) limbs read). log1p: x >= 1: 1; |x| < 1: |x| e_top's of x for
+// x >= 0 (log(1 + x) <= x), x.e + 1 for x < 0 from |x| >= 1/2 on (|log(1 + x)| < 2 |x| below). k = e_top - L2 result
+// limbs on grid L2 (L2 = floor((leps - 2) / 64)); error < 4 units of grid L2 <= 2^leps. k <= 0: zero.
+constexpr bool log_domain(const fx &x) noexcept { return !(x.ns & sign_bit); }
+constexpr bool log1p_domain(const fx &x) noexcept { return !(x.ns & sign_bit) || x.e <= 0; }
+constexpr int64_t log_top(const fx &x) noexcept {
+    const int64_t n = len(x.ns);
+    const limb t = x.d[n - 1];
+    if (x.e >= 2 || x.e <= -1) return 1;   // x >= B or x < 1 / B: |log x| > 44
+    if (x.e == 1) {                        // x in [1, B)
+        if (t >= 2) return 1;
+        int64_t i = n - 2;
+        while (i >= 0 && !x.d[i]) --i;
+        if (i < 0) return -(int64_t(1) << 60);   // x = 1
+        return -(n - 2 - i);                     // f >= B^-(j + 1), j = n - 2 - i zero limbs
+    }
+    if (t < 0x5f00000000000000ull) return 1;   // x < 0.371: |log x| > 0.99
+    int64_t j = 0;
+    while (j < n && x.d[n - 1 - j] == ~limb(0)) ++j;
+    return j == 0 ? 0 : 1 - j;
+}
+constexpr int64_t log_need(const fx &x, int64_t leps) noexcept {
+    const int64_t k = log_top(x) - ((leps - 2) >> 6);
+    return k > 0 ? k : 0;
+}
+constexpr int64_t log1p_top(const fx &x) noexcept {
+    if (x.e >= 1) return 1;   // (x >= 1: log(1 + x) >= log 2)
+    return x.e + ((x.ns & sign_bit) && (x.d[len(x.ns) - 1] >> 63) ? 1 : 0);
+}
+constexpr int64_t log1p_need(const fx &x, int64_t leps) noexcept {
+    const int64_t k = log1p_top(x) - ((leps - 2) >> 6);
+    return k > 0 ? k : 0;
+}
+// log1p's tiny arguments (docs/proofs/fp-log.md section 6): |x| < 2^-z with 4 z >= -64 L2 + 8, where x - x^2 / 2 +
+// x^3 / 3 is within 2^(64 L2 - 9) (the kernel takes them without the reduction)
+constexpr bool log1p_tiny(const fx &x, int64_t leps) noexcept { return expm1_tiny(x, leps); }
+
 namespace detail {
 // An input of every operation: normalized, nonzero, within contract 04's ranges.
 constexpr bool valid(const fx &x) noexcept {

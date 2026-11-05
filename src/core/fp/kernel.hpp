@@ -38,6 +38,8 @@ sbn4::fp::fxr sbn4_fp_sqrt(sbn4::fp::limb *z, const sbn4::fp::fx *x, int64_t lep
 sbn4::fp::fxr sbn4_fp_cbrt(sbn4::fp::limb *z, const sbn4::fp::fx *x, int64_t leps) noexcept;
 sbn4::fp::fxr sbn4_fp_exp(sbn4::fp::limb *z, const sbn4::fp::fx *x, int64_t leps) noexcept;
 sbn4::fp::fxr sbn4_fp_expm1(sbn4::fp::limb *z, const sbn4::fp::fx *x, int64_t leps) noexcept;
+sbn4::fp::fxr sbn4_fp_log(sbn4::fp::limb *z, const sbn4::fp::fx *x, int64_t leps) noexcept;
+sbn4::fp::fxr sbn4_fp_log1p(sbn4::fp::limb *z, const sbn4::fp::fx *x, int64_t leps) noexcept;
 }
 
 
@@ -64,6 +66,11 @@ constexpr size_t cbrt_stack_bytes(int64_t k) noexcept {
     const size_t a = size_t(6144 + 112 * k), b = size_t(2048 + 176 * k);
     return a > b ? a : b;
 }
+// log, log1p (core/fp/log.cpp): log_need, log1p_need. 511: the division of t (the guard limb's grid) stays within 512
+inline constexpr int64_t log_max_limbs = 511;
+// The machine stack of log / log1p at k (spec/entries.json fp_log / fp_log1p: the entry's const plus this;
+// docs/proofs/fp-log.md section 7): the reduction's buffers (about 22 W limbs, W <= k + 7) and the division's frame
+constexpr size_t log_stack_bytes(int64_t k) noexcept { return k <= 0 ? 0 : size_t(96 * 1024 + 192 * k); }
 inline constexpr int64_t mul_max_limbs = 512;
 // The machine stack of mul / sqr at k (spec/entries.json fp_mul's const plus this): the u52 high product's
 // reservation (40k + 256 bytes) or the full product's u52 scratch, whichever is larger.
@@ -166,6 +173,21 @@ inline fxr expm1(limb *z, const fx &x, int64_t leps) noexcept {
                  "fp expm1: exp_need <= exp_max_limbs, or tiny (the S tier)");
     SBN4_REQUIRE(sbn4::fp::detail::disjoint(z, expm1_need(x, leps), x), "fp expm1: z disjoint from the input");
     return sbn4_fp_expm1(z, &x, leps);
+}
+// z = log(x), x > 0, resp. log(1 + x), x > -1, within 2^leps (core/fp/log.cpp); z has room for log_need, resp.
+// log1p_need, limbs; that need <= log_max_limbs.
+inline fxr log(limb *z, const fx &x, int64_t leps) noexcept {
+    SBN4_REQUIRE(sbn4::fp::detail::valid(x) && log_domain(x) && leps <= max_leps && leps >= -max_leps, "fp log: x > 0 and leps");
+    SBN4_REQUIRE(log_need(x, leps) <= log_max_limbs, "fp log: k <= log_max_limbs (the S tier)");
+    SBN4_REQUIRE(sbn4::fp::detail::disjoint(z, log_need(x, leps), x), "fp log: z disjoint from the input");
+    return sbn4_fp_log(z, &x, leps);
+}
+inline fxr log1p(limb *z, const fx &x, int64_t leps) noexcept {
+    SBN4_REQUIRE(sbn4::fp::detail::valid(x) && log1p_domain(x) && leps <= max_leps && leps >= -max_leps,
+                 "fp log1p: x > -1 and leps");
+    SBN4_REQUIRE(log1p_need(x, leps) <= log_max_limbs, "fp log1p: k <= log_max_limbs (the S tier)");
+    SBN4_REQUIRE(sbn4::fp::detail::disjoint(z, log1p_need(x, leps), x), "fp log1p: z disjoint from the input");
+    return sbn4_fp_log1p(z, &x, leps);
 }
 // z = 1 / sqrt(x) within 2^leps, x > 0 (avx512/rsqrt_entry.S); z has room for rsqrt_need limbs; k <= 512.
 inline fxr rsqrt(limb *z, const fx &x, int64_t leps) noexcept {

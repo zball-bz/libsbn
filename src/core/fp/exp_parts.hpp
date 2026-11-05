@@ -16,6 +16,28 @@ using limb = uint64_t;
 using u128 = unsigned __int128;
 namespace fpn = sbn4::fp;
 
+extern "C" {
+// src/core/fp/x86_64/shift_add.s: rp = up + (vp << cnt) (returns the top bits plus the carry); rp += the window of up
+// shifted right by cnt (in place for rp <= up; returns the carry). n >= 1, 1 <= cnt <= 63.
+uint64_t sbn4_fp_addlsh_n(uint64_t *rp, const uint64_t *up, const uint64_t *vp, long n, unsigned cnt) noexcept;
+uint64_t sbn4_fp_addrsh_n(uint64_t *rp, const uint64_t *up, long n, unsigned cnt) noexcept;
+}
+
+// y (n limbs) += floor(y / 2^s), s >= 1, in one pass (shift_add.s; s a multiple of 64: plain limbs)
+inline void shift_add(limb *y, int64_t n, int64_t s) noexcept {
+    const int64_t q = s >> 6, m = n - q;
+    const unsigned b = unsigned(s & 63);
+    if (m <= 0) return;
+    unsigned long long c;
+    if (b) {
+        c = sbn4_fp_addrsh_n(y, y + q, long(m), b);
+    } else {
+        c = 0;
+        for (int64_t i = 0; i < m; ++i) y[i] = __builtin_addcll(y[i], y[i + q], c, &c);
+    }
+    if (c && m < n) core::add_1(y + m, size_t(n - m), c);
+}
+
 // floor(a / d) into r (n limbs, r may equal a); the remainder returned. One 2-by-1 chain (about 13 cycles per limb: its
 // latency); from 64 limbs four chains at once (about 10 cycles per limb, measured 2026-11-04): the remainders of the
 // upper three quarters first (three chains), carried down by B^L mod d, then the four quotient chains, each from its
@@ -175,6 +197,93 @@ inline void series_rect(const limb *u, int64_t W, int R, int N, int m, limb *y, 
         lo_prev = lo;
     }
     div1(T, T, W + 2, d);
+    std::memcpy(y, T, size_t(W + 1) * 8);
+}
+
+// sum_(j <= N) u^j / (2j + 1) into y (W + 1 limbs, the units limb on top) for u (W limbs) < 2^-R: atanh(t) / t at u = t^2
+// (docs/proofs/fp-log.md section 3). series_rect's powers, blocks, windows and boundary products; the coefficients by
+// groups (FLINT's series_rs.c): descending j, the consecutive j whose odd numbers' product D stays below 2^62 form a
+// group, H = T / D within it and each term P_i (D / (2j + 1)) added by addmul_1 (exact numerators); a new group rescales
+// T to floor(T / D) D' (div1, mul_1). H_b < 4 / 3 (u < 2^-2) keeps T < 2^63 B^W. ws: (m + 3) (W + 3) limbs.
+template <class Hmul>
+inline void series_odd(const limb *u, int64_t W, int R, int N, int m, limb *y, limb *ws, Hmul &&hmul) noexcept {
+    const int64_t S = W + 3;
+    limb *P = ws, *T = P + int64_t(m + 1) * S, *prod = T + S;
+    std::memcpy(P + S, u, size_t(W) * 8);
+    auto zl = [&](int i) { const int64_t z = (int64_t(i) * R) >> 6; return z < W - 1 ? z : W - 1; };
+    for (int i = 2; i <= m; ++i) {
+        const int a = i % 2 == 0 ? i / 2 : i - 1, b = i - a;
+        const int64_t za = zl(a), zb = zl(b), n1 = W - za - zb;
+        limb *Pi = P + i * S;
+        if (n1 >= 1) hmul(Pi, P + a * S + zb, P + b * S + za, n1);
+        for (int64_t k = n1 > 0 ? n1 : 0; k < W; ++k) Pi[k] = 0;
+    }
+    const int64_t zm = zl(m);
+    const int nb = (N + 1 + m - 1) / m;
+    int64_t lo_prev = W;
+    bool any = false;
+    limb D = 1;
+    int glo = N + 1;   // the current group: the j from glo up
+    for (int b = nb - 1; b >= 0; --b) {
+        const int64_t drop = (int64_t(b) * m * R) / 64, Wb = W - drop > 1 ? W - drop : 1, lo = W - Wb;
+        for (int64_t i = lo; i < lo_prev; ++i) T[i] = 0;
+        if (any) {   // T = P_m T (series_rect's boundary product)
+            const int64_t z = zm < Wb - 1 ? zm : Wb - 1, n1 = Wb - z;
+            const limb *Pm = P + m * S + lo;
+            const limb t0 = T[W], t1 = T[W + 1];
+            hmul(prod + lo, Pm, T + lo + z, n1);
+            std::memcpy(T + lo, prod + lo, size_t(n1) * 8);
+            for (int64_t k = lo + n1; k < W + 2; ++k) T[k] = 0;
+            u128 acc = 0;
+            if (t0) acc += core::addmul_1(T + lo, Pm, size_t(n1), t0);
+            if (t1) {
+                if (n1 > 1) acc += core::addmul_1(T + lo + 1, Pm, size_t(n1 - 1), t1);
+                acc += u128(Pm[n1 - 1]) * t1;
+            }
+            for (int64_t k = lo + n1; acc && k < W + 2; ++k) {
+                const u128 sm = u128(T[k]) + limb(acc);
+                T[k] = limb(sm);
+                acc = (acc >> 64) + (sm >> 64);
+            }
+        }
+        for (int i = m - 1; i >= 0; --i) {
+            const int j = b * m + i;
+            if (j > N) continue;
+            if (j < glo) {   // a new group from j down
+                limb Dn = limb(2 * j + 1);
+                int l = j - 1;
+                while (l >= 0 && !((u128(Dn) * limb(2 * l + 1)) >> 62)) Dn *= limb(2 * l + 1), --l;
+                glo = l + 1;
+                if (any) {
+                    div1(T + lo, T + lo, Wb + 2, D);
+                    (void)core::mul_1(T + lo, T + lo, size_t(Wb + 2), Dn);
+                }
+                D = Dn;
+            }
+            const limb a = D / limb(2 * j + 1);
+            if (!any) {   // the first term: T = P_i a
+                for (int64_t l = lo; l < W + 2; ++l) T[l] = 0;
+                if (i) T[W] = core::mul_1(T + lo, P + i * S + lo, size_t(Wb), a);
+                else T[W] = a;
+                any = true;
+                continue;
+            }
+            int64_t at = W;   // the carry's limb
+            u128 acc = a;
+            if (i) {   // P_i a on the window's low Wb - z(i) limbs (the rest zero)
+                const int64_t z = zl(i) < Wb - 1 ? zl(i) : Wb - 1;
+                at = W - z;
+                acc = core::addmul_1(T + lo, P + i * S + lo, size_t(Wb - z), a);
+            }
+            for (int64_t k = at; acc && k < W + 2; ++k) {
+                const u128 sm = u128(T[k]) + limb(acc);
+                T[k] = limb(sm);
+                acc = (acc >> 64) + (sm >> 64);
+            }
+        }
+        lo_prev = lo;
+    }
+    div1(T, T, W + 2, D);
     std::memcpy(y, T, size_t(W + 1) * 8);
 }
 

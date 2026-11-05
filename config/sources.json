@@ -347,6 +347,13 @@
    "isa": "any"
   },
   {
+   "path": "src/core/fp/log.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "core",
+   "isa": "any"
+  },
+  {
    "path": "src/core/fp/x86_64/shift_add.s",
    "language": "asm",
    "group": "native",

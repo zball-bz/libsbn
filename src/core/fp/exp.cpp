@@ -48,12 +48,7 @@ inline void series_rect(const limb *u, int64_t W, int R, int N, int m, limb *y, 
         core::mulhigh(r, a, b, size_t(n)); }, [](int j) { return limb(j + 1); });
 }
 
-extern "C" {
-// src/core/fp/x86_64/shift_add.s: rp = up + (vp << cnt) (returns the top bits plus the carry); rp += the window of up
-// shifted right by cnt (in place for rp <= up; returns the carry). n >= 1, 1 <= cnt <= 63.
-uint64_t sbn4_fp_addlsh_n(uint64_t *rp, const uint64_t *up, const uint64_t *vp, long n, unsigned cnt) noexcept;
-uint64_t sbn4_fp_addrsh_n(uint64_t *rp, const uint64_t *up, long n, unsigned cnt) noexcept;
-}
+using xp::sbn4_fp_addlsh_n;
 
 constexpr int RMAX = tab::log1p2_count;
 
@@ -62,20 +57,7 @@ constexpr int RMAX = tab::log1p2_count;
 // not the cost; the number of rows R is)
 inline const limb *lrow(int i, int64_t W) noexcept { return tab::log1p2[i - 1] + (tab::log1p2_limbs - W); }
 
-// y (n limbs) += floor(y / 2^s), s >= 1, in one pass (shift_add.s; s a multiple of 64: plain limbs)
-inline void shift_add(limb *y, int64_t n, int64_t s) noexcept {
-    const int64_t q = s >> 6, m = n - q;
-    const unsigned b = unsigned(s & 63);
-    if (m <= 0) return;
-    unsigned long long c;
-    if (b) {
-        c = sbn4_fp_addrsh_n(y, y + q, long(m), b);
-    } else {
-        c = 0;
-        for (int64_t i = 0; i < m; ++i) y[i] = __builtin_addcll(y[i], y[i + q], c, &c);
-    }
-    if (c && m < n) core::add_1(y + m, size_t(n - m), c);
-}
+using xp::shift_add;
 
 // ---- the fixed sizes W <= FIXED_W (section 4): the same reduction and reconstruction unrolled, the series
 // 1 + u + u^2 H_2, H_2 = sum_{j >= 2} u^(j-2) / j! by Horner from the table's floor(B^n / j!), step j on the top
