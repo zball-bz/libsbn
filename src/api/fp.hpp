@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The fp operations at any size (docs/design/fp-large.md; contract 04's fp: internal to the library, the ball layer's
 // midpoints and the library's own algorithms): the one header for them, sbn4::fp::{mul, sqr, inv, rsqrt, div, sqrt, cbrt,
-// exp, expm1}
+// exp, expm1, log, log1p}
 // with an exec. The format and the result sizes: core/fp/format.hpp; the S kernels themselves (no exec, k <= 512, the
 // machine stack only, never fail): core/fp/kernel.hpp, sbn4::core::fp.
 //
@@ -21,6 +21,8 @@
 //   exp, expm1                              the S kernel to 512, the multi-prime reduction to 4101 limbs (expm1: 3074),
 //                                           bit-burst with e^n above to 2^22 (plan/fexp.hpp), unsupported beyond; with
 //                                           a basis of the caller's (series/exp_basis.hpp) its reduction above 4101
+//   log, log1p                              the S kernel to 511 (plan/flog.hpp), unsupported above for now; outside the
+//                                           domain (x <= 0, resp. x <= -1) unsupported, subject::domain
 // Same contract as the S kernels: |z - exact| < 2^leps, z normalized within its need, z disjoint from the inputs.
 // Failure (contract 02) only above the inline range: insufficient (subject::memory_bytes: e.stack's room is below the
 // smallest plan, needed = its quote) or unsupported (beyond the products' limits); z and out are then untouched.
@@ -30,6 +32,7 @@
 #pragma once
 #include "core/fp/kernel.hpp"
 #include "plan/fexp.hpp"
+#include "plan/flog.hpp"
 #include "plan/fp.hpp"
 
 namespace sbn4::fp {
@@ -98,6 +101,18 @@ namespace sbn4::fp {
                                   const plan::fp_exp_basis &basis,
                                   const plan::tuning &tu = plan::default_tuning()) noexcept {
     return plan::fp_expm1_call(e, out, z, x, leps, basis, tu);
+}
+
+// out, z = log(x) within 2^leps, x > 0; z has room for log_need(x, leps) limbs. x <= 0: unsupported (subject::domain).
+[[nodiscard]] inline status log(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,
+                                const plan::tuning &tu = plan::default_tuning()) noexcept {
+    return plan::fp_log_call(e, out, z, x, leps, tu);
+}
+// out, z = log(1 + x) within 2^leps, x > -1; z has room for log1p_need(x, leps) limbs. x <= -1: unsupported
+// (subject::domain).
+[[nodiscard]] inline status log1p(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,
+                                  const plan::tuning &tu = plan::default_tuning()) noexcept {
+    return plan::fp_log1p_call(e, out, z, x, leps, tu);
 }
 
 }  // namespace sbn4::fp

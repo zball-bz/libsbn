@@ -62,7 +62,7 @@
 
 ## 3. 和 FLINT 比（fpbench，hot，APERF cycles，钉频 CPU 3；x ∈ [1/2, 1)，k 个小数 limb）
 
-见 §4 的 bh 运行（待测）。本地一次（BEST 5，WARM 2）：
+bh 的结果见 §4。下面是本地跑的一次（BEST 5，WARM 2）：
 
 | k | v4 | FLINT mp_real | 比 |
 |---|---|---|---|
@@ -82,9 +82,25 @@
 - k = 1 是进程里第一个点，预热还没结束（重复批次里从 770 降到 484）；bh 用默认参数测时同样受影响。
 - fpbench 的默认 BEST 3、WARM 1、TMIN 50000 在 k ≤ 2 时不稳（两次分别是 742 和 1102 cycles），这里用了 BEST 5、WARM 2。
 
+## 4. bh（v4-1105f，库 de335195ee7a51b7，hot，v4-fpbench-2，4 个布局；`run.sh`）
+
+- 行：flog、flog1p 的 v4（1..511 limb，fp 网格），竞争者 FLINT 3.7 mp_real（只有 log）、arb、nfloat 和 MPFR 各测一次。
+- hygiene：竞争者 log1p 那次有一个进程被标了外来 CPU 占用 4.3 %，作废后重测；其余都 ok。
+- 公开入口：`sbn4::fp::log`、`sbn4::fp::log1p`（`plan/flog.hpp`）。511 limb 以内走 S 内核；以上暂时返回 unsupported（size_limit）。定义域外返回 unsupported，新的 subject::domain。
+
+| 比（v4 / 对手，跨次） | 1 | 2..4 | 5..8 | 9..16 | 17..32 | 33..64 | 65..200 | 201..511 |
+|---|---|---|---|---|---|---|---|---|
+| log / FLINT mp_real | 0.925 | 0.655 | 0.510 | 0.631 | 0.664 | 0.544 | 0.368 | 0.330 |
+| log / FLINT arb | 0.712 | 0.636 | 0.575 | 0.434 | 0.307 | 0.193 | 0.153 | 0.128 |
+| log / MPFR | 0.128 | 0.070 | 0.073 | 0.096 | 0.127 | 0.117 | 0.081 | 0.069 |
+| log1p / FLINT arb | 0.820 | 0.606 | 0.506 | 0.412 | 0.298 | 0.192 | 0.153 | 0.128 |
+| log1p / MPFR | 0.124 | 0.066 | 0.065 | 0.091 | 0.122 | 0.116 | 0.081 | 0.069 |
+
+页面：[flog](http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22flog%3Alibsbn%3Av4-1105f%22%2C%22vs%22%3A1%7D%2C%7B%22k%22%3A%22flog%3Aflint%2Fmp_real%3A3.7-dev%22%7D%2C%7B%22k%22%3A%22flog%3Alibsbn%3Av4-1105f%22%2C%22vs%22%3A3%7D%2C%7B%22k%22%3A%22flog%3Aflint%2Farb%3A3.7-dev%22%7D%2C%7B%22k%22%3A%22flog%3Alibsbn%3Av4-1105f%22%2C%22vs%22%3A5%7D%2C%7B%22k%22%3A%22flog%3Ampfr%3Adefault%22%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22hot%22%5D%2C%22bands%22%3A%5B%5B1%2C1%5D%2C%5B2%2C4%5D%2C%5B5%2C8%5D%2C%5B9%2C16%5D%2C%5B17%2C32%5D%2C%5B33%2C64%5D%2C%5B65%2C200%5D%2C%5B201%2C511%5D%5D%2C%22rel%22%3Atrue%7D)、[flog1p](http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22flog1p%3Alibsbn%3Av4-1105f%22%2C%22vs%22%3A1%7D%2C%7B%22k%22%3A%22flog1p%3Aflint%2Farb%3A3.7-dev%22%7D%2C%7B%22k%22%3A%22flog1p%3Alibsbn%3Av4-1105f%22%2C%22vs%22%3A3%7D%2C%7B%22k%22%3A%22flog1p%3Ampfr%3Adefault%22%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22hot%22%5D%2C%22bands%22%3A%5B%5B1%2C1%5D%2C%5B2%2C4%5D%2C%5B5%2C8%5D%2C%5B9%2C16%5D%2C%5B17%2C32%5D%2C%5B33%2C64%5D%2C%5B65%2C200%5D%2C%5B201%2C511%5D%5D%2C%22rel%22%3Atrue%7D)
+
 ## 5. 门和变异
 
-- `fp_log_gate`：27230 项检查，0 失败；原生 2.07 s，checked 4.22 s，ASan 1.07 s。
+- `fp_log_gate`：27243 项检查，0 失败；原生 2.07 s，checked 4.22 s，ASan 1.07 s。全部 65 个门通过。
 - 参照是门自己的 exp（`tests/support/exp_ref.hpp`，不用表也不用 log 2）：δ = Y e^−z − 1，|δ| ≤ 2⁻⁸ 时 |log(1 + δ)| ≤ |δ|(1 + 2⁻⁷)；更大时检查区间 e^(z ± a)，a 取内核实际承诺的 4 个单位（比契约更紧）。巨大指数用 log(x B^m) − log(x) = 64m log 2 和 log 2 的级数核对。
 - 变异 13 个（还有 1 个匹配串没找到，没跑），抓到 9 个：atanh 少一项（通用）、log 2 少一个 limb、预乘的下标、表级窗口少一个 limb、Horner 系数错位、log1p 小参数少 x³/3、定长 atanh 忽略个位、`series_odd` 不换组。
 - 没抓到的 4 个都有原因：

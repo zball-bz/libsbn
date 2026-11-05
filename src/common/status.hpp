@@ -25,6 +25,7 @@ enum class subject : uint16_t {
     address_space = 5,   // virtual reservation refused; needed = bytes requested
     size_limit = 6,      // value: limit id of the entry's declared mathematical limits
     threads = 7,         // a team: value = the rank whose thread could not start, or the width asked for
+    domain = 8,          // the argument outside the function's domain (log x <= 0, log1p x <= -1)
 };
 
 struct status {

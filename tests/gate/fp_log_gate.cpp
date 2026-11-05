@@ -10,6 +10,7 @@
 // (+-1 unit: the decisions' equal cases) and of the table levels' factors (their digits' boundaries), short and long; huge exponents (to 2^55 limbs) by log(x B^m) - log(x) = 64 m
 // log 2 against log 2's series (sum 1 / (j 2^j)); log1p's tiny path (|x| < 2^-z, 4 z >= -64 L2 + 8), x near -1 and
 // above 1; checked builds stop k > 511 and x outside the domain.
+#include "api/fp.hpp"
 #include "core/fp/gen/elem_tables.hpp"
 #include "core/fp/kernel.hpp"
 #include "gen/entries.hpp"
@@ -395,6 +396,40 @@ void huge(int64_t k) {
     }
 }
 
+// The exec entries (api/fp.hpp, plan/flog.hpp): the S kernel's bits to 511 limbs, unsupported above (size_limit) and
+// outside the domain (domain), z and out untouched then
+void api_calls() {
+    big d = digits(520, 0);
+    d.back() = 7;
+    for (int p1 = 0; p1 < 2; ++p1)
+        for (int64_t k : {int64_t(1), int64_t(200), int64_t(201), int64_t(511), int64_t(512)}) {
+            const fx x{d.data() + (520 - (k + 2)), 1, uint64_t(k) + 2};
+            const int64_t leps = 64 * (top_of(p1, x) - k) + 2;
+            limb *z = out1.data(), *z2 = out2.data();
+            for (int64_t i = 0; i < 600; ++i) z[i] = z2[i] = canary;
+            fxr r{}, r2{7, 7};
+            const sbn4::status st = p1 ? sbn4::fp::log1p(reg.exec(), r2, z2, x, leps) : sbn4::fp::log(reg.exec(), r2, z2, x, leps);
+            if (k <= sbn4::core::fp::log_max_limbs) {
+                r = call(p1, z, x, leps);
+                CHECK(st.ok() && r.e == r2.e && r.ns == r2.ns && std::memcmp(z, z2, size_t(sbn4::fp::len(r.ns)) * 8) == 0);
+            } else {
+                CHECK(st.c == sbn4::code::unsupported && st.about == sbn4::subject::size_limit && r2.e == 7 && r2.ns == 7 &&
+                      z2[0] == canary);
+            }
+        }
+    const fx xn{d.data(), 1, 3 | sbn4::fp::sign_bit};   // log: x < 0; log1p: x <= -1
+    for (int p1 = 0; p1 < 2; ++p1) {
+        fxr r{7, 7};
+        out2.data()[0] = canary;
+        const sbn4::status st = p1 ? sbn4::fp::log1p(reg.exec(), r, out2.data(), xn, -64) : sbn4::fp::log(reg.exec(), r, out2.data(), xn, -64);
+        CHECK(st.c == sbn4::code::unsupported && st.about == sbn4::subject::domain && r.e == 7 && out2.data()[0] == canary);
+    }
+    static const limb mone[1] = {1};
+    const fx m1{mone, 1, 1 | sbn4::fp::sign_bit};   // log1p(-1)
+    fxr r{7, 7};
+    CHECK(sbn4::fp::log1p(reg.exec(), r, out2.data(), m1, -64).about == sbn4::subject::domain);
+}
+
 void stack_and_allocation() {
     big d = digits(600, 0);
     for (int p1 = 0; p1 < 2; ++p1)
@@ -461,6 +496,7 @@ int main() {
                         band[p1][1], band[p1][2], band[p1][3], band[p1][4]);
     const double th = gate::seconds();
     for (int64_t k : {1, 2, 5, 20, 100}) huge(k);
+    api_calls();
     if (std::getenv("LOGGATE_TIMES")) std::printf("huge %.2f s\n", gate::seconds() - th);
     stack_and_allocation();
     std::printf("fp_log_gate: log %llu cases (%llu zero, worst |error| / 2^leps %.3f), log1p %llu (%llu zero, %llu tiny, "
