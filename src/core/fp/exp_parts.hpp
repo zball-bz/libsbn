@@ -38,6 +38,48 @@ inline void shift_add(limb *y, int64_t n, int64_t s) noexcept {
     if (c && m < n) core::add_1(y + m, size_t(n - m), c);
 }
 
+// u[0 .. n) -= (Add: +=) the sum of rows[0 .. J)[0 .. n): the rows summed column by column in blocks of 8 limbs (32-bit
+// halves in 64-bit lanes: vectorized, no carries, J < 2^32), each block's columns folded with the running carry and
+// subtracted from (added to) u in the same pass; returns what leaves the top limb (the columns' carry plus the pass's
+// borrow, resp. carry; exp's u >= the sum: zero)
+namespace {   // (internal linkage: each kernel inlines it as its own)
+template <bool Add>
+inline u128 fold_rows(limb *u, int64_t n, const limb *const *rows, int J) noexcept {
+    if (J == 0) return 0;
+    if (J == 1) {
+        if constexpr (Add) return core::add_n(u, u, rows[0], size_t(n));
+        core::sub_n(u, u, rows[0], size_t(n));
+        return 0;
+    }
+    u128 carry = 0;
+    unsigned long long br = 0;
+    int64_t l = 0;
+    using v8 = uint64_t __attribute__((vector_size(64)));
+    for (; l + 8 <= n; l += 8) {
+        v8 alo = {}, ahi = {};
+        for (int j = 0; j < J; ++j) {
+            v8 r;
+            std::memcpy(&r, rows[j] + l, 64);
+            alo += r & 0xffffffffu;
+            ahi += r >> 32;
+        }
+        for (int k = 0; k < 8; ++k) {
+            const u128 x = u128(alo[k]) + (u128(ahi[k]) << 32) + carry;
+            carry = x >> 64;
+            u[l + k] = Add ? __builtin_addcll(u[l + k], limb(x), br, &br) : __builtin_subcll(u[l + k], limb(x), br, &br);
+        }
+    }
+    for (; l < n; ++l) {
+        u128 x = carry;
+        for (int j = 0; j < J; ++j) x += rows[j][l];
+        carry = x >> 64;
+        u[l] = Add ? __builtin_addcll(u[l], limb(x), br, &br) : __builtin_subcll(u[l], limb(x), br, &br);
+    }
+    if constexpr (Add) return carry + br;
+    return 0;
+}
+}  // namespace
+
 // floor(a / d) into r (n limbs, r may equal a); the remainder returned. One 2-by-1 chain (about 13 cycles per limb: its
 // latency); from 64 limbs four chains at once (about 10 cycles per limb, measured 2026-11-04): the remainders of the
 // upper three quarters first (three chains), carried down by B^L mod d, then the four quotient chains, each from its

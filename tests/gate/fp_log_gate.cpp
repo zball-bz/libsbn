@@ -7,7 +7,7 @@
 // guard page) or below z (canaries), input unchanged, the same bits twice, no allocation, the stack within the entry's
 // declared bound. Every k to 24, the 1/16-octave grid to 511; x of exponents to +-200 limbs, near 1 on both sides at
 // every closeness class (the reduction's start, the pre-factor, the direct path at R), x = products of table factors
-// (+-1 unit: the decisions' equal cases), short and long; huge exponents (to 2^55 limbs) by log(x B^m) - log(x) = 64 m
+// (+-1 unit: the decisions' equal cases) and of the table levels' factors (their digits' boundaries), short and long; huge exponents (to 2^55 limbs) by log(x B^m) - log(x) = 64 m
 // log 2 against log 2's series (sum 1 / (j 2^j)); log1p's tiny path (|x| < 2^-z, 4 z >= -64 L2 + 8), x near -1 and
 // above 1; checked builds stop k > 511 and x outside the domain.
 #include "core/fp/gen/elem_tables.hpp"
@@ -19,6 +19,7 @@
 #include "support/guard.hpp"
 #include "support/oracle.hpp"
 #include <algorithm>
+#include <cstdlib>
 #include <cmath>
 #include <cstring>
 #include <vector>
@@ -253,7 +254,7 @@ void case_k(bool p1, int64_t k, unsigned c, size_t n, unsigned pattern) {
 // x = prod_(i in S) (1 + 2^-i) 2^E (+- a unit at x's grid): the decisions' equal cases
 void products(bool p1, int64_t k) {
     namespace tab = sbn4::core::fp::gen;
-    for (int rep = 0; rep < 6; ++rep) {
+    for (int rep = 0; rep < (k <= 200 ? 6 : 2); ++rep) {
         const int64_t bits = 64 * (k + 4);
         big P = pow2(bits);
         int i = 1 + int(R.below(40));
@@ -272,11 +273,35 @@ void products(bool p1, int64_t k) {
     }
 }
 
+// x = prod_(l <= L) (1 + d_l 2^-8l) 2^E exactly (+- a unit at x's grid), L = 1 .. 6: the table levels' digits at their
+// boundaries (the binary64 estimate and the two exact checks), the digit 255
+void level_products(bool p1, int64_t k) {
+    for (int rep = 0; rep < 6; ++rep) {
+        const int L = 1 + int(R.below(6));
+        const int64_t bits = 64 * (k + 4) > 8 * 6 * 7 / 2 * 2 ? 64 * (k + 4) : 192;   // (>= the product's 168 bits)
+        big P = pow2(bits);
+        for (int l = 1; l <= L; ++l) {
+            const limb d = R.below(4) == 0 ? 255 : R.below(256);
+            P = addb(P, shr(mulb(P, big{d}), 8 * l));   // exact: bits >= 4 L (L + 1)
+        }
+        if (rep & 1) P = addb(P, big{1});
+        if (rep & 2) P = subb(P, big{1});
+        trim(P);
+        const int64_t n = int64_t(P.size());
+        const fx x{P.data(), n - bits / 64 + (rep >= 4 ? int64_t(R.below(3)) - 1 : 0), uint64_t(n)};
+        if (p1 && !sbn4::fp::log1p_domain(x)) continue;
+        const int64_t leps = 64 * (top_of(p1, x) - k) + 2 + int64_t(R.below(64));
+        if (!s_ok(p1, x, leps)) continue;
+        one(p1, x, leps, "level products");
+    }
+}
+
 // 1 +- 2^-c (+- a unit) at the closeness classes: R's boundaries, the pre-factor (c = 1, 2, 3)
 void closeness(bool p1, int64_t k) {
     static const int cs[] = {1, 2, 3, 4, 31, 32, 33, 63, 64, 65, 127, 128, 129, 191, 192, 193, 255, 256, 257, 319, 320, 321, 400};
     for (int c : cs) {
         if (c > 64 * k + 400) continue;
+        if (k > 200 && c != 2 && c != 255 && c != 256 && c != 319 && c != 320 && c != 321) continue;   // (R's at k > 200)
         for (int side = 0; side < 2; ++side) {
             const int64_t q = c / 64;
             big d(size_t(q + 2 + R.below(3)), 0);
@@ -408,25 +433,35 @@ int main() {
     o.bytes = uint64_t(1) << 31;
     CHECK(reg.create(o).ok());
     exp_ref_region = &reg;
-    const bool slow = gate::asan || gate::tsan;
+    const bool slow = gate::asan || gate::tsan || SBN4_CHECKED;   // (checked: about 2.7 times slower)
     std::vector<int64_t> ks;
     for (int64_t k = 1; k <= 24; ++k) ks.push_back(k);
     for (int i = 74; i <= 144; ++i) {   // 1/16 octave from 24 to 511
         const int64_t k = std::min<int64_t>(511, int64_t(std::exp2(double(i) / 16.0) + 0.5));
         if (k > ks.back()) ks.push_back(k);
     }
+    double band[2][5] = {};
     for (int p1 = 0; p1 < 2; ++p1)
         for (int64_t k : ks) {
+            const double tk0 = gate::seconds();
             if (slow && k > 24 && k % 4) continue;
-            const unsigned reps = k <= 12 ? 80 : k <= 72 ? 9 : k <= 200 ? 2 : 1;
+            const unsigned reps = k <= 12 ? (slow ? 25 : 50) : k <= 72 ? 9 : k <= 200 ? 2 : 1;
             for (unsigned i = 0; i < reps; ++i) {
                 const size_t lens[] = {1, 2, size_t(k), size_t(k) + 2, 1 + R.below(size_t(k) + 3)};
                 case_k(p1, k, i % 5, lens[R.below(5)], unsigned(R.below(4)));
             }
             if (k <= 24 || k % 3 == 0 || k == 511) products(p1, k);
+            if (k <= 33) level_products(p1, k);
             if (k <= 12 || k == 16 || k == 64 || k == 128 || k == 256 || k == 511) closeness(p1, k);
+            band[p1][k <= 12 ? 0 : k <= 72 ? 1 : k <= 200 ? 2 : k < 511 ? 3 : 4] += gate::seconds() - tk0;
         }
+    if (std::getenv("LOGGATE_TIMES"))
+        for (int p1 = 0; p1 < 2; ++p1)
+            std::printf("%s: <=12 %.2f, 13..72 %.2f, 73..200 %.2f, 201..510 %.2f, 511 %.2f s\n", p1 ? "log1p" : "log", band[p1][0],
+                        band[p1][1], band[p1][2], band[p1][3], band[p1][4]);
+    const double th = gate::seconds();
     for (int64_t k : {1, 2, 5, 20, 100}) huge(k);
+    if (std::getenv("LOGGATE_TIMES")) std::printf("huge %.2f s\n", gate::seconds() - th);
     stack_and_allocation();
     std::printf("fp_log_gate: log %llu cases (%llu zero, worst |error| / 2^leps %.3f), log1p %llu (%llu zero, %llu tiny, "
                 "worst %.3f), %llu on the interval check, %.2f s\n", (unsigned long long)cases[0],

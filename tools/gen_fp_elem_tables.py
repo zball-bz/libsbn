@@ -8,10 +8,14 @@ data, about 1.3 MB: FLINT's table size at 512 limbs, 2026-11-04 owner):
   inv_fact  floor(B^INVF_LIMBS / j!) for j = 0 .. INVF_COUNT - 1 (j = 0, 1: B^n - 1; the fixed-size series)
   exp8      floor((exp(a / 2^8) - 1) B^TANG_LIMBS), a = 0 .. 177 (a / 2^8 < log 2), and
   exp16     floor((exp(b / 2^16) - 1) B^TANG_LIMBS), b = 0 .. 255 (the fixed sizes' table levels)
+  loglev    floor(log(1 + d / 2^(8 (l + 1))) B^LOGLEV_LIMBS), l = 0 .. LOGLEV - 1, d = 0 .. 255 (log's table levels,
+            docs/proofs/fp-log.md)
+  inv_odd   floor(B^LOGLEV_LIMBS / (2j + 1)) for j = 0 .. INVO_COUNT - 1 (j = 0: B^n - 1; log's atanh by Horner)
 Each entry is an exact floor, so its top W limbs are floor(c B^W) for any W up to its length (the kernels read
 prefixes). Computed in Python integers at G guard bits by series of their own with every truncation counted:
   log 2           18 acoth(26) - 2 acoth(4801) + 8 acoth(8749)
   log(1 + 2^-i)   2 atanh(1 / (2^(i+1) + 1))
+  log(1 + a 2^-s) 2 atanh(a / (2^(s+1) + a)) by binary splitting
 the floor taken only where the guard bits lie farther than the error bound from a boundary (else the script fails).
 
 --check: fail if the header is stale.
@@ -28,6 +32,9 @@ LOG1P_LIMBS = 520   # exp's W <= k + 2 (k <= 512)
 LOG1P_COUNT = 320   # the reduction depth R <= 320 (FLINT's r at 450..539 limbs)
 INVF_LIMBS = 24
 INVF_COUNT = 48
+INVO_COUNT = 64
+LOGLEV = 6
+LOGLEV_LIMBS = 32   # log's levels to W = 32 (k ~ 31): measured, docs/proofs/fp-log.md section 4
 TANG_LIMBS = 24
 G = 128
 PRIMES = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41]
@@ -157,6 +164,14 @@ def generate():
     zero = [0] * TANG_LIMBS   # exp(0) - 1 = 0 exactly
     exp8 = [floor_limbs(f'exp({a}/2^8) - 1', *expm1_dyadic(a, 8, P), TANG_LIMBS) if a else zero for a in range(178)]
     exp16 = [floor_limbs(f'exp({b}/2^16) - 1', *expm1_dyadic(b, 16, P), TANG_LIMBS) if b else zero for b in range(256)]
+    PL = 64 * LOGLEV_LIMBS + G
+    loglev = [[floor_limbs(f'log(1 + {d}/2^{8 * (l + 1)})', *(2 * w for w in atanh_frac(d, (1 << (8 * (l + 1) + 1)) + d, PL)),
+                           LOGLEV_LIMBS) if d else [0] * LOGLEV_LIMBS for d in range(256)] for l in range(LOGLEV)]
+    one = 1 << (64 * LOGLEV_LIMBS)
+    inv_odd = []
+    for j in range(INVO_COUNT):
+        v = min(one // (2 * j + 1), one - 1)   # exact floor (j = 0: B^n - 1, within a unit)
+        inv_odd.append([(v >> (64 * i)) & ((1 << 64) - 1) for i in range(LOGLEV_LIMBS)])
     one = 1 << (64 * INVF_LIMBS)
     inv_fact, f = [], 1
     for j in range(INVF_COUNT):
@@ -177,6 +192,7 @@ def generate():
         f'inline constexpr int ln2_limbs = {LN2_LIMBS};',
         f'inline constexpr int log1p2_limbs = {LOG1P_LIMBS}, log1p2_count = {LOG1P_COUNT};',
         f'inline constexpr int inv_fact_limbs = {INVF_LIMBS}, inv_fact_count = {INVF_COUNT};',
+        f'inline constexpr int inv_odd_count = {INVO_COUNT}, loglev_count = {LOGLEV}, loglev_limbs = {LOGLEV_LIMBS};',
         f'inline constexpr int tang_limbs = {TANG_LIMBS};',
         '',
         'alignas(64) inline constexpr uint64_t ln2[ln2_limbs] = {',
@@ -237,6 +253,23 @@ def generate():
             for j in range(0, TANG_LIMBS, 4):
                 out.append('        ' + ', '.join('0x%016x' % w for w in limbs[j:j + 4]) + ',')
             out.append('    },')
+    out += ['};', '', '// loglev[l][d] = floor(log(1 + d / 2^(8 (l + 1))) B^n)',
+            'alignas(64) inline constexpr uint64_t loglev[loglev_count][256][loglev_limbs] = {']
+    for l, rows in enumerate(loglev):
+        out.append(f'    {{   // level {l + 1}: d / 2^{8 * (l + 1)}')
+        for d, limbs in enumerate(rows):
+            out.append(f'        {{   // {d}')
+            for j in range(0, LOGLEV_LIMBS, 4):
+                out.append('            ' + ', '.join('0x%016x' % w for w in limbs[j:j + 4]) + ',')
+            out.append('        },')
+        out.append('    },')
+    out += ['};', '', '// inv_odd[j] = floor(B^n / (2j + 1)) (j = 0: B^n - 1), n = loglev_limbs',
+            'alignas(64) inline constexpr uint64_t inv_odd[inv_odd_count][loglev_limbs] = {']
+    for j, limbs in enumerate(inv_odd):
+        out.append(f'    {{   // 1 / {2 * j + 1}')
+        for i in range(0, LOGLEV_LIMBS, 4):
+            out.append('        ' + ', '.join('0x%016x' % w for w in limbs[i:i + 4]) + ',')
+        out.append('    },')
     out += ['};', '', '}  // namespace sbn4::core::fp::gen', '']
     return '\n'.join(out), '\n'.join(cpp)
 

@@ -285,40 +285,9 @@ int reduce_greedy(limb *u, int64_t W, int i0, int R, uint64_t *used) noexcept {
     return extra;
 }
 
-// u[0 .. n) -= the sum of rows[0 .. J)[0 .. n) (u >= the sum): the rows summed column by column in blocks of 8 limbs
-// (32-bit halves in 64-bit lanes: vectorized, no carries, J < 2^32), each block's columns folded with the running carry
-// and subtracted from u in the same pass
-void sub_rows(limb *u, int64_t n, const limb *const *rows, int J) noexcept {
-    if (J == 0) return;
-    if (J == 1) {
-        core::sub_n(u, u, rows[0], size_t(n));
-        return;
-    }
-    u128 carry = 0;
-    unsigned long long br = 0;
-    int64_t l = 0;
-    using v8 = uint64_t __attribute__((vector_size(64)));
-    for (; l + 8 <= n; l += 8) {
-        v8 alo = {}, ahi = {};
-        for (int j = 0; j < J; ++j) {
-            v8 r;
-            std::memcpy(&r, rows[j] + l, 64);
-            alo += r & 0xffffffffu;
-            ahi += r >> 32;
-        }
-        for (int k = 0; k < 8; ++k) {
-            const u128 x = u128(alo[k]) + (u128(ahi[k]) << 32) + carry;
-            carry = x >> 64;
-            u[l + k] = __builtin_subcll(u[l + k], limb(x), br, &br);
-        }
-    }
-    for (; l < n; ++l) {
-        u128 x = carry;
-        for (int j = 0; j < J; ++j) x += rows[j][l];
-        carry = x >> 64;
-        u[l] = __builtin_subcll(u[l], limb(x), br, &br);
-    }
-}
+// u[0 .. n) -= the sum of rows[0 .. J)[0 .. n) (u >= the sum): xp::fold_rows (the rows summed column by column in
+// blocks of 8 limbs, 32-bit halves in 64-bit lanes)
+void sub_rows(limb *u, int64_t n, const limb *const *rows, int J) noexcept { (void)xp::fold_rows<false>(u, n, rows, J); }
 
 // The greedy reduction of reduce_greedy with the same decisions, the full-width work deferred (section 2.2): in window c
 // (i = 64 c + 1 .. 64 c + 64, u's leading limb p = W - 1 - c) the decisions on v = u's top two limbs at p, p - 1, exact

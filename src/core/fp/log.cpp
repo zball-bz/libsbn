@@ -20,7 +20,10 @@
 #include "core/fp/gen/elem_tables.hpp"
 #include "core/word.hpp"
 #include "core/u52/u52.hpp"
+#include "core/x86_64/gen/mulhigh_l0.hpp"
+#include <array>
 #include <cstring>
+#include <utility>
 
 namespace {
 
@@ -41,20 +44,20 @@ static_assert(sbn4::core::fp::log_max_limbs + 8 <= tab::log1p2_limbs && sbn4::co
 // The top W limbs of log1p2[i - 1] = floor(log(1 + 2^-i) B^W) (i <= RMAX, W <= log1p2_limbs)
 inline const limb *lrow(int i, int64_t W) noexcept { return tab::log1p2[i - 1] + (tab::log1p2_limbs - W); }
 
-// The reduction depth R by W (FLINT's ladder for its bitwise log, _mp_real_log1p_bitwise_rs_r_tab: a start, to be
-// measured) and the series' block size by its terms
+// The reduction depth R by W and the series' block size by its terms (measured 2026-11-05 on the general path with the
+// four table levels, 4096 inputs in turn below 33 limbs: R 32 / 48 / 64 / 96 / 128 / 160 / 192 / 256 / 320 at k 13 ..
+// 511, m 3 .. 8; bench/runs/2026-11-05_log README 2)
 constexpr int depth_of(int64_t W) noexcept {
-    return W < 19 ? 32 : W < 58 ? 64 : W < 120 ? 128 : W < 300 ? 192 : W < 520 ? 256 : 320;
+    return W <= 25 ? 32 : W <= 80 ? 64 : W <= 112 ? 96 : W <= 224 ? 128 : W <= 320 ? 192 : W <= 448 ? 256 : 320;
 }
 constexpr int block_of(int N) noexcept {
-    int m = 2;
-    while ((m + 1) * (m + 1) <= N + 1 && m < 8) ++m;
+    const int m = N < 30 ? 4 : 6;
     return m > N + 1 ? N + 1 : m;
 }
-// The terms N of atanh(t) / t for u = t^2 < 2^-Ru at W fraction limbs: (N + 1) Ru >= 64 W + 4 (the tail below 2^-(64 W +
-// 3): u^(N+1) / (1 - u))
+// The terms N of atanh(t) / t for u = t^2 < 2^-Ru at W fraction limbs: (N + 1) Ru >= 64 (W - 1) + 16, the tail u^(N+1)
+// / (1 - u) below 2^-(64 (W - 1) + 15): within the guard limb (2 t times it: below 2^49 units of B^G, section 3)
 constexpr int terms_of(int64_t W, int64_t Ru) noexcept {
-    const int64_t N = (64 * W + 4 + Ru - 1) / Ru - 1;
+    const int64_t N = (64 * (W - 1) + 16 + Ru - 1) / Ru - 1;
     return int(N < 0 ? 0 : N);
 }
 constexpr int64_t series_ws(int64_t W, int m) noexcept { return int64_t(m + 3) * (W + 3) + 8; }
@@ -94,6 +97,39 @@ fxr cut(limb *z, limb *y, int64_t n, int64_t L2, int64_t k) noexcept {
     return fxr{L2 + m, uint64_t(m) | sg};
 }
 
+// r = floor(a b / B^n) - (0 or 1): core::mulhigh, the inline L0 kernels to 8 limbs
+inline void mh(limb *r, const limb *a, const limb *b, int64_t n) noexcept {
+    switch (n) {
+    case 1: core::l0::mulhigh<1>(r, a, b); return;
+    case 2: core::l0::mulhigh<2>(r, a, b); return;
+    case 3: core::l0::mulhigh<3>(r, a, b); return;
+    case 4: core::l0::mulhigh<4>(r, a, b); return;
+    case 5: core::l0::mulhigh<5>(r, a, b); return;
+    case 6: core::l0::mulhigh<6>(r, a, b); return;
+    case 7: core::l0::mulhigh<7>(r, a, b); return;
+    case 8: core::l0::mulhigh<8>(r, a, b); return;
+    default: core::mulhigh(r, a, b, size_t(n));
+    }
+}
+// H (W + 1 limbs, the units limb on top) = sum_(j <= N) u^j / (2j + 1) by Horner from inv_odd's floor(B^w / (2j + 1))
+// (W <= loglev_limbs, N < inv_odd_count), step j on the top w_j = W - floor(j Ru / 64) limbs (section 3.1); q: W limbs
+void atanh_horner(const limb *u, int64_t W, int64_t Ru, int N, limb *H, limb *q) noexcept {
+    auto wj = [&](int j) { const int64_t w = W - (int64_t(j) * Ru) / 64; return w < 1 ? int64_t(1) : w; };
+    int64_t w = wj(N);
+    const limb *cN = tab::inv_odd[N] + (tab::loglev_limbs - w);
+    for (int64_t i = 0; i < w; ++i) H[W - w + i] = cN[i];
+    limb cy = 0;
+    for (int j = N - 1; j >= 0; --j) {
+        const int64_t wn = wj(j);
+        for (int64_t i = W - wn; i < W - w; ++i) H[i] = 0;
+        mh(q, u + (W - wn), H + (W - wn), wn);
+        cy = core::add_n(H + (W - wn), q, tab::inv_odd[j] + (tab::loglev_limbs - wn), size_t(wn));
+        w = wn;
+    }
+    if (N == 0) for (int64_t i = 0; i < W - w; ++i) H[i] = 0;
+    H[W] = cy;   // (j = 0: c_0 = B^w - 1, the sum carries into the units unless u H_1 is below a unit)
+}
+
 // A = 2 atanh(t) in units of B^G into a (n_t + 2 limbs, the magnitude; t's sign returned through neg), t on grid G (the
 // division's output: n_t = e_t - G limbs, |t| < 1/2): H = atanh(t) / t at n_t fraction limbs (u = t^2 from the high
 // product, shifted by t's leading zero limbs), A = 2 (t + floor(t H_frac / B^n_t)) (section 3)
@@ -113,10 +149,14 @@ int64_t atanh2(limb *a, const limb *t, int64_t nt, int64_t et) noexcept {
         limb *u = static_cast<limb *>(__builtin_alloca(size_t(Wr + 1) * 8));
         core::mulhigh(hi, t, t, size_t(Wr));
         for (int64_t i = 0; i < Wr; ++i) u[i] = i + sh < Wr ? hi[i + sh] : 0;
-        const int m = block_of(N);
-        limb *ws = static_cast<limb *>(__builtin_alloca(size_t(series_ws(Wr, m)) * 8));
-        xp::series_odd(u, Wr, int(Ru > 0x7fffffff ? 0x7fffffff : Ru), N, m, H, ws,
-                       [](limb *r, const limb *x, const limb *y, int64_t n) { core::mulhigh(r, x, y, size_t(n)); });
+        if (Wr <= tab::loglev_limbs && N < tab::inv_odd_count) {
+            atanh_horner(u, Wr, Ru, N, H, hi);   // (hi: free once u is formed)
+        } else {
+            const int m = block_of(N);
+            limb *ws = static_cast<limb *>(__builtin_alloca(size_t(series_ws(Wr, m)) * 8));
+            xp::series_odd(u, Wr, int(Ru > 0x7fffffff ? 0x7fffffff : Ru), N, m, H, ws,
+                           [](limb *r, const limb *x, const limb *y, int64_t n) { core::mulhigh(r, x, y, size_t(n)); });
+        }
     }
     // a = H_units t + floor(t H_frac / B^Wr) (H in [1, 4/3): the units limb 1), then doubled
     limb *q = static_cast<limb *>(__builtin_alloca(size_t(Wr + 1) * 8));
@@ -139,6 +179,275 @@ fx divide(limb *tb, const fx &D, const fx &S, int64_t G) noexcept {
     const fxr r = sbn4_fp_div(tb, &D, &S, 64 * G + 8);
     return fx{tb, r.e, r.ns};
 }
+
+// The table levels (section 2.1), W <= loglev_limbs: for l = l0 .. L (<= LEVELS) the digit d = floor(2^(8l) D / P) in [0, 255] (a
+// binary64 estimate from the top limbs, then two exact checks: D >= v = floor(P d / 2^(8l)) and D - v < floor(P /
+// 2^(8l))), P += v, D -= v on W + 1 limbs (index W: the units); before level l D < P 2^-8(l-1), after it D < P 2^-8l
+// (the next digit at most 255). The digits into dg[l - 1] (zero below l0). P = prod (1 + d_l 2^-8l) has at most
+// lev_bits(L) = 4 L (L + 1) fraction bits: the callers pass its top lev_limbs(L) fraction limbs and the units (exact; D's
+// limbs below them stay X's).
+#ifndef LOG_LEVELS
+#define LOG_LEVELS 6
+#endif
+constexpr int LEVELS = LOG_LEVELS;
+static_assert(LEVELS >= 1 && LEVELS <= tab::loglev_count && LEVELS <= 7);
+// P's fraction bits after L levels (prod (1 + d_l 2^-8l): sum 8 l = 4 L (L + 1)) and their limbs
+constexpr int lev_bits(int L) noexcept { return 4 * L * (L + 1); }
+constexpr int lev_limbs(int L) noexcept { return (lev_bits(L) + 63) / 64; }
+struct recip8_table {   // 1 / (1 + a / 2^8) in binary64 (level 1's P), correctly rounded
+    double r[256];
+    constexpr recip8_table() noexcept : r{} {
+        for (int a = 0; a < 256; ++a) r[a] = 256.0 / double(256 + a);
+    }
+};
+constexpr recip8_table recip8{};
+[[gnu::always_inline]] inline void levels(limb *P, limb *D, int64_t W, int l0, int L, uint8_t *dg) noexcept {
+    for (int l = 1; l <= LEVELS; ++l) dg[l - 1] = 0;
+    // rp ~ 1 / P: 1 from P = 1, recip8 after level 1, then rp (1 - e + e^2) ~ rp / (1 + e), e = d 2^-8l < 2^-8 (within
+    // e^3 relative: the digits' estimates, which the exact checks correct)
+    double rp = 1.0;
+    for (int l = l0; l <= L; ++l) {
+        const unsigned s = unsigned(8 * l);
+        int d;
+        if (l == 1) {   // P = 1: the top 8 bits of X - 1
+            d = int(D[W - 1] >> 56);
+        } else {
+            const double Dd = double(D[W - 1]) * 0x1p-64 + (W >= 2 ? double(D[W - 2]) * 0x1p-128 : 0.0);
+            const double e = Dd * rp * double(uint64_t(1) << s);
+            d = e >= 255.0 ? 255 : int(e);
+        }
+        limb v[tab::loglev_limbs + 2], h[tab::loglev_limbs + 1], r[tab::loglev_limbs + 1];
+        auto vof = [&](int dd) {   // v = floor(P dd / 2^s) (inline: W is small)
+            limb t[tab::loglev_limbs + 2], c = 0;
+            for (int64_t j = 0; j <= W; ++j) {
+                const u128 pr = u128(P[j]) * limb(dd) + c;
+                t[j] = limb(pr);
+                c = limb(pr >> 64);
+            }
+            t[W + 1] = c;
+            for (int64_t j = 0; j <= W; ++j) v[j] = (t[j] >> s) | (t[j + 1] << (64 - s));
+        };
+        auto ge = [&](const limb *a, const limb *b) {   // a >= b on W + 1 limbs
+            for (int64_t j = W; j >= 0; --j)
+                if (a[j] != b[j]) return a[j] > b[j];
+            return true;
+        };
+        auto rem = [&]() {   // r = D - v
+            unsigned long long bw = 0;
+            for (int64_t j = 0; j <= W; ++j) r[j] = __builtin_subcll(D[j], v[j], bw, &bw);
+        };
+        vof(d);
+        while (d > 0 && !ge(D, v)) vof(--d);
+        for (int64_t j = 0; j <= W; ++j) h[j] = (P[j] >> s) | (j < W ? P[j + 1] << (64 - s) : 0);
+        rem();
+        while (d < 255 && ge(r, h)) vof(++d), rem();   // (D - v >= P >> s: one more)
+        unsigned long long cp = 0;
+        for (int64_t j = 0; j <= W; ++j) {
+            D[j] = r[j];
+            P[j] = __builtin_addcll(P[j], v[j], cp, &cp);
+        }
+        if (l == 1) {
+            rp = recip8.r[d];
+        } else {
+            const double e = double(d) * (1.0 / double(uint64_t(1) << s));
+            rp *= 1.0 - e + e * e;
+        }
+        dg[l - 1] = uint8_t(d);
+    }
+}
+
+// The decisions (section 2.2) on the top N limbs of P and D = X - P (P0, D0; index N - 1: the units):
+// step i takes v = P_s >> i when D_s >= v, branch-free (the outcomes are random): D_s - v's borrow masks the updates of
+// D_s and P_s (P_s padded with zeros above for the shift); i = i0 .. R into used, then R again while it fits (at most
+// 8: the truncations' creep); returns those extra steps
+template <int N>
+int decide(const limb *P0, const limb *D0, int i0, int R, uint64_t *used) noexcept {
+    static_assert(N >= 2 && N <= 8);
+    limb Ps[2 * N + 1] = {}, Ds[N];
+    for (int j = 0; j < N; ++j) Ds[j] = D0[j], Ps[j] = P0[j];
+    auto step = [&](int i) -> limb {   // all ones when taken
+        const int q = i >> 6;
+        const unsigned b = unsigned(i & 63);
+        limb v[N], dd[N];
+        for (int j = 0; j < N; ++j) v[j] = limb(((u128(Ps[j + q + 1]) << 64) | Ps[j + q]) >> b);
+        unsigned long long bd = 0;
+        for (int j = 0; j < N; ++j) dd[j] = __builtin_subcll(Ds[j], v[j], bd, &bd);
+        const limb m = limb(bd) - 1;
+        unsigned long long cp = 0;
+        for (int j = 0; j < N; ++j) {
+            Ds[j] = (dd[j] & m) | (Ds[j] & ~m);
+            Ps[j] = __builtin_addcll(Ps[j], v[j] & m, cp, &cp);
+        }
+        return m;
+    };
+    for (int i = i0; i <= R; ++i) used[(i - 1) >> 6] |= (step(i) & 1) << ((i - 1) & 63);
+    int extra = 0;
+    while (extra < 8 && step(R)) ++extra;
+    return extra;
+}
+
+// ---- the fixed sizes W <= FIXED_W (section 4): everything on fixed arrays, the decisions exact on the full P and D ----
+#ifndef LOG_FIXED_W
+#define LOG_FIXED_W 12
+#endif
+constexpr int FIXED_W = LOG_FIXED_W;
+static_assert(FIXED_W <= tab::loglev_limbs);
+// The table levels' count of the fixed sizes (measured 2026-11-05 with 4096 inputs in turn, bench/runs/2026-11-05_log
+// README 2: 4 levels to W 8, 6 above, 10-25 % faster at 10..20 limbs; the general path takes all LEVELS) and their depth
+constexpr int levels_fixed(int W) noexcept {
+#ifdef LOG_LEVELS_FIXED
+    return W > 0 ? LOG_LEVELS_FIXED : 0;
+#else
+    return W <= 8 ? (LEVELS < 4 ? LEVELS : 4) : LEVELS;
+#endif
+}
+constexpr int r_fixed(int W) noexcept { return 8 * levels_fixed(W); }   // (the levels alone: no BKM step)
+
+// r = floor(a b / B^n) - (0 or 1) on n limbs (n <= 8: the inline L0 kernels; above: core::mulhigh)
+template <int n>
+inline void mhi(limb *r, const limb *a, const limb *b) noexcept {
+    if constexpr (n <= 8) core::l0::mulhigh<n>(r, a, b);
+    else core::mulhigh(r, a, b, size_t(n));
+}
+// Horner for H = sum_(j <= N) u^j / (2j + 1) from j = J down (u < 2^-Ru, W fraction limbs; step j on the top
+// max(1, W - floor(j Ru / 64)) limbs, H_(j+1) on its top limbs and zeros below), section 3.1
+template <int W, int Ru, int N, int J>
+inline void ohorner(limb *H, const limb *u, limb &units) noexcept {
+    if constexpr (J >= 0) {
+        constexpr int w = W - (J * Ru) / 64 > 0 ? W - (J * Ru) / 64 : 1;
+        const limb *c = tab::inv_odd[J] + (tab::loglev_limbs - w);
+        if constexpr (J == N) {
+            for (int i = 0; i < w; ++i) H[W - w + i] = c[i];
+            for (int i = 0; i < W - w; ++i) H[i] = 0;
+        } else {
+            limb q[w];
+            mhi<w>(q, u + (W - w), H + (W - w));
+            unsigned long long cy = 0;
+            for (int i = 0; i < w; ++i) H[W - w + i] = __builtin_addcll(q[i], c[i], cy, &cy);
+            if constexpr (J == 0) units = cy;
+        }
+        ohorner<W, Ru, N, J - 1>(H, u, units);
+    }
+}
+// a (W + 2 limbs) = 2 atanh(t) in units of B^-W, t (W limbs) < 2^-(Ru / 2): u = t^2 < 2^-Ru, the terms (N + 1) Ru >=
+// 64 (W - 1) + 16 (terms_of), H by ohorner, a = 2 (H_units t + floor(t H_frac / B^W)) (section 3.1)
+template <int W, int Ru>
+inline void atanh_fixed(const limb *t, limb *a) noexcept {
+    constexpr int N = terms_of(W, Ru);
+    static_assert(N < tab::inv_odd_count && W <= tab::loglev_limbs);
+    limb u[W], H[W], q[W];
+    mhi<W>(u, t, t);
+    limb units = 1;
+    if constexpr (N == 0) {
+        for (int i = 0; i < W; ++i) H[i] = 0;
+    } else {
+        ohorner<W, Ru, N, N>(H, u, units);
+    }
+    mhi<W>(q, t, H);
+    unsigned long long cy = 0;
+    if (units) {
+        for (int i = 0; i < W; ++i) a[i] = __builtin_addcll(t[i], q[i], cy, &cy);
+    } else {
+        for (int i = 0; i < W; ++i) a[i] = q[i];
+    }
+    a[W] = cy;
+    a[W + 1] = 0;
+    for (int i = W + 1; i > 0; --i) a[i] = (a[i] << 1) | (a[i - 1] >> 63);
+    a[0] <<= 1;
+}
+
+// y_G (W + 2 limbs, two's complement, units B^-W) = E log 2 + log X - L_pre for X (W fraction limbs and the units limb)
+// from step i0: the table levels (i0 <= 16), the steps i0 .. R and one more at R branch-free on P, D = X - P and the
+// rows' sum A (each exact: P truncated by the shifts), then t = D / (X + P) and 2 atanh(t)
+template <int W>
+void log_fixed(const limb *X, int i0, int64_t E, int pre, limb *acc) noexcept {
+    constexpr int R = r_fixed(W);
+    limb P[W + 2] = {}, D[W + 1], A[W + 1] = {};
+    P[W] = 1;
+    for (int j = 0; j < W; ++j) D[j] = X[j];
+    D[W] = 0;
+    constexpr int L = levels_fixed(W);
+    if (i0 <= 8 * L) {   // the levels (section 2.1)
+        uint8_t dg[LEVELS];
+        constexpr int w = W < lev_limbs(L) ? W : lev_limbs(L);   // (P after the levels: exact on these limbs)
+        levels(P + (W - w), D + (W - w), w, (i0 - 1) / 8 + 1, L, dg);
+        for (int l = 0; l < LEVELS; ++l) {
+            const limb *Lv = tab::loglev[l][dg[l]] + (tab::loglev_limbs - W);
+            unsigned long long c = 0;
+            for (int j = 0; j < W; ++j) A[j] = __builtin_addcll(A[j], Lv[j], c, &c);
+            A[W] += c;
+        }
+        i0 = 8 * L + 1;
+    }
+    auto step = [&](int i) {   // i <= 32 < 64: v = P >> i on the fraction limbs (P < 2.4: no units)
+        const unsigned b = unsigned(i);
+        limb v[W], dd[W];
+        for (int j = 0; j < W; ++j) v[j] = limb(((u128(P[j + 1]) << 64) | P[j]) >> b);
+        unsigned long long bd = 0;
+        for (int j = 0; j < W; ++j) dd[j] = __builtin_subcll(D[j], v[j], bd, &bd);
+        const limb m = limb(bd) - 1;
+        const limb *L = lrow(i, W);
+        unsigned long long cp = 0, ca = 0;
+        for (int j = 0; j < W; ++j) {
+            D[j] = (dd[j] & m) | (D[j] & ~m);
+            P[j] = __builtin_addcll(P[j], v[j] & m, cp, &cp);
+            A[j] = __builtin_addcll(A[j], L[j] & m, ca, &ca);
+        }
+        P[W] += cp;
+        A[W] += ca;
+    };
+    for (int i = i0; i <= R; ++i) step(i);
+    if (i0 <= R) step(R);   // (the truncations' creep: below 2^-R after one more; none after the levels alone)
+    // t = D / S, S = X + P (one division on grid B^-W)
+    limb S[W + 1];
+    {
+        unsigned long long c = 0;
+        for (int j = 0; j <= W; ++j) S[j] = __builtin_addcll(X[j], P[j], c, &c);
+    }
+    int nd = W;
+    while (nd && !D[nd - 1]) --nd;
+    limb tb[W + 4];
+    const fx Dx{D, nd - W, uint64_t(nd)}, Sx{S, 1, uint64_t(W + 1)};
+    const fx t = divide(tb, Dx, Sx, -W);
+    // y_G = A + 2 atanh(t) - L_pre +- |E| floor(log 2 B^(W + 1)) / B on NA = W + 2 limbs (two's complement), inline
+    constexpr int NA = W + 2;
+    limb a[W + 2] = {};
+    if (const int64_t nt = fp::len(t.ns)) {   // t on grid B^-W, below 2^-(R + 1) (D >= 0: t >= 0)
+        limb T[W];
+        for (int j = 0; j < W; ++j) T[j] = j < nt ? t.d[j] : 0;
+        atanh_fixed<W, 2 * R>(T, a);
+    }
+    {
+        unsigned long long c = 0;
+        for (int j = 0; j < NA; ++j) acc[j] = __builtin_addcll(a[j], j <= W ? A[j] : 0, c, &c);
+    }
+    if (pre) {
+        const limb *Lp = lrow(pre, W);
+        unsigned long long bw = 0;
+        for (int j = 0; j < NA; ++j) acc[j] = __builtin_subcll(acc[j], j < W ? Lp[j] : 0, bw, &bw);
+    }
+    if (E) {
+        const limb ae = limb(E < 0 ? -E : E), *ln = tab::ln2 + (tab::ln2_limbs - (W + 1));
+        limb tmp[W + 2], c = 0;
+        for (int j = 0; j <= W; ++j) {
+            const u128 pr = u128(ln[j]) * ae + c;
+            tmp[j] = limb(pr);
+            c = limb(pr >> 64);
+        }
+        tmp[W + 1] = c;
+        unsigned long long cc = 0;
+        if (E < 0)
+            for (int j = 0; j < NA; ++j) acc[j] = __builtin_subcll(acc[j], j <= W ? tmp[j + 1] : 0, cc, &cc);
+        else
+            for (int j = 0; j < NA; ++j) acc[j] = __builtin_addcll(acc[j], j <= W ? tmp[j + 1] : 0, cc, &cc);
+    }
+}
+using fixed_fn = void (*)(const limb *, int, int64_t, int, limb *) noexcept;
+template <size_t... I>
+constexpr std::array<fixed_fn, sizeof...(I)> fixed_table(std::index_sequence<I...>) noexcept {
+    return {&log_fixed<int(I) + 1>...};
+}
+constexpr auto fixed_fns = fixed_table(std::make_index_sequence<FIXED_W>{});
 
 // log y on grid L2 into z (k limbs at most: the caller's need), y > 0 normalized; d1: y - 1 exactly when the caller
 // has it (log1p's x for |x| < 1/2), else null
@@ -223,10 +532,11 @@ fxr log_run(limb *z, const fx &y, int64_t L2, int64_t k, const fx *d1) noexcept 
         for (int64_t i = na; i < nt + 3; ++i) a[i] = 0;
         return cut(z, a, nt + 3, L2, k);
     }
-    // ---- the reduction (sections 2, 4): X on F = W + 2 fraction limbs and the units limb ----
-    SBN4_INVARIANT(W + 2 <= tab::log1p2_limbs, "fp log: W within the table");
-    const int64_t F = W + 2;
-    limb *X = static_cast<limb *>(__builtin_alloca(size_t(F + 2) * 8));
+    // ---- the reduction (sections 2, 4): X on F = W fraction limbs and the units limb ----
+    SBN4_INVARIANT(W <= tab::log1p2_limbs, "fp log: W within the table");
+    const int64_t F = W;
+    limb Xsmall[FIXED_W + 2];
+    limb *X = W <= FIXED_W ? Xsmall : static_cast<limb *>(__builtin_alloca(size_t(F + 2) * 8));
     int64_t E = Eb;
     int i0 = 1, pre = 0;
     if (Eb == -1 && c >= 2) {   // X = y (1 + 2^(1 - c)) in [1, 1 + 1.5 2^-c): from i0 = c, minus L_(c - 1)
@@ -250,65 +560,57 @@ fxr log_run(limb *z, const fx &y, int64_t L2, int64_t k, const fx *d1) noexcept 
         const int64_t cz = j < 0 ? 64 * F : 64 * (F - 1 - j) + __builtin_clzll(X[j]);
         i0 = int(cz + 1 < R + 1 ? cz + 1 : R + 1);
     }
-    // the decisions (section 2.1) on the top ws limbs: D_s = X_s - P_s, accept i when D_s >= P_s >> i
-    uint64_t used[(RMAX + 63) / 64] = {};
-    int extra = 0;
-    {
-        constexpr int WS = (RMAX + 64) / 64 + 2;
-        int ws = (R + 64) / 64 + 2;
-        if (ws > F + 1) ws = int(F + 1);
-        limb Ps[WS] = {}, Ds[WS], Q[WS];
-        Ps[ws - 1] = 1;
-        for (int j = 0; j < ws; ++j) Ds[j] = X[F + 1 - ws + j];
-        Ds[ws - 1] -= 1;
-        auto shr = [&](int i) {   // Q = Ps >> i
-            const int qq = i >> 6;
-            const unsigned b = unsigned(i & 63);
-            for (int j = 0; j < ws; ++j) {
-                const int s0 = j + qq;
-                const limb l0 = s0 < ws ? Ps[s0] : 0, l1 = s0 + 1 < ws ? Ps[s0 + 1] : 0;
-                Q[j] = b ? (l0 >> b) | (l1 << (64 - b)) : l0;
-            }
-        };
-        auto ge = [&]() {   // Ds >= Q
-            for (int j = ws - 1; j >= 0; --j)
-                if (Ds[j] != Q[j]) return Ds[j] > Q[j];
-            return true;
-        };
-        auto take = [&]() {
-            core::sub_n(Ds, Ds, Q, size_t(ws));
-            core::add_n(Ps, Ps, Q, size_t(ws));
-        };
-        for (int i = i0; i <= R; ++i) {
-            shr(i);
-            if (ge()) {
-                take();
-                used[(i - 1) >> 6] |= uint64_t(1) << ((i - 1) & 63);
-            }
-        }
-        for (;;) {
-            shr(R);
-            if (!ge() || extra >= 8) break;
-            take();
-            ++extra;
-        }
+    if (W <= FIXED_W) {
+        limb acc[FIXED_W + 2];
+        fixed_fns[size_t(W - 1)](X, i0, E, pre, acc);
+        return cut(z, acc, W + 2, L2, k);
     }
-    // P exactly (to F fraction limbs) by shift-adds in ascending i on its significant limbs (section 2.2)
+    // P = 1, D = X - 1 on F + 1 limbs, then the table levels (section 2.1; W <= loglev_limbs)
     limb *P = static_cast<limb *>(__builtin_alloca(size_t(F + 2) * 8));
-    for (int64_t j = 0; j < F; ++j) P[j] = 0;
+    limb *Dm = static_cast<limb *>(__builtin_alloca(size_t(F + 2) * 8));
+    for (int64_t j = 0; j < F; ++j) P[j] = 0, Dm[j] = X[j];
     P[F] = 1;
-    int64_t bits = 0;
+    Dm[F] = 0;
+    uint8_t dg[LEVELS] = {};
+    bool lev = false;
+    if (W <= tab::loglev_limbs && i0 <= 8 * LEVELS) {
+        constexpr int w = lev_limbs(LEVELS);   // (P after the levels: exact on these limbs; W > FIXED_W >= w)
+        levels(P + (W - w), Dm + (W - w), w, (i0 - 1) / 8 + 1, LEVELS, dg);
+        lev = true;
+        i0 = 8 * LEVELS + 1;
+    }
+    // the decisions (section 2.2) on the top ws limbs (decide<ws>)
+    uint64_t used[(RMAX + 63) / 64] = {};
+    int ws = (R + 63) / 64 + 2;
+    if (ws > F + 1) ws = int(F + 1);
+    const limb *Pt = P + (F + 1 - ws), *Dt = Dm + (F + 1 - ws);
+    int extra = 0;
+    if (i0 <= R) switch (ws) {
+    case 2: extra = decide<2>(Pt, Dt, i0, R, used); break;
+    case 3: extra = decide<3>(Pt, Dt, i0, R, used); break;
+    case 4: extra = decide<4>(Pt, Dt, i0, R, used); break;
+    case 5: extra = decide<5>(Pt, Dt, i0, R, used); break;
+    case 6: extra = decide<6>(Pt, Dt, i0, R, used); break;
+    case 7: extra = decide<7>(Pt, Dt, i0, R, used); break;
+    default: extra = decide<8>(Pt, Dt, i0, R, used); break;
+    }
+    // P exactly (to F fraction limbs) by shift-adds in ascending i on its significant limbs (section 2.3), from the levels'
+    // (then on all of its limbs)
+    int64_t bits = lev ? lev_bits(LEVELS) : 0;
     auto grow = [&](int i) {
         bits += i;
         int64_t w = (bits + 63) / 64 + 1;
         if (w > F + 1) w = F + 1;
         shift_add(P + (F + 1 - w), w, i);
     };
+    int nrow = 0;
+    const limb *rows[RMAX + 16];
     for (int i = i0; i <= R; ++i)
-        if (used[(i - 1) >> 6] >> ((i - 1) & 63) & 1) grow(i);
-    for (int e = 0; e < extra; ++e) grow(R);
+        if (used[(i - 1) >> 6] >> ((i - 1) & 63) & 1) grow(i), rows[nrow++] = lrow(i, W);
+    for (int e = 0; e < extra; ++e) grow(R), rows[nrow++] = lrow(R, W);
+    for (int l = 0; l < LEVELS; ++l)
+        if (dg[l]) rows[nrow++] = tab::loglev[l][dg[l]] + (tab::loglev_limbs - W);
     // D = X - P (signed), S = X + P
-    limb *Dm = static_cast<limb *>(__builtin_alloca(size_t(F + 2) * 8));
     limb *Sm = static_cast<limb *>(__builtin_alloca(size_t(F + 2) * 8));
     const bool dneg = core::sub_n(Dm, X, P, size_t(F + 1)) != 0;
     if (dneg) {
@@ -325,7 +627,7 @@ fxr log_run(limb *z, const fx &y, int64_t L2, int64_t k, const fx *d1) noexcept 
     const fx Dx{Dm, nd - F, uint64_t(nd) | (dneg ? fp::sign_bit : 0)}, Sx{Sm, 1, uint64_t(F + 1)};
     limb *tb = static_cast<limb *>(__builtin_alloca(size_t(W + 4) * 8));
     const fx t = divide(tb, Dx, Sx, G);
-    // y_G = E log 2 + sum L_i - L_pre + 2 atanh(t) on W + 2 limbs (|y_G| < 2^62 B^W)
+    // y_G = E log 2 + sum L_i (and the levels') - L_pre + 2 atanh(t) on W + 2 limbs (|y_G| < 2^62 B^W)
     const int64_t NA = W + 2;
     limb *acc = static_cast<limb *>(__builtin_alloca(size_t(NA + W + 4) * 8));
     for (int64_t j = 0; j < NA; ++j) acc[j] = 0;
@@ -335,9 +637,13 @@ fxr log_run(limb *z, const fx &y, int64_t L2, int64_t k, const fx *d1) noexcept 
         tmp[W + 1] = core::mul_1(tmp, tab::ln2 + (tab::ln2_limbs - (W + 1)), size_t(W + 1), ae);
         acc_add(acc, NA, tmp + 1, W + 1, E < 0);
     }
-    for (int i = i0; i <= R; ++i)
-        if (used[(i - 1) >> 6] >> ((i - 1) & 63) & 1) acc_add(acc, NA, lrow(i, W), W, false);
-    for (int e = 0; e < extra; ++e) acc_add(acc, NA, lrow(R, W), W, false);
+    {   // the rows' sum (columns in vector lanes: xp::fold_rows), its carry into the integer limbs
+        const u128 cy = xp::fold_rows<true>(acc, W, rows, nrow);
+        limb lo = limb(cy), hi = limb(cy >> 64);
+        unsigned long long cc = 0;
+        acc[W] = __builtin_addcll(acc[W], lo, 0, &cc);
+        acc[W + 1] = __builtin_addcll(acc[W + 1], hi, cc, &cc);
+    }
     if (pre) acc_add(acc, NA, lrow(pre, W), W, true);
     if (const int64_t nt = fp::len(t.ns)) {
         const int64_t na = atanh2(tmp, t.d, nt, t.e);
