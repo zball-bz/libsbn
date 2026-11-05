@@ -9,6 +9,8 @@
 #include "core/word.hpp"
 #include "core/fp/gen/elem_tables.hpp"
 #include "plan/slot.hpp"
+#include "team/exec.hpp"
+#include <algorithm>
 #include <climits>
 #include <cmath>
 
@@ -76,6 +78,26 @@ int blocks_of(int N) noexcept {
 // 2026-11-05 on this code, bench/runs/2026-11-05_exp_burst README 2: Wd / 128 ahead of Wd / 256 by 0.4-1.2 % and of
 // Wd / 64 by 1-2 % at 4102..32768)
 int64_t burst_stop(int64_t Wd) noexcept { return std::max<int64_t>(1, Wd >> 7); }
+// The burst's stop on a team of w >= 2 ranks (section 25): Ds << shift within Wd. The chunks run in parts, the rest's
+// series mostly on one rank (its scalar steps): deeper chunks pay there (the quote: a deeper stop only shortens the
+// series, and the chunks' bounds hold for every depth). Shifts measured 0 .. 3 at 4200, 16384, 65536 limbs on 8 and 16
+// ranks (2026-11-06): exp 2 (0.82-1.00 of 0), log 1 (0.93-1.00; its readings' copies grow with the stop), sin, cos, tan
+// 1 (0.84-0.96), atan 2 (0.73-0.92)
+#ifndef EXP_TEAM_STOP
+#define EXP_TEAM_STOP 2
+#endif
+#ifndef LOG_TEAM_STOP
+#define LOG_TEAM_STOP 1
+#endif
+#ifndef TRIG_TEAM_STOP
+#define TRIG_TEAM_STOP 1
+#endif
+#ifndef ATAN_TEAM_STOP
+#define ATAN_TEAM_STOP 2
+#endif
+int64_t team_stop(int64_t Ds, int64_t Wd, const exec &e, int shift) noexcept {
+    return e.team.t && e.team.width >= 2 ? std::min(Wd, Ds << shift) : Ds;
+}
 
 // The burst arena (limbs, docs/proofs/fp-exp.md 12): the power table u^(2^i) (entry i at most 2^i L limbs, cap + 1) and
 // the recursion's pending left values T_L, Q_L (one pair per level on a stack), for any chunk a run takes. A node at
@@ -470,23 +492,25 @@ void bs(bctx &B, val &T, val &Q, uint64_t a, uint64_t b, int64_t troom, int64_t 
     SBN4_CHECKED_INVARIANT(Q.n <= qroom, "fp exp: Q within its room");
     B.top -= tl + ql;
 }
-// One chunk: exp(u 2^-sb) = num / den to N terms (den = Q 2^(sb N), num = den + T) multiplied into up and dn (cut)
-void chunk(ctx &c, const val &u, int64_t sb, uint64_t N, val &up, val &dn, int64_t tx = 0) noexcept {
-    val pw[DEPTH];
+// The power table pw[i] = u^(2^i) (cut) for N terms from the arena's start; returns the arena's free end
+limb *powers(ctx &c, const val &u, uint64_t N, val *pw) noexcept {
     limb *a = c.b.ar;
     const int64_t L = u.n;
     pw[0] = val{a, L, 0};
     std::memcpy(a, u.p, size_t(L) * 8);
     a += std::min(c.g.cap + 1, L + 1);
-    int np = 1;
-    while ((uint64_t(1) << np) < N) {
+    for (int np = 1; (uint64_t(1) << np) < N; ++np) {
         pw[np] = val{a, 0, 0};
         vmul(c, pw[np], pw[np - 1], pw[np - 1]);
         a += std::min(c.g.cap + 1, (int64_t(1) << np) * L + 1);
-        ++np;
     }
-    bctx B{&c, u, sb, false, N, pw, a, c.b.ar + c.g.arena, tx};
-    SBN4_CHECKED_INVARIANT(a <= B.end, "fp exp: the power table within the arena");
+    SBN4_CHECKED_INVARIANT(a <= c.b.ar + c.g.arena, "fp exp: the power table within the arena");
+    return a;
+}
+// One chunk: exp(u 2^-sb) = num / den to N terms (den = Q 2^(sb N), num = den + T) multiplied into up and dn (cut)
+void chunk(ctx &c, const val &u, int64_t sb, uint64_t N, val &up, val &dn, int64_t tx = 0) noexcept {
+    val pw[DEPTH];
+    bctx B{&c, u, sb, false, N, pw, powers(c, u, N, pw), c.b.ar + c.g.arena, tx};
     val T{c.b.cn, 0, 0}, Q{c.b.cd, 0, 0};
     bs(B, T, Q, 0, N, c.g.cap + 2, c.g.cap + 2);
     shift_up(Q, sb * int64_t(N));
@@ -496,12 +520,344 @@ void chunk(ctx &c, const val &u, int64_t sb, uint64_t N, val &up, val &dn, int64
     vmul(c, up, up, S);
     vmul(c, dn, dn, Q);
 }
+// ---- a run's chunks on its team (docs/proofs/fp-exp.md 25): the chunks are independent factors; on w >= 2 ranks they
+// run in parts (exec_fork into w0 and w - w0 ranks by their costs, recursively: a part of one rank runs its chunks one
+// after the other on its own buffers and slot from its share of the frame, a part of one chunk on w >= 2 ranks forks that
+// chunk's binary splitting), each part's numerator and denominator multiplied on the ranks of the part that forked it ----
+struct cspec {
+    limb w;           // a word chunk's limb (u.p = &w)
+    val u;
+    int64_t sb;
+    uint64_t N;
+    int64_t tx;
+    double wt;        // its cost for the parts (chunk_cost)
+    bool swap;        // its numerator on the dn side (log's chunks of either sign), its denominator on the up side
+};
+constexpr int CHUNK_SPECS = 48;
+#ifndef EXP_CHUNKS_PAR_MIN
+#define EXP_CHUNKS_PAR_MIN 1   // the working limbs from which a team's chunks run in parts (measured: section 25)
+#endif
+#ifndef EXP_BS_TEAM_MIN
+#define EXP_BS_TEAM_MIN 64     // a binary-splitting node's terms from which it forks on a team (section 25)
+#endif
+// A chunk's cost for the parts (section 25): its binary splitting's levels, level j min(2^j, s) products at the cap (s =
+// the full T and Q over the cap: N (sb + log2 N) bits), times 1 + 8 / sb (the leaves' share: the top limb's 16-bit
+// pieces 1.45-1.5, 32 1.27-1.32, 64 1.13-1.15), plus the table's; within 10 % of the per-chunk times at 8192 and 32768
+// limbs (2026-11-06)
+double chunk_cost(uint64_t N, int64_t sb, int64_t cap) noexcept {
+    if (N <= 1) return 0.05;
+    const double l2 = std::log2(double(N)), s = double(N) * (double(sb) + l2) / (64.0 * double(cap));
+    double t = 0;
+    for (int j = 0; j < int(std::ceil(l2)); ++j) t += std::min(std::ldexp(1.0, j), s);
+    return (1 + 8.0 / double(std::max<int64_t>(sb, 1))) * t + 0.5;
+}
+uint64_t chunk_out(const geo &g) noexcept { return take_bytes(uint64_t(g.cap + 2) * 8); }
+// the part tree's frame sizes for one quote (slot bytes per width computed once): any chunks, any split of them
+struct part_quote {
+    const geo &g;
+    const tuning &tu;
+    uint64_t slotb[team_max_width + 1] = {};
+    uint64_t slot_at(unsigned w) noexcept {
+        if (!slotb[w]) {
+            const mul_rule rl{&tu, w, false};
+            slotb[w] = slot_bytes(slot_of(size_t(g.cap), size_t(g.cap), rl)) + 1;
+        }
+        return slotb[w] - 1;
+    }
+    uint64_t prod() const noexcept { return take_bytes(uint64_t(2 * g.cap + 2) * 8); }
+    uint64_t lxlt() const noexcept { return 2 * take_bytes(uint64_t(leaf_limbs(g)) * 8); }
+    uint64_t arena() const noexcept { return take_bytes(uint64_t(g.arena) * 8); }
+    uint64_t bufs() const noexcept { return prod() + arena() + lxlt() + 3 * chunk_out(g); }   // prod, ar, lx, lt, cn, cd, cs
+    uint64_t leaf(unsigned w) noexcept { return bufs() + slot_at(w); }
+    // a binary-splitting node on w ranks (its context's buffers apart): one rank's (or a small node's) bs on the slot, or
+    // its four outputs, then both children at once (any split) or its slot for the merges
+    uint64_t bnodeb[team_max_width + 1] = {}, bchildb[team_max_width + 1] = {};
+    uint64_t bchild(unsigned w) noexcept {   // a forked node: prod, lx, lt, its arena, the node
+        if (!bchildb[w]) bchildb[w] = prod() + lxlt() + arena() + bnode(w) + 1;
+        return bchildb[w] - 1;
+    }
+    uint64_t bnode(unsigned w) noexcept {
+        if (w <= 1) return slot_at(1);
+        if (bnodeb[w]) return bnodeb[w] - 1;
+        uint64_t pr = 0;
+        for (unsigned a = 1; a < w; ++a) pr = std::max(pr, bchild(a) + bchild(w - a));
+        bnodeb[w] = std::max(slot_at(w), 4 * chunk_out(g) + std::max(pr, slot_at(w))) + 1;
+        return bnodeb[w] - 1;
+    }
+    // a part of w ranks: a leaf (one rank, its chunks), a part of one chunk (the leaf's buffers and the chunk's node), or
+    // its product room, its children's four outputs, then both children at once (any split) or its slot for the merges
+    uint64_t partb[team_max_width + 1] = {};
+    uint64_t part(unsigned w) noexcept {
+        if (w <= 1) return leaf(1);
+        if (partb[w]) return partb[w] - 1;
+        uint64_t pr = 0;
+        for (unsigned a = 1; a < w; ++a) pr = std::max(pr, part(a) + part(w - a));
+        partb[w] = std::max(bufs() + bnode(w), prod() + 4 * chunk_out(g) + std::max(pr, slot_at(w))) + 1;
+        return partb[w] - 1;
+    }
+};
+// the run's frame for its chunks on w ranks (any of them, any split): the root's two outputs, then one chunk's node on the
+// run's buffers, or its children's four outputs and both children at once or the run's slot for the merges (the run's
+// own buffers and slot: its own quote)
+[[maybe_unused]] uint64_t chunks_bytes(const geo &g, const tuning &tu, unsigned w, int) noexcept {
+    if (w <= 1 || g.Wd < EXP_CHUNKS_PAR_MIN) return 0;
+    part_quote q{g, tu};
+    uint64_t pr = 0;
+    for (unsigned a = 1; a < w; ++a) pr = std::max(pr, q.part(a) + q.part(w - a));
+    return 2 * chunk_out(g) + std::max(q.bnode(w), 4 * chunk_out(g) + std::max(pr, q.slot_at(w)));
+}
+// ---- the parts' allocation (section 25): the chunks into groups of ranks, a chunk costlier than the makespan T alone on
+// the fewest ranks within T (one chunk on r >= 2 ranks at PAR_EFF r times one rank's speed: 1.64-1.79 on 2 ranks,
+// 2026-11-06), the rest first fit into one-rank bins within T, T the least that fits (bisection); ranks left over to the
+// slowest group (a bin of several chunks split in two by cost) ----
+constexpr double PAR_EFF = 0.85;
+inline double par_time(double wt, unsigned r) noexcept { return r <= 1 ? wt : wt / (PAR_EFF * double(r)); }
+struct pgroup {
+    double load;
+    unsigned r;
+    int n;
+    int at[CHUNK_SPECS];   // (its chunks' indices)
+};
+// wt[0 .. n) (heaviest first) into groups for w ranks; returns their count (sum of r = w)
+int part_groups(const double *wt, int n, unsigned w, pgroup *g) noexcept {
+    double total = 0;
+    for (int i = 0; i < n; ++i) total += wt[i];
+    auto fit = [&](double T, pgroup *out) -> int {   // the groups within T, or -1
+        int k = 0;
+        unsigned used = 0;
+        for (int i = 0; i < n; ++i) {
+            if (wt[i] > T) {
+                unsigned r = 2;
+                while (r <= w && par_time(wt[i], r) > T) ++r;
+                if (r > w) return -1;
+                out[k].load = wt[i], out[k].r = r, out[k].n = 1, out[k].at[0] = i, ++k;
+                used += r;
+                continue;
+            }
+            int b = -1;
+            for (int j = 0; j < k && b < 0; ++j)
+                if (out[j].r == 1 && out[j].load + wt[i] <= T) b = j;
+            if (b < 0) {
+                b = k++;
+                out[b].load = 0, out[b].r = 1, out[b].n = 0;
+                ++used;
+            }
+            out[b].load += wt[i], out[b].at[out[b].n++] = i;
+        }
+        return used <= w ? k : -1;
+    };
+    double lo = total / double(w), hi = total;
+    for (int it = 0; it < 40 && hi - lo > 1e-6 * hi; ++it) {
+        const double mid = 0.5 * (lo + hi);
+        (fit(mid, g) >= 0 ? hi : lo) = mid;
+    }
+    int k = fit(hi, g);
+    SBN4_INVARIANT(k >= 1, "fp exp: the parts' allocation fits");
+    unsigned used = 0;
+    for (int j = 0; j < k; ++j) used += g[j].r;
+    for (; used < w; ++used) {   // (the slowest group gains a rank)
+        int s = 0;
+        for (int j = 1; j < k; ++j)
+            if (par_time(g[j].load, g[j].r) > par_time(g[s].load, g[s].r)) s = j;
+        if (g[s].n == 1) {
+            ++g[s].r;
+            continue;
+        }
+        pgroup a = g[s], &b = g[k++];   // (split in two by cost, the heaviest first)
+        g[s].load = 0, g[s].n = 0, b.load = 0, b.r = 1, b.n = 0;
+        for (int i = 0; i < a.n; ++i) {
+            pgroup &d = g[s].load <= b.load ? g[s] : b;
+            d.load += wt[a.at[i]], d.at[d.n++] = a.at[i];
+        }
+    }
+    return k;
+}
+// cs[0 .. n) (n >= 2, w >= 2) reordered into the chunks of two sets of groups (part_groups; the groups by ranks, each to
+// the set of fewer ranks): w0 the first set's ranks; returns its count of chunks (at least 1, at most n - 1)
+template <class S>
+int chunk_split(S *cs, int n, unsigned w, unsigned &w0) noexcept {
+    int ord[CHUNK_SPECS];
+    for (int i = 0; i < n; ++i) ord[i] = i;
+    std::stable_sort(ord, ord + n, [&](int a, int b) { return cs[a].wt > cs[b].wt; });
+    double wt[CHUNK_SPECS];
+    for (int i = 0; i < n; ++i) wt[i] = cs[ord[i]].wt;
+    pgroup g[CHUNK_SPECS];
+    const int k = part_groups(wt, n, w, g);
+    SBN4_INVARIANT(k >= 2, "fp exp: two groups of chunks at least");
+    int gi[CHUNK_SPECS];
+    for (int j = 0; j < k; ++j) gi[j] = j;
+    std::stable_sort(gi, gi + k, [&](int a, int b) { return g[a].r > g[b].r; });
+    bool in0[CHUNK_SPECS];
+    unsigned r[2] = {0, 0};
+    int n0 = 0;
+    for (int j = 0; j < k; ++j) {
+        const pgroup &q = g[gi[j]];
+        const int s = r[0] <= r[1] ? 0 : 1;
+        r[s] += q.r;
+        for (int i = 0; i < q.n; ++i) in0[ord[q.at[i]]] = s == 0;
+        if (s == 0) n0 += q.n;
+    }
+    w0 = r[0];
+    S tmp[CHUNK_SPECS];
+    int a = 0, b = n0;
+    for (int i = 0; i < n; ++i) {
+        S &d = tmp[in0[i] ? a++ : b++];
+        d = cs[i];
+        if (cs[i].u.p == &cs[i].w) d.u.p = nullptr;   // (a word chunk's limb: re-pointed after the move)
+    }
+    for (int i = 0; i < n; ++i) {
+        cs[i] = tmp[i];
+        if (!cs[i].u.p) cs[i].u.p = &cs[i].w;
+    }
+    return n0;
+}
+// ---- one chunk on w >= 2 ranks: its binary splitting's nodes of at least EXP_BS_TEAM_MIN terms fork, each child on its
+// own buffers and arena (the power table shared, read only), the merges on the node's ranks. A merge needs only its left
+// part's length a power of two (pw), so a forked node [a, b) splits at a + 2^j for the j (2^j < b - a, at most 6 below
+// bs's) and the ranks w0 for it that balance the terms per rank best: bs's split alone leaves up to all but one of a
+// node's terms on one side (N = 2^17 + 3420 for the top limb's chunk at 32768 limbs). The bounds of section 12 hold for
+// any such tree (e_T(n) <= 5 n rho by the same induction; a child's stack within its arena) ----
+void bs_team(bctx &B, val &T, val &Q, uint64_t a, uint64_t b, int64_t troom, int64_t qroom) noexcept;
+struct bs_fork {
+    const bctx *B;
+    uint64_t a[2], b[2];
+    int64_t troom[2], qroom[2];
+    val *T[2], *Q[2];
+};
+void bs_fork_part(void *p, unsigned part, const exec &pe) {
+    auto &j = *static_cast<bs_fork *>(p);
+    const ctx &pc = *j.B->c;
+    const unsigned w = pe.team.t ? pe.team.width : 1u;
+    ctx c = pc;
+    c.e = &pe;
+    c.rule = mul_rule{pc.tu, w, false};
+    c.S = slot_of(size_t(pc.g.cap), size_t(pc.g.cap), c.rule);
+    c.b = bufs{};
+    c.b.prod = pe.stack.take<limb>(size_t(2 * pc.g.cap + 2));
+    c.b.lx = pe.stack.take<limb>(size_t(leaf_limbs(pc.g)));
+    c.b.lt = pe.stack.take<limb>(size_t(leaf_limbs(pc.g)));
+    limb *ar = pe.stack.take<limb>(size_t(pc.g.arena));
+    bctx B = *j.B;
+    B.c = &c, B.top = ar, B.end = ar + pc.g.arena;
+    bs_team(B, *j.T[part], *j.Q[part], j.a[part], j.b[part], j.troom[part], j.qroom[part]);
+}
+void bs_team(bctx &B, val &T, val &Q, uint64_t a, uint64_t b, int64_t troom, int64_t qroom) noexcept {
+    ctx &c = *B.c;
+    const unsigned w = c.e->team.t ? c.e->team.width : 1u;
+    if (w <= 1 || b - a < EXP_BS_TEAM_MIN || is_leaf(B, b - a)) return bs(B, T, Q, a, b, troom, qroom);
+    const unsigned i0 = 63 - unsigned(__builtin_clzll(b - a - 1));
+    unsigned i = i0, w0 = 1;
+    double best = 0;
+    for (unsigned j = i0 + 1; j-- > 0 && j + 6 >= i0;) {   // (the left's share s on w0 ranks: the larger per-rank share least)
+        const double s = std::ldexp(1.0, int(j)) / double(b - a);
+        const unsigned v = std::clamp(unsigned(std::lround(double(w) * s)), 1u, w - 1);
+        const double m = std::max(s / double(v), (1 - s) / double(w - v));
+        if (j == i0 || m < best * (1 - 1e-9)) best = m, i = j, w0 = v;
+    }
+    const uint64_t m = a + (uint64_t(1) << i), nl = m - a;
+    const int64_t q = qb(nl, B.N), tl = std::min(c.g.cap + 2, q + limbs_of_bits(B.sb * int64_t(nl)) + 3 + B.tx);
+    const int64_t ql = std::min(c.g.cap + 2, q + 1);
+    frame_scope scope(c.e->stack);
+    auto out = [&] { return val{c.e->stack.take<limb>(size_t(c.g.cap + 2)), 0, 0}; };
+    val TL = out(), QL = out(), TR = out(), QR = out();
+    bs_fork j{&B, {a, m}, {m, b}, {tl, troom}, {ql, qroom}, {&TL, &TR}, {&QL, &QR}};
+    part_quote pq{c.g, *c.tu};
+    exec_fork(*c.e, w0, size_t(pq.bchild(w0)), size_t(pq.bchild(w - w0)), bs_fork_part, &j);
+    // T = T_L Q_R 2^(sb (b - m)) + u^(2^i) T_R ; Q = Q_L Q_R (as bs)
+    vmul(c, TL, TL, QR);
+    shift_up(TL, B.sb * int64_t(b - m));
+    if (!B.unit) vmul(c, TR, B.pw[i], TR);
+    vadd(c, T, TL, TR, troom);
+    vmul(c, Q, QL, QR);
+    SBN4_CHECKED_INVARIANT(Q.n <= qroom, "fp exp: Q within its room");
+}
+// one chunk on c's ranks (c: a part's leaf buffers or the run's): up = its numerator, dn = its denominator (as chunk on
+// up = dn = 1), the power table's squares on the team
+void chunk_team(ctx &c, const cspec &s, val &up, val &dn) noexcept {
+    val pw[DEPTH];
+    bctx B{&c, s.u, s.sb, false, s.N, pw, powers(c, s.u, s.N, pw), c.b.ar + c.g.arena, s.tx};
+    val T{c.b.cn, 0, 0}, Q{c.b.cd, 0, 0};
+    bs_team(B, T, Q, 0, s.N, c.g.cap + 2, c.g.cap + 2);
+    shift_up(Q, s.sb * int64_t(s.N));
+    cut_to(Q, c.cut);
+    vadd(c, up, Q, T);
+    std::memcpy(dn.p, Q.p, size_t(Q.n) * 8);
+    dn.n = Q.n, dn.e = Q.e;
+}
+void chunks_part(ctx &c, cspec *cs, int n, val &U, val &D) noexcept;
+struct chunk_fork {
+    const ctx *parent;
+    cspec *cs[2];
+    int n[2];
+    val *U[2], *D[2];
+};
+void chunk_fork_part(void *p, unsigned part, const exec &pe) {
+    auto &j = *static_cast<chunk_fork *>(p);
+    const ctx &pc = *j.parent;
+    const unsigned w = pe.team.t ? pe.team.width : 1u;
+    ctx c = pc;
+    c.e = &pe;
+    c.rule = mul_rule{pc.tu, w, false};
+    c.S = slot_of(size_t(pc.g.cap), size_t(pc.g.cap), c.rule);
+    c.b = bufs{};
+    c.b.prod = pe.stack.take<limb>(size_t(2 * pc.g.cap + 2));
+    if (w <= 1 || j.n[part] <= 1) {   // (a leaf, or one chunk: the chunks' own buffers)
+        c.b.ar = pe.stack.take<limb>(size_t(pc.g.arena));
+        c.b.lx = pe.stack.take<limb>(size_t(leaf_limbs(pc.g)));
+        c.b.lt = pe.stack.take<limb>(size_t(leaf_limbs(pc.g)));
+        c.b.cn = pe.stack.take<limb>(size_t(pc.g.cap + 2));
+        c.b.cd = pe.stack.take<limb>(size_t(pc.g.cap + 2));
+        c.b.cs = pe.stack.take<limb>(size_t(pc.g.cap + 2));
+    }
+    chunks_part(c, j.cs[part], j.n[part], *j.U[part], *j.D[part]);
+}
+// U, D (cap + 2 limbs each) = the product of the chunks' numerators, denominators: on c's ranks in parts
+void chunks_part(ctx &c, cspec *cs, int n, val &U, val &D) noexcept {
+    const unsigned w = c.e->team.t ? c.e->team.width : 1u;
+    if (w >= 2 && n == 1) return chunk_team(c, cs[0], cs[0].swap ? D : U, cs[0].swap ? U : D);
+    if (w <= 1 || n <= 1) {
+        U.p[0] = D.p[0] = 1, U.n = D.n = 1, U.e = D.e = 0;
+        for (int i = 0; i < n; ++i) chunk(c, cs[i].u, cs[i].sb, cs[i].N, cs[i].swap ? D : U, cs[i].swap ? U : D, cs[i].tx);
+        return;
+    }
+    unsigned w0 = 0;
+    const int n0 = chunk_split(cs, n, w, w0);
+    frame_scope scope(c.e->stack);
+    val U0{c.e->stack.take<limb>(size_t(c.g.cap + 2)), 0, 0}, D0{c.e->stack.take<limb>(size_t(c.g.cap + 2)), 0, 0};
+    val U1{c.e->stack.take<limb>(size_t(c.g.cap + 2)), 0, 0}, D1{c.e->stack.take<limb>(size_t(c.g.cap + 2)), 0, 0};
+    chunk_fork j{&c, {cs, cs + n0}, {n0, n - n0}, {&U0, &U1}, {&D0, &D1}};
+    part_quote q{c.g, *c.tu};
+    exec_fork(*c.e, w0, size_t(q.part(w0)), size_t(q.part(w - w0)), chunk_fork_part, &j);
+    vmul(c, U, U0, U1);
+    vmul(c, D, D0, D1);
+}
+// up *= the chunks' numerators, dn *= their denominators: one after the other on one rank, in parts on a team
+[[maybe_unused]] void run_chunks(ctx &c, cspec *cs, int n, val &up, val &dn) noexcept {
+    const unsigned w = c.e->team.t ? c.e->team.width : 1u;
+    if (w <= 1 || n < 1 || c.g.Wd < EXP_CHUNKS_PAR_MIN) {
+        for (int i = 0; i < n; ++i) chunk(c, cs[i].u, cs[i].sb, cs[i].N, cs[i].swap ? dn : up, cs[i].swap ? up : dn, cs[i].tx);
+        return;
+    }
+    frame_scope scope(c.e->stack);
+    val U{c.e->stack.take<limb>(size_t(c.g.cap + 2)), 0, 0}, D{c.e->stack.take<limb>(size_t(c.g.cap + 2)), 0, 0};
+    chunks_part(c, cs, n, U, D);
+    vmul(c, up, up, U);
+    vmul(c, dn, dn, D);
+}
+// the chunks a burst takes at most (the top limb's pieces and the doubling depths below B^-1)
+[[maybe_unused]] int chunk_specs_max(int64_t Wd) noexcept { return 6 + bitw(uint64_t(Wd)) + 1; }
+
 // The top limb's chunks when f has no zero top limb (D0 = 0), by bit widths from its leading zeros z (0 when an integer
 // part is folded in): piece i is u_i 2^-(d_i + w_i), u_i < 2^w_i, x_i < 2^-d_i, d_0 = z, the widths cut at the limb's
 // end (measured from z = 0 2026-11-05, bench/runs/2026-11-05_exp_burst)
 constexpr int TOP_SPLIT[] = {32, 32};
 static_assert(TOP_SPLIT[0] + NFOLD_BITS <= 64 && (NFOLD >> NFOLD_BITS) == 0 && (NFOLD + 1) * 1.4427 < 64 * NFOLD_EXTRA,
               "fp exp: the folded integer part within the first chunk's word, its bounds");
+#ifndef EXP_TEAM_SPLIT
+#define EXP_TEAM_SPLIT 16, 16, 32   // (on a team: W8 -5 .. -8 %, W16 -10 .. -17 % against 32 + 32, 2026-11-06, fp-exp.md 25)
+#endif
+constexpr int TEAM_SPLIT[] = {EXP_TEAM_SPLIT};   // (the top limb's pieces on a team, exp's burst and log's top chunks)
+static_assert(TEAM_SPLIT[0] + NFOLD_BITS <= 64, "fp exp: nf folds into the team split's first piece");
 // e = (Q + T) / Q, the series of exp(1) to N(0) terms at Wd: num into cs, den into cd
 void econst(ctx &c, int64_t Wd, val &num, val &den) noexcept {
     const uint64_t N = terms_for(0, Wd);

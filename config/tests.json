@@ -488,6 +488,18 @@
    ]
   },
   {
+   "name": "fp_team_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_team_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
    "name": "fp_hyp_gate",
    "sources": [
     {

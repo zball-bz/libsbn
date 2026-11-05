@@ -90,6 +90,7 @@ status needs(const geo &g, const mul_limits &rest, const tuning &tu, slot &S, mu
         if (!st.ok()) return st;
         b = std::max(b, d.frame_bytes);
     }
+    b = std::max(b, chunks_bytes(g, tu, rule.threads, chunk_specs_max(g.Wd)));   // (the chunks' parts on a team, section 17)
     bytes = b;
     return ok_status();
 }
@@ -411,8 +412,85 @@ status log_general(ctx &c, limb *z, const fx &x, bool m1, int64_t top, int64_t L
     }
     // ---- the chunks (sections 11, 12) ----
     const int J = method == M_DIOPH ? log_chunks_of(Wd) : 64;
-    const int64_t Dend = method == M_DIOPH ? Wd : burst_stop(Wd);
+    const int64_t Dend = method == M_DIOPH ? Wd : team_stop(burst_stop(Wd), Wd, *c.e, LOG_TEAM_STOP);
     int jc = 0;
+    if (c.e->team.t && c.e->team.width >= 2) {
+        // ---- on a team (section 17): the readings from copies of U and V at P limbs (the readings take D + L + 5 <= P
+        // of them; speed only), the chunks' full-precision factors at once in parts (fexp_parts.hpp run_chunks) ----
+        cspec cs[CHUNK_SPECS];
+        int n = 0;
+        const bool top = D == 0 && jc < J;
+        limb nf = 0, w = 0;   // (the top chunks' v = nf B^64 + w, as below)
+        if (top) {
+            const u128 v = round64(tw[0], tw[1], tw[2]);
+            nf = limb(v >> 64), w = limb(v);
+            if (nf > NFOLD) {   // e^n beyond NFOLD at full precision first (as below)
+                const status st = epow(c, Wd, nf, tneg ? U : V);
+                if (!st.ok()) return st;
+                fix_add(A, na, Wd, &nf, 1, tneg);
+                nf = 0;
+            }
+        }
+        int64_t Dmax = std::max<int64_t>(D, 1);   // (the readings' last depth)
+        for (int j = jc + (D == 0); j < J && Dmax < Dend; ++j) Dmax *= 2;
+        // P: the copies' limbs below their tops (cut P + 3 <= Wd + 3 = the run's cut: room in s and sh); the readings take
+        // at most D + L + 5 <= Dmax + 5 of them, their error stays below B^-(Dmax + 6) (section 17)
+        const int64_t P = std::min<int64_t>(Wd, 2 * std::min(Dmax, Dend) + 8), saved = c.cut;
+        val UL{c.b.s, 0, 0}, VL{c.b.sh, 0, 0};
+        auto low = [&](val &dst, const val &F) {
+            const int64_t m = std::min<int64_t>(F.n, P + 3);
+            std::memcpy(dst.p, F.p + (F.n - m), size_t(m) * 8);
+            dst.n = m, dst.e = F.e + (F.n - m);
+        };
+        low(UL, U), low(VL, V);
+        auto spin = [&](const val &u, int64_t sb, uint64_t N, uint64_t Nl, bool neg, int64_t tx) {
+            SBN4_INVARIANT(n < chunk_specs_max(Wd), "fp log: the chunks within the quote's");
+            cs[n] = cspec{u.n == 1 ? u.p[0] : 0, u.n == 1 ? val{} : u, sb, N, tx, chunk_cost(N, sb, c.g.cap), neg};
+            ++n;
+            c.cut = P + 3;
+            chunk(c, u, sb, Nl, neg ? UL : VL, neg ? VL : UL, tx);
+            c.cut = saved;
+            SBN4_CHECKED_INVARIANT(UL.n <= Wd + 4 && VL.n <= Wd + 4, "fp log: the copies within s and sh");
+        };
+        if (top) {   // the top chunks (top_chunks' pieces in the team split)
+            int64_t d = nf || !w ? 0 : __builtin_clzll(w);
+            for (int w0 : TEAM_SPLIT) {
+                const int wb = int(std::min<int64_t>(w0, 64 - d));
+                if (wb <= 0) break;
+                limb ui = (w >> (64 - d - wb)) & (wb == 64 ? ~limb(0) : (limb(1) << wb) - 1);
+                if (d == 0 && nf) {
+                    ui |= nf << wb;
+                    spin(val{&ui, 1, 0}, wb, terms_bits(-bitw(nf), Wd), terms_bits(-bitw(nf), P), tneg, NFOLD_EXTRA);
+                } else if (ui) {
+                    spin(val{&ui, 1, 0}, d + wb, terms_bits(d, Wd), terms_bits(d, P), tneg, 0);
+                }
+                d += wb;
+            }
+            const limb add[2] = {w, nf};
+            fix_add(A, Wd + 2, Wd - 1, add, 2, tneg);
+            D = 1, ++jc;
+        }
+        if (D == 0) D = 1;
+        limb *us = c.b.q;   // (the readings' u, each kept for its spec)
+        int64_t uo = 0;
+        for (; jc < J && D < Dend; ++jc) {
+            const int64_t L = std::min(D, Wd - 2 - D);
+            if (L <= 0) break;
+            int64_t un = 0;
+            bool lneg = false;
+            const status st = read_chunk(c, UL, VL, D, L, kq_plan, us + uo, un, lneg);
+            if (!st.ok()) return st;
+            if (un) {
+                spin(val{us + uo, un, 0}, 64 * (D + L), terms_for(D, Wd), terms_for(D, P), lneg, 0);
+                fix_add(A, na, Wd - D - L, us + uo, un, lneg);
+                uo += un;
+            }
+            D += L;
+        }
+        for (int i = 0; i < n; ++i)
+            if (!cs[i].u.p) cs[i].u = val{&cs[i].w, 1, 0};
+        run_chunks(c, cs, n, V, U);   // (V: the numerators' side for a positive chunk)
+    } else {
     if (D == 0 && jc < J) {   // the top chunks from |l| rounded to 2^-64 (and e^n beyond NFOLD)
         const u128 v = round64(tw[0], tw[1], tw[2]);
         limb nf = limb(v >> 64);
@@ -440,6 +518,7 @@ status log_general(ctx &c, limb *z, const fx &x, bool m1, int64_t top, int64_t L
             fix_add(A, na, Wd - D - L, ub, un, lneg);
         }
         D += L;
+    }
     }
     // ---- t = (U - V) / (U + V) on grid -Wd, 2 atanh(t) (section 13) ----
     {

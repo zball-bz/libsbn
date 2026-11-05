@@ -468,3 +468,43 @@ limb、拆块的项数少 16 位、不查散列、对的 log 高一个 limb、ke
   4102 limb 25 个 1.95 ms、30 个 1.93、40 个 1.97、64 个 2.18；8192 limb 4.84、4.67、4.74、4.96）。
 - 浮点的 LLL 没有证明的界：层的质量只影响快慢，σ = 0 的层截断，门的 64 个素数 104 层全部建成。
 - 全部推导是新写的，需要独立复核。
+
+## 25. 团队上的块（`run_chunks`、`chunks_part`、`chunk_split`、`part_groups`、`chunk_team`、`bs_team`、`team_stop`）
+
+2026-11-06，主人："then do an optimization pass of multithreading performance of all those transcendental functions"。
+推导是**本稿新写**，需要独立复核。
+
+- **独立的因子**：exp(f) = Π exp(x_j)·exp(f_rest)（§12），各块的 num_j/den_j 互不依赖。`burst` 先收集块（`cspec`：u、sb、N、tx、
+  代价、swap），再一起跑（`run_chunks`）：一个 rank 时按原来的顺序逐个乘进 up、dn（同样的乘积和截断：结果与以前逐位相同）；
+  团队上分成部分（`chunks_part`），每个部分的分子、分母各一个积，在分叉它的部分的 rank 上相乘，根上 up *= U、dn *= D。
+  log 的块（fp-log.md §17）两个方向都有：`swap` 的块分子进 dn、分母进 up。
+- **代价**（`chunk_cost`）：bs 的第 j 层（从顶数）至多 min(2^j, s) 个 cap 上的乘积，s = N(sb + log₂N)/(64·cap)（满的 T、Q 相对
+  cap 的倍数），乘 1 + 8/sb（叶子的份额：顶 limb 的 16 位块 1.45–1.5、32 位 1.27–1.32、64 位 1.13–1.15，更深的 ≈ 1），加 0.5
+  （平方表）。2026-11-06 在 8192、32768 limb 上逐块实测（W2 的单块叶子），模型在 10 % 以内。代价只影响快慢。
+- **分组**（`part_groups`、`chunk_split`）：二分搜索完工时间 T：比 T 贵的块独占最少的 r ≥ 2 个 rank 使 wt/(0.85·r) ≤ T
+  （一块在 2 个 rank 上实测 1.64–1.79 倍），其余按代价从大到小首次适配进单 rank、容量 T 的桶；能放进 w 个 rank 的最小 T。
+  剩余的 rank 逐个给最慢的组（单块的组多一个 rank，多块的桶按代价拆成两个）。这些组按 rank 数从大到小分给 rank 较少的
+  一半，`exec_fork` 分成 w0 和 w − w0 个 rank；子部分在自己的块和 rank 上重新分组（递归）。只按 load/rank 选拆分点的旧做法
+  从不把一个大块单独放到两个 rank 上（32768 limb、W8：最重的块 28 Mc，其余 rank 平均 18 Mc）。
+- **一块在 w ≥ 2 个 rank 上**（`chunk_team`、`bs_team`）：平方表的平方在团队上算；二分树至少 `EXP_BS_TEAM_MIN` = 64 项的结点
+  分叉，各子部分用自己的 prod、lx、lt 和区（平方表只读共享），合并在结点的 rank 上。合并 T = T_L Q_R 2^(sb(b − m)) +
+  u^(m−a) T_R、Q = Q_L Q_R 只要求左段长 m − a 是 2 的幂（pw 表）：所以结点 [a, b) 可以在 a + 2^j 处切（j 从 bs 的 i 起往下至多
+  6 级），选使 max(s/w0, (1 − s)/(w − w0)) 最小的 j 和 w0（s = 2^j/(b − a)）。bs 自己的切点会让一边几乎拿走全部项：32768 limb
+  顶 limb 第一块 N = 134492 = 2^17 + 3420，2 个 rank 时只快 1.05 倍；按此切 1.79 倍。
+  - **误差**：§12 的归纳 e_Q(n) ≤ (2n − 1)ρ、e_pw[i] ≤ (2^i − 1)ρ、e_T(n) ≤ 5nρ 每一步只用到"左段长 2^i、乘 pw[i]"，与 n_L、n_R
+    的比例无关：对任意这样的树都成立，num/den 的相对误差界不变（每块 < 2^17 B^−(Wd+2)）。结果与一个 rank 时不逐位相同
+    （截断落在不同的结点上），但在同一个界内。
+  - **空间**：左段的房间 tl、ql 用 bs 的公式（n = 2^j 项），右段用结点的房间（右段的 T、Q 不超过结点的界）。子部分里的串行
+    bs 在子区间 [a', b') 上，深度 d 的结点至多 min(n', 2n'/2^d) ≤ min(N, 2N/2^d) 项：栈在区的栈部分之内（子部分的区不放平方表）。
+    checked 构建照旧逐次核对 T、Q 在房间内、栈顶在区内。
+- **帧**（`part_quote`、`chunks_bytes`；任意拆分都在报价内）：叶 = prod、ar、lx、lt、cn、cd、cs 加 slot；bnode(w) = max(slot(w),
+  4 out + max(max_a [bchild(a) + bchild(w − a)], slot(w)))，bchild(w) = prod + lx + lt + ar + bnode(w)；部分 part(w) = max(叶的缓冲 +
+  bnode(w)，prod + 4 out + max(max_a [part(a) + part(w − a)], slot(w)))（a 遍历 1 .. w − 1）；根 = 2 out + max(bnode(w)，4 out +
+  max(max_a [part(a) + part(w − a)], slot(w)))。分叉的子帧来自 `exec_fork` 的两段（各自的报价）。
+- **团队上的停止深度**（`team_stop`）：Ds << shift（在 Wd 以内）。块在部分里并行，余项的级数（§13 的 sinh，三角的 sin r、
+  1 − cos r，atan、atanh 的级数）的标量步主要在一个 rank 上：W8、65536 limb 的 sin 级数占 15 %，atan 23 %。shift 实测 0 .. 3
+  （4200、16384、65536 limb，8 和 16 个 rank）：exp 2（0.82–1.00 倍于 0）、log 1（0.93–1.00；它的读数副本随停止深度变长，
+  2、3 慢）、sin/cos/tan 1（0.84–0.96）、atan 2（0.73–0.92）。报价不变：更深只让级数更短；块的界对任意深度成立（`arena_of`
+  覆盖 D ≥ 1 的所有块，`chunk_specs_max` 覆盖全部加倍层）。
+- **顶 limb**：团队上按 16、16、32 位拆（`TEAM_SPLIT`；W8 −5 .. −8 %、W16 −10 .. −17 % 对 32 + 32），一个 rank 时照旧 32 + 32。
+- 门、实测、变异：`bench/runs/2026-11-06_mt/README.md`。

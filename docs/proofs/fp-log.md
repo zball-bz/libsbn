@@ -328,3 +328,25 @@ log(U/V) 的计算值和真值差 < 2²⁶ B^−(Wd+2) < 2^−100 个 B^G 单位
 - 读数的后备路径从未需要（它的形状远小于报价的除法），没测。
 - burst 的 e^n 在 n 超过约 9000 时只有 dioph 一侧（513 limb，2⁵⁴ limb 的指数）对着参照测过。
 - log1p 的基的行没测时间。
+
+## 17. 团队上（`log_general` 的团队分支；2026-11-06，主人："then do an optimization pass of multithreading performance"）
+
+推导是**本稿新写**，需要独立复核。
+
+- 团队（w ≥ 2 个 rank）上：n > 15 的 e^n 先在全精度上乘进去（同 §12）。然后取副本 UL、VL = U、V 的高 P + 3 个 limb，
+  P = min(Wd, 2·min(Dmax, Dend) + 8)：Dend 是团队的停止深度（burst：`burst_stop` << 1，fp-exp.md §25；dioph：Wd），Dmax 是读数
+  最后可达的深度（从起始深度起翻倍到 Dend）。
+- 顶块（团队的拆分 16、16、32 位，fp-exp.md §25）和每次读数都记下块（u、sb、全精度的项数、方向），并把副本按低精度的因子
+  （项数 `terms_for(D, P)`，截到 P + 3）转过去；读数从副本读：F + 3 = D + L + 5 ≤ Dmax + 5 ≤ P + 3 个 limb（P = Wd 时 D + L ≤ Wd − 2）。
+  读数的 u 依次存在 q 里（Σ L ≤ Wd − 2），A 精确地加上每个 u（同 §11、§12）。
+- 最后全精度的因子一起分部分算（fp-exp.md §25 的 `run_chunks`；ℓ > 0 的块分子在 V 一侧，`swap` = 负的块），U、V 各乘一次积。
+- **读数只影响快慢：** A 恰是转过 U、V 的那些 u 之和，全精度因子与一个 rank 时是同样的级数（§12 的精度），所以 log y = A + log(U/V)
+  照旧成立；§13 只要求最后 |ℓ| < 0.75 B^−D_e。副本本身是一次精度 P 上的 §11（每次转动相对 < B^−(P+2)，因子 < 2^17 B^−(P+2)，
+  至多 48 块），读数的不变式对副本的角 ℓ_L 成立：最后 |ℓ_L| < 0.65 B^−D_e。全精度的 ℓ 与 ℓ_L 只差副本的截断和低精度因子的误差：
+  < 2^24 B^−(P+2) < B^−(P+1) ≤ B^−(Dmax+7)（D_e ≤ Dmax）。所以 |ℓ| < 0.65 B^−D_e + B^−(D_e+7) < 0.75 B^−D_e，§13 的界和
+  `atanh2` 的项数界（t < B^−burst_stop）都成立。U、V 的截断次数多了部分合并的几次，仍 < 2^25（§13）。
+- **帧：** `needs` 加上 `chunks_bytes`（fp-exp.md §25）。副本在 s、sh（各 Wd + 4 个 limb：截到 P + 3 ≤ Wd + 3；checked 构建每次转动后
+  核对；上限 Wd 只是防御：dioph 至多 J 次读数，Dmax ≤ 8·max(D, 1)，D ≤ WT；burst 的停止深度约 Wd/64），读数的 u 在 q。
+  一个 rank 时走原来的路径（逐位相同）。
+- 门：`fp_team_gate`（log、log1p 在 1100 .. 6000 limb：[1/2, 1)、[1, 2)、接近 1、e^n、B^−1 以下、B^−(k/5) 以下）。
+  实测、变异：`bench/runs/2026-11-06_mt/README.md`。
