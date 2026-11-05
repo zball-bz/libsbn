@@ -120,3 +120,27 @@ hygiene：21 段最后都 ok，中间被标的 3 次由 `retry.py` 标 +invalid 
 
 **还没做**：表级只到 W = 32（表 32 limb）：k = 32 起回到逐位的通用路径，k = 31 → 32 慢约 1.4 倍（仍比 FLINT 快：k = 32 是 0.88）。
 把表加宽到 64 limb（再 +393 KB）能把这一截挪到 64 → 65，那里级数占大头，通用路径的差距小得多；要不要加由主人定。
+
+## 8. sin、cos、tan、atan 在 504 limb 以上（2026-11-06，主人："做sin/cos/tan/atan的大点吧"）
+
+**做法**（`src/plan/ftrig.cpp`；证明 `docs/proofs/fp-trig.md` §10–16；门 `tests/gate/fp_trig_large_gate.cpp`，判定和 S 层的门共用
+`tests/support/trig_checks.hpp`）：
+- **sin、cos、tan**：模 π/2 约化（|x| < 3/2 不用 π；π/2 在表内读表，表外当场算 2 atan(1)），不折叠；exp(i t) 用 exp 的 bit-burst，块是复的
+  二分（exp 的二分把 u 换成 i u：T 分实部虚部，i 的幂按交换和符号做，Q 共用），四个积累乘；余量 r 用 S 层的 sin r、1 − cos r 级数；最后一次
+  除法（tan：sin/cos 之比，一次除法；极点附近多 2 lz + 2 个 limb，同 S 层）。
+- **atan**：log 的对偶。U + iV = X + iY，顶块来自 S 核的 atan2 估计（深度 D0 = −x.e），以下按深度读 V/U、四舍五入成块、乘 e^(−iuβ) 转回去，
+  角度精确地加在 A 上；最后 t = V/U 一次除法、交错奇级数。|x| ≥ 1：π/2 − atan2(1, |x|)。
+- tiny（sin、tan、atan）：x ∓ x³/d，同 S 层，积走计划层的槽。
+- 公开入口 `fp::sin`、`cos`、`tan`、`atan` 在 S 层以上走计划（`fp_trig_query`、`execute`、`fresh`）；tan 的查询总是报计划的帧（极点附近
+  的 k ≤ 504 也要），执行时 `tan_s_tier` 成立就用 S 核。asin、acos、atan2 以上和 x.e > 512 仍是 unsupported。
+
+**参数的实测**（`build/scratch` 里各变体链进同一个程序交替计时，中位数，钉频 4.55 GHz）：
+- 块的终点 Dend = Wd >> s：sin s = 7（exp 的），8 在 1 % 内，5、6、9 以上慢 2–20 %；atan s = 9，比 7 快 5–7 %。
+- 顶 limb 的拆分：32 + 32（exp 的）；24 + 40 持平，16 + 16 + 32 慢 6 %，四个 16 慢 14 %。
+- 各段的份额（sin，k = 505 / 1024 / 4096）：块 63 / 66 / 69 %，复积 12 / 13 / 15 %，余量的级数 19 / 16 / 12 %，最后的积和除法 3 %。
+  atan：块 71–75 %，复积 14–16 %，级数 7–11 %。
+- 和 exp 比：同样走 bit-burst 时（k ≥ 4102，exp 不再用素数表）sin / exp = 1.90（8192），atan / exp = 1.79（16384）：复的块每次合并五个积
+  （实的三个），叶子两次 mul_1。所以 600–4101 limb 和 FLINT 的差距在约化：exp 用 13 个素数的 log 表（dioph），FLINT 的 sin_cos 在 600 limb
+  以上用高斯素数的约化；这里还没有对应的表。
+
+**正确性**：门 68217 项，0 失败，4.0 s；scratch 里对 MPFR 的交叉检查（sin、cos、tan、atan，k = 505–8192，8 类输入）558 项，0 失败。

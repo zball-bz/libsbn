@@ -161,6 +161,26 @@ template <basis_slot &B> fxr v4_expm1_b_x(limb *z, const fx *x, int64_t leps) no
     if (!sbn4::fp::expm1(g_reg.exec(), r, z, *x, leps, B.v).ok()) std::abort();
     return r;
 }
+fxr v4_sin_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::sin(g_reg.exec(), r, z, *x, leps).ok()) std::abort();
+    return r;
+}
+fxr v4_cos_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::cos(g_reg.exec(), r, z, *x, leps).ok()) std::abort();
+    return r;
+}
+fxr v4_tan_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::tan(g_reg.exec(), r, z, *x, leps).ok()) std::abort();
+    return r;
+}
+fxr v4_atan_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::atan(g_reg.exec(), r, z, *x, leps).ok()) std::abort();
+    return r;
+}
 fxr v4_log_x(limb *z, const fx *x, int64_t leps) noexcept {
     fxr r{};
     if (!sbn4::fp::log(g_reg.exec(), r, z, *x, leps).ok()) std::abort();
@@ -231,10 +251,10 @@ const Row ROWS[] = {
     {"v4b13", LOG, sbn4_fp_log, nullptr, sbn4::plan::fp_log_kmax(), v4_log_b_x<g_b13>, nullptr, sbn4::core::fp::log_max_limbs + 1},
     {"v4b7", LOG1P, sbn4_fp_log1p, nullptr, sbn4::plan::fp_log_kmax(), v4_log1p_b_x<g_b7>, nullptr, sbn4::core::fp::log_max_limbs + 1},
     {"v4b13", LOG1P, sbn4_fp_log1p, nullptr, sbn4::plan::fp_log_kmax(), v4_log1p_b_x<g_b13>, nullptr, sbn4::core::fp::log_max_limbs + 1},
-    {"v4", SIN, sbn4_fp_sin, nullptr, sbn4::core::fp::trig_max_limbs},
-    {"v4", COS, sbn4_fp_cos, nullptr, sbn4::core::fp::trig_max_limbs},
-    {"v4", ATAN, sbn4_fp_atan, nullptr, sbn4::core::fp::trig_max_limbs},
-    {"v4", TAN, sbn4_fp_tan, nullptr, sbn4::core::fp::trig_max_limbs - 1},
+    {"v4", SIN, sbn4_fp_sin, nullptr, sbn4::plan::fp_trig_kmax(), v4_sin_x, nullptr, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4", COS, sbn4_fp_cos, nullptr, sbn4::plan::fp_trig_kmax(), v4_cos_x, nullptr, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4", ATAN, sbn4_fp_atan, nullptr, sbn4::plan::fp_trig_kmax(), v4_atan_x, nullptr, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4", TAN, sbn4_fp_tan, nullptr, sbn4::plan::fp_trig_kmax() - 1, v4_tan_x, nullptr, sbn4::core::fp::trig_max_limbs},
     {"v4", ASIN, sbn4_fp_asin, nullptr, sbn4::core::fp::trig_max_limbs},
     {"v4", ACOS, sbn4_fp_acos, nullptr, sbn4::core::fp::trig_max_limbs - 1},
     {"v3", ADD, nullptr, sbn3f_add, 1 << 30},   {"v3", SUB, nullptr, sbn3f_sub, 1 << 30},

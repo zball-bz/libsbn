@@ -22,8 +22,11 @@
 //                                           bit-burst with e^n above to 2^22 (plan/fexp.hpp), unsupported beyond; with
 //                                           a basis of the caller's (series/exp_basis.hpp) its reduction above 4101
 //   sin, cos, tan, atan, asin, acos, atan2  the S kernel to 504 limbs (sin, cos, tan: x.e <= 512; tan near a pole: k
-//                                           + 2 lz + 3 <= 510), unsupported above for now; asin, acos |x| > 1 and
-//                                           atan2 (0, 0): subject::domain
+//                                           + 2 lz + 3 <= 510); above it sin, cos, tan, atan by the plan (plan/ftrig.hpp:
+//                                           exp(i t)'s bit-burst, atan its dual) to fp_trig_kmax (tan: the pole's zero
+//                                           limbs lz <= k), asin, acos, atan2 unsupported above for now, sin, cos, tan
+//                                           unsupported for x.e > 512; asin, acos |x| > 1 and atan2 (0, 0):
+//                                           subject::domain
 //   log, log1p                              the S kernel to 511, the multi-prime reduction to 4101 limbs, bit-burst
 //                                           with e^n above to 3145726 (plan/flog.hpp), unsupported beyond; with a basis
 //                                           (exp's) its reduction above 4101; outside the domain (x <= 0, resp. x <= -1)

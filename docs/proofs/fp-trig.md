@@ -1,6 +1,6 @@
 # fp sin、cos、tan、atan、asin、acos、atan2：误差界
 
-内核：`src/core/fp/trig.cpp`（S 层，k ≤ 504）。表：`src/core/fp/gen/trig_tables.hpp`（`tools/gen_fp_trig_tables.py`），每项是精确的下
+内核：`src/core/fp/trig.cpp`（S 层，k ≤ 504）；计划层 `src/plan/ftrig.cpp`（k > 504：sin、cos、tan、atan，§10–16）。表：`src/core/fp/gen/trig_tables.hpp`（`tools/gen_fp_trig_tables.py`），每项是精确的下
 取整：π/4、2/π 各 1040 limb，atan(2^−i)（i ≤ 320）520 limb，tan 的系数 T_j 32 limb；log 的 `inv_odd`（elem_tables）。级数：
 `src/core/fp/exp_parts.hpp` 的 `series_rect2<Alt>`、`series_odd<Alt>`。设计：`docs/design/functions.md` 4.4、4.5。实测：
 `bench/runs/2026-11-05_trig/README.md`。门：`tests/gate/fp_trig_gate.cpp`（参照 `tests/support/trig_ref.hpp`）。
@@ -150,5 +150,64 @@ W = lz + k + 2 = 2 lz + 3 − L2 个小数 limb（先用 max(1 − L2, 2) 个 li
 - **缺口：**
   - §3 交错矩形分裂的误差界沿用不交错版本的分析（取反精确），待复核；
   - 定长内核 r < 2^−(R−1) 的论证依赖"至多 2 次额外减 A_R"，checked 构建验证；
-  - 504 limb 以上（计划层）和 x.e > 512 的约化还没做（unsupported）；
+  - x.e > 512 的约化还没做（unsupported）；asin、acos、atan2 在 S 层以上还没做（unsupported）；
+  - 计划层（§10–16）的块比 exp 的贵 1.8–1.9 倍（复的 T 两部分、每次合并五个积）；FLINT 在 600 limb 以上用高斯素数的约化，要表；
   - §5.1 的表级只到 W = 32（表 32 limb）：k = 32 起回到逐位的通用路径，k = 31 → 32 慢一截（README §7）。
+
+## 10. 计划层：大小（`src/plan/ftrig.cpp`，k > 504，2026-11-06）
+
+网格 G = L2 − 1，工作的小数 limb Wd = 1 − L2 = k + 1 − top。sin、atan 不走 tiny 时 x.e > −k/4 − 2（`trig_tiny`），Wd ≤ 5k/4 + 3；tan 在极点附近
+加 2 lz + 2（§8 的推导；lz ≤ k，否则 size_limit）。约化要 WR = Wd + x.e + 2 个 limb 的 π/2，表外时按 §15 当场算，所以缓冲区按 Wd + 514 准备。
+值（`val`）都截到 cut = Wd + 3 个 limb：每个积、和的相对误差 < B^−(Wd+3)。单位不加说明时指 B^−Wd。
+
+## 11. 复的二分（`cbs`、`cleaf`、`cchunk`）
+
+exp(i u 2^−sb) 取 N 项：Σ_(n<N) (i u 2^−sb)^n / n! = 1 + (Tr + i Ti)/(Q 2^(sb N))。就是 exp 的二分（fp-exp.md §12）把 u 换成 i u：
+T = T_L Q_R 2^(sb (b−m)) + (i u)^(m−a) T_R，(i u)^n = u^n i^n，n = 2^j 时 i^n 是 i、−1、1，按两部分的交换和符号做，精确。叶子的 Horner
+T_i = i u (Q_(i+1) 2^(sb len) + T_(i+1)) 在整数上精确（两部分带符号）。合并时的截断和 exp 一样每次相对 B^−cut。
+- **尾项：** |Σ_(n≥N) (iθ)^n/n!| ≤ Σ_(n≥N) |θ|^n/n!，和实的 exp 同界；`terms_bits` 让它 < 2^−(64(Wd+1)+4)(1 + 1/N) e^|θ|，|θ| < 2 时
+  < 2^−(64(Wd+1)+1)：每块 C + iS = D e^(iθ)(1 + ε)，|ε| < B^−(Wd+1)。
+- C = D + Tr、S = Ti、D = Q 2^(sb N)。累乘（`cmul`）四个积、两个和，每步相对 B^−(Wd+2) 以内；J 块之后 (Ur + i Ui)/Dn = e^(i(t−r))(1 + δ)，
+  |δ| < J (B^−(Wd+1) + 8 B^−(Wd+2))。
+
+## 12. 约化（`reduce`）
+
+S 层 §2 的做法，但不折叠（burst 收 t ∈ [0, 2)）。|x| < 3/2 时 q = 0、t = |x|（截到 Wd 个 limb，< 1 个单位），不用 π。否则 π/2 在 WR 个小数 limb
+上：表内（WR ≤ 1040）是 2⌊π/4 B^WR⌋，差 < 2 个 B^−WR 单位；表外是 §15 的 2 atan(1)，差 < 2E_a 个（E_a：§14 在 WR 上的界）。q 的估计和校正同 §2。
+t = X − q·PI2 的误差 < (1 + q·err_π) B^−WR < 2 B^m err_π B^−WR = 2 err_π B^−(Wd+2)：远小于一个单位。
+
+## 13. 余量的级数和重构（`eit`、`sct_general`）
+
+- 块从顶上开始：顶 limb 按 exp 的拆分（32 + 32 位，整数部分 0 或 1 折进第一块），以下深度 1、2、4…（块长等于深度），直到余量 r < B^−Dend，
+  Dend = Wd >> 7（实测）。
+- r：sin r = r S1、1 − cos r = u G1/2（`series_rect2<Alt>`，§3，目标 2^−T），误差 < 2N + 4 个单位。
+- sin t = (Ui cos r + Ur sin r)/Dn，cos t = (Ur cos r − Ui sin r)/Dn：两个积（截断）、一次除法（网格 −Wd，< 4 个单位）。由 §11 的 δ：
+  < J·(B + 8) B^−2 + 2N + 12 个单位。tan = 两者之比（一次除法，网格 −Wd）；极点附近 Wd 加 2 lz + 2，理由同 §8。
+- 象限：sin |x| = [sin t, cos t, −sin t, −cos t][q mod 4]，cos 同理，tan |x| = tan t（q 偶）或 −cot t（q 奇）。
+
+## 14. atan：对偶（`atan_core`、`read_angle`）
+
+θ = atan2(Y, X)，0 ≤ Y ≤ X。U + iV = X + iY（截到 cut），每块乘 e^(∓i u β)（§11 的 C ∓ iS，正的实数倍在 V/U 里约掉），角度在 A 上精确累加：
+θ = A + atan(V/U)。
+- **顶块：** S 核的 atan2 在 B^−(D0+3) 上（D0 = −x.e，|θ| < B^−D0），深度 D0 的 limb 舍入到 2^−64 B^−D0，按 32 + 32 位转回去：余量
+  < ½·2^−64 B^−D0 + 4 B^−(D0+3) < ¾ B^−(D0+1)。
+- **读数**（深度 D ≥ D0 + 1，|θ_rest| < ¾ B^−D）：q = V/U 在 B^−(F+1) 内（F = D + L + 2），|atan q − q| ≤ |q|³/3 < B^−3D，
+  u = round(|q| B^(D+L))，转回 u β：余量 ≤ ½ B^−(D+L) + B^−(F+1) + B^−3D < ¾ B^−(D+L)（L ≤ D）。V 可以变负（u 的舍入），符号跟着走。
+  读数只影响快慢：不变式只用来界定最后的 t。块到 Dend = Wd >> 9（实测）。
+- **收尾：** t = V/U（网格 −Wd，< 4 个单位），atan t 用 `series_odd<Alt>`（§3 的目标 2^−T）。每块的角度误差 < |ε| + 截断 < 2 B^−(Wd+1)：
+  合计 E_a < J·2B^−1 + 2N + 8 个单位。
+- |x| ≥ 1：π/2 − atan2(1, |x|)（π/2 在 Wd 上：表或 §15）。
+
+## 15. π/2 在表外（`half_pi`）
+
+2 atan(1)：§14 的 atan_core 在 WR 上算 atan2(1, 1)（D0 = 0，不用 π），再乘 2：差 < 2E_a 个 B^−WR 单位。缓冲区按 WR 准备（§10）。
+
+## 16. tiny、合计、门、变异
+
+- tiny（sin、tan、atan：`trig_tiny`）：x ∓ x³/d 在网格 G 上按整数算（S 层的 `tiny3`，积走计划层的槽；x 截到高 k + 3 个 limb，x² 只留高
+  m2 = 3 x.e − G + 1 个 limb：丢掉的 < B^(G−1)）。< 1.01 个 L2 单位（§1）。
+- 合计：§12–14 都是几十个 B^−Wd 单位，远小于守护 limb；去掉守护 limb 再差 < 1：< 1.01 个 L2 单位。
+- 门 `fp_trig_large_gate`（k = 505–1600，参照同 §9，判定在 `tests/support/trig_checks.hpp`）：x ∈ [1/2, 1)、[1, 1000)、到 B^30、x.e 400–512
+  （π/2 当场算）、小、中等小、tiny，tan 在极点上和离极点 B^−k/4（零 limb 超出计划的报 size_limit），atan 的 ±1 和 |x| ≥ 1；查询的报价。
+  68217 项，0 失败，4.0 s。scratch 里对 MPFR 的交叉检查到 8192 limb：558 项，0 失败。
+- 变异：`bench/runs/2026-11-05_trig/mutate_large.py`（README §8）。

@@ -1,0 +1,19 @@
+("leaf: the real part's sign not flipped", 'caught: gate fp_trig_large_gate: FAIL (4.87 s of 5 s, exit 1)')
+('node: i^2 not negated', 'SURVIVED: gate fp_trig_large_gate: ok (4.02 s of 5 s, exit 0)')
+('node: i^1 without the swap', 'SURVIVED: gate fp_trig_large_gate: ok (4.02 s of 5 s, exit 0)')
+('chunk: C = D - Tr', 'caught: gate fp_trig_large_gate: FAIL (5.57 s of 5 s, exit 1)')
+('cmul: conj ignored', 'caught: gate fp_trig_large_gate: FAIL (10.00 s of 5 s, exit timeout)')
+('burst: the units not folded', 'caught: gate fp_trig_large_gate: FAIL (4.02 s of 5 s, exit 1)')
+('rest: cos r = 1 - u G1 (not halved)', 'caught: gate fp_trig_large_gate: FAIL (3.97 s of 5 s, exit 1)')
+('reduce: no corrections', 'caught: gate fp_trig_large_gate: FAIL (4.02 s of 5 s, exit 1)')
+('pi / 2 computed: not doubled', 'caught: gate fp_trig_large_gate: FAIL (4.02 s of 5 s, exit 1)')
+('atan: reading floored, not rounded', 'SURVIVED: gate fp_trig_large_gate: ok (4.02 s of 5 s, exit 0)')
+('atan: rotation the wrong way for V < 0', 'caught: gate fp_trig_large_gate: FAIL (4.02 s of 5 s, exit 1)')
+('atan: |x| >= 1 without pi / 2 minus', 'caught: gate fp_trig_large_gate: FAIL (4.02 s of 5 s, exit 1)')
+("tiny: sin's x^3 / 3", 'SURVIVED: gate fp_trig_large_gate: ok (4.02 s of 5 s, exit 0)')
+('tan: no pole limbs', 'caught: gate fp_trig_large_gate: FAIL (4.02 s of 5 s, exit 1)')
+("series: atan's terms one short", 'caught: gate fp_trig_large_gate: FAIL (4.02 s of 5 s, exit 1)')
+# rerun against the gate with the identities at 2100 / 4096 and tiny x at the threshold (2026-11-06):
+node: i^2 not negated: caught
+node: i^1 without the swap: caught
+tiny: sin's x^3 / 3: caught

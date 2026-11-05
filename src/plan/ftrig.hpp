@@ -1,49 +1,79 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // sin, cos, tan, atan, asin, acos, atan2 (docs/design/functions.md 4.4, 4.5, 7 step 5; docs/proofs/fp-trig.md; the public
 // sbn4::fp::sin .. atan2 in api/fp.hpp): the S kernel (core/fp/trig.cpp) within its tier (k <= trig_max_limbs, x.e <=
-// trig_max_exp for sin / cos / tan, tan near a pole: k + 2 lz + 3 <= 510); above it unsupported for now
-// (subject::size_limit). Outside the domain (asin, acos: |x| > 1; atan2: both zero): unsupported, subject::domain, z and
-// out untouched.
+// trig_max_exp for sin / cos / tan, tan near a pole: k + 2 lz + 3 <= 510); above it sin, cos, tan and atan by the plan
+// (plan/ftrig.cpp; docs/proofs/fp-trig.md sections 10-16): exp(i t) by exp's bit-burst on a complex binary splitting
+// after the reduction mod pi / 2 (pi / 2 from the table to 1040 limbs, else 2 atan(1)), atan by its dual (the angle read
+// from V / U, the vector rotated back by each chunk, one division and the odd series). asin, acos, atan2 above the S
+// tier and sin, cos, tan with x.e > trig_max_exp: unsupported for now (subject::size_limit). Outside the domain (asin,
+// acos: |x| > 1; atan2: both zero): unsupported, subject::domain, z and out untouched.
 #pragma once
 #include "core/fp/kernel.hpp"
 #include "plan/fp.hpp"
+#include "plan/mul.hpp"
+#include "plan/tuning.hpp"
+#include <type_traits>
 
 namespace sbn4::plan {
 
 namespace trig_detail {
-inline status size_limit(int64_t k) noexcept {
-    return status{code::unsupported, subject::size_limit, 0, uint64_t(k), uint64_t(core::fp::trig_max_limbs)};
+inline status size_limit(int64_t k, int64_t lim = core::fp::trig_max_limbs) noexcept {
+    return status{code::unsupported, subject::size_limit, 0, uint64_t(k), uint64_t(lim)};
 }
 inline status domain() noexcept { return status{code::unsupported, subject::domain, 0, 0, 0}; }
 }  // namespace trig_detail
 
+enum class fp_trig_fn : uint8_t { sin = 0, cos = 1, tan = 2, atan = 3 };
+
+struct fp_trig_plan {
+    int64_t k;               // the result's limbs: fp::sin_need .., core::fp::tan_need (0: zero)
+    uint64_t frame_bytes;    // value-stack bytes execution takes: an exact upper bound (0 for the S kernel)
+    uint32_t threads;        // the widest team the products may use
+    uint8_t fn;              // fp_trig_fn
+    uint8_t s_kernel;        // the S kernel (sin, cos, atan to trig_max_limbs; tan: decided by x at execution)
+    uint8_t pad[2];
+};
+static_assert(sizeof(fp_trig_plan) == 24 && std::is_trivially_copyable_v<fp_trig_plan> &&
+              std::has_unique_object_representations_v<fp_trig_plan>);
+
+// The largest k a plan takes (unsupported above): tan's working limbs near a pole (2 k + 6) within the burst's 2^22
+int64_t fp_trig_kmax() noexcept;
+// The query (pure, no allocation): ok; insufficient (subject::memory_bytes, needed = the quote) below the limits'
+// memory; unsupported (subject::size_limit) above fp_trig_kmax. k > 0. tan quotes its plan at every k (the S kernel
+// where tan_s_tier holds is chosen at execution).
+status fp_trig_query(int64_t k, fp_trig_fn fn, const mul_limits &, fp_trig_plan &,
+                     const tuning &tu = default_tuning()) noexcept;
+// z (k limbs) = f(x) within 2^leps for every leps with need(x, leps) = plan.k; sin, cos, tan: x.e <= trig_max_exp;
+// tan: the pole's zero limbs lz <= k (core::fp::tan_need's). e.stack plan.frame_bytes of room (rewound), e.team
+// plan.threads ranks (none for 1). Never fails.
+fp::fxr fp_trig_execute(const fp_trig_plan &, const exec &e, fp::limb *z, const fp::fx &x,
+                        const tuning &tu = default_tuning()) noexcept;
+// One call: the S kernel within its tier, else the query in the frame's room and the team's width and the run; fails
+// only as the query does, or unsupported (size_limit) for x.e > trig_max_exp (sin, cos, tan) and tan's lz > k
+// (z and out untouched)
+status fp_trig_fresh(const exec &e, fp::fxr &out, fp::limb *z, const fp::fx &x, int64_t leps, fp_trig_fn fn,
+                     const tuning &tu = default_tuning()) noexcept;
+
 // The calls: z has room for the function's need (fp::sin_need .., core::fp::tan_need), disjoint from the inputs.
-[[nodiscard]] inline status fp_sin_call(const exec &, fp::fxr &out, fp::limb *z, const fp::fx &x, int64_t leps) noexcept {
+[[nodiscard]] inline status fp_sin_call(const exec &e, fp::fxr &out, fp::limb *z, const fp::fx &x, int64_t leps,
+                                        const tuning &tu = default_tuning()) noexcept {
     SBN4_REQUIRE(fp::detail::valid(x) && leps <= fp::max_leps && leps >= -fp::max_leps, "fp sin: input and leps");
-    const int64_t k = fp::sin_need(x, leps);
-    if (k > core::fp::trig_max_limbs || x.e > core::fp::trig_max_exp) return trig_detail::size_limit(k);
-    out = core::fp::sin(z, x, leps);
-    return ok_status();
+    return fp_trig_fresh(e, out, z, x, leps, fp_trig_fn::sin, tu);
 }
-[[nodiscard]] inline status fp_cos_call(const exec &, fp::fxr &out, fp::limb *z, const fp::fx &x, int64_t leps) noexcept {
+[[nodiscard]] inline status fp_cos_call(const exec &e, fp::fxr &out, fp::limb *z, const fp::fx &x, int64_t leps,
+                                        const tuning &tu = default_tuning()) noexcept {
     SBN4_REQUIRE(fp::detail::valid(x) && leps <= fp::max_leps && leps >= -fp::max_leps, "fp cos: input and leps");
-    const int64_t k = fp::cos_need(x, leps);
-    if (k > core::fp::trig_max_limbs || x.e > core::fp::trig_max_exp) return trig_detail::size_limit(k);
-    out = core::fp::cos(z, x, leps);
-    return ok_status();
+    return fp_trig_fresh(e, out, z, x, leps, fp_trig_fn::cos, tu);
 }
-[[nodiscard]] inline status fp_tan_call(const exec &, fp::fxr &out, fp::limb *z, const fp::fx &x, int64_t leps) noexcept {
+[[nodiscard]] inline status fp_tan_call(const exec &e, fp::fxr &out, fp::limb *z, const fp::fx &x, int64_t leps,
+                                        const tuning &tu = default_tuning()) noexcept {
     SBN4_REQUIRE(fp::detail::valid(x) && leps <= fp::max_leps && leps >= -fp::max_leps, "fp tan: input and leps");
-    if (x.e > core::fp::trig_max_exp || !core::fp::tan_s_tier(x, leps)) return trig_detail::size_limit(0);
-    out = core::fp::tan(z, x, leps);
-    return ok_status();
+    return fp_trig_fresh(e, out, z, x, leps, fp_trig_fn::tan, tu);
 }
-[[nodiscard]] inline status fp_atan_call(const exec &, fp::fxr &out, fp::limb *z, const fp::fx &x, int64_t leps) noexcept {
+[[nodiscard]] inline status fp_atan_call(const exec &e, fp::fxr &out, fp::limb *z, const fp::fx &x, int64_t leps,
+                                        const tuning &tu = default_tuning()) noexcept {
     SBN4_REQUIRE(fp::detail::valid(x) && leps <= fp::max_leps && leps >= -fp::max_leps, "fp atan: input and leps");
-    const int64_t k = fp::atan_need(x, leps);
-    if (k > core::fp::trig_max_limbs) return trig_detail::size_limit(k);
-    out = core::fp::atan(z, x, leps);
-    return ok_status();
+    return fp_trig_fresh(e, out, z, x, leps, fp_trig_fn::atan, tu);
 }
 [[nodiscard]] inline status fp_asin_call(const exec &, fp::fxr &out, fp::limb *z, const fp::fx &x, int64_t leps,
                                          bool acos_) noexcept {
