@@ -49,6 +49,9 @@ int main() {
                 } else {   // tiny (the tiny path) and moderately small (exp's limbs above k)
                     operand t = make(uk / 3 + 2, -int64_t(uk) / 3 - 2, R(), i & 1);
                     planned(true, t.v, leps_of(true, t.v, k), "tiny");
+                    // one limb, a small top limb: x^2's top limb zero (x^3 from all of x^2, 2026-11-05)
+                    operand t1 = make(1, -int64_t(uk) / 3 - 3, 1 + R.below(uint64_t(1) << 20), !(i & 1));
+                    planned(true, t1.v, leps_of(true, t1.v, k), "tiny, one short limb");
                     operand u = make(uk / 2, -int64_t(uk) / 6 - 1, R(), !(i & 1));
                     planned(true, u.v, leps_of(true, u.v, k), "small");
                 }
