@@ -247,6 +247,19 @@ void cases_k(int64_t k, unsigned reps) {
             one(f, e.v, e.v, leps_for(f, e.v, e.v, k), "moderately small");
             operand t = make(2, -int64_t(uk) / 2 - 2, R(), ng);
             one(f, t.v, t.v, leps_for(f, t.v, t.v, k), "tiny");
+            if (f == ATAN && i == 0 && k <= 32) {   // the table levels' digits at their boundaries: x = d 2^-8 + e 2^-16 exactly (the
+                // rest after level 1 or 2 zero) and one unit of B^-(k + 1) either side (the exact checks' corrections)
+                for (const limb d : {limb(1), limb(64), limb(128), limb(255)})
+                    for (const int s : {-1, 0, 1}) {
+                        big xd(uk + 1, 0);
+                        xd[uk] = d << 56 | (d & 1 ? limb(R.below(256)) << 48 : 0);
+                        if (s > 0) xd[0] += 1;
+                        if (s < 0) xd = subb(xd, big{1});
+                        trim(xd);
+                        const fx xb{xd.data(), 0, uint64_t(xd.size()) | (ng ? sbn4::fp::sign_bit : 0)};
+                        one(f, xb, xb, leps_for(f, xb, xb, k), "digit boundary");
+                    }
+            }
             if (f == ATAN) {
                 operand b = make(uk + 2, 1 + int64_t(R.below(3)), R(), ng);
                 one(f, b.v, b.v, leps_for(f, b.v, b.v, k), "large");
@@ -343,7 +356,7 @@ int main() {
     slow = gate::asan || gate::tsan || SBN4_CHECKED;
     std::vector<int64_t> ks;
     for (int64_t k = 1; k <= 16; ++k) ks.push_back(k);
-    for (int64_t k : {20, 24, 33, 48, 64, 100, 150, 230, 330, 504}) ks.push_back(k);
+    for (int64_t k : {20, 24, 28, 31, 32, 33, 48, 64, 100, 150, 230, 330, 504}) ks.push_back(k);   // (28 .. 32: atan's levels)
     for (int64_t k : ks) {
         if (slow && k > 64 && k != 504) continue;
         const double tk = gate::seconds();

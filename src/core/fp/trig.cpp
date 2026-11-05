@@ -14,6 +14,7 @@
 // atan (sections 5, 6): x in (0, 1]: the vector (1, x); x > 1: atan x = pi / 2 - atan(1 / x), the vector (x, 1)
 // scaled; the greedy vectoring (X, Y) <- (X + Y 2^-i, Y - X 2^-i) while Y >= X 2^-i, the angle summed from the table,
 // then t' = Y / X (one division) and atan t' by the alternating odd series.
+#include "common/machine.hpp"
 #include "core/fp/exp_parts.hpp"
 #include "core/fp/kernel.hpp"
 #include "core/fp/gen/elem_tables.hpp"
@@ -73,6 +74,18 @@ inline limb shr_at(const limb *b, int64_t n, int64_t s, int64_t j) noexcept {
     return (lo >> r) | (hi << (64 - r));
 }
 inline void negate(limb *a, int64_t n) noexcept { xp::negate_window(a, n); }
+// r = floor(a / 2^s) (n limbs each; branch-free over the limbs)
+inline void shr_n(limb *r, const limb *a, int64_t n, int64_t s) noexcept {
+    const int64_t q = s >> 6, m = n - q;   // r's limbs below m take a's limbs from q
+    const unsigned b = unsigned(s & 63);
+    if (!b) {
+        for (int64_t j = 0; j < m; ++j) r[j] = a[j + q];
+    } else {
+        for (int64_t j = 0; j + 1 < m; ++j) r[j] = (a[j + q] >> b) | (a[j + q + 1] << (64 - b));
+        if (m > 0) r[m - 1] = a[n - 1] >> b;
+    }
+    for (int64_t j = m > 0 ? m : 0; j < n; ++j) r[j] = 0;
+}
 // r = a 2 (n limbs, returns the bit out), r = floor(a / 2) (r may be a)
 inline limb shl1(limb *r, const limb *a, int64_t n) noexcept {
     limb c = 0;
@@ -555,28 +568,23 @@ fxr sin_cos_run(limb *z, const fx &x, int64_t L2, int64_t k, bool want_sin) noex
     return cut(z, y, W, L2, k, neg);
 }
 
-// ---- atan's fixed sizes W <= FIXED_W (section 5): X in [1/4, 1/2), 0 <= Y <= X (W fraction limbs), the vectoring
-// branch-free and exact on fixed arrays (FLINT's atan depths), t' = Y / X (one division), atan t' by the alternating
-// tapered Horner on inv_odd; out (W + 1 limbs, the units on top) = atan(Y / X) ----
-constexpr int AFIXED_W = 12;   // (to 32 the generic vectoring's series is faster: measured 2026-11-05, k 12 .. 31)
-constexpr int ra_fixed(int W) noexcept {
-    constexpr int t[] = {12, 12, 16, 20, 18, 20, 19};   // (FLINT impl.h:979 from W = 4; W = 2, 3 deeper as sin's)
-    return W <= 7 ? t[W - 1] : 32;
-}
-// atan t' / t' = sum_(j <= N) (-u)^j / (2j + 1), u = t'^2 < 2^-Ru: the alternating tapered Horner at compile time (step j
-// on the top W - floor(j Ru / 64) limbs), the tail below t'^(2N + 3) <= 2^-(64 W + 4) for t' < 2^-(R - 1)
+// ---- atan's fixed sizes W <= ALEV_W (section 5.1): the table levels, one division, the alternating tapered Horner ----
+// atan t' / t' = sum_(j <= N) (-u)^j / (2j + 1), u = t'^2 < 2^-Ru, t' < 2^-(R - 1): the alternating tapered Horner at
+// compile time to the result's need (section 5.1): absolute 2^-T, T = 64 (W - 1) + 16 (16 bits below the cut's unit
+// B^(1 - W); the kernel's own errors are units of B^-W): the tail below t'^(2N + 3) <= 2^-T, step j on the top w_j limbs
+// with B^-w_j <= 2^-(T - (R - 1) - j Ru) (H_j's error enters times t' u^j)
 template <int W, int R>
 struct atan_ser {
-    static constexpr int Ru = 2 * (R - 1);
+    static constexpr int Ru = 2 * (R - 1), T = 64 * (W - 1) + 16;
     static constexpr int N = [] {
         int n = 0;
-        while ((2 * n + 3) * (R - 1) < 64 * W + 4) ++n;
+        while ((2 * n + 3) * (R - 1) < T) ++n;
         return n;
     }();
     static_assert(N < tab::inv_odd_count, "fp trig: atan's odd reciprocals within the table");
     static constexpr int w(int j) {
-        const int v = W - (j * Ru) / 64;
-        return v < 1 ? 1 : v;
+        const int b = T - (R - 1) - j * Ru, v = b <= 0 ? 1 : (b + 63) / 64;
+        return v > W ? W : v;
     }
     template <int j>
     static inline void step(limb *H, const limb *u) noexcept {   // H_j = c_j - u H_(j+1)
@@ -584,7 +592,13 @@ struct atan_ser {
         for (int i = W - wj; i < W - wp; ++i) H[i] = 0;
         limb q[W];
         mhi<wj>(q, u + (W - wj), H + (W - wj));
-        (void)core::sub_n(H + (W - wj), tab::inv_odd[j] + (tab::loglev_limbs - wj), q, size_t(wj));
+        const limb *c = tab::inv_odd[j] + (tab::loglev_limbs - wj);
+        if constexpr (wj <= 8) {   // (inline: the call's cost is the step's at a few limbs)
+            unsigned long long b = 0;
+            for (int i = 0; i < wj; ++i) H[W - wj + i] = __builtin_subcll(c[i], q[i], b, &b);
+        } else {
+            (void)core::sub_n(H + (W - wj), c, q, size_t(wj));
+        }
         if constexpr (j > 0) step<j - 1>(H, u);
     }
     static inline void run(limb *H, const limb *u) noexcept {
@@ -594,82 +608,204 @@ struct atan_ser {
         if constexpr (N > 0) step<N - 1>(H, u);
     }
 };
+// t = floor(Y B^W / X) (W limbs) for X in [1/4, 1) (its top limb >= 2^62) and 0 <= Y < X / 2: the schoolbook on X << z
+// (z = clz, 0 or 1) with the 3/2 reciprocal of its top two limbs (Moller-Granlund algorithms 5, 6: core/div_word.hpp;
+// GMP's sbpi1_div_qr's loop; own code). The reciprocal's 2/1 step by divq (the quotient below B: d normalized).
+inline limb recip_2by1(limb d) noexcept {
+    limb r;
+    return sbn4::machine::div_2by1(~d, ~limb(0), d, r);
+}
+inline limb recip_3by2(limb d1, limb d0) noexcept {   // (div_word.hpp's reciprocal_3by2 on recip_2by1)
+    limb v = recip_2by1(d1), p = d1 * v + d0;
+    if (p < d0) {
+        --v;
+        if (p >= d1) --v, p -= d1;
+        p -= d1;
+    }
+    const u128 t = u128(v) * d0;
+    const limb t1 = limb(t >> 64), t0 = limb(t);
+    p += t1;
+    if (p < t1) {
+        --v;
+        if (p > d1 || (p == d1 && t0 >= d0)) --v;
+    }
+    return v;
+}
 template <int W>
-void atan_fixed(const limb *Xi, const limb *Yi, limb *out) noexcept {
-    constexpr int R = ra_fixed(W);
-    static_assert(R < 64);
-    limb X[W + 1], Y[W + 1];
-    for (int j = 0; j < W; ++j) X[j] = Xi[j], Y[j] = Yi[j];
-    X[W] = Y[W] = 0;
-    uint64_t used = 0;
-    int extra = 0;
-    auto step = [&](int s) {   // Y >= X 2^-s: (X, Y) <- (X + Y 2^-s, Y - X 2^-s), branch-free; returns the mask
-        limb Xs[W], Ys[W], d[W];
-        for (int j = 0; j < W; ++j) Xs[j] = (X[j] >> s) | (X[j + 1] << (64 - s)), Ys[j] = (Y[j] >> s) | (Y[j + 1] << (64 - s));
-        unsigned long long b = 0;
-        for (int j = 0; j < W; ++j) d[j] = __builtin_subcll(Y[j], Xs[j], b, &b);
-        const limb m = limb(b) - 1;
-        unsigned long long c = 0;
-        for (int j = 0; j < W; ++j) {
-            Y[j] = (d[j] & m) | (Y[j] & ~m);
-            X[j] = __builtin_addcll(X[j], Ys[j] & m, c, &c);
+inline void fixdiv(limb *t, const limb *X, const limb *Y) noexcept {
+    static_assert(W >= 2);
+    const unsigned z = unsigned(__builtin_clzll(X[W - 1]));
+    limb D[W], N[2 * W];
+    for (int j = 0; j < W; ++j) {
+        N[j] = 0;
+        D[j] = (X[j] << z) | (j ? (X[j - 1] >> 1) >> (63 - z) : 0);
+        N[W + j] = (Y[j] << z) | (j ? (Y[j - 1] >> 1) >> (63 - z) : 0);
+    }
+    const limb d1 = D[W - 1], d0 = D[W - 2], v = recip_3by2(d1, d0);
+    limb n1 = N[2 * W - 1];   // the remainder's top limb (N[i + W] at step i)
+    for (int i = W - 1; i >= 0; --i) {
+        limb *np = N + (i + W - 2), q, n0;
+        if (n1 == d1 && np[1] == d0) [[unlikely]] {
+            q = ~limb(0);
+            (void)core::submul_1(N + i, D, size_t(W), q);
+            n1 = np[1];
+        } else {
+            q = core::divword::div_3by2(n1, n0, n1, np[1], np[0], d1, d0, v);
+            limb cy = 0;
+            if constexpr (W > 2) cy = core::submul_1(N + i, D, size_t(W - 2), q);
+            const limb c1 = limb(n0 < cy);
+            n0 -= cy;
+            const limb c2 = limb(n1 < c1);
+            n1 -= c1;
+            np[0] = n0;
+            if (c2) [[unlikely]] {
+                n1 += d1 + core::add_n(N + i, N + i, D, size_t(W - 1));
+                --q;
+            }
         }
-        return m;
-    };
-    for (int i = 1; i <= R; ++i) used |= (step(i) & 1) << (i - 1);
-    for (int e = 0; e < 2; ++e) extra += int(step(R) & 1);
-    // the angle's sum
+        t[i] = q;
+    }
+}
+
+// ---- atan's table levels (section 5.1): X in [1/4, 1/2), 0 <= Y <= X (W fraction limbs, both modified), rp ~ 1 / X.
+// Level l = 1 .. L (s = 8 l): the digit d in [0, 255] from the binary64 estimate 2^s Y rp, then exact checks; (X, Y) <-
+// (X + floor(Y d / 2^s), Y - floor(X d / 2^s)) (the rotation by atan(d 2^-s), the factor sqrt(1 + d^2 4^-s)), the angle
+// summed from atanlev. Then t' = Y / X < 2^-(8 L - 1) (fixdiv) and atan t' = t' H (atan_ser). out: W + 1 limbs, the
+// units on top ----
+#ifndef TRIG_ALEV_W
+#define TRIG_ALEV_W 32
+#endif
+constexpr int ALEV_W = TRIG_ALEV_W;
+static_assert(ALEV_W >= 2 && ALEV_W <= tab::atanlev_limbs && ALEV_W <= tab::loglev_limbs);
+#ifdef TRIG_ALEV_RULE
+constexpr int alev_levels(int W) noexcept { return TRIG_ALEV_RULE; }
+#else
+// (measured 2026-11-05 against 1 .. 6 levels, bench/runs/2026-11-05_trig README 7: 1 at W = 2, 2 to 4, 3 to 8, 4 to 11,
+// 5 to 14, 6 above)
+constexpr int alev_levels(int W) noexcept { return W <= 2 ? 1 : W <= 4 ? 2 : W <= 8 ? 3 : W <= 11 ? 4 : W <= 14 ? 5 : 6; }
+#endif
+// limb j (low first) of the top W limbs of atanlev's entry (level l, digit d): row limb i = n - W + j in the group
+// n / 4 - 1 - i / 4 at position i mod 4 (gen/trig_tables.hpp)
+template <int W>
+inline limb alev_limb(int l, int d, int j) noexcept {
+    const int i = tab::atanlev_limbs - W + j;
+    return tab::atanlev[l - 1][tab::atanlev_limbs / 4 - 1 - (i >> 2)][d][i & 3];
+}
+template <int W>
+inline double top2(const limb *a) noexcept { return double(a[W - 1]) * 0x1p-64 + double(a[W - 2]) * 0x1p-128; }
+// unit: X = 1/4 exactly (atan of |x| < 1, rp = 4): level 1's digit is d = floor(2^8 Y / X) = Y's bits 54 .. 61, Y - X d
+// 2^-8 = Y without them (exact, below X 2^-8: no checks), X + floor(Y d 2^-8)
+template <int W, bool unit>
+void atan_lev(limb *X, limb *Y, limb *out, double rp) noexcept {
+    constexpr int L = alev_levels(W);
+    static_assert(L >= 1 && L <= tab::atanlev_count && W >= 2);
     limb acc[W + 1];
     for (int j = 0; j <= W; ++j) acc[j] = 0;
-    auto add_row = [&](int i) {
-        const limb *A = arow(i, W);
+    int l0 = 1;
+    if constexpr (unit) {
+        const int d = int(Y[W - 1] >> 54);
+        const double q = top2<W>(Y) * 4.0;
+        limb ty[W + 1], cy = 0;
+        for (int j = 0; j < W; ++j) {
+            const u128 b = u128(Y[j]) * limb(d) + cy;
+            ty[j] = limb(b), cy = limb(b >> 64);
+        }
+        ty[W] = cy;
         unsigned long long c = 0;
-        for (int j = 0; j < W; ++j) acc[j] = __builtin_addcll(acc[j], A[j], c, &c);
+        for (int j = 0; j < W; ++j) X[j] = __builtin_addcll(X[j], (ty[j] >> 8) | (ty[j + 1] << 56), c, &c);
+        Y[W - 1] &= (limb(1) << 54) - 1;
+        for (int j = 0; j < W; ++j) acc[j] = alev_limb<W>(1, d, j);
+        rp = 4.0 / (1.0 + double(d) * (1.0 / 256) * q);
+        l0 = 2;
+    }
+    for (int l = l0; l <= L; ++l) {
+        const unsigned s = unsigned(8 * l);
+        const double q = top2<W>(Y) * rp, e = q * double(uint64_t(1) << s);
+        int d = e >= 255.0 ? 255 : int(e);
+        limb Xn[W], Yn[W];
+        // (Xo, Yo) = (X + floor(Y dd / 2^s), Y - floor(X dd / 2^s)); false when Y - floor(X dd / 2^s) < 0
+        auto rot = [&](int dd, limb *Xo, limb *Yo) -> bool {
+            limb tx[W + 1], ty[W + 1], cx = 0, cy = 0;
+            for (int j = 0; j < W; ++j) {
+                const u128 a = u128(X[j]) * limb(dd) + cx, b = u128(Y[j]) * limb(dd) + cy;
+                tx[j] = limb(a), cx = limb(a >> 64);
+                ty[j] = limb(b), cy = limb(b >> 64);
+            }
+            tx[W] = cx, ty[W] = cy;
+            unsigned long long bw = 0, c = 0;
+            for (int j = 0; j < W; ++j) {
+                const limb v = (tx[j] >> s) | (tx[j + 1] << (64 - s)), w = (ty[j] >> s) | (ty[j + 1] << (64 - s));
+                Yo[j] = __builtin_subcll(Y[j], v, bw, &bw);
+                Xo[j] = __builtin_addcll(X[j], w, c, &c);
+            }
+            return !bw;
+        };
+        // Yo >= floor(Xo / 2^s): the digit one too small
+        auto above = [&](const limb *Xo, const limb *Yo) -> bool {
+            for (int j = W - 1; j >= 0; --j) {
+                const limb h = (Xo[j] >> s) | (j + 1 < W ? Xo[j + 1] << (64 - s) : 0);
+                if (Yo[j] != h) return Yo[j] > h;
+            }
+            return true;
+        };
+        if (!rot(d, Xn, Yn)) [[unlikely]] {
+            do --d;
+            while (!rot(d, Xn, Yn));   // (d = 0 never fails)
+        }
+        while (d < 255 && above(Xn, Yn)) [[unlikely]] {   // one more while it keeps Y >= 0 (section 5.1: Y < X 2^-s + l units)
+            limb Xt[W], Yt[W];
+            if (!rot(d + 1, Xt, Yt)) break;
+            ++d;
+            for (int j = 0; j < W; ++j) Xn[j] = Xt[j], Yn[j] = Yt[j];
+        }
+        for (int j = 0; j < W; ++j) X[j] = Xn[j], Y[j] = Yn[j];
+        unsigned long long c = 0;   // acc += the top W limbs of atanlev's entry (l, d) (zeros at d = 0)
+        for (int j = 0; j < W; ++j) acc[j] = __builtin_addcll(acc[j], alev_limb<W>(l, d, j), c, &c);
         acc[W] += c;
-    };
-    for (uint64_t m = used; m; m &= m - 1) add_row(__builtin_ctzll(m) + 1);
-    for (int e = 0; e < extra; ++e) add_row(R);
-    // t' = Y / X at W fraction limbs
-    int64_t ny = W;
-    while (ny && !Y[ny - 1]) --ny;
-    if (ny) {
-        int64_t nx = W;
-        while (!X[nx - 1]) --nx;
-        const fx Yf{Y, ny - W, uint64_t(ny)}, Xf{X, nx - W, uint64_t(nx)};
-        limb q[W + 4], t[W];
-        const fxr r = sbn4_fp_div(q, &Yf, &Xf, -64 * W + 2);
-        for (int j = 0; j < W; ++j) t[j] = 0;
-        const int64_t nq = fp::len(r.ns), g = r.e - nq;
-        for (int64_t i = 0; i < nq; ++i) {
-            const int64_t jj = g + i + W;
-            if (jj >= 0 && jj < W) t[jj] = q[i];
-        }
-        int lt = 0;
-        {
-            int i = W - 1;
-            while (i >= 0 && !t[i]) --i, lt += 64;
-            lt += i >= 0 ? __builtin_clzll(t[i]) : 0;
-        }
-        if (lt < 64 * W) {
-            SBN4_CHECKED_INVARIANT(lt >= R - 1, "fp trig: atan's rest below 2^-(R - 1)");
-            limb u[W], H[W], p[W];
-            mhi<W>(u, t, t);
-            atan_ser<W, R>::run(H, u);
-            mhi<W>(p, t, H);   // t' H
-            unsigned long long c = 0;
-            for (int j = 0; j < W; ++j) acc[j] = __builtin_addcll(acc[j], p[j], c, &c);
-            acc[W] += c;
-        }
+        const double cq = double(d) * (1.0 / double(uint64_t(1) << s)) * q;   // X grew by about 1 + c q
+        rp = l == 1 ? rp / (1.0 + cq) : rp * (1.0 - cq);
+    }
+    // t' = Y / X at W fraction limbs, then atan t' = t' H
+    limb t[W];
+    fixdiv<W>(t, X, Y);
+    bool nz = false;
+    for (int j = 0; j < W; ++j) nz |= t[j] != 0;
+    if (nz) {
+        SBN4_CHECKED_INVARIANT(8 * L - 1 >= 64 || (t[W - 1] >> (64 - (8 * L - 1))) == 0, "fp trig: atan's rest below 2^-(8 L - 1)");
+        limb u[W], H[W], p[W];
+        mhi<W>(u, t, t);
+        atan_ser<W, 8 * L>::run(H, u);
+        mhi<W>(p, t, H);   // t' H
+        unsigned long long c = 0;
+        for (int j = 0; j < W; ++j) acc[j] = __builtin_addcll(acc[j], p[j], c, &c);
+        acc[W] += c;
     }
     for (int j = 0; j <= W; ++j) out[j] = acc[j];
 }
-using afixed_fn = void (*)(const limb *, const limb *, limb *) noexcept;
+using alev_fn = void (*)(limb *, limb *, limb *, double) noexcept;
 template <size_t... I>
-constexpr std::array<afixed_fn, sizeof...(I)> afixed_table(std::index_sequence<I...>) noexcept {
-    return {atan_fixed<int(I) + 1>...};
+constexpr std::array<alev_fn, sizeof...(I)> alev_table(std::index_sequence<I...>) noexcept {
+    return {atan_lev<int(I) + 2, false>...};
 }
-constexpr auto afixed_fns = afixed_table(std::make_index_sequence<AFIXED_W>{});
-static_assert(AFIXED_W <= tab::loglev_limbs);
+constexpr auto alev_fns = alev_table(std::make_index_sequence<ALEV_W - 1>{});   // [W - 2]
+
+// V (n limbs) = floor(v 2^off) mod B^n for v's limbs as an integer (v's bit 0 at V's bit off): branch-free (clamped
+// loads, masked)
+void place(limb *V, int64_t n, const fx &v, int64_t off) noexcept {
+    const int64_t nv = fp::len(v.ns), q = off >> 6;   // off = 64 q + r: v's limb j - q up by r, its limb j - q - 1 down
+    const unsigned r = unsigned(off & 63);
+    for (int64_t j = 0; j < n; ++j) {
+        const uint64_t i = uint64_t(j - q), i1 = i - 1;
+        const limb a = v.d[i < uint64_t(nv) ? i : 0] & -limb(i < uint64_t(nv));
+        const limb b = v.d[i1 < uint64_t(nv) ? i1 : 0] & -limb(i1 < uint64_t(nv));
+        V[j] = (a << r) | ((b >> 1) >> (63 - r));
+    }
+}
+// pi / 2 (c = 2) or pi (c = 4) at W fraction limbs and the units on top (W + 1 limbs; c floor(pi / 4 B^W), within c units)
+void pi_mul(limb *o, int64_t W, int c) noexcept {
+    const limb *p4 = tab::pi4 + (tab::pi_limbs - W);
+    o[W] = core::mul_1(o, p4, size_t(W), limb(c));
+}
 
 // ---- atan (sections 5, 6): atan(Y / X) for 0 <= Y <= X (W + 2 limbs each, the units at index W; X >= 1/B) into
 // out (W + 1 limbs, the units on top) ----
@@ -680,14 +816,25 @@ void vector_angle(limb *X, limb *Y, int64_t W, limb *out) noexcept {
     limb *acc = static_cast<limb *>(__builtin_alloca(size_t(W + 2) * 8));
     for (int64_t j = 0; j < W + 2; ++j) acc[j] = 0;
     for (int i = 1; i <= R; ++i) {
-        // Y >= X 2^-i ?
-        for (int64_t j = 0; j < n; ++j) sx[j] = shr_at(X, n, i, j);
-        if (cmp_n(Y, sx, n) < 0) continue;
-        for (int64_t j = 0; j < n; ++j) sy[j] = shr_at(Y, n, i, j);
+        // Y >= floor(X / 2^i)? compared from the top down to the first differing limb (exact; Y < X 2^-(i - 1) (1 + its
+        // creep): Y's limbs above floor(X / 2^i)'s top bit's limb + 1 are zero; X < 1, its top limb W - 1)
+        const int64_t bx = 64 * (W - 1) + 63 - __builtin_clzll(X[W - 1]);
+        int64_t j = ((bx - i) >> 6) + 1;
+        if (j > n - 1) j = n - 1;
+        int c = 0;
+        for (; j >= 0; --j) {
+            const limb xs = shr_at(X, n, i, j);
+            if (Y[j] != xs) {
+                c = Y[j] > xs ? 1 : -1;
+                break;
+            }
+        }
+        if (c < 0) continue;
+        shr_n(sx, X, n, i), shr_n(sy, Y, n, i);   // (X, Y) <- (X + floor(Y / 2^i), Y - floor(X / 2^i))
         (void)core::add_n(X, X, sy, size_t(n));
         (void)core::sub_n(Y, Y, sx, size_t(n));
-        const limb c = core::add_n(acc, acc, arow(i, W), size_t(W));
-        if (c) core::add_1(acc + W, 2, 1);
+        const limb cy = core::add_n(acc, acc, arow(i, W), size_t(W));
+        if (cy) core::add_1(acc + W, 2, 1);
     }
     // t' = Y / X at grid -W - 1 (X = 1 exactly: Y itself), atan t' = t' A(t'^2)
     bool one = X[W] == 1 && !X[W + 1];
@@ -734,11 +881,6 @@ void vector_angle(limb *X, limb *Y, int64_t W, limb *out) noexcept {
     std::memcpy(out, acc, size_t(W + 1) * 8);
 }
 
-// pi / 2 (c = 2) or pi (c = 4) at W fraction limbs and the units on top (W + 1 limbs; c floor(pi / 4 B^W), within c units)
-void pi_mul(limb *o, int64_t W, int c) noexcept {
-    const limb *p4 = tab::pi4 + (tab::pi_limbs - W);
-    o[W] = core::mul_1(o, p4, size_t(W), limb(c));
-}
 // a >= b for nonnegative fx (zero: len 0)
 bool fx_ge(const fx &a, const fx &b) noexcept {
     const int64_t na = fp::len(a.ns), nb = fp::len(b.ns);
@@ -763,35 +905,65 @@ void angle(const fx &a, const fx &b, int64_t W, limb *out) noexcept {
     }
     const bool swap = !fx_ge(a, b);
     const fx &A = swap ? b : a, &Bv = swap ? a : b;
-    // both scaled by 2^s with A 2^s in [1/4, 1/2) as W fraction limbs (its top bit at bit 64 W - 2; the smaller's bits
-    // below 2^-64W dropped: relative 2^-(64 W - 2) of the larger)
+    // both scaled by 2^s with A 2^s in [1/4, 1/2) as V fraction limbs (V = W, at least 2 for the levels; its top bit at
+    // bit 64 V - 2; the smaller's bits below 2^-64V dropped: relative 2^-(64 V - 2) of the larger)
+    const int64_t V = W < 2 ? 2 : W;
     const int64_t na = fp::len(A.ns), pa = 64 * (A.e - 1) + 63 - __builtin_clzll(A.d[na - 1]);
-    const int64_t s = 64 * W - 2 - pa;
-    const int64_t n = W + 2;
+    const int64_t s = 64 * V - 2 - pa;
+    const int64_t n = V + 2;
     limb *X = static_cast<limb *>(__builtin_alloca(size_t(n) * 8)), *Y = static_cast<limb *>(__builtin_alloca(size_t(n) * 8));
-    auto fill = [&](limb *V, const fx &v) {   // V's limb j = bits [64 j, 64 j + 64) of floor(v 2^s B^... ) (V's units at W)
-        const int64_t nv = fp::len(v.ns), off = s + 64 * (v.e - nv);   // v's bit 0 at V's bit off (V's bit 0 = 2^-64W)
-        for (int64_t j = 0; j < n; ++j) {
-            const int64_t b0 = 64 * j - off;   // v's bit at V's bit 64 j
-            const int64_t li = b0 >= 0 ? b0 >> 6 : -((-b0 + 63) >> 6);
-            const unsigned r = unsigned(b0 - 64 * li);
-            const limb lo = li >= 0 && li < nv ? v.d[li] : 0, hi = li + 1 >= 0 && li + 1 < nv ? v.d[li + 1] : 0;
-            V[j] = r ? (lo >> r) | (hi << (64 - r)) : lo;
-        }
-    };
-    fill(X, A), fill(Y, Bv);
-    if (W <= AFIXED_W) afixed_fns[size_t(W - 1)](X, Y, out);
-    else vector_angle(X, Y, W, out);
+    limb *o = static_cast<limb *>(__builtin_alloca(size_t(V + 1) * 8));
+    place(X, n, A, s + 64 * (A.e - na));
+    place(Y, n, Bv, s + 64 * (Bv.e - int64_t(fp::len(Bv.ns))));
+    if (V <= ALEV_W) alev_fns[size_t(V - 2)](X, Y, o, 1.0 / (V == 2 ? top2<2>(X) : double(X[V - 1]) * 0x1p-64));
+    else vector_angle(X, Y, V, o);
     if (swap) {
-        limb *P2 = static_cast<limb *>(__builtin_alloca(size_t(W + 1) * 8));
-        pi_mul(P2, W, 2);
-        (void)core::sub_n(out, P2, out, size_t(W + 1));
+        limb *P2 = static_cast<limb *>(__builtin_alloca(size_t(V + 1) * 8));
+        pi_mul(P2, V, 2);
+        (void)core::sub_n(o, P2, o, size_t(V + 1));
     }
+    std::memcpy(out, o + (V - W), size_t(W + 1) * 8);   // (W = 1: the lower limb dropped)
 }
 fx abs_of(const fx &x) noexcept { return fx{x.d, x.e, x.ns & ~fp::sign_bit}; }
 
+// atan x on V = max(W, 2) <= ALEV_W limbs (section 5.1): |x| < 1: X = 1/4, Y = |x| / 4 (rp = 4); |x| >= 1: X = |x| 2^-(pa
+// + 2) in [1/4, 1/2), Y = 2^-(pa + 2), pi / 2 minus the angle
+template <int V>
+fxr atan_small(limb *z, const fx &x, int64_t L2, int64_t k) noexcept {
+    const int64_t W = 1 - L2, nx = fp::len(x.ns);
+    limb X[V], Y[V], o[V + 1];
+    const bool big = x.e > 0;
+    double rp = 4.0;
+    if (!big) {
+        for (int j = 0; j < V - 1; ++j) X[j] = 0;
+        X[V - 1] = limb(1) << 62;
+        place(Y, V, x, 64 * (x.e - nx + V) - 2);
+    } else {
+        const int64_t pa = 64 * (x.e - 1) + 63 - __builtin_clzll(x.d[nx - 1]), sy = 64 * V - 2 - pa;
+        place(X, V, x, sy + 64 * (x.e - nx));
+        for (int j = 0; j < V; ++j) Y[j] = 0;
+        if (sy >= 0) Y[sy >> 6] = limb(1) << (sy & 63);
+        rp = 1.0 / top2<V>(X);
+    }
+    if (big) atan_lev<V, false>(X, Y, o, rp);
+    else atan_lev<V, true>(X, Y, o, rp);
+    if (big) {
+        limb P2[V + 1];
+        pi_mul(P2, V, 2);
+        (void)core::sub_n(o, P2, o, size_t(V + 1));
+    }
+    return cut(z, o + (V - W), W, L2, k, x.ns & fp::sign_bit);
+}
+using asmall_fn = fxr (*)(limb *, const fx &, int64_t, int64_t) noexcept;
+template <size_t... I>
+constexpr std::array<asmall_fn, sizeof...(I)> asmall_table(std::index_sequence<I...>) noexcept {
+    return {atan_small<int(I) + 2>...};
+}
+constexpr auto asmall_fns = asmall_table(std::make_index_sequence<ALEV_W - 1>{});   // [V - 2]
+
 fxr atan_run(limb *z, const fx &x, int64_t L2, int64_t k) noexcept {
     const int64_t W = 1 - L2;
+    if (W <= ALEV_W) return asmall_fns[size_t(W < 2 ? 0 : W - 2)](z, x, L2, k);
     limb *y = static_cast<limb *>(__builtin_alloca(size_t(W + 1) * 8));
     static const limb one_l = 1;
     angle(fx{&one_l, 1, 1}, abs_of(x), W, y);
@@ -861,7 +1033,12 @@ int64_t tan_top_lz(const fx &x, int64_t *lz_out) noexcept {
         const double t = double(x.d[fp::len(x.ns) - 1]);
         return x.e + (t * 1.5574077246549023 * (1 + 0x1p-40) >= 0x1p64 ? 1 : 0);
     }
+    if (x.e > core::fp::trig_max_exp) return 0;   // (beyond the reduction's tables: unsupported, the need unused)
     for (int64_t P = 4;; P *= 2) {
+        if (P + x.e + 2 > tab::pi_limbs) {   // v below B^-(P / 2 - 3) within the table's reach: the zero limbs unknown
+            if (lz_out) *lz_out = P;
+            return P;
+        }
         limb *v = static_cast<limb *>(__builtin_alloca(size_t(P) * 8));
         const reduced rd = reduce_pi2(x, P, v);
         if (!(rd.a & 1)) return 0;
@@ -871,10 +1048,6 @@ int64_t tan_top_lz(const fx &x, int64_t *lz_out) noexcept {
         if (i >= 0 && lz + 3 <= P) {
             if (lz_out) *lz_out = lz;
             return v[i] >= 2 ? lz + 1 : lz + 2;
-        }
-        if (P > (int64_t(1) << 20)) {   // (v below B^-2^20: out of any S tier's reach)
-            if (lz_out) *lz_out = P;
-            return P;
         }
     }
 }
