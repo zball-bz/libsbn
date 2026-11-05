@@ -15,7 +15,8 @@
 //   cold: per (op, k) ROUNDS rounds over the 32 slots, a new set before each round; for each slot every row once in a shuffled
 //     order, before every call the eviction (128 KB of chained jumps and a 96 KB read, in one 2 MB huge page), then only the
 //     call timed; the median of the 32 x ROUNDS samples. The empty call (series "nop", no op) is a row too.
-// Output: NDJSON (bh's default format): series v4 / v3, labels op (fadd fsub fmul fsqr fdiv fsqrt inv rsqrt fcbrt fexp fexpm1), lib libsbn, ver
+// Output: NDJSON (bh's default format): series v4 / v3 (and v4b7, v4b13: exp / expm1 with a basis of 7 or 13 primes, lib
+// libsbn/basis7, libsbn/basis13), labels op (fadd fsub fmul fsqr fdiv fsqrt inv rsqrt fcbrt fexp fexpm1), lib libsbn, ver
 // and code from the environment (V4_VER V4_CODE V3_VER V3_CODE); points that are not timed carry a skip reason.
 //   usage: fpbench time [k ...] (default: the fp grid, 96 k from 1 to 512) | fpbench check [k ...] (v4 against v3, bit for
 //          bit, on the pools: the port's receipt); env OPS, MODES (hot,cold), BEST (3), WARM (1), TMIN (50000), ROUNDS (2),
@@ -23,6 +24,7 @@
 #include "api/fp.hpp"
 #include "core/fp/kernel.hpp"
 #include "region/region.hpp"
+#include "series/exp_basis.hpp"
 #if FPB_COMP
 #include "fpcomp.h"
 #endif
@@ -128,6 +130,36 @@ fxr v4_expm1_x(limb *z, const fx *x, int64_t leps) noexcept {
     if (!sbn4::fp::expm1(g_reg.exec(), r, z, *x, leps).ok()) std::abort();
     return r;
 }
+// exp, expm1 with a basis of 7 or 13 primes (series v4b7, v4b13; lib libsbn/basis7, libsbn/basis13): built for the
+// point's k before its rows run (outside the timer; series/exp_basis.hpp), taken above the prime logs (4101 limbs)
+struct basis_slot {
+    unsigned n;
+    int64_t k = 0;
+    void *blk = nullptr;
+    sbn4::plan::fp_exp_basis v{};
+};
+basis_slot g_b7{7}, g_b13{13};
+void ensure_basis(basis_slot &b, int64_t k) {
+    if (b.k == k) return;
+    std::free(b.blk);
+    sbn4::series::exp_basis_plan p;
+    if (!sbn4::series::exp_basis_query(b.n, k, {0, 1}, p).ok()) std::abort();
+    b.blk = std::aligned_alloc(64, (p.bytes + 63) & ~uint64_t(63));
+    sbn4::series::exp_basis_build(p, g_reg.exec(), b.blk);
+    if (!sbn4::plan::fp_exp_basis_open(b.blk, p.bytes, b.v).ok()) std::abort();
+    b.k = k;
+}
+template <basis_slot &B> fxr v4_exp_b_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::exp(g_reg.exec(), r, z, *x, leps, B.v).ok()) std::abort();
+    return r;
+}
+template <basis_slot &B> fxr v4_expm1_b_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::expm1(g_reg.exec(), r, z, *x, leps, B.v).ok()) std::abort();
+    return r;
+}
+bool basis_row(const char *s) { return !strncmp(s, "v4b", 3); }
 
 // A row: the kernel (f / f2) to k = xfrom - 1, the exec entry (xf / xf2) from xfrom (0: none), to kmax; lib >= 0: a
 // competitor (fpcomp.h, made per point), its own copies of the operands and its own fresh bits.
@@ -166,6 +198,10 @@ const Row ROWS[] = {
     {"v4", CBRT, sbn4_fp_cbrt, nullptr, int64_t(1) << 22, v4_cbrt_x, nullptr, sbn4::plan::fp_inline_max + 1},
     {"v4", EXP, sbn4_fp_exp, nullptr, sbn4::plan::fp_exp_kmax(false), v4_exp_x, nullptr, sbn4::core::fp::exp_max_limbs + 1},
     {"v4", EXPM1, sbn4_fp_expm1, nullptr, sbn4::plan::fp_exp_kmax(true), v4_expm1_x, nullptr, sbn4::core::fp::exp_max_limbs + 1},
+    {"v4b7", EXP, sbn4_fp_exp, nullptr, sbn4::plan::fp_exp_kmax(false), v4_exp_b_x<g_b7>, nullptr, sbn4::core::fp::exp_max_limbs + 1},
+    {"v4b13", EXP, sbn4_fp_exp, nullptr, sbn4::plan::fp_exp_kmax(false), v4_exp_b_x<g_b13>, nullptr, sbn4::core::fp::exp_max_limbs + 1},
+    {"v4b7", EXPM1, sbn4_fp_expm1, nullptr, sbn4::plan::fp_exp_kmax(true), v4_expm1_b_x<g_b7>, nullptr, sbn4::core::fp::exp_max_limbs + 1},
+    {"v4b13", EXPM1, sbn4_fp_expm1, nullptr, sbn4::plan::fp_exp_kmax(true), v4_expm1_b_x<g_b13>, nullptr, sbn4::core::fp::exp_max_limbs + 1},
     {"v3", ADD, nullptr, sbn3f_add, 1 << 30},   {"v3", SUB, nullptr, sbn3f_sub, 1 << 30},
     {"v3", MUL, nullptr, sbn3f_mul, 234},       {"v3", SQR, sbn3f_sqr, nullptr, 234},   // v3-u52's S entries end at 234
     {"v3", DIV, nullptr, sbn3f_div, 512},       {"v3", SQRT, sbn3f_sqrt, nullptr, 512},
@@ -323,7 +359,7 @@ bool want_list(const char *env, const char *name) {
 // One point: labels of series s, cycles per call, the samples per call.
 void emit(const char *s, Op op, const char *mode, int64_t k, double cyc, double ghz, long calls, const std::vector<double> &reps,
           double cost) {
-    const bool lib = !strcmp(s, "v4") || !strcmp(s, "v3");
+    const bool lib = !strcmp(s, "v4") || !strcmp(s, "v3") || basis_row(s);
     std::printf("{\"t\":\"m\",\"s\":\"%s\",\"mode\":\"%s\",\"a\":{", s, mode);
     if (const fpb_ext_row *x = ext_of(s, op))
         std::printf("\"op\":\"%s\",\"lib\":\"%s\",\"ver\":\"%s\",\"code\":\"%s\",\"shape\":\"%s.same\"", method[op], x->lib,
@@ -337,7 +373,8 @@ void emit(const char *s, Op op, const char *mode, int64_t k, double cyc, double 
 #endif
     if (lib) {
         const bool v4 = s[1] == '4';
-        std::printf("\"op\":\"%s\",\"lib\":\"libsbn\",\"ver\":\"%s\",\"code\":\"%s\",\"shape\":\"%s.same\"", method[op],
+        std::printf("\"op\":\"%s\",\"lib\":\"libsbn%s%s\",\"ver\":\"%s\",\"code\":\"%s\",\"shape\":\"%s.same\"", method[op],
+                    basis_row(s) ? "/basis" : "", basis_row(s) ? s + 3 : "",
                     env_or(v4 ? "V4_VER" : "V3_VER", v4 ? "v4-fp" : "u52-head"), env_or(v4 ? "V4_CODE" : "V3_CODE", "-"),
                     op_name[op]);
     } else {
@@ -384,9 +421,10 @@ void emit_skip(const char *s, Op op, const char *mode, int64_t k, const char *wh
                     s, mode, method[op], x->lib, x->ver, x->code, op_name[op], (long long)k, why);
         return;
     }
-    std::printf("{\"t\":\"m\",\"s\":\"%s\",\"mode\":\"%s\",\"a\":{\"op\":\"%s\",\"lib\":\"libsbn\",\"ver\":\"%s\",\"code\":\"%s\","
+    std::printf("{\"t\":\"m\",\"s\":\"%s\",\"mode\":\"%s\",\"a\":{\"op\":\"%s\",\"lib\":\"libsbn%s%s\",\"ver\":\"%s\",\"code\":\"%s\","
                 "\"shape\":\"%s.same\"},\"x\":[%lld],\"skip\":\"%s\"}\n",
-                s, mode, method[op], env_or(s[1] == '4' ? "V4_VER" : "V3_VER", s[1] == '4' ? "v4-fp" : "u52-head"),
+                s, mode, method[op], basis_row(s) ? "/basis" : "", basis_row(s) ? s + 3 : "",
+                env_or(s[1] == '4' ? "V4_VER" : "V3_VER", s[1] == '4' ? "v4-fp" : "u52-head"),
                 env_or(s[1] == '4' ? "V4_CODE" : "V3_CODE", "-"), op_name[op], (long long)k, why);
 }
 
@@ -524,6 +562,12 @@ void time_op(Pool &p, Op op, int64_t k, bool hot, bool cold) {
                 continue;
             }
         }
+        if (basis_row(r.s) && k <= sbn4::plan::fp_exp_dioph_max()) {   // (below, the row would be v4's)
+            if (hot) emit_skip(r.s, op, g_hot_mode, k, "the basis is taken above the prime logs (4101 limbs)");
+            if (cold) emit_skip(r.s, op, "cold", k, "the basis is taken above the prime logs (4101 limbs)");
+            continue;
+        }
+        if (basis_row(r.s) && k <= r.kmax) ensure_basis(!strcmp(r.s, "v4b7") ? g_b7 : g_b13, k);   // (outside the timer)
         if (k <= r.kmax) rows.push_back(&r);
         else {
             const std::string why = "not built: " + std::string(r.s) + " " + op_name[op] + " takes k <= " + std::to_string(r.kmax);

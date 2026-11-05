@@ -69,12 +69,14 @@ inline int64_t leps_of(bool m1, const fx &x, int64_t k) {
     return 64 * ((m1 ? sbn4::fp::expm1_top(x) : sbn4::fp::exp_top(x)) - k) + 2 + int64_t(R.below(64));
 }
 
-// The plan at need k: its exact quote, executed there; the same plan at that limit; one byte below insufficient
-inline void planned(bool m1, const fx &x, int64_t leps, const char *what) {
+// The plan at need k: its exact quote, executed there; the same plan at that limit; one byte below insufficient (with a
+// basis: the plan's and the run's)
+inline void planned(bool m1, const fx &x, int64_t leps, const char *what, const sbn4::plan::fp_exp_basis *b = nullptr) {
     const int64_t k = m1 ? sbn4::fp::expm1_need(x, leps) : sbn4::fp::exp_need(x, leps);
     if (k <= sbn4::core::fp::exp_max_limbs) return;
     sbn4::plan::fp_exp_plan p;
-    const sbn4::status s = sbn4::plan::fp_exp_query(k, m1, {0, 1}, p);
+    const auto &tu = sbn4::plan::default_tuning();
+    const sbn4::status s = sbn4::plan::fp_exp_query(k, m1, {0, 1}, p, tu, b);
     if (!s.ok()) {
         CHECK_MSG(s.c == sbn4::code::unsupported, "%s %s: query code %d", m1 ? "expm1" : "exp", what, int(s.c));
         return;
@@ -82,34 +84,39 @@ inline void planned(bool m1, const fx &x, int64_t leps, const char *what) {
     CHECK(p.frame_bytes <= guard_room);
     std::vector<limb> z(size_t(k) + 8, 0xa5a5a5a5a5a5a5a5ull);
     sbn4::frame f(guard + guard_room - p.frame_bytes, p.frame_bytes);
-    const fxr r = sbn4::plan::fp_exp_execute(p, sbn4::exec{f}, z.data(), x);
+    const fxr r = sbn4::plan::fp_exp_execute(p, sbn4::exec{f}, z.data(), x, tu, b);
     CHECK(f.used() == 0);
     for (size_t i = size_t(k); i < z.size(); ++i) CHECK(z[i] == 0xa5a5a5a5a5a5a5a5ull);
     check(m1, z.data(), r, x, leps, what);
     sbn4::plan::fp_exp_plan q;
-    CHECK(sbn4::plan::fp_exp_query(k, m1, {p.frame_bytes, 1}, q).ok() && q.frame_bytes == p.frame_bytes);
-    const sbn4::status s3 = sbn4::plan::fp_exp_query(k, m1, {p.frame_bytes - 1, 1}, q);
+    CHECK(sbn4::plan::fp_exp_query(k, m1, {p.frame_bytes, 1}, q, tu, b).ok() && q.frame_bytes == p.frame_bytes);
+    const sbn4::status s3 = sbn4::plan::fp_exp_query(k, m1, {p.frame_bytes - 1, 1}, q, tu, b);
     CHECK_MSG(s3.c == sbn4::code::insufficient && s3.needed == p.frame_bytes, "%s: one byte below the quote: code %d",
               what, int(s3.c));
 }
 
 // The one-call API: ok in a region's exec, nothing allocated; half the quote: insufficient, z untouched
-inline void fresh(bool m1, const fx &x, int64_t leps, const char *what) {
+inline void fresh(bool m1, const fx &x, int64_t leps, const char *what, const sbn4::plan::fp_exp_basis *b = nullptr) {
     const int64_t k = m1 ? sbn4::fp::expm1_need(x, leps) : sbn4::fp::exp_need(x, leps);
     std::vector<limb> z(size_t(std::max<int64_t>(k, 1)) + 4);
     fxr r{};
     allocation_watch_start();
-    const sbn4::status s = m1 ? sbn4::fp::expm1(reg.exec(), r, z.data(), x, leps) : sbn4::fp::exp(reg.exec(), r, z.data(), x, leps);
+    const sbn4::status s = b ? (m1 ? sbn4::fp::expm1(reg.exec(), r, z.data(), x, leps, *b)
+                                   : sbn4::fp::exp(reg.exec(), r, z.data(), x, leps, *b))
+                             : (m1 ? sbn4::fp::expm1(reg.exec(), r, z.data(), x, leps)
+                                   : sbn4::fp::exp(reg.exec(), r, z.data(), x, leps));
     CHECK(allocation_watch_stop() == 0);
     CHECK(s.ok());
     if (s.ok()) check(m1, z.data(), r, x, leps, what);
     sbn4::plan::fp_exp_plan p;
-    if (k <= sbn4::core::fp::exp_max_limbs || !sbn4::plan::fp_exp_query(k, m1, {0, 1}, p).ok() || !p.frame_bytes) return;
+    const auto &tu = sbn4::plan::default_tuning();
+    if (k <= sbn4::core::fp::exp_max_limbs || !sbn4::plan::fp_exp_query(k, m1, {0, 1}, p, tu, b).ok() || !p.frame_bytes)
+        return;
     const uint64_t room = p.frame_bytes / 2;
     std::vector<limb> z2(z.size(), 0x77);
     fxr r2{1234, 5678};
     sbn4::frame f(guard + guard_room - room, room);
-    const sbn4::status s2 = sbn4::plan::fp_exp_fresh(sbn4::exec{f}, r2, z2.data(), x, leps, m1);
+    const sbn4::status s2 = sbn4::plan::fp_exp_fresh(sbn4::exec{f}, r2, z2.data(), x, leps, m1, tu, b);
     CHECK_MSG(s2.c == sbn4::code::insufficient && s2.needed > room && s2.needed <= p.frame_bytes && f.used() == 0,
               "%s at half the quote: code %d needed %llu (quote %llu)", what, int(s2.c), (unsigned long long)s2.needed,
               (unsigned long long)p.frame_bytes);

@@ -19,7 +19,8 @@
 //   limbs, from k = fp_short_root_min
 //   cbrt                                    the S kernel to 512 (no route table yet), Newton levels above (plan/fp.hpp)
 //   exp, expm1                              the S kernel to 512, the multi-prime reduction to 4101 limbs (expm1: 3074),
-//                                           bit-burst with e^n above to 2^22 (plan/fexp.hpp), unsupported beyond
+//                                           bit-burst with e^n above to 2^22 (plan/fexp.hpp), unsupported beyond; with
+//                                           a basis of the caller's (series/exp_basis.hpp) its reduction above 4101
 // Same contract as the S kernels: |z - exact| < 2^leps, z normalized within its need, z disjoint from the inputs.
 // Failure (contract 02) only above the inline range: insufficient (subject::memory_bytes: e.stack's room is below the
 // smallest plan, needed = its quote) or unsupported (beyond the products' limits); z and out are then untouched.
@@ -85,6 +86,18 @@ namespace sbn4::fp {
 [[nodiscard]] inline status expm1(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,
                                   const plan::tuning &tu = plan::default_tuning()) noexcept {
     return plan::fp_expm1_call(e, out, z, x, leps, tu);
+}
+// The same with a basis (series/exp_basis.hpp builds one, plan::fp_exp_basis_open views it): taken where exp's limbs
+// are above the prime logs (4101) and within the basis.
+[[nodiscard]] inline status exp(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,
+                                const plan::fp_exp_basis &basis,
+                                const plan::tuning &tu = plan::default_tuning()) noexcept {
+    return plan::fp_exp_call(e, out, z, x, leps, basis, tu);
+}
+[[nodiscard]] inline status expm1(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,
+                                  const plan::fp_exp_basis &basis,
+                                  const plan::tuning &tu = plan::default_tuning()) noexcept {
+    return plan::fp_expm1_call(e, out, z, x, leps, basis, tu);
 }
 
 }  // namespace sbn4::fp

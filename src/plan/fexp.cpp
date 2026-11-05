@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// exp and expm1 above the S tier (plan/fexp.hpp; docs/proofs/fp-exp.md sections 10-20).
+// exp and expm1 above the S tier (plan/fexp.hpp; docs/proofs/fp-exp.md sections 10-24).
 #include "plan/fexp.hpp"
 #include "core/fp/exp_parts.hpp"
 #include "core/fp/gen/elem_tables.hpp"
@@ -18,6 +18,8 @@ using fp::fx;
 using fp::fxr;
 using u128 = unsigned __int128;
 constexpr int NP = tb::plog_count;
+constexpr int PMAX = int(fp_exp_basis_primes_max);   // a reduction's primes at most (the table's or a basis's)
+static_assert(PMAX >= NP);
 status insufficient(uint64_t needed, uint64_t limit) noexcept {
     status r;
     r.c = code::insufficient;
@@ -34,7 +36,7 @@ constexpr limb NFOLD = 15;    // burst: an integer part n <= NFOLD folded into t
                               // measured 2026-11-05: 1 -9 %, 3 -8 %, 8 -3 %, 12 -4 %, 16 -0.7 / +1.3 % at 8192 / 4102)
 constexpr int NFOLD_BITS = 4; // ceil(log2(NFOLD + 1)): the folded chunk's x < 2^NFOLD_BITS
 constexpr int64_t NFOLD_EXTRA = 1;   // its T's extra limbs: e^x < 2^((NFOLD + 1) log2 e) = 2^23.1
-enum method_id : int { M_DIOPH = 1, M_BURST = 2 };
+enum method_id : int { M_DIOPH = 1, M_BURST = 2, M_BASIS = 3 };
 
 int bitw(uint64_t v) noexcept { return 64 - __builtin_clzll(v | 1); }
 // lg(m!) from below: Stirling's m! >= sqrt(2 pi m) (m / e)^m, less a rounding margin (m >= 1)
@@ -103,8 +105,8 @@ int64_t arena_of(int64_t Wd, int64_t cap) noexcept {
     return std::max(a0, a1);
 }
 
-// ---- sizes (limbs) from the plan's exp limbs k: the working limbs Wd = k + 2 (dioph: W + 1 <= k + 2, one guard limb,
-// docs/proofs/fp-exp.md 1, 10; burst: k + 2 relative, 18) ----
+// ---- sizes (limbs) from the plan's exp limbs k: the working limbs Wd = k + 2 (dioph, basis: W + 1 <= k + 2, one guard
+// limb, docs/proofs/fp-exp.md 1, 10, 21; burst: k + 2 relative, 18) ----
 struct geo {
     int64_t k, WF, Wd, cap, pm, arena, ws;
     int method;
@@ -119,6 +121,11 @@ geo geo_of(int64_t k, int method) noexcept {
         g.WF = k + 3;    // x's fraction limbs (t's top Wd + 1 of them)
         g.pm = g.Wd + 2;   // P and Q: below 2^(64 Wd) together (the weight bound)
         g.ws = int64_t(MMAX + 5) * (g.Wd + 3) + 8;
+    } else if (method == M_BASIS) {   // (the reduction's as dioph's, P Q within the weight cap; the series' as burst's)
+        g.WF = k + 3;
+        g.pm = std::min<int64_t>(g.Wd, fp_exp_basis_wcap / 64) + 2;
+        const int64_t Ds = burst_stop(g.Wd);
+        g.ws = Ds >= g.Wd ? 1 : int64_t(blocks_of(sinh_terms(64 * Ds, g.Wd)) + 5) * (g.Wd + 3) + 8;
     } else {
         g.WF = g.Wd;     // f = frac(|x|) at Wd limbs
         g.pm = 1;
@@ -134,7 +141,7 @@ struct bufs {
 constexpr int64_t leaf_limbs(const geo &g) noexcept { return g.cap + 80; }
 template <class F>
 void layout(const geo &g, F &&take) noexcept {   // every buffer once, in order (the quote sums the same takes)
-    const bool d = g.method == M_DIOPH;
+    const bool d = g.method != M_BURST;   // (dioph, basis: the reduction's buffers)
     take(g.WF + 1);                               // T: |x| B^WF (one integer limb)
     take(d ? g.WF : 1);                           // t: dioph's reduced argument
     take(d ? g.Wd + 2 : 1);                       // acc: its residual
@@ -196,15 +203,27 @@ void hmul(ctx &c, limb *r, const limb *a, const limb *b, int64_t n) noexcept {
     for (int64_t i = n; i < na + nb; ++i) r[i - n] = c.b.prod[i];
 }
 
-// ---- the multi-prime reduction (docs/proofs/fp-exp.md 11) ----
+// ---- the multi-prime reduction (docs/proofs/fp-exp.md 11, 22) ----
+// the primes' logs a reduction reads: the table's 13 (plog, to 4104 fraction limbs) or a basis's n
+struct logsrc {
+    int n;
+    const uint64_t *primes;
+    const limb *logs;    // row j at logs + j stride: L fraction limbs, the integer limb on top
+    int64_t stride, L;
+    const limb *row(int j) const noexcept { return logs + int64_t(j) * stride; }
+};
+logsrc table_src() noexcept { return logsrc{NP, tb::plog_primes, &tb::plog[0][0], tb::plog_limbs + 1, tb::plog_limbs}; }
+logsrc basis_src(const fp_exp_basis &b) noexcept {
+    return logsrc{int(b.head->n), b.primes, b.logs, b.head->L + 1, b.head->L};
+}
 // acc (w fraction limbs, two integer limbs; two's complement) = base (w fraction limbs) - sum_j c_j L_j, L_j the top w
-// fraction limbs of plog[j] and its integer limb
-void dot(limb *acc, const limb *base, int64_t w, const int64_t *c) noexcept {
+// fraction limbs of the source's row j and its integer limb
+void dot(limb *acc, const limb *base, int64_t w, const int64_t *c, const logsrc &src) noexcept {
     for (int64_t i = 0; i < w; ++i) acc[i] = base[i];
     acc[w] = acc[w + 1] = 0;
-    for (int j = 0; j < NP; ++j) {
+    for (int j = 0; j < src.n; ++j) {
         if (!c[j]) continue;
-        const limb *L = tb::plog[j] + (tb::plog_limbs - w);
+        const limb *L = src.row(j) + (src.L - w);
         const limb a = limb(c[j] < 0 ? -c[j] : c[j]);
         unsigned long long cy = 0;
         limb hi = 0;
@@ -225,16 +244,24 @@ double to_double(const limb *acc, int64_t w) noexcept {   // acc's value (approx
     }
     return neg ? -d : d;
 }
+// acc (w fraction limbs, two integer limbs) = |acc|: true if it was negative
+bool negate_if(limb *acc, int64_t w) noexcept {
+    if (!(acc[w + 1] >> 63)) return false;
+    unsigned long long cy = 1;
+    for (int64_t i = 0; i < w + 2; ++i) acc[i] = __builtin_addcll(~acc[i], 0, cy, &cy);
+    return true;
+}
 // The greedy descent through the relations (arb's _arb_log_reduce_fixed, written anew): t (Wd limbs) - sum c_j log p_j
 // tracked in double, resynchronized every 8 rows from a 6-limb dot; each row subtracts the nearest multiple of its eps
 // while the weight sum_{j > 0} |c_j| log2 p_j stays within maxw bits (P and Q below 2^maxw). The residual exact into
 // acc, its magnitude (a negative one negated: returns true; exp(t') = 1 / exp(|t'|), no lift: a row's coefficients
 // would leave the weight bound)
 bool reduce_primes(const limb *tw, int64_t Wd, int64_t *c, limb *acc) noexcept {
+    const logsrc src = table_src();
     for (int j = 0; j < NP; ++j) c[j] = 0;
     const int64_t w6 = Wd < 6 ? Wd : 6;
     limb a6[8];
-    dot(a6, tw + (Wd - w6), w6, c);
+    dot(a6, tw + (Wd - w6), w6, c, src);
     double dx = to_double(a6, w6);
     const double maxw = 64.0 * double(Wd);
     double lg[NP];
@@ -253,21 +280,19 @@ bool reduce_primes(const limb *tw, int64_t Wd, int64_t *c, limb *acc) noexcept {
             dx -= k * e;
         }
         if (i % 8 == 7) {
-            dot(a6, tw + (Wd - w6), w6, c);
+            dot(a6, tw + (Wd - w6), w6, c, src);
             dx = to_double(a6, w6);
         }
     }
-    dot(acc, tw, Wd, c);
-    if (!(acc[Wd + 1] >> 63)) return false;
-    unsigned long long cy = 1;
-    for (int64_t i = 0; i < Wd + 2; ++i) acc[i] = __builtin_addcll(~acc[i], 0, cy, &cy);
-    return true;
+    dot(acc, tw, Wd, c, src);
+    return negate_if(acc, Wd);
 }
-// P = prod_{j >= 1} p_j^e_j (e_j >= 0) into P (returns its limbs): one squaring per exponent bit, the odd-subset
-// product a word (FLINT's vector exponentiation)
-int64_t prime_power(ctx &c, limb *P, const int64_t *e) noexcept {
+// P = prod_{j >= 1} p_j^e_j (e_j >= 0) into P (returns its limbs): one squaring per exponent bit, then the odd-subset
+// product by words (FLINT's vector exponentiation; the table's 3 .. 41 within one word, a basis's primes in words of
+// as many as fit)
+int64_t prime_power(ctx &c, limb *P, const int64_t *e, const logsrc &src) noexcept {
     int64_t mx = 0;
-    for (int j = 1; j < NP; ++j) mx = e[j] > mx ? e[j] : mx;
+    for (int j = 1; j < src.n; ++j) mx = e[j] > mx ? e[j] : mx;
     P[0] = 1;
     int64_t n = 1;
     if (!mx) return 1;
@@ -279,14 +304,94 @@ int64_t prime_power(ctx &c, limb *P, const int64_t *e) noexcept {
             std::memcpy(P, c.b.prod, size_t(n) * 8);
         }
         limb m = 1;
-        for (int j = 1; j < NP; ++j)
-            if (e[j] >> b & 1) m *= tb::plog_primes[j];
-        if (m > 1) {
-            const limb cy = core::mul_1(P, P, size_t(n), m);
-            if (cy) P[n++] = cy;
-        }
+        auto flush = [&] {
+            if (m > 1) {
+                const limb cy = core::mul_1(P, P, size_t(n), m);
+                if (cy) P[n++] = cy;
+            }
+            m = 1;
+        };
+        for (int j = 1; j < src.n; ++j)
+            if (e[j] >> b & 1) {
+                const u128 mp = u128(m) * src.primes[j];
+                if (mp >> 64) flush();
+                m *= src.primes[j];
+            }
+        flush();
     }
     return n;
+}
+
+// ---- Babai's nearest plane over a basis's levels (docs/proofs/fp-exp.md 22) ----
+struct level_view {
+    int64_t sigma;
+    const int32_t *U;
+    const double *Q, *vl;
+};
+level_view level_of(const fp_exp_basis &b, uint32_t i) noexcept {
+    const unsigned n = b.head->n;
+    const uint64_t *w = b.levels + uint64_t(i) * fp_exp_basis_level_words(n);
+    const uint64_t uw = (uint64_t(n) * n + 1) / 2;
+    return level_view{int64_t(w[0]), reinterpret_cast<const int32_t *>(w + 1), reinterpret_cast<const double *>(w + 1 + uw),
+                      reinterpret_cast<const double *>(w + 1 + uw + uint64_t(n) * (n + 1))};
+}
+// acc's value 2^sigma (two's complement, w fraction limbs and two integer limbs) from its two leading limbs
+double scaled_value(const limb *acc, int64_t w, int64_t sigma) noexcept {
+    const bool neg = acc[w + 1] >> 63;
+    auto at = [&](int64_t j) { return neg ? ~acc[j] : acc[j]; };   // (|acc| less an ulp for a negative one)
+    int64_t i = w + 1;
+    while (i > 0 && !at(i)) --i;
+    double d = 0;
+    for (int64_t j = i; j >= 0 && j >= i - 1; --j) d += std::ldexp(double(at(j)), int(64 * (j - w) + sigma));
+    return neg ? -d : d;
+}
+// c (the source's n) = Babai's vector level by level, each from the last one's (the target relative to it: the products
+// of the rounding stay small), up to the first whose weight sum_(j >= 1) |c_j| log2 p_j passes maxw or whose residual
+// t - sum_j c_j log p_j is not below 1/2 (t: tw's value, Wd fraction limbs, t < 0.7): the last that held; 0 if none.
+// Doubles choose c only: the residual is computed exactly from it (docs/proofs/fp-exp.md 22).
+void babai(const fp_exp_basis &b, const limb *tw, int64_t Wd, double maxw, int64_t *c) noexcept {
+    const logsrc src = basis_src(b);
+    const int n = src.n;
+    int64_t cur[PMAX];
+    double lg[PMAX], tau[PMAX + 1];
+    for (int j = 0; j < n; ++j) cur[j] = c[j] = 0, lg[j] = std::log2(double(src.primes[j]));
+    constexpr int64_t WL = 24;   // the residual's limbs at most (sigma below 64 (WL - 2) - 127)
+    limb a[WL + 2];
+    for (uint32_t li = 0; li < b.head->levels; ++li) {
+        const level_view lv = level_of(b, li);
+        if (!lv.sigma || lv.sigma + 127 >= 64 * (WL - 2)) break;
+        const int64_t wl = std::min<int64_t>(Wd, (lv.sigma + 127) / 64 + 2);
+        dot(a, tw + (Wd - wl), wl, cur, src);
+        for (int j = 0; j < n; ++j) tau[j] = -double(b.omega[j]) * double(cur[j]);
+        tau[n] = scaled_value(a, wl, lv.sigma);
+        bool bad = false;
+        for (int r = n - 1; r >= 0; --r) {
+            const double *q = lv.Q + int64_t(r) * (n + 1);
+            double sum = 0;
+            for (int j = 0; j <= n; ++j) sum += tau[j] * q[j];
+            const double m = std::nearbyint(sum);
+            if (m == 0) continue;
+            if (!(std::fabs(m) < 0x1p24)) {   // (|U| < 2^31: the products within 2^55)
+                bad = true;
+                break;
+            }
+            const int32_t *u = lv.U + int64_t(r) * n;
+            for (int j = 0; j < n; ++j) {
+                cur[j] += int64_t(m) * u[j];
+                tau[j] -= m * double(b.omega[j]) * double(u[j]);
+            }
+            tau[n] -= m * lv.vl[r];
+        }
+        double w = 0;
+        for (int j = 1; j < n; ++j) {
+            if (cur[j] > (int64_t(1) << 40) || cur[j] < -(int64_t(1) << 40)) bad = true;
+            w += double(cur[j] < 0 ? -cur[j] : cur[j]) * lg[j];
+        }
+        if (bad || w > maxw || cur[0] > (int64_t(1) << 40) || cur[0] < -(int64_t(1) << 40)) break;
+        dot(a, tw + (Wd - wl), wl, cur, src);
+        if (!(std::fabs(scaled_value(a, wl, 0)) < 0.5)) break;
+        for (int j = 0; j < n; ++j) c[j] = cur[j];
+    }
 }
 
 // ---- values m B^e cut to cap limbs (the bit-burst's) ----
@@ -492,8 +597,9 @@ void chunk(ctx &c, const val &u, int64_t sb, uint64_t N, val &up, val &dn, int64
     vmul(c, up, up, S);
     vmul(c, dn, dn, Q);
 }
-// The top limb's chunks when f has no zero top limb (D0 = 0), by bit widths from the top (summing to 64): piece i is
-// u_i 2^-(d_i + w_i), u_i < 2^w_i, x_i < 2^-d_i (measured 2026-11-05, bench/runs/2026-11-05_exp_burst)
+// The top limb's chunks when f has no zero top limb (D0 = 0), by bit widths from its leading zeros z (0 when an integer
+// part is folded in): piece i is u_i 2^-(d_i + w_i), u_i < 2^w_i, x_i < 2^-d_i, d_0 = z, the widths cut at the limb's
+// end (measured from z = 0 2026-11-05, bench/runs/2026-11-05_exp_burst)
 constexpr int TOP_SPLIT[] = {32, 32};
 static_assert(TOP_SPLIT[0] + NFOLD_BITS <= 64 && (NFOLD >> NFOLD_BITS) == 0 && (NFOLD + 1) * 1.4427 < 64 * NFOLD_EXTRA,
               "fp exp: the folded integer part within the first chunk's word, its bounds");
@@ -508,8 +614,10 @@ int64_t burst(ctx &c, limb *f, int64_t Wd, int64_t D0, int J, int64_t Dend, val 
         if (D + L > Wd) L = Wd - D;
         if (D == 0) {   // L = 1: the top limb by bits
             const limb t = f[Wd - 1];
-            int64_t d = 0;
-            for (int w : TOP_SPLIT) {
+            int64_t d = nf || !t ? 0 : __builtin_clzll(t);
+            for (int w0 : TOP_SPLIT) {
+                const int w = int(std::min<int64_t>(w0, 64 - d));
+                if (w <= 0) break;
                 limb ui = (t >> (64 - d - w)) & (w == 64 ? ~limb(0) : (limb(1) << w) - 1);
                 if (d == 0 && nf) {   // (x < nf + 1 <= 2^bitw(nf) <= 2^NFOLD_BITS)
                     ui |= nf << w;
@@ -598,13 +706,15 @@ status exp_sinh(ctx &c, const limb *f, int64_t Wd, limb *y) noexcept {
 // README 3: none to 1120 limbs, 2 to 1360, then 3; 4 never ahead to 4000)
 int chunks_of(int64_t W) noexcept { return W <= 1120 ? 0 : W <= 1360 ? 2 : 3; }
 
-// ---- exp(x) on grid L2 at k limbs by the dioph method into z (docs/proofs/fp-exp.md 10) ----
-status dioph_exp(ctx &c, limb *z, const fx &x, int64_t L2, int64_t k, fxr &out) noexcept {
+// ---- exp(x) on grid L2 at k limbs by the dioph method into z (docs/proofs/fp-exp.md 10; with a basis, 21-23: its
+// logs, Babai's reduction, the chunks from the residual's depth to burst_stop) ----
+status dioph_exp(ctx &c, limb *z, const fx &x, int64_t L2, int64_t k, fxr &out, const fp_exp_basis *bs) noexcept {
     const geo &g = c.g;
+    const logsrc src = bs ? basis_src(*bs) : table_src();
     const bool neg = x.ns & fp::sign_bit;
     const int64_t WF = k + 3;
     xp::scaled(c.b.T, x, WF);
-    const int64_t q = xp::reduce_log2(c.b.T, c.b.t, tb::plog[0] + (tb::plog_limbs - WF), WF, neg);
+    const int64_t q = xp::reduce_log2(c.b.T, c.b.t, src.row(0) + (src.L - WF), WF, neg);
     const int64_t s = q - 64 * L2;
     if (s < -1) {
         out = fxr{0, 0};
@@ -612,20 +722,28 @@ status dioph_exp(ctx &c, limb *z, const fx &x, int64_t L2, int64_t k, fxr &out) 
     }
     const int64_t W = (s + 12 + 63) / 64, Wd = W + 1;
     SBN4_INVARIANT(Wd <= g.Wd, "fp exp: W within the plan's");
-    const int J = chunks_of(W);   // (W below the plan's: expm1 at exp's limbs, exp_top one or more limbs high)
+    // (W below the plan's: expm1 at exp's limbs, exp_top one or more limbs high)
+    const int J = bs ? 64 : chunks_of(W);
     c.cut = Wd + 3;
     const limb *tw = c.b.t + (WF - Wd);
-    int64_t cr[NP];
-    const bool tneg = reduce_primes(tw, Wd, cr, c.b.acc);   // t' = -acc (exp(t') = 1 / exp(acc))
+    int64_t cr[PMAX] = {};
+    bool tneg;   // t' = -acc (exp(t') = 1 / exp(acc))
+    if (bs) {
+        babai(*bs, tw, Wd, double(std::min<int64_t>(64 * Wd, fp_exp_basis_wcap)), cr);
+        dot(c.b.acc, tw, Wd, cr, src);
+        tneg = negate_if(c.b.acc, Wd);
+    } else {
+        tneg = reduce_primes(tw, Wd, cr, c.b.acc);
+    }
     // NUM = P prod num_j y, DEN = Q prod den_j: exp(|t'|)'s parts on DEN's side for a negative t'
-    int64_t ep[NP] = {}, eq[NP] = {};
-    for (int j = 1; j < NP; ++j) (cr[j] > 0 ? ep : eq)[j] = cr[j] > 0 ? cr[j] : -cr[j];
-    const int64_t pn = prime_power(c, c.b.P, ep), qn = prime_power(c, c.b.Q, eq);
+    int64_t ep[PMAX] = {}, eq[PMAX] = {};
+    for (int j = 1; j < src.n; ++j) (cr[j] > 0 ? ep : eq)[j] = cr[j] > 0 ? cr[j] : -cr[j];
+    const int64_t pn = prime_power(c, c.b.P, ep, src), qn = prime_power(c, c.b.Q, eq, src);
     val NUM{c.b.NUM, pn, 0}, DEN{c.b.DEN, qn, 0};
     std::memcpy(NUM.p, c.b.P, size_t(pn) * 8);
     std::memcpy(DEN.p, c.b.Q, size_t(qn) * 8);
     val &up = tneg ? DEN : NUM, &dn = tneg ? NUM : DEN;
-    if (J > 0) (void)burst(c, c.b.acc, Wd, lead_zeros(c.b.acc, Wd) / 64, J, Wd, up, dn);
+    if (J > 0) (void)burst(c, c.b.acc, Wd, lead_zeros(c.b.acc, Wd) / 64, J, bs ? burst_stop(Wd) : Wd, up, dn);
     status st = exp_sinh(c, c.b.acc, Wd, c.b.y);
     if (!st.ok()) return st;
     {
@@ -784,7 +902,7 @@ status needs(const geo &g, const mul_limits &rest, const tuning &tu, slot &S, mu
         return st;
     };
     fp_plan a{}, d{};
-    if (g.method == M_DIOPH) {
+    if (g.method != M_BURST) {   // (dioph, basis: the same run)
         for (int64_t kk : {g.Wd, g.Wd + 1}) {   // (W = k or k + 1: the run's sqrt at Wd + 1, the division at Wd + 2 limbs)
             status st = take(fp_sqrt_query(kk, kk, rest, a, tu), a);
             if (!st.ok()) return st;
@@ -859,15 +977,20 @@ fxr tiny_expm1(ctx &c, limb *z, const fx &x, int64_t L2, int64_t k) noexcept {
 // expm1's exp limbs on its grid: below 4 k / 3 + 3 where the tiny path does not apply (docs/proofs/fp-exp.md 14)
 int64_t expm1_exp_limbs(int64_t k) noexcept { return (4 * k) / 3 + 3; }
 
-status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, bool m1, const tuning &tu) noexcept {
+// bk: the plan's basis limbs (0: none); bs the basis then
+status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, bool m1, const tuning &tu, const fp_exp_basis *bs,
+           int64_t bk) noexcept {
     const int64_t top = m1 ? fp::expm1_top(x) : fp::exp_top(x), L2 = top - k;
     const bool tiny = m1 && fp::expm1_tiny(x, 64 * L2 + 2);
     const int64_t ke = m1 && !tiny ? fp::exp_top(x) - L2 : k;   // exp's limbs on the grid (expm1: may exceed k)
     const int64_t kp = m1 ? expm1_exp_limbs(k) : k, dmax = fp_exp_dioph_max();   // the plan's exp limbs
     SBN4_INVARIANT(!m1 || tiny || ke <= kp, "fp expm1: exp's limbs within the plan's");
-    // dioph where the run's exp is within the prime logs (an expm1 plan above them quotes both, section 15)
+    // dioph where the run's exp is within the prime logs (an expm1 plan above them quotes both, section 15); above,
+    // the basis where the run's exp is within the plan's basis limbs (section 23)
     const bool dio = kp <= dmax || (m1 && !tiny && ke <= dmax);
-    const geo g = dio ? geo_of(std::min(kp, dmax), M_DIOPH) : geo_of(kp, M_BURST);
+    const bool bas = !dio && bk > 0 && ke <= bk;
+    const geo g = dio ? geo_of(std::min(kp, dmax), M_DIOPH)
+                      : bas ? geo_of(std::min(kp, bk), M_BASIS) : geo_of(kp, M_BURST);
     if (e.stack.room(1) < own_bytes(g)) return insufficient(0, 0);
     frame_scope scope(e.stack);
     ctx c{&e, mul_rule{&tu, e.team.t ? e.team.width : 1u, false}, {}, &tu, take_bufs(e, g), g, g.cap};
@@ -875,7 +998,8 @@ status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, bool m1, co
     const status nq = needs(g, mul_limits{0, c.rule.threads}, tu, c.S, c.rule, pb);
     if (!nq.ok()) return nq;
     auto expo = [&](limb *zz, int64_t kk, fxr &r) {
-        return dio ? dioph_exp(c, zz, x, L2, kk, r) : burst_exp(c, zz, x, L2, kk, r);
+        return dio ? dioph_exp(c, zz, x, L2, kk, r, nullptr)
+                   : bas ? dioph_exp(c, zz, x, L2, kk, r, bs) : burst_exp(c, zz, x, L2, kk, r);
     };
     if (!m1) return expo(z, k, out);
     if (tiny) {
@@ -902,7 +1026,8 @@ int64_t fp_exp_kmax(bool m1) noexcept {
     return k;
 }
 
-status fp_exp_query(int64_t k, bool m1, const mul_limits &lim, fp_exp_plan &p, const tuning &tu) noexcept {
+status fp_exp_query(int64_t k, bool m1, const mul_limits &lim, fp_exp_plan &p, const tuning &tu,
+                    const fp_exp_basis *basis) noexcept {
     fp_exp_plan q{};
     q.k = k;
     q.m1 = m1;
@@ -922,21 +1047,32 @@ status fp_exp_query(int64_t k, bool m1, const mul_limits &lim, fp_exp_plan &p, c
         return r;
     }
     const int64_t kk = m1 ? expm1_exp_limbs(k) : k, dmax = fp_exp_dioph_max();
-    // the geometries a run may take: dioph within the prime logs; above them burst (and dioph for an expm1 whose exp
-    // is within them on the grid)
-    geo gs[2];
+    // the geometries a run may take: dioph within the prime logs; above them the basis within its limbs, else burst
+    // (and dioph for an expm1 whose exp is within the prime logs on the grid, the basis for one within the basis)
+    geo gs[3];
     int ng = 0;
+    auto chunks_from_0 = [](int64_t Wd) {
+        int J = 0;
+        for (int64_t D = 0, L = 1, Ds = burst_stop(Wd); D < Wd && D < Ds; D += L, L = D) ++J;
+        return uint8_t(J);
+    };
+    const int64_t bk = basis && basis->head->k > dmax ? basis->head->k : 0;
     if (kk <= dmax) {
         gs[ng++] = geo_of(kk, M_DIOPH);
         q.method = uint8_t(fp_exp_method::dioph);
         q.J = uint8_t(chunks_of(gs[0].Wd - 1));
+    } else if (bk && kk <= bk) {
+        gs[ng++] = geo_of(kk, M_BASIS);
+        if (m1) gs[ng++] = geo_of(dmax, M_DIOPH);
+        q.method = uint8_t(fp_exp_method::basis);
+        q.J = chunks_from_0(gs[0].Wd);
+        q.bk = kk, q.nb = uint8_t(basis->head->n);
     } else {
         gs[ng++] = geo_of(kk, M_BURST);
         if (m1) gs[ng++] = geo_of(dmax, M_DIOPH);
+        if (m1 && bk) gs[ng++] = geo_of(bk, M_BASIS), q.bk = bk, q.nb = uint8_t(basis->head->n);
         q.method = uint8_t(fp_exp_method::burst);
-        int J = 0;
-        for (int64_t D = 0, L = 1, Ds = burst_stop(gs[0].Wd); D < gs[0].Wd && D < Ds; D += L, L = D) ++J;
-        q.J = uint8_t(J);
+        q.J = chunks_from_0(gs[0].Wd);
     }
     uint64_t own = 0;
     for (int i = 0; i < ng; ++i) own = std::max(own, own_bytes(gs[i]));
@@ -960,19 +1096,22 @@ status fp_exp_query(int64_t k, bool m1, const mul_limits &lim, fp_exp_plan &p, c
     return ok_status();
 }
 
-fxr fp_exp_execute(const fp_exp_plan &p, const exec &e, limb *z, const fx &x, const tuning &tu) noexcept {
+fxr fp_exp_execute(const fp_exp_plan &p, const exec &e, limb *z, const fx &x, const tuning &tu,
+                   const fp_exp_basis *basis) noexcept {
     if (p.k <= 0) return {0, 0};
     if (fp_exp_method(p.method) == fp_exp_method::s_kernel) {
         const int64_t top = p.m1 ? fp::expm1_top(x) : fp::exp_top(x), leps = 64 * (top - p.k) + 2;
         return p.m1 ? sbn4_fp_expm1(z, &x, leps) : sbn4_fp_exp(z, &x, leps);
     }
+    SBN4_REQUIRE(!p.bk || (basis && basis->head && basis->head->k >= p.bk), "fp exp: the plan's basis");
     fxr out{};
-    const status st = run(e, out, z, x, p.k, p.m1, tu);
+    const status st = run(e, out, z, x, p.k, p.m1, tu, p.bk ? basis : nullptr, p.bk);
     SBN4_INVARIANT(st.ok(), "fp exp: a plan's frame runs it");
     return out;
 }
 
-status fp_exp_fresh(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps, bool m1, const tuning &tu) noexcept {
+status fp_exp_fresh(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps, bool m1, const tuning &tu,
+                    const fp_exp_basis *basis) noexcept {
     const int64_t k = m1 ? fp::expm1_need(x, leps) : fp::exp_need(x, leps);
     if (k <= 0) {
         out = fxr{0, 0};
@@ -984,9 +1123,67 @@ status fp_exp_fresh(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,
     }
     fp_exp_plan p;
     const uint64_t room = e.stack.room(1);
-    const status q = fp_exp_query(k, m1, mul_limits{room ? room : 1, e.team.t ? e.team.width : 1u}, p, tu);
+    const status q = fp_exp_query(k, m1, mul_limits{room ? room : 1, e.team.t ? e.team.width : 1u}, p, tu, basis);
     if (!q.ok()) return q;
-    out = fp_exp_execute(p, e, z, x, tu);
+    out = fp_exp_execute(p, e, z, x, tu, basis);
+    return ok_status();
+}
+
+// ---- the basis's block (fexp.hpp) ----
+uint64_t fp_exp_basis_level_words(unsigned n) noexcept {
+    const uint64_t m = n;
+    return 1 + (m * m + 1) / 2 + m * (m + 1) + m;
+}
+uint64_t fp_exp_basis_bytes(unsigned n, int64_t L, uint32_t levels) noexcept {
+    return sizeof(fp_exp_basis_head) + 8 * (2 * uint64_t(n) + uint64_t(n) * uint64_t(L + 1) +
+                                            uint64_t(levels) * fp_exp_basis_level_words(n));
+}
+uint64_t fp_exp_basis_hash(const void *data, uint64_t bytes) noexcept {
+    // four lanes of a multiply-xorshift over the words after the head, then folded (a check against damage, not an
+    // adversary's)
+    const uint64_t *w = static_cast<const uint64_t *>(data) + sizeof(fp_exp_basis_head) / 8;
+    const uint64_t n = bytes / 8 - sizeof(fp_exp_basis_head) / 8;
+    uint64_t h[4] = {0x243f6a8885a308d3ull, 0x13198a2e03707344ull, 0xa4093822299f31d0ull, 0x082efa98ec4e6c89ull};
+    constexpr uint64_t M = 0x9e3779b97f4a7c15ull;
+    uint64_t i = 0;
+    for (; i + 4 <= n; i += 4)
+        for (int l = 0; l < 4; ++l) {
+            const uint64_t v = (h[l] ^ w[i + l]) * M;
+            h[l] = v ^ (v >> 29);
+        }
+    for (; i < n; ++i) {
+        const uint64_t v = (h[0] ^ w[i]) * M;
+        h[0] = v ^ (v >> 29);
+    }
+    uint64_t r = n * M;
+    for (int l = 0; l < 4; ++l) {
+        const uint64_t v = (r ^ h[l]) * M;
+        r = v ^ (v >> 31);
+    }
+    return r;
+}
+status fp_exp_basis_open(const void *data, uint64_t bytes, fp_exp_basis &out) noexcept {
+    status bad;
+    bad.c = code::integrity;
+    if (!data || (reinterpret_cast<uintptr_t>(data) & 7) || bytes < sizeof(fp_exp_basis_head) || bytes % 8) return bad;
+    const auto *h = static_cast<const fp_exp_basis_head *>(data);
+    if (h->magic != fp_exp_basis_magic || h->version != fp_exp_basis_version || h->n < 1 ||
+        h->n > fp_exp_basis_primes_max || h->k < 1 || h->k > BURST_MAX || h->L < h->k + 5 || h->L > BURST_MAX + 64 ||
+        h->levels > 4096 || h->bytes != bytes || bytes != fp_exp_basis_bytes(h->n, h->L, h->levels) ||
+        h->check != fp_exp_basis_hash(data, bytes))
+        return bad;
+    const uint64_t *w = static_cast<const uint64_t *>(data) + sizeof(fp_exp_basis_head) / 8;
+    // (the reduction takes 2 first, as a shift, and the others as odd factors in words; the weights positive)
+    if (w[0] != 2) return bad;
+    for (unsigned j = 1; j < h->n; ++j)
+        if (w[j] <= w[j - 1] || !(w[j] & 1) || w[j] >> 32) return bad;
+    for (unsigned j = 0; j < h->n; ++j)
+        if (int64_t(w[h->n + j]) < 1 || int64_t(w[h->n + j]) > (1 << 20)) return bad;
+    out.head = h;
+    out.primes = w;
+    out.omega = reinterpret_cast<const int64_t *>(w + h->n);
+    out.logs = w + 2 * uint64_t(h->n);
+    out.levels = w + 2 * uint64_t(h->n) + uint64_t(h->n) * uint64_t(h->L + 1);
     return ok_status();
 }
 

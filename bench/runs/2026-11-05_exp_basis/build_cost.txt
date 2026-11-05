@@ -1,0 +1,45 @@
+clock pin 4.55 GHz on cpus 3,19
+k   4102 n  1: build     2.444 ms  block    0.033 MB  frame   1.712 MB  levels   7  L 4107 
+k   4102 n  2: build     2.783 ms  block    0.067 MB  frame   1.213 MB  levels   9  L 4107 
+k   4102 n  4: build     3.303 ms  block    0.135 MB  frame   0.862 MB  levels  13  L 4107 
+k   4102 n  7: build     4.925 ms  block    0.243 MB  frame   0.724 MB  levels  18  L 4107 
+k   4102 n  9: build     5.836 ms  block    0.320 MB  frame   0.724 MB  levels  21  L 4107 
+k   4102 n 13: build     8.390 ms  block    0.491 MB  frame   0.730 MB  levels  28  L 4107 
+k   4102 n 16: build    11.264 ms  block    0.636 MB  frame   0.736 MB  levels  33  L 4107 
+k   4102 n 20: build    15.205 ms  block    0.858 MB  frame   0.747 MB  levels  39  L 4107 
+k   4102 n 25: build    21.234 ms  block    1.194 MB  frame   0.763 MB  levels  47  L 4107 
+# exit 0, 0.2 s wall, cooled 0.0 s, busiest outside the set: cpu5 9%, cpu0 8%, cpu14 4%, cpu8 4%
+k   8192 n  1: build     6.006 ms  block    0.066 MB  frame   2.414 MB  levels   7  L 8197 
+k   8192 n  2: build     6.555 ms  block    0.132 MB  frame   2.072 MB  levels   9  L 8197 
+k   8192 n  4: build     7.627 ms  block    0.266 MB  frame   1.654 MB  levels  13  L 8197 
+k   8192 n  7: build    10.875 ms  block    0.473 MB  frame   1.352 MB  levels  19  L 8197 
+k   8192 n  9: build    12.823 ms  block    0.616 MB  frame   1.347 MB  levels  23  L 8197 
+k   8192 n 13: build    17.742 ms  block    0.920 MB  frame   1.350 MB  levels  30  L 8197 
+k   8192 n 16: build    22.747 ms  block    1.166 MB  frame   1.352 MB  levels  35  L 8197 
+k   8192 n 20: build    28.813 ms  block    1.528 MB  frame   1.364 MB  levels  42  L 8197 
+k   8192 n 25: build    38.778 ms  block    2.036 MB  frame   1.379 MB  levels  50  L 8197 
+# exit 0, 0.5 s wall, cooled 0.0 s, busiest outside the set: cpu6 4%, cpu18 2%, cpu31 2%, cpu5 2%
+k  16384 n  1: build    12.006 ms  block    0.132 MB  frame   3.129 MB  levels   7  L 16389 
+k  16384 n  2: build    13.594 ms  block    0.263 MB  frame   2.826 MB  levels   9  L 16389 
+k  16384 n  4: build    16.929 ms  block    0.528 MB  frame   2.649 MB  levels  14  L 16389 
+k  16384 n  7: build    25.131 ms  block    0.932 MB  frame   2.523 MB  levels  20  L 16389 
+k  16384 n  9: build    29.339 ms  block    1.207 MB  frame   2.528 MB  levels  24  L 16389 
+k  16384 n 13: build    40.737 ms  block    1.775 MB  frame   2.537 MB  levels  31  L 16389 
+k  16384 n 16: build    50.226 ms  block    2.222 MB  frame   2.545 MB  levels  37  L 16389 
+k  16384 n 20: build    62.952 ms  block    2.848 MB  frame   2.557 MB  levels  44  L 16389 
+k  16384 n 25: build    83.630 ms  block    3.698 MB  frame   2.573 MB  levels  53  L 16389 
+# exit 0, 1.0 s wall, cooled 1.0 s, busiest outside the set: cpu14 3%, cpu0 3%, cpu5 2%, cpu13 2%
+k  32768 n  1: build    28.673 ms  block    0.263 MB  frame   5.710 MB  levels   7  L 32773 
+k  32768 n  4: build    37.941 ms  block    1.053 MB  frame   4.943 MB  levels  14  L 32773 
+k  32768 n  7: build    55.384 ms  block    1.850 MB  frame   4.949 MB  levels  20  L 32773 
+k  32768 n  9: build    67.750 ms  block    2.387 MB  frame   4.953 MB  levels  24  L 32773 
+k  32768 n 13: build    89.773 ms  block    3.479 MB  frame   4.963 MB  levels  31  L 32773 
+k  32768 n 16: build   106.709 ms  block    4.319 MB  frame   4.971 MB  levels  37  L 32773 
+k  32768 n 25: build   181.294 ms  block    6.975 MB  frame   4.998 MB  levels  53  L 32773 
+# exit 0, 1.2 s wall, cooled 1.5 s, busiest outside the set: cpu4 7%, cpu18 6%, cpu7 4%, cpu21 4%
+k  65536 n  7: build   123.060 ms  block    3.685 MB  frame   9.799 MB  levels  20  L 65541 
+k  65536 n 13: build   199.349 ms  block    6.886 MB  frame   9.813 MB  levels  31  L 65541 
+# exit 0, 0.7 s wall, cooled 1.5 s, busiest outside the set: cpu0 6%, cpu7 5%, cpu1 3%, cpu14 2%
+k  65536 n  1: build    62.449 ms  block    0.525 MB  frame  11.628 MB  levels   7  L 65541 
+k  65536 n 25: build   394.444 ms  block   13.528 MB  frame   9.848 MB  levels  53  L 65541 
+# exit 0, 0.5 s wall, cooled 1.3 s, busiest outside the set: cpu0 6%, cpu2 4%, cpu11 4%, cpu22 2%

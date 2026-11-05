@@ -837,6 +837,13 @@
    "isa": "any"
   },
   {
+   "path": "src/series/exp_basis.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
    "path": "src/series/harmonic.cpp",
    "language": "cxx",
    "group": "native",
@@ -882,6 +889,7 @@
   "tools/nt/gen_sieve_wheel.py",
   "tools/nt/gen_ecm_tables.py",
   "tools/series/gen_log_relations.py",
+  "tools/series/gen_exp_basis.py",
   "tools/series/gen_constant_tables.py",
   "tools/gen_fp_elem_tables.py"
  ]

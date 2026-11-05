@@ -699,6 +699,16 @@ bool formula(context &C, uint64_t n, const uint64_t *tp, const int *te, unsigned
 
 }  // namespace
 
+unsigned log_prime_relations(uint64_t q, log_term *out, unsigned max) noexcept {
+    if (q <= 97 || max == 0) return 0;
+    context C;
+    prime_choices pc;
+    C.fill(q, pc);
+    unsigned n = 0;
+    for (unsigned i = 0; i < pc.n && n < max; ++i) out[n++] = log_term{pc.r[i].u, pc.r[i].v, 1, pc.r[i].kind, 0};
+    return n;
+}
+
 double log_pair_cost(uint64_t u, uint64_t v, uint32_t &kind) noexcept {
     const double z = zuniga_cost(u, v);
     kind = 0;
