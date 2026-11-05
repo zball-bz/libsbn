@@ -178,7 +178,7 @@ x ∈ [1/2, 1)（4 个输入）；括号里是 |x| ∈ [16, 41) 的结果（2 �
   - basis13 在 4277 处 11.16M cycles，静态 dioph 在 4096 处 10.14M。按大小折算（约 1.05 倍）静态的还略快约 5 %：两边的块规则不同，静态的 chunks_of 是实测调过的。所以收益不会大。
   - 要做，得给静态表加上 Babai 的层（生成的表约 30 KB）；没测，留作下一轮。
 - **生成器只到 64 个素数**（`fp_exp_basis_primes_max`）。25 个以上用逐素数的关系，三角代入。4102、8192 limb 时 30 个以上不再变快（§3）；16384 limb 以上 64 个仍最快（§7）。
-- **精确残差的点积是标量循环**（每 limb·行 5.4 cycles）。换成 `core::submul_1`/`addmul_1` 的逐行调用是 0.32 倍，结果逐位相同（§7）。按 §7 的阶段时间折算，静态路径省 1.9–3.8 %，13 个素数的基省 0.9–2.0 %，64 个省 5–10 %。没改库。
+- ~~精确残差的点积是标量循环~~：主人 2026-11-05 让做，已做（§8，v4-1105e）。
 - **浮点的 LLL 没有证明的界。** 层的质量只影响快慢；建不成的层截断（σ = 0）。门里 64 个素数的 104 层全部建成。
 
 ## 7. 各阶段的耗时：Babai 和精确残差（`stage_patch.py`、`stage_cost.cpp`、`resid_cost.cpp`、`static_cost.cpp` → 同名 `.txt`；钉频 4.55 GHz，CPU 3）
@@ -246,7 +246,35 @@ x ∈ [1/2, 1)（4 个输入）；括号里是 |x| ∈ [16, 41) 的结果（2 �
 - 约化里几乎全是最后那次 13 行的精确点积（13·Wd·1.19 ns：1024 时 15.9 µs，测得 17.7 µs）；贪心本身约 1.5 µs。
 - 点积换成汇编版能省掉约 68 %：535 limb 省约 3.8 %，1024 省约 2.5 %，4096 省约 1.9 %（按上面的阶段时间折算，没在库里测）。
 
-## 8. 文件
+## 8. 残差点积换成汇编（主人 2026-11-05："优化以后，做log吧"；库 5e2dfa5e81584e88，bh v4-1105e）
+
+- 改动：`src/plan/fexp.cpp` 的 `dot` 每行一次 `core::submul_1`（c_j > 0）或 `core::addmul_1`（c_j < 0），最高 limb 按 B 取模更新。§7 的探针里结果逐位相同。
+- 用到它的地方：静态表的贪心（最后的 13 行点积和每 8 行的 6 limb 点积）、Babai 每层的小点积、带基时的精确残差。burst（不带基、4101 以上）不经过它。
+- 门：64 个全过。变异 3 个（加减号对调、不更新最高 limb、少一个 limb）都被 `fp_exp_basis_gate` 和 `fp_exp_large_gate` 抓到；还原后重建的库 sha 不变。
+
+**新 / 旧**（v4-1105e / v4-1105d，跨次，hot，4 个布局）：
+
+| 方法 | 行 | 区段 | 第一次 | 第二次 |
+|---|---|---|---|---|
+| fexp | v4（静态表） | 513..1024 | 0.971 | 0.967 |
+| fexp | v4 | 1025..2048 | 0.975 | 0.971 |
+| fexp | v4 | 2049..4101 | 0.978 | 0.977 |
+| fexpm1 | v4 | 513..1024 | 0.967 | — |
+| fexpm1 | v4 | 1025..2048 | 0.974 | — |
+| fexpm1 | v4 | 2049..4101 | 0.980 | — |
+| fexp | basis13 | 4102..8192 | 0.980 | 0.981 |
+| fexp | basis13 | 8193..16384 | 0.972 | — |
+| fexp | basis7 | 4102..8192 | 0.987 | 0.991 |
+| fexp | basis7 | 8193..16384 | 0.993 | — |
+| fexpm1 | basis13 | 4102..8192 | 0.982 | — |
+| fexpm1 | basis7 | 4102..8192 | 0.991 | — |
+
+- 和 §7 的估算一致（静态 1.9–3.8 %，13 个素数 0.9–2.0 %）。basis7 的 0.7–1.3 % 在跑与跑的噪声附近。
+- 16384 以上的带基区段、4101 以上的 v4 行没测：前者按 §7 估算省 ≤ 1.4 %（低于分辨率），后者不经过改动的代码。NOT_MEASURED。
+- 作废重测：静态段一次（开始时计时 CPU 上有 systemd-journal 10 %），basis 4102..8192 一次（L3 邻居 CPU 2 占 35 %），basis 8193..16384 两次（每进程 175–182、107–112 次非自愿切换；拆成 8193–11585、11586–13777、13778–16384 三段后 ok）。另有一次 OPS 写错的空跑也标了 invalid。
+- 页面：[fexp 静态](http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22fexp%3Alibsbn%3Av4-1105e%22%2C%22vs%22%3A1%7D%2C%7B%22k%22%3A%22fexp%3Alibsbn%3Av4-1105d%22%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22hot%22%5D%2C%22bands%22%3A%5B%5B513%2C1024%5D%2C%5B1025%2C2048%5D%2C%5B2049%2C4101%5D%5D%2C%22rel%22%3Atrue%7D)、[fexpm1 静态](http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22fexpm1%3Alibsbn%3Av4-1105e%22%2C%22vs%22%3A1%7D%2C%7B%22k%22%3A%22fexpm1%3Alibsbn%3Av4-1105d%22%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22hot%22%5D%2C%22bands%22%3A%5B%5B513%2C1024%5D%2C%5B1025%2C2048%5D%2C%5B2049%2C4101%5D%5D%2C%22rel%22%3Atrue%7D)、[fexp 带基](http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22fexp%3Alibsbn%2Fbasis13%3Av4-1105e%22%2C%22vs%22%3A1%7D%2C%7B%22k%22%3A%22fexp%3Alibsbn%2Fbasis13%3Av4-1105d%22%7D%2C%7B%22k%22%3A%22fexp%3Alibsbn%2Fbasis7%3Av4-1105e%22%2C%22vs%22%3A3%7D%2C%7B%22k%22%3A%22fexp%3Alibsbn%2Fbasis7%3Av4-1105d%22%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22hot%22%5D%2C%22bands%22%3A%5B%5B4102%2C8192%5D%2C%5B8193%2C16384%5D%5D%2C%22rel%22%3Atrue%7D)、[fexpm1 带基](http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22fexpm1%3Alibsbn%2Fbasis13%3Av4-1105e%22%2C%22vs%22%3A1%7D%2C%7B%22k%22%3A%22fexpm1%3Alibsbn%2Fbasis13%3Av4-1105d%22%7D%2C%7B%22k%22%3A%22fexpm1%3Alibsbn%2Fbasis7%3Av4-1105e%22%2C%22vs%22%3A3%7D%2C%7B%22k%22%3A%22fexpm1%3Alibsbn%2Fbasis7%3Av4-1105d%22%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22hot%22%5D%2C%22bands%22%3A%5B%5B4102%2C8192%5D%5D%2C%22rel%22%3Atrue%7D)
+
+## 9. 文件
 
 - `build_cost.cpp`、`exp_cost.cpp`：探针。
 - `stage_patch.py`、`stage_cost.cpp`、`resid_cost.cpp`、`static_cost.cpp`：§7 的插桩副本和探针（编译时链接副本和 `build/native/libsbn4.a`，用库的编译选项）。

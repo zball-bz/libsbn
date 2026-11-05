@@ -2,6 +2,7 @@
 // exp and expm1 above the S tier (plan/fexp.hpp; docs/proofs/fp-exp.md sections 10-24).
 #include "plan/fexp.hpp"
 #include "core/fp/exp_parts.hpp"
+#include "core/word.hpp"
 #include "core/fp/gen/elem_tables.hpp"
 #include "plan/slot.hpp"
 #include <climits>
@@ -217,22 +218,16 @@ logsrc basis_src(const fp_exp_basis &b) noexcept {
     return logsrc{int(b.head->n), b.primes, b.logs, b.head->L + 1, b.head->L};
 }
 // acc (w fraction limbs, two integer limbs; two's complement) = base (w fraction limbs) - sum_j c_j L_j, L_j the top w
-// fraction limbs of the source's row j and its integer limb
+// fraction limbs of the source's row j and its integer limb: one submul_1 / addmul_1 per row (the top limb mod B; 1.7
+// cycles per limb and row against 5.4 for a loop in C, bench/runs/2026-11-05_exp_basis README 7)
 void dot(limb *acc, const limb *base, int64_t w, const int64_t *c, const logsrc &src) noexcept {
     for (int64_t i = 0; i < w; ++i) acc[i] = base[i];
     acc[w] = acc[w + 1] = 0;
     for (int j = 0; j < src.n; ++j) {
         if (!c[j]) continue;
         const limb *L = src.row(j) + (src.L - w);
-        const limb a = limb(c[j] < 0 ? -c[j] : c[j]);
-        unsigned long long cy = 0;
-        limb hi = 0;
-        for (int64_t i = 0; i <= w; ++i) {
-            const u128 p = u128(L[i]) * a + hi;
-            hi = limb(p >> 64);
-            acc[i] = c[j] > 0 ? __builtin_subcll(acc[i], limb(p), cy, &cy) : __builtin_addcll(acc[i], limb(p), cy, &cy);
-        }
-        acc[w + 1] = c[j] > 0 ? __builtin_subcll(acc[w + 1], hi, cy, &cy) : __builtin_addcll(acc[w + 1], hi, cy, &cy);
+        if (c[j] > 0) acc[w + 1] -= core::submul_1(acc, L, size_t(w + 1), limb(c[j]));
+        else acc[w + 1] += core::addmul_1(acc, L, size_t(w + 1), limb(-c[j]));
     }
 }
 double to_double(const limb *acc, int64_t w) noexcept {   // acc's value (approximately)
