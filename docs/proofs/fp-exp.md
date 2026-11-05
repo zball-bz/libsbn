@@ -242,7 +242,7 @@ f = f_rest < 2^−R，R = f 的前导零位数（f = 0：y = 1 精确）。|t'| 
 - y = sh + r：∂(sh + √(1 + sh²))/∂sh < 1.71，err(y) < 1.71 err(sh) + 5.5 + err(sh) < 2.71(1 + 13.2·2^−R) + 5.5 < 36（R ≥ 0），R ≥ 64 时
   < 8.3。
 
-## 14. expm1（`run`、`minus_one`、`tiny_expm1`）
+## 14. expm1（`run`、`minus_one`、`tiny_series<false>`：plan/fexp_parts.hpp，log1p 共用）
 
 - **exp 的 limb 数**：expm1 的网格 L2 = expm1_top − k 上 exp 要 ke = exp_top − L2 个 limb。|x| ≥ 1：x > 0 时 ke = k，x < 0 时 ke ≤ k
   （≤ 0：exp 为零，结果是 −1 的那种）。|x| < 1、不是 tiny：x > 0 时 ke = 1 − expm1_top + k ≤ 1 − x.e + k，x < 0 时 ke = −x.e + k；
@@ -252,7 +252,9 @@ f = f_rest < 2^−R，R = f 的前导零位数（f = 0：y = 1 精确）。|t'| 
   的情形同 §5，超过 k 个 limb 时输出 B^k − 1（向真值移动）：合计 < 2.1 个单位。
 - **tiny**（`expm1_tiny`：x + x²/2 + x³/6，余项 |r| < 2^(64L2−8)/24，§5）：在网格 G = L2 − 1 上的整数运算，乘积在 slot 上精确；x 在乘积里截到
   它的高 nt = min(n_x, k + 3) 个 limb（相对 < B^−(k+2)）：x² 的误差 < 2B^−(k+2) x² < 2B^(L2−2)（x² < B^(2 expm1_top)，expm1_top ≤ 0）；
-  x² 的网格 G 以下丢掉 < 1；x³ = (x² 的高 nt 个 limb)·x_t，网格 G 以下丢掉、div1 除以 6 的下取整：< 3；x 本身 G 以下丢掉 < 1：合计
+  x² 的网格 G 以下丢掉 < 1；x³ = (x² 的高 m₂ 个 limb)·x_t，m₂ = min(2nt, 3x.e − G + 1)（丢掉的 < B^(2x.e − m₂)，乘 |x| < B^x.e 后
+  < B^(G−1)；2026-11-05 以前取高 nt 个 limb，x 短而顶 limb 小时它们为零，x³/6 整项丢失：k 600、x = 2^−12992 时误差 2^−38978，界 2^−51326；
+  `fp_exp_large_gate` 加了单 limb 的 tiny x），网格 G 以下丢掉、div1 除以 6 的下取整：< 3；x 本身 G 以下丢掉 < 1：合计
   < 5 B^G + |r|，再截到 L2：< 1.01 个 L2 单位。x < 0：|expm1 x| = |x| − x²/2 + |x|³/6 − …（x²/2 < |x|/2：没有借位溢出），结果的符号
   是 x 的。
 

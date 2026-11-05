@@ -208,8 +208,8 @@ v3 的 `src/float/` 有根、exp/expm1、log/log1p、AGM、bit-burst、sin/cos�
    - 先做小精度：约化表的探针（逐位约化对多质数约化，表的大小）、矩形分裂、按长度展开的内核；
    - 再做中精度；
    - 最后做 bit-burst。
-4. **log、log1p**（主人 2026-11-05："优化以后，做log吧"；同日 S 层到 511 limb 和公开入口已做，结果见 §9.3；512 limb 以上
-   还没做）。
+4. **log、log1p**（主人 2026-11-05："优化以后，做log吧"；同日 S 层到 511 limb 和公开入口已做；"OK，开工吧"：同日 511 limb
+   以上的计划层到 3145726 limb，结果见 §9.3）。
 5. **sin、cos、tan，atan、asin、acos、atan2。**
 6. **双曲函数、pow。**
 7. **一般的 n 次根**（4.1 的 (n, k) 路线，exp/log 那条这时可以接上）。
@@ -305,9 +305,25 @@ v3 的 `src/float/` 有根、exp/expm1、log/log1p、AGM、bit-burst、sin/cos�
   - W ≤ 12 有定长内核；R 和块长按实测。
 - 新表：`loglev` 6 级 × 256 × 32 limb（393 KB），`inv_odd` 64 × 32 limb（16 KB）。
 - 公开入口 `fp::log`、`fp::log1p`（`plan/flog.hpp`）：
-  - 511 以内走 S 内核；
-  - 以上暂时 unsupported（size_limit）；
+  - 511 以内走 S 内核，以上走计划层（下面）；
   - 定义域外 unsupported，新的 subject::domain。
+- 计划层（`src/plan/flog.cpp`，2026-11-05，`bench/runs/2026-11-05_log_large/README.md`，证明 fp-log.md §10–16）：exp 计划层的对偶，
+  部件共用 `src/plan/fexp_parts.hpp`：
+  - S 核算一个低精度的 log，素数约化（dioph：13 个素数的表到 4101；basis：exp 的基，Babai），P、Q 截到工作精度；
+  - 块：从 U/V 读出 ℓ（一次小除法），exp 的二分级数把 exp(∓a) 乘进 U、V；burst（表以上、没有基）：e^n 和 exp 的顶上拆分；
+  - t = (U − V)/(U + V) 一次除法，atanh 用 `series_odd`；
+  - 接近 1 时从深度开始，工作精度到 4k/3 + 3；tiny 共用 exp 的 tiny 级数；
+  - 实测：log/exp 0.82–0.98（600 limb 起）；块数 880 以内 0、以上 3；权界 2304 以内加倍。
+  - bh v4-1105g（v4 / 对手）：
+
+    | limb | 512..560 | 561..1024 | 1025..2048 | 2049..4101 | 4102..8192 | 8193..16384 |
+    |---|---|---|---|---|---|---|
+    | log / FLINT mp_real | 0.549 | 0.275 | 0.256 | 0.257 | 0.512 | 0.501 |
+    | log / FLINT arb | 0.177 | 0.171 | 0.177 | 0.180 | 0.366 | 0.369 |
+    | log / MPFR | 0.104 | 0.096 | 0.079 | 0.068 | 0.122 | |
+
+    log1p 对 arb、MPFR 和 log 相同（±0.01）；带 13 个素数的基 4101 以上再快到 0.53–0.56（对 mp_real 0.27–0.28）。
+- 顺带修了 exp 的一个旧错（c1c1f968 起）：计划层 expm1 的 tiny 路径对短 x 丢掉 x³ 项。
 - bh，对 FLINT mp_real：
 
   | limb | 1 | 2..4 | 5..8 | 9..16 | 17..32 | 33..64 | 65..200 | 201..511 |
@@ -317,4 +333,4 @@ v3 的 `src/float/` 有根、exp/expm1、log/log1p、AGM、bit-burst、sin/cos�
   - 对 arb：log 0.71–0.13，log1p 0.82–0.13；对 MPFR：0.07–0.13。
 - 门 `fp_log_gate`：参照是门自己的 exp，加上巨大指数和公开入口；原生 2.07 s。
 - 变异 13 个，抓到 9 个；没抓到的都只影响快慢，或者误差落在守护 limb 之内（README 5）。
-- **还没做：** 512 limb 以上（计划层）；`cut` 截顶的用例。
+- **还没做：** `cut` 截顶的用例；log2、exp2 等底数（主人问过，见当天的报告）。

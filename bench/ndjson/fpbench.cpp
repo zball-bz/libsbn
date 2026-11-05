@@ -159,6 +159,26 @@ template <basis_slot &B> fxr v4_expm1_b_x(limb *z, const fx *x, int64_t leps) no
     if (!sbn4::fp::expm1(g_reg.exec(), r, z, *x, leps, B.v).ok()) std::abort();
     return r;
 }
+fxr v4_log_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::log(g_reg.exec(), r, z, *x, leps).ok()) std::abort();
+    return r;
+}
+fxr v4_log1p_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::log1p(g_reg.exec(), r, z, *x, leps).ok()) std::abort();
+    return r;
+}
+template <basis_slot &B> fxr v4_log_b_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::log(g_reg.exec(), r, z, *x, leps, B.v).ok()) std::abort();
+    return r;
+}
+template <basis_slot &B> fxr v4_log1p_b_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::log1p(g_reg.exec(), r, z, *x, leps, B.v).ok()) std::abort();
+    return r;
+}
 bool basis_row(const char *s) { return !strncmp(s, "v4b", 3); }
 
 // A row: the kernel (f / f2) to k = xfrom - 1, the exec entry (xf / xf2) from xfrom (0: none), to kmax; lib >= 0: a
@@ -202,8 +222,12 @@ const Row ROWS[] = {
     {"v4b13", EXP, sbn4_fp_exp, nullptr, sbn4::plan::fp_exp_kmax(false), v4_exp_b_x<g_b13>, nullptr, sbn4::core::fp::exp_max_limbs + 1},
     {"v4b7", EXPM1, sbn4_fp_expm1, nullptr, sbn4::plan::fp_exp_kmax(true), v4_expm1_b_x<g_b7>, nullptr, sbn4::core::fp::exp_max_limbs + 1},
     {"v4b13", EXPM1, sbn4_fp_expm1, nullptr, sbn4::plan::fp_exp_kmax(true), v4_expm1_b_x<g_b13>, nullptr, sbn4::core::fp::exp_max_limbs + 1},
-    {"v4", LOG, sbn4_fp_log, nullptr, sbn4::core::fp::log_max_limbs},
-    {"v4", LOG1P, sbn4_fp_log1p, nullptr, sbn4::core::fp::log_max_limbs},
+    {"v4", LOG, sbn4_fp_log, nullptr, sbn4::plan::fp_log_kmax(), v4_log_x, nullptr, sbn4::core::fp::log_max_limbs + 1},
+    {"v4", LOG1P, sbn4_fp_log1p, nullptr, sbn4::plan::fp_log_kmax(), v4_log1p_x, nullptr, sbn4::core::fp::log_max_limbs + 1},
+    {"v4b7", LOG, sbn4_fp_log, nullptr, sbn4::plan::fp_log_kmax(), v4_log_b_x<g_b7>, nullptr, sbn4::core::fp::log_max_limbs + 1},
+    {"v4b13", LOG, sbn4_fp_log, nullptr, sbn4::plan::fp_log_kmax(), v4_log_b_x<g_b13>, nullptr, sbn4::core::fp::log_max_limbs + 1},
+    {"v4b7", LOG1P, sbn4_fp_log1p, nullptr, sbn4::plan::fp_log_kmax(), v4_log1p_b_x<g_b7>, nullptr, sbn4::core::fp::log_max_limbs + 1},
+    {"v4b13", LOG1P, sbn4_fp_log1p, nullptr, sbn4::plan::fp_log_kmax(), v4_log1p_b_x<g_b13>, nullptr, sbn4::core::fp::log_max_limbs + 1},
     {"v3", ADD, nullptr, sbn3f_add, 1 << 30},   {"v3", SUB, nullptr, sbn3f_sub, 1 << 30},
     {"v3", MUL, nullptr, sbn3f_mul, 234},       {"v3", SQR, sbn3f_sqr, nullptr, 234},   // v3-u52's S entries end at 234
     {"v3", DIV, nullptr, sbn3f_div, 512},       {"v3", SQRT, sbn3f_sqrt, nullptr, 512},
