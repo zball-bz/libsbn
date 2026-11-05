@@ -4,7 +4,8 @@
 import re, subprocess, sys, time
 root = '/home/dev/bigint/libsbn_v4'
 T = sys.argv[2] if len(sys.argv) > 2 else f'{root}/build/scratch/logbig/timers'   # (the timers: tools/build.py ndjson --out T)
-env = dict(__import__('os').environ, V4_VER='v4-1105g', V4_CODE='3990bec74e423897')
+env = dict(__import__('os').environ)
+env.setdefault('V4_VER', 'v4-1105g'), env.setdefault('V4_CODE', '3990bec74e423897')
 R = ['flock', '-w', '120', '/home/dev/bigint/libsbn_v3-u52/build/benchmark.lock', 'taskset', '-c', '2-5', '/home/dev/bigint/bh/bin/bh']
 segs = [l.split() for l in open(sys.argv[1]) if l.strip()]
 def busy(cpus, dt=3.0):
@@ -26,7 +27,8 @@ for s in segs:
     for attempt in range(4):
         if not quiet():
             print(' '.join(s), 'attempt', attempt, ': CPUs 3/19 never quiet for 15 min', flush=True)
-        p = subprocess.run(['sh', f'{root}/bench/runs/2026-11-05_log_large/run.sh', T, *s], cwd=root, env=env,
+        run_sh = env.get('RUN_SH', f'{root}/bench/runs/2026-11-05_log_large/run.sh')   # (another campaign's: RUN_SH)
+        p = subprocess.run(['sh', run_sh, T, *s], cwd=root, env=env,
                            capture_output=True, text=True)
         m = re.search(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', p.stdout + p.stderr)
         if not m:

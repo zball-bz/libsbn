@@ -363,3 +363,17 @@ v3 的 `src/float/` 有根、exp/expm1、log/log1p、AGM、bit-burst、sin/cos�
 - 门 `fp_log_gate`：参照是门自己的 exp，加上巨大指数和公开入口；原生 2.07 s。
 - 变异 13 个，抓到 9 个；没抓到的都只影响快慢，或者误差落在守护 limb 之内（README 5）。
 - **还没做：** `cut` 截顶的用例；log2、exp2 等底数（主人问过，见当天的报告）。
+
+### 9.4 sin、cos、tan，atan、asin、acos、atan2（2026-11-05，`bench/runs/2026-11-05_trig/README.md`，证明 `docs/proofs/fp-trig.md`，bh v4-1105h）
+
+- S 层（`src/core/fp/trig.cpp`，k ≤ 504）：
+  - 精确的模 π/2 约化（x.e ≤ 512，π/4、2/π 表 1040 limb）和 FLINT 的折叠；
+  - 旋转（sin、cos 半角，tan 全角）：贪心减 atan(2^−i)，(cos r, sin r) 或 (1, tan r) 乘回 (1 + i 2^−i)，正切半角一次除法；
+  - 向量旋转（atan、asin、acos、atan2）：一次除法加交错奇级数；
+  - 定长内核：sin、cos、tan 到 32 limb，atan 到 12；交错矩形分裂（`series_rect2<Alt>`）。
+- 表：atan(2^−i) 320 × 520 limb（1.33 MB，FLINT 的大小），tan 系数 40 × 32 limb；表级 393 KB 生成了还没用。
+- 公开入口 `fp::sin` .. `fp::atan2`（`plan/ftrig.hpp`）：S 层以上暂时 unsupported；asin、acos |x| > 1 和 atan2(0, 0)：domain。
+- bh，对 FLINT mp_real：sin 1.44（1 limb）、1.0–1.12（2..64）、0.66–0.69（65..504）；atan 2.07、1.2–1.32、0.97–0.52；
+  tan、asin、acos 对 arb 0.92–0.19；对 MPFR 0.06–0.34。
+- 门 `fp_trig_gate`：参照是门自己的 π 和 sin、cos，47001 项，3.6 s。变异 14 个抓到 10 个，没抓到的都在余量之内。
+- **还没做：** atan 小 k（1–16 limb 慢 1.2–2.1 倍）、504 limb 以上、x.e > 512。
