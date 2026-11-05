@@ -208,7 +208,8 @@ v3 的 `src/float/` 有根、exp/expm1、log/log1p、AGM、bit-burst、sin/cos�
    - 先做小精度：约化表的探针（逐位约化对多质数约化，表的大小）、矩形分裂、按长度展开的内核；
    - 再做中精度；
    - 最后做 bit-burst。
-4. **log、log1p。**
+4. **log、log1p**（主人 2026-11-05："优化以后，做log吧"；同日 S 层到 511 limb 和公开入口已做，结果见 §9.3；512 limb 以上
+   还没做）。
 5. **sin、cos、tan，atan、asin、acos、atan2。**
 6. **双曲函数、pow。**
 7. **一般的 n 次根**（4.1 的 (n, k) 路线，exp/log 那条这时可以接上）。
@@ -294,3 +295,26 @@ v3 的 `src/float/` 有根、exp/expm1、log/log1p、AGM、bit-burst、sin/cos�
 - **还没做**：512 处的台阶（要更大的表，主人定）；静态表（≤ 4101）的约化仍是贪心（换 Babai 的收益估计不大，README 6）；team；
   fexpm1 1..2 limb 1.02–1.06、k = 15 1.02 的残差。
 
+### 9.3 log、log1p（2026-11-05，`bench/runs/2026-11-05_log/README.md`，证明 `docs/proofs/fp-log.md`，bh v4-1105f）
+
+- S 层（`src/core/fp/log.cpp`，k ≤ 511）：
+  - y = 2^E X，接近 1 时预乘 (1 + 2^(1−c))；
+  - 6 级表 log(1 + d 2^(−8l))：每级一个 8 位数字，binary64 的倒数估计加两次精确检查，只在 P 的最高几个 limb 上做；
+  - 然后 BKM 的 L 模式（exp 的 log(1 + 2^−i) 表，决策无分支）；
+  - t = (X − P)/(X + P) 一次除法，atanh 用奇数倒数表的 Horner 或 `series_odd`；
+  - W ≤ 12 有定长内核；R 和块长按实测。
+- 新表：`loglev` 6 级 × 256 × 32 limb（393 KB），`inv_odd` 64 × 32 limb（16 KB）。
+- 公开入口 `fp::log`、`fp::log1p`（`plan/flog.hpp`）：
+  - 511 以内走 S 内核；
+  - 以上暂时 unsupported（size_limit）；
+  - 定义域外 unsupported，新的 subject::domain。
+- bh，对 FLINT mp_real：
+
+  | limb | 1 | 2..4 | 5..8 | 9..16 | 17..32 | 33..64 | 65..200 | 201..511 |
+  |---|---|---|---|---|---|---|---|---|
+  | log | 0.925 | 0.655 | 0.510 | 0.631 | 0.664 | 0.544 | 0.368 | 0.330 |
+
+  - 对 arb：log 0.71–0.13，log1p 0.82–0.13；对 MPFR：0.07–0.13。
+- 门 `fp_log_gate`：参照是门自己的 exp，加上巨大指数和公开入口；原生 2.07 s。
+- 变异 13 个，抓到 9 个；没抓到的都只影响快慢，或者误差落在守护 limb 之内（README 5）。
+- **还没做：** 512 limb 以上（计划层）；`cut` 截顶的用例。
