@@ -376,4 +376,7 @@ v3 的 `src/float/` 有根、exp/expm1、log/log1p、AGM、bit-burst、sin/cos�
 - bh，对 FLINT mp_real：sin 1.44（1 limb）、1.0–1.12（2..64）、0.66–0.69（65..504）；atan 2.07、1.2–1.32、0.97–0.52；
   tan、asin、acos 对 arb 0.92–0.19；对 MPFR 0.06–0.34。
 - 门 `fp_trig_gate`：参照是门自己的 π 和 sin、cos，47001 项，3.6 s。变异 14 个抓到 10 个，没抓到的都在余量之内。
-- **还没做：** atan 小 k（1–16 limb 慢 1.2–2.1 倍）、504 limb 以上、x.e > 512。
+- **还没做：** 504 limb 以上、x.e > 512。
+- **atan 的小 k（2026-11-06，主人："请补上 atan 在 1-16limb 的差距"；README §7）：** W ≤ 32 用表级 atan(d/2^(8l))（每级两次 mul_1，数字由
+  binary64 估计加精确检查，|x| < 1 的第一级精确），一次 3/2 倒数的教科书除法，级数只算到结果需要的位；atanlev 按 4 个 limb 一组重排（原来
+  256 字节一行让随机的数字挤在四分之一的缓存组里）。bh v4-1106a 对 FLINT mp_real：atan 0.47–0.68（各段），asin、acos 对 arb 0.17–0.42。
