@@ -1024,6 +1024,217 @@
    }
   },
   {
+   "name": "fp_sin",
+   "function": "sbn4::core::fp::sin",
+   "tier": "S",
+   "sizes": {
+    "n": [
+     1,
+     "fp_length"
+    ],
+    "k": [
+     0,
+     504
+    ]
+   },
+   "stack_bytes": {
+    "const": 256,
+    "formula": "fp_trig_stack"
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/fp-trig.md",
+   "fp": {
+    "error": "2^leps"
+   }
+  },
+  {
+   "name": "fp_cos",
+   "function": "sbn4::core::fp::cos",
+   "tier": "S",
+   "sizes": {
+    "n": [
+     1,
+     "fp_length"
+    ],
+    "k": [
+     0,
+     504
+    ]
+   },
+   "stack_bytes": {
+    "const": 256,
+    "formula": "fp_trig_stack"
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/fp-trig.md",
+   "fp": {
+    "error": "2^leps"
+   }
+  },
+  {
+   "name": "fp_tan",
+   "function": "sbn4::core::fp::tan",
+   "tier": "S",
+   "sizes": {
+    "n": [
+     1,
+     "fp_length"
+    ],
+    "k": [
+     0,
+     504
+    ]
+   },
+   "stack_bytes": {
+    "const": 256,
+    "formula": "fp_trig_stack"
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/fp-trig.md",
+   "fp": {
+    "error": "2^leps"
+   }
+  },
+  {
+   "name": "fp_atan",
+   "function": "sbn4::core::fp::atan",
+   "tier": "S",
+   "sizes": {
+    "n": [
+     1,
+     "fp_length"
+    ],
+    "k": [
+     0,
+     504
+    ]
+   },
+   "stack_bytes": {
+    "const": 256,
+    "formula": "fp_trig_stack"
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/fp-trig.md",
+   "fp": {
+    "error": "2^leps"
+   }
+  },
+  {
+   "name": "fp_asin",
+   "function": "sbn4::core::fp::asin",
+   "tier": "S",
+   "sizes": {
+    "n": [
+     1,
+     "fp_length"
+    ],
+    "k": [
+     0,
+     504
+    ]
+   },
+   "stack_bytes": {
+    "const": 256,
+    "formula": "fp_trig_stack"
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/fp-trig.md",
+   "fp": {
+    "error": "2^leps"
+   }
+  },
+  {
+   "name": "fp_acos",
+   "function": "sbn4::core::fp::acos",
+   "tier": "S",
+   "sizes": {
+    "n": [
+     1,
+     "fp_length"
+    ],
+    "k": [
+     0,
+     504
+    ]
+   },
+   "stack_bytes": {
+    "const": 256,
+    "formula": "fp_trig_stack"
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/fp-trig.md",
+   "fp": {
+    "error": "2^leps"
+   }
+  },
+  {
+   "name": "fp_atan2",
+   "function": "sbn4::core::fp::atan2",
+   "tier": "S",
+   "sizes": {
+    "n": [
+     1,
+     "fp_length"
+    ],
+    "k": [
+     0,
+     504
+    ]
+   },
+   "stack_bytes": {
+    "const": 256,
+    "formula": "fp_trig_stack"
+   },
+   "params": {
+    "z": "overwrite",
+    "y": "keep",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/fp-trig.md",
+   "fp": {
+    "error": "2^leps"
+   }
+  },
+  {
    "name": "fp_rsqrt",
    "function": "sbn4::core::fp::rsqrt",
    "tier": "S",

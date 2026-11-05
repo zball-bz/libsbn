@@ -157,14 +157,22 @@ constexpr int terms_c(int W, int R) noexcept {
     }
 }
 
+// a (n limbs) = -a mod B^n (the alternating series' running sum)
+inline void negate_window(limb *a, int64_t n) noexcept {
+    unsigned long long c = 1;
+    for (int64_t i = 0; i < n; ++i) a[i] = __builtin_addcll(~a[i], 0, c, &c);
+}
+
 // sum_j c_j u^j into y (W + 1 limbs) for u (W limbs) < 2^-R, N terms (j <= N), blocks of m (docs/proofs/fp-exp.md
 // section 3), c_0 = 1 and c_j / c_(j+1) = mult(j) a word (exp: j + 1; the sinh sum in u = t^2: (2j + 2)(2j + 3)):
 // G_j = 1 + u G_(j+1) / mult(j) down to G_0, the powers P_i = u^i (i <= m) at block boundaries: within block b, H_i =
 // P_i + H_(i+1) / mult(bm + i) from H_m = P_m K_(b+1), H_0 = K_b; the value kept as T / d with d < 2^64 (T += P_i d
 // after d *= mult; T divided by d only when d would leave a limb), T on the block's top W_b limbs and two integer
 // limbs; ws: (m + 3) (W + 3) limbs. hmul(r, a, b, n): r ~ floor(a b / B^n) (n limbs, at most its value; the S tier's
-// mulhigh, or a routed high product above it)
-template <class Hmul, class Mult>
+// mulhigh, or a routed high product above it). Alt: the alternating sum_j (-1)^j c_j u^j (m even): H_i = P_i - H_(i+1) /
+// mult(bm + i) stays positive (H_(i+1) / mult < P_(i+1) (1 + u) / mult << P_i), so T is negated before each term after
+// the first (docs/proofs/fp-trig.md)
+template <bool Alt = false, class Hmul, class Mult>
 inline void series_rect(const limb *u, int64_t W, int R, int N, int m, limb *y, limb *ws, Hmul &&hmul,
                         Mult &&mult) noexcept {
     const int64_t S = W + 3;   // a slot's stride
@@ -223,6 +231,7 @@ inline void series_rect(const limb *u, int64_t W, int R, int N, int m, limb *y, 
                 d = 1;
             }
             d *= mu;
+            if constexpr (Alt) negate_window(T + lo, Wb + 2);
             int64_t at = W;   // the carry's limb
             u128 acc = d;
             if (i) {   // P_i d on the window's low Wb - z(i) limbs (the rest zero)
@@ -242,12 +251,99 @@ inline void series_rect(const limb *u, int64_t W, int R, int N, int m, limb *y, 
     std::memcpy(y, T, size_t(W + 1) * 8);
 }
 
+// Two such sums over the same u and powers (series_rect's, each with its own ratios mult1, mult2, terms N1 >= N2): y1, y2
+// (W + 1 limbs each); the boundary product per block for each. Alt: both alternating (m even). ws: (m + 4) (W + 3) limbs.
+// (sin r and 1 - cos r in u = r^2: docs/proofs/fp-trig.md section 3)
+template <bool Alt, class Hmul, class Mult1, class Mult2>
+inline void series_rect2(const limb *u, int64_t W, int R, int N1, int N2, int m, limb *y1, limb *y2, limb *ws,
+                         Hmul &&hmul, Mult1 &&mult1, Mult2 &&mult2) noexcept {
+    const int64_t S = W + 3;
+    limb *P = ws, *T1 = P + int64_t(m + 1) * S, *T2 = T1 + S, *prod = T2 + S;
+    std::memcpy(P + S, u, size_t(W) * 8);
+    auto zl = [&](int i) { const int64_t z = (int64_t(i) * R) >> 6; return z < W - 1 ? z : W - 1; };
+    for (int i = 2; i <= m; ++i) {
+        const int a = i % 2 == 0 ? i / 2 : i - 1, b = i - a;
+        const int64_t za = zl(a), zb = zl(b), n1 = W - za - zb;
+        limb *Pi = P + i * S;
+        if (n1 >= 1) hmul(Pi, P + a * S + zb, P + b * S + za, n1);
+        for (int64_t k = n1 > 0 ? n1 : 0; k < W; ++k) Pi[k] = 0;
+    }
+    const int64_t zm = zl(m);
+    const int nb = (N1 + 1 + m - 1) / m;
+    int64_t lo_prev = W;
+    limb d1 = 0, d2 = 0;
+    auto carry_up = [&](limb *T, int64_t at, u128 acc) {
+        for (int64_t k = at; acc && k < W + 2; ++k) {
+            const u128 sm = u128(T[k]) + limb(acc);
+            T[k] = limb(sm);
+            acc = (acc >> 64) + (sm >> 64);
+        }
+    };
+    auto boundary = [&](limb *T, int64_t lo, int64_t Wb) {   // T = P_m T (series_rect's)
+        const int64_t z = zm < Wb - 1 ? zm : Wb - 1, n1 = Wb - z;
+        const limb *Pm = P + m * S + lo;
+        const limb t0 = T[W], t1 = T[W + 1];
+        hmul(prod + lo, Pm, T + lo + z, n1);
+        std::memcpy(T + lo, prod + lo, size_t(n1) * 8);
+        for (int64_t k = lo + n1; k < W + 2; ++k) T[k] = 0;
+        u128 acc = 0;
+        if (t0) acc += core::addmul_1(T + lo, Pm, size_t(n1), t0);
+        if (t1) {
+            if (n1 > 1) acc += core::addmul_1(T + lo + 1, Pm, size_t(n1 - 1), t1);
+            acc += u128(Pm[n1 - 1]) * t1;
+        }
+        carry_up(T, lo + n1, acc);
+    };
+    auto term = [&](limb *T, limb &d, int i, int j, int64_t lo, int64_t Wb, limb mu) {
+        if (!d) {
+            for (int64_t l = lo; l < W + 2; ++l) T[l] = 0;
+            if (i) std::memcpy(T + lo, P + i * S + lo, size_t(Wb) * 8);
+            else T[W] = 1;
+            d = 1;
+            return;
+        }
+        (void)j;
+        if ((u128(d) * mu) >> 64) {
+            div1(T + lo, T + lo, Wb + 2, d);
+            d = 1;
+        }
+        d *= mu;
+        if constexpr (Alt) negate_window(T + lo, Wb + 2);
+        int64_t at = W;
+        u128 acc = d;
+        if (i) {
+            const int64_t z = zl(i) < Wb - 1 ? zl(i) : Wb - 1;
+            at = W - z;
+            acc = core::addmul_1(T + lo, P + i * S + lo, size_t(Wb - z), d);
+        }
+        carry_up(T, at, acc);
+    };
+    for (int b = nb - 1; b >= 0; --b) {
+        const int64_t drop = (int64_t(b) * m * R) / 64, Wb = W - drop > 1 ? W - drop : 1, lo = W - Wb;
+        for (int64_t i = lo; i < lo_prev; ++i) T1[i] = T2[i] = 0;
+        if (d1) boundary(T1, lo, Wb);
+        if (d2) boundary(T2, lo, Wb);
+        for (int i = m - 1; i >= 0; --i) {
+            const int j = b * m + i;
+            if (j <= N1) term(T1, d1, i, j, lo, Wb, mult1(j));
+            if (j <= N2) term(T2, d2, i, j, lo, Wb, mult2(j));
+        }
+        lo_prev = lo;
+    }
+    div1(T1, T1, W + 2, d1);
+    div1(T2, T2, W + 2, d2);
+    std::memcpy(y1, T1, size_t(W + 1) * 8);
+    std::memcpy(y2, T2, size_t(W + 1) * 8);
+}
+
 // sum_(j <= N) u^j / (2j + 1) into y (W + 1 limbs, the units limb on top) for u (W limbs) < 2^-R: atanh(t) / t at u = t^2
 // (docs/proofs/fp-log.md section 3). series_rect's powers, blocks, windows and boundary products; the coefficients by
 // groups (FLINT's series_rs.c): descending j, the consecutive j whose odd numbers' product D stays below 2^62 form a
 // group, H = T / D within it and each term P_i (D / (2j + 1)) added by addmul_1 (exact numerators); a new group rescales
-// T to floor(T / D) D' (div1, mul_1). H_b < 4 / 3 (u < 2^-2) keeps T < 2^63 B^W. ws: (m + 3) (W + 3) limbs.
-template <class Hmul>
+// T to floor(T / D) D' (div1, mul_1). H_b < 4 / 3 (u < 2^-2) keeps T < 2^63 B^W. ws: (m + 3) (W + 3) limbs. Alt: sum_j
+// (-1)^j u^j / (2j + 1) (atan(t) / t; m even): H'_i = (-1)^i H_i = P_i / (2j + 1) - H'_(i+1) stays positive, T negated
+// before each term after the first (docs/proofs/fp-trig.md)
+template <bool Alt = false, class Hmul>
 inline void series_odd(const limb *u, int64_t W, int R, int N, int m, limb *y, limb *ws, Hmul &&hmul) noexcept {
     const int64_t S = W + 3;
     limb *P = ws, *T = P + int64_t(m + 1) * S, *prod = T + S;
@@ -310,6 +406,7 @@ inline void series_odd(const limb *u, int64_t W, int R, int N, int m, limb *y, l
                 any = true;
                 continue;
             }
+            if constexpr (Alt) negate_window(T + lo, Wb + 2);
             int64_t at = W;   // the carry's limb
             u128 acc = a;
             if (i) {   // P_i a on the window's low Wb - z(i) limbs (the rest zero)

@@ -452,6 +452,18 @@
    ]
   },
   {
+   "name": "fp_trig_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_trig_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
    "name": "fp_log_large_gate",
    "sources": [
     {

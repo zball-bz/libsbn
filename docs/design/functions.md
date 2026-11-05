@@ -171,10 +171,39 @@ v3 的 `src/float/` 有根、exp/expm1、log/log1p、AGM、bit-burst、sin/cos�
 - 逐位约化用 atan(2^-i) 表，正切半角重构。
 - 大精度：bit-burst，各段算 sin、cos，再角度合成。
 
+**S 层的设计（2026-11-05，主人："先三角函数和反三角函数吧"；参照 FLINT mp_real 的读码摘要，未复核的数字都标了出处）：**
+- **约化：**
+  - x = q·π/2 + t，t ∈ [0, π/2)，q mod 4 定象限；t > π/4 时折成 π/2 − t。
+  - |x| < B 时 q 只有一个 limb，用两个 limb 的 2/π 估计商，再用 submul_1 精确地减（exp 的 `reduce_log2` 的写法）。
+  - 更大的 x 用 2/π 和 π/2 的表到 1032 + 8 limb：S 层收 x.e ≤ 512；更大的参数以后交给计划层（当次算 π）。
+  - 表：π/4、2/π 各约 8 KB。
+- **旋转核**（sin、cos、tan；exp 的 E 模式的对偶）：
+  - 角度 θ（sin、cos 用 t/2，tan 用 t）贪心地减去 atan(d·2^(−8l))（表级）和 atan(2^−i)（逐位）。
+  - 向量 W = wx + i·wy 乘 (1 + i·d·2^(−8l))、(1 + i·2^−i)：只有 mul_1 和移位加，不归一化，|W| 在比值里约掉。
+  - 余下的 r < 2^−R：小 W 用 tan 的级数（系数表，Horner），大 W 用 sin r 和 g = 1 − cos r 的级数（比值是字，矩形分裂）。
+  - TT、DE 是 tan(θ) 的分子和分母：
+    - sin = 2·TT·DE/S，cos = (DE² − TT²)/S，S = TT² + DE²：一个倒数两个积，没有开方；
+    - tan = TT/DE：一次除法。
+- **向量核**（atan、asin、acos、atan2；log 的 L 模式的对偶）：
+  - 0 ≤ Y ≤ X 时，(X, Y) 乘 (1 − i·d·2^(−8l))、(1 − i·2^−i)，贪心使 Y 变小，角度累加表值。
+  - 最后 t' = Y/X 一次除法，加 atan 的交错奇级数（log 的 `series_odd` 带符号）。
+  - atan x：x ≤ 1 时 (1, x)；x > 1 时 π/2 − atan(1/x)，即 (x, 1)，前面不用除法。
+  - asin、acos：(√(1 − x²), x) 和 (x, √(1 − x²))，1 − x² = (1 − x)(1 + x) 精确，一次开方。
+  - atan2：(|x|, |y|)，交换和象限修正。
+- **表**（按测量定，参照 FLINT 的大小，主人对 exp 定过"先用和FLINT一样的表大小"）：
+  - atan(2^−i)：至多 320 项 × 520 limb（1.33 MB，和 log(1 + 2^−i) 一样大；FLINT 在 480..560 limb 用 r = 320）；
+  - 表级 atan(d·2^(−8l))：6 级 × 256 × 32 limb（393 KB，和 log 的 `loglev` 一样）；用不用、用几级，由探针定。
+- **合约：**
+  - |z − f(x)| < 2^leps，"need"给结果的 limb 数。
+  - sin：|x| < 1 时 e_top = x.e，否则 0（x ≠ 0 时 |sin x| < 1）；cos：0。
+  - tan 的 e_top 取决于到极点的距离：用低精度的约化算出，近极点时逐步加精度。
+  - atan：x.e 或 1；asin、acos、atan2 同理。
+  - 定义域外（|x| > 1 的 asin、acos）unsupported，subject::domain。
+
 ### 4.5 atan、asin、acos、atan2
 
-- 向量旋转式的逐位约化，共用 atan(2^-i) 表。
-- 大精度：对 sin_cos 做 Newton。
+- 向量旋转式的逐位约化，共用 atan(2^-i) 表（S 层见 4.4）。
+- 大精度：对 sin_cos 做 Newton，或者高斯素数的约化（FLINT 600 limb 以上：32 个高斯素数，权预算 4·64n）。
 - asin、acos 先构造出精确的 1 ± x，再转成 atan2。
 
 ### 4.6 双曲函数、pow
@@ -210,7 +239,7 @@ v3 的 `src/float/` 有根、exp/expm1、log/log1p、AGM、bit-burst、sin/cos�
    - 最后做 bit-burst。
 4. **log、log1p**（主人 2026-11-05："优化以后，做log吧"；同日 S 层到 511 limb 和公开入口已做；"OK，开工吧"：同日 511 limb
    以上的计划层到 3145726 limb，结果见 §9.3）。
-5. **sin、cos、tan，atan、asin、acos、atan2。**
+5. **sin、cos、tan，atan、asin、acos、atan2**（主人 2026-11-05："先三角函数和反三角函数吧"；先做 S 层，设计见 4.4）。
 6. **双曲函数、pow。**
 7. **一般的 n 次根**（4.1 的 (n, k) 路线，exp/log 那条这时可以接上）。
 

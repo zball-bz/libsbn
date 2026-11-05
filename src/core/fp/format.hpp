@@ -192,6 +192,66 @@ constexpr int64_t log1p_need(const fx &x, int64_t leps) noexcept {
 // x^3 / 3 is within 2^(64 L2 - 9) (the kernel takes them without the reduction)
 constexpr bool log1p_tiny(const fx &x, int64_t leps) noexcept { return expm1_tiny(x, leps); }
 
+// sin, cos, atan (docs/proofs/fp-trig.md section 1). e_top >= the limb exponent of the result (|f(x)| < B^e_top): sin
+// x.e for |x| < 1 (|sin x| <= |x|), else 0 (|sin x| < 1 for x != 0); cos 0 (|cos x| < 1 for x != 0); atan x.e for |x| <
+// 1 (|atan x| <= |x|), else 1 (|atan x| < pi / 2). k = e_top - L2 result limbs on grid L2 = floor((leps - 2) / 64), the
+// top ones possibly zero (stripped); error < 4 units of grid L2 <= 2^leps. k <= 0: zero.
+constexpr int64_t sin_top(const fx &x) noexcept { return x.e <= 0 ? x.e : 0; }
+constexpr int64_t cos_top(const fx &) noexcept { return 0; }
+constexpr int64_t atan_top(const fx &x) noexcept { return x.e <= 0 ? x.e : 1; }
+constexpr int64_t sin_need(const fx &x, int64_t leps) noexcept {
+    const int64_t k = sin_top(x) - ((leps - 2) >> 6);
+    return k > 0 ? k : 0;
+}
+constexpr int64_t cos_need(const fx &x, int64_t leps) noexcept {
+    const int64_t k = cos_top(x) - ((leps - 2) >> 6);
+    return k > 0 ? k : 0;
+}
+constexpr int64_t atan_need(const fx &x, int64_t leps) noexcept {
+    const int64_t k = atan_top(x) - ((leps - 2) >> 6);
+    return k > 0 ? k : 0;
+}
+// asin |x| <= pi / 2 |x| for |x| <= 1: x.e, + 1 when pi / 2 times x's top limb may reach B (|x| = 1: 1); acos 1 (in [0,
+// pi]); atan2(y, x): x > 0: min(1, y.e - x.e + 1) (|atan2| <= |y / x|), else 1 (|atan2| <= pi); y zero, x > 0: zero.
+// Zero operands of atan2: len 0 (not both).
+constexpr int64_t asin_top(const fx &x) noexcept {
+    if (x.e > 0) return 1;
+    return x.e + (double(x.d[len(x.ns) - 1]) * 1.5707963267948966 * (1 + 0x1p-40) >= 0x1p64 ? 1 : 0);
+}
+constexpr int64_t acos_top(const fx &) noexcept { return 1; }
+constexpr int64_t atan2_top(const fx &y, const fx &x) noexcept {
+    if (!len(y.ns)) return len(x.ns) && (x.ns & sign_bit) ? 1 : -(int64_t(1) << 60);
+    if (!len(x.ns) || (x.ns & sign_bit)) return 1;
+    const int64_t t = y.e - x.e + 1;
+    return t < 1 ? t : 1;
+}
+constexpr int64_t asin_need(const fx &x, int64_t leps) noexcept {
+    const int64_t k = asin_top(x) - ((leps - 2) >> 6);
+    return k > 0 ? k : 0;
+}
+constexpr int64_t acos_need(const fx &x, int64_t leps) noexcept {
+    const int64_t k = acos_top(x) - ((leps - 2) >> 6);
+    return k > 0 ? k : 0;
+}
+constexpr int64_t atan2_need(const fx &y, const fx &x, int64_t leps) noexcept {
+    const int64_t k = atan2_top(y, x) - ((leps - 2) >> 6);
+    return k > 0 ? k : 0;
+}
+constexpr bool asin_domain(const fx &x) noexcept {   // |x| <= 1
+    if (x.e < 1) return true;
+    if (x.e > 1 || x.d[len(x.ns) - 1] != 1) return false;
+    for (int64_t i = 0; i + 1 < int64_t(len(x.ns)); ++i)
+        if (x.d[i]) return false;
+    return true;
+}
+// sin's, atan's, tan's and asin's tiny arguments: |x| < 2^-z with 5 z >= -64 L2 + 8, where x -+ x^3 / 6 (resp. / 3) is within
+// 2^(64 L2 - 8) (the kernels take them without the reduction; their working limbs stay within 5 k / 4 + 2 above them)
+constexpr bool trig_tiny(const fx &x, int64_t leps) noexcept {
+    if (x.e > 0) return false;
+    const int64_t z = -64 * x.e + int64_t(__builtin_clzll(x.d[len(x.ns) - 1]));
+    return 5 * z >= -64 * ((leps - 2) >> 6) + 8;
+}
+
 namespace detail {
 // An input of every operation: normalized, nonzero, within contract 04's ranges.
 constexpr bool valid(const fx &x) noexcept {

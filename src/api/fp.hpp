@@ -21,6 +21,9 @@
 //   exp, expm1                              the S kernel to 512, the multi-prime reduction to 4101 limbs (expm1: 3074),
 //                                           bit-burst with e^n above to 2^22 (plan/fexp.hpp), unsupported beyond; with
 //                                           a basis of the caller's (series/exp_basis.hpp) its reduction above 4101
+//   sin, cos, tan, atan, asin, acos, atan2  the S kernel to 504 limbs (sin, cos, tan: x.e <= 512; tan near a pole: k
+//                                           + 2 lz + 3 <= 510), unsupported above for now; asin, acos |x| > 1 and
+//                                           atan2 (0, 0): subject::domain
 //   log, log1p                              the S kernel to 511, the multi-prime reduction to 4101 limbs, bit-burst
 //                                           with e^n above to 3145726 (plan/flog.hpp), unsupported beyond; with a basis
 //                                           (exp's) its reduction above 4101; outside the domain (x <= 0, resp. x <= -1)
@@ -36,6 +39,7 @@
 #include "core/fp/kernel.hpp"
 #include "plan/fexp.hpp"
 #include "plan/flog.hpp"
+#include "plan/ftrig.hpp"
 #include "plan/fp.hpp"
 
 namespace sbn4::fp {
@@ -130,6 +134,31 @@ namespace sbn4::fp {
                                   const plan::tuning &tu = plan::default_tuning()) noexcept {
     SBN4_REQUIRE(basis.head, "fp log1p: an open basis");
     return plan::fp_log1p_call(e, out, z, x, leps, tu, &basis);
+}
+
+// out, z = sin x, cos x, tan x, atan x, asin x, acos x, atan2(y, x) within 2^leps; z has room for the need's limbs
+// (sin_need .., core::fp::tan_need; asin, acos: |x| <= 1, else unsupported (subject::domain); atan2: zero operands len
+// 0, not both).
+[[nodiscard]] inline status sin(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps) noexcept {
+    return plan::fp_sin_call(e, out, z, x, leps);
+}
+[[nodiscard]] inline status cos(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps) noexcept {
+    return plan::fp_cos_call(e, out, z, x, leps);
+}
+[[nodiscard]] inline status tan(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps) noexcept {
+    return plan::fp_tan_call(e, out, z, x, leps);
+}
+[[nodiscard]] inline status atan(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps) noexcept {
+    return plan::fp_atan_call(e, out, z, x, leps);
+}
+[[nodiscard]] inline status asin(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps) noexcept {
+    return plan::fp_asin_call(e, out, z, x, leps, false);
+}
+[[nodiscard]] inline status acos(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps) noexcept {
+    return plan::fp_asin_call(e, out, z, x, leps, true);
+}
+[[nodiscard]] inline status atan2(const exec &e, fxr &out, limb *z, const fx &y, const fx &x, int64_t leps) noexcept {
+    return plan::fp_atan2_call(e, out, z, y, x, leps);
 }
 
 }  // namespace sbn4::fp

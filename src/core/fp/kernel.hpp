@@ -40,6 +40,16 @@ sbn4::fp::fxr sbn4_fp_exp(sbn4::fp::limb *z, const sbn4::fp::fx *x, int64_t leps
 sbn4::fp::fxr sbn4_fp_expm1(sbn4::fp::limb *z, const sbn4::fp::fx *x, int64_t leps) noexcept;
 sbn4::fp::fxr sbn4_fp_log(sbn4::fp::limb *z, const sbn4::fp::fx *x, int64_t leps) noexcept;
 sbn4::fp::fxr sbn4_fp_log1p(sbn4::fp::limb *z, const sbn4::fp::fx *x, int64_t leps) noexcept;
+sbn4::fp::fxr sbn4_fp_sin(sbn4::fp::limb *z, const sbn4::fp::fx *x, int64_t leps) noexcept;
+sbn4::fp::fxr sbn4_fp_cos(sbn4::fp::limb *z, const sbn4::fp::fx *x, int64_t leps) noexcept;
+sbn4::fp::fxr sbn4_fp_atan(sbn4::fp::limb *z, const sbn4::fp::fx *x, int64_t leps) noexcept;
+sbn4::fp::fxr sbn4_fp_tan(sbn4::fp::limb *z, const sbn4::fp::fx *x, int64_t leps) noexcept;
+sbn4::fp::fxr sbn4_fp_asin(sbn4::fp::limb *z, const sbn4::fp::fx *x, int64_t leps) noexcept;
+sbn4::fp::fxr sbn4_fp_acos(sbn4::fp::limb *z, const sbn4::fp::fx *x, int64_t leps) noexcept;
+sbn4::fp::fxr sbn4_fp_atan2(sbn4::fp::limb *z, const sbn4::fp::fx *y, const sbn4::fp::fx *x, int64_t leps) noexcept;
+// tan's e_top (|tan x| < B^e_top, at most one above) and its reduced argument's zero limbs lz (x's distance to a pole
+// below B^-lz: tan's working limbs k + 2 lz + 3); by a reduction at doubling precision (not constexpr)
+int64_t sbn4_fp_tan_top(const sbn4::fp::fx *x, int64_t *lz) noexcept;
 }
 
 
@@ -52,6 +62,8 @@ using namespace sbn4::fp;   // the format, the sizes (sbn4::fp::mul_need ...), d
 
 inline constexpr int64_t cbrt_max_limbs = 512;   // cbrt (core/fp/cbrt.cpp)
 inline constexpr int64_t exp_max_limbs = 512;    // exp, expm1 (core/fp/exp.cpp): exp_need
+inline constexpr int64_t trig_max_limbs = 504;   // sin .. atan2 (core/fp/trig.cpp): the divisions' W + 2 <= 512
+inline constexpr int64_t trig_max_exp = 512;     // sin, cos, tan: x.e (the reduction's pi within its table)
 // The machine stack of exp / expm1 at k = exp_need (spec/entries.json fp_exp / fp_expm1: the entry's const plus this;
 // docs/proofs/fp-exp.md section 7): measured at every k 1..512 (exp and expm1, x below one and above): 2,960 B to 12
 // fraction limbs (the fixed kernels), then about 200 B per limb (the general path's alloca), 250 B per limb on the
@@ -71,6 +83,9 @@ inline constexpr int64_t log_max_limbs = 511;
 // The machine stack of log / log1p at k (spec/entries.json fp_log / fp_log1p: the entry's const plus this;
 // docs/proofs/fp-log.md section 7): the reduction's buffers (about 22 W limbs, W <= k + 7) and the division's frame
 constexpr size_t log_stack_bytes(int64_t k) noexcept { return k <= 0 ? 0 : size_t(96 * 1024 + 192 * k); }
+// sin .. atan2 (core/fp/trig.cpp): W <= k + 6 working limbs of fixed-point buffers, the series' blocks, the reduction's x
+// (up to x.e + W limbs) and the S division's; measured by fp_trig_gate
+constexpr size_t trig_stack_bytes(int64_t k) noexcept { return k <= 0 ? 0 : size_t(160 * 1024 + 320 * k); }
 inline constexpr int64_t mul_max_limbs = 512;
 // The machine stack of mul / sqr at k (spec/entries.json fp_mul's const plus this): the u52 high product's
 // reservation (40k + 256 bytes) or the full product's u52 scratch, whichever is larger.
@@ -188,6 +203,65 @@ inline fxr log1p(limb *z, const fx &x, int64_t leps) noexcept {
     SBN4_REQUIRE(log1p_need(x, leps) <= log_max_limbs, "fp log1p: k <= log_max_limbs (the S tier)");
     SBN4_REQUIRE(sbn4::fp::detail::disjoint(z, log1p_need(x, leps), x), "fp log1p: z disjoint from the input");
     return sbn4_fp_log1p(z, &x, leps);
+}
+// tan's need (sbn4_fp_tan_top: a reduction at doubling precision, not constexpr) and its S-tier test: k <= trig_max_limbs,
+// x.e <= trig_max_exp and, near a pole (lz zero limbs of the reduced argument), k + 2 lz + 3 <= 510
+inline int64_t tan_need(const fx &x, int64_t leps, int64_t *lz = nullptr) noexcept {
+    const int64_t k = sbn4_fp_tan_top(&x, lz) - ((leps - 2) >> 6);
+    return k > 0 ? k : 0;
+}
+inline bool tan_s_tier(const fx &x, int64_t leps) noexcept {
+    if (x.e > trig_max_exp) return false;
+    int64_t lz = 0;
+    const int64_t k = tan_need(x, leps, &lz);
+    return k <= trig_max_limbs && k + 2 * lz + 3 <= 510;
+}
+// z = sin x, cos x, tan x, atan x, asin x (|x| <= 1), acos x (|x| <= 1), atan2(y, x) (not both zero) within 2^leps
+// (core/fp/trig.cpp); z has room for the need's limbs; the S tier: need <= trig_max_limbs, x.e <= trig_max_exp (sin,
+// cos, tan), tan_s_tier.
+inline fxr sin(limb *z, const fx &x, int64_t leps) noexcept {
+    SBN4_REQUIRE(sbn4::fp::detail::valid(x) && leps <= max_leps && leps >= -max_leps, "fp sin: input and leps");
+    SBN4_REQUIRE(sin_need(x, leps) <= trig_max_limbs && x.e <= trig_max_exp, "fp sin: the S tier");
+    SBN4_REQUIRE(sbn4::fp::detail::disjoint(z, sin_need(x, leps), x), "fp sin: z disjoint from the input");
+    return sbn4_fp_sin(z, &x, leps);
+}
+inline fxr cos(limb *z, const fx &x, int64_t leps) noexcept {
+    SBN4_REQUIRE(sbn4::fp::detail::valid(x) && leps <= max_leps && leps >= -max_leps, "fp cos: input and leps");
+    SBN4_REQUIRE(cos_need(x, leps) <= trig_max_limbs && x.e <= trig_max_exp, "fp cos: the S tier");
+    SBN4_REQUIRE(sbn4::fp::detail::disjoint(z, cos_need(x, leps), x), "fp cos: z disjoint from the input");
+    return sbn4_fp_cos(z, &x, leps);
+}
+inline fxr tan(limb *z, const fx &x, int64_t leps) noexcept {
+    SBN4_REQUIRE(sbn4::fp::detail::valid(x) && leps <= max_leps && leps >= -max_leps, "fp tan: input and leps");
+    SBN4_REQUIRE(tan_s_tier(x, leps), "fp tan: the S tier");
+    SBN4_REQUIRE(sbn4::fp::detail::disjoint(z, tan_need(x, leps), x), "fp tan: z disjoint from the input");
+    return sbn4_fp_tan(z, &x, leps);
+}
+inline fxr atan(limb *z, const fx &x, int64_t leps) noexcept {
+    SBN4_REQUIRE(sbn4::fp::detail::valid(x) && leps <= max_leps && leps >= -max_leps, "fp atan: input and leps");
+    SBN4_REQUIRE(atan_need(x, leps) <= trig_max_limbs, "fp atan: the S tier");
+    SBN4_REQUIRE(sbn4::fp::detail::disjoint(z, atan_need(x, leps), x), "fp atan: z disjoint from the input");
+    return sbn4_fp_atan(z, &x, leps);
+}
+inline fxr asin(limb *z, const fx &x, int64_t leps) noexcept {
+    SBN4_REQUIRE(sbn4::fp::detail::valid(x) && asin_domain(x) && leps <= max_leps && leps >= -max_leps, "fp asin: |x| <= 1 and leps");
+    SBN4_REQUIRE(asin_need(x, leps) <= trig_max_limbs, "fp asin: the S tier");
+    SBN4_REQUIRE(sbn4::fp::detail::disjoint(z, asin_need(x, leps), x), "fp asin: z disjoint from the input");
+    return sbn4_fp_asin(z, &x, leps);
+}
+inline fxr acos(limb *z, const fx &x, int64_t leps) noexcept {
+    SBN4_REQUIRE(sbn4::fp::detail::valid(x) && asin_domain(x) && leps <= max_leps && leps >= -max_leps, "fp acos: |x| <= 1 and leps");
+    SBN4_REQUIRE(acos_need(x, leps) <= trig_max_limbs, "fp acos: the S tier");
+    SBN4_REQUIRE(sbn4::fp::detail::disjoint(z, acos_need(x, leps), x), "fp acos: z disjoint from the input");
+    return sbn4_fp_acos(z, &x, leps);
+}
+inline fxr atan2(limb *z, const fx &y, const fx &x, int64_t leps) noexcept {
+    SBN4_REQUIRE((!len(y.ns) || sbn4::fp::detail::valid(y)) && (!len(x.ns) || sbn4::fp::detail::valid(x)) &&
+                 (len(y.ns) || len(x.ns)) && leps <= max_leps && leps >= -max_leps, "fp atan2: inputs (not both zero) and leps");
+    SBN4_REQUIRE(atan2_need(y, x, leps) <= trig_max_limbs, "fp atan2: the S tier");
+    SBN4_REQUIRE((!len(y.ns) || sbn4::fp::detail::disjoint(z, atan2_need(y, x, leps), y)) &&
+                 (!len(x.ns) || sbn4::fp::detail::disjoint(z, atan2_need(y, x, leps), x)), "fp atan2: z disjoint from the inputs");
+    return sbn4_fp_atan2(z, &y, &x, leps);
 }
 // z = 1 / sqrt(x) within 2^leps, x > 0 (avx512/rsqrt_entry.S); z has room for rsqrt_need limbs; k <= 512.
 inline fxr rsqrt(limb *z, const fx &x, int64_t leps) noexcept {

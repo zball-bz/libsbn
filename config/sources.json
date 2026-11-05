@@ -354,6 +354,13 @@
    "isa": "any"
   },
   {
+   "path": "src/core/fp/trig.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "core",
+   "isa": "any"
+  },
+  {
    "path": "src/core/fp/x86_64/shift_add.s",
    "language": "asm",
    "group": "native",
@@ -362,6 +369,13 @@
   },
   {
    "path": "src/core/fp/gen/elem_tables.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "core",
+   "isa": "any"
+  },
+  {
+   "path": "src/core/fp/gen/trig_tables.cpp",
    "language": "cxx",
    "group": "native",
    "layer": "core",
@@ -905,6 +919,7 @@
   "tools/series/gen_log_relations.py",
   "tools/series/gen_exp_basis.py",
   "tools/series/gen_constant_tables.py",
-  "tools/gen_fp_elem_tables.py"
+  "tools/gen_fp_elem_tables.py",
+  "tools/gen_fp_trig_tables.py"
  ]
 }
