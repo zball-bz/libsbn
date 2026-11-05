@@ -77,7 +77,7 @@ int comp_has(int lib, int op) {
     if (op == COMP_LOG) return lib == COMP_MPFR || lib == COMP_ARB || lib == COMP_MPREAL || (lib == COMP_NFLOAT && nok);
     if (op == COMP_LOG1P) return lib == COMP_MPFR || lib == COMP_ARB || (lib == COMP_NFLOAT && nok);
     if (op == COMP_SIN || op == COMP_COS || op == COMP_ATAN) return lib == COMP_MPFR || lib == COMP_ARB || lib == COMP_MPREAL;
-    if (op == COMP_TAN || op == COMP_ASIN || op == COMP_ACOS) return lib == COMP_MPFR || lib == COMP_ARB;
+    if (op == COMP_TAN || op == COMP_ASIN || op == COMP_ACOS || op == COMP_ATAN2) return lib == COMP_MPFR || lib == COMP_ARB;
     if (lib == COMP_NFLOAT) return nok;
     if (lib == COMP_MPF) return op != COMP_RSQRT;
     return lib >= 0 && lib < COMP_NLIB;
@@ -150,6 +150,8 @@ B(arf_div_, arf_div(fz[i], fa[i], fb[i], prec, ARF_RND_DOWN))
 B(nfloat_div_, nfloat_div(nz[i], na[i], nb[i], nctx))
 B(mpf_div_, mpf_div(pz[i], pa[i], pb[i]))
 B(arb_div_, arb_div(xz[i], xa[i], xb[i], prec))
+B(mpfr_atan2_, mpfr_atan2(mz[i], ma[i], mb[i], MPFR_RNDZ))
+B(arb_atan2_, arb_atan2(xz[i], xa[i], xb[i], prec))
 B(mpreal_div_, mp_real_div(rz[i], ra[i], rb[i], nout))
 B(mpfr_add_, mpfr_add(mz[i], ma[i], mb[i], MPFR_RNDZ))
 B(arf_add_, arf_add(fz[i], fa[i], fb[i], prec, ARF_RND_DOWN))
@@ -229,6 +231,8 @@ int comp_round(int lib, int op) {
     case COMP_ASIN * 8 + COMP_ARB: LOOP(arb_asin(xz[i], xa[i], prec))
     case COMP_ACOS * 8 + COMP_MPFR: LOOP(mpfr_acos(mz[i], ma[i], MPFR_RNDZ))
     case COMP_ACOS * 8 + COMP_ARB: LOOP(arb_acos(xz[i], xa[i], prec))
+    case COMP_ATAN2 * 8 + COMP_MPFR: LOOP(mpfr_atan2(mz[i], ma[i], mb[i], MPFR_RNDZ))
+    case COMP_ATAN2 * 8 + COMP_ARB: LOOP(arb_atan2(xz[i], xa[i], xb[i], prec))
     case COMP_ADD * 8 + COMP_MPFR: LOOP(mpfr_add(mz[i], ma[i], mb[i], MPFR_RNDZ))
     case COMP_ADD * 8 + COMP_ARF: LOOP(arf_add(fz[i], fa[i], fb[i], prec, ARF_RND_DOWN))
     case COMP_ADD * 8 + COMP_NFLOAT: LOOP(nfloat_add(nz[i], na[i], nb[i], nctx))
@@ -281,12 +285,13 @@ comp_fn comp_fn_of(int lib, int op) {
     return r < 0 || lib < 0 || lib >= COMP_NLIB ? 0 : t[r][lib];
 }
 comp_fn2 comp_fn2_of(int lib, int op) {
-    static const comp_fn2 t[4][COMP_NLIB] = {
+    static const comp_fn2 t[5][COMP_NLIB] = {
         {mpfr_add_, arf_add_, nfloat_add_, mpf_add_, arb_add_, mpreal_add_},
         {mpfr_sub_, arf_sub_, nfloat_sub_, mpf_sub_, arb_sub_, mpreal_sub_},
         {mpfr_mul_, arf_mul_, nfloat_mul_, mpf_mul_, arb_mul_, mpreal_mul_},
-        {mpfr_div_, arf_div_, nfloat_div_, mpf_div_, arb_div_, mpreal_div_}};
-    const int r = op == COMP_ADD ? 0 : op == COMP_SUB ? 1 : op == COMP_MUL ? 2 : op == COMP_DIV ? 3 : -1;
+        {mpfr_div_, arf_div_, nfloat_div_, mpf_div_, arb_div_, mpreal_div_},
+        {mpfr_atan2_, 0, 0, 0, arb_atan2_, 0}};
+    const int r = op == COMP_ADD ? 0 : op == COMP_SUB ? 1 : op == COMP_MUL ? 2 : op == COMP_DIV ? 3 : op == COMP_ATAN2 ? 4 : -1;
     return r < 0 || lib < 0 || lib >= COMP_NLIB ? 0 : t[r][lib];
 }
 

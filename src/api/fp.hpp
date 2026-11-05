@@ -24,10 +24,10 @@
 //   sin, cos, tan, atan, asin, acos, atan2  the S kernel to 504 limbs (sin, cos, tan: x.e <= 512; tan near a pole: k
 //                                           + 2 lz + 3 <= 510); above it sin, cos, tan, atan by the plan (plan/ftrig.hpp:
 //                                           exp(i t)'s bit-burst, atan its dual) to fp_trig_kmax (tan: the pole's zero
-//                                           limbs lz <= k), asin, acos, atan2 unsupported above for now, sin, cos, tan
+//                                           limbs lz <= k), asin, acos, atan2 by the same angle; sin, cos, tan
 //                                           unsupported for x.e > 512; asin, acos |x| > 1 and atan2 (0, 0):
 //                                           subject::domain; with a basis of the caller's (series/trig_basis.hpp)
-//                                           sin, cos, tan, atan's reduction by Gaussian primes above 504
+//                                           the reduction by Gaussian primes above 504
 //   log, log1p                              the S kernel to 511, the multi-prime reduction to 4101 limbs, bit-burst
 //                                           with e^n above to 3145726 (plan/flog.hpp), unsupported beyond; with a basis
 //                                           (exp's) its reduction above 4101; outside the domain (x <= 0, resp. x <= -1)
@@ -181,6 +181,22 @@ namespace sbn4::fp {
 }
 [[nodiscard]] inline status atan2(const exec &e, fxr &out, limb *z, const fx &y, const fx &x, int64_t leps) noexcept {
     return plan::fp_atan2_call(e, out, z, y, x, leps);
+}
+// The same with a basis (as sin's): taken above the S tier where the first octant's angle is not below B^-1
+[[nodiscard]] inline status asin(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,
+                                 const plan::fp_trig_basis &basis) noexcept {
+    SBN4_REQUIRE(basis.v.head, "fp asin: an open basis");
+    return plan::fp_asin_call(e, out, z, x, leps, false, plan::default_tuning(), &basis);
+}
+[[nodiscard]] inline status acos(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,
+                                 const plan::fp_trig_basis &basis) noexcept {
+    SBN4_REQUIRE(basis.v.head, "fp acos: an open basis");
+    return plan::fp_asin_call(e, out, z, x, leps, true, plan::default_tuning(), &basis);
+}
+[[nodiscard]] inline status atan2(const exec &e, fxr &out, limb *z, const fx &y, const fx &x, int64_t leps,
+                                  const plan::fp_trig_basis &basis) noexcept {
+    SBN4_REQUIRE(basis.v.head, "fp atan2: an open basis");
+    return plan::fp_atan2_call(e, out, z, y, x, leps, plan::default_tuning(), &basis);
 }
 
 }  // namespace sbn4::fp

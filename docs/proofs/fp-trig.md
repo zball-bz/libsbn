@@ -1,6 +1,6 @@
 # fp sin、cos、tan、atan、asin、acos、atan2：误差界
 
-内核：`src/core/fp/trig.cpp`（S 层，k ≤ 504）；计划层 `src/plan/ftrig.cpp`（k > 504：sin、cos、tan、atan，§10–16；三角基 §17–20，`src/series/trig_basis.cpp`）。表：`src/core/fp/gen/trig_tables.hpp`（`tools/gen_fp_trig_tables.py`），每项是精确的下
+内核：`src/core/fp/trig.cpp`（S 层，k ≤ 504）；计划层 `src/plan/ftrig.cpp`（k > 504：sin、cos、tan、atan，§10–16；三角基 §17–20，`src/series/trig_basis.cpp`；asin、acos、atan2 §21–23）。表：`src/core/fp/gen/trig_tables.hpp`（`tools/gen_fp_trig_tables.py`），每项是精确的下
 取整：π/4、2/π 各 1040 limb，atan(2^−i)（i ≤ 320）520 limb，tan 的系数 T_j 32 limb；log 的 `inv_odd`（elem_tables）。级数：
 `src/core/fp/exp_parts.hpp` 的 `series_rect2<Alt>`、`series_odd<Alt>`。设计：`docs/design/functions.md` 4.4、4.5。实测：
 `bench/runs/2026-11-05_trig/README.md`。门：`tests/gate/fp_trig_gate.cpp`（参照 `tests/support/trig_ref.hpp`）。
@@ -286,3 +286,42 @@ k1 + k2。每个积按相对 B^−cut 截断，所以绝对误差 < 3 B^−cut |
   x.e 400–512、2^−32 以下、B^−1 以下和 tan 在极点附近（不走基）、atan 的各类；k 超过基的；一次调用的 API；2100、4096 的恒等式；块的
   复制和损坏。
 - **实测**、**变异**：`bench/runs/2026-11-06_trig_basis/README.md`。
+
+## 21. asin、acos 的 c = √(1 − x²)（`sqrt_one_minus`，2026-11-06，主人："Do 2 first"）
+
+0 < |x| < 1，结果网格 L2，Wd = 1 − L2（§10）。
+- **窗口：** x 的小数 limb 只取到 F = min(2 Wd + 4, x 自己的) 个：丢掉的 < B^−(2Wd+4)，c² 动 < 2 B^−(2Wd+4)。c ≥ B^−(Wd+1) 时
+  c 动 < B^−(Wd+3)；c 更小时 c 和它的误差都 < 2 B^−(Wd+1)。下面的角度对 (x, c) 的偏导 ≤ 1/|(x, c)| = 1，所以角度动同样多。
+- **t = 1 − |x|、s = 1 + |x|：** 在窗口上精确（F + 1 个 limb 的减法和加法）；各取高 cut = Wd + 3 个 limb（相对 B^−(Wd+2)），
+  在运行的槽上相乘（截断，相对 B^−(Wd+2)），开方走 fp 路线到相对 Wd + 3 个 limb：c 的相对误差 < 4 B^−(Wd+2)，角度
+  ≤ |c 的绝对误差| < 4 B^−(Wd+2)。t 在 |x| 接近 1 时小（相消），但它是精确的：只有相对误差，c 也只有相对误差，接近 1 处的 acos、asin
+  照样是绝对 B^−Wd。
+- asin x = atan2(x, c)，acos x = atan2(c, x)（x < 0：π − acos |x|）；|x| = 1：c = 0（asin_domain 只让 x.e = 1 时 |x| = 1）。
+- asin 的 tiny（`trig_tiny`）：x + x³/6，S 层同样的 `tiny3`；acos 的网格是绝对的（acos_top = 1），没有 tiny。
+
+## 22. 角（`inverse_general`、`atan2_general`、`atan_wide`）
+
+θ = atan2(b, a)（a、b ≥ 0，不全为零），x < 0 时 π − θ，符号 sneg。
+- **第一八分圆：** b > a 时交换：φ = atan2(Y, X)，Y ≤ X，θ = π/2 − φ。Y/X < B^(Y.e − X.e + 1)，φ ≤ Y/X < B^−D0，
+  D0 = max(0, X.e − Y.e − 1)：§14 的 atan_core 从深度 D0 开始（D0 = 0 且有基时 §19）。D0 ≥ Wd 时 φ < B^−Wd，取 0（一个单位）。
+- **x > 0 的小角（相对网格）：** atan2_top = y.e − x.e + 1 ≤ 0 时 Wd = k + 1 − top；q = |y|/|x| < 2^−z，z = p_x − p_y − 1（最高位）。
+  5z ≥ −64 L2 + 8（sin 的 tiny 界，`trig_tiny`）时 q 用一次除法到网格 L2 − 2（U、V 是截到 cut 的 x、y：相对 B^−(Wd+2)，
+  q 的误差 < B^(L2−2) + q B^−(Wd+2)），然后 q − q³/3（`tiny3`，§16），误差 < 1.01 + 2/B 个 L2 单位。否则 5z < −64 L2 + 8，
+  于是 −top < k/4 + 1.3，Wd ≤ 5k/4 + 3 = 计划的 twork（和 atan 同）。
+- **π/2：** 表内（Wd ≤ 1040）或基的 θ_0 行（Wd + 1 ≤ L）时用它（§15、§18）；否则（交换或 x < 0 时）不算 π/2，改用 `atan_wide`：
+  向量 (∓a, b) 的角 θ ∈ [0, π] 直接算。S 核在 3 个 limb 上估计（< 4 B^−3），个位 nf ≤ 3 和顶字 w 一起舍入到 2^−64；第一块转
+  nf + w 的高 32 位（2^−32 上，x < nf + 1 ≤ 4：项数 terms_bits(−bitw(nf))，和 exp 把整数部分折进第一块一样；复的二分里部分和的
+  增长 < e^4 < 2^6，在 T 的 4 个余量 limb 里），第二块 w 的低 32 位，A = nf + w 2^−64；余下 < 2^−65 + 4 B^−3 < ¾ B^−1，从深度 1 读（§14）。
+  U 的符号随 x（cmul 是带符号的）；转完后向量在右半平面。实测（README §2）：1100、4096 limb 时 0.55–0.57 倍于当场算 π/2；表内
+  八分圆加表快（600：1341 对 1760 千周期），所以只在表外用。atan 的 |x| ≥ 1 在表外同样改用它（atan2(|x|, 1)，不再是 π/2 − atan(1/|x|)）。
+- **合计：** atan_core / atan_basis 的界（§14、§19），π/2 的 2 个单位（两次时 4 个），c 的 4 B^−(Wd+2)：< 1.01 个 L2 单位（单位
+  B^L2 = B^(1−Wd)）。
+
+## 23. 计划、门、实测、变异（asin、acos、atan2）
+
+- **计划：** `fp_trig_fn` 加 asin、acos、atan2；S 层到 504（atan2 的 need 由 y、x 定），以上同一个查询（twork = 5k/4 + 3；asin、
+  acos 的 X、PI 各 2 Wd + 8 个 limb 放 t、s，c 放 PI，π/2 放 X）；atan2 的执行和一次调用是 `fp_atan2_execute`、`fp_atan2_fresh`。
+  公开入口 `fp::asin`、`acos`、`atan2` 各有带三角基的重载。
+- **门** `fp_trig_inverse_gate`（k 505、777、1100；基 13 个素数 1100；2100、4096 的 sin(asin x)、cos(acos x)、atan2 = atan(y/x)）：
+  70951 项，0 失败，4.6 s；参照 `trig_checks.hpp` 的 inverse_ok（长的 x 在它自己的精度上）。
+- **实测**、**变异**：`bench/runs/2026-11-06_trig_inverse/README.md`。

@@ -16,8 +16,9 @@
 //     order, before every call the eviction (128 KB of chained jumps and a 96 KB read, in one 2 MB huge page), then only the
 //     call timed; the median of the 32 x ROUNDS samples. The empty call (series "nop", no op) is a row too.
 // Output: NDJSON (bh's default format): series v4 / v3 (and v4b7, v4b13: exp / expm1 / log / log1p with a basis of 7 or
-// 13 primes, lib libsbn/basis7, libsbn/basis13; v4b13, v4b32: sin / cos / tan / atan with a trig basis of 13 or 32
-// Gaussian primes, lib libsbn/basis13, libsbn/basis32), labels op (fadd fsub fmul fsqr fdiv fsqrt inv rsqrt fcbrt fexp fexpm1), lib libsbn, ver
+// 13 primes, lib libsbn/basis7, libsbn/basis13; v4b13, v4b32: sin / cos / tan / atan / asin / acos / atan2 with a trig
+// basis of 13 or 32 Gaussian primes, lib libsbn/basis13, libsbn/basis32), labels op (fadd fsub fmul fsqr fdiv fsqrt inv
+// rsqrt fcbrt fexp fexpm1 flog flog1p fsin fcos fatan ftan fasin facos fatan2: y, x both in [1/2, 1)), lib libsbn, ver
 // and code from the environment (V4_VER V4_CODE V3_VER V3_CODE); points that are not timed carry a skip reason.
 //   usage: fpbench time [k ...] (default: the fp grid, 96 k from 1 to 512) | fpbench check [k ...] (v4 against v3, bit for
 //          bit, on the pools: the port's receipt); env OPS, MODES (hot,cold), BEST (3), WARM (1), TMIN (50000), ROUNDS (2),
@@ -76,13 +77,13 @@ namespace {
 
 constexpr int PMAX = 32;
 int P = 32;   // the pool's slots at the current point: 32 to k = 512, fewer above (make)
-enum Op { INV, DIV, SQRT, RSQRT, ADD, SUB, MUL, SQR, CBRT, EXP, EXPM1, LOG, LOG1P, SIN, COS, ATAN, TAN, ASIN, ACOS };   // d6bench's values (they seed the pools); CBRT.. v4's own
+enum Op { INV, DIV, SQRT, RSQRT, ADD, SUB, MUL, SQR, CBRT, EXP, EXPM1, LOG, LOG1P, SIN, COS, ATAN, TAN, ASIN, ACOS, ATAN2 };   // d6bench's values (they seed the pools); CBRT.. v4's own
 const char *op_name[] = {"inv", "div", "sqrt", "rsqrt", "add", "sub", "mul", "sqr", "cbrt", "exp", "expm1", "log", "log1p", "sin",
-                         "cos", "atan", "tan", "asin", "acos"};
+                         "cos", "atan", "tan", "asin", "acos", "atan2"};
 const char *method[] = {"inv", "fdiv", "fsqrt", "rsqrt", "fadd", "fsub", "fmul", "fsqr", "fcbrt", "fexp", "fexpm1", "flog", "flog1p",
-                        "fsin", "fcos", "fatan", "ftan", "fasin", "facos"};   // bh's fp methods
-const Op op_order[] = {ADD, SUB, MUL, SQR, DIV, SQRT, INV, RSQRT, CBRT, EXP, EXPM1, LOG, LOG1P, SIN, COS, ATAN, TAN, ASIN, ACOS};
-bool binop(Op op) { return op == DIV || op == ADD || op == SUB || op == MUL; }
+                        "fsin", "fcos", "fatan", "ftan", "fasin", "facos", "fatan2"};   // bh's fp methods
+const Op op_order[] = {ADD, SUB, MUL, SQR, DIV, SQRT, INV, RSQRT, CBRT, EXP, EXPM1, LOG, LOG1P, SIN, COS, ATAN, TAN, ASIN, ACOS, ATAN2};
+bool binop(Op op) { return op == DIV || op == ADD || op == SUB || op == MUL || op == ATAN2; }
 int which_of(Op op) { return op == INV ? 1 : binop(op) ? 2 : 0; }   // fresh bits: 0 a, 1 b, 2 a and b (b from set s + 32)
 
 // The exec entries (api/fp.hpp) on the process's region and team: the v4 rows above the inline range, where the
@@ -243,6 +244,36 @@ template <trig_slot &B> fxr v4_atan_b_x(limb *z, const fx *x, int64_t leps) noex
     if (!sbn4::fp::atan(g_reg.exec(), r, z, *x, leps, B.v).ok()) std::abort();
     return r;
 }
+template <trig_slot &B> fxr v4_asin_b_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::asin(g_reg.exec(), r, z, *x, leps, B.v).ok()) std::abort();
+    return r;
+}
+template <trig_slot &B> fxr v4_acos_b_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::acos(g_reg.exec(), r, z, *x, leps, B.v).ok()) std::abort();
+    return r;
+}
+template <trig_slot &B> fxr v4_atan2_b_x(limb *z, const fx *y, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::atan2(g_reg.exec(), r, z, *y, *x, leps, B.v).ok()) std::abort();
+    return r;
+}
+fxr v4_asin_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::asin(g_reg.exec(), r, z, *x, leps).ok()) std::abort();
+    return r;
+}
+fxr v4_acos_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::acos(g_reg.exec(), r, z, *x, leps).ok()) std::abort();
+    return r;
+}
+fxr v4_atan2_x(limb *z, const fx *y, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::atan2(g_reg.exec(), r, z, *y, *x, leps).ok()) std::abort();
+    return r;
+}
 bool basis_row(const char *s) { return !strncmp(s, "v4b", 3); }
 
 // A row: the kernel (f / f2) to k = xfrom - 1, the exec entry (xf / xf2) from xfrom (0: none), to kmax; lib >= 0: a
@@ -255,7 +286,7 @@ int64_t g_comp_kmax = 512;
 #if FPB_COMP
 int cop_of(Op op) {
     static const int cop[] = {COMP_INV, COMP_DIV, COMP_SQRT, COMP_RSQRT, COMP_ADD, COMP_SUB, COMP_MUL, COMP_SQR, COMP_CBRT, COMP_EXP, COMP_EXPM1, COMP_LOG, COMP_LOG1P,
-                              COMP_SIN, COMP_COS, COMP_ATAN, COMP_TAN, COMP_ASIN, COMP_ACOS};
+                              COMP_SIN, COMP_COS, COMP_ATAN, COMP_TAN, COMP_ASIN, COMP_ACOS, COMP_ATAN2};
     return cop[op];
 }
 #endif
@@ -305,8 +336,15 @@ const Row ROWS[] = {
     {"v4b32", ATAN, sbn4_fp_atan, nullptr, sbn4::plan::fp_trig_kmax(), v4_atan_b_x<g_tb32>, nullptr, sbn4::core::fp::trig_max_limbs + 1},
     {"v4b13", TAN, sbn4_fp_tan, nullptr, sbn4::plan::fp_trig_kmax() - 1, v4_tan_b_x<g_tb13>, nullptr, sbn4::core::fp::trig_max_limbs + 1},
     {"v4b32", TAN, sbn4_fp_tan, nullptr, sbn4::plan::fp_trig_kmax() - 1, v4_tan_b_x<g_tb32>, nullptr, sbn4::core::fp::trig_max_limbs + 1},
-    {"v4", ASIN, sbn4_fp_asin, nullptr, sbn4::core::fp::trig_max_limbs},
-    {"v4", ACOS, sbn4_fp_acos, nullptr, sbn4::core::fp::trig_max_limbs - 1},
+    {"v4", ASIN, sbn4_fp_asin, nullptr, sbn4::plan::fp_trig_kmax(), v4_asin_x, nullptr, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4", ACOS, sbn4_fp_acos, nullptr, sbn4::plan::fp_trig_kmax() - 1, v4_acos_x, nullptr, sbn4::core::fp::trig_max_limbs},
+    {"v4", ATAN2, nullptr, sbn4_fp_atan2, sbn4::plan::fp_trig_kmax(), nullptr, v4_atan2_x, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4b13", ASIN, sbn4_fp_asin, nullptr, sbn4::plan::fp_trig_kmax(), v4_asin_b_x<g_tb13>, nullptr, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4b32", ASIN, sbn4_fp_asin, nullptr, sbn4::plan::fp_trig_kmax(), v4_asin_b_x<g_tb32>, nullptr, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4b13", ACOS, sbn4_fp_acos, nullptr, sbn4::plan::fp_trig_kmax() - 1, v4_acos_b_x<g_tb13>, nullptr, sbn4::core::fp::trig_max_limbs},
+    {"v4b32", ACOS, sbn4_fp_acos, nullptr, sbn4::plan::fp_trig_kmax() - 1, v4_acos_b_x<g_tb32>, nullptr, sbn4::core::fp::trig_max_limbs},
+    {"v4b13", ATAN2, nullptr, sbn4_fp_atan2, sbn4::plan::fp_trig_kmax(), nullptr, v4_atan2_b_x<g_tb13>, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4b32", ATAN2, nullptr, sbn4_fp_atan2, sbn4::plan::fp_trig_kmax(), nullptr, v4_atan2_b_x<g_tb32>, sbn4::core::fp::trig_max_limbs + 1},
     {"v3", ADD, nullptr, sbn3f_add, 1 << 30},   {"v3", SUB, nullptr, sbn3f_sub, 1 << 30},
     {"v3", MUL, nullptr, sbn3f_mul, 234},       {"v3", SQR, sbn3f_sqr, nullptr, 234},   // v3-u52's S entries end at 234
     {"v3", DIV, nullptr, sbn3f_div, 512},       {"v3", SQRT, sbn3f_sqrt, nullptr, 512},
@@ -379,15 +417,15 @@ void make(Pool &p, Op op, int64_t n) {
         } else if (op == EXP || op == EXPM1 || op == LOG || op == LOG1P || op >= SIN) {   // x in [1/2,
             // 1): exp(x) in [1.6, 2.8), expm1(x) in [0.6, 1.8): n limbs from the units; log(x) in (-0.7, 0), log1p(x) in
             // [0.4, 0.7), sin, cos, atan, asin, acos, tan in (0, 1.6): n fraction limbs (tan, acos: n + 1 limbs from the units)
-            e = 0;
-            p.leps[i] = 64 * ((op == EXP || op == EXPM1 ? 1 : 0) - n) + 2;
+            e = 0;   // (atan2(y, x), y and x in [1/2, 1): in (0.46, 1.11), n limbs from the units)
+            p.leps[i] = 64 * ((op == EXP || op == EXPM1 || op == ATAN2 ? 1 : 0) - n) + 2;
         } else if (op == ADD || op == SUB) {
             p.leps[i] = 64 * -n;
         } else {
             p.leps[i] = 64 * (2 - n) + 2;
         }
         p.a[i] = {A, e, uint64_t(n)};
-        p.b[i] = {B, 1, uint64_t(n)};
+        p.b[i] = {B, op == ATAN2 ? 0 : 1, uint64_t(n)};
         p.ta[i] = A + n - 1;
         p.tb[i] = B + n - 1;
     }
@@ -711,7 +749,7 @@ void time_op(Pool &p, Op op, int64_t k, bool hot, bool cold) {
     std::vector<Row> comp_rows;   // this point's competitors (fpcomp: the pool converted once, outside the timer)
     if (k <= g_comp_kmax) {
         static const int cop[] = {COMP_INV, COMP_DIV, COMP_SQRT, COMP_RSQRT, COMP_ADD, COMP_SUB, COMP_MUL, COMP_SQR, COMP_CBRT, COMP_EXP, COMP_EXPM1, COMP_LOG, COMP_LOG1P,
-                              COMP_SIN, COMP_COS, COMP_ATAN, COMP_TAN, COMP_ASIN, COMP_ACOS};
+                              COMP_SIN, COMP_COS, COMP_ATAN, COMP_TAN, COMP_ASIN, COMP_ACOS, COMP_ATAN2};
         bool any = false;
         for (int c = 0; c < COMP_NLIB; ++c) any |= want_list("ROWS", comp_series[c]);
         if (any) {

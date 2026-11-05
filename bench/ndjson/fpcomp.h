@@ -13,7 +13,7 @@ extern "C" {
 #endif
 #define COMP_PMAX 32
 enum { COMP_MPFR, COMP_ARF, COMP_NFLOAT, COMP_MPF, COMP_ARB, COMP_MPREAL, COMP_NLIB };
-enum { COMP_ADD, COMP_SUB, COMP_MUL, COMP_SQR, COMP_DIV, COMP_INV, COMP_SQRT, COMP_RSQRT, COMP_CBRT, COMP_EXP, COMP_EXPM1, COMP_LOG, COMP_LOG1P, COMP_SIN, COMP_COS, COMP_ATAN, COMP_TAN, COMP_ASIN, COMP_ACOS };   /* INV: 1 / b; SQRT .. ACOS: of a */
+enum { COMP_ADD, COMP_SUB, COMP_MUL, COMP_SQR, COMP_DIV, COMP_INV, COMP_SQRT, COMP_RSQRT, COMP_CBRT, COMP_EXP, COMP_EXPM1, COMP_LOG, COMP_LOG1P, COMP_SIN, COMP_COS, COMP_ATAN, COMP_TAN, COMP_ASIN, COMP_ACOS, COMP_ATAN2 };   /* INV: 1 / b; SQRT .. ACOS: of a; ATAN2: (a, b) = (y, x) */
 typedef struct { const uint64_t *d; int64_t e; uint64_t ns; } comp_fx;   /* = sbn4::fp::fx */
 typedef struct { int64_t e; uint64_t ns; } comp_fxr;                       /* = sbn4::fp::fxr (the wrappers return {0, 0}) */
 typedef comp_fxr (*comp_fn)(uint64_t *z, const comp_fx *v, int64_t leps);
@@ -29,7 +29,7 @@ int comp_has(int lib, int op);
    pointer per slot); 0 when the library lacks the operation */
 int comp_round(int lib, int op);
 comp_fn comp_fn_of(int lib, int op);    /* SQR, INV, SQRT, RSQRT, CBRT, EXP, EXPM1, LOG, LOG1P, SIN, COS, ATAN: one call through the kernels' signature (cold mode) */
-comp_fn2 comp_fn2_of(int lib, int op);  /* ADD, SUB, MUL, DIV */
+comp_fn2 comp_fn2_of(int lib, int op);  /* ADD, SUB, MUL, DIV, ATAN2 (MPFR, arb) */
 /* fresh top limbs (fpbench's mutation): tab = `sets` sets x np slots x 2 limbs (top, next); which 0: a, 1: b, 2: a and b
    (b from the set half a period further on). comp_mut_next writes the next set into lib's copies (a pool round's own work, timed as
    fpbench's mutate is for libsbn's rows); comp_mut_apply writes set s (cold rounds, untimed). */

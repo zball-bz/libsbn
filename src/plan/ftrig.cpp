@@ -93,7 +93,7 @@ tgeo tgeo_of(int64_t k, int fn, bool basis = false) noexcept {
     geo &g = t.g;
     g.k = k;
     g.method = fn;
-    const bool red = fn != int(fp_trig_fn::atan);
+    const bool red = fn <= int(fp_trig_fn::tan);
     g.Wd = twork(k, fn) + (red ? MX + 2 : 0);   // (the largest Wd a run takes: pi / 2 at WR)
     g.cap = g.Wd + 3;
     g.WF = (basis ? WTB : WT) + 8;   // (with a basis: its estimate at WTB limbs)
@@ -104,7 +104,8 @@ tgeo tgeo_of(int64_t k, int fn, bool basis = false) noexcept {
     const int mb = blocks_even(std::max(sc_terms(g.Wd, Rs), atan_terms(g.Wd, Rs)) + 2, MMAX);
     g.ws = int64_t(mb + 4) * (g.Wd + 3) + 8;
     g.arena = 2 * arena_of(g.Wd, g.cap) + 64;   // (the complex splitting: two T rooms a level; exp's bound twice)
-    t.px = red ? twork(k, fn) + 3 * MX + 12 : g.Wd + 4;   // (atan: pi / 2 for |x| >= 1 in X)
+    const bool c1 = fn == int(fp_trig_fn::asin) || fn == int(fp_trig_fn::acos);
+    t.px = red ? twork(k, fn) + 3 * MX + 12 : c1 ? 2 * g.Wd + 8 : g.Wd + 4;   // (atan: pi / 2 in X; asin, acos: 1 -+ |x|)
     return t;
 }
 struct tbufs {
@@ -564,6 +565,41 @@ status atan_core(run_ctx &r, const fx &Y, const fx &X, int64_t Wd, int64_t D0, l
     SBN4_CHECKED_INVARIANT(!(v >> 64), "fp trig: atan's estimate below B^-D0");
     atan_top(r, U, V, A, Wd, D0, limb(v), false);
     return atan_rest(r, U, V, A, Wd, D0 + 1, out);
+}
+
+// out (Wd + 2 limbs, units at Wd) = atan2(Y, X) in [0, pi] for Y >= 0 (not both zero) without pi / 2 (section 22): the
+// estimate's units and top word rotated out together (the units folded into the first piece as exp's integer part: the
+// angle below 4, terms_bits(-bitw(nf))), then the readings from depth 1
+#ifndef TRIG_WIDE
+#define TRIG_WIDE 1
+#endif
+status atan_wide(run_ctx &r, const fx &Y, const fx &X, int64_t Wd, limb *out) noexcept {
+    const int64_t na = Wd + 2;
+    for (int64_t i = 0; i < na; ++i) out[i] = 0;
+    sval U{val{r.x.Ur, 0, 0}, false}, V{val{r.x.Ui, 0, 0}, false};
+    load_uv(r, U, V, Y, X);
+    U.neg = U.v.n && (X.ns & fp::sign_bit);
+    limb *A = r.x.A;
+    for (int64_t i = 0; i < na; ++i) A[i] = 0;
+    const fxr re = sbn4_fp_atan2(r.x.E, &Y, &X, -64 * WT + 2);
+    const fx E{r.x.E, re.e, re.ns};
+    auto at = [&](int64_t p) -> limb {
+        const int64_t n = fp::len(E.ns), i = p - (E.e - n);
+        return i >= 0 && i < n ? E.d[i] : 0;
+    };
+    const u128 v = ((u128(at(0)) << 64) | at(-1)) + (at(-2) >> 63);
+    const limb nf = limb(v >> 64), w = limb(v);
+    SBN4_CHECKED_INVARIANT(nf <= 3, "fp trig: an angle below 4");
+    if (!nf) {
+        atan_top(r, U, V, A, Wd, 0, w, false);
+    } else {   // nf + w's top 32 bits at 2^-32 (x < nf + 1), w's low 32 bits at 2^-64
+        limb u1 = (nf << 32) | (w >> 32), u2 = w & 0xffffffffu;
+        rotate_by(r, U, V, val{&u1, 1, 0}, 32, terms_bits(-bitw(nf), Wd), true);
+        if (u2) rotate_by(r, U, V, val{&u2, 1, 0}, 64, terms_bits(32, Wd), true);
+        A[Wd] = nf;
+        fix_add(A, na, Wd - 1, &w, 1, false);
+    }
+    return atan_rest(r, U, V, A, Wd, 1, out);
 }
 
 // pi / 2 at WR fraction limbs into P2 (WR + 1 limbs, the units on top): 2 floor(pi / 4 B^WR) from the table within it,
@@ -1029,16 +1065,16 @@ status atan_general(run_ctx &r, limb *z, const fx &x, int64_t L2, int64_t k, fxr
     const fx ax{x.d, x.e, x.ns & ~fp::sign_bit};
     static const limb one_l = 1;
     const fx f1{&one_l, 1, 1};
-    const bool big = x.e > 0;
+    const bool big = x.e > 0, wide = big && TRIG_WIDE && (Wd > tb::pi_limbs || TRIG_WIDE == 2);   // (wide: atan2(|x|, 1) without pi / 2)
     limb *P2 = r.x.X, *o = r.x.acc;
-    if (big) {   // pi / 2 first (its computed form takes acc and the run's other buffers)
+    if (big && !wide) {   // pi / 2 first (its computed form takes acc and the run's other buffers)
         const status st = half_pi(r, Wd, P2);
         if (!st.ok()) return st;
         c.cut = Wd + 3;
     }
-    const status st = big ? atan_core(r, f1, ax, Wd, 0, o) : atan_core(r, ax, f1, Wd, -x.e, o);
+    const status st = wide ? atan_wide(r, ax, f1, Wd, o) : big ? atan_core(r, f1, ax, Wd, 0, o) : atan_core(r, ax, f1, Wd, -x.e, o);
     if (!st.ok()) return st;
-    if (big) {   // o = pi / 2 - o (both below 2: Wd + 1 limbs, o's top limb zero)
+    if (big && !wide) {   // o = pi / 2 - o (both below 2: Wd + 1 limbs, o's top limb zero)
         (void)core::sub_n(o, P2, o, size_t(Wd + 1));
         o[Wd + 1] = 0;
     }
@@ -1311,18 +1347,167 @@ status atan_general_b(run_ctx &r, limb *z, const fx &x, int64_t L2, int64_t k, f
     return ok_status();
 }
 
+// ---- asin, acos, atan2 (sections 21, 22) ----
+// |a| > |b| (zero below every nonzero)
+bool mag_gt(const fx &a, const fx &b) noexcept {
+    const int64_t na = fp::len(a.ns), nb = fp::len(b.ns);
+    if (!na) return false;
+    if (!nb) return true;
+    if (a.e != b.e) return a.e > b.e;
+    for (int64_t i = 1; i <= std::max(na, nb); ++i) {
+        const limb x = i <= na ? a.d[na - i] : 0, y = i <= nb ? b.d[nb - i] : 0;
+        if (x != y) return x > y;
+    }
+    return false;
+}
+// 2^p <= |a| < 2^(p + 1) (a nonzero)
+int64_t top_bit(const fx &a) noexcept { return 64 * (a.e - 1) + 63 - __builtin_clzll(a.d[fp::len(a.ns) - 1]); }
+fx mag(const fx &a) noexcept { return fx{a.d, a.e, a.ns & ~fp::sign_bit}; }
+// c = sqrt(1 - x^2) for 0 < |x| < 1 within relative B^-(Wd + 2) (section 21): x's fraction limbs to 2 Wd + 4 (the rest
+// moves c^2 by less than B^-(2 Wd + 4), c by less than B^-(Wd + 3) where c >= B^-(Wd + 1)), t = 1 - |x| and s = 1 + |x|
+// exact on that grid (X, PI), their top cut limbs multiplied on the slot, the root on the fp route into cb (Wd + 6 limbs)
+status sqrt_one_minus(run_ctx &r, const fx &x, int64_t Wd, limb *cb, fx &cout) noexcept {
+    ctx &c = r.c;
+    const int64_t nx = fp::len(x.ns), F = std::min<int64_t>(2 * Wd + 4, nx - x.e);
+    limb *t = r.x.X, *s = r.x.PI;   // (F + 1 <= 2 Wd + 5 limbs)
+    for (int64_t j = 0; j <= F; ++j) s[j] = 0;
+    for (int64_t i = 0; i < nx; ++i) {
+        const int64_t j = x.e - nx + i + F;
+        if (j >= 0 && j < F) s[j] = x.d[i];
+    }
+    unsigned long long br = 0;   // t = B^F - s (s < B^F)
+    for (int64_t j = 0; j <= F; ++j) t[j] = __builtin_subcll(j == F ? 1 : 0, s[j], br, &br);
+    s[F] = 1;
+    val T{t, F + 1, -F}, S{s, F + 1, -F};
+    trim(T), trim(S);
+    cut_to(T, c.cut), cut_to(S, c.cut);
+    val G{r.x.t0, 0, 0};
+    vmul(c, G, T, S);
+    const fx g{G.p, G.e + G.n, uint64_t(G.n)};
+    fxr rs;
+    const status st = fp_sqrt_call(*c.e, rs, c.b.div, g, 64 * (((g.e + 1) >> 1) - (Wd + 3)) + 2, *c.tu);
+    if (!st.ok()) return st;
+    std::memcpy(cb, c.b.div, size_t(fp::len(rs.ns)) * 8);
+    cout = fx{cb, rs.e, rs.ns};
+    return ok_status();
+}
+// z on grid L2 from the angle o (Wd + 2 limbs, units at Wd; the guard limb dropped), at most k limbs, the sign sneg
+status cut_angle(limb *z, const limb *o, int64_t Wd, int64_t L2, int64_t k, bool sneg, fxr &out) noexcept {
+    int64_t m = Wd + 1;
+    const limb *w = o + 1;
+    while (m && !w[m - 1]) --m;
+    out = fxr{0, 0};
+    if (!m) return ok_status();
+    const uint64_t sg = sneg ? fp::sign_bit : 0;
+    if (m > k) {
+        for (int64_t i = 0; i < k; ++i) z[i] = ~limb(0);
+        out = fxr{L2 + k, uint64_t(k) | sg};
+        return ok_status();
+    }
+    std::memcpy(z, w, size_t(m) * 8);
+    out = fxr{L2 + m, uint64_t(m) | sg};
+    return ok_status();
+}
+// theta = atan2(b, a) for magnitudes a, b (not both zero), pi - theta where xneg, on grid L2 with the sign sneg (section
+// 22): (Y, X) = (b, a), swapped (and pi / 2 minus the angle) where b > a; the angle of Y <= X below B^-D0, D0 = X.e - Y.e -
+// 1 (zero where D0 >= Wd: below a unit), by the basis (D0 = 0) or atan_core from its depth
+status inverse_general(run_ctx &r, limb *z, const fx &bv, const fx &av, bool xneg, bool sneg, int64_t L2, int64_t k,
+                       fxr &out) noexcept {
+    ctx &c = r.c;
+    const int64_t Wd = 1 - L2, na = Wd + 2;
+    SBN4_INVARIANT(Wd <= c.g.Wd, "fp trig: the working limbs within the plan's (atan2's tiny bound, section 22)");
+    c.cut = Wd + 3;
+    const bool zb = !fp::len(bv.ns), za = !fp::len(av.ns);
+    const bool swap = !zb && (za || mag_gt(bv, av));
+    limb *P2 = r.x.X, *o = r.x.acc;
+    // pi / 2 beyond the table and the basis: the angle of (-+a, b) in [0, pi] by atan_wide instead (one atan, not two)
+    const bool hp = TRIG_WIDE != 2 && (Wd <= tb::pi_limbs || (r.bs && Wd + 1 <= r.bs->v.head->L));   // (2: always wide, a probe's)
+    if ((swap || xneg) && !hp && TRIG_WIDE) {
+        const fx Xs{av.d, av.e, (av.ns & ~fp::sign_bit) | (xneg ? fp::sign_bit : 0)};
+        const status st = atan_wide(r, mag(bv), Xs, Wd, o);
+        if (!st.ok()) return st;
+        return cut_angle(z, o, Wd, L2, k, sneg, out);
+    }
+    if (swap || xneg) {   // pi / 2 first (its computed form takes acc and the run's other buffers)
+        const status st = half_pi(r, Wd, P2);
+        if (!st.ok()) return st;
+        c.cut = Wd + 3;
+        P2[Wd + 1] = 0;
+    }
+    for (int64_t i = 0; i < na; ++i) o[i] = 0;
+    if (!zb && !za) {
+        const fx Y = mag(swap ? av : bv), X = mag(swap ? bv : av);
+        const int64_t D0 = std::max<int64_t>(0, X.e - Y.e - 1);
+        if (D0 < Wd) {
+            const bool use_b = r.bs && D0 == 0 && Wd + 3 <= r.bs->v.head->L;
+            const status st = use_b ? atan_basis(r, Y, X, Wd, o) : atan_core(r, Y, X, Wd, D0, o);
+            if (!st.ok()) return st;
+        }
+    }
+    if (swap) (void)core::sub_n(o, P2, o, size_t(na));   // pi / 2 - the angle
+    if (xneg) {   // pi - theta = 2 (pi / 2) - theta
+        (void)core::sub_n(o, P2, o, size_t(na));
+        (void)core::add_n(o, o, P2, size_t(na));
+    }
+    return cut_angle(z, o, Wd, L2, k, sneg, out);
+}
+// asin x = atan2(x, c), acos x = atan2(c, x) (x < 0: pi - acos |x|), c = sqrt(1 - x^2); |x| = 1: c = 0
+status asin_general(run_ctx &r, limb *z, const fx &x, bool acos_, int64_t L2, int64_t k, fxr &out) noexcept {
+    const int64_t Wd = 1 - L2;
+    r.c.cut = Wd + 3;
+    const fx ax = mag(x);
+    const bool neg = x.ns & fp::sign_bit;
+    fx cv{r.x.PI, 0, 0};
+    if (x.e <= 0) {   // (|x| < 1; asin_domain: x.e = 1 only for |x| = 1)
+        const status st = sqrt_one_minus(r, ax, Wd, r.x.PI, cv);
+        if (!st.ok()) return st;
+    }
+    return acos_ ? inverse_general(r, z, cv, ax, neg, false, L2, k, out) : inverse_general(r, z, ax, cv, false, neg, L2, k, out);
+}
+// atan2(y, x): x > 0 with |y / x| < 2^-z, 5 z >= -64 L2 + 8 (sin's tiny bound): q = y / x on grid L2 - 2, then q - q^3 / 3
+// (tiny3); else inverse_general on (|y|, |x|)
+status atan2_general(run_ctx &r, limb *z, const fx &y, const fx &x, int64_t L2, int64_t k, fxr &out) noexcept {
+    ctx &c = r.c;
+    const int64_t Wd = 1 - L2;
+    c.cut = Wd + 3;
+    const bool xneg = fp::len(x.ns) && (x.ns & fp::sign_bit), yneg = y.ns & fp::sign_bit;
+    if (fp::len(x.ns) && !xneg && mag_gt(x, y)) {
+        const int64_t zb = top_bit(x) - top_bit(y) - 1;
+        if (5 * zb >= -64 * L2 + 8) {
+            sval U{val{r.x.Ur, 0, 0}, false}, V{val{r.x.Ui, 0, 0}, false};
+            load_uv(r, U, V, mag(y), x);
+            val Uc{c.b.lx, U.v.n, U.v.e};
+            std::memcpy(Uc.p, U.v.p, size_t(U.v.n) * 8);
+            fxr rq;
+            const int64_t kq = (V.v.e + V.v.n) - (Uc.e + Uc.n) + 1 - (L2 - 2);
+            const status st = divide(c, rq, V.v, Uc, kq, c.g.Wd + 4);
+            if (!st.ok()) return st;
+            const int64_t nq = fp::len(rq.ns);
+            if (!nq) {
+                out = fxr{0, 0};
+                return ok_status();
+            }
+            out = tiny3(r, z, fx{c.b.div, rq.e, uint64_t(nq) | (yneg ? fp::sign_bit : 0)}, L2, k, 3, false);
+            return ok_status();
+        }
+    }
+    return inverse_general(r, z, mag(y), mag(x), xneg, yneg, L2, k, out);
+}
+
 int64_t top_of(const fx &x, int fn, int64_t *lz) noexcept {
     switch (fp_trig_fn(fn)) {
     case fp_trig_fn::sin: return fp::sin_top(x);
     case fp_trig_fn::cos: return fp::cos_top(x);
     case fp_trig_fn::tan: return sbn4_fp_tan_top(&x, lz);
+    case fp_trig_fn::asin: return fp::asin_top(x);
+    case fp_trig_fn::acos: return fp::acos_top(x);
     default: return fp::atan_top(x);
     }
 }
 
 // the plan's k (the need) and function; x within the plan (tan: its pole's zero limbs lz <= k)
 status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, int fn, const tuning &tu,
-           const fp_trig_basis *bs = nullptr) noexcept {
+           const fp_trig_basis *bs = nullptr, const fx *y = nullptr) noexcept {
     const tgeo t = tgeo_of(k, fn, bs != nullptr);
     if (e.stack.room(1) < own_bytes(t)) return insufficient(0, 0);
     frame_scope scope(e.stack);
@@ -1334,11 +1519,16 @@ status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, int fn, con
     const status nq = needs(t, mul_limits{0, r.c.rule.threads}, tu, r.c.S, r.c.rule, pb);
     if (!nq.ok()) return nq;
     int64_t lz = 0;
-    const int64_t top = top_of(x, fn, &lz), L2 = top - k;
-    if (fn != int(fp_trig_fn::cos) && fp::trig_tiny(x, 64 * L2 + 2)) {
-        out = tiny3(r, z, x, L2, k, fn == int(fp_trig_fn::sin) ? 6 : 3, fn == int(fp_trig_fn::tan));
+    const bool a2 = fn == int(fp_trig_fn::atan2);
+    const int64_t top = a2 ? fp::atan2_top(*y, x) : top_of(x, fn, &lz), L2 = top - k;
+    if (a2) return atan2_general(r, z, *y, x, L2, k, out);
+    if (fn != int(fp_trig_fn::cos) && fn != int(fp_trig_fn::acos) && fp::trig_tiny(x, 64 * L2 + 2)) {
+        const bool s6 = fn == int(fp_trig_fn::sin) || fn == int(fp_trig_fn::asin);
+        out = tiny3(r, z, x, L2, k, s6 ? 6 : 3, fn == int(fp_trig_fn::tan) || fn == int(fp_trig_fn::asin));
         return ok_status();
     }
+    if (fn == int(fp_trig_fn::asin) || fn == int(fp_trig_fn::acos))
+        return asin_general(r, z, x, fn == int(fp_trig_fn::acos), L2, k, out);
     // a basis where the working limbs are within its rows (L - 3) and the angle is not below B^-1 (smaller ones: the
     // burst from their depth)
     const bool use_b = bs && x.e >= 0 && (1 - L2) + 3 <= bs->v.head->L;
@@ -1388,6 +1578,7 @@ status fp_trig_query(int64_t k, fp_trig_fn fn, const mul_limits &lim, fp_trig_pl
 
 fxr fp_trig_execute(const fp_trig_plan &p, const exec &e, limb *z, const fx &x, const tuning &tu,
                     const fp_trig_basis *basis) noexcept {
+    SBN4_REQUIRE(p.fn != uint8_t(fp_trig_fn::atan2), "fp trig: atan2's plan runs on fp_atan2_execute");
     if (p.k <= 0) return {0, 0};
     const int fn = int(p.fn);
     int64_t lz = 0;
@@ -1397,6 +1588,8 @@ fxr fp_trig_execute(const fp_trig_plan &p, const exec &e, limb *z, const fx &x, 
         case fp_trig_fn::sin: return sbn4_fp_sin(z, &x, leps);
         case fp_trig_fn::cos: return sbn4_fp_cos(z, &x, leps);
         case fp_trig_fn::tan: return sbn4_fp_tan(z, &x, leps);
+        case fp_trig_fn::asin: return sbn4_fp_asin(z, &x, leps);
+        case fp_trig_fn::acos: return sbn4_fp_acos(z, &x, leps);
         default: return sbn4_fp_atan(z, &x, leps);
         }
     }
@@ -1409,8 +1602,9 @@ fxr fp_trig_execute(const fp_trig_plan &p, const exec &e, limb *z, const fx &x, 
 
 status fp_trig_fresh(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps, fp_trig_fn fn, const tuning &tu,
                      const fp_trig_basis *basis) noexcept {
+    SBN4_REQUIRE(fn != fp_trig_fn::atan2, "fp trig: atan2 on fp_atan2_fresh");
     const int f = int(fn);
-    if (fn != fp_trig_fn::atan && x.e > core::fp::trig_max_exp) return trig_detail::size_limit(x.e, core::fp::trig_max_exp);
+    if (fn <= fp_trig_fn::tan && x.e > core::fp::trig_max_exp) return trig_detail::size_limit(x.e, core::fp::trig_max_exp);
     int64_t lz = 0;
     const int64_t k = top_of(x, f, &lz) - ((leps - 2) >> 6);
     if (k <= 0) {
@@ -1423,6 +1617,8 @@ status fp_trig_fresh(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps
         case fp_trig_fn::sin: out = sbn4_fp_sin(z, &x, leps); break;
         case fp_trig_fn::cos: out = sbn4_fp_cos(z, &x, leps); break;
         case fp_trig_fn::tan: out = sbn4_fp_tan(z, &x, leps); break;
+        case fp_trig_fn::asin: out = sbn4_fp_asin(z, &x, leps); break;
+        case fp_trig_fn::acos: out = sbn4_fp_acos(z, &x, leps); break;
         default: out = sbn4_fp_atan(z, &x, leps); break;
         }
         return ok_status();
@@ -1433,6 +1629,37 @@ status fp_trig_fresh(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps
     const status q = fp_trig_query(k, fn, mul_limits{room ? room : 1, e.team.t ? e.team.width : 1u}, p, tu, basis);
     if (!q.ok()) return q;
     out = fp_trig_execute(p, e, z, x, tu, basis);
+    return ok_status();
+}
+
+fxr fp_atan2_execute(const fp_trig_plan &p, const exec &e, limb *z, const fx &y, const fx &x, const tuning &tu,
+                     const fp_trig_basis *basis) noexcept {
+    SBN4_REQUIRE(p.fn == uint8_t(fp_trig_fn::atan2), "fp atan2: an atan2 plan");
+    if (p.k <= 0) return {0, 0};
+    const int64_t leps = 64 * (fp::atan2_top(y, x) - p.k) + 2;
+    if (p.s_kernel) return sbn4_fp_atan2(z, &y, &x, leps);
+    SBN4_REQUIRE(!p.nb || (basis && basis->v.head && basis->v.head->n == p.nb), "fp trig: the plan's basis");
+    fxr out{};
+    const status st = run(e, out, z, x, p.k, int(fp_trig_fn::atan2), tu, p.nb ? basis : nullptr, &y);
+    SBN4_INVARIANT(st.ok(), "fp trig: a plan's frame runs it");
+    return out;
+}
+status fp_atan2_fresh(const exec &e, fxr &out, limb *z, const fx &y, const fx &x, int64_t leps, const tuning &tu,
+                      const fp_trig_basis *basis) noexcept {
+    const int64_t k = fp::atan2_need(y, x, leps);
+    if (k <= 0) {
+        out = fxr{0, 0};
+        return ok_status();
+    }
+    if (k <= core::fp::trig_max_limbs) {
+        out = sbn4_fp_atan2(z, &y, &x, leps);
+        return ok_status();
+    }
+    fp_trig_plan p;
+    const uint64_t room = e.stack.room(1);
+    const status q = fp_trig_query(k, fp_trig_fn::atan2, mul_limits{room ? room : 1, e.team.t ? e.team.width : 1u}, p, tu, basis);
+    if (!q.ok()) return q;
+    out = fp_atan2_execute(p, e, z, y, x, tu, basis);
     return ok_status();
 }
 
