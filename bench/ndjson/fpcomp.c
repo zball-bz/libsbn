@@ -77,6 +77,7 @@ int comp_has(int lib, int op) {
     if (op == COMP_LOG) return lib == COMP_MPFR || lib == COMP_ARB || lib == COMP_MPREAL || (lib == COMP_NFLOAT && nok);
     if (op == COMP_LOG1P) return lib == COMP_MPFR || lib == COMP_ARB || (lib == COMP_NFLOAT && nok);
     if (op == COMP_SIN || op == COMP_COS || op == COMP_ATAN) return lib == COMP_MPFR || lib == COMP_ARB || lib == COMP_MPREAL;
+    if (op == COMP_TAN || op == COMP_ASIN || op == COMP_ACOS) return lib == COMP_MPFR || lib == COMP_ARB;
     if (lib == COMP_NFLOAT) return nok;
     if (lib == COMP_MPF) return op != COMP_RSQRT;
     return lib >= 0 && lib < COMP_NLIB;
@@ -131,6 +132,12 @@ U(mpreal_cos_, mp_real_sin_cos_bits(NULL, rz[i], ra[i], prec))
 U(mpfr_atan_, mpfr_atan(mz[i], ma[i], MPFR_RNDZ))
 U(arb_atan_, arb_atan(xz[i], xa[i], prec))
 U(mpreal_atan_, mp_real_atan_bits(rz[i], ra[i], prec))
+U(mpfr_tan_, mpfr_tan(mz[i], ma[i], MPFR_RNDZ))
+U(arb_tan_, arb_tan(xz[i], xa[i], prec))
+U(mpfr_asin_, mpfr_asin(mz[i], ma[i], MPFR_RNDZ))
+U(arb_asin_, arb_asin(xz[i], xa[i], prec))
+U(mpfr_acos_, mpfr_acos(mz[i], ma[i], MPFR_RNDZ))
+U(arb_acos_, arb_acos(xz[i], xa[i], prec))
 U(nfloat_log1p_, nfloat_log1p(nz[i], na[i], nctx))
 U(mpfr_sqr_, mpfr_sqr(mz[i], ma[i], MPFR_RNDZ))
 U(arf_sqr_, arf_mul(fz[i], fa[i], fa[i], prec, ARF_RND_DOWN))
@@ -216,6 +223,12 @@ int comp_round(int lib, int op) {
     case COMP_ATAN * 8 + COMP_MPFR: LOOP(mpfr_atan(mz[i], ma[i], MPFR_RNDZ))
     case COMP_ATAN * 8 + COMP_ARB: LOOP(arb_atan(xz[i], xa[i], prec))
     case COMP_ATAN * 8 + COMP_MPREAL: LOOP(mp_real_atan_bits(rz[i], ra[i], prec))
+    case COMP_TAN * 8 + COMP_MPFR: LOOP(mpfr_tan(mz[i], ma[i], MPFR_RNDZ))
+    case COMP_TAN * 8 + COMP_ARB: LOOP(arb_tan(xz[i], xa[i], prec))
+    case COMP_ASIN * 8 + COMP_MPFR: LOOP(mpfr_asin(mz[i], ma[i], MPFR_RNDZ))
+    case COMP_ASIN * 8 + COMP_ARB: LOOP(arb_asin(xz[i], xa[i], prec))
+    case COMP_ACOS * 8 + COMP_MPFR: LOOP(mpfr_acos(mz[i], ma[i], MPFR_RNDZ))
+    case COMP_ACOS * 8 + COMP_ARB: LOOP(arb_acos(xz[i], xa[i], prec))
     case COMP_ADD * 8 + COMP_MPFR: LOOP(mpfr_add(mz[i], ma[i], mb[i], MPFR_RNDZ))
     case COMP_ADD * 8 + COMP_ARF: LOOP(arf_add(fz[i], fa[i], fb[i], prec, ARF_RND_DOWN))
     case COMP_ADD * 8 + COMP_NFLOAT: LOOP(nfloat_add(nz[i], na[i], nb[i], nctx))
@@ -245,7 +258,7 @@ int comp_round(int lib, int op) {
 }
 #undef LOOP
 comp_fn comp_fn_of(int lib, int op) {
-    static const comp_fn t[12][COMP_NLIB] = {
+    static const comp_fn t[15][COMP_NLIB] = {
         {mpfr_sqr_, arf_sqr_, nfloat_sqr_, mpf_sqr_, arb_sqr_, mpreal_sqr_},
         {mpfr_inv_, arf_inv_, nfloat_inv_, mpf_inv_, arb_inv_, mpreal_inv_},
         {mpfr_sqrt_, arf_sqrt_, nfloat_sqrt_, mpf_sqrt_, arb_sqrt_, mpreal_sqrt_},
@@ -257,10 +270,14 @@ comp_fn comp_fn_of(int lib, int op) {
         {mpfr_log1p_, 0, nfloat_log1p_, 0, arb_log1p_, 0},
         {mpfr_sin_, 0, 0, 0, arb_sin_, mpreal_sin_},
         {mpfr_cos_, 0, 0, 0, arb_cos_, mpreal_cos_},
-        {mpfr_atan_, 0, 0, 0, arb_atan_, mpreal_atan_}};
+        {mpfr_atan_, 0, 0, 0, arb_atan_, mpreal_atan_},
+        {mpfr_tan_, 0, 0, 0, arb_tan_, 0},
+        {mpfr_asin_, 0, 0, 0, arb_asin_, 0},
+        {mpfr_acos_, 0, 0, 0, arb_acos_, 0}};
     const int r = op == COMP_SQR ? 0 : op == COMP_INV ? 1 : op == COMP_SQRT ? 2 : op == COMP_RSQRT ? 3 : op == COMP_CBRT ? 4
                 : op == COMP_EXP ? 5 : op == COMP_EXPM1 ? 6 : op == COMP_LOG ? 7 : op == COMP_LOG1P ? 8
-                : op == COMP_SIN ? 9 : op == COMP_COS ? 10 : op == COMP_ATAN ? 11 : -1;
+                : op == COMP_SIN ? 9 : op == COMP_COS ? 10 : op == COMP_ATAN ? 11 : op == COMP_TAN ? 12
+                : op == COMP_ASIN ? 13 : op == COMP_ACOS ? 14 : -1;
     return r < 0 || lib < 0 || lib >= COMP_NLIB ? 0 : t[r][lib];
 }
 comp_fn2 comp_fn2_of(int lib, int op) {

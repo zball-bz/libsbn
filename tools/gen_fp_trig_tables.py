@@ -31,7 +31,7 @@ ATAN_LIMBS = 520    # the kernels' W <= k + 2 (k <= 512)
 ATAN_COUNT = 320    # the depth R <= 320 (FLINT's r at 480..559 limbs)
 ATANLEV = 6
 ATANLEV_LIMBS = 32
-TANC_LIMBS = 12     # the fixed kernels' W <= 12
+TANC_LIMBS = 32     # the fixed kernels' W <= 32
 TANC_COUNT = 40
 G = 128
 

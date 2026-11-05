@@ -74,12 +74,12 @@ namespace {
 
 constexpr int PMAX = 32;
 int P = 32;   // the pool's slots at the current point: 32 to k = 512, fewer above (make)
-enum Op { INV, DIV, SQRT, RSQRT, ADD, SUB, MUL, SQR, CBRT, EXP, EXPM1, LOG, LOG1P, SIN, COS, ATAN };   // d6bench's values (they seed the pools); CBRT.. v4's own
+enum Op { INV, DIV, SQRT, RSQRT, ADD, SUB, MUL, SQR, CBRT, EXP, EXPM1, LOG, LOG1P, SIN, COS, ATAN, TAN, ASIN, ACOS };   // d6bench's values (they seed the pools); CBRT.. v4's own
 const char *op_name[] = {"inv", "div", "sqrt", "rsqrt", "add", "sub", "mul", "sqr", "cbrt", "exp", "expm1", "log", "log1p", "sin",
-                         "cos", "atan"};
+                         "cos", "atan", "tan", "asin", "acos"};
 const char *method[] = {"inv", "fdiv", "fsqrt", "rsqrt", "fadd", "fsub", "fmul", "fsqr", "fcbrt", "fexp", "fexpm1", "flog", "flog1p",
-                        "fsin", "fcos", "fatan"};   // bh's fp methods
-const Op op_order[] = {ADD, SUB, MUL, SQR, DIV, SQRT, INV, RSQRT, CBRT, EXP, EXPM1, LOG, LOG1P, SIN, COS, ATAN};
+                        "fsin", "fcos", "fatan", "ftan", "fasin", "facos"};   // bh's fp methods
+const Op op_order[] = {ADD, SUB, MUL, SQR, DIV, SQRT, INV, RSQRT, CBRT, EXP, EXPM1, LOG, LOG1P, SIN, COS, ATAN, TAN, ASIN, ACOS};
 bool binop(Op op) { return op == DIV || op == ADD || op == SUB || op == MUL; }
 int which_of(Op op) { return op == INV ? 1 : binop(op) ? 2 : 0; }   // fresh bits: 0 a, 1 b, 2 a and b (b from set s + 32)
 
@@ -193,7 +193,7 @@ int64_t g_comp_kmax = 512;
 #if FPB_COMP
 int cop_of(Op op) {
     static const int cop[] = {COMP_INV, COMP_DIV, COMP_SQRT, COMP_RSQRT, COMP_ADD, COMP_SUB, COMP_MUL, COMP_SQR, COMP_CBRT, COMP_EXP, COMP_EXPM1, COMP_LOG, COMP_LOG1P,
-                              COMP_SIN, COMP_COS, COMP_ATAN};
+                              COMP_SIN, COMP_COS, COMP_ATAN, COMP_TAN, COMP_ASIN, COMP_ACOS};
     return cop[op];
 }
 #endif
@@ -234,6 +234,9 @@ const Row ROWS[] = {
     {"v4", SIN, sbn4_fp_sin, nullptr, sbn4::core::fp::trig_max_limbs},
     {"v4", COS, sbn4_fp_cos, nullptr, sbn4::core::fp::trig_max_limbs},
     {"v4", ATAN, sbn4_fp_atan, nullptr, sbn4::core::fp::trig_max_limbs},
+    {"v4", TAN, sbn4_fp_tan, nullptr, sbn4::core::fp::trig_max_limbs - 1},
+    {"v4", ASIN, sbn4_fp_asin, nullptr, sbn4::core::fp::trig_max_limbs},
+    {"v4", ACOS, sbn4_fp_acos, nullptr, sbn4::core::fp::trig_max_limbs - 1},
     {"v3", ADD, nullptr, sbn3f_add, 1 << 30},   {"v3", SUB, nullptr, sbn3f_sub, 1 << 30},
     {"v3", MUL, nullptr, sbn3f_mul, 234},       {"v3", SQR, sbn3f_sqr, nullptr, 234},   // v3-u52's S entries end at 234
     {"v3", DIV, nullptr, sbn3f_div, 512},       {"v3", SQRT, sbn3f_sqrt, nullptr, 512},
@@ -303,9 +306,9 @@ void make(Pool &p, Op op, int64_t n) {
         } else if (op == CBRT) {   // every exponent residue mod 3 (x's top limb at the units, B or B^2: u = 22, 43, 64)
             e = 1 + int64_t(rnd() % 3);
             p.leps[i] = 64 * (1 - n) + 2;   // ceil(e / 3) = 1: n result limbs
-        } else if (op == EXP || op == EXPM1 || op == LOG || op == LOG1P || op == SIN || op == COS || op == ATAN) {   // x in [1/2,
+        } else if (op == EXP || op == EXPM1 || op == LOG || op == LOG1P || op >= SIN) {   // x in [1/2,
             // 1): exp(x) in [1.6, 2.8), expm1(x) in [0.6, 1.8): n limbs from the units; log(x) in (-0.7, 0), log1p(x) in
-            // [0.4, 0.7), sin, cos, atan in (0, 1): n fraction limbs
+            // [0.4, 0.7), sin, cos, atan, asin, acos, tan in (0, 1.6): n fraction limbs (tan, acos: n + 1 limbs from the units)
             e = 0;
             p.leps[i] = 64 * ((op == EXP || op == EXPM1 ? 1 : 0) - n) + 2;
         } else if (op == ADD || op == SUB) {
@@ -415,7 +418,7 @@ void emit(const char *s, Op op, const char *mode, int64_t k, double cyc, double 
         std::printf("\"shape\":\"%s.same\"", op_name[op]);
     }
     std::printf("},\"x\":[%lld],\"cyc\":%.3f,\"ghz\":%.4f,\"clk\":\"aperf\",\"k\":%ld,", (long long)k, cyc, ghz, calls);
-    if (lib && s[1] == '4' && op != ADD && op != SUB && op != EXP && op != EXPM1 && op != LOG && op != LOG1P && op != SIN && op != COS && op != ATAN && k > sbn4::plan::fp_inline_max) {   // the route's method, the product
+    if (lib && s[1] == '4' && op != ADD && op != SUB && op != EXP && op != EXPM1 && op != LOG && op != LOG1P && op < SIN && k > sbn4::plan::fp_inline_max) {   // the route's method, the product
         const sbn4::fp::mulshape sh{k, k, k, false};
         sbn4::plan::fp_plan pl;
         if (op == INV ? sbn4::plan::fp_inv_query(k, k, {0, g_width}, pl).ok()
@@ -577,7 +580,7 @@ void time_op(Pool &p, Op op, int64_t k, bool hot, bool cold) {
     std::vector<const Row *> rows;
     for (const Row &r : ROWS) {
         if (r.op != op || !linked(r) || !want_list("ROWS", r.s)) continue;
-        if (k <= r.kmax && k > 512 && op != ADD && op != SUB && op != EXP && op != EXPM1 && op != LOG && op != LOG1P && op != SIN && op != COS && op != ATAN) {   // pool and frame within the RAM budget
+        if (k <= r.kmax && k > 512 && op != ADD && op != SUB && op != EXP && op != EXPM1 && op != LOG && op != LOG1P && op < SIN) {   // pool and frame within the RAM budget
             sbn4::plan::fp_plan pl;
             const sbn4::fp::mulshape sh{k, k, k, false};
             const uint64_t pool = uint64_t(3) * uint64_t(P) * uint64_t(p.stride) * 8, budget = g_ram_budget;
@@ -630,7 +633,7 @@ void time_op(Pool &p, Op op, int64_t k, bool hot, bool cold) {
     std::vector<Row> comp_rows;   // this point's competitors (fpcomp: the pool converted once, outside the timer)
     if (k <= g_comp_kmax) {
         static const int cop[] = {COMP_INV, COMP_DIV, COMP_SQRT, COMP_RSQRT, COMP_ADD, COMP_SUB, COMP_MUL, COMP_SQR, COMP_CBRT, COMP_EXP, COMP_EXPM1, COMP_LOG, COMP_LOG1P,
-                              COMP_SIN, COMP_COS, COMP_ATAN};
+                              COMP_SIN, COMP_COS, COMP_ATAN, COMP_TAN, COMP_ASIN, COMP_ACOS};
         bool any = false;
         for (int c = 0; c < COMP_NLIB; ++c) any |= want_list("ROWS", comp_series[c]);
         if (any) {
