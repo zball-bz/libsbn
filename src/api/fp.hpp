@@ -26,7 +26,8 @@
 //                                           exp(i t)'s bit-burst, atan its dual) to fp_trig_kmax (tan: the pole's zero
 //                                           limbs lz <= k), asin, acos, atan2 unsupported above for now, sin, cos, tan
 //                                           unsupported for x.e > 512; asin, acos |x| > 1 and atan2 (0, 0):
-//                                           subject::domain
+//                                           subject::domain; with a basis of the caller's (series/trig_basis.hpp)
+//                                           sin, cos, tan, atan's reduction by Gaussian primes above 504
 //   log, log1p                              the S kernel to 511, the multi-prime reduction to 4101 limbs, bit-burst
 //                                           with e^n above to 3145726 (plan/flog.hpp), unsupported beyond; with a basis
 //                                           (exp's) its reduction above 4101; outside the domain (x <= 0, resp. x <= -1)
@@ -153,6 +154,24 @@ namespace sbn4::fp {
 }
 [[nodiscard]] inline status atan(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps) noexcept {
     return plan::fp_atan_call(e, out, z, x, leps);
+}
+// The same with a basis (series/trig_basis.hpp builds one, plan::fp_trig_basis_open views it): taken above the S tier
+// where the working limbs are within the basis's (L - 3; sin, cos, tan: x.e >= 0, atan: |x| >= B^-1)
+[[nodiscard]] inline status sin(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,
+                                const plan::fp_trig_basis &basis) noexcept {
+    return plan::fp_sin_call(e, out, z, x, leps, basis);
+}
+[[nodiscard]] inline status cos(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,
+                                const plan::fp_trig_basis &basis) noexcept {
+    return plan::fp_cos_call(e, out, z, x, leps, basis);
+}
+[[nodiscard]] inline status tan(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,
+                                const plan::fp_trig_basis &basis) noexcept {
+    return plan::fp_tan_call(e, out, z, x, leps, basis);
+}
+[[nodiscard]] inline status atan(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,
+                                 const plan::fp_trig_basis &basis) noexcept {
+    return plan::fp_atan_call(e, out, z, x, leps, basis);
 }
 [[nodiscard]] inline status asin(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps) noexcept {
     return plan::fp_asin_call(e, out, z, x, leps, false);

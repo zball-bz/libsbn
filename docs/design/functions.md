@@ -383,3 +383,8 @@ v3 的 `src/float/` 有根、exp/expm1、log/log1p、AGM、bit-burst、sin/cos�
 - **atan 的小 k（2026-11-06，主人："请补上 atan 在 1-16limb 的差距"；README §7）：** W ≤ 32 用表级 atan(d/2^(8l))（每级两次 mul_1，数字由
   binary64 估计加精确检查，|x| < 1 的第一级精确），一次 3/2 倒数的教科书除法，级数只算到结果需要的位；atanlev 按 4 个 limb 一组重排（原来
   256 字节一行让随机的数字挤在四分之一的缓存组里）。bh v4-1106a 对 FLINT mp_real：atan 0.47–0.68（各段），asin、acos 对 arb 0.17–0.42。
+- **三角基（2026-11-06，主人："我觉得还是类似exp/log一样，可以做个带显示存表的接口"；`bench/runs/2026-11-06_trig_basis/README.md`，
+  证明 §17–20）：** 调用方持有的块（`series/trig_basis.hpp` 建、`plan::fp_trig_basis_open` 看，exp 基的格式，魔数 BN4PTRB1）：前 n 个
+  高斯素数 1 + i、2 + i、3 + 2i… 的角 θ_j = 2 arg π_j 到 L = k + 8 个 limb（θ_0 = π/2 顺便替掉表外的 2 atan(1)）和 exp 同样的 LLL 层。
+  sin、cos、tan：约化、折到 [0, π/4]、Babai 选 c、余量精确，bit-burst 从 i^(c_0) A²（A = Π π_j^c_j，N = |A|² 做分母）乘下去；atan：估计、
+  Babai、向量乘 conj(A)²，从余量的深度读起。公开入口 `fp::sin(..., basis)` .. `fp::atan(..., basis)`。

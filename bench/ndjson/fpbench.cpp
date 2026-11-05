@@ -15,8 +15,9 @@
 //   cold: per (op, k) ROUNDS rounds over the 32 slots, a new set before each round; for each slot every row once in a shuffled
 //     order, before every call the eviction (128 KB of chained jumps and a 96 KB read, in one 2 MB huge page), then only the
 //     call timed; the median of the 32 x ROUNDS samples. The empty call (series "nop", no op) is a row too.
-// Output: NDJSON (bh's default format): series v4 / v3 (and v4b7, v4b13: exp / expm1 with a basis of 7 or 13 primes, lib
-// libsbn/basis7, libsbn/basis13), labels op (fadd fsub fmul fsqr fdiv fsqrt inv rsqrt fcbrt fexp fexpm1), lib libsbn, ver
+// Output: NDJSON (bh's default format): series v4 / v3 (and v4b7, v4b13: exp / expm1 / log / log1p with a basis of 7 or
+// 13 primes, lib libsbn/basis7, libsbn/basis13; v4b13, v4b32: sin / cos / tan / atan with a trig basis of 13 or 32
+// Gaussian primes, lib libsbn/basis13, libsbn/basis32), labels op (fadd fsub fmul fsqr fdiv fsqrt inv rsqrt fcbrt fexp fexpm1), lib libsbn, ver
 // and code from the environment (V4_VER V4_CODE V3_VER V3_CODE); points that are not timed carry a skip reason.
 //   usage: fpbench time [k ...] (default: the fp grid, 96 k from 1 to 512) | fpbench check [k ...] (v4 against v3, bit for
 //          bit, on the pools: the port's receipt); env OPS, MODES (hot,cold), BEST (3), WARM (1), TMIN (50000), ROUNDS (2),
@@ -25,6 +26,7 @@
 #include "core/fp/kernel.hpp"
 #include "region/region.hpp"
 #include "series/exp_basis.hpp"
+#include "series/trig_basis.hpp"
 #if FPB_COMP
 #include "fpcomp.h"
 #endif
@@ -201,6 +203,46 @@ template <basis_slot &B> fxr v4_log1p_b_x(limb *z, const fx *x, int64_t leps) no
     if (!sbn4::fp::log1p(g_reg.exec(), r, z, *x, leps, B.v).ok()) std::abort();
     return r;
 }
+// sin, cos, tan, atan with a trig basis of 13 or 32 Gaussian primes (series v4b13, v4b32; lib libsbn/basis13,
+// libsbn/basis32): built for the point's k before its rows run (outside the timer; series/trig_basis.hpp), taken above
+// the S tier (504 limbs)
+struct trig_slot {
+    unsigned n;
+    int64_t k = 0;
+    void *blk = nullptr;
+    sbn4::plan::fp_trig_basis v{};
+};
+trig_slot g_tb13{13}, g_tb32{32};
+void ensure_trig_basis(trig_slot &b, int64_t k) {
+    if (b.k == k) return;
+    std::free(b.blk);
+    sbn4::series::trig_basis_plan p;
+    if (!sbn4::series::trig_basis_query(b.n, k, {0, 1}, p).ok()) std::abort();
+    b.blk = std::aligned_alloc(64, (p.bytes + 63) & ~uint64_t(63));
+    sbn4::series::trig_basis_build(p, g_reg.exec(), b.blk);
+    if (!sbn4::plan::fp_trig_basis_open(b.blk, p.bytes, b.v).ok()) std::abort();
+    b.k = k;
+}
+template <trig_slot &B> fxr v4_sin_b_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::sin(g_reg.exec(), r, z, *x, leps, B.v).ok()) std::abort();
+    return r;
+}
+template <trig_slot &B> fxr v4_cos_b_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::cos(g_reg.exec(), r, z, *x, leps, B.v).ok()) std::abort();
+    return r;
+}
+template <trig_slot &B> fxr v4_tan_b_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::tan(g_reg.exec(), r, z, *x, leps, B.v).ok()) std::abort();
+    return r;
+}
+template <trig_slot &B> fxr v4_atan_b_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::atan(g_reg.exec(), r, z, *x, leps, B.v).ok()) std::abort();
+    return r;
+}
 bool basis_row(const char *s) { return !strncmp(s, "v4b", 3); }
 
 // A row: the kernel (f / f2) to k = xfrom - 1, the exec entry (xf / xf2) from xfrom (0: none), to kmax; lib >= 0: a
@@ -255,6 +297,14 @@ const Row ROWS[] = {
     {"v4", COS, sbn4_fp_cos, nullptr, sbn4::plan::fp_trig_kmax(), v4_cos_x, nullptr, sbn4::core::fp::trig_max_limbs + 1},
     {"v4", ATAN, sbn4_fp_atan, nullptr, sbn4::plan::fp_trig_kmax(), v4_atan_x, nullptr, sbn4::core::fp::trig_max_limbs + 1},
     {"v4", TAN, sbn4_fp_tan, nullptr, sbn4::plan::fp_trig_kmax() - 1, v4_tan_x, nullptr, sbn4::core::fp::trig_max_limbs},
+    {"v4b13", SIN, sbn4_fp_sin, nullptr, sbn4::plan::fp_trig_kmax(), v4_sin_b_x<g_tb13>, nullptr, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4b32", SIN, sbn4_fp_sin, nullptr, sbn4::plan::fp_trig_kmax(), v4_sin_b_x<g_tb32>, nullptr, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4b13", COS, sbn4_fp_cos, nullptr, sbn4::plan::fp_trig_kmax(), v4_cos_b_x<g_tb13>, nullptr, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4b32", COS, sbn4_fp_cos, nullptr, sbn4::plan::fp_trig_kmax(), v4_cos_b_x<g_tb32>, nullptr, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4b13", ATAN, sbn4_fp_atan, nullptr, sbn4::plan::fp_trig_kmax(), v4_atan_b_x<g_tb13>, nullptr, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4b32", ATAN, sbn4_fp_atan, nullptr, sbn4::plan::fp_trig_kmax(), v4_atan_b_x<g_tb32>, nullptr, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4b13", TAN, sbn4_fp_tan, nullptr, sbn4::plan::fp_trig_kmax() - 1, v4_tan_b_x<g_tb13>, nullptr, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4b32", TAN, sbn4_fp_tan, nullptr, sbn4::plan::fp_trig_kmax() - 1, v4_tan_b_x<g_tb32>, nullptr, sbn4::core::fp::trig_max_limbs + 1},
     {"v4", ASIN, sbn4_fp_asin, nullptr, sbn4::core::fp::trig_max_limbs},
     {"v4", ACOS, sbn4_fp_acos, nullptr, sbn4::core::fp::trig_max_limbs - 1},
     {"v3", ADD, nullptr, sbn3f_add, 1 << 30},   {"v3", SUB, nullptr, sbn3f_sub, 1 << 30},
@@ -619,12 +669,20 @@ void time_op(Pool &p, Op op, int64_t k, bool hot, bool cold) {
                 continue;
             }
         }
-        if (basis_row(r.s) && k <= sbn4::plan::fp_exp_dioph_max()) {   // (below, the row would be v4's)
+        if (basis_row(r.s) && op < SIN && k <= sbn4::plan::fp_exp_dioph_max()) {   // (below, the row would be v4's)
             if (hot) emit_skip(r.s, op, g_hot_mode, k, "the basis is taken above the prime logs (4101 limbs)");
             if (cold) emit_skip(r.s, op, "cold", k, "the basis is taken above the prime logs (4101 limbs)");
             continue;
         }
-        if (basis_row(r.s) && k <= r.kmax) ensure_basis(!strcmp(r.s, "v4b7") ? g_b7 : g_b13, k);   // (outside the timer)
+        if (basis_row(r.s) && op >= SIN && k <= sbn4::core::fp::trig_max_limbs) {
+            if (hot) emit_skip(r.s, op, g_hot_mode, k, "the trig basis is taken above the S tier (504 limbs)");
+            if (cold) emit_skip(r.s, op, "cold", k, "the trig basis is taken above the S tier (504 limbs)");
+            continue;
+        }
+        if (basis_row(r.s) && k <= r.kmax) {   // (outside the timer)
+            if (op >= SIN) ensure_trig_basis(!strcmp(r.s, "v4b32") ? g_tb32 : g_tb13, k);
+            else ensure_basis(!strcmp(r.s, "v4b7") ? g_b7 : g_b13, k);
+        }
         if (k <= r.kmax) rows.push_back(&r);
         else {
             const std::string why = "not built: " + std::string(r.s) + " " + op_name[op] + " takes k <= " + std::to_string(r.kmax);

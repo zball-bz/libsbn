@@ -1,6 +1,6 @@
 # fp sin、cos、tan、atan、asin、acos、atan2：误差界
 
-内核：`src/core/fp/trig.cpp`（S 层，k ≤ 504）；计划层 `src/plan/ftrig.cpp`（k > 504：sin、cos、tan、atan，§10–16）。表：`src/core/fp/gen/trig_tables.hpp`（`tools/gen_fp_trig_tables.py`），每项是精确的下
+内核：`src/core/fp/trig.cpp`（S 层，k ≤ 504）；计划层 `src/plan/ftrig.cpp`（k > 504：sin、cos、tan、atan，§10–16；三角基 §17–20，`src/series/trig_basis.cpp`）。表：`src/core/fp/gen/trig_tables.hpp`（`tools/gen_fp_trig_tables.py`），每项是精确的下
 取整：π/4、2/π 各 1040 limb，atan(2^−i)（i ≤ 320）520 limb，tan 的系数 T_j 32 limb；log 的 `inv_odd`（elem_tables）。级数：
 `src/core/fp/exp_parts.hpp` 的 `series_rect2<Alt>`、`series_odd<Alt>`。设计：`docs/design/functions.md` 4.4、4.5。实测：
 `bench/runs/2026-11-05_trig/README.md`。门：`tests/gate/fp_trig_gate.cpp`（参照 `tests/support/trig_ref.hpp`）。
@@ -224,3 +224,65 @@ k1 + k2。每个积按相对 B^−cut 截断，所以绝对误差 < 3 B^−cut |
   （π/2 当场算）、小、中等小、tiny，tan 在极点上和离极点 B^−k/4（零 limb 超出计划的报 size_limit），atan 的 ±1 和 |x| ≥ 1；查询的报价。
   68217 项，0 失败，4.0 s。scratch 里对 MPFR 的交叉检查到 8192 limb：558 项，0 失败。
 - 变异：`bench/runs/2026-11-05_trig/mutate_large.py`（README §8）。
+
+## 17. 三角基（`series/trig_basis.cpp` 建，`plan/ftrig.hpp` 的视图；主人 2026-11-06："类似exp/log一样，可以做个带显示存表的接口"）
+
+- **角：** π_0 = 1 + i，π_j = a_j + i b_j（a_j > b_j > 0，N_j = a_j² + b_j²：2 之后是 ≡ 1 (mod 4) 的素数 5、13、17、29…，每个
+  恰有一对 (a, b)，取 b 最小的那组），θ_j = 2 arg π_j = 2 atan(b_j/a_j) ∈ (0, π/2)，θ_0 = π/2。θ_0, θ_1, … 在 Q 上线性无关：
+  Σ c_j θ_j = 2πm（c 不全零）意味着 i^(c_0) Π π_j^(2c_j) 是正实数，Z[i] 的唯一分解只允许 c_j = 0（j ≥ 1），再 c_0 ≡ 0 (mod 4)
+  且角为 0 才行。所以格的最短向量随 2^σ 变长，Babai 的余量随层变小（和 log 素数同理，fp-exp.md §22）。
+- **块：** exp 基的格式（fp-exp.md §21：头 128 字节、primes[n]、omega[n]、n 行各 L + 1 limb、层），魔数 "BN4PTRB1"；primes 的位置放
+  N_j，omega 同 exp 的规则（j = 0 为 8，其余 round(16 log2 N_j)）。L = k + 8。打开时检查头、大小、hash，N_0 = 2，N_j 递增、≡ 1 (mod 4)、
+  < 2^20，并把 N_j 分解回 (a_j, b_j)（建时同一个搜索：一致）。
+- **行：** `fp_trig_angle`：§14 的 atan_core 在 Wd = L + 1 上算 atan2(b, a)（D0 = 0），误差 < E_a 个 B^−(L+1) 单位（E_a 是几十，§16），
+  乘 2 再截到 L 个小数 limb：|row − θ_j B^L| < 1 + 2E_a/B < 2 个单位。门把 θ_0 逐 limb 对 π 表、θ_j/2 对 atan(b_j/a_j)（参照 trig_ref）。
+- **层：** 同 exp（fp-exp.md §22 的 LLL 和 Babai 记录，`series/basis_lattice.hpp` 两边共用），权重上限 wmax = min(64 (k + 2),
+  fp_exp_basis_wcap) 位（N = |A|² 的位数，见 §18；wfac 2、4 实测慢 2–8 %，README §3）。
+
+## 18. sin、cos、tan 带基（`sct_basis`、`gauss_power`、`gauss_square`、`sct_finish`）
+
+条件：x.e ≥ 0（更小的角从它的深度开始做块，基不省什么）且 Wd + 3 ≤ L；否则走 §12–13。
+- **约化：** 同 §12；π/2 在表内用表，表外而 WR + 1 ≤ L 时用 θ_0 那行的高 WR 个小数 limb（截断：< 1 + 2B^−(L−WR) 个 B^−WR 单位，和
+  表的下取整同样 ≤ π/2 + 2B^−L；§12 的修正循环容得下）。
+- **折半：** t > P2/2（P2 = π/2 在 Wd 上）时 v = P2 − t，a ← a + 1（flip）。t ≤ P2（§12 的 t < P2(WR) 截到 Wd）所以 v ≥ 0，
+  v ≤ π/4 + B^−Wd。|x| = qπ/2 ± v，sin |x| = [∓sin v, cos v, ±sin v, −cos v][a]（flip 取上面的符号），cos |x| = [cos v, ±sin v,
+  −cos v, ∓sin v][a]，tan |x| = ∓tan v（a 偶）或 ±cot v（a 奇）；不折时同 §13。折半是正确性的一部分：没有层接受时（n = 1 而
+  v ∈ [1/2, π/2 − 1/2] 之类）r = v，`eit` 的起点丢掉个位 limb 靠的是 v ≤ π/4 + B^−Wd < 1（变异 README §4：去掉折半被门抓到）。
+- **c：** Babai（fp-exp.md §22）在 v 的高 wl 个 limb 上，maxw = min(64 Wd, wcap)；c 只由 double 选出，余量 r = v − Σ c_j θ_j 用
+  `dot` 在 Wd 个小数 limb 上精确算（每行取高 Wd 个 limb）：误差 < Σ|c_j| (1 + 2B^(Wd−L)) 个 B^−Wd 单位。Σ_(j≥1)|c_j| log2 N_j ≤ maxw ≤ 2^20、
+  log2 N_j ≥ log2 5，|c_0| ≤ (|v| + |r| + Σ_(j≥1)|c_j| θ_j)/(π/2)：Σ|c_j| < 2^20，误差 < 2^21 个单位，远小于守护 limb。|r| < 1/2
+  （Babai 的层只在余量 < 1/2 时接受；没有层接受时 c = 0、r = v ≤ π/4 + B^−Wd）。r < 0 时取 |r|，记 sneg。
+- **A：** A = Π_(j≥1) (a_j + i sgn(c_j) b_j)^|c_j|（左到右的二进制幂：每位一次复平方 (x + y)(x − y) + 2ixy，两个积；该位为 1 的因子先在
+  字里乘到 |·| < 2^62 再乘上去），arg A² = Σ_(j≥1) c_j θ_j。每步相对误差 < B^−(Wd+2)（积按 cut = Wd + 3 截），步数 < 2·20 + n·20 <
+  2^12：A 的计算值 = A(1 + δ)，|δ| < 2^12 B^−(Wd+2)。A² = (Ar² − Ai²) + 2iArAi、N = Ar² + Ai²（三个积）：A²/N = e^(2i arg A)
+  (1 + δ)/(1 + δ̄) 加上各积的截断，模是 1 + O(|δ|)、相角差 2 Im δ。
+- **起点：** (Ur + iUi) = i^(c_0) A²（换位和符号），Dn = N；§13 的块从这个起点乘下去（sneg 时每块乘 e^(−iu β)，`cmul` 的 back），
+  余量 r' 的级数同 §13；sin r' 的符号随 sneg。于是 (Ur + iUi)(cos r' ± i sin r')/Dn = e^(iv)·(1 + O(|δ| + §13 的 δ))，
+  sin v = Im/Dn、cos v = Re/Dn（`sct_finish`：两个积、一次除法，和 §13 共用，带折半的符号表），tan = 两者之比。
+  误差：§13 的界加 2^13 B^−2 个单位：< 1.01 个 L2 单位。
+- 和 §13 的结果在实测的点上逐位相同（scratch 探针，README §2）。
+
+## 19. atan 带基（`atan_basis`、`atan_top`、`atan_rest`）
+
+条件：x.e ≥ 0（|x| ≥ B^−1）且 Wd + 3 ≤ L。θ = atan2(Y, X)（|x| < 1：(|x|, 1)；|x| ≥ 1：(1, |x|)，结果 π/2 − θ，π/2 同 §18 的约化）。
+- **估计：** S 核的 atan2 在 WTB = 24 个小数 limb 上（< 4 B^−24），截到 24 limb：|E − θ| < 5 B^−24。
+- **c、ρ：** Babai 在 E 上（maxw 用 Wd 的），ρ = E − Σ c_j θ_j（`dot`，行的高 24 limb）：|ρ − (θ − Σ c_j θ_j)| < (5 + Σ|c_j|) B^−24
+  < 2^21 B^−24。
+- **转：** (U + iV) 乘 conj(A)² i^(−c_0)（三个积给 conj(A)²、一个复积，U 或 V 之一是单 limb）：新向量的角 = θ − Σ c_j θ_j（误差同 §18
+  的 δ，正的实数倍在 V/U 里约掉）。
+- **深度：** D = |ρ| 的前导零 limb 数（至多 21），首 limb ≥ ¾B 时 D − 1：|θ − Σ c_j θ_j| < ¾ B^−D + 2^21 B^−24。§14 的读数要的是
+  u = round(|q| B^(D+L)) 落在 L 个 limb 里，即 |q| < B^−D(1 − B^−L/2)；¾ 留的余地远大于 2^21 B^−24。D = 0（只有 n = 1 或 Babai 一层都
+  没接受时）：ρ 的顶字按 §14 的顶块转出（符号随 ρ），然后从 1 读。
+- **收尾：** §14 的读数和级数，out = A + atan t；再加 Σ c_j θ_j（`dot` 在 Wd 上，c 取负）：误差 < Σ|c_j| (1 + 2B^(Wd−L)) 个单位。
+  合计 < E_a + 2^21 个单位：< 1.01 个 L2 单位。
+
+## 20. 报价、门、实测、变异（基）
+
+- **报价：** 带基的计划多 4 个 cap + 2 limb 的缓冲（A 的实虚、平方的临时量）和 ρ 的 32 limb（`fp_trig_plan.nb` 记基的 n；execute 要求
+  传入的基 n 相同）。不带基的计划不变。查询的修正（2026-11-06）：除法在余下的内存里放不下时，needed 以前只报自己的缓冲（`needs`
+  提前返回，积的字节是 0），现在报不设限的报价（门的"少一个字节"在 777、1100、1600 抓到了这个，原来的门只查 505 和 4096）。
+- **门** `fp_trig_basis_gate`：基 n = 1、7、13、64（k 1100，64 在 600），查询纯、建在报价的帧里（PROT_NONE 页前，少一个字节
+  insufficient）、同样的字节两次；θ_0 对 π 表、θ_j/2 对 atan；函数在报价帧里对参照：qπ/2 + t 的每个象限和折半两向、[1, 1000)、到 B^3、
+  x.e 400–512、2^−32 以下、B^−1 以下和 tan 在极点附近（不走基）、atan 的各类；k 超过基的；一次调用的 API；2100、4096 的恒等式；块的
+  复制和损坏。
+- **实测**、**变异**：`bench/runs/2026-11-06_trig_basis/README.md`。
