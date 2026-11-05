@@ -16,6 +16,7 @@
 #include "gen/entries.hpp"
 #include "region/region.hpp"
 #include "support/exp_ref.hpp"
+#include "support/log_checks.hpp"
 #include "support/gate.hpp"
 #include "support/guard.hpp"
 #include "support/oracle.hpp"
@@ -45,52 +46,11 @@ limb *place(gate::guarded<limb> &g, int64_t need) {
 }
 bool below_intact(const limb *z) { return z[-1] == canary && z[-2] == canary && z[-3] == canary && z[-4] == canary; }
 
-uint64_t cases[2], zero_results[2], wide_cases, tiny_cases;
-double worst[2];
+uint64_t cases[2], zero_results[2], tiny_cases;
 
 int64_t need_of(bool p1, const fx &x, int64_t leps) { return p1 ? sbn4::fp::log1p_need(x, leps) : sbn4::fp::log_need(x, leps); }
 fxr call(bool p1, limb *z, const fx &x, int64_t leps) {
     return p1 ? sbn4::core::fp::log1p(z, x, leps) : sbn4::core::fp::log(z, x, leps);
-}
-
-// Y = x (log) or 1 + x (log1p) as Yb 2^sy exactly (Y > 0)
-void y_of(bool p1, const fx &x, big &Yb, int64_t &sy) {
-    const int64_t n = sbn4::fp::len(x.ns);
-    big X(x.d, x.d + n);
-    trim(X);
-    const int64_t sx = 64 * (x.e - n);
-    if (!p1) {
-        Yb = X, sy = sx;
-        return;
-    }
-    sy = sx < 0 ? sx : 0;
-    const big Xs = shl(X, sx - sy), one = pow2(-sy);
-    Yb = (x.ns & sbn4::fp::sign_bit) ? subb(one, Xs) : addb(Xs, one);
-}
-
-// fx of a signed integer V 2^(64 g) (V's limbs in buf)
-fx fx_of(big &buf, int64_t g, bool neg) {
-    trim(buf);
-    if (buf.empty()) return fx{nullptr, 0, 0};
-    return fx{buf.data(), g + int64_t(buf.size()), uint64_t(buf.size()) | (neg ? sbn4::fp::sign_bit : 0)};
-}
-
-// sign(A 2^sa - B 2^sb) for naturals
-int cmp_scaled(const big &A, int64_t sa, const big &B, int64_t sb) {
-    const int64_t s = std::min(sa, sb);
-    return cmpb(shl(A, sa - s), shl(B, sb - s));
-}
-
-// e^v 2^F within err as refv; v = 0: exactly 1
-refv exp_of(const fx &v, int64_t nb) {
-    if (!sbn4::fp::len(v.ns)) {
-        refv r;
-        r.F = nb + 96;
-        r.E = pow2(r.F);
-        r.err = {};
-        return r;
-    }
-    return ref_exp(v, nb, std::max<int64_t>(10, int64_t(std::sqrt(double(nb)))));
 }
 
 // One call checked
@@ -113,63 +73,7 @@ void one(bool p1, const fx &x, int64_t leps, const char *what) {
     CHECK_MSG(r.e == r2.e && r.ns == r2.ns && std::memcmp(z, z2, size_t(nz) * 8) == 0, "%s %s: not deterministic", nm, what);
     CHECK(std::equal(keep.begin(), keep.end(), x.d));
     zero_results[p1] += nz == 0;
-    big Yb;
-    int64_t sy;
-    y_of(p1, x, Yb, sy);
-    // the sign: f(x) > 0 iff Y > 1
-    if (nz) {
-        const bool yneg = cmp_scaled(Yb, sy, big{1}, 0) < 0;
-        CHECK_MSG(bool(r.ns & sbn4::fp::sign_bit) == yneg, "%s %s: sign", nm, what);
-    }
-    // delta = Y e^-z - 1: M = Yb E (scale 2^(sy - F)) against T = 1
-    big zb(z, z + nz);
-    const fx mz = fx_of(zb, L2, !(r.ns & sbn4::fp::sign_bit) && nz);   // -z
-    const int64_t nb = -leps + 24 + (leps < 0 ? 0 : 24);
-    const refv ref = exp_of(mz, nb);
-    const big M = mulb(Yb, ref.E), eM = addb(mulb(Yb, ref.err), big{1});
-    // compare at scale 2^(sy - F): T = 2^(F - sy) (sy - F < 0 always: F > -sy for the scales here)
-    const int64_t sc = sy - ref.F;
-    const big Ms = sc >= 0 ? shl(M, sc) : M, eMs = sc >= 0 ? shl(eM, sc) : eM;
-    const int64_t ts = sc >= 0 ? 0 : -sc;   // T = 2^ts in Ms's units
-    const big T = pow2(ts);
-    const big dif = cmpb(Ms, T) >= 0 ? subb(Ms, T) : subb(T, Ms);
-    const big dtot = addb(dif, eMs);
-    if (cmpb(shl(dtot, 8), T) < 0) {   // |delta| < 2^-8: |log(1 + delta)| <= |delta| (1 + 2^-7) < 2^leps
-        const big lhs = addb(shl(dtot, 7), dtot);   // dtot (2^7 + 1)
-        const int64_t rs = ts + leps + 7;            // 2^leps T 2^7
-        const bool ok = rs >= 0 && cmpb(lhs, pow2(rs)) < 0;
-        CHECK_MSG(ok, "%s %s: |error| >= 2^%lld (k %lld, n %lld, e %lld, neg %d)", nm, what, (long long)leps,
-                  (long long)need, (long long)sbn4::fp::len(x.ns), (long long)x.e, int(bool(x.ns & sbn4::fp::sign_bit)));
-        if (!dif.empty()) worst[p1] = std::max(worst[p1], std::exp2(double(bitlen(dif) - (ts + leps))));
-        return;
-    }
-    // the interval: e^(z - a) < Y < e^(z + a), a = 2^min(leps, 64 L2 + 2) (the kernel's 4 units: stronger than the
-    // contract; z - a, z + a exact on grid g)
-    ++wide_cases;
-    const int64_t la = std::min<int64_t>(leps, 64 * L2 + 2);
-    const int64_t g = std::min<int64_t>(L2, la >= 0 ? la / 64 : -((-la + 63) / 64));
-    const big a = pow2(la - 64 * g);
-    big Zg = shl(big(z, z + nz), 64 * (L2 - g));
-    trim(Zg);
-    const bool zneg = r.ns & sbn4::fp::sign_bit;
-    for (int side = 0; side < 2; ++side) {   // side 0: z - a, 1: z + a
-        // V = z + (side ? a : -a), signed
-        big V;
-        bool vneg;
-        const bool add = (side == 1) != zneg;   // |z| + a, else ||z| - a|
-        if (add) V = addb(Zg, a), vneg = zneg;
-        else if (cmpb(Zg, a) >= 0) V = subb(Zg, a), vneg = zneg;
-        else V = subb(a, Zg), vneg = !zneg;
-        const fx v = fx_of(V, g, vneg && !V.empty());
-        const refv e = exp_of(v, nb);
-        // Y 2^F against E -+ err
-        const int64_t s2 = std::min<int64_t>(sy + e.F, 0);
-        const big Ys = shl(Yb, sy + e.F - s2), Eh = shl(addb(e.E, e.err), -s2);
-        const big El = shl(cmpb(e.E, e.err) >= 0 ? subb(e.E, e.err) : big{}, -s2);
-        const bool ok = side == 0 ? cmpb(Ys, Eh) > 0 : cmpb(Ys, El) < 0;
-        CHECK_MSG(ok, "%s %s: |error| >= 2^%lld on the %s side (k %lld, e %lld)", nm, what, (long long)leps,
-                  side ? "upper" : "lower", (long long)need, (long long)x.e);
-    }
+    logchk::value(p1, z, r, x, leps, need, what);
 }
 
 big digits(size_t n, unsigned pattern) {
@@ -341,18 +245,7 @@ void closeness(bool p1, int64_t k) {
     }
 }
 
-// log 2 2^F within N units: sum_(j >= 1) floor(2^F / (j 2^j))
-big log2_ref(int64_t F, int64_t &units) {
-    big S, t = pow2(F);
-    int64_t j = 1;
-    for (;; ++j) {
-        t = shr(t, 1);   // 2^(F - j)
-        if (t.empty()) break;
-        S = addb(S, divsmall(t, limb(j)));
-    }
-    units = j + 1;
-    return S;
-}
+using logchk::log2_ref;
 
 // huge exponents: x1 = x0 B^m, log x1 - log x0 = 64 m log 2 (z0 checked by one(), on a grid 8 bits finer)
 void huge(int64_t k) {
@@ -396,8 +289,8 @@ void huge(int64_t k) {
     }
 }
 
-// The exec entries (api/fp.hpp, plan/flog.hpp): the S kernel's bits to 511 limbs, unsupported above (size_limit) and
-// outside the domain (domain), z and out untouched then
+// The exec entries (api/fp.hpp, plan/flog.hpp): the S kernel's bits to 511 limbs, the plan's at 512; outside the domain
+// unsupported (domain), z and out untouched then
 void api_calls() {
     big d = digits(520, 0);
     d.back() = 7;
@@ -412,9 +305,9 @@ void api_calls() {
             if (k <= sbn4::core::fp::log_max_limbs) {
                 r = call(p1, z, x, leps);
                 CHECK(st.ok() && r.e == r2.e && r.ns == r2.ns && std::memcmp(z, z2, size_t(sbn4::fp::len(r.ns)) * 8) == 0);
-            } else {
-                CHECK(st.c == sbn4::code::unsupported && st.about == sbn4::subject::size_limit && r2.e == 7 && r2.ns == 7 &&
-                      z2[0] == canary);
+            } else {   // (the plan above: tests/gate/fp_log_large_gate.cpp)
+                CHECK(st.ok());
+                if (st.ok()) logchk::check(p1 != 0, z2, r2, x, leps, "the plan at 512");
             }
         }
     const fx xn{d.data(), 1, 3 | sbn4::fp::sign_bit};   // log: x < 0; log1p: x <= -1
@@ -501,8 +394,8 @@ int main() {
     stack_and_allocation();
     std::printf("fp_log_gate: log %llu cases (%llu zero, worst |error| / 2^leps %.3f), log1p %llu (%llu zero, %llu tiny, "
                 "worst %.3f), %llu on the interval check, %.2f s\n", (unsigned long long)cases[0],
-                (unsigned long long)zero_results[0], worst[0], (unsigned long long)cases[1],
-                (unsigned long long)zero_results[1], (unsigned long long)tiny_cases, worst[1],
-                (unsigned long long)wide_cases, gate::seconds() - t0);
+                (unsigned long long)zero_results[0], logchk::worst[0], (unsigned long long)cases[1],
+                (unsigned long long)zero_results[1], (unsigned long long)tiny_cases, logchk::worst[1],
+                (unsigned long long)logchk::wide_cases, gate::seconds() - t0);
     return gate::finish("fp_log_gate");
 }

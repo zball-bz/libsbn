@@ -1,0 +1,18 @@
+top chunks: A one unit 2^-64 high: caught: gate fp_log_large_gate: FAIL (4.42 s of 5 s, exit 1) | 
+chunk applied on the wrong side: caught: gate fp_log_large_gate: FAIL (4.72 s of 5 s, exit 1) | 
+2^c0 one short: caught: gate fp_log_large_gate: FAIL (10.00 s of 5 s, exit timeout) | 
+primes' sum with the wrong sign: caught: gate fp_log_large_gate: FAIL (9.43 s of 5 s, exit 1) | 
+atanh one term short: caught: gate fp_log_large_gate: FAIL (4.42 s of 5 s, exit 1) | 
+reading without delta^2 / 2: SURVIVED: gate fp_log_large_gate: ok (4.42 s of 5 s, exit 0) | gate fp_log_gate: ok (2.12 s of 5 s, exit 0) | 
+U - V sign lost: caught: gate fp_log_large_gate: FAIL (4.42 s of 5 s, exit 1) | 
+log1p: 1 + x one limb short: caught: gate fp_log_large_gate: FAIL (4.42 s of 5 s, exit 1) | 
+near 1 below: carry dropped: caught: gate fp_log_large_gate: FAIL (4.27 s of 5 s, exit 1) | 
+tiny log1p: x^2 / 2 sign: caught: gate fp_log_large_gate: FAIL (4.42 s of 5 s, exit 1) | 
+tiny log1p: x^3 / 6: caught: gate fp_log_large_gate: FAIL (4.42 s of 5 s, exit 1) | 
+t one limb coarser: caught: gate fp_log_large_gate: FAIL (4.47 s of 5 s, exit 1) | 
+e^n on the wrong side: caught: gate fp_log_large_gate: FAIL (10.00 s of 5 s, exit timeout) | 
+depth one too deep: SURVIVED: gate fp_log_large_gate: ok (4.52 s of 5 s, exit 0) | gate fp_log_gate: ok (2.12 s of 5 s, exit 0) | 
+chunk sum one limb off: caught: gate fp_log_large_gate: FAIL (5.57 s of 5 s, exit 1) | 
+U from y one limb short: SURVIVED: gate fp_log_large_gate: ok (4.42 s of 5 s, exit 0) | gate fp_log_gate: ok (2.12 s of 5 s, exit 0) | 
+prime powers not cut: SURVIVED: gate fp_log_large_gate: ok (4.37 s of 5 s, exit 0) | gate fp_log_gate: ok (2.12 s of 5 s, exit 0) | 
+2 atanh(t) at t's grid + 1: caught: gate fp_log_large_gate: FAIL (4.47 s of 5 s, exit 1) | 

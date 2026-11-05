@@ -21,13 +21,16 @@
 //   exp, expm1                              the S kernel to 512, the multi-prime reduction to 4101 limbs (expm1: 3074),
 //                                           bit-burst with e^n above to 2^22 (plan/fexp.hpp), unsupported beyond; with
 //                                           a basis of the caller's (series/exp_basis.hpp) its reduction above 4101
-//   log, log1p                              the S kernel to 511 (plan/flog.hpp), unsupported above for now; outside the
-//                                           domain (x <= 0, resp. x <= -1) unsupported, subject::domain
+//   log, log1p                              the S kernel to 511, the multi-prime reduction to 4101 limbs, bit-burst
+//                                           with e^n above to 3145726 (plan/flog.hpp), unsupported beyond; with a basis
+//                                           (exp's) its reduction above 4101; outside the domain (x <= 0, resp. x <= -1)
+//                                           unsupported, subject::domain
 // Same contract as the S kernels: |z - exact| < 2^leps, z normalized within its need, z disjoint from the inputs.
 // Failure (contract 02) only above the inline range: insufficient (subject::memory_bytes: e.stack's room is below the
 // smallest plan, needed = its quote) or unsupported (beyond the products' limits); z and out are then untouched.
 // Plan once, run many: plan::fp_mul_query / fp_mul_execute, fp_inv_query / fp_inv_execute, fp_rsqrt_query /
-// fp_rsqrt_execute, fp_div_query / fp_div_execute, fp_sqrt_query / fp_sqrt_execute, fp_cbrt_query / fp_cbrt_execute, fp_exp_query / fp_exp_execute (plan/fexp.hpp), fp_describe (plan/fp.hpp; one
+// fp_rsqrt_execute, fp_div_query / fp_div_execute, fp_sqrt_query / fp_sqrt_execute, fp_cbrt_query / fp_cbrt_execute, fp_exp_query / fp_exp_execute (plan/fexp.hpp), fp_log_query /
+// fp_log_execute (plan/flog.hpp), fp_describe (plan/fp.hpp; one
 // name each, in sbn4::plan).
 #pragma once
 #include "core/fp/kernel.hpp"
@@ -113,6 +116,20 @@ namespace sbn4::fp {
 [[nodiscard]] inline status log1p(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,
                                   const plan::tuning &tu = plan::default_tuning()) noexcept {
     return plan::fp_log1p_call(e, out, z, x, leps, tu);
+}
+// The same with a basis (exp's: series/exp_basis.hpp, plan::fp_exp_basis_open): taken where the result's limbs are above
+// the prime logs (4101) and within the basis.
+[[nodiscard]] inline status log(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,
+                                const plan::fp_exp_basis &basis,
+                                const plan::tuning &tu = plan::default_tuning()) noexcept {
+    SBN4_REQUIRE(basis.head, "fp log: an open basis");
+    return plan::fp_log_call(e, out, z, x, leps, tu, &basis);
+}
+[[nodiscard]] inline status log1p(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,
+                                  const plan::fp_exp_basis &basis,
+                                  const plan::tuning &tu = plan::default_tuning()) noexcept {
+    SBN4_REQUIRE(basis.head, "fp log1p: an open basis");
+    return plan::fp_log1p_call(e, out, z, x, leps, tu, &basis);
 }
 
 }  // namespace sbn4::fp
