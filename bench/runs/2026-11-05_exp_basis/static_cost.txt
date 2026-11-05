@@ -1,0 +1,12 @@
+clock pin 4.55 GHz on cpus 3,19
+k   535: total    149.2 us; log2 0.5 (0.34%) reduce 9.8 (6.59%) P,Q 2.2 (1.45%) burst 0.0 (0.01%) sinh 123.0 (82.41%) mul 3.0 (1.99%) div 9.2 (6.18%) other 1.5
+k   609: total    185.4 us; log2 0.7 (0.37%) reduce 11.0 (5.93%) P,Q 2.2 (1.19%) burst 0.0 (0.01%) sinh 154.5 (83.35%) mul 3.9 (2.08%) div 10.6 (5.69%) other 2.5
+k   724: total    245.8 us; log2 0.8 (0.31%) reduce 12.7 (5.17%) P,Q 2.8 (1.14%) burst 0.0 (0.01%) sinh 209.2 (85.10%) mul 4.3 (1.76%) div 13.8 (5.60%) other 2.2
+k   861: total    332.0 us; log2 1.0 (0.29%) reduce 14.8 (4.47%) P,Q 2.9 (0.88%) burst 0.0 (0.01%) sinh 288.4 (86.88%) mul 4.9 (1.49%) div 17.3 (5.21%) other 2.6
+k  1024: total    437.2 us; log2 1.0 (0.23%) reduce 17.7 (4.04%) P,Q 3.3 (0.74%) burst 0.0 (0.00%) sinh 383.5 (87.73%) mul 5.7 (1.30%) div 21.4 (4.89%) other 4.6
+k  1448: total    629.3 us; log2 1.6 (0.26%) reduce 24.4 (3.88%) P,Q 5.8 (0.92%) burst 264.3 (42.01%) sinh 269.4 (42.81%) mul 13.7 (2.18%) div 33.0 (5.25%) other 16.9
+k  2048: total    890.2 us; log2 2.1 (0.24%) reduce 33.6 (3.78%) P,Q 10.8 (1.21%) burst 408.3 (45.87%) sinh 365.5 (41.06%) mul 19.1 (2.14%) div 43.5 (4.89%) other 7.2
+k  2896: total   1402.5 us; log2 3.0 (0.21%) reduce 47.7 (3.40%) P,Q 18.2 (1.30%) burst 654.5 (46.67%) sinh 575.9 (41.06%) mul 29.7 (2.12%) div 66.3 (4.73%) other 7.2
+k  4096: total   2222.5 us; log2 4.2 (0.19%) reduce 65.9 (2.96%) P,Q 25.3 (1.14%) burst 987.5 (44.43%) sinh 993.9 (44.72%) mul 44.4 (2.00%) div 91.1 (4.10%) other 10.3
+k  4101: total   2200.7 us; log2 4.2 (0.19%) reduce 66.2 (3.01%) P,Q 20.4 (0.93%) burst 978.2 (44.45%) sinh 986.2 (44.81%) mul 44.7 (2.03%) div 91.0 (4.14%) other 9.8
+# exit 0, 0.2 s wall, cooled 0.0 s, busiest outside the set: cpu0 6%, cpu6 5%, cpu1 0%, cpu2 0%

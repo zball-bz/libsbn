@@ -1,0 +1,16 @@
+clock pin 4.55 GHz on cpus 3,19
+k   4102 n  7: dot     34.3 us (1.20 ns/limb-row), mul_1 passes     11.0 us (0.38 ns), ratio 0.321, same
+k   4102 n 13: dot     63.4 us (1.19 ns/limb-row), mul_1 passes     20.1 us (0.38 ns), ratio 0.317, same
+k   4102 n 25: dot    121.7 us (1.19 ns/limb-row), mul_1 passes     38.6 us (0.38 ns), ratio 0.317, same
+k   4102 n 64: dot    311.6 us (1.19 ns/limb-row), mul_1 passes     98.1 us (0.37 ns), ratio 0.315, same
+# exit 0, 0.2 s wall, cooled 0.0 s, busiest outside the set: cpu0 10%, cpu16 6%, cpu18 6%, cpu1 0%
+k   8192 n  7: dot     68.5 us (1.19 ns/limb-row), mul_1 passes     21.8 us (0.38 ns), ratio 0.318, same
+k   8192 n 13: dot    127.1 us (1.19 ns/limb-row), mul_1 passes     40.4 us (0.38 ns), ratio 0.318, same
+k   8192 n 25: dot    243.8 us (1.19 ns/limb-row), mul_1 passes     77.2 us (0.38 ns), ratio 0.317, same
+k   8192 n 64: dot    622.1 us (1.19 ns/limb-row), mul_1 passes    196.3 us (0.37 ns), ratio 0.316, same
+# exit 0, 0.3 s wall, cooled 0.0 s, busiest outside the set: cpu0 10%, cpu2 3%, cpu7 3%, cpu9 3%
+k  65536 n  7: dot    551.6 us (1.20 ns/limb-row), mul_1 passes    178.3 us (0.39 ns), ratio 0.323, same
+k  65536 n 13: dot   1018.7 us (1.20 ns/limb-row), mul_1 passes    324.5 us (0.38 ns), ratio 0.319, same
+k  65536 n 25: dot   1953.1 us (1.19 ns/limb-row), mul_1 passes    619.6 us (0.38 ns), ratio 0.317, same
+k  65536 n 64: dot   5279.0 us (1.26 ns/limb-row), mul_1 passes   1998.6 us (0.48 ns), ratio 0.379, same
+# exit 0, 2.2 s wall, cooled 0.0 s, busiest outside the set: cpu0 11%, cpu6 4%, cpu16 2%, cpu2 2%
