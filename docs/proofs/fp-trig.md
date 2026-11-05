@@ -185,6 +185,19 @@ t = X − q·PI2 的误差 < (1 + q·err_π) B^−WR < 2 B^m err_π B^−WR = 2 
   < J·(B + 8) B^−2 + 2N + 12 个单位。tan = 两者之比（一次除法，网格 −Wd）；极点附近 Wd 加 2 lz + 2，理由同 §8。
 - 象限：sin |x| = [sin t, cos t, −sin t, −cos t][q mod 4]，cos 同理，tan |x| = tan t（q 偶）或 −cot t（q 奇）。
 
+**减半（`sct_halved`，TRIG_HALVE = 32，2026-11-06）：** t 的前导零位 z_t < 32 时（t ≥ 1 时多一次）先算 θ = t 2^−h，h = 32 − z_t，
+在 Wh = Wd + ⌈2h/64⌉ = Wd + 1 个小数 limb 上（2h 位守护给倍角的 4^h；开方的 2^z 和其余落在 Wd 自己的守护 limb 里）；θ 精确（移位）。exp(iθ) 照上面算，g = 1 − cos θ 由一次除法
+（网格 −Wh，误差 < 4 + J·10 个 B^−Wh 单位，§11）。倍角 h 次：g(2φ) = 2 (2g − g²)，每次一个高半积（少 0 或 1）：绝对误差 ε ←
+4(1 − g) ε + 4 ≤ 4ε + 4，h 次后 < 4^h (ε₀ + 2) ≤ 2^64 (ε₀ + 2) 个 B^−Wh 单位 = ε₀ + 2 个 B^−Wd 单位。cos t = 1 − g；
+sin t = √(2g − g²)（sin t ≥ 0），开方在网格 −Wh 上：√ 的输入误差 δ 放大 1/(2 sin t)，t ≥ 2^−(z_t+1) 时 sin t > 2^−(z_t+2)，
+2^(z_t+1) δ ≤ 2^32 δ：< 2^36 个 B^−Wd 单位，远小于 Wd 的守护 limb（2^64）。tan = sin t / cos t（一次除法，网格 −Wh）。FLINT 的 `sin_cos_notab.c` 同样的减半
+和倍角（它从 r = 24..32 开始）。
+
+**三个积的复乘（TRIG_CMUL3，2026-11-06）：** (Ur + iUi)(C ± iS)：k1 = C (Ur + Ui)，k2 = Ur (±S − C)，k3 = Ui (C ± S)，实部 k1 − k3，虚部
+k1 + k2。每个积按相对 B^−cut 截断，所以绝对误差 < 3 B^−cut |U| (|C| + |S|) ≤ 6 B^−cut |U| D：和四个积时的界同阶（只差常数），§11 的 δ 里
+每步 8 B^−(Wd+2) 改成 12 B^−(Wd+2)。抵消（Ui 远小于 Ur 时）只损相对精度，不损这个绝对界；sin、cos、tan 和 atan 用的都是绝对界（tan
+在极点附近按 §8 多出的 limb 算）。
+
 ## 14. atan：对偶（`atan_core`、`read_angle`）
 
 θ = atan2(Y, X)，0 ≤ Y ≤ X。U + iV = X + iY（截到 cut），每块乘 e^(∓i u β)（§11 的 C ∓ iS，正的实数倍在 V/U 里约掉），角度在 A 上精确累加：
