@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The prime sieve (sieve/prime_sieve.hpp; docs/design/sieve.md section 4).
+#include "gen/entries.hpp"
 #include "nt/prime_sieve.hpp"
 #include "common/check.hpp"
 #include "nt/gen/sieve_wheel.hpp"
@@ -426,7 +427,7 @@ status prime_sieve_query(uint64_t a, uint64_t b, const prime_limits &lim, prime_
         status s;
         s.c = code::unsupported;
         s.about = subject::size_limit;
-        s.value = 1;
+        s.value = spec::limit_prime_sieve_end.id;
         return s;
     }
     p.a = a, p.b = std::max(a, b);

@@ -16,6 +16,7 @@
 #pragma once
 #include "common/frame.hpp"
 #include "common/status.hpp"
+#include "gen/entries.hpp"
 #include "team/exec.hpp"
 #include <cstdint>
 #include <cstring>
@@ -47,12 +48,15 @@ struct poly_sieve_limits {
 
 // status{unsupported, size_limit, value}: the spec is outside these limits
 enum : uint32_t {
-    poly_limit_forms = 1,       // count outside 1 .. 16, a degree outside 1 .. 4, a zero leading coefficient, k0 >= k1
-    poly_limit_magnitude = 2,   // a value may reach 2^64 (sum |c_i| (k1 - 1)^i >= 2^64)
-    poly_limit_monotone = 3,    // a form is not monotone on the range (its Taylor coefficients at an end have mixed signs)
-    poly_limit_positive = 4,    // a value below 1
-    poly_limit_content = 5,     // the coefficients have a common factor
+    poly_limit_forms = 401,       // count outside 1 .. 16, a degree outside 1 .. 4, a zero leading coefficient, k0 >= k1
+    poly_limit_magnitude = 402,   // a value may reach 2^64 (sum |c_i| (k1 - 1)^i >= 2^64)
+    poly_limit_monotone = 403,    // a form is not monotone on the range (its Taylor coefficients at an end have mixed signs)
+    poly_limit_positive = 404,    // a value below 1
+    poly_limit_content = 405,     // the coefficients have a common factor
 };
+static_assert(poly_limit_forms == spec::limit_poly_forms.id && poly_limit_magnitude == spec::limit_poly_magnitude.id &&
+              poly_limit_monotone == spec::limit_poly_monotone.id && poly_limit_positive == spec::limit_poly_positive.id &&
+              poly_limit_content == spec::limit_poly_content.id);
 
 // The plan value (contract 05: typed, fixed size, every byte defined).
 struct poly_sieve_plan {

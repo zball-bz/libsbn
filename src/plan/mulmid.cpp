@@ -483,8 +483,7 @@ status mulmid_query(size_t an, size_t bn, const mul_limits &limits, mulmid_plan 
 status mulmid_query_method(size_t an, size_t bn, const mulmid_method &m, const mul_limits &limits, mulmid_plan &p,
                            const tuning &tu) noexcept {
     status unsupported;
-    unsupported.c = code::unsupported;
-    unsupported.about = subject::size_limit;
+    unsupported.c = code::unsupported;   // (a forced method that cannot run the shape: not a limit)
     switch (m.tier) {
     case mulmid_tier::u52:
         if (!core::mulmid_u52_supported(an, bn)) return unsupported;

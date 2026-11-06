@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // exp's basis (series/exp_basis.hpp; docs/proofs/fp-exp.md 21-23).
+#include "gen/entries.hpp"
 #include "series/exp_basis.hpp"
 #include "series/basis_lattice.hpp"
 #include "common/check.hpp"
@@ -21,9 +22,9 @@ constexpr unsigned NMAX = plan::fp_exp_basis_primes_max;
 constexpr unsigned TB = gen::exp_basis_table_primes;   // the table's primes (to 97)
 constexpr uint64_t take_bytes(uint64_t bytes) noexcept { return bytes + 63; }
 
-status unsupported(uint64_t needed, uint64_t limit) noexcept {
+status unsupported(uint32_t id, uint64_t needed, uint64_t limit) noexcept {
     status s;
-    s.c = code::unsupported, s.about = subject::size_limit, s.needed = needed, s.limit = limit;
+    s.c = code::unsupported, s.about = subject::size_limit, s.value = id, s.needed = needed, s.limit = limit;
     return s;
 }
 status insufficient(uint64_t needed, uint64_t limit) noexcept {
@@ -274,18 +275,18 @@ void divide_signed(limb *row, int64_t n, int64_t d) noexcept {
 
 status exp_basis_query(unsigned n, int64_t k, const series_limits &lim, exp_basis_plan &p) noexcept {
     p = exp_basis_plan{};
-    if (n < 1 || n > NMAX) return unsupported(n, NMAX);
-    if (k < 1 || k > plan::fp_exp_kmax(false)) return unsupported(uint64_t(k), uint64_t(plan::fp_exp_kmax(false)));
+    if (n < 1 || n > NMAX) return unsupported(spec::limit_exp_basis_primes.id, n, NMAX);
+    if (k < 1 || k > plan::fp_exp_kmax(false)) return unsupported(spec::limit_exp_basis_limbs.id, uint64_t(k), uint64_t(plan::fp_exp_kmax(false)));
     shape S;
     first_primes(n, S.p);
     for (unsigned j = 0; j < n; ++j) S.omega[j] = omega_of(j, S.p[j]);
     pairs P;
-    if (!pairs_of(n, S.p, P)) return unsupported(n, NMAX);
+    if (!pairs_of(n, S.p, P)) return unsupported(spec::limit_exp_basis_primes.id, n, NMAX);
     S.nb = std::min(n, TB);
     // (the inverse's work matrix on the machine stack here: 25 x 50 rationals, 40 KB)
     rat A[TB][2 * TB];
     inverse X;
-    if (!inverse_of(P, S.nb, A, X) || !shape_of(n, k, P, X, S)) return unsupported(n, NMAX);
+    if (!inverse_of(P, S.nb, A, X) || !shape_of(n, k, P, X, S)) return unsupported(spec::limit_exp_basis_primes.id, n, NMAX);
     p.n = n, p.k = k, p.L = S.L, p.leps = S.leps, p.wmax = S.wmax, p.levels = S.levels;
     p.threads = std::max(lim.threads, 1u);
     p.bytes = plan::fp_exp_basis_bytes(n, S.L, S.levels);

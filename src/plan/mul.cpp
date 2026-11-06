@@ -383,11 +383,21 @@ void ntt48_run(const exec &e, const ntt48_plan &p, limb *r, const limb *a, const
 }
 
 // An NTT48 product inside a composite: its query without a budget (the composite's quote holds it), so the same plan
-// at the query and at the execution. Its sizes are within the tier's limits: the composite's own are.
-ntt48_plan ntt48_inner(size_t an, size_t bn, bool square, bool loaded = false) noexcept {
+// at the query and at the execution. At execution its sizes are within the tier's limits (the composite's query
+// refused the shapes whose products are not); at a composite's query (rule.beyond) a product past the tier records its
+// status there and plans as nothing (false).
+bool ntt48_inner(size_t an, size_t bn, bool square, const mul_rule &rule, ntt48_plan &p) noexcept {
+    const status s = ntt48_quote(an, bn, square, 0, p, 1, rule.loaded);
+    if (s.ok()) return true;
+    SBN4_INVARIANT(rule.beyond, "an NTT48 product inside a composite within the tier's limits");
+    if (rule.beyond->ok()) *rule.beyond = s;
+    p = ntt48_plan{};
+    return false;
+}
+// At execution: the same plan, past the tier the invariant.
+ntt48_plan ntt48_inner_run(size_t an, size_t bn, bool square, bool loaded) noexcept {
     ntt48_plan p;
-    const status s = ntt48_quote(an, bn, square, 0, p, 1, loaded);
-    SBN4_INVARIANT(s.ok(), "an NTT48 product inside a composite within the tier's limits");
+    (void)ntt48_inner(an, bn, square, mul_rule{nullptr, 1, false, loaded}, p);
     return p;
 }
 
@@ -842,7 +852,8 @@ mul_need routed_need(size_t an, size_t bn, bool square, const mul_route &rt, con
     case mul_tier::pq16_fold:
         return folded_need(an, bn, square, rt.shape, rule);
     case mul_tier::ntt48:
-        return {ntt48_frame(ntt48_inner(an, bn, square, rule.loaded)), 1};
+        if (ntt48_plan p; ntt48_inner(an, bn, square, rule, p)) return {ntt48_frame(p), 1};
+        return {};
     case mul_tier::blocked:
         return blocked_need(bn, rt.blk);
     default:
@@ -870,7 +881,7 @@ void run_route(const exec &e, limb *r, const limb *a, size_t an, const limb *b, 
         mul_folded(e, r, a, an, b, bn, rt.shape, rule);
         return;
     case mul_tier::ntt48:
-        ntt48_run(e, ntt48_inner(an, bn, square, rule.loaded), r, a, b);
+        ntt48_run(e, ntt48_inner_run(an, bn, square, rule.loaded), r, a, b);
         return;
     case mul_tier::blocked:
         blocked_run(e, r, a, an, b, bn, rt.blk, *rule.tu);
@@ -1135,7 +1146,7 @@ mul_tier mul_rule_route(size_t an, size_t bn, const mul_rule &rule, core::pq16_s
     const mul_route rt = route_rule(an, bn, false, rule);
     shape = rt.shape, ntt = ntt48_plan{};
     if (team_ntt48(an, bn, false, rule, rt, ntt)) return mul_tier::ntt48;   // a team's L tier (its handover included)
-    if (rt.tier == mul_tier::ntt48) ntt = ntt48_inner(an, bn, false, rule.loaded);
+    if (rt.tier == mul_tier::ntt48) (void)ntt48_inner(an, bn, false, rule, ntt);
     return rt.tier;
 }
 

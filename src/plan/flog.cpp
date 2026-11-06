@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // log and log1p above the S tier (plan/flog.hpp; docs/proofs/fp-log.md sections 10-16).
+#include "gen/entries.hpp"
 #include "plan/flog.hpp"
 #include "plan/fexp_parts.hpp"
 
@@ -567,6 +568,7 @@ status fp_log_query(int64_t k, bool m1, const mul_limits &lim, fp_log_plan &p, c
         status r;
         r.c = code::unsupported;
         r.about = subject::size_limit;
+        r.value = spec::limit_fp_log_limbs.id;
         r.needed = uint64_t(k);
         r.limit = uint64_t(fp_log_kmax());
         return r;

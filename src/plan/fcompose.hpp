@@ -4,6 +4,7 @@
 #pragma once
 #include "core/fp/kernel.hpp"
 #include "common/status.hpp"
+#include "gen/entries.hpp"
 #include <algorithm>
 #include <cstring>
 
@@ -21,8 +22,8 @@ inline status insufficient(uint64_t needed, uint64_t limit) noexcept {
     s.c = code::insufficient, s.about = subject::memory_bytes, s.needed = needed, s.limit = limit;
     return s;
 }
-inline status size_limit(int64_t k, int64_t lim) noexcept {
-    return status{code::unsupported, subject::size_limit, 0, uint64_t(k), uint64_t(lim)};
+inline status size_limit(uint32_t id, int64_t k, int64_t lim) noexcept {
+    return status{code::unsupported, subject::size_limit, id, uint64_t(k), uint64_t(lim)};
 }
 inline status domain() noexcept { return status{code::unsupported, subject::domain, 0, 0, 0}; }
 inline fx mag(const fx &a) noexcept { return fx{a.d, a.e, a.ns & ~fp::sign_bit}; }

@@ -318,7 +318,7 @@ int64_t fp_hyp_kmax() noexcept { return std::min(fp_exp_kmax(true), fp_log_kmax(
 
 status fp_hyp_query(int64_t k, fp_hyp_fn fn, const mul_limits &lim, fp_hyp_plan &p, const tuning &tu,
                     const fp_exp_basis *basis) noexcept {
-    if (k > fp_hyp_kmax()) return size_limit(k, fp_hyp_kmax());
+    if (k > fp_hyp_kmax()) return size_limit(spec::limit_fp_hyp_limbs.id, k, fp_hyp_kmax());
     fp_hyp_plan q{};
     q.k = k;
     q.fn = uint8_t(fn);
@@ -349,7 +349,7 @@ status fp_hyp_fresh(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,
         out = fxr{0, 0};
         return ok_status();
     }
-    if (k > fp_hyp_kmax()) return size_limit(k, fp_hyp_kmax());
+    if (k > fp_hyp_kmax()) return size_limit(spec::limit_fp_hyp_limbs.id, k, fp_hyp_kmax());
     // the run in the frame's room (each piece's own call checks its room; no quote on the way); a piece short of room:
     // insufficient with the quote (z and out untouched: z is written last)
     fxr o{};

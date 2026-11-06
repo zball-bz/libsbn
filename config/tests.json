@@ -65,6 +65,15 @@
    ]
   },
   {
+   "name": "limits_gate",
+   "sources": [
+    {
+     "path": "tests/gate/limits_gate.cpp"
+    }
+   ],
+   "support": []
+  },
+  {
    "name": "word_gate",
    "sources": [
     {

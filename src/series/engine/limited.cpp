@@ -177,8 +177,9 @@ void series_window(value &v, int64_t cut) noexcept { window_from(v, cut); }
 int64_t series_top(const value &v) noexcept { return v.n ? top_bit(v) : 0; }
 uint64_t series_limited_bytes(const series_facts &F, const uint64_t *cut, unsigned m, double bits, const series_tree &t,
                               unsigned threads, uint64_t *worker_stack, double *ns, bounds_memo *mm,
-                              series_small *record) noexcept {
+                              series_small *record, status *beyond) noexcept {
     ctx c(F, t, nullptr, threads);
+    c.rule.beyond = beyond;
     need_cache cache;
     c.cache = &cache;
     bounds_memo own;

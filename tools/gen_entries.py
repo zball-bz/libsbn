@@ -30,10 +30,13 @@ SCRATCH = {'none': 'none', 'pq16_scratch': 'pq16_scratch'}
 
 
 def value(expr):
-    m = re.fullmatch(r'2\^(\d+)', expr)
+    m = re.fullmatch(r'2\^(\d+)([+-]\d+)?', expr)
     if m:
-        return 1 << int(m.group(1))
+        return (1 << int(m.group(1))) + int(m.group(2) or 0)
     return int(expr)
+
+
+LIMIT_KINDS = ('mathematical', 'scope', 'representation', 'precondition')
 
 
 def ident(name):
@@ -55,8 +58,12 @@ def render(spec):
            'fp_inv_stack, fp_div_stack, fp_rsqrt_stack, fp_sqrt_stack, fp_cbrt_stack, fp_exp_stack, fp_log_stack, fp_trig_stack };',
            '// The M tier\'s caller scratch as a closed form (none for S entries).',
            'enum class scratch_formula : uint8_t { none, pq16_scratch };', '',
+           '// A limit (contract 02): queries outside it return unsupported, subject::size_limit, value = id (kind',
+           '// precondition: no query reports it; the entries assert it in checked builds). bound: sizes are below it',
+           '// (0: no single bound, the derivation says what).',
+           'enum class limit_kind : uint8_t { mathematical, scope, representation, precondition };',
            'struct limit {', '    unsigned id;', '    const char *name;',
-           '    uint64_t bound;  // sizes are below this', '    const char *derivation;', '};', '',
+           '    uint64_t bound;  // sizes are below this', '    limit_kind kind;', '    const char *derivation;', '};', '',
            'struct size_range {', '    const char *name;', '    uint64_t min, max;  // inclusive', '};', '',
            'struct param {', '    const char *name;', '    perm p;', '};', '',
            'struct entry {', '    const char *name;', '    const char *function;', '    tier t;',
@@ -70,9 +77,16 @@ def render(spec):
            '    // An fp kernel (contract 04): |error| < 2^leps, and its O(1) exactness test (true: the result is exact; "" where',
            '    // contract 04 asks for none: div, inv, sqrt, rsqrt).',
            '    bool fp;', '    const char *fp_exact;', '};', '']
+    ids = set()
     for l in spec['limits']:
+        if l['kind'] not in LIMIT_KINDS or l['id'] in ids:
+            raise SystemExit(f'bad limit kind or a repeated id: {l["name"]}')
+        ids.add(l['id'])
         out.append(f'inline constexpr limit limit_{ident(l["name"])} = {{{l["id"]}, "{l["name"]}", '
-                   f'{value(l["value"])}ull, {json.dumps(l["derivation"])}}};')
+                   f'{value(l["value"])}ull, limit_kind::{l["kind"]}, {json.dumps(l["derivation"])}}};')
+    out.append(f'inline constexpr unsigned limit_count = {len(spec["limits"])};')
+    out.append('inline constexpr const limit *limits[limit_count] = {'
+               + ', '.join(f'&limit_{l["name"]}' for l in spec['limits']) + '};')
     out.append('')
     names = []
     for e in spec['entries']:

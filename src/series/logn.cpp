@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // log(n)'s formula generator (series/logn.hpp; docs/design/logn.md 11).
+#include "gen/entries.hpp"
 #include "series/logn.hpp"
 #include "nt/factor.hpp"
 #include "series/catalog.hpp"
@@ -15,9 +16,9 @@ namespace {
 using i128 = __int128;
 using u128 = unsigned __int128;
 
-status unsupported() noexcept {
+status unsupported(uint32_t id) noexcept {
     status s;
-    s.c = code::unsupported, s.about = subject::size_limit, s.value = 2;
+    s.c = code::unsupported, s.about = subject::size_limit, s.value = id;
     return s;
 }
 
@@ -723,14 +724,14 @@ double log_pair_cost(uint64_t u, uint64_t v, uint32_t &kind) noexcept {
 
 status log_formula_query(uint64_t n, log_formula &primary, log_formula &secondary) noexcept {
     primary = log_formula{}, secondary = log_formula{};
-    if (n < 2) return unsupported();
+    if (n < 2) return unsupported(spec::limit_logn_argument.id);
     nt::word_factor f[nt::word_factor_max];
     const unsigned k = nt::factor_word(n, f);
     uint64_t tp[nt::word_factor_max];
     int te[nt::word_factor_max];
     for (unsigned i = 0; i < k; ++i) tp[i] = uint64_t(f[i].p), te[i] = int(f[i].e);
     context C;   // (the large primes' choices for both formulas)
-    if (!formula(C, n, tp, te, k, primary)) return unsupported();
+    if (!formula(C, n, tp, te, k, primary)) return unsupported(spec::limit_logn_formula.id);
     C.excluded = primary.term, C.nex = primary.count;
     if (!formula(C, n, tp, te, k, secondary)) secondary = log_formula{};
     return ok_status();

@@ -11,6 +11,7 @@
 // out untouched.
 #pragma once
 #include "core/fp/kernel.hpp"
+#include "gen/entries.hpp"
 #include "plan/fexp.hpp"
 #include "plan/fp.hpp"
 #include "plan/mul.hpp"
@@ -20,8 +21,8 @@
 namespace sbn4::plan {
 
 namespace trig_detail {
-inline status size_limit(int64_t k, int64_t lim = core::fp::trig_max_limbs) noexcept {
-    return status{code::unsupported, subject::size_limit, 0, uint64_t(k), uint64_t(lim)};
+inline status size_limit(uint32_t id, int64_t k, int64_t lim) noexcept {
+    return status{code::unsupported, subject::size_limit, id, uint64_t(k), uint64_t(lim)};
 }
 inline status domain() noexcept { return status{code::unsupported, subject::domain, 0, 0, 0}; }
 }  // namespace trig_detail

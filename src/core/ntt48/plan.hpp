@@ -4,6 +4,7 @@
 // planner's.
 #pragma once
 #include "common/plan_shape.hpp"
+#include "gen/entries.hpp"
 #include <cstddef>
 #include <cstdint>
 
@@ -48,6 +49,8 @@ enum : uint32_t {
     ntt48_limit_crt = 102,           // no trunk width fits the CRT capacity of 10 primes
     ntt48_limit_threads = 103,       // threads < 1
 };
+static_assert(ntt48_limit_root_order == spec::limit_ntt48_root_order.id && ntt48_limit_crt == spec::limit_ntt48_crt.id &&
+              ntt48_limit_threads == spec::limit_ntt48_threads.id);
 
 inline size_t ntt48_ring_limbs(const ntt48_plan &p) noexcept { return (size_t(1) << p.row_log) * p.trunk_bits / 8; }
 

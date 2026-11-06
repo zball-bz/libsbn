@@ -1187,7 +1187,7 @@ uint64_t round64(uint64_t x) noexcept { return (x + 63) & ~uint64_t(63); }
 // the root: other parts run at once); the work areas bottom-up, their offsets top-down
 void fork_accounts(fork_plan &P, const hctx &c, unsigned leaf, unsigned i) noexcept {
     fork_node &N = P.node[i];
-    hctx ac{nullptr, plan::mul_rule{c.rule.tu, N.width, false, N.depth > 0}, c.n, c.odd, c.m};
+    hctx ac{nullptr, plan::mul_rule{c.rule.tu, N.width, false, N.depth > 0, c.rule.beyond}, c.n, c.odd, c.m};
     ac.cache = c.cache, ac.lcm = c.lcm, ac.shared = c.shared;
     if (N.child[0] < 0) {
         hval out = out_at(nullptr, N.rooms);
@@ -1725,7 +1725,7 @@ void group_account(harmonic_plan &p, unsigned g, const hctx &c0) noexcept {
         group_account(p, unsigned(G.child[0]), c0), group_account(p, unsigned(G.child[1]), c0);
         G.part[0] = p.group[G.child[0]].bytes, G.part[1] = p.group[G.child[1]].bytes;
     }
-    hctx ac{nullptr, plan::mul_rule{c0.rule.tu, G.width, false, G.depth > 0}, c0.n, c0.odd, c0.m};
+    hctx ac{nullptr, plan::mul_rule{c0.rule.tu, G.width, false, G.depth > 0, c0.rule.beyond}, c0.n, c0.odd, c0.m};
     ac.cache = c0.cache, ac.lcm = c0.lcm, ac.shared = c0.shared, ac.pscratch = c0.pscratch;
     value out[4] = {};
     group_node(ac, p, g, out);
@@ -1734,9 +1734,9 @@ void group_account(harmonic_plan &p, unsigned g, const hctx &c0) noexcept {
     c0.stack_note(std::max(ac.stack, part_stack + (G.width >= 2 ? (uint64_t(64) << 10) : 0)));
 }
 
-status unsupported() noexcept {
+status unsupported(uint32_t limit) noexcept {
     status s;
-    s.c = code::unsupported, s.about = subject::size_limit, s.value = series_limit_terms;
+    s.c = code::unsupported, s.about = subject::size_limit, s.value = limit;
     return s;
 }
 
@@ -1778,10 +1778,12 @@ uint64_t harmonic_terms(uint64_t n, double bits) noexcept {
 status harmonic_query(uint64_t n, uint64_t terms, double bits, const series_limits &lim, const series_switches &sw,
                       harmonic_plan &p) noexcept {
     reset_value(p);
-    if (n < 1 || n >= (uint64_t(1) << 31) || terms < 2 || terms >= (uint64_t(1) << 40) || !(bits >= 64)) return unsupported();
+    if (n < 1 || n >= (uint64_t(1) << 31)) return unsupported(harmonic_limit_n);
+    if (terms < 2 || terms >= (uint64_t(1) << 32)) return unsupported(harmonic_limit_terms);   // k^2 a word (the leaves)
+    if (!(bits >= 64)) return unsupported(harmonic_limit_bits);
     p.n = n, p.m = unsigned(__builtin_ctzll(n)), p.odd = n >> p.m, p.terms = terms, p.bits = bits;
-    // n = odd 2^m: the odd part a word's square (the leaf batches' powers, upow), k^2 a word (the leaves)
-    if (p.odd >= (uint64_t(1) << 16) || terms >= (uint64_t(1) << 32)) return unsupported();
+    // n = odd 2^m: the odd part a word's square (the leaf batches' powers, upow)
+    if (p.odd >= (uint64_t(1) << 16)) return unsupported(harmonic_limit_odd);
     p.threads = std::max(lim.threads, 1u);
     p.balance = sw.harmonic_balance ? 1 : 0;
     p.lcm = std::min<uint64_t>(sw.harmonic_lcm, 65535);   // the prime table's
@@ -1838,7 +1840,8 @@ status harmonic_query(uint64_t n, uint64_t terms, double bits, const series_limi
     static_assert(sizeof(slot_cache) < 65536 && sizeof(fork_plan) < 32768, "the account's cache and plan on the stack");
     slot_cache cache;
     fork_plan scratch;
-    hctx c{nullptr, plan::mul_rule{&plan::default_tuning(), p.threads, false}, n, p.odd, p.m};
+    status beyond = ok_status();   // a product past the L tier (plan::mul_rule)
+    hctx c{nullptr, plan::mul_rule{&plan::default_tuning(), p.threads, false, false, &beyond}, n, p.odd, p.m};
     c.cache = &cache, c.lcm = p.lcm, c.shared = p.shared != 0, c.pscratch = &scratch;
     uint64_t stack = 0;
     if (p.tree) {   // the blocks' tree: its cuts by the blocks' costs, its groups' frames bottom-up
@@ -1852,6 +1855,7 @@ status harmonic_query(uint64_t n, uint64_t terms, double bits, const series_limi
         c.stack_max = nullptr;
     }
     run(c, p, nullptr);
+    if (!beyond.ok()) return beyond;
     p.frame_bytes = c.peak + 4096;
     p.worker_stack_bytes = std::max(c.stack, stack);
     if (lim.memory_bytes && p.frame_bytes > lim.memory_bytes) {

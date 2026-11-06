@@ -15,6 +15,7 @@
 //     divergent series taken for convergent).
 // Costs in nanoseconds belong to the plan (bsplit.md section 3.5): they need measured product costs, not a model.
 #pragma once
+#include "gen/entries.hpp"
 #include "common/status.hpp"
 #include "series/term.hpp"
 #include <cstdint>
@@ -25,14 +26,17 @@ enum class part : uint32_t { t = 0, d = 1, u = 2 };
 
 // status{unsupported, size_limit, value}: the term is outside these limits
 enum : uint32_t {
-    series_limit_shape = 1,       // a count, power, alpha, sign, degree or first leaf outside the representation;
+    series_limit_shape = 301,       // a count, power, alpha, sign, degree or first leaf outside the representation;
                                   // binary with R != 1 or with a first leaf; a constant above 2^4096
-    series_limit_positive = 2,    // a linear factor below 1 at the first factored index
-    series_limit_prime = 3,       // a constant's p is not a prime
-    series_limit_divergent = 4,   // the terms do not decay geometrically
-    series_limit_terms = 5,       // (series_query) no number of terms below 2^62 carries the sum to 2^-bits, or bits
+    series_limit_positive = 302,    // a linear factor below 1 at the first factored index
+    series_limit_prime = 303,       // a constant's p is not a prime
+    series_limit_divergent = 304,   // the terms do not decay geometrically
+    series_limit_terms = 305,     // (series_query) no number of terms below 2^62 carries the sum to 2^-bits, or bits
                                   // outside (0, 2^50]
 };
+static_assert(series_limit_shape == spec::limit_series_shape.id && series_limit_positive == spec::limit_series_positive.id &&
+              series_limit_prime == spec::limit_series_prime.id && series_limit_divergent == spec::limit_series_divergent.id &&
+              series_limit_terms == spec::limit_series_terms.id);
 
 // The facts (a fixed-size value).
 struct series_facts {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // exp and expm1 above the S tier (plan/fexp.hpp; docs/proofs/fp-exp.md sections 10-24).
+#include "gen/entries.hpp"
 #include "plan/fexp_parts.hpp"
 
 namespace sbn4::plan {
@@ -435,6 +436,7 @@ status fp_exp_query(int64_t k, bool m1, const mul_limits &lim, fp_exp_plan &p, c
         status r;
         r.c = code::unsupported;
         r.about = subject::size_limit;
+        r.value = m1 ? spec::limit_fp_expm1_limbs.id : spec::limit_fp_exp_limbs.id;
         r.needed = uint64_t(k);
         r.limit = uint64_t(fp_exp_kmax(m1));
         return r;

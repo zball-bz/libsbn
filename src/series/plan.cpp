@@ -64,13 +64,13 @@ unsigned blocks_of(const series_plan &p, uint64_t *cut, bounds_memo *mm = nullpt
 }
 
 // the quote, the rooms and the estimate of the plan's blocks (the estimate from the account's own decisions)
-void quote(series_plan &p, const uint64_t *cut, bounds_memo *mm) noexcept {
+void quote(series_plan &p, const uint64_t *cut, bounds_memo *mm, status *beyond) noexcept {
     const unsigned m = p.blocks;
     const double cb = chain_bits(p);
     uint64_t stack = 0;
     double ns = 0;
     p.frame_bytes =
-        (m + 1) * 8 + 128 + series_limited_bytes(p.F, cut, m, cb, p.sw.tree, p.threads, &stack, &ns, mm, &p.small);
+        (m + 1) * 8 + 128 + series_limited_bytes(p.F, cut, m, cb, p.sw.tree, p.threads, &stack, &ns, mm, &p.small, beyond);
     p.worker_stack_bytes = stack;
     p.n_room = p.d_room = series_limited_room(p.F, cut, m, cb, mm);
     // one block whose levels the account recorded: the chain's room and the block's truncation (series_chain's, m = 1)
@@ -110,7 +110,9 @@ status series_query(const series_facts &F, double bits, const series_limits &lim
         unsigned m;
         while ((m = blocks_of(p, cut, &memo)) > series_max_blocks) p.block_floor *= 2;   // (cut: written to the limit)
         p.blocks = m;
-        quote(p, cut, &memo);
+        status beyond = ok_status();   // a product past the L tier (plan::mul_rule)
+        quote(p, cut, &memo, &beyond);
+        if (!beyond.ok()) return beyond;
         least = std::min(least, p.frame_bytes);
         if (!lim.memory_bytes || p.frame_bytes <= lim.memory_bytes) return ok_status();
     }

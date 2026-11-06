@@ -1639,7 +1639,7 @@ status fp_trig_query(int64_t k, fp_trig_fn fn, const mul_limits &lim, fp_trig_pl
         p = q;
         return ok_status();
     }
-    if (k > fp_trig_kmax()) return trig_detail::size_limit(k, fp_trig_kmax());
+    if (k > fp_trig_kmax()) return trig_detail::size_limit(spec::limit_fp_trig_limbs.id, k, fp_trig_kmax());
     const tgeo t = tgeo_of(k, int(fn), q.nb != 0);
     const uint64_t own = own_bytes(t);
     const bool short_room = lim.memory_bytes && lim.memory_bytes < own;
@@ -1688,7 +1688,7 @@ status fp_trig_fresh(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps
                      const fp_trig_basis *basis) noexcept {
     SBN4_REQUIRE(fn != fp_trig_fn::atan2, "fp trig: atan2 on fp_atan2_fresh");
     const int f = int(fn);
-    if (fn <= fp_trig_fn::tan && x.e > core::fp::trig_max_exp) return trig_detail::size_limit(x.e, core::fp::trig_max_exp);
+    if (fn <= fp_trig_fn::tan && x.e > core::fp::trig_max_exp) return trig_detail::size_limit(spec::limit_fp_trig_argument.id, x.e, core::fp::trig_max_exp);
     int64_t lz = 0;
     const int64_t k = top_of(x, f, &lz) - ((leps - 2) >> 6);
     if (k <= 0) {
@@ -1707,7 +1707,7 @@ status fp_trig_fresh(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps
         }
         return ok_status();
     }
-    if (fn == fp_trig_fn::tan && lz > k) return trig_detail::size_limit(lz, k);   // (or the pole's distance unknown)
+    if (fn == fp_trig_fn::tan && lz > k) return trig_detail::size_limit(spec::limit_fp_tan_pole.id, lz, k);   // (or the pole's distance unknown)
     fp_trig_plan p;
     const uint64_t room = e.stack.room(1);
     const status q = fp_trig_query(k, fn, mul_limits{room ? room : 1, e.team.t ? e.team.width : 1u}, p, tu, basis);

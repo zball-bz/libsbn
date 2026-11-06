@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The trig basis (series/trig_basis.hpp; docs/proofs/fp-trig.md 17-19).
+#include "gen/entries.hpp"
 #include "series/trig_basis.hpp"
 #include "series/basis_lattice.hpp"
 #include "common/check.hpp"
@@ -14,9 +15,9 @@ using fp::limb;
 constexpr unsigned NMAX = plan::fp_exp_basis_primes_max;
 constexpr uint64_t take_bytes(uint64_t bytes) noexcept { return bytes + 63; }
 
-status unsupported(uint64_t needed, uint64_t limit) noexcept {
+status unsupported(uint32_t id, uint64_t needed, uint64_t limit) noexcept {
     status s;
-    s.c = code::unsupported, s.about = subject::size_limit, s.needed = needed, s.limit = limit;
+    s.c = code::unsupported, s.about = subject::size_limit, s.value = id, s.needed = needed, s.limit = limit;
     return s;
 }
 status insufficient(uint64_t needed, uint64_t limit) noexcept {
@@ -77,15 +78,15 @@ uint64_t own_bytes(unsigned n, int64_t wl) noexcept {
 
 status trig_basis_query(unsigned n, int64_t k, const series_limits &lim, trig_basis_plan &p) noexcept {
     p = trig_basis_plan{};
-    if (n < 1 || n > NMAX) return unsupported(n, NMAX);
-    if (k < 1 || k > plan::fp_trig_kmax()) return unsupported(uint64_t(k), uint64_t(plan::fp_trig_kmax()));
+    if (n < 1 || n > NMAX) return unsupported(spec::limit_trig_basis_primes.id, n, NMAX);
+    if (k < 1 || k > plan::fp_trig_kmax()) return unsupported(spec::limit_trig_basis_limbs.id, uint64_t(k), uint64_t(plan::fp_trig_kmax()));
     shape S;
     shape_of(n, k, S);
     p.n = n, p.k = k, p.L = S.L, p.wmax = S.wmax, p.levels = S.levels;
     p.threads = std::max(lim.threads, 1u);
     p.bytes = plan::fp_exp_basis_bytes(n, S.L, S.levels);
     const uint64_t ab = plan::fp_trig_angle_bytes(S.L, p.threads);
-    if (ab == ~uint64_t(0)) return unsupported(uint64_t(k), uint64_t(plan::fp_trig_kmax()));
+    if (ab == ~uint64_t(0)) return unsupported(spec::limit_trig_basis_limbs.id, uint64_t(k), uint64_t(plan::fp_trig_kmax()));
     p.frame_bytes = own_bytes(n, S.wl) + ab;
     if (lim.memory_bytes && lim.memory_bytes < p.frame_bytes) return insufficient(p.frame_bytes, lim.memory_bytes);
     return ok_status();

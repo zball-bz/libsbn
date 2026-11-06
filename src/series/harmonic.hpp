@@ -9,6 +9,7 @@
 // blocks from the tail (gamma.md 3.4, 4.3): a block's tail is the right operand, so the tail keeps D, T and E only,
 // each truncated to the limbs its share of B needs (all terms positive: an error relative to the share).
 #pragma once
+#include "gen/entries.hpp"
 #include "series/merge.hpp"
 #include "series/plan.hpp"
 
@@ -60,8 +61,21 @@ uint64_t harmonic_terms(uint64_t n) noexcept;
 // power of two) leaves Brent-McMillan's bound below the precision, and the terms past the precision's need are dropped.
 uint64_t harmonic_terms(uint64_t n, double bits) noexcept;
 
+// Limit ids reported with subject::size_limit (spec/entries.json "limits").
+enum : uint32_t {
+    harmonic_limit_n = 321,       // n outside [1, 2^31)
+    harmonic_limit_odd = 322,     // n's odd part at or above 2^16
+    harmonic_limit_terms = 323,   // terms outside [2, 2^32)
+    harmonic_limit_bits = 324,    // bits below 64
+};
+static_assert(harmonic_limit_n == spec::limit_harmonic_n.id && harmonic_limit_odd == spec::limit_harmonic_odd.id &&
+              harmonic_limit_terms == spec::limit_harmonic_terms.id && harmonic_limit_bits == spec::limit_harmonic_bits.id &&
+              spec::limit_harmonic_n.bound == uint64_t(1) << 31 && spec::limit_harmonic_odd.bound == 1u << 16 &&
+              spec::limit_harmonic_terms.bound == uint64_t(1) << 32 && spec::limit_harmonic_bits.bound == 64);
+
 // The plan (pure, no allocation): n >= 1, N > 1, bits >= 64; limits.threads the team's width the products take.
-// insufficient (memory_bytes) when the quote exceeds limits.memory_bytes.
+// insufficient (memory_bytes) when the quote exceeds limits.memory_bytes; unsupported: the limits above, or a product
+// past the L tier (101).
 status harmonic_query(uint64_t n, uint64_t terms, double bits, const series_limits &, const series_switches &,
                       harmonic_plan &) noexcept;
 

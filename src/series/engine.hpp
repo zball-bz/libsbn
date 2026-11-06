@@ -167,9 +167,11 @@ int64_t series_top(const value &v) noexcept;
 // chain's products, series_tree_ns's).
 uint64_t series_limited_room(const series_facts &, const uint64_t *cut, unsigned m, double bits,
                              bounds_memo * = nullptr) noexcept;
+// beyond (a query's): where a product of the account is past the L tier, its status (plan::mul_rule::beyond).
 uint64_t series_limited_bytes(const series_facts &, const uint64_t *cut, unsigned m, double bits, const series_tree &,
                               unsigned threads, uint64_t *worker_stack = nullptr, double *ns = nullptr,
-                              bounds_memo * = nullptr, series_small *record = nullptr) noexcept;
+                              bounds_memo * = nullptr, series_small *record = nullptr,
+                              status *beyond = nullptr) noexcept;
 void series_limited(const series_facts &, const uint64_t *cut, unsigned m, double bits, const series_tree &,
                     const exec &e, node_value &out, const series_small *use = nullptr) noexcept;
 inline uint64_t series_limited_bytes(const series_facts &F, const uint64_t *cut, unsigned m, double bits, uint64_t leaf,

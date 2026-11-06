@@ -34,6 +34,18 @@ enum class terminal : uint8_t { ratio = 0, root_ratio = 1, gamma = 2, table = 3 
 // (16: log(n)'s Machin-type formulas, series/logn.hpp, take a basis of four and one series per large prime)
 inline constexpr unsigned constant_max_components = 16;
 
+// Limit ids reported with subject::size_limit (spec/entries.json "limits"); the series' own (series/facts.hpp), log n's
+// (series/logn.hpp), the harmonic sums' (series/harmonic.hpp) and the products' (101) pass through.
+enum : uint32_t {
+    constant_limit_id = 306,          // an id outside the catalog
+    constant_limit_precision = 307,   // leps outside [-2^40, 0] (gamma: [-2^40, -64])
+    constant_limit_formula = 308,     // 1..16 components, a divisor in [1, 2^63); gamma's components within 16
+    constant_limit_magnitude = 309,   // a component's |sum| at or above 2^(2^40)
+};
+static_assert(constant_limit_id == spec::limit_constant_id.id && constant_limit_precision == spec::limit_constant_precision.id &&
+              constant_limit_formula == spec::limit_constant_formula.id &&
+              constant_limit_magnitude == spec::limit_constant_magnitude.id && constant_count == spec::limit_constant_id.bound);
+
 struct constant_formula {
     terminal kind;
     unsigned n;                                // components
@@ -76,7 +88,8 @@ struct constant_plan {
 };
 
 // The query (contracts 02, 05): pure, no allocation. leps in [-2^40, 0]. ok; insufficient (subject::memory_bytes,
-// needed = the quote) when limits.memory_bytes is below it; unsupported as series_query.
+// needed = the quote) when limits.memory_bytes is below it; unsupported with a limit id: the ones above, or its
+// series', log n's, the harmonic sums' or a product's past the L tier (101).
 status constant_query(constant_id, int64_t leps, const series_limits &, const series_switches &,
                       constant_plan &) noexcept;
 // The same for a formula of the caller's (log(n), series/logn.hpp): at most constant_max_components series; ratio

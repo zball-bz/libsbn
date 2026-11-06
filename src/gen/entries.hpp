@@ -13,10 +13,15 @@ enum class stack_formula : uint8_t { none, u52_scratch, mulmid_u52_scratch, mulh
 // The M tier's caller scratch as a closed form (none for S entries).
 enum class scratch_formula : uint8_t { none, pq16_scratch };
 
+// A limit (contract 02): queries outside it return unsupported, subject::size_limit, value = id (kind
+// precondition: no query reports it; the entries assert it in checked builds). bound: sizes are below it
+// (0: no single bound, the derivation says what).
+enum class limit_kind : uint8_t { mathematical, scope, representation, precondition };
 struct limit {
     unsigned id;
     const char *name;
     uint64_t bound;  // sizes are below this
+    limit_kind kind;
     const char *derivation;
 };
 
@@ -53,11 +58,51 @@ struct entry {
     const char *fp_exact;
 };
 
-inline constexpr limit limit_length_type = {1, "length_type", 4611686018427387904ull, "Lengths are size_t, and the imported word kernels take a signed long count; a product's need an+bn must not overflow either, so each operand is below 2^62 limbs."};
-inline constexpr limit limit_fp_length = {2, "fp_length", 36028797018963968ull, "Contract 04: |e| <= 2^55 and n <= 2^55 limbs, so a product's exponent sum in bits, 64 * 2^55 * 2 = 2^62, stays below 2^63; the kernels do not check it, the ball layer keeps it (checked builds assert it)."};
-inline constexpr limit limit_ntt48_root_order = {101, "ntt48_root_order", 1099511627776ull, "A transform of 8*C*M2 trunk slots needs a root of order 2^(lgC+lgM2+1) in every field; the primes a*2^36+1 have 2-adicity 36, so lgC+lgM2+1 <= 36. The query reports this limit when no prime count can place the product (the bound on operand limbs depends on the trunk width; 2^40 is a size type bound for the spec)."};
-inline constexpr limit limit_ntt48_crt = {102, "ntt48_crt", 1099511627776ull, "Each output coefficient is a sum of at most min(nat, nyt) products of two T-bit trunks and must stay below the product of the primes: m*(2^T-1)^2 < prod p (geom.hpp plan_T_ok, exact integer test)."};
-inline constexpr limit limit_ntt48_threads = {103, "ntt48_threads", 2ull, "The pilot runs one worker; a request for zero threads is refused."};
+inline constexpr limit limit_length_type = {1, "length_type", 4611686018427387904ull, limit_kind::precondition, "Lengths are size_t, and the imported word kernels take a signed long count; a product's need an+bn must not overflow either, so each operand is below 2^62 limbs. No query reports it: a precondition of the entries (checked builds assert it), contract 03."};
+inline constexpr limit limit_fp_length = {2, "fp_length", 36028797018963968ull, limit_kind::precondition, "Contract 04: |e| <= 2^55 and n <= 2^55 limbs, so a product's exponent sum in bits, 64 * 2^55 * 2 = 2^62, stays below 2^63; the kernels do not check it, the ball layer keeps it (checked builds assert it). No query reports it: a precondition of the entries (checked builds assert it), contract 03."};
+inline constexpr limit limit_ntt48_root_order = {101, "ntt48_root_order", 1099511627776ull, limit_kind::mathematical, "A transform of 8*C*M2 trunk slots needs a root of order 2^(lgC+lgM2+1) in every field; the primes a*2^36+1 have 2-adicity 36, so lgC+lgM2+1 <= 36. The query reports this limit when no prime count can place the product (the bound on operand limbs depends on the trunk width; 2^40 is a size type bound for the spec)."};
+inline constexpr limit limit_ntt48_crt = {102, "ntt48_crt", 1099511627776ull, limit_kind::mathematical, "Each output coefficient is a sum of at most min(nat, nyt) products of two T-bit trunks and must stay below the product of the primes: m*(2^T-1)^2 < prod p (geom.hpp plan_T_ok, exact integer test)."};
+inline constexpr limit limit_ntt48_threads = {103, "ntt48_threads", 2ull, limit_kind::scope, "The pilot runs one worker; a request for zero threads is refused."};
+inline constexpr limit limit_radix_limbs = {201, "radix_limbs", 268435457ull, limit_kind::mathematical, "format: the mantissa M of at most 2^28 limbs (format_query; the digit count of 2^(64 2^28) stays below 2^36, plan/radix.cpp)."};
+inline constexpr limit limit_radix_exponent = {202, "radix_exponent", 70368744177665ull, limit_kind::mathematical, "format: |exponent| at most 2^46 bits, parse: bits at most 2^46 (the scaled digit counts stay below 2^36 digits)."};
+inline constexpr limit limit_radix_digits = {203, "radix_digits", 68719476737ull, limit_kind::mathematical, "format: fraction digits, parse: integer and fraction digits at most 2^36 each (the fragment counts of radix/geometry.hpp, max_fragments 2^34)."};
+inline constexpr limit limit_series_shape = {301, "series_shape", 0ull, limit_kind::representation, "series_analyze: a count, power, alpha, sign, degree or first leaf outside the representation of series_term (series/facts.hpp)."};
+inline constexpr limit limit_series_positive = {302, "series_positive", 0ull, limit_kind::representation, "series_analyze: a linear factor below 1 at the first factored index."};
+inline constexpr limit limit_series_prime = {303, "series_prime", 0ull, limit_kind::representation, "series_analyze: a constant's p is not a prime."};
+inline constexpr limit limit_series_divergent = {304, "series_divergent", 0ull, limit_kind::mathematical, "series_analyze: the terms do not decay geometrically."};
+inline constexpr limit limit_series_terms = {305, "series_terms", 4611686018427387904ull, limit_kind::mathematical, "series_query (and the constants, harmonic sums built on it): no number of terms below 2^62 carries the sum to 2^-bits."};
+inline constexpr limit limit_constant_id = {306, "constant_id", 9ull, limit_kind::representation, "constant_query, constant_digits_query: an id outside the catalog (series/constant.hpp constant_count)."};
+inline constexpr limit limit_constant_precision = {307, "constant_precision", 1099511627777ull, limit_kind::scope, "constant_query: -leps at most 2^40 bits (leps in [-2^40, 0]; gamma: at most -64), constant_digits_query: the digits' leps. Dominated by 101 at its bound: every series of 2^40 bits has products past NTT48 (2026-11-07)."};
+inline constexpr limit limit_constant_formula = {308, "constant_formula", 0ull, limit_kind::representation, "constant_query (a formula): 1..16 components (constant_max_components) and a divisor in [1, 2^63); gamma: ln n's formula and C's series within 16."};
+inline constexpr limit limit_constant_magnitude = {309, "constant_magnitude", 1099511627776ull, limit_kind::mathematical, "constant_query: a component's |sum| at or above 2^(2^40) (log2 c_i / divisor + log2 of its terms' absolute sum; a sum of growing terms, docs/design/gamma.md 3), refused before its series is planned."};
+inline constexpr limit limit_logn_argument = {311, "logn_argument", 2ull, limit_kind::mathematical, "log_formula_query: n >= 2 (log 1 = 0 has no series; n below 2^64)."};
+inline constexpr limit limit_logn_formula = {312, "logn_formula", 0ull, limit_kind::scope, "log_formula_query: no formula of the basis (2..11 and the near-smooth pairs, docs/design/logn.md) for n's factors."};
+inline constexpr limit limit_harmonic_n = {321, "harmonic_n", 2147483648ull, limit_kind::scope, "harmonic_query: 1 <= n < 2^31 (the leaves' k n words); gamma: Brent-McMillan's n, chosen from the precision (about P / 11.5 for P bits), below 2^31."};
+inline constexpr limit limit_harmonic_odd = {322, "harmonic_odd", 65536ull, limit_kind::representation, "harmonic_query: n's odd part below 2^16 (its square a word: the leaf batches' powers)."};
+inline constexpr limit limit_harmonic_terms = {323, "harmonic_terms", 4294967296ull, limit_kind::scope, "harmonic_query: 2 <= terms < 2^32 (k^2 a word at the leaves)."};
+inline constexpr limit limit_harmonic_bits = {324, "harmonic_bits", 64ull, limit_kind::scope, "harmonic_query: bits at least 64 (one limb kept)."};
+inline constexpr limit limit_poly_forms = {401, "poly_forms", 17ull, limit_kind::representation, "poly_sieve_query: 1..16 forms of degree 1..4 with a nonzero leading coefficient, k0 < k1."};
+inline constexpr limit limit_poly_magnitude = {402, "poly_magnitude", 0ull, limit_kind::mathematical, "poly_sieve_query: a value may reach 2^64 (sum |c_i| (k1 - 1)^i >= 2^64)."};
+inline constexpr limit limit_poly_monotone = {403, "poly_monotone", 0ull, limit_kind::mathematical, "poly_sieve_query: a form not monotone on the range (its Taylor coefficients at an end have mixed signs)."};
+inline constexpr limit limit_poly_positive = {404, "poly_positive", 0ull, limit_kind::mathematical, "poly_sieve_query: a value below 1."};
+inline constexpr limit limit_poly_content = {405, "poly_content", 0ull, limit_kind::mathematical, "poly_sieve_query: the coefficients have a common factor."};
+inline constexpr limit limit_prime_sieve_end = {411, "prime_sieve_end", 18446744056529682432ull, limit_kind::mathematical, "prime_sieve_query: b below 2^64 - 2^34 (the segment arithmetic adds up to 2^34 to a position)."};
+inline constexpr limit limit_fp_exp_limbs = {501, "fp_exp_limbs", 4194305ull, limit_kind::scope, "fp exp: k at most 2^22 limbs (the burst method's range, plan::fp_exp_kmax(false))."};
+inline constexpr limit limit_fp_expm1_limbs = {502, "fp_expm1_limbs", 3145727ull, limit_kind::scope, "fp expm1: k at most plan::fp_exp_kmax(true) (its exp at 4 k / 3 + 3 limbs within 2^22)."};
+inline constexpr limit limit_fp_log_limbs = {503, "fp_log_limbs", 3145727ull, limit_kind::scope, "fp log, log1p: k at most plan::fp_log_kmax() (the work limbs 4 k / 3 + 3 within 2^22)."};
+inline constexpr limit limit_fp_trig_limbs = {504, "fp_trig_limbs", 2097145ull, limit_kind::scope, "fp sin, cos, tan, atan, asin, acos, atan2: k at most plan::fp_trig_kmax() = 2^21 - 8."};
+inline constexpr limit limit_fp_trig_argument = {505, "fp_trig_argument", 513ull, limit_kind::scope, "fp sin, cos, tan: x.e at most core::fp::trig_max_exp = 512 limbs (the reduction by pi's table)."};
+inline constexpr limit limit_fp_tan_pole = {506, "fp_tan_pole", 0ull, limit_kind::mathematical, "fp tan: the distance to the nearest pole needs more limbs than the result (or is unknown at this k)."};
+inline constexpr limit limit_fp_hyp_limbs = {507, "fp_hyp_limbs", 3145722ull, limit_kind::scope, "fp sinh .. atanh: k at most plan::fp_hyp_kmax() (exp, expm1, log, log1p within theirs)."};
+inline constexpr limit limit_fp_root_limbs = {508, "fp_root_limbs", 3145723ull, limit_kind::scope, "fp root: k at most plan::fp_root_kmax()."};
+inline constexpr limit limit_fp_pow_limbs = {509, "fp_pow_limbs", 3145720ull, limit_kind::scope, "fp pow: k + y's integer limbs at most plan::fp_pow_kmax()."};
+inline constexpr limit limit_fp_pow_format = {510, "fp_pow_format", 0ull, limit_kind::mathematical, "fp pow: |x|^y beyond the fp format (its top at or above fp::pow_over)."};
+inline constexpr limit limit_exp_basis_primes = {521, "exp_basis_primes", 65ull, limit_kind::scope, "exp_basis_query: 1..64 primes (plan::fp_exp_basis_primes_max) and their pairs within the table."};
+inline constexpr limit limit_exp_basis_limbs = {522, "exp_basis_limbs", 4194305ull, limit_kind::scope, "exp_basis_query: k at most plan::fp_exp_kmax(false)."};
+inline constexpr limit limit_trig_basis_primes = {523, "trig_basis_primes", 65ull, limit_kind::scope, "trig_basis_query: 1..64 Gaussian primes."};
+inline constexpr limit limit_trig_basis_limbs = {524, "trig_basis_limbs", 2097145ull, limit_kind::scope, "trig_basis_query: k at most plan::fp_trig_kmax()."};
+inline constexpr unsigned limit_count = 43;
+inline constexpr const limit *limits[limit_count] = {&limit_length_type, &limit_fp_length, &limit_ntt48_root_order, &limit_ntt48_crt, &limit_ntt48_threads, &limit_radix_limbs, &limit_radix_exponent, &limit_radix_digits, &limit_series_shape, &limit_series_positive, &limit_series_prime, &limit_series_divergent, &limit_series_terms, &limit_constant_id, &limit_constant_precision, &limit_constant_formula, &limit_constant_magnitude, &limit_logn_argument, &limit_logn_formula, &limit_harmonic_n, &limit_harmonic_odd, &limit_harmonic_terms, &limit_harmonic_bits, &limit_poly_forms, &limit_poly_magnitude, &limit_poly_monotone, &limit_poly_positive, &limit_poly_content, &limit_prime_sieve_end, &limit_fp_exp_limbs, &limit_fp_expm1_limbs, &limit_fp_log_limbs, &limit_fp_trig_limbs, &limit_fp_trig_argument, &limit_fp_tan_pole, &limit_fp_hyp_limbs, &limit_fp_root_limbs, &limit_fp_pow_limbs, &limit_fp_pow_format, &limit_exp_basis_primes, &limit_exp_basis_limbs, &limit_trig_basis_primes, &limit_trig_basis_limbs};
 
 inline constexpr entry add_n = {"add_n", "sbn4::core::add_n", tier::S, {{"n", 0ull, 4611686018427387903ull}}, 1, 0ull, 64ull, stack_formula::none, scratch_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}, {"b", perm::keep}}, 3, "r==a,r==b", true, guarantee::provable, "docs/proofs/exact-integer.md#linear", 0, 0, false, ""};
 inline constexpr entry sub_n = {"sub_n", "sbn4::core::sub_n", tier::S, {{"n", 0ull, 4611686018427387903ull}}, 1, 0ull, 64ull, stack_formula::none, scratch_formula::none, {{"r", perm::overwrite}, {"a", perm::keep}, {"b", perm::keep}}, 3, "r==a,r==b", true, guarantee::provable, "docs/proofs/exact-integer.md#linear", 0, 0, false, ""};

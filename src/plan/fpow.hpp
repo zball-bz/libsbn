@@ -11,6 +11,7 @@
 // Odd n: the sign of x; even n and x < 0, n = 0: unsupported (subject::domain), z and out untouched. With an exp basis
 // (plan/fexp.hpp) the exp and log take it where they do (a basis of at least fp_root_basis_k(k) limbs).
 #pragma once
+#include "gen/entries.hpp"
 #include "core/fp/kernel.hpp"
 #include "plan/fexp.hpp"
 #include "plan/flog.hpp"
@@ -115,7 +116,7 @@ status fp_pow_fresh(const exec &e, fp::fxr &out, fp::limb *z, const fp::fx &x, c
                  "fp pow: inputs and leps");
     if ((x.ns & fp::sign_bit) && !fp::pow_y_integer(y)) return status{code::unsupported, subject::domain, 0, 0, 0};
     const int64_t k = fp::pow_need(x, y, leps);
-    if (k >= fp::pow_over) return status{code::unsupported, subject::size_limit, 0, uint64_t(k), uint64_t(fp_pow_kmax())};
+    if (k >= fp::pow_over) return status{code::unsupported, subject::size_limit, spec::limit_fp_pow_format.id, uint64_t(k), uint64_t(fp_pow_kmax())};
     SBN4_REQUIRE(fp::detail::disjoint(z, k, x) && fp::detail::disjoint(z, k, y), "fp pow: z disjoint from the inputs");
     return fp_pow_fresh(e, out, z, x, y, leps, tu, basis);
 }

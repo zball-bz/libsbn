@@ -331,6 +331,7 @@ struct engine {
                 else if (!pq16 && apply_mac_room(n, matrix_limbs(c), L.apply)) L.apply48 = true;
             }
             if (n <= leaf) break;
+            if (rule.beyond && !rule.beyond->ok()) break;   // a query that refuses (its products past the L tier)
             n = c;
         }
         for (unsigned k = depths; k-- > 0;) {
@@ -1423,13 +1424,16 @@ static status quote_gcd(size_t na, size_t nb, gcd_method m, size_t leaf, size_t 
         p.frame_bytes = limbs_bytes(core::gcd::small_work(na, nb));
     } else {
         const size_t N = std::min(na, nb);
-        const mul_rule rule = rule_of(p, tu);
+        status beyond = ok_status();   // an inner product past the L tier (mul_rule)
+        mul_rule rule = rule_of(p, tu);
+        rule.beyond = &beyond;
         frame none;
         const exec ex{none};   // a query's engine: its exec is never used
         const engine g(ex, rule, leaf, N, true, p.dot_min, p.reduce_min);
         p.frame_bytes = 2 * limbs_bytes(N + 2) +
                         std::max(first_remainder_bytes(na, nb, p.threads, tu), gcd_loop_bytes(g, N, finish));
         p.worker_stack_bytes = g.stack_need();
+        if (!beyond.ok()) return beyond;
     }
     if (lim.memory_bytes && p.frame_bytes > lim.memory_bytes) return insufficient(p.frame_bytes, lim.memory_bytes);
     out = p;
@@ -2009,7 +2013,9 @@ static status quote_gcdext(size_t na, size_t nb, unsigned want, gcd_method m, si
     p.dot_min = uint16_t(std::min<size_t>(dot_min, 0xffff)), p.reduce_min = uint16_t(std::min<size_t>(reduce_min, 0xffff));
     const ext_shape o = ext_of(na, nb);
     if (m == gcd_method::small && o.N > gcd_small_max) return unsupported();
-    const mul_rule rule = rule_of(p, tu);
+    status beyond = ok_status();   // an inner product past the L tier (mul_rule)
+    mul_rule rule = rule_of(p, tu);
+    rule.beyond = &beyond;
     frame none;
     const exec ex{none};
     const bool small = m == gcd_method::small;
@@ -2027,6 +2033,7 @@ static status quote_gcdext(size_t na, size_t nb, unsigned want, gcd_method m, si
     for (const slot *s : {&S.vec, &S.vblocks, &S.outer_q, &S.small_blocks, &S.lehmer_mul, &S.first})
         stack = std::max(stack, s->need.stack);
     p.worker_stack_bytes = stack;
+    if (!beyond.ok()) return beyond;
     if (lim.memory_bytes && p.frame_bytes > lim.memory_bytes) return insufficient(p.frame_bytes, lim.memory_bytes);
     out = p;
     return ok_status();

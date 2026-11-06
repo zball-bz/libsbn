@@ -318,9 +318,10 @@ status fp_root_query(int64_t k, uint64_t n, const mul_limits &lim, fp_root_plan 
 status fp_root_query_route(int64_t k, uint64_t n, fp_root_route rt, const mul_limits &lim, fp_root_plan &p,
                            const tuning &tu, const fp_exp_basis *basis) noexcept {
     if (!n) return domain();
-    if (k > fp_root_kmax()) return size_limit(k, fp_root_kmax());
+    if (k > fp_root_kmax()) return size_limit(spec::limit_fp_root_limbs.id, k, fp_root_kmax());
     const fp_root_route nat = route_of(n);
-    if (rt == fp_root_route::newton ? !newton_takes(k, n) : rt != nat) return size_limit(k, fp_root_kmax());
+    if (rt == fp_root_route::newton ? !newton_takes(k, n) : rt != nat)   // (a forced route that cannot take (k, n): not a limit)
+        return status{code::unsupported, subject::none, 0, uint64_t(k), uint64_t(n)};
     fp_root_plan q{};
     q.k = k;
     q.n = n;
@@ -351,7 +352,7 @@ status fp_root_fresh(const exec &e, fxr &out, limb *z, const fx &x, uint64_t n, 
         out = fxr{0, 0};
         return ok_status();
     }
-    if (k > fp_root_kmax()) return size_limit(k, fp_root_kmax());
+    if (k > fp_root_kmax()) return size_limit(spec::limit_fp_root_limbs.id, k, fp_root_kmax());
     fxr o{};
     const status st = run(e, o, z, x, k, n, fp_root_route_default(k, n), tu, basis, false);
     if (st.ok()) {
@@ -484,7 +485,7 @@ status fp_pow_query(int64_t k, const fx &y, const mul_limits &lim, fp_pow_plan &
                     const fp_exp_basis *basis) noexcept {
     const fp_pow_route rt = fp_pow_route_of(y);
     const int64_t ye = rt == fp_pow_route::exp_log ? fp_pow_ye(y) : 0;
-    if (k + ye > fp_pow_kmax()) return size_limit(k + ye, fp_pow_kmax());
+    if (k + ye > fp_pow_kmax()) return size_limit(spec::limit_fp_pow_limbs.id, k + ye, fp_pow_kmax());
     fp_pow_plan q{};
     q.k = k, q.ye = ye, q.route = uint8_t(rt);
     q.threads = lim.threads ? lim.threads : 1;
@@ -517,7 +518,8 @@ status fp_pow_fresh(const exec &e, fxr &out, limb *z, const fx &x, const fx &y, 
     }
     const fp_pow_route rt = fp_pow_route_of(y);
     const int64_t ye = rt == fp_pow_route::exp_log ? fp_pow_ye(y) : 0;
-    if (k >= fp::pow_over || k + ye > fp_pow_kmax()) return size_limit(k + ye, fp_pow_kmax());
+    if (k >= fp::pow_over) return size_limit(spec::limit_fp_pow_format.id, k, fp_pow_kmax());
+    if (k + ye > fp_pow_kmax()) return size_limit(spec::limit_fp_pow_limbs.id, k + ye, fp_pow_kmax());
     fxr o{};
     const status st = pow_run(e, o, z, x, y, k, ye, rt, tu, basis, false);
     if (st.ok()) {

@@ -168,14 +168,14 @@ size_t halves_split(size_t qn, size_t nb) noexcept {
 
 // single: Qe (qn + 2: the fp division's result, at its grid in place), then the fp division or, after it, X (L), R (nb,
 // when the caller has none), the ring's hold and the larger of its forward and the residue step.
-status single_quote(div_plan &p, const tuning &tu, int force) noexcept {
+status single_quote(div_plan &p, const tuning &tu, int force, status *beyond) noexcept {
     const size_t nb = size_t(p.nb), qn = size_t(p.na - p.nb + 1);
     const int64_t k = int64_t(qn) + 1;
     uint64_t fpb = 0;
     const status st = fp_div_need(k, nb, p.threads, fpb, tu);
     if (!st.ok()) return st;
     residue_plan_for(p, qn + 1, tu, force);
-    const mul_rule rule{&tu, p.threads, false};
+    const mul_rule rule{&tu, p.threads, false, false, beyond};
     const uint64_t res = limbs_bytes(residue_limbs(p.res)) + limbs_bytes(nb) + residue_hold_bytes(p.res) +
                          std::max<uint64_t>(residue_prepare_bytes(p.res),
                                             residue_step_bytes(p.res, qn + 1, nb, rule));
@@ -188,14 +188,14 @@ status single_quote(div_plan &p, const tuning &tu, int force) noexcept {
 // S kernel's high product) and the residue step. Both savings that moved these takes cost W16 divrem 2n / n in the same
 // band (bench/runs/2026-10-30_mem): P scoped to the estimate, on top of the ring's hold (2 s + 6 limbs, +5-9 % at
 // 100K-230K), and the residue's product in the spent W (residue_of's spare, L limbs; +3-7 % at 110K-230K).
-status blocks_quote(div_plan &p, const tuning &tu, int force) noexcept {
+status blocks_quote(div_plan &p, const tuning &tu, int force, status *beyond) noexcept {
     const size_t nb = size_t(p.nb), qn = size_t(p.na - p.nb + 1), s = size_t(p.s), t = size_t(p.t);
     const size_t s0 = qn - (t - 1) * s;
     uint64_t fpb = 0;
     const status st = fp_inv_need(int64_t(s) + 2, nb, p.threads, fpb, tu);
     if (!st.ok()) return st;
     residue_plan_for(p, s + 1, tu, force);
-    const mul_rule rule{&tu, p.threads, false};
+    const mul_rule rule{&tu, p.threads, false, false, beyond};
     estimate_plan(p, s0, tu);
     const uint64_t prod = s + 3 <= size_t(fp_inline_max) ? 0   // the S kernel's high product (machine stack)
                           : p.yspec ? p.ysp.apply_bytes
@@ -211,9 +211,9 @@ status blocks_quote(div_plan &p, const tuning &tu, int force) noexcept {
 
 // halves: the Hensel part (a', b': s and min(s, nb) limbs, the Hensel division), then the top's Z (qn - s + 1),
 // Qt (qn - s + 2) and the fp division.
-status halves_quote(div_plan &p, const tuning &tu) noexcept {
+status halves_quote(div_plan &p, const tuning &tu, status *beyond) noexcept {
     const size_t nb = size_t(p.nb), qn = size_t(p.na - p.nb + 1), h = size_t(p.s);
-    const mul_rule rule{&tu, p.threads, false};
+    const mul_rule rule{&tu, p.threads, false, false, beyond};
     const uint64_t low = limbs_bytes(h) + limbs_bytes(std::min(h, nb)) + bdiv_q_bytes(h, std::min(h, nb), rule);
     uint64_t top = 0;
     if (h < qn) {
@@ -421,7 +421,7 @@ status div_query_method(size_t na, size_t nb, residue_want want, div_method m, s
     p.want = uint8_t(want);
     const size_t qn = na - nb + 1;
     p.s = qn, p.t = 1;
-    status st = ok_status();
+    status st = ok_status(), beyond = ok_status();   // beyond: an inner product past the L tier (mul_rule)
     switch (m) {
     case div_method::word:
         if (nb > 2) return unsupported();
@@ -431,7 +431,7 @@ status div_query_method(size_t na, size_t nb, residue_want want, div_method m, s
         p.frame_bytes = limbs_bytes(core::div_school_work(nb)) + (want == residue_want::remainder ? 0 : limbs_bytes(nb));
         break;
     case div_method::single:
-        st = single_quote(p, tu, residue);
+        st = single_quote(p, tu, residue, &beyond);
         break;
     case div_method::blocks: {
         if (nb < 3) return unsupported();
@@ -440,19 +440,20 @@ status div_query_method(size_t na, size_t nb, residue_want want, div_method m, s
         p.s = (qn + t0 - 1) / t0;
         p.t = (qn + p.s - 1) / p.s;
         if (p.t < 2) return unsupported();
-        st = blocks_quote(p, tu, residue);
+        st = blocks_quote(p, tu, residue, &beyond);
         break;
     }
     case div_method::halves:
         if (want != residue_want::exact) return unsupported();
         p.s = s ? std::min(s, qn) : halves_split(qn, nb) ? halves_split(qn, nb) : (qn + 1) / 2;
-        st = halves_quote(p, tu);
+        st = halves_quote(p, tu, &beyond);
         break;
     case div_method::hensel:
         if (want != residue_want::exact || !hensel_fits(qn, nb)) return unsupported();
         break;
     }
     if (!st.ok()) return st;
+    if (!beyond.ok()) return beyond;
     if (lim.memory_bytes && p.frame_bytes > lim.memory_bytes) return insufficient(p.frame_bytes, lim.memory_bytes);
     out = p;
     return ok_status();

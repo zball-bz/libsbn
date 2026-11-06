@@ -28,9 +28,9 @@ status insufficient(uint64_t needed, uint64_t limit) noexcept {
     s.c = code::insufficient, s.about = subject::memory_bytes, s.needed = needed, s.limit = limit;
     return s;
 }
-status unsupported() noexcept {
+status unsupported(uint32_t limit) noexcept {
     status s;
-    s.c = code::unsupported, s.about = subject::size_limit, s.value = series_limit_terms;
+    s.c = code::unsupported, s.about = subject::size_limit, s.value = limit;
     return s;
 }
 
@@ -142,13 +142,13 @@ void reset_head(constant_plan &p) noexcept;
 
 status gamma_query(int64_t leps, const series_limits &lim, const series_switches &sw, constant_plan &p) noexcept {
     reset_head(p);
-    if (leps > -64 || leps < -(int64_t(1) << 40)) return unsupported();
+    if (leps > -64 || leps < -(int64_t(1) << 40)) return unsupported(constant_limit_precision);
     p.id = constant_id::gamma, p.kind = terminal::gamma, p.leps = leps;
     p.log2_value = log2_value[unsigned(constant_id::gamma)];
     p.threads = std::max(lim.threads, 1u);
     const double P = double(-leps);
     const uint64_t n = gamma_n_of(P, sw.gamma_n);
-    if (!n || n >= (uint64_t(1) << 31)) return unsupported();
+    if (!n || n >= (uint64_t(1) << 31)) return unsupported(harmonic_limit_n);
     const unsigned m = unsigned(__builtin_ctzll(n));
     p.bm_n = n, p.bm_m = m;
     series_limits sl = lim;
@@ -171,7 +171,7 @@ status gamma_query(int64_t leps, const series_limits &lim, const series_switches
         if (const status s = log_formula_query(n, lf, other); !s.ok()) return s;
     }
     const constant_formula f = log_constant(lf);
-    if (f.n + 1 > constant_max_components) return unsupported();
+    if (f.n + 1 > constant_max_components) return unsupported(constant_limit_formula);
     p.n = 1 + f.n, p.divisor = f.divisor;
     unsigned L = 0;
     while ((1u << L) < f.n) ++L;
@@ -181,10 +181,10 @@ status gamma_query(int64_t leps, const series_limits &lim, const series_switches
     for (unsigned i = 0; i < f.n; ++i) {
         if (const status s = series_analyze(f.term[i], F); !s.ok()) return s;
         const double lc = std::log2(double(std::abs(f.coeff[i]))) - std::log2(double(f.divisor));
+        const double lq = lc + series_abs_tail_log2(F, F.term.begin);
+        if (!(lq < 0x1p40)) return unsupported(constant_limit_magnitude);   // (before its series is planned)
         if (const status s = series_query(F, P + 8 + L + lc, sl, sw, p.comp[1 + i]); !s.ok()) return s;
         p.coeff[1 + i] = f.coeff[i];
-        const double lq = lc + series_abs_tail_log2(F, F.term.begin);
-        if (!(lq < 0x1p40)) return unsupported();
         const int64_t et = int64_t(std::floor(lq / 64)) + 2;
         etop = std::max(etop, et), kl = std::max(kl, et - gl + 2);
     }
@@ -390,7 +390,7 @@ bool table_query(constant_id id, int64_t leps, const series_limits &lim, const s
 
 status constant_query(constant_id id, int64_t leps, const series_limits &lim, const series_switches &sw,
                       constant_plan &p) noexcept {
-    if (unsigned(id) >= constant_count) return reset_head(p), unsupported();
+    if (unsigned(id) >= constant_count) return reset_head(p), unsupported(constant_limit_id);
     if (table_query(id, leps, lim, sw, p)) {
         if (lim.memory_bytes && p.frame_bytes > lim.memory_bytes) return insufficient(p.frame_bytes, lim.memory_bytes);
         return ok_status();
@@ -406,9 +406,8 @@ status constant_query(constant_id id, int64_t leps, const series_limits &lim, co
 status constant_query(const constant_formula &f, int64_t leps, const series_limits &lim, const series_switches &sw,
                       constant_plan &p) noexcept {
     reset_head(p);
-    if (f.n < 1 || f.n > constant_max_components || leps > 0 || leps < -(int64_t(1) << 40) || !f.divisor ||
-        f.divisor >> 63)
-        return unsupported();
+    if (f.n < 1 || f.n > constant_max_components || !f.divisor || f.divisor >> 63) return unsupported(constant_limit_formula);
+    if (leps > 0 || leps < -(int64_t(1) << 40)) return unsupported(constant_limit_precision);
     p.kind = f.kind, p.n = f.n, p.leps = leps, p.divisor = f.divisor, p.offset = f.offset;
     p.log2_value = f.log2_value;
     p.scale = f.scale, p.root = f.root, p.threads = std::max(lim.threads, 1u);
@@ -429,11 +428,12 @@ status constant_query(const constant_formula &f, int64_t leps, const series_limi
             if (const status s = series_analyze(f.term[i], F); !s.ok()) return s;
             const double lc = std::log2(double(std::abs(f.coeff[i]))) - std::log2(double(f.divisor));
             const double bits = double(-leps) + 1 + L + lc;
+            // |q_i| <= |c_i| / divisor sum |term_k|: its top limb (a sum of growing terms can be large: gamma.md 3;
+            // refused before its series is planned)
+            const double lq = lc + series_abs_tail_log2(F, F.term.begin);
+            if (!(lq < 0x1p40)) return unsupported(constant_limit_magnitude);
             if (const status s = series_query(F, bits, sl, sw, p.comp[i]); !s.ok()) return s;
             const series_plan &c = p.comp[i];
-            // |q_i| <= |c_i| / divisor sum |term_k|: its top limb
-            const double lq = lc + series_abs_tail_log2(F, F.term.begin);
-            if (!(lq < 0x1p40)) return unsupported();   // (a sum of growing terms can be large: gamma.md 3)
             const int64_t et = int64_t(std::floor(lq / 64)) + 2, k = et - g;
             etop = std::max(etop, et);
             p.room[0] = std::max(p.room[0], k + 2);
@@ -625,7 +625,7 @@ status constant_digits_query(constant_id id, uint64_t digits, const series_limit
     if (unsigned(id) >= constant_count) {
         d.digits = 0, d.layout = {}, d.frame_bytes = 0, d.fmt_on = 0, d.fmt_cut = 0;
         reset_head(d.value);
-        return unsupported();
+        return unsupported(constant_limit_id);
     }
     {
         const int64_t leps = -int64_t(std::ceil(double(digits) * 3.3219280948873623)) - digits_guard_bits;
@@ -675,8 +675,9 @@ status digits_layout(digits_plan &d, const series_limits &lim) noexcept {
         std::memcpy(z, tb.frac + (L + g), size_t(-g) * 8);
         if (tb.units) z[-g] = tb.units;
         const int64_t j = enclosure_cut(z, uint64_t(n), t);
-        if (!plan::format_query(digits_shape(d, g, j, top), ascii_digits, plan::mul_limits{0, d.value.threads}, d.fmt).ok())
-            return unsupported();
+        if (const status s = plan::format_query(digits_shape(d, g, j, top), ascii_digits, plan::mul_limits{0, d.value.threads}, d.fmt);
+            !s.ok())
+            return s;
         d.fmt_on = 1, d.fmt_cut = j;
         const int64_t mlimbs = std::max<int64_t>(d.value.limbs, int64_t(digits_shape(d, g, t + 1, top).limbs)) + 2;
         d.frame_bytes = take_bytes(mlimbs) + std::max(d.value.frame_bytes, d.fmt.frame_bytes) + 128;

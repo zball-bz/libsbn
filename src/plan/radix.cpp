@@ -3,6 +3,7 @@
 #include "plan/radix.hpp"
 #include "core/radix/decimal.hpp"
 #include "core/radix/word_base.hpp"
+#include "gen/entries.hpp"
 #include "plan/radix_parse.hpp"
 #include "plan/radix_small.hpp"
 #include <algorithm>
@@ -302,9 +303,9 @@ status format_query(const format_shape &s, const uint8_t *alphabet, const mul_li
                     const tuning &tu) noexcept {
     format_parts p;
     if (!parts_of(s, p, false)) {
-        if (s.limbs > max_limbs) return limit(1);
-        if (uint64_t(s.exponent < 0 ? -s.exponent : s.exponent) > max_exponent) return limit(2);
-        if (s.fraction_digits > max_digits) return limit(3);
+        if (s.limbs > max_limbs) return limit(spec::limit_radix_limbs.id);
+        if (uint64_t(s.exponent < 0 ? -s.exponent : s.exponent) > max_exponent) return limit(spec::limit_radix_exponent.id);
+        if (s.fraction_digits > max_digits) return limit(spec::limit_radix_digits.id);
         return {code::unsupported, subject::none, 0, 0, 0};
     }
     format_plan q;
@@ -314,7 +315,9 @@ status format_query(const format_shape &s, const uint8_t *alphabet, const mul_li
     q.shape = s;
     q.layout = layout_of(s, p);
     q.threads = format_threads(p, std::max(1u, limits.threads));
-    q.frame_bytes = format_frame(s, p, mul_rule{&tu, q.threads, false});
+    status beyond = ok_status();   // an inner product past the L tier (mul_rule)
+    q.frame_bytes = format_frame(s, p, mul_rule{&tu, q.threads, false, false, &beyond});
+    if (!beyond.ok()) return beyond;
     if (limits.memory_bytes && q.frame_bytes > limits.memory_bytes)
         return {code::insufficient, subject::memory_bytes, 0, q.frame_bytes, limits.memory_bytes};
     plan = q;
@@ -332,15 +335,17 @@ status parse_query(const parse_shape &s, const uint8_t *alphabet, const mul_limi
                    const tuning &tu) noexcept {
     cr::base_info b;
     if (!cr::base_info_of(s.base, b)) return {code::unsupported, subject::none, 0, 0, 0};
-    if (s.integer_digits > max_digits || s.fraction_digits > max_digits) return limit(3);
-    if (s.bits > max_exponent) return limit(2);
+    if (s.integer_digits > max_digits || s.fraction_digits > max_digits) return limit(spec::limit_radix_digits.id);
+    if (s.bits > max_exponent) return limit(spec::limit_radix_exponent.id);
     parse_plan q;
     std::memset(static_cast<void *>(&q), 0, sizeof q);
     if (!cr::digit_plan_init(q.digits, s.base, alphabet)) return {code::unsupported, subject::none, 0, 0, 0};
     q.shape = s;
     q.limbs = parse_limbs_of(s);
     q.threads = parse_threads(size_t(q.limbs), std::max(1u, limits.threads));
-    q.frame_bytes = parse_frame(s, parse_method_of(s, q.digits), mul_rule{&tu, q.threads, false});
+    status beyond = ok_status();   // an inner product past the L tier (mul_rule)
+    q.frame_bytes = parse_frame(s, parse_method_of(s, q.digits), mul_rule{&tu, q.threads, false, false, &beyond});
+    if (!beyond.ok()) return beyond;
     if (limits.memory_bytes && q.frame_bytes > limits.memory_bytes)
         return {code::insufficient, subject::memory_bytes, 0, q.frame_bytes, limits.memory_bytes};
     plan = q;
@@ -367,7 +372,9 @@ status format_dyadic(const exec &e, uint8_t *out, format_result &r, const limb *
     const unsigned threads = format_threads(p, e.team.t ? e.team.width : 1u);
     const mul_rule rule{&tu, threads, false};
     if (framed(p)) {   // the trees and the serial leaves: the frame's quote against the room
-        const uint64_t need = format_frame(s, p, rule), room_bytes = e.stack.room(1);
+        status beyond = ok_status();
+        const uint64_t need = format_frame(s, p, mul_rule{&tu, threads, false, false, &beyond}), room_bytes = e.stack.room(1);
+        if (!beyond.ok()) return beyond;
         if (need > room_bytes) return {code::insufficient, subject::memory_bytes, 0, need, room_bytes};
     }
     r = format_run(s, p, layout_of(s, p).integer_digits, *dp, rule, narrowed(e, threads), out, m);
@@ -391,7 +398,9 @@ status parse_dyadic(const exec &e, limb *out, uint64_t &first_invalid, const uin
         // integers of at most 8192 digits take at most 59 KB (radix_parse_gate): with 64 KB of room no exact quote
         const uint64_t count = s.integer_digits + s.fraction_digits, room_bytes = e.stack.room(1);
         if (s.fraction_digits || s.bits || count > small_int_digits || room_bytes < small_int_room) {
-            const uint64_t need = parse_frame(s, m, rule);
+            status beyond = ok_status();
+            const uint64_t need = parse_frame(s, m, mul_rule{&tu, threads, false, false, &beyond});
+            if (!beyond.ok()) return beyond;
             if (need > room_bytes) return {code::insufficient, subject::memory_bytes, 0, need, room_bytes};
         }
         if (!s.fraction_digits && !s.bits) {   // an integer: radix_parse_int itself

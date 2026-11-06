@@ -119,6 +119,7 @@ void top(ctx &c, fork_plan &fp, int idx, node_value &out) noexcept {
     if (!c.e) {   // the parts' accounts on their widths, into the plan
         ctx c0(c.F, c.opt, nullptr, w0, *c.tu), c1(c.F, c.opt, nullptr, w1, *c.tu);
         c0.rule.loaded = c1.rule.loaded = c.opt.loaded != 0;   // as fork_part runs them
+        c0.rule.beyond = c1.rule.beyond = c.rule.beyond;     // (a query's account)
         c0.cp = c1.cp = c.cp;
         c0.cache = c1.cache = c.cache;
         c0.memo = c1.memo = c.memo;   // (the account: one thread)

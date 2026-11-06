@@ -116,7 +116,7 @@ void residue_plan_for(sqrt_plan &p, const tuning &tu, int force) noexcept {
 
 // single: Z (m + 1), Qe (m + 2), then the fp root (its route's frame above the S kernel's inline range) or, after it, X
 // (L), the ring's hold and the larger of its forward and the residue step; exact takes no residue.
-status single_quote(sqrt_plan &p, const tuning &tu, int force) noexcept {
+status single_quote(sqrt_plan &p, const tuning &tu, int force, status *beyond) noexcept {
     const size_t na = size_t(p.na), m = (na + 1) / 2, sn = m + 1;
     const int64_t k = int64_t(m) + 1;
     uint64_t fpb = 0;
@@ -131,7 +131,7 @@ status single_quote(sqrt_plan &p, const tuning &tu, int force) noexcept {
         residue_low(p.res, sn);
     } else {
         residue_plan_for(p, tu, force);
-        const mul_rule rule{&tu, p.threads, false};
+        const mul_rule rule{&tu, p.threads, false, false, beyond};
         res = limbs_bytes(residue_limbs(p.res)) + residue_hold_bytes(p.res) +
               std::max<uint64_t>(residue_prepare_bytes(p.res), residue_step_bytes(p.res, sn, sn, rule, true));
     }
@@ -219,16 +219,17 @@ status sqrt_query_method(size_t na, root_want want, sqrt_method m, const mul_lim
     p.threads = lim.threads ? lim.threads : 1;
     p.method = uint8_t(m);
     p.want = uint8_t(want);
-    status st = ok_status();
+    status st = ok_status(), beyond = ok_status();   // beyond: an inner product past the L tier (mul_rule)
     switch (m) {
     case sqrt_method::word:
         if (na > sqrt_word_max) return unsupported();
         break;
     case sqrt_method::single:
-        st = single_quote(p, tu, residue);
+        st = single_quote(p, tu, residue, &beyond);
         break;
     }
     if (!st.ok()) return st;
+    if (!beyond.ok()) return beyond;
     if (lim.memory_bytes && p.frame_bytes > lim.memory_bytes) return insufficient(p.frame_bytes, lim.memory_bytes);
     out = p;
     return ok_status();
