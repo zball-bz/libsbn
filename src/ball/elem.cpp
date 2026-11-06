@@ -207,8 +207,9 @@ bool radius(fn f, const fx &m, const mag &r, const mag &F, mag &R) {
 struct estimate {
     int64_t tb, rtop;
 };
-estimate estimate_of(fn f, const fx &m, const mag &r) {
-    const int64_t et = fp_top(f, m), fallback = 64 * (et < -(int64_t(1) << 54) ? -(int64_t(1) << 54) : et);   // (zero: -2^60)
+// (et = fp_top(f, m), within the format: the caller's)
+estimate estimate_of(fn f, const fx &m, const mag &r, int64_t et) {
+    const int64_t fallback = 64 * (et < -(int64_t(1) << 54) ? -(int64_t(1) << 54) : et);   // (zero: -2^60)
     double md = 0;
     if (!to_d(m, md)) return estimate{fallback, no_top};
     const double am = std::fabs(md);
@@ -257,8 +258,7 @@ estimate estimate_of(fn f, const fx &m, const mag &r) {
 struct leps_pair {
     int64_t first, finest;
 };
-leps_pair leps_of(fn f, const fx &m, const mag &r, int64_t p) {
-    const estimate s = estimate_of(f, m, r);
+leps_pair leps_from(const estimate &s, int64_t p) {
     const int64_t l = pick(s.tb, clamp_prec(p), s.rtop, 2);
     return leps_pair{l, finer(l)};
 }
@@ -275,13 +275,11 @@ int64_t kmax_of(fn f) {
     default: return plan::fp_hyp_kmax();
     }
 }
-// f(m) beyond the format (its top above the fp exponent range: exp's sentinel 2^60 for a huge argument; a wide radius
-// would make the leps beyond the fp range too), or its need at the finest leps a call may take above the fp function's
-// k: the fp call would be unsupported (fn_need 0: nothing written)
-bool beyond(fn f, const bx &x, int64_t p) {
-    if (fp_top(f, x.m) > fp::max_exponent) return true;
-    return fp_need(f, x.m, leps_of(f, x.m, x.r, p).finest) > kmax_of(f);
-}
+// f(m) beyond: its top above the fp exponent range (et; exp's sentinel 2^60 for a huge argument; a wide radius would
+// make the leps beyond the fp range too; checked before the estimate), or its need k at the finest leps a call may take
+// above the fp function's k: the fp call would be unsupported (fn_need 0: nothing written)
+constexpr bool beyond_format(int64_t et) noexcept { return et > fp::max_exponent; }
+bool beyond_size(fn f, int64_t k) { return k > kmax_of(f); }
 // the ball for an fp call beyond its range: sin, cos within [-1, 1]; the rest has no finite bound
 bxr beyond_ball(fn f) { return f == fn::sin || f == fn::cos ? bxr{fxr{0, 0}, one} : none_ball(); }
 
@@ -329,9 +327,10 @@ int64_t fn_need(fn f, const bx &x, int64_t p) noexcept {
         const limb u = 1;
         return fp::atan2_need(fx{&u, 1, 1}, fx{nullptr, 0, 0}, pick(1, clamp_prec(p), no_top, 2));
     }
-    if (fp_top(f, x.m) <= exactly_zero) return 0;
-    if (beyond(f, x, p)) return 0;   // (+inf or [0 +- 1], nothing written)
-    return fp_need(f, x.m, leps_of(f, x.m, x.r, p).finest);
+    const int64_t et = fp_top(f, x.m);
+    if (et <= exactly_zero || beyond_format(et)) return 0;   // (beyond: +inf or [0 +- 1], nothing written)
+    const int64_t k = fp_need(f, x.m, leps_from(estimate_of(f, x.m, x.r, et), p).finest);
+    return beyond_size(f, k) ? 0 : k;
 }
 
 status fn_call(fn f, const exec &e, bxr &out, limb *z, const bx &x, int64_t p) noexcept {
@@ -354,13 +353,15 @@ status fn_call(fn f, const exec &e, bxr &out, limb *z, const bx &x, int64_t p) n
         if (!radius(f, x.m, x.r, F, R)) return out = none_ball(), ok_status();
         return out = bxr{m, mag_add(R, rnd)}, ok_status();
     }
-    if (fp_top(f, x.m) <= exactly_zero) {   // (log 1, acosh 1: the value exactly 0)
+    const int64_t et = fp_top(f, x.m);
+    if (et <= exactly_zero) {   // (log 1, acosh 1: the value exactly 0)
         mag R;
         if (!radius(f, x.m, x.r, mag_zero(), R)) return out = none_ball(), ok_status();
         return out = bxr{fxr{0, 0}, R}, ok_status();
     }
-    if (beyond(f, x, p)) return out = beyond_ball(f), ok_status();
-    const estimate s = estimate_of(f, x.m, x.r);
+    if (beyond_format(et)) return out = beyond_ball(f), ok_status();
+    const estimate s = estimate_of(f, x.m, x.r, et);   // (once: the size check and the run)
+    if (beyond_size(f, fp_need(f, x.m, leps_from(s, p).finest))) return out = beyond_ball(f), ok_status();
     int64_t leps = 0;
     fxr m{};
     const status st = run_estimated([&](int64_t l, fxr &o) { return fp_call(f, e, o, z, x.m, l); }, s, p, z, m, leps);

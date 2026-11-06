@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # (README.md 4) mutations of the ball functions' range checks (src/ball/elem.cpp) and the C++ layer's retries
-# (src/cxx/scope.hpp), 2026-11-06:
+# (src/cxx/scope.hpp), 2026-11-06 (the patterns as of cc6ce88f; the beyond checks were split into beyond_format /
+# beyond_size with one estimate per call afterwards):
 # each (file, old, new, gate) patched in (the original kept as <file>.mutate_orig, restored at the next start if a run
 # is killed), the library and the gate built, the gate run under 120 s / 24 GB, the file restored. Run under both
 # benchmark locks (taskset -c 2-5); never edit the sources while it runs.
