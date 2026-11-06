@@ -172,9 +172,18 @@ fxr newton_run(run_ctx &r, limb *z, const fx &s, uint64_t n, bool neg, limb *con
         const int64_t gu = std::min<int64_t>(0, U.e - int64_t(fp::len(U.ns)));
         const fx D = of(b[6], sbn4_fp_sub(b[6], &ONE, &U, 64 * gu));
         if (!fp::len(D.ns)) continue;   // (converged)
-        // V = y D to relative 2^-qv, qv = pe - pprev + lg + 4: within 2^(ty - pe - 2); W = V / n; y += W within 2^(ty - pe + 1)
+        // V = y D within 2^(ty - pe): inline at that leps (the product as short as the actual D allows); above the inline
+        // range to relative 2^-qv, qv = pe - pprev + lg + 4 (|D| < 2^(lg - pprev + 2): within 2^(ty - pe - 2), the shapes
+        // quoted); W = V / n; y += W within 2^(ty - pe + 1)
         const int64_t ty = tbits(Y);
-        const fx V = mul_rel(r, b[7], Y, D, pe - pprev + lg + 4, false, fa, fb);
+        fx V{};
+        if (fa) {
+            V = mul_rel(r, b[7], Y, D, pe - pprev + lg + 4, false, fa, fb);
+        } else {
+            fxr ov{0, 0};
+            ROOT_OK(fp_mul_call(r.e, ov, b[7], Y, D, ty - pe, r.tu));
+            V = of(b[7], ov);
+        }
         if (!r.st.ok()) return fxr{0, 0};
         if (!fp::len(V.ns)) continue;
         const fx W = div_word(b[7], V, n);
