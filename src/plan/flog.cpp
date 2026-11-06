@@ -233,19 +233,9 @@ status read_chunk(ctx &c, const val &U, const val &V, int64_t D, int64_t L, int6
 // leading zeros, nf folded into the first piece); A += (-1)^neg v 2^-64 (A: Wd + 2 limbs)
 void top_chunks(ctx &c, int64_t Wd, limb nf, limb w, bool neg, val &U, val &V, limb *A) noexcept {
     val &up = neg ? U : V, &dn = neg ? V : U;
-    int64_t d = nf || !w ? 0 : __builtin_clzll(w);
-    for (int w0 : TOP_SPLIT) {
-        const int wb = int(std::min<int64_t>(w0, 64 - d));
-        if (wb <= 0) break;
-        limb ui = (w >> (64 - d - wb)) & (wb == 64 ? ~limb(0) : (limb(1) << wb) - 1);
-        if (d == 0 && nf) {
-            ui |= nf << wb;
-            chunk(c, val{&ui, 1, 0}, wb, terms_bits(-bitw(nf), Wd), up, dn, NFOLD_EXTRA);
-        } else if (ui) {
-            chunk(c, val{&ui, 1, 0}, d + wb, terms_bits(d, Wd), up, dn);
-        }
-        d += wb;
-    }
+    top_pieces(w, nf, 0, TOP_SPLIT, nsplit(TOP_SPLIT), [&](limb u, int64_t sb, int64_t db, bool folded) {
+        chunk(c, val{&u, 1, 0}, sb, terms_bits(db, Wd), up, dn, folded ? NFOLD_EXTRA : 0);
+    });
     const limb add[2] = {w, nf};
     fix_add(A, Wd + 2, Wd - 1, add, 2, neg);
 }
@@ -455,19 +445,9 @@ status log_general(ctx &c, limb *z, const fx &x, bool m1, int64_t top, int64_t L
             SBN4_CHECKED_INVARIANT(UL.n <= Wd + 4 && VL.n <= Wd + 4, "fp log: the copies within s and sh");
         };
         if (top) {   // the top chunks (top_chunks' pieces in the team split)
-            int64_t d = nf || !w ? 0 : __builtin_clzll(w);
-            for (int w0 : TEAM_SPLIT) {
-                const int wb = int(std::min<int64_t>(w0, 64 - d));
-                if (wb <= 0) break;
-                limb ui = (w >> (64 - d - wb)) & (wb == 64 ? ~limb(0) : (limb(1) << wb) - 1);
-                if (d == 0 && nf) {
-                    ui |= nf << wb;
-                    spin(val{&ui, 1, 0}, wb, terms_bits(-bitw(nf), Wd), terms_bits(-bitw(nf), P), tneg, NFOLD_EXTRA);
-                } else if (ui) {
-                    spin(val{&ui, 1, 0}, d + wb, terms_bits(d, Wd), terms_bits(d, P), tneg, 0);
-                }
-                d += wb;
-            }
+            top_pieces(w, nf, 0, TEAM_SPLIT, nsplit(TEAM_SPLIT), [&](limb u, int64_t sb, int64_t db, bool folded) {
+                spin(val{&u, 1, 0}, sb, terms_bits(db, Wd), terms_bits(db, P), tneg, folded ? NFOLD_EXTRA : 0);
+            });
             const limb add[2] = {w, nf};
             fix_add(A, Wd + 2, Wd - 1, add, 2, tneg);
             D = 1, ++jc;

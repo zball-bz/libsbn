@@ -115,41 +115,13 @@ bufs take_bufs(const exec &e, const geo &g) noexcept {
 // consumed limbs zeroed; returns the depth reached (the rest below B^-D). nf (<= NFOLD): an integer part folded into
 // the top limb's first chunk (u = nf 2^w + its bits, x < nf + 1; D0 is then 0)
 int64_t burst(ctx &c, limb *f, int64_t Wd, int64_t D0, int J, int64_t Dend, val &up, val &dn, limb nf = 0) noexcept {
-    if (nf) D0 = 0;
     cspec cs[CHUNK_SPECS];   // (the chunks first, then run: one after the other, or in parts of the team, section 25)
     int n = 0;
-    int64_t z0 = Wd, D = D0, L = D0 > 0 ? D0 : 1;   // (f's limbs from z0 up are consumed: zeroed after the run)
-    for (int jc = 0; D < Wd && D < Dend && jc < J; ++jc) {
-        if (D + L > Wd) L = Wd - D;
-        if (D == 0) {   // L = 1: the top limb by bits (on a team in more pieces: the first one's weight bounds the parts)
-            const limb t = f[Wd - 1];
-            int64_t d = nf || !t ? 0 : __builtin_clzll(t);
-            const bool team = c.e->team.t && c.e->team.width >= 2 && Wd >= EXP_CHUNKS_PAR_MIN;
-            const int *sp = team ? TEAM_SPLIT : TOP_SPLIT;
-            const int nsp = team ? int(sizeof TEAM_SPLIT / sizeof *TEAM_SPLIT) : int(sizeof TOP_SPLIT / sizeof *TOP_SPLIT);
-            for (int si = 0; si < nsp; ++si) {
-                const int w0 = sp[si];
-                const int w = int(std::min<int64_t>(w0, 64 - d));
-                if (w <= 0) break;
-                limb ui = (t >> (64 - d - w)) & (w == 64 ? ~limb(0) : (limb(1) << w) - 1);
-                if (d == 0 && nf) {   // (x < nf + 1 <= 2^bitw(nf) <= 2^NFOLD_BITS)
-                    ui |= nf << w;
-                    cs[n] = cspec{ui, {}, w, terms_bits(-bitw(nf), Wd), NFOLD_EXTRA, chunk_cost(terms_bits(-bitw(nf), Wd), w, c.g.cap), false}, ++n;
-                } else if (ui) {
-                    cs[n] = cspec{ui, {}, d + w, terms_bits(d, Wd), 0, chunk_cost(terms_bits(d, Wd), d + w, c.g.cap), false}, ++n;
-                }
-                d += w;
-            }
-        } else {
-            val u{f + (Wd - D - L), L, 0};
-            trim(u);
-            if (u.n) cs[n] = cspec{0, u, 64 * (D + L), terms_for(D, Wd), 0, chunk_cost(terms_for(D, Wd), 64 * (D + L), c.g.cap), false}, ++n;
-        }
-        z0 = Wd - D - L;
-        D += L, L = D;
-    }
-    for (int i = 0; i < n; ++i)
-        if (!cs[i].u.p) cs[i].u = val{&cs[i].w, 1, 0};
+    int64_t z0 = Wd;         // (f's limbs from z0 up are consumed: zeroed after the run)
+    const bool team = c.e->team.t && c.e->team.width >= 2 && Wd >= EXP_CHUNKS_PAR_MIN;   // (more pieces on a team: the
+    const int64_t D = burst_specs(f, Wd, nf, D0, J, Dend, team ? TEAM_SPLIT : TOP_SPLIT,          // first one's weight
+                                  team ? nsplit(TEAM_SPLIT) : nsplit(TOP_SPLIT), NFOLD_EXTRA, false,   // bounds the parts)
+                                  c.g.cap, cs, n, z0);
     SBN4_INVARIANT(n <= chunk_specs_max(Wd), "fp exp: the chunks within the quote's");
     run_chunks(c, cs, n, up, dn);
     for (int64_t i = z0; i < Wd; ++i) f[i] = 0;

@@ -36,6 +36,7 @@ int64_t tstop(int64_t Wd) noexcept { return std::max<int64_t>(1, Wd >> TRIG_STOP
 #define TRIG_TOP_SPLIT 32, 32
 #endif
 constexpr int TSPLIT[] = {TRIG_TOP_SPLIT};
+constexpr int WIDE_SPLIT[] = {32, 32};   // (atan_wide's with units nf: w's top 32 bits with nf, then its low 32)
 int64_t astop(int64_t Wd) noexcept { return std::max<int64_t>(1, Wd >> TRIG_ATAN_STOP_SHIFT); }
 // sin, cos, tan: t halved to below 2^-TRIG_HALVE first (FLINT notab's trick: the costly top chunk shrinks), then
 // 1 - cos doubled back (one square each) and sin by one root, on ceil(2 HALVE / 64) more limbs (0: off). Measured
@@ -515,14 +516,9 @@ void rotate_by(run_ctx &r, sval &U, sval &V, const val &u, int64_t sb, uint64_t 
 // the top chunk: w 2^-64 B^-D (w a word, exp's split of a limb) rotated out (neg: the angle below zero, rotated in),
 // A (Wd + 2 limbs) +-= w at depth D
 void atan_top(run_ctx &r, sval &U, sval &V, limb *A, int64_t Wd, int64_t D, limb w, bool neg) noexcept {
-    int64_t d = w ? __builtin_clzll(w) : 64;
-    for (int w0 : TSPLIT) {
-        const int wb = int(std::min<int64_t>(w0, 64 - d));
-        if (wb <= 0) break;
-        limb ui = (w >> (64 - d - wb)) & (wb == 64 ? ~limb(0) : (limb(1) << wb) - 1);
-        if (ui) rotate_by(r, U, V, val{&ui, 1, 0}, 64 * D + d + wb, terms_bits(64 * D + d, Wd), !neg);
-        d += wb;
-    }
+    top_pieces(w, 0, D, TSPLIT, nsplit(TSPLIT), [&](limb u, int64_t sb, int64_t db, bool) {
+        rotate_by(r, U, V, val{&u, 1, 0}, sb, terms_bits(db, Wd), !neg);
+    });
     fix_add(A, Wd + 2, Wd - D - 1, &w, 1, neg);
 }
 // the rest of the angle below B^-D0 (|theta_rest| < 3/4 B^-D0): readings from D0 to astop, then t = V / U and atan t;
@@ -644,9 +640,9 @@ status atan_wide(run_ctx &r, const fx &Y, const fx &X, int64_t Wd, limb *out) no
     if (!nf) {
         atan_top(r, U, V, A, Wd, 0, w, false);
     } else {   // nf + w's top 32 bits at 2^-32 (x < nf + 1), w's low 32 bits at 2^-64
-        limb u1 = (nf << 32) | (w >> 32), u2 = w & 0xffffffffu;
-        rotate_by(r, U, V, val{&u1, 1, 0}, 32, terms_bits(-bitw(nf), Wd), true);
-        if (u2) rotate_by(r, U, V, val{&u2, 1, 0}, 64, terms_bits(32, Wd), true);
+        top_pieces(w, nf, 0, WIDE_SPLIT, nsplit(WIDE_SPLIT), [&](limb u, int64_t sb, int64_t db, bool) {
+            rotate_by(r, U, V, val{&u, 1, 0}, sb, terms_bits(db, Wd), true);
+        });
         A[Wd] = nf;
         fix_add(A, na, Wd - 1, &w, 1, false);
     }
@@ -793,21 +789,15 @@ status atan_team(run_ctx &r, sval &U, sval &V, limb *A, int64_t Wd, int64_t Dt, 
     };
     if (Dt >= 0) {   // the top word's pieces (atan_top's, atan_wide's with units)
         if (nf) {
-            limb u1 = (nf << 32) | (wt >> 32), u2 = wt & 0xffffffffu;
-            spin(val{&u1, 1, 0}, 32, terms_bits(-bitw(nf), Wd), terms_bits(-bitw(nf), P), !tneg);
-            if (u2) spin(val{&u2, 1, 0}, 64, terms_bits(32, Wd), terms_bits(32, P), !tneg);
+            top_pieces(wt, nf, 0, WIDE_SPLIT, nsplit(WIDE_SPLIT), [&](limb u, int64_t sb, int64_t db, bool) {
+                spin(val{&u, 1, 0}, sb, terms_bits(db, Wd), terms_bits(db, P), !tneg);
+            });
             A[Wd] = nf;
             fix_add(A, na, Wd - 1, &wt, 1, false);
         } else {
-            int64_t d = wt ? __builtin_clzll(wt) : 64;
-            for (int w0 : TRIG_TSPLIT) {   // (the team's split)
-                const int wb = int(std::min<int64_t>(w0, 64 - d));
-                if (wb <= 0) break;
-                limb ui = (wt >> (64 - d - wb)) & (wb == 64 ? ~limb(0) : (limb(1) << wb) - 1);
-                if (ui)
-                    spin(val{&ui, 1, 0}, 64 * Dt + d + wb, terms_bits(64 * Dt + d, Wd), terms_bits(64 * Dt + d, P), !tneg);
-                d += wb;
-            }
+            top_pieces(wt, 0, Dt, TRIG_TSPLIT, nsplit(TRIG_TSPLIT), [&](limb u, int64_t sb, int64_t db, bool) {   // (the
+                spin(val{&u, 1, 0}, sb, terms_bits(db, Wd), terms_bits(db, P), !tneg);                          // team's split)
+            });
             fix_add(A, na, Wd - Dt - 1, &wt, 1, tneg);
         }
     }
@@ -850,36 +840,10 @@ void eit(run_ctx &r, limb *v, int64_t Wd, sval &Ur, sval &Ui, val &Dn, limb *sr,
     const int64_t Dend = team_stop(tstop(Wd), Wd, *c.e, TRIG_TEAM_STOP);
     cspec cs[CHUNK_SPECS];   // (the chunks first, then run: one after the other, or in parts of the team, section 24)
     int n = 0;
-    int64_t z0 = Wd;    // (v's limbs from z0 up are consumed: zeroed after the run)
-    {
-        const limb nf = v[Wd], t = v[Wd - 1];
-        int64_t d = nf || !t ? 0 : __builtin_clzll(t);
-        const bool team = c.e->team.t && c.e->team.width >= 2;
-        const int *sp = team ? TRIG_TSPLIT : TSPLIT;
-        const int nsp = team ? int(sizeof TRIG_TSPLIT / sizeof *TRIG_TSPLIT) : int(sizeof TSPLIT / sizeof *TSPLIT);
-        for (int si = 0; si < nsp; ++si) {
-            const int w = int(std::min<int64_t>(sp[si], 64 - d));
-            if (w <= 0) break;
-            limb ui = (t >> (64 - d - w)) & (w == 64 ? ~limb(0) : (limb(1) << w) - 1);
-            if (d == 0 && nf) {   // (t < 2: the units 1 folded, x < 2)
-                ui |= nf << w;
-                cs[n] = cspec{ui, {}, w, terms_bits(-1, Wd), 0, chunk_cost(terms_bits(-1, Wd), w, c.g.cap), back}, ++n;
-            } else if (ui) {
-                cs[n] = cspec{ui, {}, d + w, terms_bits(d, Wd), 0, chunk_cost(terms_bits(d, Wd), d + w, c.g.cap), back}, ++n;
-            }
-            d += w;
-        }
-        z0 = Wd - 1;
-    }
-    for (int64_t D0 = 1, L = 1; D0 < Wd && D0 < Dend; D0 += L, L = D0) {
-        if (D0 + L > Wd) L = Wd - D0;
-        val u{v + (Wd - D0 - L), L, 0};
-        trim(u);
-        if (u.n) cs[n] = cspec{0, u, 64 * (D0 + L), terms_for(D0, Wd), 0, chunk_cost(terms_for(D0, Wd), 64 * (D0 + L), c.g.cap), back}, ++n;
-        z0 = Wd - D0 - L;
-    }
-    for (int i = 0; i < n; ++i)
-        if (!cs[i].u.p) cs[i].u = val{&cs[i].w, 1, 0};
+    int64_t z0 = Wd;         // (v's limbs from z0 up are consumed: zeroed after the run; t < 2: the units 1 folded)
+    const bool team = c.e->team.t && c.e->team.width >= 2;
+    (void)burst_specs(v, Wd, v[Wd], 0, 64, Dend, team ? TRIG_TSPLIT : TSPLIT, team ? nsplit(TRIG_TSPLIT) : nsplit(TSPLIT), 0,
+                      back, c.g.cap, cs, n, z0);
     SBN4_INVARIANT(n <= CHUNK_SPECS, "fp trig: the chunks within their array");
     run_tchunks(r, cs, n, Ur, Ui, Dn);
     for (int64_t i = z0; i <= Wd; ++i) v[i] = 0;

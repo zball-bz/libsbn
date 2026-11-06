@@ -473,6 +473,29 @@ static_assert(TOP_SPLIT[0] + NFOLD_BITS <= 64 && (NFOLD >> NFOLD_BITS) == 0 && (
 #endif
 constexpr int TEAM_SPLIT[] = {EXP_TEAM_SPLIT};   // (the top limb's pieces on a team, exp's burst and log's top chunks)
 static_assert(TEAM_SPLIT[0] + NFOLD_BITS <= 64, "fp exp: nf folds into the team split's first piece");
+template <size_t K>
+constexpr int nsplit(const int (&)[K]) noexcept { return int(K); }
+// The top word t 2^-64 B^-D in the pieces of the split sp[0 .. nsp) (bit widths from t's leading zeros, cut at the word's
+// end; nf, an integer part (D = 0), folded into the first piece): emit(u, sb, db, folded) for each nonzero piece, the
+// chunk's argument u 2^-sb below 2^-db (folded: below nf + 1, db = -bitw(nf)) (fp-exp.md 18, fp-log.md 12, fp-trig.md 11)
+template <class F>
+void top_pieces(limb t, limb nf, int64_t D, const int *sp, int nsp, F &&emit) noexcept {
+    int64_t d = nf || !t ? 0 : __builtin_clzll(t);
+    for (int si = 0; si < nsp; ++si) {
+        const int w = int(std::min<int64_t>(sp[si], 64 - d));
+        if (w <= 0) break;
+        const limb ui = (t >> (64 - d - w)) & (w == 64 ? ~limb(0) : (limb(1) << w) - 1);
+        if (d == 0 && nf) emit(ui | nf << w, int64_t(w), -int64_t(bitw(nf)), true);
+        else if (ui) emit(ui, 64 * D + d + w, 64 * D + d, false);
+        d += w;
+    }
+}
+// The burst's chunks of f (Wd fraction limbs, f < B^-D0; nf an integer part folded into the top piece, D0 = 0 then):
+// (D, L) = (D0, max(D0, 1)), the top limb (D = 0) in the split's pieces, then L = D (doubling), while D < Wd, D < Dend
+// and fewer than J; appended to cs[n ..] (the folded piece's T tx_fold extra limbs; swap: the factors' inverse) with
+// their costs at cap; z0: f's limbs from z0 up consumed; returns the depth reached (the rest below B^-D)
+int64_t burst_specs(limb *f, int64_t Wd, limb nf, int64_t D0, int J, int64_t Dend, const int *sp, int nsp, int64_t tx_fold,
+                    bool swap, int64_t cap, cspec *cs, int &n, int64_t &z0) noexcept;
 // e = (Q + T) / Q, the series of exp(1) to N(0) terms at Wd: num into cs, den into cd
 void econst(ctx &c, int64_t Wd, val &num, val &den) noexcept;
 

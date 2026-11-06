@@ -515,6 +515,31 @@ void run_chunks(ctx &c, cspec *cs, int n, val &up, val &dn) noexcept {
     run_chunks<real_ring>(c, cs, n, o);
     up = o.u, dn = o.d;
 }
+int64_t burst_specs(limb *f, int64_t Wd, limb nf, int64_t D0, int J, int64_t Dend, const int *sp, int nsp, int64_t tx_fold,
+                    bool swap, int64_t cap, cspec *cs, int &n, int64_t &z0) noexcept {
+    if (nf) D0 = 0;
+    const int n0 = n;
+    int64_t D = D0, L = D0 > 0 ? D0 : 1;
+    z0 = Wd;
+    for (int jc = 0; D < Wd && D < Dend && jc < J; ++jc) {
+        if (D + L > Wd) L = Wd - D;
+        if (D == 0) {
+            top_pieces(f[Wd - 1], nf, 0, sp, nsp, [&](limb u, int64_t sb, int64_t db, bool folded) {
+                const uint64_t N = terms_bits(db, Wd);
+                cs[n] = cspec{u, {}, sb, N, folded ? tx_fold : 0, chunk_cost(N, sb, cap), swap}, ++n;
+            });
+        } else {
+            val u{f + (Wd - D - L), L, 0};
+            trim(u);
+            if (u.n) cs[n] = cspec{0, u, 64 * (D + L), terms_for(D, Wd), 0, chunk_cost(terms_for(D, Wd), 64 * (D + L), cap), swap}, ++n;
+        }
+        z0 = Wd - D - L;
+        D += L, L = D;
+    }
+    for (int i = n0; i < n; ++i)
+        if (!cs[i].u.p) cs[i].u = val{&cs[i].w, 1, 0};
+    return D;
+}
 int chunk_specs_max(int64_t Wd) noexcept { return 6 + bitw(uint64_t(Wd)) + 1; }
 void econst(ctx &c, int64_t Wd, val &num, val &den) noexcept {
     const uint64_t N = terms_for(0, Wd);
