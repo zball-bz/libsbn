@@ -19,7 +19,8 @@
 // 13 primes, lib libsbn/basis7, libsbn/basis13; v4b13, v4b32: sin / cos / tan / atan / asin / acos / atan2 with a trig
 // basis of 13 or 32 Gaussian primes, lib libsbn/basis13, libsbn/basis32), labels op (fadd fsub fmul fsqr fdiv fsqrt inv
 // rsqrt fcbrt fexp fexpm1 flog flog1p fsin fcos fatan ftan fasin facos fatan2: y, x both in [1/2, 1); fsinh fcosh ftanh
-// fasinh fatanh: x in [1/2, 1), facosh: x in [1, 2); their exp-basis rows v4b13 above 4101 limbs), lib libsbn, ver
+// fasinh fatanh: x in [1/2, 1), facosh: x in [1, 2); their exp-basis rows v4b13 above 4101 limbs; froot7: x^(1/7), x in
+// [2^63, 2^64) (the exp / log route, n >= 4); fpow: x^y, x, y in [1/2, 1) (exp(y log x))), lib libsbn, ver
 // and code from the environment (V4_VER V4_CODE V3_VER V3_CODE); points that are not timed carry a skip reason.
 //   usage: fpbench time [k ...] (default: the fp grid, 96 k from 1 to 512) | fpbench check [k ...] (v4 against v3, bit for
 //          bit, on the pools: the port's receipt); env OPS, MODES (hot,cold), BEST (3), WARM (1), TMIN (50000), ROUNDS (2),
@@ -79,16 +80,17 @@ namespace {
 constexpr int PMAX = 32;
 int P = 32;   // the pool's slots at the current point: 32 to k = 512, fewer above (make)
 enum Op { INV, DIV, SQRT, RSQRT, ADD, SUB, MUL, SQR, CBRT, EXP, EXPM1, LOG, LOG1P, SIN, COS, ATAN, TAN, ASIN, ACOS, ATAN2, SINH,
-          COSH, TANH, ASINH, ACOSH, ATANH };   // d6bench's values (they seed the pools); CBRT.. v4's own
+          COSH, TANH, ASINH, ACOSH, ATANH, ROOT7, POW };   // d6bench's values (they seed the pools); CBRT.. v4's own
 const char *op_name[] = {"inv", "div", "sqrt", "rsqrt", "add", "sub", "mul", "sqr", "cbrt", "exp", "expm1", "log", "log1p", "sin",
-                         "cos", "atan", "tan", "asin", "acos", "atan2", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh"};
+                         "cos", "atan", "tan", "asin", "acos", "atan2", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh",
+                         "root7", "pow"};
 const char *method[] = {"inv", "fdiv", "fsqrt", "rsqrt", "fadd", "fsub", "fmul", "fsqr", "fcbrt", "fexp", "fexpm1", "flog", "flog1p",
                         "fsin", "fcos", "fatan", "ftan", "fasin", "facos", "fatan2", "fsinh", "fcosh", "ftanh", "fasinh", "facosh",
-                        "fatanh"};   // bh's fp methods
+                        "fatanh", "froot7", "fpow"};   // bh's fp methods
 const Op op_order[] = {ADD, SUB, MUL, SQR, DIV, SQRT, INV, RSQRT, CBRT, EXP, EXPM1, LOG, LOG1P, SIN, COS, ATAN, TAN, ASIN, ACOS, ATAN2,
-                       SINH, COSH, TANH, ASINH, ACOSH, ATANH};
+                       SINH, COSH, TANH, ASINH, ACOSH, ATANH, ROOT7, POW};
 bool trig_op(Op op) { return op >= SIN && op <= ATAN2; }   // (the trig basis's; the hyperbolic ones take exp's)
-bool binop(Op op) { return op == DIV || op == ADD || op == SUB || op == MUL || op == ATAN2; }
+bool binop(Op op) { return op == DIV || op == ADD || op == SUB || op == MUL || op == ATAN2 || op == POW; }
 int which_of(Op op) { return op == INV ? 1 : binop(op) ? 2 : 0; }   // fresh bits: 0 a, 1 b, 2 a and b (b from set s + 32)
 
 // The exec entries (api/fp.hpp) on the process's region and team: the v4 rows above the inline range, where the
@@ -279,6 +281,16 @@ fxr v4_atan2_x(limb *z, const fx *y, const fx *x, int64_t leps) noexcept {
     if (!sbn4::fp::atan2(g_reg.exec(), r, z, *y, *x, leps).ok()) std::abort();
     return r;
 }
+fxr v4_root7_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::root(g_reg.exec(), r, z, *x, 7, leps).ok()) std::abort();
+    return r;
+}
+fxr v4_pow_x(limb *z, const fx *x, const fx *y, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::pow(g_reg.exec(), r, z, *x, *y, leps).ok()) std::abort();
+    return r;
+}
 template <sbn4::plan::fp_hyp_fn F> fxr v4_hyp_x(limb *z, const fx *x, int64_t leps) noexcept {
     fxr r{};
     if (!sbn4::plan::fp_hyp_call(g_reg.exec(), r, z, *x, leps, F).ok()) std::abort();
@@ -302,7 +314,7 @@ int64_t g_comp_kmax = 512;
 int cop_of(Op op) {
     static const int cop[] = {COMP_INV, COMP_DIV, COMP_SQRT, COMP_RSQRT, COMP_ADD, COMP_SUB, COMP_MUL, COMP_SQR, COMP_CBRT, COMP_EXP, COMP_EXPM1, COMP_LOG, COMP_LOG1P,
                               COMP_SIN, COMP_COS, COMP_ATAN, COMP_TAN, COMP_ASIN, COMP_ACOS, COMP_ATAN2, COMP_SINH, COMP_COSH,
-                              COMP_TANH, COMP_ASINH, COMP_ACOSH, COMP_ATANH};
+                              COMP_TANH, COMP_ASINH, COMP_ACOSH, COMP_ATANH, COMP_ROOT7, COMP_POW};
     return cop[op];
 }
 #endif
@@ -366,6 +378,8 @@ const Row ROWS[] = {
     {"v4", ASINH, v4_hyp_x<sbn4::plan::fp_hyp_fn::asinh>, nullptr, sbn4::plan::fp_hyp_kmax()},
     {"v4", ACOSH, v4_hyp_x<sbn4::plan::fp_hyp_fn::acosh>, nullptr, sbn4::plan::fp_hyp_kmax()},
     {"v4", ATANH, v4_hyp_x<sbn4::plan::fp_hyp_fn::atanh>, nullptr, sbn4::plan::fp_hyp_kmax()},
+    {"v4", ROOT7, v4_root7_x, nullptr, sbn4::plan::fp_root_kmax()},
+    {"v4", POW, nullptr, v4_pow_x, sbn4::plan::fp_pow_kmax()},
     {"v4b13", SINH, v4_hyp_b_x<sbn4::plan::fp_hyp_fn::sinh, g_b13>, nullptr, sbn4::plan::fp_hyp_kmax()},
     {"v4b13", COSH, v4_hyp_b_x<sbn4::plan::fp_hyp_fn::cosh, g_b13>, nullptr, sbn4::plan::fp_hyp_kmax()},
     {"v4b13", TANH, v4_hyp_b_x<sbn4::plan::fp_hyp_fn::tanh, g_b13>, nullptr, sbn4::plan::fp_hyp_kmax()},
@@ -442,6 +456,11 @@ void make(Pool &p, Op op, int64_t n) {
         } else if (op == CBRT) {   // every exponent residue mod 3 (x's top limb at the units, B or B^2: u = 22, 43, 64)
             e = 1 + int64_t(rnd() % 3);
             p.leps[i] = 64 * (1 - n) + 2;   // ceil(e / 3) = 1: n result limbs
+        } else if (op == ROOT7) {   // x in [2^63, 2^64): x^(1/7) in [2^9, 2^9.15), n limbs from the units
+            p.leps[i] = 64 * (1 - n) + 2;
+        } else if (op == POW) {   // x, y in [1/2, 1): x^y in (1/2, 1), n fraction limbs (the exp / log route)
+            e = 0;
+            p.leps[i] = 64 * -n + 2;
         } else if (op == EXP || op == EXPM1 || op == LOG || op == LOG1P || op >= SIN) {   // x in [1/2,
             // 1): exp(x) in [1.6, 2.8), expm1(x) in [0.6, 1.8): n limbs from the units; log(x) in (-0.7, 0), log1p(x) in
             // [0.4, 0.7), sin, cos, atan, asin, acos, tan in (0, 1.6): n fraction limbs (tan, acos: n + 1 limbs from the units)
@@ -455,7 +474,7 @@ void make(Pool &p, Op op, int64_t n) {
             p.leps[i] = 64 * (2 - n) + 2;
         }
         p.a[i] = {A, e, uint64_t(n)};
-        p.b[i] = {B, op == ATAN2 ? 0 : 1, uint64_t(n)};
+        p.b[i] = {B, op == ATAN2 || op == POW ? 0 : 1, uint64_t(n)};
         p.ta[i] = A + n - 1;
         p.tb[i] = B + n - 1;
     }
@@ -782,7 +801,7 @@ void time_op(Pool &p, Op op, int64_t k, bool hot, bool cold) {
     if (k <= g_comp_kmax) {
         static const int cop[] = {COMP_INV, COMP_DIV, COMP_SQRT, COMP_RSQRT, COMP_ADD, COMP_SUB, COMP_MUL, COMP_SQR, COMP_CBRT, COMP_EXP, COMP_EXPM1, COMP_LOG, COMP_LOG1P,
                               COMP_SIN, COMP_COS, COMP_ATAN, COMP_TAN, COMP_ASIN, COMP_ACOS, COMP_ATAN2, COMP_SINH, COMP_COSH,
-                              COMP_TANH, COMP_ASINH, COMP_ACOSH, COMP_ATANH};
+                              COMP_TANH, COMP_ASINH, COMP_ACOSH, COMP_ATANH, COMP_ROOT7, COMP_POW};
         bool any = false;
         for (int c = 0; c < COMP_NLIB; ++c) any |= want_list("ROWS", comp_series[c]);
         if (any) {
