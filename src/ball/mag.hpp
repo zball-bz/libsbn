@@ -9,6 +9,7 @@
 #pragma once
 #include <cmath>
 #include <cstdint>
+#include <type_traits>
 
 namespace sbn4::ball {
 
@@ -18,6 +19,8 @@ struct mag {
 };
 
 inline constexpr int mag_bits = 30;
+// (contract 04: the radius is 16 B; contract 01 "结构布局")
+static_assert(sizeof(mag) == 16 && std::is_trivially_copyable_v<mag> && std::has_unique_object_representations_v<mag>);
 inline constexpr int64_t mag_emax = int64_t(1) << 62, mag_emin = -(int64_t(1) << 62);
 inline constexpr int64_t mag_inf_exp = INT64_MAX;
 

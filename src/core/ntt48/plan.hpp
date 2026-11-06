@@ -3,6 +3,7 @@
 // execute and the planner (plan/ntt48.hpp: the queries, the execution entries) builds. Namespace sbn4::plan, as the
 // planner's.
 #pragma once
+#include "common/plan_shape.hpp"
 #include <cstddef>
 #include <cstdint>
 
@@ -34,6 +35,7 @@ struct ntt48_plan {
     uint8_t reserved[4];
 };
 static_assert(sizeof(ntt48_plan) <= 128);
+SBN4_PLAN_SHAPE(ntt48_plan, plan_bytes_single);
 
 // The frame bytes of the plan's tables and work taken one after the other (each at its worst padding).
 constexpr uint64_t ntt48_frame_takes(const ntt48_plan &p) noexcept {

@@ -11,6 +11,7 @@
 //     min(64 fp_trig_basis_wfac (k + 2), plan::fp_exp_basis_wcap).
 // The build's cost: n atans at L + 1 limbs.
 #pragma once
+#include "common/plan_shape.hpp"
 #include "plan/ftrig.hpp"
 #include "series/plan.hpp"
 
@@ -27,6 +28,7 @@ struct trig_basis_plan {
     uint32_t threads;        // the team the angles' products run on
     uint32_t reserved;
 };
+SBN4_PLAN_SHAPE(trig_basis_plan, plan_bytes_single);
 
 // The query (pure, no allocation): ok; unsupported (subject::size_limit) for n outside [1,
 // plan::fp_exp_basis_primes_max] or k outside [1, plan::fp_trig_kmax()]; insufficient (subject::memory_bytes,

@@ -144,7 +144,7 @@ def common_tail():
     e('\txorl\t%edx, %edx')
     e('\tret')
     e('.Lbad:')
-    e('\tud2')
+    e('\tud2\t\t\t\t# precondition: k <= 512 (core/fp/kernel.hpp)')
 
 def call_tail(label, target):
     e(f'{label}:')                                # rdi z, rsi X, r8 n, r9 e_top, rcx k, r10 c, r11 s

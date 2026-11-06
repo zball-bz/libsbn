@@ -8,6 +8,7 @@
 // pi(sqrt(b)) x 8 bytes per rank (the big primes' entries) plus the segment.
 // Contract 05: the query is pure and quotes the frame exactly; counting and generation never fail.
 #pragma once
+#include "common/plan_shape.hpp"
 #include "common/frame.hpp"
 #include "common/status.hpp"
 #include "team/exec.hpp"
@@ -35,6 +36,7 @@ struct prime_sieve_plan {
     uint32_t width;              // ranks
     uint32_t reserved;
 };
+SBN4_PLAN_SHAPE(prime_sieve_plan, plan_bytes_single);
 
 // Pure: [a, b) with a <= b; unsupported when b > 2^64 - 1 - 2^34 (the segment arithmetic's headroom); insufficient
 // when the frame exceeds limits.memory_bytes (needed: the plan's frame on one rank).

@@ -59,7 +59,7 @@ namespace {
 
 [[noreturn]] void domain_abort(const char *what) noexcept {
     std::fprintf(stderr, "sbn4::Integer: %s (contract 08: the operator's precondition)\n", what);
-    std::abort();
+    std::abort();   // abort: precondition, every build (contract 08): an operator's divisor is not zero
 }
 status domain() noexcept { return status{code::unsupported, subject::domain, 0, 0, 0}; }
 

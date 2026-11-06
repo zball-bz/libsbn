@@ -9,6 +9,7 @@
 // picks L and the kind (its own rule; a ring holds L >= max(un, vn) limbs) and settles the sign. Temporaries from
 // e.stack, rewound before return; the _bytes functions quote them.
 #pragma once
+#include "common/plan_shape.hpp"
 #include "core/fp/kernel.hpp"
 #include "team/exec.hpp"
 #include "plan/mul.hpp"
@@ -48,6 +49,7 @@ struct residue_plan {
     ntt48_plan nt;            // ntt48_ring: the Flat ring
 };
 static_assert(std::is_trivially_copyable_v<residue_plan>);
+SBN4_PLAN_SHAPE(residue_plan, plan_bytes_composite);
 
 // The residue's limbs: the ring's, and the low ones of a split ring.
 constexpr uint64_t residue_limbs(const residue_plan &p) noexcept { return p.ring + p.low; }

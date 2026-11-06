@@ -396,7 +396,7 @@ movq %r10, 8(%rbx)
 	xorl %edx, %edx
 	ret
 .Lrs_bad:
-	ud2
+	ud2				# precondition: the seed entry's ns in 5..8
 .Lrs_r1:
 	cmpl	$46, %r11d
 	ja	.Lrs_r1s

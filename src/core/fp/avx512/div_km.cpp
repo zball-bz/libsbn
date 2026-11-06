@@ -496,7 +496,7 @@ extern "C" void sbn4_fp_div_km(uint64_t *z, const uint64_t *a, uint64_t na, cons
         alignas(64) uint64_t Lk[NMAX / 2 + 24];
         for (unsigned i = 0; i < 8 * NV; ++i) Lk[i] = Lm[i];
         canon_s(Lk, 8 * NV);
-        for (unsigned i = 0; i < 8 * NV; ++i) if (Lk[i] != Lr[i]) __builtin_trap();
+        for (unsigned i = 0; i < 8 * NV; ++i) if (Lk[i] != Lr[i]) __builtin_trap();   // abort: the Karatsuba rows equal the reference rows (KM_KARA_CHECK only)
 #endif
     } else
         wprod(Lm, Qh, h + 1, D, n + 1, c0, NV);

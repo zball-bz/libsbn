@@ -2,7 +2,9 @@
 // The library's single status type (contract 02). Core entries return no status;
 // only large-size queries, prepare steps that ask the OS for resources, and jobs do.
 #pragma once
+#include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 namespace sbn4 {
 
@@ -39,5 +41,8 @@ struct status {
 };
 
 constexpr status ok_status() noexcept { return {}; }
+// (contract 01 "结构布局": one status type everywhere, contract 02; 24 B, returned in memory; one padding byte at 1)
+static_assert(sizeof(status) == 24 && offsetof(status, about) == 2 && offsetof(status, value) == 4 &&
+              offsetof(status, needed) == 8 && offsetof(status, limit) == 16 && std::is_trivially_copyable_v<status>);
 
 }  // namespace sbn4

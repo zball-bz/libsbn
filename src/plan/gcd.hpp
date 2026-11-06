@@ -17,6 +17,7 @@
 // loop's steps run at the recursion's level of their own size. A long quotient's division takes plan::fdiv_residue
 // where the frame's room holds its plan, else the schoolbook.
 #pragma once
+#include "common/plan_shape.hpp"
 #include "core/gcd/small.hpp"
 #include "plan/mul.hpp"
 #include "plan/tuning.hpp"
@@ -63,6 +64,7 @@ struct gcd_plan {
     uint16_t reduce_min;           // the approximate HGCD from nodes of this many limbs (gcd_reduce_min; 0: never)
 };
 static_assert(std::is_trivially_copyable_v<gcd_plan>);
+SBN4_PLAN_SHAPE(gcd_plan, plan_bytes_single);
 
 // A signed result on caller storage: the magnitude's limbs at p, its length n and sign written.
 struct signed_limbs {

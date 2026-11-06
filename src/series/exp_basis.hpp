@@ -14,6 +14,7 @@
 // The build's cost: n series at the logs' precision (each about 1.3 e, bench/runs/2026-11-05_exp_burst README 8) and
 // n min(n, 25) products of a limb vector by a word.
 #pragma once
+#include "common/plan_shape.hpp"
 #include "plan/fexp.hpp"
 #include "series/constant.hpp"
 
@@ -31,6 +32,7 @@ struct exp_basis_plan {
     uint32_t threads;        // the team the series run on
     uint32_t reserved;
 };
+SBN4_PLAN_SHAPE(exp_basis_plan, plan_bytes_single);
 
 // The query (pure, no allocation): ok; unsupported (subject::size_limit) for n outside [1,
 // plan::fp_exp_basis_primes_max] or k outside [1, plan::fp_exp_kmax(false)]; insufficient (subject::memory_bytes,

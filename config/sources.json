@@ -997,6 +997,11 @@
   "tools/series/gen_exp_basis.py",
   "tools/series/gen_constant_tables.py",
   "tools/gen_fp_elem_tables.py",
-  "tools/gen_fp_trig_tables.py"
+  "tools/gen_fp_trig_tables.py",
+  "tools/gen_pq_roots.py",
+  "tools/gen_radix_recip.py",
+  "tools/gen_radix_bounds.py",
+  "tools/abort_points.py",
+  "tools/implementations.py"
  ]
 }

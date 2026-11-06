@@ -42,7 +42,7 @@ void finish(Ball &r, block *dst, const ball::bxr &out, int64_t p) noexcept {
 [[noreturn]] void exact_abort() noexcept {
     std::fprintf(stderr, "sbn4::Ball: an inexact operation of exact operands has no precision (contract 08: use the "
                          "procedural form with p)\n");
-    std::abort();
+    std::abort();   // abort: precondition, every build (contract 08): an inexact operator has an operand with a precision
 }
 int64_t layer_p(int64_t p) noexcept { return layer_precision(p); }
 

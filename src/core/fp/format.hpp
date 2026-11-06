@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 namespace sbn4::fp {
 
@@ -29,6 +30,12 @@ struct fxr {
     int64_t e;
     uint64_t ns;
 };
+// (contract 01 "结构布局": the assembly kernels and the C shims, e.g. bench/ndjson/fpcomp.h, read these fields at fixed
+// offsets)
+static_assert(sizeof(fx) == 24 && offsetof(fx, d) == 0 && offsetof(fx, e) == 8 && offsetof(fx, ns) == 16);
+static_assert(sizeof(fxr) == 16 && offsetof(fxr, e) == 0 && offsetof(fxr, ns) == 8);
+static_assert(std::is_trivially_copyable_v<fx> && std::is_trivially_copyable_v<fxr> && std::is_standard_layout_v<fx> &&
+              std::is_standard_layout_v<fxr>);
 
 inline constexpr uint64_t sign_bit = uint64_t(1) << 63;
 inline constexpr int64_t max_length = int64_t(1) << 55, max_exponent = int64_t(1) << 55, max_leps = int64_t(1) << 61;
