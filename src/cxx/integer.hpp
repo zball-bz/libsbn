@@ -17,6 +17,8 @@
 #include "cxx/scope.hpp"
 #include <compare>
 #include <cstdint>
+#include <string>
+#include <string_view>
 #include <utility>
 
 namespace sbn4::cxx {
@@ -98,6 +100,12 @@ void sqr(Integer &r, const Integer &a);
 [[nodiscard]] status sqrt(Integer &s, const Integer &a);
 // g = gcd(|a|, |b|) >= 0 (gcd(0, 0) = 0)
 void gcd(Integer &g, const Integer &a, const Integer &b);
+
+// Text (api/radix.hpp): bases 2..64, a leading '-' for negatives; to 36 digits 0-9 a-z (parsing also A-Z), above the
+// alphabet 0-9 A-Z a-z + /. from_string takes an optional sign then at least one digit; anything else: subject::domain
+// (needed = the offending byte's offset), r untouched.
+std::string to_string(const Integer &x, unsigned base = 10);
+[[nodiscard]] status from_string(Integer &r, std::string_view s, unsigned base = 10);
 
 inline Integer operator-(const Integer &a) {
     Integer r(a);

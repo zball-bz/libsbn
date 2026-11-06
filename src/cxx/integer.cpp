@@ -5,6 +5,7 @@
 #include "api/div.hpp"
 #include "api/gcd.hpp"
 #include "api/mul.hpp"
+#include "api/radix.hpp"
 #include "api/sqrt.hpp"
 #include <cstdio>
 #include <cstdlib>
@@ -325,6 +326,54 @@ void gcd(Integer &g, const Integer &a, const Integer &b) {
     size_t gn = 0;
     run([&](const exec &e) { return sbn4::gcd(e, gd->d(), gn, x->d(), size_t(nx), y->d(), size_t(ny)); });
     commit(g, gd, gn, false);
+}
+
+std::string to_string(const Integer &x, unsigned base) {
+    SBN4_REQUIRE(base >= 2 && base <= 64, "Integer to_string: base 2..64");
+    const block *b = A::b(x);
+    const uint64_t n = len(b);
+    if (!n) return "0";
+    format_shape sh;
+    sh.base = base, sh.limbs = n;
+    const format_layout lay = format_layout_of(sh);
+    std::string out(size_t(lay.bytes), '\0');
+    uint8_t alpha[64];
+    radix_alphabet(base, alpha);
+    format_result res;
+    run([&](const exec &e) { return sbn4::format(e, reinterpret_cast<uint8_t *>(out.data()), res, b->d(), sh, alpha); });
+    std::string s = neg(b) ? "-" : "";
+    s.append(out, size_t(res.integer_first), size_t(lay.integer_digits - res.integer_first));
+    return s;
+}
+status from_string(Integer &r, std::string_view s, unsigned base) {
+    SBN4_REQUIRE(base >= 2 && base <= 64, "Integer from_string: base 2..64");
+    auto bad = [](size_t at) { return status{code::unsupported, subject::domain, 0, uint64_t(at), 0}; };
+    size_t i = 0;
+    bool negative = false;
+    if (i < s.size() && (s[i] == '-' || s[i] == '+')) negative = s[i++] == '-';
+    if (i == s.size()) return bad(i);
+    std::string v(s.size() - i, '\0');   // the digit values
+    for (size_t j = i; j < s.size(); ++j) {
+        const unsigned char c = (unsigned char)s[j];
+        unsigned d = 64;
+        if (c >= '0' && c <= '9') d = c - '0';
+        else if (base <= 36 && c >= 'a' && c <= 'z') d = c - 'a' + 10;
+        else if (base <= 36 && c >= 'A' && c <= 'Z') d = c - 'A' + 10;
+        else if (base > 36 && c >= 'A' && c <= 'Z') d = c - 'A' + 10;
+        else if (base > 36 && c >= 'a' && c <= 'z') d = c - 'a' + 36;
+        else if (base > 36 && c == '+') d = 62;
+        else if (base > 36 && c == '/') d = 63;
+        if (d >= base) return bad(j);
+        v[j - i] = char(d);
+    }
+    parse_shape sh;
+    sh.base = base, sh.integer_digits = v.size();
+    const uint64_t n = parse_limbs_of(sh);
+    block *dst = target(r, n, true, nullptr, nullptr);
+    uint64_t first_invalid = 0;
+    run([&](const exec &e) { return sbn4::parse(e, dst->d(), first_invalid, reinterpret_cast<const uint8_t *>(v.data()), sh); });
+    commit(r, dst, n, negative);
+    return ok_status();
 }
 
 void eval(Integer &r, op o, const Integer &a, const Integer &b) {

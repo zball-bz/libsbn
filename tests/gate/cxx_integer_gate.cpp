@@ -8,6 +8,7 @@
 // proxy (contract 08 v5: c = a op b into c's room, nested, aliased).
 #include "cxx/integer.hpp"
 #include "support/gate.hpp"
+#include <string>
 #include <vector>
 
 namespace {
@@ -91,6 +92,37 @@ void edge_cases() {
             }
             ++cases;
         }
+}
+
+// text: int64 values against std::to_string, random values round trip in every base class, signs, leading zeros, the
+// statuses of bad input (r untouched)
+void text_cases() {
+    for (int i = 0; i < 2000; ++i) {
+        const int64_t v = (R() & 1) ? int64_t(R()) : int64_t(R() % 1000) - 500;
+        const Integer x(v);
+        CHECK(sbn4::cxx::to_string(x) == std::to_string(v));
+        Integer y;
+        CHECK(sbn4::cxx::from_string(y, std::to_string(v)).ok() && y == x);
+    }
+    for (size_t n : {1, 2, 5, 40, 300, 3000})
+        for (unsigned base : {2u, 3u, 10u, 16u, 36u, 37u, 64u}) {
+            const Integer x = rand_int(n);
+            const std::string t = sbn4::cxx::to_string(x, base);
+            Integer y;
+            CHECK_MSG(sbn4::cxx::from_string(y, t, base).ok() && y == x, "round trip base %u n %zu", base, n);
+            ++cases;
+        }
+    Integer y(7);
+    CHECK(sbn4::cxx::from_string(y, "000123").ok() && y == Integer(123));
+    CHECK(sbn4::cxx::from_string(y, "+42").ok() && y == Integer(42) && sbn4::cxx::from_string(y, "-0").ok() && y.is_zero());
+    CHECK(sbn4::cxx::from_string(y, "FF", 16).ok() && y == Integer(255) && sbn4::cxx::to_string(Integer(255), 16) == "ff");
+    CHECK(sbn4::cxx::to_string(Integer()) == "0" && sbn4::cxx::to_string(Integer(-5), 2) == "-101");
+    y = Integer(9);
+    sbn4::status st = sbn4::cxx::from_string(y, "12x4");
+    CHECK(st.about == sbn4::subject::domain && st.needed == 2 && y == Integer(9));
+    CHECK(sbn4::cxx::from_string(y, "").about == sbn4::subject::domain && sbn4::cxx::from_string(y, "-").about == sbn4::subject::domain);
+    CHECK(sbn4::cxx::from_string(y, "19", 9).about == sbn4::subject::domain && y == Integer(9));
+    ++cases;
 }
 
 void big_cases(bool scoped) {
@@ -266,6 +298,7 @@ int main() {
     const double t0 = gate::seconds();
     small_cases();
     edge_cases();
+    text_cases();
     big_cases(false);
     aliasing();
     reuse_and_status();
