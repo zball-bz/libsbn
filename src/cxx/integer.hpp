@@ -112,12 +112,13 @@ inline Integer abs(Integer a) noexcept {
     return a;
 }
 
+// A fresh result of exactly its need (no header first): a + b, a - b, a b
+Integer sum_of(const Integer &a, const Integer &b);
+Integer difference_of(const Integer &a, const Integer &b);
+Integer product_of(const Integer &a, const Integer &b);
+
 // The binary operators: a fresh result, or an expiring operand's block reused (add, sub: the larger capacity of two)
-inline Integer operator+(const Integer &a, const Integer &b) {
-    Integer r;
-    add(r, a, b);
-    return r;
-}
+inline Integer operator+(const Integer &a, const Integer &b) { return sum_of(a, b); }
 inline Integer operator+(Integer &&a, const Integer &b) {
     add(a, a, b);
     return std::move(a);
@@ -131,11 +132,7 @@ inline Integer operator+(Integer &&a, Integer &&b) {
     add(a, a, b);
     return std::move(a);
 }
-inline Integer operator-(const Integer &a, const Integer &b) {
-    Integer r;
-    sub(r, a, b);
-    return r;
-}
+inline Integer operator-(const Integer &a, const Integer &b) { return difference_of(a, b); }
 inline Integer operator-(Integer &&a, const Integer &b) {
     sub(a, a, b);
     return std::move(a);
@@ -149,11 +146,7 @@ inline Integer operator-(Integer &&a, Integer &&b) {
     sub(a, a, b);
     return std::move(a);
 }
-inline Integer operator*(const Integer &a, const Integer &b) {
-    Integer r;
-    mul(r, a, b);
-    return r;
-}
+inline Integer operator*(const Integer &a, const Integer &b) { return product_of(a, b); }
 // a zero divisor aborts (contract 08: the operators' precondition, checked in every build)
 Integer operator/(const Integer &a, const Integer &b);
 Integer operator%(const Integer &a, const Integer &b);

@@ -105,6 +105,7 @@ void resource_failed(const status &) { throw std::bad_alloc(); }
 struct integer_access {
     static block *&b(Integer &x) noexcept { return x.b_; }
     static const block *b(const Integer &x) noexcept { return x.b_; }
+    static Integer make(block *b) noexcept { return Integer(b); }
 };
 using A = integer_access;
 
@@ -308,6 +309,24 @@ int cmp(const Integer &a, const Integer &b) noexcept {
 // ---- arithmetic ----
 void add(Integer &r, const Integer &a, const Integer &b) { add_signed(r, a, b, false); }
 void sub(Integer &r, const Integer &a, const Integer &b) { add_signed(r, a, b, true); }
+Integer sum_of(const Integer &a, const Integer &b) {
+    const uint64_t na = len(A::b(a)), nb = len(A::b(b));
+    Integer r = A::make(fresh_block((na > nb ? na : nb) + 1));
+    add_signed(r, a, b, false);
+    return r;
+}
+Integer difference_of(const Integer &a, const Integer &b) {
+    const uint64_t na = len(A::b(a)), nb = len(A::b(b));
+    Integer r = A::make(fresh_block((na > nb ? na : nb) + 1));
+    add_signed(r, a, b, true);
+    return r;
+}
+Integer product_of(const Integer &a, const Integer &b) {
+    const uint64_t na = len(A::b(a)), nb = len(A::b(b));
+    Integer r = A::make(fresh_block(na && nb ? na + nb : 0));
+    mul(r, a, b);
+    return r;
+}
 
 void mul(Integer &r, const Integer &a, const Integer &b) {
     const block *x = A::b(a), *y = A::b(b);
