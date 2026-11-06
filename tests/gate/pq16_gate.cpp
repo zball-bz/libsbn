@@ -8,6 +8,7 @@
 #include "support/gate.hpp"
 #include "support/guard.hpp"
 #include "support/oracle.hpp"
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <vector>
@@ -72,6 +73,45 @@ bool product(size_t an, size_t bn, unsigned pattern, bool square, size_t *stack_
     return true;
 }
 
+#if SBN4_CHECKED
+// Contract 03 (range): a product past its shape's linear capacity, with less than its scratch, or a ring product past
+// the ring is stopped by the precondition, not run; at the capacity it runs.
+void range_deaths() {
+    namespace co = sbn4::core;
+    const size_t bn = 4096;
+    const co::pq16_shape s = co::pq16_search(bn, bn, false);
+    CHECK(s.nfull && co::pq16_supported(s, bn, bn));
+    const size_t cap = co::pq16_linear_capacity(s, bn);
+    CHECK(cap >= bn && co::pq16_supported(s, cap, bn) && !co::pq16_supported(s, cap + 1, bn));
+    tables_segment t(co::pq16_table_bytes(s) + (1 << 16));
+    const auto *tables = co::pq16_prepare(t.f, s);
+    vec a(cap + 1), b(bn), r(cap + 1 + bn);
+    fill(a.data(), a.size(), 0), fill(b.data(), bn, 1);
+    const size_t big = std::max(co::pq16_scratch_bytes(s, cap + 1, bn), co::pq16_cyclic_scratch_bytes(s)), fit = co::pq16_scratch_bytes(s, bn, bn);
+    gate::guarded<uint8_t> scratch(big);
+    CHECK(gate::dies([&] { co::mul_pq16(r.data(), a.data(), cap + 1, b.data(), bn, *tables, scratch.data(), big); }));
+    CHECK(gate::dies([&] { co::mul_pq16(r.data(), a.data(), bn, b.data(), bn, *tables, scratch.data(), fit - 1); }));
+    CHECK(!gate::dies([&] { co::mul_pq16(r.data(), a.data(), bn, b.data(), bn, *tables, scratch.data(), fit); }));
+    CHECK(!gate::dies([&] { co::mul_pq16(r.data(), a.data(), cap, b.data(), bn, *tables, scratch.data(), big); }));
+    // a ring past its length: the first searched shape with a minus ring (right-angle shapes have none)
+    for (size_t n : {1000, 2000, 3000, 5000, 6000, 12000, 20000}) {
+        const co::pq16_shape c = co::pq16_search(n, n, false);
+        const size_t ring = c.nfull ? co::pq16_ring_limbs(c) : 0;
+        if (!ring || !co::pq16_cyclic_code_supported(c, ring, ring) || co::pq16_cyclic_code_supported(c, ring + 1, ring)) continue;
+        tables_segment tc(co::pq16_table_bytes(c) + (1 << 16));
+        const auto *ct = co::pq16_prepare(tc.f, c);
+        vec x(ring + 1), y(ring), z(ring);
+        fill(x.data(), ring + 1, 2), fill(y.data(), ring, 3);
+        const size_t cb = co::pq16_cyclic_scratch_bytes(c);
+        gate::guarded<uint8_t> cs(cb);
+        CHECK(gate::dies([&] { co::mul_pq16_cyclic(z.data(), x.data(), ring + 1, y.data(), ring, *ct, cs.data(), cb); }));
+        CHECK(!gate::dies([&] { co::mul_pq16_cyclic(z.data(), x.data(), ring, y.data(), ring, *ct, cs.data(), cb); }));
+        return;
+    }
+    CHECK_MSG(false, "pq16_gate: no searched shape with a minus ring");
+}
+#endif
+
 }  // namespace
 
 int main() {
@@ -96,6 +136,9 @@ int main() {
         std::printf("pq16_gate: stack 4096x4096 %zu B (declared %llu)\n", peak,
                     (unsigned long long)sbn4::spec::mul_pq16.stack_const);
     }
+#if SBN4_CHECKED
+    range_deaths();
+#endif
     std::printf("pq16_gate: %zu products in %.2f s\n", ran, gate::seconds() - t0);
     CHECK(ran > 200);
     return gate::finish("pq16_gate");

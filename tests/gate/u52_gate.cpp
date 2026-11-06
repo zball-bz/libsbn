@@ -130,5 +130,25 @@ int main() {
         low(n, unsigned(n) + 2, false, n / 3);
     }
     for (size_t n : {200, 255, 256, 300, 512, 727, 1000, 2048}) low(n, unsigned(n), false, 0), low(n, unsigned(n), true, 0);
+#if SBN4_CHECKED
+    {   // contract 03 (range): a call past the kernels' ranges is stopped by the precondition, not run (u52_max_limbs
+        // 2048, the middle product's domain: short side 4 limbs at least, long side 8192 at most; mulhigh_max 1024)
+        vec a(8200), b(8200), r(16400);
+        fill(a.data(), a.size(), 0), fill(b.data(), b.size(), 0);
+        namespace co = sbn4::core;
+        CHECK(gate::dies([&] { co::mul_u52(r.data(), a.data(), 2049, b.data(), 1); }));
+        CHECK(gate::dies([&] { co::mul_u52(r.data(), a.data(), 1, b.data(), 2049); }));
+        CHECK(gate::dies([&] { co::sqr_u52(r.data(), a.data(), 2049); }));
+        CHECK(gate::dies([&] { co::mullo_u52(r.data(), a.data(), b.data(), 2049); }));
+        CHECK(gate::dies([&] { co::mulmid_u52(r.data(), a.data(), 100, b.data(), 3); }));
+        CHECK(gate::dies([&] { co::mulmid_u52(r.data(), a.data(), 8193, b.data(), 8); }));
+        CHECK(gate::dies([&] { co::mulhigh(r.data(), a.data(), b.data(), 1025); }));
+        // and at the ranges' ends they run
+        CHECK(!gate::dies([&] { co::mul_u52(r.data(), a.data(), 2048, b.data(), 2048); }));
+        CHECK(!gate::dies([&] { co::mullo_u52(r.data(), a.data(), b.data(), 2048); }));
+        CHECK(!gate::dies([&] { co::mulmid_u52(r.data(), a.data(), 8192, b.data(), 4); }));
+        CHECK(!gate::dies([&] { co::mulhigh(r.data(), a.data(), b.data(), 1024); }));
+    }
+#endif
     return gate::finish("u52_gate");
 }

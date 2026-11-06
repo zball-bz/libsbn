@@ -668,6 +668,10 @@ size_t pq16_scratch_bytes(pq16_shape s, size_t an, size_t bn, bool one) noexcept
 
 void mul_pq16(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &t, void *scratch,
               size_t scratch_bytes) noexcept {
+    // contract 03 (range): the shape runs an x bn (admitted), its scratch; contract 01: r apart from a and b
+    SBN4_REQUIRE(pq16_supported(t.shape, an, bn) && scratch_bytes >= pq16_scratch_bytes(t.shape, an, bn, a == b && an == bn),
+                 "mul_pq16: pq16_supported(shape, an, bn) and its scratch");
+    SBN4_REQUIRE(disjoint_limbs(r, an + bn, a, an) && disjoint_limbs(r, an + bn, b, bn), "mul_pq16: r apart from a and b");
     frame space(scratch, scratch_bytes);
     pq16::multiply(r, a, an, b, bn, t, space);
 }
@@ -701,6 +705,10 @@ size_t pq16_cyclic_scratch_bytes(pq16_shape s, bool one) noexcept { return pq16:
 
 void mul_pq16_cyclic(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &t, void *scratch,
                      size_t scratch_bytes) noexcept {
+    const size_t ring = pq16_ring_limbs(t.shape);
+    SBN4_REQUIRE(pq16_cyclic_code_supported(t.shape, an, bn) && scratch_bytes >= pq16_cyclic_scratch_bytes(t.shape, a == b && an == bn),
+                 "mul_pq16_cyclic: pq16_cyclic_code_supported(shape, an, bn) and its scratch");
+    SBN4_REQUIRE(disjoint_limbs(r, ring, b, bn) && (r == a || disjoint_limbs(r, ring, a, an)), "mul_pq16_cyclic: r apart from b, a or apart");
     frame space(scratch, scratch_bytes);
     pq16::cyclic_multiply(r, a, an, b, bn, t, space);
 }
@@ -933,6 +941,8 @@ size_t pq16_cyclic_team_scratch_bytes(pq16_shape s, unsigned width, bool one) no
 
 bool mul_pq16_team(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &t, void *scratch,
                    size_t scratch_bytes, team_view tm) noexcept {
+    SBN4_REQUIRE(pq16_supported(t.shape, an, bn), "mul_pq16_team: pq16_supported(shape, an, bn)");
+    SBN4_REQUIRE(disjoint_limbs(r, an + bn, a, an) && disjoint_limbs(r, an + bn, b, bn), "mul_pq16_team: r apart from a and b");
     return vx_team(r, a, an, b, bn, t, scratch, scratch_bytes, tm, false);
 }
 size_t pq16_team_scratch_bytes(pq16_shape s, size_t an, size_t bn, unsigned width, bool one) noexcept {

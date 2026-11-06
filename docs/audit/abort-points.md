@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 265，precondition 298，trap 10，92 个文件。
+合计：invariant 265，precondition 304，trap 10，92 个文件。
 
 ## src/api/fp.hpp
 
@@ -221,6 +221,12 @@
 - invariant: pq16 stored-spectrum numerical emit invariant
 - invariant: variable FFT numerical emit invariant
 - invariant: variable FFT numerical emit invariant (team)
+- precondition: mul_pq16: pq16_supported(shape, an, bn) and its scratch
+- precondition: mul_pq16: r apart from a and b
+- precondition: mul_pq16_cyclic: pq16_cyclic_code_supported(shape, an, bn) and its scratch
+- precondition: mul_pq16_cyclic: r apart from b, a or apart
+- precondition: mul_pq16_team: pq16_supported(shape, an, bn)
+- precondition: mul_pq16_team: r apart from a and b
 - precondition: pq16 supported shape
 
 ## src/core/pq16/segcarry.hpp
