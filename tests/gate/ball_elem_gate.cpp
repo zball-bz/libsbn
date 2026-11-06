@@ -214,6 +214,10 @@ void special_cases() {
                   (long long)re);
         CHECK(fn_need(fn::cosh, w, 64) == 0 && cosh(e, r, z.data(), w, 64).ok() && mag_is_inf(r.r));
     }
+    // the fp functions' k above 2^20 limbs (elem.cpp's beyond_size asks kmax only above it)
+    CHECK(sbn4::plan::fp_exp_kmax(false) > (int64_t(1) << 20) && sbn4::plan::fp_exp_kmax(true) > (int64_t(1) << 20) &&
+          sbn4::plan::fp_log_kmax() > (int64_t(1) << 20) && sbn4::plan::fp_trig_kmax() > (int64_t(1) << 20) &&
+          sbn4::plan::fp_hyp_kmax() > (int64_t(1) << 20));
     // a precision past the fp function's k: nothing needed, +inf (sin, cos: [0 +- 1]); cbrt has no k of its own
     {
         const bx bh{fx{&half, 0, 1}, mag_zero()};
@@ -223,6 +227,12 @@ void special_cases() {
               mag_cmp(r.r, mag_pow2(0)) == 0);
         CHECK(fn_need(fn::atanh, bh, pk) == 0 && atanh(e, r, z.data(), bh, pk).ok() && mag_is_inf(r.r));
         CHECK(fn_need(fn::cbrt, bh, pk) > sbn4::plan::fp_exp_kmax(false));
+        // just past a function's own k (below 2^30 limbs: the size check is not a fixed cap)
+        const int64_t pt = 64 * (sbn4::plan::fp_trig_kmax() + 64), ph = 64 * (sbn4::plan::fp_hyp_kmax() + 64);
+        CHECK(fn_need(fn::sin, bh, pt) == 0 && sin(e, r, z.data(), bh, pt).ok() && sbn4::fp::len(r.m.ns) == 0 &&
+              mag_cmp(r.r, mag_pow2(0)) == 0);
+        CHECK(fn_need(fn::atan, bh, pt) == 0 && fn_need(fn::atanh, bh, ph) == 0 && atanh(e, r, z.data(), bh, ph).ok() &&
+              mag_is_inf(r.r));
         // exp of -t, t ~ 2^59 with radius 4 at 53 bits (the C++ layer's case, 2026-11-06): a finite ball
         limb tn = 0x0a0e9fbb79895cabull;
         const bx bneg{fx{&tn, 1, 1 | sbn4::fp::sign_bit}, mag_pow2(2)};

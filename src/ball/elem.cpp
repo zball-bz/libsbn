@@ -4,6 +4,7 @@
 // bound of |f'| over the ball (mag arithmetic, rounded up).
 #include "ball/elem.hpp"
 #include "series/constant.hpp"
+#include <bit>
 #include <cmath>
 
 namespace sbn4::ball {
@@ -34,13 +35,20 @@ bool to_d(const fx &x, double &d) {
     const limb X = c ? (t1 << c) | (t2 >> (64 - c)) : t1;
     const int64_t k = 64 * (x.e - 1) - c;   // x ~ X 2^k, X in [2^63, 2^64)
     if (k > 1000 - 64 || k < -1000) return false;
-    d = std::ldexp(double(X), int(k));
+    d = double(X) * std::bit_cast<double>(uint64_t(1023 + k) << 52);   // (2^k exactly: k in [-1000, 936])
     if (x.ns & fp::sign_bit) d = -d;
     return true;
 }
 
-// the fp function: its limb top (|f(x)| < B^top), need and call
-int64_t fp_top(fn f, const fx &x) {
+// ilogb(v) of a finite nonzero v: a normal number's from its bits (no libm call), else libm's
+inline int ilogb_d(double v) noexcept {
+    const int e = int((std::bit_cast<uint64_t>(v) >> 52) & 0x7ff);
+    return e ? e - 1023 : std::ilogb(v);
+}
+
+// the fp function: its limb top (|f(x)| < B^top), need and call (inline into fn_need, fn_call: one copy each; per-function
+// copies were measured no faster at twice the code, 2026-11-07)
+SBN4_BALL_INLINE int64_t fp_top(fn f, const fx &x) {
     switch (f) {
     case fn::exp: return fp::exp_top(x);
     case fn::expm1: return fp::expm1_top(x);
@@ -61,7 +69,7 @@ int64_t fp_top(fn f, const fx &x) {
     default: return x.e + 2 >= 0 ? (x.e + 2) / 3 : -((-(x.e + 2) + 2) / 3);   // cbrt: ceil(e / 3)
     }
 }
-int64_t fp_need(fn f, const fx &x, int64_t leps) {
+SBN4_BALL_INLINE int64_t fp_need(fn f, const fx &x, int64_t leps) {
     switch (f) {
     case fn::exp: return fp::exp_need(x, leps);
     case fn::expm1: return fp::expm1_need(x, leps);
@@ -82,7 +90,7 @@ int64_t fp_need(fn f, const fx &x, int64_t leps) {
     default: return fp::cbrt_need(x, leps);
     }
 }
-status fp_call(fn f, const exec &e, fxr &out, limb *z, const fx &x, int64_t leps) {
+SBN4_BALL_INLINE status fp_call(fn f, const exec &e, fxr &out, limb *z, const fx &x, int64_t leps) {
     switch (f) {
     case fn::exp: return fp::exp(e, out, z, x, leps);
     case fn::expm1: return fp::expm1(e, out, z, x, leps);
@@ -106,7 +114,7 @@ status fp_call(fn f, const exec &e, fxr &out, limb *z, const fx &x, int64_t leps
 
 // f(0): 0, 1, or acos's pi / 2
 enum class at0 : uint8_t { zero, one, half_pi, none };
-at0 value_at_zero(fn f) {
+constexpr at0 value_at_zero(fn f) {
     switch (f) {
     case fn::exp: case fn::cos: case fn::cosh: return at0::one;
     case fn::acos: return at0::half_pi;
@@ -117,8 +125,8 @@ at0 value_at_zero(fn f) {
 
 // The ball in f's domain (the whole ball: the radius counted), m's lower / upper |m| bounds Al, A; an exact point may be
 // a closed end (asin, acos of +-1, acosh of 1)
-bool in_domain(fn f, const fx &m, const mag &r) {
-    const mag A = mag_of(m), Al = mag_low(m);
+[[gnu::noinline]] bool in_domain_r(fn f, const fx &m, const mag &r);
+SBN4_BALL_INLINE bool in_domain(fn f, const fx &m, const mag &r) {
     if (!r.m) {
         switch (f) {
         case fn::log: return !is_zero(m) && !is_neg(m);
@@ -129,6 +137,14 @@ bool in_domain(fn f, const fx &m, const mag &r) {
         default: return true;
         }
     }
+    switch (f) {
+    case fn::log: case fn::log1p: case fn::asin: case fn::acos: case fn::atanh: case fn::acosh: return in_domain_r(f, m, r);
+    default: return true;   // (the rest: every real)
+    }
+}
+// (with a radius: one copy for every function, out of line)
+bool in_domain_r(fn f, const fx &m, const mag &r) {
+    const mag A = mag_of(m), Al = mag_low(m);
     switch (f) {
     case fn::log: return !is_zero(m) && !is_neg(m) && !mag_is_zero(mag_sub_lower(Al, r));
     case fn::log1p:
@@ -146,17 +162,16 @@ bool in_domain(fn f, const fx &m, const mag &r) {
 
 // The propagated radius: a bound of |f(x) - f(m)| over |x - m| <= r, F an upper bound of |f(m)|; false: no finite bound
 // (tan across a pole)
-bool radius(fn f, const fx &m, const mag &r, const mag &F, mag &R) {
+[[gnu::noinline]] bool radius(fn f, const fx &m, const mag &r, const mag &F, mag &R) {
     if (mag_is_zero(r)) return R = mag_zero(), true;
-    const mag A = mag_of(m), Al = mag_low(m);
     switch (f) {
     case fn::exp: R = mag_mul(F, mag_expm1(r)); return true;
     case fn::expm1: R = mag_mul(mag_add(one, F), mag_expm1(r)); return true;
-    case fn::log: R = mag_div(r, mag_sub_lower(Al, r)); return true;
+    case fn::log: R = mag_div(r, mag_sub_lower(mag_low(m), r)); return true;
     case fn::log1p: {
         mag D;
-        if (is_neg(m)) D = mag_sub_lower(one, mag_add(A, r));
-        else D = mag_max(mag_sub_lower(one, r), mag_sub_lower(Al, r));
+        if (is_neg(m)) D = mag_sub_lower(one, mag_add(mag_of(m), r));
+        else D = mag_max(mag_sub_lower(one, r), mag_sub_lower(mag_low(m), r));
         R = mag_div(r, D);
         return true;
     }
@@ -169,34 +184,35 @@ bool radius(fn f, const fx &m, const mag &r, const mag &F, mag &R) {
         return true;
     }
     case fn::atan: {
-        const mag d = mag_sub_lower(Al, r);
+        const mag d = mag_sub_lower(mag_low(m), r);
         R = mag_div(r, mag_max(one, mag_mul_lower(d, d)));
         return true;
     }
     case fn::asin: case fn::acos: {
-        const mag u = mag_add(A, r), D = mag_sub_lower(one, mag_mul(u, u));
+        const mag u = mag_add(mag_of(m), r), D = mag_sub_lower(one, mag_mul(u, u));
         R = mag_div(r, mag_sqrt(D, false));
         return true;
     }
     case fn::sinh: R = mag_mul(mag_mul(r, mag_add(F, one)), mag_exp(r)); return true;
     case fn::cosh: R = mag_mul(mag_mul(r, F), mag_exp(r)); return true;
-    case fn::asinh: R = mag_div(r, mag_max(one, mag_sub_lower(Al, r))); return true;
+    case fn::asinh: R = mag_div(r, mag_max(one, mag_sub_lower(mag_low(m), r))); return true;
     case fn::acosh: {
-        const mag v = mag_sub_lower(Al, r), D = mag_sub_lower(mag_mul_lower(v, v), one);
+        const mag v = mag_sub_lower(mag_low(m), r), D = mag_sub_lower(mag_mul_lower(v, v), one);
         R = mag_div(r, mag_sqrt(D, false));
         return true;
     }
     case fn::atanh: {
-        const mag u = mag_add(A, r);
+        const mag u = mag_add(mag_of(m), r);
         R = mag_div(r, mag_sub_lower(one, mag_mul(u, u)));
         return true;
     }
     default: {   // cbrt
+        const mag Al = mag_low(m);
         if (mag_cmp(Al, mag_mul_2exp(r, 1)) > 0) {
             const mag c = mag_cbrt(mag_sub_lower(Al, r), false);
             R = mag_div(r, mag_mul_lower(mag_mul_lower(c, c), mag_up(3, mag_bits)));
         } else {
-            R = mag_mul_2exp(mag_cbrt(mag_add(A, r)), 1);
+            R = mag_mul_2exp(mag_cbrt(mag_add(mag_of(m), r)), 1);
         }
         return true;
     }
@@ -207,51 +223,70 @@ bool radius(fn f, const fx &m, const mag &r, const mag &F, mag &R) {
 struct estimate {
     int64_t tb, rtop;
 };
-// (et = fp_top(f, m), within the format: the caller's)
-estimate estimate_of(fn f, const fx &m, const mag &r, int64_t et) {
+// The propagated radius's size from f's derivative at the midpoint (only with a radius: one copy, out of line)
+[[gnu::noinline]] int64_t rtop_of(fn f, double md, double am, double fd, double lt, const mag &r) {
+    int64_t rtop = no_top;
+    {
+        double ld = NAN;   // log2 |f'(m)|
+        switch (f) {
+        case fn::exp: ld = lt; break;
+        case fn::expm1: ld = md * log2e; break;
+        case fn::log: ld = -std::log2(md); break;
+        case fn::log1p: ld = -std::log2(1 + md); break;
+        case fn::sin: case fn::cos: ld = 0; break;
+        case fn::tan: if (am < 0x1p40) ld = std::log2(1 + fd * fd); break;
+        case fn::atan: ld = -std::log2(1 + md * md); break;
+        case fn::asin: case fn::acos: ld = -0.5 * std::log2(1 - md * md); break;
+        case fn::sinh: ld = am < 700 ? std::log2(std::cosh(md)) : lt; break;
+        case fn::cosh: ld = am < 700 ? std::log2(std::fabs(std::sinh(md))) : lt; break;
+        case fn::tanh: ld = am < 700 ? -2 * std::log2(std::cosh(md)) : -2 * am * log2e; break;
+        case fn::asinh: ld = -0.5 * std::log2(1 + md * md); break;
+        case fn::acosh: ld = -0.5 * std::log2(md * md - 1); break;
+        case fn::atanh: ld = -std::log2(1 - md * md); break;
+        default: ld = std::log2(1.0 / 3) - (2.0 / 3) * std::log2(am); break;
+        }
+        if (std::isfinite(ld)) {
+            const bool grow = f == fn::exp || f == fn::expm1 || f == fn::sinh || f == fn::cosh;
+            // (log2 r from the mag: a double of r would clamp below 2^-1000, steering leps to 2^-1000; expm1(r) ~ r below
+            // 2^-30)
+            const double lr = (grow && r.e > -30 ? std::log2(std::expm1(mag_get_d(r))) : mag_log2(r)) + ld;
+            if (std::isfinite(lr) && std::fabs(lr) < 0x1p60) rtop = int64_t(std::ceil(lr)) + 2;
+        }
+    }
+    return rtop;
+}
+// (et = fp_top(m), within the format: the caller's). The derivative's size (ld) only with a radius: exact inputs make
+// no libm calls for it.
+SBN4_BALL_INLINE estimate estimate_of(fn f, const fx &m, const mag &r, int64_t et) {
     const int64_t fallback = 64 * (et < -(int64_t(1) << 54) ? -(int64_t(1) << 54) : et);   // (zero: -2^60)
     double md = 0;
     if (!to_d(m, md)) return estimate{fallback, no_top};
     const double am = std::fabs(md);
-    double fd = NAN, ld = NAN;   // f(m) (or log2 |f(m)| in lt when it would overflow), log2 |f'(m)|
-    double lt = NAN;
+    double fd = NAN, lt = NAN;   // f(m) (or log2 |f(m)| in lt when it would overflow)
     switch (f) {
-    case fn::exp: lt = md * log2e, ld = lt; break;
-    case fn::expm1: fd = std::expm1(md), ld = md * log2e; if (!std::isfinite(fd)) lt = ld; break;
-    case fn::log: fd = std::log(md), ld = -std::log2(md); break;
-    case fn::log1p: fd = std::log1p(md), ld = -std::log2(1 + md); break;
-    case fn::sin: if (am < 0x1p40) fd = std::sin(md); ld = 0; break;
-    case fn::cos: if (am < 0x1p40) fd = std::cos(md); ld = 0; break;
-    case fn::tan: if (am < 0x1p40) fd = std::tan(md), ld = std::log2(1 + fd * fd); break;
-    case fn::atan: fd = std::atan(md), ld = -std::log2(1 + md * md); break;
-    case fn::asin: fd = std::asin(md), ld = -0.5 * std::log2(1 - md * md); break;
-    case fn::acos: fd = std::acos(md), ld = -0.5 * std::log2(1 - md * md); break;
-    case fn::sinh:
-        if (am < 700) fd = std::sinh(md), ld = std::log2(std::cosh(md));
-        else lt = am * log2e - 1, ld = lt;
-        break;
-    case fn::cosh:
-        if (am < 700) fd = std::cosh(md), ld = std::log2(std::fabs(std::sinh(md)));
-        else lt = am * log2e - 1, ld = lt;
-        break;
-    case fn::tanh: fd = std::tanh(md), ld = am < 700 ? -2 * std::log2(std::cosh(md)) : -2 * am * log2e; break;
-    case fn::asinh: fd = std::asinh(md), ld = -0.5 * std::log2(1 + md * md); break;
-    case fn::acosh: fd = std::acosh(md), ld = -0.5 * std::log2(md * md - 1); break;
-    case fn::atanh: fd = std::atanh(md), ld = -std::log2(1 - md * md); break;
-    default: fd = std::cbrt(md), ld = std::log2(1.0 / 3) - (2.0 / 3) * std::log2(am); break;
+    case fn::exp: lt = md * log2e; break;
+    case fn::expm1: fd = std::expm1(md); if (!std::isfinite(fd)) lt = md * log2e; break;
+    case fn::log: fd = std::log(md); break;
+    case fn::log1p: fd = std::log1p(md); break;
+    case fn::sin: if (am < 0x1p40) fd = std::sin(md); break;
+    case fn::cos: if (am < 0x1p40) fd = std::cos(md); break;
+    case fn::tan: if (am < 0x1p40) fd = std::tan(md); break;
+    case fn::atan: fd = std::atan(md); break;
+    case fn::asin: fd = std::asin(md); break;
+    case fn::acos: fd = std::acos(md); break;
+    case fn::sinh: if (am < 700) fd = std::sinh(md); else lt = am * log2e - 1; break;
+    case fn::cosh: if (am < 700) fd = std::cosh(md); else lt = am * log2e - 1; break;
+    case fn::tanh: fd = std::tanh(md); break;
+    case fn::asinh: fd = std::asinh(md); break;
+    case fn::acosh: fd = std::acosh(md); break;
+    case fn::atanh: fd = std::atanh(md); break;
+    default: fd = std::cbrt(md); break;
     }
     int64_t tb = fallback;
     if (std::isfinite(lt) && std::fabs(lt) < 0x1p60) tb = int64_t(std::ceil(lt)) + 2;
-    else if (std::isfinite(fd) && fd != 0) tb = int64_t(std::ilogb(fd)) + 2;
+    else if (std::isfinite(fd) && fd != 0) tb = int64_t(ilogb_d(fd)) + 2;
     if (tb > fallback) tb = fallback;
-    int64_t rtop = no_top;
-    if (r.m && std::isfinite(ld)) {
-        const bool grow = f == fn::exp || f == fn::expm1 || f == fn::sinh || f == fn::cosh;
-        // (log2 r from the mag: a double of r would clamp below 2^-1000, steering leps to 2^-1000; expm1(r) ~ r below 2^-30)
-        const double lr = (grow && r.e > -30 ? std::log2(std::expm1(mag_get_d(r))) : mag_log2(r)) + ld;
-        if (std::isfinite(lr) && std::fabs(lr) < 0x1p60) rtop = int64_t(std::ceil(lr)) + 2;
-    }
-    return estimate{tb, rtop};
+    return estimate{tb, r.m ? rtop_of(f, md, am, fd, lt, r) : no_top};
 }
 
 // the first run's leps and the finest one a call may take
@@ -279,7 +314,8 @@ int64_t kmax_of(fn f) {
 // make the leps beyond the fp range too; checked before the estimate), or its need k at the finest leps a call may take
 // above the fp function's k: the fp call would be unsupported (fn_need 0: nothing written)
 constexpr bool beyond_format(int64_t et) noexcept { return et > fp::max_exponent; }
-bool beyond_size(fn f, int64_t k) { return k > kmax_of(f); }
+// (needs to 2^20 limbs: within every fp function's k, the least trig's 2^21 - 8; tests/gate/ball_elem_gate.cpp checks)
+inline bool beyond_size(fn f, int64_t k) { return k > (int64_t(1) << 20) && k > kmax_of(f); }
 // the ball for an fp call beyond its range: sin, cos within [-1, 1]; the rest has no finite bound
 bxr beyond_ball(fn f) { return f == fn::sin || f == fn::cos ? bxr{fxr{0, 0}, one} : none_ball(); }
 
@@ -318,6 +354,44 @@ const char *fn_name(fn f) noexcept {
     return n[int(f)];
 }
 
+namespace {
+
+// f(0) and the bounds at 0 (one copy, out of line)
+[[gnu::noinline]] status at_zero(fn f, const exec &e, bxr &out, limb *z, const bx &x, int64_t p) {
+    const at0 v = value_at_zero(f);
+    fxr m{0, 0};
+    mag Fm = mag_zero(), rnd = mag_zero();
+    if (v == at0::one) z[0] = 1, m = fxr{1, 1}, Fm = one;
+    if (v == at0::half_pi) {
+        const limb u = 1;
+        const int64_t leps = pick(1, p, no_top, 2);
+        const status s = fp::atan2(e, m, z, fx{&u, 1, 1}, fx{nullptr, 0, 0}, leps);
+        if (!s.ok()) return s;
+        rnd = mag_pow2(leps);
+        Fm = mag_add(mag_of(fx{z, m.e, m.ns}), rnd);
+    }
+    mag R;
+    if (!radius(f, x.m, x.r, Fm, R)) return out = none_ball(), ok_status();
+    return out = bxr{m, mag_add(R, rnd)}, ok_status();
+}
+// f(m) exactly 0 (log 1, acosh 1: the fp top -2^60): the radius alone
+[[gnu::noinline]] status exactly_zero_value(fn f, bxr &out, const bx &x) {
+    mag R;
+    if (!radius(f, x.m, x.r, mag_zero(), R)) return out = none_ball(), ok_status();
+    return out = bxr{fxr{0, 0}, R}, ok_status();
+}
+// the result's radius for an input with one (out of line)
+[[gnu::noinline]] status with_radius(fn f, bxr &out, const limb *z, const fxr &m, const bx &x, const mag &rnd) {
+    const bool reads_f = f == fn::exp || f == fn::expm1 || f == fn::tan || f == fn::sinh || f == fn::cosh;
+    const mag Fm = reads_f ? mag_add(mag_of(fx{z, m.e, m.ns}), rnd) : mag_zero();   // (|f(m)|: exp expm1 tan sinh cosh)
+    mag R;
+    if (!radius(f, x.m, x.r, Fm, R)) return out = none_ball(), ok_status();
+    out = bxr{m, mag_add(R, rnd)};
+    return ok_status();
+}
+
+}  // namespace
+
 int64_t fn_need(fn f, const bx &x, int64_t p) noexcept {
     if (mag_is_inf(x.r) || !in_domain(f, x.m, x.r)) return 0;
     if (is_zero(x.m)) {
@@ -336,29 +410,9 @@ int64_t fn_need(fn f, const bx &x, int64_t p) noexcept {
 status fn_call(fn f, const exec &e, bxr &out, limb *z, const bx &x, int64_t p) noexcept {
     if (mag_is_inf(x.r) || !in_domain(f, x.m, x.r)) return out = none_ball(), ok_status();
     p = clamp_prec(p);
-    if (is_zero(x.m)) {   // f(0) and the bounds at 0
-        const at0 v = value_at_zero(f);
-        fxr m{0, 0};
-        mag F = mag_zero(), rnd = mag_zero();
-        if (v == at0::one) z[0] = 1, m = fxr{1, 1}, F = one;
-        if (v == at0::half_pi) {
-            const limb u = 1;
-            const int64_t leps = pick(1, p, no_top, 2);
-            const status s = fp::atan2(e, m, z, fx{&u, 1, 1}, fx{nullptr, 0, 0}, leps);
-            if (!s.ok()) return s;
-            rnd = mag_pow2(leps);
-            F = mag_add(mag_of(fx{z, m.e, m.ns}), rnd);
-        }
-        mag R;
-        if (!radius(f, x.m, x.r, F, R)) return out = none_ball(), ok_status();
-        return out = bxr{m, mag_add(R, rnd)}, ok_status();
-    }
+    if (is_zero(x.m)) return at_zero(f, e, out, z, x, p);
     const int64_t et = fp_top(f, x.m);
-    if (et <= exactly_zero) {   // (log 1, acosh 1: the value exactly 0)
-        mag R;
-        if (!radius(f, x.m, x.r, mag_zero(), R)) return out = none_ball(), ok_status();
-        return out = bxr{fxr{0, 0}, R}, ok_status();
-    }
+    if (et <= exactly_zero) return exactly_zero_value(f, out, x);   // (log 1, acosh 1)
     if (beyond_format(et)) return out = beyond_ball(f), ok_status();
     const estimate s = estimate_of(f, x.m, x.r, et);   // (once: the size check and the run)
     if (beyond_size(f, fp_need(f, x.m, leps_from(s, p).finest))) return out = beyond_ball(f), ok_status();
@@ -370,11 +424,9 @@ status fn_call(fn f, const exec &e, bxr &out, limb *z, const bx &x, int64_t p) n
         out = beyond_ball(f);   // (beyond the fp range: sin, cos of a huge argument)
         return ok_status();
     }
-    const mag rnd = mag_pow2(leps), F = mag_add(mag_of(fx{z, m.e, m.ns}), rnd);
-    mag R;
-    if (!radius(f, x.m, x.r, F, R)) return out = none_ball(), ok_status();
-    out = bxr{m, mag_add(R, rnd)};
-    return ok_status();
+    const mag rnd = mag_pow2(leps);
+    if (!x.r.m) return out = bxr{m, rnd}, ok_status();   // (an exact input: the rounding alone; radius() would give 0)
+    return with_radius(f, out, z, m, x, rnd);
 }
 
 // ======== atan2, pow, root, constants ========
