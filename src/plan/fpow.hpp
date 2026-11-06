@@ -59,4 +59,54 @@ status fp_root_fresh(const exec &e, fp::fxr &out, fp::limb *z, const fp::fx &x, 
     return fp_root_fresh(e, out, z, x, n, leps, tu, basis);
 }
 
+// ---- x^y (docs/proofs/fp-pow.md sections 7-10): an integer y with |y| < 2^fp_pow_power_bits by binary powering on x fitted
+// to k + 3 limbs (each product to k + 3 limbs, then the inverse for y < 0); any other y by exp(y log |x|): log on x
+// fitted to k + 2 + ye limbs at k + 2 + ye limbs (ye = max(y.e, 0): its absolute grid below B^-(k + 1 + ye)), the
+// product with y (both fitted to k + 3 limbs) to k + 3 limbs, exp at k + 3 limbs. x < 0: y an integer, the sign (-1)^y,
+// else unsupported (subject::domain); |x|^y beyond the format: unsupported (subject::size_limit); x = 1: 1. ----
+enum class fp_pow_route : uint8_t { power = 0, exp_log = 1 };
+inline constexpr int fp_pow_power_bits = 16;
+struct fp_pow_plan {
+    int64_t k;               // the result's limbs: fp::pow_need (0: zero)
+    int64_t ye;              // exp_log: the largest max(y.e, 0) it serves
+    uint64_t frame_bytes;    // value-stack bytes execution takes: an exact upper bound
+    uint32_t threads;        // the widest team the pieces may use
+    uint8_t route;           // fp_pow_route
+    uint8_t pad[3];
+};
+static_assert(sizeof(fp_pow_plan) == 32 && std::is_trivially_copyable_v<fp_pow_plan> &&
+              std::has_unique_object_representations_v<fp_pow_plan>);
+// The route of y, and its ye
+constexpr fp_pow_route fp_pow_route_of(const fp::fx &y) noexcept {
+    return fp::pow_y_integer(y) && y.e == 1 && fp::len(y.ns) == 1 && y.d[0] < (uint64_t(1) << fp_pow_power_bits)
+               ? fp_pow_route::power : fp_pow_route::exp_log;
+}
+constexpr int64_t fp_pow_ye(const fp::fx &y) noexcept { return y.e > 0 ? y.e : 0; }
+// The largest k + ye a plan takes
+int64_t fp_pow_kmax() noexcept;
+// The exp basis's limbs a call at k takes for a y of ye (its log runs at k + 2 + ye limbs, its exp at k + 3)
+constexpr int64_t fp_pow_basis_k(int64_t k, int64_t ye) noexcept { return k + 3 + ye; }
+// The plan at k for y's route and ye: ok, insufficient (needed = the quote) below the limits' memory, unsupported
+// (subject::size_limit) above fp_pow_kmax.
+status fp_pow_query(int64_t k, const fp::fx &y, const mul_limits &, fp_pow_plan &, const tuning &tu = default_tuning(),
+                    const fp_exp_basis *basis = nullptr) noexcept;
+// z (k limbs) = x^y within 2^leps for every leps with pow_need(x, y, leps) = plan.k (x, y in the domain, y of the plan's
+// route and at most its ye); e.stack plan.frame_bytes of room (rewound). Never fails.
+fp::fxr fp_pow_execute(const fp_pow_plan &, const exec &e, fp::limb *z, const fp::fx &x, const fp::fx &y,
+                       const tuning &tu = default_tuning(), const fp_exp_basis *basis = nullptr) noexcept;
+status fp_pow_fresh(const exec &e, fp::fxr &out, fp::limb *z, const fp::fx &x, const fp::fx &y, int64_t leps,
+                    const tuning &tu = default_tuning(), const fp_exp_basis *basis = nullptr) noexcept;
+// The call (api/fp.hpp's fp::pow): z has room for fp::pow_need(x, y, leps) limbs, disjoint from x and y
+[[nodiscard]] inline status fp_pow_call(const exec &e, fp::fxr &out, fp::limb *z, const fp::fx &x, const fp::fx &y,
+                                        int64_t leps, const tuning &tu = default_tuning(),
+                                        const fp_exp_basis *basis = nullptr) noexcept {
+    SBN4_REQUIRE(fp::detail::valid(x) && fp::detail::valid(y) && leps <= fp::max_leps && leps >= -fp::max_leps,
+                 "fp pow: inputs and leps");
+    if ((x.ns & fp::sign_bit) && !fp::pow_y_integer(y)) return status{code::unsupported, subject::domain, 0, 0, 0};
+    const int64_t k = fp::pow_need(x, y, leps);
+    if (k >= fp::pow_over) return status{code::unsupported, subject::size_limit, 0, uint64_t(k), uint64_t(fp_pow_kmax())};
+    SBN4_REQUIRE(fp::detail::disjoint(z, k, x) && fp::detail::disjoint(z, k, y), "fp pow: z disjoint from the inputs");
+    return fp_pow_fresh(e, out, z, x, y, leps, tu, basis);
+}
+
 }  // namespace sbn4::plan

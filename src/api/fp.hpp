@@ -19,6 +19,7 @@
 //   limbs, from k = fp_short_root_min
 //   cbrt                                    the S kernel to 512 (no route table yet), Newton levels above (plan/fp.hpp)
 //   root x^(1/n), a word n                  n = 1 the cut, 2 sqrt, 3 cbrt, n >= 4 exp(log |x| / n) (plan/fpow.hpp)
+//   pow x^y                                 binary powering for an integer |y| < 2^16, else exp(y log |x|) (plan/fpow.hpp)
 //   exp, expm1                              the S kernel to 512, the multi-prime reduction to 4101 limbs (expm1: 3074),
 //                                           bit-burst with e^n above to 2^22 (plan/fexp.hpp), unsupported beyond; with
 //                                           a basis of the caller's (series/exp_basis.hpp) its reduction above 4101
@@ -108,6 +109,19 @@ namespace sbn4::fp {
                                  const plan::fp_exp_basis &basis) noexcept {
     SBN4_REQUIRE(basis.head, "fp root: an open basis");
     return plan::fp_root_call(e, out, z, x, n, leps, plan::default_tuning(), &basis);
+}
+
+// out, z = x^y within 2^leps (x < 0: y an integer, else unsupported, subject::domain; |x|^y beyond the format:
+// subject::size_limit); z has room for pow_need(x, y, leps) limbs (plan/fpow.hpp: binary powering for an integer y
+// below 2^16, exp(y log |x|) otherwise).
+[[nodiscard]] inline status pow(const exec &e, fxr &out, limb *z, const fx &x, const fx &y, int64_t leps) noexcept {
+    return plan::fp_pow_call(e, out, z, x, y, leps);
+}
+// The same with an exp basis taken by its log and exp (a basis built for plan::fp_pow_basis_k(k, max(y.e, 0)) limbs)
+[[nodiscard]] inline status pow(const exec &e, fxr &out, limb *z, const fx &x, const fx &y, int64_t leps,
+                                const plan::fp_exp_basis &basis) noexcept {
+    SBN4_REQUIRE(basis.head, "fp pow: an open basis");
+    return plan::fp_pow_call(e, out, z, x, y, leps, plan::default_tuning(), &basis);
 }
 
 // out, z = exp(x) within 2^leps; z has room for exp_need(x, leps) limbs.

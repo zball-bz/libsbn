@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// fp root x^(1/n) (plan/fpow.hpp, api/fp.hpp fp::root; docs/proofs/fp-pow.md section 5): |z - x^(1/n)| < 2^leps decided
+// fp root x^(1/n) (plan/fpow.hpp, api/fp.hpp fp::root; docs/proofs/fp-pow.md section 6): |z - x^(1/n)| < 2^leps decided
 // on integers, with the sign (odd n: x's; z = 0 allowed): at F fraction bits (z, 2^leps and x^(1/n)'s scale exact),
 // Zl = z - 2^leps, Zh = z + 2^leps; small n: Zl^n < |x| 2^(n F) < Zh^n exactly (Zl <= 0 holds the lower side); large n
 // (above 64): the same by powering at P bits with every product floored (a lower bound of Zh^n) or raised (an upper bound

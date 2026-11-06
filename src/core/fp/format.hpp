@@ -13,6 +13,7 @@
 // precision (docs/proofs/fp-rsqrt.md section 8, fp-sqrt.md). Ranges (contract 04): |e| <= 2^55, n <= 2^55,
 // |leps| <= 2^61; the ball layer keeps them, checked builds assert them.
 #pragma once
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 
@@ -312,6 +313,102 @@ constexpr int64_t atanh_need(const fx &x, int64_t leps) noexcept {
     const int64_t k = atanh_top(x) - ((leps - 2) >> 6);
     return k > 0 ? k : 0;
 }
+
+// pow |x|^y (x, y nonzero; docs/proofs/fp-pow.md section 7): e_top from w = y log2 |x| bounded in binary64 with every
+// rounding covered: |x|^y = 2^w < B^(floor(w_hi / 64) + 1). |y| and |log2 |x|| as [lo, hi] 2^e (an int64 exponent: no
+// overflow or underflow of either); log2 |x| from x - 1 read off the limbs where x is in [1/2, 2) (relative precision
+// there, O(j) limbs read for j zero or all-ones limbs), from its exponent and top bits elsewhere. The bounds are within
+// a relative 2^-40 of w: e_top at most one or two limbs above the exact one while |w| < 2^46, more beyond. pow_over
+// (|x|^y beyond the format's B^(2^55)): the need is beyond every plan's (size_limit); |x|^y below B^(-2^55): -2^60.
+inline constexpr int64_t pow_over = int64_t(1) << 61;
+namespace pow_detail {
+struct mag {   // [lo, hi] 2^e, 0 < lo <= hi (zero: lo = hi = 0)
+    double lo, hi;
+    int64_t e;
+};
+// v's magnitude from its top 64 bits (the next limb and whether any below is nonzero): T 2^s <= |v| < (T + 2) 2^s
+inline mag of_top(const limb *d, int64_t n, int64_t e) noexcept {
+    const limb t = d[n - 1], t2 = n >= 2 ? d[n - 2] : 0;
+    const int b = 64 - __builtin_clzll(t);
+    const limb T = b == 64 ? t : (t << (64 - b)) | (t2 >> b);
+    const double tl = double(T >> 11) * 0x1p11, th = double((T >> 11) + 1) * 0x1p11 + 2;   // (T's double, below / above)
+    return mag{tl * 0x1p-63, th * 0x1p-63 * (1 + 0x1p-52), 64 * (e - 1) + b - 64 + 63};
+}
+// |log(1 + d)| for |d| = [dl, dh] 2^de (d > 0: x above 1; d < 0: below), in [lo, hi] 2^e
+inline mag log1p_mag(double dl, double dh, int64_t de, bool neg) noexcept {
+    // |d| < 2^-20: f = |log(1 + d)| / |d| in [1 - |d| / 2, 1 - |d| / 2 + |d|^2 / 3] for d > 0 and in [1 + |d| / 2, 1 +
+    // |d| / 2 + |d|^2] for d < 0 (the series' remainders, |d| <= 2^-20), at |d| in [ul, uh]; else log1p in binary64
+    const int64_t dc = std::max<int64_t>(-1100, std::min<int64_t>(de, 10));
+    const double uh = std::ldexp(dh, int(dc)), ul = std::ldexp(dl, int(dc));   // (0 where they underflow: f = 1 then)
+    if (de < -20 || uh < 0x1p-20) {
+        const double fl = neg ? 1 + ul / 2 : 1 - uh / 2, fh = neg ? 1 + uh / 2 + uh * uh : 1 - ul / 2 + uh * uh / 3;
+        return mag{dl * fl * (1 - 0x1p-50), dh * fh * (1 + 0x1p-50), de};
+    }
+    const double vl = std::ldexp(dl, int(de)), vh = std::ldexp(dh, int(de));
+    const double a = neg ? -std::log1p(-vl) : std::log1p(vl), b = neg ? -std::log1p(-vh) : std::log1p(vh);
+    return mag{std::min(a, b) * (1 - 0x1p-48), std::max(a, b) * (1 + 0x1p-48), 0};
+}
+}  // namespace pow_detail
+inline int64_t pow_top(const fx &x, const fx &y) noexcept {
+    using namespace pow_detail;
+    constexpr double inv_ln2 = 1.4426950408889634;
+    const int64_t n = len(x.ns);
+    const limb t = x.d[n - 1];
+    mag a{};          // |log2 |x||
+    bool aneg = false;
+    if (x.e == 1 && t == 1) {   // x in [1, 2): d = x - 1 from the fraction limbs
+        int64_t j = n - 2;
+        while (j >= 0 && !x.d[j]) --j;
+        if (j < 0) return 1;   // (x = 1: x^y = 1)
+        const mag d = of_top(x.d, j + 1, j + 1 - (n - 1));
+        const mag l = log1p_mag(d.lo, d.hi, d.e, false);
+        a = mag{l.lo * inv_ln2 * (1 - 0x1p-52), l.hi * inv_ln2 * (1 + 0x1p-52), l.e};
+    } else if (x.e == 0 && (t >> 63)) {   // x in [1/2, 1): g = 1 - x from the complement (its last unit added: + 2 above)
+        int64_t j = n - 1;
+        while (j >= 0 && x.d[j] == ~limb(0)) --j;
+        mag g;
+        if (j < 0) {   // (g = B^-n)
+            g = mag{1, 1, -64 * n};
+        } else {
+            limb c[2] = {j >= 1 ? ~x.d[j - 1] : 0, ~x.d[j]};
+            g = of_top(c, 2, j + 1 - n);   // (the complement's two limbs at x's limbs j, j - 1)
+            g.hi += 0x1p-60;               // (the unit at B^-n and the limbs below the two)
+        }
+        const mag l = log1p_mag(g.lo, g.hi, g.e, true);
+        a = mag{l.lo * inv_ln2 * (1 - 0x1p-52), l.hi * inv_ln2 * (1 + 0x1p-52), l.e};
+        aneg = true;
+    } else {   // |log2 |x|| >= 1: E + log2 m, m in [1, 2) from the top 64 bits
+        const int b = 64 - __builtin_clzll(t);
+        const int64_t E = 64 * (x.e - 1) + b - 1;
+        const mag m = of_top(x.d, n, 0);   // (|x| / 2^E = m in [m.lo, m.hi]: the top bits from 2^0 down)
+        const double l2lo = std::log2(m.lo) * (1 - 0x1p-48) - 0x1p-60, l2hi = std::log2(m.hi) * (1 + 0x1p-48) + 0x1p-60;
+        const double El = double(E) * (E >= 0 ? 1 - 0x1p-52 : 1 + 0x1p-52), Eh = double(E) * (E >= 0 ? 1 + 0x1p-52 : 1 - 0x1p-52);
+        const double lo = El + std::max(0.0, l2lo), hi = Eh + l2hi;   // log2 |x| in [lo, hi]
+        aneg = hi < 0;
+        a = aneg ? mag{-hi, -lo, 0} : mag{lo, hi, 0};
+    }
+    const mag ym = of_top(y.d, len(y.ns), y.e);
+    const bool wneg = aneg != bool(y.ns & sign_bit);
+    // |w| in [lo, hi] 2^ew
+    const double wl = a.lo * ym.lo * (1 - 0x1p-52), wh = a.hi * ym.hi * (1 + 0x1p-52);
+    const int64_t ew = a.e + ym.e;
+    if (ew + std::ilogb(wh) < -60) return 1;   // (|w| < 2^-59: |x|^y in (1/2, 2))
+    if (ew + std::ilogb(wl) > 62) return wneg ? -(int64_t(1) << 60) : pow_over;
+    const double up = wneg ? -std::ldexp(wl, int(ew)) : std::ldexp(wh, int(ew));   // w <= up
+    const double f = std::floor(up / 64);
+    if (f >= double(max_exponent)) return pow_over;
+    if (f < -double(max_exponent)) return -(int64_t(1) << 60);
+    return int64_t(f) + 1;
+}
+inline int64_t pow_need(const fx &x, const fx &y, int64_t leps) noexcept {
+    const int64_t top = pow_top(x, y);
+    if (top >= pow_over) return pow_over;
+    const int64_t k = top - ((leps - 2) >> 6);
+    return k > 0 ? k : 0;
+}
+// y an integer (its grid at or above the units), and odd
+constexpr bool pow_y_integer(const fx &y) noexcept { return y.e - len(y.ns) >= 0; }
+constexpr bool pow_y_odd(const fx &y) noexcept { return y.e == len(y.ns) && (y.d[0] & 1); }
 // sin's, atan's, tan's and asin's tiny arguments: |x| < 2^-z with 5 z >= -64 L2 + 8, where x -+ x^3 / 6 (resp. / 3) is within
 // 2^(64 L2 - 8) (the kernels take them without the reduction; their working limbs stay within 5 k / 4 + 2 above them)
 constexpr bool trig_tiny(const fx &x, int64_t leps) noexcept {
