@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// sbn4::Integer (contract 08; docs/design/cpp-wrappers.md 9, 11; result-memory.md 8-9): an 8-byte handle to a block
-// (cxx/block.hpp). Zero is the shared fixed block; default construction and move never allocate, a moved-from value is
-// zero. Results are written in place where the target's block holds them and no aliasing forbids it, else into one new
-// block of exactly the need (never reallocated or copied). Operators evaluate at once, with rvalue overloads that reuse
-// an expiring operand's block (both expiring: the larger); the procedural forms (add, sub, mul, sqr, divrem, div, rem,
-// sqrt, gcd) stand beside them. Library calls run on the current scope's exec (cxx/scope.hpp) or on heap scratch.
+// sbn4::Integer (contract 08 v5; docs/design/cpp-wrappers.md 9, 11): an 8-byte handle to a block (cxx/block.hpp) on
+// mimalloc. Zero is the shared fixed block; default construction and move never allocate, a moved-from value is zero.
+// Results are written in place where the target's block holds them and no aliasing forbids it, else into one new block
+// of exactly the need (never reallocated or copied). Operators evaluate at once: on two lvalues they return a one-level
+// proxy (owner 2026-11-06: "可以"), so c = a op b is the procedural op(c, a, b) (no allocation when c's block holds the
+// result) and a construction allocates once; with an expiring operand they reuse its block (both expiring: the larger).
+// A proxy does not nest: as an operand it first becomes a value (then an rvalue). As with mpz_class, auto x = a + b is a
+// proxy: a and b must outlive its use. The procedural forms (add, sub, mul, sqr, divrem, div, rem, sqrt, gcd) stand
+// beside the operators. Library calls run on the current scope's exec (cxx/scope.hpp) or on heap scratch.
 // Failures (contract 08 "失败"): allocation and resource failures throw std::bad_alloc; mathematical ones (a zero divisor,
 // the square root of a negative) return a status (code::unsupported, subject::domain, the targets untouched) from the
 // procedural forms and abort (every build) from the operators. Division truncates toward zero (C++'s int): q = trunc(a /
 // b), r = a - q b with r's sign a's.
-// Storage (step 2, 2026-11-06): small values of objects a scope owns on its value stack, the rest on the heap
-// (cxx/scope.hpp's rules).
 #pragma once
 #include "cxx/block.hpp"
 #include "cxx/scope.hpp"
@@ -20,14 +21,16 @@
 
 namespace sbn4::cxx {
 
-// A new object's block: inside a scope a stack block of `limbs` room (at least the header's) up to stack_max_limbs, else
-// (or no room) the heap; outside every scope the heap (none: the shared zero)
-block *fresh_block(uint64_t limbs);
-inline block *default_block() noexcept {
-    if (scope *s = current_scope)
-        if (block *b = s->take(stack_header_limbs)) return b;
-    return zero_block();
-}
+class Integer;
+enum class op : uint8_t { add, sub, mul, div, rem };
+// The one-level proxy of a op b on two lvalues
+template <op O> struct expr {
+    const Integer &a, &b;
+};
+// r = a op b (r may be a or b; div, rem: a zero divisor aborts)
+void eval(Integer &r, op o, const Integer &a, const Integer &b);
+// a op b as a new value of exactly its need (div, rem: a zero divisor aborts)
+Integer make(op o, const Integer &a, const Integer &b);
 
 class Integer {
     block *b_;
@@ -36,7 +39,7 @@ class Integer {
     friend struct integer_access;
 
 public:
-    Integer() noexcept : b_(default_block()) {}
+    Integer() noexcept : b_(zero_block()) {}
     Integer(long long v);
     Integer(unsigned long long v);
     Integer(long v) : Integer((long long)v) {}
@@ -44,12 +47,14 @@ public:
     Integer(int v) : Integer((long long)v) {}
     Integer(unsigned v) : Integer((unsigned long long)v) {}
     Integer(const Integer &o);
-    // Move construction takes o's block (the new object lives in the innermost scope, inside every scope o's block can
-    // belong to); move assignment takes it only where it outlives this object's scope (else a copy: an outer value never
-    // takes an inner scope's storage)
     Integer(Integer &&o) noexcept : b_(o.b_) { o.b_ = zero_block(); }
+    template <op O> Integer(const expr<O> &e) : Integer(make(O, e.a, e.b)) {}
     Integer &operator=(const Integer &o);
-    Integer &operator=(Integer &&o);
+    Integer &operator=(Integer &&o) noexcept {
+        std::swap(b_, o.b_);   // (o frees the old block when it ends)
+        return *this;
+    }
+    template <op O> Integer &operator=(const expr<O> &e);
     ~Integer() { block_free(b_); }
 
     // |x| as n limbs (the top one nonzero; none for zero) and the sign
@@ -62,11 +67,7 @@ public:
     size_t capacity() const noexcept { return size_t(cap(b_)); }
     bool fits_int64() const noexcept;
     int64_t to_int64() const noexcept;   // (fits_int64: else the low 64 bits, signed)
-    void swap(Integer &o) {   // (by the move rules)
-        Integer t(std::move(o));
-        o = std::move(*this);
-        *this = std::move(t);
-    }
+    void swap(Integer &o) noexcept { std::swap(b_, o.b_); }
     void negate() noexcept {
         if (len(b_)) b_->ns ^= sign_bit;
     }
@@ -112,13 +113,13 @@ inline Integer abs(Integer a) noexcept {
     return a;
 }
 
-// A fresh result of exactly its need (no header first): a + b, a - b, a b
-Integer sum_of(const Integer &a, const Integer &b);
-Integer difference_of(const Integer &a, const Integer &b);
-Integer product_of(const Integer &a, const Integer &b);
-
-// The binary operators: a fresh result, or an expiring operand's block reused (add, sub: the larger capacity of two)
-inline Integer operator+(const Integer &a, const Integer &b) { return sum_of(a, b); }
+// Two lvalues: the proxy
+inline expr<op::add> operator+(const Integer &a, const Integer &b) noexcept { return {a, b}; }
+inline expr<op::sub> operator-(const Integer &a, const Integer &b) noexcept { return {a, b}; }
+inline expr<op::mul> operator*(const Integer &a, const Integer &b) noexcept { return {a, b}; }
+inline expr<op::div> operator/(const Integer &a, const Integer &b) noexcept { return {a, b}; }
+inline expr<op::rem> operator%(const Integer &a, const Integer &b) noexcept { return {a, b}; }
+// An expiring operand: its block reused (add, sub; both expiring: the larger capacity); mul, div, rem: into it after
 inline Integer operator+(Integer &&a, const Integer &b) {
     add(a, a, b);
     return std::move(a);
@@ -132,7 +133,6 @@ inline Integer operator+(Integer &&a, Integer &&b) {
     add(a, a, b);
     return std::move(a);
 }
-inline Integer operator-(const Integer &a, const Integer &b) { return difference_of(a, b); }
 inline Integer operator-(Integer &&a, const Integer &b) {
     sub(a, a, b);
     return std::move(a);
@@ -146,11 +146,34 @@ inline Integer operator-(Integer &&a, Integer &&b) {
     sub(a, a, b);
     return std::move(a);
 }
-inline Integer operator*(const Integer &a, const Integer &b) { return product_of(a, b); }
-// a zero divisor aborts (contract 08: the operators' precondition, checked in every build)
-Integer operator/(const Integer &a, const Integer &b);
-Integer operator%(const Integer &a, const Integer &b);
+inline Integer operator*(Integer &&a, const Integer &b) {
+    eval(a, op::mul, a, b);
+    return std::move(a);
+}
+inline Integer operator*(const Integer &a, Integer &&b) {
+    eval(b, op::mul, a, b);
+    return std::move(b);
+}
+inline Integer operator*(Integer &&a, Integer &&b) {
+    eval(a, op::mul, a, b);
+    return std::move(a);
+}
+inline Integer operator/(Integer &&a, const Integer &b) {
+    eval(a, op::div, a, b);
+    return std::move(a);
+}
+inline Integer operator%(Integer &&a, const Integer &b) {
+    eval(a, op::rem, a, b);
+    return std::move(a);
+}
 
+template <op O> inline Integer &Integer::operator=(const expr<O> &e) {
+    if constexpr (O == op::add) add(*this, e.a, e.b);
+    else if constexpr (O == op::sub) sub(*this, e.a, e.b);
+    else if constexpr (O == op::mul) mul(*this, e.a, e.b);
+    else eval(*this, O, e.a, e.b);
+    return *this;
+}
 inline Integer &Integer::operator+=(const Integer &o) {
     add(*this, *this, o);
     return *this;
@@ -161,6 +184,14 @@ inline Integer &Integer::operator-=(const Integer &o) {
 }
 inline Integer &Integer::operator*=(const Integer &o) {
     mul(*this, *this, o);
+    return *this;
+}
+inline Integer &Integer::operator/=(const Integer &o) {
+    eval(*this, op::div, *this, o);
+    return *this;
+}
+inline Integer &Integer::operator%=(const Integer &o) {
+    eval(*this, op::rem, *this, o);
     return *this;
 }
 

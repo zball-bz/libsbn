@@ -2,8 +2,8 @@
 // The C++ value types' storage (contract 08 "表示", docs/design/result-memory.md 8-9): a block {ns; cap | kind} of 16 B
 // with the limbs right after it. ns: bit 63 the sign, the low 63 bits the limb count (fp's and the integer kernels'
 // convention), the top limb nonzero (zero: length 0). ck: the capacity in limbs (low 62 bits) and the kind (top 2 bits):
-// fixed (the shared zero: never written, never freed), heap (mimalloc, third_party/mimalloc), stack (a scope's value
-// stack: cxx/scope.hpp). A new block holds exactly the limbs its result needs (contract 08: allocated once by the need, never
+// fixed (the shared zero: never written, never freed) and heap (mimalloc, third_party/mimalloc; contract 08 v5: values
+// never on the value stack). A new block holds exactly the limbs its result needs (contract 08: allocated once by the need, never
 // reallocated, never copied); allocation failure throws std::bad_alloc (contract 08 "失败").
 #pragma once
 #include "common/status.hpp"
@@ -16,7 +16,7 @@ namespace sbn4::cxx {
 
 using core::limb;
 
-enum class kind : uint8_t { fixed = 0, heap = 1, stack = 2 };
+enum class kind : uint8_t { fixed = 0, heap = 1 };
 
 struct block {
     uint64_t ns;
@@ -36,12 +36,15 @@ inline cxx::kind kind_of(const block *b) noexcept { return cxx::kind(b->ck >> 62
 // The shared zero (length 0, capacity 0, fixed)
 inline constinit block g_zero_block{0, uint64_t(kind::fixed) << 62};
 inline block *zero_block() noexcept { return &g_zero_block; }
-// A heap block of `limbs` capacity (its ns 0); throws std::bad_alloc
+// The least capacity of a heap block (48 bytes, mimalloc's smallest class anyway): every block holds the result of the
+// two-limb fast paths (add, sub: 3 limbs, mul: 4), so a value of any size can take them as a target
+inline constexpr uint64_t min_block_limbs = 4;
+// A heap block of at least `limbs` capacity (its ns 0); throws std::bad_alloc
 block *block_new(uint64_t limbs);
-// Frees a block: heap to mimalloc, stack to the scope that holds it (cxx/scope.hpp), fixed: nothing
-void block_free_slow(block *b) noexcept;
+// Frees a block (fixed: nothing)
+void block_free_heap(block *b) noexcept;
 inline void block_free(block *b) noexcept {
-    if (kind_of(b) != kind::fixed) block_free_slow(b);
+    if (kind_of(b) != kind::fixed) block_free_heap(b);
 }
 // Scratch bytes for a library call that needs a frame (heap, 64-byte aligned); throws std::bad_alloc
 void *scratch_new(uint64_t bytes);
