@@ -83,6 +83,15 @@
    "support": []
   },
   {
+   "name": "prepared_gate",
+   "sources": [
+    {
+     "path": "tests/gate/prepared_gate.cpp"
+    }
+   ],
+   "support": []
+  },
+  {
    "name": "word_gate",
    "sources": [
     {
