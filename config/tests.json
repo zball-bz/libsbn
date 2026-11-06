@@ -548,6 +548,18 @@
    ]
   },
   {
+   "name": "ball_elem_gate",
+   "sources": [
+    {
+     "path": "tests/gate/ball_elem_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
    "name": "fp_trig_inverse_gate",
    "sources": [
     {

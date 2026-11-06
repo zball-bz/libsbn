@@ -598,6 +598,13 @@
    "isa": "any"
   },
   {
+   "path": "src/ball/elem.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
    "path": "src/plan/ftrig.cpp",
    "language": "cxx",
    "group": "native",

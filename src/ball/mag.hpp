@@ -156,6 +156,17 @@ inline uint64_t isqrt(uint64_t M) noexcept {
 }
 }  // namespace detail
 
+// a b rounded down (a lower bound of the product)
+constexpr mag mag_mul_lower(const mag &a, const mag &b) noexcept {
+    if (mag_is_zero(a) || mag_is_zero(b)) return mag_zero();
+    if (mag_is_inf(a) || mag_is_inf(b)) return mag{(uint64_t(1) << mag_bits) - 1, mag_emax};
+    const __int128 e = __int128(a.e) + b.e - mag_bits;
+    if (e > mag_emax) return mag{(uint64_t(1) << mag_bits) - 1, mag_emax};
+    if (e < mag_emin + 64) return mag_zero();
+    return mag_down(a.m * b.m, int64_t(e));
+}
+constexpr mag mag_min(const mag &a, const mag &b) noexcept { return mag_cmp(a, b) <= 0 ? a : b; }
+
 // a / b, rounded up (b: the caller's lower bound of the divisor); a / 0 = +inf, 0 / b = 0, a / +inf = 0
 constexpr mag mag_div(const mag &a, const mag &b) noexcept {
     if (mag_is_zero(a) || mag_is_inf(b)) return mag_zero();
@@ -204,6 +215,22 @@ inline mag mag_set_d(double d) noexcept {
     const double f = std::frexp(d, &k);                 // d = f 2^k, f in [1/2, 1)
     const uint64_t M = uint64_t(std::ldexp(f, 53));      // exact: d = M 2^(k - 53)
     return mag_up(M, int64_t(k) - 53 + mag_bits);
+}
+// A lower bound of a double d >= 0 (+inf: the largest finite mag)
+inline mag mag_set_d_lower(double d) noexcept {
+    if (!(d > 0)) return mag_zero();
+    if (!(d < HUGE_VAL)) return mag{(uint64_t(1) << mag_bits) - 1, mag_emax};
+    int k = 0;
+    const double f = std::frexp(d, &k);
+    return mag_down(uint64_t(std::ldexp(f, 53)), int64_t(k) - 53 + mag_bits);
+}
+// cbrt(a) rounded up / down: a = (m 2^s) 2^(3 q), s in 0 .. 2, m 2^s exact in a double; libm's cbrt within an ulp, times
+// 1 +- 2^-40
+inline mag mag_cbrt(const mag &a, bool up = true) noexcept {
+    if (!a.m) return a;
+    const int64_t t = a.e - mag_bits, q = t >= 0 ? t / 3 : -((-t + 2) / 3), s = t - 3 * q;
+    const double c = std::cbrt(std::ldexp(double(a.m), int(s)));
+    return mag_mul_2exp(up ? mag_set_d(c * (1 + 0x1p-40)) : mag_set_d_lower(c * (1 - 0x1p-40)), q);
 }
 // exp(a) - 1 rounded up: libm's expm1 of a's exact double (within an ulp: glibc's documented bound) times 1 + 2^-40;
 // below 2^-1000 a + a^2 (exp(a) - 1 <= a + (e - 2) a^2 for a <= 1); +inf from 710 on

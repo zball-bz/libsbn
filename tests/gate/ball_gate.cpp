@@ -10,6 +10,7 @@
 //     planned fp paths).
 #include "ball/ball.hpp"
 #include "region/region.hpp"
+#include "support/ball_num.hpp"
 #include "support/exp_ref.hpp"
 #include "support/gate.hpp"
 #include <algorithm>
@@ -21,55 +22,10 @@ namespace {
 
 using namespace sbn4::ball;
 using namespace expref;
+using namespace ballnum;
 gate::rng Rg(0xba11'0001);
 sbn4::region reg;
 uint64_t cases = 0, points = 0;
-
-// ---- signed values m 2^-F ----
-struct num {
-    bool neg = false;
-    big m;
-    int64_t F = 0;
-};
-num at(const num &a, int64_t F) { return num{a.neg, shl(a.m, F - a.F), F}; }
-num addn(const num &x, const num &y) {
-    const int64_t F = std::max(x.F, y.F);
-    num a = at(x, F), b = at(y, F);
-    if (a.neg == b.neg) return num{a.neg, addb(a.m, b.m), F};
-    const int c = cmpb(a.m, b.m);
-    if (c == 0) return num{false, {}, F};
-    return c > 0 ? num{a.neg, subb(a.m, b.m), F} : num{b.neg, subb(b.m, a.m), F};
-}
-num negn(num a) {
-    a.neg = !a.neg && !a.m.empty();
-    return a;
-}
-num muln(const num &a, const num &b) {
-    num r{a.neg != b.neg, mulb(a.m, b.m), a.F + b.F};
-    if (r.m.empty()) r.neg = false;
-    return r;
-}
-int cmpabs(const num &x, const num &y) {
-    const int64_t F = std::max(x.F, y.F);
-    return cmpb(at(x, F).m, at(y, F).m);
-}
-num of_fx(const fx &x) {
-    const int64_t n = sbn4::fp::len(x.ns);
-    if (!n) return {};
-    big X(x.d, x.d + n);
-    trim(X);
-    const int64_t g = x.e - n;
-    if (g >= 0) return num{bool(x.ns >> 63), shl(X, 64 * g), 0};
-    return num{bool(x.ns >> 63), X, -64 * g};
-}
-num of_fxr(const sbn4::fp::fxr &r, const limb *z) { return of_fx(fx{z, r.e, r.ns}); }
-num of_mag(const mag &a) {
-    if (!a.m) return {};
-    const int64_t t = a.e - mag_bits;
-    if (t >= 0) return num{false, shl(big{a.m}, t), 0};
-    return num{false, big{a.m}, -t};
-}
-num of_int(int64_t v) { return num{v < 0, v ? big{limb(v < 0 ? -v : v)} : big{}, 0}; }
 
 // ---- mag ----
 mag rand_mag(int64_t elo, int64_t ehi) {
