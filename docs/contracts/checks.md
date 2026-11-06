@@ -71,8 +71,8 @@
   就补，补完再继续批 3）：
   - radix 的 ENCLOSED 在两个及以上叶组时（format 的 ENCLOSED、constant_digits 在位数大时）：接缝不变式、整串不在顶端回绕都没有
     论证，最坏边界只构造到一组（约 190 位），多组只有随机输入。要么补论证，要么补最坏输入集。
-  - series 的 `zuniga_log(u, v)`：一般恒等式的 A、B 是对 y-cruncher 10 个实例精确拟合的五次式，没有推导；用到它的 log(n) 公式
-    （近光滑对）两类都不是。目录常数自己用的实例就是那 10 个之内的（待核对）。
+  - series 的 `zuniga_log(u, v)`（已补，2026-11-07）：一般恒等式是 Zuniga, arXiv:2506.08245 的式 (45)（论文里有证明），p = u/v 时
+    与库里的 A、B、Q、R 逐项相同（docs/proofs/series.md）；成立范围就是收敛范围，`series_analyze` 拒绝发散的实例。
   - 素数筛 `erat::add`（已补，2026-11-07）：第一个倍数 q < start + 10p（不是注释写的 11p）；大素数在区间顶端可回绕，回绕的倍数在
     区间外，现在显式送进 sink（q < start），exact-integer.md#sieve 写了论证；扩展层 primes_extended 在区间末端（2⁶⁴ − 2³⁴）等
     四个窗口对 Miller–Rabin 核对。

@@ -235,6 +235,9 @@ series_term times_constant(series_term t, uint64_t m) noexcept {
 series_term zuniga_log(uint64_t u, uint64_t v) noexcept {
     series_term t = blank();
     t.begin = 1;
+    // J. Zuniga, Fast Ramanujan-type Series for Logarithms I (arXiv:2506.08245, 2025), eq. (45) at p = u / v (proven
+    // there; valid for |p - 7| < 4 sqrt 3, which is where it converges: series_analyze refuses the rest), in the form of
+    // docs/proofs/series.md (A, B: (u + v) times the paper's quartics).
     // a(k) = A k + B on 6 limbs (|A| ~ 288 u^5 < 2^329; series_analyze narrows it to int64 when it fits)
     static constexpr int ca[6] = {-2, 18, 128, 128, 18, -2}, cb[6] = {1, -5, -20, -20, -5, 1};
     t.a[0] = 0, t.a_degree = 1, t.a_words = 6;

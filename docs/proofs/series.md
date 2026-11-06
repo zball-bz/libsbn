@@ -52,7 +52,15 @@
 ### formulas
 
 - 公式恒等式（`series/catalog.hpp`）：Chudnovsky、Σ1/k!、Machin、acoth、Amdeberhan–Zeilberger、Zuniga 的 log 2（2024-ii）和 ζ(3)（2023-vi）、Pilehrood 的 Catalan 都是文献公式，仓库里没有推导，只有"checked against mpmath to 50 digits"。`series_constant_gate` 用 y-cruncher 的校验位和独立公式（pi_machin、log2_machin、zeta3_az）核对。
-- log n（`series/logn.hpp`）：Π(u_i/v_i)^{a_i} = n^d 由精确有理消元构造（logn.cpp exact coefficients），于是 d·log n = Σ a_i log(u_i/v_i)。运行时不复核；`series_logn_gate` 在两个接近 2^61 的素数下检查这个恒等式。未找到论证：`zuniga_log(u, v)` 的 A、B 是由 y-cruncher 的 10 个实例精确拟合出来的五次式（`bench/runs/2026-11-04_logn2/README.md`），对任意互素的 u > v，仓库里没有推导，也没有引用到这个一般形式。验证只有 14 对到 300 位对 mpmath，加上门里 16 个 n 到 100 位、主副公式 1500 位相等。
+- log n（`series/logn.hpp`）：Π(u_i/v_i)^{a_i} = n^d 由精确有理消元构造（logn.cpp exact coefficients），于是 d·log n = Σ a_i log(u_i/v_i)。运行时不复核；`series_logn_gate` 在两个接近 2^61 的素数下检查这个恒等式。`zuniga_log(u, v)`（2026-11-07 补）：一般恒等式是 J. Zuniga, *Fast Ramanujan-type Series for Logarithms. Part I*
+  (arXiv:2506.08245, 2025) 的式 (45)：log p = −(1/12) Σ_{n≥0} (p−1)^{6n+1} / (108ⁿ p^{2n+2} (p+1)^{2n+1}) · P(n,p) / ((6n+1)(6n+5)) ·
+  [1, 1/2; 1/6, 5/6]_n，P(n,p) = 2(p²−14p+1)(p²+4p+1)·n + p⁴−14p³−94p²−14p+1，对 |p−7| < 4√3 成立；论文用 Beta 积分加超几何
+  闭式证明（从 Hakimoglu 已证的式 2.9 代换 v = iu、p = (u+√(1+u²))² 得到），并说也有 WZ 对。取 p = u/v、n = k − 1：
+  R(k)/Q(k) = ρ·k(k−½)/((k−1/6)(k−5/6))，ρ = (u−v)⁶/(108u²v²(u+v)²)，于是 Π_{j<k} R/Q = ρ^{k−1}[1,1/2;1/6,5/6]_{k−1}；
+  A = −2(u+v)(u⁴−10u³v−54u²v²−10uv³+v⁴)、B = (u+v)(u⁴−6u³v−14u²v²−6uv³+v⁴)，A·k + B = −(u+v)v⁴·P(k−1, u/v)（逐项展开核对），
+  常数正好给出 S = 2 log(u/v)/(u − v)。成立范围 |p−7| < 4√3 就是收敛范围 ρ < 1；`series_analyze` 在 lim |R/Q| = ρ ≥ 1 时拒绝
+  （`series_limit_divergent`），所以凡是接受的实例都在范围内。A、B 当初是从 y-cruncher 的 10 个实例拟合的（`bench/runs/2026-11-04_logn2/README.md`），
+  与式 (45) 相同。门禁：`series_logn_gate` 的恒等式模两素数、对 mpmath。
 
 ### gamma
 
