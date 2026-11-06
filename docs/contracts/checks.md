@@ -4,7 +4,7 @@
 （v4-1024u 对 v3 main-1008，不再计时）。扩展层（主人 2026-11-07）：每项至多 60 s、整层至多 10 min，手动跑
 （`tools/build.py extended [--only NAME]`，config/extended.json，在基准锁下、构建 CPU 上，不与计时同时）；门禁仍 ≤ 5 s。
 
-审计（2026-11-07，只读，两路并行）：46 条，已实现 11、部分 29、缺 6（不含外存 02-8、p(n) 04-7）。进度：表中状态为"已实现"的 23 行（批 3 进行中；批 1 后记作 17，与表中行数不符，以表为准）。下表随进度更新；"批"是
+审计（2026-11-07，只读，两路并行）：46 条，已实现 11、部分 29、缺 6（不含外存 02-8、p(n) 04-7）。进度：表中状态为"已实现"的 24 行（批 3 进行中；批 1 后记作 17，与表中行数不符，以表为准）。下表随进度更新；"批"是
 计划的顺序：1 构建期与静态检查，2 门禁的小缺口，3 扩展测试层与全部入口的规格数据，4 规划类检查，5 数值类检查，6 bh 指标，
 7 W16 验收与定稿。
 
@@ -32,7 +32,7 @@
 | 03-2 | checked 构建的范围断言；v3 k > 234 用例 | 已实现（批 2）：fp 的死亡测试原有（k > 512 被拦，k 235..512 在 S 层网格里对参照）；u52_gate 加死亡测试（mul_u52、sqr_u52、mullo_u52 过 2048，mulmid_u52 短边 < 4 或长边 > 8192，mulhigh 过 1024；到界处照常运行）；mul_pq16、mul_pq16_team、mul_pq16_cyclic 原来没有范围断言，补上（形状的线性容量 / 环长、scratch、别名），pq16_gate 加死亡测试（过容量一 limb、scratch 少一字节、环长加一；到界处照常运行） | — | — |
 | 03-3 | 门禁读入口声明的界；fp 误差；CRT 最大项数 | 已实现（批 3）：入口的界由 spec/entries.json 生成，门禁读同一份（17 个原有门禁，加 stack_gate、limits_gate；u52_gate 的范围死亡测试改读 spec）；fp 门禁检查 \|误差\| < 2^leps；CRT：ntt48_crt_gate 对每个素数个数 4..10（Flat）在规划器 trunk 宽度下降前的最大平衡尺寸（86080 .. 180171 limb，m(2^T−1)² 最接近素数积）跑全 1 的乘积和平方，对参照 | — | — |
 | 03-4 | 分块等价 | 线性内核、team、pq16 分段 | CRT / 输出带进位的入口 | 3 |
-| 03-5 | 正确性保证（证明文件、最坏输入子集与全集） | 部分（批 3）：组合入口的论证写进 docs/proofs/exact-integer.md（#div #sqrt #gcd #radix #sieve，#ntt 补了环）和新文件 docs/proofs/series.md（#chain #harmonic #constant #digits）；spec 的 `uses` 规则（用了最坏情况经验正确的入口，自己就不能声明可证明，gen_entries 检查）：组合入口除筛外都是 worst_case_empirical（经 PQ16）。论证里标"未找到论证"的步骤 17 处，见文末 | 文末三处★缺口（不属于两类中任何一类）；其余"未找到论证"的步骤；全集进扩展层 | 3/5 |
+| 03-5 | 正确性保证（证明文件、最坏输入子集与全集） | 部分（批 3）：PQ16 的最坏输入全集在扩展层（pq16_envelope_full：196 个形状、194 个折回、194 个环与余量，不设时间截断）；组合入口的论证写进 docs/proofs/exact-integer.md（#div #sqrt #gcd #radix #sieve，#ntt 补了环）和新文件 docs/proofs/series.md（#chain #harmonic #constant #digits）；spec 的 `uses` 规则（用了最坏情况经验正确的入口，自己就不能声明可证明，gen_entries 检查）：组合入口除筛外都是 worst_case_empirical（经 PQ16）。论证里标"未找到论证"的步骤 17 处，见文末 | 其余"未找到论证"的步骤（文末） | 5 |
 | 03-6 | 确定性 | 已实现 | — | — |
 | 03-7 | 每个函数家族一份实现的清单 | 已实现（批 1）：config/families.json（19 个家族），tools/implementations.py 生成 docs/audit/implementations.md，构建前检查每个源文件恰好属于一个家族；layout.md 记的重复（series 自己的判素、模逆）已经没有 | — | — |
 | 03-8 | 生成器构建前 --check | 已实现（批 1）：30 个；移植 tools/gen_pq_roots.py（逐字节重现 roots.hpp），列入 gen_radix_recip.py，新写 tools/gen_radix_bounds.py（radix 的 log2 表移到 gen/log2_bounds.hpp，值与 v3 相同） | — | — |
@@ -46,7 +46,7 @@
 | 04-7 | p(n)（扩展层） | 阶段 2 | — | 阶段 2 |
 | 04-8 | ball 固定开销对 arb（bh）；中点修剪的收益可见 | ballbench（v4-1107a） | 修剪开关的 bh 对比 | 6 |
 | 05-1 | 一次规划（查询计数器） | 缺 | 不引入全局可变状态的计数办法 | 4 |
-| 05-2 | 规则覆盖（1/16 倍频程） | mul、mulmid（网格偏粗） | div、sqrt、radix、gcd、fp 路由；mul 70000 以上 | 3 |
+| 05-2 | 规则覆盖（1/16 倍频程） | 已实现（批 3，与 03-1 合并在 coverage_gate）：只查询、不执行，1/16 倍频程走完整个范围（乘积、平方、不平衡积、中间积到 2^31，除法三种 want 两种形状、开方到 2^32，gcd 族、format 到 2^29、parse 到 2^37 的三种基数，fp 的 mul/inv/div/sqrt/rsqrt/cbrt 到 2^31、exp/log/三角/双曲/root/pow 到 2^23）：19616 次查询，每个都有方案或报已登记的上限（635 次，越过乘积级时 101），1.4 s；常数（π、e、log 2、γ 到 2^33 limb）在扩展层 coverage_constants，19 s | — | — |
 | 05-3 | 计划的形状（尺寸、可平凡拷贝、无填充） | 部分（批 1）：common/plan_shape.hpp 的 SBN4_PLAN_SHAPE；fp、mul、mulmid、spectrum 原有，新加 sqrt、residue、gcd、ntt48、两种基、素数筛 | 与契约冲突的，等主人（见文末） | 1 |
 | 05-4 | 预算阶梯 | 往下一级 | 每个 L 入口走完整个阶梯并执行 | 4 |
 | 05-5 | 生成的表 --check，写明来源 | 已实现（批 1：两个漏洞补上，见 03-8）；调优表的来源是库内调优器的二进制表（主人 2026-10-20 改定），不是 bh 运行，定稿时改契约文字 | — | — |

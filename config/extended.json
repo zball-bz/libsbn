@@ -119,6 +119,40 @@
     "extended",
     "mul"
    ]
+  },
+  {
+   "name": "pq16_envelope_full",
+   "sources": [
+    {
+     "path": "tests/gate/pq16_envelope.cpp",
+     "extra_flags": [
+      "-O3",
+      "-Wno-unused-function",
+      "-Wno-unneeded-internal-declaration"
+     ]
+    }
+   ],
+   "support": [
+    "oracle"
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "coverage_constants",
+   "sources": [
+    {
+     "path": "tests/gate/coverage_gate.cpp"
+    }
+   ],
+   "support": [
+    "oracle"
+   ],
+   "args": [
+    "extended",
+    "constants"
+   ]
   }
  ]
 }

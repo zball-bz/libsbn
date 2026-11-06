@@ -503,8 +503,11 @@ int main(int argc, char **argv) {
         }
         return 0;
     }
-    // Gate: each admitted shape on its recorded worst pattern and length, plus all-max at capacity.
+    // Gate: each admitted shape on its recorded worst pattern and length, plus all-max at capacity, within 5 s (the
+    // subset that fits); `extended` (config/extended.json, contract 03 "最坏输入集"): the whole set, no cutoff.
+    const bool full = argc >= 2 && !std::strcmp(argv[1], "extended");
     const double t0 = gate::seconds();
+    auto in_time = [&](double limit) { return full || gate::seconds() - t0 <= limit; };
     check_fixed();
     size_t runs = 0;
     for (unsigned i = 0; i < sbn4::gen::pq16_envelope_count; ++i) {
@@ -519,10 +522,10 @@ int main(int argc, char **argv) {
         CHECK_MSG(std::fabs(r.worst - w.max_error) <= 1e-9 * std::max(1.0, w.max_error),
                   "shape N=%u: error %.17g differs from the recorded %.17g (kernel or oracle changed)", w.nfull, r.worst,
                   w.max_error);
-        if (gate::seconds() - t0 > 4.0) break;
+        if (!in_time(4.0)) break;
     }
     size_t folds = 0;
-    for (unsigned i = 0; i < sbn4::gen::pq16_fold_count && gate::seconds() - t0 <= 4.0; ++i) {
+    for (unsigned i = 0; i < sbn4::gen::pq16_fold_count && in_time(4.0); ++i) {
         const auto &w = sbn4::gen::pq16_fold_worst[i];
         pq16_shape s{w.nfull, w.branch, w.radix, false, Recipe(w.recipe), w.bits, w.balanced};
         const run_result r = run_cyclic(s, w.an, w.bn, w.pattern);
@@ -533,7 +536,7 @@ int main(int argc, char **argv) {
                   w.pattern, r.worst, w.max_error);
     }
     size_t rests = 0;   // the (ring, rest) bounds on their worst runs (the middle product's fold)
-    for (unsigned i = 0; i < sbn4::gen::pq16_rest_count && gate::seconds() - t0 <= 4.5; ++i) {
+    for (unsigned i = 0; i < sbn4::gen::pq16_rest_count && in_time(4.5); ++i) {
         const auto &w = sbn4::gen::pq16_rest_worst[i];
         if (!w.ring) continue;
         pq16_shape s{w.nfull, w.branch, w.radix, false, Recipe(w.recipe), w.bits, w.balanced};
@@ -545,6 +548,10 @@ int main(int argc, char **argv) {
                   w.nfull, w.radix, w.bits, w.recipe, int(w.balanced), (unsigned long long)w.an, (unsigned long long)w.bn,
                   w.pattern, r.worst, w.max_error);
     }
+    if (full)
+        CHECK_MSG(runs == sbn4::gen::pq16_envelope_count && folds == sbn4::gen::pq16_fold_count,
+                  "extended: the whole worst-input set (%zu of %u shapes, %zu of %u folds)", runs,
+                  sbn4::gen::pq16_envelope_count, folds, sbn4::gen::pq16_fold_count);
     std::printf("pq16_envelope: %zu of %u admitted shapes, %zu of %u fold ranges and %zu of %u ring and rest bounds re-run "
                 "in %.2f s\n", runs, sbn4::gen::pq16_envelope_count, folds, sbn4::gen::pq16_fold_count, rests,
                 sbn4::gen::pq16_rest_count, gate::seconds() - t0);
