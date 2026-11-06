@@ -1,0 +1,48 @@
+== old
+W16 k 1100: exp 453.4 sin 652.8 atan 478.1 asin 517.0 sinh 480.3 atanh 238.1
+W16 k 2100: exp 476.3 sin 1053.8 atan 788.7 asin 806.4 sinh 520.2 atanh 461.9
+W16 k 4200: exp 855.3 sin 1752.0 atan 1462.3 asin 1585.5 sinh 949.2 atanh 991.7
+W16 k 8192: exp 1661.5 sin 3405.5 atan 3068.2 asin 3229.6 sinh 1823.4 atanh 1995.9
+W16 k 16384: exp 3670.0 sin 7597.8 atan 6814.2 asin 7811.3 sinh 3953.2 atanh 4430.4
+== new
+W16 k 1100: exp 457.7 sin 664.9 atan 483.1 asin 529.1 sinh 489.0 atanh 246.7
+W16 k 2100: exp 487.9 sin 1077.5 atan 787.9 asin 816.6 sinh 545.7 atanh 478.3
+W16 k 4200: exp 888.5 sin 1773.9 atan 1471.3 asin 1579.9 sinh 977.5 atanh 1021.7
+W16 k 8192: exp 1725.2 sin 3793.5 atan 3198.9 asin 3358.8 sinh 1894.1 atanh 2067.0
+W16 k 16384: exp 3859.4 sin 8174.8 atan 7082.1 asin 8136.9 sinh 4139.7 atanh 4672.4
+== old
+W16 k 1100: exp 460.2 sin 662.6 atan 482.3 asin 521.8 sinh 486.1 atanh 243.8
+W16 k 2100: exp 482.2 sin 1061.5 atan 782.3 asin 813.2 sinh 523.6 atanh 468.8
+W16 k 4200: exp 865.5 sin 1763.8 atan 1464.0 asin 1579.1 sinh 957.0 atanh 1001.9
+W16 k 8192: exp 1675.1 sin 3421.4 atan 3091.1 asin 3259.2 sinh 1832.9 atanh 1996.2
+W16 k 16384: exp 3699.1 sin 7620.8 atan 6879.8 asin 7921.7 sinh 3977.0 atanh 4454.0
+== new
+W16 k 1100: exp 459.5 sin 666.3 atan 487.6 asin 528.4 sinh 484.0 atanh 241.0
+W16 k 2100: exp 481.6 sin 1064.4 atan 784.4 asin 812.5 sinh 519.4 atanh 466.8
+W16 k 4200: exp 868.6 sin 1780.4 atan 1475.3 asin 1584.6 sinh 958.5 atanh 999.9
+W16 k 8192: exp 1680.3 sin 3444.8 atan 3112.3 asin 3260.9 sinh 1831.0 atanh 2001.1
+W16 k 16384: exp 3679.9 sin 7639.4 atan 6842.1 asin 7874.0 sinh 3969.6 atanh 4450.4
+== old
+W16 k 1100: exp 460.3 sin 664.5 atan 483.3 asin 523.9 sinh 487.3 atanh 239.7
+W16 k 2100: exp 491.7 sin 1149.9 atan 794.6 asin 820.4 sinh 543.0 atanh 475.6
+W16 k 4200: exp 881.2 sin 1799.0 atan 1476.4 asin 1586.4 sinh 953.4 atanh 1000.0
+W16 k 8192: exp 1673.4 sin 3434.5 atan 3075.3 asin 3241.9 sinh 1838.3 atanh 1994.8
+W16 k 16384: exp 3676.6 sin 7616.9 atan 6877.8 asin 7883.3 sinh 3959.2 atanh 4462.4
+== new
+W16 k 1100: exp 458.5 sin 667.3 atan 483.8 asin 526.0 sinh 485.0 atanh 239.9
+W16 k 2100: exp 479.7 sin 1076.9 atan 788.0 asin 814.3 sinh 520.7 atanh 466.6
+W16 k 4200: exp 863.7 sin 1770.1 atan 1468.6 asin 1581.7 sinh 952.8 atanh 992.5
+W16 k 8192: exp 1658.7 sin 3421.2 atan 3086.2 asin 3227.5 sinh 1817.0 atanh 1973.2
+W16 k 16384: exp 3658.8 sin 7614.4 atan 6800.9 asin 7790.2 sinh 3933.0 atanh 4406.4
+== new
+W16 k 1100: exp 459.3 sin 662.7 atan 483.5 asin 526.8 sinh 483.2 atanh 238.6
+W16 k 2100: exp 481.7 sin 1071.7 atan 789.3 asin 813.0 sinh 521.5 atanh 467.0
+W16 k 4200: exp 864.5 sin 1766.9 atan 1466.4 asin 1579.3 sinh 955.0 atanh 996.0
+W16 k 8192: exp 1664.4 sin 3440.2 atan 3095.0 asin 3244.4 sinh 1824.2 atanh 1985.2
+W16 k 16384: exp 3695.1 sin 7635.5 atan 6850.3 asin 7847.3 sinh 3946.5 atanh 4422.4
+== old
+W16 k 1100: exp 459.6 sin 662.1 atan 481.6 asin 522.8 sinh 484.9 atanh 239.0
+W16 k 2100: exp 477.0 sin 1054.2 atan 780.8 asin 806.9 sinh 519.8 atanh 462.6
+W16 k 4200: exp 866.1 sin 1759.1 atan 1464.0 asin 1578.0 sinh 953.8 atanh 1002.3
+W16 k 8192: exp 1677.8 sin 3454.6 atan 3074.4 asin 3233.6 sinh 1838.9 atanh 1998.5
+W16 k 16384: exp 4426.7 sin 7585.5 atan 6803.8 asin 7823.8 sinh 3973.6 atanh 4428.2

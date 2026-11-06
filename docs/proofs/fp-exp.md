@@ -469,7 +469,12 @@ limb、拆块的项数少 16 位、不查散列、对的 log 高一个 limb、ke
 - 浮点的 LLL 没有证明的界：层的质量只影响快慢，σ = 0 的层截断，门的 64 个素数 104 层全部建成。
 - 全部推导是新写的，需要独立复核。
 
-## 25. 团队上的块（`run_chunks`、`chunks_part`、`chunk_split`、`part_groups`、`chunk_team`、`bs_team`、`team_stop`）
+## 25. 团队上的块（`run_chunks`、`chunks_part`、`chunk_split`、`part_groups`、`team_one`、`bs_team`、`team_stop`）
+
+（2026-11-06 起：二分、团队分叉、报价和"块分成部分"在 `plan/fexp_parts.hpp` 里只写一份，按环模板化：实数环（exp、log，
+`plan/fexp_parts.cpp` 的 `real_ring`）和旋转环（三角，`plan/ftrig.cpp` 的 `rot_ring`）各给分子的类型、叶、单项、合并和因子
+的累乘。下面的名字是通用模板的；`chunk_team` 现在是实数环的 `team_one`。算术与此前逐位相同，见
+`bench/runs/2026-11-06_dedup/README.md`。）
 
 2026-11-06，主人："then do an optimization pass of multithreading performance of all those transcendental functions"。
 推导是**本稿新写**，需要独立复核。

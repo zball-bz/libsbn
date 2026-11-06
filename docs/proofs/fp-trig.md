@@ -160,7 +160,7 @@ W = lz + k + 2 = 2 lz + 3 − L2 个小数 limb（先用 max(1 − L2, 2) 个 li
 加 2 lz + 2（§8 的推导；lz ≤ k，否则 size_limit）。约化要 WR = Wd + x.e + 2 个 limb 的 π/2，表外时按 §15 当场算，所以缓冲区按 Wd + 514 准备。
 值（`val`）都截到 cut = Wd + 3 个 limb：每个积、和的相对误差 < B^−(Wd+3)。单位不加说明时指 B^−Wd。
 
-## 11. 复的二分（`cbs`、`cleaf`、`cchunk`）
+## 11. 复的二分（旋转环：`rot_ring` 的 `leaf`、`merge`，`cchunk`；引擎是 fexp_parts.hpp 的 `bs`）
 
 exp(i u 2^−sb) 取 N 项：Σ_(n<N) (i u 2^−sb)^n / n! = 1 + (Tr + i Ti)/(Q 2^(sb N))。就是 exp 的二分（fp-exp.md §12）把 u 换成 i u：
 T = T_L Q_R 2^(sb (b−m)) + (i u)^(m−a) T_R，(i u)^n = u^n i^n，n = 2^j 时 i^n 是 i、−1、1，按两部分的交换和符号做，精确。叶子的 Horner
@@ -326,7 +326,7 @@ k1 + k2。每个积按相对 B^−cut 截断，所以绝对误差 < 3 B^−cut |
   70951 项，0 失败，4.6 s；参照 `trig_checks.hpp` 的 inverse_ok（长的 x 在它自己的精度上）。
 - **实测**、**变异**：`bench/runs/2026-11-06_trig_inverse/README.md`。
 
-## 24. 团队上（`run_tchunks`、`tchunks_part`、`cchunk_team`、`cbs_team`、`atan_team`；2026-11-06）
+## 24. 团队上（`run_tchunks`，fexp_parts.hpp 的 `chunks_part`、`bs_team` 在旋转环上，`rot_ring::team_one`、`atan_team`；2026-11-06）
 
 主人："then do an optimization pass of multithreading performance of all those transcendental functions"。推导是**本稿新写**，
 需要独立复核。
@@ -334,15 +334,15 @@ k1 + k2。每个积按相对 B^−cut 截断，所以绝对误差 < 3 B^−cut |
 - **exp(i t) 的块**（`eit`）：同 exp（fp-exp.md §25），因子是复的 (C ∓ iS)/D：先收集块（`tspec`：u、sb、N、代价、方向），一个 rank
   时照旧逐个乘（逐位相同），团队上按 `chunk_split` 的组分部分，部分的积 (Ur + iUi)/Dn 在父部分的 rank 上做一次复乘。团队上
   顶 limb 按 16、16、32 位拆，停止深度 `tstop` << 1（fp-exp.md §25 的实测）。
-- **一块在 w ≥ 2 个 rank 上**（`cchunk_team`、`cbs_team`）：同 fp-exp.md §25 的 `bs_team`，切点 a + 2^j 只取 j ≥ 2：i^(2^j) = 1，
-  合并时没有旋转（`cbs` 的 nl = 1、2 两种情形不出现）。§11 的界（实、虚两部分各自的归纳）对任意"左段 2 的幂"的树成立。
+- **一块在 w ≥ 2 个 rank 上**（`rot_ring::team_one`、`bs_team<rot_ring>`）：同 fp-exp.md §25 的 `bs_team`，切点 a + 2^j 只取 j ≥ 2：i^(2^j) = 1，
+  合并时没有旋转（`rot_ring::merge` 的 nl = 1、2 两种情形不出现；`JMIN` = 2）。§11 的界（实、虚两部分各自的归纳）对任意"左段 2 的幂"的树成立。
   每个分叉结点 6 个输出（T_L 的实虚、Q_L、T_R 的实虚、Q_R），合并就地：A 写进 T_L，P 写进 T_R，再相加进结点的输出。
 - **atan**（`atan_team`）：同 fp-log.md §17 的对偶：副本 UL、VL 在 P = min(Wd, 2·max(Dend, D0) + 8) 个 limb 上（截到 P + 3 ≤ Wd + 3：
   s、sh 各 Wd + 4 个 limb，checked 构建每次转动后核对；上限 Wd 只是防御：Wd = k + D0 + 1，而 D0 ≥ k/2 的参数走 tiny 路径），顶块和读数转副本、
   记下块，最后全精度的因子一起分部分算，U + iV 乘一次积，A 精确累加角度；然后 `atan_rest` 从 max(D0, Dend) 起（没有读数，直接
   t = V/U 和级数）。读数只影响快慢：§14 只要求最后的余角 < ¾ B^−Dend，副本与全精度的角差 < B^−(P+1)（同 fp-log.md §17 的估计），
   读数在副本上满足 §14 的不变式（余量 ≤ ½ β + B^−(F+1) + B^−3D），合计仍 < ¾ B^−Dend。Dend = `astop` << 2（团队上）。
-- **帧**（`tpart_quote`、`tchunks_bytes`）：叶 = prod、ar、w[4]、cr、ci、cq、t0 .. t3 加 slot；node(w) = max(slot(w), 6 out +
+- **帧**（`part_quote<rot_ring>`、`tchunks_bytes`）：叶 = prod、ar、w[4]、cr、ci、cq、t0 .. t3 加 slot；node(w) = max(slot(w), 6 out +
   max(max_a [child(a) + child(w − a)], slot(w)))，child(w) = prod + w[4] + ar + node(w)；part(w) = max(叶的缓冲 + node(w)，prod + t0 .. t3
   + w[2]、w[3] + 6 out + max(max_a [part(a) + part(w − a)], slot(w)))；根 = 3 out + max(node(w)，6 out + max(...))。
 - 门：`fp_team_gate`（sin、cos、tan、atan、asin、acos、atan2 在 600 .. 4200 limb，atan 在 B^−(k/2 − 2) 以下）。实测、变异：

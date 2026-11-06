@@ -253,7 +253,7 @@ tiny 路径（§14）之外 D0 ≤ ⌊k/3⌋ + 1：
 
 WT：dioph 6，basis 24（Babai 读到 24 个 limb），burst 3。
 
-## 12. 顶上的块（`top_chunks`）和 e^n
+## 12. 顶上的块（`top_chunks`，切分在 fexp_parts.hpp 的 `top_pieces`）和 e^n
 
 D = 0 时：
 - v = round(|ℓ̃| 2⁶⁴)（u128），|ℓ̃ − ℓ| ≤ 2^−120：|ℓ − s v 2^−64| ≤ 2^−65 + 2^−120 < 0.75 B^−1，从 D = 1 继续。

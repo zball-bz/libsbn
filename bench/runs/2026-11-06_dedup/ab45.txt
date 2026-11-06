@@ -1,0 +1,66 @@
+== old
+W1 k 1100: log 349.6 atan 1227.7 asin 1269.8 atan2 1234.1 atanh 376.3
+W1 k 2100: log 811.8 atan 2862.2 asin 3022.0 atan2 2890.2 atanh 865.0
+W1 k 4200: log 4140.0 atan 7058.2 asin 7281.1 atan2 7148.9 atanh 4453.7
+W1 k 8192: log 9510.7 atan 16630.5 asin 17085.9 atan2 16775.5 atanh 10058.7
+W1 k 16384: log 22053.4 atan 39946.9 asin 41530.6 atan2 40250.2 atanh 24192.9
+W8 k 1100: log 212.3 atan 456.4 asin 510.4 atan2 477.1 atanh 235.9
+W8 k 2100: log 406.1 atan 902.1 asin 927.5 atan2 912.9 atanh 451.5
+W8 k 4200: log 1080.2 atan 1987.4 asin 2102.7 atan2 1997.0 atanh 1203.5
+W8 k 8192: log 2153.6 atan 4046.2 asin 4218.9 atan2 4069.7 atanh 2284.3
+W8 k 16384: log 4930.0 atan 9381.7 asin 9567.4 atan2 9414.6 atanh 5267.5
+== new
+W1 k 1100: log 355.3 atan 1228.8 asin 1270.5 atan2 1235.4 atanh 381.4
+W1 k 2100: log 821.8 atan 2866.1 asin 3018.2 atan2 2881.8 atanh 876.5
+W1 k 4200: log 4189.0 atan 7040.4 asin 7232.9 atan2 7104.2 atanh 4460.1
+W1 k 8192: log 9521.2 atan 16592.5 asin 16966.0 atan2 16611.8 atanh 10061.0
+W1 k 16384: log 22153.6 atan 39725.9 asin 41286.3 atan2 39911.0 atanh 24283.6
+W8 k 1100: log 213.7 atan 453.6 asin 508.6 atan2 475.5 atanh 237.6
+W8 k 2100: log 407.4 atan 897.3 asin 915.3 atan2 909.0 atanh 452.4
+W8 k 4200: log 1082.3 atan 1973.2 asin 2083.3 atan2 1980.5 atanh 1203.7
+W8 k 8192: log 2141.7 atan 4058.5 asin 4198.1 atan2 4043.1 atanh 2302.3
+W8 k 16384: log 4912.2 atan 9360.7 asin 9570.7 atan2 9405.7 atanh 5253.1
+== old
+W1 k 1100: log 351.7 atan 1244.3 asin 1281.8 atan2 1243.7 atanh 379.9
+W1 k 2100: log 818.1 atan 2882.8 asin 3042.8 atan2 2898.2 atanh 870.4
+W1 k 4200: log 4184.0 atan 7050.3 asin 7273.7 atan2 7138.4 atanh 4467.6
+W1 k 8192: log 9542.7 atan 16587.7 asin 16953.7 atan2 16651.5 atanh 10061.5
+W1 k 16384: log 22158.1 atan 39811.8 asin 41397.0 atan2 39975.3 atanh 24163.7
+W8 k 1100: log 212.3 atan 455.7 asin 509.8 atan2 476.6 atanh 235.2
+W8 k 2100: log 402.3 atan 899.5 asin 920.9 atan2 909.1 atanh 447.0
+W8 k 4200: log 1081.7 atan 1989.0 asin 2089.4 atan2 1986.9 atanh 1201.3
+W8 k 8192: log 2144.5 atan 4051.9 asin 4241.6 atan2 4052.6 atanh 2295.0
+W8 k 16384: log 4980.1 atan 9393.3 asin 9577.1 atan2 9455.3 atanh 5288.9
+== new
+W1 k 1100: log 352.0 atan 1231.3 asin 1271.3 atan2 1234.4 atanh 380.4
+W1 k 2100: log 821.9 atan 2866.4 asin 3024.0 atan2 2884.2 atanh 876.9
+W1 k 4200: log 4184.7 atan 7037.5 asin 7227.8 atan2 7091.0 atanh 4453.7
+W1 k 8192: log 9564.2 atan 16541.5 asin 16890.7 atan2 16594.9 atanh 10022.9
+W1 k 16384: log 22115.9 atan 39674.3 asin 41228.0 atan2 39894.8 atanh 24216.4
+W8 k 1100: log 212.4 atan 453.1 asin 506.1 atan2 474.3 atanh 236.7
+W8 k 2100: log 406.2 atan 899.2 asin 914.1 atan2 912.1 atanh 451.8
+W8 k 4200: log 1081.6 atan 1975.7 asin 2080.3 atan2 1985.7 atanh 1205.3
+W8 k 8192: log 2137.3 atan 4052.9 asin 4207.5 atan2 4049.6 atanh 2294.7
+W8 k 16384: log 4934.2 atan 9357.6 asin 9563.8 atan2 9431.7 atanh 5361.7
+== new
+W1 k 1100: log 352.1 atan 1240.9 asin 1272.8 atan2 1231.4 atanh 379.0
+W1 k 2100: log 820.3 atan 2859.7 asin 3019.5 atan2 2882.9 atanh 874.1
+W1 k 4200: log 4157.2 atan 7013.7 asin 7201.1 atan2 7085.3 atanh 4433.4
+W1 k 8192: log 9471.9 atan 16477.3 asin 16839.1 atan2 16537.7 atanh 10036.5
+W1 k 16384: log 22027.4 atan 39729.9 asin 41248.9 atan2 39831.6 atanh 24162.8
+W8 k 1100: log 213.3 atan 459.4 asin 507.6 atan2 473.2 atanh 237.5
+W8 k 2100: log 406.8 atan 900.1 asin 917.4 atan2 907.2 atanh 452.5
+W8 k 4200: log 1083.7 atan 1981.0 asin 2084.8 atan2 1990.1 atanh 1204.8
+W8 k 8192: log 2161.8 atan 4056.7 asin 4194.9 atan2 4044.3 atanh 2292.9
+W8 k 16384: log 4916.4 atan 9390.4 asin 9574.5 atan2 9440.6 atanh 5602.0
+== old
+W1 k 1100: log 353.1 atan 1245.4 asin 1287.4 atan2 1248.0 atanh 378.4
+W1 k 2100: log 818.6 atan 2888.9 asin 3047.1 atan2 2901.7 atanh 870.8
+W1 k 4200: log 4162.4 atan 7055.0 asin 7265.3 atan2 7117.7 atanh 4444.2
+W1 k 8192: log 9489.3 atan 16556.5 asin 16919.0 atan2 16618.2 atanh 10034.2
+W1 k 16384: log 22014.3 atan 39817.5 asin 41380.2 atan2 40003.7 atanh 24166.0
+W8 k 1100: log 217.2 atan 455.9 asin 512.9 atan2 476.9 atanh 235.5
+W8 k 2100: log 405.8 atan 903.5 asin 924.1 atan2 912.9 atanh 449.7
+W8 k 4200: log 1080.9 atan 1987.8 asin 2098.5 atan2 1996.6 atanh 1204.2
+W8 k 8192: log 2134.1 atan 4048.3 asin 4220.8 atan2 4068.1 atanh 2296.6
+W8 k 16384: log 4943.3 atan 9375.8 asin 9592.3 atan2 9409.8 atanh 5265.8
