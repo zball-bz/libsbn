@@ -67,7 +67,7 @@ void one(size_t an, size_t bn, size_t c, unsigned pattern, bool negacyclic, bool
     oracle::mul(p.data(), a.data(), an, b.data(), bn);
     const size_t k = an + bn - c;
     std::vector<limb> lo(k), out(an + bn, 0x5a5a);
-    sbn4::plan::mullo(reg.exec(), lo.data(), a.data(), an, b.data(), bn, k);
+    gate::watched([&] { sbn4::plan::mullo(reg.exec(), lo.data(), a.data(), an, b.data(), bn, k); }, "plan::mullo");
     CHECK_MSG(!std::memcmp(lo.data(), p.data(), k * 8), "mullo %zu x %zu low %zu", an, bn, k);
     if (negacyclic) {
         limb top = 0;

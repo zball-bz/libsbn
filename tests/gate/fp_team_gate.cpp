@@ -85,7 +85,8 @@ void exp_case(bool m1, const fx &x, int64_t k, const char *what) {
     CHECK(pl::fp_exp_query(kk, m1, {0, team_w}, p).ok() && p.threads == team_w && p.frame_bytes <= guard_room);
     const big keep(x.d, x.d + sbn4::fp::len(x.ns));
     sbn4::frame fr(guard + guard_room - p.frame_bytes, p.frame_bytes);
-    const fxr r2 = pl::fp_exp_execute(p, sbn4::exec{fr, sbn4::team_view{team_t, 0, team_w}}, z2.data(), x);
+    const fxr r2 = gate::watched([&] { return pl::fp_exp_execute(p, sbn4::exec{fr, sbn4::team_view{team_t, 0, team_w}}, z2.data(), x); },
+                                 "fp_exp_execute on the team");
     CHECK(fr.used() == 0);
     for (size_t i = size_t(kk); i < z2.size(); ++i) CHECK(z2[i] == 0xa5a5a5a5a5a5a5a5ull);
     CHECK(std::equal(keep.begin(), keep.end(), x.d));

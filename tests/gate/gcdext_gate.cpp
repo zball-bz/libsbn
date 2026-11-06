@@ -88,7 +88,8 @@ static result run(const gcd_plan &p, const vec &a, const vec &b, team_view tv = 
     const vec a0 = a, b0 = b;
     CHECK(p.frame_bytes <= guard_room);
     frame f(guard + guard_room - p.frame_bytes, p.frame_bytes);
-    const size_t gn = gcdext_execute(p, exec{f, tv}, g.data(), &xs, &ys, a.data(), b.data());
+    const size_t gn = gate::watched([&] { return gcdext_execute(p, exec{f, tv}, g.data(), &xs, &ys, a.data(), b.data()); },
+                                    "gcdext_execute");
     CHECK(f.used() == 0 && f.peak() <= p.frame_bytes && a == a0 && b == b0);
     CHECK(std::all_of(g.begin() + long(gn), g.end(), [](limb v) { return v == canary; }));
     r.g.assign(g.begin(), g.begin() + long(gn));
@@ -316,7 +317,8 @@ int main() {
                 if (u.empty() || v.empty() || std::max(u.size(), v.size()) > gcdext_small_max) continue;
                 vec g1(u.size() + 2), x1(v.size() + 2), y1(u.size() + 2);
                 signed_limbs a1{x1.data(), 0, false}, b1{y1.data(), 0, false};
-                CHECK(sbn4::gcdext(e, g1.data(), gn, &a1, &b1, u.data(), u.size(), v.data(), v.size()).ok());
+                CHECK(gate::watched([&] { return sbn4::gcdext(e, g1.data(), gn, &a1, &b1, u.data(), u.size(), v.data(), v.size()); },
+                                    "sbn4::gcdext").ok());
                 const result r = run(plan_of(u.size(), v.size(), 3, 0, gcd_leaf, gcd_finish), u, v);
                 CHECK(vec(g1.begin(), g1.begin() + long(gn)) == r.g && vec(x1.begin(), x1.begin() + long(a1.n)) == r.x &&
                       vec(y1.begin(), y1.begin() + long(b1.n)) == r.y && a1.negative == r.xneg && b1.negative == r.yneg);

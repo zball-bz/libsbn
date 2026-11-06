@@ -57,7 +57,8 @@ int main() {
             for (unsigned op = 0; op < 2; ++op) {
                 r1 = a, r2 = a;
                 const limb c1 = op ? exec_sub_on(alone, r1.data(), rn, b.data(), n) : exec_add_on(alone, r1.data(), rn, b.data(), n);
-                const limb c2 = op ? exec_sub_on(on, r2.data(), rn, b.data(), n) : exec_add_on(on, r2.data(), rn, b.data(), n);
+                const limb c2 = gate::watched([&] { return op ? exec_sub_on(on, r2.data(), rn, b.data(), n) : exec_add_on(on, r2.data(), rn, b.data(), n); },
+                                              "exec_add / exec_sub on the team");
                 ok = ok && r1 == r2 && c1 == c2;
                 ++cases;
             }

@@ -91,7 +91,7 @@ void phase_body(void *p, unsigned rank, unsigned width) {
 void run_phases(phases &c, team_view v) {
     c.v = v;
     for (auto &x : c.slot) x.store(0);
-    team_run(v, phase_body, &c);
+    gate::watched([&] { team_run(v, phase_body, &c); }, "team_run");
 }
 
 team_options options(const std::vector<int> &cpus) {

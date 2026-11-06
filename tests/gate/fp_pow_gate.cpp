@@ -155,7 +155,7 @@ void one_case(const fx &x, const yv &y, int64_t k, const char *what) {
     std::vector<limb> z(size_t(std::max<int64_t>(kk, 1)) + 8, 0xa5a5a5a5a5a5a5a5ull);
     const big keep(x.d, x.d + sbn4::fp::len(x.ns));
     fxr r{};
-    const sbn4::status st = sbn4::fp::pow(reg.exec(), r, z.data(), x, y.v(), leps);
+    const sbn4::status st = gate::watched([&] { return sbn4::fp::pow(reg.exec(), r, z.data(), x, y.v(), leps); }, "fp::pow");
     CHECK_MSG(st.ok(), "pow %s: k %lld failed (%d)", what, (long long)k, int(st.c));
     CHECK(sbn4::fp::len(r.ns) <= kk);
     if (kk >= 3 && sbn4::fp::len(r.ns)) CHECK_MSG(r.e >= top - 2, "pow %s: pow_top %lld more than two limbs above %lld", what,

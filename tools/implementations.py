@@ -6,7 +6,7 @@ a file is in no family or in two, or the document is stale."""
 import argparse
 import fnmatch
 import json
-import subprocess
+import os
 import sys
 from pathlib import Path
 
@@ -20,9 +20,8 @@ def main():
     ap.add_argument('--check', action='store_true')
     a = ap.parse_args()
     fams = json.loads((ROOT / 'config/families.json').read_text())['families']
-    files = sorted(f for f in subprocess.run(['git', 'ls-files', 'src'], cwd=ROOT, capture_output=True, text=True,
-                                             check=True).stdout.split() if f.endswith(EXT))
-    files = [f for f in files if (ROOT / f).exists()]
+    # (the tree on disk, not git's index: a new file is classified before it is committed)
+    files = sorted(str(Path(d, f).relative_to(ROOT)) for d, _, fs in os.walk(ROOT / 'src') for f in fs if f.endswith(EXT))
     of, bad = {}, []
     for f in files:
         hit = [fm['name'] for fm in fams if any(fnmatch.fnmatch(f, g) for g in fm['files'])]

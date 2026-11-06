@@ -99,7 +99,9 @@
      "path": "tests/gate/div_short_gate.cpp"
     }
    ],
-   "support": []
+   "support": [
+    "allocation_watch"
+   ]
   },
   {
    "name": "u52_gate",
@@ -765,6 +767,7 @@
     }
    ],
    "support": [
+    "allocation_watch",
     "oracle"
    ]
   },
@@ -774,6 +777,9 @@
     {
      "path": "tests/gate/team_gate.cpp"
     }
+   ],
+   "support": [
+    "allocation_watch"
    ]
   },
   {
@@ -782,6 +788,9 @@
     {
      "path": "tests/gate/pq16_team_gate.cpp"
     }
+   ],
+   "support": [
+    "allocation_watch"
    ]
   },
   {
@@ -790,6 +799,9 @@
     {
      "path": "tests/gate/mul_team_gate.cpp"
     }
+   ],
+   "support": [
+    "allocation_watch"
    ]
   },
   {
@@ -798,6 +810,9 @@
     {
      "path": "tests/gate/mulmid_team_gate.cpp"
     }
+   ],
+   "support": [
+    "allocation_watch"
    ]
   },
   {
@@ -923,6 +938,9 @@
     {
      "path": "tests/gate/linear_gate.cpp"
     }
+   ],
+   "support": [
+    "allocation_watch"
    ]
   }
  ]

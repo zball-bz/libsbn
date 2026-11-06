@@ -148,7 +148,8 @@ void one_case(const fx &x, uint64_t n, int64_t k, const char *what) {
     std::vector<limb> z(size_t(std::max<int64_t>(kk, 1)) + 8, 0xa5a5a5a5a5a5a5a5ull);
     const big keep(x.d, x.d + sbn4::fp::len(x.ns));
     fxr r{};
-    CHECK_MSG(sbn4::fp::root(reg.exec(), r, z.data(), x, n, leps).ok(), "root %s: n %llu k %lld failed", what,
+    CHECK_MSG(gate::watched([&] { return sbn4::fp::root(reg.exec(), r, z.data(), x, n, leps); }, "fp::root").ok(),
+              "root %s: n %llu k %lld failed", what,
               (unsigned long long)n, (long long)k);
     CHECK(sbn4::fp::len(r.ns) <= kk);
     for (size_t i = size_t(kk); i < z.size(); ++i) CHECK(z[i] == 0xa5a5a5a5a5a5a5a5ull);

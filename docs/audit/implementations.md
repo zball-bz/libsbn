@@ -3,13 +3,13 @@
 src/ 下每个源文件恰好属于 config/families.json 的一个家族；每个家族写明它按函数、按级有哪些实现，并点出同一函数的
 第二份实现（现在没有）。新文件不归类，构建就失败。
 
-19 个家族，296 个文件。
+19 个家族，298 个文件。
 
-## infrastructure（15 个文件）
+## infrastructure（16 个文件）
 
 Not a function family: status, frame, checks and plan shapes (common), the CPU check, the team runtime, the memory region, and the entry specification generated from spec/entries.json.
 
-`common/check.cpp`, `common/check.hpp`, `common/frame.hpp`, `common/machine.hpp`, `common/status.hpp`, `common/x86_64/machine.hpp`, `cpu/cpu.hpp`, `cpu/x86_64/cpu.cpp`, `gen/entries.hpp`, `region/region.cpp`, `region/region.hpp`, `team/exec.hpp`, `team/team.cpp`, `team/team.hpp`, `team/x86_64/wait.inc`
+`common/check.cpp`, `common/check.hpp`, `common/frame.hpp`, `common/machine.hpp`, `common/plan_shape.hpp`, `common/status.hpp`, `common/x86_64/machine.hpp`, `cpu/cpu.hpp`, `cpu/x86_64/cpu.cpp`, `gen/entries.hpp`, `region/region.cpp`, `region/region.hpp`, `team/exec.hpp`, `team/team.cpp`, `team/team.hpp`, `team/x86_64/wait.inc`
 
 ## linear word kernels（9 个文件）
 
@@ -65,11 +65,11 @@ gcd, gcdext, jacobi: the small (Lehmer, AVX-512) core and the subquadratic recur
 
 `core/gcd/avx512/rows.cpp`, `core/gcd/avx512/small.cpp`, `core/gcd/head.hpp`, `core/gcd/jacobi.hpp`, `core/gcd/odd.hpp`, `core/gcd/rows.hpp`, `core/gcd/small.hpp`, `plan/gcd.cpp`, `plan/gcd.hpp`
 
-## radix conversion（27 个文件）
+## radix conversion（28 个文件）
 
 Base conversion both ways (bases 2..64, decimal specialised): leaves (word, AVX-512), divide-and-conquer trees with planned powers, the reciprocal and logarithm tables (generated).
 
-`core/radix/avx512/decimal_tiny.hpp`, `core/radix/avx512/decimal_words.hpp`, `core/radix/avx512/leaf.cpp`, `core/radix/avx512/leaf_bits.hpp`, `core/radix/avx512/leaf_decimal.hpp`, `core/radix/avx512/leaf_emit.hpp`, `core/radix/avx512/leaf_serial.hpp`, `core/radix/avx512/leaf_tree.hpp`, `core/radix/decimal.cpp`, `core/radix/decimal.hpp`, `core/radix/gen/radix_recip10.hpp`, `core/radix/geometry.hpp`, `core/radix/leaf.hpp`, `core/radix/leaf_constants.hpp`, `core/radix/leaf_limb.hpp`, `core/radix/leaf_parse.hpp`, `core/radix/word_base.hpp`, `plan/radix.cpp`, `plan/radix.hpp`, `plan/radix_format.cpp`, `plan/radix_format.hpp`, `plan/radix_parse.cpp`, `plan/radix_parse.hpp`, `plan/radix_powers.cpp`, `plan/radix_powers.hpp`, `plan/radix_small.cpp`, `plan/radix_small.hpp`
+`core/radix/avx512/decimal_tiny.hpp`, `core/radix/avx512/decimal_words.hpp`, `core/radix/avx512/leaf.cpp`, `core/radix/avx512/leaf_bits.hpp`, `core/radix/avx512/leaf_decimal.hpp`, `core/radix/avx512/leaf_emit.hpp`, `core/radix/avx512/leaf_serial.hpp`, `core/radix/avx512/leaf_tree.hpp`, `core/radix/decimal.cpp`, `core/radix/decimal.hpp`, `core/radix/gen/log2_bounds.hpp`, `core/radix/gen/radix_recip10.hpp`, `core/radix/geometry.hpp`, `core/radix/leaf.hpp`, `core/radix/leaf_constants.hpp`, `core/radix/leaf_limb.hpp`, `core/radix/leaf_parse.hpp`, `core/radix/word_base.hpp`, `plan/radix.cpp`, `plan/radix.hpp`, `plan/radix_format.cpp`, `plan/radix_format.hpp`, `plan/radix_parse.cpp`, `plan/radix_parse.hpp`, `plan/radix_powers.cpp`, `plan/radix_powers.hpp`, `plan/radix_small.cpp`, `plan/radix_small.hpp`
 
 ## fp kernels（32 个文件）
 

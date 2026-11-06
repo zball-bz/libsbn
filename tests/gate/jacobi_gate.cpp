@@ -59,7 +59,7 @@ static int run(const gcd_plan &p, const vec &a, const vec &n, team_view tv = {})
     const vec a0 = a, n0 = n;
     CHECK(p.frame_bytes <= guard_room);
     frame f(guard + guard_room - p.frame_bytes, p.frame_bytes);
-    const int j = jacobi_execute(p, exec{f, tv}, a.data(), n.data());
+    const int j = gate::watched([&] { return jacobi_execute(p, exec{f, tv}, a.data(), n.data()); }, "jacobi_execute");
     CHECK(f.used() == 0 && f.peak() <= p.frame_bytes && a == a0 && n == n0);
     return j;
 }
@@ -225,7 +225,7 @@ int main() {
             u[0] >>= R.below(64);
             u = trimmed(u);
             const bool neg = R.below(2);
-            CHECK(sbn4::jacobi(e, j, u.data(), u.size(), neg, v.data(), v.size()).ok());
+            CHECK(gate::watched([&] { return sbn4::jacobi(e, j, u.data(), u.size(), neg, v.data(), v.size()); }, "sbn4::jacobi").ok());
             const int ref = oracle::jacobi(u.data(), u.size(), v.data(), v.size());
             CHECK(j == (neg && (v[0] & 2) ? -ref : ref));
         }

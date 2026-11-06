@@ -27,7 +27,7 @@ void one(const limb *d, size_t dn, const limb *rin, const vec &n, size_t s) {
     const size_t nn = n.size(), nq = nn + s;
     gate::guarded<limb> q(nq ? nq : 1);
     limb r[2] = {rin[0], dn == 2 ? rin[1] : 0};
-    sbn4::core::div_short(q.data(), r, n.data(), nn, s, d, dn);
+    gate::watched([&] { sbn4::core::div_short(q.data(), r, n.data(), nn, s, d, dn); }, "core::div_short");
     CHECK_MSG(q.intact() && below(r, d, dn), "dn %zu nn %zu s %zu: the remainder or the guard", dn, nn, s);
     // q D + r_out against r_in B^nq + N B^s
     vec y(nq + dn + 1, 0), x(nq + dn + 1, 0);

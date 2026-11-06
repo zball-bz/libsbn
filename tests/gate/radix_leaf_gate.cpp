@@ -119,7 +119,7 @@ void word_codecs(unsigned base, const DigitPlan &values, const DigitPlan &text, 
             CHECK(parse_words_reference(back, fast, 64, *p) && !memcmp(back, words, sizeof words));
         }
     }
-    emit_words(fast, words, 8, values);
+    gate::watched([&] { emit_words(fast, words, 8, values); }, "emit_words");
     for (unsigned position : {0u, 7u, 31u, 63u}) {
         uint8_t broken[64];
         memcpy(broken, fast, 64);
@@ -193,7 +193,7 @@ void block_tree(unsigned base, const DigitPlan &values, const DigitPlan &text, s
                             value[u][j] = trial == 0 ? ~uint64_t(0) : trial == 1 ? 0 : trial == 2 ? (j == limbs - 1 ? uint64_t(1) << (u * 7) : 0) : R();
                         blocks[u] = {value[u].data(), unsigned(limbs), fragments, out[u].data(), first + u, overlap + u};
                     }
-                    emit_fraction_block_tree(blocks, count, *p, plan, space);
+                    gate::watched([&] { emit_fraction_block_tree(blocks, count, *p, plan, space); }, "emit_fraction_block_tree");
                     for (unsigned u = 0; u < count; ++u) {
                         std::vector<uint8_t> exact = fraction_digits(value[u].data(), limbs, 64 * fragments + 8, base);
                         std::vector<uint8_t> got(64 * fragments + 8);
@@ -273,7 +273,7 @@ void bit_codecs() {
             for (auto &c : text) c = table[R() % base];
             const size_t words = (count * s + 63) / 64 + 1, chunks = (words + s - 1) / s;
             vec out(chunks * s + 8, 0x5a5a);
-            parse_bits_range(out.data(), words, 0, chunks, text.data(), count, s, 0, decode);
+            gate::watched([&] { parse_bits_range(out.data(), words, 0, chunks, text.data(), count, s, 0, decode); }, "parse_bits_range");
             vec want(words, 0);
             for (size_t j = 0; j < count; ++j) {
                 const uint64_t v = decode[text[count - 1 - j]];

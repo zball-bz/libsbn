@@ -11,7 +11,7 @@
 |---|---|---|---|---|
 | 01-1 | 1–4 limb 的 mul、add 不慢于 GMP mpn（bh） | perf_mul_v4 有 GMP 行；mul 0.61–0.73，sqr 3 limb 1.022 | add_n 对 GMP 的 bh 行 | 6 |
 | 01-2 | 查询加 prepare 在 bh 单独显示 | 只有 ntt48 / ntt48p 两臂之差 | 驱动分段计时字段 | 6 |
-| 01-3 | 分配监视 | 约 42 个门禁 | gcd、gcdext、jacobi、gcd_leaf、dot 链了不开；fp_pow、fp_rootn、fold、linear、team、div_short、radix_leaf 没有 | 2 |
+| 01-3 | 分配监视 | 已实现（批 2）：gate::watched（tests/support/gate.hpp）；gcd、gcdext、jacobi、gcd_leaf、fp_pow、fp_rootn、fold、linear、div_short、radix_leaf 和 5 个 team 门禁补上（team 的工作线程一起算） | — | — |
 | 01-4 | "上界 + 保护页"的栈上跑最大尺寸 | 41 个规格入口（mul、fp） | div、sqrt、gcd、radix、series、sieve；PQ16 只到 4096 | 3 |
 | 01-5 | canary、保护页、输入不变 | 已实现 | — | — |
 | 01-6 | checked 构建断言非法别名，门禁覆盖原地入口 | 只有 fp | 整数入口的断言与死亡测试 | 2 |
