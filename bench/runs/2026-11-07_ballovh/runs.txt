@@ -1,0 +1,61 @@
+v4 v4 bexp 1 64 0 cbcbc1ba-fe6b-4920-ae57-249d11ad2338 hygiene: p2 server cpu 6 busy 32%; p3 L3 neighbour cpu 18 busy 31%
+v4 v4 bexp 1 64 1 9ea1689c-3e15-40a3-9140-e9594d97db59 hygiene: p1 server cpu 6 busy 31%; p2 server cpu 6 busy 30%
+v4 v4 bexp 1 64 2 3f0240f8-566b-40a7-8029-ab331267aa70 hygiene: ok
+v4 v4 bexp 65 256 0 b7e7d9c8-72ca-4e1e-a799-28afcd002c40 hygiene: ok
+v4 v4 bexp 257 512 0 35683c6e-f277-4320-aaf2-a081f237aa02 hygiene: ok
+v4 v4 bexpm1 1 64 0 834fed84-5c57-4690-94ff-b2726463ea6e hygiene: ok
+v4 v4 bexpm1 65 256 0 e6833657-1a81-4349-b4ee-ea617db2ebc3 hygiene: p2 L3 neighbour cpu 20 busy 55%; p3 L3 neighbour cpu 2 busy 30%; p3 L3 neighbour cpu 20 busy 100%
+v4 v4 bexpm1 65 256 1 552d21b1-5f0b-4acf-b85c-51f84b3df533 hygiene: busy on a timing cpu at start: herdr 10%
+v4 v4 bexpm1 65 256 2 b9569b1f-d276-425c-8cdd-d617be3e5ead hygiene: ok
+v4 v4 bexpm1 257 512 0 e2f1f6bf-aef2-43eb-a413-6734604c9368 hygiene: ok
+v4 v4 blog 1 64 0 5034c351-9e3c-4f03-874f-fa105f404038 hygiene: ok
+v4 v4 blog 65 256 0 065b54d7-dc3b-4e46-a1f5-869981aed7a9 hygiene: ok
+v4 v4 blog 257 512 0 bc5c1af0-27fb-48aa-959e-7f6c358443eb hygiene: ok
+v4 v4 blog1p 1 64 0 e70bd8ba-4272-4dc4-a62e-7dde4c045705 hygiene: ok
+v4 v4 blog1p 65 256 0 0ff64f08-5ee0-44a9-91dc-d63af7a5ca2a hygiene: ok
+v4 v4 blog1p 257 512 0 7927fe2f-33cf-4f17-8483-2490a98d01ea hygiene: ok
+v4 v4 bsin 1 64 0 85cd7653-1082-47e4-9b50-70377b566958 hygiene: ok
+v4 v4 bsin 65 256 0 1cac85ff-fbe6-47ad-8239-554f01c1f0a6 hygiene: ok
+v4 v4 bsin 257 512 0 f638e187-3832-4b71-980a-939aed6f8d27 hygiene: ok
+v4 v4 bcos 1 64 0 dd1b89d5-f164-44cb-83b9-a252ebe315ae hygiene: ok
+v4 v4 bcos 65 256 0 4bcdef45-417d-48a2-b009-ccc8c3afba2c hygiene: p0 L3 neighbour cpu 5 busy 62%
+v4 v4 bcos 65 256 1 d54170be-3504-4347-b674-cb00398ca3ea hygiene: ok
+v4 v4 bcos 257 512 0 edeed49c-65e3-4009-8a5a-e1e265ecb114 hygiene: ok
+v4 v4 btan 1 64 0 d1f5d949-67b7-46ba-806a-8563a8a1da92 hygiene: ok
+v4 v4 btan 65 256 0 48a29270-17c8-47e1-bdc0-32213b9c83ea hygiene: ok
+v4 v4 btan 257 512 0 8b2e01ff-1285-4367-9bfb-40e25d4e444a hygiene: ok
+v4 v4 batan 1 64 0 f1c5d53b-6bb7-4613-84f5-6cc671d240de hygiene: ok
+v4 v4 batan 65 256 0 12697bb0-b452-4c54-ba39-3b6e34587cc1 hygiene: ok
+v4 v4 batan 257 512 0 39dc6f6c-0196-4b29-84a4-47145e07ca4a hygiene: ok
+v4 v4 basin 1 64 0 74b71489-8646-4b27-a759-5dcbfad3ab79 hygiene: ok
+v4 v4 basin 65 256 0 93c1fd6b-f004-4776-a074-98a651a12392 hygiene: ok
+v4 v4 basin 257 512 0 f304f81f-a9d1-41e8-b7bb-73b27f53602c hygiene: p3 server cpu 7 busy 34%
+v4 v4 basin 257 512 1 d0e04b91-3ad4-4e3a-ad99-85e59c8618d6 hygiene: ok
+v4 v4 bacos 1 64 0 9ef93c3c-0449-4f04-8b9a-1188e77a13a9 hygiene: ok
+v4 v4 bacos 65 256 0 fe10b33b-09a8-44d2-b4e4-07c42ea917a4 hygiene: ok
+v4 v4 bacos 257 512 0 b4bd7f9a-d9a5-4dc3-9b3e-5c7623d8a066 hygiene: ok
+v4 v4 bsinh 1 64 0 8a17ab99-68cd-435b-8c03-f738c4b73e7c hygiene: ok
+v4 v4 bsinh 65 256 0 eb767174-4dc9-4a61-9b20-f53623989abc hygiene: ok
+v4 v4 bsinh 257 512 0 cadd45ae-9484-401b-910d-bb29ded08e81 hygiene: ok
+v4 v4 bcosh 1 64 0 da47e9ba-53c6-4101-80bd-7b854f4d4801 hygiene: ok
+v4 v4 bcosh 65 256 0 68468e95-e23f-4328-a8a3-7bb649c80ca0 hygiene: ok
+v4 v4 bcosh 257 512 0 526886b0-d65b-4e77-bf1b-8233f9afa963 hygiene: ok
+v4 v4 btanh 1 64 0 4fed173f-20fc-493a-84e8-f6dbcc0e6a31 hygiene: ok
+v4 v4 btanh 65 256 0 6b0aa62f-444a-49ec-9c81-335332d767ec hygiene: ok
+v4 v4 btanh 257 512 0 54564f8d-d55a-44c0-b57b-12f10c3cbc11 hygiene: ok
+v4 v4 basinh 1 64 0 fe22a64e-ff72-4d6d-b471-b24e3110b527 hygiene: ok
+v4 v4 basinh 65 256 0 faed0cb6-385a-4905-99e3-c04bf50bbb6e hygiene: ok
+v4 v4 basinh 257 512 0 f97da11b-4935-42d5-8d9e-83ab2312c5bf hygiene: ok
+v4 v4 bacosh 1 64 0 1c8557a1-667c-4ddb-ac94-9c622d84769a hygiene: busy on a timing cpu at start: napi/phy0-0 10%
+v4 v4 bacosh 1 64 1 270e3f9f-7761-4a0c-bfd6-9f5f11fc3f3c hygiene: p3 L3 neighbour cpu 5 busy 94%
+v4 v4 bacosh 1 64 2 1a673547-3d92-42b8-a7c0-742428c45903 hygiene: ok
+v4 v4 bacosh 65 256 0 b1605668-9495-46cf-b64f-d9100d60c52e hygiene: ok
+v4 v4 bacosh 257 512 0 107ee71f-4932-4b44-b585-fd49eef1325a hygiene: ok
+v4 v4 batanh 1 64 0 cf64c048-4e03-46aa-a895-5b0afaa7c299 hygiene: p1 sibling 19 busy 100%; p1 foreign cpu 100.9% on set+siblings; p2 sibling 19 busy 70%; p2 foreign cpu 69.2% on set+siblings
+v4 v4 batanh 1 64 1 f54fe438-f9b0-4ecb-851f-848fe6cead42 hygiene: ok
+v4 v4 batanh 65 256 0 744e2b27-506d-424f-9aa8-98236638a017 hygiene: ok
+v4 v4 batanh 257 512 0 c5eab36e-c55d-420b-ac84-2ba1b9426999 hygiene: ok
+v4 v4 bcbrt 1 64 0 facd304d-708e-4e0b-bb53-89eb4daee17b hygiene: ok
+v4 v4 bcbrt 65 256 0 f9c734e6-eaac-47f4-bdfa-0fb6ecf6eb75 hygiene: ok
+v4 v4 bcbrt 257 512 0 1a13bcc7-4b6d-4aa0-8491-f70aa2b918f5 hygiene: ok
+RETRY DONE
