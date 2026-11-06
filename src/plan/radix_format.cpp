@@ -531,19 +531,23 @@ void tree_setup(shared &sh, part &root) noexcept {
     sh.group_n = e.stack.take<uint64_t>(leaves);
 }
 
-// The nodes from the root Y, then the certification of the last group (section 3.6, settle: exact() gives the exact
-// guard word when the computed one is within e = 2 of a word boundary) and the seams right to left (section 3.4).
-// Returns the last group's computed guard word.
-template <class Exact> uint64_t tree_digits(part &root, const limb *Y, bool settle, Exact exact) noexcept {
+// The nodes from the root Y, then the certification of the last group (section 3.6: exact() gives the exact guard word
+// when the computed one is within e = 2 of a word boundary; the group's digits are then corrected modulo
+// b^(64 n), a wrapped group included) and the seams right to left (section 3.4), whose induction starts from that
+// group's exact first word: every group's digits are then exact (docs/proofs/exact-integer.md#radix). Returns the last
+// group's guard word, the exact one where it was settled (else within [-1, 2] of it, the digits exact).
+template <class Exact> uint64_t tree_digits(part &root, const limb *Y, Exact exact) noexcept {
     const shared &sh = root.sh;
     node(root, 0, Y, 0, 0);
     flush_all(root);
     const cr::DigitPlan &dp = sh.dp;
     const uint64_t b8 = dp.b8, G = sh.t.c[0].leaves;
-    const uint64_t g = sh.overlap[G - 1];
-    if (settle && (g < 2 || g > b8 - 3)) {
-        const int c = radix_seam_carry(g, exact(), b8);
+    uint64_t g = sh.overlap[G - 1];
+    if (g < 2 || g > b8 - 3) {
+        const uint64_t x = exact();
+        const int c = radix_seam_carry(g, x, b8);
         if (c) radix_step_digits(sh.out + 64 * sh.group_start[G - 1], size_t(64 * sh.group_n[G - 1]), dp, -c);
+        g = x;
     }
     for (uint64_t j = G - 1; j-- > 0;) {
         const uint64_t f = word_of(sh.out + 64 * sh.group_start[j + 1], dp);
@@ -697,9 +701,10 @@ uint64_t radix_format_fraction(const exec &e, uint8_t *out, const limb *y, size_
         std::memcpy(Z + (root.L - yn), y, yn * sizeof(limb));
         Y = Z;
     }
-    const bool exact = mode == radix_mode::exact;
-    const uint64_t g = tree_digits(root_part, Y, exact, [&] { return exact_guard(e, t, y, yn, dp.b8, rule); });
-    const uint64_t certified = exact ? digits : radix_enclosed_digits(to, digits, t.F, g, dp);
+    // both modes certify the last group (2026-11-07: ENCLOSED did not, so its seams' induction had no exact start over
+    // two or more groups, contract 03): the digits are X's own, ENCLOSED then keeps those every v of the interval shares
+    const uint64_t g = tree_digits(root_part, Y, [&] { return exact_guard(e, t, y, yn, dp.b8, rule); });
+    const uint64_t certified = mode == radix_mode::exact ? digits : radix_enclosed_digits(to, digits, t.F, g, dp);
     if (to != out) std::memcpy(out, to, size_t(64 * t.asked));
     return certified;
 }
@@ -730,7 +735,7 @@ size_t radix_format_int(const exec &e, uint8_t *out, const limb *a, size_t an, c
     tree_setup(sh, root_part);
     limb *Y = int_root_run(e, e.stack.take<limb>(root_room(t, rule)), t, a, an, rule);
     const uint64_t b8 = dp.b8;
-    (void)tree_digits(root_part, Y, true, [&] { return 3 * b8 / 4; });   // frac((a + 3/4) / b^(64F) b^(64F)) = 3/4 exactly
+    (void)tree_digits(root_part, Y, [&] { return 3 * b8 / 4; });   // frac((a + 3/4) / b^(64F) b^(64F)) = 3/4 exactly
     const size_t count = size_t(64 * t.asked), lead = size_t(64 * (t.F - t.asked));
     const uint8_t zero = dp.encode[0];
     for (size_t j = 0; j < lead; ++j) SBN4_INVARIANT(to[j] == zero, "radix format: a below b^(64F)");
