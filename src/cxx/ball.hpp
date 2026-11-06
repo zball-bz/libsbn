@@ -5,7 +5,8 @@
 // Precision (contract 08 "Ball 的精度"): the procedural forms take p; an operator takes the smaller of its operands'
 // precisions (exact ones do not count; the more precise operand is trimmed to the less precise one's error 2^-31 by the
 // ball layer's midpoint trim); with every operand exact, add, sub, mul and neg are exact and any other operation aborts
-// (every build: use the procedural form with a p). Balls never fail mathematically (contract 04: a divisor containing 0, a
+// (every build: use the procedural form with a p); a ball with a radius but no precision (add_error) counts by its radius.
+// Balls never fail mathematically (contract 04: a divisor containing 0, a
 // domain edge, a result beyond the format: radius +inf); resource failures throw std::bad_alloc.
 #pragma once
 #include "ball/elem.hpp"
@@ -45,6 +46,9 @@ public:
 
     int64_t precision() const noexcept { return p_; }
     Ball &set_precision(int64_t p) noexcept { return p_ = p, *this; }
+    // The radius plus e (rounded up; e.g. a bound of a truncation or of a sum of doubles); the precision stays
+    Ball &add_error(const ball::mag &e) noexcept { return r_ = ball::mag_add(r_, e), *this; }
+    Ball &add_error_2exp(int64_t e) noexcept { return add_error(ball::mag_pow2(e)); }
     const ball::mag &radius() const noexcept { return r_; }
     bool is_exact() const noexcept { return ball::mag_is_zero(r_); }
     bool is_finite() const noexcept { return ball::mag_is_finite(r_); }
@@ -65,15 +69,21 @@ void root(Ball &r, const Ball &a, uint64_t n, int64_t p);
 void atan2(Ball &r, const Ball &y, const Ball &x, int64_t p);
 // r = f(a) at precision p (ball/elem.hpp's functions)
 void apply(Ball &r, ball::fn f, const Ball &a, int64_t p);
+// r = a 2^e exactly (the midpoint's limbs shifted, the radius scaled; r may be a). Beyond the format: above, +inf radius;
+// below, a zero midpoint with the radius |a| 2^e. The precision is a's.
+void mul_2exp(Ball &r, const Ball &a, int64_t e);
 
 // Three-valued comparisons (ball/ball.hpp: lt, gt, eq for the same exact value, unknown)
 ball::tri cmp(const Ball &a, const Ball &b);
 inline ball::tri sign(const Ball &a) noexcept { return ball::sign(a.view()); }
 inline bool contains_zero(const Ball &a) noexcept { return ball::contains_zero(a.view()); }
 
-// The operators' precision: the smaller of the operands' (exact_prec where both are exact); an inexact operation of exact
-// operands aborts
+// The operators' precision: the smaller of the operands' (exact_prec where neither has one); an inexact operation of exact
+// operands (radius 0, no precision) aborts. A ball with a radius and no precision (add_error on an exact value) works to
+// what its radius allows.
 int64_t operator_precision(const Ball &a, const Ball &b, bool exact_op);
+// the ball layer's p for an operator's precision (none: as fine as it goes, the radius bounding the work)
+constexpr int64_t layer_precision(int64_t p) noexcept { return p == exact_prec ? ball::max_prec : p; }
 Ball operator+(const Ball &a, const Ball &b);
 Ball operator-(const Ball &a, const Ball &b);
 Ball operator*(const Ball &a, const Ball &b);
@@ -86,8 +96,9 @@ Ball atan2(const Ball &y, const Ball &x);
 #define SBN4_CXX_BALL_FN(name)                                                                                          \
     inline Ball name(const Ball &a) {                                                                                   \
         Ball r;                                                                                                         \
-        apply(r, ball::fn::name, a, operator_precision(a, a, false));                                                   \
-        return r;                                                                                                       \
+        const int64_t p = operator_precision(a, a, false);                                                              \
+        apply(r, ball::fn::name, a, layer_precision(p));                                                                \
+        return r.set_precision(p), r;                                                                                   \
     }
 SBN4_CXX_BALL_FN(exp)
 SBN4_CXX_BALL_FN(expm1)

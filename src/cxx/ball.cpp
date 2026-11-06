@@ -44,8 +44,7 @@ void finish(Ball &r, block *dst, const ball::bxr &out, int64_t p) noexcept {
                          "procedural form with p)\n");
     std::abort();
 }
-// the ball layer's p for an operator's precision (exact: as fine as it goes; the exact operations stay exact)
-int64_t layer_p(int64_t p) noexcept { return p == exact_prec ? ball::max_prec : p; }
+int64_t layer_p(int64_t p) noexcept { return layer_precision(p); }
 
 }  // namespace
 
@@ -182,6 +181,44 @@ void apply(Ball &r, ball::fn f, const Ball &a, int64_t p) {
     run([&](const exec &e) { return ball::fn_call(f, e, out, dst->d(), av, p); });
     finish(r, dst, out, p);
 }
+void mul_2exp(Ball &r, const Ball &a, int64_t e) {
+    const block *am = B::m(a);
+    const uint64_t n = len(am);
+    const ball::mag rr = ball::mag_mul_2exp(a.radius(), e);
+    const int64_t pa = a.precision();
+    if (!n) {
+        block *&m = B::m(r);
+        block_free(m), m = zero_block();
+        B::e(r) = 0, B::r(r) = rr, B::p(r) = pa;
+        return;
+    }
+    const int64_t q = e >> 6, s = e & 63;   // e = 64 q + s, s in [0, 64)
+    const limb top = s ? am->d()[n - 1] >> (64 - s) : 0;
+    const uint64_t nn = n + (top ? 1 : 0);
+    const __int128 ne = __int128(a.view().m.e) + q + (top ? 1 : 0);
+    if (ne > fp::max_exponent || ne < -fp::max_exponent) {   // beyond the format
+        const ball::mag big = ne > 0 ? ball::mag_inf() : ball::mag_mul_2exp(ball::mag_add(ball::detail::mag_of(a.view().m), a.radius()), e);
+        block *&m = B::m(r);
+        block_free(m), m = zero_block();
+        B::e(r) = 0, B::r(r) = big, B::p(r) = pa;
+        return;
+    }
+    block *m = B::m(r);
+    block *dst = kind_of(m) != kind::fixed && cap(m) >= nn ? m : block_new(nn);   // (in place from the top down: r = a)
+    const limb *x = am->d();
+    limb *z = dst->d();
+    if (!s) {
+        if (z != x) std::memmove(z, x, size_t(n) * 8);
+    } else {
+        if (top) z[n] = top;
+        for (uint64_t i = n - 1; i > 0; --i) z[i] = (x[i] << s) | (x[i - 1] >> (64 - s));
+        z[0] = x[0] << s;
+    }
+    dst->ns = nn | (am->ns & sign_bit);
+    if (dst != m) block_free(m), B::m(r) = dst;
+    B::e(r) = int64_t(ne), B::r(r) = rr, B::p(r) = pa;
+}
+
 ball::tri cmp(const Ball &a, const Ball &b) {
     const ball::bx av = a.view(), bv = b.view();
     std::vector<limb> s(size_t(ball::cmp_need(av, bv)) + 1);
@@ -191,7 +228,7 @@ ball::tri cmp(const Ball &a, const Ball &b) {
 // ---- operators ----
 int64_t operator_precision(const Ball &a, const Ball &b, bool exact_op) {
     const int64_t p = a.precision() < b.precision() ? a.precision() : b.precision();
-    if (p == exact_prec && !exact_op) exact_abort();
+    if (p == exact_prec && !exact_op && a.is_exact() && b.is_exact()) exact_abort();
     return p;
 }
 Ball operator+(const Ball &a, const Ball &b) {
@@ -215,8 +252,8 @@ Ball operator*(const Ball &a, const Ball &b) {
 Ball operator/(const Ball &a, const Ball &b) {
     const int64_t p = operator_precision(a, b, false);
     Ball r;
-    div(r, a, b, p);
-    return r;
+    div(r, a, b, layer_p(p));
+    return r.set_precision(p), r;
 }
 Ball operator-(const Ball &a) {
     Ball r(a);
@@ -226,23 +263,27 @@ Ball operator-(const Ball &a) {
 }
 Ball sqrt(const Ball &a) {
     Ball r;
-    sqrt(r, a, operator_precision(a, a, false));
-    return r;
+    const int64_t p = operator_precision(a, a, false);
+    sqrt(r, a, layer_p(p));
+    return r.set_precision(p), r;
 }
 Ball pow(const Ball &a, const Ball &b) {
     Ball r;
-    pow(r, a, b, operator_precision(a, b, false));
-    return r;
+    const int64_t p = operator_precision(a, b, false);
+    pow(r, a, b, layer_p(p));
+    return r.set_precision(p), r;
 }
 Ball root(const Ball &a, uint64_t n) {
     Ball r;
-    root(r, a, n, operator_precision(a, a, false));
-    return r;
+    const int64_t p = operator_precision(a, a, false);
+    root(r, a, n, layer_p(p));
+    return r.set_precision(p), r;
 }
 Ball atan2(const Ball &y, const Ball &x) {
     Ball r;
-    atan2(r, y, x, operator_precision(y, x, false));
-    return r;
+    const int64_t p = operator_precision(y, x, false);
+    atan2(r, y, x, layer_p(p));
+    return r.set_precision(p), r;
 }
 
 }  // namespace sbn4::cxx

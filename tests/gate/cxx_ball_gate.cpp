@@ -2,13 +2,15 @@
 // sbn4::Ball (cxx/ball.hpp): every procedural operation bit for bit the ball layer's on the same inputs (midpoint limbs,
 // exponent, radius), aliasing (r = a op a, r = a op r), the precision rule of the operators (the smaller of the operands';
 // exact ones do not count; exact add / sub / mul stay exact; an inexact operation of exact operands aborts: a child
-// process), conversions (int64, double exactly, Integer), constants, and a few identities as containments (sin pi, exp
+// process), mul_2exp (exact, in place, beyond the format) and add_error (a radius without a precision takes the
+// operators), conversions (int64, double exactly, Integer), constants, and a few identities as containments (sin pi, exp
 // against the constant e, sqrt(x)^2 against x).
 #include "cxx/ball.hpp"
 #include "support/gate.hpp"
 #include <cmath>
 #include <csignal>
 #include <cstring>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
@@ -101,12 +103,67 @@ void precision_rule() {
     CHECK(sbn4::cxx::contains_zero(e1 - ec));
     const pid_t pid = fork();
     if (pid == 0) {
+        const rlimit none{0, 0};
+        setrlimit(RLIMIT_CORE, &none);   // (the abort writes no core)
         const Ball t = x3 / x5;   // (exact operands, an inexact operation)
         (void)t;
         _exit(0);
     }
     int st = 0;
     CHECK(pid > 0 && waitpid(pid, &st, 0) == pid && WIFSIGNALED(st) && WTERMSIG(st) == SIGABRT);
+    ++cases;
+}
+
+// mul_2exp: the midpoint times 2^e exactly (against an exact product with a power-of-two double), the radius scaled,
+// aliasing, beyond the format; add_error: the radius grows, the midpoint stays; a ball with a radius and no precision
+// takes the operators (no abort) and works to its radius
+void scaling_and_errors() {
+    const int64_t es[] = {0, 1, 5, 63, 64, 65, 127, 128, -1, -5, -63, -64, -65, -127, -128, 700, -700};
+    for (int i = 0; i < 60; ++i) {
+        const int64_t p = i % 3 == 0 ? sbn4::cxx::exact_prec : 64 + 64 * (i % 5);
+        Ball a = rand_ball(1 + R() % 5, p);
+        if (i & 1) a = -a;
+        if (i % 4 == 1) a.add_error_2exp(-int64_t(R() % 300));
+        for (int64_t e : es) {
+            Ball r, t;
+            sbn4::cxx::mul_2exp(r, a, e);
+            sbn4::cxx::mul(t, a, Ball(std::ldexp(1.0, int(e))), bl::max_prec);
+            Ball d;
+            sbn4::cxx::sub(d, r, t, bl::max_prec);
+            const bl::bx rv = r.view();
+            CHECK_MSG(sbn4::cxx::contains_zero(d) && (!a.is_exact() || d.is_exact()), "mul_2exp %lld", (long long)e);
+            CHECK(bl::mag_cmp(rv.r, bl::mag_mul_2exp(a.radius(), e)) == 0 && r.precision() == a.precision());
+            CHECK(!rv.m.ns || rv.m.d[sbn4::fp::len(rv.m.ns) - 1] != 0);
+            Ball s = a;
+            sbn4::cxx::mul_2exp(s, s, e);   // (in place)
+            CHECK(same(s, bl::bxr{sbn4::fp::fxr{rv.m.e, rv.m.ns}, rv.r}, rv.m.d));
+            sbn4::cxx::mul_2exp(s, s, -e);   // (back: the same value and radius, the limbs' layout may differ)
+            sbn4::cxx::sub(d, s, a, bl::max_prec);
+            CHECK(sbn4::cxx::contains_zero(d) && !d.view().m.ns && bl::mag_cmp(s.radius(), a.radius()) == 0);
+            ++cases;
+        }
+        // beyond the format: above +inf; below a zero midpoint with a finite radius >= |a| 2^e
+        Ball r;
+        sbn4::cxx::mul_2exp(r, a, int64_t(1) << 62);
+        CHECK(!r.is_finite());
+        sbn4::cxx::mul_2exp(r, a, -(int64_t(1) << 62));
+        CHECK(r.is_finite() && !r.view().m.ns && !r.is_exact() && r.precision() == a.precision());
+    }
+    // zero: the radius scaled only
+    Ball z(0LL);
+    z.add_error_2exp(-5);
+    Ball r;
+    sbn4::cxx::mul_2exp(r, z, 10);
+    CHECK(!r.view().m.ns && bl::mag_cmp(r.radius(), bl::mag_pow2(5)) == 0);
+    // add_error: the midpoint stays, the radius at least the error; no precision: the operators work to the radius
+    Ball x(Integer(7));
+    x.add_error_2exp(-100);
+    CHECK(!x.is_exact() && x.precision() == sbn4::cxx::exact_prec && x.mid_double() == 7 &&
+          bl::mag_cmp(x.radius(), bl::mag_pow2(-100)) >= 0);
+    const Ball q = x / Ball(3LL), e7 = sbn4::cxx::exp(x);
+    CHECK(q.precision() == sbn4::cxx::exact_prec && std::fabs(q.mid_double() - 7.0 / 3) < 1e-15 && q.is_finite());
+    CHECK(e7.is_finite() && std::fabs(e7.mid_double() / std::exp(7.0) - 1) < 1e-14 &&
+          bl::mag_cmp(e7.radius(), bl::mag_pow2(-80)) < 0);   // (exp(7) 2^-100 ~ 2^-90: the radius bounds the work)
     ++cases;
 }
 
@@ -138,6 +195,7 @@ int main() {
     CHECK(reg.create(o).ok());
     layer_equality();
     precision_rule();
+    scaling_and_errors();
     conversions_and_identities();
     std::printf("cxx_ball_gate: %llu cases, %.2f s\n", (unsigned long long)cases, gate::seconds() - t0);
     return gate::finish("cxx_ball_gate");
