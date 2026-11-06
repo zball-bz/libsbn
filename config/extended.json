@@ -30,6 +30,20 @@
    "args": [
     "extended"
    ]
+  },
+  {
+   "name": "primes_extended",
+   "sources": [
+    {
+     "path": "tests/gate/primes_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch"
+   ],
+   "args": [
+    "extended"
+   ]
   }
  ]
 }

@@ -174,8 +174,12 @@ struct erat {
         *c++ = e;
     }
     // A sieving prime p (first_sieving_prime <= p < 2^32, p^2 < stop), added in increasing order while the segment
-    // that holds p^2 (or a later one) is the current one. The first multiple q stays below 2^64: q < start + 11 p,
-    // start <= stop <= 2^64 - 1 - 2^34 (the query's bound).
+    // that holds p^2 (or a later one) is the current one. The first multiple: m p < start + p and the next multiplier
+    // coprime to 210 (resp. 30) is at most 9 (resp. 5) past m, so q < start + 10 p (start + 6 p), within the ring's
+    // reach (layout: 10 p ahead). Small and medium primes (p <= 3 bytes <= 3 2^20): q < stop + 2^25 < 2^64 (the
+    // query's bound stop <= 2^64 - 1 - 2^34). A big prime's q can pass 2^64 at the top of the range (10 p > 2^34 for
+    // p > 1.7e9): its product wraps below start, and such a multiple, past the range, goes to the sink like the others
+    // past stop (docs/proofs/exact-integer.md#sieve; primes_gate's extended windows at the range's end).
     [[gnu::always_inline]] void add(uint64_t p) noexcept {
         const uint64_t start = std::max(p * p, low + 7);
         const uint64_t m = (start - 1) / p + 1;   // the first multiplier: one division (start >= 7)
@@ -186,7 +190,7 @@ struct erat {
             const uint64_t byte = (q - low - 7) / 30;
             const uint32_t w = rs.cls[p % 30] * 48 + (st >> 8);
             const uint64_t slot = ring.base + (byte >> log2_bytes);
-            ring.push_at(__builtin_unpredictable(q < stop) ? slot & ring.mask : ring.sink,
+            ring.push_at(__builtin_unpredictable(q < stop && q >= start) ? slot & ring.mask : ring.sink,   // (q < start: wrapped)
                          {uint32_t(p / 30), uint32_t((byte & (bytes - 1)) << 9 | w)});
             return;
         }
