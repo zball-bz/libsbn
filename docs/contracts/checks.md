@@ -22,7 +22,7 @@
 | 02-1 | 报价完整（恰好报价 + 保护页、栈、只给列出的表、分配监视） | ntt48、mul、div、sqrt、gcd、fp large | 最大尺寸（扩展层）；div、sqrt、gcd、radix 的机器栈报价；gcd 的分配监视 | 3 |
 | 02-2 | 报价紧度（毒值扫描，报价/峰值进 bh） | 门禁打印 frame peak | 毒值扫描与 bh 字段 | 6 |
 | 02-3 | 开工后不失败（随机形状与限额） | mul 40 个随机形状、两个限额 | 所有计划入口；随机限额 | 4 |
-| 02-4 | 纯查询（两次、两个线程） | 只有 ntt48 有双线程 | 所有查询 | 2 |
+| 02-4 | 纯查询（两次、两个线程） | 已实现（批 2）：query_gate，165 次查询覆盖全部 30 种（各级乘积、中间积、ntt48、频谱、除法与开方的每种 want、gcd 族、进制两向、全部 fp 路由、级数、常数、调和和、两种基、两种筛）：两次在分配监视下、两次在两个线程上同时，计划逐字节相同、状态相同 | — | — |
 | 02-5 | 每条上限一个边界用例，报对编号 | fp exp/log 有内外两侧 | NTT48 的编号与"刚好在内"；上限 1、2、103 | 2 |
 | 02-6 | 公开头文件只用一种状态类型（静态） | 已实现（批 1）：tools/check_layout.py（api、ball、cxx、region 的头文件不声明、不返回别的状态类型；decimal_status 在 core，内部） | — | — |
 | 02-7 | abort 审计清单 | 已实现（批 1）：tools/abort_points.py 生成 docs/audit/abort-points.md（547 处：invariant 265、precondition 272、trap 10，按文件、不带行号），构建前 --check，没名字的 abort 点让构建失败；ud2、__builtin_trap、cxx 的 abort 都加了注释 | — | — |

@@ -54,6 +54,17 @@
    "support": []
   },
   {
+   "name": "query_gate",
+   "sources": [
+    {
+     "path": "tests/gate/query_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch"
+   ]
+  },
+  {
    "name": "word_gate",
    "sources": [
     {
