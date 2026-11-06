@@ -246,7 +246,8 @@ estimate estimate_of(fn f, const fx &m, const mag &r) {
     int64_t rtop = no_top;
     if (r.m && std::isfinite(ld)) {
         const bool grow = f == fn::exp || f == fn::expm1 || f == fn::sinh || f == fn::cosh;
-        const double rd = mag_get_d(r), lr = std::log2(grow ? std::expm1(rd) : rd) + ld;
+        // (log2 r from the mag: a double of r would clamp below 2^-1000, steering leps to 2^-1000; expm1(r) ~ r below 2^-30)
+        const double lr = (grow && r.e > -30 ? std::log2(std::expm1(mag_get_d(r))) : mag_log2(r)) + ld;
         if (std::isfinite(lr) && std::fabs(lr) < 0x1p60) rtop = int64_t(std::ceil(lr)) + 2;
     }
     return estimate{tb, rtop};
@@ -398,7 +399,7 @@ estimate atan2_estimate(const fx &y, const fx &x, const mag &delta) {
     const double fd = std::atan2(yd, xd);
     int64_t tb = fd != 0 ? bits_of(std::log2(std::fabs(fd)), fallback) : fallback;
     if (tb > fallback) tb = fallback;
-    const int64_t rtop = delta.m ? bits_of(std::log2(mag_get_d(delta)) - std::log2(std::hypot(xd, yd)) + 1, no_top) : no_top;
+    const int64_t rtop = delta.m ? bits_of(mag_log2(delta) - std::log2(std::hypot(xd, yd)) + 1, no_top) : no_top;
     return estimate{tb, rtop};
 }
 
@@ -437,8 +438,11 @@ estimate pow_estimate(const bx &x, const bx &y) {
     const double l = yd * std::log2(std::fabs(xd));
     int64_t tb = bits_of(l, fallback);
     if (tb > fallback) tb = fallback;
-    const double dw = mag_get_d(y.r) * std::fabs(std::log(std::fabs(xd))) + std::fabs(yd) * mag_get_d(x.r) / std::fabs(xd);
-    return estimate{tb, dw > 0 ? bits_of(l + std::log2(dw), no_top) : no_top};
+    // log2(ry |log x| + |y| rx / |x|) from the two terms' logs (mags: no clamp below 2^-1000)
+    const double t1 = mag_log2(y.r) + std::log2(std::fabs(std::log(std::fabs(xd)))),
+                 t2 = std::log2(std::fabs(yd)) + mag_log2(x.r) - std::log2(std::fabs(xd));
+    const double tm = std::max(t1, t2), lw = tm + std::log2(1 + std::exp2(std::min(t1, t2) - tm));
+    return estimate{tb, std::isfinite(lw) ? bits_of(l + lw, no_top) : no_top};
 }
 
 // root's case: zero (exactly 0), odd_zero (x's midpoint 0, n odd: [0 +- rx^(1/n)]), deriv (|mx| > rx: the derivative
@@ -461,8 +465,7 @@ estimate root_estimate(const bx &x, uint64_t n) {
     const double l = std::log2(std::fabs(xd)) / double(n);
     int64_t tb = bits_of(l, fallback);
     if (tb > fallback) tb = fallback;
-    const double rd = mag_get_d(x.r);
-    return estimate{tb, rd > 0 ? bits_of(std::log2(rd) + l - std::log2(double(n) * std::fabs(xd)), no_top) : no_top};
+    return estimate{tb, x.r.m ? bits_of(mag_log2(x.r) + l - std::log2(double(n) * std::fabs(xd)), no_top) : no_top};
 }
 
 series::constant_id id_of(constant c) {

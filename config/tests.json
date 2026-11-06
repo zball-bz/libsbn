@@ -584,6 +584,15 @@
    ]
   },
   {
+   "name": "cxx_axioms_gate",
+   "sources": [
+    {
+     "path": "tests/gate/cxx_axioms_gate.cpp"
+    }
+   ],
+   "support": []
+  },
+  {
    "name": "fp_trig_inverse_gate",
    "sources": [
     {

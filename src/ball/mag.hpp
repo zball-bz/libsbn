@@ -207,6 +207,11 @@ inline double mag_get_d(const mag &a) noexcept {
     if (a.e < -1000) return 0x1p-1000;
     return std::ldexp(double(a.m), int(a.e - mag_bits));   // (exact)
 }
+// log2 of a as a double (no clamp: estimates of tiny or huge radii; zero -inf, +inf +inf), within a few ulps
+inline double mag_log2(const mag &a) noexcept {
+    if (!a.m) return a.e ? HUGE_VAL : -HUGE_VAL;
+    return double(a.e - mag_bits) + std::log2(double(a.m));
+}
 // An upper bound of a double d >= 0 (+inf, NaN: +inf)
 inline mag mag_set_d(double d) noexcept {
     if (!(d < HUGE_VAL)) return mag_inf();
