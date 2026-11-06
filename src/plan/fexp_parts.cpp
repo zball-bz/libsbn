@@ -1,0 +1,567 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// The bodies of plan/fexp_parts.hpp (its comments there): one copy for exp, log and trig (contract 03).
+#include "plan/fexp_parts.hpp"
+#include <cstring>
+
+namespace sbn4::plan::fparts {
+
+status insufficient(uint64_t needed, uint64_t limit) noexcept {
+    status r;
+    r.c = code::insufficient;
+    r.about = subject::memory_bytes;
+    r.needed = needed;
+    r.limit = limit;
+    return r;
+}
+double lgfact_lb(double m) noexcept {
+    return (m * std::log(m) - m + 0.5 * std::log(6.283185307179586 * m)) * 1.4426950408889634 * (1 - 1e-12) - 1;
+}
+uint64_t terms_bits(int64_t db, int64_t Wd) noexcept {
+    const double need = 64.0 * double(Wd + 1) + 4;
+    auto ok = [&](uint64_t N) { return double(N + 1) * double(db) + lgfact_lb(double(N + 1)) >= need; };
+    uint64_t lo = 1, hi = 1;
+    while (!ok(hi)) hi *= 2;
+    while (lo < hi) {
+        const uint64_t mid = lo + (hi - lo) / 2;
+        if (ok(mid)) hi = mid;
+        else lo = mid + 1;
+    }
+    return lo;
+}
+int blocks_of(int N) noexcept {
+    int m = 1;
+    while ((m + 1) * (m + 1) * 3 <= 2 * N) ++m;
+    m = m < 4 ? 4 : m > MMAX ? MMAX : m;
+    return m > N + 1 ? N + 1 : m;
+}
+int64_t arena_of(int64_t Wd, int64_t cap) noexcept {
+    auto stack = [&](uint64_t N, auto &&sn) {
+        int64_t sum = 0;
+        for (int d = 0; d < DEPTH; ++d) {
+            const uint64_t n = d == 0 ? N : std::min<uint64_t>(N, (2 * N) >> d);
+            if (n <= 1) break;
+            const int64_t q = qb(n, N);
+            sum += std::min(cap + 2, q + sn(n, d) + 3) + std::min(cap + 2, q + 1);
+        }
+        return sum;
+    };
+    const uint64_t N0 = terms_bits(-NFOLD_BITS, Wd), N1 = terms_for(1, Wd);   // (N0: the folded chunk's, the largest)
+    int64_t a0 = stack(N0, [](uint64_t n, int) { return int64_t(n) + NFOLD_EXTRA; });
+    for (int i = 0; (uint64_t(1) << i) < N0; ++i) a0 += std::min(cap + 1, (int64_t(1) << i) + 1);
+    int64_t a1 = stack(N1, [&](uint64_t, int d) { return d == 0 ? 2 * (Wd + 2) : (4 * (Wd + 2)) >> d; });
+    for (int j = 0; (uint64_t(1) << j) < N1; ++j) a1 += std::min(cap + 1, ((Wd + 2) >> j) + 1);
+    return std::max(a0, a1);
+}
+void mulx(ctx &c, limb *r, const limb *a, int64_t an, const limb *b, int64_t bn) noexcept {
+    if (a == b && an == bn && an > 0) {
+        const mul_need need = mul_need_of(size_t(an), size_t(an), true, c.rule);
+        if (need.stack <= c.S.need.stack && (need.frame <= c.S.need.frame || need.frame <= c.e->stack.room(1)))
+            return mul_by_rule(*c.e, r, a, size_t(an), a, size_t(an), true, c.rule);
+    }
+    slot_product(*c.e, r, a, size_t(an), b, size_t(bn), c.S, c.rule);
+}
+void hmul(ctx &c, limb *r, const limb *a, const limb *b, int64_t n) noexcept {
+    int64_t na = n, nb = n;
+    while (na && !a[na - 1]) --na;
+    while (nb && !b[nb - 1]) --nb;
+    for (int64_t i = 0; i < n; ++i) r[i] = 0;
+    if (!na || !nb) return;
+    mulx(c, c.b.prod, a, na, b, nb);
+    for (int64_t i = n; i < na + nb; ++i) r[i - n] = c.b.prod[i];
+}
+logsrc table_src() noexcept { return logsrc{NP, tb::plog_primes, &tb::plog[0][0], tb::plog_limbs + 1, tb::plog_limbs}; }
+logsrc basis_src(const fp_exp_basis &b) noexcept {
+    return logsrc{int(b.head->n), b.primes, b.logs, b.head->L + 1, b.head->L};
+}
+void dot(limb *acc, const limb *base, int64_t w, const int64_t *c, const logsrc &src) noexcept {
+    for (int64_t i = 0; i < w; ++i) acc[i] = base[i];
+    acc[w] = acc[w + 1] = 0;
+    for (int j = 0; j < src.n; ++j) {
+        if (!c[j]) continue;
+        const limb *L = src.row(j) + (src.L - w);
+        if (c[j] > 0) acc[w + 1] -= core::submul_1(acc, L, size_t(w + 1), limb(c[j]));
+        else acc[w + 1] += core::addmul_1(acc, L, size_t(w + 1), limb(-c[j]));
+    }
+}
+double to_double(const limb *acc, int64_t w) noexcept {   // acc's value (approximately)
+    const bool neg = acc[w + 1] >> 63;
+    double d = 0;
+    for (int64_t i = w + 1; i >= (w > 3 ? w - 3 : 0); --i) {
+        const limb v = neg ? ~acc[i] : acc[i];
+        d += std::ldexp(double(v), int(64 * (i - w)));
+    }
+    return neg ? -d : d;
+}
+bool negate_if(limb *acc, int64_t w) noexcept {
+    if (!(acc[w + 1] >> 63)) return false;
+    unsigned long long cy = 1;
+    for (int64_t i = 0; i < w + 2; ++i) acc[i] = __builtin_addcll(~acc[i], 0, cy, &cy);
+    return true;
+}
+bool reduce_primes(const limb *tw, int64_t Wd, int64_t *c, limb *acc, double maxw) noexcept {
+    const logsrc src = table_src();
+    for (int j = 0; j < NP; ++j) c[j] = 0;
+    const int64_t w6 = Wd < 6 ? Wd : 6;
+    limb a6[8];
+    dot(a6, tw + (Wd - w6), w6, c, src);
+    double dx = to_double(a6, w6);
+    double lg[NP];
+    for (int j = 0; j < NP; ++j) lg[j] = std::log2(double(tb::plog_primes[j]));
+    for (int i = 0; i < tb::exp_rel_count; ++i) {
+        const double e = tb::exp_rel_eps[i], k = std::floor(dx / e + 0.5);
+        if (k != 0) {
+            int64_t nc[NP];
+            double w = 0;
+            for (int j = 0; j < NP; ++j) {
+                nc[j] = c[j] + int64_t(k) * tb::exp_rel[i][j];
+                if (j) w += double(nc[j] < 0 ? -nc[j] : nc[j]) * lg[j];
+            }
+            if (w > maxw) break;
+            for (int j = 0; j < NP; ++j) c[j] = nc[j];
+            dx -= k * e;
+        }
+        if (i % 8 == 7) {
+            dot(a6, tw + (Wd - w6), w6, c, src);
+            dx = to_double(a6, w6);
+        }
+    }
+    dot(acc, tw, Wd, c, src);
+    return negate_if(acc, Wd);
+}
+level_view level_of(const fp_exp_basis &b, uint32_t i) noexcept {
+    const unsigned n = b.head->n;
+    const uint64_t *w = b.levels + uint64_t(i) * fp_exp_basis_level_words(n);
+    const uint64_t uw = (uint64_t(n) * n + 1) / 2;
+    return level_view{int64_t(w[0]), reinterpret_cast<const int32_t *>(w + 1), reinterpret_cast<const double *>(w + 1 + uw),
+                      reinterpret_cast<const double *>(w + 1 + uw + uint64_t(n) * (n + 1))};
+}
+double scaled_value(const limb *acc, int64_t w, int64_t sigma) noexcept {
+    const bool neg = acc[w + 1] >> 63;
+    auto at = [&](int64_t j) { return neg ? ~acc[j] : acc[j]; };   // (|acc| less an ulp for a negative one)
+    int64_t i = w + 1;
+    while (i > 0 && !at(i)) --i;
+    double d = 0;
+    for (int64_t j = i; j >= 0 && j >= i - 1; --j) d += std::ldexp(double(at(j)), int(64 * (j - w) + sigma));
+    return neg ? -d : d;
+}
+void babai(const fp_exp_basis &b, const limb *tw, int64_t Wd, double maxw, int64_t *c) noexcept {
+    const logsrc src = basis_src(b);
+    const int n = src.n;
+    int64_t cur[PMAX];
+    double lg[PMAX], tau[PMAX + 1];
+    for (int j = 0; j < n; ++j) cur[j] = c[j] = 0, lg[j] = std::log2(double(src.primes[j]));
+    constexpr int64_t WL = 24;   // the residual's limbs at most (sigma below 64 (WL - 2) - 127)
+    limb a[WL + 2];
+    for (uint32_t li = 0; li < b.head->levels; ++li) {
+        const level_view lv = level_of(b, li);
+        if (!lv.sigma || lv.sigma + 127 >= 64 * (WL - 2)) break;
+        const int64_t wl = std::min<int64_t>(Wd, (lv.sigma + 127) / 64 + 2);
+        dot(a, tw + (Wd - wl), wl, cur, src);
+        for (int j = 0; j < n; ++j) tau[j] = -double(b.omega[j]) * double(cur[j]);
+        tau[n] = scaled_value(a, wl, lv.sigma);
+        bool bad = false;
+        for (int r = n - 1; r >= 0; --r) {
+            const double *q = lv.Q + int64_t(r) * (n + 1);
+            double sum = 0;
+            for (int j = 0; j <= n; ++j) sum += tau[j] * q[j];
+            const double m = std::nearbyint(sum);
+            if (m == 0) continue;
+            if (!(std::fabs(m) < 0x1p24)) {   // (|U| < 2^31: the products within 2^55)
+                bad = true;
+                break;
+            }
+            const int32_t *u = lv.U + int64_t(r) * n;
+            for (int j = 0; j < n; ++j) {
+                cur[j] += int64_t(m) * u[j];
+                tau[j] -= m * double(b.omega[j]) * double(u[j]);
+            }
+            tau[n] -= m * lv.vl[r];
+        }
+        double w = 0;
+        for (int j = 1; j < n; ++j) {
+            if (cur[j] > (int64_t(1) << 40) || cur[j] < -(int64_t(1) << 40)) bad = true;
+            w += double(cur[j] < 0 ? -cur[j] : cur[j]) * lg[j];
+        }
+        if (bad || w > maxw || cur[0] > (int64_t(1) << 40) || cur[0] < -(int64_t(1) << 40)) break;
+        dot(a, tw + (Wd - wl), wl, cur, src);
+        if (!(std::fabs(scaled_value(a, wl, 0)) < 0.5)) break;
+        for (int j = 0; j < n; ++j) c[j] = cur[j];
+    }
+}
+void shift_up(val &v, int64_t bits) noexcept {
+    v.e += bits >> 6;
+    const unsigned r = unsigned(bits & 63);
+    if (!r || !v.n) return;
+    limb hi = 0;
+    for (int64_t i = 0; i < v.n; ++i) {
+        const limb w = v.p[i];
+        v.p[i] = (w << r) | hi;
+        hi = w >> (64 - r);
+    }
+    if (hi) v.p[v.n++] = hi;
+}
+void vmul(ctx &c, val &dst, const val &a, const val &b) noexcept {
+    if (!a.n || !b.n) {
+        dst.n = 0, dst.e = 0;
+        return;
+    }
+    mulx(c, c.b.prod, a.p, a.n, b.p, b.n);
+    int64_t n = a.n + b.n, e = a.e + b.e;
+    while (n && !c.b.prod[n - 1]) --n;
+    const int64_t d = n > c.cut ? n - c.cut : 0;
+    std::memcpy(dst.p, c.b.prod + d, size_t(n - d) * 8);
+    dst.n = n - d, dst.e = e + d;
+}
+void vadd(ctx &c, val &dst, const val &a, const val &b, int64_t room) noexcept {
+    if (!a.n || !b.n) {
+        const val &s = a.n ? a : b;
+        std::memmove(dst.p, s.p, size_t(s.n) * 8);
+        dst.n = s.n, dst.e = s.e;
+        return;
+    }
+    const int64_t top = std::max(a.e + a.n, b.e + b.n), lo = std::max(std::min(a.e, b.e), top - c.cut - 1);
+    const int64_t n = top - lo + 1;
+    SBN4_CHECKED_INVARIANT(n <= room, "fp exp: a sum within its room");
+    // dst = x's limbs from lo (x: the operand reaching top), then + y's from lo, the carry up to dst's spare top limb
+    const bool ax = a.e + a.n >= b.e + b.n;
+    const val &x = ax ? a : b, &y = ax ? b : a;
+    const int64_t xs = std::max<int64_t>(0, lo - x.e), xo = x.e + xs - lo;
+    for (int64_t i = 0; i < xo; ++i) dst.p[i] = 0;
+    std::memcpy(dst.p + xo, x.p + xs, size_t(x.n - xs) * 8);
+    dst.p[n - 1] = 0;
+    const int64_t ys = std::max<int64_t>(0, lo - y.e), yo = y.e + ys - lo, yc = y.n - ys;
+    if (yc > 0) {
+        const limb cy = core::add_n(dst.p + yo, dst.p + yo, y.p + ys, size_t(yc));
+        if (cy) core::add_1(dst.p + yo + yc, size_t(n - yo - yc), cy);
+    }
+    dst.n = n, dst.e = lo;
+    trim(dst);
+    cut_to(dst, c.cut);
+}
+bool is_leaf(const bctx &B, uint64_t n) noexcept {   // (the leaf's integers within cap + 80 limbs)
+    const int64_t L = B.u.n;
+    return L <= LEAF_L && n <= leaf_len(L) && int64_t(n) * (limbs_of_bits(B.sb) + L + 1) + 16 <= B.c->g.cap + 64;
+}
+limb *powers(ctx &c, const val &u, uint64_t N, val *pw) noexcept {
+    limb *a = c.b.ar;
+    const int64_t L = u.n;
+    pw[0] = val{a, L, 0};
+    std::memcpy(a, u.p, size_t(L) * 8);
+    a += std::min(c.g.cap + 1, L + 1);
+    for (int np = 1; (uint64_t(1) << np) < N; ++np) {
+        pw[np] = val{a, 0, 0};
+        vmul(c, pw[np], pw[np - 1], pw[np - 1]);
+        a += std::min(c.g.cap + 1, (int64_t(1) << np) * L + 1);
+    }
+    SBN4_CHECKED_INVARIANT(a <= c.b.ar + c.g.arena, "fp exp: the power table within the arena");
+    return a;
+}
+
+namespace {
+
+// The real ring (exp, log): T one value; a chunk's factor num / den into an acc (u, d), a swapped chunk the other way
+struct real_ring {
+    using T = val;
+    static constexpr int NT = 1, NW = 2, JMIN = 0;
+    static int64_t tl_extra(const bctx &B) noexcept { return 3 + B.tx; }
+    static val rooms(limb *p, int64_t) noexcept { return val{p, 0, 0}; }
+    template <class F>
+    static val rooms(F &&take) noexcept { return val{take(), 0, 0}; }
+    static val at(const bctx &B, int k) noexcept { return val{B.w[k], 0, 0}; }
+    // [a, b), u of at most LEAF_L limbs: Horner in place, T_i = u (Q_(i+1) 2^(sb len) + T_(i+1)), Q_i = (i + 1) Q_(i+1)
+    // (exact, then cut)
+    static void leaf(bctx &B, val &Tv, val &Q, uint64_t a, uint64_t b, int64_t troom, int64_t qroom) noexcept {
+        ctx &c = *B.c;
+        limb *X = B.w[0], *Tp = B.w[1];
+        const int64_t L = B.u.n;
+        int64_t tn = 0, qn = 1;
+        Q.p[0] = 1;
+        uint64_t len = 0;
+        limb qs[24];   // Q 2^r (Q of at most 32 factors below 2^25: 13 limbs)
+        for (uint64_t i = b; i-- > a;) {
+            const int64_t ob = B.sb * int64_t(len), o = ob >> 6;
+            const unsigned r = unsigned(ob & 63);
+            const int64_t qm = qn + (r ? 1 : 0), xn = std::max(tn, qm + o) + 1;
+            SBN4_CHECKED_INVARIANT(xn + L <= leaf_limbs(c.g) && qn < qroom && qm <= 24, "fp exp: a leaf within its rooms");
+            // T += Q 2^ob (xn limbs: one spare)
+            for (int64_t j = tn; j < xn; ++j) Tp[j] = 0;
+            const limb *qp = Q.p;
+            if (r) {
+                limb hi = 0;
+                for (int64_t j = 0; j < qn; ++j) {
+                    qs[j] = (Q.p[j] << r) | hi;
+                    hi = Q.p[j] >> (64 - r);
+                }
+                qs[qn] = hi;
+                qp = qs;
+            }
+            const limb cq = core::add_n(Tp + o, Tp + o, qp, size_t(qm));
+            if (cq) core::add_1(Tp + o + qm, size_t(xn - o - qm), cq);
+            int64_t nn = xn;
+            while (nn && !Tp[nn - 1]) --nn;
+            if (B.unit) {
+            } else if (L == 1) {
+                const limb hi = core::mul_1(Tp, Tp, size_t(nn), B.u.p[0]);
+                if (hi) Tp[nn++] = hi;
+            } else {
+                core::mul_basecase(X, Tp, size_t(nn), B.u.p, size_t(L));
+                std::swap(X, Tp);
+                nn += L;
+            }
+            while (nn && !Tp[nn - 1]) --nn;
+            tn = nn;
+            const limb qh = core::mul_1(Q.p, Q.p, size_t(qn), limb(i + 1));
+            if (qh) Q.p[qn++] = qh;
+            ++len;
+        }
+        // T into its room (cut)
+        const int64_t d = tn > c.cut ? tn - c.cut : 0;
+        SBN4_CHECKED_INVARIANT(tn - d <= troom, "fp exp: a leaf's T within its room");
+        std::memcpy(Tv.p, Tp + d, size_t(tn - d) * 8);
+        Tv.n = tn - d, Tv.e = d;
+        Q.n = qn, Q.e = 0;
+        trim(Tv);
+        cut_to(Q, c.cut);
+    }
+    static void single(bctx &B, val &Tv, val &Q, uint64_t a) noexcept {   // T = u, Q = a + 1
+        std::memcpy(Tv.p, B.u.p, size_t(B.u.n) * 8);
+        Tv.n = B.u.n, Tv.e = B.u.e;
+        Q.p[0] = limb(a + 1), Q.n = 1, Q.e = 0;
+    }
+    // out = A + P: A = T_L Q_R 2^(sb nr), P = u^(2^i) T_R (e's series: T_R); out distinct from A and P (it may be T_R)
+    static void merge(bctx &B, val &out, const val &TL, const val &TR, const val &QR, val &A, val &P, unsigned i, uint64_t,
+                      uint64_t nr, int64_t troom) noexcept {
+        ctx &c = *B.c;
+        vmul(c, A, TL, QR);
+        shift_up(A, B.sb * int64_t(nr));
+        if (B.unit) {
+            if (P.p != TR.p) {
+                std::memcpy(P.p, TR.p, size_t(TR.n) * 8);
+                P.n = TR.n, P.e = TR.e;
+            }
+        } else {
+            vmul(c, P, B.pw[i], TR);
+        }
+        vadd(c, out, A, P, troom);
+    }
+    // the chunks in parts
+    using cx = ctx;
+    struct acc {
+        val u, d;
+    };
+    static constexpr int NO = 2, NBUF = 3;   // (cn, cd, cs)
+    static uint64_t merge_bytes(uint64_t, uint64_t) noexcept { return 0; }
+    static ctx &base(ctx &c) noexcept { return c; }
+    static acc take_acc(ctx &c) noexcept {
+        val U{c.e->stack.take<limb>(size_t(c.g.cap + 2)), 0, 0}, D{c.e->stack.take<limb>(size_t(c.g.cap + 2)), 0, 0};
+        return acc{U, D};
+    }
+    static void identity(acc &o) noexcept { o.u.p[0] = o.d.p[0] = 1, o.u.n = o.d.n = 1, o.u.e = o.d.e = 0; }
+    static void fold(ctx &c, const cspec &s, acc &o, int) noexcept {
+        chunk(c, s.u, s.sb, s.N, s.swap ? o.d : o.u, s.swap ? o.u : o.d, s.tx);
+    }
+    // one chunk on c's ranks (c: a part's leaf buffers or the run's): its numerator, denominator into o (as chunk on
+    // up = dn = 1), the power table's squares on the team
+    static void team_one(ctx &c, const cspec &s, acc &o) noexcept {
+        val &up = s.swap ? o.d : o.u, &dn = s.swap ? o.u : o.d;
+        val Tv{c.b.cn, 0, 0}, Q{c.b.cd, 0, 0};
+        limb *ws[4] = {c.b.lx, c.b.lt, nullptr, nullptr};
+        chunk_tq<real_ring, true>(c, ws, s.u, s.sb, s.N, s.tx, Tv, Q);
+        vadd(c, up, Q, Tv);
+        std::memcpy(dn.p, Q.p, size_t(Q.n) * 8);
+        dn.n = Q.n, dn.e = Q.e;
+    }
+    static void combine(ctx &c, acc &o, acc &o0, acc &o1) noexcept {
+        vmul(c, o.u, o0.u, o1.u);
+        vmul(c, o.d, o0.d, o1.d);
+    }
+    static void apply(ctx &c, acc &o, acc &p) noexcept {
+        vmul(c, o.u, o.u, p.u);
+        vmul(c, o.d, o.d, p.d);
+    }
+    static ctx fork_child(const ctx &pc, const exec &pe, bool leafbufs) noexcept {
+        const unsigned w = pe.team.t ? pe.team.width : 1u;
+        ctx c = pc;
+        c.e = &pe;
+        c.rule = mul_rule{pc.tu, w, false};
+        c.S = slot_of(size_t(pc.g.cap), size_t(pc.g.cap), c.rule);
+        c.b = bufs{};
+        c.b.prod = pe.stack.take<limb>(size_t(2 * pc.g.cap + 2));
+        if (leafbufs) {   // (a leaf, or one chunk: the chunks' own buffers)
+            c.b.ar = pe.stack.take<limb>(size_t(pc.g.arena));
+            c.b.lx = pe.stack.take<limb>(size_t(leaf_limbs(pc.g)));
+            c.b.lt = pe.stack.take<limb>(size_t(leaf_limbs(pc.g)));
+            c.b.cn = pe.stack.take<limb>(size_t(pc.g.cap + 2));
+            c.b.cd = pe.stack.take<limb>(size_t(pc.g.cap + 2));
+            c.b.cs = pe.stack.take<limb>(size_t(pc.g.cap + 2));
+        }
+        return c;
+    }
+};
+
+}  // namespace
+
+void chunk(ctx &c, const val &u, int64_t sb, uint64_t N, val &up, val &dn, int64_t tx) noexcept {
+    val Tv{c.b.cn, 0, 0}, Q{c.b.cd, 0, 0};
+    limb *ws[4] = {c.b.lx, c.b.lt, nullptr, nullptr};
+    chunk_tq<real_ring, false>(c, ws, u, sb, N, tx, Tv, Q);
+    val S{c.b.cs, 0, 0};
+    vadd(c, S, Q, Tv);
+    vmul(c, up, up, S);
+    vmul(c, dn, dn, Q);
+}
+
+double chunk_cost(uint64_t N, int64_t sb, int64_t cap) noexcept {
+    if (N <= 1) return 0.05;
+    const double l2 = std::log2(double(N)), s = double(N) * (double(sb) + l2) / (64.0 * double(cap));
+    double t = 0;
+    for (int j = 0; j < int(std::ceil(l2)); ++j) t += std::min(std::ldexp(1.0, j), s);
+    return (1 + 8.0 / double(std::max<int64_t>(sb, 1))) * t + 0.5;
+}
+uint64_t chunk_out(const geo &g) noexcept { return take_bytes(uint64_t(g.cap + 2) * 8); }
+uint64_t chunks_bytes(const geo &g, const tuning &tu, unsigned w, int) noexcept { return chunks_bytes<real_ring>(g, tu, w); }
+
+int part_groups(const double *wt, int n, unsigned w, pgroup *g) noexcept {
+    double total = 0;
+    for (int i = 0; i < n; ++i) total += wt[i];
+    auto fit = [&](double T, pgroup *out) -> int {   // the groups within T, or -1
+        int k = 0;
+        unsigned used = 0;
+        for (int i = 0; i < n; ++i) {
+            if (wt[i] > T) {
+                unsigned r = 2;
+                while (r <= w && par_time(wt[i], r) > T) ++r;
+                if (r > w) return -1;
+                out[k].load = wt[i], out[k].r = r, out[k].n = 1, out[k].at[0] = i, ++k;
+                used += r;
+                continue;
+            }
+            int b = -1;
+            for (int j = 0; j < k && b < 0; ++j)
+                if (out[j].r == 1 && out[j].load + wt[i] <= T) b = j;
+            if (b < 0) {
+                b = k++;
+                out[b].load = 0, out[b].r = 1, out[b].n = 0;
+                ++used;
+            }
+            out[b].load += wt[i], out[b].at[out[b].n++] = i;
+        }
+        return used <= w ? k : -1;
+    };
+    double lo = total / double(w), hi = total;
+    for (int it = 0; it < 40 && hi - lo > 1e-6 * hi; ++it) {
+        const double mid = 0.5 * (lo + hi);
+        (fit(mid, g) >= 0 ? hi : lo) = mid;
+    }
+    int k = fit(hi, g);
+    SBN4_INVARIANT(k >= 1, "fp exp: the parts' allocation fits");
+    unsigned used = 0;
+    for (int j = 0; j < k; ++j) used += g[j].r;
+    for (; used < w; ++used) {   // (the slowest group gains a rank)
+        int s = 0;
+        for (int j = 1; j < k; ++j)
+            if (par_time(g[j].load, g[j].r) > par_time(g[s].load, g[s].r)) s = j;
+        if (g[s].n == 1) {
+            ++g[s].r;
+            continue;
+        }
+        pgroup a = g[s], &b = g[k++];   // (split in two by cost, the heaviest first)
+        g[s].load = 0, g[s].n = 0, b.load = 0, b.r = 1, b.n = 0;
+        for (int i = 0; i < a.n; ++i) {
+            pgroup &d = g[s].load <= b.load ? g[s] : b;
+            d.load += wt[a.at[i]], d.at[d.n++] = a.at[i];
+        }
+    }
+    return k;
+}
+int chunk_split(cspec *cs, int n, unsigned w, unsigned &w0) noexcept {
+    int ord[CHUNK_SPECS];
+    for (int i = 0; i < n; ++i) ord[i] = i;
+    std::stable_sort(ord, ord + n, [&](int a, int b) { return cs[a].wt > cs[b].wt; });
+    double wt[CHUNK_SPECS];
+    for (int i = 0; i < n; ++i) wt[i] = cs[ord[i]].wt;
+    pgroup g[CHUNK_SPECS];
+    const int k = part_groups(wt, n, w, g);
+    SBN4_INVARIANT(k >= 2, "fp exp: two groups of chunks at least");
+    int gi[CHUNK_SPECS];
+    for (int j = 0; j < k; ++j) gi[j] = j;
+    std::stable_sort(gi, gi + k, [&](int a, int b) { return g[a].r > g[b].r; });
+    bool in0[CHUNK_SPECS];
+    unsigned r[2] = {0, 0};
+    int n0 = 0;
+    for (int j = 0; j < k; ++j) {
+        const pgroup &q = g[gi[j]];
+        const int s = r[0] <= r[1] ? 0 : 1;
+        r[s] += q.r;
+        for (int i = 0; i < q.n; ++i) in0[ord[q.at[i]]] = s == 0;
+        if (s == 0) n0 += q.n;
+    }
+    w0 = r[0];
+    cspec tmp[CHUNK_SPECS];
+    int a = 0, b = n0;
+    for (int i = 0; i < n; ++i) {
+        cspec &d = tmp[in0[i] ? a++ : b++];
+        d = cs[i];
+        if (cs[i].u.p == &cs[i].w) d.u.p = nullptr;   // (a word chunk's limb: re-pointed after the move)
+    }
+    for (int i = 0; i < n; ++i) {
+        cs[i] = tmp[i];
+        if (!cs[i].u.p) cs[i].u.p = &cs[i].w;
+    }
+    return n0;
+}
+void run_chunks(ctx &c, cspec *cs, int n, val &up, val &dn) noexcept {
+    real_ring::acc o{up, dn};
+    run_chunks<real_ring>(c, cs, n, o);
+    up = o.u, dn = o.d;
+}
+int chunk_specs_max(int64_t Wd) noexcept { return 6 + bitw(uint64_t(Wd)) + 1; }
+void econst(ctx &c, int64_t Wd, val &num, val &den) noexcept {
+    const uint64_t N = terms_for(0, Wd);
+    limb one = 1;
+    bctx B{&c, val{&one, 1, 0}, 0, true, N, nullptr, c.b.ar, c.b.ar + c.g.arena, 0, {c.b.lx, c.b.lt, nullptr, nullptr}};
+    val T{c.b.cn, 0, 0}, Q{c.b.cd, 0, 0};   // (sb = 0)
+    bs<real_ring>(B, T, Q, 0, N, c.g.cap + 2, c.g.cap + 2);
+    num = val{c.b.cs, 0, 0};
+    vadd(c, num, Q, T);
+    den = Q;
+}
+status divide(ctx &c, fxr &rq, const val &A, val &Bd, int64_t kq, int64_t kq_plan) noexcept {
+    if (kq <= 0 || !A.n) {
+        rq = fxr{0, 0};
+        return ok_status();
+    }
+    const fx a{A.p, A.e + A.n, uint64_t(A.n)};
+    const int64_t be = Bd.e + Bd.n;
+    status st = fp_div_call(*c.e, rq, c.b.div, a, fx{Bd.p, be, uint64_t(Bd.n)}, 64 * (a.e - be + 1 - kq) + 2, *c.tu);
+    if (st.c != code::insufficient) return st;   // (a failed call took nothing and wrote nothing)
+    SBN4_INVARIANT(kq <= kq_plan, "fp exp: a quotient within the plan's");
+    if (Bd.n < c.g.cap) {
+        const int64_t d = c.g.cap - Bd.n;
+        std::memmove(Bd.p + d, Bd.p, size_t(Bd.n) * 8);
+        for (int64_t i = 0; i < d; ++i) Bd.p[i] = 0;
+        Bd.n = c.g.cap, Bd.e -= d;
+    }
+    return fp_div_call(*c.e, rq, c.b.div, a, fx{Bd.p, be, uint64_t(Bd.n)}, 64 * (a.e - be + 1 - kq_plan) + 2, *c.tu);
+}
+status epow(ctx &c, int64_t Wd, limb n, val &up) noexcept {
+    val en, ed;
+    econst(c, Wd, en, ed);
+    fxr re;
+    const status st = divide(c, re, en, ed, c.cut + 1, c.g.cap + 1);
+    if (!st.ok()) return st;
+    const int64_t ne = fp::len(re.ns);
+    val E{c.b.cn, ne, re.e - ne}, R{c.b.cs, ne, re.e - ne};
+    std::memcpy(E.p, c.b.div, size_t(ne) * 8);
+    std::memcpy(R.p, c.b.div, size_t(ne) * 8);
+    cut_to(E, c.cut);
+    cut_to(R, c.cut);
+    for (int b = 62 - __builtin_clzll(n); b >= 0; --b) {
+        vmul(c, R, R, R);
+        if (n >> b & 1) vmul(c, R, R, E);
+    }
+    vmul(c, up, up, R);
+    return ok_status();
+}
+
+}  // namespace sbn4::plan::fparts

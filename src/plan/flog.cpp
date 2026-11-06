@@ -5,6 +5,8 @@
 
 namespace sbn4::plan {
 
+using namespace fparts;   // (plan/fexp_parts.hpp)
+
 namespace {
 
 // ---- sizes (limbs; docs/proofs/fp-log.md 10) ----

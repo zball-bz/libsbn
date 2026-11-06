@@ -4,6 +4,8 @@
 
 namespace sbn4::plan {
 
+using namespace fparts;   // (plan/fexp_parts.hpp)
+
 namespace {
 
 // P = prod_{j >= 1} p_j^e_j (e_j >= 0) into P (returns its limbs): one squaring per exponent bit, then the odd-subset

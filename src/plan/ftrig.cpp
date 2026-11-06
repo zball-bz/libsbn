@@ -5,13 +5,12 @@
 // the divisions on their fp routes (plan/fexp_parts.hpp).
 #include "plan/ftrig.hpp"
 #include "common/machine.hpp"
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wunused-function"
 #include "plan/fexp_parts.hpp"
-#pragma clang diagnostic pop
 #include "core/fp/gen/trig_tables.hpp"
 
 namespace sbn4::plan {
+
+using namespace fparts;   // (plan/fexp_parts.hpp)
 
 namespace {
 
@@ -56,6 +55,8 @@ int64_t astop(int64_t Wd) noexcept { return std::max<int64_t>(1, Wd >> TRIG_ATAN
 extern "C" uint64_t trig_prof[8];
 uint64_t trig_prof[8];
 namespace sbn4::plan {
+
+using namespace fparts;   // (plan/fexp_parts.hpp)
 namespace {
 #define TPROF(i, ...) do { const uint64_t t0_ = sbn4::machine::cycles(); __VA_ARGS__; trig_prof[i] += sbn4::machine::cycles() - t0_; } while (0)
 #else
@@ -212,19 +213,6 @@ void sadd(ctx &c, sval &dst, const sval &a, const sval &b) noexcept {
     if (!dst.v.n) dst.neg = false;
 }
 
-// ---- the complex binary splitting of exp(i u 2^-sb) - 1 = (Tr + i Ti) / (Q 2^(sb N)) (section 11): exp's (fexp_parts.hpp
-// bs) with u replaced by i u: T = T_L Q_R 2^(sb (b - m)) + (i u)^(m - a) T_R, (i u)^n T_R = u^n (i^n T_R), i^n by the parts'
-// swap and signs (n = 2^j: i, -1, then 1) ----
-struct cbctx {
-    ctx *c;
-    val u;
-    int64_t sb;
-    uint64_t N;
-    const val *pw;
-    limb *top;
-    const limb *end;
-    limb *w[4];
-};
 int64_t mlen(const limb *a, int64_t n) noexcept {
     while (n && !a[n - 1]) --n;
     return n;
@@ -238,154 +226,6 @@ int64_t mul_u(limb *r, const limb *a, int64_t an, const val &u) noexcept {
     }
     core::mul_basecase(r, a, size_t(an), u.p, size_t(u.n));
     return mlen(r, an + u.n);
-}
-// [a, b), u of at most LEAF_L limbs: Horner, T_i = i u (Q_(i+1) 2^(sb len) + T_(i+1)), Q_i = (i + 1) Q_(i+1) (exact; T's
-// parts R + i I with their signs), then cut
-void cleaf(cbctx &B, sval &Tr, sval &Ti, val &Q, uint64_t a, uint64_t b, int64_t troom, int64_t qroom) noexcept {
-    ctx &c = *B.c;
-    limb *R = B.w[0], *I = B.w[1], *X = B.w[2], *Y = B.w[3];
-    int64_t rn = 0, in = 0, qn = 1;
-    bool rneg = false, ineg = false;
-    Q.p[0] = 1;
-    uint64_t len = 0;
-    limb qs[26];
-    for (uint64_t i = b; i-- > a;) {
-        const int64_t ob = B.sb * int64_t(len), o = ob >> 6;
-        const unsigned r = unsigned(ob & 63);
-        const limb *qp = Q.p;
-        int64_t qm = qn;
-        if (r) {
-            limb hi = 0;
-            for (int64_t j = 0; j < qn; ++j) {
-                qs[j] = (Q.p[j] << r) | hi;
-                hi = Q.p[j] >> (64 - r);
-            }
-            qs[qn] = hi;
-            qp = qs, qm = qn + 1;
-        }
-        // X = Q 2^ob + (-1)^rneg R: its magnitude, xneg
-        const int64_t xn0 = std::max(qm + o, rn) + 1;
-        SBN4_CHECKED_INVARIANT(xn0 + B.u.n <= leaf_limbs(c.g) && qn < qroom && qm <= 26, "fp trig: a leaf within its rooms");
-        bool xneg = false;
-        for (int64_t j = 0; j < xn0; ++j) X[j] = 0;
-        std::memcpy(X + o, qp, size_t(qm) * 8);
-        if (rn && !rneg) {
-            const limb cy = core::add_n(X, X, R, size_t(rn));
-            if (cy) core::add_1(X + rn, size_t(xn0 - rn), cy);
-        } else if (rn) {
-            const int64_t pl = mlen(X, xn0);
-            int cmp = pl != rn ? (pl < rn ? -1 : 1) : 0;
-            for (int64_t j = rn - 1; !cmp && j >= 0; --j)
-                if (X[j] != R[j]) cmp = X[j] < R[j] ? -1 : 1;
-            if (cmp >= 0) {
-                if (core::sub_n(X, X, R, size_t(rn))) core::sub_1(X + rn, size_t(xn0 - rn), 1);
-            } else {   // R - Q 2^ob (X's limbs above rn are zero then)
-                (void)core::sub_n(X, R, X, size_t(rn));
-                xneg = true;
-            }
-        }
-        const int64_t xn = mlen(X, xn0);
-        // the new R = -u I (sign !ineg), the new I = u X (sign xneg)
-        const int64_t nr = mul_u(Y, I, in, B.u);
-        const int64_t ni = mul_u(R, X, xn, B.u);
-        limb *oi = I;
-        I = R, R = Y, Y = oi;
-        rn = nr, in = ni;
-        rneg = nr ? !ineg : false;
-        ineg = ni ? xneg : false;
-        const limb qh = core::mul_1(Q.p, Q.p, size_t(qn), limb(i + 1));
-        if (qh) Q.p[qn++] = qh;
-        ++len;
-    }
-    auto out = [&](sval &T, const limb *M, int64_t n, bool ng) {
-        const int64_t d = n > c.cut ? n - c.cut : 0;
-        SBN4_CHECKED_INVARIANT(n - d <= troom, "fp trig: a leaf's T within its room");
-        std::memcpy(T.v.p, M + d, size_t(n - d) * 8);
-        T.v.n = n - d, T.v.e = d, T.neg = ng;
-        trim(T.v);
-        if (!T.v.n) T.neg = false;
-    };
-    out(Tr, R, rn, rneg);
-    out(Ti, I, in, ineg);
-    Q.n = qn, Q.e = 0;
-    cut_to(Q, c.cut);
-}
-bool cis_leaf(const cbctx &B, uint64_t n) noexcept {
-    const int64_t L = B.u.n;
-    return L <= LEAF_L && n <= leaf_len(L) && int64_t(n) * (limbs_of_bits(B.sb) + L + 1) + 16 <= B.c->g.cap + 64;
-}
-void cbs(cbctx &B, sval &Tr, sval &Ti, val &Q, uint64_t a, uint64_t b, int64_t troom, int64_t qroom) noexcept {
-    ctx &c = *B.c;
-    if (cis_leaf(B, b - a)) return cleaf(B, Tr, Ti, Q, a, b, troom, qroom);
-    if (b - a == 1) {   // T = i u, Q = a + 1
-        Tr.v.n = 0, Tr.v.e = 0, Tr.neg = false;
-        std::memcpy(Ti.v.p, B.u.p, size_t(B.u.n) * 8);
-        Ti.v.n = B.u.n, Ti.v.e = B.u.e, Ti.neg = false;
-        Q.p[0] = limb(a + 1), Q.n = 1, Q.e = 0;
-        return;
-    }
-    const unsigned j = 63 - unsigned(__builtin_clzll(b - a - 1));
-    const uint64_t m = a + (uint64_t(1) << j), nl = m - a;
-    const int64_t q = qb(nl, B.N), tl = std::min(c.g.cap + 2, q + limbs_of_bits(B.sb * int64_t(nl)) + 4);
-    const int64_t ql = std::min(c.g.cap + 2, q + 1);
-    sval TLr{val{B.top, 0, 0}, false}, TLi{val{B.top + tl, 0, 0}, false};
-    val QL{B.top + 2 * tl, 0, 0};
-    B.top += 2 * tl + ql;
-    SBN4_CHECKED_INVARIANT(B.top <= B.end, "fp trig: the complex arena within its bound");
-    cbs(B, TLr, TLi, QL, a, m, tl, ql);
-    cbs(B, Tr, Ti, Q, m, b, troom, qroom);   // the right part
-    // A = T_L Q_R 2^(sb (b - m)) (both parts), P = u^nl T_R rotated by i^nl, T = A + P
-    sval Ar{val{B.w[0], 0, 0}, TLr.neg}, Ai{val{B.w[1], 0, 0}, TLi.neg};
-    vmul(c, Ar.v, TLr.v, Q);
-    shift_up(Ar.v, B.sb * int64_t(b - m));
-    vmul(c, Ai.v, TLi.v, Q);
-    shift_up(Ai.v, B.sb * int64_t(b - m));
-    sval Pr{val{B.w[2], 0, 0}, Tr.neg}, Pi{val{B.w[3], 0, 0}, Ti.neg};
-    vmul(c, Pr.v, B.pw[j], Tr.v);
-    vmul(c, Pi.v, B.pw[j], Ti.v);
-    sval *br = &Pr, *bi = &Pi;
-    if (nl == 1) {   // i (Pr + i Pi) = -Pi + i Pr
-        std::swap(br, bi);
-        br->neg = !br->neg;
-    } else if (nl == 2) {   // -(Pr + i Pi)
-        Pr.neg = !Pr.neg, Pi.neg = !Pi.neg;
-    }
-    for (sval *p : {&Ar, &Ai, &Pr, &Pi})
-        if (!p->v.n) p->neg = false;
-    sadd(c, Tr, Ar, *br);
-    sadd(c, Ti, Ai, *bi);
-    SBN4_CHECKED_INVARIANT(Tr.v.n <= troom && Ti.v.n <= troom, "fp trig: T within its room");
-    vmul(c, Q, QL, Q);
-    SBN4_CHECKED_INVARIANT(Q.n <= qroom, "fp trig: Q within its room");
-    B.top -= 2 * tl + ql;
-}
-// One chunk: exp(i u 2^-sb) = (C + i S) / D to N terms: D = Q 2^(sb N), C = D + Tr, S = Ti (signed; cut), in the run's
-// chunk buffers cr, ci, cq
-void cchunk(run_ctx &r, const val &u, int64_t sb, uint64_t N, sval &C, sval &S, val &D) noexcept {
-    ctx &c = r.c;
-    val pw[DEPTH];
-    limb *a = c.b.ar;
-    const int64_t L = u.n;
-    pw[0] = val{a, L, 0};
-    std::memcpy(a, u.p, size_t(L) * 8);
-    a += std::min(c.g.cap + 1, L + 1);
-    int np = 1;
-    while ((uint64_t(1) << np) < N) {
-        pw[np] = val{a, 0, 0};
-        vmul(c, pw[np], pw[np - 1], pw[np - 1]);
-        a += std::min(c.g.cap + 1, (int64_t(1) << np) * L + 1);
-        ++np;
-    }
-    cbctx B{&c, u, sb, N, pw, a, c.b.ar + c.g.arena, {r.w[0], r.w[1], r.w[2], r.w[3]}};
-    SBN4_CHECKED_INVARIANT(a <= B.end, "fp trig: the power table within the arena");
-    sval Tr{val{r.x.t0, 0, 0}, false};
-    S = sval{val{r.x.ci, 0, 0}, false};
-    D = val{r.x.cq, 0, 0};
-    cbs(B, Tr, S, D, 0, N, c.g.cap + 2, c.g.cap + 2);
-    shift_up(D, sb * int64_t(N));
-    cut_to(D, c.cut);
-    C = sval{val{r.x.cr, 0, 0}, false};
-    sadd(c, C, sval{D, false}, Tr);
 }
 // (Ur + i Ui) <- (Ur + i Ui) (C + i S), or (C - i S) for back (four products, signed)
 void cmul(run_ctx &r, sval &Ur, sval &Ui, const sval &C, const sval &S, bool back) noexcept {
@@ -419,6 +259,209 @@ void cmul(run_ctx &r, sval &Ur, sval &Ui, const sval &C, const sval &S, bool bac
         if (!p->v.n) p->neg = false;
     sadd(c, Ur, a, b2);
     sadd(c, Ui, f, e);
+}
+
+// ---- the rotation ring (sections 11, 24; plan/fexp_parts.hpp's engine): exp's binary splitting with u replaced by
+// i u, T = Tr + i Ti (signed): T = T_L Q_R 2^(sb (b - m)) + (i u)^(m - a) T_R, (i u)^n T_R = u^n (i^n T_R), i^n by the
+// parts' swap and signs (n = 2^j: i, -1, then 1); a chunk's factor (C -+ i S) / D into an acc (Ur + i Ui) / Dn ----
+struct tparts_out {
+    sval Ur, Ui;
+    val Dn;
+};
+void cchunk(run_ctx &r, const val &u, int64_t sb, uint64_t N, sval &C, sval &S, val &D) noexcept;
+struct rot_ring {
+    struct T {
+        sval r, i;
+    };
+    static constexpr int NT = 2, NW = 4, JMIN = 2;   // (a forked node splits at 2^j, j >= 2: no rotation in its merge)
+    static int64_t tl_extra(const bctx &) noexcept { return 4; }
+    static T rooms(limb *p, int64_t n) noexcept { return T{{val{p, 0, 0}, false}, {val{p + n, 0, 0}, false}}; }
+    template <class F>
+    static T rooms(F &&take) noexcept {
+        limb *a = take();
+        limb *b = take();
+        return T{{val{a, 0, 0}, false}, {val{b, 0, 0}, false}};
+    }
+    static T at(const bctx &B, int k) noexcept { return T{{val{B.w[k], 0, 0}, false}, {val{B.w[k + 1], 0, 0}, false}}; }
+    // [a, b), u of at most LEAF_L limbs: Horner, T_i = i u (Q_(i+1) 2^(sb len) + T_(i+1)), Q_i = (i + 1) Q_(i+1) (exact;
+    // T's parts R + i I with their signs), then cut
+    static void leaf(bctx &B, T &Tv, val &Q, uint64_t a, uint64_t b, int64_t troom, int64_t qroom) noexcept {
+        ctx &c = *B.c;
+        limb *R = B.w[0], *I = B.w[1], *X = B.w[2], *Y = B.w[3];
+        int64_t rn = 0, in = 0, qn = 1;
+        bool rneg = false, ineg = false;
+        Q.p[0] = 1;
+        uint64_t len = 0;
+        limb qs[26];
+        for (uint64_t i = b; i-- > a;) {
+            const int64_t ob = B.sb * int64_t(len), o = ob >> 6;
+            const unsigned r = unsigned(ob & 63);
+            const limb *qp = Q.p;
+            int64_t qm = qn;
+            if (r) {
+                limb hi = 0;
+                for (int64_t j = 0; j < qn; ++j) {
+                    qs[j] = (Q.p[j] << r) | hi;
+                    hi = Q.p[j] >> (64 - r);
+                }
+                qs[qn] = hi;
+                qp = qs, qm = qn + 1;
+            }
+            // X = Q 2^ob + (-1)^rneg R: its magnitude, xneg
+            const int64_t xn0 = std::max(qm + o, rn) + 1;
+            SBN4_CHECKED_INVARIANT(xn0 + B.u.n <= leaf_limbs(c.g) && qn < qroom && qm <= 26, "fp trig: a leaf within its rooms");
+            bool xneg = false;
+            for (int64_t j = 0; j < xn0; ++j) X[j] = 0;
+            std::memcpy(X + o, qp, size_t(qm) * 8);
+            if (rn && !rneg) {
+                const limb cy = core::add_n(X, X, R, size_t(rn));
+                if (cy) core::add_1(X + rn, size_t(xn0 - rn), cy);
+            } else if (rn) {
+                const int64_t pl = mlen(X, xn0);
+                int cmp = pl != rn ? (pl < rn ? -1 : 1) : 0;
+                for (int64_t j = rn - 1; !cmp && j >= 0; --j)
+                    if (X[j] != R[j]) cmp = X[j] < R[j] ? -1 : 1;
+                if (cmp >= 0) {
+                    if (core::sub_n(X, X, R, size_t(rn))) core::sub_1(X + rn, size_t(xn0 - rn), 1);
+                } else {   // R - Q 2^ob (X's limbs above rn are zero then)
+                    (void)core::sub_n(X, R, X, size_t(rn));
+                    xneg = true;
+                }
+            }
+            const int64_t xn = mlen(X, xn0);
+            // the new R = -u I (sign !ineg), the new I = u X (sign xneg)
+            const int64_t nr = mul_u(Y, I, in, B.u);
+            const int64_t ni = mul_u(R, X, xn, B.u);
+            limb *oi = I;
+            I = R, R = Y, Y = oi;
+            rn = nr, in = ni;
+            rneg = nr ? !ineg : false;
+            ineg = ni ? xneg : false;
+            const limb qh = core::mul_1(Q.p, Q.p, size_t(qn), limb(i + 1));
+            if (qh) Q.p[qn++] = qh;
+            ++len;
+        }
+        auto out = [&](sval &T, const limb *M, int64_t n, bool ng) {
+            const int64_t d = n > c.cut ? n - c.cut : 0;
+            SBN4_CHECKED_INVARIANT(n - d <= troom, "fp trig: a leaf's T within its room");
+            std::memcpy(T.v.p, M + d, size_t(n - d) * 8);
+            T.v.n = n - d, T.v.e = d, T.neg = ng;
+            trim(T.v);
+            if (!T.v.n) T.neg = false;
+        };
+        out(Tv.r, R, rn, rneg);
+        out(Tv.i, I, in, ineg);
+        Q.n = qn, Q.e = 0;
+        cut_to(Q, c.cut);
+    }
+    static void single(bctx &B, T &Tv, val &Q, uint64_t a) noexcept {   // T = i u, Q = a + 1
+        Tv.r.v.n = 0, Tv.r.v.e = 0, Tv.r.neg = false;
+        std::memcpy(Tv.i.v.p, B.u.p, size_t(B.u.n) * 8);
+        Tv.i.v.n = B.u.n, Tv.i.v.e = B.u.e, Tv.i.neg = false;
+        Q.p[0] = limb(a + 1), Q.n = 1, Q.e = 0;
+    }
+    // out = A + P: A = T_L Q_R 2^(sb nr) (both parts), P = u^(2^i) T_R rotated by i^nl; out distinct from A and P (it may
+    // be T_R)
+    static void merge(bctx &B, T &out, const T &TL, const T &TR, const val &QR, T &A, T &P, unsigned i, uint64_t nl,
+                      uint64_t nr, int64_t troom) noexcept {
+        ctx &c = *B.c;
+        A.r.neg = TL.r.neg, A.i.neg = TL.i.neg;
+        vmul(c, A.r.v, TL.r.v, QR);
+        shift_up(A.r.v, B.sb * int64_t(nr));
+        vmul(c, A.i.v, TL.i.v, QR);
+        shift_up(A.i.v, B.sb * int64_t(nr));
+        P.r.neg = TR.r.neg, P.i.neg = TR.i.neg;
+        vmul(c, P.r.v, B.pw[i], TR.r.v);
+        vmul(c, P.i.v, B.pw[i], TR.i.v);
+        sval *br = &P.r, *bi = &P.i;
+        if (nl == 1) {   // i (Pr + i Pi) = -Pi + i Pr
+            std::swap(br, bi);
+            br->neg = !br->neg;
+        } else if (nl == 2) {   // -(Pr + i Pi)
+            P.r.neg = !P.r.neg, P.i.neg = !P.i.neg;
+        }
+        for (sval *p : {&A.r, &A.i, &P.r, &P.i})
+            if (!p->v.n) p->neg = false;
+        sadd(c, out.r, A.r, *br);
+        sadd(c, out.i, A.i, *bi);
+        SBN4_CHECKED_INVARIANT(out.r.v.n <= troom && out.i.v.n <= troom, "fp trig: T within its room");
+    }
+    // the chunks in parts
+    using cx = run_ctx;
+    using acc = tparts_out;
+    static constexpr int NO = 3, NBUF = 7;   // (cr, ci, cq; t0 .. t3)
+    static uint64_t merge_bytes(uint64_t lw, uint64_t out) noexcept { return 4 * out + 2 * lw; }   // (cmul's t0 .. t3, w[2], w[3])
+    static ctx &base(run_ctx &r) noexcept { return r.c; }
+    static acc take_acc(ctx &c) noexcept {
+        auto take = [&] { return c.e->stack.take<limb>(size_t(c.g.cap + 2)); };
+        limb *a = take();
+        limb *b = take();
+        limb *d = take();
+        return acc{{val{a, 0, 0}, false}, {val{b, 0, 0}, false}, val{d, 0, 0}};
+    }
+    static void identity(acc &o) noexcept {
+        o.Ur.v.p[0] = 1, o.Ur.v.n = 1, o.Ur.v.e = 0, o.Ur.neg = false;
+        o.Ui.v.n = 0, o.Ui.v.e = 0, o.Ui.neg = false;
+        o.Dn.p[0] = 1, o.Dn.n = 1, o.Dn.e = 0;
+    }
+    static void fold(run_ctx &r, const cspec &s, acc &o, int idx) noexcept {
+        sval C{}, S{};
+        val D{};
+        TPROF(idx ? 1 : 7, cchunk(r, s.u, s.sb, s.N, C, S, D));   // (7: the first piece's splitting)
+        TPROF(2, cmul(r, o.Ur, o.Ui, C, S, s.swap); vmul(r.c, o.Dn, o.Dn, D));
+    }
+    // o = one chunk's factor (C -+ i S) / D on r's ranks (r: a part's leaf buffers or the run's)
+    static void team_one(run_ctx &r, const cspec &s, acc &o) noexcept {
+        ctx &c = r.c;
+        T t{{val{r.x.t0, 0, 0}, false}, {val{r.x.ci, 0, 0}, false}};
+        val D{r.x.cq, 0, 0};
+        chunk_tq<rot_ring, true>(c, r.w, s.u, s.sb, s.N, 0, t, D);
+        sadd(c, o.Ur, sval{D, false}, t.r);
+        std::memcpy(o.Ui.v.p, t.i.v.p, size_t(t.i.v.n) * 8);
+        o.Ui.v.n = t.i.v.n, o.Ui.v.e = t.i.v.e, o.Ui.neg = t.i.v.n && (t.i.neg != s.swap);
+        std::memcpy(o.Dn.p, D.p, size_t(D.n) * 8);
+        o.Dn.n = D.n, o.Dn.e = D.e;
+    }
+    static void combine(run_ctx &r, acc &o, acc &o0, acc &o1) noexcept {   // (the merge's products on r's ranks)
+        std::memcpy(o.Ur.v.p, o0.Ur.v.p, size_t(o0.Ur.v.n) * 8), o.Ur.v.n = o0.Ur.v.n, o.Ur.v.e = o0.Ur.v.e, o.Ur.neg = o0.Ur.neg;
+        std::memcpy(o.Ui.v.p, o0.Ui.v.p, size_t(o0.Ui.v.n) * 8), o.Ui.v.n = o0.Ui.v.n, o.Ui.v.e = o0.Ui.v.e, o.Ui.neg = o0.Ui.neg;
+        cmul(r, o.Ur, o.Ui, o1.Ur, o1.Ui, false);
+        vmul(r.c, o.Dn, o0.Dn, o1.Dn);
+    }
+    static void apply(run_ctx &r, acc &o, acc &p) noexcept {
+        cmul(r, o.Ur, o.Ui, p.Ur, p.Ui, false);
+        vmul(r.c, o.Dn, o.Dn, p.Dn);
+    }
+    static run_ctx fork_child(const run_ctx &pr, const exec &pe, bool leafbufs) noexcept {
+        const unsigned w = pe.team.t ? pe.team.width : 1u;
+        run_ctx r = pr;
+        const int64_t cap = pr.c.g.cap;
+        r.c.e = &pe;
+        r.c.rule = mul_rule{pr.c.tu, w, false};
+        r.c.S = slot_of(size_t(cap), size_t(cap), r.c.rule);
+        r.c.b = bufs{};
+        r.c.b.prod = pe.stack.take<limb>(size_t(2 * cap + 2));
+        auto take = [&](int64_t n) { return pe.stack.take<limb>(size_t(n)); };
+        r.x.t0 = take(cap + 2), r.x.t1 = take(cap + 2), r.x.t2 = take(cap + 2), r.x.t3 = take(cap + 2);
+        r.w[2] = take(leaf_limbs(pr.c.g)), r.w[3] = take(leaf_limbs(pr.c.g));
+        if (leafbufs) {   // (a leaf, or one chunk: the chunks' own buffers)
+            r.c.b.ar = take(pr.c.g.arena);
+            r.w[0] = take(leaf_limbs(pr.c.g)), r.w[1] = take(leaf_limbs(pr.c.g));
+            r.x.cr = take(cap + 2), r.x.ci = take(cap + 2), r.x.cq = take(cap + 2);
+        }
+        return r;
+    }
+};
+// One chunk: exp(i u 2^-sb) = (C + i S) / D to N terms: D = Q 2^(sb N), C = D + Tr, S = Ti (signed; cut), in the run's
+// chunk buffers cr, ci, cq
+void cchunk(run_ctx &r, const val &u, int64_t sb, uint64_t N, sval &C, sval &S, val &D) noexcept {
+    ctx &c = r.c;
+    rot_ring::T t{{val{r.x.t0, 0, 0}, false}, {val{r.x.ci, 0, 0}, false}};
+    D = val{r.x.cq, 0, 0};
+    chunk_tq<rot_ring, false>(c, r.w, u, sb, N, 0, t, D);
+    S = t.i;
+    C = sval{val{r.x.cr, 0, 0}, false};
+    sadd(c, C, sval{D, false}, t.r);
 }
 
 // A += (-1)^neg v B^at (A: n limbs, two's complement; v: nv limbs)
@@ -704,259 +747,18 @@ status reduce(run_ctx &r, const fx &x, int64_t Wd, limb *v, int &a) noexcept {
     return ok_status();
 }
 
-// ---- the chunks on a team (section 24; fexp_parts.hpp's parts for exp, here with complex factors): on w >= 2 ranks
-// the chunks run in parts (chunk_split's groups of ranks by their costs, recursively; a part of one rank runs its chunks
-// one after the other on its own buffers and slot from its share of the frame, a part of one chunk on w >= 2 ranks forks
-// that chunk's binary splitting: cbs_team), each part's (Ur + i Ui) / Dn multiplied into its parent's on the parent's
-// ranks ----
-struct tspec {
-    limb w;      // a word chunk's limb (u.p = &w)
-    val u;
-    int64_t sb;
-    uint64_t N;
-    double wt;   // its cost for the parts (fexp_parts.hpp's chunk_cost)
-    bool back;   // its factor exp(-i u 2^-sb) (the angle decreases)
-};
-constexpr int TSPECS = 48;
-static_assert(TSPECS <= CHUNK_SPECS, "fp trig: the chunks within chunk_split's");
+// ---- the chunks on a team (section 24): fexp_parts.hpp's parts (chunks_part, run_chunks) over the rotation ring ----
 #ifndef TRIG_TEAM_SPLIT
 #define TRIG_TEAM_SPLIT 16, 16, 32   // (the top limb's pieces on a team: exp's choice)
 #endif
 constexpr int TRIG_TSPLIT[] = {TRIG_TEAM_SPLIT};
-struct tpart_quote {
-    const tgeo &t;
-    const tuning &tu;
-    uint64_t slotb[team_max_width + 1] = {}, partb[team_max_width + 1] = {}, nodeb[team_max_width + 1] = {},
-             childb[team_max_width + 1] = {};
-    uint64_t slot_at(unsigned w) noexcept {
-        if (!slotb[w]) {
-            const mul_rule rl{&tu, w, false};
-            slotb[w] = slot_bytes(slot_of(size_t(t.g.cap), size_t(t.g.cap), rl)) + 1;
-        }
-        return slotb[w] - 1;
-    }
-    uint64_t out() const noexcept { return take_bytes(uint64_t(t.g.cap + 2) * 8); }
-    uint64_t prod() const noexcept { return take_bytes(uint64_t(2 * t.g.cap + 2) * 8); }
-    uint64_t lw() const noexcept { return take_bytes(uint64_t(leaf_limbs(t.g)) * 8); }
-    uint64_t arena() const noexcept { return take_bytes(uint64_t(t.g.arena) * 8); }
-    uint64_t bufs() const noexcept { return prod() + arena() + 4 * lw() + 7 * out(); }   // prod, ar, w[4], cr ci cq t0 .. t3
-    uint64_t leaf(unsigned w) noexcept { return bufs() + slot_at(w); }
-    // a complex binary-splitting node on w ranks (its context's buffers apart): one rank's cbs on the slot, or its six
-    // outputs, then both children at once (any split) or its slot for the merges; a forked child: prod, w[4], its arena
-    uint64_t child(unsigned w) noexcept {
-        if (!childb[w]) childb[w] = prod() + 4 * lw() + arena() + node(w) + 1;
-        return childb[w] - 1;
-    }
-    uint64_t node(unsigned w) noexcept {
-        if (w <= 1) return slot_at(1);
-        if (nodeb[w]) return nodeb[w] - 1;
-        uint64_t pr = 0;
-        for (unsigned a = 1; a < w; ++a) pr = std::max(pr, child(a) + child(w - a));
-        nodeb[w] = std::max(slot_at(w), 6 * out() + std::max(pr, slot_at(w))) + 1;
-        return nodeb[w] - 1;
-    }
-    // a part of w ranks (any chunks, any split): a leaf, a part of one chunk (the leaf's buffers and the chunk's node), or
-    // its prod and t0 .. t3 and w[2], w[3] (the merge's products), its children's six outputs, then both children at once
-    // or its slot for the merges
-    uint64_t part(unsigned w) noexcept {
-        if (w <= 1) return leaf(1);
-        if (partb[w]) return partb[w] - 1;
-        uint64_t pr = 0;
-        for (unsigned a = 1; a < w; ++a) pr = std::max(pr, part(a) + part(w - a));
-        partb[w] = std::max(bufs() + node(w), prod() + 4 * out() + 2 * lw() + 6 * out() + std::max(pr, slot_at(w))) + 1;
-        return partb[w] - 1;
-    }
-};
-// the run's frame for its chunks on w ranks: the root's three outputs, then one chunk's node on the run's buffers, or
-// its children's six outputs and both children at once or the run's slot for the merges (the run's own buffers and slot:
-// its own quote)
-uint64_t tchunks_bytes(const tgeo &t, const tuning &tu, unsigned w) noexcept {
-    if (w <= 1) return 0;
-    tpart_quote q{t, tu};
-    uint64_t pr = 0;
-    for (unsigned a = 1; a < w; ++a) pr = std::max(pr, q.part(a) + q.part(w - a));
-    return 3 * q.out() + std::max(q.node(w), 6 * q.out() + std::max(pr, q.slot_at(w)));
-}
-// ---- one chunk on w >= 2 ranks (fexp_parts.hpp's bs_team with complex T): a node of at least EXP_BS_TEAM_MIN terms
-// splits at a + 2^j (j >= 2: i^(2^j) = 1, no rotation in the merge) for the j and the ranks w0 that balance the terms
-// per rank best, each child on its own buffers and arena (the power table shared, read only), the merges on the node's
-// ranks; the bounds of section 11 hold for any such tree ----
-void cbs_team(cbctx &B, sval &Tr, sval &Ti, val &Q, uint64_t a, uint64_t b, int64_t troom, int64_t qroom) noexcept;
-struct cbs_fork {
-    const cbctx *B;
-    uint64_t a[2], b[2];
-    int64_t troom[2], qroom[2];
-    sval *Tr[2], *Ti[2];
-    val *Q[2];
-};
-void cbs_fork_part(void *p, unsigned part, const exec &pe) {
-    auto &j = *static_cast<cbs_fork *>(p);
-    const ctx &pc = *j.B->c;
-    const unsigned w = pe.team.t ? pe.team.width : 1u;
-    ctx c = pc;
-    c.e = &pe;
-    c.rule = mul_rule{pc.tu, w, false};
-    c.S = slot_of(size_t(pc.g.cap), size_t(pc.g.cap), c.rule);
-    c.b = bufs{};
-    c.b.prod = pe.stack.take<limb>(size_t(2 * pc.g.cap + 2));
-    cbctx B = *j.B;
-    B.c = &c;
-    for (limb *&x : B.w) x = pe.stack.take<limb>(size_t(leaf_limbs(pc.g)));
-    B.top = pe.stack.take<limb>(size_t(pc.g.arena)), B.end = B.top + pc.g.arena;
-    cbs_team(B, *j.Tr[part], *j.Ti[part], *j.Q[part], j.a[part], j.b[part], j.troom[part], j.qroom[part]);
-}
-void cbs_team(cbctx &B, sval &Tr, sval &Ti, val &Q, uint64_t a, uint64_t b, int64_t troom, int64_t qroom) noexcept {
-    ctx &c = *B.c;
-    const unsigned w = c.e->team.t ? c.e->team.width : 1u;
-    if (w <= 1 || b - a < EXP_BS_TEAM_MIN || cis_leaf(B, b - a)) return cbs(B, Tr, Ti, Q, a, b, troom, qroom);
-    const unsigned i0 = 63 - unsigned(__builtin_clzll(b - a - 1));
-    unsigned i = i0, w0 = 1;
-    double best = 0;
-    for (unsigned j = i0 + 1; j-- > 2 && j + 6 >= i0;) {   // (the left's share s on w0 ranks: the larger per-rank share least)
-        const double s = std::ldexp(1.0, int(j)) / double(b - a);
-        const unsigned v = std::clamp(unsigned(std::lround(double(w) * s)), 1u, w - 1);
-        const double m = std::max(s / double(v), (1 - s) / double(w - v));
-        if (j == i0 || m < best * (1 - 1e-9)) best = m, i = j, w0 = v;
-    }
-    const uint64_t m = a + (uint64_t(1) << i), nl = m - a;
-    const int64_t q = qb(nl, B.N), tl = std::min(c.g.cap + 2, q + limbs_of_bits(B.sb * int64_t(nl)) + 4);
-    const int64_t ql = std::min(c.g.cap + 2, q + 1);
-    frame_scope scope(c.e->stack);
-    auto out = [&] { return val{c.e->stack.take<limb>(size_t(c.g.cap + 2)), 0, 0}; };
-    sval TLr{out(), false}, TLi{out(), false}, TRr{out(), false}, TRi{out(), false};
-    val QL = out(), QR = out();
-    cbs_fork j{&B, {a, m}, {m, b}, {tl, troom}, {ql, qroom}, {&TLr, &TRr}, {&TLi, &TRi}, {&QL, &QR}};
-    const tgeo tg{c.g, 0, false};
-    tpart_quote pq{tg, *c.tu};
-    exec_fork(*c.e, w0, size_t(pq.child(w0)), size_t(pq.child(w - w0)), cbs_fork_part, &j);
-    // T = T_L Q_R 2^(sb (b - m)) + u^(2^i) T_R (i^(2^i) = 1), Q = Q_L Q_R (as cbs)
-    for (sval *x : {&TLr, &TLi}) {
-        vmul(c, x->v, x->v, QR);
-        shift_up(x->v, B.sb * int64_t(b - m));
-    }
-    for (sval *x : {&TRr, &TRi}) vmul(c, x->v, B.pw[i], x->v);
-    for (sval *x : {&TLr, &TLi, &TRr, &TRi})
-        if (!x->v.n) x->neg = false;
-    sadd(c, Tr, TLr, TRr);
-    sadd(c, Ti, TLi, TRi);
-    SBN4_CHECKED_INVARIANT(Tr.v.n <= troom && Ti.v.n <= troom, "fp trig: T within its room");
-    vmul(c, Q, QL, QR);
-    SBN4_CHECKED_INVARIANT(Q.n <= qroom, "fp trig: Q within its room");
-}
-struct tparts_out {
-    sval Ur, Ui;
-    val Dn;
-};
-// o = one chunk's factor (C -+ i S) / D on r's ranks (r: a part's leaf buffers or the run's; cchunk's with cbs_team)
-void cchunk_team(run_ctx &r, const tspec &s, tparts_out &o) noexcept {
-    ctx &c = r.c;
-    val pw[DEPTH];
-    limb *a = c.b.ar;
-    const int64_t L = s.u.n;
-    pw[0] = val{a, L, 0};
-    std::memcpy(a, s.u.p, size_t(L) * 8);
-    a += std::min(c.g.cap + 1, L + 1);
-    for (int np = 1; (uint64_t(1) << np) < s.N; ++np) {
-        pw[np] = val{a, 0, 0};
-        vmul(c, pw[np], pw[np - 1], pw[np - 1]);
-        a += std::min(c.g.cap + 1, (int64_t(1) << np) * L + 1);
-    }
-    cbctx B{&c, s.u, s.sb, s.N, pw, a, c.b.ar + c.g.arena, {r.w[0], r.w[1], r.w[2], r.w[3]}};
-    SBN4_CHECKED_INVARIANT(a <= B.end, "fp trig: the power table within the arena");
-    sval Tr{val{r.x.t0, 0, 0}, false}, S{val{r.x.ci, 0, 0}, false};
-    val D{r.x.cq, 0, 0};
-    cbs_team(B, Tr, S, D, 0, s.N, c.g.cap + 2, c.g.cap + 2);
-    shift_up(D, s.sb * int64_t(s.N));
-    cut_to(D, c.cut);
-    sadd(c, o.Ur, sval{D, false}, Tr);
-    std::memcpy(o.Ui.v.p, S.v.p, size_t(S.v.n) * 8);
-    o.Ui.v.n = S.v.n, o.Ui.v.e = S.v.e, o.Ui.neg = S.v.n && (S.neg != s.back);
-    std::memcpy(o.Dn.p, D.p, size_t(D.n) * 8);
-    o.Dn.n = D.n, o.Dn.e = D.e;
-}
-void tchunks_part(run_ctx &r, tspec *cs, int n, tparts_out &o) noexcept;
-struct tchunk_fork {
-    const run_ctx *parent;
-    tspec *cs[2];
-    int n[2];
-    tparts_out *o[2];
-};
-void tchunk_fork_part(void *p, unsigned part, const exec &pe) {
-    auto &j = *static_cast<tchunk_fork *>(p);
-    const run_ctx &pr = *j.parent;
-    const unsigned w = pe.team.t ? pe.team.width : 1u;
-    run_ctx r = pr;
-    const int64_t cap = pr.c.g.cap;
-    r.c.e = &pe;
-    r.c.rule = mul_rule{pr.c.tu, w, false};
-    r.c.S = slot_of(size_t(cap), size_t(cap), r.c.rule);
-    r.c.b = bufs{};
-    r.c.b.prod = pe.stack.take<limb>(size_t(2 * cap + 2));
-    auto take = [&](int64_t n) { return pe.stack.take<limb>(size_t(n)); };
-    r.x.t0 = take(cap + 2), r.x.t1 = take(cap + 2), r.x.t2 = take(cap + 2), r.x.t3 = take(cap + 2);
-    r.w[2] = take(leaf_limbs(pr.c.g)), r.w[3] = take(leaf_limbs(pr.c.g));
-    if (w <= 1 || j.n[part] <= 1) {   // (a leaf, or one chunk: the chunks' own buffers)
-        r.c.b.ar = take(pr.c.g.arena);
-        r.w[0] = take(leaf_limbs(pr.c.g)), r.w[1] = take(leaf_limbs(pr.c.g));
-        r.x.cr = take(cap + 2), r.x.ci = take(cap + 2), r.x.cq = take(cap + 2);
-    }
-    tchunks_part(r, j.cs[part], j.n[part], *j.o[part]);
-}
-// o = the product of the chunks' factors (C -+ i S) / D on r's ranks in parts
-void tchunks_part(run_ctx &r, tspec *cs, int n, tparts_out &o) noexcept {
-    ctx &c = r.c;
-    const unsigned w = c.e->team.t ? c.e->team.width : 1u;
-    if (w >= 2 && n == 1) return cchunk_team(r, cs[0], o);
-    if (w <= 1 || n <= 1) {
-        o.Ur.v.p[0] = 1, o.Ur.v.n = 1, o.Ur.v.e = 0, o.Ur.neg = false;
-        o.Ui.v.n = 0, o.Ui.v.e = 0, o.Ui.neg = false;
-        o.Dn.p[0] = 1, o.Dn.n = 1, o.Dn.e = 0;
-        sval C{}, S{};
-        val D{};
-        for (int i = 0; i < n; ++i) {
-            cchunk(r, cs[i].u, cs[i].sb, cs[i].N, C, S, D);
-            cmul(r, o.Ur, o.Ui, C, S, cs[i].back);
-            vmul(c, o.Dn, o.Dn, D);
-        }
-        return;
-    }
-    unsigned w0 = 0;
-    const int n0 = chunk_split(cs, n, w, w0);
-    frame_scope scope(c.e->stack);
-    const int64_t cap = c.g.cap;
-    auto take = [&] { return c.e->stack.take<limb>(size_t(cap + 2)); };
-    tparts_out o0{{val{take(), 0, 0}, false}, {val{take(), 0, 0}, false}, val{take(), 0, 0}};
-    tparts_out o1{{val{take(), 0, 0}, false}, {val{take(), 0, 0}, false}, val{take(), 0, 0}};
-    tchunk_fork j{&r, {cs, cs + n0}, {n0, n - n0}, {&o0, &o1}};
-    const tgeo tg{c.g, 0, false};
-    tpart_quote q{tg, *c.tu};
-    exec_fork(*c.e, w0, size_t(q.part(w0)), size_t(q.part(w - w0)), tchunk_fork_part, &j);
-    // o = o0 o1 (the merge's products on r's ranks)
-    std::memcpy(o.Ur.v.p, o0.Ur.v.p, size_t(o0.Ur.v.n) * 8), o.Ur.v.n = o0.Ur.v.n, o.Ur.v.e = o0.Ur.v.e, o.Ur.neg = o0.Ur.neg;
-    std::memcpy(o.Ui.v.p, o0.Ui.v.p, size_t(o0.Ui.v.n) * 8), o.Ui.v.n = o0.Ui.v.n, o.Ui.v.e = o0.Ui.v.e, o.Ui.neg = o0.Ui.neg;
-    cmul(r, o.Ur, o.Ui, o1.Ur, o1.Ui, false);
-    vmul(c, o.Dn, o0.Dn, o1.Dn);
-}
+// the run's frame for its chunks on w ranks (fexp_parts.hpp's chunks_bytes; the run's own buffers and slot: its own quote)
+uint64_t tchunks_bytes(const tgeo &t, const tuning &tu, unsigned w) noexcept { return chunks_bytes<rot_ring>(t.g, tu, w); }
 // (Ur + i Ui) / Dn *= the chunks' factors: one after the other on one rank, in parts on a team
-void run_tchunks(run_ctx &r, tspec *cs, int n, sval &Ur, sval &Ui, val &Dn) noexcept {
-    ctx &c = r.c;
-    const unsigned w = c.e->team.t ? c.e->team.width : 1u;
-    if (w <= 1 || n < 1) {
-        sval C{}, S{};
-        val D{};
-        for (int i = 0; i < n; ++i) {
-            TPROF(i ? 1 : 7, cchunk(r, cs[i].u, cs[i].sb, cs[i].N, C, S, D));   // (7: the first piece's splitting)
-            TPROF(2, cmul(r, Ur, Ui, C, S, cs[i].back); vmul(c, Dn, Dn, D));
-        }
-        return;
-    }
-    frame_scope scope(c.e->stack);
-    const int64_t cap = c.g.cap;
-    auto take = [&] { return c.e->stack.take<limb>(size_t(cap + 2)); };
-    tparts_out o{{val{take(), 0, 0}, false}, {val{take(), 0, 0}, false}, val{take(), 0, 0}};
-    tchunks_part(r, cs, n, o);
-    cmul(r, Ur, Ui, o.Ur, o.Ui, false);
-    vmul(c, Dn, Dn, o.Dn);
+void run_tchunks(run_ctx &r, cspec *cs, int n, sval &Ur, sval &Ui, val &Dn) noexcept {
+    tparts_out o{Ur, Ui, Dn};
+    run_chunks<rot_ring>(r, cs, n, o);
+    Ur = o.Ur, Ui = o.Ui, Dn = o.Dn;
 }
 
 // atan on a team (section 24): the top word w 2^-64 B^-Dt (Dt >= 0; with units nf for Dt = 0: atan_wide's) and the
@@ -970,7 +772,7 @@ status atan_team(run_ctx &r, sval &U, sval &V, limb *A, int64_t Wd, int64_t Dt, 
     // (P: the copies' limbs below their tops, cut P + 3 <= Wd + 3 = the run's cut: room in s and sh)
     const int64_t na = Wd + 2, Dend = team_stop(astop(Wd), Wd, *c.e, ATAN_TEAM_STOP), P = std::min<int64_t>(Wd, 2 * std::max(Dend, D0) + 8),
                   saved = c.cut;
-    tspec cs[TSPECS];
+    cspec cs[CHUNK_SPECS];
     int n = 0;
     // the low copy (the series' s, sh: free until atan_rest's series)
     sval UL{val{r.x.s, 0, 0}, U.neg}, VL{val{r.x.sh, 0, 0}, V.neg};
@@ -981,7 +783,7 @@ status atan_team(run_ctx &r, sval &U, sval &V, limb *A, int64_t Wd, int64_t Dt, 
     };
     low(UL, U), low(VL, V);
     auto spin = [&](const val &u, int64_t sb, uint64_t N, uint64_t Nl, bool back) {   // a chunk: spec + low rotation
-        cs[n] = tspec{u.n == 1 && u.p != nullptr ? u.p[0] : 0, u, sb, N, chunk_cost(N, sb, c.g.cap), back};
+        cs[n] = cspec{u.n == 1 && u.p != nullptr ? u.p[0] : 0, u, sb, N, 0, chunk_cost(N, sb, c.g.cap), back};
         if (u.n == 1) cs[n].u = val{nullptr, 1, 0};
         ++n;
         c.cut = P + 3;
@@ -1046,7 +848,7 @@ void eit(run_ctx &r, limb *v, int64_t Wd, sval &Ur, sval &Ui, val &Dn, limb *sr,
         Dn.p[0] = 1, Dn.n = 1, Dn.e = 0;
     }
     const int64_t Dend = team_stop(tstop(Wd), Wd, *c.e, TRIG_TEAM_STOP);
-    tspec cs[TSPECS];   // (the chunks first, then run: one after the other, or in parts of the team, section 24)
+    cspec cs[CHUNK_SPECS];   // (the chunks first, then run: one after the other, or in parts of the team, section 24)
     int n = 0;
     int64_t z0 = Wd;    // (v's limbs from z0 up are consumed: zeroed after the run)
     {
@@ -1061,9 +863,9 @@ void eit(run_ctx &r, limb *v, int64_t Wd, sval &Ur, sval &Ui, val &Dn, limb *sr,
             limb ui = (t >> (64 - d - w)) & (w == 64 ? ~limb(0) : (limb(1) << w) - 1);
             if (d == 0 && nf) {   // (t < 2: the units 1 folded, x < 2)
                 ui |= nf << w;
-                cs[n] = tspec{ui, {}, w, terms_bits(-1, Wd), chunk_cost(terms_bits(-1, Wd), w, c.g.cap), back}, ++n;
+                cs[n] = cspec{ui, {}, w, terms_bits(-1, Wd), 0, chunk_cost(terms_bits(-1, Wd), w, c.g.cap), back}, ++n;
             } else if (ui) {
-                cs[n] = tspec{ui, {}, d + w, terms_bits(d, Wd), chunk_cost(terms_bits(d, Wd), d + w, c.g.cap), back}, ++n;
+                cs[n] = cspec{ui, {}, d + w, terms_bits(d, Wd), 0, chunk_cost(terms_bits(d, Wd), d + w, c.g.cap), back}, ++n;
             }
             d += w;
         }
@@ -1073,12 +875,12 @@ void eit(run_ctx &r, limb *v, int64_t Wd, sval &Ur, sval &Ui, val &Dn, limb *sr,
         if (D0 + L > Wd) L = Wd - D0;
         val u{v + (Wd - D0 - L), L, 0};
         trim(u);
-        if (u.n) cs[n] = tspec{0, u, 64 * (D0 + L), terms_for(D0, Wd), chunk_cost(terms_for(D0, Wd), 64 * (D0 + L), c.g.cap), back}, ++n;
+        if (u.n) cs[n] = cspec{0, u, 64 * (D0 + L), terms_for(D0, Wd), 0, chunk_cost(terms_for(D0, Wd), 64 * (D0 + L), c.g.cap), back}, ++n;
         z0 = Wd - D0 - L;
     }
     for (int i = 0; i < n; ++i)
         if (!cs[i].u.p) cs[i].u = val{&cs[i].w, 1, 0};
-    SBN4_INVARIANT(n <= TSPECS, "fp trig: the chunks within their array");
+    SBN4_INVARIANT(n <= CHUNK_SPECS, "fp trig: the chunks within their array");
     run_tchunks(r, cs, n, Ur, Ui, Dn);
     for (int64_t i = z0; i <= Wd; ++i) v[i] = 0;
     // the rest r = v: sin r = r S1, 1 - cos r = u G1 / 2, u = r^2 (series_rect2's alternating sums)
