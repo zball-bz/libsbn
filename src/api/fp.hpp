@@ -206,7 +206,8 @@ namespace sbn4::fp {
 [[nodiscard]] inline status atanh(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps) noexcept {
     return plan::fp_hyp_call(e, out, z, x, leps, plan::fp_hyp_fn::atanh);
 }
-// The same with an exp basis (series/exp_basis.hpp): taken by their exp, expm1, log, log1p where those take it
+// The same with an exp basis (series/exp_basis.hpp): taken by their exp, expm1, log, log1p where those take it (a basis
+// built for plan::fp_hyp_basis_k(k) limbs: those run at up to k + 4)
 [[nodiscard]] inline status sinh(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,
                                  const plan::fp_exp_basis &basis) noexcept {
     SBN4_REQUIRE(basis.head, "fp sinh: an open basis");

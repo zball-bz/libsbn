@@ -18,6 +18,7 @@ using fp::limb;
 
 constexpr int64_t GUARD = 3;   // the relative intermediates' limbs past k: N = k + GUARD (section 2)
 constexpr int NBUF = 7;        // the own buffers, N + 8 limbs each
+static_assert(fp_hyp_basis_k(0) == GUARD + 1, "fp hyperbolic: the basis's limbs cover the pieces' k + 1 .. k + 4");
 
 status insufficient(uint64_t needed, uint64_t limit) noexcept {
     status s;
@@ -99,14 +100,22 @@ struct run_ctx {
     if (!st_.ok()) { SBN4_INVARIANT(!r.planned && st_.c == code::insufficient, "fp hyperbolic: a piece within the plan's frame"); \
                      if (r.st.ok()) r.st = st_; } } while (0)
 
+// a basis of at least fp_hyp_basis_k(k) limbs serves every exp / log piece (need: the piece's k)
+void basis_serves(const run_ctx &r, int64_t need) noexcept {
+    SBN4_INVARIANT(!r.bs || r.bs->head->k < fp_hyp_basis_k(r.k) || need <= r.bs->head->k,
+                           "fp hyperbolic: a basis of fp_hyp_basis_k(k) limbs serves the pieces");
+    (void)r, (void)need;
+}
 fx expm1_at(run_ctx &r, limb *z, const fx &s, int64_t kk) noexcept {   // expm1(s) to kk limbs below its top
     fxr o{0, 0};
+    basis_serves(r, fp::expm1_need(s, 64 * (fp::expm1_top(s) - kk) + 2));
     if (r.bs) HYP_OK(fp_expm1_call(r.e, o, z, s, 64 * (fp::expm1_top(s) - kk) + 2, *r.bs, r.tu));
     else HYP_OK(fp_expm1_call(r.e, o, z, s, 64 * (fp::expm1_top(s) - kk) + 2, r.tu));
     return of(z, o);
 }
 fx exp_grid(run_ctx &r, limb *z, const fx &s, int64_t g) noexcept {   // exp(s) on grid g
     fxr o{0, 0};
+    basis_serves(r, fp::exp_need(s, 64 * g + 2));
     if (r.bs) HYP_OK(fp_exp_call(r.e, o, z, s, 64 * g + 2, *r.bs, r.tu));
     else HYP_OK(fp_exp_call(r.e, o, z, s, 64 * g + 2, r.tu));
     return of(z, o);
@@ -139,6 +148,7 @@ fx mul_rel(run_ctx &r, limb *z, limb *ta, limb *tb, const fx &a, const fx &b) no
 fx log_at(run_ctx &r, limb *z, const fx &u, bool m1, int64_t kk) noexcept {   // log(u), log1p(u) to kk limbs below its top
     fxr o{0, 0};
     const int64_t top = m1 ? fp::log1p_top(u) : fp::log_top(u);
+    basis_serves(r, m1 ? fp::log1p_need(u, 64 * (top - kk) + 2) : fp::log_need(u, 64 * (top - kk) + 2));
     HYP_OK(m1 ? fp_log1p_call(r.e, o, z, u, 64 * (top - kk) + 2, r.tu, r.bs) : fp_log_call(r.e, o, z, u, 64 * (top - kk) + 2, r.tu, r.bs));
     return of(z, o);
 }

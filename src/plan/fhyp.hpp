@@ -37,6 +37,10 @@ static_assert(sizeof(fp_hyp_plan) == 24 && std::is_trivially_copyable_v<fp_hyp_p
 
 // The largest k a plan takes (the pieces' ranges: exp's and log's, less the guard limbs)
 int64_t fp_hyp_kmax() noexcept;
+// The exp basis's limbs a call at k takes: its exp, expm1, log and log1p run at up to k + 4 limbs, and each takes a basis
+// only up to the basis's own k (series::exp_basis_query(n, k')), so a basis serves a hyperbolic call at k when
+// k' >= fp_hyp_basis_k(k); a smaller one is not taken (no error: the call runs without it)
+constexpr int64_t fp_hyp_basis_k(int64_t k) noexcept { return k + 4; }
 // The query (pure, no allocation): ok; insufficient (subject::memory_bytes, needed = the quote: the own buffers and the
 // largest piece's quote) below the limits' memory; unsupported (subject::size_limit) above fp_hyp_kmax or as the pieces.
 status fp_hyp_query(int64_t k, fp_hyp_fn fn, const mul_limits &, fp_hyp_plan &, const tuning &tu = default_tuning(),

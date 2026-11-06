@@ -9,7 +9,7 @@
 //     long x; atanh: [1/2, 1), small, 1 - delta with delta below B^-1 .. B^-2k (the all-ones limbs), both signs;
 //   - the domains (acosh x < 1, atanh |x| >= 1): subject::domain, z and out untouched;
 //   - the plan at 600 and 1100: the exact quote (a frame ending at a PROT_NONE page; one byte below insufficient);
-//   - with an exp basis (7 primes, k 4200): the results within 2 2^leps of the ones without.
+//   - with an exp basis (7 primes, k 4200, built for fp_hyp_basis_k(4200)): the results within 2 2^leps of the ones without.
 #include "api/fp.hpp"
 #include "region/region.hpp"
 #include "series/exp_basis.hpp"
@@ -209,10 +209,11 @@ void domains() {
     CHECK(sbn4::fp::atanh(reg.exec(), r, z, t, -64).about == sbn4::subject::domain && r.e == 7);
 }
 
-// with an exp basis: the same function within 2 2^leps of the call without (both within 2^leps)
+// with an exp basis of exactly plan::fp_hyp_basis_k(k) limbs (fhyp.cpp basis_serves: it serves every exp / log piece): the same
+// function within 2 2^leps of the call without (both within 2^leps)
 void with_basis() {
     sbn4::series::exp_basis_plan bp;
-    const int64_t KB = 4300;
+    const int64_t KB = pl::fp_hyp_basis_k(4200);
     CHECK(sbn4::series::exp_basis_query(7, KB, {0, 1}, bp).ok());
     std::unique_ptr<limb, decltype(&std::free)> blk(static_cast<limb *>(std::aligned_alloc(64, (bp.bytes + 63) & ~uint64_t(63))),
                                                     &std::free);
