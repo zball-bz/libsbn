@@ -27,8 +27,10 @@ public:
     const sbn4::exec &exec() const noexcept { return e_; }
 };
 
-// f(const exec &) -> status: on the current scope's exec, else on an empty frame; insufficient there: once more on heap
-// scratch of the quote. Any other failure, or none quoted: std::bad_alloc (resource_failed).
+// f(const exec &) -> status: on the current scope's exec, else on an empty frame; insufficient there: again on heap scratch
+// of the largest quote so far, while the quotes grow (f of several library calls, e.g. a ball function's two runs, may
+// quote a later call only once the earlier ones fit; at most four tries). Any other failure, a quote that does not grow,
+// or none quoted: std::bad_alloc (resource_failed).
 template <class F> void run(F &&f) {
     status st{};
     if (scope *s = current_scope) {
@@ -38,15 +40,18 @@ template <class F> void run(F &&f) {
         const sbn4::exec e0{none, {}};
         st = f(e0);
     }
-    if (st.ok()) return;
-    if (st.c != code::insufficient || !st.needed) resource_failed(st);
-    const uint64_t bytes = st.needed;
-    void *p = scratch_new(bytes);
-    frame fr(p, size_t(bytes));
-    const sbn4::exec e{fr, {}};
-    st = f(e);
-    SBN4_UNPOISON(p, size_t(bytes));   // (the frame's rewinds poison what they release; the heap writes its free list there)
-    scratch_free(p);
+    uint64_t bytes = 0;
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        if (st.ok()) return;
+        if (st.c != code::insufficient || st.needed <= bytes) resource_failed(st);
+        bytes = st.needed;
+        void *p = scratch_new(bytes);
+        frame fr(p, size_t(bytes));
+        const sbn4::exec e{fr, {}};
+        st = f(e);
+        SBN4_UNPOISON(p, size_t(bytes));   // (the frame's rewinds poison what they release; the heap writes its free list there)
+        scratch_free(p);
+    }
     if (!st.ok()) resource_failed(st);
 }
 

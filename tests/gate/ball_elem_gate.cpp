@@ -198,7 +198,37 @@ void special_cases() {
     CHECK(cos(e, r, z.data(), huge, 64).ok() && mag_cmp(r.r, mag_pow2(0)) == 0);
     CHECK(tan(e, r, z.data(), huge, 64).ok() && mag_is_inf(r.r));
     const bx ehuge{fx{&three, 3, 1}, mag_zero()};   // 3 B^2 = 3 2^128
-    CHECK(exp(e, r, z.data(), ehuge, 64).ok() && mag_is_inf(r.r));
+    CHECK(exp(e, r, z.data(), ehuge, 64).ok() && mag_is_inf(r.r) && fn_need(fn::exp, ehuge, 64) == 0);
+    {   // one limb, t ~ 2^62.4: exp's top ~ 1.4e17 limbs, beyond the format (not the sentinel): +inf, not [0 +- 2^9e18]
+        limb t = 6279636307065334441ull;
+        for (int64_t p : {2, 64}) {
+            const bx w{fx{&t, 1, 1}, mag_pow2(2)};
+            CHECK_MSG(fn_need(fn::exp, w, p) == 0 && exp(e, r, z.data(), w, p).ok() && mag_is_inf(r.r), "exp(t +- 4) at %lld",
+                      (long long)p);
+            CHECK(fn_need(fn::sinh, w, p) == 0 && sinh(e, r, z.data(), w, p).ok() && mag_is_inf(r.r));
+        }
+    }
+    for (int64_t re : {64, 200, 4000}) {   // a wide radius: the leps from it beyond the fp range (exp's top 2^60 B)
+        const bx w{ehuge.m, mag_pow2(re)};
+        CHECK_MSG(fn_need(fn::exp, w, 64) == 0 && exp(e, r, z.data(), w, 64).ok() && mag_is_inf(r.r), "exp(3 B^2 +- 2^%lld)",
+                  (long long)re);
+        CHECK(fn_need(fn::cosh, w, 64) == 0 && cosh(e, r, z.data(), w, 64).ok() && mag_is_inf(r.r));
+    }
+    // a precision past the fp function's k: nothing needed, +inf (sin, cos: [0 +- 1]); cbrt has no k of its own
+    {
+        const bx bh{fx{&half, 0, 1}, mag_zero()};
+        const int64_t pk = int64_t(1) << 40;
+        CHECK(fn_need(fn::exp, bh, pk) == 0 && exp(e, r, z.data(), bh, pk).ok() && mag_is_inf(r.r));
+        CHECK(fn_need(fn::sin, bh, pk) == 0 && sin(e, r, z.data(), bh, pk).ok() && sbn4::fp::len(r.m.ns) == 0 &&
+              mag_cmp(r.r, mag_pow2(0)) == 0);
+        CHECK(fn_need(fn::atanh, bh, pk) == 0 && atanh(e, r, z.data(), bh, pk).ok() && mag_is_inf(r.r));
+        CHECK(fn_need(fn::cbrt, bh, pk) > sbn4::plan::fp_exp_kmax(false));
+        // exp of -t, t ~ 2^59 with radius 4 at 53 bits (the C++ layer's case, 2026-11-06): a finite ball
+        limb tn = 0x0a0e9fbb79895cabull;
+        const bx bneg{fx{&tn, 1, 1 | sbn4::fp::sign_bit}, mag_pow2(2)};
+        std::vector<limb> zn(size_t(fn_need(fn::exp, bneg, 53)) + 1);
+        CHECK(exp(e, r, zn.data(), bneg, 53).ok() && mag_is_finite(r.r) && !mag_is_zero(r.r) && sbn4::fp::len(r.m.ns));
+    }
     // tan across a pole: pi / 2 +- 0.1 -> +inf
     limb pih = 0x921fb54442d18469ull;   // ~ pi / 2 as 1.57... in [1, 2): units limb 1, fraction
     limb pid[2] = {pih, 1};

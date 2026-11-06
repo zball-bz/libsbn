@@ -263,6 +263,26 @@ leps_pair leps_of(fn f, const fx &m, const mag &r, int64_t p) {
 }
 
 constexpr bxr none_ball() noexcept { return bxr{fxr{0, 0}, mag_inf()}; }
+// the fp function's largest k (its calls above: unsupported, subject::size_limit); cbrt: the products' (none here)
+int64_t kmax_of(fn f) {
+    switch (f) {
+    case fn::exp: return plan::fp_exp_kmax(false);
+    case fn::expm1: return plan::fp_exp_kmax(true);
+    case fn::log: case fn::log1p: return plan::fp_log_kmax();
+    case fn::sin: case fn::cos: case fn::tan: case fn::atan: case fn::asin: case fn::acos: return plan::fp_trig_kmax();
+    case fn::cbrt: return INT64_MAX;
+    default: return plan::fp_hyp_kmax();
+    }
+}
+// f(m) beyond the format (its top above the fp exponent range: exp's sentinel 2^60 for a huge argument; a wide radius
+// would make the leps beyond the fp range too), or its need at the finest leps a call may take above the fp function's
+// k: the fp call would be unsupported (fn_need 0: nothing written)
+bool beyond(fn f, const bx &x, int64_t p) {
+    if (fp_top(f, x.m) > fp::max_exponent) return true;
+    return fp_need(f, x.m, leps_of(f, x.m, x.r, p).finest) > kmax_of(f);
+}
+// the ball for an fp call beyond its range: sin, cos within [-1, 1]; the rest has no finite bound
+bxr beyond_ball(fn f) { return f == fn::sin || f == fn::cos ? bxr{fxr{0, 0}, one} : none_ball(); }
 
 // The midpoint by run(leps, m) at the estimate's leps, once more (at most retry_bits finer) when the result shows the
 // estimate was high by more than 3 bits and the radius does not dominate. ok: m and leps set; else run's status.
@@ -309,6 +329,7 @@ int64_t fn_need(fn f, const bx &x, int64_t p) noexcept {
         return fp::atan2_need(fx{&u, 1, 1}, fx{nullptr, 0, 0}, pick(1, clamp_prec(p), no_top, 2));
     }
     if (fp_top(f, x.m) <= exactly_zero) return 0;
+    if (beyond(f, x, p)) return 0;   // (+inf or [0 +- 1], nothing written)
     return fp_need(f, x.m, leps_of(f, x.m, x.r, p).finest);
 }
 
@@ -337,14 +358,14 @@ status fn_call(fn f, const exec &e, bxr &out, limb *z, const bx &x, int64_t p) n
         if (!radius(f, x.m, x.r, mag_zero(), R)) return out = none_ball(), ok_status();
         return out = bxr{fxr{0, 0}, R}, ok_status();
     }
+    if (beyond(f, x, p)) return out = beyond_ball(f), ok_status();
     const estimate s = estimate_of(f, x.m, x.r);
     int64_t leps = 0;
     fxr m{};
     const status st = run_estimated([&](int64_t l, fxr &o) { return fp_call(f, e, o, z, x.m, l); }, s, p, z, m, leps);
     if (!st.ok()) {
         if (st.c != code::unsupported) return st;   // (insufficient: the caller's room)
-        // beyond the fp range: sin, cos of a huge argument are within [-1, 1]; the rest has no finite bound
-        out = (f == fn::sin || f == fn::cos) ? bxr{fxr{0, 0}, one} : none_ball();
+        out = beyond_ball(f);   // (beyond the fp range: sin, cos of a huge argument)
         return ok_status();
     }
     const mag rnd = mag_pow2(leps), F = mag_add(mag_of(fx{z, m.e, m.ns}), rnd);

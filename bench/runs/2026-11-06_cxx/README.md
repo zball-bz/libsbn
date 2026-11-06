@@ -47,3 +47,24 @@ n limb 操作数，每条语句的 ns，7 轮取最小，三种交错：sbn4::In
 | acc = (acc x + y) % m | 36.0 / 36.6 | 47.0 / 43.5 | 84.2 / 68.6 | 149 / 133 | 336 / 341 | 593 / 1069 | 2416 / 9276 |
 
 还剩的差距：4–16 limb 的加法（通用路径：调汇编循环、选目标块、去高位零，约 1–2 ns）和 4–8 limb 的取余（除法的入口开销）。
+
+## 4. sbn4::Ball（2026-11-06）
+
+`src/cxx/ball.hpp/.cpp`：中点的 limb 在块里（同 Integer，mimalloc），另记 limb 指数、半径（ball/mag.hpp）和精度（位；
+exact_prec：没有精度的精确值，来自整数或 double）。过程式的 add/sub/mul/div/sqrt/pow/root/atan2/apply(fn) 取 p，运算符取
+两个操作数精度的较小者（精确的不算；都精确时加减乘、取负仍精确，其它运算 abort，契约 08 v4）。门 `cxx_ball_gate`：每个
+过程式运算和球层逐位相同（p 2..5000，含 exp/log/sin/atan/tanh、别名），精度规则（精确操作数的除法在子进程里 abort），
+转换和几个恒等式。
+
+门第一次跑出两个库的问题，都已修：
+- **exp、expm1、log、log1p 的报价不够**（`../2026-11-06_quote/`）：帧不够时 query 只报了自己的缓冲区，按报价重来仍然不够。
+- **球函数在格式之外**（`src/ball/elem.cpp` 的 `beyond`）：一个 limb、t ≈ 2^62.4 的 exp 的顶 ~1.4e17 limb，在格式之外但不是
+  2^60 的哨兵值；leps 落在 fp 范围之外（checked 构建的前置条件停下，原生构建得到有限的 [0 ± 2^9e18]，契约 04 要 +inf）。
+  现在：顶在格式之外，或最细 leps 上的需求超过该 fp 函数自己的 k 上限（exp/expm1 `fp_exp_kmax`、log `fp_log_kmax`、三角
+  `fp_trig_kmax`、双曲 `fp_hyp_kmax`；cbrt 没有自己的上限）时 fn_need 为 0、结果 +inf（sin、cos 为 [0 ± 1]，同 fp 的
+  unsupported）。先前暂用的"超过 2^23 limb"会把合法的高精度 cbrt 也变成 +inf，已去掉。
+- C++ 层的 `run`：insufficient 时按到目前为止最大的报价在堆上重来，报价增长才继续，至多四次（球函数两次 fp 调用，第二次的
+  报价要第一次放得下才拿得到）。
+
+`mutate_ball.py`（锁下、CPU 2–5）：6 个变异，5 个被抓住；幸存的"fn_call 不检查"是等价的（fp 调用在 k 上限之外写 z 之前
+就 unsupported，结果相同），留作 fn_need 的"0：不写"的守卫。

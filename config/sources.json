@@ -946,6 +946,16 @@
    ]
   },
   {
+   "path": "src/cxx/ball.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "cxx",
+   "isa": "any",
+   "extra_flags": [
+    "-fexceptions"
+   ]
+  },
+  {
    "path": "third_party/mimalloc/src/static.c",
    "language": "c",
    "group": "native",
