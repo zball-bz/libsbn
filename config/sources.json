@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "note": "Every library translation unit, explicitly. layer: common/core/plan objects must carry no thread-local state (contract 01); cpu is the explicit CPU check (contract 03), built for baseline x86-64; region is the memory region (allocation-needs \u00a78); team is the thread runtime (team.hpp: caller-owned workers, contract 02). isa: the instruction set a file needs (docs/design/layout.md 2.2: its ISA directory, or any); a build group compiles the entries whose isa is in its set.",
+ "note": "Every library translation unit, explicitly. layer: common/core/plan objects must carry no thread-local state (contract 01); cpu is the explicit CPU check (contract 03), built for baseline x86-64; region is the memory region (allocation-needs \u00a78); team is the thread runtime (team.hpp: caller-owned workers, contract 02). isa: the instruction set a file needs (docs/design/layout.md 2.2: its ISA directory, or any); a build group compiles the entries whose isa is in its set. third_party/mimalloc (layer cxx: the C++ value types' general allocator, contract 08; vendored v3.6.1, third_party/mimalloc/VENDORED.md): its own include root and the flags of its CMake static library, thread-local state allowed (initial-exec), warnings not errors (foreign code).",
  "entries": [
   {
    "path": "src/common/check.cpp",
@@ -933,6 +933,20 @@
    "group": "native",
    "layer": "plan",
    "isa": "any"
+  },
+  {
+   "path": "third_party/mimalloc/src/static.c",
+   "language": "c",
+   "group": "native",
+   "layer": "cxx",
+   "isa": "any",
+   "extra_flags": [
+    "-Ithird_party/mimalloc/include",
+    "-DMI_STATIC_LIB",
+    "-DNDEBUG",
+    "-ftls-model=initial-exec",
+    "-Wno-error"
+   ]
   }
  ],
  "generators": [
