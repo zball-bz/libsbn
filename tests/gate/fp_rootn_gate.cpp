@@ -187,7 +187,7 @@ void plan_case(const fx &x, uint64_t n, int64_t k, const char *what) {
 void route_case(const fx &x, uint64_t n, int64_t k, const char *what) {
     const int64_t top = sbn4::fp::root_top(x, n), leps = 64 * (top - k) + 2 + int64_t(R.below(64));
     const int64_t kk = sbn4::fp::root_need(x, n, leps);
-    if (kk < 1 || kk > pl::fp_root_newton_kmax || n < 4 || n > pl::fp_root_newton_nmax) return;
+    if (kk < 1 || n < 4 || n > pl::fp_root_newton_nmax) return;
     for (pl::fp_root_route rt : {pl::fp_root_route::newton, pl::fp_root_route::exp_log}) {
         pl::fp_root_plan p;
         CHECK(pl::fp_root_query_route(kk, n, rt, {0, 1}, p).ok() && p.frame_bytes <= guard_room);
@@ -247,10 +247,11 @@ int main() {
             route_case(f.v, n, k, "near 1 below");
         }
         }
-    // Newton's sizes past the small grid: k to its limit, n to its limit (the power's products at k + 4 limbs)
-    for (int64_t k : {96, 150, 180})
+    // Newton's sizes past the small grid: k to the inline limit and past it (fitted operands at quoted shapes), n to its limit
+    for (int64_t k : {96, 150, 180, 181, 300})
         for (uint64_t n : {uint64_t(4), uint64_t(7), uint64_t(100), uint64_t(65536)}) {
             if (slow && k > 96) continue;
+            if (k > 180 && n > 100) continue;   // (above the inline range: fitted shapes, the quote)
             operand a = make(size_t(k) + 1, 0, R() | limb(1) << 63, false);
             route_case(a.v, n, k, "[1/2, 1) large k");
             operand b = make(size_t(k) + 2, 1 + int64_t(R.below(3)), 1 + R.below(1000), (n & 1) && R.below(2));

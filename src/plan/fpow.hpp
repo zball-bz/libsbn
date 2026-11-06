@@ -7,7 +7,7 @@
 //   n >= 4: exp(log(s) / n), s = |x| fitted to k + 2 limbs: log on grid -(k + 1), the quotient by n floored on that grid,
 //     exp one limb finer than the result's grid, then cut;
 //   or Newton's inverse root y -> y + y (1 - s y^n) / n from a double's 45 bits, doubling to 64 k + 8 bits, then
-//     1 / y one limb finer than the result's grid, then cut (n <= 2^16, k <= 180, where measured faster).
+//     1 / y one limb finer than the result's grid, then cut (n <= 2^16, where measured faster).
 // Odd n: the sign of x; even n and x < 0, n = 0: unsupported (subject::domain), z and out untouched. With an exp basis
 // (plan/fexp.hpp) the exp and log take it where they do (a basis of at least fp_root_basis_k(k) limbs).
 #pragma once
@@ -22,11 +22,11 @@
 namespace sbn4::plan {
 
 enum class fp_root_route : uint8_t { copy = 0, sqrt = 1, cbrt = 2, exp_log = 3, newton = 4 };
-// Newton's inverse root (docs/proofs/fp-pow.md section 4b) takes 4 <= n <= fp_root_newton_nmax at k <= fp_root_newton_kmax
-// (its products and the inverse within the inline range: no frame); the default takes it where it was measured faster
-// (fp_root_route_default)
+// Newton's inverse root (docs/proofs/fp-pow.md section 4b) takes 4 <= n <= fp_root_newton_nmax at any k (to fp_root_kmax);
+// to fp_root_newton_inline_kmax its products and the inverse run inline (no frame), above it on fitted operands at quoted
+// shapes; the default takes it where it was measured faster (fp_root_route_default)
 inline constexpr uint64_t fp_root_newton_nmax = uint64_t(1) << 16;
-inline constexpr int64_t fp_root_newton_kmax = 180;
+inline constexpr int64_t fp_root_newton_inline_kmax = 180;
 fp_root_route fp_root_route_default(int64_t k, uint64_t n) noexcept;
 
 struct fp_root_plan {
