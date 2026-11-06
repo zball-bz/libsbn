@@ -9,7 +9,8 @@
 // the square root of a negative) return a status (code::unsupported, subject::domain, the targets untouched) from the
 // procedural forms and abort (every build) from the operators. Division truncates toward zero (C++'s int): q = trunc(a /
 // b), r = a - q b with r's sign a's.
-// Step 1 (2026-11-06): heap blocks only (mimalloc); the value stack, its escape rules and Ball follow.
+// Storage (step 2, 2026-11-06): small values of objects a scope owns on its value stack, the rest on the heap
+// (cxx/scope.hpp's rules).
 #pragma once
 #include "cxx/block.hpp"
 #include "cxx/scope.hpp"
@@ -19,6 +20,15 @@
 
 namespace sbn4::cxx {
 
+// A new object's block: inside a scope a stack block of `limbs` room (at least the header's) up to stack_max_limbs, else
+// (or no room) the heap; outside every scope the heap (none: the shared zero)
+block *fresh_block(uint64_t limbs);
+inline block *default_block() noexcept {
+    if (scope *s = current_scope)
+        if (block *b = s->take(stack_header_limbs)) return b;
+    return zero_block();
+}
+
 class Integer {
     block *b_;
 
@@ -26,7 +36,7 @@ class Integer {
     friend struct integer_access;
 
 public:
-    Integer() noexcept : b_(zero_block()) {}
+    Integer() noexcept : b_(default_block()) {}
     Integer(long long v);
     Integer(unsigned long long v);
     Integer(long v) : Integer((long long)v) {}
@@ -34,12 +44,12 @@ public:
     Integer(int v) : Integer((long long)v) {}
     Integer(unsigned v) : Integer((unsigned long long)v) {}
     Integer(const Integer &o);
+    // Move construction takes o's block (the new object lives in the innermost scope, inside every scope o's block can
+    // belong to); move assignment takes it only where it outlives this object's scope (else a copy: an outer value never
+    // takes an inner scope's storage)
     Integer(Integer &&o) noexcept : b_(o.b_) { o.b_ = zero_block(); }
     Integer &operator=(const Integer &o);
-    Integer &operator=(Integer &&o) noexcept {
-        std::swap(b_, o.b_);   // (o frees the old block when it ends)
-        return *this;
-    }
+    Integer &operator=(Integer &&o);
     ~Integer() { block_free(b_); }
 
     // |x| as n limbs (the top one nonzero; none for zero) and the sign
@@ -52,7 +62,11 @@ public:
     size_t capacity() const noexcept { return size_t(cap(b_)); }
     bool fits_int64() const noexcept;
     int64_t to_int64() const noexcept;   // (fits_int64: else the low 64 bits, signed)
-    void swap(Integer &o) noexcept { std::swap(b_, o.b_); }
+    void swap(Integer &o) {   // (by the move rules)
+        Integer t(std::move(o));
+        o = std::move(*this);
+        *this = std::move(t);
+    }
     void negate() noexcept {
         if (len(b_)) b_->ns ^= sign_bit;
     }

@@ -16,14 +16,59 @@ namespace sbn4::cxx {
 
 // ---- blocks ----
 namespace {
-alignas(64) block g_zero{0, uint64_t(kind::fixed) << 62};
 alloc_counters g_counters;
 }  // namespace
 
 constinit thread_local scope *current_scope [[gnu::tls_model("initial-exec")]] = nullptr;
 
-block *zero_block() noexcept { return &g_zero; }
 alloc_counters &counters() noexcept { return g_counters; }
+
+scope::~scope() {
+#if SBN4_CHECKED
+    SBN4_REQUIRE(live_ == 0, "sbn4 scope: a value constructed in the scope outlives it (contract 08)");
+    SBN4_UNPOISON(f_.base() + start_.offset, f_.used() - start_.offset);
+    std::memset(f_.base() + start_.offset, 0xeb, f_.used() - start_.offset);   // (poison the released values)
+#endif
+    f_.rewind(start_);
+    current_scope = prev_;
+}
+void scope::settle(size_t top) noexcept {
+    for (;;) {
+        int i = 0;
+        while (i < nholes_ && holes_[i].hi != top) ++i;
+        if (i == nholes_) break;
+        top = holes_[i].lo;
+        holes_[i] = holes_[--nholes_];
+    }
+    // (holes above the new top are stale: drop them)
+    for (int i = 0; i < nholes_;)
+        if (holes_[i].hi > top) holes_[i] = holes_[--nholes_];
+        else ++i;
+    f_.rewind(frame::mark{top});
+}
+block *scope::move_down(block *old, block *dst, uint64_t n) noexcept {
+    const uint64_t c = cap(dst);
+    std::memmove(old, dst, sizeof(block) + size_t(n) * 8);
+    old->ck = c | (uint64_t(kind::stack) << 62);
+#if SBN4_CHECKED
+    --live_;
+#endif
+    f_.rewind(frame::mark{size_t(reinterpret_cast<uint8_t *>(old) - f_.base()) + sizeof(block) + size_t(c) * 8});
+    return old;
+}
+// the scope that holds b (innermost first), or null
+scope *holder(const block *b) noexcept {
+    for (scope *s = current_scope; s; s = s->outer())
+        if (s->holds(b)) return s;
+    return nullptr;
+}
+// how many scopes out from the innermost holds b (-1: none)
+int depth_of(const block *b) noexcept {
+    int d = 0;
+    for (scope *s = current_scope; s; s = s->outer(), ++d)
+        if (s->holds(b)) return d;
+    return -1;
+}
 
 block *block_new(uint64_t limbs) {
     if (limbs > cap_mask) throw std::bad_alloc();
@@ -35,8 +80,17 @@ block *block_new(uint64_t limbs) {
     b->ck = limbs | (uint64_t(kind::heap) << 62);
     return b;
 }
-void block_free(block *b) noexcept {
-    if (kind_of(b) == kind::heap) mi_free(b);
+void block_free_slow(block *b) noexcept {
+    if (kind_of(b) == kind::heap) return mi_free(b);
+    scope *s = holder(b);
+    SBN4_REQUIRE(s, "sbn4 Integer: a stack block outlived its scope (contract 08)");
+    if (s) s->release(b);
+}
+block *fresh_block(uint64_t limbs) {
+    if (scope *s = current_scope)
+        if (limbs <= stack_max_limbs)
+            if (block *b = s->take(limbs > stack_header_limbs ? limbs : stack_header_limbs)) return b;
+    return limbs ? block_new(limbs) : zero_block();
 }
 void *scratch_new(uint64_t bytes) {
     void *p = mi_malloc_aligned(size_t(bytes ? bytes : 1), 64);
@@ -74,21 +128,33 @@ int cmp_mag(const limb *x, uint64_t nx, const limb *y, uint64_t ny) noexcept {
     return 0;
 }
 // The block a result of `need` limbs goes to: r's own when it holds them and (alias_ok, or it is none of the inputs);
-// else a new one
+// else a new one: on the innermost scope's value stack when r belongs to that scope and need <= stack_max_limbs, else
+// the heap
 block *target(Integer &r, uint64_t need, bool alias_ok, const block *x, const block *y) {
     block *b = A::b(r);
     if (kind_of(b) != kind::fixed && cap(b) >= need && (alias_ok || (b != x && b != y))) return b;
+    if (need <= stack_max_limbs && kind_of(b) == kind::stack)
+        if (scope *s = current_scope; s && s->holds(b))
+            if (block *nb = s->take(need ? need : 1)) return nb;
     return block_new(need ? need : 1);
 }
-// r takes dst (its old block freed when replaced), length n stripped, the sign
+// r takes dst (its old block freed when replaced), length n stripped, the sign; a stack result right above r's old
+// block (the top, adjacent) moves down over it
 void commit(Integer &r, block *dst, uint64_t n, bool negative) noexcept {
     n = strip(dst->d(), n);
     dst->ns = n ? n | (negative ? sign_bit : 0) : 0;
     block *&rb = A::b(r);
-    if (dst != rb) {
-        block_free(rb);
-        rb = dst;
+    if (dst == rb) return;
+    if (kind_of(dst) == kind::stack && kind_of(rb) == kind::stack) {
+        scope *s = current_scope;
+        if (s && s->holds(rb) && s->is_top(dst) &&
+            reinterpret_cast<uint8_t *>(rb) + sizeof(block) + cap(rb) * 8 == reinterpret_cast<uint8_t *>(dst)) {
+            rb = s->move_down(rb, dst, n);
+            return;
+        }
     }
+    block_free(rb);
+    rb = dst;
 }
 void set_zero(Integer &r) noexcept {
     block *b = A::b(r);
@@ -148,31 +214,69 @@ void add_signed(Integer &r, const Integer &a, const Integer &b, bool s) {
 }  // namespace
 
 // ---- construction ----
-Integer::Integer(long long v) : b_(zero_block()) {
+Integer::Integer(long long v) : b_(fresh_block(v ? 1 : 0)) {
     if (!v) return;
-    b_ = block_new(1);
     const unsigned long long m = v < 0 ? 0ull - (unsigned long long)v : (unsigned long long)v;
     b_->d()[0] = m;
     b_->ns = 1 | (v < 0 ? sign_bit : 0);
 }
-Integer::Integer(unsigned long long v) : b_(zero_block()) {
+Integer::Integer(unsigned long long v) : b_(fresh_block(v ? 1 : 0)) {
     if (!v) return;
-    b_ = block_new(1);
     b_->d()[0] = v;
     b_->ns = 1;
 }
-Integer::Integer(const Integer &o) : b_(zero_block()) { assign(*this, o.b_, false); }
+Integer::Integer(const Integer &o) : b_(fresh_block(len(o.b_))) {
+    const uint64_t n = len(o.b_);
+    if (!n) return;
+    std::memcpy(b_->d(), o.b_->d(), size_t(n) * 8);
+    b_->ns = o.b_->ns;
+}
 Integer &Integer::operator=(const Integer &o) {
     assign(*this, o.b_, false);
     return *this;
 }
+Integer &Integer::operator=(Integer &&o) {
+    if (this == &o) return *this;
+    block *src = o.b_;
+    // take src where it outlives this object: src not on a value stack, or this object's block held by a scope at least
+    // as deep as src's (an inner scope's object may hold an outer scope's block, never the reverse); else copy
+    bool take = kind_of(src) != kind::stack;
+    if (!take) {
+        const int ds = depth_of(src), dt = kind_of(b_) == kind::stack ? depth_of(b_) : -1;
+        take = dt >= 0 && dt <= ds;
+    }
+    if (!take) {
+        assign(*this, src, false);
+        return *this;
+    }
+    // both on the innermost scope's stack: keep the stack compact (this block with room: copy into it; src the top right
+    // above it: move src down over it)
+    if (kind_of(src) == kind::stack && kind_of(b_) == kind::stack) {
+        scope *s = current_scope;
+        const uint64_t n = len(src);
+        if (s && s->holds(b_) && s->holds(src)) {
+            if (cap(b_) >= n) {
+                std::memcpy(b_->d(), src->d(), size_t(n) * 8);
+                b_->ns = src->ns;
+                return *this;
+            }
+            if (s->is_top(src) &&
+                reinterpret_cast<uint8_t *>(b_) + sizeof(block) + cap(b_) * 8 == reinterpret_cast<uint8_t *>(src)) {
+                b_ = s->move_down(b_, src, n);
+                o.b_ = zero_block();
+                return *this;
+            }
+        }
+    }
+    std::swap(b_, o.b_);   // (o frees the old block when it ends)
+    return *this;
+}
 Integer Integer::from_limbs(const limb *d, size_t n, bool negative) {
-    Integer r;
     n = size_t(strip(d, n));
+    Integer r(fresh_block(n));
     if (!n) return r;
-    block *b = block_new(n);
-    std::memcpy(b->d(), d, n * 8);
-    commit(r, b, n, negative);
+    std::memcpy(A::b(r)->d(), d, n * 8);
+    A::b(r)->ns = n | (negative ? sign_bit : 0);
     return r;
 }
 bool Integer::fits_int64() const noexcept {

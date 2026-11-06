@@ -7,6 +7,10 @@
 // the scratch: with no scope a product above the S tier takes heap scratch of its quote, inside a scope it takes none.
 #include "cxx/integer.hpp"
 #include "support/gate.hpp"
+#include <csignal>
+#include <new>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <vector>
 
 namespace {
@@ -184,6 +188,77 @@ void scratch() {
     ++cases;
 }
 
+// the value stack (step 2): small results of a scope's objects take no heap block; an accumulator stays compact; an
+// outer object never takes an inner scope's storage (move assignment copies, results go to the heap or its own room)
+void value_stack() {
+    auto &cnt = sbn4::cxx::counters();
+    sbn4::region reg;
+    sbn4::region_options o;
+    o.bytes = uint64_t(1) << 26;
+    CHECK(reg.create(o).ok());
+    const Integer a0 = rand_int(3), b0 = rand_int(2), m0 = rand_int(4, false) + Integer(1);
+    Integer outer(5);   // (outside every scope: the heap)
+    {
+        sbn4::cxx::scope sc(reg);
+        uint64_t heap = cnt.blocks.load();
+        Integer a = a0, b = b0, m = m0;
+        Integer x = a * b + a - b, y;
+        sbn4::cxx::mul(y, x, x);
+        CHECK(cnt.blocks.load() == heap && x == a0 * b0 + a0 - b0 && y == x * x);
+        // the accumulator: acc = (acc x + b) mod m, 2000 rounds, the stack's top bounded
+        Integer acc(1);
+        const size_t before = reg.stack().used();
+        size_t peak = before;
+        for (int i = 0; i < 2000; ++i) {
+            acc = acc * x + b;
+            acc = acc % m;
+            if (reg.stack().used() > peak) peak = reg.stack().used();
+        }
+        CHECK_MSG(peak - before <= 4096, "the accumulator's stack grew by %zu bytes", peak - before);
+        CHECK(cnt.blocks.load() == heap);
+        // the same loop by value outside the scope's objects: a reference check
+        Integer acc2(1);
+        for (int i = 0; i < 2000; ++i) acc2 = (acc2 * x + b) % m;
+        CHECK(acc == acc2);
+        // an outer object: move assignment from a stack value copies (to the heap); a result into it never lands here
+        Integer t = a * b + Integer(7);
+        const Integer want = t;
+        heap = cnt.blocks.load();
+        outer = std::move(t);
+        CHECK(cnt.blocks.load() == heap + 1 && outer == want);
+        Integer outer2 = std::move(outer);   // (construction in the scope: takes the heap block)
+        outer = std::move(outer2);           // (back: the heap block, taken)
+        {
+            sbn4::cxx::scope inner(reg);
+            Integer big = rand_int(30);
+            heap = cnt.blocks.load();
+            sbn4::cxx::mul(outer, outer, big);   // (outer's result: the heap, not the inner scope's stack)
+            CHECK(cnt.blocks.load() == heap + 1);
+        }
+        CHECK(outer.size() >= 30);
+        // freeing out of order leaves holes; the scope's end takes them back
+        Integer h1 = a + Integer(1), h2 = b + Integer(2), h3 = a * a;
+        h1 = Integer();
+        CHECK(h2 == b0 + Integer(2) && h3 == a0 * a0);
+    }
+    CHECK(reg.stack().used() == 0 && outer.size() >= 30);
+    // checked builds: a value that outlives its scope aborts at the scope's end (a child process)
+    if (SBN4_CHECKED && !gate::asan) {
+        const pid_t pid = fork();
+        if (pid == 0) {
+            alignas(Integer) static unsigned char buf[sizeof(Integer)];
+            {
+                sbn4::cxx::scope sc(reg);
+                new (buf) Integer(5);   // (never destroyed: it outlives the scope)
+            }
+            _exit(0);
+        }
+        int st = 0;
+        CHECK(pid > 0 && waitpid(pid, &st, 0) == pid && WIFSIGNALED(st) && WTERMSIG(st) == SIGABRT);
+    }
+    ++cases;
+}
+
 }  // namespace
 
 int main() {
@@ -193,6 +268,7 @@ int main() {
     aliasing();
     reuse_and_status();
     scratch();
+    value_stack();
     std::printf("cxx_integer_gate: %llu cases, %.2f s\n", (unsigned long long)cases, gate::seconds() - t0);
     return gate::finish("cxx_integer_gate");
 }
