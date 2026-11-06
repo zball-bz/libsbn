@@ -793,6 +793,21 @@
    ]
   },
   {
+   "name": "ntt48_crt_gate",
+   "sources": [
+    {
+     "path": "tests/gate/ntt48_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ],
+   "args": [
+    "crt"
+   ]
+  },
+  {
    "name": "ntt48_spectrum_gate",
    "sources": [
     {

@@ -170,8 +170,41 @@ void ladder() {
 
 }  // namespace
 
-int main() {
+// Contract 03 "CRT 最大项数" (ntt48_crt_gate: this source with the argument crt, its own 5 s): for each prime count
+// (Flat forced), the largest balanced size before the planner's trunk width steps down (86080 limbs at 4 primes ..
+// 180171 at 10, 2026-11-07): there m (2^T - 1)^2 is closest below the primes' product; all-ones operands (every trunk
+// 2^T - 1: the middle coefficients at the bound's most) multiplied and squared against the reference.
+void crt_capacity() {
+    unsigned cases = 0;
+    const unsigned np_top = gate::asan || gate::tsan ? 5 : 10;
+    for (unsigned np = 4; np <= np_top; ++np) {
+        flat_np = np;
+        auto T_at = [&](size_t n) {
+            sbn4::plan::ntt48_plan p;
+            return query(n, n, false, p).ok() ? int(p.trunk_bits) : -1;
+        };
+        size_t lo = 4096, hi = 1 << 19;   // T_at(lo) the widest, T_at(hi) narrower
+        const int top = T_at(lo);
+        CHECK(top > 0 && T_at(hi) < top);
+        while (hi - lo > 1) {
+            const size_t mid = lo + (hi - lo) / 2;
+            (T_at(mid) == top ? lo : hi) = mid;
+        }
+        CHECK(product(lo, lo, false, 1) && product(lo, lo, true, 1));
+        cases += 2;
+    }
+    flat_np = 0;
+    std::printf("ntt48_crt_gate: CRT capacity, %u all-ones products at the last size of the widest trunk (np 4..%u)\n",
+                cases, np_top);
+}
+
+int main(int argc, char **argv) {
     const double t0 = gate::seconds();
+    if (argc > 1 && !std::strcmp(argv[1], "crt")) {
+        crt_capacity();
+        std::printf("ntt48_crt_gate: %.2f s\n", gate::seconds() - t0);
+        return gate::finish("ntt48_crt_gate");
+    }
     size_t ran = 0;
     // Balanced, 2:1, unbalanced, squares (the rule names Flat at all of them).
     for (size_t n : {16384, 24577, 40000, 65536, 100003, 262144, 524288, 524289, 700001})
