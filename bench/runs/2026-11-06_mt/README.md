@@ -87,42 +87,23 @@ W1 全部 0.993–1.004（一个 rank 的路径不变）。对 W1 的加速（�
 
 `run_bh.sh`、`segs_bh.txt`：fexp、flog、fsin、fatan、fasin、fatan2、fsinh、fatanh 在 hot-w8、hot-w16（bh `--cpuset w8 / w16`，
 fpbench 从 768 limb 起在团队上），版本 v4-1106g（库 974b260e9f4da9c2：本轮 MT 之后、去重之后），k 768..65536，2 种布局；
-重测用 `bench/runs/2026-11-05_log_large/retry.py`。112 段：W8 的 56 段全部入库；W16 的 56 段入库 35 段，21 段 4 次都
-没过卫生线（W16 用 CPU 0–7，桌面的 Firefox、kwin、qq、t3code 在那边：计时开始时占用、兄弟核忙），留待桌面空闲时重测：
-- w16 exp 3072 6143
-- w16 exp 24576 49151
-- w16 exp 49152 65536
-- w16 sin 6144 12287
-- w16 sin 12288 24575
-- w16 sin 24576 49151
-- w16 atan 768 1535
-- w16 atan 3072 6143
-- w16 atan 12288 24575
-- w16 atan 24576 49151
-- w16 atan 49152 65536
-- w16 asin 1536 3071
-- w16 asin 3072 6143
-- w16 asin 6144 12287
-- w16 asin 49152 65536
-- w16 atan2 768 1535
-- w16 atan2 3072 6143
-- w16 atan2 6144 12287
-- w16 sinh 768 1535
-- w16 sinh 6144 12287
-- w16 atanh 24576 49151
+重测用 `bench/runs/2026-11-05_log_large/retry.py`。112 段：W8 的 56 段全部入库；W16 的 56 段当时入库 35 段，21 段 4 次都
+没过卫生线（W16 用 CPU 0–7，桌面的 Firefox、kwin、qq、t3code 在那边：计时开始时占用、兄弟核忙）。同日晚上桌面安静时用同一个
+计时程序（库 974b260e9f4da9c2）重测，又入库 20 段；只剩 **w16 sin 12288 24575** 一段（4 + 4 次都是兄弟核 CPU 21 忙），
+那个带的 W16 sin 由其余的点平均。
 
 对单 rank 的最新一行（CROSS；W1 只测到 16384，exp 的 W1 行只到 4096）：W8 / W1 与 W16 / W1，768..4096 与 4097..16384：
 
 | | W8 | W16 |
 |---|---|---|
-| exp | 0.64 / — | 0.73 / — |
+| exp | 0.64 / — | 0.68 / — |
 | log | 0.55 / 0.23 | 0.59 / 0.18 |
-| sin | 0.45 / 0.29 | 0.42 / 0.27 |
-| atan | 0.34 / 0.25 | 0.26 / 0.19 |
-| asin | 0.35 / 0.26 | 0.40 / 0.18 |
-| atan2 | 0.34 / 0.25 | 0.26 / 0.18 |
-| sinh | 0.65 / 0.22 | 0.58 / 0.18 |
+| sin | 0.45 / 0.29 | 0.42 / 0.24 |
+| atan | 0.34 / 0.25 | 0.30 / 0.19 |
+| asin | 0.35 / 0.26 | 0.31 / 0.19 |
+| atan2 | 0.34 / 0.25 | 0.30 / 0.19 |
+| sinh | 0.65 / 0.22 | 0.70 / 0.18 |
 | atanh | 0.57 / 0.23 | 0.62 / 0.20 |
 
-（W16 的带有缺段，按在场的点平均。）页面：[fexp](http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22fexp%3Alibsbn%3Av4-1106g%22%2C%22base%22%3Atrue%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22hot-w8%22%2C%22hot-w16%22%5D%2C%22bands%22%3A%5B%5B768%2C4096%5D%2C%5B4097%2C16384%5D%2C%5B16385%2C65536%5D%5D%2C%22rel%22%3Atrue%7D)、[flog](http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22flog%3Alibsbn%3Av4-1106g%22%2C%22base%22%3Atrue%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22hot-w8%22%2C%22hot-w16%22%5D%2C%22bands%22%3A%5B%5B768%2C4096%5D%2C%5B4097%2C16384%5D%2C%5B16385%2C65536%5D%5D%2C%22rel%22%3Atrue%7D)、[fsin](http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22fsin%3Alibsbn%3Av4-1106g%22%2C%22base%22%3Atrue%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22hot-w8%22%2C%22hot-w16%22%5D%2C%22bands%22%3A%5B%5B768%2C4096%5D%2C%5B4097%2C16384%5D%2C%5B16385%2C65536%5D%5D%2C%22rel%22%3Atrue%7D)、[fatan](http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22fatan%3Alibsbn%3Av4-1106g%22%2C%22base%22%3Atrue%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22hot-w8%22%2C%22hot-w16%22%5D%2C%22bands%22%3A%5B%5B768%2C4096%5D%2C%5B4097%2C16384%5D%2C%5B16385%2C65536%5D%5D%2C%22rel%22%3Atrue%7D)、[fasin](http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22fasin%3Alibsbn%3Av4-1106g%22%2C%22base%22%3Atrue%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22hot-w8%22%2C%22hot-w16%22%5D%2C%22bands%22%3A%5B%5B768%2C4096%5D%2C%5B4097%2C16384%5D%2C%5B16385%2C65536%5D%5D%2C%22rel%22%3Atrue%7D)、[fatan2](http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22fatan2%3Alibsbn%3Av4-1106g%22%2C%22base%22%3Atrue%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22hot-w8%22%2C%22hot-w16%22%5D%2C%22bands%22%3A%5B%5B768%2C4096%5D%2C%5B4097%2C16384%5D%2C%5B16385%2C65536%5D%5D%2C%22rel%22%3Atrue%7D)、[fsinh](http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22fsinh%3Alibsbn%3Av4-1106g%22%2C%22base%22%3Atrue%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22hot-w8%22%2C%22hot-w16%22%5D%2C%22bands%22%3A%5B%5B768%2C4096%5D%2C%5B4097%2C16384%5D%2C%5B16385%2C65536%5D%5D%2C%22rel%22%3Atrue%7D)、[fatanh](http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22fatanh%3Alibsbn%3Av4-1106g%22%2C%22base%22%3Atrue%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22hot-w8%22%2C%22hot-w16%22%5D%2C%22bands%22%3A%5B%5B768%2C4096%5D%2C%5B4097%2C16384%5D%2C%5B16385%2C65536%5D%5D%2C%22rel%22%3Atrue%7D)。
+（W16 sin 的 4097..16384 带缺 12288 起的一段，按在场的点平均。）页面：[fexp](http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22fexp%3Alibsbn%3Av4-1106g%22%2C%22base%22%3Atrue%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22hot-w8%22%2C%22hot-w16%22%5D%2C%22bands%22%3A%5B%5B768%2C4096%5D%2C%5B4097%2C16384%5D%2C%5B16385%2C65536%5D%5D%2C%22rel%22%3Atrue%7D)、[flog](http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22flog%3Alibsbn%3Av4-1106g%22%2C%22base%22%3Atrue%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22hot-w8%22%2C%22hot-w16%22%5D%2C%22bands%22%3A%5B%5B768%2C4096%5D%2C%5B4097%2C16384%5D%2C%5B16385%2C65536%5D%5D%2C%22rel%22%3Atrue%7D)、[fsin](http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22fsin%3Alibsbn%3Av4-1106g%22%2C%22base%22%3Atrue%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22hot-w8%22%2C%22hot-w16%22%5D%2C%22bands%22%3A%5B%5B768%2C4096%5D%2C%5B4097%2C16384%5D%2C%5B16385%2C65536%5D%5D%2C%22rel%22%3Atrue%7D)、[fatan](http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22fatan%3Alibsbn%3Av4-1106g%22%2C%22base%22%3Atrue%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22hot-w8%22%2C%22hot-w16%22%5D%2C%22bands%22%3A%5B%5B768%2C4096%5D%2C%5B4097%2C16384%5D%2C%5B16385%2C65536%5D%5D%2C%22rel%22%3Atrue%7D)、[fasin](http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22fasin%3Alibsbn%3Av4-1106g%22%2C%22base%22%3Atrue%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22hot-w8%22%2C%22hot-w16%22%5D%2C%22bands%22%3A%5B%5B768%2C4096%5D%2C%5B4097%2C16384%5D%2C%5B16385%2C65536%5D%5D%2C%22rel%22%3Atrue%7D)、[fatan2](http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22fatan2%3Alibsbn%3Av4-1106g%22%2C%22base%22%3Atrue%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22hot-w8%22%2C%22hot-w16%22%5D%2C%22bands%22%3A%5B%5B768%2C4096%5D%2C%5B4097%2C16384%5D%2C%5B16385%2C65536%5D%5D%2C%22rel%22%3Atrue%7D)、[fsinh](http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22fsinh%3Alibsbn%3Av4-1106g%22%2C%22base%22%3Atrue%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22hot-w8%22%2C%22hot-w16%22%5D%2C%22bands%22%3A%5B%5B768%2C4096%5D%2C%5B4097%2C16384%5D%2C%5B16385%2C65536%5D%5D%2C%22rel%22%3Atrue%7D)、[fatanh](http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22fatanh%3Alibsbn%3Av4-1106g%22%2C%22base%22%3Atrue%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22hot-w8%22%2C%22hot-w16%22%5D%2C%22bands%22%3A%5B%5B768%2C4096%5D%2C%5B4097%2C16384%5D%2C%5B16385%2C65536%5D%5D%2C%22rel%22%3Atrue%7D)。
 
