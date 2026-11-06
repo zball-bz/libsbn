@@ -177,9 +177,12 @@ void special_cases() {
     // domain edges: +inf
     CHECK(log(e, r, z.data(), b0r, 64).ok() && mag_is_inf(r.r));
     CHECK(log(e, r, z.data(), bm1, 64).ok() && mag_is_inf(r.r));
-    CHECK(asin(e, r, z.data(), b1, 64).ok() && mag_is_inf(r.r));                 // |x| = 1: the edge
+    const bx b1w{fx{&one, 1, 1}, mag_pow2(-10)};
+    CHECK(asin(e, r, z.data(), b1w, 64).ok() && mag_is_inf(r.r));                // 1 +- 2^-10 reaches past the edge
+    CHECK(asin(e, r, z.data(), b1, 64).ok() && mag_is_finite(r.r) && r.m.e == 1);   // asin 1 = pi / 2 (the closed end)
+    CHECK(acosh(e, r, z.data(), b1w, 64).ok() && mag_is_inf(r.r));
     CHECK(atanh(e, r, z.data(), bhalf_w, 64).ok() && mag_is_inf(r.r));           // 1/2 +- 1/2 reaches 1
-    CHECK(acosh(e, r, z.data(), b1, 64).ok() && mag_is_inf(r.r));                // x = 1: the edge
+    CHECK(acosh(e, r, z.data(), b1, 64).ok() && mag_is_zero(r.r) && sbn4::fp::len(r.m.ns) == 0);   // acosh 1 = 0 exactly
     CHECK(log1p(e, r, z.data(), bm1, 64).ok() && mag_is_inf(r.r));
     // zero midpoints: exp(0 +- r) = 1 +- (e^r - 1), cos(0) = 1, acos(0) = pi / 2, sin(0 +- r) = 0 +- r
     CHECK(exp(e, r, z.data(), b0, 64).ok() && mag_is_zero(r.r) && r.m.e == 1 && sbn4::fp::len(r.m.ns) == 1 && z[0] == 1);
@@ -188,7 +191,7 @@ void special_cases() {
     CHECK(exp(e, r, z.data(), b0r, 64).ok() && z[0] == 1 && mag_cmp(r.r, mag_pow2(-10)) >= 0 && mag_cmp(r.r, mag_pow2(-9)) < 0);
     CHECK(log(e, r, z.data(), b0, 64).ok() && mag_is_inf(r.r));
     // exact: log(1) = 0 exactly up to the rounding term, exp(3) contains e^3
-    CHECK(log(e, r, z.data(), b1, 200).ok() && sbn4::fp::len(r.m.ns) == 0 && mag_is_finite(r.r));
+    CHECK(log(e, r, z.data(), b1, 200).ok() && sbn4::fp::len(r.m.ns) == 0 && mag_is_zero(r.r));
     // huge arguments: sin, cos within [0 +- 1]; exp beyond the format: +inf; tan: +inf
     const bx huge{fx{big2, 600, 2}, mag_zero()};
     CHECK(sin(e, r, z.data(), huge, 64).ok() && sbn4::fp::len(r.m.ns) == 0 && mag_cmp(r.r, mag_pow2(0)) == 0);
@@ -218,6 +221,161 @@ void special_cases() {
     // a radius 2^-1 around 3: exp radius about e^3 (e^0.5 - 1): finite, above 13
     const bx b3w{fx{&three, 1, 1}, mag_pow2(-1)};
     CHECK(exp(e, r, z.data(), b3w, 64).ok() && mag_cmp(r.r, mag_up(13, mag_bits)) > 0 && mag_is_finite(r.r));
+}
+
+// ---- atan2, pow, root, constants, comparisons ----
+// |v - M| + 2^lr <= R
+bool inside(const num &v, int64_t lr, const num &M, const num &Rr, bool exact = false) {
+    num dlt = addn(v, negn(M));
+    dlt.neg = false;
+    if (exact) return cmpabs(dlt, Rr) <= 0;
+    return cmpabs(addn(dlt, lr >= 0 ? num{false, pow2(lr), 0} : num{false, big{1}, -lr}), Rr) <= 0;
+}
+std::vector<num> points_of(const bx &b) {
+    const num M0 = of_fx(b.m);
+    std::vector<num> v{M0};
+    if (b.r.m) {
+        const num rr = of_mag(b.r);
+        v.push_back(addn(M0, rr));
+        v.push_back(addn(M0, negn(rr)));
+        num t = muln(rr, of_int(int64_t(Rg() % 131073) - 65536));
+        t.F += 16;
+        v.push_back(addn(M0, t));
+    }
+    return v;
+}
+int64_t ref_leps(const bxr &r, const limb *z, int64_t p) {
+    const int64_t n = sbn4::fp::len(r.m.ns);
+    return std::min<int64_t>(r.r.e - 192, (n ? detail::top_bits(fx{z, r.m.e, r.m.ns}) : 0) - p - 300);
+}
+enum class two { atan2, pow, root };
+void two_case(two w, const ballv &A, const ballv &B, uint64_t n, int64_t p) {
+    const bx &a = A.b, &b = B.b;
+    const int64_t need = w == two::atan2 ? atan2_need(a, b, p) : w == two::pow ? pow_need(a, b, p) : root_need(a, n, p);
+    std::vector<limb> z(size_t(need) + 8, 0x5a5a5a5a5a5a5a5aull);
+    bxr r{};
+    const sbn4::exec e = reg.exec();
+    const sbn4::status st = w == two::atan2 ? atan2(e, r, z.data(), a, b, p)
+                            : w == two::pow ? pow(e, r, z.data(), a, b, p)
+                                            : root(e, r, z.data(), a, n, p);
+    const char *nm = w == two::atan2 ? "atan2" : w == two::pow ? "pow" : "root";
+    if (!st.ok()) {
+        CHECK_MSG(false, "%s: status at p %lld", nm, (long long)p);
+        return;
+    }
+    ++cases;
+    for (size_t i = size_t(need); i < z.size(); ++i) CHECK_MSG(z[i] == 0x5a5a5a5a5a5a5a5aull, "%s: write beyond need", nm);
+    if (mag_is_inf(r.r)) return;
+    const num M = of_fxr(r.m, z.data()), Rr = of_mag(r.r);
+    const int64_t lr = ref_leps(r, z.data(), p);
+    const std::vector<num> xs = points_of(a), ys = w == two::root ? std::vector<num>{num{}} : points_of(b);
+    for (const num &xa : xs)
+        for (const num &xb : ys) {
+            std::vector<limb> d1, d2;
+            const fx X = to_fx(xa, d1), Y = to_fx(xb, d2);
+            num v;
+            std::vector<limb> zz(size_t(std::max<int64_t>(64, (64 * 64 - lr) / 64 + 64)));
+            sbn4::fp::fxr o{};
+            bool ok = true, exact = false;
+            if (w == two::atan2) {
+                if (!sbn4::fp::len(X.ns) && !sbn4::fp::len(Y.ns)) ok = false;
+                else if (!sbn4::fp::len(X.ns) && !(Y.ns >> 63)) o = sbn4::fp::fxr{0, 0}, exact = true;   // atan2(0, x > 0)
+                else ok = sbn4::fp::atan2(e, o, zz.data(), X, Y, lr).ok();
+            } else if (w == two::pow) {
+                if (!sbn4::fp::len(Y.ns)) o = sbn4::fp::fxr{1, 1}, zz[0] = 1, exact = true;
+                else if (!sbn4::fp::len(X.ns)) o = sbn4::fp::fxr{0, 0}, exact = true;
+                else ok = sbn4::fp::pow(e, o, zz.data(), X, Y, lr).ok();
+            } else {
+                if (!sbn4::fp::len(X.ns)) o = sbn4::fp::fxr{0, 0}, exact = true;
+                else ok = sbn4::fp::root(e, o, zz.data(), X, n, lr).ok();
+            }
+            if (!ok) {
+                ++skipped;
+                continue;
+            }
+            ++points;
+            v = of_fxr(o, zz.data());
+            if (!inside(v, lr, M, Rr, exact)) {
+                num dl = addn(v, negn(M));
+                CHECK_MSG(false, "%s: not contained (p %lld, a.e %lld na %lld ra.e %lld, b.e %lld nb %lld rb.e %lld neg %d%d, n %llu; R.e %lld lr %lld |v-M| 2^%lld M top %lld v top %lld)", nm, (long long)p,
+                      (long long)a.m.e, (long long)sbn4::fp::len(a.m.ns), (long long)a.r.e, (long long)b.m.e, (long long)sbn4::fp::len(b.m.ns), (long long)b.r.e,
+                      int(a.m.ns >> 63), int(b.m.ns >> 63), (unsigned long long)n, (long long)r.r.e, (long long)lr,
+                      (long long)(bitlen(dl.m) - dl.F), (long long)(bitlen(M.m) - M.F), (long long)(bitlen(v.m) - v.F));
+            }
+        }
+}
+num rand_int(uint64_t lim) {   // a random integer in (-lim, lim)
+    const int64_t v = int64_t(Rg() % (2 * lim - 1)) - int64_t(lim - 1);
+    return of_int(v);
+}
+void more_cases() {
+    const sbn4::exec e = reg.exec();
+    for (int64_t p : {2, 53, 64, 200, 1000}) {
+        for (int i = 0; i < 30; ++i) {
+            for (int kind = 0; kind < 3; ++kind) {
+                // atan2 over all four quadrants and the axes
+                const num y = Rg() % 8 ? rand_val(-30, 30, false) : num{}, x = Rg() % 8 ? rand_val(-30, 30, false) : num{};
+                two_case(two::atan2, make(y, kind), make(x, int(Rg() % 3)), 0, p);
+                // pow: x > 0 any y; x < 0 integer y; x around 0 a word y
+                const num xp = rand_val(-10, 10, true), yv = rand_val(-8, 5, false);
+                two_case(two::pow, make(xp, kind), make(yv, int(Rg() % 3)), 0, p);
+                const num xn = rand_val(-4, 4, false), yi = rand_int(40);
+                two_case(two::pow, make(xn, kind), make(yi, 0), 0, p);
+                two_case(two::pow, make(rand_val(-4, 0, false), 2), make(of_int(int64_t(1 + Rg() % 9)), 0), 0, p);
+                // root: n of either parity, x of either sign
+                const uint64_t ns[] = {1, 2, 3, 4, 5, 7, 10, 64, 1001};
+                two_case(two::root, make(rand_val(-30, 30, false), kind), make(num{}, 0), ns[Rg() % 9], p);
+            }
+        }
+        // constants: within a reference 256 bits finer
+        for (int c = 0; c < 6; ++c) {
+            const constant k = constant(c);
+            std::vector<limb> z(size_t(constant_need(k, p)) + 8), zr(size_t(constant_need(k, p + 256)) + 8);
+            bxr r{}, rr{};
+            CHECK(constant_value(e, r, z.data(), k, p).ok() && constant_value(e, rr, zr.data(), k, p + 256).ok());
+            ++cases;
+            const num M = of_fxr(r.m, z.data()), Rr = of_mag(r.r), V = of_fxr(rr.m, zr.data());
+            CHECK_MSG(mag_is_finite(r.r) && inside(V, rr.r.e, M, Rr), "%s: not contained at p %lld", constant_name(k), (long long)p);
+            num Rp = Rr;
+            Rp.m = shl(Rp.m, p - 1);
+            CHECK_MSG(cmpabs(Rp, M) <= 0, "%s: radius above |M| 2^(1 - p) at p %lld", constant_name(k), (long long)p);
+        }
+    }
+    // atan2 specials: the origin, the cut, exact points on the cut (pi)
+    {
+        std::vector<limb> z(64);
+        bxr r{};
+        limb one = 1;
+        const bx m1{fx{&one, 1, 1 | sbn4::fp::sign_bit}, mag_zero()}, zw{fx{nullptr, 0, 0}, mag_pow2(-20)}, z0{fx{nullptr, 0, 0}, mag_zero()};
+        CHECK(atan2(e, r, z.data(), zw, m1, 64).ok() && mag_is_inf(r.r));                          // crosses the cut
+        CHECK(atan2(e, r, z.data(), z0, m1, 64).ok() && mag_is_finite(r.r) && r.m.e == 1 &&
+          z[sbn4::fp::len(r.m.ns) - 1] == 3);   // pi
+        CHECK(atan2(e, r, z.data(), z0, z0, 64).ok() && mag_is_inf(r.r));
+        CHECK(pow(e, r, z.data(), m1, bx{fx{&one, 0, 1}, mag_zero()}, 64).ok() && mag_is_inf(r.r));  // (-1)^(2^-64)
+        CHECK(root(e, r, z.data(), m1, 2, 64).ok() && mag_is_inf(r.r));
+        CHECK(root(e, r, z.data(), m1, 3, 64).ok() && mag_is_finite(r.r));
+        CHECK(root(e, r, z.data(), zw, 3, 64).ok() && sbn4::fp::len(r.m.ns) == 0 && mag_cmp(r.r, mag_root(mag_pow2(-20), 3)) == 0);
+        CHECK(pow(e, r, z.data(), zw, bx{fx{&one, 1, 1}, mag_zero()}, 64).ok() && mag_cmp(r.r, mag_pow2(-20)) == 0);
+        CHECK(pow(e, r, z.data(), m1, z0, 64).ok() && mag_is_zero(r.r) && z[0] == 1);              // x^0 = 1
+    }
+    // comparisons against the exact intervals
+    for (int i = 0; i < 4000; ++i) {
+        const num va = rand_val(-10, 10, false), vb = i % 3 ? addn(va, rand_val(-80, 2, false)) : rand_val(-10, 10, false);
+        const ballv A = make(va, int(Rg() % 3)), B = make(vb, int(Rg() % 3));
+        std::vector<limb> s(size_t(cmp_need(A.b, B.b)) + 1);
+        const tri t = cmp(s.data(), A.b, B.b);
+        const num ra = of_mag(A.b.r), rb = of_mag(B.b.r), ma = of_fx(A.b.m), mb = of_fx(B.b.m);
+        const num gap_ab = addn(addn(mb, negn(rb)), negn(addn(ma, ra)));   // min b - max a
+        const num gap_ba = addn(addn(ma, negn(ra)), negn(addn(mb, rb)));   // min a - max b
+        ++cases;
+        if (t == tri::lt) CHECK(!gap_ab.neg && !gap_ab.m.empty());
+        else if (t == tri::gt) CHECK(!gap_ba.neg && !gap_ba.m.empty());
+        else if (t == tri::eq) CHECK(!A.b.r.m && !B.b.r.m && cmpabs(addn(ma, negn(mb)), num{}) == 0);
+        else {   // unknown: the intervals meet, or the gap is within 2^-28 of the radii
+            const num slack{false, addn(ra, rb).m, addn(ra, rb).F + 28};
+            CHECK((gap_ab.neg || cmpabs(gap_ab, slack) <= 0) && (gap_ba.neg || cmpabs(gap_ba, slack) <= 0));
+        }
+    }
 }
 
 }  // namespace
@@ -256,6 +414,7 @@ int main() {
             }
         }
     }
+    more_cases();
     std::printf("ball_elem_gate: %llu cases, %llu points (%llu outside the domain), %.2f s\n", (unsigned long long)cases,
                 (unsigned long long)points, (unsigned long long)skipped, gate::seconds() - t0);
     return gate::finish("ball_elem_gate");

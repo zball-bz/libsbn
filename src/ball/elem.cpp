@@ -3,6 +3,7 @@
 // radius's size for the midpoint's leps, the fp function (once more finer when the estimate was high), the radius from a
 // bound of |f'| over the ball (mag arithmetic, rounded up).
 #include "ball/elem.hpp"
+#include "series/constant.hpp"
 #include <cmath>
 
 namespace sbn4::ball {
@@ -20,6 +21,7 @@ using detail::top_bits;
 
 const mag one = mag_pow2(0), two = mag_pow2(1);
 constexpr double log2e = 1.4426950408889634;
+constexpr int64_t exactly_zero = -(int64_t(1) << 59);   // the fp tops of an exactly zero value: -2^60 (log 1, atan2(0, x > 0))
 constexpr int64_t retry_bits = 128;   // the second run at most this much finer (two limbs)
 constexpr int64_t min_leps = -fp::max_leps + 66;   // the finest leps a run takes (64 L + 2, within the fp range)
 constexpr int64_t finer(int64_t leps) noexcept { return leps - retry_bits < min_leps ? min_leps : leps - retry_bits; }
@@ -113,9 +115,20 @@ at0 value_at_zero(fn f) {
     }
 }
 
-// The ball in f's domain (the whole ball: the radius counted), m's lower / upper |m| bounds Al, A
+// The ball in f's domain (the whole ball: the radius counted), m's lower / upper |m| bounds Al, A; an exact point may be
+// a closed end (asin, acos of +-1, acosh of 1)
 bool in_domain(fn f, const fx &m, const mag &r) {
     const mag A = mag_of(m), Al = mag_low(m);
+    if (!r.m) {
+        switch (f) {
+        case fn::log: return !is_zero(m) && !is_neg(m);
+        case fn::log1p: return !is_neg(m) || detail::abs_cmp_mag(m, one) < 0;
+        case fn::asin: case fn::acos: return detail::abs_cmp_mag(m, one) <= 0;
+        case fn::atanh: return detail::abs_cmp_mag(m, one) < 0;
+        case fn::acosh: return !is_neg(m) && detail::abs_cmp_mag(m, one) >= 0;
+        default: return true;
+        }
+    }
     switch (f) {
     case fn::log: return !is_zero(m) && !is_neg(m) && !mag_is_zero(mag_sub_lower(Al, r));
     case fn::log1p:
@@ -251,6 +264,33 @@ leps_pair leps_of(fn f, const fx &m, const mag &r, int64_t p) {
 
 constexpr bxr none_ball() noexcept { return bxr{fxr{0, 0}, mag_inf()}; }
 
+// The midpoint by run(leps, m) at the estimate's leps, once more (at most retry_bits finer) when the result shows the
+// estimate was high by more than 3 bits and the radius does not dominate. ok: m and leps set; else run's status.
+template <class Run> status run_estimated(Run &&run, const estimate &s, int64_t p, const limb *z, fxr &m, int64_t &leps) {
+    leps = pick(s.tb, p, s.rtop, 2);
+    status st = run(leps, m);
+    if (!st.ok()) return st;
+    const int64_t n = fp::len(m.ns), tr = n ? top_bits(fx{z, m.e, m.ns}) : no_top;
+    if (tr < s.tb - 3 && s.rtop - trim_bits < leps) {
+        int64_t l2 = n ? pick(tr, p, s.rtop, 2) : finer(leps);
+        if (l2 < finer(leps)) l2 = finer(leps);
+        if (l2 < leps) {
+            st = run(l2, m);
+            if (!st.ok()) return st;
+            leps = l2;
+        }
+    }
+    return ok_status();
+}
+// an estimate's log2 values to bits (non-finite or far out: the fallback)
+int64_t bits_of(double l, int64_t fallback) {
+    return std::isfinite(l) && std::fabs(l) < 0x1p60 ? int64_t(std::ceil(l)) + 2 : fallback;
+}
+int64_t clamp_top(int64_t et) {
+    constexpr int64_t lim = int64_t(1) << 54;
+    return 64 * (et < -lim ? -lim : et > lim ? lim : et);
+}
+
 }  // namespace
 
 const char *fn_name(fn f) noexcept {
@@ -268,6 +308,7 @@ int64_t fn_need(fn f, const bx &x, int64_t p) noexcept {
         const limb u = 1;
         return fp::atan2_need(fx{&u, 1, 1}, fx{nullptr, 0, 0}, pick(1, clamp_prec(p), no_top, 2));
     }
+    if (fp_top(f, x.m) <= exactly_zero) return 0;
     return fp_need(f, x.m, leps_of(f, x.m, x.r, p).finest);
 }
 
@@ -291,35 +332,244 @@ status fn_call(fn f, const exec &e, bxr &out, limb *z, const bx &x, int64_t p) n
         if (!radius(f, x.m, x.r, F, R)) return out = none_ball(), ok_status();
         return out = bxr{m, mag_add(R, rnd)}, ok_status();
     }
+    if (fp_top(f, x.m) <= exactly_zero) {   // (log 1, acosh 1: the value exactly 0)
+        mag R;
+        if (!radius(f, x.m, x.r, mag_zero(), R)) return out = none_ball(), ok_status();
+        return out = bxr{fxr{0, 0}, R}, ok_status();
+    }
     const estimate s = estimate_of(f, x.m, x.r);
-    int64_t leps = pick(s.tb, p, s.rtop, 2);
+    int64_t leps = 0;
     fxr m{};
-    status st = fp_call(f, e, m, z, x.m, leps);
+    const status st = run_estimated([&](int64_t l, fxr &o) { return fp_call(f, e, o, z, x.m, l); }, s, p, z, m, leps);
     if (!st.ok()) {
         if (st.c != code::unsupported) return st;   // (insufficient: the caller's room)
         // beyond the fp range: sin, cos of a huge argument are within [-1, 1]; the rest has no finite bound
         out = (f == fn::sin || f == fn::cos) ? bxr{fxr{0, 0}, one} : none_ball();
         return ok_status();
     }
-    // the estimate high by more than 3 bits (a near-zero value): once more, at most retry_bits finer
-    const int64_t n = fp::len(m.ns), tr = n ? top_bits(fx{z, m.e, m.ns}) : no_top;
-    if (tr < s.tb - 3 && s.rtop - trim_bits < leps) {
-        int64_t l2 = n ? pick(tr, p, s.rtop, 2) : finer(leps);
-        if (l2 < finer(leps)) l2 = finer(leps);
-        if (l2 < leps) {
-            st = fp_call(f, e, m, z, x.m, l2);
-            if (!st.ok()) {
-                if (st.c != code::unsupported) return st;
-                out = (f == fn::sin || f == fn::cos) ? bxr{fxr{0, 0}, one} : none_ball();
-                return ok_status();
-            }
-            leps = l2;
-        }
-    }
     const mag rnd = mag_pow2(leps), F = mag_add(mag_of(fx{z, m.e, m.ns}), rnd);
     mag R;
     if (!radius(f, x.m, x.r, F, R)) return out = none_ball(), ok_status();
     out = bxr{m, mag_add(R, rnd)};
+    return ok_status();
+}
+
+// ======== atan2, pow, root, constants ========
+namespace {
+
+const mag half_pi_up = mag_set_d(1.5707963267948968), ln2_up = mag_set_d(0.6931471805599454);
+
+// atan2's specials: none when an input radius is +inf, both midpoints are 0, the box reaches the origin (rx + ry at
+// least max(|mx|, |my|), a lower bound of the midpoint's distance) or crosses the cut (y around 0 with ry > 0, x not
+// positive). R = (pi / 2) (rx + ry) / rho: a point within delta < rho of p turns by at most asin(delta / rho).
+bool atan2_radius(const bx &y, const bx &x, mag &R) {
+    if (mag_is_inf(y.r) || mag_is_inf(x.r) || (is_zero(y.m) && is_zero(x.m))) return false;
+    const mag delta = mag_add(y.r, x.r), rho = mag_max(mag_low(x.m), mag_low(y.m));
+    if (delta.m && mag_cmp(delta, rho) >= 0) return false;
+    if (y.r.m && contains_zero(y) && (is_neg(x.m) || contains_zero(x))) return false;
+    R = delta.m ? mag_div(mag_mul(half_pi_up, delta), rho) : mag_zero();
+    return true;
+}
+estimate atan2_estimate(const fx &y, const fx &x, const mag &delta) {
+    const int64_t fallback = clamp_top(fp::atan2_top(y, x));
+    double yd = 0, xd = 0;
+    if ((!is_zero(y) && !to_d(y, yd)) || (!is_zero(x) && !to_d(x, xd))) return estimate{fallback, no_top};
+    const double fd = std::atan2(yd, xd);
+    int64_t tb = fd != 0 ? bits_of(std::log2(std::fabs(fd)), fallback) : fallback;
+    if (tb > fallback) tb = fallback;
+    const int64_t rtop = delta.m ? bits_of(std::log2(mag_get_d(delta)) - std::log2(std::hypot(xd, yd)) + 1, no_top) : no_top;
+    return estimate{tb, rtop};
+}
+
+// pow's case: one (the result exactly 1), zero_base (x's midpoint 0: [0 +- rx^n]), power (x around 0, y an exact
+// positive word n: R = n rx (|mx| + rx)^(n - 1)), log (x excludes 0: w = y log|x| moves by at most ry (|log mx| + Lr) +
+// |my| Lr, Lr = rx / (|mx| - rx); R = |x^y| (e^dw - 1)), unit (y's midpoint 0: the midpoint 1, the same dw), none
+enum class pcase : uint8_t { one, zero_base, power, log, unit, none };
+bool small_word(const fx &y, uint64_t &n) {
+    if (!fp::pow_y_integer(y) || (y.ns & fp::sign_bit) || y.e != 1 || fp::len(y.ns) != 1) return false;
+    n = y.d[0];
+    return true;
+}
+pcase pow_case(const bx &x, const bx &y) {
+    if (mag_is_inf(x.r) || mag_is_inf(y.r)) return pcase::none;
+    uint64_t n = 0;
+    if (is_zero(y.m)) {
+        if (!y.r.m) return pcase::one;
+        return sign(x) == tri::gt ? pcase::unit : pcase::none;
+    }
+    const bool yint = !y.r.m && fp::pow_y_integer(y.m);
+    if (is_zero(x.m)) return !y.r.m && small_word(y.m, n) ? pcase::zero_base : pcase::none;
+    if (!mag_is_zero(mag_sub_lower(mag_low(x.m), x.r))) return is_neg(x.m) && !yint ? pcase::none : pcase::log;
+    return !y.r.m && small_word(y.m, n) ? pcase::power : pcase::none;
+}
+// the change of w = y log|x| over the balls (log and unit cases)
+mag pow_dw(const bx &x, const bx &y) {
+    const mag d = mag_sub_lower(mag_low(x.m), x.r), Lr = x.r.m ? mag_div(x.r, d) : mag_zero();
+    const int64_t tb = top_bits(x.m);
+    const mag Lm = mag_mul(mag_up(uint64_t(tb < 0 ? -tb : tb) + 1, mag_bits), ln2_up);   // |log mx| <= (|tb| + 1) ln 2
+    return mag_add(mag_mul(y.r, mag_add(Lm, Lr)), mag_mul(mag_of(y.m), Lr));
+}
+estimate pow_estimate(const bx &x, const bx &y) {
+    const int64_t fallback = clamp_top(fp::pow_top(x.m, y.m));
+    double xd = 0, yd = 0;
+    if (!to_d(x.m, xd) || !to_d(y.m, yd)) return estimate{fallback, no_top};
+    const double l = yd * std::log2(std::fabs(xd));
+    int64_t tb = bits_of(l, fallback);
+    if (tb > fallback) tb = fallback;
+    const double dw = mag_get_d(y.r) * std::fabs(std::log(std::fabs(xd))) + std::fabs(yd) * mag_get_d(x.r) / std::fabs(xd);
+    return estimate{tb, dw > 0 ? bits_of(l + std::log2(dw), no_top) : no_top};
+}
+
+// root's case: zero (exactly 0), odd_zero (x's midpoint 0, n odd: [0 +- rx^(1/n)]), deriv (|mx| > rx: the derivative
+// xi^(1/n - 1) / n decreases, so at most root(d) / (n d) <= |f| / (n d) over the ball: R = rx |f| / (n d), d = |mx| -
+// rx), holder (n odd, x around 0: R = 2 (|mx| + rx)^(1/n)), none (n = 0, an even root of
+// a ball reaching below 0, +inf)
+enum class rcase : uint8_t { zero, odd_zero, deriv, holder, none };
+rcase root_case(const bx &x, uint64_t n) {
+    if (!n || mag_is_inf(x.r)) return rcase::none;
+    const bool odd = n & 1;
+    if (is_zero(x.m)) return !x.r.m ? rcase::zero : odd ? rcase::odd_zero : rcase::none;
+    if (!odd && is_neg(x.m)) return rcase::none;
+    if (!mag_is_zero(mag_sub_lower(mag_low(x.m), x.r))) return rcase::deriv;
+    return odd ? rcase::holder : rcase::none;
+}
+estimate root_estimate(const bx &x, uint64_t n) {
+    const int64_t fallback = clamp_top(fp::root_top(x.m, n));
+    double xd = 0;
+    if (!to_d(x.m, xd)) return estimate{fallback, no_top};
+    const double l = std::log2(std::fabs(xd)) / double(n);
+    int64_t tb = bits_of(l, fallback);
+    if (tb > fallback) tb = fallback;
+    const double rd = mag_get_d(x.r);
+    return estimate{tb, rd > 0 ? bits_of(std::log2(rd) + l - std::log2(double(n) * std::fabs(xd)), no_top) : no_top};
+}
+
+series::constant_id id_of(constant c) {
+    switch (c) {
+    case constant::pi: return series::constant_id::pi;
+    case constant::e: return series::constant_id::e;
+    case constant::log2: return series::constant_id::log2;
+    case constant::zeta3: return series::constant_id::zeta3;
+    case constant::catalan: return series::constant_id::catalan;
+    default: return series::constant_id::gamma;
+    }
+}
+// the constant's leps: |value| < 2^tb, tb - p - guard bits, within the query's [-2^40, 0]
+int64_t constant_leps(constant c, int64_t p) {
+    const int64_t tb = int64_t(std::ceil(series::constant_of(id_of(c)).log2_value)) + 1;
+    int64_t l = tb - clamp_prec(p) - guard_bits;
+    constexpr int64_t lo = -(int64_t(1) << 40);
+    return l > 0 ? 0 : l < lo ? lo : l;
+}
+
+}  // namespace
+
+int64_t atan2_need(const bx &y, const bx &x, int64_t p) noexcept {
+    mag R;
+    if (!atan2_radius(y, x, R) || fp::atan2_top(y.m, x.m) <= exactly_zero) return 0;
+    const estimate s = atan2_estimate(y.m, x.m, mag_add(y.r, x.r));
+    return fp::atan2_need(y.m, x.m, finer(pick(s.tb, clamp_prec(p), s.rtop, 2)));
+}
+status atan2(const exec &e, bxr &out, limb *z, const bx &y, const bx &x, int64_t p) noexcept {
+    mag R;
+    if (!atan2_radius(y, x, R)) return out = none_ball(), ok_status();
+    if (fp::atan2_top(y.m, x.m) <= exactly_zero) return out = bxr{fxr{0, 0}, R}, ok_status();   // (y = 0, x > 0)
+    p = clamp_prec(p);
+    const estimate s = atan2_estimate(y.m, x.m, mag_add(y.r, x.r));
+    int64_t leps = 0;
+    fxr m{};
+    const status st = run_estimated([&](int64_t l, fxr &o) { return fp::atan2(e, o, z, y.m, x.m, l); }, s, p, z, m, leps);
+    if (!st.ok()) return st.c == code::unsupported ? (out = none_ball(), ok_status()) : st;
+    out = bxr{m, mag_add(R, mag_pow2(leps))};
+    return ok_status();
+}
+
+int64_t pow_need(const bx &x, const bx &y, int64_t p) noexcept {
+    switch (pow_case(x, y)) {
+    case pcase::one: case pcase::unit: return 1;
+    case pcase::log: case pcase::power: {
+        const estimate s = pow_estimate(x, y);
+        const int64_t k = fp::pow_need(x.m, y.m, finer(pick(s.tb, clamp_prec(p), s.rtop, 2)));
+        return k >= fp::pow_over ? 0 : k;
+    }
+    default: return 0;
+    }
+}
+status pow(const exec &e, bxr &out, limb *z, const bx &x, const bx &y, int64_t p) noexcept {
+    p = clamp_prec(p);
+    const pcase c = pow_case(x, y);
+    switch (c) {
+    case pcase::none: return out = none_ball(), ok_status();
+    case pcase::one: return z[0] = 1, out = bxr{fxr{1, 1}, mag_zero()}, ok_status();
+    case pcase::unit: return z[0] = 1, out = bxr{fxr{1, 1}, mag_expm1(pow_dw(x, y))}, ok_status();
+    case pcase::zero_base: return out = bxr{fxr{0, 0}, mag_pow(x.r, y.m.d[0])}, ok_status();
+    default: break;
+    }
+    if (fp::pow_need(x.m, y.m, 0) >= fp::pow_over) return out = none_ball(), ok_status();   // (beyond the format)
+    const estimate s = pow_estimate(x, y);
+    int64_t leps = 0;
+    fxr m{};
+    const status st = run_estimated([&](int64_t l, fxr &o) { return fp::pow(e, o, z, x.m, y.m, l); }, s, p, z, m, leps);
+    if (!st.ok()) return st.c == code::unsupported ? (out = none_ball(), ok_status()) : st;
+    const mag rnd = mag_pow2(leps), F = mag_add(mag_of(fx{z, m.e, m.ns}), rnd);
+    mag R;
+    if (c == pcase::log) {
+        R = mag_mul(F, mag_expm1(pow_dw(x, y)));
+    } else {   // power: n rx (|mx| + rx)^(n - 1)
+        const uint64_t n = y.m.d[0];
+        R = mag_mul(mag_mul(mag_up(n, mag_bits), x.r), mag_pow(mag_add(mag_of(x.m), x.r), n - 1));
+    }
+    out = bxr{m, mag_add(R, rnd)};
+    return ok_status();
+}
+
+int64_t root_need(const bx &x, uint64_t n, int64_t p) noexcept {
+    const rcase c = root_case(x, n);
+    if (c != rcase::deriv && c != rcase::holder) return 0;
+    const estimate s = root_estimate(x, n);
+    return fp::root_need(x.m, n, finer(pick(s.tb, clamp_prec(p), s.rtop, 2)));
+}
+status root(const exec &e, bxr &out, limb *z, const bx &x, uint64_t n, int64_t p) noexcept {
+    p = clamp_prec(p);
+    const rcase c = root_case(x, n);
+    switch (c) {
+    case rcase::none: return out = none_ball(), ok_status();
+    case rcase::zero: return out = bxr{fxr{0, 0}, mag_zero()}, ok_status();
+    case rcase::odd_zero: return out = bxr{fxr{0, 0}, mag_root(x.r, n)}, ok_status();
+    default: break;
+    }
+    const estimate s = root_estimate(x, n);
+    int64_t leps = 0;
+    fxr m{};
+    const status st = run_estimated([&](int64_t l, fxr &o) { return fp::root(e, o, z, x.m, n, l); }, s, p, z, m, leps);
+    if (!st.ok()) return st.c == code::unsupported ? (out = none_ball(), ok_status()) : st;
+    const mag rnd = mag_pow2(leps), F = mag_add(mag_of(fx{z, m.e, m.ns}), rnd);
+    mag R = mag_zero();
+    if (c == rcase::holder) {
+        R = mag_mul_2exp(mag_root(mag_add(mag_of(x.m), x.r), n), 1);
+    } else if (x.r.m) {
+        const mag d = mag_sub_lower(mag_low(x.m), x.r);
+        R = mag_div(mag_mul(x.r, F), mag_mul_lower(mag_down(n, mag_bits), d));
+    }
+    out = bxr{m, mag_add(R, rnd)};
+    return ok_status();
+}
+
+const char *constant_name(constant c) noexcept { return series::constant_name(id_of(c)); }
+int64_t constant_need(constant c, int64_t p) noexcept {
+    series::constant_plan q;
+    if (!series::constant_query(id_of(c), constant_leps(c, p), series::series_limits{}, series::series_switches{}, q).ok())
+        return 0;
+    return q.limbs;
+}
+status constant_value(const exec &e, bxr &out, limb *z, constant c, int64_t p) noexcept {
+    series::constant_plan q;
+    const uint64_t room = e.stack.room(1);
+    const status s = series::constant_query(id_of(c), constant_leps(c, p),
+                                            series::series_limits{room ? room : 1, e.team.t ? e.team.width : 1u},
+                                            series::series_switches{}, q);
+    if (!s.ok()) return s;
+    out = bxr{series::constant_execute(q, e, z), mag_pow2(q.leps)};
     return ok_status();
 }
 

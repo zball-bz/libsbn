@@ -472,4 +472,45 @@ inline int64_t sqrt_need(const bx &a, int64_t p) noexcept {
     return detail::exec_plan(detail::unop::sqrt, e, out, z, a, detail::sqrt_plan(a, p));
 }
 
+// ---- signs and comparisons (contract 04: three-valued; never fail) ----
+enum class tri : int8_t { lt = -1, eq = 0, gt = 1, unknown = 2 };
+namespace detail {
+// sign(|x| - r) exactly (x's limbs below its top two read only on a tie of the top 30 bits)
+inline int abs_cmp_mag(const fx &x, const mag &r) noexcept {
+    const int64_t n = fp::len(x.ns);
+    if (!n) return r.m ? -1 : (mag_is_inf(r) ? -1 : 0);
+    if (mag_is_inf(r)) return -1;
+    if (!r.m) return 1;
+    const int64_t tb = top_bits(x);   // |x| in [2^(tb - 1), 2^tb); r in [2^(r.e - 1), 2^r.e)
+    if (tb != r.e) return tb > r.e ? 1 : -1;
+    const limb t1 = x.d[n - 1], t2 = n >= 2 ? x.d[n - 2] : 0;
+    const int c = __builtin_clzll(t1);
+    const limb X = c ? (t1 << c) | (t2 >> (64 - c)) : t1;   // x's top 64 bits from its top bit
+    const uint64_t top30 = X >> 34;
+    if (top30 != r.m) return top30 > r.m ? 1 : -1;
+    if (X & ((uint64_t(1) << 34) - 1)) return 1;
+    if (c ? (t2 << c) != 0 : t2 != 0) return 1;   // (t2's bits below X)
+    for (int64_t i = n - 3; i >= 0; --i)
+        if (x.d[i]) return 1;
+    return 0;
+}
+}  // namespace detail
+// The ball's sign: lt (all negative), gt (all positive), eq (exactly zero), unknown (contains 0, not exactly zero)
+inline tri sign(const bx &a) noexcept {
+    if (mag_is_inf(a.r)) return tri::unknown;
+    if (detail::is_zero(a.m)) return a.r.m ? tri::unknown : tri::eq;
+    if (detail::abs_cmp_mag(a.m, a.r) <= 0) return tri::unknown;
+    return detail::is_neg(a.m) ? tri::lt : tri::gt;
+}
+inline bool contains_zero(const bx &a) noexcept {
+    return mag_is_inf(a.r) || detail::abs_cmp_mag(a.m, a.r) <= 0;
+}
+// a against b: lt / gt when every value of a is below / above every value of b, eq when both are the same exact value,
+// else unknown. Scratch: cmp_need(a, b) limbs (the difference at full precision, its midpoint trimmed to the radii)
+inline int64_t cmp_need(const bx &a, const bx &b) noexcept { return sub_need(a, b, max_prec); }
+inline tri cmp(limb *scratch, const bx &a, const bx &b) noexcept {
+    const bxr d = sub(scratch, a, b, max_prec);
+    return sign(bx{fx{scratch, d.m.e, d.m.ns}, d.r});
+}
+
 }  // namespace sbn4::ball

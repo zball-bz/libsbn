@@ -232,6 +232,27 @@ inline mag mag_cbrt(const mag &a, bool up = true) noexcept {
     const double c = std::cbrt(std::ldexp(double(a.m), int(s)));
     return mag_mul_2exp(up ? mag_set_d(c * (1 + 0x1p-40)) : mag_set_d_lower(c * (1 - 0x1p-40)), q);
 }
+// a^k rounded up / down (k >= 0; binary powering)
+constexpr mag mag_pow(const mag &a, uint64_t k, bool up = true) noexcept {
+    mag r = mag_pow2(0), b = a;
+    for (; k; k >>= 1) {
+        if (k & 1) r = up ? mag_mul(r, b) : mag_mul_lower(r, b);
+        if (k > 1) b = up ? mag_mul(b, b) : mag_mul_lower(b, b);
+    }
+    return r;
+}
+// a^(1/n) rounded up / down (n >= 1): a = (m 2^s) 2^(n q), s in [0, n); (m 2^s)^(1/n) = 2^((log2 m + s) / n), the
+// exponent in [0, 1 + 30 / n) within 2^-50 in a double; libm's exp2 within an ulp, times 1 +- 2^-40
+inline mag mag_root(const mag &a, uint64_t n, bool up = true) noexcept {
+    if (!a.m || n == 1) return a;
+    const int64_t t = a.e - mag_bits;
+    const __int128 nn = __int128(n);
+    __int128 q = t >= 0 ? __int128(t) / nn : -((-__int128(t) + nn - 1) / nn);
+    const __int128 s = __int128(t) - nn * q;   // [0, n)
+    const double v = (std::log2(double(a.m)) + double(s)) / double(n);
+    const double c = std::exp2(v);
+    return mag_mul_2exp(up ? mag_set_d(c * (1 + 0x1p-40)) : mag_set_d_lower(c * (1 - 0x1p-40)), int64_t(q));
+}
 // exp(a) - 1 rounded up: libm's expm1 of a's exact double (within an ulp: glibc's documented bound) times 1 + 2^-40;
 // below 2^-1000 a + a^2 (exp(a) - 1 <= a + (e - 2) a^2 for a <= 1); +inf from 710 on
 inline mag mag_expm1(const mag &a) noexcept {

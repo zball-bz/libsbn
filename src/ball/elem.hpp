@@ -59,4 +59,25 @@ SBN4_BALL_FN(atanh)
 SBN4_BALL_FN(cbrt)
 #undef SBN4_BALL_FN
 
+// atan2(y, x): R = (pi / 2) (ry + rx) / max(|my|, |mx|); +inf when the box reaches the origin or crosses the cut (y
+// around 0 with ry > 0 and x not positive)
+int64_t atan2_need(const bx &y, const bx &x, int64_t p) noexcept;
+[[nodiscard]] status atan2(const exec &e, bxr &out, limb *z, const bx &y, const bx &x, int64_t p) noexcept;
+// x^y: y = 0 exactly: 1; x around 0: only an exact positive word y (n rx (|mx| + rx)^(n - 1)); x < 0: only an exact
+// integer y; else by w = y log|x|: R = |x^y| (e^dw - 1), dw = ry (|log mx| + Lr) + |my| Lr, Lr = rx / (|mx| - rx)
+int64_t pow_need(const bx &x, const bx &y, int64_t p) noexcept;
+[[nodiscard]] status pow(const exec &e, bxr &out, limb *z, const bx &x, const bx &y, int64_t p) noexcept;
+// x^(1/n), n >= 1 (odd n: x of either sign): |mx| > rx: R = rx |f| / (n d), d = |mx| - rx; an odd root
+// around 0: 2 (|mx| + rx)^(1/n); an even root of a ball reaching below 0: +inf
+int64_t root_need(const bx &x, uint64_t n, int64_t p) noexcept;
+[[nodiscard]] status root(const exec &e, bxr &out, limb *z, const bx &x, uint64_t n, int64_t p) noexcept;
+
+// Constants at precision p (series/constant.hpp: the catalog's formulas, their tables to 8192 fraction bits): the
+// midpoint within 2^leps, leps = top - p - guard_bits (at most 2^40 bits); the radius 2^leps. Statuses as the query's
+// (insufficient: e.stack's room below the plan's quote). Both calls hold the 62.5 KB query plan on the machine stack.
+enum class constant : uint8_t { pi, e, log2, zeta3, catalan, gamma };
+const char *constant_name(constant c) noexcept;
+int64_t constant_need(constant c, int64_t p) noexcept;
+[[nodiscard]] status constant_value(const exec &e, bxr &out, limb *z, constant c, int64_t p) noexcept;
+
 }  // namespace sbn4::ball

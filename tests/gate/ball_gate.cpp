@@ -87,6 +87,39 @@ void mag_cases() {
         const mag m = mag_set_d(d);
         CHECK(mag_get_d(m) >= d && mag_get_d(m) <= d * (1 + 0x1p-28));
     }
+    // signs: a ball touching 0 has none
+    {
+        limb one = 1, two = 2;
+        CHECK(sign(bx{fx{&one, 1, 1}, mag_pow2(0)}) == tri::unknown && contains_zero(bx{fx{&one, 1, 1}, mag_pow2(0)}));
+        CHECK(sign(bx{fx{&two, 1, 1 | sbn4::fp::sign_bit}, mag_pow2(0)}) == tri::lt);
+        CHECK(sign(bx{fx{&two, 1, 1}, mag_up(3, 31, true)}) == tri::unknown);
+        CHECK(sign(bx{fx{nullptr, 0, 0}, mag_zero()}) == tri::eq && sign(bx{fx{nullptr, 0, 0}, mag_pow2(-9)}) == tri::unknown);
+        CHECK(sign(bx{fx{&one, 1, 1}, mag_inf()}) == tri::unknown && sign(bx{fx{&one, 1, 1}, mag_pow2(-1)}) == tri::gt);
+    }
+    // the exact compare of |x| with a radius at ties: x = r exactly, r + one low bit (in the top window, in t2 below it, in
+    // a lower limb), r minus one low bit; top limbs with 0 and with c > 0 leading zeros
+    for (int c : {0, 5, 33, 63}) {
+        for (int i = 0; i < 200; ++i) {
+            const uint64_t rm = (uint64_t(1) << 29) | (Rg() >> 35);
+            limb d[3] = {0, 0, 0};
+            // x = rm 2^(64 * 2 + (64 - c) - 30) with its top bit at bit 63 - c of the top limb: rm shifted into d[2], d[1]
+            const int sh = 64 - c - 30;   // the mantissa's low bit position in the top limb (may be negative: into d[1])
+            if (sh >= 0) d[2] = rm << sh;
+            else d[2] = rm >> -sh, d[1] = rm << (64 + sh);
+            const fx x{d, 3, 3};
+            const mag r{rm, 128 + 64 - c};   // r = rm 2^(128 + 64 - c - 30): the same value
+            CHECK(detail::abs_cmp_mag(fx{d, 3, 3}, r) == 0 || d[0] != 0);
+            limb e1[3] = {1, d[1], d[2]};
+            CHECK(detail::abs_cmp_mag(fx{e1, 3, 3}, r) == 1);   // one bit in the lowest limb
+            if (sh > 0) {
+                limb e2[3] = {0, d[1], d[2] | 1};
+                CHECK(detail::abs_cmp_mag(fx{e2, 3, 3}, r) == 1);   // within the top window, below the mantissa
+            }
+            limb e3[3] = {0, d[1] | 1, d[2]};
+            if (sh < 0 || c == 0 || true) CHECK(detail::abs_cmp_mag(fx{e3, 3, 3}, r) == (d[1] & 1 ? 0 : 1));
+            CHECK(detail::abs_cmp_mag(x, mag{rm + 1 < (uint64_t(1) << 30) ? rm + 1 : rm, r.e}) == (rm + 1 < (uint64_t(1) << 30) ? -1 : 0));
+        }
+    }
     // an fp value's magnitude: upper and lower bounds, within 2^-28
     for (int i = 0; i < 20000; ++i) {
         limb d[5];
