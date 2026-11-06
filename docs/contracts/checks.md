@@ -1,7 +1,8 @@
 # 契约 01–05 的检查：清单与进度
 
 主人 2026-11-07（阶段 1.6）："全部补齐再定稿"：01–05 的每条检查对所有运算都实现以后才定稿；乘法的 W16 验收"用现有数据"
-（v4-1024u 对 v3 main-1008，不再计时）。
+（v4-1024u 对 v3 main-1008，不再计时）。扩展层（主人 2026-11-07）：每项至多 60 s、整层至多 10 min，手动跑
+（`tools/build.py extended [--only NAME]`，config/extended.json，在基准锁下、构建 CPU 上，不与计时同时）；门禁仍 ≤ 5 s。
 
 审计（2026-11-07，只读，两路并行）：46 条，已实现 11、部分 29、缺 6（不含外存 02-8、p(n) 04-7）。进度：表中状态为"已实现"的 19 行（批 2 完成；批 1 后记作 17，与表中行数不符，以表为准）。下表随进度更新；"批"是
 计划的顺序：1 构建期与静态检查，2 门禁的小缺口，3 扩展测试层与全部入口的规格数据，4 规划类检查，5 数值类检查，6 bh 指标，
@@ -12,7 +13,7 @@
 | 01-1 | 1–4 limb 的 mul、add 不慢于 GMP mpn（bh） | perf_mul_v4 有 GMP 行；mul 0.61–0.73，sqr 3 limb 1.022 | add_n 对 GMP 的 bh 行 | 6 |
 | 01-2 | 查询加 prepare 在 bh 单独显示 | 只有 ntt48 / ntt48p 两臂之差 | 驱动分段计时字段 | 6 |
 | 01-3 | 分配监视 | 已实现（批 2）：gate::watched（tests/support/gate.hpp）；gcd、gcdext、jacobi、gcd_leaf、fp_pow、fp_rootn、fold、linear、div_short、radix_leaf 和 5 个 team 门禁补上（team 的工作线程一起算） | — | — |
-| 01-4 | "上界 + 保护页"的栈上跑最大尺寸 | 41 个规格入口（mul、fp） | div、sqrt、gcd、radix、series、sieve；PQ16 只到 4096 | 3 |
+| 01-4 | "上界 + 保护页"的栈上跑最大尺寸 | 41 个规格入口（mul、fp）；PQ16 在扩展层到本级上限（平衡 55109 limb，9920 B / 声明 32768） | div、sqrt、gcd、radix、series、sieve | 3 |
 | 01-5 | canary、保护页、输入不变 | 已实现 | — | — |
 | 01-6 | checked 构建断言非法别名，门禁覆盖原地入口 | 已实现（批 2）：common/overlap.hpp；checked 构建在字内核（add_n、sub_n、mul_1 只许与输入同址，addmul_1/2、submul_1 不许重叠）、三个 basecase、整数的一次调用入口（mul、sqr、mulmid、divrem 族、sqrtrem 族、gcd、gcdext、format、parse）和计划的 execute 上断言；alias_gate：原地入口（add_n/sub_n 的 r == a、r == b，mul_1 的 r == a）和允许输入互相重叠的入口（gcd、gcdext、jacobi）结果与分开时相同（所有构建），38 种非法重叠被拦下、对应的分开调用不被拦（checked 与 ASan）。顺带：断言查出 series 叶值的 a(k) 乘法把副本放在积的范围里（an >= 3 时重叠，靠内核的写入顺序才对），已改；gate::dies 的子进程不再写 core（systemd-coredump 每次约 0.25 s，alias_gate 9.9 s → 0.03 s） | — | — |
 | 01-7 | 预备对象前后哈希；两个以上线程共享 | 已实现（批 2）：prepared_gate，15 种预备对象（乘积计划的 M、L 路由，中间积、除法、开方、gcd、进制两向、fp 除法、常数、素数筛的计划；PQ16 表、NTT48 表、存储的 PQ16 频谱及其表、exp 基）：先单独跑一次作参照，再在 4 个线程上同时各跑 2 轮（每个线程自己的 region），结果都等于参照，对象的哈希前后不变；native、checked、ASan、TSan（无报告）都过 | — | — |

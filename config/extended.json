@@ -1,0 +1,23 @@
+{
+ "schema": 1,
+ "note": "The contracts' extended layer (扩展层; owner 2026-11-07): what the 5 s gates cannot hold, the largest sizes, the full worst-input sets, the coverage grids to each tier's top limit. Each test at most budget_seconds (default 60), the layer at most total_seconds (600). Run by hand, tools/build.py extended [--only NAME] (under the benchmark locks, on the build CPUs), never during timing. A test may be a gate's source with an argument (its full set where the gate runs a subset). Support lists name config/tests.json's.",
+ "budget_seconds": 60,
+ "total_seconds": 600,
+ "tests": [
+  {
+   "name": "pq16_extended",
+   "sources": [
+    {
+     "path": "tests/gate/pq16_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ],
+   "args": [
+    "extended"
+   ]
+  }
+ ]
+}

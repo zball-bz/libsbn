@@ -5,6 +5,7 @@
 // unchanged, no allocation during the product, and the stack peak within the bound.
 #include "core/pq16/pq16.hpp"
 #include "gen/entries.hpp"
+#include "gen/znver5/pq16_envelope.hpp"
 #include "support/gate.hpp"
 #include "support/guard.hpp"
 #include "support/oracle.hpp"
@@ -40,8 +41,22 @@ struct tables_segment {
     ~tables_segment() { std::free(base); }
 };
 
-bool product(size_t an, size_t bn, unsigned pattern, bool square, size_t *stack_peak = nullptr) {
-    const sbn4::core::pq16_shape s = sbn4::core::pq16_search(an, square ? an : bn, square);
+// The smallest admitted shape (gen/pq16_envelope.hpp, sorted by N) that runs an x bn ({}: none).
+sbn4::core::pq16_shape admitted_for(size_t an, size_t bn) {
+    for (const auto &w : sbn4::gen::pq16_envelope_worst) {
+        const sbn4::core::pq16_shape s{w.nfull, w.branch, w.radix, false, sbn4::core::pq16::Recipe(w.recipe), w.bits, w.balanced};
+        if (sbn4::core::pq16_supported(s, an, bn)) return s;
+    }
+    return {};
+}
+
+// forced: the shape (else v3's search, pq16_search, or where its pick is not admitted the smallest admitted shape; false
+// where none runs an x bn)
+bool product(size_t an, size_t bn, unsigned pattern, bool square, size_t *stack_peak = nullptr,
+             const sbn4::core::pq16_shape *forced = nullptr) {
+    sbn4::core::pq16_shape s = forced ? *forced : sbn4::core::pq16_search(an, square ? an : bn, square);
+    if (!forced && (!s.nfull || !sbn4::core::pq16_supported(s, an, square ? an : bn)))
+        s = admitted_for(an, square ? an : bn);   // (where the classic search's pick is not admitted)
     if (!s.nfull || !sbn4::core::pq16_supported(s, an, square ? an : bn)) return false;
     if (square) bn = an;
     tables_segment t(sbn4::core::pq16_table_bytes(s) + (1 << 16));
@@ -114,8 +129,10 @@ void range_deaths() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char **argv) {
     const double t0 = gate::seconds();
+    // extended (config/extended.json): the grid on to the tier's end (spec mul_pq16.total_max) and the stack there
+    const bool extended = argc > 1 && !std::strcmp(argv[1], "extended");
     size_t ran = 0;
     // The 1/16-octave grid from 128 to 32768 limbs, balanced and 2:1, plus squares.
     for (unsigned j = 7 * 16; j <= 15 * 16; ++j) {
@@ -139,6 +156,35 @@ int main() {
 #if SBN4_CHECKED
     range_deaths();
 #endif
+    if (extended) {   // past 32768 limbs: every grid point whose total the tier takes, balanced, 2:1 and squares
+        const size_t top = sbn4::spec::mul_pq16.total_max;
+        size_t largest = 0, more = 0;
+        // (past 32768 the classic search admits nothing: each point on the smallest admitted shape that runs it)
+        unsigned missing = 0;
+        for (unsigned j = 15 * 16 + 1;; ++j) {
+            const size_t n = size_t(__builtin_exp2(j / 16.0) + 0.5);
+            if (n + n / 2 + 1 > top) break;
+            const auto h = admitted_for(n, n / 2 + 1), b = admitted_for(n, n);
+            if (h.nfull) more += product(n, n / 2 + 1, j + 1, false, nullptr, &h);
+            else ++missing;
+            if (2 * n <= top) {
+                if (b.nfull && product(n, n, j, false, nullptr, &b)) largest = n;
+                else ++missing;
+                if (b.nfull && j % 2 == 0) more += product(n, n, j + 2, true, nullptr, &b);
+            }
+        }
+        CHECK_MSG(!missing, "%u grid points within the tier's total %zu without an admitted shape", missing, top);
+        size_t peak = 0;
+        if (!gate::asan && largest) {
+            const auto b = admitted_for(largest, largest);
+            more += product(largest, largest, 3, false, &peak, &b);
+            CHECK_MSG(peak <= sbn4::spec::mul_pq16.stack_const, "stack %zu x %zu: %zu > %llu", largest, largest, peak,
+                      (unsigned long long)sbn4::spec::mul_pq16.stack_const);
+        }
+        std::printf("pq16_gate extended: %zu products past 32768 limbs, the largest balanced %zu (stack %zu B)\n", more,
+                    largest, peak);
+        ran += more;
+    }
     std::printf("pq16_gate: %zu products in %.2f s\n", ran, gate::seconds() - t0);
     CHECK(ran > 200);
     return gate::finish("pq16_gate");
