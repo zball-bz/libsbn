@@ -9,7 +9,8 @@
 // 4 k / 3). Each plan executed in a frame of exactly its quote ending at a PROT_NONE page; a limit of the quote gives the
 // same plan, one byte below insufficient needing exactly the quote; the square root and division at the plan's shape
 // where the run's own shape needs more than the quote's room (expm1 on x in [1, 2) at the first k found); the one-call
-// API: nothing allocated, a frame of half the quote insufficient with z untouched.
+// API: nothing allocated, a frame of half the quote insufficient with z untouched, a frame of a short frame's quote (half,
+// none) runs it; the quote of a short room (one byte) plans within it for every k to 4600 and a sample to the end.
 #include "plan/slot.hpp"
 #include "support/exp_checks.hpp"
 
@@ -100,6 +101,18 @@ int main() {
                 fresh(m1, a.v, leps_of(m1, a.v, k), "fresh");
             }
         }
+    }
+    {
+        const double tq = gate::seconds();
+        for (int m1 = 0; m1 < 2; ++m1)
+            short_quotes(m1 ? "expm1" : "exp", 513, 4600, sbn4::plan::fp_exp_kmax(m1),
+                         [&](int64_t k, uint64_t room, uint64_t &fb) {
+                             sbn4::plan::fp_exp_plan p;
+                             const sbn4::status st = sbn4::plan::fp_exp_query(k, m1, {room, 1}, p);
+                             fb = p.frame_bytes;
+                             return st;
+                         });
+        std::printf("fp_exp_large_gate: short-room quotes %.2f s\n", gate::seconds() - tq);
     }
     for (int m1 = 0; m1 < 2; ++m1) {   // the multi-prime method's end: dioph to 4101 (expm1 3074), burst above
         const int64_t km = m1 ? 3074 : sbn4::plan::fp_exp_dioph_max();

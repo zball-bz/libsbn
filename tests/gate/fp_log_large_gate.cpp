@@ -12,7 +12,8 @@
 //   - log1p: [1/2, 1), (-1, -1/2], small x of both signs, x >= 1 and x far above B^k (1 + x = x), the tiny path;
 //   - the final division at the plan's shape where the run's own shape needs more than the quote's room (the first k
 //     found; the needs are not monotone);
-//   - the one-call API; the methods' boundaries (dioph to 4101, burst above, the basis within its k) and the end
+//   - the one-call API (a frame of a short frame's quote runs it); the quote of a short room (one byte) plans within it
+//     for every k to 4600 and a sample to the end; the methods' boundaries (dioph to 4101, burst above, the basis within its k) and the end
 //     (fp_log_kmax: 3145726), one more unsupported.
 #include "plan/slot.hpp"
 #include "series/exp_basis.hpp"
@@ -251,6 +252,18 @@ int main() {
             operand a = make(size_t(k) + 1, 0, R() | limb(1) << 63, false);
             fresh(p1, a.v, leps_k(p1, a.v, k), "fresh");
         }
+    }
+    {
+        const double tq = gate::seconds();
+        for (int p1 = 0; p1 < 2; ++p1)
+            expchk::short_quotes(p1 ? "log1p" : "log", 512, 4600, sbn4::plan::fp_log_kmax(),
+                                 [&](int64_t k, uint64_t room, uint64_t &fb) {
+                                     sbn4::plan::fp_log_plan p;
+                                     const sbn4::status st = sbn4::plan::fp_log_query(k, p1, {room, 1}, p);
+                                     fb = p.frame_bytes;
+                                     return st;
+                                 });
+        std::printf("fp_log_large_gate: short-room quotes %.2f s\n", gate::seconds() - tq);
     }
     // the methods: S kernel to 511, dioph to 4101, burst above to fp_log_kmax, unsupported beyond
     for (int p1 = 0; p1 < 2; ++p1) {

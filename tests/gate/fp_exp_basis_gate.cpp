@@ -188,6 +188,19 @@ int main() {
             }
         }
     }
+    // the quote of a short room plans within it with a basis (expm1: the basis' and the prime logs' geometries beside
+    // its own, every k from 3000 to past the basis' end)
+    {
+        const block &b = **std::find_if(bases.begin(), bases.end(), [](auto &bp) { return bp->p.n == 13; });
+        for (int m1 = 0; m1 < 2; ++m1)
+            short_quotes(m1 ? "expm1, the basis" : "exp, the basis", 3000, 5200, 5200,
+                         [&](int64_t k, uint64_t room, uint64_t &fb) {
+                             pl::fp_exp_plan p;
+                             const sbn4::status st = pl::fp_exp_query(k, m1, {room, 1}, p, pl::default_tuning(), &b.v);
+                             fb = p.frame_bytes;
+                             return st;
+                         });
+    }
     if (getenv("EXP_PROGRESS")) std::printf("  exp at %.2f s\n", gate::seconds() - t0);
     // the block kept: a copy is the same basis; damage is integrity
     {

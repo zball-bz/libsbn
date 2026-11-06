@@ -83,18 +83,22 @@ status needs(const geo &g, const mul_limits &rest, const tuning &tu, slot &S, mu
     rule = mul_rule{&tu, rest.threads ? rest.threads : 1u, false};
     S = slot_of(size_t(g.cap), size_t(g.cap), rule);
     uint64_t b = slot_bytes(S);
+    status short_st = ok_status();   // (a division short of room: its quote counted, the other still asked)
+    auto take = [&](status st, const fp_plan &f) {
+        if (st.ok()) b = std::max(b, f.frame_bytes);
+        else if (st.c == code::insufficient) b = std::max(b, st.needed), short_st = st, st = ok_status();
+        return st;
+    };
     fp_plan d{};
-    status st = fp_div_query(g.Wd + 4, g.cap, rest, d, tu);
+    status st = take(fp_div_query(g.Wd + 4, g.cap, rest, d, tu), d);
     if (!st.ok()) return st;
-    b = std::max(b, d.frame_bytes);
     if (g.method == M_BURST) {
-        st = fp_div_query(g.cap + 1, g.cap, rest, d, tu);
+        st = take(fp_div_query(g.cap + 1, g.cap, rest, d, tu), d);
         if (!st.ok()) return st;
-        b = std::max(b, d.frame_bytes);
     }
     b = std::max(b, chunks_bytes(g, tu, rule.threads, chunk_specs_max(g.Wd)));   // (the chunks' parts on a team, section 17)
     bytes = b;
-    return ok_status();
+    return short_st;
 }
 
 // (fixed point, two's complement: fparts' fix_add, xp::negate_window)

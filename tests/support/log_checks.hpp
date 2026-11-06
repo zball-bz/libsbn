@@ -201,6 +201,20 @@ inline void fresh(bool p1, const fx &x, int64_t leps, const char *what, const sb
               "%s at half the quote: code %d needed %llu (quote %llu)", what, int(s2.c), (unsigned long long)s2.needed,
               (unsigned long long)p.frame_bytes);
     CHECK(r2.e == 1234 && r2.ns == 5678 && std::all_of(z2.begin(), z2.end(), [](limb v) { return v == 0x77; }));
+    // the quote of a short frame runs it (contract 02, 2026-11-06: the products' needs were left out): from half the
+    // quote and from none, a frame of exactly the needed bytes
+    for (const uint64_t short_room : {room, uint64_t(0)}) {
+        sbn4::frame f0(expchk::guard + expchk::guard_room - short_room, short_room);
+        const sbn4::status s0 = sbn4::plan::fp_log_fresh(sbn4::exec{f0}, r2, z2.data(), x, leps, p1, tu, b);
+        CHECK(s0.c == sbn4::code::insufficient && s0.needed <= expchk::guard_room);
+        if (s0.c != sbn4::code::insufficient || s0.needed > expchk::guard_room) continue;
+        sbn4::frame f1(expchk::guard + expchk::guard_room - s0.needed, s0.needed);
+        const sbn4::status s1 = sbn4::plan::fp_log_fresh(sbn4::exec{f1}, r2, z2.data(), x, leps, p1, tu, b);
+        CHECK_MSG(s1.ok(), "%s at the quote %llu of %llu bytes: code %d needed %llu", what,
+                  (unsigned long long)s0.needed, (unsigned long long)short_room, int(s1.c), (unsigned long long)s1.needed);
+        if (s1.ok() && !(r2.e == r.e && r2.ns == r.ns && std::equal(z.begin(), z.begin() + int64_t(sbn4::fp::len(r.ns)), z2.begin())))
+            check(p1, z2.data(), r2, x, leps, what);
+    }
 }
 
 }  // namespace logchk
