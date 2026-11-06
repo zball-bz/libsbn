@@ -57,13 +57,15 @@
 | 规划 | `plan/` | 规则、查询、计划值、内核之上的方法（Newton 等）、调优器 |
 | 接口 | `api/` | 对外的头文件，每个运算一个 |
 | 领域库 | `nt/`、`series/` | 数论、binary splitting |
+| ball | `ball/` | 公开的实数：半径类型 `mag`、ball 运算（契约 04；2026-11-06 起） |
 
 依赖只能向下：
 - `core` 不包含 `plan`、`api`、`nt`、`series`；
 - `plan` 不包含 `api`、`series`；
 - `nt` 只用 `common` 和 `core`；
 - `series` 可以用 `nt`、`plan` 和 `api`；
-- `api` 只被 `api`、`series`、测试和基准包含。
+- `api` 只被 `api`、`series`、`ball`、测试和基准包含；
+- `ball` 在最上层，可以用以下各层（`tools/check_layout.py` 的等级 8）。
 
 "一次调用"的分派（例如 `sbn4::mul` 里的小尺寸跳表、S 级尾调用）放在 `plan/` 的内联函数里，`api/` 只做一层内联转发。这样规划层自己要做乘积时，调的是规划层的函数，机器码与现在相同。
 

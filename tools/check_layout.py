@@ -10,7 +10,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ISA_DIRS = {'x86_64', 'avx512', 'avx2'}
 
 # layer ranks (an include must not go to a higher rank); gen/ is data, included by its users
-RANK = {'common': 0, 'cpu': 1, 'team': 1, 'core': 2, 'nt': 3, 'plan': 4, 'region': 5, 'api': 6, 'series': 7}
+RANK = {'common': 0, 'cpu': 1, 'team': 1, 'core': 2, 'nt': 3, 'plan': 4, 'region': 5, 'api': 6, 'series': 7, 'ball': 8}
 ALLOWED_UP = {}   # (from, to) pairs the layout allows above the ranks: none
 
 ARCH = [
