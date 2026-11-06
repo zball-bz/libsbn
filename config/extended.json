@@ -18,6 +18,18 @@
    "args": [
     "extended"
    ]
+  },
+  {
+   "name": "stack_extended",
+   "sources": [
+    {
+     "path": "tests/gate/stack_gate.cpp"
+    }
+   ],
+   "support": [],
+   "args": [
+    "extended"
+   ]
   }
  ]
 }

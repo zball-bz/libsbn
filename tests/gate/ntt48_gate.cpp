@@ -8,6 +8,7 @@
 // (2026-10-24): products of forced Bailey and Flat (whole primes per rank) candidates on teams of 2, 3, 4 and 12
 // ranks, correct and allocation-free; with a thread limit the team rule's plans take at most that many ranks.
 #include "plan/ntt48.hpp"
+#include "gen/entries.hpp"
 #include "support/gate.hpp"
 #include "support/guard.hpp"
 #include "support/oracle.hpp"
@@ -304,10 +305,29 @@ int main() {
             std::printf("ntt48_gate: execute stack at %zu limbs %zu B (declared %llu; flat %u fused %u)\n", n, stack,
                         (unsigned long long)p.stack_bytes, p.flat, p.fused);
         }
-    if (!gate::asan)
+    if (!gate::asan) {   // every prime count, Flat and Bailey (the stack grows with np: Flat np 9, 10 about 144 KB, np <= 8
+                         // about 110 KB): within the plan's own quote and the entry's declared bound (contract 01)
+        size_t worst = 0;
+        for (unsigned np = 4; np <= 10; ++np)
+            for (int flat = 0; flat < 2; ++flat) {
+                (flat ? flat_np : bailey_np) = np;
+                sbn4::plan::ntt48_plan p;
+                if (query(8192, 8192, false, p).ok()) {
+                    size_t stack = 0;
+                    product(8192, 8192, false, np, &stack);
+                    CHECK_MSG(stack <= p.stack_bytes && stack <= sbn4::spec::mul_ntt48.stack_const,
+                              "%s np %u: execute stack %zu > the plan's %llu or the entry's %llu", flat ? "Flat" : "Bailey", np,
+                              stack, (unsigned long long)p.stack_bytes, (unsigned long long)sbn4::spec::mul_ntt48.stack_const);
+                    worst = std::max(worst, stack);
+                }
+                bailey_np = flat_np = 0;
+            }
+        std::printf("ntt48_gate: execute stack over np 4..10, Flat and Bailey: %zu B at most (declared %llu)\n", worst,
+                    (unsigned long long)sbn4::spec::mul_ntt48.stack_const);
         for (size_t n : {16384, 65536, 300000})
             std::printf("ntt48_gate: middle execute stack at %zu limbs %zu B (np 6), Bailey %zu B\n", n, middle_stack(n, 6),
                         middle_stack(n, 6, true));
+    }
     std::printf("ntt48_gate: %zu products in %.2f s\n", ran, gate::seconds() - t0);
     return gate::finish("ntt48_gate");
 }

@@ -92,6 +92,15 @@
    "support": []
   },
   {
+   "name": "stack_gate",
+   "sources": [
+    {
+     "path": "tests/gate/stack_gate.cpp"
+    }
+   ],
+   "support": []
+  },
+  {
    "name": "word_gate",
    "sources": [
     {

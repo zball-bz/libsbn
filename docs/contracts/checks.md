@@ -13,7 +13,7 @@
 | 01-1 | 1–4 limb 的 mul、add 不慢于 GMP mpn（bh） | perf_mul_v4 有 GMP 行；mul 0.61–0.73，sqr 3 limb 1.022 | add_n 对 GMP 的 bh 行 | 6 |
 | 01-2 | 查询加 prepare 在 bh 单独显示 | 只有 ntt48 / ntt48p 两臂之差 | 驱动分段计时字段 | 6 |
 | 01-3 | 分配监视 | 已实现（批 2）：gate::watched（tests/support/gate.hpp）；gcd、gcdext、jacobi、gcd_leaf、fp_pow、fp_rootn、fold、linear、div_short、radix_leaf 和 5 个 team 门禁补上（team 的工作线程一起算） | — | — |
-| 01-4 | "上界 + 保护页"的栈上跑最大尺寸 | 41 个规格入口（mul、fp）；PQ16 在扩展层到本级上限（平衡 55109 limb，9920 B / 声明 32768） | div、sqrt、gcd、radix、series、sieve | 3 |
+| 01-4 | "上界 + 保护页"的栈上跑最大尺寸 | 已实现（批 3）：spec 新增 47 个组合入口（tier C：整数一次调用 14、fp 一次调用 26、常数与级数 4、筛 3），各有机器栈上界；stack_gate 在保护栈上逐个跑（门禁 1/2 倍频程到各自上限，1.07 s；扩展层到 4M limb、常数到 2^19，38 s），每个 tier C 入口必须有对应的跑法。顺带：spec 的 mul_ntt48 栈上界写的是 131072，但 9、10 个素数的 Flat 计划用到 145288 B（计划自己报的是 160 KiB），改成 163840，ntt48_gate 现在强制 np 4..10 的 Flat 和 Bailey 检查；PQ16 在扩展层到本级上限（平衡 55109 limb） | 球层、C++ 层的入口（契约 08） | — |
 | 01-5 | canary、保护页、输入不变 | 已实现 | — | — |
 | 01-6 | checked 构建断言非法别名，门禁覆盖原地入口 | 已实现（批 2）：common/overlap.hpp；checked 构建在字内核（add_n、sub_n、mul_1 只许与输入同址，addmul_1/2、submul_1 不许重叠）、三个 basecase、整数的一次调用入口（mul、sqr、mulmid、divrem 族、sqrtrem 族、gcd、gcdext、format、parse）和计划的 execute 上断言；alias_gate：原地入口（add_n/sub_n 的 r == a、r == b，mul_1 的 r == a）和允许输入互相重叠的入口（gcd、gcdext、jacobi）结果与分开时相同（所有构建），38 种非法重叠被拦下、对应的分开调用不被拦（checked 与 ASan）。顺带：断言查出 series 叶值的 a(k) 乘法把副本放在积的范围里（an >= 3 时重叠，靠内核的写入顺序才对），已改；gate::dies 的子进程不再写 core（systemd-coredump 每次约 0.25 s，alias_gate 9.9 s → 0.03 s） | — | — |
 | 01-7 | 预备对象前后哈希；两个以上线程共享 | 已实现（批 2）：prepared_gate，15 种预备对象（乘积计划的 M、L 路由，中间积、除法、开方、gcd、进制两向、fp 除法、常数、素数筛的计划；PQ16 表、NTT48 表、存储的 PQ16 频谱及其表、exp 基）：先单独跑一次作参照，再在 4 个线程上同时各跑 2 轮（每个线程自己的 region），结果都等于参照，对象的哈希前后不变；native、checked、ASan、TSan（无报告）都过 | — | — |
@@ -32,7 +32,7 @@
 | 03-2 | checked 构建的范围断言；v3 k > 234 用例 | 已实现（批 2）：fp 的死亡测试原有（k > 512 被拦，k 235..512 在 S 层网格里对参照）；u52_gate 加死亡测试（mul_u52、sqr_u52、mullo_u52 过 2048，mulmid_u52 短边 < 4 或长边 > 8192，mulhigh 过 1024；到界处照常运行）；mul_pq16、mul_pq16_team、mul_pq16_cyclic 原来没有范围断言，补上（形状的线性容量 / 环长、scratch、别名），pq16_gate 加死亡测试（过容量一 limb、scratch 少一字节、环长加一；到界处照常运行） | — | — |
 | 03-3 | 门禁读入口声明的界；fp 误差；CRT 最大项数 | entries.json 被 17 个门禁读 | CRT 最大项数用例；门禁读规格的上限 | 3 |
 | 03-4 | 分块等价 | 线性内核、team、pq16 分段 | CRT / 输出带进位的入口 | 3 |
-| 03-5 | 正确性保证（证明文件、最坏输入子集与全集） | 41 个规格入口 | 其余内核的保证声明；全集进扩展层 | 3 |
+| 03-5 | 正确性保证（证明文件、最坏输入子集与全集） | 部分（批 3）：组合入口的论证写进 docs/proofs/exact-integer.md（#div #sqrt #gcd #radix #sieve，#ntt 补了环）和新文件 docs/proofs/series.md（#chain #harmonic #constant #digits）；spec 的 `uses` 规则（用了最坏情况经验正确的入口，自己就不能声明可证明，gen_entries 检查）：组合入口除筛外都是 worst_case_empirical（经 PQ16）。论证里标"未找到论证"的步骤 17 处，见文末 | 文末三处★缺口（不属于两类中任何一类）；其余"未找到论证"的步骤；全集进扩展层 | 3/5 |
 | 03-6 | 确定性 | 已实现 | — | — |
 | 03-7 | 每个函数家族一份实现的清单 | 已实现（批 1）：config/families.json（19 个家族），tools/implementations.py 生成 docs/audit/implementations.md，构建前检查每个源文件恰好属于一个家族；layout.md 记的重复（series 自己的判素、模逆）已经没有 | — | — |
 | 03-8 | 生成器构建前 --check | 已实现（批 1）：30 个；移植 tools/gen_pq_roots.py（逐字节重现 roots.hpp），列入 gen_radix_recip.py，新写 tools/gen_radix_bounds.py（radix 的 log2 表移到 gen/log2_bounds.hpp，值与 v3 相同） | — | — |
@@ -64,3 +64,18 @@
   - 级数的计划 series_plan 2984 B、cancel_plan 9632 B、harmonic_plan 14464 B、constant_plan 62504 B、digits_plan 63032 B：
     按契约 05 应是作业计划（格式在 07 定），现在是定长大结构；
   - 有填充：format_plan、parse_plan、上面五个级数计划、ball 层内部的计划（32 B，从不存储）。
+- 03-5 保证的继承规则（2026-11-07）：组合入口调用的乘积可能走 PQ16（最坏情况经验正确）。现在按契约原文严格处理：spec 加 `uses`，
+  用了 worst_case_empirical 的入口自己也只能是 worst_case_empirical（gen_entries 检查），于是 44 个组合入口是这一类、证据是各自的
+  论证加 PQ16 的最坏输入集。另一种办法是把"可证明"定义成"相对于被调用者声明的保证可证明"，要改契约 03 的文字——请主人定。
+- 03-5 三处★缺口（2026-11-07 起草证明时发现；不属于"可证明"也不属于"最坏情况经验"，契约 03 说这种不能进构建）：
+  - radix 的 ENCLOSED 在两个及以上叶组时（format 的 ENCLOSED、constant_digits 在位数大时）：接缝不变式、整串不在顶端回绕都没有
+    论证，最坏边界只构造到一组（约 190 位），多组只有随机输入。要么补论证，要么补最坏输入集。
+  - series 的 `zuniga_log(u, v)`：一般恒等式的 A、B 是对 y-cruncher 10 个实例精确拟合的五次式，没有推导；用到它的 log(n) 公式
+    （近光滑对）两类都不是。目录常数自己用的实例就是那 10 个之内的（待核对）。
+  - 素数筛 `erat::add`：不溢出的注释不成立（p 接近 2³² 时 11p > 2³⁴，查询界是 b ≤ 2⁶⁴ − 1 − 2³⁴）；读代码看后果无害，但没写，
+    门禁只测到 2⁵⁰ 附近。要么补论证，要么把上限 411 的余量改成 11·2³²。
+- 03-5 其余"未找到论证"（只有引用或门禁）：Möller–Granlund 的 2/1、3/2 步与倒数；`bdiv_q_u52` 的 lane 不溢出；`div_school` 的
+  两条（证明已补，待审）；块估计误差三处写法不一（都 < 保护余量 16）；`root_two`（Zimmermann）；gcd 从 GMP 搬来的三条引理
+  （头矩阵商、HGCD 停止条件、近似 HGCD）与 gcdext 余因子界；Jacobi 自动机；radix 叶的 IFMA 列和、块叶"精确或少 1"；
+  `field::split` 的终止；`omega_cap`、`ring_slots`；级数链的"(1+δ) 之积 < 2"、binary64 舍入半径、π 终端的二阶项、调和链的计数、
+  constant_digits 返回几位。设计文档与代码不一致的几处（div.md §1 的 E、gcd.md §5、radix.md §3.6、sieve.md §2）。

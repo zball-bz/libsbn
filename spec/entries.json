@@ -688,7 +688,7 @@
     ]
    },
    "stack_bytes": {
-    "const": 131072
+    "const": 163840
    },
    "scratch": {
     "formula": "none"
@@ -1529,6 +1529,1379 @@
    "fp": {
     "error": "2^leps"
    }
+  },
+  {
+   "name": "mul",
+   "tier": "C",
+   "function": "sbn4::mul",
+   "sizes": {
+    "an": [
+     1,
+     "length_type"
+    ],
+    "bn": [
+     1,
+     "length_type"
+    ]
+   },
+   "stack_bytes": {
+    "const": 172032
+   },
+   "params": {
+    "r": "overwrite",
+    "a": "keep",
+    "b": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/exact-integer.md#ntt",
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "sqr",
+   "tier": "C",
+   "function": "sbn4::sqr",
+   "sizes": {
+    "n": [
+     1,
+     "length_type"
+    ]
+   },
+   "stack_bytes": {
+    "const": 172032
+   },
+   "params": {
+    "r": "overwrite",
+    "a": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/exact-integer.md#ntt",
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "mulmid",
+   "tier": "C",
+   "function": "sbn4::mulmid",
+   "sizes": {
+    "an": [
+     1,
+     "length_type"
+    ],
+    "bn": [
+     1,
+     "length_type"
+    ]
+   },
+   "stack_bytes": {
+    "const": 172032
+   },
+   "params": {
+    "r": "overwrite",
+    "a": "keep",
+    "b": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/mulmid-error.md",
+   "window_error": [
+    -1,
+    1
+   ],
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "divrem",
+   "tier": "C",
+   "function": "sbn4::divrem",
+   "sizes": {
+    "na": [
+     1,
+     "length_type"
+    ],
+    "nb": [
+     1,
+     "length_type"
+    ]
+   },
+   "stack_bytes": {
+    "const": 180224
+   },
+   "params": {
+    "q": "overwrite",
+    "r": "overwrite",
+    "a": "keep",
+    "b": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/exact-integer.md#div",
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "div",
+   "tier": "C",
+   "function": "sbn4::div",
+   "sizes": {
+    "na": [
+     1,
+     "length_type"
+    ],
+    "nb": [
+     1,
+     "length_type"
+    ]
+   },
+   "stack_bytes": {
+    "const": 180224
+   },
+   "params": {
+    "q": "overwrite",
+    "a": "keep",
+    "b": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/exact-integer.md#div",
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "divexact",
+   "tier": "C",
+   "function": "sbn4::divexact",
+   "sizes": {
+    "na": [
+     1,
+     "length_type"
+    ],
+    "nb": [
+     1,
+     "length_type"
+    ]
+   },
+   "stack_bytes": {
+    "const": 180224
+   },
+   "params": {
+    "q": "overwrite",
+    "a": "keep",
+    "b": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/exact-integer.md#div",
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "sqrtrem",
+   "tier": "C",
+   "function": "sbn4::sqrtrem",
+   "sizes": {
+    "na": [
+     1,
+     "length_type"
+    ]
+   },
+   "stack_bytes": {
+    "const": 180224
+   },
+   "params": {
+    "s": "overwrite",
+    "r": "overwrite",
+    "a": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/exact-integer.md#sqrt",
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "sqrt",
+   "tier": "C",
+   "function": "sbn4::sqrt",
+   "sizes": {
+    "na": [
+     1,
+     "length_type"
+    ]
+   },
+   "stack_bytes": {
+    "const": 180224
+   },
+   "params": {
+    "s": "overwrite",
+    "a": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/exact-integer.md#sqrt",
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "sqrtexact",
+   "tier": "C",
+   "function": "sbn4::sqrtexact",
+   "sizes": {
+    "na": [
+     1,
+     "length_type"
+    ]
+   },
+   "stack_bytes": {
+    "const": 180224
+   },
+   "params": {
+    "s": "overwrite",
+    "a": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/exact-integer.md#sqrt",
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "gcd",
+   "tier": "C",
+   "function": "sbn4::gcd",
+   "sizes": {
+    "na": [
+     0,
+     "length_type"
+    ],
+    "nb": [
+     0,
+     "length_type"
+    ]
+   },
+   "stack_bytes": {
+    "const": 262144
+   },
+   "params": {
+    "g": "overwrite",
+    "a": "keep",
+    "b": "keep"
+   },
+   "in_place": [
+    "a~b"
+   ],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/exact-integer.md#gcd",
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "gcdext",
+   "tier": "C",
+   "function": "sbn4::gcdext",
+   "sizes": {
+    "na": [
+     0,
+     "length_type"
+    ],
+    "nb": [
+     0,
+     "length_type"
+    ]
+   },
+   "stack_bytes": {
+    "const": 294912
+   },
+   "params": {
+    "g": "overwrite",
+    "x": "overwrite",
+    "y": "overwrite",
+    "a": "keep",
+    "b": "keep"
+   },
+   "in_place": [
+    "a~b"
+   ],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/exact-integer.md#gcd",
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "jacobi",
+   "tier": "C",
+   "function": "sbn4::jacobi",
+   "sizes": {
+    "na": [
+     0,
+     "length_type"
+    ],
+    "nn": [
+     1,
+     "length_type"
+    ]
+   },
+   "stack_bytes": {
+    "const": 262144
+   },
+   "params": {
+    "a": "keep",
+    "n": "keep"
+   },
+   "in_place": [
+    "a~n"
+   ],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/exact-integer.md#gcd",
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "format",
+   "tier": "C",
+   "function": "sbn4::format",
+   "sizes": {
+    "limbs": [
+     1,
+     "radix_limbs"
+    ]
+   },
+   "stack_bytes": {
+    "const": 245760
+   },
+   "params": {
+    "out": "overwrite",
+    "m": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/exact-integer.md#radix",
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "parse",
+   "tier": "C",
+   "function": "sbn4::parse",
+   "sizes": {
+    "digits": [
+     0,
+     "radix_digits"
+    ]
+   },
+   "stack_bytes": {
+    "const": 196608
+   },
+   "params": {
+    "out": "overwrite",
+    "digits": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/exact-integer.md#radix",
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "fp_mul_call",
+   "tier": "C",
+   "function": "sbn4::fp::mul",
+   "sizes": {
+    "k": [
+     0,
+     "ntt48_root_order"
+    ]
+   },
+   "stack_bytes": {
+    "const": 229376
+   },
+   "params": {
+    "z": "overwrite",
+    "a": "keep",
+    "b": "keep"
+   },
+   "in_place": [
+    "a~b"
+   ],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/fp-mul.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": "sbn4::fp::mul_exact"
+   },
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "fp_sqr_call",
+   "tier": "C",
+   "function": "sbn4::fp::sqr",
+   "sizes": {
+    "k": [
+     0,
+     "ntt48_root_order"
+    ]
+   },
+   "stack_bytes": {
+    "const": 229376
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/fp-mul.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": "sbn4::fp::mul_exact"
+   },
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "fp_inv_call",
+   "tier": "C",
+   "function": "sbn4::fp::inv",
+   "sizes": {
+    "k": [
+     0,
+     "ntt48_root_order"
+    ]
+   },
+   "stack_bytes": {
+    "const": 229376
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/fp-inv.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": ""
+   },
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "fp_div_call",
+   "tier": "C",
+   "function": "sbn4::fp::div",
+   "sizes": {
+    "k": [
+     0,
+     "ntt48_root_order"
+    ]
+   },
+   "stack_bytes": {
+    "const": 229376
+   },
+   "params": {
+    "z": "overwrite",
+    "a": "keep",
+    "b": "keep"
+   },
+   "in_place": [
+    "a~b"
+   ],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/fp-div.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": ""
+   },
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "fp_sqrt_call",
+   "tier": "C",
+   "function": "sbn4::fp::sqrt",
+   "sizes": {
+    "k": [
+     0,
+     "ntt48_root_order"
+    ]
+   },
+   "stack_bytes": {
+    "const": 229376
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/fp-sqrt.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": ""
+   },
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "fp_rsqrt_call",
+   "tier": "C",
+   "function": "sbn4::fp::rsqrt",
+   "sizes": {
+    "k": [
+     0,
+     "ntt48_root_order"
+    ]
+   },
+   "stack_bytes": {
+    "const": 229376
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/fp-rsqrt.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": ""
+   },
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "fp_cbrt_call",
+   "tier": "C",
+   "function": "sbn4::fp::cbrt",
+   "sizes": {
+    "k": [
+     0,
+     "ntt48_root_order"
+    ]
+   },
+   "stack_bytes": {
+    "const": 229376
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/fp-cbrt.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": ""
+   },
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "fp_exp_call",
+   "tier": "C",
+   "function": "sbn4::fp::exp",
+   "sizes": {
+    "k": [
+     0,
+     "fp_exp_limbs"
+    ]
+   },
+   "stack_bytes": {
+    "const": 229376
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/fp-exp.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": ""
+   },
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "fp_expm1_call",
+   "tier": "C",
+   "function": "sbn4::fp::expm1",
+   "sizes": {
+    "k": [
+     0,
+     "fp_expm1_limbs"
+    ]
+   },
+   "stack_bytes": {
+    "const": 229376
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/fp-exp.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": ""
+   },
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "fp_log_call",
+   "tier": "C",
+   "function": "sbn4::fp::log",
+   "sizes": {
+    "k": [
+     0,
+     "fp_log_limbs"
+    ]
+   },
+   "stack_bytes": {
+    "const": 229376
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/fp-log.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": ""
+   },
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "fp_log1p_call",
+   "tier": "C",
+   "function": "sbn4::fp::log1p",
+   "sizes": {
+    "k": [
+     0,
+     "fp_log_limbs"
+    ]
+   },
+   "stack_bytes": {
+    "const": 229376
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/fp-log.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": ""
+   },
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "fp_sin_call",
+   "tier": "C",
+   "function": "sbn4::fp::sin",
+   "sizes": {
+    "k": [
+     0,
+     "fp_trig_limbs"
+    ]
+   },
+   "stack_bytes": {
+    "const": 229376
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/fp-trig.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": ""
+   },
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "fp_cos_call",
+   "tier": "C",
+   "function": "sbn4::fp::cos",
+   "sizes": {
+    "k": [
+     0,
+     "fp_trig_limbs"
+    ]
+   },
+   "stack_bytes": {
+    "const": 229376
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/fp-trig.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": ""
+   },
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "fp_tan_call",
+   "tier": "C",
+   "function": "sbn4::fp::tan",
+   "sizes": {
+    "k": [
+     0,
+     "fp_trig_limbs"
+    ]
+   },
+   "stack_bytes": {
+    "const": 229376
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/fp-trig.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": ""
+   },
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "fp_atan_call",
+   "tier": "C",
+   "function": "sbn4::fp::atan",
+   "sizes": {
+    "k": [
+     0,
+     "fp_trig_limbs"
+    ]
+   },
+   "stack_bytes": {
+    "const": 229376
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/fp-trig.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": ""
+   },
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "fp_asin_call",
+   "tier": "C",
+   "function": "sbn4::fp::asin",
+   "sizes": {
+    "k": [
+     0,
+     "fp_trig_limbs"
+    ]
+   },
+   "stack_bytes": {
+    "const": 229376
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/fp-trig.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": ""
+   },
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "fp_acos_call",
+   "tier": "C",
+   "function": "sbn4::fp::acos",
+   "sizes": {
+    "k": [
+     0,
+     "fp_trig_limbs"
+    ]
+   },
+   "stack_bytes": {
+    "const": 229376
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/fp-trig.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": ""
+   },
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "fp_atan2_call",
+   "tier": "C",
+   "function": "sbn4::fp::atan2",
+   "sizes": {
+    "k": [
+     0,
+     "fp_trig_limbs"
+    ]
+   },
+   "stack_bytes": {
+    "const": 229376
+   },
+   "params": {
+    "z": "overwrite",
+    "a": "keep",
+    "b": "keep"
+   },
+   "in_place": [
+    "a~b"
+   ],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/fp-trig.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": ""
+   },
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "fp_sinh_call",
+   "tier": "C",
+   "function": "sbn4::fp::sinh",
+   "sizes": {
+    "k": [
+     0,
+     "fp_hyp_limbs"
+    ]
+   },
+   "stack_bytes": {
+    "const": 229376
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/fp-hyp.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": ""
+   },
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "fp_cosh_call",
+   "tier": "C",
+   "function": "sbn4::fp::cosh",
+   "sizes": {
+    "k": [
+     0,
+     "fp_hyp_limbs"
+    ]
+   },
+   "stack_bytes": {
+    "const": 229376
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/fp-hyp.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": ""
+   },
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "fp_tanh_call",
+   "tier": "C",
+   "function": "sbn4::fp::tanh",
+   "sizes": {
+    "k": [
+     0,
+     "fp_hyp_limbs"
+    ]
+   },
+   "stack_bytes": {
+    "const": 229376
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/fp-hyp.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": ""
+   },
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "fp_asinh_call",
+   "tier": "C",
+   "function": "sbn4::fp::asinh",
+   "sizes": {
+    "k": [
+     0,
+     "fp_hyp_limbs"
+    ]
+   },
+   "stack_bytes": {
+    "const": 229376
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/fp-hyp.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": ""
+   },
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "fp_acosh_call",
+   "tier": "C",
+   "function": "sbn4::fp::acosh",
+   "sizes": {
+    "k": [
+     0,
+     "fp_hyp_limbs"
+    ]
+   },
+   "stack_bytes": {
+    "const": 229376
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/fp-hyp.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": ""
+   },
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "fp_atanh_call",
+   "tier": "C",
+   "function": "sbn4::fp::atanh",
+   "sizes": {
+    "k": [
+     0,
+     "fp_hyp_limbs"
+    ]
+   },
+   "stack_bytes": {
+    "const": 229376
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/fp-hyp.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": ""
+   },
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "fp_pow_call",
+   "tier": "C",
+   "function": "sbn4::fp::pow",
+   "sizes": {
+    "k": [
+     0,
+     "fp_pow_limbs"
+    ]
+   },
+   "stack_bytes": {
+    "const": 229376
+   },
+   "params": {
+    "z": "overwrite",
+    "a": "keep",
+    "b": "keep"
+   },
+   "in_place": [
+    "a~b"
+   ],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/fp-pow.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": ""
+   },
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "fp_root_call",
+   "tier": "C",
+   "function": "sbn4::fp::root",
+   "sizes": {
+    "k": [
+     0,
+     "fp_root_limbs"
+    ]
+   },
+   "stack_bytes": {
+    "const": 229376
+   },
+   "params": {
+    "z": "overwrite",
+    "x": "keep"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/fp-pow.md",
+   "fp": {
+    "error": "2^leps",
+    "exact": ""
+   },
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "constant",
+   "tier": "C",
+   "function": "sbn4::series::constant_execute",
+   "sizes": {
+    "bits": [
+     1,
+     "constant_precision"
+    ]
+   },
+   "stack_bytes": {
+    "const": 262144
+   },
+   "params": {
+    "z": "overwrite"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/series.md#constant",
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "constant_digits",
+   "tier": "C",
+   "function": "sbn4::series::constant_digits",
+   "sizes": {
+    "digits": [
+     0,
+     "constant_precision"
+    ]
+   },
+   "stack_bytes": {
+    "const": 262144
+   },
+   "params": {
+    "out": "overwrite"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/series.md#digits",
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "series",
+   "tier": "C",
+   "function": "sbn4::series::series_execute",
+   "sizes": {
+    "terms": [
+     1,
+     "series_terms"
+    ]
+   },
+   "stack_bytes": {
+    "const": 262144
+   },
+   "params": {
+    "n": "overwrite",
+    "d": "overwrite"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/series.md#chain",
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "harmonic",
+   "tier": "C",
+   "function": "sbn4::series::harmonic_execute",
+   "sizes": {
+    "n": [
+     1,
+     "harmonic_n"
+    ],
+    "terms": [
+     2,
+     "harmonic_terms"
+    ]
+   },
+   "stack_bytes": {
+    "const": 229376
+   },
+   "params": {
+    "out": "overwrite"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/series.md#harmonic",
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "prime_sieve_count",
+   "tier": "C",
+   "function": "sbn4::nt::prime_sieve_count",
+   "sizes": {
+    "b": [
+     0,
+     "prime_sieve_end"
+    ]
+   },
+   "stack_bytes": {
+    "const": 16384
+   },
+   "params": {},
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/exact-integer.md#sieve"
+  },
+  {
+   "name": "prime_sieve_generate",
+   "tier": "C",
+   "function": "sbn4::nt::prime_sieve_generate",
+   "sizes": {
+    "b": [
+     0,
+     "prime_sieve_end"
+    ]
+   },
+   "stack_bytes": {
+    "const": 16384
+   },
+   "params": {
+    "out": "overwrite"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/exact-integer.md#sieve"
+  },
+  {
+   "name": "poly_sieve",
+   "tier": "C",
+   "function": "sbn4::nt::poly_sieve_run",
+   "sizes": {
+    "k1": [
+     0,
+     "length_type"
+    ]
+   },
+   "stack_bytes": {
+    "const": 65536
+   },
+   "params": {},
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "provable",
+   "proof": "docs/proofs/exact-integer.md#sieve"
   }
  ]
 }
