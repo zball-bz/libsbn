@@ -6,6 +6,7 @@
 #include "plan/fcompose.hpp"
 #include "common/check.hpp"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace sbn4::plan {
@@ -22,6 +23,9 @@ uint64_t own_bytes(int64_t k) noexcept { return uint64_t(NBUF) * take_bytes(uint
 fp_root_route route_of(uint64_t n) noexcept {
     return n == 1 ? fp_root_route::copy : n == 2 ? fp_root_route::sqrt : n == 3 ? fp_root_route::cbrt : fp_root_route::exp_log;
 }
+bool newton_takes(int64_t k, uint64_t n) noexcept { return n >= 4 && n <= fp_root_newton_nmax && k <= fp_root_newton_kmax; }
+constexpr int NNBUF = 8;   // Newton's own buffers (y twice, the power twice, s y^n, 1 - s y^n, y d, d / n), 2 k + 24 limbs
+uint64_t newton_own(int64_t k) noexcept { return uint64_t(NNBUF) * take_bytes(uint64_t(2 * k + 24) * 8); }
 
 struct run_ctx {
     const exec &e;
@@ -81,6 +85,93 @@ fxr exp_log_run(run_ctx &r, limb *z, const fx &s, uint64_t n, bool neg) noexcept
     return cut_grid(z, of(r.b[3], oy), r.L2, r.k, neg, false);
 }
 
+// ---- Newton's inverse root (section 4b) ----
+int64_t tbits(const fx &a) noexcept { return 64 * a.e - __builtin_clzll(a.d[fp::len(a.ns) - 1]); }   // |a| < 2^tbits, a nonzero
+// a b, a^2 within 2^(tbits(a) + tbits(b) - pe): relative 2^(2 - pe)
+fx mul_rel(run_ctx &r, limb *z, const fx &a, const fx &b, int64_t pe, bool square) noexcept {
+    const int64_t leps = tbits(a) + tbits(b) - pe;
+    fxr o{0, 0};
+    if (square) ROOT_OK(fp_sqr_call(r.e, o, z, a, leps, r.tu));
+    else ROOT_OK(fp_mul_call(r.e, o, z, a, b, leps, r.tu));
+    return of(z, o);
+}
+// |q| = floor(|v| / n) on v's grid (v's sign): within one unit of v's grid
+fx div_word(limb *q, const fx &v, uint64_t n) noexcept {
+    const int64_t nv = fp::len(v.ns);
+    limb rem = 0;
+    for (int64_t i = nv; i-- > 0;) {
+        const unsigned __int128 t = (unsigned __int128)rem << 64 | v.d[i];
+        q[i] = limb(t / n), rem = limb(t % n);
+    }
+    int64_t m = nv;
+    while (m && !q[m - 1]) --m;
+    return fx{q, v.e - (nv - m), m ? uint64_t(m) | (v.ns & fp::sign_bit) : 0};
+}
+fxr newton_run(run_ctx &r, limb *z, const fx &s, uint64_t n, bool neg, limb *const *b) noexcept {
+    const fx sf = fit(b[0], s, r.N);
+    const int lg = 64 - __builtin_clzll(n - 1);   // ceil(log2 n)
+    const int64_t g = 8 + lg;                     // the guard bits of a step's operations
+    // y0 = s^(-1/n) within 2^-45 (relative): s = m 2^E, m in [1/2, 1), E = n q + t, t in [0, n); s^(-1/n) = 2^(-(log2 m + t)
+    // / n) 2^-q, the double's exponent in (-1, 1/n]
+    const int64_t E = tbits(sf);
+    const __int128 nn = __int128(n);
+    const __int128 q = E >= 0 ? __int128(E) / nn : -((-__int128(E) + nn - 1) / nn);
+    const int64_t t = int64_t(__int128(E) - nn * q);
+    const int64_t ns = fp::len(sf.ns);
+    const limb t1 = sf.d[ns - 1], t2 = ns >= 2 ? sf.d[ns - 2] : 0;
+    const int c = __builtin_clzll(t1);
+    const limb X = c ? (t1 << c) | (t2 >> (64 - c)) : t1;
+    const double v = (std::log2(std::ldexp(double(X), -64)) + double(t)) / double(n);
+    const uint64_t Y0 = uint64_t(std::ldexp(std::exp2(-v), 62));   // y0 = Y0 2^(-62 - q), Y0 in (2^61, 2^62 1.2]
+    const int64_t S = -62 - int64_t(q), L = S >= 0 ? S / 64 : -((-S + 63) / 64), sh = S - 64 * L;   // S = 64 L + sh
+    limb *y = b[1], *ys = b[2];
+    y[0] = sh ? Y0 << sh : Y0, y[1] = sh ? Y0 >> (64 - sh) : 0;
+    fx Y{y, L + 2, 2};
+    if (!y[1]) Y = fx{y, L + 1, 1};
+    // the targets: p_f = 64 k + 8 bits (R eps <= B^top 2^-p_f = u / 256), each one from the previous with 2 p_prev >= p + lg
+    // + 2, the first from 45
+    int64_t ps[64];
+    int np = 0;
+    ps[np++] = 64 * r.k + 8;
+    while (ps[np - 1] > 2 * 45 - lg - 2) ps[np] = (ps[np - 1] + lg + 2 + 1) / 2, ++np;
+    for (int j = np - 1; j >= 0; --j) {
+        const int64_t pe = ps[j] + g, ty = tbits(Y);
+        // T = y^n, left to right
+        fx T = Y;
+        limb *tc = b[3], *tsp = b[4];
+        for (int i = 62 - __builtin_clzll(n); i >= 0; --i) {
+            T = mul_rel(r, tsp, T, T, pe, true);
+            if (!r.st.ok()) return fxr{0, 0};
+            std::swap(tc, tsp);
+            if (n >> i & 1) {
+                T = mul_rel(r, tsp, T, Y, pe, false);
+                if (!r.st.ok()) return fxr{0, 0};
+                std::swap(tc, tsp);
+            }
+        }
+        const fx U = mul_rel(r, b[5], sf, T, pe, false);
+        if (!r.st.ok()) return fxr{0, 0};
+        // D = 1 - U exactly
+        const int64_t gu = std::min<int64_t>(0, U.e - int64_t(fp::len(U.ns)));
+        const fx D = of(b[6], sbn4_fp_sub(b[6], &ONE, &U, 64 * gu));
+        if (!fp::len(D.ns)) continue;   // (converged)
+        // V = y D within 2^(ty - pe), W = V / n, y += W within 2^(ty - pe + 1)
+        fxr ov{0, 0};
+        ROOT_OK(fp_mul_call(r.e, ov, b[7], Y, D, ty - pe, r.tu));
+        if (!r.st.ok()) return fxr{0, 0};
+        if (!fp::len(ov.ns)) continue;
+        const fx W = div_word(b[7], of(b[7], ov), n);
+        if (!fp::len(W.ns)) continue;
+        Y = of(ys, sbn4_fp_add(ys, &Y, &W, ty - pe + 1));
+        std::swap(y, ys);
+    }
+    // R = 1 / y one limb finer than the result's grid (|1 / y| < B^top: k + 1 limbs), then cut
+    fxr o{0, 0};
+    ROOT_OK(fp_inv_call(r.e, o, b[3], Y, 64 * (r.L2 - 1) + 2, r.tu));
+    if (!r.st.ok()) return fxr{0, 0};
+    return cut_grid(z, of(b[3], o), r.L2, r.k, neg, false);
+}
+
 // the pieces' largest quote at k (section 4)
 status pieces(fp_root_route rt, int64_t k, unsigned threads, const tuning &tu, const fp_exp_basis *bs, uint64_t &bytes) noexcept {
     const mul_limits lim{0, threads};
@@ -90,7 +181,7 @@ status pieces(fp_root_route rt, int64_t k, unsigned threads, const tuning &tu, c
         if (st.ok()) bytes = std::max(bytes, b);
         return st;
     };
-    if (rt == fp_root_route::copy) return ok_status();
+    if (rt == fp_root_route::copy || rt == fp_root_route::newton) return ok_status();   // (Newton: inline, no frame)
     if (rt != fp_root_route::exp_log) {   // (one finer limb: k + 1 limbs from the N-limb operand)
         fp_plan p;
         return take(rt == fp_root_route::sqrt ? fp_sqrt_query(k + 1, N, lim, p, tu) : fp_cbrt_query(k + 1, N, lim, p, tu),
@@ -108,14 +199,24 @@ status pieces(fp_root_route rt, int64_t k, unsigned threads, const tuning &tu, c
 }
 
 // the run at k: own buffers from the frame (a fresh run: insufficient where they do not fit), then the route
-status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, uint64_t n, const tuning &tu, const fp_exp_basis *bs,
-           bool planned) noexcept {
+status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, uint64_t n, fp_root_route rt, const tuning &tu,
+           const fp_exp_basis *bs, bool planned) noexcept {
     const int64_t top = fp::root_top(x, n);
     const fx s = mag(x);
     const bool neg = (x.ns & fp::sign_bit) && fp::len(x.ns);
-    const fp_root_route rt = route_of(n);
     if (rt == fp_root_route::copy) {   // (|z - x| < 1 unit: floored on the grid)
         out = cut_grid(z, s, top - k, k, neg, false);
+        return ok_status();
+    }
+    if (rt == fp_root_route::newton) {
+        if (!planned && e.stack.room(1) < newton_own(k)) return insufficient(0, 0);
+        frame_scope scope(e.stack);
+        run_ctx r{e, tu, bs, k, top - k, k + GUARD, {}, planned, ok_status()};
+        limb *b[NNBUF];
+        for (int i = 0; i < NNBUF; ++i) b[i] = e.stack.take<limb>(size_t(2 * k + 24));
+        const fxr o = newton_run(r, z, s, n, neg, b);
+        if (!r.st.ok()) return r.st;
+        out = o;
         return ok_status();
     }
     if (!planned && e.stack.room(1) < own_bytes(k)) return insufficient(0, 0);
@@ -132,19 +233,41 @@ status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, uint64_t n,
 
 int64_t fp_root_kmax() noexcept { return std::min(fp_exp_kmax(false), fp_log_kmax()) - GUARD - 2; }
 
+// Newton where it was measured faster than exp / log (pinned, CPU 3, 4.55 GHz, 2026-11-06, bench/runs/2026-11-06_pow/
+// route_out2.txt: 19 n by 18 k), by y^n's products m = floor(log2 n) + popcount(n) - 1: from k = 1 for m <= 2 (n = 4), 4
+// for m = 3 (n = 5, 6, 8), 5 for 4 (7, 10, 12, 16), 8 for 5 .. 7 (24, 32, 48, 64, 128), 12 for 8 .. 9 (100, 257, 512), 48
+// for 10 .. 14 (1000, 4096), 64 above (65536); and at k = 1 for m <= 5 (one step from the double's 45 bits reaches 64 k +
+// 8; k = 2 .. 4 take two). To fp_root_newton_kmax: at k = 180 0.23 (n = 4) .. 0.70 (n = 1000) of exp / log.
+int newton_m(uint64_t n) noexcept { return 63 - __builtin_clzll(n) + __builtin_popcountll(n) - 1; }
+int64_t newton_kmin(uint64_t n) noexcept {
+    const int m = newton_m(n);
+    return m <= 2 ? 1 : m == 3 ? 4 : m == 4 ? 5 : m <= 7 ? 8 : m <= 9 ? 12 : m <= 14 ? 48 : 64;
+}
+fp_root_route fp_root_route_default(int64_t k, uint64_t n) noexcept {
+    const fp_root_route rt = route_of(n);
+    const bool newton = newton_takes(k, n) && (k >= newton_kmin(n) || (k == 1 && newton_m(n) <= 5));
+    return rt == fp_root_route::exp_log && newton ? fp_root_route::newton : rt;
+}
+
 status fp_root_query(int64_t k, uint64_t n, const mul_limits &lim, fp_root_plan &p, const tuning &tu,
                      const fp_exp_basis *basis) noexcept {
+    return fp_root_query_route(k, n, fp_root_route_default(k, n), lim, p, tu, basis);
+}
+status fp_root_query_route(int64_t k, uint64_t n, fp_root_route rt, const mul_limits &lim, fp_root_plan &p,
+                           const tuning &tu, const fp_exp_basis *basis) noexcept {
     if (!n) return domain();
     if (k > fp_root_kmax()) return size_limit(k, fp_root_kmax());
+    const fp_root_route nat = route_of(n);
+    if (rt == fp_root_route::newton ? !newton_takes(k, n) : rt != nat) return size_limit(k, fp_root_newton_kmax);
     fp_root_plan q{};
     q.k = k;
     q.n = n;
-    q.route = uint8_t(route_of(n));
+    q.route = uint8_t(rt);
     q.threads = lim.threads ? lim.threads : 1;
     uint64_t b = 0;
     const status st = pieces(fp_root_route(q.route), k, q.threads, tu, basis, b);
     if (!st.ok()) return st;
-    q.frame_bytes = q.route == uint8_t(fp_root_route::copy) ? 0 : own_bytes(k) + b;
+    q.frame_bytes = rt == fp_root_route::copy ? 0 : rt == fp_root_route::newton ? newton_own(k) : own_bytes(k) + b;
     if (lim.memory_bytes && lim.memory_bytes < q.frame_bytes) return insufficient(q.frame_bytes, lim.memory_bytes);
     p = q;
     return ok_status();
@@ -154,7 +277,7 @@ fxr fp_root_execute(const fp_root_plan &p, const exec &e, limb *z, const fx &x, 
                     const fp_exp_basis *basis) noexcept {
     if (p.k <= 0) return {0, 0};
     fxr out{};
-    const status st = run(e, out, z, x, p.k, p.n, tu, basis, true);
+    const status st = run(e, out, z, x, p.k, p.n, fp_root_route(p.route), tu, basis, true);
     SBN4_INVARIANT(st.ok(), "fp root: a plan's frame runs it");
     return out;
 }
@@ -168,7 +291,7 @@ status fp_root_fresh(const exec &e, fxr &out, limb *z, const fx &x, uint64_t n, 
     }
     if (k > fp_root_kmax()) return size_limit(k, fp_root_kmax());
     fxr o{};
-    const status st = run(e, o, z, x, k, n, tu, basis, false);
+    const status st = run(e, o, z, x, k, n, fp_root_route_default(k, n), tu, basis, false);
     if (st.ok()) {
         out = o;
         return ok_status();

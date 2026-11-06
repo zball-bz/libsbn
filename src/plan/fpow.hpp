@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // x^(1/n) for a word n (docs/design/functions.md 4.1; docs/proofs/fp-pow.md; owner 2026-11-06: "开始做0,1两步", roadmap
 // phase 0 item 3; the public sbn4::fp::root in api/fp.hpp): compositions of other fp calls at every size (each on its own
-// tier and route: the S kernels inline, the plans above), by n:
+// tier and route: the S kernels inline, the plans above), by n (and, for Newton, k: fp_root_route_default):
 //   n = 1: |x| cut to the grid;
 //   n = 2, 3: sqrt, cbrt of x fitted to k + 2 limbs, one limb finer than the result's grid, then cut;
 //   n >= 4: exp(log(s) / n), s = |x| fitted to k + 2 limbs: log on grid -(k + 1), the quotient by n floored on that grid,
-//     exp one limb finer than the result's grid, then cut.
+//     exp one limb finer than the result's grid, then cut;
+//   or Newton's inverse root y -> y + y (1 - s y^n) / n from a double's 45 bits, doubling to 64 k + 8 bits, then
+//     1 / y one limb finer than the result's grid, then cut (n <= 2^16, k <= 180, where measured faster).
 // Odd n: the sign of x; even n and x < 0, n = 0: unsupported (subject::domain), z and out untouched. With an exp basis
 // (plan/fexp.hpp) the exp and log take it where they do (a basis of at least fp_root_basis_k(k) limbs).
 #pragma once
@@ -19,7 +21,13 @@
 
 namespace sbn4::plan {
 
-enum class fp_root_route : uint8_t { copy = 0, sqrt = 1, cbrt = 2, exp_log = 3 };
+enum class fp_root_route : uint8_t { copy = 0, sqrt = 1, cbrt = 2, exp_log = 3, newton = 4 };
+// Newton's inverse root (docs/proofs/fp-pow.md section 4b) takes 4 <= n <= fp_root_newton_nmax at k <= fp_root_newton_kmax
+// (its products and the inverse within the inline range: no frame); the default takes it where it was measured faster
+// (fp_root_route_default)
+inline constexpr uint64_t fp_root_newton_nmax = uint64_t(1) << 16;
+inline constexpr int64_t fp_root_newton_kmax = 180;
+fp_root_route fp_root_route_default(int64_t k, uint64_t n) noexcept;
 
 struct fp_root_plan {
     int64_t k;               // the result's limbs: fp::root_need (0: zero)
@@ -40,6 +48,9 @@ constexpr int64_t fp_root_basis_k(int64_t k) noexcept { return k + 3; }
 // (subject::size_limit) above fp_root_kmax.
 status fp_root_query(int64_t k, uint64_t n, const mul_limits &, fp_root_plan &, const tuning &tu = default_tuning(),
                      const fp_exp_basis *basis = nullptr) noexcept;
+// The same with the route forced (probes, gates): unsupported where the route cannot take (k, n)
+status fp_root_query_route(int64_t k, uint64_t n, fp_root_route, const mul_limits &, fp_root_plan &,
+                           const tuning &tu = default_tuning(), const fp_exp_basis *basis = nullptr) noexcept;
 // z (k limbs) = x^(1/n) within 2^leps for every leps with root_need(x, n, leps) = plan.k (x in the domain); e.stack
 // plan.frame_bytes of room (rewound), e.team plan.threads ranks (none for 1). Never fails.
 fp::fxr fp_root_execute(const fp_root_plan &, const exec &e, fp::limb *z, const fp::fx &x,

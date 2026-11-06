@@ -182,6 +182,28 @@ void plan_case(const fx &x, uint64_t n, int64_t k, const char *what) {
     ++cases;
 }
 
+// both routes forced where Newton takes (k, n) (plan::fp_root_query_route), each within 2^leps; Newton's plan at its exact
+// quote (its own buffers only: no frame for the pieces)
+void route_case(const fx &x, uint64_t n, int64_t k, const char *what) {
+    const int64_t top = sbn4::fp::root_top(x, n), leps = 64 * (top - k) + 2 + int64_t(R.below(64));
+    const int64_t kk = sbn4::fp::root_need(x, n, leps);
+    if (kk < 1 || kk > pl::fp_root_newton_kmax || n < 4 || n > pl::fp_root_newton_nmax) return;
+    for (pl::fp_root_route rt : {pl::fp_root_route::newton, pl::fp_root_route::exp_log}) {
+        pl::fp_root_plan p;
+        CHECK(pl::fp_root_query_route(kk, n, rt, {0, 1}, p).ok() && p.frame_bytes <= guard_room);
+        std::vector<limb> z(size_t(kk) + 8, 0xa5a5a5a5a5a5a5a5ull);
+        sbn4::frame fr(guard + guard_room - p.frame_bytes, p.frame_bytes);
+        const fxr r = pl::fp_root_execute(p, sbn4::exec{fr, {}}, z.data(), x);
+        CHECK(fr.used() == 0);
+        for (size_t i = size_t(kk); i < z.size(); ++i) CHECK(z[i] == 0xa5a5a5a5a5a5a5a5ull);
+        CHECK_MSG(within(x, n, z.data(), r, leps, kk), "root %s, route %d: n %llu k %lld beyond 2^leps", what, int(rt),
+                  (unsigned long long)n, (long long)kk);
+        ++cases;
+    }
+    pl::fp_root_plan q;   // (a route that cannot take: unsupported)
+    CHECK(!pl::fp_root_query_route(kk, n, pl::fp_root_route::sqrt, {0, 1}, q).ok());
+}
+
 }  // namespace
 
 int main() {
@@ -218,7 +240,21 @@ int main() {
             one_case(d.v, n, k, "near 1 above");
             operand f = near_one(int64_t(R.below(4)), true);
             one_case(f.v, n, k, "near 1 below");
+            route_case(a.v, n, k, "[1/2, 1)");
+            route_case(b.v, n, k, "above 1");
+            route_case(c.v, n, k, "below B^-3");
+            route_case(d.v, n, k, "near 1 above");
+            route_case(f.v, n, k, "near 1 below");
         }
+        }
+    // Newton's sizes past the small grid: k to its limit, n to its limit (the power's products at k + 4 limbs)
+    for (int64_t k : {96, 150, 180})
+        for (uint64_t n : {uint64_t(4), uint64_t(7), uint64_t(100), uint64_t(65536)}) {
+            if (slow && k > 96) continue;
+            operand a = make(size_t(k) + 1, 0, R() | limb(1) << 63, false);
+            route_case(a.v, n, k, "[1/2, 1) large k");
+            operand b = make(size_t(k) + 2, 1 + int64_t(R.below(3)), 1 + R.below(1000), (n & 1) && R.below(2));
+            route_case(b.v, n, k, "above 1 large k");
         }
     for (int64_t k : {505, 1100, 4200}) {
         if (slow && k > 1100) continue;
