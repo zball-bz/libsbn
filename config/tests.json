@@ -45,6 +45,15 @@
    ]
   },
   {
+   "name": "maps_gate",
+   "sources": [
+    {
+     "path": "tests/gate/maps_gate.cpp"
+    }
+   ],
+   "support": []
+  },
+  {
    "name": "word_gate",
    "sources": [
     {
