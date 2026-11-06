@@ -329,7 +329,7 @@ comp_fn2 comp_fn2_of(int lib, int op) {
 static const uint64_t *mut_tab;
 static unsigned mut_rc[COMP_NLIB];
 static uint64_t *mtop[COMP_NLIB][P], *mtopb[COMP_NLIB][P];
-static int mut_two, mut_both, mut_sets = 64;
+static int mut_two, mut_both, mut_units, mut_sets = 64;
 static void side_tops(int which, uint64_t *(*mt)[P]) {
     for (int i = 0; i < np; ++i) {
         { mpfr_ptr x = which ? mb[i] : ma[i]; long sz = (long)((mpfr_get_prec(x) + 63) / 64); mt[COMP_MPFR][i] = (uint64_t *)x->_mpfr_d + sz - 1; }
@@ -340,8 +340,9 @@ static void side_tops(int which, uint64_t *(*mt)[P]) {
         { mp_real_ptr r = which ? rb[i] : ra[i]; mt[COMP_MPREAL][i] = (uint64_t *)r->d + r->size - 1; }
     }
 }
-void comp_mut_prepare(const uint64_t *tab, int which, int sets) {
+void comp_mut_prepare(const uint64_t *tab, int which, int sets, int units) {
     mut_tab = tab;
+    mut_units = units;
     mut_sets = sets;
     mut_two = nout >= 2;
     mut_both = which == 2;
@@ -350,16 +351,23 @@ void comp_mut_prepare(const uint64_t *tab, int which, int sets) {
     side_tops(which == 2 ? 0 : which, mtop);
     if (which == 2) side_tops(1, mtopb);
 }
-static void put(uint64_t **t, const uint64_t *m) {
+static void put(uint64_t **t, const uint64_t *m, int bitnorm) {
     if (!t[0]) return;
-    if (mut_two) for (int i = 0; i < np; ++i) { t[i][0] = m[2 * i]; t[i][-1] = m[2 * i + 1]; }
+    if (mut_units && bitnorm)   /* 1 + u 2^-64 normalized to the top bit (comp_mut_prepare; one limb: its top 63 bits) */
+        for (int i = 0; i < np; ++i) {
+            const uint64_t u = m[2 * i + 1];
+            t[i][0] = (1ull << 63) | (u >> 1);
+            if (mut_two) t[i][-1] = (u << 63) | (t[i][-1] & ~(1ull << 63));
+        }
+    else if (mut_two) for (int i = 0; i < np; ++i) { t[i][0] = m[2 * i]; t[i][-1] = m[2 * i + 1]; }
     else for (int i = 0; i < np; ++i) t[i][0] = m[2 * i];
 }
 void comp_mut_apply(int lib, int s) {
     if (!mut_tab) return;
     const unsigned m = (unsigned)mut_sets - 1;
-    put(mtop[lib], mut_tab + (size_t)((unsigned)s & m) * (2 * np));
-    if (mut_both) put(mtopb[lib], mut_tab + (size_t)(((unsigned)s + m / 2 + 1) & m) * (2 * np));
+    const int bitnorm = lib == COMP_MPFR || lib == COMP_ARF || lib == COMP_ARB || lib == COMP_NFLOAT;
+    put(mtop[lib], mut_tab + (size_t)((unsigned)s & m) * (2 * np), bitnorm);
+    if (mut_both) put(mtopb[lib], mut_tab + (size_t)(((unsigned)s + m / 2 + 1) & m) * (2 * np), bitnorm);
 }
 void comp_mut_next(int lib) { comp_mut_apply(lib, (int)(mut_rc[lib]++)); }
 

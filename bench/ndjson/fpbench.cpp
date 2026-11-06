@@ -750,7 +750,8 @@ void time_op(Pool &p, Op op, int64_t k, bool hot, bool cold) {
         }
         if (basis_row(r.s) && k <= r.kmax) {   // (outside the timer)
             if (trig_op(op)) ensure_trig_basis(!strcmp(r.s, "v4b32") ? g_tb32 : g_tb13, k);
-            else ensure_basis(!strcmp(r.s, "v4b7") ? g_b7 : g_b13, k);
+            else ensure_basis(!strcmp(r.s, "v4b7") ? g_b7 : g_b13, op >= SINH ? sbn4::plan::fp_hyp_basis_k(k + 1) : k);   // (hyp: its pieces at the need + 4; the
+                                                                                                // need at most k + 1 here: the pools' tops)
         }
         if (k <= r.kmax) rows.push_back(&r);
         else {
@@ -786,7 +787,7 @@ void time_op(Pool &p, Op op, int64_t k, bool hot, bool cold) {
         for (int c = 0; c < COMP_NLIB; ++c) any |= want_list("ROWS", comp_series[c]);
         if (any) {
             comp_setup(reinterpret_cast<const comp_fx *>(p.a), reinterpret_cast<const comp_fx *>(p.b), P, long(k));
-            comp_mut_prepare(p.mut.data(), which, g_sets);
+            comp_mut_prepare(p.mut.data(), which, g_sets, op == ACOSH);
             for (int c = 0; c < COMP_NLIB; ++c) {
                 if (!want_list("ROWS", comp_series[c]) || !comp_has(c, cop[op])) continue;
                 // the same ABI (fpcomp.h: comp_fx / comp_fxr are fx / fxr), cast through the generic function type

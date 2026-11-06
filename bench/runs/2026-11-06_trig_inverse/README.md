@@ -49,7 +49,28 @@
 
 ## 4. bh
 
-（待测）
+2026-11-06 安静时测（主人："ok，开始做0,1两步"，路线图阶段 0 第 1 项）：版本 v4-1106f（库 175d9c6ae37edfed，提交 35710488），
+fpbench 的 v4-fpbench-2，hot，4 种布局；对手 MPFR 4.2（到 8192）、arb（FLINT 3.7-dev，到 16384）各测一次。`segs.txt` 的 105 段里
+6 段 MPFR（asin、acos、atan2 的 505–1024、2897–4096）进程太长，4 次都超过 100 次非自愿切换，拆成 21 段重测（3–4 段一段）。
+
+对手 / v4 的时间比（CROSS，各段的几何平均；带基一行是 v4b32 / v4）：
+
+| | 1..504 | 505..2048 | 2049..8192 | 8193..16384 |
+|---|---|---|---|---|
+| asin：MPFR | — | 6.90 | 9.24 | — |
+| asin：arb | — | 1.95 | 2.43 | 2.53 |
+| asin：v4b32 | — | 0.328 | 0.343 | 0.397 |
+| acos：MPFR | — | 6.96 | 9.47 | — |
+| acos：arb | — | 1.97 | 2.46 | 2.57 |
+| acos：v4b32 | — | 0.329 | 0.348 | 0.402 |
+| atan2：MPFR | 20.1 | 7.11 | 9.50 | — |
+| atan2：arb | 4.98 | 1.96 | 2.46 | 2.58 |
+| atan2：v4b32 | — | 0.312 | 0.330 | 0.387 |
+
+页面：
+[fasin](http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22fasin%3Alibsbn%3Av4-1106f%22%2C%22base%22%3Atrue%7D%2C%7B%22k%22%3A%22fasin%3Ampfr%3Adefault%22%7D%2C%7B%22k%22%3A%22fasin%3Aflint%2Farb%3A3.7-dev%22%7D%2C%7B%22k%22%3A%22fasin%3Alibsbn%2Fbasis32%3Av4-1106f%22%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22hot%22%5D%2C%22bands%22%3A%5B%5B1%2C504%5D%2C%5B505%2C2048%5D%2C%5B2049%2C8192%5D%2C%5B8193%2C16384%5D%5D%2C%22rel%22%3Atrue%7D)、
+[facos](http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22facos%3Alibsbn%3Av4-1106f%22%2C%22base%22%3Atrue%7D%2C%7B%22k%22%3A%22facos%3Ampfr%3Adefault%22%7D%2C%7B%22k%22%3A%22facos%3Aflint%2Farb%3A3.7-dev%22%7D%2C%7B%22k%22%3A%22facos%3Alibsbn%2Fbasis32%3Av4-1106f%22%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22hot%22%5D%2C%22bands%22%3A%5B%5B1%2C504%5D%2C%5B505%2C2048%5D%2C%5B2049%2C8192%5D%2C%5B8193%2C16384%5D%5D%2C%22rel%22%3Atrue%7D)、
+[fatan2](http://dev-nucboxevox2:8711/#v=%7B%22c%22%3A%5B%7B%22k%22%3A%22fatan2%3Alibsbn%3Av4-1106f%22%2C%22base%22%3Atrue%7D%2C%7B%22k%22%3A%22fatan2%3Ampfr%3Adefault%22%7D%2C%7B%22k%22%3A%22fatan2%3Aflint%2Farb%3A3.7-dev%22%7D%2C%7B%22k%22%3A%22fatan2%3Alibsbn%2Fbasis32%3Av4-1106f%22%7D%5D%2C%22data%22%3A%22latest%22%2C%22modes%22%3A%5B%22hot%22%5D%2C%22bands%22%3A%5B%5B1%2C504%5D%2C%5B505%2C2048%5D%2C%5B2049%2C8192%5D%2C%5B8193%2C16384%5D%5D%2C%22rel%22%3Atrue%7D)。
 
 ## 5. 文件
 

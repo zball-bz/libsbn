@@ -33,7 +33,10 @@ comp_fn2 comp_fn2_of(int lib, int op);  /* ADD, SUB, MUL, DIV, ATAN2 (MPFR, arb)
 /* fresh top limbs (fpbench's mutation): tab = `sets` sets x np slots x 2 limbs (top, next); which 0: a, 1: b, 2: a and b
    (b from the set half a period further on). comp_mut_next writes the next set into lib's copies (a pool round's own work, timed as
    fpbench's mutate is for libsbn's rows); comp_mut_apply writes set s (cold rounds, untimed). */
-void comp_mut_prepare(const uint64_t *tab, int which, int sets);   /* sets: a power of two (fpbench's MUTSETS) */
+/* sets: a power of two (fpbench's MUTSETS); units: the sets' top limb is the units limb 1 of an x in [1, 2) (acosh's
+   pools): the libraries whose mantissas are normalized to their top bit (MPFR, arf, arb, nfloat) take 1 + u 2^-64 as
+   their two top limbs (2^63 | u >> 1, u << 63 | the old limb's low bits), the limb-aligned ones (mpf, mp_real) as given */
+void comp_mut_prepare(const uint64_t *tab, int which, int sets, int units);
 void comp_mut_next(int lib);
 void comp_mut_apply(int lib, int s);
 const char *comp_lib_label(int lib);    /* bh's lib labels: mpfr, flint/arf, ... */
