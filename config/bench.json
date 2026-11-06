@@ -178,6 +178,24 @@
     ]
    },
    "layouts": 24
+  },
+  {
+   "name": "ballbench",
+   "group": "native",
+   "sources": [
+    "bench/ndjson/ballbench.cpp"
+   ],
+   "comp_env": {
+    "include": "BALLBENCH_COMP_INCLUDE",
+    "link": "BALLBENCH_COMP_LINK",
+    "flags": [
+     "-DBALLB_ARB=1"
+    ],
+    "sources": [
+     "bench/ndjson/ballcomp.c"
+    ]
+   },
+   "layouts": 4
   }
  ]
 }

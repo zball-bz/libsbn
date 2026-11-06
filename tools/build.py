@@ -241,11 +241,13 @@ def bench(b, archive, only):
             print(f'layouts {exe.relative_to(ROOT)}.L1 .. .L{d["layouts"]}')
 
 
-def ndjson(b, archive, out):
+def ndjson(b, archive, out, only=None):
     spec = json.loads((ROOT / 'config/bench.json').read_text())
     out = Path(out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     for d in spec.get('ndjson', []):
+        if only and d['name'] not in only:
+            continue
         # archive_env: another library in the same process, named by the environment at build time (fpbench: libsbn
         # v3-u52, the paired arm); its flags only when it is linked. The timer prints the archive's identity.
         extra, flags = [], []
@@ -304,7 +306,7 @@ def main():
     elif args.target == 'ndjson':
         if not args.out:
             raise SystemExit('ndjson needs --out')
-        ndjson(b, archive, args.out)
+        ndjson(b, archive, args.out, args.only)
     del held
 
 
