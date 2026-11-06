@@ -512,6 +512,18 @@
    ]
   },
   {
+   "name": "fp_rootn_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_rootn_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
    "name": "fp_trig_inverse_gate",
    "sources": [
     {

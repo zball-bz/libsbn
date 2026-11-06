@@ -18,6 +18,7 @@
 //   sqrt of an x of at most fp_short_limbs  the short root (plan/fp.hpp short_root)
 //   limbs, from k = fp_short_root_min
 //   cbrt                                    the S kernel to 512 (no route table yet), Newton levels above (plan/fp.hpp)
+//   root x^(1/n), a word n                  n = 1 the cut, 2 sqrt, 3 cbrt, n >= 4 exp(log |x| / n) (plan/fpow.hpp)
 //   exp, expm1                              the S kernel to 512, the multi-prime reduction to 4101 limbs (expm1: 3074),
 //                                           bit-burst with e^n above to 2^22 (plan/fexp.hpp), unsupported beyond; with
 //                                           a basis of the caller's (series/exp_basis.hpp) its reduction above 4101
@@ -46,6 +47,7 @@
 #include "core/fp/kernel.hpp"
 #include "plan/fexp.hpp"
 #include "plan/fhyp.hpp"
+#include "plan/fpow.hpp"
 #include "plan/flog.hpp"
 #include "plan/ftrig.hpp"
 #include "plan/fp.hpp"
@@ -93,6 +95,19 @@ namespace sbn4::fp {
 [[nodiscard]] inline status cbrt(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,
                                  const plan::tuning &tu = plan::default_tuning()) noexcept {
     return plan::fp_cbrt_call(e, out, z, x, leps, tu);
+}
+
+// out, z = x^(1/n) within 2^leps for a word n >= 1 (x of either sign for odd n, x >= 0 for even n; else unsupported,
+// subject::domain); z has room for root_need(x, n, leps) limbs (plan/fpow.hpp: sqrt, cbrt, exp(log x / n) by n).
+[[nodiscard]] inline status root(const exec &e, fxr &out, limb *z, const fx &x, uint64_t n, int64_t leps) noexcept {
+    return plan::fp_root_call(e, out, z, x, n, leps);
+}
+// The same with an exp basis (series/exp_basis.hpp) taken by its log and exp (a basis built for
+// plan::fp_root_basis_k(k) limbs)
+[[nodiscard]] inline status root(const exec &e, fxr &out, limb *z, const fx &x, uint64_t n, int64_t leps,
+                                 const plan::fp_exp_basis &basis) noexcept {
+    SBN4_REQUIRE(basis.head, "fp root: an open basis");
+    return plan::fp_root_call(e, out, z, x, n, leps, plan::default_tuning(), &basis);
 }
 
 // out, z = exp(x) within 2^leps; z has room for exp_need(x, leps) limbs.

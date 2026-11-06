@@ -591,6 +591,13 @@
    "isa": "any"
   },
   {
+   "path": "src/plan/fpow.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
    "path": "src/plan/ftrig.cpp",
    "language": "cxx",
    "group": "native",

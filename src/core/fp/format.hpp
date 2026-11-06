@@ -111,6 +111,18 @@ constexpr int64_t cbrt_need(const fx &x, int64_t leps) noexcept {
     const int64_t k = et - ((leps - 2) >> 6);
     return k > 0 ? k : 0;
 }
+// x^(1/n), n >= 1 (docs/proofs/fp-pow.md section 1; n even: x >= 0): |x| in [B^(x.e - 1), B^x.e), so its root is below
+// B^ceil(x.e / n) and that is the limb exponent exactly for x.e > 0, at most one above it otherwise (the result's top limb
+// then zero, stripped); x = 0: -2^60 (k <= 0, the result zero). k = e_top - L2 result limbs at grid L2.
+constexpr int64_t root_top(const fx &x, uint64_t n) noexcept {
+    if (!len(x.ns)) return -(int64_t(1) << 60);
+    if (x.e > 0) return 1 + int64_t(uint64_t(x.e - 1) / n);
+    return -int64_t(uint64_t(-x.e) / n);
+}
+constexpr int64_t root_need(const fx &x, uint64_t n, int64_t leps) noexcept {
+    const int64_t k = root_top(x, n) - ((leps - 2) >> 6);
+    return k > 0 ? k : 0;
+}
 
 // exp / expm1 (docs/proofs/fp-exp.md section 1.1). e_top >= the limb exponent of the result (|f(x)| < B^e_top), O(1)
 // from x's top limb in binary64 with margins: at most one above the exact one (the result's top limb then zero,

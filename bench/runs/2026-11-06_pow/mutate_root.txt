@@ -1,0 +1,22 @@
+("exp at the result's grid", 'SURVIVED (exit 0): fp_rootn_gate: 6966 cases (1170 by bounded powers), 0.43 s | fp_rootn_gate: 84773 checks, 0 failures | ')
+('log one limb coarse', 'SURVIVED (exit 0): fp_rootn_gate: 6966 cases (1170 by bounded powers), 0.43 s | fp_rootn_gate: 84773 checks, 0 failures | ')
+('the operand fitted to k limbs', 'caught (exit 1): oot above 1: n 4 k 23 (need 23) beyond 2^leps | FAIL tests/gate/fp_rootn_gate.cpp:157: within(x, n, z.data(), r, leps, kk): root above 1: n 10 k 23 (need 23) beyond 2^leps | ')
+('the quotient by n - 1', 'caught (exit 1): elow B^-3: n 33 k 1 (need 1) beyond 2^leps | FAIL tests/gate/fp_rootn_gate.cpp:157: within(x, n, z.data(), r, leps, kk): root near 1 below: n 33 k 1 (need 1) beyond 2^leps | ')
+("the quotient's sign dropped", 'caught (exit -6): n(x, n, z.data(), r, leps, kk): root [1/2, 1): n 4 k 1 (need 1) beyond 2^leps | libsbn4 invariant violated: fp root: a piece within the quoted limbs (src/plan/fpow.cpp:42) | ')
+("sqrt / cbrt at the result's grid", 'SURVIVED (exit 0): fp_rootn_gate: 6966 cases (1170 by bounded powers), 0.43 s | fp_rootn_gate: 84773 checks, 0 failures | ')
+('cbrt for sqrt', "caught (exit -6): in(x, n, z.data(), r, leps, kk): root above 1: n 2 k 2 (need 2) beyond 2^leps | libsbn4 invariant violated: fp root: a piece within the plan's frame (src/plan/fpow.cpp:50) | ")
+("odd n's sign dropped", 'caught (exit 1): ot above 1: n 65 k 1 (need 1) beyond 2^leps | FAIL tests/gate/fp_rootn_gate.cpp:157: within(x, n, z.data(), r, leps, kk): root [1/2, 1): n 65537 k 1 (need 1) beyond 2^leps | ')
+('the copy route one limb short', 'caught (exit 1): (n j) below: n 1 k 2 (need 2) beyond 2^leps | FAIL tests/gate/fp_rootn_gate.cpp:157: within(x, n, z.data(), r, leps, kk): root near 1 above: n 1 k 2 (need 2) beyond 2^leps | ')
+('root_top one limb low (x.e > 0)', 'caught (exit 1): : root above 1: n 32 k 1 (need 1) beyond 2^leps | FAIL tests/gate/fp_rootn_gate.cpp:157: within(x, n, z.data(), r, leps, kk): root above 1: n 33 k 1 (need 1) beyond 2^leps | ')
+('root_top one limb low (x.e <= 0)', 'caught (exit 1): root [1/2, 1): n 6 k 1 (need 1) beyond 2^leps | FAIL tests/gate/fp_rootn_gate.cpp:157: within(x, n, z.data(), r, leps, kk): root below B^-3: n 6 k 1 (need 1) beyond 2^leps | ')
+exp at the result's grid: SURVIVED (exit 0): fp_rootn_gate: 6966 cases (1170 by bounded powers), 0.43 s | fp_rootn_gate: 84773 checks, 0 failures | 
+log one limb coarse: SURVIVED (exit 0): fp_rootn_gate: 6966 cases (1170 by bounded powers), 0.43 s | fp_rootn_gate: 84773 checks, 0 failures | 
+the operand fitted to k limbs: caught (exit 1): oot above 1: n 4 k 23 (need 23) beyond 2^leps | FAIL tests/gate/fp_rootn_gate.cpp:157: within(x, n, z.data(), r, leps, kk): root above 1: n 10 k 23 (need 23) beyond 2^leps | 
+the quotient by n - 1: caught (exit 1): elow B^-3: n 33 k 1 (need 1) beyond 2^leps | FAIL tests/gate/fp_rootn_gate.cpp:157: within(x, n, z.data(), r, leps, kk): root near 1 below: n 33 k 1 (need 1) beyond 2^leps | 
+the quotient's sign dropped: caught (exit -6): n(x, n, z.data(), r, leps, kk): root [1/2, 1): n 4 k 1 (need 1) beyond 2^leps | libsbn4 invariant violated: fp root: a piece within the quoted limbs (src/plan/fpow.cpp:42) | 
+sqrt / cbrt at the result's grid: SURVIVED (exit 0): fp_rootn_gate: 6966 cases (1170 by bounded powers), 0.43 s | fp_rootn_gate: 84773 checks, 0 failures | 
+cbrt for sqrt: caught (exit -6): in(x, n, z.data(), r, leps, kk): root above 1: n 2 k 2 (need 2) beyond 2^leps | libsbn4 invariant violated: fp root: a piece within the plan's frame (src/plan/fpow.cpp:50) | 
+odd n's sign dropped: caught (exit 1): ot above 1: n 65 k 1 (need 1) beyond 2^leps | FAIL tests/gate/fp_rootn_gate.cpp:157: within(x, n, z.data(), r, leps, kk): root [1/2, 1): n 65537 k 1 (need 1) beyond 2^leps | 
+the copy route one limb short: caught (exit 1): (n j) below: n 1 k 2 (need 2) beyond 2^leps | FAIL tests/gate/fp_rootn_gate.cpp:157: within(x, n, z.data(), r, leps, kk): root near 1 above: n 1 k 2 (need 2) beyond 2^leps | 
+root_top one limb low (x.e > 0): caught (exit 1): : root above 1: n 32 k 1 (need 1) beyond 2^leps | FAIL tests/gate/fp_rootn_gate.cpp:157: within(x, n, z.data(), r, leps, kk): root above 1: n 33 k 1 (need 1) beyond 2^leps | 
+root_top one limb low (x.e <= 0): caught (exit 1): root [1/2, 1): n 6 k 1 (need 1) beyond 2^leps | FAIL tests/gate/fp_rootn_gate.cpp:157: within(x, n, z.data(), r, leps, kk): root below B^-3: n 6 k 1 (need 1) beyond 2^leps | 
