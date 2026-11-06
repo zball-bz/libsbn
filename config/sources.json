@@ -935,6 +935,17 @@
    "isa": "any"
   },
   {
+   "path": "src/cxx/integer.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "cxx",
+   "isa": "any",
+   "extra_flags": [
+    "-Ithird_party/mimalloc/include",
+    "-fexceptions"
+   ]
+  },
+  {
    "path": "third_party/mimalloc/src/static.c",
    "language": "c",
    "group": "native",
