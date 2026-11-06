@@ -976,6 +976,8 @@ status mul_query(size_t an, size_t bn, bool square, const mul_limits &limits, mu
 void mul_execute(const mul_plan &p, const exec &e, limb *r, const limb *a, const limb *b, const tuning &tu) noexcept {
     SBN4_REQUIRE(p.width <= 1 || (e.team.t && e.team.width >= p.width), "the exec's team holds the plan's width");
     SBN4_REQUIRE(!p.square || a == b, "a square's operands are one");
+    SBN4_REQUIRE(disjoint_limbs(r, p.an + p.bn, a, p.an) && disjoint_limbs(r, p.an + p.bn, b, p.bn),
+                 "mul_execute: r overlaps neither operand");
     SBN4_REQUIRE(e.stack.room(1) >= p.frame_bytes, "the frame holds the plan's quote");
     size_t an = p.an, bn = p.bn;
     if (an < bn) {

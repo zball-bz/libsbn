@@ -464,8 +464,17 @@ status div_query(size_t na, size_t nb, residue_want want, const mul_limits &lim,
     return div_query_method(na, nb, want, div_method_for(na, nb, want), 0, lim, p, tu);
 }
 
+// Contract 01: q (na - nb + 1 limbs) and r (nb, when given) overlap neither each other nor a, b (the checked build's
+// test; inline: unused in release builds).
+inline bool div_apart(const limb *q, const limb *r, const limb *a, size_t na, const limb *b, size_t nb) noexcept {
+    const size_t qn = na - nb + 1, rn = r ? nb : 0;
+    return disjoint_limbs(q, qn, a, na) && disjoint_limbs(q, qn, b, nb) && disjoint_limbs(r, rn, a, na) &&
+           disjoint_limbs(r, rn, b, nb) && disjoint_limbs(q, qn, r, rn);
+}
+
 void div_execute(const div_plan &p, const exec &e, limb *q, limb *r, const limb *a, const limb *b, const tuning &tu) noexcept {
     SBN4_REQUIRE(a[p.na - 1] != 0 && b[p.nb - 1] != 0, "div execute: normalized operands");
+    SBN4_REQUIRE(div_apart(q, r, a, size_t(p.na), b, size_t(p.nb)), "div execute: q and r overlap neither each other nor a, b");
     SBN4_REQUIRE(r || residue_want(p.want) != residue_want::remainder, "div execute: r for the remainder");
     switch (div_method(p.method)) {
     case div_method::word:
@@ -491,6 +500,7 @@ status fdiv_residue(const exec &e, limb *q, limb *r, const limb *a, size_t na, c
                     residue_want want, const tuning &tu) noexcept {
     SBN4_REQUIRE(nb >= 1 && na >= nb && b[nb - 1] != 0, "fdiv_residue: na >= nb >= 1, b's top limb nonzero");
     SBN4_REQUIRE(r || want != residue_want::remainder, "fdiv_residue: r for the remainder");
+    SBN4_REQUIRE(div_apart(q, r, a, na, b, nb), "fdiv_residue: q and r overlap neither each other nor a, b");
     const size_t qn = na - nb + 1;
     size_t n = na;
     while (n && !a[n - 1]) --n;

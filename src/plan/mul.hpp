@@ -9,6 +9,7 @@
 // it returns, and never fails. Callers use the product API (api/mul.hpp: sbn4::mul, sbn4::sqr).
 #pragma once
 #include "common/frame.hpp"
+#include "common/overlap.hpp"
 #include "common/status.hpp"
 #include "core/pq16/pq16.hpp"
 #include "core/u52/u52.hpp"
@@ -243,6 +244,7 @@ mul_tier mul_rule_route(size_t an, size_t bn, const mul_rule &, core::pq16_shape
 // docs/design/layout.md 2.1): the smallest shapes by one table jump, the S tier by a tail call, else mul_fresh.
 [[nodiscard]] inline status mul_call(const exec &e, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
                                 const tuning &tu = default_tuning()) noexcept {
+    SBN4_REQUIRE(disjoint_limbs(r, an + bn, a, an) && disjoint_limbs(r, an + bn, b, bn), "mul: r overlaps neither operand");
     // The smallest shapes take one table jump (the route sends them to the basecase: static_assert in mul.cpp).
     if (an <= 8 && bn <= 8) {
         if (a == b && an == bn) {
@@ -263,6 +265,7 @@ mul_tier mul_rule_route(size_t an, size_t bn, const mul_rule &, core::pq16_shape
     return mul_fresh(e, r, a, an, b, bn, a == b && an == bn, tu);
 }
 [[nodiscard]] inline status sqr_call(const exec &e, core::limb *r, const core::limb *a, size_t n, const tuning &tu = default_tuning()) noexcept {
+    SBN4_REQUIRE(disjoint_limbs(r, 2 * n, a, n), "sqr: r does not overlap a");
     if (n <= 8) {
         core::sqr_fixed[n - 1](r, a);
         return ok_status();

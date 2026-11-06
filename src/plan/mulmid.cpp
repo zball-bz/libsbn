@@ -515,6 +515,8 @@ void mulmid_execute(const mulmid_plan &p, const exec &e, limb *r, const limb *a,
                     limb *spare) noexcept {
     const mul_plan &m = p.product;
     SBN4_REQUIRE(!p.spare || spare, "mulmid: a spare for a plan quoted with one");
+    SBN4_REQUIRE(disjoint_limbs(r, m.an - m.bn + 1, a, m.an) && disjoint_limbs(r, m.an - m.bn + 1, b, m.bn),
+                 "mulmid_execute: r overlaps neither operand");
     if (!p.spare) spare = nullptr;
     SBN4_REQUIRE(m.width <= 1 || (e.team.t && e.team.width >= m.width), "the exec's team holds the plan's width");
     SBN4_REQUIRE(e.stack.room(1) >= p.frame_bytes, "the frame holds the plan's quote");

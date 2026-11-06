@@ -104,6 +104,7 @@ constinit const std::array<sqr_fixed_fn, 8> sqr_fixed = {sqr_1,      sbn4_sqr_2,
 
 void mul_basecase(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noexcept {
     SBN4_REQUIRE(an >= 1 && bn >= 1, "mul_basecase lengths >= 1");
+    SBN4_REQUIRE(disjoint_limbs(r, an + bn, a, an) && disjoint_limbs(r, an + bn, b, bn), "mul_basecase: r apart from a and b");
     if (an == 1 && bn == 1) {
         const u128 p = u128(a[0]) * b[0];
         r[0] = limb(p);
@@ -151,6 +152,8 @@ void mul_basecase(limb *r, const limb *a, size_t an, const limb *b, size_t bn) n
 
 void mulmid_basecase(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noexcept {
     SBN4_REQUIRE(an >= bn && bn >= 1, "mulmid_basecase an >= bn >= 1");
+    SBN4_REQUIRE(disjoint_limbs(r, an - bn + 1, a, an) && disjoint_limbs(r, an - bn + 1, b, bn),
+                 "mulmid_basecase: r apart from a and b");
     // The pairs a_i b_j with s <= i + j < an, s = lo - g, lo = bn - 1 (the window's bottom), g = min(2, lo) guard
     // limbs: row j lies at positions [k0, len + g) of the extended range (the guards, then r), k0 = max(0, j - s),
     // from a[i0], i0 = max(0, s - j); its part in r is len limbs for every j. Carries past the top are dropped
@@ -187,6 +190,7 @@ void mulmid_basecase(limb *r, const limb *a, size_t an, const limb *b, size_t bn
 
 void sqr_basecase(limb *r, const limb *a, size_t n) noexcept {
     SBN4_REQUIRE(n >= 1, "sqr_basecase length >= 1");
+    SBN4_REQUIRE(disjoint_limbs(r, 2 * n, a, n), "sqr_basecase: r apart from a");
     if (n <= 8) {
         sqr_fixed[n - 1](r, a);
         return;

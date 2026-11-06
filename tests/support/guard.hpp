@@ -14,6 +14,7 @@
 #include <type_traits>
 #include <signal.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -115,10 +116,13 @@ template <class F> size_t on_guarded_stack(size_t bound, F &&fn) {
 }
 
 // True if fn, run in a forked child, does not return normally: killed by a signal (a
-// guard page hit, an abort) or, under AddressSanitizer, stopped by its SEGV report.
+// guard page hit, an abort) or, under AddressSanitizer, stopped by its SEGV report. The child
+// is not dumpable: an expected death writes no core (systemd-coredump took 0.25 s and the
+// process image for each one).
 template <class F> bool dies(F &&fn) {
     const pid_t pid = fork();
     if (pid == 0) {
+        (void)prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
         fn();
         _exit(0);
     }

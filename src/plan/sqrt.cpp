@@ -239,8 +239,16 @@ status sqrt_query(size_t na, root_want want, const mul_limits &lim, sqrt_plan &p
     return sqrt_query_method(na, want, sqrt_method_for(na), lim, p, tu);
 }
 
+// Contract 01: s (m = ceil(na / 2) limbs) and r (m + 1, when given) overlap neither each other nor a (the checked
+// build's test; inline: unused in release builds).
+inline bool sqrt_apart(const limb *s, const limb *r, const limb *a, size_t na) noexcept {
+    const size_t m = (na + 1) / 2, rn = r ? m + 1 : 0;
+    return disjoint_limbs(s, m, a, na) && disjoint_limbs(r, rn, a, na) && disjoint_limbs(s, m, r, rn);
+}
+
 void sqrt_execute(const sqrt_plan &p, const exec &e, limb *s, limb *r, const limb *a, const tuning &tu) noexcept {
     SBN4_REQUIRE(a[p.na - 1] != 0, "sqrt execute: a's top limb nonzero");
+    SBN4_REQUIRE(sqrt_apart(s, r, a, size_t(p.na)), "sqrt execute: s and r overlap neither each other nor a");
     SBN4_REQUIRE(r || root_want(p.want) != root_want::remainder, "sqrt execute: r for the remainder");
     switch (sqrt_method(p.method)) {
     case sqrt_method::word:
@@ -253,6 +261,7 @@ void sqrt_execute(const sqrt_plan &p, const exec &e, limb *s, limb *r, const lim
 status fsqrt_residue(const exec &e, limb *s, limb *r, const limb *a, size_t na, root_want want, const tuning &tu) noexcept {
     SBN4_REQUIRE(na >= 1, "fsqrt_residue: na >= 1");
     SBN4_REQUIRE(r || want != root_want::remainder, "fsqrt_residue: r for the remainder");
+    SBN4_REQUIRE(sqrt_apart(s, r, a, na), "fsqrt_residue: s and r overlap neither each other nor a");
     const size_t m = (na + 1) / 2;
     size_t n = na;
     while (n && !a[n - 1]) --n;

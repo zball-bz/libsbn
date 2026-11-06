@@ -40,6 +40,7 @@ see https://www.gnu.org/licenses/.  */
 // libsbn's kernels (core/gcd), products (mul_by_rule, dots on stored spectra) and division (plan/div.hpp), with
 // libsbn's storage quotes (each depth's size bound, product slots).
 #include "common/machine.hpp"
+#include "common/overlap.hpp"
 #include "plan/gcd.hpp"
 #include "plan/linear.hpp"
 #include "plan/slot.hpp"
@@ -1452,10 +1453,22 @@ status gcd_query_forced(size_t na, size_t nb, gcd_method m, size_t leaf, size_t 
     return quote_gcd(na, nb, m, leaf, finish, lim, p, tu, dot_min, reduce_min);
 }
 
+// Contract 01: g (gr limbs), x (room max(nb, 1)) and y (max(na, 1)), when given, overlap neither a, b nor each other;
+// a and b may overlap (both read only). The checked build's test (inline: unused in release builds).
+inline bool gcd_apart(const limb *g, size_t gr, const signed_limbs *x, const signed_limbs *y, const limb *a, size_t na,
+                      const limb *b, size_t nb) noexcept {
+    const size_t xr = x ? std::max<size_t>(nb, 1) : 0, yr = y ? std::max<size_t>(na, 1) : 0;
+    const limb *xp = x ? x->p : nullptr, *yp = y ? y->p : nullptr;
+    return disjoint_limbs(g, gr, a, na) && disjoint_limbs(g, gr, b, nb) && disjoint_limbs(xp, xr, a, na) &&
+           disjoint_limbs(xp, xr, b, nb) && disjoint_limbs(yp, yr, a, na) && disjoint_limbs(yp, yr, b, nb) &&
+           disjoint_limbs(g, gr, xp, xr) && disjoint_limbs(g, gr, yp, yr) && disjoint_limbs(xp, xr, yp, yr);
+}
+
 size_t gcd_execute(const gcd_plan &p, const exec &e, limb *g, const limb *a, const limb *b,
                    const tuning &tu) noexcept {
     size_t na = p.na, nb = p.nb;
     SBN4_REQUIRE(a[na - 1] && b[nb - 1], "gcd_execute: the queried lengths' top limbs nonzero");
+    SBN4_REQUIRE(gcd_apart(g, std::min(na, nb), nullptr, nullptr, a, na, b, nb), "gcd_execute: g overlaps neither input");
     frame_scope scope(e.stack);
     // Common low zero limbs: they come back in g.
     size_t low = 0;
@@ -1509,6 +1522,8 @@ size_t gcd_execute(const gcd_plan &p, const exec &e, limb *g, const limb *a, con
 status gcd_one(const exec &e, limb *g, size_t &gn, const limb *a, size_t na, const limb *b, size_t nb,
                const tuning &tu) noexcept {
     na = norm(a, na), nb = norm(b, nb);
+    SBN4_REQUIRE(gcd_apart(g, na && nb ? std::min(na, nb) : std::max(na, nb), nullptr, nullptr, a, na, b, nb),
+                 "gcd: g overlaps neither input");
     if (!na || !nb) {
         const limb *v = na ? a : b;
         gn = na | nb;
@@ -2057,6 +2072,7 @@ size_t gcdext_execute(const gcd_plan &p, const exec &e, limb *g, signed_limbs *x
     SBN4_REQUIRE(a[na - 1] && b[nb - 1], "gcdext_execute: the queried lengths' top limbs nonzero");
     if (!(p.want & gcdext_x)) x = nullptr;
     if (!(p.want & gcdext_y)) y = nullptr;
+    SBN4_REQUIRE(gcd_apart(g, std::min(na, nb), x, y, a, na, b, nb), "gcdext_execute: g, x, y overlap neither the inputs nor each other");
     // A the longer (mpz_gcdext's order): its cofactor into sx, the other's into ty.
     signed_limbs *sx = x, *ty = y;
     if (na < nb) std::swap(a, b), std::swap(na, nb), std::swap(sx, ty);
@@ -2120,6 +2136,8 @@ size_t gcdext_execute(const gcd_plan &p, const exec &e, limb *g, signed_limbs *x
 status gcdext_one(const exec &e, limb *g, size_t &gn, signed_limbs *x, signed_limbs *y, const limb *a, size_t na,
                   const limb *b, size_t nb, const tuning &tu) noexcept {
     na = norm(a, na), nb = norm(b, nb);
+    SBN4_REQUIRE(gcd_apart(g, na && nb ? std::min(na, nb) : std::max(na, nb), x, y, a, na, b, nb),
+                 "gcdext: g, x, y overlap neither the inputs nor each other");
     if (!na || !nb) {   // mpz_gcdext: g = |the other|, its cofactor 1, the zero's 0
         const limb one = 1;
         gn = na | nb;

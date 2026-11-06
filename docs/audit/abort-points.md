@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 265，precondition 272，trap 10，89 个文件。
+合计：invariant 265，precondition 298，trap 10，92 个文件。
 
 ## src/api/fp.hpp
 
@@ -30,8 +30,11 @@
 ## src/core/basecase.cpp
 
 - precondition: mul_basecase lengths >= 1
+- precondition: mul_basecase: r apart from a and b
 - precondition: mulmid_basecase an >= bn >= 1
+- precondition: mulmid_basecase: r apart from a and b
 - precondition: sqr_basecase length >= 1
+- precondition: sqr_basecase: r apart from a
 
 ## src/core/bdiv.cpp
 
@@ -296,8 +299,14 @@
 ## src/core/word.hpp
 
 - precondition: add_n carry_in <= 1
+- precondition: add_n: r is a or b, or apart from them
+- precondition: addmul_1: r apart from a
 - precondition: addmul_2 n >= 2
+- precondition: addmul_2: r apart from a and b
+- precondition: mul_1: r is a, or apart from it
 - precondition: sub_n borrow_in <= 1
+- precondition: sub_n: r is a or b, or apart from them
+- precondition: submul_1: r apart from a
 
 ## src/cxx/ball.cpp
 
@@ -333,9 +342,11 @@
 - invariant: div halves: the fp division within the plan's quote
 - invariant: div single: the fp division within the plan's quote
 - precondition: div execute: normalized operands
+- precondition: div execute: q and r overlap neither each other nor a, b
 - precondition: div execute: r for the remainder
 - precondition: div query: na >= nb >= 1
 - precondition: fdiv_residue: na >= nb >= 1, b's top limb nonzero
+- precondition: fdiv_residue: q and r overlap neither each other nor a, b
 - precondition: fdiv_residue: r for the remainder
 
 ## src/plan/fexp.cpp
@@ -538,7 +549,11 @@
 - invariant: gcdext: the Lehmer steps end on two nonzero words
 - invariant: gcdext: the outer steps' history
 - invariant: gcdext: u a >= g
+- precondition: gcd: g overlaps neither input
+- precondition: gcd_execute: g overlaps neither input
 - precondition: gcd_execute: the queried lengths' top limbs nonzero
+- precondition: gcdext: g, x, y overlap neither the inputs nor each other
+- precondition: gcdext_execute: g, x, y overlap neither the inputs nor each other
 - precondition: gcdext_execute: the queried lengths' top limbs nonzero
 - precondition: jacobi: n odd
 - precondition: jacobi_execute: top limbs nonzero, n odd
@@ -551,11 +566,17 @@
 - invariant: a checked table's fold entry lies in its fold range
 - invariant: an NTT48 product inside a composite within the tier's limits
 - precondition: a square's operands are one (×2)
+- precondition: mul_execute: r overlaps neither operand
 - precondition: mul_fresh operands
 - precondition: mul_query operands
 - precondition: mul_rule_route: past the inline shapes
 - precondition: the exec's team holds the plan's width
 - precondition: the frame holds the plan's quote
+
+## src/plan/mul.hpp
+
+- precondition: mul: r overlaps neither operand
+- precondition: sqr: r does not overlap a
 
 ## src/plan/mulmid.cpp
 
@@ -563,8 +584,13 @@
 - invariant: mulmid: the ring's place as quoted
 - precondition: mulmid operands an >= bn >= 1 (×2)
 - precondition: mulmid: a spare for a plan quoted with one
+- precondition: mulmid_execute: r overlaps neither operand
 - precondition: the exec's team holds the plan's width
 - precondition: the frame holds the plan's quote
+
+## src/plan/mulmid.hpp
+
+- precondition: mulmid: r overlaps neither operand
 
 ## src/plan/ntt48.cpp
 
@@ -575,6 +601,13 @@
 - precondition: ntt48_forward_mac: a two-term plan, r 64-byte aligned
 - precondition: ntt48_forward_n: 1 .. ntt48_forward_max sides
 - precondition: ntt48_mac: a two-term plan, r 64-byte aligned
+
+## src/plan/radix.cpp
+
+- precondition: format execute: out does not overlap m
+- precondition: format: out does not overlap m
+- precondition: parse execute: out does not overlap the digits
+- precondition: parse: out does not overlap the digits
 
 ## src/plan/radix_format.cpp
 
@@ -653,8 +686,10 @@
 - invariant: sqrt single: the fp root within the plan's quote
 - precondition: fsqrt_residue: na >= 1
 - precondition: fsqrt_residue: r for the remainder
+- precondition: fsqrt_residue: s and r overlap neither each other nor a
 - precondition: sqrt execute: a's top limb nonzero
 - precondition: sqrt execute: r for the remainder
+- precondition: sqrt execute: s and r overlap neither each other nor a
 - precondition: sqrt query: na >= 1
 
 ## src/series/cancel/cancel.cpp

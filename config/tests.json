@@ -74,6 +74,15 @@
    "support": []
   },
   {
+   "name": "alias_gate",
+   "sources": [
+    {
+     "path": "tests/gate/alias_gate.cpp"
+    }
+   ],
+   "support": []
+  },
+  {
    "name": "word_gate",
    "sources": [
     {

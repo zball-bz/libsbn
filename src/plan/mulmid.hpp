@@ -106,6 +106,8 @@ const char *mulmid_algorithm_name(mulmid_algorithm) noexcept;   // "basecase", "
 // The one call (api/mulmid.hpp's sbn4::mulmid forwards here; docs/design/layout.md 2.1).
 [[nodiscard]] inline status mulmid_call(const exec &e, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
                                    const tuning &tu = default_tuning()) noexcept {
+    SBN4_REQUIRE(an >= bn && disjoint_limbs(r, an - bn + 1, a, an) && disjoint_limbs(r, an - bn + 1, b, bn),
+                 "mulmid: r overlaps neither operand");
     if (bn == 1) {   // the window is a * b0 mod B^an (exact)
         if (an == 1) r[0] = a[0] * b[0];
         else (void)core::mul_1(r, a, an, b[0]);

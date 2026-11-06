@@ -61,8 +61,9 @@ void leaf_value(const series_term &t, const struct product &X, bool is_p, uint64
         }
         if (aneg) v.neg ^= 1;
         if (an <= 2) times(u128(A[0]) | (an > 1 ? u128(A[1]) << 64 : 0));
-        else {   // v *= A: v's copy above it in its room (leaf_room)
-            limb *tmp = v.p + v.n + 2;
+        else {   // v *= A: v's copy above the product's v.n + an limbs, in its room (leaf_room: 2 v.n + an <= 2 (L + 3);
+                 // the copy at v.n + 2 overlapped the product for an >= 3, contract 01, alias_gate's assertion)
+            limb *tmp = v.p + v.n + an;
             std::memcpy(tmp, v.p, v.n * 8);
             if (v.n >= an) core::mul_basecase(v.p, tmp, v.n, A, an);
             else core::mul_basecase(v.p, A, an, tmp, v.n);

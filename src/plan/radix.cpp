@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Radix conversion of dyadic numbers (plan/radix.hpp, docs/design/radix.md sections 1 and 7).
 #include "plan/radix.hpp"
+#include "common/overlap.hpp"
 #include "core/radix/decimal.hpp"
 #include "core/radix/word_base.hpp"
 #include "gen/entries.hpp"
@@ -325,6 +326,7 @@ status format_query(const format_shape &s, const uint8_t *alphabet, const mul_li
 }
 
 format_result format_execute(const format_plan &plan, const exec &e, uint8_t *out, const limb *m, const tuning &tu) noexcept {
+    SBN4_REQUIRE(disjoint_bytes(out, plan.layout.bytes, m, plan.shape.limbs * 8), "format execute: out does not overlap m");
     format_parts p;
     (void)parts_of(plan.shape, p, plan.digits.decimal_ascii);
     return format_run(plan.shape, p, plan.layout.integer_digits, plan.digits, mul_rule{&tu, plan.threads, false},
@@ -353,6 +355,8 @@ status parse_query(const parse_shape &s, const uint8_t *alphabet, const mul_limi
 }
 
 uint64_t parse_execute(const parse_plan &plan, const exec &e, limb *out, const uint8_t *digits, const tuning &tu) noexcept {
+    SBN4_REQUIRE(disjoint_bytes(out, plan.limbs * 8, digits, plan.shape.integer_digits + plan.shape.fraction_digits),
+                 "parse execute: out does not overlap the digits");
     return parse_run(plan.shape, parse_method_of(plan.shape, plan.digits), size_t(plan.limbs), plan.digits,
                      mul_rule{&tu, plan.threads, false}, narrowed(e, plan.threads), out, digits);
 }
@@ -369,6 +373,7 @@ status format_dyadic(const exec &e, uint8_t *out, format_result &r, const limb *
         format_plan plan;
         return format_query(s, alphabet, mul_limits{}, plan, tu);
     }
+    SBN4_REQUIRE(disjoint_bytes(out, layout_of(s, p).bytes, m, s.limbs * 8), "format: out does not overlap m");
     const unsigned threads = format_threads(p, e.team.t ? e.team.width : 1u);
     const mul_rule rule{&tu, threads, false};
     if (framed(p)) {   // the trees and the serial leaves: the frame's quote against the room
@@ -391,6 +396,8 @@ status parse_dyadic(const exec &e, limb *out, uint64_t &first_invalid, const uin
     }
     const parse_method m = parse_method_of(s, *dp);
     const size_t limbs = parse_limbs_of(s);
+    SBN4_REQUIRE(disjoint_bytes(out, limbs * 8, digits, s.integer_digits + s.fraction_digits),
+                 "parse: out does not overlap the digits");
     const unsigned threads = parse_threads(limbs, e.team.t ? e.team.width : 1u);
     const mul_rule rule{&tu, threads, false};
     const exec en = narrowed(e, threads);
