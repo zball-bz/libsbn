@@ -170,6 +170,30 @@ void shift_up(val &v, int64_t bits) noexcept;
 void vmul(ctx &c, val &dst, const val &a, const val &b) noexcept;
 // dst = a + b cut to cut limbs (both nonnegative; limbs below dst's window dropped; dst room min(exact, cut) + 2, distinct)
 void vadd(ctx &c, val &dst, const val &a, const val &b, int64_t room = INT64_MAX) noexcept;
+// dst = |a - b| (a, b >= 0) cut to the run's cut limbs, returns a < b; dst room cut + 2, distinct from a and b (log's
+// U - V, trig's signed sums)
+bool vdiff(ctx &c, val &dst, const val &a, const val &b) noexcept;
+// fixed point, two's complement on n limbs: a += (-1)^neg v B^at (v: nv limbs, at + nv <= n)
+void fix_add(limb *a, int64_t n, int64_t at, const limb *v, int64_t nv, bool neg) noexcept;
+// The readings (log: from U / V, fp-log.md 11; atan: from V / U, fp-trig.md 14): from depth D while D < Dend and fewer
+// than J chunks (jc counts the run's): a reading at D takes L = min(D, Wd - 2 - D) limbs (none left: stop); room(D, L)
+// its chunk's room, read(D, L, ub, un, neg) the chunk u (un limbs at ub, below B^L) and its sign, step(u, D, L, neg)
+// takes it (the factor, the sum); D, jc past the last reading
+template <class Room, class Read, class Step>
+status readings(int64_t &D, int &jc, int J, int64_t Dend, int64_t Wd, Room &&room, Read &&read, Step &&step) noexcept {
+    for (; jc < J && D < Dend; ++jc) {
+        const int64_t L = std::min(D, Wd - 2 - D);
+        if (L <= 0) break;
+        limb *ub = room(D, L);
+        int64_t un = 0;
+        bool neg = false;
+        const status st = read(D, L, ub, un, neg);
+        if (!st.ok()) return st;
+        if (un) step(val{ub, un, 0}, D, L, neg);
+        D += L;
+    }
+    return ok_status();
+}
 
 // ---- the binary splitting of exp(u 2^-sb) (docs/proofs/fp-exp.md 12, 25; fp-trig.md 11, 24), one engine over a ring R:
 // the real ring (exp, log: exp(u 2^-sb) - 1 = T / (Q 2^(sb N)), plan/fexp_parts.cpp) or the rotation ring (sin .. atan2:

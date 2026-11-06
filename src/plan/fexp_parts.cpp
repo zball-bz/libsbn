@@ -238,6 +238,30 @@ void vadd(ctx &c, val &dst, const val &a, const val &b, int64_t room) noexcept {
     trim(dst);
     cut_to(dst, c.cut);
 }
+bool vdiff(ctx &c, val &dst, const val &a, const val &b) noexcept {
+    const int64_t top = std::max(a.e + a.n, b.e + b.n), lo = std::max(std::min(a.e, b.e), top - c.cut - 1);
+    const int64_t n = top - lo;
+    auto at = [](const val &v, int64_t p) -> limb {
+        const int64_t i = p - v.e;
+        return i >= 0 && i < v.n ? v.p[i] : 0;
+    };
+    unsigned long long br = 0;
+    for (int64_t i = 0; i < n; ++i) dst.p[i] = __builtin_subcll(at(a, lo + i), at(b, lo + i), br, &br);
+    const bool neg = br;
+    if (neg) xp::negate_window(dst.p, n);
+    dst.n = n, dst.e = lo;
+    trim(dst);
+    cut_to(dst, c.cut);
+    return neg;
+}
+void fix_add(limb *a, int64_t n, int64_t at, const limb *v, int64_t nv, bool neg) noexcept {
+    if (nv <= 0) return;
+    const limb cy = neg ? core::sub_n(a + at, a + at, v, size_t(nv)) : core::add_n(a + at, a + at, v, size_t(nv));
+    if (cy && at + nv < n) {
+        if (neg) core::sub_1(a + at + nv, size_t(n - at - nv), 1);
+        else core::add_1(a + at + nv, size_t(n - at - nv), 1);
+    }
+}
 bool is_leaf(const bctx &B, uint64_t n) noexcept {   // (the leaf's integers within cap + 80 limbs)
     const int64_t L = B.u.n;
     return L <= LEAF_L && n <= leaf_len(L) && int64_t(n) * (limbs_of_bits(B.sb) + L + 1) + 16 <= B.c->g.cap + 64;

@@ -186,23 +186,6 @@ struct sval {
     val v;
     bool neg;
 };
-// dst = |a - b| (a, b >= 0) cut, returns a < b; dst room cut + 2, distinct from a and b
-bool vdiff(ctx &c, val &dst, const val &a, const val &b) noexcept {
-    const int64_t top = std::max(a.e + a.n, b.e + b.n), lo = std::max(std::min(a.e, b.e), top - c.cut - 1);
-    const int64_t n = top - lo;
-    auto at = [](const val &v, int64_t p) -> limb {
-        const int64_t i = p - v.e;
-        return i >= 0 && i < v.n ? v.p[i] : 0;
-    };
-    unsigned long long br = 0;
-    for (int64_t i = 0; i < n; ++i) dst.p[i] = __builtin_subcll(at(a, lo + i), at(b, lo + i), br, &br);
-    const bool neg = br;
-    if (neg) xp::negate_window(dst.p, n);
-    dst.n = n, dst.e = lo;
-    trim(dst);
-    cut_to(dst, c.cut);
-    return neg;
-}
 // dst = a + b (signed), distinct from both
 void sadd(ctx &c, sval &dst, const sval &a, const sval &b) noexcept {
     if (a.neg == b.neg || !a.v.n || !b.v.n) {
@@ -465,15 +448,6 @@ void cchunk(run_ctx &r, const val &u, int64_t sb, uint64_t N, sval &C, sval &S, 
     sadd(c, C, sval{D, false}, t.r);
 }
 
-// A += (-1)^neg v B^at (A: n limbs, two's complement; v: nv limbs)
-void fix_add(limb *A, int64_t n, int64_t at, const limb *v, int64_t nv, bool neg) noexcept {
-    unsigned long long cy = 0;
-    for (int64_t i = at; i < n; ++i) {
-        const limb w = i - at < nv ? v[i - at] : 0;
-        A[i] = neg ? __builtin_subcll(A[i], w, cy, &cy) : __builtin_addcll(A[i], w, cy, &cy);
-        if (i - at >= nv && !cy) break;
-    }
-}
 
 // ---- atan (sections 14, 15): out (Wd + 2 limbs, two's complement, the units at Wd) = atan2(Y, X), 0 <= Y <= X (not both
 // zero), the angle below B^-D0 (D0 >= 0). U + i V = X + i Y; the estimate's top 64 bits at depth D0 rotated back first
@@ -528,21 +502,21 @@ status atan_rest(run_ctx &r, sval &U, sval &V, limb *A, int64_t Wd, int64_t D0, 
     const int64_t na = Wd + 2;
     for (int64_t i = 0; i < na; ++i) out[i] = 0;
     const int64_t Dend = astop(Wd);
-    limb *ub = r.x.v;
-    for (int64_t D = D0; D < Dend;) {
-        const int64_t L = std::min(D, Wd - 2 - D);
-        if (L <= 0) break;
-        int64_t un = 0;
-        const bool qneg = V.neg;
-        status st;
-        TPROF(6, st = read_angle(r, U, V, D, L, ub, un));
-        if (!st.ok()) return st;
-        if (un) {
-            rotate_by(r, U, V, val{ub, un, 0}, 64 * (D + L), terms_for(D, Wd), !qneg);
-            fix_add(A, na, Wd - D - L, ub, un, qneg);
-        }
-        D += L;
-    }
+    int64_t D = D0;
+    int jc = 0;
+    const status rst = readings(
+        D, jc, INT_MAX, Dend, Wd, [&](int64_t, int64_t) { return r.x.v; },
+        [&](int64_t Dr, int64_t L, limb *ub, int64_t &un, bool &neg) {
+            neg = V.neg;
+            status st;
+            TPROF(6, st = read_angle(r, U, V, Dr, L, ub, un));
+            return st;
+        },
+        [&](const val &u, int64_t Dr, int64_t L, bool neg) {
+            rotate_by(r, U, V, u, 64 * (Dr + L), terms_for(Dr, Wd), !neg);
+            fix_add(A, na, Wd - Dr - L, u.p, u.n, neg);
+        });
+    if (!rst.ok()) return rst;
     // t = V / U on grid -Wd, atan t = t H
     if (V.v.n) {
         fxr rt;
@@ -802,21 +776,20 @@ status atan_team(run_ctx &r, sval &U, sval &V, limb *A, int64_t Wd, int64_t Dt, 
         }
     }
     limb *us = r.x.v;   // (the readings' u, each kept for its spec)
-    int64_t uo = 0;
-    for (int64_t D = D0; D < Dend;) {
-        const int64_t L = std::min(D, Wd - 2 - D);
-        if (L <= 0) break;
-        int64_t un = 0;
-        const bool qneg = VL.neg;
-        const status st = read_angle(r, UL, VL, D, L, us + uo, un);
-        if (!st.ok()) return st;
-        if (un) {
-            spin(val{us + uo, un, 0}, 64 * (D + L), terms_for(D, Wd), terms_for(D, P), !qneg);
-            fix_add(A, na, Wd - D - L, us + uo, un, qneg);
-            uo += un;
-        }
-        D += L;
-    }
+    int64_t uo = 0, D = D0;
+    int jc = 0;
+    const status rst = readings(
+        D, jc, INT_MAX, Dend, Wd, [&](int64_t, int64_t) { return us + uo; },
+        [&](int64_t Dr, int64_t L, limb *ub, int64_t &un, bool &neg) {
+            neg = VL.neg;
+            return read_angle(r, UL, VL, Dr, L, ub, un);
+        },
+        [&](const val &u, int64_t Dr, int64_t L, bool neg) {
+            spin(u, 64 * (Dr + L), terms_for(Dr, Wd), terms_for(Dr, P), !neg);
+            fix_add(A, na, Wd - Dr - L, u.p, u.n, neg);
+            uo += u.n;
+        });
+    if (!rst.ok()) return rst;
     for (int i = 0; i < n; ++i)
         if (!cs[i].u.p) cs[i].u = val{&cs[i].w, 1, 0};
     val Dn{r.x.Dn, 0, 0};   // (the factors' scale: it cancels in V / U)

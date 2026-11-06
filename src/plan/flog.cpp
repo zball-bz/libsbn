@@ -97,20 +97,7 @@ status needs(const geo &g, const mul_limits &rest, const tuning &tu, slot &S, mu
     return ok_status();
 }
 
-// ---- fixed point: two's complement, n limbs ----
-// a += (-1)^neg v B^at (v: nv limbs, at + nv <= n)
-void fix_add(limb *a, int64_t n, int64_t at, const limb *v, int64_t nv, bool neg) noexcept {
-    if (nv <= 0) return;
-    const limb cy = neg ? core::sub_n(a + at, a + at, v, size_t(nv)) : core::add_n(a + at, a + at, v, size_t(nv));
-    if (cy && at + nv < n) {
-        if (neg) core::sub_1(a + at + nv, size_t(n - at - nv), 1);
-        else core::add_1(a + at + nv, size_t(n - at - nv), 1);
-    }
-}
-void negate(limb *a, int64_t n) noexcept {
-    unsigned long long cy = 1;
-    for (int64_t i = 0; i < n; ++i) a[i] = __builtin_addcll(~a[i], 0, cy, &cy);
-}
+// (fixed point, two's complement: fparts' fix_add, xp::negate_window)
 // x's limb at position B^p (zero outside)
 limb limb_at(const fx &x, int64_t p) noexcept {
     const int64_t n = fp::len(x.ns), i = p - (x.e - n);
@@ -154,24 +141,7 @@ int64_t depth_of(double mag, int64_t eb, int64_t Dmax) noexcept {
     return D;
 }
 
-// ---- values: U - V (section 13) ----
-// dst = |a - b| cut to the run's cut limbs (a, b > 0), returns a < b; dst room cut + 2
-bool vsub(ctx &c, val &dst, const val &a, const val &b) noexcept {
-    const int64_t top = std::max(a.e + a.n, b.e + b.n), lo = std::max(std::min(a.e, b.e), top - c.cut - 1);
-    const int64_t n = top - lo;
-    auto at = [](const val &v, int64_t p) -> limb {
-        const int64_t i = p - v.e;
-        return i >= 0 && i < v.n ? v.p[i] : 0;
-    };
-    unsigned long long br = 0;
-    for (int64_t i = 0; i < n; ++i) dst.p[i] = __builtin_subcll(at(a, lo + i), at(b, lo + i), br, &br);
-    const bool neg = br;
-    if (neg) negate(dst.p, n);
-    dst.n = n, dst.e = lo;
-    trim(dst);
-    cut_to(dst, c.cut);
-    return neg;
-}
+// ---- values: U - V (section 13): fparts' vdiff ----
 
 // ---- a reading (section 11): l = log(U / V) at depth D >= 1 (|l| < 3/4 B^-D) for a chunk of L <= D limbs ----
 // q = U / V within B^-(F + 1) (F = D + L + 2) from the tops of U and V (F + 3 limbs), delta = q - 1 floored on grid
@@ -201,7 +171,7 @@ status read_chunk(ctx &c, const val &U, const val &V, int64_t D, int64_t L, int6
     }
     d[F] -= 1;
     neg = d[F] >> 63;
-    if (neg) negate(d, F + 1);
+    if (neg) xp::negate_window(d, F + 1);
     auto zero_above = [&] {   // |delta| < B^-D, |l| rounded < B^-(D + L) B^L: limbs F - D .. F zero
         for (int64_t i = F - D; i <= F; ++i)
             if (d[i]) return false;
@@ -281,7 +251,7 @@ int64_t atanh2(ctx &c, limb *a, const limb *t, int64_t nt, int64_t et) noexcept 
 // at most k limbs (above: B^k - 1, the value then within one unit of B^top), normalized (core/fp/log.cpp's cut)
 fxr cut_result(limb *z, limb *y, int64_t n, int64_t L2, int64_t k) noexcept {
     const bool neg = y[n - 1] >> 63;
-    if (neg) negate(y, n);
+    if (neg) xp::negate_window(y, n);
     int64_t m = n - 1;
     const limb *v = y + 1;
     while (m && !v[m - 1]) --m;
@@ -455,20 +425,15 @@ status log_general(ctx &c, limb *z, const fx &x, bool m1, int64_t top, int64_t L
         if (D == 0) D = 1;
         limb *us = c.b.q;   // (the readings' u, each kept for its spec)
         int64_t uo = 0;
-        for (; jc < J && D < Dend; ++jc) {
-            const int64_t L = std::min(D, Wd - 2 - D);
-            if (L <= 0) break;
-            int64_t un = 0;
-            bool lneg = false;
-            const status st = read_chunk(c, UL, VL, D, L, kq_plan, us + uo, un, lneg);
-            if (!st.ok()) return st;
-            if (un) {
-                spin(val{us + uo, un, 0}, 64 * (D + L), terms_for(D, Wd), terms_for(D, P), lneg, 0);
-                fix_add(A, na, Wd - D - L, us + uo, un, lneg);
-                uo += un;
-            }
-            D += L;
-        }
+        const status st = readings(
+            D, jc, J, Dend, Wd, [&](int64_t, int64_t) { return us + uo; },
+            [&](int64_t Dr, int64_t L, limb *ub, int64_t &un, bool &neg) { return read_chunk(c, UL, VL, Dr, L, kq_plan, ub, un, neg); },
+            [&](const val &u, int64_t Dr, int64_t L, bool neg) {
+                spin(u, 64 * (Dr + L), terms_for(Dr, Wd), terms_for(Dr, P), neg, 0);
+                fix_add(A, na, Wd - Dr - L, u.p, u.n, neg);
+                uo += u.n;
+            });
+        if (!st.ok()) return st;
         for (int i = 0; i < n; ++i)
             if (!cs[i].u.p) cs[i].u = val{&cs[i].w, 1, 0};
         run_chunks(c, cs, n, V, U);   // (V: the numerators' side for a positive chunk)
@@ -487,25 +452,19 @@ status log_general(ctx &c, limb *z, const fx &x, bool m1, int64_t top, int64_t L
         D = 1, ++jc;
     }
     if (D == 0) D = 1;   // (no chunk at all: t below directly)
-    for (; jc < J && D < Dend; ++jc) {
-        const int64_t L = std::min(D, Wd - 2 - D);
-        if (L <= 0) break;
-        limb *ub = c.b.v + (D + L + 4);
-        int64_t un = 0;
-        bool lneg = false;
-        const status st = read_chunk(c, U, V, D, L, kq_plan, ub, un, lneg);
-        if (!st.ok()) return st;
-        if (un) {   // r <- r exp(-a): num on V's side for l > 0
-            chunk(c, val{ub, un, 0}, 64 * (D + L), terms_for(D, Wd), lneg ? U : V, lneg ? V : U);
-            fix_add(A, na, Wd - D - L, ub, un, lneg);
-        }
-        D += L;
-    }
+    const status st = readings(
+        D, jc, J, Dend, Wd, [&](int64_t Dr, int64_t L) { return c.b.v + (Dr + L + 4); },
+        [&](int64_t Dr, int64_t L, limb *ub, int64_t &un, bool &neg) { return read_chunk(c, U, V, Dr, L, kq_plan, ub, un, neg); },
+        [&](const val &u, int64_t Dr, int64_t L, bool neg) {   // r <- r exp(-a): num on V's side for l > 0
+            chunk(c, u, 64 * (Dr + L), terms_for(Dr, Wd), neg ? U : V, neg ? V : U);
+            fix_add(A, na, Wd - Dr - L, u.p, u.n, neg);
+        });
+    if (!st.ok()) return st;
     }
     // ---- t = (U - V) / (U + V) on grid -Wd, 2 atanh(t) (section 13) ----
     {
         val Dv{c.b.root, 0, 0}, S{c.b.cs, 0, 0};
-        const bool dneg = vsub(c, Dv, U, V);
+        const bool dneg = vdiff(c, Dv, U, V);
         vadd(c, S, U, V);
         if (Dv.n) {
             fxr rt;
