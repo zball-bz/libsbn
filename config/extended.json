@@ -44,6 +44,81 @@
    "args": [
     "extended"
    ]
+  },
+  {
+   "name": "coverage_div",
+   "sources": [
+    {
+     "path": "tests/gate/coverage_gate.cpp"
+    }
+   ],
+   "support": [
+    "oracle"
+   ],
+   "args": [
+    "extended",
+    "div"
+   ]
+  },
+  {
+   "name": "coverage_sqrt",
+   "sources": [
+    {
+     "path": "tests/gate/coverage_gate.cpp"
+    }
+   ],
+   "support": [
+    "oracle"
+   ],
+   "args": [
+    "extended",
+    "sqrt"
+   ]
+  },
+  {
+   "name": "coverage_gcd",
+   "sources": [
+    {
+     "path": "tests/gate/coverage_gate.cpp"
+    }
+   ],
+   "support": [
+    "oracle"
+   ],
+   "args": [
+    "extended",
+    "gcd"
+   ]
+  },
+  {
+   "name": "coverage_radix",
+   "sources": [
+    {
+     "path": "tests/gate/coverage_gate.cpp"
+    }
+   ],
+   "support": [
+    "oracle"
+   ],
+   "args": [
+    "extended",
+    "radix"
+   ]
+  },
+  {
+   "name": "coverage_mul",
+   "sources": [
+    {
+     "path": "tests/gate/coverage_gate.cpp"
+    }
+   ],
+   "support": [
+    "oracle"
+   ],
+   "args": [
+    "extended",
+    "mul"
+   ]
   }
  ]
 }

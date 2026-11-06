@@ -101,6 +101,17 @@
    "support": []
   },
   {
+   "name": "coverage_gate",
+   "sources": [
+    {
+     "path": "tests/gate/coverage_gate.cpp"
+    }
+   ],
+   "support": [
+    "oracle"
+   ]
+  },
+  {
    "name": "word_gate",
    "sources": [
     {
