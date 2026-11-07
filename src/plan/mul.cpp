@@ -906,6 +906,10 @@ void run_route(const exec &e, limb *r, const limb *a, size_t an, const limb *b, 
 
 }  // namespace
 
+size_t mul_worker_stack_max() noexcept {
+    return std::max<size_t>({mul_worker_stack_bytes, size_t(160) << 10, mullo_rows_stack_bytes(mullo_rows_max)});
+}
+
 status mul_query(size_t an, size_t bn, bool square, const mul_limits &limits, mul_plan &p, const tuning &tu) noexcept {
     SBN4_COUNT_QUERY_KEY(mul, an, bn, square, limits.memory_bytes, limits.threads, &tu);
     SBN4_REQUIRE(an >= 1 && bn >= 1 && (!square || an == bn), "mul_query operands");

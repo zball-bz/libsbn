@@ -41,6 +41,9 @@ constexpr unsigned team_width_for(uint64_t total, unsigned threads) noexcept {
 // The stack every worker of a product's team needs: the PQ16 team kernels' (a fold's assembly, fold_ranks, takes
 // less); a short product split in row blocks needs its own (plan/fold.hpp mullo_rows_stack_bytes).
 inline constexpr size_t mul_worker_stack_bytes = core::pq16_team_worker_stack_bytes;
+// The most any product's route needs of each team worker's stack (PQ16's team kernels, NTT48's plans: Flat 160 KiB,
+// Bailey 64 KiB; a fold's row blocks): a product slot on a team quotes it (plan/slot.cpp)
+size_t mul_worker_stack_max() noexcept;
 
 // blocked: chunks of the longer side, each times the shorter (docs/design/unbalanced.md; tuning::unbal).
 enum class mul_tier : uint8_t { basecase = 0, u52 = 1, pq16 = 2, ntt48 = 3, pq16_fold = 4, blocked = 5 };
