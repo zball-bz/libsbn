@@ -75,7 +75,7 @@ fxr cospi(const exec &e, fp::limb *z, const fx &pi, uint64_t a, uint64_t b, int6
     frame_scope scope(st);
     const ops O{e};
     const int hb = 63 - __builtin_clzll(b);   // b's top bit
-    const int64_t g = 2 * int64_t(hb + 1) + 10;   // the ladder's guard bits (proofs 5.3)
+    const int64_t g = 4 * int64_t(hb + 1) + 12;   // the ladder's guard bits (proofs 5.3: its errors grow < 2^(3.4 hb))
     // Newton's constant 1 / (2 s^2), s = sin(pi a / b) >= sin(pi / b) (proofs 5.2): each step's input carries
     // h = ceil(log2(1 / s)) + 3 bits more than half its output's
     const double sl = std::sin(3.14159265358979323846 * double(a) / double(b)) * (1.0 - 0x1p-40);
@@ -148,7 +148,7 @@ fxr cospi(const exec &e, fp::limb *z, const fx &pi, uint64_t a, uint64_t b, int6
 uint64_t cospi_frame_bytes(uint64_t b, int64_t leps, unsigned threads) noexcept {
     unsigned lb = 0;
     while ((uint64_t(1) << lb) < b) ++lb;
-    const int64_t P = -leps + 2 + 2 * int64_t(lb) + 10;
+    const int64_t P = -leps + 2 + 4 * int64_t(lb + 1) + 12;
     const uint64_t L = uint64_t(P / 64 + 4);
     plan::mul_limits ml;
     ml.threads = threads;
