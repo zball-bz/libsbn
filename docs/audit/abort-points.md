@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 275，precondition 325，trap 10，95 个文件。
+合计：invariant 277，precondition 325，trap 10，95 个文件。
 
 ## src/api/fp.hpp
 
@@ -405,11 +405,11 @@
 
 ## src/plan/fexp_parts.cpp
 
-- invariant: fp burst: a power on the arena's top within its bound
+- invariant: fp burst: a power on the arena's top within its bound (×2)
 - invariant: fp exp: a leaf within its rooms
 - invariant: fp exp: a leaf's T within its room
 - invariant: fp exp: a quotient within the plan's
-- invariant: fp exp: a sum within its room
+- invariant: fp exp: a sum within its room (×2)
 - invariant: fp exp: the chunks' region is the frame's last take at a division
 - invariant: fp exp: the chunks' region taken again at its place
 - invariant: fp exp: the parts' allocation fits

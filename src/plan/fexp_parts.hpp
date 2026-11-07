@@ -88,12 +88,16 @@ int64_t arena_of(int64_t Wd, int64_t cap, bool right_first = false, bool lazy = 
 // ---- a run's sizes (limbs; plan/fexp.cpp's geo_of, plan/flog.cpp's) and buffers ----
 struct geo {
     int64_t k, WF, Wd, cap, pm, arena, ws;
-    int method;
+    int method;          // (exp's and log's method_id; trig's geo holds its function here)
+    bool lean = false;   // exp's lean step (leaf_limbs: LEAF_ROOM)
 };
 struct bufs {
     limb *T, *t, *acc, *y, *ws, *s, *sh, *q, *root, *prod, *P, *Q, *ar, *lx, *lt, *cn, *cd, *cs, *NUM, *DEN, *div, *v;
 };
-constexpr int64_t leaf_limbs(const geo &g) noexcept { return g.cap + 80; }
+// a leaf's work buffers: cap + 80 limbs (a serial merge's products go there too); lean: LEAF_ROOM (its merges need none,
+// docs/proofs/fp-exp.md 26; a leaf's integers, n (sb + L + 1) + 16 limbs with L <= LEAF_L and so D <= 8, stay below 370)
+constexpr int64_t LEAF_ROOM = 640;
+constexpr int64_t leaf_limbs(const geo &g) noexcept { return g.lean ? LEAF_ROOM : g.cap + 80; }
 
 // ---- the run's context: the exec, the product slot, the buffers, the cut (the run's cap: values at most cut limbs) ----
 struct ctx {
@@ -173,6 +177,10 @@ inline void cut_to(val &x, int64_t cap) noexcept {
 }
 // v = v 2^bits (bits >= 0): the whole limbs into the exponent, the rest by one shift of the limbs (room v.n + 1)
 void shift_up(val &v, int64_t bits) noexcept;
+// the cut product a b left in the slot's output room (c.b.prod): a view of it, valid until the next product
+val vmul_view(ctx &c, const val &a, const val &b) noexcept;
+// a = a + b in a's rooms (b elsewhere), as vadd's sum: the same limbs, trimmed and cut
+void vadd_in(ctx &c, val &a, const val &b, int64_t room) noexcept;
 // dst = a b cut to the run's cut limbs (dst room cut + 1; dst may be a or b)
 void vmul(ctx &c, val &dst, const val &a, const val &b) noexcept;
 // dst = a + b cut to cut limbs (both nonnegative; limbs below dst's window dropped; dst room min(exact, cut) + 2, distinct)
@@ -251,8 +259,12 @@ void bs_rf(bctx &B, typename R::T &T, val &Q, uint64_t a, uint64_t b, int64_t tr
     SBN4_CHECKED_INVARIANT(B.top <= B.end, "fp burst: the arena within its bound (right first)");
     bs_rf<R>(B, TR, QR, m, b, tr, qr);
     bs_rf<R>(B, T, Q, a, m, troom, qroom);   // T, Q: the left part
-    typename R::T A = R::at(B, 0), P = R::at(B, R::NT);
-    R::merge(B, T, T, TR, QR, A, P, i, nl, nr, troom);
+    if constexpr (R::LEAN_MERGE) {   // (in T's rooms: no work buffers)
+        R::merge_rf(B, T, TR, QR, i, nr, troom);
+    } else {
+        typename R::T A = R::at(B, 0), P = R::at(B, R::NT);
+        R::merge(B, T, T, TR, QR, A, P, i, nl, nr, troom);
+    }
     vmul(c, Q, Q, QR);
     SBN4_CHECKED_INVARIANT(Q.n <= qroom, "fp burst: Q within its room");
     B.top -= R::NT * tr + qr;

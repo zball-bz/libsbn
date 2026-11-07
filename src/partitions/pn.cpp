@@ -250,14 +250,10 @@ int64_t class_up(int64_t k) noexcept {
 }
 
 template <bool M> bool phase_a(ctx<M> &c, shared &S, const pn_plan &p, unsigned width) noexcept {
-    // the kept values (rewound only at the run's end)
+    // the kept values (rewound only at the run's end): C and pi's kept part first, exp(C) right after them (only they and
+    // its result live through its frame, the run's largest), then the rest
     S.C = c.take(1 + S.fc);
-    S.Ci = c.take(S.fci);
     S.pi = c.take(1 + S.fpk);
-    S.R3 = c.take(1 + S.fr);
-    S.R2 = c.take(1 + S.fr);
-    for (auto &row : S.Gs)
-        for (auto &g : row) g = c.take(S.fqs);
     plan::mul_limits ml;
     ml.threads = width;
     // C = pi sqrt(24 n - 1) / 6 (one integer limb, fc fraction limbs), pi's kept part
@@ -308,6 +304,34 @@ template <bool M> bool phase_a(ctx<M> &c, shared &S, const pn_plan &p, unsigned 
         }
         c.rewind(m);
     }
+    // exp(C) for the roots (its plan within what the takes leave of the query's limit: the exp's ladder)
+    if (p.root_max) {
+        const int64_t kE = exp_need_max(S.v.Cd, p.leps_e1);
+        limb *zE = c.take(size_t(kE) + 1);
+        if constexpr (M) {
+            limb t = limb(std::floor(S.v.Cd));
+            uint64_t f = 0;
+            for (const int64_t kk : {kE, fp::exp_need(fx{&t, 1, 1}, p.leps_e1)}) {
+                if (kk <= plan::fp_inline_max) continue;
+                plan::fp_exp_plan ep;
+                const status st = plan::fp_exp_query(kk, false, plan::mul_limits{c.left(), width}, ep);
+                if (st.ok()) f = std::max(f, ep.frame_bytes);
+                else if (st.c == code::insufficient) f = std::max(f, st.needed);
+                else return false;
+            }
+            c.sub(f);
+            S.E1 = fx{nullptr, int64_t(kE), uint64_t(kE)};   // the shape: e at most kE limbs above the grid
+        } else {
+            fxr r;
+            must(fp::exp(c.e, r, zE, S.C_fx(), p.leps_e1));
+            S.E1 = fx{zE, r.e, r.ns};
+        }
+    }
+    S.Ci = c.take(S.fci);
+    S.R3 = c.take(1 + S.fr);
+    S.R2 = c.take(1 + S.fr);
+    for (auto &row : S.Gs)
+        for (auto &g : row) g = c.take(S.fqs);
     // 1 / C (fci fraction limbs)
     {
         const auto m = c.save();
@@ -369,22 +393,6 @@ template <bool M> bool phase_a(ctx<M> &c, shared &S, const pn_plan &p, unsigned 
         c.mul(pr, q, w, r6 + f, w);
         if constexpr (!M) std::memcpy(S.Gs[1][1], pr + f, f * 8);
         c.rewind(m);
-    }
-    // exp(C) for the roots
-    if (p.root_max) {
-        const int64_t kE = exp_need_max(S.v.Cd, p.leps_e1);
-        limb *zE = c.take(size_t(kE) + 1);
-        if constexpr (M) {
-            const uint64_t f = exp_frame(kE, width);
-            limb t = limb(std::floor(S.v.Cd));
-            const uint64_t f2 = exp_frame(fp::exp_need(fx{&t, 1, 1}, p.leps_e1), width);
-            c.sub(std::max(f, f2));
-            S.E1 = fx{nullptr, int64_t(kE), uint64_t(kE)};   // the shape: e at most kE limbs above the grid
-        } else {
-            fxr r;
-            must(fp::exp(c.e, r, zE, S.C_fx(), p.leps_e1));
-            S.E1 = fx{zE, r.e, r.ns};
-        }
     }
     return true;
 }
@@ -1127,6 +1135,7 @@ status pn_query(u128 n, const pn_limits &lim, pn_plan &p) noexcept {
             q.rank_frame = std::max<uint64_t>(q.rank_frame, (mf + 63) & ~uint64_t(63));
         }
         ctx<true> c{w};
+        c.budget = lim.memory_bytes;
         if (!run<true>(q, c, nullptr, nullptr) || c.failed)
             return status{code::unsupported, subject::size_limit, spec::limit_ntt48_root_order.id, 0, 0};
         q.frame_bytes = c.peak;

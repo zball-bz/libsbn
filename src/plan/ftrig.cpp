@@ -255,6 +255,7 @@ struct tparts_out {
 };
 void cchunk(run_ctx &r, const val &u, int64_t sb, uint64_t N, sval &C, sval &S, val &D) noexcept;
 struct rot_ring {
+    static constexpr bool LEAN_MERGE = false;   // (no lean step for the trig functions)
     struct T {
         sval r, i;
     };

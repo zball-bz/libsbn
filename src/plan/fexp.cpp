@@ -72,6 +72,7 @@ geo geo_of(int64_t k, int method) noexcept {
         const int64_t Ds = burst_stop(g.Wd);
         g.ws = Ds >= g.Wd ? 1 : int64_t(blocks_of(sinh_terms(64 * Ds, g.Wd)) + 5) * (g.Wd + 3) + 8;
     } else if (method == M_LEAN) {   // (burst to the end: no series; the binary splitting right first)
+        g.lean = true;
         g.WF = g.Wd;
         g.pm = 1;
         g.ws = 1;

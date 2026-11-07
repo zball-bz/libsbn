@@ -88,6 +88,8 @@ template <> struct ctx<true> {
     unsigned threads;
     uint64_t used = 0, peak = 0;
     const mid_mode *mid = nullptr;   // the mid terms' bound: a product's frame mid_mul_bytes
+    uint64_t budget = 0;             // the query's memory limit (0: none): a sub-plan's on what the takes leave
+    uint64_t left() const noexcept { return budget ? (budget > used ? budget - used : 1) : 0; }
     struct mark_t {
         uint64_t used;
     };

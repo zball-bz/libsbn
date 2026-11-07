@@ -589,3 +589,13 @@ W4 在 2²² limb 没有可用的数：那次探针与 CPU 2–5 上别的工作
 - 2²⁰ 以下 slot 的乘积是 Flat，没有分组的一级。
 - arena 的界（cap 的倍数）：2²⁰ 9.30 → 7.48，2²⁹ 8.77 → 7.14。
 - 推算 2²⁹ limb（p(10²⁰) 的 exp(C)）：第一段约 6V，块段约 12.1V，slot 分 1 组 6.9V，报价约 25V；除法 8.7V 在块段的位置上。
+
+**合并不用工作缓冲区，leaf 的空间收小（2026-11-08）：**
+- lean 的先右二分里，合并 T = T_L·Q_R·2^(sb·n_R) + u^(2^i)·T_R 在 T 自己的空间里做（`real_ring::merge_rf`）：
+  第一项的截断乘积直接写过 T_L（`vmul` 在乘积算完以后才拷贝）；T ≥ 第一项，所以放得下。
+  第二项留在 slot 的输出空间里（`vmul_view`），再原地加上（`vadd_in`：两项从 lo 起的 limb 精确相加，trim、cut 与 `vadd` 相同）。
+  值与原来的合并逐位相同。
+- 于是 lx、lt 只给 leaf 用。leaf 只在 L ≤ 8 时出现，这时 D ≤ 8（burst 的块里 L = D，或者顶块 D = 0、L = 1），
+  它的整数 n(sb + L + 1) + 16 不超过约 370 个 limb。lean 的 leaf 空间取 `LEAF_ROOM` = 640，`is_leaf` 也按这个空间判断（实际不改变任何判断）。
+- 实测 2²² limb W1：lean 30.4V → 28.4V，lean + 乘积分 2 组 26.8V → 24.8V（峰值 22.5V），逐位相同。
+- 陷阱：三角的 geo 把函数编号放在 method 里，asin 的编号恰好等于 M_LEAN；所以 lean 用 geo 里单独的 `lean` 标志，不看 method。

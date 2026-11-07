@@ -235,6 +235,38 @@ void vmul(ctx &c, val &dst, const val &a, const val &b) noexcept {
     std::memcpy(dst.p, c.b.prod + d, size_t(n - d) * 8);
     dst.n = n - d, dst.e = e + d;
 }
+val vmul_view(ctx &c, const val &a, const val &b) noexcept {
+    if (!a.n || !b.n) return val{c.b.prod, 0, 0};
+    mulx(c, c.b.prod, a.p, a.n, b.p, b.n);
+    int64_t n = a.n + b.n;
+    while (n && !c.b.prod[n - 1]) --n;
+    const int64_t d = n > c.cut ? n - c.cut : 0;
+    return val{c.b.prod + d, n - d, a.e + b.e + d};
+}
+void vadd_in(ctx &c, val &a, const val &b, int64_t room) noexcept {
+    if (!b.n) return;
+    if (!a.n) {
+        std::memcpy(a.p, b.p, size_t(b.n) * 8);
+        a.n = b.n, a.e = b.e;
+        return;
+    }
+    const int64_t top = std::max(a.e + a.n, b.e + b.n), lo = std::max(std::min(a.e, b.e), top - c.cut - 1);
+    const int64_t n = top - lo + 1;
+    SBN4_CHECKED_INVARIANT(n <= room, "fp exp: a sum within its room");
+    // a's limbs from lo at their place (moved within its rooms), zeros around them, then + b's from lo
+    const int64_t as = std::max<int64_t>(0, lo - a.e), ao = a.e + as - lo, an = a.n - as;
+    std::memmove(a.p + ao, a.p + as, size_t(an) * 8);
+    for (int64_t i = 0; i < ao; ++i) a.p[i] = 0;
+    for (int64_t i = ao + an; i < n; ++i) a.p[i] = 0;
+    const int64_t bs = std::max<int64_t>(0, lo - b.e), bo = b.e + bs - lo, bc = b.n - bs;
+    if (bc > 0) {
+        const limb cy = core::add_n(a.p + bo, a.p + bo, b.p + bs, size_t(bc));
+        if (cy) core::add_1(a.p + bo + bc, size_t(n - bo - bc), cy);
+    }
+    a.n = n, a.e = lo;
+    trim(a);
+    cut_to(a, c.cut);
+}
 void vadd(ctx &c, val &dst, const val &a, const val &b, int64_t room) noexcept {
     if (!a.n || !b.n) {
         const val &s = a.n ? a : b;
@@ -287,7 +319,7 @@ void fix_add(limb *a, int64_t n, int64_t at, const limb *v, int64_t nv, bool neg
 }
 bool is_leaf(const bctx &B, uint64_t n) noexcept {   // (the leaf's integers within cap + 80 limbs)
     const int64_t L = B.u.n;
-    return L <= LEAF_L && n <= leaf_len(L) && int64_t(n) * (limbs_of_bits(B.sb) + L + 1) + 16 <= B.c->g.cap + 64;
+    return L <= LEAF_L && n <= leaf_len(L) && int64_t(n) * (limbs_of_bits(B.sb) + L + 1) + 16 <= leaf_limbs(B.c->g) - 16;
 }
 limb *powers(ctx &c, const val &u, uint64_t N, val *pw) noexcept {
     limb *a = c.b.ar;
@@ -316,6 +348,7 @@ namespace {
 struct real_ring {
     using T = val;
     static constexpr int NT = 1, NW = 2, JMIN = 0;
+    static constexpr bool LEAN_MERGE = true;
     static int64_t tl_extra(const bctx &B) noexcept { return 3 + B.tx; }
     static val rooms(limb *p, int64_t) noexcept { return val{p, 0, 0}; }
     template <class F>
@@ -404,6 +437,29 @@ struct real_ring {
             vmul(c, P, t, TR);
         }
         vadd(c, out, A, P, troom);
+    }
+    // bs_rf's merge (lean): T = T_L Q_R 2^(sb n_R) + u^(2^i) T_R in T's rooms, which hold T_L: the first product's cut
+    // written over it (vmul copies once the product is whole; T >= that sum's first term, so it fits), the second's left
+    // in the slot's output room and added in place; the same values as merge's
+    static void merge_rf(bctx &B, val &T, const val &TR, const val &QR, unsigned i, uint64_t nr, int64_t troom) noexcept {
+        ctx &c = *B.c;
+        vmul(c, T, T, QR);
+        shift_up(T, B.sb * int64_t(nr));
+        val P = TR;
+        if (!B.unit) {
+            if (B.pw[i].p) {
+                P = vmul_view(c, B.pw[i], TR);
+            } else {   // (u^(2^i) from the last kept entry by the table's squares, on the arena's top)
+                unsigned j = i;
+                while (!B.pw[j].p) --j;
+                val t{B.top, B.pw[j].n, B.pw[j].e};
+                SBN4_CHECKED_INVARIANT(B.top + c.g.cap + 1 <= B.end, "fp burst: a power on the arena's top within its bound");
+                std::memcpy(t.p, B.pw[j].p, size_t(t.n) * 8);
+                for (; j < i; ++j) vmul(c, t, t, t);
+                P = vmul_view(c, t, TR);
+            }
+        }
+        vadd_in(c, T, P, troom);
     }
     // the chunks in parts
     using cx = ctx;
