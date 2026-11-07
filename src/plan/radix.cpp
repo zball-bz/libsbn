@@ -19,7 +19,7 @@ using core::limb;
 namespace cr = core::radix;
 
 constexpr uint64_t limbs_bytes(uint64_t n) noexcept { return n ? take_bytes(n * sizeof(limb)) : 0; }
-constexpr uint64_t max_limbs = uint64_t(1) << 28, max_exponent = uint64_t(1) << 46, max_digits = uint64_t(1) << 36;
+constexpr uint64_t max_limbs = uint64_t(1) << 30, max_exponent = uint64_t(1) << 46, max_digits = uint64_t(1) << 36;
 constexpr uint64_t round64(uint64_t n) noexcept { return (n + 63) & ~uint64_t(63); }
 
 status limit(uint32_t id) noexcept { return {code::unsupported, subject::size_limit, id, 0, 0}; }

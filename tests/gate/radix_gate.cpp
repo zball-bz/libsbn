@@ -464,7 +464,7 @@ int main() {
         CHECK(plan::format_query(format_shape{1, 1, 0, 0, radix_mode::exact}, nullptr, plan::mul_limits{}, fp).c == code::unsupported);
         CHECK(plan::format_query(format_shape{65, 1, 0, 0, radix_mode::exact}, nullptr, plan::mul_limits{}, fp).c == code::unsupported);
         CHECK(plan::format_query(format_shape{10, 1, 3, 5, radix_mode::enclosed}, nullptr, plan::mul_limits{}, fp).c == code::unsupported);
-        CHECK(plan::format_query(format_shape{10, uint64_t(1) << 29, 0, 0, radix_mode::exact}, nullptr, plan::mul_limits{}, fp).about ==
+        CHECK(plan::format_query(format_shape{10, (uint64_t(1) << 30) + 1, 0, 0, radix_mode::exact}, nullptr, plan::mul_limits{}, fp).about ==
               subject::size_limit);
         uint8_t twice[64];
         radix_alphabet(10, twice);

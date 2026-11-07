@@ -40,9 +40,9 @@
   {
    "id": 201,
    "name": "radix_limbs",
-   "value": "2^28+1",
+   "value": "2^30+1",
    "kind": "mathematical",
-   "derivation": "format: the mantissa M of at most 2^28 limbs (format_query; the digit count of 2^(64 2^28) stays below 2^36, plan/radix.cpp)."
+   "derivation": "format: the mantissa M of at most 2^30 limbs (format_query; the digit count of 2^(64 2^30), 2.07e10, stays below 2^36, plan/radix.cpp; 2026-11-08 from 2^28 for p(10^20)'s 2^29.1 limbs)."
   },
   {
    "id": 202,

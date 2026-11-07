@@ -77,7 +77,7 @@ size_t parse_limbs_of(const parse_shape &) noexcept;
 // The queries (contracts 02, 05): pure, no allocation. alphabet: nullptr (digit values) or 64 bytes, the first `base`
 // distinct. ok; insufficient (subject::memory_bytes, needed = the quote) when limits.memory_bytes is below the quote;
 // unsupported for a base outside 2..64, a repeated alphabet byte, ENCLOSED with exponent > 0 or a size beyond the
-// limits (subject::size_limit; value spec::limit_radix_limbs.id (201): limbs above 2^28, radix_exponent (202): |exponent|
+// limits (subject::size_limit; value spec::limit_radix_limbs.id (201): limbs above 2^30, radix_exponent (202): |exponent|
 // above 2^46, radix_digits (203): digits above 2^36).
 status format_query(const format_shape &, const uint8_t *alphabet, const mul_limits &, format_plan &,
                     const tuning &tu = default_tuning()) noexcept;

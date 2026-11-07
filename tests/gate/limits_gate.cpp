@@ -99,7 +99,7 @@ int main() {
         auto format = [&](const sbn4::format_shape &x) { pl::format_plan f; return pl::format_query(x, nullptr, lim, f); };
         auto parse = [&](const sbn4::parse_shape &x) { pl::parse_plan q; return pl::parse_query(x, nullptr, lim, q); };
         const auto exact = sbn4::radix_mode::exact;
-        const uint64_t L = uint64_t(1) << 28, X = uint64_t(1) << 46, D = uint64_t(1) << 36;
+        const uint64_t L = uint64_t(1) << 30, X = uint64_t(1) << 46, D = uint64_t(1) << 36;
         const int64_t Xs = int64_t(X);
         boundary(sp::limit_radix_limbs, format({10, L, 0, 0, exact}), format({10, L + 1, 0, 0, exact}));
         boundary(sp::limit_radix_exponent, format({10, 1, -Xs, 10, exact}), format({10, 1, -Xs - 1, 10, exact}));
