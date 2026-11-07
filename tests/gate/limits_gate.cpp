@@ -11,6 +11,7 @@
 #include "api/radix.hpp"
 #include "gen/entries.hpp"
 #include "nt/poly_sieve.hpp"
+#include "partitions/pn.hpp"
 #include "nt/prime_sieve.hpp"
 #include "plan/div.hpp"
 #include "plan/gcd.hpp"
@@ -247,6 +248,12 @@ int main() {
         static const sbn4::core::limb half = sbn4::core::limb(1) << 63;
         const sbn4::fp::fx y{&half, 0, 1};   // y = 1/2: no integer limbs
         k_limit(sp::limit_fp_pow_limbs, pl::fp_pow_kmax(), [&](int64_t k) { pl::fp_pow_plan p; return pl::fp_pow_query(k, y, lim, p); });
+    }
+    // p(n): beyond the exp's range for its first term and exp(C) (fp_exp_limbs)
+    {
+        const unsigned __int128 nmax = sbn4::partitions::pn_n_max();
+        sbn4::partitions::pn_plan p;
+        boundary(sp::limit_fp_exp_limbs, sbn4::partitions::pn_query(nmax, {}, p), sbn4::partitions::pn_query(nmax + 1, {}, p));
     }
     // fp calls: sin's argument exponent, tan near a pole, pow beyond the format
     {

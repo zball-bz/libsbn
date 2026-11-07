@@ -16,6 +16,7 @@
 #include "api/sqrt.hpp"
 #include "gen/entries.hpp"
 #include "nt/poly_sieve.hpp"
+#include "partitions/pn.hpp"
 #include "nt/prime_sieve.hpp"
 #include "region/region.hpp"
 #include "series/catalog.hpp"
@@ -228,6 +229,15 @@ std::vector<runner> runners() {
                      s->roots = sbn4::nt::poly_sieve_prepare(s->plan, sbn4::exec{f}, align(s->table));
                      return [s] {
                          sbn4::nt::poly_sieve_run(s->plan, s->roots, *E, [](void *, unsigned, const sbn4::nt::poly_chunk &) {}, nullptr);
+                     };
+                 }});
+    // p(n) (n: thousands, from 1000: the series)
+    r.push_back({"partitions", 1 << 12, 1 << 18, [](size_t n) -> job {
+                     auto p = std::make_shared<sbn4::partitions::pn_plan>();
+                     if (!sbn4::partitions::pn_query(1000 * uint64_t(n) + 1, {}, *p).ok()) return {};
+                     return [p] {
+                         sbn4::partitions::pn_report rep;
+                         (void)sbn4::partitions::pn_execute(*p, *E, out1.data(), rep);
                      };
                  }});
     return r;

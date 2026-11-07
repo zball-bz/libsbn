@@ -1,163 +1,163 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// cos(pi a / b) by Newton's method on U_{b-1} (partitions/cospi.hpp).
+// cos(pi a / b) by Newton's method on U_{b-1} in fixed point (partitions/cospi.hpp).
 #include "partitions/cospi.hpp"
-#include "api/fp.hpp"
-#include "common/check.hpp"
-#include "plan/mul.hpp"
 #include <cmath>
-#include <cstring>
 
-namespace sbn4::partitions {
+namespace sbn4::partitions::detail {
 
 namespace {
 
-using fp::fx;
-using fp::fxr;
+constexpr int64_t start_bits = 180;   // the start's error < 2^-189 (proofs 5.2)
 
-constexpr bool zero(const fx &x) noexcept { return !fp::len(x.ns); }
-void must(const status &s) noexcept { SBN4_REQUIRE(s.ok(), "cospi: an fp call within its frame"); }
-
-// x truncated to grid >= floor((leps - 1) / 64): error < 2^(leps - 1)
-fx cut(const fx &x, int64_t leps) noexcept {
-    const int64_t n = fp::len(x.ns), keep = x.e - ((leps - 1) >> 6);
-    if (keep >= n || n == 0) return x;
-    if (keep < 1) return fx{x.d, 0, 0};
-    return fx{x.d + (n - keep), x.e, (x.ns & fp::sign_bit) | uint64_t(keep)};
-}
-
-struct ops {
-    const exec &e;
-    fx mul(const fx &a, const fx &b, int64_t leps) const noexcept {
-        if (zero(a) || zero(b)) return fx{a.d, 0, 0};
-        fp::limb *z = e.stack.take<fp::limb>(size_t(fp::mul_need(a, b, leps)) + 1);
-        fxr r;
-        must(fp::mul(e, r, z, a, b, leps));
-        return fx{z, r.e, r.ns};
-    }
-    fx sqr(const fx &a, int64_t leps) const noexcept {
-        if (zero(a)) return a;
-        fp::limb *z = e.stack.take<fp::limb>(size_t(fp::mul_need(a, a, leps)) + 1);
-        fxr r;
-        must(fp::sqr(e, r, z, a, leps));
-        return fx{z, r.e, r.ns};
-    }
-    fx add(const fx &a, const fx &b, int64_t leps, bool sub) const noexcept {
-        if (zero(b)) return a;
-        if (zero(a)) return sub ? fx{b.d, b.e, b.ns ^ fp::sign_bit} : b;
-        fp::limb *z = e.stack.take<fp::limb>(size_t(fp::addsub_need(a, b, leps)) + 1);
-        const fxr r = sub ? core::fp::sub(z, a, b, leps) : core::fp::add(z, a, b, leps);
-        return fx{z, r.e, r.ns};
-    }
-    fx div_word(const fx &a, uint64_t w, int64_t leps) const noexcept {
-        if (zero(a)) return a;
-        fp::limb *wd = e.stack.take<fp::limb>(1);
-        *wd = w;
-        const fx b{wd, 1, 1};
-        fp::limb *z = e.stack.take<fp::limb>(size_t(fp::div_need(a, b, leps)) + 1);
-        fxr r;
-        must(fp::div(e, r, z, a, b, leps));
-        return fx{z, r.e, r.ns};
-    }
+struct schedule {
+    int64_t prec[64];
+    int np = 0;
+    int64_t g = 0;
+    int hb = 0;
 };
-
-// copy x into z (room for its limbs)
-fx store(fp::limb *z, const fx &x) noexcept {
-    const int64_t n = fp::len(x.ns);
-    if (n) std::memmove(z, x.d, size_t(n) * 8);
-    return fx{z, n ? x.e : 0, x.ns};
+schedule schedule_of(size_t Fz, uint64_t a, uint64_t b) noexcept {
+    schedule s;
+    s.hb = 63 - __builtin_clzll(b);
+    s.g = 4 * int64_t(s.hb + 1) + 12;
+    const double sl = std::sin(3.14159265358979323846 * double(a) / double(b)) * (1.0 - 0x1p-40);
+    const int64_t h = int64_t(std::ceil(-std::log2(sl))) + 3;
+    for (int64_t P = 64 * int64_t(Fz) + 2; P > start_bits && s.np < 64; P = (P + 2 * h + 1) / 2) s.prec[s.np++] = P;
+    return s;
 }
+constexpr size_t frac_of(int64_t P, int64_t g) noexcept { return size_t((P + g) / 64 + 2); }
 
 }  // namespace
 
-fxr cospi(const exec &e, fp::limb *z, const fx &pi, uint64_t a, uint64_t b, int64_t leps) noexcept {
-    SBN4_REQUIRE(a > 0 && 2 * a < b && b < (uint64_t(1) << 40), "cospi: 0 < a / b < 1/2");
-    frame &st = e.stack;
-    frame_scope scope(st);
-    const ops O{e};
-    const int hb = 63 - __builtin_clzll(b);   // b's top bit
-    const int64_t g = 4 * int64_t(hb + 1) + 12;   // the ladder's guard bits (proofs 5.3: its errors grow < 2^(3.4 hb))
-    // Newton's constant 1 / (2 s^2), s = sin(pi a / b) >= sin(pi / b) (proofs 5.2): each step's input carries
-    // h = ceil(log2(1 / s)) + 3 bits more than half its output's
-    const double sl = std::sin(3.14159265358979323846 * double(a) / double(b)) * (1.0 - 0x1p-40);
-    const int64_t h = int64_t(std::ceil(-std::log2(sl))) + 3;
-    // the start: the fp cosine at 3 limbs, |x0 - c| < 2^-189 (theta within 2^-200)
-    constexpr int64_t P0 = 180;
-    fp::limb aw = a, bw = b;
-    const fx af{&aw, 1, 1}, bf{&bw, 1, 1};
-    const fx pt = cut(pi, -210);
-    const fx t1 = O.mul(pt, af, -200 + 64);
-    fp::limb *zth = st.take<fp::limb>(size_t(fp::div_need(t1, bf, -201)) + 1);
-    fxr rth;
-    must(fp::div(e, rth, zth, t1, bf, -201));
-    const fx th{zth, rth.e, rth.ns};
-    fp::limb *zc0 = st.take<fp::limb>(size_t(fp::cos_need(th, -190)) + 1);
-    fxr rc0;
-    must(fp::cos(e, rc0, zc0, th, -190));
-    fx x{zc0, rc0.e, rc0.ns};
-    if (-leps + 2 <= P0) {
-        const fx out = store(z, cut(x, leps - 1));
-        return fxr{out.e, out.ns};
+template <bool Meter> void cospi_run(ctx<Meter> &c, limb *z, size_t Fz, const fx &pi, uint64_t a, uint64_t b) noexcept {
+    SBN4_REQUIRE(a > 0 && 2 * a < b && b < (uint64_t(1) << 40) && Fz >= 1, "cospi: 0 < a / b < 1/2");
+    const schedule sc = schedule_of(Fz, a, b);
+    // the start: theta = pi a / b within 2^-200 and its cosine within 2^-190, inline (3 limbs: no frame)
+    limb x0[4] = {};
+    if constexpr (!Meter) {
+        limb aw = a, bw = b, t1[12], th[12], cz[12];
+        const fx af{&aw, 1, 1}, bf{&bw, 1, 1};
+        const int64_t pn = fp::len(pi.ns), keep = pn < 5 ? pn : 5;
+        const fx pt{pi.d + (pn - keep), pi.e, uint64_t(keep)};
+        const fxr r1 = core::fp::mul(t1, pt, af, -200 + 64);
+        const fxr r2 = core::fp::div(th, fx{t1, r1.e, r1.ns}, bf, -201);
+        const fxr r3 = core::fp::cos(cz, fx{th, r2.e, r2.ns}, -190);
+        align_copy(x0, 3, 0, fx{cz, r3.e, r3.ns});   // 3 fraction limbs (c < 1)
     }
-    // the precisions, finest first: P_0 = -leps + 2, P_{i+1} = ceil((P_i + 2 h) / 2) while above P0
-    int64_t prec[64];
-    int np = 0;
-    for (int64_t P = -leps + 2; P > P0 && np < 64; P = (P + 2 * h + 1) / 2) prec[np++] = P;
-    // x, T, U in two buffers each (a value at the finest working grid: at most L limbs)
-    const size_t L = size_t((prec[0] + g) / 64 + 4);
-    fp::limb *buf = st.take<fp::limb>(6 * L);
-    fp::limb *X[2] = {buf, buf + L}, *TB[2] = {buf + 2 * L, buf + 3 * L}, *UB[2] = {buf + 4 * L, buf + 5 * L};
-    x = store(X[0], x);
+    if (!sc.np) {   // the start is fine enough (Fz <= 2)
+        if constexpr (!Meter)
+            for (size_t i = 0; i < Fz; ++i) z[i] = x0[3 - Fz + i];
+        return;
+    }
+    const size_t Fmax = frac_of(sc.prec[0], sc.g), nmax = Fmax + 1;
+    const auto m0 = c.save();
+    limb *X[2] = {c.take(nmax), c.take(nmax)}, *TB[2] = {c.take(nmax), c.take(nmax)}, *UB[2] = {c.take(nmax), c.take(nmax)};
+    limb *S = c.take(nmax), *P = c.take(2 * nmax);
+    size_t Fx = 3;   // x's fraction limbs (x < 1: its integer limb is zero)
     int xi = 0;
-    static const fp::limb one_w = 1;
-    const fx one{&one_w, 1, 1};
-    for (int i = np - 1; i >= 0; --i) {
-        const int64_t P = prec[i], w = -P - g;
-        const frame::mark m = st.save();
-        const fx xc = cut(x, w);
-        const fx s = O.add(one, O.sqr(xc, w), w, true);   // 1 - x^2 (in this step's temporaries)
+    if constexpr (!Meter) {
+        std::memset(X[0], 0, nmax * 8);
+        for (int i = 0; i < 3; ++i) X[0][i] = x0[i];
+    }
+    for (int i = sc.np - 1; i >= 0; --i) {
+        const size_t F = frac_of(sc.prec[i], sc.g), n = F + 1;
+        const auto ms = c.save();
+        // x at F fraction limbs: shifted up by F - Fx limbs (zeros below)
+        limb *x = X[xi ^ 1];
+        if constexpr (!Meter) {
+            const size_t up = F - Fx;
+            for (size_t j = n; j-- > 0;) x[j] = j >= up ? X[xi][j - up] : 0;
+        }
+        xi ^= 1;
+        Fx = F;
+        // s = 1 - x^2
+        c.mul(P, x, n, x, n, true);
+        if constexpr (!Meter) {
+            std::memset(S, 0, n * 8);
+            S[F] = 1;
+            core::sub_n(S, S, P + F, n);
+        }
         // the ladder over b's bits below the top: (T_n, U_{n-1}) from (T_1, U_0) = (x, 1)
-        fx T = xc, U = one;
         int ti = 0;
-        for (int bit = hb - 1; bit >= 0; --bit) {
-            const frame::mark lm = st.save();
-            const fx t2 = O.sqr(T, w - 1), tu = O.mul(T, U, w - 1);
-            fx T2 = O.add(O.add(t2, t2, w, false), one, w, true);   // 2 T^2 - 1
-            fx U2 = O.add(tu, tu, w, false);                           // 2 T U
+        bool sT = false, sU = false;
+        if constexpr (!Meter) {
+            std::memcpy(TB[0], x, n * 8);
+            std::memset(UB[0], 0, n * 8);
+            UB[0][F] = 1;
+        }
+        for (int bit = sc.hb - 1; bit >= 0; --bit) {
+            const auto ml = c.save();
+            limb *T2 = c.take(n), *U2 = c.take(n), *t = c.take(n), *u = c.take(n);
+            const limb *T = TB[ti], *U = UB[ti];
+            bool sT2 = false, sU2 = false;
+            // T2 = 2 T^2 - 1 (one: u)
+            c.mul(P, T, n, T, n, true);
+            if constexpr (!Meter) {
+                core::add_n(t, P + F, P + F, n);
+                std::memset(u, 0, n * 8);
+                u[F] = 1;
+                sT2 = sm_add(T2, t, false, u, true, n);
+            }
+            // U2 = 2 T U
+            c.mul(P, T, n, U, n);
+            if constexpr (!Meter) {
+                core::add_n(U2, P + F, P + F, n);
+                sU2 = sT != sU;
+            }
             if ((b >> bit) & 1) {
-                const fx xt = O.mul(xc, T2, w - 1), su = O.mul(s, U2, w - 1), xu = O.mul(xc, U2, w - 1);
-                const fx T3 = O.add(xt, su, w, true);   // x T_n - (1 - x^2) U_{n-1}
-                U2 = O.add(T2, xu, w, false);           // T_n + x U_{n-1}
-                T2 = T3;
+                // T3 = x T2 - s U2 (into u), U3 = T2 + x U2 (into U2); x > 0, s > 0
+                c.mul(P, x, n, T2, n);
+                if constexpr (!Meter) std::memcpy(t, P + F, n * 8);
+                c.mul(P, S, n, U2, n);
+                bool s3 = false;
+                if constexpr (!Meter) s3 = sm_add(u, t, sT2, P + F, !sU2, n);
+                c.mul(P, x, n, U2, n);
+                if constexpr (!Meter) {
+                    sU2 = sm_add(U2, T2, sT2, P + F, sU2, n);
+                    std::memcpy(T2, u, n * 8);
+                    sT2 = s3;
+                }
             }
             ti ^= 1;
-            T = store(TB[ti], T2);
-            U = store(UB[ti], U2);
-            st.rewind(lm);
+            if constexpr (!Meter) {
+                std::memcpy(TB[ti], T2, n * 8);
+                std::memcpy(UB[ti], U2, n * 8);
+                sT = sT2, sU = sU2;
+            }
+            c.rewind(ml);
         }
-        // x <- x - (-1)^a U (x^2 - 1) / b = x + (-1)^a U s / b
-        const fx d = O.div_word(O.mul(U, s, w), b, w);
-        const fx xn = O.add(xc, d, w, (a & 1) == 1);
+        // d = U s / b; x <- x + (-1)^a d
+        limb *d = c.take(n);
+        c.mul(P, UB[ti], n, S, n);
+        if constexpr (!Meter) {
+            div_word(d, P + F, n, b);
+            const bool sx = sm_add(X[xi ^ 1], x, false, d, sU != ((a & 1) == 1), n);
+            SBN4_REQUIRE(!sx, "cospi: a positive cosine");
+            (void)sx;
+        }
         xi ^= 1;
-        x = store(X[xi], xn);
-        st.rewind(m);
+        c.rewind(ms);
     }
-    const fx out = store(z, cut(x, leps - 1));
-    return fxr{out.e, out.ns};
+    if constexpr (!Meter)
+        for (size_t i = 0; i < Fz; ++i) z[i] = X[xi][Fx - Fz + i];
+    c.rewind(m0);
 }
 
-uint64_t cospi_frame_bytes(uint64_t b, int64_t leps, unsigned threads) noexcept {
-    unsigned lb = 0;
-    while ((uint64_t(1) << lb) < b) ++lb;
-    const int64_t P = -leps + 2 + 4 * int64_t(lb + 1) + 12;
-    const uint64_t L = uint64_t(P / 64 + 4);
-    plan::mul_limits ml;
-    ml.threads = threads;
-    plan::mul_plan mp;
-    uint64_t mf = 0;
-    if (L > 8 && plan::mul_query(L, L, false, ml, mp).ok()) mf = mp.frame_bytes;
-    // the steps' kept x (geometric: < 2 L), one step's temporaries (at most 12 values of L + 2 limbs per ladder
-    // level would be reclaimed only at the step's end: lb levels), the products' frames
-    return uint64_t(8) * (2 * L + 16 + (12 * lb + 16) * (L + 2)) + 2 * mf + 4096;
+template void cospi_run<false>(ctx<false> &, limb *, size_t, const fx &, uint64_t, uint64_t) noexcept;
+template void cospi_run<true>(ctx<true> &, limb *, size_t, const fx &, uint64_t, uint64_t) noexcept;
+
+uint64_t cospi_frame_bound(size_t fz_max, unsigned threads) noexcept {
+    // the buffers at the finest step (hb < 40: g <= 176 bits), one ladder level's values and d, the largest product
+    // frame of any n up to there (the frames are not monotone in n)
+    const size_t nmax = size_t((64 * int64_t(fz_max) + 2 + 176) / 64 + 3);
+    uint64_t f = 0;
+    for (size_t n = 1; n <= nmax; ++n) {
+        plan::mul_limits ml;
+        ml.threads = threads;
+        plan::mul_plan p;
+        if (plan::mul_query(n, n, false, ml, p).ok()) f = std::max(f, p.frame_bytes);
+        if (plan::mul_query(n, n, true, ml, p).ok()) f = std::max(f, p.frame_bytes);
+    }
+    return (8 * nmax * 8 + 8 * 63) + (5 * nmax * 8 + 5 * 63) + f;
 }
 
-}  // namespace sbn4::partitions
+}  // namespace sbn4::partitions::detail

@@ -2,12 +2,17 @@
 // p(n) by the Hardy-Ramanujan-Rademacher series (partitions/pn.hpp; docs/design/partitions.md, docs/proofs/partitions.md).
 #include "partitions/pn.hpp"
 #include "partitions/cospi.hpp"
+#include "partitions/fixed.hpp"
 #include "api/fp.hpp"
 #include "common/check.hpp"
 #include "gen/entries.hpp"
 #include "core/word.hpp"
 #include "nt/hrr.hpp"
 #include "nt/poly_sieve.hpp"
+#include "plan/fexp.hpp"
+#include "plan/fp.hpp"
+#include "plan/fpow.hpp"
+#include "plan/ftrig.hpp"
 #include "series/constant.hpp"
 #include "team/team.hpp"
 #include <atomic>
@@ -19,15 +24,15 @@ namespace sbn4::partitions {
 
 namespace {
 
-using fp::fx;
-using fp::fxr;
+using namespace detail;
 constexpr double ln2 = 0.69314718055994530942;
+constexpr size_t cdiv64(int64_t b) noexcept { return b <= 0 ? 0 : size_t((b + 63) / 64); }
 
 // ---------------------------------------------------------------------------------------------------------------
-// The plan's numbers (docs/proofs/partitions.md 2, 3)
+// The plan's numbers (docs/proofs/partitions.md 1, 3)
 
-// log of Rademacher's bound (Johansson 2012 eq. 1.8; constants rounded up): A / sqrt N + B sqrt(N / (n - 1))
-// sinh(c sqrt n / N), A = 44 pi^2 / (225 sqrt 3), B = pi sqrt 2 / 75, c = pi sqrt(2 / 3)
+// Rademacher's bound (Johansson 2012 eq. 1.8; constants rounded up): A / sqrt N + B sqrt(N / (n - 1)) sinh(c sqrt n / N),
+// A = 44 pi^2 / (225 sqrt 3), B = pi sqrt 2 / 75, c = pi sqrt(2 / 3)
 double rademacher(double n, double N) noexcept {
     const double A = 1.1143183348516376904 + 1e-12, B = 0.0592384391754448833 + 1e-12, c = 2.5650996603237281911 + 1e-12;
     const double z = c * std::sqrt(n) / N;
@@ -35,7 +40,6 @@ double rademacher(double n, double N) noexcept {
     const double second = std::exp(std::log(B) + 0.5 * (std::log(N) - std::log(n - 1)) + lsinh);
     return A / std::sqrt(N) + second;
 }
-
 // the smallest N with the bound at most 0.24 (the bound decreases in N)
 uint64_t terms_for(double n) noexcept {
     uint64_t lo = 1, hi = uint64_t(1) << 62;
@@ -59,14 +63,36 @@ numbers numbers_of(u128 n) noexcept {
         for (int r2 = 0; r2 < 2; ++r2) v.log2g[r3][r2] = 2.0 + 0.5 * (r3 ? std::log2(3.0) : 0.0) - 0.5 * r2 - std::log2(m) + 1e-6;
     return v;
 }
-// log2 of a term's bound M U (M = 2^twos G, U < e^x, x = C / k), rounded up with 2 bits to spare
+// log2 of a term's bound M e^X (M = 2^twos G, X = C / k), rounded up with 2 bits to spare
 double log2_bound(const numbers &v, uint64_t k, unsigned twos, unsigned r3, unsigned r2) noexcept {
     return double(twos) + v.log2g[r3][r2] + v.Cd / double(k) / ln2 + 2.0;
 }
-// the work limbs of term k (its largest values: x, E, y at the term's grid), for the phase split and the frames
+// the work limbs of term k (any twos, r3, r2): a bound on its values' limbs at the term's grid
 int64_t work_limbs(const numbers &v, uint64_t k, int64_t e) noexcept {
     const double L = log2_bound(v, k, 16, 1, 0);
     return int64_t((L + double(e) + 80.0 + v.Cd / double(k) / ln2) / 64.0) + 2;
+}
+
+// the phase B term's shapes (proofs 4b): all from k, its A_k(n)'s twos, r3, r2, count and the plan
+struct bigshape {
+    int64_t L, rho, lE, ehi;
+    size_t fx, nef, fw, fc, fq;
+};
+bigshape big_shape(const numbers &v, int64_t T, uint64_t k, unsigned twos, unsigned r3, unsigned r2, unsigned count) noexcept {
+    bigshape h;
+    h.L = int64_t(std::ceil(log2_bound(v, k, twos, r3, r2)));
+    h.rho = h.L - T + 8;
+    h.lE = T - int64_t(std::ceil(double(twos) + v.log2g[r3][r2])) - 6;
+    h.ehi = int64_t(std::floor(v.Cd / double(k) * (1 + 1e-9) / (64 * ln2))) + 1;
+    const int64_t lk = 64 - __builtin_clzll(k);
+    int64_t lm = 0;
+    while ((int64_t(1) << lm) < int64_t(count) + 1) ++lm;
+    h.fx = cdiv64(h.rho + 8) + 1;
+    h.nef = cdiv64(h.rho) + 3;
+    h.fw = cdiv64(h.rho + 4 + lk) + 1;
+    h.fc = cdiv64(h.rho + 4 + lm) + 1;
+    h.fq = cdiv64(h.rho + 80) + 1;
+    return h;
 }
 
 constexpr int64_t floor_div64(int64_t a) noexcept { return a >> 6; }
@@ -80,36 +106,33 @@ fx trunc(const fx &x, int64_t leps) noexcept {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Integers: round(t 2^s) into a buffer, accumulators
+// Integers: round(D 2^s) into a buffer, accumulators
 
-// r = round(|t| 2^s) (t's magnitude, half up); returns its limbs (room: len(t) + s / 64 + 2)
-uint64_t round_scaled(limb *r, const fx &t, int64_t s) noexcept {
-    const int64_t n = fp::len(t.ns);
+// r = round(D 2^sh) for D = d[0 .. n) (half up); returns its limbs (room: n + max(sh, 0) / 64 + 2)
+uint64_t round_shift(limb *r, const limb *d, int64_t n, int64_t sh) noexcept {
+    while (n && !d[n - 1]) --n;
     if (!n) return 0;
-    const int64_t sh = 64 * (t.e - n) + s;   // the bit position of t.d[0]'s lowest bit
     if (sh >= 0) {
         const int64_t q = sh >> 6, b = sh & 63;
         for (int64_t i = 0; i < q; ++i) r[i] = 0;
         limb carry = 0;
         for (int64_t i = 0; i < n; ++i) {
-            r[q + i] = (t.d[i] << b) | carry;
-            carry = b ? t.d[i] >> (64 - b) : 0;
+            r[q + i] = (d[i] << b) | carry;
+            carry = b ? d[i] >> (64 - b) : 0;
         }
         r[q + n] = carry;
         return uint64_t(q + n + 1);
     }
     const int64_t drop = -sh, q = drop >> 6, b = drop & 63;
-    if (q >= n) {   // |t| 2^s < 1: rounds to 1 when its top bit is the half
-        const bool half = q == n && b == 0 && (t.d[n - 1] >> 63);
-        r[0] = half ? 1 : 0;
+    if (q >= n) {   // D 2^sh < 1: rounds to 1 when its top bit is the half
+        r[0] = q == n && b == 0 && (d[n - 1] >> 63) ? 1 : 0;
         return 1;
     }
-    // the half bit: bit (drop - 1)
     const int64_t hb = drop - 1;
-    const bool up = (t.d[hb >> 6] >> (hb & 63)) & 1;
+    const bool up = (d[hb >> 6] >> (hb & 63)) & 1;
     const int64_t m = n - q;
     for (int64_t i = 0; i < m; ++i) {
-        const limb lo = t.d[q + i] >> b, hi = (b && q + i + 1 < n) ? t.d[q + i + 1] << (64 - b) : 0;
+        const limb lo = d[q + i] >> b, hi = (b && q + i + 1 < n) ? d[q + i + 1] << (64 - b) : 0;
         r[i] = lo | hi;
     }
     r[m] = 0;
@@ -117,6 +140,11 @@ uint64_t round_scaled(limb *r, const fx &t, int64_t s) noexcept {
         for (int64_t i = 0; i <= m; ++i)
             if (++r[i]) break;
     return uint64_t(m + 1);
+}
+// round(|t| 2^s) of an fp value
+uint64_t round_scaled(limb *r, const fx &t, int64_t s) noexcept {
+    const int64_t n = fp::len(t.ns);
+    return n ? round_shift(r, t.d, n, 64 * (t.e - n) + s) : 0;
 }
 
 void acc_add(limb *acc, uint64_t acc_limbs, const limb *a, uint64_t n) noexcept {
@@ -128,158 +156,13 @@ void acc_add(limb *acc, uint64_t acc_limbs, const limb *a, uint64_t n) noexcept 
     SBN4_REQUIRE(!c, "pn: an accumulator without overflow");
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// The shared values and one term
-
-struct shared {
-    numbers v;
-    fx pi, C, Cinv, G[2][2];
-    fx E1{nullptr, 0, 0};    // exp(C) within 2^leps_e1 (phase B's roots), or none
-    uint64_t root_max = 0;
-    bool cospi_on = true;    // cosines by cospi where cospi_min_limbs(b) says
-    int64_t e, T;
-    u128 n;
-};
-
-void must(const status &s) noexcept { SBN4_REQUIRE(s.ok(), "pn: an fp call within the planned frame"); }
-
-// The fp operations take nonzero inputs; a value rounded to zero (|value| < 2^leps of its own call) makes the product
-// zero and the sum the other term, with the errors the analysis already counts (docs/proofs/partitions.md 4)
-constexpr bool zero(const fx &x) noexcept { return !fp::len(x.ns); }
-fx mul0(const exec &ex, const fx &a, const fx &b, int64_t leps) noexcept {
-    if (zero(a) || zero(b)) return fx{a.d, 0, 0};
-    limb *z = ex.stack.take<limb>(size_t(fp::mul_need(a, b, leps)) + 1);
-    fxr r;
-    must(fp::mul(ex, r, z, a, b, leps));
-    return fx{z, r.e, r.ns};
-}
-fx add0(const exec &ex, const fx &a, const fx &b, int64_t leps, bool subtract) noexcept {
-    if (zero(b)) return a;
-    if (zero(a)) return subtract ? fx{b.d, b.e, b.ns ^ (fp::len(b.ns) ? fp::sign_bit : 0)} : b;
-    limb *z = ex.stack.take<limb>(size_t(fp::addsub_need(a, b, leps)) + 1);
-    const fxr r = subtract ? core::fp::sub(z, a, b, leps) : core::fp::add(z, a, b, leps);
-    return fx{z, r.e, r.ns};
-}
-
-// t_k (docs/proofs/partitions.md 4): round(t_k 2^e) into pos or neg (acc_limbs each). ex.stack is rewound.
-void term(const shared &S, const exec &ex, uint64_t k, const nt::hrr_value &hv, limb *pos, limb *neg,
-          uint64_t acc_limbs) noexcept {
-    frame &st = ex.stack;
-    frame_scope scope(st);
-    const double xd = S.v.Cd / double(k);
-    const double L2 = log2_bound(S.v, k, hv.twos, hv.r3, hv.r2);
-    const double lm2 = double(hv.twos) + S.v.log2g[hv.r3][hv.r2] + 1.0;   // log2 M, rounded up
-    const int64_t T = S.T, L = int64_t(std::ceil(L2)), lm = int64_t(std::ceil(lm2));
-    const int64_t lx = T - L - 1, lE = T - lm - 2, ly = T - L - 1;
-    const int64_t lk = 64 - __builtin_clzll(k);   // 2^(lk - 1) <= k < 2^lk
-    limb kw = k;
-    const fx kf{&kw, 1, 1};
-    // x = C / k within 2^lx
-    const fx Ct = trunc(S.C, lx - 2 + lk);
-    limb *zx = st.take<limb>(size_t(fp::div_need(Ct, kf, lx - 1)) + 1);
-    fxr rx;
-    must(fp::div(ex, rx, zx, Ct, kf, lx - 1));
-    const fx x{zx, rx.e, rx.ns};
-    // E = exp(x) within 2^lE: from E1 = exp(C) by a k-th root where the plan says so (k <= root_max; proofs 4.2), else
-    // its own exp
-    fx E;
-    if (S.E1.d && k <= S.root_max) {
-        if (k == 1) {
-            E = trunc(S.E1, lE - 1);
-        } else {
-            // E1's error enters E1^(1/k) divided by k E1 / E_k >= 2^(lk - 1 + (C / ln 2)(1 - 1/k) - 1)
-            const int64_t gap = int64_t(std::floor(S.v.Cd / ln2 * (1.0 - 1.0 / double(k)))) - 1 + lk - 1;
-            const fx E1t = trunc(S.E1, lE - 2 + gap);
-            limb *zE = st.take<limb>(size_t(fp::root_need(E1t, k, lE - 1)) + 1);
-            fxr rE;
-            must(fp::root(ex, rE, zE, E1t, k, lE - 1));
-            E = fx{zE, rE.e, rE.ns};
-        }
-    } else {
-        limb *zE = st.take<limb>(size_t(fp::exp_need(x, lE)) + 1);
-        fxr rE;
-        must(fp::exp(ex, rE, zE, x, lE));
-        E = fx{zE, rE.e, rE.ns};
-    }
-    // y = k (1 / C) within 2^(ly - 1); w = 1 - y within 2^ly
-    const fx Cit = trunc(S.Cinv, ly - 2 - lk);
-    const fx y = mul0(ex, Cit, kf, ly - 2);
-    static const limb one_w = 1;
-    const fx one{&one_w, 1, 1};
-    const fx w = add0(ex, one, y, ly - 1, true);
-    // V = E w (+ exp(-x) (1 + y) where it matters) within 2^lE each: V = 2 U
-    fx V = mul0(ex, E, w, lE);
-    if (lm2 - xd / ln2 + std::log2(1.0 + 1.0 / xd) + 1.0 > double(T - 3)) {
-        const fx xn{x.d, x.e, x.ns ^ fp::sign_bit};
-        limb *zF = st.take<limb>(size_t(fp::exp_need(xn, lE)) + 1);
-        fxr rF;
-        must(fp::exp(ex, rF, zF, xn, lE));
-        const fx F{zF, rF.e, rF.ns};
-        const fx w2 = add0(ex, one, y, ly - 1, false);
-        const fx F2 = mul0(ex, F, w2, lE);
-        V = add0(ex, V, F2, lE, false);
-    }
-    // P = prod cos(pi a / b) within 2^(lc + ceil(log2 (count + 1)))
-    fx Z = V;
-    if (hv.count) {
-        int64_t lc = T - L - 1;
-        for (unsigned c = hv.count + 1; c > 1; c = (c + 1) / 2) --lc;
-        const fx pit = trunc(S.pi, lc - 4);
-        fx P{nullptr, 0, 0};
-        for (unsigned i = 0; i < hv.count; ++i) {
-            const uint64_t a = hv.angle[i].num, b = hv.angle[i].den;
-            if (S.cospi_on && -(lc - 2) / 64 >= cospi_min_limbs(b) && b < (uint64_t(1) << 40)) {   // (partitions/cospi.hpp)
-                limb *zc = st.take<limb>(size_t(-((lc - 3) >> 6)) + 2);
-                const fxr rc = cospi(ex, zc, S.pi, a, b, lc - 1);
-                const fx cv{zc, rc.e, rc.ns};
-                P = i ? mul0(ex, P, cv, lc - 1) : cv;
-                continue;
-            }
-            const bool use_cos = 4 * a <= b;   // else cos(pi a / b) = sin(pi (b - 2a) / 2b)
-            limb nw = use_cos ? a : b - 2 * a, dw = use_cos ? b : 2 * b;
-            const fx nf{&nw, 1, 1}, df{&dw, 1, 1};
-            const int64_t ld = 64 - __builtin_clzll(dw);
-            const fx t1 = mul0(ex, pit, nf, lc - 4 + ld);
-            fx th{t1.d, 0, 0};
-            if (!zero(t1)) {
-                limb *zth = st.take<limb>(size_t(fp::div_need(t1, df, lc - 4)) + 1);
-                fxr rth;
-                must(fp::div(ex, rth, zth, t1, df, lc - 4));
-                th = fx{zth, rth.e, rth.ns};
-            }
-            fx cv;
-            if (zero(th)) {   // theta < 2^(lc - 3): sin theta within 2^(lc - 3) of 0, cos theta within theta^2 / 2 of 1
-                static const limb one_c = 1;
-                cv = use_cos ? fx{&one_c, 1, 1} : fx{th.d, 0, 0};
-            } else {
-                limb *zc = st.take<limb>(size_t(use_cos ? fp::cos_need(th, lc - 2) : fp::sin_need(th, lc - 2)) + 1);
-                fxr rc;
-                must(use_cos ? fp::cos(ex, rc, zc, th, lc - 2) : fp::sin(ex, rc, zc, th, lc - 2));
-                cv = fx{zc, rc.e, rc.ns};
-            }
-            P = i ? mul0(ex, P, cv, lc - 1) : cv;
-        }
-        Z = mul0(ex, P, V, lE);
-    }
-    // t' = G Z within 2^(T - 1 - twos); t = sign 2^(twos - 1) t' (V = 2 U)
-    const fx &G = S.G[hv.r3][hv.r2];
-    const int64_t lt = T - 1 - int64_t(hv.twos);
-    const fx t = mul0(ex, G, Z, lt);
-    if (zero(t)) return;
-    const int64_t s = S.e + int64_t(hv.twos) - 1;
-    limb *r = st.take<limb>(size_t(fp::len(t.ns) + (s > 0 ? s / 64 : 0) + 3));
-    const uint64_t rn = round_scaled(r, t, s);
-    const bool negative = (hv.sign < 0) != bool(t.ns & fp::sign_bit);
-    acc_add(negative ? neg : pos, acc_limbs, r, rn);
-}
-
 uint64_t now_ns() noexcept {
     timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return uint64_t(t.tv_sec) * 1000000000u + uint64_t(t.tv_nsec);
 }
 
-// k's factorization by trial division (phase B: small k)
+// k's factorization by trial division
 nt::hrr_factors factor_small(uint64_t k) noexcept {
     nt::hrr_factors f;
     for (uint64_t p = 2; p * p <= k; p += p == 2 ? 1 : 2)
@@ -308,6 +191,505 @@ u128 small_p(uint64_t n, u128 *tab) noexcept {
     return tab[n];
 }
 
+void must(const status &s) noexcept {
+    SBN4_REQUIRE(s.ok(), "pn: an fp call within the planned frame");
+    (void)s;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The shared values (phase A, fixed point: proofs 3)
+
+struct shared {
+    numbers v;
+    u128 n;
+    limb m24[2];   // 24 n - 1
+    int64_t e, T;
+    limb *C, *Ci, *pi, *R3, *R2, *Gs[2][2];   // 1 + fc, fci, 1 + fpk, 1 + fr, 1 + fr, fqs limbs
+    size_t fc, fci, fpk, fr, fqs;
+    fx E1{nullptr, 0, 0};
+    fx mfx() const noexcept { return fx{m24, m24[1] ? 2 : 1, uint64_t(m24[1] ? 2 : 1)}; }
+    // (a metering pass has no values: the views are shapes then)
+    fx C_fx() const noexcept { return C ? view(C, 1 + fc, 1) : fx{nullptr, 1, uint64_t(1 + fc)}; }
+    fx Ci_fx() const noexcept { return Ci ? view(Ci, fci, 0) : fx{nullptr, 0, uint64_t(fci)}; }
+    fx pi_fx() const noexcept { return pi ? view(pi, 1 + fpk, 1) : fx{nullptr, 1, uint64_t(1 + fpk)}; }
+};
+
+// exp's result limbs for x = C / k (x.e = 1) at leps: the largest over x's top limb floor(Cd / k) - 1 .. + 1
+int64_t exp_need_max(double xd, int64_t leps) noexcept {
+    int64_t k = 0;
+    const double t0 = std::floor(xd);
+    for (double t = t0 - 1; t <= t0 + 1; t += 1) {
+        if (t < 1) continue;
+        limb tw = limb(t);
+        k = std::max(k, fp::exp_need(fx{&tw, 1, 1}, leps));
+    }
+    return k;
+}
+uint64_t exp_frame(int64_t k, unsigned threads) noexcept {
+    if (k <= plan::fp_inline_max) return 0;
+    plan::mul_limits ml;
+    ml.threads = threads;
+    plan::fp_exp_plan ep;
+    return plan::fp_exp_query(k, false, ml, ep).ok() ? ep.frame_bytes : UINT64_MAX / 4;
+}
+
+template <bool M> bool phase_a(ctx<M> &c, shared &S, const pn_plan &p, unsigned width) noexcept {
+    // the kept values (rewound only at the run's end)
+    S.C = c.take(1 + S.fc);
+    S.Ci = c.take(S.fci);
+    S.pi = c.take(1 + S.fpk);
+    S.R3 = c.take(1 + S.fr);
+    S.R2 = c.take(1 + S.fr);
+    for (auto &row : S.Gs)
+        for (auto &g : row) g = c.take(S.fqs);
+    plan::mul_limits ml;
+    ml.threads = width;
+    // C = pi sqrt(24 n - 1) / 6 (one integer limb, fc fraction limbs), pi's kept part
+    {
+        const auto m = c.save();
+        series::series_limits sl;
+        sl.threads = width;
+        series::series_switches sw;
+        // pi's plan (62 KB): in the frame for the run, on the machine stack for the meter (the query's)
+        series::constant_plan *cpp = reinterpret_cast<series::constant_plan *>(c.take(sizeof(series::constant_plan) / 8 + 1));
+        series::constant_plan meter_plan;
+        series::constant_plan &cp = M ? meter_plan : *cpp;
+        if constexpr (M) (void)cpp;
+        if (!series::constant_query(series::constant_id::pi, -64 * int64_t(S.fc + 2), sl, sw, cp).ok()) return false;
+        limb *zp = c.take(size_t(cp.limbs));
+        fx pi{zp, 0, 0};
+        if constexpr (M) c.sub(cp.frame_bytes);
+        else {
+            const fxr r = series::constant_execute(cp, c.e, zp);
+            pi = fx{zp, r.e, r.ns};
+        }
+        const fx mf = S.mfx();
+        const int64_t ls = -64 * int64_t(S.fc + 2) - 8, ks = fp::sqrt_need(mf, ls);
+        limb *zs = c.take(size_t(ks) + 1);
+        fx s{zs, 0, 0};
+        if constexpr (M) {
+            if (ks > plan::fp_inline_max) {
+                plan::fp_plan fq;
+                if (!plan::fp_sqrt_query(ks, fp::len(mf.ns), ml, fq).ok()) return false;
+                c.sub(fq.frame_bytes);
+            }
+        } else {
+            fxr r;
+            must(fp::sqrt(c.e, r, zs, mf, ls));
+            s = fx{zs, r.e, r.ns};
+        }
+        const size_t w = S.fc + 2;   // one integer limb, fc + 1 fraction limbs
+        limb *pf = c.take(w), *sf = c.take(w), *pr = c.take(2 * w), *q6 = c.take(2 * w);
+        if constexpr (!M) {
+            align_copy(pf, w, 1, pi);
+            align_copy(sf, w, 1, s);
+        }
+        c.mul(pr, pf, w, sf, w);
+        if constexpr (!M) {
+            div_word(q6, pr, 2 * w, 6);
+            std::memcpy(S.C, q6 + (S.fc + 2), (1 + S.fc) * 8);   // weights B^(-fc) .. B^0 of B^(-2(fc+1)) units
+            std::memcpy(S.pi, pf + (S.fc + 1 - S.fpk), (1 + S.fpk) * 8);
+        }
+        c.rewind(m);
+    }
+    // 1 / C (fci fraction limbs)
+    {
+        const auto m = c.save();
+        limb top = 81;   // a shape for the meter: C's top limb is floor(C) >= 81
+        const fx cf = M ? fx{&top, 1, uint64_t(1 + S.fc)} : S.C_fx();
+        const int64_t li = -64 * int64_t(S.fci) - 8, ki = fp::inv_need(cf, li);
+        limb *zi = c.take(size_t(ki) + 1);
+        if constexpr (M) {
+            if (ki > plan::fp_inline_max) {
+                plan::fp_plan fq;
+                if (!plan::fp_inv_query(ki, int64_t(1 + S.fc), ml, fq).ok()) return false;
+                c.sub(fq.frame_bytes);
+            }
+        } else {
+            fxr r;
+            must(fp::inv(c.e, r, zi, cf, li));
+            align_copy(S.Ci, S.fci, 0, fx{zi, r.e, r.ns});
+        }
+        c.rewind(m);
+    }
+    // sqrt 3, sqrt 2 (one integer limb, fr fraction limbs)
+    for (int j = 0; j < 2; ++j) {
+        const auto m = c.save();
+        static const limb three = 3, two = 2;
+        const fx a{j ? &two : &three, 1, 1};
+        const int64_t lr = -64 * int64_t(S.fr) - 8, kr = fp::sqrt_need(a, lr);
+        limb *zr = c.take(size_t(kr) + 1);
+        if constexpr (M) {
+            if (kr > plan::fp_inline_max) {
+                plan::fp_plan fq;
+                if (!plan::fp_sqrt_query(kr, 1, ml, fq).ok()) return false;
+                c.sub(fq.frame_bytes);
+            }
+        } else {
+            fxr r;
+            must(fp::sqrt(c.e, r, zr, a, lr));
+            align_copy(j ? S.R2 : S.R3, 1 + S.fr, 1, fx{zr, r.e, r.ns});
+        }
+        c.rewind(m);
+    }
+    // phase C's prefactors q R (q = 4 / (24 n - 1); R = 1, sqrt 3, sqrt 2, sqrt 6), fqs fraction limbs
+    {
+        const auto m = c.save();
+        const size_t f = S.fqs, w = f + 1;
+        limb *q = c.take(w), *r6 = c.take(2 * w), *pr = c.take(2 * w);
+        SBN4_REQUIRE(f <= S.fr, "pn: the prefactors' window within sqrt 3's limbs");
+        const limb *r3 = S.R3 + (S.fr - f), *r2 = S.R2 + (S.fr - f);   // top 1 + f limbs
+        if constexpr (!M) {
+            limb rem[2] = {0, 0};
+            static const limb four = 4;
+            core::div_short(q, rem, &four, 1, f, S.m24, S.m24[1] ? 2 : 1);   // floor(4 B^f / m): f + 1 limbs
+            std::memcpy(S.Gs[0][0], q, f * 8);
+        }
+        c.mul(r6, r3, w, r2, w);   // sqrt 6 at [f, 2f + 1)
+        c.mul(pr, q, w, r3, w);
+        if constexpr (!M) std::memcpy(S.Gs[1][0], pr + f, f * 8);
+        c.mul(pr, q, w, r2, w);
+        if constexpr (!M) std::memcpy(S.Gs[0][1], pr + f, f * 8);
+        c.mul(pr, q, w, r6 + f, w);
+        if constexpr (!M) std::memcpy(S.Gs[1][1], pr + f, f * 8);
+        c.rewind(m);
+    }
+    // exp(C) for the roots
+    if (p.root_max) {
+        const int64_t kE = exp_need_max(S.v.Cd, p.leps_e1);
+        limb *zE = c.take(size_t(kE) + 1);
+        if constexpr (M) {
+            const uint64_t f = exp_frame(kE, width);
+            limb t = limb(std::floor(S.v.Cd));
+            const uint64_t f2 = exp_frame(fp::exp_need(fx{&t, 1, 1}, p.leps_e1), width);
+            c.sub(std::max(f, f2));
+            S.E1 = fx{nullptr, int64_t(kE), uint64_t(kE)};   // the shape: e at most kE limbs above the grid
+        } else {
+            fxr r;
+            must(fp::exp(c.e, r, zE, S.C_fx(), p.leps_e1));
+            S.E1 = fx{zE, r.e, r.ns};
+        }
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Phase B: one large term in fixed point (proofs 4b)
+
+template <bool M> bool big_term(ctx<M> &c, const shared &S, const pn_plan &p, uint64_t k, const nt::hrr_value &hv,
+                                limb *pos, limb *neg) noexcept {
+    const bigshape h = big_shape(S.v, p.T, k, hv.twos, hv.r3, hv.r2, hv.count);
+    const unsigned width = c.threads;
+    plan::mul_limits ml;
+    ml.threads = width;
+    const auto m0 = c.save();
+    limb *Z = c.take(h.nef);
+    {
+        const auto m1 = c.save();
+        limb *E = c.take(h.nef), *W = c.take(h.fw), *Wt = c.take(h.fw + 1);
+        {
+            const auto m2 = c.save();
+            const int64_t lE = h.lE - 1;
+            if (k <= p.root_max && k == 1) {
+                if constexpr (!M) align_copy(E, h.nef, h.ehi, S.E1);
+            } else if (k <= p.root_max) {
+                // E = exp(C)^(1/k): exp(C)'s error enters divided by k exp(C) / E_k (proofs 4.(b))
+                const int64_t lk = 64 - __builtin_clzll(k);
+                const int64_t gap = int64_t(std::floor(S.v.Cd / ln2 * (1.0 - 1.0 / double(k)))) - 1 + lk - 1;
+                const int64_t lt = lE - 1 + gap;
+                // E1's exponent: its top, or one less (the top limb stripped); the root's limbs follow it
+                int64_t kr = 0;
+                fx E1t{nullptr, 0, 0};
+                if constexpr (M) {
+                    const int64_t e1 = exp_need_max(S.v.Cd, p.leps_e1) + ((p.leps_e1 - 2) >> 6);   // its top bound
+                    for (int64_t d = 0; d < 2; ++d) kr = std::max(kr, fp::root_need(fx{nullptr, e1 - d, 1}, k, lE));
+                } else {
+                    E1t = trunc(S.E1, lt);
+                    kr = fp::root_need(E1t, k, lE);
+                }
+                limb *zE = c.take(size_t(kr) + 1);
+                if constexpr (M) {
+                    for (int64_t kk = std::max<int64_t>(kr - 1, 1); kk <= kr; ++kk) {
+                        plan::fp_root_plan rp;
+                        if (!plan::fp_root_query(kk, k, ml, rp).ok()) return false;
+                        c.sub(rp.frame_bytes);
+                    }
+                } else {
+                    fxr r;
+                    must(fp::root(c.e, r, zE, E1t, k, lE));
+                    align_copy(E, h.nef, h.ehi, fx{zE, r.e, r.ns});
+                }
+            } else {
+                // x = C / k (one integer limb, fx fraction limbs), E = exp(x)
+                limb *X = c.take(h.fx + 1);
+                SBN4_REQUIRE(h.fx <= S.fc, "pn: x's window within C's limbs");
+                if constexpr (!M) div_word(X, S.C + (S.fc - h.fx), h.fx + 1, k);
+                const int64_t kx = exp_need_max(S.v.Cd / double(k), lE);
+                limb *zE = c.take(size_t(kx) + 1);
+                if constexpr (M) {
+                    limb t = limb(std::floor(S.v.Cd / double(k)));
+                    uint64_t f = 0;
+                    for (limb d = 0; d < 3; ++d) {
+                        limb tt = t + d - 1;
+                        if (tt) f = std::max(f, exp_frame(fp::exp_need(fx{&tt, 1, 1}, lE), width));
+                    }
+                    c.sub(f);
+                } else {
+                    fxr r;
+                    must(fp::exp(c.e, r, zE, view(X, h.fx + 1, 1), lE));
+                    align_copy(E, h.nef, h.ehi, fx{zE, r.e, r.ns});
+                }
+            }
+            c.rewind(m2);
+        }
+        // W = 1 - k (1 / C) (fw fraction limbs)
+        if constexpr (!M) {
+            SBN4_REQUIRE(h.fw <= S.fci, "pn: w's window within 1 / C's limbs");
+            const limb carry = core::mul_1(Wt, S.Ci + (S.fci - h.fw), h.fw, k);
+            SBN4_REQUIRE(!carry, "pn: k / C < 1");
+            (void)carry;
+            for (size_t i = 0; i < h.fw; ++i) W[i] = ~Wt[i];
+            core::add_1(W, h.fw, 1);   // B^fw - Wt (0 < Wt < B^fw)
+        }
+        // V = E W: the top nef limbs (scale B^(ehi - nef))
+        limb *pv = c.take(h.nef + h.fw);
+        c.mul(pv, E, h.nef, W, h.fw);
+        const limb *V = pv + h.fw;
+        if (hv.count) {
+            // P = prod cos (fc fraction limbs)
+            limb *P = c.take(h.fc), *cb = c.take(h.fc), *pp = c.take(2 * h.fc);
+            for (unsigned i = 0; i < hv.count; ++i) {
+                const uint64_t a = hv.angle[i].num, b = hv.angle[i].den;
+                if (int64_t(h.fc) >= cospi_min_limbs(b) && b < (uint64_t(1) << 40)) {
+                    cospi_run<M>(c, cb, h.fc, S.pi_fx(), a, b);
+                } else {
+                    // theta = pi a / b (or pi (b - 2a) / 2b for the sine), fc + 1 fraction limbs; the fp cosine
+                    const bool use_cos = 4 * a <= b;
+                    const limb nw = use_cos ? a : b - 2 * a, dw = use_cos ? b : 2 * b;
+                    const auto mt = c.save();
+                    const size_t w = h.fc + 2;
+                    limb *t1 = c.take(w + 1), *th = c.take(w + 1);
+                    const int64_t lc = -64 * int64_t(h.fc) - 4;
+                    // theta < 1: e = 0 and its top limb nonzero (theta >= pi / 2b > 2^-42)
+                    const int64_t kc = -((lc - 2) >> 6);
+                    limb *zc = c.take(size_t(kc) + 1);
+                    if constexpr (M) {
+                        if (kc > plan::fp_inline_max) {
+                            plan::fp_trig_plan tp;
+                            if (!plan::fp_trig_query(kc, use_cos ? plan::fp_trig_fn::cos : plan::fp_trig_fn::sin, ml, tp).ok())
+                                return false;
+                            c.sub(tp.frame_bytes);
+                        }
+                    } else {
+                        SBN4_REQUIRE(w - 1 <= S.fpk, "pn: theta's window within pi's kept limbs");
+                        const limb carry = core::mul_1(t1, S.pi + (S.fpk - (w - 1)), w, nw);
+                        t1[w] = carry;
+                        div_word(th, t1, w + 1, dw);
+                        const fx thf = view(th, w + 1, 2);
+                        fxr r;
+                        must(use_cos ? fp::cos(c.e, r, zc, thf, lc) : fp::sin(c.e, r, zc, thf, lc));
+                        align_copy(cb, h.fc, 0, fx{zc, r.e, r.ns});
+                    }
+                    c.rewind(mt);
+                }
+                if (i) {
+                    c.mul(pp, P, h.fc, cb, h.fc);
+                    if constexpr (!M) std::memcpy(P, pp + h.fc, h.fc * 8);
+                } else if constexpr (!M) {
+                    std::memcpy(P, cb, h.fc * 8);
+                }
+            }
+            // Z = P V: the top nef limbs (P < 1)
+            limb *pz = c.take(h.fc + h.nef);
+            c.mul(pz, P, h.fc, V, h.nef);
+            if constexpr (!M) std::memcpy(Z, pz + h.fc, h.nef * 8);
+        } else if constexpr (!M) {
+            std::memcpy(Z, V, h.nef * 8);
+        }
+        c.rewind(m1);
+    }
+    // t' = q R Z, t = sign 2^(twos - r2 - 1) t'
+    {
+        const auto m3 = c.save();
+        const size_t f = h.fq, w = f + 1;
+        limb *q = c.take(w);
+        if constexpr (!M) {
+            limb rem[2] = {0, 0};
+            static const limb four = 4;
+            core::div_short(q, rem, &four, 1, f, S.m24, S.m24[1] ? 2 : 1);   // floor(4 B^f / m), f + 1 limbs
+        }
+        const limb *qr = q;
+        if (hv.r3 || hv.r2) {
+            limb *pr = c.take(2 * w);
+            SBN4_REQUIRE(f <= S.fr, "pn: q R's window within sqrt 3's limbs");
+            const limb *r3 = S.R3 + (S.fr - f), *r2 = S.R2 + (S.fr - f);
+            const limb *R = hv.r3 ? r3 : r2;
+            if (hv.r3 && hv.r2) {
+                limb *r6 = c.take(2 * w);
+                c.mul(r6, r3, w, r2, w);
+                R = r6 + f;   // sqrt 6: one integer limb, f fraction limbs
+            }
+            c.mul(pr, q, w, R, w);
+            qr = pr + f;   // q R < 1: f + 1 limbs at scale B^-f
+        }
+        limb *pt = c.take(w + h.nef);
+        c.mul(pt, qr, w, Z, h.nef);
+        limb *r = c.take(w + h.nef + 2);
+        if constexpr (!M) {
+            const int64_t sh = 64 * (h.ehi - int64_t(h.nef) - int64_t(f)) + p.e + int64_t(hv.twos) - int64_t(hv.r2) - 1;
+            const uint64_t rn = round_shift(r, pt, int64_t(w + h.nef), sh);
+            acc_add(hv.sign < 0 ? neg : pos, p.acc_limbs, r, rn);
+        }
+        c.rewind(m3);
+    }
+    c.rewind(m0);
+    return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Phase C: one small term in fp with the kernels inline (proofs 4: every call at most fp_inline_max limbs, no frame)
+
+// The fp operations take nonzero inputs; a value rounded to zero (|value| < 2^leps of its own call) makes the product
+// zero and the sum the other term, with the errors the analysis already counts
+constexpr bool zero(const fx &x) noexcept { return !fp::len(x.ns); }
+struct small_ctx {
+    const exec &e;
+    size_t cap;   // a take's limbs at most (the rank frame's bound)
+    limb *take(int64_t n) const noexcept {
+        SBN4_REQUIRE(n >= 0 && size_t(n) <= cap, "pn: a phase C value within the bound");
+        return e.stack.take<limb>(size_t(n));
+    }
+};
+inline void inline_only(int64_t k) noexcept {
+    SBN4_REQUIRE(k <= plan::fp_inline_max, "pn: a phase C call inline");
+    (void)k;
+}
+fx mul0(const small_ctx &s, const fx &a, const fx &b, int64_t leps) noexcept {
+    if (zero(a) || zero(b)) return fx{a.d, 0, 0};
+    const int64_t k = fp::mul_need(a, b, leps);
+    inline_only(fp::mul_shape(a, b, leps).k);
+    limb *z = s.take(k + 1);
+    fxr r;
+    must(fp::mul(s.e, r, z, a, b, leps));
+    return fx{z, r.e, r.ns};
+}
+fx add0(const small_ctx &s, const fx &a, const fx &b, int64_t leps, bool subtract) noexcept {
+    if (zero(b)) return a;
+    if (zero(a)) return subtract ? fx{b.d, b.e, b.ns ^ (fp::len(b.ns) ? fp::sign_bit : 0)} : b;
+    limb *z = s.take(fp::addsub_need(a, b, leps) + 1);
+    const fxr r = subtract ? core::fp::sub(z, a, b, leps) : core::fp::add(z, a, b, leps);
+    return fx{z, r.e, r.ns};
+}
+
+void small_term(const shared &S, const exec &ex, size_t cap, uint64_t k, const nt::hrr_value &hv, limb *pos, limb *neg,
+                uint64_t acc_limbs) noexcept {
+    frame &st = ex.stack;
+    frame_scope scope(st);
+    const small_ctx sc{ex, cap};
+    const double xd = S.v.Cd / double(k);
+    const double L2 = log2_bound(S.v, k, hv.twos, hv.r3, hv.r2);
+    const double lm2 = double(hv.twos) + S.v.log2g[hv.r3][hv.r2] + 1.0;   // log2 M, rounded up
+    const int64_t T = S.T, L = int64_t(std::ceil(L2)), lm = int64_t(std::ceil(lm2));
+    const int64_t lx = T - L - 1, lE = T - lm - 2, ly = T - L - 1;
+    const int64_t lk = 64 - __builtin_clzll(k);   // 2^(lk - 1) <= k < 2^lk
+    limb kw = k;
+    const fx kf{&kw, 1, 1};
+    // x = C / k within 2^lx
+    const fx Ct = trunc(S.C_fx(), lx - 2 + lk);
+    inline_only(fp::div_need(Ct, kf, lx - 1));
+    limb *zx = sc.take(fp::div_need(Ct, kf, lx - 1) + 1);
+    fxr rx;
+    must(fp::div(ex, rx, zx, Ct, kf, lx - 1));
+    const fx x{zx, rx.e, rx.ns};
+    // E = exp(x) within 2^lE
+    inline_only(fp::exp_need(x, lE));
+    limb *zE = sc.take(fp::exp_need(x, lE) + 1);
+    fxr rE;
+    must(fp::exp(ex, rE, zE, x, lE));
+    const fx E{zE, rE.e, rE.ns};
+    // y = k (1 / C) within 2^(ly - 1); w = 1 - y within 2^ly
+    const fx Cit = trunc(S.Ci_fx(), ly - 2 - lk);
+    const fx y = mul0(sc, Cit, kf, ly - 2);
+    static const limb one_w = 1;
+    const fx one{&one_w, 1, 1};
+    const fx w = add0(sc, one, y, ly - 1, true);
+    // V = E w (+ exp(-x) (1 + y) where it matters) within 2^lE each: V = 2 U
+    fx V = mul0(sc, E, w, lE);
+    if (lm2 - xd / ln2 + std::log2(1.0 + 1.0 / xd) + 1.0 > double(T - 3)) {
+        const fx xn{x.d, x.e, x.ns ^ fp::sign_bit};
+        inline_only(fp::exp_need(xn, lE));
+        limb *zF = sc.take(fp::exp_need(xn, lE) + 1);
+        fxr rF;
+        must(fp::exp(ex, rF, zF, xn, lE));
+        const fx F{zF, rF.e, rF.ns};
+        const fx w2 = add0(sc, one, y, ly - 1, false);
+        const fx F2 = mul0(sc, F, w2, lE);
+        V = add0(sc, V, F2, lE, false);
+    }
+    // P = prod cos(pi a / b) within 2^(lc + ceil(log2 (count + 1)))
+    fx Z = V;
+    if (hv.count) {
+        int64_t lc = T - L - 1;
+        for (unsigned c = hv.count + 1; c > 1; c = (c + 1) / 2) --lc;
+        const fx pit = trunc(S.pi_fx(), lc - 4);
+        fx P{nullptr, 0, 0};
+        for (unsigned i = 0; i < hv.count; ++i) {
+            const uint64_t a = hv.angle[i].num, b = hv.angle[i].den;
+            fx cv;
+            const int64_t fz = (2 - (lc - 1) + 63) / 64;   // cospi within 2 B^-fz <= 2^(lc - 1)
+            if (fz >= cospi_min_limbs(b) && b < (uint64_t(1) << 40)) {
+                limb *zc = sc.take(fz);
+                ctx<false> cc{ex, 1};
+                cospi_run<false>(cc, zc, size_t(fz), S.pi_fx(), a, b);
+                cv = view(zc, size_t(fz), 0);
+            } else {
+                const bool use_cos = 4 * a <= b;   // else cos(pi a / b) = sin(pi (b - 2a) / 2b)
+                limb nw = use_cos ? a : b - 2 * a, dw = use_cos ? b : 2 * b;
+                const fx nf{&nw, 1, 1}, df{&dw, 1, 1};
+                const int64_t ld = 64 - __builtin_clzll(dw);
+                const fx t1 = mul0(sc, pit, nf, lc - 4 + ld);
+                fx th{t1.d, 0, 0};
+                if (!zero(t1)) {
+                    inline_only(fp::div_need(t1, df, lc - 4));
+                    limb *zth = sc.take(fp::div_need(t1, df, lc - 4) + 1);
+                    fxr rth;
+                    must(fp::div(ex, rth, zth, t1, df, lc - 4));
+                    th = fx{zth, rth.e, rth.ns};
+                }
+                if (zero(th)) {   // theta < 2^(lc - 3): sin theta within 2^(lc - 3) of 0, cos theta within theta^2 / 2 of 1
+                    static const limb one_c = 1;
+                    cv = use_cos ? fx{&one_c, 1, 1} : fx{th.d, 0, 0};
+                } else {
+                    const int64_t kc = use_cos ? fp::cos_need(th, lc - 2) : fp::sin_need(th, lc - 2);
+                    inline_only(kc);
+                    limb *zc = sc.take(kc + 1);
+                    fxr rc;
+                    must(use_cos ? fp::cos(ex, rc, zc, th, lc - 2) : fp::sin(ex, rc, zc, th, lc - 2));
+                    cv = fx{zc, rc.e, rc.ns};
+                }
+            }
+            P = i ? mul0(sc, P, cv, lc - 1) : cv;
+        }
+        Z = mul0(sc, P, V, lE);
+    }
+    // t' = q R Z within 2^(T - 1 - twos + r2); t = sign 2^(twos - r2 - 1) t' (V = 2 U)
+    const fx G = view(S.Gs[hv.r3][hv.r2], S.fqs, 0);
+    const int64_t lt = T - 1 - int64_t(hv.twos) + int64_t(hv.r2);
+    const fx t = mul0(sc, G, Z, lt);
+    if (zero(t)) return;
+    const int64_t s = S.e + int64_t(hv.twos) - int64_t(hv.r2) - 1;
+    limb *r = sc.take(fp::len(t.ns) + (s > 0 ? s / 64 : 0) + 3);
+    const uint64_t rn = round_scaled(r, t, s);
+    const bool negative = (hv.sign < 0) != bool(t.ns & fp::sign_bit);
+    acc_add(negative ? neg : pos, acc_limbs, r, rn);
+}
+
+// phase C's rank frame: 80 takes of at most wc + 8 limbs (the small term's), cospi's frame for fz <= wc + 2
+constexpr size_t small_cap(int64_t wc) noexcept { return size_t(wc + 8); }
+uint64_t rank_frame_of(int64_t wc) noexcept {
+    return 80 * (small_cap(wc) * 8 + 63) + cospi_frame_bound(size_t(wc + 2), 1);
+}
+
 // phase C: the ranks' shared state
 struct phase_c {
     const shared *S;
@@ -324,14 +706,15 @@ uint64_t rank_stride_of(const pn_plan &p) noexcept {
     return (p.rank_frame + 2 * 8 * p.rank_acc_limbs + p.cursor_bytes + 63) & ~uint64_t(63);
 }
 
-void phase_c_rank(void *ctx, unsigned rank, unsigned) {
-    phase_c &C = *static_cast<phase_c *>(ctx);
+void phase_c_rank(void *ctx_, unsigned rank, unsigned) {
+    phase_c &C = *static_cast<phase_c *>(ctx_);
     const pn_plan &P = *C.P;
     uint8_t *mem = C.rank_mem + uint64_t(rank) * C.rank_stride;
     frame fr(mem, P.rank_frame);
     limb *pos = reinterpret_cast<limb *>(mem + P.rank_frame), *neg = pos + P.rank_acc_limbs;
     void *cursor_mem = neg + P.rank_acc_limbs;
     const exec ex{fr, team_view{}};
+    const size_t cap = small_cap(P.wc);
     uint64_t nonzero = 0;
     for (;;) {
         uint64_t a = C.next.load(std::memory_order_relaxed), b;
@@ -340,7 +723,7 @@ void phase_c_rank(void *ctx, unsigned rank, unsigned) {
                 C.nonzero.fetch_add(nonzero, std::memory_order_relaxed);
                 return;
             }
-            const uint64_t size = a / 32 > P.chunk_min ? a / 32 : P.chunk_min;
+            const uint64_t size = a / 32 > 256 ? a / 32 : 256;
             b = a + size > P.N + 1 ? P.N + 1 : a + size;
         } while (!C.next.compare_exchange_weak(a, b, std::memory_order_relaxed));
         if (!C.sp) {   // a short range: k factored by trial division (the sieve's table costs more)
@@ -348,7 +731,7 @@ void phase_c_rank(void *ctx, unsigned rank, unsigned) {
                 const nt::hrr_value hv = nt::hrr_eval(k, factor_small(k), C.S->n);
                 if (!hv.sign) continue;
                 ++nonzero;
-                term(*C.S, ex, k, hv, pos, neg, P.rank_acc_limbs);
+                small_term(*C.S, ex, cap, k, hv, pos, neg, P.rank_acc_limbs);
             }
             continue;
         }
@@ -371,37 +754,123 @@ void phase_c_rank(void *ctx, unsigned rank, unsigned) {
                 const nt::hrr_value hv = nt::hrr_eval(k, f, C.S->n);
                 if (!hv.sign) continue;
                 ++nonzero;
-                term(*C.S, ex, k, hv, pos, neg, P.rank_acc_limbs);
+                small_term(*C.S, ex, cap, k, hv, pos, neg, P.rank_acc_limbs);
             }
     }
 }
 
-// a term's frame in limbs at work limbs W (its outputs, at most 14 values of W + 2 limbs, and the largest fp call's
-// frame: exp at W limbs; div, mul, sin, cos stay within it): a bound, not yet the exact quote
-uint64_t term_frame_bytes(int64_t W, unsigned threads) noexcept {
-    plan::mul_limits ml;
-    ml.threads = threads;
-    plan::fp_exp_plan ep;
-    uint64_t f = 0;
-    if (W > plan::fp_inline_max && plan::fp_exp_query(W, false, ml, ep).ok()) f = ep.frame_bytes;
-    return uint64_t(16 * (W + 4)) * 8 * 2 + 4 * f + (uint64_t(1) << 20);
+// ---------------------------------------------------------------------------------------------------------------
+// The run (ctx<false>) and its meter (ctx<true>): the same takes in the same order
+
+template <bool M> bool run(const pn_plan &p, ctx<M> &c, limb *out, pn_report *rep) noexcept {
+    const u128 n = (u128(p.n_hi) << 64) | p.n_lo;
+    const unsigned width = c.threads;
+    const auto m0 = c.save();
+    shared S;
+    S.v = numbers_of(n);
+    S.n = n;
+    {
+        const u128 m = n * 24 - 1;
+        S.m24[0] = uint64_t(m), S.m24[1] = uint64_t(m >> 64);
+    }
+    S.e = p.e, S.T = p.T;
+    S.fc = p.fc, S.fci = p.fci, S.fpk = p.fpk, S.fr = p.fr, S.fqs = p.fqs;
+    const uint64_t t0 = M ? 0 : now_ns();
+    if (!phase_a<M>(c, S, p, width)) return false;
+    limb *pos = c.take(p.acc_limbs), *neg = c.take(p.acc_limbs);
+    if constexpr (!M) {
+        std::memset(pos, 0, p.acc_limbs * 8);
+        std::memset(neg, 0, p.acc_limbs * 8);
+    }
+    const uint64_t t1 = M ? 0 : now_ns();
+    uint64_t nonzero = 0;
+    // phase B
+    for (uint64_t k = 1; k <= p.kb; ++k) {
+        const nt::hrr_value hv = nt::hrr_eval(k, factor_small(k), n);
+        if (!hv.sign) continue;
+        ++nonzero;
+        if (!big_term<M>(c, S, p, k, hv, pos, neg)) return false;
+    }
+    const uint64_t t2 = M ? 0 : now_ns();
+    // phase C
+    if (p.kb < p.N) {
+        const auto mc = c.save();
+        nt::poly_sieve_plan sp;
+        if (p.sieve) {
+            const nt::poly_form form = nt::linear_form(1, 0);
+            nt::poly_sieve_spec spec{&form, 1, p.kb + 1, p.N + 1, 0};
+            nt::poly_sieve_limits sl;
+            sl.threads = width;
+            if (!nt::poly_sieve_query(spec, sl, sp).ok()) return false;
+        }
+        limb *table = p.sieve ? c.take(size_t((sp.table_bytes + 7) / 8)) : nullptr;
+        if (p.sieve) c.sub(sp.prepare_bytes);
+        const uint64_t stride = rank_stride_of(p);
+        limb *rank_mem = c.take(size_t(stride * width / 8) + 8);
+        if constexpr (!M) {
+            phase_c C;
+            C.S = &S;
+            C.P = &p;
+            C.sp = nullptr;
+            if (p.sieve) {
+                C.roots = nt::poly_sieve_prepare(sp, c.e, table);
+                C.sp = &sp;
+            }
+            uint8_t *rm = reinterpret_cast<uint8_t *>((uintptr_t(rank_mem) + 63) & ~uintptr_t(63));
+            C.rank_mem = rm;
+            C.rank_stride = stride;
+            for (unsigned r = 0; r < width; ++r) std::memset(rm + r * stride + p.rank_frame, 0, 2 * 8 * p.rank_acc_limbs);
+            C.next.store(p.kb + 1);
+            C.nonzero.store(0);
+            if (width > 1) team_run(c.e.team, phase_c_rank, &C);
+            else phase_c_rank(&C, 0, 1);
+            nonzero += C.nonzero.load();
+            for (unsigned r = 0; r < width; ++r) {
+                const limb *rp = reinterpret_cast<const limb *>(rm + r * stride + p.rank_frame);
+                acc_add(pos, p.acc_limbs, rp, p.rank_acc_limbs);
+                acc_add(neg, p.acc_limbs, rp + p.rank_acc_limbs, p.rank_acc_limbs);
+            }
+        }
+        c.rewind(mc);
+    }
+    if constexpr (!M) {
+        rep->ns_shared = t1 - t0;
+        rep->ns_big = t2 - t1;
+        rep->ns_rest = now_ns() - t2;
+        rep->terms_nonzero = nonzero;
+        // the sum: pos - neg = S 2^e; p(n) = round(S); the check |S - p(n)| <= radius
+        const limb borrow = core::sub_n(pos, pos, neg, size_t(p.acc_limbs));
+        SBN4_REQUIRE(!borrow, "pn: a positive sum");
+        (void)borrow;
+        const int64_t q = p.e >> 6, b = p.e & 63;
+        const limb frac_top = b ? (pos[q] << (64 - b)) | (q ? pos[q - 1] >> b : 0) : (q ? pos[q - 1] : 0);
+        const bool up = frac_top >> 63;
+        const double frac = std::ldexp(double(frac_top >> 11), -53);
+        rep->distance = up ? 1.0 - frac : frac;
+        rep->radius = p.radius;
+        const uint64_t rl = p.acc_limbs - uint64_t(q);
+        std::memset(out, 0, p.limbs * 8);
+        for (uint64_t i = 0; i < rl && i < p.limbs; ++i) {
+            const limb lo = pos[q + i] >> b, hi = (b && q + i + 1 < p.acc_limbs) ? pos[q + i + 1] << (64 - b) : 0;
+            out[i] = lo | hi;
+        }
+        if (up)
+            for (uint64_t i = 0; i < p.limbs; ++i)
+                if (++out[i]) break;
+        uint64_t ol = p.limbs;
+        while (ol && !out[ol - 1]) --ol;
+        rep->limbs = ol;
+    }
+    c.rewind(m0);
+    (void)nonzero;
+    return true;
 }
 
-}  // namespace
-
-status pn_query(u128 n, const pn_limits &lim, pn_plan &p) noexcept {
+// the plan at one width (without the frame): the shapes and the bounds
+void shape_plan(u128 n, unsigned width, pn_plan &p) noexcept {
     std::memset(&p, 0, sizeof p);
     p.n_lo = uint64_t(n), p.n_hi = uint64_t(n >> 64);
-    p.threads = lim.threads ? lim.threads : 1;
-    if (n <= pn_small_max) {
-        p.small = 1;
-        p.limbs = 2;
-        p.frame_bytes = (pn_small_max + 1) * 16 + 64;
-        p.radius = 0.0;
-        if (lim.memory_bytes && p.frame_bytes > lim.memory_bytes)
-            return status{code::insufficient, subject::memory_bytes, 0, p.frame_bytes, lim.memory_bytes};
-        return ok_status();
-    }
+    p.threads = width;
     const numbers v = numbers_of(n);
     p.N = terms_for(v.nd);
     p.r_bound = rademacher(v.nd, double(p.N)) * (1 + 1e-9);
@@ -410,239 +879,116 @@ status pn_query(u128 n, const pn_limits &lim, pn_plan &p) noexcept {
     p.e = lgN + 5;
     p.T = -p.e - 6;
     p.radius = double(p.r_bound) + double(p.N) * (std::ldexp(1.0, int(-p.e - 3)) + std::ldexp(1.0, int(-p.e - 1)));
-    const double l1 = log2_bound(v, 1, 0, 1, 0);
-    p.l1 = int64_t(std::ceil(l1));
-    // the shared values (proofs 3): C and 1 / C within 2^(T - l1 - 64 - lgN), pi tighter by sqrt(24 n - 1)'s bits
-    p.leps_ci = p.T - p.l1 - 64 - lgN;
-    p.leps_c = p.leps_ci - 1;
-    const int64_t ls = int64_t(std::ceil(0.5 * std::log2(24.0 * v.nd))) + 1;
-    p.leps_pi = p.leps_c - ls - 3;
-    p.leps_s = p.leps_c - 4;
-    p.leps_g = int64_t(std::floor(v.log2g[0][1])) + p.T - p.l1 - 64;
-    // the result: p(n) < 2^(l1 + e)
-    p.limbs = uint64_t((p.l1 + 2) / 64 + 2);
-    p.acc_limbs = uint64_t((p.l1 + p.e + 16 + 64) / 64 + 2);
-    // phase B: terms of more than 2048 work limbs; exp's range bounds the first (fp_exp_kmax)
+    // phase B: the terms above pn_small_limbs work limbs
     p.kb = 0;
-    while (p.kb < p.N && work_limbs(v, p.kb + 1, p.e) > 2048) ++p.kb;
-    const int64_t W1 = work_limbs(v, 1, p.e);
-    if (W1 > plan::fp_exp_kmax(false))
-        return status{code::unsupported, subject::size_limit, spec::limit_fp_exp_limbs.id, 0, 0};
-    const int64_t Wc = p.kb < p.N ? work_limbs(v, p.kb + 1, p.e) : 0;
-    p.rank_acc_limbs = ((uint64_t((double(Wc) * 64 + double(p.e) + 128) / 64) + 3) + 7) & ~uint64_t(7);
-    p.chunk_min = 256;
-    p.root_max = p.kb;
-    p.leps_e1 = p.T - int64_t(std::ceil(v.log2g[1][0] + 1.0)) - 2;
-    // memory (a bound; the exact quote is the next step: docs/design/partitions.md 7)
-    const unsigned th = p.threads;
-    const uint64_t shared_bytes = uint64_t(10 * (W1 + 8)) * 8;
-    uint64_t bphase = 0;
-    for (uint64_t k = 1; k <= p.kb; k = k < 64 ? k + 1 : k + k / 8) {
-        const uint64_t f = term_frame_bytes(work_limbs(v, k, p.e), th);
-        if (f > bphase) bphase = f;
-    }
-    p.rank_frame = Wc ? (term_frame_bytes(Wc, 1) + 63) & ~uint64_t(63) : 0;
+    while (p.kb < p.N && work_limbs(v, p.kb + 1, p.e) > pn_small_limbs) ++p.kb;
+    p.root_max = std::min<uint64_t>(p.kb, pn_root_max);
+    p.wc = p.kb < p.N ? work_limbs(v, p.kb + 1, p.e) : 0;
+    // the shared values (proofs 3): from the first term's shapes (the largest), pi's kept part from the third's
+    const bigshape b1 = big_shape(v, p.T, 1, 0, 1, 0, 0), b3 = big_shape(v, p.T, 3, 16, 1, 0, 15);
+    p.fc = b1.fx + 2;
+    p.fci = b1.fw + 1;
+    p.fpk = std::min<uint64_t>(std::max<uint64_t>(b3.fc + 2, 5), p.fc + 1);
+    p.fqs = size_t(p.wc + 6);
+    p.fr = std::max<uint64_t>(b1.fq + 1, p.fqs);   // sqrt 3, sqrt 2 serve phase C's prefactors too (fqs limbs)
+    p.leps_e1 = b1.lE - 3;
+    // the result: p(n) < 2^(L1 + e)
+    p.limbs = uint64_t((b1.L + 2) / 64 + 2);
+    p.acc_limbs = uint64_t((b1.L + p.e + 16 + 64) / 64 + 2);
+    p.rank_acc_limbs = (uint64_t((double(p.wc) * 64 + double(p.e) + 128) / 64) + 3 + 7) & ~uint64_t(7);
+    p.rank_frame = p.kb < p.N ? (rank_frame_of(p.wc) + 63) & ~uint64_t(63) : 0;
     p.sieve = p.N - p.kb > pn_sieve_min;
     if (p.sieve) {
         nt::poly_sieve_plan sp;
         const nt::poly_form form = nt::linear_form(1, 0);
         nt::poly_sieve_spec spec{&form, 1, p.kb + 1, p.N + 1, 0};
         nt::poly_sieve_limits sl;
-        sl.threads = th;
-        const status s = nt::poly_sieve_query(spec, sl, sp);
-        if (!s.ok()) return s;
-        p.sieve_bytes = sp.table_bytes + sp.prepare_bytes;
-        p.cursor_bytes = sp.cursor_bytes;
+        sl.threads = width;
+        if (nt::poly_sieve_query(spec, sl, sp).ok()) {
+            p.sieve_bytes = sp.table_bytes + sp.prepare_bytes;
+            p.cursor_bytes = sp.cursor_bytes;
+        }
     }
-    const uint64_t cphase = p.kb < p.N ? th * ((p.rank_frame + 2 * 8 * p.rank_acc_limbs + p.cursor_bytes + 63) & ~uint64_t(63)) + p.sieve_bytes + (uint64_t(64) << 10) : 0;
-    p.frame_bytes = shared_bytes + 2 * p.acc_limbs * 8 + (bphase > cphase ? bphase : cphase) + (uint64_t(4) << 20);
-    // pi's own frame (the constants engine) before the rest exists
-    {
-        series::series_limits sl;
-        sl.threads = th;
-        series::series_switches sw;
-        series::constant_plan cp;   // 62 KB on the machine stack (as the ball layer's constants)
-        const status s = series::constant_query(series::constant_id::pi, p.leps_pi, sl, sw, cp);
-        if (!s.ok()) return s;
-        const uint64_t pf = cp.frame_bytes + uint64_t(cp.limbs) * 8 + sizeof(series::constant_plan) + 4096;
-        if (pf > p.frame_bytes) p.frame_bytes = pf;
+}
+
+}  // namespace
+
+namespace {
+// the exp's range bounds the first term and exp(C) (fp_exp_kmax)
+bool exp_in_range(u128 n) noexcept {
+    const numbers v = numbers_of(n);
+    const uint64_t N = terms_for(v.nd);
+    int64_t lgN = 0;
+    while ((uint64_t(1) << lgN) < N) ++lgN;
+    const bigshape b1 = big_shape(v, -(lgN + 5) - 6, 1, 0, 1, 0, 0);
+    return exp_need_max(v.Cd, b1.lE - 3) <= plan::fp_exp_kmax(false);
+}
+}  // namespace
+
+u128 pn_n_max() noexcept {
+    u128 lo = pn_small_max, hi = u128(1) << 70;   // exp_in_range(lo), !exp_in_range(hi)
+    while (hi - lo > 1) {
+        const u128 mid = lo + (hi - lo) / 2;
+        (exp_in_range(mid) ? lo : hi) = mid;
     }
-    if (lim.memory_bytes && p.frame_bytes > lim.memory_bytes)
-        return status{code::insufficient, subject::memory_bytes, 0, p.frame_bytes, lim.memory_bytes};
-    return ok_status();
+    return lo;
+}
+
+status pn_query(u128 n, const pn_limits &lim, pn_plan &p) noexcept {
+    const unsigned threads = lim.threads ? lim.threads : 1;
+    if (n <= pn_small_max) {
+        std::memset(&p, 0, sizeof p);
+        p.n_lo = uint64_t(n), p.n_hi = uint64_t(n >> 64);
+        p.threads = 1;
+        p.small = 1;
+        p.limbs = 2;
+        p.frame_bytes = (pn_small_max + 1) * 16 + 63;
+        if (lim.memory_bytes && p.frame_bytes > lim.memory_bytes)
+            return status{code::insufficient, subject::memory_bytes, 0, p.frame_bytes, lim.memory_bytes};
+        return ok_status();
+    }
+    if (!exp_in_range(n)) return status{code::unsupported, subject::size_limit, spec::limit_fp_exp_limbs.id, 0, 0};
+    // the budget ladder: the width halved down to one rank (each step's quote metered)
+    uint64_t last = 0;
+    for (unsigned w = threads;; w = w / 2) {
+        pn_plan q;
+        shape_plan(n, w, q);
+        ctx<true> c{w};
+        if (!run<true>(q, c, nullptr, nullptr) || c.failed)
+            return status{code::unsupported, subject::size_limit, spec::limit_ntt48_root_order.id, 0, 0};
+        q.frame_bytes = c.peak;
+        if (last && q.frame_bytes >= last) {   // no saving at this width: not a step
+            if (w == 1) break;
+            continue;
+        }
+        last = q.frame_bytes;
+        if (!lim.memory_bytes || q.frame_bytes <= lim.memory_bytes) {
+            p = q;
+            return ok_status();
+        }
+        if (w == 1) break;
+    }
+    return status{code::insufficient, subject::memory_bytes, 0, last, lim.memory_bytes};
 }
 
 status pn_execute(const pn_plan &p, const exec &e, limb *out, pn_report &rep) noexcept {
     std::memset(&rep, 0, sizeof rep);
     const u128 n = (u128(p.n_hi) << 64) | p.n_lo;
-    frame &st = e.stack;
-    frame_scope scope(st);
     if (p.small) {
-        u128 *tab = st.take<u128>(pn_small_max + 1);
+        frame_scope scope(e.stack);
+        u128 *tab = e.stack.take<u128>(pn_small_max + 1);
         const u128 v = small_p(uint64_t(n), tab);
         out[0] = uint64_t(v), out[1] = uint64_t(v >> 64);
         rep.limbs = out[1] ? 2 : 1;
         return ok_status();
     }
-    shared S;
-    S.v = numbers_of(n);
-    S.e = p.e, S.T = p.T, S.n = n;
-    const unsigned width = e.team.width ? (e.team.width < p.threads ? e.team.width : p.threads) : 1;
-    const exec ex{st, width > 1 ? team_part(e.team, 0, width) : team_view{}};
-    const uint64_t t0 = now_ns();
-    // phase A: pi
-    {
-        series::series_limits sl;
-        sl.threads = width;
-        series::series_switches sw;
-        series::constant_plan *cp = st.take<series::constant_plan>(1);
-        must(series::constant_query(series::constant_id::pi, p.leps_pi, sl, sw, *cp));
-        limb *z = st.take<limb>(size_t(cp->limbs));
-        const fxr r = series::constant_execute(*cp, ex, z);
-        S.pi = fx{z, r.e, r.ns};
-    }
-    rep.ns_pi = now_ns() - t0;
-    // sqrt(24 n - 1), C = pi s / 6, 1 / C
-    limb m24[2];
-    {
-        const u128 m = n * 24 - 1;
-        m24[0] = uint64_t(m), m24[1] = uint64_t(m >> 64);
-    }
-    const fx mf{m24, m24[1] ? 2 : 1, uint64_t(m24[1] ? 2 : 1)};
-    limb *zs = st.take<limb>(size_t(fp::sqrt_need(mf, p.leps_s)) + 1);
-    fxr rs;
-    must(fp::sqrt(ex, rs, zs, mf, p.leps_s));
-    const fx s{zs, rs.e, rs.ns};
-    limb *zps = st.take<limb>(size_t(fp::mul_need(S.pi, s, p.leps_c - 2)) + 1);
-    fxr rps;
-    must(fp::mul(ex, rps, zps, S.pi, s, p.leps_c - 2));
-    const fx ps{zps, rps.e, rps.ns};
-    static const limb six_w = 6;
-    const fx six{&six_w, 1, 1};
-    limb *zC = st.take<limb>(size_t(fp::div_need(ps, six, p.leps_c - 1)) + 1);
-    fxr rC;
-    must(fp::div(ex, rC, zC, ps, six, p.leps_c - 1));
-    S.C = fx{zC, rC.e, rC.ns};
-    limb *zCi = st.take<limb>(size_t(fp::inv_need(S.C, p.leps_ci - 1)) + 1);
-    fxr rCi;
-    must(fp::inv(ex, rCi, zCi, S.C, p.leps_ci - 1));
-    S.Cinv = fx{zCi, rCi.e, rCi.ns};
-    // G[r3][r2] = 4 sqrt(3^r3 / 2^r2) / (24 n - 1)
-    {
-        static const limb four_w = 4, three_w = 3, two_w = 2;
-        const fx four{&four_w, 1, 1}, three{&three_w, 1, 1}, two{&two_w, 1, 1};
-        const int64_t lg = p.leps_g - 8;
-        limb *zq = st.take<limb>(size_t(fp::div_need(four, mf, lg)) + 1);
-        fxr rq;
-        must(fp::div(ex, rq, zq, four, mf, lg));
-        const fx q{zq, rq.e, rq.ns};
-        limb *z3 = st.take<limb>(size_t(fp::sqrt_need(three, lg)) + 1), *z2 = st.take<limb>(size_t(fp::sqrt_need(two, lg)) + 1);
-        fxr r3, r2;
-        must(fp::sqrt(ex, r3, z3, three, lg));
-        must(fp::sqrt(ex, r2, z2, two, lg));
-        const fx q3{z3, r3.e, r3.ns}, q2{z2, r2.e, r2.ns};
-        // sqrt(1/2) = sqrt 2 / 2: the same limbs one bit lower: take sqrt 2 times q, then halve by the shift below
-        S.G[0][0] = q;
-        limb *zg10 = st.take<limb>(size_t(fp::mul_need(q, q3, p.leps_g)) + 1);
-        fxr rg10;
-        must(fp::mul(ex, rg10, zg10, q, q3, p.leps_g));
-        S.G[1][0] = fx{zg10, rg10.e, rg10.ns};
-        limb *zh = st.take<limb>(size_t(fp::div_need(q2, two, lg)) + 1);
-        fxr rh;
-        must(fp::div(ex, rh, zh, q2, two, lg));
-        const fx h{zh, rh.e, rh.ns};   // sqrt(1/2)
-        limb *zg01 = st.take<limb>(size_t(fp::mul_need(q, h, p.leps_g)) + 1);
-        fxr rg01;
-        must(fp::mul(ex, rg01, zg01, q, h, p.leps_g));
-        S.G[0][1] = fx{zg01, rg01.e, rg01.ns};
-        limb *zg11 = st.take<limb>(size_t(fp::mul_need(S.G[1][0], h, p.leps_g)) + 1);
-        fxr rg11;
-        must(fp::mul(ex, rg11, zg11, S.G[1][0], h, p.leps_g));
-        S.G[1][1] = fx{zg11, rg11.e, rg11.ns};
-    }
-    // the accumulators
-    limb *pos = st.take<limb>(size_t(p.acc_limbs)), *neg = st.take<limb>(size_t(p.acc_limbs));
-    std::memset(pos, 0, p.acc_limbs * 8);
-    std::memset(neg, 0, p.acc_limbs * 8);
-    uint64_t nonzero = 0;
-    if (p.root_max) {
-        limb *zE = st.take<limb>(size_t(fp::exp_need(S.C, p.leps_e1)) + 1);
-        fxr rE;
-        must(fp::exp(ex, rE, zE, S.C, p.leps_e1));
-        S.E1 = fx{zE, rE.e, rE.ns};
-        S.root_max = p.root_max;
-    }
-    const uint64_t t1 = now_ns();
-    rep.ns_shared = t1 - t0;
-    // phase B
-    for (uint64_t k = 1; k <= p.kb; ++k) {
-        const nt::hrr_value hv = nt::hrr_eval(k, factor_small(k), n);
-        if (!hv.sign) continue;
-        ++nonzero;
-        term(S, ex, k, hv, pos, neg, p.acc_limbs);
-    }
-    const uint64_t t2 = now_ns();
-    rep.ns_big = t2 - t1;
-    // phase C
-    if (p.kb < p.N) {
-        frame_scope cs(st);
-        phase_c C;
-        C.S = &S;
-        C.P = &p;
-        C.sp = nullptr;
-        if (p.sieve) {
-            nt::poly_sieve_plan *sp = st.take<nt::poly_sieve_plan>(1);
-            const nt::poly_form form = nt::linear_form(1, 0);
-            nt::poly_sieve_spec spec{&form, 1, p.kb + 1, p.N + 1, 0};
-            nt::poly_sieve_limits sl;
-            sl.threads = width;
-            must(nt::poly_sieve_query(spec, sl, *sp));
-            void *table = st.take(size_t(sp->table_bytes), 64);
-            C.roots = nt::poly_sieve_prepare(*sp, ex, table);
-            C.sp = sp;
-        }
-        C.rank_stride = rank_stride_of(p);
-        C.rank_mem = static_cast<uint8_t *>(st.take(size_t(C.rank_stride * width), 64));
-        for (unsigned r = 0; r < width; ++r)
-            std::memset(C.rank_mem + r * C.rank_stride + p.rank_frame, 0, 2 * 8 * p.rank_acc_limbs);
-        C.next.store(p.kb + 1);
-        C.nonzero.store(0);
-        if (width > 1) team_run(ex.team, phase_c_rank, &C);
-        else phase_c_rank(&C, 0, 1);
-        nonzero += C.nonzero.load();
-        for (unsigned r = 0; r < width; ++r) {
-            const limb *rp = reinterpret_cast<const limb *>(C.rank_mem + r * C.rank_stride + p.rank_frame);
-            acc_add(pos, p.acc_limbs, rp, p.rank_acc_limbs);
-            acc_add(neg, p.acc_limbs, rp + p.rank_acc_limbs, p.rank_acc_limbs);
-        }
-    }
-    rep.ns_rest = now_ns() - t2;
-    // the sum: pos - neg = S 2^e; p(n) = round(S); the check |S - p(n)| <= radius
-    const limb borrow = core::sub_n(pos, pos, neg, size_t(p.acc_limbs));
-    SBN4_REQUIRE(!borrow, "pn: a positive sum");
-    (void)borrow;
-    const int64_t q = p.e >> 6, b = p.e & 63;
-    // the fraction's top 64 bits and the half
-    const limb frac_top = b ? (pos[q] << (64 - b)) | (q ? pos[q - 1] >> b : 0) : (q ? pos[q - 1] : 0);
-    const bool up = frac_top >> 63;
-    const double frac = std::ldexp(double(frac_top >> 11), -53);
-    rep.distance = up ? 1.0 - frac : frac;
-    rep.radius = p.radius;
-    rep.terms_nonzero = nonzero;
-    const uint64_t rl = p.acc_limbs - uint64_t(q);
-    std::memset(out, 0, p.limbs * 8);
-    for (uint64_t i = 0; i < rl && i < p.limbs; ++i) {
-        const limb lo = pos[q + i] >> b, hi = (b && q + i + 1 < p.acc_limbs) ? pos[q + i + 1] << (64 - b) : 0;
-        out[i] = lo | hi;
-    }
-    if (up)
-        for (uint64_t i = 0; i < p.limbs; ++i)
-            if (++out[i]) break;
-    uint64_t ol = p.limbs;
-    while (ol && !out[ol - 1]) --ol;
-    rep.limbs = ol;
-    if (!(double(rep.distance) <= double(p.radius)))
-        return status{code::integrity, subject::none, 0, 0, 0};
+    const unsigned width = p.threads;
+    const exec ex{e.stack, width > 1 ? team_part(e.team, 0, width) : team_view{}};
+    ctx<false> c{ex, width};
+    const bool ok = run<false>(p, c, out, &rep);
+    SBN4_REQUIRE(ok, "pn: the run as planned");
+    (void)ok;
+    if (!(double(rep.distance) <= double(p.radius))) return status{code::integrity, subject::none, 0, 0, 0};
     return ok_status();
 }
 

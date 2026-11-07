@@ -42,6 +42,7 @@
 #include "support/gate.hpp"
 #include <algorithm>
 #include <cstring>
+#include "partitions/pn.hpp"
 #include <memory>
 #include <sched.h>
 #include <string>
@@ -481,6 +482,20 @@ void sieves(uint64_t a, uint64_t span, uint64_t terms, unsigned w) {
                               });
 }
 
+// p(n): the result's limbs hashed (the ladder halves the width)
+void partitions(uint64_t n, unsigned w) {
+    walk<sbn4::partitions::pn_plan>("p(" + sz(n) + ")", w,
+                                    [=](uint64_t m, sbn4::partitions::pn_plan &p) { return sbn4::partitions::pn_query(n, {m, w}, p); },
+                                    [=](const sbn4::partitions::pn_plan &p, const sbn4::exec &e) {
+                                        static std::vector<limb> out;
+                                        out.assign(p.limbs, 0);
+                                        sbn4::partitions::pn_report rep;
+                                        const sbn4::status s = sbn4::partitions::pn_execute(p, e, out.data(), rep);
+                                        CHECK_MSG(s.ok(), "p(%llu): status %u", (unsigned long long)n, unsigned(s.c));
+                                        return hash_limbs(out.data(), rep.limbs);
+                                    });
+}
+
 std::vector<int> allowed_cpus() {
     cpu_set_t s;
     std::vector<int> out;
@@ -560,6 +575,10 @@ int main(int argc, char **argv) {
     bases(16, slow ? 1024 : 4096, 4);
     sieves(uint64_t(1) << 40, 4000000, 1000000, 1);
     sieves(uint64_t(1) << 40, 4000000, 1000000, 4);
+    partitions(1000, 1);
+    partitions(30000, 1);
+    partitions(slow ? 100000 : 10000000, 1);
+    partitions(slow ? 100000 : 10000000, 4);
     if (extended) {   // the larger shapes: NTT48 plans of more primes, the composites over them
         for (unsigned w : {1u, 4u}) {
             products(1000000, 1000000, false, w);
@@ -575,6 +594,7 @@ int main(int argc, char **argv) {
             constants(65536, w);
             bases(24, 16000, w);
             sieves(uint64_t(1) << 50, 100000000, 10000000, w);
+            partitions(1000000000, w);
         }
         products(1200000, 60000, false, 1);
     }
@@ -603,6 +623,7 @@ int main(int argc, char **argv) {
         {"sieves", 4000000, 100000000, [](size_t n, unsigned w) {
              sieves((uint64_t(1) << (20 + R.below(40))) + R.below(1u << 30), n, n / 4, w);
          }},
+        {"partitions", 10000000, 1000000000, [](size_t n, unsigned w) { partitions(1001 + n, w); }},
     };
     for (unsigned round = 0; round < (extended ? 3u : 1u); ++round)
         for (const kind &k : kinds) {

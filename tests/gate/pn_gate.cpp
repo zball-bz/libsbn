@@ -62,13 +62,15 @@ std::vector<uint64_t> run(u128 n, unsigned width, pn_report &rep) {
     pn_limits lim;
     lim.threads = width;
     pn_plan p;
-    CHECK(pn_query(n, lim, p).ok());
+    CHECK(gate::watched([&] { return pn_query(n, lim, p); }, "pn_query").ok());
     std::vector<uint8_t> mem(p.frame_bytes + 64);
     void *base = mem.data() + (64 - (uintptr_t(mem.data()) & 63)) % 64;
     frame f(base, p.frame_bytes);
     const exec e{f, width > 1 ? team_view{crew, 0, width} : team_view{}};
     std::vector<uint64_t> out(p.limbs);
-    const status s = pn_execute(p, e, out.data(), rep);
+    const status s = gate::watched([&] { return pn_execute(p, e, out.data(), rep); }, "pn_execute");
+    CHECK_MSG(f.peak() <= p.frame_bytes && f.used() == 0, "n %llu: the frame's high-water mark %zu over the quote %llu",
+              (unsigned long long)n, f.peak(), (unsigned long long)p.frame_bytes);
     CHECK_MSG(s.ok(), "n %llu: status %d (distance %g radius %g)", (unsigned long long)n, int(s.c), double(rep.distance),
               double(rep.radius));
     out.resize(rep.limbs);
@@ -113,7 +115,18 @@ void cospi_check() {
             const int64_t leps = -64 * L;
             frame_scope sc(f);
             std::vector<fp::limb> z(size_t(L) + 4);
-            const fp::fxr c = cospi(e, z.data(), pi, a, b, leps);
+            // the meter, then the run in a frame of exactly its bytes (an odd base): its high-water mark within them
+            partitions::detail::ctx<true> mc{1};
+            partitions::detail::cospi_run<true>(mc, nullptr, size_t(L), pi, a, b);
+            std::vector<uint8_t> cm(mc.peak + 64);
+            frame cf(cm.data() + 8 * (t % 7), mc.peak);
+            const exec ce{cf, team_view{}};
+            partitions::detail::ctx<false> rc_{ce, 1};
+            partitions::detail::cospi_run<false>(rc_, z.data(), size_t(L), pi, a, b);
+            CHECK_MSG(cf.peak() <= mc.peak && cf.used() == 0, "cospi(%llu / %llu) at %lld limbs: frame %zu over the meter's %llu",
+                      (unsigned long long)a, (unsigned long long)b, (long long)L, cf.peak(), (unsigned long long)mc.peak);
+            const fp::fx cvv = partitions::detail::view(z.data(), size_t(L), 0);
+            const fp::fxr c{cvv.e, cvv.ns};
             // the reference: theta = pi a / b within 2^(leps - 4), cos within 2^(leps - 2)
             fp::limb aw = a, bw = b;
             const fp::fx af{&aw, 1, 1}, bf{&bw, 1, 1};
@@ -131,7 +144,7 @@ void cospi_check() {
             long double dm = 0;   // |d| / 2^leps
             for (int64_t i = fp::len(dv.ns) - 1, j = 0; i >= 0 && j < 2; --i, ++j)
                 dm += ldexpl((long double)dv.d[i], int(64 * (dv.e - fp::len(dv.ns) + i) - leps));
-            const bool ok = dm < 1.6L;
+            const bool ok = dm < 2.6L;   // cospi within 2 units of B^-L, the reference within 2^(leps - 1)
             CHECK_MSG(ok, "cospi(%llu / %llu) at %lld limbs off", (unsigned long long)a, (unsigned long long)b, (long long)L);
             ++checked;
         }

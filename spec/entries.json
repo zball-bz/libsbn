@@ -2916,6 +2916,31 @@
    "chunkable": false,
    "guarantee": "provable",
    "proof": "docs/proofs/exact-integer.md#sieve"
+  },
+  {
+   "name": "partitions",
+   "tier": "C",
+   "function": "sbn4::partitions::pn_execute",
+   "sizes": {
+    "n": [
+     0,
+     "fp_exp_limbs"
+    ]
+   },
+   "stack_bytes": {
+    "const": 327680
+   },
+   "params": {
+    "out": "overwrite"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/partitions.md",
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
   }
  ]
 }

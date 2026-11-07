@@ -23,6 +23,7 @@
 #include "series/trig_basis.hpp"
 #include "support/gate.hpp"
 #include <atomic>
+#include "partitions/pn.hpp"
 #include <cstring>
 #include <memory>
 #include <thread>
@@ -150,6 +151,7 @@ int main() {
         const sbn4::nt::poly_form f[2] = {sbn4::nt::linear_form(6, 1), sbn4::nt::linear_form(6, 5)};
         const sbn4::nt::poly_sieve_spec spec{f, 2, 1, 100000, 0};
         pure<sbn4::nt::poly_sieve_plan>("poly_sieve_query", [&](sbn4::nt::poly_sieve_plan &p) { return sbn4::nt::poly_sieve_query(spec, {}, p); });
+        pure<sbn4::partitions::pn_plan>("pn_query", [&](sbn4::partitions::pn_plan &p) { return sbn4::partitions::pn_query(10000000, {0, 4}, p); });
     }
 
     std::printf("query_gate: %u queries pure (twice watched, twice at once on two threads), %.2f s\n", queries,

@@ -985,6 +985,9 @@
     {
      "path": "tests/gate/pn_gate.cpp"
     }
+   ],
+   "support": [
+    "allocation_watch"
    ]
   },
   {
