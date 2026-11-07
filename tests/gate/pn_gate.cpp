@@ -109,10 +109,11 @@ void cospi_check() {
             uint64_t b = t < 10 ? 3 + uint64_t(t) * 7 : 3 + r() % (t < 30 ? 5000 : (1u << 20));
             uint64_t a = 1 + r() % ((b - 1) / 2);
             while (std::gcd(a, b) != 1 || 2 * a >= b) a = 1 + r() % ((b - 1) / 2);
+            if (t % 5 == 4) a = 1, b = (uint64_t(1) << (10 + t % 29)) + 1;   // the smallest sine: Newton's worst constant
             const int64_t leps = -64 * L;
             frame_scope sc(f);
             std::vector<fp::limb> z(size_t(L) + 4);
-            const fp::fxr c = cospi(e, z.data(), a, b, leps);
+            const fp::fxr c = cospi(e, z.data(), pi, a, b, leps);
             // the reference: theta = pi a / b within 2^(leps - 4), cos within 2^(leps - 2)
             fp::limb aw = a, bw = b;
             const fp::fx af{&aw, 1, 1}, bf{&bw, 1, 1};

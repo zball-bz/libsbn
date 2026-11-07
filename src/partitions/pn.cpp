@@ -230,7 +230,7 @@ void term(const shared &S, const exec &ex, uint64_t k, const nt::hrr_value &hv, 
             const uint64_t a = hv.angle[i].num, b = hv.angle[i].den;
             if (S.cospi_on && -(lc - 2) / 64 >= cospi_min_limbs(b) && b < (uint64_t(1) << 40)) {   // (partitions/cospi.hpp)
                 limb *zc = st.take<limb>(size_t(-((lc - 3) >> 6)) + 2);
-                const fxr rc = cospi(ex, zc, a, b, lc - 1);
+                const fxr rc = cospi(ex, zc, S.pi, a, b, lc - 1);
                 const fx cv{zc, rc.e, rc.ns};
                 P = i ? mul0(ex, P, cv, lc - 1) : cv;
                 continue;

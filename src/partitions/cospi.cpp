@@ -69,28 +69,44 @@ fx store(fp::limb *z, const fx &x) noexcept {
 
 }  // namespace
 
-fxr cospi(const exec &e, fp::limb *z, uint64_t a, uint64_t b, int64_t leps) noexcept {
+fxr cospi(const exec &e, fp::limb *z, const fx &pi, uint64_t a, uint64_t b, int64_t leps) noexcept {
     SBN4_REQUIRE(a > 0 && 2 * a < b && b < (uint64_t(1) << 40), "cospi: 0 < a / b < 1/2");
     frame &st = e.stack;
     frame_scope scope(st);
     const ops O{e};
     const int hb = 63 - __builtin_clzll(b);   // b's top bit
-    const int64_t g = 2 * int64_t(hb + 1) + 10;   // the ladder's guard bits (its condition ~ b^2)
-    // the precisions, finest first: P_0 = -leps + 2, P_{i+1} = ceil(P_i / 2) + 4 down to 44 bits
+    const int64_t g = 2 * int64_t(hb + 1) + 10;   // the ladder's guard bits (proofs 5.3)
+    // Newton's constant 1 / (2 s^2), s = sin(pi a / b) >= sin(pi / b) (proofs 5.2): each step's input carries
+    // h = ceil(log2(1 / s)) + 3 bits more than half its output's
+    const double sl = std::sin(3.14159265358979323846 * double(a) / double(b)) * (1.0 - 0x1p-40);
+    const int64_t h = int64_t(std::ceil(-std::log2(sl))) + 3;
+    // the start: the fp cosine at 3 limbs, |x0 - c| < 2^-189 (theta within 2^-200)
+    constexpr int64_t P0 = 180;
+    fp::limb aw = a, bw = b;
+    const fx af{&aw, 1, 1}, bf{&bw, 1, 1};
+    const fx pt = cut(pi, -210);
+    const fx t1 = O.mul(pt, af, -200 + 64);
+    fp::limb *zth = st.take<fp::limb>(size_t(fp::div_need(t1, bf, -201)) + 1);
+    fxr rth;
+    must(fp::div(e, rth, zth, t1, bf, -201));
+    const fx th{zth, rth.e, rth.ns};
+    fp::limb *zc0 = st.take<fp::limb>(size_t(fp::cos_need(th, -190)) + 1);
+    fxr rc0;
+    must(fp::cos(e, rc0, zc0, th, -190));
+    fx x{zc0, rc0.e, rc0.ns};
+    if (-leps + 2 <= P0) {
+        const fx out = store(z, cut(x, leps - 1));
+        return fxr{out.e, out.ns};
+    }
+    // the precisions, finest first: P_0 = -leps + 2, P_{i+1} = ceil((P_i + 2 h) / 2) while above P0
     int64_t prec[64];
     int np = 0;
-    for (int64_t P = -leps + 2; np < 64; P = (P + 1) / 2 + 4) {
-        prec[np++] = P;
-        if (P <= 44) break;
-    }
+    for (int64_t P = -leps + 2; P > P0 && np < 64; P = (P + 2 * h + 1) / 2) prec[np++] = P;
     // x, T, U in two buffers each (a value at the finest working grid: at most L limbs)
     const size_t L = size_t((prec[0] + g) / 64 + 4);
     fp::limb *buf = st.take<fp::limb>(6 * L);
     fp::limb *X[2] = {buf, buf + L}, *TB[2] = {buf + 2 * L, buf + 3 * L}, *UB[2] = {buf + 4 * L, buf + 5 * L};
-    // the double's start, |x0 - c| < 2^-50 (the angle and its cosine within a few units of 2^-53)
-    const double x0 = std::cos(3.14159265358979323846 * double(a) / double(b));
-    X[0][0] = uint64_t(std::ldexp(x0, 64));
-    fx x{X[0], 0, 1};
+    x = store(X[0], x);
     int xi = 0;
     static const fp::limb one_w = 1;
     const fx one{&one_w, 1, 1};
@@ -125,8 +141,7 @@ fxr cospi(const exec &e, fp::limb *z, uint64_t a, uint64_t b, int64_t leps) noex
         x = store(X[xi], xn);
         st.rewind(m);
     }
-    const fx r = cut(x, leps - 1);
-    const fx out = store(z, r);
+    const fx out = store(z, cut(x, leps - 1));
     return fxr{out.e, out.ns};
 }
 
