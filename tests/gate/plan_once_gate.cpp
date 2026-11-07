@@ -67,7 +67,7 @@ void fresh(const char *what, qd::query_kind own, const std::function<void()> &f)
 unsigned phases = 0, phase_bad = 0;
 void phase(const char *what, int own_kind, const std::function<void()> &f) {
     std::vector<uint64_t> rep(K);
-    qd::query_mark();
+    qd::query_mark(own_kind < 0 ? 1 : 0);   // a query: the sub-plans below its own; an execution: its direct ones
     const auto d = during(f);
     qd::query_repeats(rep.data());
     bool ok = own_kind < 0 || !d[unsigned(own_kind)];

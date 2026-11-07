@@ -286,9 +286,37 @@ struct leaf_ring {
     }
 };
 
+// The dots' plans by shape (contract 05 "一次规划": the recursion meets the same shapes at every visit of a level; each
+// distinct plan is queried once a call): a small table, the oldest entry replaced past its size.
+template <class P> struct plan_memo {
+    static constexpr unsigned size = 32;
+    struct entry {
+        size_t a, b, c;
+        uint8_t kind;
+        bool ok;
+        P p;
+    };
+    entry e[size];
+    unsigned n = 0, next = 0;
+    template <class Q> bool get(uint8_t kind, size_t a, size_t b, size_t c, P &out, Q &&query) noexcept {
+        for (unsigned i = 0; i < n; ++i)
+            if (e[i].kind == kind && e[i].a == a && e[i].b == b && e[i].c == c) {
+                if (e[i].ok) out = e[i].p;
+                return e[i].ok;
+            }
+        entry &x = e[n < size ? n++ : next++ % size];
+        x.a = a, x.b = b, x.c = c, x.kind = kind;
+        x.ok = query(x.p);
+        if (x.ok) out = x.p;
+        return x.ok;
+    }
+};
+
 struct engine {
     const exec &e;
     mul_rule rule;
+    mutable plan_memo<spectrum_plan> spec_memo;   // dot_plan, apply_plan
+    mutable plan_memo<ntt48_plan> mac_memo;       // mac_plan, apply_mac_plan
     size_t leaf;
     size_t dot_min, reduce_min;
     unsigned depths = 0;
@@ -394,7 +422,8 @@ struct engine {
     // The dots' plan for an x bn: one rank, both sides from dot_min, the ring at most gcd_dot_ring.
     bool dot_plan(size_t an, size_t bn, spectrum_plan &p) const noexcept {
         return std::min(an, bn) >= dot_min && an + bn < gcd_dot_ring &&
-               spectrum_query_dot(an, bn, p, *rule.tu).ok() && p.ring <= gcd_dot_ring;
+               spec_memo.get(1, an, bn, 0, p, [&](spectrum_plan &q) { return spectrum_query_dot(an, bn, q, *rule.tu).ok(); }) &&
+               p.ring <= gcd_dot_ring;
     }
     // The NTT48 dots' plan for an (each dot's operands) x bn (the stored side) beyond the PQ16 dots' ring: of every
     // prime count's plan on the dots' ranks the least ntt48_flat_cost there, the fewer primes on a tie. (The product's
@@ -405,6 +434,9 @@ struct engine {
     // 2026-11-01.)
     bool mac_plan(size_t an, size_t bn, ntt48_plan &p) const noexcept {
         if (an + bn < gcd_dot_ring || std::min(an, bn) < dot_min) return false;
+        return mac_memo.get(1, an, bn, 0, p, [&](ntt48_plan &q) { return mac_plan_query(an, bn, q); });
+    }
+    bool mac_plan_query(size_t an, size_t bn, ntt48_plan &p) const noexcept {
         const unsigned w = mac_width();
         uint64_t best = UINT64_MAX;
         for (unsigned np = 4; np <= 10; ++np) {
@@ -469,12 +501,16 @@ struct engine {
     }
     // The application's ring dot: a ring of at least min_ring limbs for the pair of n limbs (folded) by m.
     bool apply_plan(size_t min_ring, size_t n, size_t m, spectrum_plan &p) const noexcept {
-        return spectrum_query_dot_ring(min_ring, n, m, p, *rule.tu).ok();
+        return spec_memo.get(2, min_ring, n, m, p,
+                             [&](spectrum_plan &q) { return spectrum_query_dot_ring(min_ring, n, m, q, *rule.tu).ok(); });
     }
     // The same by NTT48 ring dots (one rank): the pair folded to L = min(n, c) limbs as the stored side (the plan's bn,
     // so the query repeats until the ring's c gives the L it was asked for), the entries (m limbs) as each dot's
     // operands; the primes of the product's plan at that shape, else one more.
     bool apply_mac_plan(size_t min_ring, size_t n, size_t m, ntt48_plan &p) const noexcept {
+        return mac_memo.get(2, min_ring, n, m, p, [&](ntt48_plan &q) { return apply_mac_plan_query(min_ring, n, m, q); });
+    }
+    bool apply_mac_plan_query(size_t min_ring, size_t n, size_t m, ntt48_plan &p) const noexcept {
         size_t L = std::min(n, min_ring);
         const unsigned w = mac_width();
         for (unsigned i = 0; i < 4; ++i) {

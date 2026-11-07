@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 265，precondition 304，trap 10，92 个文件。
+合计：invariant 267，precondition 304，trap 10，92 个文件。
 
 ## src/api/fp.hpp
 
@@ -618,12 +618,14 @@
 ## src/plan/radix_format.cpp
 
 - invariant: radix format: a below b^(64F) (×2)
+- invariant: radix format: a node's middle product planned with the shape
 - invariant: radix format: a part's width among the tree's
 - invariant: radix format: a seam within the error budget
 - invariant: radix format: the dividend within its room
 - invariant: radix format: the integer root's division within the quote
 - invariant: radix format: the integer root's operands within the quote
 - invariant: radix format: the leaf shapes
+- invariant: radix format: the middle products' shapes
 - invariant: radix format: the parts' widths
 - invariant: radix format: the reciprocal's exponent covers a
 - invariant: radix format: the root below B^L

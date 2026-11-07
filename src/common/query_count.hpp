@@ -52,9 +52,16 @@ template <class... T> uint64_t query_key(T... v) noexcept {
 void count_query(query_kind, uint64_t key = 0) noexcept;
 // the counts so far (out has query_kind::count entries)
 void query_counts(uint64_t *out) noexcept;
-// the keyed calls since query_mark() whose key a call since then had already used, per kind (a repeated sub-plan)
-void query_mark() noexcept;
+// The keyed calls at nesting depth `depth` since query_mark(depth) whose key such a call had already used, per kind: a
+// phase's direct sub-plans computed twice (an execution's at depth 0, a query's below its own at depth 1; what the
+// sub-queries plan inside, their candidates, is theirs). The depth: a test's, one thread (gates in parallel ranks only
+// blur it).
+void query_mark(unsigned depth) noexcept;
 void query_repeats(uint64_t *out) noexcept;
+struct query_depth {
+    query_depth() noexcept;
+    ~query_depth();
+};
 #endif
 #if SBN4_QUERY_TIMING
 // The measurement build (tools/build.py --variant qtime, a probe's, single-threaded): each counted query is a scope;
@@ -78,9 +85,14 @@ void query_reset() noexcept;
 #define SBN4_COUNT_QUERY(k) const ::sbn4::detail::query_scope SBN4_QUERY_SCOPE(__LINE__)(::sbn4::detail::query_kind::k)
 #define SBN4_COUNT_QUERY_KEY(k, ...) SBN4_COUNT_QUERY(k)
 #elif SBN4_CHECKED
-#define SBN4_COUNT_QUERY(k) ::sbn4::detail::count_query(::sbn4::detail::query_kind::k)
-#define SBN4_COUNT_QUERY_KEY(k, ...) \
-    ::sbn4::detail::count_query(::sbn4::detail::query_kind::k, ::sbn4::detail::query_key(__VA_ARGS__))
+#define SBN4_QUERY_SCOPE2(n) sbn4_query_depth_##n
+#define SBN4_QUERY_SCOPE(n) SBN4_QUERY_SCOPE2(n)
+#define SBN4_COUNT_QUERY(k)                                                     \
+    ::sbn4::detail::count_query(::sbn4::detail::query_kind::k);                \
+    const ::sbn4::detail::query_depth SBN4_QUERY_SCOPE(__LINE__)
+#define SBN4_COUNT_QUERY_KEY(k, ...)                                                                          \
+    ::sbn4::detail::count_query(::sbn4::detail::query_kind::k, ::sbn4::detail::query_key(__VA_ARGS__));     \
+    const ::sbn4::detail::query_depth SBN4_QUERY_SCOPE(__LINE__)
 #else
 #define SBN4_COUNT_QUERY(k) ((void)0)
 #define SBN4_COUNT_QUERY_KEY(k, ...) ((void)0)

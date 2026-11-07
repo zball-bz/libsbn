@@ -15,6 +15,9 @@ constexpr unsigned seen_bits = 16;
 uint64_t seen[1u << seen_bits];
 uint64_t repeats[unsigned(query_kind::count)];
 std::atomic_flag seen_lock = ATOMIC_FLAG_INIT;
+std::atomic<unsigned> nesting{0}, record_depth{0};
+std::atomic<bool> recording{false};   // from query_mark on (other gates record nothing)
+unsigned seen_count = 0;              // (recording stops at three quarters full: a probe never loops)
 #if SBN4_QUERY_TIMING
 uint64_t times[unsigned(query_kind::count)];   // (the measurement build: one thread)
 unsigned depth = 0;
@@ -33,16 +36,20 @@ void unlock() noexcept { seen_lock.clear(std::memory_order_release); }
 
 void count_query(query_kind k, uint64_t key) noexcept {
     counts[unsigned(k)].fetch_add(1, std::memory_order_relaxed);
-    if (!key) return;
+    if (!key || !recording.load(std::memory_order_relaxed) ||
+        nesting.load(std::memory_order_relaxed) != record_depth.load(std::memory_order_relaxed))
+        return;
     const uint64_t x = (key ^ (uint64_t(k) << 56)) | 1;
     lock();
-    for (uint64_t i = (x * 0x9e3779b97f4a7c15ull) >> (64 - seen_bits);; i = (i + 1) & ((1u << seen_bits) - 1)) {
+    for (uint64_t i = (x * 0x9e3779b97f4a7c15ull) >> (64 - seen_bits); seen_count < 3u << (seen_bits - 2);
+         i = (i + 1) & ((1u << seen_bits) - 1)) {
         if (seen[i] == x) {
             ++repeats[unsigned(k)];
             break;
         }
         if (!seen[i]) {
             seen[i] = x;
+            ++seen_count;
             break;
         }
     }
@@ -51,11 +58,16 @@ void count_query(query_kind k, uint64_t key) noexcept {
 void query_counts(uint64_t *out) noexcept {
     for (unsigned i = 0; i < unsigned(query_kind::count); ++i) out[i] = counts[i].load(std::memory_order_relaxed);
 }
-void query_mark() noexcept {
+query_depth::query_depth() noexcept { nesting.fetch_add(1, std::memory_order_relaxed); }
+query_depth::~query_depth() { nesting.fetch_sub(1, std::memory_order_relaxed); }
+void query_mark(unsigned depth) noexcept {
+    record_depth.store(depth, std::memory_order_relaxed);
     lock();
     for (auto &w : seen) w = 0;
     for (auto &r : repeats) r = 0;
+    seen_count = 0;
     unlock();
+    recording.store(true, std::memory_order_relaxed);
 }
 void query_repeats(uint64_t *out) noexcept {
     lock();
