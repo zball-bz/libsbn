@@ -343,6 +343,15 @@ void phase_c_rank(void *ctx, unsigned rank, unsigned) {
             const uint64_t size = a / 32 > P.chunk_min ? a / 32 : P.chunk_min;
             b = a + size > P.N + 1 ? P.N + 1 : a + size;
         } while (!C.next.compare_exchange_weak(a, b, std::memory_order_relaxed));
+        if (!C.sp) {   // a short range: k factored by trial division (the sieve's table costs more)
+            for (uint64_t k = a; k < b; ++k) {
+                const nt::hrr_value hv = nt::hrr_eval(k, factor_small(k), C.S->n);
+                if (!hv.sign) continue;
+                ++nonzero;
+                term(*C.S, ex, k, hv, pos, neg, P.rank_acc_limbs);
+            }
+            continue;
+        }
         nt::poly_cursor *cur = nt::poly_cursor_open(*C.sp, C.roots, a, b, cursor_mem);
         nt::poly_chunk ch;
         while (nt::poly_cursor_next(cur, ch))
@@ -433,7 +442,8 @@ status pn_query(u128 n, const pn_limits &lim, pn_plan &p) noexcept {
         if (f > bphase) bphase = f;
     }
     p.rank_frame = Wc ? (term_frame_bytes(Wc, 1) + 63) & ~uint64_t(63) : 0;
-    if (p.kb < p.N) {
+    p.sieve = p.N - p.kb > pn_sieve_min;
+    if (p.sieve) {
         nt::poly_sieve_plan sp;
         const nt::poly_form form = nt::linear_form(1, 0);
         nt::poly_sieve_spec spec{&form, 1, p.kb + 1, p.N + 1, 0};
@@ -576,19 +586,21 @@ status pn_execute(const pn_plan &p, const exec &e, limb *out, pn_report &rep) no
     // phase C
     if (p.kb < p.N) {
         frame_scope cs(st);
-        nt::poly_sieve_plan *sp = st.take<nt::poly_sieve_plan>(1);
-        const nt::poly_form form = nt::linear_form(1, 0);
-        nt::poly_sieve_spec spec{&form, 1, p.kb + 1, p.N + 1, 0};
-        nt::poly_sieve_limits sl;
-        sl.threads = width;
-        must(nt::poly_sieve_query(spec, sl, *sp));
-        void *table = st.take(size_t(sp->table_bytes), 64);
-        const nt::poly_roots roots = nt::poly_sieve_prepare(*sp, ex, table);
         phase_c C;
         C.S = &S;
         C.P = &p;
-        C.sp = sp;
-        C.roots = roots;
+        C.sp = nullptr;
+        if (p.sieve) {
+            nt::poly_sieve_plan *sp = st.take<nt::poly_sieve_plan>(1);
+            const nt::poly_form form = nt::linear_form(1, 0);
+            nt::poly_sieve_spec spec{&form, 1, p.kb + 1, p.N + 1, 0};
+            nt::poly_sieve_limits sl;
+            sl.threads = width;
+            must(nt::poly_sieve_query(spec, sl, *sp));
+            void *table = st.take(size_t(sp->table_bytes), 64);
+            C.roots = nt::poly_sieve_prepare(*sp, ex, table);
+            C.sp = sp;
+        }
         C.rank_stride = rank_stride_of(p);
         C.rank_mem = static_cast<uint8_t *>(st.take(size_t(C.rank_stride * width), 64));
         for (unsigned r = 0; r < width; ++r)

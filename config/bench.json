@@ -231,6 +231,24 @@
     "bench/ndjson/rulecheck.cpp"
    ],
    "layouts": 2
+  },
+  {
+   "name": "pnbench",
+   "group": "native",
+   "sources": [
+    "bench/ndjson/pnbench.cpp"
+   ],
+   "comp_env": {
+    "include": "PNBENCH_COMP_INCLUDE",
+    "link": "PNBENCH_COMP_LINK",
+    "flags": [
+     "-DPNB_FLINT=1"
+    ],
+    "sources": [
+     "bench/ndjson/pncomp.c"
+    ]
+   },
+   "layouts": 2
   }
  ]
 }

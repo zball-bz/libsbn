@@ -26,6 +26,7 @@ using limb = uint64_t;
 using u128 = unsigned __int128;
 
 inline constexpr uint64_t pn_small_max = 1000;   // p(1000) < 2^105
+inline constexpr uint64_t pn_sieve_min = 1u << 16;   // phase C factors k by the sieve above this many terms, else by trial
 
 struct pn_limits {
     uint64_t memory_bytes = 0;   // the value stack's bytes the run takes at most (0: no limit)
@@ -53,8 +54,9 @@ struct pn_plan {
     f64 radius;              // the proven bound on |sum - p(n)| (Rademacher's R plus the terms' and roundings')
     f64 r_bound;             // Rademacher's bound alone
     uint32_t threads, small; // ranks; small: n <= pn_small_max (no series)
+    uint32_t sieve, reserved;// phase C: k factored by the polynomial sieve (else by trial division)
 };
-SBN4_JOB_PLAN_SHAPE(pn_plan, 200);
+SBN4_JOB_PLAN_SHAPE(pn_plan, 208);
 
 // What a run reports.
 struct pn_report {
