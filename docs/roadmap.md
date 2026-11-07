@@ -52,6 +52,8 @@
 
 ### 阶段 2：验收目标 p(n)
 
+设计：`design/partitions.md`（2026-11-07 起，主人："先做p(n)吧"）。
+
 需求（`working-notes.md`、记忆中的 p(n) 记录）：
 - HRR 求和：主项 exp(C) 和 sinh 在 V 量级（p(10²⁰) 一个值 4.63 GB，约 2²⁹ limb；p(10²¹) 14.6 GB）。现在 exp 的上限是 2²² limb。
 - 约 1.8·10⁹ 个尾项用 double；A_k(n) 的余弦和。
