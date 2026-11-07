@@ -93,9 +93,27 @@ void exp_case(bool m1, const fx &x, int64_t k, const char *what) {
     CHECK_MSG(close(z1.data(), r1, z2.data(), r2, leps), "%s %s on %u ranks (k %lld): beyond 2^(leps + 1) of one rank's",
               m1 ? "expm1" : "exp", what, team_w, (long long)k);
     pl::fp_exp_plan q;
-    const sbn4::status s3 = pl::fp_exp_query(kk, m1, {p.frame_bytes - 1, team_w}, q);
-    CHECK_MSG(s3.c == sbn4::code::insufficient && s3.needed == p.frame_bytes, "%s %s on the team: one byte below the quote",
-              m1 ? "expm1" : "exp", what);
+    // one byte below the quote: the ladder's lean step (a burst exp on the team: its own quote, the same value within
+    // the error; then insufficient below it), else insufficient
+    sbn4::status s3 = pl::fp_exp_query(kk, m1, {p.frame_bytes - 1, team_w}, q);
+    if (s3.ok()) {
+        CHECK_MSG(pl::fp_exp_method(q.method) == pl::fp_exp_method::lean && q.frame_bytes < p.frame_bytes,
+                  "%s %s on the team: one byte below the quote: not the lean step", m1 ? "expm1" : "exp", what);
+        std::vector<limb> z4(size_t(k) + 8, 0xa5a5a5a5a5a5a5a5ull);
+        sbn4::frame f4(guard + guard_room - q.frame_bytes, q.frame_bytes);
+        const fxr r4 = pl::fp_exp_execute(q, sbn4::exec{f4, sbn4::team_view{team_t, 0, team_w}}, z4.data(), x);
+        CHECK(f4.used() == 0);
+        for (size_t i = size_t(kk); i < z4.size(); ++i) CHECK(z4[i] == 0xa5a5a5a5a5a5a5a5ull);
+        CHECK_MSG(close(z1.data(), r1, z4.data(), r4, leps), "%s %s on %u ranks, lean: beyond 2^(leps + 1) of one rank's",
+                  m1 ? "expm1" : "exp", what, team_w);
+        const uint64_t lean = q.frame_bytes;
+        s3 = pl::fp_exp_query(kk, m1, {lean - 1, team_w}, q);
+        CHECK_MSG(s3.c == sbn4::code::insufficient && s3.needed == lean, "%s %s on the team: one byte below the lean quote",
+                  m1 ? "expm1" : "exp", what);
+    } else {
+        CHECK_MSG(s3.c == sbn4::code::insufficient && s3.needed == p.frame_bytes, "%s %s on the team: one byte below the quote",
+                  m1 ? "expm1" : "exp", what);
+    }
     // the one call on the team's exec (a region frame), the same bits as the plan's run
     std::vector<uint8_t> mem(size_t(p.frame_bytes) + 4096);
     sbn4::frame f2(mem.data(), mem.size());

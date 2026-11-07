@@ -77,7 +77,33 @@ inline void planned(bool m1, const fx &x, int64_t leps, const char *what, const 
     check(m1, z.data(), r, x, leps, what);
     sbn4::plan::fp_exp_plan q;
     CHECK(sbn4::plan::fp_exp_query(k, m1, {p.frame_bytes, 1}, q, tu, b).ok() && q.frame_bytes == p.frame_bytes);
-    const sbn4::status s3 = sbn4::plan::fp_exp_query(k, m1, {p.frame_bytes - 1, 1}, q, tu, b);
+    // one byte below the quote: the ladder's next step (a burst plan: lean, a smaller quote; it runs in exactly its
+    // quote and gives the same value) or insufficient with the last step's quote
+    sbn4::status s3 = sbn4::plan::fp_exp_query(k, m1, {p.frame_bytes - 1, 1}, q, tu, b);
+    if (s3.ok()) {
+        CHECK_MSG(sbn4::plan::fp_exp_method(q.method) == sbn4::plan::fp_exp_method::lean && q.frame_bytes < p.frame_bytes,
+                  "%s: one byte below the quote: not the lean step", what);
+        CHECK(q.frame_bytes <= guard_room);
+        static unsigned lean_runs = 0;   // (the lean run itself on the first few: the gate's time)
+        if (lean_runs++ >= 6) {
+            const uint64_t lean = q.frame_bytes;
+            s3 = sbn4::plan::fp_exp_query(k, m1, {lean - 1, 1}, q, tu, b);
+            CHECK_MSG(s3.c == sbn4::code::insufficient && s3.needed == lean, "%s: one byte below the lean quote: code %d",
+                      what, int(s3.c));
+            return;
+        }
+        std::vector<limb> z2(size_t(k) + 8, 0xa5a5a5a5a5a5a5a5ull);
+        sbn4::frame f2(guard + guard_room - q.frame_bytes, q.frame_bytes);
+        const fxr r2 = sbn4::plan::fp_exp_execute(q, sbn4::exec{f2}, z2.data(), x, tu, b);
+        CHECK(f2.used() == 0);
+        for (size_t i = size_t(k); i < z2.size(); ++i) CHECK(z2[i] == 0xa5a5a5a5a5a5a5a5ull);
+        check(m1, z2.data(), r2, x, leps, what);
+        const uint64_t lean = q.frame_bytes;
+        s3 = sbn4::plan::fp_exp_query(k, m1, {lean - 1, 1}, q, tu, b);
+        CHECK_MSG(s3.c == sbn4::code::insufficient && s3.needed == lean, "%s: one byte below the lean quote: code %d", what,
+                  int(s3.c));
+        return;
+    }
     CHECK_MSG(s3.c == sbn4::code::insufficient && s3.needed == p.frame_bytes, "%s: one byte below the quote: code %d",
               what, int(s3.c));
 }

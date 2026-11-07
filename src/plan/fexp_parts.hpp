@@ -37,7 +37,7 @@ constexpr limb NFOLD = 15;    // burst: an integer part n <= NFOLD folded into t
                               // measured 2026-11-05: 1 -9 %, 3 -8 %, 8 -3 %, 12 -4 %, 16 -0.7 / +1.3 % at 8192 / 4102)
 constexpr int NFOLD_BITS = 4; // ceil(log2(NFOLD + 1)): the folded chunk's x < 2^NFOLD_BITS
 constexpr int64_t NFOLD_EXTRA = 1;   // its T's extra limbs: e^x < 2^((NFOLD + 1) log2 e) = 2^23.1
-enum method_id : int { M_DIOPH = 1, M_BURST = 2, M_BASIS = 3 };
+enum method_id : int { M_DIOPH = 1, M_BURST = 2, M_BASIS = 3, M_LEAN = 4 };   // (lean: burst on its live buffers only)
 
 inline int bitw(uint64_t v) noexcept { return 64 - __builtin_clzll(v | 1); }
 // lg(m!) from below: Stirling's m! >= sqrt(2 pi m) (m / e)^m, less a rounding margin (m >= 1)
@@ -101,6 +101,8 @@ struct ctx {
     bufs b;
     geo g;
     int64_t cut;
+    bool serial = false;   // the chunks and their binary splitting on one rank, the products on the team (the lean
+                           // method's: no part's own buffers)
 };
 // r (an + bn limbs) = a b exactly on the slot (a, b at most cap limbs each); a square (the same operand) on the square
 // route where its need is within the slot's or the frame's room (squares are 0.69-0.72 of products at 2048-65536 limbs,
@@ -389,7 +391,7 @@ template <class R>
 void bs_team(bctx &B, typename R::T &T, val &Q, uint64_t a, uint64_t b, int64_t troom, int64_t qroom) noexcept {
     ctx &c = *B.c;
     const unsigned w = c.e->team.t ? c.e->team.width : 1u;
-    if (w <= 1 || b - a < EXP_BS_TEAM_MIN || is_leaf(B, b - a)) return bs<R>(B, T, Q, a, b, troom, qroom);
+    if (w <= 1 || c.serial || b - a < EXP_BS_TEAM_MIN || is_leaf(B, b - a)) return bs<R>(B, T, Q, a, b, troom, qroom);
     const unsigned i0 = 63 - unsigned(__builtin_clzll(b - a - 1));
     unsigned i = i0, w0 = 1;
     double best = 0;
@@ -466,7 +468,7 @@ template <class R>
 void run_chunks(typename R::cx &rc, cspec *cs, int n, typename R::acc &o) noexcept {
     ctx &c = R::base(rc);
     const unsigned w = c.e->team.t ? c.e->team.width : 1u;
-    if (w <= 1 || n < 1 || c.g.Wd < EXP_CHUNKS_PAR_MIN) {
+    if (w <= 1 || c.serial || n < 1 || c.g.Wd < EXP_CHUNKS_PAR_MIN) {
         for (int i = 0; i < n; ++i) R::fold(rc, cs[i], o, i);
         return;
     }

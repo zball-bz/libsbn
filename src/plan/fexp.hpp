@@ -19,7 +19,9 @@
 
 namespace sbn4::plan {
 
-enum class fp_exp_method : uint8_t { s_kernel = 0, dioph = 1, burst = 2, basis = 3 };
+// lean: burst on its live buffers only, the chunks one after the other with the products on the team, to the end (no
+// series): the budget ladder's step after burst (exp, not expm1)
+enum class fp_exp_method : uint8_t { s_kernel = 0, dioph = 1, burst = 2, basis = 3, lean = 4 };
 
 // ---- exp's basis (owner 2026-11-05: "增加基对象的接口吧。最好可以生成存放、使用任意n素数的基"; docs/proofs/fp-exp.md
 // 21-23): the logs of the first n primes and the lattice levels of the reduction by them, built by

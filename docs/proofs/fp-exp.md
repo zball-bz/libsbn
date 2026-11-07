@@ -513,3 +513,36 @@ limb、拆块的项数少 16 位、不查散列、对的 log 高一个 limb、ke
   覆盖 D ≥ 1 的所有块，`chunk_specs_max` 覆盖全部加倍层）。
 - **顶 limb**：团队上按 16、16、32 位拆（`TEAM_SPLIT`；W8 −5 .. −8 %、W16 −10 .. −17 % 对 32 + 32），一个 rank 时照旧 32 + 32。
 - 门、实测、变异：`bench/runs/2026-11-06_mt/README.md`。
+
+## 26. 省内存的一级（`fp_exp_method::lean`，2026-11-07，p(n) 的第 2 项）
+
+burst 的预算阶梯后面加一级，只用于 exp，不用于 expm1。
+
+**和 burst 的区别：**
+- **几何：** `geo_of(k, M_LEAN)`。只开 bit-burst 用得到的缓冲区：y、级数工作区、s、sh、q、root、v 都只占 1 个 limb，其余同 burst。
+- **块依次跑：** `ctx::serial`。`run_chunks` 和 `bs_team` 都不分叉，二分在一个 rank 上做，乘积仍在 team 上（slot 按 team 的宽度规划）。
+- **一直走到 Wd：** 块从 f 的顶部一直取到底，`burst` 的 Dend = Wd。之后 f 全是零，余下的级数就是 exp(0) = 1，所以没有 sinh 级数，也没有开方。
+
+**误差：**
+- §18 的块误差界对任何深度都成立。§25 已经用过这一点：team 上 burst 的停止深度可以更深。
+- 少了 sinh 级数的那一项误差，所以界只会更小。
+- 门禁实测 lean 与 burst 的结果逐位相同：ladder_gate、fp_exp_huge_gate、fp_team_gate 都在恰好等于报价的帧里跑 lean。
+
+**报价：**
+- 自有缓冲区（lean 的布局）加上：乘积的 slot、商的除法（k + 3、cap + 1 两种形状），二者取大；
+- 不再加开方，也不再加 team 各部分（`chunks_bytes`）。
+
+**阶梯：**
+- 限额低于 burst 的报价、但 lean 的报价更小时，给出 lean；
+- 再低就报 insufficient，needed 是 lean 的报价。
+
+**实测（2026-11-07 探针；V = 结果值，W1 在 CPU 3，W4 在 CPU 2–5）：**
+
+| 尺寸与宽度 | burst | lean | 时间 lean ÷ burst |
+|---|---|---|---|
+| W1，2¹⁶–2²² limb | 59–53.5V | 40–34.5V | 1.05–1.06 |
+| W4，2¹⁶–2²⁰ limb | 230–204V | 44–35V | 1.73–1.30 |
+
+W4 在 2²² limb 没有测：探针在 burst 上跑了 10 分钟仍未结束，已停掉。
+
+**剩下的大头：** 二分的 arena（约 11.5V），以及乘积 slot 或除法的帧（各约 12V），见 `docs/design/partitions.md` §10。

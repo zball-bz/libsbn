@@ -71,6 +71,10 @@ geo geo_of(int64_t k, int method) noexcept {
         g.pm = std::min<int64_t>(g.Wd, fp_exp_basis_wcap / 64) + 2;
         const int64_t Ds = burst_stop(g.Wd);
         g.ws = Ds >= g.Wd ? 1 : int64_t(blocks_of(sinh_terms(64 * Ds, g.Wd)) + 5) * (g.Wd + 3) + 8;
+    } else if (method == M_LEAN) {   // (burst to the end: no series)
+        g.WF = g.Wd;
+        g.pm = 1;
+        g.ws = 1;
     } else {
         g.WF = g.Wd;     // f = frac(|x|) at Wd limbs
         g.pm = 1;
@@ -82,14 +86,15 @@ geo geo_of(int64_t k, int method) noexcept {
 }
 template <class F>
 void layout(const geo &g, F &&take) noexcept {   // every buffer once, in order (the quote sums the same takes)
-    const bool d = g.method != M_BURST;   // (dioph, basis: the reduction's buffers)
+    const bool d = g.method != M_BURST && g.method != M_LEAN;   // (dioph, basis: the reduction's buffers)
+    const bool ser = g.method != M_LEAN;          // (lean: no series, no root, exp only)
     take(g.WF + 1);                               // T: |x| B^WF (one integer limb)
     take(d ? g.WF : 1);                           // t: dioph's reduced argument
     take(d ? g.Wd + 2 : 1);                       // acc: its residual
-    take(g.Wd + 3);                               // y
+    take(ser ? g.Wd + 3 : 1);                     // y
     take(g.ws);                                   // ws (series_rect)
-    take(g.Wd + 4), take(g.Wd + 4), take(g.Wd + 4);   // s, sh, q
-    take(g.Wd + 8);                               // root
+    take(ser ? g.Wd + 4 : 1), take(ser ? g.Wd + 4 : 1), take(ser ? g.Wd + 4 : 1);   // s, sh, q
+    take(ser ? g.Wd + 8 : 1);                     // root
     take(2 * g.cap + 2);                          // prod: the slot's output room
     take(g.pm), take(g.pm);                       // P, Q
     take(g.arena);                                // ar: the power table and the pending left values
@@ -97,7 +102,7 @@ void layout(const geo &g, F &&take) noexcept {   // every buffer once, in order 
     take(g.cap + 2), take(g.cap + 2), take(g.cap + 2);   // cn, cd, cs: a chunk's T and Q, its numerator (e's)
     take(g.cap + 2), take(g.cap + 2);             // NUM, DEN
     take(g.cap + 8);                              // div: the quotient
-    take(3 * g.cap + 16);                         // v: expm1's exp (w), the tiny path's x^2 and x^3
+    take(ser ? 3 * g.cap + 16 : 1);               // v: expm1's exp (w), the tiny path's x^2 and x^3
 }
 uint64_t own_bytes(const geo &g) noexcept {
     uint64_t b = 0;
@@ -120,7 +125,7 @@ int64_t burst(ctx &c, limb *f, int64_t Wd, int64_t D0, int J, int64_t Dend, val 
     cspec cs[CHUNK_SPECS];   // (the chunks first, then run: one after the other, or in parts of the team, section 25)
     int n = 0;
     int64_t z0 = Wd;         // (f's limbs from z0 up are consumed: zeroed after the run)
-    const bool team = c.e->team.t && c.e->team.width >= 2 && Wd >= EXP_CHUNKS_PAR_MIN;   // (more pieces on a team: the
+    const bool team = !c.serial && c.e->team.t && c.e->team.width >= 2 && Wd >= EXP_CHUNKS_PAR_MIN;   // (more pieces on a team: the
     const int64_t D = burst_specs(f, Wd, nf, D0, J, Dend, team ? TEAM_SPLIT : TOP_SPLIT,          // first one's weight
                                   team ? nsplit(TEAM_SPLIT) : nsplit(TOP_SPLIT), NFOLD_EXTRA, false,   // bounds the parts)
                                   c.g.cap, cs, n, z0);
@@ -278,10 +283,12 @@ status burst_exp(ctx &c, limb *z, const fx &x, int64_t L2, int64_t k, fxr &out) 
         const status st = epow(c, Wd, n, up);
         if (!st.ok()) return st;
     }
-    (void)burst(c, f, Wd, lead_zeros(f, Wd) / 64, 64, team_stop(burst_stop(Wd), Wd, *c.e, EXP_TEAM_STOP), up, dn, n <= NFOLD ? n : 0);
-    status st = exp_sinh(c, f, Wd, c.b.y);
-    if (!st.ok()) return st;
-    {
+    const int64_t Dend = c.serial ? Wd : team_stop(burst_stop(Wd), Wd, *c.e, EXP_TEAM_STOP);   // (lean: to the end)
+    (void)burst(c, f, Wd, lead_zeros(f, Wd) / 64, 64, Dend, up, dn, n <= NFOLD ? n : 0);
+    status st = ok_status();
+    if (!c.serial) {
+        st = exp_sinh(c, f, Wd, c.b.y);
+        if (!st.ok()) return st;
         val Y{c.b.y, Wd + 1, -Wd};
         trim(Y);
         vmul(c, up, up, Y);
@@ -355,9 +362,12 @@ status needs(const geo &g, const mul_limits &rest, const tuning &tu, slot &S, mu
             st = take(fp_div_query(kk + 1, g.cap, rest, d, tu), d);
             if (!st.ok()) return st;
         }
-    } else {   // burst: the sqrt at Wd + 1, the result's quotient at k + 3, e's at cap + 1 (each over cap)
-        status st = take(fp_sqrt_query(g.Wd + 1, g.Wd + 1, rest, a, tu), a);
-        if (!st.ok()) return st;
+    } else {   // burst: the sqrt at Wd + 1 (lean: none), the result's quotient at k + 3, e's at cap + 1 (each over cap)
+        status st = ok_status();
+        if (g.method != M_LEAN) {
+            st = take(fp_sqrt_query(g.Wd + 1, g.Wd + 1, rest, a, tu), a);
+            if (!st.ok()) return st;
+        }
         st = take(fp_div_query(g.k + 3, g.cap, rest, d, tu), d);
         if (!st.ok()) return st;
         if (g.cap + 1 != g.k + 3) {   // (the same division planned once: contract 05)
@@ -365,7 +375,8 @@ status needs(const geo &g, const mul_limits &rest, const tuning &tu, slot &S, mu
             if (!st.ok()) return st;
         }
     }
-    b = std::max(b, chunks_bytes(g, tu, rule.threads, chunk_specs_max(g.Wd)));   // (the chunks' parts on a team, section 25)
+    if (g.method != M_LEAN)   // (lean: the chunks one after the other)
+        b = std::max(b, chunks_bytes(g, tu, rule.threads, chunk_specs_max(g.Wd)));   // (the chunks' parts on a team, section 25)
     bytes = b;
     return short_st;
 }
@@ -376,7 +387,7 @@ int64_t expm1_exp_limbs(int64_t k) noexcept { return (4 * k) / 3 + 3; }
 
 // bk: the plan's basis limbs (0: none); bs the basis then
 status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, bool m1, const tuning &tu, const fp_exp_basis *bs,
-           int64_t bk) noexcept {
+           int64_t bk, bool lean = false) noexcept {
     const int64_t top = m1 ? fp::expm1_top(x) : fp::exp_top(x), L2 = top - k;
     const bool tiny = m1 && fp::expm1_tiny(x, 64 * L2 + 2);
     const int64_t ke = m1 && !tiny ? fp::exp_top(x) - L2 : k;   // exp's limbs on the grid (expm1: may exceed k)
@@ -387,10 +398,11 @@ status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, bool m1, co
     const bool dio = kp <= dmax || (m1 && !tiny && ke <= dmax);
     const bool bas = !dio && bk > 0 && ke <= bk;
     const geo g = dio ? geo_of(std::min(kp, dmax), M_DIOPH)
-                      : bas ? geo_of(std::min(kp, bk), M_BASIS) : geo_of(kp, M_BURST);
+                      : bas ? geo_of(std::min(kp, bk), M_BASIS) : geo_of(kp, lean ? M_LEAN : M_BURST);
     if (e.stack.room(1) < own_bytes(g)) return insufficient(0, 0);
     frame_scope scope(e.stack);
     ctx c{&e, mul_rule{&tu, e.team.t ? e.team.width : 1u, false}, {}, &tu, take_bufs(e, g), g, g.cap};
+    c.serial = g.method == M_LEAN;
     uint64_t pb = 0;
     const status nq = needs(g, mul_limits{0, c.rule.threads}, tu, c.S, c.rule, pb);
     if (!nq.ok()) return nq;
@@ -489,8 +501,26 @@ status fp_exp_query(int64_t k, bool m1, const mul_limits &lim, fp_exp_plan &p, c
         if (!ri.ok()) r = ri;
     }
     if (!r.ok() && r.c != code::insufficient) return r;
-    if (short_room || !r.ok() || (lim.memory_bytes && lim.memory_bytes < own + bytes))
+    if (short_room || !r.ok() || (lim.memory_bytes && lim.memory_bytes < own + bytes)) {
+        // the ladder's next step for a burst exp: lean (its live buffers only, the chunks one after the other)
+        if (q.method == uint8_t(fp_exp_method::burst) && !m1) {
+            const geo gl = geo_of(kk, M_LEAN);
+            const uint64_t ownl = own_bytes(gl);
+            const mul_limits restl{0, lim.threads};
+            uint64_t bl = 0;
+            const status rl = needs(gl, restl, tu, S, rule, bl);
+            if (!rl.ok()) return rl;
+            if (ownl + bl < own + bytes) {
+                if (lim.memory_bytes < ownl + bl) return insufficient(ownl + bl, lim.memory_bytes);
+                q.method = uint8_t(fp_exp_method::lean);
+                q.J = 64;
+                q.frame_bytes = ownl + bl;
+                p = q;
+                return ok_status();
+            }
+        }
         return insufficient(own + bytes, lim.memory_bytes);
+    }
     q.frame_bytes = own + bytes;
     p = q;
     return ok_status();
@@ -506,7 +536,7 @@ fxr fp_exp_execute(const fp_exp_plan &p, const exec &e, limb *z, const fx &x, co
     }
     SBN4_REQUIRE(!p.bk || (basis && basis->head && basis->head->k >= p.bk), "fp exp: the plan's basis");
     fxr out{};
-    const status st = run(e, out, z, x, p.k, p.m1, tu, p.bk ? basis : nullptr, p.bk);
+    const status st = run(e, out, z, x, p.k, p.m1, tu, p.bk ? basis : nullptr, p.bk, fp_exp_method(p.method) == fp_exp_method::lean);
     SBN4_INVARIANT(st.ok(), "fp exp: a plan's frame runs it");
     return out;
 }
