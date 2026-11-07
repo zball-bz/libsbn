@@ -972,6 +972,14 @@
    ]
   },
   {
+   "name": "hrr_gate",
+   "sources": [
+    {
+     "path": "tests/gate/hrr_gate.cpp"
+    }
+   ]
+  },
+  {
    "name": "series_facts_gate",
    "sources": [
     {

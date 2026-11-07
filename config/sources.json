@@ -767,6 +767,13 @@
    "isa": "any"
   },
   {
+   "path": "src/nt/hrr.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
    "path": "src/series/facts.cpp",
    "language": "cxx",
    "group": "native",
