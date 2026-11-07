@@ -101,7 +101,7 @@ int main() {
     CHECK(method_of(true, 3074) == dioph && method_of(true, 3075) == burst);
     for (int m1 = 0; m1 < 2; ++m1) {
         const int64_t km = sbn4::plan::fp_exp_kmax(m1);
-        CHECK(km == (m1 ? 3145726 : int64_t(1) << 22));
+        CHECK(km == (m1 ? 3145726 : int64_t(1) << 30));
         sbn4::plan::fp_exp_plan p;
         allocation_watch_start();
         CHECK(sbn4::plan::fp_exp_query(km, m1, {0, 1}, p).ok() && p.frame_bytes > 0);

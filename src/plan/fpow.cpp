@@ -24,7 +24,12 @@ uint64_t own_bytes(int64_t k) noexcept { return uint64_t(NBUF) * take_bytes(uint
 fp_root_route route_of(uint64_t n) noexcept {
     return n == 1 ? fp_root_route::copy : n == 2 ? fp_root_route::sqrt : n == 3 ? fp_root_route::cbrt : fp_root_route::exp_log;
 }
-bool newton_takes(int64_t k, uint64_t n) noexcept { return n >= 4 && n <= fp_root_newton_nmax && k <= fp_root_kmax(); }
+bool newton_takes(int64_t k, uint64_t n) noexcept { return n >= 4 && n <= fp_root_newton_nmax && k <= fp_root_newton_kmax(); }
+// the k bound of an index: its routes' (copy, sqrt, cbrt, Newton to fp_root_newton_nmax; exp and log above), and its limit
+int64_t kmax_of(uint64_t n) noexcept { return n <= fp_root_newton_nmax ? fp_root_newton_kmax() : fp_root_kmax(); }
+uint32_t kmax_id(uint64_t n) noexcept {
+    return n <= fp_root_newton_nmax ? spec::limit_fp_root_newton_limbs.id : spec::limit_fp_root_limbs.id;
+}
 // Newton's own buffers (sf, y twice, the power twice, s y^n, 1 - s y^n, y d and d / n, two fitted operands), 2 k + 24 limbs
 constexpr int NNBUF = 10;
 uint64_t newton_own(int64_t k) noexcept { return uint64_t(NNBUF) * take_bytes(uint64_t(2 * k + 24) * 8); }
@@ -310,6 +315,7 @@ status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, uint64_t n,
 }  // namespace
 
 int64_t fp_root_kmax() noexcept { return std::min(fp_exp_kmax(false), fp_log_kmax()) - GUARD - 2; }
+int64_t fp_root_newton_kmax() noexcept { return fp_exp_kmax(false) - GUARD - 2; }
 
 // Newton where it was measured faster than exp / log (pinned, CPU 3, 4.55 GHz, 2026-11-06, bench/runs/2026-11-06_pow/
 // route_out2.txt: 19 n by 18 k), by y^n's products m = floor(log2 n) + popcount(n) - 1: from k = 1 for m <= 2 (n = 4), 4
@@ -336,9 +342,10 @@ status fp_root_query_route(int64_t k, uint64_t n, fp_root_route rt, const mul_li
                            const tuning &tu, const fp_exp_basis *basis) noexcept {
     SBN4_COUNT_QUERY_KEY(fp_root, uint64_t(k), n, unsigned(rt), lim.memory_bytes, lim.threads, &tu, basis);
     if (!n) return domain();
-    if (k > fp_root_kmax()) return size_limit(spec::limit_fp_root_limbs.id, k, fp_root_kmax());
+    if (k > kmax_of(n)) return size_limit(kmax_id(n), k, kmax_of(n));
     const fp_root_route nat = route_of(n);
-    if (rt == fp_root_route::newton ? !newton_takes(k, n) : rt != nat)   // (a forced route that cannot take (k, n): not a limit)
+    // (a forced route that cannot take (k, n): not a limit; exp and log end at fp_root_kmax)
+    if (rt == fp_root_route::newton ? !newton_takes(k, n) : rt != nat || (rt == fp_root_route::exp_log && k > fp_root_kmax()))
         return status{code::unsupported, subject::none, 0, uint64_t(k), uint64_t(n)};
     fp_root_plan q{};
     q.k = k;
@@ -371,7 +378,7 @@ status fp_root_fresh(const exec &e, fxr &out, limb *z, const fx &x, uint64_t n, 
         out = fxr{0, 0};
         return ok_status();
     }
-    if (k > fp_root_kmax()) return size_limit(spec::limit_fp_root_limbs.id, k, fp_root_kmax());
+    if (k > kmax_of(n)) return size_limit(kmax_id(n), k, kmax_of(n));
     fxr o{};
     const status st = run(e, o, z, x, k, n, fp_root_route_default(k, n), tu, basis, false);
     if (st.ok()) {

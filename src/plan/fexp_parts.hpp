@@ -30,9 +30,11 @@ constexpr int PMAX = int(fp_exp_basis_primes_max);   // a reduction's primes at 
 static_assert(PMAX >= NP);
 status insufficient(uint64_t needed, uint64_t limit) noexcept;
 constexpr int MMAX = 32;      // the series' blocks at most
-constexpr int DEPTH = 26;     // the binary splitting's levels at most (N < 2^25 terms)
+constexpr int DEPTH = 34;     // the binary splitting's levels at most (N < 2^33 terms: exp's chunks to EXP_MAX)
 constexpr int LEAF_L = 8;     // a word leaf's u at most this many limbs
 constexpr int64_t BURST_MAX = int64_t(1) << 22;   // the burst method's k at most (the fp operations' range)
+constexpr int64_t EXP_MAX = int64_t(1) << 30;     // exp's k at most (2026-11-08: p(n)'s exp(C), the lean ladder steps;
+                                                  // expm1, log, trig, the basis keep BURST_MAX)
 constexpr limb NFOLD = 15;    // burst: an integer part n <= NFOLD folded into the top limb's first chunk (else e^n;
                               // measured 2026-11-05: 1 -9 %, 3 -8 %, 8 -3 %, 12 -4 %, 16 -0.7 / +1.3 % at 8192 / 4102)
 constexpr int NFOLD_BITS = 4; // ceil(log2(NFOLD + 1)): the folded chunk's x < 2^NFOLD_BITS

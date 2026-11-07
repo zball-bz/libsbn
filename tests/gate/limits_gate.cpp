@@ -244,16 +244,25 @@ int main() {
         k_limit(sp::limit_fp_log_limbs, pl::fp_log_kmax(), [&](int64_t k) { pl::fp_log_plan p; return pl::fp_log_query(k, false, lim, p); });
         k_limit(sp::limit_fp_trig_limbs, pl::fp_trig_kmax(), [&](int64_t k) { pl::fp_trig_plan p; return pl::fp_trig_query(k, pl::fp_trig_fn::sin, lim, p); });
         k_limit(sp::limit_fp_hyp_limbs, pl::fp_hyp_kmax(), [&](int64_t k) { pl::fp_hyp_plan p; return pl::fp_hyp_query(k, pl::fp_hyp_fn::sinh, lim, p); });
-        k_limit(sp::limit_fp_root_limbs, pl::fp_root_kmax(), [&](int64_t k) { pl::fp_root_plan p; return pl::fp_root_query(k, 3, lim, p); });
+        // (an index past Newton's: exp and log; up to it: the cube root's and Newton's products, divisions and roots)
+        k_limit(sp::limit_fp_root_limbs, pl::fp_root_kmax(),
+                [&](int64_t k) { pl::fp_root_plan p; return pl::fp_root_query(k, pl::fp_root_newton_nmax + 1, lim, p); });
+        k_limit(sp::limit_fp_root_newton_limbs, pl::fp_root_newton_kmax(), [&](int64_t k) { pl::fp_root_plan p; return pl::fp_root_query(k, 3, lim, p); });
+        {
+            pl::fp_root_plan p;
+            CHECK(pl::fp_root_query(pl::fp_root_newton_kmax(), 1000, lim, p).ok() && p.route == uint8_t(pl::fp_root_route::newton));
+            CHECK(pl::fp_root_query_route(pl::fp_root_kmax() + 1, 1000, pl::fp_root_route::exp_log, lim, p).c == sbn4::code::unsupported);
+        }
         static const sbn4::core::limb half = sbn4::core::limb(1) << 63;
         const sbn4::fp::fx y{&half, 0, 1};   // y = 1/2: no integer limbs
         k_limit(sp::limit_fp_pow_limbs, pl::fp_pow_kmax(), [&](int64_t k) { pl::fp_pow_plan p; return pl::fp_pow_query(k, y, lim, p); });
     }
-    // p(n): beyond the exp's range for its first term and exp(C) (fp_exp_limbs)
+    // p(n): beyond its scope (pn_n: exp(C) and the first term within 2^22 limbs)
     {
         const unsigned __int128 nmax = sbn4::partitions::pn_n_max();
         sbn4::partitions::pn_plan p;
-        boundary(sp::limit_fp_exp_limbs, sbn4::partitions::pn_query(nmax, {}, p), sbn4::partitions::pn_query(nmax + 1, {}, p));
+        boundary(sp::limit_pn_n, sbn4::partitions::pn_query(nmax, {}, p), sbn4::partitions::pn_query(nmax + 1, {}, p));
+        bound(sp::limit_pn_n, uint64_t(nmax));
     }
     // fp calls: sin's argument exponent, tan near a pole, pow beyond the format
     {
@@ -306,9 +315,9 @@ int main() {
         const unsigned NM = pl::fp_exp_basis_primes_max;
         boundary(sp::limit_exp_basis_primes, se::exp_basis_query(NM, 5000, sl, ep), se::exp_basis_query(NM + 1, 5000, sl, ep));
         bound(sp::limit_exp_basis_primes, NM);
-        boundary(sp::limit_exp_basis_limbs, se::exp_basis_query(13, pl::fp_exp_kmax(false), sl, ep),
-                 se::exp_basis_query(13, pl::fp_exp_kmax(false) + 1, sl, ep));
-        bound(sp::limit_exp_basis_limbs, pl::fp_exp_kmax(false));
+        boundary(sp::limit_exp_basis_limbs, se::exp_basis_query(13, pl::fp_exp_basis_kmax(), sl, ep),
+                 se::exp_basis_query(13, pl::fp_exp_basis_kmax() + 1, sl, ep));
+        bound(sp::limit_exp_basis_limbs, pl::fp_exp_basis_kmax());
         boundary(sp::limit_trig_basis_primes, se::trig_basis_query(NM, 5000, sl, tp), se::trig_basis_query(NM + 1, 5000, sl, tp));
         bound(sp::limit_trig_basis_primes, NM);
         boundary(sp::limit_trig_basis_limbs, se::trig_basis_query(13, pl::fp_trig_kmax(), sl, tp),

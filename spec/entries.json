@@ -208,9 +208,9 @@
   {
    "id": 501,
    "name": "fp_exp_limbs",
-   "value": "4194305",
+   "value": "1073741825",
    "kind": "scope",
-   "derivation": "fp exp: k at most 2^22 limbs (the burst method's range, plan::fp_exp_kmax(false))."
+   "derivation": "fp exp: k at most 2^30 limbs (plan::fp_exp_kmax(false); 2026-11-08, p(n)'s exp(C): the burst method and its lean ladder steps, the binary splitting's DEPTH 34 levels)."
   },
   {
    "id": 502,
@@ -259,7 +259,14 @@
    "name": "fp_root_limbs",
    "value": "3145723",
    "kind": "scope",
-   "derivation": "fp root: k at most plan::fp_root_kmax()."
+   "derivation": "fp root, n > plan::fp_root_newton_nmax (exp and log): k at most plan::fp_root_kmax()."
+  },
+  {
+   "id": 513,
+   "name": "fp_root_newton_limbs",
+   "value": "1073741821",
+   "kind": "scope",
+   "derivation": "fp root, n <= plan::fp_root_newton_nmax (copy, sqrt, cbrt, Newton's inverse root: products, divisions and square roots): k at most plan::fp_root_newton_kmax() = 2^30 - 4 (fp exp's range less the guard; 2026-11-08, p(n)'s roots of exp(C))."
   },
   {
    "id": 509,
@@ -301,7 +308,7 @@
    "name": "exp_basis_limbs",
    "value": "4194305",
    "kind": "scope",
-   "derivation": "exp_basis_query: k at most plan::fp_exp_kmax(false)."
+   "derivation": "exp_basis_query: k at most plan::fp_exp_basis_kmax() = 2^22."
   },
   {
    "id": 523,
@@ -316,6 +323,13 @@
    "value": "2097145",
    "kind": "scope",
    "derivation": "trig_basis_query: k at most plan::fp_trig_kmax()."
+  },
+  {
+   "id": 601,
+   "name": "pn_n",
+   "value": "5261652731683781",
+   "kind": "scope",
+   "derivation": "partitions::pn_query: n at most partitions::pn_n_max() (2026-11-08: exp(C) and the first term within 2^22 limbs while phase B's terms are metered one by one; the exp's own range, 2^30 limbs, would reach about 3.4e20)."
   }
  ],
  "entries": [

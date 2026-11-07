@@ -35,7 +35,7 @@ struct exp_basis_plan {
 SBN4_PLAN_SHAPE(exp_basis_plan, plan_bytes_single);
 
 // The query (pure, no allocation): ok; unsupported (subject::size_limit) for n outside [1,
-// plan::fp_exp_basis_primes_max] or k outside [1, plan::fp_exp_kmax(false)]; insufficient (subject::memory_bytes,
+// plan::fp_exp_basis_primes_max] or k outside [1, plan::fp_exp_basis_kmax()]; insufficient (subject::memory_bytes,
 // needed = the quote) below the limits' memory.
 status exp_basis_query(unsigned n, int64_t k, const series_limits &, exp_basis_plan &) noexcept;
 // out (plan.bytes, 64-byte aligned) = the basis; e.stack plan.frame_bytes of room (rewound), e.team plan.threads ranks

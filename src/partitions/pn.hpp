@@ -74,10 +74,10 @@ struct pn_report {
 };
 
 // The query: pure, no allocation. ok; insufficient (subject::memory_bytes, needed = the last ladder step's quote)
-// below the limits' memory; unsupported for n beyond the methods' range (the exp's 2^22 limbs today: limit
-// fp_exp_limbs; a product past the L tier: 101).
+// below the limits' memory; unsupported for n beyond pn's scope (limit pn_n: exp(C) within 2^22 limbs while phase B's
+// terms are metered one by one) or a sub-plan's range (101).
 status pn_query(u128 n, const pn_limits &, pn_plan &) noexcept;
-// The largest n pn_query takes (above: unsupported, fp_exp_limbs; to 2^70 when the exp's range grows)
+// The largest n pn_query takes (above: unsupported, pn_n; the exp's 2^30 limbs would reach about 3.4e20)
 u128 pn_n_max() noexcept;
 // out (plan.limbs) = p(n); e.stack plan.frame_bytes, e.team at least plan.threads ranks. ok, or integrity when the
 // midpoint is not within the radius of an integer (the error analysis would be wrong; contract 04).

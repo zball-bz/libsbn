@@ -24,7 +24,8 @@
 namespace sbn4::plan {
 
 enum class fp_root_route : uint8_t { copy = 0, sqrt = 1, cbrt = 2, exp_log = 3, newton = 4 };
-// Newton's inverse root (docs/proofs/fp-pow.md section 4b) takes 4 <= n <= fp_root_newton_nmax at any k (to fp_root_kmax);
+// Newton's inverse root (docs/proofs/fp-pow.md section 4b) takes 4 <= n <= fp_root_newton_nmax at any k (to
+// fp_root_newton_kmax);
 // to fp_root_newton_inline_kmax its products and the inverse run inline (no frame), above it on fitted operands at quoted
 // shapes; the default takes it where it was measured faster (fp_root_route_default)
 inline constexpr uint64_t fp_root_newton_nmax = uint64_t(1) << 16;
@@ -43,12 +44,15 @@ static_assert(sizeof(fp_root_plan) == 32 && std::is_trivially_copyable_v<fp_root
               std::has_unique_object_representations_v<fp_root_plan>);
 SBN4_PLAN_SHAPE(fp_root_plan, plan_bytes_composite);
 
-// The largest k a plan takes (the pieces' ranges, less the guard limbs)
+// The largest k a plan takes (the pieces' ranges, less the guard limbs): for n > fp_root_newton_nmax (exp and log)
+// fp_root_kmax, for n <= fp_root_newton_nmax (copy, sqrt, cbrt, Newton's inverse root: products, divisions and square
+// roots; 2026-11-08, p(n)'s roots of exp(C)) fp_root_newton_kmax, exp's range less the guard
 int64_t fp_root_kmax() noexcept;
+int64_t fp_root_newton_kmax() noexcept;
 // The exp basis's limbs a call at k takes (its log and exp run at up to k + 3 limbs; plan/fhyp.hpp's fp_hyp_basis_k)
 constexpr int64_t fp_root_basis_k(int64_t k) noexcept { return k + 3; }
 // The plan at k for the index n (n >= 1): ok, insufficient (needed = the quote) below the limits' memory, unsupported
-// (subject::size_limit) above fp_root_kmax.
+// (subject::size_limit) above n's bound (fp_root_kmax: limit fp_root_limbs; fp_root_newton_kmax: fp_root_newton_limbs).
 status fp_root_query(int64_t k, uint64_t n, const mul_limits &, fp_root_plan &, const tuning &tu = default_tuning(),
                      const fp_exp_basis *basis = nullptr) noexcept;
 // The same with the route forced (probes, gates): unsupported where the route cannot take (k, n)

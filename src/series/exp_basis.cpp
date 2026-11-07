@@ -278,7 +278,8 @@ status exp_basis_query(unsigned n, int64_t k, const series_limits &lim, exp_basi
     SBN4_COUNT_QUERY(exp_basis);
     p = exp_basis_plan{};
     if (n < 1 || n > NMAX) return unsupported(spec::limit_exp_basis_primes.id, n, NMAX);
-    if (k < 1 || k > plan::fp_exp_kmax(false)) return unsupported(spec::limit_exp_basis_limbs.id, uint64_t(k), uint64_t(plan::fp_exp_kmax(false)));
+    if (k < 1 || k > plan::fp_exp_basis_kmax())
+        return unsupported(spec::limit_exp_basis_limbs.id, uint64_t(k), uint64_t(plan::fp_exp_basis_kmax()));
     shape S;
     first_primes(n, S.p);
     for (unsigned j = 0; j < n; ++j) S.omega[j] = omega_of(j, S.p[j]);

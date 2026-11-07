@@ -230,9 +230,9 @@ int main() {
         se::exp_basis_plan p;
         CHECK(se::exp_basis_query(0, 4500, {0, 1}, p).c == sbn4::code::unsupported);
         CHECK(se::exp_basis_query(pl::fp_exp_basis_primes_max + 1, 4500, {0, 1}, p).c == sbn4::code::unsupported);
-        CHECK(se::exp_basis_query(13, pl::fp_exp_kmax(false) + 1, {0, 1}, p).c == sbn4::code::unsupported);
+        CHECK(se::exp_basis_query(13, pl::fp_exp_basis_kmax() + 1, {0, 1}, p).c == sbn4::code::unsupported);
         allocation_watch_start();
-        CHECK(se::exp_basis_query(pl::fp_exp_basis_primes_max, pl::fp_exp_kmax(false), {0, 1}, p).ok());
+        CHECK(se::exp_basis_query(pl::fp_exp_basis_primes_max, pl::fp_exp_basis_kmax(), {0, 1}, p).ok());
         CHECK(allocation_watch_stop() == 0);
     }
     std::printf("fp_exp_basis_gate: %zu bases, exp %llu cases (worst |error| / 2^leps %.3f), expm1 %llu (worst %.3f), "

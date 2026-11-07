@@ -914,14 +914,16 @@ void shape_plan(u128 n, unsigned width, pn_plan &p) noexcept {
 }  // namespace
 
 namespace {
-// the exp's range bounds the first term and exp(C) (fp_exp_kmax)
+// pn's scope (limit pn_n, 2026-11-08): exp(C) and the first term within 2^22 limbs while phase B's terms are metered one
+// by one (the query's time grows with their count: 7.3M terms, 12 s at 1e20); the exp's own range is 2^30 limbs
+constexpr int64_t pn_exp_scope = int64_t(1) << 22;
 bool exp_in_range(u128 n) noexcept {
     const numbers v = numbers_of(n);
     const uint64_t N = terms_for(v.nd);
     int64_t lgN = 0;
     while ((uint64_t(1) << lgN) < N) ++lgN;
     const bigshape b1 = big_shape(v, -(lgN + 5) - 6, 1, 0, 1, 0, 0);
-    return exp_need_max(v.Cd, b1.lE - 3) <= plan::fp_exp_kmax(false);
+    return exp_need_max(v.Cd, b1.lE - 3) <= std::min(plan::fp_exp_kmax(false), pn_exp_scope);
 }
 }  // namespace
 
@@ -947,7 +949,7 @@ status pn_query(u128 n, const pn_limits &lim, pn_plan &p) noexcept {
             return status{code::insufficient, subject::memory_bytes, 0, p.frame_bytes, lim.memory_bytes};
         return ok_status();
     }
-    if (!exp_in_range(n)) return status{code::unsupported, subject::size_limit, spec::limit_fp_exp_limbs.id, 0, 0};
+    if (!exp_in_range(n)) return status{code::unsupported, subject::size_limit, spec::limit_pn_n.id, 0, 0};
     // the budget ladder: the width halved down to one rank (each step's quote metered)
     uint64_t last = 0;
     for (unsigned w = threads;; w = w / 2) {

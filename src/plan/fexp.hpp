@@ -88,9 +88,11 @@ SBN4_PLAN_SHAPE(fp_exp_plan, plan_bytes_composite);
 
 // The largest k of the dioph method (W + 1 working limbs and two more of x within the prime logs' limbs)
 int64_t fp_exp_dioph_max() noexcept;
-// The largest k a plan takes (unsupported above): exp's 2^22, expm1's where exp on its grid (4 k / 3 + 3 limbs) is
-// within it
+// The largest k a plan takes (unsupported above): exp's 2^30 (2026-11-08; beyond 2^22 limbs as burst or its lean
+// steps, the basis and dioph below), expm1's where exp on its grid (4 k / 3 + 3 limbs) is within 2^22
 int64_t fp_exp_kmax(bool m1) noexcept;
+// The largest k of an exp basis (exp_basis_query): 2^22
+int64_t fp_exp_basis_kmax() noexcept;
 
 // The query (pure, no allocation): ok; insufficient (subject::memory_bytes, needed = the quote) below the limits'
 // memory; unsupported (subject::size_limit) above the methods' range. k > 0. With a basis (an open view) the plan

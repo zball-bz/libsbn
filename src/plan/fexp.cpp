@@ -478,8 +478,9 @@ status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, bool m1, co
 }  // namespace
 
 int64_t fp_exp_dioph_max() noexcept { return tb::plog_limbs - 3; }
+int64_t fp_exp_basis_kmax() noexcept { return BURST_MAX; }
 int64_t fp_exp_kmax(bool m1) noexcept {
-    if (!m1) return BURST_MAX;
+    if (!m1) return EXP_MAX;
     int64_t k = (3 * BURST_MAX) / 4;
     while (expm1_exp_limbs(k) > BURST_MAX) --k;
     return k;
