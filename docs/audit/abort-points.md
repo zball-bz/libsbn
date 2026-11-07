@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 271，precondition 322，trap 10，95 个文件。
+合计：invariant 272，precondition 323，trap 10，95 个文件。
 
 ## src/api/fp.hpp
 
@@ -177,6 +177,7 @@
 ## src/core/ntt48/avx512/instance.hpp
 
 - invariant: ntt48 forward_mac: the dot's sides among the forwarded
+- invariant: ntt48 lean: a product's prime groups
 - invariant: ntt48 mac: a Flat plan of two terms
 - invariant: ntt48 plan geometry replay (×2)
 - invariant: ntt48 scratch sizer
@@ -637,6 +638,7 @@
 - precondition: ntt48_forward_mac: a two-term plan, r 64-byte aligned
 - precondition: ntt48_forward_n: 1 .. ntt48_forward_max sides
 - precondition: ntt48_mac: a two-term plan, r 64-byte aligned
+- precondition: ntt48_query_lean: 1 <= group < np, 4 <= np <= 10
 
 ## src/plan/radix.cpp
 

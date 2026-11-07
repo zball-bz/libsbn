@@ -117,7 +117,8 @@ void quoted(size_t an, size_t bn, bool square, unsigned w, unsigned pattern) {
               "at the quote w%u %zu x %zu", w, an, bn);
     const sbn4::status st = mul_query(an, bn, square, {p.frame_bytes - 1, w}, s);
     if (st.ok()) {
-        CHECK(s.frame_bytes < p.frame_bytes && (s.lean || s.threads == 1));
+        // (the PQ16 tiers' lean step, the caller alone, or the L tier's own ladder: a plan in prime groups)
+        CHECK(s.frame_bytes < p.frame_bytes && (s.lean || s.threads == 1 || s.ntt.lean));
         if (s.lean) ++leaner;
         sbn4::frame g(guard + guard_room - s.frame_bytes, s.frame_bytes);
         std::fill(r.begin(), r.end(), 0);

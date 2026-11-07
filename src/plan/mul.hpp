@@ -208,12 +208,15 @@ void sqr_s(core::limb *r, const core::limb *a, size_t n) noexcept;
 // ends and the query reports it (the product tier's limit id); null at execution, where the query refused such a shape
 // and an inner product past the tier breaks the composite's invariant. Rules a quote derives (another width, loaded)
 // keep it.
+// ntt_lean (2026-11-07): the L tier's linear Bailey products (not squares) in prime groups of at most this many
+// (ntt48_query_lean; 0: the plans of every prime at once), for a composite's lean step (fp exp's).
 struct mul_rule {
     const tuning *tu;
     unsigned threads;
     bool lean;
     bool loaded = false;
     status *beyond = nullptr;
+    uint8_t ntt_lean = 0;
 };
 
 // What a part takes: value-stack bytes (each take at its worst alignment), the most team ranks at once and the stack

@@ -98,6 +98,7 @@ struct Ctx {
     uint8_t *op[NP]; size_t obs;          /* product planes at SLOTO (fused path, §21 hybrid); NULL = in place at SLOT */
     int prm; unsigned writeback_a=0; size_t rms;
     int tile_nts=1;                       /* the tile's row-major product flush (DRFlush): NT stores (cached: probes) */
+    int q_lo=0, q_hi=NP;                  /* v4 lean (2026-11-07): the primes the rows pass writes (a prime group) */
     size_t lead=0;                        /* v4, rows of the middle product's long side (reversed): c.a * B^lead */                  /* CR_PRM (NOTES §26): the product planes are ROW-MAJOR (row vr at vr·rms, slot cv at
                                            * cv·SLOTO): the tile scatters its block image row by row through a line assembler
                                            * (write side), the fused pass reads each row as one sequential stream (no gather) */
@@ -315,8 +316,8 @@ void rows_fn(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
         }
         RP_T(t1);
         
-        /* 2. per prime */
-        for(int q = 0; q < NP; ++q){
+        /* 2. per prime (v4 lean: the group [q_lo, q_hi) alone) */
+        for(int q = c.q_lo; q < c.q_hi; ++q){
             const Prime &P = PS.P[q]; const PrimeV &pv = PS.V[q];
             RP_T(t2);
             const bool wide_prime=Lg==1 && RW==1 && wide && rows_prime(row,pieces,ncv,d,q,rev_wide);   /* v < ncv is never dead */

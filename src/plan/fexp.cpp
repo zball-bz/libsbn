@@ -346,8 +346,9 @@ fxr minus_one(limb *z, const limb *w, const fxr &r, int64_t L2, int64_t k, limb 
 
 // the products' and the fp routes' needs past the own buffers
 status needs(const geo &g, const mul_limits &rest, const tuning &tu, slot &S, mul_rule &rule,
-             uint64_t &bytes) noexcept {
+             uint64_t &bytes, unsigned ntt_lean = 0) noexcept {
     rule = mul_rule{&tu, rest.threads ? rest.threads : 1u, false};
+    rule.ntt_lean = uint8_t(ntt_lean);   // (the slot's L-tier products; the fp routes' by their limits)
     S = slot_of(size_t(g.cap), size_t(g.cap), rule);
     uint64_t b = slot_bytes(S);
     status short_st = ok_status();   // (a part short of room: its quote counted, the other parts still asked)
@@ -389,7 +390,7 @@ int64_t expm1_exp_limbs(int64_t k) noexcept { return (4 * k) / 3 + 3; }
 
 // bk: the plan's basis limbs (0: none); bs the basis then
 status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, bool m1, const tuning &tu, const fp_exp_basis *bs,
-           int64_t bk, bool lean = false) noexcept {
+           int64_t bk, bool lean = false, unsigned ntt_lean = 0) noexcept {
     const int64_t top = m1 ? fp::expm1_top(x) : fp::exp_top(x), L2 = top - k;
     const bool tiny = m1 && fp::expm1_tiny(x, 64 * L2 + 2);
     const int64_t ke = m1 && !tiny ? fp::exp_top(x) - L2 : k;   // exp's limbs on the grid (expm1: may exceed k)
@@ -406,7 +407,7 @@ status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, bool m1, co
     ctx c{&e, mul_rule{&tu, e.team.t ? e.team.width : 1u, false}, {}, &tu, take_bufs(e, g), g, g.cap};
     c.serial = g.method == M_LEAN;
     uint64_t pb = 0;
-    const status nq = needs(g, mul_limits{0, c.rule.threads}, tu, c.S, c.rule, pb);
+    const status nq = needs(g, mul_limits{0, c.rule.threads}, tu, c.S, c.rule, pb, c.serial ? ntt_lean : 0);
     if (!nq.ok()) return nq;
     auto expo = [&](limb *zz, int64_t kk, fxr &r) {
         return dio ? dioph_exp(c, zz, x, L2, kk, r, nullptr)
@@ -504,24 +505,31 @@ status fp_exp_query(int64_t k, bool m1, const mul_limits &lim, fp_exp_plan &p, c
     }
     if (!r.ok() && r.c != code::insufficient) return r;
     if (short_room || !r.ok() || (lim.memory_bytes && lim.memory_bytes < own + bytes)) {
-        // the ladder's next step for a burst exp: lean (its live buffers only, the chunks one after the other)
+        // the ladder's next steps for a burst exp: lean (its live buffers only, the chunks one after the other), then
+        // lean with the slot's L-tier products in prime groups of 2, then of 1 (ntt48_query_lean) and the division's
+        // within what the own buffers leave (its products' ladders); each step only where it quotes less than the
+        // one before
+        uint64_t last = own + bytes;
         if (q.method == uint8_t(fp_exp_method::burst) && !m1) {
             const geo gl = geo_of(kk, M_LEAN);
             const uint64_t ownl = own_bytes(gl);
-            const mul_limits restl{0, lim.threads};
-            uint64_t bl = 0;
-            const status rl = needs(gl, restl, tu, S, rule, bl);
-            if (!rl.ok()) return rl;
-            if (ownl + bl < own + bytes) {
-                if (lim.memory_bytes < ownl + bl) return insufficient(ownl + bl, lim.memory_bytes);
+            for (unsigned nl : {0u, 2u, 1u}) {
+                const mul_limits restl{nl ? (lim.memory_bytes > ownl ? lim.memory_bytes - ownl : 1) : 0, lim.threads};
+                uint64_t bl = 0;
+                const status rl = needs(gl, restl, tu, S, rule, bl, nl);
+                if (!rl.ok() && rl.c != code::insufficient) return rl;
+                if (ownl + bl >= last) continue;
+                last = ownl + bl;
+                if (!rl.ok() || lim.memory_bytes < last) continue;
                 q.method = uint8_t(fp_exp_method::lean);
+                q.ntt_lean = uint8_t(nl);
                 q.J = 64;
-                q.frame_bytes = ownl + bl;
+                q.frame_bytes = last;
                 p = q;
                 return ok_status();
             }
         }
-        return insufficient(own + bytes, lim.memory_bytes);
+        return insufficient(last, lim.memory_bytes);
     }
     q.frame_bytes = own + bytes;
     p = q;
@@ -538,7 +546,8 @@ fxr fp_exp_execute(const fp_exp_plan &p, const exec &e, limb *z, const fx &x, co
     }
     SBN4_REQUIRE(!p.bk || (basis && basis->head && basis->head->k >= p.bk), "fp exp: the plan's basis");
     fxr out{};
-    const status st = run(e, out, z, x, p.k, p.m1, tu, p.bk ? basis : nullptr, p.bk, fp_exp_method(p.method) == fp_exp_method::lean);
+    const status st = run(e, out, z, x, p.k, p.m1, tu, p.bk ? basis : nullptr, p.bk,
+                          fp_exp_method(p.method) == fp_exp_method::lean, p.ntt_lean);
     SBN4_INVARIANT(st.ok(), "fp exp: a plan's frame runs it");
     return out;
 }

@@ -33,7 +33,11 @@ struct ntt48_plan {
     uint8_t rows_stored;             // a linear Bailey plan's stored spectrum holds b's rows alone (the caller's choice,
                                      // the same for ntt48_forward and ntt48_apply): each application's tile transforms
                                      // its columns (no column pass written back and read again; 2026-11-03)
-    uint8_t reserved[4];
+    uint8_t lean;                    // the budget ladder's lean step (2026-11-07; a linear Bailey product, not a square):
+                                     // its primes in groups of `lean` (1 .. np - 1), each group's rows, tile and inverse
+                                     // rows on np + lean planes (b's np planes hold the products, a's group shares
+                                     // `lean`), then one emit; 0: every prime at once (2 np planes)
+    uint8_t reserved[3];
 };
 static_assert(sizeof(ntt48_plan) <= 128);
 SBN4_PLAN_SHAPE(ntt48_plan, plan_bytes_single);
