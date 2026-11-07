@@ -3,6 +3,10 @@
 // 1/16-octave grid to 20000; the run's check (midpoint within the radius of p(n)) on every one; the result on a team
 // of 4 equal to one rank's at n = 10^5 .. 10^8; storage of exactly the quote.
 #include "partitions/pn.hpp"
+#include "partitions/cospi.hpp"
+#include "api/fp.hpp"
+#include "series/constant.hpp"
+#include <numeric>
 #include "support/gate.hpp"
 #include "team/team.hpp"
 #include <cmath>
@@ -84,9 +88,59 @@ void exact(unsigned n) {
                                     double(rep.distance), double(rep.radius));
 }
 
+// cospi against the fp cosine of pi a / b (pi by the constants engine): both within 2^leps
+void cospi_check() {
+    std::vector<uint8_t> mem(size_t(1) << 28);
+    frame f(mem.data(), mem.size());
+    const exec e{f, team_view{}};
+    gate::rng r(77);
+    const int64_t limbs_set[] = {1, 2, 4, 9, 33, 130, 520};
+    // pi to 600 limbs
+    series::series_limits sl;
+    series::series_switches sw;
+    series::constant_plan *cp = f.take<series::constant_plan>(1);
+    CHECK(series::constant_query(series::constant_id::pi, -64 * 600 - 128, sl, sw, *cp).ok());
+    fp::limb *zp = f.take<fp::limb>(size_t(cp->limbs));
+    const fp::fxr rp = series::constant_execute(*cp, e, zp);
+    const fp::fx pi{zp, rp.e, rp.ns};
+    unsigned checked = 0;
+    for (int64_t L : limbs_set)
+        for (int t = 0; t < (L > 100 ? 6 : 40); ++t) {
+            uint64_t b = t < 10 ? 3 + uint64_t(t) * 7 : 3 + r() % (t < 30 ? 5000 : (1u << 20));
+            uint64_t a = 1 + r() % ((b - 1) / 2);
+            while (std::gcd(a, b) != 1 || 2 * a >= b) a = 1 + r() % ((b - 1) / 2);
+            const int64_t leps = -64 * L;
+            frame_scope sc(f);
+            std::vector<fp::limb> z(size_t(L) + 4);
+            const fp::fxr c = cospi(e, z.data(), a, b, leps);
+            // the reference: theta = pi a / b within 2^(leps - 4), cos within 2^(leps - 2)
+            fp::limb aw = a, bw = b;
+            const fp::fx af{&aw, 1, 1}, bf{&bw, 1, 1};
+            std::vector<fp::limb> t1(size_t(L) + 16), th(size_t(L) + 16), rc(size_t(L) + 16), df(size_t(L) + 16);
+            fp::fxr o1, o2, o3;
+            CHECK(fp::mul(e, o1, t1.data(), pi, af, leps - 4 + 64).ok());
+            const fp::fx t1f{t1.data(), o1.e, o1.ns};
+            CHECK(fp::div(e, o2, th.data(), t1f, bf, leps - 4).ok());
+            const fp::fx thf{th.data(), o2.e, o2.ns};
+            CHECK(fp::cos(e, o3, rc.data(), thf, leps - 2).ok());
+            const fp::fx cv{z.data(), c.e, c.ns}, rv{rc.data(), o3.e, o3.ns};
+            const fp::fxr d = core::fp::sub(df.data(), cv, rv, leps - 4);
+            const fp::fx dv{df.data(), d.e, d.ns};
+            // |d| < 2^leps + the reference's 2^(leps - 1) + the subtraction's 2^(leps - 4)
+            long double dm = 0;   // |d| / 2^leps
+            for (int64_t i = fp::len(dv.ns) - 1, j = 0; i >= 0 && j < 2; --i, ++j)
+                dm += ldexpl((long double)dv.d[i], int(64 * (dv.e - fp::len(dv.ns) + i) - leps));
+            const bool ok = dm < 1.6L;
+            CHECK_MSG(ok, "cospi(%llu / %llu) at %lld limbs off", (unsigned long long)a, (unsigned long long)b, (long long)L);
+            ++checked;
+        }
+    std::printf("cospi: %u values against the fp cosine\n", checked);
+}
+
 }  // namespace
 
 int main() {
+    cospi_check();
     const double t0 = gate::seconds();
     exact_upto(20000);
     for (unsigned n = 0; n <= 3000; ++n) exact(n);

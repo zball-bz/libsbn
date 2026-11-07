@@ -45,6 +45,8 @@ struct pn_plan {
     int64_t l1;              // log2 of the first term's bound (M U at k = 1), rounded up
     int64_t leps_pi, leps_s, leps_c, leps_ci, leps_g;   // the shared values' errors
     uint64_t chunk_min;      // phase C chunks: max(chunk_min, k / 32) terms
+    uint64_t root_max;       // terms k <= root_max (within phase B) take exp(C / k) = exp(C)^(1/k)
+    int64_t leps_e1;         // exp(C)'s error then
     uint64_t frame_bytes;    // the value stack the run takes (an upper bound)
     uint64_t rank_frame;     // a rank's frame in phase C
     uint64_t sieve_bytes, cursor_bytes;
@@ -52,7 +54,7 @@ struct pn_plan {
     f64 r_bound;             // Rademacher's bound alone
     uint32_t threads, small; // ranks; small: n <= pn_small_max (no series)
 };
-SBN4_JOB_PLAN_SHAPE(pn_plan, 184);
+SBN4_JOB_PLAN_SHAPE(pn_plan, 200);
 
 // What a run reports.
 struct pn_report {
@@ -60,6 +62,7 @@ struct pn_report {
     f64 radius;
     uint64_t terms_nonzero;  // terms with A_k(n) != 0
     uint64_t limbs;          // p(n)'s limbs (normalized)
+    uint64_t ns_shared, ns_big, ns_rest, ns_pi;   // the phases' wall time (phase A, its pi alone, B, C; CLOCK_MONOTONIC)
 };
 
 // The query: pure, no allocation. ok; insufficient (subject::memory_bytes, needed = the quote) below the limits'

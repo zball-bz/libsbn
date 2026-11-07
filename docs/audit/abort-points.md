@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 269，precondition 309，trap 10，93 个文件。
+合计：invariant 269，precondition 311，trap 10，94 个文件。
 
 ## src/api/fp.hpp
 
@@ -335,6 +335,11 @@
 - invariant: poly sieve: the primes within the table's room
 - invariant: poly sieve: the root table is the plan's
 - precondition: poly sieve: the cursor's range within the plan's
+
+## src/partitions/cospi.cpp
+
+- precondition: cospi: 0 < a / b < 1/2
+- precondition: cospi: an fp call within its frame
 
 ## src/partitions/pn.cpp
 

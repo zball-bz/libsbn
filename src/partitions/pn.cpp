@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // p(n) by the Hardy-Ramanujan-Rademacher series (partitions/pn.hpp; docs/design/partitions.md, docs/proofs/partitions.md).
 #include "partitions/pn.hpp"
+#include "partitions/cospi.hpp"
 #include "api/fp.hpp"
 #include "common/check.hpp"
 #include "gen/entries.hpp"
@@ -12,6 +13,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <ctime>
 
 namespace sbn4::partitions {
 
@@ -132,6 +134,9 @@ void acc_add(limb *acc, uint64_t acc_limbs, const limb *a, uint64_t n) noexcept 
 struct shared {
     numbers v;
     fx pi, C, Cinv, G[2][2];
+    fx E1{nullptr, 0, 0};    // exp(C) within 2^leps_e1 (phase B's roots), or none
+    uint64_t root_max = 0;
+    bool cospi_on = true;    // cosines by cospi where cospi_min_limbs(b) says
     int64_t e, T;
     u128 n;
 };
@@ -175,11 +180,27 @@ void term(const shared &S, const exec &ex, uint64_t k, const nt::hrr_value &hv, 
     fxr rx;
     must(fp::div(ex, rx, zx, Ct, kf, lx - 1));
     const fx x{zx, rx.e, rx.ns};
-    // E = exp(x) within 2^lE
-    limb *zE = st.take<limb>(size_t(fp::exp_need(x, lE)) + 1);
-    fxr rE;
-    must(fp::exp(ex, rE, zE, x, lE));
-    const fx E{zE, rE.e, rE.ns};
+    // E = exp(x) within 2^lE: from E1 = exp(C) by a k-th root where the plan says so (k <= root_max; proofs 4.2), else
+    // its own exp
+    fx E;
+    if (S.E1.d && k <= S.root_max) {
+        if (k == 1) {
+            E = trunc(S.E1, lE - 1);
+        } else {
+            // E1's error enters E1^(1/k) divided by k E1 / E_k >= 2^(lk - 1 + (C / ln 2)(1 - 1/k) - 1)
+            const int64_t gap = int64_t(std::floor(S.v.Cd / ln2 * (1.0 - 1.0 / double(k)))) - 1 + lk - 1;
+            const fx E1t = trunc(S.E1, lE - 2 + gap);
+            limb *zE = st.take<limb>(size_t(fp::root_need(E1t, k, lE - 1)) + 1);
+            fxr rE;
+            must(fp::root(ex, rE, zE, E1t, k, lE - 1));
+            E = fx{zE, rE.e, rE.ns};
+        }
+    } else {
+        limb *zE = st.take<limb>(size_t(fp::exp_need(x, lE)) + 1);
+        fxr rE;
+        must(fp::exp(ex, rE, zE, x, lE));
+        E = fx{zE, rE.e, rE.ns};
+    }
     // y = k (1 / C) within 2^(ly - 1); w = 1 - y within 2^ly
     const fx Cit = trunc(S.Cinv, ly - 2 - lk);
     const fx y = mul0(ex, Cit, kf, ly - 2);
@@ -207,6 +228,13 @@ void term(const shared &S, const exec &ex, uint64_t k, const nt::hrr_value &hv, 
         fx P{nullptr, 0, 0};
         for (unsigned i = 0; i < hv.count; ++i) {
             const uint64_t a = hv.angle[i].num, b = hv.angle[i].den;
+            if (S.cospi_on && -(lc - 2) / 64 >= cospi_min_limbs(b) && b < (uint64_t(1) << 40)) {   // (partitions/cospi.hpp)
+                limb *zc = st.take<limb>(size_t(-((lc - 3) >> 6)) + 2);
+                const fxr rc = cospi(ex, zc, a, b, lc - 1);
+                const fx cv{zc, rc.e, rc.ns};
+                P = i ? mul0(ex, P, cv, lc - 1) : cv;
+                continue;
+            }
             const bool use_cos = 4 * a <= b;   // else cos(pi a / b) = sin(pi (b - 2a) / 2b)
             limb nw = use_cos ? a : b - 2 * a, dw = use_cos ? b : 2 * b;
             const fx nf{&nw, 1, 1}, df{&dw, 1, 1};
@@ -243,6 +271,12 @@ void term(const shared &S, const exec &ex, uint64_t k, const nt::hrr_value &hv, 
     const uint64_t rn = round_scaled(r, t, s);
     const bool negative = (hv.sign < 0) != bool(t.ns & fp::sign_bit);
     acc_add(negative ? neg : pos, acc_limbs, r, rn);
+}
+
+uint64_t now_ns() noexcept {
+    timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return uint64_t(t.tv_sec) * 1000000000u + uint64_t(t.tv_nsec);
 }
 
 // k's factorization by trial division (phase B: small k)
@@ -388,6 +422,8 @@ status pn_query(u128 n, const pn_limits &lim, pn_plan &p) noexcept {
     const int64_t Wc = p.kb < p.N ? work_limbs(v, p.kb + 1, p.e) : 0;
     p.rank_acc_limbs = ((uint64_t((double(Wc) * 64 + double(p.e) + 128) / 64) + 3) + 7) & ~uint64_t(7);
     p.chunk_min = 256;
+    p.root_max = p.kb;
+    p.leps_e1 = p.T - int64_t(std::ceil(v.log2g[1][0] + 1.0)) - 2;
     // memory (a bound; the exact quote is the next step: docs/design/partitions.md 7)
     const unsigned th = p.threads;
     const uint64_t shared_bytes = uint64_t(10 * (W1 + 8)) * 8;
@@ -443,6 +479,7 @@ status pn_execute(const pn_plan &p, const exec &e, limb *out, pn_report &rep) no
     S.e = p.e, S.T = p.T, S.n = n;
     const unsigned width = e.team.width ? (e.team.width < p.threads ? e.team.width : p.threads) : 1;
     const exec ex{st, width > 1 ? team_part(e.team, 0, width) : team_view{}};
+    const uint64_t t0 = now_ns();
     // phase A: pi
     {
         series::series_limits sl;
@@ -454,6 +491,7 @@ status pn_execute(const pn_plan &p, const exec &e, limb *out, pn_report &rep) no
         const fxr r = series::constant_execute(*cp, ex, z);
         S.pi = fx{z, r.e, r.ns};
     }
+    rep.ns_pi = now_ns() - t0;
     // sqrt(24 n - 1), C = pi s / 6, 1 / C
     limb m24[2];
     {
@@ -517,6 +555,15 @@ status pn_execute(const pn_plan &p, const exec &e, limb *out, pn_report &rep) no
     std::memset(pos, 0, p.acc_limbs * 8);
     std::memset(neg, 0, p.acc_limbs * 8);
     uint64_t nonzero = 0;
+    if (p.root_max) {
+        limb *zE = st.take<limb>(size_t(fp::exp_need(S.C, p.leps_e1)) + 1);
+        fxr rE;
+        must(fp::exp(ex, rE, zE, S.C, p.leps_e1));
+        S.E1 = fx{zE, rE.e, rE.ns};
+        S.root_max = p.root_max;
+    }
+    const uint64_t t1 = now_ns();
+    rep.ns_shared = t1 - t0;
     // phase B
     for (uint64_t k = 1; k <= p.kb; ++k) {
         const nt::hrr_value hv = nt::hrr_eval(k, factor_small(k), n);
@@ -524,6 +571,8 @@ status pn_execute(const pn_plan &p, const exec &e, limb *out, pn_report &rep) no
         ++nonzero;
         term(S, ex, k, hv, pos, neg, p.acc_limbs);
     }
+    const uint64_t t2 = now_ns();
+    rep.ns_big = t2 - t1;
     // phase C
     if (p.kb < p.N) {
         frame_scope cs(st);
@@ -555,6 +604,7 @@ status pn_execute(const pn_plan &p, const exec &e, limb *out, pn_report &rep) no
             acc_add(neg, p.acc_limbs, rp + p.rank_acc_limbs, p.rank_acc_limbs);
         }
     }
+    rep.ns_rest = now_ns() - t2;
     // the sum: pos - neg = S 2^e; p(n) = round(S); the check |S - p(n)| <= radius
     const limb borrow = core::sub_n(pos, pos, neg, size_t(p.acc_limbs));
     SBN4_REQUIRE(!borrow, "pn: a positive sum");
