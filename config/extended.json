@@ -361,6 +361,20 @@
    "args": [
     "extended"
    ]
+  },
+  {
+   "name": "pn_extended",
+   "sources": [
+    {
+     "path": "tests/gate/pn_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch"
+   ],
+   "args": [
+    "extended"
+   ]
   }
  ]
 }

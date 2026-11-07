@@ -1,13 +1,20 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // p(n) (partitions/pn.hpp) against Euler's pentagonal recurrence in exact integers for every n to 3000 and on a
 // 1/16-octave grid to 20000; the run's check (midpoint within the radius of p(n)) on every one; the result on a team
-// of 4 equal to one rank's at n = 10^5 .. 10^8; storage of exactly the quote.
+// of 4 equal to one rank's at n = 10^5 .. 10^8; storage of exactly the quote. Independent references
+// (tests/support/pn_digests.hpp, tools/refs/pn_digests.py): FLINT's decimal digests (SHA-256, digit count, first and
+// last 20 digits) of p(n) for n to 1.2e8, and Fungrim's p(10^k) (the value, or its first 50 digits rounded to nearest,
+// and the digit count) to k = 9. `extended` (config/extended.json pn_extended): the digests from 1e9 to 1e13 on one rank
+// and on the team, Fungrim's to k = 15.
 #include "partitions/pn.hpp"
 #include "partitions/cospi.hpp"
 #include "api/fp.hpp"
 #include "series/constant.hpp"
 #include <numeric>
+#include "plan/radix.hpp"
 #include "support/gate.hpp"
+#include "support/pn_digests.hpp"
+#include "support/sha256.hpp"
 #include "team/team.hpp"
 #include <cmath>
 #include <cstring>
@@ -77,6 +84,52 @@ std::vector<uint64_t> run(u128 n, unsigned width, pn_report &rep, int64_t team_l
               double(rep.radius));
     out.resize(rep.limbs);
     return out;
+}
+
+// p(n)'s decimal digits (from the run's limbs)
+std::string decimal(const std::vector<uint64_t> &v, unsigned width) {
+    static const uint8_t ascii[10] = {'0', '1', '2', '3', '4', '5', '6', '7', '8', '9'};
+    plan::format_shape fs;
+    fs.base = 10, fs.limbs = v.size(), fs.exponent = 0;
+    plan::format_plan fp;
+    CHECK(plan::format_query(fs, ascii, plan::mul_limits{0, width}, fp).ok());
+    std::vector<uint8_t> mem(fp.frame_bytes + 64), out(fp.layout.bytes);
+    frame f(mem.data() + (64 - (uintptr_t(mem.data()) & 63)) % 64, fp.frame_bytes);
+    const plan::format_result r =
+        plan::format_execute(fp, exec{f, width > 1 ? team_view{crew, 0, width} : team_view{}}, out.data(), v.data());
+    return std::string(reinterpret_cast<const char *>(out.data()) + r.integer_first,
+                       size_t(fp.layout.integer_digits - r.integer_first));
+}
+// the decimal string to 50 significant digits, rounded to nearest (all of it when shorter): Fungrim's form
+std::string round50(const std::string &s) {
+    if (s.size() <= 50) return s;
+    std::string r = s.substr(0, 50);
+    if (s[50] >= '5') {
+        size_t i = 50;
+        while (i && r[i - 1] == '9') r[--i] = '0';
+        if (i) ++r[i - 1];
+        else r = "1" + r.substr(0, 49);
+    }
+    return r;
+}
+unsigned referenced = 0;
+void digest(const pn_refs::digest &d, unsigned width) {
+    pn_report rep;
+    const std::string s = decimal(run(d.n, width, rep), width);
+    const bool ok = s.size() == d.digits && sha256::of(s.data(), s.size()) == d.sha256;
+    CHECK_MSG(ok, "p(%llu) on %u ranks: %zu digits %.20s..%.20s, FLINT's %llu %s..%s", (unsigned long long)d.n, width,
+              s.size(), s.c_str(), s.size() >= 20 ? s.c_str() + s.size() - 20 : "", (unsigned long long)d.digits, d.first,
+              d.last);
+    ++referenced;
+}
+void power(const pn_refs::power &q, unsigned width) {
+    u128 n = 1;
+    for (unsigned i = 0; i < q.k; ++i) n *= 10;
+    pn_report rep;
+    const std::string s = decimal(run(n, width, rep), width);
+    CHECK_MSG(s.size() == q.digits && round50(s) == q.leading, "p(10^%u) on %u ranks: %zu digits %.50s, Fungrim's %llu %s",
+              q.k, width, s.size(), s.c_str(), (unsigned long long)q.digits, q.leading);
+    ++referenced;
 }
 
 void exact(unsigned n) {
@@ -155,9 +208,18 @@ void cospi_check() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char **argv) {
+    const bool extended = argc > 1 && !std::strcmp(argv[1], "extended");
     cospi_check();
     const double t0 = gate::seconds();
+    // the references on one rank: FLINT's digests and Fungrim's p(10^k) (the gate's to 1.2e8 and 10^9; under a
+    // sanitizer to 1e6 and 10^6; extended: the larger ones)
+    const double ref_top = gate::asan || gate::tsan ? 1.1e6 : 2e8;
+    for (const pn_refs::digest &d : pn_refs::digests)
+        if (d.extended == extended && (extended || double(d.n) <= ref_top)) digest(d, 1);
+    const unsigned kmin = extended ? 10 : 0, kmax = extended ? 13 : gate::asan || gate::tsan ? 6 : 9;
+    for (const pn_refs::power &q : pn_refs::fungrim)
+        if (q.k >= kmin && q.k <= kmax) power(q, 1);
     exact_upto(20000);
     for (unsigned n = 0; n <= 3000; ++n) exact(n);
     for (int i = 0;; ++i) {
@@ -186,6 +248,12 @@ int main() {
             CHECK(team_prepare(&crew, o, ts.data(), ts.size()).ok());
             crew_width = o.width;
         }
+        if (extended && crew) {   // the extended references on the team (Fungrim's to 10^15 there alone)
+            for (const pn_refs::digest &d : pn_refs::digests)
+                if (d.extended) digest(d, crew_width);
+            for (const pn_refs::power &q : pn_refs::fungrim)
+                if (q.k >= 10 && q.k <= 15) power(q, crew_width);
+        }
         const double top = gate::asan || gate::tsan ? 1e6 : 1e8;
         for (double nd = 1e5; nd <= top; nd *= 10) {
             const u128 n = u128(nd);
@@ -203,6 +271,6 @@ int main() {
         }
         if (crew) team_destroy(crew);
     }
-    std::printf("pn_gate: %.2f s\n", gate::seconds() - t0);
-    return gate::finish("pn_gate");
+    std::printf("pn_gate: %u references (FLINT's digests, Fungrim's p(10^k)), %.2f s\n", referenced, gate::seconds() - t0);
+    return gate::finish(extended ? "pn_extended" : "pn_gate");
 }

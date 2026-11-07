@@ -390,7 +390,12 @@ p(10²¹) 只有约 8V，要做 L 层乘积省内存（逐素数、增量 CRT）
 - lean 在 team 上的块是串行的（乘积在 team 上），10²⁰ 的 exp(C) 3416 s；看能否让块的二分在 team 上分叉而不各带一套缓冲区。
 - pn 的计划还没有声明 worker 的栈（契约 07）；实测中项最多 125 KB，在 team 默认的 256 KiB 以内。
 - 大项与中项的门槛 2¹⁵ 要实测（W16）。
-- 第 4 项：FLINT 摘要与已发表的值放进扩展层；第 3 项：小项的提速。
+- 第 3 项：小项的提速。
+
+**第 4 项（2026-11-08）：FLINT 摘要与已发表的值：**
+- `tools/refs/pn_digests.py` 用 FLINT 3.7 的 partitions_fmpz_fmpz 算 15 个 n 的十进制摘要（SHA-256、位数、首尾 20 位），写 `tests/support/pn_digests.hpp`；同一个头文件带 Fungrim 的 p(10^k) 表（k = 0..21，到 50 位，MIT），工具用 FLINT 核对了 k ≤ 13 的抄录。
+- 陷阱：Fungrim 的 50 位是四舍五入的（p(10¹²) 的第 50 位进了位），比较要把真值的前 51 位舍入到 50 位，不能截取 49 位。
+- pn_gate：摘要到 1.2·10⁸、Fungrim 到 10⁹（0.16 s）；pn_extended：摘要 10⁹–10¹³ 一个 rank 和 4 个 rank、Fungrim 到 10¹⁵（18 s）。
 
 ## 8. 主人已定（2026-11-07）
 
