@@ -204,6 +204,25 @@
     "bench/ndjson/plantime.cpp"
    ],
    "layouts": 2
+  },
+  {
+   "name": "addbench",
+   "group": "native",
+   "sources": [
+    "bench/ndjson/addbench.cpp",
+    "bench/ndjson/addv4.cpp"
+   ],
+   "comp_env": {
+    "include": "ADDBENCH_COMP_INCLUDE",
+    "link": "ADDBENCH_COMP_LINK",
+    "flags": [
+     "-DADDB_GMP=1"
+    ],
+    "sources": [
+     "bench/ndjson/addcomp.c"
+    ]
+   },
+   "layouts": 2
   }
  ]
 }

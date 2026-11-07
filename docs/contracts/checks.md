@@ -4,13 +4,13 @@
 （v4-1024u 对 v3 main-1008，不再计时）。扩展层（主人 2026-11-07）：每项至多 60 s、整层至多 10 min，手动跑
 （`tools/build.py extended [--only NAME]`，config/extended.json，在基准锁下、构建 CPU 上，不与计时同时）；门禁仍 ≤ 5 s。
 
-审计（2026-11-07，只读，两路并行）：46 条，已实现 11、部分 29、缺 6（不含外存 02-8、p(n) 04-7）。进度：表中状态为"已实现"的 37 行（批 4 进行中；批 1 后记作 17，与表中行数不符，以表为准）。下表随进度更新；"批"是
+审计（2026-11-07，只读，两路并行）：46 条，已实现 11、部分 29、缺 6（不含外存 02-8、p(n) 04-7）。进度：表中状态为"已实现"的 38 行（批 4 进行中；批 1 后记作 17，与表中行数不符，以表为准）。下表随进度更新；"批"是
 计划的顺序：1 构建期与静态检查，2 门禁的小缺口，3 扩展测试层与全部入口的规格数据，4 规划类检查，5 数值类检查，6 bh 指标，
 7 W16 验收与定稿。
 
 | # | 检查 | 现状（2026-11-07） | 还缺 | 批 |
 |---|---|---|---|---|
-| 01-1 | 1–4 limb 的 mul、add 不慢于 GMP mpn（bh） | perf_mul_v4 有 GMP 行；mul 0.61–0.73，sqr 3 limb 1.022 | add_n 对 GMP 的 bh 行 | 6 |
+| 01-1 | 1–4 limb 的 mul、add 不慢于 GMP mpn（bh） | 已实现（批 6）：bench/ndjson/addbench.cpp（bh v4-1107p，bench/runs/2026-11-07_addbench）：同进程交替、调用点对称，9 个进程：add_n 在 1–4 limb 为 GMP 的 1.01、1.00、1.00、0.98（同一份 GMP 6.3.0 汇编，噪声内），sub_n ≤ 1.01，mul 0.61–0.83，sqr 0.62–0.79（到 16 limb 0.40、0.56）；先前 perf_mul_v4 的 sqr 3 limb 1.022 是另一 harness 的旧数 | — | — |
 | 01-2 | 查询加 prepare 在 bh 单独显示 | 已实现（批 6）：bench/ndjson/plantime.cpp（bh v4-1107p，bench/runs/2026-11-07_plantime）：15 个计划入口每个尺寸三种模式 query（本运算的计划层查询）、execute（执行，prepare 与按规则重算的子计划在内）、fresh（一次调用），bh 上同一方法的三条曲线；作业计划的 prepare / 释放（外存）随契约 06、07 | — | — |
 | 01-3 | 分配监视 | 已实现（批 2）：gate::watched（tests/support/gate.hpp）；gcd、gcdext、jacobi、gcd_leaf、fp_pow、fp_rootn、fold、linear、div_short、radix_leaf 和 5 个 team 门禁补上（team 的工作线程一起算） | — | — |
 | 01-4 | "上界 + 保护页"的栈上跑最大尺寸 | 已实现（批 3）：spec 新增 47 个组合入口（tier C：整数一次调用 14、fp 一次调用 26、常数与级数 4、筛 3），各有机器栈上界；stack_gate 在保护栈上逐个跑（门禁 1/2 倍频程到各自上限，1.07 s；扩展层到 4M limb、常数到 2^19，38 s），每个 tier C 入口必须有对应的跑法。顺带：spec 的 mul_ntt48 栈上界写的是 131072，但 9、10 个素数的 Flat 计划用到 145288 B（计划自己报的是 160 KiB），改成 163840，ntt48_gate 现在强制 np 4..10 的 Flat 和 Bailey 检查；PQ16 在扩展层到本级上限（平衡 55109 limb） | 球层、C++ 层的入口（契约 08） | — |
