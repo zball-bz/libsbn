@@ -163,4 +163,93 @@ inline bool value_ok(fn f, const fx &x, const fx &zf, int64_t leps) {
     return f <= TANH ? forward_ok(f, x, zf, leps) : inverse_ok(f, x, zf, leps);
 }
 
+// ---- the format's exponent ends (x.e near +-2^55: no exp reference reaches them) ----
+
+// v - w exactly at a common base 2^G (G at or below both grids and below `floor`): sign and |v - w| 2^-G; v, w signed
+struct diffv {
+    big m;      // |v - w| 2^-G
+    int64_t G;
+};
+inline diffv diff_at(const fx &v, const fx &w, int64_t floor) {
+    const int64_t nv = sbn4::fp::len(v.ns), nw = sbn4::fp::len(w.ns);
+    int64_t G = floor;
+    if (nv) G = std::min(G, 64 * (v.e - nv));
+    if (nw) G = std::min(G, 64 * (w.e - nw));
+    auto mag = [&](const fx &a, int64_t n) {
+        big A(a.d, a.d + n);
+        trim(A);
+        return n ? shl(A, 64 * (a.e - n) - G) : big{};
+    };
+    const sv a{mag(v, nv), nv && (v.ns & sbn4::fp::sign_bit)}, b{mag(w, nw), nw && (w.ns & sbn4::fp::sign_bit)};
+    return diffv{sadd(a, sneg(b)).m, G};
+}
+// |d 2^G| <= 2^leps - 2^(leps - 64): the room left for a remainder below 2^(leps - 64)
+inline bool within_less(const diffv &d, int64_t leps) {
+    const int64_t s = leps - 64 - d.G;   // (G <= leps - 64)
+    return cmpb(d.m, subb(pow2(s + 64), pow2(s))) <= 0;
+}
+// tiny |x| (x.e <= -1): sinh, tanh, asinh, atanh within |x|^3 of x (|f(x) - x| <= |x|^3 / 3 for |x| <= 1/2), cosh
+// within x^2 of 1; |x| < B^x.e. Applies where that remainder is below 2^(leps - 64): f's value is then x (resp. 1)
+// within the rest of the bound, |z - x| <= 2^leps - 2^(leps - 64), decided exactly at any exponent.
+inline bool tiny_applies(fn f, const fx &x, int64_t leps) {
+    if (x.e > -1 || f == ACOSH) return false;
+    const int64_t p = f == COSH ? 2 : 3;   // the remainder below B^(p x.e)
+    return 64 * p * x.e <= leps - 64;
+}
+inline bool tiny_ok(fn f, const fx &x, const fx &zf, int64_t leps) {
+    static const limb one_l = 1;
+    const fx one{&one_l, 1, 1};
+    return within_less(diff_at(zf, f == COSH ? one : x, leps - 64), leps);
+}
+// tanh of |x| >= B (x.e >= 2): 1 - |tanh x| < 2 e^(-2|x|) < 2^(-2^65): |z -+ 1| <= 2^leps - 2^(leps - 64)
+inline bool tanh_huge_ok(const fx &x, const fx &zf, int64_t leps) {
+    static const limb one_l = 1;
+    const fx s1{&one_l, 1, 1 | (x.ns & sbn4::fp::sign_bit)};
+    return within_less(diff_at(zf, s1, leps - 64), leps);
+}
+// asinh, acosh of x with |x| >= B^(x.e - 1), x.e >= 2: f(|x|) = log(2|x|) + c, |c| < x^-2 <= 2^(-128 (x.e - 1)) (asinh:
+// c = log((1 + sqrt(1 + x^-2)) / 2) in (0, x^-2 / 4); acosh: c = log((1 + sqrt(1 - x^-2)) / 2) in (-x^-2 / 2, 0)). Applies
+// where |c| <= 2^(la - 64), la = min(leps, 64 L2 + 8) (as inverse_ok: the kernels' 4 units of grid L2 are within it; a
+// large leps would put e^(v +- 2^leps) beyond any reference). With 2|x| = m 2^E (m in [1, 2)): v = |z| - E log 2 at F
+// fraction bits from log 2's series (within eps), |z| - f = (v - log m) - c, decided by e^(V - A) < m < e^(V + A) on
+// exp_ref, A = 2^la - 2^(la - 40) (eps + |c| below 2^(la - 40)); and z's sign (asinh: x's).
+inline int64_t log2x_la(int64_t leps) { return std::min<int64_t>(leps, 64 * ((leps - 2) >> 6) + 8); }
+inline bool log2x_applies(const fx &x, int64_t leps) { return x.e >= 2 && 128 * (x.e - 1) >= -log2x_la(leps) + 64; }
+inline bool log2x_ok(fn f, const fx &x, const fx &zf, int64_t leps) {
+    const int64_t n = sbn4::fp::len(x.ns), nz = sbn4::fp::len(zf.ns);
+    if (!nz || bool(zf.ns & sbn4::fp::sign_bit) != (f == ASINH && bool(x.ns & sbn4::fp::sign_bit))) return false;
+    big X(x.d, x.d + n);
+    trim(X);
+    const int64_t b = bitlen(X), E = 64 * (x.e - n) + b;   // 2|x| = (X / 2^(b - 1)) 2^E
+    const int64_t la = log2x_la(leps);
+    int64_t F = -la + 64 + 64 + 64;   // eps = (E units + 1) 2^-F <= 2^(la - 100)
+    F = (F + 63) / 64 * 64;
+    // log 2 2^F within lu units: sum_(j >= 1) floor(2^F / (j 2^j))
+    big L, t = pow2(F);
+    int64_t lu = 1;
+    for (;; ++lu) {
+        t = shr(t, 1);
+        if (t.empty()) break;
+        L = addb(L, divsmall(t, limb(lu)));
+    }
+    const big C = mulb(L, big{limb(E)});   // E log 2 2^F within E lu units (E > 0 here)
+    const sv W = sadd(at_bits(fx{zf.d, zf.e, uint64_t(nz)}, F), sv{C, true});   // V 2^F (|z|; E log 2 within E lu units)
+    const big A = subb(pow2(la + F), pow2(la + F - 40));
+    for (int s = 0; s < 2; ++s) {   // s 0: e^(V - A) < m; 1: e^(V + A) > m
+        sv B = sadd(W, s ? sv{A} : sv{A, true});
+        big bm = B.m;
+        trim(bm);
+        const fx w = bm.empty() ? fx{nullptr, 0, 0}
+                                : fx{bm.data(), -F / 64 + int64_t(bm.size()), uint64_t(bm.size()) | (B.neg ? sbn4::fp::sign_bit : 0)};
+        refv r;
+        if (bm.empty()) r.F = 64, r.E = pow2(64), r.err = {};
+        else r = ref_exp(w, F + 64, std::max<int64_t>(10, int64_t(std::sqrt(double(F)))));
+        // m against (r.E -+ r.err) 2^-r.F: X 2^(r.F) against (r.E -+ err) 2^(b - 1)
+        const big lhs = shl(X, r.F), Eh = shl(addb(r.E, r.err), b - 1);
+        const big El = shl(cmpb(r.E, r.err) >= 0 ? subb(r.E, r.err) : big{}, b - 1);
+        if (s == 0 ? cmpb(Eh, lhs) >= 0 : cmpb(El, lhs) <= 0) return false;
+    }
+    return true;
+}
+
 }  // namespace hypchk

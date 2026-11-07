@@ -261,8 +261,8 @@ status pieces(fp_root_route rt, int64_t k, uint64_t n, unsigned threads, const t
 }
 
 // the run at k: own buffers from the frame (a fresh run: insufficient where they do not fit), then the route
-status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, uint64_t n, fp_root_route rt, const tuning &tu,
-           const fp_exp_basis *bs, bool planned) noexcept {
+status run_at(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, uint64_t n, fp_root_route rt, const tuning &tu,
+              const fp_exp_basis *bs, bool planned) noexcept {
     const int64_t top = fp::root_top(x, n);
     const fx s = mag(x);
     const bool neg = (x.ns & fp::sign_bit) && fp::len(x.ns);
@@ -289,6 +289,22 @@ status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, uint64_t n,
     if (!r.st.ok()) return r.st;
     out = o;
     return ok_status();
+}
+// x's exponent far from 0 (|x.e| > 2^20, n <= 2^20): x^(1/n) = B^q (x B^(-n q))^(1/n), q = floor(gx / n) on x's grid gx, the
+// result's exponent moved by q (docs/proofs/fp-pow.md section 2): the pieces see x.e in [len, len + n), so exp's argument
+// log|x| / n stays small (its e_top's relative 2^-40 margin is hundreds of limbs at |log x| / n near 2^53: a piece past the
+// quoted limbs, 2026-11-07 fp_rootn_gate at x.e = 2^54, n = 64). Exact, and root_top(x B^(-n q)) + q = root_top(x) = k + L2.
+status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, uint64_t n, fp_root_route rt, const tuning &tu,
+           const fp_exp_basis *bs, bool planned) noexcept {
+    constexpr int64_t far = int64_t(1) << 20;
+    if ((x.e > far || x.e < -far) && n <= uint64_t(far)) {
+        const int64_t gx = x.e - int64_t(fp::len(x.ns)), ni = int64_t(n);
+        const int64_t q = gx >= 0 ? gx / ni : -((-gx + ni - 1) / ni);
+        const status st = run_at(e, out, z, fx{x.d, x.e - ni * q, x.ns}, k, n, rt, tu, bs, planned);
+        if (st.ok() && fp::len(out.ns)) out.e += q;
+        return st;
+    }
+    return run_at(e, out, z, x, k, n, rt, tu, bs, planned);
 }
 
 }  // namespace
@@ -421,16 +437,52 @@ fxr exp_log_pow(run_ctx &r, limb *z, const fx &s, const fx &y, int64_t ye, bool 
     ROOT_OK(fp_log_call(r.e, ol, b[1], sf, 64 * (fp::log_top(sf) - KL) + 2, r.tu, r.bs));   // (KL limbs: its grid at or below -(k + 1 + ye))
     if (!r.st.ok()) return fxr{0, 0};
     if (!fp::len(ol.ns)) return cut_grid(z, ONE, r.L2, r.k, neg, false);   // (log = 0: x^y = 1)
-    const fx W = mul_n(r, b[2], b[3], b[4], of(b[1], ol), y, M, false);
+    fx W = mul_n(r, b[2], b[3], b[4], of(b[1], ol), y, M, false);
     if (!r.st.ok()) return fxr{0, 0};
     if (!fp::len(W.ns)) return cut_grid(z, ONE, r.L2, r.k, neg, false);
+    // |W| >= 2^40 (|x|^y beyond B^(+-2^34)): exp's e_top and pow_top, each within a relative 2^-40, are thousands of limbs
+    // apart there; take B^J out: W'' = W - J 64 log 2 (J at least 2^15 below |W| / (64 log 2): W'' in [0, 2^21) with W's sign),
+    // log 2 to M + 2 limbs, J 64 log 2 by word products (exact), exp(W'') B^J (section 9; 2026-11-07 fp_pow_gate)
+    int64_t J = 0;
+    const int64_t nW = fp::len(W.ns);
+    const bool wneg = W.ns & fp::sign_bit;
+    // (|W| < 2^64 where the plan runs: |W| >= 2^64 puts |x|^y beyond the format's B^(+-2^55), refused or zero before)
+    SBN4_INVARIANT(W.e <= 1, "fp pow: |y log x| below 2^64 within the format");
+    if (W.e == 1 && W.d[nW - 1] >= (limb(1) << 40)) {
+        const double c = 1.0 / (64.0 * 0.6931471805599453);
+        J = std::max<int64_t>(0, int64_t(double(W.d[nW - 1]) * c) - (int64_t(1) << 15));
+        fxr o2{0, 0};
+        ROOT_OK(fp_log_call(r.e, o2, b[1], TWO, 64 * (fp::log_top(TWO) - (M + 2)) + 2, r.tu, r.bs));
+        if (!r.st.ok()) return fxr{0, 0};
+        const int64_t n2 = fp::len(o2.ns);
+        limb *P = b[3], carry = 0;   // P = log 2 * 64 * J: n2 + 2 limbs
+        for (int64_t i = 0; i < n2; ++i) {
+            const unsigned __int128 t = (unsigned __int128)b[1][i] * limb(J) + carry;
+            P[i] = limb(t), carry = limb(t >> 64);
+        }
+        P[n2] = carry, P[n2 + 1] = 0;
+        for (int64_t i = n2 + 1; i > 0; --i) P[i] = P[i] << 6 | P[i - 1] >> 58;
+        P[0] <<= 6;
+        int64_t np = n2 + 2;
+        while (np && !P[np - 1]) --np;
+        const fx JL{P, o2.e - n2 + np, uint64_t(np)};
+        const fx Wm = addg(b[4], mag(W), JL, W.e - M - 1, true);   // (|W| > J 64 log 2 by J's margin)
+        W = fp::len(Wm.ns) ? fx{Wm.d, Wm.e, Wm.ns | (wneg ? fp::sign_bit : 0)} : Wm;
+        if (!fp::len(W.ns)) {   // (W'' = 0: B^(+-J))
+            const fx one_j{ONE.d, ONE.e + (wneg ? -J : J), ONE.ns};
+            return cut_grid(z, one_j, r.L2, r.k, neg, false);
+        }
+    }
+    const int64_t shift = wneg ? -J : J;
     const int64_t g = fp::exp_top(W) - M;   // (M limbs: at or below L2 - 1)
-    SBN4_INVARIANT(g <= r.L2 - 1, "fp pow: exp's grid below the result's");
+    SBN4_INVARIANT(g + shift <= r.L2 - 1, "fp pow: exp's grid below the result's");
     fxr oy{0, 0};
     if (r.bs) ROOT_OK(fp_exp_call(r.e, oy, b[0], W, 64 * g + 2, *r.bs, r.tu));
     else ROOT_OK(fp_exp_call(r.e, oy, b[0], W, 64 * g + 2, r.tu));
     if (!r.st.ok()) return fxr{0, 0};
-    return cut_grid(z, of(b[0], oy), r.L2, r.k, neg, false);
+    fx Y = of(b[0], oy);
+    if (fp::len(Y.ns)) Y.e += shift;
+    return cut_grid(z, Y, r.L2, r.k, neg, false);
 }
 // the pieces' largest quote (section 10)
 status pow_pieces(fp_pow_route rt, int64_t k, int64_t ye, unsigned threads, const tuning &tu, const fp_exp_basis *bs,
@@ -454,6 +506,10 @@ status pow_pieces(fp_pow_route rt, int64_t k, int64_t ye, unsigned threads, cons
     fp_log_plan pl;
     status st = take(fp_log_query(k + 2 + ye, false, lim, pl, tu, bs), pl.frame_bytes);
     if (!st.ok()) return st;
+    if (k + 2 + ye != M + 2) {   // (log 2 where |W| >= 2^40; the same size: the plan above, queried once)
+        st = take(fp_log_query(M + 2, false, lim, pl, tu, bs), pl.frame_bytes);
+        if (!st.ok()) return st;
+    }
     st = take(fp_mul_query(fp::mulshape{M, M, M, false}, false, lim, p, tu), p.frame_bytes);
     if (!st.ok()) return st;
     fp_exp_plan pe;
@@ -474,9 +530,23 @@ status pow_run(const exec &e, fxr &out, limb *z, const fx &x, const fx &y, int64
     run_ctx r{e, tu, bs, k, top - k, k + PG, {}, planned, ok_status()};
     limb *b[NPBUF];
     for (int i = 0; i < NPBUF; ++i) b[i] = e.stack.take<limb>(size_t(k + ye + PG + 16));
-    const fxr o = rt == fp_pow_route::power ? power_run(r, z, s, y.d[0], bool(y.ns & fp::sign_bit), neg, b)
-                                            : exp_log_pow(r, z, s, y, ye, neg, b);
+    // the power route with x's exponent far from 0 (|x.e| > 2^20): |x|^m = |x B^-j|^m B^(j m), j = x.e - 1 (section 8): the
+    // products' grids stay within the format's (at x.e near -2^54 and m = 2 they fell below B^(-2^55): leps past -2^61,
+    // 2026-11-07 fp_pow_gate under ASan); |j m| is within the result's exponent (pow_top refused beyond, zero below)
+    int64_t shift = 0;
+    fx sp = s;
+    if (rt == fp_pow_route::power && (s.e > (int64_t(1) << 20) || s.e < -(int64_t(1) << 20))) {
+        const int64_t j = s.e - 1;
+        const __int128 jm = (__int128)j * int64_t(y.d[0]) * ((y.ns & fp::sign_bit) ? -1 : 1);
+        SBN4_INVARIANT(jm > -(__int128(1) << 62) && jm < (__int128(1) << 62), "fp pow: the moved exponent within the format's");
+        shift = int64_t(jm);
+        sp = fx{s.d, 1, s.ns};
+        r.L2 -= shift;
+    }
+    fxr o = rt == fp_pow_route::power ? power_run(r, z, sp, y.d[0], bool(y.ns & fp::sign_bit), neg, b)
+                                      : exp_log_pow(r, z, s, y, ye, neg, b);
     if (!r.st.ok()) return r.st;
+    if (shift && fp::len(o.ns)) o.e += shift;
     out = o;
     return ok_status();
 }

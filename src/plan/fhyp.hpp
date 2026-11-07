@@ -14,6 +14,7 @@
 // range: unsupported (subject::size_limit) as exp.
 #pragma once
 #include "core/fp/kernel.hpp"
+#include "gen/entries.hpp"
 #include "plan/fexp.hpp"
 #include "plan/flog.hpp"
 #include "plan/fp.hpp"
@@ -74,7 +75,11 @@ constexpr int64_t need(const fp::fx &x, int64_t leps, fp_hyp_fn fn) noexcept {
     SBN4_REQUIRE(fp::detail::valid(x) && leps <= fp::max_leps && leps >= -fp::max_leps, "fp hyperbolic: input and leps");
     if ((fn == fp_hyp_fn::acosh && !fp::acosh_domain(x)) || (fn == fp_hyp_fn::atanh && !fp::atanh_domain(x)))
         return status{code::unsupported, subject::domain, 0, 0, 0};
-    SBN4_REQUIRE(fp::detail::disjoint(z, hyp_detail::need(x, leps, fn), x), "fp hyperbolic: z disjoint from the input");
+    // beyond the limbs (sinh, cosh of |x| >= B: a need of 2^60 limbs): refused before z's room is asked for
+    const int64_t k = hyp_detail::need(x, leps, fn);
+    if (k > fp_hyp_kmax())
+        return status{code::unsupported, subject::size_limit, spec::limit_fp_hyp_limbs.id, uint64_t(k), uint64_t(fp_hyp_kmax())};
+    SBN4_REQUIRE(fp::detail::disjoint(z, k, x), "fp hyperbolic: z disjoint from the input");
     return fp_hyp_fresh(e, out, z, x, leps, fn, tu, basis);
 }
 

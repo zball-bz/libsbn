@@ -145,8 +145,23 @@ fxr tanh_run(run_ctx &r, limb *z, const fx &s, bool neg) noexcept {
     if (!r.st.ok()) return fxr{0, 0};
     return cut_grid(z, T, L2, r.k, neg, false);
 }
+// huge s (s.e >= 2, 1 / s^2 below 2^(64 L2 - 8)): asinh s, acosh s = log(2 s) within 1 / s^2, as log(s) + log 2 (2 s may
+// leave the format's exponent range at s.e near 2^55, and so would s^2: section 6)
+bool huge(const run_ctx &r, const fx &s) noexcept { return s.e >= 2 && 128 * (s.e - 1) >= 8 - 64 * r.L2; }
+fxr log2s_run(run_ctx &r, limb *z, const fx &s, bool neg) noexcept {
+    const fx L = log_at(r, r.b[0], s, false, r.k + GUARD);
+    if (!r.st.ok()) return fxr{0, 0};
+    const fx l2 = log_at(r, r.b[1], TWO, false, r.k + GUARD);
+    if (!r.st.ok()) return fxr{0, 0};
+    const fx S = addg(r.b[2], L, l2, r.L2 - 2);
+    return cut_grid(z, S, r.L2, r.k, neg, false);
+}
 // asinh s: s < 1: log1p(s + s^2 / (1 + sqrt(1 + s^2))), else log(s + sqrt(s^2 + 1)); s fitted to N (section 6)
 fxr asinh_run(run_ctx &r, limb *z, const fx &s, bool neg) noexcept {
+    if (huge(r, s)) return log2s_run(r, z, s, neg);
+    // tiny s (|s|^3 below 2^(64 L2 - 8)): asinh s = s within |s|^3 / 6, s cut to the grid (under 2 units); s^2 below would
+    // leave the format's exponent range for s.e near -2^55 (section 6)
+    if (192 * s.e <= 64 * r.L2 - 8) return cut_grid(z, s, r.L2, r.k, neg, false);
     const int64_t N = r.N;
     const fx sf = fit(r.b[0], s, N);
     const fx q2 = mul_rel(r, r.b[1], r.b[2], r.b[3], sf, sf);
@@ -171,6 +186,7 @@ fxr asinh_run(run_ctx &r, limb *z, const fx &s, bool neg) noexcept {
 // acosh x (x > 1): t = x - 1 (its limbs under the units when x < 2, else x - 1 to N limbs); t < 1: log1p(t + sqrt(t (t
 // + 2))), else log(x + sqrt(t (x + 1))) (section 7)
 fxr acosh_run(run_ctx &r, limb *z, const fx &x) noexcept {
+    if (huge(r, x)) return log2s_run(r, z, x, false);
     const int64_t N = r.N, n = fp::len(x.ns);
     const bool small = x.e == 1 && x.d[n - 1] == 1;
     fx t;

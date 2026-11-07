@@ -181,6 +181,186 @@
    "args": [
     "extended"
    ]
+  },
+  {
+   "name": "fp_mul_extended",
+   "sources": [
+    {
+     "path": "tests/gate/fp_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "fp_inv_extended",
+   "sources": [
+    {
+     "path": "tests/gate/fp_inv_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "fp_div_extended",
+   "sources": [
+    {
+     "path": "tests/gate/fp_div_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "fp_sqrt_extended",
+   "sources": [
+    {
+     "path": "tests/gate/fp_sqrt_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "fp_rsqrt_extended",
+   "sources": [
+    {
+     "path": "tests/gate/fp_rsqrt_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "fp_cbrt_extended",
+   "sources": [
+    {
+     "path": "tests/gate/fp_cbrt_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "fp_exp_large_extended",
+   "sources": [
+    {
+     "path": "tests/gate/fp_exp_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "fp_log_large_extended",
+   "sources": [
+    {
+     "path": "tests/gate/fp_log_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "fp_trig_extended",
+   "sources": [
+    {
+     "path": "tests/gate/fp_trig_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "fp_hyp_extended",
+   "sources": [
+    {
+     "path": "tests/gate/fp_hyp_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "fp_rootn_extended",
+   "sources": [
+    {
+     "path": "tests/gate/fp_rootn_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "fp_pow_extended",
+   "sources": [
+    {
+     "path": "tests/gate/fp_pow_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ],
+   "args": [
+    "extended"
+   ]
   }
  ]
 }

@@ -4,7 +4,7 @@
 （v4-1024u 对 v3 main-1008，不再计时）。扩展层（主人 2026-11-07）：每项至多 60 s、整层至多 10 min，手动跑
 （`tools/build.py extended [--only NAME]`，config/extended.json，在基准锁下、构建 CPU 上，不与计时同时）；门禁仍 ≤ 5 s。
 
-审计（2026-11-07，只读，两路并行）：46 条，已实现 11、部分 29、缺 6（不含外存 02-8、p(n) 04-7）。进度：表中状态为"已实现"的 29 行（批 4 进行中；批 1 后记作 17，与表中行数不符，以表为准）。下表随进度更新；"批"是
+审计（2026-11-07，只读，两路并行）：46 条，已实现 11、部分 29、缺 6（不含外存 02-8、p(n) 04-7）。进度：表中状态为"已实现"的 30 行（批 4 进行中；批 1 后记作 17，与表中行数不符，以表为准）。下表随进度更新；"批"是
 计划的顺序：1 构建期与静态检查，2 门禁的小缺口，3 扩展测试层与全部入口的规格数据，4 规划类检查，5 数值类检查，6 bh 指标，
 7 W16 验收与定稿。
 
@@ -37,7 +37,7 @@
 | 03-7 | 每个函数家族一份实现的清单 | 已实现（批 1）：config/families.json（19 个家族），tools/implementations.py 生成 docs/audit/implementations.md，构建前检查每个源文件恰好属于一个家族；layout.md 记的重复（series 自己的判素、模逆）已经没有 | — | — |
 | 03-8 | 生成器构建前 --check | 已实现（批 1）：30 个；移植 tools/gen_pq_roots.py（逐字节重现 roots.hpp），列入 gen_radix_recip.py，新写 tools/gen_radix_bounds.py（radix 的 log2 表移到 gen/log2_bounds.hpp，值与 v3 相同） | — | — |
 | 03-9 | CPU 检查返回 unsupported | 已实现 | — | — |
-| 04-1 | fp 误差（1/16 倍频程、整数参照、边界指数、最短最长） | S 层多数函数到 512 | 三角、双曲、pow、rootn、大尺寸层的网格（扩展层）；指数到 ±2⁵⁴ | 5 |
+| 04-1 | fp 误差（1/16 倍频程、整数参照、边界指数、最短最长） | 已实现（批 5，四路按函数族）：每个入口在 S 层走 1/16 倍频程网格到 512（三角 95 点、双曲/root/pow 原为稀疏点或 1/4 倍频程），每个点所有输入种类（或轮流），1 limb 与 2k+ limb 的操作数；边界指数：输入与结果到 ±2⁵⁴、±2⁵⁵（基本运算 17 个共用指数含各奇偶与模 3 余数；exp/expm1 x 到 2⁶⁰、结果近 B^(±2⁵⁴)；log/log1p 的 ±2⁵⁴ 在 k 1..511 和 513；sin/cos/tan 大指数报上限 505、atan2 指数差 2²⁰/2⁵⁴；root 各余数、n 到 2⁶³+5；pow 结果近 B^(±2⁵⁵) 计算或报 510），超出格式的报登记的上限、不 abort；|误差| < 2^leps 处处严格（atan、asin、acos、atan2 在 leps ∈ [−8, 0] 原来只查分支），跳过的情形计数并检查种类。扩展层 12 项（1/16 倍频程从 513 起）：fp_mul 到 2²⁰（21 s）、inv 2²⁰（13 s）、div/sqrt/rsqrt/cbrt 2¹⁹（8–15 s，team 点每 4 个一次）、exp 与 log 到 16384（31、32 s）、三角到 8192（28 s）、双曲到 8192（27 s）、root 到 65536（22 s）、pow 到 32768（14 s）。查出并修了 13 处：cbrt 报价漏了 c² 为 2n−1 个 limb 的形状（k = 96785 执行越过报价）、cbrt 在 x.e 近 −2⁵⁵ 时 fp mul 的 leps 越界（各级改在缩放后的 x 上算）；exp/log 一次调用的别名断言在 need ≈ 2⁶⁰ 时指针溢出（checked）；三角 S 核只按 k 选、宽度 W 可超 512（asin 在 k = 450 SIGILL，sin/atan/atan2 读出表行之外：k 408..504 改按参数选，407 以下全是 S 核）、acos 的 1 − |x| 在 x 的网格上精确形成（x.e = −2²⁰ 时 MB 级 alloca）、atan2 的 S 核没有微小路径（栈随指数差增长）、tiny3 的缓冲随 x 长度增长；asinh 微小 x 的 s² 越出指数范围、asinh/acosh 巨大 x 的 s² 溢出（改 log s + log 2）、sinh/cosh 越过 limb 上限的别名断言溢出（改报 507）、root 在 x 近 ±2⁵⁴ 时 exp_top 的相对余量是几百 limb（精确的指数平移）、pow 在 |y ln x| ≥ 2⁴⁰ 时 exp 的网格低于结果（取出 B^J）、pow 整数次幂在 x.e = −2⁵⁴ 时中间平方的 leps 越界。参照：S 层基本运算全用参照内核；大尺寸与函数的参照在 schoolbook 以上用本库的整数 mul、divrem、sqrt（各有门禁）；exp_ref 新增 ln 2 的二分（Machin 型）与大 x 的约化，trig_ref 的 π 改二分（原来 90 万位要 27 s） | 待主人定：exp、sinh、cosh 在 |x| 极大时返回 ok、结果指数 2⁵⁵ + 5，超出格式；pow 同类情形报 510（"超出格式"），两者不一致（要么 exp 也登记一个上限，要么都交给 ball 层）。exp_top 的相对 2⁻⁴⁰ 余量在 |x| ≳ 2⁴⁰ 时偏松（多算 limb，不影响正确）。双曲带基的重载只对不带基的比较 | — |
 | 04-2 | 精确条件逐位相同 | 已实现 | — | — |
 | 04-3 | ball 包含性对独立参照 | 已实现（批 5）：基本运算对精确整数（原有）；ball_elem_gate 的 17 个函数和 atan2、pow、root 改用独立参照（tests/support/ball_ref.hpp，不经本库 fp 函数）：exp（exp_ref：Taylor 与平方）、sin、cos、π（trig_ref：Machin、Taylor、折半）、log（新写：x = 2^k u，log u = −2 atanh((1 − u)/(1 + u)) 的级数，log 2 = Σ 1/(k 2^k)，每次取整都计数）给出严格区间；直接函数的区间落在 [M − R, M + R] 里，反函数用单调的逆在 M ± R 处夹逼（log：exp(M − R) ≤ x ≤ exp(M + R)；asin、acos、atan 对 ±π/2、π 先比；log、asinh、acosh、atanh 先用整数界排除远端），cbrt、root 用精确幂，tan、tanh 化成乘积比较，pow 取 y log x 两端的 exp，atan2 用 L、U 两个方向的半平面加 ±π 分支；ball 的 6 个常数对 MPFR 的 1200 位（tests/support/constant_prefixes.hpp，同一工具 --prefixes）。反向对照：每 8 个点把 ball 平移 2R，参照必须不接受。34774 个点、3076 个对照，原生 3.9 s（ASan 2.0、checked 2.9；消毒器下不跑 13000 位）。参照里的整数乘、除、开方用本库的 mul、divrem、sqrt（各有自己的门禁） | — | — |
 | 04-4 | 半径紧度（bh） | 门禁有紧度下限 | 半径 ÷ 真实误差 | 6 |
