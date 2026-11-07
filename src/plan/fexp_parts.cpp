@@ -34,12 +34,12 @@ int blocks_of(int N) noexcept {
     m = m < 4 ? 4 : m > MMAX ? MMAX : m;
     return m > N + 1 ? N + 1 : m;
 }
-int64_t arena_of(int64_t Wd, int64_t cap, bool right_first) noexcept {
+int64_t arena_of(int64_t Wd, int64_t cap, bool right_first, bool lazy) noexcept {
     // (left first: a node at depth d has at most 2N / 2^d terms, its pending left part as many; right first: the
-    // pending right part at most half a node's, N / 2^max(d, 1))
-    auto stack = [&](uint64_t N, auto &&sn) {
+    // pending right part at most half a node's, N / 2^max(d, 1)); upto: the depths 0 .. upto alone
+    auto stack = [&](uint64_t N, auto &&sn, int upto = DEPTH) {
         int64_t sum = 0;
-        for (int d = 0; d < DEPTH; ++d) {
+        for (int d = 0; d < DEPTH && d <= upto; ++d) {
             const uint64_t n = right_first ? N >> (d < 1 ? 1 : d) : d == 0 ? N : std::min<uint64_t>(N, (2 * N) >> d);
             if (n <= 1) break;
             const int64_t q = qb(n, N);
@@ -48,9 +48,30 @@ int64_t arena_of(int64_t Wd, int64_t cap, bool right_first) noexcept {
         return sum;
     };
     const uint64_t N0 = terms_bits(-NFOLD_BITS, Wd), N1 = terms_for(1, Wd);   // (N0: the folded chunk's, the largest)
-    int64_t a0 = stack(N0, [](uint64_t n, int) { return int64_t(n) + NFOLD_EXTRA; });
+    auto s0 = [](uint64_t n, int) { return int64_t(n) + NFOLD_EXTRA; };
+    auto s1 = [&](uint64_t, int d) { return d == 0 ? 2 * (Wd + 2) : (4 * (Wd + 2)) >> d; };
+    if (lazy) {
+        // (lean, docs/proofs/fp-exp.md 26: the table's entries of at most cap / 2 limbs, each the double of the one
+        // before, so at most cap + one limb each; a merge with a later entry squares it on the arena's top, cap + 1
+        // limbs above the pending values of its depth and those above it. Such a node has more than (cap / 2 - 1) / L
+        // terms (2^i > that for an entry i not kept), at most 2N / 2^d at depth d: the folded chunk (L = 1) where
+        // 2N0 / 2^d > cap / 2 - 1, a deeper one (L N <= Wd + 2) where 2^(1 - d) > (cap / 2 - 1) / (Wd + 2), d <= 1)
+        auto upto = [&](uint64_t N, double per) {
+            int d = 0;
+            while (d + 1 < DEPTH && double((2 * N) >> (d + 1)) > per) ++d;
+            return double(N) > per ? d : -1;
+        };
+        const int d0 = upto(N0, double(cap / 2 - 1)), d1 = 1;
+        int64_t t0 = 0;
+        for (int i = 0; (uint64_t(1) << i) < N0 && (int64_t(1) << i) + 1 <= cap / 2; ++i) t0 += (int64_t(1) << i) + 1;
+        const int64_t t1 = cap + DEPTH;
+        const int64_t a0 = t0 + std::max(stack(N0, s0), d0 < 0 ? 0 : stack(N0, s0, d0) + cap + 1);
+        const int64_t a1 = t1 + std::max(stack(N1, s1), stack(N1, s1, d1) + cap + 1);
+        return std::max(a0, a1);
+    }
+    int64_t a0 = stack(N0, s0);
     for (int i = 0; (uint64_t(1) << i) < N0; ++i) a0 += std::min(cap + 1, (int64_t(1) << i) + 1);
-    int64_t a1 = stack(N1, [&](uint64_t, int d) { return d == 0 ? 2 * (Wd + 2) : (4 * (Wd + 2)) >> d; });
+    int64_t a1 = stack(N1, s1);
     for (int j = 0; (uint64_t(1) << j) < N1; ++j) a1 += std::min(cap + 1, ((Wd + 2) >> j) + 1);
     return std::max(a0, a1);
 }
@@ -275,6 +296,12 @@ limb *powers(ctx &c, const val &u, uint64_t N, val *pw) noexcept {
     std::memcpy(a, u.p, size_t(L) * 8);
     a += std::min(c.g.cap + 1, L + 1);
     for (int np = 1; (uint64_t(1) << np) < N; ++np) {
+        // lean (docs/proofs/fp-exp.md 26): the entries over half the cap are not kept; a merge squares the last kept
+        // one up to its entry (the same squares, the same cuts)
+        if (c.serial && (int64_t(1) << np) * L + 1 > c.g.cap / 2) {
+            for (; (uint64_t(1) << np) < N; ++np) pw[np] = val{nullptr, 0, 0};
+            break;
+        }
         pw[np] = val{a, 0, 0};
         vmul(c, pw[np], pw[np - 1], pw[np - 1]);
         a += std::min(c.g.cap + 1, (int64_t(1) << np) * L + 1);
@@ -365,8 +392,16 @@ struct real_ring {
                 std::memcpy(P.p, TR.p, size_t(TR.n) * 8);
                 P.n = TR.n, P.e = TR.e;
             }
-        } else {
+        } else if (B.pw[i].p) {
             vmul(c, P, B.pw[i], TR);
+        } else {   // (lean: u^(2^i) from the last kept entry by the table's squares, on the arena's top)
+            unsigned j = i;
+            while (!B.pw[j].p) --j;
+            val t{B.top, B.pw[j].n, B.pw[j].e};
+            SBN4_CHECKED_INVARIANT(B.top + c.g.cap + 1 <= B.end, "fp burst: a power on the arena's top within its bound");
+            std::memcpy(t.p, B.pw[j].p, size_t(t.n) * 8);
+            for (; j < i; ++j) vmul(c, t, t, t);
+            vmul(c, P, t, TR);
         }
         vadd(c, out, A, P, troom);
     }
@@ -577,11 +612,30 @@ void econst(ctx &c, int64_t Wd, val &num, val &den) noexcept {
     vadd(c, num, Q, T);
     den = Q;
 }
+// lean: the division runs where the chunks' region was (no chunk value lives across it: e's numerator and denominator
+// and the quotient are outside it), then the region is taken again at the same place
+struct release_chunks {
+    ctx &c;
+    explicit release_chunks(ctx &cc) noexcept : c(cc) {
+        if (!c.chunk_bytes) return;
+        SBN4_CHECKED_INVARIANT(c.e->stack.used() == size_t(reinterpret_cast<uint8_t *>(c.b.prod) - c.e->stack.base()) +
+                                                       c.chunk_bytes,
+                               "fp exp: the chunks' region is the frame's last take at a division");
+        c.e->stack.rewind(c.chunk_at);
+    }
+    ~release_chunks() {
+        if (!c.chunk_bytes) return;
+        void *p = c.e->stack.take(size_t(c.chunk_bytes), 64);
+        SBN4_INVARIANT(p == c.b.prod, "fp exp: the chunks' region taken again at its place");
+        (void)p;
+    }
+};
 status divide(ctx &c, fxr &rq, const val &A, val &Bd, int64_t kq, int64_t kq_plan) noexcept {
     if (kq <= 0 || !A.n) {
         rq = fxr{0, 0};
         return ok_status();
     }
+    const release_chunks rel(c);
     const fx a{A.p, A.e + A.n, uint64_t(A.n)};
     const int64_t be = Bd.e + Bd.n;
     status st = fp_div_call(*c.e, rq, c.b.div, a, fx{Bd.p, be, uint64_t(Bd.n)}, 64 * (a.e - be + 1 - kq) + 2, *c.tu);

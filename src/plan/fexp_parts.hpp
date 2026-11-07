@@ -80,7 +80,8 @@ inline int64_t team_stop(int64_t Ds, int64_t Wd, const exec &e, int shift) noexc
 // depth d >= 1 has at most 2N / 2^d terms; over n terms Q < N^n, T < 2 Q B^(s n). Chunk 0 (D = 0, one limb, s = 1; e
 // with s = 0 and no table) at N(0); a deeper chunk (D >= 1, L <= D: D N(D) < Wd + 2, so s n <= 2 (Wd + 2) n / N(D) and
 // entry i at most (Wd + 2) / 2^(np - 1 - i)) at N(1), the largest of theirs.
-int64_t arena_of(int64_t Wd, int64_t cap, bool right_first = false) noexcept;
+// lazy (lean): the table's entries over cap / 2 limbs not kept, squared up at a merge on the arena's top
+int64_t arena_of(int64_t Wd, int64_t cap, bool right_first = false, bool lazy = false) noexcept;
 
 // ---- a run's sizes (limbs; plan/fexp.cpp's geo_of, plan/flog.cpp's) and buffers ----
 struct geo {
@@ -103,6 +104,8 @@ struct ctx {
     int64_t cut;
     bool serial = false;   // the chunks and their binary splitting on one rank, the products on the team (the lean
                            // method's: no part's own buffers)
+    frame::mark chunk_at{};   // lean (docs/proofs/fp-exp.md 26): the chunks' region (prod, ar, lx, lt, cn) of
+    uint64_t chunk_bytes = 0; // chunk_bytes at chunk_at, the last take of the run's buffers; divide releases it
 };
 // r (an + bn limbs) = a b exactly on the slot (a, b at most cap limbs each); a square (the same operand) on the square
 // route where its need is within the slot's or the frame's room (squares are 0.69-0.72 of products at 2048-65536 limbs,

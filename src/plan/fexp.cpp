@@ -75,7 +75,7 @@ geo geo_of(int64_t k, int method) noexcept {
         g.WF = g.Wd;
         g.pm = 1;
         g.ws = 1;
-        g.arena = arena_of(g.Wd, g.cap, true);
+        g.arena = arena_of(g.Wd, g.cap, true, true);
         return g;
     } else {
         g.WF = g.Wd;     // f = frac(|x|) at Wd limbs
@@ -88,35 +88,72 @@ geo geo_of(int64_t k, int method) noexcept {
 }
 template <class F>
 void layout(const geo &g, F &&take) noexcept {   // every buffer once, in order (the quote sums the same takes)
-    const bool d = g.method != M_BURST && g.method != M_LEAN;   // (dioph, basis: the reduction's buffers)
-    const bool ser = g.method != M_LEAN;          // (lean: no series, no root, exp only)
-    take(g.WF + 1);                               // T: |x| B^WF (one integer limb)
-    take(d ? g.WF : 1);                           // t: dioph's reduced argument
-    take(d ? g.Wd + 2 : 1);                       // acc: its residual
-    take(ser ? g.Wd + 3 : 1);                     // y
-    take(g.ws);                                   // ws (series_rect)
-    take(ser ? g.Wd + 4 : 1), take(ser ? g.Wd + 4 : 1), take(ser ? g.Wd + 4 : 1);   // s, sh, q
-    take(ser ? g.Wd + 8 : 1);                     // root
-    take(2 * g.cap + 2);                          // prod: the slot's output room
-    take(g.pm), take(g.pm);                       // P, Q
-    take(g.arena);                                // ar: the power table and the pending left values
-    take(leaf_limbs(g)), take(leaf_limbs(g));     // lx, lt
-    take(g.cap + 2), take(g.cap + 2), take(g.cap + 2);   // cn, cd, cs: a chunk's T and Q, its numerator (e's)
-    take(g.cap + 2), take(g.cap + 2);             // NUM, DEN
-    take(g.cap + 8);                              // div: the quotient
-    take(ser ? 3 * g.cap + 16 : 1);               // v: expm1's exp (w), the tiny path's x^2 and x^3
+    if (g.method == M_LEAN) {   // (section 26: what the divisions keep, then the chunks' region, chunk_layout)
+        take(&bufs::T, g.WF + 1);
+        take(&bufs::NUM, g.cap + 2), take(&bufs::DEN, g.cap + 2);
+        take(&bufs::div, g.cap + 8);
+        take(&bufs::cd, g.cap + 2), take(&bufs::cs, g.cap + 2);   // (e's denominator and numerator in epow's division)
+        for (limb *bufs::*f : {&bufs::t, &bufs::acc, &bufs::y, &bufs::s, &bufs::sh, &bufs::q, &bufs::root, &bufs::v})
+            take(f, 1);
+        take(&bufs::ws, g.ws), take(&bufs::P, g.pm), take(&bufs::Q, g.pm);
+        return;
+    }
+    const bool d = g.method != M_BURST;           // (dioph, basis: the reduction's buffers)
+    take(&bufs::T, g.WF + 1);                     // T: |x| B^WF (one integer limb)
+    take(&bufs::t, d ? g.WF : 1);                 // t: dioph's reduced argument
+    take(&bufs::acc, d ? g.Wd + 2 : 1);           // acc: its residual
+    take(&bufs::y, g.Wd + 3);                     // y
+    take(&bufs::ws, g.ws);                        // ws (series_rect)
+    take(&bufs::s, g.Wd + 4), take(&bufs::sh, g.Wd + 4), take(&bufs::q, g.Wd + 4);   // s, sh, q
+    take(&bufs::root, g.Wd + 8);                  // root
+    take(&bufs::prod, 2 * g.cap + 2);             // prod: the slot's output room
+    take(&bufs::P, g.pm), take(&bufs::Q, g.pm);   // P, Q
+    take(&bufs::ar, g.arena);                     // ar: the power table and the pending left values
+    take(&bufs::lx, leaf_limbs(g)), take(&bufs::lt, leaf_limbs(g));   // lx, lt
+    take(&bufs::cn, g.cap + 2), take(&bufs::cd, g.cap + 2), take(&bufs::cs, g.cap + 2);   // cn, cd, cs: a chunk's T and
+                                                                                            // Q, its numerator (e's)
+    take(&bufs::NUM, g.cap + 2), take(&bufs::DEN, g.cap + 2);   // NUM, DEN
+    take(&bufs::div, g.cap + 8);                  // div: the quotient
+    take(&bufs::v, 3 * g.cap + 16);               // v: expm1's exp (w), the tiny path's x^2 and x^3
 }
-uint64_t own_bytes(const geo &g) noexcept {
+// lean (section 26): the chunks' buffers in one region after the others, each at a 64-byte boundary; the divisions
+// release it (fparts::divide) and take it again at the same place
+constexpr uint64_t up64(uint64_t b) noexcept { return (b + 63) & ~uint64_t(63); }
+template <class F>
+void chunk_layout(const geo &g, F &&carve) noexcept {
+    carve(&bufs::prod, 2 * g.cap + 2);
+    carve(&bufs::ar, g.arena);
+    carve(&bufs::lx, leaf_limbs(g)), carve(&bufs::lt, leaf_limbs(g));
+    carve(&bufs::cn, g.cap + 2);
+}
+uint64_t chunk_region(const geo &g) noexcept {
+    if (g.method != M_LEAN) return 0;
     uint64_t b = 0;
-    layout(g, [&](int64_t n) { b += take_bytes(uint64_t(n) * 8); });
+    chunk_layout(g, [&](limb *bufs::*, int64_t n) { b += up64(uint64_t(n) * 8); });
     return b;
 }
-bufs take_bufs(const exec &e, const geo &g) noexcept {
-    limb *p[22];
-    int i = 0;
-    layout(g, [&](int64_t n) { p[i++] = e.stack.take<limb>(size_t(n)); });
-    return bufs{p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11], p[12], p[13], p[14],
-                p[15], p[16], p[17], p[18], p[19], p[20], p[21]};
+// the buffers but the chunks' region; own_bytes: all of them
+uint64_t long_bytes(const geo &g) noexcept {
+    uint64_t b = 0;
+    layout(g, [&](limb *bufs::*, int64_t n) { b += take_bytes(uint64_t(n) * 8); });
+    return b;
+}
+uint64_t own_bytes(const geo &g) noexcept {
+    const uint64_t r = chunk_region(g);
+    return long_bytes(g) + (r ? take_bytes(r) : 0);
+}
+bufs take_bufs(const exec &e, const geo &g, frame::mark &chunk_at) noexcept {
+    bufs b{};
+    layout(g, [&](limb *bufs::*f, int64_t n) { b.*f = e.stack.take<limb>(size_t(n)); });
+    chunk_at = e.stack.save();
+    if (const uint64_t r = chunk_region(g)) {
+        auto *p = static_cast<uint8_t *>(e.stack.take(size_t(r), 64));
+        chunk_layout(g, [&](limb *bufs::*f, int64_t n) {
+            b.*f = reinterpret_cast<limb *>(p);
+            p += up64(uint64_t(n) * 8);
+        });
+    }
+    return b;
 }
 
 // Chunks of f (Wd limbs, f < B^-D0): (D, L) = (D0, max(D0, 1)) (D0 = 0: the top limb by TOP_SPLIT), then L = D
@@ -344,21 +381,22 @@ fxr minus_one(limb *z, const limb *w, const fxr &r, int64_t L2, int64_t k, limb 
     return fxr{L2 + n, uint64_t(n) | (negv ? fp::sign_bit : 0)};
 }
 
-// the products' and the fp routes' needs past the own buffers
+// the products' and the fp routes' needs past the own buffers; fp_part (lean): the fp routes' (the divisions') apart
 status needs(const geo &g, const mul_limits &rest, const tuning &tu, slot &S, mul_rule &rule,
-             uint64_t &bytes, unsigned ntt_lean = 0) noexcept {
+             uint64_t &bytes, unsigned ntt_lean = 0, uint64_t *fp_part = nullptr) noexcept {
     rule = mul_rule{&tu, rest.threads ? rest.threads : 1u, false};
     rule.ntt_lean = uint8_t(ntt_lean);   // (the slot's L-tier products; the fp routes' by their limits)
     S = slot_of(size_t(g.cap), size_t(g.cap), rule);
-    uint64_t b = slot_bytes(S);
+    uint64_t b = slot_bytes(S), fb = 0;
+    uint64_t &into = fp_part ? fb : b;
     status short_st = ok_status();   // (a part short of room: its quote counted, the other parts still asked)
     auto take = [&](status st, const fp_plan &f) {
-        if (st.ok()) b = std::max(b, f.frame_bytes);
-        else if (st.c == code::insufficient) b = std::max(b, st.needed), short_st = st, st = ok_status();
+        if (st.ok()) into = std::max(into, f.frame_bytes);
+        else if (st.c == code::insufficient) into = std::max(into, st.needed), short_st = st, st = ok_status();
         return st;
     };
     fp_plan a{}, d{};
-    if (g.method != M_BURST) {   // (dioph, basis: the same run)
+    if (g.method != M_BURST && g.method != M_LEAN) {   // (dioph, basis: the same run)
         for (int64_t kk : {g.Wd, g.Wd + 1}) {   // (W = k or k + 1: the run's sqrt at Wd + 1, the division at Wd + 2 limbs)
             status st = take(fp_sqrt_query(kk, kk, rest, a, tu), a);
             if (!st.ok()) return st;
@@ -381,7 +419,13 @@ status needs(const geo &g, const mul_limits &rest, const tuning &tu, slot &S, mu
     if (g.method != M_LEAN)   // (lean: the chunks one after the other)
         b = std::max(b, chunks_bytes(g, tu, rule.threads, chunk_specs_max(g.Wd)));   // (the chunks' parts on a team, section 25)
     bytes = b;
+    if (fp_part) *fp_part = fb;
     return short_st;
+}
+// lean's quote (section 26): the kept buffers, then the larger of the chunks' region with the slot's products and the
+// divisions (which run where the region was)
+uint64_t lean_quote(const geo &g, uint64_t slot_part, uint64_t fp_part) noexcept {
+    return long_bytes(g) + std::max(take_bytes(chunk_region(g)) + slot_part, fp_part);
 }
 
 
@@ -404,8 +448,11 @@ status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, bool m1, co
                       : bas ? geo_of(std::min(kp, bk), M_BASIS) : geo_of(kp, lean ? M_LEAN : M_BURST);
     if (e.stack.room(1) < own_bytes(g)) return insufficient(0, 0);
     frame_scope scope(e.stack);
-    ctx c{&e, mul_rule{&tu, e.team.t ? e.team.width : 1u, false}, {}, &tu, take_bufs(e, g), g, g.cap};
+    frame::mark chunk_at{};
+    ctx c{&e, mul_rule{&tu, e.team.t ? e.team.width : 1u, false}, {}, &tu, take_bufs(e, g, chunk_at), g, g.cap};
     c.serial = g.method == M_LEAN;
+    c.chunk_at = chunk_at;
+    c.chunk_bytes = chunk_region(g);
     uint64_t pb = 0;
     const status nq = needs(g, mul_limits{0, c.rule.threads}, tu, c.S, c.rule, pb, c.serial ? ntt_lean : 0);
     if (!nq.ok()) return nq;
@@ -512,14 +559,15 @@ status fp_exp_query(int64_t k, bool m1, const mul_limits &lim, fp_exp_plan &p, c
         uint64_t last = own + bytes;
         if (q.method == uint8_t(fp_exp_method::burst) && !m1) {
             const geo gl = geo_of(kk, M_LEAN);
-            const uint64_t ownl = own_bytes(gl);
+            const uint64_t keep = long_bytes(gl);   // (the divisions run on what the kept buffers leave)
             for (unsigned nl : {0u, 2u, 1u}) {
-                const mul_limits restl{nl ? (lim.memory_bytes > ownl ? lim.memory_bytes - ownl : 1) : 0, lim.threads};
-                uint64_t bl = 0;
-                const status rl = needs(gl, restl, tu, S, rule, bl, nl);
+                const mul_limits restl{nl ? (lim.memory_bytes > keep ? lim.memory_bytes - keep : 1) : 0, lim.threads};
+                uint64_t bl = 0, fl = 0;
+                const status rl = needs(gl, restl, tu, S, rule, bl, nl, &fl);
                 if (!rl.ok() && rl.c != code::insufficient) return rl;
-                if (ownl + bl >= last) continue;
-                last = ownl + bl;
+                const uint64_t ql = lean_quote(gl, bl, fl);
+                if (ql >= last) continue;
+                last = ql;
                 if (!rl.ok() || lim.memory_bytes < last) continue;
                 q.method = uint8_t(fp_exp_method::lean);
                 q.ntt_lean = uint8_t(nl);
