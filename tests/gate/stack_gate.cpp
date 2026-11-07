@@ -248,8 +248,9 @@ std::vector<runner> runners() {
 int main(int argc, char **argv) {
     const double t0 = gate::seconds();
     const bool extended = argc > 1 && !std::strcmp(argv[1], "extended");
-    if (gate::asan) {   // stack peaks are not meaningful under ASan (its redzones and fake stacks)
-        std::printf("stack_gate: skipped under AddressSanitizer\n");
+    if (gate::asan || gate::tsan) {   // stack peaks are not meaningful under ASan (its redzones and fake stacks) nor TSan
+                                      // (its instrumented frames: a peak below the empty call, 2026-11-08)
+        std::printf("stack_gate: skipped under a sanitizer\n");
         return gate::finish("stack_gate");
     }
     const std::vector<runner> rs = runners();

@@ -257,12 +257,16 @@ int main() {
         const sbn4::fp::fx y{&half, 0, 1};   // y = 1/2: no integer limbs
         k_limit(sp::limit_fp_pow_limbs, pl::fp_pow_kmax(), [&](int64_t k) { pl::fp_pow_plan p; return pl::fp_pow_query(k, y, lim, p); });
     }
-    // p(n): beyond its scope (pn_n: exp(C) and the first term within 2^22 limbs)
+    // p(n): beyond the exp's range for exp(C) (fp_exp_limbs; n_max about 3.4e20, beyond 64 bits: no registered bound)
     {
         const unsigned __int128 nmax = sbn4::partitions::pn_n_max();
         sbn4::partitions::pn_plan p;
-        boundary(sp::limit_pn_n, sbn4::partitions::pn_query(nmax, {}, p), sbn4::partitions::pn_query(nmax + 1, {}, p));
-        bound(sp::limit_pn_n, uint64_t(nmax));
+        // (the query just inside meters phase B's large terms, about 0.8 s at 3.4e20 natively: the sanitizers check the
+        // refusal alone)
+        if (!gate::asan && !gate::tsan)
+            boundary(sp::limit_fp_exp_limbs, sbn4::partitions::pn_query(nmax, {}, p), sbn4::partitions::pn_query(nmax + 1, {}, p));
+        else
+            CHECK(reports(sbn4::partitions::pn_query(nmax + 1, {}, p), sp::limit_fp_exp_limbs.id));
     }
     // fp calls: sin's argument exponent, tan near a pole, pow beyond the format
     {

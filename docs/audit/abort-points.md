@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 275，precondition 323，trap 10，95 个文件。
+合计：invariant 275，precondition 325，trap 10，95 个文件。
 
 ## src/api/fp.hpp
 
@@ -345,10 +345,12 @@
 ## src/partitions/fixed.hpp
 
 - precondition: pn: a fixed-point sum within its limbs
+- precondition: pn: a mid term's product within its slot
 - precondition: pn: a planned product
 
 ## src/partitions/pn.cpp
 
+- precondition: pn: a mid term as planned
 - precondition: pn: a phase C call inline
 - precondition: pn: a phase C value within the bound
 - precondition: pn: a positive sum

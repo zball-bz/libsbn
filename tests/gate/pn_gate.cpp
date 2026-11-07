@@ -57,10 +57,12 @@ void exact_upto(unsigned nmax) {
 team *crew = nullptr;
 unsigned crew_width = 1;
 
-// p(n) on `width` ranks in storage of exactly the quote; returns the limbs
-std::vector<uint64_t> run(u128 n, unsigned width, pn_report &rep) {
+// p(n) on `width` ranks in storage of exactly the quote; returns the limbs. team_limbs: phase B's large/mid split
+// (0: the default; at these sizes every phase B term is a mid term on the ranks)
+std::vector<uint64_t> run(u128 n, unsigned width, pn_report &rep, int64_t team_limbs = 0) {
     pn_limits lim;
     lim.threads = width;
+    lim.team_limbs = team_limbs;
     pn_plan p;
     CHECK(gate::watched([&] { return pn_query(n, lim, p); }, "pn_query").ok());
     std::vector<uint8_t> mem(p.frame_bytes + 64);
@@ -192,6 +194,9 @@ int main() {
             if (crew) {
                 const std::vector<uint64_t> b = run(n, crew_width, rw);
                 CHECK_MSG(a == b, "n %.0f: width %u differs from one rank", nd, crew_width);
+                // phase B's terms as large ones (one after the other, products on the team) above 170 work limbs
+                const std::vector<uint64_t> c = run(n, crew_width, rw, 170);
+                CHECK_MSG(a == c, "n %.0f: the large terms' path differs from the mid terms'", nd);
             }
             std::printf("p(%.0e): %zu limbs, %llu nonzero terms, distance %.3g, radius %.3g\n", nd, a.size(),
                         (unsigned long long)r1.terms_nonzero, double(r1.distance), double(r1.radius));

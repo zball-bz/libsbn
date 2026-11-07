@@ -218,7 +218,25 @@ l1 = ⌈log₂ M₁e^C + 2⌉（k = 1，tw = 0，r3 = 1）。
 - **阶段 C 的帧：** 只走内联内核（每个 fp 调用的结果不超过 `fp_inline_max` 个 limb，检查版断言），帧的上界是：
   - 80 次、每次至多 wc + 8 个 limb 的取用（检查版断言）；
   - 加上 cospi 在 fz ≤ wc + 2 时的帧上界（`cospi_frame_bound`：缓冲区，加任何 n ≤ nmax 的乘积帧的最大值，因为帧对 n 不单调）。
+- **中项：** rank 帧里含 §6c 的界，查询只计量大项（k ≤ kbt）；cospi 的计量每个 Newton 步只记一层梯级（各层的形状相同，取奇数位的乘积）。1e20 的查询 0.41 s，n_max（约 3.4·10²⁰）0.83 s。
 - **阶梯：** 宽度减半到 1。门禁 ladder_gate 在恰好等于报价、后接保护页的帧里执行每一级；pn_gate 检查每次运行的高水位不超过报价。
+
+## 6c. 中项（2026-11-08，`kbt < k ≤ kb`，在各 rank 上）
+
+工作 limb 数大于 `pn_small_limbs`（160）、不超过 `pn_team_limbs`（2¹⁵）的项，像阶段 C 一样由各 rank 按块领取，每个 rank 在自己的帧上做 §4b 的定点运算（`big_term`，`ctx<false>` 带 `mid_mode`）。大项（k ≤ kbt）仍然一项接一项，乘积在 team 上。
+
+**值与 §4b 相同，只有两处差别：**
+- **exp、根、cos/sin 用"格子"上的 limb 数：** 每个调用需要的 limb 数 k 向上取到 `class_up(k)`（64 以下就是 k；以上是每个倍频程 16 格 ⌈2^o·2^(j/16)⌉ 中不小于 k 的最小者）。计划按格子的 limb 数执行（`fp_exp_execute` 等），结果的格点更细，误差小于原来的 2^leps，所以 §4b 的每个界照样成立；`align_copy` 截到原来的窗口。
+- **乘积走一个 slot：** 形状的上界是最大中项的 nef、fw、fc + 6（cospi 的值）、fq + 1 中最大者 L，`slot_of(L, L)`。乘积在需要不超过 slot 的需要（或帧的余量）时直接算，否则把两个操作数补零到 L × L，乘到一块 2L 的空间再拷回。乘积是精确的，补零不改变值。
+- 每一项在哪个 rank 上算，计算都一样（rank 上没有 team，计划与宽度无关），所以中项的值与宽度无关。
+
+**rank 帧的界（`mid_frame`）：**
+- 取用：最大中项 k = kbt + 1 的形状，twos 取 16，r3、r2 取使形状最大者，角数 15，fw 里 k 的位长取 64，lE 取最小（`mid_shape`）。每个形状对 k 单调不增，对这些参数单调，所以任何中项的取用都不超过它。可选的取用全取（√3 与 √2 都在，有角）。
+- 分支：k = 1 的拷贝（kbt = 0 时）、exp(C) 的根（kbt + 1 ≤ root_max 时，k 取 max(kbt + 1, 2)）、exp(C/k)（k 取 max(kbt + 1, root_max + 1)），各计量一次取大。exp 与根的结果长度在最小的 k 处最大。
+- 角：b = 31、1023、65535、2³⁹ + 1（cospi 的各段里最大的 b，hb 最大，保护位 g 最大，缓冲区最大）与 2⁴⁰ + 1（只走 fp 三角）。实际的项走 cospi 时，它的 fc 不大于界的 fc，b 不大于同段的 b，所以界的同一段也走 cospi；走三角的，界里的三角角覆盖它。
+- 子调用：乘积记 slot 的需要加补零的拷贝和 2L 的空间（`mid_mul_bytes`）；exp、根（n = 2、3、4、root_max：sqrt、cbrt、Newton，Newton 的帧与 n 无关）、cos、sin 记 `fp_inline_max` + 1 到界的 limb 数之间每个格子的计划的帧的最大值（`mid_sub_max`，查询时算一次，约 16 格每倍频程）。
+- rank 帧取阶段 C 的界与中项的界之大；rank 的累加器按最大中项的工作 limb 数。
+- 检查：pn_gate 的 W1 = W4、精确递推、高水位不超过报价；FLINT 探针 1e9–1e13（W1、W4，以及把大项门槛降到 200 limb 的 W4）与 FLINT 逐 limb 相同。worker 的栈在 1e13 W4（中项到 2¹⁵ limb）时用了 125 KB。
 
 ## 7. 小 n（n ≤ 1000）
 

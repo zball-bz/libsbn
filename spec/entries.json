@@ -323,13 +323,6 @@
    "value": "2097145",
    "kind": "scope",
    "derivation": "trig_basis_query: k at most plan::fp_trig_kmax()."
-  },
-  {
-   "id": 601,
-   "name": "pn_n",
-   "value": "5261652731683781",
-   "kind": "scope",
-   "derivation": "partitions::pn_query: n at most partitions::pn_n_max() (2026-11-08: exp(C) and the first term within 2^22 limbs while phase B's terms are metered one by one; the exp's own range, 2^30 limbs, would reach about 3.4e20)."
   }
  ],
  "entries": [

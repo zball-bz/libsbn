@@ -13,6 +13,7 @@
 #include "core/div_short.hpp"
 #include "core/word.hpp"
 #include "plan/mul.hpp"
+#include "plan/slot.hpp"
 #include "team/exec.hpp"
 #include <algorithm>
 #include <cstring>
@@ -29,16 +30,46 @@ inline constexpr size_t take_slack = 8;
 
 template <bool Meter> struct ctx;
 
+// The mid terms (docs/proofs/partitions.md 6c): on a rank of their own, every product through one slot (S: the largest
+// mid term's operands) on that rank alone, so a product's frame is the slot's need or a padded copy of the slot's
+// shape; sub_max (the meter's): the largest frame of the plans a mid term's exp, root or trig call takes at its class
+// limbs (class_up)
+struct mid_mode {
+    plan::slot S;
+    uint64_t sub_max = 0;
+};
+inline plan::mul_rule mid_rule() noexcept { return plan::mul_rule{&plan::default_tuning(), 1, false}; }
+// a mid product's frame at most: the slot's need and its padded copies (slot_bytes) and the padded product's room
+inline uint64_t mid_mul_bytes(const mid_mode &m) noexcept {
+    return plan::slot_bytes(m.S) + plan::take_bytes(uint64_t(m.S.an + m.S.bn) * 8);
+}
+
 // The run: takes from the exec's frame; products by their plans on the exec's team (threads ranks).
 template <> struct ctx<false> {
     static constexpr bool meter = false;
     const exec &e;
     unsigned threads;
+    const mid_mode *mid = nullptr;   // a mid term's run on a rank
     limb *take(size_t n) noexcept { return e.stack.take<limb>(n + take_slack); }
     frame::mark save() const noexcept { return e.stack.save(); }
     void rewind(frame::mark m) noexcept { e.stack.rewind(m); }
     // r[0 .. an + bn) = a b (square: b is a, bn = an)
     void mul(limb *r, const limb *a, size_t an, const limb *b, size_t bn, bool square = false) noexcept {
+        if (mid) {   // as it is where its need is within the slot's (or the frame's room), else on padded copies
+            const plan::mul_rule rule = mid_rule();
+            const plan::slot &S = mid->S;
+            SBN4_REQUIRE(an <= S.an && bn <= S.bn, "pn: a mid term's product within its slot");
+            const plan::mul_need need = plan::mul_need_of(an, bn, square, rule);
+            if (need.stack <= S.need.stack && (need.frame <= S.need.frame || need.frame <= e.stack.room(1)))
+                return plan::mul_by_rule(e, r, a, an, square ? a : b, bn, square, rule);
+            frame_scope scope(e.stack);
+            limb *A = e.stack.take<limb>(S.an), *B = e.stack.take<limb>(S.bn), *R = e.stack.take<limb>(S.an + S.bn);
+            std::memcpy(A, a, an * 8), std::memset(A + an, 0, (S.an - an) * 8);
+            std::memcpy(B, square ? a : b, bn * 8), std::memset(B + bn, 0, (S.bn - bn) * 8);
+            plan::mul_by_rule(e, R, A, S.an, B, S.bn, false, rule);
+            std::memcpy(r, R, (an + bn) * 8);
+            return;
+        }
         plan::mul_limits ml;
         ml.threads = threads;
         plan::mul_plan p;
@@ -56,6 +87,7 @@ template <> struct ctx<true> {
     static constexpr bool meter = true;
     unsigned threads;
     uint64_t used = 0, peak = 0;
+    const mid_mode *mid = nullptr;   // the mid terms' bound: a product's frame mid_mul_bytes
     struct mark_t {
         uint64_t used;
     };
@@ -67,6 +99,10 @@ template <> struct ctx<true> {
     mark_t save() const noexcept { return {used}; }
     void rewind(mark_t m) noexcept { used = m.used; }
     void mul(limb *, const limb *, size_t an, const limb *, size_t bn, bool square = false) noexcept {
+        if (mid) {
+            if (an > mid->S.an || bn > mid->S.bn) failed = true;
+            return sub(mid_mul_bytes(*mid));
+        }
         plan::mul_limits ml;
         ml.threads = threads;
         plan::mul_plan p;

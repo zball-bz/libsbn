@@ -84,7 +84,8 @@ template <bool Meter> void cospi_run(ctx<Meter> &c, limb *z, size_t Fz, const fx
             std::memset(UB[0], 0, n * 8);
             UB[0][F] = 1;
         }
-        for (int bit = sc.hb - 1; bit >= 0; --bit) {
+        // (the meter: one level with the odd bit's products, every level of a step takes the same shapes; hb >= 1)
+        for (int bit = sc.hb - 1; bit >= (Meter ? sc.hb - 1 : 0); --bit) {
             const auto ml = c.save();
             limb *T2 = c.take(n), *U2 = c.take(n), *t = c.take(n), *u = c.take(n);
             const limb *T = TB[ti], *U = UB[ti];
@@ -103,7 +104,7 @@ template <bool Meter> void cospi_run(ctx<Meter> &c, limb *z, size_t Fz, const fx
                 core::add_n(U2, P + F, P + F, n);
                 sU2 = sT != sU;
             }
-            if ((b >> bit) & 1) {
+            if (Meter || ((b >> bit) & 1)) {
                 // T3 = x T2 - s U2 (into u), U3 = T2 + x U2 (into U2); x > 0, s > 0
                 c.mul(P, x, n, T2, n);
                 if constexpr (!Meter) std::memcpy(t, P + F, n * 8);

@@ -233,6 +233,22 @@ uint64_t exp_frame(int64_t k, unsigned threads) noexcept {
     return plan::fp_exp_query(k, false, ml, ep).ok() ? ep.frame_bytes : UINT64_MAX / 4;
 }
 
+// A mid term's exp, root and trig calls run at class limbs (docs/proofs/partitions.md 6c): k itself to 64 limbs, above
+// it the smallest of sixteen steps per octave, ceil(2^o 2^(j / 16)) (j = 0 .. 16), at or above k; more limbs give a
+// finer grid, so each call stays within its bound, and the plans of the classes bound every mid term's frame
+constexpr uint64_t class_steps[16] = {4294967296u, 4482910208u, 4679089987u, 4883835055u, 5097496064u, 5320434964u,
+                                      5553042631u, 5795719296u, 6048888998u, 6312996151u, 6588531124u, 6876018893u,
+                                      7176021029u, 7489140010u, 7816017866u, 8157338131u};   // ceil(2^32 2^(j / 16))
+int64_t class_up(int64_t k) noexcept {
+    if (k <= 64) return k;
+    const int o = 63 - __builtin_clzll(uint64_t(k));
+    for (const uint64_t m : class_steps) {
+        const int64_t c = int64_t(((u128(m) << o) + 0xffffffffu) >> 32);
+        if (c >= k) return c;
+    }
+    return int64_t(1) << (o + 1);
+}
+
 template <bool M> bool phase_a(ctx<M> &c, shared &S, const pn_plan &p, unsigned width) noexcept {
     // the kept values (rewound only at the run's end)
     S.C = c.take(1 + S.fc);
@@ -376,9 +392,10 @@ template <bool M> bool phase_a(ctx<M> &c, shared &S, const pn_plan &p, unsigned 
 // ---------------------------------------------------------------------------------------------------------------
 // Phase B: one large term in fixed point (proofs 4b)
 
+// acc_limbs: the accumulators' (phase B's, or a rank's for a mid term); hb (a mid bound's meter): the shapes to take
 template <bool M> bool big_term(ctx<M> &c, const shared &S, const pn_plan &p, uint64_t k, const nt::hrr_value &hv,
-                                limb *pos, limb *neg) noexcept {
-    const bigshape h = big_shape(S.v, p.T, k, hv.twos, hv.r3, hv.r2, hv.count);
+                                limb *pos, limb *neg, uint64_t acc_limbs, const bigshape *hb = nullptr) noexcept {
+    const bigshape h = hb ? *hb : big_shape(S.v, p.T, k, hv.twos, hv.r3, hv.r2, hv.count);
     const unsigned width = c.threads;
     plan::mul_limits ml;
     ml.threads = width;
@@ -407,13 +424,20 @@ template <bool M> bool big_term(ctx<M> &c, const shared &S, const pn_plan &p, ui
                     E1t = trunc(S.E1, lt);
                     kr = fp::root_need(E1t, k, lE);
                 }
-                limb *zE = c.take(size_t(kr) + 1);
+                limb *zE = c.take(size_t(c.mid ? class_up(kr) : kr) + 1);
                 if constexpr (M) {
-                    for (int64_t kk = std::max<int64_t>(kr - 1, 1); kk <= kr; ++kk) {
-                        plan::fp_root_plan rp;
-                        if (!plan::fp_root_query(kk, k, ml, rp).ok()) return false;
-                        c.sub(rp.frame_bytes);
-                    }
+                    if (c.mid) c.sub(c.mid->sub_max);
+                    else
+                        for (int64_t kk = std::max<int64_t>(kr - 1, 1); kk <= kr; ++kk) {
+                            plan::fp_root_plan rp;
+                            if (!plan::fp_root_query(kk, k, ml, rp).ok()) return false;
+                            c.sub(rp.frame_bytes);
+                        }
+                } else if (c.mid) {   // (at its class limbs, on the rank)
+                    plan::fp_root_plan rp;
+                    must(plan::fp_root_query(class_up(fp::root_need(E1t, k, lE)), k, plan::mul_limits{0, 1}, rp));
+                    const fxr r = plan::fp_root_execute(rp, c.e, zE, E1t);
+                    align_copy(E, h.nef, h.ehi, fx{zE, r.e, r.ns});
                 } else {
                     fxr r;
                     must(fp::root(c.e, r, zE, E1t, k, lE));
@@ -425,15 +449,29 @@ template <bool M> bool big_term(ctx<M> &c, const shared &S, const pn_plan &p, ui
                 SBN4_REQUIRE(h.fx <= S.fc, "pn: x's window within C's limbs");
                 if constexpr (!M) div_word(X, S.C + (S.fc - h.fx), h.fx + 1, k);
                 const int64_t kx = exp_need_max(S.v.Cd / double(k), lE);
-                limb *zE = c.take(size_t(kx) + 1);
+                limb *zE = c.take(size_t(c.mid ? class_up(kx) : kx) + 1);
                 if constexpr (M) {
-                    limb t = limb(std::floor(S.v.Cd / double(k)));
-                    uint64_t f = 0;
-                    for (limb d = 0; d < 3; ++d) {
-                        limb tt = t + d - 1;
-                        if (tt) f = std::max(f, exp_frame(fp::exp_need(fx{&tt, 1, 1}, lE), width));
+                    if (c.mid) {
+                        c.sub(c.mid->sub_max);
+                    } else {
+                        limb t = limb(std::floor(S.v.Cd / double(k)));
+                        uint64_t f = 0;
+                        int64_t seen[3] = {-1, -1, -1};   // (x's top limb t - 1 .. t + 1: their limbs, each once)
+                        for (limb d = 0; d < 3; ++d) {
+                            limb tt = t + d - 1;
+                            if (!tt) continue;
+                            const int64_t kk = fp::exp_need(fx{&tt, 1, 1}, lE);
+                            if (kk != seen[0] && kk != seen[1]) f = std::max(f, exp_frame(kk, width));
+                            seen[d] = kk;
+                        }
+                        c.sub(f);
                     }
-                    c.sub(f);
+                } else if (c.mid) {   // (at its class limbs, on the rank)
+                    const fx xv = view(X, h.fx + 1, 1);
+                    plan::fp_exp_plan ep;
+                    must(plan::fp_exp_query(class_up(fp::exp_need(xv, lE)), false, plan::mul_limits{0, 1}, ep));
+                    const fxr r = plan::fp_exp_execute(ep, c.e, zE, xv);
+                    align_copy(E, h.nef, h.ehi, fx{zE, r.e, r.ns});
                 } else {
                     fxr r;
                     must(fp::exp(c.e, r, zE, view(X, h.fx + 1, 1), lE));
@@ -472,9 +510,11 @@ template <bool M> bool big_term(ctx<M> &c, const shared &S, const pn_plan &p, ui
                     const int64_t lc = -64 * int64_t(h.fc) - 4;
                     // theta < 1: e = 0 and its top limb nonzero (theta >= pi / 2b > 2^-42)
                     const int64_t kc = -((lc - 2) >> 6);
-                    limb *zc = c.take(size_t(kc) + 1);
+                    limb *zc = c.take(size_t(c.mid ? class_up(kc) : kc) + 1);
                     if constexpr (M) {
-                        if (kc > plan::fp_inline_max) {
+                        if (c.mid) {
+                            if (class_up(kc) > plan::fp_inline_max) c.sub(c.mid->sub_max);
+                        } else if (kc > plan::fp_inline_max) {
                             plan::fp_trig_plan tp;
                             if (!plan::fp_trig_query(kc, use_cos ? plan::fp_trig_fn::cos : plan::fp_trig_fn::sin, ml, tp).ok())
                                 return false;
@@ -487,7 +527,15 @@ template <bool M> bool big_term(ctx<M> &c, const shared &S, const pn_plan &p, ui
                         div_word(th, t1, w + 1, dw);
                         const fx thf = view(th, w + 1, 2);
                         fxr r;
-                        must(use_cos ? fp::cos(c.e, r, zc, thf, lc) : fp::sin(c.e, r, zc, thf, lc));
+                        if (c.mid) {   // (at its class limbs, on the rank)
+                            const plan::fp_trig_fn fn = use_cos ? plan::fp_trig_fn::cos : plan::fp_trig_fn::sin;
+                            plan::fp_trig_plan tp;
+                            must(plan::fp_trig_query(class_up(use_cos ? fp::cos_need(thf, lc) : fp::sin_need(thf, lc)), fn,
+                                                     plan::mul_limits{0, 1}, tp));
+                            r = plan::fp_trig_execute(tp, c.e, zc, thf);
+                        } else {
+                            must(use_cos ? fp::cos(c.e, r, zc, thf, lc) : fp::sin(c.e, r, zc, thf, lc));
+                        }
                         align_copy(cb, h.fc, 0, fx{zc, r.e, r.ns});
                     }
                     c.rewind(mt);
@@ -538,12 +586,94 @@ template <bool M> bool big_term(ctx<M> &c, const shared &S, const pn_plan &p, ui
         if constexpr (!M) {
             const int64_t sh = 64 * (h.ehi - int64_t(h.nef) - int64_t(f)) + p.e + int64_t(hv.twos) - int64_t(hv.r2) - 1;
             const uint64_t rn = round_shift(r, pt, int64_t(w + h.nef), sh);
-            acc_add(hv.sign < 0 ? neg : pos, p.acc_limbs, r, rn);
+            acc_add(hv.sign < 0 ? neg : pos, acc_limbs, r, rn);
         }
         c.rewind(m3);
     }
     c.rewind(m0);
     return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The mid terms' bound (proofs 6c): k = kbt + 1 .. kb on the ranks
+
+// the shapes of every mid term at most: k = kbt + 1's (each shape decreases in k), the largest twos (16), any r3 and r2,
+// fifteen angles, k's bit length 64 in fw; lE the least (the finest exp and root)
+bigshape mid_shape(const numbers &v, const pn_plan &p) noexcept {
+    bigshape h = big_shape(v, p.T, p.kbt + 1, 16, 1, 0, 15);
+    for (unsigned r3 = 0; r3 < 2; ++r3)
+        for (unsigned r2 = 0; r2 < 2; ++r2) {
+            const bigshape b = big_shape(v, p.T, p.kbt + 1, 16, r3, r2, 15);
+            h.L = std::max(h.L, b.L), h.rho = std::max(h.rho, b.rho), h.lE = std::min(h.lE, b.lE);
+            h.ehi = std::max(h.ehi, b.ehi), h.fx = std::max(h.fx, b.fx), h.nef = std::max(h.nef, b.nef);
+            h.fw = std::max(h.fw, b.fw), h.fc = std::max(h.fc, b.fc), h.fq = std::max(h.fq, b.fq);
+        }
+    h.fw = std::max(h.fw, cdiv64(h.rho + 4 + 64) + 1);
+    return h;
+}
+// the mid terms' slot: their products' operands at most (E W, P V, q R, its Z; cospi's x, T, U, s at fc + 6 limbs)
+plan::slot mid_slot(const pn_plan &p) noexcept {
+    const bigshape h = mid_shape(numbers_of((u128(p.n_hi) << 64) | p.n_lo), p);
+    const size_t L = std::max({h.nef, h.fw, h.fc + 6, h.fq + 1});
+    return plan::slot_of(L, L, mid_rule());
+}
+// the largest frame of a class plan a mid term may take: exp, roots (sqrt, cbrt, Newton's) and cos, sin at every class
+// from fp_inline_max + 1 up to the bound shape's limbs
+uint64_t mid_sub_max(const pn_plan &p, const bigshape &h, const numbers &v) noexcept {
+    const plan::mul_limits ml{0, 1};
+    const int64_t lE = h.lE - 1;
+    const uint64_t k_exp = std::max<uint64_t>(p.kbt + 1, p.root_max + 1), k_root = std::max<uint64_t>(p.kbt + 1, 2);
+    const int64_t kx = k_exp <= p.kb ? exp_need_max(v.Cd / double(k_exp), lE) : 0;
+    int64_t kr = 0;
+    if (k_root <= p.root_max) {
+        const int64_t e1 = exp_need_max(v.Cd, p.leps_e1) + ((p.leps_e1 - 2) >> 6);
+        for (int64_t d = 0; d < 2; ++d) kr = std::max(kr, fp::root_need(fx{nullptr, e1 - d, 1}, k_root, lE));
+    }
+    const int64_t kc = -((-64 * int64_t(h.fc) - 4 - 2) >> 6);
+    const int64_t top = class_up(std::max({kx, kr, kc}));
+    uint64_t m = 0;
+    auto at = [&](const status &s, uint64_t f) { m = std::max(m, s.ok() ? f : UINT64_MAX / 8); };
+    for (int64_t K = class_up(plan::fp_inline_max + 1); K <= top; K = class_up(K + 1)) {
+        if (K <= class_up(kx)) {
+            plan::fp_exp_plan ep;
+            at(plan::fp_exp_query(K, false, ml, ep), ep.frame_bytes);
+        }
+        if (K <= class_up(kr))
+            for (uint64_t n : {uint64_t(2), uint64_t(3), uint64_t(4), uint64_t(p.root_max)}) {
+                plan::fp_root_plan rp;
+                if (n <= p.root_max) at(plan::fp_root_query(K, n, ml, rp), rp.frame_bytes);
+            }
+        if (K <= class_up(kc))
+            for (plan::fp_trig_fn fn : {plan::fp_trig_fn::cos, plan::fp_trig_fn::sin}) {
+                plan::fp_trig_plan tp;
+                at(plan::fp_trig_query(K, fn, ml, tp), tp.frame_bytes);
+            }
+    }
+    return m;
+}
+// a rank's frame for the mid terms: the meter of the bound shape on each branch they take (k = 1's copy of exp(C), the
+// root of exp(C), exp(C / k)) with the optional takes all taken (sqrt 3 and sqrt 2, angles) and every angle's kind
+// (cospi at the largest b of each switch's band, the trig path): their products by the slot, the calls by sub_max
+uint64_t mid_frame(const pn_plan &p, const shared &S) noexcept {
+    if (p.kbt >= p.kb) return 0;
+    const bigshape h = mid_shape(S.v, p);
+    mid_mode mm;
+    mm.S = mid_slot(p);
+    mm.sub_max = mid_sub_max(p, h, S.v);
+    nt::hrr_value hv{};
+    hv.sign = 1, hv.twos = 16, hv.r3 = 1, hv.r2 = 1;
+    const uint64_t bs[5] = {31, 1023, 65535, (uint64_t(1) << 39) + 1, (uint64_t(1) << 40) + 1};
+    hv.count = 5;
+    for (unsigned i = 0; i < 5; ++i) hv.angle[i].num = 1, hv.angle[i].den = bs[i];
+    uint64_t peak = 0;
+    for (uint64_t k : {p.kbt + 1, std::max<uint64_t>(p.kbt + 1, 2), std::max<uint64_t>(p.kbt + 1, p.root_max + 1)}) {
+        if (k > p.kb) continue;
+        ctx<true> c{1};
+        c.mid = &mm;
+        if (!big_term<true>(c, S, p, k, hv, nullptr, nullptr, p.rank_acc_limbs, &h) || c.failed) return UINT64_MAX / 8;
+        peak = std::max(peak, c.peak);
+    }
+    return peak;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -694,6 +824,7 @@ uint64_t rank_frame_of(int64_t wc) noexcept {
 struct phase_c {
     const shared *S;
     const pn_plan *P;
+    mid_mode mid;               // the mid terms' slot
     const nt::poly_sieve_plan *sp;
     nt::poly_roots roots;
     uint8_t *rank_mem;          // per rank: frame, accumulators, cursor
@@ -715,6 +846,8 @@ void phase_c_rank(void *ctx_, unsigned rank, unsigned) {
     void *cursor_mem = neg + P.rank_acc_limbs;
     const exec ex{fr, team_view{}};
     const size_t cap = small_cap(P.wc);
+    ctx<false> mc{ex, 1};   // the mid terms: fixed point on this rank, products through the slot
+    mc.mid = &C.mid;
     uint64_t nonzero = 0;
     for (;;) {
         uint64_t a = C.next.load(std::memory_order_relaxed), b;
@@ -723,9 +856,22 @@ void phase_c_rank(void *ctx_, unsigned rank, unsigned) {
                 C.nonzero.fetch_add(nonzero, std::memory_order_relaxed);
                 return;
             }
-            const uint64_t size = a / 32 > 256 ? a / 32 : 256;
+            // (mid terms in chunks of about a / 256, never past the last; small ones of a / 32, at least 256)
+            const uint64_t size = a <= P.kb ? std::max<uint64_t>(a / 256, 4) : std::max<uint64_t>(a / 32, 256);
             b = a + size > P.N + 1 ? P.N + 1 : a + size;
+            if (a <= P.kb && b > P.kb + 1) b = P.kb + 1;
         } while (!C.next.compare_exchange_weak(a, b, std::memory_order_relaxed));
+        if (a <= P.kb) {   // mid terms (k factored by trial division)
+            for (uint64_t k = a; k < b; ++k) {
+                const nt::hrr_value hv = nt::hrr_eval(k, factor_small(k), C.S->n);
+                if (!hv.sign) continue;
+                ++nonzero;
+                const bool ok = big_term<false>(mc, *C.S, P, k, hv, pos, neg, P.rank_acc_limbs);
+                SBN4_REQUIRE(ok, "pn: a mid term as planned");
+                (void)ok;
+            }
+            continue;
+        }
         if (!C.sp) {   // a short range: k factored by trial division (the sieve's table costs more)
             for (uint64_t k = a; k < b; ++k) {
                 const nt::hrr_value hv = nt::hrr_eval(k, factor_small(k), C.S->n);
@@ -784,16 +930,16 @@ template <bool M> bool run(const pn_plan &p, ctx<M> &c, limb *out, pn_report *re
     }
     const uint64_t t1 = M ? 0 : now_ns();
     uint64_t nonzero = 0;
-    // phase B
-    for (uint64_t k = 1; k <= p.kb; ++k) {
+    // phase B's large terms
+    for (uint64_t k = 1; k <= p.kbt; ++k) {
         const nt::hrr_value hv = nt::hrr_eval(k, factor_small(k), n);
         if (!hv.sign) continue;
         ++nonzero;
-        if (!big_term<M>(c, S, p, k, hv, pos, neg)) return false;
+        if (!big_term<M>(c, S, p, k, hv, pos, neg, p.acc_limbs)) return false;
     }
     const uint64_t t2 = M ? 0 : now_ns();
-    // phase C
-    if (p.kb < p.N) {
+    // phase B's mid terms and phase C on the ranks
+    if (p.kbt < p.N) {
         const auto mc = c.save();
         nt::poly_sieve_plan sp;
         if (p.sieve) {
@@ -804,7 +950,11 @@ template <bool M> bool run(const pn_plan &p, ctx<M> &c, limb *out, pn_report *re
             if (!nt::poly_sieve_query(spec, sl, sp).ok()) return false;
         }
         limb *table = p.sieve ? c.take(size_t((sp.table_bytes + 7) / 8)) : nullptr;
-        if (p.sieve) c.sub(sp.prepare_bytes);
+        nt::poly_roots roots{};
+        if (p.sieve) {   // (its frame before the ranks' memory, as the meter counts it)
+            if constexpr (M) c.sub(sp.prepare_bytes);
+            else roots = nt::poly_sieve_prepare(sp, c.e, table);
+        }
         const uint64_t stride = rank_stride_of(p);
         limb *rank_mem = c.take(size_t(stride * width / 8) + 8);
         if constexpr (!M) {
@@ -812,15 +962,16 @@ template <bool M> bool run(const pn_plan &p, ctx<M> &c, limb *out, pn_report *re
             C.S = &S;
             C.P = &p;
             C.sp = nullptr;
+            C.mid.S = mid_slot(p);
             if (p.sieve) {
-                C.roots = nt::poly_sieve_prepare(sp, c.e, table);
+                C.roots = roots;
                 C.sp = &sp;
             }
             uint8_t *rm = reinterpret_cast<uint8_t *>((uintptr_t(rank_mem) + 63) & ~uintptr_t(63));
             C.rank_mem = rm;
             C.rank_stride = stride;
             for (unsigned r = 0; r < width; ++r) std::memset(rm + r * stride + p.rank_frame, 0, 2 * 8 * p.rank_acc_limbs);
-            C.next.store(p.kb + 1);
+            C.next.store(p.kbt + 1);
             C.nonzero.store(0);
             if (width > 1) team_run(c.e.team, phase_c_rank, &C);
             else phase_c_rank(&C, 0, 1);
@@ -867,7 +1018,7 @@ template <bool M> bool run(const pn_plan &p, ctx<M> &c, limb *out, pn_report *re
 }
 
 // the plan at one width (without the frame): the shapes and the bounds
-void shape_plan(u128 n, unsigned width, pn_plan &p) noexcept {
+void shape_plan(u128 n, unsigned width, pn_plan &p, int64_t team_limbs = pn_team_limbs) noexcept {
     std::memset(&p, 0, sizeof p);
     p.n_lo = uint64_t(n), p.n_hi = uint64_t(n >> 64);
     p.threads = width;
@@ -879,9 +1030,18 @@ void shape_plan(u128 n, unsigned width, pn_plan &p) noexcept {
     p.e = lgN + 5;
     p.T = -p.e - 6;
     p.radius = double(p.r_bound) + double(p.N) * (std::ldexp(1.0, int(-p.e - 3)) + std::ldexp(1.0, int(-p.e - 1)));
-    // phase B: the terms above pn_small_limbs work limbs
-    p.kb = 0;
-    while (p.kb < p.N && work_limbs(v, p.kb + 1, p.e) > pn_small_limbs) ++p.kb;
+    // phase B: the terms above pn_small_limbs work limbs, its large ones above pn_team_limbs (work_limbs decreases in k)
+    auto last_above = [&](int64_t limbs) {
+        uint64_t lo = 0, hi = p.N;   // the largest k <= N with work_limbs(k) > limbs, or 0
+        while (lo < hi) {
+            const uint64_t mid = lo + (hi - lo + 1) / 2;
+            if (work_limbs(v, mid, p.e) > limbs) lo = mid;
+            else hi = mid - 1;
+        }
+        return lo;
+    };
+    p.kb = last_above(pn_small_limbs);
+    p.kbt = std::min(last_above(team_limbs), p.kb);
     p.root_max = std::min<uint64_t>(p.kb, pn_root_max);
     p.wc = p.kb < p.N ? work_limbs(v, p.kb + 1, p.e) : 0;
     // the shared values (proofs 3): from the first term's shapes (the largest), pi's kept part from the third's
@@ -895,8 +1055,10 @@ void shape_plan(u128 n, unsigned width, pn_plan &p) noexcept {
     // the result: p(n) < 2^(L1 + e)
     p.limbs = uint64_t((b1.L + 2) / 64 + 2);
     p.acc_limbs = uint64_t((b1.L + p.e + 16 + 64) / 64 + 2);
-    p.rank_acc_limbs = (uint64_t((double(p.wc) * 64 + double(p.e) + 128) / 64) + 3 + 7) & ~uint64_t(7);
-    p.rank_frame = p.kb < p.N ? (rank_frame_of(p.wc) + 63) & ~uint64_t(63) : 0;
+    // a rank's accumulators: its largest term's (a mid term's, else a small one's) and their sum
+    const int64_t wr = p.kbt < p.kb ? work_limbs(v, p.kbt + 1, p.e) : p.wc;
+    p.rank_acc_limbs = (uint64_t((double(wr) * 64 + double(p.e) + 128) / 64) + 3 + 7) & ~uint64_t(7);
+    p.rank_frame = p.kb < p.N ? (rank_frame_of(p.wc) + 63) & ~uint64_t(63) : 0;   // (pn_query: the mid terms' too)
     p.sieve = p.N - p.kb > pn_sieve_min;
     if (p.sieve) {
         nt::poly_sieve_plan sp;
@@ -914,16 +1076,14 @@ void shape_plan(u128 n, unsigned width, pn_plan &p) noexcept {
 }  // namespace
 
 namespace {
-// pn's scope (limit pn_n, 2026-11-08): exp(C) and the first term within 2^22 limbs while phase B's terms are metered one
-// by one (the query's time grows with their count: 7.3M terms, 12 s at 1e20); the exp's own range is 2^30 limbs
-constexpr int64_t pn_exp_scope = int64_t(1) << 22;
+// the exp's range bounds the first term and exp(C) (fp_exp_kmax: 2^30 limbs, n to about 3.4e20)
 bool exp_in_range(u128 n) noexcept {
     const numbers v = numbers_of(n);
     const uint64_t N = terms_for(v.nd);
     int64_t lgN = 0;
     while ((uint64_t(1) << lgN) < N) ++lgN;
     const bigshape b1 = big_shape(v, -(lgN + 5) - 6, 1, 0, 1, 0, 0);
-    return exp_need_max(v.Cd, b1.lE - 3) <= std::min(plan::fp_exp_kmax(false), pn_exp_scope);
+    return exp_need_max(v.Cd, b1.lE - 3) <= plan::fp_exp_kmax(false);
 }
 }  // namespace
 
@@ -949,12 +1109,23 @@ status pn_query(u128 n, const pn_limits &lim, pn_plan &p) noexcept {
             return status{code::insufficient, subject::memory_bytes, 0, p.frame_bytes, lim.memory_bytes};
         return ok_status();
     }
-    if (!exp_in_range(n)) return status{code::unsupported, subject::size_limit, spec::limit_pn_n.id, 0, 0};
+    if (!exp_in_range(n)) return status{code::unsupported, subject::size_limit, spec::limit_fp_exp_limbs.id, 0, 0};
     // the budget ladder: the width halved down to one rank (each step's quote metered)
     uint64_t last = 0;
     for (unsigned w = threads;; w = w / 2) {
         pn_plan q;
-        shape_plan(n, w, q);
+        shape_plan(n, w, q, lim.team_limbs > 0 ? lim.team_limbs : pn_team_limbs);
+        {   // a rank's frame holds a mid term's too (its bound: the meter of the bound shape)
+            shared S;
+            S.v = numbers_of(n);
+            S.n = n;
+            S.e = q.e, S.T = q.T;
+            S.fc = q.fc, S.fci = q.fci, S.fpk = q.fpk, S.fr = q.fr, S.fqs = q.fqs;
+            S.C = S.Ci = S.pi = S.R3 = S.R2 = nullptr;
+            const uint64_t mf = mid_frame(q, S);
+            if (mf >= UINT64_MAX / 8) return status{code::unsupported, subject::size_limit, spec::limit_ntt48_root_order.id, 0, 0};
+            q.rank_frame = std::max<uint64_t>(q.rank_frame, (mf + 63) & ~uint64_t(63));
+        }
         ctx<true> c{w};
         if (!run<true>(q, c, nullptr, nullptr) || c.failed)
             return status{code::unsupported, subject::size_limit, spec::limit_ntt48_root_order.id, 0, 0};
