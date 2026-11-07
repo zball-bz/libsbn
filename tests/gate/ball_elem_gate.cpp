@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// Elementary functions of real balls (ball/elem.hpp), decided on exact integers: for x at the ball's ends, midpoint and
-// random points between, f(x) by the fp function at a leps 192 bits below the result's (its own bound 2^lr, the fp gates'
-// subject) satisfies |f(x) - M| + 2^lr <= R. Also: exact well-conditioned inputs give a radius of at most |M| 2^(1 - p);
-// no write beyond the need, the input unchanged; zero midpoints (f(0) and the bounds at 0); the domain edges (+inf); huge
-// arguments (sin, cos: [0 +- 1]; exp: +inf). Precisions 2 .. 1000 bits (and 13000: the planned fp paths, fewer cases).
+// Elementary functions of real balls (ball/elem.hpp), decided by independent references (contract 04 "ball 包含性"):
+// for x at the ball's ends, midpoint and random points between, f(x) lies in [M - R, M + R] by the tests' own integer
+// references (tests/support/ball_ref.hpp: exp, sin, cos, pi and log on naturals, sharing nothing with the library's
+// fp functions; the inverse functions by their monotone inverses at M - R and M + R, cbrt and root by exact powers;
+// the references' error 192 bits below the radius). The constants against MPFR's digits (tests/support/
+// constant_prefixes.hpp). Also: exact well-conditioned inputs give a radius of at most |M| 2^(1 - p); no write beyond
+// the need, the input unchanged; zero midpoints (f(0) and the bounds at 0); the domain edges (+inf); huge arguments
+// (sin, cos: [0 +- 1]; exp: +inf). Precisions 2 .. 1000 bits (and 13000: the planned fp paths, fewer cases).
 #include "ball/elem.hpp"
 #include "region/region.hpp"
 #include "support/ball_num.hpp"
+#include "support/ball_ref.hpp"
+#include "support/constant_prefixes.hpp"
 #include "support/gate.hpp"
 #include <cmath>
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace {
@@ -18,49 +24,10 @@ using namespace sbn4::ball;
 using namespace ballnum;
 gate::rng Rg(0xe1e0'0001);
 sbn4::region reg;
-uint64_t cases = 0, points = 0, skipped = 0;
+uint64_t cases = 0, points = 0, skipped = 0, controls = 0;
 
-sbn4::status fp_f(fn f, const sbn4::exec &e, sbn4::fp::fxr &out, limb *z, const fx &x, int64_t leps) {
-    namespace F = sbn4::fp;
-    switch (f) {
-    case fn::exp: return F::exp(e, out, z, x, leps);
-    case fn::expm1: return F::expm1(e, out, z, x, leps);
-    case fn::log: return F::log(e, out, z, x, leps);
-    case fn::log1p: return F::log1p(e, out, z, x, leps);
-    case fn::sin: return F::sin(e, out, z, x, leps);
-    case fn::cos: return F::cos(e, out, z, x, leps);
-    case fn::tan: return F::tan(e, out, z, x, leps);
-    case fn::atan: return F::atan(e, out, z, x, leps);
-    case fn::asin: return F::asin(e, out, z, x, leps);
-    case fn::acos: return F::acos(e, out, z, x, leps);
-    case fn::sinh: return F::sinh(e, out, z, x, leps);
-    case fn::cosh: return F::cosh(e, out, z, x, leps);
-    case fn::tanh: return F::tanh(e, out, z, x, leps);
-    case fn::asinh: return F::asinh(e, out, z, x, leps);
-    case fn::acosh: return F::acosh(e, out, z, x, leps);
-    case fn::atanh: return F::atanh(e, out, z, x, leps);
-    default: return F::cbrt(e, out, z, x, leps);
-    }
-}
-// f(0) exactly where it is 0 or 1 (the reference for zero points)
-bool exact_at_zero(fn f, num &v) {
-    if (f == fn::exp || f == fn::cos || f == fn::cosh) return v = of_int(1), true;
-    if (f == fn::acos || f == fn::log || f == fn::acosh) return false;
-    return v = num{}, true;
-}
-
-// f(x) within 2^lr (num, lr); false: x outside f's domain or the reference failed
-bool reference(fn f, const num &x, int64_t lr, num &v) {
-    std::vector<limb> dx;
-    const fx X = to_fx(x, dx);
-    if (!sbn4::fp::len(X.ns)) return exact_at_zero(f, v);
-    // the need at lr: the fp tops are at most a few limbs above
-    std::vector<limb> z(size_t(std::max<int64_t>(0, (64 * (X.e > 0 ? X.e : 0) + 4096 - lr) / 64 + 16)));
-    sbn4::fp::fxr r{};
-    if (!fp_f(f, reg.exec(), r, z.data(), X, lr).ok()) return false;
-    v = of_fxr(r, z.data());
-    return true;
-}
+static_assert(int(fn::exp) == int(ballref::f1::exp) && int(fn::tan) == int(ballref::f1::tan) &&
+              int(fn::atanh) == int(ballref::f1::atanh) && int(fn::cbrt) == int(ballref::f1::cbrt) && fn_count == 17);
 
 struct ballv {
     std::vector<limb> d;
@@ -145,19 +112,23 @@ void one_case(fn f, const ballv &B, int64_t p, bool check_precision) {
             xs.push_back(addn(M0, t));
         }
     }
+    const num lo = addn(M, negn(Rr)), hi = addn(M, Rr);
     for (const num &xv : xs) {
-        num v;
-        if (!reference(f, xv, lr, v)) {
+        const int c = ballref::contains(ballref::f1(int(f)), xv, lo, hi, std::max<int64_t>(-lr, 64));
+        if (c < 0) {   // x outside f's domain (a ball's end), or the reference within its error of an end
             ++skipped;
             continue;
         }
         ++points;
-        // |v - M| + 2^lr <= R
-        num dlt = addn(v, negn(M));
-        dlt.neg = false;
-        const num lhs = addn(dlt, lr >= 0 ? num{false, pow2(lr), 0} : num{false, big{1}, -lr});
-        CHECK_MSG(cmpabs(lhs, Rr) <= 0, "%s: not contained (p %lld, x.e %lld, n %lld, r.e %lld)", fn_name(f), (long long)p,
+        CHECK_MSG(c == 1, "%s: not contained (p %lld, x.e %lld, n %lld, r.e %lld)", fn_name(f), (long long)p,
                   (long long)x.m.e, (long long)sbn4::fp::len(x.m.ns), (long long)x.r.e);
+        // the control (every 8th point): the ball moved by 2R holds no f(x) the reference accepts
+        if (!Rr.m.empty() && points % 8 == 0) {
+            const num R2 = addn(Rr, Rr);
+            const int s = ballref::contains(ballref::f1(int(f)), xv, addn(lo, R2), addn(hi, R2), std::max<int64_t>(-lr, 64));
+            CHECK_MSG(s != 1, "%s: the reference accepts a ball moved by 2R (p %lld, x.e %lld)", fn_name(f), (long long)p, (long long)x.m.e);
+            ++controls;
+        }
     }
     if (check_precision && n) {   // R <= |M| 2^(1 - p)
         num Rp = Rr;
@@ -264,13 +235,6 @@ void special_cases() {
 }
 
 // ---- atan2, pow, root, constants, comparisons ----
-// |v - M| + 2^lr <= R
-bool inside(const num &v, int64_t lr, const num &M, const num &Rr, bool exact = false) {
-    num dlt = addn(v, negn(M));
-    dlt.neg = false;
-    if (exact) return cmpabs(dlt, Rr) <= 0;
-    return cmpabs(addn(dlt, lr >= 0 ? num{false, pow2(lr), 0} : num{false, big{1}, -lr}), Rr) <= 0;
-}
 std::vector<num> points_of(const bx &b) {
     const num M0 = of_fx(b.m);
     std::vector<num> v{M0};
@@ -309,41 +273,56 @@ void two_case(two w, const ballv &A, const ballv &B, uint64_t n, int64_t p) {
     const num M = of_fxr(r.m, z.data()), Rr = of_mag(r.r);
     const int64_t lr = ref_leps(r, z.data(), p);
     const std::vector<num> xs = points_of(a), ys = w == two::root ? std::vector<num>{num{}} : points_of(b);
+    const num lo = addn(M, negn(Rr)), hi = addn(M, Rr);
+    const int64_t bits = std::max<int64_t>(-lr, 64);
     for (const num &xa : xs)
         for (const num &xb : ys) {
-            std::vector<limb> d1, d2;
-            const fx X = to_fx(xa, d1), Y = to_fx(xb, d2);
-            num v;
-            std::vector<limb> zz(size_t(std::max<int64_t>(64, (64 * 64 - lr) / 64 + 64)));
-            sbn4::fp::fxr o{};
-            bool ok = true, exact = false;
-            if (w == two::atan2) {
-                if (!sbn4::fp::len(X.ns) && !sbn4::fp::len(Y.ns)) ok = false;
-                else if (!sbn4::fp::len(X.ns) && !(Y.ns >> 63)) o = sbn4::fp::fxr{0, 0}, exact = true;   // atan2(0, x > 0)
-                else ok = sbn4::fp::atan2(e, o, zz.data(), X, Y, lr).ok();
-            } else if (w == two::pow) {
-                if (!sbn4::fp::len(Y.ns)) o = sbn4::fp::fxr{1, 1}, zz[0] = 1, exact = true;
-                else if (!sbn4::fp::len(X.ns)) o = sbn4::fp::fxr{0, 0}, exact = true;
-                else ok = sbn4::fp::pow(e, o, zz.data(), X, Y, lr).ok();
-            } else {
-                if (!sbn4::fp::len(X.ns)) o = sbn4::fp::fxr{0, 0}, exact = true;
-                else ok = sbn4::fp::root(e, o, zz.data(), X, n, lr).ok();
-            }
-            if (!ok) {
+            const int c = w == two::atan2 ? ballref::atan2_contains(xa, xb, lo, hi, bits)
+                          : w == two::pow ? ballref::pow_contains(xa, xb, lo, hi, bits)
+                                          : ballref::root_contains(xa, n, lo, hi);
+            if (c < 0) {   // outside the domain (atan2 at the origin, pow of x < 0 at a non-integer y, an even root of x < 0)
                 ++skipped;
                 continue;
             }
             ++points;
-            v = of_fxr(o, zz.data());
-            if (!inside(v, lr, M, Rr, exact)) {
-                num dl = addn(v, negn(M));
-                CHECK_MSG(false, "%s: not contained (p %lld, a.e %lld na %lld ra.e %lld, b.e %lld nb %lld rb.e %lld neg %d%d, n %llu; R.e %lld lr %lld |v-M| 2^%lld M top %lld v top %lld)", nm, (long long)p,
-                      (long long)a.m.e, (long long)sbn4::fp::len(a.m.ns), (long long)a.r.e, (long long)b.m.e, (long long)sbn4::fp::len(b.m.ns), (long long)b.r.e,
-                      int(a.m.ns >> 63), int(b.m.ns >> 63), (unsigned long long)n, (long long)r.r.e, (long long)lr,
-                      (long long)(bitlen(dl.m) - dl.F), (long long)(bitlen(M.m) - M.F), (long long)(bitlen(v.m) - v.F));
-            }
+            CHECK_MSG(c == 1, "%s: not contained (p %lld, a.e %lld na %lld ra.e %lld, b.e %lld nb %lld rb.e %lld neg %d%d, n %llu; R.e %lld)",
+                      nm, (long long)p, (long long)a.m.e, (long long)sbn4::fp::len(a.m.ns), (long long)a.r.e, (long long)b.m.e,
+                      (long long)sbn4::fp::len(b.m.ns), (long long)b.r.e, int(a.m.ns >> 63), int(b.m.ns >> 63),
+                      (unsigned long long)n, (long long)r.r.e);
         }
 }
+// the ball constants' MPFR digits as N / 10^D (N: the integer and D fraction digits)
+struct prefix_ref {
+    num N, scale;
+};
+const prefix_ref &prefix_of(int c) {
+    static prefix_ref refs[6];
+    static bool made = false;
+    if (!made) {
+        CHECK(sizeof constant_refs::prefixes / sizeof constant_refs::prefixes[0] == 6);
+        for (int i = 0; i < 6; ++i) {
+            const std::string digits = std::string(constant_refs::prefixes[i].integer) + constant_refs::prefixes[i].fraction;
+            big N, S{1};
+            for (size_t j = 0; j < digits.size(); j += 19) {
+                const std::string chunk = digits.substr(j, 19);
+                limb t = 1;
+                for (size_t q = 0; q < chunk.size(); ++q) t *= 10;
+                const limb v = limb(std::stoull(chunk));
+                N = N.empty() ? (v ? big{v} : big{}) : addb(mulb(N, big{t}), v ? big{v} : big{});
+                trim(N);
+            }
+            for (size_t j = 0; j < std::strlen(constant_refs::prefixes[i].fraction); j += 19) {
+                limb t = 1;
+                for (size_t q = j; q < std::min(j + 19, std::strlen(constant_refs::prefixes[i].fraction)); ++q) t *= 10;
+                S = mulb(S, big{t});
+            }
+            refs[i] = {num{false, N, 0}, num{false, S, 0}};
+        }
+        made = true;
+    }
+    return refs[c];
+}
+int cmpn_(const num &x, const num &y) { return ballref::cmpn(x, y); }
 num rand_int(uint64_t lim) {   // a random integer in (-lim, lim)
     const int64_t v = int64_t(Rg() % (2 * lim - 1)) - int64_t(lim - 1);
     return of_int(v);
@@ -370,12 +349,16 @@ void more_cases() {
         // constants: within a reference 256 bits finer
         for (int c = 0; c < 6; ++c) {
             const constant k = constant(c);
-            std::vector<limb> z(size_t(constant_need(k, p)) + 8), zr(size_t(constant_need(k, p + 256)) + 8);
-            bxr r{}, rr{};
-            CHECK(constant_value(e, r, z.data(), k, p).ok() && constant_value(e, rr, zr.data(), k, p + 256).ok());
+            std::vector<limb> z(size_t(constant_need(k, p)) + 8);
+            bxr r{};
+            CHECK(constant_value(e, r, z.data(), k, p).ok());
             ++cases;
-            const num M = of_fxr(r.m, z.data()), Rr = of_mag(r.r), V = of_fxr(rr.m, zr.data());
-            CHECK_MSG(mag_is_finite(r.r) && inside(V, rr.r.e, M, Rr), "%s: not contained at p %lld", constant_name(k), (long long)p);
+            const num M = of_fxr(r.m, z.data()), Rr = of_mag(r.r);
+            // MPFR's N / 10^D <= the constant < (N + 1) / 10^D inside [M - R, M + R]
+            const prefix_ref &P = prefix_of(c);
+            CHECK_MSG(mag_is_finite(r.r) && cmpn_(muln(addn(M, negn(Rr)), P.scale), P.N) <= 0 &&
+                          cmpn_(addn(P.N, of_int(1)), muln(addn(M, Rr), P.scale)) <= 0,
+                      "%s: not contained at p %lld", constant_name(k), (long long)p);
             num Rp = Rr;
             Rp.m = shl(Rp.m, p - 1);
             CHECK_MSG(cmpabs(Rp, M) <= 0, "%s: radius above |M| 2^(1 - p) at p %lld", constant_name(k), (long long)p);
@@ -432,6 +415,7 @@ int main() {
         const fn f = fn(fi);
         const range rg = range_of(f);
         for (int64_t p : {2, 30, 53, 64, 100, 200, 400, 1000, 13000}) {
+            if (p > 1000 && (gate::asan || gate::tsan)) continue;   // (the planned paths: native and checked)
             const int reps = p > 1000 ? 1 : (slow ? 3 : 12);
             for (int i = 0; i < reps; ++i) {
                 const num v = rand_val(rg.lo, rg.hi, rg.pos);
@@ -455,7 +439,10 @@ int main() {
         }
     }
     more_cases();
-    std::printf("ball_elem_gate: %llu cases, %llu points (%llu outside the domain), %.2f s\n", (unsigned long long)cases,
-                (unsigned long long)points, (unsigned long long)skipped, gate::seconds() - t0);
+    std::printf("ball_elem_gate: %llu cases, %llu points against the independent references (%llu outside the domain), %llu "
+                "moved-ball controls rejected, %.2f s\n",
+                (unsigned long long)cases, (unsigned long long)points, (unsigned long long)skipped, (unsigned long long)controls,
+                gate::seconds() - t0);
+    CHECK(controls > (gate::asan || gate::tsan || SBN4_CHECKED ? 200u : 1000u));
     return gate::finish("ball_elem_gate");
 }

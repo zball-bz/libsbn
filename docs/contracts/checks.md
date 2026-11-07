@@ -4,7 +4,7 @@
 （v4-1024u 对 v3 main-1008，不再计时）。扩展层（主人 2026-11-07）：每项至多 60 s、整层至多 10 min，手动跑
 （`tools/build.py extended [--only NAME]`，config/extended.json，在基准锁下、构建 CPU 上，不与计时同时）；门禁仍 ≤ 5 s。
 
-审计（2026-11-07，只读，两路并行）：46 条，已实现 11、部分 29、缺 6（不含外存 02-8、p(n) 04-7）。进度：表中状态为"已实现"的 28 行（批 4 进行中；批 1 后记作 17，与表中行数不符，以表为准）。下表随进度更新；"批"是
+审计（2026-11-07，只读，两路并行）：46 条，已实现 11、部分 29、缺 6（不含外存 02-8、p(n) 04-7）。进度：表中状态为"已实现"的 29 行（批 4 进行中；批 1 后记作 17，与表中行数不符，以表为准）。下表随进度更新；"批"是
 计划的顺序：1 构建期与静态检查，2 门禁的小缺口，3 扩展测试层与全部入口的规格数据，4 规划类检查，5 数值类检查，6 bh 指标，
 7 W16 验收与定稿。
 
@@ -39,7 +39,7 @@
 | 03-9 | CPU 检查返回 unsupported | 已实现 | — | — |
 | 04-1 | fp 误差（1/16 倍频程、整数参照、边界指数、最短最长） | S 层多数函数到 512 | 三角、双曲、pow、rootn、大尺寸层的网格（扩展层）；指数到 ±2⁵⁴ | 5 |
 | 04-2 | 精确条件逐位相同 | 已实现 | — | — |
-| 04-3 | ball 包含性对独立参照 | 基本运算对精确整数；函数对本库 fp | 函数改用独立参照（tests/support 的整数参照或 arb） | 5 |
+| 04-3 | ball 包含性对独立参照 | 已实现（批 5）：基本运算对精确整数（原有）；ball_elem_gate 的 17 个函数和 atan2、pow、root 改用独立参照（tests/support/ball_ref.hpp，不经本库 fp 函数）：exp（exp_ref：Taylor 与平方）、sin、cos、π（trig_ref：Machin、Taylor、折半）、log（新写：x = 2^k u，log u = −2 atanh((1 − u)/(1 + u)) 的级数，log 2 = Σ 1/(k 2^k)，每次取整都计数）给出严格区间；直接函数的区间落在 [M − R, M + R] 里，反函数用单调的逆在 M ± R 处夹逼（log：exp(M − R) ≤ x ≤ exp(M + R)；asin、acos、atan 对 ±π/2、π 先比；log、asinh、acosh、atanh 先用整数界排除远端），cbrt、root 用精确幂，tan、tanh 化成乘积比较，pow 取 y log x 两端的 exp，atan2 用 L、U 两个方向的半平面加 ±π 分支；ball 的 6 个常数对 MPFR 的 1200 位（tests/support/constant_prefixes.hpp，同一工具 --prefixes）。反向对照：每 8 个点把 ball 平移 2R，参照必须不接受。34774 个点、3076 个对照，原生 3.9 s（ASan 2.0、checked 2.9；消毒器下不跑 13000 位）。参照里的整数乘、除、开方用本库的 mul、divrem、sqrt（各有自己的门禁） | — | — |
 | 04-4 | 半径紧度（bh） | 门禁有紧度下限 | 半径 ÷ 真实误差 | 6 |
 | 04-5 | ball 不失败 | 已实现 | — | — |
 | 04-6 | 常数对已知结果（SHA-256 或 BBP 尾部） | 已实现（批 5）：constant_digest_gate，两种独立对照：(1) 摘要：π、e、log 2、ζ(3)、Catalan、γ 和三个独立公式（π Machin、log 2 Machin、ζ(3) Amdeberhan–Zeilberger），以及 log n 生成器的 log 3、log 10、log 1009、log(2⁶¹ − 1)：十进制"整数.前 D 位小数"的 SHA-256 对 MPFR 4.2.2 的（tests/support/constant_digests.hpp，由 tools/refs/constant_digests.py 生成，MPFR 多算 30 位、截断处后 30 位全 0 或全 9 时拒绝）；(2) BBP 尾部：π、log 2（各两种公式）的 fp 值在界上方几个 limb 处的二进制位对位提取（tests/support/bbp.hpp，不需要存的数字，所以能超过摘要的长度），每个值 4 个窗口、每个 24 位，提取误差可能改变的窗口跳过；翻一位必须失败。门禁 10⁵ 位、BBP 到 2¹⁹ 位，0.76 s；扩展层 constant_digest_extended 10⁶ 位（单 rank 与 4 rank 的 team）、BBP 到 2²⁴ 位，13 s。原有的 y-cruncher 校验位（series_constant_gate）保留 | — | — |

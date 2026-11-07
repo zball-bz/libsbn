@@ -88,6 +88,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--digits', default='100000,1000000')
     ap.add_argument('--jobs', type=int, default=4)
+    ap.add_argument('--prefixes', type=int, default=0,
+                    help='instead: the first N fraction digits of the ball layer\'s constants (tests/support/constant_prefixes.hpp)')
     a = ap.parse_args()
     sizes = [int(x) for x in a.digits.split(',')]
     scratch = ROOT / 'build/scratch/constant_digests'
@@ -97,6 +99,36 @@ def main():
     subprocess.run(['cc', '-O2', str(src), '-o', str(helper), '-lmpfr', '-lgmp'], check=True)
     version = subprocess.run(['sh', '-c', 'grep -m1 "define MPFR_VERSION_STRING" /usr/include/mpfr.h'], capture_output=True,
                              text=True).stdout.split('"')[1]
+    if a.prefixes:
+        try:
+            rows = []
+            for c in CONSTANTS[:6]:
+                args = [str(helper), c[1], str(a.prefixes)]
+                out = subprocess.run(args, check=True, capture_output=True, text=True).stdout.split()
+                e10, digits = int(out[0]), out[1]
+                integer, frac = (digits[:e10], digits[e10:]) if e10 > 0 else ('0', '0' * (-e10) + digits)
+                guard = frac[a.prefixes:a.prefixes + 30]
+                if guard in ('0' * 30, '9' * 30):
+                    raise SystemExit(f'{c[0]}: the digits after the cut do not decide it')
+                rows.append((c[0], integer, frac[:a.prefixes]))
+        finally:
+            helper.unlink(missing_ok=True)
+            src.unlink(missing_ok=True)
+            scratch.rmdir()
+        out = ROOT / 'tests/support/constant_prefixes.hpp'
+        lines = ['// SPDX-License-Identifier: LGPL-3.0-or-later',
+                 f'// The ball layer\'s constants to {a.prefixes} fraction digits (truncated) from MPFR {version}, an independent',
+                 '// implementation (contract 04 "ball 包含性"): written by tools/refs/constant_digests.py --prefixes. Test data.',
+                 '#pragma once', '', 'namespace constant_refs {', 'struct prefix {', '    const char *name, *integer, *fraction;', '};',
+                 'inline constexpr prefix prefixes[] = {']
+        for name, integer, frac in rows:
+            lines.append(f'    {{"{name}", "{integer}",')
+            for i in range(0, len(frac), 100):
+                lines.append(f'     "{frac[i:i + 100]}"' + ('},' if i + 100 >= len(frac) else ''))
+        lines += ['};', '}  // namespace constant_refs', '']
+        out.write_text('\n'.join(lines))
+        print(f'{out.relative_to(ROOT)}: {len(rows)} constants to {a.prefixes} digits (MPFR {version})')
+        return
     try:
         jobs = [(c, d) for d in sizes for c in CONSTANTS]
         with concurrent.futures.ThreadPoolExecutor(max_workers=a.jobs) as pool:
