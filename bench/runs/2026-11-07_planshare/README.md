@@ -22,3 +22,11 @@ Material (>= 1 % of a fresh call):
 Below 1 %: divrem, sqrtrem, parse (<= 0.5 %), fp div/exp/log/sin/pow (<= 0.91 %, fp_div at 4096), pi (<= 0.1 %).
 The operation's own query (not a sub-query; 05-11's cost target, batch 6): sqrtrem 3.8 % at 1024 limbs, divrem 1.8 %,
 pi 2.4 % at 4096 limbs, falling with size.
+
+After ffd7bd19 (format: middle products planned once per shape and width; gcd: the dots' plans memoised; native_after.jsonl,
+same pin): format 0.994-0.999 and gcd 0.986-1.007 of before at 1024 .. 1M limbs, within the run-to-run spread of the
+unchanged operations in the same pair of runs (mul 0.983-1.024, divrem 0.994-1.017, parse 0.982-1.014): no regression,
+and no gain above the noise (the small middle products' queries were tens of ns each; the qtime share overstated them).
+Still repeating a direct sub-plan within a phase (plan_once_gate report, all below 1 % of their calls): division's query
+at 200000 limbs (7 NTT48 ring candidates), fp exp/log/sin/pow at 16384 limbs (spectra of repeated divisions and Newton
+levels: 1-143), pi's execution (1 spectrum).
