@@ -33,7 +33,9 @@ v3 的资料：
 - 系数规范和 v3 不同：v3 不承诺唯一的系数。规范的系数让容量上界精确，gate 也能直接核对。它在 Euclid 序列的末端自然
   得到，只有例外情形要多一步调整。
 - 状态：ok；insufficient（e.stack 的房间低于报价，needed = 报价）；unsupported（超出乘积的范围）。返回非 ok 时输出不动。
-- 小尺寸不用帧、不会失败：到 small_max（1024 limb）都是 work ≤ 2.5n + 32 个字（1024 limb 时 20 KB），放在机器栈上。
+- 小尺寸不用帧、不会失败：gcd_hgcd_min（384 limb）以下 work ≤ 2.5n + 32 个字，放在机器栈上。2026-11-07 前是到 small_max（1024 limb）；
+  rulecheck（`bench/runs/2026-11-07_rulecheck`）量出 HGCD 在约 160 limb 与 Lehmer 持平、390 以下在 1.5% 以内、之上快 2–16%（1024 limb 快 15%），
+  主人定按速度换（gcd 与 Jacobi 一样）。小内核仍能做到 small_max（强制查询）。
 - 先规划后执行：`plan::gcd_query` / `gcd_execute`（contract 05：查询纯函数、精确报价，执行不失败）。
 
 ## 2. 记号
@@ -213,7 +215,7 @@ mul_1}`、`mpn_gcd` 的控制结构，保留 GMP 声明；内核、乘积、除�
 ## 12. 实施顺序
 
 1. 内核：头矩阵、行、奇字余数、小 GCD、Jacobi 的字终端和状态，gate 和 v3 对照（已做，bb8fbe72）。
-2. 接口和小尺寸：`api/gcd.hpp`、`plan/gcd.hpp`，一次调用到 1024 limb，不用帧（已做）。
+2. 接口和小尺寸：`api/gcd.hpp`、`plan/gcd.hpp`，一次调用在 gcd_hgcd_min（384 limb）以下不用帧（已做；原为 1024，2026-11-07 按速度改）。
 3. HGCD：叶、调整、合成（先用普通乘积），外层，精确报价，gcd_gate（已做，a5991cf2）。
 4. 不平衡输入：div 的余数（已做，在第 3 步里）。
 5. 扩展 GCD：GMP 的一行余因子和规范系数（已做，7b549289）；延迟列放到后面。

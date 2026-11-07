@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// rulecheck: the rules' choices against every candidate they choose from (bh NDJSON, harness v4-rulecheck-1; contract
+// rulecheck: the rules' choices against every candidate they choose from (bh NDJSON, harness v4-rulecheck-2; contract
 // 05 "规则质量" and "阈值处的平滑", docs/contracts/checks.md 05-7, 05-8). At each n of the 1/16-octave grid, each
 // candidate's fresh cost (its query, forced, and its execution in one timed call) and the rule's (the default query and
 // execution): series v4 (lib libsbn, ver V4_VER) is the rule, lib libsbn/diag ver V4_VER.<candidate> each candidate.
@@ -7,10 +7,11 @@
 // choice changes between neighbouring points (the route fact), both candidates are timed on both sides (05-8).
 //   rq_divrem (2n / n, remainder): school, single, blocks, each residue low / ring / split where it differs;
 //   rq_sqrtrem (2n limbs): word (to 4 limbs), single with residue low / ring;
-//   rq_gcd (n, 15n/16): small (Lehmer), hgcd (the default switches);
+//   rq_gcd (n, 15n/16): small (Lehmer), hgcd (the default switches); rq_jacobi the same for the symbol (a / m), m odd;
 //   rq_finv, rq_fdiv, rq_fsqrt, rq_frsqrt (k = n limbs): every fp_method the forced query admits.
 // A candidate slower than CAP cycles (2e8: 50 ms) a call stops at that n (a skip record) and is not tried above it.
-// Timing: APERF cycles, one sizing call, a warm batch, the best of BEST (3) batches of about TMIN (2e6) cycles.
+// Timing: APERF cycles, one sizing call, a warm batch, then BEST (3) rounds of one batch (about TMIN, 2e6 cycles) per
+// candidate in a rotated order; each candidate's fastest batch.
 // usage: rulecheck time [n ...]; env OPS (bh labels), NMAX, BEST, TMIN, CAP.
 #include "plan/div.hpp"
 #include "plan/fp.hpp"
@@ -100,29 +101,6 @@ void emit_skip(const char *op, const std::string &cand, int64_t n, const char *w
     labels(op, cand);
     std::printf("},\"x\":[%lld],\"skip\":\"%s\"}\n", (long long)n, why);
 }
-// true: timed; false: one call above the cap (not timed)
-template <class F> bool measure(const char *op, const std::string &cand, int64_t n, const std::string &route, F &&call) {
-    const uint64_t a0 = rdpru(1), m0 = rdpru(0), w0 = __rdtsc();
-    uint64_t t0 = clk();
-    call();
-    const uint64_t one = clk() - t0;
-    if (double(one) > g_cap) {
-        emit_skip(op, cand, n, "one call above the cap (CAP cycles)");
-        return false;
-    }
-    const long reps = std::max(1L, long(std::ceil(g_tmin / double(one ? one : 1))));
-    for (long i = 0; i < reps; ++i) call();
-    std::vector<double> per;
-    for (int b = 0; b < g_best; ++b) {
-        t0 = clk();
-        for (long i = 0; i < reps; ++i) call();
-        per.push_back(double(clk() - t0) / double(reps));
-    }
-    const double ghz = tsc_ghz * double(rdpru(1) - a0) / double(rdpru(0) - m0);
-    emit(op, cand, n, *std::min_element(per.begin(), per.end()), ghz, reps, per, route, double(__rdtsc() - w0) / (tsc_ghz * 1e9));
-    return true;
-}
-
 std::vector<limb> randv(size_t n) {
     std::vector<limb> v(n);
     for (auto &x : v) x = rnd();
@@ -131,7 +109,9 @@ std::vector<limb> randv(size_t n) {
 }
 
 // One operation: its candidates (a name and a forced query) and the rule's (an empty name), each timed as query +
-// execution; `dead` the candidates past the cap at a smaller n.
+// execution; `dead` the candidates past the cap at a smaller n. Interleaved (2026-11-07: measured one after the other,
+// the first, the rule, read 3-10 % slower than a forced candidate with a byte-identical plan): every candidate sized
+// and warmed, then BEST rounds of one batch each, the round's order rotated; each candidate's fastest batch.
 template <class P> struct candidate {
     std::string name;
     std::function<sbn4::status(P &)> query;
@@ -139,17 +119,54 @@ template <class P> struct candidate {
 template <class P, class X>
 void run_op(const char *op, int64_t n, std::vector<candidate<P>> &cands, std::vector<std::string> &dead,
             std::function<std::string(const P &)> route, X &&execute) {
+    struct live {
+        const candidate<P> *c;
+        std::string route;
+        long reps = 1;
+        std::vector<double> per;
+        uint64_t a0 = 0, m0 = 0, w0 = 0;
+    };
+    std::vector<live> L;
     for (const candidate<P> &c : cands) {
         if (std::find(dead.begin(), dead.end(), c.name) != dead.end()) continue;
         P p{};
         if (!c.query(p).ok()) continue;   // (this candidate does not run this shape)
-        const std::string r = route(p);
-        const bool timed = measure(op, c.name, n, r, [&] {
-            P q{};
-            (void)c.query(q);
-            execute(q);
-        });
-        if (!timed && !c.name.empty()) dead.push_back(c.name);
+        live l{};
+        l.c = &c, l.route = route(p);
+        L.push_back(l);
+    }
+    auto call = [&](const live &l) {
+        P q{};
+        (void)l.c->query(q);
+        execute(q);
+    };
+    std::vector<live> T;
+    for (live &l : L) {   // size each (one call above the cap: stop it here and above)
+        l.a0 = rdpru(1), l.m0 = rdpru(0), l.w0 = __rdtsc();
+        const uint64_t t0 = clk();
+        call(l);
+        const uint64_t one = clk() - t0;
+        if (double(one) > g_cap) {
+            emit_skip(op, l.c->name, n, "one call above the cap (CAP cycles)");
+            if (!l.c->name.empty()) dead.push_back(l.c->name);
+            continue;
+        }
+        l.reps = std::max(1L, long(std::ceil(g_tmin / double(one ? one : 1))));
+        T.push_back(l);
+    }
+    for (live &l : T)
+        for (long i = 0; i < l.reps; ++i) call(l);   // warm
+    for (int b = 0; b < g_best; ++b)
+        for (size_t j = 0; j < T.size(); ++j) {
+            live &l = T[(j + size_t(b)) % T.size()];
+            const uint64_t t0 = clk();
+            for (long i = 0; i < l.reps; ++i) call(l);
+            l.per.push_back(double(clk() - t0) / double(l.reps));
+        }
+    for (live &l : T) {
+        const double ghz = tsc_ghz * double(rdpru(1) - l.a0) / double(rdpru(0) - l.m0);
+        emit(op, l.c->name, n, *std::min_element(l.per.begin(), l.per.end()), ghz, l.reps, l.per, l.route,
+             double(__rdtsc() - l.w0) / (tsc_ghz * 1e9));
     }
 }
 
@@ -212,6 +229,21 @@ void op_gcd(int64_t n) {
     run_op<pl::gcd_plan>("rq_gcd", n, c, dead_gcd, [](const pl::gcd_plan &p) { return std::string(p.method ? "hgcd" : "small"); },
                          [&](const pl::gcd_plan &p) { (void)pl::gcd_execute(p, E(), g.data(), a.data(), b.data()); });
 }
+std::vector<std::string> dead_jacobi;
+void op_jacobi(int64_t n) {   // (a / m), m odd, n and 15n/16 limbs
+    const size_t na = size_t(n), nm = std::max<size_t>(1, size_t(n) - size_t(n) / 16);
+    const std::vector<limb> a = randv(na);
+    std::vector<limb> m = randv(nm);
+    m[0] |= 1;
+    static pl::gcd_plan big{};
+    if (!big.leaf) (void)pl::jacobi_query(200000, 190000, limits(), big);
+    std::vector<candidate<pl::gcd_plan>> c;
+    c.push_back({"", [&](pl::gcd_plan &p) { return pl::jacobi_query(na, nm, limits(), p); }});
+    c.push_back({"small", [&](pl::gcd_plan &p) { return pl::jacobi_query_forced(na, nm, pl::gcd_method::small, big.leaf, big.finish, limits(), p); }});
+    c.push_back({"hgcd", [&](pl::gcd_plan &p) { return pl::jacobi_query_forced(na, nm, pl::gcd_method::hgcd, big.leaf, big.finish, limits(), p); }});
+    run_op<pl::gcd_plan>("rq_jacobi", n, c, dead_jacobi, [](const pl::gcd_plan &p) { return std::string(p.method ? "hgcd" : "small"); },
+                         [&](const pl::gcd_plan &p) { (void)pl::jacobi_execute(p, E(), a.data(), m.data()); });
+}
 // fp: which 0 inv, 1 div, 2 sqrt, 3 rsqrt; operands k limbs in [1/2, 1)
 void op_fp(int which, int64_t k) {
     static const char *ops[] = {"rq_finv", "rq_fdiv", "rq_fsqrt", "rq_frsqrt"};
@@ -245,7 +277,7 @@ struct op_entry {
     const char *label;
     int64_t nmax;
 };
-const op_entry table[] = {{"rq_divrem", 1 << 16}, {"rq_sqrtrem", 1 << 16}, {"rq_gcd", 1 << 14},  {"rq_finv", 1 << 16},
+const op_entry table[] = {{"rq_divrem", 1 << 16}, {"rq_sqrtrem", 1 << 16}, {"rq_gcd", 1 << 14},  {"rq_jacobi", 1 << 14}, {"rq_finv", 1 << 16},
                           {"rq_fdiv", 1 << 16},   {"rq_fsqrt", 1 << 16},  {"rq_frsqrt", 1 << 16}};
 
 }  // namespace
@@ -267,7 +299,7 @@ int main(int argc, char **argv) {
         if (!g_reg.create(o).ok()) return 5;
     }
     calib_tsc();
-    std::printf("{\"t\":\"run\",\"bench\":\"v4rule\",\"harness\":\"v4-rulecheck-1\",\"timer\":\"aperf\",\"dims\":[\"n\"],"
+    std::printf("{\"t\":\"run\",\"bench\":\"v4rule\",\"harness\":\"v4-rulecheck-2\",\"timer\":\"aperf\",\"dims\":[\"n\"],"
                 "\"units\":{\"ns\":\"ns\",\"us\":\"ns/1000\"},\"modes\":{\"fresh\":\"one query (the rule's, or a candidate's "
                 "forced) and its execution per call, one rank\"},\"facts\":{\"route\":{\"kind\":\"cat\",\"desc\":\"the plan's "
                 "method\"}}}\n");
@@ -284,6 +316,7 @@ int main(int argc, char **argv) {
             if (!strcmp(o.label, "rq_divrem")) op_divrem(n);
             else if (!strcmp(o.label, "rq_sqrtrem")) op_sqrtrem(n);
             else if (!strcmp(o.label, "rq_gcd")) op_gcd(n);
+            else if (!strcmp(o.label, "rq_jacobi")) op_jacobi(n);
             else op_fp(!strcmp(o.label, "rq_finv") ? 0 : !strcmp(o.label, "rq_fdiv") ? 1 : !strcmp(o.label, "rq_fsqrt") ? 2 : 3, n);
         }
     }

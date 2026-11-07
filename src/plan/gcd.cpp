@@ -1480,7 +1480,7 @@ static status quote_gcd(size_t na, size_t nb, gcd_method m, size_t leaf, size_t 
 
 status gcd_query(size_t na, size_t nb, const mul_limits &lim, gcd_plan &p, const tuning &tu) noexcept {
     SBN4_COUNT_QUERY(gcd);
-    const bool small = std::max(na, nb) <= gcd_small_max || std::min(na, nb) <= 2;
+    const bool small = std::max(na, nb) < gcd_hgcd_min || std::min(na, nb) <= 2;
     return quote_gcd(na, nb, small ? gcd_method::small : gcd_method::hgcd, gcd_leaf, gcd_finish, lim, p, tu,
                      gcd_dot_min, gcd_reduce_min);
 }
@@ -1570,8 +1570,8 @@ status gcd_one(const exec &e, limb *g, size_t &gn, const limb *a, size_t na, con
         if (gn) std::memcpy(g, v, gn * sizeof(limb));
         return ok_status();
     }
-    if (std::max(na, nb) <= gcd_small_max || std::min(na, nb) <= 2) {
-        limb work[2 * ((((64 * (gcd_small_max + 1) + 51) / 52) + 7) & ~size_t(7))];
+    if (std::max(na, nb) < gcd_hgcd_min || std::min(na, nb) <= 2) {   // (small_work: 0 at two limbs, else by the longer)
+        limb work[2 * ((((64 * gcd_hgcd_min + 51) / 52) + 7) & ~size_t(7))];
         gn = core::gcd::gcd_small(g, a, na, b, nb, work);
         return ok_status();
     }
@@ -2257,7 +2257,7 @@ static status quote_jacobi(size_t na, size_t nn, gcd_method m, size_t leaf, size
 
 status jacobi_query(size_t na, size_t nn, const mul_limits &lim, gcd_plan &p, const tuning &tu) noexcept {
     SBN4_COUNT_QUERY(jacobi);
-    const bool small = std::max(na, nn) <= gcd_small_max || std::min(na, nn) <= 2;
+    const bool small = std::max(na, nn) < gcd_hgcd_min || std::min(na, nn) <= 2;
     return quote_jacobi(na, nn, small ? gcd_method::small : gcd_method::hgcd, gcd_leaf, gcd_finish, lim, p, tu,
                         gcd_dot_min, gcd_reduce_min);
 }
@@ -2342,8 +2342,8 @@ status jacobi_one(const exec &e, int &symbol, const limb *a, size_t na, bool a_n
     int j;
     if (!na) {
         j = nn == 1 && n[0] == 1;
-    } else if (std::max(na, nn) <= gcd_small_max || std::min(na, nn) <= 2) {
-        limb work[2 * ((((64 * (gcd_small_max + 1) + 51) / 52) + 7) & ~size_t(7))];
+    } else if (std::max(na, nn) < gcd_hgcd_min || std::min(na, nn) <= 2) {
+        limb work[2 * ((((64 * gcd_hgcd_min + 51) / 52) + 7) & ~size_t(7))];
         j = core::gcd::jacobi(a, na, n, nn, work);
     } else {
         gcd_plan p;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The greatest common divisor, extended GCD and Jacobi symbol on caller storage (docs/design/gcd.md): the one header a
-// caller includes for them. plan/gcd.hpp: the small kernels to 1024 limbs without a frame (GCD, symbol), above GNU MP's
+// caller includes for them. plan/gcd.hpp: the small kernels below plan::gcd_hgcd_min (384) limbs without a frame (GCD,
+// symbol), above GNU MP's
 // HGCD structure on the products; the extended GCD keeps one cofactor row (GMP mpn_gcdext) and gives GMP's
 // mpz_gcdext cofactors.
 //
@@ -8,8 +9,8 @@
 // min(na, nb) limbs when both are nonzero, else max(na, nb); only its gn limbs are written; g overlaps neither input (a
 // and b may overlap). The exec gives the temporaries (e.stack, rewound before return) and the team the products may
 // use. ok; insufficient (subject::memory_bytes: e.stack's room is below the plan, needed = its quote) or unsupported
-// (beyond the products' limits): g is then untouched. To 1024 limbs, or with an operand of at most two limbs, it takes
-// no frame and never fails. Plan once, run many: plan::gcd_query / gcd_execute.
+// (beyond the products' limits): g is then untouched. Below plan::gcd_hgcd_min (384) limbs, or with an operand of at most
+// two limbs, it takes no frame and never fails (to 1024 before 2026-11-07: the HGCD is faster from there, rulecheck). Plan once, run many: plan::gcd_query / gcd_execute.
 #pragma once
 #include "plan/gcd.hpp"
 
@@ -36,7 +37,7 @@ using plan::tuning;
 }
 
 // symbol = (a/n), the Jacobi symbol, for n odd (nn >= 1 limbs, top zeros allowed) and a of any length with its sign
-// a_negative; (a/1) = 1. As gcd: to 1024 limbs (or an operand of at most two) without a frame.
+// a_negative; (a/1) = 1. As gcd: below plan::gcd_hgcd_min limbs (or with an operand of at most two) without a frame.
 [[nodiscard]] inline status jacobi(const exec &e, int &symbol, const limb *a, size_t na, bool a_negative, const limb *n,
                                    size_t nn, const tuning &tu = default_tuning()) noexcept {
     return plan::jacobi_one(e, symbol, a, na, a_negative, n, nn, tu);

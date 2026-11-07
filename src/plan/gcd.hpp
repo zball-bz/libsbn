@@ -26,8 +26,14 @@ namespace sbn4::plan {
 
 // The switches (v3's measured, experiments/results/gcd_hgcd: leaf 48 +0.6 %, 192 +5.1 %; finish 1024 within 1 %).
 inline constexpr size_t gcd_leaf = 96, gcd_finish = 768;
-// The one-call path without a frame (GCD, symbol): either operand at most two limbs, or both at most this.
+// The small kernels' bound (core::gcd::small_max: what the Lehmer method takes; forced queries to it).
 inline constexpr size_t gcd_small_max = core::gcd::small_max;
+// The rule's switch to the HGCD (GCD, symbol), and the one-call path without a frame below it (either operand at most
+// two limbs, or both below this). By speed (owner 2026-11-07; bench/ndjson/rulecheck.cpp, bench/runs/2026-11-07_rulecheck):
+// the HGCD equals Lehmer at about 160 limbs, is within 1.5 % below 390 and 2-16 % faster above (at 1024 15 %); the
+// switch where its gain clears the noise. Below it no frame and no failure, as before to 1024.
+inline constexpr size_t gcd_hgcd_min = 384;
+static_assert(gcd_hgcd_min <= gcd_small_max);
 // The extended GCD: Lehmer steps with cofactors to gcdext_small_max limbs, above the HGCD with its Lehmer finish at
 // gcdext_finish (scratchpad probe on one CPU: the HGCD 0.92 of Lehmer at 128 limbs, 0.49 at 768; finish 64 and 96
 // within 1 %, 32 +3-7 %).
