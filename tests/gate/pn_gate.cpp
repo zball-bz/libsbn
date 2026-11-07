@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// p(n) (partitions/pn.hpp) against Euler's pentagonal recurrence in exact integers for every n to 3000 and on a
+// 1/16-octave grid to 20000; the run's check (midpoint within the radius of p(n)) on every one; the result on a team
+// of 4 equal to one rank's at n = 10^5 .. 10^8; storage of exactly the quote.
+#include "partitions/pn.hpp"
+#include "support/gate.hpp"
+#include "team/team.hpp"
+#include <cmath>
+#include <cstring>
+#include <sched.h>
+#include <vector>
+
+using namespace sbn4;
+using namespace sbn4::partitions;
+
+namespace {
+
+constexpr unsigned L = 10;   // limbs of p(n) to n = 20000 (< 2^520)
+struct big {
+    uint64_t d[L];
+};
+std::vector<big> table;
+
+void exact_upto(unsigned nmax) {
+    table.assign(nmax + 1, big{});
+    table[0].d[0] = 1;
+    for (unsigned m = 1; m <= nmax; ++m) {
+        big s{};
+        for (unsigned j = 1;; ++j) {
+            const unsigned g1 = j * (3 * j - 1) / 2, g2 = j * (3 * j + 1) / 2;
+            if (g1 > m) break;
+            for (unsigned g : {g1, g2}) {
+                if (g > m) continue;
+                const big &t = table[m - g];
+                if (j & 1) {
+                    unsigned __int128 c = 0;
+                    for (unsigned i = 0; i < L; ++i) c += (unsigned __int128)s.d[i] + t.d[i], s.d[i] = uint64_t(c), c >>= 64;
+                } else {
+                    uint64_t br = 0;
+                    for (unsigned i = 0; i < L; ++i) {
+                        const uint64_t a = s.d[i], b = t.d[i];
+                        const uint64_t r = a - b - br;
+                        br = (a < b) || (a - b < br);
+                        s.d[i] = r;
+                    }
+                }
+            }
+        }
+        table[m] = s;
+    }
+}
+
+team *crew = nullptr;
+unsigned crew_width = 1;
+
+// p(n) on `width` ranks in storage of exactly the quote; returns the limbs
+std::vector<uint64_t> run(u128 n, unsigned width, pn_report &rep) {
+    pn_limits lim;
+    lim.threads = width;
+    pn_plan p;
+    CHECK(pn_query(n, lim, p).ok());
+    std::vector<uint8_t> mem(p.frame_bytes + 64);
+    void *base = mem.data() + (64 - (uintptr_t(mem.data()) & 63)) % 64;
+    frame f(base, p.frame_bytes);
+    const exec e{f, width > 1 ? team_view{crew, 0, width} : team_view{}};
+    std::vector<uint64_t> out(p.limbs);
+    const status s = pn_execute(p, e, out.data(), rep);
+    CHECK_MSG(s.ok(), "n %llu: status %d (distance %g radius %g)", (unsigned long long)n, int(s.c), double(rep.distance),
+              double(rep.radius));
+    out.resize(rep.limbs);
+    return out;
+}
+
+void exact(unsigned n) {
+    pn_report rep;
+    const std::vector<uint64_t> v = run(n, 1, rep);
+    const big &t = table[n];
+    unsigned tl = L;
+    while (tl && !t.d[tl - 1]) --tl;
+    bool same = v.size() == tl;
+    for (unsigned i = 0; same && i < tl; ++i) same = v[i] == t.d[i];
+    CHECK_MSG(same, "p(%u) differs (limbs %zu vs %u)", n, v.size(), tl);
+    if (n > pn_small_max) CHECK_MSG(double(rep.distance) <= double(rep.radius), "p(%u): distance %g radius %g", n,
+                                    double(rep.distance), double(rep.radius));
+}
+
+}  // namespace
+
+int main() {
+    const double t0 = gate::seconds();
+    exact_upto(20000);
+    for (unsigned n = 0; n <= 3000; ++n) exact(n);
+    for (int i = 0;; ++i) {
+        const unsigned n = unsigned(std::lround(3000.0 * std::exp2(i / 16.0)));
+        if (n > 20000) break;
+        exact(n);
+    }
+    // a team of 4 against one rank
+    {
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        std::vector<int> cpus;
+        if (sched_getaffinity(0, sizeof set, &set) == 0)
+            for (int c = 0; c < CPU_SETSIZE && cpus.size() < 4; ++c)
+                if (CPU_ISSET(c, &set)) cpus.push_back(c);
+        std::vector<uint8_t> ts;
+        if (cpus.size() >= 2) {
+            cpu_set_t self;
+            CPU_ZERO(&self);
+            CPU_SET(cpus[0], &self);
+            CHECK(sched_setaffinity(0, sizeof self, &self) == 0);
+            team_options o;
+            o.cpus = cpus.data();
+            o.width = unsigned(cpus.size());
+            ts.resize(team_storage_bytes(o));
+            CHECK(team_prepare(&crew, o, ts.data(), ts.size()).ok());
+            crew_width = o.width;
+        }
+        const double top = gate::asan || gate::tsan ? 1e6 : 1e8;
+        for (double nd = 1e5; nd <= top; nd *= 10) {
+            const u128 n = u128(nd);
+            pn_report r1, rw;
+            const std::vector<uint64_t> a = run(n, 1, r1);
+            if (crew) {
+                const std::vector<uint64_t> b = run(n, crew_width, rw);
+                CHECK_MSG(a == b, "n %.0f: width %u differs from one rank", nd, crew_width);
+            }
+            std::printf("p(%.0e): %zu limbs, %llu nonzero terms, distance %.3g, radius %.3g\n", nd, a.size(),
+                        (unsigned long long)r1.terms_nonzero, double(r1.distance), double(r1.radius));
+        }
+        if (crew) team_destroy(crew);
+    }
+    std::printf("pn_gate: %.2f s\n", gate::seconds() - t0);
+    return gate::finish("pn_gate");
+}

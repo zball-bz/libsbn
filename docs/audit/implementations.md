@@ -3,7 +3,7 @@
 src/ 下每个源文件恰好属于 config/families.json 的一个家族；每个家族写明它按函数、按级有哪些实现，并点出同一函数的
 第二份实现（现在没有）。新文件不归类，构建就失败。
 
-19 个家族，304 个文件。
+20 个家族，306 个文件。
 
 ## infrastructure（20 个文件）
 
@@ -112,6 +112,12 @@ The series engine (trees, leaves, exact leaf batches, cancellation), the constan
 The radius type (mag) and the real ball operations and elementary functions over the fp functions; no arithmetic of their own beyond the radius.
 
 `ball/ball.hpp`, `ball/elem.cpp`, `ball/elem.hpp`, `ball/mag.hpp`
+
+## partition numbers（2 个文件）
+
+p(n) by the Hardy-Ramanujan-Rademacher series over the fp functions, the constants engine, the polynomial sieve and nt/hrr's A_k(n); exact fixed-point accumulation of the terms; Euler's recurrence for small n.
+
+`partitions/pn.cpp`, `partitions/pn.hpp`
 
 ## C++ types（6 个文件）
 

@@ -980,6 +980,14 @@
    ]
   },
   {
+   "name": "pn_gate",
+   "sources": [
+    {
+     "path": "tests/gate/pn_gate.cpp"
+    }
+   ]
+  },
+  {
    "name": "series_facts_gate",
    "sources": [
     {
