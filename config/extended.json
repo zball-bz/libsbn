@@ -153,6 +153,20 @@
     "extended",
     "constants"
    ]
+  },
+  {
+   "name": "ladder_extended",
+   "sources": [
+    {
+     "path": "tests/gate/ladder_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch"
+   ],
+   "args": [
+    "extended"
+   ]
   }
  ]
 }

@@ -445,16 +445,20 @@ status prime_sieve_query(uint64_t a, uint64_t b, const prime_limits &lim, prime_
     const uint64_t span = p.b - p.a, per_rank_min = uint64_t(1) << 22;   // a rank: a few segments at least
     unsigned w = std::max(1u, std::min(lim.threads, 64u));
     if (span / per_rank_min < w) w = unsigned(std::max<uint64_t>(1, span / per_rank_min));
+    // the budget ladder (contract 05): this width, then fewer ranks, the widest whose frame fits
+    if (lim.memory_bytes && p.rank_bytes * w + 64 > lim.memory_bytes) {
+        if (p.rank_bytes + 64 > lim.memory_bytes) {
+            status s;
+            s.c = code::insufficient;
+            s.about = subject::memory_bytes;
+            s.needed = p.rank_bytes + 64;
+            s.limit = lim.memory_bytes;
+            return s;
+        }
+        w = unsigned(std::min<uint64_t>(w - 1, (lim.memory_bytes - 64) / p.rank_bytes));
+    }
     p.width = w;
     p.frame_bytes = p.rank_bytes * w + 64;
-    if (lim.memory_bytes && p.frame_bytes > lim.memory_bytes) {
-        status s;
-        s.c = code::insufficient;
-        s.about = subject::memory_bytes;
-        s.needed = p.rank_bytes + 64;
-        s.limit = lim.memory_bytes;
-        return s;
-    }
     return ok_status();
 }
 

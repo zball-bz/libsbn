@@ -42,7 +42,8 @@ struct poly_sieve_spec {
 };
 
 struct poly_sieve_limits {
-    uint64_t memory_bytes = 0;   // the root table plus poly_sieve_run's frame; 0: no limit
+    uint64_t memory_bytes = 0;   // the root table plus the larger of poly_sieve_prepare's and poly_sieve_run's frames; 0:
+                                 // no limit
     unsigned threads = 1;        // poly_sieve_run's ranks at most
 };
 
@@ -84,7 +85,8 @@ struct poly_sieve_plan {
 };
 
 // Pure. ok, or unsupported (size_limit, the poly_limit_* id in value), or insufficient (memory_bytes: needed = the
-// table plus one cursor, at one rank).
+// ladder's last step, one rank). The budget ladder: the width the threads and the range allow, then the widest that
+// fits the memory (the need of a width: the table plus the larger of its prepare and run frames).
 status poly_sieve_query(const poly_sieve_spec &, const poly_sieve_limits &, poly_sieve_plan &) noexcept;
 
 // The prepared root table: plan.table_bytes of caller storage, 64-byte aligned.

@@ -121,6 +121,17 @@
    "support": []
   },
   {
+   "name": "ladder_gate",
+   "sources": [
+    {
+     "path": "tests/gate/ladder_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch"
+   ]
+  },
+  {
    "name": "word_gate",
    "sources": [
     {

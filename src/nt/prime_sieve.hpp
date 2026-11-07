@@ -38,8 +38,9 @@ struct prime_sieve_plan {
 };
 SBN4_PLAN_SHAPE(prime_sieve_plan, plan_bytes_single);
 
-// Pure: [a, b) with a <= b; unsupported when b > 2^64 - 1 - 2^34 (the segment arithmetic's headroom); insufficient
-// when the frame exceeds limits.memory_bytes (needed: the plan's frame on one rank).
+// Pure: [a, b) with a <= b; unsupported when b > 2^64 - 1 - 2^34 (the segment arithmetic's headroom). The budget
+// ladder: the width the threads and the range allow, then the widest whose frame fits limits.memory_bytes; insufficient
+// below one rank's frame (needed: that frame).
 status prime_sieve_query(uint64_t a, uint64_t b, const prime_limits &, prime_sieve_plan &) noexcept;
 
 // The number of primes in [a, b). e.stack holds plan.frame_bytes; e.team at least plan.width ranks when width > 1.
