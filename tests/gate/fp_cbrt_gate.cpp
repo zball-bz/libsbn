@@ -287,6 +287,23 @@ int main() {
     return gate::finish("fp_cbrt_forced_gate");
 }
 #else
+// Contract 04 "边界指数": x at the format's exponent ends and next to them (fpx::edge_exponents, |e| to 2^55, every
+// residue mod 3; e_top = ceil(e / 3), its floor at negative e), and at e = -1 .. -6, at k = 1, 7, 64, 300, 512 with short,
+// equal and long x, both signs, against the exact value (every leps here within 2^61).
+uint64_t edge_cases = 0;
+void exponent_edges() {
+    unsigned shape = 0;
+    std::vector<int64_t> es(std::begin(edge_exponents), std::end(edge_exponents));
+    for (int64_t e : {int64_t(-4), int64_t(-5), int64_t(-6), edge_max - 3, -edge_max + 3}) es.push_back(e);
+    for (int64_t k : {int64_t(1), int64_t(7), int64_t(64), int64_t(300), int64_t(512)}) {
+        const size_t lens[] = {1, size_t(k), 3 * size_t(k) + 2};
+        for (int64_t e : es) {
+            const unsigned cs[] = {0u, 63u, unsigned(R.below(64))};
+            cbrt_case(k, lens[shape % 3], cs[shape % 3], (shape / 3) % 6, e, shape % 2);
+            ++shape, ++edge_cases;
+        }
+    }
+}
 int main() {
     const double t0 = gate::seconds();
     const bool slow = gate::asan || gate::tsan;
@@ -310,6 +327,10 @@ int main() {
         one(x, 64 * (e_top(2) - 512) + 2, "k = 512");
     }
     stack_and_allocation();
+    const double t3 = gate::seconds();
+    exponent_edges();
+    std::printf("fp_cbrt_gate: exponent edges (|e| to 2^55, every residue mod 3): %llu cases, %.2f s\n",
+                (unsigned long long)edge_cases, gate::seconds() - t3);
     for (unsigned i = 0; i < 3; ++i)
         std::printf("fp_cbrt_gate: %s worst |error| / 2^leps %.4f (k %lld lzcnt %u)\n", band_name[i], worst_of[i].r,
                     (long long)worst_of[i].k, worst_of[i].c);

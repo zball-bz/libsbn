@@ -282,6 +282,22 @@ int main() {
     return gate::finish("fp_sqrt_forced_gate");
 }
 #else
+// Contract 04 "边界指数": x at the format's exponent ends and next to them (fpx::edge_exponents, |e| to 2^55, both
+// parities: e_top = ceil(e / 2) for sqrt, floor((2 - e) / 2) for rsqrt), at k = 1, 7, 64, 300, 512 with short, equal and
+// long x, the extreme leading-zero counts and a power of two, against the exact value (every leps here within 2^61).
+uint64_t edge_cases = 0;
+void exponent_edges() {
+    unsigned shape = 0;
+    for (int sq = 0; sq < 2; ++sq)
+        for (int64_t k : {int64_t(1), int64_t(7), int64_t(64), int64_t(300), int64_t(512)}) {
+            const size_t lens[] = {1, size_t(k), 2 * size_t(k) + 3};
+            for (int64_t e : edge_exponents) {
+                const unsigned cs[] = {0u, 63u, unsigned(R.below(64))};
+                root_case(sq, k, lens[shape % 3], cs[shape % 3], (shape / 3) % 6, e);
+                ++shape, ++edge_cases;
+            }
+        }
+}
 int main() {
     const double t0 = gate::seconds();
     std::vector<int64_t> ks;
@@ -328,6 +344,10 @@ int main() {
         }
     }
     stack_and_allocation();
+    const double t4 = gate::seconds();
+    exponent_edges();
+    std::printf("fp_root_gate: exponent edges (|e| to 2^55, both parities): %llu cases, %.2f s\n", (unsigned long long)edge_cases,
+                gate::seconds() - t4);
     for (int sq = 0; sq < 2; ++sq)
         for (unsigned i = 0; i < 4; ++i)
             std::printf("fp_root_gate: %s %s worst |error| / 2^leps %.4f (k %lld lzcnt %u)\n", name[sq], band_name[sq][i],

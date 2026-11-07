@@ -8,7 +8,8 @@
 // and of the window's cut (nx >= k + 3); powers of B (1 / sqrt(x) = B^e_top at odd exponents: the clamp), values just
 // above and below them, all ones; the one-call API with the route, the frame rewound, nothing allocated; a frame below
 // the quote: insufficient with z untouched; z normalized within its need and nothing written past it; the machine stack
-// within the declared bound.
+// within the declared bound; Newton and Halley at 131073 and 200001 (NTT48) and on a team. Exponents at the format's ends
+// (contract 04, exponent_edges); `extended`: the 1/16-octave grid to 2^19 (extended_run).
 #include "api/fp.hpp"
 #include "api/mul.hpp"
 #include "gen/entries.hpp"
@@ -16,9 +17,11 @@
 #include "support/gate.hpp"
 #include "support/guard.hpp"
 #include "support/oracle.hpp"
+#include "team/team.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <sched.h>
 #include <sys/mman.h>
 #include <vector>
 
@@ -229,9 +232,108 @@ void one(int64_t k, int64_t nb, unsigned pattern, bool all_methods) {
     fresh(B.v, leps);
 }
 
+// A team (width 4, or 2 with fewer CPUs; none with one) for the forced plans of a team's width.
+sbn4::team *team_t = nullptr;
+unsigned team_w = 0, team_runs = 0, team_wide = 0;
+std::vector<uint8_t> team_store;
+void team_make() {
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    std::vector<int> cpus;
+    if (sched_getaffinity(0, sizeof set, &set) == 0)
+        for (int c = 0; c < CPU_SETSIZE; ++c)
+            if (CPU_ISSET(c, &set)) cpus.push_back(c);
+    team_w = cpus.size() >= 4 ? 4 : cpus.size() >= 2 ? 2 : 0;
+    if (!team_w) return;
+    cpu_set_t self;   // the caller (rank 0) on the team's first CPU, as the workers are on theirs
+    CPU_ZERO(&self);
+    CPU_SET(cpus[0], &self);
+    CHECK(sched_setaffinity(0, sizeof self, &self) == 0);
+    sbn4::team_options o;
+    o.cpus = cpus.data();
+    o.width = team_w;
+    team_store.resize(sbn4::team_storage_bytes(o));
+    CHECK(sbn4::team_prepare(&team_t, o, team_store.data(), team_store.size()).ok());
+}
+
+// One forced method with the team's width: executed on the team in a frame of exactly its quote, checked.
+void team_planned(const fx &b, int64_t leps, fp_method m) {
+    using namespace sbn4::plan;
+    const int64_t k = sbn4::fp::rsqrt_need(b, leps), nb = sbn4::fp::len(b.ns);
+    fp_plan p;
+    const sbn4::status st = fp_rsqrt_query_method(k, nb, m, {0, team_w}, p);
+    CHECK_MSG(st.ok(), "team rsqrt method %d k %lld: code %d", int(m), (long long)k, int(st.c));
+    if (!st.ok()) return;
+    CHECK(p.frame_bytes <= guard_room);
+    gate::guarded<limb> z(static_cast<size_t>(k));
+    sbn4::frame f(guard + guard_room - p.frame_bytes, p.frame_bytes);
+    const fxr r = fp_rsqrt_execute(p, sbn4::exec{f, sbn4::team_view{team_t, 0, team_w}}, z.data(), b);
+    CHECK(z.intact() && f.used() == 0);
+    char what[96];
+    std::snprintf(what, sizeof what, "team rsqrt method %d k %lld nb %lld", int(m), (long long)k, (long long)nb);
+    check(what, z.data(), r, b, leps);
+    ++team_runs;
+    team_wide += p.threads > 1;
+}
+
+// Contract 04 "边界指数" on the planned paths: x at the format's exponent ends and next to them (|e| to 2^55, both
+// parities; e_top = floor((2 - e) / 2)), short, at k and long, the one-call API at k = 300, 513 and 2000 against the exact
+// value (every leps here within 2^61). A k no plan holds: the query refuses with the products' registered limit.
+constexpr int64_t M = sbn4::fp::max_exponent;
+uint64_t edge_cases = 0, edge_refused = 0;
+void exponent_edges() {
+    const int64_t es[] = {M, M - 1, M - 2, M / 2, M / 2 + 1, 1, 0, -1, -M / 2, -M / 2 - 1, -M + 2, -M + 1, -M};
+    unsigned shape = 0;
+    for (int64_t k : {int64_t(300), int64_t(513), int64_t(2000)})
+        for (int64_t e : es) {
+            const int64_t nbs[] = {2, k + 3, 2 * k + 5};
+            const operand B = make(size_t(nbs[shape % 3]), e, shape, false);
+            ++shape;
+            fresh(B.v, 64 * (((2 - e) >> 1) - k) + 2 + int64_t(R.below(64)));
+            ++edge_cases;
+        }
+    for (int64_t k : {int64_t(1) << 34, int64_t(1) << 40, int64_t(1) << 50, (int64_t(1) << 55) + 3}) {
+        sbn4::plan::fp_plan p;
+        const sbn4::status st = sbn4::plan::fp_rsqrt_query(k, k + 3, {}, p);
+        CHECK_MSG(st.c == sbn4::code::unsupported && st.about == sbn4::subject::size_limit && st.value == 101,
+                  "rsqrt k %lld: code %d about %d value %u", (long long)k, int(st.c), int(st.about), st.value);
+        ++edge_refused;
+    }
+}
+
+// `extended` (config/extended.json): the 1/16-octave grid of k from 513 to 2^ext_top, x short (2), at the top level's
+// n + 1 and at k + 3 (every method there), the routed one call at each; every fourth point on the team (Newton, Halley);
+// the exponent edges at the top.
+constexpr int ext_top = 19;
+int extended_run(double t0) {
+    team_make();
+    unsigned points = 0;
+    for (int i = 145; i <= 16 * ext_top; ++i) {
+        const int64_t k = int64_t(__builtin_exp2(double(i) / 16.0) + 0.5), n = (k + 4) / 2;
+        for (int64_t nb : {int64_t(2), n + 1, k + 3}) one(k, nb, unsigned(i) % 8, nb == k + 3);
+        if (team_t && i % 4 == 0) {
+            const operand B = make(size_t(k + 3), 0, unsigned(i), false);
+            for (fp_method m : {fp_method::newton, fp_method::halley}) team_planned(B.v, 64 * (1 - k) + 2, m);
+        }
+        ++points;
+    }
+    const int64_t k = int64_t(1) << ext_top;
+    for (int64_t e : {M, -M + 1, int64_t(1)}) {
+        const operand B = make(size_t(k + 3), e, 1, false);
+        fresh(B.v, 64 * (((2 - e) >> 1) - k) + 2), ++edge_cases;
+    }
+    CHECK(points == unsigned(16 * ext_top - 144) && (!team_t || team_runs > 20));
+    std::printf("fp_rsqrt_large_gate extended: k 513 .. 2^%d (1/16 octave, %u points, %u plans on a team of %u, %u of them wider "
+                "than one rank): plans run newton %u, halley %u; worst |z - 1/sqrt(x)| %.3f units; %.2f s\n", ext_top, points,
+                team_runs, team_w, team_wide, ran[unsigned(fp_method::newton)], ran[unsigned(fp_method::halley)], worst,
+                gate::seconds() - t0);
+    if (team_t) sbn4::team_destroy(team_t);
+    return gate::finish("fp_rsqrt_large_gate extended");
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char **argv) {
     const double t0 = gate::seconds();
     sbn4::region_options o;
     o.bytes = uint64_t(1) << 31;   // address space only; pages commit on demand
@@ -239,6 +341,7 @@ int main() {
     guard = static_cast<uint8_t *>(mmap(nullptr, guard_room + 4096, PROT_READ | PROT_WRITE,
                                         MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
     CHECK(guard != MAP_FAILED && mprotect(guard + guard_room, 4096, PROT_NONE) == 0);
+    if (argc > 1 && !std::strcmp(argv[1], "extended")) return extended_run(t0);
     const bool slow = gate::asan || gate::tsan;
     // k: the route's range from 201, the S kernel's end at 512, the products' tiers above; the divisor's length: short
     // (the exact residual at every level), around the top level's n (exact residual up to it), around k + 2 (the
@@ -254,6 +357,26 @@ int main() {
                 one(k, nb, k > 3001 ? pattern * 3 : pattern, k <= 3001 || pattern == 0);
         }
     }
+    // the NTT48 range (the products' Flat NTT48 from about 131K): Newton and Halley there
+    if (!slow)
+        for (int64_t k : {int64_t(131073), int64_t(200001)})
+            for (unsigned pattern = 0; pattern < 2; ++pattern) {
+                const operand B = make(size_t(k + 3), pattern, pattern * 3, false);
+                for (fp_method m : {fp_method::newton, fp_method::halley}) planned(B.v, 64 * (((2 - int64_t(pattern)) >> 1) - k) + 2, m);
+            }
+    // on a team: forced plans of the team's width
+    team_make();
+    if (team_t)
+        for (int64_t k : {int64_t(3001), int64_t(8193), int64_t(20000), int64_t(65537)}) {
+            if (slow && k > 8193) continue;
+            const operand B = make(size_t(k + 3), 0, unsigned(k), false);
+            for (fp_method m : {fp_method::newton, fp_method::halley}) team_planned(B.v, 64 * (1 - k) + 2, m);
+        }
+    const double te = gate::seconds();
+    exponent_edges();
+    CHECK(edge_cases == 39 && edge_refused == 4);
+    std::printf("fp_rsqrt_large_gate: exponent edges (|e| to 2^55, both parities): %llu calls, %llu queries beyond the products "
+                "refused (101), %.2f s\n", (unsigned long long)edge_cases, (unsigned long long)edge_refused, gate::seconds() - te);
     // k <= 0: zero
     {
         const operand B = make(600, 0, 0, false);
@@ -279,5 +402,10 @@ int main() {
                 "%.3f, newton %.3f, halley %.3f); %.2f s\n",
                 ran[unsigned(fp_method::s_kernel)], ran[unsigned(fp_method::newton)], ran[unsigned(fp_method::halley)], worst,
                 worst_m[0], worst_m[3], worst_m[5], gate::seconds() - t0);
+    if (team_t) {
+        CHECK(team_runs >= (slow ? 4u : 6u));   // (slow: to 8193)
+        std::printf("fp_rsqrt_large_gate: on a team of %u: %u plans (%u wider than one rank)\n", team_w, team_runs, team_wide);
+        sbn4::team_destroy(team_t);
+    }
     return gate::finish("fp_rsqrt_large_gate");
 }

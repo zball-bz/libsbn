@@ -6,7 +6,8 @@
 // the products' tiers up to 65537 limbs, executed in a frame of exactly its quote ending at a PROT_NONE page; a limit of
 // the quote gives the same plan; short operands (the full shape); squares; the one-call API (sbn4::fp::mul / sqr) with
 // the route, the frame rewound, nothing allocated; a frame below the quote gives insufficient with z untouched; z
-// normalized within its need and nothing written past it.
+// normalized within its need and nothing written past it. Exponents at the format's ends (contract 04, exponent_edges);
+// `extended`: the 1/16-octave grid to 2^20 (extended_run).
 #include "api/fp.hpp"
 #include "api/mul.hpp"
 #include "gen/entries.hpp"
@@ -89,6 +90,8 @@ void check(const char *what, const limb *z, const fxr &r, const fx &a, const fx 
     CHECK_MSG(ok, "%s: |z - ab| >= %s (lead %llu)", what, exact || sh < 0 ? "1 (exact)" : "4 B^L2", (unsigned long long)lead);
     if (double(lead) > worst && lead < 1000) worst = double(lead);
 }
+
+bool leps_ok(__int128 l) { return l <= sbn4::fp::max_leps && l >= -sbn4::fp::max_leps; }
 
 // An operand: n limbs of the pattern, exponent e, sign.
 struct operand {
@@ -188,9 +191,74 @@ void high(int64_t k, unsigned pattern, bool square) {
     fresh(A.v, b, square, leps);
 }
 
+// Contract 04 "边界指数" on the planned paths: operands at the format's exponent ends and next to them (|e| to 2^55), the
+// one-call API at k = 300 (the route above the inline range), 513 and 2000, against the exact product; leps on the
+// result's scale where contract 04 admits it (|leps| <= 2^61; the rest counted). A product whose k (2^61 bits below a
+// top at B^(2^55)) no plan holds: the query refuses with the products' registered limit, nothing runs or aborts.
+constexpr int64_t M = sbn4::fp::max_exponent;
+uint64_t edge_cases = 0, edge_outside = 0, edge_refused = 0;
+void exponent_edges(bool slow) {
+    const int64_t es[] = {M, M - 1, M / 2, 1, 0, -M / 2, -M + 1, -M};
+    unsigned shape = 0;
+    for (int64_t k : {int64_t(300), int64_t(513), int64_t(2000)})
+        for (int64_t ea : es)
+            for (int64_t eb : es) {
+                if ((slow || k > 513) && shape % 4) {
+                    ++shape;
+                    continue;
+                }
+                ++shape;
+                const size_t na = size_t(k) + (shape % 3 == 1 ? size_t(k) + 5 : R.below(3)), nb = shape % 3 == 2 ? 1 : size_t(k) + R.below(3);
+                const operand A = make(na, ea, shape, R() & 1), B = make(nb, eb, shape + 1, R() & 1);
+                const __int128 L = __int128(64) * (ea + eb - k) + 2 + int64_t(R.below(64));
+                if (!leps_ok(L)) {
+                    ++edge_outside;
+                    continue;
+                }
+                fresh(A.v, B.v, false, int64_t(L));
+                const __int128 Ls = __int128(64) * (2 * ea - k) + 2 + int64_t(R.below(64));
+                if (eb == 0 && leps_ok(Ls)) fresh(A.v, A.v, true, int64_t(Ls)), ++edge_cases;
+                ++edge_cases;
+            }
+    // high shapes (both windows k) the products cannot hold, to the largest k a leps admits (2^61 bits below a top at
+    // 2^55 limbs: k about 2^56): refused, nothing aborts
+    for (int64_t k : {int64_t(1) << 34, int64_t(1) << 40, int64_t(1) << 50, (int64_t(1) << 56) + 3})
+        for (bool square : {false, true}) {
+            sbn4::plan::fp_plan p;
+            const sbn4::status st = sbn4::plan::fp_mul_query({k, k, k, false}, square, {}, p);
+            CHECK_MSG(st.c == sbn4::code::unsupported && st.about == sbn4::subject::size_limit && st.value == 101,
+                      "mul k %lld: code %d about %d value %u", (long long)k, int(st.c), int(st.about), st.value);
+            ++edge_refused;
+        }
+}
+
 }  // namespace
 
-int main() {
+// `extended` (config/extended.json): the 1/16-octave grid of k from 513 to 2^20 on the high shape, every method that
+// runs there, mul and sqr, two digit patterns, and the exponent edges at its top.
+int extended_run(double t0) {
+    unsigned points = 0;
+    for (int i = 145; i <= 320; ++i) {   // 2^(i/16): 513 .. 2^20
+        const int64_t k = int64_t(__builtin_exp2(double(i) / 16.0) + 0.5);
+        for (unsigned pattern = 0; pattern < 2; ++pattern)
+            for (bool square : {false, true}) high(k, pattern * 3, square);
+        ++points;
+    }
+    for (int64_t ea : {M, -M + 1, M / 2})
+        for (int64_t eb : {int64_t(0), -M / 2}) {
+            const int64_t k = 131072;
+            const operand A = make(size_t(k) + 1, ea, 0, true), B = make(size_t(k), eb, 3, false);
+            const __int128 L = __int128(64) * (ea + eb - k) + 2;
+            if (leps_ok(L)) fresh(A.v, B.v, false, int64_t(L)), ++edge_cases;
+        }
+    CHECK(points == 176 && edge_cases >= 4);
+    std::printf("fp_large_gate extended: k 513 .. 2^20 (1/16 octave, %u points): plans run S kernel %u / %u, full %u / %u, "
+                "middle %u (mul / sqr); exponent edges at 131072: %llu; worst |z - floor| %.0f units; %.2f s\n", points,
+                ran[0][0], ran[0][1], ran[1][0], ran[1][1], ran[2][0], (unsigned long long)edge_cases, worst, gate::seconds() - t0);
+    return gate::finish("fp_large_gate extended");
+}
+
+int main(int argc, char **argv) {
     const double t0 = gate::seconds();
     sbn4::region_options o;
     o.bytes = uint64_t(1) << 31;   // address space only; pages commit on demand
@@ -198,6 +266,7 @@ int main() {
     guard = static_cast<uint8_t *>(mmap(nullptr, guard_room + 4096, PROT_READ | PROT_WRITE,
                                         MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
     CHECK(guard != MAP_FAILED && mprotect(guard + guard_room, 4096, PROT_NONE) == 0);
+    if (argc > 1 && !std::strcmp(argv[1], "extended")) return extended_run(t0);
     const bool slow = gate::asan || gate::tsan;
     // the high shape: the route's range from 201, the S kernel's end at 512, the products' tiers above
     const int64_t ks[] = {201, 256, 300, 399, 400, 401, 450, 511, 512, 513, 700, 1024, 1500, 3001, 8193, 20000, 65537};
@@ -240,6 +309,12 @@ int main() {
                 CHECK_MSG(peak - base <= bound, "%s k %lld: stack %zu > %zu", square ? "sqr" : "mul", (long long)k, peak - base, bound);
                 if (k == 65537 && !square) std::printf("fp_large_gate: stack at k 65537 %zu B (bound %zu)\n", peak - base, bound);
             }
+    const double te = gate::seconds();
+    exponent_edges(slow);
+    CHECK(edge_cases > (slow ? 10u : 50u) && edge_refused == 8);   // (slow: a quarter of the pairs)
+    std::printf("fp_large_gate: exponent edges (|e| to 2^55): %llu calls, %llu outside |leps| <= 2^61 not made, %llu queries "
+                "beyond the products refused (101), %.2f s\n", (unsigned long long)edge_cases, (unsigned long long)edge_outside,
+                (unsigned long long)edge_refused, gate::seconds() - te);
     CHECK(ran[0][0] && ran[0][1] && ran[1][0] && ran[1][1] && ran[2][0]);
     std::printf("fp_large_gate: plans run: S kernel %u / %u, full %u / %u, middle %u (mul / sqr); worst |z - floor| %.0f "
                 "units; %.2f s\n", ran[0][0], ran[0][1], ran[1][0], ran[1][1], ran[2][0], worst, gate::seconds() - t0);

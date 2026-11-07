@@ -1832,16 +1832,22 @@ uint64_t cbrt_own_bytes(const cbrt_bufs &s) noexcept {
     return 2 * take_bytes(uint64_t(s.c) * 8) + take_bytes(uint64_t(s.q2) * 8) + take_bytes(uint64_t(s.q3) * 8) +
            take_bytes(uint64_t(s.r) * 8) + take_bytes(uint64_t(s.d) * 8);
 }
-// The levels' products on what the buffers leave (the shapes are fixed per level: docs/proofs/fp-cbrt.md section 7): c^2 exact, the top
-// n' + 3 limbs of c^2 c, |r| / c^2 at n' - n + 5 limbs.
+// The levels' products on what the buffers leave (docs/proofs/fp-cbrt.md section 7): c^2 exact, the top n' + 3 limbs of
+// c^2 c, |r| / c^2 at n' - n + 5 limbs. c^2 has 2n limbs, or 2n - 1 where its top limb is zero (c's top limb below
+// 2^32): the product's window (n' + 3, or n' + 2 for odd n') and the divisor's length follow it, so both shapes are
+// quoted (2026-11-07: at k = 96785 the shorter one crossed a product route and needed more than the longer's quote).
 status cbrt_quote(const int64_t *ns, int L, const mul_limits &rest, uint64_t &bytes, const tuning &tu) noexcept {
     quotes q;
     for (int j = 1; j <= L && !q.hard; ++j) {
         const int64_t n = ns[j - 1], np = ns[j];
-        fp_plan a{}, b{}, c{};
+        fp_plan a{};
         q.add(fp_mul_query(fp::mulshape{2 * n + 1, n, n, true}, true, rest, a, tu), a.frame_bytes);
-        q.add(fp_mul_query(fp::mulshape{np + 3, np + 3, n, true}, false, rest, b, tu), b.frame_bytes);
-        q.add(fp_div_query(np - n + 5, 2 * n, rest, c, tu), c.frame_bytes);
+        for (const int64_t m2 : {2 * n, 2 * n - 1}) {
+            fp_plan b{}, c{};
+            if (m2 == 2 * n || m2 < np + 3)   // (even n': both windows n' + 3, one query; contract 05 "一次规划")
+                q.add(fp_mul_query(fp::mulshape{np + 3, std::min(m2, np + 3), n, true}, false, rest, b, tu), b.frame_bytes);
+            q.add(fp_div_query(np - n + 5, m2, rest, c, tu), c.frame_bytes);
+        }
     }
     bytes = q.bytes;
     return q.st;
@@ -1858,21 +1864,25 @@ status cbrt_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, const 
     limb *Q2 = opt_take(e.stack, sz.q2), *Q3 = opt_take(e.stack, sz.q3), *R = opt_take(e.stack, sz.r);
     limb *D = opt_take(e.stack, sz.d);
     const uint64_t sign = x.ns & fp::sign_bit;
-    const fx ax{x.d, x.e, x.ns & ~fp::sign_bit};
     const int64_t ec = x.e + 2 >= 0 ? (x.e + 2) / 3 : -((-(x.e + 2) + 2) / 3);   // ceil(e / 3): the root's top
-    // level 0: the S kernel's root at ns[0] limbs on grid ec - ns[0], within 4 units
-    (void)sbn4_fp_cbrt(C[0], &ax, 64 * (ec - ns[0]) + 2);
+    // The levels run on |x| B^(-3 (ec - 1)) (its exponent 1 .. 3, its root's top es = 1; the root scales exactly, the
+    // result takes ec back): at the true scale c^2 c's grid sits near x.e - k, and for x.e near -2^55 its leps would leave
+    // contract 04's range (2026-11-07, the exponent edges; checked builds stopped fp mul's precondition).
+    constexpr int64_t es = 1;
+    const fx ax{x.d, x.e - 3 * (ec - es), x.ns & ~fp::sign_bit};
+    // level 0: the S kernel's root at ns[0] limbs on grid es - ns[0], within 4 units
+    (void)sbn4_fp_cbrt(C[0], &ax, 64 * (es - ns[0]) + 2);
     for (int j = 1; j <= L; ++j) {
-        const int64_t n = ns[j - 1], np = ns[j], Gp = ec - np;
-        const fx c{C[(j - 1) & 1], ec, uint64_t(n)};
+        const int64_t n = ns[j - 1], np = ns[j], Gp = es - np;
+        const fx c{C[(j - 1) & 1], es, uint64_t(n)};
         limb *T = j == L ? z : C[j & 1];
         // q2 = c^2 exactly (the full shape of k = 2n + 1)
         fxr r2;
-        status st = fp_sqr_call(e, r2, Q2, c, 64 * (2 * (ec - n) - 1) + 2, tu);
+        status st = fp_sqr_call(e, r2, Q2, c, 64 * (2 * (es - n) - 1) + 2, tu);
         if (!st.ok()) return st;
         const fx q2{Q2, r2.e, r2.ns};
         // q3 = the top np + 3 limbs of q2 c (grid Lq), within 4 units of it
-        const int64_t Lq = q2.e + ec - (np + 3);
+        const int64_t Lq = q2.e + es - (np + 3);
         fxr r3;
         st = fp_mul_call(e, r3, Q3, q2, c, 64 * Lq + 2, tu);
         if (!st.ok()) return st;
@@ -1898,7 +1908,7 @@ status cbrt_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, const 
             d = fx{D, ed, uint64_t(nd) | (rr.ns & fp::sign_bit)};
         }
         // c' = c + d on grid Gp - 1 into R (|error| < 2 units of it), then its top limbs from Gp (floor), clamped
-        // into [B^(ec-1), B^ec - B^Gp]
+        // into [B^(es-1), B^es - B^Gp]
         fxr s{c.e, c.ns};
         const limb *sd = c.d;
         if (fp::len(d.ns)) {
@@ -1906,7 +1916,7 @@ status cbrt_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, const 
             sd = R;
         }
         const int64_t nsl = fp::len(s.ns), gs = s.e - nsl;
-        const bool over = s.e > ec, under = !nsl || (s.ns & fp::sign_bit) || s.e < ec;
+        const bool over = s.e > es, under = !nsl || (s.ns & fp::sign_bit) || s.e < es;
         if (over) {
             for (int64_t i = 0; i < np; ++i) T[i] = ~limb(0);
         } else if (!under) {

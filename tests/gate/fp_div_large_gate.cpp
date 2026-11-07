@@ -8,7 +8,8 @@
 // (nb >= k + 2); the dividend short, at h, long; powers of B and near-powers, all ones, quotients near B^e_top and near
 // B^(e_top - 2) (two zero top limbs); the one-call API with the route, the frame rewound, nothing allocated; a frame
 // below the quote: insufficient with z untouched; z normalized within its need and nothing written past it; the
-// machine stack within the declared bound.
+// machine stack within the declared bound. Exponents at the format's ends (contract 04, exponent_edges); `extended`: the
+// 1/16-octave grid to 2^19 (extended_run).
 #include "api/fp.hpp"
 #include "plan/spectrum.hpp"
 #include "api/mul.hpp"
@@ -272,9 +273,81 @@ void one(int64_t k, int64_t na, int64_t nb, unsigned pattern, bool all_methods) 
     fresh(A.v, B.v, leps);
 }
 
+// Contract 04 "边界指数" on the planned paths: dividend and divisor at the format's exponent ends and next to them (|e|
+// to 2^55; e_top = ea - eb + 1), short, at k and long, the one-call API at k = 300, 513 and 2000 against the exact value;
+// leps on the result's scale where contract 04 admits it (|leps| <= 2^61; the rest counted). A k no plan holds: the
+// query refuses with the products' registered limit, nothing runs or aborts.
+constexpr int64_t M = sbn4::fp::max_exponent;
+bool leps_ok(__int128 l) { return l <= sbn4::fp::max_leps && l >= -sbn4::fp::max_leps; }
+uint64_t edge_cases = 0, edge_outside = 0, edge_refused = 0;
+void exponent_edges(bool slow) {
+    const int64_t es[] = {M, M - 1, M / 2, 1, 0, -M / 2, -M + 1, -M};
+    unsigned shape = 0;
+    for (int64_t k : {int64_t(300), int64_t(513), int64_t(2000)})
+        for (int64_t ea : es)
+            for (int64_t eb : es) {
+                if ((slow || k > 513) && shape % 4) {
+                    ++shape;
+                    continue;
+                }
+                const int64_t lens[][2] = {{k, k + 2}, {1, 1}, {2 * k + 3, k + 2}, {k + 2, 2}, {1, 2 * k + 5}};
+                const operand A = make(size_t(lens[shape % 5][0]), ea, shape + 1, R() & 1);
+                const operand B = make(size_t(lens[shape % 5][1]), eb, shape, R() & 1);
+                ++shape;
+                const __int128 L = __int128(64) * (ea - eb + 1 - k) + 2 + int64_t(R.below(64));
+                if (!leps_ok(L)) {
+                    ++edge_outside;
+                    continue;
+                }
+                fresh(A.v, B.v, int64_t(L));
+                ++edge_cases;
+            }
+    for (int64_t k : {int64_t(1) << 34, int64_t(1) << 40, int64_t(1) << 50, (int64_t(1) << 56) + 3}) {
+        sbn4::plan::fp_plan p;
+        const sbn4::status st = sbn4::plan::fp_div_query(k, k + 2, {}, p);
+        CHECK_MSG(st.c == sbn4::code::unsupported && st.about == sbn4::subject::size_limit && st.value == 101,
+                  "div k %lld: code %d about %d value %u", (long long)k, int(st.c), int(st.about), st.value);
+        ++edge_refused;
+    }
+}
+
+// `extended` (config/extended.json): the 1/16-octave grid of k from 513 to 2^ext_top, the divisor short (2: the short
+// division), at h + 1 and at k + 2 (every method there), the dividend at k, h - 1 or 2k + 3, the routed one call at each;
+// every fourth point on the team (Karp-Markstein and its stored spectrum); the exponent edges at the top.
+constexpr int ext_top = 19;
+int extended_run(double t0) {
+    team_make();
+    unsigned points = 0, team_points = 0;
+    for (int i = 145; i <= 16 * ext_top; ++i) {
+        const int64_t k = int64_t(__builtin_exp2(double(i) / 16.0) + 0.5), h = (k + 4) / 2;
+        const int64_t nas[] = {k, h - 1, 2 * k + 3};
+        unsigned c = unsigned(i);
+        for (int64_t nb : {int64_t(2), h + 1, k + 2}) one(k, nas[c++ % 3], nb, unsigned(i) % 8, nb == k + 2);
+        if (team_t && i % 4 == 0) {
+            const operand A = make(size_t(k + 2), 0, unsigned(i) + 1, false), B = make(size_t(k + 2), 0, unsigned(i), i & 1);
+            for (fp_method m : {fp_method::km, fp_method::km_spec}) team_planned(A.v, B.v, 64 * (1 - k) + 2, m);
+            ++team_points;
+        }
+        ++points;
+    }
+    const int64_t k = int64_t(1) << ext_top;
+    for (auto [ea, eb] : {std::pair{M, int64_t(1)}, {-M + 1, int64_t(0)}, {M / 2, -M / 2}}) {
+        const operand A = make(size_t(k + 1), ea, 2, false), B = make(size_t(k + 2), eb, 1, true);
+        const __int128 L = __int128(64) * (ea - eb + 1 - k) + 2;
+        if (leps_ok(L)) fresh(A.v, B.v, int64_t(L)), ++edge_cases;
+    }
+    CHECK(points == unsigned(16 * ext_top - 144) && edge_cases >= 2 && (!team_t || team_points > 10));
+    std::printf("fp_div_large_gate extended: k 513 .. 2^%d (1/16 octave, %u points, %u on a team of %u): plans run km %u, km_spec "
+                "%u (%u on NTT48's stored spectra), short_div %u; worst |z - a/b| %.3f units; %.2f s\n", ext_top, points,
+                team_points, team_w, ran[unsigned(fp_method::km)], ran[unsigned(fp_method::km_spec)], ntt48_spectra,
+                ran[unsigned(fp_method::short_div)], worst, gate::seconds() - t0);
+    if (team_t) sbn4::team_destroy(team_t);
+    return gate::finish("fp_div_large_gate extended");
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char **argv) {
     const double t0 = gate::seconds();
     sbn4::region_options o;
     o.bytes = uint64_t(1) << 31;   // address space only; pages commit on demand
@@ -282,6 +355,7 @@ int main() {
     guard = static_cast<uint8_t *>(mmap(nullptr, guard_room + 4096, PROT_READ | PROT_WRITE,
                                         MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
     CHECK(guard != MAP_FAILED && mprotect(guard + guard_room, 4096, PROT_NONE) == 0);
+    if (argc > 1 && !std::strcmp(argv[1], "extended")) return extended_run(t0);
     const bool slow = gate::asan || gate::tsan;
     // k: the route's range from 201, the S kernel's end at 512, the products' tiers above; the divisor's length: short
     // (the exact residual at every level), around the top level's n (exact residual up to it), around k + 2 (the
@@ -339,6 +413,12 @@ int main() {
                 for (fp_method m : {fp_method::km, fp_method::km_spec}) team_planned(A.v, B.v, leps, m);
             }
         }
+    const double te = gate::seconds();
+    exponent_edges(slow);
+    CHECK(edge_cases > (slow ? 10u : 30u) && edge_refused == 4);   // (slow: a quarter of the pairs)
+    std::printf("fp_div_large_gate: exponent edges (|e| to 2^55): %llu calls, %llu outside |leps| <= 2^61 not made, %llu "
+                "queries beyond the products refused (101), %.2f s\n", (unsigned long long)edge_cases,
+                (unsigned long long)edge_outside, (unsigned long long)edge_refused, gate::seconds() - te);
     // k <= 0: zero
     {
         const operand A = make(600, 0, 1, false), B = make(600, 0, 0, false);
