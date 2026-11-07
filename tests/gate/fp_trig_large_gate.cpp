@@ -6,7 +6,11 @@
 // 2 atan(1) beyond the table), small, moderately small and tiny x (the plan's tiny path), tan near multiples of pi / 2
 // (or size_limit where the pole's distance is beyond the plan's), atan's +-1 and |x| >= 1 (pi / 2 from the table or
 // computed), tiny x at and far past the tiny path's threshold; at 2100 and 4096 limbs (chunks of more than 8 limbs) the
-// identities sin^2 + cos^2 = 1 and tan(atan x) = x. The plan's query: s_kernel within the S tier, the quote's frame enough.
+// identities sin^2 + cos^2 = 1 and tan(atan x) = x. The plan's query: s_kernel to trig_s_every, the quote's frame enough.
+// `extended [cap]` (config/extended.json): k 505 and the 1/16-octave grid from 512 to the cap (8192) for all seven
+// functions through the exec entries against the T reference: [1/2, 1), [1, 1000), B^-3 .. B^-(k/4 + 3) (the working
+// limbs to 5k / 4 + 3), atan of 1 .. 3-limb exponents, asin and acos of [1/2, 1) and 1 - B^-(k/2), atan2 in a quadrant
+// and at a small angle.
 #include "api/fp.hpp"
 #include "core/fp/kernel.hpp"
 #include "region/region.hpp"
@@ -14,6 +18,7 @@
 #include "support/guard.hpp"
 #include "support/trig_checks.hpp"
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <vector>
@@ -118,6 +123,10 @@ void cases_k(int64_t k, bool wide) {
             one(f, c.v, leps_for(f, c.v, k), "to B^30");
             operand d = make(uk + 1, -int64_t(R.below(3)), R(), ng);
             one(f, d.v, leps_for(f, d.v, k), "small");
+            operand m = make(uk + 1, -3 - int64_t(R.below(uk / 4 + 1)), R(), ng);   // the working limbs to 5k / 4 + 3
+            one(f, m.v, leps_for(f, m.v, k), "B^-3 .. B^-(k/4 + 3)");
+            operand l = make(2 * uk + 3, int64_t(R.below(2)), R() | 1, ng);
+            one(f, l.v, leps_for(f, l.v, k), "2k + 3 limbs");
             operand t = make(2, -int64_t(uk) / 2 - 2, R(), ng);
             one(f, t.v, leps_for(f, t.v, k), "tiny");
             if (f != trigchk::COS) {   // tiny just past the threshold (x^3 well above the result's last limb)
@@ -152,6 +161,8 @@ void cases_k(int64_t k, bool wide) {
         if (wide) {
             operand d = make(uk + 1, -int64_t(R.below(3)), R(), ng);
             one(trigchk::ATAN, d.v, leps_for(trigchk::ATAN, d.v, k), "small");
+            operand m = make(uk + 1, -3 - int64_t(R.below(uk / 4 + 1)), R(), ng);
+            one(trigchk::ATAN, m.v, leps_for(trigchk::ATAN, m.v, k), "B^-3 .. B^-(k/4 + 3)");
             operand e = make(uk + 1, -int64_t(uk) / 4 + 1, R(), ng);
             one(trigchk::ATAN, e.v, leps_for(trigchk::ATAN, e.v, k), "moderately small");
             operand t = make(2, -int64_t(uk) / 2 - 2, R(), ng);
@@ -192,13 +203,80 @@ void identities(int64_t k) {
     ++cases[2], ++cases[3];
 }
 
+// ---- extended (config/extended.json): the 1/16-octave grid from 505 to the cap, every function through the exec entries
+// against the T reference (sin, cos, tan of one x per kind: one reference evaluation) ----
+uint64_t ext_cases[7], ext_limits = 0;
+int64_t top7(fn f, const fx &x, const fx &y) {
+    switch (f) {
+    case trigchk::ASIN: return sbn4::fp::asin_top(x);
+    case trigchk::ACOS: return sbn4::fp::acos_top(x);
+    case trigchk::ATAN2: return sbn4::fp::atan2_top(y, x);
+    default: return top_of(f, x);
+    }
+}
+void ext_one(fn f, const fx &x, const fx &y, int64_t k, const char *what) {
+    const int64_t leps = 64 * (top7(f, x, y) - k) + 2 + int64_t(R.below(64)), need = k + 2;
+    std::vector<limb> z(size_t(need) + 8, 0x5ca1ab1e0ddba11ull);
+    fxr r{7, 7};
+    const sbn4::status st = f == trigchk::ASIN    ? sbn4::fp::asin(reg.exec(), r, z.data(), x, leps)
+                            : f == trigchk::ACOS  ? sbn4::fp::acos(reg.exec(), r, z.data(), x, leps)
+                            : f == trigchk::ATAN2 ? sbn4::fp::atan2(reg.exec(), r, z.data(), y, x, leps)
+                                                  : call(f, r, z.data(), x, leps);
+    static const char *nm7[] = {"sin", "cos", "tan", "atan", "asin", "acos", "atan2"};
+    if (f == trigchk::TAN && st.c == sbn4::code::unsupported) {
+        CHECK(st.about == sbn4::subject::size_limit && st.value == sbn4::spec::limit_fp_tan_pole.id && r.e == 7);
+        ++ext_limits;
+        return;
+    }
+    CHECK_MSG(st.ok(), "%s %s at k %lld: code %d", nm7[f], what, (long long)k, int(st.c));
+    if (!st.ok()) return;
+    const int64_t nz = sbn4::fp::len(r.ns), L2 = (leps - 2) >> 6;
+    CHECK_MSG(nz <= k && (nz == 0 ? r.e == 0 && r.ns == 0 : z[size_t(nz - 1)] != 0 && r.e - nz == L2), "%s %s at k %lld: not normalized",
+              nm7[f], what, (long long)k);
+    CHECK_MSG(trigchk::value_ok(f, x, y, fx{z.data(), r.e, r.ns}, leps), "%s %s at k %lld: |error| >= 2^%lld (x.e %lld, n %lld)", nm7[f],
+              what, (long long)k, (long long)leps, (long long)x.e, (long long)sbn4::fp::len(x.ns));
+    ++ext_cases[f];
+}
+void ext_point(int64_t k) {
+    const size_t uk = size_t(k);
+    const bool ng = R.below(2);
+    using trigchk::SIN, trigchk::COS, trigchk::TAN, trigchk::ATAN, trigchk::ASIN, trigchk::ACOS, trigchk::ATAN2;
+    operand a = make(uk + 1, 0, R() | limb(1) << 63, ng), b = make(uk + 2, 1, 1 + R.below(1000), ng),
+            m = make(uk + 1, -3 - int64_t(R.below(uk / 4 + 1)), R(), ng);
+    for (fn f : {SIN, COS, TAN}) {
+        ext_one(f, a.v, a.v, k, "[1/2, 1)");
+        ext_one(f, b.v, b.v, k, "[1, 1000)");
+        ext_one(f, m.v, m.v, k, "B^-3 .. B^-(k/4 + 3)");
+    }
+    operand g = make(uk + 2, 1 + int64_t(R.below(3)), R(), ng);
+    ext_one(ATAN, a.v, a.v, k, "[1/2, 1)");
+    ext_one(ATAN, g.v, g.v, k, "large");
+    ext_one(ATAN, m.v, m.v, k, "B^-3 .. B^-(k/4 + 3)");
+    for (fn f : {ASIN, ACOS}) ext_one(f, a.v, a.v, k, "[1/2, 1)");
+    {   // 1 - delta, delta about B^-(k / 2)
+        const int64_t d = k / 2, n = d + 4;
+        big D(size_t(n - d), 0);
+        for (auto &w : D) w = R();
+        D.back() = R() | 1;
+        big X = subb(shl(big{1}, 64 * n), D);
+        trim(X);
+        const fx x{X.data(), int64_t(X.size()) - n, uint64_t(X.size()) | (ng ? sbn4::fp::sign_bit : 0)};
+        for (fn f : {ASIN, ACOS}) ext_one(f, x, x, k, "1 - B^-(k/2)");
+    }
+    operand y = make(uk + 1, 0, R() | limb(1) << 63, R.below(2)), x = make(uk + 2, 0, R() | limb(1) << 63, R.below(2));
+    ext_one(ATAN2, x.v, y.v, k, "a quadrant");
+    operand ys = make(uk + 1, -3 - int64_t(R.below(uk / 4 + 1)), R(), R.below(2)), xs = make(uk + 1, 0, R() | limb(1) << 63, false);
+    ext_one(ATAN2, xs.v, ys.v, k, "a small angle");
+}
+
 // the query: the S kernel within its tier (sin, cos, atan), the plan above it and for tan; the quote runs it
 void queries() {
     for (auto fn_ : {sbn4::plan::fp_trig_fn::sin, sbn4::plan::fp_trig_fn::tan, sbn4::plan::fp_trig_fn::atan})
         for (int64_t k : {int64_t(504), int64_t(505), int64_t(4096)}) {
             sbn4::plan::fp_trig_plan p{};
             CHECK(sbn4::plan::fp_trig_query(k, fn_, sbn4::plan::mul_limits{0, 1}, p).ok() && p.k == k);
-            CHECK(bool(p.s_kernel) == (k <= 504 && fn_ != sbn4::plan::fp_trig_fn::tan));
+            // (the S kernel for every argument to trig_s_every; to 504 the plan's path quoted, the S kernel by argument)
+            CHECK(bool(p.s_kernel) == (fn_ != sbn4::plan::fp_trig_fn::tan && sbn4::core::fp::trig_s_every(k)));
             CHECK(p.s_kernel || p.frame_bytes > 0);
             sbn4::plan::fp_trig_plan q{};
             if (!p.s_kernel) {   // one byte short of the quote: insufficient, the quote as needed
@@ -213,13 +291,34 @@ void queries() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char **argv) {
     const double t0 = gate::seconds();
     sbn4::region_options o;
     o.bytes = uint64_t(1) << 31;
     CHECK(reg.create(o).ok());
     exp_ref_region = &reg;
     const bool slow = gate::asan || gate::tsan || SBN4_CHECKED;
+    if (argc > 1 && !std::strcmp(argv[1], "extended")) {
+        const int64_t cap = argc > 2 ? std::atoll(argv[2]) : 8192;
+        unsigned points = 1;
+        ext_point(505);           // (the S tier's edge)
+        for (int i = 0;; ++i) {   // round(16 2^(i/16)) from 505 to the cap
+            const int64_t k = std::llround(16 * std::exp2(i / 16.0));
+            if (k > cap) break;
+            if (k < 505) continue;
+            const double tk = gate::seconds();
+            ext_point(k);
+            ++points;
+            if (std::getenv("TRIG_PROGRESS")) std::printf("  k %lld: %.2f s\n", (long long)k, gate::seconds() - tk);
+        }
+        std::printf("fp_trig_large_gate extended: %u grid points 505 .. %lld; sin %llu, cos %llu, tan %llu, atan %llu, asin %llu, "
+                    "acos %llu, atan2 %llu cases, tan size_limit %llu, %.2f s\n",
+                    points, (long long)cap, (unsigned long long)ext_cases[0], (unsigned long long)ext_cases[1],
+                    (unsigned long long)ext_cases[2], (unsigned long long)ext_cases[3], (unsigned long long)ext_cases[4],
+                    (unsigned long long)ext_cases[5], (unsigned long long)ext_cases[6], (unsigned long long)ext_limits,
+                    gate::seconds() - t0);
+        return gate::finish("fp_trig_large_gate");
+    }
     for (int64_t k : {505, 600, 777, 1030, 1100, 1600}) {   // (wide at 505, 777, 1100: the gate's 5 s)
         if (slow && k > 777) continue;
         const double tk = gate::seconds();

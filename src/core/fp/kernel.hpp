@@ -216,12 +216,40 @@ inline bool tan_s_tier(const fx &x, int64_t leps) noexcept {
     const int64_t k = tan_need(x, leps, &lz);
     return k <= trig_max_limbs && k + 2 * lz + 3 <= 510;
 }
+// The S kernels' working limbs W = 1 - L2 (= k + 1 - top: past k + 1 where the result is below 1) within their
+// sub-kernels' 512 limbs and the tables' 520 (asin's root at W + 3): trig_max_width. The tiny paths (x -+ x^3 / d; atan2's
+// small angle of x > 0: y / x by one division) take k + 4 limbs whatever W. The S tier: need <= trig_max_limbs and W
+// within trig_max_width or a tiny path. trig_s_every(k): every argument of need k is in it (a result below 1 off the
+// tiny path has top >= -(64 k + 7) / 256, docs/proofs/fp-trig.md 1), so the plan of that k is the S kernel's; above it
+// (to trig_max_limbs) the plan quotes its planned path and runs the S kernel where the argument's test holds (as tan's).
+inline constexpr int64_t trig_max_width = 509;
+constexpr bool trig_s_every(int64_t k) noexcept { return k <= trig_max_limbs && k + 1 + (64 * k + 7) / 256 <= trig_max_width; }
+// atan2's small angle (x > 0, y nonzero): |y / x| < 2^-z by the top bits, 5 z >= -64 L2 + 8 (trig_tiny's bound)
+inline bool atan2_tiny(const fx &y, const fx &x, int64_t leps) noexcept {
+    const int64_t ny = len(y.ns), nx = len(x.ns);
+    if (!ny || !nx || (x.ns & sign_bit)) return false;
+    const int64_t py = 64 * (y.e - 1) + 63 - __builtin_clzll(y.d[ny - 1]), px = 64 * (x.e - 1) + 63 - __builtin_clzll(x.d[nx - 1]);
+    return 5 * (px - py - 1) >= -64 * ((leps - 2) >> 6) + 8;
+}
+inline bool trig_s_tier_of(int64_t top, int64_t leps, bool tiny) noexcept {
+    const int64_t L2 = (leps - 2) >> 6;
+    return top - L2 <= trig_max_limbs && (1 - L2 <= trig_max_width || tiny);
+}
+inline bool sin_s_tier(const fx &x, int64_t leps) noexcept {
+    return x.e <= trig_max_exp && trig_s_tier_of(sin_top(x), leps, trig_tiny(x, leps));
+}
+inline bool cos_s_tier(const fx &x, int64_t leps) noexcept { return x.e <= trig_max_exp && cos_need(x, leps) <= trig_max_limbs; }
+inline bool atan_s_tier(const fx &x, int64_t leps) noexcept { return trig_s_tier_of(atan_top(x), leps, trig_tiny(x, leps)); }
+inline bool asin_s_tier(const fx &x, int64_t leps) noexcept { return trig_s_tier_of(asin_top(x), leps, trig_tiny(x, leps)); }
+inline bool acos_s_tier(const fx &x, int64_t leps) noexcept { return acos_need(x, leps) <= trig_max_limbs; }
+inline bool atan2_s_tier(const fx &y, const fx &x, int64_t leps) noexcept {
+    return trig_s_tier_of(atan2_top(y, x), leps, atan2_tiny(y, x, leps));
+}
 // z = sin x, cos x, tan x, atan x, asin x (|x| <= 1), acos x (|x| <= 1), atan2(y, x) (not both zero) within 2^leps
-// (core/fp/trig.cpp); z has room for the need's limbs; the S tier: need <= trig_max_limbs, x.e <= trig_max_exp (sin,
-// cos, tan), tan_s_tier.
+// (core/fp/trig.cpp); z has room for the need's limbs; the S tier: sin_s_tier .. atan2_s_tier, tan_s_tier.
 inline fxr sin(limb *z, const fx &x, int64_t leps) noexcept {
     SBN4_REQUIRE(sbn4::fp::detail::valid(x) && leps <= max_leps && leps >= -max_leps, "fp sin: input and leps");
-    SBN4_REQUIRE(sin_need(x, leps) <= trig_max_limbs && x.e <= trig_max_exp, "fp sin: the S tier");
+    SBN4_REQUIRE(sin_s_tier(x, leps), "fp sin: the S tier");
     SBN4_REQUIRE(sbn4::fp::detail::disjoint(z, sin_need(x, leps), x), "fp sin: z disjoint from the input");
     return sbn4_fp_sin(z, &x, leps);
 }
@@ -239,13 +267,13 @@ inline fxr tan(limb *z, const fx &x, int64_t leps) noexcept {
 }
 inline fxr atan(limb *z, const fx &x, int64_t leps) noexcept {
     SBN4_REQUIRE(sbn4::fp::detail::valid(x) && leps <= max_leps && leps >= -max_leps, "fp atan: input and leps");
-    SBN4_REQUIRE(atan_need(x, leps) <= trig_max_limbs, "fp atan: the S tier");
+    SBN4_REQUIRE(atan_s_tier(x, leps), "fp atan: the S tier");
     SBN4_REQUIRE(sbn4::fp::detail::disjoint(z, atan_need(x, leps), x), "fp atan: z disjoint from the input");
     return sbn4_fp_atan(z, &x, leps);
 }
 inline fxr asin(limb *z, const fx &x, int64_t leps) noexcept {
     SBN4_REQUIRE(sbn4::fp::detail::valid(x) && asin_domain(x) && leps <= max_leps && leps >= -max_leps, "fp asin: |x| <= 1 and leps");
-    SBN4_REQUIRE(asin_need(x, leps) <= trig_max_limbs, "fp asin: the S tier");
+    SBN4_REQUIRE(asin_s_tier(x, leps), "fp asin: the S tier");
     SBN4_REQUIRE(sbn4::fp::detail::disjoint(z, asin_need(x, leps), x), "fp asin: z disjoint from the input");
     return sbn4_fp_asin(z, &x, leps);
 }
@@ -258,7 +286,7 @@ inline fxr acos(limb *z, const fx &x, int64_t leps) noexcept {
 inline fxr atan2(limb *z, const fx &y, const fx &x, int64_t leps) noexcept {
     SBN4_REQUIRE((!len(y.ns) || sbn4::fp::detail::valid(y)) && (!len(x.ns) || sbn4::fp::detail::valid(x)) &&
                  (len(y.ns) || len(x.ns)) && leps <= max_leps && leps >= -max_leps, "fp atan2: inputs (not both zero) and leps");
-    SBN4_REQUIRE(atan2_need(y, x, leps) <= trig_max_limbs, "fp atan2: the S tier");
+    SBN4_REQUIRE(atan2_s_tier(y, x, leps), "fp atan2: the S tier");
     SBN4_REQUIRE((!len(y.ns) || sbn4::fp::detail::disjoint(z, atan2_need(y, x, leps), y)) &&
                  (!len(x.ns) || sbn4::fp::detail::disjoint(z, atan2_need(y, x, leps), x)), "fp atan2: z disjoint from the inputs");
     return sbn4_fp_atan2(z, &y, &x, leps);

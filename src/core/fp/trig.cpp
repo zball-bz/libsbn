@@ -981,16 +981,19 @@ fxr atan2_run(limb *z, const fx &y, const fx &x, int64_t L2, int64_t k) noexcept
     }
     return cut(z, o, W, L2, k, fp::len(y.ns) && (y.ns & fp::sign_bit));
 }
-// c = sqrt(1 - x^2) for |x| < 1 into cb (relative B^-(W + 2): 1 - |x| exact, the product and the root relative, so the
-// angles stay absolute B^-W near |x| = 1, section 7)
+// c = sqrt(1 - x^2) for |x| < 1 into cb, within B^-(W + 3) absolute (the angles' arguments: atan2 moves by at most the
+// change of c, section 7): 1 - |x| and 1 + |x| on grid lo = max(x's grid, -(2W + 8)) (exact on x's grid, else within
+// B^lo: 1 - x^2 within 3 B^lo, and |sqrt a - sqrt b| <= sqrt |a - b|: c within 2 B^-(W + 4)), the product and the root
+// relative. The grid's floor keeps the frame W's, whatever x's length or exponent (a tiny x: 1; x within B^lo of 1: 0).
 fx sqrt_one_minus(const fx &x, int64_t W, limb *cb) noexcept {
-    const int64_t nx = fp::len(x.ns), lo = x.e - nx < 0 ? x.e - nx : 0;   // the exact difference's grid
+    const int64_t nx = fp::len(x.ns), gx = x.e - nx < 0 ? x.e - nx : 0, lo = gx > -(2 * W + 8) ? gx : -(2 * W + 8);
     const int64_t nd = 1 - lo + 1;
     limb *d1 = static_cast<limb *>(__builtin_alloca(size_t(nd + 2) * 8)), *d2 = static_cast<limb *>(__builtin_alloca(size_t(nd + 2) * 8));
     static const limb one_l = 1;
     const fx one{&one_l, 1, 1}, ax = abs_of(x);
-    const fxr a = sbn4_fp_sub(d1, &one, &ax, 64 * lo);   // 1 - |x| exact (grid lo)
-    const fxr b = sbn4_fp_add(d2, &one, &ax, 64 * lo);   // 1 + |x| exact
+    const fxr a = sbn4_fp_sub(d1, &one, &ax, 64 * lo);   // 1 - |x| (grid lo)
+    if (!fp::len(a.ns)) return fx{cb, 0, 0};              // (within B^lo of 1: c below 2 B^-(W + 4))
+    const fxr b = sbn4_fp_add(d2, &one, &ax, 64 * lo);   // 1 + |x|
     const fx A{d1, a.e, a.ns}, Bp{d2, b.e, b.ns};
     const int64_t gtop = A.e + Bp.e, lg = 64 * (gtop - (W + 4)) + 2;
     // (the product's room: mul_need, the full ka + kb limbs where the shape is the full product)
@@ -1133,16 +1136,19 @@ fxr tan_run(limb *z, const fx &x, int64_t L2, int64_t k, int64_t lz) noexcept {
 
 // x -+ x^3 / d3 on grid L2 - 1 (|x| < 2^-z, 5 z >= -64 L2 + 8: the next term below 2^(64 L2 - 8) / 2), then cut to L2
 // (log.cpp's log1p tiny path on fp products: x^3 extended down to grid G before the division)
+// x^3 from x's top k + 4 limbs (x.e = L2 + k at most: the rest below B^(L2 - 4), its share of x^3 far below a unit), so the
+// frame is k's whatever x's length
 fxr tiny3(limb *z, const fx &x, int64_t L2, int64_t k, limb d3, bool plus = false) noexcept {
-    const int64_t G = L2 - 1, lg = 64 * G + 2, nx = fp::len(x.ns);
-    const int64_t cap = 3 * (nx + k) + 16;
+    const int64_t G = L2 - 1, lg = 64 * G + 2, nx = fp::len(x.ns), nt = nx < k + 4 ? nx : k + 4;
+    const fx xt{x.d + (nx - nt), x.e, uint64_t(nt) | (x.ns & fp::sign_bit)};
+    const int64_t cap = 3 * (nt + k) + 16;
     limb *buf = static_cast<limb *>(__builtin_alloca(size_t(4 * cap) * 8));
     limb *b2 = buf, *b3 = b2 + cap, *b3s = b3 + cap, *s1 = b3s + cap;
-    fxr r = sbn4_fp_sqr(b2, &x, lg);
+    fxr r = sbn4_fp_sqr(b2, &xt, lg);
     const fx X2{b2, r.e, r.ns};
     fx X3s{b3s, 0, 0};
     if (fp::len(X2.ns)) {
-        r = sbn4_fp_mul(b3, &X2, &x, lg);
+        r = sbn4_fp_mul(b3, &X2, &xt, lg);
         const fx X3{b3, r.e, r.ns};
         if (const int64_t n3 = fp::len(X3.ns)) {
             const int64_t g3 = X3.e - n3, pad = g3 > G ? g3 - G : 0, nt = n3 + pad;
@@ -1196,9 +1202,19 @@ extern "C" fxr sbn4_fp_atan(limb *z, const fx *xp, int64_t leps) noexcept {
 }
 extern "C" fxr sbn4_fp_atan2(limb *z, const fx *yp, const fx *xp, int64_t leps) noexcept {
     const fx y = *yp, x = *xp;
-    const int64_t k = fp::atan2_need(y, x, leps);
+    const int64_t k = fp::atan2_need(y, x, leps), L2 = (leps - 2) >> 6;
     if (k <= 0) return fxr{0, 0};
-    return atan2_run(z, y, x, (leps - 2) >> 6, k);
+    // a small angle of x > 0 (the plan's tiny path, docs/proofs/fp-trig.md 22): |y / x| < 2^-z by the top bits, 5 z >=
+    // -64 L2 + 8: q = y / x by one division to grid L2 - 3 (within 2^-62 units of L2 - 2; its need k + 3), then q - q^3 / 3
+    // (tiny3): < 1.01 + 2^-190 units of L2. (atan2_run's working limbs 1 - L2 grow with the operands' exponent gap.)
+    if (core::fp::atan2_tiny(y, x, leps)) {
+        const int64_t lq = 64 * (L2 - 2) - 62;
+        limb *qb = static_cast<limb *>(__builtin_alloca(size_t(fp::div_need(y, x, lq) + 2) * 8));
+        const fxr q = sbn4_fp_div(qb, &y, &x, lq);
+        if (!fp::len(q.ns)) return fxr{0, 0};
+        return tiny3(z, fx{qb, q.e, q.ns}, L2, k, 3);
+    }
+    return atan2_run(z, y, x, L2, k);
 }
 extern "C" fxr sbn4_fp_asin(limb *z, const fx *xp, int64_t leps) noexcept {
     const fx x = *xp;

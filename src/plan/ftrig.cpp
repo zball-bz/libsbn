@@ -1636,7 +1636,11 @@ status fp_trig_query(int64_t k, fp_trig_fn fn, const mul_limits &lim, fp_trig_pl
     q.fn = uint8_t(fn);
     q.nb = basis && basis->v.head ? uint8_t(basis->v.head->n) : 0;
     q.threads = lim.threads ? lim.threads : 1;
-    if (k <= core::fp::trig_max_limbs && fn != fp_trig_fn::tan) {
+    // the S kernel for every argument of this k (cos, acos: their working limbs k + 1 at most; sin .. atan2 to
+    // trig_s_every); above it to trig_max_limbs (and tan) the plan's path is quoted, the S kernel run where the
+    // argument's test holds (s_tier below)
+    if (k <= core::fp::trig_max_limbs && fn != fp_trig_fn::tan &&
+        (fn == fp_trig_fn::cos || fn == fp_trig_fn::acos || core::fp::trig_s_every(k))) {
         q.s_kernel = 1;
         p = q;
         return ok_status();
@@ -1662,6 +1666,20 @@ status fp_trig_query(int64_t k, fp_trig_fn fn, const mul_limits &lim, fp_trig_pl
     return ok_status();
 }
 
+namespace {
+// the argument within the S kernel (core/fp/kernel.hpp: need, working limbs or a tiny path)
+bool s_tier(fp_trig_fn fn, const fx &x, int64_t leps) noexcept {
+    switch (fn) {
+    case fp_trig_fn::sin: return core::fp::sin_s_tier(x, leps);
+    case fp_trig_fn::cos: return core::fp::cos_s_tier(x, leps);
+    case fp_trig_fn::tan: return core::fp::tan_s_tier(x, leps);
+    case fp_trig_fn::asin: return core::fp::asin_s_tier(x, leps);
+    case fp_trig_fn::acos: return core::fp::acos_s_tier(x, leps);
+    default: return core::fp::atan_s_tier(x, leps);
+    }
+}
+}  // namespace
+
 fxr fp_trig_execute(const fp_trig_plan &p, const exec &e, limb *z, const fx &x, const tuning &tu,
                     const fp_trig_basis *basis) noexcept {
     SBN4_EXECUTION_SCOPE();
@@ -1670,7 +1688,7 @@ fxr fp_trig_execute(const fp_trig_plan &p, const exec &e, limb *z, const fx &x, 
     const int fn = int(p.fn);
     int64_t lz = 0;
     const int64_t leps = 64 * (top_of(x, fn, &lz) - p.k) + 2;
-    if (p.s_kernel || (fp_trig_fn(fn) == fp_trig_fn::tan && core::fp::tan_s_tier(x, leps))) {
+    if (p.s_kernel || (p.k <= core::fp::trig_max_limbs && s_tier(fp_trig_fn(fn), x, leps))) {
         switch (fp_trig_fn(fn)) {
         case fp_trig_fn::sin: return sbn4_fp_sin(z, &x, leps);
         case fp_trig_fn::cos: return sbn4_fp_cos(z, &x, leps);
@@ -1698,7 +1716,7 @@ status fp_trig_fresh(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps
         out = fxr{0, 0};
         return ok_status();
     }
-    const bool s = fn == fp_trig_fn::tan ? core::fp::tan_s_tier(x, leps) : k <= core::fp::trig_max_limbs;
+    const bool s = s_tier(fn, x, leps);
     if (s) {
         switch (fn) {
         case fp_trig_fn::sin: out = sbn4_fp_sin(z, &x, leps); break;
@@ -1725,7 +1743,7 @@ fxr fp_atan2_execute(const fp_trig_plan &p, const exec &e, limb *z, const fx &y,
     SBN4_REQUIRE(p.fn == uint8_t(fp_trig_fn::atan2), "fp atan2: an atan2 plan");
     if (p.k <= 0) return {0, 0};
     const int64_t leps = 64 * (fp::atan2_top(y, x) - p.k) + 2;
-    if (p.s_kernel) return sbn4_fp_atan2(z, &y, &x, leps);
+    if (p.s_kernel || core::fp::atan2_s_tier(y, x, leps)) return sbn4_fp_atan2(z, &y, &x, leps);
     SBN4_REQUIRE(!p.nb || (basis && basis->v.head && basis->v.head->n == p.nb), "fp trig: the plan's basis");
     fxr out{};
     const status st = run(e, out, z, x, p.k, int(fp_trig_fn::atan2), tu, p.nb ? basis : nullptr, &y);
@@ -1739,7 +1757,7 @@ status fp_atan2_fresh(const exec &e, fxr &out, limb *z, const fx &y, const fx &x
         out = fxr{0, 0};
         return ok_status();
     }
-    if (k <= core::fp::trig_max_limbs) {
+    if (core::fp::atan2_s_tier(y, x, leps)) {
         out = sbn4_fp_atan2(z, &y, &x, leps);
         return ok_status();
     }

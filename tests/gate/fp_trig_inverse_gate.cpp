@@ -276,7 +276,8 @@ int main() {
     for (auto f : {pl::fp_trig_fn::asin, pl::fp_trig_fn::acos, pl::fp_trig_fn::atan2})   // the S kernel to 504, the plan above
         for (int64_t k : {int64_t(504), int64_t(505)}) {
             pl::fp_trig_plan p{};
-            CHECK(pl::fp_trig_query(k, f, {0, 1}, p).ok() && p.k == k && bool(p.s_kernel) == (k <= 504));
+            CHECK(pl::fp_trig_query(k, f, {0, 1}, p).ok() && p.k == k &&
+                  bool(p.s_kernel) == (k <= 504 && (f == pl::fp_trig_fn::acos || sbn4::core::fp::trig_s_every(k))));
         }
     std::printf("fp_trig_inverse_gate: asin %llu, acos %llu, atan2 %llu cases (%llu with a basis), %.2f s\n",
                 (unsigned long long)cases[0], (unsigned long long)cases[1], (unsigned long long)cases[2],
