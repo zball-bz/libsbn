@@ -71,10 +71,12 @@ geo geo_of(int64_t k, int method) noexcept {
         g.pm = std::min<int64_t>(g.Wd, fp_exp_basis_wcap / 64) + 2;
         const int64_t Ds = burst_stop(g.Wd);
         g.ws = Ds >= g.Wd ? 1 : int64_t(blocks_of(sinh_terms(64 * Ds, g.Wd)) + 5) * (g.Wd + 3) + 8;
-    } else if (method == M_LEAN) {   // (burst to the end: no series)
+    } else if (method == M_LEAN) {   // (burst to the end: no series; the binary splitting right first)
         g.WF = g.Wd;
         g.pm = 1;
         g.ws = 1;
+        g.arena = arena_of(g.Wd, g.cap, true);
+        return g;
     } else {
         g.WF = g.Wd;     // f = frac(|x|) at Wd limbs
         g.pm = 1;

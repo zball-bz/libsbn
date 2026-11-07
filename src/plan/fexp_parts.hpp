@@ -80,7 +80,7 @@ inline int64_t team_stop(int64_t Ds, int64_t Wd, const exec &e, int shift) noexc
 // depth d >= 1 has at most 2N / 2^d terms; over n terms Q < N^n, T < 2 Q B^(s n). Chunk 0 (D = 0, one limb, s = 1; e
 // with s = 0 and no table) at N(0); a deeper chunk (D >= 1, L <= D: D N(D) < Wd + 2, so s n <= 2 (Wd + 2) n / N(D) and
 // entry i at most (Wd + 2) / 2^(np - 1 - i)) at N(1), the largest of theirs.
-int64_t arena_of(int64_t Wd, int64_t cap) noexcept;
+int64_t arena_of(int64_t Wd, int64_t cap, bool right_first = false) noexcept;
 
 // ---- a run's sizes (limbs; plan/fexp.cpp's geo_of, plan/flog.cpp's) and buffers ----
 struct geo {
@@ -228,9 +228,34 @@ bool is_leaf(const bctx &B, uint64_t n) noexcept;   // (the leaf's integers with
 limb *powers(ctx &c, const val &u, uint64_t N, val *pw) noexcept;
 // [a, b): T, Q into the caller's rooms (min(cap + 2, the bounds of section 12)); the left part's on the arena's stack, a
 // merge's products on the work buffers
+// The lean method's order (c.serial): the right part first onto the arena, the left one into the caller's rooms, then
+// the same merge (its products on the work buffers before out is written): the same values, the pending parts at most
+// half a node's terms (arena_of's right-first bound)
+template <class R>
+void bs_rf(bctx &B, typename R::T &T, val &Q, uint64_t a, uint64_t b, int64_t troom, int64_t qroom) noexcept {
+    ctx &c = *B.c;
+    if (is_leaf(B, b - a)) return R::leaf(B, T, Q, a, b, troom, qroom);
+    if (b - a == 1) return R::single(B, T, Q, a);
+    const unsigned i = 63 - unsigned(__builtin_clzll(b - a - 1));
+    const uint64_t m = a + (uint64_t(1) << i), nl = m - a, nr = b - m;
+    const int64_t q = qb(nr, B.N), tr = std::min(c.g.cap + 2, q + limbs_of_bits(B.sb * int64_t(nr)) + R::tl_extra(B));
+    const int64_t qr = std::min(c.g.cap + 2, q + 1);
+    typename R::T TR = R::rooms(B.top, tr);
+    val QR{B.top + R::NT * tr, 0, 0};
+    B.top += R::NT * tr + qr;
+    SBN4_CHECKED_INVARIANT(B.top <= B.end, "fp burst: the arena within its bound (right first)");
+    bs_rf<R>(B, TR, QR, m, b, tr, qr);
+    bs_rf<R>(B, T, Q, a, m, troom, qroom);   // T, Q: the left part
+    typename R::T A = R::at(B, 0), P = R::at(B, R::NT);
+    R::merge(B, T, T, TR, QR, A, P, i, nl, nr, troom);
+    vmul(c, Q, Q, QR);
+    SBN4_CHECKED_INVARIANT(Q.n <= qroom, "fp burst: Q within its room");
+    B.top -= R::NT * tr + qr;
+}
 template <class R>
 void bs(bctx &B, typename R::T &T, val &Q, uint64_t a, uint64_t b, int64_t troom, int64_t qroom) noexcept {
     ctx &c = *B.c;
+    if (c.serial) return bs_rf<R>(B, T, Q, a, b, troom, qroom);
     if (is_leaf(B, b - a)) return R::leaf(B, T, Q, a, b, troom, qroom);
     if (b - a == 1) return R::single(B, T, Q, a);
     const unsigned i = 63 - unsigned(__builtin_clzll(b - a - 1));

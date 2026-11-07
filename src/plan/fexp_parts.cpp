@@ -34,11 +34,13 @@ int blocks_of(int N) noexcept {
     m = m < 4 ? 4 : m > MMAX ? MMAX : m;
     return m > N + 1 ? N + 1 : m;
 }
-int64_t arena_of(int64_t Wd, int64_t cap) noexcept {
+int64_t arena_of(int64_t Wd, int64_t cap, bool right_first) noexcept {
+    // (left first: a node at depth d has at most 2N / 2^d terms, its pending left part as many; right first: the
+    // pending right part at most half a node's, N / 2^max(d, 1))
     auto stack = [&](uint64_t N, auto &&sn) {
         int64_t sum = 0;
         for (int d = 0; d < DEPTH; ++d) {
-            const uint64_t n = d == 0 ? N : std::min<uint64_t>(N, (2 * N) >> d);
+            const uint64_t n = right_first ? N >> (d < 1 ? 1 : d) : d == 0 ? N : std::min<uint64_t>(N, (2 * N) >> d);
             if (n <= 1) break;
             const int64_t q = qb(n, N);
             sum += std::min(cap + 2, q + sn(n, d) + 3) + std::min(cap + 2, q + 1);

@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 269，precondition 322，trap 10，95 个文件。
+合计：invariant 271，precondition 322，trap 10，95 个文件。
 
 ## src/api/fp.hpp
 
@@ -412,8 +412,9 @@
 
 ## src/plan/fexp_parts.hpp
 
-- invariant: fp burst: Q within its room (×2)
+- invariant: fp burst: Q within its room (×3)
 - invariant: fp burst: the arena within its bound
+- invariant: fp burst: the arena within its bound (right first)
 
 ## src/plan/fhyp.cpp
 
