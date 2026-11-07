@@ -1,0 +1,45 @@
+== the rule over the best candidate (05-7)
+operation      band             median   largest  points > 1.03 / points
+rq_divrem          16..255        1.011    1.057  4 / 63 at 16,21,59,61
+rq_divrem         256..4095       1.001    1.021  0 / 64 
+rq_divrem        4096..1048576    1.001    1.005  0 / 65 
+rq_fdiv            16..255        1.004    1.015  0 / 63 
+rq_fdiv           256..4095       1.001    1.044  1 / 64 at 1448
+rq_fdiv          4096..1048576    1.000    1.009  0 / 65 
+rq_finv            16..255        1.010    1.029  0 / 63 
+rq_finv           256..4095       1.000    1.007  0 / 64 
+rq_finv          4096..1048576    1.000    1.008  0 / 65 
+rq_frsqrt          16..255        1.006    1.024  0 / 63 
+rq_frsqrt         256..4095       1.001    1.008  0 / 64 
+rq_frsqrt        4096..1048576    1.000    1.008  0 / 65 
+rq_fsqrt           16..255        1.005    1.048  2 / 63 at 28,33
+rq_fsqrt          256..4095       1.001    1.084  2 / 64 at 636,1448
+rq_fsqrt         4096..1048576    1.000    1.012  0 / 65 
+rq_gcd             16..255        1.000    1.012  0 / 63 
+rq_gcd            256..4095       1.017    1.251  25 / 64 at 395,412,431,450,470,490,512,535
+rq_gcd           4096..1048576    1.001    1.006  0 / 33 
+rq_sqrtrem         16..255        1.001    1.027  0 / 63 
+rq_sqrtrem        256..4095       1.001    1.053  1 / 64 at 558
+rq_sqrtrem       4096..1048576    1.000    1.005  0 / 65 
+== the switches (05-8): chosen / other on both sides
+rq_divrem    single -> blocks between 378 and 395: chosen/other - at 378, 0.977 at 395
+rq_fdiv      s_kernel -> km between 512 and 535: chosen/other 0.980 at 512, - at 535
+rq_fdiv      km -> km_spec between 558 and 583: chosen/other 0.968 at 558, 0.992 at 583
+rq_fdiv      km_spec -> km between 664 and 693: chosen/other 0.960 at 664, 0.784 at 693
+rq_fdiv      km -> km_spec between 790 and 825: chosen/other 0.904 at 790, 0.944 at 825
+rq_fdiv      km_spec -> km between 981 and 1024: chosen/other 0.950 at 981, 0.910 at 1024
+rq_fdiv      km -> km_spec between 1024 and 1069: chosen/other 0.910 at 1024, 0.938 at 1069
+rq_fdiv      km_spec -> km between 1328 and 1387: chosen/other 0.950 at 1328, 0.916 at 1387
+rq_fdiv      km -> km_spec between 1387 and 1448: chosen/other 0.916 at 1387, 1.041 at 1448
+rq_finv      s_kernel -> newton between 512 and 535: chosen/other 0.960 at 512, - at 535
+rq_finv      newton -> newton_spec between 558 and 583: chosen/other 0.984 at 558, 0.994 at 583
+rq_frsqrt    s_kernel -> halley between 512 and 535: chosen/other 0.843 at 512, - at 535
+rq_fsqrt     s_kernel -> km_root between 512 and 535: chosen/other - at 512, - at 535
+rq_fsqrt     km_root -> km_spec between 609 and 636: chosen/other 0.869 at 609, 1.084 at 636
+rq_fsqrt     km_spec -> km_root between 664 and 693: chosen/other 1.026 at 664, 0.716 at 693
+rq_fsqrt     km_root -> km_spec between 899 and 939: chosen/other 0.992 at 899, 0.954 at 939
+rq_fsqrt     km_spec -> km between 981 and 1024: chosen/other 0.949 at 981, 0.904 at 1024
+rq_fsqrt     km -> km_spec between 1024 and 1069: chosen/other 0.904 at 1024, 0.950 at 1069
+rq_fsqrt     km_spec -> km between 1328 and 1387: chosen/other 0.959 at 1328, 0.893 at 1387
+rq_fsqrt     km -> km_spec between 1387 and 1448: chosen/other 0.893 at 1387, 1.061 at 1448
+rq_gcd       small -> hgcd between 1024 and 1069: chosen/other 1.188 at 1024, - at 1069

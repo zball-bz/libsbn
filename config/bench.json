@@ -223,6 +223,14 @@
     ]
    },
    "layouts": 2
+  },
+  {
+   "name": "rulecheck",
+   "group": "native",
+   "sources": [
+    "bench/ndjson/rulecheck.cpp"
+   ],
+   "layouts": 2
   }
  ]
 }
