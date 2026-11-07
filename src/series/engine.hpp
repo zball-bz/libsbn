@@ -84,7 +84,8 @@ inline constexpr unsigned series_small_levels = 16;
 struct series_small {
     uint8_t on, levels, cancel, reserved;
     uint32_t words;                          // bit l: level l's batches on words
-    uint64_t chain_room, chain_words;        // the chain's N and D rooms, the block's truncation
+    uint64_t chain_room, chain_words;        // the chain's N and D rooms, the block's truncation of N
+    uint64_t chain_words_d;                  // and of D (by D's own room: series_chain's words_d)
     uint32_t room[series_small_levels][3];   // levels_of's rooms
     uint32_t work[series_small_levels][3];   // and its exact batches' integers
 };

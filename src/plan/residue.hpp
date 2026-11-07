@@ -19,7 +19,8 @@
 namespace sbn4::plan {
 
 // The fp entries' leps for an estimate one guard limb below the integer grid (their grid L2 = floor((leps - 2) / 64) =
-// -1: within 4 / B), and the guard limb's margin (the callers' error, truncation to the grid included, at most 6 / B).
+// -1: within 4 / B), and the guard limb's margin (the callers' error, truncation to the grid included: at most 9 / B,
+// docs/proofs/exact-integer.md#guard: 4 single, 8 by blocks' high products, within (-6 - 4 B^-(s+2), 4) by full ones).
 inline constexpr core::limb guard_margin = 16;
 inline constexpr int64_t guard_leps = -62;
 

@@ -135,7 +135,7 @@ void chain(ctx &c, const uint64_t *cut, unsigned m, double bits, node_value &out
     if (m == 1 && c.use) {   // one recorded block (series_small): series_chain's one node and truncation
         const series_handle n = B.make(&r, c.use->chain_room), d = B.make(&r, c.use->chain_room);
         B.node(&r, cut[0], cut[1], need_t | need_d, n, d, n);
-        B.truncate(&r, n, c.use->chain_words), B.truncate(&r, d, c.use->chain_words);
+        B.truncate(&r, n, c.use->chain_words), B.truncate(&r, d, c.use->chain_words_d);
         B.read(&r, n, out.t), B.read(&r, d, out.d);
         B.release(&r, d), B.release(&r, n);
         return;

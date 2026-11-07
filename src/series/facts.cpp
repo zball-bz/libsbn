@@ -50,6 +50,10 @@ unsigned degree(const product &x) noexcept {
     for (unsigned i = 0; i < x.nf; ++i) d += x.f[i].power;
     return d;
 }
+// The radius of a product's log2 (product_log2_edge, product_log2_at): its 1 + nc + nf nonnegative terms, each within a
+// relative 1.53 eps, summed with (nc + nf) roundings of eps / 2: (1.53 + (nc + nf) / 2) eps of the value
+// (docs/proofs/series.md#terms); unit up to 28 terms, beyond it the count's own
+double product_unit(const product &x) noexcept { return std::max(unit, (2 + double(x.nc + x.nf) / 2) * DBL_EPSILON); }
 // log2 |c| of a product's constant
 double log2_constant(const product &x) noexcept {
     double v = std::log2(double(x.cofactor));
@@ -197,7 +201,7 @@ double product_log2_edge(const product &x, double log2_c, uint64_t n, bool upper
                              : (f.beta < 0 ? base - (u128(uint64_t(-(f.beta + 1))) + 1) : base);
         v += f.power * std::log2(as_real(e));
     }
-    const double a = unit * (std::fabs(v) + 1);
+    const double a = product_unit(x) * (std::fabs(v) + 1);
     return upper ? v + a : v - a;
 }
 // log2 of the product's magnitude at k itself (its factors' values, >= 1 at factored indices), rounded up or down
@@ -209,7 +213,7 @@ double product_log2_at(const product &x, double log2_c, uint64_t k, bool upper) 
         const u128 e = f.beta < 0 ? base - (u128(uint64_t(-(f.beta + 1))) + 1) : base + uint64_t(f.beta);
         v += f.power * std::log2(as_real(e));
     }
-    const double a = unit * (std::fabs(v) + 1);
+    const double a = product_unit(x) * (std::fabs(v) + 1);
     return upper ? v + a : v - a;
 }
 // log2 of an upper bound of |a(k)| at n (sum |a_i| n^i), which bounds |a(k)| (k / n)^deg for k >= n

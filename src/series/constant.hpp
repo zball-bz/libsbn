@@ -117,8 +117,10 @@ status constant_digits_query(constant_id, uint64_t digits, const series_limits &
                              digits_plan &) noexcept;
 status constant_digits_query(const constant_formula &, uint64_t digits, const series_limits &,
                              const series_switches &, digits_plan &) noexcept;
-// out (layout.bytes) = the integer area and the fraction digits (ASCII); the fraction digits proven: at least
-// `digits` but for a value within 2^-66 of a digit boundary there (then fewer: ask for more).
+// out (layout.bytes) = the integer area and the fraction digits (ASCII); every fraction digit returned is the
+// constant's (a truncation), and there are `digits` of them unless the value lies within 4 10^-(digits+8) of a multiple
+// of 10^-digits, or within 2^(leps+1) of a multiple of 2^(leps+37) (leps = -ceil(digits log2 10) - 66: the enclosure's
+// cut past 36 bits); then fewer: ask for more (docs/proofs/series.md#digits).
 plan::format_result constant_digits(const digits_plan &, const exec &e, uint8_t *out) noexcept;
 
 }  // namespace sbn4::series

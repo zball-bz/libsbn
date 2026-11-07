@@ -77,7 +77,9 @@ void quote(series_plan &p, const uint64_t *cut, bounds_memo *mm, status *beyond)
     // one block whose levels the account recorded: the chain's room and the block's truncation (series_chain's, m = 1)
     if (m == 1 && (p.small.on & 2)) {
         p.small.chain_room = p.n_room;
-        p.small.chain_words = std::min(series_kept_words(p.F, cb, cut[0], 1, mm), series_exact_room(p.F, part::t, cut[0], cut[1], mm));
+        const uint64_t kept = series_kept_words(p.F, cb, cut[0], 1, mm);
+        p.small.chain_words = std::min(kept, series_exact_room(p.F, part::t, cut[0], cut[1], mm));
+        p.small.chain_words_d = std::min(kept, series_exact_room(p.F, part::d, cut[0], cut[1], mm));
         p.small.on = 1;
     } else {
         p.small = series_small{};

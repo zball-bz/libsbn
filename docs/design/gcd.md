@@ -128,21 +128,20 @@ mul_1}`、`mpn_gcd` 的控制结构，保留 GMP 声明；内核、乘积、除�
 
 ## 5. 扩展 GCD（第 5 步，已做）
 
-- 先做的是 GMP 的 `mpn_gcdext`（`gcdext_lehmer_n`、`gcdext_hook`、`compute_v`、`gcdext_1`；`mpz_gcdext` 的外层）：
-  - 累积矩阵只留一行余因子 (u0, u1)，外层每个矩阵乘进去一次（四个乘积）；
-  - 收尾是带余因子的 Lehmer：头矩阵同时施加到值的行（`rows_reduce`）和余因子的行（`rows_compose`）；
-  - 算出较长操作数的余因子 s，另一个 t = (g − s a) / b 用精确除法；
-  - 这样系数自然就是 GMP 的规范（第 1 节），gate 用界和恒等式唯一地核对。
-- 切换：Lehmer 到 112 limb，之上 HGCD，它的 Lehmer 收尾在 64 limb（探测：HGCD 在 128 limb 是 Lehmer 的 0.92，
+- 代码（`plan/gcd.cpp` `gcdext_pair`，2026-11-07 核对）：
+  - 外层：HGCD（`reduce`）或一步 `subdiv` 的每个约化矩阵都留在帧里（`keep`，history），不在外层乘余因子；
+  - 先得到 g：一对降到收尾（`gcdext_finish` = 64 limb）以下时，在副本上做 GMP 的带余因子 Lehmer（`gcdext_lehmer`：头矩阵同时施加到
+    值的行和余因子的行，`gcdext_hook`、`gcdext_1`），只算一个余因子 u，另一个 v = (g − u a)/b 用精确除法（`compute_v`）；外层
+    `subdiv` 先找到 g 时从单位行 (1, 0) 或 (0, 1) 开始；
+  - 再从上往下把留下的矩阵逆着施加到这一行（`row_back`、`column_update`：(X, Y) ← (X u₁₁ + Y u₁₀, X u₀₁ + Y u₀₀)），每用完一个就
+    释放；所以外层不需要最后的精确除法（v3 的"延迟列"）；
+  - a = b 时取两行里 |x| 较小的。系数就是 GMP 的规范（第 1 节）：界的论证在 `docs/proofs/exact-integer.md#gcdext`，gate 用界和恒等式
+    唯一地核对。
+- 切换：Lehmer 到 112 limb（`gcdext_small_max`），之上 HGCD，它的 Lehmer 收尾在 64 limb（探测：HGCD 在 128 limb 是 Lehmer 的 0.92，
   768 limb 0.49；收尾 64 和 96 差 1 % 以内，32 慢 3–7 %）。
-- 和 v3 比（一个 CPU 交替）：16–64 limb 0.89–0.95，500–1024 limb 约 0.92，4K–8K 持平，16K 1.08，65K 1.23。大尺寸
-  落后的是 v3 的延迟列（v3 最大的一项：1K–1M 几何平均 0.53，1M 时省 69 %）和点积：
-  1. 外层每次约化的矩阵都留下来（至多 64 个描述）；
-  2. 先得到 g；
-  3. 再从右往左只算这些矩阵乘积的第二列：一串矩阵乘向量（两边一样长的乘积），放在已经没用的两个操作数数组里；
-     两个余因子都从这一列得到，不用最后的精确除法。
-  
-  这是下一步可做的（第 12 节）。
+- 历史：最初一版是 GMP `mpn_gcdext` 的结构（外层每个矩阵乘进一行余因子，最后精确除法），和 v3 比 16–64 limb 0.89–0.95、
+  500–1024 limb 约 0.92、4K–8K 持平、16K 1.08、65K 1.23；大尺寸落后的是 v3 的延迟列和点积，延迟列随后做了（上面的 history 与
+  `row_back`）。
 
 ## 6. Jacobi（第 6 步，已做）
 

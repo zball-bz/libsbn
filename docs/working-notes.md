@@ -221,3 +221,6 @@ v4 的规则：
   改为报乘积的上限 101：plan::mul_rule 加 beyond（只在查询时设置，执行时为空、越界仍是不变式）。
   已知、与此无关：unbal_gate 在 ASan 下失败 3 条（"8688 x 1448 on 4 ranks: not blocked"等；提交前的 HEAD 同样失败，
   native 与 checked 通过），待查。
+- 第一次整套 TSan（2026-11-07，批 5 之后）：fp 门禁都在 5 s 内（exp/log 三个按 TSan 减了点）。另有 6 个本批没碰过的门禁在 TSan 下失败，
+  待查：maps_gate（TSan 运行时首次调用时多出映射）、stack_gate（栈刷漆的测量在 TSan 下读到 −8）、unbal_gate（同 ASan）、sqrt_gate 与
+  ntt48_gate（10 s 超时）、team_gate（门禁自己在工作线程上调用 CHECK 的竞争，20 条报告；prepared_gate 曾是同一类，改成原子量）。
