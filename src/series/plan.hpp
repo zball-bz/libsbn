@@ -13,6 +13,8 @@
 // The quote covers the cut table, the chain and every block; a limit below it retries with half blocks, without forks,
 // then both, then refuses.
 #pragma once
+#include "common/plan_shape.hpp"
+#include "common/f64.hpp"
 #include "common/status.hpp"
 #include "series/engine.hpp"
 #include <new>
@@ -44,7 +46,7 @@ struct series_limits {
 // leaf part's limbs (the batch's accumulators about 64 limbs).
 struct series_switches {
     series_tree tree = {0};
-    double block_fraction = 1.0;       // libsbn v3's candidates p and p / 2: 1 and 0.5
+    f64 block_fraction = 1.0;          // libsbn v3's candidates p and p / 2: 1 and 0.5
     uint64_t block_min_limbs = 16384;  // per rank (libsbn v3: 5B digits of pi 51 -> 27 blocks, 9-73 % faster)
     uint8_t exact_suffix = 1;
     uint8_t leaf_rule = 1;             // the automatic leaf (tree.leaf 0): 1 by the precision (bsplit.md 9.2 E), 0 the
@@ -57,11 +59,13 @@ struct series_switches {
     uint8_t harmonic_balance = 0;      // its harmonic sums on a team: the forks cut by the ranks' measured speeds
                                        // (gamma.md 13.5: no gain where the speeds differ by a power cap; 0: by the
                                        // cost bounds at equal speeds)
+    uint8_t reserved2[3] = {};
     uint32_t harmonic_lcm = 0;         // its C and E normalized by M: D with the odd primes up to this at their lcm
                                        // exponents (gamma.md 13.4 item 5; 0: by D; at most 65535)
     uint8_t harmonic_shared = 0;       // its merges' pairs of products on one operand's spectrum (13.4 item 4)
     uint8_t harmonic_tree = 2;         // its blocks merged by a tree over the team (gamma.md 14): 0 a chain from the tail,
                                        // 1 the tree, 2 the tree from 8 ranks for 6000 .. 32768 limbs (measured)
+    uint8_t reserved3[6] = {};
 };
 
 // The largest chain the plan cuts: past it the rule's floor doubles until the chain fits (the cut table is a bounded
@@ -71,7 +75,7 @@ inline constexpr uint32_t series_max_blocks = 2048;
 struct series_plan {
     series_facts F;
     series_switches sw;
-    double bits;                  // N / D within 2^-bits of the series' sum (series_execute)
+    f64 bits;                     // N / D within 2^-bits of the series' sum (series_execute)
     uint64_t end;                 // the terms [F.term.begin, end)
     uint64_t block_floor;         // the rule's floor (limbs): block_min_limbs * threads, doubled past series_max_blocks
     uint32_t blocks;              // the chain's
@@ -79,9 +83,10 @@ struct series_plan {
     uint64_t n_room, d_room;      // N's and D's rooms (limbs)
     uint64_t frame_bytes;         // value-stack bytes execution takes at most, alignment included
     uint64_t worker_stack_bytes;  // the stack every team worker needs (fork parts' leaders, team products)
-    double ns;                    // the predicted time (the tuning's measured product costs; choices only)
+    f64 ns;                       // the predicted time (the tuning's measured product costs; choices only)
     series_small small;           // one block's run decisions, where they fit (series/engine.hpp; bsplit.md 9.2 D)
 };
+SBN4_JOB_PLAN_SHAPE(series_plan, 2992);   // a job plan (contract 05, 07)
 
 // The query (contracts 02, 05): pure, no allocation. ok; insufficient (subject::memory_bytes, needed = the least quote
 // of the ladder) when limits.memory_bytes is below every quote; unsupported (subject::size_limit, series_limit_terms)

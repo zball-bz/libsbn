@@ -10,6 +10,7 @@
 // (subject::size_limit). Outside the domain (asin, acos: |x| > 1; atan2: both zero): unsupported, subject::domain, z and
 // out untouched.
 #pragma once
+#include "common/plan_shape.hpp"
 #include "core/fp/kernel.hpp"
 #include "gen/entries.hpp"
 #include "plan/fexp.hpp"
@@ -68,6 +69,7 @@ struct fp_trig_plan {
 };
 static_assert(sizeof(fp_trig_plan) == 24 && std::is_trivially_copyable_v<fp_trig_plan> &&
               std::has_unique_object_representations_v<fp_trig_plan>);
+SBN4_PLAN_SHAPE(fp_trig_plan, plan_bytes_composite);
 
 // The largest k a plan takes (unsupported above): tan's working limbs near a pole (2 k + 6) within the burst's 2^22
 int64_t fp_trig_kmax() noexcept;

@@ -7,8 +7,7 @@
 //   exactly a step's need gives that step's plan. The ladder is of constant length (at most 64 steps here).
 // - Each step runs in a frame of exactly its need that ends at a PROT_NONE page (the limit is never passed), with the
 //   allocation watch on, and gives the first step's result (byte for byte: a step changes where the temporaries go,
-//   never the value; a series' N / D by its quotient, quotient_digest). Plans compare byte for byte, those that still
-//   have padding (checks.md 05-3) by their need.
+//   never the value; a series' N / D by its quotient, quotient_digest). Plans compare byte for byte.
 // - Random limits (02 "开工后不失败"): between the least need and above the first, the query succeeds with the step
 //   whose need is the largest within the limit and runs in a frame of exactly the limit to the same result; below the
 //   least need, insufficient with the least need.
@@ -103,15 +102,13 @@ template <class P> uint64_t need_of(const P &p) { return p.frame_bytes; }
 uint64_t need_of(const pl::ntt48_plan &p) { return pl::ntt48_frame_takes(p); }
 uint64_t need_of(const nt::poly_sieve_plan &p) { return p.table_bytes + std::max(p.prepare_bytes, p.frame_bytes); }
 
-unsigned walks = 0, steps_total = 0, longest = 0, multi = 0, random_limits = 0, by_need = 0;
-// The same plan: byte for byte where the type has no padding (contract 05 "计划的形状"); the plans that still have
-// padding (docs/contracts/checks.md 05-3, open: the radix and series plans) by their need (their results are compared
-// as every step's are)
-template <class P> bool same_plan(const P &a, const P &b) {
-    if constexpr (std::has_unique_object_representations_v<P>) return !std::memcmp(&a, &b, sizeof a);
-    else return need_of(a) == need_of(b);
-}
+unsigned walks = 0, steps_total = 0, longest = 0, multi = 0, random_limits = 0;
 std::string longest_name;
+// The same plan: byte for byte (contract 05: no plan has padding, common/plan_shape.hpp; owner 2026-11-07)
+template <class P> bool same_plan(const P &a, const P &b) {
+    static_assert(std::has_unique_object_representations_v<P>, "a plan with padding");
+    return !std::memcmp(&a, &b, sizeof a);
+}
 
 // query(limit, plan) -> status (limit 0: none); run(plan, exec) -> the result's hash (the exec's frame: exactly the
 // need, or the limit)
@@ -189,7 +186,6 @@ template <class P, class Q, class X> void walk(const std::string &name, unsigned
         if (st.ok()) CHECK_MSG(exec_in(p, lim) == want, "%s w%u: limit %llu gives another result", name.c_str(), w, (unsigned long long)lim);
     }
     ++walks;
-    if (!std::has_unique_object_representations_v<P>) ++by_need;
     steps_total += unsigned(ladder.size());
     if (ladder.size() > 1) ++multi;
     if (ladder.size() > longest) longest = unsigned(ladder.size()), longest_name = name;
@@ -616,9 +612,9 @@ int main(int argc, char **argv) {
         }
     munmap(guard, room + 4096);
     if (teams[4]) sbn4::team_destroy(teams[4]);   // (its workers stopped and joined before their storage goes)
-    std::printf("ladder_gate: %u ladders walked (%u with more than one step, %u steps in all, the longest %u: %s; %u plans with "
-                "padding compared by need), %u random limits, %.2f s\n",
-                walks, multi, steps_total, longest, longest_name.c_str(), by_need, random_limits, gate::seconds() - t0);
+    std::printf("ladder_gate: %u ladders walked (%u with more than one step, %u steps in all, the longest %u: %s), %u random "
+                "limits, %.2f s\n",
+                walks, multi, steps_total, longest, longest_name.c_str(), random_limits, gate::seconds() - t0);
     CHECK(walks > (teams[4] ? 100u : 60u) && multi > (teams[4] ? 8u : 0u));
     return gate::finish("ladder_gate");
 }

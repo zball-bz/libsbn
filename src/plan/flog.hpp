@@ -9,6 +9,7 @@
 // one product slot, the divisions on their fp routes. Outside the domain (log: x <= 0, log1p: x <= -1): unsupported,
 // subject::domain, z and out untouched. Contract 05: the query is pure and quotes exactly; execution never fails.
 #pragma once
+#include "common/plan_shape.hpp"
 #include "core/fp/kernel.hpp"
 #include "plan/fexp.hpp"
 #include "plan/fp.hpp"
@@ -29,6 +30,7 @@ struct fp_log_plan {
 };
 static_assert(sizeof(fp_log_plan) == 32 && std::is_trivially_copyable_v<fp_log_plan> &&
               std::has_unique_object_representations_v<fp_log_plan>);
+SBN4_PLAN_SHAPE(fp_log_plan, plan_bytes_composite);
 
 // The largest k of the dioph method (the working limbs k + 1 within the prime logs' fraction limbs)
 int64_t fp_log_dioph_max() noexcept;

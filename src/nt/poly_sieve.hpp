@@ -14,6 +14,7 @@
 // Contract 01/05: the query is pure and quotes exactly; prepare writes the table into the caller's storage, immutable
 // afterwards and shared by any number of cursors; cursors never allocate and never fail.
 #pragma once
+#include "common/plan_shape.hpp"
 #include "common/frame.hpp"
 #include "common/status.hpp"
 #include "gen/entries.hpp"
@@ -83,6 +84,7 @@ struct poly_sieve_plan {
     uint32_t log2_chunk;
     uint32_t width;                       // poly_sieve_run's ranks
 };
+SBN4_PLAN_SHAPE(poly_sieve_plan, plan_bytes_poly_sieve);
 
 // Pure. ok, or unsupported (size_limit, the poly_limit_* id in value), or insufficient (memory_bytes: needed = the
 // ladder's last step, one rank). The budget ladder: the width the threads and the range allow, then the widest that

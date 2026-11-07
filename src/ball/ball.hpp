@@ -126,6 +126,7 @@ struct plan {
     int64_t leps;   // run: the kernel's leps (aligned); copy: 64 L (the cut grid L)
     mag rad;        // the result's radius: the propagated one plus 2^leps (left out where the result is exact)
     uint8_t how;
+    uint8_t reserved[7] = {};   // (contract 05: no padding)
 };
 inline constexpr plan none_plan{0, mag{0, mag_inf_exp}, none};
 // leps for a result below 2^tb at precision p, aligned to 64 L + c (the kernel's grid L = floor((leps - c) / 64) and

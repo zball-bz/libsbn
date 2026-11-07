@@ -13,6 +13,7 @@
 // (acosh: x < 1; atanh: |x| >= 1): unsupported, subject::domain, z and out untouched; sinh, cosh with exp beyond its
 // range: unsupported (subject::size_limit) as exp.
 #pragma once
+#include "common/plan_shape.hpp"
 #include "core/fp/kernel.hpp"
 #include "gen/entries.hpp"
 #include "plan/fexp.hpp"
@@ -35,6 +36,7 @@ struct fp_hyp_plan {
 };
 static_assert(sizeof(fp_hyp_plan) == 24 && std::is_trivially_copyable_v<fp_hyp_plan> &&
               std::has_unique_object_representations_v<fp_hyp_plan>);
+SBN4_PLAN_SHAPE(fp_hyp_plan, plan_bytes_composite);
 
 // The largest k a plan takes (the pieces' ranges: exp's and log's, less the guard limbs)
 int64_t fp_hyp_kmax() noexcept;
@@ -79,6 +81,12 @@ constexpr int64_t need(const fp::fx &x, int64_t leps, fp_hyp_fn fn) noexcept {
     const int64_t k = hyp_detail::need(x, leps, fn);
     if (k > fp_hyp_kmax())
         return status{code::unsupported, subject::size_limit, spec::limit_fp_hyp_limbs.id, uint64_t(k), uint64_t(fp_hyp_kmax())};
+    // beyond the format (owner 2026-11-07, as pow's 510): sinh, cosh of |x| >= 1 whose top passes fp::max_exponent
+    if (fn == fp_hyp_fn::sinh || fn == fp_hyp_fn::cosh) {
+        const int64_t top = fn == fp_hyp_fn::sinh ? fp::sinh_top(x) : fp::cosh_top(x);
+        if (top > fp::max_exponent)
+            return status{code::unsupported, subject::size_limit, spec::limit_fp_hyp_format.id, uint64_t(top), uint64_t(fp::max_exponent)};
+    }
     SBN4_REQUIRE(fp::detail::disjoint(z, k, x), "fp hyperbolic: z disjoint from the input");
     return fp_hyp_fresh(e, out, z, x, leps, fn, tu, basis);
 }

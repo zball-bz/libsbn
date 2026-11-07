@@ -104,7 +104,7 @@ status series_query(const series_facts &F, double bits, const series_limits &lim
     // (bsplit.md 4.2's memory allowance: the faster plan where the memory holds it; 2026-11-02 at 10^7 digits half
     // blocks took 16-37 % less and 2-8 % longer on 8 ranks, no forks a quarter less on 8 ranks and 3.6-3.9x longer)
     uint64_t cut[series_max_blocks + 1];
-    const double fractions[2] = {sw.block_fraction, std::min(sw.block_fraction, 0.5)};
+    const double fractions[2] = {sw.block_fraction, std::min(double(sw.block_fraction), 0.5)};
     const uint8_t forks[2] = {sw.tree.forks, 0};
     uint64_t least = UINT64_MAX;
     for (unsigned step = 0; step < 4; ++step) {

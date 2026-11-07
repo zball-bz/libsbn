@@ -13,6 +13,7 @@
 // every integer product on one product slot of (W + 4) x (W + 4) limbs (plan/slot.hpp), the square root and the
 // division on their fp routes. Contract 05: the query is pure and quotes exactly; execution never fails.
 #pragma once
+#include "common/plan_shape.hpp"
 #include "core/fp/kernel.hpp"
 #include "plan/fp.hpp"
 
@@ -78,6 +79,7 @@ struct fp_exp_plan {
 };
 static_assert(sizeof(fp_exp_plan) == 32 && std::is_trivially_copyable_v<fp_exp_plan> &&
               std::has_unique_object_representations_v<fp_exp_plan>);
+SBN4_PLAN_SHAPE(fp_exp_plan, plan_bytes_composite);
 
 // The largest k of the dioph method (W + 1 working limbs and two more of x within the prime logs' limbs)
 int64_t fp_exp_dioph_max() noexcept;
@@ -104,9 +106,19 @@ status fp_exp_fresh(const exec &e, fp::fxr &out, fp::limb *z, const fp::fx &x, i
 // (fp_exp_fresh). z: fp::exp_need(x, leps), resp. fp::expm1_need(x, leps) limbs, disjoint from x (a need past
 // fp_exp_kmax is refused before z is touched, unsupported: no room and no disjointness then; e^x of x >= 2^64 needs
 // about 2^60 limbs)
+namespace fexp_detail {
+// e^x (expm1: e^x - 1) beyond the format (owner 2026-11-07, as pow's 510): the top above fp::max_exponent where the
+// need is within the limbs (past them the limbs' limit, 501 / 502, as before); refused before z or out is written
+inline status beyond_format(const fp::fx &x, int64_t leps, bool m1) noexcept {
+    const int64_t top = m1 ? fp::expm1_top(x) : fp::exp_top(x), k = m1 ? fp::expm1_need(x, leps) : fp::exp_need(x, leps);
+    if (top <= fp::max_exponent || k > fp_exp_kmax(m1)) return ok_status();
+    return status{code::unsupported, subject::size_limit, spec::limit_fp_exp_format.id, uint64_t(top), uint64_t(fp::max_exponent)};
+}
+}  // namespace fexp_detail
 [[nodiscard]] inline status fp_exp_call(const exec &e, fp::fxr &out, fp::limb *z, const fp::fx &x, int64_t leps,
                                         const tuning &tu = default_tuning()) noexcept {
     SBN4_REQUIRE(fp::detail::valid(x) && leps <= fp::max_leps && leps >= -fp::max_leps, "fp exp: input and leps");
+    if (const status f = fexp_detail::beyond_format(x, leps, false); !f.ok()) return f;
     SBN4_REQUIRE(fp::detail::disjoint(z, fp::exp_need(x, leps) <= fp_exp_kmax(false) ? fp::exp_need(x, leps) : 0, x), "fp exp: z disjoint from the input");
     if (fp::exp_need(x, leps) <= fp_inline_max) {
         out = sbn4_fp_exp(z, &x, leps);
@@ -117,6 +129,7 @@ status fp_exp_fresh(const exec &e, fp::fxr &out, fp::limb *z, const fp::fx &x, i
 [[nodiscard]] inline status fp_expm1_call(const exec &e, fp::fxr &out, fp::limb *z, const fp::fx &x, int64_t leps,
                                           const tuning &tu = default_tuning()) noexcept {
     SBN4_REQUIRE(fp::detail::valid(x) && leps <= fp::max_leps && leps >= -fp::max_leps, "fp expm1: input and leps");
+    if (const status f = fexp_detail::beyond_format(x, leps, true); !f.ok()) return f;
     SBN4_REQUIRE(fp::detail::disjoint(z, fp::expm1_need(x, leps) <= fp_exp_kmax(true) ? fp::expm1_need(x, leps) : 0, x), "fp expm1: z disjoint from the input");
     if (fp::exp_need(x, leps) <= fp_inline_max && fp::expm1_need(x, leps) <= fp_inline_max) {
         out = sbn4_fp_expm1(z, &x, leps);
@@ -128,6 +141,7 @@ status fp_exp_fresh(const exec &e, fp::fxr &out, fp::limb *z, const fp::fx &x, i
 [[nodiscard]] inline status fp_exp_call(const exec &e, fp::fxr &out, fp::limb *z, const fp::fx &x, int64_t leps,
                                         const fp_exp_basis &basis, const tuning &tu = default_tuning()) noexcept {
     SBN4_REQUIRE(fp::detail::valid(x) && leps <= fp::max_leps && leps >= -fp::max_leps, "fp exp: input and leps");
+    if (const status f = fexp_detail::beyond_format(x, leps, false); !f.ok()) return f;
     SBN4_REQUIRE(fp::detail::disjoint(z, fp::exp_need(x, leps) <= fp_exp_kmax(false) ? fp::exp_need(x, leps) : 0, x), "fp exp: z disjoint from the input");
     SBN4_REQUIRE(basis.head, "fp exp: an open basis");
     if (fp::exp_need(x, leps) <= fp_inline_max) {
@@ -139,6 +153,7 @@ status fp_exp_fresh(const exec &e, fp::fxr &out, fp::limb *z, const fp::fx &x, i
 [[nodiscard]] inline status fp_expm1_call(const exec &e, fp::fxr &out, fp::limb *z, const fp::fx &x, int64_t leps,
                                           const fp_exp_basis &basis, const tuning &tu = default_tuning()) noexcept {
     SBN4_REQUIRE(fp::detail::valid(x) && leps <= fp::max_leps && leps >= -fp::max_leps, "fp expm1: input and leps");
+    if (const status f = fexp_detail::beyond_format(x, leps, true); !f.ok()) return f;
     SBN4_REQUIRE(fp::detail::disjoint(z, fp::expm1_need(x, leps) <= fp_exp_kmax(true) ? fp::expm1_need(x, leps) : 0, x), "fp expm1: z disjoint from the input");
     SBN4_REQUIRE(basis.head, "fp expm1: an open basis");
     if (fp::exp_need(x, leps) <= fp_inline_max && fp::expm1_need(x, leps) <= fp_inline_max) {

@@ -8,6 +8,7 @@
 // and the workers' stack exactly (contract 02); execution takes every temporary from the exec's frame, rewound before
 // it returns, and never fails. Callers use the product API (api/mul.hpp: sbn4::mul, sbn4::sqr).
 #pragma once
+#include "common/plan_shape.hpp"
 #include "common/frame.hpp"
 #include "common/overlap.hpp"
 #include "common/status.hpp"
@@ -112,6 +113,7 @@ struct mul_plan {
 };
 static_assert(sizeof(mul_plan) <= 256 && std::is_trivially_copyable_v<mul_plan> &&
               std::has_unique_object_representations_v<mul_plan>);
+SBN4_PLAN_SHAPE(mul_plan, plan_bytes_single);
 
 constexpr core::pq16_shape plan_shape(const mul_plan &p) noexcept {
     return {p.nfull, p.branch, p.radix, p.centered != 0, core::pq16::Recipe(p.recipe), p.bits, p.balanced != 0};

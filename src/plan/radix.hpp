@@ -7,6 +7,7 @@
 // alphabet, its bytes (the first `base` of 64, distinct). Contract 05: the queries are pure and quote the frame exactly;
 // execution recomputes every decision by the same rules and never fails.
 #pragma once
+#include "common/plan_shape.hpp"
 #include "core/radix/leaf.hpp"
 #include "team/exec.hpp"
 #include "plan/mul.hpp"
@@ -17,11 +18,12 @@
 namespace sbn4::plan {
 
 struct format_shape {
-    unsigned base = 10;                    // 2..64
+    uint64_t base = 10;                    // 2..64
     uint64_t limbs = 1;                    // M's limbs, >= 1 (top zeros allowed)
     int64_t exponent = 0;                  // X = M 2^exponent
     uint64_t fraction_digits = 0;          // digits after the point asked for
     radix_mode mode = radix_mode::exact;   // enclosed: exponent <= 0
+    uint8_t reserved[7] = {};              // (contract 05: a plan's bytes all defined)
 };
 
 // The output, a function of the shape alone.
@@ -48,9 +50,10 @@ struct format_plan {
     core::radix::DigitPlan digits;  // the base and the alphabet
 };
 static_assert(std::is_trivially_copyable_v<format_plan>);
+SBN4_PLAN_SHAPE(format_plan, plan_bytes_composite);
 
 struct parse_shape {
-    unsigned base = 10;             // 2..64
+    uint64_t base = 10;             // 2..64
     uint64_t integer_digits = 0;    // digits before the point
     uint64_t fraction_digits = 0;   // digits after it: the input is integer_digits + fraction_digits bytes, MSD first
     uint64_t bits = 0;              // M = floor(value 2^bits)
@@ -65,6 +68,7 @@ struct parse_plan {
     core::radix::DigitPlan digits;
 };
 static_assert(std::is_trivially_copyable_v<parse_plan>);
+SBN4_PLAN_SHAPE(parse_plan, plan_bytes_composite);
 
 // The layout of a shape (zeros when the query would refuse it), and M's limbs for a parse.
 format_layout format_layout_of(const format_shape &) noexcept;

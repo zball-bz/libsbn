@@ -7,6 +7,7 @@
 // a plan holds this level's decision only (the products are planned again at execution by the same rules); execution
 // never fails. Callers use api/fp.hpp.
 #pragma once
+#include "common/plan_shape.hpp"
 #include "core/fp/kernel.hpp"
 #include "plan/mulmid.hpp"
 
@@ -81,6 +82,7 @@ struct fp_plan {
 };
 static_assert(sizeof(fp_plan) == 40 && std::is_trivially_copyable_v<fp_plan> &&
               std::has_unique_object_representations_v<fp_plan>);
+SBN4_PLAN_SHAPE(fp_plan, plan_bytes_composite);
 
 // What a plan runs: the method and its integer product (mul_describe / mulmid_describe of the product's plan, queried
 // again with the plan's limits).

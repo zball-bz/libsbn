@@ -269,6 +269,27 @@ int main() {
         static const sbn4::core::limb big = sbn4::core::limb(1) << 62, ybig = 4;
         boundary(sp::limit_fp_pow_format, sbn4::fp::pow(e, r, z.data(), {&big, 1, 1}, {&ybig, 1, 1}, -64),
                  sbn4::fp::pow(e, r, z.data(), {&big, 1, 1}, {&big, 1, 1}, -64));
+        // exp, expm1, sinh, cosh beyond the format (owner 2026-11-07): at the coarsest leps the need is 1 or 2 limbs, so
+        // the top alone decides: t the largest x in [1, B) whose exp_top is the format's bound (binary search; exp_top
+        // is monotone in x), t + 1 past it
+        sbn4::core::limb lo = sbn4::core::limb(1) << 59, hi = sbn4::core::limb(1) << 62;
+        auto top_of = [](sbn4::core::limb t) { return sbn4::fp::exp_top({&t, 1, 1}); };
+        CHECK(top_of(lo) <= sbn4::fp::max_exponent && top_of(hi) > sbn4::fp::max_exponent);
+        while (hi - lo > 1) {
+            const sbn4::core::limb mid = lo + (hi - lo) / 2;
+            (top_of(mid) <= sbn4::fp::max_exponent ? lo : hi) = mid;
+        }
+        static sbn4::core::limb t_in, t_out;
+        t_in = lo, t_out = hi;
+        const int64_t coarse = sbn4::fp::max_leps;
+        boundary(sp::limit_fp_exp_format, sbn4::fp::exp(e, r, z.data(), {&t_in, 1, 1}, coarse),
+                 sbn4::fp::exp(e, r, z.data(), {&t_out, 1, 1}, coarse));
+        CHECK(reports(sbn4::fp::expm1(e, r, z.data(), {&t_out, 1, 1}, coarse), sp::limit_fp_exp_format.id) &&
+              sbn4::fp::expm1(e, r, z.data(), {&t_in, 1, 1}, coarse).ok());
+        boundary(sp::limit_fp_hyp_format, sbn4::fp::sinh(e, r, z.data(), {&t_in, 1, 1}, coarse),
+                 sbn4::fp::sinh(e, r, z.data(), {&t_out, 1, 1}, coarse));
+        CHECK(reports(sbn4::fp::cosh(e, r, z.data(), {&t_out, 1, 1}, coarse), sp::limit_fp_hyp_format.id) &&
+              sbn4::fp::cosh(e, r, z.data(), {&t_in, 1, 1}, coarse).ok());
     }
     // the exp and trig bases
     {

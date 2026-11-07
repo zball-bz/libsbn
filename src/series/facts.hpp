@@ -16,6 +16,7 @@
 // Costs in nanoseconds belong to the plan (bsplit.md section 3.5): they need measured product costs, not a model.
 #pragma once
 #include "gen/entries.hpp"
+#include "common/f64.hpp"
 #include "common/status.hpp"
 #include "series/term.hpp"
 #include <cstdint>
@@ -46,8 +47,8 @@ struct series_facts {
     uint64_t factored;              // the first factored index: begin + first.present
     uint32_t bits_cp, bits_cq, bits_cr;   // bit lengths of the constants
     uint32_t twos_cp, twos_cq, twos_cr;   // their exponents of 2
-    double log2_cp, log2_cq, log2_cr;     // log2 of the constants
-    double log2_rho;                // log2 lim |R(k) / Q(k)|: < 0; -1e300 when deg R < deg Q (superexponential decay)
+    f64 log2_cp, log2_cq, log2_cr;        // log2 of the constants (f64: a binary64 by its bits, common/f64.hpp)
+    f64 log2_rho;                // log2 lim |R(k) / Q(k)|: < 0; -1e300 when deg R < deg Q (superexponential decay)
 };
 
 status series_analyze(const series_term &, series_facts &) noexcept;

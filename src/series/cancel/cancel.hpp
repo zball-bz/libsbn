@@ -29,6 +29,7 @@
 // explicit first leaf and the primes past the lanes are left out: the vectors may under-count the values' exponents,
 // never over-count, so g always divides.
 #pragma once
+#include "common/plan_shape.hpp"
 #include "core/word.hpp"
 #include "series/facts.hpp"
 
@@ -70,21 +71,24 @@ struct cancel_plan {
     uint32_t primes;                         // the tracked primes (unused lanes: prime 1, exponent 0)
     uint32_t prime[cancel_lanes];            // by lane (the wide ones first)
     uint16_t qconst[cancel_lanes], rconst[cancel_lanes];   // the constants' exponents a term (wide lanes only)
+    uint32_t reserved0;
     uint64_t word_power[cancel_lanes];       // prime^word_exp: the largest power in a word (cancel_expand's)
     uint8_t word_exp[cancel_lanes];
-    uint32_t nforms;
+    uint32_t nforms, reserved1;
     uint64_t alpha[2 * max_factors];
     int64_t beta[2 * max_factors];
     uint8_t pq[2 * max_factors], pr[2 * max_factors];      // each form's power in Q and in R
     uint64_t largest[2 * max_factors];
-    uint32_t progressions;
+    uint32_t progressions, reserved2;
     uint64_t k0, k1;                         // the factored terms
-    uint32_t span;
+    uint32_t span, reserved3;
     uint64_t bound;                          // max |a c d + b c - a e|: no prime past it cancels
     uint64_t table_bytes;                    // cancel_prepare's storage: the progressions
     uint64_t feed_bytes;                     // one feed: its next hits
     uint32_t rows;                           // a cancelling node's terms at most (2 span)
+    uint32_t reserved4;
 };
+SBN4_JOB_PLAN_SHAPE(cancel_plan, 9632);   // a job plan (contract 05, 07)
 
 // The plan for the factored terms [k0, k1) of F, nodes of at most 2 span terms merged with cancellation, vectors of at
 // most `vectors` groups (1 .. cancel_max_vectors): false where

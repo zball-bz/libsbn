@@ -9,6 +9,7 @@
 // blocks from the tail (gamma.md 3.4, 4.3): a block's tail is the right operand, so the tail keeps D, T and E only,
 // each truncated to the limbs its share of B needs (all terms positive: an error relative to the share).
 #pragma once
+#include "common/plan_shape.hpp"
 #include "gen/entries.hpp"
 #include "series/merge.hpp"
 #include "series/plan.hpp"
@@ -36,7 +37,7 @@ struct harmonic_plan {
     uint64_t n, odd;               // Brent-McMillan's n = odd 2^m
     uint32_t m, threads;
     uint64_t terms;                // N: the terms [0, N) (Brent-Johansson's condition)
-    double bits;                   // the root's relative precision
+    f64 bits;                      // the root's relative precision
     uint32_t blocks, leaf;         // the chain's blocks, a leaf batch's terms
     uint32_t balance, lcm;         // series_switches::harmonic_balance: forks cut by the ranks' measured speeds;
                                    // harmonic_lcm: P0 (0: C, E normalized by D)
@@ -49,6 +50,7 @@ struct harmonic_plan {
     uint64_t room[4];                        // the root's D, T, E, M (limbs; M with the lcm)
     uint64_t frame_bytes, worker_stack_bytes;
 };
+SBN4_JOB_PLAN_SHAPE(harmonic_plan, 14464);   // a job plan (contract 05, 07)
 // the root's values: B = 1 + T / D^2, A = E / D^3 (with the lcm A = E / (M D^2)), each within a relative 2^-bits
 struct harmonic_value {
     value d, t, e, m;

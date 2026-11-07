@@ -11,6 +11,7 @@
 // Odd n: the sign of x; even n and x < 0, n = 0: unsupported (subject::domain), z and out untouched. With an exp basis
 // (plan/fexp.hpp) the exp and log take it where they do (a basis of at least fp_root_basis_k(k) limbs).
 #pragma once
+#include "common/plan_shape.hpp"
 #include "gen/entries.hpp"
 #include "core/fp/kernel.hpp"
 #include "plan/fexp.hpp"
@@ -40,6 +41,7 @@ struct fp_root_plan {
 };
 static_assert(sizeof(fp_root_plan) == 32 && std::is_trivially_copyable_v<fp_root_plan> &&
               std::has_unique_object_representations_v<fp_root_plan>);
+SBN4_PLAN_SHAPE(fp_root_plan, plan_bytes_composite);
 
 // The largest k a plan takes (the pieces' ranges, less the guard limbs)
 int64_t fp_root_kmax() noexcept;
@@ -88,6 +90,7 @@ struct fp_pow_plan {
 };
 static_assert(sizeof(fp_pow_plan) == 32 && std::is_trivially_copyable_v<fp_pow_plan> &&
               std::has_unique_object_representations_v<fp_pow_plan>);
+SBN4_PLAN_SHAPE(fp_pow_plan, plan_bytes_composite);
 // The route of y, and its ye
 constexpr fp_pow_route fp_pow_route_of(const fp::fx &y) noexcept {
     return fp::pow_y_integer(y) && y.e == 1 && fp::len(y.ns) == 1 && y.d[0] < (uint64_t(1) << fp_pow_power_bits)

@@ -276,6 +276,20 @@
    "derivation": "fp pow: |x|^y beyond the fp format (its top at or above fp::pow_over)."
   },
   {
+   "id": 511,
+   "name": "fp_exp_format",
+   "value": "0",
+   "kind": "mathematical",
+   "derivation": "fp exp, expm1: e^x beyond the fp format (owner 2026-11-07, as pow's 510): exp_top(x) above fp::max_exponent = 2^55 limbs where the need is within the limbs (else 501 / 502); exp_top is within a relative 2^-40, so values that far below the bound are refused too."
+  },
+  {
+   "id": 512,
+   "name": "fp_hyp_format",
+   "value": "0",
+   "kind": "mathematical",
+   "derivation": "fp sinh, cosh: beyond the fp format (owner 2026-11-07, as pow's 510): sinh_top / cosh_top (exp_top(|x|) from |x| >= 1) above fp::max_exponent = 2^55 limbs where the need is within the limbs (else 507)."
+  },
+  {
    "id": 521,
    "name": "exp_basis_primes",
    "value": "65",

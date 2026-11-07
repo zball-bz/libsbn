@@ -17,15 +17,18 @@
 namespace sbn4::core::radix {
 struct DigitPlan {
     unsigned base = 0;
+    uint32_t reserved0 = 0;   // (contract 05: a format / parse plan's bytes all defined)
     uint64_t b2 = 0, b4 = 0, b8 = 0;
     uint64_t m4 = 0, m2 = 0; // exact division magics: x/b^4 for x < b^8, x/b^2 for x < b^4 (52-bit high product)
     unsigned s4 = 0, s2 = 0;
     uint16_t m1 = 0;         // x/b for x < b^2 (16-bit high product)
+    uint16_t reserved1 = 0;
     unsigned s1 = 0;
     uint8_t encode[64]{};    // digit value -> output byte
     uint8_t decode[256]{};   // input byte -> digit value, 0xff when not a digit of this base
     bool identity = true;    // bytes are digit values (no alphabet)
     bool decimal_ascii = false; // standard decimal bytes; subtract/add '0'
+    uint8_t reserved2[6]{};
 };
 // table == nullptr: digit values (identity). Otherwise the first `base` bytes
 // of table are the alphabet; they must be distinct. False when the base is

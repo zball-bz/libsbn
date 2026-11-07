@@ -9,6 +9,7 @@
 // them: |z - value| < 2^leps (fp/kernel.hpp's contract). Decimal digits: the value's enclosure on a binary grid
 // formatted ENCLOSED (plan/radix.hpp): only digits every value in it shares are returned (the guard separation).
 #pragma once
+#include "common/plan_shape.hpp"
 #include "core/fp/kernel.hpp"
 #include "plan/fp.hpp"
 #include "plan/radix.hpp"
@@ -62,6 +63,7 @@ constant_formula constant_of(constant_id) noexcept;
 struct constant_plan {
     constant_id id;                            // the catalog's (a formula's own: constant_id::pi, unused)
     terminal kind;
+    uint16_t reserved0;
     unsigned n;
     int64_t leps;                              // |z - value| < 2^leps
     int64_t limbs;                             // z's room (limbs)
@@ -69,12 +71,12 @@ struct constant_plan {
     uint64_t divisor;
     int64_t offset;
     uint64_t scale, root;
-    double log2_value;
+    f64 log2_value;
     int64_t op_leps[4];                        // ratio: the divisions'; root_ratio: rsqrt, division, product
     int64_t room[4];                           // the terminal's buffers (limbs)
     uint64_t frame_bytes;                      // value-stack bytes execution takes at most
     uint64_t worker_stack_bytes;
-    uint32_t threads;
+    uint32_t threads, reserved1;
     // gamma = A / B - C / B^2 - ln n (gamma.md 1, 6, 8): Brent-McMillan's n = c 2^bm_m (c odd), A and B (harmonic),
     // comp[0] C's sum (4n C), comp[1 .. n) ln n's (series/logn.hpp: sum c_i S_i / divisor); room[0] / room[1] the
     // terminal's limbs (A / B's path, C's), room[2] its last sums', room[3] ln n's
@@ -86,6 +88,7 @@ struct constant_plan {
     series_plan comp[constant_max_components];
     harmonic_plan h;
 };
+SBN4_JOB_PLAN_SHAPE(constant_plan, 62632);   // a job plan (contract 05, 07)
 
 // The query (contracts 02, 05): pure, no allocation. leps in [-2^40, 0]. ok; insufficient (subject::memory_bytes,
 // needed = the quote) when limits.memory_bytes is below it; unsupported with a limit id: the ones above, or its
@@ -113,6 +116,7 @@ struct digits_plan {
     plan::format_plan fmt;
     constant_plan value;
 };
+SBN4_JOB_PLAN_SHAPE(digits_plan, 63160);   // a job plan (contract 05, 07)
 status constant_digits_query(constant_id, uint64_t digits, const series_limits &, const series_switches &,
                              digits_plan &) noexcept;
 status constant_digits_query(const constant_formula &, uint64_t digits, const series_limits &,
