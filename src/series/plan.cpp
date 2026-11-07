@@ -127,6 +127,7 @@ void series_blocks(const series_plan &p, uint64_t *cut) noexcept {
 }
 
 void series_execute(const series_plan &p, const exec &e, value &n, value &d) noexcept {
+    SBN4_EXECUTION_SCOPE();
     frame_scope scope(e.stack);
     const exec x{e.stack, p.threads > 1 ? team_part(e.team, 0, p.threads) : team_view{}};
     uint64_t *cut = e.stack.take<uint64_t>(p.blocks + 1);

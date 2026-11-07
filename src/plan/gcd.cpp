@@ -1505,6 +1505,7 @@ inline bool gcd_apart(const limb *g, size_t gr, const signed_limbs *x, const sig
 
 size_t gcd_execute(const gcd_plan &p, const exec &e, limb *g, const limb *a, const limb *b,
                    const tuning &tu) noexcept {
+    SBN4_EXECUTION_SCOPE();
     size_t na = p.na, nb = p.nb;
     SBN4_REQUIRE(a[na - 1] && b[nb - 1], "gcd_execute: the queried lengths' top limbs nonzero");
     SBN4_REQUIRE(gcd_apart(g, std::min(na, nb), nullptr, nullptr, a, na, b, nb), "gcd_execute: g overlaps neither input");
@@ -2109,6 +2110,7 @@ status gcdext_query_forced(size_t na, size_t nb, unsigned want, gcd_method m, si
 
 size_t gcdext_execute(const gcd_plan &p, const exec &e, limb *g, signed_limbs *x, signed_limbs *y, const limb *a,
                       const limb *b, const tuning &tu) noexcept {
+    SBN4_EXECUTION_SCOPE();
     size_t na = p.na, nb = p.nb;
     SBN4_REQUIRE(a[na - 1] && b[nb - 1], "gcdext_execute: the queried lengths' top limbs nonzero");
     if (!(p.want & gcdext_x)) x = nullptr;
@@ -2268,6 +2270,7 @@ status jacobi_query_forced(size_t na, size_t nn, gcd_method m, size_t leaf, size
 }
 
 int jacobi_execute(const gcd_plan &p, const exec &e, const limb *a, const limb *n, const tuning &tu) noexcept {
+    SBN4_EXECUTION_SCOPE();
     size_t na = p.na, nn = p.nb;
     SBN4_REQUIRE(a[na - 1] && n[nn - 1] && (n[0] & 1), "jacobi_execute: top limbs nonzero, n odd");
     frame_scope scope(e.stack);

@@ -976,6 +976,7 @@ status mul_query(size_t an, size_t bn, bool square, const mul_limits &limits, mu
 }
 
 void mul_execute(const mul_plan &p, const exec &e, limb *r, const limb *a, const limb *b, const tuning &tu) noexcept {
+    SBN4_EXECUTION_SCOPE();
     SBN4_REQUIRE(p.width <= 1 || (e.team.t && e.team.width >= p.width), "the exec's team holds the plan's width");
     SBN4_REQUIRE(!p.square || a == b, "a square's operands are one");
     SBN4_REQUIRE(disjoint_limbs(r, p.an + p.bn, a, p.an) && disjoint_limbs(r, p.an + p.bn, b, p.bn),
@@ -1137,6 +1138,7 @@ bool team_ntt48(size_t an, size_t bn, bool square, const mul_rule &rule, const m
 }
 
 mul_need mul_need_of(size_t an, size_t bn, bool square, const mul_rule &rule) noexcept {
+    SBN4_EXECUTION_SCOPE();   // (a product by rule: what its route plans inside is the product's)
     if (an < bn) std::swap(an, bn);
     if ((an <= 8 && bn <= 8) || mul_inline_s(an, bn, rule.tu == &default_tuning() && rule.threads <= 1)) return {};   // mul_s
     const mul_route rt = route_rule(an, bn, square, rule);
@@ -1146,6 +1148,7 @@ mul_need mul_need_of(size_t an, size_t bn, bool square, const mul_rule &rule) no
 }
 
 mul_tier mul_rule_route(size_t an, size_t bn, const mul_rule &rule, core::pq16_shape &shape, ntt48_plan &ntt) noexcept {
+    SBN4_EXECUTION_SCOPE();   // (a product by rule: what its route plans inside is the product's)
     SBN4_REQUIRE(an >= bn && bn > 8, "mul_rule_route: past the inline shapes");
     const mul_route rt = route_rule(an, bn, false, rule);
     shape = rt.shape, ntt = ntt48_plan{};
@@ -1156,6 +1159,7 @@ mul_tier mul_rule_route(size_t an, size_t bn, const mul_rule &rule, core::pq16_s
 
 void mul_by_rule(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn, bool square,
                  const mul_rule &rule) noexcept {
+    SBN4_EXECUTION_SCOPE();   // (a product by rule: what its route plans inside is the product's)
     SBN4_REQUIRE(!square || (a == b && an == bn), "a square's operands are one");
     if (an < bn) {
         std::swap(a, b);

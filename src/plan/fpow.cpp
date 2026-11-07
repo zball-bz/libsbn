@@ -340,6 +340,7 @@ status fp_root_query_route(int64_t k, uint64_t n, fp_root_route rt, const mul_li
 
 fxr fp_root_execute(const fp_root_plan &p, const exec &e, limb *z, const fx &x, const tuning &tu,
                     const fp_exp_basis *basis) noexcept {
+    SBN4_EXECUTION_SCOPE();
     if (p.k <= 0) return {0, 0};
     fxr out{};
     const status st = run(e, out, z, x, p.k, p.n, fp_root_route(p.route), tu, basis, true);
@@ -460,6 +461,7 @@ status pow_pieces(fp_pow_route rt, int64_t k, int64_t ye, unsigned threads, cons
 }
 status pow_run(const exec &e, fxr &out, limb *z, const fx &x, const fx &y, int64_t k, int64_t ye, fp_pow_route rt,
                const tuning &tu, const fp_exp_basis *bs, bool planned) noexcept {
+    SBN4_EXECUTION_SCOPE();
     const int64_t top = fp::pow_top(x, y);
     const bool neg = (x.ns & fp::sign_bit) && fp::pow_y_odd(y);
     const fx s = mag(x);

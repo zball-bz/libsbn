@@ -94,7 +94,7 @@ status needs(const geo &g, const mul_limits &rest, const tuning &tu, slot &S, mu
     fp_plan d{};
     status st = take(fp_div_query(g.Wd + 4, g.cap, rest, d, tu), d);
     if (!st.ok()) return st;
-    if (g.method == M_BURST) {
+    if (g.method == M_BURST && g.cap + 1 != g.Wd + 4) {   // (the same division planned once: contract 05)
         st = take(fp_div_query(g.cap + 1, g.cap, rest, d, tu), d);
         if (!st.ok()) return st;
     }
@@ -600,6 +600,7 @@ status fp_log_query(int64_t k, bool m1, const mul_limits &lim, fp_log_plan &p, c
 
 fxr fp_log_execute(const fp_log_plan &p, const exec &e, limb *z, const fx &x, const tuning &tu,
                    const fp_exp_basis *basis) noexcept {
+    SBN4_EXECUTION_SCOPE();
     if (p.k <= 0) return {0, 0};
     if (fp_log_method(p.method) == fp_log_method::s_kernel) {
         const int64_t top = p.m1 ? fp::log1p_top(x) : fp::log_top(x), leps = 64 * (top - p.k) + 2;

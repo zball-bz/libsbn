@@ -516,6 +516,7 @@ status mulmid_query_method(size_t an, size_t bn, const mulmid_method &m, const m
 
 void mulmid_execute(const mulmid_plan &p, const exec &e, limb *r, const limb *a, const limb *b, const tuning &tu,
                     limb *spare) noexcept {
+    SBN4_EXECUTION_SCOPE();
     const mul_plan &m = p.product;
     SBN4_REQUIRE(!p.spare || spare, "mulmid: a spare for a plan quoted with one");
     SBN4_REQUIRE(disjoint_limbs(r, m.an - m.bn + 1, a, m.an) && disjoint_limbs(r, m.an - m.bn + 1, b, m.bn),

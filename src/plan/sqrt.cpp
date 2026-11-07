@@ -249,6 +249,7 @@ inline bool sqrt_apart(const limb *s, const limb *r, const limb *a, size_t na) n
 }
 
 void sqrt_execute(const sqrt_plan &p, const exec &e, limb *s, limb *r, const limb *a, const tuning &tu) noexcept {
+    SBN4_EXECUTION_SCOPE();
     SBN4_REQUIRE(a[p.na - 1] != 0, "sqrt execute: a's top limb nonzero");
     SBN4_REQUIRE(sqrt_apart(s, r, a, size_t(p.na)), "sqrt execute: s and r overlap neither each other nor a");
     SBN4_REQUIRE(r || root_want(p.want) != root_want::remainder, "sqrt execute: r for the remainder");

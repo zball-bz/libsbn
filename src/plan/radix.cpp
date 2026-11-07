@@ -181,6 +181,7 @@ void shift_up(limb *r, size_t n, const limb *m, size_t mn, uint64_t k) noexcept 
 // The conversion of a shape's parts (format_execute and the one call).
 format_result format_run(const format_shape &s, const format_parts &p, uint64_t area, const cr::DigitPlan &dp,
                          const mul_rule &rule, const exec &e, uint8_t *out, const limb *m) noexcept {
+    SBN4_EXECUTION_SCOPE();
     uint8_t *fraction = out + area;
     format_result r;
     r.fraction_digits = p.D;
@@ -263,6 +264,7 @@ uint64_t parse_frame(const parse_shape &s, parse_method m, const mul_rule &rule)
 }
 uint64_t parse_run(const parse_shape &s, parse_method m, size_t limbs, const cr::DigitPlan &dp, const mul_rule &rule,
                    const exec &e, limb *out, const uint8_t *digits) noexcept {
+    SBN4_EXECUTION_SCOPE();
     const uint64_t count = s.integer_digits + s.fraction_digits;
     switch (m) {
     case parse_method::empty:

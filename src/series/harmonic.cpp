@@ -1869,6 +1869,7 @@ status harmonic_query(uint64_t n, uint64_t terms, double bits, const series_limi
 }
 
 void harmonic_execute(const harmonic_plan &p, const exec &e, harmonic_value &out) noexcept {
+    SBN4_EXECUTION_SCOPE();
     frame_scope scope(e.stack);
     hctx c{&e, plan::mul_rule{&plan::default_tuning(), p.threads, false}, p.n, p.odd, p.m};
     c.lcm = p.lcm, c.shared = p.shared != 0;

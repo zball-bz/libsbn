@@ -336,6 +336,7 @@ status fp_hyp_query(int64_t k, fp_hyp_fn fn, const mul_limits &lim, fp_hyp_plan 
 
 fxr fp_hyp_execute(const fp_hyp_plan &p, const exec &e, limb *z, const fx &x, const tuning &tu,
                    const fp_exp_basis *basis) noexcept {
+    SBN4_EXECUTION_SCOPE();
     if (p.k <= 0) return {0, 0};
     const fp_hyp_fn fn = fp_hyp_fn(p.fn);
     fxr out{};

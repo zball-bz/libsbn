@@ -483,6 +483,7 @@ status constant_query(const constant_formula &f, int64_t leps, const series_limi
 }
 
 fxr constant_execute(const constant_plan &p, const exec &e, limb *z) noexcept {
+    SBN4_EXECUTION_SCOPE();
     if (p.kind == terminal::gamma) return gamma_execute(p, e, z);
     if (p.kind == terminal::table) {   // the fraction limbs from the grid up, then the units limb (c >= 1)
         const gen::constant_table &t = *table_of(p.id);

@@ -81,7 +81,9 @@ void residue_plan_for(div_plan &p, size_t qcn, const tuning &tu, int force) noex
     if (force == 0 || (force < 0 && (nb < div_ring_min || qcn * (nb >= div_ring_short ? 8 : 4) < nb))) return;
     if (residue_ring(p.res, qcn, nb, tu, false, p.threads)) return;
     if (nb < div_ntt48_ring_min || 2 * qcn < nb) return;
-    if (residue_ntt48_ring(p.res, qcn, nb, false, p.threads)) (void)residue_split(p.res, qcn, nb, p.threads);
+    ntt48_rings rings;   // (the full ring's candidates and the split's: one query each)
+    ntt48_rings_of(rings, qcn, nb, false, p.threads);
+    if (residue_ntt48_ring(p.res, qcn, nb, false, p.threads, &rings)) (void)residue_split(p.res, qcn, nb, p.threads, false, &rings);
 }
 
 // The fp entries' frame (api/fp.hpp: the S kernel inline to fp_inline_max, the short division for a divisor of at most
@@ -475,6 +477,7 @@ inline bool div_apart(const limb *q, const limb *r, const limb *a, size_t na, co
 }
 
 void div_execute(const div_plan &p, const exec &e, limb *q, limb *r, const limb *a, const limb *b, const tuning &tu) noexcept {
+    SBN4_EXECUTION_SCOPE();
     SBN4_REQUIRE(a[p.na - 1] != 0 && b[p.nb - 1] != 0, "div execute: normalized operands");
     SBN4_REQUIRE(div_apart(q, r, a, size_t(p.na), b, size_t(p.nb)), "div execute: q and r overlap neither each other nor a, b");
     SBN4_REQUIRE(r || residue_want(p.want) != residue_want::remainder, "div execute: r for the remainder");

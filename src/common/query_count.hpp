@@ -97,3 +97,10 @@ void query_reset() noexcept;
 #define SBN4_COUNT_QUERY(k) ((void)0)
 #define SBN4_COUNT_QUERY_KEY(k, ...) ((void)0)
 #endif
+// An operation's execution (its execute, or the run its one call and execute share; one a path): what it plans inside
+// is one level below its caller's direct sub-plans (the repeat check of a phase: plan_once_gate).
+#if SBN4_CHECKED && !SBN4_QUERY_TIMING
+#define SBN4_EXECUTION_SCOPE() const ::sbn4::detail::query_depth sbn4_execution_depth_
+#else
+#define SBN4_EXECUTION_SCOPE() ((void)0)
+#endif

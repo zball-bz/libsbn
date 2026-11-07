@@ -360,8 +360,10 @@ status needs(const geo &g, const mul_limits &rest, const tuning &tu, slot &S, mu
         if (!st.ok()) return st;
         st = take(fp_div_query(g.k + 3, g.cap, rest, d, tu), d);
         if (!st.ok()) return st;
-        st = take(fp_div_query(g.cap + 1, g.cap, rest, d, tu), d);
-        if (!st.ok()) return st;
+        if (g.cap + 1 != g.k + 3) {   // (the same division planned once: contract 05)
+            st = take(fp_div_query(g.cap + 1, g.cap, rest, d, tu), d);
+            if (!st.ok()) return st;
+        }
     }
     b = std::max(b, chunks_bytes(g, tu, rule.threads, chunk_specs_max(g.Wd)));   // (the chunks' parts on a team, section 25)
     bytes = b;
@@ -496,6 +498,7 @@ status fp_exp_query(int64_t k, bool m1, const mul_limits &lim, fp_exp_plan &p, c
 
 fxr fp_exp_execute(const fp_exp_plan &p, const exec &e, limb *z, const fx &x, const tuning &tu,
                    const fp_exp_basis *basis) noexcept {
+    SBN4_EXECUTION_SCOPE();
     if (p.k <= 0) return {0, 0};
     if (fp_exp_method(p.method) == fp_exp_method::s_kernel) {
         const int64_t top = p.m1 ? fp::expm1_top(x) : fp::exp_top(x), leps = 64 * (top - p.k) + 2;

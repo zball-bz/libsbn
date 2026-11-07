@@ -1664,6 +1664,7 @@ status fp_trig_query(int64_t k, fp_trig_fn fn, const mul_limits &lim, fp_trig_pl
 
 fxr fp_trig_execute(const fp_trig_plan &p, const exec &e, limb *z, const fx &x, const tuning &tu,
                     const fp_trig_basis *basis) noexcept {
+    SBN4_EXECUTION_SCOPE();
     SBN4_REQUIRE(p.fn != uint8_t(fp_trig_fn::atan2), "fp trig: atan2's plan runs on fp_atan2_execute");
     if (p.k <= 0) return {0, 0};
     const int fn = int(p.fn);
@@ -1720,6 +1721,7 @@ status fp_trig_fresh(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps
 
 fxr fp_atan2_execute(const fp_trig_plan &p, const exec &e, limb *z, const fx &y, const fx &x, const tuning &tu,
                      const fp_trig_basis *basis) noexcept {
+    SBN4_EXECUTION_SCOPE();
     SBN4_REQUIRE(p.fn == uint8_t(fp_trig_fn::atan2), "fp atan2: an atan2 plan");
     if (p.k <= 0) return {0, 0};
     const int64_t leps = 64 * (fp::atan2_top(y, x) - p.k) + 2;

@@ -25,6 +25,8 @@ using sbn4::core::limb;
 using vec = std::vector<limb>;
 namespace pl = sbn4::plan;
 namespace qd = sbn4::detail;
+
+#if SBN4_CHECKED
 constexpr unsigned K = unsigned(qd::query_kind::count);
 gate::rng R(0x6f6e6365);
 bool report = false;
@@ -35,8 +37,6 @@ vec random(size_t n) {
     v.back() |= limb(1) << 63;
     return v;
 }
-
-#if SBN4_CHECKED
 // the counts a call adds
 std::vector<uint64_t> during(const std::function<void()> &f) {
     std::vector<uint64_t> a(K), b(K);
@@ -67,7 +67,7 @@ void fresh(const char *what, qd::query_kind own, const std::function<void()> &f)
 unsigned phases = 0, phase_bad = 0;
 void phase(const char *what, int own_kind, const std::function<void()> &f) {
     std::vector<uint64_t> rep(K);
-    qd::query_mark(own_kind < 0 ? 1 : 0);   // a query: the sub-plans below its own; an execution: its direct ones
+    qd::query_mark(1);   // directly below the operation's own query or execution scope (SBN4_EXECUTION_SCOPE)
     const auto d = during(f);
     qd::query_repeats(rep.data());
     bool ok = own_kind < 0 || !d[unsigned(own_kind)];
@@ -86,7 +86,7 @@ void phase(const char *what, int own_kind, const std::function<void()> &f) {
 int main(int argc, char **argv) {
     const double t0 = gate::seconds();
 #if !SBN4_CHECKED
-    (void)argc, (void)argv;
+    (void)argc, (void)argv, (void)t0;
     std::printf("plan_once_gate: release build, no query counters (checked builds count)\n");
     return gate::finish("plan_once_gate");
 #else

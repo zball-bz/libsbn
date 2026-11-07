@@ -112,6 +112,15 @@
    ]
   },
   {
+   "name": "plan_once_gate",
+   "sources": [
+    {
+     "path": "tests/gate/plan_once_gate.cpp"
+    }
+   ],
+   "support": []
+  },
+  {
    "name": "word_gate",
    "sources": [
     {

@@ -165,6 +165,7 @@ status fp_mul_query(const fp::mulshape &s, bool square, const mul_limits &lim, f
 }
 
 fxr fp_mul_execute(const fp_plan &p, const exec &e, limb *z, const fx &a, const fx &b, const tuning &tu) noexcept {
+    SBN4_EXECUTION_SCOPE();
     const bool square = p.op == uint8_t(fp_route_op::sqr);
     const int64_t na = fp::len(a.ns), nb = fp::len(b.ns);
     if (p.k <= 0 || !na || !nb) return {0, 0};
@@ -208,6 +209,7 @@ fxr fp_mul_execute(const fp_plan &p, const exec &e, limb *z, const fx &a, const 
 
 status fp_mul_fresh(const exec &e, fxr &out, limb *z, const fx &a, const fx &b, int64_t leps, bool square,
                     const tuning &tu) noexcept {
+    SBN4_EXECUTION_SCOPE();
     const fp::mulshape s = fp::mul_shape(a, b, leps);
     fp_plan p;
     const unsigned threads = e.team.t ? e.team.width : 1;
@@ -589,6 +591,7 @@ void newton_update(const exec &e, limb *xp, int64_t n, int64_t w, const limb *H,
 // The ladder (the fresh path and the plan's execution): its buffers from e.stack, the products' fresh paths on what
 // they leave. insufficient (needed 0: the query has it) before z is written; else z, out = 1 / b at k limbs.
 status inv_run(const exec &e, fxr &out, limb *z, const fx &b, int64_t k, fp_method top, const tuning &tu) noexcept {
+    SBN4_EXECUTION_SCOPE();
     int64_t ns[inv_levels_max + 1];
     fp_method ty[inv_levels_max + 1];
     const int L = inv_ladder(k, top, tu, ns, ty);
@@ -975,6 +978,7 @@ status halley_level(const exec &e, const limb *yn, int64_t n, int64_t np, int64_
 }
 
 status rsqrt_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, fp_method top, const tuning &tu) noexcept {
+    SBN4_EXECUTION_SCOPE();
     int64_t ns[inv_levels_max + 1];
     fp_method ty[inv_levels_max + 1];
     const int L = rsqrt_ladder(k, top, tu, ns, ty);
@@ -1310,6 +1314,7 @@ status div_quote(int64_t k, int64_t nb, bool spec, const spectrum_plan &sp, cons
 }
 
 status div_run(const exec &e, fxr &out, limb *z, const fx &a, const fx &b, int64_t k, fp_method m, const tuning &tu) noexcept {
+    SBN4_EXECUTION_SCOPE();
     const int64_t na = fp::len(a.ns), nbf = fp::len(b.ns), nb = nbf < k + 2 ? nbf : k + 2, e_q = a.e - b.e + 1;
     // km_spec: y's spectrum held through the correction (Q0, H: the top limbs of the linear products by it)
     spectrum_plan sp;
@@ -1447,6 +1452,7 @@ status sqrt_quote(int64_t k, int64_t nx, bool spec, const spectrum_plan &sp, con
 }
 
 status sqrt_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, fp_method m, const tuning &tu) noexcept {
+    SBN4_EXECUTION_SCOPE();
     const int64_t nxf = fp::len(x.ns), e_s = (x.e + 1) >> 1, e_r = (2 - x.e) >> 1, c0 = x.e + 2 * e_r;
     // km_spec: y's spectrum held through the correction (S0, H: the top limbs of the linear products by it)
     spectrum_plan sp;
@@ -1535,6 +1541,7 @@ status sqrt_ext_quote(int64_t k, const mul_limits &rest, uint64_t &bytes, const 
     return q.st;
 }
 status sqrt_ext_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, const tuning &tu) noexcept {
+    SBN4_EXECUTION_SCOPE();
     const int64_t nxf = fp::len(x.ns), e_s = (x.e + 1) >> 1, e_r = (2 - x.e) >> 1, c0 = x.e + 2 * e_r;
     const int64_t h0 = fp_sqrt_root_seed, hy = k + 5 - h0, L = hy + 1, w = k + 1 - h0, sa = k + 3 - h0;
     const sqrt_ext_bufs sz = sqrt_ext_sizes(k);
@@ -1582,6 +1589,7 @@ uint64_t sqrt_short_own_bytes(int64_t k, int64_t nx) noexcept {
 // y = 1 / sqrt(x) at k + 2 limbs (grid L2y = floor((2 - ex) / 2) - k - 2) by rsqrt's route, then z = floor(x y / B^drop)
 // at grid L2 = ceil(ex / 2) - k: drop = nx + 1 (+ 1 for an odd ex) limbs of the exact product, at most k limbs left.
 status sqrt_short_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, const tuning &tu) noexcept {
+    SBN4_EXECUTION_SCOPE();
     const int64_t nx = fp::len(x.ns), ky = k + 2, L2 = ((x.e + 1) >> 1) - k, L2y = ((2 - x.e) >> 1) - ky;
     if (e.stack.room(1) < sqrt_short_own_bytes(k, nx)) return insufficient(0, 0);
     frame_scope scope(e.stack);
@@ -1840,6 +1848,7 @@ status cbrt_quote(const int64_t *ns, int L, const mul_limits &rest, uint64_t &by
 }
 
 status cbrt_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, const tuning &tu) noexcept {
+    SBN4_EXECUTION_SCOPE();
     int64_t ns[64];
     const int L = cbrt_ladder(k, ns);
     const cbrt_bufs sz = cbrt_sizes(ns, L);
