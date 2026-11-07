@@ -60,18 +60,8 @@ inline refv exp_of(const fx &v, int64_t nb) {
     return ref_exp(v, nb, std::max<int64_t>(10, int64_t(std::sqrt(double(nb)))));
 }
 
-// log 2 2^F within N units: sum_(j >= 1) floor(2^F / (j 2^j))
-inline big log2_ref(int64_t F, int64_t &units) {
-    big S, t = pow2(F);
-    int64_t j = 1;
-    for (;; ++j) {
-        t = shr(t, 1);   // 2^(F - j)
-        if (t.empty()) break;
-        S = addb(S, divsmall(t, limb(j)));
-    }
-    units = j + 1;
-    return S;
-}
+// log 2 2^F within `units` below it (exp_ref.hpp ln2_series: Machin's acoth formula by binary splitting, no tables)
+inline big log2_ref(int64_t F, int64_t &units) { return ln2_series(F, units); }
 
 // |z - f(x)| < 2^leps and f's sign (z: len(r.ns) limbs on grid L2 = (leps - 2) >> 6; need: f's need at leps)
 inline void value(bool p1, const limb *z, const fxr &r, const fx &x, int64_t leps, int64_t need, const char *what) {

@@ -51,14 +51,15 @@ status fp_log_fresh(const exec &e, fp::fxr &out, fp::limb *z, const fp::fx &x, i
                     const tuning &tu = default_tuning(), const fp_exp_basis *basis = nullptr) noexcept;
 
 // The calls (api/fp.hpp's fp::log, fp::log1p): z: fp::log_need(x, leps), resp. fp::log1p_need(x, leps) limbs, disjoint
-// from x; the S kernel to core::fp::log_max_limbs, the plan above (fp_log_fresh), with a basis where it applies.
+// from x (a need past fp_log_kmax is refused before z is touched, unsupported: no room and no disjointness then); the S
+// kernel to core::fp::log_max_limbs, the plan above (fp_log_fresh), with a basis where it applies.
 [[nodiscard]] inline status fp_log_call(const exec &e, fp::fxr &out, fp::limb *z, const fp::fx &x, int64_t leps,
                                         const tuning &tu = default_tuning(),
                                         const fp_exp_basis *basis = nullptr) noexcept {
     SBN4_REQUIRE(fp::detail::valid(x) && leps <= fp::max_leps && leps >= -fp::max_leps, "fp log: input and leps");
     if (!fp::log_domain(x)) return status{code::unsupported, subject::domain, 0, 0, 0};
     const int64_t k = fp::log_need(x, leps);
-    SBN4_REQUIRE(fp::detail::disjoint(z, k, x), "fp log: z disjoint from the input");
+    SBN4_REQUIRE(fp::detail::disjoint(z, k <= fp_log_kmax() ? k : 0, x), "fp log: z disjoint from the input");
     if (k <= core::fp::log_max_limbs) {
         out = sbn4_fp_log(z, &x, leps);
         return ok_status();
@@ -71,7 +72,7 @@ status fp_log_fresh(const exec &e, fp::fxr &out, fp::limb *z, const fp::fx &x, i
     SBN4_REQUIRE(fp::detail::valid(x) && leps <= fp::max_leps && leps >= -fp::max_leps, "fp log1p: input and leps");
     if (!fp::log1p_domain(x)) return status{code::unsupported, subject::domain, 0, 0, 0};
     const int64_t k = fp::log1p_need(x, leps);
-    SBN4_REQUIRE(fp::detail::disjoint(z, k, x), "fp log1p: z disjoint from the input");
+    SBN4_REQUIRE(fp::detail::disjoint(z, k <= fp_log_kmax() ? k : 0, x), "fp log1p: z disjoint from the input");
     if (k <= core::fp::log_max_limbs) {
         out = sbn4_fp_log1p(z, &x, leps);
         return ok_status();

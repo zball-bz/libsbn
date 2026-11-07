@@ -41,27 +41,14 @@ inline void check(bool m1, const limb *z, const fxr &r, const fx &x, int64_t lep
     CHECK_MSG(nz == 0 ? r.e == 0 && r.ns == 0 : z[nz - 1] != 0 && r.e - nz == L2 && (m1 || !(r.ns & sbn4::fp::sign_bit)),
               "%s %s: not normalized on grid L2", m1 ? "expm1" : "exp", what);
     if (m1 && nz) CHECK(bool(r.ns & sbn4::fp::sign_bit) == bool(x.ns & sbn4::fp::sign_bit));
-    const int64_t nb = -leps + 24;
-    const refv ref = ref_exp(x, nb, std::max<int64_t>(10, int64_t(std::sqrt(double(nb)))));
-    big E = ref.E;
-    bool vneg = false;
-    if (m1) {
-        const big one = pow2(ref.F);
-        if (cmpb(E, one) >= 0) E = subb(E, one);
-        else E = subb(one, E), vneg = true;
-    }
-    big Z(z, z + nz);
-    trim(Z);
-    Z = shl(Z, 64 * L2 + ref.F);
-    const bool zneg = r.ns & sbn4::fp::sign_bit;
-    big diff;
-    if (Z.empty() || E.empty() || zneg == vneg) diff = cmpb(Z, E) >= 0 ? subb(Z, E) : subb(E, Z);
-    else diff = addb(Z, E);
-    const big bound = pow2(leps + ref.F);
-    CHECK_MSG(cmpb(addb(diff, ref.err), bound) < 0, "%s %s: |error| >= 2^%lld (k %lld, n %lld, e %lld, neg %d)",
-              m1 ? "expm1" : "exp", what, (long long)leps, (long long)need, (long long)sbn4::fp::len(x.ns),
-              (long long)x.e, int(bool(x.ns & sbn4::fp::sign_bit)));
-    if (!diff.empty()) worst[m1] = std::max(worst[m1], std::exp2(double(bitlen(diff) - bitlen(bound))));
+    // the reference (exp_ref.hpp exp_terms: ref_exp; x = q log 2 + t past 2^14; 1 + x within x^2 for tiny x)
+    std::vector<dyadic> terms, errs;
+    exp_terms(m1, x, leps, terms, errs);
+    double ratio = 0;
+    CHECK_MSG(sum_within(z, nz, r.ns & sbn4::fp::sign_bit, 64 * L2, terms, errs, leps, &ratio),
+              "%s %s: |error| >= 2^%lld (k %lld, n %lld, e %lld, neg %d)", m1 ? "expm1" : "exp", what, (long long)leps,
+              (long long)need, (long long)sbn4::fp::len(x.ns), (long long)x.e, int(bool(x.ns & sbn4::fp::sign_bit)));
+    worst[m1] = std::max(worst[m1], ratio);
 }
 
 // x's leps for need k (exp's top or expm1's, the grid's offset random in a limb)

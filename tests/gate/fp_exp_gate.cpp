@@ -24,6 +24,7 @@
 #include "support/oracle.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
@@ -53,8 +54,17 @@ limb *place(gate::guarded<limb> &g, int64_t need) {
 }
 bool below_intact(const limb *z) { return z[-1] == canary && z[-2] == canary && z[-3] == canary && z[-4] == canary; }
 
-uint64_t cases[2], zero_results[2], tiny_cases;
+uint64_t cases[2], zero_results[2], tiny_cases, skipped;
 double worst[2];
+// the inputs checked by magnitude: tiny (x.e < -60), small (x.e <= 0), moderate (x.e = 1, below 2^14), huge (2^14 ..
+// 2^60), beyond (x.e >= 2)
+uint64_t by_class[5];
+unsigned class_of(const fx &x) {
+    if (x.e < -60) return 0;
+    if (x.e <= 0) return 1;
+    if (x.e >= 2) return 4;
+    return x.d[sbn4::fp::len(x.ns) - 1] < (limb(1) << 14) ? 2 : 3;
+}
 
 // One call checked: |z - f(x)| < 2^leps with f(x) = (E -+ err) 2^-F (expm1: E - 2^F)
 void one(bool m1, const fx &x, int64_t leps, const char *what) {
@@ -77,34 +87,15 @@ void one(bool m1, const fx &x, int64_t leps, const char *what) {
               m1 ? "expm1" : "exp", what);
     CHECK(std::equal(keep.begin(), keep.end(), x.d));
     zero_results[m1] += nz == 0;
-    // the reference at 2^-(need_bits): need_bits = -leps + 24
-    const refv ref = ref_exp(x, -leps + 24);
-    // value V = E (exp) or E - 2^F (expm1), signed; z 2^F = Z 2^(64 L2 + F)
-    big E = ref.E;
-    bool vneg = false;
-    if (m1) {
-        const big one = pow2(ref.F);
-        if (cmpb(E, one) >= 0) E = subb(E, one);
-        else E = subb(one, E), vneg = true;
-    }
-    big Z(z, z + nz);
-    trim(Z);
-    const int64_t zs = 64 * L2 + ref.F;   // >= 0: F >= -leps + 24 > -64 L2
-    Z = shl(Z, zs);
-    const bool zneg = r.ns & sbn4::fp::sign_bit;
-    // |z - v|: same signs subtract, else add
-    big diff;
-    if (Z.empty() || E.empty() || zneg == vneg) diff = cmpb(Z, E) >= 0 ? subb(Z, E) : subb(E, Z);
-    else diff = addb(Z, E);
-    const big bound = pow2(leps + ref.F);   // 2^leps in units of 2^-F (leps + F > 0)
-    const big total = addb(diff, ref.err);
-    const bool ok = cmpb(total, bound) < 0;
+    // the reference (exp_ref.hpp exp_terms: ref_exp; x = q log 2 + t past 2^14; 1 + x within x^2 for tiny x)
+    std::vector<dyadic> terms, errs;
+    exp_terms(m1, x, leps, terms, errs);
+    double ratio = 0;
+    const bool ok = sum_within(z, nz, r.ns & sbn4::fp::sign_bit, 64 * L2, terms, errs, leps, &ratio);
     CHECK_MSG(ok, "%s %s: |error| >= 2^%lld (k %lld, n %lld, e %lld, neg %d)", m1 ? "expm1" : "exp", what, (long long)leps,
               (long long)need, (long long)sbn4::fp::len(x.ns), (long long)x.e, int(bool(x.ns & sbn4::fp::sign_bit)));
-    if (!diff.empty()) {
-        const double ratio = std::exp2(double(bitlen(diff) - bitlen(bound)));
-        worst[m1] = std::max(worst[m1], ratio);
-    }
+    worst[m1] = std::max(worst[m1], ratio);
+    ++by_class[class_of(x)];
 }
 
 big digits(size_t n, unsigned pattern) {
@@ -114,25 +105,34 @@ big digits(size_t n, unsigned pattern) {
     return d;
 }
 
-// x at k result limbs: magnitude class c (0 tiny, 1 below one, 2 a few, 3 up to the range for k), sign, length
+// x at k result limbs: magnitude class c (0 tiny: x.e to -2^54, 1 below one, 2 a few, 3 up to the range for k, 4 huge:
+// |x| 2^14 .. 2^60 (the result's exponent to +-2^54 limbs, leps to +-2^61), 5 beyond: x.e >= 2, x < 0 (exp 0, expm1
+// -1)), sign, length
 void case_k(bool m1, int64_t k, unsigned c, bool neg, size_t n, unsigned pattern) {
     big d = digits(n, pattern);
     int64_t e;
     limb top;
     switch (c) {
-    case 0: e = -int64_t(R.below(60)); top = R() >> R.below(64); break;
+    case 0:
+        e = R.below(3) ? -int64_t(R.below(60)) : -int64_t(R.below(uint64_t(1) << (6 + R.below(49))));
+        top = R() >> R.below(64);
+        break;
     case 1: e = 0; top = R() | (R.below(2) ? limb(1) << 63 : 0); break;
     case 2: e = 1; top = 1 + R.below(40); break;
-    default: e = 1; top = 1 + R.below(uint64_t(44 * std::min<int64_t>(k, 64))); break;
+    case 3: e = 1; top = 1 + R.below(uint64_t(44 * std::min<int64_t>(k, 64))); break;
+    case 4: e = 1; top = (limb(1) << (14 + R.below(46))) | (R() >> 20); break;
+    default: e = 2 + int64_t(R.below(uint64_t(1) << R.below(50))); top = R(); neg = true; break;
     }
     if (!top) top = 1;
     d[n - 1] = top;
     const fx x{d.data(), e, uint64_t(n) | (neg ? sbn4::fp::sign_bit : 0)};
     const int64_t et = m1 ? sbn4::fp::expm1_top(x) : sbn4::fp::exp_top(x);
-    const int64_t leps = 64 * (et - k) + 2 + int64_t(R.below(64));
+    // (exp's top for x.e >= 2, x < 0: -2^60, its result zero at any leps: a grid near 0 then)
+    const int64_t leps = 64 * ((et < -(int64_t(1) << 59) ? 0 : et) - k) + 2 + int64_t(R.below(64));
+    if (leps < -(int64_t(1) << 61) || leps > (int64_t(1) << 61)) return void(++skipped);   // (the format's |leps| <= 2^61)
     const bool s_ok = sbn4::fp::exp_need(x, leps) <= sbn4::core::fp::exp_max_limbs ||
                       (m1 && sbn4::fp::expm1_tiny(x, leps) && sbn4::fp::expm1_need(x, leps) <= sbn4::core::fp::exp_max_limbs);
-    if (!s_ok) return;
+    if (!s_ok) return void(++skipped);
     one(m1, x, leps, "shape");
 }
 
@@ -274,23 +274,36 @@ int main() {
     for (int64_t k : {71, 72, 73, 511}) ks.push_back(k);
     std::sort(ks.begin(), ks.end());
     ks.erase(std::unique(ks.begin(), ks.end()), ks.end());
+    double band[2][4] = {};
     for (int m1 = 0; m1 < 2; ++m1)
-        for (int64_t k : ks) {
+        for (const int64_t &k : ks) {
             if (slow && k > 24 && k % 4) continue;
-            const unsigned reps = k <= 12 ? 160 : k <= 72 ? 20 : k <= 128 ? 3 : 1;
+            const double tk0 = gate::seconds();
+            // every class at every k to 200; above, three a point, rotated (two neighbouring points: all six)
+            const unsigned reps = k <= 12 ? 160 : k <= 72 ? 24 : k <= 200 ? 6 : 3;
+            const unsigned ki = unsigned(&k - ks.data());
             for (unsigned i = 0; i < reps; ++i) {
-                const size_t lens[] = {1, 2, size_t(k), size_t(k) + 2, 1 + R.below(size_t(k) + 3)};
-                case_k(m1, k, i % 4, i % 3 == 1, lens[R.below(5)], unsigned(R.below(4)));
+                const size_t lens[] = {1, 2, size_t(k), size_t(k) + 2, 1 + R.below(size_t(k) + 3), 2 * size_t(k) + 1, 3 * size_t(k)};
+                case_k(m1, k, (i + 3 * ki) % 6, i % 3 == 1, lens[R.below(7)], unsigned(R.below(4)));
             }
             if (k <= 72 || k == 511) near_log2(m1, k);
             if ((k >= 10 && k <= 72) || k == 96 || k == 128 || k == 192 || k == 256 || k == 384 || k == 511)
                 table_sums(m1, k);
+            band[m1][k <= 12 ? 0 : k <= 72 ? 1 : k <= 200 ? 2 : 3] += gate::seconds() - tk0;
         }
+    if (std::getenv("EXPGATE_TIMES"))
+        for (int m1 = 0; m1 < 2; ++m1)
+            std::printf("%s: <=12 %.2f, 13..72 %.2f, 73..200 %.2f, 201..511 %.2f s\n", m1 ? "expm1" : "exp", band[m1][0],
+                        band[m1][1], band[m1][2], band[m1][3]);
     shift_kernels();
     stack_and_allocation();
     std::printf("fp_exp_gate: exp %llu cases (%llu zero, worst |error| / 2^leps %.3f), expm1 %llu (%llu zero, %llu tiny, "
-                "worst %.3f), %.2f s\n", (unsigned long long)cases[0], (unsigned long long)zero_results[0], worst[0],
+                "worst %.3f); by |x|: tiny %llu, below one %llu, moderate %llu, huge %llu, beyond %llu; %llu shapes past the S "
+                "tier; %.2f s\n", (unsigned long long)cases[0], (unsigned long long)zero_results[0], worst[0],
                 (unsigned long long)cases[1], (unsigned long long)zero_results[1], (unsigned long long)tiny_cases, worst[1],
-                gate::seconds() - t0);
+                (unsigned long long)by_class[0], (unsigned long long)by_class[1], (unsigned long long)by_class[2],
+                (unsigned long long)by_class[3], (unsigned long long)by_class[4], (unsigned long long)skipped, gate::seconds() - t0);
+    // every magnitude class reached (no silent skips: the shapes past the S tier are counted above)
+    for (uint64_t c : by_class) CHECK(c > 0);
     return gate::finish("fp_exp_gate");
 }

@@ -53,6 +53,16 @@ fxr call(bool p1, limb *z, const fx &x, int64_t leps) {
     return p1 ? sbn4::core::fp::log1p(z, x, leps) : sbn4::core::fp::log(z, x, leps);
 }
 
+// the inputs checked: near 1 (log's top <= 0; log1p: |x| < 1 below one limb), |x.e| <= 1, x.e 2 .. 200 in size, huge
+// (|x.e| >= 2^40)
+uint64_t by_class[2][4];
+unsigned class_of(bool p1, const fx &x) {
+    const int64_t ae = x.e < 0 ? -x.e : x.e;
+    if (ae >= (int64_t(1) << 40)) return 3;
+    if (p1 ? x.e <= -1 : sbn4::fp::log_top(x) <= 0) return 0;
+    return ae <= 1 ? 1 : 2;
+}
+
 // One call checked
 void one(bool p1, const fx &x, int64_t leps, const char *what) {
     const int64_t need = need_of(p1, x, leps);
@@ -74,6 +84,7 @@ void one(bool p1, const fx &x, int64_t leps, const char *what) {
     CHECK(std::equal(keep.begin(), keep.end(), x.d));
     zero_results[p1] += nz == 0;
     logchk::value(p1, z, r, x, leps, need, what);
+    ++by_class[p1][class_of(p1, x)];
 }
 
 big digits(size_t n, unsigned pattern) {
@@ -83,8 +94,12 @@ big digits(size_t n, unsigned pattern) {
     return d;
 }
 
+// the shapes left out, by reason: the result zero at that leps (need 0), past the S tier (the large gate's)
+uint64_t skipped_zero, skipped_planned;
 bool s_ok(bool p1, const fx &x, int64_t leps) {
     const int64_t nd = need_of(p1, x, leps);
+    if (nd < 1) ++skipped_zero;
+    if (nd > sbn4::core::fp::log_max_limbs) ++skipped_planned;
     return nd >= 1 && nd <= sbn4::core::fp::log_max_limbs;
 }
 int64_t top_of(bool p1, const fx &x) { return p1 ? sbn4::fp::log1p_top(x) : sbn4::fp::log_top(x); }
@@ -247,21 +262,42 @@ void closeness(bool p1, int64_t k) {
 
 using logchk::log2_ref;
 
-// huge exponents: x1 = x0 B^m, log x1 - log x0 = 64 m log 2 (z0 checked by one(), on a grid 8 bits finer)
-void huge(int64_t k) {
+// huge exponents: x1 = x0 B^m, log x1 - log x0 = 64 m log 2 (z0 checked by one(), on a grid 8 bits finer). log1p
+// (p1): m > 0: log1p(x1) = log(x1) + log1p(1 / x1), the last below B^-m (one unit more); m < 0: x1 tiny, |log1p(x1)
+// - x1| <= x1^2 (exp_ref.hpp sum_within)
+void huge(int64_t k, bool p1) {
     for (int rep = 0; rep < 4; ++rep) {
-        const int64_t m = rep == 0 ? int64_t(1) << 54 : rep == 1 ? -(int64_t(1) << 54) : int64_t(R.below(uint64_t(1) << 40)) - (int64_t(1) << 39);
+        // (log1p: m > 0 at least k + 2, so that log1p(1 / x1) <= B^-m stays below a unit of the scale; m < 0 at most -2^20:
+        // x1 tiny, its square far below 2^leps)
+        int64_t m = rep == 0 ? int64_t(1) << 54 : rep == 1 ? -(int64_t(1) << 54) : int64_t(R.below(uint64_t(1) << 40)) - (int64_t(1) << 39);
+        if (p1 && m > 0 && m < k + 2) m += k + 2;
+        if (p1 && m < 0 && m > -(int64_t(1) << 20)) m -= int64_t(1) << 20;
         big d = digits(size_t(k) + 2, unsigned(R.below(4)));
         d.back() = R() | 1;
+        if (p1 && m < 0) {   // tiny
+            const fx x1{d.data(), 1 + m, uint64_t(d.size()) | (R.below(2) ? sbn4::fp::sign_bit : 0)};
+            const int64_t leps = 64 * (sbn4::fp::log1p_top(x1) - k) + 2 + int64_t(R.below(64));
+            if (!s_ok(true, x1, leps)) continue;
+            const int64_t n1 = sbn4::fp::log1p_need(x1, leps), L2 = (leps - 2) >> 6;
+            limb *z1 = place(out2, n1);
+            const fxr r1 = sbn4::core::fp::log1p(z1, x1, leps);
+            ++cases[1];
+            std::vector<dyadic> terms{{big(x1.d, x1.d + d.size()), 64 * (x1.e - int64_t(d.size())), bool(x1.ns & sbn4::fp::sign_bit)}},
+                errs{{big{1}, 128 * x1.e, false}};
+            CHECK_MSG(sum_within(z1, sbn4::fp::len(r1.ns), r1.ns & sbn4::fp::sign_bit, 64 * L2, terms, errs, leps),
+                      "log1p huge m %lld (tiny): |error| >= 2^%lld", (long long)m, (long long)leps);
+            ++by_class[1][3];
+            continue;
+        }
         const fx x0{d.data(), 1, uint64_t(d.size())}, x1{d.data(), 1 + m, uint64_t(d.size())};
-        const int64_t leps1 = 64 * (sbn4::fp::log_top(x1) - k) + 2 + int64_t(R.below(64)), leps0 = leps1 - 8;
-        if (!s_ok(false, x1, leps1) || !s_ok(false, x0, leps0)) continue;
+        const int64_t leps1 = 64 * (top_of(p1, x1) - k) + 2 + int64_t(R.below(64)), leps0 = leps1 - 8;
+        if (!s_ok(p1, x1, leps1) || !s_ok(false, x0, leps0)) continue;
         one(false, x0, leps0, "huge base");
-        const int64_t n0 = sbn4::fp::log_need(x0, leps0), n1 = sbn4::fp::log_need(x1, leps1);
+        const int64_t n0 = sbn4::fp::log_need(x0, leps0), n1 = need_of(p1, x1, leps1);
         limb *z0 = place(out1, n0), *z1 = place(out2, n1);
-        const fxr r0 = sbn4::core::fp::log(z0, x0, leps0), r1 = sbn4::core::fp::log(z1, x1, leps1);
-        ++cases[0];
-        // |z1 - z0 - 64 m log 2| + 64 |m| err_L + 2^leps0 < 2^leps1 on the scale 2^-F
+        const fxr r0 = sbn4::core::fp::log(z0, x0, leps0), r1 = call(p1, z1, x1, leps1);
+        ++cases[p1];
+        // |z1 - z0 - 64 m log 2| + 64 |m| err_L + 2^leps0 (+ a unit: log1p(1 / x1)) < 2^leps1 on the scale 2^-F
         const int64_t F = -leps0 + 72;
         int64_t units;
         const big L = log2_ref(F, units);
@@ -284,8 +320,10 @@ void huge(int64_t k) {
         bool n1s = r1.ns & sbn4::fp::sign_bit, n0s = !(r0.ns & sbn4::fp::sign_bit), vn;
         big V = sadd(Z1, n1s, Z0, n0s, vn);
         V = sadd(V, vn, Lm, m >= 0, vn);
-        const big tot = addb(addb(V, mulb(big{limb(units)}, big{am * 64 + 1})), pow2(leps0 + F));
-        CHECK_MSG(cmpb(tot, pow2(leps1 + F)) < 0, "log huge m %lld: |error| >= 2^%lld", (long long)m, (long long)leps1);
+        const big tot = addb(addb(V, mulb(big{limb(units)}, big{am * 64 + 1})), addb(pow2(leps0 + F), big{p1 ? 1u : 0u}));
+        CHECK_MSG(cmpb(tot, pow2(leps1 + F)) < 0, "%s huge k %lld m %lld: |error| >= 2^%lld", p1 ? "log1p" : "log", (long long)k,
+                  (long long)m, (long long)leps1);
+        if (m >= (int64_t(1) << 40) || m <= -(int64_t(1) << 40)) ++by_class[p1][3];
     }
 }
 
@@ -370,13 +408,15 @@ int main() {
     }
     double band[2][5] = {};
     for (int p1 = 0; p1 < 2; ++p1)
-        for (int64_t k : ks) {
+        for (const int64_t &k : ks) {
             const double tk0 = gate::seconds();
-            if (slow && k > 24 && k % 4) continue;
-            const unsigned reps = k <= 12 ? (slow ? 25 : 50) : k <= 72 ? 9 : k <= 200 ? 2 : 1;
+            if (slow && k > 24 && k % (gate::tsan ? 8 : 4)) continue;   // (TSan: about 3 times ASan's time)
+            // every class at every k to 200; above, two a point, rotated (three neighbouring points: all five)
+            const unsigned reps = k <= 12 ? (slow ? 25 : 50) : k <= 72 ? 10 : k <= 200 ? 5 : 2;
+            const unsigned ki = unsigned(&k - ks.data());
             for (unsigned i = 0; i < reps; ++i) {
-                const size_t lens[] = {1, 2, size_t(k), size_t(k) + 2, 1 + R.below(size_t(k) + 3)};
-                case_k(p1, k, i % 5, lens[R.below(5)], unsigned(R.below(4)));
+                const size_t lens[] = {1, 2, size_t(k), size_t(k) + 2, 1 + R.below(size_t(k) + 3), 2 * size_t(k) + 1, 3 * size_t(k)};
+                case_k(p1, k, (i + 2 * ki) % 5, lens[R.below(7)], unsigned(R.below(4)));
             }
             if (k <= 24 || k % 3 == 0 || k == 511) products(p1, k);
             if (k <= 33) level_products(p1, k);
@@ -388,14 +428,21 @@ int main() {
             std::printf("%s: <=12 %.2f, 13..72 %.2f, 73..200 %.2f, 201..510 %.2f, 511 %.2f s\n", p1 ? "log1p" : "log", band[p1][0],
                         band[p1][1], band[p1][2], band[p1][3], band[p1][4]);
     const double th = gate::seconds();
-    for (int64_t k : {1, 2, 5, 20, 100}) huge(k);
+    for (int64_t k : {1, 2, 5, 20, 100, 300, 511})
+        for (bool p1 : {false, true}) huge(k, p1);
     api_calls();
     if (std::getenv("LOGGATE_TIMES")) std::printf("huge %.2f s\n", gate::seconds() - th);
     stack_and_allocation();
     std::printf("fp_log_gate: log %llu cases (%llu zero, worst |error| / 2^leps %.3f), log1p %llu (%llu zero, %llu tiny, "
-                "worst %.3f), %llu on the interval check, %.2f s\n", (unsigned long long)cases[0],
-                (unsigned long long)zero_results[0], logchk::worst[0], (unsigned long long)cases[1],
+                "worst %.3f), %llu on the interval check; by x (near 1, |e| <= 1, e to 200, huge): log %llu %llu %llu %llu, "
+                "log1p %llu %llu %llu %llu; left out: %llu zero results, %llu past the S tier; %.2f s\n",
+                (unsigned long long)cases[0], (unsigned long long)zero_results[0], logchk::worst[0], (unsigned long long)cases[1],
                 (unsigned long long)zero_results[1], (unsigned long long)tiny_cases, logchk::worst[1],
-                (unsigned long long)logchk::wide_cases, gate::seconds() - t0);
+                (unsigned long long)logchk::wide_cases, (unsigned long long)by_class[0][0], (unsigned long long)by_class[0][1],
+                (unsigned long long)by_class[0][2], (unsigned long long)by_class[0][3], (unsigned long long)by_class[1][0],
+                (unsigned long long)by_class[1][1], (unsigned long long)by_class[1][2], (unsigned long long)by_class[1][3],
+                (unsigned long long)skipped_zero, (unsigned long long)skipped_planned, gate::seconds() - t0);
+    for (int p1 = 0; p1 < 2; ++p1)
+        for (uint64_t c : by_class[p1]) CHECK(c > 0);
     return gate::finish("fp_log_gate");
 }
