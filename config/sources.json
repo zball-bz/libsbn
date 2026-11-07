@@ -10,6 +10,13 @@
    "isa": "any"
   },
   {
+   "path": "src/common/query_count.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "common",
+   "isa": "any"
+  },
+  {
    "path": "src/cpu/x86_64/cpu.cpp",
    "language": "cxx",
    "group": "baseline",

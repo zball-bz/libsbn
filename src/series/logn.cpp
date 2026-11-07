@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // log(n)'s formula generator (series/logn.hpp; docs/design/logn.md 11).
 #include "gen/entries.hpp"
+#include "common/query_count.hpp"
 #include "series/logn.hpp"
 #include "nt/factor.hpp"
 #include "series/catalog.hpp"
@@ -723,6 +724,7 @@ double log_pair_cost(uint64_t u, uint64_t v, uint32_t &kind) noexcept {
 }
 
 status log_formula_query(uint64_t n, log_formula &primary, log_formula &secondary) noexcept {
+    SBN4_COUNT_QUERY(log_formula);
     primary = log_formula{}, secondary = log_formula{};
     if (n < 2) return unsupported(spec::limit_logn_argument.id);
     nt::word_factor f[nt::word_factor_max];

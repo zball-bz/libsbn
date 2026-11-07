@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The binary-splitting library's plan (series/plan.hpp).
 #include "series/plan.hpp"
+#include "common/query_count.hpp"
 #include "common/check.hpp"
 #include <algorithm>
 
@@ -88,6 +89,7 @@ void quote(series_plan &p, const uint64_t *cut, bounds_memo *mm, status *beyond)
 
 status series_query(const series_facts &F, double bits, const series_limits &lim, const series_switches &sw,
                     series_plan &p) noexcept {
+    SBN4_COUNT_QUERY(series);
     reset_value(p);
     p.F = F, p.sw = sw, p.bits = bits, p.threads = std::max(lim.threads, 1u);
     if (!(bits > 0) || bits > double(uint64_t(1) << 50)) return unsupported_terms();

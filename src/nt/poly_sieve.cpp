@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The polynomial value sieve (sieve/poly_sieve.hpp; docs/design/sieve.md section 5).
 #include "nt/poly_sieve.hpp"
+#include "common/query_count.hpp"
 #include "common/check.hpp"
 #include "nt/buckets.hpp"
 #include "nt/prime_sieve.hpp"
@@ -138,6 +139,7 @@ uint64_t window_frame(uint64_t a, uint64_t b) noexcept {
 // ---------------------------------------------------------------------------------------------------------- query
 
 status poly_sieve_query(const poly_sieve_spec &s, const poly_sieve_limits &lim, poly_sieve_plan &p) noexcept {
+    SBN4_COUNT_QUERY(poly_sieve);
     std::memset(&p, 0, sizeof p);
     auto limit = [](uint32_t id) {
         status st;

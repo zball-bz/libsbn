@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Integer division by fdiv_residue (plan/div.hpp, docs/design/div.md).
 #include "plan/div.hpp"
+#include "common/query_count.hpp"
 #include "plan/fp.hpp"
 #include "core/div_school.hpp"
 #include "core/bdiv.hpp"
@@ -413,6 +414,7 @@ div_method div_method_for(size_t na, size_t nb, residue_want want) noexcept {
 
 status div_query_method(size_t na, size_t nb, residue_want want, div_method m, size_t s,
                         const mul_limits &lim, div_plan &out, const tuning &tu, int residue) noexcept {
+    SBN4_COUNT_QUERY_KEY(div, na, nb, unsigned(want), unsigned(m), s, lim.memory_bytes, lim.threads, &tu, uint64_t(int64_t(residue)));
     SBN4_REQUIRE(nb >= 1 && na >= nb, "div query: na >= nb >= 1");
     div_plan p{};
     p.na = na, p.nb = nb;

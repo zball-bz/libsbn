@@ -4,6 +4,7 @@
 // (the quote takes the largest over those sizes), the operands of divisions, roots and products fitted to exactly N = k
 // + 3 limbs (their top limbs, zeros below), so every piece runs a shape the query quoted.
 #include "plan/fhyp.hpp"
+#include "common/query_count.hpp"
 #include "plan/fcompose.hpp"
 #include "common/check.hpp"
 #include <algorithm>
@@ -318,6 +319,7 @@ int64_t fp_hyp_kmax() noexcept { return std::min(fp_exp_kmax(true), fp_log_kmax(
 
 status fp_hyp_query(int64_t k, fp_hyp_fn fn, const mul_limits &lim, fp_hyp_plan &p, const tuning &tu,
                     const fp_exp_basis *basis) noexcept {
+    SBN4_COUNT_QUERY_KEY(fp_hyp, uint64_t(k), unsigned(fn), lim.memory_bytes, lim.threads, &tu, basis);
     if (k > fp_hyp_kmax()) return size_limit(spec::limit_fp_hyp_limbs.id, k, fp_hyp_kmax());
     fp_hyp_plan q{};
     q.k = k;

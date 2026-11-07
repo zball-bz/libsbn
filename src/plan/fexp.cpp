@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // exp and expm1 above the S tier (plan/fexp.hpp; docs/proofs/fp-exp.md sections 10-24).
 #include "gen/entries.hpp"
+#include "common/query_count.hpp"
 #include "plan/fexp_parts.hpp"
 
 namespace sbn4::plan {
@@ -422,6 +423,7 @@ int64_t fp_exp_kmax(bool m1) noexcept {
 
 status fp_exp_query(int64_t k, bool m1, const mul_limits &lim, fp_exp_plan &p, const tuning &tu,
                     const fp_exp_basis *basis) noexcept {
+    SBN4_COUNT_QUERY_KEY(fp_exp, uint64_t(k), m1, lim.memory_bytes, lim.threads, &tu, basis);
     fp_exp_plan q{};
     q.k = k;
     q.m1 = m1;

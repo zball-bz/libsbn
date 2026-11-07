@@ -3,6 +3,7 @@
 // (the S kernels inline, the plans above) at k + 1 .. k + 3 limbs (the quote takes the largest over those sizes), their
 // operand fitted to exactly N = k + 2 limbs, so every piece runs a shape the query quoted.
 #include "plan/fpow.hpp"
+#include "common/query_count.hpp"
 #include "plan/fcompose.hpp"
 #include "common/check.hpp"
 #include <algorithm>
@@ -317,6 +318,7 @@ status fp_root_query(int64_t k, uint64_t n, const mul_limits &lim, fp_root_plan 
 }
 status fp_root_query_route(int64_t k, uint64_t n, fp_root_route rt, const mul_limits &lim, fp_root_plan &p,
                            const tuning &tu, const fp_exp_basis *basis) noexcept {
+    SBN4_COUNT_QUERY_KEY(fp_root, uint64_t(k), n, unsigned(rt), lim.memory_bytes, lim.threads, &tu, basis);
     if (!n) return domain();
     if (k > fp_root_kmax()) return size_limit(spec::limit_fp_root_limbs.id, k, fp_root_kmax());
     const fp_root_route nat = route_of(n);
@@ -483,6 +485,7 @@ int64_t fp_pow_kmax() noexcept { return std::min(fp_exp_kmax(false), fp_log_kmax
 
 status fp_pow_query(int64_t k, const fx &y, const mul_limits &lim, fp_pow_plan &p, const tuning &tu,
                     const fp_exp_basis *basis) noexcept {
+    SBN4_COUNT_QUERY_KEY(fp_pow, uint64_t(k), uint64_t(y.e), y.ns, y.ns ? y.d[0] : 0, y.ns ? y.d[fp::len(y.ns) - 1] : 0, lim.memory_bytes, lim.threads, &tu, basis);
     const fp_pow_route rt = fp_pow_route_of(y);
     const int64_t ye = rt == fp_pow_route::exp_log ? fp_pow_ye(y) : 0;
     if (k + ye > fp_pow_kmax()) return size_limit(spec::limit_fp_pow_limbs.id, k + ye, fp_pow_kmax());

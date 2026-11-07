@@ -4,6 +4,7 @@
 // rotated back by each chunk), pi / 2 from the table or as 2 atan(1) beyond it. Every integer product on the run's slot,
 // the divisions on their fp routes (plan/fexp_parts.hpp).
 #include "plan/ftrig.hpp"
+#include "common/query_count.hpp"
 #include "common/machine.hpp"
 #include "plan/fexp_parts.hpp"
 #include "core/fp/gen/trig_tables.hpp"
@@ -1629,6 +1630,7 @@ int64_t fp_trig_kmax() noexcept { return BURST_MAX / 2 - 8; }
 
 status fp_trig_query(int64_t k, fp_trig_fn fn, const mul_limits &lim, fp_trig_plan &p, const tuning &tu,
                      const fp_trig_basis *basis) noexcept {
+    SBN4_COUNT_QUERY_KEY(fp_trig, uint64_t(k), unsigned(fn), lim.memory_bytes, lim.threads, &tu, basis);
     fp_trig_plan q{};
     q.k = k;
     q.fn = uint8_t(fn);

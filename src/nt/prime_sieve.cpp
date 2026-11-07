@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The prime sieve (sieve/prime_sieve.hpp; docs/design/sieve.md section 4).
 #include "gen/entries.hpp"
+#include "common/query_count.hpp"
 #include "nt/prime_sieve.hpp"
 #include "common/check.hpp"
 #include "nt/gen/sieve_wheel.hpp"
@@ -426,6 +427,7 @@ uint64_t prime_count_upper(uint64_t x) noexcept {
 }
 
 status prime_sieve_query(uint64_t a, uint64_t b, const prime_limits &lim, prime_sieve_plan &p) noexcept {
+    SBN4_COUNT_QUERY(prime_sieve);
     p = prime_sieve_plan{};
     if (b > UINT64_MAX - (uint64_t(1) << 34)) {
         status s;

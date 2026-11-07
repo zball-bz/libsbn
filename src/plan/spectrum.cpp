@@ -1,12 +1,25 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Products with one operand stored as its spectrum (plan/spectrum.hpp, docs/design/spectrum.md).
 #include "plan/spectrum.hpp"
+#include "common/query_count.hpp"
 #include "gen/znver5/pq16_envelope.hpp"
 #include "plan/fold.hpp"
 #include "plan/mulmid.hpp"
 #include <cstring>
 
 namespace sbn4::plan {
+
+#if SBN4_CHECKED
+namespace {
+// a spectrum query's uses as one key word (contract 05's repeat check, checked builds)
+uint64_t uses_key(const spectrum_use *u, unsigned n) noexcept {
+    uint64_t h = n;
+    for (unsigned i = 0; i < n; ++i) h = ::sbn4::detail::key_mix(::sbn4::detail::key_mix(::sbn4::detail::key_mix(h, u[i].an), u[i].bn), unsigned(u[i].mode));
+    return h;
+}
+}  // namespace
+#endif
+
 
 namespace {
 
@@ -151,6 +164,7 @@ bool spectrum_admits(core::pq16_shape s, const spectrum_use &u, uint64_t &defici
 
 status spectrum_query(uint64_t ring, const spectrum_use *uses, unsigned nuses, spectrum_plan &p, const tuning &tu,
                       unsigned width) noexcept {
+    SBN4_COUNT_QUERY_KEY(spectrum, 1, ring, uses_key(uses, nuses), &tu, width);
     status u;
     u.c = code::unsupported;
     double best = 0;
@@ -163,6 +177,7 @@ status spectrum_query(uint64_t ring, const spectrum_use *uses, unsigned nuses, s
 }
 
 status spectrum_query_dot(uint64_t an, uint64_t bn, spectrum_plan &p, const tuning &tu) noexcept {
+    SBN4_COUNT_QUERY_KEY(spectrum, 2, an, bn, &tu);
     status u;
     u.c = code::unsupported;
     if (!an || !bn) return u;
@@ -188,6 +203,7 @@ status spectrum_query_dot(uint64_t an, uint64_t bn, spectrum_plan &p, const tuni
 }
 
 status spectrum_query_dot_ring(uint64_t min_ring, uint64_t an, uint64_t bn, spectrum_plan &p, const tuning &tu) noexcept {
+    SBN4_COUNT_QUERY_KEY(spectrum, 3, min_ring, an, bn, &tu);
     status u;
     u.c = code::unsupported;
     if (!an || !bn || !min_ring) return u;
@@ -261,6 +277,7 @@ void spectrum_dot_tail(const spectrum_plan &p, const void *tables, const exec &e
 
 status spectrum_query_on(core::pq16_shape s, const spectrum_use *uses, unsigned nuses, spectrum_plan &p,
                          const tuning &tu, unsigned width) noexcept {
+    SBN4_COUNT_QUERY_KEY(spectrum, 4, s.nfull, s.branch, s.radix, unsigned(s.recipe), s.bits, s.balanced, uses_key(uses, nuses), &tu, width);
     status u;
     u.c = code::unsupported;
     if (s.centered) return u;

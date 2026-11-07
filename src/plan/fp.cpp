@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The fp operations above the inline S range (plan/fp.hpp, docs/design/fp-large.md, docs/proofs/fp-large.md).
 #include "plan/fp.hpp"
+#include "common/query_count.hpp"
 #include "plan/linear.hpp"
 #include "plan/spectrum.hpp"
 #include "core/div_short.hpp"
@@ -109,6 +110,7 @@ fp_method fp_route_method(fp_route_op op, int64_t k, const tuning &tu) noexcept 
 
 status fp_mul_query_method(const fp::mulshape &s, bool square, fp_method m, const mul_limits &lim, fp_plan &p,
                            const tuning &tu) noexcept {
+    SBN4_COUNT_QUERY_KEY(fp_mul, uint64_t(s.k), uint64_t(s.ka), uint64_t(s.kb), s.full, square, unsigned(m), lim.memory_bytes, lim.threads, &tu);
     fp_plan q{};
     q.k = s.k, q.ka = s.ka, q.kb = s.kb;
     q.threads = lim.threads ? lim.threads : 1;
@@ -709,6 +711,7 @@ fxr fp_div_short(limb *z, const fx &a, const fx &b, int64_t k) noexcept {
 
 status fp_inv_query_method(int64_t k, int64_t nb, fp_method m, const mul_limits &lim, fp_plan &p,
                            const tuning &tu) noexcept {
+    SBN4_COUNT_QUERY_KEY(fp_inv, uint64_t(k), uint64_t(nb), unsigned(m), lim.memory_bytes, lim.threads, &tu);
     fp_plan q{};
     q.k = k;
     q.kb = nb < k + 2 ? nb : k + 2;
@@ -1036,6 +1039,7 @@ status rsqrt_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, fp_me
 
 status fp_rsqrt_query_method(int64_t k, int64_t nx, fp_method m, const mul_limits &lim, fp_plan &p,
                              const tuning &tu) noexcept {
+    SBN4_COUNT_QUERY_KEY(fp_rsqrt, uint64_t(k), uint64_t(nx), unsigned(m), lim.memory_bytes, lim.threads, &tu);
     fp_plan q{};
     q.k = k;
     q.kb = nx < k + 3 ? nx : k + 3;
@@ -1640,6 +1644,7 @@ status km_query(fp_route_op op, int64_t k, int64_t kb, fp_method m, const mul_li
 }  // namespace
 
 status fp_div_query_method(int64_t k, int64_t nb, fp_method m, const mul_limits &lim, fp_plan &p, const tuning &tu) noexcept {
+    SBN4_COUNT_QUERY_KEY(fp_div, uint64_t(k), uint64_t(nb), unsigned(m), lim.memory_bytes, lim.threads, &tu);
     if (m == fp_method::km_root) {
         status u;
         u.c = code::unsupported;
@@ -1698,6 +1703,7 @@ status fp_div_fresh(const exec &e, fxr &out, limb *z, const fx &a, const fx &b, 
 }
 
 status fp_sqrt_query_method(int64_t k, int64_t nx, fp_method m, const mul_limits &lim, fp_plan &p, const tuning &tu) noexcept {
+    SBN4_COUNT_QUERY_KEY(fp_sqrt, uint64_t(k), uint64_t(nx), unsigned(m), lim.memory_bytes, lim.threads, &tu);
     const int64_t h = (k + 6) / 2, kb = nx < h + 3 ? nx : h + 3;
     if (m == fp_method::km_root && k > fp_sqrt_root_max) {
         status u;
@@ -1912,6 +1918,7 @@ status cbrt_run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, const 
 }  // namespace
 
 status fp_cbrt_query(int64_t k, int64_t nx, const mul_limits &lim, fp_plan &p, const tuning &tu) noexcept {
+    SBN4_COUNT_QUERY_KEY(fp_cbrt, uint64_t(k), uint64_t(nx), lim.memory_bytes, lim.threads, &tu);
     fp_plan q{};
     q.k = k;
     q.kb = k > 0 ? nx : 0;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Integer square root by fsqrt_residue (plan/sqrt.hpp, docs/design/sqrt.md).
 #include "plan/sqrt.hpp"
+#include "common/query_count.hpp"
 #include "plan/fp.hpp"
 #include "core/u52/u52.hpp"
 #include "plan/fold.hpp"
@@ -213,6 +214,7 @@ sqrt_method sqrt_method_for(size_t na) noexcept { return na <= sqrt_word_max ? s
 
 status sqrt_query_method(size_t na, root_want want, sqrt_method m, const mul_limits &lim, sqrt_plan &out,
                          const tuning &tu, int residue) noexcept {
+    SBN4_COUNT_QUERY_KEY(sqrt, na, unsigned(want), unsigned(m), lim.memory_bytes, lim.threads, &tu, uint64_t(int64_t(residue)));
     SBN4_REQUIRE(na >= 1, "sqrt query: na >= 1");
     sqrt_plan p{};
     p.na = na;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Radix conversion of dyadic numbers (plan/radix.hpp, docs/design/radix.md sections 1 and 7).
 #include "plan/radix.hpp"
+#include "common/query_count.hpp"
 #include "common/overlap.hpp"
 #include "core/radix/decimal.hpp"
 #include "core/radix/word_base.hpp"
@@ -302,6 +303,7 @@ size_t parse_limbs_of(const parse_shape &s) noexcept {
 
 status format_query(const format_shape &s, const uint8_t *alphabet, const mul_limits &limits, format_plan &plan,
                     const tuning &tu) noexcept {
+    SBN4_COUNT_QUERY(format);
     format_parts p;
     if (!parts_of(s, p, false)) {
         if (s.limbs > max_limbs) return limit(spec::limit_radix_limbs.id);
@@ -335,6 +337,7 @@ format_result format_execute(const format_plan &plan, const exec &e, uint8_t *ou
 
 status parse_query(const parse_shape &s, const uint8_t *alphabet, const mul_limits &limits, parse_plan &plan,
                    const tuning &tu) noexcept {
+    SBN4_COUNT_QUERY(parse);
     cr::base_info b;
     if (!cr::base_info_of(s.base, b)) return {code::unsupported, subject::none, 0, 0, 0};
     if (s.integer_digits > max_digits || s.fraction_digits > max_digits) return limit(spec::limit_radix_digits.id);

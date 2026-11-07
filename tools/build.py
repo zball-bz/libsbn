@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 """Explicit-manifest builder for libsbn v4 (Clang only; never discovers sources by glob).
 
-  python3 -B tools/build.py lib   [--variant native|checked|asan|tsan|pic]
+  python3 -B tools/build.py lib   [--variant native|checked|asan|tsan|pic|qtime]
   python3 -B tools/build.py check [--variant ...] [--only NAME ...]
   python3 -B tools/build.py extended [--variant ...] [--only NAME ...]
 
@@ -35,7 +35,9 @@ VARIANTS = {'native': [], 'checked': ['-DSBN4_CHECKED=1'],
             'asan': ['-DSBN4_CHECKED=1', '-fsanitize=address', '-fno-omit-frame-pointer'],
             'tsan': ['-DSBN4_CHECKED=1', '-fsanitize=thread', '-fno-omit-frame-pointer'],
             # position independent: a timer loaded into another process (bench/runs/2026-10-26_yc_fp)
-            'pic': ['-fPIC']}
+            'pic': ['-fPIC'],
+            # the measurement of contract 05's planning share: each public query timed (common/query_count.hpp)
+            'qtime': ['-DSBN4_QUERY_TIMING=1']}
 
 
 def sha256(path):

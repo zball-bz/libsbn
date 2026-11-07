@@ -1,0 +1,61 @@
+clock pin 4.55 GHz on cpus 3,19
+{"op":"mul","n":1024,"call_us":8.88,"own_us":0.000,"sub_us":0.000,"own_share":0.0000,"sub_share":0.0000,"sub_counts":""}
+{"op":"divrem","n":1024,"call_us":24.67,"own_us":0.440,"sub_us":0.000,"own_share":0.0178,"sub_share":0.0000,"sub_counts":""}
+{"op":"sqrtrem","n":1024,"call_us":27.81,"own_us":1.056,"sub_us":0.000,"own_share":0.0380,"sub_share":0.0000,"sub_counts":""}
+{"op":"gcd","n":1024,"call_us":421.27,"own_us":0.000,"sub_us":0.000,"own_share":0.0000,"sub_share":0.0000,"sub_counts":""}
+{"op":"format","n":1024,"call_us":49.35,"own_us":0.000,"sub_us":2.297,"own_share":0.0000,"sub_share":0.0466,"sub_counts":" mulmid:50 fp_div:2"}
+{"op":"parse","n":1024,"call_us":24.51,"own_us":0.000,"sub_us":0.000,"own_share":0.0000,"sub_share":0.0000,"sub_counts":""}
+{"op":"mul","n":4096,"call_us":39.08,"own_us":0.000,"sub_us":0.000,"own_share":0.0000,"sub_share":0.0000,"sub_counts":""}
+{"op":"divrem","n":4096,"call_us":105.99,"own_us":1.380,"sub_us":0.516,"own_share":0.0130,"sub_share":0.0049,"sub_counts":" mulmid:5 spectrum:6"}
+{"op":"sqrtrem","n":4096,"call_us":123.36,"own_us":1.614,"sub_us":0.260,"own_share":0.0131,"sub_share":0.0021,"sub_counts":" mul:11 spectrum:3"}
+{"op":"gcd","n":4096,"call_us":2068.44,"own_us":6.701,"sub_us":23.196,"own_share":0.0032,"sub_share":0.0112,"sub_counts":" spectrum:70 div:2"}
+{"op":"format","n":4096,"call_us":236.70,"own_us":0.000,"sub_us":8.730,"own_share":0.0000,"sub_share":0.0369,"sub_counts":" mul:3 mulmid:148 spectrum:11 fp_div:2"}
+{"op":"parse","n":4096,"call_us":134.61,"own_us":0.000,"sub_us":0.222,"own_share":0.0000,"sub_share":0.0017,"sub_counts":" mul:2 spectrum:2"}
+{"op":"mul","n":16384,"call_us":192.59,"own_us":0.000,"sub_us":0.000,"own_share":0.0000,"sub_share":0.0000,"sub_counts":""}
+{"op":"divrem","n":16384,"call_us":499.48,"own_us":2.079,"sub_us":1.085,"own_share":0.0042,"sub_share":0.0022,"sub_counts":" mulmid:9 spectrum:10"}
+{"op":"sqrtrem","n":16384,"call_us":574.78,"own_us":2.228,"sub_us":0.257,"own_share":0.0039,"sub_share":0.0004,"sub_counts":" mul:15 spectrum:3"}
+{"op":"gcd","n":16384,"call_us":9872.64,"own_us":14.878,"sub_us":109.965,"own_share":0.0015,"sub_share":0.0111,"sub_counts":" spectrum:258 div:2"}
+{"op":"format","n":16384,"call_us":1132.97,"own_us":0.000,"sub_us":22.865,"own_share":0.0000,"sub_share":0.0202,"sub_counts":" mul:3 mulmid:501 spectrum:23 fp_div:2"}
+{"op":"parse","n":16384,"call_us":700.71,"own_us":0.000,"sub_us":1.393,"own_share":0.0000,"sub_share":0.0020,"sub_counts":" mul:8 spectrum:8"}
+{"op":"mul","n":65536,"call_us":1110.86,"own_us":0.000,"sub_us":0.000,"own_share":0.0000,"sub_share":0.0000,"sub_counts":""}
+{"op":"divrem","n":65536,"call_us":2584.72,"own_us":2.838,"sub_us":1.939,"own_share":0.0011,"sub_share":0.0008,"sub_counts":" mulmid:13 spectrum:14"}
+{"op":"sqrtrem","n":65536,"call_us":2776.96,"own_us":2.804,"sub_us":0.263,"own_share":0.0010,"sub_share":0.0001,"sub_counts":" mul:19 spectrum:3"}
+{"op":"gcd","n":65536,"call_us":45440.52,"own_us":52.753,"sub_us":417.684,"own_share":0.0012,"sub_share":0.0092,"sub_counts":" mul:3 mulmid:10 spectrum:1029 div:2"}
+{"op":"format","n":65536,"call_us":5553.62,"own_us":0.000,"sub_us":76.093,"own_share":0.0000,"sub_share":0.0137,"sub_counts":" mul:3 mulmid:1896 spectrum:33 fp_div:2"}
+{"op":"parse","n":65536,"call_us":3556.25,"own_us":0.000,"sub_us":2.102,"own_share":0.0000,"sub_share":0.0006,"sub_counts":" mul:12 spectrum:12"}
+{"op":"mul","n":262144,"call_us":5675.44,"own_us":2.570,"sub_us":0.000,"own_share":0.0005,"sub_share":0.0000,"sub_counts":""}
+{"op":"divrem","n":262144,"call_us":16641.30,"own_us":34.166,"sub_us":14.607,"own_share":0.0021,"sub_share":0.0009,"sub_counts":" mulmid:19 ntt48:63 spectrum:15"}
+{"op":"sqrtrem","n":262144,"call_us":16049.80,"own_us":30.088,"sub_us":8.363,"own_share":0.0019,"sub_share":0.0005,"sub_counts":" mul:28 mulmid:9 ntt48:17"}
+{"op":"gcd","n":262144,"call_us":214333.47,"own_us":211.530,"sub_us":1696.621,"own_share":0.0010,"sub_share":0.0079,"sub_counts":" mul:3 mulmid:16 ntt48:320 spectrum:3904 div:2"}
+{"op":"format","n":262144,"call_us":31890.42,"own_us":0.000,"sub_us":344.150,"own_share":0.0000,"sub_share":0.0108,"sub_counts":" mul:3 mulmid:7467 ntt48:31 spectrum:35 fp_div:2"}
+{"op":"parse","n":262144,"call_us":18486.57,"own_us":0.000,"sub_us":32.522,"own_share":0.0000,"sub_share":0.0018,"sub_counts":" mul:16 ntt48:5 spectrum:18"}
+{"op":"mul","n":1048576,"call_us":28533.05,"own_us":20.516,"sub_us":0.000,"own_share":0.0007,"sub_share":0.0000,"sub_counts":""}
+{"op":"divrem","n":1048576,"call_us":81517.47,"own_us":65.528,"sub_us":55.545,"own_share":0.0008,"sub_share":0.0007,"sub_counts":" mulmid:27 ntt48:75 spectrum:15"}
+{"op":"sqrtrem","n":1048576,"call_us":78530.19,"own_us":66.108,"sub_us":57.758,"own_share":0.0008,"sub_share":0.0007,"sub_counts":" mul:36 mulmid:11 ntt48:29"}
+{"op":"format","n":1048576,"call_us":164506.38,"own_us":0.000,"sub_us":1164.751,"own_share":0.0000,"sub_share":0.0071,"sub_counts":" mul:3 mulmid:29700 ntt48:81 spectrum:35 fp_div:2"}
+{"op":"parse","n":1048576,"call_us":98378.01,"own_us":0.000,"sub_us":127.782,"own_share":0.0000,"sub_share":0.0013,"sub_counts":" mul:20 ntt48:25 spectrum:16"}
+{"op":"fp_div","n":1024,"call_us":19.87,"own_us":0.000,"sub_us":0.000,"own_share":0.0000,"sub_share":0.0000,"sub_counts":""}
+{"op":"fp_exp","n":1024,"call_us":416.81,"own_us":2.507,"sub_us":1.684,"own_share":0.0060,"sub_share":0.0040,"sub_counts":" fp_div:4 fp_sqrt:4"}
+{"op":"fp_log","n":1024,"call_us":336.95,"own_us":1.318,"sub_us":0.575,"own_share":0.0039,"sub_share":0.0017,"sub_counts":" fp_div:2"}
+{"op":"fp_sin","n":1024,"call_us":441.40,"own_us":3.490,"sub_us":1.158,"own_share":0.0079,"sub_share":0.0026,"sub_counts":" fp_div:2 fp_sqrt:2"}
+{"op":"fp_pow","n":1024,"call_us":771.14,"own_us":0.000,"sub_us":6.453,"own_share":0.0000,"sub_share":0.0084,"sub_counts":" fp_div:6 fp_sqrt:4 fp_exp:1 fp_log:1"}
+{"op":"fp_div","n":4096,"call_us":85.14,"own_us":0.000,"sub_us":0.773,"own_share":0.0000,"sub_share":0.0091,"sub_counts":" mul:1 mulmid:2 spectrum:3"}
+{"op":"fp_exp","n":4096,"call_us":2191.65,"own_us":5.360,"sub_us":6.395,"own_share":0.0024,"sub_share":0.0029,"sub_counts":" mul:46 mulmid:26 spectrum:28 fp_div:4 fp_sqrt:4"}
+{"op":"fp_log","n":4096,"call_us":1985.75,"own_us":2.542,"sub_us":3.071,"own_share":0.0013,"sub_share":0.0015,"sub_counts":" mul:3 mulmid:10 spectrum:19 fp_div:2"}
+{"op":"fp_sin","n":4096,"call_us":2033.42,"own_us":4.791,"sub_us":4.039,"own_share":0.0024,"sub_share":0.0020,"sub_counts":" mul:24 mulmid:14 spectrum:18 fp_div:2 fp_sqrt:2"}
+{"op":"fp_pow","n":4096,"call_us":4236.16,"own_us":0.000,"sub_us":17.741,"own_share":0.0000,"sub_share":0.0042,"sub_counts":" mul:49 mulmid:36 spectrum:45 fp_div:6 fp_sqrt:4 fp_exp:1 fp_log:1"}
+{"op":"fp_div","n":16384,"call_us":400.88,"own_us":0.000,"sub_us":1.424,"own_share":0.0000,"sub_share":0.0036,"sub_counts":" mul:1 mulmid:4 spectrum:5"}
+{"op":"fp_exp","n":16384,"call_us":6121.28,"own_us":13.225,"sub_us":10.564,"own_share":0.0022,"sub_share":0.0017,"sub_counts":" mul:33 mulmid:34 spectrum:47 fp_div:4 fp_sqrt:2"}
+{"op":"fp_log","n":16384,"call_us":23080.32,"own_us":15.273,"sub_us":29.584,"own_share":0.0007,"sub_share":0.0013,"sub_counts":" mul:5 mulmid:28 spectrum:143 fp_div:4"}
+{"op":"fp_sin","n":16384,"call_us":10212.38,"own_us":15.290,"sub_us":15.137,"own_share":0.0015,"sub_share":0.0015,"sub_counts":" mul:32 mulmid:22 spectrum:64 fp_div:2 fp_sqrt:2"}
+{"op":"fp_pow","n":16384,"call_us":47037.56,"own_us":0.000,"sub_us":95.969,"own_share":0.0000,"sub_share":0.0020,"sub_counts":" mul:39 mulmid:62 spectrum:277 fp_div:8 fp_sqrt:2 fp_exp:1 fp_log:1"}
+{"op":"fp_div","n":65536,"call_us":1924.41,"own_us":0.000,"sub_us":2.338,"own_share":0.0000,"sub_share":0.0012,"sub_counts":" mul:1 mulmid:6 spectrum:7"}
+{"op":"fp_exp","n":65536,"call_us":28024.29,"own_us":20.639,"sub_us":14.823,"own_share":0.0007,"sub_share":0.0005,"sub_counts":" mul:41 mulmid:46 spectrum:49 fp_div:4 fp_sqrt:2"}
+{"op":"fp_log","n":65536,"call_us":128378.19,"own_us":50.705,"sub_us":84.675,"own_share":0.0004,"sub_share":0.0007,"sub_counts":" mul:5 mulmid:38 ntt48:12 spectrum:393 fp_div:4"}
+{"op":"fp_sin","n":65536,"call_us":52440.02,"own_us":40.693,"sub_us":33.421,"own_share":0.0008,"sub_share":0.0006,"sub_counts":" mul:40 mulmid:30 ntt48:6 spectrum:114 fp_div:2 fp_sqrt:2"}
+{"op":"fp_pow","n":65536,"call_us":260474.88,"own_us":0.000,"sub_us":253.943,"own_share":0.0000,"sub_share":0.0010,"sub_counts":" mul:47 mulmid:84 ntt48:12 spectrum:785 fp_div:8 fp_sqrt:2 fp_exp:1 fp_log:1"}
+{"op":"constant_pi","n":4096,"call_us":1207.79,"own_us":29.114,"sub_us":1.043,"own_share":0.0241,"sub_share":0.0009,"sub_counts":" mul:45 mulmid:35 spectrum:33"}
+{"op":"constant_pi","n":16384,"call_us":6385.62,"own_us":72.528,"sub_us":2.482,"own_share":0.0114,"sub_share":0.0004,"sub_counts":" mul:67 mulmid:55 spectrum:53"}
+{"op":"constant_pi","n":65536,"call_us":31323.20,"own_us":178.379,"sub_us":4.885,"own_share":0.0057,"sub_share":0.0002,"sub_counts":" mul:84 mulmid:75 spectrum:82"}
+{"op":"constant_pi","n":262144,"call_us":169302.28,"own_us":608.331,"sub_us":92.759,"own_share":0.0036,"sub_share":0.0005,"sub_counts":" mul:103 mulmid:121 ntt48:270 spectrum:136"}
+# exit 0, 18.3 s wall, cooled 0.0 s, busiest outside the set: cpu23 5%, cpu0 2%, cpu2 2%, cpu6 2%

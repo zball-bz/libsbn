@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include "plan/mulmid.hpp"
+#include "common/query_count.hpp"
 #include "core/pq16/pq16.hpp"
 #include "core/u52/u52.hpp"
 #include "core/word.hpp"
@@ -477,11 +478,13 @@ bool mulmid_pq16_runs(core::pq16_shape s, size_t an, size_t bn) noexcept {
 }
 
 status mulmid_query(size_t an, size_t bn, const mul_limits &limits, mulmid_plan &p, const tuning &tu, size_t spare_room) noexcept {
+    SBN4_COUNT_QUERY_KEY(mulmid, an, bn, limits.memory_bytes, limits.threads, &tu, spare_room);
     return query_by(an, bn, limits, p, tu, [&](const mul_rule &rule) { return route_rule(an, bn, rule); }, false, spare_room);
 }
 
 status mulmid_query_method(size_t an, size_t bn, const mulmid_method &m, const mul_limits &limits, mulmid_plan &p,
                            const tuning &tu) noexcept {
+    SBN4_COUNT_QUERY_KEY(mulmid, 2, an, bn, unsigned(m.tier), m.shape.nfull, m.shape.branch, m.shape.radix, unsigned(m.shape.recipe), m.shape.bits, m.shape.balanced, m.np, limits.memory_bytes, limits.threads, &tu);
     status unsupported;
     unsupported.c = code::unsupported;   // (a forced method that cannot run the shape: not a limit)
     switch (m.tier) {

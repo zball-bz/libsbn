@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The constants (series/constant.hpp).
 #include "series/constant.hpp"
+#include "common/query_count.hpp"
 #include "api/fp.hpp"
 #include "common/check.hpp"
 #include "core/word.hpp"
@@ -141,6 +142,7 @@ uint64_t gamma_n_of(double P, uint64_t forced) noexcept {
 void reset_head(constant_plan &p) noexcept;
 
 status gamma_query(int64_t leps, const series_limits &lim, const series_switches &sw, constant_plan &p) noexcept {
+    SBN4_COUNT_QUERY(constant);   // (one count per constant planned: a table hit, gamma, a formula)
     reset_head(p);
     if (leps > -64 || leps < -(int64_t(1) << 40)) return unsupported(constant_limit_precision);
     p.id = constant_id::gamma, p.kind = terminal::gamma, p.leps = leps;
@@ -392,6 +394,7 @@ status constant_query(constant_id id, int64_t leps, const series_limits &lim, co
                       constant_plan &p) noexcept {
     if (unsigned(id) >= constant_count) return reset_head(p), unsupported(constant_limit_id);
     if (table_query(id, leps, lim, sw, p)) {
+        SBN4_COUNT_QUERY(constant);
         if (lim.memory_bytes && p.frame_bytes > lim.memory_bytes) return insufficient(p.frame_bytes, lim.memory_bytes);
         return ok_status();
     }
@@ -405,6 +408,7 @@ status constant_query(constant_id id, int64_t leps, const series_limits &lim, co
 
 status constant_query(const constant_formula &f, int64_t leps, const series_limits &lim, const series_switches &sw,
                       constant_plan &p) noexcept {
+    SBN4_COUNT_QUERY(constant);
     reset_head(p);
     if (f.n < 1 || f.n > constant_max_components || !f.divisor || f.divisor >> 63) return unsupported(constant_limit_formula);
     if (leps > 0 || leps < -(int64_t(1) << 40)) return unsupported(constant_limit_precision);
@@ -632,11 +636,14 @@ status constant_digits_query(constant_id id, uint64_t digits, const series_limit
         series_limits vl = lim;
         vl.memory_bytes = 0;
         if (table_query(id, leps, vl, sw, d.value)) {
+            SBN4_COUNT_QUERY(digits);
+            SBN4_COUNT_QUERY(constant);
             d.layout = {}, d.frame_bytes = 0, d.digits = digits, d.fmt_on = 0;
             return digits_layout(d, lim);
         }
     }
     if (id == constant_id::gamma) {
+        SBN4_COUNT_QUERY(digits);
         d.layout = {}, d.frame_bytes = 0, d.fmt_on = 0;   // (the value's plan: gamma_query resets its head)
         d.digits = digits;
         const int64_t leps = -int64_t(std::ceil(double(digits) * 3.3219280948873623)) - digits_guard_bits;
@@ -654,6 +661,7 @@ status constant_digits_query(constant_id id, uint64_t digits, const series_limit
 
 status constant_digits_query(const constant_formula &f, uint64_t digits, const series_limits &lim,
                              const series_switches &sw, digits_plan &d) noexcept {
+    SBN4_COUNT_QUERY(digits);
     d.layout = {}, d.frame_bytes = 0, d.fmt_on = 0;   // (the value's plan: constant_query resets its head)
     d.digits = digits;
     const int64_t leps = -int64_t(std::ceil(double(digits) * 3.3219280948873623)) - digits_guard_bits;

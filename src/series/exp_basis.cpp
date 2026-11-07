@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // exp's basis (series/exp_basis.hpp; docs/proofs/fp-exp.md 21-23).
 #include "gen/entries.hpp"
+#include "common/query_count.hpp"
 #include "series/exp_basis.hpp"
 #include "series/basis_lattice.hpp"
 #include "common/check.hpp"
@@ -274,6 +275,7 @@ void divide_signed(limb *row, int64_t n, int64_t d) noexcept {
 }  // namespace
 
 status exp_basis_query(unsigned n, int64_t k, const series_limits &lim, exp_basis_plan &p) noexcept {
+    SBN4_COUNT_QUERY(exp_basis);
     p = exp_basis_plan{};
     if (n < 1 || n > NMAX) return unsupported(spec::limit_exp_basis_primes.id, n, NMAX);
     if (k < 1 || k > plan::fp_exp_kmax(false)) return unsupported(spec::limit_exp_basis_limbs.id, uint64_t(k), uint64_t(plan::fp_exp_kmax(false)));

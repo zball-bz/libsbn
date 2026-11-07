@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The trig basis (series/trig_basis.hpp; docs/proofs/fp-trig.md 17-19).
 #include "gen/entries.hpp"
+#include "common/query_count.hpp"
 #include "series/trig_basis.hpp"
 #include "series/basis_lattice.hpp"
 #include "common/check.hpp"
@@ -77,6 +78,7 @@ uint64_t own_bytes(unsigned n, int64_t wl) noexcept {
 }  // namespace
 
 status trig_basis_query(unsigned n, int64_t k, const series_limits &lim, trig_basis_plan &p) noexcept {
+    SBN4_COUNT_QUERY(trig_basis);
     p = trig_basis_plan{};
     if (n < 1 || n > NMAX) return unsupported(spec::limit_trig_basis_primes.id, n, NMAX);
     if (k < 1 || k > plan::fp_trig_kmax()) return unsupported(spec::limit_trig_basis_limbs.id, uint64_t(k), uint64_t(plan::fp_trig_kmax()));

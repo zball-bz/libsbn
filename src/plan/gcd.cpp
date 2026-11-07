@@ -40,6 +40,7 @@ see https://www.gnu.org/licenses/.  */
 // libsbn's kernels (core/gcd), products (mul_by_rule, dots on stored spectra) and division (plan/div.hpp), with
 // libsbn's storage quotes (each depth's size bound, product slots).
 #include "common/machine.hpp"
+#include "common/query_count.hpp"
 #include "common/overlap.hpp"
 #include "plan/gcd.hpp"
 #include "plan/linear.hpp"
@@ -1442,6 +1443,7 @@ static status quote_gcd(size_t na, size_t nb, gcd_method m, size_t leaf, size_t 
 }
 
 status gcd_query(size_t na, size_t nb, const mul_limits &lim, gcd_plan &p, const tuning &tu) noexcept {
+    SBN4_COUNT_QUERY(gcd);
     const bool small = std::max(na, nb) <= gcd_small_max || std::min(na, nb) <= 2;
     return quote_gcd(na, nb, small ? gcd_method::small : gcd_method::hgcd, gcd_leaf, gcd_finish, lim, p, tu,
                      gcd_dot_min, gcd_reduce_min);
@@ -1449,6 +1451,7 @@ status gcd_query(size_t na, size_t nb, const mul_limits &lim, gcd_plan &p, const
 
 status gcd_query_forced(size_t na, size_t nb, gcd_method m, size_t leaf, size_t finish, const mul_limits &lim,
                         gcd_plan &p, const tuning &tu, size_t dot_min, size_t reduce_min) noexcept {
+    SBN4_COUNT_QUERY(gcd);
     if (leaf < 4 || finish < 8 || finish > gcd_small_max || leaf > 0xffff) return unsupported();
     return quote_gcd(na, nb, m, leaf, finish, lim, p, tu, dot_min, reduce_min);
 }
@@ -2056,12 +2059,14 @@ static status quote_gcdext(size_t na, size_t nb, unsigned want, gcd_method m, si
 
 status gcdext_query(size_t na, size_t nb, unsigned want, const mul_limits &lim, gcd_plan &p,
                     const tuning &tu) noexcept {
+    SBN4_COUNT_QUERY(gcdext);
     return quote_gcdext(na, nb, want, std::min(na, nb) <= gcdext_small_max ? gcd_method::small : gcd_method::hgcd,
                         gcd_leaf, gcdext_finish, lim, p, tu, gcd_dot_min, gcd_reduce_min);
 }
 
 status gcdext_query_forced(size_t na, size_t nb, unsigned want, gcd_method m, size_t leaf, size_t finish,
                            const mul_limits &lim, gcd_plan &p, const tuning &tu, size_t dot_min, size_t reduce_min) noexcept {
+    SBN4_COUNT_QUERY(gcdext);
     if (leaf < 4 || finish < 8 || finish > gcd_small_max || leaf > 0xffff) return unsupported();
     return quote_gcdext(na, nb, want, m, leaf, finish, lim, p, tu, dot_min, reduce_min);
 }
@@ -2213,6 +2218,7 @@ static status quote_jacobi(size_t na, size_t nn, gcd_method m, size_t leaf, size
 }
 
 status jacobi_query(size_t na, size_t nn, const mul_limits &lim, gcd_plan &p, const tuning &tu) noexcept {
+    SBN4_COUNT_QUERY(jacobi);
     const bool small = std::max(na, nn) <= gcd_small_max || std::min(na, nn) <= 2;
     return quote_jacobi(na, nn, small ? gcd_method::small : gcd_method::hgcd, gcd_leaf, gcd_finish, lim, p, tu,
                         gcd_dot_min, gcd_reduce_min);
@@ -2220,6 +2226,7 @@ status jacobi_query(size_t na, size_t nn, const mul_limits &lim, gcd_plan &p, co
 
 status jacobi_query_forced(size_t na, size_t nn, gcd_method m, size_t leaf, size_t finish, const mul_limits &lim,
                            gcd_plan &p, const tuning &tu, size_t dot_min, size_t reduce_min) noexcept {
+    SBN4_COUNT_QUERY(jacobi);
     if (leaf < 4 || finish < 8 || finish > gcd_small_max || leaf > 0xffff) return unsupported();
     return quote_jacobi(na, nn, m, leaf, finish, lim, p, tu, dot_min, reduce_min);
 }

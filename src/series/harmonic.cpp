@@ -6,6 +6,7 @@
 // rooms are per level of a block's tree (its largest node: the rightmost, since the sizes grow with k), so a level's
 // products share one slot (plan/slot.hpp) and the account walks one path per block, as the engine's (bsplit.md 3.5).
 #include "series/harmonic.hpp"
+#include "common/query_count.hpp"
 #include "common/machine.hpp"
 #include "core/bdiv.hpp"
 #include "plan/bdiv.hpp"
@@ -1777,6 +1778,7 @@ uint64_t harmonic_terms(uint64_t n, double bits) noexcept {
 
 status harmonic_query(uint64_t n, uint64_t terms, double bits, const series_limits &lim, const series_switches &sw,
                       harmonic_plan &p) noexcept {
+    SBN4_COUNT_QUERY(harmonic);
     reset_value(p);
     if (n < 1 || n >= (uint64_t(1) << 31)) return unsupported(harmonic_limit_n);
     if (terms < 2 || terms >= (uint64_t(1) << 32)) return unsupported(harmonic_limit_terms);   // k^2 a word (the leaves)

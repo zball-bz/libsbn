@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include "plan/mul.hpp"
+#include "common/query_count.hpp"
 #include "core/pq16/pq16.hpp"
 #include "core/u52/u52.hpp"
 #include "gen/znver5/ntt48_rule.hpp"
@@ -892,6 +893,7 @@ void run_route(const exec &e, limb *r, const limb *a, size_t an, const limb *b, 
 }  // namespace
 
 status mul_query(size_t an, size_t bn, bool square, const mul_limits &limits, mul_plan &p, const tuning &tu) noexcept {
+    SBN4_COUNT_QUERY_KEY(mul, an, bn, square, limits.memory_bytes, limits.threads, &tu);
     SBN4_REQUIRE(an >= 1 && bn >= 1 && (!square || an == bn), "mul_query operands");
     p = mul_plan{};
     p.an = an;

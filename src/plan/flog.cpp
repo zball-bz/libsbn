@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // log and log1p above the S tier (plan/flog.hpp; docs/proofs/fp-log.md sections 10-16).
 #include "gen/entries.hpp"
+#include "common/query_count.hpp"
 #include "plan/flog.hpp"
 #include "plan/fexp_parts.hpp"
 
@@ -555,6 +556,7 @@ int64_t fp_log_kmax() noexcept {
 
 status fp_log_query(int64_t k, bool m1, const mul_limits &lim, fp_log_plan &p, const tuning &tu,
                     const fp_exp_basis *basis) noexcept {
+    SBN4_COUNT_QUERY_KEY(fp_log, uint64_t(k), m1, lim.memory_bytes, lim.threads, &tu, basis);
     fp_log_plan q{};
     q.k = k;
     q.m1 = m1;
