@@ -167,6 +167,20 @@
    "args": [
     "extended"
    ]
+  },
+  {
+   "name": "constant_digest_extended",
+   "sources": [
+    {
+     "path": "tests/gate/constant_digest_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch"
+   ],
+   "args": [
+    "extended"
+   ]
   }
  ]
 }

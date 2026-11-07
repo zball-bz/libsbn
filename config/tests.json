@@ -1013,6 +1013,17 @@
    ]
   },
   {
+   "name": "constant_digest_gate",
+   "sources": [
+    {
+     "path": "tests/gate/constant_digest_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch"
+   ]
+  },
+  {
    "name": "series_gamma_gate",
    "sources": [
     {
