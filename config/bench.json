@@ -196,6 +196,14 @@
     ]
    },
    "layouts": 4
+  },
+  {
+   "name": "plantime",
+   "group": "native",
+   "sources": [
+    "bench/ndjson/plantime.cpp"
+   ],
+   "layouts": 2
   }
  ]
 }
