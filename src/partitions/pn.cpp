@@ -3,6 +3,7 @@
 #include "partitions/pn.hpp"
 #include "partitions/cospi.hpp"
 #include "partitions/fixed.hpp"
+#include "partitions/pn_double.hpp"
 #include "api/fp.hpp"
 #include "common/check.hpp"
 #include "gen/entries.hpp"
@@ -19,6 +20,9 @@
 #include <cmath>
 #include <cstring>
 #include <ctime>
+#if defined(PN_SWITCHES)
+#include <cstdlib>
+#endif
 
 namespace sbn4::partitions {
 
@@ -851,7 +855,54 @@ struct phase_c {
     std::atomic<uint64_t> next;
     std::atomic<uint64_t> nonzero;
     nt::hrr_roots rt;           // sqrt(1 - 24 n) mod the primes to rt.pmax (hrr_roots_fill)
+    pn_dconst dc;               // the double terms' shared values
+    double dmax;                // a small term with its bound lambda <= dmax (T + pn_double_bits) in doubles
 };
+#if defined(PN_SWITCHES)   // (measurement builds: PN_DOUBLE_BITS=-10000 turns the double terms off)
+inline int64_t pn_dbits() noexcept {
+    static const int64_t v = std::getenv("PN_DOUBLE_BITS") ? std::atoll(std::getenv("PN_DOUBLE_BITS")) : pn_double_bits;
+    return v;
+}
+#define PN_DOUBLE_BITS (pn_dbits())
+#else
+#define PN_DOUBLE_BITS pn_double_bits
+#endif
+// the double terms' values of one n (docs/proofs/partitions.md 4d): C's top two limbs, q R's top two
+pn_dconst dconst_of(const shared &S) noexcept {
+    pn_dconst D;
+    pn_split(S.C[S.fc], S.fc ? S.C[S.fc - 1] : 0, -64, D.Ch, D.Cl);
+    for (int r3 = 0; r3 < 2; ++r3)
+        for (int r2 = 0; r2 < 2; ++r2) {
+            const limb *g = S.Gs[r3][r2];
+            int64_t h = int64_t(S.fqs) - 1;
+            while (h > 0 && !g[h]) --h;
+            double lo;
+            pn_split(g[h], h ? g[h - 1] : 0, 64 * (h - 1 - int64_t(S.fqs)), D.G[r3][r2], lo);
+        }
+    return D;
+}
+// the double terms' sums (each round(t 2^e) < 2^40), into the rank's accumulators at a chunk's end
+struct dsums {
+    unsigned __int128 pos = 0, neg = 0;
+    void flush(limb *P, limb *N, uint64_t acc_limbs) noexcept {
+        const limb a[2] = {limb(pos), limb(pos >> 64)}, b[2] = {limb(neg), limb(neg >> 64)};
+        acc_add(P, acc_limbs, a, 2);
+        acc_add(N, acc_limbs, b, 2);
+        pos = neg = 0;
+    }
+};
+// a small term: in doubles where its bound allows (round(t' 2^s) exactly: < 2^40), else small_term
+inline void small_any(const phase_c &C, const exec &ex, size_t cap, uint64_t k, const nt::hrr_value &hv, limb *pos,
+                      limb *neg, uint64_t acc_limbs, dsums &ds) noexcept {
+    const shared &S = *C.S;
+    if (log2_bound(S.v, k, hv.twos, hv.r3, hv.r2) <= C.dmax) {
+        const double t = pn_double_term(C.dc, k, hv);
+        const uint64_t r = uint64_t(std::llrint(t * pn_pow2(S.e + int64_t(hv.twos) - int64_t(hv.r2) - 1)));
+        (hv.sign < 0 ? ds.neg : ds.pos) += r;
+        return;
+    }
+    small_term(S, ex, cap, k, hv, pos, neg, acc_limbs);
+}
 // the roots' table: the primes to min(N, pn_root_max), filled in slices on the ranks before phase C (docs/design/
 // partitions.md 4.6); a larger prime's root (at most one per k past sqrt N) by sqrtmod as before
 constexpr uint64_t pn_root_max = uint64_t(1) << 22;
@@ -905,13 +956,15 @@ void phase_c_rank(void *ctx_, unsigned rank, unsigned) {
             }
             continue;
         }
+        dsums ds;
         if (!C.sp) {   // a short range: k factored by trial division (the sieve's table costs more)
             for (uint64_t k = a; k < b; ++k) {
                 const nt::hrr_value hv = nt::hrr_eval(k, factor_small(k), C.S->n, C.rt);
                 if (!hv.sign) continue;
                 ++nonzero;
-                small_term(*C.S, ex, cap, k, hv, pos, neg, P.rank_acc_limbs);
+                small_any(C, ex, cap, k, hv, pos, neg, P.rank_acc_limbs, ds);
             }
+            ds.flush(pos, neg, P.rank_acc_limbs);
             continue;
         }
         nt::poly_cursor *cur = nt::poly_cursor_open(*C.sp, C.roots, a, b, cursor_mem);
@@ -933,8 +986,9 @@ void phase_c_rank(void *ctx_, unsigned rank, unsigned) {
                 const nt::hrr_value hv = nt::hrr_eval(k, f, C.S->n, C.rt);
                 if (!hv.sign) continue;
                 ++nonzero;
-                small_term(*C.S, ex, cap, k, hv, pos, neg, P.rank_acc_limbs);
+                small_any(C, ex, cap, k, hv, pos, neg, P.rank_acc_limbs, ds);
             }
+        ds.flush(pos, neg, P.rank_acc_limbs);
     }
 }
 
@@ -1014,6 +1068,8 @@ template <bool M> bool run(const pn_plan &p, ctx<M> &c, limb *out, pn_report *re
             C.next.store(p.kbt + 1);
             C.nonzero.store(0);
             C.rt = nt::hrr_roots{root, std::min(p.N, pn_root_max)};
+            C.dc = dconst_of(S);
+            C.dmax = double(p.T + PN_DOUBLE_BITS);
             if (width > 1) team_run(c.e.team, phase_c_rank, &C);
             else phase_c_rank(&C, 0, 1);
             nonzero += C.nonzero.load();

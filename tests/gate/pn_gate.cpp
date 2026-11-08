@@ -8,10 +8,12 @@
 // and on the team, Fungrim's to k = 15.
 #include "partitions/pn.hpp"
 #include "partitions/cospi.hpp"
+#include "partitions/pn_double.hpp"
 #include "api/fp.hpp"
 #include "series/constant.hpp"
 #include <numeric>
 #include "plan/radix.hpp"
+#include "nt/hrr.hpp"
 #include "support/gate.hpp"
 #include "support/pn_digests.hpp"
 #include "support/sha256.hpp"
@@ -206,11 +208,155 @@ void cospi_check() {
     std::printf("cospi: %u values against the fp cosine\n", checked);
 }
 
+// The double terms (partitions/pn_double.hpp; docs/proofs/partitions.md 4d) against the fp reference: for n = 10^9,
+// 10^13, 10^17 and 3 10^20 and k with X = C / k in [2, 85] (lambda <= T + 48 keeps X below 83; random k, both ends,
+// k with many primes), |t' - q R P V| within the proof's (4.6 m + 7.3) u q R e^X. The reference at 2^-200 (fp mul, div,
+// sqrt, exp, cos; pi by the constant engine); the comparison in long double as t' / (q R e^X) against P V / e^X.
+struct fpw {
+    const exec &e;
+    std::vector<std::vector<fp::limb>> pool;
+    fp::limb *buf() { return pool.emplace_back(600).data(); }
+    fp::fx mul(const fp::fx &a, const fp::fx &b, int64_t l) {
+        fp::limb *z = buf();
+        fp::fxr r;
+        CHECK(fp::mul(e, r, z, a, b, l).ok());
+        return {z, r.e, r.ns};
+    }
+    fp::fx div(const fp::fx &a, const fp::fx &b, int64_t l) {
+        fp::limb *z = buf();
+        fp::fxr r;
+        CHECK(fp::div(e, r, z, a, b, l).ok());
+        return {z, r.e, r.ns};
+    }
+    fp::fx sqrt(const fp::fx &a, int64_t l) {
+        fp::limb *z = buf();
+        fp::fxr r;
+        CHECK(fp::sqrt(e, r, z, a, l).ok());
+        return {z, r.e, r.ns};
+    }
+    fp::fx exp(const fp::fx &a, int64_t l) {
+        fp::limb *z = buf();
+        fp::fxr r;
+        CHECK(fp::exp(e, r, z, a, l).ok());
+        return {z, r.e, r.ns};
+    }
+    fp::fx cos(const fp::fx &a, int64_t l) {
+        fp::limb *z = buf();
+        fp::fxr r;
+        CHECK(fp::cos(e, r, z, a, l).ok());
+        return {z, r.e, r.ns};
+    }
+    fp::fx add(const fp::fx &a, const fp::fx &b, int64_t l, bool sub) {
+        fp::limb *z = buf();
+        const fp::fxr r = sub ? core::fp::sub(z, a, b, l) : core::fp::add(z, a, b, l);
+        return {z, r.e, r.ns};
+    }
+    fp::fx word(uint64_t w) {
+        fp::limb *z = buf();
+        z[0] = w;
+        return {z, 1, 1};
+    }
+};
+long double ld_of(const fp::fx &x) {
+    long double v = 0;
+    const int64_t n = fp::len(x.ns);
+    for (int64_t i = n - 1, j = 0; i >= 0 && j < 3; --i, ++j) v += ldexpl((long double)x.d[i], int(64 * (x.e - n + i)));
+    return (x.ns & fp::sign_bit) ? -v : v;
+}
+// x's top two limbs as hi + lo (pn_split's scale: the value is (d[n-1] B + d[n-2]) 2^(64 (e - 2)))
+void top_split(const fp::fx &x, double &h, double &l) {
+    const int64_t n = fp::len(x.ns);
+    partitions::detail::pn_split(x.d[n - 1], n > 1 ? x.d[n - 2] : 0, 64 * (x.e - 2), h, l);
+}
+nt::hrr_factors factor_td(uint64_t k) {
+    nt::hrr_factors f;
+    for (uint64_t p = 2; p * p <= k; p += p == 2 ? 1 : 2)
+        if (k % p == 0) {
+            unsigned e = 0;
+            while (k % p == 0) k /= p, ++e;
+            f.p[f.count] = p, f.e[f.count++] = uint8_t(e);
+        }
+    if (k > 1) f.p[f.count] = k, f.e[f.count++] = 1;
+    return f;
+}
+void double_check() {
+    std::vector<uint8_t> mem(size_t(1) << 26);
+    frame f(mem.data(), mem.size());
+    const exec e{f, team_view{}};
+    fpw W{e, {}};
+    constexpr int64_t l = -200;
+    series::series_limits sl;
+    series::series_switches sw;
+    series::constant_plan *cp = f.take<series::constant_plan>(1);
+    CHECK(series::constant_query(series::constant_id::pi, -64 * 6, sl, sw, *cp).ok());
+    fp::limb *zp = f.take<fp::limb>(size_t(cp->limbs));
+    const fp::fxr rp = series::constant_execute(*cp, e, zp);
+    const fp::fx pi{zp, rp.e, rp.ns};
+    const u128 ns[4] = {u128(1000000000), u128(10000000000000ull), u128(100000000000000000ull), u128(300000000000000000ull) * 1000};
+    gate::rng rg(4242);
+    unsigned checked = 0;
+    double worst = 0;
+    for (const u128 n : ns) {
+        const u128 m = n * 24 - 1;
+        fp::limb mw[2] = {uint64_t(m), uint64_t(m >> 64)};
+        const fp::fx mf{mw, 2, uint64_t(mw[1] ? 2 : 1)};
+        const fp::fx mfx = mw[1] ? mf : fp::fx{mw, 1, 1};
+        const fp::fx C = W.div(W.mul(pi, W.sqrt(mfx, l - 64), l - 64), W.word(6), l);
+        partitions::detail::pn_dconst D;
+        top_split(C, D.Ch, D.Cl);
+        CHECK_MSG(std::fabs(D.Cl) <= std::ldexp(std::fabs(D.Ch), -53), "pn double: C's split within half an ulp");
+        fp::fx G[2][2];
+        const fp::fx q = W.div(W.word(4), mfx, -600);
+        for (int r3 = 0; r3 < 2; ++r3)
+            for (int r2 = 0; r2 < 2; ++r2) {
+                const uint64_t rr = (r3 ? 3 : 1) * (r2 ? 2 : 1);
+                G[r3][r2] = rr == 1 ? q : W.mul(q, W.sqrt(W.word(rr), -600), -600);
+                double lo;
+                top_split(G[r3][r2], D.G[r3][r2], lo);
+            }
+        const double Cd = double(ld_of(C));
+        const uint64_t klo = uint64_t(Cd / 85) + 1, khi = uint64_t(Cd / 2);
+        std::vector<uint64_t> ks = {klo, klo + 1, khi - 1, khi};
+        for (int i = 0; i < 1500; ++i) ks.push_back(klo + rg() % (khi - klo));
+        for (uint64_t base : {uint64_t(2 * 3 * 5 * 7 * 11 * 13), uint64_t(5 * 7 * 11 * 13 * 17 * 19 * 23), uint64_t(4 * 9 * 5 * 7 * 11)})
+            for (uint64_t t = (klo + base - 1) / base * base, c = 0; t <= khi && c < 40; t += base, ++c) ks.push_back(t);
+        const size_t keep = W.pool.size();   // (C and q R stay)
+        for (const uint64_t k : ks) {
+            const nt::hrr_value hv = nt::hrr_eval(k, factor_td(k), n);
+            if (!hv.sign) continue;
+            const double td = partitions::detail::pn_double_term(D, k, hv);
+            // the reference: X = C / k, E = e^X, V = E (1 - 1/X) + (1 + 1/X) / E, P = prod cos(pi a / b)
+            frame_scope sc(f);
+            const fp::fx X = W.div(C, W.word(k), l);
+            const fp::fx E = W.exp(X, l);
+            const fp::fx y = W.div(W.word(1), X, l);
+            const fp::fx one = W.word(1);
+            const fp::fx V = W.add(W.mul(E, W.add(one, y, l, true), l), W.div(W.add(one, y, l, false), E, l), l, false);
+            fp::fx P = one;
+            for (unsigned i = 0; i < hv.count; ++i) {
+                const fp::fx th = W.div(W.mul(pi, W.word(hv.angle[i].num), l - 64), W.word(hv.angle[i].den), l);
+                P = W.mul(P, W.cos(th, l), l);
+            }
+            const long double ref = ld_of(W.div(W.mul(P, V, l), E, l));   // P V / e^X
+            const long double env = ld_of(W.mul(G[hv.r3][hv.r2], E, -800));   // q R e^X
+            const long double err = fabsl((long double)td / env - ref) / ldexpl(1.0L, -53);
+            const double bound = 4.6 * hv.count + 7.3;
+            worst = std::max(worst, double(err) / bound);
+            CHECK_MSG(err <= bound + 0.01L, "pn double: n %.3g k %llu m %u: error %.3Lf u over the bound %.1f u", double(n),
+                      (unsigned long long)k, hv.count, err, bound);
+            W.pool.resize(keep);
+            ++checked;
+        }
+    }
+    std::printf("pn double: %u terms against the fp reference, the largest error %.3f of the bound\n", checked, worst);
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
     const bool extended = argc > 1 && !std::strcmp(argv[1], "extended");
     cospi_check();
+    double_check();
     const double t0 = gate::seconds();
     // the references on one rank: FLINT's digests and Fungrim's p(10^k) (the gate's to 1.2e8 and 10^9; under a
     // sanitizer to 1e6 and 10^6; extended: the larger ones)
