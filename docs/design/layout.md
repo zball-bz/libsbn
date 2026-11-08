@@ -58,6 +58,7 @@
 | 接口 | `api/` | 对外的头文件，每个运算一个 |
 | 领域库 | `nt/`、`series/` | 数论、binary splitting |
 | ball | `ball/` | 公开的实数：半径类型 `mag`、ball 运算（契约 04；2026-11-06 起） |
+| 特殊函数、作业 | `special/`、`partitions/` | Bernoulli 数、Γ 族、ζ（`design/special-gamma.md`，2026-11-09 起）；p(n)。与 `ball` 同级（等级 8） |
 
 依赖只能向下：
 - `core` 不包含 `plan`、`api`、`nt`、`series`；
