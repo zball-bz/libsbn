@@ -850,7 +850,21 @@ struct phase_c {
     uint64_t rank_stride;
     std::atomic<uint64_t> next;
     std::atomic<uint64_t> nonzero;
+    nt::hrr_roots rt;           // sqrt(1 - 24 n) mod the primes to rt.pmax (hrr_roots_fill)
 };
+// the roots' table: the primes to min(N, pn_root_max), filled in slices on the ranks before phase C (docs/design/
+// partitions.md 4.6); a larger prime's root (at most one per k past sqrt N) by sqrtmod as before
+constexpr uint64_t pn_root_max = uint64_t(1) << 22;
+constexpr uint64_t root_entries(uint64_t N) noexcept { return std::min(N, pn_root_max) / 2 + 1; }
+struct roots_job {
+    uint32_t *root;
+    uint64_t entries;
+    u128 n;
+};
+void roots_rank(void *ctx_, unsigned rank, unsigned width) {
+    const roots_job &J = *static_cast<const roots_job *>(ctx_);
+    nt::hrr_roots_fill(J.root, J.entries * rank / width, J.entries * (rank + 1) / width, J.n);
+}
 
 uint64_t rank_stride_of(const pn_plan &p) noexcept {
     return (p.rank_frame + 2 * 8 * p.rank_acc_limbs + p.cursor_bytes + 63) & ~uint64_t(63);
@@ -882,7 +896,7 @@ void phase_c_rank(void *ctx_, unsigned rank, unsigned) {
         } while (!C.next.compare_exchange_weak(a, b, std::memory_order_relaxed));
         if (a <= P.kb) {   // mid terms (k factored by trial division)
             for (uint64_t k = a; k < b; ++k) {
-                const nt::hrr_value hv = nt::hrr_eval(k, factor_small(k), C.S->n);
+                const nt::hrr_value hv = nt::hrr_eval(k, factor_small(k), C.S->n, C.rt);
                 if (!hv.sign) continue;
                 ++nonzero;
                 const bool ok = big_term<false>(mc, *C.S, P, k, hv, pos, neg, P.rank_acc_limbs);
@@ -893,7 +907,7 @@ void phase_c_rank(void *ctx_, unsigned rank, unsigned) {
         }
         if (!C.sp) {   // a short range: k factored by trial division (the sieve's table costs more)
             for (uint64_t k = a; k < b; ++k) {
-                const nt::hrr_value hv = nt::hrr_eval(k, factor_small(k), C.S->n);
+                const nt::hrr_value hv = nt::hrr_eval(k, factor_small(k), C.S->n, C.rt);
                 if (!hv.sign) continue;
                 ++nonzero;
                 small_term(*C.S, ex, cap, k, hv, pos, neg, P.rank_acc_limbs);
@@ -916,7 +930,7 @@ void phase_c_rank(void *ctx_, unsigned rank, unsigned) {
                         std::swap(f.p[t - 1], f.p[t]);
                         std::swap(f.e[t - 1], f.e[t]);
                     }
-                const nt::hrr_value hv = nt::hrr_eval(k, f, C.S->n);
+                const nt::hrr_value hv = nt::hrr_eval(k, f, C.S->n, C.rt);
                 if (!hv.sign) continue;
                 ++nonzero;
                 small_term(*C.S, ex, cap, k, hv, pos, neg, P.rank_acc_limbs);
@@ -974,6 +988,13 @@ template <bool M> bool run(const pn_plan &p, ctx<M> &c, limb *out, pn_report *re
             if constexpr (M) c.sub(sp.prepare_bytes);
             else roots = nt::poly_sieve_prepare(sp, c.e, table);
         }
+        const uint64_t nroot = root_entries(p.N);
+        uint32_t *root = reinterpret_cast<uint32_t *>(c.take(size_t((nroot * 4 + 7) / 8)));
+        if constexpr (!M) {
+            roots_job J{root, nroot, n};
+            if (width > 1) team_run(c.e.team, roots_rank, &J);
+            else roots_rank(&J, 0, 1);
+        }
         const uint64_t stride = rank_stride_of(p);
         limb *rank_mem = c.take(size_t(stride * width / 8) + 8);
         if constexpr (!M) {
@@ -992,6 +1013,7 @@ template <bool M> bool run(const pn_plan &p, ctx<M> &c, limb *out, pn_report *re
             for (unsigned r = 0; r < width; ++r) std::memset(rm + r * stride + p.rank_frame, 0, 2 * 8 * p.rank_acc_limbs);
             C.next.store(p.kbt + 1);
             C.nonzero.store(0);
+            C.rt = nt::hrr_roots{root, std::min(p.N, pn_root_max)};
             if (width > 1) team_run(c.e.team, phase_c_rank, &C);
             else phase_c_rank(&C, 0, 1);
             nonzero += C.nonzero.load();

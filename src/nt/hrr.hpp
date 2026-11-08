@@ -46,8 +46,20 @@ struct hrr_value {
     hrr_angle angle[hrr_max_parts];
 };
 
-// k in [1, hrr_max_k], f its factorization.
-hrr_value hrr_eval(uint64_t k, const hrr_factors &f, u128 n) noexcept;
+// sqrt(1 - 24 n) modulo the odd primes p <= pmax, one per prime (docs/design/partitions.md 4.6, docs/proofs/partitions.md
+// 2): the rest's part q = p^l then has m_q = sqrt(1 - 24 n) (24 k / q)^-1 (mod q) whatever the 2- and 3-parts did to n,
+// so a term takes the root from the table instead of sqrtmod. root[p / 2]: either root; hrr_root_none: not a square,
+// hrr_root_div: p divides 1 - 24 n. Entries of composites and of 1, 3 are unused. pmax < 2^32.
+inline constexpr uint32_t hrr_root_none = 0xFFFFFFFFu, hrr_root_div = 0xFFFFFFFEu;
+struct hrr_roots {
+    const uint32_t *root = nullptr;
+    uint64_t pmax = 0;
+};
+// root[lo .. hi) (the odd numbers 2 i + 1 of the indices): their primes' roots for n; slices fill independently
+void hrr_roots_fill(uint32_t *root, uint64_t lo, uint64_t hi, u128 n) noexcept;
+
+// k in [1, hrr_max_k], f its factorization; R: the table where p <= R.pmax (the same value either way)
+hrr_value hrr_eval(uint64_t k, const hrr_factors &f, u128 n, const hrr_roots &R = {}) noexcept;
 
 // Square roots of v (an odd residue class) modulo prime powers: x^2 = v (mod 2^j) for v = 1 (mod 8), j >= 3; x^2 = v
 // (mod p^l) from a root r modulo the odd prime p (p not dividing v), by Hensel's lifting. q = p^l < 2^62.

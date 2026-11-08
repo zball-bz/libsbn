@@ -115,5 +115,37 @@ int main() {
         const uint64_t b = uint64_t((u128(1) + u128(24) * (k1 - n % k1)) % k1);
         CHECK(a == b);
     }
+    // the roots' table (sqrt(1 - 24 n) mod p, one per prime: m_q = sqrt(1 - 24 n) (24 k / q)^-1): the same values as
+    // without it, for every k to 3000 and random k to 2^20 (prime powers, 2- and 3-parts), n random and near 10^20; the
+    // table filled in three slices (the ranks' way)
+    {
+        static uint32_t root[(uint64_t(1) << 20) / 2 + 1];
+        const uint64_t pmax = uint64_t(1) << 20, entries = pmax / 2 + 1;
+        for (u128 n : {u128(5), u128(r()), (u128(r()) << 64) | r(), e20 + 7}) {
+            hrr_roots_fill(root, 0, entries / 3, n);
+            hrr_roots_fill(root, entries / 3, 2 * entries / 3, n);
+            hrr_roots_fill(root, 2 * entries / 3, entries, n);
+            const hrr_roots R{root, pmax};
+            auto same = [&](uint64_t k) {
+                const hrr_factors f = factor(k);
+                const hrr_value a = hrr_eval(k, f, n), b = hrr_eval(k, f, n, R);
+                CHECK_MSG(a.sign == b.sign && a.twos == b.twos && a.r3 == b.r3 && a.r2 == b.r2 && a.count == b.count,
+                          "k %llu: the table's shape differs", (unsigned long long)k);
+                const long double va = ours(a), vb = ours(b);
+                CHECK_MSG(fabsl(va - vb) <= 1e-15L * (1 + fabsl(va)), "k %llu: the table's value %.15Lg, without %.15Lg",
+                          (unsigned long long)k, vb, va);
+            };
+            for (uint64_t k = 1; k <= 3000; ++k) same(k);
+            for (int t = 0; t < 2000; ++t) {
+                uint64_t k = 1 + r() % pmax;
+                if (t % 4 == 1) k = (r() % 2 ? 9 : 4) * (1 + r() % 20000);
+                if (t % 4 == 2) {   // (a square of a prime in the table)
+                    const uint64_t ps[] = {5, 7, 11, 13, 97, 1009, 65537};
+                    k = ps[r() % 7] * ps[r() % 7] * (1 + r() % 50);
+                }
+                same(k);
+            }
+        }
+    }
     return gate::finish("hrr_gate");
 }
