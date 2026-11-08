@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// The Gamma family on the fp layer (docs/design/special-gamma.md 4.3; docs/proofs/gamma-fn.md): Gamma(x), 1/Gamma(x) and
+// log|Gamma(x)| for real x > 0 within 2^leps (fp contract: |z - f| < 2^leps), by Stirling's series.
+//
+//   z = x + r with r the least integer that takes z to zmin (beta p bits: the shift trades the series' terms against the
+//   rising factorial); S(z) = (z - 1/2) log z - z + log sqrt(2 pi) + sum_{k=1}^{N-1} c_k z^(1-2k), c_k = B_2k / (2k (2k-1)),
+//   the remainder below |c_N| z^(1-2N) (z real and positive); the sum by Horner in w = 1/z^2, each step on its own grid;
+//   rf(x, r) = x (x + 1) ... (x + r - 1) by rectangular splitting (blocks of m factors: each block's integer polynomial
+//   in x against x^0 .. x^m); Gamma = exp(S) / rf, 1/Gamma = rf exp(-S), log Gamma = S - log rf.
+//
+// The coefficients come from a context the caller holds (contract 01): built once for a precision p (gamma_ctx_query,
+// gamma_ctx_execute), read by every call whose working precision is at most p (with z shifted to the context's zmin).
+// The context's coefficients: exact Bernoulli numbers (special/bernoulli.hpp) where the exact value is shorter than the
+// bits the term needs, floats c_k = (-1)^(k+1) F_k zeta(2k) above (F_k = 2 (2k-2)! / (2 pi)^2k down a chain, zeta's
+// powers at fixed relative bits). A call without a context builds one for its precision on its frame.
+#pragma once
+#include "common/plan_shape.hpp"
+#include "common/status.hpp"
+#include "core/fp/format.hpp"
+#include "gen/entries.hpp"
+#include "team/exec.hpp"
+#include <cstdint>
+
+namespace sbn4::special {
+
+using limb = uint64_t;
+using fp::fx;
+using fp::fxr;
+
+// status{unsupported, size_limit, gamma_limit_x}: x at or above 2^60 (or p beyond gamma_max_p)
+enum : uint32_t { gamma_limit_x = 526, gamma_limit_p = 527 };
+static_assert(gamma_limit_x == spec::limit_gamma_x.id && gamma_limit_p == spec::limit_gamma_p.id);
+inline constexpr int64_t gamma_max_p = int64_t(1) << 24;   // bits
+
+struct gamma_limits {
+    uint64_t memory_bytes = 0;   // the value stack's bytes at most (0: no limit)
+    unsigned threads = 1;        // the team's ranks at most (the context's Bernoulli table, the products)
+};
+
+// One coefficient: c_k = (-1)^neg sum d[i] B^(i + e - len), d = limbs + off
+struct gamma_coef {
+    uint64_t off;
+    uint32_t len, neg;
+    int64_t e;
+};
+// The context (a view of the caller's storage)
+struct gamma_ctx {
+    int64_t p = 0;                      // the precision it serves (bits; calls at most this)
+    uint64_t zmin = 0;                  // calls shift x to z >= zmin
+    uint64_t n = 0;                     // coefficients c_1 .. c_(n-1) (coef[k], coef[0] unused)
+    const gamma_coef *coef = nullptr;
+    const limb *limbs = nullptr;
+    gamma_coef ls{};                    // log sqrt(2 pi) (absolute error below 2^-(p + 16))
+};
+
+// The context's plan (a job plan, contract 05)
+struct gamma_ctx_plan {
+    int64_t p;
+    uint64_t zmin, n, k0;      // k < k0: exact Bernoulli numbers; k >= k0: the float stream
+    uint64_t limbs;            // the coefficients' limbs
+    uint64_t storage_bytes;    // the caller's storage (coefficients, then limbs)
+    uint64_t frame_bytes;      // execution's frame
+    uint32_t threads, reserved;
+};
+SBN4_JOB_PLAN_SHAPE(gamma_ctx_plan, 64);
+
+// The context's query (pure): ok; insufficient below the limits' memory (needed = the quote); unsupported for p outside
+// [1, gamma_max_p] (gamma_limit_p).
+status gamma_ctx_query(int64_t p, const gamma_limits &, gamma_ctx_plan &) noexcept;
+// The context into storage (plan.storage_bytes, 8-byte aligned); e.stack plan.frame_bytes, e.team plan.threads ranks.
+status gamma_ctx_execute(const gamma_ctx_plan &, const exec &e, void *storage, gamma_ctx &out) noexcept;
+
+enum class gamma_fn : uint8_t { gamma = 0, rgamma = 1, lgamma = 2 };
+
+// z's room for f(x) within 2^leps (x > 0)
+int64_t gamma_need(const fx &x, int64_t leps, gamma_fn) noexcept;
+// The frame a call takes (x > 0; ctx: the context it would be given, or null)
+uint64_t gamma_frame(const fx &x, int64_t leps, gamma_fn, const gamma_ctx *ctx) noexcept;
+// out, z = f(x) within 2^leps for x > 0 (z: gamma_need limbs); with ctx when its p covers the working precision, else
+// a context built on the frame. ok; insufficient (memory_bytes, needed = gamma_frame) when e.stack's room is below it;
+// unsupported for x <= 0 (domain) or x >= 2^60 (gamma_limit_x).
+status gamma_call(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps, gamma_fn,
+                  const gamma_ctx *ctx = nullptr) noexcept;
+
+}  // namespace sbn4::special
