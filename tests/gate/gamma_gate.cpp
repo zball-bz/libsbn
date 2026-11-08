@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The Gamma family (special/gamma.hpp) against MPFR 4.2's values (tests/support/gamma_refs.hpp, tools/refs/gamma_refs.py):
-// Gamma, 1/Gamma and log|Gamma| at 64, 256, 1024 and 4096 bits for 8 arguments, each within 2^leps (leps = floor(log2
-// |f|) - p), with the context and without (one built on the frame); every call and every context in a frame of exactly
+// Gamma, 1/Gamma and log|Gamma| at 64, 256, 1024 and 4096 bits for 8 arguments (and their negatives to 1024 bits: the
+// reflection, log|Gamma|'s sign), each within 2^leps (leps = floor(log2 |f|) - p), with the context and without (one
+// built on the frame); every call and every context in a frame of exactly
 // its quote with a guard page after it; the limits. `extended` (config/extended.json gamma_extended): Gamma(x + 1) = x
 // Gamma(x) and log|Gamma(x + 1)| = log x + log|Gamma(x)| at 16384 bits.
 #include "special/gamma.hpp"
@@ -60,7 +61,7 @@ int64_t bits_of(const char *m) { return int64_t(std::strlen(m)) * 4 - (hexval(m[
 unsigned checked = 0;
 void one(const gamma_refs::ref &r, const gamma_ctx *ctx) {
     uint64_t xd[3] = {r.f0, r.f1, r.a};
-    const fx x{xd, r.a ? 1 : 0, r.a ? 3u : 2u};
+    const fx x{xd, r.a ? 1 : 0, (r.a ? 3u : 2u) | (r.xneg ? fp::sign_bit : 0)};
     const int64_t lf = r.exp + bits_of(r.m) - 1;   // floor(log2 |f|)
     const int64_t leps = lf - r.p;
     const gamma_fn fn = gamma_fn(r.fn);
@@ -68,12 +69,14 @@ void one(const gamma_refs::ref &r, const gamma_ctx *ctx) {
     guarded_frame g(need);
     std::vector<uint64_t> z(size_t(gamma_need(x, leps, fn)) + 1, 0x5555555555555555ull);
     fxr out{0, 0};
-    const status s = gamma_call(exec{g.f}, out, z.data(), x, leps, fn, ctx);
+    int sg = 0;
+    const status s = gamma_call(exec{g.f}, out, z.data(), x, leps, fn, ctx, &sg);
     CHECK_MSG(s.ok(), "fn %d p %lld a %llu ctx %d: status %d", r.fn, (long long)r.p, (unsigned long long)r.a, ctx ? 1 : 0, int(s.c));
     if (!s.ok()) return;
     CHECK_MSG(g.f.peak() <= need && g.f.used() == 0, "fn %d p %lld a %llu: frame %zu over the quote %llu", r.fn, (long long)r.p,
               (unsigned long long)r.a, g.f.peak(), (unsigned long long)need);
     CHECK_MSG(z.back() == 0x5555555555555555ull, "fn %d p %lld a %llu: z beyond gamma_need", r.fn, (long long)r.p, (unsigned long long)r.a);
+    CHECK_MSG(r.fn != 2 || sg == r.sign, "fn 2 p %lld a %s%llu: sign %d, MPFR %d", (long long)r.p, r.xneg ? "-" : "", (unsigned long long)r.a, sg, r.sign);
     std::vector<uint64_t> rv, dv(size_t(r.p / 64) + 16);
     const fx ref = ref_fx(r, rv);
     const fx zz{z.data(), out.e, out.ns};
@@ -115,15 +118,17 @@ int main(int argc, char **argv) {
                 }
         }
         {   // the limits
-            limb neg[2] = {1, 1};
             fxr o{0, 0};
             limb z[4];
             frame f;
-            CHECK(gamma_call(exec{f}, o, z, fx{neg, 1, 2 | fp::sign_bit}, -64, gamma_fn::gamma).about == subject::domain);
             limb big[1] = {limb(1) << 61};
             CHECK(gamma_call(exec{f}, o, z, fx{big, 1, 1}, -64, gamma_fn::gamma).value == gamma_limit_x);
             gamma_ctx_plan cp;
             CHECK(gamma_ctx_query(gamma_max_p + 1, gamma_limits{}, cp).value == gamma_limit_p);
+            limb m3[1] = {3};   // x = -3: a pole (1/Gamma = 0, Gamma and log|Gamma| unsupported)
+            CHECK(gamma_call(exec{f}, o, z, fx{m3, 1, 1 | fp::sign_bit}, -64, gamma_fn::gamma).about == subject::domain);
+            CHECK(gamma_call(exec{f}, o, z, fx{m3, 1, 1 | fp::sign_bit}, -64, gamma_fn::rgamma).ok() && !fp::len(o.ns));
+            CHECK(gamma_call(exec{f}, o, z, fx{m3, 0, 0}, -64, gamma_fn::lgamma).about == subject::domain);
         }
         std::printf("gamma_gate: %u values against MPFR, %.2f s\n", checked, gate::seconds() - t0);
         return gate::finish("gamma_gate");

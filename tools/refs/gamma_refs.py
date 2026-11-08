@@ -19,6 +19,7 @@ OUT = ROOT / 'tests/support/gamma_refs.hpp'
 GMP = Path('/home/dev/bigint/libsbn_v3/experiments/.work/gmp630_zen3_2026-10-07/install')
 AS = [0, 1, 2, 3, 10, 100, 1000, 123456]
 PS = [64, 256, 1024, 4096]
+NEG_PS = [64, 256, 1024]   # x = -(a + f) as well (the reflection)
 
 HELPER = r'''
 #include <gmp.h>
@@ -27,6 +28,7 @@ HELPER = r'''
 #include <stdlib.h>
 int main(int argc, char **argv) {
     unsigned long a = strtoul(argv[1], 0, 10);
+    int neg = atoi(argv[6]);
     unsigned long long f1 = strtoull(argv[2], 0, 16), f0 = strtoull(argv[3], 0, 16);
     long p = atol(argv[4]);
     int fn = atoi(argv[5]);
@@ -34,6 +36,7 @@ int main(int argc, char **argv) {
     mpz_t z; mpz_init(z);
     mpz_set_ui(z, a); mpz_mul_2exp(z, z, 64); mpz_add_ui(z, z, (unsigned long)f1); mpz_mul_2exp(z, z, 64); mpz_add_ui(z, z, (unsigned long)f0);
     mpfr_set_z(x, z, MPFR_RNDN); mpfr_div_2ui(x, x, 128, MPFR_RNDN);
+    if (neg) mpfr_neg(x, x, MPFR_RNDN);
     int sg = 0;
     if (fn == 0) mpfr_gamma(y, x, MPFR_RNDN);
     else if (fn == 1) { mpfr_set_prec(t, p + 160); mpfr_gamma(t, x, MPFR_RNDN); mpfr_ui_div(y, 1, t, MPFR_RNDN); }
@@ -44,7 +47,7 @@ int main(int argc, char **argv) {
     mpfr_mul_2si(m, m, (long)(p + 64) - (long)ex, MPFR_RNDN);
     mpz_t mi; mpz_init(mi); mpfr_get_z(mi, m, MPFR_RNDZ);
     char *s = mpz_get_str(NULL, 16, mi);
-    printf("%d %ld %s\n", mpfr_sgn(y) < 0 ? 1 : 0, (long)ex - (long)(p + 64), s);
+    printf("%d %ld %s %d\n", mpfr_sgn(y) < 0 ? 1 : 0, (long)ex - (long)(p + 64), s, sg < 0 ? -1 : 1);
     return 0;
 }
 '''
@@ -71,12 +74,13 @@ def main():
     rows = []
     try:
         for p in PS:
-            for a in AS:
-                f1, f0 = frac(a)
-                for fn in range(3):
-                    out = subprocess.run([str(helper), str(a), f'{f1:x}', f'{f0:x}', str(p), str(fn)], check=True,
-                                         capture_output=True, text=True).stdout.split()
-                    rows.append((p, a, f1, f0, fn, int(out[0]), int(out[1]), out[2]))
+            for neg in ([0, 1] if p in NEG_PS else [0]):
+                for a in AS:
+                    f1, f0 = frac(a)
+                    for fn in range(3):
+                        out = subprocess.run([str(helper), str(a), f'{f1:x}', f'{f0:x}', str(p), str(fn), str(neg)], check=True,
+                                             capture_output=True, text=True).stdout.split()
+                        rows.append((p, a, f1, f0, fn, int(out[0]), int(out[1]), out[2], neg, int(out[3])))
     finally:
         helper.unlink(missing_ok=True)
         src.unlink(missing_ok=True)
@@ -85,7 +89,8 @@ def main():
         '// SPDX-License-Identifier: LGPL-3.0-or-later',
         '// The Gamma family\'s reference values: written by tools/refs/gamma_refs.py from MPFR 4.2 (mpfr_gamma, mpfr_lgamma,',
         '// 1 / mpfr_gamma, correctly rounded at p + 96 bits), an independent implementation. x = a + (f1 2^64 + f0) / 2^128;',
-        '// fn 0 Gamma, 1 1/Gamma, 2 log|Gamma|; the value ~ (-1)^neg m 2^exp with m the hex integer of its top p + 64 bits.',
+        '// x negated when xneg; fn 0 Gamma, 1 1/Gamma, 2 log|Gamma|; the value ~ (-1)^neg m 2^exp with m the hex integer of',
+        '// its top p + 64 bits; sign: the sign of Gamma(x) (mpfr_lgamma\'s).',
         '// Test data; regenerate with the tool.',
         '#pragma once',
         '#include <cstdint>',
@@ -97,11 +102,12 @@ def main():
         '    int fn, neg;',
         '    int64_t exp;',
         '    const char *m;',
+        '    int xneg, sign;',
         '};',
         'inline constexpr ref refs[] = {',
     ]
-    for p, a, f1, f0, fn, neg, ex, m in rows:
-        lines.append(f'    {{{p}, {a}u, 0x{f1:x}u, 0x{f0:x}u, {fn}, {neg}, {ex}, "{m}"}},')
+    for p, a, f1, f0, fn, neg, ex, m, xneg, sg in rows:
+        lines.append(f'    {{{p}, {a}u, 0x{f1:x}u, 0x{f0:x}u, {fn}, {neg}, {ex}, "{m}", {xneg}, {sg}}},')
     lines += ['};', '}  // namespace gamma_refs', '']
     OUT.write_text('\n'.join(lines))
     print(f'{OUT}: {len(rows)} references')

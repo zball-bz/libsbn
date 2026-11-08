@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The Gamma family on the fp layer (docs/design/special-gamma.md 4.3; docs/proofs/gamma-fn.md): Gamma(x), 1/Gamma(x) and
-// log|Gamma(x)| for real x > 0 within 2^leps (fp contract: |z - f| < 2^leps), by Stirling's series.
+// log|Gamma(x)| for real x within 2^leps (fp contract: |z - f| < 2^leps), by Stirling's series; x < 0 by the reflection
+// Gamma(x) = pi / (sin(pi x) Gamma(1 - x)) (sin(pi x) from x's exact fraction f as sin(pi min(f, 1 - f))).
 //
 //   z = x + r with r the least integer that takes z to zmin (beta p bits: the shift trades the series' terms against the
 //   rising factorial); S(z) = (z - 1/2) log z - z + log sqrt(2 pi) + sum_{k=1}^{N-1} c_k z^(1-2k), c_k = B_2k / (2k (2k-1)),
@@ -51,6 +52,7 @@ struct gamma_ctx {
     const gamma_coef *coef = nullptr;
     const limb *limbs = nullptr;
     gamma_coef ls{};                    // log sqrt(2 pi) (absolute error below 2^-(p + 16))
+    gamma_coef pi{};                    // pi (absolute error below 2^-(p + 20))
 };
 
 // The context's plan (a job plan, contract 05)
@@ -72,14 +74,15 @@ status gamma_ctx_execute(const gamma_ctx_plan &, const exec &e, void *storage, g
 
 enum class gamma_fn : uint8_t { gamma = 0, rgamma = 1, lgamma = 2 };
 
-// z's room for f(x) within 2^leps (x > 0)
+// z's room for f(x) within 2^leps
 int64_t gamma_need(const fx &x, int64_t leps, gamma_fn) noexcept;
-// The frame a call takes (x > 0; ctx: the context it would be given, or null)
+// The frame a call takes (ctx: the context it would be given, or null)
 uint64_t gamma_frame(const fx &x, int64_t leps, gamma_fn, const gamma_ctx *ctx) noexcept;
-// out, z = f(x) within 2^leps for x > 0 (z: gamma_need limbs); with ctx when its p covers the working precision, else
-// a context built on the frame. ok; insufficient (memory_bytes, needed = gamma_frame) when e.stack's room is below it;
-// unsupported for x <= 0 (domain) or x >= 2^60 (gamma_limit_x).
+// out, z = f(x) within 2^leps (z: gamma_need limbs), *sign (if given) the sign of Gamma(x); with ctx when its p covers
+// the working precision, else a context built on the frame. At the poles (x = 0, -1, -2, ...) 1/Gamma is 0; Gamma and
+// log|Gamma| are unsupported (domain). ok; insufficient (memory_bytes, needed = gamma_frame) when e.stack's room is below
+// it; unsupported for |x| >= 2^60 (gamma_limit_x).
 status gamma_call(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps, gamma_fn,
-                  const gamma_ctx *ctx = nullptr) noexcept;
+                  const gamma_ctx *ctx = nullptr, int *sign = nullptr) noexcept;
 
 }  // namespace sbn4::special

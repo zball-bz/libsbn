@@ -193,7 +193,7 @@ ctx_shape ctx_shape_of(int64_t p, unsigned threads) noexcept {
     s.Lp = size_t((p + 128) / 64) + 4;
     s.coef_limbs = 0;
     for (uint64_t k = 1; k < s.N; ++k) s.coef_limbs += coef_limbs(s, k);
-    s.coef_limbs += s.Lp;   // log sqrt(2 pi)
+    s.coef_limbs += 2 * s.Lp;   // log sqrt(2 pi), pi
     s.jmax = 1;
     for (uint64_t k = s.K0; k < s.N; ++k) s.jmax = std::max(s.jmax, std::exp2((qbits(s, k) + 32) / (2.0 * double(k))));
     if (s.K0 > 2) {
@@ -246,7 +246,7 @@ template <bool M> size_t factorial(mem<M> &m, const exec &e, limb *r, uint64_t l
 }
 
 template <bool M> bool build_ctx(mem<M> &m, const exec &e, const ctx_shape &s, unsigned threads, limb *store_limbs,
-                                 gamma_coef *coef, gamma_coef &ls) noexcept {
+                                 gamma_coef *coef, gamma_coef &ls, gamma_coef &pis) noexcept {
     ops o{e};
     uint64_t at = 0;
     // pi, 2 pi, (2 pi)^2 at max(p, Q) + 128 bits
@@ -276,6 +276,8 @@ template <bool M> bool build_ctx(mem<M> &m, const exec &e, const ctx_shape &s, u
             ls = store(store_limbs, at, h);
         }
     }
+    // pi on the grid 2^-(p + 24)
+    if constexpr (!M) pis = store(store_limbs, at, trunc_view(pi, -s.p - 24));
     // k < K0: exact Bernoulli numbers, c_k = (-1)^(k+1) N_2k / (D_2k 2k (2k - 1))
     if (s.K0 > 2) {
         special::bernoulli_limits bl;
@@ -644,8 +646,8 @@ status gamma_ctx_query(int64_t p, const gamma_limits &lim, gamma_ctx_plan &pl) n
     mem<true> m;
     frame df;
     exec dummy{df};
-    gamma_coef ls{};
-    build_ctx(m, dummy, s, threads, nullptr, nullptr, ls);
+    gamma_coef ls{}, pis{};
+    build_ctx(m, dummy, s, threads, nullptr, nullptr, ls, pis);
     pl.frame_bytes = m.used + std::max<uint64_t>(sub_frame(int64_t(s.Lq) + 4, threads), s.bern_frame) +
                      sub_frame(int64_t(s.Lp) + 4, threads);
     {   // pi's plan frame (taken before the rest)
@@ -665,25 +667,95 @@ status gamma_ctx_execute(const gamma_ctx_plan &pl, const exec &e, void *storage,
     std::memset(coef, 0, (pl.n + 1) * sizeof(gamma_coef));
     frame_scope sc(e.stack);
     mem<false> m{e.stack};
-    gamma_coef ls{};
-    if (!build_ctx(m, e, s, pl.threads, limbs, coef, ls)) return status{code::insufficient, subject::memory_bytes, 0, pl.frame_bytes};
-    out = gamma_ctx{pl.p, pl.zmin, pl.n, coef, limbs, ls};
+    gamma_coef ls{}, pis{};
+    if (!build_ctx(m, e, s, pl.threads, limbs, coef, ls, pis)) return status{code::insufficient, subject::memory_bytes, 0, pl.frame_bytes};
+    out = gamma_ctx{pl.p, pl.zmin, pl.n, coef, limbs, ls, pis};
     return status{};
 }
 
+namespace {
+
+// x < 0: |x| = n + f (n integer, f the exact fraction); the reflection's numbers
+struct refl {
+    bool pole = false, odd = false;   // f = 0; n odd (Gamma(x) > 0 then)
+    fx f{nullptr, 0, 0};              // f (a view of x's fraction limbs)
+    double lf = 0;                    // log2 f' (f' = min(f, 1 - f)), from its top limb
+    bool upper = false;               // f > 1/2 (f' = 1 - f)
+    double ay = 0;                    // 1 + |x| as a double
+    double ly = 0, ls = 0;            // log2 Gamma(1 + |x|), log2 sin(pi f')
+};
+refl refl_of(const fx &x) noexcept {
+    refl r;
+    const int64_t n = fp::len(x.ns);
+    int64_t nf = x.e >= 1 ? n - x.e : n;   // fraction limbs d[0 .. nf)
+    if (nf <= 0) {
+        r.pole = true;
+        return r;
+    }
+    r.odd = x.e >= 1 ? (x.d[nf] & 1) != 0 : false;
+    int64_t ef = x.e >= 1 ? 0 : x.e;
+    while (nf && !x.d[nf - 1]) --nf, --ef;
+    if (!nf) {
+        r.pole = true;
+        return r;
+    }
+    r.f = fx{x.d, ef, uint64_t(nf)};
+    r.upper = ef == 0 && (x.d[nf - 1] >> 63) && !(x.d[nf - 1] == (limb(1) << 63) && [&] {
+                  for (int64_t i = 0; i < nf - 1; ++i)
+                      if (x.d[i]) return false;
+                  return true;
+              }());
+    const double fd = std::ldexp(double(x.d[nf - 1]), int(64 * (ef - 1))) + (nf > 1 ? std::ldexp(double(x.d[nf - 2]), int(64 * (ef - 2))) : 0);
+    const double fpd = r.upper ? 1.0 - fd : fd;
+    r.lf = fpd > 1e-300 ? std::log2(fpd) : 64.0 * double(ef - 1) + std::log2(double(x.d[nf - 1]));
+    double av = 0;
+    for (int64_t i = n - 1, k = 0; i >= 0 && k < 2; --i, ++k) av += std::ldexp(double(x.d[i]), int(64 * (x.e - n + i)));
+    r.ay = 1 + av;
+    r.ly = lgam2(r.ay);
+    r.ls = fpd > 1e-300 ? std::log2(std::sin(3.14159265358979323846 * std::min(fpd, 0.5))) : std::log2(3.14159265358979323846) + r.lf;
+    return r;
+}
+double lres_of(gamma_fn fn, double lg) noexcept {
+    return fn == gamma_fn::gamma ? lg : fn == gamma_fn::rgamma ? -lg : std::log2(std::max(std::fabs(lg * ln2), 1e-300));
+}
+// the reflection's working bits and the inner call's leps (Gamma(1 + |x|), or its log for lgamma)
+struct refl_plan {
+    int64_t pw, leps_y;
+    gamma_fn fy;
+    size_t L;   // a working value's limbs
+};
+refl_plan refl_plan_of(const refl &r, int64_t leps, gamma_fn fn) noexcept {
+    refl_plan q{};
+    const double lg = std::log2(3.14159265358979323846) - r.ls - r.ly;   // log2 |Gamma(x)|
+    const double lres = lres_of(fn, lg);
+    q.pw = fn == gamma_fn::lgamma ? -leps + 12 : int64_t(std::ceil(lres - double(leps))) + 12;
+    q.pw = std::max<int64_t>(q.pw, 16);
+    q.fy = fn == gamma_fn::lgamma ? gamma_fn::lgamma : gamma_fn::gamma;
+    q.leps_y = fn == gamma_fn::lgamma ? leps - 4 : int64_t(std::floor(r.ly)) - q.pw - 6;
+    q.L = size_t((double(q.pw) + 128 + std::fabs(r.ly) + std::fabs(r.ls)) / 64) + 8;
+    return q;
+}
+
+}  // namespace
+
 int64_t gamma_need(const fx &x, int64_t leps, gamma_fn fn) noexcept {
-    const double xv = xval(x);
-    const double lg = lgam2(xv);
-    const double lres = fn == gamma_fn::gamma ? lg : fn == gamma_fn::rgamma ? -lg : std::log2(std::max(std::fabs(lg * ln2), 1e-300));
+    double lres;
+    if (x.ns & fp::sign_bit) {
+        const refl r = refl_of(x);
+        if (r.pole) return 0;
+        lres = lres_of(fn, std::log2(3.14159265358979323846) - r.ls - r.ly);
+    } else {
+        lres = lres_of(fn, lgam2(xval(x)));
+    }
     const int64_t top = int64_t(std::floor((lres + 2) / 64)) + 1;   // |f| < B^top
     const int64_t k = top - ((leps - 2) >> 6);
     return k > 0 ? k + 2 : 0;
 }
 
-uint64_t gamma_frame(const fx &x, int64_t leps, gamma_fn fn, const gamma_ctx *ctx) noexcept {
+namespace {
+uint64_t positive_frame(const fx &x, int64_t leps, gamma_fn fn, const gamma_ctx *ctx) noexcept {
     const double xv = xval(x);
-    const double lg = lgam2(xv);
-    const double lres = fn == gamma_fn::gamma ? lg : fn == gamma_fn::rgamma ? -lg : std::log2(std::max(std::fabs(lg * ln2), 1e-300));
+    const double lres = lres_of(fn, lgam2(xv));
     const int64_t pw0 = fn == gamma_fn::lgamma ? -leps + 12 : int64_t(std::ceil(lres - double(leps))) + 12;
     uint64_t extra = 0, zmin = 0;
     gamma_ctx_plan cp{};
@@ -704,16 +776,47 @@ uint64_t gamma_frame(const fx &x, int64_t leps, gamma_fn fn, const gamma_ctx *ct
     run_call(m, dummy, c, g, x, leps, o, nullptr);
     return extra + m.used + sub_frame(int64_t(c.Lw) + 4, 1);
 }
+// the reflection's own takes (1 + |x|, 1 - f, pi f', sin, the inner result, products, logs) and pi's plan when the
+// context does not hold pi to the bits needed
+uint64_t refl_takes(const refl &r, const refl_plan &q, const gamma_ctx *ctx, uint64_t *pi_frame) noexcept {
+    const size_t nx = size_t(std::max<int64_t>(1, int64_t(q.L))) + 4;
+    uint64_t t = 0;
+    for (size_t k : {nx + 4, nx + 4, 2 * q.L + 8, 2 * q.L + 8, 2 * q.L + 8, 2 * q.L + 8, 2 * q.L + 8, 2 * q.L + 8, size_t(1)}) t += uint64_t(k + slack) * 8 + 63;
+    *pi_frame = 0;
+    if (!ctx || ctx->p < q.pw + 16) {
+        series::series_limits sl;
+        series::constant_plan cp;
+        if (series::constant_query(series::constant_id::pi, -q.pw - 24, sl, series::series_switches{}, cp).ok()) {
+            t += uint64_t(cp.limbs + int64_t(slack)) * 8 + 63;
+            *pi_frame = cp.frame_bytes;
+        }
+    }
+    (void)r;
+    return t;
+}
+}  // namespace
 
-status gamma_call(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps, gamma_fn fn, const gamma_ctx *ctx) noexcept {
-    if ((x.ns & fp::sign_bit) || !fp::len(x.ns)) return status{code::unsupported, subject::domain, 0, 0};
-    if (x.e >= 2 || (x.e == 1 && (x.d[fp::len(x.ns) - 1] >> 60))) return status{code::unsupported, subject::size_limit, gamma_limit_x, 0};
-    const uint64_t need = gamma_frame(x, leps, fn, ctx);
-    if (need > e.stack.room(1)) return status{code::insufficient, subject::memory_bytes, 0, need};   // (need counts 63 bytes of alignment per take)
+uint64_t gamma_frame(const fx &x, int64_t leps, gamma_fn fn, const gamma_ctx *ctx) noexcept {
+    if (!(x.ns & fp::sign_bit)) return positive_frame(x, leps, fn, ctx);
+    const refl r = refl_of(x);
+    if (r.pole) return 0;
+    const refl_plan q = refl_plan_of(r, leps, fn);
+    uint64_t pif = 0;
+    const uint64_t t = refl_takes(r, q, ctx, &pif);
+    // the inner call's argument 1 + |x|: its top two limbs (all the shapes read: xval's two limbs)
+    const int64_t n = fp::len(x.ns);
+    limb ad[2] = {0, 1};
+    if (x.e >= 1) ad[1] = x.d[n - 1] + 1, ad[0] = n >= 2 ? x.d[n - 2] : 0;
+    else ad[0] = x.e == 0 ? x.d[n - 1] : 0;
+    const fx y{ad, 1, 2};
+    return t + std::max<uint64_t>(pif, std::max<uint64_t>(positive_frame(y, q.leps_y, q.fy, ctx), sub_frame(int64_t(q.L) + 4, 1)));
+}
+
+namespace {
+status positive_call(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps, gamma_fn fn, const gamma_ctx *ctx) noexcept {
     frame_scope sc(e.stack);
     const double xv = xval(x);
-    const double lg = lgam2(xv);
-    const double lres = fn == gamma_fn::gamma ? lg : fn == gamma_fn::rgamma ? -lg : std::log2(std::max(std::fabs(lg * ln2), 1e-300));
+    const double lres = lres_of(fn, lgam2(xv));
     if (lres + 2 < double(leps)) {
         out = fxr{0, 0};
         return status{};
@@ -733,7 +836,88 @@ status gamma_call(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps, g
     }
     const call_shape c = call_shape_of(x, leps, fn, ctx->zmin);
     mem<false> m{e.stack};
-    if (!run_call(m, e, c, *ctx, x, leps, out, z)) return status{code::insufficient, subject::memory_bytes, 0, need};
+    if (!run_call(m, e, c, *ctx, x, leps, out, z)) return status{code::insufficient, subject::memory_bytes, 0, 0};
+    return status{};
+}
+}  // namespace
+
+status gamma_call(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps, gamma_fn fn, const gamma_ctx *ctx, int *sign) noexcept {
+    const int64_t n = fp::len(x.ns);
+    if (!n) {   // x = 0: a pole
+        if (sign) *sign = 1;
+        if (fn == gamma_fn::rgamma) return out = fxr{0, 0}, status{};
+        return status{code::unsupported, subject::domain, 0, 0};
+    }
+    if (x.e >= 2 || (x.e == 1 && (x.d[n - 1] >> 60))) return status{code::unsupported, subject::size_limit, gamma_limit_x, 0};
+    const uint64_t need = gamma_frame(x, leps, fn, ctx);
+    if (need > e.stack.room(1)) return status{code::insufficient, subject::memory_bytes, 0, need};   // (need counts 63 bytes of alignment per take)
+    if (!(x.ns & fp::sign_bit)) {
+        if (sign) *sign = 1;
+        return positive_call(e, out, z, x, leps, fn, ctx);
+    }
+    // x < 0: Gamma(x) = pi / (sin(pi x) Gamma(1 - x)), sin(pi x) = (-1)^(n+1) sin(pi f), sin(pi f) = sin(pi f') (docs/proofs/
+    // gamma-fn.md 9)
+    const refl r = refl_of(x);
+    if (sign) *sign = r.odd ? 1 : -1;
+    if (r.pole) {
+        if (fn == gamma_fn::rgamma) return out = fxr{0, 0}, status{};
+        return status{code::unsupported, subject::domain, 0, 0};
+    }
+    const refl_plan q = refl_plan_of(r, leps, fn);
+    const double lres = lres_of(fn, std::log2(3.14159265358979323846) - r.ls - r.ly);
+    if (lres + 2 < double(leps)) return out = fxr{0, 0}, status{};
+    frame_scope sc(e.stack);
+    mem<false> m{e.stack};
+    ops o{e};
+    const size_t nx = q.L + 4, L2 = 2 * q.L + 8;
+    limb *yz = m.take(nx + 4), *fz = m.take(nx + 4), *thz = m.take(L2), *sz = m.take(L2), *gz = m.take(L2), *pz = m.take(L2),
+         *lz = m.take(L2), *rz = m.take(L2), *wz = m.take(1);
+    // 1 + |x| exactly (the grid of x's lowest limb)
+    limb ow = 1;
+    const fx one{&ow, 1, 1};
+    const fx ax{x.d, x.e, uint64_t(n)};
+    const fx y = ops::add(yz, one, ax, 64 * (x.e - n) - 64);
+    // pi: the context's, or the constant engine's on the frame
+    fx pi{nullptr, 0, 0};
+    if (ctx && ctx->p >= q.pw + 16) {
+        pi = coef_fx(*ctx, ctx->pi);
+    } else {
+        series::series_limits sl;
+        series::constant_plan cp;
+        if (!series::constant_query(series::constant_id::pi, -q.pw - 24, sl, series::series_switches{}, cp).ok())
+            return status{code::insufficient, subject::memory_bytes, 0, need};
+        limb *pc = m.take(size_t(cp.limbs));
+        const fxr rp = series::constant_execute(cp, exec{e.stack, e.team}, pc);
+        pi = fx{pc, rp.e, rp.ns};
+    }
+    (void)wz;
+    // f' and sin(pi f') at relative pw + 8
+    const fx fp1 = r.upper ? ops::add(fz, one, r.f, 64 * (r.f.e - int64_t(fp::len(r.f.ns))) - 64, true) : r.f;
+    const fx th = o.mul(thz, trunc_view(pi, -q.pw - 24), fp1, int64_t(std::floor(r.lf + 1.66)) - q.pw - 12);
+    fxr sr{0, 0};
+    if (!fp::sin(e, sr, sz, th, int64_t(std::floor(r.ls)) - q.pw - 10).ok()) return status{code::insufficient, subject::memory_bytes, 0, need};
+    const fx s{sz, sr.e, sr.ns};
+    // the inner value: Gamma(1 + |x|) (relative pw + 6), or log Gamma(1 + |x|) on leps - 4
+    fxr gr{0, 0};
+    const status gs = positive_call(e, gr, gz, y, q.leps_y, q.fy, ctx);
+    if (!gs.ok()) return gs;
+    const fx g{gz, gr.e, gr.ns};
+    fx res{nullptr, 0, 0};
+    if (fn == gamma_fn::lgamma) {   // log pi - log sin(pi f') - log Gamma(1 + |x|)
+        const fx lp = o.log(lz, trunc_view(pi, leps - 16), leps - 4);
+        const fx lsn = o.log(pz, s, leps - 4);
+        const fx t = ops::add(thz, lp, lsn, leps - 3, true);
+        res = ops::add(rz, t, g, leps - 2, true);
+    } else {
+        const fx sg = o.mul(pz, s, g, int64_t(std::floor(r.ls + r.ly)) - q.pw - 4);
+        res = fn == gamma_fn::gamma ? o.div(rz, trunc_view(pi, -q.pw - 20), sg, leps - 1) : o.div(rz, sg, trunc_view(pi, -q.pw - 20), leps - 1);
+    }
+    if (!o.ok) return status{code::insufficient, subject::memory_bytes, 0, need};
+    const fx t = trunc_view(res, leps - 1);
+    std::memcpy(z, t.d, size_t(fp::len(t.ns)) * 8);
+    out = fxr{t.e, t.ns};
+    // the sign of the result: Gamma and 1/Gamma carry Gamma's sign; log|Gamma| is a log of a magnitude
+    if (fn != gamma_fn::lgamma && !r.odd && fp::len(out.ns)) out.ns ^= fp::sign_bit;
     return status{};
 }
 

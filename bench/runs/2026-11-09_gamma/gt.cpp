@@ -30,6 +30,7 @@ int main(int argc, char **argv) {
     if (!reg.create(o).ok()) return 5;
     const exec &e = reg.exec();
     const uint64_t as[] = {0, 1, 2, 3, 10, 100, 1000, 123456};
+    const bool negs[] = {false, true};
     unsigned bad = 0, checked = 0;
     for (long p : ps) {
         gamma_ctx_plan cp;
@@ -44,13 +45,13 @@ int main(int argc, char **argv) {
         const double tctx = now() - tc0;
         for (size_t i = cp.storage_bytes / 8 + 1; i < cst.size(); ++i) if (cst[i] != 0xC0FFEEull) { std::printf("p %ld: context storage overrun at +%zu\n", p, i - cp.storage_bytes / 8); break; }
         double tsum[3] = {0, 0, 0}; unsigned tn = 0;
-        for (uint64_t a : as) {
+        for (bool ng : negs) for (uint64_t a : as) {
             const size_t xl = size_t(p / 64) + 2;
             std::vector<uint64_t> xd(xl + 1);
             uint64_t s = 0x9E3779B97F4A7C15ull ^ (a * 1315423911ull) ^ uint64_t(p);
             for (size_t i = 0; i < xl; ++i) { s ^= s << 13; s ^= s >> 7; s ^= s << 17; xd[i] = s; }
             xd[xl] = a;
-            fx x{xd.data(), a ? 1 : 0, a ? uint64_t(xl + 1) : uint64_t(xl)};
+            fx x{xd.data(), a ? 1 : 0, (a ? uint64_t(xl + 1) : uint64_t(xl)) | (ng ? fp::sign_bit : 0)};
             mpfr_t mx, mf, mz, md;
             mpfr_inits2(mpfr_prec_t(64 * (xl + 2)), mx, (mpfr_ptr)0);
             to_mpfr(mx, x);
@@ -68,16 +69,18 @@ int main(int argc, char **argv) {
                     fxr r{0, 0};
                     frame_scope sc(e.stack);
                     const double t0 = now();
-                    const status st = gamma_call(e, r, z.data(), x, leps, gamma_fn(fn), withctx ? &ctx : nullptr);
+                    int sgn = 0;
+                    const status st = gamma_call(e, r, z.data(), x, leps, gamma_fn(fn), withctx ? &ctx : nullptr, &sgn);
                     const double dt = now() - t0;
                     if (withctx) tsum[fn] += dt;
                     for (size_t i = zn; i < z.size(); ++i) if (z[i] != 0xC0FFEEull) { std::printf("p %ld a %llu fn %d: z overrun (need %zu, written %zu)\n", p, (unsigned long long)a, fn, zn, size_t(fp::len(r.ns))); break; }
                     ++checked;
-                    if (!st.ok()) { std::printf("p %ld a %llu fn %d ctx %d: status %d\n", p, (unsigned long long)a, fn, withctx, int(st.c)); ++bad; continue; }
+                    if (!st.ok()) { std::printf("p %ld a %s%llu fn %d ctx %d: status %d\n", p, ng ? "-" : "", (unsigned long long)a, fn, withctx, int(st.c)); ++bad; continue; }
+                    if (fn == 2 && sgn != (sg < 0 ? -1 : 1)) { std::printf("p %ld a -%llu: sign %d, MPFR %d\n", p, (unsigned long long)a, sgn, sg); ++bad; }
                     to_mpfr(mz, fx{z.data(), r.e, r.ns});
                     mpfr_sub(md, mz, mf, MPFR_RNDN);
                     const double err = mpfr_zero_p(md) ? -1e9 : double(mpfr_get_exp(md) - 1) - double(leps);   // log2 |d| / 2^leps
-                    if (err >= 0) { std::printf("p %ld a %llu fn %d ctx %d: error 2^%.0f units over\n", p, (unsigned long long)a, fn, withctx, err); ++bad; }
+                    if (err >= 0) { std::printf("p %ld a %s%llu fn %d ctx %d: error 2^%.0f units over\n", p, ng ? "-" : "", (unsigned long long)a, fn, withctx, err); ++bad; }
                 }
             }
             ++tn;
