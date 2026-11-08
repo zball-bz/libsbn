@@ -377,6 +377,17 @@
    ]
   },
   {
+   "name": "bernoulli_extended",
+   "sources": [
+    {
+     "path": "tests/gate/bernoulli_gate.cpp"
+    }
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
    "name": "fp_team_extended",
    "sources": [
     {

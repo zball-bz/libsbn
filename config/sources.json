@@ -781,6 +781,13 @@
    "isa": "any"
   },
   {
+   "path": "src/special/bernoulli.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
    "path": "src/partitions/cospi.cpp",
    "language": "cxx",
    "group": "native",

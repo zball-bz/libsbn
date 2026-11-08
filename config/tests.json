@@ -991,6 +991,14 @@
    ]
   },
   {
+   "name": "bernoulli_gate",
+   "sources": [
+    {
+     "path": "tests/gate/bernoulli_gate.cpp"
+    }
+   ]
+  },
+  {
    "name": "series_facts_gate",
    "sources": [
     {

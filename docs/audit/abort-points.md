@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 287，precondition 326，trap 10，95 个文件。
+合计：invariant 287，precondition 337，trap 10，96 个文件。
 
 ## src/api/fp.hpp
 
@@ -851,6 +851,20 @@
 
 - invariant: trig basis: the plan's shape
 - precondition: trig basis: a 64-byte aligned block
+
+## src/special/bernoulli.cpp
+
+- precondition: bernoulli: N_n within its capacity
+- precondition: bernoulli: a composite's power within its bound
+- precondition: bernoulli: a factorial leaf within its bound
+- precondition: bernoulli: a nonzero mantissa
+- precondition: bernoulli: a planned division
+- precondition: bernoulli: a planned product
+- precondition: bernoulli: a power within its room
+- precondition: bernoulli: j^-n below one
+- precondition: bernoulli: pi as planned
+- precondition: bernoulli: pi's limbs
+- precondition: bernoulli: the fraction below the integer
 
 ## src/team/team.cpp
 

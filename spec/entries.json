@@ -323,6 +323,13 @@
    "value": "2097145",
    "kind": "scope",
    "derivation": "trig_basis_query: k at most plan::fp_trig_kmax()."
+  },
+  {
+   "id": 525,
+   "name": "bernoulli_n",
+   "value": "1048577",
+   "kind": "scope",
+   "derivation": "bernoulli_query: even n of [lo, hi] with lo <= hi <= 2^20 (the generator's odd powers j < 2^32 and the step divisor n (n - 1) < 2^64; the table's limbs, about n^2 log2 n / 256 bits, reach 2^40 bits near 2^20)."
   }
  ],
  "entries": [
@@ -2944,6 +2951,31 @@
    "chunkable": false,
    "guarantee": "worst_case_empirical",
    "proof": "docs/proofs/partitions.md",
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "bernoulli",
+   "tier": "C",
+   "function": "sbn4::special::bernoulli_execute",
+   "sizes": {
+    "n": [
+     0,
+     "bernoulli_n"
+    ]
+   },
+   "stack_bytes": {
+    "const": 262144
+   },
+   "params": {
+    "storage": "overwrite"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/bernoulli.md",
    "uses": [
     "mul_pq16",
     "mul_ntt48"
