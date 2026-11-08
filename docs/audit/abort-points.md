@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 277，precondition 325，trap 10，95 个文件。
+合计：invariant 280，precondition 326，trap 10，95 个文件。
 
 ## src/api/fp.hpp
 
@@ -357,6 +357,7 @@
 - precondition: pn: a shared value truncated to nothing
 - precondition: pn: a term within its accumulator
 - precondition: pn: an accumulator without overflow
+- precondition: pn: an angle's denominator below 2^40
 - precondition: pn: an fp call within the planned frame
 - precondition: pn: k / C < 1
 - precondition: pn: q R's window within sqrt 3's limbs
@@ -405,6 +406,7 @@
 
 ## src/plan/fexp_parts.cpp
 
+- invariant: fp burst: a leaf part's arena
 - invariant: fp burst: a power on the arena's top within its bound (×2)
 - invariant: fp exp: a leaf within its rooms
 - invariant: fp exp: a leaf's T within its room
@@ -419,8 +421,10 @@
 ## src/plan/fexp_parts.hpp
 
 - invariant: fp burst: Q within its room (×3)
+- invariant: fp burst: a forked node's power in the chunk's table
 - invariant: fp burst: the arena within its bound
 - invariant: fp burst: the arena within its bound (right first)
+- invariant: fp burst: the power table within its bound
 
 ## src/plan/fhyp.cpp
 

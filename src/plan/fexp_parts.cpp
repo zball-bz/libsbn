@@ -34,7 +34,20 @@ int blocks_of(int N) noexcept {
     m = m < 4 ? 4 : m > MMAX ? MMAX : m;
     return m > N + 1 ? N + 1 : m;
 }
-int64_t arena_of(int64_t Wd, int64_t cap, bool right_first, bool lazy) noexcept {
+// arena_of's tables (every entry kept): the folded chunk's (u of one limb, N0 terms), a deeper one's (L N <= Wd + 2)
+static int64_t table0(int64_t Wd, int64_t cap) noexcept {
+    const uint64_t N0 = terms_bits(-NFOLD_BITS, Wd);
+    int64_t t = 0;
+    for (int i = 0; (uint64_t(1) << i) < N0; ++i) t += std::min(cap + 1, (int64_t(1) << i) + 1);
+    return t;
+}
+static int64_t table1(int64_t Wd, int64_t cap) noexcept {
+    const uint64_t N1 = terms_for(1, Wd);
+    int64_t t = 0;
+    for (int j = 0; (uint64_t(1) << j) < N1; ++j) t += std::min(cap + 1, ((Wd + 2) >> j) + 1);
+    return t;
+}
+int64_t arena_of(int64_t Wd, int64_t cap, bool right_first, bool lazy, bool table) noexcept {
     // (left first: a node at depth d has at most 2N / 2^d terms, its pending left part as many; right first: the
     // pending right part at most half a node's, N / 2^max(d, 1)); upto: the depths 0 .. upto alone
     auto stack = [&](uint64_t N, auto &&sn, int upto = DEPTH) {
@@ -50,6 +63,7 @@ int64_t arena_of(int64_t Wd, int64_t cap, bool right_first, bool lazy) noexcept 
     const uint64_t N0 = terms_bits(-NFOLD_BITS, Wd), N1 = terms_for(1, Wd);   // (N0: the folded chunk's, the largest)
     auto s0 = [](uint64_t n, int) { return int64_t(n) + NFOLD_EXTRA; };
     auto s1 = [&](uint64_t, int d) { return d == 0 ? 2 * (Wd + 2) : (4 * (Wd + 2)) >> d; };
+    if (!table) return std::max(stack(N0, s0), stack(N1, s1));   // (a forked node's: the pending values alone)
     if (lazy) {
         // (lean, docs/proofs/fp-exp.md 26: the table's entries of at most cap / 2 limbs, each the double of the one
         // before, so at most cap + one limb each; a merge with a later entry squares it on the arena's top, cap + 1
@@ -69,12 +83,9 @@ int64_t arena_of(int64_t Wd, int64_t cap, bool right_first, bool lazy) noexcept 
         const int64_t a1 = t1 + std::max(stack(N1, s1), stack(N1, s1, d1) + cap + 1);
         return std::max(a0, a1);
     }
-    int64_t a0 = stack(N0, s0);
-    for (int i = 0; (uint64_t(1) << i) < N0; ++i) a0 += std::min(cap + 1, (int64_t(1) << i) + 1);
-    int64_t a1 = stack(N1, s1);
-    for (int j = 0; (uint64_t(1) << j) < N1; ++j) a1 += std::min(cap + 1, ((Wd + 2) >> j) + 1);
-    return std::max(a0, a1);
+    return std::max(stack(N0, s0) + table0(Wd, cap), stack(N1, s1) + table1(Wd, cap));
 }
+int64_t arena_table_of(int64_t Wd, int64_t cap) noexcept { return std::max(table0(Wd, cap), table1(Wd, cap)); }
 void mulx(ctx &c, limb *r, const limb *a, int64_t an, const limb *b, int64_t bn) noexcept {
     if (a == b && an == bn && an > 0) {
         const mul_need need = mul_need_of(size_t(an), size_t(an), true, c.rule);
@@ -347,7 +358,7 @@ namespace {
 // The real ring (exp, log): T one value; a chunk's factor num / den into an acc (u, d), a swapped chunk the other way
 struct real_ring {
     using T = val;
-    static constexpr int NT = 1, NW = 2, JMIN = 0;
+    static constexpr int NT = 1, NW = 2, NW_TAIL = 2, JMIN = 0;
     static constexpr bool LEAN_MERGE = true;
     static int64_t tl_extra(const bctx &B) noexcept { return 3 + B.tx; }
     static val rooms(limb *p, int64_t) noexcept { return val{p, 0, 0}; }
@@ -488,6 +499,9 @@ struct real_ring {
         std::memcpy(dn.p, Q.p, size_t(Q.n) * 8);
         dn.n = Q.n, dn.e = Q.e;
     }
+    static void merge_take(ctx &c) noexcept {
+        if (!c.b.prod) c.b.prod = c.e->stack.take<limb>(size_t(2 * c.g.cap + 2));
+    }
     static void combine(ctx &c, acc &o, acc &o0, acc &o1) noexcept {
         vmul(c, o.u, o0.u, o1.u);
         vmul(c, o.d, o0.d, o1.d);
@@ -496,21 +510,31 @@ struct real_ring {
         vmul(c, o.u, o.u, p.u);
         vmul(c, o.d, o.d, p.d);
     }
-    static ctx fork_child(const ctx &pc, const exec &pe, bool leafbufs) noexcept {
+    // leaf: a leaf part (its chunks one after the other on its ranks): lean's binary splitting (right first, the table's
+    // top squared up at its merges, the merges in place: the same values) on lean's buffers (part_quote::bufs_leaf)
+    static ctx fork_child(const ctx &pc, const exec &pe, bool leafbufs, bool leaf) noexcept {
         const unsigned w = pe.team.t ? pe.team.width : 1u;
         ctx c = pc;
         c.e = &pe;
         c.rule = mul_rule{pc.tu, w, false};
         c.S = slot_of(size_t(pc.g.cap), size_t(pc.g.cap), c.rule);
         c.b = bufs{};
-        c.b.prod = pe.stack.take<limb>(size_t(2 * pc.g.cap + 2));
-        if (leafbufs) {   // (a leaf, or one chunk: the chunks' own buffers)
-            c.b.ar = pe.stack.take<limb>(size_t(pc.g.arena));
-            c.b.lx = pe.stack.take<limb>(size_t(leaf_limbs(pc.g)));
-            c.b.lt = pe.stack.take<limb>(size_t(leaf_limbs(pc.g)));
+        if (leaf) {
+            SBN4_INVARIANT(pc.g.arena_leaf > 0, "fp burst: a leaf part's arena");
+            c.serial = true, c.g.lean = true, c.g.arena = pc.g.arena_leaf;
+            c.chunk_bytes = 0;
+        }
+        c.arena_tail = false;
+        if (leafbufs) {   // (a leaf, or one chunk: the chunks' own buffers, the arena and lx, lt last; else merge_take's
+                          // after its children)
+            c.b.prod = pe.stack.take<limb>(size_t(2 * pc.g.cap + 2));
             c.b.cn = pe.stack.take<limb>(size_t(pc.g.cap + 2));
             c.b.cd = pe.stack.take<limb>(size_t(pc.g.cap + 2));
             c.b.cs = pe.stack.take<limb>(size_t(pc.g.cap + 2));
+            c.b.ar = pe.stack.take<limb>(size_t(c.g.arena));
+            c.b.lx = pe.stack.take<limb>(size_t(leaf_limbs(c.g)));
+            c.b.lt = pe.stack.take<limb>(size_t(leaf_limbs(c.g)));
+            c.arena_tail = !leaf;
         }
         return c;
     }
@@ -536,7 +560,9 @@ double chunk_cost(uint64_t N, int64_t sb, int64_t cap) noexcept {
     return (1 + 8.0 / double(std::max<int64_t>(sb, 1))) * t + 0.5;
 }
 uint64_t chunk_out(const geo &g) noexcept { return take_bytes(uint64_t(g.cap + 2) * 8); }
-uint64_t chunks_bytes(const geo &g, const tuning &tu, unsigned w, int) noexcept { return chunks_bytes<real_ring>(g, tu, w); }
+uint64_t chunks_bytes(const geo &g, const tuning &tu, unsigned w, int, unsigned lw) noexcept {
+    return chunks_bytes<real_ring>(g, tu, w, lw);
+}
 
 int part_groups(const double *wt, int n, unsigned w, pgroup *g) noexcept {
     double total = 0;

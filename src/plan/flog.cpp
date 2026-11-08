@@ -45,6 +45,10 @@ geo lgeo_of(int64_t k, int method) noexcept {
     const int mb = method == M_DIOPH ? MMAX : blocks_of(atanh_terms(g.Wd, 128 * burst_stop(g.Wd)) + 2);
     g.ws = int64_t(mb + 3) * (g.Wd + 3) + 8;
     g.arena = arena_of(g.Wd, g.cap);
+    g.arena_leaf = arena_of(g.Wd, g.cap, true, true);   // (the leaf parts on a team)
+    g.table = arena_table_of(g.Wd, g.cap);
+    g.arena_fork = arena_of(g.Wd, g.cap, false, false, false);   // (a forked node's: the chunk's table)
+    g.arena_fork_leaf = arena_of(g.Wd, g.cap, true, false, false);
     return g;
 }
 template <class F>

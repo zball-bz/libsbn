@@ -234,7 +234,8 @@ l1 = ⌈log₂ M₁e^C + 2⌉（k = 1，tw = 0，r3 = 1）。
 **rank 帧的界（`mid_frame`）：**
 - 取用：最大中项 k = kbt + 1 的形状，twos 取 16，r3、r2 取使形状最大者，角数 15，fw 里 k 的位长取 64，lE 取最小（`mid_shape`）。每个形状对 k 单调不增，对这些参数单调，所以任何中项的取用都不超过它。可选的取用全取（√3 与 √2 都在，有角）。
 - 分支：k = 1 的拷贝（kbt = 0 时）、exp(C) 的根（kbt + 1 ≤ root_max 时，k 取 max(kbt + 1, 2)）、exp(C/k)（k 取 max(kbt + 1, root_max + 1)），各计量一次取大。exp 与根的结果长度在最小的 k 处最大。
-- 角：b = 31、1023、65535、2³⁹ + 1（cospi 的各段里最大的 b，hb 最大，保护位 g 最大，缓冲区最大）与 2⁴⁰ + 1（只走 fp 三角）。实际的项走 cospi 时，它的 fc 不大于界的 fc，b 不大于同段的 b，所以界的同一段也走 cospi；走三角的，界里的三角角覆盖它。
+- 角：b = 31、1023、65535、2³⁹ + 1（cospi 的各段里最大的 b，hb 最大，保护位 g 最大，缓冲区最大）。实际的项走 cospi 时，它的 fc 不大于界的 fc，b 不大于同段的 b，所以界的同一段也走 cospi。
+- fp 三角（2026-11-08 起单独计量）：b ≤ 12k ≤ 12N < 2⁴⁰（n ≤ `pn_n_max`；运行时 `SBN4_REQUIRE`），而 `cospi_min_limbs(b)` ≤ 1024，所以三角只在 fc < 1024 时出现。第二次计量用 fc 取 min(fc, 1023) 的形状和一个角 b = 65537（这个 fc 下走三角）；`mid_sub_max` 里三角的 limb 数也按 fc ≤ 1023。走三角的项 fc ≤ 1023，它的每个取用都不超过第二次计量的形状；它走 cospi 的角也不超过第一次。每个角的临时空间用完就退，所以角数不影响。两次取大。原来按最大中项的 fc 计三角（角 2⁴⁰ + 1）：rank 帧 1e10 时 6.2 MB、1e13 起 15.9 MB，现在 2.0 MB、5.6–5.8 MB（`bench/runs/2026-11-08_mtmem`）。
 - 子调用：乘积记 slot 的需要加补零的拷贝和 2L 的空间（`mid_mul_bytes`）；exp、根（n = 2、3、4、root_max：sqrt、cbrt、Newton，Newton 的帧与 n 无关）、cos、sin 记 `fp_inline_max` + 1 到界的 limb 数之间每个格子的计划的帧的最大值（`mid_sub_max`，查询时算一次，约 16 格每倍频程）。
 - rank 帧取阶段 C 的界与中项的界之大；rank 的累加器按最大中项的工作 limb 数。
 - 检查：pn_gate 的 W1 = W4、精确递推、高水位不超过报价；FLINT 探针 1e9–1e13（W1、W4，以及把大项门槛降到 200 limb 的 W4）与 FLINT 逐 limb 相同。worker 的栈在 1e13 W4（中项到 2¹⁵ limb）时用了 125 KB。

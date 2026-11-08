@@ -39,6 +39,19 @@ constexpr limb NFOLD = 15;    // burst: an integer part n <= NFOLD folded into t
                               // measured 2026-11-05: 1 -9 %, 3 -8 %, 8 -3 %, 12 -4 %, 16 -0.7 / +1.3 % at 8192 / 4102)
 constexpr int NFOLD_BITS = 4; // ceil(log2(NFOLD + 1)): the folded chunk's x < 2^NFOLD_BITS
 constexpr int64_t NFOLD_EXTRA = 1;   // its T's extra limbs: e^x < 2^((NFOLD + 1) log2 e) = 2^23.1
+// The parts' leaf width (2026-11-08, bench/runs/2026-11-08_mtmem): a part of fewer than 2 lw ranks runs its chunks (a
+// forked node's child its subtree) one after the other with its products on its ranks, the real ring's on lean's buffers
+// (right first, the table's top lazy, merges in place). 2 from 8 ranks and 2^20 working limbs: half the memory at the
+// speed of 1 or better (fp exp, medians of 1: on 16 ranks 1.00 at 1.8M limbs, 0.85 at 5.8M; on 8 1.02, 0.96); below
+// 2^20 limbs 1 (2: 1.13-1.16 at 578K), and on 4 ranks (2: 1.01-1.37). A probe build may force it (EXP_LEAF_W).
+constexpr unsigned leaf_w_for(unsigned w, int64_t Wd) noexcept {
+#ifdef EXP_LEAF_W
+    (void)w, (void)Wd;
+    return EXP_LEAF_W;
+#else
+    return w >= 8 && Wd >= (int64_t(1) << 20) ? 2 : 1;
+#endif
+}
 enum method_id : int { M_DIOPH = 1, M_BURST = 2, M_BASIS = 3, M_LEAN = 4 };   // (lean: burst on its live buffers only)
 
 inline int bitw(uint64_t v) noexcept { return 64 - __builtin_clzll(v | 1); }
@@ -83,13 +96,22 @@ inline int64_t team_stop(int64_t Ds, int64_t Wd, const exec &e, int shift) noexc
 // with s = 0 and no table) at N(0); a deeper chunk (D >= 1, L <= D: D N(D) < Wd + 2, so s n <= 2 (Wd + 2) n / N(D) and
 // entry i at most (Wd + 2) / 2^(np - 1 - i)) at N(1), the largest of theirs.
 // lazy (lean): the table's entries over cap / 2 limbs not kept, squared up at a merge on the arena's top
-int64_t arena_of(int64_t Wd, int64_t cap, bool right_first = false, bool lazy = false) noexcept;
+// table: the chunk's own power table on it (false: a forked node's, the pending values alone, the table the chunk's)
+int64_t arena_of(int64_t Wd, int64_t cap, bool right_first = false, bool lazy = false, bool table = true) noexcept;
+// the power table's part of arena_of (left first, every entry kept): a chunk's table within it
+int64_t arena_table_of(int64_t Wd, int64_t cap) noexcept;
 
 // ---- a run's sizes (limbs; plan/fexp.cpp's geo_of, plan/flog.cpp's) and buffers ----
 struct geo {
     int64_t k, WF, Wd, cap, pm, arena, ws;
     int method;          // (exp's and log's method_id; trig's geo holds its function here)
     bool lean = false;   // exp's lean step (leaf_limbs: LEAF_ROOM)
+    int64_t arena_leaf = 0;   // the real ring's leaf parts on a team (lean's arena: right first, the table's top lazy)
+    int64_t table = 0;        // the power table's bound (arena_table_of; 0: none): a part of one chunk on a team returns
+                              // its arena past the table when the chunk's top node forks (chunk_tq)
+    int64_t arena_fork = 0, arena_fork_leaf = 0;   // a forked binary-splitting child's arena: the pending values alone,
+                                                   // left first / lean's right first (the table the chunk's, whole and
+                                                   // read only; 0: arena / arena_leaf)
 };
 struct bufs {
     limb *T, *t, *acc, *y, *ws, *s, *sh, *q, *root, *prod, *P, *Q, *ar, *lx, *lt, *cn, *cd, *cs, *NUM, *DEN, *div, *v;
@@ -112,6 +134,10 @@ struct ctx {
                            // method's: no part's own buffers)
     frame::mark chunk_at{};   // lean (docs/proofs/fp-exp.md 26): the chunks' region (prod, ar, lx, lt, cn) of
     uint64_t chunk_bytes = 0; // chunk_bytes at chunk_at, the last take of the run's buffers; divide releases it
+    unsigned leaf_w = leaf_w_for(rule.threads, g.Wd);   // the run's parts' leaf width (by the run's width and limbs;
+                                                         // children copy it)
+    bool arena_tail = false;   // the arena, then the ring's NW_TAIL work buffers, are the frame's last takes (a part's
+                               // fork_child): chunk_tq's forking top node returns them past the table
 };
 // r (an + bn limbs) = a b exactly on the slot (a, b at most cap limbs each); a square (the same operand) on the square
 // route where its need is within the slot's or the frame's room (squares are 0.69-0.72 of products at 2048-65536 limbs,
@@ -216,11 +242,13 @@ status readings(int64_t &D, int &jc, int J, int64_t Dend, int64_t Wd, Room &&roo
 // differs: T (one value, or a signed pair), NT its values, NW the leaf's work buffers, JMIN a forked node's least split
 // exponent (the rotation's merge has no i^n from n = 4 on), tl_extra a pending left T's room past q + sb n bits, rooms /
 // at (T on consecutive rooms, on the work buffers), leaf, single (one term), merge (T = T_L Q_R 2^(sb n_R) + (i) u^n_L
-// T_R into out, the products into A and P: the work buffers, or in place); and for the chunks in parts: cx (the run's
+// T_R into out, the products into A and P: the work buffers, or in place), NW_TAIL (w[0 .. NW_TAIL): a part's work
+// buffers taken after its arena, chunk_tq); and for the chunks in parts: cx (the run's
 // context) and base (its ctx), acc (a product of factors: num / den, or (Ur + i Ui) / Dn) and NO its values, NBUF and
 // merge_bytes (a part's buffers past the common ones, for the quote), take_acc, identity, fold (one chunk into an acc on
 // one rank), team_one (one chunk on c's ranks: the acc = its factor), combine (o = o0 o1), apply (o *= p), fork_child (a
-// fork part's context: its slot and product room, the chunks' buffers for a leaf or a part of one chunk) ----
+// fork part's context: its slot, and for a leaf or a part of one chunk its product room and the chunks' buffers),
+// merge_take (a context's product room and merge temporaries where it has none: a forked part's, after its children) ----
 struct bctx {
     ctx *c;
     val u;
@@ -306,6 +334,7 @@ struct cspec {
                       // denominator on the up side; the rotation's exp(-i u 2^-sb) (the angle decreases)
 };
 constexpr int CHUNK_SPECS = 48;
+
 #ifndef EXP_CHUNKS_PAR_MIN
 #define EXP_CHUNKS_PAR_MIN 1   // the working limbs from which a team's chunks run in parts (measured: section 25)
 #endif
@@ -323,6 +352,7 @@ template <class R>
 struct part_quote {
     const geo &g;
     const tuning &tu;
+    unsigned lwid;   // the run's leaf width
     uint64_t slotb[team_max_width + 1] = {}, bnodeb[team_max_width + 1] = {}, bchildb[team_max_width + 1] = {},
              partb[team_max_width + 1] = {};
     uint64_t slot_at(unsigned w) noexcept {
@@ -339,44 +369,74 @@ struct part_quote {
     // a leaf's buffers: prod, ar, the NW work buffers, the ring's NBUF values (real: cn, cd, cs; rotation: cr, ci, cq and
     // the products' t0 .. t3)
     uint64_t bufs() const noexcept { return prod() + arena() + R::NW * lw() + R::NBUF * out(); }
-    uint64_t leaf(unsigned w) noexcept { return bufs() + slot_at(w); }
+    // a leaf part's buffers: the real ring's on lean's sizes (right first, the table's top lazy, merges in place)
+    uint64_t bufs_leaf() const noexcept {
+        if constexpr (R::LEAN_MERGE)
+            return prod() + take_bytes(uint64_t(g.arena_leaf) * 8) + R::NW * take_bytes(uint64_t(LEAF_ROOM) * 8) +
+                   R::NBUF * out();
+        else
+            return bufs();
+    }
+    uint64_t leaf(unsigned w) noexcept { return bufs_leaf() + slot_at(w); }
     // a binary-splitting node on w ranks (its context's buffers apart): one rank's (or a small node's) bs on the slot, or
-    // its 2 (NT + 1) outputs, then both children at once (any split) or its slot for the merges; a forked child: prod,
-    // the NW work buffers, its arena, the node
+    // its 2 (NT + 1) outputs, then both children at once (any split) or its slot for the merges. A forked child: one that
+    // splits on its ranks: prod, the NW work buffers, its arena and the slot; one that forks again: its children's
+    // outputs, then both children at once or prod and the slot for its merges (bs_fork_part: prod after its children)
+    // (a leaf child, fewer than 2 leaf_w ranks: its subtree one node after the other, its products on its ranks; the real
+    // ring's on lean's sizes)
     uint64_t bchild(unsigned w) noexcept {
-        if (!bchildb[w]) bchildb[w] = prod() + R::NW * lw() + arena() + bnode(w) + 1;
+        if (!bchildb[w]) {
+            const bool leaf = w < 2 * lwid, lean_leaf = R::LEAN_MERGE && leaf;
+            const int64_t ar = lean_leaf ? (g.arena_fork_leaf ? g.arena_fork_leaf : g.arena_leaf)
+                                         : (g.arena_fork ? g.arena_fork : g.arena);
+            const uint64_t on_ranks = prod() + R::NW * (lean_leaf ? take_bytes(uint64_t(LEAF_ROOM) * 8) : lw()) +
+                                      take_bytes(uint64_t(ar) * 8) + slot_at(w);
+            bchildb[w] = (leaf ? on_ranks : std::max(on_ranks, bfork(w, prod()))) + 1;
+        }
         return bchildb[w] - 1;
     }
-    uint64_t bnode(unsigned w) noexcept {
-        if (w <= 1) return slot_at(1);
-        if (bnodeb[w]) return bnodeb[w] - 1;
+    // a node that forks (w >= 2 leaf_w): its children's 2 (NT + 1) outputs, then both children at once (any split) or
+    // the merges on own (their product room, when not the caller's) and the slot
+    uint64_t bfork(unsigned w, uint64_t own) noexcept {
         uint64_t pr = 0;
-        for (unsigned a = 1; a < w; ++a) pr = std::max(pr, bchild(a) + bchild(w - a));
-        bnodeb[w] = std::max(slot_at(w), uint64_t(2 * (R::NT + 1)) * out() + std::max(pr, slot_at(w))) + 1;
+        for (unsigned a = lwid; a + lwid <= w; a += lwid) pr = std::max(pr, bchild(a) + bchild(w - a));
+        return uint64_t(2 * (R::NT + 1)) * out() + std::max(pr, own + slot_at(w));
+    }
+    uint64_t bnode(unsigned w) noexcept {
+        if (w < 2 * lwid) return slot_at(w);
+        if (!bnodeb[w]) bnodeb[w] = std::max(slot_at(w), bfork(w, 0)) + 1;
         return bnodeb[w] - 1;
     }
     // a part of w ranks: a leaf (one rank, its chunks), a part of one chunk (the leaf's buffers and the chunk's node), or
-    // its product room and the ring's merge temporaries, its children's 2 NO outputs, then both children at once (any
-    // split) or its slot for the merges
+    // its children's 2 NO outputs, then both children at once (any split) or its product room, the ring's merge
+    // temporaries and its slot for the merges (chunks_part: those after its children)
     uint64_t part(unsigned w) noexcept {
-        if (w <= 1) return leaf(1);
+        if (w < 2 * lwid) return leaf(w);
         if (partb[w]) return partb[w] - 1;
         uint64_t pr = 0;
-        for (unsigned a = 1; a < w; ++a) pr = std::max(pr, part(a) + part(w - a));
-        partb[w] = std::max(bufs() + bnode(w), prod() + R::merge_bytes(lw(), out()) + uint64_t(2 * R::NO) * out() +
-                                                   std::max(pr, slot_at(w))) + 1;
+        for (unsigned a = lwid; a + lwid <= w; a += lwid) pr = std::max(pr, part(a) + part(w - a));
+        partb[w] = std::max(one(w), uint64_t(2 * R::NO) * out() +
+                                        std::max(pr, prod() + R::merge_bytes(lw(), out()) + slot_at(w))) + 1;
         return partb[w] - 1;
+    }
+    // a part of one chunk on w >= 2 leaf_w ranks: the leaf's buffers, the arena and the NW_TAIL work buffers last: its
+    // splitting on its ranks (the slot), or its top node forks (the table alone kept, chunk_tq)
+    uint64_t one(unsigned w) noexcept {
+        if (!g.table) return bufs() + bnode(w);
+        const uint64_t tail = arena() + R::NW_TAIL * lw();
+        return bufs() - tail + std::max(tail + slot_at(w), take_bytes(uint64_t(g.table) * 8) + bfork(w, 0));
     }
 };
 // the run's frame for its chunks on w ranks (any of them, any split): the root's NO outputs, then one chunk's node on
 // the run's buffers, or its children's 2 NO outputs and both children at once or the run's slot for the merges (the
 // run's own buffers and slot: its own quote)
 template <class R>
-uint64_t chunks_bytes(const geo &g, const tuning &tu, unsigned w) noexcept {
+uint64_t chunks_bytes(const geo &g, const tuning &tu, unsigned w, unsigned lw = 0) noexcept {
     if (w <= 1 || g.Wd < EXP_CHUNKS_PAR_MIN) return 0;
-    part_quote<R> q{g, tu};
+    part_quote<R> q{g, tu, lw ? lw : leaf_w_for(w, g.Wd)};
+    if (w < 2 * q.lwid) return uint64_t(R::NO) * q.out() + q.slot_at(w);   // (the run's chunks one after the other)
     uint64_t pr = 0;
-    for (unsigned a = 1; a < w; ++a) pr = std::max(pr, q.part(a) + q.part(w - a));
+    for (unsigned a = q.lwid; a + q.lwid <= w; a += q.lwid) pr = std::max(pr, q.part(a) + q.part(w - a));
     return uint64_t(R::NO) * q.out() + std::max(q.bnode(w), uint64_t(2 * R::NO) * q.out() + std::max(pr, q.slot_at(w)));
 }
 // ---- the parts' allocation (section 25): the chunks into groups of ranks, a chunk costlier than the makespan T alone on
@@ -404,6 +464,12 @@ int chunk_split(cspec *cs, int n, unsigned w, unsigned &w0) noexcept;
 // 12 hold for any such tree (e_T(n) <= 5 n rho by the same induction; a child's stack within its arena) ----
 template <class R>
 void bs_team(bctx &B, typename R::T &T, val &Q, uint64_t a, uint64_t b, int64_t troom, int64_t qroom) noexcept;
+// a node of n terms on B's ranks forks (else bs on its ranks)
+inline bool bs_forks(const bctx &B, uint64_t n) noexcept {
+    const ctx &c = *B.c;
+    const unsigned w = c.e->team.t ? c.e->team.width : 1u;
+    return !(w < 2 * c.leaf_w || c.serial || n < EXP_BS_TEAM_MIN || is_leaf(B, n));
+}
 template <class R>
 struct bs_fork {
     const bctx *B;
@@ -422,24 +488,39 @@ void bs_fork_part(void *p, unsigned part, const exec &pe) {
     c.rule = mul_rule{pc.tu, w, false};
     c.S = slot_of(size_t(pc.g.cap), size_t(pc.g.cap), c.rule);
     c.b = bufs{};
-    c.b.prod = pe.stack.take<limb>(size_t(2 * pc.g.cap + 2));
+    c.arena_tail = false;
+    if (R::LEAN_MERGE && w < 2 * pc.leaf_w) {   // (a leaf child: lean's splitting on lean's sizes; the table is the chunk's)
+        c.serial = true, c.g.lean = true, c.g.arena = pc.g.arena_fork_leaf ? pc.g.arena_fork_leaf : pc.g.arena_leaf;
+        c.chunk_bytes = 0;
+    } else if (pc.g.arena_fork) {
+        c.g.arena = pc.g.arena_fork;
+    }
     bctx B = *j.B;
     B.c = &c;
-    for (int k = 0; k < R::NW; ++k) B.w[k] = pe.stack.take<limb>(size_t(leaf_limbs(pc.g)));
-    B.top = pe.stack.take<limb>(size_t(pc.g.arena)), B.end = B.top + pc.g.arena;
+    // a child that forks again holds only its children's outputs while they run: its merges' product room taken after
+    // them (bs_team); one that splits on its ranks: prod, the work buffers, its arena
+    if (!bs_forks(B, j.b[part] - j.a[part])) {
+        c.b.prod = pe.stack.take<limb>(size_t(2 * pc.g.cap + 2));
+        for (int k = 0; k < R::NW; ++k) B.w[k] = pe.stack.take<limb>(size_t(leaf_limbs(c.g)));
+        B.top = pe.stack.take<limb>(size_t(c.g.arena)), B.end = B.top + c.g.arena;
+    } else {
+        for (int k = 0; k < R::NW; ++k) B.w[k] = nullptr;
+        B.top = nullptr, B.end = nullptr;
+    }
     bs_team<R>(B, *j.T[part], *j.Q[part], j.a[part], j.b[part], j.troom[part], j.qroom[part]);
 }
 template <class R>
 void bs_team(bctx &B, typename R::T &T, val &Q, uint64_t a, uint64_t b, int64_t troom, int64_t qroom) noexcept {
     ctx &c = *B.c;
     const unsigned w = c.e->team.t ? c.e->team.width : 1u;
-    if (w <= 1 || c.serial || b - a < EXP_BS_TEAM_MIN || is_leaf(B, b - a)) return bs<R>(B, T, Q, a, b, troom, qroom);
-    const unsigned i0 = 63 - unsigned(__builtin_clzll(b - a - 1));
-    unsigned i = i0, w0 = 1;
+    const unsigned lw = c.leaf_w;
+    if (!bs_forks(B, b - a)) return bs<R>(B, T, Q, a, b, troom, qroom);
+    const unsigned i0 = 63 - unsigned(__builtin_clzll(b - a - 1)), u = w / lw;   // (u groups of lw ranks)
+    unsigned i = i0, w0 = lw;
     double best = 0;
     for (unsigned j = i0 + 1; j-- > unsigned(R::JMIN) && j + 6 >= i0;) {   // (the left's share s on w0 ranks: the
         const double s = std::ldexp(1.0, int(j)) / double(b - a);            // larger per-rank share least)
-        const unsigned v = std::clamp(unsigned(std::lround(double(w) * s)), 1u, w - 1);
+        const unsigned v = std::clamp(unsigned(std::lround(double(u) * s)), 1u, u - 1) * lw;
         const double m = std::max(s / double(v), (1 - s) / double(w - v));
         if (j == i0 || m < best * (1 - 1e-9)) best = m, i = j, w0 = v;
     }
@@ -451,10 +532,14 @@ void bs_team(bctx &B, typename R::T &T, val &Q, uint64_t a, uint64_t b, int64_t 
     typename R::T TL = R::rooms(out), TR = R::rooms(out);
     val QL{out(), 0, 0}, QR{out(), 0, 0};
     bs_fork<R> j{&B, {a, m}, {m, b}, {tl, troom}, {ql, qroom}, {&TL, &TR}, {&QL, &QR}};
-    part_quote<R> pq{c.g, *c.tu};
+    part_quote<R> pq{c.g, *c.tu, lw};
     exec_fork(*c.e, w0, size_t(pq.bchild(w0)), size_t(pq.bchild(w - w0)), bs_fork_part<R>, &j);
+    limb *const prod = c.b.prod;   // (a forked child's: its merges' product room now, where its children's frames were)
+    if (!prod) c.b.prod = c.e->stack.take<limb>(size_t(2 * c.g.cap + 2));
+    SBN4_INVARIANT(B.unit || B.pw[i].p, "fp burst: a forked node's power in the chunk's table");   // (no lean table here)
     R::merge(B, T, TL, TR, QR, TL, TR, i, nl, b - m, troom);   // (the products in place)
     vmul(c, Q, QL, QR);
+    c.b.prod = prod;
     SBN4_CHECKED_INVARIANT(Q.n <= qroom, "fp burst: Q within its room");
 }
 // One chunk's T and Q: exp((i) u 2^-sb) - 1 = T / Q to N terms (Q = the splitting's Q 2^(sb N), cut), the power table on
@@ -464,8 +549,18 @@ void chunk_tq(ctx &c, limb *const *ws, const val &u, int64_t sb, uint64_t N, int
               val &Q) noexcept {
     val pw[DEPTH];
     bctx B{&c, u, sb, false, N, pw, powers(c, u, N, pw), c.b.ar + c.g.arena, tx, {ws[0], ws[1], ws[2], ws[3]}};
-    if constexpr (Team) bs_team<R>(B, T, Q, 0, N, c.g.cap + 2, c.g.cap + 2);
-    else bs<R>(B, T, Q, 0, N, c.g.cap + 2, c.g.cap + 2);
+    if constexpr (Team) {
+        if (c.arena_tail && c.g.table && bs_forks(B, N)) {   // (the top forks: the table alone stays; the forked
+            SBN4_INVARIANT(B.top <= c.b.ar + c.g.table, "fp burst: the power table within its bound");   // children's
+            c.e->stack.rewind(frame::mark{size_t(reinterpret_cast<uint8_t *>(B.top) - c.e->stack.base())});   // frames
+            B.end = B.top;                                                                                  // from there)
+            for (int k = 0; k < R::NW_TAIL; ++k) B.w[k] = nullptr;   // (the tail: w[0 .. NW_TAIL))
+        }
+        c.arena_tail = false;
+        bs_team<R>(B, T, Q, 0, N, c.g.cap + 2, c.g.cap + 2);
+    } else {
+        bs<R>(B, T, Q, 0, N, c.g.cap + 2, c.g.cap + 2);
+    }
     shift_up(Q, sb * int64_t(N));
     cut_to(Q, c.cut);   // (a shift by sb N bits may add a limb: within the slot's shape again)
 }
@@ -477,12 +572,14 @@ struct chunk_fork {
     cspec *cs[2];
     int n[2];
     typename R::acc *o[2];
+    unsigned lw;   // the run's leaf width
 };
 template <class R>
 void chunk_fork_part(void *p, unsigned part, const exec &pe) {
     auto &j = *static_cast<chunk_fork<R> *>(p);
     const unsigned w = pe.team.t ? pe.team.width : 1u;
-    typename R::cx rc = R::fork_child(*j.parent, pe, w <= 1 || j.n[part] <= 1);
+    const bool leaf = w < 2 * j.lw;
+    typename R::cx rc = R::fork_child(*j.parent, pe, leaf || j.n[part] <= 1, leaf);
     chunks_part<R>(rc, j.cs[part], j.n[part], *j.o[part]);
 }
 // o (NO values of cap + 2 limbs) = the product of the chunks' factors: on rc's ranks in parts
@@ -490,20 +587,24 @@ template <class R>
 void chunks_part(typename R::cx &rc, cspec *cs, int n, typename R::acc &o) noexcept {
     ctx &c = R::base(rc);
     const unsigned w = c.e->team.t ? c.e->team.width : 1u;
-    if (w >= 2 && n == 1) return R::team_one(rc, cs[0], o);
-    if (w <= 1 || n <= 1) {
+    const unsigned lw = c.leaf_w;
+    if (w >= 2 * lw && n == 1) return R::team_one(rc, cs[0], o);
+    if (w < 2 * lw || n <= 1) {   // (a leaf: its chunks one after the other, their products on its ranks)
         R::identity(o);
         for (int i = 0; i < n; ++i) R::fold(rc, cs[i], o, i);
         return;
     }
-    unsigned w0 = 0;
-    const int n0 = chunk_split(cs, n, w, w0);
+    unsigned w0 = 0;   // (the split by groups of lw ranks; the rest of the ranks to the second part)
+    const int n0 = chunk_split(cs, n, w / lw, w0);
+    w0 *= lw;
     frame_scope scope(c.e->stack);
     typename R::acc o0 = R::take_acc(c), o1 = R::take_acc(c);
-    chunk_fork<R> j{&rc, {cs, cs + n0}, {n0, n - n0}, {&o0, &o1}};
-    part_quote<R> q{c.g, *c.tu};
+    chunk_fork<R> j{&rc, {cs, cs + n0}, {n0, n - n0}, {&o0, &o1}, lw};
+    part_quote<R> q{c.g, *c.tu, lw};
     exec_fork(*c.e, w0, size_t(q.part(w0)), size_t(q.part(w - w0)), chunk_fork_part<R>, &j);
-    R::combine(rc, o, o0, o1);
+    typename R::cx mc = rc;   // (a forked part's merge buffers now, where its children's frames were)
+    R::merge_take(mc);
+    R::combine(mc, o, o0, o1);
 }
 // o *= the chunks' factors: one after the other on one rank, in parts on a team
 template <class R>
@@ -525,8 +626,8 @@ void chunk(ctx &c, const val &u, int64_t sb, uint64_t N, val &up, val &dn, int64
 // up *= the chunks' numerators, dn *= their denominators (a swapped chunk the other way): one after the other on one
 // rank, in parts on a team
 void run_chunks(ctx &c, cspec *cs, int n, val &up, val &dn) noexcept;
-// the run's frame for its chunks on w ranks (chunks_bytes of the real ring)
-uint64_t chunks_bytes(const geo &g, const tuning &tu, unsigned w, int) noexcept;
+// the run's frame for its chunks on w ranks (chunks_bytes of the real ring); lw: the leaf width (0: leaf_w_for's)
+uint64_t chunks_bytes(const geo &g, const tuning &tu, unsigned w, int, unsigned lw = 0) noexcept;
 // the chunks a burst takes at most (the top limb's pieces and the doubling depths below B^-1)
 int chunk_specs_max(int64_t Wd) noexcept;
 

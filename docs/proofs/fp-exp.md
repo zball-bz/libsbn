@@ -502,10 +502,11 @@ limb、拆块的项数少 16 位、不查散列、对的 log 高一个 limb、ke
   - **空间**：左段的房间 tl、ql 用 bs 的公式（n = 2^j 项），右段用结点的房间（右段的 T、Q 不超过结点的界）。子部分里的串行
     bs 在子区间 [a', b') 上，深度 d 的结点至多 min(n', 2n'/2^d) ≤ min(N, 2N/2^d) 项：栈在区的栈部分之内（子部分的区不放平方表）。
     checked 构建照旧逐次核对 T、Q 在房间内、栈顶在区内。
-- **帧**（`part_quote`、`chunks_bytes`；任意拆分都在报价内）：叶 = prod、ar、lx、lt、cn、cd、cs 加 slot；bnode(w) = max(slot(w),
-  4 out + max(max_a [bchild(a) + bchild(w − a)], slot(w)))，bchild(w) = prod + lx + lt + ar + bnode(w)；部分 part(w) = max(叶的缓冲 +
-  bnode(w)，prod + 4 out + max(max_a [part(a) + part(w − a)], slot(w)))（a 遍历 1 .. w − 1）；根 = 2 out + max(bnode(w)，4 out +
-  max(max_a [part(a) + part(w − a)], slot(w)))。分叉的子帧来自 `exec_fork` 的两段（各自的报价）。
+- **帧**（`part_quote`、`chunks_bytes`；任意拆分都在报价内）：2026-11-08 起的结构见 §27（叶子宽度、用到时才拿的缓冲区）。
+  原来：叶 = prod、ar、lx、lt、cn、cd、cs 加 slot；bnode(w) = max(slot(w), 4 out + max(max_a [bchild(a) + bchild(w − a)], slot(w)))，
+  bchild(w) = prod + lx + lt + ar + bnode(w)；部分 part(w) = max(叶的缓冲 + bnode(w)，prod + 4 out + max(max_a [part(a) +
+  part(w − a)], slot(w)))（a 遍历 1 .. w − 1）；根 = 2 out + max(bnode(w)，4 out + max(max_a [part(a) + part(w − a)], slot(w)))。
+  分叉的子帧来自 `exec_fork` 的两段（各自的报价）。
 - **团队上的停止深度**（`team_stop`）：Ds << shift（在 Wd 以内）。块在部分里并行，余项的级数（§13 的 sinh，三角的 sin r、
   1 − cos r，atan、atanh 的级数）的标量步主要在一个 rank 上：W8、65536 limb 的 sin 级数占 15 %，atan 23 %。shift 实测 0 .. 3
   （4200、16384、65536 limb，8 和 16 个 rank）：exp 2（0.82–1.00 倍于 0）、log 1（0.93–1.00；它的读数副本随停止深度变长，
@@ -599,3 +600,60 @@ W4 在 2²² limb 没有可用的数：那次探针与 CPU 2–5 上别的工作
   它的整数 n(sb + L + 1) + 16 不超过约 370 个 limb。lean 的 leaf 空间取 `LEAF_ROOM` = 640，`is_leaf` 也按这个空间判断（实际不改变任何判断）。
 - 实测 2²² limb W1：lean 30.4V → 28.4V，lean + 乘积分 2 组 26.8V → 24.8V（峰值 22.5V），逐位相同。
 - 陷阱：三角的 geo 把函数编号放在 method 里，asin 的编号恰好等于 M_LEAN；所以 lean 用 geo 里单独的 `lean` 标志，不看 method。
+
+## 27. team 上块与分叉的内存（叶子宽度、用到时才拿的缓冲区，2026-11-08）
+
+主人 2026-11-08："你先对着比较小的点继续做一下优化吧，看看还有什么能做的，特别是多线程内存占用"。§25 的报价在 16 个 rank 上约
+670–770V（V = Wd limb），每个 rank 约 42V，比一个 rank 的整个 exp（约 50V）少不了多少。拆开看（182000 limb，16 个 rank）：
+16 个叶子各约 24V（slot 10.7V、arena 7.9V、prod 2V、cn/cd/cs 3V），15 个内部节点各约 19V。二叉树有 w 个叶子就有 w − 1 个
+内部节点，所有叶子同时在算，内部节点的缓冲区同时都在。
+
+**1. 内部节点用到时才拿（与原来逐位相同：只是缓冲区的位置）。**
+- 二分里分叉出去的子节点（`bs_fork_part`）：先按 `bs_forks`（与 `bs_team` 的判断相同）看它会不会再分叉。会：什么都不拿，
+  它的子节点算完后才在同一个帧里拿 prod 做合并（`bs_team`：合并只用 prod 和 slot，表是块的完整表，不现算）。不会（叶子、
+  不足 `EXP_BS_TEAM_MIN` 项）：照旧拿 prod、NW 个工作缓冲区和区。
+- 块的分份（`chunks_part`）：一个分成两半的份不在开始时拿 prod（三角还有 cmul 的 t0..t3、w[2]、w[3]），子份算完后才拿
+  （环的 `merge_take`）。
+- `exec_fork` 的子帧在 join 时退还（frame_scope），所以之后在同一个帧里拿到的就是子帧原来的地方。
+
+**2. 一个份只算一块、而且块的顶层节点会分叉时，只留幂表。**
+- 这种份（`fork_child` 的 leafbufs、不是叶子）按 prod、cn、cd、cs、区、工作缓冲区的次序拿（三角：prod、t0..t3、w[2]、w[3]、
+  cr、ci、cq、区、w[0]、w[1]），记 `arena_tail`。
+- `chunk_tq`（team 上）建完幂表后，如果顶层节点分叉，就把帧退回到表的末尾：区的其余部分（左段的栈）和工作缓冲区都还给
+  帧，分叉的子帧从那里开始。顶层节点分叉时不用栈和工作缓冲区：子节点用自己的。
+- **幂表的界**（`arena_table_of`）：就是 `arena_of` 里表的那一项，max(t0, t1)：折叠的块（u 一个 limb，N ≤ N0 项）每项
+  min(cap + 1, 2^i + 1)，更深的块（L N ≤ Wd + 2）从大到小每项 min(cap + 1, (Wd + 2)/2^j + 1)，`powers` 的每一项都在其中。运行时
+  核对表的末尾在界内（`SBN4_INVARIANT`，所有构建都查）。`arena_of` 原来就是"栈 + 表"，这里只是分开用。
+
+**3. 分叉的子节点的区不放表。** 它们用块的表（只读），自己的区只放待合并的值：`arena_of(…, table = false)` = 两族的栈部分
+（左段先：`arena_fork`；lean 的叶子右段先：`arena_fork_leaf`；三角两倍加 64，与它的区一样）。§25 的"空间"一段本来就是这样论证的
+（"子部分的区不放平方表"），原来的报价多算了表。
+
+**报价**（`part_quote`）：
+- bfork(w, own) = 2(NT + 1) out + max(max_a [bchild(a) + bchild(w − a)], own + slot(w))（分叉的节点：子节点的输出，然后两个子节点同时，
+  或合并：own 是还要拿的 prod）；bnode(w) = max(slot(w), bfork(w, 0))（顶层，prod 在调用者的缓冲区里；w < 2·lw 时 slot(w)）。
+- bchild(w)：叶子（w < 2·lw）= prod + NW 个工作缓冲区（lean：`LEAF_ROOM`）+ 不带表的区 + slot(w)；否则 max(prod + NW·lx + `arena_fork`
+  + slot(w)，bfork(w, prod))。
+- one(w)（一块的份）= 缓冲区 − 尾 + max(尾 + slot(w)，表 + bfork(w, 0))，尾 = 区 + NW_TAIL 个工作缓冲区。
+- part(w) = 叶子时 `bufs_leaf` + slot(w)，否则 max(one(w)，2 NO out + max(max_a [part(a) + part(w − a)]，prod + merge 的临时空间 + slot(w)))。
+- 根（`chunks_bytes`）不变。
+
+**叶子宽度 lw（`leaf_w_for`，ctx::leaf_w，计划的 `leaf_w`）：**
+- 一份的 rank 数小于 2·lw 时是叶子：它的块一个接一个算，乘积在它自己的 rank 上（slot 按它的宽度规划）；分叉的子节点也一样，
+  它的子树一个节点接一个节点算。
+- 份和分叉在 lw 个 rank 的整数倍处切开（`chunk_split` 按 lw 个 rank 一组，`bs_team` 的 w0 取 lw 的倍数），余下的 rank 归第二部分。
+- 实数环的叶子（exp、log）用 lean 的二分：先算右半（`bs_rf`）、幂表高于 cap/2 的项在合并时现算（叶子自己建表时）、合并在 T 自己
+  的空间里（`merge_rf`），缓冲区按 lean 的大小：arena 取 `arena_of(…, right_first, lazy)`（geo 的 `arena_leaf`），leaf 空间
+  `LEAF_ROOM`。这些都与原来的值逐位相同（§26）。转动环（三角）的叶子仍是原来的缓冲区。
+- 块的因子按叶子分组相乘，乘的次序随 lw 变；§25 的误差界对任何分组都成立，所以结果在误差之内，但不同 lw 之间不逐位相同
+  （与不同宽度之间一样）。
+- 规则：team 宽度 ≥ 8 且工作 limb ≥ 2²⁰ 时 lw = 2，否则 1。实测（fp exp，三个版本交替两轮，中位数相对 lw = 1）：16 个 rank 在
+  1.8M limb 时 1.00、5.8M 时 0.85，8 个 rank 1.02、0.95；182K、578K limb 时 1.13–1.21，4 个 rank 1.20–1.38，所以那里取 1。lw = 4、8
+  更省内存，但慢 0–85 %。
+- **阶梯：** burst 的报价超过限额时，先试叶子宽度 2、4、8（大于规则给的、且 team 至少有两个这么宽的叶子），每级只在报价更小
+  时出现，然后才是 lean 的几级。fp_team_gate 在 4 个和 8 个 rank 上沿着阶梯每一级都执行，并与一个 rank 的结果比较。
+
+**块的帧（`chunks_bytes`，182000 / 1830000 limb，16 个 rank）：** 原来 626V / 561V（lw = 1），1–3 之后 440V / 388V；lw = 2 时
+299V / 298V → 219V / 224V。端到端见 `bench/runs/2026-11-08_mtmem/README.md`。
+- 门：fp_team_gate 的 4、8 个 rank 走到了"只留幂表"（实数环 w = 2、3，三角 w = 2；临时计数核对过），native、checked、asan、tsan
+  通过；fp_team_extended 通过。

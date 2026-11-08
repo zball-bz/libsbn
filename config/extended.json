@@ -375,6 +375,21 @@
    "args": [
     "extended"
    ]
+  },
+  {
+   "name": "fp_team_extended",
+   "sources": [
+    {
+     "path": "tests/gate/fp_team_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ],
+   "args": [
+    "extended"
+   ]
   }
  ]
 }

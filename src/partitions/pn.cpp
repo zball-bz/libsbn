@@ -506,7 +506,9 @@ template <bool M> bool big_term(ctx<M> &c, const shared &S, const pn_plan &p, ui
             limb *P = c.take(h.fc), *cb = c.take(h.fc), *pp = c.take(2 * h.fc);
             for (unsigned i = 0; i < hv.count; ++i) {
                 const uint64_t a = hv.angle[i].num, b = hv.angle[i].den;
-                if (int64_t(h.fc) >= cospi_min_limbs(b) && b < (uint64_t(1) << 40)) {
+                // (b <= 12 k <= 12 N < 2^40 for n <= pn_n_max: the fp trig only below cospi's switch, fc < 1024)
+                SBN4_REQUIRE(b < (uint64_t(1) << 40), "pn: an angle's denominator below 2^40");
+                if (int64_t(h.fc) >= cospi_min_limbs(b)) {
                     cospi_run<M>(c, cb, h.fc, S.pi_fx(), a, b);
                 } else {
                     // theta = pi a / b (or pi (b - 2a) / 2b for the sine), fc + 1 fraction limbs; the fp cosine
@@ -637,7 +639,8 @@ uint64_t mid_sub_max(const pn_plan &p, const bigshape &h, const numbers &v) noex
         const int64_t e1 = exp_need_max(v.Cd, p.leps_e1) + ((p.leps_e1 - 2) >> 6);
         for (int64_t d = 0; d < 2; ++d) kr = std::max(kr, fp::root_need(fx{nullptr, e1 - d, 1}, k_root, lE));
     }
-    const int64_t kc = -((-64 * int64_t(h.fc) - 4 - 2) >> 6);
+    // (the fp trig runs below cospi's largest switch alone: fc < 1024)
+    const int64_t kc = -((-64 * std::min<int64_t>(int64_t(h.fc), 1023) - 4 - 2) >> 6);
     const int64_t top = class_up(std::max({kx, kr, kc}));
     uint64_t m = 0;
     auto at = [&](const status &s, uint64_t f) { m = std::max(m, s.ok() ? f : UINT64_MAX / 8); };
@@ -670,16 +673,24 @@ uint64_t mid_frame(const pn_plan &p, const shared &S) noexcept {
     mm.sub_max = mid_sub_max(p, h, S.v);
     nt::hrr_value hv{};
     hv.sign = 1, hv.twos = 16, hv.r3 = 1, hv.r2 = 1;
-    const uint64_t bs[5] = {31, 1023, 65535, (uint64_t(1) << 39) + 1, (uint64_t(1) << 40) + 1};
-    hv.count = 5;
-    for (unsigned i = 0; i < 5; ++i) hv.angle[i].num = 1, hv.angle[i].den = bs[i];
+    const uint64_t bs[4] = {31, 1023, 65535, (uint64_t(1) << 39) + 1};   // (the largest b of cospi's bands)
+    hv.count = 4;
+    for (unsigned i = 0; i < 4; ++i) hv.angle[i].num = 1, hv.angle[i].den = bs[i];
+    // the fp trig's path (fc < 1024, the angle past cospi's switch there): the bound shape with fc at most 1023
+    bigshape ht = h;
+    ht.fc = std::min<size_t>(h.fc, 1023);
+    nt::hrr_value hvt = hv;
+    hvt.count = 1, hvt.angle[0].den = 65537;
     uint64_t peak = 0;
     for (uint64_t k : {p.kbt + 1, std::max<uint64_t>(p.kbt + 1, 2), std::max<uint64_t>(p.kbt + 1, p.root_max + 1)}) {
         if (k > p.kb) continue;
-        ctx<true> c{1};
-        c.mid = &mm;
-        if (!big_term<true>(c, S, p, k, hv, nullptr, nullptr, p.rank_acc_limbs, &h) || c.failed) return UINT64_MAX / 8;
-        peak = std::max(peak, c.peak);
+        for (int trig = 0; trig < 2; ++trig) {
+            ctx<true> c{1};
+            c.mid = &mm;
+            if (!big_term<true>(c, S, p, k, trig ? hvt : hv, nullptr, nullptr, p.rank_acc_limbs, trig ? &ht : &h) || c.failed)
+                return UINT64_MAX / 8;
+            peak = std::max(peak, c.peak);
+        }
     }
     return peak;
 }

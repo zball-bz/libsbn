@@ -107,6 +107,8 @@ tgeo tgeo_of(int64_t k, int fn, bool basis = false) noexcept {
     const int mb = blocks_even(std::max(sc_terms(g.Wd, Rs), atan_terms(g.Wd, Rs)) + 2, MMAX);
     g.ws = int64_t(mb + 4) * (g.Wd + 3) + 8;
     g.arena = 2 * arena_of(g.Wd, g.cap) + 64;   // (the complex splitting: two T rooms a level; exp's bound twice)
+    g.table = arena_table_of(g.Wd, g.cap);       // (the same powers of the real u)
+    g.arena_fork = 2 * arena_of(g.Wd, g.cap, false, false, false) + 64;   // (a forked node's: the chunk's table)
     const bool c1 = fn == int(fp_trig_fn::asin) || fn == int(fp_trig_fn::acos);
     t.px = red ? twork(k, fn) + 3 * MX + 12 : c1 ? 2 * g.Wd + 8 : g.Wd + 4;   // (atan: pi / 2 in X; asin, acos: 1 -+ |x|)
     return t;
@@ -259,7 +261,7 @@ struct rot_ring {
     struct T {
         sval r, i;
     };
-    static constexpr int NT = 2, NW = 4, JMIN = 2;   // (a forked node splits at 2^j, j >= 2: no rotation in its merge)
+    static constexpr int NT = 2, NW = 4, NW_TAIL = 2, JMIN = 2;   // (a forked node splits at 2^j, j >= 2: no rotation in its merge)
     static int64_t tl_extra(const bctx &) noexcept { return 4; }
     static T rooms(limb *p, int64_t n) noexcept { return T{{val{p, 0, 0}, false}, {val{p + n, 0, 0}, false}}; }
     template <class F>
@@ -408,6 +410,14 @@ struct rot_ring {
         std::memcpy(o.Dn.p, D.p, size_t(D.n) * 8);
         o.Dn.n = D.n, o.Dn.e = D.e;
     }
+    static void merge_take(run_ctx &r) noexcept {   // (prod, cmul's t0 .. t3, w[2], w[3])
+        if (r.c.b.prod) return;
+        const int64_t cap = r.c.g.cap;
+        auto take = [&](int64_t n) { return r.c.e->stack.take<limb>(size_t(n)); };
+        r.c.b.prod = take(2 * cap + 2);
+        r.x.t0 = take(cap + 2), r.x.t1 = take(cap + 2), r.x.t2 = take(cap + 2), r.x.t3 = take(cap + 2);
+        r.w[2] = take(leaf_limbs(r.c.g)), r.w[3] = take(leaf_limbs(r.c.g));
+    }
     static void combine(run_ctx &r, acc &o, acc &o0, acc &o1) noexcept {   // (the merge's products on r's ranks)
         std::memcpy(o.Ur.v.p, o0.Ur.v.p, size_t(o0.Ur.v.n) * 8), o.Ur.v.n = o0.Ur.v.n, o.Ur.v.e = o0.Ur.v.e, o.Ur.neg = o0.Ur.neg;
         std::memcpy(o.Ui.v.p, o0.Ui.v.p, size_t(o0.Ui.v.n) * 8), o.Ui.v.n = o0.Ui.v.n, o.Ui.v.e = o0.Ui.v.e, o.Ui.neg = o0.Ui.neg;
@@ -418,7 +428,7 @@ struct rot_ring {
         cmul(r, o.Ur, o.Ui, p.Ur, p.Ui, false);
         vmul(r.c, o.Dn, o.Dn, p.Dn);
     }
-    static run_ctx fork_child(const run_ctx &pr, const exec &pe, bool leafbufs) noexcept {
+    static run_ctx fork_child(const run_ctx &pr, const exec &pe, bool leafbufs, bool leaf) noexcept {   // (no lean leaves)
         const unsigned w = pe.team.t ? pe.team.width : 1u;
         run_ctx r = pr;
         const int64_t cap = pr.c.g.cap;
@@ -426,14 +436,16 @@ struct rot_ring {
         r.c.rule = mul_rule{pr.c.tu, w, false};
         r.c.S = slot_of(size_t(cap), size_t(cap), r.c.rule);
         r.c.b = bufs{};
-        r.c.b.prod = pe.stack.take<limb>(size_t(2 * cap + 2));
-        auto take = [&](int64_t n) { return pe.stack.take<limb>(size_t(n)); };
-        r.x.t0 = take(cap + 2), r.x.t1 = take(cap + 2), r.x.t2 = take(cap + 2), r.x.t3 = take(cap + 2);
-        r.w[2] = take(leaf_limbs(pr.c.g)), r.w[3] = take(leaf_limbs(pr.c.g));
-        if (leafbufs) {   // (a leaf, or one chunk: the chunks' own buffers)
+        r.x.t0 = r.x.t1 = r.x.t2 = r.x.t3 = nullptr, r.w[2] = r.w[3] = nullptr;
+        r.c.arena_tail = false;
+        if (leafbufs) {   // (a leaf, or one chunk: the chunks' own buffers, the arena and w[0], w[1] last; else
+                          // merge_take's after its children)
+            merge_take(r);
+            auto take = [&](int64_t n) { return pe.stack.take<limb>(size_t(n)); };
+            r.x.cr = take(cap + 2), r.x.ci = take(cap + 2), r.x.cq = take(cap + 2);
             r.c.b.ar = take(pr.c.g.arena);
             r.w[0] = take(leaf_limbs(pr.c.g)), r.w[1] = take(leaf_limbs(pr.c.g));
-            r.x.cr = take(cap + 2), r.x.ci = take(cap + 2), r.x.cq = take(cap + 2);
+            r.c.arena_tail = !leaf;
         }
         return r;
     }
