@@ -23,6 +23,29 @@
 namespace sbn4::plan {
 
 namespace fparts {
+#ifdef EXP_PLAN_TRACE   // (measurement builds: the choices forced by the environment)
+inline int exp_force(const char *name) noexcept {
+    const char *v = std::getenv(name);
+    return v ? std::atoi(v) : 0;
+}
+inline int exp_force_tree() noexcept { static const int v = exp_force("EXP_FT"); return v; }
+inline int exp_force_part() noexcept { static const int v = exp_force("EXP_FP"); return v; }
+inline bool exp_loaded() noexcept { static const bool v = !exp_force("EXP_NOLOAD"); return v; }
+#define EXP_LOADED (exp_loaded())   // EXP_NOLOAD=1: forked parts on the unloaded rule
+#define EXP_TREE_FORCE (exp_force_tree())   // 1 never fork, 2 fork every node that may
+#define EXP_PART_FORCE (exp_force_part())   // 1 never split, 2 split down to one rank, 3 down to two
+#else
+#define EXP_TREE_FORCE 0
+#define EXP_PART_FORCE 0
+#define EXP_LOADED true
+#endif
+#ifdef EXP_CHUNK_TRACE
+struct trace_acc {   // (per thread: products by half-octave of their total, measured and predicted ns; leaves)
+    double meas[64], pred[64], leaf, sq[64];
+    uint64_t cnt[64], leaves;
+};
+inline thread_local trace_acc tacc{};
+#endif
 
 namespace xp = core::fp::xp;
 namespace tb = core::fp::gen;
@@ -131,6 +154,7 @@ struct ctx {
     uint64_t chunk_bytes = 0; // chunk_bytes at chunk_at, the last take of the run's buffers; divide releases it
     bool arena_tail = false;   // the arena, then the ring's NW_TAIL work buffers, are the frame's last takes (a part's
                                // fork_child): chunk_tq's forking top node returns them past the table
+    unsigned busy = 1;         // the call's team width: the ranks at work while a forked part runs (its choices' costs)
 };
 // r (an + bn limbs) = a b exactly on the slot (a, b at most cap limbs each); a square (the same operand) on the square
 // route where its need is within the slot's or the frame's room (squares are 0.69-0.72 of products at 2048-65536 limbs,
@@ -268,7 +292,16 @@ limb *powers(ctx &c, const val &u, uint64_t N, val *pw) noexcept;
 template <class R>
 void bs_rf(bctx &B, typename R::T &T, val &Q, uint64_t a, uint64_t b, int64_t troom, int64_t qroom) noexcept {
     ctx &c = *B.c;
-    if (is_leaf(B, b - a)) return R::leaf(B, T, Q, a, b, troom, qroom);
+    if (is_leaf(B, b - a)) {
+#ifdef EXP_CHUNK_TRACE
+        const auto l0 = std::chrono::steady_clock::now();
+        R::leaf(B, T, Q, a, b, troom, qroom);
+        tacc.leaf += std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - l0).count(), ++tacc.leaves;
+        return;
+#else
+        return R::leaf(B, T, Q, a, b, troom, qroom);
+#endif
+    }
     if (b - a == 1) return R::single(B, T, Q, a);
     const unsigned i = 63 - unsigned(__builtin_clzll(b - a - 1));
     const uint64_t m = a + (uint64_t(1) << i), nl = m - a, nr = b - m;
@@ -294,7 +327,16 @@ template <class R>
 void bs(bctx &B, typename R::T &T, val &Q, uint64_t a, uint64_t b, int64_t troom, int64_t qroom) noexcept {
     ctx &c = *B.c;
     if (c.serial) return bs_rf<R>(B, T, Q, a, b, troom, qroom);
-    if (is_leaf(B, b - a)) return R::leaf(B, T, Q, a, b, troom, qroom);
+    if (is_leaf(B, b - a)) {
+#ifdef EXP_CHUNK_TRACE
+        const auto l0 = std::chrono::steady_clock::now();
+        R::leaf(B, T, Q, a, b, troom, qroom);
+        tacc.leaf += std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - l0).count(), ++tacc.leaves;
+        return;
+#else
+        return R::leaf(B, T, Q, a, b, troom, qroom);
+#endif
+    }
     if (b - a == 1) return R::single(B, T, Q, a);
     const unsigned i = 63 - unsigned(__builtin_clzll(b - a - 1));
     const uint64_t m = a + (uint64_t(1) << i), nl = m - a;
@@ -325,6 +367,7 @@ struct cspec {
     double wt;        // its cost for the parts (chunk_cost)
     bool swap;        // its factor's inverse: the real ring's numerator on the dn side (log's chunks of either sign), its
                       // denominator on the up side; the rotation's exp(-i u 2^-sb) (the angle decreases)
+    int id = 0;       // its index before chunk_split moved it (the planner's memos)
 };
 constexpr int CHUNK_SPECS = 48;
 
@@ -367,7 +410,7 @@ struct part_quote {
         else
             return bufs();
     }
-    uint64_t leaf(unsigned w) noexcept { return bufs_leaf() + slot_at(w, true); }
+    uint64_t leaf(unsigned w) noexcept { return bufs_leaf() + slot_at(w, EXP_LOADED); }
 };
 // ---- the parts' allocation (section 25): the chunks into groups of ranks, a chunk costlier than the makespan T alone on
 // the fewest ranks within T (one chunk on r >= 2 ranks at PAR_EFF r times one rank's speed: 1.64-1.79 on 2 ranks,
@@ -397,36 +440,53 @@ int chunk_split(cspec *cs, int n, unsigned w, unsigned &w0) noexcept;
 // ranks, each on its subtree's sizes) or runs its subtree on all its ranks (bs, the products on the team), whichever the
 // predicted times (plan::mul_cost_ns, the series engine's estimate) favour; choices only: the values are within section
 // 25's bounds either way ----
-#ifdef EXP_PLAN_TRACE   // (measurement builds: the choices forced by the environment)
-inline int exp_force(const char *name) noexcept {
-    const char *v = std::getenv(name);
-    return v ? std::atoi(v) : 0;
-}
-inline int exp_force_tree() noexcept { static const int v = exp_force("EXP_FT"); return v; }
-inline int exp_force_part() noexcept { static const int v = exp_force("EXP_FP"); return v; }
-#define EXP_TREE_FORCE (exp_force_tree())   // 1 never fork, 2 fork every node that may
-#define EXP_PART_FORCE (exp_force_part())   // 1 never split, 2 split down to one rank, 3 down to two
-#else
-#define EXP_TREE_FORCE 0
-#define EXP_PART_FORCE 0
-#endif
 // a fork's own cost and the least serial estimate worth one: the series engine's (bsplit.md, 2026-11-02, W8)
 constexpr double EXP_FORK_NS = 20000, EXP_FORK_MIN_NS = 50000;
 // a chunk's tree: its terms, shift, u's limbs (0: e's unit series), the cap, T's extra limbs
 struct tshape {
     uint64_t N;
     int64_t sb, L, cap, extra;
+    int64_t ub;   // u's bits (a word chunk's piece: its width, 16 or 32 of the limb's 64)
     int64_t tr(uint64_t n) const noexcept { return std::min(cap + 2, qb(n, N) + limbs_of_bits(sb * int64_t(n)) + extra); }
     int64_t qr(uint64_t n) const noexcept { return std::min(cap + 2, qb(n, N) + 1); }
-    int64_t pw(uint64_t m) const noexcept { return L ? std::min(cap + 1, int64_t(m) * L + 1) : 0; }   // u^m's limbs
+    int64_t pw(uint64_t m) const noexcept { return L ? std::min(cap + 1, limbs_of_bits(int64_t(m) * ub) + 1) : 0; }   // u^m
     int64_t ul() const noexcept { return L ? L : 1; }
     bool leaf(uint64_t n) const noexcept {   // (is_leaf on lean's leaf room)
         return ul() <= LEAF_L && n <= leaf_len(ul()) && int64_t(n) * (limbs_of_bits(sb) + ul() + 1) + 16 <= LEAF_ROOM - 16;
     }
 };
+inline int64_t bits_of(const val &u) noexcept {   // (no limbs read: a bound family's u, every bit one)
+    return u.p && u.n ? 64 * (u.n - 1) + bitw(u.p[u.n - 1]) : 64 * u.n;
+}
 template <class R>
 tshape shape_of(const bctx &B) noexcept {
-    return tshape{B.N, B.sb, B.unit ? 0 : B.u.n, B.c->g.cap, R::tl_extra(B)};
+    return tshape{B.N, B.sb, B.unit ? 0 : B.u.n, B.c->g.cap, R::tl_extra(B), B.unit ? 0 : bits_of(B.u)};
+}
+// a square's predicted time over a product's of the same operands (squares are 0.69-0.72 of products at 2048-65536 limbs,
+// 2026-11-05: mulx; the power tables' squares at 1.83M limbs on one rank 0.66, bench/runs/2026-11-08_teamtree)
+constexpr double SQR_COST = 0.7;
+#ifdef EXP_PLAN_TRACE
+inline double exp_load_k() noexcept {
+    static const double v = std::getenv("EXP_LOADK") ? std::atof(std::getenv("EXP_LOADK")) : 0.5;
+    return v;
+}
+#define EXP_LOAD_K (exp_load_k())   // (measurement builds: the load factors' exponent)
+#else
+// the load factors' exponent: measured with every group running the same product at once, they overstate a part's mix
+// (its ranks at different sizes and passes); the parts' times at 182000 and 1830000 limbs on 8 and 16 ranks fit the
+// square root (bench/runs/2026-11-08_teamtree)
+#define EXP_LOAD_K 0.5
+#endif
+// a product's predicted time in a part: alone, times the measured load factor while `busy` ranks work (0: alone)
+inline double part_mul_ns(const tuning &tu, int64_t an, int64_t bn, unsigned w, unsigned busy) noexcept {
+    const double a = mul_cost_ns(tu, uint64_t(an), uint64_t(bn), w);
+    if (busy <= w || EXP_LOAD_K == 0) return a;
+    const double f = team_load_factor(uint64_t(an + bn), team_width_for(uint64_t(an + bn), w), busy);
+    return a * (EXP_LOAD_K == 0.5 ? std::sqrt(f) : std::pow(f, EXP_LOAD_K));
+}
+inline double part_pass_ns(int64_t n, unsigned busy) noexcept {   // a pass over n limbs on one rank
+    const double f = busy > 1 ? team_load_factor(uint64_t(n), 1, busy) : 1.0;
+    return 0.5 * double(n) * (EXP_LOAD_K == 0.5 ? std::sqrt(f) : std::pow(f, EXP_LOAD_K));
 }
 // predicted times of a chunk's subtrees (ns): a serial subtree by its levels (the left parts powers of two, memoized by
 // width), a merge's NT + NT + 1 products at the children's rooms and its passes, a leaf's Horner steps as products
@@ -436,29 +496,37 @@ struct tcost {
     tshape s;
     struct memo {
         unsigned w;
+        bool loaded;
         float p2[DEPTH];
-    } m[6];
+    } m[8];
     unsigned nm = 0;
-    double mul(int64_t an, int64_t bn, unsigned w) const noexcept { return mul_cost_ns(*tu, uint64_t(an), uint64_t(bn), w); }
-    double leaf_ns(uint64_t n) const noexcept {
+    unsigned busy = 1;   // the call's team width
+    // (loaded: a forked part's, the call's other ranks busy: the products' and passes' measured load factors)
+    double mul(int64_t an, int64_t bn, unsigned w, bool ld) const noexcept {
+        return part_mul_ns(*tu, an, bn, w, ld ? busy : 0);
+    }
+    double pass(int64_t n, bool ld) const noexcept {
+        return part_pass_ns(n, ld ? busy : 0);
+    }
+    double leaf_ns(uint64_t n, bool ld) const noexcept {
         double ns = 0;
         const double per = (double(s.sb) + double(bitw(s.N))) / 64.0;
         for (uint64_t t = 1; t <= n; ++t) {
             const int64_t tl = 1 + int64_t(double(t) * per);
-            ns += R::NT * (mul(tl, s.ul(), 1) + 0.5 * double(tl)) + 0.5 * double(qb(t, s.N));
+            ns += R::NT * (mul(tl, s.ul(), 1, ld) + pass(tl, ld)) + pass(qb(t, s.N), ld);
         }
         return ns;
     }
-    double merge_ns(unsigned i, uint64_t nl, uint64_t nr, unsigned w) const noexcept {
-        double ns = R::NT * mul(s.tr(nl), s.qr(nr), w) + mul(s.qr(nl), s.qr(nr), w);
-        if (s.L) ns += R::NT * mul(s.pw(uint64_t(1) << i), s.tr(nr), w);
-        return ns + 0.5 * double(2 * R::NT * s.tr(nl + nr));   // (the shift and the sum)
+    double merge_ns(unsigned i, uint64_t nl, uint64_t nr, unsigned w, bool ld) const noexcept {
+        double ns = R::NT * mul(s.tr(nl), s.qr(nr), w, ld) + mul(s.qr(nl), s.qr(nr), w, ld);
+        if (s.L) ns += R::NT * mul(s.pw(uint64_t(1) << i), s.tr(nr), w, ld);
+        return ns + pass(2 * R::NT * s.tr(nl + nr), ld);   // (the shift and the sum)
     }
-    void fill(float *p, unsigned w) const noexcept {   // p[i]: a subtree of 2^i terms, every i below DEPTH (O(DEPTH))
+    void fill(float *p, unsigned w, bool ld) const noexcept {   // p[i]: a subtree of 2^i terms, every i below DEPTH
         p[0] = 0;
         for (unsigned i = 1; i < DEPTH; ++i) {
             const uint64_t n = uint64_t(1) << i;
-            p[i] = float(s.leaf(n) ? leaf_ns(n) : merge_ns(i - 1, n / 2, n / 2, w) + 2 * double(p[i - 1]));
+            p[i] = float(s.leaf(n) ? leaf_ns(n, ld) : merge_ns(i - 1, n / 2, n / 2, w, ld) + 2 * double(p[i - 1]));
             if (n >= 2 * s.N) {   // (no larger subtree in the chunk)
                 for (unsigned k = i + 1; k < DEPTH; ++k) p[k] = p[i];
                 break;
@@ -467,28 +535,28 @@ struct tcost {
     }
     // (mul_cost_ns depends on the width through team_width_for alone up to 8 ranks: 2-3, 4-7, 8 cost alike)
     static unsigned wkey(unsigned w) noexcept { return w <= 1 ? 1 : w < 4 ? 2 : w < 8 ? 4 : w == 8 ? 8 : w; }
-    double p2(unsigned i, unsigned w) noexcept {   // a subtree of 2^i terms (memoized by width; a full memo recomputes)
-        w = wkey(w);
+    double p2(unsigned i, unsigned w, bool ld) noexcept {   // a subtree of 2^i terms (memoized by width; a full memo
+        w = wkey(w);                                         // recomputes)
         for (unsigned k = 0; k < nm; ++k)
-            if (m[k].w == w) return m[k].p2[i];
+            if (m[k].w == w && m[k].loaded == ld) return m[k].p2[i];
         if (nm == sizeof(m) / sizeof(m[0])) {
             float t[DEPTH];
-            fill(t, w);
+            fill(t, w, ld);
             return t[i];
         }
-        m[nm].w = w;
-        fill(m[nm].p2, w);
+        m[nm].w = w, m[nm].loaded = ld;
+        fill(m[nm].p2, w, ld);
         return m[nm++].p2[i];
     }
-    double serial_ns(uint64_t n, unsigned w) noexcept {   // [a, a + n) on w ranks, the products on them
+    double serial_ns(uint64_t n, unsigned w, bool ld) noexcept {   // [a, a + n) on w ranks, the products on them
         double ns = 0;
         while (n > 1 && !s.leaf(n)) {
             const unsigned i = 63 - unsigned(__builtin_clzll(n - 1));
             const uint64_t mm = uint64_t(1) << i;
-            ns += merge_ns(i, mm, n - mm, w) + p2(i, w);
+            ns += merge_ns(i, mm, n - mm, w, ld) + p2(i, w, ld);
             n -= mm;
         }
-        return ns + (n > 1 ? leaf_ns(n) : 0);
+        return ns + (n > 1 ? leaf_ns(n, ld) : 0);
     }
 };
 // a tree's choices, decided at its chunk's top: nodes in preorder, a fork's parts after it
@@ -517,7 +585,7 @@ struct slot_memo {   // (direct mapped: 512 entries of (shape class, width) -> b
         const uint64_t k = (uint64_t(shape) << 8 | width) + 1;
         const unsigned h = unsigned((k * 0x9E3779B97F4A7C15ull) >> 55);
         if (key[h] == k) return bytes[h];
-        const mul_rule rl{tu, width, false, true};   // (a forked part's: loaded)
+        const mul_rule rl{tu, width, false, EXP_LOADED};   // (a forked part's: loaded)
         key[h] = k;
         return bytes[h] = slot_bytes(slot_of(size_t(shape), size_t(shape), rl));
     }
@@ -584,13 +652,13 @@ void tree_split(uint64_t a, uint64_t b, unsigned w, unsigned lw, unsigned &i, un
 // the least predicted time of [a, b) on w ranks, its choices into P (node *idx; a fork's parts after it); bytes: the
 // node's frame as a forked part
 template <class R>
-double tree_best(tcost<R> &C, const tframe<R> &F, uint64_t a, uint64_t b, unsigned w, unsigned lw, bool may_fork, tplan &P,
-                 int &idx) noexcept {
+double tree_best(tcost<R> &C, const tframe<R> &F, uint64_t a, uint64_t b, unsigned w, unsigned lw, bool may_fork, bool ld,
+                 tplan &P, int &idx) noexcept {
     SBN4_INVARIANT(P.count < TREE_NODES, "fp burst: a tree's nodes within the plan");
     idx = int(P.count);
     tnode &N0 = P.n[P.count++];
     N0 = tnode{a, b, w, 0, 0, {-1, -1}, false, F.serial(b - a, w)};
-    const double ser = C.serial_ns(b - a, w);
+    const double ser = C.serial_ns(b - a, w, ld);
     if (!may_fork || w < 2 * lw || b - a < 2 || F.s.leaf(b - a) || (EXP_TREE_FORCE != 2 && ser < EXP_FORK_MIN_NS) ||
         EXP_TREE_FORCE == 1)
         return ser;
@@ -600,9 +668,9 @@ double tree_best(tcost<R> &C, const tframe<R> &F, uint64_t a, uint64_t b, unsign
     const unsigned mark = P.count;
     if (P.count + 2 > TREE_NODES) return ser;
     int i0 = -1, i1 = -1;
-    const double fl = tree_best<R>(C, F, a, m, w0, lw, true, P, i0);
-    const double fr = tree_best<R>(C, F, m, b, w - w0, lw, true, P, i1);
-    const double f = C.merge_ns(i, m - a, b - m, w) + EXP_FORK_NS + std::max(fl, fr);
+    const double fl = tree_best<R>(C, F, a, m, w0, lw, true, true, P, i0);   // (forked parts: loaded)
+    const double fr = tree_best<R>(C, F, m, b, w - w0, lw, true, true, P, i1);
+    const double f = C.merge_ns(i, m - a, b - m, w, ld) + EXP_FORK_NS + std::max(fl, fr);
     if (EXP_TREE_FORCE != 2 && f >= ser) {
         P.count = mark;
         return ser;
@@ -638,7 +706,7 @@ void bs_fork_part(void *p, unsigned part, const exec &pe) {
     const uint64_t n = N.b - N.a;
     ctx c = pc;
     c.e = &pe;
-    c.rule = mul_rule{pc.tu, w, false, true};   // (the other ranks busy: the loaded rule, docs/design/bsplit.md 3.10)
+    c.rule = mul_rule{pc.tu, w, false, EXP_LOADED};   // (the other ranks busy: the loaded rule, bsplit.md 3.10)
     c.S = slot_of(size_t(j.F->sshape(n)), size_t(j.F->sshape(n)), c.rule);
     c.b = bufs{};
     c.arena_tail = false;
@@ -686,22 +754,62 @@ template <class R, bool Team>
 void chunk_tq(ctx &c, limb *const *ws, const val &u, int64_t sb, uint64_t N, int64_t tx, typename R::T &T,
               val &Q) noexcept {
     val pw[DEPTH];
+#ifdef EXP_CHUNK_TRACE
+    const auto c0 = std::chrono::steady_clock::now();
+#endif
     bctx B{&c, u, sb, false, N, pw, powers(c, u, N, pw), c.b.ar + c.g.arena, tx, {ws[0], ws[1], ws[2], ws[3]}};
+#ifdef EXP_CHUNK_TRACE
+    const auto c1 = std::chrono::steady_clock::now();
+    struct ctrace {   // (one line per chunk: the table's and the tree's predicted and measured ms)
+        ctx &c;
+        const bctx &B;
+        std::chrono::steady_clock::time_point c0, c1;
+        ~ctrace() {
+            const auto c2 = std::chrono::steady_clock::now();
+            const unsigned w = c.e->team.t ? c.e->team.width : 1u;
+            tcost<R> C{c.tu, shape_of<R>(B), {}, 0, c.busy};
+            double tab = 0;
+            for (int np = 1; (uint64_t(1) << np) < B.N && C.s.L; ++np) {
+                const int64_t l = C.s.pw(uint64_t(1) << (np - 1));
+                tab += SQR_COST * part_mul_ns(*c.tu, l, l, w, c.rule.loaded ? c.busy : 0);
+            }
+            auto ms = [](auto d) { return std::chrono::duration<double, std::milli>(d).count(); };
+            std::fprintf(stderr, "ct w %u ld %d serial %d N %llu sb %lld L %lld: table pred %.3f took %.3f, tree pred(serial) %.3f "
+                         "took %.3f\n", w, int(c.rule.loaded), int(c.serial), (unsigned long long)B.N, (long long)B.sb,
+                         (long long)C.s.L, tab / 1e6, ms(c1 - c0), C.serial_ns(B.N, w, c.rule.loaded) / 1e6, ms(c2 - c1));
+            const uint64_t ll = leaf_len(C.s.ul());
+            std::fprintf(stderr, "   leaves %llu took %.3f ms, pred %.3f ms;", (unsigned long long)tacc.leaves, tacc.leaf / 1e6,
+                         double(tacc.leaves) * C.leaf_ns(ll, c.rule.loaded) / 1e6);
+            for (int k = 0; k < 64; ++k)
+                if (tacc.cnt[k])
+                    std::fprintf(stderr, " [2^%.1f] %llu: %.2f/%.2f", k / 2.0, (unsigned long long)tacc.cnt[k], tacc.meas[k] / 1e6,
+                                 tacc.pred[k] / 1e6);
+            std::fprintf(stderr, "\n");
+            tacc = trace_acc{};
+        }
+    } ctr{c, B, c0, c1};
+#endif
     if constexpr (Team) {
         // the tree's choices (docs/design/fp-team-tree.md): the least predicted time; the top's fork within the frame
         const unsigned w = c.e->team.t ? c.e->team.width : 1u;
-        tcost<R> C{c.tu, shape_of<R>(B), {}, 0};
+        tcost<R> C{c.tu, shape_of<R>(B), {}, 0, c.busy};
         slot_memo sm;
         const tframe<R> F{C.s, c.tu, &sm};
         tplan P;
         int root = 0;
-        [[maybe_unused]] const double est = tree_best<R>(C, F, 0, N, w, 1, !c.serial, P, root);
+        [[maybe_unused]] const double est = tree_best<R>(C, F, 0, N, w, 1, !c.serial, c.rule.loaded, P, root);
         tnode &top = P.n[root];
         const bool tail = c.arena_tail && c.g.table;
         if (top.fork) {   // (the frame's room, with the arena past the table when it returns: else on all ranks)
             const uint64_t held = tail ? c.e->stack.used() - size_t(reinterpret_cast<uint8_t *>(B.top) - c.e->stack.base()) : 0;
             const tnode &l = P.n[top.child[0]], &r = P.n[top.child[1]];
             const uint64_t need = F.outs(l.b - l.a, r.b - r.a) + take_bytes(l.bytes) + take_bytes(r.bytes) + 64;
+#ifdef EXP_TREE_TRACE
+            if (need > c.e->stack.room(64) + held)
+                std::fprintf(stderr, "tree fork refused: need %llu room %llu held %llu (frame %llu used %llu)\n",
+                             (unsigned long long)need, (unsigned long long)c.e->stack.room(64), (unsigned long long)held,
+                             (unsigned long long)(c.e->stack.used() + c.e->stack.room(1)), (unsigned long long)c.e->stack.used());
+#endif
             if (need > c.e->stack.room(64) + held) top.fork = false, P.count = 1;
         }
         if (top.fork && tail) {   // (the top forks: the table alone stays; the forked children's frames from there)
@@ -719,7 +827,7 @@ void chunk_tq(ctx &c, limb *const *ws, const val &u, int64_t sb, uint64_t N, int
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         std::fprintf(stderr, "tree nt %d w %u N %llu sb %lld L %lld cap %lld: serial %.3f ms, best %.3f ms (%s, %u nodes), took %.3f ms\n",
                      R::NT, w, (unsigned long long)N, (long long)sb, (long long)C.s.L, (long long)C.s.cap,
-                     C.serial_ns(N, w) / 1e6, est / 1e6, top.fork ? "fork" : "serial", P.count, ms);
+                     C.serial_ns(N, w, c.rule.loaded) / 1e6, est / 1e6, top.fork ? "fork" : "serial", P.count, ms);
 #endif
     } else {
         bs<R>(B, T, Q, 0, N, c.g.cap + 2, c.g.cap + 2);
@@ -757,51 +865,56 @@ struct pctx {
         bool init;
     };
     cmemo *cm;   // per chunk (the caller's array of CHUNK_SPECS)
+    unsigned busy;   // the call's team width
     slot_memo sm;
     struct cres {   // chunk j on w ranks (unconstrained): the tree's best and its top fork's frame, the serial time
         int j;
         unsigned w;
+        bool loaded;
         double best, serial, table;
         uint64_t need;
     } cr[256];
     unsigned ncr = 0;
     tshape shape(const cspec &x) const noexcept {
         bctx B{nullptr, x.u, x.sb, false, x.N, nullptr, nullptr, nullptr, x.tx, {}};
-        return tshape{x.N, x.sb, x.u.n, g.cap, R::tl_extra(B)};
+        const int64_t ub = x.u.n ? bits_of(x.u) : bitw(x.w);   // (a word chunk: its limb w)
+        return tshape{x.N, x.sb, x.u.n ? x.u.n : 1, g.cap, R::tl_extra(B), ub};
     }
-    tcost<R> &cost(int j) noexcept {
-        if (!cm[j].init) cm[j].C = tcost<R>{&tu, shape(cs[j]), {}, 0}, cm[j].init = true;
-        return cm[j].C;
+    tcost<R> &cost(int j) noexcept {   // (j: a position in cs; the memos by its id: chunk_split moves the chunks)
+        cmemo &e = cm[cs[j].id];
+        if (!e.init) e.C = tcost<R>{&tu, shape(cs[j]), {}, 0, busy}, e.init = true;
+        return e.C;
     }
-    double table_ns(int j, unsigned w) noexcept {
+    double table_ns(int j, unsigned w, bool ld) noexcept {
         const tshape &s = cost(j).s;
         double ns = 0;
         for (int np = 1; (uint64_t(1) << np) < s.N && s.L; ++np) {
-            const int64_t l = std::min(s.cap + 1, (int64_t(1) << (np - 1)) * s.L + 1);
-            ns += mul_cost_ns(tu, uint64_t(l), uint64_t(l), w);
+            const int64_t l = s.pw(uint64_t(1) << (np - 1));
+            ns += SQR_COST * part_mul_ns(tu, l, l, w, ld ? busy : 0);
         }
         return ns;
     }
-    double fold_ns(unsigned w) const noexcept {   // a factor into an acc: NO products at the cap
-        return R::NO * mul_cost_ns(tu, uint64_t(g.cap), uint64_t(g.cap), w);
+    double fold_ns(unsigned w, bool ld) const noexcept {   // a factor into an acc: NO products at the cap
+        return R::NO * part_mul_ns(tu, g.cap, g.cap, w, ld ? busy : 0);
     }
     // chunk j on w ranks: its time (table, tree); need: its tree's top fork's frame past the part's buffers (within
     // room; 0: the top on all ranks)
-    double chunk_ns(int j, unsigned w, uint64_t room, uint64_t &need) noexcept {
+    double chunk_ns(int j, unsigned w, bool ld, uint64_t room, uint64_t &need) noexcept {
         const cres *e = nullptr;
+        const int id = cs[j].id;
         for (unsigned i = 0; i < ncr && !e; ++i)
-            if (cr[i].j == j && cr[i].w == w) e = &cr[i];
-        cres t{j, w, 0, 0, 0, 0};
+            if (cr[i].j == id && cr[i].w == w && cr[i].loaded == ld) e = &cr[i];
+        cres t{id, w, ld, 0, 0, 0, 0};
         if (!e) {
             tcost<R> &C = cost(j);
-            t.table = table_ns(j, w);
-            t.serial = C.serial_ns(C.s.N, w);
+            t.table = table_ns(j, w, ld);
+            t.serial = C.serial_ns(C.s.N, w, ld);
             t.best = t.serial;
             if (w > 1) {
                 const tframe<R> F{C.s, &tu, &sm};
                 tplan P;
                 int root = 0;
-                t.best = tree_best<R>(C, F, 0, C.s.N, w, 1, true, P, root);
+                t.best = tree_best<R>(C, F, 0, C.s.N, w, 1, true, ld, P, root);
                 const tnode &top = P.n[root];
                 if (top.fork) {
                     const tnode &l = P.n[top.child[0]], &r = P.n[top.child[1]];
@@ -813,6 +926,14 @@ struct pctx {
         }
         need = e->need <= room ? e->need : 0;
         return e->table + (e->need <= room ? e->best : e->serial);
+    }
+    double chunk_serial_ns(int j, unsigned w, bool ld) noexcept {   // its tree on its w ranks without forks
+        uint64_t need = 0;
+        chunk_ns(j, w, ld, 0, need);
+        const int id = cs[j].id;
+        for (unsigned i = 0; i < ncr; ++i)
+            if (cr[i].j == id && cr[i].w == w && cr[i].loaded == ld) return cr[i].table + cr[i].serial;
+        return chunk_ns(j, w, ld, 0, need);   // (the memo full: the same value recomputed)
     }
 };
 // the least predicted time of cs[lo .. hi) on w ranks within room, its choices into P (node *idx); top: the run's own
@@ -832,11 +953,16 @@ double part_plan_(pctx<R> &X, int lo, int hi, unsigned w, uint64_t room, bool to
     idx = int(P.count);
     P.n[P.count++] = pnode{lo, hi, w, 0, pkind::leaf, {-1, -1}, 0, 0};
     const int n = hi - lo;
-    const uint64_t out = X.q.out(), slot = X.q.slot_at(w, !top);
+    const uint64_t out = X.q.out(), slot = X.q.slot_at(w, !top && EXP_LOADED);
     if (w <= 1) {   // (lean's buffers, its chunks one after the other)
         double ns = 0;
         uint64_t need = 0;
-        for (int j = lo; j < hi; ++j) ns += X.chunk_ns(j, 1, 0, need) + X.fold_ns(1);
+        for (int j = lo; j < hi; ++j) ns += X.chunk_ns(j, 1, true, 0, need) + X.fold_ns(1, true);
+#ifdef EXP_PLAN_DEBUG
+        for (int j = lo; j < hi; ++j)
+            std::fprintf(stderr, "dbg leaf [%d,%d) j %d: chunk %.3f fold %.3f wt %.3f\n", lo, hi, j, X.chunk_ns(j, 1, true, 0, need) / 1e6,
+                         X.fold_ns(1, true) / 1e6, X.cs[j].wt / 1e6);
+#endif
         P.n[idx].bytes = top ? slot : X.q.bufs_leaf() + slot;
         return P.n[idx].bytes <= room ? ns : inf;
     }
@@ -853,11 +979,20 @@ double part_plan_(pctx<R> &X, int lo, int hi, unsigned w, uint64_t room, bool to
             uint64_t most = 0;
             for (int j = lo; j < hi; ++j) {
                 uint64_t need = 0;
-                ns += X.chunk_ns(j, w, room > keep ? room - keep : 0, need) + (n == 1 ? 0 : X.fold_ns(w));
+                ns += X.chunk_ns(j, w, !top, room > keep ? room - keep : 0, need) + (n == 1 ? 0 : X.fold_ns(w, !top));
                 most = std::max(most, need);
             }
             const uint64_t b = one ? std::max(own + slot, keep + std::max(slot, most)) : own + std::max(slot, most);
             if (b <= room) best = ns, kind = one ? pkind::one : pkind::serial, bytes = b;
+        }
+        // leaf (the real ring's): its chunks one after the other, their trees unforked on all its ranks, on lean's
+        // buffers (as a part of one rank: right first, the merges in place); no slower than serial where no tree
+        // forks, and smaller
+        if (R::LEAN_MERGE && !top) {
+            double ns = 0;
+            for (int j = lo; j < hi; ++j) ns += X.chunk_serial_ns(j, w, true) + X.fold_ns(w, true);
+            const uint64_t b = X.q.bufs_leaf() + slot;
+            if (b <= room && ns <= best) best = ns, kind = pkind::leaf, bytes = b;
         }
     }
     // split: two parts at once, their factors' merge on all its ranks
@@ -882,7 +1017,7 @@ double part_plan_(pctx<R> &X, int lo, int hi, unsigned w, uint64_t room, bool to
                 t1 = part_plan<R>(X, lo + n0, hi, w - w0, rest - r0, false, P, i1);
                 b0 = take_bytes(P.n[i0].bytes), b1 = take_bytes(P.n[i1].bytes);
             }
-            const double ns = std::max(t0, t1) + X.fold_ns(w) + EXP_FORK_NS;
+            const double ns = std::max(t0, t1) + X.fold_ns(w, !top) + EXP_FORK_NS;
             if (t0 < inf && t1 < inf && b0 + b1 <= rest && ns < best) {
                 pnode &N = P.n[idx];
                 N.kind = pkind::split, N.w0 = w0, N.child[0] = i0, N.child[1] = i1;
@@ -930,14 +1065,17 @@ void chunks_part(typename R::cx &rc, cspec *cs, const pplan &P, int idx, typenam
         }
     } dn{N, t0, idx};
 #endif
-    if (N.kind == pkind::one) return R::team_one(rc, cs[N.lo], o);
+    if (N.kind == pkind::one) {   // (a position the run's chunks do not reach: no factor)
+        if (cs[N.lo].N) return R::team_one(rc, cs[N.lo], o);
+        return R::identity(o);
+    }
     if (N.kind != pkind::split) {   // (its chunks one after the other on its ranks: lean's on one, the trees on more)
         R::identity(o);
         for (int i = N.lo; i < N.hi; ++i) {
 #ifdef EXP_PLAN_TRACE
             const auto f0 = std::chrono::steady_clock::now();
 #endif
-            R::fold(rc, cs[i], o, i);
+            if (cs[i].N) R::fold(rc, cs[i], o, i);
 #ifdef EXP_PLAN_TRACE
             const double fm = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - f0).count();
             std::fprintf(stderr, "  chunk %d (part %d w %u) N %llu sb %lld L %lld: w1 pred %.3f ms, fold took %.3f ms\n", i, idx,
@@ -958,18 +1096,35 @@ void chunks_part(typename R::cx &rc, cspec *cs, const pplan &P, int idx, typenam
 template <class R>
 double chunks_plan(const geo &g, const tuning &tu, cspec *cs, int n, unsigned w, uint64_t room, pplan &P) noexcept {
     typename pctx<R>::cmemo cm[CHUNK_SPECS];
-    for (int i = 0; i < n; ++i) cm[i].init = false;
-    pctx<R> X{g, tu, cs, part_quote<R>{g, tu, 1}, cm, {}, {}, 0};
+    for (int i = 0; i < n; ++i) cm[i].init = false, cs[i].id = i;
+    pctx<R> X{g, tu, cs, part_quote<R>{g, tu, 1}, cm, w, {}, {}, 0};
     for (int i = 0; i < n; ++i) {   // (the groups' weights: each chunk's time on one rank)
         uint64_t need = 0;
-        cs[i].wt = X.chunk_ns(i, 1, 0, need);
+#ifdef EXP_PLAN_TRACE
+        if (exp_force("EXP_OLDWT")) continue;
+#endif
+        cs[i].wt = X.chunk_ns(i, 1, true, 0, need);
     }
     int root = 0;
-    return part_plan<R>(X, 0, n, w, room, true, P, root);
+    const double est = part_plan<R>(X, 0, n, w, room, true, P, root);
+#ifdef EXP_PLAN_TRACE
+    static const char *const kn[] = {"leaf", "serial", "one", "split"};
+    std::fprintf(stderr, "plan: %d chunks w %u room %.1f MB: est %.3f ms, top bytes %.1f MB\n", n, w, double(room) / 1e6, est / 1e6,
+                 double(P.n[0].bytes) / 1e6);
+    for (unsigned i = 0; i < P.count && est < 1e300; ++i) {
+        const pnode &N = P.n[i];
+        std::fprintf(stderr, "  node %u [%d,%d) w %u %s bytes %.1f MB ns %.3f\n", i, N.lo, N.hi, N.w, kn[int(N.kind)],
+                     double(N.bytes) / 1e6, N.ns / 1e6);
+    }
+#endif
+    return est;
 }
-// o *= the chunks' factors: one after the other on one rank; on a team by the plan (chunks_plan within the frame's room)
+// o *= the chunks' factors: one after the other on one rank; on a team by the quote's plan: the bound family's bf (nbf
+// chunks: the chunks_frame of the run's sizes, recomputed, so within the frame), the run's chunks in its positions (each
+// no larger than the bound's at its position: fewer terms, its trees' forks checked against the room as they run); bf
+// null: planned on the run's chunks within the frame's room
 template <class R>
-void run_chunks(typename R::cx &rc, cspec *cs, int n, typename R::acc &o) noexcept {
+void run_chunks(typename R::cx &rc, cspec *cs, int n, typename R::acc &o, const cspec *bf = nullptr, int nbf = 0) noexcept {
     ctx &c = R::base(rc);
     const unsigned w = c.e->team.t ? c.e->team.width : 1u;
     if (w <= 1 || c.serial || n < 1 || c.g.Wd < EXP_CHUNKS_PAR_MIN) {
@@ -980,12 +1135,34 @@ void run_chunks(typename R::cx &rc, cspec *cs, int n, typename R::acc &o) noexce
 #ifdef EXP_PLAN_TRACE
     const auto p0 = std::chrono::steady_clock::now();
 #endif
-    const double est = chunks_plan<R>(c.g, *c.tu, cs, n, w, c.e->stack.room(64), P);
+    cspec rp[CHUNK_SPECS];
+    cspec *run = cs;
+    double est = 1e300;
+    const uint64_t room = c.e->stack.room(64);
+    if (bf && nbf >= n) {
+        cspec bc[CHUNK_SPECS];
+        for (int i = 0; i < nbf; ++i) {
+            bc[i] = bf[i];
+            if (bf[i].u.p == &bf[i].w) bc[i].u.p = &bc[i].w;
+        }
+        est = chunks_plan<R>(c.g, *c.tu, bc, nbf, w, UINT64_MAX / 4, P);
+        if (est < 1e300 && P.n[0].bytes <= room) {
+            for (int i = 0; i < nbf; ++i) {
+                const int id = bc[i].id;
+                rp[i] = id < n ? cs[id] : cspec{};   // (N 0: a position the run's chunks do not reach)
+            }
+            run = rp;
+        } else {
+            est = 1e300;
+        }
+    }
+    if (run == cs) est = chunks_plan<R>(c.g, *c.tu, cs, n, w, room, P);
     const pnode &top = P.n[0];
 #ifdef EXP_PLAN_TRACE
-    std::fprintf(stderr, "run_chunks: %d chunks w %u Wd %lld: plan %.3f ms, est %.3f ms, %u parts, top %d\n", n, w,
-                 (long long)c.g.Wd, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - p0).count(),
-                 est / 1e6, P.count, int(top.kind));
+    std::fprintf(stderr, "run_chunks: %d chunks (bound %d) w %u Wd %lld: plan %.3f ms, est %.3f ms, %u parts, top %d%s\n", n,
+                 nbf, w, (long long)c.g.Wd,
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - p0).count(), est / 1e6, P.count,
+                 int(top.kind), run == rp ? " (the bound's plan)" : "");
 #endif
     if (est >= 1e300 || top.kind == pkind::serial || top.kind == pkind::leaf) {   // (on all ranks, into o)
         for (int i = 0; i < n; ++i) R::fold(rc, cs[i], o, i);
@@ -993,15 +1170,15 @@ void run_chunks(typename R::cx &rc, cspec *cs, int n, typename R::acc &o) noexce
     }
     frame_scope scope(c.e->stack);
     typename R::acc p = R::take_acc(c);
-    chunks_part<R>(rc, cs, P, 0, p);
+    chunks_part<R>(rc, run, P, 0, p);
     R::apply(rc, o, p);
 }
 // ---- the real ring's calls (plan/fexp_parts.cpp) ----
 // One chunk: exp(u 2^-sb) = num / den to N terms (den = Q 2^(sb N), num = den + T) multiplied into up and dn (cut)
 void chunk(ctx &c, const val &u, int64_t sb, uint64_t N, val &up, val &dn, int64_t tx = 0) noexcept;
 // up *= the chunks' numerators, dn *= their denominators (a swapped chunk the other way): one after the other on one
-// rank, in parts on a team
-void run_chunks(ctx &c, cspec *cs, int n, val &up, val &dn) noexcept;
+// rank, in parts on a team (by the bound family's plan to depth Dend: the quote's)
+void run_chunks(ctx &c, cspec *cs, int n, val &up, val &dn, int64_t Dend) noexcept;
 // the bound family's chunks (the quotes', docs/design/fp-team-tree.md 2.2): the top limb all ones in the split's pieces
 // (the first with nf folded, its T tx_fold extra limbs), then (D, L) = (1, 1), (2, 2), (4, 4), ... below Dend; their
 // (N, sb, u's limbs) alone (a deeper chunk's u is not read)

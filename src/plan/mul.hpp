@@ -42,8 +42,13 @@ constexpr unsigned team_width_for(uint64_t total, unsigned threads) noexcept {
 // docs/design/bsplit.md 3.2, fp-team-tree.md): the tuning's measured route by the total at the width the rule takes
 // (tuning::bcost.total serial, bcost_w[class].total on a team: lines per 1/8 octave, timed at an = 3 bn), an unbalanced
 // shape as chunks of 3 bn x bn; below the measured totals (3 tune_bcost_bn_lo) quadratic from there, above the last
-// measured piece n log n from there.
-double mul_cost_ns(const tuning &tu, uint64_t an, uint64_t bn, unsigned threads) noexcept;
+// measured piece n log n from there. More than 8 threads past NTT48's team handover: the width-16 class's line, or (a
+// blob without one) the 8 ranks' times the measured wide factor (gen/znver5/team_load_cost.hpp). busy: the machine's
+// ranks at work meanwhile (the call's team: a forked part's siblings run products of their own); past `threads` its time
+// alone times the measured load factor of its width class with that many busy (docs/design/fp-team-tree.md 3c).
+double mul_cost_ns(const tuning &tu, uint64_t an, uint64_t bn, unsigned threads, unsigned busy = 0) noexcept;
+// The load factor alone, of a call on `width` ranks with `busy` at work (a forked part's passes: one rank's).
+double team_load_factor(uint64_t total, unsigned width, unsigned busy) noexcept;
 
 // The stack every worker of a product's team needs: the PQ16 team kernels' (a fold's assembly, fold_ranks, takes
 // less); a short product split in row blocks needs its own (plan/fold.hpp mullo_rows_stack_bytes).

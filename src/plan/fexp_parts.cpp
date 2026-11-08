@@ -87,6 +87,21 @@ int64_t arena_of(int64_t Wd, int64_t cap, bool right_first, bool lazy, bool tabl
 }
 int64_t arena_table_of(int64_t Wd, int64_t cap) noexcept { return std::max(table0(Wd, cap), table1(Wd, cap)); }
 void mulx(ctx &c, limb *r, const limb *a, int64_t an, const limb *b, int64_t bn) noexcept {
+#ifdef EXP_CHUNK_TRACE
+    const auto m0 = std::chrono::steady_clock::now();
+    struct mtrace {
+        ctx &c;
+        int64_t an, bn;
+        bool sq;
+        std::chrono::steady_clock::time_point m0;
+        ~mtrace() {
+            const int k = std::min(63, int(2 * std::log2(double(an + bn))));
+            tacc.meas[k] += std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - m0).count();
+            tacc.pred[k] += mul_cost_ns(*c.tu, uint64_t(an), uint64_t(bn), c.rule.threads, c.rule.loaded ? c.busy : 0);
+            ++tacc.cnt[k];
+        }
+    } mt{c, an, bn, a == b && an == bn, m0};
+#endif
     if (a == b && an == bn && an > 0) {
         const mul_need need = mul_need_of(size_t(an), size_t(an), true, c.rule);
         if (need.stack <= c.S.need.stack && (need.frame <= c.S.need.frame || need.frame <= c.e->stack.room(1)))
@@ -517,7 +532,7 @@ struct real_ring {
         const unsigned w = pe.team.t ? pe.team.width : 1u;
         ctx c = pc;
         c.e = &pe;
-        c.rule = mul_rule{pc.tu, w, false, true};   // (the other ranks busy: the loaded rule, bsplit.md 3.10)
+        c.rule = mul_rule{pc.tu, w, false, EXP_LOADED};   // (the other ranks busy: the loaded rule, bsplit.md 3.10)
         c.S = slot_of(size_t(pc.g.cap), size_t(pc.g.cap), c.rule);
         c.b = bufs{};
         if (leaf) {
@@ -668,9 +683,12 @@ int chunk_split(cspec *cs, int n, unsigned w, unsigned &w0) noexcept {
     }
     return n0;
 }
-void run_chunks(ctx &c, cspec *cs, int n, val &up, val &dn) noexcept {
+void run_chunks(ctx &c, cspec *cs, int n, val &up, val &dn, int64_t Dend) noexcept {
     real_ring::acc o{up, dn};
-    run_chunks<real_ring>(c, cs, n, o);
+    cspec bf[CHUNK_SPECS];
+    const bool team = !c.serial && c.e->team.t && c.e->team.width >= 2 && c.g.Wd >= EXP_CHUNKS_PAR_MIN;
+    const int nbf = team ? bound_specs(c.g.Wd, Dend, TEAM_SPLIT, nsplit(TEAM_SPLIT), NFOLD, NFOLD_EXTRA, bf) : 0;
+    run_chunks<real_ring>(c, cs, n, o, team ? bf : nullptr, nbf);
     up = o.u, dn = o.d;
 }
 int64_t burst_specs(limb *f, int64_t Wd, limb nf, int64_t D0, int J, int64_t Dend, const int *sp, int nsp, int64_t tx_fold,

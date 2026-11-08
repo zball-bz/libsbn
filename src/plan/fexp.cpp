@@ -174,7 +174,7 @@ int64_t burst(ctx &c, limb *f, int64_t Wd, int64_t D0, int J, int64_t Dend, val 
                                   team ? nsplit(TEAM_SPLIT) : nsplit(TOP_SPLIT), NFOLD_EXTRA, false,   // bounds the parts)
                                   c.g.cap, cs, n, z0);
     SBN4_INVARIANT(n <= chunk_specs_max(Wd), "fp exp: the chunks within the quote's");
-    run_chunks(c, cs, n, up, dn);
+    run_chunks(c, cs, n, up, dn, Dend);
     for (int64_t i = z0; i < Wd; ++i) f[i] = 0;
     return D;
 }
@@ -462,6 +462,7 @@ status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, bool m1, co
     frame_scope scope(e.stack);
     frame::mark chunk_at{};
     ctx c{&e, mul_rule{&tu, e.team.t ? e.team.width : 1u, false}, {}, &tu, take_bufs(e, g, chunk_at), g, g.cap};
+    c.busy = e.team.t ? e.team.width : 1u;
     c.serial = g.method == M_LEAN;
     c.chunk_at = chunk_at;
     c.chunk_bytes = chunk_region(g);
