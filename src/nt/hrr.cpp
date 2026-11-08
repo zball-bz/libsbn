@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // A_k(n) as a product of cosines (nt/hrr.hpp; docs/design/partitions.md 4.6).
 #include "nt/hrr.hpp"
+#include <algorithm>
 #include <numeric>
 
 namespace sbn4::nt {
@@ -73,7 +74,33 @@ uint64_t hrr_sqrt_lift(uint64_t r, uint64_t v, uint64_t p, unsigned l, uint64_t 
     return r;
 }
 
-hrr_value hrr_eval(uint64_t k, const hrr_factors &f, u128 n) noexcept {
+void hrr_roots_fill(uint32_t *root, uint64_t lo, uint64_t hi, u128 n) noexcept {
+    if (lo >= hi) return;
+    for (uint64_t i = lo; i < hi; ++i) root[i] = 0;
+    // composites marked (any nonzero), by the odd primes q with q^2 below the slice's top
+    const uint64_t top = 2 * hi - 1;
+    for (uint64_t q = 3; q * q <= top; q += 2) {
+        bool prime = true;
+        for (uint64_t d = 3; d * d <= q && prime; d += 2) prime = q % d != 0;
+        if (!prime) continue;
+        uint64_t m = std::max(q * q, ((2 * lo + 1 + q - 1) / q) * q);
+        if (!(m & 1)) m += q;
+        for (; m <= top; m += 2 * q) root[m >> 1] = 1;
+    }
+    for (uint64_t i = std::max<uint64_t>(lo, 2); i < hi; ++i) {   // (index 2: 5, the first prime past 3)
+        if (root[i]) continue;
+        const uint64_t p = 2 * i + 1;
+        const uint64_t a = uint64_t((u128(1) + u128(24) * (p - uint64_t(n % p))) % p);   // 1 - 24 n (mod p)
+        if (a == 0) {
+            root[i] = hrr_root_div;
+            continue;
+        }
+        const uint64_t r = sqrtmod(a, p);
+        root[i] = r == UINT64_MAX ? hrr_root_none : uint32_t(r);
+    }
+}
+
+hrr_value hrr_eval(uint64_t k, const hrr_factors &f, u128 n, const hrr_roots &R) noexcept {
     hrr_value v;
     v.sign = 1;
     v.r3 = k % 3 != 0;
@@ -144,6 +171,26 @@ hrr_value hrr_eval(uint64_t k, const hrr_factors &f, u128 n) noexcept {
         const unsigned l = f.e[i];
         uint64_t q = p;
         for (unsigned j = 1; j < l; ++j) q *= p;
+        if (R.root && p <= R.pmax) {   // (the table: m = sqrt(1 - 24 n) (24 k / q)^-1 mod q)
+            const uint32_t t = R.root[p >> 1];
+            if (t == hrr_root_div) {
+                if (l > 1) return v.sign = 0, v.count = 0, v;
+                v.sign *= jacobi(3, q);
+                continue;
+            }
+            if (t == hrr_root_none) return v.sign = 0, v.count = 0, v;
+            uint64_t r = t;
+            if (l > 1) {
+                const uint64_t v0 = uint64_t((u128(1) + u128(24) * (q - uint64_t(n % q))) % q);
+                r = hrr_sqrt_lift(t, v0, p, l, q);
+            }
+            const uint64_t m = mulm(r, invmod(mulm(24 % q, (k / q) % q, q), q), q);
+            v.sign *= jacobi(3, q);
+            ++v.twos;
+            push_cos(v, __int128(4) * __int128(m), q);
+            if (!v.sign) break;
+            continue;
+        }
         const uint64_t vq = vk % q;
         if (vq % p == 0) {
             if (l > 1) return v.sign = 0, v.count = 0, v;

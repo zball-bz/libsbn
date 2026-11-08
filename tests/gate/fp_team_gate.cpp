@@ -10,8 +10,9 @@
 // the exact quote of a plan with the team's width (a frame ending at a PROT_NONE page; one byte below insufficient),
 // each within 2^(leps + 1) of the same call on one rank (both within 2^leps: the one-rank paths have their own gates),
 // the input unchanged, the same bits twice; the one call on the team's exec. Then on 8 ranks (on the same CPUs, the waits
-// yield): the parts' leaf width 2 (fexp_parts.hpp leaf_w_for; lean's leaves and forked children) for exp, log and sin at
-// 1100 .. 1500 limbs; `extended` (config/extended.json fp_team_extended) also at 4200 and 6000.
+// yield): the chunks' and trees' choices on more ranks (docs/design/fp-team-tree.md) for exp, log and sin at 1100 .. 1500
+// limbs; `extended` (config/extended.json fp_team_extended) also at 4200 and 6000, and exp with e^n at 60000 limbs on the
+// team (e^n and the rest's series as tasks in the chunks' parts, fp-team-tree.md 3f).
 #include "api/fp.hpp"
 #include "region/region.hpp"
 #include "support/gate.hpp"
@@ -99,29 +100,35 @@ void exp_case(bool m1, const fx &x, int64_t k, const char *what) {
     CHECK_MSG(close(z1.data(), r1, z2.data(), r2, leps), "%s %s on %u ranks (k %lld): beyond 2^(leps + 1) of one rank's",
               m1 ? "expm1" : "exp", what, team_w, (long long)k);
     pl::fp_exp_plan q;
-    // one byte below each quote: the ladder's next step (a burst exp on the team: its parts on wider leaves, then lean;
-    // each its own quote, the same value within the error), at the end insufficient with the last quote
-    uint64_t last = p.frame_bytes;
-    unsigned prev_leaf = 0;
+    // below the quote: first the same method within a smaller frame (the chunks' plan takes the frame it has: fewer
+    // forks, docs/design/fp-team-tree.md), limits a quarter lower each time while it holds; then from lean's first step
+    // one byte below each quote (lean's prime groups), at the end insufficient with the last quote. Each its own quote,
+    // the same value within the error
+    uint64_t last = p.frame_bytes, lim = p.frame_bytes - 1;
     for (int step = 0;; ++step) {
-        sbn4::status s3 = pl::fp_exp_query(kk, m1, {last - 1, team_w}, q);
-        if (!s3.ok()) {
-            CHECK_MSG(s3.c == sbn4::code::insufficient && s3.needed == last, "%s %s on the team: one byte below step %d's quote",
-                      m1 ? "expm1" : "exp", what, step);
-            break;
+        sbn4::status s3 = pl::fp_exp_query(kk, m1, {lim, team_w}, q);
+        if (!s3.ok()) {   // (insufficient: its need is the least frame; below the last one, run there next)
+            CHECK_MSG(s3.c == sbn4::code::insufficient && s3.needed <= last && s3.needed > lim && step < 16,
+                      "%s %s on the team: below step %d's quote", m1 ? "expm1" : "exp", what, step);
+            if (s3.c != sbn4::code::insufficient || s3.needed >= last || s3.needed <= lim || step >= 16) break;
+            lim = s3.needed;
+            continue;
         }
         const bool lean = pl::fp_exp_method(q.method) == pl::fp_exp_method::lean;
-        CHECK_MSG(q.frame_bytes < last && (lean || (q.leaf_w > prev_leaf && q.leaf_w >= 2)) && step < 6,
-                  "%s %s on the team: one byte below step %d's quote: not a later step", m1 ? "expm1" : "exp", what, step);
-        if (!lean) prev_leaf = q.leaf_w;
+        CHECK_MSG(q.frame_bytes <= lim && q.frame_bytes < last && step < 16,
+                  "%s %s on the team: below step %d's quote: not a later step (%s, frame %llu, limit %llu, last %llu)",
+                  m1 ? "expm1" : "exp", what, step, lean ? "lean" : "burst", (unsigned long long)q.frame_bytes,
+                  (unsigned long long)lim, (unsigned long long)last);
+        if (!(q.frame_bytes < last) || step >= 16) break;
         std::vector<limb> z4(size_t(k) + 8, 0xa5a5a5a5a5a5a5a5ull);
         sbn4::frame f4(guard + guard_room - q.frame_bytes, q.frame_bytes);
         const fxr r4 = pl::fp_exp_execute(q, sbn4::exec{f4, sbn4::team_view{team_t, 0, team_w}}, z4.data(), x);
         CHECK(f4.used() == 0);
         for (size_t i = size_t(kk); i < z4.size(); ++i) CHECK(z4[i] == 0xa5a5a5a5a5a5a5a5ull);
-        CHECK_MSG(close(z1.data(), r1, z4.data(), r4, leps), "%s %s on %u ranks, step %d (%s, leaves %u): beyond 2^(leps + 1) of one rank's",
-                  m1 ? "expm1" : "exp", what, team_w, step, lean ? "lean" : "burst", unsigned(q.leaf_w));
+        CHECK_MSG(close(z1.data(), r1, z4.data(), r4, leps), "%s %s on %u ranks, step %d (%s, frame %llu): beyond 2^(leps + 1) of one rank's",
+                  m1 ? "expm1" : "exp", what, team_w, step, lean ? "lean" : "burst", (unsigned long long)q.frame_bytes);
         last = q.frame_bytes;
+        lim = lean ? last - 1 : last - std::max<uint64_t>(64, last / 4);
         if (step > 0 && !lean && (gate::asan || gate::tsan || SBN4_CHECKED)) break;   // (the slow builds: the first steps)
     }
     // the one call on the team's exec (a region frame), the same bits as the plan's run
@@ -283,6 +290,13 @@ int main(int argc, char **argv) {
             operand d = make(uk + 1, 0, R() | limb(1) << 63, true);
             exp_case(true, d.v, k, "[1/2, 1)");
         }
+    }
+    if (extended) {   // (e^n and the rest's series as tasks in the chunks' parts: past the size they repay the planner,
+                      //  docs/design/fp-team-tree.md 3f; the budget steps plan them within smaller frames)
+        operand c = make(60002, 1, 20 + R.below(40), false);
+        exp_case(false, c.v, 60000, "[20, 60), its tasks in the parts");
+        operand d = make(60002, 1, 20 + R.below(40), true);
+        exp_case(false, d.v, 60000, "-[20, 60), its tasks in the parts");
     }
     for (int64_t k : {600, 1100, 2100, 4200}) {
         if (slow && k > 2100) continue;

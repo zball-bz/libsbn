@@ -88,10 +88,13 @@ void phase_body(void *p, unsigned rank, unsigned width) {
         team_barrier(c.v, rank);
     }
 }
-void run_phases(phases &c, team_view v) {
+// watch: the allocation watch around the region (the tree's nodes run inside forked parts on several threads at once:
+// there the caller watches the whole tree, since the watch and the gate's CHECK counters are process-wide)
+void run_phases(phases &c, team_view v, bool watch = true) {
     c.v = v;
     for (auto &x : c.slot) x.store(0);
-    gate::watched([&] { team_run(v, phase_body, &c); }, "team_run");
+    if (watch) gate::watched([&] { team_run(v, phase_body, &c); }, "team_run");
+    else team_run(v, phase_body, &c);
 }
 
 team_options options(const std::vector<int> &cpus) {
@@ -170,13 +173,13 @@ void tree(tree_ctx &c, unsigned id, unsigned depth, team_view v) {
     uint64_t d = c.depth_max.load();
     while (d < depth && !c.depth_max.compare_exchange_weak(d, depth)) {}
     for (unsigned r = v.base; r < v.base + v.width; ++r) c.want[r].fetch_add(2, std::memory_order_relaxed);
-    run_phases(c.node[id], v);
+    run_phases(c.node[id], v, false);
     if (v.width >= 2) {
         node_arg a{&c, id, depth};
         team_fork(v, split_of(c.rep, id, v.width), tree_part, &a);
         if (v.base == 0) c.led0 += 3;  // two regions and the fork (a region of one rank runs inline, uncounted)
     }
-    run_phases(c.node[id], v);
+    run_phases(c.node[id], v, false);
 }
 void forks(const std::vector<int> &cpus) {
     const unsigned w = unsigned(cpus.size());
@@ -187,7 +190,7 @@ void forks(const std::vector<int> &cpus) {
     for (auto &x : c.started) x.store(~0u);
     const unsigned reps = sanitized ? 30 : 300;
     const uint64_t regions0 = team_regions(h.t);
-    for (c.rep = 0; c.rep < reps; ++c.rep) tree(c, 0, 0, team_all(h.t));
+    gate::watched([&] { for (c.rep = 0; c.rep < reps; ++c.rep) tree(c, 0, 0, team_all(h.t)); }, "the fork tree");
     for (auto &n : c.node) CHECK(n.bad.load() == 0);
     CHECK(wrong_cpu.load() == 0 && c.serial.load() == 0 && c.deep.load() == 0);
     CHECK(c.depth_max.load() == w - 1);  // some tree split one rank off at every level

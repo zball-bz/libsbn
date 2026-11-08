@@ -1,0 +1,24 @@
+tie 0 r1 10^15 W16: 3.729 s, quote 4340.8 MB (297 V), peak 3726.5 MB
+tie 0 r1 10^15 W8 : 5.276 s, quote 3550.6 MB (243 V), peak 3521.3 MB
+tie 0 r1 10^15 W4 : 8.404 s, quote 2201.7 MB (151 V), peak 2172.4 MB
+tie 0.03 r1 10^15 W16: 3.635 s, quote 4340.8 MB (297 V), peak 3726.5 MB
+tie 0.03 r1 10^15 W8 : 5.353 s, quote 2903.4 MB (198 V), peak 2874.1 MB
+tie 0.03 r1 10^15 W4 : 8.407 s, quote 2201.7 MB (151 V), peak 2172.4 MB
+tie 0.03 r2 10^15 W16: 3.672 s, quote 4340.8 MB (297 V), peak 3726.5 MB
+tie 0.03 r2 10^15 W8 : 5.379 s, quote 2903.4 MB (198 V), peak 2874.1 MB
+tie 0.03 r2 10^15 W4 : 8.429 s, quote 2201.7 MB (151 V), peak 2172.4 MB
+tie 0 r2 10^15 W16: 3.840 s, quote 4340.8 MB (297 V), peak 3726.5 MB
+tie 0 r2 10^15 W8 : 5.361 s, quote 3550.6 MB (243 V), peak 3521.3 MB
+tie 0 r2 10^15 W4 : 8.426 s, quote 2201.7 MB (151 V), peak 2172.4 MB
+tie 0 r1 10^16 W16: 11.869 s, quote 10505.4 MB (227 V), peak 10505.4 MB
+tie 0 r1 10^16 W8 : 17.019 s, quote 12236.5 MB (265 V), peak 12144.0 MB
+tie 0 r1 10^16 W4 : 27.100 s, quote 7168.3 MB (155 V), peak 7075.8 MB
+tie 0.03 r1 10^16 W16: 11.832 s, quote 10505.4 MB (227 V), peak 10505.4 MB
+tie 0.03 r1 10^16 W8 : 17.060 s, quote 10086.0 MB (218 V), peak 9993.5 MB
+tie 0.03 r1 10^16 W4 : 27.652 s, quote 4048.0 MB (88 V), peak 3800.3 MB
+tie 0.03 r2 10^16 W16: 11.842 s, quote 10505.4 MB (227 V), peak 10505.4 MB
+tie 0.03 r2 10^16 W8 : 17.096 s, quote 10086.0 MB (218 V), peak 9993.5 MB
+tie 0.03 r2 10^16 W4 : 27.641 s, quote 4048.0 MB (88 V), peak 3800.3 MB
+tie 0 r2 10^16 W16: 11.858 s, quote 10505.4 MB (227 V), peak 10505.4 MB
+tie 0 r2 10^16 W8 : 17.042 s, quote 12236.5 MB (265 V), peak 12144.0 MB
+tie 0 r2 10^16 W4 : 27.073 s, quote 7168.3 MB (155 V), peak 7075.8 MB

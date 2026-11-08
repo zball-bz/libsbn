@@ -6,8 +6,8 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* p(n) by partitions_fmpz_fmpz on one thread; returns its bits (the value is discarded) */
-uint64_t pc_partitions(uint64_t n_lo, uint64_t n_hi);
+/* p(n) by partitions_fmpz_fmpz on `threads` threads (flint_set_num_threads); returns its bits (the value is discarded) */
+uint64_t pc_partitions(uint64_t n_lo, uint64_t n_hi, int threads);
 const char *pc_version(void);
 #ifdef __cplusplus
 }

@@ -105,7 +105,7 @@ void layout(const geo &g, F &&take) noexcept {   // every buffer once, in order 
     }
     const bool d = g.method != M_BURST;           // (dioph, basis: the reduction's buffers)
     take(&bufs::T, g.WF + 1);                     // T: |x| B^WF (one integer limb)
-    take(&bufs::t, d ? g.WF : 1);                 // t: dioph's reduced argument
+    take(&bufs::t, d || g.method == M_BURST ? g.WF : 1);   // t: dioph's reduced argument; burst: the rest's series' f
     take(&bufs::acc, d ? g.Wd + 2 : 1);           // acc: its residual
     take(&bufs::y, g.Wd + 3);                     // y
     take(&bufs::ws, g.ws);                        // ws (series_rect)
@@ -161,11 +161,19 @@ bufs take_bufs(const exec &e, const geo &g, frame::mark &chunk_at) noexcept {
     return b;
 }
 
+int lead_zeros(const limb *f, int64_t Wd) noexcept {   // f's leading zero bits (Wd limbs; 64 Wd for zero)
+    int64_t z = 0, i = Wd - 1;
+    while (i >= 0 && !f[i]) --i, z += 64;
+    if (i >= 0) z += __builtin_clzll(f[i]);
+    return int(z < 64 * Wd ? z : 64 * Wd);
+}
 // Chunks of f (Wd limbs, f < B^-D0): (D, L) = (D0, max(D0, 1)) (D0 = 0: the top limb by TOP_SPLIT), then L = D
 // (doubling), while D < Dend and fewer than J; each exp(u B^-(D + L)) = num / den multiplied into up and dn; f's
 // consumed limbs zeroed; returns the depth reached (the rest below B^-D). nf (<= NFOLD): an integer part folded into
 // the top limb's first chunk (u = nf 2^w + its bits, x < nf + 1; D0 is then 0)
-int64_t burst(ctx &c, limb *f, int64_t Wd, int64_t D0, int J, int64_t Dend, val &up, val &dn, limb nf = 0) noexcept {
+int64_t burst(ctx &c, limb *f, int64_t Wd, int64_t D0, int J, int64_t Dend, val &up, val &dn, limb nf = 0,
+              const task_args *E = nullptr, task_args *S = nullptr, const task_args *Eb = nullptr,
+              const task_args *Sb = nullptr) noexcept {
     cspec cs[CHUNK_SPECS];   // (the chunks first, then run: one after the other, or in parts of the team, section 25)
     int n = 0;
     int64_t z0 = Wd;         // (f's limbs from z0 up are consumed: zeroed after the run)
@@ -174,17 +182,23 @@ int64_t burst(ctx &c, limb *f, int64_t Wd, int64_t D0, int J, int64_t Dend, val 
                                   team ? nsplit(TEAM_SPLIT) : nsplit(TOP_SPLIT), NFOLD_EXTRA, false,   // bounds the parts)
                                   c.g.cap, cs, n, z0);
     SBN4_INVARIANT(n <= chunk_specs_max(Wd), "fp exp: the chunks within the quote's");
-    run_chunks(c, cs, n, up, dn);
+    const task_args *ta[2], *tb[2];
+    int nta = 0;
+    if (E) ta[nta] = E, tb[nta++] = Eb;
+    if (S) {   // (the rest's series on f below the burst's limbs, a copy in t: the chunks read f as they run)
+        limb *r = c.b.t;
+        for (int64_t i = 0; i < Wd; ++i) r[i] = i < z0 ? f[i] : 0;
+        const int R = lead_zeros(r, Wd);
+        if (R < 64 * Wd) {   // (else its factor is 1)
+            S->f = r, S->sN = sinh_terms(R, Wd), S->sm = blocks_of(S->sN), S->sR = R;
+            ta[nta] = S, tb[nta++] = Sb;
+        }
+    }
+    run_chunks(c, cs, n, up, dn, Dend, ta, tb, nta);
     for (int64_t i = z0; i < Wd; ++i) f[i] = 0;
     return D;
 }
 
-int lead_zeros(const limb *f, int64_t Wd) noexcept {   // f's leading zero bits (Wd limbs; 64 Wd for zero)
-    int64_t z = 0, i = Wd - 1;
-    while (i >= 0 && !f[i]) --i, z += 64;
-    if (i >= 0) z += __builtin_clzll(f[i]);
-    return int(z < 64 * Wd ? z : 64 * Wd);
-}
 // y (Wd + 1 limbs) = exp(f), f (Wd limbs) < 2^-R, R >= 64 ... (f's top limb zero)
 status exp_sinh(ctx &c, const limb *f, int64_t Wd, limb *y) noexcept {
     const int R = lead_zeros(f, Wd);
@@ -312,6 +326,23 @@ status dioph_exp(ctx &c, limb *z, const fx &x, int64_t L2, int64_t k, fxr &out, 
 
 // ---- exp(x) on grid L2 at k limbs above the prime logs: e^n exp(f), n = floor(|x|), f = |x| - n, exp(-|x|) =
 // 1 / exp(|x|); exp(f) by chunks from depth 0 and the sinh series of the rest (docs/proofs/fp-exp.md 18, 19) ----
+// the bound family's tasks (docs/design/fp-team-tree.md 3f): e^n of a 35-bit n (p(n)'s exp(C)), the rest's series
+// below B^-Dend (its most terms); the quote's and the run's bound family's (the same plan)
+void bound_tasks(const geo &g, int64_t Dend, task_args &E, task_args &S) noexcept {
+    E = task_args{1, (limb(1) << 34) + 0x2aaaaaaa, g.Wd, 0, 0, 0, nullptr, bufs{}, nullptr};
+    const int sN = sinh_terms(64 * Dend, g.Wd);
+    S = task_args{2, 0, g.Wd, sN, blocks_of(sN), 64 * Dend, nullptr, bufs{}, nullptr};
+}
+// the tasks in the parts where they repay the planner: their time on all w ranks (e's series unforked) at least
+// TASKS_REPAY times its (EXP_PLAN_NS per chunk and level, three plans: the run's own, the bound family's, the
+// tasks-first rest)
+constexpr double TASKS_REPAY = 10;
+bool tasks_repay(const geo &g, const tuning &tu, const task_args *E, const task_args &S, unsigned w) noexcept {
+    double t = task_time_real(g, tu, S, w, false, w, false);
+    if (E) t += task_time_real(g, tu, *E, w, false, w, false);
+    const double plan = 3 * double(chunk_specs_max(g.Wd) + 2) * (std::log2(double(w)) + 1) * EXP_PLAN_NS;
+    return t >= TASKS_REPAY * plan;
+}
 status burst_exp(ctx &c, limb *z, const fx &x, int64_t L2, int64_t k, fxr &out) noexcept {
     const int64_t Wd = k + 2;
     SBN4_INVARIANT(Wd <= c.g.Wd, "fp exp: the limbs within the plan's");
@@ -323,24 +354,69 @@ status burst_exp(ctx &c, limb *z, const fx &x, int64_t L2, int64_t k, fxr &out) 
     val NUM{c.b.NUM, 1, 0}, DEN{c.b.DEN, 1, 0};
     NUM.p[0] = DEN.p[0] = 1;
     val &up = neg ? DEN : NUM, &dn = neg ? NUM : DEN;
-    if (n > NFOLD) {   // e^n (n <= NFOLD: in the top chunk)
-        const status st = epow(c, Wd, n, up);
-        if (!st.ok()) return st;
-    }
     const int64_t Dend = c.serial ? Wd : team_stop(burst_stop(Wd), Wd, *c.e, EXP_TEAM_STOP);   // (lean: to the end)
-    (void)burst(c, f, Wd, lead_zeros(f, Wd) / 64, 64, Dend, up, dn, n <= NFOLD ? n : 0);
+#ifdef EXP_FORK_TRACE
+    const double ph0 = fparts::fork_now();
+#endif
     status st = ok_status();
-    if (!c.serial) {
-        st = exp_sinh(c, f, Wd, c.b.y);
-        if (!st.ok()) return st;
-        val Y{c.b.y, Wd + 1, -Wd};
-        trim(Y);
-        vmul(c, up, up, Y);
+    const bool team = !c.serial && c.e->team.t && c.e->team.width >= 2 && Wd >= EXP_CHUNKS_PAR_MIN;
+    task_args E{1, n, Wd, 0, 0, 0, nullptr, c.b, nullptr}, S{2, 0, Wd, 0, 0, 0, nullptr, c.b, &exp_sinh}, Eb, Sb;
+    if (team && EXP_TASKS && Dend < Wd) {   // (the quote's task arguments: the bound family's)
+        bound_tasks(c.g, Dend, Eb, Sb);
+        Eb.run = Sb.run = c.b, Sb.series = &exp_sinh;
     }
+    if (team && EXP_TASKS && Dend < Wd && tasks_repay(c.g, *c.tu, n > NFOLD ? &Eb : nullptr, Sb, c.e->team.width)) {
+        // (e^n and the rest's series as tasks in the chunks' parts, docs/design/fp-team-tree.md 3f)
+        (void)burst(c, f, Wd, lead_zeros(f, Wd) / 64, 64, Dend, up, dn, n <= NFOLD ? n : 0, n > NFOLD ? &E : nullptr, &S,
+                    &Eb, &Sb);
+    } else {
+#ifdef EXP_FORK_TRACE
+        const unsigned tw = c.e->team.t ? c.e->team.width : 1u;
+        auto pred = [&](const task_args &a) {   // (the tasks' model on all ranks, unloaded: its calibration)
+            return task_time_real(c.g, *c.tu, a, tw, false, c.busy, tw > 1 && !c.serial);
+        };
+        const double t0 = fparts::fork_now();
+#endif
+        if (n > NFOLD) {   // e^n (n <= NFOLD: in the top chunk)
+            st = epow(c, Wd, n, up);
+            if (!st.ok()) return st;
+        }
+#ifdef EXP_FORK_TRACE
+        const double t1 = fparts::fork_now();
+#endif
+        (void)burst(c, f, Wd, lead_zeros(f, Wd) / 64, 64, Dend, up, dn, n <= NFOLD ? n : 0);
+#ifdef EXP_FORK_TRACE
+        const double t2 = fparts::fork_now();
+#endif
+        if (!c.serial) {
+            st = exp_sinh(c, f, Wd, c.b.y);
+            if (!st.ok()) return st;
+            val Y{c.b.y, Wd + 1, -Wd};
+            trim(Y);
+            vmul(c, up, up, Y);
+        }
+#ifdef EXP_FORK_TRACE
+        {
+            const double t3 = fparts::fork_now();
+            const int R = lead_zeros(f, Wd), sN = R < 64 * Wd ? sinh_terms(R, Wd) : 1;
+            task_args E{1, n > NFOLD ? n : 16, Wd, 0, 0, 0, nullptr, c.b, nullptr}, S{2, 0, Wd, sN, blocks_of(sN), R, nullptr, c.b, nullptr};
+            std::fprintf(stderr, "cal w %u: e^n pred %.3f took %.3f ms; burst %.3f ms; rest (N %d m %d) pred %.3f took %.3f ms\n", tw,
+                         pred(E) / 1e6, (t1 - t0) / 1e6, (t2 - t1) / 1e6, S.sN, S.sm, pred(S) / 1e6, (t3 - t2) / 1e6);
+        }
+#endif
+    }
+#ifdef EXP_FORK_TRACE
+    const double ph2 = fparts::fork_now();
+#endif
     // exp(x) = NUM / DEN within 4 B^(L2 - 1) (as it is: on grid L2 - 1; the plan's shape below it), then cut to L2
     fxr rq;
     st = divide(c, rq, NUM, DEN, NUM.e + NUM.n - (DEN.e + DEN.n) + 2 - L2, c.g.k + 3);
     if (!st.ok()) return st;
+#ifdef EXP_FORK_TRACE
+    std::fprintf(stderr, "phases: Wd %lld Dend %lld (burst_stop %lld) n %llu: e^n + burst + rest %.3f ms, divide %.3f ms\n",
+                 (long long)Wd, (long long)Dend, (long long)burst_stop(Wd), (unsigned long long)n, (ph2 - ph0) / 1e6,
+                 (fparts::fork_now() - ph2) / 1e6);
+#endif
     const int64_t nq = fp::len(rq.ns), G = rq.e - nq, nz = rq.e - L2;
     if (!nq || nz <= 0) {
         out = fxr{0, 0};
@@ -386,10 +462,12 @@ fxr minus_one(limb *z, const limb *w, const fxr &r, int64_t L2, int64_t k, limb 
     return fxr{L2 + n, uint64_t(n) | (negv ? fp::sign_bit : 0)};
 }
 
-// the products' and the fp routes' needs past the own buffers; fp_part (lean): the fp routes' (the divisions') apart
-// leaf: the parts' leaf width (0: leaf_w_for's)
+// the products' and the fp routes' needs past the own buffers; fp_part (lean): the fp routes' (the divisions') apart;
+// floor: the needs but the chunks' frame on a team (a frame from there up runs: the chunks plan within it,
+// docs/design/fp-team-tree.md 2.2)
 status needs(const geo &g, const mul_limits &rest, const tuning &tu, slot &S, mul_rule &rule,
-             uint64_t &bytes, unsigned ntt_lean = 0, uint64_t *fp_part = nullptr, unsigned leaf = 0) noexcept {
+             uint64_t &bytes, unsigned ntt_lean = 0, uint64_t *fp_part = nullptr, uint64_t *floor = nullptr,
+             bool chunks = true, int *tie_k = nullptr) noexcept {
     rule = mul_rule{&tu, rest.threads ? rest.threads : 1u, false};
     rule.ntt_lean = uint8_t(ntt_lean);   // (the slot's L-tier products; the fp routes' by their limits)
     S = slot_of(size_t(g.cap), size_t(g.cap), rule);
@@ -422,9 +500,19 @@ status needs(const geo &g, const mul_limits &rest, const tuning &tu, slot &S, mu
             if (!st.ok()) return st;
         }
     }
-    if (g.method != M_LEAN)   // (lean: the chunks one after the other)
-        b = std::max(b, chunks_bytes(g, tu, rule.threads, chunk_specs_max(g.Wd), leaf));   // (the chunks' parts on a team,
-                                                                                            // section 25)
+    if (floor) *floor = b;
+    if (chunks && g.method != M_LEAN) {   // (lean: the chunks one after the other; else the chunks' plan on a team)
+        const int64_t Dend = g.method == M_DIOPH ? g.Wd : g.method == M_BASIS ? burst_stop(g.Wd)
+                                                     : team_stop(burst_stop(g.Wd), g.Wd, rule.threads, EXP_TEAM_STOP);
+        task_args E, S;
+        const task_args *ta[2];
+        int nta = 0;
+        if (g.method == M_BURST && rule.threads >= 2 && EXP_TASKS && Dend < g.Wd) {   // (the tasks' frames in the parts)
+            bound_tasks(g, Dend, E, S);
+            if (tasks_repay(g, tu, &E, S, rule.threads)) ta[nta++] = &E, ta[nta++] = &S;
+        }
+        b = std::max(b, chunks_frame(g, tu, rule.threads, Dend, ta, nta, tie_k));
+    }
     bytes = b;
     if (fp_part) *fp_part = fb;
     return short_st;
@@ -441,7 +529,7 @@ int64_t expm1_exp_limbs(int64_t k) noexcept { return (4 * k) / 3 + 3; }
 
 // bk: the plan's basis limbs (0: none); bs the basis then
 status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, bool m1, const tuning &tu, const fp_exp_basis *bs,
-           int64_t bk, bool lean = false, unsigned ntt_lean = 0, unsigned leaf = 0) noexcept {
+           int64_t bk, bool lean = false, unsigned ntt_lean = 0, int tie_k = -1) noexcept {
     const int64_t top = m1 ? fp::expm1_top(x) : fp::exp_top(x), L2 = top - k;
     const bool tiny = m1 && fp::expm1_tiny(x, 64 * L2 + 2);
     const int64_t ke = m1 && !tiny ? fp::exp_top(x) - L2 : k;   // exp's limbs on the grid (expm1: may exceed k)
@@ -457,12 +545,14 @@ status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, bool m1, co
     frame_scope scope(e.stack);
     frame::mark chunk_at{};
     ctx c{&e, mul_rule{&tu, e.team.t ? e.team.width : 1u, false}, {}, &tu, take_bufs(e, g, chunk_at), g, g.cap};
+    c.busy = e.team.t ? e.team.width : 1u;
     c.serial = g.method == M_LEAN;
+    c.tie_k = g.method == M_BURST ? tie_k : -1;
     c.chunk_at = chunk_at;
     c.chunk_bytes = chunk_region(g);
-    if (leaf) c.leaf_w = leaf;   // (the plan's ladder step: wider leaves)
     uint64_t pb = 0;
-    const status nq = needs(g, mul_limits{0, c.rule.threads}, tu, c.S, c.rule, pb, c.serial ? ntt_lean : 0, nullptr, leaf);
+    const status nq = needs(g, mul_limits{0, c.rule.threads}, tu, c.S, c.rule, pb, c.serial ? ntt_lean : 0, nullptr,
+                            nullptr, false);   // (the run's chunks plan within the frame it has)
     if (!nq.ok()) return nq;
     auto expo = [&](limb *zz, int64_t kk, fxr &r) {
         return dio ? dioph_exp(c, zz, x, L2, kk, r, nullptr)
@@ -555,7 +645,9 @@ status fp_exp_query(int64_t k, bool m1, const mul_limits &lim, fp_exp_plan &p, c
     status r = ok_status();
     for (int i = 0; i < ng && (r.ok() || r.c == code::insufficient); ++i) {
         uint64_t b = 0;
-        const status ri = needs(gs[i], rest, tu, S, rule, b);
+        int tk = 0;
+        const status ri = needs(gs[i], rest, tu, S, rule, b, 0, nullptr, nullptr, true, &tk);
+        if (i == 0 && gs[0].method == M_BURST) q.tie_k = uint8_t(tk);
         bytes = std::max(bytes, b);
         if (!ri.ok()) r = ri;
     }
@@ -566,22 +658,27 @@ status fp_exp_query(int64_t k, bool m1, const mul_limits &lim, fp_exp_plan &p, c
         // within what the own buffers leave (its products' ladders); each step only where it quotes less than the
         // one before
         uint64_t last = own + bytes;
-        // first the burst's parts on wider leaves (2, 4, 8 ranks where the team holds two of them: their chunks one after
-        // the other, the products on the leaf's ranks; fexp_parts.hpp leaf_w_for), each where it quotes less
-        if (q.method == uint8_t(fp_exp_method::burst) && !m1) {
-            const unsigned th = lim.threads ? lim.threads : 1;
-            for (unsigned lw : {2u, 4u, 8u}) {
-                if (lw <= leaf_w_for(th, gs[0].Wd) || 2 * lw > th) continue;
-                uint64_t bl = 0;
-                const status rl = needs(gs[0], rest, tu, S, rule, bl, 0, nullptr, lw);
-                if (!rl.ok() && rl.c != code::insufficient) return rl;
-                if (own + bl >= last) continue;
-                last = own + bl;
-                if (short_room || !rl.ok() || lim.memory_bytes < last) continue;
-                q.leaf_w = uint8_t(lw);
-                q.frame_bytes = last;
-                p = q;
-                return ok_status();
+        // first the same method in smaller frames: the chunks' plan takes the frame it has (fewer forks; docs/design/
+        // fp-team-tree.md 2.2): steps from the full quote halfway down to the floor (the needs at full speed but the
+        // chunks' frame) six times, then the floor; the largest within the limit
+        if (lim.memory_bytes && lim.threads >= 2) {   // (one rank: no chunks' plan, the floor the full quote)
+            uint64_t floor = 0;
+            bool ok = true;
+            for (int i = 0; i < ng && ok; ++i) {
+                uint64_t bl = 0, fl = 0;
+                ok = needs(gs[i], mul_limits{0, lim.threads}, tu, S, rule, bl, 0, nullptr, &fl, false).ok();
+                floor = std::max(floor, own + fl);
+            }
+            if (ok && floor < last) {
+                for (int st = 1; st <= 7; ++st) {
+                    const uint64_t f = st == 7 ? floor : floor + (((last - floor) >> st) & ~uint64_t(63));
+                    if (f <= lim.memory_bytes && f < last) {
+                        q.frame_bytes = f;
+                        p = q;
+                        return ok_status();
+                    }
+                }
+                last = floor;
             }
         }
         if (q.method == uint8_t(fp_exp_method::burst) && !m1) {
@@ -622,7 +719,8 @@ fxr fp_exp_execute(const fp_exp_plan &p, const exec &e, limb *z, const fx &x, co
     SBN4_REQUIRE(!p.bk || (basis && basis->head && basis->head->k >= p.bk), "fp exp: the plan's basis");
     fxr out{};
     const status st = run(e, out, z, x, p.k, p.m1, tu, p.bk ? basis : nullptr, p.bk,
-                          fp_exp_method(p.method) == fp_exp_method::lean, p.ntt_lean, p.leaf_w);
+                          fp_exp_method(p.method) == fp_exp_method::lean, p.ntt_lean,
+                          fp_exp_method(p.method) == fp_exp_method::burst ? int(p.tie_k) : -1);
     SBN4_INVARIANT(st.ok(), "fp exp: a plan's frame runs it");
     return out;
 }

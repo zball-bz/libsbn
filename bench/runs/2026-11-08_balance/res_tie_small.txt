@@ -1,0 +1,12 @@
+k 60000 W16 t0      : burst    21.431 ms (1.000)  exp    24.776 ms (1.000)  part idle 21.0%  quote 465.2V
+k 60000 W16 t2      : burst    22.448 ms (1.047)  exp    25.706 ms (1.038)  part idle 24.3%  quote 465.2V
+k 60000 W16 t5      : burst    21.225 ms (0.990)  exp    23.454 ms (0.947)  part idle  7.3%  quote 385.8V
+k 182000 W4 t0      : burst   136.565 ms (1.000)  exp   210.194 ms (1.000)  part idle  5.5%  quote 153.7V
+k 182000 W4 t2      : burst   139.094 ms (1.019)  exp   212.753 ms (1.012)  part idle  4.4%  quote 152.5V
+k 182000 W4 t5      : burst   153.892 ms (1.127)  exp   228.201 ms (1.086)  part idle  0.0%  quote 81.0V
+k 182000 W8 t0      : burst    90.547 ms (1.000)  exp   137.803 ms (1.000)  part idle  6.2%  quote 208.1V
+k 182000 W8 t2      : burst    90.606 ms (1.001)  exp   137.899 ms (1.001)  part idle  6.2%  quote 208.1V
+k 182000 W8 t5      : burst    90.038 ms (0.994)  exp   137.380 ms (0.997)  part idle  1.5%  quote 163.4V
+k 182000 W16 t0      : burst    86.336 ms (1.000)  exp    90.693 ms (1.000)  part idle 10.0%  quote 282.2V
+k 182000 W16 t2      : burst    86.285 ms (0.999)  exp    92.092 ms (1.015)  part idle  3.5%  quote 237.9V
+k 182000 W16 t5      : burst    87.549 ms (1.014)  exp    93.348 ms (1.029)  part idle  5.5%  quote 237.1V

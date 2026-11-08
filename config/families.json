@@ -67,7 +67,8 @@
     "src/plan/fold.*",
     "src/plan/backend.hpp",
     "src/plan/avx512/route_lookup.hpp",
-    "src/gen/znver5/route_mul.hpp"
+    "src/gen/znver5/route_mul.hpp",
+    "src/gen/znver5/team_load_cost.hpp"
    ],
    "implementations": "One router for every product (sbn4::mul / sqr and the planned callers): the tier by the measured route table, unbalanced shapes, folds with a short product, product slots for composites, and stored spectra (PQ16 and NTT48). It runs the tiers above; it has no arithmetic of its own."
   },

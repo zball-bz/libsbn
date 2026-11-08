@@ -87,6 +87,21 @@ int64_t arena_of(int64_t Wd, int64_t cap, bool right_first, bool lazy, bool tabl
 }
 int64_t arena_table_of(int64_t Wd, int64_t cap) noexcept { return std::max(table0(Wd, cap), table1(Wd, cap)); }
 void mulx(ctx &c, limb *r, const limb *a, int64_t an, const limb *b, int64_t bn) noexcept {
+#ifdef EXP_CHUNK_TRACE
+    const auto m0 = std::chrono::steady_clock::now();
+    struct mtrace {
+        ctx &c;
+        int64_t an, bn;
+        bool sq;
+        std::chrono::steady_clock::time_point m0;
+        ~mtrace() {
+            const int k = std::min(63, int(2 * std::log2(double(an + bn))));
+            tacc.meas[k] += std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - m0).count();
+            tacc.pred[k] += mul_cost_ns(*c.tu, uint64_t(an), uint64_t(bn), c.rule.threads, c.rule.loaded ? c.busy : 0);
+            ++tacc.cnt[k];
+        }
+    } mt{c, an, bn, a == b && an == bn, m0};
+#endif
     if (a == b && an == bn && an > 0) {
         const mul_need need = mul_need_of(size_t(an), size_t(an), true, c.rule);
         if (need.stack <= c.S.need.stack && (need.frame <= c.S.need.frame || need.frame <= c.e->stack.room(1)))
@@ -486,11 +501,49 @@ struct real_ring {
     }
     static void identity(acc &o) noexcept { o.u.p[0] = o.d.p[0] = 1, o.u.n = o.d.n = 1, o.u.e = o.d.e = 0; }
     static void fold(ctx &c, const cspec &s, acc &o, int) noexcept {
+        if (s.ta) return run_task(c, *s.ta, o);
         chunk(c, s.u, s.sb, s.N, s.swap ? o.d : o.u, s.swap ? o.u : o.d, s.tx);
+    }
+    // a task (docs/design/fp-team-tree.md 3f) on c's ranks and buffers (a part's, or the run's): its factor into o.u.
+    // e^n: e's series on the chunk buffers (its tree forks within the frame's room), the quotient's room taken here;
+    // the series: on the run's buffers (s, sh, q, root, ws, y: no other run of the parts uses them)
+    static void run_task(ctx &c, const task_args &a, acc &o) noexcept {
+#ifdef EXP_FORK_TRACE
+        const double t0 = fork_now();
+#endif
+        frame_scope scope(c.e->stack);
+        ctx t = c;
+        t.chunk_bytes = 0;
+        if (a.kind == 1) {
+            t.b.div = c.e->stack.take<limb>(size_t(c.g.cap + 8));
+            val R;
+            const status st = epow_value(t, a.Wd, a.n, R);
+            SBN4_INVARIANT(st.ok(), "fp exp: e^n's division within its part's frame");
+            vmul(c, o.u, o.u, R);
+        } else {
+            t.b.s = a.run.s, t.b.sh = a.run.sh, t.b.q = a.run.q, t.b.root = a.run.root, t.b.ws = a.run.ws, t.b.y = a.run.y;
+            const status st = a.series(t, a.f, a.Wd, a.run.y);
+            SBN4_INVARIANT(st.ok(), "fp exp: the rest's square root within its part's frame");
+            val Y{a.run.y, a.Wd + 1, -a.Wd};
+            trim(Y);
+            vmul(c, o.u, o.u, Y);
+        }
+#ifdef EXP_FORK_TRACE
+        {
+            const unsigned w = c.e->team.t ? c.e->team.width : 1u;
+            const double pred = task_time_real(c.g, *c.tu, a, w, c.rule.loaded, c.busy, !c.serial);
+            std::fprintf(stderr, "task %s w %u ld %d serial %d: pred %.3f ms took %.3f ms\n", a.kind == 1 ? "e^n" : "rest", w,
+                         int(c.rule.loaded), int(c.serial), pred / 1e6, (fork_now() - t0) / 1e6);
+        }
+#endif
     }
     // one chunk on c's ranks (c: a part's leaf buffers or the run's): its numerator, denominator into o (as chunk on
     // up = dn = 1), the power table's squares on the team
     static void team_one(ctx &c, const cspec &s, acc &o) noexcept {
+        if (s.ta) {
+            identity(o);
+            return run_task(c, *s.ta, o);
+        }
         val &up = s.swap ? o.d : o.u, &dn = s.swap ? o.u : o.d;
         val Tv{c.b.cn, 0, 0}, Q{c.b.cd, 0, 0};
         limb *ws[4] = {c.b.lx, c.b.lt, nullptr, nullptr};
@@ -512,11 +565,12 @@ struct real_ring {
     }
     // leaf: a leaf part (its chunks one after the other on its ranks): lean's binary splitting (right first, the table's
     // top squared up at its merges, the merges in place: the same values) on lean's buffers (part_quote::bufs_leaf)
-    static ctx fork_child(const ctx &pc, const exec &pe, bool leafbufs, bool leaf) noexcept {
+    static ctx fork_child(const ctx &pc, const exec &pe, pkind kind) noexcept {
+        const bool leaf = kind == pkind::leaf, leafbufs = kind != pkind::split;
         const unsigned w = pe.team.t ? pe.team.width : 1u;
         ctx c = pc;
         c.e = &pe;
-        c.rule = mul_rule{pc.tu, w, false};
+        c.rule = mul_rule{pc.tu, w, false, EXP_LOADED};   // (the other ranks busy: the loaded rule, bsplit.md 3.10)
         c.S = slot_of(size_t(pc.g.cap), size_t(pc.g.cap), c.rule);
         c.b = bufs{};
         if (leaf) {
@@ -534,7 +588,7 @@ struct real_ring {
             c.b.ar = pe.stack.take<limb>(size_t(c.g.arena));
             c.b.lx = pe.stack.take<limb>(size_t(leaf_limbs(c.g)));
             c.b.lt = pe.stack.take<limb>(size_t(leaf_limbs(c.g)));
-            c.arena_tail = !leaf;
+            c.arena_tail = kind == pkind::one;
         }
         return c;
     }
@@ -545,7 +599,8 @@ struct real_ring {
 void chunk(ctx &c, const val &u, int64_t sb, uint64_t N, val &up, val &dn, int64_t tx) noexcept {
     val Tv{c.b.cn, 0, 0}, Q{c.b.cd, 0, 0};
     limb *ws[4] = {c.b.lx, c.b.lt, nullptr, nullptr};
-    chunk_tq<real_ring, false>(c, ws, u, sb, N, tx, Tv, Q);
+    if (!c.serial && c.e->team.t && c.e->team.width >= 2) chunk_tq<real_ring, true>(c, ws, u, sb, N, tx, Tv, Q);
+    else chunk_tq<real_ring, false>(c, ws, u, sb, N, tx, Tv, Q);
     val S{c.b.cs, 0, 0};
     vadd(c, S, Q, Tv);
     vmul(c, up, up, S);
@@ -560,8 +615,22 @@ double chunk_cost(uint64_t N, int64_t sb, int64_t cap) noexcept {
     return (1 + 8.0 / double(std::max<int64_t>(sb, 1))) * t + 0.5;
 }
 uint64_t chunk_out(const geo &g) noexcept { return take_bytes(uint64_t(g.cap + 2) * 8); }
-uint64_t chunks_bytes(const geo &g, const tuning &tu, unsigned w, int, unsigned lw) noexcept {
-    return chunks_bytes<real_ring>(g, tu, w, lw);
+uint64_t chunks_frame(const geo &g, const tuning &tu, unsigned w, int64_t Dend, const task_args *const *ta, int nta,
+                      int *tie_k) noexcept {
+    return chunks_frame<real_ring>(g, tu, w, Dend, TEAM_SPLIT, nsplit(TEAM_SPLIT), NFOLD, NFOLD_EXTRA, ta, nta, tie_k);
+}
+int bound_specs(int64_t Wd, int64_t Dend, const int *sp, int nsp, limb nf, int64_t tx_fold, cspec *cs) noexcept {
+    int n = 0;
+    top_pieces(~limb(0), nf, 0, sp, nsp, [&](limb u, int64_t sb, int64_t db, bool folded) {
+        cs[n] = cspec{u, val{}, sb, terms_bits(db, Wd), folded ? tx_fold : 0, 0, false}, ++n;
+    });
+    for (int64_t D = 1, L = 1; D < Wd && D < Dend && n < CHUNK_SPECS; D += L, L = D) {
+        if (D + L > Wd) L = Wd - D;
+        cs[n] = cspec{0, val{nullptr, L, 0}, 64 * (D + L), terms_for(D, Wd), 0, 0, false}, ++n;
+    }
+    for (int i = 0; i < n; ++i)
+        if (!cs[i].u.n) cs[i].u = val{&cs[i].w, 1, 0};
+    return n;
 }
 
 int part_groups(const double *wt, int n, unsigned w, pgroup *g) noexcept {
@@ -641,21 +710,44 @@ int chunk_split(cspec *cs, int n, unsigned w, unsigned &w0) noexcept {
     }
     w0 = r[0];
     cspec tmp[CHUNK_SPECS];
-    int a = 0, b = n0;
+    bool word[CHUNK_SPECS];   // (a word chunk's u is its own limb w: re-pointed after the move; a bound family's deeper
+    int a = 0, b = n0;        //  chunk has no limbs, u.p null)
     for (int i = 0; i < n; ++i) {
-        cspec &d = tmp[in0[i] ? a++ : b++];
-        d = cs[i];
-        if (cs[i].u.p == &cs[i].w) d.u.p = nullptr;   // (a word chunk's limb: re-pointed after the move)
+        const int at = in0[i] ? a++ : b++;
+        tmp[at] = cs[i];
+        word[at] = cs[i].u.p == &cs[i].w;
     }
     for (int i = 0; i < n; ++i) {
         cs[i] = tmp[i];
-        if (!cs[i].u.p) cs[i].u.p = &cs[i].w;
+        if (word[i]) cs[i].u.p = &cs[i].w;
     }
     return n0;
 }
-void run_chunks(ctx &c, cspec *cs, int n, val &up, val &dn) noexcept {
+void run_chunks(ctx &c, cspec *cs, int n, val &up, val &dn, int64_t Dend, const task_args *const *ta, const task_args *const *tb,
+                int nta) noexcept {
     real_ring::acc o{up, dn};
-    run_chunks<real_ring>(c, cs, n, o);
+    cspec bf[CHUNK_SPECS];
+    const bool team = !c.serial && c.e->team.t && c.e->team.width >= 2 && c.g.Wd >= EXP_CHUNKS_PAR_MIN;
+    int nbf = team ? bound_specs(c.g.Wd, Dend, TEAM_SPLIT, nsplit(TEAM_SPLIT), NFOLD, NFOLD_EXTRA, bf) : 0;
+    if (nta) {   // (the tasks after the chunks, at the same positions in the run's list as in the bound family's)
+        cspec run[CHUNK_SPECS];
+        const int at = team ? std::max(n, nbf) : n;
+        for (int i = 0; i < at; ++i) {
+            run[i] = i < n ? cs[i] : cspec{};   // (N 0: a position the run's chunks do not reach)
+            if (i < n && cs[i].u.p == &cs[i].w) run[i].u.p = &run[i].w;
+        }
+        const int nr = add_tasks(run, at, ta, nta);
+        const int nbc = nbf;
+        if (team) nbf = add_tasks(bf, nbf, tb, nta);   // (the bound family's: the quote's task arguments, its plan)
+        bool apart = false;
+        run_chunks<real_ring>(c, run, nr, o, team ? bf : nullptr, nbf, &apart);
+        if (apart) {   // (the tasks apart: the chunks by the order without tasks, then the tasks on all ranks)
+            run_chunks<real_ring>(c, cs, n, o, team ? bf : nullptr, nbc);
+            for (int t = 0; t < nta; ++t) real_ring::fold(c, cspec{0, val{}, 0, 1, 0, 0, false, 0, ta[t]}, o, 0);
+        }
+    } else {
+        run_chunks<real_ring>(c, cs, n, o, team ? bf : nullptr, nbf);
+    }
     up = o.u, dn = o.d;
 }
 int64_t burst_specs(limb *f, int64_t Wd, limb nf, int64_t D0, int J, int64_t Dend, const int *sp, int nsp, int64_t tx_fold,
@@ -689,7 +781,29 @@ void econst(ctx &c, int64_t Wd, val &num, val &den) noexcept {
     limb one = 1;
     bctx B{&c, val{&one, 1, 0}, 0, true, N, nullptr, c.b.ar, c.b.ar + c.g.arena, 0, {c.b.lx, c.b.lt, nullptr, nullptr}};
     val T{c.b.cn, 0, 0}, Q{c.b.cd, 0, 0};   // (sb = 0)
-    bs<real_ring>(B, T, Q, 0, N, c.g.cap + 2, c.g.cap + 2);
+    const unsigned w = c.e->team.t ? c.e->team.width : 1u;
+#ifdef EXP_FORK_TRACE
+    const bool team = !c.serial && w >= 2 && !std::getenv("EXP_ECONST_SERIAL");
+#else
+    const bool team = !c.serial && w >= 2;
+#endif
+    if (team) {   // (its tree's choices as a chunk's, docs/design/fp-team-tree.md 3d: no table; forks within the room)
+        tcost<real_ring> C{c.tu, shape_of<real_ring>(B), {}, 0, c.busy};
+        slot_store<128> sm;
+        sm.parent = static_cast<const slot_memo *>(c.slots);
+        const tframe<real_ring> F{C.s, c.tu, &sm};
+        tplan P;
+        const uint64_t room = c.e->stack.room(64);
+        int root = tree_plan<real_ring>(C, F, N, w, EXP_TREE_LW, true, c.rule.loaded, P, room);
+        if (P.n[root].dyn > room) {
+            P = tplan{};
+            root = tree_plan<real_ring>(C, F, N, w, EXP_TREE_LW, false, c.rule.loaded, P);
+        }
+        (void)F.stack_p2(1);   // (its lazy table filled before the forked parts read it at once)
+        bs_team<real_ring>(B, T, Q, 0, N, c.g.cap + 2, c.g.cap + 2, P, F, root);
+    } else {
+        bs<real_ring>(B, T, Q, 0, N, c.g.cap + 2, c.g.cap + 2);
+    }
     num = val{c.b.cs, 0, 0};
     vadd(c, num, Q, T);
     den = Q;
@@ -731,14 +845,38 @@ status divide(ctx &c, fxr &rq, const val &A, val &Bd, int64_t kq, int64_t kq_pla
     }
     return fp_div_call(*c.e, rq, c.b.div, a, fx{Bd.p, be, uint64_t(Bd.n)}, 64 * (a.e - be + 1 - kq_plan) + 2, *c.tu);
 }
+double task_time_real(const geo &g, const tuning &tu, const task_args &a, unsigned w, bool ld, unsigned busy, bool forks) noexcept {
+    slot_store<128> sm;
+    p2pool pool{};
+    double ser = 0;
+    uint64_t dyn = 0;
+    return task_time<real_ring>(g, tu, a, w, ld, busy, forks ? &sm : nullptr, &pool, 99, ser, dyn);
+}
 status epow(ctx &c, int64_t Wd, limb n, val &up) noexcept {
+    val R;
+    const status st = epow_value(c, Wd, n, R);
+    if (!st.ok()) return st;
+    vmul(c, up, up, R);
+    return ok_status();
+}
+status epow_value(ctx &c, int64_t Wd, limb n, val &R) noexcept {
     val en, ed;
+#ifdef EXP_FORK_TRACE
+    const double e0 = fork_now();
+#endif
     econst(c, Wd, en, ed);
+#ifdef EXP_FORK_TRACE
+    const double e1 = fork_now();
+#endif
     fxr re;
     const status st = divide(c, re, en, ed, c.cut + 1, c.g.cap + 1);
     if (!st.ok()) return st;
+#ifdef EXP_FORK_TRACE
+    std::fprintf(stderr, "  econst %.3f ms, its division %.3f ms\n", (e1 - e0) / 1e6, (fork_now() - e1) / 1e6);
+#endif
     const int64_t ne = fp::len(re.ns);
-    val E{c.b.cn, ne, re.e - ne}, R{c.b.cs, ne, re.e - ne};
+    val E{c.b.cn, ne, re.e - ne};
+    R = val{c.b.cs, ne, re.e - ne};
     std::memcpy(E.p, c.b.div, size_t(ne) * 8);
     std::memcpy(R.p, c.b.div, size_t(ne) * 8);
     cut_to(E, c.cut);
@@ -747,7 +885,6 @@ status epow(ctx &c, int64_t Wd, limb n, val &up) noexcept {
         vmul(c, R, R, R);
         if (n >> b & 1) vmul(c, R, R, E);
     }
-    vmul(c, up, up, R);
     return ok_status();
 }
 

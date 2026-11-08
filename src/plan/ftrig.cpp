@@ -428,12 +428,13 @@ struct rot_ring {
         cmul(r, o.Ur, o.Ui, p.Ur, p.Ui, false);
         vmul(r.c, o.Dn, o.Dn, p.Dn);
     }
-    static run_ctx fork_child(const run_ctx &pr, const exec &pe, bool leafbufs, bool leaf) noexcept {   // (no lean leaves)
+    static run_ctx fork_child(const run_ctx &pr, const exec &pe, pkind kind) noexcept {   // (no lean leaves)
+        const bool leafbufs = kind != pkind::split;
         const unsigned w = pe.team.t ? pe.team.width : 1u;
         run_ctx r = pr;
         const int64_t cap = pr.c.g.cap;
         r.c.e = &pe;
-        r.c.rule = mul_rule{pr.c.tu, w, false};
+        r.c.rule = mul_rule{pr.c.tu, w, false, true};   // (the other ranks busy: the loaded rule, bsplit.md 3.10)
         r.c.S = slot_of(size_t(cap), size_t(cap), r.c.rule);
         r.c.b = bufs{};
         r.x.t0 = r.x.t1 = r.x.t2 = r.x.t3 = nullptr, r.w[2] = r.w[3] = nullptr;
@@ -445,7 +446,7 @@ struct rot_ring {
             r.x.cr = take(cap + 2), r.x.ci = take(cap + 2), r.x.cq = take(cap + 2);
             r.c.b.ar = take(pr.c.g.arena);
             r.w[0] = take(leaf_limbs(pr.c.g)), r.w[1] = take(leaf_limbs(pr.c.g));
-            r.c.arena_tail = !leaf;
+            r.c.arena_tail = kind == pkind::one;
         }
         return r;
     }
@@ -456,7 +457,8 @@ void cchunk(run_ctx &r, const val &u, int64_t sb, uint64_t N, sval &C, sval &S, 
     ctx &c = r.c;
     rot_ring::T t{{val{r.x.t0, 0, 0}, false}, {val{r.x.ci, 0, 0}, false}};
     D = val{r.x.cq, 0, 0};
-    chunk_tq<rot_ring, false>(c, r.w, u, sb, N, 0, t, D);
+    if (!c.serial && c.e->team.t && c.e->team.width >= 2) chunk_tq<rot_ring, true>(c, r.w, u, sb, N, 0, t, D);
+    else chunk_tq<rot_ring, false>(c, r.w, u, sb, N, 0, t, D);
     S = t.i;
     C = sval{val{r.x.cr, 0, 0}, false};
     sadd(c, C, sval{D, false}, t.r);
@@ -737,11 +739,20 @@ status reduce(run_ctx &r, const fx &x, int64_t Wd, limb *v, int &a) noexcept {
 #endif
 constexpr int TRIG_TSPLIT[] = {TRIG_TEAM_SPLIT};
 // the run's frame for its chunks on w ranks (fexp_parts.hpp's chunks_bytes; the run's own buffers and slot: its own quote)
-uint64_t tchunks_bytes(const tgeo &t, const tuning &tu, unsigned w) noexcept { return chunks_bytes<rot_ring>(t.g, tu, w); }
-// (Ur + i Ui) / Dn *= the chunks' factors: one after the other on one rank, in parts on a team
-void run_tchunks(run_ctx &r, cspec *cs, int n, sval &Ur, sval &Ui, val &Dn) noexcept {
+uint64_t tchunks_bytes(const tgeo &t, const tuning &tu, unsigned w) noexcept {
+    return chunks_frame<rot_ring>(t.g, tu, w, team_stop(tstop(t.g.Wd), t.g.Wd, w, TRIG_TEAM_STOP), TRIG_TSPLIT,
+                                  nsplit(TRIG_TSPLIT), 1, 0);
+}
+// (Ur + i Ui) / Dn *= the chunks' factors: one after the other on one rank, in parts on a team (eit's: by the quote's
+// plan, tchunks_bytes' bound family; atan's: within the frame's room)
+void run_tchunks(run_ctx &r, cspec *cs, int n, sval &Ur, sval &Ui, val &Dn, bool quoted = false) noexcept {
     tparts_out o{Ur, Ui, Dn};
-    run_chunks<rot_ring>(r, cs, n, o);
+    cspec bf[CHUNK_SPECS];
+    const int64_t Wd = r.c.g.Wd;
+    const int nbf = quoted && r.c.e->team.t && r.c.e->team.width >= 2
+                        ? bound_specs(Wd, team_stop(tstop(Wd), Wd, *r.c.e, TRIG_TEAM_STOP), TRIG_TSPLIT, nsplit(TRIG_TSPLIT), 1, 0, bf)
+                        : 0;
+    run_chunks<rot_ring>(r, cs, n, o, nbf ? bf : nullptr, nbf);
     Ur = o.Ur, Ui = o.Ui, Dn = o.Dn;
 }
 
@@ -832,7 +843,7 @@ void eit(run_ctx &r, limb *v, int64_t Wd, sval &Ur, sval &Ui, val &Dn, limb *sr,
     (void)burst_specs(v, Wd, v[Wd], 0, 64, Dend, team ? TRIG_TSPLIT : TSPLIT, team ? nsplit(TRIG_TSPLIT) : nsplit(TSPLIT), 0,
                       back, c.g.cap, cs, n, z0);
     SBN4_INVARIANT(n <= CHUNK_SPECS, "fp trig: the chunks within their array");
-    run_tchunks(r, cs, n, Ur, Ui, Dn);
+    run_tchunks(r, cs, n, Ur, Ui, Dn, true);
     for (int64_t i = z0; i <= Wd; ++i) v[i] = 0;
     // the rest r = v: sin r = r S1, 1 - cos r = u G1 / 2, u = r^2 (series_rect2's alternating sums)
     for (int64_t i = 0; i <= Wd; ++i) sr[i] = cr[i] = 0;
@@ -1611,6 +1622,7 @@ status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, int fn, con
     frame_scope scope(e.stack);
     run_ctx r{};
     r.c = ctx{&e, mul_rule{&tu, e.team.t ? e.team.width : 1u, false}, {}, &tu, {}, t.g, t.g.cap};
+    r.c.busy = e.team.t ? e.team.width : 1u;
     take_all(e, t, r);
     r.bs = bs;
     uint64_t pb = 0;
@@ -1838,6 +1850,7 @@ void fp_trig_angle(const exec &e, limb *out, uint64_t a, uint64_t b, int64_t L, 
     frame_scope scope(e.stack);
     run_ctx r{};
     r.c = ctx{&e, mul_rule{&tu, e.team.t ? e.team.width : 1u, false}, {}, &tu, {}, t.g, t.g.cap};
+    r.c.busy = e.team.t ? e.team.width : 1u;
     take_all(e, t, r);
     uint64_t pb = 0;
     const status nq = needs(t, mul_limits{0, r.c.rule.threads}, tu, r.c.S, r.c.rule, pb);

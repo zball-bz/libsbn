@@ -102,7 +102,9 @@ status needs(const geo &g, const mul_limits &rest, const tuning &tu, slot &S, mu
         st = take(fp_div_query(g.cap + 1, g.cap, rest, d, tu), d);
         if (!st.ok()) return st;
     }
-    b = std::max(b, chunks_bytes(g, tu, rule.threads, chunk_specs_max(g.Wd)));   // (the chunks' parts on a team, section 17)
+    // (the chunks' plan on a team, section 17; fp-exp.md 27)
+    b = std::max(b, chunks_frame(g, tu, rule.threads, g.method == M_DIOPH ? g.Wd
+                                                       : team_stop(burst_stop(g.Wd), g.Wd, rule.threads, LOG_TEAM_STOP)));
     bytes = b;
     return short_st;
 }
@@ -446,7 +448,7 @@ status log_general(ctx &c, limb *z, const fx &x, bool m1, int64_t top, int64_t L
         if (!st.ok()) return st;
         for (int i = 0; i < n; ++i)
             if (!cs[i].u.p) cs[i].u = val{&cs[i].w, 1, 0};
-        run_chunks(c, cs, n, V, U);   // (V: the numerators' side for a positive chunk)
+        run_chunks(c, cs, n, V, U, Dend);   // (V: the numerators' side for a positive chunk)
     } else {
     if (D == 0 && jc < J) {   // the top chunks from |l| rounded to 2^-64 (and e^n beyond NFOLD)
         const u128 v = round64(tw[0], tw[1], tw[2]);
@@ -508,6 +510,7 @@ status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, bool m1, co
     if (e.stack.room(1) < own_bytes(g)) return insufficient(0, 0);
     frame_scope scope(e.stack);
     ctx c{&e, mul_rule{&tu, e.team.t ? e.team.width : 1u, false}, {}, &tu, take_bufs(e, g), g, g.cap};
+    c.busy = e.team.t ? e.team.width : 1u;
     uint64_t pb = 0;
     const status nq = needs(g, mul_limits{0, c.rule.threads}, tu, c.S, c.rule, pb);
     if (!nq.ok()) return nq;

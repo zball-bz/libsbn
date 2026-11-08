@@ -208,7 +208,7 @@ int main(int argc, char **argv) {
     {
         const double tq = gate::seconds();
         for (int m1 = 0; m1 < 2; ++m1)
-            short_quotes(m1 ? "expm1" : "exp", 513, 4600, sbn4::plan::fp_exp_kmax(m1),
+            short_quotes(m1 ? "expm1" : "exp", 513, gate::tsan ? 2400 : 4600, sbn4::plan::fp_exp_kmax(m1),   // (TSan: dense to 2400)
                          [&](int64_t k, uint64_t room, uint64_t &fb) {
                              sbn4::plan::fp_exp_plan p;
                              const sbn4::status st = sbn4::plan::fp_exp_query(k, m1, {room, 1}, p);
