@@ -9,6 +9,7 @@
 #include "plan/fold.hpp"
 #include "plan/ntt48.hpp"
 #include "plan/spectrum.hpp"
+#include "plan/tune.hpp"
 #include "team/team.hpp"
 #include <algorithm>
 #include <cmath>
@@ -1258,6 +1259,29 @@ const char *mul_algorithm_name(mul_algorithm a) noexcept {
     case mul_algorithm::blocked_ntt48: return "blocked NTT48";
     }
     return "?";
+}
+
+// (docs/design/bsplit.md 3.2; moved from the series engine 2026-11-08, values unchanged)
+static double cost_line_at(const key_table<uint32_t, cost_line> &t, uint64_t T) noexcept {
+    const cost_line &l = query(t, T);
+    return double(l.base) + double(l.per_limb) * double(T);
+}
+double mul_cost_ns(const tuning &tu, uint64_t an, uint64_t bn, unsigned threads) noexcept {
+    if (!an || !bn) return 0;
+    if (an < bn) std::swap(an, bn);
+    if (an > 3 * bn) return double((an + 3 * bn - 1) / (3 * bn)) * mul_cost_ns(tu, 3 * bn, bn, threads);
+    const uint64_t T = an + bn;
+    const unsigned w = team_width_for(T, threads);
+    const auto *tab = &tu.bcost.total;
+    const unsigned wc = threads > 8 && T >= ntt48_team_handover(threads, false) ? 16 : w;
+    if (wc > 1 && tu.bcost_w[unbal_width_index(wc)].total.count) tab = &tu.bcost_w[unbal_width_index(wc)].total;
+    if (!tab->count) return 0.4 * double(T) * std::log2(double(T));
+    constexpr uint64_t lo = 3 * tune_bcost_bn_lo;
+    if (T < lo) return std::max(cost_line_at(*tab, lo), 1.0) * double(T) * double(T) / double(lo * lo);
+    const uint64_t hi = tab->count >= 2 ? tab->key[tab->count - 2] : lo;   // the last finite key
+    if (T > hi && hi > lo)
+        return cost_line_at(*tab, hi) * double(T) / double(hi) * std::log2(double(T)) / std::log2(double(hi));
+    return std::max(cost_line_at(*tab, T), 1.0);
 }
 
 }  // namespace sbn4::plan
