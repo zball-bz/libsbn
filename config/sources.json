@@ -795,6 +795,13 @@
    "isa": "any"
   },
   {
+   "path": "src/special/gen/rgamma_taylor.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
    "path": "src/partitions/cospi.cpp",
    "language": "cxx",
    "group": "native",
@@ -1041,6 +1048,7 @@
   "tools/series/gen_constant_tables.py",
   "tools/gen_fp_elem_tables.py",
   "tools/gen_fp_trig_tables.py",
+  "tools/special/gen_rgamma_taylor.py",
   "tools/gen_pq_roots.py",
   "tools/gen_radix_recip.py",
   "tools/gen_radix_bounds.py",

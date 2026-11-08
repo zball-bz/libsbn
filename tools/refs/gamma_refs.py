@@ -4,7 +4,10 @@
 (correctly rounded at p + 96 bits), an independent implementation. Writes tests/support/gamma_refs.hpp (test data; the
 gates never link MPFR).
 
-Arguments: x = a + f / 2^128 with a in a list and f a fixed 128-bit fraction per a (two limbs), exact in both libraries.
+Arguments: x = a + f / 2^128 with a in a list and f a fixed 128-bit fraction per a (two limbs), exact in both libraries;
+and the special arguments (SPECIAL, both signs, at SPECIAL_PS): x near 0, 1, 2 and the poles from either side (2^-100
+away), exact halves, an exact integer, near a half, near the zeros of log|Gamma| at -2.457... and -2.747..., and mid
+|x| (the table route against Stirling; docs/proofs/gamma-fn.md 11).
 Each reference: the value as sign, binary exponent and the hex digits of its top p + 64 bits (integer mantissa m:
 f(x) ~ m 2^exp).
 
@@ -20,6 +23,29 @@ GMP = Path('/home/dev/bigint/libsbn_v3/experiments/.work/gmp630_zen3_2026-10-07/
 AS = [0, 1, 2, 3, 10, 100, 1000, 123456]
 PS = [64, 256, 1024, 4096]
 NEG_PS = [64, 256, 1024]   # x = -(a + f) as well (the reflection)
+SPECIAL_PS = [64, 256, 1024, 2048]
+
+
+def frac128(dec):
+    from fractions import Fraction
+    v = int(Fraction(dec) * (1 << 128))
+    return v >> 64, v & ((1 << 64) - 1)
+
+
+ONES = (1 << 64) - 1
+SPECIAL = [
+    (0, 0, 1 << 28),                       # 2^-100
+    (1, 0, 1 << 28),                       # 1 + 2^-100 (log Gamma's zero; the pole -1)
+    (2, 0, 1 << 28),                       # 2 + 2^-100
+    (1, ONES, ONES ^ ((1 << 36) - 1)),     # 2 - 2^-100 (the pole -2 from the other side)
+    (3, 1 << 63, 0),                       # 3.5
+    (5, 0, 0),                             # 5 (and its pole, skipped)
+    (7, 1 << 63, 1 << 38),                 # 7.5 + 2^-90
+    (2, *frac128('0.4570247382208005860')),   # log|Gamma|'s zeros near -2.457 and -2.748
+    (2, *frac128('0.7476826467274126919')),
+    (40, 0x243f6a8885a308d3, 0x13198a2e03707344),
+    (300, 0xa4093822299f31d0, 0x082efa98ec4e6c89),
+]
 
 HELPER = r'''
 #include <gmp.h>
@@ -77,6 +103,15 @@ def main():
             for neg in ([0, 1] if p in NEG_PS else [0]):
                 for a in AS:
                     f1, f0 = frac(a)
+                    for fn in range(3):
+                        out = subprocess.run([str(helper), str(a), f'{f1:x}', f'{f0:x}', str(p), str(fn), str(neg)], check=True,
+                                             capture_output=True, text=True).stdout.split()
+                        rows.append((p, a, f1, f0, fn, int(out[0]), int(out[1]), out[2], neg, int(out[3])))
+        for p in SPECIAL_PS:
+            for neg in [0, 1]:
+                for a, f1, f0 in SPECIAL:
+                    if neg and not f1 and not f0:
+                        continue   # a pole
                     for fn in range(3):
                         out = subprocess.run([str(helper), str(a), f'{f1:x}', f'{f0:x}', str(p), str(fn), str(neg)], check=True,
                                              capture_output=True, text=True).stdout.split()

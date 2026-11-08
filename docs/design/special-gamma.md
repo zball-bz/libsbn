@@ -216,6 +216,19 @@
 - **步骤 1（2026-11-09）：** Bernoulli 数的精确表进库（`special/bernoulli.cpp`，证明 `docs/proofs/bernoulli.md`，`bench/runs/2026-11-09_bernoulli`）。
   - 对 FLINT 3.7 的 `bernoulli_fmpq_vec`：W1 0.46–0.73，W16 对它 16 线程 0.36–0.55（到 B₄₀₀₀₀）。
   - 定点形式（B_2k/(2k)!，按项的精度）和流式生成随步骤 2 的 Stirling 一起做。
+- **步骤 2（2026-11-09）：** Γ、1/Γ、log|Γ| 的 Stirling 路线与调用者持有的上下文（`special/gamma.cpp`，证明 `docs/proofs/gamma-fn.md` §1–§8），x < 0 的反射（§9），对 MPFR 的门。
+  - 有上下文时调用是 arb 缓存后的 0.38–0.55（4096–65536 bit）。
+- **步骤 3（2026-11-09）：** 小精度的表路线（§10、§11）。
+  - 表：1/Γ(1 + u) 的 379 个系数到 2272 bit，64992 字节（主人定的上限 64 KiB），生成器纯 Python 整数、误差全计（`tools/special/gen_rgamma_taylor.py`）。
+  - Horner 在 limb 上（每步自己的网格，core::mulhigh），4 个 limb 以内用定点；升阶乘 8 个 limb 以内内联定点、20 以内用 core 的乘法，再大用矩形分裂。
+  - 路线按实测分派：|r| ≤ 66·(pw/64)^0.45（有上下文）或 2500（没有）。x < 0 在范围内也直接走表。
+  - 结果：Γ 64 bit 0.70、128–2048 bit 0.32–0.42 of arb；1/Γ 0.23–0.64；log|Γ| 0.35–0.91。
+  - **输的一段：** 2304–3328 bit 表不覆盖，Stirling 是 arb 的 1.14–1.61 倍（arb 的表到 3456 bit，约 126 KiB）。要补得放宽 64 KiB 的上限。
+  - 全套门禁补上了步骤 1、2 漏的两项：
+    - `limits_gate` 的边界：bernoulli_n、gamma_x、gamma_p，新加的 gamma_xv（Γ、1/Γ 在 |x| ≥ 2^54 时值的指数出格式；原先返回"内存不足"）。gamma_p 从 2^24 降到 2^20：上下文的存储按 p²/log p 增长，2^20 时 7.6 GB，2^24 时 1.9 TB，查询要 3.7 s。
+    - `stack_gate` 的 runner：实测 bernoulli 265 872 B，gamma 449 616 B（π 的 constant_query 本身约 255–265 KB，嵌在它们的报价里），声明改成 288 KiB 和 480 KiB。可改进：报价里不嵌套 π 的规划。
+    - 边界测试还找出 Stirling 路线按 Γ 的指数（而不是 S 的整数位数）定工作值的长度：Γ(2^30) 要 335 GB 的帧。已修。
+  - 随机核对（`bench/runs/2026-11-09_gamma/gq.cpp`）找出并修了原有的三个错：反射里 x 的 limb 多于工作精度时写出缓冲区；f 接近 1 时 log₂f′ 误用 f 的最高 limb；log|Γ| 的 lres 在零点附近不是上界。另外结果的最后一次运算改到 leps − 2（原先合计可超过 2^leps）。
 
 ## 8. 主人已定（2026-11-09）
 

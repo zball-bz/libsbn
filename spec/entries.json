@@ -341,9 +341,16 @@
   {
    "id": 527,
    "name": "gamma_p",
-   "value": "16777217",
+   "value": "1048577",
    "kind": "scope",
-   "derivation": "gamma_ctx_query: 1 <= p <= 2^24 bits (the context's terms and the exact Bernoulli range within bernoulli_n)."
+   "derivation": "gamma_ctx_query: 1 <= p <= 2^20 bits (the context's storage grows as p^2 / log p: 7.6 GB at 2^20, 121 GB at 2^22, 1.9 TB at 2^24, bench/runs/2026-11-09_gamma; Stirling with a context is not the method beyond); a call needing more reports it."
+  },
+  {
+   "id": 528,
+   "name": "gamma_xv",
+   "value": "2^54",
+   "kind": "scope",
+   "derivation": "gamma_call for Gamma and 1/Gamma: |x| below 2^54 (the value's binary exponent within the fp format's 2^61 bits: |log2 Gamma(x)| < 2^60 there); log|Gamma| to gamma_x."
   }
  ],
  "entries": [
@@ -2981,7 +2988,7 @@
     ]
    },
    "stack_bytes": {
-    "const": 262144
+    "const": 294912
    },
    "params": {
     "storage": "overwrite"
@@ -3006,7 +3013,7 @@
     ]
    },
    "stack_bytes": {
-    "const": 262144
+    "const": 491520
    },
    "params": {
     "z": "overwrite"

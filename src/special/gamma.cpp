@@ -11,7 +11,11 @@
 #include "plan/flog.hpp"
 #include "plan/fp.hpp"
 #include "series/constant.hpp"
+#include "special/gen/rgamma_taylor.hpp"
+#include "core/u52/u52.hpp"
+#include "core/x86_64/gen/mulhigh_l0.hpp"
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 
@@ -60,6 +64,72 @@ double xval(const fx &x) noexcept {
 double lgam2(double x) noexcept {
     int s = 0;
     return ::lgamma_r(x, &s) / ln2;
+}
+// log2 |v| (v != 0) from its top two limbs and its exponent (no underflow)
+double l2fx(const fx &v) noexcept {
+    const int64_t n = fp::len(v.ns);
+    const double t = double(v.d[n - 1]) + (n > 1 ? std::ldexp(double(v.d[n - 2]), -64) : 0.0);
+    return 64.0 * double(v.e - 1) + std::log2(t);
+}
+
+// x = r + u, r = round(x), |u| <= 1/2 (u = f or f - 1 for x > 0, -f or 1 - f for x < 0; f the fraction limbs)
+struct tsplit {
+    int64_t r = 0;
+    bool upper = false;   // |u| = 1 - f
+    bool uneg = false;    // u < 0
+    bool uzero = true;    // u = 0
+    int64_t nf = 0, ef = 0;   // f = x.d[0 .. nf) with its top at limb position ef (leading zero limbs dropped)
+    int64_t lgu = 0;      // floor(log2 |u|)
+    double l2u = 0;       // log2 |u|
+    double ud = 0;        // u as a double (0 when below a double's range)
+};
+tsplit tsplit_of(const fx &x) noexcept {
+    tsplit s;
+    const int64_t n = fp::len(x.ns);
+    const bool neg = (x.ns & fp::sign_bit) != 0;
+    const uint64_t ip = x.e == 1 ? x.d[n - 1] : 0;   // |x| < 2^60: x.e <= 1
+    int64_t nf = x.e == 1 ? n - 1 : n, ef = x.e == 1 ? 0 : x.e;
+    while (nf && !x.d[nf - 1]) --nf, --ef;
+    s.nf = nf, s.ef = ef;
+    const bool half = nf && ef == 0 && (x.d[nf - 1] >> 63);
+    s.upper = half;
+    s.r = neg ? -(int64_t(ip) + (half ? 1 : 0)) : int64_t(ip) + (half ? 1 : 0);
+    s.uzero = nf == 0;
+    if (s.uzero) return s;
+    s.uneg = neg ? !half : half;
+    // |u|'s top two limbs and the top's position
+    limb t1 = 0, t0 = 0;
+    int64_t top = 0;
+    if (!half) {
+        t1 = x.d[nf - 1], t0 = nf > 1 ? x.d[nf - 2] : 0, top = ef - 1;
+    } else {   // 1 - f = (B^nf - F) / B^nf (ef = 0): limbs below the lowest nonzero one of F stay 0, it becomes -F[z]
+        int64_t z = 0;
+        while (!x.d[z]) ++z;
+        int64_t k = nf - 1;
+        while (k > z && x.d[k] == ~limb(0)) --k;
+        auto neg_limb = [&](int64_t i) -> limb { return i > z ? ~x.d[i] : i == z ? limb(0) - x.d[z] : 0; };
+        t1 = neg_limb(k), t0 = k > 0 ? neg_limb(k - 1) : 0, top = k - nf;
+    }
+    const int lz = __builtin_clzll(t1);
+    s.lgu = 64 * top + 63 - lz;
+    s.l2u = 64.0 * double(top) + std::log2(double(t1) + std::ldexp(double(t0), -64));
+    s.ud = s.l2u > -1000 ? std::exp2(s.l2u) * (s.uneg ? -1 : 1) : 0.0;
+    return s;
+}
+// log2 |Gamma(x)| for x = r + u (r <= 0: u != 0): Gamma(x) = Gamma(1 + u) prod_{k=1}^{r-1} (u + k) (r >= 1), Gamma(1 + u)
+// / (u prod_{k=1}^{-r} (u - k)) (r <= 0)
+double lg_split(const tsplit &s) noexcept {
+    int sg = 0;
+    if (s.r >= 1) return ::lgamma_r(double(s.r) + s.ud, &sg) / ln2;
+    return (::lgamma_r(1 + s.ud, &sg) + ::lgamma_r(1 - s.ud, &sg) - ::lgamma_r(double(-s.r) + 1 - s.ud, &sg)) / ln2 - s.l2u;
+}
+// log2 Gamma(x) for x > 0 from x's top two limbs (x below 2^-64 by the split: a double's x underflows)
+double lg_pos(const fx &x) noexcept { return x.e <= -1 ? lg_split(tsplit_of(x)) : lgam2(xval(x)); }
+
+// log2 |f(x)| from lg ~ log2 |Gamma(x)| (a double estimate): for log|Gamma| an upper bound with margins (|log Gamma|
+// within 2^-30 of the estimate's, relative and absolute: the zeros at 1, 2 and near -2.46, -2.75, x past a double's bits)
+double lres_of(gamma_fn fn, double lg) noexcept {
+    return fn == gamma_fn::gamma ? lg : fn == gamma_fn::rgamma ? -lg : std::log2(std::fabs(lg * ln2) * (1 + 0x1p-30) + 0x1p-30);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -454,7 +524,7 @@ template <bool M> bool build_ctx(mem<M> &m, const exec &e, const ctx_shape &s, u
 
 struct call_shape {
     gamma_fn fn;
-    double xv, lres;    // x, log2 |f(x)| (an estimate; the bound below adds a margin)
+    double xv, lx, lres;   // x, log2 x, log2 |f(x)| (an estimate; the bound below adds a margin)
     int64_t pw;         // S's absolute bits (and rf's relative)
     uint64_t r, m, N;   // the shift, the block length, the terms
     double lz;
@@ -466,8 +536,8 @@ call_shape call_shape_of(const fx &x, int64_t leps, gamma_fn fn, uint64_t zmin) 
     call_shape c{};
     c.fn = fn;
     c.xv = xval(x);
-    const double lg = lgam2(c.xv);
-    c.lres = fn == gamma_fn::gamma ? lg : fn == gamma_fn::rgamma ? -lg : std::log2(std::max(std::fabs(lg * ln2), 1e-300));
+    c.lx = l2fx(x);
+    c.lres = lres_of(fn, lg_pos(x));
     if (c.lres + 2 < double(leps)) {
         c.zero = true;
         return c;
@@ -479,12 +549,79 @@ call_shape call_shape_of(const fx &x, int64_t leps, gamma_fn fn, uint64_t zmin) 
     c.lz = std::log2(zv);
     c.N = n_for(c.pw, c.lz);
     c.m = c.r ? std::max<uint64_t>(1, std::min<uint64_t>(48, uint64_t(std::sqrt(double(c.r))))) : 0;
-    c.Lw = size_t((double(c.pw) + 64 + std::max(0.0, c.lz) + std::max(0.0, c.lres)) / 64) + 6;
+    // (a working value's limbs: its relative bits plus the integer bits of S ~ log Gamma, not Gamma's exponent)
+    c.Lw = size_t((double(c.pw) + 64 + std::max(0.0, c.lz) + std::log2(std::fabs(c.lres) * ln2 + c.lz + 2)) / 64) + 6;
     return c;
 }
 
 // rf block coefficients: prod_{t < mm} (x + c0 + t) = sum a_i x^i, a_i of cl limbs
 size_t block_limbs(uint64_t mm, uint64_t c0) noexcept { return size_t(double(mm) * std::log2(double(c0 + mm + 1)) / 64) + 2; }
+
+// rf(x~, r) = x~ (x~ + 1) ... (x~ + r - 1) by rectangular splitting (docs/proofs/gamma-fn.md 7): relative error below
+// 2^-(pw + 15.2); blocks of mm = min(48, floor(sqrt r)) factors, each block's integer polynomial against x^0 .. x^mm (the
+// powers on relative rb = pw + 16 + log2(blocks + 1) bits), every term positive; lrf: log2 of the product's upper bound.
+// xv, lx: x~ as a double and log2 x~ (x~ > 0); Lw: a working value's limbs (the products' outputs take 2 Lw + 8)
+template <bool M> fx rf_rect(mem<M> &m, ops &o, const fx &xt, double xv, double lx, uint64_t r, int64_t pw, size_t Lw0,
+                             double &lrf) noexcept {
+    fx RF{nullptr, 0, 0};
+    lrf = 0;
+    const size_t Lw = 2 * Lw0 + 8;
+    const uint64_t mm = std::max<uint64_t>(1, std::min<uint64_t>(48, uint64_t(std::sqrt(double(r))))), nb = (r + mm - 1) / mm;
+    const double rb = double(pw) + 16 + std::log2(double(nb) + 1);   // relative bits of every value here
+    limb *pows = m.take(size_t(mm + 1) * Lw);
+    const size_t cl = block_limbs(mm, r);
+    limb *ac = m.take(size_t(mm + 1) * (cl + 1)), *tmpc = m.take(cl + 1);
+    const size_t Lb = Lw + cl + 8;   // (a term a_i x^i: the short operand exact, cl + Lw limbs)
+    limb *bs1 = m.take(Lb), *bs2 = m.take(Lb), *bt = m.take(Lb), *rf1 = m.take(Lb), *rf2 = m.take(Lb);
+    if constexpr (!M) {
+        fx P[49];
+        limb ow = 1;
+        P[0] = fx{&ow, 1, 1};
+        P[1] = trunc_view(xt, ifloor(lx - rb) - 8);
+        for (uint64_t i = 2; i <= mm; ++i) P[i] = o.mul(pows + i * Lw, P[i - 1], P[1], ifloor(double(i) * lx - rb) - 8);
+        limb *rb2[2] = {rf1, rf2};
+        int rc = 0;
+        bool first = true;
+        for (uint64_t j0 = 0; j0 < r; j0 += mm) {
+            const uint64_t mb = std::min<uint64_t>(mm, r - j0);
+            std::memset(ac, 0, size_t(mm + 1) * (cl + 1) * 8);
+            ac[0] = 1;
+            for (uint64_t t = 0; t < mb; ++t) {   // a(x) *= (x + j0 + t)
+                const limb cc = j0 + t;
+                for (uint64_t i = t + 1; i >= 1; --i) {
+                    limb *ai = ac + i * (cl + 1), *aj = ac + (i - 1) * (cl + 1);
+                    core::mul_1(tmpc, ai, cl + 1, cc);
+                    core::add_n(ai, tmpc, aj, cl + 1);
+                }
+                core::mul_1(ac, ac, cl + 1, cc);
+            }
+            // the block's value: sum a_i x^i (every term positive), relative rb
+            double lb = 0;   // log2 of the block's value (its grid's reference: a lower estimate would cost bits)
+            for (uint64_t t = 0; t < mb; ++t) lb += j0 + t ? std::log2(xv + double(j0 + t)) : lx;
+            lb += 1e-9 * double(mb) + 1e-6;   // (an upper bound: the per-block margins add up in lrf)
+            fx sum{nullptr, 0, 0};
+            limb *sb[2] = {bs1, bs2};
+            int sc = 0;
+            for (uint64_t i = 0; i <= mb; ++i) {
+                const fx ai = int_fx(ac + i * (cl + 1), cl + 1);
+                if (!fp::len(ai.ns)) continue;
+                const fx tv = o.mul(bt, ai, P[i], ifloor(lb - rb) - 8);
+                if (!fp::len(sum.ns)) sum = copy_to(sb[sc], tv), sc ^= 1;
+                else {
+                    sum = ops::add(sb[sc], sum, tv, ifloor(lb - rb) - 6);
+                    sc ^= 1;
+                }
+            }
+            lrf += lb;
+            if (first) RF = copy_to(rb2[rc], sum), rc ^= 1, first = false;
+            else {
+                RF = o.mul(rb2[rc], RF, sum, ifloor(lrf - rb) - 4);
+                rc ^= 1;
+            }
+        }
+    }
+    return RF;
+}
 
 template <bool M> bool run_call(mem<M> &m, const exec &e, const call_shape &c, const gamma_ctx &g, const fx &x, int64_t leps,
                                 fxr &out, limb *z) noexcept {
@@ -492,7 +629,7 @@ template <bool M> bool run_call(mem<M> &m, const exec &e, const call_shape &c, c
     const int64_t pw = c.pw;
     // x~ = x on the grid that keeps psi(x) dx within 2^-(pw + 6): relative pw + log2(x (1 + log2 x)) + 8
     const double keep = double(pw) + 8 + std::max(0.0, std::log2(std::max(c.xv, 1.0) * (1 + std::log2(std::max(c.xv, 2.0)))));
-    const int64_t xl = ifloor(std::log2(c.xv) - keep);
+    const int64_t xl = ifloor(c.lx - keep);
     fx xt = M ? fx{nullptr, 0, 0} : trunc_view(x, xl);
     const size_t Lw = 2 * c.Lw + 8;   // (a product of two working values: up to the sum of their limbs)
     limb *zz = m.take(Lw + 2), *rw = m.take(1), *wv = m.take(Lw), *z2 = m.take(Lw);
@@ -535,71 +672,13 @@ template <bool M> bool run_call(mem<M> &m, const exec &e, const call_shape &c, c
         S = ops::add(s2, S, trunc_view(coef_fx(g, g.ls), -pw - 12), -pw - 8);
         S = ops::add(s3, S, tail, -pw - 8);
     }
-    // rf(x~, r) by rectangular splitting (relative pw + 8 + log2 blocks): powers x^0 .. x^m, each block's polynomial
+    // rf(x~, r) by rectangular splitting
     fx RF{nullptr, 0, 0};
     double lrf = 0;
-    if (c.r) {
-        const uint64_t mm = c.m, nb = (c.r + mm - 1) / mm;
-        const double lx = std::log2(c.xv);
-        const double rb = double(pw) + 16 + std::log2(double(nb) + 1);   // relative bits of every value here
-        limb *pows = m.take(size_t(mm + 1) * Lw);
-        const size_t cl = block_limbs(mm, c.r);
-        limb *ac = m.take(size_t(mm + 1) * (cl + 1)), *tmpc = m.take(cl + 1);
-        const size_t Lb = Lw + cl + 8;   // (a term a_i x^i: the short operand exact, cl + Lw limbs)
-        limb *bs1 = m.take(Lb), *bs2 = m.take(Lb), *bt = m.take(Lb), *rf1 = m.take(Lb), *rf2 = m.take(Lb);
-        if constexpr (!M) {
-            fx P[49];
-            limb ow = 1;
-            P[0] = fx{&ow, 1, 1};
-            P[1] = trunc_view(xt, ifloor(lx - rb) - 8);
-            for (uint64_t i = 2; i <= mm; ++i) P[i] = o.mul(pows + i * Lw, P[i - 1], P[1], ifloor(double(i) * lx - rb) - 8);
-            limb *rb2[2] = {rf1, rf2};
-            int rc = 0;
-            bool first = true;
-            for (uint64_t j0 = 0; j0 < c.r; j0 += mm) {
-                const uint64_t mb = std::min<uint64_t>(mm, c.r - j0);
-                std::memset(ac, 0, size_t(mm + 1) * (cl + 1) * 8);
-                ac[0] = 1;
-                for (uint64_t t = 0; t < mb; ++t) {   // a(x) *= (x + j0 + t)
-                    const limb cc = j0 + t;
-                    for (uint64_t i = t + 1; i >= 1; --i) {
-                        limb *ai = ac + i * (cl + 1), *aj = ac + (i - 1) * (cl + 1);
-                        core::mul_1(tmpc, ai, cl + 1, cc);
-                        core::add_n(ai, tmpc, aj, cl + 1);
-                    }
-                    core::mul_1(ac, ac, cl + 1, cc);
-                }
-                // the block's value: sum a_i x^i (every term positive), relative rb
-                double lb = 0;   // log2 of the block's value (its grid's reference: a lower estimate would cost bits)
-                for (uint64_t t = 0; t < mb; ++t) lb += std::log2(c.xv + double(j0 + t));
-                lb += 1e-9 * double(mb) + 1e-6;   // (an upper bound: the per-block margins add up in lrf)
-                fx sum{nullptr, 0, 0};
-                limb *sb[2] = {bs1, bs2};
-                int sc = 0;
-                for (uint64_t i = 0; i <= mb; ++i) {
-                    const fx ai = int_fx(ac + i * (cl + 1), cl + 1);
-                    if (!fp::len(ai.ns)) continue;
-                    const fx tv = o.mul(bt, ai, P[i], ifloor(lb - rb) - 8);
-                    if (!fp::len(sum.ns)) sum = copy_to(sb[sc], tv), sc ^= 1;
-                    else {
-                        sum = ops::add(sb[sc], sum, tv, ifloor(lb - rb) - 6);
-                        sc ^= 1;
-                    }
-                }
-                lrf += lb;
-                if (first) RF = copy_to(rb2[rc], sum), rc ^= 1, first = false;
-                else {
-                    RF = o.mul(rb2[rc], RF, sum, ifloor(lrf - rb) - 4);
-                    rc ^= 1;
-                }
-            }
-        }
-    }
+    if (c.r) RF = rf_rect(m, o, xt, c.xv, c.lx, c.r, pw, c.Lw, lrf);
     // the result
     limb *ez = m.take(2 * Lw + 8), *lrz = m.take(2 * Lw + 8);
     if constexpr (!M) {
-        const int64_t L2 = (leps - 2) >> 6;
-        (void)L2;
         fx res{nullptr, 0, 0};
         if (c.fn == gamma_fn::lgamma) {
             if (c.r) {
@@ -611,16 +690,16 @@ template <bool M> bool run_call(mem<M> &m, const exec &e, const call_shape &c, c
             const fx t = trunc_view(res, leps - 1);
             std::memcpy(z, t.d, size_t(fp::len(t.ns)) * 8);
             out = fxr{t.e, t.ns};
-        } else {   // Gamma = exp(S) / rf, 1 / Gamma = rf exp(-S): into ez on leps - 1, then cut to that grid
+        } else {   // Gamma = exp(S) / rf, 1 / Gamma = rf exp(-S): into ez on leps - 2, then cut to the grid of leps - 1
             fx Sx = trunc_view(S, -pw - 6);
             const bool inv = c.fn == gamma_fn::rgamma;
             if (inv) Sx.ns ^= fp::sign_bit;
             fx res2{nullptr, 0, 0};
             if (c.r) {
                 const fx Y = o.exp(lrz, Sx, ifloor(c.lres + (inv ? -lrf : lrf)) - pw - 6);
-                res2 = inv ? o.mul(ez, Y, RF, leps - 1) : o.div(ez, Y, RF, leps - 1);
+                res2 = inv ? o.mul(ez, Y, RF, leps - 2) : o.div(ez, Y, RF, leps - 2);
             } else {
-                res2 = o.exp(ez, Sx, leps - 1);
+                res2 = o.exp(ez, Sx, leps - 2);
             }
             const fx t = trunc_view(res2, leps - 1);
             std::memcpy(z, t.d, size_t(fp::len(t.ns)) * 8);
@@ -705,18 +784,20 @@ refl refl_of(const fx &x) noexcept {
                       if (x.d[i]) return false;
                   return true;
               }());
-    const double fd = std::ldexp(double(x.d[nf - 1]), int(64 * (ef - 1))) + (nf > 1 ? std::ldexp(double(x.d[nf - 2]), int(64 * (ef - 2))) : 0);
-    const double fpd = r.upper ? 1.0 - fd : fd;
-    r.lf = fpd > 1e-300 ? std::log2(fpd) : 64.0 * double(ef - 1) + std::log2(double(x.d[nf - 1]));
+    // log2 f' from f' = min(f, 1 - f)'s own top limbs (1 - f exactly: f close to 1 leaves nothing in a double's 1 - f)
+    if (x.e <= 1) {
+        r.lf = tsplit_of(x).l2u;
+    } else {
+        const double fd = std::ldexp(double(x.d[nf - 1]), int(64 * (ef - 1))) + (nf > 1 ? std::ldexp(double(x.d[nf - 2]), int(64 * (ef - 2))) : 0);
+        const double fpd = r.upper ? 1.0 - fd : fd;
+        r.lf = fpd > 1e-300 ? std::log2(fpd) : 64.0 * double(ef - 1) + std::log2(double(x.d[nf - 1]));
+    }
     double av = 0;
     for (int64_t i = n - 1, k = 0; i >= 0 && k < 2; --i, ++k) av += std::ldexp(double(x.d[i]), int(64 * (x.e - n + i)));
     r.ay = 1 + av;
     r.ly = lgam2(r.ay);
-    r.ls = fpd > 1e-300 ? std::log2(std::sin(3.14159265358979323846 * std::min(fpd, 0.5))) : std::log2(3.14159265358979323846) + r.lf;
+    r.ls = r.lf > -30 ? std::log2(std::sin(3.14159265358979323846 * std::min(std::exp2(r.lf), 0.5))) : std::log2(3.14159265358979323846) + r.lf;
     return r;
-}
-double lres_of(gamma_fn fn, double lg) noexcept {
-    return fn == gamma_fn::gamma ? lg : fn == gamma_fn::rgamma ? -lg : std::log2(std::max(std::fabs(lg * ln2), 1e-300));
 }
 // the reflection's working bits and the inner call's leps (Gamma(1 + |x|), or its log for lgamma)
 struct refl_plan {
@@ -732,8 +813,511 @@ refl_plan refl_plan_of(const refl &r, int64_t leps, gamma_fn fn) noexcept {
     q.pw = std::max<int64_t>(q.pw, 16);
     q.fy = fn == gamma_fn::lgamma ? gamma_fn::lgamma : gamma_fn::gamma;
     q.leps_y = fn == gamma_fn::lgamma ? leps - 4 : int64_t(std::floor(r.ly)) - q.pw - 6;
-    q.L = size_t((double(q.pw) + 128 + std::fabs(r.ly) + std::fabs(r.ls)) / 64) + 8;
+    // (relative values; x~'s fraction to |ls| bits below its top; log Gamma(y) has log2(ly) integer bits)
+    q.L = size_t((double(q.pw) + 192 + std::fabs(r.ls) + std::log2(std::fabs(r.ly) + 2)) / 64) + 8;
     return q;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Small precisions (docs/proofs/gamma-fn.md 11): 1/Gamma(1 + u) = R(u) = 1 + t(u), t = sum_{i>=1} c_i u^i from the
+// generated table (special/gen/rgamma_taylor.hpp), x = r + u: Gamma(x) = rf(1 + u, r - 1) / R (r >= 1), (-1)^|r| / (R u
+// rf(1 - u, |r|)) (r <= 0); log|Gamma(x)| = log rf - log1p(t) (r = 2: log1p(u) - log1p(t)), -log1p(t) - log|u| - log rf.
+
+namespace tg = special::gen;
+
+// the terms at a bits for |u| <= 2^-lu: the least n with te_n - n lu <= -a - 2 (te_i - i lu does not increase), 0 past
+// the table
+int tab_terms(int64_t a, int64_t lu) noexcept {
+    auto ok = [&](int i) { return int64_t(tg::rgamma_coefs[i].te) - int64_t(i) * lu <= -a - 2; };
+    if (!ok(tg::rgamma_count)) return 0;
+    int lo = 1, hi = tg::rgamma_count;   // ok(hi)
+    while (lo < hi) {
+        const int mid = (lo + hi) / 2;
+        if (ok(mid)) hi = mid;
+        else lo = mid + 1;
+    }
+    return lo;
+}
+int64_t tab_guard(int n) noexcept { return int64_t(std::bit_width(unsigned(4 * n))) + 3; }   // 2^g >= 32 n
+
+// out = (-1)^an A + (-1)^bn B (magnitudes from the same lowest limb; out apart from both, room max(na, nb) + 1): out's
+// length (its top limb nonzero; 0 for zero), its sign in *on
+int64_t fix_add(limb *out, const limb *A, int64_t na, bool an, const limb *Bv, int64_t nb, bool bn, bool *on) noexcept {
+    while (na && !A[na - 1]) --na;
+    while (nb && !Bv[nb - 1]) --nb;
+    if (an != bn) {
+        int c = na != nb ? (na > nb ? 1 : -1) : 0;
+        for (int64_t i = na - 1; !c && i >= 0; --i) c = A[i] != Bv[i] ? (A[i] > Bv[i] ? 1 : -1) : 0;
+        if (!c) return *on = false, 0;
+        if (c < 0) std::swap(A, Bv), std::swap(na, nb), std::swap(an, bn);
+        limb b = core::sub_n(out, A, Bv, size_t(nb));
+        for (int64_t i = nb; i < na; ++i) {
+            const limb ai = A[i];
+            out[i] = ai - b, b = ai < b;
+        }
+        while (na && !out[na - 1]) --na;
+        *on = an;
+        return na;
+    }
+    if (na < nb) std::swap(A, Bv), std::swap(na, nb);
+    limb c = core::add_n(out, A, Bv, size_t(nb));
+    for (int64_t i = nb; i < na; ++i) {
+        const limb v = A[i] + c;
+        c = v < c, out[i] = v;
+    }
+    out[na] = c;
+    *on = an;
+    return na + int64_t(c);
+}
+
+// t = sum_{i<n} c_i u^i (n >= 2) on the grid B^-L0 within 2^-(a + 1) of R(u) - 1 (11.2): Horner from c_(n-1), s_i = c_i +
+// u s_(i+1) on the grid B^-L_i, L_i = ceil((a + g - i lu) / 64), each product the high part of s's and u's top limbs
+// (core::mulhigh; s's limbs below its grid and u's below its last are zeros), every step < 4 units of its grid. |u| <=
+// 2^-lu (u.e <= 0); S: L1 + 3 limbs (positions -L1 - 1 .. 1), U: L0 + 2, P: L1 + 2, tz: L0 + 2.
+fx tab_t(const fx &u, int64_t lu, int64_t a, int n, limb *S, limb *U, limb *P, limb *tz) noexcept {
+    const int64_t g = tab_guard(n);
+    auto Lof = [&](int64_t i) { return (a + g - i * lu + 63) >> 6; };
+    const int64_t L0 = Lof(0), L1 = Lof(1), SLO = -L1 - 1, NU = L0 + 2;
+    std::memset(S, 0, size_t(L1 + 3) * 8);
+    const int64_t hu = u.e, nu = fp::len(u.ns);
+    const bool uneg = (u.ns & fp::sign_bit) != 0;
+    {
+        const int64_t k = std::min(nu, NU);
+        std::memset(U, 0, size_t(NU - k) * 8);
+        std::memcpy(U + (NU - k), u.d + (nu - k), size_t(k) * 8);
+    }
+    auto spos = [&](int64_t pos) { return S + (pos - SLO); };
+    auto upos = [&](int64_t pos) { return U + (pos - hu + NU); };
+    auto coef = [&](int i, int64_t lo, const limb *&cd) {   // c_i's limbs at positions >= lo
+        const tg::rgamma_coef &ce = tg::rgamma_coefs[i];
+        const int64_t clo = int64_t(ce.hi) - int64_t(ce.len), cnt = int64_t(ce.hi) - lo;
+        cd = tg::rgamma_limbs + ce.off + (lo - clo);
+        return cnt > 0 ? cnt : int64_t(0);
+    };
+    int64_t lo = -Lof(n - 1);
+    const limb *cd = nullptr;
+    int64_t cnt = coef(n - 1, lo, cd);
+    while (cnt && !cd[cnt - 1]) --cnt;
+    if (cnt) std::memcpy(spos(lo), cd, size_t(cnt) * 8);
+    int64_t hi = lo + cnt;
+    bool sneg = tg::rgamma_coefs[n - 1].neg != 0;
+    for (int i = n - 2; i >= 1; --i) {
+        const int64_t ln = -Lof(i), np = hi > lo ? hi + hu - ln : 0;
+        if (np > 0) core::mulhigh(P, spos(hi - np), upos(hu - np), size_t(np));
+        cnt = coef(i, ln, cd);
+        bool on = false;
+        const int64_t k = fix_add(spos(ln), cd, cnt, tg::rgamma_coefs[i].neg != 0, P, np > 0 ? np : 0, sneg != uneg, &on);
+        lo = ln, hi = ln + k, sneg = on;
+    }
+    const int64_t ln = -L0, np = hi > lo ? hi + hu - ln : 0;
+    if (np <= 0) return fx{tz, 0, 0};
+    core::mulhigh(tz, spos(hi - np), upos(hu - np), size_t(np));
+    int64_t tn = np;
+    while (tn && !tz[tn - 1]) --tn;
+    if (!tn) return fx{tz, 0, 0};
+    return fx{tz, ln + tn, uint64_t(tn) | (sneg != uneg ? fp::sign_bit : 0)};
+}
+
+// The same for a <= 64 K - 9 (K = 2, 3, 4) in fixed point: every value K limbs in units of 2^-(64 K - 4) with its sign,
+// u's top K limbs U = floor(|u| B^K), C_i = floor(|c_i| 2^(64 K - 4)) (the stored floor's limbs at positions -K .. -1,
+// shifted), each product l0::mulhigh_u128<K> (within 2 units of |s| u), each step < 3.125 units: t within 5.25 units <
+// 2^-(a + 2) (11.2). tz: K limbs.
+template <int K> fx tab_t_fixed(const fx &u, int n, limb *tz) noexcept {
+    limb U[K];
+    const int64_t nu = fp::len(u.ns);
+    for (int k = 0; k < K; ++k) {   // position k - K
+        const int64_t j = int64_t(k - K) - u.e + nu;
+        U[k] = j >= 0 && j < nu ? u.d[j] : 0;
+    }
+    const bool uneg = (u.ns & fp::sign_bit) != 0;
+    auto coef = [&](int i, limb *c) {
+        const tg::rgamma_coef &ce = tg::rgamma_coefs[i];
+        const int64_t lo = int64_t(ce.hi) - int64_t(ce.len);
+        limb t[K];
+        for (int k = 0; k < K; ++k) {
+            const int64_t pos = k - K;
+            t[k] = pos >= lo && pos < ce.hi ? tg::rgamma_limbs[ce.off + (pos - lo)] : 0;
+        }
+        for (int k = 0; k < K; ++k) c[k] = (t[k] >> 4) | (k + 1 < K ? t[k + 1] << 60 : 0);
+        return ce.neg != 0;
+    };
+    limb S[K];
+    bool sn = coef(n - 1, S);
+    for (int i = n - 2; i >= 1; --i) {
+        limb P[K], C[K];
+        core::l0::mulhigh_u128<K>(P, S, U);
+        const bool pn = sn != uneg, cn = coef(i, C);
+        if (pn == cn) {
+            unsigned long long cy = 0;
+            for (int k = 0; k < K; ++k) S[k] = __builtin_addcll(C[k], P[k], cy, &cy);
+            sn = cn;
+        } else {   // the larger magnitude minus the smaller
+            int cmp = 0;
+            for (int k = K - 1; k >= 0 && !cmp; --k) cmp = C[k] != P[k] ? (C[k] > P[k] ? 1 : -1) : 0;
+            const limb *A = cmp >= 0 ? C : P, *B = cmp >= 0 ? P : C;
+            unsigned long long bw = 0;
+            for (int k = 0; k < K; ++k) S[k] = __builtin_subcll(A[k], B[k], bw, &bw);
+            sn = cmp > 0 ? cn : cmp < 0 ? pn : false;
+        }
+    }
+    limb T[K];
+    core::l0::mulhigh_u128<K>(T, S, U);
+    for (int k = K - 1; k >= 0; --k) tz[k] = (T[k] << 4) | (k ? T[k - 1] >> 60 : 0);   // |t| < 1: T < 2^(64 K - 4)
+    int64_t tn = K, e = 0;
+    while (tn && !tz[tn - 1]) --tn, --e;
+    if (!tn) return fx{tz, 0, 0};
+    return fx{tz, e, uint64_t(tn) | (sn != uneg ? fp::sign_bit : 0)};
+}
+
+// rf(v, r) = v (v + 1) ... (v + r - 1) for v in [1/2, 3/2] (exact, v.e <= 1) on K <= 8 fraction limbs (11.4): M = K + 1
+// limb fixed point (one integer limb), V_i = v^i (i <= 4) truncated (V_i within i units of B^-K); blocks of 4 factors,
+// each block's integer polynomial prod (y + j0 + t) = sum a_i y^i (a_i < 2^64 for r < 2^14) against the V_i (every term
+// positive and v^i >= 2^-4: the block's relative error below 4 2^4 B^-K); the running product's mantissa M limbs
+// (normalized, truncated: 2 B^-K relative each), its exponent apart; v cut to K fraction limbs (2 B^-K relative per
+// factor). Relative error below (66 nb + 2 r) B^-K < (19 r + 70) B^-K: K from rf_small_limbs keeps it below
+// 2^-(pw + 16). bz: M + 2 limbs.
+int rf_small_limbs(int64_t pw, uint64_t r) noexcept {
+    return int((pw + 16 + int64_t(std::ceil(std::log2(19.0 * double(r) + 70))) + 63) / 64);
+}
+template <int K> fx rf_small(const fx &v, uint64_t r, limb *bz) noexcept {
+    constexpr int M = K + 1;
+    limb V[5][M] = {};
+    V[0][K] = 1;
+    const int64_t nv = fp::len(v.ns);
+    for (int k = 0; k < M; ++k) {   // position k - K
+        const int64_t j = int64_t(k - K) - v.e + nv;
+        V[1][k] = j >= 0 && j < nv ? v.d[j] : 0;
+    }
+    auto mulfix = [&](limb *out, const limb *a, const limb *b) {   // floor-ish(a b / B^K), M limbs (values below 2^64 B^0)
+        limb p[2 * M] = {};
+        for (int i = 0; i < M; ++i) {
+            unsigned __int128 c = 0;
+            for (int j = 0; j < M; ++j) {
+                c += (unsigned __int128)a[i] * b[j] + p[i + j];
+                p[i + j] = limb(c), c >>= 64;
+            }
+            p[i + M] = limb(c);
+        }
+        for (int k = 0; k < M; ++k) out[k] = p[K + k];
+    };
+    for (int i = 2; i <= 4; ++i) mulfix(V[i], V[i - 1], V[1]);
+    limb A[M] = {};
+    int64_t ea = 0;   // the product = A 2^ea (A's top limb normalized)
+    bool first = true;
+    for (uint64_t j0 = 0; j0 < r; j0 += 4) {
+        const int mb = int(std::min<uint64_t>(4, r - j0));
+        limb a[5] = {1, 0, 0, 0, 0};
+        for (int t = 0; t < mb; ++t) {   // a(y) *= (y + j0 + t)
+            const limb ct = j0 + limb(t);
+            for (int i = t + 1; i >= 1; --i) a[i] = a[i - 1] + ct * a[i];
+            a[0] *= ct;
+        }
+        limb Bv[M + 1] = {};   // sum a_i V_i, in units of B^-K
+        for (int i = 0; i <= mb; ++i) {
+            unsigned __int128 c = 0;
+            for (int k = 0; k < M; ++k) {
+                c += (unsigned __int128)a[i] * V[i][k] + Bv[k];
+                Bv[k] = limb(c), c >>= 64;
+            }
+            Bv[M] += limb(c);
+        }
+        if (first) {   // A = Bv normalized to M limbs
+            int top = M;
+            while (!Bv[top]) --top;
+            const int lz = __builtin_clzll(Bv[top]);
+            // the top M limbs of Bv << lz, from limb top down
+            for (int k = M - 1, src = top; k >= 0; --k, --src) {
+                const limb hi = src >= 0 ? Bv[src] : 0, lo = src >= 1 ? Bv[src - 1] : 0;
+                A[k] = lz ? (hi << lz) | (lo >> (64 - lz)) : hi;
+            }
+            ea = 64 * (int64_t(top) + 1 - M - K) - lz;
+            first = false;
+            continue;
+        }
+        limb p[2 * M + 1] = {};
+        for (int i = 0; i < M; ++i) {
+            unsigned __int128 c = 0;
+            for (int j = 0; j < M + 1; ++j) {
+                c += (unsigned __int128)A[i] * Bv[j] + p[i + j];
+                p[i + j] = limb(c), c >>= 64;
+            }
+            p[i + M + 1] = limb(c);
+        }
+        int top = 2 * M;
+        while (!p[top]) --top;
+        const int lz = __builtin_clzll(p[top]);
+        for (int k = M - 1, src = top; k >= 0; --k, --src) {
+            const limb hi = src >= 0 ? p[src] : 0, lo = src >= 1 ? p[src - 1] : 0;
+            A[k] = lz ? (hi << lz) | (lo >> (64 - lz)) : hi;
+        }
+        ea += 64 * (int64_t(top) + 1 - M - K) - lz;
+    }
+    // A 2^ea as an fx: ea = 64 q + sh, A << sh on M + 1 limbs at positions q ..
+    const int64_t q = ea >= 0 ? ea / 64 : -((-ea + 63) / 64), sh = ea - 64 * q;
+    bz[M] = sh ? A[M - 1] >> (64 - sh) : 0;
+    for (int k = M - 1; k >= 0; --k) bz[k] = sh ? (A[k] << sh) | (k ? A[k - 1] >> (64 - sh) : 0) : A[k];
+    int64_t n = M + 1, e = q + M + 1;
+    while (!bz[n - 1]) --n, --e;
+    return fx{bz, e, uint64_t(n)};
+}
+
+// rf_small for 8 < K <= rf_fix_max fraction limbs (the same numbers and bound; the products by core::mul_basecase, the
+// block sums by core::addmul_1). ws: 9 (K + 1) + 8 limbs; bz: K + 3.
+inline constexpr int rf_fix_max = 20;   // (above it rf_rect: bench/runs/2026-11-09_gamma gr.cpp)
+fx rf_fix(const fx &v, uint64_t r, int K, limb *ws, limb *bz) noexcept {
+    const int M = K + 1;
+    limb *V = ws, *pr = V + 5 * M, *Bv = pr + 2 * M + 2, *A = Bv + M + 2;
+    std::memset(V, 0, size_t(5 * M) * 8);
+    V[K] = 1;
+    const int64_t nv = fp::len(v.ns);
+    for (int k = 0; k < M; ++k) {
+        const int64_t j = int64_t(k - K) - v.e + nv;
+        V[M + k] = j >= 0 && j < nv ? v.d[j] : 0;
+    }
+    for (int i = 2; i <= 4; ++i) {
+        core::mul_basecase(pr, V + (i - 1) * M, size_t(M), V + M, size_t(M));
+        std::memcpy(V + i * M, pr + K, size_t(M) * 8);
+    }
+    // the top M limbs of x[0 .. n) (its top limb nonzero) shifted to a normalized mantissa into A; its exponent shift
+    auto norm = [&](const limb *x, int n) {
+        const int top = n - 1, lz = __builtin_clzll(x[top]);
+        for (int k = M - 1, src = top; k >= 0; --k, --src) {
+            const limb hi = src >= 0 ? x[src] : 0, lo = src >= 1 ? x[src - 1] : 0;
+            A[k] = lz ? (hi << lz) | (lo >> (64 - lz)) : hi;
+        }
+        return 64 * (int64_t(top) + 1 - M - K) - lz;
+    };
+    int64_t ea = 0;
+    bool first = true;
+    for (uint64_t j0 = 0; j0 < r; j0 += 4) {
+        const int mb = int(std::min<uint64_t>(4, r - j0));
+        limb a[5] = {1, 0, 0, 0, 0};
+        for (int t = 0; t < mb; ++t) {
+            const limb ct = j0 + limb(t);
+            for (int i = t + 1; i >= 1; --i) a[i] = a[i - 1] + ct * a[i];
+            a[0] *= ct;
+        }
+        std::memset(Bv, 0, size_t(M + 1) * 8);
+        Bv[K] = a[0];
+        for (int i = 1; i <= mb; ++i) Bv[M] += core::addmul_1(Bv, V + i * M, size_t(M), a[i]);
+        int nb = M + 1;
+        while (!Bv[nb - 1]) --nb;
+        if (first) {
+            ea = norm(Bv, nb);
+            first = false;
+            continue;
+        }
+        core::mul_basecase(pr, A, size_t(M), Bv, size_t(nb));
+        int np = M + nb;
+        while (!pr[np - 1]) --np;
+        ea += norm(pr, np);   // (pr = A Bv in units of 2^ea B^-K: norm counts the B^-K)
+    }
+    const int64_t q = ea >= 0 ? ea / 64 : -((-ea + 63) / 64), sh = ea - 64 * q;
+    bz[M] = sh ? A[M - 1] >> (64 - sh) : 0;
+    for (int k = M - 1; k >= 0; --k) bz[k] = sh ? (A[k] << sh) | (k ? A[k - 1] >> (64 - sh) : 0) : A[k];
+    int64_t n = M + 1, e = q + M + 1;
+    while (!bz[n - 1]) --n, --e;
+    return fx{bz, e, uint64_t(n)};
+}
+
+// the table route's numbers
+struct tab_shape {
+    bool use = false, zero = false, pole = false;
+    tsplit sp;
+    double lres = 0;          // log2 |f| (an upper bound)
+    int64_t pw = 0;           // relative bits (Gamma, 1/Gamma), -leps + 8 (log|Gamma|)
+    int64_t a = 0, lu = 1;    // t's absolute bits; |u| <= 2^-lu
+    int64_t ug = 0;           // u~'s grid (bits): |u - u~| < 2^ug
+    int n = 0;                // terms (n < 2: t = 0)
+    uint64_t m = 0;           // rf's factors
+    size_t Lw = 0, Lu = 0;    // a working value's limbs; u~'s
+};
+// |r| up to this: the table route, above it Stirling (the measured crossover, bench/runs/2026-11-09_gamma gr.cpp: with
+// a context covering the call X = 66 (pw / 64)^0.45, 67 .. 331 measured at 64 .. 2240 bits, interpolated between powers
+// of two; without one, Stirling building its own, 2500); probes override it
+inline constexpr int64_t tab_rmax_limit = int64_t(1) << 14;   // (rf_small's coefficients)
+#ifdef SBN4_GAMMA_TAB_RMAX
+int64_t tab_rmax(int64_t, bool) noexcept { return std::min<int64_t>(SBN4_GAMMA_TAB_RMAX, tab_rmax_limit - 1); }
+#else
+int64_t tab_rmax(int64_t pw, bool ctx) noexcept {
+    if (!ctx) return 2500;
+    static constexpr int64_t T[] = {48, 66, 90, 124, 169, 231, 316, 432};   // 66 (2^k / 64)^0.45, k = 5 .. 12
+    const int64_t q = std::clamp<int64_t>(pw, 32, 4095), k = int64_t(std::bit_width(uint64_t(q))) - 1;
+    return T[k - 5] + (T[k - 4] - T[k - 5]) * (q - (int64_t(1) << k)) / (int64_t(1) << k);
+}
+#endif
+
+tab_shape tab_shape_of(const fx &x, int64_t leps, gamma_fn fn, const gamma_ctx *ctx) noexcept {
+    tab_shape c;
+    if (!fp::len(x.ns)) return c.pole = true, c;
+    if (x.e >= 2) return c;
+    c.sp = tsplit_of(x);
+    const tsplit &sp = c.sp;
+    if (sp.uzero && sp.r <= 0) return c.pole = true, c;
+    if (sp.r >= tab_rmax_limit || sp.r <= -tab_rmax_limit) return c;
+    c.lres = lres_of(fn, sp.uzero ? lgam2(double(sp.r)) : lg_split(sp));
+    if (c.lres + 2 < double(leps)) return c.use = true, c.zero = true, c;
+    c.pw = std::max<int64_t>(16, fn == gamma_fn::lgamma ? -leps + 8 : int64_t(std::ceil(c.lres - double(leps))) + 8);
+    {   // (Stirling's working bits are pw + 4)
+        const int64_t X = tab_rmax(c.pw, ctx && ctx->p >= c.pw + 4);
+        if (sp.r > X || sp.r < -X) return c;
+    }
+    c.a = fn == gamma_fn::lgamma ? -leps + 6 : c.pw;
+    c.m = sp.r >= 2 ? uint64_t(sp.r - 1) : sp.r <= -1 ? uint64_t(-sp.r) : 0;
+    const double mag = 16 + (sp.uzero ? 0.0 : std::log2(double(std::abs(sp.lgu)) + 2));   // log|u|, log rf below 2^mag
+    c.Lw = size_t((double(c.pw) + 64 + mag + std::max(0.0, c.lres)) / 64) + 6;
+    if (sp.uzero) return c.use = true, c;   // x = r >= 1: R = 1, rf exact
+    c.lu = std::max<int64_t>(1, -sp.lgu - 1);
+    c.n = tab_terms(c.a, c.lu);
+    if (!c.n) return c;
+    if (c.n >= 2 && c.a + tab_guard(c.n) - c.lu > tg::rgamma_prec + tg::rgamma_guard - 1) return c;
+    // u~: |psi(x)| <= 1/|u| + 1.97 + 2.7 + ln|r| = Psi (|psi(1 + u)| <= 1.97, sum 1/(k -+ u) <= 2.7 + ln|r|); |u - u~| Psi
+    // within 2^-(pw + 2) (relative) or 2^(leps - 5) (log2 Psi <= max(-lgu, 5) + 1: ln|r| + 4.7 < 2^5 for |r| < 2^14)
+    static_assert(tab_rmax_limit <= (int64_t(1) << 14));
+    const int64_t lpsi = std::max<int64_t>(-sp.lgu, 5) + 1;
+    c.ug = (fn == gamma_fn::lgamma ? leps - 5 : -c.pw - 2) - lpsi;
+    c.Lu = size_t(std::max<int64_t>(0, (sp.lgu - c.ug) / 64)) + 3;
+    c.use = true;
+    return c;
+}
+
+template <bool M> bool run_tab(mem<M> &m, const exec &e, const tab_shape &c, const fx &x, int64_t leps, gamma_fn fn,
+                               fxr &out, limb *z) noexcept {
+    ops o{e};
+    const tsplit &sp = c.sp;
+    const size_t Lw = 2 * c.Lw + 8;
+    limb ow = 1;
+    const fx one{&ow, 1, 1};
+    // u~ (exact on its grid): f, or 1 - f
+    limb *ub = m.take(size_t(sp.nf) + 2);
+    fx u{nullptr, 0, 0};
+    if constexpr (!M) {
+        if (!sp.uzero) {
+            fx mag{x.d, sp.ef, uint64_t(sp.nf)};
+            if (sp.upper) {   // B^nf - F (ef = 0)
+                limb cy = 1;
+                for (int64_t i = 0; i < sp.nf; ++i) {
+                    const limb v = ~x.d[i] + cy;
+                    cy = cy && !x.d[i], ub[i] = v;
+                }
+                int64_t nn = sp.nf, ee = 0;
+                while (!ub[nn - 1]) --nn, --ee;
+                mag = fx{ub, ee, uint64_t(nn)};
+            }
+            mag = trunc_view(mag, c.ug);
+            u = fx{mag.d, mag.e, mag.ns | (sp.uneg ? fp::sign_bit : 0)};
+        }
+    }
+    // t = R(u~) - 1
+    const int64_t g = c.n >= 2 ? tab_guard(c.n) : 0;
+    const int64_t L0 = std::max<int64_t>(1, (c.a + g + 63) >> 6), L1 = std::max<int64_t>(1, (c.a + g - c.lu + 63) >> 6);
+    limb *S = m.take(size_t(L1) + 3), *U = m.take(size_t(L0) + 2), *P = m.take(size_t(L1) + 2), *tz = m.take(size_t(L0) + 2);
+    fx t{nullptr, 0, 0};
+    if constexpr (!M) {
+        if (c.n >= 2) {
+            if (c.a <= 64 * 2 - 9) t = tab_t_fixed<2>(u, c.n, tz);
+            else if (c.a <= 64 * 3 - 9) t = tab_t_fixed<3>(u, c.n, tz);
+            else if (c.a <= 64 * 4 - 9) t = tab_t_fixed<4>(u, c.n, tz);
+            else t = tab_t(u, c.lu, c.a, c.n, S, U, P, tz);
+        }
+    }
+    // R = 1 + t (exact), v = 1 + u~ (r >= 2) or 1 - u~ (r <= -1), exact
+    limb *rz = m.take(size_t(L0) + 3), *vz = m.take(c.Lu + 3);
+    fx R{nullptr, 0, 0}, v{nullptr, 0, 0};
+    if constexpr (!M) {
+        R = ops::add(rz, one, t, -64 * L0 - 64);
+        if (c.m) v = sp.uzero ? one : ops::add(vz, one, u, 64 * (u.e - int64_t(fp::len(u.ns))) - 64, sp.r <= -1);
+    }
+    // rf(v, m) relative 2^-(pw + 15.2)
+    fx RF = v;
+    double lrf = 0;
+    const int Kr = rf_small_limbs(c.pw, c.m);
+    limb *bz = m.take(12);
+    if (c.m >= 2 && Kr <= 8) {
+        if constexpr (!M) {
+            switch (Kr) {
+            case 0: case 1: case 2: RF = rf_small<2>(v, c.m, bz); break;
+            case 3: RF = rf_small<3>(v, c.m, bz); break;
+            case 4: RF = rf_small<4>(v, c.m, bz); break;
+            case 5: RF = rf_small<5>(v, c.m, bz); break;
+            case 6: RF = rf_small<6>(v, c.m, bz); break;
+            case 7: RF = rf_small<7>(v, c.m, bz); break;
+            default: RF = rf_small<8>(v, c.m, bz); break;
+            }
+            lrf = l2fx(RF) + 1e-9;
+        }
+    } else if (c.m >= 2 && Kr <= rf_fix_max) {
+        limb *ws = m.take(size_t(9 * (Kr + 1) + 8)), *fz = m.take(size_t(Kr) + 3);
+        if constexpr (!M) {
+            RF = rf_fix(v, c.m, Kr, ws, fz);
+            lrf = l2fx(RF) + 1e-9;
+        }
+    } else if (c.m >= 2) {
+        const double vd = sp.r >= 2 ? 1 + sp.ud : 1 - sp.ud;
+        RF = rf_rect(m, o, v, vd, std::log2(vd), c.m, c.pw, c.Lw, lrf);
+    } else if (c.m == 1) {
+        lrf = std::log2(sp.r >= 2 ? 1 + sp.ud : 1 - sp.ud) + 1e-9;
+    }
+    limb *k1 = m.take(Lw), *k2 = m.take(Lw), *k3 = m.take(Lw), *k4 = m.take(Lw);
+    if constexpr (!M) {
+        const int64_t pw = c.pw;
+        fx res{nullptr, 0, 0};
+        const bool flip = sp.r <= 0 && (-sp.r) % 2 == 1;   // (-1)^|r|
+        if (fn == gamma_fn::lgamma) {
+            fx L1p{nullptr, 0, 0};
+            if (fp::len(t.ns)) {
+                fxr lr{0, 0};
+                if (!fp::log1p(e, lr, k1, t, leps - 5).ok()) o.ok = false;
+                L1p = fx{k1, lr.e, lr.ns};
+            }
+            fx A{nullptr, 0, 0};   // the other terms: log rf, log1p(u), -log|u| - log rf
+            if (sp.r == 2) {
+                if (fp::len(u.ns)) {   // (x = 2: 0)
+                    fxr lr{0, 0};
+                    if (!fp::log1p(e, lr, k2, u, leps - 5).ok()) o.ok = false;
+                    A = fx{k2, lr.e, lr.ns};
+                }
+            } else if (sp.r >= 3) {
+                A = o.log(k2, RF, leps - 5);
+            } else if (sp.r <= 0) {
+                const fx au{u.d, u.e, uint64_t(fp::len(u.ns))};
+                A = o.log(k2, au, leps - 5);
+                A.ns ^= fp::len(A.ns) ? fp::sign_bit : 0;
+                if (c.m) A = ops::add(k3, A, o.log(k4, RF, leps - 5), leps - 4, true);
+            }
+            res = ops::add(k4, A, L1p, leps - 4, true);
+        } else {
+            // magnitudes: R in [0.56, 1.13], u~ in [2^lgu, 2^(lgu + 1)), RF <= 2^lrf
+            const bool inv = fn == gamma_fn::rgamma;
+            if (sp.r >= 1) {
+                if (inv) res = c.m ? o.div(k1, R, RF, leps - 2) : R;
+                else res = c.m ? o.div(k1, RF, R, leps - 2) : o.div(k1, one, R, leps - 2);
+            } else {
+                fx D = o.mul(k2, R, u, sp.lgu - pw - 6);
+                if (inv) {
+                    res = c.m ? o.mul(k1, D, RF, leps - 2) : o.mul(k1, R, u, leps - 2);
+                } else {
+                    if (c.m) D = o.mul(k3, D, RF, ifloor(double(sp.lgu) + lrf) - pw - 6);
+                    res = o.div(k1, one, D, leps - 2);
+                }
+                if (flip && fp::len(res.ns)) res.ns ^= fp::sign_bit;
+            }
+        }
+        const fx tr = trunc_view(res, leps - 1);
+        if (fp::len(tr.ns)) std::memcpy(z, tr.d, size_t(fp::len(tr.ns)) * 8);
+        out = fxr{tr.e, tr.ns};
+    }
+    return o.ok;
+}
+
+uint64_t tab_frame(const tab_shape &c, const fx &x, int64_t leps, gamma_fn fn) noexcept {
+    if (c.zero) return 0;
+    mem<true> m;
+    frame df;
+    exec dummy{df};
+    fxr o{0, 0};
+    run_tab(m, dummy, c, x, leps, fn, o, nullptr);
+    return m.used + sub_frame(int64_t(c.Lw) + 4, 1);
 }
 
 }  // namespace
@@ -745,7 +1329,7 @@ int64_t gamma_need(const fx &x, int64_t leps, gamma_fn fn) noexcept {
         if (r.pole) return 0;
         lres = lres_of(fn, std::log2(3.14159265358979323846) - r.ls - r.ly);
     } else {
-        lres = lres_of(fn, lgam2(xval(x)));
+        lres = lres_of(fn, lg_pos(x));
     }
     const int64_t top = int64_t(std::floor((lres + 2) / 64)) + 1;   // |f| < B^top
     const int64_t k = top - ((leps - 2) >> 6);
@@ -754,8 +1338,7 @@ int64_t gamma_need(const fx &x, int64_t leps, gamma_fn fn) noexcept {
 
 namespace {
 uint64_t positive_frame(const fx &x, int64_t leps, gamma_fn fn, const gamma_ctx *ctx) noexcept {
-    const double xv = xval(x);
-    const double lres = lres_of(fn, lgam2(xv));
+    const double lres = lres_of(fn, lg_pos(x));
     const int64_t pw0 = fn == gamma_fn::lgamma ? -leps + 12 : int64_t(std::ceil(lres - double(leps))) + 12;
     uint64_t extra = 0, zmin = 0;
     gamma_ctx_plan cp{};
@@ -797,6 +1380,9 @@ uint64_t refl_takes(const refl &r, const refl_plan &q, const gamma_ctx *ctx, uin
 }  // namespace
 
 uint64_t gamma_frame(const fx &x, int64_t leps, gamma_fn fn, const gamma_ctx *ctx) noexcept {
+    const tab_shape ts = tab_shape_of(x, leps, fn, ctx);
+    if (ts.pole) return 0;
+    if (ts.use) return tab_frame(ts, x, leps, fn);
     if (!(x.ns & fp::sign_bit)) return positive_frame(x, leps, fn, ctx);
     const refl r = refl_of(x);
     if (r.pole) return 0;
@@ -815,8 +1401,7 @@ uint64_t gamma_frame(const fx &x, int64_t leps, gamma_fn fn, const gamma_ctx *ct
 namespace {
 status positive_call(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps, gamma_fn fn, const gamma_ctx *ctx) noexcept {
     frame_scope sc(e.stack);
-    const double xv = xval(x);
-    const double lres = lres_of(fn, lgam2(xv));
+    const double lres = lres_of(fn, lg_pos(x));
     if (lres + 2 < double(leps)) {
         out = fxr{0, 0};
         return status{};
@@ -849,6 +1434,23 @@ status gamma_call(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps, g
         return status{code::unsupported, subject::domain, 0, 0};
     }
     if (x.e >= 2 || (x.e == 1 && (x.d[n - 1] >> 60))) return status{code::unsupported, subject::size_limit, gamma_limit_x, 0};
+    if (fn != gamma_fn::lgamma && x.e == 1 && (x.d[n - 1] >> 54)) return status{code::unsupported, subject::size_limit, gamma_limit_xv, 0};
+    const tab_shape ts = tab_shape_of(x, leps, fn, ctx);
+    if (ts.pole) {
+        if (sign) *sign = 1;
+        if (fn == gamma_fn::rgamma) return out = fxr{0, 0}, status{};
+        return status{code::unsupported, subject::domain, 0, 0};
+    }
+    if (ts.use) {   // the table route (11)
+        if (sign) *sign = ts.sp.r >= 1 || (ts.sp.uneg == ((-ts.sp.r) % 2 == 1)) ? 1 : -1;
+        if (ts.zero) return out = fxr{0, 0}, status{};
+        const uint64_t need = tab_frame(ts, x, leps, fn);
+        if (need > e.stack.room(1)) return status{code::insufficient, subject::memory_bytes, 0, need};
+        frame_scope sc(e.stack);
+        mem<false> m{e.stack};
+        if (!run_tab(m, e, ts, x, leps, fn, out, z)) return status{code::insufficient, subject::memory_bytes, 0, need};
+        return status{};
+    }
     const uint64_t need = gamma_frame(x, leps, fn, ctx);
     if (need > e.stack.room(1)) return status{code::insufficient, subject::memory_bytes, 0, need};   // (need counts 63 bytes of alignment per take)
     if (!(x.ns & fp::sign_bit)) {
@@ -872,11 +1474,18 @@ status gamma_call(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps, g
     const size_t nx = q.L + 4, L2 = 2 * q.L + 8;
     limb *yz = m.take(nx + 4), *fz = m.take(nx + 4), *thz = m.take(L2), *sz = m.take(L2), *gz = m.take(L2), *pz = m.take(L2),
          *lz = m.take(L2), *rz = m.take(L2), *wz = m.take(1);
-    // 1 + |x| exactly (the grid of x's lowest limb)
+    // x~ = x on the grid that keeps psi(x) dx within 2^-(pw + 8), relative (|psi(x)| <= 1/f' + ln(1 + |x|) + 2: pi cot(pi
+    // f') <= 1/f'), or 2^(leps - 6) for log|Gamma|; its fraction rt.f within a relative 2^-(pw + 8) of f (the sizes and
+    // the doubles stay x's)
+    const double lpsi = std::max(-r.lf, std::log2(std::log(r.ay) + 2)) + 1;
+    const fx xt = trunc_view(x, (fn == gamma_fn::lgamma ? leps - 6 : -q.pw - 8) - int64_t(std::ceil(lpsi)) - 1);
+    const refl rt = refl_of(xt);
+    const int64_t nt = fp::len(xt.ns);
+    // 1 + |x~| exactly (the grid of its lowest limb)
     limb ow = 1;
     const fx one{&ow, 1, 1};
-    const fx ax{x.d, x.e, uint64_t(n)};
-    const fx y = ops::add(yz, one, ax, 64 * (x.e - n) - 64);
+    const fx ax{xt.d, xt.e, uint64_t(nt)};
+    const fx y = ops::add(yz, one, ax, 64 * (xt.e - nt) - 64);
     // pi: the context's, or the constant engine's on the frame
     fx pi{nullptr, 0, 0};
     if (ctx && ctx->p >= q.pw + 16) {
@@ -892,7 +1501,7 @@ status gamma_call(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps, g
     }
     (void)wz;
     // f' and sin(pi f') at relative pw + 8
-    const fx fp1 = r.upper ? ops::add(fz, one, r.f, 64 * (r.f.e - int64_t(fp::len(r.f.ns))) - 64, true) : r.f;
+    const fx fp1 = rt.upper ? ops::add(fz, one, rt.f, 64 * (rt.f.e - int64_t(fp::len(rt.f.ns))) - 64, true) : rt.f;
     const fx th = o.mul(thz, trunc_view(pi, -q.pw - 24), fp1, int64_t(std::floor(r.lf + 1.66)) - q.pw - 12);
     fxr sr{0, 0};
     if (!fp::sin(e, sr, sz, th, int64_t(std::floor(r.ls)) - q.pw - 10).ok()) return status{code::insufficient, subject::memory_bytes, 0, need};
@@ -910,7 +1519,7 @@ status gamma_call(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps, g
         res = ops::add(rz, t, g, leps - 2, true);
     } else {
         const fx sg = o.mul(pz, s, g, int64_t(std::floor(r.ls + r.ly)) - q.pw - 4);
-        res = fn == gamma_fn::gamma ? o.div(rz, trunc_view(pi, -q.pw - 20), sg, leps - 1) : o.div(rz, sg, trunc_view(pi, -q.pw - 20), leps - 1);
+        res = fn == gamma_fn::gamma ? o.div(rz, trunc_view(pi, -q.pw - 20), sg, leps - 2) : o.div(rz, sg, trunc_view(pi, -q.pw - 20), leps - 2);
     }
     if (!o.ok) return status{code::insufficient, subject::memory_bytes, 0, need};
     const fx t = trunc_view(res, leps - 1);

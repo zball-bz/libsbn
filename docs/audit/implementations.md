@@ -3,7 +3,7 @@
 src/ 下每个源文件恰好属于 config/families.json 的一个家族；每个家族写明它按函数、按级有哪些实现，并点出同一函数的
 第二份实现（现在没有）。新文件不归类，构建就失败。
 
-21 个家族，315 个文件。
+21 个家族，317 个文件。
 
 ## infrastructure（20 个文件）
 
@@ -119,11 +119,11 @@ p(n) by the Hardy-Ramanujan-Rademacher series over the fp functions, the constan
 
 `partitions/cospi.cpp`, `partitions/cospi.hpp`, `partitions/fixed.hpp`, `partitions/pn.cpp`, `partitions/pn.hpp`, `partitions/pn_double.hpp`
 
-## special functions（4 个文件）
+## special functions（6 个文件）
 
 Bernoulli numbers (exact and fixed point, by the zeta series run backwards), the Gamma family and real zeta over the fp functions, the constants engine and the integer products (docs/design/special-gamma.md).
 
-`special/bernoulli.cpp`, `special/bernoulli.hpp`, `special/gamma.cpp`, `special/gamma.hpp`
+`special/bernoulli.cpp`, `special/bernoulli.hpp`, `special/gamma.cpp`, `special/gamma.hpp`, `special/gen/rgamma_taylor.cpp`, `special/gen/rgamma_taylor.hpp`
 
 ## C++ types（6 个文件）
 

@@ -12,6 +12,8 @@
 #include "gen/entries.hpp"
 #include "nt/poly_sieve.hpp"
 #include "partitions/pn.hpp"
+#include "special/bernoulli.hpp"
+#include "special/gamma.hpp"
 #include "nt/prime_sieve.hpp"
 #include "plan/div.hpp"
 #include "plan/gcd.hpp"
@@ -28,6 +30,7 @@
 #include "series/plan.hpp"
 #include "series/trig_basis.hpp"
 #include "support/gate.hpp"
+#include <cmath>
 #include <memory>
 #include <set>
 #include <vector>
@@ -327,6 +330,35 @@ int main() {
         boundary(sp::limit_trig_basis_limbs, se::trig_basis_query(13, pl::fp_trig_kmax(), sl, tp),
                  se::trig_basis_query(13, pl::fp_trig_kmax() + 1, sl, tp));
         bound(sp::limit_trig_basis_limbs, pl::fp_trig_kmax());
+    }
+
+    // Bernoulli numbers and the Gamma family: the table's n, a context's p, x for log|Gamma| (2^60) and for Gamma, 1/Gamma
+    // (2^54: the value's exponent), each just inside and at the bound (the calls at relative 64 bits)
+    {
+        namespace sx = sbn4::special;
+        sx::bernoulli_plan bp;
+        const uint64_t NB = sx::bernoulli_max_n;
+        boundary(sp::limit_bernoulli_n, sx::bernoulli_query(NB, NB, {}, bp), sx::bernoulli_query(NB + 2, NB + 2, {}, bp));
+        bound(sp::limit_bernoulli_n, NB);
+        sx::gamma_ctx_plan gp;
+        boundary(sp::limit_gamma_p, sx::gamma_ctx_query(sx::gamma_max_p, {}, gp), sx::gamma_ctx_query(sx::gamma_max_p + 1, {}, gp));
+        bound(sp::limit_gamma_p, uint64_t(sx::gamma_max_p));
+        std::vector<sbn4::core::limb> z(64);
+        sbn4::fp::fxr r{};
+        static const sbn4::core::limb x60i = (sbn4::core::limb(1) << 60) - 1, x60o = sbn4::core::limb(1) << 60;
+        static const sbn4::core::limb x54i = (sbn4::core::limb(1) << 54) - 1, x54o = sbn4::core::limb(1) << 54;
+        auto call = [&](sbn4::core::limb v, sx::gamma_fn fn) {
+            const sbn4::fp::fx x{&v, 1, 1};
+            const double lg = std::lgamma(double(v)) / 0.6931471805599453;   // log2 Gamma(x)
+            const double lf = fn == sx::gamma_fn::lgamma ? std::log2(lg * 0.6931471805599453) : fn == sx::gamma_fn::gamma ? lg : -lg;
+            return sx::gamma_call(e, r, z.data(), x, int64_t(std::floor(lf)) - 64, fn);
+        };
+        boundary(sp::limit_gamma_x, call(x60i, sx::gamma_fn::lgamma), call(x60o, sx::gamma_fn::lgamma));
+        bound(sp::limit_gamma_x, x60i);
+        boundary(sp::limit_gamma_xv, call(x54i, sx::gamma_fn::gamma), call(x54o, sx::gamma_fn::gamma));
+        CHECK(call(x54i, sx::gamma_fn::rgamma).ok() && reports(call(x54o, sx::gamma_fn::rgamma), sp::limit_gamma_xv.id));
+        CHECK(call(x54o, sx::gamma_fn::lgamma).ok());
+        bound(sp::limit_gamma_xv, x54i);
     }
 
     // every registered limit: a case, or a precondition, or a reason above

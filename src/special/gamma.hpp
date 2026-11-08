@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// The Gamma family on the fp layer (docs/design/special-gamma.md 4.3; docs/proofs/gamma-fn.md): Gamma(x), 1/Gamma(x) and
-// log|Gamma(x)| for real x within 2^leps (fp contract: |z - f| < 2^leps), by Stirling's series; x < 0 by the reflection
-// Gamma(x) = pi / (sin(pi x) Gamma(1 - x)) (sin(pi x) from x's exact fraction f as sin(pi min(f, 1 - f))).
+// The Gamma family on the fp layer (docs/design/special-gamma.md 4.2, 4.3; docs/proofs/gamma-fn.md): Gamma(x), 1/Gamma(x)
+// and log|Gamma(x)| for real x within 2^leps (fp contract: |z - f| < 2^leps). Two routes (proof 10), chosen by measured
+// crossovers:
+//
+// The table route (small precisions, |x| moderate; proof 11): x = r + u (r = round(x), |u| <= 1/2), 1/Gamma(1 + u) =
+//   1 + sum c_i u^i from a generated table (special/gen/rgamma_taylor.hpp: 2272 bits, 64 KiB), Horner on limbs; Gamma(x)
+//   = rf(1 + u, r - 1) / R (r >= 1), (-1)^|r| / (R u rf(1 - u, |r|)) (r <= 0); no context.
+// Stirling's series (otherwise), x < 0 by the reflection Gamma(x) = pi / (sin(pi x) Gamma(1 - x)) (sin(pi x) from x's
+//   exact fraction f as sin(pi min(f, 1 - f))):
 //
 //   z = x + r with r the least integer that takes z to zmin (beta p bits: the shift trades the series' terms against the
 //   rising factorial); S(z) = (z - 1/2) log z - z + log sqrt(2 pi) + sum_{k=1}^{N-1} c_k z^(1-2k), c_k = B_2k / (2k (2k-1)),
@@ -28,10 +34,12 @@ using limb = uint64_t;
 using fp::fx;
 using fp::fxr;
 
-// status{unsupported, size_limit, gamma_limit_x}: x at or above 2^60 (or p beyond gamma_max_p)
-enum : uint32_t { gamma_limit_x = 526, gamma_limit_p = 527 };
-static_assert(gamma_limit_x == spec::limit_gamma_x.id && gamma_limit_p == spec::limit_gamma_p.id);
-inline constexpr int64_t gamma_max_p = int64_t(1) << 24;   // bits
+// status{unsupported, size_limit, gamma_limit_x}: |x| at or above 2^60; gamma_limit_xv: Gamma or 1/Gamma at |x| at or
+// above 2^54 (the value's exponent beyond the format); gamma_limit_p: a context's p beyond gamma_max_p
+enum : uint32_t { gamma_limit_x = 526, gamma_limit_p = 527, gamma_limit_xv = 528 };
+static_assert(gamma_limit_x == spec::limit_gamma_x.id && gamma_limit_p == spec::limit_gamma_p.id &&
+              gamma_limit_xv == spec::limit_gamma_xv.id);
+inline constexpr int64_t gamma_max_p = int64_t(1) << 20;   // bits (a context's storage ~ p^2 / log p: 7.6 GB here)
 
 struct gamma_limits {
     uint64_t memory_bytes = 0;   // the value stack's bytes at most (0: no limit)
@@ -81,7 +89,7 @@ uint64_t gamma_frame(const fx &x, int64_t leps, gamma_fn, const gamma_ctx *ctx) 
 // out, z = f(x) within 2^leps (z: gamma_need limbs), *sign (if given) the sign of Gamma(x); with ctx when its p covers
 // the working precision, else a context built on the frame. At the poles (x = 0, -1, -2, ...) 1/Gamma is 0; Gamma and
 // log|Gamma| are unsupported (domain). ok; insufficient (memory_bytes, needed = gamma_frame) when e.stack's room is below
-// it; unsupported for |x| >= 2^60 (gamma_limit_x).
+// it; unsupported for |x| >= 2^60 (gamma_limit_x), and for Gamma, 1/Gamma at |x| >= 2^54 (gamma_limit_xv).
 status gamma_call(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps, gamma_fn,
                   const gamma_ctx *ctx = nullptr, int *sign = nullptr) noexcept;
 

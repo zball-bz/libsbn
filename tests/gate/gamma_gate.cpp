@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The Gamma family (special/gamma.hpp) against MPFR 4.2's values (tests/support/gamma_refs.hpp, tools/refs/gamma_refs.py):
 // Gamma, 1/Gamma and log|Gamma| at 64, 256, 1024 and 4096 bits for 8 arguments (and their negatives to 1024 bits: the
-// reflection, log|Gamma|'s sign), each within 2^leps (leps = floor(log2 |f|) - p), with the context and without (one
-// built on the frame); every call and every context in a frame of exactly
+// reflection, log|Gamma|'s sign), and 11 special arguments of both signs at 64 .. 2048 bits (near 0, 1, 2 and the poles,
+// halves, an integer, the zeros of log|Gamma|, mid |x|: the table route and Stirling, docs/proofs/gamma-fn.md 11), each
+// within 2^leps (leps = floor(log2 |f|) - p), with the context and without (one built on the frame); every call and
+// every context in a frame of exactly
 // its quote with a guard page after it; the limits. `extended` (config/extended.json gamma_extended): Gamma(x + 1) = x
 // Gamma(x) and log|Gamma(x + 1)| = log x + log|Gamma(x)| at 16384 bits.
 #include "special/gamma.hpp"
@@ -61,7 +63,12 @@ int64_t bits_of(const char *m) { return int64_t(std::strlen(m)) * 4 - (hexval(m[
 unsigned checked = 0;
 void one(const gamma_refs::ref &r, const gamma_ctx *ctx) {
     uint64_t xd[3] = {r.f0, r.f1, r.a};
-    const fx x{xd, r.a ? 1 : 0, (r.a ? 3u : 2u) | (r.xneg ? fp::sign_bit : 0)};
+    int64_t xn = 3, xe = 1;
+    if (!r.a) {
+        xn = 2, xe = 0;
+        while (xn && !xd[xn - 1]) --xn, --xe;
+    }
+    const fx x{xd, xe, uint64_t(xn) | (r.xneg ? fp::sign_bit : 0)};
     const int64_t lf = r.exp + bits_of(r.m) - 1;   // floor(log2 |f|)
     const int64_t leps = lf - r.p;
     const gamma_fn fn = gamma_fn(r.fn);
@@ -99,7 +106,7 @@ int main(int argc, char **argv) {
     const bool extended = argc > 1 && !std::strcmp(argv[1], "extended");
     const double t0 = gate::seconds();
     if (!extended) {
-        for (int64_t p : {64, 256, 1024, 4096}) {
+        for (int64_t p : {64, 256, 1024, 2048, 4096}) {
             if ((gate::asan || gate::tsan) && p > 1024) continue;
             gamma_ctx_plan cp;
             CHECK(gamma_ctx_query(p + 64, gamma_limits{}, cp).ok());
