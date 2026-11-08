@@ -1,0 +1,6 @@
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh run 40cdc7a3-ad9d-49f1-bcae-84f9767c0c67: 1 processes on cpu 3; files /home/dev/.local/share/bh/runs/40cdc7a3-ad9d-49f1-bcae-84f9767c0c67
+view http://dev-nucboxevox2:8711/#run=40cdc7a3-ad9d-49f1-bcae-84f9767c0c67
+p1/1 pnbench seed 2536453838 exit 0 wall 65.97 s records 804 T 41.25 -> 71.5 C wait 0 s sib 0.0% srv 0.6%,1.7% nivcsw 906 irq 133407 rss 36 MiB
+drift check: fresh 0.9859 (1 anchors) DRIFT > 1%
+bh run 40cdc7a3-ad9d-49f1-bcae-84f9767c0c67 done; view http://dev-nucboxevox2:8711/#run=40cdc7a3-ad9d-49f1-bcae-84f9767c0c67
