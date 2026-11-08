@@ -13,7 +13,7 @@
 #include "team/exec.hpp"
 #include <algorithm>
 #if defined(EXP_TREE_TRACE) || defined(EXP_PLAN_TRACE) || defined(EXP_PLAN_COUNT) || defined(EXP_FORK_TRACE) || defined(EXP_DUMP) || \
-    defined(EXP_SWITCHES) || defined(EXP_ROOM_SCAN)
+    defined(EXP_SWITCHES)
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -40,8 +40,6 @@ inline unsigned exp_tree_lw() noexcept { static const unsigned v = exp_force("EX
 #define EXP_PART_FORCE (exp_force_part())   // 1 never split, 2 split down to one rank, 3 down to two
 inline bool exp_seq_below() noexcept { static const bool v = exp_force("EXP_SEQ_BELOW"); return v; }
 #define EXP_SEQ_BELOW (exp_seq_below())   // EXP_SEQ_BELOW=1: a node below the forks may run seq too
-inline bool exp_runplan() noexcept { static const bool v = exp_force("EXP_RUNPLAN"); return v; }
-#define EXP_RUNPLAN (exp_runplan())   // EXP_RUNPLAN=1: the run's own chunks planned within the frame (no bound family's plan)
 inline bool exp_runfirst() noexcept { static const bool v = !std::getenv("EXP_RUNFIRST") || exp_force("EXP_RUNFIRST"); return v; }
 #define EXP_RUNFIRST (exp_runfirst())   // EXP_RUNFIRST=0: the bound family's plan first
 inline double exp_tie() noexcept { static const double v = std::getenv("EXP_TIE") ? std::atof(std::getenv("EXP_TIE")) : 0.0; return v; }
@@ -52,7 +50,6 @@ inline bool exp_tasks() noexcept { static const bool v = !std::getenv("EXP_TASKS
 #define EXP_TASKS (exp_tasks())   // EXP_TASKS=0: e^n before the chunks, the rest's series after them, on all ranks
 #else
 #define EXP_SEQ_BELOW false
-#define EXP_RUNPLAN false
 #define EXP_RUNFIRST true
 #define EXP_TIE 0.0
 #define EXP_SLACK true
@@ -1812,9 +1809,6 @@ double chunks_plan(const geo &g, const tuning &tu, cspec *cs, int n, unsigned w,
     pctx<R> X{g, tu, cs, part_quote<R>{g, tu, 1}, w, slots ? slots : &own, {}, {}, 0};
     for (int i = 0; i < n; ++i) {   // (the groups' weights: each chunk's time on one rank)
         uint64_t need = 0;
-#ifdef EXP_PLAN_TRACE
-        if (exp_force("EXP_OLDWT")) continue;
-#endif
         cs[i].wt = X.chunk_ns(i, 1, true, 0, need);
     }
 #ifdef EXP_DUMP
@@ -1960,7 +1954,7 @@ void run_chunks(typename R::cx &rc, cspec *cs, int n, typename R::acc &o, const 
             est = 1e300, P.count = 0;
         }
     }
-    if (!planned && bf && nbf >= n && !EXP_RUNPLAN) {
+    if (!planned && bf && nbf >= n) {
         cspec bc[CHUNK_SPECS];
         for (int i = 0; i < nbf; ++i) {
             bc[i] = bf[i];
@@ -2038,19 +2032,6 @@ uint64_t chunks_frame(const geo &g, const tuning &tu, unsigned w, int64_t Dend, 
     pplan P;
     slot_store<1024> sm;   // (shared by the scan's plans)
     const double est = tied_plan<R>(g, tu, cs, n, w, P, &sm, -1, tie_k);
-#ifdef EXP_ROOM_SCAN
-    if (std::getenv("EXP_ROOM_SCAN") && est < 1e300) {   // (measurement: the plan's time within shrinking rooms)
-        const uint64_t B = P.n[0].bytes;
-        for (double f = 1.0; f > 0.05; f *= 0.85) {
-            cspec c2[CHUNK_SPECS];
-            const int n2 = add_tasks(c2, bound_specs(g.Wd, Dend, sp, nsp, nf, tx_fold, c2), ta, nta);
-            pplan P2;
-            const double e2 = chunks_plan<R>(g, tu, c2, n2, w, uint64_t(double(B) * f), P2);
-            std::fprintf(stderr, "scan room %.3f: est %.3f ms (%.3f) bytes %.1f MB (%.3f) top kind %d\n", f, e2 / 1e6, e2 / est,
-                         double(P2.n[0].bytes) / 1e6, double(P2.n[0].bytes) / double(B), int(P2.n[0].kind));
-        }
-    }
-#endif
     return est < 1e300 ? P.n[0].bytes : 0;
 }
 // the real ring's (exp, log: the team split, NFOLD folded) to depth Dend

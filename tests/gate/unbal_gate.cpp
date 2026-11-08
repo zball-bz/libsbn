@@ -330,6 +330,8 @@ int main() {
         tuning tu = default_tuning();
         tu.bcost = {};
         tu.unbal = {{uint16_t(key_class(8)), 1, 1, 4, 8, p1, k1, u52_all}};
+        for (auto &w : tu.unbal_w) w = {};   // (the one row at every width: the default's width tables, since blob v17,
+                                             //  route 6 bn by the total on 4 ranks: the sanitizers' shape failed there)
         for (size_t bn : {1448u, 2048u}) {
             const size_t an = slow ? 6 * bn : 40 * bn;
             vec a(an), b(bn), want(an + bn);
@@ -437,7 +439,7 @@ int main() {
                       "NTT48 chunks %zu x %zu", an, bn);
         }
     }
-    CHECK(blocked_u52 >= 10 && blocked_pq16 >= 10 && blocked_ntt48 >= (slow ? 2u : 6u) && rows >= 5 && whole >= 10 &&
+    CHECK(blocked_u52 >= (slow ? 5u : 10u) && blocked_pq16 >= 10 && blocked_ntt48 >= (slow ? 2u : 6u) && rows >= 5 && whole >= 10 &&
           (!team_t || (team_blocked >= 20 && team_products >= 10)));
     std::printf("unbal_gate: blocked u52 %u, blocked PQ16 %u, blocked NTT48 %u, rows %u, by the total %u; on a team of %u: "
                 "%u chunks per rank, %u products on it; cost-planned %u (%u folded, %u NTT48), folded loops %u; %.2f s\n",

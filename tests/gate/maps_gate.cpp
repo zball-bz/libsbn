@@ -142,8 +142,13 @@ int main() {
     snapshot(1);
 
     const std::vector<std::string> before = lines_of(0), after = lines_of(1);
-    CHECK_MSG(before == after, "the mappings changed across the first calls (%zu lines before, %zu after)", before.size(),
-              after.size());
+    // (under TSan its runtime maps memory of its own on the first instrumented accesses: an anonymous mapping grows
+    //  there; the check runs in the native, checked and ASan builds, TSan only prints the differences)
+    if (!gate::tsan)
+        CHECK_MSG(before == after, "the mappings changed across the first calls (%zu lines before, %zu after)", before.size(),
+                  after.size());
+    else if (before != after)
+        std::printf("maps_gate: TSan's runtime changed the mappings (not checked under TSan)\n");
     if (before != after) {
         for (const auto &l : after)
             if (std::find(before.begin(), before.end(), l) == before.end()) std::printf("  new: %s\n", l.c_str());
