@@ -551,29 +551,68 @@ struct tcost {
         fill(m[nm].p2, w, ld);
         return m[nm++].p2[i];
     }
+    struct schain {   // (serial_ns along a remainder chain, direct mapped by (n, width class, loaded))
+        uint64_t n;
+        uint32_t w;
+        float ns;
+    } sc[64] = {};
     double serial_ns(uint64_t n, unsigned w, bool ld) noexcept {   // [a, a + n) on w ranks, the products on them
-        double ns = 0;
-        while (n > 1 && !s.leaf(n)) {
-            const unsigned i = 63 - unsigned(__builtin_clzll(n - 1));
-            const uint64_t mm = uint64_t(1) << i;
-            ns += merge_ns(i, mm, n - mm, w, ld) + p2(i, w, ld);
-            n -= mm;
-        }
-        return ns + (n > 1 ? leaf_ns(n, ld) : 0);
+        if (n <= 1 || s.leaf(n)) return n > 1 ? leaf_ns(n, ld) : 0;
+        const unsigned i = 63 - unsigned(__builtin_clzll(n - 1));
+        const uint64_t mm = uint64_t(1) << i;
+        if (mm == n - mm) return p2(i + 1, w, ld);   // (a power of two)
+        const uint32_t key = wkey(w) << 1 | unsigned(ld);
+        schain &e = sc[(n * 0x9E3779B97F4A7C15ull + key) >> 58];
+        if (e.n == n && e.w == key) return e.ns;
+        const double ns = merge_ns(i, mm, n - mm, w, ld) + p2(i, w, ld) + serial_ns(n - mm, w, ld);
+        e = schain{n, key, float(ns)};
+        return ns;
     }
 };
-// a tree's choices, decided at its chunk's top: nodes in preorder, a fork's parts after it
-constexpr unsigned TREE_NODES = 2 * team_max_width;
+// a tree's choices (owner 2026-11-08: "找到一个深度，在这个深度之下并行计算，在这个深度之上串行从后向前计算，之下并行计算的是每分出
+//两半子树就把team分裂开"): above, a node on all the chunk's ranks, its right part then its left part (lean's order: the right
+// one pending on the arena, the merge in T's rooms), each on all those ranks (seq); from some node down, each split splits
+// the ranks (fork), down to parts that run their subtree on their ranks (serial). Decided by the predicted times at each
+// node. A subtree's sizes and so its choice depend on its length alone: the plan holds states (n, ranks, loaded, above),
+// the ones the root reaches; execution walks them with the offsets
+enum class tkind : uint8_t { serial, fork, seq };
+constexpr unsigned TREE_NODES = 192;
 struct tnode {
-    uint64_t a, b;
-    unsigned w, w0, i;      // its ranks; a fork's: the left's ranks, the left's length 2^i
-    int child[2];
-    bool fork;
-    uint64_t bytes;         // as a forked part: its frame (bs_fork_part's takes and its subtree's)
+    uint64_t n;
+    uint64_t bytes;    // as a forked part: its frame (bs_fork_part's takes and its subtree's)
+    uint64_t dyn;      // inside a frame that holds a serial subtree's buffers for its length: what its forks take
+    float ns;          // its predicted time
+    uint8_t w, w0, i;  // its ranks; a fork's: the left's ranks; fork, seq: the left's length 2^i
+    tkind kind;
+    bool ld, top;
+    int16_t child[2];  // the left's and the right's states
 };
 struct tplan {
     tnode n[TREE_NODES];
     unsigned count = 0;
+    int16_t at[256];   // (a hash of the states: -1 empty)
+    tplan() noexcept {
+        for (int16_t &x : at) x = -1;
+    }
+    static unsigned key(uint64_t n, unsigned w, bool ld, bool top) noexcept {
+        return unsigned(((n * 0x9E3779B97F4A7C15ull) ^ (uint64_t(w) << 2 | unsigned(ld) << 1 | unsigned(top)) * 0xC2B2AE3D27D4EB4Full) >> 56);
+    }
+    int find(uint64_t n, unsigned w, bool ld, bool top) const noexcept {
+        for (unsigned h = key(n, w, ld, top);; h = (h + 1) & 255) {
+            const int k = at[h];
+            if (k < 0) return -1;
+            const tnode &x = this->n[k];
+            if (x.n == n && x.w == w && x.ld == ld && x.top == top) return k;
+        }
+    }
+    int add(const tnode &x) noexcept {   // (-1: full)
+        if (count == TREE_NODES) return -1;
+        unsigned h = key(x.n, x.w, x.ld, x.top);
+        while (at[h] >= 0) h = (h + 1) & 255;
+        at[h] = int16_t(count);
+        n[count] = x;
+        return int(count++);
+    }
 };
 // a forked part's slot shape: its merges' product rooms rounded up to 1/8 octave (the slots' needs memoized by that
 // shape and width: slot_of envelopes many shapes)
@@ -652,37 +691,54 @@ void tree_split(uint64_t a, uint64_t b, unsigned w, unsigned lw, unsigned &i, un
         if (j == i0 || mm < best * (1 - 1e-9)) best = mm, i = j, w0 = v;
     }
 }
-// the least predicted time of [a, b) on w ranks, its choices into P (node *idx; a fork's parts after it); bytes: the
-// node's frame as a forked part
+// the state of n terms on w ranks (ld: loaded; top: above the forks, where a node may run seq): the least predicted time
+// and its choice into P (its index; -1: the plan is full, the caller takes another choice)
 template <class R>
-double tree_best(tcost<R> &C, const tframe<R> &F, uint64_t a, uint64_t b, unsigned w, unsigned lw, bool may_fork, bool ld,
-                 tplan &P, int &idx) noexcept {
-    SBN4_INVARIANT(P.count < TREE_NODES, "fp burst: a tree's nodes within the plan");
-    idx = int(P.count);
-    tnode &N0 = P.n[P.count++];
-    N0 = tnode{a, b, w, 0, 0, {-1, -1}, false, F.serial(b - a, w)};
-    const double ser = C.serial_ns(b - a, w, ld);
-    if (!may_fork || w < 2 * lw || b - a < 2 || F.s.leaf(b - a) || (EXP_TREE_FORCE != 2 && ser < EXP_FORK_MIN_NS) ||
+int tree_state(tcost<R> &C, const tframe<R> &F, uint64_t n, unsigned w, unsigned lw, bool may_fork, bool ld, bool top,
+               tplan &P) noexcept {
+    if (const int k = P.find(n, w, ld, top); k >= 0) return k;
+    const double ser = C.serial_ns(n, w, ld);
+    const int idx = P.add(tnode{n, F.serial(n, w), 0, float(ser), uint8_t(w), 0, 0, tkind::serial, ld, top, {-1, -1}});
+    if (idx < 0) return -1;
+    if (!may_fork || w < 2 * lw || n < 2 || F.s.leaf(n) || (EXP_TREE_FORCE != 2 && ser < EXP_FORK_MIN_NS) ||
         EXP_TREE_FORCE == 1)
-        return ser;
-    unsigned i, w0;
-    tree_split<R>(a, b, w, lw, i, w0);
-    const uint64_t m = a + (uint64_t(1) << i);
-    const unsigned mark = P.count;
-    if (P.count + 2 > TREE_NODES) return ser;
-    int i0 = -1, i1 = -1;
-    const double fl = tree_best<R>(C, F, a, m, w0, lw, true, true, P, i0);   // (forked parts: loaded)
-    const double fr = tree_best<R>(C, F, m, b, w - w0, lw, true, true, P, i1);
-    const double f = C.merge_ns(i, m - a, b - m, w, ld) + EXP_FORK_NS + std::max(fl, fr);
-    if (EXP_TREE_FORCE != 2 && f >= ser) {
-        P.count = mark;
-        return ser;
+        return idx;
+    double best = ser;
+    // seq (above; the real ring's: lean's right-first merge in T's rooms): both parts on all w ranks
+    if (top && R::LEAN_MERGE && EXP_TREE_FORCE != 2) {
+        const unsigned i = 63 - unsigned(__builtin_clzll(n - 1));
+        const uint64_t m = uint64_t(1) << i;
+        const int l = tree_state<R>(C, F, m, w, lw, true, ld, true, P), r = tree_state<R>(C, F, n - m, w, lw, true, ld, true, P);
+        if (l >= 0 && r >= 0 && (P.n[l].kind != tkind::serial || P.n[r].kind != tkind::serial)) {   // (else: serial's)
+            const double t = C.merge_ns(i, m, n - m, w, ld) + P.n[l].ns + P.n[r].ns;
+            if (t < best) {
+                tnode &N = P.n[idx];
+                best = t, N.ns = float(t), N.kind = tkind::seq, N.i = uint8_t(i), N.child[0] = int16_t(l), N.child[1] = int16_t(r);
+                N.dyn = std::max(P.n[l].dyn, P.n[r].dyn);
+                N.bytes = F.serial(n, w) + N.dyn;
+            }
+        }
     }
-    tnode &N = P.n[idx];
-    N.fork = true, N.w0 = w0, N.i = i, N.child[0] = i0, N.child[1] = i1;
-    N.bytes = F.outs(m - a, b - m) + std::max(take_bytes(P.n[i0].bytes) + take_bytes(P.n[i1].bytes),
-                                              F.prod(b - a) + F.slot(b - a, w));
-    return f;
+    // fork: the parts at once on w0 and w - w0 ranks (loaded), each splitting again or running its subtree
+    {
+        unsigned i, w0;
+        tree_split<R>(0, n, w, lw, i, w0);
+        const uint64_t m = uint64_t(1) << i;
+        const int l = tree_state<R>(C, F, m, w0, lw, true, true, false, P);
+        const int r = tree_state<R>(C, F, n - m, w - w0, lw, true, true, false, P);
+        if (l >= 0 && r >= 0) {
+            const double t = C.merge_ns(i, m, n - m, w, ld) + EXP_FORK_NS + std::max(double(P.n[l].ns), double(P.n[r].ns));
+            if (t < best || EXP_TREE_FORCE == 2) {
+                tnode &N = P.n[idx];
+                N.ns = float(t), N.kind = tkind::fork, N.w0 = uint8_t(w0), N.i = uint8_t(i);
+                N.child[0] = int16_t(l), N.child[1] = int16_t(r);
+                const uint64_t parts = take_bytes(P.n[l].bytes) + take_bytes(P.n[r].bytes), outs = F.outs(m, n - m);
+                N.dyn = outs + std::max(parts, F.slot(n, w)) + 64;
+                N.bytes = outs + std::max(parts, F.prod(n) + F.slot(n, w));
+            }
+        }
+    }
+    return idx;
 }
 template <class R>
 struct bs_fork {
@@ -690,23 +746,25 @@ struct bs_fork {
     const tplan *P;
     const tframe<R> *F;
     int idx[2];
+    uint64_t a[2], b[2];
     typename R::T *T[2];
     val *Q[2];
     int64_t troom[2], qroom[2];
 };
 template <class R>
-void bs_team(bctx &B, typename R::T &T, val &Q, int64_t troom, int64_t qroom, const tplan &P, const tframe<R> &F,
-             int idx) noexcept;
-// a forked part (its node P.n[idx]): its slot on its subtree's sizes; one that runs its subtree on its ranks takes prod,
-// the work buffers and its arena on those sizes (the real ring's in lean's order: right first, the merges in T's
-// rooms); one that forks again holds only its children's outputs while they run (its merges' room after them)
+void bs_team(bctx &B, typename R::T &T, val &Q, uint64_t a, uint64_t b, int64_t troom, int64_t qroom, const tplan &P,
+             const tframe<R> &F, int idx) noexcept;
+// a forked part (its state P.n[idx]): its slot on its subtree's sizes; one that does not fork at its top takes prod, the
+// work buffers and its arena on those sizes (the real ring's in lean's order: right first, the merges in T's rooms; its
+// seq nodes' pending parts on that arena too); one that forks holds only its children's outputs while they run (its
+// merges' room after them)
 template <class R>
 void bs_fork_part(void *p, unsigned part, const exec &pe) {
     auto &j = *static_cast<bs_fork<R> *>(p);
     const tnode &N = j.P->n[j.idx[part]];
     const ctx &pc = *j.B->c;
     const unsigned w = pe.team.t ? pe.team.width : 1u;
-    const uint64_t n = N.b - N.a;
+    const uint64_t n = N.n;
     ctx c = pc;
     c.e = &pe;
     c.rule = mul_rule{pc.tu, w, false, EXP_LOADED};   // (the other ranks busy: the loaded rule, bsplit.md 3.10)
@@ -718,35 +776,51 @@ void bs_fork_part(void *p, unsigned part, const exec &pe) {
     B.c = &c;
     for (int k = 0; k < 4; ++k) B.w[k] = nullptr;
     B.top = nullptr, B.end = nullptr;
-    if (!N.fork) {
+    if (N.kind != tkind::fork) {
         if (R::LEAN_MERGE) c.serial = true, c.g.lean = true;
         c.b.prod = pe.stack.take<limb>(size_t(2 * j.F->trm(n) + 2));
         for (int k = 0; k < R::NW; ++k) B.w[k] = pe.stack.take<limb>(size_t(j.F->wbuf(n)));
         const int64_t st = j.F->stack(n);
         B.top = pe.stack.take<limb>(size_t(st)), B.end = B.top + st;
     }
-    bs_team<R>(B, *j.T[part], *j.Q[part], j.troom[part], j.qroom[part], *j.P, *j.F, j.idx[part]);
+    bs_team<R>(B, *j.T[part], *j.Q[part], j.a[part], j.b[part], j.troom[part], j.qroom[part], *j.P, *j.F, j.idx[part]);
 }
 template <class R>
-void bs_team(bctx &B, typename R::T &T, val &Q, int64_t troom, int64_t qroom, const tplan &P, const tframe<R> &F,
-             int idx) noexcept {
+void bs_team(bctx &B, typename R::T &T, val &Q, uint64_t a, uint64_t b, int64_t troom, int64_t qroom, const tplan &P,
+             const tframe<R> &F, int idx) noexcept {
     ctx &c = *B.c;
     const tnode &N = P.n[idx];
-    const uint64_t a = N.a, b = N.b;
-    if (!N.fork) return bs<R>(B, T, Q, a, b, troom, qroom);
+    SBN4_INVARIANT(N.n == b - a, "fp burst: a tree's state of its length");
+    if (N.kind == tkind::serial) return bs<R>(B, T, Q, a, b, troom, qroom);
     const unsigned i = N.i;
-    const uint64_t m = a + (uint64_t(1) << i), nl = m - a;
+    const uint64_t m = a + (uint64_t(1) << i), nl = m - a, nr = b - m;
+    if (N.kind == tkind::seq) {
+        if constexpr (R::LEAN_MERGE) {   // (bs_rf's order and rooms: the right part pending on the arena)
+            const int64_t tr = F.s.tr(nr), qr = F.s.qr(nr);
+            typename R::T TR = R::rooms(B.top, tr);
+            val QR{B.top + R::NT * tr, 0, 0};
+            B.top += R::NT * tr + qr;
+            SBN4_CHECKED_INVARIANT(B.top <= B.end, "fp burst: the arena within its bound (a seq node)");
+            bs_team<R>(B, TR, QR, m, b, tr, qr, P, F, N.child[1]);
+            bs_team<R>(B, T, Q, a, m, troom, qroom, P, F, N.child[0]);   // T, Q: the left part
+            R::merge_rf(B, T, TR, QR, i, nr, troom);
+            vmul(c, Q, Q, QR);
+            SBN4_CHECKED_INVARIANT(Q.n <= qroom, "fp burst: Q within its room");
+            B.top -= R::NT * tr + qr;
+            return;
+        }
+    }
     frame_scope scope(c.e->stack);
-    const int64_t tm = F.trm(b - a), ql = F.s.qr(nl), qr = F.s.qr(b - m);
+    const int64_t tm = F.trm(b - a), ql = F.s.qr(nl), qr = F.s.qr(nr);
     auto out = [&] { return c.e->stack.take<limb>(size_t(tm)); };
     typename R::T TL = R::rooms(out), TR = R::rooms(out);
     val QL{c.e->stack.take<limb>(size_t(ql)), 0, 0}, QR{c.e->stack.take<limb>(size_t(qr)), 0, 0};
-    bs_fork<R> j{&B, &P, &F, {N.child[0], N.child[1]}, {&TL, &TR}, {&QL, &QR}, {tm, tm}, {ql, qr}};
+    bs_fork<R> j{&B, &P, &F, {N.child[0], N.child[1]}, {a, m}, {m, b}, {&TL, &TR}, {&QL, &QR}, {tm, tm}, {ql, qr}};
     exec_fork(*c.e, N.w0, size_t(P.n[N.child[0]].bytes), size_t(P.n[N.child[1]].bytes), bs_fork_part<R>, &j);
     limb *const prod = c.b.prod;   // (a forked part's: its merges' product room now, where its children's frames were)
     if (!prod) c.b.prod = c.e->stack.take<limb>(size_t(2 * tm + 2));
     SBN4_INVARIANT(B.unit || B.pw[i].p, "fp burst: a forked node's power in the chunk's table");   // (no lean table here)
-    R::merge(B, T, TL, TR, QR, TL, TR, i, nl, b - m, troom);   // (the products in place)
+    R::merge(B, T, TL, TR, QR, TL, TR, i, nl, nr, troom);   // (the products in place)
     vmul(c, Q, QL, QR);
     c.b.prod = prod;
     SBN4_CHECKED_INVARIANT(Q.n <= qroom, "fp burst: Q within its room");
@@ -793,29 +867,27 @@ void chunk_tq(ctx &c, limb *const *ws, const val &u, int64_t sb, uint64_t N, int
     } ctr{c, B, c0, c1};
 #endif
     if constexpr (Team) {
-        // the tree's choices (docs/design/fp-team-tree.md): the least predicted time; the top's fork within the frame
+        // the tree's choices (docs/design/fp-team-tree.md 3d): the least predicted time; what its forks take within the
+        // frame's room (a forking top: with the arena past the table, which it returns; else unforked)
         const unsigned w = c.e->team.t ? c.e->team.width : 1u;
         tcost<R> C{c.tu, shape_of<R>(B), {}, 0, c.busy};
         slot_memo sm;
         const tframe<R> F{C.s, c.tu, &sm};
         tplan P;
-        int root = 0;
-        [[maybe_unused]] const double est = tree_best<R>(C, F, 0, N, w, EXP_TREE_LW, !c.serial, c.rule.loaded, P, root);
-        tnode &top = P.n[root];
+        int root = tree_state<R>(C, F, N, w, EXP_TREE_LW, !c.serial, c.rule.loaded, true, P);
         const bool tail = c.arena_tail && c.g.table;
-        if (top.fork) {   // (the frame's room, with the arena past the table when it returns: else on all ranks)
-            const uint64_t held = tail ? c.e->stack.used() - size_t(reinterpret_cast<uint8_t *>(B.top) - c.e->stack.base()) : 0;
-            const tnode &l = P.n[top.child[0]], &r = P.n[top.child[1]];
-            const uint64_t need = F.outs(l.b - l.a, r.b - r.a) + take_bytes(l.bytes) + take_bytes(r.bytes) + 64;
+        const bool fork_top = P.n[root].kind == tkind::fork;
+        const uint64_t held = fork_top && tail ? c.e->stack.used() - size_t(reinterpret_cast<uint8_t *>(B.top) - c.e->stack.base()) : 0;
+        if (P.n[root].kind != tkind::serial && P.n[root].dyn > c.e->stack.room(64) + held) {
 #ifdef EXP_TREE_TRACE
-            if (need > c.e->stack.room(64) + held)
-                std::fprintf(stderr, "tree fork refused: need %llu room %llu held %llu (frame %llu used %llu)\n",
-                             (unsigned long long)need, (unsigned long long)c.e->stack.room(64), (unsigned long long)held,
-                             (unsigned long long)(c.e->stack.used() + c.e->stack.room(1)), (unsigned long long)c.e->stack.used());
+            std::fprintf(stderr, "tree refused: need %llu room %llu held %llu\n", (unsigned long long)P.n[root].dyn,
+                         (unsigned long long)c.e->stack.room(64), (unsigned long long)held);
 #endif
-            if (need > c.e->stack.room(64) + held) top.fork = false, P.count = 1;
+            P = tplan{};
+            root = tree_state<R>(C, F, N, w, EXP_TREE_LW, false, c.rule.loaded, true, P);
         }
-        if (top.fork && tail) {   // (the top forks: the table alone stays; the forked children's frames from there)
+        const tnode &top = P.n[root];
+        if (top.kind == tkind::fork && tail) {   // (the top forks: the table alone stays; the forked children's frames from there)
             SBN4_INVARIANT(B.top <= c.b.ar + c.g.table, "fp burst: the power table within its bound");
             c.e->stack.rewind(frame::mark{size_t(reinterpret_cast<uint8_t *>(B.top) - c.e->stack.base())});
             B.end = B.top;
@@ -825,12 +897,16 @@ void chunk_tq(ctx &c, limb *const *ws, const val &u, int64_t sb, uint64_t N, int
 #ifdef EXP_TREE_TRACE
         const auto t0 = std::chrono::steady_clock::now();
 #endif
-        bs_team<R>(B, T, Q, c.g.cap + 2, c.g.cap + 2, P, F, root);
+        bs_team<R>(B, T, Q, 0, N, c.g.cap + 2, c.g.cap + 2, P, F, root);
 #ifdef EXP_TREE_TRACE
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-        std::fprintf(stderr, "tree nt %d w %u N %llu sb %lld L %lld cap %lld: serial %.3f ms, best %.3f ms (%s, %u nodes), took %.3f ms\n",
-                     R::NT, w, (unsigned long long)N, (long long)sb, (long long)C.s.L, (long long)C.s.cap,
-                     C.serial_ns(N, w, c.rule.loaded) / 1e6, est / 1e6, top.fork ? "fork" : "serial", P.count, ms);
+        static const char *const tk[] = {"serial", "fork", "seq"};
+        int nseq = 0, nfork = 0;
+        for (unsigned k = 0; k < P.count; ++k) nseq += P.n[k].kind == tkind::seq, nfork += P.n[k].kind == tkind::fork;
+        std::fprintf(stderr, "tree nt %d w %u N %llu sb %lld L %lld cap %lld: serial %.3f ms, best %.3f ms (%s; %u states, %d seq, "
+                     "%d fork), took %.3f ms\n", R::NT, w, (unsigned long long)N, (long long)sb, (long long)C.s.L,
+                     (long long)C.s.cap, C.serial_ns(N, w, c.rule.loaded) / 1e6, double(top.ns) / 1e6, tk[int(top.kind)],
+                     P.count, nseq, nfork, ms);
 #endif
     } else {
         bs<R>(B, T, Q, 0, N, c.g.cap + 2, c.g.cap + 2);
@@ -839,7 +915,7 @@ void chunk_tq(ctx &c, limb *const *ws, const val &u, int64_t sb, uint64_t N, int
     cut_to(Q, c.cut);   // (a shift by sb N bits may add a limb: within the slot's shape again)
 }
 // ---- the chunks' choices on a team (docs/design/fp-team-tree.md 3a): a part of w >= 2 ranks runs its chunks one after
-// the other on all its ranks (each chunk's tree by tree_best), or its one chunk (the table alone kept while the tree
+// the other on all its ranks (each chunk's tree by tree_state), or its one chunk (the table alone kept while the tree
 // forks), or splits into two parts (chunk_split) at once on w0 and w - w0 ranks; a part of one rank runs its chunks on
 // lean's buffers. Decided once at the run's top by the predicted times, each part within its frame ----
 enum class pkind : uint8_t { leaf, serial, one, split };
@@ -855,25 +931,20 @@ struct pplan {
     pnode n[TREE_NODES];
     unsigned count = 0;
 };
-// the chunks' predicted times by width (choices only): each chunk's table squares and tree (tree_best), memoized per
-// chunk; the trees' top forks' frames
+// the chunks' predicted times by width (choices only): each chunk's table squares and tree (tree_state), memoized per
+// chunk and width; what the trees' forks take
 template <class R>
 struct pctx {
     const geo &g;
     const tuning &tu;
     cspec *cs;
     part_quote<R> q;
-    struct cmemo {
-        tcost<R> C;
-        bool init;
-    };
-    cmemo *cm;   // per chunk (the caller's array of CHUNK_SPECS)
     unsigned busy;   // the call's team width
     slot_memo sm;
-    struct cres {   // chunk j on w ranks (unconstrained): the tree's best and its top fork's frame, the serial time
+    struct cres {   // chunk j on w ranks (unconstrained): the tree's best, what its forks take, the serial time
         int j;
         unsigned w;
-        bool loaded;
+        bool loaded, froot;   // froot: the tree forks at its top (a one-chunk part returns the arena past the table)
         double best, serial, table;
         uint64_t need;
     } cr[256];
@@ -883,13 +954,8 @@ struct pctx {
         const int64_t ub = x.u.n ? bits_of(x.u) : bitw(x.w);   // (a word chunk: its limb w)
         return tshape{x.N, x.sb, x.u.n ? x.u.n : 1, g.cap, R::tl_extra(B), ub};
     }
-    tcost<R> &cost(int j) noexcept {   // (j: a position in cs; the memos by its id: chunk_split moves the chunks)
-        cmemo &e = cm[cs[j].id];
-        if (!e.init) e.C = tcost<R>{&tu, shape(cs[j]), {}, 0, busy}, e.init = true;
-        return e.C;
-    }
     double table_ns(int j, unsigned w, bool ld) noexcept {
-        const tshape &s = cost(j).s;
+        const tshape s = shape(cs[j]);
         double ns = 0;
         for (int np = 1; (uint64_t(1) << np) < s.N && s.L; ++np) {
             const int64_t l = s.pw(uint64_t(1) << (np - 1));
@@ -900,35 +966,38 @@ struct pctx {
     double fold_ns(unsigned w, bool ld) const noexcept {   // a factor into an acc: NO products at the cap
         return R::NO * part_mul_ns(tu, g.cap, g.cap, w, ld ? busy : 0);
     }
-    // chunk j on w ranks: its time (table, tree); need: its tree's top fork's frame past the part's buffers (within
-    // room; 0: the top on all ranks)
-    double chunk_ns(int j, unsigned w, bool ld, uint64_t room, uint64_t &need) noexcept {
+    // chunk j on w ranks: its time (table, tree); need: what its tree's forks take past the part's buffers, within
+    // room_fork where the tree forks at its top (the arena past the table returned), room where not (else unforked: 0);
+    // froot: the top forks. (j: a position in cs; the memos by its id: chunk_split moves the chunks)
+    double chunk_ns(int j, unsigned w, bool ld, uint64_t room_fork, uint64_t room, uint64_t &need, bool &froot) noexcept {
         const cres *e = nullptr;
         const int id = cs[j].id;
         for (unsigned i = 0; i < ncr && !e; ++i)
             if (cr[i].j == id && cr[i].w == w && cr[i].loaded == ld) e = &cr[i];
-        cres t{id, w, ld, 0, 0, 0, 0};
+        cres t{id, w, ld, false, 0, 0, 0, 0};
         if (!e) {
-            tcost<R> &C = cost(j);
+            tcost<R> C{&tu, shape(cs[j]), {}, 0, busy};
             t.table = table_ns(j, w, ld);
             t.serial = C.serial_ns(C.s.N, w, ld);
             t.best = t.serial;
             if (w > 1) {
                 const tframe<R> F{C.s, &tu, &sm};
                 tplan P;
-                int root = 0;
-                t.best = tree_best<R>(C, F, 0, C.s.N, w, EXP_TREE_LW, true, ld, P, root);
+                const int root = tree_state<R>(C, F, C.s.N, w, EXP_TREE_LW, true, ld, true, P);
                 const tnode &top = P.n[root];
-                if (top.fork) {
-                    const tnode &l = P.n[top.child[0]], &r = P.n[top.child[1]];
-                    t.need = F.outs(l.b - l.a, r.b - r.a) + take_bytes(l.bytes) + take_bytes(r.bytes) + 64;
-                }
+                t.best = top.ns;
+                if (top.kind != tkind::serial) t.need = top.dyn, t.froot = top.kind == tkind::fork;
             }
             if (ncr < 256) cr[ncr++] = t;
             e = &t;
         }
-        need = e->need <= room ? e->need : 0;
-        return e->table + (e->need <= room ? e->best : e->serial);
+        const bool fits = e->need <= (e->froot ? room_fork : room);
+        need = fits ? e->need : 0, froot = fits && e->froot;
+        return e->table + (fits ? e->best : e->serial);
+    }
+    double chunk_ns(int j, unsigned w, bool ld, uint64_t room, uint64_t &need) noexcept {
+        bool froot = false;
+        return chunk_ns(j, w, ld, room, room, need, froot);
     }
     double chunk_serial_ns(int j, unsigned w, bool ld) noexcept {   // its tree on its w ranks without forks
         uint64_t need = 0;
@@ -980,12 +1049,16 @@ double part_plan_(pctx<R> &X, int lo, int hi, unsigned w, uint64_t room, bool to
         if (own + slot <= room) {
             double ns = 0;
             uint64_t most = 0;
+            bool froot = false;   // (one: its tree forks at its top, the arena past the table returned)
             for (int j = lo; j < hi; ++j) {
                 uint64_t need = 0;
-                ns += X.chunk_ns(j, w, !top, room > keep ? room - keep : 0, need) + (n == 1 ? 0 : X.fold_ns(w, !top));
-                most = std::max(most, need);
+                bool fr = false;
+                ns += X.chunk_ns(j, w, !top, one && room > keep ? room - keep : room > own ? room - own : 0,
+                                 room > own ? room - own : 0, need, fr) +
+                      (n == 1 ? 0 : X.fold_ns(w, !top));
+                most = std::max(most, need), froot = fr;
             }
-            const uint64_t b = one ? std::max(own + slot, keep + std::max(slot, most)) : own + std::max(slot, most);
+            const uint64_t b = one && froot ? std::max(own + slot, keep + std::max(slot, most)) : own + std::max(slot, most);
             if (b <= room) best = ns, kind = one ? pkind::one : pkind::serial, bytes = b;
         }
         // leaf (the real ring's): its chunks one after the other, their trees unforked on all its ranks, on lean's
@@ -1098,9 +1171,8 @@ void chunks_part(typename R::cx &rc, cspec *cs, const pplan &P, int idx, typenam
 // the chunks' plan on w ranks within room (the top: the run's buffers): per-chunk memos on the caller's stack
 template <class R>
 double chunks_plan(const geo &g, const tuning &tu, cspec *cs, int n, unsigned w, uint64_t room, pplan &P) noexcept {
-    typename pctx<R>::cmemo cm[CHUNK_SPECS];
-    for (int i = 0; i < n; ++i) cm[i].init = false, cs[i].id = i;
-    pctx<R> X{g, tu, cs, part_quote<R>{g, tu, 1}, cm, w, {}, {}, 0};
+    for (int i = 0; i < n; ++i) cs[i].id = i;
+    pctx<R> X{g, tu, cs, part_quote<R>{g, tu, 1}, w, {}, {}, 0};
     for (int i = 0; i < n; ++i) {   // (the groups' weights: each chunk's time on one rank)
         uint64_t need = 0;
 #ifdef EXP_PLAN_TRACE
@@ -1155,8 +1227,8 @@ void run_chunks(typename R::cx &rc, cspec *cs, int n, typename R::acc &o, const 
                 rp[i] = id < n ? cs[id] : cspec{};   // (N 0: a position the run's chunks do not reach)
             }
             run = rp;
-        } else {
-            est = 1e300;
+        } else {   // (a smaller frame, a budget step: planned within it)
+            est = 1e300, P.count = 0;
         }
     }
     if (run == cs) est = chunks_plan<R>(c.g, *c.tu, cs, n, w, room, P);

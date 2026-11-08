@@ -671,15 +671,16 @@ int chunk_split(cspec *cs, int n, unsigned w, unsigned &w0) noexcept {
     }
     w0 = r[0];
     cspec tmp[CHUNK_SPECS];
-    int a = 0, b = n0;
+    bool word[CHUNK_SPECS];   // (a word chunk's u is its own limb w: re-pointed after the move; a bound family's deeper
+    int a = 0, b = n0;        //  chunk has no limbs, u.p null)
     for (int i = 0; i < n; ++i) {
-        cspec &d = tmp[in0[i] ? a++ : b++];
-        d = cs[i];
-        if (cs[i].u.p == &cs[i].w) d.u.p = nullptr;   // (a word chunk's limb: re-pointed after the move)
+        const int at = in0[i] ? a++ : b++;
+        tmp[at] = cs[i];
+        word[at] = cs[i].u.p == &cs[i].w;
     }
     for (int i = 0; i < n; ++i) {
         cs[i] = tmp[i];
-        if (!cs[i].u.p) cs[i].u.p = &cs[i].w;
+        if (word[i]) cs[i].u.p = &cs[i].w;
     }
     return n0;
 }
