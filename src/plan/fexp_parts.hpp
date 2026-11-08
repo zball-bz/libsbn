@@ -31,6 +31,8 @@ inline int exp_force(const char *name) noexcept {
 inline int exp_force_tree() noexcept { static const int v = exp_force("EXP_FT"); return v; }
 inline int exp_force_part() noexcept { static const int v = exp_force("EXP_FP"); return v; }
 inline bool exp_loaded() noexcept { static const bool v = !exp_force("EXP_NOLOAD"); return v; }
+inline unsigned exp_tree_lw() noexcept { static const unsigned v = exp_force("EXP_TLW") ? unsigned(exp_force("EXP_TLW")) : 1u; return v; }
+#define EXP_TREE_LW (exp_tree_lw())   // the trees' fork leaves: forks stop below 2 lw ranks
 #define EXP_LOADED (exp_loaded())   // EXP_NOLOAD=1: forked parts on the unloaded rule
 #define EXP_TREE_FORCE (exp_force_tree())   // 1 never fork, 2 fork every node that may
 #define EXP_PART_FORCE (exp_force_part())   // 1 never split, 2 split down to one rank, 3 down to two
@@ -38,6 +40,7 @@ inline bool exp_loaded() noexcept { static const bool v = !exp_force("EXP_NOLOAD
 #define EXP_TREE_FORCE 0
 #define EXP_PART_FORCE 0
 #define EXP_LOADED true
+#define EXP_TREE_LW 1u
 #endif
 #ifdef EXP_CHUNK_TRACE
 struct trace_acc {   // (per thread: products by half-octave of their total, measured and predicted ns; leaves)
@@ -797,7 +800,7 @@ void chunk_tq(ctx &c, limb *const *ws, const val &u, int64_t sb, uint64_t N, int
         const tframe<R> F{C.s, c.tu, &sm};
         tplan P;
         int root = 0;
-        [[maybe_unused]] const double est = tree_best<R>(C, F, 0, N, w, 1, !c.serial, c.rule.loaded, P, root);
+        [[maybe_unused]] const double est = tree_best<R>(C, F, 0, N, w, EXP_TREE_LW, !c.serial, c.rule.loaded, P, root);
         tnode &top = P.n[root];
         const bool tail = c.arena_tail && c.g.table;
         if (top.fork) {   // (the frame's room, with the arena past the table when it returns: else on all ranks)
@@ -914,7 +917,7 @@ struct pctx {
                 const tframe<R> F{C.s, &tu, &sm};
                 tplan P;
                 int root = 0;
-                t.best = tree_best<R>(C, F, 0, C.s.N, w, 1, true, ld, P, root);
+                t.best = tree_best<R>(C, F, 0, C.s.N, w, EXP_TREE_LW, true, ld, P, root);
                 const tnode &top = P.n[root];
                 if (top.fork) {
                     const tnode &l = P.n[top.child[0]], &r = P.n[top.child[1]];
