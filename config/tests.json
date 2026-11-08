@@ -999,6 +999,14 @@
    ]
   },
   {
+   "name": "gamma_gate",
+   "sources": [
+    {
+     "path": "tests/gate/gamma_gate.cpp"
+    }
+   ]
+  },
+  {
    "name": "series_facts_gate",
    "sources": [
     {

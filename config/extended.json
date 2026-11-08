@@ -388,6 +388,17 @@
    ]
   },
   {
+   "name": "gamma_extended",
+   "sources": [
+    {
+     "path": "tests/gate/gamma_gate.cpp"
+    }
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
    "name": "fp_team_extended",
    "sources": [
     {

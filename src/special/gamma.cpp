@@ -709,7 +709,7 @@ status gamma_call(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps, g
     if ((x.ns & fp::sign_bit) || !fp::len(x.ns)) return status{code::unsupported, subject::domain, 0, 0};
     if (x.e >= 2 || (x.e == 1 && (x.d[fp::len(x.ns) - 1] >> 60))) return status{code::unsupported, subject::size_limit, gamma_limit_x, 0};
     const uint64_t need = gamma_frame(x, leps, fn, ctx);
-    if (need > e.stack.room(64)) return status{code::insufficient, subject::memory_bytes, 0, need};
+    if (need > e.stack.room(1)) return status{code::insufficient, subject::memory_bytes, 0, need};   // (need counts 63 bytes of alignment per take)
     frame_scope sc(e.stack);
     const double xv = xval(x);
     const double lg = lgam2(xv);
