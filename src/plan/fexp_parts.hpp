@@ -44,12 +44,18 @@ inline bool exp_runplan() noexcept { static const bool v = exp_force("EXP_RUNPLA
 #define EXP_RUNPLAN (exp_runplan())   // EXP_RUNPLAN=1: the run's own chunks planned within the frame (no bound family's plan)
 inline bool exp_runfirst() noexcept { static const bool v = !std::getenv("EXP_RUNFIRST") || exp_force("EXP_RUNFIRST"); return v; }
 #define EXP_RUNFIRST (exp_runfirst())   // EXP_RUNFIRST=0: the bound family's plan first
+inline double exp_tie() noexcept { static const double v = std::getenv("EXP_TIE") ? std::atof(std::getenv("EXP_TIE")) : 0.0; return v; }
+#define EXP_TIE (exp_tie())   // the part plan's tie: the least frame within this share of the least time
+inline bool exp_slack() noexcept { static const bool v = !std::getenv("EXP_SLACK") || exp_force("EXP_SLACK"); return v; }
+#define EXP_SLACK (exp_slack())   // EXP_SLACK=0: a split's parts planned by time alone (no sibling's slack)
 inline bool exp_tasks() noexcept { static const bool v = !std::getenv("EXP_TASKS") || exp_force("EXP_TASKS"); return v; }
 #define EXP_TASKS (exp_tasks())   // EXP_TASKS=0: e^n before the chunks, the rest's series after them, on all ranks
 #else
 #define EXP_SEQ_BELOW false
 #define EXP_RUNPLAN false
 #define EXP_RUNFIRST true
+#define EXP_TIE 0.0
+#define EXP_SLACK true
 #define EXP_TASKS true
 #define EXP_TREE_FORCE 0
 #define EXP_PART_FORCE 0
@@ -922,7 +928,11 @@ void bs_fork_part(void *p, unsigned part, const exec &pe) {
     c.e = &pe;
     c.rule = mul_rule{pc.tu, w, false, EXP_LOADED};   // (the other ranks busy: the loaded rule, bsplit.md 3.10)
     c.S = slot_of(size_t(j.F->sshape(n)), size_t(j.F->sshape(n)), c.rule);
-    SBN4_CHECKED_INVARIANT(slot_bytes(c.S) <= j.F->slot(n, w), "fp burst: a forked part's slot within its plan's");
+    // (the plan's: its width class's slot, computed here: the chunk's memo is the planner's, its forked parts run at
+    //  once and must not write it)
+    SBN4_CHECKED_INVARIANT(slot_bytes(c.S) <= slot_bytes(slot_of(size_t(j.F->sshape(n)), size_t(j.F->sshape(n)),
+                                                                 mul_rule{pc.tu, slot_width(w), false, EXP_LOADED})),
+                           "fp burst: a forked part's slot within its plan's");
     c.b = bufs{};
     c.arena_tail = false;
     c.chunk_bytes = 0;
@@ -1063,6 +1073,7 @@ void chunk_tq(ctx &c, limb *const *ws, const val &u, int64_t sb, uint64_t N, int
             P = tplan{};
             root = tree_plan<R>(C, F, N, w, EXP_TREE_LW, false, c.rule.loaded, P);
         }
+        (void)F.stack_p2(1);   // (its lazy table filled before the forked parts read it at once)
         const tnode &top = P.n[root];
         if (top.kind == tkind::fork && tail) {   // (the top forks: the table alone stays; the forked children's frames from there)
             SBN4_INVARIANT(B.top <= c.b.ar + c.g.table, "fp burst: the power table within its bound");
@@ -1194,6 +1205,7 @@ struct pctx {
     } cr[256];
     unsigned ncr = 0;
     uint64_t fq[2][team_max_width + 1] = {};   // (the frames of e's division and the rest's square root by width, + 1)
+    double tie = EXP_TIE;   // (the top's tie; 0 for the rest of the tasks apart: weighed against the tasks in the parts)
     // a task's frame on w ranks past the part's buffers, its tree unforked: e^n's quotient room and the larger of its
     // division's frame and the slot (the room held through the squarings); the series' square root's or the slot
     uint64_t task_need(const task_args &a, unsigned w) noexcept {
@@ -1423,18 +1435,18 @@ inline unsigned exp_how() noexcept { static const unsigned v = std::getenv("EXP_
 #define EXP_HOW 3u
 #endif
 template <class R>
-double part_plan_(pctx<R> &X, int lo, int hi, unsigned w, uint64_t room, bool top, pplan &P, int &idx) noexcept;
+double part_plan_(pctx<R> &X, int lo, int hi, unsigned w, uint64_t room, bool top, pplan &P, int &idx, double dl) noexcept;
 // the tasks in the parts only where predicted at least 1.5 % ahead of the tasks apart (the model's errors there 2-5 %:
 // 1.83M limbs W4 0.4 % ahead predicted, 1.7 % behind measured; W8 2.6 % ahead, 2.7 % measured; 2026-11-09)
 constexpr double TASKS_MARGIN = 0.985;
 template <class R>
-double part_plan(pctx<R> &X, int lo, int hi, unsigned w, uint64_t room, bool top, pplan &P, int &idx) noexcept {
-    const double t = part_plan_<R>(X, lo, hi, w, room, top, P, idx);
+double part_plan(pctx<R> &X, int lo, int hi, unsigned w, uint64_t room, bool top, pplan &P, int &idx, double dl = 0) noexcept {
+    const double t = part_plan_<R>(X, lo, hi, w, room, top, P, idx, dl);
     P.n[idx].ns = t;
     return t;
 }
 template <class R>
-double part_plan_(pctx<R> &X, int lo, int hi, unsigned w, uint64_t room, bool top, pplan &P, int &idx) noexcept {
+double part_plan_(pctx<R> &X, int lo, int hi, unsigned w, uint64_t room, bool top, pplan &P, int &idx, double dl) noexcept {
     constexpr double inf = 1e300;
     SBN4_INVARIANT(P.count < TREE_NODES, "fp burst: the parts within the plan");
     idx = int(P.count);
@@ -1453,10 +1465,19 @@ double part_plan_(pctx<R> &X, int lo, int hi, unsigned w, uint64_t room, bool to
         P.n[idx].bytes = top ? most : X.q.bufs_leaf() + most;
         return P.n[idx].bytes <= room ? ns : inf;
     }
+    // the options (time, frame): the least frame among those done by the deadline dl (a sibling's slack: the larger of
+    // the two parts' times past this part's merge; 0 none) or within the tie of the least time; a split's grouping
+    // planned again once chosen, each part with its sibling's time (and this one's deadline past the merge) as its own
+    // (docs/design/fp-team-tree.md 3g)
+    const double tie = top ? X.tie : 0;
+    struct cand {
+        double ns;
+        uint64_t b;
+        pkind k;
+        int how, child;
+    } cd[8];
+    int nc = 0;
     // serial (or one): its buffers, then each chunk's tree on all its ranks (its top's fork within the rest)
-    double best = inf;
-    pkind kind = pkind::serial;
-    uint64_t bytes = 0;
     {
         const bool one = n == 1 && !top && X.g.table && !X.cs[lo].ta;
         const uint64_t tail = X.q.arena() + R::NW_TAIL * X.q.lw(), own = top ? 0 : X.q.bufs();
@@ -1474,7 +1495,7 @@ double part_plan_(pctx<R> &X, int lo, int hi, unsigned w, uint64_t room, bool to
                 most = std::max(most, need), froot = fr;
             }
             const uint64_t b = one && froot ? std::max(own + slot, keep + std::max(slot, most)) : own + std::max(slot, most);
-            if (b <= room) best = ns, kind = one ? pkind::one : pkind::serial, bytes = b;
+            if (b <= room) cd[nc++] = cand{ns, b, one ? pkind::one : pkind::serial, -1, -1};
         }
         // leaf (the real ring's): its chunks one after the other, their trees unforked on all its ranks, on lean's
         // buffers (as a part of one rank: right first, the merges in place); no slower than serial where no tree
@@ -1487,104 +1508,128 @@ double part_plan_(pctx<R> &X, int lo, int hi, unsigned w, uint64_t room, bool to
                 if (X.cs[j].ta) most = std::max(most, X.task_need(*X.cs[j].ta, w));
             }
             const uint64_t b = X.q.bufs_leaf() + most;
-            if (b <= room && ns <= best) best = ns, kind = pkind::leaf, bytes = b;
+            if (b <= room) cd[nc++] = cand{ns, b, pkind::leaf, -1, -1};
         }
     }
     // tasks apart (the run's top; docs/design/fp-team-tree.md 3f): the rest's plan, then the tasks its list ends with one
     // after the other on all its ranks into the same acc (the order without tasks in the parts)
+    double tasks_ns = inf;
     if (top) {
         int nt = 0;
         while (nt < n && X.cs[hi - 1 - nt].ta) ++nt;
         const uint64_t accs = R::NO * out;
-        for (int k = nt; k >= 1 && k == nt && hi - k > lo && accs < room; --k) {   // (all of them: the sequential order)
+        if (nt >= 1 && hi - nt > lo && accs < room) {
             double ns = 0;   // (each task's time has its factor's product)
             uint64_t most = slot;
-            for (int j = hi - k; j < hi; ++j) {
+            for (int j = hi - nt; j < hi; ++j) {
                 uint64_t need = 0;
                 bool fr = false;
                 ns += X.chunk_ns(j, w, false, room - accs, room - accs, need, fr);
                 most = std::max(most, need);
             }
-            if (ns >= best) continue;
             const unsigned mark = P.count;
             int ci = -1;
-            const double tr = part_plan<R>(X, lo, hi - k, w, room - accs, true, P, ci);
+            const double tie0 = X.tie;
+            X.tie = 0;
+            const double tr = part_plan<R>(X, lo, hi - nt, w, room - accs, true, P, ci);
+            X.tie = tie0;
             const uint64_t b = accs + std::max(tr < inf ? P.n[ci].bytes : room, most);
 #ifdef EXP_PLAN_TRACE
-            std::fprintf(stderr, "tasks apart [%d,%d) w %u: %.3f ms (tasks %.3f + rest %.3f) against %.3f ms\n", lo, hi, w,
-                         (ns + tr) / 1e6, ns / 1e6, tr / 1e6, best / 1e6);
+            std::fprintf(stderr, "tasks apart [%d,%d) w %u: %.3f ms (tasks %.3f + rest %.3f), %.1f MB\n", lo, hi, w, (ns + tr) / 1e6,
+                         ns / 1e6, tr / 1e6, double(b) / 1e6);
 #endif
-            if (tr < inf && b <= room && ns + tr < best) {
-                best = ns + tr, kind = pkind::tasks, bytes = b;
-                P.n[idx].child[0] = ci;
-            } else {
-                P.count = mark;
-            }
+            if (tr < inf && b <= room) tasks_ns = ns + tr, cd[nc++] = cand{ns + tr, b, pkind::tasks, -1, ci};
+            else P.count = mark;
         }
     }
     // split: two parts at once, their factors' merge on all its ranks
     const int pf = EXP_PART_FORCE;
-    if (pf >= 2 && w > unsigned(pf - 1) && n >= 2) best = inf;   // (forced: split while wider than the leaves)
-    if (n >= 2 && pf != 1) {
-        const unsigned mark = P.count;
-        const uint64_t accs = (top ? R::NO * out : 0) + 2 * R::NO * out;
-        const uint64_t merge = top ? slot : X.q.prod() + R::merge_bytes(X.q.lw(), out) + slot;
-        if (accs + merge <= room) {
-            const uint64_t rest = room - accs;
-            cspec save[CHUNK_SPECS];   // (each grouping from the same order; u.p of a word chunk: its position's w)
-            for (int i = 0; i < n; ++i) save[i] = X.cs[lo + i];
-            // a grouping (0: halves of a power of two of ranks by their predicted times; 1: chunk_split's, section 25),
-            // its parts planned (each within its share where both do not fit): the time, or inf
-            auto group = [&](int how, int &i0, int &i1, unsigned &w0, uint64_t &b0, uint64_t &b1) -> double {
-                for (int i = 0; i < n; ++i) X.cs[lo + i] = save[i];
-                const int n0 = how == 0   ? (w0 = w / 2, chunk_halves<R>(X, lo, hi, w / 2))
-                               : how == 1 ? chunk_split(X.cs + lo, n, w, w0)
-                                          : (w0 = w / 2, chunk_flat<R>(X, lo, hi, w, rest));
-                if (n0 < 0) return inf;
-                double t0 = part_plan<R>(X, lo, lo + n0, w0, rest, false, P, i0);
-                double t1 = part_plan<R>(X, lo + n0, hi, w - w0, rest, false, P, i1);
-                b0 = t0 < inf ? take_bytes(P.n[i0].bytes) : rest, b1 = t1 < inf ? take_bytes(P.n[i1].bytes) : rest;
-                if (b0 + b1 > rest) {   // (the rest shared by their wants, each part planned again within its share)
-                    P.count = mark;
-                    const uint64_t r0 = uint64_t(double(rest) * double(b0) / double(b0 + b1)) & ~uint64_t(63);
-                    t0 = part_plan<R>(X, lo, lo + n0, w0, r0, false, P, i0);
-                    t1 = part_plan<R>(X, lo + n0, hi, w - w0, rest - r0, false, P, i1);
-                    b0 = take_bytes(P.n[i0].bytes), b1 = take_bytes(P.n[i1].bytes);
-                }
-                return t0 < inf && t1 < inf && b0 + b1 <= rest ? std::max(t0, t1) : inf;
-            };
-            int pick = -1;
-            double pt = inf;
-            const bool p2 = (w & (w - 1)) == 0;
-            for (int how = 0; how < 3; ++how) {
-                if (!(EXP_HOW >> how & 1) || (how != 1 && !p2)) continue;
-                int i0, i1;
-                unsigned w0;
-                uint64_t b0, b1;
-                const double t = group(how, i0, i1, w0, b0, b1);
-                P.count = mark;
-                if (t < pt) pt = t, pick = how;
-            }
-            const double ns = pt + X.fold_ns(w, !top) + EXP_FORK_NS;
-#ifdef EXP_PLAN_TRACE
-            if (top) std::fprintf(stderr, "split [%d,%d) w %u: %.3f ms against %.3f ms\n", lo, hi, w, ns / 1e6, best / 1e6);
-#endif
-            if (pick >= 0 && ns < (kind == pkind::tasks ? TASKS_MARGIN : 1.0) * best) {
-                int i0, i1;
-                unsigned w0;
-                uint64_t b0, b1;
-                (void)group(pick, i0, i1, w0, b0, b1);   // (again: its nodes and its order)
-                pnode &N = P.n[idx];
-                N.kind = pkind::split, N.w0 = w0, N.child[0] = i0, N.child[1] = i1;
-                N.bytes = accs + std::max(b0 + b1, merge);
-                return ns;
-            }
-            for (int i = 0; i < n; ++i) X.cs[lo + i] = save[i];
+    if (pf >= 2 && w > unsigned(pf - 1) && n >= 2) nc = 0;   // (forced: split while wider than the leaves)
+    const unsigned mark = P.count;
+    cspec save[CHUNK_SPECS];   // (each grouping from the same order; u.p of a word chunk: its position's w)
+    for (int i = 0; i < n; ++i) save[i] = X.cs[lo + i];
+    const uint64_t accs = (top ? R::NO * out : 0) + 2 * R::NO * out;
+    const uint64_t merge = top ? slot : X.q.prod() + R::merge_bytes(X.q.lw(), out) + slot;
+    const uint64_t rest = room > accs ? room - accs : 0;
+    // a grouping (0: halves of a power of two of ranks by their predicted times; 1: chunk_split's, section 25; 2: the
+    // leaves' groups), its parts planned (each within its share where both do not fit): the time, or inf
+    double gt[3][2] = {};   // (each grouping's parts' times, as first planned: the final run's deadlines)
+    auto group = [&](int how, int &i0, int &i1, unsigned &w0, uint64_t &b0, uint64_t &b1, double d0 = 0, double d1 = 0) -> double {
+        for (int i = 0; i < n; ++i) X.cs[lo + i] = save[i];
+        const int n0 = how == 0   ? (w0 = w / 2, chunk_halves<R>(X, lo, hi, w / 2))
+                       : how == 1 ? chunk_split(X.cs + lo, n, w, w0)
+                                  : (w0 = w / 2, chunk_flat<R>(X, lo, hi, w, rest));
+        if (n0 < 0) return inf;
+        double t0 = part_plan<R>(X, lo, lo + n0, w0, rest, false, P, i0, d0);
+        double t1 = part_plan<R>(X, lo + n0, hi, w - w0, rest, false, P, i1, d1);
+        b0 = t0 < inf ? take_bytes(P.n[i0].bytes) : rest, b1 = t1 < inf ? take_bytes(P.n[i1].bytes) : rest;
+        if (b0 + b1 > rest) {   // (the rest shared by their wants, each part planned again within its share)
+            P.count = mark;
+            const uint64_t r0 = uint64_t(double(rest) * double(b0) / double(b0 + b1)) & ~uint64_t(63);
+            t0 = part_plan<R>(X, lo, lo + n0, w0, r0, false, P, i0, d0);
+            t1 = part_plan<R>(X, lo + n0, hi, w - w0, rest - r0, false, P, i1, d1);
+            b0 = take_bytes(P.n[i0].bytes), b1 = take_bytes(P.n[i1].bytes);
         }
-        P.count = mark;
+        gt[how][0] = t0, gt[how][1] = t1;
+        return t0 < inf && t1 < inf && b0 + b1 <= rest ? std::max(t0, t1) : inf;
+    };
+    if (n >= 2 && pf != 1 && accs + merge <= room) {
+        const bool p2 = (w & (w - 1)) == 0;
+        for (int how = 0; how < 3; ++how) {
+            if (!(EXP_HOW >> how & 1) || (how != 1 && !p2)) continue;
+            int i0, i1;
+            unsigned w0;
+            uint64_t b0, b1;
+            const double t = group(how, i0, i1, w0, b0, b1);
+            P.count = mark;
+            const double ns = t + X.fold_ns(w, !top) + EXP_FORK_NS;
+#ifdef EXP_PLAN_TRACE
+            if (top) std::fprintf(stderr, "split %d [%d,%d) w %u: %.3f ms, %.1f MB\n", how, lo, hi, w, ns / 1e6,
+                                  double(accs + std::max(b0 + b1, merge)) / 1e6);
+#endif
+            // (the tasks in the parts only where TASKS_MARGIN ahead of them apart)
+            if (t < inf && ns < TASKS_MARGIN * tasks_ns) cd[nc++] = cand{ns, accs + std::max(b0 + b1, merge), pkind::split, how, -1};
+        }
     }
-    P.n[idx].kind = kind, P.n[idx].bytes = bytes;
-    return best;
+    for (int i = 0; i < n; ++i) X.cs[lo + i] = save[i];
+    // (the tasks apart against the rest by time alone, a split TASKS_MARGIN ahead: the tie among the rest only)
+    double tmin = inf, tother = inf;
+    bool split_in = false;
+    for (int i = 0; i < nc; ++i) {
+        tmin = std::min(tmin, cd[i].ns);
+        if (cd[i].k != pkind::tasks) tother = std::min(tother, cd[i].ns);
+        split_in = split_in || cd[i].k == pkind::split;
+    }
+    const bool apart = tasks_ns < inf && !split_in && tasks_ns <= tother;
+    if (!apart) tmin = tother;
+    int s = -1;
+    for (int i = 0; i < nc; ++i) {
+        if ((cd[i].k == pkind::tasks) != apart) continue;
+        if (cd[i].ns <= std::max((1 + tie) * tmin, dl) && (s < 0 || cd[i].b < cd[s].b || (cd[i].b == cd[s].b && cd[i].ns < cd[s].ns))) s = i;
+    }
+    if (s < 0) {
+        P.count = mark;
+        P.n[idx].kind = pkind::serial, P.n[idx].bytes = 0;
+        return inf;
+    }
+    const cand &C = cd[s];
+    if (C.k == pkind::split) {
+        int i0, i1;
+        unsigned w0;
+        uint64_t b0, b1;
+        const double over = X.fold_ns(w, !top) + EXP_FORK_NS, dn = dl > over ? dl - over : 0;
+        const double t0 = gt[C.how][0], t1 = gt[C.how][1];
+        const double t = EXP_SLACK ? group(C.how, i0, i1, w0, b0, b1, std::max(t1, dn), std::max(t0, dn))
+                                   : group(C.how, i0, i1, w0, b0, b1);   // (again: its nodes and its order)
+        pnode &N = P.n[idx];
+        N.kind = pkind::split, N.w0 = w0, N.child[0] = i0, N.child[1] = i1;
+        N.bytes = accs + std::max(b0 + b1, merge);
+        return t < inf ? t + over : C.ns;
+    }
+    P.count = mark;   // (the tasks' rest plan, if chosen, lies below mark)
+    P.n[idx].kind = C.k, P.n[idx].bytes = C.b;
+    if (C.k == pkind::tasks) P.n[idx].child[0] = C.child;
+    return C.ns;
 }
 template <class R>
 void chunks_part(typename R::cx &rc, cspec *cs, const pplan &P, int idx, typename R::acc &o) noexcept;

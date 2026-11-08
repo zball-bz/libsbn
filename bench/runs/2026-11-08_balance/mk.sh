@@ -3,7 +3,7 @@
 set -e
 cd /home/dev/bigint/libsbn_v4
 D=build/scratch/bal; N=$1; shift; DEF="$*"
-F="-O2 -g -Wall -Wextra -Isrc -ffunction-sections -march=x86-64-v4 -madx -mavx512ifma -mavx512vbmi -mavx512vbmi2 -mavx512vpopcntdq -mpclmul -mvpclmulqdq -mtune=znver5 -std=c++20 -fno-exceptions -fno-rtti"
+F="-O2 -g -Wall -Wextra -Werror -Isrc -ffunction-sections -march=x86-64-v4 -madx -mavx512ifma -mavx512vbmi -mavx512vbmi2 -mavx512vpopcntdq -mpclmul -mvpclmulqdq -mtune=znver5 -std=c++20 -fno-exceptions -fno-rtti"
 mkdir -p $D/$N
 cp build/native/libsbn4.a $D/$N/lib.a
 for t in fexp_parts fexp; do

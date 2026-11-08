@@ -798,6 +798,7 @@ void econst(ctx &c, int64_t Wd, val &num, val &den) noexcept {
             P = tplan{};
             root = tree_plan<real_ring>(C, F, N, w, EXP_TREE_LW, false, c.rule.loaded, P);
         }
+        (void)F.stack_p2(1);   // (its lazy table filled before the forked parts read it at once)
         bs_team<real_ring>(B, T, Q, 0, N, c.g.cap + 2, c.g.cap + 2, P, F, root);
     } else {
         bs<real_ring>(B, T, Q, 0, N, c.g.cap + 2, c.g.cap + 2);
