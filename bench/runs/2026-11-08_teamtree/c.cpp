@@ -33,7 +33,7 @@ int main(int argc, char **argv) {
         frame f(mem, p.frame_bytes);
         const double t0 = now();
         plan::fp_exp_execute(p, exec{f, team_view{W > 1 ? t : nullptr, 0, W}}, z.data(), x);
-        std::fprintf(stderr, "== k %lld W%u: %.3f s, quote %.1f V\n", (long long)k, W, now() - t0, p.frame_bytes / V);
+        std::fprintf(stderr, "== k %lld W%u: %.6f s, quote %.1f V\n", (long long)k, W, now() - t0, p.frame_bytes / V);
     }
     unsigned long long h = 0;
     for (int64_t i = 0; i < k; ++i) h = h * 1000003 + z[i];
