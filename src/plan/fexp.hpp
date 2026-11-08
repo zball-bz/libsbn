@@ -80,7 +80,9 @@ struct fp_exp_plan {
     uint8_t nb;              // the basis's primes (0: none)
     uint8_t ntt_lean;        // lean: the L tier's linear products in prime groups of at most this many (mul_rule::
                              // ntt_lean; 0: every prime at once); the later steps of the ladder (2026-11-07)
-    uint8_t reserved[7];
+    uint8_t tie_k;           // burst on a team: the chunks' plan's room step (0.85^tie_k of its unbounded frame, the
+                             // least frame within 3 % of the fastest predicted; 0: unbounded; docs/design/fp-team-tree.md 3g)
+    uint8_t reserved[6];
 };
 static_assert(sizeof(fp_exp_plan) == 40 && std::is_trivially_copyable_v<fp_exp_plan> &&
               std::has_unique_object_representations_v<fp_exp_plan>);

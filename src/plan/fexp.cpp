@@ -467,7 +467,7 @@ fxr minus_one(limb *z, const limb *w, const fxr &r, int64_t L2, int64_t k, limb 
 // docs/design/fp-team-tree.md 2.2)
 status needs(const geo &g, const mul_limits &rest, const tuning &tu, slot &S, mul_rule &rule,
              uint64_t &bytes, unsigned ntt_lean = 0, uint64_t *fp_part = nullptr, uint64_t *floor = nullptr,
-             bool chunks = true) noexcept {
+             bool chunks = true, int *tie_k = nullptr) noexcept {
     rule = mul_rule{&tu, rest.threads ? rest.threads : 1u, false};
     rule.ntt_lean = uint8_t(ntt_lean);   // (the slot's L-tier products; the fp routes' by their limits)
     S = slot_of(size_t(g.cap), size_t(g.cap), rule);
@@ -511,7 +511,7 @@ status needs(const geo &g, const mul_limits &rest, const tuning &tu, slot &S, mu
             bound_tasks(g, Dend, E, S);
             if (tasks_repay(g, tu, &E, S, rule.threads)) ta[nta++] = &E, ta[nta++] = &S;
         }
-        b = std::max(b, chunks_frame(g, tu, rule.threads, Dend, ta, nta));
+        b = std::max(b, chunks_frame(g, tu, rule.threads, Dend, ta, nta, tie_k));
     }
     bytes = b;
     if (fp_part) *fp_part = fb;
@@ -529,7 +529,7 @@ int64_t expm1_exp_limbs(int64_t k) noexcept { return (4 * k) / 3 + 3; }
 
 // bk: the plan's basis limbs (0: none); bs the basis then
 status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, bool m1, const tuning &tu, const fp_exp_basis *bs,
-           int64_t bk, bool lean = false, unsigned ntt_lean = 0) noexcept {
+           int64_t bk, bool lean = false, unsigned ntt_lean = 0, int tie_k = -1) noexcept {
     const int64_t top = m1 ? fp::expm1_top(x) : fp::exp_top(x), L2 = top - k;
     const bool tiny = m1 && fp::expm1_tiny(x, 64 * L2 + 2);
     const int64_t ke = m1 && !tiny ? fp::exp_top(x) - L2 : k;   // exp's limbs on the grid (expm1: may exceed k)
@@ -547,6 +547,7 @@ status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, bool m1, co
     ctx c{&e, mul_rule{&tu, e.team.t ? e.team.width : 1u, false}, {}, &tu, take_bufs(e, g, chunk_at), g, g.cap};
     c.busy = e.team.t ? e.team.width : 1u;
     c.serial = g.method == M_LEAN;
+    c.tie_k = g.method == M_BURST ? tie_k : -1;
     c.chunk_at = chunk_at;
     c.chunk_bytes = chunk_region(g);
     uint64_t pb = 0;
@@ -644,7 +645,9 @@ status fp_exp_query(int64_t k, bool m1, const mul_limits &lim, fp_exp_plan &p, c
     status r = ok_status();
     for (int i = 0; i < ng && (r.ok() || r.c == code::insufficient); ++i) {
         uint64_t b = 0;
-        const status ri = needs(gs[i], rest, tu, S, rule, b);
+        int tk = 0;
+        const status ri = needs(gs[i], rest, tu, S, rule, b, 0, nullptr, nullptr, true, &tk);
+        if (i == 0 && gs[0].method == M_BURST) q.tie_k = uint8_t(tk);
         bytes = std::max(bytes, b);
         if (!ri.ok()) r = ri;
     }
@@ -716,7 +719,8 @@ fxr fp_exp_execute(const fp_exp_plan &p, const exec &e, limb *z, const fx &x, co
     SBN4_REQUIRE(!p.bk || (basis && basis->head && basis->head->k >= p.bk), "fp exp: the plan's basis");
     fxr out{};
     const status st = run(e, out, z, x, p.k, p.m1, tu, p.bk ? basis : nullptr, p.bk,
-                          fp_exp_method(p.method) == fp_exp_method::lean, p.ntt_lean);
+                          fp_exp_method(p.method) == fp_exp_method::lean, p.ntt_lean,
+                          fp_exp_method(p.method) == fp_exp_method::burst ? int(p.tie_k) : -1);
     SBN4_INVARIANT(st.ok(), "fp exp: a plan's frame runs it");
     return out;
 }

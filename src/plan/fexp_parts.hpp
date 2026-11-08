@@ -13,7 +13,7 @@
 #include "team/exec.hpp"
 #include <algorithm>
 #if defined(EXP_TREE_TRACE) || defined(EXP_PLAN_TRACE) || defined(EXP_PLAN_COUNT) || defined(EXP_FORK_TRACE) || defined(EXP_DUMP) || \
-    defined(EXP_SWITCHES)
+    defined(EXP_SWITCHES) || defined(EXP_ROOM_SCAN)
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -198,6 +198,7 @@ struct ctx {
                                // fork_child): chunk_tq's forking top node returns them past the table
     unsigned busy = 1;         // the call's team width: the ranks at work while a forked part runs (its choices' costs)
     const void *slots = nullptr;   // a run's slot memo (fexp_parts' slot_memo, read only while its parts run)
+    int tie_k = -1;                // the plan's chunks' room step (tied_plan; -1: the run scans as its quote did)
 };
 // r (an + bn limbs) = a b exactly on the slot (a, b at most cap limbs each); a square (the same operand) on the square
 // route where its need is within the slot's or the frame's room (squares are 0.69-0.72 of products at 2048-65536 limbs,
@@ -1848,6 +1849,67 @@ double chunks_plan(const geo &g, const tuning &tu, cspec *cs, int n, unsigned w,
 #endif
     return est;
 }
+// the bound family's plan, the quote's and the run's alike (one pure rule; docs/design/fp-team-tree.md 3g): the least
+// frame among its plans within shrinking rooms (0.85^k of the unbounded one's, k = 1 .. 14: the time is not monotone in
+// the room) whose predicted time is within EXP_MEM_TIE of the unbounded plan's; only where the burst repays the scan
+// (EXP_MEM_REPAY times the planner's estimate for the 15 plans). cs reordered as the chosen plan's (its ids: positions)
+#if defined(EXP_PLAN_TRACE) || defined(EXP_SWITCHES)
+inline double exp_mem_tie() noexcept { static const double v = std::getenv("EXP_MEM_TIE") ? std::atof(std::getenv("EXP_MEM_TIE")) : 0.03; return v; }
+#define EXP_MEM_TIE (exp_mem_tie())   // EXP_MEM_TIE=0: the fastest plan's frame
+#else
+// (3 %: p(10^15) W8 -18 % memory at +1.5 % time, p(10^16) W4 -44 % at +2.1 %, W8 -18 % at +0.2 %; 5 % took 1.83M limbs
+// W16 to +8 % against its predicted 5 %; bench/runs/2026-11-08_balance 10)
+#define EXP_MEM_TIE 0.03
+#endif
+constexpr double EXP_MEM_REPAY = 100;
+constexpr int TIE_STEPS[] = {1, 2, 3, 4, 6, 9, 13};   // (the rooms 0.85^k of the unbounded frame tried)
+inline double tie_room(uint64_t B, int k) noexcept {
+    double room = double(B);
+    for (int i = 0; i < k; ++i) room *= 0.85;
+    return room;
+}
+// kfix >= 0: the step the quote chose (its plan stores it: two plans here, not the scan); kout: the step chosen
+template <class R>
+double tied_plan(const geo &g, const tuning &tu, cspec *cs, int n, unsigned w, pplan &P, slot_memo *slots, int kfix = -1,
+                 int *kout = nullptr) noexcept {
+    cspec keep[CHUNK_SPECS];
+    for (int i = 0; i < n; ++i) {
+        keep[i] = cs[i];
+        if (cs[i].u.p == &cs[i].w) keep[i].u.p = &keep[i].w;
+    }
+    auto restore = [&] {
+        for (int i = 0; i < n; ++i) {
+            cs[i] = keep[i];
+            if (keep[i].u.p == &keep[i].w) cs[i].u.p = &cs[i].w;
+        }
+    };
+    if (kout) *kout = 0;
+    const double est = chunks_plan<R>(g, tu, cs, n, w, UINT64_MAX / 4, P, slots);
+    const double plan_ns = double(n) * (std::log2(double(w)) + 1) * EXP_PLAN_NS;
+    const int steps = int(sizeof(TIE_STEPS) / sizeof(TIE_STEPS[0]));
+    if (est >= 1e300 || kfix == 0) return est;
+    const uint64_t B = P.n[0].bytes;
+    int at = kfix;
+    if (at < 0) {   // (the scan: where the burst repays its plans)
+        if (EXP_MEM_TIE <= 0 || est < EXP_MEM_REPAY * (steps + 1) * plan_ns) return est;
+        uint64_t best = B;
+        for (int i = 0; i < steps; ++i) {
+            restore();
+            pplan Q;
+            const double e = chunks_plan<R>(g, tu, cs, n, w, uint64_t(tie_room(B, TIE_STEPS[i])), Q, slots);
+            if (e <= (1 + EXP_MEM_TIE) * est && Q.n[0].bytes < best) best = Q.n[0].bytes, at = TIE_STEPS[i];
+        }
+        if (at < 0) {
+            restore();
+            P.count = 0;
+            return chunks_plan<R>(g, tu, cs, n, w, UINT64_MAX / 4, P, slots);
+        }
+    }
+    if (kout) *kout = at;
+    restore();
+    P.count = 0;
+    return chunks_plan<R>(g, tu, cs, n, w, uint64_t(tie_room(B, at)), P, slots);
+}
 // o *= the chunks' factors: one after the other on one rank; on a team by the quote's plan: the bound family's bf (nbf
 // chunks: the chunks_frame of the run's sizes, recomputed, so within the frame), the run's chunks in its positions (each
 // no larger than the bound's at its position: fewer terms, its trees' forks checked against the room as they run); bf
@@ -1904,7 +1966,7 @@ void run_chunks(typename R::cx &rc, cspec *cs, int n, typename R::acc &o, const 
             bc[i] = bf[i];
             if (bf[i].u.p == &bf[i].w) bc[i].u.p = &bc[i].w;
         }
-        est = chunks_plan<R>(c.g, *c.tu, bc, nbf, w, UINT64_MAX / 4, P, &slots);
+        est = tied_plan<R>(c.g, *c.tu, bc, nbf, w, P, &slots, c.tie_k);
         if (est < 1e300 && P.n[0].bytes <= room) {
             for (int i = 0; i < nbf; ++i) {
                 const int id = bc[i].id;
@@ -1969,17 +2031,31 @@ inline int add_tasks(cspec *cs, int n, const task_args *const *ta, int nta) noex
 }
 template <class R>
 uint64_t chunks_frame(const geo &g, const tuning &tu, unsigned w, int64_t Dend, const int *sp, int nsp, limb nf,
-                      int64_t tx_fold, const task_args *const *ta = nullptr, int nta = 0) noexcept {
+                      int64_t tx_fold, const task_args *const *ta = nullptr, int nta = 0, int *tie_k = nullptr) noexcept {
     if (w <= 1 || g.Wd < EXP_CHUNKS_PAR_MIN) return 0;
     cspec cs[CHUNK_SPECS];
     const int n = add_tasks(cs, bound_specs(g.Wd, Dend, sp, nsp, nf, tx_fold, cs), ta, nta);
     pplan P;
-    const double est = chunks_plan<R>(g, tu, cs, n, w, UINT64_MAX / 4, P);
+    slot_store<1024> sm;   // (shared by the scan's plans)
+    const double est = tied_plan<R>(g, tu, cs, n, w, P, &sm, -1, tie_k);
+#ifdef EXP_ROOM_SCAN
+    if (std::getenv("EXP_ROOM_SCAN") && est < 1e300) {   // (measurement: the plan's time within shrinking rooms)
+        const uint64_t B = P.n[0].bytes;
+        for (double f = 1.0; f > 0.05; f *= 0.85) {
+            cspec c2[CHUNK_SPECS];
+            const int n2 = add_tasks(c2, bound_specs(g.Wd, Dend, sp, nsp, nf, tx_fold, c2), ta, nta);
+            pplan P2;
+            const double e2 = chunks_plan<R>(g, tu, c2, n2, w, uint64_t(double(B) * f), P2);
+            std::fprintf(stderr, "scan room %.3f: est %.3f ms (%.3f) bytes %.1f MB (%.3f) top kind %d\n", f, e2 / 1e6, e2 / est,
+                         double(P2.n[0].bytes) / 1e6, double(P2.n[0].bytes) / double(B), int(P2.n[0].kind));
+        }
+    }
+#endif
     return est < 1e300 ? P.n[0].bytes : 0;
 }
 // the real ring's (exp, log: the team split, NFOLD folded) to depth Dend
 uint64_t chunks_frame(const geo &g, const tuning &tu, unsigned w, int64_t Dend, const task_args *const *ta = nullptr,
-                      int nta = 0) noexcept;
+                      int nta = 0, int *tie_k = nullptr) noexcept;
 // the chunks a burst takes at most (the top limb's pieces and the doubling depths below B^-1)
 int chunk_specs_max(int64_t Wd) noexcept;
 

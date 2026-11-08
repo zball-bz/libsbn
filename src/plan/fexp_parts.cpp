@@ -615,8 +615,9 @@ double chunk_cost(uint64_t N, int64_t sb, int64_t cap) noexcept {
     return (1 + 8.0 / double(std::max<int64_t>(sb, 1))) * t + 0.5;
 }
 uint64_t chunk_out(const geo &g) noexcept { return take_bytes(uint64_t(g.cap + 2) * 8); }
-uint64_t chunks_frame(const geo &g, const tuning &tu, unsigned w, int64_t Dend, const task_args *const *ta, int nta) noexcept {
-    return chunks_frame<real_ring>(g, tu, w, Dend, TEAM_SPLIT, nsplit(TEAM_SPLIT), NFOLD, NFOLD_EXTRA, ta, nta);
+uint64_t chunks_frame(const geo &g, const tuning &tu, unsigned w, int64_t Dend, const task_args *const *ta, int nta,
+                      int *tie_k) noexcept {
+    return chunks_frame<real_ring>(g, tu, w, Dend, TEAM_SPLIT, nsplit(TEAM_SPLIT), NFOLD, NFOLD_EXTRA, ta, nta, tie_k);
 }
 int bound_specs(int64_t Wd, int64_t Dend, const int *sp, int nsp, limb nf, int64_t tx_fold, cspec *cs) noexcept {
     int n = 0;
