@@ -512,7 +512,8 @@ struct real_ring {
     }
     // leaf: a leaf part (its chunks one after the other on its ranks): lean's binary splitting (right first, the table's
     // top squared up at its merges, the merges in place: the same values) on lean's buffers (part_quote::bufs_leaf)
-    static ctx fork_child(const ctx &pc, const exec &pe, bool leafbufs, bool leaf) noexcept {
+    static ctx fork_child(const ctx &pc, const exec &pe, pkind kind) noexcept {
+        const bool leaf = kind == pkind::leaf, leafbufs = kind != pkind::split;
         const unsigned w = pe.team.t ? pe.team.width : 1u;
         ctx c = pc;
         c.e = &pe;
@@ -534,7 +535,7 @@ struct real_ring {
             c.b.ar = pe.stack.take<limb>(size_t(c.g.arena));
             c.b.lx = pe.stack.take<limb>(size_t(leaf_limbs(c.g)));
             c.b.lt = pe.stack.take<limb>(size_t(leaf_limbs(c.g)));
-            c.arena_tail = !leaf;
+            c.arena_tail = kind == pkind::one;
         }
         return c;
     }
@@ -545,7 +546,8 @@ struct real_ring {
 void chunk(ctx &c, const val &u, int64_t sb, uint64_t N, val &up, val &dn, int64_t tx) noexcept {
     val Tv{c.b.cn, 0, 0}, Q{c.b.cd, 0, 0};
     limb *ws[4] = {c.b.lx, c.b.lt, nullptr, nullptr};
-    chunk_tq<real_ring, false>(c, ws, u, sb, N, tx, Tv, Q);
+    if (!c.serial && c.e->team.t && c.e->team.width >= 2) chunk_tq<real_ring, true>(c, ws, u, sb, N, tx, Tv, Q);
+    else chunk_tq<real_ring, false>(c, ws, u, sb, N, tx, Tv, Q);
     val S{c.b.cs, 0, 0};
     vadd(c, S, Q, Tv);
     vmul(c, up, up, S);
@@ -560,8 +562,21 @@ double chunk_cost(uint64_t N, int64_t sb, int64_t cap) noexcept {
     return (1 + 8.0 / double(std::max<int64_t>(sb, 1))) * t + 0.5;
 }
 uint64_t chunk_out(const geo &g) noexcept { return take_bytes(uint64_t(g.cap + 2) * 8); }
-uint64_t chunks_bytes(const geo &g, const tuning &tu, unsigned w, int, unsigned lw) noexcept {
-    return chunks_bytes<real_ring>(g, tu, w, lw);
+uint64_t chunks_frame(const geo &g, const tuning &tu, unsigned w, int64_t Dend) noexcept {
+    return chunks_frame<real_ring>(g, tu, w, Dend, TEAM_SPLIT, nsplit(TEAM_SPLIT), NFOLD, NFOLD_EXTRA);
+}
+int bound_specs(int64_t Wd, int64_t Dend, const int *sp, int nsp, limb nf, int64_t tx_fold, cspec *cs) noexcept {
+    int n = 0;
+    top_pieces(~limb(0), nf, 0, sp, nsp, [&](limb u, int64_t sb, int64_t db, bool folded) {
+        cs[n] = cspec{u, val{}, sb, terms_bits(db, Wd), folded ? tx_fold : 0, 0, false}, ++n;
+    });
+    for (int64_t D = 1, L = 1; D < Wd && D < Dend && n < CHUNK_SPECS; D += L, L = D) {
+        if (D + L > Wd) L = Wd - D;
+        cs[n] = cspec{0, val{nullptr, L, 0}, 64 * (D + L), terms_for(D, Wd), 0, 0, false}, ++n;
+    }
+    for (int i = 0; i < n; ++i)
+        if (!cs[i].u.n) cs[i].u = val{&cs[i].w, 1, 0};
+    return n;
 }
 
 int part_groups(const double *wt, int n, unsigned w, pgroup *g) noexcept {

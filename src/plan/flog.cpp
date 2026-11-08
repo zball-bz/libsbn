@@ -102,7 +102,9 @@ status needs(const geo &g, const mul_limits &rest, const tuning &tu, slot &S, mu
         st = take(fp_div_query(g.cap + 1, g.cap, rest, d, tu), d);
         if (!st.ok()) return st;
     }
-    b = std::max(b, chunks_bytes(g, tu, rule.threads, chunk_specs_max(g.Wd)));   // (the chunks' parts on a team, section 17)
+    // (the chunks' plan on a team, section 17; fp-exp.md 27)
+    b = std::max(b, chunks_frame(g, tu, rule.threads, g.method == M_DIOPH ? g.Wd
+                                                       : team_stop(burst_stop(g.Wd), g.Wd, rule.threads, LOG_TEAM_STOP)));
     bytes = b;
     return short_st;
 }

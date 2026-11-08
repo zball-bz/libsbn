@@ -428,7 +428,8 @@ struct rot_ring {
         cmul(r, o.Ur, o.Ui, p.Ur, p.Ui, false);
         vmul(r.c, o.Dn, o.Dn, p.Dn);
     }
-    static run_ctx fork_child(const run_ctx &pr, const exec &pe, bool leafbufs, bool leaf) noexcept {   // (no lean leaves)
+    static run_ctx fork_child(const run_ctx &pr, const exec &pe, pkind kind) noexcept {   // (no lean leaves)
+        const bool leafbufs = kind != pkind::split;
         const unsigned w = pe.team.t ? pe.team.width : 1u;
         run_ctx r = pr;
         const int64_t cap = pr.c.g.cap;
@@ -445,7 +446,7 @@ struct rot_ring {
             r.x.cr = take(cap + 2), r.x.ci = take(cap + 2), r.x.cq = take(cap + 2);
             r.c.b.ar = take(pr.c.g.arena);
             r.w[0] = take(leaf_limbs(pr.c.g)), r.w[1] = take(leaf_limbs(pr.c.g));
-            r.c.arena_tail = !leaf;
+            r.c.arena_tail = kind == pkind::one;
         }
         return r;
     }
@@ -456,7 +457,8 @@ void cchunk(run_ctx &r, const val &u, int64_t sb, uint64_t N, sval &C, sval &S, 
     ctx &c = r.c;
     rot_ring::T t{{val{r.x.t0, 0, 0}, false}, {val{r.x.ci, 0, 0}, false}};
     D = val{r.x.cq, 0, 0};
-    chunk_tq<rot_ring, false>(c, r.w, u, sb, N, 0, t, D);
+    if (!c.serial && c.e->team.t && c.e->team.width >= 2) chunk_tq<rot_ring, true>(c, r.w, u, sb, N, 0, t, D);
+    else chunk_tq<rot_ring, false>(c, r.w, u, sb, N, 0, t, D);
     S = t.i;
     C = sval{val{r.x.cr, 0, 0}, false};
     sadd(c, C, sval{D, false}, t.r);
@@ -737,7 +739,10 @@ status reduce(run_ctx &r, const fx &x, int64_t Wd, limb *v, int &a) noexcept {
 #endif
 constexpr int TRIG_TSPLIT[] = {TRIG_TEAM_SPLIT};
 // the run's frame for its chunks on w ranks (fexp_parts.hpp's chunks_bytes; the run's own buffers and slot: its own quote)
-uint64_t tchunks_bytes(const tgeo &t, const tuning &tu, unsigned w) noexcept { return chunks_bytes<rot_ring>(t.g, tu, w); }
+uint64_t tchunks_bytes(const tgeo &t, const tuning &tu, unsigned w) noexcept {
+    return chunks_frame<rot_ring>(t.g, tu, w, team_stop(tstop(t.g.Wd), t.g.Wd, w, TRIG_TEAM_STOP), TRIG_TSPLIT,
+                                  nsplit(TRIG_TSPLIT), 1, 0);
+}
 // (Ur + i Ui) / Dn *= the chunks' factors: one after the other on one rank, in parts on a team
 void run_tchunks(run_ctx &r, cspec *cs, int n, sval &Ur, sval &Ui, val &Dn) noexcept {
     tparts_out o{Ur, Ui, Dn};
