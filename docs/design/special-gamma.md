@@ -1,4 +1,4 @@
-# 特殊函数第一轮：实 Γ 族与 Bernoulli 数（2026-11-09，草稿）
+# 特殊函数第一轮：实 Γ 族、实 ζ 与 Bernoulli 数（2026-11-09，草稿）
 
 主人 2026-11-09："开始吧；你认为先做什么？"（路线图阶段 3，`../roadmap.md` §3）。
 
@@ -11,11 +11,11 @@
 - FLINT 3.7 的 arb（`arb_hypgeom/gamma*.c`、`lgamma.c`、`arb/digamma.c`、`bernoulli/`），MPFR 4.2.2（`gamma.c`、`lngamma.c`、`digamma.c`、`bernoulli.c`），只读调研，下文的行号都相对它们的 `src/`；
 - 本机的估算（§2.4、§4.3 的表）。
 
-§8 列出要主人定的事。
+§8 是主人定下的事。
 
 ## 1. 目标
 
-- **函数：** 实数 x 的 Γ(x)、1/Γ(x)、log|Γ(x)|（带符号输出）、ψ(x)；Bernoulli 数 B_n 的表。
+- **函数：** 实数 x 的 Γ(x)、1/Γ(x)、log|Γ(x)|（带符号输出）、ψ(x)；实数 s 的 ζ(s)（§9）；Bernoulli 数 B_n 的表。
 - **两层接口：**
   - fp 层：输入 fx，契约 |z − f| < 2^leps，同现有的 exp、log（`core/fp/format.hpp`）；
   - ball 层：输入 ball，输出的半径是证明过的界，同 `ball/elem.hpp` 的 17 个初等函数。
@@ -193,26 +193,92 @@
 
 ## 6. bh
 
-- 方法：`gamma`、`rgamma`、`lgamma`、`digamma`、`bernoulli`。
+- 方法：`gamma`、`rgamma`、`lgamma`、`digamma`、`zeta`、`bernoulli`。
 - x 轴是精度（bit），1/16 倍频程，64 bit 到 10⁶ bit；输入取几类：x ∈ (0, 1)、大约 10、大约 10⁶、负数、半整数。
-- 对手：arb（FLINT 3.7 的 `arb_hypgeom_gamma` 等）和 MPFR 4.2（`mpfr_gamma` 等，正确舍入，按同样精度比较）。
+- 对手：arb（FLINT 3.7 的 `arb_hypgeom_gamma`、`arb_zeta`、`bernoulli_fmpq_vec` 等）和 MPFR 4.2（`mpfr_gamma`、`mpfr_zeta` 等，正确舍入，按同样精度比较）。
 - 单位：时间；Bernoulli 和大精度另记内存。W1 和 W16。
 
 ## 7. 步骤（建议）
 
-1. Bernoulli 数：生成（team 上分块）、两种形式、表的接口、门；探针：流式与表。
+1. Bernoulli 数：生成（team 上分块）、精确与定点两种形式、表的接口、门；探针：生成算法（倒着走的 ζ 级数对幂级数求逆）、流式与表。
 2. Stirling 路线：Γ、1/Γ、log|Γ|，各种精度都能算，升阶乘，误差证明，门。
 3. 小精度的 Taylor 表（含 ψ 的 R′/R），表与 Stirling 的分界实测。
 4. ψ 的 Stirling 段和整数点。
 5. 精确点与有理点：阶乘、半整数、Γ(1/3)、Γ(1/4)、一般有理数。
-6. ball 层，bh 对 arb 和 MPFR（W1、W16）。
-7. 之后：实 ζ（共用 Bernoulli 数），再到复 ball、复 Γ/ζ。
+6. ζ（§9）：整数点、Euler–Maclaurin（含 s 近 1 的拆分）、函数方程。
+7. ball 层，bh 对 arb 和 MPFR（W1、W16）。
+8. 之后：复 ball、复 Γ/ζ。
 
 每一步：先探针、再实现、门、bh 的对比，结果写回本文。
 
-## 8. 要主人定
+## 8. 主人已定（2026-11-09）
 
-1. 第一轮的范围：只做实 Γ 族加 Bernoulli 数，还是同时做实 ζ。
-2. 小精度 Taylor 表的代码大小预算（§4.2 的表：1024 bit 14 KiB，2048 bit 49 KiB，arb 的 3456 bit 126 KiB）。
-3. Bernoulli 数：调用者持有的表加流式后备（§4.1），还是只用流式。
-4. log|Γ| 在负数上：返回 log|Γ| 加符号（同 MPFR 的 `lgamma`），还是只接受 x > 0（同 arb）。
+1. **范围：** Γ 族和实 ζ 一起做（"Γ 族和实 ζ 一起"）。ζ 的设计见 §9。
+2. **小精度表：** 按实测定，上限 64 KiB（约 2300 bit）。只在表比 Stirling 快的精度用表；ψ 和 log|Γ| 共用这张表。
+3. **Bernoulli 数：** 调用者持有的表，加流式后备（§4.1）。探针量生成与求值的比例，决定默认做法和报价。
+4. **负数上的 log|Γ|：** 返回 log|Γ| 加符号，同 MPFR 的 `lgamma`；极点返回定义域错误。
+
+## 9. 实 ζ(s)（2026-11-09 加入本轮）
+
+### 9.1 参照实现（第二次只读调研）
+
+- **arb：** `arb_zeta` 把 s 当复数交给 `acb_dirichlet_zeta`（`arb/zeta.c:15-24`），实数也走复数运算，只在最后把半径加到实部。
+- **arb 的分派**（`acb_dirichlet/zeta.c:55-120`）：
+
+| 条件 | 做法 |
+|---|---|
+| 整数 s ≥ 0 | `arb_zeta_ui`（下表） |
+| 整数 s < 0 | −B_{1−s}/(1−s)；负偶数得 0 |
+| 包含 1 | 不确定；**不做 1/(s−1) 的拆分**，N^{1−s}/(s−1) 直接算（`zeta_em_sum.c:66-84`） |
+| Re s < 0 | 函数方程，wp = p + 6：(2π)^{s−1}、sin_pi(s/2)、Γ(1−s)、ζ(1−s) |
+| 其余 | Euler–Maclaurin |
+
+- **arb 的整数点**（`arb/zeta_ui.c:26-87`）：
+
+| 情形 | 做法 |
+|---|---|
+| n > 0.7p | 1 + 2^−n 加误差 |
+| 偶数，n 小（p < 10⁴ 时 n < 40 + 0.11p；否则 0.9·size(B_n) < p） | 精确 B_n，再乘 (2π)^n/(2·n!) |
+| 其他偶数 | Euler 乘积 |
+| n = 3、5 | 专门的超几何级数（Zuniga、Sun），按线程缓存 |
+| 奇数，n < 0.0006p | Borwein 的 binary splitting |
+| 奇数，n 大 | Euler 乘积；按素数降精度；p、s > 5000 时多线程 |
+| 其余奇数 | Borwein 的定点向量 |
+
+- **arb 的 Euler–Maclaurin：**
+  - N 用严格的界倍增再二分；**M = N**，所以 N ≈ M ≈ 0.16p（`zeta_em_choose_param.c`）。
+  - 幂和：奇素数直接 exp(−s·log k)，log k 由前一个素数的 log 加 2·atanh 的 binary splitting 得到；合数用最小素因子筛，一次乘法；偶数用 2^−s 的 Horner（`powsum_sieved.c`、`powsum_term.c`）。不按项降精度。实数 s 仍为每个素数算 sin_cos(0)。
+  - 尾项读精确的 B₂ … B_{2M}，每项舍入到满精度 p（`zeta_em_tail_naive.c`）。
+  - 没有多线程。
+- **精确 Bernoulli 缓存的大小**（调研的估算，M = N 时要到 B_{0.32p}）：
+
+| p | N = M | 最高的 B | 缓存 |
+|---|---|---|---|
+| 10⁴ | 1616 | B₃₂₃₂ | 约 2 MiB |
+| 10⁵ | 16160 | B₃₂₃₂₀ | 约 316 MiB |
+| 10⁶ | 161592 | B₃₂₃₁₈₄ | 约 42 GiB，做不了 |
+
+- **MPFR：** `mpfr_zeta_pos` 用 Euler–Maclaurin，约 0.35d 个修正项、n ≈ 0.11d 个求和项；系数用 O(d²) 次 `div_ui` 的递推，每轮 Ziv 都重算，不用它的 Bernoulli 缓存（`zeta.c:101-126, 234-251`）。s < ½ 用反射，内部精度约 2p（`zeta.c:312-351`）。整数用 Borwein（`zeta_ui.c`），但 `mpfr_zeta` 不分派到它。
+
+### 9.2 我们的做法
+
+- **只用实数运算：** 实数 s 不走复数，没有 sin_cos(0) 这类开销。
+- **整数点：**
+  - 偶数：Bernoulli 路线，与 Bernoulli 表共用；门槛按实测定。
+  - ζ(3) 已在常数引擎里；ζ(5) 等加进目录（与 π 并行算）。奇数 n 小、精度高时用 Borwein 的 binary splitting（我们的引擎）。
+  - n 大时用 Euler 乘积，按素数降精度，素数用我们的筛；在 team 上。
+  - n > 0.7p：1 + 2^−n 的渐近式。
+  - 负整数：−B_{1−s}/(1−s)，精确。
+- **s 近 1：** 写成 ζ(s) = 1/(s−1) + F(s)。EM 里的 N^{1−s}/(s−1) 拆成 1/(s−1) 加 (N^{1−s} − 1)/(s−1)，后者用 expm1 算，没有相消；s = 1 时 F(1) = γ。arb 没有这样做，s 很近 1 时它要多付精度。
+- **Euler–Maclaurin：**
+  - **N 与 M 分开选：** 按实测的代价（幂和对尾项和 Bernoulli 的供给）一起选。N 取到约 2M 时误差像 (2πe)^{−2M}，M ≈ 0.12p，所需 Bernoulli 数比 arb 少约四分之一（候选，探针定）。
+  - **尾项按项降精度：** 尾项的系数 B_2k/(2k)! 按每项要的精度取，可以从表来，也可以倒着流式生成（与 Γ 的 Stirling 共用 §4.1 的生成器）。这样 10⁶ bit 也不需要 42 GiB 的精确表。
+  - **幂和：** 素数用 exp(−s·log p)，log p 用 atanh 链或我们的 log(n) 生成器（探针定）；合数用筛，一次乘法；s 大时按项降精度。各段在 team 上并行，结果与宽度无关（整数和定点值的精确累加）。
+- **s < 0（非整数）：** 函数方程，Γ(1−s) 用本轮的 Γ，精度按误差分析加保护位，不像 MPFR 那样翻倍。
+- **0 ≤ s < 1：** 同 Euler–Maclaurin，s = 0 时 −1/2。
+- **误差：** EM 余项用严格的界；每一步的舍入写进证明（`docs/proofs/zeta-fn.md`）。
+
+### 9.3 验证
+
+- 门：偶数点对 Bernoulli 的精确式；ζ(3) 对常数引擎；负整数对精确的 Bernoulli；函数方程；s → 1 时 ζ(s) − 1/(s−1) → γ；各路线分界两侧。
+- 扩展层：对 MPFR 的正确舍入值（一次性生成的摘要），s 取几类（(0,1)、(1,2)、中等、大、负数）。
