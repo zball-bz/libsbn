@@ -11,8 +11,8 @@
 //     (CLOCK_MONOTONIC) and APERF cycles; cyc = the median batch; v4 queries on the region's room.
 //   harness v4-pnbench-2 (NLIST, e.g. 1e13,1e14,...): single long calls, one per lib and point (one warm call of each at
 //     n = 10^6 before the list: the code's pages, FLINT's pool), v4 on a frame of its quote mapped for the call; rss =
-//     the call's peak RSS growth (VmHWM reset by clear_refs 5, minus VmRSS before), both; v4's quote above BH_RAM_BUDGET:
-//     a skip record.
+//     the call's peak RSS growth (VmHWM reset by clear_refs 5, minus VmRSS before), both; v4 plans within BH_RAM_BUDGET
+//     (its ladder, as a caller's limit; fact quote_free: the unlimited plan's quote), a skip record where nothing fits.
 // W > 1: wall clocks (cyc = ns at the TSC's rate); before each point bh's point gate (BH_TEMP_PATH above BH_GATE_TEMP:
 // wait until BH_COOL_LIMIT; cool_wait_s, tctl_start). v4's facts: the phases' ns (pi, shared, big, rest), N, the nonzero
 // terms, the distance, the quote.
@@ -129,7 +129,7 @@ void pin_caller(bool whole) {
 
 struct facts {
     sbn4::partitions::pn_report rep;
-    uint64_t N = 0, quote = 0;
+    uint64_t N = 0, quote = 0, quote_free = 0;   // quote_free: the unlimited plan's (long calls)
 };
 
 void labels(bool v4) {
@@ -147,11 +147,12 @@ void emit(bool v4, uint64_t n, double ns, double cyc, double ghz, long calls, co
     std::printf("]");
     if (f)
         std::printf(",\"facts\":{\"terms\":%llu,\"nonzero\":%llu,\"pi_ns\":%llu,\"shared_ns\":%llu,\"big_ns\":%llu,"
-                    "\"rest_ns\":%llu,\"distance\":%.3e,\"quote\":%llu},\"mem\":%llu",
+                    "\"rest_ns\":%llu,\"distance\":%.3e,\"quote\":%llu",
                     (unsigned long long)f->N, (unsigned long long)f->rep.terms_nonzero, (unsigned long long)f->rep.ns_pi,
                     (unsigned long long)f->rep.ns_shared, (unsigned long long)f->rep.ns_big,
-                    (unsigned long long)f->rep.ns_rest, double(f->rep.distance), (unsigned long long)f->quote,
-                    (unsigned long long)f->quote);
+                    (unsigned long long)f->rep.ns_rest, double(f->rep.distance), (unsigned long long)f->quote);
+    if (f && f->quote_free) std::printf(",\"quote_free\":%llu", (unsigned long long)f->quote_free);
+    if (f) std::printf("},\"mem\":%llu", (unsigned long long)f->quote);
     if (rss >= 0) std::printf(",\"rss\":%ld", rss);
     if (g_width > 1 && g_tctl >= 0) std::printf(",\"cool_wait_s\":%.2f,\"tctl_start\":%.1f", g_cool_wait, g_tctl);
     std::printf(",\"cost_s\":%.6f}\n", cost);
@@ -204,22 +205,25 @@ void point(uint64_t n) {
             pin_caller(false);
             facts f;
             std::vector<uint64_t> out;
-            if (g_big) {
+            if (g_big) {   // (within BH_RAM_BUDGET: the plan's own ladder below its unlimited quote, as a caller's limit)
                 pn_limits lim;
                 lim.threads = g_width;
                 pn_plan p;
                 if (!pn_query(n, lim, p).ok()) std::abort();
-                if (g_ram_budget && p.frame_bytes > g_ram_budget) {
+                f.quote_free = p.frame_bytes;
+                lim.memory_bytes = g_ram_budget;
+                if (g_ram_budget && !pn_query(n, lim, p).ok()) {
                     std::printf("{\"t\":\"m\",\"s\":\"v4\",\"mode\":\"%s\",\"a\":{\"op\":\"partitions\",", g_mode);
                     labels(true);
-                    std::printf(",\"x\":[%llu],\"skip\":\"RAM budget: quote %llu bytes\",\"mem\":%llu}\n", (unsigned long long)n,
-                                (unsigned long long)p.frame_bytes, (unsigned long long)p.frame_bytes);
+                    std::printf(",\"x\":[%llu],\"skip\":\"RAM budget: no plan within it (unlimited quote %llu bytes)\",\"mem\":%llu}\n", (unsigned long long)n,
+                                (unsigned long long)f.quote_free, (unsigned long long)f.quote_free);
                     std::fflush(stdout);
                     continue;
                 }
                 auto call = [&] {
                     pn_limits l2;
                     l2.threads = g_width;
+                    l2.memory_bytes = g_ram_budget;
                     pn_plan q;
                     if (!pn_query(n, l2, q).ok()) std::abort();
                     void *m = mmap(nullptr, q.frame_bytes + 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
