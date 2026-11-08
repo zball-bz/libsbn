@@ -231,10 +231,11 @@ p(n) 是第一个作业（契约 05："作业计划：带检查点的大任务�
 ## 6. bh
 
 - **方法 `partitions`：**
-  - x = n，1/16 倍频程，从 2¹¹ 起；
+  - x = n，1/16 倍频程，从 2¹¹ 起（harness v4-pnbench-1）；
   - W1 和 W16；
   - FLINT 的行：单线程和它自己的 8 线程，每个点不超过 30 s；
   - 单位：时间和内存峰值。
+  - 2026-11-09 起，10¹³–10¹⁷ 的长调用单独一个 harness（v4-pnbench-2，`NLIST`）：每边每点一次调用，v4 与 FLINT 都记峰值 RSS 的增长（clear_refs 5 重置 VmHWM），W16 时 FLINT 用 16 个线程。
 - **facts：** 各阶段的时间（π、log 2、exp、前段、中段、尾部、十进制）、项数、每段项数、距离最近整数。
 - p(10²⁰)、p(10²¹) 这种单次长跑作为单独的记录，不放在 1/16 倍频程的曲线里。
 
@@ -431,6 +432,17 @@ p(10²¹) 只有约 8V，要做 L 层乘积省内存（逐素数、增量 CRT）
   - A_k(n)（hrr_eval、part2/3、powmod、__umodti3）约 14 %；
   - 阶段 A（exp(C) 与乘积）和中项；
   - λ > T + 48 的项（约 12 %）仍走 fp。
+
+**收尾（2026-11-09，主人："两步都合"）：**
+- 清理：EXP_RUNPLAN、EXP_OLDWT、EXP_ROOM_SCAN 三个测量开关删了（被 run-first、实测权重和 tied_plan 取代，默认代码不变）。
+- 全部门：native、checked 通过。ASan/TSan 有五个门失败，导出的 partitions 树上一模一样，都是门自己的问题，已修：
+  - team_gate 的分叉树：forked parts 里的 CHECK 计数和全进程的分配监视有竞争，改成调用者在整棵树外监视一次；
+  - maps_gate：TSan 的运行时会映射自己的内存，TSan 下只打印；
+  - unbal_gate：长 bn 的 u52 行在 team 上要清掉默认的宽度表（blob v17 起它把消毒器下的 6 bn 按总长走）；
+  - sqrt_gate、fp_exp_large_gate：TSan 下减量（11.2 → 3.4 s，5.07 → 4.6 s）。
+- 常数引擎 W16 回归（mul_cost_ns 在 16 线程上的修正会改它的决策）：π、e、log 2、ζ(3)、Catalan 10⁸ 位，γ 10⁷ 位，对 partitions 的库交替四轮，时间相同（如 π 0.749–0.753 s 对 0.749–0.750 s），帧逐字节相同。
+  - 陷阱：W16 受功耗限制，停顿之后的第一个进程快约 13 %（π 0.65 s），不论哪个库；只能比较同样位置的进程。
+- 合并：team-tree → partitions → main，都用 --no-ff；两次都是快进关系，树与 team-tree 的末端相同。
 
 **第 4 项（2026-11-08）：FLINT 摘要与已发表的值：**
 - `tools/refs/pn_digests.py` 用 FLINT 3.7 的 partitions_fmpz_fmpz 算 15 个 n 的十进制摘要（SHA-256、位数、首尾 20 位），写 `tests/support/pn_digests.hpp`；同一个头文件带 Fungrim 的 p(10^k) 表（k = 0..21，到 50 位，MIT），工具用 FLINT 核对了 k ≤ 13 的抄录。

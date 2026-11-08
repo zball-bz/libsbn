@@ -8,12 +8,13 @@
 |---|---|
 | 整数乘法 | S/M/L（标量与 u52、PQ16、NTT48）、team、不平衡乘积、mulmid、频谱值、实测阈值表；在 main |
 | 整数除法、开方、gcd 族、进制转换 | 在 main，均上 team |
-| binary splitting 与常数 | 引擎、π/e/log 2/ζ(3)/Catalan、log(n) 在 main，1e9 W16 约为 y-cruncher 的 0.73–0.87 倍时间（2026-11-03）；γ 和小常数（10⁴ 位以上是 FLINT 的 0.30–0.83 倍）在分支 gamma、series-core，两者都已包含在 functions 里 |
+| binary splitting 与常数 | 引擎、π/e/log 2/ζ(3)/Catalan、log(n) 在 main，1e9 W16 约为 y-cruncher 的 0.73–0.87 倍时间（2026-11-03）；γ 和小常数（10⁴ 位以上是 FLINT 的 0.30–0.83 倍）2026-11-09 随 partitions 合入 main |
 | 筛法、字的分解 | 在 main |
-| fp 基本运算 | add、sub、mul、div、sqrt、inv、rsqrt 在 main；cbrt 在 functions |
-| fp 超越函数 | exp、log、三角、反三角、双曲，S 层到 2²² limb，调用者持有的基，团队并行；在分支 functions（领先 main 76 个提交，含 gamma、series-core）；最后三步的 bh 计时推迟 |
+| fp 基本运算 | add、sub、mul、div、sqrt、inv、rsqrt、cbrt 在 main |
+| fp 超越函数 | exp、log、三角、反三角、双曲，S 层到 2²² limb（exp 到 2³⁰），调用者持有的基，团队并行（exp 的 team 规划器：块树、任务、按时间换内存，`design/fp-team-tree.md`）；2026-11-09 合入 main；最后三步的 bh 计时推迟 |
 | 契约 | 01–05 定稿（2026-11-07，阶段 1.6：46 条检查实现 42 条，余下随外存、06、08 与阶段 2，`contracts/checks.md`；试点验收见 `pilot.md`）；06（乘法阶段与频谱值）、07（配方、执行器、作业 API）未开始；08（公开接口）调研完成，等主人定 |
-| 未开始 | 公开的 Ball 和 C++ 接口、复数、特殊函数、p(n)、外存 |
+| p(n)（阶段 2） | 在 main（2026-11-09）：p(10²⁰) W16 4763 s 已核对；10¹⁴–10¹⁷ W16 是 FLINT 3.7 的 3.1–4.4 倍速度；尾项的平方根表与 double 段（`proofs/partitions.md` §2、§4d）；契约 07 未做 |
+| 未开始 | 公开的 Ball 和 C++ 接口、复数、特殊函数、外存 |
 
 ## 2. 贯穿各阶段的原则
 
@@ -64,6 +65,8 @@
 1. 契约 07（配方、执行器、作业 API）：p(n) 是第一个作业。
 2. 大尺寸 exp、sinh 扩到 2³⁰ limb：内存寿命、team、NTT48 的长度。
 3. p(n) 作业：小 n 对照已知值；p(10¹⁹)、p(10²⁰) 对比 Johansson 2014 的记录（FLINT + Arb，p(10²⁰) 用 110 小时）；bh 加 FLINT `partitions` 的对比行。
+
+进展（2026-11-09，合入 main）：第 2、3 步完成（`design/partitions.md` §9、§10），p(10²⁰) 在 16 个 rank 上 4763 s，首尾数字与余数对上已发表的值；bh 有 p(n) 的方法和 FLINT 的对比行（W1/W16，时间与内存）。第 1 步（契约 07）没有做：pn 的计划还没有声明 worker 的栈。
 
 ### 阶段 3：复数与特殊函数
 
