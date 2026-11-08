@@ -9,8 +9,9 @@
 //   harness v4-pnbench-1 (default): x = n on the 1/16-octave grid from NMIN (2^11) to NMAX (2^36); mode fresh (W1) or
 //     fresh-wW: a warm call, then SAMPLES (5) batches of reps calls (reps for about TMIN ns, 2e8), wall ns per call
 //     (CLOCK_MONOTONIC) and APERF cycles; cyc = the median batch; v4 queries on the region's room.
-//   harness v4-pnbench-2 (NLIST, e.g. 1e13,1e14,...): single long calls, one per lib and point (one warm call of each at
-//     n = 10^6 before the list: the code's pages, FLINT's pool), v4 on a frame of its quote mapped for the call; rss =
+//   harness v4-pnbench-2 (NLIST, e.g. 1e13,1e14,...): single long calls, one per lib and point (a warm call at n = 10^6
+//     first: the code's pages, FLINT's pool), v4 on a frame of its quote mapped for the call, FLINT in a child process
+//     forked per point (its arenas keep memory between calls); rss =
 //     the call's peak RSS growth (VmHWM reset by clear_refs 5, minus VmRSS before), both; v4 plans within BH_RAM_BUDGET
 //     (its ladder, as a caller's limit; fact quote_free: the unlimited plan's quote), a skip record where nothing fits.
 // W > 1: wall clocks (cyc = ns at the TSC's rate); before each point bh's point gate (BH_TEMP_PATH above BH_GATE_TEMP:
@@ -28,6 +29,8 @@
 #include <ctime>
 #include <sched.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <vector>
 #include <x86intrin.h>
 #include "team/team.hpp"
@@ -192,6 +195,40 @@ template <class F> void single(bool v4, uint64_t n, const facts *f, F &&call) {
     emit(v4, n, double(dt), double(a1 - a0), ghz, 1, {double(dt)}, f, double(dt) * 1e-9, rss);
 }
 
+#if PNB_FLINT
+// FLINT's long call in a child process: memory FLINT keeps in its malloc arenas after a call would sit in the next
+// call's RSS before (and hide its growth); the child is forked from a parent that never ran FLINT (its pool made in
+// the child, a warm call at 10^6 first), its wall ns, APERF deltas and peak RSS growth sent back through a pipe
+void flint_child(uint64_t n) {
+    int fd[2];
+    if (pipe(fd) != 0) std::abort();
+    std::fflush(stdout);
+    const pid_t pid = fork();
+    if (pid < 0) std::abort();
+    if (pid == 0) {
+        close(fd[0]);
+        pin_caller(true);
+        (void)pc_partitions(1000000, 0, int(g_width));
+        double v[4];
+        const long base = rss_reset();
+        const uint64_t a0 = rdpru(1), m0 = rdpru(0), t0 = ns_now();
+        (void)pc_partitions(n, 0, int(g_width));
+        const uint64_t dt = ns_now() - t0, a1 = rdpru(1), m1 = rdpru(0);
+        v[0] = double(dt), v[1] = double(a1 - a0), v[2] = double(m1 - m0), v[3] = double(std::max(0L, rss_peak() - base));
+        if (write(fd[1], v, sizeof v) != ssize_t(sizeof v)) _exit(1);
+        _exit(0);
+    }
+    close(fd[1]);
+    double v[4];
+    const bool got = read(fd[0], v, sizeof v) == ssize_t(sizeof v);
+    close(fd[0]);
+    int st = 0;
+    waitpid(pid, &st, 0);
+    if (!got || !WIFEXITED(st) || WEXITSTATUS(st)) std::abort();
+    emit(false, n, v[0], v[1], tsc_ghz * v[1] / v[2], 1, {v[0]}, nullptr, v[0] * 1e-9, long(v[3]));
+}
+#endif
+
 void point(uint64_t n) {
     using namespace sbn4::partitions;
     const sbn4::exec &e = g_reg.exec();
@@ -252,10 +289,11 @@ void point(uint64_t n) {
             timed(true, n, &f, call);
         }
 #if PNB_FLINT
-        else {
+        else if (g_big) {
+            flint_child(n);
+        } else {
             pin_caller(true);
-            if (g_big) single(false, n, nullptr, [&] { (void)pc_partitions(n, 0, int(g_width)); });
-            else timed(false, n, nullptr, [&] { (void)pc_partitions(n, 0, int(g_width)); });
+            timed(false, n, nullptr, [&] { (void)pc_partitions(n, 0, int(g_width)); });
         }
 #endif
     }
@@ -314,7 +352,7 @@ int main(int argc, char **argv) {
                     "\"units\":{\"ns\":\"ns\",\"cyc\":\"cyc\"},\"modes\":{\"%s\":\"one call of p(n) (v4: query on the region's "
                     "room and execute, %u rank(s); flint: partitions_fmpz_fmpz, %u thread(s)), the median of %d batches\"}}\n",
                     g_mode, g_width, g_width, g_samples);
-    if (g_big) {   // (a warm call of each at n = 10^6 first: the code's pages, FLINT's pool; not recorded)
+    if (g_big) {   // (a warm call of v4 at n = 10^6 first, the code's pages; FLINT's in each child; not recorded)
         {
             using namespace sbn4::partitions;
             pin_caller(false);
@@ -327,10 +365,6 @@ int main(int argc, char **argv) {
             if (!pn_query(1000000, lim, p).ok()) return 6;
             out.resize(p.limbs);
             if (!pn_execute(p, g_reg.exec(), out.data(), rep).ok()) return 6;
-#if PNB_FLINT
-            pin_caller(true);
-            (void)pc_partitions(1000000, 0, int(g_width));
-#endif
         }
         for (const uint64_t n : nlist) point(n);
     }
