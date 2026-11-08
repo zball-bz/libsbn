@@ -11,7 +11,8 @@
 // each within 2^(leps + 1) of the same call on one rank (both within 2^leps: the one-rank paths have their own gates),
 // the input unchanged, the same bits twice; the one call on the team's exec. Then on 8 ranks (on the same CPUs, the waits
 // yield): the chunks' and trees' choices on more ranks (docs/design/fp-team-tree.md) for exp, log and sin at 1100 .. 1500
-// limbs; `extended` (config/extended.json fp_team_extended) also at 4200 and 6000.
+// limbs; `extended` (config/extended.json fp_team_extended) also at 4200 and 6000, and exp with e^n at 60000 limbs on the
+// team (e^n and the rest's series as tasks in the chunks' parts, fp-team-tree.md 3f).
 #include "api/fp.hpp"
 #include "region/region.hpp"
 #include "support/gate.hpp"
@@ -289,6 +290,13 @@ int main(int argc, char **argv) {
             operand d = make(uk + 1, 0, R() | limb(1) << 63, true);
             exp_case(true, d.v, k, "[1/2, 1)");
         }
+    }
+    if (extended) {   // (e^n and the rest's series as tasks in the chunks' parts: past the size they repay the planner,
+                      //  docs/design/fp-team-tree.md 3f; the budget steps plan them within smaller frames)
+        operand c = make(60002, 1, 20 + R.below(40), false);
+        exp_case(false, c.v, 60000, "[20, 60), its tasks in the parts");
+        operand d = make(60002, 1, 20 + R.below(40), true);
+        exp_case(false, d.v, 60000, "-[20, 60), its tasks in the parts");
     }
     for (int64_t k : {600, 1100, 2100, 4200}) {
         if (slow && k > 2100) continue;

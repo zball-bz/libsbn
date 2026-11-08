@@ -501,11 +501,49 @@ struct real_ring {
     }
     static void identity(acc &o) noexcept { o.u.p[0] = o.d.p[0] = 1, o.u.n = o.d.n = 1, o.u.e = o.d.e = 0; }
     static void fold(ctx &c, const cspec &s, acc &o, int) noexcept {
+        if (s.ta) return run_task(c, *s.ta, o);
         chunk(c, s.u, s.sb, s.N, s.swap ? o.d : o.u, s.swap ? o.u : o.d, s.tx);
+    }
+    // a task (docs/design/fp-team-tree.md 3f) on c's ranks and buffers (a part's, or the run's): its factor into o.u.
+    // e^n: e's series on the chunk buffers (its tree forks within the frame's room), the quotient's room taken here;
+    // the series: on the run's buffers (s, sh, q, root, ws, y: no other run of the parts uses them)
+    static void run_task(ctx &c, const task_args &a, acc &o) noexcept {
+#ifdef EXP_FORK_TRACE
+        const double t0 = fork_now();
+#endif
+        frame_scope scope(c.e->stack);
+        ctx t = c;
+        t.chunk_bytes = 0;
+        if (a.kind == 1) {
+            t.b.div = c.e->stack.take<limb>(size_t(c.g.cap + 8));
+            val R;
+            const status st = epow_value(t, a.Wd, a.n, R);
+            SBN4_INVARIANT(st.ok(), "fp exp: e^n's division within its part's frame");
+            vmul(c, o.u, o.u, R);
+        } else {
+            t.b.s = a.run.s, t.b.sh = a.run.sh, t.b.q = a.run.q, t.b.root = a.run.root, t.b.ws = a.run.ws, t.b.y = a.run.y;
+            const status st = a.series(t, a.f, a.Wd, a.run.y);
+            SBN4_INVARIANT(st.ok(), "fp exp: the rest's square root within its part's frame");
+            val Y{a.run.y, a.Wd + 1, -a.Wd};
+            trim(Y);
+            vmul(c, o.u, o.u, Y);
+        }
+#ifdef EXP_FORK_TRACE
+        {
+            const unsigned w = c.e->team.t ? c.e->team.width : 1u;
+            const double pred = task_time_real(c.g, *c.tu, a, w, c.rule.loaded, c.busy, !c.serial);
+            std::fprintf(stderr, "task %s w %u ld %d serial %d: pred %.3f ms took %.3f ms\n", a.kind == 1 ? "e^n" : "rest", w,
+                         int(c.rule.loaded), int(c.serial), pred / 1e6, (fork_now() - t0) / 1e6);
+        }
+#endif
     }
     // one chunk on c's ranks (c: a part's leaf buffers or the run's): its numerator, denominator into o (as chunk on
     // up = dn = 1), the power table's squares on the team
     static void team_one(ctx &c, const cspec &s, acc &o) noexcept {
+        if (s.ta) {
+            identity(o);
+            return run_task(c, *s.ta, o);
+        }
         val &up = s.swap ? o.d : o.u, &dn = s.swap ? o.u : o.d;
         val Tv{c.b.cn, 0, 0}, Q{c.b.cd, 0, 0};
         limb *ws[4] = {c.b.lx, c.b.lt, nullptr, nullptr};
@@ -577,8 +615,8 @@ double chunk_cost(uint64_t N, int64_t sb, int64_t cap) noexcept {
     return (1 + 8.0 / double(std::max<int64_t>(sb, 1))) * t + 0.5;
 }
 uint64_t chunk_out(const geo &g) noexcept { return take_bytes(uint64_t(g.cap + 2) * 8); }
-uint64_t chunks_frame(const geo &g, const tuning &tu, unsigned w, int64_t Dend) noexcept {
-    return chunks_frame<real_ring>(g, tu, w, Dend, TEAM_SPLIT, nsplit(TEAM_SPLIT), NFOLD, NFOLD_EXTRA);
+uint64_t chunks_frame(const geo &g, const tuning &tu, unsigned w, int64_t Dend, const task_args *const *ta, int nta) noexcept {
+    return chunks_frame<real_ring>(g, tu, w, Dend, TEAM_SPLIT, nsplit(TEAM_SPLIT), NFOLD, NFOLD_EXTRA, ta, nta);
 }
 int bound_specs(int64_t Wd, int64_t Dend, const int *sp, int nsp, limb nf, int64_t tx_fold, cspec *cs) noexcept {
     int n = 0;
@@ -684,12 +722,31 @@ int chunk_split(cspec *cs, int n, unsigned w, unsigned &w0) noexcept {
     }
     return n0;
 }
-void run_chunks(ctx &c, cspec *cs, int n, val &up, val &dn, int64_t Dend) noexcept {
+void run_chunks(ctx &c, cspec *cs, int n, val &up, val &dn, int64_t Dend, const task_args *const *ta, const task_args *const *tb,
+                int nta) noexcept {
     real_ring::acc o{up, dn};
     cspec bf[CHUNK_SPECS];
     const bool team = !c.serial && c.e->team.t && c.e->team.width >= 2 && c.g.Wd >= EXP_CHUNKS_PAR_MIN;
-    const int nbf = team ? bound_specs(c.g.Wd, Dend, TEAM_SPLIT, nsplit(TEAM_SPLIT), NFOLD, NFOLD_EXTRA, bf) : 0;
-    run_chunks<real_ring>(c, cs, n, o, team ? bf : nullptr, nbf);
+    int nbf = team ? bound_specs(c.g.Wd, Dend, TEAM_SPLIT, nsplit(TEAM_SPLIT), NFOLD, NFOLD_EXTRA, bf) : 0;
+    if (nta) {   // (the tasks after the chunks, at the same positions in the run's list as in the bound family's)
+        cspec run[CHUNK_SPECS];
+        const int at = team ? std::max(n, nbf) : n;
+        for (int i = 0; i < at; ++i) {
+            run[i] = i < n ? cs[i] : cspec{};   // (N 0: a position the run's chunks do not reach)
+            if (i < n && cs[i].u.p == &cs[i].w) run[i].u.p = &run[i].w;
+        }
+        const int nr = add_tasks(run, at, ta, nta);
+        const int nbc = nbf;
+        if (team) nbf = add_tasks(bf, nbf, tb, nta);   // (the bound family's: the quote's task arguments, its plan)
+        bool apart = false;
+        run_chunks<real_ring>(c, run, nr, o, team ? bf : nullptr, nbf, &apart);
+        if (apart) {   // (the tasks apart: the chunks by the order without tasks, then the tasks on all ranks)
+            run_chunks<real_ring>(c, cs, n, o, team ? bf : nullptr, nbc);
+            for (int t = 0; t < nta; ++t) real_ring::fold(c, cspec{0, val{}, 0, 1, 0, 0, false, 0, ta[t]}, o, 0);
+        }
+    } else {
+        run_chunks<real_ring>(c, cs, n, o, team ? bf : nullptr, nbf);
+    }
     up = o.u, dn = o.d;
 }
 int64_t burst_specs(limb *f, int64_t Wd, limb nf, int64_t D0, int J, int64_t Dend, const int *sp, int nsp, int64_t tx_fold,
@@ -785,6 +842,13 @@ status divide(ctx &c, fxr &rq, const val &A, val &Bd, int64_t kq, int64_t kq_pla
         Bd.n = c.g.cap, Bd.e -= d;
     }
     return fp_div_call(*c.e, rq, c.b.div, a, fx{Bd.p, be, uint64_t(Bd.n)}, 64 * (a.e - be + 1 - kq_plan) + 2, *c.tu);
+}
+double task_time_real(const geo &g, const tuning &tu, const task_args &a, unsigned w, bool ld, unsigned busy, bool forks) noexcept {
+    slot_store<128> sm;
+    p2pool pool{};
+    double ser = 0;
+    uint64_t dyn = 0;
+    return task_time<real_ring>(g, tu, a, w, ld, busy, forks ? &sm : nullptr, &pool, 99, ser, dyn);
 }
 status epow(ctx &c, int64_t Wd, limb n, val &up) noexcept {
     val R;

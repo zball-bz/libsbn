@@ -22,7 +22,7 @@ int main(int argc, char **argv) {
     std::vector<uint64_t> xd(k + 1), z(k + 8);
     uint64_t s = 88172645463325252ull;
     for (auto &w : xd) { s ^= s << 13; s ^= s >> 7; s ^= s << 17; w = s; }
-    xd[k] = 25651000000ull;
+    xd[k] = getenv("XINT") ? strtoull(getenv("XINT"), nullptr, 10) : 25651000000ull;
     const fp::fx x{xd.data(), 1, uint64_t(k + 1)};
     const double V = 8.0 * double(k);
     plan::fp_exp_plan p;
