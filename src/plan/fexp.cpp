@@ -575,7 +575,7 @@ status fp_exp_query(int64_t k, bool m1, const mul_limits &lim, fp_exp_plan &p, c
         // first the same method in smaller frames: the chunks' plan takes the frame it has (fewer forks; docs/design/
         // fp-team-tree.md 2.2): steps from the full quote halfway down to the floor (the needs at full speed but the
         // chunks' frame) six times, then the floor; the largest within the limit
-        if (lim.memory_bytes) {
+        if (lim.memory_bytes && lim.threads >= 2) {   // (one rank: no chunks' plan, the floor the full quote)
             uint64_t floor = 0;
             bool ok = true;
             for (int i = 0; i < ng && ok; ++i) {
