@@ -1229,31 +1229,51 @@ double part_plan_(pctx<R> &X, int lo, int hi, unsigned w, uint64_t room, bool to
     if (pf >= 2 && w > unsigned(pf - 1) && n >= 2) best = inf;   // (forced: split while wider than the leaves)
     if (n >= 2 && pf != 1) {
         const unsigned mark = P.count;
-        unsigned w0 = 0;
-        const bool halves = (w & (w - 1)) == 0;
-        const int n0 = halves ? (w0 = w / 2, chunk_halves<R>(X, lo, hi, w / 2)) : chunk_split(X.cs + lo, n, w, w0);
         const uint64_t accs = (top ? R::NO * out : 0) + 2 * R::NO * out;
         const uint64_t merge = top ? slot : X.q.prod() + R::merge_bytes(X.q.lw(), out) + slot;
         if (accs + merge <= room) {
             const uint64_t rest = room - accs;
-            int i0 = -1, i1 = -1;
-            double t0 = part_plan<R>(X, lo, lo + n0, w0, rest, false, P, i0);
-            double t1 = part_plan<R>(X, lo + n0, hi, w - w0, rest, false, P, i1);
-            uint64_t b0 = t0 < inf ? take_bytes(P.n[i0].bytes) : rest, b1 = t1 < inf ? take_bytes(P.n[i1].bytes) : rest;
-            if (b0 + b1 > rest) {   // (the rest shared by their wants, each part planned again within its share)
+            cspec save[CHUNK_SPECS];   // (each grouping from the same order; u.p of a word chunk: its position's w)
+            for (int i = 0; i < n; ++i) save[i] = X.cs[lo + i];
+            // a grouping (0: halves of a power of two of ranks by their predicted times; 1: chunk_split's, section 25),
+            // its parts planned (each within its share where both do not fit): the time, or inf
+            auto group = [&](int how, int &i0, int &i1, unsigned &w0, uint64_t &b0, uint64_t &b1) -> double {
+                for (int i = 0; i < n; ++i) X.cs[lo + i] = save[i];
+                const int n0 = how == 0 ? (w0 = w / 2, chunk_halves<R>(X, lo, hi, w / 2)) : chunk_split(X.cs + lo, n, w, w0);
+                double t0 = part_plan<R>(X, lo, lo + n0, w0, rest, false, P, i0);
+                double t1 = part_plan<R>(X, lo + n0, hi, w - w0, rest, false, P, i1);
+                b0 = t0 < inf ? take_bytes(P.n[i0].bytes) : rest, b1 = t1 < inf ? take_bytes(P.n[i1].bytes) : rest;
+                if (b0 + b1 > rest) {   // (the rest shared by their wants, each part planned again within its share)
+                    P.count = mark;
+                    const uint64_t r0 = uint64_t(double(rest) * double(b0) / double(b0 + b1)) & ~uint64_t(63);
+                    t0 = part_plan<R>(X, lo, lo + n0, w0, r0, false, P, i0);
+                    t1 = part_plan<R>(X, lo + n0, hi, w - w0, rest - r0, false, P, i1);
+                    b0 = take_bytes(P.n[i0].bytes), b1 = take_bytes(P.n[i1].bytes);
+                }
+                return t0 < inf && t1 < inf && b0 + b1 <= rest ? std::max(t0, t1) : inf;
+            };
+            int pick = -1;
+            double pt = inf;
+            for (int how = (w & (w - 1)) == 0 ? 0 : 1; how < 2; ++how) {
+                int i0, i1;
+                unsigned w0;
+                uint64_t b0, b1;
+                const double t = group(how, i0, i1, w0, b0, b1);
                 P.count = mark;
-                const uint64_t r0 = uint64_t(double(rest) * double(b0) / double(b0 + b1)) & ~uint64_t(63);
-                t0 = part_plan<R>(X, lo, lo + n0, w0, r0, false, P, i0);
-                t1 = part_plan<R>(X, lo + n0, hi, w - w0, rest - r0, false, P, i1);
-                b0 = take_bytes(P.n[i0].bytes), b1 = take_bytes(P.n[i1].bytes);
+                if (t < pt) pt = t, pick = how;
             }
-            const double ns = std::max(t0, t1) + X.fold_ns(w, !top) + EXP_FORK_NS;
-            if (t0 < inf && t1 < inf && b0 + b1 <= rest && ns < best) {
+            const double ns = pt + X.fold_ns(w, !top) + EXP_FORK_NS;
+            if (pick >= 0 && ns < best) {
+                int i0, i1;
+                unsigned w0;
+                uint64_t b0, b1;
+                (void)group(pick, i0, i1, w0, b0, b1);   // (again: its nodes and its order)
                 pnode &N = P.n[idx];
                 N.kind = pkind::split, N.w0 = w0, N.child[0] = i0, N.child[1] = i1;
                 N.bytes = accs + std::max(b0 + b1, merge);
                 return ns;
             }
+            for (int i = 0; i < n; ++i) X.cs[lo + i] = save[i];
         }
         P.count = mark;
     }
@@ -1356,6 +1376,22 @@ int cheap_part(part_quote<R> &q, cspec *cs, int lo, int hi, unsigned w, uint64_t
         }
     }
     P.n[idx].kind = n == 1 && !top && q.g.table ? pkind::one : pkind::serial, P.n[idx].bytes = own + slot;
+    if (n == 1 && !top) {   // (one chunk on w ranks: its tree's forks as chunk_tq plans them, where they fit)
+        const cspec &x = cs[lo];
+        bctx B{nullptr, x.u, x.sb, false, x.N, nullptr, nullptr, nullptr, x.tx, {}};
+        const int64_t ub = x.u.n ? bits_of(x.u) : bitw(x.w);
+        tcost<R> C{&q.tu, tshape{x.N, x.sb, x.u.n ? x.u.n : 1, q.g.cap, R::tl_extra(B), ub}, {}, 0, w};
+        slot_store<128> sm;
+        const tframe<R> F{C.s, &q.tu, &sm};
+        tplan T;
+        const tnode &root = T.n[tree_plan<R>(C, F, x.N, w, EXP_TREE_LW, true, true, T)];
+        if (root.kind != tkind::serial) {
+            const uint64_t tail = q.arena() + R::NW_TAIL * q.lw(), keep = own - tail + take_bytes(uint64_t(q.g.table) * 8);
+            const uint64_t b = root.kind == tkind::fork && q.g.table ? std::max(own + slot, keep + std::max(slot, root.dyn))
+                                                                    : own + std::max(slot, root.dyn);
+            if (b <= room) P.n[idx].bytes = b;
+        }
+    }
     return P.n[idx].bytes <= room ? idx : -1;
 }
 // the planner's own time per tree plan (a chunk at a width; measured 3-16 us, 4200-182000 limbs, 2026-11-08), and the
