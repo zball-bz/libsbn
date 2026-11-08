@@ -434,7 +434,7 @@ struct rot_ring {
         run_ctx r = pr;
         const int64_t cap = pr.c.g.cap;
         r.c.e = &pe;
-        r.c.rule = mul_rule{pr.c.tu, w, false};
+        r.c.rule = mul_rule{pr.c.tu, w, false, true};   // (the other ranks busy: the loaded rule, bsplit.md 3.10)
         r.c.S = slot_of(size_t(cap), size_t(cap), r.c.rule);
         r.c.b = bufs{};
         r.x.t0 = r.x.t1 = r.x.t2 = r.x.t3 = nullptr, r.w[2] = r.w[3] = nullptr;

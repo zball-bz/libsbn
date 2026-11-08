@@ -517,7 +517,7 @@ struct real_ring {
         const unsigned w = pe.team.t ? pe.team.width : 1u;
         ctx c = pc;
         c.e = &pe;
-        c.rule = mul_rule{pc.tu, w, false};
+        c.rule = mul_rule{pc.tu, w, false, true};   // (the other ranks busy: the loaded rule, bsplit.md 3.10)
         c.S = slot_of(size_t(pc.g.cap), size_t(pc.g.cap), c.rule);
         c.b = bufs{};
         if (leaf) {
