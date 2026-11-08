@@ -9,6 +9,7 @@
 // picks L and the kind (its own rule; a ring holds L >= max(un, vn) limbs) and settles the sign. Temporaries from
 // e.stack, rewound before return; the _bytes functions quote them.
 #pragma once
+#include "common/plan_shape.hpp"
 #include "core/fp/kernel.hpp"
 #include "team/exec.hpp"
 #include "plan/mul.hpp"
@@ -18,7 +19,8 @@
 namespace sbn4::plan {
 
 // The fp entries' leps for an estimate one guard limb below the integer grid (their grid L2 = floor((leps - 2) / 64) =
-// -1: within 4 / B), and the guard limb's margin (the callers' error, truncation to the grid included, at most 6 / B).
+// -1: within 4 / B), and the guard limb's margin (the callers' error, truncation to the grid included: at most 9 / B,
+// docs/proofs/exact-integer.md#guard: 4 single, 8 by blocks' high products, within (-6 - 4 B^-(s+2), 4) by full ones).
 inline constexpr core::limb guard_margin = 16;
 inline constexpr int64_t guard_leps = -62;
 
@@ -48,6 +50,7 @@ struct residue_plan {
     ntt48_plan nt;            // ntt48_ring: the Flat ring
 };
 static_assert(std::is_trivially_copyable_v<residue_plan>);
+SBN4_PLAN_SHAPE(residue_plan, plan_bytes_composite);
 
 // The residue's limbs: the ring's, and the low ones of a split ring.
 constexpr uint64_t residue_limbs(const residue_plan &p) noexcept { return p.ring + p.low; }
@@ -66,7 +69,15 @@ bool residue_ring(residue_plan &, size_t un, size_t vn, const tuning &tu, bool s
 // An NTT48 Flat ring of at least max(un, vn) limbs, of the primes whose ring costs least on `threads` ranks (its
 // transform work by the prime count's measured unit cost, over the ranks whole primes per rank give it; with the L tier
 // rule's primes alone the ring doubled at some lengths); false where none. square as residue_ring's.
-bool residue_ntt48_ring(residue_plan &, size_t un, size_t vn, bool square = false, unsigned threads = 1) noexcept;
+// The NTT48 Flat rings of at least max(un, vn) limbs for un x vn, one per prime count 4..10 (contract 05 "一次规划": the
+// full ring and its split weigh the same candidates; one call plans them once and hands them to both).
+struct ntt48_rings {
+    bool ok[11];
+    ntt48_plan q[11];
+};
+void ntt48_rings_of(ntt48_rings &out, size_t un, size_t vn, bool square, unsigned threads) noexcept;
+bool residue_ntt48_ring(residue_plan &, size_t un, size_t vn, bool square = false, unsigned threads = 1,
+                        const ntt48_rings *rings = nullptr) noexcept;
 // A ring of c < vn limbs (v folded onto it once, mod B^c - 1) and the low k = vn + 1 - c limbs (W's less the mullo of u
 // and v), joined by fold_bnm1: the residue mod B^k (B^c - 1), c + k > vn (owner 2026-10-30 "台阶吧": a ring that must
 // hold v doubles at each of its capacities). The rings: each prime count's NTT48 ring one row below the one holding v,
@@ -75,7 +86,8 @@ bool residue_ntt48_ring(residue_plan &, size_t un, size_t vn, bool square = fals
 // Measured (bench/runs/2026-10-30_divmt/splitab1.tsv, residue_of of (nb/2 + 2) x nb, 101K-623K): against the full ring
 // geomean 0.940 on one rank, 0.857 on 8 (0.61-0.74 at 193571, 370728-440871), 0.915 on 16. A PQ16 ring split this way
 // never runs on these shapes: PQ16's rings wrap only to 1.5 c, so u above c / 2 (two blocks of nb / 2) is not admitted.
-bool residue_split(residue_plan &p, size_t un, size_t vn, unsigned threads, bool force = false) noexcept;
+bool residue_split(residue_plan &p, size_t un, size_t vn, unsigned threads, bool force = false,
+                   const ntt48_rings *rings = nullptr) noexcept;
 
 // What the engine holds while its uses run (tables, v's spectrum), what preparing it takes on top (the forward), and
 // what one residue_of takes (P, the product's frame; square: u is v), alignment included.

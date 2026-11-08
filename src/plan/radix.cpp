@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Radix conversion of dyadic numbers (plan/radix.hpp, docs/design/radix.md sections 1 and 7).
 #include "plan/radix.hpp"
+#include "common/query_count.hpp"
+#include "common/overlap.hpp"
 #include "core/radix/decimal.hpp"
 #include "core/radix/word_base.hpp"
+#include "gen/entries.hpp"
 #include "plan/radix_parse.hpp"
 #include "plan/radix_small.hpp"
 #include <algorithm>
@@ -16,7 +19,7 @@ using core::limb;
 namespace cr = core::radix;
 
 constexpr uint64_t limbs_bytes(uint64_t n) noexcept { return n ? take_bytes(n * sizeof(limb)) : 0; }
-constexpr uint64_t max_limbs = uint64_t(1) << 28, max_exponent = uint64_t(1) << 46, max_digits = uint64_t(1) << 36;
+constexpr uint64_t max_limbs = uint64_t(1) << 30, max_exponent = uint64_t(1) << 46, max_digits = uint64_t(1) << 36;
 constexpr uint64_t round64(uint64_t n) noexcept { return (n + 63) & ~uint64_t(63); }
 
 status limit(uint32_t id) noexcept { return {code::unsupported, subject::size_limit, id, 0, 0}; }
@@ -178,6 +181,7 @@ void shift_up(limb *r, size_t n, const limb *m, size_t mn, uint64_t k) noexcept 
 // The conversion of a shape's parts (format_execute and the one call).
 format_result format_run(const format_shape &s, const format_parts &p, uint64_t area, const cr::DigitPlan &dp,
                          const mul_rule &rule, const exec &e, uint8_t *out, const limb *m) noexcept {
+    SBN4_EXECUTION_SCOPE();
     uint8_t *fraction = out + area;
     format_result r;
     r.fraction_digits = p.D;
@@ -260,6 +264,7 @@ uint64_t parse_frame(const parse_shape &s, parse_method m, const mul_rule &rule)
 }
 uint64_t parse_run(const parse_shape &s, parse_method m, size_t limbs, const cr::DigitPlan &dp, const mul_rule &rule,
                    const exec &e, limb *out, const uint8_t *digits) noexcept {
+    SBN4_EXECUTION_SCOPE();
     const uint64_t count = s.integer_digits + s.fraction_digits;
     switch (m) {
     case parse_method::empty:
@@ -300,11 +305,12 @@ size_t parse_limbs_of(const parse_shape &s) noexcept {
 
 status format_query(const format_shape &s, const uint8_t *alphabet, const mul_limits &limits, format_plan &plan,
                     const tuning &tu) noexcept {
+    SBN4_COUNT_QUERY(format);
     format_parts p;
     if (!parts_of(s, p, false)) {
-        if (s.limbs > max_limbs) return limit(1);
-        if (uint64_t(s.exponent < 0 ? -s.exponent : s.exponent) > max_exponent) return limit(2);
-        if (s.fraction_digits > max_digits) return limit(3);
+        if (s.limbs > max_limbs) return limit(spec::limit_radix_limbs.id);
+        if (uint64_t(s.exponent < 0 ? -s.exponent : s.exponent) > max_exponent) return limit(spec::limit_radix_exponent.id);
+        if (s.fraction_digits > max_digits) return limit(spec::limit_radix_digits.id);
         return {code::unsupported, subject::none, 0, 0, 0};
     }
     format_plan q;
@@ -314,7 +320,9 @@ status format_query(const format_shape &s, const uint8_t *alphabet, const mul_li
     q.shape = s;
     q.layout = layout_of(s, p);
     q.threads = format_threads(p, std::max(1u, limits.threads));
-    q.frame_bytes = format_frame(s, p, mul_rule{&tu, q.threads, false});
+    status beyond = ok_status();   // an inner product past the L tier (mul_rule)
+    q.frame_bytes = format_frame(s, p, mul_rule{&tu, q.threads, false, false, &beyond});
+    if (!beyond.ok()) return beyond;
     if (limits.memory_bytes && q.frame_bytes > limits.memory_bytes)
         return {code::insufficient, subject::memory_bytes, 0, q.frame_bytes, limits.memory_bytes};
     plan = q;
@@ -322,6 +330,7 @@ status format_query(const format_shape &s, const uint8_t *alphabet, const mul_li
 }
 
 format_result format_execute(const format_plan &plan, const exec &e, uint8_t *out, const limb *m, const tuning &tu) noexcept {
+    SBN4_REQUIRE(disjoint_bytes(out, plan.layout.bytes, m, plan.shape.limbs * 8), "format execute: out does not overlap m");
     format_parts p;
     (void)parts_of(plan.shape, p, plan.digits.decimal_ascii);
     return format_run(plan.shape, p, plan.layout.integer_digits, plan.digits, mul_rule{&tu, plan.threads, false},
@@ -330,17 +339,20 @@ format_result format_execute(const format_plan &plan, const exec &e, uint8_t *ou
 
 status parse_query(const parse_shape &s, const uint8_t *alphabet, const mul_limits &limits, parse_plan &plan,
                    const tuning &tu) noexcept {
+    SBN4_COUNT_QUERY(parse);
     cr::base_info b;
     if (!cr::base_info_of(s.base, b)) return {code::unsupported, subject::none, 0, 0, 0};
-    if (s.integer_digits > max_digits || s.fraction_digits > max_digits) return limit(3);
-    if (s.bits > max_exponent) return limit(2);
+    if (s.integer_digits > max_digits || s.fraction_digits > max_digits) return limit(spec::limit_radix_digits.id);
+    if (s.bits > max_exponent) return limit(spec::limit_radix_exponent.id);
     parse_plan q;
     std::memset(static_cast<void *>(&q), 0, sizeof q);
     if (!cr::digit_plan_init(q.digits, s.base, alphabet)) return {code::unsupported, subject::none, 0, 0, 0};
     q.shape = s;
     q.limbs = parse_limbs_of(s);
     q.threads = parse_threads(size_t(q.limbs), std::max(1u, limits.threads));
-    q.frame_bytes = parse_frame(s, parse_method_of(s, q.digits), mul_rule{&tu, q.threads, false});
+    status beyond = ok_status();   // an inner product past the L tier (mul_rule)
+    q.frame_bytes = parse_frame(s, parse_method_of(s, q.digits), mul_rule{&tu, q.threads, false, false, &beyond});
+    if (!beyond.ok()) return beyond;
     if (limits.memory_bytes && q.frame_bytes > limits.memory_bytes)
         return {code::insufficient, subject::memory_bytes, 0, q.frame_bytes, limits.memory_bytes};
     plan = q;
@@ -348,6 +360,8 @@ status parse_query(const parse_shape &s, const uint8_t *alphabet, const mul_limi
 }
 
 uint64_t parse_execute(const parse_plan &plan, const exec &e, limb *out, const uint8_t *digits, const tuning &tu) noexcept {
+    SBN4_REQUIRE(disjoint_bytes(out, plan.limbs * 8, digits, plan.shape.integer_digits + plan.shape.fraction_digits),
+                 "parse execute: out does not overlap the digits");
     return parse_run(plan.shape, parse_method_of(plan.shape, plan.digits), size_t(plan.limbs), plan.digits,
                      mul_rule{&tu, plan.threads, false}, narrowed(e, plan.threads), out, digits);
 }
@@ -364,10 +378,13 @@ status format_dyadic(const exec &e, uint8_t *out, format_result &r, const limb *
         format_plan plan;
         return format_query(s, alphabet, mul_limits{}, plan, tu);
     }
+    SBN4_REQUIRE(disjoint_bytes(out, layout_of(s, p).bytes, m, s.limbs * 8), "format: out does not overlap m");
     const unsigned threads = format_threads(p, e.team.t ? e.team.width : 1u);
     const mul_rule rule{&tu, threads, false};
     if (framed(p)) {   // the trees and the serial leaves: the frame's quote against the room
-        const uint64_t need = format_frame(s, p, rule), room_bytes = e.stack.room(1);
+        status beyond = ok_status();
+        const uint64_t need = format_frame(s, p, mul_rule{&tu, threads, false, false, &beyond}), room_bytes = e.stack.room(1);
+        if (!beyond.ok()) return beyond;
         if (need > room_bytes) return {code::insufficient, subject::memory_bytes, 0, need, room_bytes};
     }
     r = format_run(s, p, layout_of(s, p).integer_digits, *dp, rule, narrowed(e, threads), out, m);
@@ -384,6 +401,8 @@ status parse_dyadic(const exec &e, limb *out, uint64_t &first_invalid, const uin
     }
     const parse_method m = parse_method_of(s, *dp);
     const size_t limbs = parse_limbs_of(s);
+    SBN4_REQUIRE(disjoint_bytes(out, limbs * 8, digits, s.integer_digits + s.fraction_digits),
+                 "parse: out does not overlap the digits");
     const unsigned threads = parse_threads(limbs, e.team.t ? e.team.width : 1u);
     const mul_rule rule{&tu, threads, false};
     const exec en = narrowed(e, threads);
@@ -391,7 +410,9 @@ status parse_dyadic(const exec &e, limb *out, uint64_t &first_invalid, const uin
         // integers of at most 8192 digits take at most 59 KB (radix_parse_gate): with 64 KB of room no exact quote
         const uint64_t count = s.integer_digits + s.fraction_digits, room_bytes = e.stack.room(1);
         if (s.fraction_digits || s.bits || count > small_int_digits || room_bytes < small_int_room) {
-            const uint64_t need = parse_frame(s, m, rule);
+            status beyond = ok_status();
+            const uint64_t need = parse_frame(s, m, mul_rule{&tu, threads, false, false, &beyond});
+            if (!beyond.ok()) return beyond;
             if (need > room_bytes) return {code::insufficient, subject::memory_bytes, 0, need, room_bytes};
         }
         if (!s.fraction_digits && !s.bits) {   // an integer: radix_parse_int itself

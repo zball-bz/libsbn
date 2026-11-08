@@ -156,12 +156,24 @@ void emit_fraction_block_tree(const FractionBlock *blocks,unsigned count,const D
     for(unsigned f=fragments-1;f-->0;){const auto next=_mm512_load_si512(words+72*(f+1)),overlap=_mm512_load_si512(words+72*f+64);
         const auto plus=_mm512_add_epi64(overlap,one);
         const auto wrapped=_mm512_mask_sub_epi64(plus,_mm512_cmpeq_epi64_mask(plus,radix),plus,radix);
-        SBN4_INVARIANT(!(active&~(_mm512_cmpeq_epi64_mask(overlap,next)|_mm512_cmpeq_epi64_mask(wrapped,next))), "block tree seam");
+        // next is o, o + 1 (the left fragment one below) or o - 1 (the left exact, the right suffix one below with its
+        // borrow through the true digits' zeros); all mod b^8 (docs/proofs/exact-integer.md, the block leaf)
+        const auto top=_mm512_sub_epi64(radix,one);
+        const __mmask8 at_zero=_mm512_cmpeq_epi64_mask(overlap,zero);
+        const auto minus=_mm512_mask_mov_epi64(_mm512_sub_epi64(overlap,one),at_zero,top);
+        SBN4_INVARIANT(!(active&~(_mm512_cmpeq_epi64_mask(overlap,next)|_mm512_cmpeq_epi64_mask(wrapped,next)|
+                                  _mm512_cmpeq_epi64_mask(minus,next))), "block tree seam");
+        // o = b^8 - 1, next = 0: the left fragment one up; o = 0, next = b^8 - 1: one down
         auto carry=__mmask8(active&_mm512_cmpeq_epi64_mask(plus,radix)&_mm512_cmpeq_epi64_mask(next,zero));
         for(unsigned r=8;carry&&r-->0;){auto value=_mm512_load_si512(words+72*f+8*r);
             value=_mm512_mask_add_epi64(value,carry,value,one);
             carry=__mmask8(carry&_mm512_cmpeq_epi64_mask(value,radix));
             value=_mm512_mask_sub_epi64(value,carry,value,radix);_mm512_store_si512(words+72*f+8*r,value);}
+        auto borrow=__mmask8(active&at_zero&_mm512_cmpeq_epi64_mask(next,top));
+        for(unsigned r=8;borrow&&r-->0;){auto value=_mm512_load_si512(words+72*f+8*r);
+            const __mmask8 was_zero=_mm512_cmpeq_epi64_mask(value,zero);
+            value=_mm512_mask_mov_epi64(_mm512_mask_sub_epi64(value,borrow,value,one),borrow&was_zero,top);
+            borrow=__mmask8(borrow&was_zero);_mm512_store_si512(words+72*f+8*r,value);}
     }
     const leaf_detail::Emitter emit(dp);
     if(count<4){

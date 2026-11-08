@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <new>
 #include <type_traits>
 #include <utility>
 
@@ -35,10 +36,13 @@ inline void trim(value &v) noexcept {
 // shapes: a direct-mapped cache of their needs by (loaded, width, grid indices).
 struct need_cache {
     static constexpr unsigned size = 1024;
-    struct entry {
-        uint32_t key;   // 0: empty
-        plan::mul_need need;
-    } e[size];
+    struct raw {   // a mul_need without its initializers (valid where its key is set)
+        uint64_t frame, stack;
+        unsigned width;
+    };
+    uint32_t key[size];   // 0: empty
+    raw need[size];
+    need_cache() noexcept { std::memset(key, 0, sizeof key); }   // (the keys only: 4 KB an account, not 32)
 };
 // the bits of |a(k)| at most (k < 2^62): the leaf's room and the first look's bound (wide: a_words limbs a coefficient)
 inline constexpr uint64_t a_bits(const series_term &t) noexcept {
@@ -67,6 +71,12 @@ struct ctx {
     uint8_t *rec = nullptr;               // its records (a run's)
     bool own_root = false;                // the serial subtree's root rooms are store_room's (a fork's child)
     diff_gen *gen = nullptr;              // the serial subtree's leaf parts by differences (exact_batch; a run's)
+    series_small *record = nullptr;       // the one block's decisions: the account records them (bsplit.md 9.2 D)
+    const series_small *use = nullptr;    // or the run reads them
+    uint64_t small_a = 0, small_b = 0;    // the block they belong to (its tree's root)
+    bool small_root(uint64_t a, uint64_t b) const noexcept { return a == small_a && b == small_b; }
+    bounds_memo *memo = nullptr;          // the node bounds asked for (bsplit.md 9.2 D): the entry point's, shared by the
+                                          // contexts of its thread (an account's parts); a fork part's its own
     ctx(const series_facts &f, const series_tree &o, const exec *ex, unsigned threads,
         const plan::tuning &t = plan::default_tuning()) noexcept
         : F(f), prog(merge_program_of(f.kind)), opt(o), e(ex), tu(&t), rule{&t, std::max(threads, 1u), false},
@@ -104,7 +114,7 @@ struct ctx {
         if (e) e->stack.rewind(k.m);
         at = k.at;
     }
-    uint64_t room(part x, uint64_t a, uint64_t b) const noexcept { return series_exact_room(F, x, a, b); }
+    uint64_t room(part x, uint64_t a, uint64_t b) const noexcept { return series_exact_room(F, x, a, b, memo); }
 };
 // r[0 .. rn) += b[0 .. bn) and -= (bn <= rn): the carry or borrow out (on the caller)
 inline limb add_short(limb *r, uint64_t rn, const limb *b, uint64_t bn) noexcept {
@@ -145,6 +155,12 @@ struct level {
     uint8_t words;             // its batches on words (word_batch): every leaf part of the subtree a word, the rooms
                                // holding the batches' values with their powers of two
     uint64_t work[3];          // its batches' working limbs on exact integers (exact_batch: their powers of two in)
+};
+// A level table's storage: levels_of constructs the levels it fills (an array of max_levels default-constructed levels
+// wrote 12 KB of product needs a serial subtree, bsplit.md 9.2 D)
+struct level_table {
+    alignas(level) unsigned char raw[sizeof(level) * max_levels];
+    level *data() noexcept { return reinterpret_cast<level *>(raw); }
 };
 inline uint64_t level_lo(uint64_t len, unsigned l) noexcept { return std::max<uint64_t>(len >> l, 1); }
 inline uint64_t level_hi(uint64_t len, unsigned l) noexcept { return (len >> l) + ((len & ((uint64_t(1) << l) - 1)) != 0); }
@@ -216,7 +232,8 @@ uint64_t store_room(const ctx &c, part x, uint64_t a, uint64_t b, uint64_t hi, u
 // (engine/serial.cpp)
 bool words_fit(const ctx &c, uint64_t b) noexcept;
 // (engine/serial.cpp)
-unsigned levels_of(const ctx &c, uint64_t a, uint64_t b, level *lv, bool slots, bool own = false) noexcept;
+unsigned levels_of(const ctx &c, uint64_t a, uint64_t b, level *lv, bool slots, bool own = false,
+                   const series_small *from = nullptr) noexcept;
 // (engine/serial.cpp)
 void serial_root(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out, bool own) noexcept;
 // (leaf/words.cpp)

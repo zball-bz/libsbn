@@ -1846,7 +1846,7 @@ e('.text')
 # ---------------------------------------------------------------- tables, constants
 if a.nv_keep:                   # SLIM-RSQRT --nv-keep: the target of every table entry of a width that is not emitted
     e('.section .text.unlikely,"ax",@progbits')
-    lab('.Lnv_dead'); e('ud2')
+    lab('.Lnv_dead'); e('ud2\t\t\t\t# invariant: the schedule reaches no other vector count')
 e('.section .rodata')
 e('.p2align 2')
 lab('.Lst_tab')

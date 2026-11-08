@@ -3,6 +3,8 @@
 // execute and the planner (plan/ntt48.hpp: the queries, the execution entries) builds. Namespace sbn4::plan, as the
 // planner's.
 #pragma once
+#include "common/plan_shape.hpp"
+#include "gen/entries.hpp"
 #include <cstddef>
 #include <cstdint>
 
@@ -31,9 +33,14 @@ struct ntt48_plan {
     uint8_t rows_stored;             // a linear Bailey plan's stored spectrum holds b's rows alone (the caller's choice,
                                      // the same for ntt48_forward and ntt48_apply): each application's tile transforms
                                      // its columns (no column pass written back and read again; 2026-11-03)
-    uint8_t reserved[4];
+    uint8_t lean;                    // the budget ladder's lean step (2026-11-07; a linear Bailey product, not a square):
+                                     // its primes in groups of `lean` (1 .. np - 1), each group's rows, tile and inverse
+                                     // rows on np + lean planes (b's np planes hold the products, a's group shares
+                                     // `lean`), then one emit; 0: every prime at once (2 np planes)
+    uint8_t reserved[3];
 };
 static_assert(sizeof(ntt48_plan) <= 128);
+SBN4_PLAN_SHAPE(ntt48_plan, plan_bytes_single);
 
 // The frame bytes of the plan's tables and work taken one after the other (each at its worst padding).
 constexpr uint64_t ntt48_frame_takes(const ntt48_plan &p) noexcept {
@@ -46,6 +53,8 @@ enum : uint32_t {
     ntt48_limit_crt = 102,           // no trunk width fits the CRT capacity of 10 primes
     ntt48_limit_threads = 103,       // threads < 1
 };
+static_assert(ntt48_limit_root_order == spec::limit_ntt48_root_order.id && ntt48_limit_crt == spec::limit_ntt48_crt.id &&
+              ntt48_limit_threads == spec::limit_ntt48_threads.id);
 
 inline size_t ntt48_ring_limbs(const ntt48_plan &p) noexcept { return (size_t(1) << p.row_log) * p.trunk_bits / 8; }
 

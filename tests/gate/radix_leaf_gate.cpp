@@ -17,6 +17,7 @@
 #include "region/region.hpp"
 #include "support/gate.hpp"
 #include <initializer_list>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <sys/mman.h>
@@ -119,7 +120,7 @@ void word_codecs(unsigned base, const DigitPlan &values, const DigitPlan &text, 
             CHECK(parse_words_reference(back, fast, 64, *p) && !memcmp(back, words, sizeof words));
         }
     }
-    emit_words(fast, words, 8, values);
+    gate::watched([&] { emit_words(fast, words, 8, values); }, "emit_words");
     for (unsigned position : {0u, 7u, 31u, 63u}) {
         uint8_t broken[64];
         memcpy(broken, fast, 64);
@@ -193,7 +194,7 @@ void block_tree(unsigned base, const DigitPlan &values, const DigitPlan &text, s
                             value[u][j] = trial == 0 ? ~uint64_t(0) : trial == 1 ? 0 : trial == 2 ? (j == limbs - 1 ? uint64_t(1) << (u * 7) : 0) : R();
                         blocks[u] = {value[u].data(), unsigned(limbs), fragments, out[u].data(), first + u, overlap + u};
                     }
-                    emit_fraction_block_tree(blocks, count, *p, plan, space);
+                    gate::watched([&] { emit_fraction_block_tree(blocks, count, *p, plan, space); }, "emit_fraction_block_tree");
                     for (unsigned u = 0; u < count; ++u) {
                         std::vector<uint8_t> exact = fraction_digits(value[u].data(), limbs, 64 * fragments + 8, base);
                         std::vector<uint8_t> got(64 * fragments + 8);
@@ -214,6 +215,73 @@ void block_tree(unsigned base, const DigitPlan &values, const DigitPlan &text, s
                         ++leaves_checked;
                     }
                 }
+    }
+}
+
+// The block tree's in-leaf seams (docs/proofs/exact-integer.md, the block leaf): a value just above a base-b point
+// whose true digits from a seam's overlap word (x, or the word after it) to the end are zero: the right suffix may
+// come out one below with its borrow through those zeros while the left fragment is exact (next = o - 1). V =
+// ceil(value 2^(64 L)) by a backward Horner with ceilings (within 2 ulps above the point; the bases not powers of two,
+// so the point itself is never a binary value), plus a few ulps more.
+unsigned seam_cases;
+vec seam_value(unsigned base, size_t limbs, unsigned fragments, unsigned f, bool x_zero, uint64_t extra) {
+    const size_t D = 64 * size_t(fragments) + 8, cut = 64 * size_t(f + 1) + (x_zero ? 0 : 8);
+    std::vector<uint8_t> d(D, 0);
+    for (size_t j = 0; j < cut; ++j) d[j] = uint8_t(R.below(base));
+    if (!x_zero) d[cut - 1 - R.below(8)] = uint8_t(1 + R.below(base - 1));   // x nonzero
+    vec y(limbs + 1, 0);
+    for (size_t j = D; j-- > 0;) {
+        y[limbs] = d[j];
+        u128 r = 0;
+        for (size_t i = limbs + 1; i-- > 0;) {
+            const u128 t = r << 64 | y[i];
+            y[i] = uint64_t(t / base);
+            r = t % base;
+        }
+        if (r)
+            for (size_t i = 0; i <= limbs && !++y[i]; ++i) {
+            }
+    }
+    for (size_t i = 0; i < limbs && extra; ++i) {   // + extra ulps
+        const u128 t = u128(y[i]) + extra;
+        y[i] = uint64_t(t);
+        extra = uint64_t(t >> 64);
+    }
+    y.resize(limbs);
+    return y;
+}
+// rounds: the gate's few, or a probe's many (argument `seams N`); progress every 1000 rounds (a probe that stops on
+// "block tree seam" names its round)
+void seams(unsigned base, const DigitPlan &values, sbn4::frame &space, unsigned rounds, bool progress) {
+    base_info info;
+    CHECK(base_info_of(base, info));
+    const FractionBlockPlan &plan = fraction_block_plan(base);
+    for (unsigned round = 0; round < rounds; ++round) {
+        if (progress && round % 1000 == 0) std::printf("seams base %u round %u\n", base, round), std::fflush(stdout);
+        for (unsigned fragments = 2; fragments <= 16; ++fragments) {
+            const size_t limbs = node_limbs(info, fragments);
+            if (limbs > fraction_block_tree_limbs) break;
+            std::vector<vec> value(8);
+            std::vector<std::vector<uint8_t>> out(8, std::vector<uint8_t>(64 * fragments));
+            uint64_t first[8], overlap[8];
+            FractionBlock blocks[8];
+            for (unsigned u = 0; u < 8; ++u) {
+                value[u] = seam_value(base, limbs, fragments, unsigned(R.below(fragments - 1)), R.below(2), R.below(4) ? 0 : R.below(64));
+                blocks[u] = {value[u].data(), unsigned(limbs), fragments, out[u].data(), first + u, overlap + u};
+            }
+            emit_fraction_block_tree(blocks, 8, values, plan, space);
+            for (unsigned u = 0; u < 8; ++u) {
+                std::vector<uint8_t> exact = fraction_digits(value[u].data(), limbs, 64 * fragments + 8, base);
+                std::vector<uint8_t> got(64 * fragments + 8);
+                for (size_t j = 0; j < 64 * fragments; ++j) got[j] = values.decode[out[u][j]];
+                uint64_t o = overlap[u];
+                for (unsigned j = 8; j-- > 0;) got[64 * fragments + j] = uint8_t(o % base), o /= base;
+                std::vector<uint8_t> below = exact;
+                decrement(below, base);
+                CHECK_MSG(got == exact || got == below, "block tree seams base %u fragments %u round %u lane %u", base, fragments, round, u);
+                ++seam_cases;
+            }
+        }
     }
 }
 
@@ -273,7 +341,7 @@ void bit_codecs() {
             for (auto &c : text) c = table[R() % base];
             const size_t words = (count * s + 63) / 64 + 1, chunks = (words + s - 1) / s;
             vec out(chunks * s + 8, 0x5a5a);
-            parse_bits_range(out.data(), words, 0, chunks, text.data(), count, s, 0, decode);
+            gate::watched([&] { parse_bits_range(out.data(), words, 0, chunks, text.data(), count, s, 0, decode); }, "parse_bits_range");
             vec want(words, 0);
             for (size_t j = 0; j < count; ++j) {
                 const uint64_t v = decode[text[count - 1 - j]];
@@ -350,12 +418,22 @@ void decimal_small() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char **argv) {
     const double t0 = gate::seconds();
     sbn4::region reg;
     sbn4::region_options o;
     o.bytes = uint64_t(1) << 26;
     CHECK(reg.create(o).ok());
+    if (argc > 2 && !std::strcmp(argv[1], "seams")) {   // a probe: many rounds of the seam values
+        const unsigned rounds = unsigned(std::strtoul(argv[2], nullptr, 10));
+        for (unsigned base : {10u, 3u, 7u, 36u, 62u}) {
+            DigitPlan values;
+            CHECK(digit_plan_init(values, base, nullptr));
+            seams(base, values, reg.stack(), rounds, true);
+        }
+        std::printf("radix_leaf_gate seams: %u values\n", seam_cases);
+        return gate::finish("radix_leaf_gate seams");
+    }
     unsigned bases = 0;
     for (unsigned base = 2; base <= 64; ++base) {
         const auto wb = word_bases[base];
@@ -405,6 +483,7 @@ int main() {
         word_codecs(base, values, text, scrambled);
         integer_blocks(base, values, text, scrambled);
         block_tree(base, values, text, reg.stack());
+        if (base & (base - 1)) seams(base, values, reg.stack(), 2, false);
         serial(base, values, text);
     }
     // short decimal inputs: every byte value at every position (validity); reads ending at a PROT_NONE page

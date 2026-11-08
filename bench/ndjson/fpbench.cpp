@@ -15,7 +15,12 @@
 //   cold: per (op, k) ROUNDS rounds over the 32 slots, a new set before each round; for each slot every row once in a shuffled
 //     order, before every call the eviction (128 KB of chained jumps and a 96 KB read, in one 2 MB huge page), then only the
 //     call timed; the median of the 32 x ROUNDS samples. The empty call (series "nop", no op) is a row too.
-// Output: NDJSON (bh's default format): series v4 / v3, labels op (fadd fsub fmul fsqr fdiv fsqrt inv rsqrt), lib libsbn, ver
+// Output: NDJSON (bh's default format): series v4 / v3 (and v4b7, v4b13: exp / expm1 / log / log1p with a basis of 7 or
+// 13 primes, lib libsbn/basis7, libsbn/basis13; v4b13, v4b32: sin / cos / tan / atan / asin / acos / atan2 with a trig
+// basis of 13 or 32 Gaussian primes, lib libsbn/basis13, libsbn/basis32), labels op (fadd fsub fmul fsqr fdiv fsqrt inv
+// rsqrt fcbrt fexp fexpm1 flog flog1p fsin fcos fatan ftan fasin facos fatan2: y, x both in [1/2, 1); fsinh fcosh ftanh
+// fasinh fatanh: x in [1/2, 1), facosh: x in [1, 2); their exp-basis rows v4b13 above 4101 limbs; froot7: x^(1/7), x in
+// [2^63, 2^64) (the exp / log route, n >= 4); fpow: x^y, x, y in [1/2, 1) (exp(y log x))), lib libsbn, ver
 // and code from the environment (V4_VER V4_CODE V3_VER V3_CODE); points that are not timed carry a skip reason.
 //   usage: fpbench time [k ...] (default: the fp grid, 96 k from 1 to 512) | fpbench check [k ...] (v4 against v3, bit for
 //          bit, on the pools: the port's receipt); env OPS, MODES (hot,cold), BEST (3), WARM (1), TMIN (50000), ROUNDS (2),
@@ -23,6 +28,8 @@
 #include "api/fp.hpp"
 #include "core/fp/kernel.hpp"
 #include "region/region.hpp"
+#include "series/exp_basis.hpp"
+#include "series/trig_basis.hpp"
 #if FPB_COMP
 #include "fpcomp.h"
 #endif
@@ -72,11 +79,18 @@ namespace {
 
 constexpr int PMAX = 32;
 int P = 32;   // the pool's slots at the current point: 32 to k = 512, fewer above (make)
-enum Op { INV, DIV, SQRT, RSQRT, ADD, SUB, MUL, SQR };       // d6bench's values (they seed the pools)
-const char *op_name[] = {"inv", "div", "sqrt", "rsqrt", "add", "sub", "mul", "sqr"};
-const char *method[] = {"inv", "fdiv", "fsqrt", "rsqrt", "fadd", "fsub", "fmul", "fsqr"};   // bh's fp methods
-const Op op_order[] = {ADD, SUB, MUL, SQR, DIV, SQRT, INV, RSQRT};
-bool binop(Op op) { return op == DIV || op == ADD || op == SUB || op == MUL; }
+enum Op { INV, DIV, SQRT, RSQRT, ADD, SUB, MUL, SQR, CBRT, EXP, EXPM1, LOG, LOG1P, SIN, COS, ATAN, TAN, ASIN, ACOS, ATAN2, SINH,
+          COSH, TANH, ASINH, ACOSH, ATANH, ROOT7, POW };   // d6bench's values (they seed the pools); CBRT.. v4's own
+const char *op_name[] = {"inv", "div", "sqrt", "rsqrt", "add", "sub", "mul", "sqr", "cbrt", "exp", "expm1", "log", "log1p", "sin",
+                         "cos", "atan", "tan", "asin", "acos", "atan2", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh",
+                         "root7", "pow"};
+const char *method[] = {"inv", "fdiv", "fsqrt", "rsqrt", "fadd", "fsub", "fmul", "fsqr", "fcbrt", "fexp", "fexpm1", "flog", "flog1p",
+                        "fsin", "fcos", "fatan", "ftan", "fasin", "facos", "fatan2", "fsinh", "fcosh", "ftanh", "fasinh", "facosh",
+                        "fatanh", "froot7", "fpow"};   // bh's fp methods
+const Op op_order[] = {ADD, SUB, MUL, SQR, DIV, SQRT, INV, RSQRT, CBRT, EXP, EXPM1, LOG, LOG1P, SIN, COS, ATAN, TAN, ASIN, ACOS, ATAN2,
+                       SINH, COSH, TANH, ASINH, ACOSH, ATANH, ROOT7, POW};
+bool trig_op(Op op) { return op >= SIN && op <= ATAN2; }   // (the trig basis's; the hyperbolic ones take exp's)
+bool binop(Op op) { return op == DIV || op == ADD || op == SUB || op == MUL || op == ATAN2 || op == POW; }
 int which_of(Op op) { return op == INV ? 1 : binop(op) ? 2 : 0; }   // fresh bits: 0 a, 1 b, 2 a and b (b from set s + 32)
 
 // The exec entries (api/fp.hpp) on the process's region and team: the v4 rows above the inline range, where the
@@ -113,6 +127,181 @@ fxr v4_sqrt_x(limb *z, const fx *x, int64_t leps) noexcept {
     if (!sbn4::fp::sqrt(g_reg.exec(), r, z, *x, leps).ok()) std::abort();
     return r;
 }
+fxr v4_cbrt_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::cbrt(g_reg.exec(), r, z, *x, leps).ok()) std::abort();
+    return r;
+}
+fxr v4_exp_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::exp(g_reg.exec(), r, z, *x, leps).ok()) std::abort();
+    return r;
+}
+fxr v4_expm1_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::expm1(g_reg.exec(), r, z, *x, leps).ok()) std::abort();
+    return r;
+}
+// exp, expm1 with a basis of 7 or 13 primes (series v4b7, v4b13; lib libsbn/basis7, libsbn/basis13): built for the
+// point's k before its rows run (outside the timer; series/exp_basis.hpp), taken above the prime logs (4101 limbs)
+struct basis_slot {
+    unsigned n;
+    int64_t k = 0;
+    void *blk = nullptr;
+    sbn4::plan::fp_exp_basis v{};
+};
+basis_slot g_b7{7}, g_b13{13};
+void ensure_basis(basis_slot &b, int64_t k) {
+    if (b.k == k) return;
+    std::free(b.blk);
+    sbn4::series::exp_basis_plan p;
+    if (!sbn4::series::exp_basis_query(b.n, k, {0, 1}, p).ok()) std::abort();
+    b.blk = std::aligned_alloc(64, (p.bytes + 63) & ~uint64_t(63));
+    sbn4::series::exp_basis_build(p, g_reg.exec(), b.blk);
+    if (!sbn4::plan::fp_exp_basis_open(b.blk, p.bytes, b.v).ok()) std::abort();
+    b.k = k;
+}
+template <basis_slot &B> fxr v4_exp_b_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::exp(g_reg.exec(), r, z, *x, leps, B.v).ok()) std::abort();
+    return r;
+}
+template <basis_slot &B> fxr v4_expm1_b_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::expm1(g_reg.exec(), r, z, *x, leps, B.v).ok()) std::abort();
+    return r;
+}
+fxr v4_sin_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::sin(g_reg.exec(), r, z, *x, leps).ok()) std::abort();
+    return r;
+}
+fxr v4_cos_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::cos(g_reg.exec(), r, z, *x, leps).ok()) std::abort();
+    return r;
+}
+fxr v4_tan_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::tan(g_reg.exec(), r, z, *x, leps).ok()) std::abort();
+    return r;
+}
+fxr v4_atan_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::atan(g_reg.exec(), r, z, *x, leps).ok()) std::abort();
+    return r;
+}
+fxr v4_log_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::log(g_reg.exec(), r, z, *x, leps).ok()) std::abort();
+    return r;
+}
+fxr v4_log1p_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::log1p(g_reg.exec(), r, z, *x, leps).ok()) std::abort();
+    return r;
+}
+template <basis_slot &B> fxr v4_log_b_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::log(g_reg.exec(), r, z, *x, leps, B.v).ok()) std::abort();
+    return r;
+}
+template <basis_slot &B> fxr v4_log1p_b_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::log1p(g_reg.exec(), r, z, *x, leps, B.v).ok()) std::abort();
+    return r;
+}
+// sin, cos, tan, atan with a trig basis of 13 or 32 Gaussian primes (series v4b13, v4b32; lib libsbn/basis13,
+// libsbn/basis32): built for the point's k before its rows run (outside the timer; series/trig_basis.hpp), taken above
+// the S tier (504 limbs)
+struct trig_slot {
+    unsigned n;
+    int64_t k = 0;
+    void *blk = nullptr;
+    sbn4::plan::fp_trig_basis v{};
+};
+trig_slot g_tb13{13}, g_tb32{32};
+void ensure_trig_basis(trig_slot &b, int64_t k) {
+    if (b.k == k) return;
+    std::free(b.blk);
+    sbn4::series::trig_basis_plan p;
+    if (!sbn4::series::trig_basis_query(b.n, k, {0, 1}, p).ok()) std::abort();
+    b.blk = std::aligned_alloc(64, (p.bytes + 63) & ~uint64_t(63));
+    sbn4::series::trig_basis_build(p, g_reg.exec(), b.blk);
+    if (!sbn4::plan::fp_trig_basis_open(b.blk, p.bytes, b.v).ok()) std::abort();
+    b.k = k;
+}
+template <trig_slot &B> fxr v4_sin_b_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::sin(g_reg.exec(), r, z, *x, leps, B.v).ok()) std::abort();
+    return r;
+}
+template <trig_slot &B> fxr v4_cos_b_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::cos(g_reg.exec(), r, z, *x, leps, B.v).ok()) std::abort();
+    return r;
+}
+template <trig_slot &B> fxr v4_tan_b_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::tan(g_reg.exec(), r, z, *x, leps, B.v).ok()) std::abort();
+    return r;
+}
+template <trig_slot &B> fxr v4_atan_b_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::atan(g_reg.exec(), r, z, *x, leps, B.v).ok()) std::abort();
+    return r;
+}
+template <trig_slot &B> fxr v4_asin_b_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::asin(g_reg.exec(), r, z, *x, leps, B.v).ok()) std::abort();
+    return r;
+}
+template <trig_slot &B> fxr v4_acos_b_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::acos(g_reg.exec(), r, z, *x, leps, B.v).ok()) std::abort();
+    return r;
+}
+template <trig_slot &B> fxr v4_atan2_b_x(limb *z, const fx *y, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::atan2(g_reg.exec(), r, z, *y, *x, leps, B.v).ok()) std::abort();
+    return r;
+}
+fxr v4_asin_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::asin(g_reg.exec(), r, z, *x, leps).ok()) std::abort();
+    return r;
+}
+fxr v4_acos_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::acos(g_reg.exec(), r, z, *x, leps).ok()) std::abort();
+    return r;
+}
+fxr v4_atan2_x(limb *z, const fx *y, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::atan2(g_reg.exec(), r, z, *y, *x, leps).ok()) std::abort();
+    return r;
+}
+fxr v4_root7_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::root(g_reg.exec(), r, z, *x, 7, leps).ok()) std::abort();
+    return r;
+}
+fxr v4_pow_x(limb *z, const fx *x, const fx *y, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::fp::pow(g_reg.exec(), r, z, *x, *y, leps).ok()) std::abort();
+    return r;
+}
+template <sbn4::plan::fp_hyp_fn F> fxr v4_hyp_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::plan::fp_hyp_call(g_reg.exec(), r, z, *x, leps, F).ok()) std::abort();
+    return r;
+}
+template <sbn4::plan::fp_hyp_fn F, basis_slot &B> fxr v4_hyp_b_x(limb *z, const fx *x, int64_t leps) noexcept {
+    fxr r{};
+    if (!sbn4::plan::fp_hyp_call(g_reg.exec(), r, z, *x, leps, F, sbn4::plan::default_tuning(), &B.v).ok()) std::abort();
+    return r;
+}
+bool basis_row(const char *s) { return !strncmp(s, "v4b", 3); }
 
 // A row: the kernel (f / f2) to k = xfrom - 1, the exec entry (xf / xf2) from xfrom (0: none), to kmax; lib >= 0: a
 // competitor (fpcomp.h, made per point), its own copies of the operands and its own fresh bits.
@@ -123,7 +312,9 @@ const char *comp_series[] = {"mpfr", "arf", "nfloat", "mpf", "arb", "mp_real"};
 int64_t g_comp_kmax = 512;
 #if FPB_COMP
 int cop_of(Op op) {
-    static const int cop[] = {COMP_INV, COMP_DIV, COMP_SQRT, COMP_RSQRT, COMP_ADD, COMP_SUB, COMP_MUL, COMP_SQR};
+    static const int cop[] = {COMP_INV, COMP_DIV, COMP_SQRT, COMP_RSQRT, COMP_ADD, COMP_SUB, COMP_MUL, COMP_SQR, COMP_CBRT, COMP_EXP, COMP_EXPM1, COMP_LOG, COMP_LOG1P,
+                              COMP_SIN, COMP_COS, COMP_ATAN, COMP_TAN, COMP_ASIN, COMP_ACOS, COMP_ATAN2, COMP_SINH, COMP_COSH,
+                              COMP_TANH, COMP_ASINH, COMP_ACOSH, COMP_ATANH, COMP_ROOT7, COMP_POW};
     return cop[op];
 }
 #endif
@@ -148,6 +339,54 @@ const Row ROWS[] = {
     {"v4", SQRT, sbn4_fp_sqrt, nullptr, int64_t(1) << 22, v4_sqrt_x, nullptr, sbn4::plan::fp_inline_max + 1},
     {"v4", INV, sbn4_fp_inv, nullptr, int64_t(1) << 22, v4_inv_x, nullptr, sbn4::plan::fp_inline_max + 1},
     {"v4", RSQRT, sbn4_fp_rsqrt, nullptr, int64_t(1) << 22, v4_rsqrt_x, nullptr, sbn4::plan::fp_inline_max + 1},
+    {"v4", CBRT, sbn4_fp_cbrt, nullptr, int64_t(1) << 22, v4_cbrt_x, nullptr, sbn4::plan::fp_inline_max + 1},
+    {"v4", EXP, sbn4_fp_exp, nullptr, sbn4::plan::fp_exp_kmax(false), v4_exp_x, nullptr, sbn4::core::fp::exp_max_limbs + 1},
+    {"v4", EXPM1, sbn4_fp_expm1, nullptr, sbn4::plan::fp_exp_kmax(true), v4_expm1_x, nullptr, sbn4::core::fp::exp_max_limbs + 1},
+    {"v4b7", EXP, sbn4_fp_exp, nullptr, sbn4::plan::fp_exp_kmax(false), v4_exp_b_x<g_b7>, nullptr, sbn4::core::fp::exp_max_limbs + 1},
+    {"v4b13", EXP, sbn4_fp_exp, nullptr, sbn4::plan::fp_exp_kmax(false), v4_exp_b_x<g_b13>, nullptr, sbn4::core::fp::exp_max_limbs + 1},
+    {"v4b7", EXPM1, sbn4_fp_expm1, nullptr, sbn4::plan::fp_exp_kmax(true), v4_expm1_b_x<g_b7>, nullptr, sbn4::core::fp::exp_max_limbs + 1},
+    {"v4b13", EXPM1, sbn4_fp_expm1, nullptr, sbn4::plan::fp_exp_kmax(true), v4_expm1_b_x<g_b13>, nullptr, sbn4::core::fp::exp_max_limbs + 1},
+    {"v4", LOG, sbn4_fp_log, nullptr, sbn4::plan::fp_log_kmax(), v4_log_x, nullptr, sbn4::core::fp::log_max_limbs + 1},
+    {"v4", LOG1P, sbn4_fp_log1p, nullptr, sbn4::plan::fp_log_kmax(), v4_log1p_x, nullptr, sbn4::core::fp::log_max_limbs + 1},
+    {"v4b7", LOG, sbn4_fp_log, nullptr, sbn4::plan::fp_log_kmax(), v4_log_b_x<g_b7>, nullptr, sbn4::core::fp::log_max_limbs + 1},
+    {"v4b13", LOG, sbn4_fp_log, nullptr, sbn4::plan::fp_log_kmax(), v4_log_b_x<g_b13>, nullptr, sbn4::core::fp::log_max_limbs + 1},
+    {"v4b7", LOG1P, sbn4_fp_log1p, nullptr, sbn4::plan::fp_log_kmax(), v4_log1p_b_x<g_b7>, nullptr, sbn4::core::fp::log_max_limbs + 1},
+    {"v4b13", LOG1P, sbn4_fp_log1p, nullptr, sbn4::plan::fp_log_kmax(), v4_log1p_b_x<g_b13>, nullptr, sbn4::core::fp::log_max_limbs + 1},
+    {"v4", SIN, sbn4_fp_sin, nullptr, sbn4::plan::fp_trig_kmax(), v4_sin_x, nullptr, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4", COS, sbn4_fp_cos, nullptr, sbn4::plan::fp_trig_kmax(), v4_cos_x, nullptr, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4", ATAN, sbn4_fp_atan, nullptr, sbn4::plan::fp_trig_kmax(), v4_atan_x, nullptr, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4", TAN, sbn4_fp_tan, nullptr, sbn4::plan::fp_trig_kmax() - 1, v4_tan_x, nullptr, sbn4::core::fp::trig_max_limbs},
+    {"v4b13", SIN, sbn4_fp_sin, nullptr, sbn4::plan::fp_trig_kmax(), v4_sin_b_x<g_tb13>, nullptr, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4b32", SIN, sbn4_fp_sin, nullptr, sbn4::plan::fp_trig_kmax(), v4_sin_b_x<g_tb32>, nullptr, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4b13", COS, sbn4_fp_cos, nullptr, sbn4::plan::fp_trig_kmax(), v4_cos_b_x<g_tb13>, nullptr, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4b32", COS, sbn4_fp_cos, nullptr, sbn4::plan::fp_trig_kmax(), v4_cos_b_x<g_tb32>, nullptr, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4b13", ATAN, sbn4_fp_atan, nullptr, sbn4::plan::fp_trig_kmax(), v4_atan_b_x<g_tb13>, nullptr, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4b32", ATAN, sbn4_fp_atan, nullptr, sbn4::plan::fp_trig_kmax(), v4_atan_b_x<g_tb32>, nullptr, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4b13", TAN, sbn4_fp_tan, nullptr, sbn4::plan::fp_trig_kmax() - 1, v4_tan_b_x<g_tb13>, nullptr, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4b32", TAN, sbn4_fp_tan, nullptr, sbn4::plan::fp_trig_kmax() - 1, v4_tan_b_x<g_tb32>, nullptr, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4", ASIN, sbn4_fp_asin, nullptr, sbn4::plan::fp_trig_kmax(), v4_asin_x, nullptr, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4", ACOS, sbn4_fp_acos, nullptr, sbn4::plan::fp_trig_kmax() - 1, v4_acos_x, nullptr, sbn4::core::fp::trig_max_limbs},
+    {"v4", ATAN2, nullptr, sbn4_fp_atan2, sbn4::plan::fp_trig_kmax(), nullptr, v4_atan2_x, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4b13", ASIN, sbn4_fp_asin, nullptr, sbn4::plan::fp_trig_kmax(), v4_asin_b_x<g_tb13>, nullptr, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4b32", ASIN, sbn4_fp_asin, nullptr, sbn4::plan::fp_trig_kmax(), v4_asin_b_x<g_tb32>, nullptr, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4b13", ACOS, sbn4_fp_acos, nullptr, sbn4::plan::fp_trig_kmax() - 1, v4_acos_b_x<g_tb13>, nullptr, sbn4::core::fp::trig_max_limbs},
+    {"v4b32", ACOS, sbn4_fp_acos, nullptr, sbn4::plan::fp_trig_kmax() - 1, v4_acos_b_x<g_tb32>, nullptr, sbn4::core::fp::trig_max_limbs},
+    {"v4b13", ATAN2, nullptr, sbn4_fp_atan2, sbn4::plan::fp_trig_kmax(), nullptr, v4_atan2_b_x<g_tb13>, sbn4::core::fp::trig_max_limbs + 1},
+    {"v4", SINH, v4_hyp_x<sbn4::plan::fp_hyp_fn::sinh>, nullptr, sbn4::plan::fp_hyp_kmax()},
+    {"v4", COSH, v4_hyp_x<sbn4::plan::fp_hyp_fn::cosh>, nullptr, sbn4::plan::fp_hyp_kmax()},
+    {"v4", TANH, v4_hyp_x<sbn4::plan::fp_hyp_fn::tanh>, nullptr, sbn4::plan::fp_hyp_kmax()},
+    {"v4", ASINH, v4_hyp_x<sbn4::plan::fp_hyp_fn::asinh>, nullptr, sbn4::plan::fp_hyp_kmax()},
+    {"v4", ACOSH, v4_hyp_x<sbn4::plan::fp_hyp_fn::acosh>, nullptr, sbn4::plan::fp_hyp_kmax()},
+    {"v4", ATANH, v4_hyp_x<sbn4::plan::fp_hyp_fn::atanh>, nullptr, sbn4::plan::fp_hyp_kmax()},
+    {"v4", ROOT7, v4_root7_x, nullptr, sbn4::plan::fp_root_kmax()},
+    {"v4", POW, nullptr, v4_pow_x, sbn4::plan::fp_pow_kmax()},
+    {"v4b13", SINH, v4_hyp_b_x<sbn4::plan::fp_hyp_fn::sinh, g_b13>, nullptr, sbn4::plan::fp_hyp_kmax()},
+    {"v4b13", COSH, v4_hyp_b_x<sbn4::plan::fp_hyp_fn::cosh, g_b13>, nullptr, sbn4::plan::fp_hyp_kmax()},
+    {"v4b13", TANH, v4_hyp_b_x<sbn4::plan::fp_hyp_fn::tanh, g_b13>, nullptr, sbn4::plan::fp_hyp_kmax()},
+    {"v4b13", ASINH, v4_hyp_b_x<sbn4::plan::fp_hyp_fn::asinh, g_b13>, nullptr, sbn4::plan::fp_hyp_kmax()},
+    {"v4b13", ACOSH, v4_hyp_b_x<sbn4::plan::fp_hyp_fn::acosh, g_b13>, nullptr, sbn4::plan::fp_hyp_kmax()},
+    {"v4b13", ATANH, v4_hyp_b_x<sbn4::plan::fp_hyp_fn::atanh, g_b13>, nullptr, sbn4::plan::fp_hyp_kmax()},
+    {"v4b32", ATAN2, nullptr, sbn4_fp_atan2, sbn4::plan::fp_trig_kmax(), nullptr, v4_atan2_b_x<g_tb32>, sbn4::core::fp::trig_max_limbs + 1},
     {"v3", ADD, nullptr, sbn3f_add, 1 << 30},   {"v3", SUB, nullptr, sbn3f_sub, 1 << 30},
     {"v3", MUL, nullptr, sbn3f_mul, 234},       {"v3", SQR, sbn3f_sqr, nullptr, 234},   // v3-u52's S entries end at 234
     {"v3", DIV, nullptr, sbn3f_div, 512},       {"v3", SQRT, sbn3f_sqrt, nullptr, 512},
@@ -214,13 +453,28 @@ void make(Pool &p, Op op, int64_t n) {
             e = 1 + int64_t(rnd() & 1);
             const int64_t et = op == SQRT ? (e + 1) >> 1 : (2 - e) >> 1;
             p.leps[i] = 64 * (et - n) + 2;
+        } else if (op == CBRT) {   // every exponent residue mod 3 (x's top limb at the units, B or B^2: u = 22, 43, 64)
+            e = 1 + int64_t(rnd() % 3);
+            p.leps[i] = 64 * (1 - n) + 2;   // ceil(e / 3) = 1: n result limbs
+        } else if (op == ROOT7) {   // x in [2^63, 2^64): x^(1/7) in [2^9, 2^9.15), n limbs from the units
+            p.leps[i] = 64 * (1 - n) + 2;
+        } else if (op == POW) {   // x, y in [1/2, 1): x^y in (1/2, 1), n fraction limbs (the exp / log route)
+            e = 0;
+            p.leps[i] = 64 * -n + 2;
+        } else if (op == EXP || op == EXPM1 || op == LOG || op == LOG1P || op >= SIN) {   // x in [1/2,
+            // 1): exp(x) in [1.6, 2.8), expm1(x) in [0.6, 1.8): n limbs from the units; log(x) in (-0.7, 0), log1p(x) in
+            // [0.4, 0.7), sin, cos, atan, asin, acos, tan in (0, 1.6): n fraction limbs (tan, acos: n + 1 limbs from the units)
+            e = 0;   // (atan2(y, x), y and x in [1/2, 1): in (0.46, 1.11), n limbs from the units; cosh in [1.12, 1.55);
+                     // acosh: x in [1, 2), acosh in [0, 1.32))
+            if (op == ACOSH) A[n - 1] = 1, e = 1;
+            p.leps[i] = 64 * ((op == EXP || op == EXPM1 || op == ATAN2 || op == COSH || op == ACOSH ? 1 : 0) - n) + 2;
         } else if (op == ADD || op == SUB) {
             p.leps[i] = 64 * -n;
         } else {
             p.leps[i] = 64 * (2 - n) + 2;
         }
         p.a[i] = {A, e, uint64_t(n)};
-        p.b[i] = {B, 1, uint64_t(n)};
+        p.b[i] = {B, op == ATAN2 || op == POW ? 0 : 1, uint64_t(n)};
         p.ta[i] = A + n - 1;
         p.tb[i] = B + n - 1;
     }
@@ -229,6 +483,7 @@ void make(Pool &p, Op op, int64_t n) {
         for (int i = 0; i < P; ++i) {
             uint64_t t = rnd() | (uint64_t(1) << 63), u = rnd();
             if ((op == INV || op == DIV) && i == 0) t = ~uint64_t(0);
+            if (op == ACOSH) t = 1;   // (x stays in [1, 2))
             p.mut[size_t((s * P + i) * 2)] = t;
             p.mut[size_t((s * P + i) * 2 + 1)] = u;
         }
@@ -299,7 +554,7 @@ bool want_list(const char *env, const char *name) {
 // One point: labels of series s, cycles per call, the samples per call.
 void emit(const char *s, Op op, const char *mode, int64_t k, double cyc, double ghz, long calls, const std::vector<double> &reps,
           double cost) {
-    const bool lib = !strcmp(s, "v4") || !strcmp(s, "v3");
+    const bool lib = !strcmp(s, "v4") || !strcmp(s, "v3") || basis_row(s);
     std::printf("{\"t\":\"m\",\"s\":\"%s\",\"mode\":\"%s\",\"a\":{", s, mode);
     if (const fpb_ext_row *x = ext_of(s, op))
         std::printf("\"op\":\"%s\",\"lib\":\"%s\",\"ver\":\"%s\",\"code\":\"%s\",\"shape\":\"%s.same\"", method[op], x->lib,
@@ -313,22 +568,30 @@ void emit(const char *s, Op op, const char *mode, int64_t k, double cyc, double 
 #endif
     if (lib) {
         const bool v4 = s[1] == '4';
-        std::printf("\"op\":\"%s\",\"lib\":\"libsbn\",\"ver\":\"%s\",\"code\":\"%s\",\"shape\":\"%s.same\"", method[op],
+        std::printf("\"op\":\"%s\",\"lib\":\"libsbn%s%s\",\"ver\":\"%s\",\"code\":\"%s\",\"shape\":\"%s.same\"", method[op],
+                    basis_row(s) ? "/basis" : "", basis_row(s) ? s + 3 : "",
                     env_or(v4 ? "V4_VER" : "V3_VER", v4 ? "v4-fp" : "u52-head"), env_or(v4 ? "V4_CODE" : "V3_CODE", "-"),
                     op_name[op]);
     } else {
         std::printf("\"shape\":\"%s.same\"", op_name[op]);
     }
     std::printf("},\"x\":[%lld],\"cyc\":%.3f,\"ghz\":%.4f,\"clk\":\"aperf\",\"k\":%ld,", (long long)k, cyc, ghz, calls);
-    if (lib && s[1] == '4' && op != ADD && op != SUB && k > sbn4::plan::fp_inline_max) {   // the route's method, the product
+    if (lib && s[1] == '4' && op != ADD && op != SUB && op != EXP && op != EXPM1 && op != LOG && op != LOG1P && op < SIN && k > sbn4::plan::fp_inline_max) {   // the route's method, the product
         const sbn4::fp::mulshape sh{k, k, k, false};
         sbn4::plan::fp_plan pl;
         if (op == INV ? sbn4::plan::fp_inv_query(k, k, {0, g_width}, pl).ok()
             : op == RSQRT ? sbn4::plan::fp_rsqrt_query(k, k, {0, g_width}, pl).ok()
             : op == DIV ? sbn4::plan::fp_div_query(k, k, {0, g_width}, pl).ok()
             : op == SQRT ? sbn4::plan::fp_sqrt_query(k, k, {0, g_width}, pl).ok()
+            : op == CBRT ? sbn4::plan::fp_cbrt_query(k, k, {0, g_width}, pl).ok()
                           : sbn4::plan::fp_mul_query(sh, op == SQR, {0, g_width}, pl).ok()) {
             using sbn4::plan::fp_method;
+            if (op == CBRT) {   // (no route table: fp_describe does not describe its plans)
+                std::printf("\"facts\":{\"fp_method\":\"%s\",\"workers\":%u},",
+                            pl.method == uint8_t(fp_method::s_kernel) ? "S kernel" : "Newton levels on fp mul and fp div",
+                            unsigned(g_width));
+                goto done;
+            }
             const sbn4::plan::fp_info d = sbn4::plan::fp_describe(pl);
             const char *m = d.method == fp_method::s_kernel ? "S kernel" : d.method == fp_method::full ? "full product"
                           : d.method == fp_method::middle ? "middle product" : d.method == fp_method::newton ? "Newton ladder"
@@ -341,6 +604,7 @@ void emit(const char *s, Op op, const char *mode, int64_t k, double cyc, double 
                         sbn4::plan::mul_algorithm_name(d.product.algorithm), unsigned(d.product.width ? d.product.width : 1));
         }
     }
+done:
     std::printf("\"reps\":[");
     for (size_t i = 0; i < reps.size(); ++i) std::printf("%s%.2f", i ? "," : "", reps[i]);
     std::printf("],\"cost_s\":%.6f}\n", cost);
@@ -352,9 +616,10 @@ void emit_skip(const char *s, Op op, const char *mode, int64_t k, const char *wh
                     s, mode, method[op], x->lib, x->ver, x->code, op_name[op], (long long)k, why);
         return;
     }
-    std::printf("{\"t\":\"m\",\"s\":\"%s\",\"mode\":\"%s\",\"a\":{\"op\":\"%s\",\"lib\":\"libsbn\",\"ver\":\"%s\",\"code\":\"%s\","
+    std::printf("{\"t\":\"m\",\"s\":\"%s\",\"mode\":\"%s\",\"a\":{\"op\":\"%s\",\"lib\":\"libsbn%s%s\",\"ver\":\"%s\",\"code\":\"%s\","
                 "\"shape\":\"%s.same\"},\"x\":[%lld],\"skip\":\"%s\"}\n",
-                s, mode, method[op], env_or(s[1] == '4' ? "V4_VER" : "V3_VER", s[1] == '4' ? "v4-fp" : "u52-head"),
+                s, mode, method[op], basis_row(s) ? "/basis" : "", basis_row(s) ? s + 3 : "",
+                env_or(s[1] == '4' ? "V4_VER" : "V3_VER", s[1] == '4' ? "v4-fp" : "u52-head"),
                 env_or(s[1] == '4' ? "V4_CODE" : "V3_CODE", "-"), op_name[op], (long long)k, why);
 }
 
@@ -473,7 +738,7 @@ void time_op(Pool &p, Op op, int64_t k, bool hot, bool cold) {
     std::vector<const Row *> rows;
     for (const Row &r : ROWS) {
         if (r.op != op || !linked(r) || !want_list("ROWS", r.s)) continue;
-        if (k <= r.kmax && k > 512 && op != ADD && op != SUB) {   // pool and frame within the RAM budget
+        if (k <= r.kmax && k > 512 && op != ADD && op != SUB && op != EXP && op != EXPM1 && op != LOG && op != LOG1P && op < SIN) {   // pool and frame within the RAM budget
             sbn4::plan::fp_plan pl;
             const sbn4::fp::mulshape sh{k, k, k, false};
             const uint64_t pool = uint64_t(3) * uint64_t(P) * uint64_t(p.stride) * 8, budget = g_ram_budget;
@@ -481,6 +746,7 @@ void time_op(Pool &p, Op op, int64_t k, bool hot, bool cold) {
                          : op == RSQRT ? sbn4::plan::fp_rsqrt_query(k, k, {0, g_width}, pl).ok()
                          : op == DIV ? sbn4::plan::fp_div_query(k, k, {0, g_width}, pl).ok()
                          : op == SQRT ? sbn4::plan::fp_sqrt_query(k, k, {0, g_width}, pl).ok()
+                         : op == CBRT ? sbn4::plan::fp_cbrt_query(k, k, {0, g_width}, pl).ok()
                                        : sbn4::plan::fp_mul_query(sh, op == SQR, {0, g_width}, pl).ok();
             if (!q || (budget && pool + pl.frame_bytes + (uint64_t(64) << 20) > budget)) {
                 char why[160];
@@ -490,6 +756,21 @@ void time_op(Pool &p, Op op, int64_t k, bool hot, bool cold) {
                 if (hot) emit_skip(r.s, op, g_hot_mode, k, why);
                 continue;
             }
+        }
+        if (basis_row(r.s) && !trig_op(op) && k <= sbn4::plan::fp_exp_dioph_max()) {   // (below, the row would be v4's)
+            if (hot) emit_skip(r.s, op, g_hot_mode, k, "the basis is taken above the prime logs (4101 limbs)");
+            if (cold) emit_skip(r.s, op, "cold", k, "the basis is taken above the prime logs (4101 limbs)");
+            continue;
+        }
+        if (basis_row(r.s) && trig_op(op) && k <= sbn4::core::fp::trig_max_limbs) {
+            if (hot) emit_skip(r.s, op, g_hot_mode, k, "the trig basis is taken above the S tier (504 limbs)");
+            if (cold) emit_skip(r.s, op, "cold", k, "the trig basis is taken above the S tier (504 limbs)");
+            continue;
+        }
+        if (basis_row(r.s) && k <= r.kmax) {   // (outside the timer)
+            if (trig_op(op)) ensure_trig_basis(!strcmp(r.s, "v4b32") ? g_tb32 : g_tb13, k);
+            else ensure_basis(!strcmp(r.s, "v4b7") ? g_b7 : g_b13, op >= SINH ? sbn4::plan::fp_hyp_basis_k(k + 1) : k);   // (hyp: its pieces at the need + 4; the
+                                                                                                // need at most k + 1 here: the pools' tops)
         }
         if (k <= r.kmax) rows.push_back(&r);
         else {
@@ -518,12 +799,14 @@ void time_op(Pool &p, Op op, int64_t k, bool hot, bool cold) {
 #if FPB_COMP
     std::vector<Row> comp_rows;   // this point's competitors (fpcomp: the pool converted once, outside the timer)
     if (k <= g_comp_kmax) {
-        static const int cop[] = {COMP_INV, COMP_DIV, COMP_SQRT, COMP_RSQRT, COMP_ADD, COMP_SUB, COMP_MUL, COMP_SQR};
+        static const int cop[] = {COMP_INV, COMP_DIV, COMP_SQRT, COMP_RSQRT, COMP_ADD, COMP_SUB, COMP_MUL, COMP_SQR, COMP_CBRT, COMP_EXP, COMP_EXPM1, COMP_LOG, COMP_LOG1P,
+                              COMP_SIN, COMP_COS, COMP_ATAN, COMP_TAN, COMP_ASIN, COMP_ACOS, COMP_ATAN2, COMP_SINH, COMP_COSH,
+                              COMP_TANH, COMP_ASINH, COMP_ACOSH, COMP_ATANH, COMP_ROOT7, COMP_POW};
         bool any = false;
         for (int c = 0; c < COMP_NLIB; ++c) any |= want_list("ROWS", comp_series[c]);
         if (any) {
             comp_setup(reinterpret_cast<const comp_fx *>(p.a), reinterpret_cast<const comp_fx *>(p.b), P, long(k));
-            comp_mut_prepare(p.mut.data(), which, g_sets);
+            comp_mut_prepare(p.mut.data(), which, g_sets, op == ACOSH);
             for (int c = 0; c < COMP_NLIB; ++c) {
                 if (!want_list("ROWS", comp_series[c]) || !comp_has(c, cop[op])) continue;
                 // the same ABI (fpcomp.h: comp_fx / comp_fxr are fx / fxr), cast through the generic function type

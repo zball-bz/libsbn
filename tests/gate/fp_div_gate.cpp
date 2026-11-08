@@ -269,6 +269,54 @@ void stack_and_allocation() {
 
 }  // namespace
 
+// Contract 04 "边界指数": the divisor (and dividend) at the format's exponent ends and next to them (fpx::edge_exponents,
+// |e| to 2^55; inv's e_top = 1 - eb, div's ea - eb + 1), at k = 1, 7, 64, 300, 512 with short, equal and long operands,
+// against the exact value; leps on the result's scale where contract 04 admits it (|leps| <= 2^61; the rest counted).
+uint64_t edge_cases = 0, edge_outside = 0, edge_beyond = 0;
+void exponent_edges(bool slow) {
+    unsigned shape = 0;
+    for (int64_t k : {int64_t(1), int64_t(7), int64_t(64), int64_t(300), int64_t(512)}) {
+        const size_t uk = size_t(k);
+        for (int64_t eb : edge_exponents) {
+            const size_t lens[] = {1, uk, 2 * uk + 1, uk + 2};
+            const size_t nb = lens[shape % 4];
+            const vec d = digits(nb, top_with(unsigned(1 + R.below(64))), shape++ % 6);
+            const __int128 L = __int128(64) * (1 - eb - k) + 2 + int64_t(R.below(64));
+            if (!leps_admitted(L)) {
+                ++edge_outside;
+                continue;
+            }
+            const fx b{d.data(), eb, uint64_t(nb) | (R.below(2) ? sbn4::fp::sign_bit : 0)};
+            one(nullptr, b, int64_t(L), "exponent edge");
+            ++edge_cases;
+            edge_beyond += 1 - eb > edge_max;
+        }
+        const size_t lens[][2] = {{uk, uk}, {1, uk + 2}, {2 * uk + 1, uk}, {uk + 3, 1}, {1, 1}};
+        for (int64_t ea : edge_exponents)
+            for (int64_t eb : edge_exponents) {
+                if (slow && shape % 3) {
+                    ++shape;
+                    continue;
+                }
+                const size_t na = lens[shape % 5][0], nb = lens[shape % 5][1];
+                const vec da = digits(na, top_with(unsigned(1 + R.below(64))), shape % 6);
+                const vec db = digits(nb, top_with(unsigned(1 + R.below(64))), (shape + 1) % 6);
+                ++shape;
+                const __int128 L = __int128(64) * (ea - eb + 1 - k) + 2 + int64_t(R.below(64));
+                if (!leps_admitted(L)) {
+                    ++edge_outside;
+                    continue;
+                }
+                const fx a{da.data(), ea, uint64_t(na) | (R.below(2) ? sbn4::fp::sign_bit : 0)};
+                const fx b{db.data(), eb, uint64_t(nb) | (R.below(2) ? sbn4::fp::sign_bit : 0)};
+                one(&a, b, int64_t(L), "exponent edge");
+                ++edge_cases;
+                edge_beyond += ea - eb > edge_max || ea - eb < -edge_max;
+            }
+    }
+    (void)slow;
+}
+
 int main() {
     const double t0 = gate::seconds();
     std::vector<int64_t> ks;
@@ -304,6 +352,12 @@ int main() {
             for (unsigned ld : {0u, 1u, 62u, 63u}) climb(false, k, ld, k <= 24 ? 400 : 24);
     }
     stack_and_allocation();
+    const double t1 = gate::seconds();
+    exponent_edges(slow);
+    CHECK(edge_cases > 300 && edge_beyond > 0);
+    std::printf("fp_div_gate: exponent edges (|e| to 2^55): %llu cases (%llu results beyond B^(+-2^55)), %llu outside |leps| "
+                "<= 2^61 not made, %.2f s\n", (unsigned long long)edge_cases, (unsigned long long)edge_beyond,
+                (unsigned long long)edge_outside, gate::seconds() - t1);
     for (unsigned i = 0; i < 4; ++i)
         std::printf("fp_div_gate: inv %s worst |error| / 2^leps %.4f (k %lld ld %u)\n", (const char *[]){"k <= 3", "k 4..16", "k 17..256", "k 257..512"}[i],
                     worst_inv[i].r, (long long)worst_inv[i].k, worst_inv[i].ld);

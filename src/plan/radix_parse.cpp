@@ -54,10 +54,10 @@ void add_use(ladder_uses &u, unsigned k, size_t hn, uint64_t times) noexcept {
 void count_uses(const geometry &g, uint64_t digits, ladder_uses &u) noexcept {
     if (digits <= leaf_digits) return;
     const unsigned k = split_of(digits);
-    const uint64_t low = cr::fragment_digits << k;
+    const uint64_t low = uint64_t(cr::fragment_digits) << k;
     add_use(u, k, g.value(digits - low), 1);
     // the perfect low subtree of 2^k fragments: 2^(k - 1 - j) products by P(2^j), j = 1 .. k - 1 (2 fragments: a leaf)
-    for (unsigned j = 1; j < k; ++j) add_use(u, j, g.value(cr::fragment_digits << j), uint64_t(1) << (k - 1 - j));
+    for (unsigned j = 1; j < k; ++j) add_use(u, j, g.value(uint64_t(cr::fragment_digits) << j), uint64_t(1) << (k - 1 - j));
     count_uses(g, digits - low, u);
 }
 void plan_ladder(const geometry &g, uint64_t digits, const mul_rule &rule, stored_ladder &st) noexcept {
@@ -89,7 +89,8 @@ void plan_ladder(const geometry &g, uint64_t digits, const mul_rule &rule, store
 uint64_t product_bytes(const geometry &g, size_t hn, unsigned k, const stored_ladder &st, const mul_rule &rule,
                        unsigned w) noexcept {
     const size_t pn = g.power(k);
-    const mul_rule rw{rule.tu, w, rule.lean};
+    mul_rule rw = rule;   // (beyond kept: a query's)
+    rw.threads = w;
     return limbs_bytes(hn + pn) +
            (w == 1 && st.on[k] ? st.sp[k].apply_bytes : mul_need_of(std::max(hn, pn), std::min(hn, pn), false, rw).frame);
 }
@@ -119,7 +120,7 @@ uint64_t node_bytes(const geometry &g, uint64_t digits, unsigned w, const mul_ru
                     const stored_ladder &st) noexcept {
     if (digits <= leaf_digits) return 0;
     const unsigned k = split_of(digits);
-    const uint64_t low = cr::fragment_digits << k, high = digits - low;
+    const uint64_t low = uint64_t(cr::fragment_digits) << k, high = digits - low;
     const size_t hn = g.value(high);
     const uint64_t prod = product_bytes(g, hn, k, st, rule, w);
     if (forks(hn, w)) {
@@ -151,7 +152,7 @@ void frames_of(const geometry &g, unsigned top, unsigned W, bool one_width, cons
     for (unsigned wi = 0; wi < f.nw; ++wi) {
         const unsigned w = f.widths[wi];
         for (unsigned k = 0; k <= top; ++k) {
-            const uint64_t digits = cr::fragment_digits << k;
+            const uint64_t digits = uint64_t(cr::fragment_digits) << k;
             if (digits <= leaf_digits) {
                 f.perfect[wi][k] = 0;
                 continue;
@@ -212,7 +213,7 @@ template <bool Stored> struct parse_fork {
 template <bool Stored> bool node(const run &r, const exec &e, limb *out, uint64_t at, uint64_t count) noexcept {
     if (count <= leaf_digits) return cr::parse_integer_blocks(out, r.g.value(count), r.digits + at, count, leaf_digits, r.dp);
     const unsigned k = split_of(count);
-    const uint64_t low = cr::fragment_digits << k, high = count - low;
+    const uint64_t low = uint64_t(cr::fragment_digits) << k, high = count - low;
     const size_t n = r.g.value(count), ln = r.g.value(low), hn = r.g.value(high), pn = r.g.power(k);
     const unsigned w = width_of(e);
     const mul_rule rule{r.rule.tu, w, r.rule.lean};

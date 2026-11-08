@@ -71,6 +71,14 @@ void comp_setup(const comp_fx *a, const comp_fx *b, int slots, long nout_limbs) 
 }
 
 int comp_has(int lib, int op) {
+    if (op == COMP_CBRT || op == COMP_ROOT7) return lib == COMP_MPFR || lib == COMP_ARB || lib == COMP_MPREAL;
+    if (op == COMP_POW) return lib == COMP_MPFR || lib == COMP_ARB;
+    if (op == COMP_EXP) return lib == COMP_MPFR || lib == COMP_ARB || lib == COMP_MPREAL || (lib == COMP_NFLOAT && nok);
+    if (op == COMP_EXPM1) return lib == COMP_MPFR || lib == COMP_ARB || (lib == COMP_NFLOAT && nok);
+    if (op == COMP_LOG) return lib == COMP_MPFR || lib == COMP_ARB || lib == COMP_MPREAL || (lib == COMP_NFLOAT && nok);
+    if (op == COMP_LOG1P) return lib == COMP_MPFR || lib == COMP_ARB || (lib == COMP_NFLOAT && nok);
+    if (op == COMP_SIN || op == COMP_COS || op == COMP_ATAN) return lib == COMP_MPFR || lib == COMP_ARB || lib == COMP_MPREAL;
+    if (op == COMP_TAN || op == COMP_ASIN || op == COMP_ACOS || op == COMP_ATAN2 || (op >= COMP_SINH && op <= COMP_ATANH)) return lib == COMP_MPFR || lib == COMP_ARB;
     if (lib == COMP_NFLOAT) return nok;
     if (lib == COMP_MPF) return op != COMP_RSQRT;
     return lib >= 0 && lib < COMP_NLIB;
@@ -100,6 +108,43 @@ U(arf_rsqrt_, arf_rsqrt(fz[i], fa[i], prec, ARF_RND_DOWN))
 U(nfloat_rsqrt_, nfloat_rsqrt(nz[i], na[i], nctx))
 U(arb_rsqrt_, arb_rsqrt(xz[i], xa[i], prec))
 U(mpreal_rsqrt_, mp_real_rsqrt(rz[i], ra[i], nout))
+U(mpfr_cbrt_, mpfr_cbrt(mz[i], ma[i], MPFR_RNDZ))
+U(arb_cbrt_, arb_root_ui(xz[i], xa[i], 3, prec))
+U(mpreal_cbrt_, mp_real_root_ui(rz[i], ra[i], 3, nout))
+U(mpfr_root7_, mpfr_rootn_ui(mz[i], ma[i], 7, MPFR_RNDZ))
+U(arb_root7_, arb_root_ui(xz[i], xa[i], 7, prec))
+U(mpreal_root7_, mp_real_root_ui(rz[i], ra[i], 7, nout))
+B(mpfr_pow_, mpfr_pow(mz[i], ma[i], mb[i], MPFR_RNDZ))
+B(arb_pow_, arb_pow(xz[i], xa[i], xb[i], prec))
+U(mpfr_exp_, mpfr_exp(mz[i], ma[i], MPFR_RNDZ))
+U(arb_exp_, arb_exp(xz[i], xa[i], prec))
+U(nfloat_exp_, nfloat_exp(nz[i], na[i], nctx))
+U(mpreal_exp_, mp_real_exp_bits(rz[i], ra[i], prec))
+U(mpfr_expm1_, mpfr_expm1(mz[i], ma[i], MPFR_RNDZ))
+U(arb_expm1_, arb_expm1(xz[i], xa[i], prec))
+U(nfloat_expm1_, nfloat_expm1(nz[i], na[i], nctx))
+U(mpfr_log_, mpfr_log(mz[i], ma[i], MPFR_RNDZ))
+U(arb_log_, arb_log(xz[i], xa[i], prec))
+U(nfloat_log_, nfloat_log(nz[i], na[i], nctx))
+U(mpreal_log_, mp_real_log_bits(rz[i], ra[i], prec))
+U(mpfr_log1p_, mpfr_log1p(mz[i], ma[i], MPFR_RNDZ))
+U(arb_log1p_, arb_log1p(xz[i], xa[i], prec))
+U(mpfr_sin_, mpfr_sin(mz[i], ma[i], MPFR_RNDZ))
+U(arb_sin_, arb_sin(xz[i], xa[i], prec))
+U(mpreal_sin_, mp_real_sin_cos_bits(rz[i], NULL, ra[i], prec))
+U(mpfr_cos_, mpfr_cos(mz[i], ma[i], MPFR_RNDZ))
+U(arb_cos_, arb_cos(xz[i], xa[i], prec))
+U(mpreal_cos_, mp_real_sin_cos_bits(NULL, rz[i], ra[i], prec))
+U(mpfr_atan_, mpfr_atan(mz[i], ma[i], MPFR_RNDZ))
+U(arb_atan_, arb_atan(xz[i], xa[i], prec))
+U(mpreal_atan_, mp_real_atan_bits(rz[i], ra[i], prec))
+U(mpfr_tan_, mpfr_tan(mz[i], ma[i], MPFR_RNDZ))
+U(arb_tan_, arb_tan(xz[i], xa[i], prec))
+U(mpfr_asin_, mpfr_asin(mz[i], ma[i], MPFR_RNDZ))
+U(arb_asin_, arb_asin(xz[i], xa[i], prec))
+U(mpfr_acos_, mpfr_acos(mz[i], ma[i], MPFR_RNDZ))
+U(arb_acos_, arb_acos(xz[i], xa[i], prec))
+U(nfloat_log1p_, nfloat_log1p(nz[i], na[i], nctx))
 U(mpfr_sqr_, mpfr_sqr(mz[i], ma[i], MPFR_RNDZ))
 U(arf_sqr_, arf_mul(fz[i], fa[i], fa[i], prec, ARF_RND_DOWN))
 U(nfloat_sqr_, nfloat_sqr(nz[i], na[i], nctx))
@@ -111,6 +156,20 @@ B(arf_div_, arf_div(fz[i], fa[i], fb[i], prec, ARF_RND_DOWN))
 B(nfloat_div_, nfloat_div(nz[i], na[i], nb[i], nctx))
 B(mpf_div_, mpf_div(pz[i], pa[i], pb[i]))
 B(arb_div_, arb_div(xz[i], xa[i], xb[i], prec))
+B(mpfr_atan2_, mpfr_atan2(mz[i], ma[i], mb[i], MPFR_RNDZ))
+B(arb_atan2_, arb_atan2(xz[i], xa[i], xb[i], prec))
+U(mpfr_sinh_, mpfr_sinh(mz[i], ma[i], MPFR_RNDZ))
+U(arb_sinh_, arb_sinh(xz[i], xa[i], prec))
+U(mpfr_cosh_, mpfr_cosh(mz[i], ma[i], MPFR_RNDZ))
+U(arb_cosh_, arb_cosh(xz[i], xa[i], prec))
+U(mpfr_tanh_, mpfr_tanh(mz[i], ma[i], MPFR_RNDZ))
+U(arb_tanh_, arb_tanh(xz[i], xa[i], prec))
+U(mpfr_asinh_, mpfr_asinh(mz[i], ma[i], MPFR_RNDZ))
+U(arb_asinh_, arb_asinh(xz[i], xa[i], prec))
+U(mpfr_acosh_, mpfr_acosh(mz[i], ma[i], MPFR_RNDZ))
+U(arb_acosh_, arb_acosh(xz[i], xa[i], prec))
+U(mpfr_atanh_, mpfr_atanh(mz[i], ma[i], MPFR_RNDZ))
+U(arb_atanh_, arb_atanh(xz[i], xa[i], prec))
 B(mpreal_div_, mp_real_div(rz[i], ra[i], rb[i], nout))
 B(mpfr_add_, mpfr_add(mz[i], ma[i], mb[i], MPFR_RNDZ))
 B(arf_add_, arf_add(fz[i], fa[i], fb[i], prec, ARF_RND_DOWN))
@@ -158,6 +217,57 @@ int comp_round(int lib, int op) {
     case COMP_RSQRT * 8 + COMP_NFLOAT: LOOP(nfloat_rsqrt(nz[i], na[i], nctx))
     case COMP_RSQRT * 8 + COMP_ARB: LOOP(arb_rsqrt(xz[i], xa[i], prec))
     case COMP_RSQRT * 8 + COMP_MPREAL: LOOP(mp_real_rsqrt(rz[i], ra[i], nout))
+    case COMP_CBRT * 8 + COMP_MPFR: LOOP(mpfr_cbrt(mz[i], ma[i], MPFR_RNDZ))
+    case COMP_CBRT * 8 + COMP_ARB: LOOP(arb_root_ui(xz[i], xa[i], 3, prec))
+    case COMP_CBRT * 8 + COMP_MPREAL: LOOP(mp_real_root_ui(rz[i], ra[i], 3, nout))
+    case COMP_EXP * 8 + COMP_MPFR: LOOP(mpfr_exp(mz[i], ma[i], MPFR_RNDZ))
+    case COMP_EXP * 8 + COMP_ARB: LOOP(arb_exp(xz[i], xa[i], prec))
+    case COMP_EXP * 8 + COMP_NFLOAT: LOOP(nfloat_exp(nz[i], na[i], nctx))
+    case COMP_EXP * 8 + COMP_MPREAL: LOOP(mp_real_exp_bits(rz[i], ra[i], prec))
+    case COMP_EXPM1 * 8 + COMP_MPFR: LOOP(mpfr_expm1(mz[i], ma[i], MPFR_RNDZ))
+    case COMP_EXPM1 * 8 + COMP_ARB: LOOP(arb_expm1(xz[i], xa[i], prec))
+    case COMP_EXPM1 * 8 + COMP_NFLOAT: LOOP(nfloat_expm1(nz[i], na[i], nctx))
+    case COMP_LOG * 8 + COMP_MPFR: LOOP(mpfr_log(mz[i], ma[i], MPFR_RNDZ))
+    case COMP_LOG * 8 + COMP_ARB: LOOP(arb_log(xz[i], xa[i], prec))
+    case COMP_LOG * 8 + COMP_NFLOAT: LOOP(nfloat_log(nz[i], na[i], nctx))
+    case COMP_LOG * 8 + COMP_MPREAL: LOOP(mp_real_log_bits(rz[i], ra[i], prec))
+    case COMP_LOG1P * 8 + COMP_MPFR: LOOP(mpfr_log1p(mz[i], ma[i], MPFR_RNDZ))
+    case COMP_LOG1P * 8 + COMP_ARB: LOOP(arb_log1p(xz[i], xa[i], prec))
+    case COMP_LOG1P * 8 + COMP_NFLOAT: LOOP(nfloat_log1p(nz[i], na[i], nctx))
+    case COMP_SIN * 8 + COMP_MPFR: LOOP(mpfr_sin(mz[i], ma[i], MPFR_RNDZ))
+    case COMP_SIN * 8 + COMP_ARB: LOOP(arb_sin(xz[i], xa[i], prec))
+    case COMP_SIN * 8 + COMP_MPREAL: LOOP(mp_real_sin_cos_bits(rz[i], NULL, ra[i], prec))
+    case COMP_COS * 8 + COMP_MPFR: LOOP(mpfr_cos(mz[i], ma[i], MPFR_RNDZ))
+    case COMP_COS * 8 + COMP_ARB: LOOP(arb_cos(xz[i], xa[i], prec))
+    case COMP_COS * 8 + COMP_MPREAL: LOOP(mp_real_sin_cos_bits(NULL, rz[i], ra[i], prec))
+    case COMP_ATAN * 8 + COMP_MPFR: LOOP(mpfr_atan(mz[i], ma[i], MPFR_RNDZ))
+    case COMP_ATAN * 8 + COMP_ARB: LOOP(arb_atan(xz[i], xa[i], prec))
+    case COMP_ATAN * 8 + COMP_MPREAL: LOOP(mp_real_atan_bits(rz[i], ra[i], prec))
+    case COMP_TAN * 8 + COMP_MPFR: LOOP(mpfr_tan(mz[i], ma[i], MPFR_RNDZ))
+    case COMP_TAN * 8 + COMP_ARB: LOOP(arb_tan(xz[i], xa[i], prec))
+    case COMP_ASIN * 8 + COMP_MPFR: LOOP(mpfr_asin(mz[i], ma[i], MPFR_RNDZ))
+    case COMP_ASIN * 8 + COMP_ARB: LOOP(arb_asin(xz[i], xa[i], prec))
+    case COMP_ACOS * 8 + COMP_MPFR: LOOP(mpfr_acos(mz[i], ma[i], MPFR_RNDZ))
+    case COMP_ACOS * 8 + COMP_ARB: LOOP(arb_acos(xz[i], xa[i], prec))
+    case COMP_ATAN2 * 8 + COMP_MPFR: LOOP(mpfr_atan2(mz[i], ma[i], mb[i], MPFR_RNDZ))
+    case COMP_ATAN2 * 8 + COMP_ARB: LOOP(arb_atan2(xz[i], xa[i], xb[i], prec))
+    case COMP_SINH * 8 + COMP_MPFR: LOOP(mpfr_sinh(mz[i], ma[i], MPFR_RNDZ))
+    case COMP_SINH * 8 + COMP_ARB: LOOP(arb_sinh(xz[i], xa[i], prec))
+    case COMP_COSH * 8 + COMP_MPFR: LOOP(mpfr_cosh(mz[i], ma[i], MPFR_RNDZ))
+    case COMP_COSH * 8 + COMP_ARB: LOOP(arb_cosh(xz[i], xa[i], prec))
+    case COMP_TANH * 8 + COMP_MPFR: LOOP(mpfr_tanh(mz[i], ma[i], MPFR_RNDZ))
+    case COMP_TANH * 8 + COMP_ARB: LOOP(arb_tanh(xz[i], xa[i], prec))
+    case COMP_ASINH * 8 + COMP_MPFR: LOOP(mpfr_asinh(mz[i], ma[i], MPFR_RNDZ))
+    case COMP_ASINH * 8 + COMP_ARB: LOOP(arb_asinh(xz[i], xa[i], prec))
+    case COMP_ACOSH * 8 + COMP_MPFR: LOOP(mpfr_acosh(mz[i], ma[i], MPFR_RNDZ))
+    case COMP_ACOSH * 8 + COMP_ARB: LOOP(arb_acosh(xz[i], xa[i], prec))
+    case COMP_ATANH * 8 + COMP_MPFR: LOOP(mpfr_atanh(mz[i], ma[i], MPFR_RNDZ))
+    case COMP_ATANH * 8 + COMP_ARB: LOOP(arb_atanh(xz[i], xa[i], prec))
+    case COMP_ROOT7 * 8 + COMP_MPFR: LOOP(mpfr_rootn_ui(mz[i], ma[i], 7, MPFR_RNDZ))
+    case COMP_ROOT7 * 8 + COMP_ARB: LOOP(arb_root_ui(xz[i], xa[i], 7, prec))
+    case COMP_ROOT7 * 8 + COMP_MPREAL: LOOP(mp_real_root_ui(rz[i], ra[i], 7, nout))
+    case COMP_POW * 8 + COMP_MPFR: LOOP(mpfr_pow(mz[i], ma[i], mb[i], MPFR_RNDZ))
+    case COMP_POW * 8 + COMP_ARB: LOOP(arb_pow(xz[i], xa[i], xb[i], prec))
     case COMP_ADD * 8 + COMP_MPFR: LOOP(mpfr_add(mz[i], ma[i], mb[i], MPFR_RNDZ))
     case COMP_ADD * 8 + COMP_ARF: LOOP(arf_add(fz[i], fa[i], fb[i], prec, ARF_RND_DOWN))
     case COMP_ADD * 8 + COMP_NFLOAT: LOOP(nfloat_add(nz[i], na[i], nb[i], nctx))
@@ -187,21 +297,46 @@ int comp_round(int lib, int op) {
 }
 #undef LOOP
 comp_fn comp_fn_of(int lib, int op) {
-    static const comp_fn t[4][COMP_NLIB] = {
+    static const comp_fn t[22][COMP_NLIB] = {
         {mpfr_sqr_, arf_sqr_, nfloat_sqr_, mpf_sqr_, arb_sqr_, mpreal_sqr_},
         {mpfr_inv_, arf_inv_, nfloat_inv_, mpf_inv_, arb_inv_, mpreal_inv_},
         {mpfr_sqrt_, arf_sqrt_, nfloat_sqrt_, mpf_sqrt_, arb_sqrt_, mpreal_sqrt_},
-        {mpfr_rsqrt_, arf_rsqrt_, nfloat_rsqrt_, 0, arb_rsqrt_, mpreal_rsqrt_}};
-    const int r = op == COMP_SQR ? 0 : op == COMP_INV ? 1 : op == COMP_SQRT ? 2 : op == COMP_RSQRT ? 3 : -1;
+        {mpfr_rsqrt_, arf_rsqrt_, nfloat_rsqrt_, 0, arb_rsqrt_, mpreal_rsqrt_},
+        {mpfr_cbrt_, 0, 0, 0, arb_cbrt_, mpreal_cbrt_},
+        {mpfr_exp_, 0, nfloat_exp_, 0, arb_exp_, mpreal_exp_},
+        {mpfr_expm1_, 0, nfloat_expm1_, 0, arb_expm1_, 0},
+        {mpfr_log_, 0, nfloat_log_, 0, arb_log_, mpreal_log_},
+        {mpfr_log1p_, 0, nfloat_log1p_, 0, arb_log1p_, 0},
+        {mpfr_sin_, 0, 0, 0, arb_sin_, mpreal_sin_},
+        {mpfr_cos_, 0, 0, 0, arb_cos_, mpreal_cos_},
+        {mpfr_atan_, 0, 0, 0, arb_atan_, mpreal_atan_},
+        {mpfr_tan_, 0, 0, 0, arb_tan_, 0},
+        {mpfr_asin_, 0, 0, 0, arb_asin_, 0},
+        {mpfr_acos_, 0, 0, 0, arb_acos_, 0},
+        {mpfr_sinh_, 0, 0, 0, arb_sinh_, 0},
+        {mpfr_cosh_, 0, 0, 0, arb_cosh_, 0},
+        {mpfr_tanh_, 0, 0, 0, arb_tanh_, 0},
+        {mpfr_asinh_, 0, 0, 0, arb_asinh_, 0},
+        {mpfr_acosh_, 0, 0, 0, arb_acosh_, 0},
+        {mpfr_atanh_, 0, 0, 0, arb_atanh_, 0},
+        {mpfr_root7_, 0, 0, 0, arb_root7_, mpreal_root7_}};
+    const int r = op == COMP_SQR ? 0 : op == COMP_INV ? 1 : op == COMP_SQRT ? 2 : op == COMP_RSQRT ? 3 : op == COMP_CBRT ? 4
+                : op == COMP_EXP ? 5 : op == COMP_EXPM1 ? 6 : op == COMP_LOG ? 7 : op == COMP_LOG1P ? 8
+                : op == COMP_SIN ? 9 : op == COMP_COS ? 10 : op == COMP_ATAN ? 11 : op == COMP_TAN ? 12
+                : op == COMP_ASIN ? 13 : op == COMP_ACOS ? 14 : op == COMP_ROOT7 ? 21
+                : op >= COMP_SINH && op <= COMP_ATANH ? 15 + (op - COMP_SINH) : -1;
     return r < 0 || lib < 0 || lib >= COMP_NLIB ? 0 : t[r][lib];
 }
 comp_fn2 comp_fn2_of(int lib, int op) {
-    static const comp_fn2 t[4][COMP_NLIB] = {
+    static const comp_fn2 t[6][COMP_NLIB] = {
         {mpfr_add_, arf_add_, nfloat_add_, mpf_add_, arb_add_, mpreal_add_},
         {mpfr_sub_, arf_sub_, nfloat_sub_, mpf_sub_, arb_sub_, mpreal_sub_},
         {mpfr_mul_, arf_mul_, nfloat_mul_, mpf_mul_, arb_mul_, mpreal_mul_},
-        {mpfr_div_, arf_div_, nfloat_div_, mpf_div_, arb_div_, mpreal_div_}};
-    const int r = op == COMP_ADD ? 0 : op == COMP_SUB ? 1 : op == COMP_MUL ? 2 : op == COMP_DIV ? 3 : -1;
+        {mpfr_div_, arf_div_, nfloat_div_, mpf_div_, arb_div_, mpreal_div_},
+        {mpfr_atan2_, 0, 0, 0, arb_atan2_, 0},
+        {mpfr_pow_, 0, 0, 0, arb_pow_, 0}};
+    const int r = op == COMP_ADD ? 0 : op == COMP_SUB ? 1 : op == COMP_MUL ? 2 : op == COMP_DIV ? 3 : op == COMP_ATAN2 ? 4
+                : op == COMP_POW ? 5 : -1;
     return r < 0 || lib < 0 || lib >= COMP_NLIB ? 0 : t[r][lib];
 }
 
@@ -209,7 +344,7 @@ comp_fn2 comp_fn2_of(int lib, int op) {
 static const uint64_t *mut_tab;
 static unsigned mut_rc[COMP_NLIB];
 static uint64_t *mtop[COMP_NLIB][P], *mtopb[COMP_NLIB][P];
-static int mut_two, mut_both, mut_sets = 64;
+static int mut_two, mut_both, mut_units, mut_sets = 64;
 static void side_tops(int which, uint64_t *(*mt)[P]) {
     for (int i = 0; i < np; ++i) {
         { mpfr_ptr x = which ? mb[i] : ma[i]; long sz = (long)((mpfr_get_prec(x) + 63) / 64); mt[COMP_MPFR][i] = (uint64_t *)x->_mpfr_d + sz - 1; }
@@ -220,8 +355,9 @@ static void side_tops(int which, uint64_t *(*mt)[P]) {
         { mp_real_ptr r = which ? rb[i] : ra[i]; mt[COMP_MPREAL][i] = (uint64_t *)r->d + r->size - 1; }
     }
 }
-void comp_mut_prepare(const uint64_t *tab, int which, int sets) {
+void comp_mut_prepare(const uint64_t *tab, int which, int sets, int units) {
     mut_tab = tab;
+    mut_units = units;
     mut_sets = sets;
     mut_two = nout >= 2;
     mut_both = which == 2;
@@ -230,16 +366,23 @@ void comp_mut_prepare(const uint64_t *tab, int which, int sets) {
     side_tops(which == 2 ? 0 : which, mtop);
     if (which == 2) side_tops(1, mtopb);
 }
-static void put(uint64_t **t, const uint64_t *m) {
+static void put(uint64_t **t, const uint64_t *m, int bitnorm) {
     if (!t[0]) return;
-    if (mut_two) for (int i = 0; i < np; ++i) { t[i][0] = m[2 * i]; t[i][-1] = m[2 * i + 1]; }
+    if (mut_units && bitnorm)   /* 1 + u 2^-64 normalized to the top bit (comp_mut_prepare; one limb: its top 63 bits) */
+        for (int i = 0; i < np; ++i) {
+            const uint64_t u = m[2 * i + 1];
+            t[i][0] = (1ull << 63) | (u >> 1);
+            if (mut_two) t[i][-1] = (u << 63) | (t[i][-1] & ~(1ull << 63));
+        }
+    else if (mut_two) for (int i = 0; i < np; ++i) { t[i][0] = m[2 * i]; t[i][-1] = m[2 * i + 1]; }
     else for (int i = 0; i < np; ++i) t[i][0] = m[2 * i];
 }
 void comp_mut_apply(int lib, int s) {
     if (!mut_tab) return;
     const unsigned m = (unsigned)mut_sets - 1;
-    put(mtop[lib], mut_tab + (size_t)((unsigned)s & m) * (2 * np));
-    if (mut_both) put(mtopb[lib], mut_tab + (size_t)(((unsigned)s + m / 2 + 1) & m) * (2 * np));
+    const int bitnorm = lib == COMP_MPFR || lib == COMP_ARF || lib == COMP_ARB || lib == COMP_NFLOAT;
+    put(mtop[lib], mut_tab + (size_t)((unsigned)s & m) * (2 * np), bitnorm);
+    if (mut_both) put(mtopb[lib], mut_tab + (size_t)(((unsigned)s + m / 2 + 1) & m) * (2 * np), bitnorm);
 }
 void comp_mut_next(int lib) { comp_mut_apply(lib, (int)(mut_rc[lib]++)); }
 

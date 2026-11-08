@@ -29,10 +29,15 @@ unsigned grid_first(uint64_t x) noexcept {   // the least k with grid_point(k) >
 }
 plan::mul_need sample_need(const ctx &c, unsigned ka, unsigned kb) noexcept {
     const uint32_t key = (uint32_t(c.rule.loaded) << 26 | uint32_t(c.rule.threads) << 18 | uint32_t(ka) << 9 | uint32_t(kb)) + 1;
-    need_cache::entry *x = c.cache ? &c.cache->e[(key * 2654435761u) >> 22] : nullptr;
-    if (x && x->key == key) return x->need;
+    const unsigned i = (key * 2654435761u) >> 22;
+    if (c.cache && c.cache->key[i] == key) {
+        const need_cache::raw &r = c.cache->need[i];
+        plan::mul_need n;
+        n.frame = r.frame, n.width = r.width, n.stack = r.stack;
+        return n;
+    }
     const plan::mul_need n = plan::mul_need_of(grid_point(ka), grid_point(kb), false, c.rule);
-    if (x) x->key = key, x->need = n;
+    if (c.cache) c.cache->key[i] = key, c.cache->need[i] = need_cache::raw{n.frame, n.stack, n.width};
     return n;
 }
 plan::slot site(const ctx &c, uint64_t an, uint64_t bn) noexcept {

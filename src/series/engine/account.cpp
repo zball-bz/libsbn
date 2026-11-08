@@ -4,30 +4,9 @@
 
 namespace sbn4::series::engine {
 
-// A product's time (ns) on up to `threads` ranks: the tuning's measured route by the total at the width the rule
-// takes (tuning::bcost.total serial, bcost_w[class].total on a team: lines per 1/8 octave, timed at an = 3 bn), an
-// unbalanced shape as chunks of 3 bn x bn; below the measured totals (3 tune_bcost_bn_lo) quadratic from there, above
-// the last measured piece (the tuner's cost_an) n log n from there. Choices only (bsplit.md 3.2).
-double line_at(const plan::key_table<uint32_t, plan::cost_line> &t, uint64_t T) noexcept {
-    const plan::cost_line &l = plan::query(t, T);
-    return double(l.base) + double(l.per_limb) * double(T);
-}
+// A product's time (ns) on up to `threads` ranks: plan::mul_cost_ns (choices only, bsplit.md 3.2)
 double product_ns(const plan::tuning &tu, uint64_t an, uint64_t bn, unsigned threads) noexcept {
-    if (!an || !bn) return 0;
-    if (an < bn) std::swap(an, bn);
-    if (an > 3 * bn) return double((an + 3 * bn - 1) / (3 * bn)) * product_ns(tu, 3 * bn, bn, threads);
-    const uint64_t T = an + bn;
-    const unsigned w = plan::team_width_for(T, threads);
-    const auto *tab = &tu.bcost.total;
-    const unsigned wc = threads > 8 && T >= plan::ntt48_team_handover(threads, false) ? 16 : w;
-    if (wc > 1 && tu.bcost_w[plan::unbal_width_index(wc)].total.count) tab = &tu.bcost_w[plan::unbal_width_index(wc)].total;
-    if (!tab->count) return 0.4 * double(T) * std::log2(double(T));
-    constexpr uint64_t lo = 3 * plan::tune_bcost_bn_lo;
-    if (T < lo) return std::max(line_at(*tab, lo), 1.0) * double(T) * double(T) / double(lo * lo);
-    const uint64_t hi = tab->count >= 2 ? tab->key[tab->count - 2] : lo;   // the last finite key
-    if (T > hi && hi > lo)
-        return line_at(*tab, hi) * double(T) / double(hi) * std::log2(double(T)) / std::log2(double(hi));
-    return std::max(line_at(*tab, T), 1.0);
+    return plan::mul_cost_ns(tu, an, bn, threads);
 }
 // the sums' and copies' passes: about 0.5 ns a limb on one rank, on up to exec_copy_width from exec_copy_min
 double pass_ns(uint64_t limbs, unsigned threads) noexcept {
@@ -55,7 +34,8 @@ double merge_ns(const ctx &c, const uint64_t *lr, const uint64_t *rr, unsigned n
 // rooms, its leaf batches' merges (a batch of L terms: L - 1) at about half the level's rooms times one leaf. A level
 // has nodes of two consecutive lengths at most (the halves of k and k + 1 are k / 2 or k / 2 + 1 rounded).
 double serial_ns(const ctx &c, uint64_t a, uint64_t b, unsigned need, unsigned threads) noexcept {
-    level lv[max_levels];
+    level_table tab;
+    level *const lv = tab.data();
     const unsigned n = levels_of(c, a, b, lv, false);
     const uint64_t lr = leaf_room(c.F);
     uint64_t len[2] = {b - a, 0}, cnt[2] = {1, 0};   // the level's lengths and their node counts

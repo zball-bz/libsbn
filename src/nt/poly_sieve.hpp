@@ -14,8 +14,10 @@
 // Contract 01/05: the query is pure and quotes exactly; prepare writes the table into the caller's storage, immutable
 // afterwards and shared by any number of cursors; cursors never allocate and never fail.
 #pragma once
+#include "common/plan_shape.hpp"
 #include "common/frame.hpp"
 #include "common/status.hpp"
+#include "gen/entries.hpp"
 #include "team/exec.hpp"
 #include <cstdint>
 #include <cstring>
@@ -41,18 +43,22 @@ struct poly_sieve_spec {
 };
 
 struct poly_sieve_limits {
-    uint64_t memory_bytes = 0;   // the root table plus poly_sieve_run's frame; 0: no limit
+    uint64_t memory_bytes = 0;   // the root table plus the larger of poly_sieve_prepare's and poly_sieve_run's frames; 0:
+                                 // no limit
     unsigned threads = 1;        // poly_sieve_run's ranks at most
 };
 
 // status{unsupported, size_limit, value}: the spec is outside these limits
 enum : uint32_t {
-    poly_limit_forms = 1,       // count outside 1 .. 16, a degree outside 1 .. 4, a zero leading coefficient, k0 >= k1
-    poly_limit_magnitude = 2,   // a value may reach 2^64 (sum |c_i| (k1 - 1)^i >= 2^64)
-    poly_limit_monotone = 3,    // a form is not monotone on the range (its Taylor coefficients at an end have mixed signs)
-    poly_limit_positive = 4,    // a value below 1
-    poly_limit_content = 5,     // the coefficients have a common factor
+    poly_limit_forms = 401,       // count outside 1 .. 16, a degree outside 1 .. 4, a zero leading coefficient, k0 >= k1
+    poly_limit_magnitude = 402,   // a value may reach 2^64 (sum |c_i| (k1 - 1)^i >= 2^64)
+    poly_limit_monotone = 403,    // a form is not monotone on the range (its Taylor coefficients at an end have mixed signs)
+    poly_limit_positive = 404,    // a value below 1
+    poly_limit_content = 405,     // the coefficients have a common factor
 };
+static_assert(poly_limit_forms == spec::limit_poly_forms.id && poly_limit_magnitude == spec::limit_poly_magnitude.id &&
+              poly_limit_monotone == spec::limit_poly_monotone.id && poly_limit_positive == spec::limit_poly_positive.id &&
+              poly_limit_content == spec::limit_poly_content.id);
 
 // The plan value (contract 05: typed, fixed size, every byte defined).
 struct poly_sieve_plan {
@@ -78,9 +84,11 @@ struct poly_sieve_plan {
     uint32_t log2_chunk;
     uint32_t width;                       // poly_sieve_run's ranks
 };
+SBN4_PLAN_SHAPE(poly_sieve_plan, plan_bytes_poly_sieve);
 
 // Pure. ok, or unsupported (size_limit, the poly_limit_* id in value), or insufficient (memory_bytes: needed = the
-// table plus one cursor, at one rank).
+// ladder's last step, one rank). The budget ladder: the width the threads and the range allow, then the widest that
+// fits the memory (the need of a width: the table plus the larger of its prepare and run frames).
 status poly_sieve_query(const poly_sieve_spec &, const poly_sieve_limits &, poly_sieve_plan &) noexcept;
 
 // The prepared root table: plan.table_bytes of caller storage, 64-byte aligned.

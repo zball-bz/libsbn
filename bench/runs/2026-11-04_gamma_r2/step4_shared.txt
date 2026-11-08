@@ -1,0 +1,13 @@
+# shared transforms (series_switches::harmonic_shared): pairs of a merge's products on one operand's PQ16 spectrum on one
+# rank (D = D_L D_R and CD = C_L D_R on D_R; X = D_R S and T_L S on S; with the lcm M = M_L A_R and CA = C_L A_R on A_R),
+# as the engine's hyper merge; NTT48 and teams run the products. Values bit-identical (hash of the fp result).
+# pinned 4.55 GHz, longpin.py, interleaved, execute s
+                    off                    on
+1e6 W1 (D, CD)      0.652 0.650            0.649 0.648
+1e7 W1 (D, CD)      10.774 10.751          10.725 10.711
+1e6 W1 (+ X, T)     0.652 0.652            0.648 0.648
+1e7 W1 (+ X, T)     10.775 10.795          10.732 10.773
+1e7 W16             1.247 1.249            1.250 1.251
+1e8 W16             19.275 19.416          19.391 19.331
+# W1 0.3-0.6 % (run-to-run noise's size), W16 0; frames unchanged. Off by default (bsplit.md's stored spectra measured
+# the same way: the forward one transform of two products' six, a part of the tree's products only on PQ16).

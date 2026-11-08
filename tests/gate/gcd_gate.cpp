@@ -83,7 +83,7 @@ static vec run(const gcd_plan &p, const vec &a, const vec &b, team_view tv = {})
     const vec a0 = a, b0 = b;
     CHECK(p.frame_bytes <= guard_room);
     frame f(guard + guard_room - p.frame_bytes, p.frame_bytes);
-    const size_t gn = gcd_execute(p, exec{f, tv}, g.data(), a.data(), b.data());
+    const size_t gn = gate::watched([&] { return gcd_execute(p, exec{f, tv}, g.data(), a.data(), b.data()); }, "gcd_execute");
     CHECK(f.used() == 0 && f.peak() <= p.frame_bytes);
     CHECK(a == a0 && b == b0);
     CHECK(std::all_of(g.begin() + long(gn), g.end(), [](limb x) { return x == canary; }));
@@ -288,7 +288,7 @@ static void one_call_checks() {
         for (size_t m : {1, 2, 7}) {
             vec y = random_vec(m);
             vec out(n + 3, canary);
-            CHECK(sbn4::gcd(e, out.data(), gn, x.data(), x.size(), y.data(), m).ok());
+            CHECK(gate::watched([&] { return sbn4::gcd(e, out.data(), gn, x.data(), x.size(), y.data(), m); }, "sbn4::gcd").ok());
             const vec ref = n <= 1024 ? reference(trimmed(x), y) : vec{};
             if (n <= 1024) CHECK(vec(out.begin(), out.begin() + long(gn)) == ref);
             CHECK(gn <= m && std::all_of(out.begin() + long(gn), out.end(), [](limb v) { return v == canary; }));

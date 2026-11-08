@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // libsbn v4 constants adapter for the bh perfrun-v2 driver protocol (bench/perf; docs/design/bsplit.md 3.7): operations
-// const_pi, const_e, const_log2, const_zeta3, const_catalan, const_log = the constant's decimal digits, x = the fraction
-// digits
+// const_pi, const_e, const_log2, const_zeta3, const_catalan, const_gamma, const_log = the constant's decimal digits, x = the
+// fraction digits
 // (bh's digits, the request's n), protocol fresh_operation (every timed call is one complete computation: the query,
 // the series, the terminal and the decimal digits, every one proven):
 //   v4.digits  sbn4::series::constant_digits_query + constant_digits on the region's value stack and the process team's
@@ -46,6 +46,8 @@ const reference references[] = {
      {"8629234049", "6093352581", "1895042350", "5937250931", "9345707332", "2791929459", "1384169574"}},
     {"const_catalan", constant_id::catalan, "0",
      {"4937428167", "9261151062", "9537871503", "8605391277", "2596534797", "3119773010", "4839787820"}},
+    {"const_gamma", constant_id::gamma, "0",
+     {"5933593992", "2917467495", "4679858165", "1811093897", "9175027262", "5442285800", "7900236813"}},
 };
 const reference *reference_of(const std::string &op) {
     for (const reference &r : references)
@@ -99,9 +101,18 @@ struct Constant : Case {
                     a.storage = d.frame_bytes;
                     a.output = d.layout.bytes;
                     const series_plan &c = d.value.comp[0];
-                    a.geometry = "{\"algorithm\":\"" + std::string(constant_name(ref->id)) + "\",\"terms\":" +
-                                 std::to_string(c.end - c.F.term.begin) + ",\"blocks\":" + std::to_string(c.blocks) +
-                                 ",\"leaf\":" + std::to_string(c.sw.tree.leaf) + ",\"ranks\":" + std::to_string(c.threads) + "}";
+                    if (d.value.kind == terminal::table)   // the catalog's table (series/gen/constant_tables.hpp)
+                        a.geometry = "{\"algorithm\":\"table\",\"limbs\":" + std::to_string(d.value.room[0]) + "}";
+                    else if (ref->id == constant_id::gamma)   // Brent-McMillan: n, the harmonic sums' terms and blocks
+                        a.geometry = "{\"algorithm\":\"brent-mcmillan\",\"n\":" + std::to_string(d.value.bm_n) +
+                                     ",\"terms\":" + std::to_string(d.value.h.terms) + ",\"blocks\":" +
+                                     std::to_string(d.value.h.blocks) + ",\"leaf\":" + std::to_string(d.value.h.leaf) +
+                                     ",\"ranks\":" + std::to_string(d.value.h.threads) + "}";
+                    else
+                        a.geometry = "{\"algorithm\":\"" + std::string(constant_name(ref->id)) + "\",\"terms\":" +
+                                     std::to_string(c.end - c.F.term.begin) + ",\"blocks\":" + std::to_string(c.blocks) +
+                                     ",\"leaf\":" + std::to_string(c.sw.tree.leaf) + ",\"ranks\":" +
+                                     std::to_string(c.threads) + "}";
                 }
             } else {
                 a.status = "unsupported";
@@ -245,7 +256,7 @@ std::unique_ptr<Case> make_case(const Request &r) {
 
 const char *registry() {
     return "{\"adapter\":\"constants-v4\",\"operations\":[\"const_pi\",\"const_e\",\"const_log2\",\"const_zeta3\","
-           "\"const_catalan\",\"const_log\"],\"protocols\":[\"fresh_operation\"],\"implementations\":[\"v4.digits\"]}";
+           "\"const_catalan\",\"const_gamma\",\"const_log\"],\"protocols\":[\"fresh_operation\"],\"implementations\":[\"v4.digits\"]}";
 }
 
 }  // namespace perf

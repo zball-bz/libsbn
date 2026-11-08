@@ -252,7 +252,7 @@ layout work_layout(const ntt48_plan &p, const Plan &g) {
     l.alignment = p.flat ? 64 : need >= huge_alignment ? huge_alignment : 4096;
     l.plane_pitch = up(need + 128, 64);
     if (!p.flat && !(l.plane_pitch & 64)) l.plane_pitch += 64;
-    const size_t slots = p.flat ? PN : PN * (p.square ? 1 : 2) + (row_major ? l.prime_batch : 0);
+    const size_t slots = p.flat ? PN : p.lean ? PN + p.lean : PN * (p.square ? 1 : 2) + (row_major ? l.prime_batch : 0);
     l.pool = l.plane_pitch * slots;
     // A two-term dot (flat_product_fn<3>): both b slots' transform buffers, the a slots stored.
     const size_t transform = p.mac ? 2 * (g.M2 + 16) * 64 : flat_transform_bytes(g, p.square, p.width > 1, p.middle, p.width);
@@ -543,6 +543,10 @@ bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, in
     std::memset(&p, 0, sizeof p);
     if (square) bn = an;
     p.an = an; p.bn = bn; p.np = uint8_t(PN); p.square = square;
+    // 128 + g: the lean step's linear Bailey product in prime groups of g (1 .. PN - 1; not a square)
+    const unsigned lean = forced >= 128 ? unsigned(forced - 128) : 0;
+    SBN4_INVARIANT(!lean || (!square && lean < PN), "ntt48 lean: a product's prime groups");
+    if (lean) forced = 0;
     const bool mac = (forced == 34 || forced >= 96) && !square;
     const int ring_log = forced >= 96 ? forced - 96 : forced >= 64 ? forced - 64 : -1;
     p.flat = forced < 0 ? std::max(an, bn) <= (size_t(1) << 19) : forced == 1 || mac || forced >= 64;
@@ -589,7 +593,8 @@ bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, in
     if (root_order > ROOT_LOG) { *limit = ntt48_limit_root_order; return false; }
     p.codec_mode = p.flat ? 1 : (g.T > 88 && g.M2 <= 2048 ? 3 : 1);
     p.crt_mode = PN == 4 ? 1 : 2;
-    p.fused = !p.flat && g.M2 <= 8192 && g.C >= fuse_row_grain(g.T);
+    p.lean = uint8_t(lean);
+    p.fused = !p.flat && !lean && g.M2 <= 8192 && g.C >= fuse_row_grain(g.T);   // (lean: the tile in place, then irow)
     if (!p.flat) {
         // Tile xpose_fn + rows_fn in L2-sized strips of stream_row_grain (16) rows whenever C is a multiple: the
         // transposed operand no longer makes a DRAM round trip (A/B 2026-10-23, bench/runs/2026-10-23_ntt48audit:
@@ -605,7 +610,7 @@ bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, in
     // then the emit chunks: the small-size candidate, owner 2026-10-24 "Both"), rings too (the middle product's,
     // 2026-10-25: the ring's wrapped carry after the team's emit; the fold-back's team rings were measured without a
     // gain and its query asks for the caller alone).
-    p.width = width > 1 && (p.flat || (p.streamed && p.fused)) ? uint8_t(std::min(width, plan::ntt48_max_width)) : 1;
+    p.width = width > 1 && (p.flat || (p.streamed && (p.fused || lean))) ? uint8_t(std::min(width, plan::ntt48_max_width)) : 1;
     const layout l = work_layout(p, g);
     p.work_bytes = l.total;
     p.work_alignment = l.alignment;
@@ -748,6 +753,139 @@ size_t middle_spectrum_plane(const Plan &g) { return up(g.lbw * 48, 64); }
 const uint8_t *middle_planes(const void *storage) { return reinterpret_cast<const uint8_t *>(up(uintptr_t(storage), 64)); }
 const uint8_t *bailey_planes(const void *storage, const layout &l) {
     return reinterpret_cast<const uint8_t *>(up(uintptr_t(storage), l.alignment));
+}
+
+// ---- the lean step (2026-11-07): a linear Bailey product prime group by prime group ----
+// The products' planes are b's: np planes; a's rows for one group of `lean` primes share `lean` more. For each group:
+// a's and b's rows of its primes (the rows pass decodes the group's primes alone, rows_fn's q_lo .. q_hi), the tile of
+// its primes in place (b's plane holds the product's spectrum), the inverse rows of its primes in place; then the emit
+// over every prime's plane, as the unfused product's. The same transforms, products and CRT as the plan of every prime
+// at once: the same product (a product is exact). On a team: one region per group (row strips of both operands, a
+// barrier, the tile's chunks, a barrier, the inverse rows), the emit's chunks in the last group's region.
+struct LeanTeamRun {
+    team_view view;
+    uint8_t *spans;
+    size_t span;
+    StreamRows rows[2];
+    size_t strips;
+    Ctx *c;
+    void (*tile)(void *, uint64_t, uint64_t, int, scratch *);
+    uint64_t tile_lo, tile_hi, irow_lo, irow_hi;
+    EmitCtx *e;
+    uint64_t tasks;           // the emit's tasks (0: none in this region)
+    TeamCounter next[4];      // claims: row strips, tile chunks, inverse rows, emit tasks
+};
+constexpr uint64_t lean_tile_grain = 8;
+void lean_team_rank(void *ptr, unsigned w, unsigned) {
+    LeanTeamRun &s = *static_cast<LeanTeamRun *>(ptr);
+    frame f(s.spans + size_t(w) * s.span, s.span);
+    for (uint64_t i = claim(s.next[0], 1); i < 2 * s.strips; i = claim(s.next[0], 1)) {
+        frame_scope m(f);
+        const size_t row = (i % s.strips) * stream_row_grain;
+        stream_rows(&s.rows[i / s.strips], row, row + stream_row_grain, int(w), &f);
+    }
+    team_barrier(s.view, w);
+    for (uint64_t i = s.tile_lo + claim(s.next[1], lean_tile_grain); i < s.tile_hi;
+         i = s.tile_lo + claim(s.next[1], lean_tile_grain)) {
+        frame_scope m(f);
+        s.tile(s.c, i, std::min<uint64_t>(i + lean_tile_grain, s.tile_hi), int(w), &f);
+    }
+    team_barrier(s.view, w);
+    for (uint64_t i = s.irow_lo + claim(s.next[2], 1); i < s.irow_hi; i = s.irow_lo + claim(s.next[2], 1)) {
+        frame_scope m(f);
+        irow_fn<ARM_LIN>(s.c, i, i + 1, int(w), &f);
+    }
+    if (!s.tasks) return;
+    team_barrier(s.view, w);
+    for (uint64_t i = claim(s.next[3], 1); i < s.tasks; i = claim(s.next[3], 1)) {
+        frame_scope m(f);
+        emit_fn<8>(s.e, int(i), int(w), &f);
+    }
+}
+
+void execute_lean(const ntt48_plan &p, const Plan &g, const Tables &t, const layout &l, uint8_t *base, core::limb *r,
+                  const core::limb *a, const core::limb *y, size_t bn, frame &worker, team_view team) {
+    uint8_t *pool = base + l.pool_at;
+    auto *tail = reinterpret_cast<uint64_t *>(base + l.tail_at);
+    auto *spill = l.spill ? reinterpret_cast<uint64_t (*)[8]>(base + l.spill_at) : nullptr;
+    uint8_t *b_planes[PN], *group[PN]{};
+    for (unsigned k = 0; k < PN; ++k) b_planes[k] = pool + k * l.plane_pitch;
+    for (unsigned j = 0; j < p.lean; ++j) group[j] = pool + (PN + j) * l.plane_pitch;
+    CcxGate gates[4]{};
+    Ctx c{};
+    c.codec_mode = p.codec_mode; c.pl = &g; c.PS = t.primes; c.gates = gates; c.smalltw = 1;
+    c.hbs = g.bstride; c.obs = g.bstride_o; c.rpf = 4; c.ipf = 2; c.tpf = 2;
+    c.nts = g.plane_bytes >= (size_t(1) << 20); c.prm = 0; c.rms = padded_row_stride(g.lbw * SLOT, 1);
+    for (unsigned term = 0; term < 2; ++term) { c.leaf_k[term] = t.k[term]; c.leaf_rec[term] = t.kr[term]; }
+    for (unsigned k = 0; k < PN; ++k) { c.fp[k] = b_planes[k]; c.op[k] = nullptr; }
+    auto tile = t.scaled ? block_fn4<8, 0, 0, 0, true> : block_fn4<8, 0, 0, 0, false>;
+    const size_t ng = g.nrows / IROW_G;
+    EmitCtx ec{};
+    ec.pl = &g; ec.PS = t.primes; ec.G = &t.garner; ec.rp = r; ec.tail = tail; ec.spill = spill;
+    ec.nch = int((g.ntp + OCH - 1) / OCH); ec.EK = &t.emit.EK; ec.RG = &t.emit.RG; ec.reversed = 0; ec.vlim = g.Zw;
+    for (unsigned k = 0; k < PN; ++k) ec.plane[k] = b_planes[k];
+    EmitMap map;
+    ec.map = &map;
+    const int tasks = emit_tasks(map, g, ec.nch, 0);
+    const unsigned width = std::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1);
+    // the rows' contexts of one group: a's into the group's planes (with a's plane scale), b's into its own planes
+    auto rows_ctx = [&](unsigned q0, unsigned q1, bool side_a) {
+        Ctx x = c;
+        x.q_lo = int(q0); x.q_hi = int(q1);
+        for (unsigned q = q0; q < q1; ++q) x.fp[q] = side_a ? group[q - q0] : b_planes[q];
+        x.dsc = side_a ? t.scale_a : nullptr; x.reversed = 0; x.Zv = g.Zv;
+        return x;
+    };
+    for (unsigned q0 = 0; q0 < PN; q0 += p.lean) {
+        const unsigned q1 = std::min<unsigned>(PN, q0 + p.lean);
+        for (unsigned q = q0; q < q1; ++q) c.hp[q] = group[q - q0];
+        if (width > 1) {
+            LeanTeamRun s{};
+            s.view = team_part(team, 0, width);
+            s.spans = base + l.worker_at;
+            s.span = l.per_worker;
+            s.rows[0] = StreamRows{rows_ctx(q0, q1, true), transpose_shape(g, p.an)};
+            s.rows[0].shape.a = a;
+            s.rows[1] = StreamRows{rows_ctx(q0, q1, false), transpose_shape(g, bn)};
+            s.rows[1].shape.a = y;
+            {   // the rows' plane stores as the product's team rows (NT across CCDs, cached up to 2 MiB / 1 MiB planes)
+                const size_t threshold = width > 8 ? 0 : width > 4 ? size_t(2) << 20 : size_t(1) << 20;
+                s.rows[0].context.nts = s.rows[1].context.nts = g.plane_bytes >= threshold;
+            }
+            s.strips = g.C / stream_row_grain;
+            s.c = &c;
+            s.tile = tile;
+            s.tile_lo = q0 * g.nblk; s.tile_hi = q1 * g.nblk;
+            s.irow_lo = q0 * ng; s.irow_hi = q1 * ng;
+            s.e = &ec;
+            s.tasks = q1 == PN ? uint64_t(tasks) : 0;
+            team_run(s.view, lean_team_rank, &s);
+            continue;
+        }
+        for (int side = 0; side < 2; ++side) {
+            Ctx x = rows_ctx(q0, q1, side == 0);
+            XposeCtx xs = transpose_shape(g, side == 0 ? p.an : bn);
+            xs.a = side == 0 ? a : y;
+            if (p.streamed) {
+                StreamRows call{x, xs};
+                run(0, xs.C, stream_row_grain, false, stream_rows, &call, worker);
+            } else {
+                xs.xp = p.borrow_output ? reinterpret_cast<uint8_t *>(r) : base + l.transpose_at;
+                run(0, xs.C / xs.tr, 1, false, xpose_fn, &xs, worker);
+                x.a = xs.a; x.an = xs.an; x.natv = xs.natv; x.xp = xs.xp; x.xrs = xs.xrs; x.xs = xs.xs; x.xp_row0 = 0;
+                run(0, xs.C, UR, false, rows_fn<8, 0>, &x, worker);
+            }
+        }
+        run(q0 * g.nblk, q1 * g.nblk, 8, true, tile, &c, worker);
+        run(q0 * ng, q1 * ng, 1, false, irow_fn<ARM_LIN>, &c, worker);
+    }
+    if (width <= 1) {
+        auto emit = [](void *ctx, uint64_t lo, uint64_t hi, int w, frame *f) {
+            for (uint64_t i = lo; i < hi; ++i) { frame_scope m(*f); emit_fn<8>(ctx, int(i), w, f); }
+        };
+        run(0, uint64_t(tasks), 1, true, emit, &ec, worker);
+    }
+    emit_join(ec);
 }
 
 void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core::limb *a, const core::limb *b, void *work,
@@ -1039,6 +1177,10 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
                                                         _mm512_loadu_si512(window + w0 + j + 1), sh));
         return;
     }
+    if (p.lean) {
+        execute_lean(p, g, t, l, base, r, a, y, bn, worker, team);
+        return;
+    }
     for (unsigned k = 0; k < PN; ++k) {
         a_planes[k] = pool + k * l.plane_pitch;
         b_planes[k] = p.square ? a_planes[k] : pool + (PN + k) * l.plane_pitch;
@@ -1205,7 +1347,7 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
 // borrows its output for the transpose has no room for the forward's: not storable).
 bool storable(const ntt48_plan &p) {
     return p.middle || (p.flat && !p.square && (!p.ring || p.mac)) ||
-           (!p.flat && !p.square && !p.ring && !p.mac && (p.streamed || !p.borrow_output));
+           (!p.flat && !p.square && !p.ring && !p.mac && !p.lean && (p.streamed || !p.borrow_output));   // (lean: none)
 }
 
 size_t middle_spectrum_bytes(const ntt48_plan &p) {

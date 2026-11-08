@@ -47,4 +47,9 @@ constant_formula log_constant(const log_formula &) noexcept;
 // The cost model (units at 10^7 digits) of log(u / v) and the cheaper series (kind as log_term's)
 double log_pair_cost(uint64_t u, uint64_t v, uint32_t &kind) noexcept;
 
+// The relations taking a prime q above 97 out, its other primes below q (the generator's candidates for q: x = k q +- 1
+// for k to 16, 2 q^2 - 1, the near-smooth pairs), at most max, by the search's estimate (each a = 1); 0 for q <= 97.
+// exp's basis (series/exp_basis.cpp) takes a prime above 97 by one of them.
+unsigned log_prime_relations(uint64_t q, log_term *out, unsigned max) noexcept;
+
 }  // namespace sbn4::series

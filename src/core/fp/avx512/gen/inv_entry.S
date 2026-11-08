@@ -2906,7 +2906,7 @@ sbn4_fp_inv:
 	movl	$6, %r10d
 	jmp	.Lc_gflags
 .Lc_mhbad:
-	ud2
+	ud2				# invariant: the table's (w, m) keys reached by no k
 	.size	sbn4_fp_inv, .-sbn4_fp_inv
 	.globl	sbn4_fp_inv_seed
 	.hidden	sbn4_fp_inv_seed

@@ -9,6 +9,7 @@
 // width and the workers' stack exactly (contract 02); execution takes every temporary from the exec's frame, rewound
 // before it returns, and never fails. Callers use api/mulmid.hpp.
 #pragma once
+#include "common/plan_shape.hpp"
 #include "plan/mul.hpp"
 #include <cstring>
 
@@ -35,6 +36,7 @@ struct mulmid_plan {
 };
 static_assert(sizeof(mulmid_plan) <= 256 && std::is_trivially_copyable_v<mulmid_plan> &&
               std::has_unique_object_representations_v<mulmid_plan>);
+SBN4_PLAN_SHAPE(mulmid_plan, plan_bytes_single);
 
 // The query (contracts 02, 05): pure, no allocation, no hidden state. a x b, an >= bn >= 1. The budget ladder: the
 // team's scratch, the serial scratch on the team, the caller alone (a full product: its own ladder within what the
@@ -106,6 +108,8 @@ const char *mulmid_algorithm_name(mulmid_algorithm) noexcept;   // "basecase", "
 // The one call (api/mulmid.hpp's sbn4::mulmid forwards here; docs/design/layout.md 2.1).
 [[nodiscard]] inline status mulmid_call(const exec &e, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
                                    const tuning &tu = default_tuning()) noexcept {
+    SBN4_REQUIRE(an >= bn && disjoint_limbs(r, an - bn + 1, a, an) && disjoint_limbs(r, an - bn + 1, b, bn),
+                 "mulmid: r overlaps neither operand");
     if (bn == 1) {   // the window is a * b0 mod B^an (exact)
         if (an == 1) r[0] = a[0] * b[0];
         else (void)core::mul_1(r, a, an, b[0]);

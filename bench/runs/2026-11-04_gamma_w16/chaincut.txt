@@ -1,0 +1,11 @@
+clock pin 4.55 GHz on cpus 3,19
+probe: trees 7.884 s (first 4 blocks 1.137), chain merges 2.074 s (first 4 0.350), blocks 66
+gamma 10000000 digits W1: query 0.0746 s execute 10.984 s (harmonic alone 0.000 s) n 2^22 N 17373926 blocks 66 frame 156.0 MiB e 0
+# exit 0, 11.1 s wall, cooled 0.0 s, busiest outside the set: cpu0 9%, cpu7 2%, cpu21 2%, cpu6 2%
+clock pin 4.55 GHz on cpus 0-31
+probe: trees 0.809 s (first 4 blocks 0.112), chain merges 0.337 s (first 4 0.058), blocks 34
+gamma 10000000 digits W16: query 0.0393 s execute 1.296 s (harmonic alone 0.000 s) n 2^22 N 17373926 blocks 34 frame 193.0 MiB e 0
+# exit 0, 1.4 s wall, cooled 0.3 s, busiest outside the set: cpu23 6%, cpu21 4%, cpu17 3%, cpu22 3%
+probe: trees 13.274 s (first 4 blocks 1.838), chain merges 4.194 s (first 4 0.679), blocks 63
+gamma 100000000 digits W16: query 0.1951 s execute 19.925 s (harmonic alone 0.000 s) n 2^25 N 154597859 blocks 63 frame 1819.9 MiB e 0
+# exit 0, 20.2 s wall, cooled 1.0 s, busiest outside the set: cpu23 5%, cpu21 5%, cpu17 4%, cpu19 4%

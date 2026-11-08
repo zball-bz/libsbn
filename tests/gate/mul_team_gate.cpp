@@ -74,7 +74,8 @@ void product(size_t an, size_t bn, bool square, unsigned pattern) {
         got[an + bn] = 0x1234;
         const uint64_t regions = sbn4::team_regions(teams[w]);
         // Squares through the square entry on the team (the serial want went through mul with b == a).
-        CHECK((square ? sbn4::sqr(on(w, f), got.data(), a.data(), an) : sbn4::mul(on(w, f), got.data(), a.data(), an, bp, bn)).ok());
+        CHECK(gate::watched([&] { return square ? sbn4::sqr(on(w, f), got.data(), a.data(), an) : sbn4::mul(on(w, f), got.data(), a.data(), an, bp, bn); },
+                            "mul / sqr on the team").ok());
         const bool ran = sbn4::team_regions(teams[w]) != regions;
         if (ran) ++on_team[route];
         sbn4::plan::mul_plan p;
@@ -103,7 +104,7 @@ void quoted(size_t an, size_t bn, bool square, unsigned w, unsigned pattern) {
     const limb *bp = square ? a.data() : b.data();
     CHECK(sbn4::mul(reg.exec(), want.data(), a.data(), an, bp, bn).ok());
     sbn4::frame f(guard + guard_room - p.frame_bytes, p.frame_bytes);
-    mul_execute(p, on(w, f), r.data(), a.data(), bp);
+    gate::watched([&] { mul_execute(p, on(w, f), r.data(), a.data(), bp); }, "mul_execute on the team");
     CHECK_MSG(r == want && f.used() == 0, "quoted w%u %zu x %zu (tier %u)", w, an, bn, unsigned(p.tier));
     std::fill(r.begin(), r.end(), 0);
     CHECK((square ? sbn4::sqr(on(w, f), r.data(), a.data(), an) : sbn4::mul(on(w, f), r.data(), a.data(), an, bp, bn)).ok());
@@ -116,7 +117,8 @@ void quoted(size_t an, size_t bn, bool square, unsigned w, unsigned pattern) {
               "at the quote w%u %zu x %zu", w, an, bn);
     const sbn4::status st = mul_query(an, bn, square, {p.frame_bytes - 1, w}, s);
     if (st.ok()) {
-        CHECK(s.frame_bytes < p.frame_bytes && (s.lean || s.threads == 1));
+        // (the PQ16 tiers' lean step, the caller alone, or the L tier's own ladder: a plan in prime groups)
+        CHECK(s.frame_bytes < p.frame_bytes && (s.lean || s.threads == 1 || s.ntt.lean));
         if (s.lean) ++leaner;
         sbn4::frame g(guard + guard_room - s.frame_bytes, s.frame_bytes);
         std::fill(r.begin(), r.end(), 0);

@@ -2,6 +2,7 @@
 // Minimal gate framework: CHECK counts failures, finish() prints a summary line and
 // the exit status. Gates must finish in 5 s (tools/build.py enforces the budget).
 #pragma once
+#include <type_traits>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -95,3 +96,21 @@ struct rng {
 
 extern "C" void allocation_watch_start();
 extern "C" uint64_t allocation_watch_stop();
+
+namespace gate {
+// f() with the allocation watch on (contract 01: the core and planned layers never allocate or map); its result. The
+// gate links the allocation_watch support (config/tests.json).
+template <class F> inline auto watched(F &&f, const char *what) {
+    allocation_watch_start();
+    if constexpr (std::is_void_v<decltype(f())>) {
+        f();
+        const uint64_t n = allocation_watch_stop();
+        CHECK_MSG(n == 0, "%s: %llu allocation calls", what, (unsigned long long)n);
+    } else {
+        auto r = f();
+        const uint64_t n = allocation_watch_stop();
+        CHECK_MSG(n == 0, "%s: %llu allocation calls", what, (unsigned long long)n);
+        return r;
+    }
+}
+}  // namespace gate

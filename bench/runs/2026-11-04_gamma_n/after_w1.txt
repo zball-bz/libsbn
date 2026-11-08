@@ -1,0 +1,5 @@
+clock pin 4.55 GHz on cpus 3,19
+gamma 1000000 digits W1: query 0.0060 s execute 0.657 s (harmonic alone 0.000 s) n 294912 N 1448163 blocks 28 frame 20.1 MiB e 0
+# exit 0, 0.7 s wall, cooled 0.0 s, busiest outside the set: cpu0 6%, cpu5 3%, cpu6 3%, cpu11 3%
+gamma 10000000 digits W1: query 0.0169 s execute 10.947 s (harmonic alone 0.000 s) n 4194304 N 17373926 blocks 66 frame 159.9 MiB e 0
+# exit 0, 11.0 s wall, cooled 0.5 s, busiest outside the set: cpu0 7%, cpu6 2%, cpu5 2%, cpu18 2%

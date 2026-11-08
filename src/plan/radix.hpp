@@ -7,6 +7,7 @@
 // alphabet, its bytes (the first `base` of 64, distinct). Contract 05: the queries are pure and quote the frame exactly;
 // execution recomputes every decision by the same rules and never fails.
 #pragma once
+#include "common/plan_shape.hpp"
 #include "core/radix/leaf.hpp"
 #include "team/exec.hpp"
 #include "plan/mul.hpp"
@@ -17,11 +18,12 @@
 namespace sbn4::plan {
 
 struct format_shape {
-    unsigned base = 10;                    // 2..64
+    uint64_t base = 10;                    // 2..64
     uint64_t limbs = 1;                    // M's limbs, >= 1 (top zeros allowed)
     int64_t exponent = 0;                  // X = M 2^exponent
     uint64_t fraction_digits = 0;          // digits after the point asked for
     radix_mode mode = radix_mode::exact;   // enclosed: exponent <= 0
+    uint8_t reserved[7] = {};              // (contract 05: a plan's bytes all defined)
 };
 
 // The output, a function of the shape alone.
@@ -48,9 +50,10 @@ struct format_plan {
     core::radix::DigitPlan digits;  // the base and the alphabet
 };
 static_assert(std::is_trivially_copyable_v<format_plan>);
+SBN4_PLAN_SHAPE(format_plan, plan_bytes_composite);
 
 struct parse_shape {
-    unsigned base = 10;             // 2..64
+    uint64_t base = 10;             // 2..64
     uint64_t integer_digits = 0;    // digits before the point
     uint64_t fraction_digits = 0;   // digits after it: the input is integer_digits + fraction_digits bytes, MSD first
     uint64_t bits = 0;              // M = floor(value 2^bits)
@@ -65,6 +68,7 @@ struct parse_plan {
     core::radix::DigitPlan digits;
 };
 static_assert(std::is_trivially_copyable_v<parse_plan>);
+SBN4_PLAN_SHAPE(parse_plan, plan_bytes_composite);
 
 // The layout of a shape (zeros when the query would refuse it), and M's limbs for a parse.
 format_layout format_layout_of(const format_shape &) noexcept;
@@ -73,7 +77,8 @@ size_t parse_limbs_of(const parse_shape &) noexcept;
 // The queries (contracts 02, 05): pure, no allocation. alphabet: nullptr (digit values) or 64 bytes, the first `base`
 // distinct. ok; insufficient (subject::memory_bytes, needed = the quote) when limits.memory_bytes is below the quote;
 // unsupported for a base outside 2..64, a repeated alphabet byte, ENCLOSED with exponent > 0 or a size beyond the
-// limits (subject::size_limit; value 1: limbs above 2^28, 2: |exponent| above 2^46, 3: digits above 2^36).
+// limits (subject::size_limit; value spec::limit_radix_limbs.id (201): limbs above 2^30, radix_exponent (202): |exponent|
+// above 2^46, radix_digits (203): digits above 2^36).
 status format_query(const format_shape &, const uint8_t *alphabet, const mul_limits &, format_plan &,
                     const tuning &tu = default_tuning()) noexcept;
 status parse_query(const parse_shape &, const uint8_t *alphabet, const mul_limits &, parse_plan &,

@@ -1,0 +1,20 @@
+# The W16 memory curve's plateau (bh v4-1104c/e, ~300K .. ~4M digits): the blocks' floor
+# series_switches::block_min_limbs (16384) x threads: a block's exact T may reach max(keep(a), 262144 limbs) at W16; until
+# the precision itself passes 262144 limbs (~5M digits) every block is that size, so the block trees' frame stays put
+# and only the block count grows. Below ~300K digits the whole series is one block.
+# query (pq.cpp): W16
+   digits   P limbs   blocks  longest block (terms)  frame MiB
+   155872     8098       1        271178               29.7
+   300000    15579       2        464129               56.9
+   600000    31151       3        450573               57.9
+  1200000    62294       6        441501               59.2
+  2400000   124580      11        419426               63.5
+  4194304   217714      16        412782               70.0
+ 10000000   519059      34        754985              130.8
+# (W1: floor 16384 limbs, blocks of 30K-340K terms over the same sizes, frames 4.2 .. 50.5 MiB: no plateau)
+# pinned W16 (pt.cpp, the least of 3 executions), the floor per rank:
+   digits    16384               4096                1024
+   600000    0.0435 s 57.9 MiB   0.0434-0.0440 17.3  0.057 9.8
+  1200000    0.0943-0.0946 59.2  0.103 19.2          0.121 18.8
+  2400000    0.210 63.5          0.241 32.6          0.259 32.7
+  4194304    0.454-0.457 70.0    0.503 60.0          0.524 60.0

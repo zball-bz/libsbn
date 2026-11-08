@@ -1,0 +1,38 @@
+clock pin 4.55 GHz on cpus 3,19
+yc gamma 10000000 digits threads 1: Total Computation Time: 14.431 seconds
+  0.001	Working Memory
+  0.022	Working Memory: 79.2 MiB  (locked, spread: 100%/1)
+  0.022	Twiddle Tables
+  0.042	Twiddle Tables: 11.2 MiB  (locked, spread: 100%/1)
+  0.042	Begin Computation
+  0.042	Series A and B...  17,374,031 terms  (Expansion Factor = 35.836)
+  13.134	Large Division
+  13.172	Squaring...
+  13.178	Series C...  998,889 terms  (Expansion Factor = 7.477)
+  13.471	Large Division
+  13.480	Log(2) - Zuniga (2024-ii):
+  13.480	Series CommonP2B3...  2,785,773 terms  (Expansion Factor = 4.344)
+  14.384	Finishing Series
+# exit 0, 14.9 s wall, cooled 0.0 s, busiest outside the set: cpu0 9%, cpu6 6%, cpu1 3%, cpu5 2%
+yc gamma 1000000 digits threads 1: Total Computation Time: 0.877 seconds
+  0.001	Working Memory
+  0.003	Working Memory: 10.5 MiB  (locked, spread: 100%/1)
+  0.003	Twiddle Tables
+  0.023	Twiddle Tables: 11.2 MiB  (locked, spread: 100%/1)
+  0.023	Begin Computation
+  0.023	Series A and B...  1,961,980 terms  (Expansion Factor = 34.932)
+  0.841	Large Division
+  0.843	Squaring...
+  0.843	Series C...  20,944 terms  (Expansion Factor = 3.944)
+  0.846	Large Division
+  0.846	Log(2) - Zuniga (2024-ii):
+  0.846	Series CommonP2B3...  278,619 terms  (Expansion Factor = 3.787)
+  0.895	Finishing Series
+  0.895	Large Division
+  0.897	Processing Hexadecimal Digits
+  0.897	Base Converting
+  0.900	Processing Decimal Digits
+  0.900	End Computation
+# exit 0, 1.4 s wall, cooled 1.5 s, busiest outside the set: cpu1 13%, cpu0 11%, cpu6 2%, cpu5 1%
+gamma 1000000 digits W1: query 0.0098 s execute 0.755 s (harmonic alone 0.000 s) n 2^19 N 1961864 blocks 38 frame 21.9 MiB e 0
+# exit 0, 0.8 s wall, cooled 1.0 s, busiest outside the set: cpu0 5%, cpu7 4%, cpu5 3%, cpu6 1%

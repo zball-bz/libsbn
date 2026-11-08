@@ -1,0 +1,8 @@
+n  1  (gamma - A/B + ln n) e^4n = -2.727862   refined: e^8n = +0.847620
+n  2  (gamma - A/B + ln n) e^4n = -2.943440   refined: e^8n = +0.678958
+n  5  (gamma - A/B + ln n) e^4n = -3.063613   refined: e^8n = +0.453991
+n 10  (gamma - A/B + ln n) e^4n = -3.102516   refined: e^8n = +0.325880
+n 20  (gamma - A/B + ln n) e^4n = -3.122013   refined: e^8n = +0.232030
+n 40  (gamma - A/B + ln n) e^4n = -3.131790   refined: e^8n = +0.164612
+n 60  (gamma - A/B + ln n) e^4n = -3.135054   refined: e^8n = +0.134550
+max |error| e^4n = 3.1351 (pi = 3.1416), refined max |error| e^8n = 0.8476

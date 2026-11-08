@@ -9,6 +9,7 @@
 #include "team/team.hpp"
 #include <cstdint>
 #include <cstring>
+#include <type_traits>
 
 namespace sbn4 {
 
@@ -16,6 +17,8 @@ struct exec {
     frame &stack;
     team_view team{};   // ranks team.base .. team.base + team.width - 1, led by the calling thread; {}: the caller alone
 };
+// (contract 01 "结构布局": passed by reference into every planned call; a frame is four words)
+static_assert(sizeof(frame) == 32 && sizeof(team_view) == 16 && sizeof(exec) == 24 && std::is_trivially_copyable_v<team_view>);
 
 // Two parts at once (team_fork) with the frame split as well: part 0 runs on the calling thread on ranks
 // [0, split) of e.team with a frame of the first bytes0 of e.stack's room, part 1 on rank e.team.base + split with

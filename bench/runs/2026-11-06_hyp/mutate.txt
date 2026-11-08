@@ -1,0 +1,52 @@
+('sinh: E - R', 'caught (exit 1): n 102, neg 0) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): sinh e^-x near the grid: |error| >= 2^-3076 (k 100, x.e 1, n 102, neg 0) | ')
+('sinh: not halved', 'caught (exit 1): 00, x.e 0, n 101, neg 1) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): sinh [1, 40): |error| >= 2^-6305 (k 100, x.e 1, n 102, neg 0) | ')
+('sinh: the shortcut from e^-s < B^(L2 + 3)', 'caught (exit 1): gate: 60211 checks, 1 failures | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): sinh [1, 40): |error| >= 2^-86 (k 3, x.e 1, n 5, neg 1) | ')
+('sinh: D = E + 2', 'caught (exit 1): .e 0, n 601, neg 1) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): sinh below B^-1: |error| >= 2^-38372 (k 600, x.e -1, n 601, neg 0) | ')
+('cosh: 1 / Y always skipped', 'COMPILE ERROR')
+('cosh: Y - 1 / Y', 'caught (exit 1): e -2, n 601, neg 1) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): cosh below 2^-40: |error| >= 2^-38329 (k 600, x.e 0, n 601, neg 0) | ')
+('tanh: 2 s not doubled', 'caught (exit 1): 30, x.e 1, n 32, neg 0) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): tanh [1/2, 1): |error| >= 2^-6341 (k 100, x.e 0, n 101, neg 0) | ')
+('tanh: D = E + 1', 'caught (exit 1): , x.e 0, n 301, neg 0) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): tanh [1/2, 1): |error| >= 2^-38340 (k 600, x.e 0, n 601, neg 0) | ')
+('tanh: the shortcut two limbs early', 'SURVIVED (exit 0): fp_hyp_gate: sinh 41, cosh 41, tanh 41, asinh 41, acosh 53, atanh 53 cases, 2.57 s | fp_hyp_gate: 60211 checks, 0 failures | ')
+('asinh s < 1: u = s (q dropped)', 'COMPILE ERROR')
+('asinh s < 1: d = r', 'caught (exit 1): d): |error| >= 2^-38359 (k 600) | FAIL tests/gate/fp_hyp_gate.cpp:114: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): asinh planned (planned): |error| >= 2^-70378 (k 1100) | ')
+('asinh s >= 1: u = sqrt(s^2 + 1)', 'caught (exit 1): .e 3, n 301, neg 0) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): asinh B^3 .. B^5: |error| >= 2^-38292 (k 600, x.e 5, n 301, neg 0) | ')
+('acosh x < 2: t one limb low', 'caught (exit 1):  (k 100, x.e 1, n 4, neg 0) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): acosh 1 + t: |error| >= 2^-6344 (k 100, x.e 1, n 5, neg 0) | ')
+('acosh x >= 2: t = x', 'caught (exit 1): d): |error| >= 2^-38304 (k 600) | FAIL tests/gate/fp_hyp_gate.cpp:114: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): acosh planned (planned): |error| >= 2^-70304 (k 1100) | ')
+('acosh: t + 1 for t + 2', 'caught (exit 1):  (k 100, x.e 1, n 4, neg 0) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): acosh 1 + t: |error| >= 2^-6344 (k 100, x.e 1, n 5, neg 0) | ')
+('atanh: the all-ones count from 1', 'caught (exit 1): 0, x.e 0, n 3, neg 0) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): atanh [1/2, 1): |error| >= 2^-19126 (k 300, x.e 0, n 301, neg 0) | ')
+("atanh: d's window one limb short", 'caught (exit 1): 0, x.e 0, n 63, neg 0) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): atanh [1/2, 1): |error| >= 2^-6281 (k 100, x.e 0, n 101, neg 0) | ')
+('atanh: 2 s not doubled', 'caught (exit 1): k 8, x.e 0, n 19, neg 0) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): atanh [1/2, 1): |error| >= 2^-1815 (k 30, x.e 0, n 31, neg 0) | ')
+('atanh: not halved', 'caught (exit 1): k 8, x.e 0, n 19, neg 0) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): atanh [1/2, 1): |error| >= 2^-1815 (k 30, x.e 0, n 31, neg 0) | ')
+('fit: the limbs below not zeroed', 'caught (exit 1): 0, x.e 0, n 19, neg 1) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): asinh B^3 .. B^5: |error| >= 2^-1851 (k 30, x.e 3, n 16, neg 0) | ')
+('cut_grid: saturation at m > k', 'caught (exit 1): ed): |error| >= 2^-38345 (k 600) | FAIL tests/gate/fp_hyp_gate.cpp:114: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): sinh planned (planned): |error| >= 2^-70373 (k 1100) | ')
+('sinh_top: sinh 1 taken as 1', 'caught (exit 1): ate: 60211 checks, 1 failures | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): sinh [1/2, 1): |error| >= 2^-56 (k 1, x.e 0, n 2, neg 1) | ')
+('atanh_top: 0 for |x| >= 1/2', 'caught (exit 1): 100, x.e 0, n 3, neg 0) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): atanh 1 - delta: |error| >= 2^-6385 (k 100, x.e 0, n 4, neg 1) | ')
+('acosh_top: one limb low', 'caught (exit 1): 00, x.e 1, n 305, neg 0) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): acosh 1 + t: |error| >= 2^-57552 (k 600, x.e 1, n 604, neg 0) | ')
+sinh: E - R: caught (exit 1): n 102, neg 0) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): sinh e^-x near the grid: |error| >= 2^-3076 (k 100, x.e 1, n 102, neg 0) | 
+sinh: not halved: caught (exit 1): 00, x.e 0, n 101, neg 1) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): sinh [1, 40): |error| >= 2^-6305 (k 100, x.e 1, n 102, neg 0) | 
+sinh: the shortcut from e^-s < B^(L2 + 3): caught (exit 1): gate: 60211 checks, 1 failures | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): sinh [1, 40): |error| >= 2^-86 (k 3, x.e 1, n 5, neg 1) | 
+sinh: D = E + 2: caught (exit 1): .e 0, n 601, neg 1) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): sinh below B^-1: |error| >= 2^-38372 (k 600, x.e -1, n 601, neg 0) | 
+cosh: 1 / Y always skipped: COMPILE ERROR
+cosh: Y - 1 / Y: caught (exit 1): e -2, n 601, neg 1) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): cosh below 2^-40: |error| >= 2^-38329 (k 600, x.e 0, n 601, neg 0) | 
+tanh: 2 s not doubled: caught (exit 1): 30, x.e 1, n 32, neg 0) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): tanh [1/2, 1): |error| >= 2^-6341 (k 100, x.e 0, n 101, neg 0) | 
+tanh: D = E + 1: caught (exit 1): , x.e 0, n 301, neg 0) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): tanh [1/2, 1): |error| >= 2^-38340 (k 600, x.e 0, n 601, neg 0) | 
+tanh: the shortcut two limbs early: SURVIVED (exit 0): fp_hyp_gate: sinh 41, cosh 41, tanh 41, asinh 41, acosh 53, atanh 53 cases, 2.57 s | fp_hyp_gate: 60211 checks, 0 failures | 
+asinh s < 1: u = s (q dropped): COMPILE ERROR
+asinh s < 1: d = r: caught (exit 1): d): |error| >= 2^-38359 (k 600) | FAIL tests/gate/fp_hyp_gate.cpp:114: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): asinh planned (planned): |error| >= 2^-70378 (k 1100) | 
+asinh s >= 1: u = sqrt(s^2 + 1): caught (exit 1): .e 3, n 301, neg 0) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): asinh B^3 .. B^5: |error| >= 2^-38292 (k 600, x.e 5, n 301, neg 0) | 
+acosh x < 2: t one limb low: caught (exit 1):  (k 100, x.e 1, n 4, neg 0) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): acosh 1 + t: |error| >= 2^-6344 (k 100, x.e 1, n 5, neg 0) | 
+acosh x >= 2: t = x: caught (exit 1): d): |error| >= 2^-38304 (k 600) | FAIL tests/gate/fp_hyp_gate.cpp:114: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): acosh planned (planned): |error| >= 2^-70304 (k 1100) | 
+acosh: t + 1 for t + 2: caught (exit 1):  (k 100, x.e 1, n 4, neg 0) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): acosh 1 + t: |error| >= 2^-6344 (k 100, x.e 1, n 5, neg 0) | 
+atanh: the all-ones count from 1: caught (exit 1): 0, x.e 0, n 3, neg 0) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): atanh [1/2, 1): |error| >= 2^-19126 (k 300, x.e 0, n 301, neg 0) | 
+atanh: d's window one limb short: caught (exit 1): 0, x.e 0, n 63, neg 0) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): atanh [1/2, 1): |error| >= 2^-6281 (k 100, x.e 0, n 101, neg 0) | 
+atanh: 2 s not doubled: caught (exit 1): k 8, x.e 0, n 19, neg 0) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): atanh [1/2, 1): |error| >= 2^-1815 (k 30, x.e 0, n 31, neg 0) | 
+atanh: not halved: caught (exit 1): k 8, x.e 0, n 19, neg 0) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): atanh [1/2, 1): |error| >= 2^-1815 (k 30, x.e 0, n 31, neg 0) | 
+fit: the limbs below not zeroed: caught (exit 1): 0, x.e 0, n 19, neg 1) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): asinh B^3 .. B^5: |error| >= 2^-1851 (k 30, x.e 3, n 16, neg 0) | 
+cut_grid: saturation at m > k: caught (exit 1): ed): |error| >= 2^-38345 (k 600) | FAIL tests/gate/fp_hyp_gate.cpp:114: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): sinh planned (planned): |error| >= 2^-70373 (k 1100) | 
+sinh_top: sinh 1 taken as 1: caught (exit 1): ate: 60211 checks, 1 failures | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): sinh [1/2, 1): |error| >= 2^-56 (k 1, x.e 0, n 2, neg 1) | 
+atanh_top: 0 for |x| >= 1/2: caught (exit 1): 100, x.e 0, n 3, neg 0) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): atanh 1 - delta: |error| >= 2^-6385 (k 100, x.e 0, n 4, neg 1) | 
+acosh_top: one limb low: caught (exit 1): 00, x.e 1, n 305, neg 0) | FAIL tests/gate/fp_hyp_gate.cpp:94: value_ok(f, x, fx{z.data(), r.e, r.ns}, leps): acosh 1 + t: |error| >= 2^-57552 (k 600, x.e 1, n 604, neg 0) | 
+
+# re-runs (the first round's compile errors: unused variables)
+cosh: 1 / Y skipped 33 limbs early: caught (cosh [1, 40) at k 30)
+asinh s < 1: u to 2 limbs: caught (asinh planned at k 600)

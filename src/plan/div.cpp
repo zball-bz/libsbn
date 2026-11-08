@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Integer division by fdiv_residue (plan/div.hpp, docs/design/div.md).
 #include "plan/div.hpp"
+#include "common/query_count.hpp"
 #include "plan/fp.hpp"
 #include "core/div_school.hpp"
 #include "core/bdiv.hpp"
@@ -80,7 +81,9 @@ void residue_plan_for(div_plan &p, size_t qcn, const tuning &tu, int force) noex
     if (force == 0 || (force < 0 && (nb < div_ring_min || qcn * (nb >= div_ring_short ? 8 : 4) < nb))) return;
     if (residue_ring(p.res, qcn, nb, tu, false, p.threads)) return;
     if (nb < div_ntt48_ring_min || 2 * qcn < nb) return;
-    if (residue_ntt48_ring(p.res, qcn, nb, false, p.threads)) (void)residue_split(p.res, qcn, nb, p.threads);
+    ntt48_rings rings;   // (the full ring's candidates and the split's: one query each)
+    ntt48_rings_of(rings, qcn, nb, false, p.threads);
+    if (residue_ntt48_ring(p.res, qcn, nb, false, p.threads, &rings)) (void)residue_split(p.res, qcn, nb, p.threads, false, &rings);
 }
 
 // The fp entries' frame (api/fp.hpp: the S kernel inline to fp_inline_max, the short division for a divisor of at most
@@ -168,14 +171,14 @@ size_t halves_split(size_t qn, size_t nb) noexcept {
 
 // single: Qe (qn + 2: the fp division's result, at its grid in place), then the fp division or, after it, X (L), R (nb,
 // when the caller has none), the ring's hold and the larger of its forward and the residue step.
-status single_quote(div_plan &p, const tuning &tu, int force) noexcept {
+status single_quote(div_plan &p, const tuning &tu, int force, status *beyond) noexcept {
     const size_t nb = size_t(p.nb), qn = size_t(p.na - p.nb + 1);
     const int64_t k = int64_t(qn) + 1;
     uint64_t fpb = 0;
     const status st = fp_div_need(k, nb, p.threads, fpb, tu);
     if (!st.ok()) return st;
     residue_plan_for(p, qn + 1, tu, force);
-    const mul_rule rule{&tu, p.threads, false};
+    const mul_rule rule{&tu, p.threads, false, false, beyond};
     const uint64_t res = limbs_bytes(residue_limbs(p.res)) + limbs_bytes(nb) + residue_hold_bytes(p.res) +
                          std::max<uint64_t>(residue_prepare_bytes(p.res),
                                             residue_step_bytes(p.res, qn + 1, nb, rule));
@@ -188,14 +191,14 @@ status single_quote(div_plan &p, const tuning &tu, int force) noexcept {
 // S kernel's high product) and the residue step. Both savings that moved these takes cost W16 divrem 2n / n in the same
 // band (bench/runs/2026-10-30_mem): P scoped to the estimate, on top of the ring's hold (2 s + 6 limbs, +5-9 % at
 // 100K-230K), and the residue's product in the spent W (residue_of's spare, L limbs; +3-7 % at 110K-230K).
-status blocks_quote(div_plan &p, const tuning &tu, int force) noexcept {
+status blocks_quote(div_plan &p, const tuning &tu, int force, status *beyond) noexcept {
     const size_t nb = size_t(p.nb), qn = size_t(p.na - p.nb + 1), s = size_t(p.s), t = size_t(p.t);
     const size_t s0 = qn - (t - 1) * s;
     uint64_t fpb = 0;
     const status st = fp_inv_need(int64_t(s) + 2, nb, p.threads, fpb, tu);
     if (!st.ok()) return st;
     residue_plan_for(p, s + 1, tu, force);
-    const mul_rule rule{&tu, p.threads, false};
+    const mul_rule rule{&tu, p.threads, false, false, beyond};
     estimate_plan(p, s0, tu);
     const uint64_t prod = s + 3 <= size_t(fp_inline_max) ? 0   // the S kernel's high product (machine stack)
                           : p.yspec ? p.ysp.apply_bytes
@@ -211,9 +214,9 @@ status blocks_quote(div_plan &p, const tuning &tu, int force) noexcept {
 
 // halves: the Hensel part (a', b': s and min(s, nb) limbs, the Hensel division), then the top's Z (qn - s + 1),
 // Qt (qn - s + 2) and the fp division.
-status halves_quote(div_plan &p, const tuning &tu) noexcept {
+status halves_quote(div_plan &p, const tuning &tu, status *beyond) noexcept {
     const size_t nb = size_t(p.nb), qn = size_t(p.na - p.nb + 1), h = size_t(p.s);
-    const mul_rule rule{&tu, p.threads, false};
+    const mul_rule rule{&tu, p.threads, false, false, beyond};
     const uint64_t low = limbs_bytes(h) + limbs_bytes(std::min(h, nb)) + bdiv_q_bytes(h, std::min(h, nb), rule);
     uint64_t top = 0;
     if (h < qn) {
@@ -413,6 +416,7 @@ div_method div_method_for(size_t na, size_t nb, residue_want want) noexcept {
 
 status div_query_method(size_t na, size_t nb, residue_want want, div_method m, size_t s,
                         const mul_limits &lim, div_plan &out, const tuning &tu, int residue) noexcept {
+    SBN4_COUNT_QUERY_KEY(div, na, nb, unsigned(want), unsigned(m), s, lim.memory_bytes, lim.threads, &tu, uint64_t(int64_t(residue)));
     SBN4_REQUIRE(nb >= 1 && na >= nb, "div query: na >= nb >= 1");
     div_plan p{};
     p.na = na, p.nb = nb;
@@ -421,7 +425,7 @@ status div_query_method(size_t na, size_t nb, residue_want want, div_method m, s
     p.want = uint8_t(want);
     const size_t qn = na - nb + 1;
     p.s = qn, p.t = 1;
-    status st = ok_status();
+    status st = ok_status(), beyond = ok_status();   // beyond: an inner product past the L tier (mul_rule)
     switch (m) {
     case div_method::word:
         if (nb > 2) return unsupported();
@@ -431,7 +435,7 @@ status div_query_method(size_t na, size_t nb, residue_want want, div_method m, s
         p.frame_bytes = limbs_bytes(core::div_school_work(nb)) + (want == residue_want::remainder ? 0 : limbs_bytes(nb));
         break;
     case div_method::single:
-        st = single_quote(p, tu, residue);
+        st = single_quote(p, tu, residue, &beyond);
         break;
     case div_method::blocks: {
         if (nb < 3) return unsupported();
@@ -440,19 +444,20 @@ status div_query_method(size_t na, size_t nb, residue_want want, div_method m, s
         p.s = (qn + t0 - 1) / t0;
         p.t = (qn + p.s - 1) / p.s;
         if (p.t < 2) return unsupported();
-        st = blocks_quote(p, tu, residue);
+        st = blocks_quote(p, tu, residue, &beyond);
         break;
     }
     case div_method::halves:
         if (want != residue_want::exact) return unsupported();
         p.s = s ? std::min(s, qn) : halves_split(qn, nb) ? halves_split(qn, nb) : (qn + 1) / 2;
-        st = halves_quote(p, tu);
+        st = halves_quote(p, tu, &beyond);
         break;
     case div_method::hensel:
         if (want != residue_want::exact || !hensel_fits(qn, nb)) return unsupported();
         break;
     }
     if (!st.ok()) return st;
+    if (!beyond.ok()) return beyond;
     if (lim.memory_bytes && p.frame_bytes > lim.memory_bytes) return insufficient(p.frame_bytes, lim.memory_bytes);
     out = p;
     return ok_status();
@@ -463,8 +468,18 @@ status div_query(size_t na, size_t nb, residue_want want, const mul_limits &lim,
     return div_query_method(na, nb, want, div_method_for(na, nb, want), 0, lim, p, tu);
 }
 
+// Contract 01: q (na - nb + 1 limbs) and r (nb, when given) overlap neither each other nor a, b (the checked build's
+// test; inline: unused in release builds).
+inline bool div_apart(const limb *q, const limb *r, const limb *a, size_t na, const limb *b, size_t nb) noexcept {
+    const size_t qn = na - nb + 1, rn = r ? nb : 0;
+    return disjoint_limbs(q, qn, a, na) && disjoint_limbs(q, qn, b, nb) && disjoint_limbs(r, rn, a, na) &&
+           disjoint_limbs(r, rn, b, nb) && disjoint_limbs(q, qn, r, rn);
+}
+
 void div_execute(const div_plan &p, const exec &e, limb *q, limb *r, const limb *a, const limb *b, const tuning &tu) noexcept {
+    SBN4_EXECUTION_SCOPE();
     SBN4_REQUIRE(a[p.na - 1] != 0 && b[p.nb - 1] != 0, "div execute: normalized operands");
+    SBN4_REQUIRE(div_apart(q, r, a, size_t(p.na), b, size_t(p.nb)), "div execute: q and r overlap neither each other nor a, b");
     SBN4_REQUIRE(r || residue_want(p.want) != residue_want::remainder, "div execute: r for the remainder");
     switch (div_method(p.method)) {
     case div_method::word:
@@ -490,6 +505,7 @@ status fdiv_residue(const exec &e, limb *q, limb *r, const limb *a, size_t na, c
                     residue_want want, const tuning &tu) noexcept {
     SBN4_REQUIRE(nb >= 1 && na >= nb && b[nb - 1] != 0, "fdiv_residue: na >= nb >= 1, b's top limb nonzero");
     SBN4_REQUIRE(r || want != residue_want::remainder, "fdiv_residue: r for the remainder");
+    SBN4_REQUIRE(div_apart(q, r, a, na, b, nb), "fdiv_residue: q and r overlap neither each other nor a, b");
     const size_t qn = na - nb + 1;
     size_t n = na;
     while (n && !a[n - 1]) --n;

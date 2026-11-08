@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The polynomial value sieve (sieve/poly_sieve.hpp; docs/design/sieve.md section 5).
 #include "nt/poly_sieve.hpp"
+#include "common/query_count.hpp"
 #include "common/check.hpp"
 #include "nt/buckets.hpp"
 #include "nt/prime_sieve.hpp"
@@ -138,6 +139,7 @@ uint64_t window_frame(uint64_t a, uint64_t b) noexcept {
 // ---------------------------------------------------------------------------------------------------------- query
 
 status poly_sieve_query(const poly_sieve_spec &s, const poly_sieve_limits &lim, poly_sieve_plan &p) noexcept {
+    SBN4_COUNT_QUERY(poly_sieve);
     std::memset(&p, 0, sizeof p);
     auto limit = [](uint32_t id) {
         status st;
@@ -194,21 +196,30 @@ status poly_sieve_query(const poly_sieve_spec &s, const poly_sieve_limits &lim, 
     const uint64_t span = s.k1 - s.k0;
     unsigned w = std::max(1u, std::min(lim.threads, 64u));
     if (span / p.rank_terms < w) w = unsigned(std::max<uint64_t>(1, span / p.rank_terms));
-    p.width = w;
-    p.frame_bytes = w * align64(p.cursor_bytes) + 64;
     // prepare: per rank a prime sieve frame for a window and the window's primes
+    uint64_t prepare_rank = 0;
     if (p.prime_bound >= 2) {
         const uint64_t end = p.prime_bound + 1, nw = ceil_div(end, prepare_window);
         uint64_t fb = window_frame(window_lo(nw - 1), window_hi(nw - 1, end));
         if (nw >= 2) fb = std::max(fb, window_frame(window_lo(nw - 2), window_hi(nw - 2, end)));
-        p.prepare_bytes = w * (align64(fb) + align64((prime_count_upper(prepare_window) + 64) * 8) + 128) + 64;
+        prepare_rank = align64(fb) + align64((prime_count_upper(prepare_window) + 64) * 8) + 128;
     }
-    if (lim.memory_bytes && p.table_bytes + p.frame_bytes > lim.memory_bytes) {
-        status st;
-        st.c = code::insufficient, st.about = subject::memory_bytes;
-        st.needed = p.table_bytes + align64(p.cursor_bytes) + 64, st.limit = lim.memory_bytes;
-        return st;
+    // The budget ladder (contract 05): the width above, then fewer ranks, the widest whose need fits; the need of a
+    // width: the table and the larger of prepare's and the run's frames (prepare runs first, the table then held)
+    const uint64_t per_rank = std::max(align64(p.cursor_bytes), prepare_rank);
+    const uint64_t one = p.table_bytes + per_rank + 64;
+    if (lim.memory_bytes && p.table_bytes + w * per_rank + 64 > lim.memory_bytes) {
+        if (one > lim.memory_bytes) {
+            status st;
+            st.c = code::insufficient, st.about = subject::memory_bytes;
+            st.needed = one, st.limit = lim.memory_bytes;
+            return st;
+        }
+        w = unsigned(std::min<uint64_t>(w - 1, (lim.memory_bytes - p.table_bytes - 64) / per_rank));
     }
+    p.width = w;
+    p.frame_bytes = w * align64(p.cursor_bytes) + 64;
+    if (prepare_rank) p.prepare_bytes = w * prepare_rank + 64;
     return ok_status();
 }
 

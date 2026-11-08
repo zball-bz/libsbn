@@ -178,6 +178,77 @@
     ]
    },
    "layouts": 24
+  },
+  {
+   "name": "ballbench",
+   "group": "native",
+   "sources": [
+    "bench/ndjson/ballbench.cpp"
+   ],
+   "comp_env": {
+    "include": "BALLBENCH_COMP_INCLUDE",
+    "link": "BALLBENCH_COMP_LINK",
+    "flags": [
+     "-DBALLB_ARB=1"
+    ],
+    "sources": [
+     "bench/ndjson/ballcomp.c"
+    ]
+   },
+   "layouts": 4
+  },
+  {
+   "name": "plantime",
+   "group": "native",
+   "sources": [
+    "bench/ndjson/plantime.cpp"
+   ],
+   "layouts": 2
+  },
+  {
+   "name": "addbench",
+   "group": "native",
+   "sources": [
+    "bench/ndjson/addbench.cpp",
+    "bench/ndjson/addv4.cpp"
+   ],
+   "comp_env": {
+    "include": "ADDBENCH_COMP_INCLUDE",
+    "link": "ADDBENCH_COMP_LINK",
+    "flags": [
+     "-DADDB_GMP=1"
+    ],
+    "sources": [
+     "bench/ndjson/addcomp.c"
+    ]
+   },
+   "layouts": 2
+  },
+  {
+   "name": "rulecheck",
+   "group": "native",
+   "sources": [
+    "bench/ndjson/rulecheck.cpp"
+   ],
+   "layouts": 2
+  },
+  {
+   "name": "pnbench",
+   "group": "native",
+   "sources": [
+    "bench/ndjson/pnbench.cpp"
+   ],
+   "comp_env": {
+    "include": "PNBENCH_COMP_INCLUDE",
+    "link": "PNBENCH_COMP_LINK",
+    "flags": [
+     "-DPNB_FLINT=1"
+    ],
+    "sources": [
+     "bench/ndjson/pncomp.c"
+    ]
+   },
+   "layouts": 2
   }
  ]
 }

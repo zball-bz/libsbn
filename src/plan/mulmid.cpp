@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include "plan/mulmid.hpp"
+#include "common/query_count.hpp"
 #include "core/pq16/pq16.hpp"
 #include "core/u52/u52.hpp"
 #include "core/word.hpp"
@@ -477,14 +478,15 @@ bool mulmid_pq16_runs(core::pq16_shape s, size_t an, size_t bn) noexcept {
 }
 
 status mulmid_query(size_t an, size_t bn, const mul_limits &limits, mulmid_plan &p, const tuning &tu, size_t spare_room) noexcept {
+    SBN4_COUNT_QUERY_KEY(mulmid, an, bn, limits.memory_bytes, limits.threads, &tu, spare_room);
     return query_by(an, bn, limits, p, tu, [&](const mul_rule &rule) { return route_rule(an, bn, rule); }, false, spare_room);
 }
 
 status mulmid_query_method(size_t an, size_t bn, const mulmid_method &m, const mul_limits &limits, mulmid_plan &p,
                            const tuning &tu) noexcept {
+    SBN4_COUNT_QUERY_KEY(mulmid, 2, an, bn, unsigned(m.tier), m.shape.nfull, m.shape.branch, m.shape.radix, unsigned(m.shape.recipe), m.shape.bits, m.shape.balanced, m.np, limits.memory_bytes, limits.threads, &tu);
     status unsupported;
-    unsupported.c = code::unsupported;
-    unsupported.about = subject::size_limit;
+    unsupported.c = code::unsupported;   // (a forced method that cannot run the shape: not a limit)
     switch (m.tier) {
     case mulmid_tier::u52:
         if (!core::mulmid_u52_supported(an, bn)) return unsupported;
@@ -514,8 +516,11 @@ status mulmid_query_method(size_t an, size_t bn, const mulmid_method &m, const m
 
 void mulmid_execute(const mulmid_plan &p, const exec &e, limb *r, const limb *a, const limb *b, const tuning &tu,
                     limb *spare) noexcept {
+    SBN4_EXECUTION_SCOPE();
     const mul_plan &m = p.product;
     SBN4_REQUIRE(!p.spare || spare, "mulmid: a spare for a plan quoted with one");
+    SBN4_REQUIRE(disjoint_limbs(r, m.an - m.bn + 1, a, m.an) && disjoint_limbs(r, m.an - m.bn + 1, b, m.bn),
+                 "mulmid_execute: r overlaps neither operand");
     if (!p.spare) spare = nullptr;
     SBN4_REQUIRE(m.width <= 1 || (e.team.t && e.team.width >= m.width), "the exec's team holds the plan's width");
     SBN4_REQUIRE(e.stack.room(1) >= p.frame_bytes, "the frame holds the plan's quote");

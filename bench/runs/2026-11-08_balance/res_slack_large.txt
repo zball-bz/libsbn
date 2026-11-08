@@ -1,0 +1,6 @@
+k 1830000 W4 s0      : burst  2514.386 ms (1.000)  exp  3506.590 ms (1.000)  part idle  3.1%  quote 152.8V
+k 1830000 W4 s1      : burst  2506.872 ms (0.997)  exp  3500.244 ms (0.998)  part idle  0.6%  quote 148.1V
+k 1830000 W8 s0      : burst  2127.892 ms (1.000)  exp  2160.588 ms (1.000)  part idle  4.8%  quote 245.4V
+k 1830000 W8 s1      : burst  2136.605 ms (1.004)  exp  2169.501 ms (1.004)  part idle  1.4%  quote 240.3V
+k 1830000 W16 s0      : burst  1371.866 ms (1.000)  exp  1396.392 ms (1.000)  part idle  7.7%  quote 379.5V
+k 1830000 W16 s1      : burst  1347.295 ms (0.982)  exp  1372.337 ms (0.983)  part idle  1.1%  quote 294.3V

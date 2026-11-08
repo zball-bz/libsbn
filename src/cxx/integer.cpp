@@ -1,0 +1,407 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// sbn4::Integer (cxx/integer.hpp): blocks, signed arithmetic on the natural-number kernels (core/word.hpp, api/mul.hpp,
+// api/div.hpp, api/sqrt.hpp, api/gcd.hpp).
+#include "cxx/integer.hpp"
+#include "api/div.hpp"
+#include "api/gcd.hpp"
+#include "api/mul.hpp"
+#include "api/radix.hpp"
+#include "api/sqrt.hpp"
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <mimalloc.h>
+#include <new>
+
+namespace sbn4::cxx {
+
+// ---- blocks ----
+namespace {
+alloc_counters g_counters;
+}  // namespace
+
+constinit thread_local scope *current_scope [[gnu::tls_model("initial-exec")]] = nullptr;
+
+alloc_counters &counters() noexcept { return g_counters; }
+
+block *block_new(uint64_t limbs) {
+    if (limbs > cap_mask) throw std::bad_alloc();
+    if (limbs < min_block_limbs) limbs = min_block_limbs;   // (every block holds a two-limb fast path's result)
+    void *p = mi_malloc(sizeof(block) + size_t(limbs) * 8);
+    if (!p) throw std::bad_alloc();
+    g_counters.blocks.fetch_add(1, std::memory_order_relaxed);
+    block *b = static_cast<block *>(p);
+    b->ns = 0;
+    b->ck = limbs | (uint64_t(kind::heap) << 62);
+    return b;
+}
+void block_free_heap(block *b) noexcept { mi_free(b); }
+// A new value's block: `limbs` on the heap (none: the shared zero)
+block *fresh_block(uint64_t limbs) { return limbs ? block_new(limbs) : zero_block(); }
+void *scratch_new(uint64_t bytes) {
+    void *p = mi_malloc_aligned(size_t(bytes ? bytes : 1), 64);
+    if (!p) throw std::bad_alloc();
+    g_counters.scratch.fetch_add(1, std::memory_order_relaxed);
+    return p;
+}
+void scratch_free(void *p) noexcept { mi_free(p); }
+void resource_failed(const status &) { throw std::bad_alloc(); }
+
+// ---- the handle's internals ----
+struct integer_access {
+    static block *&b(Integer &x) noexcept { return x.b_; }
+    static const block *b(const Integer &x) noexcept { return x.b_; }
+    static Integer make(block *b) noexcept { return Integer(b); }
+};
+using A = integer_access;
+
+namespace {
+
+[[noreturn]] void domain_abort(const char *what) noexcept {
+    std::fprintf(stderr, "sbn4::Integer: %s (contract 08: the operator's precondition)\n", what);
+    std::abort();   // abort: precondition, every build (contract 08): an operator's divisor is not zero
+}
+status domain() noexcept { return status{code::unsupported, subject::domain, 0, 0, 0}; }
+
+// the length after stripping top zeros
+uint64_t strip(const limb *d, uint64_t n) noexcept {
+    while (n && !d[n - 1]) --n;
+    return n;
+}
+int cmp_mag(const limb *x, uint64_t nx, const limb *y, uint64_t ny) noexcept {
+    if (nx != ny) return nx < ny ? -1 : 1;
+    for (uint64_t i = nx; i-- > 0;)
+        if (x[i] != y[i]) return x[i] < y[i] ? -1 : 1;
+    return 0;
+}
+// The block a result of `need` limbs goes to: r's own when it holds them and (alias_ok, or it is none of the inputs);
+// else a new one
+block *target(Integer &r, uint64_t need, bool alias_ok, const block *x, const block *y) {
+    block *b = A::b(r);
+    if (kind_of(b) != kind::fixed && cap(b) >= need && (alias_ok || (b != x && b != y))) return b;
+    return block_new(need ? need : 1);
+}
+// r takes dst (its old block freed when replaced), length n stripped, the sign
+void commit(Integer &r, block *dst, uint64_t n, bool negative) noexcept {
+    n = strip(dst->d(), n);
+    dst->ns = n ? n | (negative ? sign_bit : 0) : 0;
+    block *&rb = A::b(r);
+    if (dst != rb) {
+        block_free(rb);
+        rb = dst;
+    }
+}
+void set_zero(Integer &r) noexcept {
+    block *b = A::b(r);
+    if (kind_of(b) != kind::fixed) b->ns = 0;
+}
+void assign(Integer &r, const block *x, bool negate) {
+    if (A::b(r) == x) {
+        if (negate && len(x)) A::b(r)->ns ^= sign_bit;
+        return;
+    }
+    const uint64_t n = len(x);
+    if (!n) return set_zero(r);
+    block *dst = target(r, n, false, x, nullptr);
+    std::memcpy(dst->d(), x->d(), size_t(n) * 8);
+    commit(r, dst, n, neg(x) != negate);
+}
+// d = x + y (nx >= ny >= 1; d has nx + 1 limbs; d may be x or y): its length
+uint64_t add_mag(limb *d, const limb *x, uint64_t nx, const limb *y, uint64_t ny) noexcept {
+    limb c = core::add_n(d, x, y, size_t(ny));
+    if (d != x)
+        for (uint64_t i = ny; i < nx; ++i) d[i] = x[i];
+    c = core::add_1(d + ny, size_t(nx - ny), c);
+    d[nx] = c;
+    return nx + c;
+}
+// d = x - y (x >= y as magnitudes, nx >= ny >= 1; d may be x or y): its length before stripping
+uint64_t sub_mag(limb *d, const limb *x, uint64_t nx, const limb *y, uint64_t ny) noexcept {
+    limb c = core::sub_n(d, x, y, size_t(ny));
+    if (d != x)
+        for (uint64_t i = ny; i < nx; ++i) d[i] = x[i];
+    (void)core::sub_1(d + ny, size_t(nx - ny), c);
+    return nx;
+}
+// r = a + (-1)^s b
+void add_signed(Integer &r, const Integer &a, const Integer &b, bool s) {
+    const block *x = A::b(a), *y = A::b(b);
+    const uint64_t nx = len(x), ny = len(y);
+    // both of at most two limbs, r's block of three: the values read first (any aliasing), the result written there
+    if ((nx | ny) <= 2 && cap(A::b(r)) >= 3) {
+        using u128 = unsigned __int128;
+        const u128 mx = nx ? (nx == 2 ? u128(x->d()[1]) << 64 : 0) | x->d()[0] : 0;
+        const u128 my = ny ? (ny == 2 ? u128(y->d()[1]) << 64 : 0) | y->d()[0] : 0;
+        const bool sx = nx && neg(x), sy = ny && (neg(y) != s);
+        block *rb = A::b(r);
+        limb *d = rb->d();
+        u128 m;
+        bool sg;
+        uint64_t n;
+        if (sx == sy || !mx || !my) {
+            sg = mx ? sx : sy;
+            m = mx + my;
+            d[2] = m < mx;
+            n = d[2] ? 3 : 0;
+        } else {
+            const bool big = mx >= my;
+            m = big ? mx - my : my - mx;
+            sg = big ? sx : sy;
+            n = 0;
+        }
+        d[0] = limb(m), d[1] = limb(m >> 64);
+        if (!n) n = d[1] ? 2 : d[0] ? 1 : 0;
+        rb->ns = n ? n | (sg ? sign_bit : 0) : 0;
+        return;
+    }
+    if (!ny) return assign(r, x, false);
+    if (!nx) return assign(r, y, s);
+    const bool sx = neg(x), sy = neg(y) != s;
+    if (sx == sy) {
+        const bool xl = nx >= ny;
+        const block *L = xl ? x : y, *S = xl ? y : x;
+        const uint64_t nl = len(L), nsm = len(S);
+        block *dst = target(r, nl + 1, true, x, y);
+        const uint64_t n = add_mag(dst->d(), L->d(), nl, S->d(), nsm);
+        return commit(r, dst, n, sx);
+    }
+    const int c = cmp_mag(x->d(), nx, y->d(), ny);
+    if (!c) return set_zero(r);
+    const block *L = c > 0 ? x : y, *S = c > 0 ? y : x;
+    block *dst = target(r, len(L), true, x, y);
+    const uint64_t n = sub_mag(dst->d(), L->d(), len(L), S->d(), len(S));
+    commit(r, dst, n, c > 0 ? sx : sy);
+}
+
+}  // namespace
+
+// ---- construction ----
+Integer::Integer(long long v) : b_(fresh_block(v ? 1 : 0)) {
+    if (!v) return;
+    const unsigned long long m = v < 0 ? 0ull - (unsigned long long)v : (unsigned long long)v;
+    b_->d()[0] = m;
+    b_->ns = 1 | (v < 0 ? sign_bit : 0);
+}
+Integer::Integer(unsigned long long v) : b_(fresh_block(v ? 1 : 0)) {
+    if (!v) return;
+    b_->d()[0] = v;
+    b_->ns = 1;
+}
+Integer::Integer(const Integer &o) : b_(fresh_block(len(o.b_))) {
+    const uint64_t n = len(o.b_);
+    if (!n) return;
+    std::memcpy(b_->d(), o.b_->d(), size_t(n) * 8);
+    b_->ns = o.b_->ns;
+}
+Integer &Integer::operator=(const Integer &o) {
+    assign(*this, o.b_, false);
+    return *this;
+}
+Integer Integer::from_limbs(const limb *d, size_t n, bool negative) {
+    n = size_t(strip(d, n));
+    Integer r(fresh_block(n));
+    if (!n) return r;
+    std::memcpy(A::b(r)->d(), d, n * 8);
+    A::b(r)->ns = n | (negative ? sign_bit : 0);
+    return r;
+}
+bool Integer::fits_int64() const noexcept {
+    const uint64_t n = len(b_);
+    if (n > 1) return false;
+    if (!n) return true;
+    const limb m = b_->d()[0];
+    return neg(b_) ? m <= (uint64_t(1) << 63) : m < (uint64_t(1) << 63);
+}
+int64_t Integer::to_int64() const noexcept {
+    if (!len(b_)) return 0;
+    const limb m = b_->d()[0];
+    return neg(b_) ? int64_t(0 - m) : int64_t(m);
+}
+
+// ---- comparison ----
+int cmpabs(const Integer &a, const Integer &b) noexcept {
+    const block *x = A::b(a), *y = A::b(b);
+    return cmp_mag(x->d(), len(x), y->d(), len(y));
+}
+int cmp(const Integer &a, const Integer &b) noexcept {
+    const block *x = A::b(a), *y = A::b(b);
+    const int sx = len(x) ? (neg(x) ? -1 : 1) : 0, sy = len(y) ? (neg(y) ? -1 : 1) : 0;
+    if (sx != sy) return sx < sy ? -1 : 1;
+    const int c = cmp_mag(x->d(), len(x), y->d(), len(y));
+    return sx < 0 ? -c : c;
+}
+
+// ---- arithmetic ----
+void add(Integer &r, const Integer &a, const Integer &b) { add_signed(r, a, b, false); }
+void sub(Integer &r, const Integer &a, const Integer &b) { add_signed(r, a, b, true); }
+void mul(Integer &r, const Integer &a, const Integer &b) {
+    const block *x = A::b(a), *y = A::b(b);
+    const uint64_t nx = len(x), ny = len(y);
+    if (!nx || !ny) return set_zero(r);
+    if ((nx | ny) <= 2 && cap(A::b(r)) >= 4) {   // at most two limbs each: the values read first (any aliasing)
+        using u128 = unsigned __int128;
+        const limb a0 = x->d()[0], a1 = nx == 2 ? x->d()[1] : 0, b0 = y->d()[0], b1 = ny == 2 ? y->d()[1] : 0;
+        const u128 p00 = u128(a0) * b0, p01 = u128(a0) * b1, p10 = u128(a1) * b0, p11 = u128(a1) * b1;
+        const u128 mid = (p00 >> 64) + limb(p01) + limb(p10);
+        const u128 hi = p11 + (p01 >> 64) + (p10 >> 64) + (mid >> 64);
+        block *rb = A::b(r);
+        limb *d = rb->d();
+        d[0] = limb(p00), d[1] = limb(mid), d[2] = limb(hi), d[3] = limb(hi >> 64);
+        const uint64_t n = d[3] ? 4 : d[2] ? 3 : d[1] ? 2 : 1;
+        rb->ns = n | (neg(x) != neg(y) ? sign_bit : 0);
+        return;
+    }
+    block *dst = target(r, nx + ny, false, x, y);
+    limb *d = dst->d();
+    if (x == y) run([&](const exec &e) { return sbn4::sqr(e, d, x->d(), size_t(nx)); });
+    else run([&](const exec &e) { return sbn4::mul(e, d, x->d(), size_t(nx), y->d(), size_t(ny)); });
+    commit(r, dst, nx + ny, neg(x) != neg(y));
+}
+void sqr(Integer &r, const Integer &a) { mul(r, a, a); }
+
+status divrem(Integer &q, Integer &r, const Integer &a, const Integer &b) {
+    SBN4_REQUIRE(&q != &r, "Integer divrem: q and r distinct");
+    const block *x = A::b(a), *y = A::b(b);
+    const uint64_t nx = len(x), ny = len(y);
+    if (!ny) return domain();
+    if (cmp_mag(x->d(), nx, y->d(), ny) < 0) {   // |a| < |b|: q = 0, r = a
+        assign(r, x, false);
+        set_zero(q);
+        return ok_status();
+    }
+    const bool sq = neg(x) != neg(y), sr = neg(x);
+    const uint64_t qn = nx - ny + 1;
+    block *qd = target(q, qn, false, x, y), *rd = target(r, ny, false, x, y);
+    if (rd == qd) rd = block_new(ny);   // (q's and r's blocks the same: never, they are distinct objects; kept for safety)
+    run([&](const exec &e) { return sbn4::divrem(e, qd->d(), rd->d(), x->d(), size_t(nx), y->d(), size_t(ny)); });
+    commit(q, qd, qn, sq);
+    commit(r, rd, ny, sr);
+    return ok_status();
+}
+status div(Integer &q, const Integer &a, const Integer &b) {
+    const block *x = A::b(a), *y = A::b(b);
+    const uint64_t nx = len(x), ny = len(y);
+    if (!ny) return domain();
+    if (cmp_mag(x->d(), nx, y->d(), ny) < 0) return set_zero(q), ok_status();
+    const uint64_t qn = nx - ny + 1;
+    block *qd = target(q, qn, false, x, y);
+    run([&](const exec &e) { return sbn4::div(e, qd->d(), x->d(), size_t(nx), y->d(), size_t(ny)); });
+    commit(q, qd, qn, neg(x) != neg(y));
+    return ok_status();
+}
+status rem(Integer &r, const Integer &a, const Integer &b) {
+    const block *x = A::b(a), *y = A::b(b);
+    const uint64_t nx = len(x), ny = len(y);
+    if (!ny) return domain();
+    if (cmp_mag(x->d(), nx, y->d(), ny) < 0) return assign(r, x, false), ok_status();
+    const uint64_t qn = nx - ny + 1;
+    if (qn > 64) {   // (a long quotient: a block of its own)
+        Integer q;
+        return divrem(q, r, a, b);
+    }
+    limb qd[64];   // (the quotient on the machine stack)
+    block *rd = target(r, ny, false, x, y);
+    run([&](const exec &e) { return sbn4::divrem(e, qd, rd->d(), x->d(), size_t(nx), y->d(), size_t(ny)); });
+    commit(r, rd, ny, neg(x));
+    return ok_status();
+}
+status sqrt(Integer &s, const Integer &a) {
+    const block *x = A::b(a);
+    const uint64_t nx = len(x);
+    if (nx && neg(x)) return domain();
+    if (!nx) return set_zero(s), ok_status();
+    const uint64_t sn = (nx + 1) / 2;
+    block *sd = target(s, sn, false, x, nullptr);
+    run([&](const exec &e) { return sbn4::sqrt(e, sd->d(), x->d(), size_t(nx)); });
+    commit(s, sd, sn, false);
+    return ok_status();
+}
+void gcd(Integer &g, const Integer &a, const Integer &b) {
+    const block *x = A::b(a), *y = A::b(b);
+    const uint64_t nx = len(x), ny = len(y);
+    if (!nx) return assign(g, y, neg(y));   // (|b|)
+    if (!ny) return assign(g, x, neg(x));
+    const uint64_t gn0 = nx < ny ? nx : ny;
+    block *gd = target(g, gn0, false, x, y);
+    size_t gn = 0;
+    run([&](const exec &e) { return sbn4::gcd(e, gd->d(), gn, x->d(), size_t(nx), y->d(), size_t(ny)); });
+    commit(g, gd, gn, false);
+}
+
+std::string to_string(const Integer &x, unsigned base) {
+    SBN4_REQUIRE(base >= 2 && base <= 64, "Integer to_string: base 2..64");
+    const block *b = A::b(x);
+    const uint64_t n = len(b);
+    if (!n) return "0";
+    format_shape sh;
+    sh.base = base, sh.limbs = n;
+    const format_layout lay = format_layout_of(sh);
+    std::string out(size_t(lay.bytes), '\0');
+    uint8_t alpha[64];
+    radix_alphabet(base, alpha);
+    format_result res;
+    run([&](const exec &e) { return sbn4::format(e, reinterpret_cast<uint8_t *>(out.data()), res, b->d(), sh, alpha); });
+    std::string s = neg(b) ? "-" : "";
+    s.append(out, size_t(res.integer_first), size_t(lay.integer_digits - res.integer_first));
+    return s;
+}
+status from_string(Integer &r, std::string_view s, unsigned base) {
+    SBN4_REQUIRE(base >= 2 && base <= 64, "Integer from_string: base 2..64");
+    auto bad = [](size_t at) { return status{code::unsupported, subject::domain, 0, uint64_t(at), 0}; };
+    size_t i = 0;
+    bool negative = false;
+    if (i < s.size() && (s[i] == '-' || s[i] == '+')) negative = s[i++] == '-';
+    if (i == s.size()) return bad(i);
+    std::string v(s.size() - i, '\0');   // the digit values
+    for (size_t j = i; j < s.size(); ++j) {
+        const unsigned char c = (unsigned char)s[j];
+        unsigned d = 64;
+        if (c >= '0' && c <= '9') d = c - '0';
+        else if (base <= 36 && c >= 'a' && c <= 'z') d = c - 'a' + 10;
+        else if (base <= 36 && c >= 'A' && c <= 'Z') d = c - 'A' + 10;
+        else if (base > 36 && c >= 'A' && c <= 'Z') d = c - 'A' + 10;
+        else if (base > 36 && c >= 'a' && c <= 'z') d = c - 'a' + 36;
+        else if (base > 36 && c == '+') d = 62;
+        else if (base > 36 && c == '/') d = 63;
+        if (d >= base) return bad(j);
+        v[j - i] = char(d);
+    }
+    parse_shape sh;
+    sh.base = base, sh.integer_digits = v.size();
+    const uint64_t n = parse_limbs_of(sh);
+    block *dst = target(r, n, true, nullptr, nullptr);
+    uint64_t first_invalid = 0;
+    run([&](const exec &e) { return sbn4::parse(e, dst->d(), first_invalid, reinterpret_cast<const uint8_t *>(v.data()), sh); });
+    commit(r, dst, n, negative);
+    return ok_status();
+}
+
+void eval(Integer &r, op o, const Integer &a, const Integer &b) {
+    switch (o) {
+    case op::add: return add(r, a, b);
+    case op::sub: return sub(r, a, b);
+    case op::mul: return mul(r, a, b);
+    case op::div:
+        if (b.is_zero()) domain_abort("division by zero");
+        (void)div(r, a, b);
+        return;
+    default:
+        if (b.is_zero()) domain_abort("remainder by zero");
+        (void)rem(r, a, b);
+    }
+}
+Integer make(op o, const Integer &a, const Integer &b) {
+    const uint64_t na = len(A::b(a)), nb = len(A::b(b));
+    uint64_t need = 0;
+    switch (o) {
+    case op::add: case op::sub: need = (na > nb ? na : nb) + 1; break;
+    case op::mul: need = na && nb ? na + nb : 0; break;
+    case op::div: need = na >= nb ? na - nb + 1 : 0; break;
+    default: need = nb; break;
+    }
+    Integer r = A::make(fresh_block(need));
+    eval(r, o, a, b);
+    return r;
+}
+
+}  // namespace sbn4::cxx

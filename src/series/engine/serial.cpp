@@ -44,10 +44,10 @@ void divide_by(const ctx &c, const uint8_t *g, limb *gl, value *const *v, unsign
 }
 uint64_t level_room(const ctx &c, part x, uint64_t a, uint64_t b, uint64_t hi, uint64_t lo, bool root) noexcept {
     if (x == part::u && c.F.kind != recipe::common) return 1;   // unused (U = 1)
-    if (root) return series_exact_room(c.F, x, a, b);
-    uint64_t bits = series_bits(c.F, x, b - hi, b);
+    if (root) return series_exact_room(c.F, x, a, b, c.memo);
+    uint64_t bits = series_bits(c.F, x, b - hi, b, c.memo);
     const bool first = c.F.term.first.present && a == c.F.term.begin;
-    if (first) bits = std::max(bits, series_bits(c.F, x, a, a + hi));
+    if (first) bits = std::max(bits, series_bits(c.F, x, a, a + hi, c.memo));
     const uint64_t tw = std::min(bits, series_twos_min(c.F, x, first ? lo - 1 : lo));
     return (bits - tw) / 64 + 4;
 }
@@ -86,26 +86,56 @@ bool words_fit(const ctx &c, uint64_t b) noexcept {
     limb p = 0;
     uint32_t sp = 0;
     if (!product_word(t.P, b - 1, p, sp)) return false;
+    if (t.a_words < 2) {   // sum |a_i| k^i in binary64 rounded up (3 (deg + 1) roundings, as poly_log2_upper's)
+        double am = 0, kk = 1;
+        for (unsigned i = 0; i <= t.a_degree; ++i, kk *= double(b - 1)) {
+            const int64_t ci = t.a[i];
+            am += (ci < 0 ? double(uint64_t(-(ci + 1)) + 1) : double(ci)) * kk;
+        }
+        return am * (1 + 3 * double(t.a_degree + 2) * 0x1p-52) * double(p) < 1.8e19;
+    }
     long double am = 0, kk = 1;   // sum |a_i| k^i
     for (unsigned i = 0; i <= t.a_degree; ++i, kk *= (long double)(b - 1)) am += a_magnitude(t, i) * kk;
     return am * (long double)p < 1.8e19L;
 }
-unsigned levels_of(const ctx &c, uint64_t a, uint64_t b, level *lv, bool slots, bool own) noexcept {
+unsigned levels_of(const ctx &c, uint64_t a, uint64_t b, level *lv, bool slots, bool own, const series_small *from) noexcept {
     const uint64_t len = b - a;
+    const bool first = c.F.term.first.present && a == c.F.term.begin, common = c.F.kind == recipe::common;
+    const bool shared = c.F.kind == recipe::hyper && c.opt.shared;
     unsigned n = 0;
     for (;;) {
-        level &L = lv[n];
+        level &L = *new (&lv[n]) level;   // (constructed here: the callers' tables are storage, level_table)
         const uint64_t hi = level_hi(len, n), lo = level_lo(len, n);
-        for (unsigned x = 0; x < 3; ++x)   // the root's: the caller's (own: a fork's, store_room's)
-            L.room[x] = n || own ? store_room(c, part(x), a, b, hi, lo, n == 0) : level_room(c, part(x), a, b, hi, lo, true);
-        L.hi = hi, L.merges = hi > c.leaf, L.batches = lo <= c.leaf, L.words = 0;
-        for (unsigned x = 0; x < 3; ++x) {   // the exact batches' integers: the level's longest batch at its end bounds
-            L.work[x] = 1;                   // every node there (the leftmost with the first leaf apart)
-            if (!L.batches || (x == 2 && c.F.kind != recipe::common)) continue;
-            uint64_t bits = series_bits(c.F, part(x), b - std::min(hi, b - a), b);
-            if (c.F.term.first.present && a == c.F.term.begin) bits = std::max(bits, series_bits(c.F, part(x), a, a + std::min(hi, b - a)));
-            L.work[x] = bits / 64 + 3;
+        if (from) {   // the query's record (series_small): the same values, no bounds
+            for (unsigned x = 0; x < 3; ++x) L.room[x] = from->room[n][x], L.work[x] = from->work[n][x];
+            L.hi = hi, L.merges = hi > c.leaf, L.batches = lo <= c.leaf, L.words = from->words >> n & 1;
+            ++n;
+            if (!L.merges) break;
+            SBN4_INVARIANT(n < from->levels, "series: a recorded subtree's levels");
+            continue;
         }
+        // the level's bits of each part once (level_room's, store_room's and the batches' are the same bound: the
+        // rightmost node of the longer length, the leftmost with the first leaf; the root's [a, b) itself)
+        uint64_t bits[3] = {0, 0, 0};
+        for (unsigned x = 0; x < 3; ++x) {
+            if (x == 2 && !common) continue;
+            bits[x] = series_bits(c.F, part(x), b - hi, b, c.memo);
+            if (first && n) bits[x] = std::max(bits[x], series_bits(c.F, part(x), a, a + hi, c.memo));
+        }
+        // the rooms as level_room / store_room give them (the root's: the caller's, exact; own: a fork's, store_room's)
+        for (unsigned x = 0; x < 3; ++x) {
+            if (x == 2 && !common) {
+                L.room[x] = 1;
+                continue;
+            }
+            const uint64_t tw = n == 0 ? series_twos(c.F, part(x), a, b, c.memo)
+                                       : std::min(bits[x], series_twos_min(c.F, part(x), first ? lo - 1 : lo));
+            L.room[x] = (bits[x] - tw) / 64 + 4;
+        }
+        if (shared && (n || own)) L.room[1] = std::max(L.room[1], L.room[0]);
+        L.hi = hi, L.merges = hi > c.leaf, L.batches = lo <= c.leaf, L.words = 0;
+        for (unsigned x = 0; x < 3; ++x)   // the exact batches' integers: the level's longest batch at its end bounds
+            L.work[x] = !L.batches || (x == 2 && !common) ? 1 : bits[x] / 64 + 3;   // every node there
         if (L.batches && c.F.kind != recipe::binary && words_fit(c, b)) {
             const uint64_t twd = series_twos_min(c.F, part::d, lo), twu = series_twos_min(c.F, part::u, lo);
             L.words = twd <= 128 && twu <= 128;   // the rooms' slack (4 limbs) holds the working limbs and the twos
@@ -214,8 +244,24 @@ void snode(ctx &c, const level *lv, unsigned l, uint64_t a, uint64_t b, unsigned
 // With the tree's cancellation, the subtree's feed (its factored terms in order, as its leaves come) and the scratch
 // of its cancelling nodes (their rows and records).
 void serial_root(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out, bool own) noexcept {
-    level lv[max_levels];
-    levels_of(c, a, b, lv, true, own);
+    level_table tab;
+    level *const lv = tab.data();
+    const bool small = !own && c.small_root(a, b);   // the block's root (series_small)
+    const unsigned nlv = levels_of(c, a, b, lv, true, own, small && c.use ? c.use : nullptr);
+    if (small && c.record) {   // the account: the levels into the record, where they fit it
+        series_small &r = *c.record;
+        bool fits = nlv <= series_small_levels;
+        for (unsigned l = 0; l < nlv && fits; ++l)
+            for (unsigned x = 0; x < 3; ++x) fits = fits && lv[l].room[x] < (uint64_t(1) << 32) && lv[l].work[x] < (uint64_t(1) << 32);
+        if (fits) {
+            r.levels = uint8_t(nlv), r.words = 0;
+            for (unsigned l = 0; l < nlv; ++l) {
+                for (unsigned x = 0; x < 3; ++x) r.room[l][x] = uint32_t(lv[l].room[x]), r.work[l][x] = uint32_t(lv[l].work[x]);
+                r.words |= uint32_t(lv[l].words) << l;
+            }
+            r.on |= 2;   // (the levels recorded; the plan sets on once the chain's are too)
+        }
+    }
     const bool own0 = c.own_root;
     c.own_root = own;
     const auto mk = c.save();
@@ -245,8 +291,8 @@ void serial_root(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out,
     const bool replay = !c.e && (c.route == merge_route::automatic || c.route == merge_route::products);
     if (!replay) snode(c, lv, 0, a, b, need, out, nullptr, nullptr);
     else {
-        uint64_t memo[max_levels * 16];
-        std::fill(memo, memo + max_levels * 16, UINT64_MAX);
+        uint64_t memo[max_levels * 16];   // (indexed (level 8 + need) 2 + longer: the table's levels only)
+        std::fill(memo, memo + nlv * 16, UINT64_MAX);
         snode(c, lv, 0, a, b, need, out, memo, nullptr);
     }
     c.cancel_on = on0, c.feed = feed0, c.rows_q = q0, c.rows_r = r0, c.rec = rec0;

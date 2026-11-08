@@ -4388,7 +4388,7 @@ sbn4_fp_rsqrt_chain_cu:
 .text
 .section .text.unlikely,"ax",@progbits
 .Lre_nv_dead:
-	ud2
+	ud2				# invariant: the schedule reaches no other vector count
 .section .rodata
 .p2align 2
 .Lre_st_tab:

@@ -2,14 +2,17 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 """Explicit-manifest builder for libsbn v4 (Clang only; never discovers sources by glob).
 
-  python3 -B tools/build.py lib   [--variant native|checked|asan|tsan|pic]
+  python3 -B tools/build.py lib   [--variant native|checked|asan|tsan|pic|qtime]
   python3 -B tools/build.py check [--variant ...] [--only NAME ...]
+  python3 -B tools/build.py extended [--variant ...] [--only NAME ...]
 
 It takes the two v3 benchmark locks (L52, then LM) so a compile never overlaps bh
 timing, pins itself to the build CPUs, checks the toolchain pin, compiles with a
 dependency cache, archives build/<variant>/libsbn4.a, checks that the core, planned
 and common objects carry no thread-local relocations (contract 01), and for `check`
-builds and runs the gates, each within its time budget.
+builds and runs the gates, each within its time budget (config/tests.json, 5 s); for
+`extended` the extended layer (config/extended.json: the contracts' 扩展层, owner
+2026-11-07: at most 60 s a test and 10 min in all, run by hand, never during timing).
 """
 import argparse
 import concurrent.futures
@@ -32,7 +35,9 @@ VARIANTS = {'native': [], 'checked': ['-DSBN4_CHECKED=1'],
             'asan': ['-DSBN4_CHECKED=1', '-fsanitize=address', '-fno-omit-frame-pointer'],
             'tsan': ['-DSBN4_CHECKED=1', '-fsanitize=thread', '-fno-omit-frame-pointer'],
             # position independent: a timer loaded into another process (bench/runs/2026-10-26_yc_fp)
-            'pic': ['-fPIC']}
+            'pic': ['-fPIC'],
+            # the measurement of contract 05's planning share: each public query timed (common/query_count.hpp)
+            'qtime': ['-DSBN4_QUERY_TIMING=1']}
 
 
 def sha256(path):
@@ -156,16 +161,20 @@ class Builder:
         print(f'archive {archive.relative_to(ROOT)} sha256 {receipt["archive_sha256"][:16]}')
         return archive
 
-    def gates(self, archive, only, build_only=False):
-        spec = json.loads((ROOT / 'config/tests.json').read_text())
+    def gates(self, archive, only, build_only=False, layer='config/tests.json'):
+        spec = json.loads((ROOT / layer).read_text())
         tests = spec['tests']
+        default_budget = spec.get('budget_seconds', 5)
+        total_budget = spec.get('total_seconds')
         if only:
             unknown = set(only) - {t['name'] for t in tests}
             if unknown:
                 raise SystemExit(f'unknown gate: {sorted(unknown)}')
             tests = [t for t in tests if t['name'] in only]
-        support = spec['support']
+        support = json.loads((ROOT / 'config/tests.json').read_text())['support']   # (one list for both layers)
+        support.update(spec.get('support', {}))
         failed = []
+        total = 0.0
         for t in tests:
             items = [(s['path'], s.get('language', 'cxx'), s.get('group', 'native'), 'tests/',
                       ('-Itests', *s.get('extra_flags', []))) for s in t['sources']]
@@ -182,7 +191,7 @@ class Builder:
             subprocess.run(link, check=True)
             if build_only:
                 continue
-            budget = t.get('budget_seconds', 5)
+            budget = t.get('budget_seconds', default_budget)
             start = time.monotonic()
             try:
                 r = subprocess.run([str(exe), *t.get('args', [])], cwd=ROOT, timeout=2 * budget)
@@ -190,10 +199,15 @@ class Builder:
             except subprocess.TimeoutExpired:
                 code = 'timeout'
             took = time.monotonic() - start
+            total += took
             verdict = 'ok' if code == 0 and took <= budget else 'FAIL'
             if verdict != 'ok':
                 failed.append(t['name'])
             print(f'gate {t["name"]}: {verdict} ({took:.2f} s of {budget} s, exit {code})', flush=True)
+        if total_budget and not only and not build_only:
+            print(f'layer {layer}: {total:.1f} s of {total_budget} s', flush=True)
+            if total > total_budget:
+                failed.append(f'(the layer: {total:.1f} s > {total_budget} s)')
         if failed:
             raise SystemExit(f'failed gates: {failed}')
 
@@ -241,11 +255,13 @@ def bench(b, archive, only):
             print(f'layouts {exe.relative_to(ROOT)}.L1 .. .L{d["layouts"]}')
 
 
-def ndjson(b, archive, out):
+def ndjson(b, archive, out, only=None):
     spec = json.loads((ROOT / 'config/bench.json').read_text())
     out = Path(out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     for d in spec.get('ndjson', []):
+        if only and d['name'] not in only:
+            continue
         # archive_env: another library in the same process, named by the environment at build time (fpbench: libsbn
         # v3-u52, the paired arm); its flags only when it is linked. The timer prints the archive's identity.
         extra, flags = [], []
@@ -283,7 +299,7 @@ def ndjson(b, archive, out):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('target', choices=['lib', 'check', 'bench', 'ndjson'])
+    ap.add_argument('target', choices=['lib', 'check', 'extended', 'bench', 'ndjson'])
     ap.add_argument('--out', help='ndjson: directory for the timers')
     ap.add_argument('--variant', choices=sorted(VARIANTS), default='native')
     ap.add_argument('--only', action='append')
@@ -299,12 +315,14 @@ def main():
     archive = b.library()
     if args.target == 'check':
         b.gates(archive, args.only, args.build_only)
+    elif args.target == 'extended':
+        b.gates(archive, args.only, args.build_only, layer='config/extended.json')
     elif args.target == 'bench':
         bench(b, archive, args.only)
     elif args.target == 'ndjson':
         if not args.out:
             raise SystemExit('ndjson needs --out')
-        ndjson(b, archive, args.out)
+        ndjson(b, archive, args.out, args.only)
     del held
 
 

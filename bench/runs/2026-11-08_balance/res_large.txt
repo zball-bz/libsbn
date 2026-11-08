@@ -1,0 +1,9 @@
+k 1830000 W4 base    : burst  2520.981 ms (1.000)  exp  3612.961 ms (1.000)  part idle  3.2%
+k 1830000 W4 econ    : burst  2523.306 ms (1.001)  exp  3497.035 ms (0.968)  part idle  3.2%
+k 1830000 W4 flat    : burst  2501.409 ms (0.992)  exp  3475.701 ms (0.962)  part idle  2.4%
+k 1830000 W8 base    : burst  1540.765 ms (1.000)  exp  2359.503 ms (1.000)  part idle  3.4%
+k 1830000 W8 econ    : burst  1542.778 ms (1.001)  exp  2219.947 ms (0.941)  part idle  3.5%
+k 1830000 W8 flat    : burst  1539.649 ms (0.999)  exp  2222.082 ms (0.942)  part idle  3.4%
+k 1830000 W16 base    : burst   999.644 ms (1.000)  exp  1626.129 ms (1.000)  part idle  4.4%
+k 1830000 W16 econ    : burst  1013.233 ms (1.014)  exp  1518.415 ms (0.934)  part idle  4.5%
+k 1830000 W16 flat    : burst  1010.063 ms (1.010)  exp  1513.191 ms (0.931)  part idle  4.6%

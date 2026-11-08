@@ -97,6 +97,16 @@ inline bool below(const exact &v, int64_t leps) {
     const int64_t bits = 64 * int64_t(v.m.size()) - __builtin_clzll(v.m.back());
     return bits + 64 * v.g <= leps;
 }
+// Contract 04 "边界指数": exponents at the format's ends (|e| <= max_exponent = 2^55, core/fp/format.hpp), next to them,
+// halfway and near 0, for the gates' edge cases (the grids above stay int64: 64 g within 2^62). A case whose leps on the
+// result's scale is outside |leps| <= max_leps (2^61) is not a call contract 04 admits: the gates count it, never make it.
+inline constexpr int64_t edge_max = sbn4::fp::max_exponent;
+inline constexpr int64_t edge_exponents[] = {edge_max,      edge_max - 1,      edge_max - 2,  edge_max / 2, edge_max / 2 + 1,
+                                             3,             2,                 1,             0,            -1,
+                                             -2,            -3,                -edge_max / 2, -edge_max / 2 - 1,
+                                             -edge_max + 2, -edge_max + 1,     -edge_max};
+inline bool leps_admitted(__int128 leps) { return leps <= sbn4::fp::max_leps && leps >= -sbn4::fp::max_leps; }
+
 // sign(|x| - |y|).
 inline int cmp_abs(const exact &x, const exact &y) {
     exact ax = x, ay = y;

@@ -149,7 +149,7 @@ SYM(inv_base):
 	xorl	%edx, %edx
 	ret
 .Lbad:
-	ud2
+	ud2				# precondition: k <= 512 (core/fp/kernel.hpp); the reciprocal above k = 34 goes to the IFMA levels
 	.size	SYM(inv_base), .-SYM(inv_base)
 
 	.skip	15, 0xcc
@@ -1843,7 +1843,7 @@ SYM(inv_base):
 	jc	.Lov_bp0
 	jmp	.Lq_bp0
 .Lov_bp0:
-	ud2
+	ud2				# invariant: the first quotient limb does not overflow (the later steps correct in place)
 .Lw5_bp1:
 	test	%r12, %r12
 	js	.Lov_bp1

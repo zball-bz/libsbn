@@ -1,0 +1,72 @@
+clock pin 4.55 GHz on cpus 3,19
+k   4102 n  7 levels  18 (bytes 0.24 MB, levels 13 KB): total    2.527 ms; visited 15.5 kept 14.5 weight 162260 P+Q 2536 limbs
+    log2 4.3 us (0.17%) babai 3.6 us (0.14%) resid 35.2 us (1.39%) P,Q 20.3 us (0.80%) burst 1617.0 us (63.99%) sinh 697.7 us (27.61%) mul 43.9 us (1.74%) div 93.0 us (3.68%) other 12.0 us
+    alone: babai 2.70 us, residual (Wd 4103) 34.40 us
+k   4102 n 13 levels  28 (bytes 0.49 MB, levels 63 KB): total    2.197 ms; visited 25.2 kept 24.2 weight 231281 P+Q 3615 limbs
+    log2 4.2 us (0.19%) babai 11.9 us (0.54%) resid 64.8 us (2.95%) P,Q 28.9 us (1.32%) burst 1239.5 us (56.41%) sinh 698.8 us (31.80%) mul 44.7 us (2.04%) div 93.3 us (4.25%) other 10.9 us
+    alone: babai 10.02 us, residual (Wd 4103) 63.41 us
+k   4102 n 25 levels  47 (bytes 1.19 MB, levels 372 KB): total    1.937 ms; visited 42.5 kept 41.5 weight 223050 P+Q 3486 limbs
+    log2 4.2 us (0.22%) babai 49.7 us (2.57%) resid 124.0 us (6.40%) P,Q 27.3 us (1.41%) burst 887.6 us (45.82%) sinh 695.8 us (35.92%) mul 45.0 us (2.32%) div 92.5 us (4.77%) other 11.4 us
+    alone: babai 47.95 us, residual (Wd 4103) 122.23 us
+k   4102 n 40 levels  69 (bytes 2.68 MB, levels 1370 KB): total    1.954 ms; visited 62.0 kept 61.0 weight 242810 P+Q 3795 limbs
+    log2 4.4 us (0.22%) babai 151.8 us (7.77%) resid 196.1 us (10.04%) P,Q 30.3 us (1.55%) burst 884.0 us (45.24%) sinh 539.8 us (27.63%) mul 45.0 us (2.30%) div 91.8 us (4.70%) other 10.7 us
+    alone: babai 150.79 us, residual (Wd 4103) 194.80 us
+k   4102 n 64 levels 104 (bytes 7.32 MB, levels 5219 KB): total    2.156 ms; visited 88.0 kept 87.0 weight 228903 P+Q 3578 limbs
+    log2 4.2 us (0.20%) babai 468.8 us (21.75%) resid 314.3 us (14.58%) P,Q 32.3 us (1.50%) burst 550.9 us (25.55%) sinh 636.2 us (29.51%) mul 45.5 us (2.11%) div 92.6 us (4.29%) other 11.0 us
+    alone: babai 464.82 us, residual (Wd 4103) 311.33 us
+# exit 0, 0.7 s wall, cooled 0.0 s, busiest outside the set: cpu4 3%, cpu30 3%, cpu15 3%, cpu11 1%
+k   8192 n  7 levels  19 (bytes 0.47 MB, levels 14 KB): total    6.301 ms; visited 16.0 kept 15.0 weight 377720 P+Q 5903 limbs
+    log2 8.6 us (0.14%) babai 4.1 us (0.07%) resid 69.6 us (1.11%) P,Q 47.3 us (0.75%) burst 4364.6 us (69.27%) sinh 1499.9 us (23.81%) mul 90.4 us (1.43%) div 202.1 us (3.21%) other 13.9 us
+    alone: babai 2.87 us, residual (Wd 8193) 68.61 us
+k   8192 n 13 levels  30 (bytes 0.92 MB, levels 67 KB): total    5.483 ms; visited 26.2 kept 25.2 weight 382853 P+Q 5983 limbs
+    log2 9.0 us (0.16%) babai 13.0 us (0.24%) resid 132.3 us (2.41%) P,Q 48.5 us (0.88%) burst 3473.1 us (63.35%) sinh 1502.2 us (27.40%) mul 89.8 us (1.64%) div 201.1 us (3.67%) other 13.7 us
+    alone: babai 10.91 us, residual (Wd 8193) 127.05 us
+k   8192 n 25 levels  50 (bytes 2.04 MB, levels 396 KB): total    4.740 ms; visited 45.8 kept 44.8 weight 502749 P+Q 7856 limbs
+    log2 9.1 us (0.19%) babai 55.4 us (1.17%) resid 246.1 us (5.19%) P,Q 62.7 us (1.32%) burst 2701.6 us (57.00%) sinh 1359.7 us (28.69%) mul 90.8 us (1.92%) div 201.2 us (4.25%) other 13.1 us
+    alone: babai 52.69 us, residual (Wd 8193) 244.37 us
+k   8192 n 40 levels  74 (bytes 4.09 MB, levels 1469 KB): total    4.589 ms; visited 66.8 kept 65.8 weight 436011 P+Q 6814 limbs
+    log2 8.9 us (0.19%) babai 166.2 us (3.62%) resid 391.5 us (8.53%) P,Q 55.7 us (1.21%) burst 2440.5 us (53.18%) sinh 1223.1 us (26.65%) mul 90.1 us (1.96%) div 200.0 us (4.36%) other 13.4 us
+    alone: babai 165.25 us, residual (Wd 8193) 390.36 us
+k   8192 n 64 levels 112 (bytes 9.82 MB, levels 5621 KB): total    4.675 ms; visited 95.2 kept 94.2 weight 452333 P+Q 7069 limbs
+    log2 9.4 us (0.20%) babai 534.0 us (11.42%) resid 627.4 us (13.42%) P,Q 63.4 us (1.36%) burst 1839.2 us (39.34%) sinh 1294.8 us (27.70%) mul 91.6 us (1.96%) div 201.9 us (4.32%) other 13.1 us
+    alone: babai 509.87 us, residual (Wd 8193) 624.09 us
+# exit 0, 1.1 s wall, cooled 0.0 s, busiest outside the set: cpu0 3%, cpu5 2%, cpu20 2%, cpu30 1%
+k  16384 n  7 levels  20 (bytes 0.93 MB, levels 14 KB): total   15.554 ms; visited 17.0 kept 16.0 weight 823956 P+Q 12875 limbs
+    log2 21.9 us (0.14%) babai 4.9 us (0.03%) resid 140.2 us (0.90%) P,Q 107.9 us (0.69%) burst 11426.6 us (73.47%) sinh 3199.2 us (20.57%) mul 200.3 us (1.29%) div 421.6 us (2.71%) other 31.0 us
+    alone: babai 3.10 us, residual (Wd 16385) 137.67 us
+k  16384 n 13 levels  31 (bytes 1.77 MB, levels 70 KB): total   12.969 ms; visited 28.8 kept 27.8 weight 987798 P+Q 15436 limbs
+    log2 20.9 us (0.16%) babai 15.1 us (0.12%) resid 256.4 us (1.98%) P,Q 127.2 us (0.98%) burst 9231.0 us (71.18%) sinh 2664.1 us (20.54%) mul 200.6 us (1.55%) div 423.3 us (3.26%) other 30.0 us
+    alone: babai 11.80 us, residual (Wd 16385) 253.88 us
+k  16384 n 25 levels  53 (bytes 3.70 MB, levels 419 KB): total   11.859 ms; visited 48.8 kept 47.8 weight 890687 P+Q 13918 limbs
+    log2 21.2 us (0.18%) babai 64.1 us (0.54%) resid 493.5 us (4.16%) P,Q 115.9 us (0.98%) burst 7604.8 us (64.13%) sinh 2906.8 us (24.51%) mul 203.6 us (1.72%) div 420.7 us (3.55%) other 28.5 us
+    alone: babai 57.12 us, residual (Wd 16385) 488.38 us
+k  16384 n 64 levels 120 (bytes 14.41 MB, levels 6022 KB): total   11.090 ms; visited 104.2 kept 103.2 weight 935952 P+Q 14625 limbs
+    log2 25.2 us (0.23%) babai 711.8 us (6.42%) resid 1310.1 us (11.81%) P,Q 139.8 us (1.26%) burst 5573.9 us (50.26%) sinh 2667.1 us (24.05%) mul 206.5 us (1.86%) div 424.2 us (3.83%) other 31.0 us
+    alone: babai 566.18 us, residual (Wd 16385) 1243.84 us
+# exit 0, 1.6 s wall, cooled 0.8 s, busiest outside the set: cpu0 5%, cpu5 3%, cpu6 2%, cpu7 2%
+k  32768 n  7 levels  20 (bytes 1.85 MB, levels 14 KB): total   38.202 ms; visited 16.8 kept 15.8 weight 626608 P+Q 9792 limbs
+    log2 60.3 us (0.16%) babai 6.7 us (0.02%) resid 318.9 us (0.83%) P,Q 86.6 us (0.23%) burst 29145.0 us (76.29%) sinh 7173.7 us (18.78%) mul 443.8 us (1.16%) div 928.9 us (2.43%) other 37.8 us
+    alone: babai 3.05 us, residual (Wd 32769) 276.10 us
+k  32768 n 13 levels  31 (bytes 3.48 MB, levels 70 KB): total   32.539 ms; visited 28.8 kept 27.8 weight 878232 P+Q 13724 limbs
+    log2 64.1 us (0.20%) babai 21.4 us (0.07%) resid 563.5 us (1.73%) P,Q 127.3 us (0.39%) burst 24288.9 us (74.65%) sinh 6053.0 us (18.60%) mul 440.4 us (1.35%) div 943.4 us (2.90%) other 37.2 us
+    alone: babai 11.82 us, residual (Wd 32769) 508.96 us
+k  32768 n 25 levels  53 (bytes 6.97 MB, levels 419 KB): total   30.042 ms; visited 49.0 kept 48.0 weight 814542 P+Q 12728 limbs
+    log2 66.0 us (0.22%) babai 98.9 us (0.33%) resid 1106.3 us (3.68%) P,Q 116.9 us (0.39%) burst 20675.4 us (68.82%) sinh 6556.0 us (21.82%) mul 442.5 us (1.47%) div 941.0 us (3.13%) other 39.4 us
+    alone: babai 57.52 us, residual (Wd 32769) 982.77 us
+k  32768 n 64 levels 120 (bytes 22.80 MB, levels 6022 KB): total   27.380 ms; visited 103.0 kept 102.0 weight 866739 P+Q 13544 limbs
+    log2 70.0 us (0.26%) babai 1060.0 us (3.87%) resid 2796.6 us (10.21%) P,Q 147.9 us (0.54%) burst 15860.7 us (57.93%) sinh 6022.9 us (22.00%) mul 442.8 us (1.62%) div 940.1 us (3.43%) other 39.2 us
+    alone: babai 567.59 us, residual (Wd 32769) 2503.00 us
+# exit 0, 2.7 s wall, cooled 1.3 s, busiest outside the set: cpu5 4%, cpu6 4%, cpu11 3%, cpu4 3%
+k  65536 n  7 levels  20 (bytes 3.68 MB, levels 14 KB): total   94.239 ms; visited 17.5 kept 16.5 weight 687586 P+Q 10745 limbs
+    log2 129.5 us (0.14%) babai 10.6 us (0.01%) resid 615.2 us (0.65%) P,Q 115.1 us (0.12%) burst 74140.2 us (78.67%) sinh 16011.4 us (16.99%) mul 1086.7 us (1.15%) div 2084.2 us (2.21%) other 46.2 us
+    alone: babai 3.01 us, residual (Wd 65537) 552.31 us
+k  65536 n 13 levels  31 (bytes 6.89 MB, levels 70 KB): total   81.176 ms; visited 28.0 kept 27.0 weight 889021 P+Q 13892 limbs
+    log2 111.5 us (0.14%) babai 21.9 us (0.03%) resid 1087.4 us (1.34%) P,Q 141.0 us (0.17%) burst 63365.1 us (78.06%) sinh 13236.4 us (16.31%) mul 1091.4 us (1.34%) div 2074.1 us (2.56%) other 46.9 us
+    alone: babai 12.03 us, residual (Wd 65537) 1020.18 us
+k  65536 n 25 levels  53 (bytes 13.53 MB, levels 419 KB): total   74.924 ms; visited 48.5 kept 47.5 weight 750740 P+Q 11731 limbs
+    log2 112.8 us (0.15%) babai 90.5 us (0.12%) resid 2103.4 us (2.81%) P,Q 126.6 us (0.17%) burst 54685.7 us (72.99%) sinh 14558.4 us (19.43%) mul 1106.6 us (1.48%) div 2091.4 us (2.79%) other 47.9 us
+    alone: babai 59.68 us, residual (Wd 65537) 1958.86 us
+k  65536 n 64 levels 120 (bytes 39.58 MB, levels 6022 KB): total   67.227 ms; visited 104.0 kept 103.0 weight 936279 P+Q 14630 limbs
+    log2 112.3 us (0.17%) babai 945.4 us (1.41%) resid 5500.9 us (8.18%) P,Q 211.8 us (0.32%) burst 44003.4 us (65.45%) sinh 13198.1 us (19.63%) mul 1085.9 us (1.62%) div 2112.2 us (3.14%) other 57.3 us
+    alone: babai 591.23 us, residual (Wd 65537) 5477.93 us
+# exit 0, 4.5 s wall, cooled 1.5 s, busiest outside the set: cpu6 2%, cpu0 2%, cpu5 2%, cpu23 2%

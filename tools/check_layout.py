@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 # The source layout's rules (docs/design/layout.md 2.1, 2.2): architecture-dependent code (assembly, intrinsics,
 # inline assembly with instructions, ISA-specific builtins, target attributes) only in ISA directories (x86_64/,
-# avx512/, later avx2/ ...); no AVX-512 in x86_64/; includes only downwards through the layers.
+# avx512/, later avx2/ ...); no AVX-512 in x86_64/; includes only downwards through the layers; the public layers' headers
+# (api, ball, cxx, region) use one status type (contract 02).
 # usage: check_layout.py [--strict] [--quiet]     (default: report and exit 0; --strict: exit 1 on any violation)
 import os, re, sys
 
@@ -10,7 +11,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ISA_DIRS = {'x86_64', 'avx512', 'avx2'}
 
 # layer ranks (an include must not go to a higher rank); gen/ is data, included by its users
-RANK = {'common': 0, 'cpu': 1, 'team': 1, 'core': 2, 'nt': 3, 'plan': 4, 'region': 5, 'api': 6, 'series': 7}
+RANK = {'common': 0, 'cpu': 1, 'team': 1, 'core': 2, 'nt': 3, 'plan': 4, 'region': 5, 'api': 6, 'series': 7, 'ball': 8, 'partitions': 8, 'cxx': 9}
 ALLOWED_UP = {}   # (from, to) pairs the layout allows above the ranks: none
 
 ARCH = [
@@ -23,6 +24,11 @@ INLINE_ASM = re.compile(r'\b(?:asm|__asm__)\s*(?:volatile|__volatile__)?\s*\(\s*
 AVX512_IN_X86 = re.compile(r'%zmm\d|%k[1-7]\b|\{1to\d+\}|\bv(pmadd52|rsqrt14|rcp14|cvtusi2|cvtsd2usi|cvttsd2usi|fixupimm|getexp|scalef)\w*|\b_mm512_|\b__m512|\b__mmask')
 INCLUDE = re.compile(r'^\s*#\s*include\s*"([^"]+)"', re.M)
 COMMENT = re.compile(r'//[^\n]*|/\*.*?\*/', re.S)
+# contract 02 "一套状态码": the public layers' headers return one status type (sbn4::status, common/status.hpp) and declare
+# no other
+PUBLIC = {'api', 'ball', 'cxx', 'region'}
+STATUS_TYPE = re.compile(r'\b(?:enum\s+class|enum|struct|class|using)\s+(\w*(?:status|errc|error_code)\w*)\b')
+STATUS_RET = re.compile(r'\b(\w*status\w*)\s+(?:[\w:]+::)?(\w+)\s*\(')
 
 
 def strip_comments(s, asm):
@@ -66,6 +72,12 @@ def check():
                 m = AVX512_IN_X86.search(s)
                 if m:
                     out.append((rel, f'AVX-512 in x86_64/: {m.group(0)}'))
+            if not asm and layer_of(rel) in PUBLIC and f.endswith(('.hpp', '.h')):
+                for m in STATUS_TYPE.finditer(s):
+                    out.append((rel, f'a status type besides sbn4::status in a public header: {m.group(1)}'))
+                for m in STATUS_RET.finditer(s):
+                    if m.group(1) != 'status' and m.group(1) != 'return':
+                        out.append((rel, f'a public function returns another status type: {m.group(1)} {m.group(2)}'))
             if not asm:
                 me = layer_of(rel)
                 for inc in INCLUDE.findall(s):

@@ -1,0 +1,33 @@
+clock pin 4.55 GHz on cpus 3,19
+k  32768 burst: [1/2,1)    57.265 ms  m+f    65.076 ms
+k  32768 n  7: [1/2,1)    38.191 ms (0.667)  m+f    38.583 ms (0.593)
+k  32768 n 13: [1/2,1)    34.023 ms (0.594)  m+f    34.070 ms (0.524)
+# exit 0, 1.0 s wall, cooled 0.0 s, busiest outside the set: cpu7 4%, cpu6 4%, cpu0 2%, cpu2 1%
+k  32768 burst: [1/2,1)    57.281 ms  m+f    65.555 ms
+k  32768 n  7: [1/2,1)    38.353 ms (0.670)  m+f    38.539 ms (0.588)
+k  32768 n 13: [1/2,1)    32.829 ms (0.573)  m+f    33.358 ms (0.509)
+# exit 0, 0.9 s wall, cooled 1.0 s, busiest outside the set: cpu7 3%, cpu6 2%, cpu4 1%, cpu0 1%
+k  32768 burst: [1/2,1)    56.881 ms  m+f    65.461 ms
+k  32768 n  7: [1/2,1)    38.626 ms (0.679)  m+f    38.357 ms (0.586)
+k  32768 n 13: [1/2,1)    32.868 ms (0.578)  m+f    32.925 ms (0.503)
+# exit 0, 0.9 s wall, cooled 1.3 s, busiest outside the set: cpu6 3%, cpu4 3%, cpu0 2%, cpu14 2%
+k  32768 burst: [1/2,1)    57.055 ms  m+f    65.247 ms
+k  32768 n  7: [1/2,1)    38.568 ms (0.676)  m+f    38.175 ms (0.585)
+k  32768 n 13: [1/2,1)    32.799 ms (0.575)  m+f    32.777 ms (0.502)
+# exit 0, 0.9 s wall, cooled 1.3 s, busiest outside the set: cpu6 3%, cpu0 3%, cpu11 2%, cpu7 2%
+k  65536 burst: [1/2,1)   136.768 ms  m+f   155.185 ms
+k  65536 n  7: [1/2,1)    94.936 ms (0.694)  m+f    96.744 ms (0.623)
+k  65536 n 13: [1/2,1)    83.071 ms (0.607)  m+f    83.009 ms (0.535)
+# exit 0, 2.3 s wall, cooled 1.3 s, busiest outside the set: cpu0 4%, cpu6 3%, cpu2 2%, cpu4 2%
+k  65536 burst: [1/2,1)   137.979 ms  m+f   156.688 ms
+k  65536 n  7: [1/2,1)    97.496 ms (0.707)  m+f    95.568 ms (0.610)
+k  65536 n 13: [1/2,1)    83.750 ms (0.607)  m+f    82.804 ms (0.528)
+# exit 0, 2.3 s wall, cooled 1.8 s, busiest outside the set: cpu7 4%, cpu6 4%, cpu2 4%, cpu4 2%
+k  65536 burst: [1/2,1)   136.389 ms  m+f   154.996 ms
+k  65536 n  7: [1/2,1)    95.554 ms (0.701)  m+f    95.226 ms (0.614)
+k  65536 n 13: [1/2,1)    82.504 ms (0.605)  m+f    82.642 ms (0.533)
+# exit 0, 2.3 s wall, cooled 1.8 s, busiest outside the set: cpu5 3%, cpu6 2%, cpu0 2%, cpu30 1%
+k  65536 burst: [1/2,1)   136.034 ms  m+f   154.651 ms
+k  65536 n  7: [1/2,1)    95.095 ms (0.699)  m+f    95.003 ms (0.614)
+k  65536 n 13: [1/2,1)    84.916 ms (0.624)  m+f    84.768 ms (0.548)
+# exit 0, 2.3 s wall, cooled 1.8 s, busiest outside the set: cpu0 3%, cpu5 2%, cpu6 2%, cpu7 2%

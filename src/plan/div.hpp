@@ -9,6 +9,7 @@
 // (fdiv), blocks of about nb limbs on b's reciprocal (Barrett), one limb (schoolbook), a one- or two-limb divisor
 // (core::div_short). Contract 05: the query is pure and quotes exactly, execution never fails. Callers use api/div.hpp.
 #pragma once
+#include "common/plan_shape.hpp"
 #include "plan/fp.hpp"
 #include "plan/residue.hpp"
 #include "plan/spectrum.hpp"
@@ -91,6 +92,7 @@ struct div_plan {
     spectrum_plan ysp;        // yspec: the estimate's (W's top limbs, fresh, times Y, stored: linear)
 };
 static_assert(std::is_trivially_copyable_v<div_plan>);
+SBN4_PLAN_SHAPE(div_plan, plan_bytes_composite);
 
 // The method and block length the dispatch gives (na >= nb >= 1).
 div_method div_method_for(size_t na, size_t nb, residue_want) noexcept;

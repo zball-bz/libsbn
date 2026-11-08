@@ -1,0 +1,6 @@
+bh: server http://127.0.0.1:8711, home /home/dev/.local/share/bh
+bh run 335de8f7-1474-4aa5-bef4-f4baada019eb: 1 processes on cpu 12-15,8-11,0-7 (cpuset w16, 16 threads); files /home/dev/.local/share/bh/runs/335de8f7-1474-4aa5-bef4-f4baada019eb
+view http://dev-nucboxevox2:8711/#run=335de8f7-1474-4aa5-bef4-f4baada019eb
+p1/1 pnbench seed 830411509 exit 0 wall 39.01 s records 804 T 27.875 -> 53.625 C wait 0 s sib 0.5%,0.1%,0.2%,0.3%,0.2%,0.3%,0.3%,0.9%,0.5%,0.2%,0.1%,0.2%,0.2%,0.1%,0.6%,0.3% srv - nivcsw 269449 irq 3915696 rss 190 MiB W16 cpu 497.76s foreign 0.27%
+drift check: unchecked (no earlier data of the same versions under the same condition)
+bh run 335de8f7-1474-4aa5-bef4-f4baada019eb done; view http://dev-nucboxevox2:8711/#run=335de8f7-1474-4aa5-bef4-f4baada019eb

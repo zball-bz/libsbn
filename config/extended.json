@@ -1,0 +1,395 @@
+{
+ "schema": 1,
+ "note": "The contracts' extended layer (扩展层; owner 2026-11-07): what the 5 s gates cannot hold, the largest sizes, the full worst-input sets, the coverage grids to each tier's top limit. Each test at most budget_seconds (default 60), the layer at most total_seconds (600). Run by hand, tools/build.py extended [--only NAME] (under the benchmark locks, on the build CPUs), never during timing. A test may be a gate's source with an argument (its full set where the gate runs a subset). Support lists name config/tests.json's.",
+ "budget_seconds": 60,
+ "total_seconds": 600,
+ "tests": [
+  {
+   "name": "pq16_extended",
+   "sources": [
+    {
+     "path": "tests/gate/pq16_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "stack_extended",
+   "sources": [
+    {
+     "path": "tests/gate/stack_gate.cpp"
+    }
+   ],
+   "support": [],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "primes_extended",
+   "sources": [
+    {
+     "path": "tests/gate/primes_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch"
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "coverage_div",
+   "sources": [
+    {
+     "path": "tests/gate/coverage_gate.cpp"
+    }
+   ],
+   "support": [
+    "oracle"
+   ],
+   "args": [
+    "extended",
+    "div"
+   ]
+  },
+  {
+   "name": "coverage_sqrt",
+   "sources": [
+    {
+     "path": "tests/gate/coverage_gate.cpp"
+    }
+   ],
+   "support": [
+    "oracle"
+   ],
+   "args": [
+    "extended",
+    "sqrt"
+   ]
+  },
+  {
+   "name": "coverage_gcd",
+   "sources": [
+    {
+     "path": "tests/gate/coverage_gate.cpp"
+    }
+   ],
+   "support": [
+    "oracle"
+   ],
+   "args": [
+    "extended",
+    "gcd"
+   ]
+  },
+  {
+   "name": "coverage_radix",
+   "sources": [
+    {
+     "path": "tests/gate/coverage_gate.cpp"
+    }
+   ],
+   "support": [
+    "oracle"
+   ],
+   "args": [
+    "extended",
+    "radix"
+   ]
+  },
+  {
+   "name": "coverage_mul",
+   "sources": [
+    {
+     "path": "tests/gate/coverage_gate.cpp"
+    }
+   ],
+   "support": [
+    "oracle"
+   ],
+   "args": [
+    "extended",
+    "mul"
+   ]
+  },
+  {
+   "name": "pq16_envelope_full",
+   "sources": [
+    {
+     "path": "tests/gate/pq16_envelope.cpp",
+     "extra_flags": [
+      "-O3",
+      "-Wno-unused-function",
+      "-Wno-unneeded-internal-declaration"
+     ]
+    }
+   ],
+   "support": [
+    "oracle"
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "coverage_constants",
+   "sources": [
+    {
+     "path": "tests/gate/coverage_gate.cpp"
+    }
+   ],
+   "support": [
+    "oracle"
+   ],
+   "args": [
+    "extended",
+    "constants"
+   ]
+  },
+  {
+   "name": "ladder_extended",
+   "sources": [
+    {
+     "path": "tests/gate/ladder_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch"
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "constant_digest_extended",
+   "sources": [
+    {
+     "path": "tests/gate/constant_digest_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch"
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "fp_mul_extended",
+   "sources": [
+    {
+     "path": "tests/gate/fp_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "fp_inv_extended",
+   "sources": [
+    {
+     "path": "tests/gate/fp_inv_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "fp_div_extended",
+   "sources": [
+    {
+     "path": "tests/gate/fp_div_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "fp_sqrt_extended",
+   "sources": [
+    {
+     "path": "tests/gate/fp_sqrt_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "fp_rsqrt_extended",
+   "sources": [
+    {
+     "path": "tests/gate/fp_rsqrt_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "fp_cbrt_extended",
+   "sources": [
+    {
+     "path": "tests/gate/fp_cbrt_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "fp_exp_large_extended",
+   "sources": [
+    {
+     "path": "tests/gate/fp_exp_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "fp_log_large_extended",
+   "sources": [
+    {
+     "path": "tests/gate/fp_log_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "fp_trig_extended",
+   "sources": [
+    {
+     "path": "tests/gate/fp_trig_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "fp_hyp_extended",
+   "sources": [
+    {
+     "path": "tests/gate/fp_hyp_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "fp_rootn_extended",
+   "sources": [
+    {
+     "path": "tests/gate/fp_rootn_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "fp_pow_extended",
+   "sources": [
+    {
+     "path": "tests/gate/fp_pow_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "pn_extended",
+   "sources": [
+    {
+     "path": "tests/gate/pn_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch"
+   ],
+   "args": [
+    "extended"
+   ]
+  },
+  {
+   "name": "fp_team_extended",
+   "sources": [
+    {
+     "path": "tests/gate/fp_team_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ],
+   "args": [
+    "extended"
+   ]
+  }
+ ]
+}

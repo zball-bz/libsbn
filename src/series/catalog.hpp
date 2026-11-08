@@ -44,6 +44,9 @@ series_term log2_zuniga() noexcept;
 series_term catalan_pilehrood() noexcept;
 series_term zeta3_zuniga() noexcept;
 series_term zuniga_log(uint64_t u, uint64_t v) noexcept;   // u > v >= 1 coprime
+// Brent-McMillan's refinement (docs/design/gamma.md 1, 5): sum_{k < 2n} ((2k)!)^3 / ((k!)^4 (16 n)^2k) = 4 n C, a
+// finite sum (series_term::end 2n; past 2n its ratio (2k - 1)^3 / (32 k n^2) exceeds 1)
+series_term bm_refinement(uint64_t n) noexcept;   // n >= 1
 // t with P's constant times m (S times m: log(n)'s coefficients past 2^62 move there; m's primes into the constant)
 series_term times_constant(series_term t, uint64_t m) noexcept;
 

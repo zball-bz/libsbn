@@ -1,0 +1,191 @@
+{
+ "schema": 1,
+ "note": "Contract 03 \"一份实现\": every source file under src/ belongs to exactly one function family (fnmatch globs, * crosses directories); each family says which implementations it has, by function and tier, and names any second implementation of a function. tools/implementations.py checks the coverage on every build and writes docs/audit/implementations.md for review.",
+ "families": [
+  {
+   "name": "infrastructure",
+   "files": [
+    "src/common/*",
+    "src/cpu/*",
+    "src/team/*",
+    "src/region/*",
+    "src/gen/entries.hpp"
+   ],
+   "implementations": "Not a function family: status, frame, checks and plan shapes (common), the CPU check, the team runtime, the memory region, and the entry specification generated from spec/entries.json."
+  },
+  {
+   "name": "linear word kernels",
+   "files": [
+    "src/core/word.hpp",
+    "src/core/x86_64/add_n.s",
+    "src/core/x86_64/sub_n.s",
+    "src/core/x86_64/mul_1.s",
+    "src/core/x86_64/addmul_1.s",
+    "src/core/x86_64/addmul_2.s",
+    "src/core/x86_64/submul_1.s",
+    "src/plan/linear.*"
+   ],
+   "implementations": "add_n, sub_n, mul_1, addmul_1, addmul_2, submul_1: one assembly kernel each (GMP-derived, LGPL notices kept); word.hpp declares them with the small inline word helpers. plan/linear: the same kernels split over a team (chunks, carries joined), no second arithmetic."
+  },
+  {
+   "name": "integer product, S tier",
+   "files": [
+    "src/core/basecase.cpp",
+    "src/core/x86_64/mul_basecase_le16.S",
+    "src/core/x86_64/mul_rows.S",
+    "src/core/x86_64/sqr_2_3.s",
+    "src/core/x86_64/sqr_small.S",
+    "src/core/x86_64/high_fixed.S",
+    "src/core/u52/*",
+    "src/core/x86_64/gen/*"
+   ],
+   "implementations": "Full products and squares: scalar schoolbook (generated basecases to 16, rows above), then u52 (IFMA ladder) to the PQ16 handover. High halves (mulhigh / sqrhigh n = 5..20): high_fixed.S, whose bodies the fp multiplication enters too (one copy)."
+  },
+  {
+   "name": "integer product, M tier",
+   "files": [
+    "src/core/pq16/*",
+    "src/gen/znver5/pq16_*.hpp"
+   ],
+   "implementations": "PQ16: the double-precision FFT products (flat and blocked transforms, folds), its root tables (tools/gen_pq_roots.py) and its measured envelope and rules (generated)."
+  },
+  {
+   "name": "integer product, L tier",
+   "files": [
+    "src/core/ntt48/*",
+    "src/plan/ntt48.*",
+    "src/gen/znver5/ntt48_*.hpp"
+   ],
+   "implementations": "NTT48: number-theoretic transforms over primes a 2^36 + 1 (Flat and Bailey, on a team), its plan and the measured rules (generated)."
+  },
+  {
+   "name": "integer product, routing and spectra",
+   "files": [
+    "src/plan/mul.*",
+    "src/plan/slot.*",
+    "src/plan/spectrum.*",
+    "src/plan/fold.*",
+    "src/plan/backend.hpp",
+    "src/plan/avx512/route_lookup.hpp",
+    "src/gen/znver5/route_mul.hpp",
+    "src/gen/znver5/team_load_cost.hpp"
+   ],
+   "implementations": "One router for every product (sbn4::mul / sqr and the planned callers): the tier by the measured route table, unbalanced shapes, folds with a short product, product slots for composites, and stored spectra (PQ16 and NTT48). It runs the tiers above; it has no arithmetic of its own."
+  },
+  {
+   "name": "middle product",
+   "files": [
+    "src/core/x86_64/mulmid_rows.S",
+    "src/plan/mulmid.*"
+   ],
+   "implementations": "Bounded-error middle product: register-window basecases (mulmid_rows.S), the transposed transforms of PQ16 and NTT48 (in those tiers' files) and the plan."
+  },
+  {
+   "name": "division",
+   "files": [
+    "src/core/div_school.*",
+    "src/core/div_short.*",
+    "src/core/div_word.hpp",
+    "src/core/bdiv.*",
+    "src/plan/bdiv.*",
+    "src/plan/div.*",
+    "src/plan/residue.*"
+   ],
+   "implementations": "Quotient and remainder: word division, short division (one or two limbs), schoolbook, Newton reciprocal blocks with fdiv residues (plan/div, plan/residue), Hensel (exact, binary) division (bdiv). The fp division is a separate function (fp kernels)."
+  },
+  {
+   "name": "square root",
+   "files": [
+    "src/plan/sqrt.*"
+   ],
+   "implementations": "Integer sqrtrem / sqrt / exact square root by the fp inverse root (Newton) on the product tiers; one implementation."
+  },
+  {
+   "name": "gcd",
+   "files": [
+    "src/core/gcd/*",
+    "src/plan/gcd.*"
+   ],
+   "implementations": "gcd, gcdext, jacobi: the small (Lehmer, AVX-512) core and the subquadratic recursion on the product tiers (team dots)."
+  },
+  {
+   "name": "radix conversion",
+   "files": [
+    "src/core/radix/*",
+    "src/plan/radix*"
+   ],
+   "implementations": "Base conversion both ways (bases 2..64, decimal specialised): leaves (word, AVX-512), divide-and-conquer trees with planned powers, the reciprocal and logarithm tables (generated)."
+  },
+  {
+   "name": "fp kernels",
+   "files": [
+    "src/core/fp/*"
+   ],
+   "implementations": "S-tier fp functions to 512 limbs (add / sub, mul / sqr, inv, div, sqrt, rsqrt, cbrt, exp, expm1, log, log1p, sin, cos, tan, atan, asin, acos, atan2): one kernel per function; the IFMA levels and the scalar entries are one function's tiers by k, not two implementations. Their tables are generated."
+  },
+  {
+   "name": "fp routes",
+   "files": [
+    "src/plan/fp.*",
+    "src/plan/fexp*",
+    "src/plan/flog.*",
+    "src/plan/ftrig.*",
+    "src/plan/fhyp.*",
+    "src/plan/fpow.*",
+    "src/plan/fcompose.hpp"
+   ],
+   "implementations": "The fp functions above 512 limbs and the composites: Newton / Karp-Markstein routes (fp.cpp), the exp burst engine (one engine for exp, log and trig since the 2026-11-06 dedup, fexp_parts), log, trig and inverse trig, hyperbolic, pow and n-th root."
+  },
+  {
+   "name": "tuning",
+   "files": [
+    "src/plan/tune.*",
+    "src/plan/tuning.*",
+    "src/gen/znver5/tuning_default.hpp"
+   ],
+   "implementations": "The measured tuning table (default compiled in, a binary file at run time) and the library's tuner that measures it."
+  },
+  {
+   "name": "public interface",
+   "files": [
+    "src/api/*"
+   ],
+   "implementations": "One header per operation, inline forwarders to the plan layer (docs/design/layout.md 2.1)."
+  },
+  {
+   "name": "number theory",
+   "files": [
+    "src/nt/*"
+   ],
+   "implementations": "Word number theory (Montgomery arithmetic, Miller-Rabin, modular inverse and square root: nt/word.hpp, the only copies; series uses them), factorization (trial division, ECM lanes), the prime and polynomial sieves."
+  },
+  {
+   "name": "binary splitting and constants",
+   "files": [
+    "src/series/*"
+   ],
+   "implementations": "The series engine (trees, leaves, exact leaf batches, cancellation), the constants catalog (pi, e, log 2, zeta 3, Catalan, gamma, log n), the exp and trig bases."
+  },
+  {
+   "name": "balls",
+   "files": [
+    "src/ball/*"
+   ],
+   "implementations": "The radius type (mag) and the real ball operations and elementary functions over the fp functions; no arithmetic of their own beyond the radius."
+  },
+  {
+   "name": "partition numbers",
+   "files": [
+    "src/partitions/*"
+   ],
+   "implementations": "p(n) by the Hardy-Ramanujan-Rademacher series over the fp functions, the constants engine, the polynomial sieve and nt/hrr's A_k(n); exact fixed-point accumulation of the terms; Euler's recurrence for small n."
+  },
+  {
+   "name": "C++ types",
+   "files": [
+    "src/cxx/*"
+   ],
+   "implementations": "sbn4::Integer and sbn4::Ball over the plan, fp and ball layers (contract 08); no arithmetic of their own beyond two-limb fast paths."
+  }
+ ]
+}

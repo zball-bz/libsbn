@@ -13,6 +13,7 @@
 // 5..10 on 2..32 ranks, and the serial tier, per thread class and 1/16 octave) names the first
 // candidate instead; when it names the serial tier the whole ladder is the one-thread one.
 #include "plan/ntt48.hpp"
+#include "common/query_count.hpp"
 #include "gen/znver5/ntt48_rule.hpp"
 #include "gen/znver5/ntt48_loaded_rule.hpp"
 #include "gen/znver5/ntt48_team_rule.hpp"
@@ -49,6 +50,7 @@ const instance &of(unsigned np) { return instances[np - 4]; }
 }  // namespace
 
 status ntt48_query(size_t an, size_t bn, bool square, const ntt48_limits &limits, ntt48_plan &out) noexcept {
+    SBN4_COUNT_QUERY_KEY(ntt48, an, bn, square, limits.memory_bytes, limits.threads, limits.frame_takes);
     if (limits.threads < 1) {
         status s;
         s.c = code::unsupported;
@@ -119,9 +121,11 @@ status ntt48_query(size_t an, size_t bn, bool square, const ntt48_limits &limits
         return s;
     }
     uint64_t smallest = UINT64_MAX;
+    auto need_of = [&](const ntt48_plan &q) {
+        return limits.frame_takes ? ntt48_frame_takes(q) : q.work_bytes + q.table_bytes;
+    };
     for (unsigned k = 0; k < count; ++k) {
-        const uint64_t need = limits.frame_takes ? ntt48_frame_takes(ranked[k])
-                                                 : ranked[k].work_bytes + ranked[k].table_bytes;
+        const uint64_t need = need_of(ranked[k]);
         if (!limits.memory_bytes || need <= limits.memory_bytes) {
             out = ranked[k];
             out.ladder_step = uint8_t(k);
@@ -129,6 +133,22 @@ status ntt48_query(size_t an, size_t bn, bool square, const ntt48_limits &limits
         }
         smallest = need < smallest ? need : smallest;
     }
+    // The lean steps (2026-11-07): the ranked candidates' primes as linear Bailey products in prime groups of 4, 2, 1
+    // (np + group planes instead of 2 np; each group re-reads both operands), the first that fits
+    if (!square)
+        for (unsigned group : {4u, 2u, 1u})
+            for (unsigned k = 0; k < count; ++k) {
+                ntt48_plan q;
+                if (group >= ranked[k].np || !ntt48_query_lean(an, bn, ranked[k].np, group, q, ranked[k].width).ok())
+                    continue;
+                const uint64_t need = need_of(q);
+                if (need <= limits.memory_bytes) {
+                    out = q;
+                    out.ladder_step = uint8_t(count + k);
+                    return ok_status();
+                }
+                smallest = need < smallest ? need : smallest;
+            }
     status s;
     s.c = code::insufficient;
     s.about = subject::memory_bytes;
@@ -139,6 +159,7 @@ status ntt48_query(size_t an, size_t bn, bool square, const ntt48_limits &limits
 
 status ntt48_query_candidate(size_t an, size_t bn, bool square, unsigned np, bool flat, ntt48_plan &out,
                              unsigned width) noexcept {
+    SBN4_COUNT_QUERY_KEY(ntt48, 1, an, bn, square, np, flat, width);
     uint32_t limit = 0;
     if (np < 4 || np > 10 || !of(np).query(an, bn, square, out, &limit, flat ? 1 : 0, width)) {
         status s;
@@ -150,7 +171,22 @@ status ntt48_query_candidate(size_t an, size_t bn, bool square, unsigned np, boo
     return ok_status();
 }
 
+status ntt48_query_lean(size_t an, size_t bn, unsigned np, unsigned group, ntt48_plan &out, unsigned width) noexcept {
+    SBN4_COUNT_QUERY_KEY(ntt48, 8, an, bn, np, group, width);
+    SBN4_REQUIRE(np >= 4 && np <= 10 && group >= 1 && group < np, "ntt48_query_lean: 1 <= group < np, 4 <= np <= 10");
+    uint32_t limit = 0;
+    if (!of(np).query(an, bn, false, out, &limit, 128 + int(group), width)) {
+        status s;
+        s.c = code::unsupported;
+        s.about = subject::size_limit;
+        s.value = limit;
+        return s;
+    }
+    return ok_status();
+}
+
 status ntt48_query_fold(size_t an, size_t bn, bool square, unsigned np, ntt48_plan &out) noexcept {
+    SBN4_COUNT_QUERY_KEY(ntt48, 2, an, bn, square, np);
     uint32_t limit = ntt48_limit_root_order;
     if (np >= 4 && np <= 10) {
         const size_t t = an + (square ? an : bn), longer = std::max(an, square ? an : bn);
@@ -177,6 +213,7 @@ status ntt48_query_fold(size_t an, size_t bn, bool square, unsigned np, ntt48_pl
 
 status ntt48_query_ring(size_t an, size_t bn, size_t min_ring, unsigned np, ntt48_plan &out, unsigned width,
                         bool square) noexcept {
+    SBN4_COUNT_QUERY_KEY(ntt48, 3, an, bn, min_ring, np, width, square);
     uint32_t limit = ntt48_limit_root_order;
     if (np >= 4 && np <= 10 && min_ring >= an && min_ring >= bn) {
         int l = 4;   // T <= 232 bits: a ring of 2^l slots holds at most 29 * 2^l limbs
@@ -201,6 +238,7 @@ status ntt48_query_ring(size_t an, size_t bn, size_t min_ring, unsigned np, ntt4
 
 status ntt48_query_ring_at(size_t an, size_t bn, unsigned np, unsigned row_log, ntt48_plan &out, unsigned width,
                            bool square) noexcept {
+    SBN4_COUNT_QUERY_KEY(ntt48, 4, an, bn, np, row_log, width, square);
     uint32_t limit = ntt48_limit_root_order;
     ntt48_plan p;
     if (np >= 4 && np <= 10 && row_log >= 4 && row_log <= 26 &&
@@ -217,6 +255,7 @@ status ntt48_query_ring_at(size_t an, size_t bn, unsigned np, unsigned row_log, 
 }
 
 status ntt48_query_middle(size_t an, size_t bn, unsigned np, ntt48_plan &out, unsigned width, bool bailey) noexcept {
+    SBN4_COUNT_QUERY_KEY(ntt48, 5, an, bn, np, width, bailey);
     uint32_t limit = ntt48_limit_root_order;
     if (np >= 4 && np <= 10 && an >= bn && bn >= 1 && of(np).query(an, bn, false, out, &limit, bailey ? 33 : 32, width < 1 ? 1 : width))
         return ok_status();
@@ -228,6 +267,7 @@ status ntt48_query_middle(size_t an, size_t bn, unsigned np, ntt48_plan &out, un
 }
 
 status ntt48_query_mac(size_t an, size_t bn, unsigned np, ntt48_plan &out, unsigned width) noexcept {
+    SBN4_COUNT_QUERY_KEY(ntt48, 6, an, bn, np, width);
     uint32_t limit = ntt48_limit_root_order;
     if (np >= 4 && np <= 10 && an >= 1 && bn >= 1 && of(np).query(an, bn, false, out, &limit, 34, width ? width : 1))
         return ok_status();
@@ -239,6 +279,7 @@ status ntt48_query_mac(size_t an, size_t bn, unsigned np, ntt48_plan &out, unsig
 }
 
 status ntt48_query_mac_ring(size_t an, size_t bn, size_t min_ring, unsigned np, ntt48_plan &out, unsigned width) noexcept {
+    SBN4_COUNT_QUERY_KEY(ntt48, 7, an, bn, min_ring, np, width);
     uint32_t limit = ntt48_limit_root_order;
     if (np >= 4 && np <= 10 && an >= 1 && bn >= 1 && min_ring >= an && min_ring >= bn) {
         int l = 4;   // T <= 232 bits: a ring of 2^l slots holds at most 29 * 2^l limbs

@@ -225,6 +225,79 @@ void stack_and_allocation() {
 
 }  // namespace
 
+// Contract 04 "边界指数": operands at the format's exponent ends and next to them (fpx::edge_exponents, |e| to 2^55), at
+// k = 1, 7, 64, 300, 512 with short, equal and long operands, each against the exact value; leps on the result's scale
+// where contract 04 admits it (|leps| <= 2^61; the pairs outside are counted). Products above B^(2^55) (two large
+// exponents) are computed like any other: contract 04 bounds the inputs and leps; the ball layer keeps results in the
+// format (ball/ball.hpp refuses before calling). add / sub: b's top 0 .. 3 limbs from a's at each end, leps at the grids
+// and above the tops.
+uint64_t edge_cases = 0, edge_outside = 0, edge_beyond = 0;
+void exponent_edges(bool slow) {
+    unsigned shape = 0;
+    for (int64_t k : {int64_t(1), int64_t(7), int64_t(64), int64_t(300), int64_t(512)}) {
+        const size_t uk = size_t(k);
+        const size_t lens[][2] = {{uk, uk}, {1, uk + 3}, {2 * uk + 5, uk}, {uk + 1, 1}, {uk + 2, uk + 1}};
+        for (int64_t ea : edge_exponents)
+            for (int64_t eb : edge_exponents) {
+                if (slow && shape % 3) {
+                    ++shape;
+                    continue;
+                }
+                const size_t na = lens[shape % 5][0], nb = lens[shape % 5][1];
+                vec da(na), db(nb);
+                fill(da.data(), na, shape);
+                fill(db.data(), nb, shape + 1);
+                ++shape;
+                const __int128 L = __int128(64) * (ea + eb - k) + 2 + int64_t(R.below(64));
+                if (!leps_admitted(L)) {
+                    ++edge_outside;
+                    continue;
+                }
+                const fx a{da.data(), ea, uint64_t(na) | (R.below(2) ? sbn4::fp::sign_bit : 0)};
+                const fx b{db.data(), eb, uint64_t(nb) | (R.below(2) ? sbn4::fp::sign_bit : 0)};
+                one_mul(false, a, b, int64_t(L), "exponent edge");
+                ++edge_cases;
+                edge_beyond += ea + eb - 1 > edge_max;
+            }
+        for (int64_t e : edge_exponents) {
+            const size_t n = lens[shape++ % 5][0];
+            vec d(n);
+            fill(d.data(), n, shape);
+            const __int128 L = __int128(64) * (2 * e - k) + 2 + int64_t(R.below(64));
+            if (!leps_admitted(L)) {
+                ++edge_outside;
+                continue;
+            }
+            const fx a{d.data(), e, uint64_t(n) | (R.below(2) ? sbn4::fp::sign_bit : 0)};
+            one_mul(true, a, a, int64_t(L), "exponent edge");
+            ++edge_cases;
+        }
+        for (int64_t ea : edge_exponents) {
+            const int64_t shift = int64_t(R.below(4)), eb = ea > 0 ? ea - shift : ea + shift;
+            const size_t na = 1 + R.below(uk + 2), nb = 1 + R.below(uk + 2);
+            vec da(na), db(nb);
+            fill(da.data(), na, shape);
+            fill(db.data(), nb, shape + 1);
+            ++shape;
+            const int64_t g = std::min(ea - int64_t(na), eb - int64_t(nb)), top = std::max(ea, eb);
+            for (int64_t q : {g, g + 1, top - 1, top + 1}) {
+                const __int128 L = __int128(64) * q + int64_t(R.below(64));
+                if (!leps_admitted(L)) {
+                    ++edge_outside;
+                    continue;
+                }
+                for (unsigned sg = 0; sg < 4; ++sg) {
+                    const fx a{da.data(), ea, uint64_t(na) | (sg & 1 ? sbn4::fp::sign_bit : 0)};
+                    const fx b{db.data(), eb, uint64_t(nb) | (sg & 2 ? sbn4::fp::sign_bit : 0)};
+                    one(0, a, b, int64_t(L), "exponent edge");
+                    one(1, a, b, int64_t(L), "exponent edge");
+                    edge_cases += 2;
+                }
+            }
+        }
+    }
+}
+
 int main() {
     const double t0 = gate::seconds();
     // The entries name their exactness tests (bounds as data): the tests this gate checks against.
@@ -268,6 +341,12 @@ int main() {
             for (unsigned p = 0; p < 4; p += slow ? 3 : 1) mul_shapes(k, p + 4 * rep, slow ? 3 : 7);
     }
     mul_stack();
+    const double t2 = gate::seconds();
+    exponent_edges(gate::asan || gate::tsan);
+    CHECK(edge_cases > 300 && edge_beyond > 0);
+    std::printf("fp_gate: exponent edges (|e| to 2^55): %llu cases (%llu products above B^(2^55)), %llu outside |leps| <= 2^61 "
+                "not made, %.2f s\n", (unsigned long long)edge_cases, (unsigned long long)edge_beyond,
+                (unsigned long long)edge_outside, gate::seconds() - t2);
     std::printf("fp_gate: add / sub %llu cases (%llu where the exactness test holds, %llu exact zeros), %.2f s\n",
                 (unsigned long long)cases, (unsigned long long)exact_cases, (unsigned long long)zero_cases, t1 - t0);
     std::printf("fp_gate: mul / sqr %llu cases (%llu where the exactness test holds, %llu zero results), %.2f s\n",

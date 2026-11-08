@@ -1,0 +1,17 @@
+level 1: mask one bit wide: caught: gate fp_trig_gate: FAIL (3.67 s of 5 s, exit 1)
+level 1: digit one low: caught: gate fp_trig_gate: FAIL (3.67 s of 5 s, exit 1)
+levels: no borrow correction: caught: gate fp_trig_gate: FAIL (1.32 s of 5 s, exit -8)
+levels: estimate one high (corrected): SURVIVED: gate fp_trig_gate: ok (3.67 s of 5 s, exit 0)
+levels: estimate one low (corrected): SURVIVED: gate fp_trig_gate: ok (3.67 s of 5 s, exit 0)
+levels: no upper check: COMPILE ERROR
+levels: estimate one low, no upper check: caught: gate fp_trig_gate: FAIL (3.67 s of 5 s, exit 1)
+levels: rp not updated (corrected): SURVIVED: gate fp_trig_gate: ok (3.67 s of 5 s, exit 0)
+levels: table group order: caught: gate fp_trig_gate: FAIL (3.62 s of 5 s, exit 1)
+series: target 48 bits short: caught: gate fp_trig_gate: FAIL (3.67 s of 5 s, exit 1)
+series: steps one limb narrower: caught: gate fp_trig_gate: FAIL (3.67 s of 5 s, exit 1)
+fixdiv: no normalization: caught: gate fp_trig_gate: FAIL (1.32 s of 5 s, exit -8)
+fixdiv: no add-back: COMPILE ERROR
+place: one bit high: caught: gate fp_trig_gate: FAIL (1.32 s of 5 s, exit -8)
+atan |x| >= 1: Y one bit low: caught: gate fp_trig_gate: FAIL (3.67 s of 5 s, exit 1)
+generic: comparison from one limb lower: SURVIVED: gate fp_trig_gate: ok (3.62 s of 5 s, exit 0)
+generic: accepted step adds Y >> (i + 1): caught: gate fp_trig_gate: FAIL (3.67 s of 5 s, exit 1)

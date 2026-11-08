@@ -7,6 +7,7 @@
 // call on [0, n) equals the calls on [0, k) and [k, n) chained through the carry.
 #pragma once
 #include "common/check.hpp"
+#include "common/overlap.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -35,17 +36,20 @@ using limb = uint64_t;
 // r = a + b + carry_in (carry_in <= 1); returns the carry out. r may equal a or b.
 inline limb add_n(limb *r, const limb *a, const limb *b, size_t n, limb carry_in = 0) noexcept {
     SBN4_REQUIRE(carry_in <= 1, "add_n carry_in <= 1");
+    SBN4_REQUIRE(in_place_or_disjoint(r, a, n) && in_place_or_disjoint(r, b, n), "add_n: r is a or b, or apart from them");
     return n ? sbn4_add_nc(r, a, b, long(n), carry_in) : carry_in;
 }
 
 // r = a - b - borrow_in (borrow_in <= 1); returns the borrow out. r may equal a or b.
 inline limb sub_n(limb *r, const limb *a, const limb *b, size_t n, limb borrow_in = 0) noexcept {
     SBN4_REQUIRE(borrow_in <= 1, "sub_n borrow_in <= 1");
+    SBN4_REQUIRE(in_place_or_disjoint(r, a, n) && in_place_or_disjoint(r, b, n), "sub_n: r is a or b, or apart from them");
     return n ? sbn4_sub_nc(r, a, b, long(n), borrow_in) : borrow_in;
 }
 
 // r = a * b + carry_in; returns the high limb. r may equal a.
 inline limb mul_1(limb *r, const limb *a, size_t n, limb b, limb carry_in = 0) noexcept {
+    SBN4_REQUIRE(in_place_or_disjoint(r, a, n), "mul_1: r is a, or apart from it");
     return n ? sbn4_mul_1c(r, a, long(n), b, carry_in) : carry_in;
 }
 
@@ -72,6 +76,7 @@ inline limb sub_1(limb *r, size_t n, limb c) noexcept {
 // r = r + a * b + carry_in; returns the high limb (no overflow: r + a*b + c < B^(n+1)).
 // r must not overlap a.
 inline limb addmul_1(limb *r, const limb *a, size_t n, limb b, limb carry_in = 0) noexcept {
+    SBN4_REQUIRE(disjoint_limbs(r, n, a, n), "addmul_1: r apart from a");
     if (!n) return carry_in;
     const limb c = carry_in ? add_1(r, n, carry_in) : 0;
     return sbn4_addmul_1(r, a, long(n), b) + c;
@@ -80,6 +85,7 @@ inline limb addmul_1(limb *r, const limb *a, size_t n, limb b, limb carry_in = 0
 // r = r - a * b - borrow_in; returns the borrow limb, so that the true value is
 // r - borrow * B^n. r must not overlap a.
 inline limb submul_1(limb *r, const limb *a, size_t n, limb b, limb borrow_in = 0) noexcept {
+    SBN4_REQUIRE(disjoint_limbs(r, n, a, n), "submul_1: r apart from a");
     if (!n) return borrow_in;
     const limb c = borrow_in ? sub_1(r, n, borrow_in) : 0;
     return sbn4_submul_1(r, a, long(n), b) + c;
@@ -90,6 +96,7 @@ inline limb submul_1(limb *r, const limb *a, size_t n, limb b, limb borrow_in = 
 // r must not overlap a or b.
 inline limb addmul_2(limb *r, const limb *a, size_t n, const limb *b) noexcept {
     SBN4_REQUIRE(n >= 2, "addmul_2 n >= 2");
+    SBN4_REQUIRE(disjoint_limbs(r, n + 1, a, n) && disjoint_limbs(r, n + 1, b, 2), "addmul_2: r apart from a and b");
     return sbn4_addmul_2(r, a, long(n), b);
 }
 

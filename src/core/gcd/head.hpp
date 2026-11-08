@@ -104,9 +104,10 @@ inline limb div2(limb *r, limb nh, limb nl, limb dh, limb dl) noexcept {
 }  // namespace detail
 
 // The Lehmer matrix of two normalized two-word heads (a = ah B + al, b = bh B + bl, the top bit of ah or bh set): the
-// quotients that the heads' values decide, until the reduced head drops below 2^Stop bits (GMP's stop at a half limb
-// is Stop = 32 with the shift below; v3 measured 33 for u64 rows, 44 for the persistent u52 rows). false (M untouched)
-// when not even one quotient is certain (ah < 2 or bh < 2, or the first subtraction leaves below 2 B).
+// quotients that the heads' values decide, until the reduced head drops below 2^Stop bits (GMP 6.3.0's hgcd2 stops at
+// GMP_LIMB_BITS / 2 + 1 = 33, the default here; 44 for the persistent u52 rows; docs/proofs/exact-integer.md#hgcd).
+// false (M untouched) when not even one quotient is certain (ah < 2 or bh < 2, or the first subtraction leaves below
+// 2 B).
 template <unsigned Stop = 33, class Observer = no_observer>
 inline bool head_matrix(limb ah, limb al, limb bh, limb bl, word_matrix *M, Observer observe = {}) noexcept {
     using detail::div2;

@@ -237,8 +237,9 @@ int main() {
     CHECK(guard != MAP_FAILED && mprotect(guard + guard_room, 4096, PROT_NONE) == 0);
     const bool slow = gate::asan || gate::tsan;
     using sbn4::plan::sqrt_ring_min;
-    // the word: every 128-bit square neighbourhood class against the 64-bit grid
-    for (int i = 0; i < 20000; ++i) {
+    // the word: every 128-bit square neighbourhood class against the 64-bit grid (TSan: a tenth of the random ones;
+    // its planned calls take about 6 times ASan's time)
+    for (int i = 0; i < (gate::tsan ? 2000 : 20000); ++i) {
         const limb t = i < 64 ? limb(1) << i : i < 128 ? (limb(2) << (i - 64)) - 1 : R() >> R.below(64);
         if (!t) continue;
         const unsigned __int128 sq = (unsigned __int128)t * t;
@@ -255,7 +256,7 @@ int main() {
     }
     // two-limb roots (the word method on 3 and 4 limbs): t^2 - 2 .. t^2 + 2 and t^2 + 2 t, t of two limbs (powers of two,
     // all ones, random; a top limb of any width), against single
-    for (int i = 0; i < 4000; ++i) {
+    for (int i = 0; i < (gate::tsan ? 400 : 4000); ++i) {
         const limb t1 = i < 64 ? limb(1) << i : i < 128 ? (limb(2) << (i - 64)) - 1 : R() >> R.below(64);
         const vec t{i < 128 ? (i & 1 ? ~limb(0) : 0) : R(), t1 ? t1 : 1};
         const vec sq = square(t);

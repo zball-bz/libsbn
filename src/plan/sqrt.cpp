@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Integer square root by fsqrt_residue (plan/sqrt.hpp, docs/design/sqrt.md).
 #include "plan/sqrt.hpp"
+#include "common/query_count.hpp"
 #include "plan/fp.hpp"
 #include "core/u52/u52.hpp"
 #include "plan/fold.hpp"
@@ -116,7 +117,7 @@ void residue_plan_for(sqrt_plan &p, const tuning &tu, int force) noexcept {
 
 // single: Z (m + 1), Qe (m + 2), then the fp root (its route's frame above the S kernel's inline range) or, after it, X
 // (L), the ring's hold and the larger of its forward and the residue step; exact takes no residue.
-status single_quote(sqrt_plan &p, const tuning &tu, int force) noexcept {
+status single_quote(sqrt_plan &p, const tuning &tu, int force, status *beyond) noexcept {
     const size_t na = size_t(p.na), m = (na + 1) / 2, sn = m + 1;
     const int64_t k = int64_t(m) + 1;
     uint64_t fpb = 0;
@@ -131,7 +132,7 @@ status single_quote(sqrt_plan &p, const tuning &tu, int force) noexcept {
         residue_low(p.res, sn);
     } else {
         residue_plan_for(p, tu, force);
-        const mul_rule rule{&tu, p.threads, false};
+        const mul_rule rule{&tu, p.threads, false, false, beyond};
         res = limbs_bytes(residue_limbs(p.res)) + residue_hold_bytes(p.res) +
               std::max<uint64_t>(residue_prepare_bytes(p.res), residue_step_bytes(p.res, sn, sn, rule, true));
     }
@@ -213,22 +214,24 @@ sqrt_method sqrt_method_for(size_t na) noexcept { return na <= sqrt_word_max ? s
 
 status sqrt_query_method(size_t na, root_want want, sqrt_method m, const mul_limits &lim, sqrt_plan &out,
                          const tuning &tu, int residue) noexcept {
+    SBN4_COUNT_QUERY_KEY(sqrt, na, unsigned(want), unsigned(m), lim.memory_bytes, lim.threads, &tu, uint64_t(int64_t(residue)));
     SBN4_REQUIRE(na >= 1, "sqrt query: na >= 1");
     sqrt_plan p{};
     p.na = na;
     p.threads = lim.threads ? lim.threads : 1;
     p.method = uint8_t(m);
     p.want = uint8_t(want);
-    status st = ok_status();
+    status st = ok_status(), beyond = ok_status();   // beyond: an inner product past the L tier (mul_rule)
     switch (m) {
     case sqrt_method::word:
         if (na > sqrt_word_max) return unsupported();
         break;
     case sqrt_method::single:
-        st = single_quote(p, tu, residue);
+        st = single_quote(p, tu, residue, &beyond);
         break;
     }
     if (!st.ok()) return st;
+    if (!beyond.ok()) return beyond;
     if (lim.memory_bytes && p.frame_bytes > lim.memory_bytes) return insufficient(p.frame_bytes, lim.memory_bytes);
     out = p;
     return ok_status();
@@ -238,8 +241,17 @@ status sqrt_query(size_t na, root_want want, const mul_limits &lim, sqrt_plan &p
     return sqrt_query_method(na, want, sqrt_method_for(na), lim, p, tu);
 }
 
+// Contract 01: s (m = ceil(na / 2) limbs) and r (m + 1, when given) overlap neither each other nor a (the checked
+// build's test; inline: unused in release builds).
+inline bool sqrt_apart(const limb *s, const limb *r, const limb *a, size_t na) noexcept {
+    const size_t m = (na + 1) / 2, rn = r ? m + 1 : 0;
+    return disjoint_limbs(s, m, a, na) && disjoint_limbs(r, rn, a, na) && disjoint_limbs(s, m, r, rn);
+}
+
 void sqrt_execute(const sqrt_plan &p, const exec &e, limb *s, limb *r, const limb *a, const tuning &tu) noexcept {
+    SBN4_EXECUTION_SCOPE();
     SBN4_REQUIRE(a[p.na - 1] != 0, "sqrt execute: a's top limb nonzero");
+    SBN4_REQUIRE(sqrt_apart(s, r, a, size_t(p.na)), "sqrt execute: s and r overlap neither each other nor a");
     SBN4_REQUIRE(r || root_want(p.want) != root_want::remainder, "sqrt execute: r for the remainder");
     switch (sqrt_method(p.method)) {
     case sqrt_method::word:
@@ -252,6 +264,7 @@ void sqrt_execute(const sqrt_plan &p, const exec &e, limb *s, limb *r, const lim
 status fsqrt_residue(const exec &e, limb *s, limb *r, const limb *a, size_t na, root_want want, const tuning &tu) noexcept {
     SBN4_REQUIRE(na >= 1, "fsqrt_residue: na >= 1");
     SBN4_REQUIRE(r || want != root_want::remainder, "fsqrt_residue: r for the remainder");
+    SBN4_REQUIRE(sqrt_apart(s, r, a, na), "fsqrt_residue: s and r overlap neither each other nor a");
     const size_t m = (na + 1) / 2;
     size_t n = na;
     while (n && !a[n - 1]) --n;

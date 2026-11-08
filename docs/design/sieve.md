@@ -34,20 +34,22 @@
 - 多项式筛：除，或者乘进累积量；
 - 二次筛：减对数。
 
-**分段驱动 `segment_driver`：**
+**分段驱动**（各筛自己的循环：素数筛 `sieve_range`，多项式筛 `poly_sieve_run`；没有共用的 `segment_driver` 对象）：
 - 区间切成段，每段的大小按缓存定：素数筛按 L1/L2，多项式筛的余数数组按 L2。
 - 每个 rank 一段连续的区间，有自己的状态：每个（素数，根）下一次命中的位置。开始时由区间起点算出来，见 primesieve 的 addSievingPrime。
 - 段和段之间状态接着用。
 - 输出按区间顺序拼接，结果和线程数无关。
 
-**筛素数按命中密度分三类**（primesieve 的 EratSmall/Medium/Big，YAFU 的小素数和大素数桶）：
+**筛素数按命中密度分类**（primesieve 的 EratSmall/Medium/Big，YAFU 的小素数和大素数桶；素数筛三类，多项式筛只有小、大两类，
+`small_max` 以上进桶）：
 - **小：** 一段里命中很多次，直接循环，展开、轮子；
 - **中：** 每段命中几次，按下一次命中的位置排序成桶列表，减少分支误判；
 - **大：** 很多段才命中一次，Oliveira e Silva 的桶筛。每个（素数，根）存成 8 字节，放进它下一次命中的段的桶；桶数组用环形下标，处理完一段移到下一个桶，不整体搬移。
 
-**根表 `root_table`（预备对象，契约 01 的规矩）：**
-- 每个素数的根，以及质数幂的根（Hensel 提升）；
-- 线性因子的根是 −β·α⁻¹ mod ℓ；一般多项式的根要求解；
+**根表（多项式筛的预备对象，契约 01 的规矩；`poly_sieve_prepare`）：**
+- 每个素数 ℓ ≤ prime_bound 的根（`poly_roots_mod`）和 ℓ 的 2-adic 逆元；**不存质数幂的根、不做 Hensel 提升**：命中时反复做精确除法
+  得出指数（第 5 节，`docs/proofs/exact-integer.md#poly`；早先的规划写的是 Hensel，代码不做）；
+- 线性因子的根是 −β·α⁻¹ mod ℓ；二次用求根公式，三、四次用 gcd(f, x^ℓ − x) 再按 Cantor–Zassenhaus 拆分；
 - prepare 之后不可变，各 rank 共享。
 
 **契约：**

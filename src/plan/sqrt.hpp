@@ -6,6 +6,7 @@
 // (plan/fold.hpp mullo) or on a ring of at least m + 1 limbs. Contract 05: the query is pure and quotes exactly,
 // execution never fails. Callers use api/sqrt.hpp.
 #pragma once
+#include "common/plan_shape.hpp"
 #include "plan/fp.hpp"
 #include "plan/residue.hpp"
 
@@ -46,6 +47,7 @@ struct sqrt_plan {
     residue_plan res;         // the residue's product (single; exact: none)
 };
 static_assert(std::is_trivially_copyable_v<sqrt_plan>);
+SBN4_PLAN_SHAPE(sqrt_plan, plan_bytes_composite);   // (Newton: a root, a division)
 
 // The method the dispatch gives (na >= 1).
 sqrt_method sqrt_method_for(size_t na) noexcept;

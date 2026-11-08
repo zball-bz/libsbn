@@ -76,8 +76,23 @@ struct series_tree {
     uint8_t reserved[2] = {};
 };
 
+// A one-block series' run decisions (bsplit.md 9.2 D): the query's account records them, the run reads them instead of
+// recomputing the bounds behind them (the chain's room and truncation, the cancellation rule, the root subtree's level
+// rooms, batch integers and word flags). Only where the block's tree is one serial subtree (no fork) of at most
+// series_small_levels levels with rooms below 2^32 limbs; on 0: none (the run recomputes everything).
+inline constexpr unsigned series_small_levels = 16;
+struct series_small {
+    uint8_t on, levels, cancel, reserved;
+    uint32_t words;                          // bit l: level l's batches on words
+    uint64_t chain_room, chain_words;        // the chain's N and D rooms, the block's truncation of N
+    uint64_t chain_words_d;                  // and of D (by D's own room: series_chain's words_d)
+    uint32_t room[series_small_levels][3];   // levels_of's rooms
+    uint32_t work[series_small_levels][3];   // and its exact batches' integers
+};
+
 // The limbs a value of part x of [a, b) can need (series_bits plus the alignment slack of a sum).
 uint64_t series_exact_room(const series_facts &, part x, uint64_t a, uint64_t b) noexcept;
+uint64_t series_exact_room(const series_facts &, part x, uint64_t a, uint64_t b, bounds_memo *) noexcept;
 // The frame series_exact takes from e.stack at most (the parts in need of [a, b), products on up to `threads` ranks:
 // the exec's team width at the run), and the stack every team worker needs (worker_stack, when given).
 uint64_t series_exact_bytes(const series_facts &, uint64_t a, uint64_t b, unsigned need, const series_tree &,
@@ -108,7 +123,13 @@ bool series_words_fit(const series_facts &, uint64_t b) noexcept;
 // 64 (word_batch's combined terms); words 2 (exact_batch): clamp(2^floor(log2(64 / w)), 8, 32) with w the longest leaf
 // part's limbs at b - 1 (2026-11-03, bench/runs/2026-11-03_leaf: the best of 8, 16, 32 at 3e7 digits were pi 16-32
 // (3 limbs), log 2 32 (1), Catalan 16-32 (2), Zuniga's zeta(3) 8 (6)); words 1: on words 32, else 8.
-uint32_t series_auto_leaf(const series_facts &, uint64_t b, uint8_t words) noexcept;
+// rule 1 (series_switches::leaf_rule, bsplit.md 9.2 E, 2026-11-04 bench/runs/2026-11-04_series_core): the batch's
+// accumulators by the precision p (bits / 64 limbs): clamp(2^floor(log2(K / w)), 8, 128) with K 192 to 128 limbs of p,
+// 128 to 1024, then 64 (small trees' merges are quadratic products, which batches beat); a positive hyper series on
+// words 128. Pinned W1 leaf sweeps: pi best 64 (3 limbs) at 500-2000 digits (-12..-24 % against 16), 32 at
+// 5000-30000, 16 from 1e5; e 128 everywhere (-3..-21 % against 64); zeta(3) 32 to 2000 digits (-9..-13 %), 16 to 3e4,
+// 8 from 1e5; log 2 and Catalan 64 to 1e4 (-3..-13 %), 32 above.
+uint32_t series_auto_leaf(const series_facts &, uint64_t b, uint8_t words, double bits = 0, uint8_t rule = 0) noexcept;
 // A hyper series of positive terms (P and Q unsigned, a(k) a positive constant): its word batches combine consecutive
 // terms into one pass over T and D (series/leaf/words.cpp word_batch) and take longer leaves (series/plan.hpp).
 bool series_positive_hyper(const series_facts &) noexcept;
@@ -145,11 +166,15 @@ int64_t series_top(const value &v) noexcept;
 // words. out.t, out.d (rooms of series_limited_room limbs each) = N, D with N / D within 2^-bits of the exact sum of
 // [cut[0], cut[m]). Temporaries from e.stack, at most series_limited_bytes (and *ns: the estimate of its trees and the
 // chain's products, series_tree_ns's).
-uint64_t series_limited_room(const series_facts &, const uint64_t *cut, unsigned m, double bits) noexcept;
+uint64_t series_limited_room(const series_facts &, const uint64_t *cut, unsigned m, double bits,
+                             bounds_memo * = nullptr) noexcept;
+// beyond (a query's): where a product of the account is past the L tier, its status (plan::mul_rule::beyond).
 uint64_t series_limited_bytes(const series_facts &, const uint64_t *cut, unsigned m, double bits, const series_tree &,
-                              unsigned threads, uint64_t *worker_stack = nullptr, double *ns = nullptr) noexcept;
+                              unsigned threads, uint64_t *worker_stack = nullptr, double *ns = nullptr,
+                              bounds_memo * = nullptr, series_small *record = nullptr,
+                              status *beyond = nullptr) noexcept;
 void series_limited(const series_facts &, const uint64_t *cut, unsigned m, double bits, const series_tree &,
-                    const exec &e, node_value &out) noexcept;
+                    const exec &e, node_value &out, const series_small *use = nullptr) noexcept;
 inline uint64_t series_limited_bytes(const series_facts &F, const uint64_t *cut, unsigned m, double bits, uint64_t leaf,
                                      unsigned width = 1) noexcept {
     series_tree t;

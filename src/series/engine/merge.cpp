@@ -143,7 +143,7 @@ bool merge_fused(ctx &c, const node_value &L, const node_value &R, uint64_t a, u
         uint64_t x, y;
         part pt;
         range_of(o, x, y, pt);
-        bits_cache[i] = series_bits(c.F, pt, x, y), twos_cache[i] = series_twos(c.F, pt, x, y), cached[i] = true;
+        bits_cache[i] = series_bits(c.F, pt, x, y, c.memo), twos_cache[i] = series_twos(c.F, pt, x, y, c.memo), cached[i] = true;
     };
     auto bits_of = [&](operand o) { fill(o); return bits_cache[unsigned(o)]; };
     auto twos_of_op = [&](operand o) { fill(o); return twos_cache[unsigned(o)]; };
@@ -561,8 +561,10 @@ uint64_t series_merge_bytes(const series_facts &F, uint64_t a, uint64_t mid, uin
     series_tree t;
     t.route = rt;
     ctx c(F, t, nullptr, threads);
-    need_cache cache{};
+    need_cache cache;
     c.cache = &cache;
+    bounds_memo memo;
+    c.memo = &memo;
     need &= F.kind == recipe::common ? need_t | need_d | need_u : need_t | need_d;
     node_value L{}, R{}, out{};
     const unsigned nl = child_need(c.prog, need, false), nr = child_need(c.prog, need, true);
@@ -579,6 +581,8 @@ void series_merge(const series_facts &F, const node_value &L, const node_value &
     series_tree t;
     t.route = rt;
     ctx c(F, t, &e, e.team.t ? e.team.width : 1);
+    bounds_memo memo;
+    c.memo = &memo;
     need &= F.kind == recipe::common ? need_t | need_d | need_u : need_t | need_d;
     frame_scope scope(e.stack);
     one_merge(c, L, R, a, mid, b, need, out);

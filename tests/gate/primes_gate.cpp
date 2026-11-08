@@ -3,10 +3,12 @@
 // sieve; the known pi(10^k) for k <= 10 and pi(2^32) (the 10^10 one also on a team of up to 4 ranks); windows near
 // 2^40 and 2^50 against deterministic Miller-Rabin; every call on a frame of exactly the quote, no allocation during
 // counting or generation.
+#include "gen/entries.hpp"
 #include "nt/prime_sieve.hpp"
 #include "support/gate.hpp"
 #include "team/team.hpp"
 #include <algorithm>
+#include <cstring>
 #include <sched.h>
 #include <vector>
 
@@ -70,7 +72,8 @@ struct runner {
     }
 };
 
-int main() {
+int main(int argc, char **argv) {
+    const bool extended = argc > 1 && !std::strcmp(argv[1], "extended");
     const double t0 = gate::seconds();
     const bool slow = gate::asan || gate::tsan;
     runner R;
@@ -143,6 +146,25 @@ int main() {
         uint64_t want2 = 0;
         for (uint64_t n = base; n < base + std::min<uint64_t>(w, 30000); ++n) want2 += is_prime(n);
         CHECK(ok && v.size() == want2);
+    }
+    // extended (config/extended.json): windows where the sieving primes reach 2^32, against Miller-Rabin: the range's
+    // end (2^64 - 2^34, limit 411: big primes' first multiples pass 2^64 there and go to the sink) and below it
+    if (extended) {
+        const uint64_t end = sbn4::spec::limit_prime_sieve_end.bound - 1;   // the largest b the query takes
+        for (uint64_t top : {end, end - (uint64_t(1) << 33) - 777, uint64_t(1) << 63, uint64_t(1) << 60}) {
+            const uint64_t w = 300000, base = top - w;
+            uint64_t want = 0;
+            for (uint64_t n = base; n < top; ++n) want += is_prime(n);
+            CHECK_MSG(R.count(base, top) == want, "window [%llu, %llu): the count", (unsigned long long)base,
+                      (unsigned long long)top);
+            const auto v = R.generate(top - 30000, top);
+            bool ok = true;
+            for (uint64_t q : v) ok = ok && is_prime(q);
+            uint64_t want2 = 0;
+            for (uint64_t n = top - 30000; n < top; ++n) want2 += is_prime(n);
+            CHECK(ok && v.size() == want2);
+        }
+        std::printf("primes_gate extended: windows at the range's end (2^64 - 2^34), below it, 2^63, 2^60\n");
     }
     if (R.t) team_destroy(R.t);
     std::printf("primes_gate: %u ranges against a plain sieve, pi(10^k) k <= 10, pi(2^32), windows at 2^40 and 2^50; %.2f s\n",

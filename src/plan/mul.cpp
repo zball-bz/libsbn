@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include "plan/mul.hpp"
+#include "common/query_count.hpp"
 #include "core/pq16/pq16.hpp"
 #include "core/u52/u52.hpp"
 #include "gen/znver5/ntt48_rule.hpp"
 #include "gen/znver5/pq16_envelope.hpp"
 #include "gen/znver5/route_mul.hpp"
+#include "gen/znver5/team_load_cost.hpp"
 #include "plan/fold.hpp"
 #include "plan/ntt48.hpp"
 #include "plan/spectrum.hpp"
+#include "plan/tune.hpp"
 #include "team/team.hpp"
 #include <algorithm>
 #include <cmath>
@@ -326,8 +329,20 @@ unsigned ntt48_fold_np(uint64_t total) noexcept {
 // equal to a plan's quote gets that plan (before 2026-10-24 the ladder had the budget less the worst work padding,
 // 2 MiB, and refused a limit of its own quote wherever the work was 64 or 4096 aligned).
 // loaded (mul_rule::loaded): the loaded rule's candidate first, where it names one and it fits.
+status ntt48_quote_all(size_t an, size_t bn, bool square, uint64_t budget, ntt48_plan &p, unsigned threads,
+                       bool loaded) noexcept;
+// lean (mul_rule::ntt_lean): the plan's prime groups of at most lean primes where it is a linear Bailey product (not a
+// square), the same primes and width (ntt48_query_lean)
 status ntt48_quote(size_t an, size_t bn, bool square, uint64_t budget, ntt48_plan &p, unsigned threads = 1,
-                   bool loaded = false) noexcept {
+                   bool loaded = false, unsigned lean = 0) noexcept {
+    const status s = ntt48_quote_all(an, bn, square, budget, p, threads, loaded);
+    if (!s.ok() || !lean || square || p.flat || p.ring || p.middle || p.np < 2) return s;
+    ntt48_plan q;
+    if (ntt48_query_lean(an, bn, p.np, lean < p.np ? lean : p.np - 1u, q, p.width > 1 ? p.width : 1).ok()) p = q;
+    return s;
+}
+status ntt48_quote_all(size_t an, size_t bn, bool square, uint64_t budget, ntt48_plan &p, unsigned threads,
+                       bool loaded) noexcept {
     if (loaded) {
         unsigned np = 0, width = 1;
         bool flat = false;
@@ -383,11 +398,23 @@ void ntt48_run(const exec &e, const ntt48_plan &p, limb *r, const limb *a, const
 }
 
 // An NTT48 product inside a composite: its query without a budget (the composite's quote holds it), so the same plan
-// at the query and at the execution. Its sizes are within the tier's limits: the composite's own are.
-ntt48_plan ntt48_inner(size_t an, size_t bn, bool square, bool loaded = false) noexcept {
+// at the query and at the execution. At execution its sizes are within the tier's limits (the composite's query
+// refused the shapes whose products are not); at a composite's query (rule.beyond) a product past the tier records its
+// status there and plans as nothing (false).
+bool ntt48_inner(size_t an, size_t bn, bool square, const mul_rule &rule, ntt48_plan &p) noexcept {
+    const status s = ntt48_quote(an, bn, square, 0, p, 1, rule.loaded, rule.ntt_lean);
+    if (s.ok()) return true;
+    SBN4_INVARIANT(rule.beyond, "an NTT48 product inside a composite within the tier's limits");
+    if (rule.beyond->ok()) *rule.beyond = s;
+    p = ntt48_plan{};
+    return false;
+}
+// At execution: the same plan, past the tier the invariant.
+ntt48_plan ntt48_inner_run(size_t an, size_t bn, bool square, const mul_rule &rule) noexcept {
     ntt48_plan p;
-    const status s = ntt48_quote(an, bn, square, 0, p, 1, loaded);
-    SBN4_INVARIANT(s.ok(), "an NTT48 product inside a composite within the tier's limits");
+    mul_rule r{nullptr, 1, false, rule.loaded};
+    r.ntt_lean = rule.ntt_lean;
+    (void)ntt48_inner(an, bn, square, r, p);
     return p;
 }
 
@@ -842,7 +869,8 @@ mul_need routed_need(size_t an, size_t bn, bool square, const mul_route &rt, con
     case mul_tier::pq16_fold:
         return folded_need(an, bn, square, rt.shape, rule);
     case mul_tier::ntt48:
-        return {ntt48_frame(ntt48_inner(an, bn, square, rule.loaded)), 1};
+        if (ntt48_plan p; ntt48_inner(an, bn, square, rule, p)) return {ntt48_frame(p), 1};
+        return {};
     case mul_tier::blocked:
         return blocked_need(bn, rt.blk);
     default:
@@ -870,7 +898,7 @@ void run_route(const exec &e, limb *r, const limb *a, size_t an, const limb *b, 
         mul_folded(e, r, a, an, b, bn, rt.shape, rule);
         return;
     case mul_tier::ntt48:
-        ntt48_run(e, ntt48_inner(an, bn, square, rule.loaded), r, a, b);
+        ntt48_run(e, ntt48_inner_run(an, bn, square, rule), r, a, b);
         return;
     case mul_tier::blocked:
         blocked_run(e, r, a, an, b, bn, rt.blk, *rule.tu);
@@ -880,7 +908,12 @@ void run_route(const exec &e, limb *r, const limb *a, size_t an, const limb *b, 
 
 }  // namespace
 
+size_t mul_worker_stack_max() noexcept {
+    return std::max<size_t>({mul_worker_stack_bytes, size_t(160) << 10, mullo_rows_stack_bytes(mullo_rows_max)});
+}
+
 status mul_query(size_t an, size_t bn, bool square, const mul_limits &limits, mul_plan &p, const tuning &tu) noexcept {
+    SBN4_COUNT_QUERY_KEY(mul, an, bn, square, limits.memory_bytes, limits.threads, &tu);
     SBN4_REQUIRE(an >= 1 && bn >= 1 && (!square || an == bn), "mul_query operands");
     p = mul_plan{};
     p.an = an;
@@ -963,8 +996,11 @@ status mul_query(size_t an, size_t bn, bool square, const mul_limits &limits, mu
 }
 
 void mul_execute(const mul_plan &p, const exec &e, limb *r, const limb *a, const limb *b, const tuning &tu) noexcept {
+    SBN4_EXECUTION_SCOPE();
     SBN4_REQUIRE(p.width <= 1 || (e.team.t && e.team.width >= p.width), "the exec's team holds the plan's width");
     SBN4_REQUIRE(!p.square || a == b, "a square's operands are one");
+    SBN4_REQUIRE(disjoint_limbs(r, p.an + p.bn, a, p.an) && disjoint_limbs(r, p.an + p.bn, b, p.bn),
+                 "mul_execute: r overlaps neither operand");
     SBN4_REQUIRE(e.stack.room(1) >= p.frame_bytes, "the frame holds the plan's quote");
     size_t an = p.an, bn = p.bn;
     if (an < bn) {
@@ -1118,10 +1154,11 @@ bool team_ntt48(size_t an, size_t bn, bool square, const mul_rule &rule, const m
     const bool pq = rt.tier == mul_tier::pq16 || rt.tier == mul_tier::pq16_fold;
     if (rt.tier != mul_tier::ntt48 && !(pq && uint64_t(an) + bn >= ntt48_team_handover(rule.threads, square))) return false;
     const unsigned threads = rule.threads > ntt48_max_width ? ntt48_max_width : rule.threads;
-    return ntt48_quote(an, bn, square, 0, p, threads, rule.loaded).ok();
+    return ntt48_quote(an, bn, square, 0, p, threads, rule.loaded, rule.ntt_lean).ok();
 }
 
 mul_need mul_need_of(size_t an, size_t bn, bool square, const mul_rule &rule) noexcept {
+    SBN4_EXECUTION_SCOPE();   // (a product by rule: what its route plans inside is the product's)
     if (an < bn) std::swap(an, bn);
     if ((an <= 8 && bn <= 8) || mul_inline_s(an, bn, rule.tu == &default_tuning() && rule.threads <= 1)) return {};   // mul_s
     const mul_route rt = route_rule(an, bn, square, rule);
@@ -1131,16 +1168,18 @@ mul_need mul_need_of(size_t an, size_t bn, bool square, const mul_rule &rule) no
 }
 
 mul_tier mul_rule_route(size_t an, size_t bn, const mul_rule &rule, core::pq16_shape &shape, ntt48_plan &ntt) noexcept {
+    SBN4_EXECUTION_SCOPE();   // (a product by rule: what its route plans inside is the product's)
     SBN4_REQUIRE(an >= bn && bn > 8, "mul_rule_route: past the inline shapes");
     const mul_route rt = route_rule(an, bn, false, rule);
     shape = rt.shape, ntt = ntt48_plan{};
     if (team_ntt48(an, bn, false, rule, rt, ntt)) return mul_tier::ntt48;   // a team's L tier (its handover included)
-    if (rt.tier == mul_tier::ntt48) ntt = ntt48_inner(an, bn, false, rule.loaded);
+    if (rt.tier == mul_tier::ntt48) (void)ntt48_inner(an, bn, false, rule, ntt);
     return rt.tier;
 }
 
 void mul_by_rule(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn, bool square,
                  const mul_rule &rule) noexcept {
+    SBN4_EXECUTION_SCOPE();   // (a product by rule: what its route plans inside is the product's)
     SBN4_REQUIRE(!square || (a == b && an == bn), "a square's operands are one");
     if (an < bn) {
         std::swap(a, b);
@@ -1221,6 +1260,48 @@ const char *mul_algorithm_name(mul_algorithm a) noexcept {
     case mul_algorithm::blocked_ntt48: return "blocked NTT48";
     }
     return "?";
+}
+
+// (docs/design/bsplit.md 3.2; moved from the series engine 2026-11-08, values unchanged)
+static double cost_line_at(const key_table<uint32_t, cost_line> &t, uint64_t T) noexcept {
+    const cost_line &l = query(t, T);
+    return double(l.base) + double(l.per_limb) * double(T);
+}
+// a measured factor's row at total T (log-linear between the grid's points, its ends past them)
+static double factor_at(const float *row, uint64_t T) noexcept {
+    const double q = 4 * std::log2(double(T)) - gen::team_load_q0;
+    if (q <= 0) return row[0];
+    if (q >= gen::team_load_points - 1) return row[gen::team_load_points - 1];
+    const unsigned i = unsigned(q);
+    const double f = q - i;
+    return row[i] * (1 - f) + row[i + 1] * f;
+}
+double team_load_factor(uint64_t total, unsigned width, unsigned busy) noexcept {
+    if (busy <= width) return 1;
+    const unsigned b = busy <= 4 ? 0 : busy <= 8 ? 1 : 2, c = width >= 8 ? 3 : width >= 4 ? 2 : width >= 2 ? 1 : 0;
+    return factor_at(gen::team_load_factor[b][c], total);
+}
+double mul_cost_ns(const tuning &tu, uint64_t an, uint64_t bn, unsigned threads, unsigned busy) noexcept {
+    if (!an || !bn) return 0;
+    if (an < bn) std::swap(an, bn);
+    if (an > 3 * bn) return double((an + 3 * bn - 1) / (3 * bn)) * mul_cost_ns(tu, 3 * bn, bn, threads, busy);
+    const uint64_t T = an + bn;
+    const unsigned w = team_width_for(T, threads);
+    const auto *tab = &tu.bcost.total;
+    const bool wide = threads > 8 && T >= ntt48_team_handover(threads, false);
+    double f = busy > threads ? team_load_factor(T, w, busy) : 1.0;
+    if (wide && tu.bcost_w[unbal_width_index(16)].total.count) tab = &tu.bcost_w[unbal_width_index(16)].total;
+    else if (w > 1 && tu.bcost_w[unbal_width_index(w)].total.count) {
+        tab = &tu.bcost_w[unbal_width_index(w)].total;
+        if (wide) f *= factor_at(gen::team_wide_factor, T);   // (no width-16 class in the blob: 8 ranks' times the wide factor)
+    }
+    if (!tab->count) return f * 0.4 * double(T) * std::log2(double(T));
+    constexpr uint64_t lo = 3 * tune_bcost_bn_lo;
+    if (T < lo) return f * std::max(cost_line_at(*tab, lo), 1.0) * double(T) * double(T) / double(lo * lo);
+    const uint64_t hi = tab->count >= 2 ? tab->key[tab->count - 2] : lo;   // the last finite key
+    if (T > hi && hi > lo)
+        return f * cost_line_at(*tab, hi) * double(T) / double(hi) * std::log2(double(T)) / std::log2(double(hi));
+    return f * std::max(cost_line_at(*tab, T), 1.0);
 }
 
 }  // namespace sbn4::plan

@@ -1,0 +1,89 @@
+clock pin 4.55 GHz on cpus 0-31
+gamma 100000000 digits W16: query 0.1840 s execute 59.913 s (harmonic alone 0.000 s) n 2^25 N 154597859 blocks 63 frame 2409.5 MiB e 0
+# exit 0, 60.2 s wall, cooled 0.0 s, busiest outside the set: cpu20 3%, cpu19 2%, cpu18 2%, cpu21 2%
+yc gamma 100000000 digits threads 16: Total Computation Time: 27.299 seconds
+  0.001	Working Memory
+  0.142	Working Memory:  788 MiB  (locked, spread: 100%/1)
+  0.142	Twiddle Tables
+  0.162	Twiddle Tables: 11.2 MiB  (locked, spread: 100%/1)
+  0.162	Begin Computation
+  0.162	Series A and B...  154,597,951 terms  (Expansion Factor = 36.258)
+  0.162	Series A and B: A ( 85 ) 0.000%
+  0.165	Series A and B: A ( 84 ) 0.021%
+  0.196	Series A and B: A ( 83 ) 0.269%
+  0.232	Series A and B: A ( 82 ) 0.516%
+  0.273	Series A and B: A ( 81 ) 0.763%
+  0.314	Series A and B: A ( 80 ) 1.011%
+  0.355	Series A and B: A ( 79 ) 1.258%
+  0.402	Series A and B: A ( 78 ) 1.505%
+  0.445	Series A and B: A ( 77 ) 1.753%
+  0.490	Series A and B: A ( 76 ) 2.000%
+  0.536	Series A and B: A ( 75 ) 2.248%
+  0.581	Series A and B: A ( 74 ) 2.496%
+  0.628	Series A and B: A ( 73 ) 2.743%
+  0.678	Series A and B: A ( 72 ) 2.991%
+  0.729	Series A and B: A ( 71 ) 3.238%
+  0.785	Series A and B: A ( 70 ) 3.486%
+  0.854	Series A and B: A ( 69 ) 3.734%
+  0.917	Series A and B: A ( 68 ) 3.982%
+  0.978	Series A and B: A ( 67 ) 4.229%
+  1.038	Series A and B: E ( 66 ) 4.477%
+  1.101	Series A and B: E ( 65 ) 4.725%
+  1.167	Series A and B: E ( 64 ) 4.977%
+  1.238	Series A and B: E ( 63 ) 5.242%
+  1.318	Series A and B: E ( 62 ) 5.521%
+  1.390	Series A and B: E ( 61 ) 5.815%
+  1.458	Series A and B: E ( 60 ) 6.124%
+  1.529	Series A and B: E ( 59 ) 6.449%
+  1.601	Series A and B: E ( 58 ) 6.791%
+  1.682	Series A and B: E ( 57 ) 7.151%
+  1.787	Series A and B: E ( 56 ) 7.529%
+  1.909	Series A and B: E ( 55 ) 7.927%
+  2.004	Series A and B: E ( 54 ) 8.346%
+  2.099	Series A and B: E ( 53 ) 8.786%
+  2.203	Series A and B: E ( 52 ) 9.249%
+# exit 0, 28.0 s wall, cooled 1.5 s, busiest outside the set: cpu22 5%, cpu21 4%, cpu23 3%, cpu20 3%
+gamma 10000000 digits W16: query 0.0321 s execute 5.377 s (harmonic alone 0.000 s) n 2^22 N 17373926 blocks 34 frame 250.8 MiB e 0
+# exit 0, 5.4 s wall, cooled 2.0 s, busiest outside the set: cpu16 5%, cpu21 2%, cpu23 2%, cpu22 2%
+yc gamma 10000000 digits threads 16: Total Computation Time: 2.196 seconds
+  0.002	Working Memory
+  0.026	Working Memory:  118 MiB  (locked, spread: 100%/1)
+  0.026	Twiddle Tables
+  0.046	Twiddle Tables: 11.2 MiB  (locked, spread: 100%/1)
+  0.046	Begin Computation
+  0.046	Series A and B...  17,374,031 terms  (Expansion Factor = 35.836)
+  0.046	Series A and B: A ( 37 ) 0.000%
+  0.060	Series A and B: A ( 36 ) 1.082%
+  0.088	Series A and B: A ( 35 ) 3.574%
+  0.124	Series A and B: A ( 34 ) 6.070%
+  0.167	Series A and B: A ( 33 ) 8.570%
+  0.213	Series A and B: A ( 32 ) 11.074%
+  0.256	Series A and B: A ( 31 ) 13.582%
+  0.299	Series A and B: A ( 30 ) 16.095%
+  0.344	Series A and B: A ( 29 ) 18.612%
+  0.397	Series A and B: A ( 28 ) 21.134%
+  0.448	Series A and B: A ( 27 ) 23.661%
+  0.499	Series A and B: A ( 26 ) 26.193%
+  0.555	Series A and B: A ( 25 ) 28.731%
+  0.614	Series A and B: A ( 24 ) 31.274%
+  0.666	Series A and B: A ( 23 ) 33.822%
+  0.719	Series A and B: A ( 22 ) 36.377%
+  0.774	Series A and B: A ( 21 ) 38.938%
+  0.825	Series A and B: A ( 20 ) 41.506%
+  0.876	Series A and B: A ( 19 ) 44.081%
+  0.927	Series A and B: A ( 18 ) 46.663%
+  0.981	Series A and B: A ( 17 ) 49.253%
+  1.034	Series A and B: A ( 16 ) 51.851%
+  1.086	Series A and B: A ( 15 ) 54.459%
+  1.139	Series A and B: A ( 14 ) 57.075%
+  1.193	Series A and B: E ( 13 ) 59.702%
+  1.252	Series A and B: E ( 12 ) 62.339%
+  1.304	Series A and B: E ( 11 ) 65.024%
+  1.360	Series A and B: E ( 10 ) 67.768%
+  1.418	Series A and B: E ( 9 ) 70.566%
+  1.478	Series A and B: E ( 8 ) 73.412%
+  1.535	Series A and B: E ( 7 ) 76.296%
+  1.593	Series A and B: E ( 6 ) 79.198%
+  1.653	Series A and B: E ( 5 ) 82.110%
+  1.720	Series A and B: E ( 4 ) 85.031%
+# exit 0, 2.7 s wall, cooled 1.3 s, busiest outside the set: cpu22 4%, cpu21 3%, cpu23 1%, cpu16 1%

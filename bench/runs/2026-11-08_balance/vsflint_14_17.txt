@@ -1,0 +1,16 @@
+v4    10^14 W16: 0.935 s, peak RSS 0.74 GB (before 0.01 GB, run 0.73 GB), quote 1.304 GB, 578227 limbs, hash e90f054ac515f5c6
+FLINT 10^14 W16: 2.925 s, peak RSS 1.58 GB (before 0.01 GB, run 1.58 GB), 578227 limbs, hash e90f054ac515f5c6
+FLINT 10^14 W16: 2.842 s, peak RSS 1.58 GB (before 0.01 GB, run 1.57 GB), 578227 limbs, hash e90f054ac515f5c6
+v4    10^14 W16: 0.912 s, peak RSS 0.74 GB (before 0.01 GB, run 0.73 GB), quote 1.304 GB, 578227 limbs, hash e90f054ac515f5c6
+v4    10^15 W16: 3.853 s, peak RSS 2.37 GB (before 0.01 GB, run 2.37 GB), quote 4.340 GB, 1828516 limbs, hash 4cb77af345fe6fc0
+FLINT 10^15 W16: 12.805 s, peak RSS 4.50 GB (before 0.01 GB, run 4.50 GB), 1828516 limbs, hash 4cb77af345fe6fc0
+FLINT 10^15 W16: 12.606 s, peak RSS 4.60 GB (before 0.01 GB, run 4.59 GB), 1828516 limbs, hash 4cb77af345fe6fc0
+v4    10^15 W16: 3.815 s, peak RSS 2.38 GB (before 0.01 GB, run 2.37 GB), quote 4.340 GB, 1828516 limbs, hash 4cb77af345fe6fc0
+v4    10^16 W16: 12.194 s, peak RSS 6.73 GB (before 0.01 GB, run 6.72 GB), quote 10.50 GB, 5782275 limbs, hash 23898a1753dfd6f5
+FLINT 10^16 W16: 41.314 s, peak RSS 11.61 GB (before 0.01 GB, run 11.61 GB), 5782275 limbs, hash 23898a1753dfd6f5
+FLINT 10^16 W16: 41.677 s, peak RSS 11.67 GB (before 0.01 GB, run 11.66 GB), 5782275 limbs, hash 23898a1753dfd6f5
+v4    10^16 W16: 11.980 s, peak RSS 6.73 GB (before 0.01 GB, run 6.72 GB), quote 10.50 GB, 5782275 limbs, hash 23898a1753dfd6f5
+v4    10^17 W16: 53.913 s, peak RSS 26.36 GB (before 0.01 GB, run 26.35 GB), quote 44.57 GB, 18285161 limbs, hash b06adb891dad3e89
+FLINT 10^17 W16: 233.014 s, peak RSS 19.06 GB (before 0.01 GB, run 19.06 GB), 18285161 limbs, hash b06adb891dad3e89
+FLINT 10^17 W16: 234.366 s, peak RSS 18.72 GB (before 0.01 GB, run 18.72 GB), 18285161 limbs, hash b06adb891dad3e89
+v4    10^17 W16: 53.473 s, peak RSS 26.36 GB (before 0.01 GB, run 26.35 GB), quote 44.57 GB, 18285161 limbs, hash b06adb891dad3e89

@@ -33,6 +33,12 @@ status ntt48_query(size_t an, size_t bn, bool square, const ntt48_limits &, ntt4
 status ntt48_query_candidate(size_t an, size_t bn, bool square, unsigned np, bool flat, ntt48_plan &,
                              unsigned width = 1) noexcept;
 
+// The lean step's candidate (2026-11-07; the ladder's last steps): the linear Bailey product of np primes in prime
+// groups of `group` (1 <= group < np; not a square): each group's rows of both operands, its tile and inverse rows, on
+// np + group planes (instead of 2 np: np = 8, group 1 about 0.56 of the work), then one emit; the same product as the
+// other plans. Team plans as the product's (row strips, tile chunks and inverse rows by items, one region per group).
+status ntt48_query_lean(size_t an, size_t bn, unsigned np, unsigned group, ntt48_plan &, unsigned width = 1) noexcept;
+
 // Fold-back (2026-10-23): the Flat ring of np primes just below the total, c = M2 * T / 8 limbs for the largest
 // power-of-two M2 with c < an + bn, an, bn <= c and k = an + bn - c below the longer operand (fold_bnm1's condition):
 // P mod (2^(64c) - 1) at full length. Unsupported when no ring fits. ntt48_ring_limbs(p) is c.

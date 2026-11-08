@@ -95,14 +95,22 @@ namespace {
 uint64_t ntt48_ring_cost(const ntt48_plan &q, unsigned threads) noexcept { return ntt48_flat_cost(q, threads); }
 }  // namespace
 
-bool residue_ntt48_ring(residue_plan &p, size_t un, size_t vn, bool square, unsigned threads) noexcept {
+void ntt48_rings_of(ntt48_rings &out, size_t un, size_t vn, bool square, unsigned threads) noexcept {
+    const size_t c0 = std::max(vn, un);
+    for (unsigned np = 4; np <= 10; ++np)
+        out.ok[np] = ntt48_query_ring(un, vn, c0, np, out.q[np], threads >= 2 ? threads : 1, square).ok();
+}
+
+bool residue_ntt48_ring(residue_plan &p, size_t un, size_t vn, bool square, unsigned threads,
+                        const ntt48_rings *rings) noexcept {
     SBN4_REQUIRE(!square || un == vn, "residue_ntt48_ring: a square of un = vn limbs");
-    const uint64_t c0 = std::max<uint64_t>(vn, un);
+    ntt48_rings own;
+    if (!rings) ntt48_rings_of(own, un, vn, square, threads), rings = &own;
     uint64_t best = UINT64_MAX;
     residue_plan out{};
     for (unsigned np = 4; np <= 10; ++np) {
-        ntt48_plan q{};
-        if (!ntt48_query_ring(un, vn, size_t(c0), np, q, threads >= 2 ? threads : 1, square).ok()) continue;
+        if (!rings->ok[np]) continue;
+        const ntt48_plan &q = rings->q[np];
         const uint64_t cost = ntt48_ring_cost(q, threads);
         if (cost >= best) continue;
         best = cost;
@@ -129,9 +137,13 @@ uint64_t ntt48_best_cost(size_t un, size_t vn, size_t ring, unsigned threads) no
 }
 }  // namespace
 
-bool residue_split(residue_plan &p, size_t un, size_t vn, unsigned threads, bool force) noexcept {
+bool residue_split(residue_plan &p, size_t un, size_t vn, unsigned threads, bool force, const ntt48_rings *rings) noexcept {
     if (p.square && !force) return false;
     const unsigned w = threads >= 2 ? threads : 1;
+    ntt48_rings own;
+    if (!rings) ntt48_rings_of(own, un, vn, false, threads), rings = &own;
+    uint64_t low_k[11] = {}, low_cost[11] = {};   // the low parts' costs by k (prime counts may meet the same k)
+    unsigned lows = 0;
     uint64_t best = UINT64_MAX;   // forced: the cheapest split
     if (!force) {
         if (residue_kind(p.kind) != residue_kind::ntt48_ring || p.low) return false;
@@ -139,8 +151,9 @@ bool residue_split(residue_plan &p, size_t un, size_t vn, unsigned threads, bool
     }
     residue_plan out{};
     for (unsigned np = 4; np <= 10; ++np) {   // each prime count's ring one row below the ring holding v
-        ntt48_plan full{}, probe{}, q{};
-        if (!ntt48_query_ring(un, vn, std::max(un, vn), np, full, w, false).ok() || full.row_log <= 4) continue;
+        ntt48_plan probe{}, q{};
+        if (!rings->ok[np] || rings->q[np].row_log <= 4) continue;
+        const ntt48_plan &full = rings->q[np];
         if (!ntt48_query_ring_at(un, un, np, full.row_log - 1u, probe, w).ok()) continue;   // its length for u
         const size_t c = ntt48_ring_limbs(probe), k = vn + 1 - c;
         if (c < un || c > vn || 2 * k > c || !ntt48_query_ring_at(un, c, np, full.row_log - 1u, q, w).ok()) continue;
@@ -148,7 +161,11 @@ bool residue_split(residue_plan &p, size_t un, size_t vn, unsigned threads, bool
         if (ring >= best) continue;
         // the mullo of the low k limbs: the NTT48 ring holding k x k (0.7 of it took up to 1.24 times the full ring on 16
         // ranks, low parts of 0.4 c; bench/runs/2026-10-30_divmt/splitab1.tsv)
-        const uint64_t low = ntt48_best_cost(k, k, 2 * k, threads);
+        uint64_t low = UINT64_MAX;
+        bool known = false;
+        for (unsigned i = 0; i < lows && !known; ++i)
+            if (low_k[i] == k) low = low_cost[i], known = true;
+        if (!known) low = ntt48_best_cost(k, k, 2 * k, threads), low_k[lows] = k, low_cost[lows++] = low;
         if (low == UINT64_MAX || ring + low >= best) continue;
         best = ring + low;
         out = residue_plan{};

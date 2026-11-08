@@ -8,7 +8,9 @@
 // and the workers' stack exactly (contract 02); execution takes every temporary from the exec's frame, rewound before
 // it returns, and never fails. Callers use the product API (api/mul.hpp: sbn4::mul, sbn4::sqr).
 #pragma once
+#include "common/plan_shape.hpp"
 #include "common/frame.hpp"
+#include "common/overlap.hpp"
 #include "common/status.hpp"
 #include "core/pq16/pq16.hpp"
 #include "core/u52/u52.hpp"
@@ -36,9 +38,24 @@ constexpr unsigned team_width_for(uint64_t total, unsigned threads) noexcept {
     return total < team_min_total || threads < 2 ? 1 : threads >= 8 ? 8 : threads >= 4 ? 4 : 2;
 }
 
+// A product's predicted time (ns) on up to `threads` ranks, for choices only (series trees, fp trees on teams;
+// docs/design/bsplit.md 3.2, fp-team-tree.md): the tuning's measured route by the total at the width the rule takes
+// (tuning::bcost.total serial, bcost_w[class].total on a team: lines per 1/8 octave, timed at an = 3 bn), an unbalanced
+// shape as chunks of 3 bn x bn; below the measured totals (3 tune_bcost_bn_lo) quadratic from there, above the last
+// measured piece n log n from there. More than 8 threads past NTT48's team handover: the width-16 class's line, or (a
+// blob without one) the 8 ranks' times the measured wide factor (gen/znver5/team_load_cost.hpp). busy: the machine's
+// ranks at work meanwhile (the call's team: a forked part's siblings run products of their own); past `threads` its time
+// alone times the measured load factor of its width class with that many busy (docs/design/fp-team-tree.md 3c).
+double mul_cost_ns(const tuning &tu, uint64_t an, uint64_t bn, unsigned threads, unsigned busy = 0) noexcept;
+// The load factor alone, of a call on `width` ranks with `busy` at work (a forked part's passes: one rank's).
+double team_load_factor(uint64_t total, unsigned width, unsigned busy) noexcept;
+
 // The stack every worker of a product's team needs: the PQ16 team kernels' (a fold's assembly, fold_ranks, takes
 // less); a short product split in row blocks needs its own (plan/fold.hpp mullo_rows_stack_bytes).
 inline constexpr size_t mul_worker_stack_bytes = core::pq16_team_worker_stack_bytes;
+// The most any product's route needs of each team worker's stack (PQ16's team kernels, NTT48's plans: Flat 160 KiB,
+// Bailey 64 KiB; a fold's row blocks): a product slot on a team quotes it (plan/slot.cpp)
+size_t mul_worker_stack_max() noexcept;
 
 // blocked: chunks of the longer side, each times the shorter (docs/design/unbalanced.md; tuning::unbal).
 enum class mul_tier : uint8_t { basecase = 0, u52 = 1, pq16 = 2, ntt48 = 3, pq16_fold = 4, blocked = 5 };
@@ -111,6 +128,7 @@ struct mul_plan {
 };
 static_assert(sizeof(mul_plan) <= 256 && std::is_trivially_copyable_v<mul_plan> &&
               std::has_unique_object_representations_v<mul_plan>);
+SBN4_PLAN_SHAPE(mul_plan, plan_bytes_single);
 
 constexpr core::pq16_shape plan_shape(const mul_plan &p) noexcept {
     return {p.nfull, p.branch, p.radix, p.centered != 0, core::pq16::Recipe(p.recipe), p.bits, p.balanced != 0};
@@ -200,11 +218,20 @@ void sqr_s(core::limb *r, const core::limb *a, size_t n) noexcept;
 // loaded: the product runs while every other rank of the machine runs work of its own (a fork part of a binary
 // splitting tree, docs/design/bsplit.md 3.10): its L-tier plans by the loaded rule (plan/ntt48.hpp
 // ntt48_loaded_candidate), measured under full load; every other choice as unloaded.
+// beyond: a composite's query only (contract 02: a query refuses, it does not abort). A product past the L tier (NTT48's
+// limit 101) inside the quote writes its unsupported status here (the first one) and quotes as nothing, so the quote
+// ends and the query reports it (the product tier's limit id); null at execution, where the query refused such a shape
+// and an inner product past the tier breaks the composite's invariant. Rules a quote derives (another width, loaded)
+// keep it.
+// ntt_lean (2026-11-07): the L tier's linear Bailey products (not squares) in prime groups of at most this many
+// (ntt48_query_lean; 0: the plans of every prime at once), for a composite's lean step (fp exp's).
 struct mul_rule {
     const tuning *tu;
     unsigned threads;
     bool lean;
     bool loaded = false;
+    status *beyond = nullptr;
+    uint8_t ntt_lean = 0;
 };
 
 // What a part takes: value-stack bytes (each take at its worst alignment), the most team ranks at once and the stack
@@ -237,6 +264,7 @@ mul_tier mul_rule_route(size_t an, size_t bn, const mul_rule &, core::pq16_shape
 // docs/design/layout.md 2.1): the smallest shapes by one table jump, the S tier by a tail call, else mul_fresh.
 [[nodiscard]] inline status mul_call(const exec &e, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
                                 const tuning &tu = default_tuning()) noexcept {
+    SBN4_REQUIRE(disjoint_limbs(r, an + bn, a, an) && disjoint_limbs(r, an + bn, b, bn), "mul: r overlaps neither operand");
     // The smallest shapes take one table jump (the route sends them to the basecase: static_assert in mul.cpp).
     if (an <= 8 && bn <= 8) {
         if (a == b && an == bn) {
@@ -257,6 +285,7 @@ mul_tier mul_rule_route(size_t an, size_t bn, const mul_rule &, core::pq16_shape
     return mul_fresh(e, r, a, an, b, bn, a == b && an == bn, tu);
 }
 [[nodiscard]] inline status sqr_call(const exec &e, core::limb *r, const core::limb *a, size_t n, const tuning &tu = default_tuning()) noexcept {
+    SBN4_REQUIRE(disjoint_limbs(r, 2 * n, a, n), "sqr: r does not overlap a");
     if (n <= 8) {
         core::sqr_fixed[n - 1](r, a);
         return ok_status();

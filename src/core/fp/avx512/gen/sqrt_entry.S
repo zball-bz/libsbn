@@ -688,7 +688,7 @@ SYM(sqrt):
 	xorl	%edx, %edx
 	ret
 .Lbad:
-	ud2
+	ud2				# precondition: k <= 512 (core/fp/kernel.hpp)
 .Lg4s:
 	movabsq	$0x7fffffffffffffff, %rcx
 	jmp	.Lg4

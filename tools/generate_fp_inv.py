@@ -1680,7 +1680,7 @@ for f in sorted(FEAT):
 
 if ZT:                                          # zt: the table's unreachable (w, m) keys (never taken)
     j = out.index('\t.size\tfpkc_inv, .-fpkc_inv')
-    out[j:j] = ['.Lc_mhbad:', '\tud2']
+    out[j:j] = ['.Lc_mhbad:', '\tud2\t\t\t\t# invariant: the table\'s (w, m) keys reached by no k']
 # ---- SLIM-INV (Claude, 2026-10-16): SLIM = the route cuts (shipped: r17), applied after the base kernel. Every cut sends a rare
 # (k, ld) route to the IFMA driver fpkc_inv_qv (form B: KMAX = 512; the frame is left exactly as .Lc_curf leaves it) and deletes the code only that route ran (SLIM-INV raw/cov_kz2: every (k, ld)
 # of k 1..17 and the seed entry stepped).

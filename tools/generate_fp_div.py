@@ -627,7 +627,7 @@ def step_b(p, kind, cold):
     # overflow: complemented R += D B^(k+1) at positions >= n-2 (memory part, then w0 .. w5), Qd[k+1 ..] += 1, again
     c_ = [f'.Lov_{lab}:']
     if kind == 'first':
-        c_ += ['\tud2']
+        c_ += ['\tud2\t\t\t\t# invariant: the first quotient limb does not overflow (the later steps correct in place)']
     else:
         c_ += ['\tclc']
         if kind in ('peel', 'body', 't3'):
@@ -1110,7 +1110,7 @@ def entries():
     e('\txorl\t%edx, %edx')
     e('\tret')
     e('.Lbad:')                                   # k beyond KMAX: outside the precondition
-    e('\tud2')
+    e('\tud2\t\t\t\t# precondition: k <= 512 (core/fp/kernel.hpp); the reciprocal above k = 34 goes to the IFMA levels')
     e('\t.size\tSYM(inv_base), .-SYM(inv_base)')
     out.append('')
 

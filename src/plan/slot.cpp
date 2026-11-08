@@ -14,6 +14,10 @@ slot slot_of(size_t an, size_t bn, const mul_rule &rule) noexcept {
     s.an = an, s.bn = bn;
     if (!an || !bn) return s;
     s.need = mul_need_of(an, bn, false, rule);
+    // on a team, the workers' stack of any product's route: a smaller product needing more stack than the bound's route
+    // (2^20 x 2^20 on 16 ranks: NTT48 Bailey's 64 KiB, the smaller ones' Flat 160 KiB) ran padded to the bound's shape
+    // (2026-11-08: fp exp's lean step at 2^20 limbs on 16 ranks 14.1 s, against 3.0 s on 15)
+    if (rule.threads > 1) s.need.stack = std::max<uint64_t>(s.need.stack, mul_worker_stack_max());
     if (an + bn >= slot_envelope_min)
         for (size_t i = 2; i <= 8; ++i)
             for (size_t j = 2; j <= 8; ++j)

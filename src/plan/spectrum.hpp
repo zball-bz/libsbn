@@ -7,6 +7,7 @@
 // product's fold in plan/mulmid.hpp) where its deficit is at most the ring / fold_deficit_div. Contract 05: the query
 // is pure and quotes exactly; forward and apply never fail. Callers inside the library (the fp ladders, plan/fp.cpp).
 #pragma once
+#include "common/plan_shape.hpp"
 #include "plan/mul.hpp"
 
 namespace sbn4::plan {
@@ -46,6 +47,7 @@ struct spectrum_plan {
 };
 static_assert(sizeof(spectrum_plan) == 56 + sizeof(ntt48_plan) && std::is_trivially_copyable_v<spectrum_plan> &&
               std::has_unique_object_representations_v<spectrum_plan>);
+SBN4_PLAN_SHAPE(spectrum_plan, plan_bytes_single);
 
 constexpr core::pq16_shape spectrum_shape(const spectrum_plan &p) noexcept {
     return {p.nfull, p.branch, p.radix, false, core::pq16::Recipe(p.recipe), p.bits, p.balanced != 0};

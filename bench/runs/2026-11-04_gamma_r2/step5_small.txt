@@ -1,0 +1,13 @@
+# small sizes after bh's v4-1104d (CROSS against v4-1104c: W1 1000-10000 digits 1.007-1.009, W16 16K-65K 1.041):
+# (1) the chunked offset add had made the leaf batches' one-to-three-limb adds slower: a scalar pass to 32 limbs;
+# (2) the forked blocks' plans gave each part its own level rooms (block_levels per part, twice a block: query and run)
+#     and accounted the chain merge for the balance's fit with the balance off: at equal speeds the cuts are the
+#     midpoints again, every node on the block's level rooms and odd powers; the chain's account only with the balance.
+# pinned 4.55 GHz, REPS = the least of 40-200 executions (query and execute each), against 46c35beb's harmonic.cpp
+                 old query / execute (ms)        new
+2000 W1          0.126 / 0.424 0.423              0.126 / 0.417 0.416
+20000 W1         0.191 / 6.471 6.469              0.191 / 6.476 6.431
+200000 W1        0.715 / 82.29                    0.716 / 81.27
+32768 W16        0.312 / 2.055 2.059              0.315 / 2.052 2.074      (before the fix: 0.389 / 2.168 2.165)
+131072 W16       1.103 / 9.184 9.118              1.095 / 9.133 9.148
+frames 32768 W16 11.2 -> 8.0 MiB, 131072 W16 32.5 -> 20.9 MiB

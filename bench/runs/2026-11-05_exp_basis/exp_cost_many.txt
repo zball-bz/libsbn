@@ -1,0 +1,15 @@
+clock pin 4.55 GHz on cpus 3,19
+k   4102 burst: [1/2,1)     4.275 ms
+k   4102 n 13: [1/2,1)     2.216 ms (0.518)
+k   4102 n 25: [1/2,1)     1.954 ms (0.457)
+k   4102 n 30: [1/2,1)     1.929 ms (0.451)
+k   4102 n 40: [1/2,1)     1.965 ms (0.460)
+k   4102 n 64: [1/2,1)     2.181 ms (0.510)
+# exit 0, 0.4 s wall, cooled 0.0 s, busiest outside the set: cpu7 5%, cpu5 2%, cpu11 2%, cpu15 2%
+k   8192 burst: [1/2,1)    10.074 ms
+k   8192 n 13: [1/2,1)     5.536 ms (0.550)
+k   8192 n 25: [1/2,1)     4.835 ms (0.480)
+k   8192 n 30: [1/2,1)     4.666 ms (0.463)
+k   8192 n 40: [1/2,1)     4.743 ms (0.471)
+k   8192 n 64: [1/2,1)     4.962 ms (0.493)
+# exit 0, 0.8 s wall, cooled 0.0 s, busiest outside the set: cpu16 3%, cpu7 1%, cpu0 1%, cpu5 1%

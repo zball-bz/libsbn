@@ -1,0 +1,40 @@
+# perf record -F 20000 of build/scratch/small/px (constant_execute or constant_query in a loop, W1), symbols classified by
+# cls.py: bounds = the series' bit and log bounds (bit_sweep, log2_linear_sum, libm logs, series_bits, ranges, tails,
+# twos, u128 divisions), plan = the engine's and the products' planning, arith = the rest (the arithmetic, and the query's
+# unclassified code). id: 0 pi, 1 e, 2 log 2, 3 zeta(3), 4 Catalan, 8 gamma.
+id 0    100 execute  bounds  72.9% plan   8.8% arith  17.0%
+id 0    100 query    bounds  70.0% plan  14.4% arith  15.8%
+id 0   1000 execute  bounds  55.5% plan   5.8% arith  38.1%
+id 0   1000 query    bounds  70.8% plan   8.6% arith  20.8%
+id 0  10000 execute  bounds  15.0% plan   4.5% arith  80.9%
+id 0  10000 query    bounds  32.2% plan   5.9% arith  62.3%
+id 1    100 execute  bounds  47.1% plan   9.4% arith  42.7%
+id 1    100 query    bounds  53.4% plan  21.0% arith  26.1%
+id 1   1000 execute  bounds  22.0% plan   7.2% arith  70.4%
+id 1   1000 query    bounds  39.2% plan  13.7% arith  47.5%
+id 1  10000 execute  bounds   2.7% plan   3.6% arith  93.5%
+id 1  10000 query    bounds  10.0% plan   4.4% arith  85.2%
+id 2    100 execute  bounds  57.5% plan  15.6% arith  27.5%
+id 2    100 query    bounds  68.2% plan  16.4% arith  15.7%
+id 2   1000 execute  bounds  25.7% plan   8.3% arith  66.2%
+id 2   1000 query    bounds  59.2% plan  12.9% arith  28.6%
+id 2  10000 execute  bounds   3.2% plan   5.5% arith  91.7%
+id 2  10000 query    bounds  20.9% plan   4.5% arith  74.0%
+id 3    100 execute  bounds  81.0% plan   7.9% arith  12.3%
+id 3    100 query    bounds  85.7% plan   9.1% arith   4.6%
+id 3   1000 execute  bounds  58.9% plan   6.7% arith  34.0%
+id 3   1000 query    bounds  84.3% plan   6.7% arith   9.5%
+id 3  10000 execute  bounds  12.2% plan   4.9% arith  82.3%
+id 3  10000 query    bounds  55.5% plan   4.2% arith  40.4%
+id 4    100 execute  bounds  51.6% plan  19.8% arith  29.4%
+id 4    100 query    bounds  67.4% plan  17.5% arith  15.4%
+id 4   1000 execute  bounds  17.8% plan   7.5% arith  75.0%
+id 4   1000 query    bounds  60.4% plan  11.7% arith  28.5%
+id 4  10000 execute  bounds   1.6% plan   5.6% arith  93.5%
+id 4  10000 query    bounds  20.7% plan   5.2% arith  74.2%
+id 8    100 execute  bounds  40.4% plan   6.2% arith  53.6%
+id 8    100 query    bounds  76.6% plan   7.0% arith  17.0%
+id 8   1000 execute  bounds   9.8% plan   4.3% arith  85.6%
+id 8   1000 query    bounds  61.6% plan   3.9% arith  34.5%
+id 8  10000 execute  bounds   1.1% plan   3.3% arith  95.1%
+id 8  10000 query    bounds  16.8% plan   1.7% arith  81.3%

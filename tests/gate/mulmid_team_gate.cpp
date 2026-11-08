@@ -98,7 +98,7 @@ void quoted(size_t an, size_t bn, unsigned w, unsigned pattern) {
     fill(b.data(), bn, pattern + 2);
     CHECK(sbn4::mul(reg.exec(), prod.data(), a.data(), an, b.data(), bn).ok());
     sbn4::frame f(guard + guard_room - p.frame_bytes, p.frame_bytes);
-    mulmid_execute(p, on(w, f), r.data(), a.data(), b.data());
+    gate::watched([&] { mulmid_execute(p, on(w, f), r.data(), a.data(), b.data()); }, "mulmid_execute on the team");
     int c = window_error(r.data(), prod.data() + (bn - 1), len);
     CHECK_MSG(c >= p.c_min && c <= p.c_max && f.used() == 0, "quoted w%u %zu x %zu (tier %u)", w, an, bn, unsigned(p.tier));
     CHECK(sbn4::mulmid(on(w, f), s.data(), a.data(), an, b.data(), bn).ok());
@@ -130,7 +130,7 @@ void team_ring(size_t an, size_t bn, unsigned np, unsigned w, unsigned pattern, 
     fill(b.data(), bn, pattern + 1);
     CHECK(sbn4::mul(reg.exec(), prod.data(), a.data(), an, b.data(), bn).ok());
     sbn4::frame f(guard + guard_room - p.frame_bytes, p.frame_bytes);
-    mulmid_execute(p, on(w, f), r.data(), a.data(), b.data());
+    gate::watched([&] { mulmid_execute(p, on(w, f), r.data(), a.data(), b.data()); }, "mulmid_execute on the team");
     const int c = window_error(r.data(), prod.data() + (bn - 1), len);
     CHECK_MSG(c >= p.c_min && c <= p.c_max && f.used() == 0, "%s np%u w%u %zu x %zu: c %d", middle ? "middle" : "ring", np, w,
               an, bn, c);
@@ -161,7 +161,7 @@ void team_fold(size_t an, size_t bn, sbn4::core::pq16_shape s, unsigned w, unsig
     fill(b.data(), bn, pattern + 1);
     CHECK(sbn4::mul(reg.exec(), prod.data(), a.data(), an, b.data(), bn).ok());
     sbn4::frame f(guard + guard_room - p.frame_bytes, p.frame_bytes);
-    mulmid_execute(p, on(w, f), r.data(), a.data(), b.data());
+    gate::watched([&] { mulmid_execute(p, on(w, f), r.data(), a.data(), b.data()); }, "mulmid_execute on the team");
     const int c = window_error(r.data(), prod.data() + (bn - 1), len);
     CHECK_MSG(c >= p.c_min && c <= p.c_max && f.used() == 0, "fold w%u %zu x %zu: c %d", w, an, bn, c);
     sbn4::frame g(guard + guard_room - ps.frame_bytes, ps.frame_bytes);

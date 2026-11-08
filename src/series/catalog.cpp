@@ -215,6 +215,18 @@ series_term zeta3_zuniga() noexcept {
     return t;
 }
 
+series_term bm_refinement(uint64_t n) noexcept {
+    // c_k = ((2k)!)^3 / ((k!)^4 (16 n)^2k): c_0 = 1 the first leaf, then P = 1, Q = 32 n^2 k, R = (2k + 1)^3, k < 2n
+    series_term t = blank();
+    t.begin = 0;
+    t.first = {1, 1, 1, 0, 1};
+    constants_of(t.Q, {{32, 1}, {n, 2}});
+    t.Q.f[t.Q.nf++] = lin(1, 0);
+    t.R.f[t.R.nf++] = lin(2, 1, 3);
+    t.end = 2 * n;
+    return t;
+}
+
 series_term times_constant(series_term t, uint64_t m) noexcept {
     constant_of(t.P, m, 1);
     return t;
@@ -223,6 +235,9 @@ series_term times_constant(series_term t, uint64_t m) noexcept {
 series_term zuniga_log(uint64_t u, uint64_t v) noexcept {
     series_term t = blank();
     t.begin = 1;
+    // J. Zuniga, Fast Ramanujan-type Series for Logarithms I (arXiv:2506.08245, 2025), eq. (45) at p = u / v (proven
+    // there; valid for |p - 7| < 4 sqrt 3, which is where it converges: series_analyze refuses the rest), in the form of
+    // docs/proofs/series.md (A, B: (u + v) times the paper's quartics).
     // a(k) = A k + B on 6 limbs (|A| ~ 288 u^5 < 2^329; series_analyze narrows it to int64 when it fits)
     static constexpr int ca[6] = {-2, 18, 128, 128, 18, -2}, cb[6] = {1, -5, -20, -20, -5, 1};
     t.a[0] = 0, t.a_degree = 1, t.a_words = 6;

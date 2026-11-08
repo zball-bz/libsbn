@@ -2,7 +2,9 @@
 // The library's single status type (contract 02). Core entries return no status;
 // only large-size queries, prepare steps that ask the OS for resources, and jobs do.
 #pragma once
+#include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 namespace sbn4 {
 
@@ -25,6 +27,7 @@ enum class subject : uint16_t {
     address_space = 5,   // virtual reservation refused; needed = bytes requested
     size_limit = 6,      // value: limit id of the entry's declared mathematical limits
     threads = 7,         // a team: value = the rank whose thread could not start, or the width asked for
+    domain = 8,          // the argument outside the function's domain (log x <= 0, log1p x <= -1)
 };
 
 struct status {
@@ -38,5 +41,8 @@ struct status {
 };
 
 constexpr status ok_status() noexcept { return {}; }
+// (contract 01 "结构布局": one status type everywhere, contract 02; 24 B, returned in memory; one padding byte at 1)
+static_assert(sizeof(status) == 24 && offsetof(status, about) == 2 && offsetof(status, value) == 4 &&
+              offsetof(status, needed) == 8 && offsetof(status, limit) == 16 && std::is_trivially_copyable_v<status>);
 
 }  // namespace sbn4

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The prime sieve (sieve/prime_sieve.hpp; docs/design/sieve.md section 4).
+#include "gen/entries.hpp"
+#include "common/query_count.hpp"
 #include "nt/prime_sieve.hpp"
 #include "common/check.hpp"
 #include "nt/gen/sieve_wheel.hpp"
@@ -173,8 +175,12 @@ struct erat {
         *c++ = e;
     }
     // A sieving prime p (first_sieving_prime <= p < 2^32, p^2 < stop), added in increasing order while the segment
-    // that holds p^2 (or a later one) is the current one. The first multiple q stays below 2^64: q < start + 11 p,
-    // start <= stop <= 2^64 - 1 - 2^34 (the query's bound).
+    // that holds p^2 (or a later one) is the current one. The first multiple: m p < start + p and the next multiplier
+    // coprime to 210 (resp. 30) is at most 9 (resp. 5) past m, so q < start + 10 p (start + 6 p), within the ring's
+    // reach (layout: 10 p ahead). Small and medium primes (p <= 3 bytes <= 3 2^20): q < stop + 2^25 < 2^64 (the
+    // query's bound stop <= 2^64 - 1 - 2^34). A big prime's q can pass 2^64 at the top of the range (10 p > 2^34 for
+    // p > 1.7e9): its product wraps below start, and such a multiple, past the range, goes to the sink like the others
+    // past stop (docs/proofs/exact-integer.md#sieve; primes_gate's extended windows at the range's end).
     [[gnu::always_inline]] void add(uint64_t p) noexcept {
         const uint64_t start = std::max(p * p, low + 7);
         const uint64_t m = (start - 1) / p + 1;   // the first multiplier: one division (start >= 7)
@@ -185,7 +191,7 @@ struct erat {
             const uint64_t byte = (q - low - 7) / 30;
             const uint32_t w = rs.cls[p % 30] * 48 + (st >> 8);
             const uint64_t slot = ring.base + (byte >> log2_bytes);
-            ring.push_at(__builtin_unpredictable(q < stop) ? slot & ring.mask : ring.sink,
+            ring.push_at(__builtin_unpredictable(q < stop && q >= start) ? slot & ring.mask : ring.sink,   // (q < start: wrapped)
                          {uint32_t(p / 30), uint32_t((byte & (bytes - 1)) << 9 | w)});
             return;
         }
@@ -421,12 +427,13 @@ uint64_t prime_count_upper(uint64_t x) noexcept {
 }
 
 status prime_sieve_query(uint64_t a, uint64_t b, const prime_limits &lim, prime_sieve_plan &p) noexcept {
+    SBN4_COUNT_QUERY(prime_sieve);
     p = prime_sieve_plan{};
     if (b > UINT64_MAX - (uint64_t(1) << 34)) {
         status s;
         s.c = code::unsupported;
         s.about = subject::size_limit;
-        s.value = 1;
+        s.value = spec::limit_prime_sieve_end.id;
         return s;
     }
     p.a = a, p.b = std::max(a, b);
@@ -438,16 +445,20 @@ status prime_sieve_query(uint64_t a, uint64_t b, const prime_limits &lim, prime_
     const uint64_t span = p.b - p.a, per_rank_min = uint64_t(1) << 22;   // a rank: a few segments at least
     unsigned w = std::max(1u, std::min(lim.threads, 64u));
     if (span / per_rank_min < w) w = unsigned(std::max<uint64_t>(1, span / per_rank_min));
+    // the budget ladder (contract 05): this width, then fewer ranks, the widest whose frame fits
+    if (lim.memory_bytes && p.rank_bytes * w + 64 > lim.memory_bytes) {
+        if (p.rank_bytes + 64 > lim.memory_bytes) {
+            status s;
+            s.c = code::insufficient;
+            s.about = subject::memory_bytes;
+            s.needed = p.rank_bytes + 64;
+            s.limit = lim.memory_bytes;
+            return s;
+        }
+        w = unsigned(std::min<uint64_t>(w - 1, (lim.memory_bytes - 64) / p.rank_bytes));
+    }
     p.width = w;
     p.frame_bytes = p.rank_bytes * w + 64;
-    if (lim.memory_bytes && p.frame_bytes > lim.memory_bytes) {
-        status s;
-        s.c = code::insufficient;
-        s.about = subject::memory_bytes;
-        s.needed = p.rank_bytes + 64;
-        s.limit = lim.memory_bytes;
-        return s;
-    }
     return ok_status();
 }
 

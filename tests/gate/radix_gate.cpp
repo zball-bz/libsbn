@@ -269,10 +269,13 @@ int main() {
                     format_one(M, e, D, base, radix_mode::exact, k % 2);
                     if (e <= 0) format_one(M, e, D, base, radix_mode::enclosed, k % 2 == 0);
                 }
-    // ENCLOSED next to digit boundaries: M = floor(q 2^fb / b^D) +- small, so X b^D sits just below or above q
+    // ENCLOSED next to digit boundaries: M = floor(q 2^fb / b^D) +- small, so X b^D sits just below or above q; one
+    // leaf group (to 640 bits, about 190 digits) and several (4000, 20000 bits: about 1200 and 6000 decimal digits,
+    // their seams' induction from the certified last group, docs/proofs/exact-integer.md#radix)
     for (unsigned base : {3u, 10u, 36u, 63u})
-        for (uint64_t fb : {uint64_t(128), uint64_t(300), uint64_t(640)})
+        for (uint64_t fb : {uint64_t(128), uint64_t(300), uint64_t(640), uint64_t(4000), uint64_t(20000)})
             for (int delta = -2; delta <= 2; ++delta) {
+                if (fb > 640 && base != 10 && base != 63 && delta != 0) continue;
                 const double lg = std::log2(double(base));
                 const uint64_t D = uint64_t(double(fb - 2) / lg) - 8;
                 vec q = random_limbs(size_t(D * lg / 64), 0);
@@ -286,6 +289,27 @@ int main() {
                 format_one(M, -int64_t(fb), D, base, radix_mode::enclosed, delta & 1);
                 format_one(M, -int64_t(fb), D, base, radix_mode::exact, delta & 1);
             }
+    // X within a few units of 0 or of 1 at the tree's own 64 F + 8 places, D = 64 F digits (several groups past 640
+    // bits): M = k and M = 2^fb - k, k = 1..3 (a group computed below 0 wraps to all b - 1: certified, corrected)
+    for (unsigned base : {3u, 10u, 63u})
+        for (uint64_t fb : {uint64_t(640), uint64_t(4000), uint64_t(20000)}) {
+            const double lg = std::log2(double(base));
+            uint64_t D = uint64_t(double(fb - 2) / lg) - 8;
+            D -= D % 64;   // D = 64 F
+            for (limb k = 1; k <= 3; ++k)
+                for (bool top : {false, true}) {
+                    vec M(size_t((fb + 63) / 64), 0);
+                    if (top) {   // 2^fb - k
+                        for (auto &w : M) w = ~limb(0);
+                        if (fb % 64) M.back() = (limb(1) << (fb % 64)) - 1;
+                        M[0] -= k - 1;
+                    } else {
+                        M[0] = k;
+                    }
+                    format_one(M, -int64_t(fb), D, base, radix_mode::enclosed, top);
+                    format_one(M, -int64_t(fb), D, base, radix_mode::exact, !top);
+                }
+        }
     // the serial leaves (integers above 20 limbs, fractions above 32, to about 120) and their edges
     for (unsigned base : {3u, 10u, 63u})
         for (size_t n : {size_t(21), size_t(24), size_t(33), size_t(40), size_t(64), size_t(100), size_t(119), size_t(127)})
@@ -440,7 +464,7 @@ int main() {
         CHECK(plan::format_query(format_shape{1, 1, 0, 0, radix_mode::exact}, nullptr, plan::mul_limits{}, fp).c == code::unsupported);
         CHECK(plan::format_query(format_shape{65, 1, 0, 0, radix_mode::exact}, nullptr, plan::mul_limits{}, fp).c == code::unsupported);
         CHECK(plan::format_query(format_shape{10, 1, 3, 5, radix_mode::enclosed}, nullptr, plan::mul_limits{}, fp).c == code::unsupported);
-        CHECK(plan::format_query(format_shape{10, uint64_t(1) << 29, 0, 0, radix_mode::exact}, nullptr, plan::mul_limits{}, fp).about ==
+        CHECK(plan::format_query(format_shape{10, (uint64_t(1) << 30) + 1, 0, 0, radix_mode::exact}, nullptr, plan::mul_limits{}, fp).about ==
               subject::size_limit);
         uint8_t twice[64];
         radix_alphabet(10, twice);

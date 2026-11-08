@@ -406,7 +406,7 @@ sbn4_fp_rsqrt_qv_cs:                                 # c, s already decoded (r10
 
 	.section .lsbn_cu_text,"ax",@progbits
 .Lrc_bad:                              # k > 512: outside the kernel
-	ud2
+	ud2				# precondition: k <= 512 (core/fp/kernel.hpp)
 .Lrc_seedfix:                          # fix(X, n - m0, n): the borrow of the -1, or the clamp up to beta^m0
 	leaq 5696(%rsp), %rdi
 	movl %r13d, %esi

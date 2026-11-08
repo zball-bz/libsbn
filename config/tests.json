@@ -45,6 +45,93 @@
    ]
   },
   {
+   "name": "maps_gate",
+   "sources": [
+    {
+     "path": "tests/gate/maps_gate.cpp"
+    }
+   ],
+   "support": []
+  },
+  {
+   "name": "query_gate",
+   "sources": [
+    {
+     "path": "tests/gate/query_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch"
+   ]
+  },
+  {
+   "name": "limits_gate",
+   "sources": [
+    {
+     "path": "tests/gate/limits_gate.cpp"
+    }
+   ],
+   "support": []
+  },
+  {
+   "name": "alias_gate",
+   "sources": [
+    {
+     "path": "tests/gate/alias_gate.cpp"
+    }
+   ],
+   "support": []
+  },
+  {
+   "name": "prepared_gate",
+   "sources": [
+    {
+     "path": "tests/gate/prepared_gate.cpp"
+    }
+   ],
+   "support": []
+  },
+  {
+   "name": "stack_gate",
+   "sources": [
+    {
+     "path": "tests/gate/stack_gate.cpp"
+    }
+   ],
+   "support": []
+  },
+  {
+   "name": "coverage_gate",
+   "sources": [
+    {
+     "path": "tests/gate/coverage_gate.cpp"
+    }
+   ],
+   "support": [
+    "oracle"
+   ]
+  },
+  {
+   "name": "plan_once_gate",
+   "sources": [
+    {
+     "path": "tests/gate/plan_once_gate.cpp"
+    }
+   ],
+   "support": []
+  },
+  {
+   "name": "ladder_gate",
+   "sources": [
+    {
+     "path": "tests/gate/ladder_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch"
+   ]
+  },
+  {
    "name": "word_gate",
    "sources": [
     {
@@ -99,7 +186,9 @@
      "path": "tests/gate/div_short_gate.cpp"
     }
    ],
-   "support": []
+   "support": [
+    "allocation_watch"
+   ]
   },
   {
    "name": "u52_gate",
@@ -359,6 +448,276 @@
    ]
   },
   {
+   "name": "fp_cbrt_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_cbrt_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "fp_cbrt_forced_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_cbrt_forced_gate.cpp",
+     "extra_flags": [
+      "-Wno-unused-function"
+     ]
+    },
+    {
+     "path": "src/core/fp/cbrt.cpp",
+     "extra_flags": [
+      "-DCBRT_FORCE"
+     ]
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "fp_cbrt_large_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_cbrt_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "fp_exp_large_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_exp_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "fp_exp_huge_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_exp_huge_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "fp_exp_basis_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_exp_basis_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "fp_log_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_log_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "fp_trig_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_trig_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "fp_log_large_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_log_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "fp_trig_large_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_trig_large_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "fp_team_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_team_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "fp_hyp_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_hyp_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "fp_rootn_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_rootn_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "fp_pow_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_pow_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "ball_gate",
+   "sources": [
+    {
+     "path": "tests/gate/ball_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "ball_elem_gate",
+   "sources": [
+    {
+     "path": "tests/gate/ball_elem_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "cxx_integer_gate",
+   "sources": [
+    {
+     "path": "tests/gate/cxx_integer_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "cxx_ball_gate",
+   "sources": [
+    {
+     "path": "tests/gate/cxx_ball_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "cxx_axioms_gate",
+   "sources": [
+    {
+     "path": "tests/gate/cxx_axioms_gate.cpp"
+    }
+   ],
+   "support": []
+  },
+  {
+   "name": "fp_trig_inverse_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_trig_inverse_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "fp_trig_basis_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_trig_basis_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
+   "name": "fp_exp_gate",
+   "sources": [
+    {
+     "path": "tests/gate/fp_exp_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ]
+  },
+  {
    "name": "pq16_gate",
    "sources": [
     {
@@ -465,6 +824,21 @@
    ]
   },
   {
+   "name": "ntt48_crt_gate",
+   "sources": [
+    {
+     "path": "tests/gate/ntt48_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch",
+    "oracle"
+   ],
+   "args": [
+    "crt"
+   ]
+  },
+  {
    "name": "ntt48_spectrum_gate",
    "sources": [
     {
@@ -495,6 +869,7 @@
     }
    ],
    "support": [
+    "allocation_watch",
     "oracle"
    ]
   },
@@ -504,6 +879,9 @@
     {
      "path": "tests/gate/team_gate.cpp"
     }
+   ],
+   "support": [
+    "allocation_watch"
    ]
   },
   {
@@ -512,6 +890,9 @@
     {
      "path": "tests/gate/pq16_team_gate.cpp"
     }
+   ],
+   "support": [
+    "allocation_watch"
    ]
   },
   {
@@ -520,6 +901,9 @@
     {
      "path": "tests/gate/mul_team_gate.cpp"
     }
+   ],
+   "support": [
+    "allocation_watch"
    ]
   },
   {
@@ -528,6 +912,9 @@
     {
      "path": "tests/gate/mulmid_team_gate.cpp"
     }
+   ],
+   "support": [
+    "allocation_watch"
    ]
   },
   {
@@ -585,6 +972,25 @@
    ]
   },
   {
+   "name": "hrr_gate",
+   "sources": [
+    {
+     "path": "tests/gate/hrr_gate.cpp"
+    }
+   ]
+  },
+  {
+   "name": "pn_gate",
+   "sources": [
+    {
+     "path": "tests/gate/pn_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch"
+   ]
+  },
+  {
    "name": "series_facts_gate",
    "sources": [
     {
@@ -626,6 +1032,28 @@
    ]
   },
   {
+   "name": "constant_digest_gate",
+   "sources": [
+    {
+     "path": "tests/gate/constant_digest_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch"
+   ]
+  },
+  {
+   "name": "series_gamma_gate",
+   "sources": [
+    {
+     "path": "tests/gate/series_gamma_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch"
+   ]
+  },
+  {
    "name": "series_logn_gate",
    "sources": [
     {
@@ -642,6 +1070,9 @@
     {
      "path": "tests/gate/linear_gate.cpp"
     }
+   ],
+   "support": [
+    "allocation_watch"
    ]
   }
  ]

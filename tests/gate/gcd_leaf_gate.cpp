@@ -281,7 +281,7 @@ static void small_case(const operands &o) {
     const size_t work = small_work(an, bn);
     std::vector<limb> w(work + 8, canary), g(std::max(an, bn) + 2, canary), ref(std::max(an, bn) + 2);
     const std::vector<limb> a0 = o.a, b0 = o.b;
-    const size_t gn = gcd_small(g.data(), o.a.data(), an, o.b.data(), bn, w.data());
+    const size_t gn = gate::watched([&] { return gcd_small(g.data(), o.a.data(), an, o.b.data(), bn, w.data()); }, "gcd_small");
     const size_t rn = oracle::gcd(ref.data(), o.a.data(), an, o.b.data(), bn);
     CHECK_MSG(gn == rn && std::equal(g.begin(), g.begin() + long(gn), ref.begin()), "gcd an %zu bn %zu", an, bn);
     CHECK(std::all_of(g.begin() + long(gn), g.end(), [](limb x) { return x == canary; }));
@@ -296,7 +296,7 @@ static void small_case(const operands &o) {
             continue;
         n[0] |= 1;
         std::fill(w.begin(), w.end(), canary);
-        const int j = jacobi(x.data(), x.size(), n.data(), n.size(), w.data());
+        const int j = gate::watched([&] { return jacobi(x.data(), x.size(), n.data(), n.size(), w.data()); }, "core jacobi");
         CHECK_MSG(j == oracle::jacobi(x.data(), x.size(), n.data(), n.size()), "jacobi %zu / %zu", x.size(),
                   n.size());
         CHECK(std::all_of(w.begin() + long(small_work(x.size(), n.size())), w.end(),

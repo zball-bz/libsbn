@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // log(n)'s formula generator (series/logn.hpp; docs/design/logn.md 11).
+#include "gen/entries.hpp"
+#include "common/query_count.hpp"
 #include "series/logn.hpp"
 #include "nt/factor.hpp"
 #include "series/catalog.hpp"
@@ -15,9 +17,9 @@ namespace {
 using i128 = __int128;
 using u128 = unsigned __int128;
 
-status unsupported() noexcept {
+status unsupported(uint32_t id) noexcept {
     status s;
-    s.c = code::unsupported, s.about = subject::size_limit, s.value = 2;
+    s.c = code::unsupported, s.about = subject::size_limit, s.value = id;
     return s;
 }
 
@@ -699,6 +701,16 @@ bool formula(context &C, uint64_t n, const uint64_t *tp, const int *te, unsigned
 
 }  // namespace
 
+unsigned log_prime_relations(uint64_t q, log_term *out, unsigned max) noexcept {
+    if (q <= 97 || max == 0) return 0;
+    context C;
+    prime_choices pc;
+    C.fill(q, pc);
+    unsigned n = 0;
+    for (unsigned i = 0; i < pc.n && n < max; ++i) out[n++] = log_term{pc.r[i].u, pc.r[i].v, 1, pc.r[i].kind, 0};
+    return n;
+}
+
 double log_pair_cost(uint64_t u, uint64_t v, uint32_t &kind) noexcept {
     const double z = zuniga_cost(u, v);
     kind = 0;
@@ -712,15 +724,16 @@ double log_pair_cost(uint64_t u, uint64_t v, uint32_t &kind) noexcept {
 }
 
 status log_formula_query(uint64_t n, log_formula &primary, log_formula &secondary) noexcept {
+    SBN4_COUNT_QUERY(log_formula);
     primary = log_formula{}, secondary = log_formula{};
-    if (n < 2) return unsupported();
+    if (n < 2) return unsupported(spec::limit_logn_argument.id);
     nt::word_factor f[nt::word_factor_max];
     const unsigned k = nt::factor_word(n, f);
     uint64_t tp[nt::word_factor_max];
     int te[nt::word_factor_max];
     for (unsigned i = 0; i < k; ++i) tp[i] = uint64_t(f[i].p), te[i] = int(f[i].e);
     context C;   // (the large primes' choices for both formulas)
-    if (!formula(C, n, tp, te, k, primary)) return unsupported();
+    if (!formula(C, n, tp, te, k, primary)) return unsupported(spec::limit_logn_formula.id);
     C.excluded = primary.term, C.nex = primary.count;
     if (!formula(C, n, tp, te, k, secondary)) secondary = log_formula{};
     return ok_status();

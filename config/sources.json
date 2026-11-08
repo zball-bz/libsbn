@@ -1,9 +1,16 @@
 {
  "schema": 1,
- "note": "Every library translation unit, explicitly. layer: common/core/plan objects must carry no thread-local state (contract 01); cpu is the explicit CPU check (contract 03), built for baseline x86-64; region is the memory region (allocation-needs §8); team is the thread runtime (team.hpp: caller-owned workers, contract 02). isa: the instruction set a file needs (docs/design/layout.md 2.2: its ISA directory, or any); a build group compiles the entries whose isa is in its set.",
+ "note": "Every library translation unit, explicitly. layer: common/core/plan objects must carry no thread-local state (contract 01); cpu is the explicit CPU check (contract 03), built for baseline x86-64; region is the memory region (allocation-needs \u00a78); team is the thread runtime (team.hpp: caller-owned workers, contract 02). isa: the instruction set a file needs (docs/design/layout.md 2.2: its ISA directory, or any); a build group compiles the entries whose isa is in its set. third_party/mimalloc (layer cxx: the C++ value types' general allocator, contract 08; vendored v3.6.1, third_party/mimalloc/VENDORED.md): its own include root and the flags of its CMake static library, thread-local state allowed (initial-exec), warnings not errors (foreign code).",
  "entries": [
   {
    "path": "src/common/check.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "common",
+   "isa": "any"
+  },
+  {
+   "path": "src/common/query_count.cpp",
    "language": "cxx",
    "group": "native",
    "layer": "common",
@@ -333,6 +340,55 @@
    "isa": "any"
   },
   {
+   "path": "src/core/fp/cbrt.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "core",
+   "isa": "any"
+  },
+  {
+   "path": "src/core/fp/exp.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "core",
+   "isa": "any"
+  },
+  {
+   "path": "src/core/fp/log.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "core",
+   "isa": "any"
+  },
+  {
+   "path": "src/core/fp/trig.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "core",
+   "isa": "any"
+  },
+  {
+   "path": "src/core/fp/x86_64/shift_add.s",
+   "language": "asm",
+   "group": "native",
+   "layer": "core",
+   "isa": "x86_64"
+  },
+  {
+   "path": "src/core/fp/gen/elem_tables.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "core",
+   "isa": "any"
+  },
+  {
+   "path": "src/core/fp/gen/trig_tables.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "core",
+   "isa": "any"
+  },
+  {
    "path": "src/core/pq16/root_bank.cpp",
    "language": "cxx",
    "group": "native",
@@ -514,6 +570,55 @@
    "isa": "any"
   },
   {
+   "path": "src/plan/fexp.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
+   "path": "src/plan/fexp_parts.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
+   "path": "src/plan/flog.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
+   "path": "src/plan/fhyp.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
+   "path": "src/plan/fpow.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
+   "path": "src/ball/elem.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
+   "path": "src/plan/ftrig.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
    "path": "src/plan/bdiv.cpp",
    "language": "cxx",
    "group": "native",
@@ -662,6 +767,27 @@
    "isa": "any"
   },
   {
+   "path": "src/nt/hrr.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
+   "path": "src/partitions/pn.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
+   "path": "src/partitions/cospi.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
    "path": "src/series/facts.cpp",
    "language": "cxx",
    "group": "native",
@@ -802,6 +928,27 @@
    "isa": "any"
   },
   {
+   "path": "src/series/exp_basis.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
+   "path": "src/series/trig_basis.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
+   "path": "src/series/harmonic.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
    "path": "src/plan/linear.cpp",
    "language": "cxx",
    "group": "native",
@@ -814,6 +961,41 @@
    "group": "native",
    "layer": "plan",
    "isa": "any"
+  },
+  {
+   "path": "src/cxx/integer.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "cxx",
+   "isa": "any",
+   "extra_flags": [
+    "-Ithird_party/mimalloc/include",
+    "-fexceptions"
+   ]
+  },
+  {
+   "path": "src/cxx/ball.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "cxx",
+   "isa": "any",
+   "extra_flags": [
+    "-fexceptions"
+   ]
+  },
+  {
+   "path": "third_party/mimalloc/src/static.c",
+   "language": "c",
+   "group": "native",
+   "layer": "cxx",
+   "isa": "any",
+   "extra_flags": [
+    "-Ithird_party/mimalloc/include",
+    "-DMI_STATIC_LIB",
+    "-DNDEBUG",
+    "-ftls-model=initial-exec",
+    "-Wno-error"
+   ]
   }
  ],
  "generators": [
@@ -834,11 +1016,21 @@
   "tools/gen_ntt48_rule.py",
   "tools/gen_ntt48_team_rule.py",
   "tools/gen_ntt48_loaded_rule.py",
+  "tools/gen_team_load_cost.py",
   "tools/gen_route.py",
   "tools/generate_full_fixed.py",
   "tools/gen_tuning_default.py",
   "tools/nt/gen_sieve_wheel.py",
   "tools/nt/gen_ecm_tables.py",
-  "tools/series/gen_log_relations.py"
+  "tools/series/gen_log_relations.py",
+  "tools/series/gen_exp_basis.py",
+  "tools/series/gen_constant_tables.py",
+  "tools/gen_fp_elem_tables.py",
+  "tools/gen_fp_trig_tables.py",
+  "tools/gen_pq_roots.py",
+  "tools/gen_radix_recip.py",
+  "tools/gen_radix_bounds.py",
+  "tools/abort_points.py",
+  "tools/implementations.py"
  ]
 }
