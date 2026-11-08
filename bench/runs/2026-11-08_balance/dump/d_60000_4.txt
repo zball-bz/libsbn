@@ -1,0 +1,25 @@
+plan gate: burst 86.012 ms (373.9 units), planner 0.168 ms: planned
+dump w 4 cap 60005 n 14 fork_ns 0.0200
+fold 2.0444 1.1680 1.1680 0.6367
+chunk 0 N 301029 sb 16 L 1: 25.3279 13.4440 12.3433 7.4563
+chunk 1 N 122085 sb 32 L 1: 12.2639 6.8047 6.2297 3.5990
+chunk 2 N 81916 sb 64 L 1: 11.0535 5.9166 5.0745 3.3195
+chunk 3 N 49143 sb 128 L 1: 9.7714 5.3315 3.9343 3.0791
+chunk 4 N 27179 sb 256 L 2: 9.2842 5.3377 4.5364 3.1877
+chunk 5 N 14309 sb 512 L 4: 8.5659 5.0049 4.7132 2.9301
+chunk 6 N 7337 sb 1024 L 8: 8.0807 4.7282 4.5831 2.7385
+chunk 7 N 3712 sb 2048 L 16: 7.5321 4.4355 4.4087 2.6316
+chunk 8 N 1866 sb 4096 L 32: 6.9686 4.1114 4.1911 2.4480
+chunk 9 N 935 sb 8192 L 64: 6.3648 3.7270 3.9005 2.1713
+chunk 10 N 468 sb 16384 L 128: 5.8243 3.3751 3.5681 1.9244
+chunk 11 N 234 sb 32768 L 256: 5.2618 3.0408 3.2667 1.7235
+chunk 12 N 117 sb 65536 L 512: 4.7351 2.7401 3.0045 1.5565
+chunk 13 N 58 sb 131072 L 1024: 4.1291 2.4263 2.7007 1.3908
+plan: 14 chunks w 4 room 4611686018427.4 MB: est 41.773 ms, top bytes 65.3 MB
+  node 0 [0,14) w 4 split bytes 65.3 MB ns 41.773
+  node 1 [0,6) w 2 split bytes 31.2 MB ns 41.116
+  node 2 [0,2) w 1 leaf bytes 14.6 MB ns 35.782
+  node 3 [2,6) w 1 leaf bytes 14.6 MB ns 39.928
+  node 4 [6,14) w 2 split bytes 31.2 MB ns 40.248
+  node 5 [6,10) w 1 leaf bytes 14.6 MB ns 39.060
+  node 6 [10,14) w 1 leaf bytes 14.6 MB ns 39.016

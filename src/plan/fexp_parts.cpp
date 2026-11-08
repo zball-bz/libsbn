@@ -723,7 +723,28 @@ void econst(ctx &c, int64_t Wd, val &num, val &den) noexcept {
     limb one = 1;
     bctx B{&c, val{&one, 1, 0}, 0, true, N, nullptr, c.b.ar, c.b.ar + c.g.arena, 0, {c.b.lx, c.b.lt, nullptr, nullptr}};
     val T{c.b.cn, 0, 0}, Q{c.b.cd, 0, 0};   // (sb = 0)
-    bs<real_ring>(B, T, Q, 0, N, c.g.cap + 2, c.g.cap + 2);
+    const unsigned w = c.e->team.t ? c.e->team.width : 1u;
+#ifdef EXP_FORK_TRACE
+    const bool team = !c.serial && w >= 2 && !std::getenv("EXP_ECONST_SERIAL");
+#else
+    const bool team = !c.serial && w >= 2;
+#endif
+    if (team) {   // (its tree's choices as a chunk's, docs/design/fp-team-tree.md 3d: no table; forks within the room)
+        tcost<real_ring> C{c.tu, shape_of<real_ring>(B), {}, 0, c.busy};
+        slot_store<128> sm;
+        sm.parent = static_cast<const slot_memo *>(c.slots);
+        const tframe<real_ring> F{C.s, c.tu, &sm};
+        tplan P;
+        const uint64_t room = c.e->stack.room(64);
+        int root = tree_plan<real_ring>(C, F, N, w, EXP_TREE_LW, true, c.rule.loaded, P, room);
+        if (P.n[root].dyn > room) {
+            P = tplan{};
+            root = tree_plan<real_ring>(C, F, N, w, EXP_TREE_LW, false, c.rule.loaded, P);
+        }
+        bs_team<real_ring>(B, T, Q, 0, N, c.g.cap + 2, c.g.cap + 2, P, F, root);
+    } else {
+        bs<real_ring>(B, T, Q, 0, N, c.g.cap + 2, c.g.cap + 2);
+    }
     num = val{c.b.cs, 0, 0};
     vadd(c, num, Q, T);
     den = Q;
@@ -766,13 +787,30 @@ status divide(ctx &c, fxr &rq, const val &A, val &Bd, int64_t kq, int64_t kq_pla
     return fp_div_call(*c.e, rq, c.b.div, a, fx{Bd.p, be, uint64_t(Bd.n)}, 64 * (a.e - be + 1 - kq_plan) + 2, *c.tu);
 }
 status epow(ctx &c, int64_t Wd, limb n, val &up) noexcept {
+    val R;
+    const status st = epow_value(c, Wd, n, R);
+    if (!st.ok()) return st;
+    vmul(c, up, up, R);
+    return ok_status();
+}
+status epow_value(ctx &c, int64_t Wd, limb n, val &R) noexcept {
     val en, ed;
+#ifdef EXP_FORK_TRACE
+    const double e0 = fork_now();
+#endif
     econst(c, Wd, en, ed);
+#ifdef EXP_FORK_TRACE
+    const double e1 = fork_now();
+#endif
     fxr re;
     const status st = divide(c, re, en, ed, c.cut + 1, c.g.cap + 1);
     if (!st.ok()) return st;
+#ifdef EXP_FORK_TRACE
+    std::fprintf(stderr, "  econst %.3f ms, its division %.3f ms\n", (e1 - e0) / 1e6, (fork_now() - e1) / 1e6);
+#endif
     const int64_t ne = fp::len(re.ns);
-    val E{c.b.cn, ne, re.e - ne}, R{c.b.cs, ne, re.e - ne};
+    val E{c.b.cn, ne, re.e - ne};
+    R = val{c.b.cs, ne, re.e - ne};
     std::memcpy(E.p, c.b.div, size_t(ne) * 8);
     std::memcpy(R.p, c.b.div, size_t(ne) * 8);
     cut_to(E, c.cut);
@@ -781,7 +819,6 @@ status epow(ctx &c, int64_t Wd, limb n, val &up) noexcept {
         vmul(c, R, R, R);
         if (n >> b & 1) vmul(c, R, R, E);
     }
-    vmul(c, up, up, R);
     return ok_status();
 }
 

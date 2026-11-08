@@ -12,7 +12,9 @@
 #include "plan/slot.hpp"
 #include "team/exec.hpp"
 #include <algorithm>
-#if defined(EXP_TREE_TRACE) || defined(EXP_PLAN_TRACE) || defined(EXP_PLAN_COUNT)
+#if defined(EXP_TREE_TRACE) || defined(EXP_PLAN_TRACE) || defined(EXP_PLAN_COUNT) || defined(EXP_FORK_TRACE) || defined(EXP_DUMP) || \
+    defined(EXP_SWITCHES)
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -23,7 +25,7 @@
 namespace sbn4::plan {
 
 namespace fparts {
-#ifdef EXP_PLAN_TRACE   // (measurement builds: the choices forced by the environment)
+#if defined(EXP_PLAN_TRACE) || defined(EXP_SWITCHES)   // (measurement builds: the choices forced by the environment)
 inline int exp_force(const char *name) noexcept {
     const char *v = std::getenv(name);
     return v ? std::atoi(v) : 0;
@@ -36,7 +38,10 @@ inline unsigned exp_tree_lw() noexcept { static const unsigned v = exp_force("EX
 #define EXP_LOADED (exp_loaded())   // EXP_NOLOAD=1: forked parts on the unloaded rule
 #define EXP_TREE_FORCE (exp_force_tree())   // 1 never fork, 2 fork every node that may
 #define EXP_PART_FORCE (exp_force_part())   // 1 never split, 2 split down to one rank, 3 down to two
+inline bool exp_seq_below() noexcept { static const bool v = exp_force("EXP_SEQ_BELOW"); return v; }
+#define EXP_SEQ_BELOW (exp_seq_below())   // EXP_SEQ_BELOW=1: a node below the forks may run seq too
 #else
+#define EXP_SEQ_BELOW false
 #define EXP_TREE_FORCE 0
 #define EXP_PART_FORCE 0
 #define EXP_LOADED true
@@ -47,6 +52,16 @@ struct plan_count {   // (measurement builds: the planner's work)
     uint64_t slot_miss, slot_ns, states, dps, chunk_ns_calls;
 };
 inline plan_count pcount{};
+#endif
+#ifdef EXP_FORK_TRACE
+struct fork_acc {   // (measurement builds: the ranks' idle time at forks' joins, measured and predicted, rank-ns)
+    std::atomic<uint64_t> tree_n{0}, tree_in{0}, tree_idle{0}, tree_pidle{0}, part_n{0}, part_in{0}, part_idle{0}, part_pidle{0};
+};
+inline fork_acc facc{};
+inline double fork_now() noexcept {
+    return std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+inline bool fork_lines() noexcept { static const bool v = std::getenv("EXP_FORK_LINES") != nullptr; return v; }
 #endif
 #ifdef EXP_CHUNK_TRACE
 struct trace_acc {   // (per thread: products by half-octave of their total, measured and predicted ns; leaves)
@@ -111,6 +126,9 @@ inline int64_t burst_stop(int64_t Wd) noexcept { return std::max<int64_t>(1, Wd 
 #define ATAN_TEAM_STOP 2
 #endif
 inline int64_t team_stop(int64_t Ds, int64_t Wd, unsigned w, int shift) noexcept {
+#ifdef EXP_FORK_TRACE
+    if (std::getenv("EXP_STOP_ALL")) return std::min(Wd, Ds << shift);   // (measurement: a team's chunks on one rank too)
+#endif
     return w >= 2 ? std::min(Wd, Ds << shift) : Ds;
 }
 inline int64_t team_stop(int64_t Ds, int64_t Wd, const exec &e, int shift) noexcept {
@@ -803,11 +821,11 @@ int tree_state(tcost<R> &C, const tframe<R> &F, uint64_t n, unsigned w, unsigned
         return idx;
     double best = ser;
     // seq (above; the real ring's: lean's right-first merge in T's rooms): both parts on all w ranks
-    if (top && R::LEAN_MERGE && EXP_TREE_FORCE != 2) {
+    if ((top || EXP_SEQ_BELOW) && R::LEAN_MERGE && EXP_TREE_FORCE != 2) {
         const unsigned i = 63 - unsigned(__builtin_clzll(n - 1));
         const uint64_t m = uint64_t(1) << i;
-        const int l = tree_state<R>(C, F, m, w, lw, true, ld, true, P, room);
-        const int r = tree_state<R>(C, F, n - m, w, lw, true, ld, true, P, room);
+        const int l = tree_state<R>(C, F, m, w, lw, true, ld, top, P, room);
+        const int r = tree_state<R>(C, F, n - m, w, lw, true, ld, top, P, room);
         if (l >= 0 && r >= 0 && (P.n[l].kind != tkind::serial || P.n[r].kind != tkind::serial)) {   // (else: serial's)
             const double t = C.merge_ns(i, m, n - m, w, ld) + P.n[l].ns + P.n[r].ns;
             if (t < best) {
@@ -858,6 +876,9 @@ struct bs_fork {
     typename R::T *T[2];
     val *Q[2];
     int64_t troom[2], qroom[2];
+#ifdef EXP_FORK_TRACE
+    double took[2] = {0, 0};
+#endif
 };
 template <class R>
 void bs_team(bctx &B, typename R::T &T, val &Q, uint64_t a, uint64_t b, int64_t troom, int64_t qroom, const tplan &P,
@@ -892,7 +913,13 @@ void bs_fork_part(void *p, unsigned part, const exec &pe) {
         const int64_t st = j.F->stack(n);
         B.top = pe.stack.take<limb>(size_t(st)), B.end = B.top + st;
     }
+#ifdef EXP_FORK_TRACE
+    const double f0 = fork_now();
+#endif
     bs_team<R>(B, *j.T[part], *j.Q[part], j.a[part], j.b[part], j.troom[part], j.qroom[part], *j.P, *j.F, j.idx[part]);
+#ifdef EXP_FORK_TRACE
+    j.took[part] = fork_now() - f0;
+#endif
 }
 template <class R>
 void bs_team(bctx &B, typename R::T &T, val &Q, uint64_t a, uint64_t b, int64_t troom, int64_t qroom, const tplan &P,
@@ -925,7 +952,23 @@ void bs_team(bctx &B, typename R::T &T, val &Q, uint64_t a, uint64_t b, int64_t 
     typename R::T TL = R::rooms(out), TR = R::rooms(out);
     val QL{c.e->stack.take<limb>(size_t(ql)), 0, 0}, QR{c.e->stack.take<limb>(size_t(qr)), 0, 0};
     bs_fork<R> j{&B, &P, &F, {N.child[0], N.child[1]}, {a, m}, {m, b}, {&TL, &TR}, {&QL, &QR}, {tm, tm}, {ql, qr}};
+#ifdef EXP_FORK_TRACE
+    const double f0 = fork_now();
+#endif
     exec_fork(*c.e, N.w0, size_t(P.n[N.child[0]].bytes), size_t(P.n[N.child[1]].bytes), bs_fork_part<R>, &j);
+#ifdef EXP_FORK_TRACE
+    {
+        const double tot = fork_now() - f0, pl = P.n[N.child[0]].ns, pr = P.n[N.child[1]].ns, pm = std::max(pl, pr);
+        const unsigned w = N.w, w0 = N.w0, w1 = w - w0;
+        const double idle = (tot - j.took[0]) * w0 + (tot - j.took[1]) * w1, pidle = (pm - pl) * w0 + (pm - pr) * w1;
+        ++facc.tree_n, facc.tree_in += uint64_t(tot * w), facc.tree_idle += uint64_t(std::max(idle, 0.0)),
+            facc.tree_pidle += uint64_t(pidle);
+        if (fork_lines())
+            std::fprintf(stderr, "  tfork n %llu w %u (%u+%u) nl %llu nr %llu: took %.3f ms, parts %.3f / %.3f (pred %.3f / %.3f), idle %.1f%%\n",
+                         (unsigned long long)N.n, w, w0, w1, (unsigned long long)nl, (unsigned long long)nr, tot / 1e6,
+                         j.took[0] / 1e6, j.took[1] / 1e6, pl / 1e6, pr / 1e6, 100 * idle / (tot * w));
+    }
+#endif
     limb *const prod = c.b.prod;   // (a forked part's: its merges' product room now, where its children's frames were)
     if (!prod) c.b.prod = c.e->stack.take<limb>(size_t(2 * tm + 2));
     SBN4_INVARIANT(B.unit || B.pw[i].p, "fp burst: a forked node's power in the chunk's table");   // (no lean table here)
@@ -1163,6 +1206,111 @@ int chunk_halves(pctx<R> &X, int lo, int hi, unsigned w0) noexcept {
     }
     return n0;
 }
+// a power of two of ranks into halves by the leaves' groups: cs[lo .. hi) packed into groups of power-of-two ranks
+// within the least T (largest first: one that fits T on one rank into the fullest one-rank group it fits, else a new
+// one; a larger one its own group of the fewest ranks), spare ranks to the slowest group while it gains; the groups
+// into the halves (most ranks first, into the half with room and the least load per free rank). Returns the first
+// half's size (the first half first), -1 where one half is empty
+template <class R>
+int chunk_flat(pctx<R> &X, int lo, int hi, unsigned w, uint64_t room) noexcept {
+    const int n = hi - lo;
+    unsigned rs[6];
+    int nr = 0;
+    for (unsigned r = 1; r <= w / 2 && nr < 6; r *= 2) rs[nr++] = r;   // (a group within a half)
+    double t[CHUNK_SPECS][6], fold[6];
+    for (int k = 0; k < nr; ++k) fold[k] = X.fold_ns(rs[k], true);
+    for (int i = 0; i < n; ++i)
+        for (int k = 0; k < nr; ++k) {
+            uint64_t need = 0;
+            bool fr = false;
+            t[i][k] = X.chunk_ns(lo + i, rs[k], true, room, room, need, fr);
+        }
+    int ord[CHUNK_SPECS];
+    for (int i = 0; i < n; ++i) ord[i] = i;
+    std::stable_sort(ord, ord + n, [&](int a, int b) { return t[a][0] > t[b][0]; });
+    struct grp { int k; double load; int m; int at[CHUNK_SPECS]; };
+    grp g[CHUNK_SPECS];
+    auto pack = [&](double T) -> int {   // (the groups within T, or -1)
+        int ng = 0;
+        unsigned used = 0;
+        for (int q = 0; q < n; ++q) {
+            const int i = ord[q];
+            if (t[i][0] <= T) {
+                int b = -1;
+                for (int j = 0; j < ng; ++j)
+                    if (g[j].k == 0 && g[j].load + t[i][0] + fold[0] <= T && (b < 0 || g[j].load > g[b].load)) b = j;
+                if (b < 0) b = ng++, g[b].k = 0, g[b].load = 0, g[b].m = 0, ++used;
+                g[b].load += t[i][0] + fold[0], g[b].at[g[b].m++] = i;
+            } else {
+                int k = 1;
+                while (k < nr && t[i][k] + fold[k] > T) ++k;
+                if (k == nr) return -1;
+                g[ng].k = k, g[ng].load = t[i][k] + fold[k], g[ng].m = 1, g[ng].at[0] = i, ++ng, used += rs[k];
+            }
+            if (used > w) return -1;
+        }
+        return ng;
+    };
+    double lo_t = 0, hi_t = 0;
+    for (int i = 0; i < n; ++i) hi_t += t[i][0] + fold[0];
+    for (int it = 0; it < 48 && hi_t - lo_t > 1e-4 * hi_t; ++it) {
+        const double mid = 0.5 * (lo_t + hi_t);
+        (pack(mid) >= 0 ? hi_t : lo_t) = mid;
+    }
+    const int ng = pack(hi_t);
+    if (ng < 2) return -1;
+    unsigned used = 0;
+    for (int j = 0; j < ng; ++j) used += rs[g[j].k];
+    while (used < w) {   // (the slowest group doubles its ranks while that is faster and they are spare)
+        int s = 0;
+        for (int j = 1; j < ng; ++j)
+            if (g[j].load > g[s].load) s = j;
+        const int k = g[s].k + 1;
+        if (k >= nr || used + rs[g[s].k] > w) break;
+        double ld = 0;
+        for (int q = 0; q < g[s].m; ++q) ld += t[g[s].at[q]][k] + fold[k];
+        if (ld >= g[s].load) break;
+        used += rs[g[s].k], g[s].k = k, g[s].load = ld;
+    }
+    int gi[CHUNK_SPECS];
+    for (int j = 0; j < ng; ++j) gi[j] = j;
+    std::stable_sort(gi, gi + ng, [&](int a, int b) { return g[a].k != g[b].k ? g[a].k > g[b].k : g[a].load > g[b].load; });
+    const unsigned w0 = w / 2;
+    unsigned hr[2] = {0, 0};
+    double hl[2] = {0, 0};
+    bool in0[CHUNK_SPECS];
+    int n0 = 0;
+    for (int q = 0; q < ng; ++q) {
+        const grp &x = g[gi[q]];
+        const unsigned r = rs[x.k];
+        auto score = [&](int h) { return hr[h] + r <= w0 ? hl[h] / double(w0 - hr[h]) : 1e300; };
+        const int h = score(0) <= score(1) ? 0 : 1;
+        hr[h] += r, hl[h] += x.load;
+        for (int m = 0; m < x.m; ++m) in0[x.at[m]] = h == 0;
+        if (h == 0) n0 += x.m;
+    }
+    if (n0 == 0 || n0 == n) return -1;
+    cspec tmp[CHUNK_SPECS];
+    bool word[CHUNK_SPECS];
+    int a = 0, b = n0;
+    for (int i = 0; i < n; ++i) {
+        const int at = in0[i] ? a++ : b++;
+        tmp[at] = X.cs[lo + i], word[at] = X.cs[lo + i].u.p == &X.cs[lo + i].w;
+    }
+    for (int i = 0; i < n; ++i) {
+        X.cs[lo + i] = tmp[i];
+        if (word[i]) X.cs[lo + i].u.p = &X.cs[lo + i].w;
+    }
+    return n0;
+}
+#if defined(EXP_PLAN_TRACE) || defined(EXP_SWITCHES)
+inline unsigned exp_how() noexcept { static const unsigned v = std::getenv("EXP_HOW") ? unsigned(std::atoi(std::getenv("EXP_HOW"))) : 3u; return v; }
+#define EXP_HOW (exp_how())   // the part splits' groupings tried (bit 0 halves by times, 1 section 25's, 2 the leaves' groups)
+#else
+// (the leaves' groups off: W4 1-2 % faster, W8/W16 at 182K-1.83M limbs 0-3 % faster on 17-24 % more memory, the planner
+// choosing by time alone; bench/runs/2026-11-08_balance)
+#define EXP_HOW 3u
+#endif
 template <class R>
 double part_plan_(pctx<R> &X, int lo, int hi, unsigned w, uint64_t room, bool top, pplan &P, int &idx) noexcept;
 template <class R>
@@ -1239,7 +1387,10 @@ double part_plan_(pctx<R> &X, int lo, int hi, unsigned w, uint64_t room, bool to
             // its parts planned (each within its share where both do not fit): the time, or inf
             auto group = [&](int how, int &i0, int &i1, unsigned &w0, uint64_t &b0, uint64_t &b1) -> double {
                 for (int i = 0; i < n; ++i) X.cs[lo + i] = save[i];
-                const int n0 = how == 0 ? (w0 = w / 2, chunk_halves<R>(X, lo, hi, w / 2)) : chunk_split(X.cs + lo, n, w, w0);
+                const int n0 = how == 0   ? (w0 = w / 2, chunk_halves<R>(X, lo, hi, w / 2))
+                               : how == 1 ? chunk_split(X.cs + lo, n, w, w0)
+                                          : (w0 = w / 2, chunk_flat<R>(X, lo, hi, w, rest));
+                if (n0 < 0) return inf;
                 double t0 = part_plan<R>(X, lo, lo + n0, w0, rest, false, P, i0);
                 double t1 = part_plan<R>(X, lo + n0, hi, w - w0, rest, false, P, i1);
                 b0 = t0 < inf ? take_bytes(P.n[i0].bytes) : rest, b1 = t1 < inf ? take_bytes(P.n[i1].bytes) : rest;
@@ -1254,7 +1405,9 @@ double part_plan_(pctx<R> &X, int lo, int hi, unsigned w, uint64_t room, bool to
             };
             int pick = -1;
             double pt = inf;
-            for (int how = (w & (w - 1)) == 0 ? 0 : 1; how < 2; ++how) {
+            const bool p2 = (w & (w - 1)) == 0;
+            for (int how = 0; how < 3; ++how) {
+                if (!(EXP_HOW >> how & 1) || (how != 1 && !p2)) continue;
                 int i0, i1;
                 unsigned w0;
                 uint64_t b0, b1;
@@ -1289,12 +1442,21 @@ struct chunk_fork {
     const pplan *P;
     int idx[2];
     typename R::acc *o[2];
+#ifdef EXP_FORK_TRACE
+    double took[2] = {0, 0};
+#endif
 };
 template <class R>
 void chunk_fork_part(void *p, unsigned part, const exec &pe) {
     auto &j = *static_cast<chunk_fork<R> *>(p);
+#ifdef EXP_FORK_TRACE
+    const double f0 = fork_now();
+#endif
     typename R::cx rc = R::fork_child(*j.parent, pe, j.P->n[j.idx[part]].kind);
     chunks_part<R>(rc, j.cs, *j.P, j.idx[part], *j.o[part]);
+#ifdef EXP_FORK_TRACE
+    j.took[part] = fork_now() - f0;
+#endif
 }
 // o (NO values of cap + 2 limbs) = the product of the node's chunks' factors on rc's ranks
 template <class R>
@@ -1337,7 +1499,23 @@ void chunks_part(typename R::cx &rc, cspec *cs, const pplan &P, int idx, typenam
     frame_scope scope(c.e->stack);
     typename R::acc o0 = R::take_acc(c), o1 = R::take_acc(c);
     chunk_fork<R> j{&rc, cs, &P, {N.child[0], N.child[1]}, {&o0, &o1}};
+#ifdef EXP_FORK_TRACE
+    const double f0 = fork_now();
+#endif
     exec_fork(*c.e, N.w0, size_t(P.n[N.child[0]].bytes), size_t(P.n[N.child[1]].bytes), chunk_fork_part<R>, &j);
+#ifdef EXP_FORK_TRACE
+    {
+        const double tot = fork_now() - f0, pl = P.n[N.child[0]].ns, pr = P.n[N.child[1]].ns, pm = std::max(pl, pr);
+        const unsigned w = N.w, w0 = N.w0, w1 = w - w0;
+        const double idle = (tot - j.took[0]) * w0 + (tot - j.took[1]) * w1, pidle = (pm - pl) * w0 + (pm - pr) * w1;
+        ++facc.part_n, facc.part_in += uint64_t(tot * w), facc.part_idle += uint64_t(std::max(idle, 0.0)),
+            facc.part_pidle += uint64_t(pidle);
+        if (fork_lines())
+            std::fprintf(stderr, "  pfork [%d,%d) w %u (%u+%u) chunks %d+%d: took %.3f ms, parts %.3f / %.3f (pred %.3f / %.3f), idle %.1f%%\n",
+                         N.lo, N.hi, w, w0, w1, P.n[N.child[0]].hi - P.n[N.child[0]].lo, P.n[N.child[1]].hi - P.n[N.child[1]].lo,
+                         tot / 1e6, j.took[0] / 1e6, j.took[1] / 1e6, pl / 1e6, pr / 1e6, 100 * idle / (tot * w));
+    }
+#endif
     typename R::cx mc = rc;   // (a forked part's merge buffers now, where its children's frames were)
     R::merge_take(mc);
     R::combine(mc, o, o0, o1);
@@ -1396,7 +1574,13 @@ int cheap_part(part_quote<R> &q, cspec *cs, int lo, int hi, unsigned w, uint64_t
 }
 // the planner's own time per tree plan (a chunk at a width; measured 3-16 us, 4200-182000 limbs, 2026-11-08), and the
 // least multiple of it a burst repays: below it the parts by cheap_part
-constexpr double EXP_PLAN_NS = 4000, EXP_PLAN_REPAY = 100;
+constexpr double EXP_PLAN_NS = 4000;
+#if defined(EXP_PLAN_TRACE) || defined(EXP_SWITCHES)
+inline double exp_plan_repay() noexcept { static const double v = std::getenv("EXP_REPAY") ? std::atof(std::getenv("EXP_REPAY")) : 100; return v; }
+#define EXP_PLAN_REPAY (exp_plan_repay())   // EXP_REPAY=0: always planned, 1e9: always cheap
+#else
+constexpr double EXP_PLAN_REPAY = 100;
+#endif
 // the chunks' plan on w ranks within room (the top: the run's buffers): per-chunk memos on the caller's stack
 template <class R>
 double chunks_plan(const geo &g, const tuning &tu, cspec *cs, int n, unsigned w, uint64_t room, pplan &P,
@@ -1426,6 +1610,24 @@ double chunks_plan(const geo &g, const tuning &tu, cspec *cs, int n, unsigned w,
 #endif
         cs[i].wt = X.chunk_ns(i, 1, true, 0, need);
     }
+#ifdef EXP_DUMP
+    {   // (measurement builds: each chunk's predicted ms on r = 1 .. w ranks, loaded; the folds; for offline groupings)
+        std::fprintf(stderr, "dump w %u cap %lld n %d fork_ns %.4f\n", w, (long long)g.cap, n, EXP_FORK_NS / 1e6);
+        std::fprintf(stderr, "fold");
+        for (unsigned r = 1; r <= w; ++r) std::fprintf(stderr, " %.4f", X.fold_ns(r, true) / 1e6);
+        std::fprintf(stderr, "\n");
+        for (int i = 0; i < n; ++i) {
+            std::fprintf(stderr, "chunk %d N %llu sb %lld L %lld:", i, (unsigned long long)cs[i].N, (long long)cs[i].sb,
+                         (long long)cs[i].u.n);
+            for (unsigned r = 1; r <= w; ++r) {
+                uint64_t need = 0;
+                bool fr = false;
+                std::fprintf(stderr, " %.4f", X.chunk_ns(i, r, true, UINT64_MAX / 4, UINT64_MAX / 4, need, fr) / 1e6);
+            }
+            std::fprintf(stderr, "\n");
+        }
+    }
+#endif
     int root = 0;
     const double est = part_plan<R>(X, 0, n, w, room, true, P, root);
 #ifdef EXP_PLAN_TRACE
@@ -1487,6 +1689,9 @@ void run_chunks(typename R::cx &rc, cspec *cs, int n, typename R::acc &o, const 
                  int(top.kind), run == rp ? " (the bound's plan)" : "");
 #endif
     c.slots = &slots;
+#ifdef EXP_FORK_TRACE
+    const double r0 = fork_now();
+#endif
     if (est >= 1e300 || top.kind == pkind::serial || top.kind == pkind::leaf) {   // (on all ranks, into o)
         for (int i = 0; i < n; ++i) R::fold(rc, cs[i], o, i);
     } else {
@@ -1495,6 +1700,18 @@ void run_chunks(typename R::cx &rc, cspec *cs, int n, typename R::acc &o, const 
         chunks_part<R>(rc, run, P, 0, p);
         R::apply(rc, o, p);
     }
+#ifdef EXP_FORK_TRACE
+    {
+        const double tot = (fork_now() - r0) * w;
+        auto pc = [&](const std::atomic<uint64_t> &v) { return 100.0 * double(v.load()) / tot; };
+        std::fprintf(stderr, "forks: burst %.3f ms x %u ranks; parts %llu forks: in %.1f%%, idle %.1f%% (pred %.1f%%); "
+                     "trees %llu forks: in %.1f%%, idle %.1f%% (pred %.1f%%)\n", tot / w / 1e6, w,
+                     (unsigned long long)facc.part_n.load(), pc(facc.part_in), pc(facc.part_idle), pc(facc.part_pidle),
+                     (unsigned long long)facc.tree_n.load(), pc(facc.tree_in), pc(facc.tree_idle), pc(facc.tree_pidle));
+        facc.tree_n = 0, facc.tree_in = 0, facc.tree_idle = 0, facc.tree_pidle = 0;
+        facc.part_n = 0, facc.part_in = 0, facc.part_idle = 0, facc.part_pidle = 0;
+    }
+#endif
     c.slots = nullptr;
 }
 // ---- the real ring's calls (plan/fexp_parts.cpp) ----
@@ -1568,6 +1785,7 @@ status divide(ctx &c, fxr &rq, const val &A, val &Bd, int64_t kq, int64_t kq_pla
 // up = up e^n (n > NFOLD), e = num / den by its series at Wd: one division and its powers, left to right below the top
 // bit (on the chunk buffers cn, cs; docs/proofs/fp-exp.md 18)
 status epow(ctx &c, int64_t Wd, limb n, val &up) noexcept;
+status epow_value(ctx &c, int64_t Wd, limb n, val &R) noexcept;   // R = e^n (in c.b.cs; cn, cd, ar, lx, lt, div used)
 
 // expm1 (L1p false) and log1p (true) for tiny x (core::fp::expm1_tiny, fp::log1p_tiny on grid L2: |x| < 2^-z, 4 z >= -64
 // L2 + 8): x + x^2 / 2 + x^3 / 6, resp. x - x^2 / 2 + x^3 / 3, on grid G = L2 - 1 by integers (x cut to its top k + 3 limbs in the products: relative B^-(k + 2) of terms below |x|^2), then cut

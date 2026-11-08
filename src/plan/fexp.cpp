@@ -323,12 +323,77 @@ status burst_exp(ctx &c, limb *z, const fx &x, int64_t L2, int64_t k, fxr &out) 
     val NUM{c.b.NUM, 1, 0}, DEN{c.b.DEN, 1, 0};
     NUM.p[0] = DEN.p[0] = 1;
     val &up = neg ? DEN : NUM, &dn = neg ? NUM : DEN;
+#ifdef EXP_FORK_TRACE
+    const double pe0 = fparts::fork_now();
+    const unsigned wa = std::getenv("EXP_OVERLAP") ? unsigned(std::atoi(std::getenv("EXP_OVERLAP"))) : 0u;
+    const unsigned W = c.e->team.t ? c.e->team.width : 1u;
+    if (n > NFOLD && wa && wa < W && !c.serial) {   // (measurement: e^n on the last wa ranks while the burst runs on the rest)
+        const int64_t Dend = team_stop(burst_stop(Wd), Wd, *c.e, EXP_TEAM_STOP);
+        limb *Rb = c.e->stack.take<limb>(size_t(c.g.cap + 2));
+        struct ov {
+            ctx *pc;
+            limb *f, *Rb;
+            int64_t Wd, Dend, D0;
+            limb n;
+            val *up, *dn, R;
+            status st;
+            double t[2];
+        } j{&c, f, Rb, Wd, Dend, lead_zeros(f, Wd) / 64, n, &up, &dn, val{Rb, 0, 0}, ok_status(), {0, 0}};
+        auto fn = [](void *p, unsigned part, const exec &pe) {
+            ov &j = *static_cast<ov *>(p);
+            const double t0 = fparts::fork_now();
+            const ctx &pc = *j.pc;
+            const unsigned w = pe.team.t ? pe.team.width : 1u;
+            ctx c = pc;
+            c.e = &pe;
+            c.rule = mul_rule{pc.tu, w, false, true};
+            c.S = slot_of(size_t(pc.g.cap), size_t(pc.g.cap), c.rule);
+            if (part == 0) {
+                (void)burst(c, j.f, j.Wd, j.D0, 64, j.Dend, *j.up, *j.dn, 0);
+            } else {
+                c.b.prod = pe.stack.take<limb>(size_t(2 * pc.g.cap + 2));
+                c.b.cn = pe.stack.take<limb>(size_t(pc.g.cap + 2));
+                c.b.cd = pe.stack.take<limb>(size_t(pc.g.cap + 2));
+                c.b.cs = pe.stack.take<limb>(size_t(pc.g.cap + 2));
+                c.b.div = pe.stack.take<limb>(size_t(pc.g.cap + 8));
+                c.b.ar = pe.stack.take<limb>(size_t(c.g.arena));
+                c.b.lx = pe.stack.take<limb>(size_t(leaf_limbs(c.g)));
+                c.b.lt = pe.stack.take<limb>(size_t(leaf_limbs(c.g)));
+                c.chunk_bytes = 0;
+                val R;
+                j.st = epow_value(c, j.Wd, j.n, R);
+                if (j.st.ok()) {
+                    std::memcpy(j.Rb, R.p, size_t(R.n) * 8);
+                    j.R = val{j.Rb, R.n, R.e};
+                }
+            }
+            j.t[part] = fparts::fork_now() - t0;
+        };
+        const uint64_t room = c.e->stack.room(64), b1 = room / 3 & ~uint64_t(63);
+        exec_fork(*c.e, W - wa, size_t(room - b1 - 4096), size_t(b1), fn, &j);
+        if (!j.st.ok()) return j.st;
+        vmul(c, up, up, j.R);
+        std::fprintf(stderr, "overlap: e^n on %u ranks %.3f ms, burst on %u ranks %.3f ms, both %.3f ms\n", wa, j.t[1] / 1e6, W - wa,
+                     j.t[0] / 1e6, (fparts::fork_now() - pe0) / 1e6);
+    } else {
+#endif
     if (n > NFOLD) {   // e^n (n <= NFOLD: in the top chunk)
         const status st = epow(c, Wd, n, up);
         if (!st.ok()) return st;
     }
+#ifdef EXP_FORK_TRACE
+    std::fprintf(stderr, "epow: n %llu: %.3f ms\n", (unsigned long long)n, (fparts::fork_now() - pe0) / 1e6);
+#endif
     const int64_t Dend = c.serial ? Wd : team_stop(burst_stop(Wd), Wd, *c.e, EXP_TEAM_STOP);   // (lean: to the end)
+#ifdef EXP_FORK_TRACE
+    const double ph0 = fparts::fork_now();
+#endif
     (void)burst(c, f, Wd, lead_zeros(f, Wd) / 64, 64, Dend, up, dn, n <= NFOLD ? n : 0);
+#ifdef EXP_FORK_TRACE
+    }
+    const int64_t Dend = c.serial ? Wd : team_stop(burst_stop(Wd), Wd, *c.e, EXP_TEAM_STOP);
+    const double ph0 = pe0, ph1 = fparts::fork_now();
+#endif
     status st = ok_status();
     if (!c.serial) {
         st = exp_sinh(c, f, Wd, c.b.y);
@@ -337,10 +402,18 @@ status burst_exp(ctx &c, limb *z, const fx &x, int64_t L2, int64_t k, fxr &out) 
         trim(Y);
         vmul(c, up, up, Y);
     }
+#ifdef EXP_FORK_TRACE
+    const double ph2 = fparts::fork_now();
+#endif
     // exp(x) = NUM / DEN within 4 B^(L2 - 1) (as it is: on grid L2 - 1; the plan's shape below it), then cut to L2
     fxr rq;
     st = divide(c, rq, NUM, DEN, NUM.e + NUM.n - (DEN.e + DEN.n) + 2 - L2, c.g.k + 3);
     if (!st.ok()) return st;
+#ifdef EXP_FORK_TRACE
+    std::fprintf(stderr, "phases: Wd %lld Dend %lld (burst_stop %lld): burst %.3f ms, sinh+mul %.3f ms, divide %.3f ms\n",
+                 (long long)Wd, (long long)Dend, (long long)burst_stop(Wd), (ph1 - ph0) / 1e6, (ph2 - ph1) / 1e6,
+                 (fparts::fork_now() - ph2) / 1e6);
+#endif
     const int64_t nq = fp::len(rq.ns), G = rq.e - nq, nz = rq.e - L2;
     if (!nq || nz <= 0) {
         out = fxr{0, 0};
