@@ -31,7 +31,12 @@ constexpr size_t slack = 8;   // limbs after every take (the kernels' tail loads
 // Numbers of the plan (doubles; every bound rounded outward with a margin, docs/proofs/gamma-fn.md 2)
 
 // the shift target: zmin = ceil(beta p) (bench/runs/2026-11-09_gamma: beta 0.12 best at 4096 bits, 0.2 at 65536)
+// (probes override it: bench/runs/2026-11-09_lowmem gb.cpp)
+#ifdef SBN4_GAMMA_BETA
+double beta_of(int64_t) noexcept { return SBN4_GAMMA_BETA; }
+#else
 double beta_of(int64_t p) noexcept { return p <= 8192 ? 0.12 : p <= 32768 ? 0.16 : 0.2; }
+#endif
 uint64_t zmin_of(int64_t p) noexcept { return std::max<uint64_t>(16, uint64_t(std::ceil(beta_of(p) * double(p)))); }
 // log2 of an upper bound of |c_k| = |B_2k| / (2k (2k - 1)) = 2 (2k - 2)! zeta(2k) / (2 pi)^2k (zeta(2k) <= 1.65)
 double lc(uint64_t k) noexcept {

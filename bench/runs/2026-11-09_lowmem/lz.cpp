@@ -9,6 +9,8 @@
 //   MODE bw    this method: O(p) memory (a log and an exp per term)
 //   MODE bws   the same with the primes' logs kept (log m from m's factorization: an exp per term, pi(n) logs; memory
 //              pi(n) p bits)
+//   MODE bwp   the primes' powers q^-s kept (pi(n) logs and exps), m^-s the product of its primes' powers (about
+//              Omega(m) - 1 products per term; memory pi(n) p bits)
 //   MODE arb   arb_zeta (Euler-Maclaurin over its Bernoulli cache): the first call in this process and the second, the
 //              resident set's growth over the first
 //   MODE mpfr  mpfr_zeta the same way
@@ -78,7 +80,8 @@ static void fx_to_fixed(mpz_t r, const fx &v, int64_t F) {
 }
 
 // zeta(s) into zf (relative p + 16 bits); *bytes: the values' bytes
-static void zeta_bw(const exec &e, const Arg &g, long p, bool sieved, std::vector<limb> &zb, fx &zf, uint64_t *bytes, long *nout) {
+static void zeta_bw(const exec &e, const Arg &g, long p, int variant, std::vector<limb> &zb, fx &zf, uint64_t *bytes, long *nout) {
+    const bool sieved = variant >= 1, powers = variant == 2;
     const double sd = g.sd;
     const int64_t bits = p + 16 + 24 + int64_t(std::log2(sd + 2));   // eta's absolute bits (eta in [1/2, 1))
     // n: 2 / ((3 + sqrt 8)^n Gamma(s) (1 - 2^(1-s))) < 2^-(bits + 2)
@@ -111,6 +114,14 @@ static void zeta_bw(const exec &e, const Arg &g, long p, bool sieved, std::vecto
                 fxr r{0, 0};
                 if (!fp::log(e, r, plog[size_t(q)].data(), fx{&ql, 1, 1}, -bits - ls - 24).ok()) std::abort();
                 plv[size_t(q)] = fx{plog[size_t(q)].data(), r.e, r.ns};
+                if (powers) {   // q^-s = exp(-s log q), kept instead of the log
+                    fxr ry{0, 0}, rw{0, 0};
+                    if (!fp::mul(e, ry, yb.data(), s, plv[size_t(q)], -bits - 24).ok()) std::abort();
+                    const fx y{yb.data(), ry.e, ry.ns ^ fp::sign_bit};
+                    if (!fp::exp(e, rw, wb.data(), y, -bits - 24 - 8).ok()) std::abort();
+                    std::memcpy(plog[size_t(q)].data(), wb.data(), size_t(fp::len(rw.ns)) * 8);
+                    plv[size_t(q)] = fx{plog[size_t(q)].data(), rw.e, rw.ns};
+                }
                 by += L * 8;
             }
     }
@@ -134,6 +145,20 @@ static void zeta_bw(const exec &e, const Arg &g, long p, bool sieved, std::vecto
         const long m = k + 1;
         if (m == 1) {
             mpz_set_ui(W, 1), mpz_mul_2exp(W, W, uint64_t(F));
+        } else if (powers) {   // m^-s = prod of its primes' powers (each product on the absolute grid)
+            long mm = m;
+            fx v{nullptr, 0, 0};
+            bool first = true;
+            while (mm > 1) {
+                const long q = spf[size_t(mm)];
+                mm /= q;
+                if (first) { v = plv[size_t(q)]; first = false; continue; }
+                fxr r{0, 0};
+                if (!fp::mul(e, r, sb.data(), v, plv[size_t(q)], -bits - 28).ok()) std::abort();
+                std::memcpy(lgb.data(), sb.data(), size_t(fp::len(r.ns)) * 8);
+                v = fx{lgb.data(), r.e, r.ns};
+            }
+            fx_to_fixed(W, v, F);
         } else {
             fx lg;
             if (!sieved) {
@@ -202,7 +227,7 @@ int main(int argc, char **argv) {
     const exec &e = reg.exec();
     std::vector<uint64_t> as = {1, 3, 10};
     if (p >= 65536) as = {3};
-    if (mode == "bw" || mode == "bws") {
+    if (mode == "bw" || mode == "bws" || mode == "bwp") {
         std::vector<double> tv;
         uint64_t bytes = 0;
         long n = 0;
@@ -215,7 +240,7 @@ int main(int argc, char **argv) {
             for (int r = 0; r < (p >= 16384 ? 1 : 3); ++r) {
                 frame_scope sc(e.stack);
                 const double t0 = now();
-                zeta_bw(e, g, p, mode == "bws", zb, zf, &bytes, &n);
+                zeta_bw(e, g, p, mode == "bw" ? 0 : mode == "bws" ? 1 : 2, zb, zf, &bytes, &n);
                 best = std::min(best, now() - t0);
             }
             tv.push_back(best);
@@ -233,6 +258,7 @@ int main(int argc, char **argv) {
                 arb_clear(ax), arb_clear(ay);
             }
             to_mpfr(mz, zf);
+            if (getenv("LZ_DEBUG")) mpfr_printf("z = %.40Re\nf = %.40Re (len %lld)\n", mz, mf, (long long)fp::len(zf.ns));
             mpfr_sub(mz, mz, mf, MPFR_RNDN);
             mpfr_div(mz, mz, mf, MPFR_RNDN);
             worst = std::max(worst, mpfr_zero_p(mz) ? -1e9 : double(mpfr_get_exp(mz)));
