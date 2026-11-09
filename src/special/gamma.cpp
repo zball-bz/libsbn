@@ -30,14 +30,18 @@ constexpr size_t slack = 8;   // limbs after every take (the kernels' tail loads
 // ---------------------------------------------------------------------------------------------------------------
 // Numbers of the plan (doubles; every bound rounded outward with a margin, docs/proofs/gamma-fn.md 2)
 
-// the shift target: zmin = ceil(beta p) (bench/runs/2026-11-09_gamma: beta 0.12 best at 4096 bits, 0.2 at 65536)
-// (probes override it: bench/runs/2026-11-09_lowmem gb.cpp)
+// the shift target zmin = ceil(beta p), measured (bench/runs/2026-11-09_lowmem gb.cpp, 2400 .. 2^18 bits): a context the
+// caller holds (its calls the fastest, alternating runs) 0.16 to 16384 bits, 0.2 above (0.12, the old small-p choice, lost
+// on both the context and the call); a context a call builds for itself (the context plus the call the fastest) 0.35 to
+// 65536 bits, 0.6 above. Probes override it (-DSBN4_GAMMA_BETA).
 #ifdef SBN4_GAMMA_BETA
-double beta_of(int64_t) noexcept { return SBN4_GAMMA_BETA; }
+double beta_of(int64_t, bool) noexcept { return SBN4_GAMMA_BETA; }
 #else
-double beta_of(int64_t p) noexcept { return p <= 8192 ? 0.12 : p <= 32768 ? 0.16 : 0.2; }
+double beta_of(int64_t p, bool once) noexcept { return once ? (p <= 65536 ? 0.35 : 0.6) : p <= 16384 ? 0.16 : 0.2; }
 #endif
-uint64_t zmin_of(int64_t p) noexcept { return std::max<uint64_t>(16, uint64_t(std::ceil(beta_of(p) * double(p)))); }
+uint64_t zmin_of(int64_t p, bool once) noexcept {
+    return std::max<uint64_t>(16, uint64_t(std::ceil(beta_of(p, once) * double(p))));
+}
 // log2 of an upper bound of |c_k| = |B_2k| / (2k (2k - 1)) = 2 (2k - 2)! zeta(2k) / (2 pi)^2k (zeta(2k) <= 1.65)
 double lc(uint64_t k) noexcept {
     int s = 0;
@@ -254,10 +258,10 @@ double ebits(uint64_t k) noexcept { return lc(k) + std::log2(2.0 * double(k) * (
 // a coefficient's limbs on its grid (|c_k| < 2^lc(k))
 size_t coef_limbs(const ctx_shape &s, uint64_t k) noexcept { return limbs_of(lc(k), lk_of(k, s.p, s.lz, s.N) - 2); }
 
-ctx_shape ctx_shape_of(int64_t p, unsigned threads) noexcept {
+ctx_shape ctx_shape_of(int64_t p, unsigned threads, bool once) noexcept {
     ctx_shape s{};
     s.p = p;
-    s.zmin = zmin_of(p);
+    s.zmin = zmin_of(p, once);
     s.lz = std::log2(double(s.zmin));
     s.N = n_for(p, s.lz);
     s.K0 = 1;
@@ -719,12 +723,14 @@ template <bool M> bool run_call(mem<M> &m, const exec &e, const call_shape &c, c
 
 // ---------------------------------------------------------------------------------------------------------------
 
-status gamma_ctx_query(int64_t p, const gamma_limits &lim, gamma_ctx_plan &pl) noexcept {
+namespace {
+// the context's plan; once: for one call (its own shift, plan.reserved bit 0)
+status ctx_query(int64_t p, const gamma_limits &lim, gamma_ctx_plan &pl, bool once) noexcept {
     std::memset(&pl, 0, sizeof pl);
     if (p < 1 || p > gamma_max_p) return status{code::unsupported, subject::size_limit, gamma_limit_p, 0};
     const unsigned threads = std::max(1u, lim.threads);
-    const ctx_shape s = ctx_shape_of(p, threads);
-    pl.p = p, pl.zmin = s.zmin, pl.n = s.N, pl.k0 = s.K0, pl.threads = threads;
+    const ctx_shape s = ctx_shape_of(p, threads, once);
+    pl.p = p, pl.zmin = s.zmin, pl.n = s.N, pl.k0 = s.K0, pl.threads = threads, pl.reserved = once ? 1 : 0;
     pl.limbs = s.coef_limbs;
     pl.storage_bytes = (s.N + 1) * sizeof(gamma_coef) + pl.limbs * 8;
     mem<true> m;
@@ -743,11 +749,14 @@ status gamma_ctx_query(int64_t p, const gamma_limits &lim, gamma_ctx_plan &pl) n
     if (lim.memory_bytes && pl.frame_bytes > lim.memory_bytes) return status{code::insufficient, subject::memory_bytes, 0, pl.frame_bytes};
     return status{};
 }
+}  // namespace
+
+status gamma_ctx_query(int64_t p, const gamma_limits &lim, gamma_ctx_plan &pl) noexcept { return ctx_query(p, lim, pl, false); }
 
 status gamma_ctx_execute(const gamma_ctx_plan &pl, const exec &e, void *storage, gamma_ctx &out) noexcept {
     gamma_coef *coef = static_cast<gamma_coef *>(storage);
     limb *limbs = reinterpret_cast<limb *>(coef + pl.n + 1);
-    const ctx_shape s = ctx_shape_of(pl.p, pl.threads);
+    const ctx_shape s = ctx_shape_of(pl.p, pl.threads, (pl.reserved & 1) != 0);
     std::memset(coef, 0, (pl.n + 1) * sizeof(gamma_coef));
     frame_scope sc(e.stack);
     mem<false> m{e.stack};
@@ -1348,7 +1357,7 @@ uint64_t positive_frame(const fx &x, int64_t leps, gamma_fn fn, const gamma_ctx 
     uint64_t extra = 0, zmin = 0;
     gamma_ctx_plan cp{};
     if (!ctx || ctx->p < pw0) {
-        if (!gamma_ctx_query(std::max<int64_t>(pw0, 16), gamma_limits{}, cp).ok()) return UINT64_MAX / 4;
+        if (!ctx_query(std::max<int64_t>(pw0, 16), gamma_limits{}, cp, true).ok()) return UINT64_MAX / 4;
         extra = cp.storage_bytes + 64 + cp.frame_bytes;
         zmin = cp.zmin;
     } else {
@@ -1417,7 +1426,7 @@ status positive_call(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps
         gamma_ctx_plan cp;
         gamma_limits gl;
         gl.threads = e.team.width ? e.team.width : 1;
-        const status s = gamma_ctx_query(std::max<int64_t>(pw0, 16), gl, cp);
+        const status s = ctx_query(std::max<int64_t>(pw0, 16), gl, cp, true);
         if (!s.ok()) return s;
         void *st = e.stack.take<uint8_t>(size_t(cp.storage_bytes) + 64);
         const status s2 = gamma_ctx_execute(cp, e, st, own);

@@ -70,7 +70,7 @@ struct gamma_ctx_plan {
     uint64_t limbs;            // the coefficients' limbs
     uint64_t storage_bytes;    // the caller's storage (coefficients, then limbs)
     uint64_t frame_bytes;      // execution's frame
-    uint32_t threads, reserved;
+    uint32_t threads, reserved;   // (reserved bit 0: a context for one call, its own shift)
 };
 SBN4_JOB_PLAN_SHAPE(gamma_ctx_plan, 64);
 
