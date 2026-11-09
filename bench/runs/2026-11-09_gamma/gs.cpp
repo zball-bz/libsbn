@@ -1,6 +1,6 @@
 // small-precision timing: special::gamma_call (with a context) against arb_hypgeom_gamma and mpfr_gamma (both warm), per
 // precision the median over x = a + a random p-bit fraction for a in {0, 1, 3, 10, 100}; ns per call
-// usage: gs fn [p ...] (fn 0 Gamma, 1 1/Gamma, 2 log|Gamma|)
+// usage: gs fn [p ...] (fn 0 Gamma, 1 1/Gamma, 2 log|Gamma|, 3 psi: arb_digamma, mpfr_digamma, leps = -p)
 #include <gmp.h>
 #include <mpfr.h>
 #include <flint/flint.h>
@@ -44,13 +44,13 @@ int main(int argc, char **argv) {
             mpz_t zz; mpz_init(zz); mpz_import(zz, xl + 1, -1, 8, 0, 0, xd.data()); mpfr_set_z(mx, zz, MPFR_RNDN); mpfr_div_2ui(mx, mx, 64 * xl, MPFR_RNDN);
             const double lg = mpfr_get_d(mx, MPFR_RNDN);
             int sg; const int64_t lf = int64_t(std::floor(lgamma_r(lg, &sg) / 0.6931471805599453));
-            const int64_t leps = (fn == 2 ? int64_t(std::floor(std::log2(std::fabs(lgamma_r(lg, &sg)) + 1e-300))) : lf) - p;
+            const int64_t leps = fn == 3 ? -p : (fn == 2 ? int64_t(std::floor(std::log2(std::fabs(lgamma_r(lg, &sg)) + 1e-300))) : lf) - p;
             std::vector<uint64_t> z(size_t(gamma_need(x, leps, gamma_fn(fn))) + 4);
             auto best = [](auto &&f) { double b = 1e9; for (int r = 0; r < 5; ++r) { const int reps = 200; const double t0 = now(); for (int i = 0; i < reps; ++i) f(); b = std::min(b, (now() - t0) / reps); } return b; };
             tv.push_back(best([&] { fxr r; frame_scope sc(e.stack); (void)gamma_call(e, r, z.data(), x, leps, gamma_fn(fn), &ctx); }));
             arb_t ax, ay; arb_init(ax); arb_init(ay); arf_set_mpfr(arb_midref(ax), mx);
-            ta.push_back(best([&] { if (fn == 0) arb_hypgeom_gamma(ay, ax, slong(p)); else if (fn == 1) arb_hypgeom_rgamma(ay, ax, slong(p)); else arb_hypgeom_lgamma(ay, ax, slong(p)); }));
-            tm.push_back(best([&] { if (fn == 0) mpfr_gamma(my, mx, MPFR_RNDN); else if (fn == 1) { mpfr_gamma(my, mx, MPFR_RNDN); mpfr_ui_div(my, 1, my, MPFR_RNDN); } else mpfr_lngamma(my, mx, MPFR_RNDN); }));
+            ta.push_back(best([&] { if (fn == 0) arb_hypgeom_gamma(ay, ax, slong(p)); else if (fn == 1) arb_hypgeom_rgamma(ay, ax, slong(p)); else if (fn == 2) arb_hypgeom_lgamma(ay, ax, slong(p)); else arb_digamma(ay, ax, slong(p)); }));
+            tm.push_back(best([&] { if (fn == 0) mpfr_gamma(my, mx, MPFR_RNDN); else if (fn == 1) { mpfr_gamma(my, mx, MPFR_RNDN); mpfr_ui_div(my, 1, my, MPFR_RNDN); } else if (fn == 2) mpfr_lngamma(my, mx, MPFR_RNDN); else mpfr_digamma(my, mx, MPFR_RNDN); }));
             arb_clear(ax); arb_clear(ay); mpfr_clear(mx); mpfr_clear(my); mpz_clear(zz);
         }
         auto med = [](std::vector<double> v) { std::sort(v.begin(), v.end()); return v[v.size() / 2]; };

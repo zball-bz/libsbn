@@ -1,7 +1,7 @@
 // the table route against Stirling by |x| (bench/runs/2026-11-09_gamma): special::gamma_call compiled into this probe
 // twice (-DSBN4_GAMMA_TAB_RMAX=1000000000: the table wherever it covers; -1: Stirling always), x = r + a random p-bit
 // fraction, Gamma with a context (warm) and without; ns per call, the median of 15 rounds. Argument 2: arb's
-// arb_hypgeom_gamma (warm) on the same x instead
+// arb_hypgeom_gamma (warm) on the same x instead. GR_FN=3: psi (arb_digamma), leps = -p
 #include <gmp.h>
 #include <flint/flint.h>
 #include <flint/arb.h>
@@ -21,6 +21,7 @@ int main(int argc, char **argv) {
     if (!reg.create(o).ok()) return 5;
     const exec &e = reg.exec();
     const int mode = argc > 1 ? atoi(argv[1]) : 0;
+    const gamma_fn fn = getenv("GR_FN") ? gamma_fn(atoi(getenv("GR_FN"))) : gamma_fn::gamma;   // (3: psi)
     const bool noctx = mode == 1, arbm = mode == 2;
     for (long p : {64L, 128L, 256L, 384L, 512L, 768L, 1024L, 1536L, 2048L, 2240L}) {
         gamma_ctx_plan cp;
@@ -40,8 +41,8 @@ int main(int argc, char **argv) {
             xd[xl] = r;
             fx x{xd.data(), 1, uint64_t(xl + 1)};
             const double lg = std::lgamma(double(r) + 0.25) / 0.6931471805599453;
-            const int64_t leps = int64_t(std::floor(lg)) - p;
-            std::vector<uint64_t> z(size_t(gamma_need(x, leps, gamma_fn::gamma)) + 4);
+            const int64_t leps = fn == gamma_fn::digamma ? -p : int64_t(std::floor(lg)) - p;
+            std::vector<uint64_t> z(size_t(gamma_need(x, leps, fn)) + 4);
             std::vector<double> tv;
             const int reps = noctx ? 1 : (p <= 256 ? 2000 : p <= 1024 ? 200 : 40);
             arb_t ax, ay;
@@ -54,17 +55,18 @@ int main(int argc, char **argv) {
                 arb_mul_2exp_si(ax, ax, -64 * long(xl));
                 fmpz_clear(m);
             }
-            if (arbm) arb_hypgeom_gamma(ay, ax, p);
+            if (arbm) { if (fn == gamma_fn::digamma) arb_digamma(ay, ax, p); else arb_hypgeom_gamma(ay, ax, p); }
             for (int round = 0; round < (noctx ? 5 : 15); ++round) {
                 const double t0 = now();
                 for (int k = 0; k < reps; ++k) {
                     if (arbm) {
-                        arb_hypgeom_gamma(ay, ax, p);
+                        if (fn == gamma_fn::digamma) arb_digamma(ay, ax, p);
+                        else arb_hypgeom_gamma(ay, ax, p);
                         continue;
                     }
                     frame_scope sc(e.stack);
                     fxr out{0, 0};
-                    if (!gamma_call(e, out, z.data(), x, leps, gamma_fn::gamma, noctx ? nullptr : &ctx).ok()) return 8;
+                    if (!gamma_call(e, out, z.data(), x, leps, fn, noctx ? nullptr : &ctx).ok()) return 8;
                 }
                 tv.push_back((now() - t0) / reps);
             }

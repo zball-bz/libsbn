@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LGPL-3.0-or-later
-"""The Gamma family's reference values (docs/design/special-gamma.md 5): MPFR 4.2's mpfr_gamma, mpfr_lgamma and 1/mpfr_gamma
+"""The Gamma family's reference values (docs/design/special-gamma.md 5): MPFR 4.2's mpfr_gamma, mpfr_lgamma, 1/mpfr_gamma and mpfr_digamma
 (correctly rounded at p + 96 bits), an independent implementation. Writes tests/support/gamma_refs.hpp (test data; the
 gates never link MPFR).
 
@@ -66,7 +66,8 @@ int main(int argc, char **argv) {
     int sg = 0;
     if (fn == 0) mpfr_gamma(y, x, MPFR_RNDN);
     else if (fn == 1) { mpfr_set_prec(t, p + 160); mpfr_gamma(t, x, MPFR_RNDN); mpfr_ui_div(y, 1, t, MPFR_RNDN); }
-    else mpfr_lgamma(y, &sg, x, MPFR_RNDN);
+    else if (fn == 2) mpfr_lgamma(y, &sg, x, MPFR_RNDN);
+    else mpfr_digamma(y, x, MPFR_RNDN);
     /* top p + 64 bits as an integer m, f ~ m 2^e */
     mpfr_exp_t ex = mpfr_get_exp(y);
     mpfr_t m; mpfr_init2(m, p + 96); mpfr_abs(m, y, MPFR_RNDN);
@@ -103,7 +104,7 @@ def main():
             for neg in ([0, 1] if p in NEG_PS else [0]):
                 for a in AS:
                     f1, f0 = frac(a)
-                    for fn in range(3):
+                    for fn in range(4):
                         out = subprocess.run([str(helper), str(a), f'{f1:x}', f'{f0:x}', str(p), str(fn), str(neg)], check=True,
                                              capture_output=True, text=True).stdout.split()
                         rows.append((p, a, f1, f0, fn, int(out[0]), int(out[1]), out[2], neg, int(out[3])))
@@ -112,7 +113,7 @@ def main():
                 for a, f1, f0 in SPECIAL:
                     if neg and not f1 and not f0:
                         continue   # a pole
-                    for fn in range(3):
+                    for fn in range(4):
                         out = subprocess.run([str(helper), str(a), f'{f1:x}', f'{f0:x}', str(p), str(fn), str(neg)], check=True,
                                              capture_output=True, text=True).stdout.split()
                         rows.append((p, a, f1, f0, fn, int(out[0]), int(out[1]), out[2], neg, int(out[3])))
@@ -123,8 +124,8 @@ def main():
     lines = [
         '// SPDX-License-Identifier: LGPL-3.0-or-later',
         '// The Gamma family\'s reference values: written by tools/refs/gamma_refs.py from MPFR 4.2 (mpfr_gamma, mpfr_lgamma,',
-        '// 1 / mpfr_gamma, correctly rounded at p + 96 bits), an independent implementation. x = a + (f1 2^64 + f0) / 2^128;',
-        '// x negated when xneg; fn 0 Gamma, 1 1/Gamma, 2 log|Gamma|; the value ~ (-1)^neg m 2^exp with m the hex integer of',
+        '// 1 / mpfr_gamma, mpfr_digamma, correctly rounded at p + 96 bits), an independent implementation. x = a + (f1 2^64 + f0) /',
+        '// 2^128; x negated when xneg; fn 0 Gamma, 1 1/Gamma, 2 log|Gamma|, 3 psi; the value ~ (-1)^neg m 2^exp with m the hex integer of',
         '// its top p + 64 bits; sign: the sign of Gamma(x) (mpfr_lgamma\'s).',
         '// Test data; regenerate with the tool.',
         '#pragma once',

@@ -9,8 +9,8 @@ src/special/gen/rgamma_taylor.cpp (the data, at most 64 KiB: the owner's cap, 20
 
 Entry i (1 <= i < COUNT): floor(|c_i| B^F_i), B = 2^64, F_i = ceil((PREC + GUARD - i) / 64) fraction limbs (the grid
 a term c_i u^i needs at |u| <= 1/2), leading zero limbs dropped (len limbs, the top limb at position hi: |c_i| < B^hi),
-the sign; te_i (i = 1 .. COUNT) an integer >= log2 sum_{j>=i} |c_j| 2^-(j-i), so sum_{j>=i} |c_j| |u|^j <= |u|^i
-2^te_i for |u| <= 1/2. COUNT is the least N with te_N - N <= -(PREC + GUARD) - 2. Each entry is an exact floor: its top
+the sign; te_i (i = 1 .. COUNT) an integer >= log2 sum_{j>=i} (j/i) |c_j| 2^-(j-i), so for |u| <= 1/2 both tails
+sum_{j>=i} |c_j| |u|^j <= |u|^i 2^te_i and sum_{j>=i} j |c_j| |u|^(j-1) <= i |u|^(i-1) 2^te_i (the derivative's, for psi). COUNT is the least N with te_N - N <= -(PREC + GUARD) - 2. Each entry is an exact floor: its top
 limbs are floor(|c_i| B^F) for every F <= F_i (the evaluation reads prefixes).
 
 Computed in Python integers at W = PREC + GUARD + 128 fraction bits with every error counted:
@@ -22,7 +22,8 @@ Computed in Python integers at W = PREC + GUARD + 128 fraction bits with every e
   c_i, i < J        the recurrence in floors; the error D_i (ulps) by D_i <= (D (i + gamma) + eps S_c + 0.01) / i + 1
                     (D the largest earlier one, eps the inputs' error, S_c >= sum |c_m|; sum_{j<i} |l_j| <= i + gamma
                     since sum_{s>=2} (zeta(s) - 1) = 1)
-  the tail j >= J   Cauchy on |u| = 16: |c_j| <= M 16^-j, M >= max |1/Gamma(1 + u)| from the Weierstrass product
+  the tail j >= J   Cauchy on |u| = 16: |c_j| <= M 16^-j (so sum_{j>=J} j |c_j| 2^-(j-J) <= M 16^-J (J 32/31 +
+                    32/961)), M >= max |1/Gamma(1 + u)| from the Weierstrass product
                     e^(gamma u) prod (1 + u/k) e^(-u/k): M <= exp(16 gamma + sum_{k<32} (ln(1 + 16/k) + 16/k) +
                     256/31) (|(1 + w) e^-w| <= e^(|w|^2) for |w| <= 1/2)
 the floor taken only where the guard bits lie farther than the error bound from a boundary (else the script fails).
@@ -125,15 +126,17 @@ def coefficients():
         Dmax = max(Dmax, Di)
         Sc += ((abs(C[i]) + math.ceil(Di) + 1) >> (W - 64)) / 2.0 ** 64 + 2.0 ** -63
     assert Dmax < 2.0 ** 64 and math.log2(eps * Dmax * J + 1) < W - 8   # (the products of two errors negligible)
-    # the tail sums at scale 2^W, rounded up: T_i = U_i + ceil(T_(i+1) / 2), T_J = M 16^-J 32/31
-    TJ = 1 << max(0, math.ceil(Mlog - 4 * J + math.log2(32 / 31)) + W + 1)
-    T = [0] * (J + 1)
-    T[J] = TJ
+    # the weighted tail sums at scale 2^W, rounded up: V_i = sum_{j>=i} j |c_j| 2^-(j-i) = i U_i + ceil(V_(i+1) / 2),
+    # V_J <= M 16^-J (J 32/31 + 32/961) (Cauchy); te_i = ceil(log2(V_i / i)): both tails below (the derivative's too)
+    VJ = 1 << max(0, math.ceil(Mlog - 4 * J + math.log2(J * 32 / 31 + 32 / 961)) + W + 1)
+    V = [0] * (J + 1)
+    V[J] = VJ
     for i in range(J - 1, 0, -1):
-        T[i] = abs(C[i]) + math.ceil(D[i]) + 1 + (T[i + 1] + 1) // 2
+        V[i] = i * (abs(C[i]) + math.ceil(D[i]) + 1) + (V[i + 1] + 1) // 2
     te = [0] * (J + 1)
     for i in range(1, J + 1):
-        te[i] = (T[i] - 1).bit_length() - W                  # T_i <= 2^(W + te_i)
+        q = -(-V[i] // i)                                     # ceil(V_i / i)
+        te[i] = (q - 1).bit_length() - W                      # V_i / i <= 2^(W + te_i)
     count = next(i for i in range(1, J) if te[i] - i <= -(PREC + GUARD) - 2)
     return C, D, te, count
 

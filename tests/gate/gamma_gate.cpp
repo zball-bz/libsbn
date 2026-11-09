@@ -6,7 +6,7 @@
 // within 2^leps (leps = floor(log2 |f|) - p), with the context and without (one built on the frame); every call and
 // every context in a frame of exactly
 // its quote with a guard page after it; the limits. `extended` (config/extended.json gamma_extended): Gamma(x + 1) = x
-// Gamma(x) and log|Gamma(x + 1)| = log x + log|Gamma(x)| at 16384 bits.
+// Gamma(x) and psi(x + 1) = psi(x) + 1/x at 16384 bits.
 #include "special/gamma.hpp"
 #include "api/fp.hpp"
 #include "support/gamma_refs.hpp"
@@ -184,6 +184,19 @@ int main(int argc, char **argv) {
             CHECK_MSG(!fp::len(d.ns) || 64 * d.e - __builtin_clzll(zd[size_t(fp::len(d.ns) - 1)]) <= leps + 2,
                       "Gamma(x + 1) and x Gamma(x) differ at a = %llu", (unsigned long long)a);
             ++n;
+            {   // psi(x + 1) = psi(x) + 1/x on 2^-p (Stirling, the context's coefficients times 2k - 1)
+                const int64_t lp = -p;
+                std::vector<uint64_t> pa, pb, pc(size_t(p / 64) + 16), pd(size_t(p / 64) + 16), pe(size_t(p / 64) + 16);
+                const fx q1 = val(x1, gamma_fn::digamma, lp - 4, pa), q0 = val(x, gamma_fn::digamma, lp - 4, pb);
+                limb one = 1;
+                fxr ri{0, 0};
+                CHECK(fp::div(e, ri, pc.data(), fx{&one, 1, 1}, x, lp - 4).ok());
+                const fxr s1 = core::fp::sub(pd.data(), q1, q0, lp - 4);
+                const fxr s2 = core::fp::sub(pe.data(), fx{pd.data(), s1.e, s1.ns}, fx{pc.data(), ri.e, ri.ns}, lp - 4);
+                CHECK_MSG(!fp::len(s2.ns) || 64 * s2.e - __builtin_clzll(pe[size_t(fp::len(s2.ns) - 1)]) <= lp,
+                          "psi(x + 1) and psi(x) + 1/x differ at a = %llu", (unsigned long long)a);
+                ++n;
+            }
         }
         std::printf("gamma_extended: %u recurrences at %lld bits, %.2f s\n", n, (long long)p, gate::seconds() - t0);
     }

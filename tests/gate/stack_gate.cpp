@@ -255,7 +255,7 @@ std::vector<runner> runners() {
                      };
                  }});
     // Gamma (n: limbs of precision; no context, so each call builds one on its frame): x in [1/2, 1) (the table route,
-    // Stirling past its bits) and x = -(3000 + f) (the reflection over Stirling)
+    // Stirling past its bits) and x = -(3000 + f) (the reflection over Stirling); psi at both
     r.push_back({"gamma", 64, 1024, [](size_t n) -> job {
                      auto xs = std::make_shared<vec>(n + 1);
                      std::memcpy(xs->data(), pool.data(), n * 8);
@@ -265,6 +265,8 @@ std::vector<runner> runners() {
                          (void)sbn4::special::gamma_call(*E, o, out1.data(), frac(n), -64 * int64_t(n), sbn4::special::gamma_fn::gamma);
                          const sbn4::fp::fx xn{xs->data(), 1, uint64_t(n + 1) | sbn4::fp::sign_bit};
                          (void)sbn4::special::gamma_call(*E, o, out1.data(), xn, 14 - 64 * int64_t(n), sbn4::special::gamma_fn::lgamma);   // (log|Gamma| about -2^14.5)
+                         (void)sbn4::special::gamma_call(*E, o, out1.data(), frac(n), -64 * int64_t(n), sbn4::special::gamma_fn::digamma);
+                         (void)sbn4::special::gamma_call(*E, o, out1.data(), xn, -64 * int64_t(n), sbn4::special::gamma_fn::digamma);
                      };
                  }});
     return r;

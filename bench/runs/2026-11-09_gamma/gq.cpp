@@ -1,7 +1,7 @@
 // special::gamma_call against MPFR 4.2 on random arguments (bench/runs/2026-11-09_gamma): x = r + u with r in
 // [-R, R] and u random, near 0 (2^-k), near 1/2, exact integers and half-integers, short and long fractions, and the
-// zeros of log|Gamma| (1, 2, -2.457..., -2.747...); p from a list; leps relative (floor(log2 |f|) - p) or absolute (-p);
-// Gamma, 1/Gamma, log|Gamma| (with the sign), with a context covering the call, a short one, or none. Every call on a
+// zeros of log|Gamma| (1, 2, -2.457..., -2.747...) and of psi (1.4616..., -0.5040..., -1.5734...); p from a list; leps relative (floor(log2 |f|) - p) or absolute (-p);
+// Gamma, 1/Gamma, log|Gamma| (with the sign), psi, with a context covering the call, a short one, or none. Every call on a
 // frame of exactly gamma_frame bytes, or a third of them gamma_frame_least (the low-memory route), the peak checked, and
 // z of gamma_need limbs (a sentinel after it). The reference at
 // p + 256 bits (MPFR's correctly rounded values); |z - f| < 2^leps required.
@@ -94,8 +94,9 @@ int main(int argc, char **argv) {
             break;
         case 3: mpfr_set_d(mt, (rnd() & 1) ? 0.5 : 0.0, MPFR_RNDN); break;                       // exact
         case 4: {                                                                               // log|Gamma|'s zeros
-            const double zs[] = {1, 2, -2.4570247382208005860, -2.7476826467274126919};
-            const double z0 = zs[rnd() % 4];
+            const double zs[] = {1, 2, -2.4570247382208005860, -2.7476826467274126919,   // log|Gamma|'s; psi's:
+                                 1.4616321449683623413, -0.50408300826445540925, -1.5734984731623904588};
+            const double z0 = zs[rnd() % 7];
             mpfr_set_si(mx, 0, MPFR_RNDN);
             mpfr_set_d(md, z0, MPFR_RNDN);
             mpfr_mul_2si(mt, mt, -long(rnd() % 200), MPFR_RNDN);
@@ -112,7 +113,7 @@ int main(int argc, char **argv) {
         mpfr_set_prec(mx, mpfr_get_prec(mt));
         mpfr_set(mx, mt, MPFR_RNDN);
         const bool pole = mpfr_integer_p(mx) && mpfr_sgn(mx) <= 0;
-        const gamma_fn fn = gamma_fn(rnd() % 3);
+        const gamma_fn fn = gamma_fn(rnd() % 4);
         const int cm = int(rnd() % 3);   // 0 none, 1 covering, 2 the context of a smaller p
         const gamma_ctx *ctx = cm == 0 ? nullptr : cm == 1 ? &ctxs[pi] : &ctxs[pi ? pi - 1 : 0];
         // the reference
@@ -120,7 +121,10 @@ int main(int argc, char **argv) {
         int sg = 1;
         if (!pole) {
             if (fn == gamma_fn::lgamma) mpfr_lgamma(mf, &sg, mx, MPFR_RNDN);
-            else {
+            else if (fn == gamma_fn::digamma) {
+                mpfr_digamma(mf, mx, MPFR_RNDN);
+                mpfr_t tg; mpfr_init2(tg, 64); mpfr_gamma(tg, mx, MPFR_RNDN); sg = mpfr_sgn(tg) < 0 ? -1 : 1; mpfr_clear(tg);
+            } else {
                 mpfr_gamma(mf, mx, MPFR_RNDN);
                 sg = mpfr_sgn(mf) < 0 ? -1 : 1;
                 if (fn == gamma_fn::rgamma) mpfr_ui_div(mf, 1, mf, MPFR_RNDN);
@@ -133,6 +137,7 @@ int main(int argc, char **argv) {
         if (!pole && absl && lf - (p + 256) > leps - 64) {   // an absolute request on a large value: the reference to 2^(leps - 256)
             mpfr_set_prec(mf, mpfr_prec_t(lf - leps + 256));
             if (fn == gamma_fn::lgamma) mpfr_lgamma(mf, &sg, mx, MPFR_RNDN);
+            else if (fn == gamma_fn::digamma) mpfr_digamma(mf, mx, MPFR_RNDN);
             else {
                 mpfr_gamma(mf, mx, MPFR_RNDN);
                 if (fn == gamma_fn::rgamma) mpfr_ui_div(mf, 1, mf, MPFR_RNDN);

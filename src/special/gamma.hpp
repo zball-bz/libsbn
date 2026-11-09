@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// The Gamma family on the fp layer (docs/design/special-gamma.md 4.2, 4.3; docs/proofs/gamma-fn.md): Gamma(x), 1/Gamma(x)
-// and log|Gamma(x)| for real x within 2^leps (fp contract: |z - f| < 2^leps). Two routes (proof 10), chosen by measured
-// crossovers:
+// The Gamma family on the fp layer (docs/design/special-gamma.md 4.2, 4.3; docs/proofs/gamma-fn.md): Gamma(x), 1/Gamma(x),
+// log|Gamma(x)| and psi(x) = Gamma'(x) / Gamma(x) for real x within 2^leps (fp contract: |z - f| < 2^leps). Two routes
+// (proof 10), chosen by measured crossovers; psi (proof 14) on both: psi(1 + u) = -R'(u) / R(u) from the same table, the
+// rising factorial's derivative for the shift, and psi(z) = log z - 1/(2z) - sum (2k - 1) c_k z^-2k on the same context,
+// psi(x) = psi(1 - x) - pi cot(pi x) for x < 0:
 //
 // The table route (small precisions, |x| moderate; proof 11): x = r + u (r = round(x), |u| <= 1/2), 1/Gamma(1 + u) =
 //   1 + sum c_i u^i from a generated table (special/gen/rgamma_taylor.hpp: 2272 bits, 64 KiB), Horner on limbs; Gamma(x)
@@ -80,7 +82,7 @@ status gamma_ctx_query(int64_t p, const gamma_limits &, gamma_ctx_plan &) noexce
 // The context into storage (plan.storage_bytes, 8-byte aligned); e.stack plan.frame_bytes, e.team plan.threads ranks.
 status gamma_ctx_execute(const gamma_ctx_plan &, const exec &e, void *storage, gamma_ctx &out) noexcept;
 
-enum class gamma_fn : uint8_t { gamma = 0, rgamma = 1, lgamma = 2 };
+enum class gamma_fn : uint8_t { gamma = 0, rgamma = 1, lgamma = 2, digamma = 3 };   // digamma: psi = Gamma' / Gamma
 
 // z's room for f(x) within 2^leps
 int64_t gamma_need(const fx &x, int64_t leps, gamma_fn) noexcept;

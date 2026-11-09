@@ -253,6 +253,8 @@ int main(int argc, char **argv) {
     if (!reg.create(ro).ok()) return 5;
     const exec &e = reg.exec();
     const uint64_t as[] = {1, 3, 10};
+    const bool psi = getenv("LG_FN") && atoi(getenv("LG_FN")) == 3;   // LG_FN=3: psi (arb_digamma, mpfr_digamma; leps = -p)
+    const special::gamma_fn fnv = psi ? special::gamma_fn::digamma : special::gamma_fn::gamma;
     if (mode == "ig") {
         std::vector<int> ms = marg ? std::vector<int>{marg} : std::vector<int>{4, 8, 16, 32, 64, 128};
         for (int m : ms) {
@@ -299,15 +301,15 @@ int main(int argc, char **argv) {
     }
     if (mode == "lib") {
         special::gamma_ctx_plan cp;
-        if (!special::gamma_ctx_query(p + 16, special::gamma_limits{}, cp).ok()) return 6;
+        if (!special::gamma_ctx_query(p + (psi ? 24 : 16), special::gamma_limits{}, cp).ok()) return 6;
         std::vector<double> tc, tn, tb, tl;
         uint64_t fr_ctx = 0, fr_none = 0, fr_low = 0;
         for (uint64_t a : as) {
             const Arg g = make_arg(p, a);
-            const int64_t leps = int64_t(std::floor(std::lgamma(g.xd) / 0.6931471805599453)) - p;
-            std::vector<limb> z(size_t(special::gamma_need(g.x, leps, special::gamma_fn::gamma)) + 4);
+            const int64_t leps = psi ? -p : int64_t(std::floor(std::lgamma(g.xd) / 0.6931471805599453)) - p;
+            std::vector<limb> z(size_t(special::gamma_need(g.x, leps, fnv)) + 4);
             double bb = 1e30, bc = 1e30, bn = 1e30, bl = 1e30;
-            const uint64_t least = special::gamma_frame_least(g.x, leps, special::gamma_fn::gamma, nullptr);
+            const uint64_t least = special::gamma_frame_least(g.x, leps, fnv, nullptr);
             fr_low = std::max(fr_low, least);
             for (int r = 0; r < (p >= 65536 ? 1 : 3); ++r) {
                 std::vector<limb> st(cp.storage_bytes / 8 + 1);
@@ -318,26 +320,26 @@ int main(int argc, char **argv) {
                     if (!special::gamma_ctx_execute(cp, e, st.data(), ctx).ok()) return 7;
                 }
                 bb = std::min(bb, now() - t0);
-                fr_ctx = std::max<uint64_t>(fr_ctx, cp.storage_bytes + std::max<uint64_t>(cp.frame_bytes, special::gamma_frame(g.x, leps, special::gamma_fn::gamma, &ctx)));
-                fr_none = std::max<uint64_t>(fr_none, special::gamma_frame(g.x, leps, special::gamma_fn::gamma, nullptr));
+                fr_ctx = std::max<uint64_t>(fr_ctx, cp.storage_bytes + std::max<uint64_t>(cp.frame_bytes, special::gamma_frame(g.x, leps, fnv, &ctx)));
+                fr_none = std::max<uint64_t>(fr_none, special::gamma_frame(g.x, leps, fnv, nullptr));
                 fxr out{0, 0};
                 t0 = now();
                 {
                     frame_scope sc(e.stack);
-                    if (!special::gamma_call(e, out, z.data(), g.x, leps, special::gamma_fn::gamma, &ctx).ok()) return 8;
+                    if (!special::gamma_call(e, out, z.data(), g.x, leps, fnv, &ctx).ok()) return 8;
                 }
                 bc = std::min(bc, now() - t0);
                 t0 = now();
                 {
                     frame_scope sc(e.stack);
-                    if (!special::gamma_call(e, out, z.data(), g.x, leps, special::gamma_fn::gamma, nullptr).ok()) return 9;
+                    if (!special::gamma_call(e, out, z.data(), g.x, leps, fnv, nullptr).ok()) return 9;
                 }
                 bn = std::min(bn, now() - t0);
                 {   // the low-memory route: a frame of exactly the least quote
                     std::vector<limb> fm(least / 8 + 2);
                     frame f(fm.data(), size_t(least));
                     t0 = now();
-                    if (!special::gamma_call(exec{f, e.team}, out, z.data(), g.x, leps, special::gamma_fn::gamma, nullptr).ok()) return 10;
+                    if (!special::gamma_call(exec{f, e.team}, out, z.data(), g.x, leps, fnv, nullptr).ok()) return 10;
                     bl = std::min(bl, now() - t0);
                 }
             }
@@ -360,14 +362,16 @@ int main(int argc, char **argv) {
         arf_set_mpfr(arb_midref(ax), mx);
         const long r0 = rss_kb();
         double t0 = now();
-        if (mode == "arb") arb_hypgeom_gamma(ay, ax, p);
+        if (mode == "arb") { if (psi) arb_digamma(ay, ax, p); else arb_hypgeom_gamma(ay, ax, p); }
+        else if (psi) mpfr_digamma(my, mx, MPFR_RNDN);
         else mpfr_gamma(my, mx, MPFR_RNDN);
         const double first = now() - t0;
         const long r1 = rss_kb();
         double second = 1e30;
         for (int r = 0; r < (p >= 65536 ? 1 : 3); ++r) {
             t0 = now();
-            if (mode == "arb") arb_hypgeom_gamma(ay, ax, p);
+            if (mode == "arb") { if (psi) arb_digamma(ay, ax, p); else arb_hypgeom_gamma(ay, ax, p); }
+            else if (psi) mpfr_digamma(my, mx, MPFR_RNDN);
             else mpfr_gamma(my, mx, MPFR_RNDN);
             second = std::min(second, now() - t0);
         }
