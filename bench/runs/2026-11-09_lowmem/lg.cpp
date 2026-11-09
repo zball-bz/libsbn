@@ -300,13 +300,15 @@ int main(int argc, char **argv) {
     if (mode == "lib") {
         special::gamma_ctx_plan cp;
         if (!special::gamma_ctx_query(p + 16, special::gamma_limits{}, cp).ok()) return 6;
-        std::vector<double> tc, tn, tb;
-        uint64_t fr_ctx = 0, fr_none = 0;
+        std::vector<double> tc, tn, tb, tl;
+        uint64_t fr_ctx = 0, fr_none = 0, fr_low = 0;
         for (uint64_t a : as) {
             const Arg g = make_arg(p, a);
             const int64_t leps = int64_t(std::floor(std::lgamma(g.xd) / 0.6931471805599453)) - p;
             std::vector<limb> z(size_t(special::gamma_need(g.x, leps, special::gamma_fn::gamma)) + 4);
-            double bb = 1e30, bc = 1e30, bn = 1e30;
+            double bb = 1e30, bc = 1e30, bn = 1e30, bl = 1e30;
+            const uint64_t least = special::gamma_frame_least(g.x, leps, special::gamma_fn::gamma, nullptr);
+            fr_low = std::max(fr_low, least);
             for (int r = 0; r < (p >= 65536 ? 1 : 3); ++r) {
                 std::vector<limb> st(cp.storage_bytes / 8 + 1);
                 special::gamma_ctx ctx;
@@ -331,12 +333,19 @@ int main(int argc, char **argv) {
                     if (!special::gamma_call(e, out, z.data(), g.x, leps, special::gamma_fn::gamma, nullptr).ok()) return 9;
                 }
                 bn = std::min(bn, now() - t0);
+                {   // the low-memory route: a frame of exactly the least quote
+                    std::vector<limb> fm(least / 8 + 2);
+                    frame f(fm.data(), size_t(least));
+                    t0 = now();
+                    if (!special::gamma_call(exec{f, e.team}, out, z.data(), g.x, leps, special::gamma_fn::gamma, nullptr).ok()) return 10;
+                    bl = std::min(bl, now() - t0);
+                }
             }
-            tb.push_back(bb), tc.push_back(bc), tn.push_back(bn);
+            tb.push_back(bb), tc.push_back(bc), tn.push_back(bn), tl.push_back(bl);
         }
-        std::sort(tb.begin(), tb.end()), std::sort(tc.begin(), tc.end()), std::sort(tn.begin(), tn.end());
-        std::printf("lib p %6ld: context %10.3f ms, call with it %10.3f ms, call without %10.3f ms; memory with %.3g B (storage %.3g), without %.3g B\n",
-                    p, tb[1] * 1e3, tc[1] * 1e3, tn[1] * 1e3, double(fr_ctx), double(cp.storage_bytes), double(fr_none));
+        std::sort(tb.begin(), tb.end()), std::sort(tc.begin(), tc.end()), std::sort(tn.begin(), tn.end()), std::sort(tl.begin(), tl.end());
+        std::printf("lib p %6ld: context %10.3f ms, call with it %10.3f ms, call without %10.3f ms, low-memory call %10.3f ms; memory with %.3g B (storage %.3g), without %.3g B, low %.3g B\n",
+                    p, tb[1] * 1e3, tc[1] * 1e3, tn[1] * 1e3, tl[1] * 1e3, double(fr_ctx), double(cp.storage_bytes), double(fr_none), double(fr_low));
         return 0;
     }
     if (mode == "arb" || mode == "mpfr") {

@@ -2,7 +2,8 @@
 // [-R, R] and u random, near 0 (2^-k), near 1/2, exact integers and half-integers, short and long fractions, and the
 // zeros of log|Gamma| (1, 2, -2.457..., -2.747...); p from a list; leps relative (floor(log2 |f|) - p) or absolute (-p);
 // Gamma, 1/Gamma, log|Gamma| (with the sign), with a context covering the call, a short one, or none. Every call on a
-// frame of exactly gamma_frame bytes (peak checked) and z of gamma_need limbs (a sentinel after it). The reference at
+// frame of exactly gamma_frame bytes, or a third of them gamma_frame_least (the low-memory route), the peak checked, and
+// z of gamma_need limbs (a sentinel after it). The reference at
 // p + 256 bits (MPFR's correctly rounded values); |z - f| < 2^leps required.
 // usage: gq [cases] [seed]
 #include <gmp.h>
@@ -50,7 +51,7 @@ int main(int argc, char **argv) {
     region reg; region_options o; o.bytes = uint64_t(8) << 30;
     if (!reg.create(o).ok()) return 5;
     const exec &e = reg.exec();
-    const long ps[] = {8, 30, 53, 64, 65, 100, 128, 150, 192, 200, 250, 256, 300, 384, 500, 512, 700, 1000, 1024, 1300, 1536, 2000, 2200, 2272, 2300, 2600};
+    const long ps[] = {8, 30, 53, 64, 65, 100, 128, 150, 192, 200, 250, 256, 300, 384, 500, 512, 700, 1000, 1024, 1300, 1536, 2000, 2200, 2272, 2300, 2600, 3000, 4096};
     // contexts per p (built once), at p + 64 and at p / 2 (short: the call builds its own)
     std::vector<std::vector<uint64_t>> cst(sizeof ps / sizeof *ps);
     std::vector<gamma_ctx> ctxs(sizeof ps / sizeof *ps);
@@ -137,7 +138,8 @@ int main(int argc, char **argv) {
                 if (fn == gamma_fn::rgamma) mpfr_ui_div(mf, 1, mf, MPFR_RNDN);
             }
         }
-        const uint64_t need = gamma_frame(x, leps, fn, ctx);
+        const bool least = rnd() % 3 == 0;   // a frame of the least route's quote (the low-memory route where it is smaller)
+        const uint64_t need = least ? gamma_frame_least(x, leps, fn, ctx) : gamma_frame(x, leps, fn, ctx);
         const int64_t zn = gamma_need(x, leps, fn);
         // (a frame of the quote; GQ_ROOM=1: twice the quote plus 1 MB, to report overruns instead of crashing)
         const bool roomy = getenv("GQ_ROOM") != nullptr;

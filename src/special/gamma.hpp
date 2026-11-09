@@ -84,12 +84,16 @@ enum class gamma_fn : uint8_t { gamma = 0, rgamma = 1, lgamma = 2 };
 
 // z's room for f(x) within 2^leps
 int64_t gamma_need(const fx &x, int64_t leps, gamma_fn) noexcept;
-// The frame a call takes (ctx: the context it would be given, or null)
+// The frame of a call's fastest route (ctx: the context it would be given, or null)
 uint64_t gamma_frame(const fx &x, int64_t leps, gamma_fn, const gamma_ctx *ctx) noexcept;
+// The least frame any route of the call takes (the low-memory route, docs/proofs/gamma-fn.md 12: O(p) bits, no
+// Bernoulli numbers, about 2-3 times the time of a call without a context); a call takes the fastest route its room holds
+uint64_t gamma_frame_least(const fx &x, int64_t leps, gamma_fn, const gamma_ctx *ctx) noexcept;
 // out, z = f(x) within 2^leps (z: gamma_need limbs), *sign (if given) the sign of Gamma(x); with ctx when its p covers
 // the working precision, else a context built on the frame. At the poles (x = 0, -1, -2, ...) 1/Gamma is 0; Gamma and
-// log|Gamma| are unsupported (domain). ok; insufficient (memory_bytes, needed = gamma_frame) when e.stack's room is below
-// it; unsupported for |x| >= 2^60 (gamma_limit_x), and for Gamma, 1/Gamma at |x| >= 2^54 (gamma_limit_xv).
+// log|Gamma| are unsupported (domain). The route: the fastest e.stack's room holds (gamma_frame), else the low-memory one
+// (gamma_frame_least). ok; insufficient (memory_bytes, needed = gamma_frame_least) when the room is below every route's;
+// unsupported for |x| >= 2^60 (gamma_limit_x), and for Gamma, 1/Gamma at |x| >= 2^54 (gamma_limit_xv).
 status gamma_call(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps, gamma_fn,
                   const gamma_ctx *ctx = nullptr, int *sign = nullptr) noexcept;
 

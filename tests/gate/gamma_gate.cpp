@@ -60,8 +60,8 @@ fx ref_fx(const gamma_refs::ref &r, std::vector<uint64_t> &v) {
 }
 int64_t bits_of(const char *m) { return int64_t(std::strlen(m)) * 4 - (hexval(m[0]) < 8 ? (hexval(m[0]) < 4 ? (hexval(m[0]) < 2 ? 3 : 2) : 1) : 0); }
 
-unsigned checked = 0;
-void one(const gamma_refs::ref &r, const gamma_ctx *ctx) {
+unsigned checked = 0, lows = 0;
+void one(const gamma_refs::ref &r, const gamma_ctx *ctx, bool least = false) {
     uint64_t xd[3] = {r.f0, r.f1, r.a};
     int64_t xn = 3, xe = 1;
     if (!r.a) {
@@ -72,7 +72,12 @@ void one(const gamma_refs::ref &r, const gamma_ctx *ctx) {
     const int64_t lf = r.exp + bits_of(r.m) - 1;   // floor(log2 |f|)
     const int64_t leps = lf - r.p;
     const gamma_fn fn = gamma_fn(r.fn);
-    const uint64_t need = gamma_frame(x, leps, fn, ctx);
+    const uint64_t fast = gamma_frame(x, leps, fn, ctx), low = gamma_frame_least(x, leps, fn, ctx);
+    CHECK_MSG(low <= fast, "fn %d p %lld a %llu: least frame %llu above the fastest %llu", r.fn, (long long)r.p, (unsigned long long)r.a,
+              (unsigned long long)low, (unsigned long long)fast);
+    if (least && low >= fast) return;   // (one route here)
+    const uint64_t need = least ? low : fast;
+    lows += least;
     guarded_frame g(need);
     std::vector<uint64_t> z(size_t(gamma_need(x, leps, fn)) + 1, 0x5555555555555555ull);
     fxr out{0, 0};
@@ -122,6 +127,7 @@ int main(int argc, char **argv) {
                 if (r.p == p) {
                     one(r, &ctx);
                     one(r, nullptr);
+                    one(r, nullptr, true);   // the low-memory route on a frame of exactly its quote (12)
                 }
         }
         {   // the limits
@@ -137,7 +143,7 @@ int main(int argc, char **argv) {
             CHECK(gamma_call(exec{f}, o, z, fx{m3, 1, 1 | fp::sign_bit}, -64, gamma_fn::rgamma).ok() && !fp::len(o.ns));
             CHECK(gamma_call(exec{f}, o, z, fx{m3, 0, 0}, -64, gamma_fn::lgamma).about == subject::domain);
         }
-        std::printf("gamma_gate: %u values against MPFR, %.2f s\n", checked, gate::seconds() - t0);
+        std::printf("gamma_gate: %u values against MPFR (%u by the low-memory route), %.2f s\n", checked, lows, gate::seconds() - t0);
         return gate::finish("gamma_gate");
     }
     // extended: the recurrences at 16384 bits
