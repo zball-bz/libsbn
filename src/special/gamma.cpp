@@ -11,7 +11,9 @@
 #include "plan/flog.hpp"
 #include "plan/fp.hpp"
 #include "plan/ftrig.hpp"
+#include "plan/slot.hpp"
 #include "series/constant.hpp"
+#include "series/gen/constant_tables.hpp"
 #include "special/gen/rgamma_taylor.hpp"
 #include "core/u52/u52.hpp"
 #include "core/x86_64/gen/mulhigh_l0.hpp"
@@ -243,6 +245,17 @@ struct ops {
 };
 // the largest frame of a sub-call on k-limb values at exactly k (mul, div, log, exp; sin with trig; none to
 // fp_inline_max): what a call rerun at kq = k takes (ops)
+// the frame of one division (log: one log) at exactly k, for a route that runs only that
+uint64_t sub_frame_one(int64_t k, bool log) noexcept {
+    if (k <= plan::fp_inline_max) return 0;
+    plan::mul_limits ml;
+    if (log) {
+        plan::fp_log_plan pl;
+        return plan::fp_log_query(k, false, ml, pl).ok() ? pl.frame_bytes : 0;
+    }
+    plan::fp_plan pd;
+    return plan::fp_div_query(k, k, ml, pd).ok() ? pd.frame_bytes : 0;
+}
 uint64_t sub_frame(int64_t k, unsigned threads, bool trig = false) noexcept {
     if (k <= plan::fp_inline_max) return 0;
     plan::mul_limits ml;
@@ -307,7 +320,8 @@ struct ctx_shape {
     int64_t Q;           // the float stream's relative bits
     size_t Lq;           // limbs of a Q-bit value (with headroom)
     size_t Lp;           // limbs of a (p + 128)-bit value
-    uint64_t coef_limbs; // the storage's limbs (coefficients and log sqrt(2 pi))
+    uint64_t coef_limbs; // the storage's limbs (coefficients, log sqrt(2 pi), pi and Euler's constant)
+    bool once;           // a context for one call (no Euler's constant)
     uint64_t bern_table, bern_frame;   // the exact part's table and frame
     double jmax;         // the float stream's largest power base
 };
@@ -332,7 +346,8 @@ ctx_shape ctx_shape_of(int64_t p, unsigned threads, bool once) noexcept {
     s.Lp = size_t((p + 128) / 64) + 4;
     s.coef_limbs = 0;
     for (uint64_t k = 1; k < s.N; ++k) s.coef_limbs += coef_limbs(s, k);
-    s.coef_limbs += 2 * s.Lp;   // log sqrt(2 pi), pi
+    s.coef_limbs += (once ? 2 : 3) * s.Lp;   // log sqrt(2 pi), pi (and Euler's constant)
+    s.once = once;
     s.jmax = 1;
     for (uint64_t k = s.K0; k < s.N; ++k) s.jmax = std::max(s.jmax, std::exp2((qbits(s, k) + 32) / (2.0 * double(k))));
     if (s.K0 > 2) {
@@ -352,40 +367,182 @@ struct zpow {
     int64_t e;
 };
 
-// factorial (lo, hi] into r (room fact_room), exact; temporaries on the frame
-size_t fact_room(uint64_t lo, uint64_t hi) noexcept {
-    int s = 0;
-    const double b = (::lgamma_r(double(hi) + 1, &s) - ::lgamma_r(double(lo) + 1, &s)) / ln2 + 2;
-    return size_t(b / 64) + 3;
+// log2 m! in double: a table below 16, above Stirling's series to 1 / (1260 m^5) (its error below 1 / (1680 m^7), with
+// the double's rounding far below the bit the bounds spare)
+double lf2(uint64_t m) noexcept {
+    static constexpr double T[16] = {0, 0.0, 1.0, 2.584962500721156, 4.584962500721156, 6.906890595608518,
+                                     9.491853096329674, 12.29920801838728, 15.29920801838728, 18.46913301982959,
+                                     21.791061114716953, 25.25049273335425, 28.835455234075408, 32.535894952216495,
+                                     36.3432498742741, 40.25014046988262};
+    if (m < 16) return T[m];
+    const double x = double(m), r = 1 / x, r2 = r * r;
+    const double l = std::log(x);
+    return (x * l - x + 0.5 * (l + 1.8378770664093453) + r * (1.0 / 12 - r2 * (1.0 / 360 - r2 / 1260))) / ln2;
 }
-template <bool M> size_t factorial(mem<M> &m, const exec &e, limb *r, uint64_t lo, uint64_t hi) noexcept {
-    if constexpr (M) {   // (the run's temporaries along one path: below four times the result's room)
-        m.take(4 * fact_room(lo, hi));
-        return 0;
-    } else {
-        if (hi - lo <= 16) {
-            size_t n = 1;
-            r[0] = 1;
-            for (uint64_t k = lo + 1; k <= hi; ++k) {
-                const limb c = core::mul_1(r, r, n, k);
-                if (c) r[n++] = c;
-            }
-            return n;
+
+// Product trees over the integers (lo, hi] (docs/proofs/gamma-fn.md 15): Q = prod k and, with P, the sum
+// P / Q = sum 1 / k. A node splits at its middle down to leaves of at most `leaf` terms, at most 768 bits: there runs of
+// terms go into a word first, one single-limb product a word (without P the terms' twos are dropped: Q is the odd part,
+// tree_fx puts them back). A node of more than K limbs keeps its top K (ex counts the limbs dropped, P on Q's exponent;
+// K from the relative bits the caller needs, none for an exact product). The nodes of a depth have lengths within one of
+// each other and the rightmost holds the most bits, so its bounds are the level's: the level's rooms, and its products
+// run at the level's slots (plan/slot.hpp: the quote is exact; a product past its slot's need runs padded in its
+// operands' rooms).
+inline constexpr unsigned tree_depths = 44;   // (hi - lo < 2^42: depth at most 38)
+struct ptree {
+    bool with_p = false;
+    uint64_t leaf = 16;                                // a leaf's terms at most
+    unsigned D = 0;                                    // the depths 0 .. D (D: leaves only)
+    size_t K = SIZE_MAX;                               // the limbs a node keeps
+    size_t LQ[tree_depths], LP[tree_depths];           // a node's Q and P at most (limbs, after the cut)
+    size_t RQ[tree_depths], RP[tree_depths];           // their rooms (a product before the cut)
+    union slots {   // (left uninitialized: set for the depths 0 .. D - 1 only)
+        plan::slot s[tree_depths];
+        slots() noexcept {}
+    } sQ, sP;                                          // depth d's products: Q_l Q_r; P_l Q_r and P_r Q_l
+    uint64_t frame = 0;                                // the run's value-stack bytes beyond the root's rooms
+};
+inline plan::mul_rule tree_rule() noexcept { return plan::mul_rule{&plan::default_tuning(), 1, false}; }
+constexpr uint64_t take_b(size_t n) noexcept { return uint64_t(n + slack) * 8 + 63; }   // (mem's take)
+// pw: the relative bits the root's Q (and P / Q) holds, 0: exact
+void tree_shape(ptree &t, uint64_t lo, uint64_t hi, bool with_p, int64_t pw) noexcept {
+    t.with_p = with_p;
+    const double N = double(hi - lo);
+    t.K = pw > 0 ? std::max<size_t>(size_t((double(pw) + 8 + std::log2(N + 1)) / 64) + 3, 12) : SIZE_MAX;
+    t.leaf = std::clamp<uint64_t>(768 / uint64_t(std::bit_width(hi | 1)), 16, 64);   // (a leaf below 2^768: 12 limbs)
+    const double lh = hi - lo > 64 ? lf2(hi) : 0, l2h = std::log2(double(hi) + 1);
+    uint64_t len = hi - lo;
+    unsigned d = 0;
+    for (;; ++d) {   // the rightmost node (hi - len, hi]: B bits
+        const double B = len <= 64 ? double(len) * l2h : std::max(0.0, lh - lf2(hi - len));
+        t.LQ[d] = std::min(size_t((B + 1) / 64) + 2, t.K);
+        t.LP[d] = with_p ? std::min(size_t((B + 6) / 64) + 2, t.K + 1) : 0;   // (P / Q <= 1 + ln hi < 2^5)
+        if (len <= t.leaf) break;
+        len -= len / 2;
+    }
+    t.D = d;
+    const plan::mul_rule r = tree_rule();
+    uint64_t f = 0;
+    for (unsigned i = d + 1; i-- > 0;) {
+        t.RQ[i] = t.LQ[i] + 1, t.RP[i] = t.LP[i];   // (Q's spare limb: tree_fx's shift)
+        if (i == d) continue;
+        t.RQ[i] = std::max(t.RQ[i], 2 * t.LQ[i + 1]);
+        t.sQ.s[i] = plan::slot_of(t.LQ[i + 1], t.LQ[i + 1], r);
+        uint64_t S = plan::slot_room_bytes(t.sQ.s[i]), T = 2 * take_b(t.RQ[i + 1]);
+        if (with_p) {
+            t.RP[i] = std::max(t.RP[i], t.LP[i + 1] + t.LQ[i + 1] + 1);
+            t.sP.s[i] = plan::slot_of(t.LP[i + 1], t.LQ[i + 1], r);
+            S = std::max(S, plan::slot_room_bytes(t.sP.s[i]));
+            T += 2 * take_b(t.RP[i + 1]) + take_b(t.RP[i]);
         }
-        const uint64_t mid = lo + (hi - lo) / 2;
-        frame_scope sc(e.stack);
-        limb *a = m.take(fact_room(lo, mid)), *b = m.take(fact_room(mid, hi));
-        const size_t an = factorial(m, e, a, lo, mid), bn = factorial(m, e, b, mid, hi);
-        if (an >= bn) (void)sbn4::mul(exec{e.stack}, r, a, an, b, bn);
-        else (void)sbn4::mul(exec{e.stack}, r, b, bn, a, an);
-        size_t n = an + bn;
-        while (n && !r[n - 1]) --n;
-        return n;
+        f = T + std::max(f, S);
+    }
+    t.frame = f;
+}
+size_t trim(const limb *x, size_t n) noexcept {
+    while (n > 1 && !x[n - 1]) --n;
+    return n;
+}
+// the node (lo, hi] at depth d into Q (room RQ[d]) and P (room RP[d], with_p): Q 2^(64 ex), P 2^(64 ex)
+void tree_run(const ptree &t, frame &st, unsigned d, uint64_t lo, uint64_t hi, limb *Q, size_t &qn, limb *P, size_t &pn,
+              int64_t &ex) noexcept {
+    if (hi - lo <= t.leaf) {
+        size_t n = 1, m = 1;
+        Q[0] = 1;
+        if (t.with_p) {   // words W = k_1 ... k_j < 2^60 (j <= 16) with S = sum W / k_i < 2^64: P W + Q S over Q W
+            P[0] = 0;
+            for (uint64_t k = lo + 1; k <= hi;) {
+                limb W = k++, S = 1, W2;
+                for (unsigned j = 1; k <= hi && j < 16 && !__builtin_mul_overflow(W, k, &W2) && W2 < (limb(1) << 60); ++j, ++k)
+                    S = S * k + W, W = W2;
+                limb c = core::mul_1(P, P, m, W);
+                if (c) P[m++] = c;
+                while (m < n) P[m++] = 0;
+                c = core::addmul_1(P, Q, n, S);
+                if (c) c = core::add_1(P + n, m - n, c);
+                if (c) P[m++] = c;
+                c = core::mul_1(Q, Q, n, W);
+                if (c) Q[n++] = c;
+            }
+        } else {   // odd parts, as many as a word holds; below 2^32 by pairs (their product off the word's chain)
+            auto odd = [](uint64_t k) { return k >> std::countr_zero(k); };
+            for (uint64_t k = lo + 1; k <= hi;) {
+                limb W = odd(k++), W2;
+                if (hi < (uint64_t(1) << 32))
+                    for (; k < hi && !__builtin_mul_overflow(W, odd(k) * odd(k + 1), &W2); k += 2) W = W2;
+                for (; k <= hi && !__builtin_mul_overflow(W, odd(k), &W2); ++k) W = W2;
+                const limb c = core::mul_1(Q, Q, n, W);
+                if (c) Q[n++] = c;
+            }
+        }
+        qn = n, pn = t.with_p ? trim(P, m) : 0, ex = 0;
+        return;
+    }
+    const uint64_t mid = lo + (hi - lo) / 2;
+    const plan::mul_rule r = tree_rule();
+    const exec e{st};
+    frame_scope sc(st);
+    mem<false> m{st};
+    limb *Ql = m.take(t.RQ[d + 1]), *Qr = m.take(t.RQ[d + 1]);
+    limb *Pl = t.with_p ? m.take(t.RP[d + 1]) : nullptr, *Pr = t.with_p ? m.take(t.RP[d + 1]) : nullptr;
+    limb *T = t.with_p ? m.take(t.RP[d]) : nullptr;
+    size_t ql = 0, qr = 0, pl = 0, pr = 0;
+    int64_t el = 0, er = 0;
+    tree_run(t, st, d + 1, lo, mid, Ql, ql, Pl, pl, el);
+    tree_run(t, st, d + 1, mid, hi, Qr, qr, Pr, pr, er);
+    if (t.with_p) {   // P = P_l Q_r + P_r Q_l (before Q's product pads Q_l, Q_r: the same values)
+        plan::slot_product_in_rooms(e, P, Pl, pl, Qr, qr, t.sP.s[d], r);
+        plan::slot_product_in_rooms(e, T, Pr, pr, Ql, ql, t.sP.s[d], r);
+        size_t a = pl + qr;
+        const size_t b = pr + ql;
+        if (b > a) std::memset(P + a, 0, (b - a) * 8), a = b;
+        limb c = core::add_n(P, P, T, b);
+        if (c) c = core::add_1(P + b, a - b, c);
+        if (c) P[a++] = c;
+        pn = trim(P, a);
+    }
+    plan::slot_product_in_rooms(e, Q, Ql, ql, Qr, qr, t.sQ.s[d], r);
+    qn = trim(Q, ql + qr);
+    ex = el + er;
+    if (qn > t.K) {   // the cut: the top K limbs of Q, P by as many
+        const size_t c = qn - t.K;
+        std::memmove(Q, Q + c, t.K * 8);
+        qn = t.K, ex += int64_t(c);
+        if (t.with_p) {
+            std::memmove(P, P + c, (pn - c) * 8);
+            pn -= c;
+        }
+    }
+}
+// v2(m!) = m - popcount(m)
+inline uint64_t v2_fact(uint64_t m) noexcept { return m - uint64_t(std::popcount(m)); }
+// the root's Q 2^(64 ex) as an fx, the twos the leaves dropped put back (a shift into Q's spare limb)
+fx tree_fx(const ptree &t, limb *Q, size_t qn, int64_t ex, uint64_t lo, uint64_t hi) noexcept {
+    const int64_t e2 = t.with_p ? 0 : int64_t(v2_fact(hi) - v2_fact(lo));
+    if (const unsigned sh = unsigned(e2 & 63)) {
+        limb c = 0;
+        for (size_t i = 0; i < qn; ++i) {
+            const limb w = Q[i];
+            Q[i] = (w << sh) | c;
+            c = w >> (64 - sh);
+        }
+        if (c) Q[qn++] = c;
+    }
+    return fx{Q, int64_t(qn) + ex + (e2 >> 6), uint64_t(qn)};
+}
+// the root (lo, hi] into Q (and P): rooms t.RQ[0], t.RP[0]; the frame t.frame
+template <bool M> void tree_root(mem<M> &m, const ptree &t, const exec &e, uint64_t lo, uint64_t hi, limb *Q, size_t &qn,
+                                 limb *P, size_t &pn, int64_t &ex) noexcept {
+    if constexpr (M) {
+        m.used += t.frame;
+        qn = pn = 0, ex = 0;
+    } else {
+        tree_run(t, e.stack, 0, lo, hi, Q, qn, P, pn, ex);
     }
 }
 
 template <bool M> bool build_ctx(mem<M> &m, const exec &e, const ctx_shape &s, unsigned threads, limb *store_limbs,
-                                 gamma_coef *coef, gamma_coef &ls, gamma_coef &pis) noexcept {
+                                 gamma_coef *coef, gamma_coef &ls, gamma_coef &pis, gamma_coef &egs) noexcept {
     ops o{e};
     uint64_t at = 0;
     // pi, 2 pi, (2 pi)^2 at max(p, Q) + 128 bits
@@ -417,6 +574,17 @@ template <bool M> bool build_ctx(mem<M> &m, const exec &e, const ctx_shape &s, u
     }
     // pi on the grid 2^-(p + 24)
     if constexpr (!M) pis = store(store_limbs, at, trunc_view(pi, -s.p - 24));
+    // Euler's constant within 2^-(p + 24) (psi's integer points, docs/proofs/gamma-fn.md 15; its plan's frame above the
+    // takes: ctx_query)
+    if (!s.once) {
+        series::constant_plan gp;
+        if (!series::constant_query(series::constant_id::gamma, -s.p - 24, sl, series::series_switches{}, gp).ok()) return false;
+        limb *gz = m.take(size_t(gp.limbs));
+        if constexpr (!M) {
+            const fxr rg = series::constant_execute(gp, e, gz);
+            egs = store(store_limbs, at, trunc_view(fx{gz, rg.e, rg.ns}, -s.p - 24));
+        }
+    }
     // k < K0: exact Bernoulli numbers, c_k = (-1)^(k+1) N_2k / (D_2k 2k (2k - 1))
     if (s.K0 > 2) {
         special::bernoulli_limits bl;
@@ -454,16 +622,20 @@ template <bool M> bool build_ctx(mem<M> &m, const exec &e, const ctx_shape &s, u
         const size_t Lq = s.Lq;
         // F_k1 = 2 (2k1 - 2)! / (2 pi)^(2 k1)
         limb *Fa = m.take(Lq), *Fb = m.take(Lq), *pa = m.take(2 * Lq), *pb = m.take(2 * Lq), *pt = m.take(2 * Lq + 4);
-        const size_t fr = fact_room(0, 2 * k1 - 2);
-        limb *fz = m.take(fr), *w2 = m.take(1);
+        ptree ft;   // (2 k1 - 2)! to relative Q + 64 bits (proof 15)
+        tree_shape(ft, 0, 2 * k1 - 2, false, s.Q + 64);
+        limb *fz = m.take(ft.RQ[0]), *w2 = m.take(1);
         fx F{Fa, 0, 0};
         {
+            size_t fn = 0, pn = 0;
+            int64_t fe = 0;
             if constexpr (M) {
-                factorial(m, e, fz, 0, 2 * k1 - 2);
+                tree_root(m, ft, e, 0, 2 * k1 - 2, fz, fn, nullptr, pn, fe);
             } else {
                 frame_scope sc(e.stack);
-                const size_t fn = factorial(m, e, fz, 0, 2 * k1 - 2);
-                const fx fac = trunc_view(int_fx(fz, fn), int64_t(fn) * 64 - s.Q - 64);
+                tree_root(m, ft, e, 0, 2 * k1 - 2, fz, fn, nullptr, pn, fe);
+                const fx f0 = tree_fx(ft, fz, fn, fe, 0, 2 * k1 - 2);
+                const fx fac = trunc_view(f0, f0.e * 64 - s.Q - 64);
                 // (2 pi)^(2 k1) = t2^k1, left to right, relative Q + 32
                 fx R = copy_to(pa, trunc_view(t2, -s.Q - 64));
                 const int hb = 63 - __builtin_clzll(k1);
@@ -945,8 +1117,8 @@ status ctx_query(int64_t p, const gamma_limits &lim, gamma_ctx_plan &pl, bool on
     mem<true> m;
     frame df;
     exec dummy{df};
-    gamma_coef ls{}, pis{};
-    build_ctx(m, dummy, s, threads, nullptr, nullptr, ls, pis);
+    gamma_coef ls{}, pis{}, egs{};
+    build_ctx(m, dummy, s, threads, nullptr, nullptr, ls, pis, egs);
     pl.frame_bytes = m.used + std::max<uint64_t>(sub_frame(int64_t(s.Lq) + 4, threads), s.bern_frame) +
                      sub_frame(int64_t(s.Lp) + 4, threads);
     {   // pi's plan frame (taken before the rest)
@@ -954,6 +1126,8 @@ status ctx_query(int64_t p, const gamma_limits &lim, gamma_ctx_plan &pl, bool on
         series::constant_plan cp;
         const int64_t P = std::max<int64_t>(s.p, s.Q) + 160;
         if (series::constant_query(series::constant_id::pi, -P, sl, series::series_switches{}, cp).ok()) pl.frame_bytes += cp.frame_bytes;
+        if (!once && series::constant_query(series::constant_id::gamma, -p - 24, sl, series::series_switches{}, cp).ok())
+            pl.frame_bytes += cp.frame_bytes;   // (Euler's constant's)
     }
     if (lim.memory_bytes && pl.frame_bytes > lim.memory_bytes) return status{code::insufficient, subject::memory_bytes, 0, pl.frame_bytes};
     return status{};
@@ -969,9 +1143,9 @@ status gamma_ctx_execute(const gamma_ctx_plan &pl, const exec &e, void *storage,
     std::memset(coef, 0, (pl.n + 1) * sizeof(gamma_coef));
     frame_scope sc(e.stack);
     mem<false> m{e.stack};
-    gamma_coef ls{}, pis{};
-    if (!build_ctx(m, e, s, pl.threads, limbs, coef, ls, pis)) return status{code::insufficient, subject::memory_bytes, 0, pl.frame_bytes};
-    out = gamma_ctx{pl.p, pl.zmin, pl.n, coef, limbs, ls, pis};
+    gamma_coef ls{}, pis{}, egs{};
+    if (!build_ctx(m, e, s, pl.threads, limbs, coef, ls, pis, egs)) return status{code::insufficient, subject::memory_bytes, 0, pl.frame_bytes};
+    out = gamma_ctx{pl.p, pl.zmin, pl.n, coef, limbs, ls, pis, egs};
     return status{};
 }
 
@@ -1666,12 +1840,16 @@ template <bool M> bool run_tab(mem<M> &m, const exec &e, const tab_shape &c, con
             else t = tab_t(u, c.lu, c.a, c.n, S, U, P, tz);
         }
     }
-    // R = 1 + t (exact), v = 1 + u~ (r >= 2) or 1 - u~ (r <= -1), exact
+    // R = 1 + t (exact), v = 1 + u~ (r >= 2) or 1 - u~ (r <= -1) on the grid max(u~'s, -pw - 40) (psi: leps - 24; proof
+    // 11.3): within vz's room (1 - u~ exactly for a tiny u~ is longer: 1 - 2^-3906 wrote 61 limbs past a 24-limb room)
     limb *rz = m.take(size_t(L0) + 3), *vz = m.take(c.Lu + 3);
     fx R{nullptr, 0, 0}, v{nullptr, 0, 0};
     if constexpr (!M) {
         R = ops::add(rz, one, t, -64 * L0 - 64);
-        if (c.m) v = sp.uzero ? one : ops::add(vz, one, u, 64 * (u.e - int64_t(fp::len(u.ns))) - 64, sp.r <= -1);
+        if (c.m) {
+            const int64_t gv = std::max<int64_t>(64 * (u.e - int64_t(fp::len(u.ns))) - 64, fn == gamma_fn::digamma ? leps - 24 : -c.pw - 40);
+            v = sp.uzero ? one : ops::add(vz, one, u, gv, sp.r <= -1);
+        }
     }
     if (fn == gamma_fn::digamma) {   // psi(x) = -D / R + H (r >= 1), -D / R - 1/u + H (r <= 0) (proof 14.1)
         const int64_t gd = tab_guard_d(std::max(c.nd, 2));
@@ -1998,6 +2176,176 @@ uint64_t ig_frame(const ig_shape &c, const fx &x, int64_t leps, gamma_fn fn) noe
     return m.used + sub_frame(int64_t(c.Lw) + 4, 1);
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Integer points (proof 15): x = n >= 1. Gamma(n) = (n - 1)! exact by a product tree, then rounded; 1/Gamma and log
+// Gamma from it; psi(n) = H_(n-1) - gamma (H by binary splitting, a finite sum of 1/k; Euler's constant from the catalog).
+// Taken where it is cheaper than the other routes (measured: int_rule).
+
+struct int_shape {
+    bool use = false;
+    uint64_t n = 0;
+    double lb = 0;       // log2 (n - 1)!
+    int64_t pw = 0;      // the bits the rounding keeps: relative (Gamma, 1/Gamma), of log's argument, psi's absolute
+    size_t Lw = 0;
+    const gamma_ctx *eg = nullptr;   // psi: a covering context holding Euler's constant
+};
+// n up to this: the integer route (bench/runs/2026-11-10_exact gx.cpp: the measured crossovers against the other
+// routes, with a context covering the call and without); probes set it (-DSBN4_GAMMA_INT_PROBE)
+#ifdef SBN4_GAMMA_INT_PROBE
+}  // namespace
+uint64_t gamma_int_nmax_probe = 0;
+namespace {
+uint64_t int_nmax(int64_t, bool, gamma_fn) noexcept { return gamma_int_nmax_probe; }
+#else
+// The crossovers at p = 64 2^(k / 2), k = 0 .. 20 (pw = p + 8): Gamma's (1/Gamma's alike; log|Gamma|'s alike without a
+// context, 0.8 - 0.9 of Gamma's with one: its other route ends in the same log) and psi's, with a covering context and
+// without. Without a context psi's Euler constant comes from the catalog's table up to 8192 bits and is computed above
+// (0.5 ms at 8192 bits): that row's points from k = 14 on are past the table. Between the points log n is interpolated
+// linearly in log p; beyond 65536 bits along the last half-octave's slope, psi without a context below the table's end
+// along the table's last slope.
+constexpr uint32_t int_cross[5][21] = {
+    {386, 440, 596, 709, 1002, 1244, 1685, 2383, 3228, 4565, 6455, 9533, 14079, 22674, 36516, 64132, 117618, 235236,
+     431425, 757691, 1389611},
+    {10396, 11839, 7351, 7039, 7351, 19066, 24726, 33486, 45348, 66971, 90696, 133942, 173701, 267884, 431425, 665348,
+     1118978, 1881889, 3305071, 5558445, 8572295},
+    {311, 386, 501, 622, 773, 1002, 1417, 1919, 2599, 3838, 5428, 8016, 12910, 20792, 33486, 61413, 117618, 215712, 395618,
+     694806, 1274279},
+    {202, 251, 262, 354, 501, 622, 919, 1141, 1614, 2282, 3228, 4371, 6741, 10396, 17484, 29405, 51642, 98905, 173701,
+     318570, 559489},
+    {4978, 5668, 3838, 3520, 3838, 9129, 12363, 16743, 23678, 32066, 41584, 58809, 76266, 117618, 128263, 215712, 347403,
+     637140, 1118978, 1881889, 2779223}};
+uint64_t int_nmax(int64_t pw, bool ctx, gamma_fn fn) noexcept {
+    const bool psi = fn == gamma_fn::digamma;
+    const uint32_t *t = int_cross[psi ? (ctx ? 3 : 4) : !ctx ? 1 : fn == gamma_fn::lgamma ? 2 : 0];
+    const double k = 2 * std::log2(std::max(64.0, double(pw - 8)) / 64);
+    int lo = 0, hi = 20;   // the rows' span
+    if (psi && !ctx) {   // (a covering context holds Euler's constant)
+        if (pw <= 64 * int64_t(series::gen::constant_table_limbs) + 3) hi = 13;   // (Euler's constant on 2^(-pw + 4))
+        else lo = 14;
+    }
+    const double kk = std::max(k, double(lo));
+    int a = std::min(int(kk), hi - 1);
+    if (a < lo) a = lo;
+    if (!t[a] || !t[a + 1]) return kk >= a + 1 ? t[a + 1] : 0;
+    const double l = std::log2(double(t[a])) + (kk - a) * (std::log2(double(t[a + 1])) - std::log2(double(t[a])));
+    return uint64_t(std::exp2(std::min(l, 40.0)));
+}
+#endif
+int_shape int_shape_of(const fx &x, int64_t leps, gamma_fn fn, const gamma_ctx *ctx) noexcept {
+    int_shape c;
+    const int64_t n = fp::len(x.ns);
+    if (!n || (x.ns & fp::sign_bit) || x.e != 1) return c;
+    for (int64_t i = 0; i < n - 1; ++i)
+        if (x.d[i]) return c;   // a fraction
+    const uint64_t v = x.d[n - 1];
+    if (v < 1 || v >= (uint64_t(1) << 40)) return c;
+    c.n = v;
+    c.lb = lf2(v - 1);
+    if (fn == gamma_fn::digamma) {
+        c.pw = std::max<int64_t>(16, -leps + 8);
+        if (ctx && ctx->p >= c.pw + 8 && ctx->eg.len) c.eg = ctx;   // (its constant within 2^-(p + 23) <= 2^(leps - 4))
+        if (v > int_nmax(c.pw, ctx && ctx->p >= c.pw + 8, fn)) return c;
+    } else {
+        const double lres = lres_of(fn, c.lb);
+        if (lres + 2 < double(leps)) return c.use = true, c;   // (a zero result: the call answers 0)
+        c.pw = std::max<int64_t>(16, fn == gamma_fn::lgamma ? -leps + 8 : int64_t(std::ceil(lres - double(leps))) + 8);
+        if (v > int_nmax(c.pw, ctx && ctx->p >= c.pw + 4, fn)) return c;
+    }
+    c.Lw = size_t((double(c.pw) + 128 + std::log2(c.lb + 2)) / 64) + 6;
+    c.use = true;
+    return c;
+}
+
+// the tree of (0, n - 1]: (n - 1)! to relative pw + 64 bits; psi's with P: H_(n-1) on 2^(leps - 4) (H < 2^5)
+void int_tree(ptree &t, const int_shape &c, int64_t leps, gamma_fn fn) noexcept {
+    const bool psi = fn == gamma_fn::digamma;
+    tree_shape(t, 0, c.n - 1, psi, psi ? std::max<int64_t>(16, -leps + 12) : c.pw + 64);
+}
+// Euler's constant within 2^lh from the catalog's table (its error below 2^-8192, the cut's below 2^(-64 k)), for
+// 1 - lh <= 8192
+inline constexpr int64_t gamma_table_bits = 64 * int64_t(series::gen::constant_table_limbs);
+fx euler_table(int64_t lh) noexcept {
+    const int64_t k = std::min<int64_t>((1 - lh + 63) / 64, series::gen::constant_table_limbs);
+    return fx{series::gen::table_gamma.frac + (series::gen::constant_table_limbs - k), 0, uint64_t(k)};
+}
+
+template <bool M> bool run_int(mem<M> &m, const exec &e, const int_shape &c, const ptree &t, int64_t leps, gamma_fn fn,
+                               fxr &out, limb *z) noexcept {
+    ops o{e};
+    const bool fo = fn != gamma_fn::gamma;   // (fp ops: none for Gamma itself)
+    o.kq = int64_t(c.Lw) + 4;
+    if (fo) o.pa = m.take(size_t(o.kq) + 2), o.pb = m.take(size_t(o.kq) + 2);
+    const size_t Lw = 2 * c.Lw + 8;
+    limb ow = 1;
+    const fx one{&ow, 1, 1};
+    limb *k1 = fo ? m.take(Lw) : nullptr, *k2 = fo ? m.take(Lw) : nullptr;
+    const bool psi = fn == gamma_fn::digamma;
+    limb *Q = m.take(t.RQ[0]), *P = psi ? m.take(t.RP[0]) : nullptr;
+    size_t qn = 0, pn = 0;
+    int64_t ex = 0;
+    fx res{nullptr, 0, 0};
+    if (psi) {   // H_(n-1) - gamma on 2^(leps - 2); Euler's constant from the context, the table, else the catalog
+        const int64_t lh = leps - 4;
+        fx g{nullptr, 0, 0};
+        if (c.eg) {
+            if constexpr (!M) g = trunc_view(coef_fx(*c.eg, c.eg->eg), lh);
+        } else if (1 - lh <= gamma_table_bits) {
+            g = euler_table(lh);
+        } else {   // (its plan's frame above the takes: int_frame)
+            series::constant_plan gp;
+            if (!series::constant_query(series::constant_id::gamma, lh, series::series_limits{}, series::series_switches{}, gp).ok())
+                return false;
+            limb *gz = m.take(size_t(gp.limbs));
+            if constexpr (!M) {
+                const fxr gr = series::constant_execute(gp, exec{e.stack, e.team}, gz);
+                g = fx{gz, gr.e, gr.ns};
+            }
+        }
+        if constexpr (!M) {
+            tree_run(t, e.stack, 0, 0, c.n - 1, Q, qn, P, pn, ex);
+            const fx H = c.n >= 2 ? o.div(k1, fx{P, int64_t(pn) + ex, uint64_t(pn)}, fx{Q, int64_t(qn) + ex, uint64_t(qn)}, lh)
+                                  : fx{nullptr, 0, 0};
+            res = ops::add(k2, H, g, leps - 2, true);
+        }
+    } else if constexpr (!M) {
+        tree_run(t, e.stack, 0, 0, c.n - 1, Q, qn, P, pn, ex);   // (its frame above the takes: int_frame)
+        const fx F = tree_fx(t, Q, qn, ex, 0, c.n - 1);
+        if (fn == gamma_fn::gamma) res = F;
+        else if (fn == gamma_fn::rgamma) res = o.div(k1, one, F, leps - 2);
+        else res = o.log(k1, F, leps - 2);
+    }
+    if constexpr (!M) {
+        const fx tr = trunc_view(res, leps - 1);
+        if (fp::len(tr.ns)) std::memcpy(z, tr.d, size_t(fp::len(tr.ns)) * 8);
+        out = fxr{tr.e, tr.ns};
+    }
+    return o.ok;
+}
+
+uint64_t int_frame(const int_shape &c, const ptree &t, int64_t leps, gamma_fn fn) noexcept {
+    if (!c.use) return UINT64_MAX / 4;
+    if (!c.pw) return 0;   // (a zero result)
+    mem<true> m;
+    frame df;
+    exec dummy{df};
+    fxr o{0, 0};
+    if (!run_int(m, dummy, c, t, leps, fn, o, nullptr)) return UINT64_MAX / 4;
+    // the tree, the fp op (a division, log Gamma's log; none for Gamma itself), the constant: in turn
+    uint64_t extra = std::max(fn == gamma_fn::gamma ? 0 : sub_frame_one(int64_t(c.Lw) + 4, fn == gamma_fn::lgamma), t.frame);
+    if (fn == gamma_fn::digamma && !c.eg && 1 - (leps - 4) > gamma_table_bits) {
+        series::constant_plan gp;
+        if (series::constant_query(series::constant_id::gamma, leps - 4, series::series_limits{}, series::series_switches{}, gp).ok())
+            extra = std::max(extra, gp.frame_bytes);
+    }
+    return m.used + extra;
+}
+uint64_t int_frame(const int_shape &c, int64_t leps, gamma_fn fn) noexcept {
+    if (!c.use || !c.pw) return int_frame(c, ptree{}, leps, fn);
+    ptree t;
+    int_tree(t, c, leps, fn);
+    return int_frame(c, t, leps, fn);
+}
+
 }  // namespace
 
 int64_t gamma_need(const fx &x, int64_t leps, gamma_fn fn) noexcept {
@@ -2100,6 +2448,7 @@ refl_frames refl_frames_of(const fx &x, int64_t leps, gamma_fn fn, const gamma_c
 }  // namespace
 
 uint64_t gamma_frame(const fx &x, int64_t leps, gamma_fn fn, const gamma_ctx *ctx) noexcept {
+    if (const int_shape is = int_shape_of(x, leps, fn, ctx); is.use) return int_frame(is, leps, fn);
     const tab_shape ts = tab_shape_of(x, leps, fn, ctx);
     if (ts.pole) return 0;
     if (ts.use) return tab_frame(ts, x, leps, fn);
@@ -2113,6 +2462,7 @@ uint64_t gamma_frame(const fx &x, int64_t leps, gamma_fn fn, const gamma_ctx *ct
 }
 
 uint64_t gamma_frame_least(const fx &x, int64_t leps, gamma_fn fn, const gamma_ctx *ctx) noexcept {
+    if (const int_shape is = int_shape_of(x, leps, fn, ctx); is.use) return int_frame(is, leps, fn);
     const tab_shape ts = tab_shape_of(x, leps, fn, ctx);
     if (ts.pole) return 0;
     if (ts.use) return tab_frame(ts, x, leps, fn);
@@ -2166,7 +2516,20 @@ status gamma_call(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps, g
         return status{code::unsupported, subject::domain, 0, 0};
     }
     if (x.e >= 2 || (x.e == 1 && (x.d[n - 1] >> 60))) return status{code::unsupported, subject::size_limit, gamma_limit_x, 0};
-    if (fn != gamma_fn::lgamma && x.e == 1 && (x.d[n - 1] >> 54)) return status{code::unsupported, subject::size_limit, gamma_limit_xv, 0};
+    if ((fn == gamma_fn::gamma || fn == gamma_fn::rgamma) && x.e == 1 && (x.d[n - 1] >> 54))
+        return status{code::unsupported, subject::size_limit, gamma_limit_xv, 0};
+    if (const int_shape is = int_shape_of(x, leps, fn, ctx); is.use) {   // an integer (15)
+        if (sign) *sign = 1;
+        if (!is.pw) return out = fxr{0, 0}, status{};
+        ptree t;
+        int_tree(t, is, leps, fn);
+        const uint64_t need = int_frame(is, t, leps, fn);
+        if (need > e.stack.room(1)) return status{code::insufficient, subject::memory_bytes, 0, need};
+        frame_scope sc(e.stack);
+        mem<false> m{e.stack};
+        if (!run_int(m, e, is, t, leps, fn, out, z)) return status{code::insufficient, subject::memory_bytes, 0, need};
+        return status{};
+    }
     const tab_shape ts = tab_shape_of(x, leps, fn, ctx);
     if (ts.pole) {
         if (sign) *sign = 1;

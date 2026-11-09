@@ -1,6 +1,7 @@
 // special::gamma_call against MPFR 4.2 on random arguments (bench/runs/2026-11-09_gamma): x = r + u with r in
 // [-R, R] and u random, near 0 (2^-k), near 1/2, exact integers and half-integers, short and long fractions, and the
-// zeros of log|Gamma| (1, 2, -2.457..., -2.747...) and of psi (1.4616..., -0.5040..., -1.5734...); p from a list; leps relative (floor(log2 |f|) - p) or absolute (-p);
+// zeros of log|Gamma| (1, 2, -2.457..., -2.747...) and of psi (1.4616..., -0.5040..., -1.5734...), integers below 2^18 (the
+// integer route); p from a list; leps relative (floor(log2 |f|) - p) or absolute (-p);
 // Gamma, 1/Gamma, log|Gamma| (with the sign), psi, with a context covering the call, a short one, or none. Every call on a
 // frame of exactly gamma_frame bytes, or a third of them gamma_frame_least (the low-memory route), the peak checked, and
 // z of gamma_need limbs (a sentinel after it). The reference at
@@ -104,7 +105,12 @@ int main(int argc, char **argv) {
             mpfr_add(mt, mt, md, MPFR_RNDN);
             break;
         }
-        default: mpfr_sub_d(mt, mt, 0.5, MPFR_RNDN); break;
+        default: {                                                                              // large integers (the integer route)
+            const uint64_t n = 1 + rnd() % (uint64_t(1) << (4 + rnd() % 15));
+            mpfr_set_ui(mx, (unsigned long)n, MPFR_RNDN);
+            mpfr_set_d(mt, 0.0, MPFR_RNDN);
+            break;
+        }
         }
         mpfr_add(mx, mx, mt, MPFR_RNDN);
         const fx x = from_mpfr(xd, mx, L);

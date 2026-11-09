@@ -11,6 +11,7 @@
 #include "api/fp.hpp"
 #include "support/gamma_refs.hpp"
 #include "support/gate.hpp"
+#include <cmath>
 #include <cstring>
 #include <sys/mman.h>
 #include <vector>
@@ -142,6 +143,33 @@ int main(int argc, char **argv) {
             CHECK(gamma_call(exec{f}, o, z, fx{m3, 1, 1 | fp::sign_bit}, -64, gamma_fn::gamma).about == subject::domain);
             CHECK(gamma_call(exec{f}, o, z, fx{m3, 1, 1 | fp::sign_bit}, -64, gamma_fn::rgamma).ok() && !fp::len(o.ns));
             CHECK(gamma_call(exec{f}, o, z, fx{m3, 0, 0}, -64, gamma_fn::lgamma).about == subject::domain);
+            for (limb v : {limb(1), limb(2)}) {   // log Gamma(1) = log Gamma(2) = 0 exactly (the integer route)
+                const fx xv{&v, 1, 1};
+                std::vector<uint64_t> fm(size_t(gamma_frame(xv, -200, gamma_fn::lgamma, nullptr) / 8) + 2);
+                frame fz(fm.data(), fm.size() * 8);
+                CHECK(gamma_call(exec{fz}, o, z, xv, -200, gamma_fn::lgamma).ok() && !fp::len(o.ns));
+            }
+        }
+        {   // a tiny u near a pole on the table route (proof 11.3: v = 1 - u~ on its grid; exactly it overran v's room and
+            // corrupted the call, the random check's x = -163 + 2^-3867 at 4096 bits): x = -163 + 2^-3904, 1/Gamma(x) =
+            // -163! u (1 + O(u)) within 2^-4096 (absolute; the value about 2^-2939)
+            std::vector<limb> xd(62, ~limb(0));
+            xd[61] = 162;   // 162 + (1 - 2^-3904)
+            const fx x{xd.data(), 1, 62 | fp::sign_bit};
+            const int64_t lr = -4096;
+            std::vector<uint64_t> fm(size_t(gamma_frame(x, lr, gamma_fn::rgamma, nullptr) / 8) + 2);
+            frame fr(fm.data(), size_t(gamma_frame(x, lr, gamma_fn::rgamma, nullptr)));
+            std::vector<limb> z(size_t(gamma_need(x, lr, gamma_fn::rgamma)) + 1);
+            fxr o{0, 0};
+            CHECK(gamma_call(exec{fr}, o, z.data(), x, lr, gamma_fn::rgamma).ok());
+            limb f[20] = {1};
+            size_t fn = 1;
+            for (limb k = 2; k <= 163; ++k)
+                if (const limb c = core::mul_1(f, f, fn, k)) f[fn++] = c;
+            limb dz[96];
+            const fxr d = core::fp::add(dz, fx{z.data(), o.e, o.ns}, fx{f, int64_t(fn) - 61, fn}, lr - 8);   // z + 163! 2^-3904
+            CHECK_MSG(fp::len(o.ns) && (!fp::len(d.ns) || 64 * d.e <= lr), "1/Gamma(-163 + 2^-3904): off by 2^%lld",
+                      (long long)(64 * d.e));
         }
         std::printf("gamma_gate: %u values against MPFR (%u by the low-memory route), %.2f s\n", checked, lows, gate::seconds() - t0);
         return gate::finish("gamma_gate");

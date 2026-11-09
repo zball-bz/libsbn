@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The Gamma family on the fp layer (docs/design/special-gamma.md 4.2, 4.3; docs/proofs/gamma-fn.md): Gamma(x), 1/Gamma(x),
-// log|Gamma(x)| and psi(x) = Gamma'(x) / Gamma(x) for real x within 2^leps (fp contract: |z - f| < 2^leps). Two routes
+// log|Gamma(x)| and psi(x) = Gamma'(x) / Gamma(x) for real x within 2^leps (fp contract: |z - f| < 2^leps). The routes
 // (proof 10), chosen by measured crossovers; psi (proof 14) on both: psi(1 + u) = -R'(u) / R(u) from the same table, the
 // rising factorial's derivative for the shift, and psi(z) = log z - 1/(2z) - sum (2k - 1) c_k z^-2k on the same context,
 // psi(x) = psi(1 - x) - pi cot(pi x) for x < 0:
+//
+// Integers (x = n < 2^40, up to a measured n by precision and context; proof 15): (n - 1)! by a product tree (words of
+//   terms at the leaves, nodes cut to the precision's limbs), 1/Gamma and log Gamma from it; psi(n) = H_(n-1) - gamma
+//   with H = P / Q from the same tree, Euler's constant from the context, the catalog's table or the catalog.
 //
 // The table route (small precisions, |x| moderate; proof 11): x = r + u (r = round(x), |u| <= 1/2), 1/Gamma(1 + u) =
 //   1 + sum c_i u^i from a generated table (special/gen/rgamma_taylor.hpp: 2272 bits, 64 KiB), Horner on limbs; Gamma(x)
@@ -21,7 +25,8 @@
 // gamma_ctx_execute), read by every call whose working precision is at most p (with z shifted to the context's zmin).
 // The context's coefficients: exact Bernoulli numbers (special/bernoulli.hpp) where the exact value is shorter than the
 // bits the term needs, floats c_k = (-1)^(k+1) F_k zeta(2k) above (F_k = 2 (2k-2)! / (2 pi)^2k down a chain, zeta's
-// powers at fixed relative bits). A call without a context builds one for its precision on its frame.
+// powers at fixed relative bits); log sqrt(2 pi), pi and Euler's constant. A call without a context builds one for its
+// precision on its frame (without Euler's constant).
 #pragma once
 #include "common/plan_shape.hpp"
 #include "common/status.hpp"
@@ -63,6 +68,8 @@ struct gamma_ctx {
     const limb *limbs = nullptr;
     gamma_coef ls{};                    // log sqrt(2 pi) (absolute error below 2^-(p + 16))
     gamma_coef pi{};                    // pi (absolute error below 2^-(p + 20))
+    gamma_coef eg{};                    // Euler's constant (absolute error below 2^-(p + 20); len 0 in a context
+                                        // built for one call)
 };
 
 // The context's plan (a job plan, contract 05)

@@ -45,6 +45,7 @@ SPECIAL = [
     (2, *frac128('0.7476826467274126919')),
     (40, 0x243f6a8885a308d3, 0x13198a2e03707344),
     (300, 0xa4093822299f31d0, 0x082efa98ec4e6c89),
+    (1, 0, 0), (2, 0, 0), (10, 0, 0), (1000, 0, 0), (123456, 0, 0),   # integers (the exact route, Stirling past it)
 ]
 
 HELPER = r'''
@@ -68,6 +69,7 @@ int main(int argc, char **argv) {
     else if (fn == 1) { mpfr_set_prec(t, p + 160); mpfr_gamma(t, x, MPFR_RNDN); mpfr_ui_div(y, 1, t, MPFR_RNDN); }
     else if (fn == 2) mpfr_lgamma(y, &sg, x, MPFR_RNDN);
     else mpfr_digamma(y, x, MPFR_RNDN);
+    if (mpfr_zero_p(y)) { printf("Z\n"); return 0; }   /* (log Gamma(1) = log Gamma(2) = 0: no relative reference) */
     /* top p + 64 bits as an integer m, f ~ m 2^e */
     mpfr_exp_t ex = mpfr_get_exp(y);
     mpfr_t m; mpfr_init2(m, p + 96); mpfr_abs(m, y, MPFR_RNDN);
@@ -107,7 +109,8 @@ def main():
                     for fn in range(4):
                         out = subprocess.run([str(helper), str(a), f'{f1:x}', f'{f0:x}', str(p), str(fn), str(neg)], check=True,
                                              capture_output=True, text=True).stdout.split()
-                        rows.append((p, a, f1, f0, fn, int(out[0]), int(out[1]), out[2], neg, int(out[3])))
+                        if out[0] != 'Z':
+                            rows.append((p, a, f1, f0, fn, int(out[0]), int(out[1]), out[2], neg, int(out[3])))
         for p in SPECIAL_PS:
             for neg in [0, 1]:
                 for a, f1, f0 in SPECIAL:
@@ -116,7 +119,8 @@ def main():
                     for fn in range(4):
                         out = subprocess.run([str(helper), str(a), f'{f1:x}', f'{f0:x}', str(p), str(fn), str(neg)], check=True,
                                              capture_output=True, text=True).stdout.split()
-                        rows.append((p, a, f1, f0, fn, int(out[0]), int(out[1]), out[2], neg, int(out[3])))
+                        if out[0] != 'Z':
+                            rows.append((p, a, f1, f0, fn, int(out[0]), int(out[1]), out[2], neg, int(out[3])))
     finally:
         helper.unlink(missing_ok=True)
         src.unlink(missing_ok=True)
