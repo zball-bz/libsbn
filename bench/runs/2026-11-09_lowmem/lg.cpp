@@ -253,8 +253,11 @@ int main(int argc, char **argv) {
     if (!reg.create(ro).ok()) return 5;
     const exec &e = reg.exec();
     const uint64_t as[] = {1, 3, 10};
-    const bool psi = getenv("LG_FN") && atoi(getenv("LG_FN")) == 3;   // LG_FN=3: psi (arb_digamma, mpfr_digamma; leps = -p)
-    const special::gamma_fn fnv = psi ? special::gamma_fn::digamma : special::gamma_fn::gamma;
+    // LG_FN=2: log|Gamma| (arb_hypgeom_lgamma, mpfr_lngamma; leps relative to |log Gamma|); 3: psi (arb_digamma,
+    // mpfr_digamma; leps = -p)
+    const int lgfn = getenv("LG_FN") ? atoi(getenv("LG_FN")) : 0;
+    const bool psi = lgfn == 3, lgm = lgfn == 2;
+    const special::gamma_fn fnv = psi ? special::gamma_fn::digamma : lgm ? special::gamma_fn::lgamma : special::gamma_fn::gamma;
     if (mode == "ig") {
         std::vector<int> ms = marg ? std::vector<int>{marg} : std::vector<int>{4, 8, 16, 32, 64, 128};
         for (int m : ms) {
@@ -306,7 +309,9 @@ int main(int argc, char **argv) {
         uint64_t fr_ctx = 0, fr_none = 0, fr_low = 0;
         for (uint64_t a : as) {
             const Arg g = make_arg(p, a);
-            const int64_t leps = psi ? -p : int64_t(std::floor(std::lgamma(g.xd) / 0.6931471805599453)) - p;
+            const int64_t leps = psi ? -p
+                                 : lgm ? int64_t(std::floor(std::log2(std::fabs(std::lgamma(g.xd))))) - p
+                                       : int64_t(std::floor(std::lgamma(g.xd) / 0.6931471805599453)) - p;
             std::vector<limb> z(size_t(special::gamma_need(g.x, leps, fnv)) + 4);
             double bb = 1e30, bc = 1e30, bn = 1e30, bl = 1e30;
             const uint64_t least = special::gamma_frame_least(g.x, leps, fnv, nullptr);
@@ -362,16 +367,18 @@ int main(int argc, char **argv) {
         arf_set_mpfr(arb_midref(ax), mx);
         const long r0 = rss_kb();
         double t0 = now();
-        if (mode == "arb") { if (psi) arb_digamma(ay, ax, p); else arb_hypgeom_gamma(ay, ax, p); }
+        if (mode == "arb") { if (psi) arb_digamma(ay, ax, p); else if (lgm) arb_hypgeom_lgamma(ay, ax, p); else arb_hypgeom_gamma(ay, ax, p); }
         else if (psi) mpfr_digamma(my, mx, MPFR_RNDN);
+        else if (lgm) mpfr_lngamma(my, mx, MPFR_RNDN);
         else mpfr_gamma(my, mx, MPFR_RNDN);
         const double first = now() - t0;
         const long r1 = rss_kb();
         double second = 1e30;
         for (int r = 0; r < (p >= 65536 ? 1 : 3); ++r) {
             t0 = now();
-            if (mode == "arb") { if (psi) arb_digamma(ay, ax, p); else arb_hypgeom_gamma(ay, ax, p); }
+            if (mode == "arb") { if (psi) arb_digamma(ay, ax, p); else if (lgm) arb_hypgeom_lgamma(ay, ax, p); else arb_hypgeom_gamma(ay, ax, p); }
             else if (psi) mpfr_digamma(my, mx, MPFR_RNDN);
+            else if (lgm) mpfr_lngamma(my, mx, MPFR_RNDN);
             else mpfr_gamma(my, mx, MPFR_RNDN);
             second = std::min(second, now() - t0);
         }
