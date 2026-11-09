@@ -5,9 +5,9 @@
 // rising factorial's derivative for the shift, and psi(z) = log z - 1/(2z) - sum (2k - 1) c_k z^-2k on the same context,
 // psi(x) = psi(1 - x) - pi cot(pi x) for x < 0:
 //
-// Integers (x = n < 2^40, up to a measured n by precision and context; proof 15): (n - 1)! by a product tree (words of
-//   terms at the leaves, nodes cut to the precision's limbs), 1/Gamma and log Gamma from it; psi(n) = H_(n-1) - gamma
-//   with H = P / Q from the same tree, Euler's constant from the context, the catalog's table or the catalog.
+// Integers (x = n < 2^40, up to a measured n by precision and context; proof 15): (n - 1)! by prime swing (values cut to
+//   the precision's limbs), 1/Gamma and log Gamma from it; psi(n) = H_(n-1) - gamma with H = P / Q from a product tree,
+//   Euler's constant from the context, the catalog's table or the catalog.
 //
 // The table route (small precisions, |x| moderate; proof 11): x = r + u (r = round(x), |u| <= 1/2), 1/Gamma(1 + u) =
 //   1 + sum c_i u^i from a generated table (special/gen/rgamma_taylor.hpp: 2272 bits, 64 KiB), Horner on limbs; Gamma(x)

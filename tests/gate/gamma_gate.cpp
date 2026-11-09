@@ -171,6 +171,37 @@ int main(int argc, char **argv) {
             CHECK_MSG(fp::len(o.ns) && (!fp::len(d.ns) || 64 * d.e <= lr), "1/Gamma(-163 + 2^-3904): off by 2^%lld",
                       (long long)(64 * d.e));
         }
+        {   // exact factorials (proof 15.2): Gamma(n) on 2^-64 is (n - 1)! exactly; against single-limb steps to n = 3000,
+            // and Gamma(n + 1) = n Gamma(n) across the prime table's end (2^16) and above (the sieve's bitmap), each on a
+            // frame of exactly its quote
+            auto exact = [&](uint64_t n, std::vector<limb> &v) {
+                limb nv = n;
+                const fx x{&nv, 1, 1};
+                const uint64_t q = gamma_frame(x, -64, gamma_fn::gamma, nullptr);
+                std::vector<uint64_t> fm(size_t(q / 8) + 2);
+                frame fr(fm.data(), size_t(q));
+                std::vector<limb> z(size_t(gamma_need(x, -64, gamma_fn::gamma)) + 1);
+                fxr o{0, 0};
+                const bool ok = gamma_call(exec{fr}, o, z.data(), x, -64, gamma_fn::gamma).ok() && fr.peak() <= q &&
+                                o.e >= fp::len(o.ns);
+                v.assign(size_t(o.e - fp::len(o.ns)), 0);   // (the zero limbs below)
+                v.insert(v.end(), z.begin(), z.begin() + fp::len(o.ns));
+                return ok;
+            };
+            std::vector<limb> f{1}, g, h;
+            uint64_t k = 1;
+            for (uint64_t n : {1, 2, 3, 25, 26, 27, 63, 64, 65, 100, 255, 1000, 2376, 2500, 3000}) {
+                for (; k + 1 < n; ++k)   // f = k! up to (n - 1)!
+                    if (const limb c = core::mul_1(f.data(), f.data(), f.size(), k + 1)) f.push_back(c);
+                CHECK_MSG(exact(n, g) && g == f, "Gamma(%llu) is not (n - 1)!", (unsigned long long)n);
+            }
+            for (uint64_t n : {4095, 65535, 65536, 65537, 100000, 300001}) {
+                CHECK(exact(n, g) && exact(n + 1, h));
+                if (const limb c = core::mul_1(g.data(), g.data(), g.size(), n)) g.push_back(c);
+                CHECK_MSG(g == h, "Gamma(%llu + 1) != %llu Gamma(%llu)", (unsigned long long)n, (unsigned long long)n,
+                          (unsigned long long)n);
+            }
+        }
         std::printf("gamma_gate: %u values against MPFR (%u by the low-memory route), %.2f s\n", checked, lows, gate::seconds() - t0);
         return gate::finish("gamma_gate");
     }
