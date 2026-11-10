@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 287，precondition 340，trap 10，97 个文件。
+合计：invariant 288，precondition 340，trap 10，98 个文件。
 
 ## src/api/fp.hpp
 
@@ -77,6 +77,10 @@
 ## src/core/fp/avx512/rsqrt_ifma.S
 
 - trap: precondition: k <= 512 (core/fp/kernel.hpp)
+
+## src/core/fp/exp_parts.hpp
+
+- invariant: fp tiny_cubic: \|x\| < 1 within the result's need
 
 ## src/core/fp/kernel.hpp
 

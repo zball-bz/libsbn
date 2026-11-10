@@ -1121,45 +1121,11 @@ status sct_general(run_ctx &r, limb *z, const fx &x, int fn, int64_t L2, int64_t
     return sct_finish(r, z, x, fn, L2, k, Wd, Ur, Ui, Dn, sr, cr, false, a, false, out);
 }
 
-// ---- tiny arguments (trig_tiny: |x| < 2^-z, 5 z >= -64 L2 + 8): x -+ x^3 / d3 on grid G = L2 - 1 by integers (core/fp's
-// tiny3 on the run's products), then cut to L2 ----
+// ---- tiny arguments (trig_tiny: |x| < 2^-z, 5 z >= -64 L2 + 8): x -+ x^3 / d3 on grid G = L2 - 1 by integers
+// (fexp_parts' tiny_cubic without the square: acc on the run's acc (n + 2 <= Wd + 4 limbs), x^2's top limbs on lx, x^3 / d3
+// on lt), then cut to L2 ----
 fxr tiny3(run_ctx &r, limb *z, const fx &x, int64_t L2, int64_t k, limb d3, bool plus) noexcept {
-    ctx &c = r.c;
-    const int64_t G = L2 - 1, nx = fp::len(x.ns), n = x.e - G + 1;   // grid G's limbs [0, n) and a spare
-    limb *acc = r.x.acc;   // (n + 2 <= Wd + 4)
-    for (int64_t i = 0; i < n + 2; ++i) acc[i] = 0;
-    auto add_at = [&](const limb *v, int64_t vn, int64_t ve, bool sub) {   // acc +-= v B^ve on grid G (floored)
-        unsigned long long cy = 0;
-        for (int64_t j = 0; j < n + 1; ++j) {
-            const int64_t i = G + j - ve;
-            const limb w = i >= 0 && i < vn ? v[i] : 0;
-            acc[j] = sub ? __builtin_subcll(acc[j], w, cy, &cy) : __builtin_addcll(acc[j], w, cy, &cy);
-        }
-    };
-    add_at(x.d, nx, x.e - nx, false);
-    // x^3: x cut to its top k + 3 limbs (x^3 < B^(3 x.e) <= B^(G + 2 x.e - ...): relative B^-(k + 2) of a term below the grid)
-    const int64_t nt = std::min(nx, k + 3), et = x.e - nt;
-    const limb *xt = x.d + (nx - nt);
-    limb *X2 = c.b.lx, *X3 = c.b.lt;
-    // x^2's top m2 limbs (its lower ones cost below B^(2 x.e - m2) |x| <= B^(G - 1): m2 = 3 x.e - G + 1 <= k / 2 + 2)
-    const int64_t m2 = std::min<int64_t>(2 * nt, std::max<int64_t>(1, 3 * x.e - G + 1));
-    mulx(c, c.b.prod, xt, nt, xt, nt);
-    std::memcpy(X2, c.b.prod + (2 * nt - m2), size_t(m2) * 8);
-    mulx(c, c.b.prod, X2, m2, xt, nt);
-    const int64_t e3 = 3 * et + (2 * nt - m2), n3 = m2 + nt;
-    for (int64_t j = 0; j < n + 1; ++j) {
-        const int64_t i = G + j - e3;
-        X3[j] = i >= 0 && i < n3 ? c.b.prod[i] : 0;
-    }
-    xp::div1(X3, X3, n + 1, d3);
-    add_at(X3, n + 1, G, !plus);
-    int64_t m = n;
-    while (m && !acc[m]) --m;
-    if (!m) return fxr{0, 0};
-    if (m > k) m = k;
-    for (int64_t i = 0; i < m; ++i) z[i] = acc[i + 1];
-    while (m && !z[m - 1]) --m;
-    return m ? fxr{L2 + m, uint64_t(m) | (x.ns & fp::sign_bit)} : fxr{0, 0};
+    return tiny_cubic(r.c, z, x, L2, k, 0, d3, plus, r.x.acc, r.c.b.lx, r.c.b.lt);
 }
 
 // ---- atan on grid L2 at k limbs: |x| < 1: atan2(|x|, 1), the angle below B^x.e; |x| >= 1: pi / 2 - atan2(1, |x|) ----

@@ -1134,48 +1134,12 @@ fxr tan_run(limb *z, const fx &x, int64_t L2, int64_t k, int64_t lz) noexcept {
     return odd ? finish(Xf, Yf) : finish(Yf, Xf);
 }
 
-// x -+ x^3 / d3 on grid L2 - 1 (|x| < 2^-z, 5 z >= -64 L2 + 8: the next term below 2^(64 L2 - 8) / 2), then cut to L2
-// (log.cpp's log1p tiny path on fp products: x^3 extended down to grid G before the division)
-// x^3 from x's top k + 4 limbs (x.e = L2 + k at most: the rest below B^(L2 - 4), its share of x^3 far below a unit), so the
-// frame is k's whatever x's length
-fxr tiny3(limb *z, const fx &x, int64_t L2, int64_t k, limb d3, bool plus = false) noexcept {
-    const int64_t G = L2 - 1, lg = 64 * G + 2, nx = fp::len(x.ns), nt = nx < k + 4 ? nx : k + 4;
-    const fx xt{x.d + (nx - nt), x.e, uint64_t(nt) | (x.ns & fp::sign_bit)};
-    const int64_t cap = 3 * (nt + k) + 16;
-    limb *buf = static_cast<limb *>(__builtin_alloca(size_t(4 * cap) * 8));
-    limb *b2 = buf, *b3 = b2 + cap, *b3s = b3 + cap, *s1 = b3s + cap;
-    fxr r = sbn4_fp_sqr(b2, &xt, lg);
-    const fx X2{b2, r.e, r.ns};
-    fx X3s{b3s, 0, 0};
-    if (fp::len(X2.ns)) {
-        r = sbn4_fp_mul(b3, &X2, &xt, lg);
-        const fx X3{b3, r.e, r.ns};
-        if (const int64_t n3 = fp::len(X3.ns)) {
-            const int64_t g3 = X3.e - n3, pad = g3 > G ? g3 - G : 0, nt = n3 + pad;
-            for (int64_t i = 0; i < pad; ++i) b3s[i] = 0;
-            std::memcpy(b3s + pad, X3.d, size_t(n3) * 8);
-            xp::div1(b3s, b3s, nt, d3);
-            int64_t n6 = nt, e3 = X3.e;
-            while (n6 && !b3s[n6 - 1]) --n6, --e3;
-            if (n6) X3s = fx{b3s, e3, uint64_t(n6) | ((plus ? X3.ns : X3.ns ^ fp::sign_bit) & fp::sign_bit)};   // -+ x^3 / d3
-        }
-    }
-    fxr s = {x.e, x.ns};
-    const limb *sd = x.d;
-    if (fp::len(X3s.ns)) {
-        s = sbn4_fp_add(s1, &x, &X3s, lg - 1);
-        sd = s1;
-    }
-    const int64_t ns = fp::len(s.ns), gs = s.e - ns;
-    int64_t n = s.e - L2;
-    if (ns == 0 || n <= 0) return fxr{0, 0};
-    if (n > k) n = k;
-    for (int64_t i = 0; i < n; ++i) {
-        const int64_t at = L2 + i - gs;
-        z[i] = at >= 0 && at < ns ? sd[at] : 0;
-    }
-    while (n && !z[n - 1]) --n;
-    return n ? fxr{L2 + n, uint64_t(n) | (s.ns & fp::sign_bit)} : fxr{0, 0};
+// The tiny arguments (trig_tiny: |x| < 2^-z, 5 z >= -64 L2 + 8, the next term below 2^(64 L2 - 8) / 2): x -+ x^3 / d3 on
+// grid L2 - 1, then cut to L2, by exp_parts.hpp's xp::tiny_cubic<0> (expm1's and log1p's cubic without the square; x's
+// top k + 4 limbs in the products, so the frame is k's whatever x's length; docs/proofs/fp-trig.md 1, 9); one copy for
+// the five entries
+fxr tiny3(limb *z, const fx &x, int64_t L2, int64_t k, limb d3, bool plus) noexcept {
+    return xp::tiny_cubic<0>(z, x, L2, k, d3, plus);
 }
 
 }  // namespace
@@ -1184,7 +1148,7 @@ extern "C" fxr sbn4_fp_sin(limb *z, const fx *xp, int64_t leps) noexcept {
     const fx x = *xp;
     const int64_t k = fp::sin_need(x, leps);
     if (k <= 0) return fxr{0, 0};
-    if (fp::trig_tiny(x, leps)) return tiny3(z, x, (leps - 2) >> 6, k, 6);
+    if (fp::trig_tiny(x, leps)) return tiny3(z, x, (leps - 2) >> 6, k, 6, false);
     return sin_cos_run(z, x, (leps - 2) >> 6, k, true);
 }
 extern "C" fxr sbn4_fp_cos(limb *z, const fx *xp, int64_t leps) noexcept {
@@ -1197,7 +1161,7 @@ extern "C" fxr sbn4_fp_atan(limb *z, const fx *xp, int64_t leps) noexcept {
     const fx x = *xp;
     const int64_t k = fp::atan_need(x, leps);
     if (k <= 0) return fxr{0, 0};
-    if (fp::trig_tiny(x, leps)) return tiny3(z, x, (leps - 2) >> 6, k, 3);
+    if (fp::trig_tiny(x, leps)) return tiny3(z, x, (leps - 2) >> 6, k, 3, false);
     return atan_run(z, x, (leps - 2) >> 6, k);
 }
 extern "C" fxr sbn4_fp_atan2(limb *z, const fx *yp, const fx *xp, int64_t leps) noexcept {
@@ -1212,7 +1176,7 @@ extern "C" fxr sbn4_fp_atan2(limb *z, const fx *yp, const fx *xp, int64_t leps) 
         limb *qb = static_cast<limb *>(__builtin_alloca(size_t(fp::div_need(y, x, lq) + 2) * 8));
         const fxr q = sbn4_fp_div(qb, &y, &x, lq);
         if (!fp::len(q.ns)) return fxr{0, 0};
-        return tiny3(z, fx{qb, q.e, q.ns}, L2, k, 3);
+        return tiny3(z, fx{qb, q.e, q.ns}, L2, k, 3, false);
     }
     return atan2_run(z, y, x, L2, k);
 }

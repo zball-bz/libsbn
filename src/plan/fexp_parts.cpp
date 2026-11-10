@@ -86,6 +86,54 @@ int64_t arena_of(int64_t Wd, int64_t cap, bool right_first, bool lazy, bool tabl
     return std::max(stack(N0, s0) + table0(Wd, cap), stack(N1, s1) + table1(Wd, cap));
 }
 int64_t arena_table_of(int64_t Wd, int64_t cap) noexcept { return std::max(table0(Wd, cap), table1(Wd, cap)); }
+fxr tiny_cubic(ctx &c, limb *z, const fx &x, int64_t L2, int64_t k, int sq, limb d3, bool plus, limb *acc, limb *X2,
+               limb *X3) noexcept {
+    const int64_t G = L2 - 1, nx = fp::len(x.ns), nt = nx < k + 3 ? nx : k + 3, n = x.e - G + 1;
+    const limb *xt = x.d + (nx - nt);
+    const int64_t et = x.e - nt;   // xt's value xt B^et
+    for (int64_t i = 0; i < n + 2; ++i) acc[i] = 0;
+    // acc +-= floor(v B^ve / 2^shr) on grid G (v's limb i at ve + i - G; shr bits right first)
+    auto add_at = [&](const limb *v, int64_t vn, int64_t ve, int shr, bool sub) {
+        unsigned long long cy = 0;
+        for (int64_t j = 0; j < n + 1; ++j) {   // acc's limb j: bits of v 2^-shr at grid G + j
+            const int64_t at = G + j - ve;   // v's limb index (before the shift)
+            auto vl = [&](int64_t i) { return i >= 0 && i < vn ? v[i] : limb(0); };
+            const limb w = shr ? (vl(at) >> shr) | (vl(at + 1) << (64 - shr)) : vl(at);
+            acc[j] = sub ? __builtin_subcll(acc[j], w, cy, &cy) : __builtin_addcll(acc[j], w, cy, &cy);
+        }
+    };
+    const bool neg = x.ns & fp::sign_bit;
+    add_at(x.d, nx, x.e - nx, 0, false);
+    // xt^2 (2 nt limbs, value B^(2 et)) on the slot; sq x^2 / 2 against x's sign (|expm1(x)| = |x| -+ x^2 / 2 + ...,
+    // |log1p(x)| = |x| +- x^2 / 2 + ...)
+    limb *P = c.b.prod;
+    mulx(c, P, xt, nt, xt, nt);
+    if (sq) add_at(P, 2 * nt, 2 * et, 1, (sq > 0) == neg);
+    // x^3 = (x^2's top m2 limbs) xt, / d3 on grid G: floor(X3 B^e3 / d3) by div1 on the grid-extended integer. x^2's
+    // dropped limbs cost below B^(2 x.e - m2) |x| < B^(3 x.e - m2) <= B^(G - 1): m2 = 3 x.e - G + 1, or all of x^2 (a short
+    // x with a small top limb has x^2's top limbs zero: its top nt alone lost x^3, 2026-11-05); m2 <= 2 x.e + k + 2 <= k / 3
+    // + 5 limbs (tiny: x.e <= -k / 3 + 4 / 3)
+    const int64_t m2 = std::min<int64_t>(2 * nt, std::max<int64_t>(1, 3 * x.e - G + 1));
+    std::memcpy(X2, P + (2 * nt - m2), size_t(m2) * 8);
+    mulx(c, P, X2, m2, xt, nt);
+    const int64_t e3 = 3 * et + (2 * nt - m2), n3 = m2 + nt;   // x^3's value P B^e3
+    // x^3 / d3 at grid G: the limbs from G up (those below dropped: < 1 unit of G), then div1 by d3
+    for (int64_t j = 0; j < n + 1; ++j) {
+        const int64_t i = G + j - e3;
+        X3[j] = i >= 0 && i < n3 ? P[i] : 0;
+    }
+    xp::div1(X3, X3, n + 1, d3);
+    add_at(X3, n + 1, G, 0, !plus);
+    // the sign: x's; the magnitude acc on grid G, cut to L2 (floor): z = acc / B (limbs 1 .. n), at most k limbs
+    int64_t m = n;
+    while (m && !acc[m]) --m;
+    if (!m) return fxr{0, 0};
+    if (m > k) m = k;
+    for (int64_t i = 0; i < m; ++i) z[i] = acc[i + 1];
+    while (m && !z[m - 1]) --m;
+    return m ? fxr{L2 + m, uint64_t(m) | (x.ns & fp::sign_bit)} : fxr{0, 0};
+}
+
 void mulx(ctx &c, limb *r, const limb *a, int64_t an, const limb *b, int64_t bn) noexcept {
 #ifdef EXP_CHUNK_TRACE
     const auto m0 = std::chrono::steady_clock::now();

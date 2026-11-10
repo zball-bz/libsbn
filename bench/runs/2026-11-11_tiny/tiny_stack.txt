@@ -1,0 +1,26 @@
+== old (e5568abc)
+expm1  k  64 n  65 tiny 1: peak   23072 B, bound   21248 B  OVER
+expm1  k 200 n 201 tiny 1: peak   64616 B, bound   57152 B  OVER
+expm1  k 400 n 401 tiny 1: peak  127528 B, bound  109952 B  OVER
+expm1  k 511 n 512 tiny 1: peak  162472 B, bound  139256 B  OVER
+log1p  k  64 n  65 tiny 1: peak   23072 B, bound  110848 B
+log1p  k 200 n 201 tiny 1: peak   64680 B, bound  136960 B
+log1p  k 400 n 401 tiny 1: peak  127592 B, bound  175360 B
+log1p  k 511 n 512 tiny 1: peak  162536 B, bound  196672 B
+sin    k  64 n  65 tiny 1: peak   14952 B, bound  184576 B
+sin    k 200 n 201 tiny 1: peak   43752 B, bound  228096 B
+sin    k 400 n 401 tiny 1: peak   86184 B, bound  292096 B
+sin    k 504 n 505 tiny 1: peak  108200 B, bound  325376 B
+== new
+expm1  k  64 n  65 tiny 1: peak   10272 B, bound   21248 B
+expm1  k 200 n 201 tiny 1: peak   25704 B, bound   57152 B
+expm1  k 400 n 401 tiny 1: peak   50216 B, bound  109952 B
+expm1  k 511 n 512 tiny 1: peak   63848 B, bound  139256 B
+log1p  k  64 n  65 tiny 1: peak   10272 B, bound  110848 B
+log1p  k 200 n 201 tiny 1: peak   25768 B, bound  136960 B
+log1p  k 400 n 401 tiny 1: peak   50280 B, bound  175360 B
+log1p  k 511 n 512 tiny 1: peak   63912 B, bound  196672 B
+sin    k  64 n  65 tiny 1: peak    6440 B, bound  184576 B
+sin    k 200 n 201 tiny 1: peak   17832 B, bound  228096 B
+sin    k 400 n 401 tiny 1: peak   34664 B, bound  292096 B
+sin    k 504 n 505 tiny 1: peak   43368 B, bound  325376 B

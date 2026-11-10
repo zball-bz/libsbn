@@ -24,8 +24,8 @@ W = −G 个小数 limb（tan 在极点附近更多，§8）。"单位"不加说
   - 否则按 §2 在 P = 4, 8, … limb 上约化：a 偶时 |tan| = tan v < 1：0；a 奇时 |tan| = cot v < 1/v；v 的顶非零 limb 在 B^−(lz+1)、
     且 ≥ 2 时 1/v < B^(lz+1)：lz + 1，否则 lz + 2（至多高一，前导零 limb 去掉）。v 的计算误差 < 2B^−(P+2)，要求 lz + 3 ≤ P，否则 P 加倍。
 - **tiny**（`trig_tiny`：|x| < 2^−z，5z ≥ −64 L2 + 8）：sin x − (x − x³/6)、atan x − (x − x³/3)、tan x − (x + x³/3)、
-  asin x − (x + x³/6) 的绝对值都 < |x|⁵ < 2^(64 L2 − 8)，在网格 G 上按整数算（log1p 的 tiny 路径的写法，x³ 延伸到 G 再除），合计
-  < 1.01 个 L2 单位。
+  asin x − (x + x³/6) 的绝对值都 < |x|⁵ < 2^(64 L2 − 8)，在网格 G 上用 S 层的乘积算（`tiny3` 调 `core/fp/exp_parts.hpp` 的
+  `xp::tiny_cubic<0>`：expm1、log1p 的同一份三次式，没有平方项；x³ 延伸到 G 再除，fp-exp.md §5），合计 < 1.01 个 L2 单位。
 
 ## 2. 约化（`reduce_pi2`）
 
@@ -167,7 +167,9 @@ W = lz + k + 2 = 2 lz + 3 − L2 个小数 limb（先用 max(1 − L2, 2) 个 li
   网格 L2 − 3（need k + 3，误差 < 2^−62 个 L2 − 2 单位），然后 `tiny3` 的 q − q³/3，合计 < 1.01 + 2^−190 个 L2 单位。之前 S 核按
   W = 1 − L2 跟着 y、x 的指数差涨（差 2²⁰ 时 8 MB 的栈）。
 - **`tiny3` 截 x（2026-11-07）：** x³ 只用 x 的高 k + 4 个 limb（x.e ≤ L2 + k：截掉的部分 < B^(L2−4)，在 x³ 里远小于一个单位），栈只随 k；
-  和 x 本身相加时仍用整个 x。
+  和 x 本身相加时仍用整个 x。2026-11-11（重构 R1）：这段代码成了 expm1、log1p 和三角族共用的 `xp::tiny_cubic`（fp-exp.md §5）；
+  sqr、mul 只读 x 的高 k₂ ≤ k + 1 个 limb（fp-mul.md 的形状），截与不截逐位相同；帧改为 4 个 2k + 8 limb 的缓冲区（原来
+  3(n_t + k) + 16）；x 不比 k + 4 长时乘积直接收 x，不现组一个 fx：k ≤ 16 的 tiny 调用快 5–9 %（`bench/runs/2026-11-11_tiny`）。
 - **缺口：**
   - §3 交错矩形分裂的误差界沿用不交错版本的分析（取反精确），待复核；
   - 定长内核 r < 2^−(R−1) 的论证依赖"至多 2 次额外减 A_R"，checked 构建验证；
@@ -239,7 +241,8 @@ k1 + k2。每个积按相对 B^−cut 截断，所以绝对误差 < 3 B^−cut |
 ## 16. tiny、合计、门、变异
 
 - tiny（sin、tan、atan：`trig_tiny`）：x ∓ x³/d 在网格 G 上按整数算（S 层的 `tiny3`，积走计划层的槽；x 截到高 k + 3 个 limb，x² 只留高
-  m2 = 3 x.e − G + 1 个 limb：丢掉的 < B^(G−1)）。< 1.01 个 L2 单位（§1）。
+  m2 = 3 x.e − G + 1 个 limb：丢掉的 < B^(G−1)）。< 1.01 个 L2 单位（§1）。2026-11-11 起这段是 fexp_parts 的 `tiny_cubic`，和 expm1、
+  log1p 的计划层 tiny 同一份（fp-exp.md §14；这里不带平方项，acc、lx、lt 是本层的缓冲区），算术不变。
 - 合计：§12–14 都是几十个 B^−Wd 单位，远小于守护 limb；去掉守护 limb 再差 < 1：< 1.01 个 L2 单位。
 - 门 `fp_trig_large_gate`（k = 505–1600，参照同 §9，判定在 `tests/support/trig_checks.hpp`）：x ∈ [1/2, 1)、[1, 1000)、到 B^30、x.e 400–512
   （π/2 当场算）、小、中等小、tiny，tan 在极点上和离极点 B^−k/4（零 limb 超出计划的报 size_limit），atan 的 ±1 和 |x| ≥ 1；查询的报价。

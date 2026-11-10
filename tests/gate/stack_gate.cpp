@@ -9,6 +9,8 @@
 // pi plan's query (series::constant_query, about 255-265 KB from 10^4 bits) nests inside their quotes: bernoulli
 // 265872 B (B_32768), gamma 449616 B (65536 bits, no context); declared 288 and 480 KiB.
 // Operands and plans are made before each measured run (the queries' own stack is the one calls').
+// The S-tier fp entries (R1, 2026-11-11): every one whose operands go to fp_length limbs, with 10^5-limb operands at k = 4
+// and 200 against stack_const plus its formula at the result's need (s_cases below).
 #include "api/div.hpp"
 #include "api/fp.hpp"
 #include "api/gcd.hpp"
@@ -16,6 +18,7 @@
 #include "api/mulmid.hpp"
 #include "api/radix.hpp"
 #include "api/sqrt.hpp"
+#include "core/fp/kernel.hpp"
 #include "gen/entries.hpp"
 #include "nt/poly_sieve.hpp"
 #include "partitions/pn.hpp"
@@ -34,6 +37,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -272,6 +276,214 @@ std::vector<runner> runners() {
     return r;
 }
 
+// ---- the S-tier fp entries with long operands ----
+// spec/entries.json takes these entries' operands to fp_length limbs at a machine-stack bound of k alone (stack_const plus
+// the entry's formula at the result's need k). Each one here at k = 4 and 200 with operands of SN limbs (in [1/2, 1),
+// negative, tiny, near each function's special points), every call in a forked child on a guarded stack with SGUARD bytes
+// of PROT_NONE below it (a frame that grows with the operand faults there instead of jumping one guard page), its peak
+// against that bound; a death or an excess names the entry and the shape; the tiny paths also with k + 1 limbs. Until R1
+// expm1's and log1p's tiny path took 6 (3 (n + k) + 16) limbs of the machine stack: SIGSEGV from n = 60000 on an 8 MiB
+// stack, and expm1 1.09-1.17 of its bound with k + 1 limbs from k = 64 (bench/runs/2026-11-11_tiny).
+namespace sfp = sbn4::core::fp;
+using sbn4::fp::fx;
+using sbn4::fp::fxr;
+using sfn = fxr (*)(limb *, const fx &, const fx &, int64_t);
+struct scase {
+    const char *entry, *shape;
+    sfn f;
+    fx a, b;
+    int64_t leps, k;   // k: the result's need (the formula's argument)
+};
+constexpr int64_t SN = 100000;
+constexpr size_t SGUARD = size_t(64) << 20;
+vec sp1, sp2, sbig, sup, sones;   // random limbs (top bit set); top limb 9000; 1 then k zero limbs; k all-ones limbs on top
+
+size_t s_formula(sbn4::spec::stack_formula f, int64_t k, bool &known) {
+    using sf = sbn4::spec::stack_formula;
+    known = true;
+    switch (f) {
+    case sf::none: return 0;
+    case sf::fp_mul_stack: return sfp::mul_stack_bytes(k);
+    case sf::fp_inv_stack: return sfp::inv_stack_bytes(k);
+    case sf::fp_div_stack: return sfp::div_stack_bytes(k);
+    case sf::fp_rsqrt_stack: return sfp::rsqrt_stack_bytes(k);
+    case sf::fp_sqrt_stack: return sfp::sqrt_stack_bytes(k);
+    case sf::fp_cbrt_stack: return sfp::cbrt_stack_bytes(k);
+    case sf::fp_exp_stack: return sfp::exp_stack_bytes(k);
+    case sf::fp_log_stack: return sfp::log_stack_bytes(k);
+    case sf::fp_trig_stack: return sfp::trig_stack_bytes(k);
+    default: known = false; return 0;
+    }
+}
+// (one lambda type for the runs and the base: the call's own frames cancel)
+size_t s_peak(const scase &c, limb *z, size_t bound, size_t guard) {
+    return gate::on_guarded_stack(bound, [&] { (void)c.f(z, c.a, c.b, c.leps); }, guard);
+}
+fx sx(const vec &v, int64_t e, int64_t n, bool neg = false) {
+    return {v.data() + (v.size() - size_t(n)), e, uint64_t(n) | (neg ? sbn4::fp::sign_bit : 0)};
+}
+
+std::vector<scase> s_cases(int64_t K) {
+    namespace fp = sbn4::fp;
+    sup = sp1, sones = sp1;
+    sup.back() = 1;
+    for (int64_t i = 1; i <= K; ++i) sup[sup.size() - 1 - size_t(i)] = 0;
+    for (int64_t i = 0; i < K; ++i) sones[sones.size() - 1 - size_t(i)] = ~limb(0);
+    auto L = [K](int64_t top) { return 64 * (top - K) + 2; };
+    const fx a = sx(sp1, 0, SN), an = sx(sp1, 0, SN, true), b = sx(sp2, 0, SN), b1 = sx(sp2, 0, 1), bn = sx(sp2, 0, SN, true);
+    const fx t1 = sx(sp1, -K, SN), t1n = sx(sp1, -K, SN, true);               // expm1's, log1p's tiny at k = K
+    const fx t2 = sx(sp1, -K / 2, SN), m4 = sx(sp1, -K / 4, SN), m8 = sx(sp1, -K / 8, SN);   // trig's tiny; not tiny
+    // (the tiny paths with k + 1 limbs too: expm1's old frame, 6 (3 (n + k) + 16) limbs, passed its bound there from k = 64)
+    const fx t1s = sx(sp1, -K, K + 1), t2s = sx(sp1, -K / 2, K + 1);
+    const fx e1 = sx(sp1, 1, SN), e3 = sx(sp1, 3, SN), e5 = sx(sp1, 5, SN), x9 = sx(sbig, 1, SN);
+    const fx up = sx(sup, 1, SN), on = sx(sones, 0, SN), onn = sx(sones, 0, SN, true);
+    std::vector<scase> c;
+    // add, sub: the bound is the const
+    const sfn fadd = [](limb *z, const fx &x, const fx &y, int64_t l) { return sfp::add(z, x, y, l); };
+    const sfn fsub = [](limb *z, const fx &x, const fx &y, int64_t l) { return sfp::sub(z, x, y, l); };
+    c.push_back({"fp_add", "a, b long", fadd, a, b, L(1), K});
+    c.push_back({"fp_add", "a long, b 1 limb", fadd, a, b1, L(1), K});
+    c.push_back({"fp_add", "a long, -a cut (cancel)", fadd, a, sx(sp1, 0, SN - 3, true), L(1), K});
+    c.push_back({"fp_sub", "a, b long", fsub, a, b, L(1), K});
+    c.push_back({"fp_sub", "a long, a cut (cancel)", fsub, a, sx(sp1, 0, SN - 3), L(1), K});
+    c.push_back({"fp_sub", "a 1 limb, b long", fsub, b1, b, L(1), K});
+    const sfn fmul = [](limb *z, const fx &x, const fx &y, int64_t l) { return sfp::mul(z, x, y, l); };
+    const sfn fsqr = [](limb *z, const fx &x, const fx &, int64_t l) { return sfp::sqr(z, x, l); };
+    c.push_back({"fp_mul", "a, b long", fmul, a, b, L(0), fp::mul_shape(a, b, L(0)).k});
+    c.push_back({"fp_mul", "a long, b 1 limb", fmul, a, b1, L(0), fp::mul_shape(a, b1, L(0)).k});
+    c.push_back({"fp_sqr", "a long", fsqr, a, a, L(0), fp::mul_shape(a, a, L(0)).k});
+    const sfn fdiv = [](limb *z, const fx &x, const fx &y, int64_t l) { return sfp::div(z, x, y, l); };
+    const sfn finv = [](limb *z, const fx &, const fx &y, int64_t l) { return sfp::inv(z, y, l); };
+    c.push_back({"fp_div", "a, b long", fdiv, a, b, L(1), fp::div_need(a, b, L(1))});
+    c.push_back({"fp_div", "a long, b 1 limb", fdiv, a, b1, L(1), fp::div_need(a, b1, L(1))});
+    c.push_back({"fp_div", "a 1 limb, b long", fdiv, b1, b, L(1), fp::div_need(b1, b, L(1))});
+    c.push_back({"fp_inv", "b long", finv, b, b, L(1), fp::inv_need(b, L(1))});
+    const sfn fsqrt = [](limb *z, const fx &x, const fx &, int64_t l) { return sfp::sqrt(z, x, l); };
+    const sfn frsqrt = [](limb *z, const fx &x, const fx &, int64_t l) { return sfp::rsqrt(z, x, l); };
+    const sfn fcbrt = [](limb *z, const fx &x, const fx &, int64_t l) { return sfp::cbrt(z, x, l); };
+    c.push_back({"fp_sqrt", "x long, e 0", fsqrt, a, a, L(0), fp::sqrt_need(a, L(0))});
+    c.push_back({"fp_sqrt", "x long, e 1", fsqrt, e1, e1, L(1), fp::sqrt_need(e1, L(1))});
+    c.push_back({"fp_rsqrt", "x long, e 0", frsqrt, a, a, L(1), fp::rsqrt_need(a, L(1))});
+    c.push_back({"fp_rsqrt", "x long, e 1", frsqrt, e1, e1, L(0), fp::rsqrt_need(e1, L(0))});
+    const fx cn = sx(sp1, -1, SN, true);
+    c.push_back({"fp_cbrt", "x long, e 0", fcbrt, a, a, L(0), fp::cbrt_need(a, L(0))});
+    c.push_back({"fp_cbrt", "x long, e -1, negative", fcbrt, cn, cn, L(0), fp::cbrt_need(cn, L(0))});
+    // the elementary functions: x at its function's top, leps for k = K
+    using top_fn = int64_t (*)(const fx &);
+    using need_fn = int64_t (*)(const fx &, int64_t);
+    auto unary = [&](const char *e, const char *shape, sfn f, top_fn top, need_fn need, const fx &x) {
+        c.push_back({e, shape, f, x, x, L(top(x)), need(x, L(top(x)))});
+    };
+    const sfn ex = [](limb *z, const fx &x, const fx &, int64_t l) { return sfp::exp(z, x, l); };
+    const sfn em = [](limb *z, const fx &x, const fx &, int64_t l) { return sfp::expm1(z, x, l); };
+    for (auto [shape, x] : {std::pair<const char *, fx>{"x long in [1/2, 1)", a}, {"x long, negative", an},
+                            {"x long, e 1 (top 9000)", x9}, {"x long, e -k", t1}})
+        unary("fp_exp", shape, ex, [](const fx &x) { return fp::exp_top(x); }, [](const fx &x, int64_t l) { return fp::exp_need(x, l); }, x);
+    for (auto [shape, x] : {std::pair<const char *, fx>{"x long in [1/2, 1)", a}, {"x long, negative", an},
+                            {"x long, tiny (e -k)", t1}, {"x long, tiny, negative", t1n}, {"x long, e -k/4 (not tiny)", m4},
+                            {"x of k + 1 limbs, tiny (e -k)", t1s}})
+        unary("fp_expm1", shape, em, [](const fx &x) { return fp::expm1_top(x); }, [](const fx &x, int64_t l) { return fp::expm1_need(x, l); }, x);
+    const sfn lg = [](limb *z, const fx &x, const fx &, int64_t l) { return sfp::log(z, x, l); };
+    const sfn lp = [](limb *z, const fx &x, const fx &, int64_t l) { return sfp::log1p(z, x, l); };
+    for (auto [shape, x] : {std::pair<const char *, fx>{"x long in [1/2, 1)", a}, {"x long, e 5", e5},
+                            {"x long, 1 + below B^-k", up}, {"x long, 1 - below B^-k", on}})
+        unary("fp_log", shape, lg, [](const fx &x) { return fp::log_top(x); }, [](const fx &x, int64_t l) { return fp::log_need(x, l); }, x);
+    for (auto [shape, x] : {std::pair<const char *, fx>{"x long in [1/2, 1)", a}, {"x long, tiny (e -k)", t1},
+                            {"x long, tiny, negative", t1n}, {"x long, e -k/4 (not tiny)", m4}, {"x long, -1 + below B^-k", onn},
+                            {"x of k + 1 limbs, tiny (e -k)", t1s}})
+        unary("fp_log1p", shape, lp, [](const fx &x) { return fp::log1p_top(x); }, [](const fx &x, int64_t l) { return fp::log1p_need(x, l); }, x);
+    struct tf {
+        const char *e;
+        sfn f;
+        top_fn top;
+        need_fn need;
+        bool unit;   // |x| <= 1 (asin, acos)
+    };
+    const tf trig[] = {
+        {"fp_sin", [](limb *z, const fx &x, const fx &, int64_t l) { return sfp::sin(z, x, l); },
+         [](const fx &x) { return fp::sin_top(x); }, [](const fx &x, int64_t l) { return fp::sin_need(x, l); }, false},
+        {"fp_cos", [](limb *z, const fx &x, const fx &, int64_t l) { return sfp::cos(z, x, l); },
+         [](const fx &x) { return fp::cos_top(x); }, [](const fx &x, int64_t l) { return fp::cos_need(x, l); }, false},
+        {"fp_tan", [](limb *z, const fx &x, const fx &, int64_t l) { return sfp::tan(z, x, l); },
+         [](const fx &x) { int64_t lz = 0; return sbn4_fp_tan_top(&x, &lz); }, [](const fx &x, int64_t l) { return sfp::tan_need(x, l); }, false},
+        {"fp_atan", [](limb *z, const fx &x, const fx &, int64_t l) { return sfp::atan(z, x, l); },
+         [](const fx &x) { return fp::atan_top(x); }, [](const fx &x, int64_t l) { return fp::atan_need(x, l); }, false},
+        {"fp_asin", [](limb *z, const fx &x, const fx &, int64_t l) { return sfp::asin(z, x, l); },
+         [](const fx &x) { return fp::asin_top(x); }, [](const fx &x, int64_t l) { return fp::asin_need(x, l); }, true},
+        {"fp_acos", [](limb *z, const fx &x, const fx &, int64_t l) { return sfp::acos(z, x, l); },
+         [](const fx &x) { return fp::acos_top(x); }, [](const fx &x, int64_t l) { return fp::acos_need(x, l); }, true}};
+    for (const tf &t : trig)
+        for (auto [shape, x] : {std::pair<const char *, fx>{"x long in [1/2, 1)", a}, {"x long, negative", an},
+                                {"x long, tiny (e -k/2)", t2}, {"x long, e -k/8", m8},
+                                {t.unit ? "x long, 1 - below B^-k" : "x long, e 3", t.unit ? on : e3},
+                                {"x of k + 1 limbs, tiny (e -k/2)", t2s}})
+            unary(t.e, shape, t.f, t.top, t.need, x);
+    const sfn a2 = [](limb *z, const fx &y, const fx &x, int64_t l) { return sfp::atan2(z, y, x, l); };
+    for (auto [shape, y, x] : {std::tuple<const char *, fx, fx>{"y, x long", a, b}, {"y, x long, x < 0", a, bn},
+                               {"y long, tiny / x (small angle)", t2, b}, {"y, x long, x at e -k/2", a, sx(sp2, -K / 2, SN)},
+                               {"y long at e -k/8, x long", m8, b}})
+        c.push_back({"fp_atan2", shape, a2, y, x, L(fp::atan2_top(y, x)), fp::atan2_need(y, x, L(fp::atan2_top(y, x)))});
+    return c;
+}
+
+// The sweep: each case in a forked child (a death is reported, not fatal); returns the runs
+unsigned s_sweep(limb *z, double &worst, std::string &where) {
+    const size_t base = s_peak({"", "", [](limb *, const fx &, const fx &, int64_t) { return fxr{0, 0}; }, {}, {}, 0, 0},
+                               z, 1 << 20, 0);
+    std::set<std::string> covered;
+    unsigned runs = 0;
+    for (int64_t K : {int64_t(4), int64_t(200)})
+        for (const scase &c : s_cases(K)) {
+            const sbn4::spec::entry *x = nullptr;
+            for (const sbn4::spec::entry *y : sbn4::spec::all)
+                if (!std::strcmp(y->name, c.entry)) x = y;
+            CHECK_MSG(x && x->t == sbn4::spec::tier::S && x->fp, "long case %s: no S-tier fp entry", c.entry);
+            if (!x) continue;
+            bool known = false;
+            const size_t bound = x->stack_const + s_formula(x->stack_size, c.k, known);
+            CHECK_MSG(known, "%s: its stack formula has no case in stack_gate's s_formula", c.entry);
+            covered.insert(c.entry);
+            int fd[2];
+            if (pipe(fd)) {
+                CHECK_MSG(false, "pipe");
+                continue;
+            }
+            const pid_t pid = fork();
+            if (pid == 0) {
+                (void)prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);   // (an expected death writes no core)
+                close(fd[0]);
+                const size_t p = s_peak(c, z, bound, SGUARD);
+                (void)!write(fd[1], &p, sizeof p);
+                _exit(0);
+            }
+            close(fd[1]);
+            size_t p = SIZE_MAX;
+            const bool got = pid > 0 && read(fd[0], &p, sizeof p) == ssize_t(sizeof p);
+            close(fd[0]);
+            int st = 0;
+            if (pid > 0) waitpid(pid, &st, 0);
+            ++runs;
+            CHECK_MSG(got && WIFEXITED(st) && WEXITSTATUS(st) == 0 && p != SIZE_MAX,
+                      "%s k %lld (%s, %lld limbs): died (signal %d) on a guarded stack of %zu B", c.entry, (long long)K,
+                      c.shape, (long long)sbn4::fp::len(c.a.ns), WIFSIGNALED(st) ? WTERMSIG(st) : 0, bound);
+            if (!got || p == SIZE_MAX) continue;
+            CHECK_MSG(p - base <= bound, "%s k %lld (%s, %lld limbs): machine stack %zu B > declared %zu (k %lld)", c.entry,
+                      (long long)K, c.shape, (long long)sbn4::fp::len(c.a.ns), p - base, bound, (long long)c.k);
+            const double r = double(p - base) / double(bound);
+            if (r > worst) worst = r, where = std::string(c.entry) + " k " + std::to_string(K) + " (" + c.shape + ")";
+        }
+    // every S-tier fp entry whose operands go to fp_length limbs has its cases here
+    for (const sbn4::spec::entry *x : sbn4::spec::all) {
+        if (x->t != sbn4::spec::tier::S || !x->fp) continue;
+        bool longs = false;
+        for (unsigned j = 0; j < x->size_count; ++j)
+            longs |= x->sizes[j].max + 1 >= sbn4::spec::limit_fp_length.bound;
+        CHECK_MSG(!longs || covered.count(x->name), "entry %s (S, fp, operands to fp_length): no long-operand case in stack_gate",
+                  x->name);
+    }
+    return runs;
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -325,6 +537,18 @@ int main(int argc, char **argv) {
             std::printf("stack_gate: %-22s %7zu B at %8zu (declared %llu)\n", r.name, worst, at,
                         (unsigned long long)x->stack_const);
     }
+    // the S-tier fp entries with long operands (s_cases)
+    const double ts = gate::seconds();
+    sp1.resize(size_t(SN) + 8), sp2.resize(size_t(SN) + 8);
+    for (auto &w : sp1) w = R() | 1 | (limb(1) << 63);
+    for (auto &w : sp2) w = R() | 1 | (limb(1) << 63);
+    sbig = sp1;
+    sbig.back() = 9000;
+    double sworst = 0;
+    std::string swhere;
+    const unsigned sruns = s_sweep(out1.data(), sworst, swhere);
+    std::printf("stack_gate: S-tier fp entries with %lld-limb operands (and tiny ones of k + 1 limbs): %u runs in children, "
+                "%.2f s; the largest peak %.2f of the bound (%s)\n", (long long)SN, sruns, gate::seconds() - ts, sworst, swhere.c_str());
     std::printf("stack_gate%s: %u entries of tier C, %u runs on guarded stacks, %.2f s\n", extended ? " extended" : "",
                 entries, runs, gate::seconds() - t0);
     return gate::finish("stack_gate");

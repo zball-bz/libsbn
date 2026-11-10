@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The parts of exp the S kernel (core/fp/exp.cpp) and the planned paths above it (plan/fexp.cpp) share
 // (docs/proofs/fp-exp.md): the one-limb division, the series' rectangular splitting (its product a parameter), the
-// reduction mod log 2 and the output's cut to the grid. One implementation each (contract 03).
+// reduction mod log 2 and the output's cut to the grid; and the tiny arguments' cubic the S kernels of expm1, log1p and
+// the trig family share (core/fp/log.cpp, trig.cpp). One implementation each (contract 03).
 #pragma once
 #include "core/div_word.hpp"
 #include "core/fp/kernel.hpp"
@@ -502,5 +503,76 @@ inline void series_odd(const limb *u, int64_t W, int R, int N, int m, limb *y, l
     }
     return fpn::fxr{L2 + nz, uint64_t(nz)};
 }
+
+// The tiny arguments' cubic, the one S-tier copy (expm1 Sq = 1, log1p Sq = -1; sin, tan, atan, asin and atan2's small
+// angle Sq = 0; docs/proofs/fp-exp.md 5, fp-log.md 7, fp-trig.md 1, 9): z = x + Sq x^2 / 2 + (plus ? x^3 : -x^3) / d3
+// for |x| < 1 with x.e - L2 <= k (the result's need), on grid G = L2 - 1 by the S kernels (sqr; mul by 1/2; mul; x^3
+// extended down to grid G and divided by d3, floored; the adds at 64 G + 1), then cut to L2 (the magnitude floored), at
+// most k limbs. The products take x, or its top k + 4 limbs when it is longer (their windows read at most the top k + 1:
+// the same bits), the sums all of x; so the frame, (Sq ? 6 : 4) buffers of 2 k + 8 limbs (every product's and sum's need
+// within 2 (x.e - L2) + 3), is k's whatever x's length. Always inline (its alloca kept clang from inlining it: expm1 and
+// log1p at k = 1 took 1.4-2 ns more per call); trig.cpp's tiny3 is the trig entries' one copy. (bench/runs/2026-11-11_tiny)
+namespace {   // (internal linkage: each kernel inlines it as its own)
+template <int Sq>
+[[gnu::always_inline]] inline fpn::fxr tiny_cubic(limb *z, const fpn::fx &x, int64_t L2, int64_t k, limb d3, bool plus) noexcept {
+    SBN4_CHECKED_INVARIANT(x.e <= 0 && x.e - L2 <= k, "fp tiny_cubic: |x| < 1 within the result's need");
+    const int64_t G = L2 - 1, lg = 64 * G + 2, nx = fpn::len(x.ns), cap = 2 * k + 8;
+    fpn::fx xc;   // (x itself unless cut: an operand stored just before the products cost 1-2 ns per call at k <= 16)
+    const fpn::fx *xt = &x;
+    if (nx > k + 4) {
+        xc = fpn::fx{x.d + (nx - (k + 4)), x.e, uint64_t(k + 4) | (x.ns & fpn::sign_bit)};
+        xt = &xc;
+    }
+    limb *buf = static_cast<limb *>(__builtin_alloca(size_t((Sq ? 6 : 4) * cap) * 8));
+    limb *b2 = buf, *b3 = b2 + cap, *b3s = b3 + cap, *s1 = b3s + cap, *s2 = s1 + cap, *b2h = s2 + cap;
+    fpn::fxr r = sbn4_fp_sqr(b2, xt, lg);
+    const fpn::fx X2{b2, r.e, r.ns};
+    fpn::fx X2h{b2h, 0, 0}, X3s{b3s, 0, 0};
+    if (fpn::len(X2.ns)) {
+        if constexpr (Sq != 0) {   // +- x^2 / 2 (an exact dyadic factor)
+            static constexpr limb half = limb(1) << 63;
+            const fpn::fx h{&half, 0, 1};
+            r = sbn4_fp_mul(b2h, &X2, &h, lg);
+            X2h = fpn::fx{b2h, r.e, Sq > 0 ? r.ns : r.ns | fpn::sign_bit};
+        }
+        r = sbn4_fp_mul(b3, &X2, xt, lg);
+        const fpn::fx X3{b3, r.e, r.ns};
+        if (const int64_t n3 = fpn::len(X3.ns)) {   // +- x^3 / d3: X3 extended down to grid G, divided (floor)
+            const int64_t g3 = X3.e - n3, pad = g3 > G ? g3 - G : 0, n3g = n3 + pad;
+            for (int64_t i = 0; i < pad; ++i) b3s[i] = 0;
+            std::memcpy(b3s + pad, X3.d, size_t(n3) * 8);
+            div1(b3s, b3s, n3g, d3);
+            int64_t n6 = n3g, e3 = X3.e;
+            while (n6 && !b3s[n6 - 1]) --n6, --e3;
+            if (n6) X3s = fpn::fx{b3s, e3, uint64_t(n6) | ((plus ? X3.ns : X3.ns ^ fpn::sign_bit) & fpn::sign_bit)};
+        }
+    }
+    fpn::fxr s = {x.e, x.ns};
+    const limb *sd = x.d;
+    if constexpr (Sq != 0) {
+        if (fpn::len(X2h.ns)) {
+            s = sbn4_fp_add(s1, &x, &X2h, lg - 1);
+            sd = s1;
+        }
+    }
+    if (fpn::len(X3s.ns) && fpn::len(s.ns)) {
+        const fpn::fx S1{sd, s.e, s.ns};
+        limb *so = sd == x.d ? s1 : s2;
+        s = sbn4_fp_add(so, &S1, &X3s, lg - 1);
+        sd = so;
+    }
+    // cut to grid L2 (the magnitude floored), at most k limbs
+    const int64_t ns = fpn::len(s.ns), gs = s.e - ns;
+    int64_t n = s.e - L2;
+    if (ns == 0 || n <= 0) return fpn::fxr{0, 0};
+    if (n > k) n = k;   // (never: the sum is below B^top, top - L2 = k)
+    for (int64_t i = 0; i < n; ++i) {
+        const int64_t at = L2 + i - gs;
+        z[i] = at >= 0 && at < ns ? sd[at] : 0;
+    }
+    while (n && !z[n - 1]) --n;
+    return n ? fpn::fxr{L2 + n, uint64_t(n) | (s.ns & fpn::sign_bit)} : fpn::fxr{0, 0};
+}
+}  // namespace
 
 }  // namespace sbn4::core::fp::xp

@@ -531,54 +531,8 @@ extern "C" fxr sbn4_fp_expm1(limb *z, const fx *xp, int64_t leps) noexcept {
     const int64_t k = fp::expm1_need(x, leps);
     if (k <= 0) return fxr{0, 0};
     const int64_t L2 = (leps - 2) >> 6;
-    if (fp::expm1_tiny(x, leps)) {   // x + x^2 / 2 + x^3 / 6 on grid G = L2 - 1, then cut to L2 (section 5)
-        const int64_t G = L2 - 1, lg = 64 * G + 2;
-        static const limb half = limb(1) << 63;
-        const fx h{&half, 0, 1};
-        const int64_t nx = fp::len(x.ns), cap = 3 * (nx + k) + 16;
-        limb *buf = static_cast<limb *>(__builtin_alloca(size_t(6 * cap) * 8));
-        limb *b2 = buf, *b2h = b2 + cap, *b3 = b2h + cap, *b3s = b3 + cap, *s1 = b3s + cap, *s2 = s1 + cap;
-        fxr r = sbn4_fp_sqr(b2, &x, lg);
-        const fx X2{b2, r.e, r.ns};
-        fx X2h{b2h, 0, 0}, X3s{b3s, 0, 0};
-        if (fp::len(X2.ns)) {
-            r = sbn4_fp_mul(b2h, &X2, &h, lg);
-            X2h = fx{b2h, r.e, r.ns};
-            r = sbn4_fp_mul(b3, &X2, &x, lg);
-            const fx X3{b3, r.e, r.ns};
-            if (const int64_t n3 = fp::len(X3.ns)) {   // x^3 / 6: X3 extended down to grid G, divided (floor)
-                const int64_t g3 = X3.e - n3, pad = g3 > G ? g3 - G : 0, nt = n3 + pad;
-                for (int64_t i = 0; i < pad; ++i) b3s[i] = 0;
-                std::memcpy(b3s + pad, X3.d, size_t(n3) * 8);
-                div1(b3s, b3s, nt, 6);
-                int64_t n6 = nt, e3 = X3.e;
-                while (n6 && !b3s[n6 - 1]) --n6, --e3;
-                if (n6) X3s = fx{b3s, e3, uint64_t(n6) | (X3.ns & fp::sign_bit)};
-            }
-        }
-        fxr s = {x.e, x.ns};
-        const limb *sd = x.d;
-        if (fp::len(X2h.ns)) {
-            s = sbn4_fp_add(s1, &x, &X2h, lg - 1);
-            sd = s1;
-        }
-        if (fp::len(X3s.ns) && fp::len(s.ns)) {
-            const fx S1{sd, s.e, s.ns};
-            s = sbn4_fp_add(s2, &S1, &X3s, lg - 1);
-            sd = s2;
-        }
-        // cut to grid L2 (the magnitude floored), at most k limbs
-        const int64_t ns = fp::len(s.ns), gs = s.e - ns;
-        int64_t n = s.e - L2;
-        if (ns == 0 || n <= 0) return fxr{0, 0};
-        if (n > k) n = k;   // (never: |x + x^2/2 + x^3/6| < B^(expm1_top))
-        for (int64_t i = 0; i < n; ++i) {
-            const int64_t at = L2 + i - gs;
-            z[i] = at >= 0 && at < ns ? sd[at] : 0;
-        }
-        while (n && !z[n - 1]) --n;
-        return n ? fxr{L2 + n, uint64_t(n) | (s.ns & fp::sign_bit)} : fxr{0, 0};
-    }
+    if (fp::expm1_tiny(x, leps))   // x + x^2 / 2 + x^3 / 6 on grid L2 - 1, then cut to L2 (section 5; x.e <= 0, x.e - L2 <= k)
+        return xp::tiny_cubic<1>(z, x, L2, k, 6, true);
     // exp(x) on grid L2, then minus 1 (exact): exp's need may exceed expm1's by the leading limbs of the 1
     const int64_t ke = fp::exp_need(x, leps);
     limb *w = static_cast<limb *>(__builtin_alloca(size_t(ke + 2) * 8));
