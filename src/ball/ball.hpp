@@ -473,6 +473,63 @@ inline int64_t sqrt_need(const bx &a, int64_t p) noexcept {
     return detail::exec_plan(detail::unop::sqrt, e, out, z, a, detail::sqrt_plan(a, p));
 }
 
+// ---- prepared forms (refactor R3): one plan for the need and the run ----
+// X_prepare plans the operation once (the midpoint's leps, the result's radius, how it is made) and gives its midpoint's
+// limbs in .need (z's room, as X_need); X with the prepared value runs that plan (z of .need limbs, disjoint from the
+// inputs). The same need and results as X_need and X at p, the plan made once (bench/runs/2026-11-11_cxx_boundary).
+struct prepared {
+    detail::plan q;
+    int64_t need;
+};
+inline prepared add_prepare(const bx &a, const bx &b, int64_t p) noexcept {
+    const detail::plan q = detail::add_plan(a, b.m, b.r, p);
+    return {q, detail::add_need(a, b.m, q)};
+}
+inline prepared sub_prepare(const bx &a, const bx &b, int64_t p) noexcept {
+    const fx nb = detail::neg(b.m);
+    const detail::plan q = detail::add_plan(a, nb, b.r, p);
+    return {q, detail::add_need(a, nb, q)};
+}
+inline prepared mul_prepare(const bx &a, const bx &b, int64_t p) noexcept {
+    const detail::plan q = detail::mul_plan(a, b, p);
+    return {q, detail::need(detail::binop::mul, a, b, q)};
+}
+inline prepared div_prepare(const bx &a, const bx &b, int64_t p) noexcept {
+    const detail::plan q = detail::div_plan(a, b, p);
+    return {q, detail::need(detail::binop::div, a, b, q)};
+}
+inline prepared sqr_prepare(const bx &a, int64_t p) noexcept {
+    const detail::plan q = detail::sqr_plan(a, p);
+    return {q, detail::need(detail::unop::sqr, a, q)};
+}
+inline prepared inv_prepare(const bx &b, int64_t p) noexcept {
+    const detail::plan q = detail::inv_plan(b, p);
+    return {q, detail::need(detail::unop::inv, b, q)};
+}
+inline prepared sqrt_prepare(const bx &a, int64_t p) noexcept {
+    const detail::plan q = detail::sqrt_plan(a, p);
+    return {q, detail::need(detail::unop::sqrt, a, q)};
+}
+inline bxr add(limb *z, const bx &a, const bx &b, const prepared &w) noexcept { return detail::add_exec(z, a, b.m, w.q); }
+inline bxr sub(limb *z, const bx &a, const bx &b, const prepared &w) noexcept {
+    return detail::add_exec(z, a, detail::neg(b.m), w.q);
+}
+[[nodiscard]] inline status mul(const exec &e, bxr &out, limb *z, const bx &a, const bx &b, const prepared &w) noexcept {
+    return detail::exec_plan(detail::binop::mul, e, out, z, a, b, w.q);
+}
+[[nodiscard]] inline status div(const exec &e, bxr &out, limb *z, const bx &a, const bx &b, const prepared &w) noexcept {
+    return detail::exec_plan(detail::binop::div, e, out, z, a, b, w.q);
+}
+[[nodiscard]] inline status sqr(const exec &e, bxr &out, limb *z, const bx &a, const prepared &w) noexcept {
+    return detail::exec_plan(detail::unop::sqr, e, out, z, a, w.q);
+}
+[[nodiscard]] inline status inv(const exec &e, bxr &out, limb *z, const bx &b, const prepared &w) noexcept {
+    return detail::exec_plan(detail::unop::inv, e, out, z, b, w.q);
+}
+[[nodiscard]] inline status sqrt(const exec &e, bxr &out, limb *z, const bx &a, const prepared &w) noexcept {
+    return detail::exec_plan(detail::unop::sqrt, e, out, z, a, w.q);
+}
+
 // ---- signs and comparisons (contract 04: three-valued; never fail) ----
 enum class tri : int8_t { lt = -1, eq = 0, gt = 1, unknown = 2 };
 namespace detail {

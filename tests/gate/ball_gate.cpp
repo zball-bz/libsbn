@@ -7,7 +7,8 @@
 //     R)^2); exact inputs: radius at most |midpoint| 2^-p, and 0 where the fp exactness test holds; no write beyond the
 //     need, the inputs unchanged; the never-fail cases (a divisor ball containing 0, sqrt reaching below 0, +inf radii,
 //     exponents beyond the range) give +inf or a covering radius. Precisions 2 .. 13440 bits (above 200 limbs: the
-//     planned fp paths).
+//     planned fp paths). Each case of the public operations also by its prepared form (X_prepare, X with it; refactor R3):
+//     the same need and bits.
 #include "ball/ball.hpp"
 #include "region/region.hpp"
 #include "support/ball_num.hpp"
@@ -267,6 +268,41 @@ bool contains(op o, const num &x, const num &y, const num &M, const num &Rr) {
     }
 }
 
+// the prepared form (X_prepare, then X with it: refactor R3) against X_need and X: the same need, status, midpoint
+// limbs, exponent and radius, no write beyond the need
+uint64_t prepared_cases = 0;
+void prepared_agrees(op o, const bx &a, const bx &b, int64_t p, int64_t need, const bxr &r, const limb *z) {
+    prepared w{};
+    switch (o) {
+    case ADD: w = add_prepare(a, b, p); break;
+    case SUB: w = sub_prepare(a, b, p); break;
+    case MUL: w = mul_prepare(a, b, p); break;
+    case SQR: w = sqr_prepare(a, p); break;
+    case DIV: w = div_prepare(a, b, p); break;
+    case INV: w = inv_prepare(b, p); break;
+    default: w = sqrt_prepare(a, p); break;
+    }
+    std::vector<limb> z2(size_t(w.need) + 8, 0x5a5a5a5a5a5a5a5aull);
+    bxr r2{};
+    const sbn4::exec e = reg.exec();
+    bool ok = true;
+    switch (o) {
+    case ADD: r2 = add(z2.data(), a, b, w); break;
+    case SUB: r2 = sub(z2.data(), a, b, w); break;
+    case MUL: ok = mul(e, r2, z2.data(), a, b, w).ok(); break;
+    case SQR: ok = sqr(e, r2, z2.data(), a, w).ok(); break;
+    case DIV: ok = div(e, r2, z2.data(), a, b, w).ok(); break;
+    case INV: ok = inv(e, r2, z2.data(), b, w).ok(); break;
+    default: ok = sqrt(e, r2, z2.data(), a, w).ok(); break;
+    }
+    const int64_t n = sbn4::fp::len(r.m.ns);
+    CHECK_MSG(ok && w.need == need && r2.m.ns == r.m.ns && (!n || r2.m.e == r.m.e) && r2.r.m == r.r.m && r2.r.e == r.r.e &&
+                  !std::memcmp(z2.data(), z, size_t(n) * 8),
+              "%s: the prepared form differs (p %lld)", opname[o], (long long)p);
+    for (size_t i = size_t(w.need); i < z2.size(); ++i) CHECK(z2[i] == 0x5a5a5a5a5a5a5a5aull);
+    ++prepared_cases;
+}
+
 void one_case(op o, const ballv &A, const ballv &B, int64_t p) {
     const bx &a = A.b, &b = B.b;
     const int64_t need = need_of(o, a, b, p);
@@ -277,6 +313,7 @@ void one_case(op o, const ballv &A, const ballv &B, int64_t p) {
         CHECK_MSG(false, "%s: status at p %lld", opname[o], (long long)p);
         return;
     }
+    if (!slow_mode) prepared_agrees(o, a, b, p, need, r, z.data());
     ++cases;
     CHECK(A.d == a0 && B.d == b0);
     for (size_t i = size_t(need); i < z.size(); ++i) CHECK_MSG(z[i] == 0x5a5a5a5a5a5a5a5aull, "%s: write beyond need", opname[o]);
@@ -406,7 +443,8 @@ int main() {
         r = add(z.data(), tinyr, huge, 64);
         CHECK(mag_cmp(r.r, huge.r) >= 0);
     }
-    std::printf("ball_gate: %llu cases, %llu points, %.2f s\n", (unsigned long long)cases, (unsigned long long)points,
-                gate::seconds() - t0);
+    std::printf("ball_gate: %llu cases (%llu also by the prepared forms), %llu points, %.2f s\n", (unsigned long long)cases,
+                (unsigned long long)prepared_cases, (unsigned long long)points, gate::seconds() - t0);
+    CHECK(prepared_cases > 1000);
     return gate::finish("ball_gate");
 }

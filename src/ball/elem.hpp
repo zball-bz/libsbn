@@ -22,6 +22,7 @@
 // untouched.
 #pragma once
 #include "ball/ball.hpp"
+#include "series/constant.hpp"
 
 namespace sbn4::ball {
 
@@ -79,5 +80,33 @@ enum class constant : uint8_t { pi, e, log2, zeta3, catalan, gamma };
 const char *constant_name(constant c) noexcept;
 int64_t constant_need(constant c, int64_t p) noexcept;
 [[nodiscard]] status constant_value(const exec &e, bxr &out, limb *z, constant c, int64_t p) noexcept;
+
+// ---- prepared forms (refactor R3): one plan for the need and the run ----
+// X_prepare makes what X_need and X both compute once (the domain or case, the double estimate of the result's and the
+// radius's size, the precision clamped, the midpoint's limbs in .need); X with the prepared value runs it: the same need
+// and results as X_need and X at p (the gates compare them bit for bit). atan2's propagated radius rides along.
+struct fn_prepared {
+    int64_t need;        // the midpoint's limbs (z's room)
+    int64_t p;           // the precision, clamped
+    int64_t tb, rtop;    // the estimate: |f(m)| < 2^tb, the propagated radius below 2^rtop
+    mag R;               // atan2: the propagated radius
+    uint8_t how;         // the case (each function's own)
+    fn f;                // fn_prepare: the function
+    uint8_t reserved[6];
+};
+fn_prepared fn_prepare(fn f, const bx &x, int64_t p) noexcept;
+[[nodiscard]] status fn_call(const exec &e, bxr &out, limb *z, const bx &x, const fn_prepared &) noexcept;
+fn_prepared atan2_prepare(const bx &y, const bx &x, int64_t p) noexcept;
+[[nodiscard]] status atan2(const exec &e, bxr &out, limb *z, const bx &y, const bx &x, const fn_prepared &) noexcept;
+fn_prepared pow_prepare(const bx &x, const bx &y, int64_t p) noexcept;
+[[nodiscard]] status pow(const exec &e, bxr &out, limb *z, const bx &x, const bx &y, const fn_prepared &) noexcept;
+fn_prepared root_prepare(const bx &x, uint64_t n, int64_t p) noexcept;
+[[nodiscard]] status root(const exec &e, bxr &out, limb *z, const bx &x, uint64_t n, const fn_prepared &) noexcept;
+// A constant's plan once: the series query (constant_need's without limits, constant_value's with the exec's room and
+// width) within `limits`; its need is q.limbs, its frame q.frame_bytes, its team q.threads ranks. constant_value with it
+// never fails (e.stack has q.frame_bytes of room, e.team at least q.threads ranks when above 1).
+[[nodiscard]] status constant_prepare(constant c, int64_t p, const series::series_limits &limits,
+                                      series::constant_plan &q) noexcept;
+bxr constant_value(const exec &e, limb *z, const series::constant_plan &q) noexcept;
 
 }  // namespace sbn4::ball
