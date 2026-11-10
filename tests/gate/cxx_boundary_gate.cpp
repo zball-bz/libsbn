@@ -346,24 +346,29 @@ void integer_throws(bool scoped) {
     const Integer a = rand_int(3000), b = rand_int(2900), a2 = rand_int(5999), c = rand_int(1000), d = rand_int(800);
     const std::string t = cx::to_string(rand_int(1000));
     for (int room = 0; room < 2; ++room) {   // the target: the shared zero (a new block), or a block with room
-        Integer r = room ? rand_int(7000) : Integer(), q = room ? rand_int(7000) : Integer();
+        Integer r, q;
         auto same = [&]() -> untouched_test {
             auto sr = std::make_shared<snap>(r), sq = std::make_shared<snap>(q);
             return [&r, &q, sr, sq] { return sr->same(r) && sq->same(q); };
         };
-        each_throw("mul", [&] { cx::mul(r, a, b); }, same);
-        each_throw("sqr", [&] { cx::sqr(r, a); }, same);
-        each_throw("divrem", [&] { (void)cx::divrem(q, r, a2, b); }, same);
-        each_throw("divrem (school)", [&] { (void)cx::divrem(q, r, c, Integer(7)); }, same);
-        each_throw("div", [&] { (void)cx::div(q, a2, b); }, same);
-        each_throw("rem", [&] { (void)cx::rem(r, a2, b); }, same);
-        each_throw("rem (short quotient)", [&] { (void)cx::rem(r, a, b); }, same);
-        each_throw("sqrt", [&] { (void)cx::sqrt(r, a2); }, same);
-        each_throw("gcd", [&] { cx::gcd(r, c, d); }, same);
-        each_throw("from_string", [&] { (void)cx::from_string(r, t); }, same);
-        each_throw("to_string", [&] { (void)cx::to_string(a); }, same);
-        each_throw("a * b", [&] { r = a * b; }, same);
-        each_throw("q = a / b", [&] { q = a2 / b; }, same);
+        // (fresh targets for each operation: one that completed leaves its target with room)
+        auto T = [&](const char *what, const std::function<void()> &f) {
+            r = room ? rand_int(7000) : Integer(), q = room ? rand_int(7000) : Integer();
+            each_throw(what, f, same);
+        };
+        T("mul", [&] { cx::mul(r, a, b); });
+        T("sqr", [&] { cx::sqr(r, a); });
+        T("divrem", [&] { (void)cx::divrem(q, r, a2, b); });
+        T("divrem (school)", [&] { (void)cx::divrem(q, r, c, Integer(7)); });
+        T("div", [&] { (void)cx::div(q, a2, b); });
+        T("rem", [&] { (void)cx::rem(r, a2, b); });
+        T("rem (short quotient)", [&] { (void)cx::rem(r, a, b); });
+        T("sqrt", [&] { (void)cx::sqrt(r, a2); });
+        T("gcd", [&] { cx::gcd(r, c, d); });
+        T("from_string", [&] { (void)cx::from_string(r, t); });
+        T("to_string", [&] { (void)cx::to_string(a); });
+        T("a * b", [&] { r = a * b; });
+        T("q = a / b", [&] { q = a2 / b; });
         (void)scoped;
     }
 }
@@ -382,21 +387,25 @@ void ball_throws() {
     Ball s(0.75);
     s.set_precision(p).add_error_2exp(-p - 8);
     for (int room = 0; room < 2; ++room) {
-        Ball r = room ? ball(2000, p) : Ball();
+        Ball r;
         auto same = [&]() -> untouched_test {
             auto sr = std::make_shared<bsnap>(r);
             return [&r, sr] { return sr->same(r); };
         };
-        each_throw("Ball mul", [&] { cx::mul(r, a, b, p); }, same);
-        each_throw("Ball div", [&] { cx::div(r, a, b, p); }, same);
-        each_throw("Ball sqrt", [&] { cx::sqrt(r, a, p); }, same);
-        each_throw("Ball exp", [&] { cx::apply(r, sbn4::ball::fn::exp, s, p); }, same);
-        each_throw("Ball pow", [&] { cx::pow(r, s, s, p); }, same);
-        each_throw("Ball root", [&] { cx::root(r, a, 3, p); }, same);
-        each_throw("Ball atan2", [&] { cx::atan2(r, a, b, p); }, same);
-        each_throw("Ball add", [&] { cx::add(r, a, b, p); }, same);
-        each_throw("Ball a * b", [&] { r = a * b; }, same);
-        each_throw("Ball constant", [&] { r = Ball::constant(sbn4::ball::constant::pi, 1 << 16); }, same);
+        auto T = [&](const char *what, const std::function<void()> &f) {   // (fresh targets, as integer_throws)
+            r = room ? ball(2000, p) : Ball();
+            each_throw(what, f, same);
+        };
+        T("Ball mul", [&] { cx::mul(r, a, b, p); });
+        T("Ball div", [&] { cx::div(r, a, b, p); });
+        T("Ball sqrt", [&] { cx::sqrt(r, a, p); });
+        T("Ball exp", [&] { cx::apply(r, sbn4::ball::fn::exp, s, p); });
+        T("Ball pow", [&] { cx::pow(r, s, s, p); });
+        T("Ball root", [&] { cx::root(r, a, 3, p); });
+        T("Ball atan2", [&] { cx::atan2(r, a, b, p); });
+        T("Ball add", [&] { cx::add(r, a, b, p); });
+        T("Ball a * b", [&] { r = a * b; });
+        T("Ball constant", [&] { r = Ball::constant(sbn4::ball::constant::pi, 1 << 16); });
     }
 }
 
