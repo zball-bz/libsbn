@@ -25,13 +25,18 @@ constinit thread_local scope *current_scope [[gnu::tls_model("initial-exec")]] =
 alloc_counters &counters() noexcept { return g_counters; }
 
 namespace {
-// alloc_counters::fail_after (a gate's: the throw paths): one relaxed load when it is 0
+// alloc_counters::fail_after (a gate's: the throw paths): checked builds only, one relaxed load when it is 0; native
+// builds have no injector (refactor R3b: their allocation path is the one before R3's read)
+#if SBN4_CHECKED
 inline void injected_failure() {
     if (const uint64_t n = g_counters.fail_after.load(std::memory_order_relaxed)) [[unlikely]] {
         g_counters.fail_after.store(n - 1, std::memory_order_relaxed);
         if (n == 1) throw std::bad_alloc();
     }
 }
+#else
+inline void injected_failure() noexcept {}
+#endif
 }  // namespace
 
 block *block_new(uint64_t limbs) {

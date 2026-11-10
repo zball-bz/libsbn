@@ -6,6 +6,7 @@
 // never on the value stack). A new block holds exactly the limbs its result needs (contract 08: allocated once by the need, never
 // reallocated, never copied); allocation failure throws std::bad_alloc (contract 08 "失败").
 #pragma once
+#include "common/check.hpp"
 #include "common/status.hpp"
 #include "core/word.hpp"
 #include <atomic>
@@ -54,11 +55,15 @@ void scratch_free(void *p) noexcept;
 
 // Counters for the allocation gates (contract 08 "检查": the track_malloc idea): blocks and scratch taken from the heap,
 // the scratch's bytes; blocks freed (checked builds, the sanitizers' included, only: 0 in native, whose free path takes
-// no count; a gate compares blocks - freed around a call: a block that outlives a throw is a leak). fail_after (gates,
-// the throw paths; refactor R3): n > 0 makes the n-th block or scratch allocation from now throw std::bad_alloc, taking
-// nothing (then 0 again).
+// no count; a gate compares blocks - freed around a call: a block that outlives a throw is a leak). fail_after (checked
+// builds only, the sanitizers' included: test machinery, no member and no read in native; gates, the throw paths;
+// refactor R3, R3b): n > 0 makes the n-th block or scratch allocation from now throw std::bad_alloc, taking nothing
+// (then 0 again).
 struct alloc_counters {
-    std::atomic<uint64_t> blocks{0}, scratch{0}, scratch_bytes{0}, freed{0}, fail_after{0};
+    std::atomic<uint64_t> blocks{0}, scratch{0}, scratch_bytes{0}, freed{0};
+#if SBN4_CHECKED
+    std::atomic<uint64_t> fail_after{0};
+#endif
 };
 alloc_counters &counters() noexcept;
 

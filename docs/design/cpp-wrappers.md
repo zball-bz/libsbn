@@ -194,7 +194,8 @@ Boost 文档里的数字（时间比，越小越好）[文档]：
   from_string，divrem 第二块分配失败时第一块也漏；Ball 的每个带 exec 的运算和 `constant`）。现在新块由 `fresh_guard` 管着，提交
   时才交出去。
 - 门禁用的计数（`cxx::counters()`）：`scratch_bytes`（堆 scratch 的字节）、`freed`（释放的块，只在 checked 构建里计，含 ASan；
-  native 的释放路径不加指令）、`fail_after`（门禁让第 n 次块或 scratch 分配抛 `bad_alloc`；为 0 时分配路径多一次 relaxed 读）。
+  native 的释放路径不加指令）、`fail_after`（门禁让第 n 次块或 scratch 分配抛 `bad_alloc`；R3b 起只在 checked 构建里有，含
+  ASan：native 没有这个成员，分配路径不读它，门禁的抛出用例在 native 里跳过）。
 - **Ball 的一个例外：** ball 层跑两次 fp 函数的那些（`fn_call`、`atan2`、`pow`、`root` 的 `run_estimated`：第一次的结果说明估计
   偏高时，在更细的 leps 上再跑一次）可能在第一次成功写了 z 以后，第二次报 insufficient。ball/elem.hpp 写的是"状态时 out 和 z
   不动"，这里不成立（报告里列为问题，没有改 ball 层）。目标块就是 Ball 自己的块、调用又抛了异常时，C++ 层把它设成 [0 ± ∞]

@@ -10,11 +10,12 @@
 //     scope with ample room gives: the scratch is that plan's quote, and its description (algorithm, primes, bits,
 //     transform, columns) is the plan mul_query gives within a region's room; the smallest step's plan (a call on an
 //     empty frame, then its quote: before R3) describes another one there.
-//   throws: every allocation of an operation (its result blocks, its scratch) made to throw in turn (alloc_counters::
-//     fail_after) for Integer and Ball operations, with and without room in the target, with and without a scope: the
-//     targets are untouched (value, block, capacity; a Ball target whose own block the ball layer wrote before its status
-//     is [0 +- inf]: cxx/ball.cpp run_into), and in checked builds (the sanitizers' included) no block outlives the
-//     throw (blocks taken - blocks freed); native builds keep no count of frees.
+//   throws (checked builds only, the sanitizers' included: alloc_counters::fail_after, the fault injector, exists there
+//     alone; refactor R3b): every allocation of an operation (its result blocks, its scratch) made to throw in turn for
+//     Integer and Ball operations, with and without room in the target, with and without a scope: the targets are
+//     untouched (value, block, capacity; a Ball target whose own block the ball layer wrote before its status is
+//     [0 +- inf]: cxx/ball.cpp run_into), and no block outlives the throw (blocks taken - blocks freed). Native builds
+//     skip them and say so.
 #include "api/div.hpp"
 #include "api/gcd.hpp"
 #include "api/mul.hpp"
@@ -38,7 +39,7 @@ using sbn4::cxx::limb;
 namespace cx = sbn4::cxx;
 namespace pl = sbn4::plan;
 gate::rng R(0xb0a4d4);
-uint64_t cases = 0, framed = 0, frameless = 0, throws = 0, unbounded = 0;
+uint64_t cases = 0, framed = 0, frameless = 0;
 sbn4::region reg;
 
 Integer rand_int(size_t n, bool neg = false) {
@@ -48,9 +49,10 @@ Integer rand_int(size_t n, bool neg = false) {
     return Integer::from_limbs(d.data(), n, neg);
 }
 std::vector<limb> mag(const Integer &x) { return std::vector<limb>(x.limbs(), x.limbs() + x.size()); }
-uint64_t live_blocks() { return cx::counters().blocks.load() - cx::counters().freed.load(); }
 
 #if SBN4_CHECKED
+uint64_t throws = 0, unbounded = 0;
+uint64_t live_blocks() { return cx::counters().blocks.load() - cx::counters().freed.load(); }
 uint64_t own_queries(sbn4::detail::query_kind k) {
     uint64_t c[unsigned(sbn4::detail::query_kind::count)];
     sbn4::detail::query_counts(c);
@@ -284,8 +286,9 @@ void plans() {
         }
 }
 
+#if SBN4_CHECKED
 // Every allocation of f made to throw in turn: f(), with fail_after = 1, 2, ... until f completes. On each throw the
-// targets untouched (snapshot() before each try gives the test) and, in checked builds, the blocks alive before
+// targets untouched (snapshot() before each try gives the test) and the blocks alive before
 using untouched_test = std::function<bool()>;
 void each_throw(const char *what, const std::function<void()> &f, const std::function<untouched_test()> &snapshot) {
     auto &c = cx::counters();
@@ -307,12 +310,8 @@ void each_throw(const char *what, const std::function<void()> &f, const std::fun
         }
         ++throws;
         CHECK_MSG(untouched(), "%s: a target changed by a call that threw (allocation %llu)", what, (unsigned long long)k);
-#if SBN4_CHECKED
         CHECK_MSG(live_blocks() == live, "%s: %lld blocks outlive the throw at allocation %llu", what,
                   (long long)(live_blocks() - live), (unsigned long long)k);
-#else
-        (void)live;
-#endif
     }
     CHECK_MSG(false, "%s: still throwing after 15 allocations", what);
 }
@@ -408,6 +407,7 @@ void ball_throws() {
         T("Ball constant", [&] { r = Ball::constant(sbn4::ball::constant::pi, 1 << 16); });
     }
 }
+#endif   // SBN4_CHECKED
 
 }  // namespace
 
@@ -418,17 +418,23 @@ int main() {
     CHECK(reg.create(o).ok());
     frames();
     plans();
+#if SBN4_CHECKED
     integer_throws(false);
     {
         cx::scope sc(reg);
         integer_throws(true);
     }
     ball_throws();
-    std::printf("cxx_boundary_gate: %llu cases (%llu frameless, %llu framed), %llu throws (%s; %llu Ball targets written "
-                "first, left [0 +- inf]), %.2f s\n",
+    std::printf("cxx_boundary_gate: %llu cases (%llu frameless, %llu framed), %llu throws (the blocks counted; %llu Ball "
+                "targets written first, left [0 +- inf]), %.2f s\n",
                 (unsigned long long)cases, (unsigned long long)frameless, (unsigned long long)framed, (unsigned long long)throws,
-                SBN4_CHECKED ? "the blocks counted" : "native: frees not counted", (unsigned long long)unbounded,
-                gate::seconds() - t0);
-    CHECK(framed > 40 && frameless > 40 && throws > 50);
+                (unsigned long long)unbounded, gate::seconds() - t0);
+    CHECK(throws > 50);
+#else
+    std::printf("cxx_boundary_gate: %llu cases (%llu frameless, %llu framed), throw cases skipped (native: the fault "
+                "injector alloc_counters::fail_after exists in checked builds only), %.2f s\n",
+                (unsigned long long)cases, (unsigned long long)frameless, (unsigned long long)framed, gate::seconds() - t0);
+#endif
+    CHECK(framed > 40 && frameless > 40);
     return gate::finish("cxx_boundary_gate");
 }
