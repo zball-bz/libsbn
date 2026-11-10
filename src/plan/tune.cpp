@@ -1485,7 +1485,8 @@ static_assert(fp_ladder_key_hi == uint64_t(core::fp::div_max_limbs) && fp_ladder
 bool fp_ladder(fp_route_op op) { return op == fp_route_op::inv || op == fp_route_op::rsqrt; }
 // The operations whose S kernel competes up to 512 (the grid's end there).
 bool fp_s_end(fp_route_op op) { return op != fp_route_op::mul && op != fp_route_op::sqr; }
-// The first lower level of a ladder's top level at k (plan/fp.cpp: inv n' <= 2n - 2, rsqrt Newton 2n - 3, Halley 3n - 4).
+// The first lower level of a ladder's top level at k (plan/fp_inv.cpp, fp_rsqrt.cpp: inv n' <= 2n - 2, rsqrt Newton
+// 2n - 3, Halley 3n - 4).
 int64_t fp_ladder_below(fp_route_op op, fp_method m, uint64_t k) {
     return m == fp_method::halley ? int64_t(k + 6) / 3 : int64_t(k + (op == fp_route_op::inv ? 3 : 4)) / 2;
 }

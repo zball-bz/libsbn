@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// Division by a one- or two-limb divisor (docs/design/unbalanced.md step 6: the fp layer's short divisors, plan/fp.cpp).
+// Division by a one- or two-limb divisor (docs/design/unbalanced.md step 6: the fp layer's short divisors,
+// plan/fp_inv.cpp, fp_km.cpp).
 // Linear: a 2/1 (one limb), resp. 3/2 (two limbs) division per quotient limb with the divisor's precomputed
 // reciprocal (N. Moller, T. Granlund, "Improved division by invariant integers", IEEE Trans. Computers 60 (2011),
 // algorithms 4, 5, 6). Below the dividend's own limbs (the zero tail: a reciprocal, or a short dividend's quotient)

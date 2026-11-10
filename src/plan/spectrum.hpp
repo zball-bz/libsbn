@@ -5,7 +5,8 @@
 // product's window (api/mulmid.hpp). The PQ16 tier (core/pq16.hpp pq16_forward, pq16_apply: each ring product
 // bit-identical to mul_pq16_cyclic of the same shape). A product longer than the ring folds (plan/fold.hpp, the middle
 // product's fold in plan/mulmid.hpp) where its deficit is at most the ring / fold_deficit_div. Contract 05: the query
-// is pure and quotes exactly; forward and apply never fail. Callers inside the library (the fp ladders, plan/fp.cpp).
+// is pure and quotes exactly; forward and apply never fail. Callers inside the library (the fp ladders,
+// plan/fp_inv.cpp, fp_km.cpp).
 #pragma once
 #include "common/plan_shape.hpp"
 #include "plan/mul.hpp"

@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 322，precondition 342，trap 10，104 个文件。
+合计：invariant 322，precondition 342，trap 10，110 个文件。
 
 ## src/api/fp.hpp
 
@@ -489,36 +489,6 @@
 - precondition: fold geometry
 - precondition: mullo_rows on 2, 4 or 8 ranks within its range
 
-## src/plan/fp.cpp
-
-- invariant: fp cbrt: a plan's frame runs it
-- invariant: fp cbrt: the fresh path fails only where the query does
-- invariant: fp div: Karp-Markstein within the plan's quote
-- invariant: fp div: the fresh path fails only where the query does
-- invariant: fp div: the quotient stays positive
-- invariant: fp inv: a Newton level stays positive
-- invariant: fp inv: the fresh path fails only where the query does
-- invariant: fp inv: the ladder within the plan's quote
-- invariant: fp mul: the middle product within the plan's quote
-- invariant: fp mul: the product within the plan's quote
-- invariant: fp rsqrt: 4 \|F\| within its limbs
-- invariant: fp rsqrt: C within its limbs
-- invariant: fp rsqrt: the Halley correction within w + 2 limbs
-- invariant: fp rsqrt: the fresh path fails only where the query does
-- invariant: fp rsqrt: the ladder within the plan's quote
-- invariant: fp sqrt short: x y within k limbs at grid L2
-- invariant: fp sqrt: Karp-Markstein within the plan's quote
-- invariant: fp sqrt: the extension's correction within w + 2 limbs
-- invariant: fp sqrt: the fresh path fails only where the query does
-- invariant: fp sqrt: the root seed's limbs
-- invariant: fp: the seed at its grid
-- precondition: fp div short: a short divisor
-- precondition: fp div: b of the plan's limbs
-- precondition: fp inv short: a short divisor
-- precondition: fp inv: b of the plan's limbs
-- precondition: fp rsqrt: x of the plan's limbs
-- precondition: fp sqrt: x of the plan's limbs
-
 ## src/plan/fp.hpp
 
 - precondition: fp cbrt: input and leps
@@ -535,6 +505,54 @@
 - precondition: fp sqr: z disjoint from the input
 - precondition: fp sqrt: x > 0 and leps
 - precondition: fp sqrt: z disjoint from the input
+
+## src/plan/fp_cbrt.cpp
+
+- invariant: fp cbrt: a plan's frame runs it
+- invariant: fp cbrt: the fresh path fails only where the query does
+
+## src/plan/fp_inv.cpp
+
+- invariant: fp inv: a Newton level stays positive
+- invariant: fp inv: the fresh path fails only where the query does
+- invariant: fp inv: the ladder within the plan's quote
+- precondition: fp inv short: a short divisor
+- precondition: fp inv: b of the plan's limbs
+
+## src/plan/fp_km.cpp
+
+- invariant: fp div: Karp-Markstein within the plan's quote
+- invariant: fp div: the fresh path fails only where the query does
+- invariant: fp div: the quotient stays positive
+- invariant: fp sqrt: Karp-Markstein within the plan's quote
+- invariant: fp sqrt: the fresh path fails only where the query does
+- precondition: fp div short: a short divisor
+- precondition: fp div: b of the plan's limbs
+- precondition: fp sqrt: x of the plan's limbs
+
+## src/plan/fp_mul.cpp
+
+- invariant: fp mul: the middle product within the plan's quote
+- invariant: fp mul: the product within the plan's quote
+
+## src/plan/fp_parts.hpp
+
+- invariant: fp: the seed at its grid
+
+## src/plan/fp_root.cpp
+
+- invariant: fp sqrt short: x y within k limbs at grid L2
+- invariant: fp sqrt: the extension's correction within w + 2 limbs
+- invariant: fp sqrt: the root seed's limbs
+
+## src/plan/fp_rsqrt.cpp
+
+- invariant: fp rsqrt: 4 \|F\| within its limbs
+- invariant: fp rsqrt: C within its limbs
+- invariant: fp rsqrt: the Halley correction within w + 2 limbs
+- invariant: fp rsqrt: the fresh path fails only where the query does
+- invariant: fp rsqrt: the ladder within the plan's quote
+- precondition: fp rsqrt: x of the plan's limbs
 
 ## src/plan/fpow.cpp
 

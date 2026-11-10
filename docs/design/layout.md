@@ -172,7 +172,7 @@ src/
       format.hpp          fx、fxr、上限（命名空间 sbn4::fp，契约 04 的值类型）
       kernel.hpp          S 级内核 sbn4::core::fp::{add, sub, mul, sqr, div, inv, sqrt, rsqrt}、need/exact、
                           栈界（来自 gen/entries.hpp）、每个运算的分级表
-      short.hpp/.cpp      短除数内核（← plan/fp.cpp 的 fp_inv_short、fp_div_short）
+      short.hpp/.cpp      短除数内核（← plan/fp_inv.cpp 的 fp_inv_short、plan/fp_km.cpp 的 fp_div_short）
       x86_64/             recip_1024.s（← recip_u1024.s）
         gen/              mul.S
       avx512/             addsub.S、div_km.cpp、inv_ifma.cpp（← inv_qv.cpp）、inv_sched.hpp、rsqrt_entry.S（← rsqrt.S）、
@@ -186,6 +186,9 @@ src/
                           fexp_parts_bsplit、fexp_parts_tree、fexp_parts_chunks 四个头文件，自己留实数环的调用）
     fp/                   ← plan/fp.cpp 按运算拆：route.cpp（查询、描述、一次调用）、mul.cpp、inv.cpp（Newton 阶梯）、
                           rsqrt.cpp（Newton、Halley）、km.cpp（div、sqrt 的 Karp–Markstein）、root.cpp（km_root、short_root）
+                          2026-11-11（L4）先在 plan/ 下拆成：fp.cpp（路线、入口、描述）、fp_mul、fp_inv（inv 的 Newton 阶梯和
+                          各阶梯共用的一级）、fp_rsqrt、fp_km（div、sqrt，短除数的除法）、fp_root、fp_cbrt，共用 fp_parts.hpp；
+                          目录随 R4
     avx512/               route_lookup.hpp（← tuning.hpp 的向量查键）
   api/                    每个运算一个头文件；只做转发
   gen/                    entries.hpp

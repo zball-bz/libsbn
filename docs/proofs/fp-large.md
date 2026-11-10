@@ -1,6 +1,6 @@
 # fp 的大尺寸方法：误差界
 
-入口：`src/api/fp.hpp`（带 exec 的 `sbn4::fp::mul`、`sqr`，以后的 inv、rsqrt、div、sqrt），计划层 `src/plan/fp.hpp`、`fp.cpp`。
+入口：`src/api/fp.hpp`（带 exec 的 `sbn4::fp::mul`、`sqr`，以后的 inv、rsqrt、div、sqrt），计划层 `src/plan/fp.hpp`、`fp.cpp`（路线、描述；2026-11-11 起各运算在 `fp_mul.cpp`、`fp_inv.cpp`、`fp_rsqrt.cpp`、`fp_km.cpp`、`fp_root.cpp`、`fp_cbrt.cpp`，共用的在 `fp_parts.hpp`）。
 计划和顺序：`docs/design/fp-large.md`。契约：契约 04 的 fp（|结果 − 精确值| < 2^leps），S 级的证明（`fp-mul.md` 等）在 k ≤ 200
 和路由选 S 级内核的地方原样适用。下面只写 S 级之外的方法。
 
@@ -34,7 +34,7 @@ P = X·B' = A'B'（高位的零不改变积）。
 ### 1.3 共同的部分
 
 - **最高 limb：** 两个最高 limb 非零的数的积最多有一个零 limb 在顶上（`fp-mul.md`"最高 limb"）；z 的最高 limb 为零时
-  n − 1、e − 1，不移位（`fp.cpp` 的 `finish`）。符号：两个操作数符号的异或（平方为正）。
+  n − 1、e − 1，不移位（`fp_parts.hpp` 的 `finish`）。符号：两个操作数符号的异或（平方为正）。
 - **精确条件**（契约 04）：和 S 级相同（`fp::mul_exact`）。成立时是全乘积形状且窗口是整个操作数，full 方法给精确值；
   路由在全乘积形状上不选 middle（`fp_mul_query`），S 级内核本身在精确条件下也精确。
 - **资源：** 自己的缓冲（高半形状 full 的 2k limb；middle 的 2k + k + 1 limb）从 exec 的帧取，每次取都按 64 字节对齐计价

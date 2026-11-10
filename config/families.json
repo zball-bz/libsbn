@@ -132,9 +132,10 @@
     "src/plan/ftrig.*",
     "src/plan/fhyp.*",
     "src/plan/fpow.*",
-    "src/plan/fcompose.hpp"
+    "src/plan/fcompose.hpp",
+    "src/plan/fp_*"
    ],
-   "implementations": "The fp functions above 512 limbs and the composites: Newton / Karp-Markstein routes (fp.cpp), the exp burst engine (one engine for exp, log and trig since the 2026-11-06 dedup, fexp_parts), log, trig and inverse trig, hyperbolic, pow and n-th root."
+   "implementations": "The fp functions above 512 limbs and the composites: Newton / Karp-Markstein routes (fp.cpp and its parts fp_*.cpp), the exp burst engine (one engine for exp, log and trig since the 2026-11-06 dedup, fexp_parts), log, trig and inverse trig, hyperbolic, pow and n-th root."
   },
   {
    "name": "tuning",
