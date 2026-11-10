@@ -182,6 +182,8 @@ src/
                           rsqrt_mid.S（← rsqrt_rsp.S）、rsqrt_chain.S（← rsqrt_engine.S）、sqrt_entry.S
   plan/
     exec、slot、linear、fold、mul、mulmid、div、sqrt、residue、gcd、bdiv、radix*、spectrum、ntt48（查询）、tune、tuning
+    fexp、flog、ftrig、fhyp、fpow（fp 的初等函数）；fexp_parts.hpp（它们共用的部件，2026-11-11 拆成按序包含的 fexp_parts_run、
+                          fexp_parts_bsplit、fexp_parts_tree、fexp_parts_chunks 四个头文件，自己留实数环的调用）
     fp/                   ← plan/fp.cpp 按运算拆：route.cpp（查询、描述、一次调用）、mul.cpp、inv.cpp（Newton 阶梯）、
                           rsqrt.cpp（Newton、Halley）、km.cpp（div、sqrt 的 Karp–Markstein）、root.cpp（km_root、short_root）
     avx512/               route_lookup.hpp（← tuning.hpp 的向量查键）

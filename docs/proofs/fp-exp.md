@@ -518,7 +518,7 @@ limb、拆块的项数少 16 位、不查散列、对的 log 高一个 limb、ke
 
 ## 25. 团队上的块（`run_chunks`、`chunks_part`、`chunk_split`、`part_groups`、`team_one`、`bs_team`、`team_stop`）
 
-（2026-11-06 起：二分、团队分叉、报价和"块分成部分"在 `plan/fexp_parts.hpp` 里只写一份，按环模板化：实数环（exp、log，
+（2026-11-06 起：二分、团队分叉、报价和"块分成部分"在 `plan/fexp_parts.hpp`（2026-11-11 起分在它包含的 `fexp_parts_bsplit.hpp`、`fexp_parts_tree.hpp`、`fexp_parts_chunks.hpp` 里）只写一份，按环模板化：实数环（exp、log，
 `plan/fexp_parts.cpp` 的 `real_ring`）和旋转环（三角，`plan/ftrig.cpp` 的 `rot_ring`）各给分子的类型、叶、单项、合并和因子
 的累乘。下面的名字是通用模板的；`chunk_team` 现在是实数环的 `team_one`。算术与此前逐位相同，见
 `bench/runs/2026-11-06_dedup/README.md`。）

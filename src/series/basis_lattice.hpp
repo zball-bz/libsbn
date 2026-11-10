@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The bases' lattice levels (series/exp_basis.cpp, series/trig_basis.cpp; docs/proofs/fp-exp.md 22): LLL on the vectors
 // (omega c, 2^sigma sum_j c_j v_j) of the basis's values v_j (logs of primes, angles of Gaussian primes), each level's
-// record for Babai's nearest plane (plan/fexp_parts.hpp babai). Internal to the two translation units.
+// record for Babai's nearest plane (plan/fexp_parts_run.hpp babai). Internal to the two translation units.
 #pragma once
 #include "core/word.hpp"
 #include "core/fp/kernel.hpp"

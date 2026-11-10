@@ -3,7 +3,7 @@
 src/ 下每个源文件恰好属于 config/families.json 的一个家族；每个家族写明它按函数、按级有哪些实现，并点出同一函数的
 第二份实现（现在没有）。新文件不归类，构建就失败。
 
-21 个家族，317 个文件。
+21 个家族，321 个文件。
 
 ## infrastructure（20 个文件）
 
@@ -77,11 +77,11 @@ S-tier fp functions to 512 limbs (add / sub, mul / sqr, inv, div, sqrt, rsqrt, c
 
 `core/fp/avx512/addsub.S`, `core/fp/avx512/div_km.cpp`, `core/fp/avx512/gen/div_entry.S`, `core/fp/avx512/gen/ifma_kit.S`, `core/fp/avx512/gen/inv_chain.S`, `core/fp/avx512/gen/inv_entry.S`, `core/fp/avx512/gen/rsqrt_chain.S`, `core/fp/avx512/gen/rsqrt_mid.S`, `core/fp/avx512/gen/sqrt_entry.S`, `core/fp/avx512/inv_ifma.cpp`, `core/fp/avx512/inv_sched.hpp`, `core/fp/avx512/rsqrt_entry.S`, `core/fp/avx512/rsqrt_ifma.S`, `core/fp/avx512/sqrt_block.cpp`, `core/fp/avx512/sqrt_block_digits.hpp`, `core/fp/cbrt.cpp`, `core/fp/exp.cpp`, `core/fp/exp_parts.hpp`, `core/fp/format.hpp`, `core/fp/gen/elem_tables.cpp`, `core/fp/gen/elem_tables.hpp`, `core/fp/gen/trig_tables.cpp`, `core/fp/gen/trig_tables.hpp`, `core/fp/kernel.hpp`, `core/fp/log.cpp`, `core/fp/mul_glue.cpp`, `core/fp/sqrt_km.cpp`, `core/fp/trig.cpp`, `core/fp/x86_64/gen/mul.S`, `core/fp/x86_64/recip_u1024.s`, `core/fp/x86_64/shift_add.s`, `core/fp/x86_64/sqrt_fix.cpp`
 
-## fp routes（15 个文件）
+## fp routes（19 个文件）
 
 The fp functions above 512 limbs and the composites: Newton / Karp-Markstein routes (fp.cpp), the exp burst engine (one engine for exp, log and trig since the 2026-11-06 dedup, fexp_parts), log, trig and inverse trig, hyperbolic, pow and n-th root.
 
-`plan/fcompose.hpp`, `plan/fexp.cpp`, `plan/fexp.hpp`, `plan/fexp_parts.cpp`, `plan/fexp_parts.hpp`, `plan/fhyp.cpp`, `plan/fhyp.hpp`, `plan/flog.cpp`, `plan/flog.hpp`, `plan/fp.cpp`, `plan/fp.hpp`, `plan/fpow.cpp`, `plan/fpow.hpp`, `plan/ftrig.cpp`, `plan/ftrig.hpp`
+`plan/fcompose.hpp`, `plan/fexp.cpp`, `plan/fexp.hpp`, `plan/fexp_parts.cpp`, `plan/fexp_parts.hpp`, `plan/fexp_parts_bsplit.hpp`, `plan/fexp_parts_chunks.hpp`, `plan/fexp_parts_run.hpp`, `plan/fexp_parts_tree.hpp`, `plan/fhyp.cpp`, `plan/fhyp.hpp`, `plan/flog.cpp`, `plan/flog.hpp`, `plan/fp.cpp`, `plan/fp.hpp`, `plan/fpow.cpp`, `plan/fpow.hpp`, `plan/ftrig.cpp`, `plan/ftrig.hpp`
 
 ## tuning（5 个文件）
 

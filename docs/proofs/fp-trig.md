@@ -183,7 +183,7 @@ W = lz + k + 2 = 2 lz + 3 − L2 个小数 limb（先用 max(1 − L2, 2) 个 li
 加 2 lz + 2（§8 的推导；lz ≤ k，否则 size_limit）。约化要 WR = Wd + x.e + 2 个 limb 的 π/2，表外时按 §15 当场算，所以缓冲区按 Wd + 514 准备。
 值（`val`）都截到 cut = Wd + 3 个 limb：每个积、和的相对误差 < B^−(Wd+3)。单位不加说明时指 B^−Wd。
 
-## 11. 复的二分（旋转环：`rot_ring` 的 `leaf`、`merge`，`cchunk`；引擎是 fexp_parts.hpp 的 `bs`）
+## 11. 复的二分（旋转环：`rot_ring` 的 `leaf`、`merge`，`cchunk`；引擎是 fexp_parts_bsplit.hpp 的 `bs`）
 
 exp(i u 2^−sb) 取 N 项：Σ_(n<N) (i u 2^−sb)^n / n! = 1 + (Tr + i Ti)/(Q 2^(sb N))。就是 exp 的二分（fp-exp.md §12）把 u 换成 i u：
 T = T_L Q_R 2^(sb (b−m)) + (i u)^(m−a) T_R，(i u)^n = u^n i^n，n = 2^j 时 i^n 是 i、−1、1，按两部分的交换和符号做，精确。叶子的 Horner
@@ -350,7 +350,7 @@ k1 + k2。每个积按相对 B^−cut 截断，所以绝对误差 < 3 B^−cut |
   70951 项，0 失败，4.6 s；参照 `trig_checks.hpp` 的 inverse_ok（长的 x 在它自己的精度上）。
 - **实测**、**变异**：`bench/runs/2026-11-06_trig_inverse/README.md`。
 
-## 24. 团队上（`run_tchunks`，fexp_parts.hpp 的 `chunks_part`、`bs_team` 在旋转环上，`rot_ring::team_one`、`atan_team`；2026-11-06）
+## 24. 团队上（`run_tchunks`，fexp_parts_chunks.hpp 的 `chunks_part`、fexp_parts_tree.hpp 的 `bs_team` 在旋转环上，`rot_ring::team_one`、`atan_team`；2026-11-06）
 
 主人："then do an optimization pass of multithreading performance of all those transcendental functions"。推导是**本稿新写**，
 需要独立复核。

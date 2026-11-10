@@ -260,7 +260,7 @@ native 全部门通过；asan 的 fp_exp_large_gate 4.77 → 5.3 s，超过 5 s�
 `bench/runs/2026-11-08_balance/README.md` 5。
 
 **做法：**
-- `task_args`（`plan/fexp_parts.hpp`）：e^n（e 的级数按块的树、它的除法、平方链）和余项的级数（`exp_sinh`，参数是 f 在 burst
+- `task_args`（`plan/fexp_parts_bsplit.hpp`）：e^n（e 的级数按块的树、它的除法、平方链）和余项的级数（`exp_sinh`，参数是 f 在 burst
   的 limb 以下的副本 t），各自是 up 的一个因子。在块的列表末尾当作"块"（N = 1、`cspec::ta`），份的规划照常对待：
   时间 `task_time`（按宽度、满载；e 的级数用块的树的 DP），帧 `task_need`（e^n：商的空间 + 除法的帧和 slot 之大；
   余项：开方的帧和 slot 之大，`fp_div_query` / `fp_sqrt_query` 按宽度）。执行时 `real_ring::run_task` 用份自己的缓冲区

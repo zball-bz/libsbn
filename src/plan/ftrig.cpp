@@ -22,7 +22,7 @@ namespace {
 constexpr int64_t MX = core::fp::trig_max_exp;
 int64_t twork(int64_t k, int fn) noexcept { return fn == int(fp_trig_fn::tan) ? 2 * k + 6 : (5 * k) / 4 + 3; }
 constexpr int64_t WT = 3;   // atan's estimate below its depth (the top chunk rounded to 2^-64 from 3 limbs)
-constexpr int64_t WTB = 24;   // with a basis: Babai's levels read up to 24 limbs (plan/fexp_parts.hpp babai)
+constexpr int64_t WTB = 24;   // with a basis: Babai's levels read up to 24 limbs (plan/fexp_parts_run.hpp babai)
 // The chunks' end: the rest below B^-tstop, then the series (measured 2026-11-06 against Wd >> 5 .. 12, README 8: sin,
 // cos, tan Wd >> 7 (exp's burst_stop; >> 8 within 1 %, deeper or shallower 2-20 % slower), atan Wd >> 9 (5-7 % ahead of 7))
 #ifndef TRIG_STOP_SHIFT
@@ -248,7 +248,7 @@ void cmul(run_ctx &r, sval &Ur, sval &Ui, const sval &C, const sval &S, bool bac
     sadd(c, Ui, f, e);
 }
 
-// ---- the rotation ring (sections 11, 24; plan/fexp_parts.hpp's engine): exp's binary splitting with u replaced by
+// ---- the rotation ring (sections 11, 24; fexp_parts_bsplit.hpp's engine): exp's binary splitting with u replaced by
 // i u, T = Tr + i Ti (signed): T = T_L Q_R 2^(sb (b - m)) + (i u)^(m - a) T_R, (i u)^n T_R = u^n (i^n T_R), i^n by the
 // parts' swap and signs (n = 2^j: i, -1, then 1); a chunk's factor (C -+ i S) / D into an acc (Ur + i Ui) / Dn ----
 struct tparts_out {
@@ -733,7 +733,8 @@ status reduce(run_ctx &r, const fx &x, int64_t Wd, limb *v, int &a) noexcept {
     return ok_status();
 }
 
-// ---- the chunks on a team (section 24): fexp_parts.hpp's parts (chunks_part, run_chunks) over the rotation ring ----
+// ---- the chunks on a team (section 24): fexp_parts_chunks.hpp's parts (chunks_part; run_chunks: fexp_parts.hpp)
+// over the rotation ring ----
 #ifndef TRIG_TEAM_SPLIT
 #define TRIG_TEAM_SPLIT 16, 16, 32   // (the top limb's pieces on a team: exp's choice)
 #endif
