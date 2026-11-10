@@ -101,7 +101,7 @@ status epow_value(ctx &c, int64_t Wd, limb n, val &R) noexcept;
 double task_time_real(const geo &g, const tuning &tu, const task_args &a, unsigned w, bool ld, unsigned busy, bool forks) noexcept;   // R = e^n (in c.b.cs; cn, cd, ar, lx, lt, div used)
 
 // The tiny arguments' cubic above the S tier, the one plan-level copy (expm1, log1p: tiny_series below; sin, tan, atan,
-// asin and atan2's small angle: plan/ftrig.cpp's tiny3; docs/proofs/fp-exp.md 14, fp-log.md 14, fp-trig.md 16): z = x + sq
+// asin and atan2's small angle: ftrig_sct.inc's tiny3; docs/proofs/fp-exp.md 14, fp-log.md 14, fp-trig.md 16): z = x + sq
 // x^2 / 2 + (plus ? x^3 : -x^3) / d3 (sq -1, 0 or 1) for tiny x (|x| < 1, x.e - L2 <= k) on grid G = L2 - 1 by integers:
 // acc (n + 2 limbs, n = x.e - G + 1) takes |x|, then the terms' magnitudes added or subtracted by their signs against
 // x's (x^2 / 2 < |x| / 2: no borrow out); the products exact on the slot (c.b.prod, 2 nt limbs) with x cut to its top nt

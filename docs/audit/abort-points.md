@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 322，precondition 342，trap 10，117 个文件。
+合计：invariant 322，precondition 342，trap 10，123 个文件。
 
 ## src/api/fp.hpp
 
@@ -574,22 +574,10 @@
 
 ## src/plan/ftrig.cpp
 
-- invariant: fp trig: T within its room
-- invariant: fp trig: a leaf within its rooms
-- invariant: fp trig: a leaf's T within its room
 - invariant: fp trig: a plan's frame runs it (×2)
 - invariant: fp trig: an angle
-- invariant: fp trig: an angle below 4
 - invariant: fp trig: an angle's frame
-- invariant: fp trig: atan's copies within s and sh
-- invariant: fp trig: atan's estimate below B^-D0
-- invariant: fp trig: tan's denominator nonzero (×2)
-- invariant: fp trig: the chunks within their array
-- invariant: fp trig: the quotient's estimate not above q
-- invariant: fp trig: the residual below 1
-- invariant: fp trig: the rotated vector in the right half plane
 - invariant: fp trig: the working limbs within the plan's
-- invariant: fp trig: the working limbs within the plan's (atan2's tiny bound, section 22)
 - precondition: fp atan2: an atan2 plan
 - precondition: fp trig: an angle's integers
 - precondition: fp trig: atan2 on fp_atan2_fresh
@@ -608,6 +596,36 @@
 - precondition: fp sin: input and leps (×2)
 - precondition: fp tan: an open basis
 - precondition: fp tan: input and leps (×2)
+
+## src/plan/ftrig_atan.inc
+
+- invariant: fp trig: an angle below 4
+- invariant: fp trig: atan's estimate below B^-D0
+
+## src/plan/ftrig_basis.inc
+
+- invariant: fp trig: the residual below 1
+- invariant: fp trig: the rotated vector in the right half plane
+
+## src/plan/ftrig_burst.inc
+
+- invariant: fp trig: atan's copies within s and sh
+- invariant: fp trig: the chunks within their array
+- invariant: fp trig: the quotient's estimate not above q
+
+## src/plan/ftrig_inverse.inc
+
+- invariant: fp trig: the working limbs within the plan's (atan2's tiny bound, section 22)
+
+## src/plan/ftrig_ring.inc
+
+- invariant: fp trig: T within its room
+- invariant: fp trig: a leaf within its rooms
+- invariant: fp trig: a leaf's T within its room
+
+## src/plan/ftrig_sct.inc
+
+- invariant: fp trig: tan's denominator nonzero (×2)
 
 ## src/plan/gcd.cpp
 

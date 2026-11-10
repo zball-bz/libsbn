@@ -1,6 +1,6 @@
 # fp sin、cos、tan、atan、asin、acos、atan2：误差界
 
-内核：`src/core/fp/trig.cpp`（S 层，k ≤ 504）；计划层 `src/plan/ftrig.cpp`（k > 504：sin、cos、tan、atan，§10–16；三角基 §17–20，`src/series/trig_basis.cpp`；asin、acos、atan2 §21–23）。表：`src/core/fp/gen/trig_tables.hpp`（`tools/gen_fp_trig_tables.py`），每项是精确的下
+内核：`src/core/fp/trig.cpp`（S 层，k ≤ 504）；计划层 `src/plan/ftrig.cpp`（2026-11-11 起一个翻译单元分成按序包含的几部分：`ftrig_ring.inc` 旋转环，`ftrig_atan.inc` atan 的读数，`ftrig_burst.inc` 约化、团队上的块、exp(it)，`ftrig_sct.inc` sin、cos、tan 和 tiny，`ftrig_basis.inc` 带基，`ftrig_inverse.inc` asin、acos、atan2；k > 504：sin、cos、tan、atan，§10–16；三角基 §17–20，`src/series/trig_basis.cpp`；asin、acos、atan2 §21–23）。表：`src/core/fp/gen/trig_tables.hpp`（`tools/gen_fp_trig_tables.py`），每项是精确的下
 取整：π/4、2/π 各 1040 limb，atan(2^−i)（i ≤ 320）520 limb，tan 的系数 T_j 32 limb；log 的 `inv_odd`（elem_tables）。级数：
 `src/core/fp/exp_parts.hpp` 的 `series_rect2<Alt>`、`series_odd<Alt>`。设计：`docs/design/functions.md` 4.4、4.5。实测：
 `bench/runs/2026-11-05_trig/README.md`。门：`tests/gate/fp_trig_gate.cpp`（参照 `tests/support/trig_ref.hpp`）。

@@ -184,7 +184,8 @@ src/
     exec、slot、linear、fold、mul、mulmid、div、sqrt、residue、gcd、bdiv、radix*、spectrum、ntt48（查询）、tune、tuning
     gcd.cpp 和按序包含的同一翻译单元的部分（2026-11-11，R5）：gcd_recursion、gcd_engine（HGCD）、gcd_ext、gcd_jacobi.inc
     fexp、flog、ftrig、fhyp、fpow（fp 的初等函数）；fexp_parts.hpp（它们共用的部件，2026-11-11 拆成按序包含的 fexp_parts_run、
-                          fexp_parts_bsplit、fexp_parts_tree、fexp_parts_chunks 四个头文件，自己留实数环的调用）
+                          fexp_parts_bsplit、fexp_parts_tree、fexp_parts_chunks 四个头文件，自己留实数环的调用）；ftrig.cpp 和按序
+                          包含的同一翻译单元的部分（R5）：ftrig_ring、ftrig_atan、ftrig_burst、ftrig_sct、ftrig_basis、ftrig_inverse.inc
     fp/                   ← plan/fp.cpp 按运算拆：route.cpp（查询、描述、一次调用）、mul.cpp、inv.cpp（Newton 阶梯）、
                           rsqrt.cpp（Newton、Halley）、km.cpp（div、sqrt 的 Karp–Markstein）、root.cpp（km_root、short_root）
                           2026-11-11（L4）先在 plan/ 下拆成：fp.cpp（路线、入口、描述）、fp_mul、fp_inv（inv 的 Newton 阶梯和

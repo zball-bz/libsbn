@@ -12,7 +12,7 @@ namespace fparts {
 
 // ---- the binary splitting of exp(u 2^-sb) (docs/proofs/fp-exp.md 12, 25; fp-trig.md 11, 24), one engine over a ring R:
 // the real ring (exp, log: exp(u 2^-sb) - 1 = T / (Q 2^(sb N)), plan/fexp_parts.cpp) or the rotation ring (sin .. atan2:
-// exp(i u 2^-sb) - 1 = (Tr + i Ti) / (Q 2^(sb N)), plan/ftrig.cpp). The ring gives the numerator's type and what
+// exp(i u 2^-sb) - 1 = (Tr + i Ti) / (Q 2^(sb N)), plan/ftrig_ring.inc). The ring gives the numerator's type and what
 // differs: T (one value, or a signed pair), NT its values, NW the leaf's work buffers, JMIN a forked node's least split
 // exponent (the rotation's merge has no i^n from n = 4 on), tl_extra a pending left T's room past q + sb n bits, rooms /
 // at (T on consecutive rooms, on the work buffers), leaf, single (one term), merge (T = T_L Q_R 2^(sb n_R) + (i) u^n_L
