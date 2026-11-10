@@ -241,3 +241,117 @@ Integer 的每个运算（过程式、运算符、`a = a op b`、`a op= b`、`a 
 - 这个目录：`plans.cpp`（计划的调查）、`scope_ab.cpp`、`pilot_ab.cpp`、`ball_ab.cpp`、`layer_ab.cpp`（计时程序）、`ab_run.py`、
   `summarize.py`、`gap_probe.cpp`、`ident.cpp`、`probe.sh`、`mutate.sh`、`bh_run.sh`；输出 `plans.txt`、`scope_table.md`、`ball_table.md`、
   `gap_probe.txt`、`ident_outputs.txt`、`mutate.txt`、`bh_runs.txt`、`bh_cmp.txt`、`ab/`（每组的原始输出、种子、锁频、quiet、report.md）。
+
+## 12. R3b：注入器只在 checked 构建里；`mul k4 radius fresh` 那一行（2026-11-11）
+
+- **提交（`refactor`）：** bfe18b26（A：`fail_after` 只在 checked 构建）、9942a430（B：分配计数不用加锁指令、`run()` 的第一次调用
+  直接初始化状态、`scratch_new` 不内联）、本节所在的提交（记录）。
+- **库：** 旧 = 5b22b108（`git archive` 的树在 build/scratch 里构建，归档 7d2d7268）；R3 = a2f39fcb（归档 3c7ea9f1，就是 §4–§8 测的那个）；
+  中间版 d8ce9e54（R3 + A + 计数不加锁）、65692125（再加 `run()`；它的 ball.cpp.o 和最终版逐字节相同）；最终 21ade909（9942a430）。
+  二进制、scratch 树测完都删了，只留身份（各组的 `arms.json`）。
+- **计时：** 同 §4：`ab_run.py`，配对随机布局、5 轮，CPU 3 锁在 4.55 GHz，计时程序按臂对着自己那棵树编译；一行偏离 ≥ 3 % 且
+  |t| ≥ 2.78 才标。新计时程序 `r3b_ab.cpp`：mul、div × k 1、2、4、16 × 精确、末 8 位的半径 × 四种写法：proc（`mul(r, a, b, p)`，
+  目标有余量）、fresh（`Ball t; mul(t, a, b, p)`：§4 标出的那一列）、newval（`Ball t = a * b`：简报说的"新值"）、oper（`r = a * b`，
+  目标有余量）；`r3b_ab 0 CASE ITERS` 只跑一个用例（perf、栈扫描用）。
+
+### 12.1 甲：`fail_after` 只在 checked 构建里
+
+- `alloc_counters::fail_after` 只在 `SBN4_CHECKED` 下有（sanitizer 变体都是 checked 构建）；native 的 `injected_failure()` 是空函数。
+  cxx_boundary_gate 的抛出用例只在 checked、asan 里跑（95 次抛出，和 R3 一样），native 跳过并打印
+  `throw cases skipped (native: the fault injector alloc_counters::fail_after exists in checked builds only)`。
+- **证明**（`native_alloc.py`：每个修订的 src/cxx/integer.cpp 用 native 库的同一条命令编译，比较 `block_new`、`scratch_new` 的指令和
+  重定位，地址去掉）。`native_alloc_bfe18b26.txt`：`block_new` 和 5b22b108 的**逐条相同**；`scratch_new` 比 5b22b108 只多 R3 的
+  `scratch_bytes`（一条 `lock addq`）；`g_counters` 32 B（4 个计数），没有一条重定位指向 `fail_after`（偏移 32，`.bss+0x1c`）。
+  a2f39fcb 有 4 条。`native_alloc_9942a430.txt`（乙改了计数以后）：`block_new` = 5b22b108 的去掉 `lock` 前缀，`scratch_new` =
+  5b22b108 的去掉 `lock` 再加不加锁的 `scratch_bytes`，仍然没有 `fail_after`。
+- **丢掉的 native 覆盖：** native 以前也跑这 95 次抛出，只核对目标不变（native 不计释放，本来就不查泄漏）。现在这部分只在 checked、
+  asan 里跑（同一份源码，`-DSBN4_CHECKED=1`）；native 编译出来的抛出路径（`fresh_guard`、Ball 写过自己块以后的 [0 ± ∞]）不再有门禁
+  直接跑。别的门不用 `fail_after`。
+- **顺带看到的：** R3 的那次读让 native 的 `scratch_new` 留在外面（一个副本，14 处 `call`）；去掉读以后它内联回 14 个调用点
+  （5b22b108 也是内联的），而 4 limb 的 Integer 乘积因此慢了 3.4–4.7 %（§12.2 末）。所以乙给它加了 `[[gnu::noinline]]`：函数体就是
+  上面证明的那个，调用点和 R3 一样。
+
+### 12.2 乙：`Ball t; mul(t, a, b, p)`，k = 4，带半径
+
+**原因。** 两个，都在 src/cxx。(1) `block_new` 用 `fetch_add(1, relaxed)` 计块，x86 上是 `lock incq`：加锁的读改写要等它前面的所有指令
+退休、store 缓冲排空才执行。R3 的预备形式（`ball::mul_prepare`）在按 need 分配块**之前**就算好结果的半径（double-double 的乘加链），
+于是这条链的延迟整段落在新值路径上；R3 以前 `mul_need` 不算半径（编译器删掉了），半径在分配之后的 `ball::mul` 里和乘法重叠。目标有
+余量时不分配、没有锁，所以 proc 一列不受影响，精确输入没有长链也不受影响。证据（`lock_probe.txt`，默认布局，时钟没锁）：只去掉锁
+（r3-nolock）这一行 37.5 → 34.4 ns（旧 35.6），旧库去掉锁 35.3（不变）；锁保留、先 `mul_need` 分配再 `mul_prepare`（r3-early，规划两次，
+只是探针）新值比有余量多 2.7 ns（旧 4.1，R3 6.9）；perf：R3 新值 191.7 周期对旧 179.8，指令反而少（715 对 780），去掉锁 173.4。
+(2) `run()` 先声明 `status st{}`、在两个分支里各赋值一次：内联的调用被生成两份，状态再用 8、4、2、1 字节、奇数偏移的 mov 拷进 `st`；
+进程的栈对齐（ASLR，16 字节一档）四档里有一档，那条 8 字节读跨 64 字节缓存行、又紧跟在它要读的 store 之后，这样的进程里 k = 2 那一行
+慢 15 %。IBS（`ibs_r3b_lock.txt`，d8ce9e54，栈偏移 48）：`DcMisAcc` 的样本落在 `movq 0x9(%rsp)`（8 个）、`vmovups %xmm0,0xa(%rsp)`
+（8 个，`ok_status()` 的清零）、`vmovups 0xc8(%rsp)`（3 个，预备计划的 `rad`）；其他三档 0–4 个。关 ASLR 逐档移栈（`lock_probe.txt` 第 3 节，
+k = 2）：R3 在 2 档 38.5、其余 32.2–32.6；只去掉锁 2 档 34.9–35.2、其余 30.3–30.5；只改 `run()`（r3-direct）各档 31.4–31.6（平，但锁还在）；
+最终版 29.7–30.1；旧库 29.5–30.1。
+
+**修正（9942a430，都在 src/cxx）：** 计数（blocks、scratch、scratch_bytes、freed）改成 relaxed 的 load 加 store，不用加锁指令：单线程
+精确（门禁都是单线程），多个线程同时分配可能少计（block.hpp、integer.cpp 的注释写明）；`run()` 的第一次调用只有一处、返回的状态直接
+初始化 `st`（Ball 的 `cxx::mul` 0x74e → 0x58f 字节，内联的调用只剩一份）；`scratch_new` 不内联（见 §12.1 末）。值不变（§12.3）。
+
+**对 5b22b108（新 / 旧，每次运行 5 轮配对比的中位数）：**
+
+| 行 | R3（§4） | 只去掉锁 d8ce9e54 | 最终版 |
+|---|---|---|---|
+| mul k4 radius fresh（ball_ab） | 1.064 / 1.065 | 0.993 / 0.989 | **0.960 / 0.973** |
+| mul k4 radius fresh（r3b_ab） | | 1.063 / 0.987 | **0.974 / 0.970 / 0.949** |
+| mul k2 radius fresh（ball_ab） | 1.027 / 1.034 | 1.051 / 1.036（标 SLOWER，t 10.9） | 1.009 / 1.011 |
+| mul k2 radius fresh（r3b_ab） | | 1.040 / 1.016 | 1.007 / 0.999 / 0.984 |
+| 全部用例（ball_ab / r3b_ab） | | | 0.932 / 0.929；0.817 / 0.807 / 0.810 |
+
+- 最终版五次运行（ball_ab 两次、r3b_ab 三次；第三次 r3b_ab 用 21ade909，前四次用 65692125，两者的 ball.cpp.o 相同）**没有一行标 SLOWER**，
+  也没有一行在两次里都过 3 %。偏离 ≥ 3 % 的只有 ball1 的 `div k4 radius layer` 1.061、`needcall` 1.050、`exp k16 radius layer` 1.033
+  （t ≤ 1.7；层本身没动，ball2 里 0.94–0.99）。全表：`r3b_ball_table.md`（ball_ab 两次）、`r3b_table.md`（r3b_ab 三次）；只去掉锁的：
+  `r3b_lock_ball_table.md`、`r3b_lock_table.md`。
+- 邻近的行（k 1、2、4、16，精确和半径，fresh / newval / proc / oper）：fresh 一列 mul 0.78–1.01、div 0.83–0.99；newval（简报说的
+  `Ball x = a * b`；R3 的 k = 4 半径在 `lock_probe.txt` 里 38.7 对旧 41.9 ns，本来就不慢）mul 0.60–0.86、div 0.77–0.95；proc mul 0.82–0.94（R3 0.86–1.00：`run()` 的状态不再拷贝）；
+  oper 0.49–0.91。
+- **只看乙的效果**（R3 → 最终版，r3b_ab，`ab/r3b_fix`）：这一行 0.888，k = 2 0.918，k = 1 0.950，全部 0.966，没有一行变慢；只去掉锁
+  （`ab/r3b_lock_fix`）这一行 0.906。
+
+**Integer（pilot_ab，2026-11-06 的语句，1 .. 128 limb），损失有没有搬家：**
+
+- 第一版（65692125，`scratch_new` 内联）对 R3（`ab/r3b_inl_pilotfix1`、`2`）：`c = a * b`、`mul(c, a, b)` 在 n = 4（有无作用域）
+  1.033–1.071，两次都标 SLOWER（12.0 → 12.4 ns）。逐步拆开（`ab/r3b_attr_*`，各一次）：R3 → 甲 1.034–1.047（标），甲 → 去锁
+  0.997–1.001，去锁 → `run()` 0.995–1.000，R3 → 甲 + `scratch_new` 不内联 0.999–1.001。是甲让 `scratch_new` 内联到了 Integer 的
+  `mul` 里（见 §12.1）。
+- 最终版对 R3（`ab/r3b_pilotfix1`、`2`）：没有一行标；全部 0.989 / 1.002；n = 4 的乘积 1.013–1.020（两次，3 % 线以下）。
+- 最终版对 5b22b108（`ab/r3b_pilot1` .. `4`）：没有一行标；全部 1.003 / 1.001 / 0.996 / 0.996。第二次里 n = 16 的乘积 1.15–1.30（t 2.4，
+  没标：新臂 5 个布局里 3 个 50–57 ns、2 个 44 ns），第三、四次 1.003–1.017，没有留下来。§1.2 里 R3 对旧的家族比（`c = a * b` 0.986 /
+  0.985 等）和今天的（1.009–1.012）差 1–2 %，两边今天对 R3 的直接比较是 1.00 左右：会话之间的漂移。
+
+### 12.3 结果逐位相同
+
+`probe.sh`（ident.cpp：Integer、Ball 的过程式、运算符、别名、临时量；没有作用域、1 GiB、2 MiB 作用域），旧 = a2f39fcb（归档 3c7ea9f1），
+新 = 9942a430：**11508 行，0 行不同**，两边输出的 sha256 都是 c12b9723…，和 §6 相同（`r3b_ident.txt`）。
+
+### 12.4 门禁
+
+`tools/build.py check` 在 9942a430 上（`r3b_check.txt`）：native、checked、asan **各 97 个门全过**。cxx_boundary_gate：native 207 个用例、
+抛出用例跳过（0.16 s）；checked 207 个用例 + 95 次抛出（0.16 s）；asan 同上（0.36 s）。ball_elem_gate native 3.92 s（上限 5 s，和 R3 一样）。
+
+### 12.5 文件和命令
+
+- 新的脚本：`r3b_ab.cpp`（计时程序）、`native_alloc.py`（§12.1 的证明：`flock … taskset -c 2-5 python3 -B native_alloc.py REV`）、
+  `lock_probe.py`（§12.2 的变体、perf、栈扫描：`flock … taskset -c 2-5 python3 -B lock_probe.py OLD_TREE OLD.a R3_TREE R3.a OUT`）；
+  `summarize.py` 加了 `r3b` 模式。
+- 输出：`native_alloc_bfe18b26.txt`、`native_alloc_9942a430.txt`、`lock_probe.txt`、`lock_probe_raw.json`、`ibs_r3b_lock.txt`、
+  `r3b_ident.txt`、`r3b_ball_table.md`、`r3b_table.md`、`r3b_lock_ball_table.md`、`r3b_lock_table.md`；`ab/r3b_*`（最终版：ball1、ball2、
+  mul1 .. mul3、fix、pilot1 .. pilot4、pilotfix1、2）、`ab/r3b_lock_*`（只去掉锁）、`ab/r3b_inl_*`（`scratch_new` 内联时的 pilot）、
+  `ab/r3b_attr_*`（Integer 4 limb 乘积的逐步拆分）。
+- A/B 命令同 §4，例如
+  ```
+  flock … taskset -c 2-5 python3 -B ab_run.py link build/ab/r3b_mul1 r3b_ab.cpp OLD_TREE OLD.a /home/dev/bigint/libsbn_v4 NEW.a
+  python3 -B ab_run.py time build/ab/r3b_mul1 --cpus 3 --reps 7
+  python3 -B summarize.py r3b ab/r3b_mul1 ab/r3b_mul2 ab/r3b_mul3 > r3b_table.md
+  ```
+
+### 12.6 留给监督 / 主人
+
+- **计数不再是原子加：** 多线程同时分配可能少计。另一种做法是像 `fail_after` 一样只在 checked 构建里有计数（native 就没有进程状态，
+  但 native 的门禁不再核对分配次数）。这次没这样做，因为会丢掉 native 的 cxx_integer_gate、cxx_ball_gate、cxx_boundary_gate 的计数核对。
+- **`ball::prepared` 的布局：** `plan::rad`（16 B 的 `mag`）在偏移 8，C++ 层整块读它时 16 字节的读在四档栈对齐之一跨缓存行（IBS 看到
+  3 个样本；最终版的栈扫描里看不出影响）。布局是 ball 层的（契约 05 "无填充"），没动。
+- **`status` 的拷贝：** 1 字节的 code、1 字节填充、1 字节的 subject……让编译器拷贝时用奇数偏移。`status st{}; … st = f(…)` 的写法在
+  src/cxx 以外没有查。

@@ -1,0 +1,72 @@
+1. median ns per call over 6 processes per variant (CPU 3, ASLR on, clock not pinned)
+case                             old  old-nolock          r3   r3-nolock    r3-early   r3-direct         r3b
+mul k4 radius fresh            35.60       35.32       37.52       34.38       37.36       37.16       33.63
+mul k4 radius proc             31.50       32.02       30.66       30.46       34.68       29.91       29.81
+mul k4 radius newval           41.93       40.49       38.72       35.59       38.43       37.95       34.73
+mul k2 radius fresh            30.07       30.23       32.44       30.38       33.45       31.51       30.06
+mul k2 radius proc             27.66       27.68       25.22       24.99       29.77       24.21       24.15
+mul k4 exact fresh             28.05       25.89       24.03       23.49       29.07       23.85       22.71
+div k4 radius fresh            84.71       82.12       76.63       74.46       71.39       71.49       73.20
+div k4 radius proc             77.21       77.10       66.36       66.82       66.29       66.09       70.19
+
+2. perf stat per call (the setup included: 65536 warm calls and the operands)
+mul k4 radius fresh      old        cycles 179.75  instructions 780.15  ls_bad_status2.stli_other 2.37  ls_misal_loads.ma64 0.29
+mul k4 radius proc       old        cycles 162.58  instructions 706.40  ls_bad_status2.stli_other 2.13  ls_misal_loads.ma64 0.29
+mul k4 radius fresh      r3         cycles 191.67  instructions 715.15  ls_bad_status2.stli_other 3.87  ls_misal_loads.ma64 0.32
+mul k4 radius proc       r3         cycles 160.88  instructions 638.40  ls_bad_status2.stli_other 3.07  ls_misal_loads.ma64 9.57
+mul k4 radius fresh      r3-nolock  cycles 173.35  instructions 715.15  ls_bad_status2.stli_other 3.43  ls_misal_loads.ma64 0.27
+mul k4 radius proc       r3-nolock  cycles 153.97  instructions 638.40  ls_bad_status2.stli_other 4.77  ls_misal_loads.ma64 0.25
+mul k4 radius fresh      r3-direct  cycles 189.15  instructions 704.15  ls_bad_status2.stli_other 1.72  ls_misal_loads.ma64 0.27
+mul k4 radius proc       r3-direct  cycles 151.20  instructions 626.40  ls_bad_status2.stli_other 1.97  ls_misal_loads.ma64 0.25
+mul k4 radius fresh      r3b        cycles 170.93  instructions 701.15  ls_bad_status2.stli_other 1.72  ls_misal_loads.ma64 0.29
+mul k4 radius proc       r3b        cycles 151.05  instructions 626.40  ls_bad_status2.stli_other 1.97  ls_misal_loads.ma64 0.25
+
+3. ASLR off, the stack moved by PAD bytes of environment: ns per call
+mul k2 radius fresh
+  pad         old  old-nolock          r3   r3-nolock    r3-early   r3-direct         r3b
+    0       30.00       29.98       38.52       30.39       33.31       31.58       29.67
+   16       30.05       29.99       32.40       30.39       33.32       31.47       29.97
+   32       29.46       29.55       32.23       30.34       32.48       31.43       30.07
+   48       30.14       30.00       32.60       35.18       33.13       31.42       29.93
+   64       29.98       30.05       38.50       30.39       33.18       31.47       29.95
+   80       30.03       29.98       32.41       30.38       33.26       31.45       29.96
+   96       29.95       30.15       32.21       30.50       33.37       31.38       30.00
+  112       30.11       30.17       32.20       34.91       33.46       31.61       30.13
+ mean       29.97       29.98       33.88       31.56       33.19       31.48       29.96
+  max       30.14       30.17       38.52       35.18       33.46       31.61       30.13
+mul k4 radius fresh
+  pad         old  old-nolock          r3   r3-nolock    r3-early   r3-direct         r3b
+    0       34.41       34.37       38.78       34.31       37.55       37.40       33.64
+   16       35.60       35.43       37.57       34.44       37.36       36.38       33.30
+   32       35.14       43.69       37.61       34.32       37.43       37.23       33.71
+   48       35.68       35.43       37.51       35.67       37.09       37.17       33.59
+   64       35.39       35.58       38.57       34.27       37.23       37.16       33.57
+   80       35.45       35.37       37.51       34.56       37.27       37.32       33.53
+   96       35.44       35.51       37.56       34.25       37.41       37.19       33.86
+  112       35.69       35.35       37.49       35.52       37.28       37.14       33.64
+ mean       35.35       36.34       37.82       34.67       37.33       37.12       33.60
+  max       35.69       43.69       38.78       35.67       37.55       37.40       33.86
+mul k2 radius proc
+  pad         old  old-nolock          r3   r3-nolock    r3-early   r3-direct         r3b
+    0       27.58       27.58       24.92       24.96       29.80       24.21       24.42
+   16       27.57       27.85       25.04       24.99       29.68       24.13       24.27
+   32       27.66       27.60       24.91       25.09       29.47       23.98       24.71
+   48       27.59       27.56       25.16       25.01       29.69       24.15       24.22
+   64       27.56       27.61       25.02       25.00       29.86       24.16       24.23
+   80       27.61       27.82       24.89       24.97       29.63       24.15       24.21
+   96       27.68       27.67       24.94       25.18       29.63       24.18       24.22
+  112       27.27       27.38       25.05       24.85       29.55       23.92       24.03
+ mean       27.56       27.63       24.99       25.01       29.66       24.11       24.29
+  max       27.68       27.85       25.16       25.18       29.86       24.21       24.71
+div k2 radius fresh
+  pad         old  old-nolock          r3   r3-nolock    r3-early   r3-direct         r3b
+    0       60.50       59.52       52.43       51.38       52.46       52.30       52.41
+   16       60.41       59.56       52.31       51.39       52.39       52.12       52.62
+   32       60.33       59.55       52.24       51.22       52.26       52.15       52.52
+   48       60.41       59.46       52.15       51.34       52.27       52.23       51.95
+   64       60.36       59.45       52.38       51.33       52.26       52.23       52.26
+   80       60.38       59.45       52.20       51.37       52.35       52.24       52.44
+   96       60.55       59.40       52.24       51.31       52.36       52.17       52.42
+  112       60.35       59.46       52.09       51.36       52.21       52.17       52.33
+ mean       60.41       59.48       52.26       51.34       52.32       52.20       52.37
+  max       60.55       59.56       52.43       51.39       52.46       52.30       52.62

@@ -1,0 +1,21 @@
+# R3b §12.2: AMD IBS op samples (perf record --raw-samples -e ibs_op/cnt_ctl=1/ -c 20011, perf report -D: IbsOpRip of
+# the ops with DcMisAcc 1), binary: r3b_ab.cpp linked with d8ce9e54 (R3 + item 1 + counters without lock; default
+# layout), case "mul k2 radius fresh", 2000000 calls, CPU 3, ASLR off (setarch -R), the stack moved by an environment
+# variable of PAD bytes (env -i PATH=/usr/bin:/bin PAD=x...). Load address 0x555555554000; the instruction at each RIP.
+
+pad 0: misaligned-access samples 4
+     3  11c0f0f:      	vmovups	%ymm0, 0x50(%rsp)  <sbn4::cxx::mul(sbn4::cxx::Ball&, sbn4::cxx::Ball const&, sbn4::cxx::Ball const&, long)>:
+     1  11c143b:      	vmovups	%xmm0, 0x10(%rcx)  <sbn4::cxx::mul(sbn4::cxx::Ball&, sbn4::cxx::Ball const&, sbn4::cxx::Ball const&, long)>:
+
+pad 16: misaligned-access samples 1
+     1  11c0dc8:      	vmovups	%xmm0, 0x128(%rsp)  <sbn4::cxx::mul(sbn4::cxx::Ball&, sbn4::cxx::Ball const&, sbn4::cxx::Ball const&, long)>:
+
+pad 32: misaligned-access samples 0
+
+pad 48: misaligned-access samples 20
+     8  11c1183:      	movq	0x9(%rsp), %rax  <sbn4::cxx::mul(sbn4::cxx::Ball&, sbn4::cxx::Ball const&, sbn4::cxx::Ball const&, long)>:
+     8  11c1050:      	vmovups	%xmm0, 0xa(%rsp)  <sbn4::cxx::mul(sbn4::cxx::Ball&, sbn4::cxx::Ball const&, sbn4::cxx::Ball const&, long)>:
+     3  11c1165:      	vmovups	0xc8(%rsp), %xmm0  <sbn4::cxx::mul(sbn4::cxx::Ball&, sbn4::cxx::Ball const&, sbn4::cxx::Ball const&, long)>:
+     1  11c0df7:      	vmovups	0x10(%rdx), %xmm0  <sbn4::cxx::mul(sbn4::cxx::Ball&, sbn4::cxx::Ball const&, sbn4::cxx::Ball const&, long)>:
+
+# time per call (same runs, under perf): pad 0 31.75 ns, 16 32.06, 32 32.09, 48 36.83

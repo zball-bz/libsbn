@@ -7,6 +7,7 @@
                                  without a scope; both runs side by side
   summarize.py ball DIR1 DIR2    B, C: per operation, k and inputs the ns of each form (old -> new, medians over the rounds
                                  of both runs) and new / old (each run's median of per-round ratios)
+  summarize.py r3b DIR...        R3b (§12): the same for r3b_ab.cpp's forms (proc, fresh, newval, oper), any number of runs
 """
 import statistics
 import sys
@@ -46,9 +47,8 @@ def scope(dirs):
         print(f'| {op} | {n} | ' + ' | '.join(cols) + ' |')
 
 
-def ball(dirs):
+def ball(dirs, forms=('layer', 'needcall', 'proc', 'fresh', 'oper', 'compound')):
     runs = [(rounds(d, 'a'), rounds(d, 'b')) for d in dirs]
-    forms = ['layer', 'needcall', 'proc', 'fresh', 'oper', 'compound']
     keys = {}
     for c in runs[0][0][0]:
         op, k, kind, form = c.split()
@@ -70,4 +70,4 @@ def ball(dirs):
 
 
 if __name__ == '__main__':
-    {'scope': scope, 'ball': ball}[sys.argv[1]](sys.argv[2:])
+    {'scope': scope, 'ball': ball, 'r3b': lambda d: ball(d, ('proc', 'fresh', 'newval', 'oper'))}[sys.argv[1]](sys.argv[2:])
