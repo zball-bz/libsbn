@@ -11,8 +11,11 @@
 //   their access (the storage is written whole afterwards).
 // - F, a child frame's retirement: an exec_fork part that takes past its bytes into its sibling's (with and without a
 //   team), and the C++ layer's heap scratch frame (cxx::run) taken past its bytes, stop at SBN4_FRAME_RETIRED.
-// Mutations (README of the run): with A's mprotect, B's protect_guards or F's two checks removed, the matching cases
-// here fail.
+// - D, under ASan only: the C++ layer's heap scratch is tracked (mimalloc's ASan tracking in the asan variant, and a
+//   poisoned 64-byte redzone after a scratch frame's bytes): a write one byte past a frame and a write to freed
+//   scratch are reported.
+// Mutations (README of the run): with A's mprotect, B's protect_guards, F's two checks or D's tracking removed, the
+// matching cases here fail.
 #include "cxx/scope.hpp"
 #include "region/region.hpp"
 #include "support/gate.hpp"
@@ -292,6 +295,26 @@ void retire_cases() {
     CHECK_MSG(gate::dies([&] { run_with(8192); }), "cxx::run: a heap scratch frame past its bytes was not stopped");
 }
 
+// ---- D: heap scratch under ASan ----
+void heap_tracking_cases() {
+    if (!gate::asan) return;
+    CHECK_MSG(gate::dies([] {
+                  cxx::run([](const exec &e) -> status {
+                      if (e.stack.bytes() < 4096) return status{code::insufficient, subject::memory_bytes, 0, 4096, 0};
+                      auto *p = static_cast<volatile uint8_t *>(e.stack.take(4096, 64));
+                      p[4096] = 1;   // one byte past the frame (and past the take)
+                      return ok_status();
+                  });
+              }),
+              "asan: a write past a heap scratch frame was not reported");
+    CHECK_MSG(gate::dies([] {
+                  auto *p = static_cast<volatile uint8_t *>(cxx::scratch_new(4096));
+                  cxx::scratch_free(const_cast<uint8_t *>(p));
+                  p[64] = 1;   // freed scratch
+              }),
+              "asan: a write to freed heap scratch was not reported");
+}
+
 }  // namespace
 
 int main() {
@@ -303,6 +326,7 @@ int main() {
     region_guard_cases();
     team_guard_cases();
     retire_cases();
+    heap_tracking_cases();
     std::printf("backstop_gate: %.2f s\n", gate::seconds() - t0);
     return gate::finish("backstop_gate");
 }

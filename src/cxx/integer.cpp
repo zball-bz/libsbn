@@ -38,13 +38,29 @@ block *block_new(uint64_t limbs) {
 void block_free_heap(block *b) noexcept { mi_free(b); }
 // A new value's block: `limbs` on the heap (none: the shared zero)
 block *fresh_block(uint64_t limbs) { return limbs ? block_new(limbs) : zero_block(); }
+// Under AddressSanitizer the scratch carries 64 bytes after its own, poisoned: mimalloc's ASan tracking (the asan
+// variant builds it so, config/sources.json) poisons freed blocks and free neighbours but leaves a block's size-class
+// slack and its padding addressable (a 100-byte block: bytes 100 .. 119), so a frame run one byte past its bytes would
+// pass unseen (refactor R2, bench/runs/2026-11-11_backstops).
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define SBN4_SCRATCH_REDZONE 64
+#endif
+#endif
+#ifndef SBN4_SCRATCH_REDZONE
+#define SBN4_SCRATCH_REDZONE 0
+#endif
 void *scratch_new(uint64_t bytes) {
-    void *p = mi_malloc_aligned(size_t(bytes ? bytes : 1), 64);
+    void *p = mi_malloc_aligned(size_t(bytes ? bytes : 1) + SBN4_SCRATCH_REDZONE, 64);
     if (!p) throw std::bad_alloc();
     g_counters.scratch.fetch_add(1, std::memory_order_relaxed);
+    SBN4_POISON(static_cast<uint8_t *>(p) + bytes, SBN4_SCRATCH_REDZONE);
     return p;
 }
-void scratch_free(void *p) noexcept { mi_free(p); }
+void scratch_free(void *p) noexcept {
+    SBN4_UNPOISON(p, SBN4_SCRATCH_REDZONE ? mi_usable_size(p) : 0);
+    mi_free(p);
+}
 void resource_failed(const status &) { throw std::bad_alloc(); }
 
 // ---- the handle's internals ----
