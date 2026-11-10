@@ -27,6 +27,20 @@ block *prepare(Ball &r, int64_t need, const Ball *x, const Ball *y) {
     if (kind_of(b) != kind::fixed && cap(b) >= uint64_t(need) && (!x || b != B::m(*x)) && (!y || b != B::m(*y))) return b;
     return need > 0 ? block_new(uint64_t(need)) : zero_block();
 }
+// A result's new block (prepare's, not r's own) until finish takes it: freed when the library call between them throws
+// (resource_failed, scratch_new; refactor R3: it leaked)
+class fresh_guard {
+    block *b_;
+
+public:
+    fresh_guard(Ball &r, block *dst) noexcept : b_(dst != B::m(r) ? dst : nullptr) {}
+    fresh_guard(const fresh_guard &) = delete;
+    fresh_guard &operator=(const fresh_guard &) = delete;
+    ~fresh_guard() {
+        if (b_) block_free(b_);
+    }
+    void keep() noexcept { b_ = nullptr; }
+};
 // r takes dst, the result's midpoint header and radius, precision p
 void finish(Ball &r, block *dst, const ball::bxr &out, int64_t p) noexcept {
     if (kind_of(dst) != kind::fixed) dst->ns = out.m.ns;
@@ -104,9 +118,26 @@ Ball &Ball::operator=(const Ball &o) {
 }
 Ball Ball::constant(ball::constant c, int64_t p) {
     Ball r;
-    block *dst = prepare(r, ball::constant_need(c, p), nullptr, nullptr);
+    // the series plan once (62.5 KB): in a scope within its exec's room and width; without one, or where the region is
+    // too small, with no memory limit and the caller alone, its frame from the heap (as Integer's run_planned)
+    series::constant_plan q;
+    const sbn4::exec *se = current_scope ? &current_scope->exec() : nullptr;
+    status st{code::insufficient, subject::memory_bytes, 0, 0, 0};
+    if (se) {
+        const uint64_t room = se->stack.room(1);
+        st = ball::constant_prepare(c, p, series::series_limits{room ? room : 1, se->team.t ? se->team.width : 1u}, q);
+    }
+    const bool heap = !st.ok();
+    if (heap) {
+        st = ball::constant_prepare(c, p, series::series_limits{0, 1}, q);
+        if (!st.ok()) resource_failed(st);
+    }
+    block *dst = prepare(r, q.limbs, nullptr, nullptr);
+    fresh_guard g(r, dst);
     ball::bxr out{};
-    run([&](const exec &e) { return ball::constant_value(e, out, dst->d(), c, p); });
+    if (heap) on_heap_frame(q.frame_bytes, [&](const sbn4::exec &e) { out = ball::constant_value(e, dst->d(), q); });
+    else out = ball::constant_value(*se, dst->d(), q);
+    g.keep();
     finish(r, dst, out, p);
     return r;
 }
@@ -119,67 +150,81 @@ double Ball::mid_double() const noexcept {
     return neg(m_) ? -v : v;
 }
 
-// ---- operations at p ----
+// ---- operations at p: the ball layer's prepared forms (one plan for the need and the run) ----
 void add(Ball &r, const Ball &a, const Ball &b, int64_t p) {
     const ball::bx av = a.view(), bv = b.view();
-    block *dst = prepare(r, ball::add_need(av, bv, p), &a, &b);
-    const ball::bxr out = ball::add(dst->d(), av, bv, p);
+    const ball::prepared w = ball::add_prepare(av, bv, p);
+    block *dst = prepare(r, w.need, &a, &b);
+    const ball::bxr out = ball::add(dst->d(), av, bv, w);
     finish(r, dst, out, p);
 }
 void sub(Ball &r, const Ball &a, const Ball &b, int64_t p) {
     const ball::bx av = a.view(), bv = b.view();
-    block *dst = prepare(r, ball::sub_need(av, bv, p), &a, &b);
-    const ball::bxr out = ball::sub(dst->d(), av, bv, p);
+    const ball::prepared w = ball::sub_prepare(av, bv, p);
+    block *dst = prepare(r, w.need, &a, &b);
+    const ball::bxr out = ball::sub(dst->d(), av, bv, w);
     finish(r, dst, out, p);
 }
+namespace {
+// r = the run of a prepared plan of `need` limbs into r's block or a new one; run_call(e, out, z) -> status. A resource
+// failure (std::bad_alloc) leaves r as it was, except where the run may have written r's own block first (twice): the
+// ball layer's functions that run their fp function twice (elem.cpp run_estimated: fn_call, atan2, pow, root) may
+// write z on the first run and then return the second's insufficient status (refactor R3: found by cxx_boundary_gate),
+// so there r becomes [0 +- inf] (a valid ball, every value in it), its precision kept. (The basic operations run one fp
+// operation, which leaves z untouched when it fails.)
+template <class Run>
+void run_into(Ball &r, int64_t need, const Ball *x, const Ball *y, int64_t p, bool twice, Run &&run_call) {
+    block *dst = prepare(r, need, x, y);
+    fresh_guard g(r, dst);
+    ball::bxr out{};
+    limb *z = dst->d();
+    try {
+        run([&](const sbn4::exec &e) { return run_call(e, out, z); });
+    } catch (...) {
+        if (twice && dst == B::m(r)) {
+            dst->ns = 0;
+            B::e(r) = 0, B::r(r) = ball::mag_inf();
+        }
+        throw;
+    }
+    g.keep();
+    finish(r, dst, out, p);
+}
+}  // namespace
 void mul(Ball &r, const Ball &a, const Ball &b, int64_t p) {
     const ball::bx av = a.view(), bv = b.view();
-    block *dst = prepare(r, ball::mul_need(av, bv, p), &a, &b);
-    ball::bxr out{};
-    run([&](const exec &e) { return ball::mul(e, out, dst->d(), av, bv, p); });
-    finish(r, dst, out, p);
+    const ball::prepared w = ball::mul_prepare(av, bv, p);
+    run_into(r, w.need, &a, &b, p, false, [&](const sbn4::exec &e, ball::bxr &out, limb *z) { return ball::mul(e, out, z, av, bv, w); });
 }
 void div(Ball &r, const Ball &a, const Ball &b, int64_t p) {
     const ball::bx av = a.view(), bv = b.view();
-    block *dst = prepare(r, ball::div_need(av, bv, p), &a, &b);
-    ball::bxr out{};
-    run([&](const exec &e) { return ball::div(e, out, dst->d(), av, bv, p); });
-    finish(r, dst, out, p);
+    const ball::prepared w = ball::div_prepare(av, bv, p);
+    run_into(r, w.need, &a, &b, p, false, [&](const sbn4::exec &e, ball::bxr &out, limb *z) { return ball::div(e, out, z, av, bv, w); });
 }
 void sqrt(Ball &r, const Ball &a, int64_t p) {
     const ball::bx av = a.view();
-    block *dst = prepare(r, ball::sqrt_need(av, p), &a, nullptr);
-    ball::bxr out{};
-    run([&](const exec &e) { return ball::sqrt(e, out, dst->d(), av, p); });
-    finish(r, dst, out, p);
+    const ball::prepared w = ball::sqrt_prepare(av, p);
+    run_into(r, w.need, &a, nullptr, p, false, [&](const sbn4::exec &e, ball::bxr &out, limb *z) { return ball::sqrt(e, out, z, av, w); });
 }
 void pow(Ball &r, const Ball &a, const Ball &b, int64_t p) {
     const ball::bx av = a.view(), bv = b.view();
-    block *dst = prepare(r, ball::pow_need(av, bv, p), &a, &b);
-    ball::bxr out{};
-    run([&](const exec &e) { return ball::pow(e, out, dst->d(), av, bv, p); });
-    finish(r, dst, out, p);
+    const ball::fn_prepared w = ball::pow_prepare(av, bv, p);
+    run_into(r, w.need, &a, &b, p, true, [&](const sbn4::exec &e, ball::bxr &out, limb *z) { return ball::pow(e, out, z, av, bv, w); });
 }
 void root(Ball &r, const Ball &a, uint64_t n, int64_t p) {
     const ball::bx av = a.view();
-    block *dst = prepare(r, ball::root_need(av, n, p), &a, nullptr);
-    ball::bxr out{};
-    run([&](const exec &e) { return ball::root(e, out, dst->d(), av, n, p); });
-    finish(r, dst, out, p);
+    const ball::fn_prepared w = ball::root_prepare(av, n, p);
+    run_into(r, w.need, &a, nullptr, p, true, [&](const sbn4::exec &e, ball::bxr &out, limb *z) { return ball::root(e, out, z, av, n, w); });
 }
 void atan2(Ball &r, const Ball &y, const Ball &x, int64_t p) {
     const ball::bx yv = y.view(), xv = x.view();
-    block *dst = prepare(r, ball::atan2_need(yv, xv, p), &y, &x);
-    ball::bxr out{};
-    run([&](const exec &e) { return ball::atan2(e, out, dst->d(), yv, xv, p); });
-    finish(r, dst, out, p);
+    const ball::fn_prepared w = ball::atan2_prepare(yv, xv, p);
+    run_into(r, w.need, &y, &x, p, true, [&](const sbn4::exec &e, ball::bxr &out, limb *z) { return ball::atan2(e, out, z, yv, xv, w); });
 }
 void apply(Ball &r, ball::fn f, const Ball &a, int64_t p) {
     const ball::bx av = a.view();
-    block *dst = prepare(r, ball::fn_need(f, av, p), &a, nullptr);
-    ball::bxr out{};
-    run([&](const exec &e) { return ball::fn_call(f, e, out, dst->d(), av, p); });
-    finish(r, dst, out, p);
+    const ball::fn_prepared w = ball::fn_prepare(f, av, p);
+    run_into(r, w.need, &a, nullptr, p, true, [&](const sbn4::exec &e, ball::bxr &out, limb *z) { return ball::fn_call(e, out, z, av, w); });
 }
 void mul_2exp(Ball &r, const Ball &a, int64_t e) {
     const block *am = B::m(a);
@@ -219,10 +264,12 @@ void mul_2exp(Ball &r, const Ball &a, int64_t e) {
     B::e(r) = int64_t(ne), B::r(r) = rr, B::p(r) = pa;
 }
 
-ball::tri cmp(const Ball &a, const Ball &b) {
+ball::tri cmp(const Ball &a, const Ball &b) {   // (ball::cmp by the prepared difference: one plan)
     const ball::bx av = a.view(), bv = b.view();
-    std::vector<limb> s(size_t(ball::cmp_need(av, bv)) + 1);
-    return ball::cmp(s.data(), av, bv);
+    const ball::prepared w = ball::sub_prepare(av, bv, ball::max_prec);
+    std::vector<limb> s(size_t(w.need) + 1);
+    const ball::bxr d = ball::sub(s.data(), av, bv, w);
+    return ball::sign(ball::bx{fp::fx{s.data(), d.m.e, d.m.ns}, d.r});
 }
 
 // ---- operators ----

@@ -40,6 +40,8 @@ public:
         return *this;
     }
     ~Ball() { block_free(m_); }
+    // the midpoint's limbs the block holds (0: the shared zero)
+    size_t capacity() const noexcept { return size_t(cap(m_)); }
 
     // A constant at precision p (ball/elem.hpp constant_value)
     static Ball constant(ball::constant c, int64_t p);

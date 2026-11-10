@@ -699,6 +699,18 @@
    "support": []
   },
   {
+   "name": "cxx_boundary_gate",
+   "sources": [
+    {
+     "path": "tests/gate/cxx_boundary_gate.cpp",
+     "extra_flags": [
+      "-fexceptions"
+     ]
+    }
+   ],
+   "support": []
+  },
+  {
    "name": "fp_trig_inverse_gate",
    "sources": [
     {

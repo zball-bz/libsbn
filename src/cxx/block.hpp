@@ -52,9 +52,13 @@ void scratch_free(void *p) noexcept;
 // Throws std::bad_alloc (a library call's resource failure: memory, or beyond the products' limits)
 [[noreturn]] void resource_failed(const status &s);
 
-// Counters for the allocation gates (contract 08 "检查": the track_malloc idea): blocks and scratch taken from the heap
+// Counters for the allocation gates (contract 08 "检查": the track_malloc idea): blocks and scratch taken from the heap,
+// the scratch's bytes; blocks freed (checked builds, the sanitizers' included, only: 0 in native, whose free path takes
+// no count; a gate compares blocks - freed around a call: a block that outlives a throw is a leak). fail_after (gates,
+// the throw paths; refactor R3): n > 0 makes the n-th block or scratch allocation from now throw std::bad_alloc, taking
+// nothing (then 0 again).
 struct alloc_counters {
-    std::atomic<uint64_t> blocks{0}, scratch{0};
+    std::atomic<uint64_t> blocks{0}, scratch{0}, scratch_bytes{0}, freed{0}, fail_after{0};
 };
 alloc_counters &counters() noexcept;
 
