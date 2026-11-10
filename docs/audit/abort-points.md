@@ -920,7 +920,7 @@
 - precondition: bernoulli: pi's limbs
 - precondition: bernoulli: the fraction below the integer
 
-## src/special/gamma.cpp
+## src/special/gamma_stirling.inc
 
 - precondition: gamma: a denominator within its room
 - precondition: gamma: the context's terms cover the call (×2)

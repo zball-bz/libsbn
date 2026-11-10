@@ -1,6 +1,6 @@
 # Γ 族：误差界（Stirling 路线、反射、小精度的表路线、低内存路线与 ψ）
 
-代码：`src/special/gamma.cpp`（`gamma.hpp`）。门：`tests/gate/gamma_gate.cpp`。设计：`docs/design/special-gamma.md` §4.3。
+代码：`src/special/gamma.cpp`（`gamma.hpp`；2026-11-11 起一个翻译单元分成几部分，按序包含：`gamma_context.inc` 上下文的形状和乘积树，`gamma_factorial.inc` 质数摆动的 m!，`gamma_stirling.inc` 上下文的构建、一次调用、上下文的计划，`gamma_table.inc` 小精度的表，`gamma_low.inc` 低内存路线，`gamma_int.inc` 整数点；`gamma.cpp` 自己留数、运行的尺寸、反射和分派）。门：`tests/gate/gamma_gate.cpp`。设计：`docs/design/special-gamma.md` §4.3。
 
 2026-11-09 新写，推导都是本稿新写，需要独立复核。
 
