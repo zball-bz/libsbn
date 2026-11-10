@@ -521,6 +521,7 @@ fxr exp_run(limb *z, const fx &x, int64_t L2, int64_t k) noexcept {
 
 extern "C" fxr sbn4_fp_exp(limb *z, const fx *xp, int64_t leps) noexcept {
     const fx x = *xp;
+    SBN4_REQUIRE(fp::exp_need(x, leps) <= sbn4::core::fp::exp_max_limbs, "fp exp: k <= exp_max_limbs (the S tier)");
     const int64_t k = fp::exp_need(x, leps);
     if (k <= 0) return fxr{0, 0};
     return exp_run(z, x, (leps - 2) >> 6, k);
@@ -528,6 +529,9 @@ extern "C" fxr sbn4_fp_exp(limb *z, const fx *xp, int64_t leps) noexcept {
 
 extern "C" fxr sbn4_fp_expm1(limb *z, const fx *xp, int64_t leps) noexcept {
     const fx x = *xp;
+    // (in checked builds: an argument past the tier would run exp past its tables and grow the machine stack with W)
+    SBN4_REQUIRE(sbn4::core::fp::expm1_s_tier(x, leps),
+                 "fp expm1: expm1_need <= exp_max_limbs, and exp_need <= exp_max_limbs or tiny (the S tier)");
     const int64_t k = fp::expm1_need(x, leps);
     if (k <= 0) return fxr{0, 0};
     const int64_t L2 = (leps - 2) >> 6;

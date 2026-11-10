@@ -347,6 +347,43 @@ void domains() {
     CHECK(sbn4::fp::atanh(reg.exec(), r, z, t, -64).about == sbn4::subject::domain && r.e == 7);
 }
 
+// sinh and tanh whose expm1 piece is an expm1 plan of k 384 .. 512 run outside the S kernel's tier (plan/fexp.cpp, the
+// planned path quoted there; docs/proofs/fp-exp.md 14; before 2026-11-11 (R1b) that plan ran the S kernel for every
+// argument: SIGSEGV): s = |x| < 1 below B^-E, top limb in [2^62, 2^63), both signs, at the largest E whose piece is off the
+// tiny path (sinh: expm1(s) on grid L2 - 2; tanh: expm1(2 s) to N = k + 3 limbs, 2 s from s fitted to N); the one call and
+// the plan at its exact quote
+uint64_t gap_cases = 0;
+bool piece_gap(fn f, const fx &x, int64_t leps) {
+    const int64_t L2 = (leps - 2) >> 6, k = top_of(f, x) - L2, n = sbn4::fp::len(x.ns);
+    const limb top = x.d[n - 1], next = n > 1 ? x.d[n - 2] : 0;
+    limb t2[2] = {(top << 1) | (next >> 63), top >> 63};   // (2 s's top limbs: tanh_run's T2 from s fitted to N)
+    const fx a = f == SINH ? fx{x.d, x.e, uint64_t(n)} : t2[1] ? fx{t2, x.e + 1, 2} : fx{t2, x.e, 1};
+    const int64_t kk = f == SINH ? sbn4::fp::expm1_top(a) - (L2 - 2) : k + 3;
+    return kk <= sbn4::core::fp::exp_max_limbs && !sbn4::core::fp::expm1_s_tier(a, 64 * (sbn4::fp::expm1_top(a) - kk) + 2);
+}
+void gap_pieces(bool slow) {
+    for (int64_t k : {384, 450, 508}) {
+        if (slow && k == 450) continue;
+        for (fn f : {SINH, TANH})
+            for (int neg = 0; neg < 2; ++neg) {
+                const limb top = (R() >> 2) | limb(1) << 62;
+                int64_t E = 0;
+                for (int64_t e = 1; e <= k; ++e) {   // (the piece turns tiny at about k / 3)
+                    const operand o = make(size_t(k) + 1, -e, top, neg);
+                    if (piece_gap(f, o.v, 64 * (top_of(f, o.v) - k) + 2)) E = e;
+                }
+                CHECK_MSG(E > 0, "%s at k %lld: no x below 1 whose expm1 piece leaves the S tier", names[f], (long long)k);
+                if (!E) continue;
+                operand o = make(size_t(k) + 1, -E, top, neg);
+                const int64_t leps = leps_for(f, o.v, k);
+                CHECK(piece_gap(f, o.v, leps));
+                one(f, o.v, leps, "expm1 piece outside the S tier");
+                planned(f, o.v, leps, "expm1 piece outside the S tier");
+                ++gap_cases;
+            }
+    }
+}
+
 // with an exp basis of exactly plan::fp_hyp_basis_k(k) limbs (fhyp.cpp basis_serves: it serves every exp / log piece): the same
 // function within 2 2^leps of the call without (both within 2^leps)
 void with_basis() {
@@ -420,6 +457,12 @@ int main(int argc, char **argv) {
             operand a = f == ACOSH ? make(size_t(k) + 2, 1, 1 + R.below(30), false) : make(size_t(k) + 1, 0, R() | limb(1) << 63, R.below(2));
             planned(f, a.v, leps_for(f, a.v, k), "planned");
         }
+    }
+    {
+        const double tg = gate::seconds();
+        gap_pieces(slow);
+        std::printf("fp_hyp_gate: %llu sinh / tanh cases with the expm1 piece outside the S tier (k 384 .. 508), %.2f s\n",
+                    (unsigned long long)gap_cases, gate::seconds() - tg);
     }
     domains();
     if (!slow) with_basis();

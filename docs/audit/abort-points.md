@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 288，precondition 340，trap 10，98 个文件。
+合计：invariant 288，precondition 342，trap 10，99 个文件。
 
 ## src/api/fp.hpp
 
@@ -78,6 +78,11 @@
 
 - trap: precondition: k <= 512 (core/fp/kernel.hpp)
 
+## src/core/fp/exp.cpp
+
+- precondition: fp exp: k <= exp_max_limbs (the S tier)
+- precondition: fp expm1: expm1_need <= exp_max_limbs, and exp_need <= exp_max_limbs or tiny (the S tier)
+
 ## src/core/fp/exp_parts.hpp
 
 - invariant: fp tiny_cubic: \|x\| < 1 within the result's need
@@ -110,7 +115,7 @@
 - precondition: fp exp: input and leps
 - precondition: fp exp: k <= exp_max_limbs (the S tier)
 - precondition: fp exp: z disjoint from the input
-- precondition: fp expm1: exp_need <= exp_max_limbs, or tiny (the S tier)
+- precondition: fp expm1: expm1_need <= exp_max_limbs, and exp_need <= exp_max_limbs or tiny (the S tier)
 - precondition: fp expm1: input and leps
 - precondition: fp expm1: z disjoint from the input
 - precondition: fp inv: input and leps

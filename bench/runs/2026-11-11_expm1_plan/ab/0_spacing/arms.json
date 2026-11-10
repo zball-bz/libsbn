@@ -1,0 +1,34 @@
+{
+ "arms": {
+  "a": {
+   "archive": "/home/dev/bigint/libsbn_v4/build/native/libsbn4.a",
+   "sha256": "5803a64d3b5236ffbfde4799101f8591561056794a33fcf97d253ef1dd2abdb7"
+  },
+  "b": {
+   "archive": "/home/dev/bigint/libsbn_v4/build/scratch/r1b_var/build/native/libsbn4.a",
+   "sha256": "10a15142346522ca1b3f0c6b31dbc0f0c6c5a2119fa842082689e47beb90e9ec"
+  }
+ },
+ "seeds": [
+  {
+   "round": 1,
+   "seed": 1043243146
+  },
+  {
+   "round": 2,
+   "seed": 1175207583
+  },
+  {
+   "round": 3,
+   "seed": 984732556
+  },
+  {
+   "round": 4,
+   "seed": 2017326604
+  },
+  {
+   "round": 5,
+   "seed": 1669724188
+  }
+ ]
+}

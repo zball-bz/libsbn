@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // exp and expm1 above the S tier (docs/design/functions.md 4.2, 7 step 3; docs/proofs/fp-exp.md sections 10-20; the
-// public sbn4::fp::exp, expm1 in api/fp.hpp): the S kernel (core/fp/exp.cpp) to core::fp::exp_max_limbs, above it
+// public sbn4::fp::exp, expm1 in api/fp.hpp): the S kernel (core/fp/exp.cpp) to core::fp::exp_max_limbs (expm1: every
+// argument to core::fp::expm1_s_every, 383; from 384 to exp_max_limbs the plan quotes dioph and its run takes the S kernel
+// for the arguments in its tier, core::fp::expm1_s_tier), above it
 //   dioph  (k + 3 <= core::fp::gen::plog_limbs): the reduction mod log 2 and the multi-prime reduction by the
 //          relation table (logs of the primes 2 .. 41: owner 2026-11-04, "Prime-log tables to 4096"): exp(x) = 2^(q +
 //          c_0) (P / Q) exp(t'), t' < 2^-100 or so; exp(t') by J bit-burst chunks (binary splitting of exp(u / B^s))

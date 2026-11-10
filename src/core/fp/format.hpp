@@ -136,7 +136,8 @@ constexpr int64_t root_need(const fx &x, uint64_t n, int64_t leps) noexcept {
 // from x's top limb in binary64 with margins: at most one above the exact one (the result's top limb then zero,
 // stripped); k = e_top - L2 result limbs at grid L2 (L2 = floor((leps - 2) / 64)); error < 4 units of grid L2 <= 2^leps.
 // k <= 0: zero. x >= B: exp's e_top is a huge positive value (beyond the format; the S tier's k bound rejects it).
-// The S tier takes exp_need <= core::fp::exp_max_limbs (expm1 too: it runs exp on its grid).
+// The S tier takes exp_need <= core::fp::exp_max_limbs (expm1: core::fp::expm1_s_tier, its need within it as well and,
+// where it runs exp on its grid, exp's).
 constexpr int64_t exp_top(const fx &x) noexcept {
     const bool neg = x.ns & sign_bit;
     if (x.e >= 2) return neg ? -(int64_t(1) << 60) : int64_t(1) << 60;

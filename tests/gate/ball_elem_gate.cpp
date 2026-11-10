@@ -327,6 +327,22 @@ num rand_int(uint64_t lim) {   // a random integer in (-lim, lim)
     const int64_t v = int64_t(Rg() % (2 * lim - 1)) - int64_t(lim - 1);
     return of_int(v);
 }
+// expm1, sinh, tanh of exact balls whose fp call runs an expm1 plan of k 384 .. 512 outside the S kernel's tier
+// (plan/fexp.cpp: the planned path there; docs/proofs/fp-exp.md 14; before 2026-11-11 (R1b) that plan ran the S kernel
+// for every argument: SIGSEGV): p = 64 * 450 bits, the midpoint below B^-E, top limb in [2^62, 2^63), E 64 .. 140 (exp on
+// expm1's grid then 1 + E + k > 512 limbs, below the tiny threshold E ~ k / 3)
+uint64_t gap_cases = 0;
+void gap_cases_run() {
+    for (fn f : {fn::expm1, fn::sinh, fn::tanh})
+        for (int64_t E : {64, 100, 140}) {
+            big m(3);
+            for (auto &w : m) w = Rg();
+            m.back() = (Rg() >> 2) | limb(1) << 62;
+            one_case(f, make(num{Rg() & 1 ? true : false, m, 64 * (3 + E)}, 0), 64 * 450, false);
+            ++gap_cases;
+        }
+}
+
 void more_cases() {
     const sbn4::exec e = reg.exec();
     for (int64_t p : {2, 53, 64, 200, 1000}) {
@@ -439,10 +455,11 @@ int main() {
         }
     }
     more_cases();
-    std::printf("ball_elem_gate: %llu cases, %llu points against the independent references (%llu outside the domain), %llu "
-                "moved-ball controls rejected, %.2f s\n",
-                (unsigned long long)cases, (unsigned long long)points, (unsigned long long)skipped, (unsigned long long)controls,
-                gate::seconds() - t0);
+    if (!gate::asan && !gate::tsan) gap_cases_run();   // (the planned fp paths: native and checked, as p 13000)
+    std::printf("ball_elem_gate: %llu cases (%llu through expm1's planned path at k 384 .. 512), %llu points against the "
+                "independent references (%llu outside the domain), %llu moved-ball controls rejected, %.2f s\n",
+                (unsigned long long)cases, (unsigned long long)gap_cases, (unsigned long long)points, (unsigned long long)skipped,
+                (unsigned long long)controls, gate::seconds() - t0);
     CHECK(controls > (gate::asan || gate::tsan || SBN4_CHECKED ? 200u : 1000u));
     return gate::finish("ball_elem_gate");
 }
