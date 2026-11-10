@@ -396,7 +396,7 @@ bool views(const uint8_t *p, size_t n, header &h, tune_route r[2 + width_slots],
 // An unbalanced route (docs/design/unbalanced.md §4): every row never blocks, or blocks from a ratio of at least 2 by a
 // known kernel (u52 only for bn within its range; NTT48 with m >= 2), a known team mode, and its further bands (within
 // the band array) at ascending ratios, each such a kernel or none. A kernel that cannot run a shape sends it back to the
-// route by the total (plan/mul.cpp blocked_setup), so these are the table's own sanity.
+// route by the total (plan/mul_blocked.inc blocked_setup), so these are the table's own sanity.
 bool check_unbal(const unbal_table &t) {
     if (!check_table(t.row) || (t.nmore && (!t.more_at || !t.more))) return false;
     auto band = [&](const unbal_entry &e, uint32_t top, bool first) {

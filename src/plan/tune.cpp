@@ -2151,10 +2151,10 @@ status tune_unbal(frame &stack, const tune_options &o, const tuning &base, const
                 }
                 // The kernel against the route by the total on the ratio grid: from the first ratio where it wins and
                 // stays within the tolerance at every larger one.
-                // u52 chunks: only the ratios past its range (within it the route takes one u52 product, plan/mul.cpp: the
+                // u52 chunks: only the ratios past its range (within it the route takes one u52 product, mul_route.inc: the
                 // two are the same call, and their noise set the threshold); winning at every one of them, from ratio 2
                 // (2026-10-27: thresholds of 96-192 left an 2049-2303 x 11-12 to the basecase rows, 4x slower).
-                // On a team the route takes a u52 row at every ratio (plan/mul.cpp route_mul): ratio 2, not timed.
+                // On a team the route takes a u52 row at every ratio (mul_route.inc route_mul): ratio 2, not timed.
                 if (pick.kernel == uint8_t(unbal_kernel::u52) && W > 1) pick.ratio16 = 32;
                 else if (pick.kernel != uint8_t(unbal_kernel::none)) {
                     one_entry[0] = pick;

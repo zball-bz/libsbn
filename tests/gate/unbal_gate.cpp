@@ -147,11 +147,11 @@ void one(const tuning &t, size_t an, size_t bn, unsigned pattern) {
     const unbal_entry e = band_of(an, bn);
     // The table's verdict: by the total below the ratio (or the S tier) and in a band of the route by the total; in a
     // blocked band in chunks, except where one chunk would hold all of a (then by the total too): u52 within 2048 (one
-    // u52 product, plan/mul.cpp); PQ16 within the ring the route's transform at the total (m + 1) bn has (a fold's ring
+    // u52 product, mul_route.inc); PQ16 within the ring the route's transform at the total (m + 1) bn has (a fold's ring
     // given to a direct shape: at most twice it), so there either.
     bool blocks = an >= 2 * bn && an > 225 && e.ratio16 != never;
     bool either = false;
-    if (blocks && unbal_kernel(e.kernel) == unbal_kernel::u52) blocks = an > 2048;   // serially (plan/mul.cpp)
+    if (blocks && unbal_kernel(e.kernel) == unbal_kernel::u52) blocks = an > 2048;   // serially (plan/mul_route.inc)
     if (blocks && unbal_kernel(e.kernel) == unbal_kernel::ntt48) blocks = an > size_t(e.m) * bn;
     if (blocks && unbal_kernel(e.kernel) == unbal_kernel::pq16) {
         sbn4::core::pq16_shape sh{};

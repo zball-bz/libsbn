@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 322，precondition 342，trap 10，126 个文件。
+合计：invariant 322，precondition 342，trap 10，128 个文件。
 
 ## src/api/fp.hpp
 
@@ -695,11 +695,9 @@
 ## src/plan/mul.cpp
 
 - invariant: a blocked plan's route at execution
-- invariant: a blocked product within an + bn limbs (×3)
 - invariant: a checked table's PQ16 entry runs its interval
 - invariant: a checked table's fold entry lies in its fold range
-- invariant: a child frame within its bytes when it retires (×7)
-- invariant: an NTT48 product inside a composite within the tier's limits
+- invariant: a child frame within its bytes when it retires
 - precondition: a square's operands are one (×2)
 - precondition: mul_execute: r overlaps neither operand
 - precondition: mul_fresh operands
@@ -712,6 +710,16 @@
 
 - precondition: mul: r overlaps neither operand
 - precondition: sqr: r does not overlap a
+
+## src/plan/mul_blocked.inc
+
+- invariant: a blocked product within an + bn limbs (×3)
+- invariant: a child frame within its bytes when it retires (×4)
+
+## src/plan/mul_ntt48.inc
+
+- invariant: a child frame within its bytes when it retires (×2)
+- invariant: an NTT48 product inside a composite within the tier's limits
 
 ## src/plan/mulmid.cpp
 

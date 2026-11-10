@@ -3,7 +3,7 @@
 src/ 下每个源文件恰好属于 config/families.json 的一个家族；每个家族写明它按函数、按级有哪些实现，并点出同一函数的
 第二份实现（现在没有）。新文件不归类，构建就失败。
 
-21 个家族，353 个文件。
+21 个家族，356 个文件。
 
 ## infrastructure（20 个文件）
 
@@ -35,11 +35,11 @@ NTT48: number-theoretic transforms over primes a 2^36 + 1 (Flat and Bailey, on a
 
 `core/ntt48/avx512/arith.hpp`, `core/ntt48/avx512/codec.hpp`, `core/ntt48/avx512/col.hpp`, `core/ntt48/avx512/emit.hpp`, `core/ntt48/avx512/engine.hpp`, `core/ntt48/avx512/flat.hpp`, `core/ntt48/avx512/fuse.hpp`, `core/ntt48/avx512/instance.hpp`, `core/ntt48/avx512/np10.cpp`, `core/ntt48/avx512/np4.cpp`, `core/ntt48/avx512/np5.cpp`, `core/ntt48/avx512/np6.cpp`, `core/ntt48/avx512/np7.cpp`, `core/ntt48/avx512/np8.cpp`, `core/ntt48/avx512/np9.cpp`, `core/ntt48/avx512/rows.hpp`, `core/ntt48/avx512/tables.hpp`, `core/ntt48/avx512/tile.hpp`, `core/ntt48/build_contract.hpp`, `core/ntt48/coefficient_bound.hpp`, `core/ntt48/geom.hpp`, `core/ntt48/geometry_policy.hpp`, `core/ntt48/instances.hpp`, `core/ntt48/plan.hpp`, `core/ntt48/root_bank.cpp`, `core/ntt48/root_bank.hpp`, `core/ntt48/scratch_adapter.hpp`, `gen/znver5/ntt48_loaded_rule.hpp`, `gen/znver5/ntt48_rule.hpp`, `gen/znver5/ntt48_team_rule.hpp`, `plan/ntt48.cpp`, `plan/ntt48.hpp`
 
-## integer product, routing and spectra（12 个文件）
+## integer product, routing and spectra（15 个文件）
 
 One router for every product (sbn4::mul / sqr and the planned callers): the tier by the measured route table, unbalanced shapes, folds with a short product, product slots for composites, and stored spectra (PQ16 and NTT48). It runs the tiers above; it has no arithmetic of its own.
 
-`gen/znver5/route_mul.hpp`, `gen/znver5/team_load_cost.hpp`, `plan/avx512/route_lookup.hpp`, `plan/backend.hpp`, `plan/fold.cpp`, `plan/fold.hpp`, `plan/mul.cpp`, `plan/mul.hpp`, `plan/slot.cpp`, `plan/slot.hpp`, `plan/spectrum.cpp`, `plan/spectrum.hpp`
+`gen/znver5/route_mul.hpp`, `gen/znver5/team_load_cost.hpp`, `plan/avx512/route_lookup.hpp`, `plan/backend.hpp`, `plan/fold.cpp`, `plan/fold.hpp`, `plan/mul.cpp`, `plan/mul.hpp`, `plan/mul_blocked.inc`, `plan/mul_ntt48.inc`, `plan/mul_route.inc`, `plan/slot.cpp`, `plan/slot.hpp`, `plan/spectrum.cpp`, `plan/spectrum.hpp`
 
 ## middle product（3 个文件）
 
