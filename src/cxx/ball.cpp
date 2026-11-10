@@ -278,29 +278,20 @@ int64_t operator_precision(const Ball &a, const Ball &b, bool exact_op) {
     if (p == exact_prec && !exact_op && a.is_exact() && b.is_exact()) exact_abort();
     return p;
 }
-Ball operator+(const Ball &a, const Ball &b) {
-    const int64_t p = operator_precision(a, b, true);
-    Ball r;
-    add(r, a, b, layer_p(p));
-    return r.set_precision(p), r;
+void eval(Ball &r, op o, const Ball &a, const Ball &b) {
+    const int64_t p = operator_precision(a, b, o != op::div);   // (before r, which may be a or b, changes)
+    switch (o) {
+    case op::add: add(r, a, b, layer_p(p)); break;
+    case op::sub: sub(r, a, b, layer_p(p)); break;
+    case op::mul: mul(r, a, b, layer_p(p)); break;
+    default: div(r, a, b, layer_p(p)); break;
+    }
+    r.set_precision(p);
 }
-Ball operator-(const Ball &a, const Ball &b) {
-    const int64_t p = operator_precision(a, b, true);
+Ball make(op o, const Ball &a, const Ball &b) {
     Ball r;
-    sub(r, a, b, layer_p(p));
-    return r.set_precision(p), r;
-}
-Ball operator*(const Ball &a, const Ball &b) {
-    const int64_t p = operator_precision(a, b, true);
-    Ball r;
-    mul(r, a, b, layer_p(p));
-    return r.set_precision(p), r;
-}
-Ball operator/(const Ball &a, const Ball &b) {
-    const int64_t p = operator_precision(a, b, false);
-    Ball r;
-    div(r, a, b, layer_p(p));
-    return r.set_precision(p), r;
+    eval(r, o, a, b);
+    return r;
 }
 Ball operator-(const Ball &a) {
     Ball r(a);

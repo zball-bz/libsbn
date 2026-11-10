@@ -4,7 +4,10 @@
 // exact ones do not count; exact add / sub / mul stay exact; an inexact operation of exact operands aborts: a child
 // process), mul_2exp (exact, in place, beyond the format) and add_error (a radius without a precision takes the
 // operators), conversions (int64, double exactly, Integer), constants, and a few identities as containments (sin pi, exp
-// against the constant e, sqrt(x)^2 against x).
+// against the constant e, sqrt(x)^2 against x). The operators (refactor R3): c = a op b through the one-level proxy into
+// c's room without a block, a construction one block, a op= b, a = a op b, b = a op b, a = a op a, expiring operands
+// (one or both), nested expressions (a proxy becomes a value first), -x of an expiring x in place: the procedural form's
+// bits and precision at the operators' precision.
 #include "cxx/ball.hpp"
 #include "support/gate.hpp"
 #include <cmath>
@@ -96,7 +99,7 @@ void precision_rule() {
     const Ball q = y / x3;
     CHECK(q.precision() == 64 && !q.is_exact() && std::fabs(q.mid_double() - 7.0 / 3) < 1e-15);
     const Ball w(Integer(2), 200);
-    CHECK((y * w).precision() == 64 && (w + x3).precision() == 200);
+    CHECK(Ball(y * w).precision() == 64 && Ball(w + x3).precision() == 200);   // (a proxy: a value first)
     // functions of an inexact value; of an exact one: abort (a child)
     const Ball e1 = sbn4::cxx::exp(Ball(Integer(1), 128));
     const Ball ec = Ball::constant(bl::constant::e, 256);
@@ -186,6 +189,134 @@ void conversions_and_identities() {
     }
 }
 
+// ---- the operators (refactor R3): the one-level proxy, compound assignment, aliasing, expiring operands ----
+// the same value: midpoint limbs, exponent, radius, precision
+bool same_ball(const Ball &x, const Ball &y) {
+    const bl::bx u = x.view(), v = y.view();
+    const int64_t n = sbn4::fp::len(u.m.ns);
+    return u.m.ns == v.m.ns && (!n || u.m.e == v.m.e) && u.r.m == v.r.m && u.r.e == v.r.e && x.precision() == y.precision() &&
+           !std::memcmp(u.m.d, v.m.d, size_t(n) * 8);
+}
+// a op b by the procedural form at the operators' precision, into a fresh value
+Ball ref(char o, const Ball &a, const Ball &b) {
+    const int64_t p = sbn4::cxx::operator_precision(a, b, o != '/');
+    const int64_t lp = sbn4::cxx::layer_precision(p);
+    Ball r;
+    if (o == '+') sbn4::cxx::add(r, a, b, lp);
+    if (o == '-') sbn4::cxx::sub(r, a, b, lp);
+    if (o == '*') sbn4::cxx::mul(r, a, b, lp);
+    if (o == '/') sbn4::cxx::div(r, a, b, lp);
+    return r.set_precision(p), r;
+}
+uint64_t op_cases = 0, op_blocks_aliased = 0, op_aliased = 0;
+template <class F> uint64_t blocks_of(F &&f) {
+    const uint64_t b0 = sbn4::cxx::counters().blocks.load();
+    f();
+    return sbn4::cxx::counters().blocks.load() - b0;
+}
+void operators() {
+    for (int64_t p : {2, 64, 300, 2000}) {
+        for (int i = 0; i < 40; ++i) {
+            // operands: precision p or p + 64, exact ones (no precision) sometimes, radii sometimes
+            auto operand = [&](int k) {
+                if (k % 7 == 3) return Ball((long long)(R() % 2001) - 1000);
+                Ball x = rand_ball(1 + R() % 6, k % 3 ? p : p + 64);
+                if (k % 2) x = widen(x, -int64_t(R() % 200), x.precision());
+                if (R() & 1) x = -x;
+                return x;
+            };
+            const Ball a = operand(i), b = operand(i + 1), c = operand(i + 2);
+            for (char o : {'+', '-', '*', '/'}) {
+                const bool exact_pair = a.is_exact() && b.is_exact() && a.precision() == sbn4::cxx::exact_prec &&
+                                        b.precision() == sbn4::cxx::exact_prec;
+                if (o == '/' && (exact_pair || (a.is_exact() && a.precision() == sbn4::cxx::exact_prec && b.is_exact() &&
+                                                b.precision() == sbn4::cxx::exact_prec)))
+                    continue;   // (an inexact operation of exact operands aborts: precision_rule)
+                const Ball want = ref(o, a, b), want_aa = o == '/' && a.is_exact() && a.precision() == sbn4::cxx::exact_prec
+                                                              ? Ball() : ref(o, a, a);
+                auto apply = [&](Ball &r, const Ball &x, const Ball &y) {   // r = x o y through the proxy
+                    if (o == '+') r = x + y;
+                    if (o == '-') r = x - y;
+                    if (o == '*') r = x * y;
+                    if (o == '/') r = x / y;
+                };
+                auto compound = [&](Ball &r, const Ball &y) {
+                    if (o == '+') r += y;
+                    if (o == '-') r -= y;
+                    if (o == '*') r *= y;
+                    if (o == '/') r /= y;
+                };
+                // c = a o b into c's room: no block (c is neither operand)
+                Ball room = rand_ball(80, 64);
+                CHECK_MSG(blocks_of([&] { apply(room, a, b); }) == 0, "c = a %c b took a block (p %lld)", o, (long long)p);
+                CHECK_MSG(same_ball(room, want), "c = a %c b differs from the procedural form (p %lld)", o, (long long)p);
+                // a construction: one block of the need (none for a zero midpoint)
+                {
+                    uint64_t nb = 0;
+                    nb = blocks_of([&] {
+                        const Ball x = o == '+' ? Ball(a + b) : o == '-' ? Ball(a - b) : o == '*' ? Ball(a * b) : Ball(a / b);
+                        CHECK(same_ball(x, want));
+                    });
+                    CHECK(nb == (sbn4::fp::len(want.view().m.ns) ? 1u : 0u) || !sbn4::fp::len(want.view().m.ns));
+                }
+                // aliasing: a = a o b, a o= b, b = a o b (the target an operand: a new block of the need)
+                Ball x = a;
+                const uint64_t ab = blocks_of([&] { apply(x, x, b); });
+                CHECK_MSG(same_ball(x, want), "a = a %c b (p %lld)", o, (long long)p);
+                op_blocks_aliased += ab, ++op_aliased;
+                x = a;
+                compound(x, b);
+                CHECK_MSG(same_ball(x, want), "a %c= b (p %lld)", o, (long long)p);
+                x = b;
+                apply(x, a, x);
+                CHECK_MSG(same_ball(x, want), "b = a %c b (p %lld)", o, (long long)p);
+                if (sbn4::fp::len(a.view().m.ns) || o != '/') {
+                    if (!(o == '/' && a.is_exact() && a.precision() == sbn4::cxx::exact_prec)) {
+                        x = a;
+                        apply(x, x, x);
+                        CHECK_MSG(same_ball(x, want_aa), "a = a %c a (p %lld)", o, (long long)p);
+                        x = a;
+                        compound(x, x);
+                        CHECK_MSG(same_ball(x, want_aa), "a %c= a (p %lld)", o, (long long)p);
+                    }
+                }
+                // expiring operands: the result in the expiring object; both expiring
+                {
+                    Ball t = a, u = b;
+                    const Ball v = o == '+' ? std::move(t) + b : o == '-' ? std::move(t) - b : o == '*' ? std::move(t) * b : std::move(t) / b;
+                    CHECK_MSG(same_ball(v, want), "a&& %c b (p %lld)", o, (long long)p);
+                    t = a;
+                    const Ball w = o == '+' ? a + std::move(u) : o == '-' ? a - std::move(u) : o == '*' ? a * std::move(u) : a / std::move(u);
+                    CHECK_MSG(same_ball(w, want), "a %c b&& (p %lld)", o, (long long)p);
+                    u = b;
+                    const Ball y = o == '+' ? std::move(t) + std::move(u) : o == '-' ? std::move(t) - std::move(u)
+                                   : o == '*' ? std::move(t) * std::move(u) : std::move(t) / std::move(u);
+                    CHECK_MSG(same_ball(y, want), "a&& %c b&& (p %lld)", o, (long long)p);
+                }
+                ++op_cases;
+            }
+            // one level: a proxy as an operand becomes a value first (then an rvalue)
+            CHECK(same_ball(Ball((a + b) * c), ref('*', ref('+', a, b), c)));
+            CHECK(same_ball(Ball(a * (b - c)), ref('*', a, ref('-', b, c))));
+            CHECK(same_ball(Ball(a + b + c), ref('+', ref('+', a, b), c)));
+            Ball neg = -(a - b), want = ref('-', a, b);
+            want.negate();
+            CHECK(same_ball(neg, want));
+            {   // negation of an expiring value: in place, no block
+                Ball t = a;
+                const uint64_t nb = blocks_of([&] { Ball u = -std::move(t); CHECK(same_ball(-u, a)); });
+                CHECK(nb == (sbn4::fp::len(a.view().m.ns) ? 1u : 0u));   // (the one copy -u makes)
+            }
+            const auto px = a * b;   // (auto: the proxy; a and b outlive its use)
+            Ball fromx = px;
+            CHECK(same_ball(fromx, ref('*', a, b)));
+            ++op_cases;
+        }
+    }
+    std::printf("    operators: %llu cases; a = a op b took %.2f blocks on average (the target an operand: a new block)\n",
+                (unsigned long long)op_cases, double(op_blocks_aliased) / double(op_aliased ? op_aliased : 1));
+}
+
 }  // namespace
 
 int main() {
@@ -197,6 +328,7 @@ int main() {
     precision_rule();
     scaling_and_errors();
     conversions_and_identities();
+    operators();
     std::printf("cxx_ball_gate: %llu cases, %.2f s\n", (unsigned long long)cases, gate::seconds() - t0);
     return gate::finish("cxx_ball_gate");
 }

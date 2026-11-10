@@ -8,6 +8,13 @@
 // (every build: use the procedural form with a p); a ball with a radius but no precision (add_error) counts by its radius.
 // Balls never fail mathematically (contract 04: a divisor containing 0, a
 // domain edge, a result beyond the format: radius +inf); resource failures throw std::bad_alloc.
+// Evaluation (refactor R3, as Integer's: cxx/integer.hpp): the operators +, -, *, / on two lvalues return a one-level
+// proxy, so c = a op b is the procedural op(c, a, b, p) at the operators' precision (no allocation when c's block holds
+// the result and is neither operand's) and a construction allocates once; a proxy does not nest (as an operand it first
+// becomes a value, then an rvalue); auto x = a + b is a proxy: a and b must outlive its use. Compound assignment a op= b
+// is op(a, a, b, p). The ball layer writes a result apart from its inputs (ball/ball.hpp), so a target that is an
+// operand (a op= b, a = a op b, an expiring operand) takes a new block of the need and frees its old one; negation of
+// an expiring value is in place. Each call plans once (the ball layer's prepared forms) for its need and its run.
 #pragma once
 #include "ball/elem.hpp"
 #include "cxx/integer.hpp"
@@ -17,6 +24,16 @@
 namespace sbn4::cxx {
 
 inline constexpr int64_t exact_prec = INT64_MAX;
+
+class Ball;
+// The one-level proxy of a op b (add, sub, mul, div) on two lvalue balls
+template <op O> struct ball_expr {
+    const Ball &a, &b;
+};
+// r = a op b at the operators' precision (r may be a or b; an inexact operation of exact operands aborts)
+void eval(Ball &r, op o, const Ball &a, const Ball &b);
+// a op b as a new value (one block of its need)
+Ball make(op o, const Ball &a, const Ball &b);
 
 class Ball {
     block *m_;          // the midpoint's limbs; ns: sign | length (the shared zero: 0)
@@ -34,14 +51,28 @@ public:
     explicit Ball(const Integer &x, int64_t p = exact_prec);
     Ball(const Ball &o);
     Ball(Ball &&o) noexcept : m_(o.m_), e_(o.e_), r_(o.r_), p_(o.p_) { o.m_ = zero_block(); }
+    template <op O> Ball(const ball_expr<O> &x) : Ball(make(O, x.a, x.b)) {}
     Ball &operator=(const Ball &o);
     Ball &operator=(Ball &&o) noexcept {
         std::swap(m_, o.m_), std::swap(e_, o.e_), std::swap(r_, o.r_), std::swap(p_, o.p_);
         return *this;
     }
+    template <op O> Ball &operator=(const ball_expr<O> &x) {
+        eval(*this, O, x.a, x.b);
+        return *this;
+    }
     ~Ball() { block_free(m_); }
     // the midpoint's limbs the block holds (0: the shared zero)
     size_t capacity() const noexcept { return size_t(cap(m_)); }
+
+    Ball &operator+=(const Ball &o) { return eval(*this, op::add, *this, o), *this; }
+    Ball &operator-=(const Ball &o) { return eval(*this, op::sub, *this, o), *this; }
+    Ball &operator*=(const Ball &o) { return eval(*this, op::mul, *this, o), *this; }
+    Ball &operator/=(const Ball &o) { return eval(*this, op::div, *this, o), *this; }
+    // -x in place (exact)
+    void negate() noexcept {
+        if (len(m_)) m_->ns ^= sign_bit;
+    }
 
     // A constant at precision p (ball/elem.hpp constant_value)
     static Ball constant(ball::constant c, int64_t p);
@@ -86,11 +117,26 @@ inline bool contains_zero(const Ball &a) noexcept { return ball::contains_zero(a
 int64_t operator_precision(const Ball &a, const Ball &b, bool exact_op);
 // the ball layer's p for an operator's precision (none: as fine as it goes, the radius bounding the work)
 constexpr int64_t layer_precision(int64_t p) noexcept { return p == exact_prec ? ball::max_prec : p; }
-Ball operator+(const Ball &a, const Ball &b);
-Ball operator-(const Ball &a, const Ball &b);
-Ball operator*(const Ball &a, const Ball &b);
-Ball operator/(const Ball &a, const Ball &b);
+// Two lvalues: the proxy
+inline ball_expr<op::add> operator+(const Ball &a, const Ball &b) noexcept { return {a, b}; }
+inline ball_expr<op::sub> operator-(const Ball &a, const Ball &b) noexcept { return {a, b}; }
+inline ball_expr<op::mul> operator*(const Ball &a, const Ball &b) noexcept { return {a, b}; }
+inline ball_expr<op::div> operator/(const Ball &a, const Ball &b) noexcept { return {a, b}; }
+// An expiring operand: the result in its object (a new block of the need: the ball layer writes apart from its inputs)
+#define SBN4_CXX_BALL_RVALUE(sym, o)                                                                                    \
+    inline Ball operator sym(Ball &&a, const Ball &b) { return eval(a, o, a, b), std::move(a); }                        \
+    inline Ball operator sym(const Ball &a, Ball &&b) { return eval(b, o, a, b), std::move(b); }                        \
+    inline Ball operator sym(Ball &&a, Ball &&b) { return eval(a, o, a, b), std::move(a); }
+SBN4_CXX_BALL_RVALUE(+, op::add)
+SBN4_CXX_BALL_RVALUE(-, op::sub)
+SBN4_CXX_BALL_RVALUE(*, op::mul)
+SBN4_CXX_BALL_RVALUE(/, op::div)
+#undef SBN4_CXX_BALL_RVALUE
 Ball operator-(const Ball &a);
+inline Ball operator-(Ball &&a) noexcept {
+    a.negate();
+    return std::move(a);
+}
 Ball sqrt(const Ball &a);
 Ball pow(const Ball &a, const Ball &b);
 Ball root(const Ball &a, uint64_t n);
@@ -120,11 +166,6 @@ SBN4_CXX_BALL_FN(acosh)
 SBN4_CXX_BALL_FN(atanh)
 SBN4_CXX_BALL_FN(cbrt)
 #undef SBN4_CXX_BALL_FN
-
-inline Ball &operator+=(Ball &a, const Ball &b) { return a = a + b; }
-inline Ball &operator-=(Ball &a, const Ball &b) { return a = a - b; }
-inline Ball &operator*=(Ball &a, const Ball &b) { return a = a * b; }
-inline Ball &operator/=(Ball &a, const Ball &b) { return a = a / b; }
 
 }  // namespace sbn4::cxx
 

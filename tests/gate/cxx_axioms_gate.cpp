@@ -5,7 +5,8 @@
 // the field's division and square root, the elementary functions, pow, root, atan2 and the constants: identities
 // must overlap). Random elements: Integer zero, small, 2^(64 k) (- 1), sparse, 1..40 limbs, sometimes 100..1200 limbs;
 // balls zero (exact or with a radius), small integers, 1..40-limb midpoints at 2^e (|e| to 10^4 bits), exact or with a
-// radius 2^-(p + d) relative (d -8..40), wider than the midpoint, or +inf.
+// radius 2^-(p + d) relative (d -8..40), wider than the midpoint, or +inf. The ball ring also through the operators
+// (refactor R3: the one-level proxy and compound assignment), exact and at p 2, 64, 300, 1000.
 #include "cxx/ball.hpp"
 #include "support/axioms.hpp"
 #include <algorithm>
@@ -178,6 +179,28 @@ struct ball_field_ctx : ball_ctx {
     T constant(bl::constant c) const { return Ball::constant(c, p); }
 };
 
+// The ring through the operators (refactor R3): r = a op b by the one-level proxy, r op= b where r is a (compound
+// assignment), r = -a; the operators' precision is the smaller of the operands' (the elements' p, or none for exact
+// ones: then exact)
+struct ball_op_ctx : ball_ctx {
+    explicit ball_op_ctx(int64_t prec) : ball_ctx(prec) {
+        if (p == sbn4::cxx::exact_prec) std::snprintf(nm, sizeof nm, "Ball (exact, operators)");
+        else std::snprintf(nm, sizeof nm, "Ball p %lld (operators)", (long long)p);
+    }
+    void add(T &r, const T &a, const T &b) const {
+        if (&r == &a) r += b;
+        else r = a + b;
+    }
+    void sub(T &r, const T &a, const T &b) const {
+        if (&r == &a) r -= b;
+        else r = a - b;
+    }
+    void mul(T &r, const T &a, const T &b) const {
+        if (&r == &a) r *= b;
+        else r = a * b;
+    }
+};
+
 gate::rng G(0xa810c5);
 
 }  // namespace
@@ -196,6 +219,12 @@ int main() {
         ball_ctx R(sbn4::cxx::exact_prec);
         axioms::run<ball_ctx> u{R, G};
         axioms::ring(u, slow ? 200 : 1500);
+        axioms::report(u), checks += u.checks();
+    }
+    for (int64_t p : {sbn4::cxx::exact_prec, int64_t(2), int64_t(64), int64_t(300), int64_t(1000)}) {
+        ball_op_ctx R(p);
+        axioms::run<ball_op_ctx> u{R, G};
+        axioms::ring(u, slow ? 100 : 400);
         axioms::report(u), checks += u.checks();
     }
     for (int64_t p : {2, 53, 64, 128, 300, 1000, 5000}) {
