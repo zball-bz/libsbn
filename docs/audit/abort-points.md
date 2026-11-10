@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 322，precondition 342，trap 10，110 个文件。
+合计：invariant 322，precondition 342，trap 10，114 个文件。
 
 ## src/api/fp.hpp
 
@@ -611,7 +611,13 @@
 
 ## src/plan/gcd.cpp
 
-- invariant: a child frame within its bytes when it retires (×6)
+- precondition: gcd: g overlaps neither input
+- precondition: gcd_execute: g overlaps neither input
+- precondition: gcd_execute: the queried lengths' top limbs nonzero
+
+## src/plan/gcd_engine.inc
+
+- invariant: a child frame within its bytes when it retires (×4)
 - invariant: gcd: a composed matrix within its room (×2)
 - invariant: gcd: a composed matrix within its room and the dot's ring
 - invariant: gcd: a decremented quotient
@@ -636,20 +642,28 @@
 - invariant: gcd: the larger minus the smaller
 - invariant: gcd: the pieces' sums within the pair's
 - invariant: gcd: the recursion's depth
+
+## src/plan/gcd_ext.inc
+
+- invariant: a child frame within its bytes when it retires
 - invariant: gcdext: a packed matrix stays in place
 - invariant: gcdext: a row step within its room
 - invariant: gcdext: g + \|u\| a fits
 - invariant: gcdext: the Lehmer steps end on two nonzero words
 - invariant: gcdext: the outer steps' history
 - invariant: gcdext: u a >= g
-- precondition: gcd: g overlaps neither input
-- precondition: gcd_execute: g overlaps neither input
-- precondition: gcd_execute: the queried lengths' top limbs nonzero
 - precondition: gcdext: g, x, y overlap neither the inputs nor each other
 - precondition: gcdext_execute: g, x, y overlap neither the inputs nor each other
 - precondition: gcdext_execute: the queried lengths' top limbs nonzero
+
+## src/plan/gcd_jacobi.inc
+
 - precondition: jacobi: n odd
 - precondition: jacobi_execute: top limbs nonzero, n odd
+
+## src/plan/gcd_recursion.inc
+
+- invariant: a child frame within its bytes when it retires
 
 ## src/plan/mul.cpp
 

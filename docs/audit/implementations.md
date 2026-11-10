@@ -3,7 +3,7 @@
 src/ 下每个源文件恰好属于 config/families.json 的一个家族；每个家族写明它按函数、按级有哪些实现，并点出同一函数的
 第二份实现（现在没有）。新文件不归类，构建就失败。
 
-21 个家族，334 个文件。
+21 个家族，338 个文件。
 
 ## infrastructure（20 个文件）
 
@@ -59,11 +59,11 @@ Integer sqrtrem / sqrt / exact square root by the fp inverse root (Newton) on th
 
 `plan/sqrt.cpp`, `plan/sqrt.hpp`
 
-## gcd（9 个文件）
+## gcd（13 个文件）
 
 gcd, gcdext, jacobi: the small (Lehmer, AVX-512) core and the subquadratic recursion on the product tiers (team dots).
 
-`core/gcd/avx512/rows.cpp`, `core/gcd/avx512/small.cpp`, `core/gcd/head.hpp`, `core/gcd/jacobi.hpp`, `core/gcd/odd.hpp`, `core/gcd/rows.hpp`, `core/gcd/small.hpp`, `plan/gcd.cpp`, `plan/gcd.hpp`
+`core/gcd/avx512/rows.cpp`, `core/gcd/avx512/small.cpp`, `core/gcd/head.hpp`, `core/gcd/jacobi.hpp`, `core/gcd/odd.hpp`, `core/gcd/rows.hpp`, `core/gcd/small.hpp`, `plan/gcd.cpp`, `plan/gcd.hpp`, `plan/gcd_engine.inc`, `plan/gcd_ext.inc`, `plan/gcd_jacobi.inc`, `plan/gcd_recursion.inc`
 
 ## radix conversion（28 个文件）
 

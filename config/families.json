@@ -104,7 +104,8 @@
    "name": "gcd",
    "files": [
     "src/core/gcd/*",
-    "src/plan/gcd.*"
+    "src/plan/gcd.*",
+    "src/plan/gcd_*"
    ],
    "implementations": "gcd, gcdext, jacobi: the small (Lehmer, AVX-512) core and the subquadratic recursion on the product tiers (team dots)."
   },
