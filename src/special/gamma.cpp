@@ -318,7 +318,7 @@ fx coef_fx(const gamma_ctx &c, const gamma_coef &k) noexcept {
 #include "special/gamma_context.inc"   // the context's shape, the product tree
 #include "special/gamma_factorial.inc"   // m! by prime swing
 
-#include "special/gamma_stirling.inc"   // Stirling: the context's build, a call, the context's plan
+#include "special/gamma_stirling.inc"   // Stirling: the context, a call; it ends outside this namespace
 
 namespace {
 
