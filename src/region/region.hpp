@@ -4,7 +4,9 @@
 // all library work runs on, and optionally the team that work may use (docs/design/team-api.md
 // §4: the region owns the team; its storage and worker stacks come from the region). The core
 // and planned layers never touch it: they only see the exec it hands out. Pilot version: no
-// general allocator for user values yet.
+// general allocator for user values yet. After the value stack 64 MiB of address space with no access (refactor R2): take
+// checks its bound only in checked builds, so a take or a write past the stack's end faults there in every build; every
+// worker stack of its team has its own guard (team.hpp; a hugetlb region gives the team 4 KiB pages for them).
 #pragma once
 #include "common/check.hpp"
 #include "common/status.hpp"

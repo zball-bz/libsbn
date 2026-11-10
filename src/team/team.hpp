@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The team (contract 02: threads are a prepared resource; bench/runs/2026-10-22_mt/PLAN.md P0): worker threads
 // pinned to the caller's CPUs, created once by team_prepare inside caller storage (stacks included, no allocation
-// later) and reused by every operation. Rank 0 is the calling thread, which owns the team.
+// later) and reused by every operation. Rank 0 is the calling thread, which owns the team. Below every worker stack lies
+// a guard with no access (refactor R2, docs/design/team-api.md 12): a worker that runs past its stack faults there.
 //
 // Work runs on views: ranks base .. base+width-1 of the team, led by the thread of rank base. team_run(view, fn,
 // ctx) runs fn(ctx, rank, width) on the view's ranks (rank counted from base) and returns when all of them have
@@ -43,7 +44,8 @@ struct team_options {
     const int *cpus = nullptr;    // width CPUs in rank order; cpus[0] is the controller's: the caller runs there (the
                                   // team does not pin it; a caller sharing a worker's CPU makes every wait a yield)
     unsigned width = 1;           // 1 .. team_max_width
-    size_t stack_bytes = 256u << 10;  // per worker; a worker that leads a part runs the part's leader code on it
+    size_t stack_bytes = 256u << 10;  // per worker (a worker that leads a part runs the part's leader code on it), with
+                                      // 256 KiB of no access below it (team_storage_bytes)
     uint32_t spin_ns = 50000;     // idle worker: poll this long (a region after the caller computed 5-20 us: 200 ns at
                                   // width 8 with 50 us, 450 ns with 2 us; teambench results-v3.txt) ...
     uint32_t park_us = 50000;     // ... then MWAITX (pause without it) for this long, then park (0: never park)
@@ -60,12 +62,16 @@ struct team_view {
 };
 using team_fork_fn = void (*)(void *ctx, unsigned part, team_view part_view);
 
-// Caller storage for a team of these options: the control block and width-1 stacks (4 KiB aligned).
+// Caller storage for a team of these options: the control block and width-1 stacks, each above a 256 KiB guard
+// (4 KiB aligned).
 size_t team_storage_bytes(const team_options &o) noexcept;
 // Creates width-1 workers pinned to cpus[1..]. Fails (insufficient, nothing left behind) when the storage is too
-// small, a CPU cannot be used or a thread cannot be created; unsupported for a width outside 1 .. 64.
+// small, a CPU cannot be used or a thread cannot be created; unsupported for a width outside 1 .. 64. Every worker's
+// guard gets no access (mprotect inside the storage: a worker that runs past its stack faults), unless the storage
+// takes no 4 KiB protection (a caller's hugetlb page): then none does, and team::guarded is false.
 status team_prepare(team **out, const team_options &o, void *storage, size_t bytes) noexcept;
-// Stops and joins the workers; in checked builds also verifies every stack's guard words.
+// Stops and joins the workers and gives the guards back their access (read and write); in checked builds also
+// verifies every stack's guard words.
 void team_destroy(team *t) noexcept;
 // The bytes of worker r's stack written since team_prepare (its thread descriptor at the top included), for a team
 // prepared with paint_stacks (else 0): what a quote of the workers' stack must cover.
@@ -98,6 +104,7 @@ public:
     // Read by every rank (the waits and barriers) and written only when a worker parks or is woken from it.
     unsigned width = 0;
     bool mwaitx = false, painted = false;
+    bool guarded = false;                         // the workers' guards are protected (team_prepare)
     std::atomic<uint32_t> park_word{0};           // the parked workers' futex word (a leader bumps it to wake)
     uint64_t spin_ticks = 0, park_ticks = 0;
     std::atomic<uint64_t> parked{0};              // bit r: worker r parked (it sets and clears its bit)

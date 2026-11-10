@@ -938,6 +938,7 @@ void phase_c_rank(void *ctx_, unsigned rank, unsigned) {
         do {
             if (a > P.N) {
                 C.nonzero.fetch_add(nonzero, std::memory_order_relaxed);
+                SBN4_FRAME_RETIRED(fr);
                 return;
             }
             // (mid terms in chunks of about a / 256, never past the last; small ones of a / 32, at least 256)

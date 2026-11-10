@@ -137,6 +137,7 @@ void mul_folded(const exec &ex, limb *r, const limb *a, size_t an, const limb *b
     const size_t tb = core::pq16_table_bytes(shape);
     frame tables(stack.take(tb, 128), tb);
     const auto *pt = core::pq16_prepare(tables, shape);
+    SBN4_FRAME_RETIRED(tables);
     limb *R = t >= c ? r : stack.take<limb>(c);
     const size_t sb = ring_scratch(shape, square, w, rule.lean);
     void *ws = stack.take(sb, 64);

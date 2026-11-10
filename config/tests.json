@@ -45,6 +45,14 @@
    ]
   },
   {
+   "name": "backstop_gate",
+   "sources": [
+    {
+     "path": "tests/gate/backstop_gate.cpp"
+    }
+   ]
+  },
+  {
    "name": "maps_gate",
    "sources": [
     {

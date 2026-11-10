@@ -313,6 +313,7 @@ bool merge_fused(ctx &c, const node_value &L, const node_value &R, uint64_t a, u
         if (c.e) {
             frame tf(tb, q.table_bytes);
             tables = plan::ntt48_prepare(q, tf, tv);
+            SBN4_FRAME_RETIRED(tf);
         }
     }
     void *work = nullptr;
@@ -458,6 +459,7 @@ bool merge_shared(ctx &c, const node_value &L, const node_value &R, unsigned nee
         limb *tb = c.take((s.q.table_bytes + 7) / 8);
         frame tf(tb, s.q.table_bytes);
         const void *tables = plan::ntt48_prepare(s.q, tf, tv);
+        SBN4_FRAME_RETIRED(tf);
         void *spec = c.take((plan::ntt48_spectrum_bytes(s.q) + 7) / 8);
         void *work = c.e->stack.take(s.q.work_bytes, std::max<uint64_t>(s.q.work_alignment, 64));
         auto fresh = [&](const value &v) -> const limb * {
