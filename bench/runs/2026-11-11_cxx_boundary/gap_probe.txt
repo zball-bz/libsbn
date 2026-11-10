@@ -1,0 +1,22 @@
+clock pin 4.55 GHz on cpus 3,19
+mul scope   n 140000: 2.867 ms, 0 minor faults per call
+mul free    n 140000: 2.860 ms, 0 minor faults per call
+mul reused  n 140000: 2.871 ms, 0 minor faults per call
+mul thp     n 140000: 2.874 ms, 0 minor faults per call
+mul nopurge n 140000: 2.855 ms, 0 minor faults per call
+mul scope   n 400000: 9.697 ms, 0 minor faults per call
+mul free    n 400000: 9.708 ms, 0 minor faults per call
+mul reused  n 400000: 9.710 ms, 0 minor faults per call
+mul thp     n 400000: 9.685 ms, 0 minor faults per call
+mul nopurge n 400000: 9.672 ms, 0 minor faults per call
+mul scope   n 1000000: 27.380 ms, 0 minor faults per call
+mul free    n 1000000: 29.722 ms, 30 minor faults per call
+mul reused  n 1000000: 27.496 ms, 0 minor faults per call
+mul thp     n 1000000: 27.710 ms, 0 minor faults per call
+mul nopurge n 1000000: 27.505 ms, 0 minor faults per call
+sqr scope   n 1000000: 18.897 ms, 0 minor faults per call
+sqr free    n 1000000: 20.604 ms, 26 minor faults per call
+sqr reused  n 1000000: 18.903 ms, 0 minor faults per call
+sqr thp     n 1000000: 18.892 ms, 0 minor faults per call
+sqr nopurge n 1000000: 18.901 ms, 0 minor faults per call
+# exit 0, 3.1 s wall, cooled 0.0 s, busiest outside the set: cpu11 2%, cpu15 2%, cpu16 2%, cpu0 1%

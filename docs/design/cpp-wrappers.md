@@ -2,6 +2,8 @@
 
 2026-10-19。对应契约 08（C++ 接口层）。主人要求：值类型的内存、临时量、别名、上下文都是接口层的问题，先看各种 GMP C++ 包装怎么做；核心层不考虑这些。
 
+§1–§11 是 2026-10-19 的调研、建议和主人的决定；§12 是实现到 2026-11-11（重构 R3）的现状：Integer 没有作用域时怎么规划，失败时块的归属，ball 层的预备形式，Ball 的求值。
+
 三份调研报告（逐个包装回答同一组 10 个问题，带源码行号和链接）：
 - W1：gmpxx、Boost.Multiprecision 的 `number<>`、mpreal。scratchpad `v4/wrappers/W1_gmpxx_boost_mpreal.md`
 - W2：mp++、flintxx、CGAL 的 Gmpz/Gmpq/Mpzf、NTL 的 ZZ，附 SymEngine、Givaro。scratchpad `v4/wrappers/W2_mppp_flintxx_cgal_ntl.md`
@@ -161,3 +163,67 @@ Boost 文档里的数字（时间比，越小越好）[文档]：
 2. **不做通用表达式模板：** 同意。表达式模板偏奇技淫巧，编译器也很难优化。
 3. **小值立即数：** 不需要。我们的块里数据紧跟头部，没有分立的指针，访问只有一次间接，本身就相当于立即数。剩下的差别只是小值也要分配一个块，这归到分配需求里一起考虑（需求 R3）。
 4. **外存：** 走单独的路径，因为很多优化完全不相通。内存格式不必和外存格式统一。
+
+## 12. 现状：C++ 层和库的边界（2026-11-11，重构 R3）
+
+记录、测法和数字：`../../bench/runs/2026-11-11_cxx_boundary/README.md`。
+
+### 12.1 Integer 没有作用域时的计划
+
+- **以前：** 先在空帧上调一次一次调用；不够时按状态里的报价（预算阶梯最小一级的报价）从堆上拿 scratch，再调一次。乘积和平方从
+  约 140000 limb 起因此跑的是最小一级的计划（NTT48 Bailey 8 个素数，作用域里是 Flat 6–8 个素数），慢 1.6–2.4 倍；除法、开方、
+  gcd、文本转换的报价和内存无关，计划相同，只是多规划一次、要帧的形状多一次失败的调用。
+- **现在（`cxx/scope.hpp` 的 `run_planned`）：** 没有作用域时，运算先用自己的判断看这个形状要不要帧：
+  - 不要帧（乘积：S 层，即 8 × 8 以内的表和 `mul_inline_s`，平方到 `route_sqr_u52_max`；除法：`div_method_for` 给 word、school、
+    hensel；开方：到 `sqrt_small_max` limb；gcd：两边都小于 `gcd_hgcd_min` 或一边至多两 limb；文本：2 的幂的进制、format 到 11 limb
+    （十进制）或 20 limb、parse 到 128 位）：在空帧上调一次调用，和以前一样，不分配；
+  - 要帧：用运算自己的查询规划一次，不设内存上限、只用调用者自己（第一选择，也就是作用域里内存够时跑的计划），按它的 frame_bytes
+    从堆上分配一次，执行它。没有先失败的调用，计划只做一次。
+- 文本转换的不要帧范围是计划层私有的常数（plan/radix.cpp 的 words 方法、plan/radix_parse.cpp 的一块），C++ 层照抄了数值
+  （`integer.cpp` 的 `text_frameless_*`）。没照抄时（每次都先查询）1 limb 的 to_string 从 43 ns 变成 71 ns。`cxx_boundary_gate`
+  在 checked 构建里核对每个形状：运算自己的查询恰好在要帧时做一次，不要帧时一次也不做。
+- 有作用域时不变：在作用域的 exec 上调一次调用；区域不够时仍按报价走堆（`run`）。
+- ball 层的调用（Ball 的运算）没有作用域时仍是"空帧，不够再按报价"：fp 层的一次调用只报最小一级的报价。一般的做法（报价同时带
+  最小和第一选择）留给以后的一包。
+
+### 12.2 失败
+
+- 资源失败都抛 `std::bad_alloc`（契约 08 "失败"）：状态（code insufficient 或 unsupported，subject，value 即上限编号，needed，
+  limit）在 `resource_failed` 里丢掉。
+- 以前 `target()`（Ball 是 `prepare()`）新分配的结果块，在随后的调用抛异常时泄漏（Integer 的 mul、divrem、div、rem、sqrt、gcd、
+  from_string，divrem 第二块分配失败时第一块也漏；Ball 的每个带 exec 的运算和 `constant`）。现在新块由 `fresh_guard` 管着，提交
+  时才交出去。
+- 门禁用的计数（`cxx::counters()`）：`scratch_bytes`（堆 scratch 的字节）、`freed`（释放的块，只在 checked 构建里计，含 ASan；
+  native 的释放路径不加指令）、`fail_after`（门禁让第 n 次块或 scratch 分配抛 `bad_alloc`；为 0 时分配路径多一次 relaxed 读）。
+- **Ball 的一个例外：** ball 层跑两次 fp 函数的那些（`fn_call`、`atan2`、`pow`、`root` 的 `run_estimated`：第一次的结果说明估计
+  偏高时，在更细的 leps 上再跑一次）可能在第一次成功写了 z 以后，第二次报 insufficient。ball/elem.hpp 写的是"状态时 out 和 z
+  不动"，这里不成立（报告里列为问题，没有改 ball 层）。目标块就是 Ball 自己的块、调用又抛了异常时，C++ 层把它设成 [0 ± ∞]
+  （合法的 ball，包含一切值），精度不变；基本运算只调一次 fp 运算，失败时 z 不动，目标保持原值。
+
+### 12.3 ball 层的预备形式
+
+- `ball::X_prepare(...)` 一次算好 `X_need` 和 `X` 都要算的东西，`X(..., prepared)` 执行它：
+  - 加、减、乘、平方、除、倒数、开方：`ball::prepared`（`detail::plan`：leps、结果半径、做法；`need`）；
+  - 初等函数、atan2、pow、root：`ball::fn_prepared`（定义域或情形、double 估计 tb 和 rtop、钳过的精度、need；atan2 还带传播
+    的半径）；
+  - 常数：`constant_prepare(c, p, limits, plan)` 给出 series 的计划（62.5 KB，调用者的），need 是 `plan.limbs`，帧是
+    `plan.frame_bytes`；`constant_value(e, z, plan)` 不失败。
+- 和 `X_need` + `X` 逐位相同：ball_gate、ball_elem_gate 在原来的网格上每个用例都用预备形式再算一次、比较 need 和结果。
+- 原来的 `fn_need`、`fn_call`、`atan2*`、`pow*`、`root*` 现在由同一对 always_inline 的半段（计划、执行）拼成，一份源码；签名和
+  结果不变，机器码变了。半段有了两个入口以后，编译器把 atan2、pow、root 的 `run_estimated` 留成不内联的副本（atan2 慢 3–11 %、
+  pow 2–4 %），所以它们用 always_inline 的 `run_estimated_inline`，和以前一样内联；之后层的原有调用和以前一样快（README §4.3）。
+- C++ 层的包装都用预备形式，need 和执行只规划一次；`cmp` 也是（以前 `cmp_need` 和 `cmp` 各算一次差的计划）。
+
+### 12.4 Ball 的求值（照 Integer）
+
+- 两个左值的 `a + b`、`a - b`、`a * b`、`a / b` 返回一层的代理 `ball_expr<op>`（只记着 a、b）。`c = a op b` 就是过程式的
+  `op(c, a, b, p)`，p 是运算符的精度（`operator_precision` 没变：两边精度的较小者，精确的不算）；c 的块装得下、又不是操作数时
+  不分配。构造 `Ball x = a op b` 按 need 分配一次。
+- 代理不嵌套：作为操作数时先变成值（右值），再走右值重载。和 mpz_class 一样，`auto x = a + b` 是代理，a、b 要活到它被用掉。
+  成员要从值上取：`Ball(a * b).precision()`（以前 `(a * b).precision()` 能写）。
+- 复合赋值 `a op= b` 是 `op(a, a, b, p)`。即将销毁的操作数：结果放进那个对象（`std::move(t) + b`）；取负 `-std::move(x)` 原地，
+  不分配。
+- **别名的代价：** ball 层要求 z 和输入不重叠（ball/ball.hpp），所以目标是操作数时（`a op= b`、`a = a op b`、即将销毁的操作数）
+  总要按 need 新分配一块、释放旧块。Integer 的加减能原地写，Ball 不能；没有放宽 ball 层的契约。代价（锁频，k = 1–16）：`x = a; x op= b` 比 `r = a op b`（r 有余量）多 4–12 ns，例如乘法 k = 1 精确 25.5 对 18.2 ns、除法 k = 1 带半径 52.7 对 43.8 ns，其中 x = a 的拷贝约 1 ns，其余是一次 mimalloc 分配加释放和新块的冷缓存。
+- 门：cxx_ball_gate（代理、复合、别名、临时量、右值，和过程式逐位相同，分配次数），cxx_axioms_gate（环的公理经运算符，精确和
+  p 2、64、300、1000）。

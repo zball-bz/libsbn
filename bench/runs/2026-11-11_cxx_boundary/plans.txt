@@ -1,0 +1,117 @@
+mul n 16: free u52 np 0 bits 0 frame 0 | least(0) u52 np 0 bits 0 frame 0  same
+sqr n 16: free u52 np 0 bits 0 frame 0 | least(0) u52 np 0 bits 0 frame 0  same
+div0 31/16: free single s 16 t 1 res 0 frame 780 | least single s 16 t 1 res 0 frame 780  same
+div1 31/16: free single s 16 t 1 res 0 frame 780 | least single s 16 t 1 res 0 frame 780  same
+div2 20/16: free school s 5 t 1 res 0 frame 2367 | least school s 5 t 1 res 0 frame 2367  same
+sqrt 32: free frame 605 | least frame 605  same
+gcd 16: free frame 447 | least frame 447  same
+format 16: free frame 781 | least frame 781  same
+parse 304 digits: free frame 611 | least frame 611  same
+mul n 64: free u52 np 0 bits 0 frame 0 | least(0) u52 np 0 bits 0 frame 0  same
+sqr n 64: free u52 np 0 bits 0 frame 0 | least(0) u52 np 0 bits 0 frame 0  same
+div0 127/64: free single s 64 t 1 res 0 frame 2316 | least single s 64 t 1 res 0 frame 2316  same
+div1 127/64: free single s 64 t 1 res 0 frame 2316 | least single s 64 t 1 res 0 frame 2316  same
+div2 68/64: free single s 5 t 1 res 0 frame 2467 | least single s 5 t 1 res 0 frame 2467  same
+sqrt 128: free frame 1757 | least frame 1757  same
+gcd 64: free frame 1215 | least frame 1215  same
+format 64: free frame 2349 | least frame 2349  same
+parse 1216 digits: free frame 1655 | least frame 1655  same
+mul n 256: free PQ16 fold np 0 bits 19 frame 35365 | least(35365) PQ16 fold np 0 bits 19 frame 35365  same
+sqr n 256: free u52 np 0 bits 0 frame 0 | least(0) u52 np 0 bits 0 frame 0  same
+div0 511/256: free single s 256 t 1 res 0 frame 8460 | least single s 256 t 1 res 0 frame 8460  same
+div1 511/256: free single s 256 t 1 res 0 frame 8460 | least single s 256 t 1 res 0 frame 8460  same
+div2 260/256: free single s 5 t 1 res 0 frame 8611 | least single s 5 t 1 res 0 frame 8611  same
+sqrt 512: free frame 9787 | least frame 9787  same
+gcd 256: free frame 5183 | least frame 5183  same
+format 256: free frame 87080 | least frame 87080  same
+parse 4864 digits: free frame 5295 | least frame 5295  same
+mul n 1024: free PQ16 np 0 bits 16 frame 141437 | least(141437) PQ16 np 0 bits 16 frame 141437  same
+sqr n 1024: free PQ16 np 0 bits 16 frame 75901 | least(75901) PQ16 np 0 bits 16 frame 75901  same
+div0 2047/1024: free blocks s 512 t 2 res 1 frame 139876 | least blocks s 512 t 2 res 1 frame 139876  same
+div1 2047/1024: free single s 1024 t 1 res 1 frame 136624 | least single s 1024 t 1 res 1 frame 136624  same
+div2 1028/1024: free single s 5 t 1 res 0 frame 33187 | least single s 5 t 1 res 0 frame 33187  same
+sqrt 2048: free frame 101566 | least frame 101566  same
+gcd 1024: free frame 111618 | least frame 111618  same
+format 1024: free frame 200974 | least frame 200974  same
+parse 19456 digits: free frame 63018 | least frame 63018  same
+mul n 4096: free PQ16 np 0 bits 16 frame 534653 | least(534653) PQ16 np 0 bits 16 frame 534653  same
+sqr n 4096: free PQ16 np 0 bits 16 frame 272509 | least(272509) PQ16 np 0 bits 16 frame 272509  same
+div0 8191/4096: free blocks s 2048 t 2 res 1 frame 630842 | least blocks s 2048 t 2 res 1 frame 630842  same
+div1 8191/4096: free single s 4096 t 1 res 1 frame 523915 | least single s 4096 t 1 res 1 frame 523915  same
+div2 4100/4096: free single s 5 t 1 res 0 frame 131602 | least single s 5 t 1 res 0 frame 131602  same
+sqrt 8192: free frame 424774 | least frame 424774  same
+gcd 4096: free frame 423338 | least frame 423338  same
+format 4096: free frame 718135 | least frame 718135  same
+parse 77824 digits: free frame 250288 | least frame 250288  same
+mul n 16384: free PQ16 np 0 bits 16 frame 2107517 | least(2107517) PQ16 np 0 bits 16 frame 2107517  same
+sqr n 16384: free PQ16 np 0 bits 16 frame 1058941 | least(1058941) PQ16 np 0 bits 16 frame 1058941  same
+div0 32767/16384: free blocks s 8192 t 2 res 1 frame 2461754 | least blocks s 8192 t 2 res 1 frame 2461754  same
+div1 32767/16384: free single s 16384 t 1 res 1 frame 2243080 | least single s 16384 t 1 res 1 frame 2243080  same
+div2 16388/16384: free single s 5 t 1 res 0 frame 524818 | least single s 5 t 1 res 0 frame 524818  same
+sqrt 32768: free frame 1653574 | least frame 1653574  same
+gcd 16384: free frame 1634562 | least frame 1634562  same
+format 16384: free frame 2898364 | least frame 2898364  same
+parse 311296 digits: free frame 1353496 | least frame 1353496  same
+mul n 65536: free PQ16 fold np 0 bits 16 frame 7350821 | least(7350821) PQ16 fold np 0 bits 16 frame 7350821  same
+sqr n 65536: free PQ16 fold np 0 bits 16 frame 3680805 | least(3680805) PQ16 fold np 0 bits 16 frame 3680805  same
+div0 131071/65536: free blocks s 32768 t 2 res 1 frame 11031010 | least blocks s 32768 t 2 res 1 frame 11031010  same
+div1 131071/65536: free single s 65536 t 1 res 1 frame 8928176 | least single s 65536 t 1 res 1 frame 8928176  same
+div2 65540/65536: free single s 5 t 1 res 0 frame 2097682 | least single s 5 t 1 res 0 frame 2097682  same
+sqrt 131072: free frame 6569198 | least frame 6569198  same
+gcd 65536: free frame 7621970 | least frame 7621970  same
+format 65536: free frame 11504692 | least frame 11504692  same
+parse 1245184 digits: free frame 5799760 | least frame 5799760  same
+mul n 100000: free NTT48 fold np 8 bits 184 frame 4269758 | least(4269758) NTT48 fold np 8 bits 184 frame 4269758  same
+sqr n 100000: free NTT48 fold np 8 bits 184 frame 3744446 | least(3744446) NTT48 fold np 8 bits 184 frame 3744446  same
+div0 199999/100000: free blocks s 50000 t 2 res 2 frame 11529284 | least blocks s 50000 t 2 res 2 frame 11529284  same
+div1 199999/100000: free single s 100000 t 1 res 2 frame 12281179 | least single s 100000 t 1 res 2 frame 12281179  same
+div2 100004/100000: free single s 5 t 1 res 0 frame 3200530 | least single s 5 t 1 res 0 frame 3200530  same
+sqrt 200000: free frame 9907054 | least frame 9907054  same
+gcd 100000: free frame 11643432 | least frame 11643432  same
+format 100000: free frame 17263505 | least frame 17263505  same
+parse 1900000 digits: free frame 9899037 | least frame 9899037  same
+mul n 140000: free NTT48 Flat np 8 bits 184 frame 7900734 | least(6239806) NTT48 Bailey np 8 bits 184 frame 6239806  DIFF
+sqr n 140000: free NTT48 Flat np 8 bits 184 frame 6851134 | least(6851134) NTT48 Flat np 8 bits 184 frame 6851134  same
+div0 279999/140000: free single s 140000 t 1 res 2 frame 11983223 | least single s 140000 t 1 res 2 frame 11983223  same
+div1 279999/140000: free single s 140000 t 1 res 2 frame 11983223 | least single s 140000 t 1 res 2 frame 11983223  same
+div2 140004/140000: free single s 5 t 1 res 0 frame 4480530 | least single s 5 t 1 res 0 frame 4480530  same
+sqrt 280000: free frame 11983287 | least frame 11983287  same
+gcd 140000: free frame 19058280 | least frame 19058280  same
+format 140000: free frame 19147273 | least frame 19147273  same
+parse 2660000 digits: free frame 11982684 | least frame 11982684  same
+mul n 200000: free NTT48 Flat np 6 bits 128 frame 13028926 | least(8935486) NTT48 Bailey np 8 bits 176 frame 8935486  DIFF
+sqr n 200000: free NTT48 Flat np 6 bits 128 frame 10930750 | least(10847934) NTT48 Flat np 5 bits 104 frame 10847934  DIFF
+div0 399999/200000: free single s 200000 t 1 res 2 frame 18463351 | least single s 200000 t 1 res 2 frame 18463351  same
+div1 399999/200000: free single s 200000 t 1 res 2 frame 18463351 | least single s 200000 t 1 res 2 frame 18463351  same
+div2 200004/200000: free single s 5 t 1 res 0 frame 6400530 | least single s 5 t 1 res 0 frame 6400530  same
+sqrt 400000: free frame 18463415 | least frame 18463415  same
+gcd 200000: free frame 20148328 | least frame 20148328  same
+format 200000: free frame 28066113 | least frame 28066113  same
+parse 3800000 digits: free frame 15263402 | least frame 15263402  same
+mul n 262144: free NTT48 Flat np 6 bits 128 frame 15267134 | least(11411582) NTT48 Bailey np 8 bits 176 frame 11411582  DIFF
+sqr n 262144: free NTT48 Flat np 6 bits 128 frame 13168958 | least(13168958) NTT48 Flat np 6 bits 128 frame 13168958  same
+div0 524287/262144: free single s 262144 t 1 res 2 frame 23515383 | least single s 262144 t 1 res 2 frame 23515383  same
+div1 524287/262144: free single s 262144 t 1 res 2 frame 23515383 | least single s 262144 t 1 res 2 frame 23515383  same
+div2 262148/262144: free single s 5 t 1 res 0 frame 8389138 | least single s 5 t 1 res 0 frame 8389138  same
+sqrt 524288: free frame 23515447 | least frame 23515447  same
+gcd 262144: free frame 27956072 | least frame 27956072  same
+format 262144: free frame 32730195 | least frame 32730195  same
+parse 4980736 digits: free frame 18163382 | least frame 18163382  same
+mul n 400000: free NTT48 Flat np 6 bits 128 frame 25999230 | least(17042174) NTT48 Bailey np 8 bits 176 frame 17042174  DIFF
+sqr n 400000: free NTT48 Flat np 6 bits 128 frame 21803902 | least(21643838) NTT48 Flat np 5 bits 104 frame 21643838  DIFF
+div0 799999/400000: free single s 400000 t 1 res 2 frame 37931383 | least single s 400000 t 1 res 2 frame 37931383  same
+div1 799999/400000: free single s 400000 t 1 res 2 frame 37931383 | least single s 400000 t 1 res 2 frame 37931383  same
+div2 400004/400000: free single s 5 t 1 res 0 frame 12800530 | least single s 5 t 1 res 0 frame 12800530  same
+sqrt 800000: free frame 37931447 | least frame 37931447  same
+gcd 400000: free frame 36720072 | least frame 36720072  same
+format 400000: free frame 51521264 | least frame 51521264  same
+parse 7600000 digits: free frame 21375121 | least frame 21375121  same
+mul n 1000000: free NTT48 Flat np 6 bits 128 frame 60891710 | least(43009982) NTT48 Bailey np 8 bits 176 frame 43009982  DIFF
+sqr n 1000000: free NTT48 Flat np 6 bits 128 frame 52502078 | least(43227134) NTT48 Bailey np 8 bits 176 frame 43227134  DIFF
+div0 1999999/1000000: free single s 1000000 t 1 res 2 frame 93346679 | least single s 1000000 t 1 res 2 frame 93346679  same
+div1 1999999/1000000: free single s 1000000 t 1 res 2 frame 93346679 | least single s 1000000 t 1 res 2 frame 93346679  same
+div2 1000004/1000000: free single s 5 t 1 res 0 frame 32000530 | least single s 5 t 1 res 0 frame 32000530  same
+sqrt 2000000: free frame 93346743 | least frame 93346743  same
+gcd 1000000: free frame 90225781 | least frame 90225781  same
+format 1000000: free frame 117854026 | least frame 117854026  same
+parse 19000000 digits: free frame 50896671 | least frame 50896671  same
