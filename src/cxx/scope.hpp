@@ -34,15 +34,16 @@ public:
 // of the largest quote so far, while the quotes grow (f of several library calls, e.g. a ball function's two runs, may
 // quote a later call only once the earlier ones fit; at most four tries). Any other failure, a quote that does not grow,
 // or none quoted: std::bad_alloc (resource_failed).
+// The first call is one call site whose status initializes st (refactor R3b): with st declared first and assigned in
+// each branch, the inlined call was emitted twice and its status copied into st through 8-, 4-, 2- and 1-byte moves at
+// odd offsets, and in one stack alignment of four (64-byte lines, 16-byte steps) an 8-byte load of that copy crossed a
+// cache line right after the stores it reads (Ball t; mul(t, a, b, p) with radii at k = 2: +15 % in such processes,
+// bench/runs/2026-11-11_cxx_boundary §12).
 template <class F> void run(F &&f) {
-    status st{};
-    if (scope *s = current_scope) {
-        st = f(s->exec());
-    } else {
-        frame none;
-        const sbn4::exec e0{none, {}};
-        st = f(e0);
-    }
+    frame none;
+    const sbn4::exec e0{none, {}};
+    const scope *s = current_scope;
+    status st = f(s ? s->exec() : e0);
     uint64_t bytes = 0;
     for (int attempt = 0; attempt < 4; ++attempt) {
         if (st.ok()) return;

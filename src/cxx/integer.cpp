@@ -25,6 +25,15 @@ constinit thread_local scope *current_scope [[gnu::tls_model("initial-exec")]] =
 alloc_counters &counters() noexcept { return g_counters; }
 
 namespace {
+// A counter's increment: a relaxed load and store, no locked instruction (refactor R3b). A locked read-modify-write runs
+// only once every older instruction has retired and the stores before it have drained, so in block_new it put the work
+// before a new block on the caller's path: the ball layer's prepared plan computes the result's radius (double-double
+// products and sums) before the block of its need, and with the lock that chain's latency was no longer overlapped by
+// the product (Ball t; mul(t, a, b, p) with radii at k = 4: 39.3 -> 41.8 ns, bench/runs/2026-11-11_cxx_boundary §12).
+// Exact within one thread (the gates count in one); increments from several threads at once may be lost.
+inline void count(std::atomic<uint64_t> &c, uint64_t v) noexcept {
+    c.store(c.load(std::memory_order_relaxed) + v, std::memory_order_relaxed);
+}
 // alloc_counters::fail_after (a gate's: the throw paths): checked builds only, one relaxed load when it is 0; native
 // builds have no injector (refactor R3b: their allocation path is the one before R3's read)
 #if SBN4_CHECKED
@@ -45,7 +54,7 @@ block *block_new(uint64_t limbs) {
     if (limbs < min_block_limbs) limbs = min_block_limbs;   // (every block holds a two-limb fast path's result)
     void *p = mi_malloc(sizeof(block) + size_t(limbs) * 8);
     if (!p) throw std::bad_alloc();
-    g_counters.blocks.fetch_add(1, std::memory_order_relaxed);
+    count(g_counters.blocks, 1);
     block *b = static_cast<block *>(p);
     b->ns = 0;
     b->ck = limbs | (uint64_t(kind::heap) << 62);
@@ -53,7 +62,7 @@ block *block_new(uint64_t limbs) {
 }
 void block_free_heap(block *b) noexcept {
 #if SBN4_CHECKED
-    g_counters.freed.fetch_add(1, std::memory_order_relaxed);
+    count(g_counters.freed, 1);
 #endif
     mi_free(b);
 }
@@ -71,12 +80,15 @@ block *fresh_block(uint64_t limbs) { return limbs ? block_new(limbs) : zero_bloc
 #ifndef SBN4_SCRATCH_REDZONE
 #define SBN4_SCRATCH_REDZONE 0
 #endif
-void *scratch_new(uint64_t bytes) {
+// Out of line (refactor R3b): the heap frame is the cold path of each operation that can need one. R3's injector read
+// had kept it out of line; without the read it was inlined at its 14 callers, and the 4-limb products (c = a * b,
+// mul(c, a, b), with and without a scope) took 12.0 -> 12.4 ns (bench/runs/2026-11-11_cxx_boundary §12).
+[[gnu::noinline]] void *scratch_new(uint64_t bytes) {
     injected_failure();
     void *p = mi_malloc_aligned(size_t(bytes ? bytes : 1) + SBN4_SCRATCH_REDZONE, 64);
     if (!p) throw std::bad_alloc();
-    g_counters.scratch.fetch_add(1, std::memory_order_relaxed);
-    g_counters.scratch_bytes.fetch_add(bytes, std::memory_order_relaxed);
+    count(g_counters.scratch, 1);
+    count(g_counters.scratch_bytes, bytes);
     SBN4_POISON(static_cast<uint8_t *>(p) + bytes, SBN4_SCRATCH_REDZONE);
     return p;
 }
