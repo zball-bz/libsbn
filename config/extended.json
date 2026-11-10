@@ -32,6 +32,18 @@
    ]
   },
   {
+   "name": "worker_stack_extended",
+   "sources": [
+    {
+     "path": "tests/gate/worker_stack_gate.cpp"
+    }
+   ],
+   "support": [],
+   "args": [
+    "extended"
+   ]
+  },
+  {
    "name": "primes_extended",
    "sources": [
     {

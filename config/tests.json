@@ -53,6 +53,15 @@
    ]
   },
   {
+   "name": "worker_stack_gate",
+   "sources": [
+    {
+     "path": "tests/gate/worker_stack_gate.cpp"
+    }
+   ],
+   "support": []
+  },
+  {
    "name": "maps_gate",
    "sources": [
     {
