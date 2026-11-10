@@ -5,7 +5,9 @@
 // maximum; `extended` (config/extended.json): on to its extended maximum, where the products reach NTT48's plans of 9
 // primes (about 144 KB of the kernel's stack, past 1.4M-limb products). Every tier C entry must have a runner here.
 // The bounds' margins (2026-11-07, measured to 2^23 limbs, the constants to 2^21): the series trees grow about 1.6 KB
-// a doubling (pi 205184 B at 2^21 limbs), NTT48's 10 primes add 1.4 KB over 9.
+// a doubling (pi 205184 B at 2^21 limbs), NTT48's 10 primes add 1.4 KB over 9. Bernoulli and Gamma (2026-11-09): the
+// pi plan's query (series::constant_query, about 255-265 KB from 10^4 bits) nests inside their quotes: bernoulli
+// 265872 B (B_32768), gamma 449616 B (65536 bits, no context); declared 288 and 480 KiB.
 // Operands and plans are made before each measured run (the queries' own stack is the one calls').
 #include "api/div.hpp"
 #include "api/fp.hpp"
@@ -23,6 +25,8 @@
 #include "series/constant.hpp"
 #include "series/harmonic.hpp"
 #include "series/plan.hpp"
+#include "special/bernoulli.hpp"
+#include "special/gamma.hpp"
 #include "support/gate.hpp"
 #include "support/guard.hpp"
 #include <cstring>
@@ -238,6 +242,31 @@ std::vector<runner> runners() {
                      return [p] {
                          sbn4::partitions::pn_report rep;
                          (void)sbn4::partitions::pn_execute(*p, *E, out1.data(), rep);
+                     };
+                 }});
+    // Bernoulli numbers B_0 .. B_n (n: the index)
+    r.push_back({"bernoulli", 1 << 12, 1 << 15, [](size_t n) -> job {
+                     auto p = std::make_shared<sbn4::special::bernoulli_plan>();
+                     if (!sbn4::special::bernoulli_query(0, n, {}, *p).ok()) return {};
+                     auto st = std::make_shared<vec>(p->table_bytes / 8 + 1);
+                     return [p, st] {
+                         sbn4::special::bernoulli_table t;
+                         (void)sbn4::special::bernoulli_execute(*p, *E, st->data(), t);
+                     };
+                 }});
+    // Gamma (n: limbs of precision; no context, so each call builds one on its frame): x in [1/2, 1) (the table route,
+    // Stirling past its bits) and x = -(3000 + f) (the reflection over Stirling); psi at both
+    r.push_back({"gamma", 64, 1024, [](size_t n) -> job {
+                     auto xs = std::make_shared<vec>(n + 1);
+                     std::memcpy(xs->data(), pool.data(), n * 8);
+                     (*xs)[n] = 3000;
+                     return [n, xs] {
+                         sbn4::fp::fxr o{};
+                         (void)sbn4::special::gamma_call(*E, o, out1.data(), frac(n), -64 * int64_t(n), sbn4::special::gamma_fn::gamma);
+                         const sbn4::fp::fx xn{xs->data(), 1, uint64_t(n + 1) | sbn4::fp::sign_bit};
+                         (void)sbn4::special::gamma_call(*E, o, out1.data(), xn, 14 - 64 * int64_t(n), sbn4::special::gamma_fn::lgamma);   // (log|Gamma| about -2^14.5)
+                         (void)sbn4::special::gamma_call(*E, o, out1.data(), frac(n), -64 * int64_t(n), sbn4::special::gamma_fn::digamma);
+                         (void)sbn4::special::gamma_call(*E, o, out1.data(), xn, -64 * int64_t(n), sbn4::special::gamma_fn::digamma);
                      };
                  }});
     return r;

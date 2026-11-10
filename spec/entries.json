@@ -323,6 +323,34 @@
    "value": "2097145",
    "kind": "scope",
    "derivation": "trig_basis_query: k at most plan::fp_trig_kmax()."
+  },
+  {
+   "id": 525,
+   "name": "bernoulli_n",
+   "value": "1048577",
+   "kind": "scope",
+   "derivation": "bernoulli_query: even n of [lo, hi] with lo <= hi <= 2^20 (the generator's odd powers j < 2^32 and the step divisor n (n - 1) < 2^64; the table's limbs, about n^2 log2 n / 256 bits, reach 2^40 bits near 2^20)."
+  },
+  {
+   "id": 526,
+   "name": "gamma_x",
+   "value": "2^60",
+   "kind": "scope",
+   "derivation": "gamma_call: x below 2^60 (the shift and the magnitudes in doubles); larger arguments by the asymptotic series later."
+  },
+  {
+   "id": 527,
+   "name": "gamma_p",
+   "value": "1048577",
+   "kind": "scope",
+   "derivation": "gamma_ctx_query: 1 <= p <= 2^20 bits (the context's storage grows as p^2 / log p: 7.6 GB at 2^20, 121 GB at 2^22, 1.9 TB at 2^24, bench/runs/2026-11-09_gamma; Stirling with a context is not the method beyond); a call needing more reports it."
+  },
+  {
+   "id": 528,
+   "name": "gamma_xv",
+   "value": "2^54",
+   "kind": "scope",
+   "derivation": "gamma_call for Gamma and 1/Gamma: |x| below 2^54 (the value's binary exponent within the fp format's 2^61 bits: |log2 Gamma(x)| < 2^60 there); log|Gamma| to gamma_x."
   }
  ],
  "entries": [
@@ -2944,6 +2972,56 @@
    "chunkable": false,
    "guarantee": "worst_case_empirical",
    "proof": "docs/proofs/partitions.md",
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "bernoulli",
+   "tier": "C",
+   "function": "sbn4::special::bernoulli_execute",
+   "sizes": {
+    "n": [
+     0,
+     "bernoulli_n"
+    ]
+   },
+   "stack_bytes": {
+    "const": 294912
+   },
+   "params": {
+    "storage": "overwrite"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/bernoulli.md",
+   "uses": [
+    "mul_pq16",
+    "mul_ntt48"
+   ]
+  },
+  {
+   "name": "gamma",
+   "tier": "C",
+   "function": "sbn4::special::gamma_call",
+   "sizes": {
+    "x": [
+     0,
+     "gamma_x"
+    ]
+   },
+   "stack_bytes": {
+    "const": 491520
+   },
+   "params": {
+    "z": "overwrite"
+   },
+   "in_place": [],
+   "chunkable": false,
+   "guarantee": "worst_case_empirical",
+   "proof": "docs/proofs/gamma-fn.md",
    "uses": [
     "mul_pq16",
     "mul_ntt48"
