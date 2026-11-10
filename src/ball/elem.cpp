@@ -321,7 +321,10 @@ bxr beyond_ball(fn f) { return f == fn::sin || f == fn::cos ? bxr{fxr{0, 0}, one
 
 // The midpoint by run(leps, m) at the estimate's leps, once more (at most retry_bits finer) when the result shows the
 // estimate was high by more than 3 bits and the radius does not dominate. ok: m and leps set; else run's status.
-template <class Run> status run_estimated(Run &&run, const estimate &s, int64_t p, const limb *z, fxr &m, int64_t &leps) {
+// run_estimated_inline: the same, always inline (atan2, pow, root: their run halves serve two entry points since R3,
+// which made the compiler keep a shared out-of-line copy: atan2 +3-11 %, pow +2-4 %; inline in each, as before R3).
+template <class Run>
+SBN4_BALL_INLINE status run_estimated_inline(Run &&run, const estimate &s, int64_t p, const limb *z, fxr &m, int64_t &leps) {
     leps = pick(s.tb, p, s.rtop, 2);
     status st = run(leps, m);
     if (!st.ok()) return st;
@@ -336,6 +339,9 @@ template <class Run> status run_estimated(Run &&run, const estimate &s, int64_t 
         }
     }
     return ok_status();
+}
+template <class Run> status run_estimated(Run &&run, const estimate &s, int64_t p, const limb *z, fxr &m, int64_t &leps) {
+    return run_estimated_inline(run, s, p, z, m, leps);
 }
 // an estimate's log2 values to bits (non-finite or far out: the fallback)
 int64_t bits_of(double l, int64_t fallback) {
@@ -582,7 +588,7 @@ SBN4_BALL_INLINE status atan2_run(const exec &e, bxr &out, limb *z, const bx &y,
     if (w.how == 2) return out = bxr{fxr{0, 0}, w.R}, ok_status();
     int64_t leps = 0;
     fxr m{};
-    const status st = run_estimated([&](int64_t l, fxr &o) { return fp::atan2(e, o, z, y.m, x.m, l); },
+    const status st = run_estimated_inline([&](int64_t l, fxr &o) { return fp::atan2(e, o, z, y.m, x.m, l); },
                                     estimate{w.tb, w.rtop}, w.p, z, m, leps);
     if (!st.ok()) return st.c == code::unsupported ? (out = none_ball(), ok_status()) : st;
     out = bxr{m, mag_add(w.R, mag_pow2(leps))};
@@ -618,7 +624,7 @@ SBN4_BALL_INLINE status pow_run(const exec &e, bxr &out, limb *z, const bx &x, c
     }
     int64_t leps = 0;
     fxr m{};
-    const status st = run_estimated([&](int64_t l, fxr &o) { return fp::pow(e, o, z, x.m, y.m, l); },
+    const status st = run_estimated_inline([&](int64_t l, fxr &o) { return fp::pow(e, o, z, x.m, y.m, l); },
                                     estimate{w.tb, w.rtop}, w.p, z, m, leps);
     if (!st.ok()) return st.c == code::unsupported ? (out = none_ball(), ok_status()) : st;
     const mag rnd = mag_pow2(leps), F = mag_add(mag_of(fx{z, m.e, m.ns}), rnd);
@@ -655,7 +661,7 @@ SBN4_BALL_INLINE status root_run(const exec &e, bxr &out, limb *z, const bx &x, 
     }
     int64_t leps = 0;
     fxr m{};
-    const status st = run_estimated([&](int64_t l, fxr &o) { return fp::root(e, o, z, x.m, n, l); },
+    const status st = run_estimated_inline([&](int64_t l, fxr &o) { return fp::root(e, o, z, x.m, n, l); },
                                     estimate{w.tb, w.rtop}, w.p, z, m, leps);
     if (!st.ok()) return st.c == code::unsupported ? (out = none_ball(), ok_status()) : st;
     const mag rnd = mag_pow2(leps), F = mag_add(mag_of(fx{z, m.e, m.ns}), rnd);
