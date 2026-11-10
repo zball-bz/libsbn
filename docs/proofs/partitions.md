@@ -1,6 +1,6 @@
 # p(n)：误差界
 
-代码：`src/partitions/pn.cpp`（`pn.hpp`）、`src/partitions/cospi.cpp`、`src/nt/hrr.cpp`。门：`tests/gate/hrr_gate.cpp`、`tests/gate/pn_gate.cpp`。
+代码：`src/partitions/pn.cpp`（`pn.hpp`；2026-11-11 起一个翻译单元分成按序包含的几部分：`pn_shared.inc` 阶段 A，`pn_big.inc` 阶段 B 和中项的界，`pn_small.inc` 阶段 C）、`src/partitions/cospi.cpp`、`src/nt/hrr.cpp`。门：`tests/gate/hrr_gate.cpp`、`tests/gate/pn_gate.cpp`。
 设计：`docs/design/partitions.md`。主人 2026-11-07：误差用事先证明的界（中点是精确的定点和，半径事先算出，最后检查）。
 
 2026-11-07 新写，推导都是**本稿新写**，需要独立复核。

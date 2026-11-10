@@ -210,6 +210,8 @@ src/
                           harmonic_merge、harmonic_fork、harmonic_chain.inc
   special/                bernoulli；gamma.cpp（数、运行的尺寸、反射、分派）和按序包含的同一翻译单元的部分（2026-11-11，R5）：
                           gamma_context、gamma_factorial、gamma_stirling、gamma_table、gamma_low、gamma_int.inc
+  partitions/             cospi、hrr 之外：pn.cpp（数、整数、运行、查询）和按序包含的同一翻译单元的部分（R5）：pn_shared、pn_big、
+                          pn_small.inc
 tools/
   build.py、check_layout.py、same_code.py
   core/、fp/、plan/、nt/  各自的生成器（gen_*.py）和输入

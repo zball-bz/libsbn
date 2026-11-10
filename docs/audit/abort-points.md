@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 322，precondition 342，trap 10，123 个文件。
+合计：invariant 322，precondition 342，trap 10，126 个文件。
 
 ## src/api/fp.hpp
 
@@ -363,23 +363,32 @@
 
 ## src/partitions/pn.cpp
 
-- invariant: a child frame within its bytes when it retires
-- precondition: pn: a mid term as planned
-- precondition: pn: a phase C call inline
-- precondition: pn: a phase C value within the bound
 - precondition: pn: a positive sum
 - precondition: pn: a shared value truncated to nothing
 - precondition: pn: a term within its accumulator
 - precondition: pn: an accumulator without overflow
-- precondition: pn: an angle's denominator below 2^40
 - precondition: pn: an fp call within the planned frame
+- precondition: pn: the run as planned
+
+## src/partitions/pn_big.inc
+
+- precondition: pn: an angle's denominator below 2^40
 - precondition: pn: k / C < 1
 - precondition: pn: q R's window within sqrt 3's limbs
-- precondition: pn: the prefactors' window within sqrt 3's limbs
-- precondition: pn: the run as planned
 - precondition: pn: theta's window within pi's kept limbs
 - precondition: pn: w's window within 1 / C's limbs
 - precondition: pn: x's window within C's limbs
+
+## src/partitions/pn_shared.inc
+
+- precondition: pn: the prefactors' window within sqrt 3's limbs
+
+## src/partitions/pn_small.inc
+
+- invariant: a child frame within its bytes when it retires
+- precondition: pn: a mid term as planned
+- precondition: pn: a phase C call inline
+- precondition: pn: a phase C value within the bound
 
 ## src/plan/bdiv.cpp
 
