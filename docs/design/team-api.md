@@ -292,3 +292,35 @@
   - 两个可拆分变换之间缺中间尺寸（如 M3-98304 到 M1-131072），即第 3a 项要解决的；
   - k > 1024 的 fold 修正（rows 的上限）。
 
+
+## 12. 工作线程栈：保护页和实测（重构 R2，2026-11-11）
+
+记录在 `bench/runs/2026-11-11_backstops`（表 `worker_stack.txt`）。
+
+**保护页**
+- 每个 worker 栈下面有 256 KiB 不可访问的地址（`team.cpp` 的 `guard_bytes`）。越过栈底的 worker 在这里出错，不再写进下面那个
+  worker 的栈顶（glibc 把线程描述符放在那里），或者 rank 1 下面的控制块。
+- 保护页在调用者的存储里：`team_storage_bytes` 每个 worker 多算 256 KiB；`team_prepare` 用 mprotect 把它们设成不可访问，
+  `team_destroy` 恢复成可读写（准备到一半失败时也恢复）。不分配，不改签名，不改契约。
+- 为什么是 256 KiB，不是一页：构建没有 stack-clash 探测，比保护区大的一帧会整个跳过它。库里最大的固定帧是 153 KB
+  （`series::exp_basis_query`），worker 上会跑的 NTT48 `emit_chunk_w` 是 138 KB；256 KiB 盖住它们，也盖住默认栈大小以内的任何一帧。
+- 存储不接受 4 KiB 保护时（调用者自己的 hugetlb 页），一个都不设，`team::guarded` 为 false，只剩 checked 构建的保护字检查。区域里的
+  team 总有保护：hugetlb 区域把 team 那一段换成 4 KiB 页（`allocation-needs.md` §8 的"区域的保护"）。
+- 代价：
+  - 区域里 team 那一段按 2 MiB 取整：W8 从 2 MiB 变成 4 MiB，W16 从 4 MiB 变成 8 MiB。只占地址（MAP_NORESERVE，保护页从不触碰）；
+    同样大小的区域，值栈相应少 2–4 MiB。W4 及以下不变。
+  - `lock_stack`：mlock 不接受含不可访问页的范围，所以仍在 team_prepare 之前锁，保护页也被锁定、提交：每个 worker 多 256 KiB 锁定内存。
+  - 区域里透明大页的 VMA 在 team 那段被保护页切开，worker 栈和控制块改用 4 KiB 页；表和值栈的 2 MiB 对齐不变。
+  - team_prepare、region::create 的时间和 team 运行的 A/B：见 README。
+
+**每个入口用多少 worker 栈**（`worker_stack_gate`）
+- 50 个 C 级入口（乘积、mulmid、除法、开方、gcd 族、两个方向的进制转换、fp 一次调用和它们的 team 规划、常数和级数、筛法、
+  Bernoulli、Gamma、p(n)），在涂色的 team 上跑，查询用 team 的宽度。栈是 1 MiB，所以超过默认值的会被量出来，而不是停在保护页上；
+  比较的对象是默认的 256 KiB。门禁：W2、W4，到 stack_gate 各自的门禁最大尺寸；扩展层：W4 到扩展最大尺寸，W8、W16 在门禁尺寸上
+  （进程要有那么多 CPU：`WSG_CPUS` 按 rank 顺序列出，探针用 bh 的 W16 顺序 12–15、8–11、0–7）。
+- 结果：最大 142,856 B（扩展尺寸上的除法、开方、gcd 族、mulmid，W4；divrem，W16），是默认值的 55%；门禁尺寸上最大 121,728 B
+  （format，W4）。没有入口超过默认值。
+- 声明了 `worker_stack_bytes` 的计划（mul、sqr、mulmid、gcd、gcdext、jacobi、常数、级数、harmonic）：每个尺寸的峰值都在它的声明
+  以内；声明为 0（不用 team）的计划，worker 的栈一点没动。
+- 没有在 worker 上跑过比空闲时更深的：prime_sieve_generate（按设计串行）、poly_sieve（它的 rank 跑在值栈上，机器栈比 worker 空闲
+  时的等待还浅）。

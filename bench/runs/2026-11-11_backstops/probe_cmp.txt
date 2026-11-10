@@ -1,0 +1,99 @@
+ident: 6930 lines old, 6930 new, 0 differ
+  ident mul: 175 lines, old c1445620e606494f new c1445620e606494f
+  ident sqr: 175 lines, old b2c797a81a9c6a6e new b2c797a81a9c6a6e
+  ident mulmid: 175 lines, old 1e31ba01172b4ffc new 1e31ba01172b4ffc
+  ident divrem: 175 lines, old f0e69481e1845c19 new f0e69481e1845c19
+  ident div: 175 lines, old ab216caeb9576a4e new ab216caeb9576a4e
+  ident divexact: 175 lines, old 70c2b6f9d3701565 new 70c2b6f9d3701565
+  ident sqrtrem: 175 lines, old 1ac3c74f570833f4 new 1ac3c74f570833f4
+  ident sqrt: 175 lines, old 0479ee17a1c64f3a new 0479ee17a1c64f3a
+  ident sqrtexact: 175 lines, old efd7ea455626c27a new efd7ea455626c27a
+  ident gcd: 165 lines, old 5094fbcb903402ee new 5094fbcb903402ee
+  ident gcdext: 145 lines, old ab33f97505dbac76 new ab33f97505dbac76
+  ident jacobi: 165 lines, old bf8b01b2a1987e0d new bf8b01b2a1987e0d
+  ident format: 165 lines, old aba9f0c85529e7b6 new aba9f0c85529e7b6
+  ident parse: 165 lines, old 50c5601f58dbbf84 new 50c5601f58dbbf84
+  ident fp_mul_call: 125 lines, old 19edaa55106cb20b new 19edaa55106cb20b
+  ident fp_sqr_call: 125 lines, old aa6a1db1e83a1642 new aa6a1db1e83a1642
+  ident fp_inv_call: 125 lines, old e31dad374764a26e new e31dad374764a26e
+  ident fp_div_call: 125 lines, old 9bd9ef4db77d1d99 new 9bd9ef4db77d1d99
+  ident fp_sqrt_call: 125 lines, old 498a38e7f0325552 new 498a38e7f0325552
+  ident fp_rsqrt_call: 125 lines, old 4afdc07fef25336b new 4afdc07fef25336b
+  ident fp_cbrt_call: 125 lines, old 807a4c8796a234c5 new 807a4c8796a234c5
+  ident fp_exp_call: 125 lines, old 08e6626252359a16 new 08e6626252359a16
+  ident fp_expm1_call: 125 lines, old c0673788fc547c0c new c0673788fc547c0c
+  ident fp_log_call: 125 lines, old ffd7cb40b155a712 new ffd7cb40b155a712
+  ident fp_log1p_call: 125 lines, old b942c68a0dff0673 new b942c68a0dff0673
+  ident fp_sin_call: 125 lines, old 97ed45f4707598fc new 97ed45f4707598fc
+  ident fp_cos_call: 125 lines, old c83d25fde8b2520f new c83d25fde8b2520f
+  ident fp_tan_call: 125 lines, old 1cb63cae1edb882b new 1cb63cae1edb882b
+  ident fp_atan_call: 125 lines, old 4d0214259236496a new 4d0214259236496a
+  ident fp_asin_call: 125 lines, old 28c7a211a5c7284e new 28c7a211a5c7284e
+  ident fp_acos_call: 125 lines, old 3c148750448cbc77 new 3c148750448cbc77
+  ident fp_sinh_call: 125 lines, old f223ec41382d6313 new f223ec41382d6313
+  ident fp_cosh_call: 125 lines, old dbb2549ffacadd82 new dbb2549ffacadd82
+  ident fp_tanh_call: 125 lines, old 670e7f4f4ea54fed new 670e7f4f4ea54fed
+  ident fp_asinh_call: 125 lines, old aa972e5093f87534 new aa972e5093f87534
+  ident fp_atanh_call: 125 lines, old 8bbf9aaa2f21406f new 8bbf9aaa2f21406f
+  ident fp_acosh_call: 125 lines, old 9433921813df9591 new 9433921813df9591
+  ident fp_atan2_call: 125 lines, old a9a6d4de5ec8e4a8 new a9a6d4de5ec8e4a8
+  ident fp_pow_call: 125 lines, old 9bb03fb6fdb8db05 new 9bb03fb6fdb8db05
+  ident fp_root_call: 125 lines, old f559ec3ce50ce40d new f559ec3ce50ce40d
+  ident constant: 145 lines, old d9423ecea7edbce2 new d9423ecea7edbce2
+  ident constant_digits: 135 lines, old 61185d8e377ac1eb new 61185d8e377ac1eb
+  ident series: 145 lines, old fc27f196597d759d new fc27f196597d759d
+  ident harmonic: 135 lines, old d8189d7b9f82aaec new d8189d7b9f82aaec
+  ident prime_sieve_count: 145 lines, old 02c44d41afd8d66c new 02c44d41afd8d66c
+  ident prime_sieve_generate: 145 lines, old 9b1fc110fef51088 new 9b1fc110fef51088
+  ident poly_sieve: 135 lines, old 2403a71a9d08499b new 2403a71a9d08499b
+  ident partitions: 125 lines, old 2a6f1d0b8e801ed6 new 2a6f1d0b8e801ed6
+  ident bernoulli: 125 lines, old 5c30668b69b8808a new 5c30668b69b8808a
+  ident gamma: 65 lines, old 244f1a9c65cb7c9a new 244f1a9c65cb7c9a
+quotes: 27520 lines old, 27520 new, 0 differ
+  quotes mul: 445 lines, old 63412ac5f6a9fa0b new 63412ac5f6a9fa0b
+  quotes sqr: 445 lines, old 419653a1139f1d61 new 419653a1139f1d61
+  quotes mul_unbal: 445 lines, old b3fe88044c79b0ff new b3fe88044c79b0ff
+  quotes mulmid: 445 lines, old a094ea0cf5b2f24a new a094ea0cf5b2f24a
+  quotes div: 1335 lines, old b477289f94839235 new b477289f94839235
+  quotes sqrt: 1335 lines, old 6640d485023a062d new 6640d485023a062d
+  quotes gcd: 445 lines, old 81bb660d6a05cb63 new 81bb660d6a05cb63
+  quotes gcdext: 445 lines, old f000b7bcfb0f5383 new f000b7bcfb0f5383
+  quotes jacobi: 445 lines, old 2c248fd613ee1f21 new 2c248fd613ee1f21
+  quotes format: 445 lines, old 6c2253dff78fb232 new 6c2253dff78fb232
+  quotes parse: 445 lines, old 0a77dc62e605d316 new 0a77dc62e605d316
+  quotes exp: 1600 lines, old 06a1b31713b06aa2 new 06a1b31713b06aa2
+  quotes log: 1600 lines, old 67b36cad215771c0 new 67b36cad215771c0
+  quotes trig: 5600 lines, old db0ce3607e814fab new db0ce3607e814fab
+  quotes hyp: 4800 lines, old dd45dac2350e533b new dd45dac2350e533b
+  quotes inv: 800 lines, old 242688ae7c08bc41 new 242688ae7c08bc41
+  quotes fdiv: 800 lines, old e139af06051b3db9 new e139af06051b3db9
+  quotes fsqrt: 800 lines, old de4ad983195875d1 new de4ad983195875d1
+  quotes rsqrt: 800 lines, old 892d34cf33acda10 new 892d34cf33acda10
+  quotes cbrt: 800 lines, old e0d2ee2b32ab7546 new e0d2ee2b32ab7546
+  quotes fmul: 800 lines, old 9104abc4aca1f644 new 9104abc4aca1f644
+  quotes root: 800 lines, old 8cef9166dcf1e70f new 8cef9166dcf1e70f
+  quotes pow: 800 lines, old efe7b59373227a6a new efe7b59373227a6a
+  quotes constant: 190 lines, old 93dff1a7c897538d new 93dff1a7c897538d
+  quotes digits: 190 lines, old 57a88e57a94113b1 new 57a88e57a94113b1
+  quotes series: 95 lines, old 6ea3629ba5620fed new 6ea3629ba5620fed
+  quotes harmonic: 95 lines, old 04fed87474f78678 new 04fed87474f78678
+  quotes gamma_ctx: 95 lines, old 118e200a1ebcc1b2 new 118e200a1ebcc1b2
+  quotes prime_sieve: 55 lines, old 8b570d0d3f5ffa8f new 8b570d0d3f5ffa8f
+  quotes poly_sieve: 55 lines, old 460b44cff3b455c2 new 460b44cff3b455c2
+  quotes pn: 30 lines, old f3de213721051793 new f3de213721051793
+  quotes bernoulli: 40 lines, old 57e1f99b229dc4f1 new 57e1f99b229dc4f1
+  team_storage_bytes w 1 stack 65536 : 28672  ->  28672
+  team_storage_bytes w 1 stack 262144 : 28672  ->  28672
+  team_storage_bytes w 1 stack 1048576 : 28672  ->  28672
+  team_storage_bytes w 2 stack 65536 : 94208  ->  356352
+  team_storage_bytes w 2 stack 262144 : 290816  ->  552960
+  team_storage_bytes w 2 stack 1048576 : 1077248  ->  1339392
+  team_storage_bytes w 4 stack 65536 : 225280  ->  1011712
+  team_storage_bytes w 4 stack 262144 : 815104  ->  1601536
+  team_storage_bytes w 4 stack 1048576 : 3174400  ->  3960832
+  team_storage_bytes w 8 stack 65536 : 487424  ->  2322432
+  team_storage_bytes w 8 stack 262144 : 1863680  ->  3698688
+  team_storage_bytes w 8 stack 1048576 : 7368704  ->  9203712
+  team_storage_bytes w 16 stack 65536 : 1011712  ->  4943872
+  team_storage_bytes w 16 stack 262144 : 3960832  ->  7892992
+  team_storage_bytes w 16 stack 1048576 : 15757312  ->  19689472
