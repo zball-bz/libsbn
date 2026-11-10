@@ -205,6 +205,8 @@ src/
       avx512/             diff.hpp（8 道差分步进）
     cancel/               cancel.hpp/.cpp（查询、行、精确除法；判素和模逆用 nt）
       avx512/             vectors.cpp（指数向量的链、合并、展开）
+    harmonic.cpp          和按序包含的同一翻译单元的部分（2026-11-11，R5）：harmonic_pair、harmonic_lcm、harmonic_leaf、
+                          harmonic_merge、harmonic_fork、harmonic_chain.inc
   special/                bernoulli；gamma.cpp（数、运行的尺寸、反射、分派）和按序包含的同一翻译单元的部分（2026-11-11，R5）：
                           gamma_context、gamma_factorial、gamma_stirling、gamma_table、gamma_low、gamma_int.inc
 tools/

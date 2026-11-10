@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 322，precondition 342，trap 10，114 个文件。
+合计：invariant 322，precondition 342，trap 10，117 个文件。
 
 ## src/api/fp.hpp
 
@@ -889,15 +889,24 @@
 
 ## src/series/harmonic.cpp
 
-- invariant: a child frame within its bytes when it retires (×2)
-- invariant: harmonic: a dividend at least its divisor
-- invariant: harmonic: a leaf batch's excess a word
-- invariant: harmonic: a merge's odd power in the block's table
 - invariant: harmonic: a product within its rooms
 - invariant: harmonic: a square within its rooms
+- invariant: harmonic: the root within its rooms
+
+## src/series/harmonic_fork.inc
+
+- invariant: a child frame within its bytes when it retires (×2)
+
+## src/series/harmonic_lcm.inc
+
+- invariant: harmonic: a dividend at least its divisor
 - invariant: harmonic: an exact division within its rooms
 - invariant: harmonic: g within its room
-- invariant: harmonic: the root within its rooms
+
+## src/series/harmonic_leaf.inc
+
+- invariant: harmonic: a leaf batch's excess a word
+- invariant: harmonic: a merge's odd power in the block's table
 - invariant: harmonic: u within its room
 
 ## src/series/leaf/exact.cpp
