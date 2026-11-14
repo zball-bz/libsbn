@@ -1,0 +1,1 @@
+{"khz": 4550000, "cpus": "2-5,18-21", "fan_level": 2, "mode": "amd-pstate passive, min = max", "awake": {"resume_latency_us": 100, "cpus": "0-7,16-23"}, "label": "pin 4.55 GHz", "timing_cpus": [2, 3, 4, 5]}

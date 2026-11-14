@@ -57,10 +57,11 @@ inline int64_t leps_of(bool m1, const fx &x, int64_t k) {
 }
 
 // The plan at need k: its exact quote, executed there; the same plan at that limit; one byte below insufficient (with a
-// basis: the plan's and the run's)
+// basis: the plan's and the run's). Every k whose plan is not the S kernel for every argument: above exp_max_limbs, and
+// expm1's above core::fp::expm1_s_every (384 .. 512: the planned path quoted, the S kernel where the argument's test holds)
 inline void planned(bool m1, const fx &x, int64_t leps, const char *what, const sbn4::plan::fp_exp_basis *b = nullptr) {
     const int64_t k = m1 ? sbn4::fp::expm1_need(x, leps) : sbn4::fp::exp_need(x, leps);
-    if (k <= sbn4::core::fp::exp_max_limbs) return;
+    if (m1 ? sbn4::core::fp::expm1_s_every(k) : k <= sbn4::core::fp::exp_max_limbs) return;
     sbn4::plan::fp_exp_plan p;
     const auto &tu = sbn4::plan::default_tuning();
     const sbn4::status s = sbn4::plan::fp_exp_query(k, m1, {0, 1}, p, tu, b);
@@ -108,7 +109,8 @@ inline void planned(bool m1, const fx &x, int64_t leps, const char *what, const 
               what, int(s3.c));
 }
 
-// The one-call API: ok in a region's exec, nothing allocated; half the quote: insufficient, z untouched
+// The one-call API: ok in a region's exec, nothing allocated; half the quote: insufficient, z untouched (an argument
+// outside the S kernel's tier: the call plans)
 inline void fresh(bool m1, const fx &x, int64_t leps, const char *what, const sbn4::plan::fp_exp_basis *b = nullptr) {
     const int64_t k = m1 ? sbn4::fp::expm1_need(x, leps) : sbn4::fp::exp_need(x, leps);
     std::vector<limb> z(size_t(std::max<int64_t>(k, 1)) + 4);
@@ -123,8 +125,8 @@ inline void fresh(bool m1, const fx &x, int64_t leps, const char *what, const sb
     if (s.ok()) check(m1, z.data(), r, x, leps, what);
     sbn4::plan::fp_exp_plan p;
     const auto &tu = sbn4::plan::default_tuning();
-    if (k <= sbn4::core::fp::exp_max_limbs || !sbn4::plan::fp_exp_query(k, m1, {0, 1}, p, tu, b).ok() || !p.frame_bytes)
-        return;
+    const bool s_tier = m1 ? sbn4::core::fp::expm1_s_tier(x, leps) : k <= sbn4::core::fp::exp_max_limbs;
+    if (s_tier || !sbn4::plan::fp_exp_query(k, m1, {0, 1}, p, tu, b).ok() || !p.frame_bytes) return;
     const uint64_t room = p.frame_bytes / 2;
     std::vector<limb> z2(z.size(), 0x77);
     fxr r2{1234, 5678};

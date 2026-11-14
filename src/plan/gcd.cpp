@@ -259,6 +259,7 @@ void dot_tasks_run(void *ctx, unsigned rank, unsigned width) {
     frame f(j.scratch + size_t(rank) * j.scratch_bytes, j.scratch_bytes);
     const exec own{f};
     for (unsigned i = rank; i < j.nt; i += width) spectrum_dot_tail(*j.p, j.tables, own, j.r[i], j.rn, j.ta[i], j.terms, j.ring);
+    SBN4_FRAME_RETIRED(f);
 }
 
 // ---- the leaves' matrix on a second rank (owner 2026-11-01, the GCD on threads: the serial leaves) ----
@@ -733,6 +734,7 @@ struct engine {
         frame tf(e.stack.take(p.table_bytes), p.table_bytes);
         const team_view tv = mac_team(p);
         const void *tables = ntt48_prepare(p, tf, tv);
+        SBN4_FRAME_RETIRED(tf);
         void *s1[4];
         for (auto &x : s1) x = e.stack.take(ntt48_spectrum_bytes(p));
         void *work = e.stack.take(p.work_bytes, std::max<uint64_t>(p.work_alignment, 64));
@@ -831,6 +833,7 @@ struct engine {
         frame tf(e.stack.take(q.table_bytes), q.table_bytes);
         const team_view tv = mac_team(q);
         const void *tables = ntt48_prepare(q, tf, tv);
+        SBN4_FRAME_RETIRED(tf);
         void *sa = e.stack.take(ntt48_spectrum_bytes(q)), *sb = e.stack.take(ntt48_spectrum_bytes(q));
         void *work = e.stack.take(q.work_bytes, std::max<uint64_t>(q.work_alignment, 64));
         limb *X = e.stack.take<limb>(p + m + 1), *Y = e.stack.take<limb>(p + m + 1);
@@ -1309,6 +1312,7 @@ struct engine {
         frame tf(e.stack.take(q.table_bytes), q.table_bytes);
         const team_view tv = mac_team(q);
         const void *tables = ntt48_prepare(q, tf, tv);
+        SBN4_FRAME_RETIRED(tf);
         void *sa = e.stack.take(ntt48_spectrum_bytes(q)), *sb = e.stack.take(ntt48_spectrum_bytes(q));
         void *work = e.stack.take(q.work_bytes, std::max<uint64_t>(q.work_alignment, 64));
         limb *X = e.stack.take<limb>(c), *Y = e.stack.take<limb>(c);
@@ -1352,6 +1356,7 @@ struct engine {
             frame tf(e.stack.take(q.table_bytes), q.table_bytes);
             const team_view tv = mac_team(q);
             const void *tables = ntt48_prepare(q, tf, tv);
+            SBN4_FRAME_RETIRED(tf);
             void *sa = e.stack.take(ntt48_spectrum_bytes(q)), *sb = e.stack.take(ntt48_spectrum_bytes(q));
             void *work = e.stack.take(q.work_bytes, std::max<uint64_t>(q.work_alignment, 64));
             limb *T = e.stack.take<limb>(c);
@@ -2210,6 +2215,7 @@ status gcdext_one(const exec &e, limb *g, size_t &gn, signed_limbs *x, signed_li
         frame f(room, sizeof room);
         p.frame_bytes = sizeof room;
         gn = gcdext_execute(p, exec{f}, g, x, y, a, b, tu);
+        SBN4_FRAME_RETIRED(f);
         return ok_status();
     }
     gcd_plan p;

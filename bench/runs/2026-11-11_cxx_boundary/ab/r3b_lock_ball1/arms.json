@@ -1,0 +1,37 @@
+{
+ "timer": "bench/runs/2026-11-11_cxx_boundary/ball_ab.cpp",
+ "arms": {
+  "a": {
+   "archive": "/home/dev/bigint/libsbn_v4/build/scratch/r3b/old/build/native/libsbn4.a",
+   "tree": "/home/dev/bigint/libsbn_v4/build/scratch/r3b/old",
+   "sha256": "7d2d7268df6e0fdb385f039378543947fa099990015709998abed2439e8a4357"
+  },
+  "b": {
+   "archive": "/home/dev/bigint/libsbn_v4/build/scratch/r3b/new.a",
+   "tree": "/home/dev/bigint/libsbn_v4",
+   "sha256": "d8ce9e54ad5bd03a26411eb54fef5b440cd3fbf6e5130a7d79dc8c4a88d2a52c"
+  }
+ },
+ "seeds": [
+  {
+   "round": 1,
+   "seed": 1932586657
+  },
+  {
+   "round": 2,
+   "seed": 985394545
+  },
+  {
+   "round": 3,
+   "seed": 648848695
+  },
+  {
+   "round": 4,
+   "seed": 836847419
+  },
+  {
+   "round": 5,
+   "seed": 1569268768
+  }
+ ]
+}

@@ -6,7 +6,8 @@
 // the references' error 192 bits below the radius). The constants against MPFR's digits (tests/support/
 // constant_prefixes.hpp). Also: exact well-conditioned inputs give a radius of at most |M| 2^(1 - p); no write beyond
 // the need, the input unchanged; zero midpoints (f(0) and the bounds at 0); the domain edges (+inf); huge arguments
-// (sin, cos: [0 +- 1]; exp: +inf). Precisions 2 .. 1000 bits (and 13000: the planned fp paths, fewer cases).
+// (sin, cos: [0 +- 1]; exp: +inf). Precisions 2 .. 1000 bits (and 13000: the planned fp paths, fewer cases). Every case
+// of fn_call, atan2, pow, root and the constants also by its prepared form (refactor R3): the same need and bits.
 #include "ball/elem.hpp"
 #include "region/region.hpp"
 #include "support/ball_num.hpp"
@@ -78,6 +79,22 @@ range range_of(fn f) {
     }
 }
 
+// a prepared form's run (refactor R3) against the need and the call at p: the same need, status, midpoint limbs,
+// exponent and radius, no write beyond the need
+uint64_t prepared_cases = 0;
+template <class Run>
+void prepared_agrees(const char *nm, int64_t p, int64_t need, const bxr &r, const limb *z, int64_t need2, Run &&run2) {
+    std::vector<limb> z2(size_t(need2) + 8, 0x5a5a5a5a5a5a5a5aull);
+    bxr r2{};
+    const bool ok = run2(r2, z2.data());
+    const int64_t n = sbn4::fp::len(r.m.ns);
+    CHECK_MSG(ok && need2 == need && r2.m.ns == r.m.ns && (!n || r2.m.e == r.m.e) && r2.r.m == r.r.m && r2.r.e == r.r.e &&
+                  !std::memcmp(z2.data(), z, size_t(n) * 8),
+              "%s: the prepared form differs (p %lld)", nm, (long long)p);
+    for (size_t i = size_t(need2); i < z2.size(); ++i) CHECK(z2[i] == 0x5a5a5a5a5a5a5a5aull);
+    ++prepared_cases;
+}
+
 void one_case(fn f, const ballv &B, int64_t p, bool check_precision) {
     const bx &x = B.b;
     const int64_t need = fn_need(f, x, p);
@@ -87,6 +104,11 @@ void one_case(fn f, const ballv &B, int64_t p, bool check_precision) {
     if (!fn_call(f, reg.exec(), r, z.data(), x, p).ok()) {
         CHECK_MSG(false, "%s: status at p %lld", fn_name(f), (long long)p);
         return;
+    }
+    {
+        const fn_prepared w = fn_prepare(f, x, p);
+        prepared_agrees(fn_name(f), p, need, r, z.data(), w.need,
+                        [&](bxr &r2, limb *z2) { return fn_call(reg.exec(), r2, z2, x, w).ok(); });
     }
     ++cases;
     CHECK(B.d == d0);
@@ -267,6 +289,12 @@ void two_case(two w, const ballv &A, const ballv &B, uint64_t n, int64_t p) {
         CHECK_MSG(false, "%s: status at p %lld", nm, (long long)p);
         return;
     }
+    {
+        const fn_prepared q = w == two::atan2 ? atan2_prepare(a, b, p) : w == two::pow ? pow_prepare(a, b, p) : root_prepare(a, n, p);
+        prepared_agrees(nm, p, need, r, z.data(), q.need, [&](bxr &r2, limb *z2) {
+            return (w == two::atan2 ? atan2(e, r2, z2, a, b, q) : w == two::pow ? pow(e, r2, z2, a, b, q) : root(e, r2, z2, a, n, q)).ok();
+        });
+    }
     ++cases;
     for (size_t i = size_t(need); i < z.size(); ++i) CHECK_MSG(z[i] == 0x5a5a5a5a5a5a5a5aull, "%s: write beyond need", nm);
     if (mag_is_inf(r.r)) return;
@@ -327,6 +355,22 @@ num rand_int(uint64_t lim) {   // a random integer in (-lim, lim)
     const int64_t v = int64_t(Rg() % (2 * lim - 1)) - int64_t(lim - 1);
     return of_int(v);
 }
+// expm1, sinh, tanh of exact balls whose fp call runs an expm1 plan of k 384 .. 512 outside the S kernel's tier
+// (plan/fexp.cpp: the planned path there; docs/proofs/fp-exp.md 14; before 2026-11-11 (R1b) that plan ran the S kernel
+// for every argument: SIGSEGV): p = 64 * 450 bits, the midpoint below B^-E, top limb in [2^62, 2^63), E 64 .. 140 (exp on
+// expm1's grid then 1 + E + k > 512 limbs, below the tiny threshold E ~ k / 3)
+uint64_t gap_cases = 0;
+void gap_cases_run() {
+    for (fn f : {fn::expm1, fn::sinh, fn::tanh})
+        for (int64_t E : {64, 100, 140}) {
+            big m(3);
+            for (auto &w : m) w = Rg();
+            m.back() = (Rg() >> 2) | limb(1) << 62;
+            one_case(f, make(num{Rg() & 1 ? true : false, m, 64 * (3 + E)}, 0), 64 * 450, false);
+            ++gap_cases;
+        }
+}
+
 void more_cases() {
     const sbn4::exec e = reg.exec();
     for (int64_t p : {2, 53, 64, 200, 1000}) {
@@ -349,9 +393,20 @@ void more_cases() {
         // constants: within a reference 256 bits finer
         for (int c = 0; c < 6; ++c) {
             const constant k = constant(c);
-            std::vector<limb> z(size_t(constant_need(k, p)) + 8);
+            const int64_t need = constant_need(k, p);
+            std::vector<limb> z(size_t(need) + 8);
             bxr r{};
             CHECK(constant_value(e, r, z.data(), k, p).ok());
+            {   // the prepared form: within the region's room (as constant_value) and with no limit (the C++ layer's heap)
+                for (const uint64_t room : {e.stack.room(1), uint64_t(0)}) {
+                    sbn4::series::constant_plan q;
+                    CHECK(constant_prepare(k, p, sbn4::series::series_limits{room, 1}, q).ok());
+                    prepared_agrees(constant_name(k), p, need, r, z.data(), q.limbs, [&](bxr &r2, limb *z2) {
+                        r2 = constant_value(e, z2, q);
+                        return true;
+                    });
+                }
+            }
             ++cases;
             const num M = of_fxr(r.m, z.data()), Rr = of_mag(r.r);
             // MPFR's N / 10^D <= the constant < (N + 1) / 10^D inside [M - R, M + R]
@@ -439,10 +494,13 @@ int main() {
         }
     }
     more_cases();
-    std::printf("ball_elem_gate: %llu cases, %llu points against the independent references (%llu outside the domain), %llu "
-                "moved-ball controls rejected, %.2f s\n",
-                (unsigned long long)cases, (unsigned long long)points, (unsigned long long)skipped, (unsigned long long)controls,
-                gate::seconds() - t0);
+    if (!gate::asan && !gate::tsan) gap_cases_run();   // (the planned fp paths: native and checked, as p 13000)
+    std::printf("ball_elem_gate: %llu cases (%llu through expm1's planned path at k 384 .. 512; %llu also by the prepared "
+                "forms), %llu points against the independent references (%llu outside the domain), %llu moved-ball controls "
+                "rejected, %.2f s\n",
+                (unsigned long long)cases, (unsigned long long)gap_cases, (unsigned long long)prepared_cases,
+                (unsigned long long)points, (unsigned long long)skipped, (unsigned long long)controls, gate::seconds() - t0);
+    CHECK(prepared_cases > 1000);
     CHECK(controls > (gate::asan || gate::tsan || SBN4_CHECKED ? 200u : 1000u));
     return gate::finish("ball_elem_gate");
 }

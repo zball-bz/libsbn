@@ -8,6 +8,7 @@
 #include <new>
 #include <pthread.h>
 #include <sched.h>
+#include <sys/mman.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -20,10 +21,38 @@ constexpr uint64_t guard_word = 0x5b4e3474656d6d21ull;  // the low end of every 
 constexpr unsigned guard_words = 64;
 constexpr uint64_t paint_word = 0x6b63617473344e53ull;  // team_options::paint_stacks
 constexpr size_t page = 4096;
+// No access below every worker stack (team_prepare protects it, team_destroy gives it back): a worker that runs past its
+// stack faults there instead of writing into the stack below it or, for rank 1, the control block. The build has no
+// stack-clash probes, so a single frame lower than the guard would jump it: 256 KiB covers the default stack and every
+// fixed frame of the library (the largest 153 KB: series::exp_basis_query; NTT48's emit_chunk_w, run on workers, 138 KB).
+constexpr size_t guard_bytes = size_t(256) << 10;
 
 size_t round_up(size_t n, size_t a) { return (n + a - 1) / a * a; }
 size_t stack_size(const team_options &o) {
     return round_up(o.stack_bytes < (64u << 10) ? (64u << 10) : o.stack_bytes, page);
+}
+// Worker r's guard, then its stack: slots of guard_bytes + stack_bytes after the control block.
+uint8_t *guard_of(const team *t, unsigned r) {
+    return static_cast<uint8_t *>(t->stacks) + size_t(r - 1) * (guard_bytes + t->stack_bytes);
+}
+uint8_t *stack_of(const team *t, unsigned r) { return guard_of(t, r) + guard_bytes; }
+
+// The guards of workers 1 .. width-1: all protected, or (storage that takes no 4 KiB protection: a hugetlb page of the
+// caller's) none, the guard words then the only check. Returns whether they are.
+bool protect_guards(team *t) {
+    for (unsigned r = 1; r < t->width; ++r)
+        if (mprotect(guard_of(t, r), guard_bytes, PROT_NONE) != 0) {
+            for (unsigned q = 1; q < r; ++q) (void)mprotect(guard_of(t, q), guard_bytes, PROT_READ | PROT_WRITE);
+            return false;
+        }
+    return true;
+}
+void release_guards(team *t) {
+    if (!t->guarded) return;
+    for (unsigned r = 1; r < t->width; ++r)
+        SBN4_INVARIANT(mprotect(guard_of(t, r), guard_bytes, PROT_READ | PROT_WRITE) == 0,
+                       "team storage readable and writable again (its guards were protected)");
+    t->guarded = false;
 }
 
 // The parked workers share one futex word; each waits with its rank's bit (r mod 32), so one bitset wake reaches
@@ -177,7 +206,7 @@ void team::fork(team_view v, unsigned split, team_fork_fn fn, void *ctx) noexcep
 
 size_t team_storage_bytes(const team_options &o) noexcept {
     if (o.width < 1 || o.width > team_max_width) return 0;
-    return round_up(sizeof(team), page) + page + size_t(o.width - 1) * stack_size(o);
+    return round_up(sizeof(team), page) + page + size_t(o.width - 1) * (guard_bytes + stack_size(o));
 }
 
 status team_prepare(team **out, const team_options &o, void *storage, size_t bytes) noexcept {
@@ -196,13 +225,14 @@ status team_prepare(team **out, const team_options &o, void *storage, size_t byt
     t->stack_bytes = stack_size(o);
     t->stacks = base + round_up(sizeof(team), page);
     t->painted = o.paint_stacks;
+    t->guarded = protect_guards(t);
     t->threads[0] = uint64_t(pthread_self());
     for (unsigned r = 0; r < o.width; ++r) {
         t->rank[r].owner = t;
         t->rank[r].self = r;
     }
     for (unsigned r = 1; r < o.width; ++r) {
-        uint8_t *stack = static_cast<uint8_t *>(t->stacks) + size_t(r - 1) * t->stack_bytes;
+        uint8_t *stack = stack_of(t, r);
         for (unsigned i = 0; i < guard_words; ++i) reinterpret_cast<uint64_t *>(stack)[i] = guard_word;
         if (o.paint_stacks)
             for (size_t i = guard_words; i < t->stack_bytes / 8; ++i) reinterpret_cast<uint64_t *>(stack)[i] = paint_word;
@@ -218,6 +248,7 @@ status team_prepare(team **out, const team_options &o, void *storage, size_t byt
         pthread_attr_destroy(&attr);
         if (!ok) {
             stop(t, r - 1);
+            release_guards(t);
             t->~team();
             return {code::insufficient, subject::threads, r, uint64_t(o.cpus[r]), 0};
         }
@@ -229,8 +260,7 @@ status team_prepare(team **out, const team_options &o, void *storage, size_t byt
 
 size_t team_stack_used(const team *t, unsigned r) noexcept {
     if (!t || !t->painted || r < 1 || r >= t->width) return 0;
-    const uint64_t *s = reinterpret_cast<const uint64_t *>(static_cast<const uint8_t *>(t->stacks) +
-                                                           size_t(r - 1) * t->stack_bytes);
+    const uint64_t *s = reinterpret_cast<const uint64_t *>(stack_of(t, r));
     size_t i = guard_words;
     while (i < t->stack_bytes / 8 && s[i] == paint_word) ++i;
     return t->stack_bytes - 8 * i;
@@ -239,9 +269,9 @@ size_t team_stack_used(const team *t, unsigned r) noexcept {
 void team_destroy(team *t) noexcept {
     if (!t) return;
     stop(t, t->width - 1);
+    release_guards(t);
     for (unsigned r = 1; r < t->width; ++r) {
-        const uint64_t *g = reinterpret_cast<const uint64_t *>(static_cast<uint8_t *>(t->stacks) +
-                                                               size_t(r - 1) * t->stack_bytes);
+        const uint64_t *g = reinterpret_cast<const uint64_t *>(stack_of(t, r));
         for (unsigned i = 0; i < guard_words; ++i)
             SBN4_REQUIRE(g[i] == guard_word, "team worker stack within its bytes");
     }

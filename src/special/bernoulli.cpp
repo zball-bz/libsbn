@@ -595,9 +595,10 @@ void rank_fn(void *p, unsigned rank, unsigned) {
     ctx<false> c{ex};
     for (;;) {
         const unsigned b = J.next.fetch_add(1, std::memory_order_relaxed);
-        if (b >= J.P->blocks) return;
+        if (b >= J.P->blocks) break;
         if (!run_block(c, J.o, J.tops[b], J.tops[b + 1] + 2)) J.bad.fetch_add(1, std::memory_order_relaxed);
     }
+    SBN4_FRAME_RETIRED(fr);
 }
 
 }  // namespace

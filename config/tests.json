@@ -45,6 +45,23 @@
    ]
   },
   {
+   "name": "backstop_gate",
+   "sources": [
+    {
+     "path": "tests/gate/backstop_gate.cpp"
+    }
+   ]
+  },
+  {
+   "name": "worker_stack_gate",
+   "sources": [
+    {
+     "path": "tests/gate/worker_stack_gate.cpp"
+    }
+   ],
+   "support": []
+  },
+  {
    "name": "maps_gate",
    "sources": [
     {
@@ -677,6 +694,18 @@
    "sources": [
     {
      "path": "tests/gate/cxx_axioms_gate.cpp"
+    }
+   ],
+   "support": []
+  },
+  {
+   "name": "cxx_boundary_gate",
+   "sources": [
+    {
+     "path": "tests/gate/cxx_boundary_gate.cpp",
+     "extra_flags": [
+      "-fexceptions"
+     ]
     }
    ],
    "support": []

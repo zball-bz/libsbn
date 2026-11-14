@@ -1,0 +1,7 @@
+R3b §12.3: probe.sh (ident.cpp) old = a2f39fcb (archive 3c7ea9f1, R3 as measured), new = 9942a430 (build/native/libsbn4.a)
+D=build/scratch/r3b/probe sh probe.sh build/scratch/r3b/a2ftree build/scratch/r3b/a2f_native.a
+lines: 11508 old, 11508 new; differing: 0
+c12b97231808a398614d847359ad5ded6447e622bc311f3d6a7398f06a00b237  ident_old.txt
+c12b97231808a398614d847359ad5ded6447e622bc311f3d6a7398f06a00b237  ident_new.txt
+3c7ea9f1366a2305ec4d72461038d0c10b8277a3b66f5e1809e650103315b8da  a2f_native.a (a2f39fcb)
+21ade9091fcfa40b0180e4abc60cbbba09c0479f81a290d8f0687d72ad6fee5c  build/native/libsbn4.a (9942a430)

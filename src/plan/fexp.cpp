@@ -591,7 +591,10 @@ status fp_exp_query(int64_t k, bool m1, const mul_limits &lim, fp_exp_plan &p, c
     q.k = k;
     q.m1 = m1;
     q.threads = lim.threads ? lim.threads : 1;
-    if (k <= core::fp::exp_max_limbs) {
+    // the S kernel where every argument of this k is in its tier (exp to exp_max_limbs, expm1 to expm1_s_every: 383);
+    // expm1 above it to exp_max_limbs: the planned path quoted (a non-tiny |x| < 1 takes exp at up to floor(4 k / 3) + 2
+    // limbs), the S kernel run where the argument's test holds (fp_exp_execute; docs/proofs/fp-exp.md 14)
+    if (m1 ? core::fp::expm1_s_every(k) : k <= core::fp::exp_max_limbs) {
         q.method = uint8_t(fp_exp_method::s_kernel);
         p = q;
         return ok_status();
@@ -712,9 +715,12 @@ fxr fp_exp_execute(const fp_exp_plan &p, const exec &e, limb *z, const fx &x, co
                    const fp_exp_basis *basis) noexcept {
     SBN4_EXECUTION_SCOPE();
     if (p.k <= 0) return {0, 0};
-    if (fp_exp_method(p.method) == fp_exp_method::s_kernel) {
+    // the S kernel: the plan's method, or an expm1 plan of k <= exp_max_limbs above expm1_s_every whose argument is in
+    // the kernel's tier (the others run the planned path the query quoted)
+    const bool s = fp_exp_method(p.method) == fp_exp_method::s_kernel;
+    if (s || (p.m1 && p.k <= core::fp::exp_max_limbs)) {
         const int64_t top = p.m1 ? fp::expm1_top(x) : fp::exp_top(x), leps = 64 * (top - p.k) + 2;
-        return p.m1 ? sbn4_fp_expm1(z, &x, leps) : sbn4_fp_exp(z, &x, leps);
+        if (s || core::fp::expm1_s_tier(x, leps)) return p.m1 ? sbn4_fp_expm1(z, &x, leps) : sbn4_fp_exp(z, &x, leps);
     }
     SBN4_REQUIRE(!p.bk || (basis && basis->head && basis->head->k >= p.bk), "fp exp: the plan's basis");
     fxr out{};
@@ -732,7 +738,8 @@ status fp_exp_fresh(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps,
         out = fxr{0, 0};
         return ok_status();
     }
-    if (k <= core::fp::exp_max_limbs && fp::exp_need(x, leps) <= core::fp::exp_max_limbs) {
+    // the S kernel where the argument is in its tier (expm1: the tiny ones too, whatever exp's need), else the plan
+    if (m1 ? core::fp::expm1_s_tier(x, leps) : k <= core::fp::exp_max_limbs) {
         out = m1 ? sbn4_fp_expm1(z, &x, leps) : sbn4_fp_exp(z, &x, leps);
         return ok_status();
     }

@@ -1,0 +1,34 @@
+{
+ "arms": {
+  "a": {
+   "archive": "/tmp/claude-1000/-home-dev-bigint-libsbn-v4/796a1f37-6389-49f5-ada1-1df06536626f/scratchpad/old/libsbn4_old.a",
+   "sha256": "25d546330a7afc016b1acbe3eaebce625b6916fce89fac6f230e1bacdd9fc12f"
+  },
+  "b": {
+   "archive": "/tmp/claude-1000/-home-dev-bigint-libsbn-v4/796a1f37-6389-49f5-ada1-1df06536626f/scratchpad/new/libsbn4_v3.a",
+   "sha256": "f48df495e90567ae2456bad221322ea157d93cf825b9b984e02f2b113e88c87f"
+  }
+ },
+ "seeds": [
+  {
+   "round": 1,
+   "seed": 1083610611
+  },
+  {
+   "round": 2,
+   "seed": 62630630
+  },
+  {
+   "round": 3,
+   "seed": 872382488
+  },
+  {
+   "round": 4,
+   "seed": 1013670563
+  },
+  {
+   "round": 5,
+   "seed": 23177700
+  }
+ ]
+}

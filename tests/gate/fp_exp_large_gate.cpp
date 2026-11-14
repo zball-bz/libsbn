@@ -78,6 +78,82 @@ void case_at(bool m1, int64_t k, unsigned c, bool sg) {
     ++by_class[c];
 }
 
+// expm1's plans at k 384 .. 512 (above core::fp::expm1_s_every, 383; plan/fexp.cpp, docs/proofs/fp-exp.md 14), at k 383,
+// 384, 385, 450, 512 (ASan, TSan: 383, 384, 512; the gate's time): the query
+// quotes dioph. An argument outside the S kernel's tier (a non-tiny |x| < 1 whose exp on the grid takes more than 512
+// limbs) runs the planned path in a frame of exactly the quote (planned) and through the one call (fresh); one in it
+// takes the S kernel in both, bit for bit with core::fp::expm1. The arguments at each k: x > 0 below B^-E, top limb in
+// [2^62, 2^63), at the largest E off the tiny path (exp's limbs 1 + E + k: 513 at k 384) and at exp's 513 and 512 limbs;
+// x < 0 at its largest E (top bit set: E + k limbs); the first tiny E; x in [1, 2^40). k 383: the S kernel's plan, its
+// widest arguments within 512 limbs. Before 2026-11-11 (R1b) the plan of these k was the S kernel for every argument:
+// SIGSEGV (exp past its tables, its alloca past the stack).
+uint64_t gap_planned = 0, gap_s = 0;
+void gap_s_side(const fx &x, int64_t leps, const sbn4::plan::fp_exp_plan &p, const char *what) {
+    const int64_t k = sbn4::fp::expm1_need(x, leps);
+    CHECK_MSG(sbn4::core::fp::expm1_s_tier(x, leps), "expm1 %s at k %lld: not in the S tier", what, (long long)k);
+    std::vector<limb> z0(size_t(k) + 8), z1(size_t(k) + 8, 0xa5a5a5a5a5a5a5a5ull), z2(size_t(k) + 8);
+    const fxr r0 = sbn4::core::fp::expm1(z0.data(), x, leps);
+    sbn4::frame f(guard + guard_room - p.frame_bytes, p.frame_bytes);
+    const fxr r1 = sbn4::plan::fp_exp_execute(p, sbn4::exec{f}, z1.data(), x);
+    CHECK(f.used() == 0);
+    for (size_t i = size_t(k); i < z1.size(); ++i) CHECK(z1[i] == 0xa5a5a5a5a5a5a5a5ull);
+    fxr r2{};
+    allocation_watch_start();
+    CHECK(sbn4::fp::expm1(reg.exec(), r2, z2.data(), x, leps).ok());
+    CHECK(allocation_watch_stop() == 0);
+    const size_t n = size_t(sbn4::fp::len(r0.ns));
+    CHECK_MSG(r1.e == r0.e && r1.ns == r0.ns && r2.e == r0.e && r2.ns == r0.ns && std::equal(z0.begin(), z0.begin() + int64_t(n), z1.begin()) &&
+                  std::equal(z0.begin(), z0.begin() + int64_t(n), z2.begin()),
+              "expm1 %s at k %lld: the plan's run or the one call is not the S kernel's", what, (long long)k);
+    check(true, z0.data(), r0, x, leps, what);
+    ++gap_s;
+}
+void gap(bool slow) {
+    namespace pl = sbn4::plan;
+    for (int64_t k : {383, 384, 385, 450, 512}) {
+        if (slow && (k == 385 || k == 450)) continue;
+        const size_t uk = size_t(k);
+        pl::fp_exp_plan p, pe;
+        CHECK(pl::fp_exp_query(k, true, {0, 1}, p).ok() && pl::fp_exp_query(k, false, {0, 1}, pe).ok());
+        const bool every = k <= 383;
+        CHECK_MSG(sbn4::core::fp::expm1_s_every(k) == every &&
+                      (every ? p.method == uint8_t(pl::fp_exp_method::s_kernel) && p.frame_bytes == 0
+                             : p.method == uint8_t(pl::fp_exp_method::dioph) && p.frame_bytes > 0) &&
+                      pe.method == uint8_t(pl::fp_exp_method::s_kernel) && pe.frame_bytes == 0,
+                  "expm1's plan at k %lld: method %d, %llu bytes", (long long)k, int(p.method), (unsigned long long)p.frame_bytes);
+        auto run = [&](const operand &o, const char *what) {
+            const int64_t leps = leps_of(true, o.v, k);
+            CHECK_MSG(sbn4::fp::expm1_need(o.v, leps) == k, "expm1 %s at k %lld: need %lld", what, (long long)k,
+                      (long long)sbn4::fp::expm1_need(o.v, leps));
+            if (sbn4::core::fp::expm1_s_tier(o.v, leps)) return gap_s_side(o.v, leps, p, what);
+            CHECK_MSG(!every, "expm1 %s at k %lld: outside the S tier (exp's limbs %lld)", what, (long long)k,
+                      (long long)sbn4::fp::exp_need(o.v, leps));
+            planned(true, o.v, leps, what);
+            fresh(true, o.v, leps, what);
+            ++gap_planned;
+        };
+        for (int neg = 0; neg < 2; ++neg) {
+            const limb top = neg ? R() | limb(1) << 63 : (R() >> 2) | limb(1) << 62;
+            int64_t E = 1;   // the largest E off the tiny path (L2 = expm1_top - k: independent of the grid's offset)
+            for (;; ++E) {
+                const operand o = make(uk + 1, -E, top, neg);
+                if (sbn4::fp::expm1_tiny(o.v, 64 * (sbn4::fp::expm1_top(o.v) - k) + 2)) break;
+            }
+            --E;
+            const int64_t ke = neg ? E + k : 1 + E + k;   // exp's limbs on the grid
+            CHECK_MSG(every ? ke <= sbn4::core::fp::exp_max_limbs : !neg ? ke > sbn4::core::fp::exp_max_limbs : true,
+                      "expm1 at k %lld: the widest x %s below B^-%lld takes exp at %lld limbs", (long long)k, neg ? "< 0" : "> 0",
+                      (long long)E, (long long)ke);
+            run(make(uk + 1, -E, top, neg), neg ? "x < 0, the widest" : "x > 0, the widest");
+            run(make(uk + 1, -(E + 1), top, neg), "tiny");
+            if (!neg)
+                for (int64_t kx : {int64_t(513), int64_t(512)})   // exp's limbs 513 (outside) and 512 (the S kernel)
+                    if (kx - 1 - k >= 1 && kx - 1 - k <= E) run(make(uk + 1, -(kx - 1 - k), top, false), kx > 512 ? "exp 513 limbs" : "exp 512 limbs");
+        }
+        run(make(2, 1, 1 + R.below(uint64_t(1) << 40), R.below(2)), "[1, 2^40)");
+    }
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -195,6 +271,13 @@ int main(int argc, char **argv) {
         CHECK(found);
     }
     if (getenv("EXP_PROGRESS")) std::printf("  after plan shape: %.2f s\n", gate::seconds() - t0);
+    {
+        const double tg = gate::seconds();
+        gap(slow);
+        std::printf("fp_exp_large_gate: expm1 at k 383 .. 512: %llu planned (outside the S tier), %llu on the S kernel, %.2f s\n",
+                    (unsigned long long)gap_planned, (unsigned long long)gap_s, gate::seconds() - tg);
+        CHECK(gap_planned >= (slow ? 4u : 9u) && gap_s >= (slow ? 12u : 18u));
+    }
     {
         for (int64_t k : {513, 1021, 3074}) {
             if (slow && k > 1536) continue;

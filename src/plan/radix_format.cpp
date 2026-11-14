@@ -423,6 +423,7 @@ void flush(part &q, unsigned j) noexcept {
     batch &b = q.batches[j];
     if (!b.count) return;
     cr::emit_fraction_block_tree(b.blocks, b.count, q.sh.dp, cr::fraction_block_plan(q.sh.dp.base), q.leaf_space);
+    SBN4_FRAME_RETIRED(q.leaf_space);
     b.count = 0;
 }
 void flush_all(part &q) noexcept {

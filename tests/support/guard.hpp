@@ -2,9 +2,10 @@
 // Guarded memory for gates (contracts 01, 02):
 // - guarded<T>: n elements whose end abuts a PROT_NONE page; the bytes in front of the
 //   data inside its first page carry a canary, checked by intact().
-// - on_guarded_stack(bound, fn): runs fn on a thread whose stack has a PROT_NONE page
-//   below it and returns the measured peak stack use, so a gate can compare it with
-//   an entry's declared stack bound.
+// - on_guarded_stack(bound, fn, guard): runs fn on a thread whose stack has a PROT_NONE page
+//   (or guard bytes: a frame that grows with an operand jumps a single page) below it and
+//   returns the measured peak stack use, so a gate can compare it with an entry's declared
+//   stack bound.
 // - dies(fn): runs fn in a forked child and reports whether it died by a signal.
 #pragma once
 #include <cstddef>
@@ -84,26 +85,31 @@ inline constexpr uint8_t stack_fill = 0x5a;
 }  // namespace detail
 
 // Returns the peak stack bytes used below the entry frame, or SIZE_MAX if the run
-// could not be set up. Stacks get `bound + slack` usable bytes plus a guard page;
-// glibc keeps the thread descriptor and static TLS at the top of a user stack, which
-// the slack absorbs. The gate then checks peak <= bound.
-template <class F> size_t on_guarded_stack(size_t bound, F &&fn) {
+// could not be set up. Stacks get `bound + slack` usable bytes plus a guard page (guard:
+// at least that many PROT_NONE bytes, address space only); glibc keeps the thread
+// descriptor and static TLS at the top of a user stack, which the slack absorbs. The gate
+// then checks peak <= bound.
+template <class F> size_t on_guarded_stack(size_t bound, F &&fn, size_t guard = 0) {
     const size_t page = page_bytes(), slack = 64 * 1024;
     const size_t usable = (bound + slack + page - 1) / page * page;
-    const size_t total = usable + page;
+    const size_t below = guard > page ? (guard + page - 1) / page * page : page;
+    const size_t total = usable + below;
     auto *map = static_cast<uint8_t *>(
-        mmap(nullptr, total, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0));
+        mmap(nullptr, total, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0));
     if (map == MAP_FAILED) return SIZE_MAX;
-    mprotect(map, page, PROT_NONE);
+    if (mprotect(map + below, usable, PROT_READ | PROT_WRITE)) {
+        munmap(map, total);
+        return SIZE_MAX;
+    }
     using fn_type = std::remove_reference_t<F>;
     struct holder {
         fn_type *f;
         static void call(void *p) { (*static_cast<holder *>(p)->f)(); }
     } h{&fn};
-    detail::stack_job job{&holder::call, &h, map + page, SIZE_MAX};
+    detail::stack_job job{&holder::call, &h, map + below, SIZE_MAX};
     pthread_attr_t attr;
     pthread_attr_init(&attr);
-    pthread_attr_setstack(&attr, map + page, usable);
+    pthread_attr_setstack(&attr, map + below, usable);
     pthread_t t;
     size_t peak = SIZE_MAX;
     if (pthread_create(&t, &attr, detail::stack_entry, &job) == 0) {

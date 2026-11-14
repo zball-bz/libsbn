@@ -69,6 +69,13 @@ public:
     size_t peak() const noexcept { return peak_; }
 };
 
+// Where a child frame retires (an exec_fork part, a rank's slice of a team job, the range a table builder takes from,
+// a heap scratch frame of the C++ layer): it ran within its bytes. take checks that only in checked builds, and a
+// child's neighbours are its siblings or its parent's next takes, so an overrun there reaches no guard page (the
+// region's sits after the whole value stack); so this compare, once per child, stays in every build. Not in the core's
+// per-call scratch (an S-tier entry's stack frame, a kernel's work frame): kernel calls take no added instruction.
+#define SBN4_FRAME_RETIRED(f) SBN4_INVARIANT((f).peak() <= (f).bytes(), "a child frame within its bytes when it retires")
+
 // RAII rewind for library-internal LIFO use.
 class frame_scope {
     frame &f_;

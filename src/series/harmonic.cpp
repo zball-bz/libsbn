@@ -1285,6 +1285,7 @@ void fork_node_run(const fork_exec &X, unsigned i, team_view tv) noexcept {
             tree(c, N.x, N.y, X.leaf, lv, 0, out);
         }
         X.seconds[i] = seconds_now() - t0;
+        SBN4_FRAME_RETIRED(f);
         return;
     }
     fork_pair j{&X, {N.child[0], N.child[1]}};
@@ -1299,6 +1300,7 @@ void fork_node_run(const fork_exec &X, unsigned i, team_view tv) noexcept {
         odd_power(c, none, ur, c.odd, N.mid - N.x);
     }
     merge_node(c, N.x, N.mid, N.y, L, R, out, *u, ur);
+    SBN4_FRAME_RETIRED(f);
 }
 
 // ---- the chain: blocks from the tail, the tail (D, T, E) truncated (gamma.md 3.3) ----

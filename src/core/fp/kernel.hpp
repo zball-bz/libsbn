@@ -173,9 +173,18 @@ inline fxr cbrt(limb *z, const fx &x, int64_t leps) noexcept {
     SBN4_REQUIRE(sbn4::fp::detail::disjoint(z, cbrt_need(x, leps), x), "fp cbrt: z disjoint from the input");
     return sbn4_fp_cbrt(z, &x, leps);
 }
+// expm1's S tier for an argument: expm1_need <= exp_max_limbs, and exp_need <= exp_max_limbs (the kernel runs exp on
+// its grid) or a tiny argument (expm1_tiny: no exp). expm1_s_every(k): every argument of expm1_need k is in it (|x| >= 1
+// takes exp_need <= k, a non-tiny |x| < 1 exp_need <= floor(4 k / 3) + 2: docs/proofs/fp-exp.md 14), k <= 383, so the
+// plan of that k is the S kernel's; above it (k 384 .. exp_max_limbs) the plan quotes its planned path and runs the S
+// kernel where the argument's test holds (as trig_s_every).
+constexpr bool expm1_s_tier(const fx &x, int64_t leps) noexcept {
+    return expm1_need(x, leps) <= exp_max_limbs && (exp_need(x, leps) <= exp_max_limbs || expm1_tiny(x, leps));
+}
+constexpr bool expm1_s_every(int64_t k) noexcept { return k <= exp_max_limbs && (4 * k) / 3 + 2 <= exp_max_limbs; }
 // z = exp(x), resp. exp(x) - 1, within 2^leps (core/fp/exp.cpp); z has room for exp_need, resp. expm1_need, limbs;
-// exp_need(x, leps) <= exp_max_limbs (expm1 too: it runs exp on its grid, except its tiny arguments, expm1_tiny, with
-// expm1_need <= exp_max_limbs).
+// exp_need(x, leps) <= exp_max_limbs, resp. expm1_s_tier(x, leps). The entries sbn4_fp_exp / sbn4_fp_expm1 check the
+// tier themselves in checked builds (the plans call them directly).
 inline fxr exp(limb *z, const fx &x, int64_t leps) noexcept {
     SBN4_REQUIRE(sbn4::fp::detail::valid(x) && leps <= max_leps && leps >= -max_leps, "fp exp: input and leps");
     SBN4_REQUIRE(exp_need(x, leps) <= exp_max_limbs, "fp exp: k <= exp_max_limbs (the S tier)");
@@ -184,8 +193,7 @@ inline fxr exp(limb *z, const fx &x, int64_t leps) noexcept {
 }
 inline fxr expm1(limb *z, const fx &x, int64_t leps) noexcept {
     SBN4_REQUIRE(sbn4::fp::detail::valid(x) && leps <= max_leps && leps >= -max_leps, "fp expm1: input and leps");
-    SBN4_REQUIRE(exp_need(x, leps) <= exp_max_limbs || (expm1_tiny(x, leps) && expm1_need(x, leps) <= exp_max_limbs),
-                 "fp expm1: exp_need <= exp_max_limbs, or tiny (the S tier)");
+    SBN4_REQUIRE(expm1_s_tier(x, leps), "fp expm1: expm1_need <= exp_max_limbs, and exp_need <= exp_max_limbs or tiny (the S tier)");
     SBN4_REQUIRE(sbn4::fp::detail::disjoint(z, expm1_need(x, leps), x), "fp expm1: z disjoint from the input");
     return sbn4_fp_expm1(z, &x, leps);
 }

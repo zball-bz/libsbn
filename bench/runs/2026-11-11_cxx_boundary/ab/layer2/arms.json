@@ -1,0 +1,37 @@
+{
+ "timer": "bench/runs/2026-11-11_cxx_boundary/layer_ab.cpp",
+ "arms": {
+  "a": {
+   "archive": "/home/dev/bigint/libsbn_v4/build/scratch/r3_old.a",
+   "tree": "/home/dev/bigint/libsbn_v4/build/scratch/r3_old",
+   "sha256": "46659daf4a509ee60d6393b209ee12d280f3be3c45dcb7d3e7f627ed79a54c56"
+  },
+  "b": {
+   "archive": "/home/dev/bigint/libsbn_v4/build/scratch/r3_new2.a",
+   "tree": "/home/dev/bigint/libsbn_v4",
+   "sha256": "3c7ea9f1366a2305ec4d72461038d0c10b8277a3b66f5e1809e650103315b8da"
+  }
+ },
+ "seeds": [
+  {
+   "round": 1,
+   "seed": 1663212151
+  },
+  {
+   "round": 2,
+   "seed": 1621210056
+  },
+  {
+   "round": 3,
+   "seed": 152243598
+  },
+  {
+   "round": 4,
+   "seed": 298014122
+  },
+  {
+   "round": 5,
+   "seed": 1763132878
+  }
+ ]
+}

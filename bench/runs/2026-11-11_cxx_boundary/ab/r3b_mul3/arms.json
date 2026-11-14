@@ -1,0 +1,37 @@
+{
+ "timer": "bench/runs/2026-11-11_cxx_boundary/r3b_ab.cpp",
+ "arms": {
+  "a": {
+   "archive": "/home/dev/bigint/libsbn_v4/build/scratch/r3b/old/build/native/libsbn4.a",
+   "tree": "/home/dev/bigint/libsbn_v4/build/scratch/r3b/old",
+   "sha256": "7d2d7268df6e0fdb385f039378543947fa099990015709998abed2439e8a4357"
+  },
+  "b": {
+   "archive": "/home/dev/bigint/libsbn_v4/build/scratch/r3b/new3.a",
+   "tree": "/home/dev/bigint/libsbn_v4",
+   "sha256": "21ade9091fcfa40b0180e4abc60cbbba09c0479f81a290d8f0687d72ad6fee5c"
+  }
+ },
+ "seeds": [
+  {
+   "round": 1,
+   "seed": 75905954
+  },
+  {
+   "round": 2,
+   "seed": 539908379
+  },
+  {
+   "round": 3,
+   "seed": 1631591316
+  },
+  {
+   "round": 4,
+   "seed": 976266195
+  },
+  {
+   "round": 5,
+   "seed": 301675258
+  }
+ ]
+}

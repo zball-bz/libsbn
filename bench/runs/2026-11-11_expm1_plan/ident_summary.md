@@ -1,0 +1,60 @@
+480630 points: 469234 outside the gap, 0 differ; 11396 in the gap, 0 not within the reference
+| route | function | points | in the gap | differ (outside) |
+|---|---|---|---|---|
+| S | exp | 16904 | 0 | 0 |
+| S | expm1 | 15402 | 0 | 0 |
+| api | acos | 15848 | 0 | 0 |
+| api | acosh | 528 | 0 | 0 |
+| api | asin | 15848 | 0 | 0 |
+| api | asinh | 16904 | 0 | 0 |
+| api | atan | 16904 | 0 | 0 |
+| api | atan2 | 16904 | 0 | 0 |
+| api | atanh | 15848 | 0 | 0 |
+| api | cbrt | 8452 | 0 | 0 |
+| api | cos | 16904 | 0 | 0 |
+| api | cosh | 16904 | 0 | 0 |
+| api | div | 16904 | 0 | 0 |
+| api | exp | 16904 | 0 | 0 |
+| api | expm1 | 16904 | 1502 | 0 |
+| api | inv | 16904 | 0 | 0 |
+| api | log | 8452 | 0 | 0 |
+| api | log1p | 16376 | 0 | 0 |
+| api | pow | 4064 | 0 | 0 |
+| api | root | 8452 | 0 | 0 |
+| api | rsqrt | 8452 | 0 | 0 |
+| api | sin | 16904 | 0 | 0 |
+| api | sinh | 16904 | 2104 | 0 |
+| api | sqrt | 8452 | 0 | 0 |
+| api | tan | 16904 | 0 | 0 |
+| api | tanh | 16904 | 2088 | 0 |
+| plan | acosh | 528 | 0 | 0 |
+| plan | asinh | 16904 | 0 | 0 |
+| plan | atanh | 15848 | 0 | 0 |
+| plan | cosh | 16904 | 0 | 0 |
+| plan | exp | 16904 | 0 | 0 |
+| plan | expm1 | 16904 | 1502 | 0 |
+| plan | sinh | 16904 | 2112 | 0 |
+| plan | tanh | 16904 | 2088 | 0 |
+
+| route | function | old | new | points |
+|---|---|---|---|---|
+| api | expm1 | ALRM | ok | 32 |
+| api | expm1 | FPE | ok | 24 |
+| api | expm1 | SEGV | ok | 960 |
+| api | expm1 | returned | ok | 486 |
+| api | sinh | FPE | ok | 78 |
+| api | sinh | SEGV | ok | 1055 |
+| api | sinh | returned | ok | 971 |
+| api | tanh | FPE | ok | 80 |
+| api | tanh | SEGV | ok | 1048 |
+| api | tanh | returned | ok | 960 |
+| plan | expm1 | ALRM | ok | 32 |
+| plan | expm1 | FPE | ok | 24 |
+| plan | expm1 | SEGV | ok | 960 |
+| plan | expm1 | returned | ok | 486 |
+| plan | sinh | FPE | ok | 83 |
+| plan | sinh | SEGV | ok | 1059 |
+| plan | sinh | returned | ok | 970 |
+| plan | tanh | FPE | ok | 80 |
+| plan | tanh | SEGV | ok | 1048 |
+| plan | tanh | returned | ok | 960 |

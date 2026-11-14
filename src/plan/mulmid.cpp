@@ -185,6 +185,7 @@ void pq16_run(const exec &e, limb *r, const limb *a, size_t an, const limb *b, s
     frame_scope scope(e.stack);
     frame tables(e.stack.take(tb, 128), tb);
     const auto *t = core::pq16_prepare(tables, s);
+    SBN4_FRAME_RETIRED(tables);
     void *w = e.stack.take(sb, 64);
     limb *R = core::pq16_cyclic_out_in_scratch(s, w);   // the ring's result in its dead second spectrum
     SBN4_INVARIANT(!R == !ring_in_scratch(s), "mulmid: the ring's place as quoted");
@@ -219,6 +220,7 @@ void pq16_ring_product(void *ctx, const exec &e, limb *V, const limb *x) noexcep
     const size_t c = core::pq16_ring_limbs(q.s);
     frame tables(e.stack.take(q.tb, 128), q.tb);
     const auto *t = core::pq16_prepare(tables, q.s);
+    SBN4_FRAME_RETIRED(tables);
     void *w = e.stack.take(q.sb, 64);
     if (q.width <= 1 || !core::mul_pq16_cyclic_team(V, x, c, q.b, q.bn, *t, w, q.sb, team_part(e.team, 0, q.width)))
         core::mul_pq16_cyclic(V, x, c, q.b, q.bn, *t, w, q.sb);
@@ -248,6 +250,7 @@ void ntt48_run(const exec &e, const ntt48_plan &p, limb *r, const limb *a, const
     frame_scope scope(e.stack);
     frame tables(e.stack.take(p.table_bytes, 64), p.table_bytes);
     const void *h = ntt48_prepare(p, tables, e.team);
+    SBN4_FRAME_RETIRED(tables);
     void *work = e.stack.take(p.work_bytes, p.work_alignment < 64 ? 64 : p.work_alignment);
     limb *R = spare ? spare : e.stack.take<limb>(ntt48_ring_limbs(p));   // 64-byte aligned, as the L tier writes
     ntt48_execute(p, h, R, a, b, work, e.team);
@@ -262,6 +265,7 @@ void ntt48_middle_run(const exec &e, const ntt48_plan &p, limb *r, const limb *a
     frame_scope scope(e.stack);
     frame tables(e.stack.take(p.table_bytes, 64), p.table_bytes);
     const void *h = ntt48_prepare(p, tables, e.team);
+    SBN4_FRAME_RETIRED(tables);
     void *work = e.stack.take(p.work_bytes, p.work_alignment < 64 ? 64 : p.work_alignment);
     ntt48_execute(p, h, r, a, b, work, e.team);
 }

@@ -1,0 +1,5 @@
+region k64M	1990.0
+region k1G	2299.0
+region kphys	2870.0
+region_team k1Gw4	1060875.9
+team_prepare kw4	1029487.0

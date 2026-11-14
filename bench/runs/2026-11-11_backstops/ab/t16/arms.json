@@ -1,0 +1,35 @@
+{
+ "timer": "bench/runs/2026-11-11_backstops/team_ab.cpp",
+ "arms": {
+  "a": {
+   "archive": "/home/dev/bigint/libsbn_v4/build/scratch/r2_arms/old.a",
+   "sha256": "5803a64d3b5236ffbfde4799101f8591561056794a33fcf97d253ef1dd2abdb7"
+  },
+  "b": {
+   "archive": "/home/dev/bigint/libsbn_v4/build/scratch/r2_arms/new.a",
+   "sha256": "aa44895e4c4ddeee2b0f50e3ae234edede401d173a1f6d5aa64d0429bf001984"
+  }
+ },
+ "seeds": [
+  {
+   "round": 1,
+   "seed": 1241665973
+  },
+  {
+   "round": 2,
+   "seed": 229758709
+  },
+  {
+   "round": 3,
+   "seed": 1792004116
+  },
+  {
+   "round": 4,
+   "seed": 1130691074
+  },
+  {
+   "round": 5,
+   "seed": 341587435
+  }
+ ]
+}

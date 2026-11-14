@@ -12,7 +12,8 @@
 B = 2⁶⁴。L2 = ⌊(leps − 2)/64⌋，单位 = B^L2 ≤ 2^(leps−2)；契约 |z − f(x)| < 4 单位 ≤ 2^leps。`exp_top(x)` 是 exp(x) 的 limb 指数的
 上界（exp(x) < B^e_top），O(1)，从 x 的最高 limb 用 binary64 加余量算，至多比真值大一：此时结果的最高 limb 为 0，去掉（结果长度
 n ≤ need）。k = e_top − L2；k ≤ 0 时返回零（exp(x) < B^L2）。|x| ≥ B 时正数的 e_top 是 2^60（超出格式，S 层的 k 上限拒绝），负数是
-−2^60（结果为零）。S 层：exp_need ≤ 512；expm1 的 exp_need ≤ 512，或者 `expm1_tiny` 且 expm1_need ≤ 512（§5）。
+−2^60（结果为零）。S 层：exp_need ≤ 512；expm1 的 expm1_need ≤ 512，并且 exp_need ≤ 512 或者 `expm1_tiny`（§5；`kernel.hpp` 的
+`expm1_s_tier`，计划怎么用它见 §14）。
 
 ## 1. 规约（`exp_run`）
 
@@ -106,6 +107,20 @@ exp(u)，u < 2^−R，N 项：(N + 1)R + lg((N + 1)!) ≥ 64W + 3（lg 用下界
   x³ = mul(x², x)，x³/6 = 把 x³ 补零到网格 G 再按 limb 除以 6（下取整，< 1 个 B^G；补零之前的 bug 是 x³ 只有它自己的几个 limb）；
   两次 add（leps = 64G + 1：误差各 < 2 B^G）。合计 < (4 + 4·(1/2) + 4/6 + 1 + 4)B^G + |r| < 12/B + 0.002 个 L2 单位，再截到 L2
   （< 1）：< 1.01。
+- **极小参数的实现**（2026-11-11，重构 R1）：S 层只有一份，`core/fp/exp_parts.hpp` 的 `xp::tiny_cubic<Sq>`：expm1 是 Sq = 1、
+  d₃ = 6，log1p（fp-log.md §7）是 Sq = −1、d₃ = 3，三角族的 tiny（fp-trig.md §1、§9）是 Sq = 0（没有平方项）。记 E = x.e ≤ 0、
+  D = E − L2 ≤ k（k = expm1_need = expm1_top − L2，expm1_top ≥ x.e）。
+  - **x 在乘积里截断**：n_x > k + 4 时乘积只用 x 的高 k + 4 个 limb x_t（和 x 本身相加时仍用整个 x）。sqr 的 k₂ = 2E − G =
+    E + D + 1 ≤ k + 1，mul(x², x_t) 的 k₃ = x².e + E − G ≤ k₂：按 fp-mul.md 的形状，两次乘积都只读操作数的高 min(n, k₂)（k₃）个
+    limb，x_t 有 k + 4 > k₂ 个，所以 x²、x³ 和不截时**逐位相同**，这一截在误差预算里的份额是 0。不靠形状也够：截掉的
+    δ < B^(E−k−4) ≤ B^(L2−4)，|x² − x_t²| < 2|x|δ，|x³ − x_t³| < 3x²δ（|x| < 1），在 x²/2、x³/6 里合计 < 1.5 B^(L2−4) =
+    1.5 B^−3 个 B^G 单位。
+  - **帧**：6 个缓冲区（三角族 4 个），各 2k + 8 limb；各次乘积、加法的 need 都 ≤ 2D + 3 ≤ 2k + 3（x²：2k₂ ≤ 2D + 2；x²/2：
+    k₂ + 1；x³ 及补零到 G：2k₃ ≤ 2D + 2；两次 add：D + 2、D + 3），所以栈只随 k，和 x 的长度无关。之前按 3(n_x + k) + 16 limb 取：
+    k = 202、n_x = 60000 时在 8 MiB 的栈上 SIGSEGV（log1p 同样）；n_x = k + 1 时 expm1 在 k ≥ 64 也超过声明的界（1.09–1.17 倍，
+    §7 的门只在 x.e = 1 上量）。`stack_gate` 现在用 10⁵ limb 的操作数核对每个 S 层 fp 入口，tiny 路径另用 k + 1 limb 的操作数。
+  - 乘积直接收 x 本身（不截时），不在调用前现组一个 fx：那样每次调用多 1–2 ns（k ≤ 16；`bench/runs/2026-11-11_tiny`）。
+    n_x ≤ k + 4 时结果与 e5568abc 逐位相同（同一目录的探针，39 528 个点，长操作数也相同）。
 
 ## 6. 无表路径（已删，2026-11-04）
 
@@ -118,7 +133,8 @@ exp(u)，u < 2^−R，N 项：(N + 1)R + lg((N + 1)!) ≥ 64W + 3（lg 用下界
 （exp 和 expm1，x 小于 1 和约为 5；先调用一次：第一次调用的延迟绑定会在栈上存 AVX-512 状态，不算 exp 的）：峰值 / 界 ≤ 0.90
 （k = 12，x < 1：通用路径的固定部分），最大峰值 84,460 B（界 139,520 B）。通用路径的 alloca：frac_ws(W, m) = max((m + 5)(W + 3),
 prod_ws(W)) + 8 个 limb（m ≤ 6），乘积形式的全积另有 mul_u52 的栈（L ≤ (W + 1)/2）。门在 k 1、3、12、13、24、25、71、72、73、
-256、511 上核对。
+256、511 上核对。expm1 的极小参数（§5）：6(2k + 8) limb 加 S 乘积的栈，只随 k；`stack_gate` 的长操作数（10⁵ limb，k = 4、200，
+2026-11-11）核对 exp、expm1 的界与 x 的长度无关。
 
 ## 8. 门和变异
 
@@ -257,6 +273,28 @@ f = f_rest < 2^−R，R = f 的前导零位数（f = 0：y = 1 精确）。|t'| 
   `fp_exp_large_gate` 加了单 limb 的 tiny x），网格 G 以下丢掉、div1 除以 6 的下取整：< 3；x 本身 G 以下丢掉 < 1：合计
   < 5 B^G + |r|，再截到 L2：< 1.01 个 L2 单位。x < 0：|expm1 x| = |x| − x²/2 + |x|³/6 − …（x²/2 < |x|/2：没有借位溢出），结果的符号
   是 x 的。
+- **512 以内的计划**（`fp_exp_query`、`fp_exp_execute`、`fp_exp_fresh`；2026-11-11，重构 R1b）：上面第一条给出 k 的计划要接住的
+  最宽的参数：不 tiny 的 |x| < 1，ke 到 ⌊4k/3⌋ + 2。S 核的前提是 ke ≤ 512（或者 tiny），所以：
+  - k ≤ 383（⌊4k/3⌋ + 2 ≤ 512，`kernel.hpp` 的 `expm1_s_every`）：这个形状的每个参数都在 S 层，计划就是 S 核，帧 0。
+  - k = 384..512：计划报 dioph，几何按 kmax = ⌊4k/3⌋ + 3 ≤ 685（和 512 以上同一条路，§10、§15）。执行先按参数判
+    （`expm1_s_tier`：expm1_need ≤ 512，并且 ke ≤ 512 或者 tiny）：在 S 层的走 S 核，结果和以前逐位相同；不在的 ke 在
+    513..⌊4k/3⌋ + 2 < kmax 之间，走计划层（§10 的误差，§15 的帧：形状都在报价之内）。
+  - 界是紧的：k = 384、x > 0、x.e = −128、顶 limb 在 [2^62, 2^63)（z = 64·128 + 1，4z < −64 L2 + 8 = 64·512 + 8：不 tiny）时
+    ke = 1 + 128 + 384 = 513；k = 383 时最宽的 ke 是 511。x < 0 时 ke = −x.e + k，k = 385 起超过 512。
+  - 一次调用：参数在 S 层就直接走 S 核（包括 ke > 512 的 tiny 参数：以前它们先查询，计划的 S 核方法再调 S 核，结果相同，现在省掉
+    查询），否则查询再执行。
+  - 之前（e5568abc、e5addd86）计划只看 k：expm1_need ≤ 512 的计划都是 S 核，384..512 的这些参数让 S 核越过它的前提（exp_frac 的
+    W 超过 520 limb 的表，alloca 跟着 W 涨）：SIGSEGV，例如 `fp::expm1` 的 x ≈ 0.9·B^−120、k = 450，`fp::sinh` 的 x ≈ 0.9·B^−134、
+    k = 400（经 expm1 的块）。一次调用的判据当时是 expm1_need ≤ 512 且 ke ≤ 512，不满足的去查询，查询又给了 S 核。三角族
+    2026-11-07 修过同一类错误（fp-trig.md 的"S 层按宽度"：`trig_s_every`）。
+  - 报价变了的计划只有 expm1 的 k = 384..512（帧从 0 变成 dioph 的报价）和把它们算进去的双曲 sinh、tanh（fp-hyp.md §8）；
+    其余计划逐字节相同（`bench/runs/2026-11-11_expm1_plan`）。
+  - checked 构建：计划和一次调用直接调入口 `sbn4_fp_expm1`、`sbn4_fp_exp`，不经 `kernel.hpp` 的内联包装，所以包装的前提在这条
+    路上从来不查。现在两个入口自己查 S 层，越界时报前置条件（`exp.cpp`）而不是写飞。包装的前提同时收紧到 `expm1_s_tier`：
+    以前 ke ≤ 512 一项就算，x ≤ −B 时 ke = 0 而 expm1_need 任意，减一的 alloca 跟着 expm1_need 涨（库里没有调用这样传）。
+- 计划层只有一份（2026-11-11，R1）：`fexp_parts` 的 `tiny_cubic`（plan/fexp_parts.cpp），`tiny_series<false>`、`<true>` 把 v 上
+  的缓冲区交给它，三角族的计划层 tiny（fp-trig.md §16）把 acc、lx、lt 交给它（没有平方项）。算术和上面相同（逐位相同），x² 不再整份
+  复制，只留高 m₂ 个 limb。
 
 ## 15. 帧和报价（`needs`、`fp_exp_query`；契约 05）
 
@@ -274,7 +312,7 @@ f = f_rest < 2^−R，R = f 的前导零位数（f = 0：y = 1 精确）。|t'| 
   limb（值不变），leps = −64 g.Wd + 2，结果丢掉 −Wd 以下的 limb（§13：< 1 个单位）；除法的 leps 按 g.Wd 算（商 g.Wd + 2 个 limb，
   更准）。两者都是报价里 kk = g.Wd + 1 的形状：需求 ≤ 报价 − 自有 = 房间。所以执行从不失败（`fp_exp_execute` 的不变式）。
 - **expm1**：几何按 kmax（§14），ke < kmax 时形状都比报价的小，同上。kmax > 4101（k > 3074）的 expm1 计划报两种几何（§19）。
-- **一次调用**（`fp_exp_fresh`）：need ≤ 512（且 expm1 时 exp_need ≤ 512）走 S 内核；否则在帧的房间里查询：insufficient（needed 在
+- **一次调用**（`fp_exp_fresh`）：参数在 S 层（exp：need ≤ 512；expm1：`expm1_s_tier`，§14）走 S 内核；否则在帧的房间里查询：insufficient（needed 在
   (房间, 报价] 之内：限额不足时子查询提前返回，needed 是已经算到的部分）、unsupported（k 超过 2^22，expm1 超过 3145726），否则执行。
   z、out 在失败时不动。
 
@@ -287,6 +325,14 @@ tiny 和略大于 tiny 的 x（exp 的 limb 到 4k/3）。每个计划在恰好�
 少一个字节 insufficient 且 needed = 报价；**计划形状的开方和除法**（§15）：门用公开的查询（和一份 geo_of 的副本）找第一个运行形状
 超出房间的 expm1 (k, W)（现行表：k 745、W 923），在那里执行；一次调用：不分配，半个报价的帧 insufficient 且 z 不动。153 个 exp、
 179 个 expm1 用例，0 失败，最差 0.125·2^leps，3.8 s；ASan 2.6 s（慢模式：k ≤ 1536，k ≤ 1024 每种用例两次）、checked 3.8 s 也过。
+
+**expm1 的 384..512**（2026-11-11，R1b，`fp_exp_large_gate` 的 `gap`）：k = 383、384、385、450、512（ASan、TSan：383、384、512），
+查询的方法和帧（383：S 核、帧 0；384 起 dioph、帧 > 0；exp 的计划都是 S 核）；每个 k 的参数：x > 0（顶 limb 在 [2^62, 2^63)）在不
+tiny 的最深指数、ke = 513 和 512 的指数，x < 0（顶位为 1）在它最深的指数，各自再深一个 limb（tiny），x 在 [1, 2^40)。不在 S 层的
+（10 个）在恰好报价大小的帧里执行、对参照，并走一次调用（`exp_checks.hpp` 的 `planned`、`fresh`：之前它们跳过 k ≤ 512）；在 S 层的
+（21 个）计划的执行和一次调用都要和 `core::fp::expm1` 逐位相同，再对参照。0.02 s。`fp_hyp_gate` 的 sinh、tanh（块在这段里）、
+`ball_elem_gate` 的 expm1、sinh、tanh（p = 64·450 位）也各加了这样的用例。变异：把 plan/fexp.cpp 换回 e5addd86 的，native 下
+三个门都失败（`fp_exp_large_gate` 方法不对，然后执行越过 S 层：超时或 SIGSEGV；另外两个 SIGSEGV），checked 下三个都停在 `sbn4_fp_expm1` 入口的前置条件。
 
 变异（2026-11-04，32 个）。被抓到：权的上限不管、点积对负系数也减、负残差不换边、sinh 的比 (2k + 1)(2k + 3)、开方 2 + sinh²、
 块丢掉 B^(sN)、取完的 limb 不置零、块少一项 / 少三项、2^c_0 的移位差一、tiny 的 x³/5、tiny 对负 x 加 x²、不减一、值截到 cap − 5（和、

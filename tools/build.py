@@ -143,7 +143,9 @@ class Builder:
             raise SystemExit('the source layout is violated: tools/check_layout.py (docs/design/layout.md 2.5)')
         # the entries the target's ISA set covers (docs/design/layout.md 2.2; one target today: every entry)
         entries = [e for e in manifest['entries'] if e['isa'] in self.cfg['groups'][e['group']].get('isa', [e['isa']])]
-        objs = self.compile_all([(e['path'], e['language'], e['group'], '', tuple(e.get('extra_flags', [])))
+        # variant_flags: an entry's flags in one variant only (mimalloc's ASan tracking in asan)
+        objs = self.compile_all([(e['path'], e['language'], e['group'], '',
+                                  tuple(e.get('extra_flags', []) + e.get('variant_flags', {}).get(self.variant, [])))
                                  for e in entries])
         self.check_tls([o for o, e in zip(objs, entries) if e['layer'] in NO_TLS_LAYERS])
         archive = self.out / 'libsbn4.a'

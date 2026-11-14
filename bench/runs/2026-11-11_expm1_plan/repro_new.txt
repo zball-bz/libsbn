@@ -1,0 +1,5 @@
+expm1 x = 0.9.. B^-120, k 450: expm1_need 450, exp_need 570, tiny 0 -> ok
+expm1 x = 0.9.. B^-100, k 400: expm1_need 400, exp_need 500, tiny 0 -> ok
+expm1 x = 0.9.. B^-134, k 402: expm1_need 402, exp_need 536, tiny 1 -> ok
+sinh x = 0.9.. B^-134, k 400: expm1_need 401, exp_need 535, tiny 1 -> ok
+expm1 x = 0.9.. B^-60, k 200: expm1_need 200, exp_need 260, tiny 0 -> ok

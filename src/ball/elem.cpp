@@ -321,7 +321,10 @@ bxr beyond_ball(fn f) { return f == fn::sin || f == fn::cos ? bxr{fxr{0, 0}, one
 
 // The midpoint by run(leps, m) at the estimate's leps, once more (at most retry_bits finer) when the result shows the
 // estimate was high by more than 3 bits and the radius does not dominate. ok: m and leps set; else run's status.
-template <class Run> status run_estimated(Run &&run, const estimate &s, int64_t p, const limb *z, fxr &m, int64_t &leps) {
+// run_estimated_inline: the same, always inline (atan2, pow, root: their run halves serve two entry points since R3,
+// which made the compiler keep a shared out-of-line copy: atan2 +3-11 %, pow +2-4 %; inline in each, as before R3).
+template <class Run>
+SBN4_BALL_INLINE status run_estimated_inline(Run &&run, const estimate &s, int64_t p, const limb *z, fxr &m, int64_t &leps) {
     leps = pick(s.tb, p, s.rtop, 2);
     status st = run(leps, m);
     if (!st.ok()) return st;
@@ -336,6 +339,9 @@ template <class Run> status run_estimated(Run &&run, const estimate &s, int64_t 
         }
     }
     return ok_status();
+}
+template <class Run> status run_estimated(Run &&run, const estimate &s, int64_t p, const limb *z, fxr &m, int64_t &leps) {
+    return run_estimated_inline(run, s, p, z, m, leps);
 }
 // an estimate's log2 values to bits (non-finite or far out: the fallback)
 int64_t bits_of(double l, int64_t fallback) {
@@ -392,33 +398,46 @@ namespace {
 
 }  // namespace
 
-int64_t fn_need(fn f, const bx &x, int64_t p) noexcept {
-    if (mag_is_inf(x.r) || !in_domain(f, x.m, x.r)) return 0;
+namespace {
+
+// The shared halves of fn_need, fn_call and the prepared forms (refactor R3: one plan for the need and the run): the
+// case and estimate (the need only where `need` is asked: fn_call's own plan skips at_zero's), then the run of a case.
+enum class fcase : uint8_t { run, none, at_zero, exactly_zero, beyond };
+template <bool need> SBN4_BALL_INLINE fn_prepared fn_plan(fn f, const bx &x, int64_t p) {
+    fn_prepared w{};
+    w.f = f, w.p = clamp_prec(p);
+    if (mag_is_inf(x.r) || !in_domain(f, x.m, x.r)) return w.how = uint8_t(fcase::none), w;
     if (is_zero(x.m)) {
-        const at0 v = value_at_zero(f);
-        if (v == at0::one) return 1;
-        if (v != at0::half_pi) return 0;
-        const limb u = 1;
-        return fp::atan2_need(fx{&u, 1, 1}, fx{nullptr, 0, 0}, pick(1, clamp_prec(p), no_top, 2));
+        w.how = uint8_t(fcase::at_zero);
+        if constexpr (need) {
+            const at0 v = value_at_zero(f);
+            const limb u = 1;
+            w.need = v == at0::one ? 1 : v != at0::half_pi ? 0 : fp::atan2_need(fx{&u, 1, 1}, fx{nullptr, 0, 0}, pick(1, w.p, no_top, 2));
+        }
+        return w;
     }
     const int64_t et = fp_top(f, x.m);
-    if (et <= exactly_zero || beyond_format(et)) return 0;   // (beyond: +inf or [0 +- 1], nothing written)
-    const int64_t k = fp_need(f, x.m, leps_from(estimate_of(f, x.m, x.r, et), p).finest);
-    return beyond_size(f, k) ? 0 : k;
-}
-
-status fn_call(fn f, const exec &e, bxr &out, limb *z, const bx &x, int64_t p) noexcept {
-    if (mag_is_inf(x.r) || !in_domain(f, x.m, x.r)) return out = none_ball(), ok_status();
-    p = clamp_prec(p);
-    if (is_zero(x.m)) return at_zero(f, e, out, z, x, p);
-    const int64_t et = fp_top(f, x.m);
-    if (et <= exactly_zero) return exactly_zero_value(f, out, x);   // (log 1, acosh 1)
-    if (beyond_format(et)) return out = beyond_ball(f), ok_status();
+    if (et <= exactly_zero) return w.how = uint8_t(fcase::exactly_zero), w;   // (log 1, acosh 1)
+    if (beyond_format(et)) return w.how = uint8_t(fcase::beyond), w;   // (beyond: +inf or [0 +- 1], nothing written)
     const estimate s = estimate_of(f, x.m, x.r, et);   // (once: the size check and the run)
-    if (beyond_size(f, fp_need(f, x.m, leps_from(s, p).finest))) return out = beyond_ball(f), ok_status();
+    const int64_t k = fp_need(f, x.m, leps_from(s, w.p).finest);
+    if (beyond_size(f, k)) return w.how = uint8_t(fcase::beyond), w;
+    w.how = uint8_t(fcase::run), w.need = k, w.tb = s.tb, w.rtop = s.rtop;
+    return w;
+}
+SBN4_BALL_INLINE status fn_run(const exec &e, bxr &out, limb *z, const bx &x, const fn_prepared &w) {
+    const fn f = w.f;
+    switch (fcase(w.how)) {
+    case fcase::none: return out = none_ball(), ok_status();
+    case fcase::at_zero: return at_zero(f, e, out, z, x, w.p);
+    case fcase::exactly_zero: return exactly_zero_value(f, out, x);
+    case fcase::beyond: return out = beyond_ball(f), ok_status();
+    case fcase::run: break;
+    }
     int64_t leps = 0;
     fxr m{};
-    const status st = run_estimated([&](int64_t l, fxr &o) { return fp_call(f, e, o, z, x.m, l); }, s, p, z, m, leps);
+    const status st = run_estimated([&](int64_t l, fxr &o) { return fp_call(f, e, o, z, x.m, l); }, estimate{w.tb, w.rtop},
+                                    w.p, z, m, leps);
     if (!st.ok()) {
         if (st.c != code::unsupported) return st;   // (insufficient: the caller's room)
         out = beyond_ball(f);   // (beyond the fp range: sin, cos of a huge argument)
@@ -428,6 +447,15 @@ status fn_call(fn f, const exec &e, bxr &out, limb *z, const bx &x, int64_t p) n
     if (!x.r.m) return out = bxr{m, rnd}, ok_status();   // (an exact input: the rounding alone; radius() would give 0)
     return with_radius(f, out, z, m, x, rnd);
 }
+
+}  // namespace
+
+int64_t fn_need(fn f, const bx &x, int64_t p) noexcept { return fn_plan<true>(f, x, p).need; }
+status fn_call(fn f, const exec &e, bxr &out, limb *z, const bx &x, int64_t p) noexcept {
+    return fn_run(e, out, z, x, fn_plan<false>(f, x, p));
+}
+fn_prepared fn_prepare(fn f, const bx &x, int64_t p) noexcept { return fn_plan<true>(f, x, p); }
+status fn_call(const exec &e, bxr &out, limb *z, const bx &x, const fn_prepared &w) noexcept { return fn_run(e, out, z, x, w); }
 
 // ======== atan2, pow, root, constants ========
 namespace {
@@ -541,40 +569,52 @@ int64_t constant_leps(constant c, int64_t p) {
 
 }  // namespace
 
-int64_t atan2_need(const bx &y, const bx &x, int64_t p) noexcept {
-    mag R;
-    if (!atan2_radius(y, x, R) || fp::atan2_top(y.m, x.m) <= exactly_zero) return 0;
+namespace {
+
+// The shared halves of atan2_need, atan2 and the prepared forms (as fn_plan / fn_run): how 0 the run, 1 none, 2 the
+// value exactly 0 (y = 0, x > 0: the radius R alone)
+template <bool need> SBN4_BALL_INLINE fn_prepared atan2_plan(const bx &y, const bx &x, int64_t p) {
+    fn_prepared w{};
+    w.p = clamp_prec(p);
+    if (!atan2_radius(y, x, w.R)) return w.how = 1, w;
+    if (fp::atan2_top(y.m, x.m) <= exactly_zero) return w.how = 2, w;
     const estimate s = atan2_estimate(y.m, x.m, mag_add(y.r, x.r));
-    return fp::atan2_need(y.m, x.m, finer(pick(s.tb, clamp_prec(p), s.rtop, 2)));
+    w.tb = s.tb, w.rtop = s.rtop;
+    if constexpr (need) w.need = fp::atan2_need(y.m, x.m, finer(pick(s.tb, w.p, s.rtop, 2)));
+    return w;
 }
-status atan2(const exec &e, bxr &out, limb *z, const bx &y, const bx &x, int64_t p) noexcept {
-    mag R;
-    if (!atan2_radius(y, x, R)) return out = none_ball(), ok_status();
-    if (fp::atan2_top(y.m, x.m) <= exactly_zero) return out = bxr{fxr{0, 0}, R}, ok_status();   // (y = 0, x > 0)
-    p = clamp_prec(p);
-    const estimate s = atan2_estimate(y.m, x.m, mag_add(y.r, x.r));
+SBN4_BALL_INLINE status atan2_run(const exec &e, bxr &out, limb *z, const bx &y, const bx &x, const fn_prepared &w) {
+    if (w.how == 1) return out = none_ball(), ok_status();
+    if (w.how == 2) return out = bxr{fxr{0, 0}, w.R}, ok_status();
     int64_t leps = 0;
     fxr m{};
-    const status st = run_estimated([&](int64_t l, fxr &o) { return fp::atan2(e, o, z, y.m, x.m, l); }, s, p, z, m, leps);
+    const status st = run_estimated_inline([&](int64_t l, fxr &o) { return fp::atan2(e, o, z, y.m, x.m, l); },
+                                    estimate{w.tb, w.rtop}, w.p, z, m, leps);
     if (!st.ok()) return st.c == code::unsupported ? (out = none_ball(), ok_status()) : st;
-    out = bxr{m, mag_add(R, mag_pow2(leps))};
+    out = bxr{m, mag_add(w.R, mag_pow2(leps))};
     return ok_status();
 }
 
-int64_t pow_need(const bx &x, const bx &y, int64_t p) noexcept {
-    switch (pow_case(x, y)) {
-    case pcase::one: case pcase::unit: return 1;
-    case pcase::log: case pcase::power: {
-        const estimate s = pow_estimate(x, y);
-        const int64_t k = fp::pow_need(x.m, y.m, finer(pick(s.tb, clamp_prec(p), s.rtop, 2)));
-        return k >= fp::pow_over ? 0 : k;
-    }
-    default: return 0;
-    }
-}
-status pow(const exec &e, bxr &out, limb *z, const bx &x, const bx &y, int64_t p) noexcept {
-    p = clamp_prec(p);
+// pow's: how the pcase; none also where the result is beyond the format (pow_need at leps 0: the call's test); need
+// as pow_need's (the finest leps; beyond pow_over: 0)
+template <bool need> SBN4_BALL_INLINE fn_prepared pow_plan(const bx &x, const bx &y, int64_t p) {
+    fn_prepared w{};
+    w.p = clamp_prec(p);
     const pcase c = pow_case(x, y);
+    w.how = uint8_t(c);
+    if (c == pcase::one || c == pcase::unit) w.need = 1;
+    if (c != pcase::log && c != pcase::power) return w;
+    const estimate s = pow_estimate(x, y);
+    w.tb = s.tb, w.rtop = s.rtop;
+    if constexpr (need) {
+        const int64_t k = fp::pow_need(x.m, y.m, finer(pick(s.tb, w.p, s.rtop, 2)));
+        w.need = k >= fp::pow_over ? 0 : k;
+    }
+    if (fp::pow_need(x.m, y.m, 0) >= fp::pow_over) w.how = uint8_t(pcase::none);   // (beyond the format)
+    return w;
+}
+SBN4_BALL_INLINE status pow_run(const exec &e, bxr &out, limb *z, const bx &x, const bx &y, const fn_prepared &w) {
+    const pcase c = pcase(w.how);
     switch (c) {
     case pcase::none: return out = none_ball(), ok_status();
     case pcase::one: return z[0] = 1, out = bxr{fxr{1, 1}, mag_zero()}, ok_status();
@@ -582,11 +622,10 @@ status pow(const exec &e, bxr &out, limb *z, const bx &x, const bx &y, int64_t p
     case pcase::zero_base: return out = bxr{fxr{0, 0}, mag_pow(x.r, y.m.d[0])}, ok_status();
     default: break;
     }
-    if (fp::pow_need(x.m, y.m, 0) >= fp::pow_over) return out = none_ball(), ok_status();   // (beyond the format)
-    const estimate s = pow_estimate(x, y);
     int64_t leps = 0;
     fxr m{};
-    const status st = run_estimated([&](int64_t l, fxr &o) { return fp::pow(e, o, z, x.m, y.m, l); }, s, p, z, m, leps);
+    const status st = run_estimated_inline([&](int64_t l, fxr &o) { return fp::pow(e, o, z, x.m, y.m, l); },
+                                    estimate{w.tb, w.rtop}, w.p, z, m, leps);
     if (!st.ok()) return st.c == code::unsupported ? (out = none_ball(), ok_status()) : st;
     const mag rnd = mag_pow2(leps), F = mag_add(mag_of(fx{z, m.e, m.ns}), rnd);
     mag R;
@@ -600,25 +639,30 @@ status pow(const exec &e, bxr &out, limb *z, const bx &x, const bx &y, int64_t p
     return ok_status();
 }
 
-int64_t root_need(const bx &x, uint64_t n, int64_t p) noexcept {
+// root's: how the rcase, the estimate for deriv and holder
+template <bool need> SBN4_BALL_INLINE fn_prepared root_plan(const bx &x, uint64_t n, int64_t p) {
+    fn_prepared w{};
+    w.p = clamp_prec(p);
     const rcase c = root_case(x, n);
-    if (c != rcase::deriv && c != rcase::holder) return 0;
+    w.how = uint8_t(c);
+    if (c != rcase::deriv && c != rcase::holder) return w;
     const estimate s = root_estimate(x, n);
-    return fp::root_need(x.m, n, finer(pick(s.tb, clamp_prec(p), s.rtop, 2)));
+    w.tb = s.tb, w.rtop = s.rtop;
+    if constexpr (need) w.need = fp::root_need(x.m, n, finer(pick(s.tb, w.p, s.rtop, 2)));
+    return w;
 }
-status root(const exec &e, bxr &out, limb *z, const bx &x, uint64_t n, int64_t p) noexcept {
-    p = clamp_prec(p);
-    const rcase c = root_case(x, n);
+SBN4_BALL_INLINE status root_run(const exec &e, bxr &out, limb *z, const bx &x, uint64_t n, const fn_prepared &w) {
+    const rcase c = rcase(w.how);
     switch (c) {
     case rcase::none: return out = none_ball(), ok_status();
     case rcase::zero: return out = bxr{fxr{0, 0}, mag_zero()}, ok_status();
     case rcase::odd_zero: return out = bxr{fxr{0, 0}, mag_root(x.r, n)}, ok_status();
     default: break;
     }
-    const estimate s = root_estimate(x, n);
     int64_t leps = 0;
     fxr m{};
-    const status st = run_estimated([&](int64_t l, fxr &o) { return fp::root(e, o, z, x.m, n, l); }, s, p, z, m, leps);
+    const status st = run_estimated_inline([&](int64_t l, fxr &o) { return fp::root(e, o, z, x.m, n, l); },
+                                    estimate{w.tb, w.rtop}, w.p, z, m, leps);
     if (!st.ok()) return st.c == code::unsupported ? (out = none_ball(), ok_status()) : st;
     const mag rnd = mag_pow2(leps), F = mag_add(mag_of(fx{z, m.e, m.ns}), rnd);
     mag R = mag_zero();
@@ -630,6 +674,33 @@ status root(const exec &e, bxr &out, limb *z, const bx &x, uint64_t n, int64_t p
     }
     out = bxr{m, mag_add(R, rnd)};
     return ok_status();
+}
+
+}  // namespace
+
+int64_t atan2_need(const bx &y, const bx &x, int64_t p) noexcept { return atan2_plan<true>(y, x, p).need; }
+status atan2(const exec &e, bxr &out, limb *z, const bx &y, const bx &x, int64_t p) noexcept {
+    return atan2_run(e, out, z, y, x, atan2_plan<false>(y, x, p));
+}
+fn_prepared atan2_prepare(const bx &y, const bx &x, int64_t p) noexcept { return atan2_plan<true>(y, x, p); }
+status atan2(const exec &e, bxr &out, limb *z, const bx &y, const bx &x, const fn_prepared &w) noexcept {
+    return atan2_run(e, out, z, y, x, w);
+}
+int64_t pow_need(const bx &x, const bx &y, int64_t p) noexcept { return pow_plan<true>(x, y, p).need; }
+status pow(const exec &e, bxr &out, limb *z, const bx &x, const bx &y, int64_t p) noexcept {
+    return pow_run(e, out, z, x, y, pow_plan<false>(x, y, p));
+}
+fn_prepared pow_prepare(const bx &x, const bx &y, int64_t p) noexcept { return pow_plan<true>(x, y, p); }
+status pow(const exec &e, bxr &out, limb *z, const bx &x, const bx &y, const fn_prepared &w) noexcept {
+    return pow_run(e, out, z, x, y, w);
+}
+int64_t root_need(const bx &x, uint64_t n, int64_t p) noexcept { return root_plan<true>(x, n, p).need; }
+status root(const exec &e, bxr &out, limb *z, const bx &x, uint64_t n, int64_t p) noexcept {
+    return root_run(e, out, z, x, n, root_plan<false>(x, n, p));
+}
+fn_prepared root_prepare(const bx &x, uint64_t n, int64_t p) noexcept { return root_plan<true>(x, n, p); }
+status root(const exec &e, bxr &out, limb *z, const bx &x, uint64_t n, const fn_prepared &w) noexcept {
+    return root_run(e, out, z, x, n, w);
 }
 
 const char *constant_name(constant c) noexcept { return series::constant_name(id_of(c)); }
@@ -648,6 +719,12 @@ status constant_value(const exec &e, bxr &out, limb *z, constant c, int64_t p) n
     if (!s.ok()) return s;
     out = bxr{series::constant_execute(q, e, z), mag_pow2(q.leps)};
     return ok_status();
+}
+status constant_prepare(constant c, int64_t p, const series::series_limits &limits, series::constant_plan &q) noexcept {
+    return series::constant_query(id_of(c), constant_leps(c, p), limits, series::series_switches{}, q);
+}
+bxr constant_value(const exec &e, limb *z, const series::constant_plan &q) noexcept {
+    return bxr{series::constant_execute(q, e, z), mag_pow2(q.leps)};
 }
 
 }  // namespace sbn4::ball

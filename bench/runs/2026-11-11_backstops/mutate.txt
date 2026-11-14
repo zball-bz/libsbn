@@ -1,0 +1,25 @@
+none: exit 0; 0 FAIL lines
+A: exit 1; 4 FAIL lines
+    FAIL tests/gate/backstop_gate.cpp:91: no_access(end, region_guard): region: no guard after the value stack (rw-p at its end)
+    FAIL tests/gate/backstop_gate.cpp:99: gate::dies([&] { void *n = mmap(end, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0); (void)n; auto *p = static_cast<uint8_t *>(f.take(f.room(64), 64)); std::memset(p, 1, size_t(end - p) + 4096); }): region: a write past the value stack's end did not fault
+    FAIL tests/gate/backstop_gate.cpp:106: gate::dies([&] { const size_t n = f.room(64) + (1 << 20); auto *p = static_cast<volatile uint8_t *>(f.take(n, 64)); p[n - 1] = 1; }): region: a take past the end did not stop
+    FAIL tests/gate/backstop_gate.cpp:113: gate::dies([&] { (void)f.take(f.room(64), 64); auto *p = static_cast<volatile uint8_t *>(f.take(16 << 20, 64)); p[0] = 1; }): region: a take starting past the end did not stop
+B: exit 1; 9 FAIL lines
+    FAIL tests/gate/backstop_gate.cpp:201: no_access(stack - team_guard, team_guard): team: rank 1's guard has access
+    FAIL tests/gate/backstop_gate.cpp:201: no_access(stack - team_guard, team_guard): team: rank 2's guard has access
+    FAIL tests/gate/backstop_gate.cpp:201: no_access(stack - team_guard, team_guard): team: rank 3's guard has access
+    FAIL tests/gate/backstop_gate.cpp:219: no_access(static_cast<const uint8_t *>(r.team()->stacks) + size_t(q - 1) * (team_guard + r.team()->stack_bytes), team_guard)
+    FAIL tests/gate/backstop_gate.cpp:219: no_access(static_cast<const uint8_t *>(r.team()->stacks) + size_t(q - 1) * (team_guard + r.team()->stack_bytes), team_guard)
+    FAIL tests/gate/backstop_gate.cpp:219: no_access(static_cast<const uint8_t *>(r.team()->stacks) + size_t(q - 1) * (team_guard + r.team()->stack_bytes), team_guard)
+    FAIL tests/gate/backstop_gate.cpp:229: gate::dies([&] { (void)overflow_on(s2.data(), b2, 1, 2 * 64); }): team: a worker recursing past its stack did not fault
+    FAIL tests/gate/backstop_gate.cpp:231: gate::dies([&] { (void)overflow_on(s2.data(), b2, 2, 16); }): team: a worker's 160 KiB frame across its stack's low end did not fault
+    FAIL tests/gate/backstop_gate.cpp:242: gate::dies([&] { region rr; region_options q; q.bytes = 32 << 20; const std::vector<int> c = cpus_for(2); q.team.cpus = c.data(), q.team.width = 2, q.team.stack_bytes = 64 << 10; if (!rr.create(q).ok()) return; overflow_job j{1, 2 * 64}; team_run(rr.exec().team, overflow_rank, &j); }): team: a region's worker recursing past its stack did not fault
+F: exit 1; 3 FAIL lines
+    FAIL tests/gate/backstop_gate.cpp:274: gate::dies([&] { fork_ctx c{8192}; exec_fork(r.exec(), 1, 4096, 4096, fork_part, &c); }): exec_fork: a part past its frame was not stopped
+    FAIL tests/gate/backstop_gate.cpp:285: gate::dies([&] { region rt; region_options q = o; const std::vector<int> c2 = cpus_for(2); q.team.cpus = c2.data(), q.team.width = 2; if (!rt.create(q).ok()) return; fork_ctx c{8192}; exec_fork(rt.exec(), 1, 4096, 4096, fork_part, &c); }): exec_fork on a team: a part past its frame was not stopped
+    FAIL tests/gate/backstop_gate.cpp:295: gate::dies([&] { run_with(8192); }): cxx::run: a heap scratch frame past its bytes was not stopped
+none_asan: exit 0; 0 FAIL lines
+D1: exit 1; 1 FAIL lines
+    FAIL tests/gate/backstop_gate.cpp:315: gate::dies([] { auto *p = static_cast<volatile uint8_t *>(cxx::scratch_new(4096)); cxx::scratch_free(const_cast<uint8_t *>(p)); p[64] = 1; }): asan: a write to freed heap scratch was not reported
+D2: exit 1; 1 FAIL lines
+    FAIL tests/gate/backstop_gate.cpp:309: gate::dies([] { cxx::run([](const exec &e) -> status { if (e.stack.bytes() < 4096) return status{code::insufficient, subject::memory_bytes, 0, 4096, 0}; auto *p = static_cast<volatile uint8_t *>(e.stack.take(4096, 64)); p[4096] = 1; return ok_status(); }); }): asan: a write past a heap scratch frame was not reported

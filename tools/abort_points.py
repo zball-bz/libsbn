@@ -3,7 +3,8 @@
 """Contract 02 "abort 审计": every abort point of the library names what it guards, and the list is reviewed.
 Generates docs/audit/abort-points.md from src/ (third_party excluded):
   invariant     SBN4_INVARIANT / SBN4_CHECKED_INVARIANT (common/check.hpp): a library defect, every build (the checked
-                variant in checked builds); the name is the message argument
+                variant in checked builds); the name is the message argument. SBN4_FRAME_RETIRED (common/frame.hpp): the
+                invariant a child frame's retirement checks, named by the macro (FIXED_NAMES)
   precondition  SBN4_REQUIRE: the caller's precondition, checked builds only (release: undefined behaviour, contracts
                 01 and 03); the name is the message argument
   trap          ud2 in assembly, __builtin_trap, std::abort: a comment on the line (or the three lines above) starting
@@ -20,7 +21,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'docs/audit/abort-points.md'
 MACROS = {'SBN4_INVARIANT': 'invariant', 'SBN4_CHECKED_INVARIANT': 'invariant', 'SBN4_REQUIRE': 'precondition'}
-MACRO = re.compile(r'\b(SBN4_INVARIANT|SBN4_CHECKED_INVARIANT|SBN4_REQUIRE)\s*\(')
+MACROS['SBN4_FRAME_RETIRED'] = 'invariant'
+FIXED_NAMES = {'SBN4_FRAME_RETIRED': 'a child frame within its bytes when it retires'}   # (the message in frame.hpp)
+MACRO = re.compile(r'\b(SBN4_INVARIANT|SBN4_CHECKED_INVARIANT|SBN4_REQUIRE|SBN4_FRAME_RETIRED)\s*\(')
 TRAP_C = re.compile(r'\b(__builtin_trap\s*\(\s*\)|std::abort\s*\(\s*\)|(?<![\w:])abort\s*\(\s*\))')
 TRAP_ASM = re.compile(r'^\s*ud2\b')
 NOTE = re.compile(r'(?:#|//)\s*(invariant|precondition|abort):\s*(.+?)\s*(?:\*/)?$')
@@ -94,7 +97,7 @@ def scan():
                     if re.match(r'\s*#\s*define\b', lines[line - 1]):
                         continue
                     a = args_of(code, m.end())
-                    nm = name_of(a[-1]) if len(a) >= 2 else ''
+                    nm = FIXED_NAMES.get(m.group(1)) or (name_of(a[-1]) if len(a) >= 2 else '')
                     if not nm:
                         unnamed.append(f'{rel}:{line}: {m.group(1)} without a message')
                         continue

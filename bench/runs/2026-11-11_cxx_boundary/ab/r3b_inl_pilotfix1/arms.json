@@ -1,0 +1,37 @@
+{
+ "timer": "bench/runs/2026-11-11_cxx_boundary/pilot_ab.cpp",
+ "arms": {
+  "a": {
+   "archive": "/home/dev/bigint/libsbn_v4/build/scratch/r3b/a2f_native.a",
+   "tree": "/home/dev/bigint/libsbn_v4/build/scratch/r3b/a2ftree",
+   "sha256": "3c7ea9f1366a2305ec4d72461038d0c10b8277a3b66f5e1809e650103315b8da"
+  },
+  "b": {
+   "archive": "/home/dev/bigint/libsbn_v4/build/scratch/r3b/new2.a",
+   "tree": "/home/dev/bigint/libsbn_v4",
+   "sha256": "65692125f342fc0ae81f4cff7106f0509712a168467e1ef3f04835055e9f9ff5"
+  }
+ },
+ "seeds": [
+  {
+   "round": 1,
+   "seed": 761396648
+  },
+  {
+   "round": 2,
+   "seed": 1774497893
+  },
+  {
+   "round": 3,
+   "seed": 956302921
+  },
+  {
+   "round": 4,
+   "seed": 573591011
+  },
+  {
+   "round": 5,
+   "seed": 1795462026
+  }
+ ]
+}

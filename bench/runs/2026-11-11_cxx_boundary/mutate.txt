@@ -1,0 +1,56 @@
+none (cxx_boundary_gate, native): exit 0; 0 FAIL lines
+none_asan (cxx_boundary_gate, asan): exit 0; 0 FAIL lines
+A (cxx_boundary_gate, native): exit 1; 4 FAIL lines
+    FAIL tests/gate/cxx_boundary_gate.cpp:275: dn == 1 && db == fr.frame_bytes: mul 140000: without a scope 1 scratch of 6239806 B, the first choice quotes 7900734
+    FAIL tests/gate/cxx_boundary_gate.cpp:275: dn == 1 && db == fr.frame_bytes: mul 400000: without a scope 1 scratch of 17042174 B, the first choice quotes 25999230
+    FAIL tests/gate/cxx_boundary_gate.cpp:275: dn == 1 && db == fr.frame_bytes: mul 1000000: without a scope 1 scratch of 43009982 B, the first choice quotes 60891710
+    FAIL tests/gate/cxx_boundary_gate.cpp:275: dn == 1 && db == fr.frame_bytes: sqr 1000000: without a scope 1 scratch of 43227134 B, the first choice quotes 52502078
+A_chk (cxx_boundary_gate, checked): exit 1; 20 FAIL lines
+    FAIL tests/gate/cxx_boundary_gate.cpp:87: dq == (fl ? 0u : 1u): divrem 30 x 16 (framed): its own query 2 times without a scope
+    FAIL tests/gate/cxx_boundary_gate.cpp:87: dq == (fl ? 0u : 1u): div 30 x 16 (framed): its own query 2 times without a scope
+    FAIL tests/gate/cxx_boundary_gate.cpp:87: dq == (fl ? 0u : 1u): rem 30 x 16 (framed): its own query 2 times without a scope
+    FAIL tests/gate/cxx_boundary_gate.cpp:87: dq == (fl ? 0u : 1u): divrem 31 x 16 (framed): its own query 2 times without a scope
+    FAIL tests/gate/cxx_boundary_gate.cpp:87: dq == (fl ? 0u : 1u): div 31 x 16 (framed): its own query 2 times without a scope
+    FAIL tests/gate/cxx_boundary_gate.cpp:87: dq == (fl ? 0u : 1u): rem 31 x 16 (framed): its own query 2 times without a scope
+L1_asan (cxx_boundary_gate, asan): exit 1; 20 FAIL lines
+    FAIL tests/gate/cxx_boundary_gate.cpp:312: live_blocks() == live: mul: 1 blocks outlive the throw at allocation 2
+    FAIL tests/gate/cxx_boundary_gate.cpp:312: live_blocks() == live: sqr: 1 blocks outlive the throw at allocation 2
+    FAIL tests/gate/cxx_boundary_gate.cpp:312: live_blocks() == live: divrem: 1 blocks outlive the throw at allocation 2
+    FAIL tests/gate/cxx_boundary_gate.cpp:312: live_blocks() == live: divrem: 2 blocks outlive the throw at allocation 3
+    FAIL tests/gate/cxx_boundary_gate.cpp:312: live_blocks() == live: divrem (school): 1 blocks outlive the throw at allocation 3
+    FAIL tests/gate/cxx_boundary_gate.cpp:312: live_blocks() == live: div: 1 blocks outlive the throw at allocation 2
+L1_chk (cxx_boundary_gate, checked): exit 1; 20 FAIL lines
+    FAIL tests/gate/cxx_boundary_gate.cpp:312: live_blocks() == live: mul: 1 blocks outlive the throw at allocation 2
+    FAIL tests/gate/cxx_boundary_gate.cpp:312: live_blocks() == live: sqr: 1 blocks outlive the throw at allocation 2
+    FAIL tests/gate/cxx_boundary_gate.cpp:312: live_blocks() == live: divrem: 1 blocks outlive the throw at allocation 2
+    FAIL tests/gate/cxx_boundary_gate.cpp:312: live_blocks() == live: divrem: 2 blocks outlive the throw at allocation 3
+    FAIL tests/gate/cxx_boundary_gate.cpp:312: live_blocks() == live: divrem (school): 1 blocks outlive the throw at allocation 3
+    FAIL tests/gate/cxx_boundary_gate.cpp:312: live_blocks() == live: div: 1 blocks outlive the throw at allocation 2
+L2_asan (cxx_boundary_gate, asan): exit 1; 11 FAIL lines
+    FAIL tests/gate/cxx_boundary_gate.cpp:312: live_blocks() == live: Ball mul: 1 blocks outlive the throw at allocation 2
+    FAIL tests/gate/cxx_boundary_gate.cpp:312: live_blocks() == live: Ball div: 1 blocks outlive the throw at allocation 2
+    FAIL tests/gate/cxx_boundary_gate.cpp:312: live_blocks() == live: Ball sqrt: 1 blocks outlive the throw at allocation 2
+    FAIL tests/gate/cxx_boundary_gate.cpp:312: live_blocks() == live: Ball exp: 1 blocks outlive the throw at allocation 2
+    FAIL tests/gate/cxx_boundary_gate.cpp:312: live_blocks() == live: Ball pow: 1 blocks outlive the throw at allocation 2
+    FAIL tests/gate/cxx_boundary_gate.cpp:312: live_blocks() == live: Ball root: 1 blocks outlive the throw at allocation 2
+none_bg (ball_gate, native): exit 0; 0 FAIL lines
+B1 (ball_gate, native): exit 1; 3 FAIL lines
+    FAIL tests/gate/ball_gate.cpp:301: ok && w.need == need && r2.m.ns == r.m.ns && (!n || r2.m.e == r.m.e) && r2.r.m == r.r.m && r2.r.e == r.r.e && !std::memcmp(z2.data(), z, size_t(n) * 8): mul: the prepared form differs (p 53)
+    FAIL tests/gate/ball_gate.cpp:301: ok && w.need == need && r2.m.ns == r.m.ns && (!n || r2.m.e == r.m.e) && r2.r.m == r.r.m && r2.r.e == r.r.e && !std::memcmp(z2.data(), z, size_t(n) * 8): mul: the prepared form differs (p 53)
+    FAIL tests/gate/ball_gate.cpp:301: ok && w.need == need && r2.m.ns == r.m.ns && (!n || r2.m.e == r.m.e) && r2.r.m == r.r.m && r2.r.e == r.r.e && !std::memcmp(z2.data(), z, size_t(n) * 8): mul: the prepared form differs (p 53)
+none_be (ball_elem_gate, native): exit 0; 0 FAIL lines
+B2 (ball_elem_gate, native): exit 1; 20 FAIL lines
+    FAIL tests/gate/ball_elem_gate.cpp:93: ok && need2 == need && r2.m.ns == r.m.ns && (!n || r2.m.e == r.m.e) && r2.r.m == r.r.m && r2.r.e == r.r.e && !std::memcmp(z2.data(), z, size_t(n) * 8): exp: the prepared form differs (p 2)
+    FAIL tests/gate/ball_elem_gate.cpp:93: ok && need2 == need && r2.m.ns == r.m.ns && (!n || r2.m.e == r.m.e) && r2.r.m == r.r.m && r2.r.e == r.r.e && !std::memcmp(z2.data(), z, size_t(n) * 8): exp: the prepared form differs (p 2)
+    FAIL tests/gate/ball_elem_gate.cpp:93: ok && need2 == need && r2.m.ns == r.m.ns && (!n || r2.m.e == r.m.e) && r2.r.m == r.r.m && r2.r.e == r.r.e && !std::memcmp(z2.data(), z, size_t(n) * 8): exp: the prepared form differs (p 2)
+    FAIL tests/gate/ball_elem_gate.cpp:93: ok && need2 == need && r2.m.ns == r.m.ns && (!n || r2.m.e == r.m.e) && r2.r.m == r.r.m && r2.r.e == r.r.e && !std::memcmp(z2.data(), z, size_t(n) * 8): exp: the prepared form differs (p 2)
+    FAIL tests/gate/ball_elem_gate.cpp:93: ok && need2 == need && r2.m.ns == r.m.ns && (!n || r2.m.e == r.m.e) && r2.r.m == r.r.m && r2.r.e == r.r.e && !std::memcmp(z2.data(), z, size_t(n) * 8): exp: the prepared form differs (p 2)
+    FAIL tests/gate/ball_elem_gate.cpp:93: ok && need2 == need && r2.m.ns == r.m.ns && (!n || r2.m.e == r.m.e) && r2.r.m == r.r.m && r2.r.e == r.r.e && !std::memcmp(z2.data(), z, size_t(n) * 8): exp: the prepared form differs (p 2)
+none_ball (cxx_ball_gate, native): exit 0; 0 FAIL lines
+C (cxx_ball_gate, native): exit 1; 20 FAIL lines
+    FAIL tests/gate/cxx_ball_gate.cpp:96: s.is_exact() && s.precision() == sbn4::cxx::exact_prec && s.mid_double() == 8
+    FAIL tests/gate/cxx_ball_gate.cpp:167: q.precision() == sbn4::cxx::exact_prec && std::fabs(q.mid_double() - 7.0 / 3) < 1e-15 && q.is_finite()
+    FAIL tests/gate/cxx_ball_gate.cpp:277: same_ball(x, want_aa): a = a + a (p 2)
+    FAIL tests/gate/cxx_ball_gate.cpp:280: same_ball(x, want_aa): a += a (p 2)
+    FAIL tests/gate/cxx_ball_gate.cpp:277: same_ball(x, want_aa): a = a - a (p 2)
+    FAIL tests/gate/cxx_ball_gate.cpp:280: same_ball(x, want_aa): a -= a (p 2)

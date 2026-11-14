@@ -83,6 +83,9 @@ Y = exp(s) 在 g 上；e^−s < B^(L2−3) 时 S = Y（|S − 2cosh| < 4B^g + B^
 自己的缓冲：7 个，各 k + 11 个 limb。每块在 k' = k + 1 .. k + 4 上查询（exp、expm1、log、log1p 按 k'；div、inv、sqrt 按 (k', N)；
 乘法按形状 {k', k', k', 高积}），取最大的帧；报价 = 两者之和。执行时每块都落在这些形状里（§2：结果 limb 数被 `clamp_grid` 拉进
 k + 1 .. k + 4，越过 k + 4 时不变式；N 个 limb 的操作数）。查询纯、不分配；内存不够时 needed = 报价。
+expm1 的计划在 k' = 384..512 报计划层的帧（fp-exp.md §14：不 tiny 的小参数在 expm1 的网格上 exp 要超过 512 limb，S 核接不住），
+所以 sinh、tanh 在这些 k' 落进 k + 1 .. k + 4 的地方报价变大（2026-11-11，R1b）。之前那里 expm1 的计划是 S 核、帧 0，sinh 的
+x ≈ 0.9·B^−134、k = 400 和 tanh 的同类参数经这个块 SIGSEGV（`fp_hyp_gate` 的 `gap_pieces` 用例）。
 
 ## 9. 门、实测、变异
 

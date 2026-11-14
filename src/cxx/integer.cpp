@@ -24,27 +24,78 @@ constinit thread_local scope *current_scope [[gnu::tls_model("initial-exec")]] =
 
 alloc_counters &counters() noexcept { return g_counters; }
 
+namespace {
+// A counter's increment: a relaxed load and store, no locked instruction (refactor R3b). A locked read-modify-write runs
+// only once every older instruction has retired and the stores before it have drained, so in block_new it put the work
+// before a new block on the caller's path: the ball layer's prepared plan computes the result's radius (double-double
+// products and sums) before the block of its need, and with the lock that chain's latency was no longer overlapped by
+// the product (Ball t; mul(t, a, b, p) with radii at k = 4: 39.3 -> 41.8 ns, bench/runs/2026-11-11_cxx_boundary §12).
+// Exact within one thread (the gates count in one); increments from several threads at once may be lost.
+inline void count(std::atomic<uint64_t> &c, uint64_t v) noexcept {
+    c.store(c.load(std::memory_order_relaxed) + v, std::memory_order_relaxed);
+}
+// alloc_counters::fail_after (a gate's: the throw paths): checked builds only, one relaxed load when it is 0; native
+// builds have no injector (refactor R3b: their allocation path is the one before R3's read)
+#if SBN4_CHECKED
+inline void injected_failure() {
+    if (const uint64_t n = g_counters.fail_after.load(std::memory_order_relaxed)) [[unlikely]] {
+        g_counters.fail_after.store(n - 1, std::memory_order_relaxed);
+        if (n == 1) throw std::bad_alloc();
+    }
+}
+#else
+inline void injected_failure() noexcept {}
+#endif
+}  // namespace
+
 block *block_new(uint64_t limbs) {
     if (limbs > cap_mask) throw std::bad_alloc();
+    injected_failure();
     if (limbs < min_block_limbs) limbs = min_block_limbs;   // (every block holds a two-limb fast path's result)
     void *p = mi_malloc(sizeof(block) + size_t(limbs) * 8);
     if (!p) throw std::bad_alloc();
-    g_counters.blocks.fetch_add(1, std::memory_order_relaxed);
+    count(g_counters.blocks, 1);
     block *b = static_cast<block *>(p);
     b->ns = 0;
     b->ck = limbs | (uint64_t(kind::heap) << 62);
     return b;
 }
-void block_free_heap(block *b) noexcept { mi_free(b); }
+void block_free_heap(block *b) noexcept {
+#if SBN4_CHECKED
+    count(g_counters.freed, 1);
+#endif
+    mi_free(b);
+}
 // A new value's block: `limbs` on the heap (none: the shared zero)
 block *fresh_block(uint64_t limbs) { return limbs ? block_new(limbs) : zero_block(); }
-void *scratch_new(uint64_t bytes) {
-    void *p = mi_malloc_aligned(size_t(bytes ? bytes : 1), 64);
+// Under AddressSanitizer the scratch carries 64 bytes after its own, poisoned: mimalloc's ASan tracking (the asan
+// variant builds it so, config/sources.json) poisons freed blocks and free neighbours but leaves a block's size-class
+// slack and its padding addressable (a 100-byte block: bytes 100 .. 119), so a frame run one byte past its bytes would
+// pass unseen (refactor R2, bench/runs/2026-11-11_backstops).
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define SBN4_SCRATCH_REDZONE 64
+#endif
+#endif
+#ifndef SBN4_SCRATCH_REDZONE
+#define SBN4_SCRATCH_REDZONE 0
+#endif
+// Out of line (refactor R3b): the heap frame is the cold path of each operation that can need one. R3's injector read
+// had kept it out of line; without the read it was inlined at its 14 callers, and the 4-limb products (c = a * b,
+// mul(c, a, b), with and without a scope) took 12.0 -> 12.4 ns (bench/runs/2026-11-11_cxx_boundary §12).
+[[gnu::noinline]] void *scratch_new(uint64_t bytes) {
+    injected_failure();
+    void *p = mi_malloc_aligned(size_t(bytes ? bytes : 1) + SBN4_SCRATCH_REDZONE, 64);
     if (!p) throw std::bad_alloc();
-    g_counters.scratch.fetch_add(1, std::memory_order_relaxed);
+    count(g_counters.scratch, 1);
+    count(g_counters.scratch_bytes, bytes);
+    SBN4_POISON(static_cast<uint8_t *>(p) + bytes, SBN4_SCRATCH_REDZONE);
     return p;
 }
-void scratch_free(void *p) noexcept { mi_free(p); }
+void scratch_free(void *p) noexcept {
+    SBN4_UNPOISON(p, SBN4_SCRATCH_REDZONE ? mi_usable_size(p) : 0);
+    mi_free(p);
+}
 void resource_failed(const status &) { throw std::bad_alloc(); }
 
 // ---- the handle's internals ----
@@ -81,6 +132,20 @@ block *target(Integer &r, uint64_t need, bool alias_ok, const block *x, const bl
     if (kind_of(b) != kind::fixed && cap(b) >= need && (alias_ok || (b != x && b != y))) return b;
     return block_new(need ? need : 1);
 }
+// A result's new block (target's, not r's own) until commit takes it: freed when the library call between them throws
+// (resource_failed, scratch_new; refactor R3: it leaked)
+class fresh_guard {
+    block *b_;
+
+public:
+    fresh_guard(const Integer &r, block *dst) noexcept : b_(dst != A::b(r) ? dst : nullptr) {}
+    fresh_guard(const fresh_guard &) = delete;
+    fresh_guard &operator=(const fresh_guard &) = delete;
+    ~fresh_guard() {
+        if (b_) block_free(b_);
+    }
+    void keep() noexcept { b_ = nullptr; }
+};
 // r takes dst (its old block freed when replaced), length n stripped, the sign
 void commit(Integer &r, block *dst, uint64_t n, bool negative) noexcept {
     n = strip(dst->d(), n);
@@ -252,12 +317,45 @@ void mul(Integer &r, const Integer &a, const Integer &b) {
         return;
     }
     block *dst = target(r, nx + ny, false, x, y);
+    fresh_guard g(r, dst);
     limb *d = dst->d();
-    if (x == y) run([&](const exec &e) { return sbn4::sqr(e, d, x->d(), size_t(nx)); });
-    else run([&](const exec &e) { return sbn4::mul(e, d, x->d(), size_t(nx), y->d(), size_t(ny)); });
+    const limb *xd = x->d(), *yd = y->d();
+    const size_t an = size_t(nx), bn = size_t(ny);
+    // without a scope: the S tier (sbn4::mul's and sqr's inline and tail-call shapes: no team, the default tables)
+    // without a frame, above it mul_query's first choice
+    if (x == y)
+        run_planned<plan::mul_plan>(
+            [&] { return an <= gen::route_sqr_u52_max; }, [&](const exec &e) { return sbn4::sqr(e, d, xd, an); },
+            [&](plan::mul_plan &p) { return plan::mul_query(an, an, true, mul_limits{0, 1}, p); },
+            [&](const plan::mul_plan &p, const exec &e) { plan::mul_execute(p, e, d, xd, xd); });
+    else
+        run_planned<plan::mul_plan>(
+            [&] { return (an <= 8 && bn <= 8) || plan::mul_inline_s(an, bn, true); },
+            [&](const exec &e) { return sbn4::mul(e, d, xd, an, yd, bn); },
+            [&](plan::mul_plan &p) { return plan::mul_query(an, bn, false, mul_limits{0, 1}, p); },
+            [&](const plan::mul_plan &p, const exec &e) { plan::mul_execute(p, e, d, xd, yd); });
+    g.keep();
     commit(r, dst, nx + ny, neg(x) != neg(y));
 }
 void sqr(Integer &r, const Integer &a) { mul(r, a, a); }
+
+namespace {
+// q[0 .. na - nb + 1) = floor(a / b) and, for the remainder, r[0 .. nb) = a - q b (a >= b, top limbs nonzero; q, r apart
+// from a, b): without a scope the methods without a frame (word, school, hensel: div_method_for) by the one call, the
+// others by div_query's plan
+void div_call(plan::residue_want want, limb *q, limb *r, const limb *a, uint64_t na, const limb *b, uint64_t nb) {
+    const size_t an = size_t(na), bn = size_t(nb);
+    run_planned<plan::div_plan>(
+        [&] {
+            if (bn <= 2) return true;   // (word)
+            const plan::div_method m = plan::div_method_for(an, bn, want);
+            return m == plan::div_method::school || m == plan::div_method::hensel;
+        },
+        [&](const exec &e) { return plan::fdiv_residue(e, q, r, a, an, b, bn, want); },
+        [&](plan::div_plan &p) { return plan::div_query(an, bn, want, mul_limits{0, 1}, p); },
+        [&](const plan::div_plan &p, const exec &e) { plan::div_execute(p, e, q, r, a, b); });
+}
+}  // namespace
 
 status divrem(Integer &q, Integer &r, const Integer &a, const Integer &b) {
     SBN4_REQUIRE(&q != &r, "Integer divrem: q and r distinct");
@@ -271,9 +369,13 @@ status divrem(Integer &q, Integer &r, const Integer &a, const Integer &b) {
     }
     const bool sq = neg(x) != neg(y), sr = neg(x);
     const uint64_t qn = nx - ny + 1;
-    block *qd = target(q, qn, false, x, y), *rd = target(r, ny, false, x, y);
+    block *qd = target(q, qn, false, x, y);
+    fresh_guard gq(q, qd);
+    block *rd = target(r, ny, false, x, y);
     if (rd == qd) rd = block_new(ny);   // (q's and r's blocks the same: never, they are distinct objects; kept for safety)
-    run([&](const exec &e) { return sbn4::divrem(e, qd->d(), rd->d(), x->d(), size_t(nx), y->d(), size_t(ny)); });
+    fresh_guard gr(r, rd);
+    div_call(plan::residue_want::remainder, qd->d(), rd->d(), x->d(), nx, y->d(), ny);
+    gq.keep(), gr.keep();
     commit(q, qd, qn, sq);
     commit(r, rd, ny, sr);
     return ok_status();
@@ -285,7 +387,9 @@ status div(Integer &q, const Integer &a, const Integer &b) {
     if (cmp_mag(x->d(), nx, y->d(), ny) < 0) return set_zero(q), ok_status();
     const uint64_t qn = nx - ny + 1;
     block *qd = target(q, qn, false, x, y);
-    run([&](const exec &e) { return sbn4::div(e, qd->d(), x->d(), size_t(nx), y->d(), size_t(ny)); });
+    fresh_guard g(q, qd);
+    div_call(plan::residue_want::quotient, qd->d(), nullptr, x->d(), nx, y->d(), ny);
+    g.keep();
     commit(q, qd, qn, neg(x) != neg(y));
     return ok_status();
 }
@@ -301,7 +405,9 @@ status rem(Integer &r, const Integer &a, const Integer &b) {
     }
     limb qd[64];   // (the quotient on the machine stack)
     block *rd = target(r, ny, false, x, y);
-    run([&](const exec &e) { return sbn4::divrem(e, qd, rd->d(), x->d(), size_t(nx), y->d(), size_t(ny)); });
+    fresh_guard g(r, rd);
+    div_call(plan::residue_want::remainder, qd, rd->d(), x->d(), nx, y->d(), ny);
+    g.keep();
     commit(r, rd, ny, neg(x));
     return ok_status();
 }
@@ -312,7 +418,15 @@ status sqrt(Integer &s, const Integer &a) {
     if (!nx) return set_zero(s), ok_status();
     const uint64_t sn = (nx + 1) / 2;
     block *sd = target(s, sn, false, x, nullptr);
-    run([&](const exec &e) { return sbn4::sqrt(e, sd->d(), x->d(), size_t(nx)); });
+    fresh_guard g(s, sd);
+    limb *d = sd->d();
+    const limb *xd = x->d();
+    const size_t an = size_t(nx);
+    run_planned<plan::sqrt_plan>(   // (to sqrt_small_max limbs the one call takes no frame)
+        [&] { return an <= plan::sqrt_small_max; }, [&](const exec &e) { return sbn4::sqrt(e, d, xd, an); },
+        [&](plan::sqrt_plan &p) { return plan::sqrt_query(an, plan::root_want::root, mul_limits{0, 1}, p); },
+        [&](const plan::sqrt_plan &p, const exec &e) { plan::sqrt_execute(p, e, d, nullptr, xd); });
+    g.keep();
     commit(s, sd, sn, false);
     return ok_status();
 }
@@ -323,10 +437,27 @@ void gcd(Integer &g, const Integer &a, const Integer &b) {
     if (!ny) return assign(g, x, neg(x));
     const uint64_t gn0 = nx < ny ? nx : ny;
     block *gd = target(g, gn0, false, x, y);
+    fresh_guard guard(g, gd);
     size_t gn = 0;
-    run([&](const exec &e) { return sbn4::gcd(e, gd->d(), gn, x->d(), size_t(nx), y->d(), size_t(ny)); });
+    limb *d = gd->d();
+    const limb *xd = x->d(), *yd = y->d();
+    const size_t an = size_t(nx), bn = size_t(ny);
+    run_planned<plan::gcd_plan>(   // (the small GCD without a frame: both below gcd_hgcd_min, or one of at most two limbs)
+        [&] { return (an > bn ? an : bn) < plan::gcd_hgcd_min || gn0 <= 2; },
+        [&](const exec &e) { return sbn4::gcd(e, d, gn, xd, an, yd, bn); },
+        [&](plan::gcd_plan &p) { return plan::gcd_query(an, bn, mul_limits{0, 1}, p); },
+        [&](const plan::gcd_plan &p, const exec &e) { gn = plan::gcd_execute(p, e, d, xd, yd); });
+    guard.keep();
     commit(g, gd, gn, false);
 }
+
+// The text conversions' one calls take no frame (refactor R3; without a scope the C++ layer then calls them directly, as
+// a query costs more than such a call: 1 limb to_string 43 -> 71 ns) for powers of two (api/radix.hpp), for integers of
+// at most these limbs (format: plan/radix.cpp's decimal and words methods, int_words_limbs_decimal 11 and
+// int_words_limbs 20) and digits (parse: plan/radix_parse.cpp's one block, leaf_digits 128). The plan layer keeps those
+// private; cxx_boundary_gate checks these values against it (each shape's own query made exactly where a frame is
+// needed).
+constexpr uint64_t text_frameless_limbs_decimal = 11, text_frameless_limbs = 20, text_frameless_digits = 128;
 
 std::string to_string(const Integer &x, unsigned base) {
     SBN4_REQUIRE(base >= 2 && base <= 64, "Integer to_string: base 2..64");
@@ -340,7 +471,12 @@ std::string to_string(const Integer &x, unsigned base) {
     uint8_t alpha[64];
     radix_alphabet(base, alpha);
     format_result res;
-    run([&](const exec &e) { return sbn4::format(e, reinterpret_cast<uint8_t *>(out.data()), res, b->d(), sh, alpha); });
+    uint8_t *o = reinterpret_cast<uint8_t *>(out.data());
+    run_planned<plan::format_plan>(   // (frameless: text_frameless_limbs)
+        [&] { return !(base & (base - 1)) || n <= (base == 10 ? text_frameless_limbs_decimal : text_frameless_limbs); },
+        [&](const exec &e) { return sbn4::format(e, o, res, b->d(), sh, alpha); },
+        [&](plan::format_plan &p) { return plan::format_query(sh, alpha, mul_limits{0, 1}, p); },
+        [&](const plan::format_plan &p, const exec &e) { res = plan::format_execute(p, e, o, b->d()); });
     std::string s = neg(b) ? "-" : "";
     s.append(out, size_t(res.integer_first), size_t(lay.integer_digits - res.integer_first));
     return s;
@@ -370,8 +506,16 @@ status from_string(Integer &r, std::string_view s, unsigned base) {
     sh.base = base, sh.integer_digits = v.size();
     const uint64_t n = parse_limbs_of(sh);
     block *dst = target(r, n, true, nullptr, nullptr);
+    fresh_guard g(r, dst);
     uint64_t first_invalid = 0;
-    run([&](const exec &e) { return sbn4::parse(e, dst->d(), first_invalid, reinterpret_cast<const uint8_t *>(v.data()), sh); });
+    limb *d = dst->d();
+    const uint8_t *digits = reinterpret_cast<const uint8_t *>(v.data());
+    run_planned<plan::parse_plan>(   // (frameless: text_frameless_digits)
+        [&] { return !(base & (base - 1)) || v.size() <= text_frameless_digits; },
+        [&](const exec &e) { return sbn4::parse(e, d, first_invalid, digits, sh); },
+        [&](plan::parse_plan &p) { return plan::parse_query(sh, nullptr, mul_limits{0, 1}, p); },
+        [&](const plan::parse_plan &p, const exec &e) { first_invalid = plan::parse_execute(p, e, d, digits); });
+    g.keep();
     commit(r, dst, n, negative);
     return ok_status();
 }
