@@ -262,6 +262,19 @@ int main() {
                   sbn4::plan::mulmid_tier(qp.tier) == sbn4::plan::mulmid_tier::ntt48_middle_bailey &&
                   qp.product.width == cap);
         }
+        {   // Fill-first guards: W9..15 stay on W8 below an = 1M and widen from 1M
+            sbn4::plan::mulmid_plan qp;
+            CHECK(sbn4::plan::mulmid_query(524288, 262144, {0, 12}, qp).ok() &&
+                  sbn4::plan::mulmid_tier(qp.tier) == sbn4::plan::mulmid_tier::ntt48_middle && qp.product.width == 8);
+            CHECK(sbn4::plan::mulmid_query(800000, 400000, {0, 10}, qp).ok() &&
+                  sbn4::plan::mulmid_tier(qp.tier) == sbn4::plan::mulmid_tier::ntt48_middle_bailey && qp.product.width == 8);
+            CHECK(sbn4::plan::mulmid_query(800000, 400000, {0, 12}, qp).ok() &&
+                  sbn4::plan::mulmid_tier(qp.tier) == sbn4::plan::mulmid_tier::ntt48_middle_bailey && qp.product.width == 8);
+            CHECK(sbn4::plan::mulmid_query(1048576, 524288, {0, 10}, qp).ok() &&
+                  sbn4::plan::mulmid_tier(qp.tier) == sbn4::plan::mulmid_tier::ntt48_middle_bailey && qp.product.width == 10);
+            CHECK(sbn4::plan::mulmid_query(1048576, 524288, {0, 12}, qp).ok() &&
+                  sbn4::plan::mulmid_tier(qp.tier) == sbn4::plan::mulmid_tier::ntt48_middle_bailey && qp.product.width == 12);
+        }
     }
     if (!gate::tsan) {   // 8 ranks with A's spectrum packed (instance.hpp flat_middle_packed: 2^14 vectors, 16 MB)
         team_ring(2 * 100000 - 1, 100000, 8, 8, pattern++, true);

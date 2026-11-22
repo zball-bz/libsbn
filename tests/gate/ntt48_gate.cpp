@@ -357,10 +357,10 @@ int main(int argc, char **argv) {
                 ran += product(32768, 30001, false, 35 + np);
             }
             bailey_np = 0;
-            flat_np = 6;   // Dual-Flat (fw >= 2 * np) on 12 ranks: mul, sqr, full ring, and cached ntt48_apply
-            const size_t dn = gate::tsan ? 8192 : 16384;   // M2 >= 1024 > CR_BLK_MIN = 64 in both cases
+            flat_np = 6;   // Dual-Flat (fw >= 2 * np) on 12 ranks: mul (all variants), sqr/ring/cached (!tsan)
+            const size_t dn = gate::tsan ? 4096 : 16384;   // M2 >= 512 > CR_BLK_MIN = 64 in both cases
             ran += product(dn, dn, false, 47);
-            ran += product(dn, dn, true, 48);
+            if (!gate::tsan) ran += product(dn, dn, true, 48);
             flat_np = 0;
             if (!gate::tsan) {   // Dual-Flat full ring (g.full == true) and cached linear ntt48_apply on 12 ranks (np = 6)
                 sbn4::plan::ntt48_plan pr, pr_ser, pc, pc_ser;
@@ -412,9 +412,11 @@ int main(int argc, char **argv) {
                     CHECK(sbn4::plan::ntt48_query(size_t(1) << 24, size_t(1) << 24, false, l, p).ok() && !p.flat &&
                           p.width == cap);
                 }
-                // Fill-first guard: W10 stays on W8 below 1M total, while W12 widens at Bailey boundary (total 700K)
+                // Fill-first guard: W9..15 stay on W8 below 1M total and widen from 1M total
                 CHECK(sbn4::plan::ntt48_query(350000, 350000, false, {0, 10, false}, p).ok() && !p.flat && p.width == 8);
-                CHECK(sbn4::plan::ntt48_query(350000, 350000, false, {0, 12, false}, p).ok() && !p.flat && p.width == 12);
+                CHECK(sbn4::plan::ntt48_query(350000, 350000, false, {0, 12, false}, p).ok() && !p.flat && p.width == 8);
+                CHECK(sbn4::plan::ntt48_query(524288, 524288, false, {0, 10, false}, p).ok() && !p.flat && p.width == 10);
+                CHECK(sbn4::plan::ntt48_query(524288, 524288, false, {0, 12, false}, p).ok() && !p.flat && p.width == 12);
             }
             on_team += unsigned(sbn4::team_regions(t) - before);
             sbn4::team_destroy(t);

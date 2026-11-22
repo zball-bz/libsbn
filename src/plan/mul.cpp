@@ -614,6 +614,7 @@ double mul_cost_ns(const tuning &tu, uint64_t an, uint64_t bn, unsigned threads,
     const double f = busy > threads ? team_load_factor(T, w, busy) : 1.0;
     if (ntt_team && threads > 8) {
         if (threads >= 16) return f * cost_at_width(tu, T, 16);
+        if (T < 1048576) return f * cost_at_width(tu, T, 8);
         const double t_lo = cost_at_width(tu, T, 8), t_hi = cost_at_width(tu, T, 16);
         const double a = double(threads - 8) / 8.0;
         return f / ((1.0 - a) / t_lo + a / t_hi);

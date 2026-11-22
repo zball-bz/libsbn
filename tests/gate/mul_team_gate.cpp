@@ -302,15 +302,17 @@ int main() {
     CHECK(on_team[2] + on_team[4] > checked / 2);
     CHECK(folds_checked >= 12);   // 4 kinds x 3 lengths, on a team of 2 at least
     CHECK(wider > quotes / 2 && leaner > 0);
-    {   // Non-power-of-two mul_cost_ns harmonic interpolation in the NTT48 range
+    {   // Non-power-of-two mul_cost_ns harmonic interpolation in the NTT48 range (>= 1M for W9..15, matching routes)
         const auto &tu = sbn4::plan::default_tuning();
-        const double c4 = sbn4::plan::mul_cost_ns(tu, 500000, 500000, 4);
-        const double c6 = sbn4::plan::mul_cost_ns(tu, 500000, 500000, 6);
-        const double c8 = sbn4::plan::mul_cost_ns(tu, 500000, 500000, 8);
-        const double c10 = sbn4::plan::mul_cost_ns(tu, 500000, 500000, 10);
-        const double c12 = sbn4::plan::mul_cost_ns(tu, 500000, 500000, 12);
-        const double c16 = sbn4::plan::mul_cost_ns(tu, 500000, 500000, 16);
+        const double c4 = sbn4::plan::mul_cost_ns(tu, 600000, 600000, 4);
+        const double c6 = sbn4::plan::mul_cost_ns(tu, 600000, 600000, 6);
+        const double c8 = sbn4::plan::mul_cost_ns(tu, 600000, 600000, 8);
+        const double c10 = sbn4::plan::mul_cost_ns(tu, 600000, 600000, 10);
+        const double c12 = sbn4::plan::mul_cost_ns(tu, 600000, 600000, 12);
+        const double c16 = sbn4::plan::mul_cost_ns(tu, 600000, 600000, 16);
         CHECK(c4 > c6 && c6 > c8 && c8 > c10 && c10 > c12 && c12 > c16);
+        CHECK(sbn4::plan::mul_cost_ns(tu, 262144, 262144, 12) == sbn4::plan::mul_cost_ns(tu, 262144, 262144, 8));
+        CHECK(sbn4::plan::mul_cost_ns(tu, 262144, 262144, 6) < sbn4::plan::mul_cost_ns(tu, 262144, 262144, 4));
     }
     CHECK(part_failures.load() == 0);
     std::printf("mul_team_gate: %u cpus, %u team products byte-identical (routes: pq16 %u, fold %u, blocked %u, others %u; "

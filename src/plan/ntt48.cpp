@@ -88,10 +88,10 @@ status ntt48_query(size_t an, size_t bn, bool square, const ntt48_limits &limits
             if (use_w >= 2) {
                 if (!use_flat) {
                     // Bailey scales across physical non-po2 thread counts < 16 (keep >= 16 capped at 16 to avoid SMT).
-                    // For 9..11 threads, only cross CCDs once Bailey spills 1-CCD L3 (total >= 1M) so fill-first
-                    // 8+1 / 8+2 layouts never regress below the L3 boundary.
+                    // For 9..15 threads, widen only once total >= 1M (past 1-CCD L3 spill) so fill-first 8+k
+                    // ladders (including fp_sqrt) never regress below 1M.
                     if (threads < 16 && threads > use_w && use_w >= gen::ntt48_team_class_threads[c] &&
-                        (threads < 9 || threads >= 12 || total >= 1048576))
+                        (threads < 9 || total >= 1048576))
                         use_w = threads;
                 } else {
                     // Flat: match prime count to single-CCD non-po2 widths (3, 5, 6, 7). Dual-CCD widths (>= 8)
