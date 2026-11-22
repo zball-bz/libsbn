@@ -466,8 +466,31 @@ void irowemit_mid_w(void *f_, uint64_t lo, uint64_t hi, int w, scratch *ws){
     const V ZERO = _mm512_setzero_si512(), RT = _mm512_setr_epi64(7, 6, 5, 4, 3, 2, 1, 0);
     static const int fgate = 4;
     const int ccx = cr_ccx(w);
-    /* row r of every prime: the plane's blocked slots, then the transposed forward of the window's slots */
-    auto row_in = [&](size_t r){
+    constexpr size_t PSBO = (size_t)TB * SLOTO;
+    auto read_run_mid = [&](int q, size_t rr){
+        V *x = rb[q];
+        const uint8_t *base = c.op[q] + rr * c.rms;
+        for(size_t blk = 0; blk < nblk; ++blk){
+            const uint8_t *u = base + blk * PSBO;
+            for(size_t sl = 0; sl < TB; ++sl) x[blk * TB + sl] = ldslot<SLOTO>(u + sl * SLOTO, K);
+        }
+        for(size_t b = lbv; b < M2; ++b) x[b] = ZERO;
+    };
+    /* row r of every prime: row-major product planes with rolling 1-prime-ahead prefetch (c.prm), or blocked gather */
+    auto row_in = [&](size_t r, size_t rnext, int has_next){
+        if(c.prm){
+            const uint32_t rl = (uint32_t)((nblk * PSBO + 63) / 64);
+            read_run_mid(0, r);
+            for(int q = 0; q < NP; ++q){
+                PfCur cur; cur.n = 0; PfCur *pf = NULL;
+                if(q + 1 < NP){ pf_init(cur, c.op[q + 1] + r * c.rms, 64, 1, rl, CR_ROLL_PF); cur.hint = 1; pf = &cur; }
+                else if(has_next && rnext < C){ pf_init(cur, c.op[0] + rnext * c.rms, 64, 1, rl, CR_ROLL_PF); cur.hint = 1; pf = &cur; }
+                if(c.counts) ++c.counts[w].row_transpose_forward;
+                forward_prefixT(rb[q], M2, 0, lbv, cols, PS.P[q], PS.V[q], pf);
+                if(q + 1 < NP) read_run_mid(q + 1, r);
+            }
+            return;
+        }
         static const int gpf = 24;
         const size_t po = (r * PSB) & 63, pl1 = (po + PSB + 63) / 64;
         if(fgate) gate_acquire(c.gates, ccx, (uint32_t)fgate);
@@ -506,7 +529,7 @@ void irowemit_mid_w(void *f_, uint64_t lo, uint64_t hi, int w, scratch *ws){
         {   /* seed: the digits of v = cv·C + r1, the stream predecessor of the item's first vector of column cv */
             const size_t rs = r1 < C ? r1 : 0, shift = r1 == C;
             if(r1 < Zw){   /* some column's seed lies in the window (column 0's, v = r1, the smallest) */
-                row_in(rs);
+                row_in(rs, r1 - 1, r1 > r0);
                 for(size_t cv = 0; cv < cols; ++cv){
                     const size_t sc = cv + shift;                  /* the seed's column */
                     if(sc >= cols || sc * C + rs >= Zw) continue;  /* past the stream's start: zero seed */
@@ -517,7 +540,7 @@ void irowemit_mid_w(void *f_, uint64_t lo, uint64_t hi, int w, scratch *ws){
             }
         }
         for(size_t rr = r1; rr-- > r0;){
-            row_in(rr);
+            row_in(rr, rr > r0 ? rr - 1 : 0, rr > r0);
             auto finish = [&](size_t cv, const DigW<WD> &d, uint8_t *pb){
                 V wv[WDMAX], a1[WD];
                 for(int k = 0; k < WD; ++k){

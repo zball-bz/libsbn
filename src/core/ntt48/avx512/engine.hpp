@@ -95,6 +95,7 @@ struct Ctx {
     unsigned fused_start_skew_us=40; // occupies the original padding before gen
     uint64_t gen;                         /* helper-tile pair handshake generation */
     const uint8_t *xp; size_t xrs, xs; size_t xp_row0 = 0;    /* transposed operand (E1, NOTES §20): row r's pieces contiguous, xs-byte slots; NULL = gather */
+    uint8_t *xp_dst = nullptr; size_t xp_tr = 0, xp_ncv = 0;  /* inline 1-pass sub-strip refresh inside rows_fn (zero scratch, single dec_init/lasm) */
     uint8_t *op[NP]; size_t obs;          /* product planes at SLOTO (fused path, §21 hybrid); NULL = in place at SLOT */
     int prm; unsigned writeback_a=0; size_t rms;
     int tile_nts=1;                       /* the tile's row-major product flush (DRFlush): NT stores (cached: probes) */
@@ -116,44 +117,137 @@ struct Ctx {
 enum { XS_DEF = 96, XTC_DEF = 16 };
 struct XposeCtx { const uint64_t *a; size_t an, natv, T, C, ncv, xrs, tr, xs, xtc; uint8_t *xp; size_t row0=0; bool cached_store=false; };
 static inline int xp_phase(size_t v, size_t T){ return (int)((v & 1) & ((T >> 2) & 1)); }   /* piece start mod 8 = 4·phase */
+static inline void copy_xs(uint8_t *dst, const uint8_t *src, size_t n){
+    size_t o = 0;
+    for(; o + 64 <= n; o += 64) _mm512_storeu_si512(dst + o, _mm512_loadu_si512(src + o));
+    if(o < n){
+        const __mmask64 m = (__mmask64)((1ull << (n - o)) - 1);
+        _mm512_mask_storeu_epi8(dst + o, m, _mm512_maskz_loadu_epi8(m, src + o));
+    }
+}
+static inline void xpose_fwd_direct(const uint64_t *a, size_t an, size_t PB, size_t C, size_t ncv,
+                                    uint8_t *xp0, size_t xrs, size_t XS, size_t r0, size_t tr){
+    const uint8_t *in = (const uint8_t *)a;
+    const size_t inb = an * 8, cstride = C * PB;
+    for(size_t cv = 0; cv < ncv; ++cv){
+        if(cv + 4 < ncv){
+            const size_t bp = (cv + 4) * cstride + r0 * PB;
+            if(bp + tr * PB <= inb)
+                for(size_t o = 0; o < tr * PB; o += 64) _mm_prefetch((const char *)(in + bp + o), _MM_HINT_T1);
+        }
+        const size_t b0 = cv * cstride + r0 * PB;
+        uint8_t *dst_c = xp0 + cv * XS;
+        if(b0 + tr * PB <= inb){
+            const uint8_t *src = in + b0;
+            for(size_t r = 0; r < tr; ++r) copy_xs(dst_c + r * xrs, src + r * PB, XS);
+        }else{
+            for(size_t r = 0; r < tr; ++r){
+                const size_t br = b0 + r * PB;
+                uint8_t *dst = dst_c + r * xrs;
+                if(br + XS <= inb) copy_xs(dst, in + br, XS);
+                else{
+                    const size_t have = br < inb ? inb - br : 0;
+                    if(have) memcpy(dst, in + br, have);
+                    memset(dst + have, 0, XS - have);
+                }
+            }
+        }
+    }
+}
 static void xpose_fn(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
     (void)w; (void)ws;
     const XposeCtx &x = *(const XposeCtx *)c_;
     const size_t PB = x.T, tr = x.tr;
     const uint8_t *in = (const uint8_t *)x.a; const size_t inb = x.an * 8;
     const size_t runb = tr * PB + 16, XS = x.xs, XTC = x.xtc;
-    uint8_t *run = SALLOC(ws, uint8_t, ((runb + 63) & ~(size_t)63) * XTC);
-    uint8_t *obuf = SALLOC(ws, uint8_t, ((XTC * XS + 63) & ~(size_t)63) + 64);
+    // Direct 1-pass cached transpose when trunks are limb-aligned (T % 8 == 0, T > 88 => XS == PB):
+    // skips both run and obuf staging copies, keeping the inner sub-strip in L2.
+    if(x.cached_store && (PB & 7) == 0 && XS == PB){
+        for(uint64_t it = lo; it < hi; ++it){
+            const size_t r0 = (size_t)it * tr;
+            xpose_fwd_direct(x.a, x.an, PB, x.C, x.ncv, x.xp + (r0 - x.row0) * x.xrs, x.xrs, XS, r0, tr);
+        }
+        return;
+    }
+    const size_t rstr = (runb + 63) & ~(size_t)63;
+    uint8_t *run = SALLOC(ws, uint8_t, rstr * XTC);
+    uint8_t *obuf = x.cached_store ? nullptr : SALLOC(ws, uint8_t, ((XTC * XS + 63) & ~(size_t)63) + 64);
     for(uint64_t it = lo; it < hi; ++it){
         const size_t r0 = (size_t)it * tr;
         for(size_t cv0 = 0; cv0 < x.ncv; cv0 += XTC){
             const size_t tc = cv0 + XTC <= x.ncv ? XTC : x.ncv - cv0;
             for(size_t c = 0; c < tc; ++c){
-                uint8_t *rc = run + c * ((runb + 63) & ~(size_t)63);
+                uint8_t *rc = run + c * rstr;
                 const size_t v0 = (cv0 + c) * x.C + r0;
                 const size_t b0 = v0 * PB - 4 * (size_t)xp_phase(v0, PB);
                 if(b0 + runb <= inb) memcpy(rc, in + b0, runb);
                 else { const size_t have = b0 < inb ? inb - b0 : 0; if(have) memcpy(rc, in + b0, have); memset(rc + have, 0, runb - have); }
             }
             for(size_t r = 0; r < tr; ++r){
-                for(size_t c = 0; c < tc; ++c){
-                    const uint8_t *rc = run + c * ((runb + 63) & ~(size_t)63);
-                    const size_t v0 = (cv0 + c) * x.C + r0, v = v0 + r;
-                    const size_t o = r * PB + 4 * (size_t)xp_phase(v0, PB) - 4 * (size_t)xp_phase(v, PB);
-                    memcpy(obuf + c * XS, rc + o, XS);
-                }
                 uint8_t *dst = x.xp + (r0 + r - x.row0) * x.xrs + cv0 * XS;
-                const size_t nb = tc * XS, nl = nb / 64;
-                for(size_t l = 0; l < nl; ++l) {
-                    if(x.cached_store) _mm512_store_si512((__m512i *)(dst+64*l),_mm512_load_si512(obuf+64*l));
-                    else _mm512_stream_si512((__m512i *)(dst+64*l),_mm512_load_si512(obuf+64*l));
+                if(x.cached_store){
+                    for(size_t c = 0; c < tc; ++c){
+                        const uint8_t *rc = run + c * rstr;
+                        const size_t v0 = (cv0 + c) * x.C + r0, v = v0 + r;
+                        const size_t o = r * PB + 4 * (size_t)xp_phase(v0, PB) - 4 * (size_t)xp_phase(v, PB);
+                        copy_xs(dst + c * XS, rc + o, XS);
+                    }
+                }else{
+                    for(size_t c = 0; c < tc; ++c){
+                        const uint8_t *rc = run + c * rstr;
+                        const size_t v0 = (cv0 + c) * x.C + r0, v = v0 + r;
+                        const size_t o = r * PB + 4 * (size_t)xp_phase(v0, PB) - 4 * (size_t)xp_phase(v, PB);
+                        memcpy(obuf + c * XS, rc + o, XS);
+                    }
+                    const size_t nb = tc * XS, nl = nb / 64;
+                    for(size_t l = 0; l < nl; ++l) _mm512_stream_si512((__m512i *)(dst+64*l),_mm512_load_si512(obuf+64*l));
+                    if(nb & 63) _mm512_mask_storeu_epi8(dst + 64 * nl, (__mmask64)((1ull << (nb & 63)) - 1), _mm512_load_si512(obuf + 64 * nl));
                 }
-                if(nb & 63) _mm512_mask_storeu_epi8(dst + 64 * nl, (__mmask64)((1ull << (nb & 63)) - 1), _mm512_load_si512(obuf + 64 * nl));
             }
         }
     }
     if(!x.cached_store) _mm_sfence();
-
+}
+// Direct 1-pass cached transpose for the middle product's reversed long side (c.a * B^c.lead, T % 8 == 0, xs == T):
+// gathers tr consecutive rows per column from one contiguous run of c.a (in descending order), avoiding per-row
+// strided gathers across DRAM.
+static void xpose_rev_fn(const Ctx &c, uint8_t *xp, size_t xrs, size_t xs, size_t ncv, size_t r0, size_t tr){
+    const size_t PB = (size_t)c.pl->T, C = c.pl->C, Zv = c.Zv;
+    const uint8_t *in = (const uint8_t *)c.a;
+    const size_t lead8 = c.lead * 8, end8 = (c.lead + c.an) * 8;
+    for(size_t cv = 0; cv < ncv; ++cv){
+        const size_t g0 = cv * C + r0;
+        if(g0 >= Zv) break;
+        if(cv + 4 < ncv && (cv + 4) * C + r0 + tr <= Zv){
+            const size_t u_hi = Zv - 1 - ((cv + 4) * C + r0 + tr - 1);
+            const size_t b_lo = u_hi * PB;
+            if(b_lo >= lead8 && b_lo + tr * PB <= end8)
+                for(size_t o = 0; o < tr * PB; o += 64) _mm_prefetch((const char *)(in + (b_lo - lead8) + o), _MM_HINT_T1);
+        }
+        uint8_t *dst_c = xp + cv * xs;
+        if(g0 + tr <= Zv){
+            const size_t u_lo = Zv - 1 - (g0 + tr - 1);
+            const size_t b_lo = u_lo * PB;
+            if(b_lo >= lead8 && b_lo + tr * PB <= end8){
+                const uint8_t *src_lo = in + (b_lo - lead8);
+                for(size_t r = 0; r < tr; ++r)
+                    copy_xs(dst_c + r * xrs, src_lo + (tr - 1 - r) * PB, xs);
+                continue;
+            }
+        }
+        for(size_t r = 0; r < tr; ++r){
+            uint8_t *dst = dst_c + r * xrs;
+            const size_t u = g0 + r;
+            if(u >= Zv){ memset(dst, 0, xs); continue; }
+            const size_t b0 = (Zv - 1 - u) * PB;
+            const size_t z = b0 < lead8 ? (lead8 - b0 < xs ? lead8 - b0 : xs) : 0;
+            const size_t s0 = b0 + z < end8 ? b0 + z : end8;
+            const size_t n = z >= xs ? 0 : (end8 - s0 < xs - z ? end8 - s0 : xs - z);
+            if(z) memset(dst, 0, z);
+            if(n) memcpy(dst + z, in + (s0 - lead8), n);
+            if(z + n < xs) memset(dst + z + n, 0, xs - z - n);
+        }
+    }
 }
 /* The rows pass's prepared decode (transposed operand, wide codec) with every constant in a register, as
  * flat_decode_wide: dec8_piece and dec8_prepared loop over d.npc and reload their permutes, masks and multipliers
@@ -253,9 +347,16 @@ void rows_fn(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
     /* live natural vectors: reversed → Zv, else natv */
     const size_t live = c.reversed ? c.Zv : c.natv;
     const size_t an = c.an;
-    const int xp_on = c.xp != NULL && Lg == 1 && RW == 1 && !c.reversed;      /* E1: transposed operand */
+    const int xp_on = c.xp != NULL && Lg == 1 && RW == 1;                     /* E1: transposed operand (natural or reversed) */
+    size_t xp_row0 = c.xp_row0;
     for(uint64_t it = lo; it < hi; ++it){
         const size_t r0 = (size_t)it * RW;
+        if(xp_on && c.xp_tr && (r0 - (size_t)lo) % c.xp_tr == 0){
+            const size_t rem = (size_t)hi - r0, ntr = rem < c.xp_tr ? rem : c.xp_tr;
+            xp_row0 = r0;
+            if(c.reversed) xpose_rev_fn(c, c.xp_dst, c.xrs, c.xs, c.xp_ncv, r0, ntr);
+            else xpose_fwd_direct(c.a, c.an, (size_t)pl.T, C, c.xp_ncv, c.xp_dst, c.xrs, c.xs, r0, ntr);
+        }
         RP_T(t0);
         /* 1. gather the rows' pieces: group cv covers natural vectors [(cv·C + r0)·Lg, (cv·C + r0 + RW)·Lg) */
         size_t cv = 0;
@@ -302,11 +403,11 @@ void rows_fn(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
         const bool rev_wide = MID && c.reversed && Lg == 1 && RW == 1 && c.codec_mode == 3 && d.t8;
         const bool prepared=c.codec_mode==3 && (xp_on || rev_wide) && d.t8;
         V *pieces=reinterpret_cast<V *>(ib);
-        const bool wide=prepared && rows_pieces(pieces,rev_wide?reinterpret_cast<const uint8_t *>(ib):c.xp+(r0-c.xp_row0)*c.xrs,
-                                                rev_wide?GBs*8:c.xs,ncv,d);
+        const bool wide=prepared && rows_pieces(pieces,(rev_wide && !xp_on)?reinterpret_cast<const uint8_t *>(ib):c.xp+(r0-xp_row0)*c.xrs,
+                                                (rev_wide && !xp_on)?GBs*8:c.xs,ncv,d);
         SBN4_INVARIANT(!rev_wide || wide, "the reversed rows' wide decode");
         if(prepared && !wide)for(size_t v=0;v<ncv;++v){
-            const auto *src=reinterpret_cast<const uint64_t *>(c.xp+(r0-c.xp_row0)*c.xrs+v*c.xs);
+            const auto *src=reinterpret_cast<const uint64_t *>(c.xp+(r0-xp_row0)*c.xrs+v*c.xs);
             const V L0=_mm512_loadu_si512(src),L1=_mm512_loadu_si512(src+8),L2=d.ld3?_mm512_loadu_si512(src+16):L0;
             V L3=L0;
 #if CR_NP>8
@@ -331,7 +432,7 @@ void rows_fn(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
                         V o;
                         if(dead) o = _mm512_setzero_si512();
                         else if(prepared) o = dec8_prepared(d,pieces+v*d.npc,q);
-                        else if(xp_on) o = dec1q(d, (const uint64_t *)(c.xp + (r0-c.xp_row0) * c.xrs + v * c.xs), q, xp_phase(g0, (size_t)pl.T));
+                        else if(xp_on) o = dec1q(d, (const uint64_t *)(c.xp + (r0-xp_row0) * c.xrs + v * c.xs), q, xp_phase(g0, (size_t)pl.T));
                         else if(!c.reversed){ const size_t rel = ((TB8 * g0) & 63) + TB8 * rw; o = dec1q(d, pb + (rel >> 6), q, (int)((rel & 63) >> 5)); }
                         else{ const size_t u = g; o = dec1q(d, pb + rw * BLc, q, u < c.Zv ? dec_var(d, c.Zv - 1 - u) : 0); o = _mm512_permutexvar_epi64(RT, o); }
                         row[v * RW + rw] = o;
