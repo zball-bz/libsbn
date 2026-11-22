@@ -81,70 +81,241 @@ inline u128 fold_rows(limb *u, int64_t n, const limb *const *rows, int J) noexce
 }
 }  // namespace
 
-// floor(a / d) into r (n limbs, r may equal a); the remainder returned. One 2-by-1 chain (about 13 cycles per limb: its
-// latency); from 64 limbs four chains at once (about 10 cycles per limb, measured 2026-11-04): the remainders of the
-// upper three quarters first (three chains), carried down by B^L mod d, then the four quotient chains, each from its
-// incoming remainder (the limb under each quarter saved: the chain below overwrites it first when r = a)
-inline limb mulmod1(limb x, limb y, limb dn, limb v) noexcept {   // x y mod dn (x, y < dn)
-    const u128 p = u128(x) * y;
-    limb r;
-    (void)core::divword::div_2by1(r, limb(p >> 64), limb(p), dn, v);
-    return r;
+// floor(a / d) into r (n limbs, r may equal a); the remainder returned.
+// Below 48 limbs: one 2-by-1 chain; from 48 limbs: 5-way parallel mod_1s_2p Pass 1 (unshifted, 1 mul/limb)
+// followed by 5-way parallel bottom-up Hensel exact division Pass 2 (~4.0-4.8 cyc/limb vs ~8.8 cyc/limb).
+inline limb inv_odd64(limb d) noexcept {
+    limb x = d;   // exact mod 8 for odd d; 5 Newton steps -> mod 2^64
+    x *= 2 - d * x;
+    x *= 2 - d * x;
+    x *= 2 - d * x;
+    x *= 2 - d * x;
+    x *= 2 - d * x;
+    return x;
+}
+// (x * 2^-tz) mod d_odd for 0 <= x < d_odd (d_odd odd, 1 <= tz < 64): exact in one multiply
+inline limb div_pow2_mod_odd(limb x, int tz, limb d_odd, limb dinv) noexcept {
+    const limb m = (limb(0) - x) * dinv & ((limb(1) << tz) - 1);
+    return limb((u128(x) + u128(m) * d_odd) >> tz);
 }
 inline limb div1(limb *r, const limb *a, int64_t n, limb d) noexcept {
     namespace dw = core::divword;
-    const int sh = __builtin_clzll(d);
-    const limb dn = d << sh, v = dw::reciprocal_2by1(dn);
-    auto U = [&](int64_t i, limb below) { return sh ? (a[i] << sh) | (below >> (64 - sh)) : a[i]; };
-    limb rem = sh ? a[n - 1] >> (64 - sh) : 0;
-    if (n < 64) {
-        for (int64_t i = n - 1; i >= 0; --i) r[i] = dw::div_2by1(rem, rem, U(i, i ? a[i - 1] : 0), dn, v);
+    const int tz = __builtin_ctzll(d);
+    const limb d_odd = d >> tz;
+    if (d_odd == 1) {
+        const limb rem_lo = tz ? (a[0] & ((limb(1) << tz) - 1)) : 0;
+        if (tz) {
+            const int lsh = 64 - tz;
+            for (int64_t i = 0; i < n - 1; ++i) r[i] = (a[i] >> tz) | (a[i + 1] << lsh);
+            r[n - 1] = a[n - 1] >> tz;
+        } else if (r != a) {
+            std::memcpy(r, a, size_t(n) * 8);
+        }
+        return rem_lo;
+    }
+    if (n < 48) {
+        const int sh = __builtin_clzll(d);
+        const limb dn = d << sh, v = dw::reciprocal_2by1(dn);
+        limb rem = sh ? a[n - 1] >> (64 - sh) : 0;
+        if (sh) {
+            const int rsh = 64 - sh;
+            for (int64_t i = n - 1; i >= 0; --i) {
+                const limb u = (a[i] << sh) | (i ? a[i - 1] >> rsh : 0);
+                r[i] = dw::div_2by1(rem, rem, u, dn, v);
+            }
+        } else {
+            for (int64_t i = n - 1; i >= 0; --i) r[i] = dw::div_2by1(rem, rem, a[i], dn, v);
+        }
         return rem >> sh;
     }
-    constexpr int K = 4;
-    const int64_t L = n / K, ex = n - K * L;   // chunk k: [k L, k L + L), the last also takes the ex limbs on top
-    limb rho[K] = {}, R[K];
-    for (int64_t s = 0; s < ex; ++s) {
-        const int64_t i = n - 1 - s;
-        (void)dw::div_2by1(rho[K - 1], rho[K - 1], U(i, a[i - 1]), dn, v);
-    }
-    for (int64_t s = 0; s < L; ++s)
-        for (int k = 1; k < K; ++k) {
-            const int64_t i = k * L + L - 1 - s;
-            (void)dw::div_2by1(rho[k], rho[k], U(i, a[i - 1]), dn, v);
-        }
-    limb b1;
-    (void)dw::div_2by1(b1, 1, 0, dn, v);   // B mod dn
-    auto powmod = [&](int64_t e) {
-        limb res = 0, b = b1;
-        bool any = false;
+    constexpr int K = 5;
+    const int sh = __builtin_clzll(d_odd);
+    const limb dn = d_odd << sh, v = dw::reciprocal_2by1(dn);
+    const limb dinv = inv_odd64(d_odd);
+    const limb rem_lo = tz ? (a[0] & ((limb(1) << tz) - 1)) : 0;
+
+    limb b1s;
+    (void)dw::div_2by1(b1s, limb(1) << sh, 0, dn, v);   // d_odd >= 3 -> 2^sh < dn
+    const limb b1 = b1s >> sh;
+    auto mulmod_d = [&](limb x, limb y) noexcept -> limb {
+        const u128 p = u128(x << sh) * y;
+        limb rem;
+        (void)dw::div_2by1(rem, limb(p >> 64), limb(p), dn, v);
+        return rem >> sh;
+    };
+    const limb b2 = mulmod_d(b1, b1);
+    const limb b3 = mulmod_d(b2, b1);
+    const limb b4 = mulmod_d(b2, b2);
+
+    const int64_t L = n / K, ex = n - K * L;
+    auto powmod_d = [&](int64_t e) noexcept {
+        limb res = 1, b = b1;
         for (; e; e >>= 1) {
-            if (e & 1) res = any ? mulmod1(res, b, dn, v) : b, any = true;
-            if (e > 1) b = mulmod1(b, b, dn, v);
+            if (e & 1) res = mulmod_d(res, b);
+            if (e > 1) b = mulmod_d(b, b);
         }
         return res;
     };
-    const limb bL = powmod(L), bTop = powmod(L + ex);
-    R[K - 1] = rem;
-    for (int k = K - 1; k >= 1; --k) {
-        const limb t = mulmod1(R[k], k == K - 1 ? bTop : bL, dn, v);
-        limb sum = t + rho[k];
-        if (sum < t || sum >= dn) sum -= dn;
-        R[k - 1] = sum;
-    }
-    limb saved[K];
-    for (int k = 1; k < K; ++k) saved[k] = a[k * L - 1];
+    const limb bL = powmod_d(L);
+
+    // Pass 1: K parallel unshifted 2-limb Horner remainders mod d_odd
+    limb r0[K] = {}, r1[K] = {}, r2[K] = {};
+    int64_t top_i = n;
     for (int64_t s = 0; s < ex; ++s) {
-        const int64_t i = n - 1 - s;
-        r[i] = dw::div_2by1(R[K - 1], R[K - 1], U(i, a[i - 1]), dn, v);
+        --top_i;
+        const u128 p1 = u128(r1[K - 1]) * b2;
+        const u128 p2 = u128(r2[K - 1]) * b3;
+        const u128 u = (u128(r0[K - 1]) << 64) | a[top_i];
+        const u128 s1 = p1 + p2;
+        limb c = s1 < p1;
+        const u128 s2 = s1 + u;
+        c += s2 < s1;
+        r0[K - 1] = limb(s2);
+        r1[K - 1] = limb(s2 >> 64);
+        r2[K - 1] = c;
     }
-    for (int64_t s = 0; s < L; ++s)
+    int64_t pos = L;
+    if (pos & 1) {
+        --pos;
+#if defined(__clang__)
+#pragma clang loop vectorize(disable)
+#endif
         for (int k = 0; k < K; ++k) {
-            const int64_t i = k * L + L - 1 - s;
-            const limb below = s < L - 1 ? a[i - 1] : k ? saved[k] : 0;
-            r[i] = dw::div_2by1(R[k], R[k], U(i, below), dn, v);
+            const limb w = a[k * L + pos];
+            if (k == K - 1 && ex) {
+                const u128 p1 = u128(r1[k]) * b2;
+                const u128 p2 = u128(r2[k]) * b3;
+                const u128 u = (u128(r0[k]) << 64) | w;
+                const u128 s1 = p1 + p2;
+                limb c = s1 < p1;
+                const u128 s2 = s1 + u;
+                c += s2 < s1;
+                r0[k] = limb(s2);
+                r1[k] = limb(s2 >> 64);
+                r2[k] = c;
+            } else {
+                r0[k] = w;
+            }
         }
-    return R[0] >> sh;
+    }
+    while (pos >= 2) {
+        pos -= 2;
+#if defined(__clang__)
+#pragma clang loop vectorize(disable) unroll(full)
+#endif
+        for (int k = 0; k < K; ++k) {
+            const int64_t idx = k * L + pos;
+            const u128 p1 = u128(r1[k]) * b3;
+            const u128 p0 = u128(r0[k]) * b2;
+            const u128 p2 = u128(r2[k]) * b4;
+            const u128 u = (u128(a[idx + 1]) << 64) | a[idx];
+            const u128 s1 = p1 + p0;
+            limb c = s1 < p1;
+            const u128 s2 = s1 + p2;
+            c += s2 < s1;
+            const u128 s3 = s2 + u;
+            c += s3 < s2;
+            r0[k] = limb(s3);
+            r1[k] = limb(s3 >> 64);
+            r2[k] = c;
+        }
+    }
+    auto fold_d = [&](limb x2, limb x1, limb x0) noexcept -> limb {
+        const u128 t = u128(x2) * b2 + u128(x1) * b1;
+        const u128 s = t + x0;
+        const limb c = s < t;
+        const u128 s2 = s + (c ? u128(b2) : 0);
+        const u128 s3 = u128(limb(s2 >> 64)) * b1 + limb(s2);
+        const limb hi3 = limb(s3 >> 64), lo3 = limb(s3);
+        const limb h_s = sh ? ((hi3 << sh) | (lo3 >> (64 - sh))) : hi3;
+        const limb l_s = lo3 << sh;
+        limb rem;
+        (void)dw::div_2by1(rem, h_s, l_s, dn, v);
+        return rem >> sh;
+    };
+    limb rem_out[K];
+    rem_out[K - 1] = fold_d(r2[K - 1], r1[K - 1], r0[K - 1]);
+    for (int k = K - 2; k >= 0; --k) {
+        const limb rk = fold_d(r2[k], r1[k], r0[k]);
+        const limb t = mulmod_d(rem_out[k + 1], bL);
+        limb sum = t + rk;
+        if (sum < t || sum >= d_odd) sum -= d_odd;
+        rem_out[k] = sum;
+    }
+    if (tz) {
+        const limb mask = (limb(1) << tz) - 1;
+        for (int k = 0; k < K; ++k) {
+            limb lo_bits = a[k * L] & mask;
+            if (lo_bits >= d_odd) lo_bits %= d_odd;
+            const limb diff = rem_out[k] >= lo_bits ? rem_out[k] - lo_bits : rem_out[k] + (d_odd - lo_bits);
+            rem_out[k] = div_pow2_mod_odd(diff, tz, d_odd, dinv);
+        }
+    }
+
+    // Pass 2: K parallel bottom-up Hensel exact-division chains (Q_k * d_odd == A'_k - rem_out[k] mod B^L)
+    limb brw[K];
+    for (int k = 0; k < K; ++k) brw[k] = rem_out[k];
+    if (!tz) {
+        for (int64_t s = 0; s < L; ++s) {
+#if defined(__clang__)
+#pragma clang loop vectorize(disable) unroll(full)
+#endif
+            for (int k = 0; k < K; ++k) {
+                const int64_t i = k * L + s;
+                const limb ai = a[i];
+                const limb sub = ai - brw[k];
+                const limb b_out = ai < brw[k];
+                const limb q = sub * dinv;
+                r[i] = q;
+                brw[k] = limb((u128(q) * d_odd) >> 64) + b_out;
+            }
+        }
+        for (int64_t i = K * L; i < n; ++i) {
+            const limb ai = a[i];
+            const limb sub = ai - brw[K - 1];
+            const limb b_out = ai < brw[K - 1];
+            const limb q = sub * dinv;
+            r[i] = q;
+            brw[K - 1] = limb((u128(q) * d_odd) >> 64) + b_out;
+        }
+    } else {
+        limb saved[K];
+        for (int k = 0; k < K - 1; ++k) saved[k] = a[(k + 1) * L];
+        saved[K - 1] = (K * L < n) ? a[K * L] : 0;
+        const int lsh = 64 - tz;
+        for (int64_t s = 0; s < L - 1; ++s) {
+#if defined(__clang__)
+#pragma clang loop vectorize(disable) unroll(full)
+#endif
+            for (int k = 0; k < K; ++k) {
+                const int64_t i = k * L + s;
+                const limb ai = (a[i] >> tz) | (a[i + 1] << lsh);
+                const limb sub = ai - brw[k];
+                const limb b_out = ai < brw[k];
+                const limb q = sub * dinv;
+                r[i] = q;
+                brw[k] = limb((u128(q) * d_odd) >> 64) + b_out;
+            }
+        }
+        for (int k = 0; k < K; ++k) {
+            const int64_t i = k * L + L - 1;
+            const limb ai = (a[i] >> tz) | (saved[k] << lsh);
+            const limb sub = ai - brw[k];
+            const limb b_out = ai < brw[k];
+            const limb q = sub * dinv;
+            r[i] = q;
+            brw[k] = limb((u128(q) * d_odd) >> 64) + b_out;
+        }
+        for (int64_t i = K * L; i < n; ++i) {
+            const limb ai = (a[i] >> tz) | (i + 1 < n ? (a[i + 1] << lsh) : 0);
+            const limb sub = ai - brw[K - 1];
+            const limb b_out = ai < brw[K - 1];
+            const limb q = sub * dinv;
+            r[i] = q;
+            brw[K - 1] = limb((u128(q) * d_odd) >> 64) + b_out;
+        }
+    }
+    return (rem_out[0] << tz) | rem_lo;
 }
 
 

@@ -162,10 +162,39 @@ void hmul(ctx &c, limb *r, const limb *a, const limb *b, int64_t n) noexcept {
     int64_t na = n, nb = n;
     while (na && !a[na - 1]) --na;
     while (nb && !b[nb - 1]) --nb;
-    for (int64_t i = 0; i < n; ++i) r[i] = 0;
-    if (!na || !nb) return;
+    const int64_t m = na + nb - n;
+    if (m <= 0) {
+        std::memset(r, 0, size_t(n) * 8);
+        return;
+    }
+    if (m < n) std::memset(r + m, 0, size_t(n - m) * 8);
+    // Use core::mulhigh below its empirical crossover against mul_call/sqr_call (288 mul / 448 sqr on znver5;
+    // error 0 or 1 ulp matches core/fp/exp_parts.hpp's series_rect/series_odd contract).
+    constexpr int64_t mh_mul_max = 288, mh_sqr_max = 448;
+    if (na == n && nb == n) {
+        if (a == b ? n <= mh_sqr_max : n <= mh_mul_max) {
+            core::mulhigh(r, a, b, size_t(n));
+            return;
+        }
+        mulx(c, c.b.prod, a, n, b, n);
+        std::memcpy(r, c.b.prod + n, size_t(n) * 8);
+        return;
+    }
+    // Both operands have leading zeros: top (m + 1) limbs suffice (dropped tail < 3 + mulhigh <= 1 in guard limb -> <= 1 ulp in r[0..m)).
+    if (na > m && nb > m) {
+        const int64_t w = m + 1;
+        const limb *ap = a + (na - w), *bp = b + (nb - w);
+        if (a == b ? w <= mh_sqr_max : w <= mh_mul_max) {
+            core::mulhigh(c.b.prod, ap, bp, size_t(w));
+            std::memcpy(r, c.b.prod + 1, size_t(m) * 8);
+            return;
+        }
+        mulx(c, c.b.prod, ap, w, bp, w);
+        std::memcpy(r, c.b.prod + w + 1, size_t(m) * 8);
+        return;
+    }
     mulx(c, c.b.prod, a, na, b, nb);
-    for (int64_t i = n; i < na + nb; ++i) r[i - n] = c.b.prod[i];
+    std::memcpy(r, c.b.prod + n, size_t(m) * 8);
 }
 logsrc table_src() noexcept { return logsrc{NP, tb::plog_primes, &tb::plog[0][0], tb::plog_limbs + 1, tb::plog_limbs}; }
 logsrc basis_src(const fp_exp_basis &b) noexcept {
@@ -203,8 +232,22 @@ bool reduce_primes(const limb *tw, int64_t Wd, int64_t *c, limb *acc, double max
     limb a6[8];
     dot(a6, tw + (Wd - w6), w6, c, src);
     double dx = to_double(a6, w6);
-    double lg[NP];
-    for (int j = 0; j < NP; ++j) lg[j] = std::log2(double(tb::plog_primes[j]));
+    static_assert(NP == 13 && tb::plog_primes[0] == 2 && tb::plog_primes[12] == 41, "plog_primes table changed");
+    static constexpr double lg[NP] = {
+        1.0,                 // log2(2)
+        1.5849625007211563,  // log2(3)
+        2.321928094887362,   // log2(5)
+        2.807354922057604,   // log2(7)
+        3.4594316186372973,  // log2(11)
+        3.700439718141092,   // log2(13)
+        4.087462841250339,   // log2(17)
+        4.247927513443585,   // log2(19)
+        4.523561956057013,   // log2(23)
+        4.857980995127572,   // log2(29)
+        4.954196310386875,   // log2(31)
+        5.20945336562895,    // log2(37)
+        5.357552004618084,   // log2(41)
+    };
     for (int i = 0; i < tb::exp_rel_count; ++i) {
         const double e = tb::exp_rel_eps[i], k = std::floor(dx / e + 0.5);
         if (k != 0) {
