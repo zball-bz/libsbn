@@ -49,6 +49,9 @@ inline void block_free(block *b) noexcept {
 }
 // Scratch bytes for a library call that needs a frame (heap, 64-byte aligned); throws std::bad_alloc
 void *scratch_new(uint64_t bytes);
+// Non-throwing try-allocation for an optional preferred-plan upgrade (returns nullptr on real OOM so
+// the caller can degrade to the minimum-memory plan; still respects SBN4_CHECKED fail_after).
+void *scratch_try_new(uint64_t bytes);
 void scratch_free(void *p) noexcept;
 // Throws std::bad_alloc (a library call's resource failure: memory, or beyond the products' limits)
 [[noreturn]] void resource_failed(const status &s);

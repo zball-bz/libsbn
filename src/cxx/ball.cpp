@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // sbn4::Ball (cxx/ball.hpp): the ball layer's operations on mimalloc blocks, the operators' precision rule.
 #include "cxx/ball.hpp"
-#include "common/algo.hpp"
 #include "plan/fexp.hpp"
 #include "plan/fhyp.hpp"
 #include "plan/flog.hpp"
@@ -180,73 +179,9 @@ namespace {
 // write z on the first run and then return the second's insufficient status (refactor R3: found by cxx_boundary_gate),
 // so there r becomes [0 +- inf] (a valid ball, every value in it), its precision kept. (The basic operations run one fp
 // operation, which leaves z untouched when it fails.)
-// Run `f` with zero overhead on the fast path (in a scope that fits, or scopeless within fp_inline_max).
-// On the cold heap path (scopeless above fp_inline_max, or scope overflow), preserve any scope team and
-// query `pref_fn(threads)` (unbounded memory plan) once so large Ball operations select Flat / M_BURST
-// instead of minimum-memory fallbacks (Bailey / M_LEAN).
-template <class Pref, class F>
-void run_preferred(int64_t need, Pref &&pref_fn, F &&f) {
-    const scope *s = current_scope;
-    if (s || need <= plan::fp_inline_max) {
-        frame none;
-        const sbn4::exec e0{none, {}};
-        status st = f(s ? s->exec() : e0);
-        if (st.ok()) return;
-        const team_view tv = s ? s->exec().team : team_view{};
-        const uint32_t threads = tv.t ? tv.width : 1u;
-        uint64_t bytes = 0;
-        if (st.c == code::insufficient) {
-            const uint64_t pref = pref_fn(threads);
-            if (pref >= st.needed) {
-                bytes = pref;
-                void *p = scratch_new(bytes);
-                frame fr(p, size_t(bytes));
-                st = f(sbn4::exec{fr, tv});
-                SBN4_UNPOISON(p, size_t(bytes));
-                scratch_free(p);
-                if (st.ok()) return;
-            }
-        }
-        for (int attempt = 0; attempt < 4; ++attempt) {
-            if (st.c != code::insufficient || st.needed <= bytes) resource_failed(st);
-            bytes = st.needed;
-            void *p = scratch_new(bytes);
-            frame fr(p, size_t(bytes));
-            st = f(sbn4::exec{fr, tv});
-            SBN4_UNPOISON(p, size_t(bytes));
-            scratch_free(p);
-            if (st.ok()) return;
-        }
-        resource_failed(st);
-    }
-    const uint64_t pref = pref_fn(1u);
-    status st{};
-    uint64_t bytes = 0;
-    if (pref) {
-        bytes = pref;
-        void *p = scratch_new(bytes);
-        frame fr(p, size_t(bytes));
-        st = f(sbn4::exec{fr, {}});
-        SBN4_UNPOISON(p, size_t(bytes));
-        scratch_free(p);
-        if (st.ok()) return;
-    } else {
-        frame none;
-        st = f(sbn4::exec{none, {}});
-        if (st.ok()) return;
-    }
-    for (int attempt = 0; attempt < 4; ++attempt) {
-        if (st.c != code::insufficient || st.needed <= bytes) resource_failed(st);
-        bytes = st.needed;
-        void *p = scratch_new(bytes);
-        frame fr(p, size_t(bytes));
-        st = f(sbn4::exec{fr, {}});
-        SBN4_UNPOISON(p, size_t(bytes));
-        scratch_free(p);
-        if (st.ok()) return;
-    }
-    resource_failed(st);
-}
+// r = the run of a prepared plan of `need` limbs into r's block or a new one; run_call(e, out, z) -> status.
+// Hot path is a single inlined call site inside cxx::run(pref_fn, ...); cold heap fallback (scope overflow or
+// scopeless above fp_inline_max) lives out of line in run_cold_fallback, preserving team and preferring pref_fn.
 template <class Pref, class Run>
 void run_into(Ball &r, int64_t need, const Ball *x, const Ball *y, int64_t p, bool twice, Pref &&pref_fn, Run &&run_call) {
     block *dst = prepare(r, need, x, y);
@@ -254,7 +189,7 @@ void run_into(Ball &r, int64_t need, const Ball *x, const Ball *y, int64_t p, bo
     ball::bxr out{};
     limb *z = dst->d();
     try {
-        run_preferred(need, pref_fn, [&](const sbn4::exec &e) { return run_call(e, out, z); });
+        run(pref_fn, [&](const sbn4::exec &e) { return run_call(e, out, z); });
     } catch (...) {
         if (twice && dst == B::m(r)) {
             dst->ns = 0;
@@ -433,17 +368,11 @@ void mul_2exp(Ball &r, const Ball &a, int64_t e) {
     B::e(r) = int64_t(ne), B::r(r) = rr, B::p(r) = pa;
 }
 
-ball::tri cmp(const Ball &a, const Ball &b) {
-    const ball::bx av = a.view(), bv = b.view();
+namespace {
+[[gnu::noinline, gnu::cold]] ball::tri cmp_large(const ball::bx &av, const ball::bx &bv, const ball::prepared &w) {
     ball::tri fast{};
     if (ball::try_cmp_fast(av, bv, fast)) return fast;
-    const ball::prepared w = ball::sub_prepare(av, bv, ball::max_prec);
     const size_t n = size_t(w.need) + 1;
-    if (n <= 64) {
-        limb s[64];
-        const ball::bxr d = ball::sub(s, av, bv, w);
-        return ball::sign(ball::bx{fp::fx{s, d.m.e, d.m.ns}, d.r});
-    }
     const uint64_t bytes = uint64_t(n) * sizeof(limb);
     if (current_scope && current_scope->exec().stack.room(64) >= bytes) {
         frame &st = current_scope->exec().stack;
@@ -459,6 +388,18 @@ ball::tri cmp(const Ball &a, const Ball &b) {
     SBN4_UNPOISON(p, size_t(bytes));
     scratch_free(p);
     return res;
+}
+}  // namespace
+
+ball::tri cmp(const Ball &a, const Ball &b) {
+    const ball::bx av = a.view(), bv = b.view();
+    const ball::prepared w = ball::sub_prepare(av, bv, ball::max_prec);
+    if (w.q.how != ball::detail::none && w.need < ball::cmp_inline_limbs) [[likely]] {
+        limb s[ball::cmp_inline_limbs];
+        const ball::bxr d = ball::sub(s, av, bv, w);
+        return ball::sign(ball::bx{fp::fx{s, d.m.e, d.m.ns}, d.r});
+    }
+    return cmp_large(av, bv, w);
 }
 
 // ---- operators ----

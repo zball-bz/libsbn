@@ -366,7 +366,8 @@ void ball_preferred_and_team_and_cmp() {
         CHECK(same_ball(r, t));
         ++cases;
     }
-    // 3. Scope overflow with a 2-rank team preserves team on heap fallback (Ball::constant, Ball::mul).
+    // 3. Scope overflow with a 2-rank team preserves team (verified via painted worker stack) and preferred plan
+    //    for both Ball and Integer.
     {
         std::vector<int> cpus;
         cpu_set_t cset;
@@ -376,28 +377,41 @@ void ball_preferred_and_team_and_cmp() {
         if (cpus.size() == 2) {
             sbn4::region small_team;
             sbn4::region_options so;
-            so.bytes = uint64_t(6) << 20;   // 2 MiB team + 4 MiB value stack: overflows on 400k mul
+            so.bytes = uint64_t(6) << 20;   // 2 MiB team + 4 MiB value stack: overflows on 140k mul
             so.team.cpus = cpus.data();
             so.team.width = 2;
+            so.team.paint_stacks = true;
             CHECK(small_team.create(so).ok());
+            const size_t idle_stack = sbn4::team_stack_used(small_team.team(), 1);
             const size_t n = 140000;
             const int64_t p = int64_t(2 * n) * 64;
-            const Ball a(rand_int(n), p), b(rand_int(n), p);
+            const Integer ia = rand_int(n), ib = rand_int(n);
+            const Ball a(ia, p), b(ib, p);
             const auto w = sbn4::ball::mul_prepare(a.view(), b.view(), p);
             pl::fp_plan pref2{};
             CHECK(pl::fp_mul_query(sbn4::fp::mul_shape(a.view().m, b.view().m, w.q.leps), false, {0, 2}, pref2).ok());
+            pl::mul_plan ipref2{};
+            CHECK(pl::mul_query(n, n, false, {0, 2}, ipref2).ok());
             Ball r_team, r_ref;
+            Integer ir_team, ir_ref;
             {
                 cx::scope sc(small_team);
 #if SBN4_CHECKED
                 auto &c = cx::counters();
-                const uint64_t b0 = c.scratch_bytes.load();
+                uint64_t b0 = c.scratch_bytes.load();
 #endif
                 cx::mul(r_team, a, b, p);
 #if SBN4_CHECKED
                 CHECK_MSG(c.scratch_bytes.load() - b0 == pref2.frame_bytes,
                           "Ball mul team overflow: scratch %llu B, expected 2-thread preferred %llu B",
                           (unsigned long long)(c.scratch_bytes.load() - b0), (unsigned long long)pref2.frame_bytes);
+                b0 = c.scratch_bytes.load();
+#endif
+                cx::mul(ir_team, ia, ib);
+#if SBN4_CHECKED
+                CHECK_MSG(c.scratch_bytes.load() - b0 == ipref2.frame_bytes,
+                          "Integer mul team overflow: scratch %llu B, expected 2-thread preferred %llu B",
+                          (unsigned long long)(c.scratch_bytes.load() - b0), (unsigned long long)ipref2.frame_bytes);
 #endif
                 const Ball pi_team = Ball::constant(sbn4::ball::constant::pi, 1 << 18);
                 const Ball pi_ref = [&] {
@@ -406,15 +420,35 @@ void ball_preferred_and_team_and_cmp() {
                 }();
                 CHECK(same_ball(pi_team, pi_ref));
             }
+            const size_t used_stack = sbn4::team_stack_used(small_team.team(), 1);
+            CHECK_MSG(used_stack > idle_stack + 4096,
+                      "team worker rank 1 did not execute on heap overflow (idle %zu B, after %zu B)",
+                      idle_stack, used_stack);
             {
                 cx::scope sc(reg);
                 cx::mul(r_ref, a, b, p);
+                cx::mul(ir_ref, ia, ib);
             }
             CHECK(same_ball(r_team, r_ref));
+            CHECK(ir_team == ir_ref);
             ++cases;
         }
     }
-    // 4. Ball cmp with 10^8 exponent gap resolves in O(1) with zero heap allocations.
+    // 4. Preferred-plan OOM degradation: when pref_fn quotes an unallocatable size, run() degrades to st.needed.
+    {
+        bool ran = false;
+        cx::run(
+            [](uint32_t) -> uint64_t { return uint64_t(1) << 60; },
+            [&](const sbn4::exec &e) -> sbn4::status {
+                if (e.stack.room(64) < 4096) return sbn4::status{sbn4::code::insufficient, sbn4::subject::memory_bytes, 0, 4096, 0};
+                (void)e.stack.take(4096, 64);
+                ran = true;
+                return sbn4::ok_status();
+            });
+        CHECK(ran);
+        ++cases;
+    }
+    // 5. Ball cmp with 10^8 exponent gap resolves in O(1) with zero heap allocations.
     {
         Ball big, tiny;
         cx::mul_2exp(big, Ball(1), 100000000);

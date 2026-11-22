@@ -611,17 +611,23 @@ inline bool try_cmp_fast(const bx &a, const bx &b, tri &out) noexcept {
     }
     return false;
 }
+// Threshold below which sub_prepare + stack-buffer sub is faster than try_cmp_fast's mag bounds.
+inline constexpr int64_t cmp_inline_limbs = 64;
 // a against b: lt / gt when every value of a is below / above every value of b, eq when both are the same exact value,
-// else unknown. Scratch: cmp_need(a, b) limbs (0 when try_cmp_fast decides in O(1); else the difference at full
-// precision, its midpoint trimmed to the radii).
+// else unknown. Scratch: cmp_need(a, b) limbs (0 when large-need try_cmp_fast decides in O(1); else sub_need).
 inline int64_t cmp_need(const bx &a, const bx &b) noexcept {
+    const int64_t n = sub_need(a, b, max_prec);
+    if (n < cmp_inline_limbs) return n;
     tri out{};
-    return try_cmp_fast(a, b, out) ? 0 : sub_need(a, b, max_prec);
+    return try_cmp_fast(a, b, out) ? 0 : n;
 }
 inline tri cmp(limb *scratch, const bx &a, const bx &b) noexcept {
-    tri out{};
-    if (try_cmp_fast(a, b, out)) return out;
-    const bxr d = sub(scratch, a, b, max_prec);
+    const prepared w = sub_prepare(a, b, max_prec);
+    if (w.q.how == detail::none || w.need >= cmp_inline_limbs) {
+        tri out{};
+        if (try_cmp_fast(a, b, out)) return out;
+    }
+    const bxr d = sub(scratch, a, b, w);
     return sign(bx{fx{scratch, d.m.e, d.m.ns}, d.r});
 }
 
