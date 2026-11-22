@@ -510,6 +510,7 @@ status fp_sqrt_query_method(int64_t k, int64_t nx, fp_method m, const mul_limits
 status fp_sqrt_query(int64_t k, int64_t nx, const mul_limits &lim, fp_plan &p, const tuning &tu) noexcept {
     fp_method m = nx <= fp_short_limbs && k >= fp_short_root_min ? fp_method::short_root : fp_route_method(fp_route_op::sqrt, k, tu);
     if (m == fp_method::s_kernel && k > core::fp::root_max_limbs) m = fp_method::km;
+    if (m == fp_method::km_root && (k > fp_sqrt_root_max || k <= fp_sqrt_root_seed)) m = fp_method::km;
     return fp_sqrt_query_method(k, nx, m, lim, p, tu);
 }
 

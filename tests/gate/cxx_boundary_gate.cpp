@@ -375,14 +375,16 @@ void ball_preferred_and_team_and_cmp() {
             for (int c = 0; c < CPU_SETSIZE && cpus.size() < 2; ++c)
                 if (CPU_ISSET(c, &cset)) cpus.push_back(c);
         if (cpus.size() == 2) {
-            sbn4::region small_team;
+            sbn4::region ball_team, int_team;
             sbn4::region_options so;
             so.bytes = uint64_t(6) << 20;   // 2 MiB team + 4 MiB value stack: overflows on 140k mul
             so.team.cpus = cpus.data();
             so.team.width = 2;
             so.team.paint_stacks = !gate::tsan;   // reading a live worker's stack bytes directly trips TSan
-            CHECK(small_team.create(so).ok());
-            const size_t idle_stack = gate::tsan ? 0 : sbn4::team_stack_used(small_team.team(), 1);
+            CHECK(ball_team.create(so).ok());
+            CHECK(int_team.create(so).ok());
+            const size_t idle_ball = gate::tsan ? 0 : sbn4::team_stack_used(ball_team.team(), 1);
+            const size_t idle_int = gate::tsan ? 0 : sbn4::team_stack_used(int_team.team(), 1);
             const size_t n = 140000;
             const int64_t p = int64_t(2 * n) * 64;
             const Integer ia = rand_int(n), ib = rand_int(n);
@@ -395,17 +397,35 @@ void ball_preferred_and_team_and_cmp() {
             Ball r_team, r_ref;
             Integer ir_team, ir_ref;
             {
-                cx::scope sc(small_team);
+                cx::scope sc(ball_team);
 #if SBN4_CHECKED
                 auto &c = cx::counters();
-                uint64_t b0 = c.scratch_bytes.load();
+                const uint64_t b0 = c.scratch_bytes.load();
 #endif
                 cx::mul(r_team, a, b, p);
 #if SBN4_CHECKED
                 CHECK_MSG(c.scratch_bytes.load() - b0 == pref2.frame_bytes,
                           "Ball mul team overflow: scratch %llu B, expected 2-thread preferred %llu B",
                           (unsigned long long)(c.scratch_bytes.load() - b0), (unsigned long long)pref2.frame_bytes);
-                b0 = c.scratch_bytes.load();
+#endif
+                if (!gate::tsan) {
+                    const size_t used_ball = sbn4::team_stack_used(ball_team.team(), 1);
+                    CHECK_MSG(used_ball > idle_ball + 4096,
+                              "Ball mul heap overflow did not run team worker rank 1 (idle %zu B, after %zu B)",
+                              idle_ball, used_ball);
+                }
+                const Ball pi_team = Ball::constant(sbn4::ball::constant::pi, 1 << 18);
+                const Ball pi_ref = [&] {
+                    cx::scope sc2(reg);
+                    return Ball::constant(sbn4::ball::constant::pi, 1 << 18);
+                }();
+                CHECK(same_ball(pi_team, pi_ref));
+            }
+            {
+                cx::scope sc(int_team);
+#if SBN4_CHECKED
+                auto &c = cx::counters();
+                const uint64_t b0 = c.scratch_bytes.load();
 #endif
                 cx::mul(ir_team, ia, ib);
 #if SBN4_CHECKED
@@ -414,17 +434,11 @@ void ball_preferred_and_team_and_cmp() {
                           (unsigned long long)(c.scratch_bytes.load() - b0), (unsigned long long)ipref2.frame_bytes);
 #endif
                 if (!gate::tsan) {
-                    const size_t used_stack = sbn4::team_stack_used(small_team.team(), 1);
-                    CHECK_MSG(used_stack > idle_stack + 4096,
-                              "team worker rank 1 did not execute on heap overflow (idle %zu B, after %zu B)",
-                              idle_stack, used_stack);
+                    const size_t used_int = sbn4::team_stack_used(int_team.team(), 1);
+                    CHECK_MSG(used_int > idle_int + 4096,
+                              "Integer mul heap overflow did not run team worker rank 1 (idle %zu B, after %zu B)",
+                              idle_int, used_int);
                 }
-                const Ball pi_team = Ball::constant(sbn4::ball::constant::pi, 1 << 18);
-                const Ball pi_ref = [&] {
-                    cx::scope sc2(reg);
-                    return Ball::constant(sbn4::ball::constant::pi, 1 << 18);
-                }();
-                CHECK(same_ball(pi_team, pi_ref));
             }
             {
                 cx::scope sc(reg);

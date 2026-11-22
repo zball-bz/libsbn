@@ -388,6 +388,21 @@ enum class elem_kind : uint8_t { fn, pow, root, atan2 };
     g.keep();
     finish(r, dst, out, p);
 }
+// No scope, above the inline range: the high product and the long divisor need a frame (straight to the plan);
+// a full product with a short operand and a short divisor's quotient run on an empty frame first (the query would be extra).
+[[gnu::noinline]] void run_bin_big(Ball &r, block *dst, int64_t p, const ball::bx &av, const ball::bx &bv,
+                                   const ball::prepared &w, bool is_div) {
+    const bool frameless = is_div ? fp::len(bv.m.ns) <= plan::fp_short_limbs
+                                  : fp::len(av.m.ns) < w.need || fp::len(bv.m.ns) < w.need;
+    if (!frameless)
+        return run_bin_cold(status{code::insufficient, subject::memory_bytes, 0, 0, 0}, nullptr, r, dst, p, av, bv, w, is_div);
+    ball::bxr out{};
+    frame none;
+    const sbn4::exec e0{none, {}};
+    const status st = is_div ? ball::div(e0, out, dst->d(), av, bv, w) : ball::mul(e0, out, dst->d(), av, bv, w);
+    if (!st.ok()) [[unlikely]] return run_bin_cold(st, nullptr, r, dst, p, av, bv, w, is_div);
+    finish(r, dst, out, p);
+}
 }  // namespace
 void mul(Ball &r, const Ball &a, const Ball &b, int64_t p) {
     const ball::bx av = a.view(), bv = b.view();
@@ -395,7 +410,7 @@ void mul(Ball &r, const Ball &a, const Ball &b, int64_t p) {
     block *dst = prepare(r, w.need, &a, &b);
     const scope *s = current_scope;
     if (!s && w.need > plan::fp_inline_max) [[unlikely]]
-        return run_bin_cold(status{code::insufficient, subject::memory_bytes, 0, 0, 0}, nullptr, r, dst, p, av, bv, w, false);
+        return run_bin_big(r, dst, p, av, bv, w, false);
     ball::bxr out{};
     frame none;
     const sbn4::exec e0{none, {}};
@@ -409,7 +424,7 @@ void div(Ball &r, const Ball &a, const Ball &b, int64_t p) {
     block *dst = prepare(r, w.need, &a, &b);
     const scope *s = current_scope;
     if (!s && w.need > plan::fp_inline_max) [[unlikely]]
-        return run_bin_cold(status{code::insufficient, subject::memory_bytes, 0, 0, 0}, nullptr, r, dst, p, av, bv, w, true);
+        return run_bin_big(r, dst, p, av, bv, w, true);
     ball::bxr out{};
     frame none;
     const sbn4::exec e0{none, {}};
