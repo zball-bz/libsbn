@@ -493,9 +493,9 @@ inline void flat_pair_sync(FlatPairSync &ps,unsigned side,uint32_t &step){
         if(k>=(1u<<20))team::yield();
     }
 }
-inline void flat_store_slice(uint8_t *out,const V *y,size_t lo,size_t hi,const Plan &g,const Pk52 &pack,const PrimeV &pv){
+inline void flat_store_slice(uint8_t *out,const V *y,size_t lo,size_t hi,size_t total_n,const Pk52 &pack,const PrimeV &pv){
     if(lo>=hi)return;
-    const bool stream=size_t(NP)*g.lbw*SLOT>=flat_stream_plane_bytes;
+    const bool stream=size_t(NP)*total_n*SLOT>=flat_stream_plane_bytes;
     size_t v=lo;
     if constexpr(SLOT==48){
         if(!(uintptr_t(out+lo*48)&63)){
@@ -541,7 +541,7 @@ void flat_dual_prime(FlatCtx &c,unsigned q,unsigned side,V *A,V *Y,FlatPairSync 
             moth8<true,true,1>((uint64_t *)Y,M2,0,side==0?0:e/2,side==0?e/2:e,p,pv);
             flat_pair_sync(ps,side,step);
             const size_t mid=(lbw/2)&~size_t(3);
-            flat_store_slice(c.output[q],Y,side==0?0:mid,side==0?mid:lbw,g,pack,pv);
+            flat_store_slice(c.output[q],Y,side==0?0:mid,side==0?mid:lbw,lbw,pack,pv);
             return;
         }
         const size_t kf=lbv/e,rem=lbv-kf*e,mid_k=(kf+1)/2;
@@ -577,7 +577,7 @@ void flat_dual_prime(FlatCtx &c,unsigned q,unsigned side,V *A,V *Y,FlatPairSync 
         flat_pair_sync(ps,side,step);
         if(side==1)for(size_t v=lbv;v<lbw;++v)Y[v]=_mm512_setzero_si512();
         const size_t mid=(lbw/2)&~size_t(3);
-        flat_store_slice(c.output[q],Y,side==0?0:mid,side==0?mid:lbw,g,pack,pv);
+        flat_store_slice(c.output[q],Y,side==0?0:mid,side==0?mid:lbw,lbw,pack,pv);
         return;
     }
 
@@ -601,7 +601,7 @@ void flat_dual_prime(FlatCtx &c,unsigned q,unsigned side,V *A,V *Y,FlatPairSync 
             moth8<true,true,1>((uint64_t *)Y,M2,0,i0,i1,p,pv);
             flat_pair_sync(ps,side,step);
             const size_t mid=(lbw/2)&~size_t(3);
-            flat_store_slice(c.output[q],Y,side==0?0:mid,side==0?mid:lbw,g,pack,pv);
+            flat_store_slice(c.output[q],Y,side==0?0:mid,side==0?mid:lbw,lbw,pack,pv);
             return;
         }
         const int kf_fwd=int((lbv+e-1)/e),kin=int((na+e-1)/e);
@@ -644,7 +644,7 @@ void flat_dual_prime(FlatCtx &c,unsigned q,unsigned side,V *A,V *Y,FlatPairSync 
         flat_pair_sync(ps,side,step);
         if(side==1)for(size_t v=lbv;v<lbw;++v)Y[v]=_mm512_setzero_si512();
         const size_t mid=(lbw/2)&~size_t(3);
-        flat_store_slice(c.output[q],Y,side==0?0:mid,side==0?mid:lbw,g,pack,pv);
+        flat_store_slice(c.output[q],Y,side==0?0:mid,side==0?mid:lbw,lbw,pack,pv);
         return;
     }
 
@@ -685,7 +685,7 @@ void flat_dual_prime(FlatCtx &c,unsigned q,unsigned side,V *A,V *Y,FlatPairSync 
         colpass_fwdT_range(Y,e,side==0?0:e/2,side==0?e/2:e,0,kf,kout,p,pv,nullptr);
         flat_pair_sync(ps,side,step);
         const size_t mid=(g.Zw/2)&~size_t(3);
-        flat_store_slice(c.output[q],Y,side==0?0:mid,side==0?mid:g.Zw,g,pack,pv);
+        flat_store_slice(c.output[q],Y,side==0?0:mid,side==0?mid:g.Zw,g.Zw,pack,pv);
     }
 }
 } // namespace

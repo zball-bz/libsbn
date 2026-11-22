@@ -358,8 +358,9 @@ int main(int argc, char **argv) {
             }
             bailey_np = 0;
             flat_np = 6;   // Dual-Flat (fw >= 2 * np) on 12 ranks: mul, sqr, full ring, and cached ntt48_apply
-            ran += product(16384, 16384, false, 47);
-            ran += product(16384, 16384, true, 48);
+            const size_t dn = gate::tsan ? 8192 : 16384;   // M2 >= 1024 > CR_BLK_MIN = 64 in both cases
+            ran += product(dn, dn, false, 47);
+            ran += product(dn, dn, true, 48);
             flat_np = 0;
             if (!gate::tsan) {   // Dual-Flat full ring (g.full == true) and cached linear ntt48_apply on 12 ranks (np = 6)
                 sbn4::plan::ntt48_plan pr, pr_ser, pc, pc_ser;
@@ -401,16 +402,19 @@ int main(int argc, char **argv) {
                 sbn4::plan::ntt48_apply(pc_ser, chs, as, a.data(), spec.data, cswork.data);
                 CHECK_MSG(!std::memcmp(ap, as, 32768 * sizeof(limb)), "Dual-Flat cached apply np 6 w 12 differs from serial");
             }
-            {   // Non-power-of-two ntt48_query widths (3, 5, 6, 7, 10, 12, 14, 24, 32)
+            {   // Non-power-of-two ntt48_query widths (3, 5, 6, 7, 9, 10, 12, 14, 17, 20, 24, 32): <= 16 scales, >= 16 caps at 16
                 sbn4::plan::ntt48_plan p;
-                for (unsigned tw : {3u, 5u, 6u, 7u, 10u, 12u, 14u, 24u, 32u}) {
-                    const unsigned cap = tw >= 32 ? 16u : tw;
+                for (unsigned tw : {3u, 5u, 6u, 7u, 9u, 10u, 12u, 14u, 17u, 20u, 24u, 32u}) {
+                    const unsigned cap = tw >= 16 ? 16u : tw;
                     sbn4::plan::ntt48_limits l{0, tw, false};
                     CHECK(sbn4::plan::ntt48_query(65536, 65536, false, l, p).ok() && p.width >= 2 && p.width <= cap);
                     CHECK(sbn4::plan::ntt48_query(1500000, 1500000, false, l, p).ok() && !p.flat && p.width == cap);
                     CHECK(sbn4::plan::ntt48_query(size_t(1) << 24, size_t(1) << 24, false, l, p).ok() && !p.flat &&
                           p.width == cap);
                 }
+                // Fill-first guard: W10 stays on W8 below 1M total, while W12 widens at Bailey boundary (total 700K)
+                CHECK(sbn4::plan::ntt48_query(350000, 350000, false, {0, 10, false}, p).ok() && !p.flat && p.width == 8);
+                CHECK(sbn4::plan::ntt48_query(350000, 350000, false, {0, 12, false}, p).ok() && !p.flat && p.width == 12);
             }
             on_team += unsigned(sbn4::team_regions(t) - before);
             sbn4::team_destroy(t);

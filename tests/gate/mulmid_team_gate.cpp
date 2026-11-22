@@ -227,7 +227,7 @@ int main() {
             }
     if (!gate::tsan) {
         team_ring(140000, 70001, 6, 16, pattern++, true);
-        // Cached Dual-Flat middle (ntt48_apply on np=6, w=16) bit-identical to serial
+        // Cached Flat middle on 16 ranks (FlatTeamRun fallback when cached, np=6, w=16) bit-identical to serial
         sbn4::plan::ntt48_plan mp, mps;
         CHECK(sbn4::plan::ntt48_query_middle(140000, 70001, 6, mp, 16, false).ok() && mp.width == 16);
         CHECK(sbn4::plan::ntt48_query_middle(140000, 70001, 6, mps, 1, false).ok());
@@ -251,10 +251,10 @@ int main() {
         const void *hs = sbn4::plan::ntt48_prepare(mps, stf);
         void *swbuf = sf.take(mps.work_bytes, mps.work_alignment < 64 ? 64 : mps.work_alignment);
         sbn4::plan::ntt48_apply(mps, hs, r_ser.data(), a.data(), spec, swbuf);
-        CHECK_MSG(r_par == r_ser, "Dual-Flat cached middle np 6 w 16 differs from serial");
-        // Non-power-of-two mulmid_query widths (6, 10, 12, 16, 24, 32)
-        for (unsigned tw : {6u, 10u, 12u, 16u, 24u, 32u}) {
-            const unsigned cap = tw >= 32 ? 16u : tw;
+        CHECK_MSG(r_par == r_ser, "Cached Flat middle np 6 w 16 differs from serial");
+        // Non-power-of-two mulmid_query widths (3, 6, 9, 10, 12, 16, 20, 24, 32): <= 16 scales, >= 16 caps at 16
+        for (unsigned tw : {3u, 6u, 9u, 10u, 12u, 16u, 20u, 24u, 32u}) {
+            const unsigned cap = tw >= 16 ? 16u : tw;
             sbn4::plan::mulmid_plan qp;
             CHECK(sbn4::plan::mulmid_query(200000, 100000, {0, tw}, qp).ok() && qp.product.width >= 2 &&
                   qp.product.width <= cap);

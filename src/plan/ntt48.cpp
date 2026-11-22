@@ -69,10 +69,10 @@ status ntt48_query(size_t an, size_t bn, bool square, const ntt48_limits &limits
         unsigned c = 0;
         while (c + 1 < gen::ntt48_team_classes && threads >= gen::ntt48_team_class_threads[c + 1]) ++c;
         unsigned lo = gen::ntt48_team_rule_start[c], hi = gen::ntt48_team_rule_start[c + 1] - 1;
-        // Above the measured totals: cap SMT classes at the last run's width (W32 never beat W16 on 16C),
-        // while physical non-power-of-two thread counts (e.g. 6, 10, 12, 24) keep their full width.
+        // Above the measured totals: cap at the class's last run width for >= 16 (W32 never beat W16 and ranks 17..31
+        // are SMT siblings on 16C/32T), while physical non-power-of-two counts < 16 keep their full width.
         if (total > gen::ntt48_team_rule_last_total) {
-            if (c + 1 == gen::ntt48_team_classes) threads = gen::ntt48_team_rule[hi].width;
+            if (threads >= 16) threads = gen::ntt48_team_rule[hi].width;
             else threads = sbn4::algo::min(threads, ntt48_max_width);
             lo = hi + 1;
         }
@@ -87,27 +87,20 @@ status ntt48_query(size_t an, size_t bn, bool square, const ntt48_limits &limits
             bool use_flat = w.flat;
             if (use_w >= 2) {
                 if (!use_flat) {
-                    // Bailey scales across arbitrary physical thread counts; keep SMT class capped.
-                    if (c + 1 < gen::ntt48_team_classes && threads > use_w && use_w >= gen::ntt48_team_class_threads[c])
-                        use_w = sbn4::algo::min(threads, ntt48_max_width);
+                    // Bailey scales across physical non-po2 thread counts < 16 (keep >= 16 capped at 16 to avoid SMT).
+                    // For 9..11 threads, only cross CCDs once Bailey spills 1-CCD L3 (total >= 1M) so fill-first
+                    // 8+1 / 8+2 layouts never regress below the L3 boundary.
+                    if (threads < 16 && threads > use_w && use_w >= gen::ntt48_team_class_threads[c] &&
+                        (threads < 9 || threads >= 12 || total >= 1048576))
+                        use_w = threads;
                 } else {
-                    // Flat: match prime count to non-po2 single-CCD widths (3, 5, 6, 7), use Dual-Flat (2 ranks/prime)
-                    // on W12..15 where it beats 1-CCD Flat and Bailey, and promote W10..15 to Bailey where Bailey takes over.
-                    // W16 stays 1-CCD Flat W8 below the Bailey crossover (325546), where Bailey W16 already takes over.
+                    // Flat: match prime count to single-CCD non-po2 widths (3, 5, 6, 7). Dual-CCD widths (>= 8)
+                    // stay on 1-CCD Flat W8 until Bailey takes over (avoids fill-first 8+k regression); direct
+                    // callers requesting width >= 2 * np still use DualFlatTeamRun.
                     if (threads == 3) {
                         if (total <= 800000) use_np = 6, use_w = 3;
                     } else if (threads >= 5 && threads <= 7) {
                         use_np = threads, use_w = threads;
-                    } else if (threads >= 10 && threads < 16) {
-                        const unsigned dnp = threads / 2;
-                        if (threads < 12) {
-                            if (total >= 262144) use_flat = false, use_w = threads;
-                        } else if (!square) {
-                            if (total >= 65536) use_np = dnp, use_w = 2 * dnp;
-                        } else {
-                            if (total >= 325546) use_flat = false, use_w = threads;
-                            else if (total >= 65536) use_np = dnp, use_w = 2 * dnp;
-                        }
                     }
                 }
                 if (of(use_np).query(an, bn, square, ranked[0], &limit, use_flat ? 1 : 0, use_w) ||

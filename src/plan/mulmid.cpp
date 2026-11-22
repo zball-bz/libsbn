@@ -51,22 +51,20 @@ void set_error(mulmid_plan &p, mulmid_tier t, size_t bn) noexcept {
 // The width class of a middle product of key k with `threads` ranks: none below team_min_total, else the widest of
 // mulmid_widths within threads (its PQ16 rings on at most 8: the product's split widths).
 constexpr unsigned mid_threads(unsigned threads) noexcept {
-    return threads < 1 ? 1 : threads >= 32 ? 16 : threads > ntt48_max_width ? ntt48_max_width : threads;
+    return threads < 1 ? 1 : threads >= 16 ? 16 : threads;
 }
 constexpr unsigned mid_width(uint64_t k, unsigned threads) noexcept {
     return k < team_min_total || threads < 2 ? 1 : threads >= 16 ? 16 : threads >= 8 ? 8 : threads >= 4 ? 4 : 2;
 }
 constexpr unsigned pq16_width(unsigned w) noexcept { return w > 8 ? 8 : w; }
 
-// Non-power-of-two and Dual-Flat routing for NTT48 middle and ring tiers:
-// - Bailey uses all rule_threads (SMT >= 32 already capped at 16 by mid_threads).
-// - W16 keeps its tuned 1-CCD Flat W8 / NT-store Bailey W16 split (avoids dual-CCD L3/frame ping-pong when
-//   interleaved with 1-CCD W8 steps inside fp_div/fp_sqrt); direct callers of ntt48_query_middle(..., w=16, false)
-//   still use DualFlatTeamRun.
-// - W12..15 uses Dual-Flat (np = threads/2, width = 2*np) for an in [65536, 220000] and Bailey (width = threads)
-//   above 220000; W10..11 promotes to Bailey above 360420; W3 and W5..7 match prime count to width up to 400000 and
-//   promote to Bailey above 400000.
-// - Stored-spectrum plans (for_spectrum) keep single-rank-per-prime Flat widths and never override Bailey.
+// Non-power-of-two routing for NTT48 middle and ring tiers:
+// - Bailey uses all rule_threads (already capped at <= 16 by mid_threads to avoid SMT regressions on 16C/32T).
+// - Dual-CCD widths (W9..16) stay on 1-CCD Flat W8 below the universal Bailey crossover (where Bailey wins on both
+//   fill-first 8+k and split layouts: an > 455389 for W12..15, an > 500000 for W10..11, and the table's Bailey
+//   boundary for W9 and W16); direct callers requesting width >= 2 * np on Flat middle still use DualFlatTeamRun.
+// - Single-CCD non-po2 widths (W3, W5..7) match prime count to width up to an <= 400000 and promote to Bailey above.
+// - Stored-spectrum plans (for_spectrum) keep the table's Flat/Bailey split without non-po2 Bailey promotion.
 mid_route ntt48_mid_route(size_t an, mulmid_tier tier, unsigned np, unsigned e_width, unsigned w,
                           unsigned rule_threads, bool for_spectrum) noexcept {
     if (w <= 1 || rule_threads <= 1) return {tier, {}, np, e_width ? e_width : 1u};
@@ -81,13 +79,9 @@ mid_route ntt48_mid_route(size_t an, mulmid_tier tier, unsigned np, unsigned e_w
     if (tier == mulmid_tier::ntt48_middle) {
         if (rule_threads >= 16) return {tier, {}, np, e_width ? e_width : w};
         if (rule_threads >= 12) {
-            if (an >= 65536 && an <= 220000) {
-                const unsigned dnp = rule_threads / 2;
-                return {tier, {}, dnp, 2 * dnp};
-            }
-            if (an > 220000) return {mulmid_tier::ntt48_middle_bailey, {}, np, rule_threads};
+            if (an > 455389) return {mulmid_tier::ntt48_middle_bailey, {}, np, rule_threads};
         } else if (rule_threads >= 10) {
-            if (an > 360420) return {mulmid_tier::ntt48_middle_bailey, {}, np, rule_threads};
+            if (an > 500000) return {mulmid_tier::ntt48_middle_bailey, {}, np, rule_threads};
         } else if (rule_threads >= 5 && rule_threads <= 7) {
             if (an <= 400000) return {tier, {}, rule_threads, rule_threads};
             return {mulmid_tier::ntt48_middle_bailey, {}, np, rule_threads};
@@ -98,10 +92,6 @@ mid_route ntt48_mid_route(size_t an, mulmid_tier tier, unsigned np, unsigned e_w
         return {tier, {}, np, e_width ? e_width : w};
     }
     // ntt48_ring
-    if (rule_threads >= 12 && rule_threads < 16 && an >= 65536 && an <= 220000) {
-        const unsigned dnp = rule_threads / 2;
-        return {tier, {}, dnp, 2 * dnp};
-    }
     if (rule_threads >= 5 && rule_threads <= 7 && an <= 400000) return {tier, {}, rule_threads, rule_threads};
     if (rule_threads == 3 && an <= 400000) return {tier, {}, 6u, 3u};
     return {tier, {}, np, e_width ? e_width : w};
