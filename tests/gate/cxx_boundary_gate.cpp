@@ -380,9 +380,9 @@ void ball_preferred_and_team_and_cmp() {
             so.bytes = uint64_t(6) << 20;   // 2 MiB team + 4 MiB value stack: overflows on 140k mul
             so.team.cpus = cpus.data();
             so.team.width = 2;
-            so.team.paint_stacks = true;
+            so.team.paint_stacks = !gate::tsan;   // reading a live worker's stack bytes directly trips TSan
             CHECK(small_team.create(so).ok());
-            const size_t idle_stack = sbn4::team_stack_used(small_team.team(), 1);
+            const size_t idle_stack = gate::tsan ? 0 : sbn4::team_stack_used(small_team.team(), 1);
             const size_t n = 140000;
             const int64_t p = int64_t(2 * n) * 64;
             const Integer ia = rand_int(n), ib = rand_int(n);
@@ -420,10 +420,12 @@ void ball_preferred_and_team_and_cmp() {
                 }();
                 CHECK(same_ball(pi_team, pi_ref));
             }
-            const size_t used_stack = sbn4::team_stack_used(small_team.team(), 1);
-            CHECK_MSG(used_stack > idle_stack + 4096,
-                      "team worker rank 1 did not execute on heap overflow (idle %zu B, after %zu B)",
-                      idle_stack, used_stack);
+            if (!gate::tsan) {
+                const size_t used_stack = sbn4::team_stack_used(small_team.team(), 1);
+                CHECK_MSG(used_stack > idle_stack + 4096,
+                          "team worker rank 1 did not execute on heap overflow (idle %zu B, after %zu B)",
+                          idle_stack, used_stack);
+            }
             {
                 cx::scope sc(reg);
                 cx::mul(r_ref, a, b, p);
