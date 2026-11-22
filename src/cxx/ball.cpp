@@ -179,24 +179,65 @@ namespace {
 // write z on the first run and then return the second's insufficient status (refactor R3: found by cxx_boundary_gate),
 // so there r becomes [0 +- inf] (a valid ball, every value in it), its precision kept. (The basic operations run one fp
 // operation, which leaves z untouched when it fails.)
-// r = the run of a prepared plan of `need` limbs into r's block or a new one; run_call(e, out, z) -> status.
-// Hot path is a single inlined call site inside cxx::run(pref_fn, ...); cold heap fallback (scope overflow or
-// scopeless above fp_inline_max) lives out of line in run_cold_fallback, preserving team and preferring pref_fn.
-template <class Pref, class Run>
-void run_into(Ball &r, int64_t need, const Ball *x, const Ball *y, int64_t p, bool twice, Pref &&pref_fn, Run &&run_call) {
-    block *dst = prepare(r, need, x, y);
+// Out-of-line cold paths for Ball operations: `out` never escapes the hot path (stays SROA'd in
+// registers), no capturing lambdas or unwind landing pads exist on the hot path, and the cold
+// path owns fresh_guard + run_cold_fallback + finish.
+[[gnu::noinline, gnu::cold]] void run_bin_cold(
+    status st, const scope *s, Ball &r, block *dst, int64_t p,
+    const ball::bx &av, const ball::bx &bv, const ball::prepared &w, bool is_div) {
     fresh_guard g(r, dst);
     ball::bxr out{};
-    limb *z = dst->d();
-    try {
-        run(pref_fn, [&](const sbn4::exec &e) { return run_call(e, out, z); });
-    } catch (...) {
-        if (twice && dst == B::m(r)) {
-            dst->ns = 0;
-            B::e(r) = 0, B::r(r) = ball::mag_inf();
-        }
-        throw;
-    }
+    struct ctx_t {
+        const ball::bx &av, &bv;
+        const ball::prepared &w;
+        ball::bxr &out;
+        limb *z;
+        bool is_div;
+    } ctx{av, bv, w, out, dst->d(), is_div};
+    run_cold_fallback(
+        st, s, &ctx,
+        [](void *q, const sbn4::exec &e) -> status {
+            auto *c = static_cast<ctx_t *>(q);
+            return c->is_div ? ball::div(e, c->out, c->z, c->av, c->bv, c->w)
+                             : ball::mul(e, c->out, c->z, c->av, c->bv, c->w);
+        },
+        [](void *q, uint32_t th) -> uint64_t {
+            auto *c = static_cast<ctx_t *>(q);
+            if (c->w.q.how != ball::detail::run) return 0;
+            plan::fp_plan fp{};
+            const status qs = c->is_div
+                                  ? plan::fp_div_query(c->w.need, fp::len(c->bv.m.ns), plan::mul_limits{0, th}, fp)
+                                  : plan::fp_mul_query(fp::mul_shape(c->av.m, c->bv.m, c->w.q.leps), false,
+                                                       plan::mul_limits{0, th}, fp);
+            return qs.ok() ? fp.frame_bytes : 0;
+        });
+    g.keep();
+    finish(r, dst, out, p);
+}
+[[gnu::noinline, gnu::cold]] void run_sqrt_cold(
+    status st, const scope *s, Ball &r, block *dst, int64_t p,
+    const ball::bx &av, const ball::prepared &w) {
+    fresh_guard g(r, dst);
+    ball::bxr out{};
+    struct ctx_t {
+        const ball::bx &av;
+        const ball::prepared &w;
+        ball::bxr &out;
+        limb *z;
+    } ctx{av, w, out, dst->d()};
+    run_cold_fallback(
+        st, s, &ctx,
+        [](void *q, const sbn4::exec &e) -> status {
+            auto *c = static_cast<ctx_t *>(q);
+            return ball::sqrt(e, c->out, c->z, c->av, c->w);
+        },
+        [](void *q, uint32_t th) -> uint64_t {
+            auto *c = static_cast<ctx_t *>(q);
+            if (c->w.q.how != ball::detail::run) return 0;
+            plan::fp_plan fp{};
+            return plan::fp_sqrt_query(c->w.need, fp::len(c->av.m.ns), plan::mul_limits{0, th}, fp).ok()
+                       ? fp.frame_bytes : 0;
+        });
     g.keep();
     finish(r, dst, out, p);
 }
@@ -250,85 +291,147 @@ uint64_t fn_preferred_bytes(ball::fn f, const ball::bx &av, int64_t need, uint32
     }
     return 0;
 }
+enum class elem_kind : uint8_t { fn, pow, root, atan2 };
+[[gnu::noinline, gnu::cold]] void run_elem_cold(
+    status st, const scope *s, Ball &r, block *dst, int64_t p, elem_kind kind,
+    const ball::bx &av, const ball::bx *bv, uint64_t n, ball::fn f, const ball::fn_prepared &w) {
+    fresh_guard g(r, dst);
+    ball::bxr out{};
+    struct ctx_t {
+        elem_kind kind;
+        const ball::bx &av;
+        const ball::bx *bv;
+        uint64_t n;
+        ball::fn f;
+        const ball::fn_prepared &w;
+        ball::bxr &out;
+        limb *z;
+    } ctx{kind, av, bv, n, f, w, out, dst->d()};
+    try {
+        run_cold_fallback(
+            st, s, &ctx,
+            [](void *q, const sbn4::exec &e) -> status {
+                auto *c = static_cast<ctx_t *>(q);
+                switch (c->kind) {
+                case elem_kind::fn: return ball::fn_call(e, c->out, c->z, c->av, c->w);
+                case elem_kind::pow: return ball::pow(e, c->out, c->z, c->av, *c->bv, c->w);
+                case elem_kind::root: return ball::root(e, c->out, c->z, c->av, c->n, c->w);
+                default: return ball::atan2(e, c->out, c->z, c->av, *c->bv, c->w);
+                }
+            },
+            [](void *q, uint32_t th) -> uint64_t {
+                auto *c = static_cast<ctx_t *>(q);
+                const plan::mul_limits lim{0, th};
+                switch (c->kind) {
+                case elem_kind::fn: return fn_preferred_bytes(c->f, c->av, c->w.need, th);
+                case elem_kind::pow: {
+                    plan::fp_pow_plan pp{};
+                    return plan::fp_pow_query(c->w.need, c->bv->m, lim, pp).ok() ? pp.frame_bytes : 0;
+                }
+                case elem_kind::root: {
+                    plan::fp_root_plan rp{};
+                    return plan::fp_root_query(c->w.need, c->n, lim, rp).ok() ? rp.frame_bytes : 0;
+                }
+                default: {
+                    plan::fp_trig_plan tp{};
+                    return plan::fp_trig_query(c->w.need, plan::fp_trig_fn::atan2, lim, tp).ok() ? tp.frame_bytes : 0;
+                }
+                }
+            });
+    } catch (...) {
+        if (dst == B::m(r)) {
+            dst->ns = 0;
+            B::e(r) = 0, B::r(r) = ball::mag_inf();
+        }
+        throw;
+    }
+    g.keep();
+    finish(r, dst, out, p);
+}
 }  // namespace
 void mul(Ball &r, const Ball &a, const Ball &b, int64_t p) {
     const ball::bx av = a.view(), bv = b.view();
     const ball::prepared w = ball::mul_prepare(av, bv, p);
-    run_into(
-        r, w.need, &a, &b, p, false,
-        [&](uint32_t threads) -> uint64_t {
-            if (w.q.how != ball::detail::run) return 0;
-            plan::fp_plan fp{};
-            return plan::fp_mul_query(fp::mul_shape(av.m, bv.m, w.q.leps), false, plan::mul_limits{0, threads}, fp).ok()
-                       ? fp.frame_bytes : 0;
-        },
-        [&](const sbn4::exec &e, ball::bxr &out, limb *z) { return ball::mul(e, out, z, av, bv, w); });
+    block *dst = prepare(r, w.need, &a, &b);
+    ball::bxr out{};
+    frame none;
+    const sbn4::exec e0{none, {}};
+    const scope *s = current_scope;
+    const status st = ball::mul(s ? s->exec() : e0, out, dst->d(), av, bv, w);
+    if (!st.ok()) [[unlikely]] return run_bin_cold(st, s, r, dst, p, av, bv, w, false);
+    finish(r, dst, out, p);
 }
 void div(Ball &r, const Ball &a, const Ball &b, int64_t p) {
     const ball::bx av = a.view(), bv = b.view();
     const ball::prepared w = ball::div_prepare(av, bv, p);
-    run_into(
-        r, w.need, &a, &b, p, false,
-        [&](uint32_t threads) -> uint64_t {
-            if (w.q.how != ball::detail::run) return 0;
-            plan::fp_plan fp{};
-            return plan::fp_div_query(w.need, fp::len(bv.m.ns), plan::mul_limits{0, threads}, fp).ok() ? fp.frame_bytes : 0;
-        },
-        [&](const sbn4::exec &e, ball::bxr &out, limb *z) { return ball::div(e, out, z, av, bv, w); });
+    block *dst = prepare(r, w.need, &a, &b);
+    ball::bxr out{};
+    frame none;
+    const sbn4::exec e0{none, {}};
+    const scope *s = current_scope;
+    const status st = ball::div(s ? s->exec() : e0, out, dst->d(), av, bv, w);
+    if (!st.ok()) [[unlikely]] return run_bin_cold(st, s, r, dst, p, av, bv, w, true);
+    finish(r, dst, out, p);
 }
 void sqrt(Ball &r, const Ball &a, int64_t p) {
     const ball::bx av = a.view();
     const ball::prepared w = ball::sqrt_prepare(av, p);
-    run_into(
-        r, w.need, &a, nullptr, p, false,
-        [&](uint32_t threads) -> uint64_t {
-            if (w.q.how != ball::detail::run) return 0;
-            plan::fp_plan fp{};
-            return plan::fp_sqrt_query(w.need, fp::len(av.m.ns), plan::mul_limits{0, threads}, fp).ok() ? fp.frame_bytes : 0;
-        },
-        [&](const sbn4::exec &e, ball::bxr &out, limb *z) { return ball::sqrt(e, out, z, av, w); });
+    block *dst = prepare(r, w.need, &a, nullptr);
+    ball::bxr out{};
+    frame none;
+    const sbn4::exec e0{none, {}};
+    const scope *s = current_scope;
+    const status st = ball::sqrt(s ? s->exec() : e0, out, dst->d(), av, w);
+    if (!st.ok()) [[unlikely]] return run_sqrt_cold(st, s, r, dst, p, av, w);
+    finish(r, dst, out, p);
 }
 void pow(Ball &r, const Ball &a, const Ball &b, int64_t p) {
     const ball::bx av = a.view(), bv = b.view();
     const ball::fn_prepared w = ball::pow_prepare(av, bv, p);
-    run_into(
-        r, w.need, &a, &b, p, true,
-        [&](uint32_t threads) -> uint64_t {
-            plan::fp_pow_plan pp{};
-            return plan::fp_pow_query(w.need, bv.m, plan::mul_limits{0, threads}, pp).ok() ? pp.frame_bytes : 0;
-        },
-        [&](const sbn4::exec &e, ball::bxr &out, limb *z) { return ball::pow(e, out, z, av, bv, w); });
+    block *dst = prepare(r, w.need, &a, &b);
+    ball::bxr out{};
+    frame none;
+    const sbn4::exec e0{none, {}};
+    const scope *s = current_scope;
+    const status st = ball::pow(s ? s->exec() : e0, out, dst->d(), av, bv, w);
+    if (!st.ok()) [[unlikely]] return run_elem_cold(st, s, r, dst, p, elem_kind::pow, av, &bv, 0, ball::fn::exp, w);
+    finish(r, dst, out, p);
 }
 void root(Ball &r, const Ball &a, uint64_t n, int64_t p) {
     const ball::bx av = a.view();
     const ball::fn_prepared w = ball::root_prepare(av, n, p);
-    run_into(
-        r, w.need, &a, nullptr, p, true,
-        [&](uint32_t threads) -> uint64_t {
-            plan::fp_root_plan rp{};
-            return plan::fp_root_query(w.need, n, plan::mul_limits{0, threads}, rp).ok() ? rp.frame_bytes : 0;
-        },
-        [&](const sbn4::exec &e, ball::bxr &out, limb *z) { return ball::root(e, out, z, av, n, w); });
+    block *dst = prepare(r, w.need, &a, nullptr);
+    ball::bxr out{};
+    frame none;
+    const sbn4::exec e0{none, {}};
+    const scope *s = current_scope;
+    const status st = ball::root(s ? s->exec() : e0, out, dst->d(), av, n, w);
+    if (!st.ok()) [[unlikely]] return run_elem_cold(st, s, r, dst, p, elem_kind::root, av, nullptr, n, ball::fn::exp, w);
+    finish(r, dst, out, p);
 }
 void atan2(Ball &r, const Ball &y, const Ball &x, int64_t p) {
     const ball::bx yv = y.view(), xv = x.view();
     const ball::fn_prepared w = ball::atan2_prepare(yv, xv, p);
-    run_into(
-        r, w.need, &y, &x, p, true,
-        [&](uint32_t threads) -> uint64_t {
-            plan::fp_trig_plan tp{};
-            return plan::fp_trig_query(w.need, plan::fp_trig_fn::atan2, plan::mul_limits{0, threads}, tp).ok()
-                       ? tp.frame_bytes : 0;
-        },
-        [&](const sbn4::exec &e, ball::bxr &out, limb *z) { return ball::atan2(e, out, z, yv, xv, w); });
+    block *dst = prepare(r, w.need, &y, &x);
+    ball::bxr out{};
+    frame none;
+    const sbn4::exec e0{none, {}};
+    const scope *s = current_scope;
+    const status st = ball::atan2(s ? s->exec() : e0, out, dst->d(), yv, xv, w);
+    if (!st.ok()) [[unlikely]] return run_elem_cold(st, s, r, dst, p, elem_kind::atan2, yv, &xv, 0, ball::fn::exp, w);
+    finish(r, dst, out, p);
 }
 void apply(Ball &r, ball::fn f, const Ball &a, int64_t p) {
     const ball::bx av = a.view();
     const ball::fn_prepared w = ball::fn_prepare(f, av, p);
-    run_into(
-        r, w.need, &a, nullptr, p, true,
-        [&](uint32_t threads) -> uint64_t { return fn_preferred_bytes(f, av, w.need, threads); },
-        [&](const sbn4::exec &e, ball::bxr &out, limb *z) { return ball::fn_call(e, out, z, av, w); });
+    block *dst = prepare(r, w.need, &a, nullptr);
+    ball::bxr out{};
+    frame none;
+    const sbn4::exec e0{none, {}};
+    const scope *s = current_scope;
+    const status st = ball::fn_call(s ? s->exec() : e0, out, dst->d(), av, w);
+    if (!st.ok()) [[unlikely]] return run_elem_cold(st, s, r, dst, p, elem_kind::fn, av, nullptr, 0, f, w);
+    finish(r, dst, out, p);
 }
 void mul_2exp(Ball &r, const Ball &a, int64_t e) {
     const block *am = B::m(a);
